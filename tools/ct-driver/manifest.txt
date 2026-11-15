@@ -8,6 +8,7 @@ root crypto::aes::aes128_encrypt_block
 root crypto::gcm::aes128_gcm_seal
 root crypto::gcm::aes128_gcm_open
 root crypto::sha256::sha256
+root crypto::sha256::sha256_block
 root crypto::hmac::hmac_sha256
 root crypto::hkdf::hkdf_extract
 root crypto::hkdf::hkdf_expand

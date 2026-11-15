@@ -486,7 +486,7 @@ fn words_be(h: &[u32; 8]) -> (r: [u8; 32])
 }
 
 /// A message block at byte k of m is the padded message's block at k.
-proof fn lemma_pad_block(m: Seq<u8>, k: int)
+pub proof fn lemma_pad_block(m: Seq<u8>, k: int)
     requires
         0 <= k,
         k + 64 <= m.len(),
@@ -507,7 +507,7 @@ proof fn lemma_pad_block(m: Seq<u8>, k: int)
 
 /// The padded message from the last whole block of m on: the remaining bytes of m, 0x80,
 /// zeros and the 64-bit length, in one block (n = 64) or two (n = 128).
-proof fn lemma_pad_tail(m: Seq<u8>)
+pub proof fn lemma_pad_tail(m: Seq<u8>)
     ensures
         ({
             let base = (64 * (m.len() / 64)) as int;
@@ -686,6 +686,16 @@ pub(crate) fn sha256_cat(prefix: &[u8], msg: &[u8]) -> (r: [u8; 32])
     }
     assert(h@ == target);
     words_be(&h)
+}
+
+/// FIPS 180-4 §6.2.2: compress one 64-byte block into `h` (the streaming transcript's step).
+#[cfg_attr(ct_check, ct::secret(h, block))]
+pub fn sha256_block(h: &mut [u32; 8], block: &[u8; 64])
+    ensures
+        final(h)@ == sha256_compress(old(h)@, block@),
+{
+    compress(h, block.as_slice(), 0);
+    assert(block@.subrange(0, 64) =~= block@);
 }
 
 /// FIPS 180-4 §6.2; verified against spec_sha256.

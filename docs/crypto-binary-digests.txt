@@ -49,6 +49,7 @@ d0e1faeb86b969e9bd46649e06967b85e2f39b6f5f47fab52e365be2f515631a crypto::p256::p
 47bcb950518b8c3cf4a531f684246bbc96475e7adec9162e25f6a9fce842ebb5 crypto::rsa::rsa_pss_sha256_sign
 bcd558d5ce40d68dd0975c303066dea245b35a03d2f6e8807418a5edec258799 crypto::sha256::compress
 b842fa9ea4331a3bf51316561d9e0915df07befac1892d65fc9912b46c34ccae crypto::sha256::sha256
+407ca5e08cd9fc508c0d33cb6b72d4c78d837abe75a56980c82b6b7aa90ce92e crypto::sha256::sha256_block
 749d268541af14ccbd537361a87dda3c984310f7aebfa1e75b503c73d9108c21 crypto::sha256::sha256_cat
 f96f120ac1da8f3d8b8912b8f96a02e291cf160f7c29bae4b4cb404ea67c838e vstd::slice::slice_subrange::<u8>
 U quic crypto::aes::aes128_encrypt_block
