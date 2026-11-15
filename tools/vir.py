@@ -22,7 +22,9 @@ Fails closed (Fail), naming the node or path:
   - two records for one path in one log, or two logs whose records for one path have different spans;
   - in reach() and item_text(): a path whose first segment is a workspace crate with no item in any log, a path rooted
     outside the workspace and outside EXTERNAL, an item with no span, an item taken from another crate's log without a
-    body (that crate's log is needed), and a text range that partly overlaps another item's (a span outside the item);
+    body (that crate's log is needed), a text range that partly overlaps another item's (a span outside the item), and
+    a followed fn that calls a trait method on a generic receiver (`CallTargetKind Dynamic`: the impl that runs is the
+    caller's type argument's, which no path names);
   - in impl_of() and find(): an `impl&%N` item with no `impl` block around it, an unreadable `impl` header, a display
     path naming no item or more than one.
 """
@@ -52,7 +54,7 @@ class Str(str):
 class Item:
     def __init__(self, path, span, mode, kind, body, crate):
         self.path, self.span, self.mode, self.kind, self.body, self.crate = path, span, mode, kind, body, crate
-        self.callees, self.consts, self.end, self.implements = set(), set(), None, None
+        self.callees, self.consts, self.end, self.implements, self.dynamic = set(), set(), None, None, set()
 
     def __repr__(self):
         return 'Item(%s, %s, %s)' % (self.path, self.span, self.mode)
@@ -112,9 +114,10 @@ def kw(n, key):
 
 
 def refs(rec, what):
-    """(callees, consts, spans) of one top-level `(@ SPAN (KIND ..))` record: every (Fun ..) node classified by its
-    context, every span string inside it. An unclassified context fails."""
-    callees, consts, spans = set(), set(), []
+    """(callees, consts, dynamic, spans) of one top-level `(@ SPAN (KIND ..))` record: every (Fun ..) node classified by
+    its context (dynamic: the trait methods it calls through `CallTargetKind Dynamic`, a generic receiver with no
+    resolved impl), every span string inside it. An unclassified context fails."""
+    callees, consts, dynamic, spans = set(), set(), set(), []
     stack = [rec]
     while stack:
         n = stack.pop()
@@ -140,9 +143,10 @@ def refs(rec, what):
                     (h == 'ImplPath' and h1 == 'FnDefImplPath' and i == 2) or (h == 'Function' and prev == ':decrease_by') or \
                     (h == 'FunctionAttrs' and prev == ':autospec'):
                 callees.add(p)
+                if h == 'CallTarget' and n[2] == ['CallTargetKind', 'Dynamic']: dynamic.add(p)
             else:
                 raise Fail('%s: a (Fun :path %s) node in a context the reader does not classify: %s' % (what, p, show(n)))
-    return callees, consts, spans
+    return callees, consts, dynamic, spans
 
 
 class Vir:
@@ -178,6 +182,9 @@ class Vir:
             follow = follow or it.kind == 'Const'  # a constant's value is part of it: what it calls and reads
             if (p, follow) in done: continue
             done.add((p, follow))
+            if follow and it.dynamic:
+                raise Fail('%s%s: calls %s on a generic receiver (CallTargetKind Dynamic, no resolved impl): the impl that runs is '
+                           'the caller\'s type argument\'s, which the item set cannot name; refused' % (why, p, ', '.join(sorted(it.dynamic))))
             for q in sorted(it.consts | (it.callees if follow else set())):
                 work.append((q, True, '%s -> ' % p))
         return out
@@ -312,7 +319,7 @@ def from_text(text, crate, workspace, what):
         if not (r[0] == '@' and len(r) == 3 and isinstance(r[1], Str) and isinstance(r[2], list) and r[2][:1] and r[2][0] in RECORDS):
             raise Fail('%s: a top-level node the reader does not know: %s' % (what, show(r)))
         name = kw(r[2], ':name')
-        callees, consts, spans = refs(r, '%s: %s' % (what, show(name, 80) if isinstance(name, list) else r[1]))
+        callees, consts, dynamic, spans = refs(r, '%s: %s' % (what, show(name, 80) if isinstance(name, list) else r[1]))
         if r[2][0] != 'Function': continue  # a datatype or associated type: no item of the set (9b2 hashes no type)
         if not is_fun(name): raise Fail('%s: a Function record without `:name (Fun :path P)` at %s' % (what, r[1]))
         p = fun_path(name, what)
@@ -322,7 +329,7 @@ def from_text(text, crate, workspace, what):
         if p in v.items: raise Fail('%s: two records for %s' % (what, p))
         sp = span_of(r[1])
         it = v.items[p] = Item(p, sp, mode, ik[1], body != 'None', crate)
-        it.callees, it.consts = callees, consts
+        it.callees, it.consts, it.dynamic = callees, consts, dynamic
         k = kw(r[2], ':kind')
         if isinstance(k, list) and k[:2] in (['FunctionKind', 'TraitMethodImpl'], ['FunctionKind', 'ForeignTraitMethodImpl']):
             it.implements = fun_path(kw(k, ':method'), what)  # the trait method it implements (vstd::view::View::view for `@`)
@@ -406,6 +413,10 @@ def selftest():
     check('`@` on a workspace type reaches its View impl (an implicit call, no name in the text), reported as v::S::view',
           v.reach('v::view_allowed_err') == {'v::view_allowed_err', 'v::impl&%1::view', 'v::a::X'}
           and v.fns()['v::impl&%1::view'].implements == 'vstd::view::View::view' and v.display('v::impl&%1::view', fx) == 'v::S::view')
+    check('a method call resolves by its receiver\'s type: W::conn_spec\'s `self.u.conn_spec()` is U\'s (9b2 resolves it by name)',
+          v.reach('v::method_allowed_err') == {'v::method_allowed_err', 'v::impl&%3::conn_spec', 'v::impl&%2::conn_spec', 'v::a::X'}
+          and v.display('v::impl&%3::conn_spec', fx) == 'v::W::conn_spec' and v.display('v::impl&%2::conn_spec', fx) == 'v::U::conn_spec'
+          and v.fns()['v::impl&%3::conn_spec'].callees == {'v::impl&%2::conn_spec'})
     # D4's fail-closed cases, on edited copies of the committed log
     rec = re.search(r'\n\(@ "[^"]*" \(Function\n  :name \(Fun :path v::a::X\).*?\n\n', text, re.S)
     check('the fixture holds v::a::X\'s record', rec is not None)
@@ -424,6 +435,8 @@ def selftest():
     fails('an item from another crate\'s log without a body', lambda: foreign.reach('v::root_allowed_err'), 'v::helper: its record comes from the w log without a body')
     over = from_text(text.replace('"v.rs:8:41: 8:53 (#0)"', '"v.rs:8:41: 9:20 (#0)"', 1), 'v', {'v'}, 'overlap')
     fails('a span running an item\'s text into the next item', lambda: over.item_text('v::helper', fx), 'partly overlaps v::root_allowed_err')
+    fails('a trait call on a generic receiver (`q@` in gen_view, no resolved impl)', lambda: v.reach('v::generic_allowed_err'),
+          'v::generic_allowed_err -> v::gen_view: calls vstd::view::View::view on a generic receiver')
     fails('two logs with different spans for one path', lambda: combine([v, nospan]), 'give different spans')
     for w in ok: print('vir selftest: ok: %s' % w)
     print('vir selftest: ok (%d checks)' % len(ok))
