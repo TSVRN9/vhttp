@@ -1,0 +1,52 @@
+# RCA: the 2026-11-12 cost sweep missed sites and read none of them mechanically (phase 9b4)
+
+Skeleton (9b4 Task 1). Task 16 completes the Catch and Evidence bullets once the gates are wired.
+
+- **Defect:** these are the network-input sites that grow, shift or drain in amortized or output-sensitive steps.
+  - The rows of spec §1: quic Q13-Q27 and Class B, tls T7, T8, T10, T11 and the chain row, and server S1-S9
+    (docs/superpowers/specs/2026-11-14-phase-9b4-remaining-costs-design.md).
+  - Eleven sites the 2026-11-12 sweep did not list (spec §1, "Missed by the sweep"):
+    - `parse_ack`, a per-range push into attacker-sized input, before the handshake;
+    - `unpend`, `used_tokens`, `reversed`, `keep_cids` and `validated_paths`;
+    - `push_removes`/`push_adds`;
+    - pipeline.rs:353;
+    - quictls server.rs:613 and :898;
+    - `put_ncid_body`;
+    - `transmit`'s `clear`.
+  - One sweep row is an error. Q24 (`stream_run`) was filed as receive-path, but its only caller is the ACK path.
+  - Task 1's MIR walk (spec §9a) found more that §1 does not list:
+    - 34 growth sites in `crypto` (HKDF expand, AES-GCM seal, ECDSA DER, bignum padding);
+    - a growth hidden in a body-less third-party call (`<Vec<u8> as vest_lib::..::OutputBuf>::write_byte` under
+      `QuicVarInt::serialize_into`);
+    - two recursive frees on the input path: the Handshake `CryptoStream` replaced on key discard (quic conn.rs:3244)
+      and `CryptoStream::restart`'s `Frags` (crypto_stream.rs:328).
+  - The "loop that calls nothing" class: a loop that only reads makes no growth or shift call, so no call-based list
+    sees it. 9b5's R10 is one: quictls `on_params` parses a whole transport-parameter value in one call.
+- **Escape:**
+  1. The sweep was a grep of source text, read by an agent. It had ghost noise (`Seq::push` in proofs), no
+     reachability from the entry points, and no classification of what std calls cost. Nothing re-ran or re-checked
+     it, so a missed site stayed missed.
+  2. The 9b1 cost charge is structural. `scripts/cost-charge.sh` checks that loops update the ghost `work`, but the
+     ensures are upper bounds the code states, so an undercharged loop still verifies (`cat-C15-semantic-cost`).
+  3. The rfc-quantity gate resolves names by text (C8), so a constant reached through `use`, a trait path or a macro
+     can resolve to the wrong item, or fail to resolve.
+  4. The sweep's classes were growth and shift calls. A loop that only reads calls none of them, so the class could
+     not see R10.
+- **Class:** C15 (algorithmic cost not in contracts), and C8 for D4's name resolution.
+- **Catch:** scheduled, 9b4 (Task 16 completes this bullet).
+  - D2, `scripts/input-cost.sh` / `tools/input_cost.py`:
+    - It reads the release MIR the compiler emits for the closure from the workspace fns that `server::run`'s loop
+      calls.
+    - Its classes come from a digest-pinned std table.
+    - GROW, SHIFT, DROP and RCLONE may come only from listed wrappers.
+    - Every reachable loop or recursion must be budgeted or listed in the shrink-only `tools/input-loops.txt` with an
+      owner. Other violations go in the shrink-only `tools/input-cost-open.txt`.
+    - A body-less, indirect or `dyn` callee fails closed.
+  - D3, a linear ghost `Budget` decreased by every loop and recursion in the gated files. Verus's termination check
+    then refuses a charge below what runs.
+  - D4, rfc-quantity names resolved from Verus's VIR.
+- **Evidence:** (Task 16 adds the gate demos and the mutants.)
+  - The spec commits c1682dd, e65c3ee, 9eeffad and cebead4 (§1's re-read rows, Appendix A's mechanical list).
+  - Spec §9 and §9a: Task 1's dump, the reachability counts, the loop seed, the DROP census, and the budget spikes
+    with their mutants.
+  - Later, Task 2's `--list` output, committed under `tools/gate-demos/input-cost/`.
