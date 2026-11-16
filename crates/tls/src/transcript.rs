@@ -10,16 +10,19 @@ use vstd::prelude::*;
 
 verus! {
 
-/// The cost constant of `absorb`, per byte given: one copy, plus one unit per byte compressed
-/// (a byte that completes the buffered block pays that block's 64).
+// Cost convention (9b2's): one unit per element written (copies and stack zero-inits alike) and per byte
+// compressed (64 per `sha256_block`).
+/// The cost constant of `absorb`, per byte given: a buffered byte costs 1, plus 64 if it completes the
+/// block; a whole block from `s` costs 64 (zero-init) + 64 (copy) + 64 (compressed) = 3 per byte.
 pub open spec fn c_absorb() -> nat {
     65
 }
 
-/// The cost of `snapshot`: at most 63 buffered bytes copied, 9 padding bytes written, two 64-byte
-/// blocks compressed and 32 output bytes (63 + 9 + 128 + 32 = 232).
+/// The cost of `snapshot`: 8 words of `h` copied, 128 bytes zero-initialised (two blocks), at most 63
+/// buffered bytes copied, 9 padding bytes written, two blocks compressed (128), and `words_be`'s 32-byte
+/// zero-init and 32 writes (8 + 128 + 63 + 9 + 128 + 64 = 400).
 pub open spec fn c_snap() -> nat {
-    232
+    400
 }
 
 /// SHA-256 over a byte stream: `h` is the hash state over the whole 64-byte blocks of `abs`,
@@ -356,8 +359,8 @@ impl Sha256Stream {
             assert(m2.take(m2.len() as int) =~= m2);
             assert(self.buf@.take(0) =~= m2.skip(m2.len() as int));
         }
-        // 64 bytes copied, 64 compressed
-        Ghost(128nat)
+        // 64 bytes zero-initialised, 64 copied, 64 compressed
+        Ghost(192nat)
     }
 
     /// Appends `s` to the stream: O(|s| + 1).
@@ -468,8 +471,9 @@ impl Sha256Stream {
             sha256_block(&mut h, &b1);
             sha256_block(&mut h, &b2);
         }
-        // n bytes copied, 9 written, at most two blocks compressed, 32 bytes out
-        let ghost cost: nat = n as nat + 9 + 128 + 32;
+        // h copied (8), b1/b2 zero-initialised (128), n bytes copied, 9 written, at most two blocks
+        // compressed (128), words_be's zero-init and writes (64)
+        let ghost cost: nat = 8 + 128 + n as nat + 9 + 128 + 64;
         (words_be(&h), Ghost(cost))
     }
 }

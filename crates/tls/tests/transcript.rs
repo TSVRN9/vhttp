@@ -47,6 +47,18 @@ fn every_length_0_to_200() {
         assert_eq!(snap(&whole), sha256(&m[..len]), "one absorb, len {len}");
         let _ = bytewise.absorb(&m[len..len + 1]);
         assert_eq!(snap(&bytewise), sha256(&m[..len + 1]), "bytewise, len {}", len + 1);
+        // the same prefix in seeded random chunks (empty ones included)
+        for seed in 1..=4u64 {
+            let mut x = seed * 1000 + len as u64;
+            let mut cut = Sha256Stream::new();
+            let mut at = 0;
+            while at < len {
+                let k = ((xorshift(&mut x) % 80) as usize).min(len - at);
+                let _ = cut.absorb(&m[at..at + k]);
+                at += k;
+            }
+            assert_eq!(snap(&cut), sha256(&m[..len]), "random chunks, len {len}, seed {seed}");
+        }
     }
 }
 
