@@ -5,7 +5,7 @@ Skeleton (9b4 Task 1). Task 16 completes the Catch and Evidence bullets once the
 - **Defect:** these are the network-input sites that grow, shift or drain in amortized or output-sensitive steps.
   - The rows of spec §1: quic Q13-Q27 and Class B, tls T7, T8, T10, T11 and the chain row, and server S1-S9
     (docs/superpowers/specs/2026-11-14-phase-9b4-remaining-costs-design.md).
-  - Eleven sites the 2026-11-12 sweep did not list (spec §1, "Missed by the sweep"):
+  - Thirteen sites the 2026-11-12 sweep did not list (spec §1, "Missed by the sweep"), named in eleven entries:
     - `parse_ack`, a per-range push into attacker-sized input, before the handshake;
     - `unpend`, `used_tokens`, `reversed`, `keep_cids` and `validated_paths`;
     - `push_removes`/`push_adds`;
@@ -15,11 +15,17 @@ Skeleton (9b4 Task 1). Task 16 completes the Catch and Evidence bullets once the
     - `transmit`'s `clear`.
   - One sweep row is an error. Q24 (`stream_run`) was filed as receive-path, but its only caller is the ACK path.
   - Task 1's MIR walk (spec §9a) found more that §1 does not list:
-    - 34 growth sites in `crypto` (HKDF expand, AES-GCM seal, ECDSA DER, bignum padding);
+    - 34 GROW/SHIFT/COPY sites in `crypto` (HKDF expand, AES-GCM seal, ECDSA DER, bignum padding); owner: plan Task 7a
+      (exact-capacity buffers, digests re-pinned with a recorded disassembly review; owner decision 2026-11-16);
     - a growth hidden in a body-less third-party call (`<Vec<u8> as vest_lib::..::OutputBuf>::write_byte` under
-      `QuicVarInt::serialize_into`);
+      `QuicVarInt::serialize_into`); owner: the builders task (Task 13), and the gate fails closed on it until then;
     - two recursive frees on the input path: the Handshake `CryptoStream` replaced on key discard (quic conn.rs:3244)
-      and `CryptoStream::restart`'s `Frags` (crypto_stream.rs:328).
+      and `CryptoStream::restart`'s `Frags` (crypto_stream.rs:328); owner: re-checked when 9b2 merges (9b2 Task 6
+      retires crypto stores into teardown slots), else Task 12;
+    - three loops inside std bodies that re-enter workspace closures (`deadline`, `index`, `on_datagram`'s `addrs`
+      scan); owners in spec Appendix B (10a, Task 15, Task 15);
+    - the two `Rng` calls (server/src/lib.rs:154, :283), unresolved fn pointers: the gate fails closed on them until
+      Task 4 makes `Server` generic over its RNG.
   - The "loop that calls nothing" class: a loop that only reads makes no growth or shift call, so no call-based list
     sees it. 9b5's R10 is one: quictls `on_params` parses a whole transport-parameter value in one call.
 - **Escape:**
@@ -42,6 +48,9 @@ Skeleton (9b4 Task 1). Task 16 completes the Catch and Evidence bullets once the
     - Every reachable loop or recursion must be budgeted or listed in the shrink-only `tools/input-loops.txt` with an
       owner. Other violations go in the shrink-only `tools/input-cost-open.txt`.
     - A body-less, indirect or `dyn` callee fails closed.
+    - It skips cleanup (unwind) blocks, because nothing catches a panic (an unwind ends the process): it fails closed
+      on any `catch_unwind`, `resume_unwind`, `panic::set_hook`/`take_hook`, `std::thread` use or workspace `impl
+      Drop`, each with a demo (F4 ruling).
   - D3, a linear ghost `Budget` decreased by every loop and recursion in the gated files. Verus's termination check
     then refuses a charge below what runs.
   - D4, rfc-quantity names resolved from Verus's VIR.
