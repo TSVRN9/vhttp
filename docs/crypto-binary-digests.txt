@@ -65,3 +65,4 @@ U tls crypto::p256::p256_ecdh
 U tls crypto::p256::p256_public_key
 U tls crypto::rsa::rsa_pss_sha256_sign
 U tls crypto::sha256::sha256
+U tls crypto::sha256::sha256_block
