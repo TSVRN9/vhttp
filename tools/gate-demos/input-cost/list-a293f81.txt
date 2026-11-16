@@ -1,4 +1,4 @@
-# scripts/input-cost.sh --list on the real tree at 45892a0 plus Task 2 fix round 5b (crates/ identical to main a293f81),
+# scripts/input-cost.sh --list on the real tree at 797be1a plus the main walk (crates/ identical to main a293f81),
 # ledgers seeded (9b4 Task 2): every site (file:line, caller, callee, class, status), loop, re-entry, body-less key and
 # indirect call; RCA evidence for docs/rca/2026-11-14-remaining-costs.md. The gate's verdict on that tree (stderr):
 #   input-cost: fail closed: 1 body-less third-party growth (its body cannot be seen) (<std::vec::Vec<u8> as vest_lib::core::exec::output::OutputBuf>::write_byte (GROW))
@@ -2472,5 +2472,282 @@ loop	quic::pipeline::all_to	1	back edges 1, std-loop calls 0, not recursive	LOOP
 loop	quic::cid::PeerCids::matches_reset	1	back edges 1, std-loop calls 0, not recursive	LOOP	crates/quic/src/cid.rs:2083
 loop	quic::cid::ct_eq16	1	back edges 1, std-loop calls 0, not recursive	LOOP	crates/quic/src/cid.rs:2754
 loop	h3::message::check_response	1	back edges 1, std-loop calls 0, not recursive	LOOP	crates/h3/src/message.rs:1579
+site	crates/server/src/main.rs:5	server::fail	core::fmt::rt::Argument::new_display	O1	ok
+site	/rustc/48a229ceaefd4985c50990b14116b6d856af0985/library/std/src/macros.rs:224	server::fail	std::fmt::Arguments::new	O1	ok
+site	/rustc/48a229ceaefd4985c50990b14116b6d856af0985/library/std/src/macros.rs:224	server::fail	std::io::_eprint	INDIRECT	VIOLATION (from main)
+site	/rustc/48a229ceaefd4985c50990b14116b6d856af0985/library/std/src/macros.rs:224	server::fail	std::io::_eprint	LINEAR	ok
+site	crates/server/src/main.rs:6	server::fail	std::process::exit	O1	ok
+site	crates/server/src/main.rs:27	server::main	<&str as std::convert::Into<std::string::String>>::into	COPY	ok
+site	crates/server/src/main.rs:11	server::main	<std::env::Args as std::iter::Iterator>::skip	O1	ok
+site	crates/server/src/main.rs:32	server::main	<std::io::Error as std::string::ToString>::to_string	GROW	VIOLATION (from main)
+site	crates/server/src/main.rs:32	server::main	<std::io::Error as std::string::ToString>::to_string	INDIRECT	VIOLATION (from main)
+site	crates/server/src/main.rs:18	server::main	<std::iter::Map<std::str::Split<'_, char>, {closure@crates/server/src/main.rs}> as std::iter::Iterator>::collect	GROW	VIOLATION (from main)
+site	crates/server/src/main.rs:12	server::main	<std::iter::Skip<std::env::Args> as std::iter::Iterator>::next	O1	ok
+site	crates/server/src/main.rs:18	server::main	<std::str::Split<'_, char> as std::iter::Iterator>::map	O1	ok
+site	crates/server/src/main.rs:23	server::main	<std::string::String as std::ops::Deref>::deref	O1	ok
+site	crates/server/src/main.rs:18	server::main	<std::string::String as std::ops::Deref>::deref	O1	ok
+site	crates/server/src/main.rs:29	server::main	<std::string::String as std::ops::Deref>::deref	O1	ok
+site	crates/server/src/main.rs:29	server::main	<std::string::String as std::ops::Deref>::deref	O1	ok
+site	crates/server/src/main.rs:30	server::main	<std::string::String as std::ops::Deref>::deref	O1	ok
+site	crates/server/src/main.rs:29	server::main	<std::vec::Vec<u8> as std::ops::Deref>::deref	O1	ok
+site	crates/server/src/main.rs:29	server::main	<std::vec::Vec<u8> as std::ops::Deref>::deref	O1	ok
+site	crates/server/src/main.rs:10	server::main	<str as std::string::ToString>::to_string	GROW	VIOLATION (from main)
+site	crates/server/src/main.rs:23	server::main	core::fmt::rt::Argument::new_display	O1	ok
+site	crates/server/src/main.rs:30	server::main	core::str::<impl str>::parse	O1	ok
+site	crates/server/src/main.rs:18	server::main	core::str::<impl str>::split	INDIRECT	VIOLATION (from main)
+site	crates/server/src/main.rs:18	server::main	core::str::<impl str>::split	O1	ok
+site	crates/server/src/main.rs:23	server::main	core::str::<impl str>::starts_with	O1	ok
+site	crates/server/src/main.rs:15	server::main	core::str::traits::<impl std::cmp::PartialEq for str>::eq	LINEAR	ok
+site	crates/server/src/main.rs:16	server::main	core::str::traits::<impl std::cmp::PartialEq for str>::eq	LINEAR	ok
+site	crates/server/src/main.rs:17	server::main	core::str::traits::<impl std::cmp::PartialEq for str>::eq	LINEAR	ok
+site	crates/server/src/main.rs:34	server::main	drop std::iter::Skip<std::env::Args>	LDROP	ok
+site	crates/server/src/main.rs:34	server::main	drop tls::config::ServerConfig	LDROP	ok
+site	crates/server/src/main.rs:11	server::main	std::env::args	O1	ok
+site	/rustc/48a229ceaefd4985c50990b14116b6d856af0985/library/alloc/src/macros.rs:114	server::main	std::fmt::Arguments::new	O1	ok
+site	/rustc/48a229ceaefd4985c50990b14116b6d856af0985/library/alloc/src/macros.rs:114	server::main	std::fmt::format	GROW	VIOLATION (from main)
+site	/rustc/48a229ceaefd4985c50990b14116b6d856af0985/library/alloc/src/macros.rs:114	server::main	std::fmt::format	INDIRECT	VIOLATION (from main)
+site	/rustc/48a229ceaefd4985c50990b14116b6d856af0985/library/alloc/src/macros.rs:113	server::main	std::hint::must_use	O1	ok
+site	crates/server/src/main.rs:31	server::main	std::result::Result::and_then	O1	ok
+site	crates/server/src/main.rs:29	server::main	std::result::Result::unwrap_or_else	O1	ok
+site	crates/server/src/main.rs:30	server::main	std::result::Result::unwrap_or_else	O1	ok
+site	crates/server/src/main.rs:14	server::main	std::string::String::as_str	O1	ok
+site	crates/server/src/main.rs:10	server::main	std::vec::Vec::new	O1	ok
+loop	server::main	2	(from main)	LOOP
+site	crates/server/src/main.rs:13	server::main::{closure#0}	<std::iter::Skip<std::env::Args> as std::iter::Iterator>::next	O1	ok
+site	crates/server/src/main.rs:13	server::main::{closure#0}	std::option::Option::unwrap_or_else	O1	ok
+site	crates/server/src/main.rs:28	server::main::{closure#2}	std::fs::read	GROW	VIOLATION (from main)
+site	crates/server/src/main.rs:28	server::main::{closure#2}	std::result::Result::unwrap_or_else	O1	ok
+site	crates/server/src/lib.rs:514	server::load_config	<&str as std::convert::Into<std::string::String>>::into	COPY	ok
+site	crates/server/src/lib.rs:519	server::load_config	<&str as std::convert::Into<std::string::String>>::into	COPY	ok
+site	crates/server/src/lib.rs:523	server::load_config	<&str as std::convert::Into<std::string::String>>::into	COPY	ok
+site	crates/server/src/lib.rs:528	server::load_config	<&str as std::convert::Into<std::string::String>>::into	COPY	ok
+site	crates/server/src/lib.rs:531	server::load_config	<&str as std::convert::Into<std::string::String>>::into	COPY	ok
+site	crates/server/src/lib.rs:526	server::load_config	<std::result::Result<(tls::config::SigningKey, [u8; 65]), &str> as std::ops::Try>::branch	O1	ok
+site	crates/server/src/lib.rs:526	server::load_config	<std::result::Result<[u8; 32], std::string::String> as std::ops::Try>::branch	O1	ok
+site	crates/server/src/lib.rs:512	server::load_config	<std::result::Result<std::vec::Vec<(std::string::String, std::vec::Vec<u8>)>, std::string::String> as std::ops::Try>::branch	O1	ok
+site	crates/server/src/lib.rs:521	server::load_config	<std::result::Result<std::vec::Vec<(std::string::String, std::vec::Vec<u8>)>, std::string::String> as std::ops::Try>::branch	O1	ok
+site	crates/server/src/lib.rs:526	server::load_config	<std::result::Result<tls::config::ServerConfig, std::string::String> as std::ops::FromResidual<std::result::Result<std::convert::Infallible, &str>>>::from_residual	O1	ok
+site	crates/server/src/lib.rs:512	server::load_config	<std::result::Result<tls::config::ServerConfig, std::string::String> as std::ops::FromResidual<std::result::Result<std::convert::Infallible, std::string::String>>>::from_residual	O1	ok
+site	crates/server/src/lib.rs:521	server::load_config	<std::result::Result<tls::config::ServerConfig, std::string::String> as std::ops::FromResidual<std::result::Result<std::convert::Infallible, std::string::String>>>::from_residual	O1	ok
+site	crates/server/src/lib.rs:526	server::load_config	<std::result::Result<tls::config::ServerConfig, std::string::String> as std::ops::FromResidual<std::result::Result<std::convert::Infallible, std::string::String>>>::from_residual	O1	ok
+site	crates/server/src/lib.rs:527	server::load_config	<std::slice::Windows<'_, u8> as std::iter::Iterator>::any	LINEAR	ok
+site	crates/server/src/lib.rs:513	server::load_config	<std::string::String as std::cmp::PartialEq<&str>>::ne	LINEAR	ok
+site	crates/server/src/lib.rs:522	server::load_config	<std::string::String as std::cmp::PartialEq<&str>>::ne	LINEAR	ok
+site	crates/server/src/lib.rs:512	server::load_config	<std::vec::IntoIter<(std::string::String, std::vec::Vec<u8>)> as std::iter::Iterator>::next	O1	ok
+site	crates/server/src/lib.rs:512	server::load_config	<std::vec::Vec<(std::string::String, std::vec::Vec<u8>)> as std::iter::IntoIterator>::into_iter	O1	ok
+site	crates/server/src/lib.rs:522	server::load_config	<std::vec::Vec<(std::string::String, std::vec::Vec<u8>)> as std::ops::Index<usize>>::index	O1	ok
+site	crates/server/src/lib.rs:527	server::load_config	<std::vec::Vec<std::vec::Vec<u8>> as std::ops::Index<usize>>::index	O1	ok
+site	crates/server/src/lib.rs:527	server::load_config	<std::vec::Vec<u8> as std::ops::Deref>::deref	O1	ok
+site	crates/server/src/lib.rs:526	server::load_config	<std::vec::Vec<u8> as std::ops::Deref>::deref	O1	ok
+site	crates/server/src/lib.rs:527	server::load_config	core::slice::<impl [u8]>::windows	O1	ok
+site	crates/server/src/lib.rs:517	server::load_config	drop std::vec::IntoIter<(std::string::String, std::vec::Vec<u8, std::alloc::Global>), std::alloc::Global>	LDROP	ok
+site	crates/server/src/lib.rs:517	server::load_config	drop std::vec::IntoIter<(std::string::String, std::vec::Vec<u8, std::alloc::Global>), std::alloc::Global>	LDROP	ok
+site	crates/server/src/lib.rs:534	server::load_config	drop std::vec::Vec<(std::string::String, std::vec::Vec<u8, std::alloc::Global>), std::alloc::Global>	LDROP	ok
+site	crates/server/src/lib.rs:534	server::load_config	drop std::vec::Vec<(std::string::String, std::vec::Vec<u8, std::alloc::Global>), std::alloc::Global>	LDROP	ok
+site	crates/server/src/lib.rs:534	server::load_config	drop std::vec::Vec<std::vec::Vec<u8, std::alloc::Global>, std::alloc::Global>	LDROP	ok
+site	/rustc/48a229ceaefd4985c50990b14116b6d856af0985/library/alloc/src/macros.rs:59	server::load_config	std::boxed::Box::new_uninit	O1	ok
+site	/rustc/48a229ceaefd4985c50990b14116b6d856af0985/library/alloc/src/macros.rs:58	server::load_config	std::boxed::box_assume_init_into_vec_unsafe	O1	ok
+site	crates/server/src/lib.rs:526	server::load_config	std::option::Option::ok_or	O1	ok
+site	crates/server/src/lib.rs:533	server::load_config	std::option::Option::ok_or_else	O1	ok
+site	crates/server/src/lib.rs:518	server::load_config	std::vec::Vec::is_empty	O1	ok
+site	crates/server/src/lib.rs:530	server::load_config	std::vec::Vec::is_empty	O1	ok
+site	crates/server/src/lib.rs:522	server::load_config	std::vec::Vec::len	O1	ok
+site	crates/server/src/lib.rs:530	server::load_config	std::vec::Vec::len	O1	ok
+site	crates/server/src/lib.rs:511	server::load_config	std::vec::Vec::new	O1	ok
+site	crates/server/src/lib.rs:516	server::load_config	std::vec::Vec::push	GROW	VIOLATION (from main)
+site	crates/server/src/lib.rs:525	server::load_config	std::vec::Vec::remove	SHIFT	VIOLATION (from main)
+loop	server::load_config	2	(from main)	LOOP
+site	crates/server/src/lib.rs:75	server::bind	<std::result::Result<(), std::io::Error> as std::ops::Try>::branch	O1	ok
+site	crates/server/src/lib.rs:84	server::bind	<std::result::Result<(), std::io::Error> as std::ops::Try>::branch	O1	ok
+site	crates/server/src/lib.rs:85	server::bind	<std::result::Result<(), std::io::Error> as std::ops::Try>::branch	O1	ok
+site	crates/server/src/lib.rs:86	server::bind	<std::result::Result<(), std::io::Error> as std::ops::Try>::branch	O1	ok
+site	crates/server/src/lib.rs:74	server::bind	<std::result::Result<std::net::UdpSocket, std::io::Error> as std::ops::FromResidual<std::result::Result<std::convert::Infallible, std::io::Error>>>::from_residual	O1	ok
+site	crates/server/src/lib.rs:75	server::bind	<std::result::Result<std::net::UdpSocket, std::io::Error> as std::ops::FromResidual<std::result::Result<std::convert::Infallible, std::io::Error>>>::from_residual	O1	ok
+site	crates/server/src/lib.rs:84	server::bind	<std::result::Result<std::net::UdpSocket, std::io::Error> as std::ops::FromResidual<std::result::Result<std::convert::Infallible, std::io::Error>>>::from_residual	O1	ok
+site	crates/server/src/lib.rs:85	server::bind	<std::result::Result<std::net::UdpSocket, std::io::Error> as std::ops::FromResidual<std::result::Result<std::convert::Infallible, std::io::Error>>>::from_residual	O1	ok
+site	crates/server/src/lib.rs:86	server::bind	<std::result::Result<std::net::UdpSocket, std::io::Error> as std::ops::FromResidual<std::result::Result<std::convert::Infallible, std::io::Error>>>::from_residual	O1	ok
+site	crates/server/src/lib.rs:74	server::bind	<std::result::Result<std::net::UdpSocket, std::io::Error> as std::ops::Try>::branch	O1	ok
+site	crates/server/src/lib.rs:89	server::bind	core::num::<impl u16>::to_be	O1	ok
+site	crates/server/src/lib.rs:77	server::bind	drop std::net::UdpSocket	INDIRECT	VIOLATION (from main)
+site	crates/server/src/lib.rs:98	server::bind	drop std::net::UdpSocket	INDIRECT	VIOLATION (from main)
+site	crates/server/src/lib.rs:94	server::bind	libc::unix::linux_like::bind	O1	ok
+site	crates/server/src/lib.rs:79	server::bind	libc::unix::socket	O1	ok
+site	crates/server/src/lib.rs:81	server::bind	std::io::error::<impl std::io::Error>::last_os_error	INDIRECT	VIOLATION (from main)
+site	crates/server/src/lib.rs:95	server::bind	std::io::error::<impl std::io::Error>::last_os_error	INDIRECT	VIOLATION (from main)
+site	crates/server/src/lib.rs:81	server::bind	std::io::error::<impl std::io::Error>::last_os_error	O1	ok
+site	crates/server/src/lib.rs:95	server::bind	std::io::error::<impl std::io::Error>::last_os_error	O1	ok
+site	crates/server/src/lib.rs:94	server::bind	std::mem::size_of	O1	ok
+site	crates/server/src/lib.rs:87	server::bind	std::mem::zeroed	O1	ok
+site	crates/server/src/lib.rs:90	server::bind	std::net::Ipv6Addr::octets	O1	ok
+site	crates/server/src/lib.rs:91	server::bind	std::net::SocketAddrV6::flowinfo	O1	ok
+site	crates/server/src/lib.rs:90	server::bind	std::net::SocketAddrV6::ip	O1	ok
+site	crates/server/src/lib.rs:89	server::bind	std::net::SocketAddrV6::port	O1	ok
+site	crates/server/src/lib.rs:92	server::bind	std::net::SocketAddrV6::scope_id	O1	ok
+site	crates/server/src/lib.rs:74	server::bind	std::net::UdpSocket::bind	INDIRECT	VIOLATION (from main)
+site	crates/server/src/lib.rs:74	server::bind	std::net::UdpSocket::bind	O1	ok
+site	crates/server/src/lib.rs:75	server::bind	std::os::fd::net::<impl std::os::fd::AsRawFd for std::net::UdpSocket>::as_raw_fd	O1	ok
+site	crates/server/src/lib.rs:83	server::bind	std::os::fd::net::<impl std::os::fd::FromRawFd for std::net::UdpSocket>::from_raw_fd	O1	ok
+site	crates/server/src/lib.rs:26	server::setopt	libc::unix::setsockopt	O1	ok
+site	crates/server/src/lib.rs:28	server::setopt	std::io::error::<impl std::io::Error>::last_os_error	INDIRECT	VIOLATION (from main)
+site	crates/server/src/lib.rs:28	server::setopt	std::io::error::<impl std::io::Error>::last_os_error	O1	ok
+site	crates/server/src/lib.rs:26	server::setopt	std::mem::size_of	O1	ok
+site	crates/server/src/main.rs:30	server::main::{closure#4}	core::fmt::rt::Argument::new_display	O1	ok
+site	/rustc/48a229ceaefd4985c50990b14116b6d856af0985/library/alloc/src/macros.rs:114	server::main::{closure#4}	std::fmt::Arguments::new	O1	ok
+site	/rustc/48a229ceaefd4985c50990b14116b6d856af0985/library/alloc/src/macros.rs:114	server::main::{closure#4}	std::fmt::format	GROW	VIOLATION (from main)
+site	/rustc/48a229ceaefd4985c50990b14116b6d856af0985/library/alloc/src/macros.rs:114	server::main::{closure#4}	std::fmt::format	INDIRECT	VIOLATION (from main)
+site	/rustc/48a229ceaefd4985c50990b14116b6d856af0985/library/alloc/src/macros.rs:113	server::main::{closure#4}	std::hint::must_use	O1	ok
+site	crates/server/src/main.rs:29	server::main::{closure#3}	core::fmt::rt::Argument::new_display	O1	ok
+site	crates/server/src/main.rs:29	server::main::{closure#3}	core::fmt::rt::Argument::new_display	O1	ok
+site	crates/server/src/main.rs:29	server::main::{closure#3}	core::fmt::rt::Argument::new_display	O1	ok
+site	/rustc/48a229ceaefd4985c50990b14116b6d856af0985/library/alloc/src/macros.rs:114	server::main::{closure#3}	std::fmt::Arguments::new	O1	ok
+site	/rustc/48a229ceaefd4985c50990b14116b6d856af0985/library/alloc/src/macros.rs:114	server::main::{closure#3}	std::fmt::format	GROW	VIOLATION (from main)
+site	/rustc/48a229ceaefd4985c50990b14116b6d856af0985/library/alloc/src/macros.rs:114	server::main::{closure#3}	std::fmt::format	INDIRECT	VIOLATION (from main)
+site	/rustc/48a229ceaefd4985c50990b14116b6d856af0985/library/alloc/src/macros.rs:113	server::main::{closure#3}	std::hint::must_use	O1	ok
+site	crates/server/src/lib.rs:401	server::pem_blocks	<std::result::Result<&str, std::string::String> as std::ops::Try>::branch	O1	ok
+site	crates/server/src/lib.rs:401	server::pem_blocks	<std::result::Result<std::vec::Vec<(std::string::String, std::vec::Vec<u8>)>, std::string::String> as std::ops::FromResidual<std::result::Result<std::convert::Infallible, std::string::String>>>::from_residual	O1	ok
+site	crates/server/src/lib.rs:409	server::pem_blocks	<std::result::Result<std::vec::Vec<(std::string::String, std::vec::Vec<u8>)>, std::string::String> as std::ops::FromResidual<std::result::Result<std::convert::Infallible, std::string::String>>>::from_residual	O1	ok
+site	crates/server/src/lib.rs:409	server::pem_blocks	<std::result::Result<std::vec::Vec<u8>, std::string::String> as std::ops::Try>::branch	O1	ok
+site	crates/server/src/lib.rs:404	server::pem_blocks	<std::str::Lines<'_> as std::iter::IntoIterator>::into_iter	O1	ok
+site	crates/server/src/lib.rs:404	server::pem_blocks	<std::str::Lines<'_> as std::iter::Iterator>::next	O1	ok
+site	crates/server/src/lib.rs:409	server::pem_blocks	<std::vec::Vec<u8> as std::ops::Deref>::deref	O1	ok
+site	crates/server/src/lib.rs:407	server::pem_blocks	<str as std::string::ToString>::to_string	GROW	VIOLATION (from main)
+site	crates/server/src/lib.rs:413	server::pem_blocks	core::str::<impl str>::as_bytes	O1	ok
+site	crates/server/src/lib.rs:414	server::pem_blocks	core::str::<impl str>::is_empty	O1	ok
+site	crates/server/src/lib.rs:404	server::pem_blocks	core::str::<impl str>::lines	INDIRECT	VIOLATION (from main)
+site	crates/server/src/lib.rs:404	server::pem_blocks	core::str::<impl str>::lines	O1	ok
+site	crates/server/src/lib.rs:406	server::pem_blocks	core::str::<impl str>::strip_prefix	O1	ok
+site	crates/server/src/lib.rs:406	server::pem_blocks	core::str::<impl str>::strip_prefix	O1	ok
+site	crates/server/src/lib.rs:405	server::pem_blocks	core::str::<impl str>::trim	O1	ok
+site	crates/server/src/lib.rs:422	server::pem_blocks	drop std::vec::Vec<(std::string::String, std::vec::Vec<u8, std::alloc::Global>), std::alloc::Global>	LDROP	ok
+site	crates/server/src/lib.rs:408	server::pem_blocks	std::cmp::impls::<impl std::cmp::PartialEq<&mut std::string::String> for &str>::eq	LINEAR	ok
+site	crates/server/src/lib.rs:410	server::pem_blocks	std::mem::take	O1	ok
+site	crates/server/src/lib.rs:406	server::pem_blocks	std::option::Option::and_then	O1	ok
+site	crates/server/src/lib.rs:406	server::pem_blocks	std::option::Option::and_then	O1	ok
+site	crates/server/src/lib.rs:418	server::pem_blocks	std::option::Option::is_some	O1	ok
+site	crates/server/src/lib.rs:409	server::pem_blocks	std::option::Option::ok_or_else	O1	ok
+site	crates/server/src/lib.rs:401	server::pem_blocks	std::result::Result::map_err	O1	ok
+site	crates/server/src/lib.rs:401	server::pem_blocks	std::str::from_utf8	LINEAR	ok
+site	crates/server/src/lib.rs:413	server::pem_blocks	std::vec::Vec::extend_from_slice	GROW	VIOLATION (from main)
+site	crates/server/src/lib.rs:402	server::pem_blocks	std::vec::Vec::new	O1	ok
+site	crates/server/src/lib.rs:407	server::pem_blocks	std::vec::Vec::new	O1	ok
+site	crates/server/src/lib.rs:410	server::pem_blocks	std::vec::Vec::push	GROW	VIOLATION (from main)
+loop	server::pem_blocks	1	(from main)	LOOP
+site	crates/server/src/lib.rs:503	server::pkcs8_p256_scalar	<&[u8] as std::convert::TryInto<[u8; 32]>>::try_into	O1	ok
+site	crates/server/src/lib.rs:467	server::pkcs8_p256_scalar	<&str as std::convert::Into<std::string::String>>::into	COPY	ok
+site	crates/server/src/lib.rs:470	server::pkcs8_p256_scalar	<&str as std::convert::Into<std::string::String>>::into	COPY	ok
+site	crates/server/src/lib.rs:474	server::pkcs8_p256_scalar	<&str as std::convert::Into<std::string::String>>::into	COPY	ok
+site	crates/server/src/lib.rs:489	server::pkcs8_p256_scalar	<&str as std::convert::Into<std::string::String>>::into	COPY	ok
+site	crates/server/src/lib.rs:486	server::pkcs8_p256_scalar	<std::option::Option<&u8> as std::cmp::PartialEq>::eq	LINEAR	ok
+site	crates/server/src/lib.rs:493	server::pkcs8_p256_scalar	<std::option::Option<&u8> as std::cmp::PartialEq>::eq	LINEAR	ok
+site	crates/server/src/lib.rs:488	server::pkcs8_p256_scalar	<std::option::Option<(&[u8], &[u8])> as std::cmp::PartialEq>::ne	LINEAR	ok
+site	crates/server/src/lib.rs:455	server::pkcs8_p256_scalar	<std::result::Result<(&[u8], &[u8]), std::string::String> as std::ops::Try>::branch	O1	ok
+site	crates/server/src/lib.rs:459	server::pkcs8_p256_scalar	<std::result::Result<(&[u8], &[u8]), std::string::String> as std::ops::Try>::branch	O1	ok
+site	crates/server/src/lib.rs:460	server::pkcs8_p256_scalar	<std::result::Result<(&[u8], &[u8]), std::string::String> as std::ops::Try>::branch	O1	ok
+site	crates/server/src/lib.rs:461	server::pkcs8_p256_scalar	<std::result::Result<(&[u8], &[u8]), std::string::String> as std::ops::Try>::branch	O1	ok
+site	crates/server/src/lib.rs:465	server::pkcs8_p256_scalar	<std::result::Result<(&[u8], &[u8]), std::string::String> as std::ops::Try>::branch	O1	ok
+site	crates/server/src/lib.rs:476	server::pkcs8_p256_scalar	<std::result::Result<(&[u8], &[u8]), std::string::String> as std::ops::Try>::branch	O1	ok
+site	crates/server/src/lib.rs:480	server::pkcs8_p256_scalar	<std::result::Result<(&[u8], &[u8]), std::string::String> as std::ops::Try>::branch	O1	ok
+site	crates/server/src/lib.rs:481	server::pkcs8_p256_scalar	<std::result::Result<(&[u8], &[u8]), std::string::String> as std::ops::Try>::branch	O1	ok
+site	crates/server/src/lib.rs:487	server::pkcs8_p256_scalar	<std::result::Result<(&[u8], &[u8]), std::string::String> as std::ops::Try>::branch	O1	ok
+site	crates/server/src/lib.rs:494	server::pkcs8_p256_scalar	<std::result::Result<(&[u8], &[u8]), std::string::String> as std::ops::Try>::branch	O1	ok
+site	crates/server/src/lib.rs:455	server::pkcs8_p256_scalar	<std::result::Result<[u8; 32], std::string::String> as std::ops::FromResidual<std::result::Result<std::convert::Infallible, std::string::String>>>::from_residual	O1	ok
+site	crates/server/src/lib.rs:459	server::pkcs8_p256_scalar	<std::result::Result<[u8; 32], std::string::String> as std::ops::FromResidual<std::result::Result<std::convert::Infallible, std::string::String>>>::from_residual	O1	ok
+site	crates/server/src/lib.rs:460	server::pkcs8_p256_scalar	<std::result::Result<[u8; 32], std::string::String> as std::ops::FromResidual<std::result::Result<std::convert::Infallible, std::string::String>>>::from_residual	O1	ok
+site	crates/server/src/lib.rs:461	server::pkcs8_p256_scalar	<std::result::Result<[u8; 32], std::string::String> as std::ops::FromResidual<std::result::Result<std::convert::Infallible, std::string::String>>>::from_residual	O1	ok
+site	crates/server/src/lib.rs:465	server::pkcs8_p256_scalar	<std::result::Result<[u8; 32], std::string::String> as std::ops::FromResidual<std::result::Result<std::convert::Infallible, std::string::String>>>::from_residual	O1	ok
+site	crates/server/src/lib.rs:476	server::pkcs8_p256_scalar	<std::result::Result<[u8; 32], std::string::String> as std::ops::FromResidual<std::result::Result<std::convert::Infallible, std::string::String>>>::from_residual	O1	ok
+site	crates/server/src/lib.rs:480	server::pkcs8_p256_scalar	<std::result::Result<[u8; 32], std::string::String> as std::ops::FromResidual<std::result::Result<std::convert::Infallible, std::string::String>>>::from_residual	O1	ok
+site	crates/server/src/lib.rs:481	server::pkcs8_p256_scalar	<std::result::Result<[u8; 32], std::string::String> as std::ops::FromResidual<std::result::Result<std::convert::Infallible, std::string::String>>>::from_residual	O1	ok
+site	crates/server/src/lib.rs:487	server::pkcs8_p256_scalar	<std::result::Result<[u8; 32], std::string::String> as std::ops::FromResidual<std::result::Result<std::convert::Infallible, std::string::String>>>::from_residual	O1	ok
+site	crates/server/src/lib.rs:494	server::pkcs8_p256_scalar	<std::result::Result<[u8; 32], std::string::String> as std::ops::FromResidual<std::result::Result<std::convert::Infallible, std::string::String>>>::from_residual	O1	ok
+site	crates/server/src/lib.rs:486	server::pkcs8_p256_scalar	core::slice::<impl [u8]>::first	O1	ok
+site	crates/server/src/lib.rs:493	server::pkcs8_p256_scalar	core::slice::<impl [u8]>::first	O1	ok
+site	crates/server/src/lib.rs:456	server::pkcs8_p256_scalar	core::slice::<impl [u8]>::is_empty	O1	ok
+site	crates/server/src/lib.rs:462	server::pkcs8_p256_scalar	core::slice::<impl [u8]>::is_empty	O1	ok
+site	crates/server/src/lib.rs:477	server::pkcs8_p256_scalar	core::slice::<impl [u8]>::is_empty	O1	ok
+site	crates/server/src/lib.rs:495	server::pkcs8_p256_scalar	core::slice::<impl [u8]>::is_empty	O1	ok
+site	crates/server/src/lib.rs:500	server::pkcs8_p256_scalar	core::slice::<impl [u8]>::is_empty	O1	ok
+site	crates/server/src/lib.rs:488	server::pkcs8_p256_scalar	std::array::<impl std::ops::Index<std::ops::RangeFull> for [u8; 0]>::index	O1	ok
+site	crates/server/src/lib.rs:462	server::pkcs8_p256_scalar	std::array::equality::<impl std::cmp::PartialEq<[u8; 1]> for &[u8]>::ne	LINEAR	ok
+site	crates/server/src/lib.rs:482	server::pkcs8_p256_scalar	std::array::equality::<impl std::cmp::PartialEq<[u8; 1]> for &[u8]>::ne	LINEAR	ok
+site	crates/server/src/lib.rs:466	server::pkcs8_p256_scalar	std::cmp::impls::<impl std::cmp::PartialEq for &[u8]>::eq	LINEAR	ok
+site	crates/server/src/lib.rs:473	server::pkcs8_p256_scalar	std::cmp::impls::<impl std::cmp::PartialEq for &[u8]>::eq	LINEAR	ok
+site	crates/server/src/lib.rs:469	server::pkcs8_p256_scalar	std::cmp::impls::<impl std::cmp::PartialEq for &[u8]>::ne	LINEAR	ok
+site	crates/server/src/lib.rs:495	server::pkcs8_p256_scalar	std::option::Option::is_none	O1	ok
+site	crates/server/src/lib.rs:455	server::pkcs8_p256_scalar	std::option::Option::ok_or_else	O1	ok
+site	crates/server/src/lib.rs:459	server::pkcs8_p256_scalar	std::option::Option::ok_or_else	O1	ok
+site	crates/server/src/lib.rs:460	server::pkcs8_p256_scalar	std::option::Option::ok_or_else	O1	ok
+site	crates/server/src/lib.rs:461	server::pkcs8_p256_scalar	std::option::Option::ok_or_else	O1	ok
+site	crates/server/src/lib.rs:465	server::pkcs8_p256_scalar	std::option::Option::ok_or_else	O1	ok
+site	crates/server/src/lib.rs:476	server::pkcs8_p256_scalar	std::option::Option::ok_or_else	O1	ok
+site	crates/server/src/lib.rs:480	server::pkcs8_p256_scalar	std::option::Option::ok_or_else	O1	ok
+site	crates/server/src/lib.rs:481	server::pkcs8_p256_scalar	std::option::Option::ok_or_else	O1	ok
+site	crates/server/src/lib.rs:487	server::pkcs8_p256_scalar	std::option::Option::ok_or_else	O1	ok
+site	crates/server/src/lib.rs:494	server::pkcs8_p256_scalar	std::option::Option::ok_or_else	O1	ok
+site	crates/server/src/lib.rs:503	server::pkcs8_p256_scalar	std::result::Result::map_err	O1	ok
+site	crates/tls/src/config.rs:147	tls::config::build_config	<std::vec::Vec<tls::config::CertChain> as std::ops::Index<usize>>::index	O1	ok
+site	crates/tls/src/config.rs:157	tls::config::build_config	drop std::vec::Vec<tls::config::CertChain, std::alloc::Global>	LDROP	ok
+site	crates/tls/src/config.rs:137	tls::config::build_config	std::vec::Vec::len	O1	ok
+site	crates/tls/src/config.rs:141	tls::config::build_config	std::vec::Vec::len	O1	ok
+loop	tls::config::build_config	1	(from main)	LOOP
+site	crates/server/src/lib.rs:533	server::load_config::{closure#1}	<&str as std::convert::Into<std::string::String>>::into	COPY	ok
+site	crates/tls/src/server_msgs.rs:517	tls::server_msgs::cert_chain_fits	<std::vec::Vec<std::vec::Vec<u8>> as std::ops::Index<usize>>::index	O1	ok
+site	crates/tls/src/server_msgs.rs:500	tls::server_msgs::cert_chain_fits	std::vec::Vec::len	O1	ok
+site	crates/tls/src/server_msgs.rs:506	tls::server_msgs::cert_chain_fits	std::vec::Vec::len	O1	ok
+site	crates/tls/src/server_msgs.rs:517	tls::server_msgs::cert_chain_fits	std::vec::Vec::len	O1	ok
+loop	tls::server_msgs::cert_chain_fits	1	(from main)	LOOP
+site	crates/server/src/lib.rs:527	server::load_config::{closure#0}	std::array::equality::<impl std::cmp::PartialEq<[u8; 65]> for &[u8]>::eq	LINEAR	ok
+site	crates/server/src/lib.rs:426	server::der	<std::option::Option<(&[u8], &[u8])> as std::ops::FromResidual<std::option::Option<std::convert::Infallible>>>::from_residual	O1	ok
+site	crates/server/src/lib.rs:427	server::der	<std::option::Option<(&[u8], &[u8])> as std::ops::FromResidual<std::option::Option<std::convert::Infallible>>>::from_residual	O1	ok
+site	crates/server/src/lib.rs:432	server::der	<std::option::Option<(&[u8], &[u8])> as std::ops::FromResidual<std::option::Option<std::convert::Infallible>>>::from_residual	O1	ok
+site	crates/server/src/lib.rs:432	server::der	<std::option::Option<(&[u8], &[u8])> as std::ops::Try>::branch	O1	ok
+site	crates/server/src/lib.rs:426	server::der	<std::option::Option<(&u8, &[u8])> as std::ops::Try>::branch	O1	ok
+site	crates/server/src/lib.rs:427	server::der	<std::option::Option<(&u8, &[u8])> as std::ops::Try>::branch	O1	ok
+site	crates/server/src/lib.rs:433	server::der	<std::slice::Iter<'_, u8> as std::iter::Iterator>::fold	LINEAR	ok
+site	crates/server/src/lib.rs:433	server::der	core::slice::<impl [u8]>::iter	O1	ok
+site	crates/server/src/lib.rs:444	server::der	core::slice::<impl [u8]>::split_at	O1	ok
+site	crates/server/src/lib.rs:432	server::der	core::slice::<impl [u8]>::split_at_checked	O1	ok
+site	crates/server/src/lib.rs:426	server::der	core::slice::<impl [u8]>::split_first	O1	ok
+site	crates/server/src/lib.rs:427	server::der	core::slice::<impl [u8]>::split_first	O1	ok
+loop	server::der	1	(from main)	LOOP
+site	crates/server/src/lib.rs:454	server::pkcs8_p256_scalar::{closure#0}	<str as std::string::ToString>::to_string	GROW	VIOLATION (from main)
+site	crates/server/src/lib.rs:503	server::pkcs8_p256_scalar::{closure#1}	<str as std::string::ToString>::to_string	GROW	VIOLATION (from main)
+site	crates/server/src/lib.rs:400	server::pem_blocks::{closure#0}	<str as std::string::ToString>::to_string	GROW	VIOLATION (from main)
+site	crates/server/src/lib.rs:380	server::base64	<&u8 as std::ops::Sub<u8>>::sub	O1	ok
+site	crates/server/src/lib.rs:381	server::base64	<&u8 as std::ops::Sub<u8>>::sub	O1	ok
+site	crates/server/src/lib.rs:382	server::base64	<&u8 as std::ops::Sub<u8>>::sub	O1	ok
+site	crates/server/src/lib.rs:371	server::base64	<std::iter::Enumerate<std::slice::Chunks<'_, u8>> as std::iter::IntoIterator>::into_iter	O1	ok
+site	crates/server/src/lib.rs:371	server::base64	<std::iter::Enumerate<std::slice::Chunks<'_, u8>> as std::iter::Iterator>::next	O1	ok
+site	crates/server/src/lib.rs:373	server::base64	<std::iter::Rev<std::slice::Iter<'_, u8>> as std::iter::Iterator>::take_while	O1	ok
+site	crates/server/src/lib.rs:373	server::base64	<std::iter::TakeWhile<std::iter::Rev<std::slice::Iter<'_, u8>>, {closure@server}}> as std::iter::Iterator>::count	LINEAR	ok
+site	crates/server/src/lib.rs:371	server::base64	<std::slice::Chunks<'_, u8> as std::iter::Iterator>::enumerate	O1	ok
+site	crates/server/src/lib.rs:378	server::base64	<std::slice::Iter<'_, u8> as std::iter::Iterator>::next	O1	ok
+site	crates/server/src/lib.rs:373	server::base64	<std::slice::Iter<'_, u8> as std::iter::Iterator>::rev	O1	ok
+site	crates/server/src/lib.rs:393	server::base64	core::num::<impl u32>::to_be_bytes	O1	ok
+site	crates/server/src/lib.rs:371	server::base64	core::slice::<impl [u8]>::chunks	O1	ok
+site	crates/server/src/lib.rs:373	server::base64	core::slice::<impl [u8]>::iter	O1	ok
+site	crates/server/src/lib.rs:378	server::base64	core::slice::index::<impl std::ops::Index<std::ops::RangeTo<usize>> for [u8]>::index	O1	ok
+site	crates/server/src/lib.rs:378	server::base64	core::slice::iter::<impl std::iter::IntoIterator for &[u8]>::into_iter	O1	ok
+site	crates/server/src/lib.rs:393	server::base64	std::array::<impl std::ops::Index<std::ops::Range<usize>> for [u8; 4]>::index	O1	ok
+site	crates/server/src/lib.rs:393	server::base64	std::vec::Vec::extend_from_slice	GROW	VIOLATION (from main)
+site	crates/server/src/lib.rs:370	server::base64	std::vec::Vec::with_capacity	O1	ok
+loop	server::base64	3	(from main)	LOOP
+site	crates/server/src/lib.rs:406	server::pem_blocks::{closure#3}	core::str::<impl str>::strip_suffix	O1	ok
+site	crates/server/src/lib.rs:406	server::pem_blocks::{closure#2}	core::str::<impl str>::strip_suffix	O1	ok
+site	crates/server/src/main.rs:28	server::main::{closure#2}::{closure#0}	core::fmt::rt::Argument::new_display	O1	ok
+site	crates/server/src/main.rs:28	server::main::{closure#2}::{closure#0}	core::fmt::rt::Argument::new_display	O1	ok
+site	/rustc/48a229ceaefd4985c50990b14116b6d856af0985/library/alloc/src/macros.rs:114	server::main::{closure#2}::{closure#0}	std::fmt::Arguments::new	O1	ok
+site	/rustc/48a229ceaefd4985c50990b14116b6d856af0985/library/alloc/src/macros.rs:114	server::main::{closure#2}::{closure#0}	std::fmt::format	GROW	VIOLATION (from main)
+site	/rustc/48a229ceaefd4985c50990b14116b6d856af0985/library/alloc/src/macros.rs:114	server::main::{closure#2}::{closure#0}	std::fmt::format	INDIRECT	VIOLATION (from main)
+site	/rustc/48a229ceaefd4985c50990b14116b6d856af0985/library/alloc/src/macros.rs:113	server::main::{closure#2}::{closure#0}	std::hint::must_use	O1	ok
+site	crates/server/src/main.rs:28	server::main::{closure#2}::{closure#0}	std::io::Error::kind	O1	ok
+site	crates/server/src/main.rs:20	server::main::{closure#1}	core::num::<impl u16>::from_str_radix	LINEAR	ok
+site	crates/server/src/main.rs:20	server::main::{closure#1}	std::result::Result::unwrap_or_else	O1	ok
+site	crates/server/src/main.rs:20	server::main::{closure#1}::{closure#0}	<&str as std::convert::Into<std::string::String>>::into	COPY	ok
+site	crates/server/src/main.rs:13	server::main::{closure#0}::{closure#0}	core::fmt::rt::Argument::new_display	O1	ok
+site	/rustc/48a229ceaefd4985c50990b14116b6d856af0985/library/alloc/src/macros.rs:114	server::main::{closure#0}::{closure#0}	std::fmt::Arguments::new	O1	ok
+site	/rustc/48a229ceaefd4985c50990b14116b6d856af0985/library/alloc/src/macros.rs:114	server::main::{closure#0}::{closure#0}	std::fmt::format	GROW	VIOLATION (from main)
+site	/rustc/48a229ceaefd4985c50990b14116b6d856af0985/library/alloc/src/macros.rs:114	server::main::{closure#0}::{closure#0}	std::fmt::format	INDIRECT	VIOLATION (from main)
+site	/rustc/48a229ceaefd4985c50990b14116b6d856af0985/library/alloc/src/macros.rs:113	server::main::{closure#0}::{closure#0}	std::hint::must_use	O1	ok
 open ledger	quic::avl::join2::<std::vec::Vec<u8>>	drop std::option::Option<std::boxed::Box<quic::avl::Node<std::vec::Vec<u8, std::alloc::Global>>, std::alloc::Global>>	DROP	1	?	?
 open ledger	quic::avl::pop_min::<std::vec::Vec<u8>>	drop std::option::Option<std::boxed::Box<quic::avl::Node<std::vec::Vec<u8, std::alloc::Global>>, std::alloc::Global>>	DROP	1	?	?

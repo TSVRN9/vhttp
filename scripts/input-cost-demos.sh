@@ -39,7 +39,7 @@ dump() {
     rm -rf "$1"
     mkdir -p "$1"
     cargo clean --release -q -p fx_lib -p fx_shell --manifest-path "$tmp/fx/Cargo.toml" --target-dir "$td/build"
-    RUSTC_WORKSPACE_WRAPPER=$driver RUSTC_BOOTSTRAP=1 CT_CRATES=${2:-fx_lib,fx_shell,x} CT_ENCODE_MIR=${3-fx_lib} \
+    RUSTC_WORKSPACE_WRAPPER=$driver RUSTC_BOOTSTRAP=1 CT_CRATES=${2:-fx_lib,fx_shell,x} CT_ENCODE_MIR=${3-fx_lib,fx_shell} \
         CT_OUT=$1 nice cargo build --release --locked -q -j 2 -p fx_shell --manifest-path "$tmp/fx/Cargo.toml" \
         --target-dir "$td/build" 2> "$1.log" || { cat "$1.log" >&2; die "fixture dump build failed"; }
     # a binary `x` (some demos add one) is dumped beside the libs: into <out>/bin, as input-cost.sh dumps the server
@@ -571,6 +571,16 @@ e_retry() { gen src/bin/x.rs 'fn main() {
     }
 }'; }
 demo "retry: the binary loops around run" event-loop 'x::main -> fx_shell::run' e_retry
+e_mainloop() { gen src/bin/x.rs 'fn main() {
+    let s = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let mut seen: Vec<usize> = Vec::new();
+    let mut buf = [0u8; 1500];
+    loop {
+        let (n, _) = s.recv_from(&mut buf).unwrap();
+        seen.push(n);
+    }
+}'; }
+demo "a datagram loop in main that touches no root (main walked like run)" main-walk 'GROW: x::main calls std::vec::Vec::push' e_mainloop
 demo "a binary whose main does not reach run" main-run 'does not reach fx_shell::run' gen src/bin/x.rs 'fn main() {}'
 bin=
 demo "serve: a lib fn loops around run" event-loop 'fx_shell::serve -> fx_shell::run' app "$L" 'pub fn serve() -> std::io::Result<()> {
@@ -662,6 +672,8 @@ demo "a raised count" ledger-raised 'count raised from 1 to 2' e_raise
 demo "a count that is not the tree's" ledger-count 'count 1, but the tree has 2' ins on_wake 'self.v.push(2);'
 demo "an owner that is a merged phase" ledger-merged 'owner 9b1 is a merged phase' \
     sub tools/input-cost-open.txt "s/${TAB}9b4${TAB}/${TAB}9b1${TAB}/"
+demo "owner startup on a line the walk from main does not find" ledger-startup 'owner `startup` is only for' \
+    sub tools/input-cost-open.txt "s/${TAB}9b4${TAB}/${TAB}startup${TAB}/"
 demo "an owner that is not a phase" ledger-owner 'owner zz is not a phase' sub tools/input-cost-open.txt "s/${TAB}9b4${TAB}/${TAB}zz${TAB}/"
 demo "a 9b4 line whose reason names no task" ledger-task "a 9b4 line's reason names its owning task" \
     sub tools/input-cost-open.txt 's/Task 3:/task three:/'

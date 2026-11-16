@@ -198,3 +198,126 @@ SHIFT std::vec::Vec::drain
 SHIFT std::vec::Vec::insert
 SHIFT std::vec::Vec::remove
 SHIFT std::vec::Vec::split_off
+COPY <&str as std::convert::Into<std::string::String>>::into
+GROW <std::io::Error as std::string::ToString>::to_string
+GROW <std::iter::Map<std::str::Split<'_, char>, {closure@crates/server/src/main.rs}> as std::iter::Iterator>::collect
+GROW <str as std::string::ToString>::to_string
+GROW std::fmt::format
+GROW std::fmt::format::format_inner
+GROW std::fs::read
+GROW std::fs::read::inner
+LINEAR <std::io::Error as std::fmt::Display>::fmt
+LINEAR <std::iter::TakeWhile<std::iter::Rev<std::slice::Iter<'_, u8>>, {closure@server}}> as std::iter::Iterator>::count
+LINEAR <std::option::Option<&u8> as std::cmp::PartialEq>::eq
+LINEAR <std::option::Option<(&[u8], &[u8])> as std::cmp::PartialEq>::ne
+LINEAR <std::slice::Iter<'_, u8> as std::iter::Iterator>::fold
+LINEAR <std::slice::Windows<'_, u8> as std::iter::Iterator>::any
+LINEAR <std::string::String as std::cmp::PartialEq<&str>>::ne
+LINEAR <std::sys::stdio::unix::Stderr as std::io::Write>::write
+LINEAR core::net::parser::<impl std::str::FromStr for std::net::SocketAddr>::from_str
+LINEAR core::num::<impl u16>::from_str_radix
+LINEAR core::slice::memchr::memchr_aligned
+LINEAR core::str::traits::<impl std::cmp::PartialEq for str>::eq
+LINEAR std::array::equality::<impl std::cmp::PartialEq<[u8; 1]> for &[u8]>::ne
+LINEAR std::array::equality::<impl std::cmp::PartialEq<[u8; 65]> for &[u8]>::eq
+LINEAR std::cmp::impls::<impl std::cmp::PartialEq for &[u8]>::eq
+LINEAR std::cmp::impls::<impl std::cmp::PartialEq for &[u8]>::ne
+LINEAR std::cmp::impls::<impl std::cmp::PartialEq<&mut std::string::String> for &str>::eq
+LINEAR std::fmt::write
+LINEAR std::intrinsics::compare_bytes
+LINEAR std::str::from_utf8
+O1 <&[u8] as std::convert::TryInto<[u8; 32]>>::try_into
+O1 <&u8 as std::ops::Sub<u8>>::sub
+O1 <std::env::Args as std::iter::Iterator>::next
+O1 <std::env::Args as std::iter::Iterator>::skip
+O1 <std::iter::Enumerate<std::slice::Chunks<'_, u8>> as std::iter::IntoIterator>::into_iter
+O1 <std::iter::Enumerate<std::slice::Chunks<'_, u8>> as std::iter::Iterator>::next
+O1 <std::iter::Rev<std::slice::Iter<'_, u8>> as std::iter::Iterator>::take_while
+O1 <std::iter::Skip<std::env::Args> as std::iter::Iterator>::next
+O1 <std::option::Option<(&[u8], &[u8])> as std::ops::FromResidual<std::option::Option<std::convert::Infallible>>>::from_residual
+O1 <std::option::Option<(&[u8], &[u8])> as std::ops::Try>::branch
+O1 <std::option::Option<(&u8, &[u8])> as std::ops::Try>::branch
+O1 <std::result::Result<&str, std::string::String> as std::ops::Try>::branch
+O1 <std::result::Result<(&[u8], &[u8]), std::string::String> as std::ops::Try>::branch
+O1 <std::result::Result<(tls::config::SigningKey, [u8; 65]), &str> as std::ops::Try>::branch
+O1 <std::result::Result<[u8; 32], std::string::String> as std::ops::FromResidual<std::result::Result<std::convert::Infallible, std::string::String>>>::from_residual
+O1 <std::result::Result<[u8; 32], std::string::String> as std::ops::Try>::branch
+O1 <std::result::Result<std::net::UdpSocket, std::io::Error> as std::ops::FromResidual<std::result::Result<std::convert::Infallible, std::io::Error>>>::from_residual
+O1 <std::result::Result<std::net::UdpSocket, std::io::Error> as std::ops::Try>::branch
+O1 <std::result::Result<std::vec::Vec<(std::string::String, std::vec::Vec<u8>)>, std::string::String> as std::ops::FromResidual<std::result::Result<std::convert::Infallible, std::string::String>>>::from_residual
+O1 <std::result::Result<std::vec::Vec<(std::string::String, std::vec::Vec<u8>)>, std::string::String> as std::ops::Try>::branch
+O1 <std::result::Result<std::vec::Vec<u8>, std::string::String> as std::ops::Try>::branch
+O1 <std::result::Result<tls::config::ServerConfig, std::string::String> as std::ops::FromResidual<std::result::Result<std::convert::Infallible, &str>>>::from_residual
+O1 <std::result::Result<tls::config::ServerConfig, std::string::String> as std::ops::FromResidual<std::result::Result<std::convert::Infallible, std::string::String>>>::from_residual
+O1 <std::slice::Chunks<'_, u8> as std::iter::Iterator>::enumerate
+O1 <std::slice::Iter<'_, u8> as std::iter::Iterator>::next
+O1 <std::slice::Iter<'_, u8> as std::iter::Iterator>::rev
+O1 <std::str::Lines<'_> as std::iter::IntoIterator>::into_iter
+O1 <std::str::Lines<'_> as std::iter::Iterator>::next
+O1 <std::str::Split<'_, char> as std::iter::Iterator>::map
+O1 <std::string::String as std::ops::Deref>::deref
+O1 <std::vec::IntoIter<(std::string::String, std::vec::Vec<u8>)> as std::iter::Iterator>::next
+O1 <std::vec::Vec<(std::string::String, std::vec::Vec<u8>)> as std::iter::IntoIterator>::into_iter
+O1 <std::vec::Vec<(std::string::String, std::vec::Vec<u8>)> as std::ops::Index<usize>>::index
+O1 core::io::error::os_functions::set_functions::set_functions_inner
+O1 core::num::<impl u16>::to_be
+O1 core::num::<impl u32>::to_be_bytes
+O1 core::num::from_ascii_radix_panic
+O1 core::slice::<impl [u8]>::chunks
+O1 core::slice::<impl [u8]>::first
+O1 core::slice::<impl [u8]>::is_empty
+O1 core::slice::<impl [u8]>::iter
+O1 core::slice::<impl [u8]>::split_at
+O1 core::slice::<impl [u8]>::split_at_checked
+O1 core::slice::<impl [u8]>::split_first
+O1 core::slice::<impl [u8]>::windows
+O1 core::slice::index::<impl std::ops::Index<std::ops::RangeTo<usize>> for [u8]>::index
+O1 core::slice::iter::<impl std::iter::IntoIterator for &[u8]>::into_iter
+O1 core::str::<impl str>::as_bytes
+O1 core::str::<impl str>::is_empty
+O1 core::str::<impl str>::lines
+O1 core::str::<impl str>::parse
+O1 core::str::<impl str>::split
+O1 core::str::<impl str>::starts_with
+O1 core::str::<impl str>::strip_prefix
+O1 core::str::<impl str>::strip_suffix
+O1 core::str::<impl str>::trim
+O1 libc::unix::close
+O1 libc::unix::fcntl
+O1 libc::unix::linux_like::bind
+O1 libc::unix::setsockopt
+O1 libc::unix::socket
+O1 std::array::<impl std::ops::Index<std::ops::Range<usize>> for [u8; 4]>::index
+O1 std::array::<impl std::ops::Index<std::ops::RangeFull> for [u8; 0]>::index
+O1 std::env::args
+O1 std::hint::must_use
+O1 std::intrinsics::assert_inhabited
+O1 std::intrinsics::assert_zero_valid
+O1 std::intrinsics::atomic_load
+O1 std::intrinsics::bswap
+O1 std::io::error::<impl std::io::Error>::last_os_error
+O1 std::mem::size_of
+O1 std::mem::take
+O1 std::mem::zeroed
+O1 std::net::Ipv6Addr::octets
+O1 std::net::SocketAddrV6::flowinfo
+O1 std::net::SocketAddrV6::ip
+O1 std::net::SocketAddrV6::port
+O1 std::net::SocketAddrV6::scope_id
+O1 std::net::UdpSocket::bind
+O1 std::option::Option::and_then
+O1 std::option::Option::ok_or
+O1 std::option::Option::ok_or_else
+O1 std::option::Option::unwrap_or_else
+O1 std::option::expect_failed
+O1 std::os::fd::net::<impl std::os::fd::AsRawFd for std::net::UdpSocket>::as_raw_fd
+O1 std::os::fd::net::<impl std::os::fd::FromRawFd for std::net::UdpSocket>::from_raw_fd
+O1 std::process::abort
+O1 std::process::exit
+O1 std::result::Result::and_then
+O1 std::result::Result::map_err
+O1 std::result::Result::unwrap_or_else
+O1 std::result::unwrap_failed
+O1 std::string::String::as_str
+O1 std::sys::io::error::unix::errno_location
+O1 std::sys::net::connection::socket::UdpSocket::bind::inner

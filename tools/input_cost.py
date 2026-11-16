@@ -75,7 +75,10 @@ binding symbols or registering handlers are deps-gate's allow-list's to review.
 
 One event loop: no workspace loop outside run (lib and startup code, and the server binary walked from its main, from
 the binary's own dump in DIR/bin) calls run, a root or Server::new directly or through anything that reaches them,
-and the binary's main reaches run.
+and the binary's main reaches run. The binary's main is also walked like run's subtree: every instance it reaches
+outside run (run is not entered; what the lib walk classed is not classed again) gets the same classes and loop count,
+so its loops need a loops-ledger line and its GROW/SHIFT/DROP/RCLONE/INDIRECT sites an open-ledger line. Those lines
+may have owner `startup` (once per process, not per datagram); that owner is refused on any other line.
 
 Creation-site diagnostics (extra, not the guarantee): a fn pointer or a value unsized to `dyn` made in a reached
 workspace block, unless its one use is an argument of that block's call to `Ghost::assume_new_fallback` (Verus's
@@ -134,7 +137,7 @@ structural gate (tools/cost_charge.py) checks what a budget parameter does.
 """
 import collections, hashlib, importlib.util, json, os, re, sys
 
-STD_DIGEST = '2e76c05fe759efdb204712ea8246542084cbef06631e70720d5df11ea7f9dedb'
+STD_DIGEST = '9d435a2864a49cff0d3673f9d01153729b0d01b5795e097bf22d513008ba3ab6'
 STD_CRATES = {'std', 'core', 'alloc'}
 OWNERS = {'std::vec::Vec', 'alloc::raw_vec::RawVec', 'alloc::raw_vec::RawVecInner', 'std::collections::VecDeque',
           'std::rc::Rc', 'std::sync::Arc', 'std::collections::BTreeMap', 'std::collections::LinkedList',
@@ -1121,6 +1124,124 @@ def event_loops(dd, ws, targets, skip, rule_on):
     return found
 
 
+def main_walk(bd, ws, main_id, run_key, done, std, allowed, wrappers, viol, vwhere, loops, main_keys, listing, fn):
+    """The binary's main, walked like run's subtree: every instance it reaches outside run's subtree (run is not
+    entered; instances the lib walk already classed are not classed again) gets the same classes and loop count, and its
+    violations and loops join the ledgers' current sets (their keys in `main_keys`: owner `startup` may hold them). An
+    indirect call reached here is allowed only if the lib walk reached and checked the same allowed instance (its pins
+    are checked there)."""
+    isw = lambda i: bd.ins[i]['krate'] in ws
+    nm = lambda i: norm(bd.ins[i]['name'])
+    full = lambda i: normkey(nm(i))
+    seen, wk, E = {main_id}, [main_id], {}
+    while wk:
+        i = wk.pop()
+        x = bd.ins[i]
+        if not x.get('body') or x['key'] == run_key or (isw(i) and nm(i) in done):
+            continue
+        E[i] = bd.edges(i)
+        for e in E[i]:
+            if e[1] is not None and e[1] not in seen:
+                seen.add(e[1])
+                wk.append(e[1])
+    unseen = set()
+    for i in seen:
+        x = bd.ins[i]
+        if isw(i):
+            if not x.get('body') and x['key'] != run_key:
+                R.close('bodyless-ws', 'workspace instances without a body', f'{fn}: {nm(i)}')
+            for k, c, blk, sp, extra in E.get(i, []):
+                if k == 'Unresolved':
+                    R.close('unresolved', 'unresolved calls', f'{fn}: {nm(i)} {sp[0]}:{sp[1]}: {extra}')
+        else:
+            if any(e[0] == 'Unresolved' for e in E.get(i, [])) or (
+                    not x.get('body') and x['key'] not in INTRINSIC_NOCALL and
+                    any(bd.has_ptr(t, deep=True) for t in x['fn_sig']['inputs_and_output'][:-1])):
+                if full(i) not in allowed:
+                    unseen.add(i)
+            if not x.get('body') and std.get(x['key']) is None:
+                R.close('bodyless-std', 'body-less non-workspace keys not in the std table', x['key'])
+                listing.append(f'bodyless\t{x["key"]}\tUNCLASSIFIED\t(from main)')
+    memo = {}
+
+    def closure(c):
+        if c in memo:
+            return memo[c]
+        reent, glue, loopy, ind, sn, w2 = set(), set(), False, set(), {c}, [c]
+        while w2:
+            y = w2.pop()
+            yi = bd.ins[y]
+            if yi['key'] == 'std::ptr::drop_glue' and kind_of(yi) == 'Shim':
+                cl = bd.drop_class(bd.deref(yi['fn_sig']['inputs_and_output'][0]))
+                if cl:
+                    glue.add(cl)
+            if y in unseen:
+                ind.add(y)
+            if y not in E:
+                continue
+            loopy = loopy or bool(bd.back_edges(y))
+            for e in E[y]:
+                z = e[1]
+                if z is None:
+                    continue
+                if isw(z):
+                    reent.add(z)
+                elif z not in sn:
+                    sn.add(z)
+                    w2.append(z)
+        memo[c] = (reent, glue, loopy, ind)
+        return memo[c]
+    for i in sorted(seen):
+        x = bd.ins[i]
+        if not isw(i) or i not in E:
+            continue
+        sites, stdl = collections.defaultdict(list), 0
+        for kind, c, n, sp, extra in E[i]:
+            at = f'{sp[0]}:{sp[1]}'
+            if kind == 'Drop':
+                cls_ = {bd.drop_class(extra)} | closure(c)[1]
+                if closure(c)[3]:
+                    cls_.add('INDIRECT')
+                for cl in cls_ - {None}:
+                    sites[(f'drop {bd.tyname(extra)}', cl)].append(at)
+            elif kind == 'Call' and not isw(c) and kind_of(bd.ins[c]) != 'Virtual':
+                ci = bd.ins[c]
+                cls = std.get(ci['key'])
+                if cls is None:
+                    R.close('unclassified', 'unclassified std keys', ci['key'])
+                    listing.append(f'unclassified\t{ci["key"]}\t{nm(i)}\t{at}\t(from main)')
+                    continue
+                last = re.sub(r'.*::', '', ci['key'])
+                sig = ci['fn_sig']['inputs_and_output'][:-1]
+                if last in CLONE_NAMES and any(bd.recursive(bd.deref(t)) for t in sig):
+                    cls = 'RCLONE'
+                elif cls == 'LDROP':
+                    t0 = bd.deref(sig[0]) if sig else None
+                    tag, v = bd.rigid(t0) if t0 is not None else (None, None)
+                    el = bd.targs(v)[0] if tag == 'Adt' and bd.adt_name(t0) == 'std::vec::Vec' and bd.targs(v) else None
+                    cls = 'LDROP' if el is None else ('DROP' if bd.recursive(el) else ('LDROP' if bd.needs_drop(el) else 'O1'))
+                reent, glue, loopy, ind = closure(c)
+                for cl in {cls} | glue | ({'INDIRECT'} if ind else set()):
+                    sites[(ci['key'], cl)].append(at)
+                if reent and loopy:
+                    stdl += 1
+        path = bd.defname.get(i, nm(i))
+        for (callee, cl), at in sorted(sites.items()):
+            ok = cl in ('O1', 'COPY', 'LINEAR', 'LDROP') or (cl, path) in wrappers
+            for w in at:
+                listing.append(f'site\t{w}\t{nm(i)}\t{callee}\t{cl}\t{"ok" if ok else "VIOLATION (from main)"}')
+            if not ok:
+                k = (nm(i), callee, cl)
+                viol[k] += len(at)
+                vwhere[k] += at
+                main_keys.add(k)
+        n = len(bd.back_edges(i)) + stdl + (1 if any(e[1] == i for e in E[i]) else 0)
+        if n:
+            loops[nm(i)] = loops.get(nm(i), 0) + n
+            main_keys.add((nm(i),))
+            listing.append(f'loop\t{nm(i)}\t{n}\t(from main)\tLOOP')
+
+
 def run(opts):
     root = os.path.abspath(opts['--src'])
     if '--bin' not in opts and '--std-digest' not in opts and R.on('bin-required'):
@@ -1395,7 +1516,7 @@ def run(opts):
         if not isws(i) and not x.get('body') and x['key'] not in INTRINSIC_NOCALL and R.on('bodyless-ptr') and \
                 any(d.has_ptr(t, deep=True) for t in x['fn_sig']['inputs_and_output'][:-1]):
             indirect.setdefault(i, []).append('a body-less fn whose arguments carry a fn pointer or dyn value')
-    unallowed, erased = set(), {}
+    unallowed, erased, allowed_checked = set(), {}, set()
     wsname = re.compile(r'(?<![\w:])(%s)::|\{closure@crates/' % '|'.join(map(re.escape, sorted(ws))))
     full = lambda i: normkey(norm(d.ins[i]['name']))
     for i, whys in sorted(indirect.items()):
@@ -1441,6 +1562,7 @@ def run(opts):
                 R.fail('indirect-body', f'{opts["--std"]}:{ln}: the body of INDIRECT {fn_} has digest {body}, not '
                                         f'{wbody}: its code changed (re-review the allowance, then set the body pin)')
             listing.append(f'indirect-allowed\t{fn_}\t{"; ".join(sorted(set(whys)))}\tpin {pin} body {body}\t{targets}')
+            allowed_checked.add(fn_)
         else:
             unallowed.add(i)
             listing.append(f'indirect\t{fn_}\t{"; ".join(sorted(set(whys)))}\tpin {pin} body {body}')
@@ -1722,6 +1844,7 @@ def run(opts):
     # may call run, a root or Server::new, directly or through anything that reaches them; and the binary's main must
     # reach run. The binary's dump (DIR/bin) is walked from main for both.
     targets = set(roots) | {f'{shell}::run', f'{shell}::Server::new'}
+    main_keys = set()  # ledger keys found only by the walk from the binary's main (startup code)
     if R.on('event-loop'):
         for who, ck, at in event_loops(d, ws, targets, {f'{shell}::run'}, R.on):
             R.close('event-loop', f'event loops outside {shell}::run (a loop around run, a root or Server::new)',
@@ -1749,6 +1872,9 @@ def run(opts):
             for who, ck, at in event_loops(bd, bws, targets, {f'{shell}::run'}, R.on):
                 R.close('event-loop', f'event loops outside {shell}::run (a loop around run, a root or Server::new)',
                         f'{fn}: {who} -> {ck} at {at}')
+        if R.on('main-walk'):
+            main_walk(bd, bws, mains[0], f'{shell}::run', {name(i) for i in wsi} | {name(run_id)}, std, allowed_checked,
+                      wrappers, viol, vwhere, loops, main_keys, listing, fn)
 
     # ---- the ledgers
     phases = roadmap(root)
@@ -1760,7 +1886,11 @@ def run(opts):
         old = ledger(oldp, nc, what) if oldp else None
         tab = '\t'
         for k, (cnt, owner, reason, ln) in sorted(led.items()):
-            if owner not in phases:
+            if owner == 'startup' and R.on('ledger-startup'):
+                if k not in main_keys:
+                    R.fail('ledger-startup', f'{path}:{ln}: owner `startup` is only for a site or loop the walk from '
+                                             f'the binary\'s main reaches outside run\'s subtree: {tab.join(k)}')
+            elif owner not in phases:
                 R.fail('ledger-owner', f'{path}:{ln}: owner {owner} is not a phase of docs/roadmap.md')
             elif phases[owner] == 'merged':
                 R.fail('ledger-merged', f'{path}:{ln}: owner {owner} is a merged phase (the site outlived its owner)')

@@ -50,7 +50,7 @@ if [ "$fresh" -eq 0 ]; then
     # shellcheck disable=SC2086 # $pkgs is the word list `-p a -p b ..`
     RUSTC_WORKSPACE_WRAPPER=$driver RUSTC_BOOTSTRAP=1 CT_CRATES=$libs CT_ENCODE_MIR=$libs CT_OUT=$out \
         nice cargo build --release --locked -q -j 2 $pkgs --target-dir "$td" || fail "library dump build failed"
-    RUSTC_WORKSPACE_WRAPPER=$driver RUSTC_BOOTSTRAP=1 CT_CRATES=server CT_ENCODE_MIR= CT_OUT=$out \
+    RUSTC_WORKSPACE_WRAPPER=$driver RUSTC_BOOTSTRAP=1 CT_CRATES=server CT_ENCODE_MIR=server CT_OUT=$out \
         nice cargo build --release --locked -q -j 2 -p server --lib --target-dir "$td" || fail "server dump build failed"
     # the binary (main.rs) into its own dir: same crate name, so it would overwrite the lib's dump
     mkdir -p "$out/bin"
