@@ -1,0 +1,254 @@
+//! 9b5 Task 2: the per-call cost of `QuicServer::receive` while a ClientHello with 60 KiB of transport parameters
+//! arrives one CRYPTO byte per datagram (spec "Test plan", TP; D13). A per-thread counting allocator measures each
+//! input call on its own (9b2's crates/quic/tests/input_cost.rs design). Per call: no `realloc`, and requested bytes
+//! at most `COST_A·d + COST_B` (`d` the datagram's bytes), plus crates/tls/tests/stream_cost.rs's `CH_BITMAP_BYTES`
+//! in the call that delivers the ClientHello's first body byte and `K_FL_BYTES` in the call that completes it, but for
+//! one queue buffer of a call (`per_call_ok`). Allocation counts and bytes only, no wall time (F11). Task 13 rewrites
+//! this file for the merged APIs (F11).
+#![allow(dead_code)]
+#[path = "../../quic/tests/common/mod.rs"]
+mod qc;
+#[path = "../../tls/tests/common/mod.rs"]
+mod tc;
+
+use quic::datagram::OutPacket;
+use quic::frame::Frame;
+use quic::lifecycle::Phase;
+use quic::payload::PacketKind;
+use quic::protect::protect;
+use quictls::keys::initial_keys;
+use quictls::server::*;
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::cell::Cell;
+
+struct Counting;
+
+// alloc, alloc_zeroed, realloc, dealloc calls; requested bytes (alloc sizes and realloc new sizes); the largest single
+// request since `call` reset it
+thread_local! {
+    static K: Cell<[usize; 6]> = const { Cell::new([0; 6]) };
+}
+
+fn bump(i: usize, bytes: usize) {
+    let _ = K.try_with(|k| {
+        let mut v = k.get();
+        v[i] += 1;
+        v[4] += bytes;
+        v[5] = v[5].max(bytes);
+        k.set(v)
+    });
+}
+
+unsafe impl GlobalAlloc for Counting {
+    unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+        bump(0, l.size());
+        System.alloc(l)
+    }
+    unsafe fn alloc_zeroed(&self, l: Layout) -> *mut u8 {
+        bump(1, l.size());
+        System.alloc_zeroed(l)
+    }
+    unsafe fn realloc(&self, p: *mut u8, l: Layout, n: usize) -> *mut u8 {
+        bump(2, n);
+        System.realloc(p, l, n)
+    }
+    unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
+        bump(3, 0);
+        System.dealloc(p, l)
+    }
+}
+
+#[global_allocator]
+static ALLOC: Counting = Counting;
+
+/// `A` for this binary (Global Constraints, F26): 9b2's 8 per byte given, `COST_B = 4096` for the constant terms.
+const COST_A: usize = 8;
+const COST_B: usize = 4096;
+/// byteq's `MIN_CAP` (9b2 D4); named apart so the RFC-quantity gate, which reads constants by name, never sees it.
+const QUEUE_MIN_CAP: usize = 64;
+/// crates/tls/tests/stream_cost.rs's allowances (the 1024-word bitmap, D8; the flight, D11).
+const CH_BITMAP_BYTES: usize = 8192;
+const K_FL_BYTES: usize = 32768;
+
+/// One input call: allocator counts (`k[5]` its largest single request), the bytes it was given, its fixed allowance,
+/// the ClientHello bytes delivered so far.
+#[derive(Clone, Copy)]
+struct Call {
+    k: [usize; 6],
+    d: usize,
+    extra: usize,
+    held: usize,
+}
+
+fn budget(x: &Call) -> usize {
+    COST_A * x.d + COST_B + x.extra
+}
+
+/// 9b2's rule: one allocation of a call given bytes may exceed the budget if it can be a queue buffer, at most
+/// `3·held + MIN_CAP`.
+fn exempt(x: &Call) -> bool {
+    let b = budget(x);
+    x.k[4] > b && x.d > 0 && x.k[4] - x.k[5] <= b && x.k[5] <= 3 * x.held + QUEUE_MIN_CAP
+}
+
+fn exempt_cap(peak: usize) -> usize {
+    2 * (peak / QUEUE_MIN_CAP).max(1).ilog2() as usize + 4
+}
+
+fn per_call_ok(name: &str, c: &[Call]) -> Vec<String> {
+    let mut f = Vec::new();
+    let re: Vec<_> = c.iter().enumerate().filter(|(_, x)| x.k[2] != 0).collect();
+    if let Some((i, x)) = re.iter().max_by_key(|(_, x)| (x.k[2], x.k[4])) {
+        f.push(format!(
+            "{name}: {} calls realloc, {} reallocs in all (worst: call {i}, {} reallocs, {} bytes for d = {})",
+            re.len(),
+            c.iter().map(|x| x.k[2]).sum::<usize>(),
+            x.k[2],
+            x.k[4],
+            x.d
+        ));
+    }
+    let peak = c.iter().map(|x| x.held).max().unwrap_or(0);
+    let ex = c.iter().filter(|x| exempt(x)).count();
+    if ex > exempt_cap(peak) {
+        f.push(format!("{name}: {ex} calls excused as queue buffers, more than {} (peak {peak})", exempt_cap(peak)));
+    }
+    let over: Vec<_> = c.iter().enumerate().filter(|(_, x)| x.k[4] > budget(x) && !exempt(x)).collect();
+    if let Some((i, x)) = over.iter().max_by_key(|(_, x)| x.k[4] - budget(x)) {
+        f.push(format!(
+            "{name}: {} calls over the per-call budget (worst: call {i}, {} bytes for d = {}, budget {}, largest single \
+             {}, {} held)",
+            over.len(),
+            x.k[4],
+            x.d,
+            budget(x),
+            x.k[5],
+            x.held
+        ));
+    }
+    f
+}
+
+fn summary(name: &str, c: &[Call]) {
+    let k = c.iter().fold([0; 5], |a, x| [0, 1, 2, 3, 4].map(|i| a[i] + x.k[i]));
+    let (wi, w) = c.iter().enumerate().max_by_key(|(_, x)| x.k[4]).unwrap();
+    eprintln!(
+        "{name}: calls {} bytes {} alloc {} alloc_zeroed {} realloc {} dealloc {} largest-call {} bytes (call {wi}, d = \
+         {}); last call {} bytes, {} reallocs",
+        c.len(),
+        k[4],
+        k[0],
+        k[1],
+        k[2],
+        k[3],
+        w.k[4],
+        w.d,
+        c.last().unwrap().k[4],
+        c.last().unwrap().k[2]
+    );
+}
+
+/// A 1200-byte client Initial to S1 from C1 carrying CRYPTO byte `b` at `offset`, pn length 4; `pad` is the padding
+/// guess, corrected in place.
+fn pkt(pn: u64, offset: u64, b: u8, pad: &mut usize) -> Vec<u8> {
+    let k = initial_keys(&qc::S1).rx;
+    loop {
+        let p = OutPacket {
+            kind: PacketKind::Initial,
+            dcid: qc::S1.to_vec(),
+            scid: qc::C1.to_vec(),
+            pn,
+            pn_len: 4,
+            frames: vec![Frame::Crypto { offset, data: vec![b] }],
+            padding: *pad,
+            spin: false,
+        };
+        let mut v = Vec::new();
+        protect(&p, &k, &mut v);
+        match v.len() {
+            1200 => return v,
+            n if n > 1200 => *pad -= n - 1200,
+            n => *pad += 1200 - n,
+        }
+    }
+}
+
+/// The client's transport parameters: `initial_source_connection_id` C1, `active_connection_id_limit` 4, then
+/// `n` unknown parameters of 4 bytes each (IDs 0x40.., two-byte varints, one value byte).
+fn tp(n: usize) -> Vec<u8> {
+    let mut v = qc::hex("0f08c1c1c1c1c1c1c1c1 0e0104");
+    for k in 0..n {
+        let id = 0x4000 | (0x40 + k) as u16;
+        v.extend(id.to_be_bytes());
+        v.extend([1, k as u8]);
+    }
+    v
+}
+
+/// `h3_ch` with one P-256 share and transport parameters `tp`.
+fn ch(tp: Vec<u8>) -> Vec<u8> {
+    tc::h3_ch(&[(0x17, tc::P256_SHARE.to_vec())], |e| {
+        for (t, d) in e.iter_mut() {
+            if *t == 0x39 {
+                *d = tp.clone();
+            }
+        }
+    })
+}
+
+/// `ch` fed one CRYPTO byte per 1200-byte datagram through `QuicServer`, each call measured: the first is `accept`,
+/// the rest `receive`. Returns the calls and the server.
+fn bytewise(ch: &[u8]) -> (Vec<Call>, QuicServer<'static>) {
+    let cfg: &'static _ = Box::leak(Box::new(tc::ecdsa_cfg()));
+    let r = Rand { conn: qc::rnd(1), refeed: qc::rnd(51), complete: qc::rnd(101), tls: [1; 96] };
+    let mut pad = 1100;
+    let mut calls = Vec::new();
+    let mut server = None;
+    let mut app = Vec::new();
+    for (i, b) in ch.iter().enumerate() {
+        let d = pkt(i as u64, i as u64, *b, &mut pad);
+        let extra = (if i == 4 { CH_BITMAP_BYTES } else { 0 }) + if i + 1 == ch.len() { K_FL_BYTES } else { 0 };
+        let k0 = K.with(|k| {
+            let mut v = k.get();
+            v[5] = 0;
+            k.set(v);
+            v
+        });
+        match server.as_mut() {
+            None => server = Some(QuicServer::accept(cfg, &d, 0, 0, &r, &qc::ltp(), &mut app).expect("accepted")),
+            Some(s) => s.receive(&d, 0, 0, &r, &mut app),
+        }
+        let k1 = K.with(|k| k.get());
+        calls.push(Call {
+            k: [0, 1, 2, 3, 4, 5].map(|i| if i == 5 { k1[5] } else { k1[i] - k0[i] }),
+            d: d.len(),
+            extra,
+            held: i + 1,
+        });
+    }
+    (calls, server.unwrap())
+}
+
+/// The handshake keys exist and the connection is open: the ClientHello completed into the flight.
+fn assert_flight(s: &QuicServer) {
+    assert_eq!(s.key_slots(), [true, true, true]);
+    assert_eq!(s.conn().phase(), Phase::Open);
+}
+
+#[test]
+#[ignore = "9b5: fails today, on_params parses the 60 KiB of parameters in the completing call, and 9b2's CRYPTO \
+            buffers realloc per byte until 9b2 merges (F11); un-ignored by Task 17"]
+fn tp_bytewise() {
+    let (c, s) = bytewise(&ch(tp(0)));
+    assert_flight(&s);
+    summary("base (16-byte TP) bytewise", &c);
+    let n = 60 * 1024 / 4;
+    let m = ch(tp(n));
+    assert!(m.len() <= 4 + 65_536, "{} bytes", m.len());
+    let (c, s) = bytewise(&m);
+    assert_flight(&s);
+    let name = format!("60 KiB TP ({n} unknown IDs, {}-byte ClientHello) bytewise", m.len());
+    summary(&name, &c);
+    let fails = per_call_ok(&name, &c);
+    assert!(fails.is_empty(), "{fails:#?}");
+}
