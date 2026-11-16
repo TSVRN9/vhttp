@@ -1,4 +1,4 @@
-# scripts/input-cost.sh --list on the real tree at 797be1a plus the main walk (crates/ identical to main a293f81),
+# scripts/input-cost.sh --list on the real tree at b1c282f plus the std-row review fixes (crates/ identical to main a293f81),
 # ledgers seeded (9b4 Task 2): every site (file:line, caller, callee, class, status), loop, re-entry, body-less key and
 # indirect call; RCA evidence for docs/rca/2026-11-14-remaining-costs.md. The gate's verdict on that tree (stderr):
 #   input-cost: fail closed: 1 body-less third-party growth (its body cannot be seen) (<std::vec::Vec<u8> as vest_lib::core::exec::output::OutputBuf>::write_byte (GROW))
@@ -2493,16 +2493,16 @@ site	crates/server/src/main.rs:29	server::main	<std::vec::Vec<u8> as std::ops::D
 site	crates/server/src/main.rs:29	server::main	<std::vec::Vec<u8> as std::ops::Deref>::deref	O1	ok
 site	crates/server/src/main.rs:10	server::main	<str as std::string::ToString>::to_string	GROW	VIOLATION (from main)
 site	crates/server/src/main.rs:23	server::main	core::fmt::rt::Argument::new_display	O1	ok
-site	crates/server/src/main.rs:30	server::main	core::str::<impl str>::parse	O1	ok
+site	crates/server/src/main.rs:30	server::main	core::str::<impl str>::parse	LINEAR	ok
 site	crates/server/src/main.rs:18	server::main	core::str::<impl str>::split	INDIRECT	VIOLATION (from main)
-site	crates/server/src/main.rs:18	server::main	core::str::<impl str>::split	O1	ok
-site	crates/server/src/main.rs:23	server::main	core::str::<impl str>::starts_with	O1	ok
+site	crates/server/src/main.rs:18	server::main	core::str::<impl str>::split	LINEAR	ok
+site	crates/server/src/main.rs:23	server::main	core::str::<impl str>::starts_with	LINEAR	ok
 site	crates/server/src/main.rs:15	server::main	core::str::traits::<impl std::cmp::PartialEq for str>::eq	LINEAR	ok
 site	crates/server/src/main.rs:16	server::main	core::str::traits::<impl std::cmp::PartialEq for str>::eq	LINEAR	ok
 site	crates/server/src/main.rs:17	server::main	core::str::traits::<impl std::cmp::PartialEq for str>::eq	LINEAR	ok
 site	crates/server/src/main.rs:34	server::main	drop std::iter::Skip<std::env::Args>	LDROP	ok
 site	crates/server/src/main.rs:34	server::main	drop tls::config::ServerConfig	LDROP	ok
-site	crates/server/src/main.rs:11	server::main	std::env::args	O1	ok
+site	crates/server/src/main.rs:11	server::main	std::env::args	COPY	ok
 site	/rustc/48a229ceaefd4985c50990b14116b6d856af0985/library/alloc/src/macros.rs:114	server::main	std::fmt::Arguments::new	O1	ok
 site	/rustc/48a229ceaefd4985c50990b14116b6d856af0985/library/alloc/src/macros.rs:114	server::main	std::fmt::format	GROW	VIOLATION (from main)
 site	/rustc/48a229ceaefd4985c50990b14116b6d856af0985/library/alloc/src/macros.rs:114	server::main	std::fmt::format	INDIRECT	VIOLATION (from main)
@@ -2526,7 +2526,7 @@ site	crates/server/src/lib.rs:526	server::load_config	<std::result::Result<(tls:
 site	crates/server/src/lib.rs:526	server::load_config	<std::result::Result<[u8; 32], std::string::String> as std::ops::Try>::branch	O1	ok
 site	crates/server/src/lib.rs:512	server::load_config	<std::result::Result<std::vec::Vec<(std::string::String, std::vec::Vec<u8>)>, std::string::String> as std::ops::Try>::branch	O1	ok
 site	crates/server/src/lib.rs:521	server::load_config	<std::result::Result<std::vec::Vec<(std::string::String, std::vec::Vec<u8>)>, std::string::String> as std::ops::Try>::branch	O1	ok
-site	crates/server/src/lib.rs:526	server::load_config	<std::result::Result<tls::config::ServerConfig, std::string::String> as std::ops::FromResidual<std::result::Result<std::convert::Infallible, &str>>>::from_residual	O1	ok
+site	crates/server/src/lib.rs:526	server::load_config	<std::result::Result<tls::config::ServerConfig, std::string::String> as std::ops::FromResidual<std::result::Result<std::convert::Infallible, &str>>>::from_residual	COPY	ok
 site	crates/server/src/lib.rs:512	server::load_config	<std::result::Result<tls::config::ServerConfig, std::string::String> as std::ops::FromResidual<std::result::Result<std::convert::Infallible, std::string::String>>>::from_residual	O1	ok
 site	crates/server/src/lib.rs:521	server::load_config	<std::result::Result<tls::config::ServerConfig, std::string::String> as std::ops::FromResidual<std::result::Result<std::convert::Infallible, std::string::String>>>::from_residual	O1	ok
 site	crates/server/src/lib.rs:526	server::load_config	<std::result::Result<tls::config::ServerConfig, std::string::String> as std::ops::FromResidual<std::result::Result<std::convert::Infallible, std::string::String>>>::from_residual	O1	ok
@@ -2583,8 +2583,8 @@ site	crates/server/src/lib.rs:91	server::bind	std::net::SocketAddrV6::flowinfo	O
 site	crates/server/src/lib.rs:90	server::bind	std::net::SocketAddrV6::ip	O1	ok
 site	crates/server/src/lib.rs:89	server::bind	std::net::SocketAddrV6::port	O1	ok
 site	crates/server/src/lib.rs:92	server::bind	std::net::SocketAddrV6::scope_id	O1	ok
+site	crates/server/src/lib.rs:74	server::bind	std::net::UdpSocket::bind	GROW	VIOLATION (from main)
 site	crates/server/src/lib.rs:74	server::bind	std::net::UdpSocket::bind	INDIRECT	VIOLATION (from main)
-site	crates/server/src/lib.rs:74	server::bind	std::net::UdpSocket::bind	O1	ok
 site	crates/server/src/lib.rs:75	server::bind	std::os::fd::net::<impl std::os::fd::AsRawFd for std::net::UdpSocket>::as_raw_fd	O1	ok
 site	crates/server/src/lib.rs:83	server::bind	std::os::fd::net::<impl std::os::fd::FromRawFd for std::net::UdpSocket>::from_raw_fd	O1	ok
 site	crates/server/src/lib.rs:26	server::setopt	libc::unix::setsockopt	O1	ok
@@ -2608,16 +2608,16 @@ site	crates/server/src/lib.rs:401	server::pem_blocks	<std::result::Result<std::v
 site	crates/server/src/lib.rs:409	server::pem_blocks	<std::result::Result<std::vec::Vec<(std::string::String, std::vec::Vec<u8>)>, std::string::String> as std::ops::FromResidual<std::result::Result<std::convert::Infallible, std::string::String>>>::from_residual	O1	ok
 site	crates/server/src/lib.rs:409	server::pem_blocks	<std::result::Result<std::vec::Vec<u8>, std::string::String> as std::ops::Try>::branch	O1	ok
 site	crates/server/src/lib.rs:404	server::pem_blocks	<std::str::Lines<'_> as std::iter::IntoIterator>::into_iter	O1	ok
-site	crates/server/src/lib.rs:404	server::pem_blocks	<std::str::Lines<'_> as std::iter::Iterator>::next	O1	ok
+site	crates/server/src/lib.rs:404	server::pem_blocks	<std::str::Lines<'_> as std::iter::Iterator>::next	LINEAR	ok
 site	crates/server/src/lib.rs:409	server::pem_blocks	<std::vec::Vec<u8> as std::ops::Deref>::deref	O1	ok
 site	crates/server/src/lib.rs:407	server::pem_blocks	<str as std::string::ToString>::to_string	GROW	VIOLATION (from main)
 site	crates/server/src/lib.rs:413	server::pem_blocks	core::str::<impl str>::as_bytes	O1	ok
 site	crates/server/src/lib.rs:414	server::pem_blocks	core::str::<impl str>::is_empty	O1	ok
 site	crates/server/src/lib.rs:404	server::pem_blocks	core::str::<impl str>::lines	INDIRECT	VIOLATION (from main)
-site	crates/server/src/lib.rs:404	server::pem_blocks	core::str::<impl str>::lines	O1	ok
-site	crates/server/src/lib.rs:406	server::pem_blocks	core::str::<impl str>::strip_prefix	O1	ok
-site	crates/server/src/lib.rs:406	server::pem_blocks	core::str::<impl str>::strip_prefix	O1	ok
-site	crates/server/src/lib.rs:405	server::pem_blocks	core::str::<impl str>::trim	O1	ok
+site	crates/server/src/lib.rs:404	server::pem_blocks	core::str::<impl str>::lines	LINEAR	ok
+site	crates/server/src/lib.rs:406	server::pem_blocks	core::str::<impl str>::strip_prefix	LINEAR	ok
+site	crates/server/src/lib.rs:406	server::pem_blocks	core::str::<impl str>::strip_prefix	LINEAR	ok
+site	crates/server/src/lib.rs:405	server::pem_blocks	core::str::<impl str>::trim	LINEAR	ok
 site	crates/server/src/lib.rs:422	server::pem_blocks	drop std::vec::Vec<(std::string::String, std::vec::Vec<u8, std::alloc::Global>), std::alloc::Global>	LDROP	ok
 site	crates/server/src/lib.rs:408	server::pem_blocks	std::cmp::impls::<impl std::cmp::PartialEq<&mut std::string::String> for &str>::eq	LINEAR	ok
 site	crates/server/src/lib.rs:410	server::pem_blocks	std::mem::take	O1	ok
@@ -2732,8 +2732,8 @@ site	crates/server/src/lib.rs:393	server::base64	std::array::<impl std::ops::Ind
 site	crates/server/src/lib.rs:393	server::base64	std::vec::Vec::extend_from_slice	GROW	VIOLATION (from main)
 site	crates/server/src/lib.rs:370	server::base64	std::vec::Vec::with_capacity	O1	ok
 loop	server::base64	3	(from main)	LOOP
-site	crates/server/src/lib.rs:406	server::pem_blocks::{closure#3}	core::str::<impl str>::strip_suffix	O1	ok
-site	crates/server/src/lib.rs:406	server::pem_blocks::{closure#2}	core::str::<impl str>::strip_suffix	O1	ok
+site	crates/server/src/lib.rs:406	server::pem_blocks::{closure#3}	core::str::<impl str>::strip_suffix	LINEAR	ok
+site	crates/server/src/lib.rs:406	server::pem_blocks::{closure#2}	core::str::<impl str>::strip_suffix	LINEAR	ok
 site	crates/server/src/main.rs:28	server::main::{closure#2}::{closure#0}	core::fmt::rt::Argument::new_display	O1	ok
 site	crates/server/src/main.rs:28	server::main::{closure#2}::{closure#0}	core::fmt::rt::Argument::new_display	O1	ok
 site	/rustc/48a229ceaefd4985c50990b14116b6d856af0985/library/alloc/src/macros.rs:114	server::main::{closure#2}::{closure#0}	std::fmt::Arguments::new	O1	ok

@@ -75,3 +75,5 @@ O1 fx_vendor::tick
 INDIRECT fx_vendor::tick | targets: none-from-dump: fx_vendor's own noop or noop2 (a third-party stand-in) | pin 2c648cfbc592bc5e body 8d3eeedf1ecf14b6
 O1 fx_vendor::noop
 O1 fx_vendor::noop2
+O1 std::option::expect_failed
+O1 std::os::fd::net::<impl std::os::fd::FromRawFd for std::net::UdpSocket>::from_raw_fd

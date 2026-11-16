@@ -17,7 +17,7 @@ tool=${INPUT_COST_PY:-$root/tools/input_cost.py}
 keep=${INPUT_COST_KEEP_GOING:-}
 fx=$root/tools/gate-demos/input-cost
 # the fixture std table's digest (the real tree's is STD_DIGEST in the tool)
-fxd=6d1a3574feaaddfb93e6c42bb62b0d6338d4d080453abd933d9e03c83d2fc463
+fxd=a8195cb91a9781e4de6cb29a725c31522455de2fef0963e81880cbda22ae8e0f
 td=$root/target/input-cost-demos
 mkdir -p "$td"
 tmp=$(mktemp -d "$td/run.XXXXXX")
@@ -66,7 +66,7 @@ gate() {
 }
 # rd=1: re-derive the table digest (demos that edit the std table); nb=1: no dump (source-rule demos whose edit need not
 # compile, e.g. libc paths the fixture does not depend on); bin=1: also a plain release build, its messages passed as --bin
-rd= nb= bin= binf=
+rd= nb= bin= binf= absent=
 # off <rules>: a copy of the tool (beside a copy of acceptance.py) with each comma-separated rule switched off.
 off() {
     mkdir -p "$tmp/off"
@@ -99,6 +99,11 @@ demo() {
     if [ "$rc" -eq 0 ]; then miss "$name: the gate PASSED the bad input"; return 0; fi
     if ! printf '%s\n' "$out" | grep -F -- "$msg" > /dev/null; then
         miss "$name: failed (rc=$rc) without the reason '$msg':
+$out"
+        return 0
+    fi
+    if [ -n "$absent" ] && printf '%s\n' "$out" | grep -F -- "$absent" > /dev/null; then
+        miss "$name: the output also names '$absent', which the demo shows is accepted:
 $out"
         return 0
     fi
@@ -674,6 +679,21 @@ demo "an owner that is a merged phase" ledger-merged 'owner 9b1 is a merged phas
     sub tools/input-cost-open.txt "s/${TAB}9b4${TAB}/${TAB}9b1${TAB}/"
 demo "owner startup on a line the walk from main does not find" ledger-startup 'owner `startup` is only for' \
     sub tools/input-cost-open.txt "s/${TAB}9b4${TAB}/${TAB}startup${TAB}/"
+e_startup2() {
+    gen src/bin/x.rs 'fn main() {
+    let mut v: Vec<u8> = Vec::new();
+    v.push(1);
+    std::mem::forget(v);
+    let s = unsafe { std::os::fd::FromRawFd::from_raw_fd(3) };
+    std::mem::forget(fx_shell::run(s));
+}'
+    app tools/input-cost-open.txt "x::main${TAB}std::vec::Vec::push${TAB}GROW${TAB}1${TAB}startup${TAB}startup: once per process"
+    sub tools/input-cost-open.txt "s/^fx_shell::Server::on_wake\(${TAB}.*${TAB}\)9b4${TAB}/fx_shell::Server::on_wake\1startup${TAB}/"
+}
+absent='subtree: x::main'
+demo "owner startup: accepted on a site only main reaches, refused on a run-reachable one (one binary dump)" ledger-startup \
+    "subtree: fx_shell::Server::on_wake" e_startup2
+absent=
 demo "an owner that is not a phase" ledger-owner 'owner zz is not a phase' sub tools/input-cost-open.txt "s/${TAB}9b4${TAB}/${TAB}zz${TAB}/"
 demo "a 9b4 line whose reason names no task" ledger-task "a 9b4 line's reason names its owning task" \
     sub tools/input-cost-open.txt 's/Task 3:/task three:/'

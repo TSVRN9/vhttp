@@ -7,6 +7,7 @@
 #   COPY    allocates and copies exactly its input (O(len), no realloc);
 #   LINEAR  O(len) without allocating (compare, copy into place, iterate, a syscall that copies a datagram);
 #   LDROP   drops every element (Vec::clear, truncate): refined by the element type to DROP, LDROP or O1.
+# Review record: the 123 rows the walk from main added (fix round 5b) were reviewed (task-2-5b-review.md); corrected: env::args, io::Error Display and the &str-to-String from_residual to COPY, UdpSocket::bind to GROW (its address may resolve into a Vec), str trim/lines/split/parse/starts_with/strip_prefix/strip_suffix and Lines::next to LINEAR (the key cannot tell a char from a &str pattern).
 # A body-less key needs a class here; a third-party body-less key classed other than O1 fails closed (its growth cannot
 # be seen). A class line never vouches for an indirect call (a call through a fn pointer, a dyn call or drop, a
 # body-less fn whose arguments carry a pointer or dyn): only an `INDIRECT INSTANCE | targets: none-from-dump: <claim> |
@@ -206,7 +207,7 @@ GROW std::fmt::format
 GROW std::fmt::format::format_inner
 GROW std::fs::read
 GROW std::fs::read::inner
-LINEAR <std::io::Error as std::fmt::Display>::fmt
+COPY <std::io::Error as std::fmt::Display>::fmt
 LINEAR <std::iter::TakeWhile<std::iter::Rev<std::slice::Iter<'_, u8>>, {closure@server}}> as std::iter::Iterator>::count
 LINEAR <std::option::Option<&u8> as std::cmp::PartialEq>::eq
 LINEAR <std::option::Option<(&[u8], &[u8])> as std::cmp::PartialEq>::ne
@@ -247,13 +248,13 @@ O1 <std::result::Result<std::net::UdpSocket, std::io::Error> as std::ops::Try>::
 O1 <std::result::Result<std::vec::Vec<(std::string::String, std::vec::Vec<u8>)>, std::string::String> as std::ops::FromResidual<std::result::Result<std::convert::Infallible, std::string::String>>>::from_residual
 O1 <std::result::Result<std::vec::Vec<(std::string::String, std::vec::Vec<u8>)>, std::string::String> as std::ops::Try>::branch
 O1 <std::result::Result<std::vec::Vec<u8>, std::string::String> as std::ops::Try>::branch
-O1 <std::result::Result<tls::config::ServerConfig, std::string::String> as std::ops::FromResidual<std::result::Result<std::convert::Infallible, &str>>>::from_residual
+COPY <std::result::Result<tls::config::ServerConfig, std::string::String> as std::ops::FromResidual<std::result::Result<std::convert::Infallible, &str>>>::from_residual
 O1 <std::result::Result<tls::config::ServerConfig, std::string::String> as std::ops::FromResidual<std::result::Result<std::convert::Infallible, std::string::String>>>::from_residual
 O1 <std::slice::Chunks<'_, u8> as std::iter::Iterator>::enumerate
 O1 <std::slice::Iter<'_, u8> as std::iter::Iterator>::next
 O1 <std::slice::Iter<'_, u8> as std::iter::Iterator>::rev
 O1 <std::str::Lines<'_> as std::iter::IntoIterator>::into_iter
-O1 <std::str::Lines<'_> as std::iter::Iterator>::next
+LINEAR <std::str::Lines<'_> as std::iter::Iterator>::next
 O1 <std::str::Split<'_, char> as std::iter::Iterator>::map
 O1 <std::string::String as std::ops::Deref>::deref
 O1 <std::vec::IntoIter<(std::string::String, std::vec::Vec<u8>)> as std::iter::Iterator>::next
@@ -275,13 +276,13 @@ O1 core::slice::index::<impl std::ops::Index<std::ops::RangeTo<usize>> for [u8]>
 O1 core::slice::iter::<impl std::iter::IntoIterator for &[u8]>::into_iter
 O1 core::str::<impl str>::as_bytes
 O1 core::str::<impl str>::is_empty
-O1 core::str::<impl str>::lines
-O1 core::str::<impl str>::parse
-O1 core::str::<impl str>::split
-O1 core::str::<impl str>::starts_with
-O1 core::str::<impl str>::strip_prefix
-O1 core::str::<impl str>::strip_suffix
-O1 core::str::<impl str>::trim
+LINEAR core::str::<impl str>::lines
+LINEAR core::str::<impl str>::parse
+LINEAR core::str::<impl str>::split
+LINEAR core::str::<impl str>::starts_with
+LINEAR core::str::<impl str>::strip_prefix
+LINEAR core::str::<impl str>::strip_suffix
+LINEAR core::str::<impl str>::trim
 O1 libc::unix::close
 O1 libc::unix::fcntl
 O1 libc::unix::linux_like::bind
@@ -289,7 +290,7 @@ O1 libc::unix::setsockopt
 O1 libc::unix::socket
 O1 std::array::<impl std::ops::Index<std::ops::Range<usize>> for [u8; 4]>::index
 O1 std::array::<impl std::ops::Index<std::ops::RangeFull> for [u8; 0]>::index
-O1 std::env::args
+COPY std::env::args
 O1 std::hint::must_use
 O1 std::intrinsics::assert_inhabited
 O1 std::intrinsics::assert_zero_valid
@@ -304,7 +305,7 @@ O1 std::net::SocketAddrV6::flowinfo
 O1 std::net::SocketAddrV6::ip
 O1 std::net::SocketAddrV6::port
 O1 std::net::SocketAddrV6::scope_id
-O1 std::net::UdpSocket::bind
+GROW std::net::UdpSocket::bind
 O1 std::option::Option::and_then
 O1 std::option::Option::ok_or
 O1 std::option::Option::ok_or_else

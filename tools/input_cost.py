@@ -137,7 +137,7 @@ structural gate (tools/cost_charge.py) checks what a budget parameter does.
 """
 import collections, hashlib, importlib.util, json, os, re, sys
 
-STD_DIGEST = '9d435a2864a49cff0d3673f9d01153729b0d01b5795e097bf22d513008ba3ab6'
+STD_DIGEST = '46ac37ef07f2d5005cf79fa5699af8d157621188ee087b707972c7625f302faa'
 STD_CRATES = {'std', 'core', 'alloc'}
 OWNERS = {'std::vec::Vec', 'alloc::raw_vec::RawVec', 'alloc::raw_vec::RawVecInner', 'std::collections::VecDeque',
           'std::rc::Rc', 'std::sync::Arc', 'std::collections::BTreeMap', 'std::collections::LinkedList',
