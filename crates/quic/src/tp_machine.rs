@@ -4,10 +4,12 @@
 //! `MAX_CID_LEN` bytes; a longer value of such an ID can never apply). `len > rem` is decided at the length token from
 //! the blob's length. A failure sets `err`, kept to the end (D1); `rem == 0` means every byte was fed.
 use vstd::prelude::*;
+// The next three are used only in ghost code, which a plain `cargo build` erases.
+#[allow(unused_imports)]
 use wire::varint::*;
 
+#[allow(unused_imports)]
 use crate::codes::*;
-// Used only in ghost code, which a plain `cargo build` erases.
 #[allow(unused_imports)]
 use crate::frame::*;
 use crate::tp::*;
