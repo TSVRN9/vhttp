@@ -33,7 +33,7 @@ send and recovery paths; parts of 9b/9c that do not touch them may go earlier. P
 | 5c | verified P-256, ECDH, ECDSA | merged | - | `2026-10-28-phase-5c-p256.md`; 11fdf92 |
 | 5d | P-256 group law | merged | - | `2026-10-28-phase-5d-group-law.md`; c5aecf9 |
 | 5e | verified RSA-PSS signing, vectors | merged | - | `2026-11-02-phase-5e-rsa-vectors.md`; 4ac8251 |
-| 6 | loss recovery and congestion control (RFC 9002) | unplanned | 5 | none; design spec `:118-119` |
+| 6 | loss recovery and congestion control (RFC 9002) | in progress | 5 | `2026-11-14-phase-6-recovery.md` |
 | 7a | binary CT gate and timing tests | merged | - | `2026-11-03-phase-7a-binary-ct-gate.md`; 7e95f7f |
 | 7 | full conformance and browsers (rest of Phase 7) | unplanned | 9 | none; design spec `:120-122` |
 | 8a | verified constant-time checker | merged | - | `2026-10-28-phase-8a-ct-checker.md`; 6641fa2 |
@@ -48,9 +48,9 @@ send and recovery paths; parts of 9b/9c that do not touch them may go earlier. P
 | 9b | spec-only acceptance lemmas, rule 2(b) | unplanned | 4 (P3), 6 (P4) | none; Phase 9 spec `:50`, `:131-141` |
 | 9b1 | a Frags index: the out-of-order CRYPTO store on a verified AVL of chunks, cost proved per call (C15) | merged | 4 | `2026-11-12-phase-9b1-frags-index.md`; 1875a00 |
 | 9b2 | a verified de-amortized byte queue for every quic/tls byte buffer on input paths (CryptoStream buf and read, HsReader, Reassembly, send_stream, the TLS transcript) | in progress | 4 (after 9b1, before Phase 6) | `2026-11-13-phase-9b2-byte-queue.md` |
-| 9b3 | h3 input costs (the quadratic cookie merge first, with its RCA; reqs/unis remove+insert; request buffers) | unplanned | 4 (after 9b1, before Phase 6) | none; 9b1 spec D10 (owner decision 2026-11-12); `docs/rca/2026-11-12-cost-sweep.md` |
-| 9b4 | the remaining sites of docs/rca/2026-11-12-cost-sweep.md (server conns table, tls ext bitmap, ack/inflight/route tables, builders) and the sweep as a gate; a semantic check of 9b1's cost charge (MIR-step bounds for Frags::insert/after_insert/take_front by ctmir's verified cost analysis, or a ghost-cost discipline Verus enforces) | unplanned | 4 (after 9b1, before Phase 6) | none; 9b1 spec D10 (owner decision 2026-11-12); `docs/rca/2026-11-12-cost-sweep.md` |
-| 9b5 | incremental parsing: TLS handshake messages, h3 frames and QPACK field sections parsed as bytes arrive, so no call does more than O(d + log n) | unplanned | 4 (after 9b4, before Phase 6) | none; owner decision 2026-11-12 |
+| 9b3 | h3 input costs (the quadratic cookie merge first, with its RCA; reqs/unis remove+insert; request buffers) | in progress | 4 (after 9b1, before Phase 6) | `2026-11-14-phase-9b3-h3-input-costs.md` |
+| 9b4 | the remaining sites of docs/rca/2026-11-12-cost-sweep.md (server conns table, tls ext bitmap, ack/inflight/route tables, builders) and the sweep as a gate; a semantic check of 9b1's cost charge (MIR-step bounds for Frags::insert/after_insert/take_front by ctmir's verified cost analysis, or a ghost-cost discipline Verus enforces) | in progress | 4 (after 9b1, before Phase 6) | `2026-11-14-phase-9b4-remaining-costs.md` |
+| 9b5 | incremental parsing: TLS handshake messages, h3 frames and QPACK field sections parsed as bytes arrive, so no call does more than O(d + log n) | in progress | 4 (after 9b4, before Phase 6) | `2026-11-14-phase-9b5-incremental-parsing.md` |
 | 9c | frame errors, h3 to quic closes, tls own limits | unplanned | 4 (parts that touch no `conn.rs` send or recovery path), 6 (the rest) | none; Phase 9 spec `:51`, `:143-161` |
 | 9t1 | `decode_crate` functional | unplanned | 7 | none; Phase 9 spec `:271` |
 | 9t2 | `mir_run` fuel monotonicity | unplanned | 7 | none; Phase 9 spec `:272` |
