@@ -17,7 +17,7 @@ tool=${INPUT_COST_PY:-$root/tools/input_cost.py}
 keep=${INPUT_COST_KEEP_GOING:-}
 fx=$root/tools/gate-demos/input-cost
 # the fixture std table's digest (the real tree's is STD_DIGEST in the tool)
-fxd=a87cc034448095a691b38e017d9a99fa9c21c799a06543553a88ddc21825afab
+fxd=8b4fcace615f028753fd1b45bd1c3d821f73148098af0e8e364bb0d8c1787b31
 td=$root/target/input-cost-demos
 mkdir -p "$td"
 tmp=$(mktemp -d "$td/run.XXXXXX")
@@ -90,6 +90,11 @@ $out"
     fi
     off "$rules"
     out=$(gate "$tmp/off/input_cost.py" "$o" 2>&1) || :
+    if printf '%s\n' "$out" | grep -F 'Traceback' > /dev/null; then
+        miss "$name: the tool with $rules off crashed (no evidence either way):
+$out"
+        return 0
+    fi
     if printf '%s\n' "$out" | grep -F -- "$msg" > /dev/null; then
         miss "$name: with rule $rules off the gate still gives '$msg' (the demo does not rest on its rule)"
         return 0
@@ -106,6 +111,11 @@ $out"; return 0; fi
     off "$rules"
     rc=0
     out=$(gate "$tmp/off/input_cost.py" "$base" 2>&1) || rc=$?
+    if printf '%s\n' "$out" | grep -F 'Traceback' > /dev/null; then
+        miss "$name: the tool with $rules off crashed:
+$out"
+        return 0
+    fi
     if [ "$rc" -eq 0 ] || ! printf '%s\n' "$out" | grep -F -- "$msg" > /dev/null; then
         miss "$name: with rule $rules off the fixture does not fail with '$msg' (rc=$rc):
 $out"
@@ -180,6 +190,15 @@ demo "a dyn call" dyn 'dyn calls (' e_dyn
 demo "a workspace fn pointer passed where the call through it is unseen" fnptr \
     'fn pointers or dyn values made in workspace code and passed where a call through them cannot be seen (fx_shell::Server::on_datagram' \
     ins on_datagram 'let _ = Some(&mut self.v).map(fx_lib::push_one as fn(&mut Vec<u8>));'
+e_display() {
+    app "$LL" 'pub struct Shown(pub u8);
+impl std::fmt::Display for Shown {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result { let mut v = Vec::new(); v.push(self.0); write!(f, "{}", v.len()) }
+}'
+    ins on_datagram 'eprintln!("{}", fx_lib::Shown(1));'
+}
+demo "a workspace Display impl reified inside a std body for body-less _eprint" fnptr-std \
+    'fn pointers or dyn values made over workspace code in a std body (core::fmt::rt::Argument::new_display::<fx_lib::Shown>' e_display
 e_ext() {
     app "$LL" 'extern "C" { pub fn fx_ext(x: u8) -> u8; }'
     ins on_datagram 'self.n += unsafe { fx_lib::fx_ext(1) } as u64;'

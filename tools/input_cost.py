@@ -28,7 +28,10 @@ is not in the std table; a body-less or opaque third-party (not std/core/alloc) 
 (vest_lib's `write_byte`: its growth cannot be seen); a fn pointer or a value unsized to `dyn` made in a reached
 workspace block, unless it is a local used only as an argument of that block's call to a non-workspace callee whose
 whole non-workspace closure has bodies and nothing opaque (Verus's erased ghost closures, passed to
-`Ghost::assume_new_fallback`): elsewhere a call through it could be unseen; an Intrinsic statement
+`Ghost::assume_new_fallback`): elsewhere a call through it could be unseen; the same in a reached std body whose
+instance name names a workspace path or closure (`Argument::new_display::<ws::T>` reifies `<ws::T as Display>::fmt`
+for body-less `_eprint`: a limit, the instance name is how a std body over workspace code is recognized); an
+Intrinsic statement
 other than `assume` in a workspace block (an inlined std op); any `catch_unwind`, `resume_unwind`, `set_hook`,
 `take_hook`, `std::thread` use or `impl Drop` in workspace src (source text, comments stripped) or in any dump in DIR
 (instance keys); a reached workspace crate with no dump in DIR.
@@ -813,13 +816,28 @@ def run(opts):
     std_loops = collections.Counter()
     path_of = lambda i: d.defname.get(i, name(i))
     callgraph = collections.defaultdict(set)
-    for i in [run_id] + wsi:
+    # a std body instantiated over workspace code (its name names a workspace path or closure, e.g.
+    # `Argument::new_display::<ws::T>` reifying `<ws::T as Display>::fmt` for body-less `_eprint`) is scanned too
+    wsname = re.compile(r'(?<![\w:])(%s)::|\{closure@crates/' % '|'.join(map(re.escape, sorted(ws))))
+    std_ws = sorted(i for i in seen if not isws(i) and i in E and wsname.search(d.ins[i]['name']))
+    for i in [run_id] + wsi + std_ws:
         b = d.ins[i]['body']
         nb = d.normal(i) if i != run_id else loop_blocks
         for n in sorted(nb):
             for st in b['blocks'][n]['statements']:
                 k = st['kind']
                 stw = where(d.spans.get(st['span'], ('?', 0)))
+                if not isws(i) and i != run_id:
+                    if isinstance(k, dict) and 'Assign' in k and isinstance(k['Assign'][1], dict) and \
+                            'Cast' in k['Assign'][1] and R.on('fnptr-std'):
+                        rv = k['Assign'][1]
+                        ck = json.dumps(rv['Cast'][0])
+                        dyn = 'Unsize' in ck and d.rigid(d.deref(rv['Cast'][2]))[0] == 'Dynamic'
+                        if ('ReifyFnPointer' in ck or 'ClosureFnPointer' in ck or dyn) and \
+                                not clean_pointer_use(d, b, k['Assign'][0], E.get(i, []), isws, summary):
+                            R.close('fnptr-std', 'fn pointers or dyn values made over workspace code in a std body',
+                                    f'{name(i)} {stw}')
+                    continue
                 if isinstance(k, dict) and 'Intrinsic' in k and 'Assume' not in k['Intrinsic']:
                     R.close('intrinsic', 'intrinsic statements in workspace code (an inlined std op)', f'{name(i)} {stw}')
                 if isinstance(k, dict) and 'Assign' in k:
@@ -831,7 +849,7 @@ def run(opts):
                                 not clean_pointer_use(d, b, k['Assign'][0], E.get(i, []), isws, summary):
                             R.close('fnptr', 'fn pointers or dyn values made in workspace code and passed where a '
                                              'call through them cannot be seen', f'{name(i)} {stw}')
-        for kind, c, n, sp, extra in E.get(i, []):
+        for kind, c, n, sp, extra in (E.get(i, []) if i == run_id or isws(i) else []):
             if n not in nb or kind == 'Unresolved':
                 continue
             at = where(sp)
