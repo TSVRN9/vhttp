@@ -69,6 +69,10 @@ const CH_BITMAP_BYTES: usize = 8192;
 /// (parse, flight and 109 reallocs together, an upper bound on the flight), rounded up. Task 16 re-measures it at the
 /// 64 KiB chain cap.
 const K_FL_BYTES: usize = 32768;
+/// `K_FL_BYTES` is only an absolute cap: the completing call must also be flat across message sizes (its bytes at the
+/// largest size at most its bytes at the smallest plus this slack, `COST_B`'s constant terms), so a completing call that
+/// is O(message) fails at every chain size (fix round 1 of the Task 2 review).
+const COMPLETE_SLACK: usize = 4096;
 
 /// One input call: its kind, allocator counts (`k[5]` its largest single request), the bytes it was given, its fixed
 /// allowance (`CH_BITMAP_BYTES`, `K_FL_BYTES`), the bytes of the current message given so far (an upper bound on what
@@ -145,6 +149,18 @@ fn doubling_ok(name: &str, rows: &[(usize, usize)]) -> Vec<String> {
         .filter(|w| w[1].1 > 3 * w[0].1)
         .map(|w| format!("{name}: requested bytes {} at m={} -> {} at m={} (> 3x)", w[0].1, w[0].0, w[1].1, w[1].0))
         .collect()
+}
+
+/// The completing call's bytes (rows of (size, bytes), smallest size first; every call given the same `d`) at the
+/// largest size at most at the smallest plus `COMPLETE_SLACK`.
+fn complete_flat(name: &str, rows: &[(usize, usize)]) -> Vec<String> {
+    let (m0, b0) = rows[0];
+    let (m1, b1) = rows[rows.len() - 1];
+    if b1 > b0 + COMPLETE_SLACK {
+        vec![format!("{name}: completing call {b1} bytes at m={m1} > {b0} at m={m0} + {COMPLETE_SLACK} (O(message))")]
+    } else {
+        vec![]
+    }
 }
 
 fn summary(name: &str, c: &[Call]) {
@@ -476,6 +492,7 @@ fn ch_bytewise_shapes() {
     summary("base whole (K_FL_BYTES)", &c);
     for s in SHAPES {
         let mut rows = Vec::new();
+        let mut last = Vec::new();
         for m in [MAX_HS_BODY / 4, MAX_HS_BODY / 2, MAX_HS_BODY] {
             let w = shape(s, m, Share::P256);
             let (c, want) = run_ch(&cfg, &w.b, &whole(w.b.len()), "whole");
@@ -493,10 +510,12 @@ fn ch_bytewise_shapes() {
                 }
                 if how == "bytewise" {
                     rows.push((m, c.iter().map(|x| x.k[4]).sum()));
+                    last.push((m, c.last().unwrap().k[4]));
                 }
             }
         }
         fails.extend(doubling_ok(&format!("{s:?} bytewise"), &rows));
+        fails.extend(complete_flat(&format!("{s:?} bytewise"), &last));
     }
     assert!(fails.is_empty(), "{fails:#?}");
 }
@@ -518,8 +537,8 @@ impl Rng {
 }
 
 /// 1,000 seeded split patterns per shape at `MAX_HS_BODY` (X25519, so each ends at the HRR and no signature runs):
-/// each pattern cuts at 1 to 16 random offsets, half of them within 8 bytes of a grammar boundary, and its result
-/// equals the whole feed's.
+/// each pattern cuts at 1 to 16 random offsets, half of them within 8 bytes of a grammar boundary, plus `whole`'s cuts,
+/// and its result equals the whole feed's.
 #[test]
 fn ch_random_splits_equal() {
     let cfg = cfg64();
@@ -539,6 +558,8 @@ fn ch_random_splits_equal() {
                     }
                 })
                 .collect();
+            // every piece at most 65,536 bytes by construction (9b2's `MAX_TLS_FEED`)
+            cuts.extend(whole(len));
             cuts.sort_unstable();
             let (_, got) = run_ch(&cfg, &w.b, &cuts, "random");
             assert_eq!(got, want, "{s:?} pattern {p} cuts {cuts:?}");

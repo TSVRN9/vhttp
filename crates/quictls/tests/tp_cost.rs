@@ -69,6 +69,9 @@ const QUEUE_MIN_CAP: usize = 64;
 /// crates/tls/tests/stream_cost.rs's allowances (the 1024-word bitmap, D8; the flight, D11).
 const CH_BITMAP_BYTES: usize = 8192;
 const K_FL_BYTES: usize = 32768;
+/// `K_FL_BYTES` is only an absolute cap: the completing call must also be flat across TP sizes (at 60 KiB at most its
+/// bytes at 15 KiB plus this slack), so an O(TP) completing call fails whatever the chain (Task 2 review, fix round 1).
+const COMPLETE_SLACK: usize = 4096;
 
 /// One input call: allocator counts (`k[5]` its largest single request), the bytes it was given, its fixed allowance,
 /// the ClientHello bytes delivered so far.
@@ -134,7 +137,7 @@ fn summary(name: &str, c: &[Call]) {
     let (wi, w) = c.iter().enumerate().max_by_key(|(_, x)| x.k[4]).unwrap();
     eprintln!(
         "{name}: calls {} bytes {} alloc {} alloc_zeroed {} realloc {} dealloc {} largest-call {} bytes (call {wi}, d = \
-         {}); last call {} bytes, {} reallocs",
+         {}); first call (accept) {} bytes; last call {} bytes, {} reallocs",
         c.len(),
         k[4],
         k[0],
@@ -143,6 +146,7 @@ fn summary(name: &str, c: &[Call]) {
         k[3],
         w.k[4],
         w.d,
+        c[0].k[4],
         c.last().unwrap().k[4],
         c.last().unwrap().k[2]
     );
@@ -242,13 +246,24 @@ fn tp_bytewise() {
     let (c, s) = bytewise(&ch(tp(0)));
     assert_flight(&s);
     summary("base (16-byte TP) bytewise", &c);
-    let n = 60 * 1024 / 4;
-    let m = ch(tp(n));
-    assert!(m.len() <= 4 + 65_536, "{} bytes", m.len());
-    let (c, s) = bytewise(&m);
-    assert_flight(&s);
-    let name = format!("60 KiB TP ({n} unknown IDs, {}-byte ClientHello) bytewise", m.len());
-    summary(&name, &c);
-    let fails = per_call_ok(&name, &c);
+    let mut fails = Vec::new();
+    let mut last = Vec::new();
+    for kib in [15, 60] {
+        let n = kib * 1024 / 4;
+        let m = ch(tp(n));
+        assert!(m.len() <= 4 + 65_536, "{} bytes", m.len());
+        let (c, s) = bytewise(&m);
+        assert_flight(&s);
+        let name = format!("{kib} KiB TP ({n} unknown IDs, {}-byte ClientHello) bytewise", m.len());
+        summary(&name, &c);
+        fails.extend(per_call_ok(&name, &c));
+        last.push(c.last().unwrap().k[4]);
+    }
+    if last[1] > last[0] + COMPLETE_SLACK {
+        fails.push(format!(
+            "completing call {} bytes at 60 KiB > {} at 15 KiB + {COMPLETE_SLACK} (O(TP))",
+            last[1], last[0]
+        ));
+    }
     assert!(fails.is_empty(), "{fails:#?}");
 }
