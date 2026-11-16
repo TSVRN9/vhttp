@@ -28,14 +28,22 @@ is a call through a fn pointer, a callee with no resolved instance, a dyn method
 of a `dyn` value (through its vtable), or a body-less non-workspace instance whose argument types carry a fn pointer
 or `dyn` value, through ADT fields too (std's `_eprint(Arguments)`, `CustomOwner::drop`). In workspace code each one
 fails closed ("unresolved calls", "dyn calls", "dyn drops"): no ledger line excuses it. In a reached non-workspace
-instance (std, vest_lib, verus_builtin, any crate) it is allowed only by an `INDIRECT INSTANCE | targets: .. | pin
-HEX16` line of the std table: INSTANCE the full instance name (a line naming only a generic key fails when an
-instantiation is reached); targets either the exact set of instances the dump shows reachable from it (none of them
-workspace code) or `none-from-dump: <why, and what they are>`; `pin` hashes its indirect sites (std file:line) and
-direct callees, `body` its canonical MIR (every dump-global id replaced by a name: types, fn items by callee, spans as
-file:line; locals and blocks are body-local), so an unrelated workspace edit moves neither, and any change inside the
-body or at its sites fails until re-reviewed. A class line never vouches for an
-indirect call. The form is `INDIRECT INSTANCE | targets: .. | pin HEX16 body HEX16`. The body-less intrinsics exempt from the pointer-argument rule are INTRINSIC_NOCALL, by name. Otherwise
+instance (std, vest_lib, verus_builtin, any crate) it is allowed only by an `INDIRECT INSTANCE | targets:
+none-from-dump: <claim> | pin HEX16 body HEX16` line of the std table:
+- INSTANCE is the full instance name (a line naming only a generic key fails when an instantiation is reached);
+- the targets are a reviewed claim the tool cannot check (the dump never shows an indirect call's targets), so a
+  line listing targets is refused; what backs the claim: unless the instance diverges (a panic, once at exit, F4), the
+  allowance fails when any workspace instance in any dump (startup included), or a std instance over workspace code,
+  makes a value of a type the allowed sites call through: a fn-pointer cast or constant of that signature, any dyn
+  value or constant (any trait: the dump does not name traits) if a site calls through dyn, a pointer-carrying
+  constant read through a static;
+- `pin` hashes its indirect sites (std file:line) and direct callees; `body` its canonical MIR (every dump-global id
+  replaced by a name: types, fn items by callee, spans as file:line, allocations by kind and content: memory bytes and
+  pointers, a fn by its instance, a vtable by its type), so an unrelated workspace edit moves neither and any change
+  inside the body fails until re-reviewed; a body that reads a static fails (the dump holds neither its path nor its
+  contents).
+A class line never vouches for an indirect call. The body-less intrinsics exempt from the pointer-argument rule are
+INTRINSIC_NOCALL, by name. Otherwise
 every workspace call or drop whose non-workspace closure reaches it is a site of class INDIRECT (an open-ledger line
 with an owner, or a failure). Limit: the rule models calls the MIR shows; code reached by link-time symbol binding is
 refused at the source (below).
@@ -45,13 +53,19 @@ std table; a body-less third-party (not std/core/alloc) instance classed other t
 growth cannot be seen); an Intrinsic statement other than `assume` in a workspace block (an inlined std op); any
 `catch_unwind`, `resume_unwind`, `set_hook`,
 `take_hook`, `std::thread` use or `impl Drop` in workspace src (source text, comments stripped) or in any dump in DIR
-(instance keys); any `#[global_allocator]`, `no_mangle`, `export_name`, `link_section`, `linkage` or `link_name`
-attribute, or `#![feature`, in workspace src (every crate's src/, lib, main.rs and src/bin: the server binary; tests/
-are not part of it and are not read), and a workspace allocator shim (`<crate>::_::__r..`) in any dump; a reached
-workspace crate with no dump in DIR; any `sigaction`, `signal(` (libc's too), `pthread_atfork`, `atexit` or
-`at_quick_exit` in workspace src (a handler runs asynchronously: no call path from an input root reaches it, so only
-the source shows it; `panic::set_hook` is F4's). Third-party crates binding symbols or registering handlers are
-deps-gate's allow-list's to review.
+(instance keys); a reached workspace crate with no dump in DIR. Source rules (fix round 4: names banned as tokens in
+comment- and string-stripped text, so cfg_attr, unsafe(..), a macro's $meta and aliases do not get past them), over
+every workspace src file (lib, main.rs, src/bin: the server binary; tests/ are not part of it) and every file a
+`#[path]` or `include*!` names (a string literal naming a tracked file in the tree, read by the same rules):
+global_allocator, no_mangle, export_name, link_section, linkage, link_name; `feature(` (an attribute, cfg_attr
+included); sigaction, rt_sigaction, signal, pthread_create, pthread_atfork, atexit, at_quick_exit, timer_create,
+SIGEV_THREAD, sigevent, syscall, SYS_* (a handler, thread or timer runs with no call path from an input root, so only
+the source shows it); foreign blocks and `extern crate`; any `libc` token that is not a `libc::NAME` path with NAME in
+LIBC_ALLOW (so no alias, no glob, no clone/fork). A workspace build.rs or proc-macro crate fails. A workspace allocator
+shim (`<crate>::_::__r..`) in any dump fails. Binary backstop (`--bin`, the release build's JSON messages): no
+workspace rlib or executable exports an unmangled symbol (beyond main, _start, rust_eh_personality and the compiler's
+anon constants), and each workspace executable links std's default allocator (__rdl_alloc, __rdl_dealloc,
+__rdl_realloc). Third-party crates binding symbols or registering handlers are deps-gate's allow-list's to review.
 
 Creation-site diagnostics (extra, not the guarantee): a fn pointer or a value unsized to `dyn` made in a reached
 workspace block, unless its one use is an argument of that block's call to `Ghost::assume_new_fallback` (Verus's
@@ -110,7 +124,7 @@ structural gate (tools/cost_charge.py) checks what a budget parameter does.
 """
 import collections, hashlib, importlib.util, json, os, re, sys
 
-STD_DIGEST = '8aa0c77f486bd93ac076c2790ff66d02313ad0c12d7f87eaa00ef0a13242ecaf'
+STD_DIGEST = '9d5efecbfa4c85af3c142c9898ed6ba76a669fedc27d6fa02c84b39c2a025836'
 STD_CRATES = {'std', 'core', 'alloc'}
 OWNERS = {'std::vec::Vec', 'alloc::raw_vec::RawVec', 'alloc::raw_vec::RawVecInner', 'std::collections::VecDeque',
           'std::rc::Rc', 'std::sync::Arc', 'std::collections::BTreeMap', 'std::collections::LinkedList',
@@ -121,12 +135,17 @@ CLONE_NAMES = {'clone', 'clone_from', 'to_vec', 'to_owned', 'clone_into'}
 AVL = ('quic::avl::', 'byteq::avl::')
 GHOST_KEYS = {'verus_builtin::Ghost::assume_new_fallback'}  # the one callee the ghost-closure exception names
 INTRINSIC_NOCALL = {'std::intrinsics::size_of_val', 'std::intrinsics::align_of_val'}  # read a vtable, call nothing
-LINK_SRC = re.compile(r'#\s*\[\s*(?:unsafe\s*\(\s*)?(global_allocator|no_mangle|export_name|link_section|linkage|'
-                      r'link_name)\b')
-FEATURE_SRC = re.compile(r'#!\s*\[\s*feature\b')
+LINK_SRC = re.compile(r'\b(global_allocator|no_mangle|export_name|link_section|linkage|link_name)\b')
+FEATURE_SRC = re.compile(r'\bfeature\s*\(')  # an attribute `feature(..)`, `cfg_attr(.., feature(..))` included
 # asynchronous entries: a handler registered here runs with no call path from an input root (a signal per datagram
-# through O_ASYNC, a fork or exit hook); std::panic::set_hook is F4_SRC's
-ASYNC_SRC = re.compile(r'\bsigaction\b|\bsignal\s*\(|\bpthread_atfork\b|\bat_quick_exit\b|\batexit\b')
+# through O_ASYNC, a thread, a timer, a fork or exit hook); std::panic::set_hook is F4_SRC's
+ASYNC_SRC = re.compile(r'\b(sigaction|rt_sigaction|signal|pthread_create|pthread_atfork|atexit|at_quick_exit|'
+                       r'timer_create|SIGEV_THREAD|sigevent|syscall|SYS_\w+)\b')  # libc::clone/fork: LIBC_ALLOW
+# foreign declarations: every foreign fn comes through the libc crate (deps-gate's), by an allowed name
+FOREIGN_SRC = re.compile(r'\bextern\s*\{|\bextern\s+crate\b')
+LIBC_ALLOW = {'AF_INET6', 'bind', 'c_void', 'getrandom', 'IP_MTU_DISCOVER', 'IP_PMTUDISC_PROBE', 'IPPROTO_IP',
+              'IPPROTO_IPV6', 'IPV6_DONTFRAG', 'IPV6_MTU_DISCOVER', 'IPV6_PMTUDISC_PROBE', 'IPV6_V6ONLY', 'sa_family_t',
+              'setsockopt', 'sockaddr', 'sockaddr_in6', 'SOCK_CLOEXEC', 'SOCK_DGRAM', 'socket', 'socklen_t'}
 # F4: what would let a panic be caught (so an unwind's cleanup could run per input call)
 F4_SRC = re.compile(r'\b(catch_unwind|resume_unwind|set_hook|take_hook)\b|\bthread\s*::|\bimpl\b[^{};]*\bDrop\s+for\b')
 F4_KEY = re.compile(r'"key":"(std::panic::(catch_unwind|resume_unwind|set_hook|take_hook)|std::panicking::'
@@ -189,6 +208,7 @@ class Dump:
         self.tys = {t['id']: t['kind'] for t in d['tys']}
         self.adts = {a['ty']: a for a in d['adts']}
         self.spans = {s['id']: (s['file'], s['line']) for s in d['spans']}
+        self.allocs = {a['id']: a['alloc'] for a in d['allocs']}
         self.defname = {}
         for c in d['calls']:
             if c.get('resolved') is not None:
@@ -331,7 +351,8 @@ class Dump:
         b = i.get('body')
         if not b:
             sig = [self.canon_ty(t, full) for t in i['fn_sig']['inputs_and_output']]
-            return hashlib.sha256(json.dumps(['bodyless', full(iid), sig]).encode()).hexdigest()[:16]
+            return hashlib.sha256(json.dumps(['bodyless', full(iid), sig]).encode()).hexdigest()[:16], []
+        statics = []
         ty = lambda t: self.canon_ty(t, full) if isinstance(t, int) else t
 
         def c(v, k=None):
@@ -345,7 +366,7 @@ class Dump:
                     elif kk in ('ty', 'Type'):
                         out[kk] = ty(x)
                     elif kk == 'provenance':
-                        out[kk] = [p[0] if isinstance(p, list) else '?' for p in (x.get('ptrs') or [])]
+                        out[kk] = [[p[0], self.canon_alloc(p[1], full, statics)] for p in (x.get('ptrs') or [])]
                     else:
                         out[kk] = c(x, kk)
                 return out
@@ -363,7 +384,63 @@ class Dump:
                 return [c(x) for x in v]
             return v
         canon = c({k: v for k, v in b.items() if k != 'var_debug_info'})
-        return hashlib.sha256(json.dumps(canon, sort_keys=True).encode()).hexdigest()[:16]
+        return hashlib.sha256(json.dumps(canon, sort_keys=True).encode()).hexdigest()[:16], statics
+
+    def site_ptr_types(self, iid):
+        """What an instance's indirect sites call through: the fn-pointer type of a call through a pointer, `dyn` for a
+        dyn call or drop, and for a body-less instance every fn pointer or dyn its arguments carry."""
+        i = self.ins[iid]
+        b = i.get('body')
+        if not b:
+            out = set()
+            for t in i['fn_sig']['inputs_and_output'][:-1]:
+                out |= self.ptr_types(t, True)
+            return out
+        out = set()
+        for n in self.normal(iid):
+            k = b['blocks'][n]['terminator']['kind']
+            if isinstance(k, dict) and 'Call' in k:
+                f = k['Call']['func']
+                ft = f['Constant']['const_']['ty'] if 'Constant' in f else self.place_ty(b, next(iter(f.values())))
+                row = self.calls.get(ft)
+                if self.rigid(ft)[0] == 'FnPtr':
+                    out.add(self.tyname(ft))
+                elif row is None or row.get('resolved') is None:
+                    out.add('unknown')
+                elif kind_of(self.ins[row['resolved']]) == 'Virtual':
+                    out.add('dyn')
+            elif isinstance(k, dict) and 'Drop' in k:
+                if self.rigid(self.place_ty(b, k['Drop']['place']))[0] == 'Dynamic':
+                    out.add('dyn')
+        return out
+
+    def canon_alloc(self, aid, full, statics, depth=0):
+        """An allocation by kind and content: Memory its bytes and its pointers (recursively), Function the fn's full
+        instance name, VTable its type and trait arguments, TypeId its type. A Static is recorded in `statics`: the
+        dump holds neither its path nor its contents, so a body that reads one cannot be pinned."""
+        a = self.allocs.get(aid)
+        if a is None or depth > 16:
+            statics.append(f'alloc {aid} (not in the dump)')
+            return 'unknown'
+        k, v = next(iter(a.items()))
+        if k == 'Memory':
+            return ['mem', v.get('bytes'), v.get('align'), v.get('mutability'),
+                    [[p[0], self.canon_alloc(p[1], full, statics, depth + 1)] for p in (v.get('provenance') or {}).get('ptrs', [])]]
+        if k == 'Function':
+            fid = v.get('def') if isinstance(v, dict) else None
+            if fid in self.ins:
+                return ['fn', full(fid)]
+            statics.append(f'fn alloc {aid} (its instance is not in the dump)')
+            return 'unknown'
+        if k == 'VTable':
+            ty_, tr = v[0], v[1]
+            args = [self.canon_ty(g['Type'], full) if isinstance(g, dict) and 'Type' in g else g
+                    for g in ((tr or {}).get('value', {}).get('generic_args', []) if isinstance(tr, dict) else [])]
+            return ['vtable', self.canon_ty(ty_, full), args]
+        if k == 'TypeId':
+            return ['typeid', self.canon_ty(v.get('ty') if isinstance(v, dict) else v, full)]
+        statics.append(f'a {k} allocation')
+        return 'static'
 
     def op_ty(self, body, op):
         if 'Constant' in op:
@@ -400,7 +477,51 @@ class Dump:
             return v.lower()
         if tag in ('Bool', 'Char', 'Str', 'Never'):
             return tag.lower()
+        if tag == 'FnPtr':
+            sig = v['value']
+            io = sig['inputs_and_output']
+            pre = ('unsafe ' if sig.get('safety') == 'Unsafe' else '') + \
+                  ('' if sig.get('abi') == 'Rust' else f'extern {sig.get("abi")} ')
+            return pre + 'fn(' + ', '.join(n(u) for u in io[:-1]) + ') -> ' + n(io[-1])
+        if tag == 'Dynamic':
+            return 'dyn'
         return (tag or 'ty').lower()
+
+    def ptr_types(self, t, deep, seen=None):
+        """The fn-pointer types (by name) and `dyn` a value of `t` carries (as has_ptr walks it)."""
+        seen = set() if seen is None else seen
+        if t in seen:
+            return set()
+        seen.add(t)
+        tag, v = self.rigid(t)
+        if tag == 'FnPtr':
+            return {self.tyname(t)}
+        if tag == 'Dynamic':
+            return {'dyn'}
+        sub = []
+        if tag == 'Ref':
+            sub = [v[1]]
+        elif tag == 'RawPtr':
+            sub = [v[0]]
+        elif tag == 'Adt':
+            sub = list(self.targs(v))
+            if deep:
+                a = self.adts.get(t)
+                if a is None:
+                    return {'unknown'}
+                sub += [u for var in a['variants'] for u in var['fields']]
+        elif tag == 'Tuple':
+            sub = list(v)
+        elif tag in ('Array', 'Pat'):
+            sub = [v[0]]
+        elif tag == 'Slice':
+            sub = [v]
+        elif tag == 'Closure' and deep:
+            sub = list(self.targs(v))
+        out = set()
+        for u in sub:
+            out |= self.ptr_types(u, deep, seen)
+        return out
 
     def place_ty(self, body, place):
         t = body['locals'][place['local']]['ty']
@@ -648,6 +769,79 @@ def server_entry_points(acc, crate, cdir):
     return out
 
 
+MANGLED = re.compile(r'^(_ZN|_R)')
+RLIB_ALLOW = re.compile(r'^(anon\.[0-9a-f]+\.\d+(\.llvm\.\d+)?|DW\.ref\.rust_eh_personality)$')
+EXE_ALLOW = {'main', '_start', 'rust_eh_personality'}
+
+
+def nm_globals(path):
+    import subprocess
+    r = subprocess.run(['nm', '--defined-only', path], capture_output=True, text=True)
+    if r.returncode != 0:
+        raise Fail(f'nm {path} failed: {r.stderr.strip()[:200]}')
+    out = []
+    for l in r.stdout.splitlines():
+        c = l.split()
+        if len(c) >= 3 and len(c[-2]) == 1:
+            out.append((c[-2], c[-1]))
+    return out
+
+
+def bin_check(path, root, cat):
+    """The backstop for link-time symbol binding, independent of how the source spells it. `path` holds the JSON
+    messages of the release build verify.sh tests (`cargo build --release --message-format=json`). Every workspace
+    rlib defines no global unmangled symbol (the compiler's anon constants and DW.ref aside); every workspace
+    executable defines no global unmangled symbol beyond main, _start and rust_eh_personality, and links std's default
+    allocator (its __rdl_alloc/__rdl_dealloc/__rdl_realloc), so no #[global_allocator] is in it."""
+    arts = []
+    try:
+        for l in open(path, encoding='utf-8'):
+            if l.startswith('{'):
+                m = json.loads(l)
+                if m.get('reason') == 'compiler-artifact':
+                    arts.append(m)
+    except (OSError, ValueError) as e:
+        raise Fail(f'cannot read the build messages {path}: {e}')
+    crates = os.path.normpath(os.path.join(root, 'crates')) + os.sep
+    ws_arts = [m for m in arts if os.path.normpath(m['target']['src_path']).startswith(crates)]
+    if not ws_arts:
+        raise Fail(f'{path}: no workspace artifact (the build messages are of another tree)')
+    for m in ws_arts:
+        for f in m['filenames']:
+            if f.endswith('.rlib'):
+                for typ, sym in nm_globals(f):
+                    if typ.isupper() and not MANGLED.match(sym) and not RLIB_ALLOW.match(sym):
+                        R.close('bin-symbols', cat, f'{os.path.basename(f)} exports `{sym}` unmangled')
+        exe = m.get('executable')
+        if exe:
+            syms = nm_globals(exe)
+            for typ, sym in syms:
+                if typ.isupper() and not MANGLED.match(sym) and sym not in EXE_ALLOW:
+                    R.close('bin-symbols', cat, f'{os.path.basename(exe)} exports `{sym}` unmangled')
+            names = {sym for _, sym in syms}
+            for k in ('alloc', 'dealloc', 'realloc'):
+                if not any(re.search(r'__rdl_%s$' % k, x) for x in names) and R.on('bin-alloc'):
+                    R.close('bin-alloc', cat, f'{os.path.basename(exe)} does not link std\'s default __rdl_{k}: '
+                                              f'a #[global_allocator] replaces it')
+
+
+def _constants(st):
+    """The types of the constants a statement uses."""
+    out = []
+
+    def w(v):
+        if isinstance(v, dict):
+            if 'const_' in v and isinstance(v['const_'], dict) and 'ty' in v['const_']:
+                out.append(v['const_']['ty'])
+            for x in v.values():
+                w(x)
+        elif isinstance(v, list):
+            for x in v:
+                w(x)
+    w(st['kind'])
+    return out
+
+
 def kind_of(inst):
     """An instance's kind tag: Item, Intrinsic, Virtual (a dyn call, `{"Virtual": {"idx": n}}`), Shim."""
     k = inst['kind']
@@ -695,7 +889,7 @@ def main(argv):
             opts[a] = True
             i += 1
         elif a in ('--dump', '--src', '--roots', '--std', '--wrappers', '--open', '--loops', '--old-open',
-                   '--old-loops', '--std-digest') and i + 1 < len(argv):
+                   '--old-loops', '--std-digest', '--bin') and i + 1 < len(argv):
             opts[a] = argv[i + 1]
             i += 2
         else:
@@ -744,10 +938,15 @@ def run(opts):
             parts = l[len('INDIRECT '):].split(' | ')
             m = re.fullmatch(r'pin ([0-9a-f]{16}) body ([0-9a-f]{16})', parts[-1].strip()) if len(parts) == 3 else None
             tg = parts[1].strip() if len(parts) == 3 else ''
-            if not m or not (re.fullmatch(r'targets: none-from-dump: \S.*', tg) or re.fullmatch(r'targets: \S.*', tg)):
-                raise Fail(f'{opts["--std"]}:{n}: an allowance is `INDIRECT INSTANCE | targets: T1, T2 .. | pin HEX16 '
-                           f'body HEX16` or `INDIRECT INSTANCE | targets: none-from-dump: <why the dump cannot show '
-                           f'them, and what they are> | pin HEX16 body HEX16` (INSTANCE the full instance name): {l!r}')
+            if m and re.fullmatch(r'targets: \S.*', tg) and not tg.startswith('targets: none-from-dump:'):
+                R.fail('indirect-form', f'{opts["--std"]}:{n}: an allowance cannot list targets: the dump shows only '
+                                        f'direct calls, never an indirect call\'s targets; write `targets: '
+                                        f'none-from-dump: <the reviewed claim>`: {l!r}')
+                continue
+            if not m or not re.fullmatch(r'targets: none-from-dump: \S.*', tg):
+                raise Fail(f'{opts["--std"]}:{n}: an allowance is `INDIRECT INSTANCE | targets: none-from-dump: <what '
+                           f'the indirect call reaches, and why: a reviewed claim, since the dump cannot show an '
+                           f'indirect call\'s targets> | pin HEX16 body HEX16` (INSTANCE the full instance name): {l!r}')
             k = normkey(parts[0].strip())
             if k in allow:
                 raise Fail(f'{opts["--std"]}:{n}: duplicate allowance {k}')
@@ -794,14 +993,60 @@ def run(opts):
     listing = []
     acc = acceptance()
 
-    # ---- F4: nothing may catch a panic or run workspace code during an unwind
+    # ---- source rules, over every workspace src file (lib, main.rs, src/bin: the server binary; tests/ are not part of
+    # it and are not read) and every file a `#[path]` or `include*!` there names (it must be a string literal naming a
+    # file inside ROOT, tracked when ROOT is a git checkout, and the same rules read it). Each rule bans names as bare
+    # tokens in comment- and string-stripped text, so no spelling (cfg_attr, unsafe(..), a macro's $meta, an alias)
+    # gets past it. No workspace build.rs or proc-macro crate (either can build code or link-args the text never shows).
     f4 = 'panic catchers or workspace Drop impls (an unwind could run cleanup per input call)'
+    lk = 'link-time symbol bindings or unstable features in workspace src (code reached by symbol, not by a call)'
+    ak = ('asynchronous entry registrations in workspace src (a signal, thread, timer, fork or exit handler runs with no '
+          'call path from an input root)')
+    pk = 'source the rules cannot read (#[path]/include!, build.rs, proc-macro, foreign blocks, libc aliases)'
+    tracked = None
+    if os.path.isdir(os.path.join(root, '.git')) or os.path.isfile(os.path.join(root, '.git')):
+        import subprocess
+        r = subprocess.run(['git', '-C', root, 'ls-files', '-z'], capture_output=True, text=True)
+        if r.returncode != 0:
+            raise Fail(f'git ls-files failed in {root}')
+        tracked = {os.path.normpath(os.path.join(root, x)) for x in r.stdout.split('\0') if x}
     for c, cdir in sorted(wsc.items()):
-        for f in rs_files(os.path.join(cdir, 'src')):
-            s = acc.strip(open(f, encoding='utf-8').read())
-            for m in F4_SRC.finditer(s):
-                R.close('f4-src', f4, f'{os.path.relpath(f, root)}:{s.count(chr(10), 0, m.start()) + 1} '
-                                      f'`{" ".join(m.group(0).split())}`')
+        ct = open(os.path.join(cdir, 'Cargo.toml'), encoding='utf-8').read()
+        if os.path.exists(os.path.join(cdir, 'build.rs')) or re.search(r'(?m)^\s*build\s*=', ct):
+            R.close('build-src', pk, f'{os.path.relpath(cdir, root)}: a build script')
+        if re.search(r'(?m)^\s*proc-macro\s*=\s*true', ct):
+            R.close('build-src', pk, f'{os.path.relpath(cdir, root)}: a proc-macro crate')
+    queue = [f for c, cdir in sorted(wsc.items()) for f in rs_files(os.path.join(cdir, 'src'))]
+    read_ = set()
+    while queue:
+        f = os.path.normpath(queue.pop(0))
+        if f in read_:
+            continue
+        read_.add(f)
+        raw = open(f, encoding='utf-8', errors='replace').read()
+        s = acc.strip(raw)
+        at = lambda m: f'{os.path.relpath(f, root)}:{s.count(chr(10), 0, m.start()) + 1} `{" ".join(m.group(0).split())}`'
+        for rx, rule, cat in ((F4_SRC, 'f4-src', f4), (LINK_SRC, 'link-src', lk), (FEATURE_SRC, 'feature-src', lk),
+                              (ASYNC_SRC, 'async-src', ak), (FOREIGN_SRC, 'foreign-src', pk)):
+            for m in rx.finditer(s):
+                R.close(rule, cat, at(m))
+        for m in re.finditer(r'\blibc\b', s):
+            q = re.match(r'libc\s*::\s*(\w+)', s[m.start():])
+            if (q is None or q.group(1) not in LIBC_ALLOW) and R.on('libc-src'):
+                R.close('libc-src', pk, at(m) + ' (every libc item is a `libc::NAME` path with NAME in LIBC_ALLOW)')
+        for m in re.finditer(r'#\s*\[\s*path\b|\binclude(?:_str|_bytes)?\s*!', s):
+            lit = re.match(r'#\s*\[\s*path\s*=\s*"([^"\\]*)"\s*\]|include(?:_str|_bytes)?\s*!\s*[(\[{]\s*"([^"\\]*)"\s*[)\]}]',
+                           raw[m.start():])
+            tgt = None
+            if lit:
+                tgt = os.path.normpath(os.path.join(os.path.dirname(f), lit.group(1) or lit.group(2)))
+            inroot = tgt is not None and (tgt + os.sep).startswith(os.path.normpath(root) + os.sep)
+            if tgt is None or not inroot or not os.path.isfile(tgt) or (tracked is not None and tgt not in tracked):
+                R.close('path-src', pk, at(m) + ' (not a string literal naming a tracked file inside the tree)')
+            elif R.on('path-src'):
+                queue.append(tgt)
+    if '--bin' in opts:
+        bin_check(opts['--bin'], root, lk)
     dumps = sorted(fn for fn in os.listdir(opts['--dump']) if fn.startswith('mir-') and fn.endswith('.json'))
     for fn in dumps:
         text = open(os.path.join(opts['--dump'], fn), encoding='utf-8').read()
@@ -810,22 +1055,6 @@ def run(opts):
             if k.startswith('<') and not re.match(r'<(%s)::' % '|'.join(map(re.escape, sorted(ws))), k):
                 continue  # a std type's own Drop impl
             R.close('f4-dump', f4, f'{fn}: {k}')
-
-    # ---- link-time symbol binding: code reached by symbol, not by any call the MIR shows (a #[global_allocator]
-    # makes every std allocation call workspace code; #[no_mangle]/#[export_name] can interpose a symbol std calls).
-    # Every workspace src file is read (lib, main.rs, src/bin: the server binary); tests/ are not part of the server
-    # binary and are not read. `#![feature` is refused too: the dump build sets RUSTC_BOOTSTRAP=1, so unstable hooks
-    # (core's OsFunctions install, set_alloc_error_hook) would otherwise compile here.
-    lk = 'link-time symbol bindings or unstable features in workspace src (code reached by symbol, not by a call)'
-    for c, cdir in sorted(wsc.items()):
-        for f in rs_files(os.path.join(cdir, 'src')):
-            s = acc.strip(open(f, encoding='utf-8').read())
-            for rx, rule, cat in ((LINK_SRC, 'link-src', lk), (FEATURE_SRC, 'feature-src', lk), (ASYNC_SRC, 'async-src',
-                                  'asynchronous entry registrations in workspace src (a signal, fork or exit handler '
-                                  'runs with no call path from an input root)')):
-                for m in rx.finditer(s):
-                    R.close(rule, cat, f'{os.path.relpath(f, root)}:{s.count(chr(10), 0, m.start()) + 1} '
-                                       f'`{" ".join(m.group(0).split())}`')
     wsalt = '|'.join(map(re.escape, sorted(ws)))
     for fn in dumps:
         text = open(os.path.join(opts['--dump'], fn), encoding='utf-8').read()
@@ -935,7 +1164,8 @@ def run(opts):
         if not isws(i) and not x.get('body') and x['key'] not in INTRINSIC_NOCALL and R.on('bodyless-ptr') and \
                 any(d.has_ptr(t, deep=True) for t in x['fn_sig']['inputs_and_output'][:-1]):
             indirect.setdefault(i, []).append('a body-less fn whose arguments carry a fn pointer or dyn value')
-    unallowed = set()
+    unallowed, erased = set(), {}
+    wsname = re.compile(r'(?<![\w:])(%s)::|\{closure@crates/' % '|'.join(map(re.escape, sorted(ws))))
     full = lambda i: normkey(norm(d.ins[i]['name']))
     for i, whys in sorted(indirect.items()):
         fn_, xk = full(i), d.ins[i]['key']
@@ -947,9 +1177,18 @@ def run(opts):
         if a is None and xk in allow and xk != fn_:
             R.fail('indirect-generic', f'an INDIRECT line names {xk}, but the reached instance is {fn_}: an allowance '
                                        f'names each instantiation by its full instance name')
-        body = d.body_digest(i, full)
+        body, statics = d.body_digest(i, full)
         if a is not None:
             targets, want, ln, wbody = a
+            if statics and R.on('indirect-static'):
+                R.fail('indirect-static', f'{opts["--std"]}:{ln}: INDIRECT {fn_} reads {"; ".join(sorted(set(statics)))}: '
+                                          f'the dump shows neither a static\'s path nor its contents, so the body '
+                                          f'cannot be pinned and no allowance covers it')
+            # erasure: what the indirect sites call through; a workspace value erased into that type anywhere in the
+            # dumps (startup included) could be what they call. A diverging instance (a panic) is exempt: it runs once,
+            # at exit (F4).
+            if d.tyname(d.ins[i]['fn_sig']['inputs_and_output'][-1]) != 'never':
+                erased.setdefault(i, (fn_, ln, d.site_ptr_types(i)))
             if want != pin:
                 R.fail('indirect-pin', f'{opts["--std"]}:{ln}: the pin of INDIRECT {fn_} is {want}, but its indirect '
                                        f'sites and callees now give {pin} (re-review the allowance, then set the pin): '
@@ -957,29 +1196,40 @@ def run(opts):
             if wbody != body and R.on('indirect-body'):
                 R.fail('indirect-body', f'{opts["--std"]}:{ln}: the body of INDIRECT {fn_} has digest {body}, not '
                                         f'{wbody}: its code changed (re-review the allowance, then set the body pin)')
-            if not targets.startswith('none-from-dump:'):
-                got, reent, sn, wk = set(), set(), {i}, [i]
-                while wk:
-                    x = wk.pop()
-                    for e in E.get(x, []):
-                        y = e[1]
-                        if y is None:
-                            continue
-                        if isws(y):
-                            reent.add(full(y))
-                        elif y not in sn:
-                            sn.add(y)
-                            wk.append(y)
-                            got.add(full(y))
-                listed = {t.strip() for t in targets.split(',') if t.strip()}
-                if (listed != got or reent) and R.on('indirect-targets'):
-                    R.fail('indirect-targets', f'{opts["--std"]}:{ln}: INDIRECT {fn_} lists targets '
-                                               f'{sorted(listed)}, but the dump shows {sorted(got)}'
-                                               f'{" and workspace code " + str(sorted(reent)) if reent else ""}')
             listing.append(f'indirect-allowed\t{fn_}\t{"; ".join(sorted(set(whys)))}\tpin {pin} body {body}\t{targets}')
         else:
             unallowed.add(i)
             listing.append(f'indirect\t{fn_}\t{"; ".join(sorted(set(whys)))}\tpin {pin} body {body}')
+
+    if erased and R.on('indirect-erasure'):
+        want_ = set().union(*(v[2] for v in erased.values()))
+        for fn in dumps:
+            dd = d if fn == f'mir-{shell}.json' else Dump(os.path.join(opts['--dump'], fn))
+            dd.ws_crates = ws
+            for x in dd.ins.values():
+                if not x.get('body') or not (x['krate'] in ws or wsname.search(x['name'])):
+                    continue
+                for n_, blk in enumerate(x['body']['blocks']):
+                    for st in blk['statements'] + [blk['terminator']]:  # a constant can sit in a call's arguments
+                        k = st['kind']
+                        got = set()
+                        if isinstance(k, dict) and 'Assign' in k and isinstance(k['Assign'][1], dict):
+                            rv = k['Assign'][1]
+                            if 'Cast' in rv:
+                                ck = json.dumps(rv['Cast'][0])
+                                if 'ReifyFnPointer' in ck or 'ClosureFnPointer' in ck or 'Unsize' in ck:
+                                    got = dd.ptr_types(rv['Cast'][2], False)
+                        for c_ in _constants(st):
+                            got |= dd.ptr_types(c_, True)
+                        for f_, ln_, sig in erased.values():
+                            hit = got & (sig | {'unknown'}) if sig else set()
+                            if 'unknown' in sig:
+                                hit = got
+                            if hit:
+                                R.fail('indirect-erasure', f'{opts["--std"]}:{ln_}: INDIRECT {f_} calls through '
+                                                           f'{sorted(sig)}, and {norm(x["name"])} ({fn}) makes a value '
+                                                           f'of that type ({sorted(hit)}): it could be what the allowed '
+                                                           f'site calls')
 
     # ---- body-less instances, a dump per workspace crate
     dumped = {fn[4:-5] for fn in dumps}

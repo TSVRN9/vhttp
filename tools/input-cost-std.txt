@@ -9,18 +9,19 @@
 #   LDROP   drops every element (Vec::clear, truncate): refined by the element type to DROP, LDROP or O1.
 # A body-less key needs a class here; a third-party body-less key classed other than O1 fails closed (its growth cannot
 # be seen). A class line never vouches for an indirect call (a call through a fn pointer, a dyn call or drop, a
-# body-less fn whose arguments carry a pointer or dyn): only an `INDIRECT INSTANCE | targets: .. | pin HEX16 body HEX16` line does.
-# INSTANCE is the full instance name, type arguments included (one line per instantiation). The targets are either the
-# exact set of instances the dump shows reachable from it (no workspace fn among them), or `none-from-dump:` with why
-# the dump cannot show them and what they are. `pin` hashes the instance's indirect sites (std file:line) and its
-# direct callees; `body` hashes its canonical MIR (ids replaced by names): a toolchain bump that changes either fails
-# until the line is re-reviewed. The only body-less
+# body-less fn whose arguments carry a pointer or dyn): only an `INDIRECT INSTANCE | targets: none-from-dump: <claim> |
+# pin HEX16 body HEX16` line does. INSTANCE is the full instance name, type arguments included (one line per
+# instantiation). The targets are a reviewed claim the tool cannot check (the dump never shows an indirect call's
+# targets); what backs it: unless the instance diverges (a panic: once, at exit), the line fails when any workspace
+# code in any dump makes a value of a type its sites call through. `pin` hashes the instance's indirect sites (std
+# file:line) and its direct callees; `body` hashes its canonical MIR (ids replaced by names, allocations by content; a
+# static read fails): a toolchain bump that changes either fails until the line is re-reviewed. The only body-less
 # intrinsics exempt from the pointer-argument rule are the tool's INTRINSIC_NOCALL (size_of_val, align_of_val: they
 # read a vtable and call nothing). Each allowance is reviewed:
 INDIRECT std::rt::panic_fmt | targets: none-from-dump: body-less; the Display/Debug fns its fmt::Arguments names, any crate's; a panic ends the process (F4 ruling: nothing catches it, and the gate fails closed on any catcher), so they run once, at exit, never per input call | pin dac1bdbc990704b1 body 35ac307d28339f29
 INDIRECT core::panicking::panic_nounwind_fmt | targets: none-from-dump: body-less; as std::rt::panic_fmt (the message's formatters), then an abort: once, at exit | pin 2befda8eee17c30e body 449a704990a37e5d
-INDIRECT core::panicking::assert_failed_inner | targets: none-from-dump: body-less; as std::rt::panic_fmt (the Debug fns of the two compared values and the message), once, at exit | pin d18e4ffbe8800627 body 52740c7402cf83e3
-INDIRECT std::io::Error::kind | targets: none-from-dump: the fn-pointer call at os_functions_atomic.rs:54 runs only on the Os variant and calls the decode_error_kind in core::io::error's OsFunctions table: std's own sys::decode_error_kind, unless code installs another table through core::io's unstable OsFunctions API, which needs #![feature(core_io_internals)]: the gate refuses any #![feature in workspace src, and verify.sh builds the workspace on stable | pin de0ba62c98f6e96d body 178f87f0f85fcd8d
+INDIRECT core::panicking::assert_failed_inner | targets: none-from-dump: body-less; as std::rt::panic_fmt (the Debug fns of the two compared values and the message), once, at exit | pin d18e4ffbe8800627 body 9b6187300b7d5b40
+INDIRECT std::io::Error::kind | targets: none-from-dump: the fn-pointer call at os_functions_atomic.rs:54 runs only on the Os variant and calls the decode_error_kind in core::io::error's OsFunctions table: std's own sys::decode_error_kind, unless code installs another table through core::io's unstable OsFunctions API, which needs #![feature(core_io_internals)]: the gate refuses any #![feature in workspace src, and verify.sh builds the workspace on stable | pin de0ba62c98f6e96d body 20ee32c618e93839
 COPY std::slice::<impl [u8]>::to_vec
 COPY <std::vec::Vec<u8> as std::clone::Clone>::clone
 COPY vstd::slice::slice_to_vec

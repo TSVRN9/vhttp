@@ -52,6 +52,9 @@ if [ "$fresh" -eq 0 ]; then
     done
     printf '%s\n' "$stamp" > "$out/stamp"
 fi
-exec python3 -I "$root/tools/input_cost.py" --dump "$out" --src "$root" --roots "$root/tools/input-roots.txt" \
+# The binary backstop: the release build verify.sh tests (default target dir), its artifacts' symbol tables read by
+# the tool (no workspace symbol exported unmangled; std's default allocator linked).
+nice cargo build --release --locked -q -j 2 --message-format=json > "$out/bin.json" || fail "release build failed"
+exec python3 -I "$root/tools/input_cost.py" --bin "$out/bin.json" --dump "$out" --src "$root" --roots "$root/tools/input-roots.txt" \
     --std "$root/tools/input-cost-std.txt" --wrappers "$root/tools/input-cost-wrappers.txt" \
     --open "$root/tools/input-cost-open.txt" --loops "$root/tools/input-loops.txt" "$@"

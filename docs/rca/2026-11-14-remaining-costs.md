@@ -52,6 +52,21 @@ Skeleton (9b4 Task 1). Task 16 completes the Catch and Evidence bullets once the
       `INDIRECT` allowance keyed by a generic key vouched for any instantiation (`drop_glue::<dyn Any>`).
       - The catch: these attributes, and `#![feature`, fail at the source. An allowance names its full instance, its
         targets are checked against the dump, and it is pinned to its sites. Each has a demo.
+    - Fix round 3's mechanisms each matched one spelling.
+      - The class: a text rule must match the name, not one spelling of it, and an allowance must not vouch by name
+        across type erasure.
+      - Escapes found:
+        - `cfg_attr`, `$meta`, `#[path]` and `include!` got past the attribute ban;
+        - aliases and `syscall` got past the signal ban;
+        - a full instance name hides what sits behind a `dyn` or fn pointer;
+        - the body pin dropped which static a constant points at.
+      - The catch:
+        - token bans, with `#[path]`/`include!` targets read and no build.rs or proc-macro;
+        - a libc allow-list;
+        - a binary symbol-table check;
+        - an erasure check that backs each non-diverging allowance;
+        - allocations canonicalized in the body pin, and static reads refused.
+      - Each has a demo.
     - The catch (controller ruling): decide where it is called. Every reached indirect call fails closed, unless the
       std table allows that call site with its target set. A budget is exempt only in a crate verify.sh verifies.
       Demos for each shape.
