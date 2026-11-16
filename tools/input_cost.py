@@ -48,7 +48,10 @@ growth cannot be seen); an Intrinsic statement other than `assume` in a workspac
 (instance keys); any `#[global_allocator]`, `no_mangle`, `export_name`, `link_section`, `linkage` or `link_name`
 attribute, or `#![feature`, in workspace src (every crate's src/, lib, main.rs and src/bin: the server binary; tests/
 are not part of it and are not read), and a workspace allocator shim (`<crate>::_::__r..`) in any dump; a reached
-workspace crate with no dump in DIR. Third-party crates binding symbols are deps-gate's allow-list's to review.
+workspace crate with no dump in DIR; any `sigaction`, `signal(` (libc's too), `pthread_atfork`, `atexit` or
+`at_quick_exit` in workspace src (a handler runs asynchronously: no call path from an input root reaches it, so only
+the source shows it; `panic::set_hook` is F4's). Third-party crates binding symbols or registering handlers are
+deps-gate's allow-list's to review.
 
 Creation-site diagnostics (extra, not the guarantee): a fn pointer or a value unsized to `dyn` made in a reached
 workspace block, unless its one use is an argument of that block's call to `Ghost::assume_new_fallback` (Verus's
@@ -121,6 +124,9 @@ INTRINSIC_NOCALL = {'std::intrinsics::size_of_val', 'std::intrinsics::align_of_v
 LINK_SRC = re.compile(r'#\s*\[\s*(?:unsafe\s*\(\s*)?(global_allocator|no_mangle|export_name|link_section|linkage|'
                       r'link_name)\b')
 FEATURE_SRC = re.compile(r'#!\s*\[\s*feature\b')
+# asynchronous entries: a handler registered here runs with no call path from an input root (a signal per datagram
+# through O_ASYNC, a fork or exit hook); std::panic::set_hook is F4_SRC's
+ASYNC_SRC = re.compile(r'\bsigaction\b|\bsignal\s*\(|\bpthread_atfork\b|\bat_quick_exit\b|\batexit\b')
 # F4: what would let a panic be caught (so an unwind's cleanup could run per input call)
 F4_SRC = re.compile(r'\b(catch_unwind|resume_unwind|set_hook|take_hook)\b|\bthread\s*::|\bimpl\b[^{};]*\bDrop\s+for\b')
 F4_KEY = re.compile(r'"key":"(std::panic::(catch_unwind|resume_unwind|set_hook|take_hook)|std::panicking::'
@@ -814,10 +820,12 @@ def run(opts):
     for c, cdir in sorted(wsc.items()):
         for f in rs_files(os.path.join(cdir, 'src')):
             s = acc.strip(open(f, encoding='utf-8').read())
-            for rx, rule in ((LINK_SRC, 'link-src'), (FEATURE_SRC, 'feature-src')):
+            for rx, rule, cat in ((LINK_SRC, 'link-src', lk), (FEATURE_SRC, 'feature-src', lk), (ASYNC_SRC, 'async-src',
+                                  'asynchronous entry registrations in workspace src (a signal, fork or exit handler '
+                                  'runs with no call path from an input root)')):
                 for m in rx.finditer(s):
-                    R.close(rule, lk, f'{os.path.relpath(f, root)}:{s.count(chr(10), 0, m.start()) + 1} '
-                                      f'`{" ".join(m.group(0).split())}`')
+                    R.close(rule, cat, f'{os.path.relpath(f, root)}:{s.count(chr(10), 0, m.start()) + 1} '
+                                       f'`{" ".join(m.group(0).split())}`')
     wsalt = '|'.join(map(re.escape, sorted(ws)))
     for fn in dumps:
         text = open(os.path.join(opts['--dump'], fn), encoding='utf-8').read()

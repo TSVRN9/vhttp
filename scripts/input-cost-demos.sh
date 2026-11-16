@@ -398,6 +398,19 @@ demo "#[link_section]" link-src "$lk" app "$L" '#[link_section = ".data.fx"] pub
 demo "#[link_name]" link-src "$lk" app "$L" 'extern "C" { #[link_name = "abs"] fn fx_abs(x: i32) -> i32; }'
 demo "#![feature] (the dump build's RUSTC_BOOTSTRAP would accept an unstable hook)" feature-src "$lk" \
     sub "$L" '1a #![feature(linkage)]'
+# asynchronous entries: a handler runs with no call path from an input root, so only the source shows it
+ak='asynchronous entry registrations in workspace src'
+extern_demo() { app "$L" "extern \"C\" { fn $1; }
+extern \"C\" fn fx_handler() {}
+pub fn fx_register() { unsafe { $2; } }"; }
+demo "signal( (a handler per datagram through O_ASYNC)" async-src "$ak" \
+    extern_demo 'signal(sig: i32, h: usize) -> usize' 'signal(29, fx_handler as usize)'
+demo "sigaction" async-src "$ak" extern_demo 'sigaction(sig: i32, a: *const u8, o: *mut u8) -> i32' \
+    'sigaction(29, std::ptr::null(), std::ptr::null_mut())'
+demo "pthread_atfork" async-src "$ak" extern_demo 'pthread_atfork(a: Option<extern "C" fn()>, b: Option<extern "C" fn()>, c: Option<extern "C" fn()>) -> i32' \
+    'pthread_atfork(Some(fx_handler), None, None)'
+demo "atexit" async-src "$ak" extern_demo 'atexit(f: extern "C" fn()) -> i32' 'atexit(fx_handler)'
+demo "at_quick_exit" async-src "$ak" extern_demo 'at_quick_exit(f: extern "C" fn()) -> i32' 'at_quick_exit(fx_handler)'
 
 # ---- roots (read from run's loop and the source)
 demo "a new fn called from run's loop, not in the roots file" roots-loop \
