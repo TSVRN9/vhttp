@@ -17,7 +17,7 @@ tool=${INPUT_COST_PY:-$root/tools/input_cost.py}
 keep=${INPUT_COST_KEEP_GOING:-}
 fx=$root/tools/gate-demos/input-cost
 # the fixture std table's digest (the real tree's is STD_DIGEST in the tool)
-fxd=87ae59a5819b3b2ad3bbac0ddffdcd3e5e255bc07b98cd2c39c2d4d0a622a545
+fxd=988eedc72cb84da7a7dc426d4a30d45c0f69b58251c8acc0d981cee2ed33207e
 td=$root/target/input-cost-demos
 mkdir -p "$td"
 tmp=$(mktemp -d "$td/run.XXXXXX")
@@ -271,6 +271,18 @@ static VT: std::task::RawWakerVTable = std::task::RawWakerVTable::new(wclone, ww
 }
 demo "call site: a RawWakerVTable of workspace fns, called by Waker::wake_by_ref (its keys classed O1)" class-INDIRECT \
     'INDIRECT: fx_shell::Server::on_datagram calls std::task::Waker::wake_by_ref' e_waker
+e_holder2g() {
+    e_anydrop
+    app tools/input-cost-std.txt "INDIRECT std::ptr::drop_glue | targets: none-from-dump: std's own Box<dyn Error> io::Error payload | pin 0000000000000000"
+}
+demo "an INDIRECT line by generic key does not vouch another instantiation (drop_glue::<dyn Any>)" indirect-generic \
+    'an INDIRECT line names std::ptr::drop_glue, but the reached instance is' e_holder2g
+demo "an INDIRECT allowance whose pin no longer matches its sites" indirect-pin \
+    'the pin of INDIRECT std::rt::panic_fmt is 0123456789abcdef' \
+    sub tools/input-cost-std.txt 's/| pin dac1bdbc990704b1$/| pin 0123456789abcdef/'
+demo "an INDIRECT allowance whose listed targets are not the dump's" indirect-targets \
+    'INDIRECT std::rt::panic_fmt lists targets' \
+    sub tools/input-cost-std.txt 's/^INDIRECT std::rt::panic_fmt | targets: none-from-dump: [^|]*|/INDIRECT std::rt::panic_fmt | targets: std::fmt::write |/'
 demo "the ghost-closure exception is pinned to Ghost::assume_new_fallback (not identity)" ghost-pin \
     'fn pointers or dyn values made in workspace code and passed where a call through them cannot be seen (fx_shell::Server::on_datagram' \
     ins on_datagram 'let p: fn(u8) -> u8 = |x| x + 1; let q = std::convert::identity(p); self.n += q(3) as u64;'
@@ -354,6 +366,26 @@ e_vcatch() {
 }
 demo "F4, dump only: catch_unwind inside a third-party generic (no workspace source names it)" f4-dump \
     'mir-fx_shell.json: std::intrinsics::catch_unwind' e_vcatch
+
+# ---- link-time symbol binding (code reached by symbol, not by a call the MIR shows) and unstable features
+lk='link-time symbol bindings or unstable features in workspace src'
+e_galloc2() {
+    app "$L" 'struct A;
+unsafe impl std::alloc::GlobalAlloc for A {
+    unsafe fn alloc(&self, l: std::alloc::Layout) -> *mut u8 { let mut i = 0usize; while i < l.size() * 1000 { i = std::hint::black_box(i + 1); } unsafe { std::alloc::System.alloc(l) } }
+    unsafe fn dealloc(&self, p: *mut u8, l: std::alloc::Layout) { unsafe { std::alloc::System.dealloc(p, l) } }
+}
+#[global_allocator]
+static G: A = A;'
+    ins on_datagram 'std::mem::forget(Box::new(1u8));'
+}
+demo "a workspace #[global_allocator] (every std allocation runs its loop)" link-src,link-dump "$lk" e_galloc2
+demo "#[no_mangle] (a symbol std or compiled code could call)" link-src "$lk" app "$L" '#[no_mangle] pub extern "C" fn fx_sym() {}'
+demo "#[export_name]" link-src "$lk" app "$L" '#[export_name = "fx_sym2"] pub extern "C" fn fx_sym2() {}'
+demo "#[link_section]" link-src "$lk" app "$L" '#[link_section = ".data.fx"] pub static FXS: u8 = 0;'
+demo "#[link_name]" link-src "$lk" app "$L" 'extern "C" { #[link_name = "abs"] fn fx_abs(x: i32) -> i32; }'
+demo "#![feature] (the dump build's RUSTC_BOOTSTRAP would accept an unstable hook)" feature-src "$lk" \
+    sub "$L" '1a #![feature(linkage)]'
 
 # ---- roots (read from run's loop and the source)
 demo "a new fn called from run's loop, not in the roots file" roots-loop \

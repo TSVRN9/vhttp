@@ -28,17 +28,25 @@ is a call through a fn pointer, a callee with no resolved instance, a dyn method
 of a `dyn` value (through its vtable), or a body-less non-workspace instance whose argument types carry a fn pointer
 or `dyn` value, through ADT fields too (std's `_eprint(Arguments)`, `CustomOwner::drop`). In workspace code each one
 fails closed ("unresolved calls", "dyn calls", "dyn drops"): no ledger line excuses it. In a reached non-workspace
-instance (std, vest_lib, verus_builtin, any crate) it is allowed only by an `INDIRECT KEY | targets: ..` line of the
-std table, whose reason names every target the call can reach; a class line never vouches for it. Otherwise every
-workspace call or drop whose non-workspace closure reaches it is a site of class INDIRECT (an open-ledger line with an
-owner, or a failure).
+instance (std, vest_lib, verus_builtin, any crate) it is allowed only by an `INDIRECT INSTANCE | targets: .. | pin
+HEX16` line of the std table: INSTANCE the full instance name (a line naming only a generic key fails when an
+instantiation is reached); targets either the exact set of instances the dump shows reachable from it (none of them
+workspace code) or `none-from-dump: <why, and what they are>`; the pin hashes its indirect sites (std file:line) and
+direct callees, so a toolchain bump that changes them fails until re-reviewed. A class line never vouches for an
+indirect call. The body-less intrinsics exempt from the pointer-argument rule are INTRINSIC_NOCALL, by name. Otherwise
+every workspace call or drop whose non-workspace closure reaches it is a site of class INDIRECT (an open-ledger line
+with an owner, or a failure). Limit: the rule models calls the MIR shows; code reached by link-time symbol binding is
+refused at the source (below).
 
 Also fails closed on: a workspace instance without a body; a body-less non-workspace instance whose key is not in the
 std table; a body-less third-party (not std/core/alloc) instance classed other than O1 (vest_lib's `write_byte`: its
 growth cannot be seen); an Intrinsic statement other than `assume` in a workspace block (an inlined std op); any
 `catch_unwind`, `resume_unwind`, `set_hook`,
 `take_hook`, `std::thread` use or `impl Drop` in workspace src (source text, comments stripped) or in any dump in DIR
-(instance keys); a reached workspace crate with no dump in DIR.
+(instance keys); any `#[global_allocator]`, `no_mangle`, `export_name`, `link_section`, `linkage` or `link_name`
+attribute, or `#![feature`, in workspace src (every crate's src/, lib, main.rs and src/bin: the server binary; tests/
+are not part of it and are not read), and a workspace allocator shim (`<crate>::_::__r..`) in any dump; a reached
+workspace crate with no dump in DIR. Third-party crates binding symbols are deps-gate's allow-list's to review.
 
 Creation-site diagnostics (extra, not the guarantee): a fn pointer or a value unsized to `dyn` made in a reached
 workspace block, unless its one use is an argument of that block's call to `Ghost::assume_new_fallback` (Verus's
@@ -97,7 +105,7 @@ structural gate (tools/cost_charge.py) checks what a budget parameter does.
 """
 import collections, hashlib, importlib.util, json, os, re, sys
 
-STD_DIGEST = '184f8eefa7d13a04f62e27289ac37e543b1a69358913d228b4a1fcc2142b0e2b'
+STD_DIGEST = '0e61f62cefdf98ac40b44592be9620a7b15991298c6a8c7e7876bfe6ef0d0b56'
 STD_CRATES = {'std', 'core', 'alloc'}
 OWNERS = {'std::vec::Vec', 'alloc::raw_vec::RawVec', 'alloc::raw_vec::RawVecInner', 'std::collections::VecDeque',
           'std::rc::Rc', 'std::sync::Arc', 'std::collections::BTreeMap', 'std::collections::LinkedList',
@@ -107,6 +115,10 @@ WRAPPER_CLASSES = CLASSES[1:] + ('DROP', 'RCLONE')
 CLONE_NAMES = {'clone', 'clone_from', 'to_vec', 'to_owned', 'clone_into'}
 AVL = ('quic::avl::', 'byteq::avl::')
 GHOST_KEYS = {'verus_builtin::Ghost::assume_new_fallback'}  # the one callee the ghost-closure exception names
+INTRINSIC_NOCALL = {'std::intrinsics::size_of_val', 'std::intrinsics::align_of_val'}  # read a vtable, call nothing
+LINK_SRC = re.compile(r'#\s*\[\s*(?:unsafe\s*\(\s*)?(global_allocator|no_mangle|export_name|link_section|linkage|'
+                      r'link_name)\b')
+FEATURE_SRC = re.compile(r'#!\s*\[\s*feature\b')
 # F4: what would let a panic be caught (so an unwind's cleanup could run per input call)
 F4_SRC = re.compile(r'\b(catch_unwind|resume_unwind|set_hook|take_hook)\b|\bthread\s*::|\bimpl\b[^{};]*\bDrop\s+for\b')
 F4_KEY = re.compile(r'"key":"(std::panic::(catch_unwind|resume_unwind|set_hook|take_hook)|std::panicking::'
@@ -672,11 +684,17 @@ def run(opts):
     std, allow = {}, {}
     for n, l in read_lines(opts['--std'], 'std table'):
         if l.startswith('INDIRECT '):
-            k, sep, why = l[len('INDIRECT '):].partition(' | ')
-            if not sep or not re.search(r'\btargets:\s*\S', why):
-                raise Fail(f'{opts["--std"]}:{n}: an allowance is `INDIRECT KEY | targets: <every target the indirect '
-                           f'call can reach, and why>`: {l!r}')
-            allow[normkey(k.strip())] = why.strip()
+            parts = l[len('INDIRECT '):].split(' | ')
+            m = re.fullmatch(r'pin ([0-9a-f]{16})', parts[-1].strip()) if len(parts) == 3 else None
+            tg = parts[1].strip() if len(parts) == 3 else ''
+            if not m or not (re.fullmatch(r'targets: none-from-dump: \S.*', tg) or re.fullmatch(r'targets: \S.*', tg)):
+                raise Fail(f'{opts["--std"]}:{n}: an allowance is `INDIRECT INSTANCE | targets: T1, T2 .. | pin HEX16` '
+                           f'or `INDIRECT INSTANCE | targets: none-from-dump: <why the dump cannot show them, and what '
+                           f'they are> | pin HEX16` (INSTANCE the full instance name): {l!r}')
+            k = normkey(parts[0].strip())
+            if k in allow:
+                raise Fail(f'{opts["--std"]}:{n}: duplicate allowance {k}')
+            allow[k] = (tg[len('targets: '):], m.group(1), n)
             continue
         c = l.split(None, 1)
         if len(c) != 2 or c[0] not in CLASSES:
@@ -735,6 +753,25 @@ def run(opts):
             if k.startswith('<') and not re.match(r'<(%s)::' % '|'.join(map(re.escape, sorted(ws))), k):
                 continue  # a std type's own Drop impl
             R.close('f4-dump', f4, f'{fn}: {k}')
+
+    # ---- link-time symbol binding: code reached by symbol, not by any call the MIR shows (a #[global_allocator]
+    # makes every std allocation call workspace code; #[no_mangle]/#[export_name] can interpose a symbol std calls).
+    # Every workspace src file is read (lib, main.rs, src/bin: the server binary); tests/ are not part of the server
+    # binary and are not read. `#![feature` is refused too: the dump build sets RUSTC_BOOTSTRAP=1, so unstable hooks
+    # (core's OsFunctions install, set_alloc_error_hook) would otherwise compile here.
+    lk = 'link-time symbol bindings or unstable features in workspace src (code reached by symbol, not by a call)'
+    for c, cdir in sorted(wsc.items()):
+        for f in rs_files(os.path.join(cdir, 'src')):
+            s = acc.strip(open(f, encoding='utf-8').read())
+            for rx, rule in ((LINK_SRC, 'link-src'), (FEATURE_SRC, 'feature-src')):
+                for m in rx.finditer(s):
+                    R.close(rule, lk, f'{os.path.relpath(f, root)}:{s.count(chr(10), 0, m.start()) + 1} '
+                                      f'`{" ".join(m.group(0).split())}`')
+    wsalt = '|'.join(map(re.escape, sorted(ws)))
+    for fn in dumps:
+        text = open(os.path.join(opts['--dump'], fn), encoding='utf-8').read()
+        for m in re.finditer(r'"key":"((?:%s)::_::__r[a-z_]*)"' % wsalt, text):
+            R.close('link-dump', lk, f'{fn}: {m.group(1)}')
 
     # ---- roots: run's loop, the source's entry points
     runs = [i for i, x in d.ins.items() if x['key'] == f'{shell}::run' and x['krate'] == shell and x.get('body')]
@@ -834,19 +871,52 @@ def run(opts):
                     indirect.setdefault(i, []).append(f'{extra} at {where(sp)}')
     for i in sorted(seen):
         x = d.ins[i]
-        # a compiler intrinsic calls nothing (it may read a vtable's size or align); catch_unwind, the one that calls,
-        # fails closed by F4's rule
-        if not isws(i) and not x.get('body') and kind_of(x) != 'Intrinsic' and R.on('bodyless-ptr') and \
+        # the intrinsics in INTRINSIC_NOCALL read a vtable's size or align and call nothing (by name: any other
+        # body-less intrinsic with a pointer argument is an indirect call like any body-less fn)
+        if not isws(i) and not x.get('body') and x['key'] not in INTRINSIC_NOCALL and R.on('bodyless-ptr') and \
                 any(d.has_ptr(t, deep=True) for t in x['fn_sig']['inputs_and_output'][:-1]):
             indirect.setdefault(i, []).append('a body-less fn whose arguments carry a fn pointer or dyn value')
     unallowed = set()
+    full = lambda i: normkey(norm(d.ins[i]['name']))
     for i, whys in sorted(indirect.items()):
-        xk = d.ins[i]['key']
-        if xk in allow and R.on('indirect-allow'):
-            listing.append(f'indirect-allowed\t{xk}\t{"; ".join(sorted(set(whys)))}\t{allow[xk]}')
+        fn_, xk = full(i), d.ins[i]['key']
+        # the pin: the instance's indirect sites (std file:line) and its direct callees; a toolchain bump that moves or
+        # adds one changes it, and the allowance fails until re-reviewed
+        callees = sorted({full(e[1]) for e in E.get(i, []) if e[1] is not None})
+        pin = hashlib.sha256('\n'.join([fn_] + sorted(set(whys)) + callees).encode()).hexdigest()[:16]
+        a = allow.get(fn_) if R.on('indirect-allow') else None
+        if a is None and xk in allow and xk != fn_:
+            R.fail('indirect-generic', f'an INDIRECT line names {xk}, but the reached instance is {fn_}: an allowance '
+                                       f'names each instantiation by its full instance name')
+        if a is not None:
+            targets, want, ln = a
+            if want != pin:
+                R.fail('indirect-pin', f'{opts["--std"]}:{ln}: the pin of INDIRECT {fn_} is {want}, but its indirect '
+                                       f'sites and callees now give {pin} (re-review the allowance, then set the pin): '
+                                       f'{"; ".join(sorted(set(whys)))}')
+            if not targets.startswith('none-from-dump:'):
+                got, reent, sn, wk = set(), set(), {i}, [i]
+                while wk:
+                    x = wk.pop()
+                    for e in E.get(x, []):
+                        y = e[1]
+                        if y is None:
+                            continue
+                        if isws(y):
+                            reent.add(full(y))
+                        elif y not in sn:
+                            sn.add(y)
+                            wk.append(y)
+                            got.add(full(y))
+                listed = {t.strip() for t in targets.split(',') if t.strip()}
+                if (listed != got or reent) and R.on('indirect-targets'):
+                    R.fail('indirect-targets', f'{opts["--std"]}:{ln}: INDIRECT {fn_} lists targets '
+                                               f'{sorted(listed)}, but the dump shows {sorted(got)}'
+                                               f'{" and workspace code " + str(sorted(reent)) if reent else ""}')
+            listing.append(f'indirect-allowed\t{fn_}\t{"; ".join(sorted(set(whys)))}\tpin {pin}\t{targets}')
         else:
             unallowed.add(i)
-            listing.append(f'indirect\t{xk}\t{"; ".join(sorted(set(whys)))}')
+            listing.append(f'indirect\t{fn_}\t{"; ".join(sorted(set(whys)))}\tpin {pin}')
 
     # ---- body-less instances, a dump per workspace crate
     dumped = {fn[4:-5] for fn in dumps}

@@ -1,9 +1,9 @@
 # The fixture's std table (the real one is tools/input-cost-std.txt). Iterator::collect is left out on purpose (a demo).
 # The fn-pointer call_once shim, Waker::wake_by_ref and CustomOwner::drop are classed O1, as a reviewer might: a class
 # line never vouches for an indirect call, so the call-site demos still fail. The panic allowances mirror the real table.
-INDIRECT std::rt::panic_fmt | targets: the panic message's formatters; a panic ends the process (F4), so once, at exit
-INDIRECT core::panicking::panic_nounwind_fmt | targets: as std::rt::panic_fmt, then an abort: once, at exit
-INDIRECT core::panicking::assert_failed_inner | targets: as std::rt::panic_fmt, once, at exit
+INDIRECT std::rt::panic_fmt | targets: none-from-dump: body-less; the panic message's formatters; a panic ends the process (F4), so once, at exit | pin dac1bdbc990704b1
+INDIRECT core::panicking::panic_nounwind_fmt | targets: none-from-dump: body-less; as std::rt::panic_fmt, then an abort: once, at exit | pin 2befda8eee17c30e
+INDIRECT core::panicking::assert_failed_inner | targets: none-from-dump: body-less; as std::rt::panic_fmt, once, at exit | pin d18e4ffbe8800627
 O1 <core::io::error::CustomOwner as std::ops::Drop>::drop
 O1 std::convert::identity
 O1 std::ptr::null

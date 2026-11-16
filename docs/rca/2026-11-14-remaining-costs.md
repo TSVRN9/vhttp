@@ -47,6 +47,11 @@ Skeleton (9b4 Task 1). Task 16 completes the Catch and Evidence bullets once the
 
       A shell-local `macro_rules! verus` defeated the text-matched budget exemption.
     - The class: catches anchored on where a pointer is made, which is open-ended.
+    - Fix round 2's call-site rule modelled pointer and vtable dispatch, not link-time symbol binding. A workspace
+      `#[global_allocator]` made every std allocation run workspace code that the MIR never shows calling. An
+      `INDIRECT` allowance keyed by a generic key vouched for any instantiation (`drop_glue::<dyn Any>`).
+      - The catch: these attributes, and `#![feature`, fail at the source. An allowance names its full instance, its
+        targets are checked against the dump, and it is pinned to its sites. Each has a demo.
     - The catch (controller ruling): decide where it is called. Every reached indirect call fails closed, unless the
       std table allows that call site with its target set. A budget is exempt only in a crate verify.sh verifies.
       Demos for each shape.
