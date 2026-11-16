@@ -36,6 +36,7 @@ impl Server {
         let m = Marked { v: Vec::new(), g: PhantomData };
         self.n += m.v.len() as u64;
         std::mem::forget(self.churn());
+        fx_vendor::tick(&mut self.v, d.len() as u8);
     }
 
     pub fn on_wake(&mut self, now: u64) {

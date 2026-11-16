@@ -17,7 +17,7 @@ tool=${INPUT_COST_PY:-$root/tools/input_cost.py}
 keep=${INPUT_COST_KEEP_GOING:-}
 fx=$root/tools/gate-demos/input-cost
 # the fixture std table's digest (the real tree's is STD_DIGEST in the tool)
-fxd=988eedc72cb84da7a7dc426d4a30d45c0f69b58251c8acc0d981cee2ed33207e
+fxd=d81636085158cdf5eb08dd74db9266e733afb7c6937f46ad38efd2b04aaeb5c0
 td=$root/target/input-cost-demos
 mkdir -p "$td"
 tmp=$(mktemp -d "$td/run.XXXXXX")
@@ -54,11 +54,14 @@ fresh() {
 gate() {
     t=$1 o=$2
     shift 2
+    gd=$fxd
+    [ -z "${rd:-}" ] || gd=$(sha256sum "$tmp/fx/tools/input-cost-std.txt" | cut -d' ' -f1)
     python3 -I "$t" --dump "$o" --src "$tmp/fx" --roots "$tmp/fx/tools/input-roots.txt" \
         --std "$tmp/fx/tools/input-cost-std.txt" --wrappers "$tmp/fx/tools/input-cost-wrappers.txt" \
         --open "$tmp/fx/tools/input-cost-open.txt" --loops "$tmp/fx/tools/input-loops.txt" \
-        --old-open "$tmp/old-open.txt" --old-loops "$tmp/old-loops.txt" --std-digest "$fxd" "$@"
+        --old-open "$tmp/old-open.txt" --old-loops "$tmp/old-loops.txt" --std-digest "$gd" "$@"
 }
+rd=
 # off <rules>: a copy of the tool (beside a copy of acceptance.py) with each comma-separated rule switched off.
 off() {
     mkdir -p "$tmp/off"
@@ -86,6 +89,10 @@ demo() {
     if ! printf '%s\n' "$out" | grep -F -- "$msg" > /dev/null; then
         miss "$name: failed (rc=$rc) without the reason '$msg':
 $out"
+        return 0
+    fi
+    if [ -n "$rd" ] && printf '%s\n' "$out" | grep -F "the std table's digest" > /dev/null; then
+        miss "$name: also failed on the table digest (the harness re-derives it for this demo)"
         return 0
     fi
     off "$rules"
@@ -271,18 +278,23 @@ static VT: std::task::RawWakerVTable = std::task::RawWakerVTable::new(wclone, ww
 }
 demo "call site: a RawWakerVTable of workspace fns, called by Waker::wake_by_ref (its keys classed O1)" class-INDIRECT \
     'INDIRECT: fx_shell::Server::on_datagram calls std::task::Waker::wake_by_ref' e_waker
+# these edit the std table: the harness re-derives its digest (rd=1), so each fails for its own reason only
 e_holder2g() {
     e_anydrop
-    app tools/input-cost-std.txt "INDIRECT std::ptr::drop_glue | targets: none-from-dump: std's own Box<dyn Error> io::Error payload | pin 0000000000000000"
+    app tools/input-cost-std.txt "INDIRECT std::ptr::drop_glue | targets: none-from-dump: std's own Box<dyn Error> io::Error payload | pin 0000000000000000 body 0000000000000000"
 }
+rd=1
 demo "an INDIRECT line by generic key does not vouch another instantiation (drop_glue::<dyn Any>)" indirect-generic \
     'an INDIRECT line names std::ptr::drop_glue, but the reached instance is' e_holder2g
-demo "an INDIRECT allowance whose pin no longer matches its sites" indirect-pin \
+demo "an INDIRECT allowance whose site pin no longer matches its sites" indirect-pin \
     'the pin of INDIRECT std::rt::panic_fmt is 0123456789abcdef' \
-    sub tools/input-cost-std.txt 's/| pin dac1bdbc990704b1$/| pin 0123456789abcdef/'
+    sub tools/input-cost-std.txt 's/| pin dac1bdbc990704b1 /| pin 0123456789abcdef /'
 demo "an INDIRECT allowance whose listed targets are not the dump's" indirect-targets \
     'INDIRECT std::rt::panic_fmt lists targets' \
     sub tools/input-cost-std.txt 's/^INDIRECT std::rt::panic_fmt | targets: none-from-dump: [^|]*|/INDIRECT std::rt::panic_fmt | targets: std::fmt::write |/'
+rd=
+demo "an allowed non-workspace body changed inside (no site or callee moved): its body pin fails" indirect-body \
+    'the body of INDIRECT fx_vendor::tick has digest' sub vendor/fx_vendor/src/lib.rs 's/if n > 3 {/if n > 4 {/'
 demo "the ghost-closure exception is pinned to Ghost::assume_new_fallback (not identity)" ghost-pin \
     'fn pointers or dyn values made in workspace code and passed where a call through them cannot be seen (fx_shell::Server::on_datagram' \
     ins on_datagram 'let p: fn(u8) -> u8 = |x| x + 1; let q = std::convert::identity(p); self.n += q(3) as u64;'

@@ -31,9 +31,11 @@ fails closed ("unresolved calls", "dyn calls", "dyn drops"): no ledger line excu
 instance (std, vest_lib, verus_builtin, any crate) it is allowed only by an `INDIRECT INSTANCE | targets: .. | pin
 HEX16` line of the std table: INSTANCE the full instance name (a line naming only a generic key fails when an
 instantiation is reached); targets either the exact set of instances the dump shows reachable from it (none of them
-workspace code) or `none-from-dump: <why, and what they are>`; the pin hashes its indirect sites (std file:line) and
-direct callees, so a toolchain bump that changes them fails until re-reviewed. A class line never vouches for an
-indirect call. The body-less intrinsics exempt from the pointer-argument rule are INTRINSIC_NOCALL, by name. Otherwise
+workspace code) or `none-from-dump: <why, and what they are>`; `pin` hashes its indirect sites (std file:line) and
+direct callees, `body` its canonical MIR (every dump-global id replaced by a name: types, fn items by callee, spans as
+file:line; locals and blocks are body-local), so an unrelated workspace edit moves neither, and any change inside the
+body or at its sites fails until re-reviewed. A class line never vouches for an
+indirect call. The form is `INDIRECT INSTANCE | targets: .. | pin HEX16 body HEX16`. The body-less intrinsics exempt from the pointer-argument rule are INTRINSIC_NOCALL, by name. Otherwise
 every workspace call or drop whose non-workspace closure reaches it is a site of class INDIRECT (an open-ledger line
 with an owner, or a failure). Limit: the rule models calls the MIR shows; code reached by link-time symbol binding is
 refused at the source (below).
@@ -105,7 +107,7 @@ structural gate (tools/cost_charge.py) checks what a budget parameter does.
 """
 import collections, hashlib, importlib.util, json, os, re, sys
 
-STD_DIGEST = '0e61f62cefdf98ac40b44592be9620a7b15991298c6a8c7e7876bfe6ef0d0b56'
+STD_DIGEST = '8aa0c77f486bd93ac076c2790ff66d02313ad0c12d7f87eaa00ef0a13242ecaf'
 STD_CRATES = {'std', 'core', 'alloc'}
 OWNERS = {'std::vec::Vec', 'alloc::raw_vec::RawVec', 'alloc::raw_vec::RawVecInner', 'std::collections::VecDeque',
           'std::rc::Rc', 'std::sync::Arc', 'std::collections::BTreeMap', 'std::collections::LinkedList',
@@ -307,6 +309,55 @@ class Dump:
             k = self.tys.get(t)
             return not (isinstance(k, dict) and 'RigidTy' in k)  # an alias or parameter: cannot tell, so yes
         return False
+
+    def canon_ty(self, t, full):
+        """A type id as a name stable across dumps: a fn item by its resolved callee's full name."""
+        row = self.calls.get(t)
+        if row is not None and row.get('resolved') is not None:
+            return 'fn ' + full(row['resolved'])
+        return self.tyname(t)
+
+    def body_digest(self, iid, full):
+        """A digest of the instance's MIR with every dump-global id replaced by a name (types, fn items, spans as
+        file:line; const, def and alloc ids dropped). Locals and blocks are numbered within the body, so they are
+        already deterministic. Edits elsewhere in the workspace do not move it; any change inside the body does."""
+        i = self.ins[iid]
+        b = i.get('body')
+        if not b:
+            sig = [self.canon_ty(t, full) for t in i['fn_sig']['inputs_and_output']]
+            return hashlib.sha256(json.dumps(['bodyless', full(iid), sig]).encode()).hexdigest()[:16]
+        ty = lambda t: self.canon_ty(t, full) if isinstance(t, int) else t
+
+        def c(v, k=None):
+            if isinstance(v, dict):
+                out = {}
+                for kk, x in v.items():
+                    if kk in ('id', 'user_ty', 'scope', 'var_debug_info'):
+                        continue
+                    if kk == 'span':
+                        out[kk] = '%s:%s' % self.spans.get(x, ('?', 0))
+                    elif kk in ('ty', 'Type'):
+                        out[kk] = ty(x)
+                    elif kk == 'provenance':
+                        out[kk] = [p[0] if isinstance(p, list) else '?' for p in (x.get('ptrs') or [])]
+                    else:
+                        out[kk] = c(x, kk)
+                return out
+            if isinstance(v, list):
+                if k == 'Field' and len(v) == 2:
+                    return [v[0], ty(v[1])]
+                if k == 'Cast' and len(v) == 3:
+                    return [c(v[0]), c(v[1]), ty(v[2])]
+                if k == 'Adt' and len(v) == 5:
+                    return ['adt', v[1], c(v[2])] + [c(x) for x in v[3:]]
+                if k == 'Closure' and len(v) == 2:
+                    return ['closure', c(v[1])]
+                if k in ('RawPtr', 'Value') and len(v) == 2 and isinstance(v[0], int):
+                    return [ty(v[0]), c(v[1])]
+                return [c(x) for x in v]
+            return v
+        canon = c({k: v for k, v in b.items() if k != 'var_debug_info'})
+        return hashlib.sha256(json.dumps(canon, sort_keys=True).encode()).hexdigest()[:16]
 
     def op_ty(self, body, op):
         if 'Constant' in op:
@@ -685,16 +736,16 @@ def run(opts):
     for n, l in read_lines(opts['--std'], 'std table'):
         if l.startswith('INDIRECT '):
             parts = l[len('INDIRECT '):].split(' | ')
-            m = re.fullmatch(r'pin ([0-9a-f]{16})', parts[-1].strip()) if len(parts) == 3 else None
+            m = re.fullmatch(r'pin ([0-9a-f]{16}) body ([0-9a-f]{16})', parts[-1].strip()) if len(parts) == 3 else None
             tg = parts[1].strip() if len(parts) == 3 else ''
             if not m or not (re.fullmatch(r'targets: none-from-dump: \S.*', tg) or re.fullmatch(r'targets: \S.*', tg)):
-                raise Fail(f'{opts["--std"]}:{n}: an allowance is `INDIRECT INSTANCE | targets: T1, T2 .. | pin HEX16` '
-                           f'or `INDIRECT INSTANCE | targets: none-from-dump: <why the dump cannot show them, and what '
-                           f'they are> | pin HEX16` (INSTANCE the full instance name): {l!r}')
+                raise Fail(f'{opts["--std"]}:{n}: an allowance is `INDIRECT INSTANCE | targets: T1, T2 .. | pin HEX16 '
+                           f'body HEX16` or `INDIRECT INSTANCE | targets: none-from-dump: <why the dump cannot show '
+                           f'them, and what they are> | pin HEX16 body HEX16` (INSTANCE the full instance name): {l!r}')
             k = normkey(parts[0].strip())
             if k in allow:
                 raise Fail(f'{opts["--std"]}:{n}: duplicate allowance {k}')
-            allow[k] = (tg[len('targets: '):], m.group(1), n)
+            allow[k] = (tg[len('targets: '):], m.group(1), n, m.group(2))
             continue
         c = l.split(None, 1)
         if len(c) != 2 or c[0] not in CLASSES:
@@ -888,12 +939,16 @@ def run(opts):
         if a is None and xk in allow and xk != fn_:
             R.fail('indirect-generic', f'an INDIRECT line names {xk}, but the reached instance is {fn_}: an allowance '
                                        f'names each instantiation by its full instance name')
+        body = d.body_digest(i, full)
         if a is not None:
-            targets, want, ln = a
+            targets, want, ln, wbody = a
             if want != pin:
                 R.fail('indirect-pin', f'{opts["--std"]}:{ln}: the pin of INDIRECT {fn_} is {want}, but its indirect '
                                        f'sites and callees now give {pin} (re-review the allowance, then set the pin): '
                                        f'{"; ".join(sorted(set(whys)))}')
+            if wbody != body and R.on('indirect-body'):
+                R.fail('indirect-body', f'{opts["--std"]}:{ln}: the body of INDIRECT {fn_} has digest {body}, not '
+                                        f'{wbody}: its code changed (re-review the allowance, then set the body pin)')
             if not targets.startswith('none-from-dump:'):
                 got, reent, sn, wk = set(), set(), {i}, [i]
                 while wk:
@@ -913,10 +968,10 @@ def run(opts):
                     R.fail('indirect-targets', f'{opts["--std"]}:{ln}: INDIRECT {fn_} lists targets '
                                                f'{sorted(listed)}, but the dump shows {sorted(got)}'
                                                f'{" and workspace code " + str(sorted(reent)) if reent else ""}')
-            listing.append(f'indirect-allowed\t{fn_}\t{"; ".join(sorted(set(whys)))}\tpin {pin}\t{targets}')
+            listing.append(f'indirect-allowed\t{fn_}\t{"; ".join(sorted(set(whys)))}\tpin {pin} body {body}\t{targets}')
         else:
             unallowed.add(i)
-            listing.append(f'indirect\t{fn_}\t{"; ".join(sorted(set(whys)))}\tpin {pin}')
+            listing.append(f'indirect\t{fn_}\t{"; ".join(sorted(set(whys)))}\tpin {pin} body {body}')
 
     # ---- body-less instances, a dump per workspace crate
     dumped = {fn[4:-5] for fn in dumps}
