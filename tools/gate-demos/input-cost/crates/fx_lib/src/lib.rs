@@ -1,5 +1,6 @@
 //! The input-cost gate's fixture library.
-/// Stands in for Verus's `verus!` (the gate exempts a budgeted fn only inside one).
+/// Stands in for Verus's `verus!`. The gate does not read it: a budget is exempt only in a crate scripts/rlimit-gate.sh
+/// verifies (the fixture's stand-in names fx_lib), so a shell-local `macro_rules! verus` gains nothing (demo).
 macro_rules! verus {
     ($($t:tt)*) => { $($t)* };
 }

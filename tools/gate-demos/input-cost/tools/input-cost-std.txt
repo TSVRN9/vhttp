@@ -1,6 +1,15 @@
 # The fixture's std table (the real one is tools/input-cost-std.txt). Iterator::collect is left out on purpose (a demo).
-# The fn-pointer call_once shim is classed O1, as a reviewer might: the gate refuses it anyway (a pointer-typed
-# argument fails at the boundary, and an opaque instance with a pointer in its signature is never vouched; demos).
+# The fn-pointer call_once shim, Waker::wake_by_ref and CustomOwner::drop are classed O1, as a reviewer might: a class
+# line never vouches for an indirect call, so the call-site demos still fail. The panic allowances mirror the real table.
+INDIRECT std::rt::panic_fmt | targets: the panic message's formatters; a panic ends the process (F4), so once, at exit
+INDIRECT core::panicking::panic_nounwind_fmt | targets: as std::rt::panic_fmt, then an abort: once, at exit
+INDIRECT core::panicking::assert_failed_inner | targets: as std::rt::panic_fmt, once, at exit
+O1 <core::io::error::CustomOwner as std::ops::Drop>::drop
+O1 std::convert::identity
+O1 std::ptr::null
+O1 std::task::RawWaker::new
+O1 std::task::Waker::from_raw
+O1 std::task::Waker::wake_by_ref
 COPY <std::option::Option<std::boxed::Box<fx_lib::Node>> as std::clone::Clone>::clone
 COPY <std::vec::Vec<fx_lib::Item> as std::clone::Clone>::clone
 GROW alloc::alloc::__rust_realloc

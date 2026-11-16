@@ -1,10 +1,16 @@
-# scripts/input-cost.sh --list on the real tree at c7f6b39 plus Task 2 fix round 1 (crates/ identical to main a293f81),
-# ledgers seeded (9b4 Task 2): every site (file:line, caller, callee, class, status), loop, re-entry and body-less key;
-# RCA evidence for docs/rca/2026-11-14-remaining-costs.md. The gate's verdict on that tree (stderr):
+# scripts/input-cost.sh --list on the real tree at ebe2326 plus Task 2 fix round 2 (crates/ identical to main a293f81),
+# ledgers seeded (9b4 Task 2): every site (file:line, caller, callee, class, status), loop, re-entry, body-less key and
+# indirect call; RCA evidence for docs/rca/2026-11-14-remaining-costs.md. The gate's verdict on that tree (stderr):
 #   input-cost: fail closed: 1 body-less third-party growth (its body cannot be seen) (<std::vec::Vec<u8> as vest_lib::core::exec::output::OutputBuf>::write_byte (GROW))
 #   input-cost: fail closed: 2 unresolved calls (server::Server::on_wake crates/server/src/lib.rs:283: a call through a fn pointer, server::rand crates/server/src/lib.rs:154: a call through a fn pointer)
 #   input-cost: DROP: quic::avl::join2::<std::vec::Vec<u8>> calls drop std::option::Option<std::boxed::Box<quic::avl::Node<std::vec::Vec<u8, std::alloc::Global>>, std::alloc::Global>> 1x (crates/quic/src/avl.rs:1339) outside a listed wrapper and with no open-ledger line
 #   input-cost: DROP: quic::avl::pop_min::<std::vec::Vec<u8>> calls drop std::option::Option<std::boxed::Box<quic::avl::Node<std::vec::Vec<u8, std::alloc::Global>>, std::alloc::Global>> 1x (crates/quic/src/avl.rs:1273) outside a listed wrapper and with no open-ledger line
+indirect-allowed	core::panicking::panic_nounwind_fmt	a body-less fn whose arguments carry a fn pointer or dyn value	targets: as std::rt::panic_fmt (the message's formatters), then an abort: once, at exit
+indirect-allowed	std::rt::panic_fmt	a body-less fn whose arguments carry a fn pointer or dyn value	targets: the Display/Debug fns the panic message's fmt::Arguments names, any crate's; a panic ends the process (F4 ruling: nothing catches it, and the gate fails closed on any catcher), so they run once, at exit, never per input call
+indirect-allowed	core::panicking::assert_failed_inner	a body-less fn whose arguments carry a fn pointer or dyn value	targets: as std::rt::panic_fmt (the Debug fns of the two compared values and the message), once, at exit
+indirect-allowed	std::io::Error::kind	a call through a fn pointer at /rustc/48a229ceaefd4985c50990b14116b6d856af0985/library/core/src/io/error/os_functions_atomic.rs:54	targets: std's own OS-error decoder (sys::decode_error_kind), the one fn std installs in core::io::error's os-functions table (os_functions_atomic.rs:54); that table is std-private, so no workspace fn can be installed there
+indirect	<core::io::error::CustomOwner as std::ops::Drop>::drop	a body-less fn whose arguments carry a fn pointer or dyn value
+indirect	std::io::_eprint	a body-less fn whose arguments carry a fn pointer or dyn value
 bodyless	alloc::alloc::__rust_dealloc	O1
 bodyless	std::intrinsics::ctpop	O1
 bodyless	core::panicking::panic_nounwind_fmt	O1
@@ -25,7 +31,6 @@ bodyless	std::intrinsics::arith_offset	O1
 bodyless	std::intrinsics::ptr_offset_from_unsigned	O1
 bodyless	std::net::UdpSocket::set_read_timeout	O1
 bodyless	std::net::UdpSocket::recv_from	LINEAR
-opaque	std::io::Error::kind	O1
 bodyless	core::io::error::os_functions::get_os_functions	O1
 bodyless	std::intrinsics::size_of_val	O1
 bodyless	std::intrinsics::align_of_val	O1
@@ -72,6 +77,7 @@ bodyless	std::intrinsics::ptr_offset_from_unsigned	O1
 bodyless	std::intrinsics::ptr_offset_from_unsigned	O1
 bodyless	std::intrinsics::copy	LINEAR
 bodyless	std::intrinsics::saturating_sub	O1
+indirect-site	crates/server/src/lib.rs:359	server::run	drop std::io::Error	<core::io::error::CustomOwner as std::ops::Drop>::drop
 reentry	server::read_timeout	std::option::Option::map	server::read_timeout::{closure#0}	crates/server/src/lib.rs:128
 reentry	server::Conn::respond	<std::result::Result<(), quic::h3_server::SendError> as std::cmp::PartialEq>::eq	<quic::h3_server::SendError as std::cmp::PartialEq>::eq	crates/server/src/lib.rs:189
 reentry	server::Server::deadline	<std::iter::FilterMap<std::slice::Iter<'_, server::Conn<'_>>, {closure@crates/server/src/lib.rs}> as std::iter::Iterator>::min	server::Server::deadline::{closure#0}	crates/server/src/lib.rs:227
@@ -80,6 +86,8 @@ reentry	server::Server::on_datagram	<std::slice::Iter<'_, std::net::SocketAddr> 
 stdloop	server::Server::on_datagram	<std::slice::Iter<'_, std::net::SocketAddr> as std::iter::Iterator>::position	crates/server/src/lib.rs:247
 reentry	server::Server::index	<std::slice::Iter<'_, server::Conn<'_>> as std::iter::Iterator>::position	server::Server::index::{closure#0}	crates/server/src/lib.rs:297
 stdloop	server::Server::index	<std::slice::Iter<'_, server::Conn<'_>> as std::iter::Iterator>::position	crates/server/src/lib.rs:297
+indirect-site	/rustc/48a229ceaefd4985c50990b14116b6d856af0985/library/std/src/macros.rs:224	server::Server::service	std::io::_eprint	std::io::_eprint
+indirect-site	crates/server/src/lib.rs:338	server::send_all	drop std::result::Result<usize, std::io::Error>	<core::io::error::CustomOwner as std::ops::Drop>::drop
 reentry	h3::frame::put_varint	<h3::frame::QuicVarInt<true> as vest_lib::core::exec::serializer::SerializerExt<u64>>::serialize_with_vec	<h3::frame::QuicVarInt<true> as vest_lib::core::exec::serializer::Serializer<std::vec::Vec<u8>, u64>>::serialize_into	crates/wire/src/varint.rs:1229
 site	crates/wire/src/varint.rs:1022	<h3::frame::QuicVarInt<false> as vest_lib::core::exec::parser::Parser<&[u8]>>::parse	vest_lib::core::exec::error::ParseError::non_canonical	O1	ok
 site	crates/wire/src/varint.rs:994	<h3::frame::QuicVarInt<false> as vest_lib::core::exec::parser::Parser<&[u8]>>::parse	vest_lib::core::exec::error::ParseError::unexpected_eof	O1	ok
@@ -1935,6 +1943,7 @@ site	crates/server/src/lib.rs:329	server::Server::service	drop server::Conn	LDRO
 site	crates/server/src/lib.rs:333	server::Server::service	drop std::vec::Vec<quic::route::CidUpdate, std::alloc::Global>	LDROP	ok (outside budgeted files)
 site	crates/server/src/lib.rs:333	server::Server::service	drop std::vec::Vec<quic::route::CidUpdate, std::alloc::Global>	LDROP	ok (outside budgeted files)
 site	/rustc/48a229ceaefd4985c50990b14116b6d856af0985/library/std/src/macros.rs:224	server::Server::service	std::fmt::Arguments::new	O1	ok
+site	/rustc/48a229ceaefd4985c50990b14116b6d856af0985/library/std/src/macros.rs:224	server::Server::service	std::io::_eprint	INDIRECT	VIOLATION
 site	/rustc/48a229ceaefd4985c50990b14116b6d856af0985/library/std/src/macros.rs:224	server::Server::service	std::io::_eprint	LINEAR	ok (outside budgeted files)
 site	crates/server/src/lib.rs:311	server::Server::service	std::iter::range::<impl std::iter::Iterator for std::ops::Range<usize>>::next	O1	ok
 site	crates/server/src/lib.rs:318	server::Server::service	std::vec::Vec::is_empty	O1	ok
@@ -1966,6 +1975,7 @@ site	crates/server/src/lib.rs:353	server::run	<std::result::Result<(), std::io::
 site	crates/server/src/lib.rs:356	server::run	<std::result::Result<(), std::io::Error> as std::ops::Try>::branch	O1	ok
 site	crates/server/src/lib.rs:354	server::run	<std::vec::Vec<u8> as std::ops::DerefMut>::deref_mut	O1	ok
 site	crates/server/src/lib.rs:356	server::run	<std::vec::Vec<u8> as std::ops::Index<std::ops::RangeTo<usize>>>::index	O1	ok
+site	crates/server/src/lib.rs:359	server::run	drop std::io::Error	INDIRECT	VIOLATION
 site	crates/server/src/lib.rs:359	server::run	std::io::Error::kind	O1	ok
 site	crates/server/src/lib.rs:354	server::run	std::net::UdpSocket::recv_from	LINEAR	ok (outside budgeted files)
 site	crates/server/src/lib.rs:353	server::run	std::net::UdpSocket::set_read_timeout	O1	ok
@@ -1974,6 +1984,7 @@ site	crates/server/src/lib.rs:345	server::run::{closure#0}	std::time::Instant::e
 site	crates/server/src/lib.rs:337	server::send_all	<std::vec::Drain<'_, (std::vec::Vec<u8>, std::net::SocketAddr)> as std::iter::IntoIterator>::into_iter	O1	ok
 site	crates/server/src/lib.rs:337	server::send_all	<std::vec::Drain<'_, (std::vec::Vec<u8>, std::net::SocketAddr)> as std::iter::Iterator>::next	O1	ok
 site	crates/server/src/lib.rs:338	server::send_all	<std::vec::Vec<u8> as std::ops::Deref>::deref	O1	ok
+site	crates/server/src/lib.rs:338	server::send_all	drop std::result::Result<usize, std::io::Error>	INDIRECT	VIOLATION
 site	crates/server/src/lib.rs:339	server::send_all	drop std::vec::Drain<(std::vec::Vec<u8, std::alloc::Global>, std::net::SocketAddr), std::alloc::Global>	LDROP	ok (outside budgeted files)
 site	crates/server/src/lib.rs:338	server::send_all	std::net::UdpSocket::send_to	LINEAR	ok (outside budgeted files)
 site	crates/server/src/lib.rs:337	server::send_all	std::vec::Vec::drain	SHIFT	VIOLATION

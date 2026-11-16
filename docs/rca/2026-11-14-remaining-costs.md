@@ -38,6 +38,18 @@ Skeleton (9b4 Task 1). Task 16 completes the Catch and Evidence bullets once the
     - Loops inside `run`'s event loop were exempt with the loop itself.
     - The dump-key F4 rule missed `std::intrinsics::catch_unwind`.
     - A budget parameter outside `verus!` exempted a loop.
+    - Fix round 1's type check still let four shapes through. In each, the pointer hides in a non-generic std
+      struct, or the call is a vtable drop:
+      - an `io::Error` holding a workspace error, printed;
+      - a `Box<dyn Any>` of a recursive type, dropped;
+      - an `io::Error` with a recursive payload, dropped;
+      - a `RawWakerVTable` of workspace fns.
+
+      A shell-local `macro_rules! verus` defeated the text-matched budget exemption.
+    - The class: catches anchored on where a pointer is made, which is open-ended.
+    - The catch (controller ruling): decide where it is called. Every reached indirect call fails closed, unless the
+      std table allows that call site with its target set. A budget is exempt only in a crate verify.sh verifies.
+      Demos for each shape.
 - **Escape:**
   1. The sweep was a grep of source text, read by an agent. It had ghost noise (`Seq::push` in proofs), no
      reachability from the entry points, and no classification of what std calls cost. Nothing re-ran or re-checked

@@ -17,7 +17,7 @@ tool=${INPUT_COST_PY:-$root/tools/input_cost.py}
 keep=${INPUT_COST_KEEP_GOING:-}
 fx=$root/tools/gate-demos/input-cost
 # the fixture std table's digest (the real tree's is STD_DIGEST in the tool)
-fxd=9f71e64af823a94677e350859635b8ed72d66d9d0afdbc4363a608a99a96adcc
+fxd=87ae59a5819b3b2ad3bbac0ddffdcd3e5e255bc07b98cd2c39c2d4d0a622a545
 td=$root/target/input-cost-demos
 mkdir -p "$td"
 tmp=$(mktemp -d "$td/run.XXXXXX")
@@ -222,8 +222,58 @@ e_field() {
 }
 pp='fn pointers or dyn values passed from workspace code into non-workspace code (fx_shell::Server::on_datagram'
 demo "a fn pointer stored in a field by a startup fn, passed to Option::map" ptr-arg "$pp" e_field
-demo "an opaque std shim calling a pointer from its own argument (the fixture classes it O1)" opaque-ptr \
-    'non-workspace instances calling through a pointer that arrives through their own arguments' e_field
+# the call-site rule (the guarantee): an indirect call reached in any instance fails unless the std table allows that
+# call site with its target set; a class line (the fixture's O1 for the call_once shim) never does
+pass "call site: the table's INDIRECT allowances (the panics' formatters, once at exit)" indirect-allow \
+    'INDIRECT: fx_shell::'
+demo "call site: the fn-pointer shim's indirect call (its key classed O1 in the table)" class-INDIRECT \
+    'INDIRECT: fx_shell::Server::on_datagram calls std::option::Option::map' e_field
+e_ioerr() {
+    app "$LL" '#[derive(Debug)]
+pub struct MyErr(pub u8);
+impl std::fmt::Display for MyErr {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result { let mut v = Vec::new(); v.push(self.0); write!(f, "{}", v.len()) }
+}
+impl std::error::Error for MyErr {}'
+    sub "$L" 's/^    rng: Rng,$/    rng: Rng,\n    err: Option<std::io::Error>,/'
+    sub "$L" 's/rng: zero, n: 0 }/rng: zero, err: Some(std::io::Error::other(fx_lib::MyErr(1))), n: 0 }/'
+    ins on_datagram 'if let Some(e) = &self.err { eprintln!("{}", e); }'
+}
+demo "call site: a dyn Error inside io::Error, printed through body-less _eprint" bodyless-ptr \
+    'INDIRECT: fx_shell::Server::on_datagram calls std::io::_eprint' e_ioerr
+e_anydrop() {
+    app "$LL" 'pub struct Holder { pub b: Box<dyn std::any::Any> }'
+    sub "$L" 's/^    rng: Rng,$/    rng: Rng,\n    h: Option<fx_lib::Holder>,/'
+    sub "$L" 's/rng: zero, n: 0 }/rng: zero, h: Some(fx_lib::Holder { b: Box::new(Some(Box::new(Node { next: None, val: 0 }))) }), n: 0 }/'
+    ins on_datagram 'self.h = None;'
+}
+demo "call site: a Box<dyn Any> holding a recursive type, dropped (a drop through a vtable)" dyn-drop \
+    'INDIRECT: fx_shell::Server::on_datagram calls drop std::option::Option<fx_lib::Holder>' e_anydrop
+e_errdrop() {
+    sub "$LL" 's/^#\[derive(Clone)\]$/#[derive(Clone, Debug)]/'
+    app "$LL" '#[derive(Debug)]
+pub struct MyErr2(pub Option<Box<Node>>);
+impl std::fmt::Display for MyErr2 {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result { write!(f, "e") }
+}
+impl std::error::Error for MyErr2 {}'
+    sub "$L" 's/^    rng: Rng,$/    rng: Rng,\n    err: Option<std::io::Error>,/'
+    sub "$L" 's/rng: zero, n: 0 }/rng: zero, err: Some(std::io::Error::other(fx_lib::MyErr2(None))), n: 0 }/'
+    ins on_datagram 'self.err = None;'
+}
+demo "call site: an io::Error with a recursive payload, dropped (body-less CustomOwner::drop, classed O1)" bodyless-ptr \
+    'INDIRECT: fx_shell::Server::on_datagram calls drop std::option::Option<std::io::Error>' e_errdrop
+e_waker() {
+    app "$L" 'fn wclone(p: *const ()) -> std::task::RawWaker { std::task::RawWaker::new(p, &VT) }
+fn wwake(_: *const ()) { let mut v = Vec::new(); v.push(1u8); std::mem::forget(v); }
+static VT: std::task::RawWakerVTable = std::task::RawWakerVTable::new(wclone, wwake, wwake, wwake);'
+    ins on_datagram 'let w = unsafe { std::task::Waker::from_raw(std::task::RawWaker::new(std::ptr::null(), &VT)) }; w.wake_by_ref(); std::mem::forget(w);'
+}
+demo "call site: a RawWakerVTable of workspace fns, called by Waker::wake_by_ref (its keys classed O1)" class-INDIRECT \
+    'INDIRECT: fx_shell::Server::on_datagram calls std::task::Waker::wake_by_ref' e_waker
+demo "the ghost-closure exception is pinned to Ghost::assume_new_fallback (not identity)" ghost-pin \
+    'fn pointers or dyn values made in workspace code and passed where a call through them cannot be seen (fx_shell::Server::on_datagram' \
+    ins on_datagram 'let p: fn(u8) -> u8 = |x| x + 1; let q = std::convert::identity(p); self.n += q(3) as u64;'
 e_shown2() {
     app "$LL" 'pub struct Shown2(pub u8);
 impl std::fmt::Display for Shown2 {
@@ -259,6 +309,14 @@ e_store() {
 }
 demo "a fn pointer stored into a field on the input path" ptr-store \
     'fn pointers or dyn values stored into a place in workspace code (fx_shell::Server::on_wake' e_store
+e_store2() {
+    app "$L" 'static FS: fn(&mut Vec<u8>) = fx_lib::push_one;'
+    sub "$L" 's/^    rng: Rng,$/    rng: Rng,\n    f: fn(\&mut Vec<u8>),/'
+    sub "$L" 's/rng: zero, n: 0 }/rng: zero, f: fx_lib::push_one, n: 0 }/'
+    ins on_wake 'self.f = FS;'
+}
+demo "a fn pointer from a static stored into a field (no cast in the block)" ptr-store \
+    'fn pointers or dyn values stored into a place in workspace code (fx_shell::Server::on_wake' e_store2
 demo "an intrinsic statement in workspace code" intrinsic 'intrinsic statements in workspace code (an inlined std op) (fx_shell::Server::on_datagram' e_intr
 fresh
 nodump=$tmp/nodump
@@ -320,8 +378,17 @@ e_shellbud() {
     app "$L" 'fn spin_w(d: &[u8], b: Tracked<&mut Budget>) -> u64 { let _ = b; let (mut s, mut i) = (0, 0); while i < d.len() { s += d[i] as u64; i += 1; } s }'
     ins on_datagram 'let mut b3 = Budget::mint(d.len() as u64); self.n += spin_w(d, Tracked::new(&mut b3));'
 }
-demo "a budget parameter outside verus! (the unverified shell's budget is not proved)" budget-verified \
+demo "a budget parameter in the unverified shell (its budget is not proved)" budget-verified \
     'loop: fx_shell::spin_w has 1 loop(s)' e_shellbud
+e_shellbud_v() {
+    app "$L" 'macro_rules! verus { ($($t:tt)*) => { $($t)* }; }
+verus! {
+fn spin_w(d: &[u8], b: Tracked<&mut Budget>) -> u64 { let _ = b; let (mut s, mut i) = (0, 0); while i < d.len() { s += d[i] as u64; i += 1; } s }
+}'
+    ins on_datagram 'let mut b3 = Budget::mint(d.len() as u64); self.n += spin_w(d, Tracked::new(&mut b3));'
+}
+demo "a budget parameter in the shell inside a local macro_rules! verus (no text match exempts it)" budget-verified \
+    'loop: fx_shell::spin_w has 1 loop(s)' e_shellbud_v
 demo "a loop inside run's event loop" run-loops "loop: fx_shell::run has 1 loop(s)" \
     sed -i 's/^        srv.on_wake(0);/        srv.on_wake(0);\n        let mut k = 0;\n        while k < n { srv.n += buf[k] as u64; k += 1; }/' "$tmp/fx/$L"
 demo "a std-body closure loop inside run's event loop" stdloop "loop: fx_shell::run has 1 loop(s)" \

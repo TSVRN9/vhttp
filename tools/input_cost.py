@@ -21,24 +21,31 @@ loop blocks.
 Walk: Call terminators (callee = calls[ty].resolved, the type a constant's or a FnDef-typed place's) and Drop
 terminators (an edge to the glue), through every crate, cleanup (unwind) blocks skipped (F4 ruling: nothing catches a
 panic, so an unwind ends the process and its cleanup runs once at exit, not per input call; made mechanical by the
-fail-closed list below). Fails closed on: a call through a fn pointer or any callee with no resolved instance in
-workspace code (in a non-workspace body such a call makes the instance opaque: judged like a body-less one); a
-`Virtual` (dyn) instance; a workspace instance without a body; a body-less or opaque non-workspace instance whose key
-is not in the std table; a body-less or opaque third-party (not std/core/alloc) instance classed other than O1
-(vest_lib's `write_byte`: its growth cannot be seen); a fn pointer or a value unsized to `dyn` made in a reached
-workspace block, unless it is a local used only as an argument of that block's call to a non-workspace callee whose
-whole non-workspace closure has bodies and nothing opaque (Verus's erased ghost closures, passed to
-`Ghost::assume_new_fallback`): elsewhere a call through it could be unseen; the same in a reached std body whose
-instance name names a workspace path or closure (`Argument::new_display::<ws::T>` reifies `<ws::T as Display>::fmt`
-for body-less `_eprint`: a limit, the instance name is how a std body over workspace code is recognized); any
-argument passed from workspace code (or from such a std body) into a non-workspace callee whose type carries a fn
-pointer or a `dyn` value (through &, raw pointers, Box, Rc, Arc, tuples, arrays, slices and ADT type arguments), unless
-it is the clean cast above: so where a pointer was made (a startup fn, a static, a const, LazyLock's stored fn) does
-not matter; a fn pointer or dyn value stored into a place in workspace code; a re-entered workspace fn returning one
-into non-workspace code; an opaque non-workspace instance with a fn pointer or dyn in its signature (its pointer
-arrives through its own arguments: no table entry vouches it); an Intrinsic statement other than `assume` in a workspace block (an inlined std op); any `catch_unwind`, `resume_unwind`, `set_hook`,
+fail-closed list below).
+
+Indirect calls, decided where they are CALLED (the guarantee; controller ruling, Task 2 fix round 2): an indirect call
+is a call through a fn pointer, a callee with no resolved instance, a dyn method call (a `Virtual` callee), the drop
+of a `dyn` value (through its vtable), or a body-less non-workspace instance whose argument types carry a fn pointer
+or `dyn` value, through ADT fields too (std's `_eprint(Arguments)`, `CustomOwner::drop`). In workspace code each one
+fails closed ("unresolved calls", "dyn calls", "dyn drops"): no ledger line excuses it. In a reached non-workspace
+instance (std, vest_lib, verus_builtin, any crate) it is allowed only by an `INDIRECT KEY | targets: ..` line of the
+std table, whose reason names every target the call can reach; a class line never vouches for it. Otherwise every
+workspace call or drop whose non-workspace closure reaches it is a site of class INDIRECT (an open-ledger line with an
+owner, or a failure).
+
+Also fails closed on: a workspace instance without a body; a body-less non-workspace instance whose key is not in the
+std table; a body-less third-party (not std/core/alloc) instance classed other than O1 (vest_lib's `write_byte`: its
+growth cannot be seen); an Intrinsic statement other than `assume` in a workspace block (an inlined std op); any
+`catch_unwind`, `resume_unwind`, `set_hook`,
 `take_hook`, `std::thread` use or `impl Drop` in workspace src (source text, comments stripped) or in any dump in DIR
 (instance keys); a reached workspace crate with no dump in DIR.
+
+Creation-site diagnostics (extra, not the guarantee): a fn pointer or a value unsized to `dyn` made in a reached
+workspace block, unless its one use is an argument of that block's call to `Ghost::assume_new_fallback` (Verus's
+erased ghost closures; the key is pinned); the same in a reached std body whose instance name names a workspace path
+or a `{closure@crates/` closure; an argument into non-workspace code whose type carries a fn pointer or dyn value
+(through &, raw pointers, Box, Rc, Arc, tuples, arrays, slices and ADT type arguments); such a value stored into a
+place in workspace code; a re-entered workspace fn returning one into non-workspace code.
 
 Classes. A call from a workspace instance to a non-workspace one is classed by the callee's key from the std table
 (tools/input-cost-std.txt, `CLASS KEY`, pinned by STD_DIGEST): O1 GROW SHIFT COPY LINEAR LDROP; a key not in the
@@ -53,8 +60,9 @@ element needs drop; a Drop terminator also takes every class its glue's non-work
 class (`CLASS PATH`, PATH the instance's def path with its declared generics, from the dump's calls table, e.g.
 `byteq::capvec::CapVec::<T>::push`); COPY, LINEAR and LDROP anywhere outside budgeted files, inside them only in a
 listed wrapper. A budgeted instance has a parameter of type `..::Tracked<&mut K::budget::Budget>` for one workspace
-crate K (a second such Budget ADT fails) and its body inside a `verus!` block (an unverified fn's budget is not
-proved: the unverified shell's loops are never exempt); a budgeted file holds a budgeted instance's body. 9b4 Task 6
+crate K (a second such Budget ADT fails), in a crate scripts/verify.sh runs Verus on (ROOT/scripts/rlimit-gate.sh's
+`order` minus `ungated`; never the shell crate: an unverified fn's budget is not proved); a budgeted file holds a
+budgeted instance's body. 9b4 Task 6
 owns the converse (every instance reached from a budgeted fn budgeted or loop-free, D3 rule 1, std-loop calls
 included). Keys are matched with a
 closure type's source position dropped.
@@ -71,7 +79,7 @@ the loops ledger (`INSTANCE<TAB>COUNT<TAB>OWNER<TAB>REASON`, COUNT = back edges 
 recursive).
 
 Ledgers: every other violation is a line of the open ledger (`CALLER<TAB>CALLEE<TAB>CLASS<TAB>COUNT<TAB>OWNER<TAB>
-REASON`; CALLEE a std key or `drop <type>`; COUNT its call or drop sites in CALLER). Both ledgers: the count is the
+REASON`; CALLEE a std key or `drop <type>`; COUNT its call or drop sites in CALLER; CLASS may be INDIRECT). Both ledgers: the count is the
 current count; a stale line fails; OWNER is a phase of ROOT/docs/roadmap.md that is not merged; a 9b4 line's reason
 names its task (`Task N`); no DROP or RCLONE line has an avl caller (quic::avl, byteq::avl: F4 ruling); with
 --old-open/--old-loops, a
@@ -89,7 +97,7 @@ structural gate (tools/cost_charge.py) checks what a budget parameter does.
 """
 import collections, hashlib, importlib.util, json, os, re, sys
 
-STD_DIGEST = '691f16ad2a68b6277f5f9f54bee9d182066bf06e81dba8ece35861dd8ee921d2'
+STD_DIGEST = '184f8eefa7d13a04f62e27289ac37e543b1a69358913d228b4a1fcc2142b0e2b'
 STD_CRATES = {'std', 'core', 'alloc'}
 OWNERS = {'std::vec::Vec', 'alloc::raw_vec::RawVec', 'alloc::raw_vec::RawVecInner', 'std::collections::VecDeque',
           'std::rc::Rc', 'std::sync::Arc', 'std::collections::BTreeMap', 'std::collections::LinkedList',
@@ -98,6 +106,7 @@ CLASSES = ('O1', 'GROW', 'SHIFT', 'COPY', 'LINEAR', 'LDROP')
 WRAPPER_CLASSES = CLASSES[1:] + ('DROP', 'RCLONE')
 CLONE_NAMES = {'clone', 'clone_from', 'to_vec', 'to_owned', 'clone_into'}
 AVL = ('quic::avl::', 'byteq::avl::')
+GHOST_KEYS = {'verus_builtin::Ghost::assume_new_fallback'}  # the one callee the ghost-closure exception names
 # F4: what would let a panic be caught (so an unwind's cleanup could run per input call)
 F4_SRC = re.compile(r'\b(catch_unwind|resume_unwind|set_hook|take_hook)\b|\bthread\s*::|\bimpl\b[^{};]*\bDrop\s+for\b')
 F4_KEY = re.compile(r'"key":"(std::panic::(catch_unwind|resume_unwind|set_hook|take_hook)|std::panicking::'
@@ -251,7 +260,7 @@ class Dump:
     def drop_class(self, t):
         return 'DROP' if self.recursive(t) else ('LDROP' if self.ldrop(t) else None)
 
-    def has_ptr(self, t, seen=None):
+    def has_ptr(self, t, seen=None, deep=False):
         """`t` carries a fn pointer or a `dyn` value: through Ref, RawPtr, Box, Rc, Arc, tuples, arrays and slices, and
         the type arguments of any ADT (a std or third-party fn can only call a pointer its type lets it name: a
         workspace ADT's own fields are reached by std code only through a workspace trait impl, a walked re-entry)."""
@@ -263,17 +272,25 @@ class Dump:
         if tag in ('FnPtr', 'Dynamic'):
             return True
         if tag == 'Ref':
-            return self.has_ptr(v[1], seen)
+            return self.has_ptr(v[1], seen, deep)
         if tag == 'RawPtr':
-            return self.has_ptr(v[0], seen)
+            return self.has_ptr(v[0], seen, deep)
         if tag == 'Adt':
-            return any(self.has_ptr(u, seen) for u in self.targs(v))
+            if deep:
+                a = self.adts.get(t)
+                if a is None:
+                    return True  # no row: its fields cannot be read
+                if any(self.has_ptr(u, seen, deep) for var in a['variants'] for u in var['fields']):
+                    return True
+            return any(self.has_ptr(u, seen, deep) for u in self.targs(v))
         if tag == 'Tuple':
-            return any(self.has_ptr(u, seen) for u in v)
+            return any(self.has_ptr(u, seen, deep) for u in v)
         if tag in ('Array', 'Pat'):
-            return self.has_ptr(v[0], seen)
+            return self.has_ptr(v[0], seen, deep)
         if tag == 'Slice':
-            return self.has_ptr(v, seen)
+            return self.has_ptr(v, seen, deep)
+        if tag == 'Closure' and deep:
+            return any(self.has_ptr(u, seen, deep) for u in self.targs(v))
         if tag is None and R.on('ptr-arg'):
             k = self.tys.get(t)
             return not (isinstance(k, dict) and 'RigidTy' in k)  # an alias or parameter: cannot tell, so yes
@@ -425,12 +442,16 @@ class Dump:
                 if row is None or row.get('resolved') is None:
                     why = 'a call through a fn pointer' if self.rigid(ft)[0] == 'FnPtr' else 'a callee with no resolved instance'
                     out.append(('Unresolved', None, n, sp, why))
+                elif kind_of(self.ins[row['resolved']]) == 'Virtual' and R.on('dyn'):
+                    out.append(('Unresolved', None, n, sp, f'a dyn call ({self.ins[row["resolved"]]["key"]})'))
                 else:
                     out.append(('Call', row['resolved'], n, sp, row['def_name']))
             elif tag == 'Drop':
                 t = self.place_ty(b, k['Drop']['place'])
                 row = self.drops.get(t)
-                if row is None:
+                if self.rigid(t)[0] == 'Dynamic' and R.on('dyn-drop'):
+                    out.append(('Unresolved', None, n, sp, f'a drop of a dyn value through its vtable ({self.tyname(t)})'))
+                elif row is None:
                     out.append(('Unresolved', None, n, sp, f'a drop of {self.tyname(t)} with no glue row'))
                 elif not row['empty']:
                     out.append(('Drop', row['glue'], n, sp, t))
@@ -497,6 +518,21 @@ def ws_crates(root):
     if not out:
         raise Fail(f'no crates under {base}')
     return out
+
+
+def verified_crates(root):
+    """The crates scripts/verify.sh runs Verus on: scripts/rlimit-gate.sh's `order` minus its `ungated` (verify.sh
+    verifies every crate through that script). A budget is proved only in them."""
+    p = os.path.join(root, 'scripts', 'rlimit-gate.sh')
+    try:
+        t = open(p, encoding='utf-8').read()
+    except OSError as e:
+        raise Fail(f'cannot read {p} (the verified crates): {e}')
+    o = re.findall(r'(?m)^order="([^"]*)"$', t)
+    u = re.findall(r'(?m)^ungated=(\S+)$', t)
+    if len(o) != 1 or len(u) != 1:
+        raise Fail(f'{p}: want one `order="..."` line and one `ungated=NAME` line')
+    return set(o[0].split()) - {u[0]}
 
 
 def acceptance():
@@ -633,8 +669,15 @@ def run(opts):
     if got != want:
         R.fail('digest', f'the std table\'s digest is not STD_DIGEST in tools/input_cost.py (the table is reviewed: '
                          f'any edit needs the constant changed in the same diff; sha256 {got})')
-    std = {}
+    std, allow = {}, {}
     for n, l in read_lines(opts['--std'], 'std table'):
+        if l.startswith('INDIRECT '):
+            k, sep, why = l[len('INDIRECT '):].partition(' | ')
+            if not sep or not re.search(r'\btargets:\s*\S', why):
+                raise Fail(f'{opts["--std"]}:{n}: an allowance is `INDIRECT KEY | targets: <every target the indirect '
+                           f'call can reach, and why>`: {l!r}')
+            allow[normkey(k.strip())] = why.strip()
+            continue
         c = l.split(None, 1)
         if len(c) != 2 or c[0] not in CLASSES:
             raise Fail(f'{opts["--std"]}:{n}: a line is `CLASS KEY`, CLASS one of {" ".join(CLASSES)}: {l!r}')
@@ -766,9 +809,6 @@ def run(opts):
     while work:
         i = work.pop()
         x = d.ins[i]
-        if kind_of(x) == 'Virtual':
-            R.close('dyn', 'dyn calls', x['key'])
-            continue
         if not x.get('body'):
             continue
         E[i] = [e for e in d.edges(i) if e[0] == 'Unresolved' or follow(i, e[1])]
@@ -776,14 +816,37 @@ def run(opts):
             if e[1] is not None and e[1] not in seen:
                 seen.add(e[1])
                 work.append(e[1])
-    opaque = set()  # non-workspace instances with an unresolved call: judged by the std table, like a body-less one
+    # ---- indirect calls (the call-site rule): a call through a fn pointer, a dyn call, a dyn value's drop, any callee
+    # with no resolved instance, and a body-less non-workspace instance whose signature carries a fn pointer or dyn
+    # (through fields too). In workspace code each fails closed; in a non-workspace instance it is allowed only by an
+    # `INDIRECT KEY | targets: ..` line of the std table, and otherwise is a site of class INDIRECT at every workspace
+    # call whose non-workspace closure reaches it.
+    indirect = {}  # non-workspace instance -> [why]
     for i in [run_id] + sorted(seen):
         for k, c, blk, sp, extra in E.get(i, []):
             if k == 'Unresolved':
                 if i == run_id or isws(i):
-                    R.close('unresolved', 'unresolved calls', f'{name(i)} {where(sp)}: {extra}')
+                    cat = 'dyn calls' if extra.startswith('a dyn call') else (
+                        'dyn drops' if extra.startswith('a drop of a dyn') else 'unresolved calls')
+                    R.close({'dyn calls': 'dyn', 'dyn drops': 'dyn-drop'}.get(cat, 'unresolved'), cat,
+                            f'{name(i)} {where(sp)}: {extra}')
                 else:
-                    opaque.add(i)
+                    indirect.setdefault(i, []).append(f'{extra} at {where(sp)}')
+    for i in sorted(seen):
+        x = d.ins[i]
+        # a compiler intrinsic calls nothing (it may read a vtable's size or align); catch_unwind, the one that calls,
+        # fails closed by F4's rule
+        if not isws(i) and not x.get('body') and kind_of(x) != 'Intrinsic' and R.on('bodyless-ptr') and \
+                any(d.has_ptr(t, deep=True) for t in x['fn_sig']['inputs_and_output'][:-1]):
+            indirect.setdefault(i, []).append('a body-less fn whose arguments carry a fn pointer or dyn value')
+    unallowed = set()
+    for i, whys in sorted(indirect.items()):
+        xk = d.ins[i]['key']
+        if xk in allow and R.on('indirect-allow'):
+            listing.append(f'indirect-allowed\t{xk}\t{"; ".join(sorted(set(whys)))}\t{allow[xk]}')
+        else:
+            unallowed.add(i)
+            listing.append(f'indirect\t{xk}\t{"; ".join(sorted(set(whys)))}')
 
     # ---- body-less instances, a dump per workspace crate
     dumped = {fn[4:-5] for fn in dumps}
@@ -796,15 +859,11 @@ def run(opts):
                 R.close('nodump', 'workspace crates without a dump', x['krate'])
             if not x.get('body'):
                 R.close('bodyless-ws', 'workspace instances without a body', name(i))
-        elif not x.get('body') or i in opaque:
-            if i in opaque and any(d.has_ptr(t) for t in x['fn_sig']['inputs_and_output'][:-1]):
-                R.close('opaque-ptr', 'non-workspace instances calling through a pointer that arrives through their '
-                                      'own arguments (no table entry vouches them)', x['key'])
+        elif not x.get('body'):
             cls = std.get(x['key'])
-            listing.append(f'{"bodyless" if not x.get("body") else "opaque"}\t{x["key"]}\t{cls or "UNCLASSIFIED"}')
+            listing.append(f'bodyless\t{x["key"]}\t{cls or "UNCLASSIFIED"}')
             if cls is None:
-                R.close('bodyless-std', 'body-less (or calling through a pointer) non-workspace keys not in the std '
-                                        'table', x['key'])
+                R.close('bodyless-std', 'body-less non-workspace keys not in the std table', x['key'])
             elif x['krate'] not in STD_CRATES and cls != 'O1':
                 R.close('bodyless-3p', 'body-less third-party growth (its body cannot be seen)', f'{x["key"]} ({cls})')
 
@@ -817,26 +876,11 @@ def run(opts):
     if len(budget_adts) > 1:
         R.fail('budget-unique', f'more than one Budget type: {sorted(budget_adts)}')
 
-    vranges = {}
-
-    def in_verus(i):
-        """The instance's body lies inside a `verus! { .. }` block of its file: only there is a budget proved."""
-        f, ln = span(i)
-        if f not in vranges:
-            vranges[f] = []
-            try:
-                t = acc.strip(open(os.path.join(root, f), encoding='utf-8').read())
-            except OSError:
-                t = ''
-            for m in re.finditer(r'\bverus!\s*\{', t):
-                e = acc.match_brace(t, m.end() - 1)
-                if e > 0:
-                    vranges[f].append((t.count('\n', 0, m.start()) + 1, t.count('\n', 0, e) + 1))
-        return any(a <= ln <= b for a, b in vranges[f])
+    verified = verified_crates(root) - {shell}  # the shell is unverified (TRUSTED.md:5), whatever the list says
 
     def budgeted(i):
         b = d.ins[i]['body']
-        if R.on('budget-verified') and not in_verus(i):
+        if R.on('budget-verified') and d.ins[i]['krate'] not in verified:
             return False
         for l in b['locals'][1:1 + b['arg_count']]:  # a parameter, not a temporary of a call that passes one
             tag, v = d.rigid(l['ty'])
@@ -856,10 +900,10 @@ def run(opts):
     summ = {}
 
     def summary(c):
-        """(workspace instances re-entered, drop classes of glue reached, loops?, unseen code reached?)"""
+        """(workspace instances re-entered, drop classes of glue reached, loops?, unallowed indirect calls reached)"""
         if c in summ:
             return summ[c]
-        reent, glue, loops, dirty, sn, wk = set(), set(), False, False, {c}, [c]
+        reent, glue, loops, dirty, sn, wk = set(), set(), False, set(), {c}, [c]
         while wk:
             x = wk.pop()
             xi = d.ins[x]
@@ -867,8 +911,8 @@ def run(opts):
                 cl = d.drop_class(d.deref(xi['fn_sig']['inputs_and_output'][0]))
                 if cl:
                     glue.add(cl)
-            if not xi.get('body') or x in opaque or kind_of(xi) == 'Virtual':
-                dirty = True
+            if x in unallowed:
+                dirty.add(x)
             if x not in E:
                 continue
             loops = loops or bool(d.back_edges(x)) or x in nonws_rec
@@ -952,6 +996,10 @@ def run(opts):
             at = where(sp)
             if kind == 'Drop':
                 cls_ = {d.drop_class(extra)} | (summary(c)[1] if R.on('glue-drop') else set())
+                if summary(c)[3]:
+                    cls_.add('INDIRECT')
+                    for x in sorted(summary(c)[3]):
+                        listing.append(f'indirect-site\t{at}\t{name(i)}\tdrop {d.tyname(extra)}\t{d.ins[x]["key"]}')
                 for cl in sorted(x for x in cls_ if x):
                     sites[(i, f'drop {d.tyname(extra)}', cl)].append(at)
                 continue
@@ -983,7 +1031,11 @@ def run(opts):
                         el = d.targs(v)[0]
                 cls = 'LDROP' if el is None else ('DROP' if d.recursive(el) else ('LDROP' if d.needs_drop(el) else 'O1'))
             sites[(i, key, cls)].append(at)
-            reent, glue, loops, _ = summary(c)
+            reent, glue, loops, ind = summary(c)
+            if ind:
+                sites[(i, key, 'INDIRECT')].append(at)
+                for x in sorted(ind):
+                    listing.append(f'indirect-site\t{at}\t{name(i)}\t{key}\t{d.ins[x]["key"]}')
             for g in sorted(glue - {cls}):
                 sites[(i, key, g)].append(at)
             for r in sorted(reent):
@@ -1080,9 +1132,9 @@ def run(opts):
 
 def clean_pointer_use(d, body, place, edges, isws, summary):
     """A fn pointer or dyn value made in workspace code may only go, as a plain local appearing nowhere else, into the
-    same block's call to a non-workspace callee whose whole non-workspace closure has bodies and makes no call through
-    a pointer: any call through it is then a seen (and failing) unresolved call. The dump reuses a local across
-    blocks, so each block holding it must hold exactly that pair."""
+    same block's call to `Ghost::assume_new_fallback` (Verus's erased ghost closures; its body calls nothing). The
+    dump reuses a local across blocks, so each block holding it must hold exactly that pair. A diagnostic: the
+    call-site rule is the guarantee."""
     if place['projection']:
         return False
     loc = place['local']
@@ -1105,7 +1157,7 @@ def clean_pointer_use(d, body, place, edges, isws, summary):
         if not any(isinstance(a, dict) and next(iter(a.values()), {}) == me for a in term['Call']['args']):
             return False
         callee = next((e[1] for e in edges if e[2] == m and e[0] == 'Call'), None)
-        if callee is None or isws(callee) or not d.ins[callee].get('body') or summary(callee)[3]:
+        if callee is None or (d.ins[callee]['key'] not in GHOST_KEYS and R.on('ghost-pin')):
             return False
     return True
 
