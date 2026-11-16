@@ -28,6 +28,16 @@ Skeleton (9b4 Task 1). Task 16 completes the Catch and Evidence bullets once the
       Task 4 makes `Server` generic over its RNG.
   - The "loop that calls nothing" class: a loop that only reads makes no growth or shift call, so no call-based list
     sees it. 9b5's R10 is one: quictls `on_params` parses a whole transport-parameter value in one call.
+  - The gate's own first version (9b4 Task 2) had gaps, found in review. Each now fails with a demo in
+    scripts/input-cost-demos.sh. The class: a catch anchored on where something is made or named, not on what reaches
+    the boundary.
+    - Fn pointers and `dyn` values made outside a scanned block were missed: a field set at startup, a static,
+      LazyLock, or a value behind Box, Rc or Arc. A workspace `Display` impl reified by std for `_eprint` was missed
+      too. The gate now decides by the argument's type at every call into non-workspace code.
+    - A `vec::IntoIter` or `Drain` drop was classed by its type, not its glue.
+    - Loops inside `run`'s event loop were exempt with the loop itself.
+    - The dump-key F4 rule missed `std::intrinsics::catch_unwind`.
+    - A budget parameter outside `verus!` exempted a loop.
 - **Escape:**
   1. The sweep was a grep of source text, read by an agent. It had ghost noise (`Seq::push` in proofs), no
      reachability from the entry points, and no classification of what std calls cost. Nothing re-ran or re-checked

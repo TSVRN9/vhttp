@@ -158,14 +158,14 @@ quic::path::Paths::index	1	9b4	Task 7: a scan of a table capped by its wf (D5) o
 quic::path::Paths::on_response	1	9b4	Task 7: a scan of a table capped by its wf (D5) or of one datagram; Task 7 states its bound
 quic::path::Paths::on_timeout	1	9b4	Task 7: a scan of a table capped by its wf (D5) or of one datagram; Task 7 states its bound
 quic::payload::is_ack_eliciting	1	9b4	Task 7: a scan of a table capped by its wf (D5) or of one datagram; Task 7 states its bound
-quic::payload::parse_payload	1	9b5	a parser of the input: incremental parsing proves O(d) per call (R10; 9b5)
+quic::payload::parse_payload	1	9b4	Task 7: one pass over the datagram's bytes or frames, O(d) per call (Q22, Q25; payload.rs and protect.rs are Task 7's files); 9b5 does not cover the quic receive path
 quic::payload::serialize_payload	1	9b4	Task 7: a scan of a table capped by its wf (D5) or of one datagram; Task 7 states its bound
 quic::pipeline::all_to	1	9b4	Task 14: pipeline (D6)
 quic::pn::pn_encode_len	1	9t4	constant-size loops (key schedule, blocks, limbs) or one pass over the input; their step bounds are 9t4's (tr-51)
-quic::protect::open_datagram	1	9b5	a parser of the input: incremental parsing proves O(d) per call (R10; 9b5)
-quic::protect::plaintext	1	9b5	a parser of the input: incremental parsing proves O(d) per call (R10; 9b5)
+quic::protect::open_datagram	1	9b4	Task 7: one pass over the datagram's bytes or frames, O(d) per call (Q22, Q25; payload.rs and protect.rs are Task 7's files); 9b5 does not cover the quic receive path
+quic::protect::plaintext	1	9b4	Task 7: one pass over the datagram's bytes or frames, O(d) per call (Q22, Q25; payload.rs and protect.rs are Task 7's files); 9b5 does not cover the quic receive path
 quic::protect::protect_kept	1	9b4	Task 7: a scan of a table capped by its wf (D5) or of one datagram; Task 7 states its bound
-quic::protect::scan	1	9b5	a parser of the input: incremental parsing proves O(d) per call (R10; 9b5)
+quic::protect::scan	1	9b4	Task 7: one pass over the datagram's bytes or frames, O(d) per call (Q22, Q25; payload.rs and protect.rs are Task 7's files); 9b5 does not cover the quic receive path
 quic::reassembly::Reassembly::fill	1	9b2	reassembly.rs is rewritten by 9b2 (D11-D12); re-owned to a named 9b4 task when it merges, never dropped (F32)
 quic::reassembly::Reassembly::insert	1	9b2	reassembly.rs is rewritten by 9b2 (D11-D12); re-owned to a named 9b4 task when it merges, never dropped (F32)
 quic::reassembly::Reassembly::run_end	1	9b2	reassembly.rs is rewritten by 9b2 (D11-D12); re-owned to a named 9b4 task when it merges, never dropped (F32)

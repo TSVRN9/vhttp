@@ -1,6 +1,6 @@
-# scripts/input-cost.sh --list on the real tree at 8c3c200 (crates/ identical to main a293f81), ledgers seeded (9b4 Task 2):
-# every site (file:line, caller, callee, class, status), loop, re-entry and body-less key; RCA evidence for
-# docs/rca/2026-11-14-remaining-costs.md. The gate's verdict on that tree (stderr):
+# scripts/input-cost.sh --list on the real tree at c7f6b39 plus Task 2 fix round 1 (crates/ identical to main a293f81),
+# ledgers seeded (9b4 Task 2): every site (file:line, caller, callee, class, status), loop, re-entry and body-less key;
+# RCA evidence for docs/rca/2026-11-14-remaining-costs.md. The gate's verdict on that tree (stderr):
 #   input-cost: fail closed: 1 body-less third-party growth (its body cannot be seen) (<std::vec::Vec<u8> as vest_lib::core::exec::output::OutputBuf>::write_byte (GROW))
 #   input-cost: fail closed: 2 unresolved calls (server::Server::on_wake crates/server/src/lib.rs:283: a call through a fn pointer, server::rand crates/server/src/lib.rs:154: a call through a fn pointer)
 #   input-cost: DROP: quic::avl::join2::<std::vec::Vec<u8>> calls drop std::option::Option<std::boxed::Box<quic::avl::Node<std::vec::Vec<u8, std::alloc::Global>>, std::alloc::Global>> 1x (crates/quic/src/avl.rs:1339) outside a listed wrapper and with no open-ledger line
@@ -978,6 +978,8 @@ site	crates/quic/src/conn.rs:997	quic::conn::Connection::on_counted	drop quic::d
 site	crates/quic/src/conn.rs:984	quic::conn::Connection::on_counted	drop quic::datagram::PlainPacket	LDROP	ok (outside budgeted files)
 site	crates/quic/src/conn.rs:998	quic::conn::Connection::on_counted	drop std::option::Option<(u64, quic::datagram::PlainPacket)>	LDROP	ok (outside budgeted files)
 site	crates/quic/src/conn.rs:998	quic::conn::Connection::on_counted	drop std::option::Option<(u64, quic::datagram::PlainPacket)>	LDROP	ok (outside budgeted files)
+site	crates/quic/src/conn.rs:984	quic::conn::Connection::on_counted	drop std::vec::IntoIter<quic::datagram::PlainPacket, std::alloc::Global>	LDROP	ok (outside budgeted files)
+site	crates/quic/src/conn.rs:984	quic::conn::Connection::on_counted	drop std::vec::IntoIter<quic::datagram::PlainPacket, std::alloc::Global>	LDROP	ok (outside budgeted files)
 site	crates/quic/src/conn.rs:998	quic::conn::Connection::on_counted	drop std::vec::Vec<quic::datagram::PlainPacket, std::alloc::Global>	LDROP	ok (outside budgeted files)
 site	crates/quic/src/conn.rs:998	quic::conn::Connection::on_counted	drop std::vec::Vec<quic::datagram::PlainPacket, std::alloc::Global>	LDROP	ok (outside budgeted files)
 site	crates/quic/src/conn.rs:906	quic::conn::Connection::on_counted	std::vec::Vec::as_slice	O1	ok
@@ -999,6 +1001,8 @@ site	crates/quic/src/conn.rs:1498	quic::conn::Connection::on_frame	drop std::opt
 site	crates/quic/src/conn.rs:1494	quic::conn::Connection::on_frame	std::vec::Vec::as_slice	O1	ok
 site	crates/quic/src/conn.rs:1419	quic::conn::Connection::on_frames	<std::vec::IntoIter<quic::frame::Frame> as std::iter::Iterator>::next	O1	ok
 site	crates/quic/src/conn.rs:1419	quic::conn::Connection::on_frames	<std::vec::Vec<quic::frame::Frame> as std::iter::IntoIterator>::into_iter	O1	ok
+site	crates/quic/src/conn.rs:1444	quic::conn::Connection::on_frames	drop std::vec::IntoIter<quic::frame::Frame, std::alloc::Global>	LDROP	ok (outside budgeted files)
+site	crates/quic/src/conn.rs:1444	quic::conn::Connection::on_frames	drop std::vec::IntoIter<quic::frame::Frame, std::alloc::Global>	LDROP	ok (outside budgeted files)
 site	crates/quic/src/conn.rs:1438	quic::conn::Connection::on_frames	std::result::Result::is_err	O1	ok
 site	crates/quic/src/conn.rs:3594	quic::conn::Connection::on_handshake_complete	std::option::Option::is_none	O1	ok
 site	crates/quic/src/conn.rs:3594	quic::conn::Connection::on_handshake_complete	std::option::Option::is_none	O1	ok
@@ -1234,6 +1238,7 @@ site	crates/quic/src/frame.rs:1695	quic::frame::serialize_body	std::vec::Vec::as
 site	crates/quic/src/frame.rs:1691	quic::frame::serialize_body	std::vec::Vec::as_slice	O1	ok
 site	crates/quic/src/h3_server.rs:826	quic::h3_server::H3Server::apply	<std::vec::IntoIter<h3::conn::Output> as std::iter::Iterator>::next	O1	ok
 site	crates/quic/src/h3_server.rs:826	quic::h3_server::H3Server::apply	<std::vec::Vec<h3::conn::Output> as std::iter::IntoIterator>::into_iter	O1	ok
+site	crates/quic/src/h3_server.rs:857	quic::h3_server::H3Server::apply	drop std::vec::IntoIter<h3::conn::Output, std::alloc::Global>	LDROP	ok (outside budgeted files)
 site	crates/quic/src/h3_server.rs:759	quic::h3_server::H3Server::apply_one	std::vec::Vec::as_slice	O1	ok
 site	crates/quic/src/h3_server.rs:758	quic::h3_server::H3Server::apply_one	std::vec::Vec::new	O1	ok
 site	crates/quic/src/h3_server.rs:777	quic::h3_server::H3Server::apply_one	std::vec::Vec::push	GROW	VIOLATION
@@ -1246,6 +1251,7 @@ site	crates/quic/src/h3_server.rs:886	quic::h3_server::H3Server::feed	std::vec::
 site	crates/quic/src/h3_server.rs:918	quic::h3_server::H3Server::feed	std::vec::Vec::push	GROW	VIOLATION
 site	crates/quic/src/h3_server.rs:950	quic::h3_server::H3Server::feed_all	<std::vec::IntoIter<quic::recv_stream::StreamEvent> as std::iter::Iterator>::next	O1	ok
 site	crates/quic/src/h3_server.rs:950	quic::h3_server::H3Server::feed_all	<std::vec::Vec<quic::recv_stream::StreamEvent> as std::iter::IntoIterator>::into_iter	O1	ok
+site	crates/quic/src/h3_server.rs:979	quic::h3_server::H3Server::feed_all	drop std::vec::IntoIter<quic::recv_stream::StreamEvent, std::alloc::Global>	LDROP	ok (outside budgeted files)
 site	crates/quic/src/h3_server.rs:652	quic::h3_server::H3Server::flush	std::vec::Vec::len	O1	ok
 site	crates/quic/src/h3_server.rs:510	quic::h3_server::H3Server::flush_head	<std::vec::Vec<quic::h3_server::Pending> as std::ops::Index<usize>>::index	O1	ok
 site	crates/quic/src/h3_server.rs:511	quic::h3_server::H3Server::flush_head	<std::vec::Vec<quic::h3_server::Pending> as std::ops::Index<usize>>::index	O1	ok
@@ -1277,6 +1283,7 @@ site	crates/quic/src/h3_server.rs:1109	quic::h3_server::H3Server::send_response	
 site	crates/quic/src/h3_server.rs:1116	quic::h3_server::H3Server::send_response	std::vec::Vec::new	O1	ok
 site	crates/quic/src/h3_server.rs:245	quic::h3_server::kept	<std::vec::IntoIter<quic::h3_server::Pending> as std::iter::Iterator>::next	O1	ok
 site	crates/quic/src/h3_server.rs:245	quic::h3_server::kept	<std::vec::Vec<quic::h3_server::Pending> as std::iter::IntoIterator>::into_iter	O1	ok
+site	crates/quic/src/h3_server.rs:281	quic::h3_server::kept	drop std::vec::IntoIter<quic::h3_server::Pending, std::alloc::Global>	LDROP	ok (outside budgeted files)
 site	crates/quic/src/h3_server.rs:241	quic::h3_server::kept	std::vec::Vec::new	O1	ok
 site	crates/quic/src/h3_server.rs:261	quic::h3_server::kept	std::vec::Vec::push	GROW	VIOLATION
 site	crates/quic/src/handshake.rs:370	quic::handshake::HandshakeIds::check_peer_tp	std::vec::Vec::as_slice	O1	ok
@@ -1875,6 +1882,7 @@ site	crates/server/src/lib.rs:192	server::Conn::respond	std::vec::Vec::remove	SH
 site	crates/server/src/lib.rs:175	server::Conn::take_requests	<std::vec::Drain<'_, quic::h3_server::AppEvent> as std::iter::IntoIterator>::into_iter	O1	ok
 site	crates/server/src/lib.rs:175	server::Conn::take_requests	<std::vec::Drain<'_, quic::h3_server::AppEvent> as std::iter::Iterator>::next	O1	ok
 site	crates/server/src/lib.rs:179	server::Conn::take_requests	drop quic::h3_server::AppEvent	LDROP	ok (outside budgeted files)
+site	crates/server/src/lib.rs:179	server::Conn::take_requests	drop std::vec::Drain<quic::h3_server::AppEvent, std::alloc::Global>	LDROP	ok (outside budgeted files)
 site	crates/server/src/lib.rs:175	server::Conn::take_requests	std::vec::Vec::drain	SHIFT	VIOLATION
 site	crates/server/src/lib.rs:177	server::Conn::take_requests	std::vec::Vec::push	GROW	VIOLATION
 site	crates/server/src/lib.rs:227	server::Server::deadline	<std::iter::FilterMap<std::slice::Iter<'_, server::Conn<'_>>, {closure@crates/server/src/lib.rs}> as std::iter::Iterator>::min	LINEAR	ok (outside budgeted files)
@@ -1923,6 +1931,7 @@ site	crates/server/src/lib.rs:319	server::Server::service	<std::vec::Vec<std::ne
 site	crates/server/src/lib.rs:319	server::Server::service	<std::vec::Vec<u8> as std::clone::Clone>::clone	COPY	ok (outside budgeted files)
 site	crates/server/src/lib.rs:325	server::Server::service	core::fmt::rt::Argument::new_display	O1	ok
 site	crates/server/src/lib.rs:329	server::Server::service	drop server::Conn	DROP	VIOLATION
+site	crates/server/src/lib.rs:329	server::Server::service	drop server::Conn	LDROP	ok (outside budgeted files)
 site	crates/server/src/lib.rs:333	server::Server::service	drop std::vec::Vec<quic::route::CidUpdate, std::alloc::Global>	LDROP	ok (outside budgeted files)
 site	crates/server/src/lib.rs:333	server::Server::service	drop std::vec::Vec<quic::route::CidUpdate, std::alloc::Global>	LDROP	ok (outside budgeted files)
 site	/rustc/48a229ceaefd4985c50990b14116b6d856af0985/library/std/src/macros.rs:224	server::Server::service	std::fmt::Arguments::new	O1	ok
@@ -1965,6 +1974,7 @@ site	crates/server/src/lib.rs:345	server::run::{closure#0}	std::time::Instant::e
 site	crates/server/src/lib.rs:337	server::send_all	<std::vec::Drain<'_, (std::vec::Vec<u8>, std::net::SocketAddr)> as std::iter::IntoIterator>::into_iter	O1	ok
 site	crates/server/src/lib.rs:337	server::send_all	<std::vec::Drain<'_, (std::vec::Vec<u8>, std::net::SocketAddr)> as std::iter::Iterator>::next	O1	ok
 site	crates/server/src/lib.rs:338	server::send_all	<std::vec::Vec<u8> as std::ops::Deref>::deref	O1	ok
+site	crates/server/src/lib.rs:339	server::send_all	drop std::vec::Drain<(std::vec::Vec<u8, std::alloc::Global>, std::net::SocketAddr), std::alloc::Global>	LDROP	ok (outside budgeted files)
 site	crates/server/src/lib.rs:338	server::send_all	std::net::UdpSocket::send_to	LINEAR	ok (outside budgeted files)
 site	crates/server/src/lib.rs:337	server::send_all	std::vec::Vec::drain	SHIFT	VIOLATION
 site	crates/tls/src/ch_ext.rs:473	tls::ch_ext::cookie_ok	std::option::Option::is_some	O1	ok

@@ -1,4 +1,9 @@
 //! The input-cost gate's fixture library.
+/// Stands in for Verus's `verus!` (the gate exempts a budgeted fn only inside one).
+macro_rules! verus {
+    ($($t:tt)*) => { $($t)* };
+}
+
 pub mod budget;
 pub mod budgeted;
 

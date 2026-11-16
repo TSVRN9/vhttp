@@ -3,7 +3,7 @@ wrappers, and no loop on it that is neither budgeted nor ledgered. Run via scrip
 
 Usage: python3 -I tools/input_cost.py --dump DIR --src ROOT --roots FILE --std FILE --wrappers FILE --open FILE
          --loops FILE [--old-open FILE] [--old-loops FILE] [--list] [--std-digest HEX]
---std-digest is the demos' fixture digest: refused when ROOT is this repository (the real tree uses STD_DIGEST).
+--std-digest is the demos' fixture digest: refused when ROOT holds tools/input_cost.py (the real tree uses STD_DIGEST).
 
 Signal: tools/ct-driver's dump of a release build (TRUSTED.md's dumper row): DIR/mir-<shell>.json, the shell crate's
 dump, holds every monomorphic local fn of the shell and the closure of its resolved callees and drop glue in every
@@ -30,9 +30,13 @@ workspace block, unless it is a local used only as an argument of that block's c
 whole non-workspace closure has bodies and nothing opaque (Verus's erased ghost closures, passed to
 `Ghost::assume_new_fallback`): elsewhere a call through it could be unseen; the same in a reached std body whose
 instance name names a workspace path or closure (`Argument::new_display::<ws::T>` reifies `<ws::T as Display>::fmt`
-for body-less `_eprint`: a limit, the instance name is how a std body over workspace code is recognized); an
-Intrinsic statement
-other than `assume` in a workspace block (an inlined std op); any `catch_unwind`, `resume_unwind`, `set_hook`,
+for body-less `_eprint`: a limit, the instance name is how a std body over workspace code is recognized); any
+argument passed from workspace code (or from such a std body) into a non-workspace callee whose type carries a fn
+pointer or a `dyn` value (through &, raw pointers, Box, Rc, Arc, tuples, arrays, slices and ADT type arguments), unless
+it is the clean cast above: so where a pointer was made (a startup fn, a static, a const, LazyLock's stored fn) does
+not matter; a fn pointer or dyn value stored into a place in workspace code; a re-entered workspace fn returning one
+into non-workspace code; an opaque non-workspace instance with a fn pointer or dyn in its signature (its pointer
+arrives through its own arguments: no table entry vouches it); an Intrinsic statement other than `assume` in a workspace block (an inlined std op); any `catch_unwind`, `resume_unwind`, `set_hook`,
 `take_hook`, `std::thread` use or `impl Drop` in workspace src (source text, comments stripped) or in any dump in DIR
 (instance keys); a reached workspace crate with no dump in DIR.
 
@@ -44,17 +48,22 @@ recursive ADT, LDROP when it needs drop, else O1. The callee's non-workspace clo
 not entered) adds DROP or LDROP when it reaches such drop glue. A Drop terminator in a workspace instance is DROP when
 the type owns a recursive ADT (an ADT that owns itself through fields, or type arguments of the std owners; a
 PhantomData owns nothing, so a Ghost<Seq<..>> field is not recursive), LDROP when it owns a Vec or slice whose
-element needs drop. Rule: GROW, SHIFT, DROP, RCLONE only inside an instance listed in the wrappers file for that
+element needs drop; a Drop terminator also takes every class its glue's non-workspace closure reaches (a
+`vec::IntoIter` or `Drain` owns its elements through a raw pointer, so its glue, not its type, drops them). Rule: GROW, SHIFT, DROP, RCLONE only inside an instance listed in the wrappers file for that
 class (`CLASS PATH`, PATH the instance's def path with its declared generics, from the dump's calls table, e.g.
 `byteq::capvec::CapVec::<T>::push`); COPY, LINEAR and LDROP anywhere outside budgeted files, inside them only in a
 listed wrapper. A budgeted instance has a parameter of type `..::Tracked<&mut K::budget::Budget>` for one workspace
-crate K (a second such Budget ADT fails); a budgeted file holds a budgeted instance's body. Keys are matched with a
+crate K (a second such Budget ADT fails) and its body inside a `verus!` block (an unverified fn's budget is not
+proved: the unverified shell's loops are never exempt); a budgeted file holds a budgeted instance's body. 9b4 Task 6
+owns the converse (every instance reached from a budgeted fn budgeted or loop-free, D3 rule 1, std-loop calls
+included). Keys are matched with a
 closure type's source position dropped.
 
 Re-entry: workspace code reached from inside a non-workspace body (a closure passed to Option::map, a Clone impl
 reached through Vec::clone) is walked and checked as any other workspace instance.
 
-Loops: a reached workspace instance (not `run`, the event loop) with a CFG back edge in its normal blocks, in a
+Loops: `run`'s event loop (the back edges of its largest natural loop) is exempt; every other back edge inside it
+and every std-loop call in its loop blocks is a loop of `run`. A reached workspace instance with a CFG back edge in its normal blocks, in a
 recursive SCC of the walked call graph, or calling a non-workspace fn whose closure both loops and re-enters workspace
 code (an iterating std fn with a workspace closure argument: a loop at the call site; the closure loops when one of
 its instances has a back edge or sits in a recursive SCC) is budgeted or has a line in
@@ -92,7 +101,8 @@ AVL = ('quic::avl::', 'byteq::avl::')
 # F4: what would let a panic be caught (so an unwind's cleanup could run per input call)
 F4_SRC = re.compile(r'\b(catch_unwind|resume_unwind|set_hook|take_hook)\b|\bthread\s*::|\bimpl\b[^{};]*\bDrop\s+for\b')
 F4_KEY = re.compile(r'"key":"(std::panic::(catch_unwind|resume_unwind|set_hook|take_hook)|std::panicking::'
-                    r'(try|set_hook|take_hook|begin_panic_handler)|std::thread::[^"]*|core::intrinsics::catch_unwind'
+                    r'(try|catch_unwind|set_hook|take_hook|begin_panic_handler|rust_panic_without_hook)|std::thread::[^"]*'
+                    r'|(core|std)::intrinsics::catch_unwind'
                     r'|<[^"]* as std::ops::Drop>::drop)"')
 
 
@@ -240,6 +250,39 @@ class Dump:
 
     def drop_class(self, t):
         return 'DROP' if self.recursive(t) else ('LDROP' if self.ldrop(t) else None)
+
+    def has_ptr(self, t, seen=None):
+        """`t` carries a fn pointer or a `dyn` value: through Ref, RawPtr, Box, Rc, Arc, tuples, arrays and slices, and
+        the type arguments of any ADT (a std or third-party fn can only call a pointer its type lets it name: a
+        workspace ADT's own fields are reached by std code only through a workspace trait impl, a walked re-entry)."""
+        seen = set() if seen is None else seen
+        if t in seen:
+            return False
+        seen.add(t)
+        tag, v = self.rigid(t)
+        if tag in ('FnPtr', 'Dynamic'):
+            return True
+        if tag == 'Ref':
+            return self.has_ptr(v[1], seen)
+        if tag == 'RawPtr':
+            return self.has_ptr(v[0], seen)
+        if tag == 'Adt':
+            return any(self.has_ptr(u, seen) for u in self.targs(v))
+        if tag == 'Tuple':
+            return any(self.has_ptr(u, seen) for u in v)
+        if tag in ('Array', 'Pat'):
+            return self.has_ptr(v[0], seen)
+        if tag == 'Slice':
+            return self.has_ptr(v, seen)
+        if tag is None and R.on('ptr-arg'):
+            k = self.tys.get(t)
+            return not (isinstance(k, dict) and 'RigidTy' in k)  # an alias or parameter: cannot tell, so yes
+        return False
+
+    def op_ty(self, body, op):
+        if 'Constant' in op:
+            return op['Constant']['const_']['ty']
+        return self.place_ty(body, next(iter(op.values())))
 
     def deref(self, t):
         tag, v = self.rigid(t)
@@ -581,7 +624,9 @@ def run(opts):
     here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     want = STD_DIGEST
     if '--std-digest' in opts:
-        if os.path.realpath(root) == os.path.realpath(here) and R.on('digest-real'):
+        # the real tree is the one that holds the tool (decided by ROOT, not by where this copy runs from)
+        if (os.path.isfile(os.path.join(root, 'tools', 'input_cost.py')) or
+                os.path.realpath(root) == os.path.realpath(here)) and R.on('digest-real'):
             raise Fail('--std-digest is for the demos\' fixtures only: the real tree uses STD_DIGEST')
         want = opts['--std-digest']
     got = sha256(opts['--std'])
@@ -659,7 +704,7 @@ def run(opts):
         for t, uw in d.succ(rb[b]['terminator']):
             if not uw:
                 preds[t].add(b)
-    loop_blocks = set()
+    bodies = {}
     for s_, h in d.back_edges(run_id):
         body, work = {h, s_}, [s_]
         while work:
@@ -668,9 +713,15 @@ def run(opts):
                 if p not in body:
                     body.add(p)
                     work.append(p)
-        loop_blocks |= body
-    if not loop_blocks:
+        bodies[(s_, h)] = body
+    if not bodies:
         raise Fail(f'{shell}::run has no loop')
+    loop_blocks = set().union(*bodies.values())
+    # the event loop: the back edges of the largest natural loop; every other back edge in its body is a loop on the
+    # input path (counted for run below)
+    outer = max(bodies.values(), key=len)
+    run_inner = sum(1 for e, body in bodies.items() if body != outer and e[1] in loop_blocks) \
+        if R.on('run-loops') else 0
     run_edges = [e for e in d.edges(run_id) if e[2] in loop_blocks]
     loop_callees = {d.ins[e[1]]['key'] for e in run_edges if e[1] is not None and isws(e[1])}
     for k in sorted(loop_callees - roots):
@@ -746,6 +797,9 @@ def run(opts):
             if not x.get('body'):
                 R.close('bodyless-ws', 'workspace instances without a body', name(i))
         elif not x.get('body') or i in opaque:
+            if i in opaque and any(d.has_ptr(t) for t in x['fn_sig']['inputs_and_output'][:-1]):
+                R.close('opaque-ptr', 'non-workspace instances calling through a pointer that arrives through their '
+                                      'own arguments (no table entry vouches them)', x['key'])
             cls = std.get(x['key'])
             listing.append(f'{"bodyless" if not x.get("body") else "opaque"}\t{x["key"]}\t{cls or "UNCLASSIFIED"}')
             if cls is None:
@@ -763,8 +817,27 @@ def run(opts):
     if len(budget_adts) > 1:
         R.fail('budget-unique', f'more than one Budget type: {sorted(budget_adts)}')
 
+    vranges = {}
+
+    def in_verus(i):
+        """The instance's body lies inside a `verus! { .. }` block of its file: only there is a budget proved."""
+        f, ln = span(i)
+        if f not in vranges:
+            vranges[f] = []
+            try:
+                t = acc.strip(open(os.path.join(root, f), encoding='utf-8').read())
+            except OSError:
+                t = ''
+            for m in re.finditer(r'\bverus!\s*\{', t):
+                e = acc.match_brace(t, m.end() - 1)
+                if e > 0:
+                    vranges[f].append((t.count('\n', 0, m.start()) + 1, t.count('\n', 0, e) + 1))
+        return any(a <= ln <= b for a, b in vranges[f])
+
     def budgeted(i):
         b = d.ins[i]['body']
+        if R.on('budget-verified') and not in_verus(i):
+            return False
         for l in b['locals'][1:1 + b['arg_count']]:  # a parameter, not a temporary of a call that passes one
             tag, v = d.rigid(l['ty'])
             if tag == 'Adt' and (d.adt_name(l['ty']) or '').endswith('::Tracked'):
@@ -849,13 +922,37 @@ def run(opts):
                                 not clean_pointer_use(d, b, k['Assign'][0], E.get(i, []), isws, summary):
                             R.close('fnptr', 'fn pointers or dyn values made in workspace code and passed where a '
                                              'call through them cannot be seen', f'{name(i)} {stw}')
-        for kind, c, n, sp, extra in (E.get(i, []) if i == run_id or isws(i) else []):
+        for kind, c, n, sp, extra in E.get(i, []):
+            if n not in nb or kind != 'Call' or isws(c):
+                continue
+            term = b['blocks'][n]['terminator']['kind']['Call']
+            for a in term['args']:
+                if not d.has_ptr(d.op_ty(b, a)) or not R.on('ptr-arg'):
+                    continue
+                pl = a.get('Move') or a.get('Copy')
+                made = pl is not None and not pl['projection'] and any(
+                    isinstance(st['kind'], dict) and 'Assign' in st['kind'] and st['kind']['Assign'][0] == pl
+                    and isinstance(st['kind']['Assign'][1], dict) and 'Cast' in st['kind']['Assign'][1]
+                    for st in b['blocks'][n]['statements'])
+                if not (made and clean_pointer_use(d, b, pl, E.get(i, []), isws, summary)):
+                    R.close('ptr-arg', 'fn pointers or dyn values passed from workspace code into non-workspace code',
+                            f'{name(i)} {where(sp)} -> {d.ins[c]["key"]}')
+        if i != run_id and not isws(i):
+            continue
+        for n in sorted(nb):
+            for st in b['blocks'][n]['statements']:
+                k = st['kind']
+                if isinstance(k, dict) and 'Assign' in k and k['Assign'][0]['projection'] and \
+                        d.has_ptr(d.place_ty(b, k['Assign'][0])) and R.on('ptr-store'):
+                    R.close('ptr-store', 'fn pointers or dyn values stored into a place in workspace code',
+                            f'{name(i)} {where(d.spans.get(st["span"], ("?", 0)))}')
+        for kind, c, n, sp, extra in E.get(i, []):
             if n not in nb or kind == 'Unresolved':
                 continue
             at = where(sp)
             if kind == 'Drop':
-                cl = d.drop_class(extra)
-                if cl:
+                cls_ = {d.drop_class(extra)} | (summary(c)[1] if R.on('glue-drop') else set())
+                for cl in sorted(x for x in cls_ if x):
                     sites[(i, f'drop {d.tyname(extra)}', cl)].append(at)
                 continue
             ci = d.ins[c]
@@ -892,6 +989,9 @@ def run(opts):
             for r in sorted(reent):
                 callgraph[i].add(r)
                 listing.append(f'reentry\t{name(i)}\t{key}\t{name(r)}\t{at}')
+                if d.has_ptr(d.ins[r]['fn_sig']['inputs_and_output'][-1]):
+                    R.close('ptr-return', 'workspace code returning a fn pointer or dyn value into non-workspace code',
+                            f'{name(r)} (from {key})')
             if reent and loops and R.on('stdloop'):
                 std_loops[i] += 1
                 listing.append(f'stdloop\t{name(i)}\t{key}\t{at}')
@@ -930,6 +1030,10 @@ def run(opts):
                            f'{where(span(i))}')
             if not ok:
                 loops[name(i)] = loops.get(name(i), 0) + n
+    if run_inner + std_loops[run_id]:
+        loops[name(run_id)] = run_inner + std_loops[run_id]
+        listing.append(f'loop\t{name(run_id)}\t{run_inner + std_loops[run_id]}\tback edges {run_inner} inside the '
+                       f'event loop, std-loop calls {std_loops[run_id]}\tLOOP\t{where(span(run_id))}')
 
     # ---- the ledgers
     phases = roadmap(root)

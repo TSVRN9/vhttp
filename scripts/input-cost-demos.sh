@@ -17,7 +17,7 @@ tool=${INPUT_COST_PY:-$root/tools/input_cost.py}
 keep=${INPUT_COST_KEEP_GOING:-}
 fx=$root/tools/gate-demos/input-cost
 # the fixture std table's digest (the real tree's is STD_DIGEST in the tool)
-fxd=8b4fcace615f028753fd1b45bd1c3d821f73148098af0e8e364bb0d8c1787b31
+fxd=9f71e64af823a94677e350859635b8ed72d66d9d0afdbc4363a608a99a96adcc
 td=$root/target/input-cost-demos
 mkdir -p "$td"
 tmp=$(mktemp -d "$td/run.XXXXXX")
@@ -71,7 +71,7 @@ off() {
     done
 }
 # changed: whether the copy's sources differ from the fixture's (a dump is needed).
-changed() { ! diff -rq "$fx/crates" "$tmp/fx/crates" > /dev/null 2>&1; }
+changed() { ! { diff -rq "$fx/crates" "$tmp/fx/crates" && diff -rq "$fx/vendor" "$tmp/fx/vendor"; } > /dev/null 2>&1; }
 # demo <name> <rules> <reason> <edit..>: the edit makes the gate fail with <reason>; with <rules> off it does not.
 demo() {
     name=$1 rules=$2 msg=$3
@@ -213,6 +213,52 @@ e_intr() {
     sub "$L" '1a #![feature(core_intrinsics)]\n#![allow(internal_features)]'
     ins on_datagram 'let a = [1u8; 4]; let mut b2 = [0u8; 4]; unsafe { std::intrinsics::copy_nonoverlapping(a.as_ptr(), b2.as_mut_ptr(), 4) }; self.n += b2[0] as u64;'
 }
+# fn pointers and dyn values, decided by the type at the boundary into non-workspace code (where they were made does
+# not matter): a field set in a startup fn, Box/Rc/Arc<dyn>, statics, LazyLock's stored fn
+e_field() {
+    sub "$L" 's/^    rng: Rng,$/    rng: Rng,\n    f: fn(\&mut Vec<u8>),/'
+    sub "$L" 's/rng: zero, n: 0 }/rng: zero, f: fx_lib::push_one, n: 0 }/'
+    ins on_datagram 'let _ = Some(&mut self.v).map(self.f);'
+}
+pp='fn pointers or dyn values passed from workspace code into non-workspace code (fx_shell::Server::on_datagram'
+demo "a fn pointer stored in a field by a startup fn, passed to Option::map" ptr-arg "$pp" e_field
+demo "an opaque std shim calling a pointer from its own argument (the fixture classes it O1)" opaque-ptr \
+    'non-workspace instances calling through a pointer that arrives through their own arguments' e_field
+e_shown2() {
+    app "$LL" 'pub struct Shown2(pub u8);
+impl std::fmt::Display for Shown2 {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result { let mut v = Vec::new(); v.push(self.0); write!(f, "{}", v.len()) }
+}'
+}
+e_box() { e_shown2; ins on_datagram 'let b: Box<dyn std::fmt::Display> = Box::new(fx_lib::Shown2(1)); eprintln!("{}", b); std::mem::forget(b);'; }
+demo "a Box<dyn Display> printed through body-less _eprint" ptr-arg "$pp" e_box
+e_rc() { e_shown2; ins on_datagram 'let r: std::rc::Rc<dyn std::fmt::Display> = std::rc::Rc::new(fx_lib::Shown2(2)); eprintln!("{}", r); std::mem::forget(r);'; }
+demo "an Rc<dyn Display> printed through body-less _eprint" ptr-arg "$pp" e_rc
+e_arc() { e_shown2; ins on_datagram 'let r: std::sync::Arc<dyn std::fmt::Display> = std::sync::Arc::new(fx_lib::Shown2(3)); eprintln!("{}", r); std::mem::forget(r);'; }
+demo "an Arc<dyn Display> printed through body-less _eprint" ptr-arg "$pp" e_arc
+e_static() {
+    app "$L" 'static F: fn(&mut Vec<u8>) = fx_lib::push_one;'
+    ins on_datagram 'let _ = Some(&mut self.v).map(F);'
+}
+demo "a fn pointer in a static" ptr-arg "$pp" e_static
+e_sdyn() {
+    e_shown2
+    app "$L" 'static D: &(dyn std::fmt::Display + Sync) = &fx_lib::Shown2(4);'
+    ins on_datagram 'eprintln!("{}", D);'
+}
+demo "a &dyn Display in a static" ptr-arg "$pp" e_sdyn
+e_lazy() {
+    app "$L" 'static LZ: std::sync::LazyLock<u8> = std::sync::LazyLock::new(|| 3);'
+    ins on_datagram 'self.n += *LZ as u64;'
+}
+demo "a LazyLock (its stored init fn)" ptr-arg "$pp" e_lazy
+e_store() {
+    sub "$L" 's/^    rng: Rng,$/    rng: Rng,\n    f: fn(\&mut Vec<u8>),/'
+    sub "$L" 's/rng: zero, n: 0 }/rng: zero, f: fx_lib::push_one, n: 0 }/'
+    ins on_wake 'self.f = fx_lib::push_one;'
+}
+demo "a fn pointer stored into a field on the input path" ptr-store \
+    'fn pointers or dyn values stored into a place in workspace code (fx_shell::Server::on_wake' e_store
 demo "an intrinsic statement in workspace code" intrinsic 'intrinsic statements in workspace code (an inlined std op) (fx_shell::Server::on_datagram' e_intr
 fresh
 nodump=$tmp/nodump
@@ -242,6 +288,14 @@ demo "F4: panic::take_hook" f4-src,f4-dump "$f4" app "$L" 'pub fn guard4() { let
 demo "F4: thread::spawn" f4-src,f4-dump "$f4" app "$L" 'pub fn guard5() { let _ = std::thread::spawn(|| ()); }'
 demo "F4: thread::scope" f4-src,f4-dump "$f4" app "$L" 'pub fn guard6() { std::thread::scope(|_s| ()); }'
 demo "F4: a workspace Drop impl" f4-src,f4-dump "$f4" app "$L" 'pub struct Guard; impl Drop for Guard { fn drop(&mut self) {} }'
+demo "F4, source only: catch_unwind in cfg'd-out code (no dump has it)" f4-src "$f4 (an unwind could run cleanup per input call) (crates/fx_shell/src/lib.rs" \
+    app "$L" '#[cfg(any())] pub fn guard9() { let _ = std::panic::catch_unwind(|| ()); }'
+e_vcatch() {
+    app vendor/fx_vendor/src/lib.rs 'pub fn guarded<F: FnOnce() + std::panic::UnwindSafe>(f: F) { let _ = std::panic::catch_unwind(f); }'
+    app "$L" 'pub fn guard10() { fx_vendor::guarded(|| ()); }'
+}
+demo "F4, dump only: catch_unwind inside a third-party generic (no workspace source names it)" f4-dump \
+    'mir-fx_shell.json: std::intrinsics::catch_unwind' e_vcatch
 
 # ---- roots (read from run's loop and the source)
 demo "a new fn called from run's loop, not in the roots file" roots-loop \
@@ -262,6 +316,19 @@ demo "a loop inside a std body re-entering a workspace closure (Iter::position)"
     'loop: fx_shell::Server::on_datagram has 1 loop(s) on the input path' \
     ins on_datagram 'self.n += d.iter().position(|b| *b == 0).unwrap_or(0) as u64;'
 pass "a budgeted loop (a Tracked<&mut Budget> parameter)" budget 'loop: fx_lib::budgeted::sum_w has 1 loop(s)'
+e_shellbud() {
+    app "$L" 'fn spin_w(d: &[u8], b: Tracked<&mut Budget>) -> u64 { let _ = b; let (mut s, mut i) = (0, 0); while i < d.len() { s += d[i] as u64; i += 1; } s }'
+    ins on_datagram 'let mut b3 = Budget::mint(d.len() as u64); self.n += spin_w(d, Tracked::new(&mut b3));'
+}
+demo "a budget parameter outside verus! (the unverified shell's budget is not proved)" budget-verified \
+    'loop: fx_shell::spin_w has 1 loop(s)' e_shellbud
+demo "a loop inside run's event loop" run-loops "loop: fx_shell::run has 1 loop(s)" \
+    sed -i 's/^        srv.on_wake(0);/        srv.on_wake(0);\n        let mut k = 0;\n        while k < n { srv.n += buf[k] as u64; k += 1; }/' "$tmp/fx/$L"
+demo "a std-body closure loop inside run's event loop" stdloop "loop: fx_shell::run has 1 loop(s)" \
+    sed -i 's/^        srv.on_wake(0);/        srv.on_wake(0);\n        buf[..n].iter().for_each(|b| srv.n += *b as u64);/' "$tmp/fx/$L"
+e_iter() { ins on_datagram 'let mut it = Vec::<Option<Box<fx_lib::Node>>>::new().into_iter(); if let Some(t) = it.next() { std::mem::forget(t); }'; }
+demo "DROP through drop glue: a recursive vec::IntoIter dropped (its glue drops the rest)" glue-drop \
+    'DROP: fx_shell::Server::on_datagram calls drop std::vec::IntoIter<std::option::Option<std::boxed::Box<fx_lib::Node' e_iter
 e_budget2() {
     app "$L" 'pub mod budget { pub struct Budget; }'
     ins on_datagram 'let b2 = budget::Budget; let _ = &b2;'
@@ -307,8 +374,16 @@ if [ "$rc" -eq 0 ] || ! printf '%s\n' "$out" | grep -F "for the demos' fixtures 
     miss "--std-digest on the real tree: rc=$rc:
 $out"
 else
-    echo "input-cost-demos: --std-digest on the real tree: refused"
-    n=$((n + 1))
+    off digest-real
+    out=$(python3 -I "$tmp/off/input_cost.py" --dump "$base" --src "$root" --roots "$root/tools/input-roots.txt" \
+        --std "$tmp/fx/tools/input-cost-std.txt" --wrappers "$root/tools/input-cost-wrappers.txt" \
+        --open "$root/tools/input-cost-open.txt" --loops "$root/tools/input-loops.txt" --std-digest "$fxd" 2>&1) || :
+    if printf '%s\n' "$out" | grep -F -e "for the demos' fixtures only" -e Traceback > /dev/null; then
+        miss "--std-digest on the real tree: still refused (or crashed) with digest-real off"
+    else
+        echo "input-cost-demos: --std-digest on the real tree: refused (and not with digest-real off)"
+        n=$((n + 1))
+    fi
 fi
 
 [ "$bad" -eq 0 ] || die "$bad demo(s) failed"
