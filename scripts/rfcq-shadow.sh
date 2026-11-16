@@ -18,10 +18,10 @@ for c in quic quictls h3 tls; do
     d=$root/target/vir/$c
     rm -rf "$d"
     mkdir -p "$d"
-    # cargo does not fingerprint verus args: a cached crate would write no log
+    # cargo does not fingerprint verus args: a cached crate would write no log; Verus clears --log-dir, so its output goes beside it
     cargo clean -q -p "$c" --target-dir "$tdir/verus-partial"
     t=$(date +%s)
-    (cd "crates/$c" && nice cargo verus focus -- --no-verify --log vir --log-dir "$d") > "$d/out.log" 2>&1 || { cat "$d/out.log" >&2; echo "rfcq-shadow: verus --log vir on $c failed" >&2; exit 1; }
+    (cd "crates/$c" && nice cargo verus focus -- --no-verify --log vir --log-dir "$d") > "$d.out" 2>&1 || { cat "$d.out" >&2; echo "rfcq-shadow: verus --log vir on $c failed" >&2; exit 1; }
     [ -s "$d/crate.vir" ] || { echo "rfcq-shadow: no $d/crate.vir written" >&2; exit 1; }
     echo "rfcq-shadow: logged $c ($(($(date +%s) - t)) s, $(wc -c < "$d/crate.vir") bytes)"
 done

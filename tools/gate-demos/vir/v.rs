@@ -22,5 +22,11 @@ impl W { pub open spec fn conn_spec(&self) -> int { self.u.conn_spec() } }
 pub open spec fn method_allowed_err(w: W) -> bool { w.conn_spec() > 0 }
 pub open spec fn gen_view<Q: View<V = Seq<u64>>>(q: Q) -> Seq<u64> { q@ }
 pub open spec fn generic_allowed_err(s: S) -> bool { gen_view(s).len() == 2 }
+pub struct Z { pub n: u64 }
+impl View for Z { type V = int; open spec fn view(&self) -> int { self.n + a::X } }
+impl DeepView for Z { type V = int; open spec fn deep_view(&self) -> int { self@ } }
+pub open spec fn deep_allowed_err(o: Option<Vec<Z>>) -> bool { o.deep_view() is Some }
+pub mod c { pub const N: usize = 2; }
+pub open spec fn len_allowed_err(b: [u8; c::N]) -> bool { b@.len() == 2 }
 fn main() {}
 }
