@@ -547,7 +547,8 @@ fn ch_random_splits_equal() {
 }
 
 /// After the flight, a Finished whose length says 65,536, one byte per call: `decode_error` at its last byte and not
-/// before, and no call allocates beyond the budget (the spec's "no allocation beyond 32 bytes").
+/// before, every call within the budget, and at most 32 bytes requested over all of them (the spec's "no allocation
+/// beyond 32 bytes", P2's token).
 #[test]
 #[ignore = "9b5: fails today, the reader buffers the 64 KiB body and reallocs as it grows; un-ignored by Task 16"]
 fn finished_long_length_bytewise() {
@@ -565,6 +566,11 @@ fn finished_long_length_bytewise() {
     let r = feed(&mut hs, Level::Handshake, &fin, &bytewise(fin.len()), false, "fin", &mut calls, &mut ev);
     summary("finished 65,536 bytewise", &calls);
     let mut fails = per_call_ok("finished 65,536 bytewise", &calls, false);
+    // P2: a 32-byte token; past 32 bytes the body is consumed without being kept.
+    let total: usize = calls.iter().map(|x| x.k[4]).sum();
+    if total > 32 {
+        fails.push(format!("finished 65,536 bytewise: {total} bytes requested in all, more than the 32-byte token"));
+    }
     if r != Err(0x132) || calls.len() != fin.len() || !ev.is_empty() {
         fails.push(format!("result {r:?} after {} of {} calls, events {ev:?}", calls.len(), fin.len()));
     }

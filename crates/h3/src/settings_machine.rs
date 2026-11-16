@@ -12,9 +12,10 @@ use vstd::prelude::*;
 
 verus! {
 
-/// The pair's bytes so far (`tok`, at most 16), the identifiers seen (the exec avl set's view), the last
-/// SETTINGS_MAX_FIELD_SECTION_SIZE value (`fold`), `flags` (1: a duplicate or reserved identifier, else 0) and the
-/// pairs so far (`ps`, ghost in the exec event).
+/// The pair's bytes so far (`tok`, a strict prefix of one pair: at most 15 bytes by `tok_open` and
+/// `lemma_decode_len_bounds`, which Task 11's fixed-size exec token proves), the identifiers seen (the exec avl
+/// set's view), the last SETTINGS_MAX_FIELD_SECTION_SIZE value (`fold`), `flags` (1: a duplicate or reserved
+/// identifier, else 0) and the pairs so far (`ps`, ghost in the exec event).
 pub struct SetS {
     pub tok: Seq<u8>,
     pub ids: Set<u64>,
