@@ -273,6 +273,33 @@ Each run fails unless `/proc/self/status`'s `Cpus_allowed_list` is a single CPU.
 
   10 SE as a fraction of the call: AES 0.05%, GHASH 0.05%, tag compare 0.05%, ECDSA 0.05%, ECDH 0.06%, RSA 0.37%. In absolute terms that is about 6 ns, 85 ns, 10 ns, 2.4 µs, 3.1 µs and 23 µs. The P-256 calls take about 5 ms each here, as long as an RSA signature. They ran at the brief's 10^6 anyway: about 90 min each.
 
+- **2026-11-16, phase 9b4 Task 7a (fcf4ca4), rustc 1.98.1, Intel Core Ultra 7 258V.**
+
+  - Why it ran: every timed target's digest changed in the 1-unit re-pin (Gate records, 2026-11-16), so update protocol
+    step 4a applies.
+  - The timed `libcrypto` rlib is byte-identical to the gate's (`cmp`).
+  - Setup: three `taskset -c` processes on P-cores 1, 2 and 3. Core 1 ran AES, GHASH, the tag compare and RSA in
+    sequence; cores 2 and 3 ran ECDSA and ECDH.
+  - Other jobs ran at the same time (Verus in other worktrees, this task's ct-check and gate-demos), so the 1-minute
+    load was 5.8-15.1. The 10 SE floors are therefore wider than on 2026-11-03: RSA's is about 12x wider, the others
+    3-9x.
+  - The noise is symmetric: the classes interleave per call. It widens the floor and adds no bias.
+  - **All pass.**
+
+  | Target | n measured / kept | \|t\| | Mean fixed / random (ticks) | 10 SE (ticks) | Wall | CPU | Load |
+  |---|---|---|---|---|---|---|---|
+  | control, before each target | 1052700 / 1007286-1031840 | 276.41-315.58 | 70.2-87.6 / 64.1-79.3 | 0.2 | 0.1 s | 1, 2, 3 | 5.79-13.85 |
+  | `aes128_encrypt_block` | 1052700 / 1001609 | 1.00 | 41583.9 / 41582.5 | 14.0 | 13.5 s | 1 | 5.79 -> 6.33 |
+  | GHASH via `aes128_gcm_seal` | 1052700 / 1000076 | 1.21 | 784083.8 / 784367.3 | 2334.1 | 262.7 s | 1 | 6.33 -> 13.44 |
+  | tag compare via `aes128_gcm_open` | 1052700 / 1000416 | 0.10 | 102590.5 / 102587.8 | 283.3 | 38.3 s | 1 | 13.44 -> 15.06 |
+  | (probe: + planted early exit) | 1052700 / 1000479 | 1.50 | 94745.4 / 94785.2 | 264.5 | 33.3 s | 1 | 15.06 -> 13.85 |
+  | `p256_ecdsa_sign` | 1052700 / 1000067 | 0.01 | 20544515.5 / 20544596.4 | 72100.7 | 6780.3 s | 2 | 5.79 -> 6.07 |
+  | `p256_ecdh` | 1052700 / 1000066 | 0.88 | 20492531.0 / 20499014.1 | 73440.3 | 6807.8 s | 3 | 5.79 -> 8.26 |
+  | `rsa_pss_sha256_sign` 2048 | 10600 / 10071 | 0.59 | 29066795.5 / 29014675.0 | 882506.5 | 96.6 s | 1 | 13.85 -> 10.59 |
+
+  10 SE at about 3.3 GHz is about 4 ns (AES), 0.7 µs (GHASH), 86 ns (tag compare), 22 µs (ECDSA), 22 µs (ECDH) and
+  270 µs (RSA). A quiet-machine rerun would restore the 2026-11-03 floors.
+
 ## RSA object read (Phase 5e, source 8b32220)
 
 The object code of `crates/crypto` at 8b32220, rustc 1.98.1 / x86-64-unknown-linux-gnu, as a plain workspace build ships it. **Result: no secret-dependent branch or index in anything read, and `ct_mask` stays a real call. Without it, the branches on the exponent bit and the final subtraction return.**
