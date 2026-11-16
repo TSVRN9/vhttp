@@ -1,8 +1,7 @@
 diff --git a/crates/quic/src/frags.rs b/crates/quic/src/frags.rs
-index a863411..8e75740 100644
 --- a/crates/quic/src/frags.rs
 +++ b/crates/quic/src/frags.rs
-@@ -2808,7 +2808,7 @@ fn gather(m: Tree<Vec<u8>>, b: Tree<Vec<u8>>, _s: u64, e: u64, _s0: u64, lc: boo
+@@ -2876,7 +2876,7 @@
          work = work + c3;
      }
      if let Some(wl) = fl {
@@ -10,4 +9,4 @@ index a863411..8e75740 100644
 +        if false && (wl as u64) < K {
              let (b2, wk, wv, Ghost(c4)) = pop_min(b);
              let ghost w = (wk as nat, wv@);
-             mv.push((wk, wv));
+             cv.push((wk, wv));
