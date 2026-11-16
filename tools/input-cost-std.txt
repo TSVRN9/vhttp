@@ -1,0 +1,187 @@
+# The input-cost gate's std classification (tools/input_cost.py, 9b4 D2), a reviewed table pinned by STD_DIGEST in the
+# tool: any edit needs the constant changed in the same diff. `CLASS KEY`: KEY a callee's ct_key (generic arguments
+# stripped; a closure type's source position dropped), CLASS what one call costs:
+#   O1      constant work (or a panic: it ends the process);
+#   GROW    may reallocate and copy the whole buffer (amortized growth);
+#   SHIFT   moves every element after an index (and may grow);
+#   COPY    allocates and copies exactly its input (O(len), no realloc);
+#   LINEAR  O(len) without allocating (compare, copy into place, iterate, a syscall that copies a datagram);
+#   LDROP   drops every element (Vec::clear, truncate): refined by the element type to DROP, LDROP or O1.
+# A body-less key (or one whose body calls through a pointer) is vouched here as calling no workspace code; a
+# third-party body-less key classed other than O1 fails closed (its growth cannot be seen).
+COPY std::slice::<impl [u8]>::to_vec
+COPY <std::vec::Vec<u8> as std::clone::Clone>::clone
+COPY vstd::slice::slice_to_vec
+GROW alloc::alloc::__rust_realloc
+GROW <h3::frame::QuicVarInt<true> as vest_lib::core::exec::serializer::SerializerExt<u64>>::serialize_with_vec
+GROW std::vec::Vec::append
+GROW std::vec::Vec::extend_from_slice
+GROW std::vec::Vec::push
+GROW <std::vec::Vec<u8> as vest_lib::core::exec::output::OutputBuf>::write_byte
+LDROP std::vec::Vec::clear
+LDROP std::vec::Vec::truncate
+LINEAR alloc::alloc::__rust_alloc_zeroed
+LINEAR core::slice::<impl [u8]>::copy_from_slice
+LINEAR std::intrinsics::copy
+LINEAR std::intrinsics::raw_eq
+LINEAR std::intrinsics::write_bytes
+LINEAR std::io::_eprint
+LINEAR <std::iter::FilterMap<std::slice::Iter<'_, server::Conn<'_>>, {closure@crates/server/src/lib.rs}> as std::iter::Iterator>::min
+LINEAR std::net::UdpSocket::recv_from
+LINEAR std::net::UdpSocket::send_to
+LINEAR <std::slice::Iter<'_, server::Conn<'_>> as std::iter::Iterator>::position
+LINEAR <std::slice::Iter<'_, std::net::SocketAddr> as std::iter::Iterator>::position
+LINEAR std::sys::net::connection::socket::UdpSocket::send_to
+O1 alloc::alloc::__rust_alloc
+O1 alloc::alloc::__rust_dealloc
+O1 alloc::alloc::__rust_no_alloc_shim_is_unstable_v2
+O1 alloc::raw_vec::handle_error
+O1 core::fmt::rt::Argument::new_display
+O1 <core::io::error::CustomOwner as std::ops::Drop>::drop
+O1 core::io::error::os_functions::get_os_functions
+O1 core::num::<impl u32>::wrapping_add
+O1 core::num::<impl u64>::saturating_add
+O1 core::num::<impl u64>::saturating_sub
+O1 core::num::<impl u64>::wrapping_sub
+O1 core::panicking::assert_failed_inner
+O1 core::panicking::panic
+O1 core::panicking::panic_nounwind
+O1 core::panicking::panic_nounwind_fmt
+O1 core::slice::copy_from_slice_impl::len_mismatch_fail
+O1 core::slice::<impl [server::Conn<'_>]>::iter
+O1 core::slice::<impl [std::net::SocketAddr]>::iter
+O1 core::slice::<impl [u64]>::first
+O1 core::slice::<impl [u8]>::last_chunk
+O1 core::slice::index::slice_index_fail
+O1 std::alloc::handle_alloc_error
+O1 std::array::equality::<impl std::cmp::PartialEq for [u8; 8]>::eq
+O1 std::array::<impl std::ops::Index<std::ops::RangeFrom<usize>> for [u8; 483]>::index
+O1 std::array::<impl std::ops::Index<std::ops::RangeTo<usize>> for [u8; 483]>::index
+O1 std::array::<impl std::ops::Index<std::ops::Range<usize>> for [u8; 483]>::index
+O1 std::array::<impl [u8; 128]>::as_slice
+O1 std::array::<impl [u8; 129]>::as_slice
+O1 std::array::<impl [u8; 12]>::as_slice
+O1 std::array::<impl [u8; 16]>::as_slice
+O1 std::array::<impl [u8; 2]>::as_slice
+O1 std::array::<impl [u8; 32]>::as_slice
+O1 std::array::<impl [u8; 4]>::as_slice
+O1 std::array::<impl [u8; 64]>::as_slice
+O1 std::array::<impl [u8; 65]>::as_slice
+O1 std::array::<impl [u8; 8]>::as_slice
+O1 std::boxed::box_assume_init_into_vec_unsafe
+O1 std::boxed::Box::new
+O1 std::boxed::Box::new_uninit
+O1 <std::boxed::Box<quic::avl::Node<std::vec::Vec<u8>>> as std::ops::Drop>::drop
+O1 std::fmt::Arguments::new
+O1 std::intrinsics::align_of_val
+O1 std::intrinsics::arith_offset
+O1 std::intrinsics::ctpop
+O1 std::intrinsics::ptr_offset_from_unsigned
+O1 std::intrinsics::saturating_add
+O1 std::intrinsics::saturating_sub
+O1 std::intrinsics::size_of_val
+O1 std::io::Error::kind
+O1 std::iter::range::<impl std::iter::Iterator for std::ops::Range<usize>>::next
+O1 std::mem::swap
+O1 <std::net::SocketAddr as std::cmp::PartialEq>::eq
+O1 std::net::UdpSocket::set_read_timeout
+O1 <std::ops::Range<usize> as std::iter::IntoIterator>::into_iter
+O1 std::option::Option::is_none
+O1 std::option::Option::is_some
+O1 std::option::Option::map
+O1 std::option::Option::take
+O1 std::option::Option::unwrap
+O1 std::option::unwrap_failed
+O1 std::result::Result::is_err
+O1 std::result::Result::is_ok
+O1 <std::result::Result<(), quic::h3_server::SendError> as std::cmp::PartialEq>::eq
+O1 <std::result::Result<quictls::server::Rand, std::io::Error> as std::ops::FromResidual<std::result::Result<std::convert::Infallible, std::io::Error>>>::from_residual
+O1 <std::result::Result<quictls::server::Rand, std::io::Error> as std::ops::Try>::branch
+O1 <std::result::Result<(), std::io::Error> as std::ops::FromResidual<std::result::Result<std::convert::Infallible, std::io::Error>>>::from_residual
+O1 <std::result::Result<(), std::io::Error> as std::ops::Try>::branch
+O1 std::rt::panic_fmt
+O1 <std::slice::Iter<'_, quic::route::CidUpdate> as std::iter::Iterator>::next
+O1 <std::slice::Iter<'_, server::Conn<'_>> as std::iter::Iterator>::filter_map
+O1 std::time::Duration::as_micros
+O1 std::time::Duration::from_micros
+O1 std::time::Instant::elapsed
+O1 <std::vec::Drain<'_, quic::h3_server::AppEvent> as std::iter::IntoIterator>::into_iter
+O1 <std::vec::Drain<'_, quic::h3_server::AppEvent> as std::iter::Iterator>::next
+O1 <std::vec::Drain<'_, (std::vec::Vec<u8>, std::net::SocketAddr)> as std::iter::IntoIterator>::into_iter
+O1 <std::vec::Drain<'_, (std::vec::Vec<u8>, std::net::SocketAddr)> as std::iter::Iterator>::next
+O1 <std::vec::IntoIter<h3::conn::Output> as std::iter::Iterator>::next
+O1 <std::vec::IntoIter<quic::datagram::PlainPacket> as std::iter::Iterator>::next
+O1 <std::vec::IntoIter<quic::frame::Frame> as std::iter::Iterator>::next
+O1 <std::vec::IntoIter<quic::h3_server::Pending> as std::iter::Iterator>::next
+O1 <std::vec::IntoIter<quic::recv_stream::StreamEvent> as std::iter::Iterator>::next
+O1 std::vec::Vec::as_slice
+O1 <std::vec::Vec<bool> as std::ops::IndexMut<usize>>::index_mut
+O1 <std::vec::Vec<bool> as std::ops::Index<usize>>::index
+O1 <std::vec::Vec<h3::conn::Output> as std::iter::IntoIterator>::into_iter
+O1 <std::vec::Vec<h3::conn::ReqEntry> as std::ops::Index<usize>>::index
+O1 <std::vec::Vec<h3::conn::UniEntry> as std::ops::Index<usize>>::index
+O1 <std::vec::Vec<h3::qpack::field_section::FieldLine> as std::ops::Index<usize>>::index
+O1 <std::vec::Vec<h3::qpack::field_section::FieldLine> as vstd::pervasive::VecAdditionalExecFns<h3::qpack::field_section::FieldLine>>::set
+O1 <std::vec::Vec<h3::uni::UniEvent> as std::ops::Index<usize>>::index
+O1 std::vec::Vec::insert_mut::assert_failed
+O1 std::vec::Vec::is_empty
+O1 std::vec::Vec::len
+O1 std::vec::Vec::new
+O1 std::vec::Vec::pop
+O1 <std::vec::Vec<quic::datagram::OutPacket> as std::ops::Index<usize>>::index
+O1 <std::vec::Vec<quic::datagram::PlainPacket> as std::iter::IntoIterator>::into_iter
+O1 <std::vec::Vec<quic::datagram::PlainPacket> as std::ops::Index<usize>>::index
+O1 <std::vec::Vec<quic::frame::Frame> as std::iter::IntoIterator>::into_iter
+O1 <std::vec::Vec<quic::frame::Frame> as std::ops::Index<usize>>::index
+O1 <std::vec::Vec<quic::h3_server::Pending> as std::iter::IntoIterator>::into_iter
+O1 <std::vec::Vec<quic::h3_server::Pending> as std::ops::IndexMut<usize>>::index_mut
+O1 <std::vec::Vec<quic::h3_server::Pending> as std::ops::Index<usize>>::index
+O1 <std::vec::Vec<quic::path::Path> as std::ops::IndexMut<usize>>::index_mut
+O1 <std::vec::Vec<quic::path::Path> as std::ops::Index<usize>>::index
+O1 <std::vec::Vec<quic::payload::PacketKind> as std::ops::Index<usize>>::index
+O1 <std::vec::Vec<quic::recv_stream::StreamEvent> as std::iter::IntoIterator>::into_iter
+O1 <&std::vec::Vec<quic::route::CidUpdate> as std::iter::IntoIterator>::into_iter
+O1 <std::vec::Vec<quic::sent::SentPacket> as std::ops::Index<usize>>::index
+O1 <std::vec::Vec<quic::streams::Entry> as std::ops::Index<usize>>::index
+O1 <std::vec::Vec<quic::streams::Entry> as vstd::pervasive::VecAdditionalExecFns<quic::streams::Entry>>::set_and_swap
+O1 std::vec::Vec::remove::assert_failed
+O1 <std::vec::Vec<server::Conn<'_>> as std::ops::Deref>::deref
+O1 <std::vec::Vec<server::Conn<'_>> as std::ops::IndexMut<usize>>::index_mut
+O1 <std::vec::Vec<server::Conn<'_>> as std::ops::Index<usize>>::index
+O1 std::vec::Vec::split_off::assert_failed
+O1 <std::vec::Vec<std::net::SocketAddr> as std::ops::Deref>::deref
+O1 <std::vec::Vec<std::net::SocketAddr> as std::ops::Index<usize>>::index
+O1 <std::vec::Vec<std::vec::Vec<u8>> as std::ops::Index<usize>>::index
+O1 <std::vec::Vec<(std::vec::Vec<u8>, u64)> as std::ops::Index<usize>>::index
+O1 <std::vec::Vec<tls::ch_ext::KeyShareEntry> as std::ops::Index<usize>>::index
+O1 <std::vec::Vec<tls::config::CertChain> as std::ops::Index<usize>>::index
+O1 <std::vec::Vec<tls::ext::Ext> as std::ops::Index<usize>>::index
+O1 <std::vec::Vec<tls::flight::TlsEvent> as std::ops::Index<usize>>::index
+O1 <std::vec::Vec<u16> as std::ops::Index<usize>>::index
+O1 <std::vec::Vec<u64> as std::ops::Deref>::deref
+O1 <std::vec::Vec<u64> as std::ops::Index<usize>>::index
+O1 <std::vec::Vec<u64> as vstd::pervasive::VecAdditionalExecFns<u64>>::set
+O1 <std::vec::Vec<(u64, std::vec::Vec<u8>)> as std::ops::Index<usize>>::index
+O1 <std::vec::Vec<(u64, std::vec::Vec<u8>, std::option::Option<[u8; 16]>, bool)> as std::ops::Index<usize>>::index
+O1 <std::vec::Vec<(u64, u64)> as std::ops::Index<usize>>::index
+O1 <std::vec::Vec<(u64, u64)> as vstd::pervasive::VecAdditionalExecFns<(u64, u64)>>::set
+O1 <std::vec::Vec<(u64, [u8; 8], [u8; 16])> as std::ops::Index<usize>>::index
+O1 <std::vec::Vec<[u8; 16]> as std::ops::Index<usize>>::index
+O1 <std::vec::Vec<([u8; 16], u64)> as std::ops::Index<usize>>::index
+O1 <std::vec::Vec<([u8; 8], [u8; 16])> as std::ops::Index<usize>>::index
+O1 <std::vec::Vec<u8> as std::ops::Deref>::deref
+O1 <std::vec::Vec<u8> as std::ops::DerefMut>::deref_mut
+O1 <std::vec::Vec<u8> as std::ops::IndexMut<usize>>::index_mut
+O1 <std::vec::Vec<u8> as std::ops::Index<std::ops::RangeTo<usize>>>::index
+O1 <std::vec::Vec<u8> as std::ops::Index<usize>>::index
+O1 <std::vec::Vec<u8> as vstd::pervasive::VecAdditionalExecFns<u8>>::set
+O1 std::vec::Vec::with_capacity
+O1 <u64 as std::cmp::Ord>::max
+O1 verus_builtin::Ghost::assume_new_fallback
+O1 vest_lib::core::exec::error::ParseError::non_canonical
+O1 vest_lib::core::exec::error::ParseError::unexpected_eof
+O1 vstd::slice::slice_subrange
+SHIFT std::vec::Vec::drain
+SHIFT std::vec::Vec::insert
+SHIFT std::vec::Vec::remove
+SHIFT std::vec::Vec::split_off
