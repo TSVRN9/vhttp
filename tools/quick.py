@@ -10,7 +10,7 @@
 import json, os, re, sys
 
 WHOLE = ('Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'tools/verus-pin.txt')  # every crate depends on these
-CT = {'crypto', 'wire', 'h3', 'quic', 'ctcore', 'ctmir'}  # crates scripts/ct-check.sh dumps or is built from
+CT = {'byteq', 'crypto', 'wire', 'h3', 'quic', 'ctcore', 'ctmir'}  # crates scripts/ct-check.sh dumps or is built from
 
 
 def die(m):
@@ -123,7 +123,7 @@ def check(base, crate, mod, fn=None):
 
 
 def selftest():
-    deps = {'byteq': set(), 'wire': set(), 'crypto': set(), 'ctcore': set(), 'ctmir': {'ctcore'}, 'h3': {'wire'},
+    deps = {'byteq': set(), 'wire': set(), 'crypto': {'byteq'}, 'ctcore': set(), 'ctmir': {'ctcore'}, 'h3': {'wire'},
             'tls': {'byteq', 'crypto'}, 'quic': {'byteq', 'crypto', 'h3', 'wire'}, 'quictls': {'crypto', 'h3', 'quic', 'tls'},
             'server': {'h3', 'quic', 'quictls', 'tls'}}
     # dev edges: ctcore's tests use ctmir (a cycle with ctmir's normal edge), tls's tests use wire
@@ -131,16 +131,16 @@ def selftest():
     cases = [
         (['crates/wire/src/varint.rs'], ['wire', 'h3', 'quic', 'quictls', 'server'], ['ct', 'interop']),
         (['crates/quictls/src/server.rs'], ['quictls', 'server'], ['interop']),
-        (['crates/byteq/src/capvec.rs'], ['byteq', 'tls', 'quic', 'quictls', 'server'], ['ct', 'interop']),
+        (['crates/byteq/src/capvec.rs'], ['byteq', 'crypto', 'quic', 'tls', 'quictls', 'server'], ['ct', 'binary', 'interop']),
         (['crates/ctcore/src/lib.rs'], ['ctcore', 'ctmir'], ['ct']),
-        (['crates/crypto/src/sha256.rs'], ['crypto', 'tls', 'quic', 'quictls', 'server'], ['ct', 'binary', 'interop']),
+        (['crates/crypto/src/sha256.rs'], ['crypto', 'quic', 'tls', 'quictls', 'server'], ['ct', 'binary', 'interop']),
         (['Cargo.lock'], order(deps), ['ct', 'binary', 'interop']),
         (['docs/roadmap.md', 'crates/nosuch/x.rs'], [], []),
         (['scripts/rlimit-gate.sh'], [], ['demos']),
         (['tools/ct-front/src/main.rs'], [], ['ct', 'demos']),
     ]
     dev = [
-        (['crates/wire/src/varint.rs'], ['wire', 'h3', 'tls', 'quic', 'quictls', 'server'], ['ct', 'interop']),
+        (['crates/wire/src/varint.rs'], ['wire', 'h3', 'quic', 'tls', 'quictls', 'server'], ['ct', 'interop']),
         (['crates/ctmir/src/lib.rs'], ['ctcore', 'ctmir'], ['ct']),
     ]
     for paths, want_c, want_x, *u in cases + [(p, c, x, up) for p, c, x in dev]:

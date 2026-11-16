@@ -1333,6 +1333,18 @@ rm "$tmp/cb/digests.txt"
 expect_fail "ct-binary: missing digest file" "ct-binary: no $tmp/cb/digests.txt" cb
 expect_fail "ct-binary: --digests without a file" "usage: ct-binary.sh" "$root/scripts/ct-binary.sh" --digests
 
+# ct-inline-lint (scripts/ct-inline-lint.sh SRCDIR PATH..), on a copy of crates/crypto/src with ct-binary's list: select_n
+# loses its #[inline(never)] (the 2026-11-16 codegen-unit escape); a named fn that does not exist; no PATH.
+il() { "$root/scripts/ct-inline-lint.sh" "$tmp/il" crypto::bignum::ct_mask crypto::bignum::select_n crypto::bignum::cond_sub crypto::p256::scalar_in_range; }
+rm -rf "$tmp/il"; cp -r "$root/crates/crypto/src" "$tmp/il"
+expect_pass "ct-inline-lint: crypto's source" il
+l=$(grep -n '^pub(crate) fn select_n(' "$tmp/il/bignum.rs" | cut -d: -f1)
+l=$(awk -v l="$l" 'NR < l && /^#\[inline\(never\)\]$/ { k = NR } END { print k }' "$tmp/il/bignum.rs")
+sed -i "${l}d" "$tmp/il/bignum.rs"
+expect_fail "ct-inline-lint: select_n without #[inline(never)]" "crypto::bignum::select_n has no #[inline(never)]" il
+expect_fail "ct-inline-lint: a named fn that does not exist" "crypto::bignum::nosuch is defined 0 times" "$root/scripts/ct-inline-lint.sh" "$tmp/il" crypto::bignum::nosuch
+expect_fail "ct-inline-lint: no PATH" "usage: ct-inline-lint.sh" "$root/scripts/ct-inline-lint.sh" "$tmp/il"
+
 # test gate (scripts/test-gate.sh DIR LOG): a crate with a failing test; one that does not build; one with no test; a missing dir.
 tg() { "$root/scripts/test-gate.sh" "$tmp/tg" "$tmp/tg.log"; }
 fresh testgate-pass; rm -rf "$tmp/tg"; mv "$tmp/testgate-pass" "$tmp/tg"

@@ -3,7 +3,8 @@
 # ships, disassemble the rlib's units per the audit's recipe, normalise each function, and diff a
 # sha256 per function against docs/crypto-binary-digests.txt. Also checks that ct_mask stays a
 # real call and scalar_in_range stays out of line, and that no other workspace rlib defines a
-# crypto:: symbol. It detects change, not leaks: a digest change needs a fresh read of every
+# crypto:: symbol. Every fn the structural checks name carries #[inline(never)] in its source
+# (scripts/ct-inline-lint.sh), so the structure read is the source's, not the codegen-unit partition's. It detects change, not leaks: a digest change needs a fresh read of every
 # changed symbol before `--update`. Target dir: $root/target/ct-binary, wiped whenever the content
 # stamp of the workspace sources changes; the dump and the per-function text stay in its ct-binary/.
 set -eu
@@ -27,6 +28,10 @@ case "${1-}" in
     "") ;;
     *) die "usage: ct-binary.sh [--update | --digests FILE]" ;;
 esac
+# The fns the structural checks below name; each must carry #[inline(never)] in its source.
+outline="crypto::bignum::ct_mask crypto::p256::scalar_in_range crypto::rsa::rsa_pss_sha256_sign crypto::bignum::cond_sub crypto::bignum::select_n crypto::p256::p256_public_key crypto::p256::p256_ecdh crypto::ecdsa::p256_ecdsa_sign"
+# shellcheck disable=SC2086 # $outline is a word list
+"$root/scripts/ct-inline-lint.sh" "$root/crates/crypto/src" $outline || die "a structurally checked fn lacks #[inline(never)] (above)"
 for t in cargo ar objdump nm sha256sum awk sed diff find xargs git; do
     command -v "$t" >/dev/null || die "missing tool: $t"
 done
@@ -147,19 +152,23 @@ fi
 fnfile crypto::p256::scalar_in_range >/dev/null ||
     err "crypto::p256::scalar_in_range is not one out-of-line function (F1): re-read p256_public_key, p256_ecdh and p256_ecdsa_sign $recipe"
 # Call sites the audit read: caller, callee, the callee's mangled tail (a call to a local symbol
-# relocates against its .text section), and the count. ct_mask: 8 exponent-bit sites in the
-# signer, 1 each in cond_sub and select_n; scalar_in_range: once per range check (F1).
-for c in "crypto::rsa::rsa_pss_sha256_sign crypto::bignum::ct_mask 6bignum7ct_mask 8" \
-    "crypto::bignum::cond_sub crypto::bignum::ct_mask 6bignum7ct_mask 1" \
-    "crypto::bignum::select_n crypto::bignum::ct_mask 6bignum7ct_mask 1" \
-    "crypto::p256::p256_public_key crypto::p256::scalar_in_range 4p25615scalar_in_range 1" \
-    "crypto::p256::p256_ecdh crypto::p256::scalar_in_range 4p25615scalar_in_range 1" \
-    "crypto::ecdsa::p256_ecdsa_sign crypto::p256::scalar_in_range 4p25615scalar_in_range 2"; do
+# relocates against its .text section), the count, and ge (at least) or eq (exactly). The signer
+# makes its 8 exponent-bit selects through select_n (owner rule 2026-11-16: the earlier 8 direct
+# ct_mask calls were select_n inlined by the codegen-unit partition); select_n and cond_sub each
+# hold the one ct_mask call; scalar_in_range: once per range check (F1).
+for c in "crypto::rsa::rsa_pss_sha256_sign crypto::bignum::select_n 6bignum8select_n 8 ge" \
+    "crypto::bignum::cond_sub crypto::bignum::ct_mask 6bignum7ct_mask 1 eq" \
+    "crypto::bignum::select_n crypto::bignum::ct_mask 6bignum7ct_mask 1 eq" \
+    "crypto::p256::p256_public_key crypto::p256::scalar_in_range 4p25615scalar_in_range 1 ge" \
+    "crypto::p256::p256_ecdh crypto::p256::scalar_in_range 4p25615scalar_in_range 1 ge" \
+    "crypto::ecdsa::p256_ecdsa_sign crypto::p256::scalar_in_range 4p25615scalar_in_range 2 ge"; do
     set -- $c
+    case " $outline " in *" $1 "*) ;; *) err "$1 is checked structurally but not in \$outline, the inline lint's list" ;; esac
     if f=$(fnfile "$1"); then
         got=$(grep -cE "^R_X86_64_PLT32 ($2|\\.text\\.[^ ]*$3)-0x4\$" "$f" || true)
-        [ "$got" -ge "$4" ] ||
-            err "$1 has $got PLT32 calls to $2, the audit read $4: $2 is inlined there, re-read $1 $recipe"
+        if [ "$5" = eq ]; then ok=$([ "$got" -eq "$4" ] && echo 1 || echo 0); else ok=$([ "$got" -ge "$4" ] && echo 1 || echo 0); fi
+        [ "$ok" -eq 1 ] ||
+            err "$1 has $got PLT32 calls to $2, the audit read $4 ($5): the inlining moved, re-read $1 $recipe"
     else
         err "$1 is not one out-of-line function: re-read it and its callers $recipe"
     fi

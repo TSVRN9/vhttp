@@ -78,10 +78,10 @@ st=$ct/selftest.txt
 # (vest_lib, a registry dependency, is outside the wrapper and keeps rustc's own encoding).
 encode=$(sed -nE 's/^[[:space:]]*translate-crate[[:space:]]+([^[:space:]#]+).*/\1/p' "$pm" | paste -sd, -)
 dump fixtures ct_fixtures "" --manifest-path "$fx/Cargo.toml"
-dump crypto crypto ""
+dump crypto crypto,byteq byteq
 dump parsers wire,h3,quic "$encode"
 export RUSTFLAGS='--cfg ct_negative'
-dump negative crypto ""
+dump negative crypto,byteq byteq
 unset RUSTFLAGS
 # The other runs take seconds; 300 s only bounds a hang. The crypto selftest runs every vector on
 # ctmir::sem through the verified evaluator (p256_ecdsa_sign is 1.5e8 MIR steps); it takes about a

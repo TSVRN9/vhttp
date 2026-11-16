@@ -14,6 +14,7 @@ use vstd::arithmetic::mul::*;
 use vstd::arithmetic::power::*;
 #[allow(unused_imports)]
 use vstd::arithmetic::power2::*;
+use byteq::capvec::CapVec;
 use vstd::prelude::*;
 
 verus! {
@@ -566,6 +567,7 @@ pub(crate) fn ct_mask(b: u64) -> (r: u64)
 }
 
 // t - m if t >= m, else t, over the nl + 2 limb value t < 2m.
+#[inline(never)]
 #[cfg_attr(ct_check, ct::secret(t, m), ct::public(nl))]
 fn cond_sub(t: &[u64; 66], m: &[u64; 64], nl: usize) -> (r: [u64; 64])
     requires
@@ -686,6 +688,7 @@ pub(crate) proof fn lemma_limbs_zero(s: Seq<u64>, n: nat)
 }
 
 // masked select over nl limbs.
+#[inline(never)]
 #[cfg_attr(ct_check, ct::secret(b, x, y), ct::public(nl))]
 pub(crate) fn select_n(b: u64, x: &[u64; 64], y: &[u64; 64], nl: usize) -> (r: [u64; 64])
     requires b <= 1, nl <= 64,
@@ -907,19 +910,20 @@ pub(crate) fn pad_be(b: &[u8], len: usize) -> (r: Vec<u8>)
         r@.len() == len,
         os2ip(r@) == os2ip(b@),
 {
-    let mut r: Vec<u8> = Vec::with_capacity(len);
+    // Exact capacity: every branch writes len octets.
+    let mut r: CapVec<u8> = CapVec::new(len);
     // ct: branch on public lengths
     if b.len() >= len {
         let t = vstd::slice::slice_subrange(b, b.len() - len, b.len());
         proof { lemma_os2ip_tail(b@, len as nat); }
-        r.extend_from_slice(t);
+        r.push_slice(t);
         assert(r@ =~= b@.subrange(b@.len() - len, b@.len() as int));
     } else {
         let z = len - b.len();
         let mut i: usize = 0;
         // ct: loop on public lengths
         while i < z
-            invariant i <= z, r@ == Seq::new(i as nat, |_j: int| 0u8),
+            invariant i <= z, z == len - b.len(), r.wf(), r.cap() == len, r@ == Seq::new(i as nat, |_j: int| 0u8),
             decreases z - i,
         {
             r.push(0u8);
@@ -927,7 +931,7 @@ pub(crate) fn pad_be(b: &[u8], len: usize) -> (r: Vec<u8>)
             assert(r@ =~= Seq::new(i as nat, |_j: int| 0u8));
         }
         let ghost zs = r@;
-        r.extend_from_slice(b);
+        r.push_slice(b);
         proof {
             assert(r@ =~= zs + b@);
             assert(i == z);
@@ -936,7 +940,7 @@ pub(crate) fn pad_be(b: &[u8], len: usize) -> (r: Vec<u8>)
             lemma_mul_basics(pow(256, b@.len()));
         }
     }
-    r
+    r.into_vec()
 }
 
 // Limbs of the big-endian 8 * nl octets.
@@ -999,11 +1003,12 @@ pub(crate) fn limbs_to_be_n(l: &[u64; 64], nl: usize, k: usize) -> (r: Vec<u8>)
         r@ == i2osp(limbs(l@, nl as nat) as nat, k as nat),
 {
     let total: usize = 8 * nl;
-    let mut out: Vec<u8> = Vec::with_capacity(total);
+    // Exact capacities: out is the 8 * nl octets of the limbs, r their low k.
+    let mut out: CapVec<u8> = CapVec::new(total);
     let mut z: usize = 0;
     // ct: loop on the public nl
     while z < total
-        invariant z <= total, out@.len() == z, total == 8 * nl,
+        invariant z <= total, out.wf(), out.cap() == total, out@.len() == z, total == 8 * nl,
         decreases total - z,
     {
         out.push(0u8);
@@ -1018,6 +1023,7 @@ pub(crate) fn limbs_to_be_n(l: &[u64; 64], nl: usize, k: usize) -> (r: Vec<u8>)
         invariant
             j <= nl <= 64,
             total == 8 * nl,
+            out.wf(),
             out@.len() == total,
             os2ip(out@.subrange(8 * (nl - j), total as int)) == limbs(l@, j as nat),
         decreases nl - j,
@@ -1061,13 +1067,14 @@ pub(crate) fn limbs_to_be_n(l: &[u64; 64], nl: usize, k: usize) -> (r: Vec<u8>)
         assert(os2ip(out@) == lv);
         lemma_os2ip_tail(out@, k as nat);
     }
-    let mut r: Vec<u8> = Vec::with_capacity(k);
-    r.extend_from_slice(vstd::slice::slice_subrange(out.as_slice(), total - k, total));
+    let out: Vec<u8> = out.into_vec();
+    let mut r: CapVec<u8> = CapVec::new(k);
+    r.push_slice(vstd::slice::slice_subrange(out.as_slice(), total - k, total));
     proof {
         assert(r@ =~= out@.subrange(out@.len() - k as nat, out@.len() as int));
         lemma_i2osp_os2ip(r@);
     }
-    r
+    r.into_vec()
 }
 
 proof fn lemma_double_mod(p: int, x: int, m: int)
