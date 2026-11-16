@@ -67,6 +67,19 @@ Skeleton (9b4 Task 1). Task 16 completes the Catch and Evidence bullets once the
         - an erasure check that backs each non-diverging allowance;
         - allocations canonicalized in the body pin, and static reads refused.
       - Each has a demo.
+    - Fix round 4's file list and allocator check still came down to directory walks and name matches.
+      - Escapes found:
+        - `cfg_attr(path)`, `include` aliases, nested `#[path]` modules and `src/**/target/`;
+        - workspace fns named `__rdl_*`;
+        - a `package =` rename;
+        - asm outside the input path;
+        - a transmute that launders a pointer's type;
+        - a reified fn item, or a callee body, that the body pin did not see.
+      - The class: a rule that reads a stand-in (a directory, a name) for what the compiler and linker actually did.
+      - The catch: rustc's dep-info as the source list, the server binary dumped, shims disassembled, more token
+        and manifest bans, reified fn items named, and callee bodies pinned. Each has a demo.
+      - Threat model (ruling): the gate catches honest regressions and fails closed on what it cannot analyse.
+        Deliberate hiding is the review's job.
     - The catch (controller ruling): decide where it is called. Every reached indirect call fails closed, unless the
       std table allows that call site with its target set. A budget is exempt only in a crate verify.sh verifies.
       Demos for each shape.

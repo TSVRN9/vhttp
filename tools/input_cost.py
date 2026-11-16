@@ -1,6 +1,8 @@
 """The input-cost gate (9b4 D2): no growth, shift or recursive drop on a network-input path outside the listed
 wrappers, and no loop on it that is neither budgeted nor ledgered. Run via scripts/input-cost.sh.
 
+Threat model (controller ruling, Task 2 fix round 5): the gate is a mechanical catch for cost regressions that honest workspace code can introduce, and it fails closed on every construct it cannot analyse. It is not a defence against an author deliberately hiding code from it (such an author can edit the gate itself); that is the job of the review of every diff. Each hiding shape a review found is still closed mechanically where that is cheap.
+
 Usage: python3 -I tools/input_cost.py --dump DIR --src ROOT --roots FILE --std FILE --wrappers FILE --open FILE
          --loops FILE [--old-open FILE] [--old-loops FILE] [--list] [--std-digest HEX]
 --std-digest is the demos' fixture digest: refused when ROOT holds tools/input_cost.py (the real tree uses STD_DIGEST).
@@ -32,16 +34,13 @@ instance (std, vest_lib, verus_builtin, any crate) it is allowed only by an `IND
 none-from-dump: <claim> | pin HEX16 body HEX16` line of the std table:
 - INSTANCE is the full instance name (a line naming only a generic key fails when an instantiation is reached);
 - the targets are a reviewed claim the tool cannot check (the dump never shows an indirect call's targets), so a
-  line listing targets is refused; what backs the claim: unless the instance diverges (a panic, once at exit, F4), the
-  allowance fails when any workspace instance in any dump (startup included), or a std instance over workspace code,
-  makes a value of a type the allowed sites call through: a fn-pointer cast or constant of that signature, any dyn
-  value or constant (any trait: the dump does not name traits) if a site calls through dyn, a pointer-carrying
-  constant read through a static;
+  line listing targets is refused; what backs the claim is the erasure check. Exactly what the erasure check covers: in every dump (the libraries, the shell lib and the server binary; startup code included), every workspace instance and every std instance whose name names workspace code, each cast of any kind (Reify, ClosureFnPointer, Unsize, Transmute, PtrToPtr, ..) whose source or target type carries, through references, raw pointers, Box/Rc/Arc, tuples, arrays, slices, ADT type arguments and ADT and union fields, a fn pointer of a signature the allowed sites call through or (for a dyn site) any dyn value, and each constant whose type carries one. It does not see a value that reaches that type without a cast or a constant of it in a dumped body: workspace `transmute` is refused at the source, so the remaining shape is a non-workspace generic that builds the value from parts, which a review owns. The three panics are exempt by name (they run once, at exit, per F4).;
 - `pin` hashes its indirect sites (std file:line) and direct callees; `body` its canonical MIR (every dump-global id
   replaced by a name: types, fn items by callee, spans as file:line, allocations by kind and content: memory bytes and
-  pointers, a fn by its instance, a vtable by its type), so an unrelated workspace edit moves neither and any change
-  inside the body fails until re-reviewed; a body that reads a static fails (the dump holds neither its path nor its
-  contents).
+  pointers, a fn by its instance, a vtable by its type, a reified fn item by its full instance), over the instance
+  and every non-workspace instance its body reaches, so an unrelated workspace edit moves neither and any change
+  inside them fails until re-reviewed; a static read or a fn item the dump cannot name, in any of them, fails (the
+  dump holds neither a static's path nor its contents).
 A class line never vouches for an indirect call. The body-less intrinsics exempt from the pointer-argument rule are
 INTRINSIC_NOCALL, by name. Otherwise
 every workspace call or drop whose non-workspace closure reaches it is a site of class INDIRECT (an open-ledger line
@@ -124,7 +123,7 @@ structural gate (tools/cost_charge.py) checks what a budget parameter does.
 """
 import collections, hashlib, importlib.util, json, os, re, sys
 
-STD_DIGEST = '9d5efecbfa4c85af3c142c9898ed6ba76a669fedc27d6fa02c84b39c2a025836'
+STD_DIGEST = '2e76c05fe759efdb204712ea8246542084cbef06631e70720d5df11ea7f9dedb'
 STD_CRATES = {'std', 'core', 'alloc'}
 OWNERS = {'std::vec::Vec', 'alloc::raw_vec::RawVec', 'alloc::raw_vec::RawVecInner', 'std::collections::VecDeque',
           'std::rc::Rc', 'std::sync::Arc', 'std::collections::BTreeMap', 'std::collections::LinkedList',
@@ -133,9 +132,13 @@ CLASSES = ('O1', 'GROW', 'SHIFT', 'COPY', 'LINEAR', 'LDROP')
 WRAPPER_CLASSES = CLASSES[1:] + ('DROP', 'RCLONE')
 CLONE_NAMES = {'clone', 'clone_from', 'to_vec', 'to_owned', 'clone_into'}
 AVL = ('quic::avl::', 'byteq::avl::')
+PANIC_EXEMPT = {'std::rt::panic_fmt', 'core::panicking::panic_nounwind_fmt', 'core::panicking::assert_failed_inner'}
 GHOST_KEYS = {'verus_builtin::Ghost::assume_new_fallback'}  # the one callee the ghost-closure exception names
 INTRINSIC_NOCALL = {'std::intrinsics::size_of_val', 'std::intrinsics::align_of_val'}  # read a vtable, call nothing
-LINK_SRC = re.compile(r'\b(global_allocator|no_mangle|export_name|link_section|linkage|link_name)\b')
+LINK_SRC = re.compile(r'\b(global_allocator|no_mangle|export_name|link_section|linkage|link_name|__rdl_\w*|'
+                      r'__rust_\w*)\b')
+ASM_SRC = re.compile(r'\b(asm|global_asm|naked_asm)\b')  # code the MIR shows only as an opaque block, or not at all
+TRANSMUTE_SRC = re.compile(r'\b(transmute|transmute_copy)\b')  # launders a pointer's type past the erasure check
 FEATURE_SRC = re.compile(r'\bfeature\s*\(')  # an attribute `feature(..)`, `cfg_attr(.., feature(..))` included
 # asynchronous entries: a handler registered here runs with no call path from an input root (a signal per datagram
 # through O_ASYNC, a thread, a timer, a fork or exit hook); std::panic::set_hook is F4_SRC's
@@ -147,7 +150,7 @@ LIBC_ALLOW = {'AF_INET6', 'bind', 'c_void', 'getrandom', 'IP_MTU_DISCOVER', 'IP_
               'IPPROTO_IPV6', 'IPV6_DONTFRAG', 'IPV6_MTU_DISCOVER', 'IPV6_PMTUDISC_PROBE', 'IPV6_V6ONLY', 'sa_family_t',
               'setsockopt', 'sockaddr', 'sockaddr_in6', 'SOCK_CLOEXEC', 'SOCK_DGRAM', 'socket', 'socklen_t'}
 # F4: what would let a panic be caught (so an unwind's cleanup could run per input call)
-F4_SRC = re.compile(r'\b(catch_unwind|resume_unwind|set_hook|take_hook)\b|\bthread\s*::|\bimpl\b[^{};]*\bDrop\s+for\b')
+F4_SRC = re.compile(r'\b(catch_unwind|resume_unwind|set_hook|take_hook|thread)\b|\bimpl\b[^{};]*\bDrop\s+for\b')
 F4_KEY = re.compile(r'"key":"(std::panic::(catch_unwind|resume_unwind|set_hook|take_hook)|std::panicking::'
                     r'(try|catch_unwind|set_hook|take_hook|begin_panic_handler|rust_panic_without_hook)|std::thread::[^"]*'
                     r'|(core|std)::intrinsics::catch_unwind'
@@ -336,11 +339,25 @@ class Dump:
             return not (isinstance(k, dict) and 'RigidTy' in k)  # an alias or parameter: cannot tell, so yes
         return False
 
-    def canon_ty(self, t, full):
-        """A type id as a name stable across dumps: a fn item by its resolved callee's full name."""
+    def canon_ty(self, t, full, statics=None):
+        """A type id as a name stable across dumps: a fn item by its full instance name (through the calls table, or
+        the one instance of its def). A fn item the dump cannot name is recorded in `statics`, so an allowed body that
+        names one fails closed."""
         row = self.calls.get(t)
         if row is not None and row.get('resolved') is not None:
             return 'fn ' + full(row['resolved'])
+        tag, v = self.rigid(t)
+        if tag == 'FnDef':
+            if not hasattr(self, '_bydef'):
+                self._bydef = collections.defaultdict(list)
+                for x in self.ins.values():
+                    self._bydef[x['def']].append(x['id'])
+            got = self._bydef.get(v[0], [])
+            if len(got) == 1:
+                return 'fn ' + full(got[0])
+            if statics is not None:
+                statics.append(f'a fn item the dump cannot name ({self.tyname(t)}, {len(got)} instances of its def)')
+            return 'fn ?'
         return self.tyname(t)
 
     def body_digest(self, iid, full):
@@ -349,11 +366,11 @@ class Dump:
         already deterministic. Edits elsewhere in the workspace do not move it; any change inside the body does."""
         i = self.ins[iid]
         b = i.get('body')
-        if not b:
-            sig = [self.canon_ty(t, full) for t in i['fn_sig']['inputs_and_output']]
-            return hashlib.sha256(json.dumps(['bodyless', full(iid), sig]).encode()).hexdigest()[:16], []
         statics = []
-        ty = lambda t: self.canon_ty(t, full) if isinstance(t, int) else t
+        if not b:
+            sig = [self.canon_ty(t, full, statics) for t in i['fn_sig']['inputs_and_output']]
+            return hashlib.sha256(json.dumps(['bodyless', full(iid), sig]).encode()).hexdigest()[:16], statics
+        ty = lambda t: self.canon_ty(t, full, statics) if isinstance(t, int) else t
 
         def c(v, k=None):
             if isinstance(v, dict):
@@ -787,12 +804,53 @@ def nm_globals(path):
     return out
 
 
+def nm_lines(path, *flags):
+    import subprocess
+    r = subprocess.run(['nm', '--defined-only'] + list(flags) + [path], capture_output=True, text=True)
+    if r.returncode != 0:
+        raise Fail(f'nm {path} failed: {r.stderr.strip()[:200]}')
+    return r.stdout.splitlines()
+
+
+def dep_info(files, root):
+    """The source files rustc read for each artifact in `files`, from the dep-info (.d) beside it (matched by inode,
+    since cargo hard-links the uplifted artifact). None for an artifact with no .d."""
+    dirs = {os.path.dirname(f) for f in files} | {os.path.join(os.path.dirname(f), 'deps') for f in files}
+    by_ino = {}
+    for dd in dirs:
+        if not os.path.isdir(dd):
+            continue
+        for fn in os.listdir(dd):
+            if not fn.endswith('.d'):
+                continue
+            rules = {}
+            for l in open(os.path.join(dd, fn), encoding='utf-8', errors='replace'):
+                if ':' in l and not l.startswith('#'):
+                    t, _, deps = l.partition(': ')
+                    rules[t.strip()] = deps.split()
+            for t, deps in rules.items():
+                if os.path.exists(t) and not t.endswith('.d'):
+                    by_ino.setdefault(os.stat(t).st_ino, set()).update(deps)
+    out = {}
+    for f in files:
+        got = by_ino.get(os.stat(f).st_ino) if os.path.exists(f) else None
+        out[f] = None if got is None else {os.path.normpath(os.path.join(root, x)) for x in got}
+    return out
+
+
 def bin_check(path, root, cat):
-    """The backstop for link-time symbol binding, independent of how the source spells it. `path` holds the JSON
-    messages of the release build verify.sh tests (`cargo build --release --message-format=json`). Every workspace
-    rlib defines no global unmangled symbol (the compiler's anon constants and DW.ref aside); every workspace
-    executable defines no global unmangled symbol beyond main, _start and rust_eh_personality, and links std's default
-    allocator (its __rdl_alloc/__rdl_dealloc/__rdl_realloc), so no #[global_allocator] is in it."""
+    """The backstop for link-time symbol binding, independent of how the source spells it, and the source list.
+    `path` holds the JSON messages of the release build verify.sh tests (`cargo build --release
+    --message-format=json`). Returns every file rustc read for a workspace artifact (its dep-info), for the source
+    rules. Fails on:
+    - a workspace artifact other than an rlib or an executable (dylib, cdylib, staticlib), or one with no dep-info;
+    - a dep-info file outside the tree, or untracked (ROOT a git checkout);
+    - a global symbol in a workspace rlib or executable that is unmangled (main, _start, rust_eh_personality and the
+      compiler's anon/DW.ref symbols aside), or that demangles to no path of std, core, alloc or a workspace crate;
+    - a workspace fn named __rdl_* or __rust_*;
+    - an executable whose __rust_alloc, __rust_dealloc, __rust_realloc or __rust_alloc_zeroed shim is anything but one
+      jump to std's __rdl_* of the same name (a #[global_allocator] replaces them)."""
+    import subprocess
     arts = []
     try:
         for l in open(path, encoding='utf-8'):
@@ -806,23 +864,86 @@ def bin_check(path, root, cat):
     ws_arts = [m for m in arts if os.path.normpath(m['target']['src_path']).startswith(crates)]
     if not ws_arts:
         raise Fail(f'{path}: no workspace artifact (the build messages are of another tree)')
+    ws_names = {m['target']['name'].replace('-', '_') for m in ws_arts}
+    # the crates a mangled symbol may belong to: the build's own (workspace and dependencies) and the sysroot's
+    known = {m['target']['name'].replace('-', '_') for m in arts} | {'core', 'alloc', 'std'}
+    r = subprocess.run(['rustc', '--print', 'sysroot'], capture_output=True, text=True, cwd=root)
+    if r.returncode != 0:
+        raise Fail('rustc --print sysroot failed')
+    for dp, _, fs in os.walk(os.path.join(r.stdout.strip(), 'lib', 'rustlib')):
+        known |= {re.sub(r'^lib|-[0-9a-f]+\.rlib$', '', x) for x in fs if x.endswith('.rlib')}
+    tracked = None
+    if os.path.exists(os.path.join(root, '.git')):
+        r = subprocess.run(['git', '-C', root, 'ls-files', '-z'], capture_output=True, text=True)
+        if r.returncode != 0:
+            raise Fail(f'git ls-files failed in {root}')
+        tracked = {os.path.normpath(os.path.join(root, x)) for x in r.stdout.split('\0') if x}
+    files = []
     for m in ws_arts:
-        for f in m['filenames']:
-            if f.endswith('.rlib'):
-                for typ, sym in nm_globals(f):
-                    if typ.isupper() and not MANGLED.match(sym) and not RLIB_ALLOW.match(sym):
-                        R.close('bin-symbols', cat, f'{os.path.basename(f)} exports `{sym}` unmangled')
-        exe = m.get('executable')
+        bad = [k for k in m['target']['kind'] if k not in ('lib', 'rlib', 'bin')]
+        if bad:
+            R.close('bin-kind', cat, f'{m["target"]["name"]}: a {"/".join(bad)} target (only rlibs and executables '
+                                     f'are examined)')
+        files += [f for f in m['filenames'] if f.endswith('.rlib')] + ([m['executable']] if m.get('executable') else [])
+    srcs = set()
+    for f, deps in dep_info(files, root).items():
+        if deps is None:
+            R.close('dep-src', cat, f'{os.path.basename(f)} has no dep-info: what rustc read is unknown')
+            continue
+        for x in sorted(deps):
+            inroot = (x + os.sep).startswith(os.path.normpath(root) + os.sep)
+            if not inroot or (tracked is not None and x not in tracked):
+                R.close('dep-src', cat, f'{os.path.basename(f)} reads {x}, outside the tree or untracked')
+            elif x.endswith('.rs'):
+                srcs.add(x)
+    for f in files:
+        raw = nm_lines(f)
+        dem = nm_lines(f, '-C')
+        if len(raw) != len(dem):
+            raise Fail(f'nm {f}: demangled and raw listings differ in length')
+        exe = not f.endswith('.rlib')
+        for r_, d_ in zip(raw, dem):
+            rc, dc = r_.split(None, 2), d_.split(None, 2)
+            if len(rc) < 3 or len(rc[1]) != 1:
+                continue
+            typ, sym, name = rc[1], rc[2], dc[2] if len(dc) == 3 else rc[2]
+            seg = re.sub(r'.*::', '', re.sub(r'<.*', '', name))
+            if (seg.startswith('__rdl_') or seg.startswith('__rust_')) and name.split('::')[0].lstrip('<') in ws_names:
+                R.close('bin-symbols', cat, f'{os.path.basename(f)} defines `{name}`: a workspace fn named like '
+                                            f'std\'s allocator shims')
+            if not typ.isupper():
+                continue
+            if not MANGLED.match(sym):
+                if not ((exe and sym in EXE_ALLOW) or RLIB_ALLOW.match(sym)):
+                    R.close('bin-symbols', cat, f'{os.path.basename(f)} exports `{sym}` unmangled')
+            elif MANGLED.match(name) or not (re.search(r'([A-Za-z_]\w*)::', name) and
+                                              re.search(r'([A-Za-z_]\w*)::', name).group(1) in known | {'__rustc'}
+                                              or re.match(r'^<(str|\[|[iu](8|16|32|64|128|size)\b|f(32|64)\b|bool|char)',
+                                                          name)):
+                R.close('bin-symbols', cat, f'{os.path.basename(f)} exports `{sym}` (`{name}`): not a path of std, '
+                                            f'core, alloc or a workspace crate')
         if exe:
-            syms = nm_globals(exe)
-            for typ, sym in syms:
-                if typ.isupper() and not MANGLED.match(sym) and sym not in EXE_ALLOW:
-                    R.close('bin-symbols', cat, f'{os.path.basename(exe)} exports `{sym}` unmangled')
-            names = {sym for _, sym in syms}
-            for k in ('alloc', 'dealloc', 'realloc'):
-                if not any(re.search(r'__rdl_%s$' % k, x) for x in names) and R.on('bin-alloc'):
-                    R.close('bin-alloc', cat, f'{os.path.basename(exe)} does not link std\'s default __rdl_{k}: '
-                                              f'a #[global_allocator] replaces it')
+            sized = {}
+            for l in nm_lines(f, '-C', '-S'):
+                c = l.split(None, 3)
+                if len(c) == 4:
+                    sized[c[3]] = (int(c[0], 16), int(c[1], 16))
+            for k in ('alloc', 'dealloc', 'realloc', 'alloc_zeroed'):
+                shim = sized.get(f'__rustc::__rust_{k}')
+                if shim is None:
+                    if k in ('alloc', 'dealloc'):
+                        R.close('bin-alloc', cat, f'{os.path.basename(f)} has no __rustc::__rust_{k} shim')
+                    continue
+                r = subprocess.run(['objdump', '-d', '--no-show-raw-insn', '-C', f'--start-address={shim[0]:#x}',
+                                    f'--stop-address={shim[0] + shim[1]:#x}', f], capture_output=True, text=True)
+                ins = [l.split('\t', 1)[1].strip() for l in r.stdout.splitlines()
+                       if re.match(r'^\s+[0-9a-f]+:\t', l) and '\t' in l]
+                if r.returncode != 0 or len(ins) != 1 or \
+                        not re.fullmatch(r'jmp\s+[0-9a-f]+ <__rustc::__rdl_%s>' % k, ins[0]):
+                    if R.on('bin-alloc'):
+                        R.close('bin-alloc', cat, f'{os.path.basename(f)}: __rustc::__rust_{k} is {ins}, not one jump '
+                                                  f'to std\'s __rustc::__rdl_{k} (a #[global_allocator] replaces it)')
+    return srcs
 
 
 def _constants(st):
@@ -1002,7 +1123,8 @@ def run(opts):
     lk = 'link-time symbol bindings or unstable features in workspace src (code reached by symbol, not by a call)'
     ak = ('asynchronous entry registrations in workspace src (a signal, thread, timer, fork or exit handler runs with no '
           'call path from an input root)')
-    pk = 'source the rules cannot read (#[path]/include!, build.rs, proc-macro, foreign blocks, libc aliases)'
+    pk = ('source or build the rules cannot read (#[path]/include!, dep-info, build.rs, proc-macro, cargo config, '
+          'renames, foreign blocks, libc aliases, asm, transmute)')
     tracked = None
     if os.path.isdir(os.path.join(root, '.git')) or os.path.isfile(os.path.join(root, '.git')):
         import subprocess
@@ -1016,7 +1138,30 @@ def run(opts):
             R.close('build-src', pk, f'{os.path.relpath(cdir, root)}: a build script')
         if re.search(r'(?m)^\s*proc-macro\s*=\s*true', ct):
             R.close('build-src', pk, f'{os.path.relpath(cdir, root)}: a proc-macro crate')
+    # the build's own configuration: a dependency renamed (`package =`, which hides its name from the libc rule), a
+    # crate-type, a [target.*] table or rustflags/linker key in a workspace manifest, or a .cargo/config anywhere in the
+    # tree (link-args, a linker script) fail
+    manifests = [os.path.join(root, 'Cargo.toml')] + [os.path.join(cdir, 'Cargo.toml') for cdir in wsc.values()]
+    for mf in manifests:
+        if not os.path.isfile(mf):
+            continue
+        t = open(mf, encoding='utf-8').read()
+        for m in re.finditer(r'(?m)^.*\bpackage\s*=.*$|^\s*crate-type\s*=.*$|^\s*\[\s*target\b.*$|'
+                             r'^\s*(rustflags|linker|rustc-link-arg\w*)\s*=.*$', t):
+            if R.on('cargo-src'):
+                R.close('cargo-src', pk, f'{os.path.relpath(mf, root)}:{t.count(chr(10), 0, m.start()) + 1} '
+                                         f'`{m.group(0).strip()}`')
+    for dp, dn, fs in os.walk(root):
+        dn[:] = [x for x in dn if not (dp == root and x in ('target', '.git'))]
+        if os.path.basename(dp) == '.cargo':
+            for fn in fs:
+                if fn.startswith('config'):
+                    R.close('cargo-src', pk, f'{os.path.relpath(os.path.join(dp, fn), root)}: a cargo config')
     queue = [f for c, cdir in sorted(wsc.items()) for f in rs_files(os.path.join(cdir, 'src'))]
+    if '--bin' in opts:
+        got_ = bin_check(opts['--bin'], root, lk)  # what rustc read, from the release build's dep-info
+        if R.on('dep-read'):
+            queue += sorted(got_)
     read_ = set()
     while queue:
         f = os.path.normpath(queue.pop(0))
@@ -1027,7 +1172,8 @@ def run(opts):
         s = acc.strip(raw)
         at = lambda m: f'{os.path.relpath(f, root)}:{s.count(chr(10), 0, m.start()) + 1} `{" ".join(m.group(0).split())}`'
         for rx, rule, cat in ((F4_SRC, 'f4-src', f4), (LINK_SRC, 'link-src', lk), (FEATURE_SRC, 'feature-src', lk),
-                              (ASYNC_SRC, 'async-src', ak), (FOREIGN_SRC, 'foreign-src', pk)):
+                              (ASYNC_SRC, 'async-src', ak), (FOREIGN_SRC, 'foreign-src', pk), (ASM_SRC, 'asm-src', pk),
+                              (TRANSMUTE_SRC, 'transmute-src', pk)):
             for m in rx.finditer(s):
                 R.close(rule, cat, at(m))
         for m in re.finditer(r'\blibc\b', s):
@@ -1045,9 +1191,12 @@ def run(opts):
                 R.close('path-src', pk, at(m) + ' (not a string literal naming a tracked file inside the tree)')
             elif R.on('path-src'):
                 queue.append(tgt)
-    if '--bin' in opts:
-        bin_check(opts['--bin'], root, lk)
+    # every dump: DIR/mir-*.json and a binary's own dump in DIR/bin/ (input-cost.sh dumps the server binary there, so
+    # main.rs meets the dump-side rules like the lib)
     dumps = sorted(fn for fn in os.listdir(opts['--dump']) if fn.startswith('mir-') and fn.endswith('.json'))
+    if os.path.isdir(os.path.join(opts['--dump'], 'bin')):
+        dumps += sorted(os.path.join('bin', fn) for fn in os.listdir(os.path.join(opts['--dump'], 'bin'))
+                        if fn.startswith('mir-') and fn.endswith('.json'))
     for fn in dumps:
         text = open(os.path.join(opts['--dump'], fn), encoding='utf-8').read()
         for m in F4_KEY.finditer(text):
@@ -1177,7 +1326,20 @@ def run(opts):
         if a is None and xk in allow and xk != fn_:
             R.fail('indirect-generic', f'an INDIRECT line names {xk}, but the reached instance is {fn_}: an allowance '
                                        f'names each instantiation by its full instance name')
-        body, statics = d.body_digest(i, full)
+        # the body pin covers the instance and every non-workspace instance its body reaches (std or registry code:
+        # workspace edits never move it), each canonicalized; any of them reading a static or naming a fn item the
+        # dump cannot name fails the allowance
+        parts, statics, sn, wk = [], [], {i}, [i]
+        while wk:
+            x = wk.pop()
+            dg, st_ = d.body_digest(x, full)
+            parts.append((full(x), dg))
+            statics += [f'{full(x)}: {z}' for z in st_]
+            for e in (E.get(x, []) if R.on('indirect-callees') else []):
+                if e[1] is not None and not isws(e[1]) and e[1] not in sn:
+                    sn.add(e[1])
+                    wk.append(e[1])
+        body = hashlib.sha256(json.dumps(sorted(parts)).encode()).hexdigest()[:16]
         if a is not None:
             targets, want, ln, wbody = a
             if statics and R.on('indirect-static'):
@@ -1187,7 +1349,7 @@ def run(opts):
             # erasure: what the indirect sites call through; a workspace value erased into that type anywhere in the
             # dumps (startup included) could be what they call. A diverging instance (a panic) is exempt: it runs once,
             # at exit (F4).
-            if d.tyname(d.ins[i]['fn_sig']['inputs_and_output'][-1]) != 'never':
+            if fn_ not in PANIC_EXEMPT or not R.on('panic-exempt-name'):
                 erased.setdefault(i, (fn_, ln, d.site_ptr_types(i)))
             if want != pin:
                 R.fail('indirect-pin', f'{opts["--std"]}:{ln}: the pin of INDIRECT {fn_} is {want}, but its indirect '
@@ -1216,9 +1378,13 @@ def run(opts):
                         if isinstance(k, dict) and 'Assign' in k and isinstance(k['Assign'][1], dict):
                             rv = k['Assign'][1]
                             if 'Cast' in rv:
-                                ck = json.dumps(rv['Cast'][0])
-                                if 'ReifyFnPointer' in ck or 'ClosureFnPointer' in ck or 'Unsize' in ck:
-                                    got = dd.ptr_types(rv['Cast'][2], False)
+                                # any cast kind (Reify, ClosureFnPointer, Unsize, Transmute, PtrToPtr, ..): what it
+                                # makes or what it takes, through fields and unions
+                                got = dd.ptr_types(rv['Cast'][2], True)
+                                try:
+                                    got |= dd.ptr_types(dd.op_ty(x['body'], rv['Cast'][1]), True)
+                                except Fail:
+                                    got.add('unknown')
                         for c_ in _constants(st):
                             got |= dd.ptr_types(c_, True)
                         for f_, ln_, sig in erased.values():
@@ -1232,7 +1398,7 @@ def run(opts):
                                                            f'site calls')
 
     # ---- body-less instances, a dump per workspace crate
-    dumped = {fn[4:-5] for fn in dumps}
+    dumped = {fn[4:-5] for fn in dumps if os.sep not in fn}
     for i in sorted(seen):
         x = d.ins[i]
         if kind_of(x) == 'Virtual':

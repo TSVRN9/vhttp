@@ -17,7 +17,7 @@ tool=${INPUT_COST_PY:-$root/tools/input_cost.py}
 keep=${INPUT_COST_KEEP_GOING:-}
 fx=$root/tools/gate-demos/input-cost
 # the fixture std table's digest (the real tree's is STD_DIGEST in the tool)
-fxd=e95dfab21792618928d0a2470fdd5924256b527540f7a28d61d0771431fce745
+fxd=6d1a3574feaaddfb93e6c42bb62b0d6338d4d080453abd933d9e03c83d2fc463
 td=$root/target/input-cost-demos
 mkdir -p "$td"
 tmp=$(mktemp -d "$td/run.XXXXXX")
@@ -305,11 +305,11 @@ demo "an INDIRECT allowance whose site pin no longer matches its sites" indirect
 # fix round 4: an allowance is not vouched by name across erasure; a list of targets is refused; a static read fails
 e_holderfull() { e_anydrop; app tools/input-cost-std.txt "$holderfull_line"; }
 e_wakerfull() { e_waker; app tools/input-cost-std.txt "$wakerfull_line"; }
-holderfull_line="INDIRECT std::ptr::drop_glue::<std::boxed::Box<dyn std::any::Any>> | targets: none-from-dump: a Box<dyn Any> std makes and drops itself (a panic payload) | pin 9c62543c45a26f59 body 9eab37078dc6d430"
+holderfull_line="INDIRECT std::ptr::drop_glue::<std::boxed::Box<dyn std::any::Any>> | targets: none-from-dump: a Box<dyn Any> std makes and drops itself (a panic payload) | pin 9c62543c45a26f59 body f7591ed9108be45f"
 demo "holderfull: a full-instance allowance for drop_glue::<Box<dyn Any>>, while workspace code boxes a recursive type as dyn Any" \
     indirect-erasure 'INDIRECT std::ptr::drop_glue::<std::boxed::Box<dyn std::any::Any>> calls through' \
     e_holderfull
-wakerfull_line="INDIRECT std::task::Waker::wake_by_ref | targets: none-from-dump: std's own Waker::noop vtable | pin 2d348cb5650b059b body 58ffd799140bd2d9"
+wakerfull_line="INDIRECT std::task::Waker::wake_by_ref | targets: none-from-dump: std's own Waker::noop vtable | pin 2d348cb5650b059b body f394778ad31514c5"
 demo "wakerfull: an allowance for Waker::wake_by_ref, while a workspace static vtable holds workspace fns" \
     indirect-erasure 'INDIRECT std::task::Waker::wake_by_ref calls through' \
     e_wakerfull
@@ -445,7 +445,7 @@ demo "atexit" async-src "$ak" extern_demo 'atexit(f: extern "C" fn()) -> i32' 'a
 demo "at_quick_exit" async-src "$ak" extern_demo 'at_quick_exit(f: extern "C" fn()) -> i32' 'at_quick_exit(fx_handler)'
 
 # ---- the source rules ban names as tokens, not spellings (fix round 4: probe srcev and sigev's shapes)
-pk='source the rules cannot read'
+pk='source or build the rules cannot read'
 demo "no_mangle through cfg_attr" link-src "$lk" app "$L" '#[cfg_attr(all(), no_mangle)] pub extern "C" fn fx_sym1() {}'
 demo "export_name through cfg_attr and unsafe(..)" link-src "$lk" \
     app "$L" '#[cfg_attr(all(), unsafe(export_name = "fx_sym2"))] pub extern "C" fn fx_sym2x() {}'
@@ -495,8 +495,71 @@ e_srcev() {
 bin=1
 demo "binary: a workspace symbol exported unmangled (whatever its spelling)" bin-symbols 'exports `fx_sym1` unmangled' e_srcev
 demo "binary: a #[global_allocator] in a binary (std's default allocator not linked)" bin-alloc \
-    'does not link std'"'"'s default __rdl_alloc' e_srcev
+    'not one jump to std' e_srcev
 bin=
+
+# ---- fix round 5: read what rustc read (dep-info of the release build), the build's configuration, more token bans
+gen() { mkdir -p "$tmp/fx/crates/fx_shell/$(dirname "$1")"; printf '%s\n' "$2" > "$tmp/fx/crates/fx_shell/$1"; }
+bin=1
+e_cfgpath() { gen gen/x.rs '#[no_mangle] pub extern "C" fn fx_sym4() {}'; app "$L" '#[cfg_attr(all(), path = "../gen/x.rs")] mod genx;'; }
+demo "cfg_attr(path = ..): the file is read because rustc read it" dep-read 'crates/fx_shell/gen/x.rs:1 `no_mangle`' e_cfgpath
+e_metapath() { gen gen/x.rs '#[no_mangle] pub extern "C" fn fx_sym4() {}'; app "$L" 'macro_rules! m { ($a:meta) => { #[$a] mod genz; } }
+m!(path = "../gen/x.rs");'; }
+demo "a path passed through a macro's \$meta" dep-read 'crates/fx_shell/gen/x.rs:1 `no_mangle`' e_metapath
+e_inclalias() { gen gen/y.rs '#[unsafe(no_mangle)] pub extern "C" fn fx_sym5() {}'; app "$L" 'use std::include as inc;
+inc!("../gen/y.rs");'; }
+demo "include! through a use alias" dep-read 'crates/fx_shell/gen/y.rs:1 `no_mangle`' e_inclalias
+e_nested() {
+    gen gen/x.rs 'mod inner;'
+    gen gen/inner.rs '#[no_mangle] pub extern "C" fn fx_sym6() {}'
+    app "$L" '#[path = "../gen/x.rs"] mod genx;'
+}
+demo "a mod nested under a #[path] file" dep-read 'crates/fx_shell/gen/inner.rs:1 `no_mangle`' e_nested
+e_tgtdir() { gen src/target/mod.rs '#[no_mangle] pub extern "C" fn fx_sym7() {}'; app "$L" 'mod target;'; }
+demo "a module in a src/**/target/ directory" dep-read 'crates/fx_shell/src/target/mod.rs:1 `no_mangle`' e_tgtdir
+e_binesc() {
+    gen src/bin/x.rs 'mod target;
+fn main() { target::keep(); let s = std::net::UdpSocket::bind("127.0.0.1:0").unwrap(); let _ = fx_shell::run(s); }'
+    gen src/bin/target/mod.rs 'pub struct A;
+unsafe impl std::alloc::GlobalAlloc for A {
+    unsafe fn alloc(&self, l: std::alloc::Layout) -> *mut u8 { let mut i = 0usize; while i < l.size() * 1000 { i = std::hint::black_box(i + 1); } unsafe { std::alloc::System.alloc(l) } }
+    unsafe fn dealloc(&self, p: *mut u8, l: std::alloc::Layout) { unsafe { std::alloc::System.dealloc(p, l) } }
+}
+#[cfg_attr(all(), global_allocator)]
+static G: A = A;
+pub fn keep() {}'
+}
+demo "binesc: an allocator in a src/bin/target/ module of a binary (shim disassembled, not a name match)" bin-alloc \
+    'not one jump to std' e_binesc
+bin=
+nb=1
+demo "a dependency renamed in a manifest (package =)" cargo-src '`lc = { package = "libc", version = "=0.2.191" }`' \
+    app crates/fx_shell/Cargo.toml 'lc = { package = "libc", version = "=0.2.191" }'
+demo "a crate-type key" cargo-src '`crate-type = ["rlib"]`' sh -c "printf '[lib]\ncrate-type = [\"rlib\"]\n' >> '$tmp/fx/crates/fx_lib/Cargo.toml'"
+demo "a .cargo/config.toml in the tree" cargo-src 'a cargo config' \
+    sh -c "mkdir -p '$tmp/fx/.cargo' && printf '[build]\nrustflags = []\n' > '$tmp/fx/.cargo/config.toml'"
+demo "asm (a syscall at startup, no libc token)" asm-src '`asm`' \
+    app "$L" 'pub fn fx_install() { unsafe { std::arch::asm!("syscall", in("rax") 13usize); } }'
+demo "global_asm" asm-src '`global_asm`' app "$L" 'std::arch::global_asm!("nop");'
+demo "thread as a path segment (use std::thread as t)" f4-src '`thread`' app "$L" 'use std::thread as t;'
+demo "transmute (launders the type of a pointer past the erasure check)" transmute-src '`transmute`' \
+    app "$L" 'pub fn tx(x: usize) -> *const u8 { unsafe { std::mem::transmute(x) } }'
+demo "a workspace fn named like the allocator shims of std" link-src '`__rdl_alloc`' app "$L" 'pub fn __rdl_alloc() {}'
+nb=
+e_vfn() {
+    app vendor/fx_vendor/src/lib.rs 'fn pusher(v: &mut Vec<u8>) { let mut i = 0; while i < 1000 { v.push(1); i += 1; } }'
+    sub vendor/fx_vendor/src/lib.rs 's/if n > 3 { noop } else { noop2 }/if n > 3 { pusher } else { noop2 }/'
+}
+demo "vfn: an allowed body reifying a fn item the dump cannot name" indirect-static 'a fn item the dump cannot name' e_vfn
+e_vpick4() {
+    app vendor/fx_vendor/src/lib.rs 'fn pusher(v: &mut Vec<u8>) { let mut i = 0; while i < 1000 { v.push(1); i += 1; } }
+static S2: fn(&mut Vec<u8>) = pusher;
+#[inline(never)]
+pub fn pick<T>(n: u8) -> fn(&mut Vec<u8>) { if n > 3 { S2 } else { noop2 } }'
+    sub vendor/fx_vendor/src/lib.rs 's/let f: fn(&mut Vec<u8>) = if n > 3 { noop } else { noop2 };/let f: fn(\&mut Vec<u8>) = pick::<u8>(n);/'
+}
+demo "vpick4: the static read sits in a non-inlined callee of the allowed body (callee bodies are pinned)" indirect-callees \
+    'INDIRECT fx_vendor::tick reads fx_vendor::pick::<u8>' e_vpick4
 
 # ---- roots (read from run's loop and the source)
 demo "a new fn called from run's loop, not in the roots file" roots-loop \

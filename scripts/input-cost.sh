@@ -4,7 +4,8 @@ set -o pipefail
 # input-cost.sh [--old-open FILE] [--old-loops FILE] [--list]: the input-cost gate (9b4 D2) on the real tree.
 # Dumps the `input` run under tools/ct-driver in two builds under $CT_TARGET_DIR/input (default target/ct/input):
 # the libraries (wire, crypto, quic, tls, quictls, h3, and byteq once it exists), each with -Zalways-encode-mir; then
-# server alone with --lib (its binary has the same crate name and would overwrite the lib's dump). The dumps go to
+# server alone with --lib (its binary has the same crate name and would overwrite the lib's dump), then the server
+# binary into $CT_TARGET_DIR/out/input/bin. The dumps go to
 # $CT_TARGET_DIR/out/input with a stamp over the dumped crates' sources, the workspace Cargo.toml and Cargo.lock,
 # rust-toolchain.toml and tools/ct-driver: an unchanged stamp skips the builds. Then tools/input_cost.py, with the
 # arguments passed through. scripts/ct-zarr.py is not called: it guards ct-front's translator (a unit-like array
@@ -37,6 +38,7 @@ stamp=$( { find $dirs tools/ct-driver -path '*/target' -prune -o -type f -print 
 fresh=1
 [ -f "$out/stamp" ] && [ "$(cat "$out/stamp")" = "$stamp" ] || fresh=0
 for c in $crates; do [ -f "$out/mir-$c.json" ] || fresh=0; done
+[ -f "$out/bin/mir-server.json" ] || fresh=0
 if [ "$fresh" -eq 0 ]; then
     rm -rf "$out"
     mkdir -p "$out"
@@ -47,9 +49,14 @@ if [ "$fresh" -eq 0 ]; then
         nice cargo build --release --locked -q -j 2 $pkgs --target-dir "$td" || fail "library dump build failed"
     RUSTC_WORKSPACE_WRAPPER=$driver RUSTC_BOOTSTRAP=1 CT_CRATES=server CT_ENCODE_MIR= CT_OUT=$out \
         nice cargo build --release --locked -q -j 2 -p server --lib --target-dir "$td" || fail "server dump build failed"
+    # the binary (main.rs) into its own dir: same crate name, so it would overwrite the lib's dump
+    mkdir -p "$out/bin"
+    RUSTC_WORKSPACE_WRAPPER=$driver RUSTC_BOOTSTRAP=1 CT_CRATES=server CT_ENCODE_MIR= CT_OUT=$out/bin \
+        nice cargo build --release --locked -q -j 2 -p server --bin server --target-dir "$td" || fail "server binary dump build failed"
     for c in $crates; do
         [ -f "$out/mir-$c.json" ] || fail "no $out/mir-$c.json (a dangling id leaves only the .tmp)"
     done
+    [ -f "$out/bin/mir-server.json" ] || fail "no $out/bin/mir-server.json"
     printf '%s\n' "$stamp" > "$out/stamp"
 fi
 # The binary backstop: the release build verify.sh tests (default target dir), its artifacts' symbol tables read by
