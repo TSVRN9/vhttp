@@ -2,6 +2,11 @@
 wrappers, and no loop on it that is neither budgeted nor ledgered. Run via scripts/input-cost.sh.
 
 Threat model (controller ruling, Task 2 fix round 5): the gate is a mechanical catch for cost regressions that honest workspace code can introduce, and it fails closed on every construct it cannot analyse. It is not a defence against an author deliberately hiding code from it (such an author can edit the gate itself); that is the job of the review of every diff. Each hiding shape a review found is still closed mechanically where that is cheap.
+Named exceptions (spec D2): the erasure check's gap (a value assembled inside a non-workspace generic, below); a
+cargo config in a parent directory or $CARGO_HOME (input-cost.sh unsets the environment's rustflags and linker
+overrides; the tree's own .cargo/config is refused); third-party crates binding symbols (deps-gate). The server
+binary's dump (DIR/bin) is read by the one-event-loop rule, the main-reaches-run check, f4-dump, link-dump and the
+erasure check; the cost walk and the creation-site diagnostics read the shell lib's dump.
 
 Usage: python3 -I tools/input_cost.py --dump DIR --src ROOT --roots FILE --std FILE --wrappers FILE --open FILE
          --loops FILE [--old-open FILE] [--old-loops FILE] [--list] [--std-digest HEX]
@@ -52,19 +57,25 @@ std table; a body-less third-party (not std/core/alloc) instance classed other t
 growth cannot be seen); an Intrinsic statement other than `assume` in a workspace block (an inlined std op); any
 `catch_unwind`, `resume_unwind`, `set_hook`,
 `take_hook`, `std::thread` use or `impl Drop` in workspace src (source text, comments stripped) or in any dump in DIR
-(instance keys); a reached workspace crate with no dump in DIR. Source rules (fix round 4: names banned as tokens in
-comment- and string-stripped text, so cfg_attr, unsafe(..), a macro's $meta and aliases do not get past them), over
-every workspace src file (lib, main.rs, src/bin: the server binary; tests/ are not part of it) and every file a
-`#[path]` or `include*!` names (a string literal naming a tracked file in the tree, read by the same rules):
-global_allocator, no_mangle, export_name, link_section, linkage, link_name; `feature(` (an attribute, cfg_attr
-included); sigaction, rt_sigaction, signal, pthread_create, pthread_atfork, atexit, at_quick_exit, timer_create,
-SIGEV_THREAD, sigevent, syscall, SYS_* (a handler, thread or timer runs with no call path from an input root, so only
-the source shows it); foreign blocks and `extern crate`; any `libc` token that is not a `libc::NAME` path with NAME in
-LIBC_ALLOW (so no alias, no glob, no clone/fork). A workspace build.rs or proc-macro crate fails. A workspace allocator
-shim (`<crate>::_::__r..`) in any dump fails. Binary backstop (`--bin`, the release build's JSON messages): no
-workspace rlib or executable exports an unmangled symbol (beyond main, _start, rust_eh_personality and the compiler's
-anon constants), and each workspace executable links std's default allocator (__rdl_alloc, __rdl_dealloc,
-__rdl_realloc). Third-party crates binding symbols or registering handlers are deps-gate's allow-list's to review.
+(instance keys); a reached workspace crate with no dump in DIR.
+
+Source rules ban names as tokens in comment- and string-stripped text (cfg_attr, unsafe(..), a macro's $meta and
+aliases do not get past them), over every file rustc read for a workspace artifact (the release build's dep-info,
+libs and bins: `--bin`, required outside the demos) and every workspace src file and `#[path]`/`include*!` target:
+global_allocator, no_mangle, export_name, link_section, linkage, link_name, __rdl_*, __rust_*; `feature(`;
+sigaction, rt_sigaction, signal, pthread_create, pthread_atfork, atexit, at_quick_exit, timer_create, SIGEV_THREAD,
+sigevent, syscall, SYS_*; asm, global_asm, naked_asm; thread; transmute, transmute_copy; foreign blocks and `extern
+crate`; any `libc` token that is not a `libc::NAME` path with NAME in LIBC_ALLOW. A dep-info file outside the tree or
+untracked fails. Manifests: no build.rs, proc-macro, `package =` rename, crate-type, [target]/[patch]/[replace] table
+or rustflags/linker key; no .cargo/config in the tree. A workspace allocator shim (`<crate>::_::__r..`) in any dump
+fails. Binary backstop (`--bin`): no workspace rlib or executable exports an unmangled symbol (beyond main, _start,
+rust_eh_personality and the compiler's anon/DW.ref symbols) or a mangled one of no known crate, no workspace fn is
+named __rdl_*/__rust_*, and each allocator shim is one jump to std's __rdl_* (disassembled). Third-party crates
+binding symbols or registering handlers are deps-gate's allow-list's to review.
+
+One event loop: no workspace loop outside run (lib and startup code, and the server binary walked from its main, from
+the binary's own dump in DIR/bin) calls run, a root or Server::new directly or through anything that reaches them,
+and the binary's main reaches run.
 
 Creation-site diagnostics (extra, not the guarantee): a fn pointer or a value unsized to `dyn` made in a reached
 workspace block, unless its one use is an argument of that block's call to `Ghost::assume_new_fallback` (Verus's
@@ -1039,8 +1050,82 @@ def main(argv):
     return 0
 
 
+def event_loops(dd, ws, targets, skip, rule_on):
+    """(instance, callee, file:line) for each loop outside `skip` that calls a target or something that reaches one: a
+    natural loop (normal blocks) whose blocks call it, or a call into non-workspace code whose closure loops and
+    re-enters code that reaches it (an iterating std fn). Over every workspace instance with a body in dump `dd`."""
+    isw = lambda i: dd.ins[i]['krate'] in ws
+    memo = {}
+
+    def reaches(i):
+        if i in memo:
+            return memo[i]
+        seen, wk, hit = {i}, [i], False
+        while wk and not hit:
+            x = wk.pop()
+            if dd.ins[x]['key'] in targets:
+                hit = True
+                break
+            if not dd.ins[x].get('body'):
+                continue
+            for e in dd.edges(x):
+                if e[1] is not None and e[1] not in seen:
+                    seen.add(e[1])
+                    wk.append(e[1])
+        memo[i] = hit
+        return hit
+
+    def loops_in(x):
+        b = dd.ins[x]['body']['blocks']
+        preds = collections.defaultdict(set)
+        for n in dd.normal(x):
+            for t, uw in dd.succ(b[n]['terminator']):
+                if not uw:
+                    preds[t].add(n)
+        out = set()
+        for s_, h in dd.back_edges(x):
+            body, wk = {h, s_}, [s_]
+            while wk:
+                y = wk.pop()
+                for q in preds[y]:
+                    if q not in body:
+                        body.add(q)
+                        wk.append(q)
+            out |= body
+        return out
+    found = []
+    for i, x in dd.ins.items():
+        if not isw(i) or not x.get('body') or x['key'] in skip:
+            continue
+        lb = loops_in(i) if dd.back_edges(i) else set()
+        for kind, c, n, sp, _ in dd.edges(i):
+            if c is None:
+                continue
+            ck = dd.ins[c]['key']
+            if n in lb and (ck in targets or reaches(c)):
+                found.append((norm(x['name']), ck, f'{sp[0]}:{sp[1]}'))
+            elif not isw(c) and rule_on('event-loop-std') and reaches(c):
+                # an iterating non-workspace callee whose closure reaches a target
+                sn, wk, loopy = {c}, [c], False
+                while wk:
+                    y = wk.pop()
+                    if isw(y) or not dd.ins[y].get('body'):
+                        continue
+                    loopy = loopy or bool(dd.back_edges(y))
+                    for e in dd.edges(y):
+                        if e[1] is not None and e[1] not in sn:
+                            sn.add(e[1])
+                            wk.append(e[1])
+                if loopy:
+                    found.append((norm(x['name']), ck, f'{sp[0]}:{sp[1]}'))
+    return found
+
+
 def run(opts):
     root = os.path.abspath(opts['--src'])
+    if '--bin' not in opts and '--std-digest' not in opts and R.on('bin-required'):
+        raise Fail('--bin is required (the release build\'s JSON messages): without it the source list, the binary '
+                   'backstop and the allocator check do not run; only the demos (with --std-digest) may omit it')
     here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     want = STD_DIGEST
     if '--std-digest' in opts:
@@ -1114,11 +1199,8 @@ def run(opts):
     listing = []
     acc = acceptance()
 
-    # ---- source rules, over every workspace src file (lib, main.rs, src/bin: the server binary; tests/ are not part of
-    # it and are not read) and every file a `#[path]` or `include*!` there names (it must be a string literal naming a
-    # file inside ROOT, tracked when ROOT is a git checkout, and the same rules read it). Each rule bans names as bare
-    # tokens in comment- and string-stripped text, so no spelling (cfg_attr, unsafe(..), a macro's $meta, an alias)
-    # gets past it. No workspace build.rs or proc-macro crate (either can build code or link-args the text never shows).
+    # ---- source rules: names banned as tokens over every file rustc read (dep-info, via --bin) plus every workspace src
+    # file and #[path]/include! target; the manifests and any .cargo/config in the tree
     f4 = 'panic catchers or workspace Drop impls (an unwind could run cleanup per input call)'
     lk = 'link-time symbol bindings or unstable features in workspace src (code reached by symbol, not by a call)'
     ak = ('asynchronous entry registrations in workspace src (a signal, thread, timer, fork or exit handler runs with no '
@@ -1146,7 +1228,7 @@ def run(opts):
         if not os.path.isfile(mf):
             continue
         t = open(mf, encoding='utf-8').read()
-        for m in re.finditer(r'(?m)^.*\bpackage\s*=.*$|^\s*crate-type\s*=.*$|^\s*\[\s*target\b.*$|'
+        for m in re.finditer(r'(?m)^.*\bpackage\s*=.*$|^\s*crate-type\s*=.*$|^\s*\[\s*(target|patch|replace)\b.*$|'
                              r'^\s*(rustflags|linker|rustc-link-arg\w*)\s*=.*$', t):
             if R.on('cargo-src'):
                 R.close('cargo-src', pk, f'{os.path.relpath(mf, root)}:{t.count(chr(10), 0, m.start()) + 1} '
@@ -1635,6 +1717,38 @@ def run(opts):
         loops[name(run_id)] = run_inner + std_loops[run_id]
         listing.append(f'loop\t{name(run_id)}\t{run_inner + std_loops[run_id]}\tback edges {run_inner} inside the '
                        f'event loop, std-loop calls {std_loops[run_id]}\tLOOP\t{where(span(run_id))}')
+
+    # ---- one event loop: run's. No other loop (in the lib, startup included, or in the server binary from its main)
+    # may call run, a root or Server::new, directly or through anything that reaches them; and the binary's main must
+    # reach run. The binary's dump (DIR/bin) is walked from main for both.
+    targets = set(roots) | {f'{shell}::run', f'{shell}::Server::new'}
+    if R.on('event-loop'):
+        for who, ck, at in event_loops(d, ws, targets, {f'{shell}::run'}, R.on):
+            R.close('event-loop', f'event loops outside {shell}::run (a loop around run, a root or Server::new)',
+                    f'{who} -> {ck} at {at}')
+    for fn in [x for x in dumps if x.startswith('bin' + os.sep)]:
+        bd = Dump(os.path.join(opts['--dump'], fn))
+        bws = ws | {bd.crate}
+        bd.ws_crates = bws
+        mains = [i for i, x in bd.ins.items() if x['key'] == f'{bd.crate}::main' and x.get('body')]
+        if len(mains) != 1:
+            R.fail('main-run', f'{fn}: {len(mains)} `main` instances with a body (want 1)')
+            continue
+        seen_, wk_ = {mains[0]}, [mains[0]]
+        while wk_:
+            y = wk_.pop()
+            if not bd.ins[y].get('body'):
+                continue
+            for e in bd.edges(y):
+                if e[1] is not None and e[1] not in seen_:
+                    seen_.add(e[1])
+                    wk_.append(e[1])
+        if not any(bd.ins[y]['key'] == f'{shell}::run' for y in seen_):
+            R.fail('main-run', f'{fn}: the binary\'s main does not reach {shell}::run (the gate\'s walk starts at run)')
+        if R.on('event-loop'):
+            for who, ck, at in event_loops(bd, bws, targets, {f'{shell}::run'}, R.on):
+                R.close('event-loop', f'event loops outside {shell}::run (a loop around run, a root or Server::new)',
+                        f'{fn}: {who} -> {ck} at {at}')
 
     # ---- the ledgers
     phases = roadmap(root)

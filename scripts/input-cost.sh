@@ -15,7 +15,10 @@ set -o pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root" # rust-toolchain.toml pins rustc 1.98.1, the one ct-driver links against
 CT_TARGET_DIR=${CT_TARGET_DIR:-$root/target/ct}
-unset CARGO_TARGET_DIR RUSTFLAGS
+unset CARGO_TARGET_DIR RUSTFLAGS CARGO_ENCODED_RUSTFLAGS CARGO_BUILD_RUSTFLAGS
+# every per-target linker or rustflags override from the environment (a parent-directory or $CARGO_HOME cargo config
+# is outside the threat model, spec D2; the tree's own is refused by the tool)
+for v in $(env | sed -n 's/^\(CARGO_TARGET_[A-Z0-9_]*_\(LINKER\|RUSTFLAGS\)\)=.*/\1/p'); do unset "$v"; done
 fail() { echo "input-cost: $*" >&2; exit 1; }
 
 libs=wire,crypto,quic,tls,quictls,h3

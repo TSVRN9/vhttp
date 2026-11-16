@@ -39,9 +39,11 @@ dump() {
     rm -rf "$1"
     mkdir -p "$1"
     cargo clean --release -q -p fx_lib -p fx_shell --manifest-path "$tmp/fx/Cargo.toml" --target-dir "$td/build"
-    RUSTC_WORKSPACE_WRAPPER=$driver RUSTC_BOOTSTRAP=1 CT_CRATES=${2:-fx_lib,fx_shell} CT_ENCODE_MIR=${3-fx_lib} \
+    RUSTC_WORKSPACE_WRAPPER=$driver RUSTC_BOOTSTRAP=1 CT_CRATES=${2:-fx_lib,fx_shell,x} CT_ENCODE_MIR=${3-fx_lib} \
         CT_OUT=$1 nice cargo build --release --locked -q -j 2 -p fx_shell --manifest-path "$tmp/fx/Cargo.toml" \
         --target-dir "$td/build" 2> "$1.log" || { cat "$1.log" >&2; die "fixture dump build failed"; }
+    # a binary `x` (some demos add one) is dumped beside the libs: into <out>/bin, as input-cost.sh dumps the server
+    if [ -f "$1/mir-x.json" ]; then mkdir -p "$1/bin"; mv "$1/mir-x.json" "$1/bin/"; fi
 }
 # fresh: a clean copy of the fixture, its ledgers kept as the old ledgers.
 fresh() {
@@ -545,7 +547,39 @@ demo "thread as a path segment (use std::thread as t)" f4-src '`thread`' app "$L
 demo "transmute (launders the type of a pointer past the erasure check)" transmute-src '`transmute`' \
     app "$L" 'pub fn tx(x: usize) -> *const u8 { unsafe { std::mem::transmute(x) } }'
 demo "a workspace fn named like the allocator shims of std" link-src '`__rdl_alloc`' app "$L" 'pub fn __rdl_alloc() {}'
+demo "a [patch] table in the root manifest" cargo-src '`[patch.crates-io]`' app Cargo.toml '[patch.crates-io]'
 nb=
+# ---- one event loop (adjudication): loops around run, a root or Server::new outside run, in the lib or the binary
+bin=1
+e_ownloop() { gen src/bin/x.rs 'fn main() {
+    let s = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let mut srv = fx_shell::Server::new();
+    let mut stats: Vec<usize> = Vec::new();
+    let mut buf = [0u8; 1500];
+    loop {
+        let (n, _) = s.recv_from(&mut buf).unwrap();
+        srv.on_datagram(&buf[..n]);
+        stats.push(n);
+    }
+}'; }
+demo "ownloop: the binary runs its own datagram loop around on_datagram" event-loop 'x::main -> fx_shell::Server::on_datagram' e_ownloop
+e_retry() { gen src/bin/x.rs 'fn main() {
+    let mut log: Vec<u8> = Vec::new();
+    loop {
+        let s = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        if fx_shell::run(s).is_err() { log.push(1); }
+    }
+}'; }
+demo "retry: the binary loops around run" event-loop 'x::main -> fx_shell::run' e_retry
+demo "a binary whose main does not reach run" main-run 'does not reach fx_shell::run' gen src/bin/x.rs 'fn main() {}'
+bin=
+demo "serve: a lib fn loops around run" event-loop 'fx_shell::serve -> fx_shell::run' app "$L" 'pub fn serve() -> std::io::Result<()> {
+    let mut log: Vec<u8> = Vec::new();
+    loop {
+        let s = std::net::UdpSocket::bind("127.0.0.1:0")?;
+        if run(s).is_err() { log.push(1); }
+    }
+}'
 e_vfn() {
     app vendor/fx_vendor/src/lib.rs 'fn pusher(v: &mut Vec<u8>) { let mut i = 0; while i < 1000 { v.push(1); i += 1; } }'
     sub vendor/fx_vendor/src/lib.rs 's/if n > 3 { noop } else { noop2 }/if n > 3 { pusher } else { noop2 }/'
@@ -655,6 +689,27 @@ else
         miss "--std-digest on the real tree: still refused (or crashed) with digest-real off"
     else
         echo "input-cost-demos: --std-digest on the real tree: refused (and not with digest-real off)"
+        n=$((n + 1))
+    fi
+fi
+
+fresh
+rc=0
+out=$(python3 -I "$tool" --dump "$base" --src "$tmp/fx" --roots "$tmp/fx/tools/input-roots.txt" \
+    --std "$tmp/fx/tools/input-cost-std.txt" --wrappers "$tmp/fx/tools/input-cost-wrappers.txt" \
+    --open "$tmp/fx/tools/input-cost-open.txt" --loops "$tmp/fx/tools/input-loops.txt" 2>&1) || rc=$?
+if [ "$rc" -eq 0 ] || ! printf '%s\n' "$out" | grep -F -- "--bin is required" > /dev/null; then
+    miss "a run without --bin outside the demos: rc=$rc:
+$out"
+else
+    off bin-required
+    out=$(python3 -I "$tmp/off/input_cost.py" --dump "$base" --src "$tmp/fx" --roots "$tmp/fx/tools/input-roots.txt" \
+        --std "$tmp/fx/tools/input-cost-std.txt" --wrappers "$tmp/fx/tools/input-cost-wrappers.txt" \
+        --open "$tmp/fx/tools/input-cost-open.txt" --loops "$tmp/fx/tools/input-loops.txt" 2>&1) || :
+    if printf '%s\n' "$out" | grep -F -e "--bin is required" -e Traceback > /dev/null; then
+        miss "a run without --bin: still refused (or crashed) with bin-required off"
+    else
+        echo "input-cost-demos: a run without --bin outside the demos: refused (and not with bin-required off)"
         n=$((n + 1))
     fi
 fi

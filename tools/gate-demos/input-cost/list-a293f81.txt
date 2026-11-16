@@ -1,4 +1,4 @@
-# scripts/input-cost.sh --list on the real tree at ef0bbfb plus Task 2 fix round 5 (crates/ identical to main a293f81),
+# scripts/input-cost.sh --list on the real tree at 45892a0 plus Task 2 fix round 5b (crates/ identical to main a293f81),
 # ledgers seeded (9b4 Task 2): every site (file:line, caller, callee, class, status), loop, re-entry, body-less key and
 # indirect call; RCA evidence for docs/rca/2026-11-14-remaining-costs.md. The gate's verdict on that tree (stderr):
 #   input-cost: fail closed: 1 body-less third-party growth (its body cannot be seen) (<std::vec::Vec<u8> as vest_lib::core::exec::output::OutputBuf>::write_byte (GROW))
