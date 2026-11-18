@@ -18,7 +18,11 @@ use crate::codes::*;
 #[allow(unused_imports)]
 use crate::ext::*;
 #[allow(unused_imports)]
+use crate::negotiate::*;
+#[allow(unused_imports)]
 use crate::pl::*;
+#[allow(unused_imports)]
+use crate::server::*;
 
 verus! {
 
@@ -2921,6 +2925,13 @@ pub struct ChS {
     pub comp: Seq<u8>,
     pub xb: XbS,
     pub bad: bool,
+    /// cipher_suites' summaries (P5: TLS_AES_128_GCM_SHA256 offered) and compare against CH1's (P4).
+    pub csm: LSum,
+}
+
+/// What the cipher_suites list looks for: TLS_AES_128_GCM_SHA256, and CH1's suites.
+pub open spec fn cs_lp(ch1: Option<ChKeptView>) -> LP {
+    LP { tgt: TLS_AES_128_GCM_SHA256, d: seq![], r: match ch1 { Some(k) => k.cipher_suites, None => seq![] } }
 }
 
 pub open spec fn ch_env(cfg: CfgTable, s: ChS) -> ChEnv {
@@ -2928,7 +2939,7 @@ pub open spec fn ch_env(cfg: CfgTable, s: ChS) -> ChEnv {
 }
 
 pub open spec fn ch_init(ch1: Option<ChKeptView>) -> ChS {
-    ChS { ch1, ph: 0, pre: seq![], v: vc_init(), raw: seq![], cs: u16_init(), sid: seq![], comp: seq![], xb: xb_init(), bad: false }
+    ChS { ch1, ph: 0, pre: seq![], v: vc_init(), raw: seq![], cs: u16_init(), sid: seq![], comp: seq![], xb: xb_init(), bad: false, csm: lsum_init() }
 }
 
 pub open spec fn ph_w(ph: nat) -> nat { if ph == 2 { 2 } else { 1 } }
@@ -2949,6 +2960,11 @@ pub open spec fn ch_step(cfg: CfgTable, s: ChS, b: u8) -> ChS {
         let v2 = vc_step(s.v, b, w);
         let raw2 = if vc_body(s.v, w) && s.ph != 2 { s.raw.push(b) } else { s.raw };
         let cs2 = if vc_body(s.v, w) && s.ph == 2 { u16_step(s.cs, b) } else { s.cs };
+        let csm2 = if vc_body(s.v, w) && s.ph == 2 && s.cs.odd {
+            lsum_add(cs_lp(s.ch1), s.csm, (s.cs.hi as nat * 256 + b as nat) as u16)
+        } else {
+            s.csm
+        };
         if v2.k == w && !ph_len_ok(s.ph, v2.n) {
             ChS { bad: true, ..s }
         } else if vc_done(v2, w) {
@@ -2956,10 +2972,11 @@ pub open spec fn ch_step(cfg: CfgTable, s: ChS, b: u8) -> ChS {
                 ph: s.ph + 1, v: vc_init(), raw: seq![], cs: if s.ph == 1 { u16_init() } else { cs2 },
                 sid: if s.ph == 1 { raw2 } else { s.sid },
                 comp: if s.ph == 3 { raw2 } else { s.comp },
+                csm: csm2,
                 ..s
             }
         } else {
-            ChS { v: v2, raw: raw2, cs: cs2, ..s }
+            ChS { v: v2, raw: raw2, cs: cs2, csm: csm2, ..s }
         }
     } else {
         ChS { xb: xb_step(ch_env(cfg, s), s.xb, b), ..s }
@@ -3023,6 +3040,7 @@ pub open spec fn ch_inv(cfg: CfgTable, s: ChS, q: Seq<u8>) -> bool {
     &&& s.ph == 0 ==> !s.bad && s.pre == q && q.len() < 34 && s.v == vc_init() && s.raw == Seq::<u8>::empty()
     &&& s.ph < 2 ==> s.cs == u16_init()
     &&& s.ph < 4 ==> s.xb == xb_init()
+    &&& s.csm == lsum_fold(cs_lp(s.ch1), s.cs.list)
     &&& ch_done_inv(s, q)
     &&& 1 <= s.ph <= 3 ==> ch_d(s) <= q.len() && ch_cur_inv(s, q.skip(ch_d(s) as int))
     &&& s.ph == 4 ==> !s.bad && s.xb == xb_run(ch_env(cfg, s), xb_init(), q.skip(ch_d3(s) as int))
@@ -3082,6 +3100,9 @@ proof fn lemma_ch_step_more(cfg: CfgTable, s: ChS, p: Seq<u8>, b: u8)
     let c = vc_content(r, w, s.v.n);
     if vc_body(s.v, w) { assert(c.push(b).drop_last() =~= c); }
     else { assert(vc_content(r.push(b), w, vc_step(s.v, b, w).n) =~= c); }
+    if vc_body(s.v, ph_w(s.ph)) && s.ph == 2 && s.cs.odd {
+        lemma_lsum_push(cs_lp(s.ch1), s.cs.list, (s.cs.hi as nat * 256 + b as nat) as u16);
+    }
 }
 
 proof fn lemma_ch_step_tobad(cfg: CfgTable, s: ChS, p: Seq<u8>, b: u8)
@@ -3154,6 +3175,9 @@ proof fn lemma_ch_step_done2(cfg: CfgTable, s: ChS, p: Seq<u8>, b: u8)
     theorem_u16(c2);
     lemma_u16_inv(c2);
     reveal(ch_inv);
+    if vc_body(s.v, ph_w(s.ph)) && s.ph == 2 && s.cs.odd {
+        lemma_lsum_push(cs_lp(s.ch1), s.cs.list, (s.cs.hi as nat * 256 + b as nat) as u16);
+    }
 }
 
 proof fn lemma_ch_step_done3(cfg: CfgTable, s: ChS, p: Seq<u8>, b: u8)
@@ -3219,6 +3243,8 @@ proof fn lemma_vec_at(q: Seq<u8>, a: nat, c: nat, floor: nat, ceiling: nat)
     ensures rfc_vec(q.skip(a as int), floor, ceiling)
         == Some((rfc_vec_exact(q.subrange(a as int, c as int), floor, ceiling)->Some_0, q.skip(c as int))),
 {
+    hide(rfc_vec);
+    hide(rfc_vec_exact);
     lemma_vec_split(q.subrange(a as int, c as int), q.skip(c as int), floor, ceiling);
     assert(q.subrange(a as int, c as int) + q.skip(c as int) =~= q.skip(a as int));
 }
@@ -3648,6 +3674,805 @@ pub proof fn theorem_ch(cfg: CfgTable, body: Seq<u8>)
     ensures ch_result(ch_run(cfg, ch_init(None), body)) == rfc_client_hello(body),
 {
     theorem_ch_any(cfg, None, body);
+}
+
+// =============================================================================
+// Layer 6: the negotiation summaries (P5, D10) and CH2 against CH1 (P4, D9), read from bounded state
+// =============================================================================
+
+pub open spec fn l16_at(m: Map<u16, BodyS>, t: u16) -> Option<L16S> {
+    match slot(m, t) { Some(BodyS::L16(_, u)) => Some(u), _ => None }
+}
+
+pub open spec fn al_at(m: Map<u16, BodyS>) -> Option<AlS> {
+    match slot(m, EXT_ALPN) { Some(BodyS::Al(a)) => Some(a), _ => None }
+}
+
+pub open spec fn sn_at(m: Map<u16, BodyS>) -> Option<SnS> {
+    match slot(m, EXT_SERVER_NAME) { Some(BodyS::Sn(x)) => Some(x), _ => None }
+}
+
+pub open spec fn tp_at(m: Map<u16, BodyS>) -> Option<TpB> {
+    match slot(m, EXT_QUIC_TRANSPORT_PARAMETERS) { Some(BodyS::Tp(r)) => Some(r), _ => None }
+}
+
+pub open spec fn ks_at(m: Map<u16, BodyS>) -> Option<KsS> {
+    match slot(m, EXT_KEY_SHARE) { Some(BodyS::Ks(k)) => Some(k), _ => None }
+}
+
+/// TLS_AES_128_GCM_SHA256 offered.
+pub open spec fn ch_aes(s: ChS) -> bool {
+    s.csm.hit
+}
+
+/// "h3" in alpn.
+pub open spec fn ch_h3(s: ChS) -> bool {
+    match al_at(s.xb.l.bodies) { Some(a) => a.l.l.hit, None => false }
+}
+
+/// secp256r1 in supported_groups.
+pub open spec fn ch_p256(s: ChS) -> bool {
+    match l16_at(s.xb.l.bodies, EXT_SUPPORTED_GROUPS) { Some(u) => u.sm.hit, None => false }
+}
+
+/// signature_algorithms' mask over the table.
+pub open spec fn ch_sa_mask(s: ChS) -> u64 {
+    match l16_at(s.xb.l.bodies, EXT_SIGNATURE_ALGORITHMS) { Some(u) => u.sm.mask, None => 0 }
+}
+
+/// signature_algorithms_cert present, and its mask over the table.
+pub open spec fn ch_sc_some(s: ChS) -> bool {
+    l16_at(s.xb.l.bodies, EXT_SIGNATURE_ALGORITHMS_CERT) is Some
+}
+
+pub open spec fn ch_sc_mask(s: ChS) -> u64 {
+    match l16_at(s.xb.l.bodies, EXT_SIGNATURE_ALGORITHMS_CERT) { Some(u) => u.sm.mask, None => 0 }
+}
+
+/// The number of key shares and the first secp256r1 share's index.
+pub open spec fn ch_ks_cnt(s: ChS) -> nat {
+    match ks_at(s.xb.l.bodies) { Some(k) => k.l.cnt, None => 0 }
+}
+
+pub open spec fn ch_ks_sec(s: ChS) -> Option<nat> {
+    match ks_at(s.xb.l.bodies) { Some(k) => k.l.sec, None => None }
+}
+
+/// A u16 body's summaries are its parsed list's folds.
+proof fn lemma_l16_at(env: ChEnv, x: Seq<SpecExt>, t: u16)
+    requires is_l16(t),
+    ensures
+        (l16_at(ext_bodies(env, x), t) is Some) == (spec_find(x, t) is Some),
+        spec_find(x, t) matches Some(d) ==> (rfc_u16_vec(d, 2, l16_ce(t)) matches Some(l) ==>
+            l16_at(ext_bodies(env, x), t)->Some_0.sm == lsum_fold(l16_lp(env, t), l)),
+{
+    lemma_slot(env, x, t);
+    if let Some(d) = spec_find(x, t) {
+        let p = l16_lp(env, t);
+        lemma_body_run(body_init(env, t), d);
+        theorem_l16(p, d, 2, l16_ce(t));
+    }
+}
+
+proof fn lemma_al_at(env: ChEnv, x: Seq<SpecExt>)
+    ensures
+        (al_at(ext_bodies(env, x)) is Some) == (spec_find(x, EXT_ALPN) is Some),
+        spec_find(x, EXT_ALPN) matches Some(d) ==> (rfc_alpn(d) matches Some(l) ==> ({
+            let a = al_at(ext_bodies(env, x))->Some_0;
+            a.l.l.hit == l.contains(H3_ALPN@) && a.cm == cm_fold(al_ref(env), d)
+        })),
+{
+    lemma_slot(env, x, EXT_ALPN);
+    if let Some(d) = spec_find(x, EXT_ALPN) {
+        lemma_body_run(body_init(env, EXT_ALPN), d);
+        theorem_al(al_ref(env), d);
+    }
+}
+
+proof fn lemma_sn_at(env: ChEnv, x: Seq<SpecExt>)
+    ensures
+        (sn_at(ext_bodies(env, x)) is Some) == (spec_find(x, EXT_SERVER_NAME) is Some),
+        spec_find(x, EXT_SERVER_NAME) matches Some(d) ==> (rfc_server_name(d) matches Some(h) ==> ({
+            let y = sn_at(ext_bodies(env, x))->Some_0;
+            y.l.host == h && y.l.hc == cm_fold(sn_ref(env), host_or(h))
+        })),
+{
+    lemma_slot(env, x, EXT_SERVER_NAME);
+    if let Some(d) = spec_find(x, EXT_SERVER_NAME) {
+        lemma_body_run(body_init(env, EXT_SERVER_NAME), d);
+        theorem_sn(sn_ref(env), d);
+    }
+}
+
+proof fn lemma_tp_at(env: ChEnv, x: Seq<SpecExt>)
+    ensures
+        (tp_at(ext_bodies(env, x)) is Some) == (spec_find(x, EXT_QUIC_TRANSPORT_PARAMETERS) is Some),
+        spec_find(x, EXT_QUIC_TRANSPORT_PARAMETERS) matches Some(d) ==>
+            tp_at(ext_bodies(env, x))->Some_0.cm == cm_fold(tp_ref(env), d),
+{
+    lemma_slot(env, x, EXT_QUIC_TRANSPORT_PARAMETERS);
+    if let Some(d) = spec_find(x, EXT_QUIC_TRANSPORT_PARAMETERS) {
+        lemma_body_run(body_init(env, EXT_QUIC_TRANSPORT_PARAMETERS), d);
+        theorem_tp(tp_ref(env), d);
+    }
+}
+
+proof fn lemma_ks_at(env: ChEnv, x: Seq<SpecExt>)
+    ensures
+        spec_find(x, EXT_KEY_SHARE) matches Some(d) ==> (rfc_key_shares(d) matches Some(l) ==> ({
+            let k = ks_at(ext_bodies(env, x))->Some_0;
+            ks_at(ext_bodies(env, x)) is Some && k.l.cnt == l.len() && k.l.sec == first_secp(l)
+        })),
+{
+    lemma_slot(env, x, EXT_KEY_SHARE);
+    if let Some(d) = spec_find(x, EXT_KEY_SHARE) {
+        lemma_body_run(body_init(env, EXT_KEY_SHARE), d);
+        theorem_ks(d);
+    }
+}
+
+/// The field layer's cipher-suite summaries (ch_inv is opaque).
+proof fn lemma_ch_csm(cfg: CfgTable, s: ChS, q: Seq<u8>)
+    requires ch_inv(cfg, s, q),
+    ensures s.csm == lsum_fold(cs_lp(s.ch1), s.cs.list),
+{
+    reveal(ch_inv);
+}
+
+proof fn lemma_ch_run_ch1(cfg: CfgTable, ch1: Option<ChKeptView>, q: Seq<u8>)
+    ensures ch_run(cfg, ch_init(ch1), q).ch1 == ch1,
+    decreases q.len(),
+{
+    if q.len() > 0 {
+        lemma_ch_run_ch1(cfg, ch1, q.drop_last());
+    }
+}
+
+/// An accepted ClientHello's typed fields in terms of its extension bodies (rfc_client_hello's steps 3 and 10):
+/// every present recognized body parses, and the required ones are present.
+pub proof fn lemma_ok_fields(body: Seq<u8>)
+    requires rfc_client_hello(body) is Ok,
+    ensures ({
+        let f = rfc_ch_fields(body)->Some_0;
+        let x = rfc_ch_exts(f);
+        let c = rfc_client_hello(body)->Ok_0;
+        &&& rfc_ch_fields(body) is Some
+        &&& c.random == f.random
+        &&& c.legacy_session_id == f.legacy_session_id
+        &&& c.cipher_suites == f.cipher_suites
+        &&& spec_find(x, EXT_SUPPORTED_VERSIONS) is Some
+        &&& rfc_versions(spec_find(x, EXT_SUPPORTED_VERSIONS)->Some_0) == Some(c.versions)
+        &&& spec_find(x, EXT_SIGNATURE_ALGORITHMS) is Some
+        &&& rfc_sig_schemes(spec_find(x, EXT_SIGNATURE_ALGORITHMS)->Some_0) == Some(c.sig_algs)
+        &&& (spec_find(x, EXT_SUPPORTED_GROUPS) matches Some(d) ==> rfc_groups(d) is Some)
+        &&& c.groups == (match spec_find(x, EXT_SUPPORTED_GROUPS) { Some(d) => rfc_groups(d), None => None })
+        &&& (spec_find(x, EXT_SIGNATURE_ALGORITHMS_CERT) matches Some(d) ==> rfc_sig_schemes(d) is Some)
+        &&& c.sig_algs_cert == (match spec_find(x, EXT_SIGNATURE_ALGORITHMS_CERT) { Some(d) => rfc_sig_schemes(d), None => None })
+        &&& (spec_find(x, EXT_ALPN) matches Some(d) ==> rfc_alpn(d) is Some)
+        &&& c.alpn == (match spec_find(x, EXT_ALPN) { Some(d) => rfc_alpn(d), None => None })
+        &&& (spec_find(x, EXT_KEY_SHARE) matches Some(d) ==> rfc_key_shares(d) is Some)
+        &&& c.key_shares == (match spec_find(x, EXT_KEY_SHARE) { Some(d) => rfc_key_shares(d), None => None })
+        &&& (spec_find(x, EXT_SERVER_NAME) matches Some(d) ==> rfc_server_name(d) is Some)
+        &&& c.server_name == (match spec_find(x, EXT_SERVER_NAME) { Some(d) => rfc_server_name(d)->Some_0, None => None })
+        &&& spec_find(x, EXT_QUIC_TRANSPORT_PARAMETERS) == Some(c.transport_params)
+    }),
+{
+    hide(rfc_server_name);
+    hide(rfc_groups);
+    hide(rfc_sig_schemes);
+    hide(rfc_alpn);
+    hide(rfc_offered_psks_ok);
+    hide(rfc_early_data_ok);
+    hide(rfc_versions);
+    hide(rfc_cookie_ok);
+    hide(rfc_psk_modes);
+    hide(rfc_key_shares);
+    hide(rfc_ch_fields);
+    hide(spec_find);
+    hide(rfc_ch_ext_check);
+}
+
+pub open spec fn ok_exts(body: Seq<u8>) -> Seq<SpecExt> {
+    rfc_ch_exts(rfc_ch_fields(body)->Some_0)
+}
+
+/// The machine at a ClientHello's end.
+pub open spec fn ch_at(cfg: CfgTable, ch1: Option<ChKeptView>, body: Seq<u8>) -> ChS {
+    ch_run(cfg, ch_init(ch1), body)
+}
+
+/// A u16 field of a ClientHello and of CH1's kept view.
+pub open spec fn ch_l16(c: SpecClientHello, t: u16) -> Option<Seq<u16>> {
+    if t == EXT_SUPPORTED_VERSIONS { Some(c.versions) } else if t == EXT_SUPPORTED_GROUPS { c.groups }
+    else if t == EXT_SIGNATURE_ALGORITHMS { Some(c.sig_algs) } else { c.sig_algs_cert }
+}
+
+// ---- projections of lemma_ok_fields, so each reader sees only what it needs ----
+
+proof fn lemma_ok_head(body: Seq<u8>)
+    requires rfc_client_hello(body) is Ok,
+    ensures ({
+        let f = rfc_ch_fields(body)->Some_0;
+        let c = rfc_client_hello(body)->Ok_0;
+        &&& rfc_ch_fields(body) is Some
+        &&& c.random == f.random
+        &&& c.legacy_session_id == f.legacy_session_id
+        &&& c.cipher_suites == f.cipher_suites
+    }),
+{
+    hide(rfc_client_hello);
+    lemma_ok_fields(body);
+}
+
+proof fn lemma_ok_l16(body: Seq<u8>, t: u16)
+    requires rfc_client_hello(body) is Ok, is_l16(t),
+    ensures
+        spec_find(ok_exts(body), t) matches Some(d) ==> rfc_u16_vec(d, 2, l16_ce(t)) is Some,
+        ch_l16(rfc_client_hello(body)->Ok_0, t)
+            == (match spec_find(ok_exts(body), t) { Some(d) => rfc_u16_vec(d, 2, l16_ce(t)), None => None }),
+{
+    hide(rfc_client_hello);
+    hide(rfc_u16_vec);
+    lemma_ok_fields(body);
+}
+
+proof fn lemma_ok_al(body: Seq<u8>)
+    requires rfc_client_hello(body) is Ok,
+    ensures
+        spec_find(ok_exts(body), EXT_ALPN) matches Some(d) ==> rfc_alpn(d) is Some,
+        rfc_client_hello(body)->Ok_0.alpn
+            == (match spec_find(ok_exts(body), EXT_ALPN) { Some(d) => rfc_alpn(d), None => None }),
+{
+    hide(rfc_client_hello);
+    hide(rfc_alpn);
+    lemma_ok_fields(body);
+}
+
+proof fn lemma_ok_ks(body: Seq<u8>)
+    requires rfc_client_hello(body) is Ok,
+    ensures
+        spec_find(ok_exts(body), EXT_KEY_SHARE) matches Some(d) ==> rfc_key_shares(d) is Some,
+        rfc_client_hello(body)->Ok_0.key_shares
+            == (match spec_find(ok_exts(body), EXT_KEY_SHARE) { Some(d) => rfc_key_shares(d), None => None }),
+{
+    hide(rfc_client_hello);
+    hide(rfc_key_shares);
+    lemma_ok_fields(body);
+}
+
+proof fn lemma_ok_sn_tp(body: Seq<u8>)
+    requires rfc_client_hello(body) is Ok,
+    ensures
+        spec_find(ok_exts(body), EXT_SERVER_NAME) matches Some(d) ==> rfc_server_name(d) is Some,
+        rfc_client_hello(body)->Ok_0.server_name
+            == (match spec_find(ok_exts(body), EXT_SERVER_NAME) { Some(d) => rfc_server_name(d)->Some_0, None => None }),
+        spec_find(ok_exts(body), EXT_QUIC_TRANSPORT_PARAMETERS) == Some(rfc_client_hello(body)->Ok_0.transport_params),
+{
+    hide(rfc_client_hello);
+    hide(rfc_server_name);
+    lemma_ok_fields(body);
+}
+
+/// The machine's field facts and cipher-suite summaries at an accepted ClientHello's end.
+proof fn lemma_ch_ok_head(cfg: CfgTable, ch1: Option<ChKeptView>, body: Seq<u8>)
+    requires rfc_client_hello(body) is Ok,
+    ensures ({
+        let s = ch_at(cfg, ch1, body);
+        let f = rfc_ch_fields(body)->Some_0;
+        &&& f.random == s.pre.subrange(2, 34)
+        &&& f.legacy_session_id == s.sid
+        &&& f.cipher_suites == s.cs.list
+        &&& s.csm == lsum_fold(cs_lp(ch1), s.cs.list)
+        &&& s.ch1 == ch1
+    }),
+{
+    hide(rfc_client_hello);
+    let s = ch_at(cfg, ch1, body);
+    lemma_ok_head(body);
+    lemma_ch_inv(cfg, ch1, body);
+    lemma_ch_fields(cfg, s, body);
+    lemma_ch_csm(cfg, s, body);
+    lemma_ch_run_ch1(cfg, ch1, body);
+}
+
+/// The machine's bodies at an accepted ClientHello's end: each type's first body, run.
+proof fn lemma_ch_ok_bodies(cfg: CfgTable, ch1: Option<ChKeptView>, body: Seq<u8>)
+    requires rfc_client_hello(body) is Ok,
+    ensures
+        ch_at(cfg, ch1, body).xb.l.bodies == ext_bodies(ChEnv { cfg, k: ch1 }, ok_exts(body)),
+{
+    hide(rfc_client_hello);
+    let s = ch_at(cfg, ch1, body);
+    lemma_ok_head(body);
+    lemma_ch_inv(cfg, ch1, body);
+    lemma_ch_fields(cfg, s, body);
+    lemma_ch_run_ch1(cfg, ch1, body);
+}
+
+/// `lemma_lsum` without the mask.
+proof fn lemma_lsum_hc(p: LP, l: Seq<u16>)
+    ensures
+        lsum_fold(p, l).hit == l.contains(p.tgt),
+        lsum_fold(p, l).cm == cm_fold(p.r, l),
+{
+    lemma_lsum(p, l);
+}
+
+/// `scan_share` (negotiate.rs) is the first secp256r1 index from `k`.
+proof fn lemma_scan_share(ks: Seq<SpecKeyShare>, k: nat)
+    ensures
+        scan_share(ks, k) matches Some(i) ==> k <= i < ks.len() && ks[i as int].group == SECP256R1
+            && forall|j: int| k <= j < i ==> #[trigger] ks[j].group != SECP256R1,
+        scan_share(ks, k) is None ==> forall|j: int| k <= j < ks.len() ==> #[trigger] ks[j].group != SECP256R1,
+    decreases ks.len() - k,
+{
+    if k < ks.len() {
+        lemma_scan_share(ks, k + 1);
+    }
+}
+
+/// D10's share reading: `first_secp` is `scan_share(.., 0)`.
+pub proof fn lemma_first_secp_scan(ks: Seq<SpecKeyShare>)
+    ensures first_secp(ks) == scan_share(ks, 0),
+{
+    lemma_first_secp(ks);
+    lemma_scan_share(ks, 0);
+    if let Some(i) = first_secp(ks) {
+        if let Some(j) = scan_share(ks, 0) {
+            if i < j { assert(ks[i as int].group != SECP256R1); }
+            if j < i { assert(ks[j as int].group != SECP256R1); }
+        } else {
+            assert(ks[i as int].group != SECP256R1);
+        }
+    } else if let Some(j) = scan_share(ks, 0) {
+        assert(ks[j as int].group != SECP256R1);
+    }
+}
+
+/// A u16 body's bit and mask read its parsed list.
+proof fn lemma_sum_l16(env: ChEnv, x: Seq<SpecExt>, t: u16)
+    requires
+        is_l16(t),
+        spec_find(x, t) matches Some(d) ==> rfc_u16_vec(d, 2, l16_ce(t)) is Some,
+    ensures ({
+        let o = l16_at(ext_bodies(env, x), t);
+        let p = l16_lp(env, t);
+        &&& (o is Some) == (spec_find(x, t) is Some)
+        &&& spec_find(x, t) matches Some(d) ==> ({
+            let l = rfc_u16_vec(d, 2, l16_ce(t))->Some_0;
+            &&& o->Some_0.sm.hit == l.contains(p.tgt)
+            &&& d_ok(p.d) ==> forall|i: nat| i < p.d.len() ==> #[trigger] bit(o->Some_0.sm.mask, i)
+                == l.contains(p.d[i as int])
+        })
+    }),
+{
+    lemma_l16_at(env, x, t);
+    if let Some(d) = spec_find(x, t) {
+        lemma_lsum(l16_lp(env, t), rfc_u16_vec(d, 2, l16_ce(t))->Some_0);
+    }
+}
+
+/// The summaries of P5 that read alpn and key_share.
+proof fn lemma_sum_al_ks(env: ChEnv, x: Seq<SpecExt>)
+    requires
+        spec_find(x, EXT_ALPN) matches Some(d) ==> rfc_alpn(d) is Some,
+        spec_find(x, EXT_KEY_SHARE) matches Some(d) ==> rfc_key_shares(d) is Some,
+    ensures
+        (match al_at(ext_bodies(env, x)) { Some(a) => a.l.l.hit, None => false })
+            == (match spec_find(x, EXT_ALPN) { Some(d) => rfc_alpn(d), None => None } matches Some(a) && a.contains(H3_ALPN@)),
+        spec_find(x, EXT_KEY_SHARE) matches Some(d) ==> ({
+            let ks = rfc_key_shares(d)->Some_0;
+            &&& ks_at(ext_bodies(env, x)) is Some
+            &&& ks_at(ext_bodies(env, x))->Some_0.l.cnt == ks.len()
+            &&& ks_at(ext_bodies(env, x))->Some_0.l.sec == scan_share(ks, 0)
+        }),
+{
+    lemma_al_at(env, x);
+    lemma_ks_at(env, x);
+    if let Some(d) = spec_find(x, EXT_KEY_SHARE) {
+        lemma_first_secp_scan(rfc_key_shares(d)->Some_0);
+    }
+}
+
+proof fn lemma_mask_aes(cfg: CfgTable, ch1: Option<ChKeptView>, body: Seq<u8>)
+    requires rfc_client_hello(body) is Ok,
+    ensures ch_aes(ch_at(cfg, ch1, body)) == rfc_client_hello(body)->Ok_0.cipher_suites.contains(TLS_AES_128_GCM_SHA256),
+{
+    hide(rfc_client_hello);
+    hide(ch_run);
+    lemma_ok_head(body);
+    lemma_ch_ok_head(cfg, ch1, body);
+    lemma_lsum_hc(cs_lp(ch1), ch_at(cfg, ch1, body).cs.list);
+}
+
+proof fn lemma_mask_h3_ks(cfg: CfgTable, ch1: Option<ChKeptView>, body: Seq<u8>)
+    requires rfc_client_hello(body) is Ok,
+    ensures ({
+        let s = ch_at(cfg, ch1, body);
+        let ch = rfc_client_hello(body)->Ok_0;
+        &&& ch_h3(s) == (ch.alpn matches Some(a) && a.contains(H3_ALPN@))
+        &&& ch.key_shares matches Some(ks) ==> ch_ks_cnt(s) == ks.len() && ch_ks_sec(s) == scan_share(ks, 0)
+    }),
+{
+    hide(rfc_client_hello);
+    hide(ch_run);
+    lemma_ok_al(body);
+    lemma_ok_ks(body);
+    lemma_ch_ok_bodies(cfg, ch1, body);
+    lemma_sum_al_ks(ChEnv { cfg, k: ch1 }, ok_exts(body));
+}
+
+proof fn lemma_mask_l16(cfg: CfgTable, ch1: Option<ChKeptView>, body: Seq<u8>, t: u16)
+    requires
+        rfc_client_hello(body) is Ok,
+        t == EXT_SUPPORTED_GROUPS || t == EXT_SIGNATURE_ALGORITHMS || t == EXT_SIGNATURE_ALGORITHMS_CERT,
+    ensures ({
+        let o = l16_at(ch_at(cfg, ch1, body).xb.l.bodies, t);
+        let v = ch_l16(rfc_client_hello(body)->Ok_0, t);
+        &&& (o is Some) == (v is Some)
+        &&& v matches Some(l) ==> ({
+            &&& t == EXT_SUPPORTED_GROUPS ==> o->Some_0.sm.hit == l.contains(SECP256R1)
+            &&& t != EXT_SUPPORTED_GROUPS && d_ok(cfg.d) ==> forall|i: nat| i < cfg.d.len() ==> #[trigger] bit(
+                o->Some_0.sm.mask,
+                i,
+            ) == l.contains(cfg.d[i as int])
+        })
+    }),
+{
+    hide(rfc_client_hello);
+    hide(ch_run);
+    lemma_ok_l16(body, t);
+    lemma_ch_ok_bodies(cfg, ch1, body);
+    lemma_sum_l16(ChEnv { cfg, k: ch1 }, ok_exts(body), t);
+}
+
+/// No bit of 0 is set.
+proof fn lemma_bit0()
+    ensures forall|i: nat| !#[trigger] bit(0u64, i),
+{
+    assert forall|i: nat| !#[trigger] bit(0u64, i) by {
+        if i < 64 {
+            lemma_bit_zero(i as u64);
+        }
+    }
+}
+
+/// The two scheme masks over the table.
+proof fn lemma_mask_sig(cfg: CfgTable, ch1: Option<ChKeptView>, body: Seq<u8>)
+    requires
+        d_ok(cfg.d),
+        rfc_client_hello(body) is Ok,
+    ensures ({
+        let s = ch_at(cfg, ch1, body);
+        let ch = rfc_client_hello(body)->Ok_0;
+        &&& forall|i: nat| i < cfg.d.len() ==> #[trigger] bit(ch_sa_mask(s), i) == ch.sig_algs.contains(cfg.d[i as int])
+        &&& ch_sc_some(s) == ch.sig_algs_cert is Some
+        &&& forall|i: nat| i < cfg.d.len() ==> #[trigger] bit(ch_sc_mask(s), i)
+            == (ch.sig_algs_cert matches Some(c) && c.contains(cfg.d[i as int]))
+    }),
+{
+    hide(rfc_client_hello);
+    hide(ch_run);
+    lemma_bit0();
+    lemma_mask_l16(cfg, ch1, body, EXT_SIGNATURE_ALGORITHMS);
+    lemma_mask_l16(cfg, ch1, body, EXT_SIGNATURE_ALGORITHMS_CERT);
+}
+
+/// P5 for any CH1 view: each summary bit equals the parsed ClientHello's `contains`, each mask bit over the
+/// table `d` (sorted, distinct, at most 64) equals `contains(d[i])`, and the share count and first secp256r1
+/// share are the list's.
+pub proof fn theorem_ch_masks_any(cfg: CfgTable, ch1: Option<ChKeptView>, body: Seq<u8>)
+    requires
+        d_ok(cfg.d),
+        rfc_client_hello(body) is Ok,
+    ensures ({
+        let s = ch_run(cfg, ch_init(ch1), body);
+        let ch = rfc_client_hello(body)->Ok_0;
+        &&& ch_aes(s) == ch.cipher_suites.contains(TLS_AES_128_GCM_SHA256)
+        &&& ch_h3(s) == (ch.alpn matches Some(a) && a.contains(H3_ALPN@))
+        &&& ch_p256(s) == offers_p256(ch)
+        &&& forall|i: nat| i < cfg.d.len() ==> #[trigger] bit(ch_sa_mask(s), i) == ch.sig_algs.contains(cfg.d[i as int])
+        &&& ch_sc_some(s) == ch.sig_algs_cert is Some
+        &&& forall|i: nat| i < cfg.d.len() ==> #[trigger] bit(ch_sc_mask(s), i)
+            == (ch.sig_algs_cert matches Some(c) && c.contains(cfg.d[i as int]))
+        &&& ch.key_shares matches Some(ks) ==> ch_ks_cnt(s) == ks.len() && ch_ks_sec(s) == scan_share(ks, 0)
+    }),
+{
+    hide(rfc_client_hello);
+    hide(ch_run);
+    lemma_mask_aes(cfg, ch1, body);
+    lemma_mask_h3_ks(cfg, ch1, body);
+    lemma_mask_l16(cfg, ch1, body, EXT_SUPPORTED_GROUPS);
+    lemma_mask_sig(cfg, ch1, body);
+}
+
+/// P5's theorem (ClientHello without a CH1 view).
+pub proof fn theorem_ch_masks(cfg: CfgTable, body: Seq<u8>)
+    requires
+        d_ok(cfg.d),
+        rfc_client_hello(body) is Ok,
+    ensures ({
+        let s = ch_run(cfg, ch_init(None), body);
+        let ch = rfc_client_hello(body)->Ok_0;
+        &&& ch_aes(s) == ch.cipher_suites.contains(TLS_AES_128_GCM_SHA256)
+        &&& ch_h3(s) == (ch.alpn matches Some(a) && a.contains(H3_ALPN@))
+        &&& ch_p256(s) == offers_p256(ch)
+        &&& forall|i: nat| i < cfg.d.len() ==> #[trigger] bit(ch_sa_mask(s), i) == ch.sig_algs.contains(cfg.d[i as int])
+        &&& ch_sc_some(s) == ch.sig_algs_cert is Some
+        &&& forall|i: nat| i < cfg.d.len() ==> #[trigger] bit(ch_sc_mask(s), i)
+            == (ch.sig_algs_cert matches Some(c) && c.contains(cfg.d[i as int]))
+        &&& ch.key_shares matches Some(ks) ==> ch_ks_cnt(s) == ks.len() && ch_ks_sec(s) == scan_share(ks, 0)
+    }),
+{
+    theorem_ch_masks_any(cfg, None, body);
+}
+
+// ---- P4: CH2 against CH1, per field as CH2's bytes arrive ----
+
+/// CH1's typed fields that `spec_same_except_shares` compares.
+pub open spec fn kept_of(c: SpecClientHello) -> ChKeptView {
+    ChKeptView {
+        random: c.random,
+        legacy_session_id: c.legacy_session_id,
+        cipher_suites: c.cipher_suites,
+        versions: c.versions,
+        groups: c.groups,
+        sig_algs: c.sig_algs,
+        sig_algs_cert: c.sig_algs_cert,
+        alpn: c.alpn,
+        server_name: c.server_name,
+        transport_params: c.transport_params,
+    }
+}
+
+/// What CH1 keeps for a HelloRetryRequest (read once CH1 is accepted).
+pub open spec fn ch_kept(s: ChS) -> ChKeptView {
+    kept_of(ch_result(s)->Ok_0)
+}
+
+pub open spec fn l16_ne(r: Option<Seq<u16>>, o: Option<L16S>) -> bool {
+    match (r, o) {
+        (Some(l), Some(u)) => cm_ne(l, u.sm.cm),
+        (None, None) => false,
+        _ => true,
+    }
+}
+
+pub open spec fn al_ne(r: Option<Seq<Seq<u8>>>, o: Option<AlS>) -> bool {
+    match (r, o) {
+        (Some(l), Some(a)) => cm_ne(alpn_bytes(l), a.cm),
+        (None, None) => false,
+        _ => true,
+    }
+}
+
+pub open spec fn sn_ne(r: Option<Seq<u8>>, o: Option<SnS>) -> bool {
+    match o {
+        Some(y) => match (r, y.l.host) {
+            (Some(h), Some(_)) => cm_ne(h, y.l.hc),
+            (None, None) => false,
+            _ => true,
+        },
+        None => r is Some,
+    }
+}
+
+pub open spec fn tp_ne(r: Seq<u8>, o: Option<TpB>) -> bool {
+    match o { Some(t) => cm_ne(r, t.cm), None => true }
+}
+
+/// P4's flag: some compared field of this ClientHello differs from CH1's. Random and session id (at most 32
+/// bytes each, retained) are compared at the end; every other field byte by byte (or element by element) as it
+/// arrives; presence at the end. `ch_result` never reads it, so CH2's own errors win (server.rs's order).
+pub open spec fn cmp_flag(s: ChS) -> bool {
+    match s.ch1 {
+        None => false,
+        Some(k) => {
+            let m = s.xb.l.bodies;
+            ||| s.pre.subrange(2, 34) != k.random
+            ||| s.sid != k.legacy_session_id
+            ||| cm_ne(k.cipher_suites, s.csm.cm)
+            ||| l16_ne(Some(k.versions), l16_at(m, EXT_SUPPORTED_VERSIONS))
+            ||| l16_ne(k.groups, l16_at(m, EXT_SUPPORTED_GROUPS))
+            ||| l16_ne(Some(k.sig_algs), l16_at(m, EXT_SIGNATURE_ALGORITHMS))
+            ||| l16_ne(k.sig_algs_cert, l16_at(m, EXT_SIGNATURE_ALGORITHMS_CERT))
+            ||| al_ne(k.alpn, al_at(m))
+            ||| sn_ne(k.server_name, sn_at(m))
+            ||| tp_ne(k.transport_params, tp_at(m))
+        },
+    }
+}
+
+/// A u16 body's compare decides its typed field's inequality.
+proof fn lemma_ne_l16(env: ChEnv, x: Seq<SpecExt>, t: u16, r: Option<Seq<u16>>)
+    requires
+        is_l16(t),
+        l16_lp(env, t).r == opt_or(r),
+        spec_find(x, t) matches Some(d) ==> rfc_u16_vec(d, 2, l16_ce(t)) is Some,
+    ensures
+        l16_ne(r, l16_at(ext_bodies(env, x), t))
+            == (r != (match spec_find(x, t) { Some(d) => rfc_u16_vec(d, 2, l16_ce(t)), None => None })),
+{
+    lemma_l16_at(env, x, t);
+    if let Some(d) = spec_find(x, t) {
+        let l = rfc_u16_vec(d, 2, l16_ce(t))->Some_0;
+        lemma_lsum_hc(l16_lp(env, t), l);
+        lemma_cm_ne(opt_or(r), l);
+    }
+}
+
+/// Equal alpn bytes iff equal lists (both canonical).
+proof fn lemma_alpn_eq(d1: Seq<u8>, d2: Seq<u8>)
+    requires rfc_alpn(d1) is Some, rfc_alpn(d2) is Some,
+    ensures (d2 != alpn_bytes(rfc_alpn(d1)->Some_0)) == (rfc_alpn(d2) != rfc_alpn(d1)),
+{
+    lemma_alpn_canonical(d1);
+    lemma_alpn_canonical(d2);
+}
+
+proof fn lemma_ne_al(env: ChEnv, x: Seq<SpecExt>, r: Option<Seq<Seq<u8>>>, r1: Option<Seq<u8>>)
+    requires
+        r1 matches Some(d1) ==> rfc_alpn(d1) == r,
+        r1 is None ==> r is None,
+        al_ref(env) == (match r { Some(l) => alpn_bytes(l), None => seq![] }),
+        spec_find(x, EXT_ALPN) matches Some(d) ==> rfc_alpn(d) is Some,
+    ensures
+        al_ne(r, al_at(ext_bodies(env, x)))
+            == (r != (match spec_find(x, EXT_ALPN) { Some(d) => rfc_alpn(d), None => None })),
+{
+    lemma_al_at(env, x);
+    if let Some(d) = spec_find(x, EXT_ALPN) {
+        lemma_cm_ne(al_ref(env), d);
+        if let Some(d1) = r1 {
+            if r is Some {
+                lemma_alpn_eq(d1, d);
+            }
+        }
+    }
+}
+
+proof fn lemma_ne_sn(env: ChEnv, x: Seq<SpecExt>, r: Option<Seq<u8>>)
+    requires
+        sn_ref(env) == host_or(r),
+        spec_find(x, EXT_SERVER_NAME) matches Some(d) ==> rfc_server_name(d) is Some,
+    ensures
+        sn_ne(r, sn_at(ext_bodies(env, x)))
+            == (r != (match spec_find(x, EXT_SERVER_NAME) { Some(d) => rfc_server_name(d)->Some_0, None => None })),
+{
+    lemma_sn_at(env, x);
+    if let Some(d) = spec_find(x, EXT_SERVER_NAME) {
+        if let Some(h) = rfc_server_name(d)->Some_0 {
+            lemma_cm_ne(host_or(r), h);
+        }
+    }
+}
+
+proof fn lemma_ne_tp(env: ChEnv, x: Seq<SpecExt>, r: Seq<u8>)
+    requires
+        tp_ref(env) == r,
+        spec_find(x, EXT_QUIC_TRANSPORT_PARAMETERS) is Some,
+    ensures
+        tp_ne(r, tp_at(ext_bodies(env, x))) == (r != spec_find(x, EXT_QUIC_TRANSPORT_PARAMETERS)->Some_0),
+{
+    lemma_tp_at(env, x);
+    lemma_cm_ne(r, spec_find(x, EXT_QUIC_TRANSPORT_PARAMETERS)->Some_0);
+}
+
+/// CH1's alpn body, when it has one.
+pub open spec fn alpn_body(b1: Seq<u8>) -> Option<Seq<u8>> {
+    spec_find(rfc_ch_exts(rfc_ch_fields(b1)->Some_0), EXT_ALPN)
+}
+
+pub open spec fn kept_l16(k: ChKeptView, t: u16) -> Option<Seq<u16>> {
+    if t == EXT_SUPPORTED_VERSIONS { Some(k.versions) } else if t == EXT_SUPPORTED_GROUPS { k.groups }
+    else if t == EXT_SIGNATURE_ALGORITHMS { Some(k.sig_algs) } else { k.sig_algs_cert }
+}
+
+proof fn lemma_ch2_head(cfg: CfgTable, k: ChKeptView, body: Seq<u8>)
+    requires rfc_client_hello(body) is Ok,
+    ensures ({
+        let s = ch_at(cfg, Some(k), body);
+        let c = rfc_client_hello(body)->Ok_0;
+        &&& s.ch1 == Some(k)
+        &&& (s.pre.subrange(2, 34) != k.random) == (k.random != c.random)
+        &&& (s.sid != k.legacy_session_id) == (k.legacy_session_id != c.legacy_session_id)
+        &&& cm_ne(k.cipher_suites, s.csm.cm) == (k.cipher_suites != c.cipher_suites)
+    }),
+{
+    hide(rfc_client_hello);
+    hide(ch_run);
+    let s = ch_at(cfg, Some(k), body);
+    lemma_ok_head(body);
+    lemma_ch_ok_head(cfg, Some(k), body);
+    lemma_lsum_hc(cs_lp(Some(k)), s.cs.list);
+    lemma_cm_ne(k.cipher_suites, s.cs.list);
+}
+
+proof fn lemma_ch2_l16(cfg: CfgTable, k: ChKeptView, body: Seq<u8>, t: u16)
+    requires rfc_client_hello(body) is Ok, is_l16(t),
+    ensures
+        l16_ne(kept_l16(k, t), l16_at(ch_at(cfg, Some(k), body).xb.l.bodies, t))
+            == (kept_l16(k, t) != ch_l16(rfc_client_hello(body)->Ok_0, t)),
+{
+    hide(rfc_client_hello);
+    hide(ch_run);
+    lemma_ok_l16(body, t);
+    lemma_ch_ok_bodies(cfg, Some(k), body);
+    lemma_ne_l16(ChEnv { cfg, k: Some(k) }, ok_exts(body), t, kept_l16(k, t));
+}
+
+proof fn lemma_ch2_l16s(cfg: CfgTable, k: ChKeptView, body: Seq<u8>)
+    requires rfc_client_hello(body) is Ok,
+    ensures ({
+        let m = ch_at(cfg, Some(k), body).xb.l.bodies;
+        let c = rfc_client_hello(body)->Ok_0;
+        &&& l16_ne(Some(k.versions), l16_at(m, EXT_SUPPORTED_VERSIONS)) == (k.versions != c.versions)
+        &&& l16_ne(k.groups, l16_at(m, EXT_SUPPORTED_GROUPS)) == (k.groups != c.groups)
+        &&& l16_ne(Some(k.sig_algs), l16_at(m, EXT_SIGNATURE_ALGORITHMS)) == (k.sig_algs != c.sig_algs)
+        &&& l16_ne(k.sig_algs_cert, l16_at(m, EXT_SIGNATURE_ALGORITHMS_CERT)) == (k.sig_algs_cert != c.sig_algs_cert)
+    }),
+{
+    hide(rfc_client_hello);
+    hide(ch_run);
+    lemma_ch2_l16(cfg, k, body, EXT_SUPPORTED_VERSIONS);
+    lemma_ch2_l16(cfg, k, body, EXT_SUPPORTED_GROUPS);
+    lemma_ch2_l16(cfg, k, body, EXT_SIGNATURE_ALGORITHMS);
+    lemma_ch2_l16(cfg, k, body, EXT_SIGNATURE_ALGORITHMS_CERT);
+}
+
+proof fn lemma_ch2_al(cfg: CfgTable, b1: Seq<u8>, body: Seq<u8>)
+    requires rfc_client_hello(b1) is Ok, rfc_client_hello(body) is Ok,
+    ensures ({
+        let k = kept_of(rfc_client_hello(b1)->Ok_0);
+        al_ne(k.alpn, al_at(ch_at(cfg, Some(k), body).xb.l.bodies)) == (k.alpn != rfc_client_hello(body)->Ok_0.alpn)
+    }),
+{
+    hide(rfc_client_hello);
+    hide(ch_run);
+    let k = kept_of(rfc_client_hello(b1)->Ok_0);
+    lemma_ok_al(b1);
+    lemma_ok_al(body);
+    lemma_ch_ok_bodies(cfg, Some(k), body);
+    lemma_ne_al(ChEnv { cfg, k: Some(k) }, ok_exts(body), k.alpn, spec_find(ok_exts(b1), EXT_ALPN));
+}
+
+proof fn lemma_ch2_sn_tp(cfg: CfgTable, k: ChKeptView, body: Seq<u8>)
+    requires rfc_client_hello(body) is Ok,
+    ensures ({
+        let m = ch_at(cfg, Some(k), body).xb.l.bodies;
+        let c = rfc_client_hello(body)->Ok_0;
+        &&& sn_ne(k.server_name, sn_at(m)) == (k.server_name != c.server_name)
+        &&& tp_ne(k.transport_params, tp_at(m)) == (k.transport_params != c.transport_params)
+    }),
+{
+    hide(rfc_client_hello);
+    hide(ch_run);
+    let x = ok_exts(body);
+    lemma_ok_sn_tp(body);
+    lemma_ch_ok_bodies(cfg, Some(k), body);
+    lemma_ne_sn(ChEnv { cfg, k: Some(k) }, x, k.server_name);
+    lemma_ne_tp(ChEnv { cfg, k: Some(k) }, x, k.transport_params);
+}
+
+/// F5: with CH1 accepted and CH2 accepted, the compare flag CH2's machine sets (it starts with CH1's kept view)
+/// is exactly `!spec_same_except_shares`.
+pub proof fn theorem_ch2(cfg: CfgTable, b1: Seq<u8>, body: Seq<u8>)
+    requires rfc_client_hello(b1) is Ok,
+    ensures rfc_client_hello(body) is Ok ==> (cmp_flag(ch_run(cfg, ch_init(Some(ch_kept(ch_run(cfg, ch_init(None), b1)))), body))
+        == !spec_same_except_shares(rfc_client_hello(b1)->Ok_0, rfc_client_hello(body)->Ok_0)),
+{
+    hide(rfc_client_hello);
+    hide(ch_run);
+    hide(ch_result);
+    theorem_ch(cfg, b1);
+    let k = kept_of(rfc_client_hello(b1)->Ok_0);
+    assert(ch_kept(ch_run(cfg, ch_init(None), b1)) == k);
+    if rfc_client_hello(body) is Ok {
+        lemma_ch2_head(cfg, k, body);
+        lemma_ch2_l16s(cfg, k, body);
+        lemma_ch2_al(cfg, b1, body);
+        lemma_ch2_sn_tp(cfg, k, body);
+    }
 }
 
 } // verus!
