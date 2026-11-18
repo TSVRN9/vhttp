@@ -275,6 +275,1306 @@ pub proof fn theorem_u16_run_concat(s: U16, a: Seq<u8>, b: Seq<u8>)
 }
 
 // =============================================================================
+// Layer 2d: folds over completed elements: the CH1 compare (P4) and a u16 list's summaries (P5)
+// =============================================================================
+
+/// `p.push(x)` contains `y` iff `p` does or `x == y`.
+pub proof fn lemma_contains_push<T>(p: Seq<T>, x: T, y: T)
+    ensures
+        p.push(x).contains(y) == (p.contains(y) || x == y),
+{
+    let q = p.push(x);
+    if p.contains(y) {
+        let j = choose|j: int| 0 <= j < p.len() && p[j] == y;
+        assert(q[j] == p[j]);
+    }
+    if x == y {
+        assert(q[p.len() as int] == x);
+    }
+    if q.contains(y) {
+        let j = choose|j: int| 0 <= j < q.len() && q[j] == y;
+        if j < p.len() {
+            assert(p[j] == q[j]);
+        }
+    }
+}
+
+/// A compare against CH1's field, one element at a time: elements seen and a mismatch so far.
+pub struct Cm {
+    pub n: nat,
+    pub mm: bool,
+}
+
+pub open spec fn cm_init() -> Cm {
+    Cm { n: 0, mm: false }
+}
+
+pub open spec fn cm_add<T>(r: Seq<T>, c: Cm, x: T) -> Cm {
+    Cm { n: c.n + 1, mm: c.mm || c.n >= r.len() || r[c.n as int] != x }
+}
+
+pub open spec fn cm_fold<T>(r: Seq<T>, l: Seq<T>) -> Cm
+    decreases l.len(),
+{
+    if l.len() == 0 {
+        cm_init()
+    } else {
+        cm_add(r, cm_fold(r, l.drop_last()), l.last())
+    }
+}
+
+/// The compared sequence differs from `r`.
+pub open spec fn cm_ne<T>(r: Seq<T>, c: Cm) -> bool {
+    c.mm || c.n != r.len()
+}
+
+pub proof fn lemma_cm_push<T>(r: Seq<T>, l: Seq<T>, x: T)
+    ensures
+        cm_fold(r, l.push(x)) == cm_add(r, cm_fold(r, l), x),
+{
+    assert(l.push(x).drop_last() =~= l);
+}
+
+proof fn lemma_cm_mm<T>(r: Seq<T>, l: Seq<T>)
+    ensures
+        cm_fold(r, l).n == l.len(),
+        cm_fold(r, l).mm == exists|j: int| 0 <= j < l.len() && (j >= r.len() || r[j] != #[trigger] l[j]),
+    decreases l.len(),
+{
+    if l.len() > 0 {
+        let p = l.drop_last();
+        let n = p.len() as int;
+        lemma_cm_mm(r, p);
+        assert(forall|j: int| 0 <= j < p.len() ==> #[trigger] p[j] == l[j]);
+        if exists|j: int| 0 <= j < l.len() && (j >= r.len() || r[j] != #[trigger] l[j]) {
+            let j = choose|j: int| 0 <= j < l.len() && (j >= r.len() || r[j] != #[trigger] l[j]);
+            if j < n {
+                assert(p[j] == l[j]);
+            }
+        }
+        if exists|j: int| 0 <= j < p.len() && (j >= r.len() || r[j] != #[trigger] p[j]) {
+            let j = choose|j: int| 0 <= j < p.len() && (j >= r.len() || r[j] != #[trigger] p[j]);
+            assert(l[j] == p[j]);
+        }
+        if n >= r.len() || r[n] != l.last() {
+            assert(l[n] == l.last());
+        }
+    }
+}
+
+/// The fold's compare decides `l != r`.
+pub proof fn lemma_cm_ne<T>(r: Seq<T>, l: Seq<T>)
+    ensures
+        cm_ne(r, cm_fold(r, l)) == (l != r),
+{
+    lemma_cm_mm(r, l);
+    if l.len() == r.len() {
+        if l != r {
+            assert(!(l =~= r));
+            let j = choose|j: int| 0 <= j < l.len() && l[j] != r[j];
+            assert(j >= r.len() || r[j] != l[j]);
+        } else {
+            assert(forall|j: int| 0 <= j < l.len() ==> !(j >= r.len() || r[j] != #[trigger] l[j]));
+        }
+    }
+}
+
+/// The first index of `x` in `d`.
+pub open spec fn idx16(d: Seq<u16>, x: u16) -> Option<nat>
+    decreases d.len(),
+{
+    if d.len() == 0 {
+        None
+    } else if idx16(d.drop_last(), x) is Some {
+        idx16(d.drop_last(), x)
+    } else if d.last() == x {
+        Some((d.len() - 1) as nat)
+    } else {
+        None
+    }
+}
+
+/// P5's table is sorted, distinct and at most 64 long (Task 15's binary search finds `idx16`).
+pub open spec fn d_ok(d: Seq<u16>) -> bool {
+    d.len() <= 64 && forall|i: int, j: int| 0 <= i < j < d.len() ==> d[i] < d[j]
+}
+
+/// Bit `i` of a mask.
+pub open spec fn bit(m: u64, i: nat) -> bool {
+    i < 64 && (m >> (i as u64)) & 1 == 1
+}
+
+pub open spec fn mask_add(d: Seq<u16>, m: u64, x: u16) -> u64 {
+    match idx16(d, x) {
+        Some(i) => if i < 64 {
+            m | (1u64 << (i as u64))
+        } else {
+            m
+        },
+        None => m,
+    }
+}
+
+proof fn lemma_idx16(d: Seq<u16>, x: u16)
+    ensures
+        idx16(d, x) matches Some(i) ==> i < d.len() && d[i as int] == x,
+        idx16(d, x) is None ==> forall|j: int| 0 <= j < d.len() ==> #[trigger] d[j] != x,
+    decreases d.len(),
+{
+    if d.len() > 0 {
+        let p = d.drop_last();
+        lemma_idx16(p, x);
+        assert(forall|j: int| 0 <= j < p.len() ==> #[trigger] p[j] == d[j]);
+        if idx16(d, x) is None {
+            assert forall|j: int| 0 <= j < d.len() implies #[trigger] d[j] != x by {
+                if j < p.len() {
+                    assert(p[j] == d[j]);
+                }
+            }
+        }
+    }
+}
+
+proof fn lemma_bit_or(m: u64, i: u64, j: u64)
+    by (bit_vector)
+    requires
+        i < 64,
+        j < 64,
+    ensures
+        ((m | (1u64 << i)) >> j) & 1 == (if i == j {
+            1u64
+        } else {
+            (m >> j) & 1
+        }),
+{
+}
+
+proof fn lemma_bit_zero(j: u64)
+    by (bit_vector)
+    ensures
+        (0u64 >> j) & 1 == 0,
+{
+}
+
+proof fn lemma_mask_add(d: Seq<u16>, m: u64, x: u16, i: nat)
+    requires
+        d_ok(d),
+        i < d.len(),
+    ensures
+        bit(mask_add(d, m, x), i) == (bit(m, i) || x == d[i as int]),
+{
+    lemma_idx16(d, x);
+    if let Some(j) = idx16(d, x) {
+        lemma_bit_or(m, j as u64, i as u64);
+        if j != i {
+            if j < i {
+                assert(d[j as int] < d[i as int]);
+            } else {
+                assert(d[i as int] < d[j as int]);
+            }
+        }
+    }
+}
+
+/// What a u16 list body looks for: `tgt` (one bit), the table `d` (a mask), and CH1's list `r` (the compare).
+pub struct LP {
+    pub tgt: u16,
+    pub d: Seq<u16>,
+    pub r: Seq<u16>,
+}
+
+/// A u16 list's summaries so far.
+pub struct LSum {
+    pub hit: bool,
+    pub mask: u64,
+    pub cm: Cm,
+}
+
+pub open spec fn lsum_init() -> LSum {
+    LSum { hit: false, mask: 0, cm: cm_init() }
+}
+
+pub open spec fn lsum_add(p: LP, s: LSum, x: u16) -> LSum {
+    LSum { hit: s.hit || x == p.tgt, mask: mask_add(p.d, s.mask, x), cm: cm_add(p.r, s.cm, x) }
+}
+
+pub open spec fn lsum_fold(p: LP, l: Seq<u16>) -> LSum
+    decreases l.len(),
+{
+    if l.len() == 0 {
+        lsum_init()
+    } else {
+        lsum_add(p, lsum_fold(p, l.drop_last()), l.last())
+    }
+}
+
+pub proof fn lemma_lsum_push(p: LP, l: Seq<u16>, x: u16)
+    ensures
+        lsum_fold(p, l.push(x)) == lsum_add(p, lsum_fold(p, l), x),
+{
+    assert(l.push(x).drop_last() =~= l);
+}
+
+/// The summaries are the list's `contains` and its compare.
+pub proof fn lemma_lsum(p: LP, l: Seq<u16>)
+    ensures
+        lsum_fold(p, l).hit == l.contains(p.tgt),
+        lsum_fold(p, l).cm == cm_fold(p.r, l),
+        d_ok(p.d) ==> forall|i: nat| i < p.d.len() ==> #[trigger] bit(lsum_fold(p, l).mask, i) == l.contains(
+            p.d[i as int],
+        ),
+    decreases l.len(),
+{
+    if l.len() == 0 {
+        assert forall|i: nat| i < p.d.len() && d_ok(p.d) implies #[trigger] bit(lsum_fold(p, l).mask, i)
+            == l.contains(p.d[i as int]) by {
+            lemma_bit_zero(i as u64);
+        }
+    } else {
+        let q = l.drop_last();
+        let x = l.last();
+        lemma_lsum(p, q);
+        assert(q.push(x) =~= l);
+        lemma_contains_push(q, x, p.tgt);
+        if d_ok(p.d) {
+            assert forall|i: nat| i < p.d.len() implies #[trigger] bit(lsum_fold(p, l).mask, i) == l.contains(
+                p.d[i as int],
+            ) by {
+                lemma_mask_add(p.d, lsum_fold(p, q).mask, x, i);
+                lemma_contains_push(q, x, p.d[i as int]);
+            }
+        }
+    }
+}
+
+// =============================================================================
+// Layer 2e: the nine other bodies. The u16 vectors (supported_groups, signature_algorithms twice,
+// supported_versions) share one machine; psk_key_exchange_modes and cookie are a cursor; early_data counts;
+// alpn and pre_shared_key run an entry-list machine; quic_transport_parameters keeps its bytes.
+// =============================================================================
+
+/// `u16 x<2..ce>`: the cursor, the u16 child on its content, and the summaries of the completed elements.
+pub struct L16S {
+    pub p: LP,
+    pub v: Vc,
+    pub u: U16,
+    pub sm: LSum,
+}
+
+pub open spec fn l16_init(p: LP) -> L16S {
+    L16S { p, v: vc_init(), u: u16_init(), sm: lsum_init() }
+}
+
+pub open spec fn l16_step(w: nat, s: L16S, b: u8) -> L16S {
+    if vc_body(s.v, w) {
+        L16S {
+            v: vc_step(s.v, b, w),
+            u: u16_step(s.u, b),
+            sm: if s.u.odd {
+                lsum_add(s.p, s.sm, (s.u.hi as nat * 256 + b as nat) as u16)
+            } else {
+                s.sm
+            },
+            ..s
+        }
+    } else {
+        L16S { v: vc_step(s.v, b, w), ..s }
+    }
+}
+
+pub open spec fn l16_run(w: nat, s: L16S, q: Seq<u8>) -> L16S
+    decreases q.len(),
+{
+    if q.len() == 0 {
+        s
+    } else {
+        l16_step(w, l16_run(w, s, q.drop_last()), q.last())
+    }
+}
+
+pub open spec fn l16_result(fl: nat, ce: nat, s: L16S) -> Option<Seq<u16>> {
+    if vc_done(s.v, len_width(ce)) && fl <= s.v.n && s.v.n <= ce && !s.u.odd {
+        Some(s.u.list)
+    } else {
+        None
+    }
+}
+
+pub open spec fn l16_inv(w: nat, p: LP, s: L16S, q: Seq<u8>) -> bool {
+    &&& s.p == p
+    &&& vc_inv(s.v, q, w)
+    &&& s.u == u16_run(u16_init(), vc_content(q, w, s.v.n))
+    &&& s.sm == lsum_fold(p, s.u.list)
+}
+
+proof fn lemma_l16_inv(w: nat, p: LP, q: Seq<u8>)
+    requires
+        1 <= w <= 3,
+    ensures
+        l16_inv(w, p, l16_run(w, l16_init(p), q), q),
+    decreases q.len(),
+{
+    if q.len() > 0 {
+        let r = q.drop_last();
+        let b = q.last();
+        lemma_l16_inv(w, p, r);
+        let s = l16_run(w, l16_init(p), r);
+        lemma_vc_step(s.v, r, b, w);
+        assert(r.push(b) =~= q);
+        if vc_body(s.v, w) {
+            let c = vc_content(r, w, s.v.n);
+            assert(c.push(b).drop_last() =~= c);
+            if s.u.odd {
+                lemma_lsum_push(p, s.u.list, (s.u.hi as nat * 256 + b as nat) as u16);
+            }
+        } else if r.len() < w {
+            assert(vc_content(q, w, l16_run(w, l16_init(p), q).v.n) =~= vc_content(r, w, s.v.n));
+        }
+    }
+}
+
+/// A u16 vector body's theorem: the machine decides `rfc_u16_vec`, and its summaries are the list's folds.
+pub proof fn theorem_l16(p: LP, d: Seq<u8>, fl: nat, ce: nat)
+    requires
+        1 <= len_width(ce) <= 2,
+    ensures
+        l16_result(fl, ce, l16_run(len_width(ce), l16_init(p), d)) == rfc_u16_vec(d, fl, ce),
+        l16_run(len_width(ce), l16_init(p), d).p == p,
+        l16_run(len_width(ce), l16_init(p), d).sm == lsum_fold(p, l16_run(len_width(ce), l16_init(p), d).u.list),
+{
+    let w = len_width(ce);
+    lemma_l16_inv(w, p, d);
+    let s = l16_run(w, l16_init(p), d);
+    theorem_vc(s.v, d, fl, ce);
+    if vc_done(s.v, w) {
+        theorem_u16(vc_content(d, w, s.v.n));
+    }
+}
+
+pub proof fn theorem_l16_run_concat(w: nat, s: L16S, a: Seq<u8>, b: Seq<u8>)
+    ensures
+        l16_run(w, l16_run(w, s, a), b) == l16_run(w, s, a + b),
+    decreases b.len(),
+{
+    hide(l16_step);
+    if b.len() == 0 {
+        assert(a + b =~= a);
+    } else {
+        theorem_l16_run_concat(w, s, a, b.drop_last());
+        assert((a + b).drop_last() =~= a + b.drop_last());
+    }
+}
+
+/// cookie: `opaque cookie<1..2^16-1>`, decided by the cursor alone.
+pub open spec fn ck_ok(v: Vc) -> bool {
+    vc_done(v, 2) && 1 <= v.n && v.n <= 0xffff
+}
+
+pub proof fn theorem_ck(d: Seq<u8>)
+    ensures
+        ck_ok(vc_run(vc_init(), d, 2)) == rfc_cookie_ok(d),
+{
+    lemma_vc_inv(d, 2);
+    theorem_vc(vc_run(vc_init(), d, 2), d, 1, 0xffff);
+}
+
+/// psk_key_exchange_modes: `PskKeyExchangeMode ke_modes<1..255>`, the cursor and the content.
+pub struct PmS {
+    pub v: Vc,
+    pub raw: Seq<u8>,
+}
+
+pub open spec fn pm_init() -> PmS {
+    PmS { v: vc_init(), raw: seq![] }
+}
+
+pub open spec fn pm_step(s: PmS, b: u8) -> PmS {
+    PmS { v: vc_step(s.v, b, 1), raw: if vc_body(s.v, 1) { s.raw.push(b) } else { s.raw } }
+}
+
+pub open spec fn pm_run(s: PmS, q: Seq<u8>) -> PmS
+    decreases q.len(),
+{
+    if q.len() == 0 {
+        s
+    } else {
+        pm_step(pm_run(s, q.drop_last()), q.last())
+    }
+}
+
+pub open spec fn pm_result(s: PmS) -> Option<Seq<u8>> {
+    if vc_done(s.v, 1) && 1 <= s.v.n && s.v.n <= 255 {
+        Some(s.raw)
+    } else {
+        None
+    }
+}
+
+proof fn lemma_pm_inv(q: Seq<u8>)
+    ensures
+        vc_inv(pm_run(pm_init(), q).v, q, 1),
+        pm_run(pm_init(), q).raw == vc_content(q, 1, pm_run(pm_init(), q).v.n),
+    decreases q.len(),
+{
+    if q.len() > 0 {
+        let r = q.drop_last();
+        let b = q.last();
+        lemma_pm_inv(r);
+        let s = pm_run(pm_init(), r);
+        lemma_vc_step(s.v, r, b, 1);
+        assert(r.push(b) =~= q);
+        if !vc_body(s.v, 1) && r.len() < 1 {
+            assert(vc_content(q, 1, pm_run(pm_init(), q).v.n) =~= vc_content(r, 1, s.v.n));
+        }
+    }
+}
+
+pub proof fn theorem_pm(d: Seq<u8>)
+    ensures
+        pm_result(pm_run(pm_init(), d)) == rfc_psk_modes(d),
+{
+    lemma_pm_inv(d);
+    theorem_vc(pm_run(pm_init(), d).v, d, 1, 255);
+}
+
+pub proof fn theorem_pm_run_concat(s: PmS, a: Seq<u8>, b: Seq<u8>)
+    ensures
+        pm_run(pm_run(s, a), b) == pm_run(s, a + b),
+    decreases b.len(),
+{
+    if b.len() == 0 {
+        assert(a + b =~= a);
+    } else {
+        theorem_pm_run_concat(s, a, b.drop_last());
+        assert((a + b).drop_last() =~= a + b.drop_last());
+    }
+}
+
+/// early_data: any byte at all fails (`rfc_early_data_ok` is an empty body).
+pub open spec fn ed_run(s: bool, q: Seq<u8>) -> bool
+    decreases q.len(),
+{
+    if q.len() == 0 {
+        s
+    } else {
+        true
+    }
+}
+
+pub proof fn theorem_ed(d: Seq<u8>)
+    ensures
+        !ed_run(false, d) == rfc_early_data_ok(d),
+{
+}
+
+/// quic_transport_parameters: its bytes (O2) and the compare against CH1's.
+pub struct TpB {
+    pub raw: Seq<u8>,
+    pub rf: Seq<u8>,
+    pub cm: Cm,
+}
+
+pub open spec fn tp_init(rf: Seq<u8>) -> TpB {
+    TpB { raw: seq![], rf, cm: cm_init() }
+}
+
+pub open spec fn tp_step(s: TpB, b: u8) -> TpB {
+    TpB { raw: s.raw.push(b), cm: cm_add(s.rf, s.cm, b), ..s }
+}
+
+pub open spec fn tp_run(s: TpB, q: Seq<u8>) -> TpB
+    decreases q.len(),
+{
+    if q.len() == 0 {
+        s
+    } else {
+        tp_step(tp_run(s, q.drop_last()), q.last())
+    }
+}
+
+pub proof fn theorem_tp(rf: Seq<u8>, q: Seq<u8>)
+    ensures
+        tp_run(tp_init(rf), q) == (TpB { raw: q, rf, cm: cm_fold(rf, q) }),
+    decreases q.len(),
+{
+    if q.len() == 0 {
+        assert(q =~= Seq::<u8>::empty());
+    } else {
+        theorem_tp(rf, q.drop_last());
+        assert(q.drop_last().push(q.last()) =~= q);
+    }
+}
+
+// ---- the entry-list machine: `opaque<fl..ce>` entries, each followed by `tr` bytes ----
+
+/// The grammar: the entry bounds, the bytes after each entry, and the entry the hit bit looks for.
+pub struct VP {
+    pub fl: nat,
+    pub ce: nat,
+    pub tr: nat,
+    pub tg: Seq<u8>,
+}
+
+/// `rfc_vecs_ok`'s recursion, returning the entries.
+pub open spec fn vl_spec(b: Seq<u8>, p: VP) -> Option<Seq<Seq<u8>>>
+    decreases b.len(),
+{
+    if b.len() == 0 {
+        Some(seq![])
+    } else {
+        match rfc_vec(b, p.fl, p.ce) {
+            None => None,
+            Some((x, rest)) => if rest.len() >= p.tr {
+                match vl_spec(rest.skip(p.tr as int), p) {
+                    None => None,
+                    Some(t) => Some(seq![x] + t),
+                }
+            } else {
+                None
+            },
+        }
+    }
+}
+
+pub proof fn lemma_vl_spec_ok(b: Seq<u8>, p: VP)
+    ensures
+        (vl_spec(b, p) is Some) == rfc_vecs_ok(b, p.fl, p.ce, p.tr),
+    decreases b.len(),
+{
+    if b.len() > 0 {
+        if let Some((x, rest)) = rfc_vec(b, p.fl, p.ce) {
+            if rest.len() >= p.tr {
+                lemma_vl_spec_ok(rest.skip(p.tr as int), p);
+            }
+        }
+    }
+}
+
+pub proof fn lemma_vl_spec_list(b: Seq<u8>, p: VP)
+    requires
+        p.tr == 0,
+    ensures
+        vl_spec(b, p) == rfc_vec_list(b, p.fl, p.ce),
+    decreases b.len(),
+{
+    if b.len() > 0 {
+        if let Some((x, rest)) = rfc_vec(b, p.fl, p.ce) {
+            assert(rest.skip(0) =~= rest);
+            lemma_vl_spec_list(rest, p);
+        }
+    }
+}
+
+/// The entry cursor, the current entry (ghost payload), the entries so far (ghost payload), the hit bit, `d`
+/// (ghost) where the current entry starts, and `bad` (skip mode: a length out of range, decided at the length).
+pub struct VlL {
+    pub v: Vc,
+    pub nm: Seq<u8>,
+    pub list: Seq<Seq<u8>>,
+    pub hit: bool,
+    pub d: nat,
+    pub bad: bool,
+}
+
+pub open spec fn vl_init() -> VlL {
+    VlL { v: vc_init(), nm: seq![], list: seq![], hit: false, d: 0, bad: false }
+}
+
+pub open spec fn vl_step(p: VP, s: VlL, b: u8) -> VlL {
+    if s.bad {
+        s
+    } else {
+        let w = len_width(p.ce);
+        let v2 = vc_step(s.v, b, w);
+        let nm2 = if vc_body(s.v, w) { s.nm.push(b) } else { s.nm };
+        if v2.k == w && !(p.fl <= v2.n && v2.n <= p.ce) {
+            VlL { bad: true, ..s }
+        } else if v2.k >= w && v2.k == w + v2.n + p.tr {
+            VlL {
+                v: vc_init(),
+                nm: seq![],
+                list: s.list.push(nm2),
+                hit: s.hit || nm2 == p.tg,
+                d: s.d + v2.k,
+                bad: false,
+            }
+        } else {
+            VlL { v: v2, nm: nm2, ..s }
+        }
+    }
+}
+
+pub open spec fn vl_run(p: VP, s: VlL, q: Seq<u8>) -> VlL
+    decreases q.len(),
+{
+    if q.len() == 0 {
+        s
+    } else {
+        vl_step(p, vl_run(p, s, q.drop_last()), q.last())
+    }
+}
+
+pub open spec fn vl_ok(s: VlL) -> bool {
+    !s.bad && s.v.k == 0
+}
+
+#[verifier::opaque]
+pub open spec fn vl_inv(p: VP, s: VlL, q: Seq<u8>) -> bool {
+    let w = len_width(p.ce);
+    let r = q.skip(s.d as int);
+    &&& s.d <= q.len()
+    &&& vl_spec(q.take(s.d as int), p) == Some(s.list)
+    &&& s.hit == s.list.contains(p.tg)
+    &&& !s.bad ==> {
+        &&& vc_inv(s.v, r, w)
+        &&& !(s.v.k >= w && s.v.k >= w + s.v.n + p.tr)
+        &&& s.v.k >= w ==> p.fl <= s.v.n && s.v.n <= p.ce
+        &&& s.nm == vc_content(r, w, s.v.n)
+    }
+    &&& s.bad ==> r.len() >= w && !(p.fl <= be(r, w) && be(r, w) <= p.ce)
+}
+
+pub proof fn lemma_vl_append(a: Seq<u8>, t: Seq<u8>, p: VP)
+    requires
+        vl_spec(a, p) is Some,
+    ensures
+        vl_spec(a + t, p) == (match vl_spec(t, p) {
+            None => None,
+            Some(lt) => Some(vl_spec(a, p)->Some_0 + lt),
+        }),
+    decreases a.len(),
+{
+    if a.len() == 0 {
+        assert(a + t =~= t);
+        if let Some(lt) = vl_spec(t, p) {
+            assert(vl_spec(a, p)->Some_0 + lt =~= lt);
+        }
+    } else {
+        let (x, rest) = rfc_vec(a, p.fl, p.ce)->Some_0;
+        lemma_vec_append(a, t, p.fl, p.ce);
+        assert((rest + t).skip(p.tr as int) =~= rest.skip(p.tr as int) + t);
+        lemma_vl_append(rest.skip(p.tr as int), t, p);
+        if let Some(lt) = vl_spec(t, p) {
+            let tl = vl_spec(rest.skip(p.tr as int), p)->Some_0;
+            assert(seq![x] + (tl + lt) =~= (seq![x] + tl) + lt);
+        }
+    }
+}
+
+/// One whole entry.
+proof fn lemma_vl_one(p: VP, v: Vc, r: Seq<u8>)
+    requires
+        vc_inv(v, r, len_width(p.ce)),
+        v.k >= len_width(p.ce),
+        v.k == len_width(p.ce) + v.n + p.tr,
+        p.fl <= v.n <= p.ce,
+    ensures
+        vl_spec(r, p) == Some(seq![vc_content(r, len_width(p.ce), v.n)]),
+{
+    let w = len_width(p.ce);
+    let x = r.subrange(w as int, (w + v.n) as int);
+    let rest = r.skip((w + v.n) as int);
+    assert(rfc_vec(r, p.fl, p.ce) == Some((x, rest)));
+    assert(rest.skip(p.tr as int) =~= Seq::<u8>::empty());
+    assert(vl_spec(rest.skip(p.tr as int), p) == Some(Seq::<Seq<u8>>::empty()));
+    assert(seq![x] + Seq::<Seq<u8>>::empty() =~= seq![x]);
+}
+
+proof fn lemma_vl_step_bad(p: VP, s: VlL, q: Seq<u8>, b: u8)
+    requires
+        vl_inv(p, s, q),
+        s.bad,
+    ensures
+        vl_inv(p, vl_step(p, s, b), q.push(b)),
+{
+    reveal(vl_inv);
+    let w = len_width(p.ce);
+    let q2 = q.push(b);
+    let r = q.skip(s.d as int);
+    assert(q2.take(s.d as int) =~= q.take(s.d as int));
+    assert(q2.skip(s.d as int) =~= r.push(b));
+    assert(forall|j: int| 0 <= j < r.len() ==> #[trigger] r.push(b)[j] == r[j]);
+    assert(be(r.push(b), w) == be(r, w));
+}
+
+/// A completed entry extends the parsed list.
+proof fn lemma_vl_done_list(p: VP, q: Seq<u8>, d: nat, v2: Vc, b: u8)
+    requires
+        d <= q.len(),
+        vl_spec(q.take(d as int), p) is Some,
+        vc_inv(v2, q.skip(d as int).push(b), len_width(p.ce)),
+        v2.k >= len_width(p.ce),
+        v2.k == len_width(p.ce) + v2.n + p.tr,
+        p.fl <= v2.n <= p.ce,
+    ensures
+        ({
+            let nm = vc_content(q.skip(d as int).push(b), len_width(p.ce), v2.n);
+            &&& d + v2.k == q.len() + 1
+            &&& vl_spec(q.push(b), p) == Some(vl_spec(q.take(d as int), p)->Some_0.push(nm))
+        }),
+{
+    let w = len_width(p.ce);
+    let q2 = q.push(b);
+    let r2 = q.skip(d as int).push(b);
+    let l = vl_spec(q.take(d as int), p)->Some_0;
+    lemma_vl_one(p, v2, r2);
+    lemma_vl_append(q.take(d as int), r2, p);
+    assert(q.take(d as int) + r2 =~= q2);
+    let nm = vc_content(r2, w, v2.n);
+    assert(l + seq![nm] =~= l.push(nm));
+}
+
+/// The invariant at an entry boundary.
+proof fn lemma_vl_idle(p: VP, t: VlL, q: Seq<u8>)
+    requires
+        t.v == vc_init(),
+        t.nm == Seq::<u8>::empty(),
+        t.d == q.len(),
+        !t.bad,
+        vl_spec(q, p) == Some(t.list),
+        t.hit == t.list.contains(p.tg),
+    ensures
+        vl_inv(p, t, q),
+{
+    reveal(vl_inv);
+    assert(q.take(q.len() as int) =~= q);
+    assert(q.skip(q.len() as int) =~= Seq::<u8>::empty());
+}
+
+proof fn lemma_vl_step_done(p: VP, s: VlL, q: Seq<u8>, b: u8)
+    requires
+        vl_inv(p, s, q),
+        !s.bad,
+        !(vc_step(s.v, b, len_width(p.ce)).k == len_width(p.ce) && !(p.fl <= vc_step(s.v, b, len_width(p.ce)).n
+            && vc_step(s.v, b, len_width(p.ce)).n <= p.ce)),
+        vc_step(s.v, b, len_width(p.ce)).k >= len_width(p.ce),
+        vc_step(s.v, b, len_width(p.ce)).k == len_width(p.ce) + vc_step(s.v, b, len_width(p.ce)).n + p.tr,
+    ensures
+        vl_inv(p, vl_step(p, s, b), q.push(b)),
+{
+    reveal(vl_inv);
+    let w = len_width(p.ce);
+    let r = q.skip(s.d as int);
+    let v2 = vc_step(s.v, b, w);
+    lemma_vc_step(s.v, r, b, w);
+    let c = vc_content(r, w, s.v.n);
+    let nm2 = if vc_body(s.v, w) { s.nm.push(b) } else { s.nm };
+    if vc_body(s.v, w) {
+        assert(c.push(b).drop_last() =~= c);
+    } else {
+        assert(vc_content(r.push(b), w, v2.n) =~= c);
+    }
+    lemma_vl_done_list(p, q, s.d, v2, b);
+    assert(nm2 == vc_content(r.push(b), w, v2.n));
+    lemma_contains_push(s.list, nm2, p.tg);
+    lemma_vl_idle(p, vl_step(p, s, b), q.push(b));
+}
+
+proof fn lemma_vl_step_more(p: VP, s: VlL, q: Seq<u8>, b: u8)
+    requires
+        vl_inv(p, s, q),
+        !s.bad,
+        !(vc_step(s.v, b, len_width(p.ce)).k == len_width(p.ce) && !(p.fl <= vc_step(s.v, b, len_width(p.ce)).n
+            && vc_step(s.v, b, len_width(p.ce)).n <= p.ce)),
+        !(vc_step(s.v, b, len_width(p.ce)).k >= len_width(p.ce) && vc_step(s.v, b, len_width(p.ce)).k
+            == len_width(p.ce) + vc_step(s.v, b, len_width(p.ce)).n + p.tr),
+    ensures
+        vl_inv(p, vl_step(p, s, b), q.push(b)),
+{
+    reveal(vl_inv);
+    let w = len_width(p.ce);
+    let q2 = q.push(b);
+    let r = q.skip(s.d as int);
+    let v2 = vc_step(s.v, b, w);
+    assert(q2.take(s.d as int) =~= q.take(s.d as int));
+    assert(q2.skip(s.d as int) =~= r.push(b));
+    lemma_vc_step(s.v, r, b, w);
+    let c = vc_content(r, w, s.v.n);
+    if vc_body(s.v, w) {
+        assert(c.push(b).drop_last() =~= c);
+    } else {
+        assert(vc_content(r.push(b), w, v2.n) =~= c);
+    }
+}
+
+proof fn lemma_vl_step_tobad(p: VP, s: VlL, q: Seq<u8>, b: u8)
+    requires
+        vl_inv(p, s, q),
+        !s.bad,
+        vc_step(s.v, b, len_width(p.ce)).k == len_width(p.ce) && !(p.fl <= vc_step(s.v, b, len_width(p.ce)).n
+            && vc_step(s.v, b, len_width(p.ce)).n <= p.ce),
+    ensures
+        vl_inv(p, vl_step(p, s, b), q.push(b)),
+{
+    reveal(vl_inv);
+    let w = len_width(p.ce);
+    let q2 = q.push(b);
+    let r = q.skip(s.d as int);
+    assert(q2.take(s.d as int) =~= q.take(s.d as int));
+    assert(q2.skip(s.d as int) =~= r.push(b));
+    lemma_vc_step(s.v, r, b, w);
+}
+
+proof fn lemma_vl_step(p: VP, s: VlL, q: Seq<u8>, b: u8)
+    requires
+        vl_inv(p, s, q),
+    ensures
+        vl_inv(p, vl_step(p, s, b), q.push(b)),
+{
+    let w = len_width(p.ce);
+    let v2 = vc_step(s.v, b, w);
+    if s.bad {
+        lemma_vl_step_bad(p, s, q, b);
+    } else if v2.k == w && !(p.fl <= v2.n && v2.n <= p.ce) {
+        lemma_vl_step_tobad(p, s, q, b);
+    } else if v2.k >= w && v2.k == w + v2.n + p.tr {
+        lemma_vl_step_done(p, s, q, b);
+    } else {
+        lemma_vl_step_more(p, s, q, b);
+    }
+}
+
+proof fn lemma_vl_inv(p: VP, q: Seq<u8>)
+    ensures
+        vl_inv(p, vl_run(p, vl_init(), q), q),
+    decreases q.len(),
+{
+    if q.len() == 0 {
+        reveal(vl_inv);
+        assert(q.take(0) =~= Seq::<u8>::empty());
+        assert(q.skip(0) =~= q);
+    } else {
+        lemma_vl_inv(p, q.drop_last());
+        lemma_vl_step(p, vl_run(p, vl_init(), q.drop_last()), q.drop_last(), q.last());
+        assert(q.drop_last().push(q.last()) =~= q);
+    }
+}
+
+/// An entry cut short (its length, its content or its trailing bytes) does not parse.
+proof fn lemma_vl_cut(p: VP, v: Vc, r: Seq<u8>)
+    requires
+        vc_inv(v, r, len_width(p.ce)),
+        r.len() > 0,
+        !(v.k >= len_width(p.ce) && v.k >= len_width(p.ce) + v.n + p.tr),
+        v.k >= len_width(p.ce) ==> p.fl <= v.n <= p.ce,
+    ensures
+        vl_spec(r, p) is None,
+{
+    let w = len_width(p.ce);
+    if r.len() >= w {
+        assert(be(r, w) == v.n);
+    }
+}
+
+/// At the content's end the list machine decides `vl_spec`.
+proof fn lemma_vl_end(p: VP, s: VlL, c: Seq<u8>)
+    requires
+        vl_inv(p, s, c),
+    ensures
+        vl_spec(c, p) == (if vl_ok(s) {
+            Some(s.list)
+        } else {
+            None::<Seq<Seq<u8>>>
+        }),
+        s.hit == s.list.contains(p.tg),
+{
+    reveal(vl_inv);
+    let w = len_width(p.ce);
+    let r = c.skip(s.d as int);
+    assert(c.take(s.d as int) + r =~= c);
+    lemma_vl_append(c.take(s.d as int), r, p);
+    if vl_ok(s) {
+        assert(r =~= Seq::<u8>::empty());
+        assert(s.list + Seq::<Seq<u8>>::empty() =~= s.list);
+    } else if s.bad {
+        assert(rfc_vec(r, p.fl, p.ce) is None);
+    } else {
+        lemma_vl_cut(p, s.v, r);
+    }
+}
+
+pub proof fn theorem_vl_run_concat(p: VP, s: VlL, a: Seq<u8>, b: Seq<u8>)
+    ensures
+        vl_run(p, vl_run(p, s, a), b) == vl_run(p, s, a + b),
+    decreases b.len(),
+{
+    hide(vl_step);
+    if b.len() == 0 {
+        assert(a + b =~= a);
+    } else {
+        theorem_vl_run_concat(p, s, a, b.drop_last());
+        assert((a + b).drop_last() =~= a + b.drop_last());
+    }
+}
+
+/// An `<ofl..2^16-1>` vector holding an entry list: the cursor and the list machine on its content.
+pub struct Vls {
+    pub v: Vc,
+    pub l: VlL,
+}
+
+pub open spec fn vls_init() -> Vls {
+    Vls { v: vc_init(), l: vl_init() }
+}
+
+pub open spec fn vls_step(p: VP, s: Vls, b: u8) -> Vls {
+    Vls { v: vc_step(s.v, b, 2), l: if vc_body(s.v, 2) { vl_step(p, s.l, b) } else { s.l } }
+}
+
+pub open spec fn vls_run(p: VP, s: Vls, q: Seq<u8>) -> Vls
+    decreases q.len(),
+{
+    if q.len() == 0 {
+        s
+    } else {
+        vls_step(p, vls_run(p, s, q.drop_last()), q.last())
+    }
+}
+
+pub open spec fn vls_result(ofl: nat, s: Vls) -> Option<Seq<Seq<u8>>> {
+    if vc_done(s.v, 2) && ofl <= s.v.n && s.v.n <= 0xffff && vl_ok(s.l) {
+        Some(s.l.list)
+    } else {
+        None
+    }
+}
+
+proof fn lemma_vls_inv(p: VP, q: Seq<u8>)
+    ensures
+        vc_inv(vls_run(p, vls_init(), q).v, q, 2),
+        vls_run(p, vls_init(), q).l == vl_run(p, vl_init(), vc_content(q, 2, vls_run(p, vls_init(), q).v.n)),
+    decreases q.len(),
+{
+    if q.len() > 0 {
+        let r = q.drop_last();
+        let b = q.last();
+        lemma_vls_inv(p, r);
+        let s = vls_run(p, vls_init(), r);
+        lemma_vc_step(s.v, r, b, 2);
+        assert(r.push(b) =~= q);
+        if vc_body(s.v, 2) {
+            let c = vc_content(r, 2, s.v.n);
+            assert(c.push(b).drop_last() =~= c);
+        } else if r.len() < 2 {
+            assert(vc_content(q, 2, vls_run(p, vls_init(), q).v.n) =~= vc_content(r, 2, s.v.n));
+        }
+    }
+}
+
+/// The vector decides `rfc_vec_exact` then `vl_spec` on its content, and the hit bit is the list's `contains`.
+pub proof fn theorem_vls(p: VP, ofl: nat, d: Seq<u8>)
+    requires
+        ofl <= 0xffff,
+    ensures
+        vls_result(ofl, vls_run(p, vls_init(), d)) == (match rfc_vec_exact(d, ofl, 0xffff) {
+            Some(c) => vl_spec(c, p),
+            None => None,
+        }),
+        vls_run(p, vls_init(), d).l.hit == vls_run(p, vls_init(), d).l.list.contains(p.tg),
+{
+    lemma_vls_inv(p, d);
+    let s = vls_run(p, vls_init(), d);
+    let c = vc_content(d, 2, s.v.n);
+    theorem_vc(s.v, d, ofl, 0xffff);
+    lemma_vl_inv(p, c);
+    lemma_vl_end(p, s.l, c);
+}
+
+pub proof fn theorem_vls_run_concat(p: VP, s: Vls, a: Seq<u8>, b: Seq<u8>)
+    ensures
+        vls_run(p, vls_run(p, s, a), b) == vls_run(p, s, a + b),
+    decreases b.len(),
+{
+    hide(vls_step);
+    if b.len() == 0 {
+        assert(a + b =~= a);
+    } else {
+        theorem_vls_run_concat(p, s, a, b.drop_last());
+        assert((a + b).drop_last() =~= a + b.drop_last());
+    }
+}
+
+// ---- alpn: `ProtocolName protocol_name_list<2..2^16-1>`, names `opaque<1..2^8-1>` ----
+
+pub open spec fn al_p() -> VP {
+    VP { fl: 1, ce: 255, tr: 0, tg: H3_ALPN@ }
+}
+
+/// The list machine, and the compare of the raw body against CH1's encoded list.
+pub struct AlS {
+    pub l: Vls,
+    pub rf: Seq<u8>,
+    pub cm: Cm,
+}
+
+pub open spec fn al_init(rf: Seq<u8>) -> AlS {
+    AlS { l: vls_init(), rf, cm: cm_init() }
+}
+
+pub open spec fn al_step(s: AlS, b: u8) -> AlS {
+    AlS { l: vls_step(al_p(), s.l, b), cm: cm_add(s.rf, s.cm, b), ..s }
+}
+
+pub open spec fn al_run(s: AlS, q: Seq<u8>) -> AlS
+    decreases q.len(),
+{
+    if q.len() == 0 {
+        s
+    } else {
+        al_step(al_run(s, q.drop_last()), q.last())
+    }
+}
+
+pub open spec fn al_result(s: AlS) -> Option<Seq<Seq<u8>>> {
+    vls_result(2, s.l)
+}
+
+proof fn lemma_al_run(rf: Seq<u8>, q: Seq<u8>)
+    ensures
+        al_run(al_init(rf), q) == (AlS { l: vls_run(al_p(), vls_init(), q), rf, cm: cm_fold(rf, q) }),
+    decreases q.len(),
+{
+    if q.len() > 0 {
+        lemma_al_run(rf, q.drop_last());
+    }
+}
+
+/// alpn's theorem: the machine decides `rfc_alpn`; the h3 bit is the list's `contains`; the compare is the raw one.
+pub proof fn theorem_al(rf: Seq<u8>, d: Seq<u8>)
+    ensures
+        al_result(al_run(al_init(rf), d)) == rfc_alpn(d),
+        al_run(al_init(rf), d).cm == cm_fold(rf, d),
+        al_run(al_init(rf), d).rf == rf,
+        al_run(al_init(rf), d).l.l.hit == al_run(al_init(rf), d).l.l.list.contains(H3_ALPN@),
+{
+    lemma_al_run(rf, d);
+    theorem_vls(al_p(), 2, d);
+    if let Some(c) = rfc_vec_exact(d, 2, 0xffff) {
+        lemma_vl_spec_list(c, al_p());
+    }
+}
+
+pub proof fn theorem_al_run_concat(s: AlS, a: Seq<u8>, b: Seq<u8>)
+    ensures
+        al_run(al_run(s, a), b) == al_run(s, a + b),
+    decreases b.len(),
+{
+    hide(al_step);
+    if b.len() == 0 {
+        assert(a + b =~= a);
+    } else {
+        theorem_al_run_concat(s, a, b.drop_last());
+        assert((a + b).drop_last() =~= a + b.drop_last());
+    }
+}
+
+/// An alpn body's encoding (the list's canonical bytes).
+pub open spec fn names_bytes(l: Seq<Seq<u8>>) -> Seq<u8>
+    decreases l.len(),
+{
+    if l.len() == 0 {
+        seq![]
+    } else {
+        spec_vec_bytes(255, l[0]) + names_bytes(l.skip(1))
+    }
+}
+
+pub open spec fn alpn_bytes(l: Seq<Seq<u8>>) -> Seq<u8> {
+    spec_vec_bytes(0xffff, names_bytes(l))
+}
+
+proof fn lemma_names_canonical(b: Seq<u8>)
+    ensures
+        rfc_vec_list(b, 1, 255) matches Some(l) ==> names_bytes(l) == b,
+    decreases b.len(),
+{
+    if let Some(l) = rfc_vec_list(b, 1, 255) {
+        if b.len() > 0 {
+            let (x, rest) = rfc_vec(b, 1, 255)->Some_0;
+            lemma_names_canonical(rest);
+            lemma_vec_canonical(b, 1, 255, x, rest);
+            assert(l.skip(1) =~= rfc_vec_list(rest, 1, 255)->Some_0);
+            assert(l[0] == x);
+        } else {
+            assert(l =~= Seq::<Seq<u8>>::empty());
+        }
+    }
+}
+
+/// A parsed alpn body is exactly its list's canonical encoding (P4: equal bytes iff equal lists).
+pub proof fn lemma_alpn_canonical(d: Seq<u8>)
+    ensures
+        rfc_alpn(d) matches Some(l) ==> alpn_bytes(l) == d,
+{
+    if let Some(l) = rfc_alpn(d) {
+        let c = rfc_vec_exact(d, 2, 0xffff)->Some_0;
+        let (x, rest) = rfc_vec(d, 2, 0xffff)->Some_0;
+        lemma_vec_canonical(d, 2, 0xffff, x, rest);
+        lemma_names_canonical(c);
+        assert(d =~= spec_vec_bytes(0xffff, c) + Seq::<u8>::empty());
+    }
+}
+
+// ---- pre_shared_key: `PskIdentity identities<7..2^16-1>` (each `opaque<1..2^16-1>` then a uint32), then
+// `PskBinderEntry binders<33..2^16-1>` (each `opaque<32..255>`) to the body's end ----
+
+pub open spec fn ids_p() -> VP {
+    VP { fl: 1, ce: 0xffff, tr: 4, tg: seq![] }
+}
+
+pub open spec fn bn_p() -> VP {
+    VP { fl: 32, ce: 255, tr: 0, tg: seq![] }
+}
+
+/// The identities cursor and list machine, then the binders vector.
+pub struct PkS {
+    pub v: Vc,
+    pub ids: VlL,
+    pub bn: Vls,
+}
+
+pub open spec fn pk_init() -> PkS {
+    PkS { v: vc_init(), ids: vl_init(), bn: vls_init() }
+}
+
+/// The identities vector is complete before this byte.
+pub open spec fn pk_past(v: Vc) -> bool {
+    v.k >= 2 && v.k >= 2 + v.n
+}
+
+pub open spec fn pk_step(s: PkS, b: u8) -> PkS {
+    PkS {
+        v: vc_step(s.v, b, 2),
+        ids: if vc_body(s.v, 2) { vl_step(ids_p(), s.ids, b) } else { s.ids },
+        bn: if pk_past(s.v) { vls_step(bn_p(), s.bn, b) } else { s.bn },
+    }
+}
+
+pub open spec fn pk_run(s: PkS, q: Seq<u8>) -> PkS
+    decreases q.len(),
+{
+    if q.len() == 0 {
+        s
+    } else {
+        pk_step(pk_run(s, q.drop_last()), q.last())
+    }
+}
+
+pub open spec fn pk_ok(s: PkS) -> bool {
+    pk_past(s.v) && 7 <= s.v.n && s.v.n <= 0xffff && vl_ok(s.ids) && vls_result(33, s.bn) is Some
+}
+
+pub open spec fn pk_inv(s: PkS, q: Seq<u8>) -> bool {
+    &&& vc_inv(s.v, q, 2)
+    &&& s.ids == vl_run(ids_p(), vl_init(), vc_content(q, 2, s.v.n))
+    &&& s.bn == (if q.len() >= 2 && q.len() >= 2 + s.v.n {
+        vls_run(bn_p(), vls_init(), q.skip((2 + s.v.n) as int))
+    } else {
+        vls_init()
+    })
+}
+
+proof fn lemma_pk_step_ids(s: PkS, r: Seq<u8>, b: u8)
+    requires
+        vc_inv(s.v, r, 2),
+        s.ids == vl_run(ids_p(), vl_init(), vc_content(r, 2, s.v.n)),
+    ensures
+        vc_inv(pk_step(s, b).v, r.push(b), 2),
+        pk_step(s, b).ids == vl_run(ids_p(), vl_init(), vc_content(r.push(b), 2, pk_step(s, b).v.n)),
+{
+    lemma_vc_step(s.v, r, b, 2);
+    if vc_body(s.v, 2) {
+        let c = vc_content(r, 2, s.v.n);
+        assert(c.push(b).drop_last() =~= c);
+    } else if r.len() < 2 {
+        assert(vc_content(r.push(b), 2, pk_step(s, b).v.n) =~= vc_content(r, 2, s.v.n));
+    }
+}
+
+proof fn lemma_pk_step_bn(s: PkS, r: Seq<u8>, b: u8)
+    requires
+        vc_inv(s.v, r, 2),
+        s.bn == (if r.len() >= 2 && r.len() >= 2 + s.v.n {
+            vls_run(bn_p(), vls_init(), r.skip((2 + s.v.n) as int))
+        } else {
+            vls_init()
+        }),
+    ensures
+        ({
+            let q = r.push(b);
+            let t = pk_step(s, b);
+            t.bn == (if q.len() >= 2 && q.len() >= 2 + t.v.n {
+                vls_run(bn_p(), vls_init(), q.skip((2 + t.v.n) as int))
+            } else {
+                vls_init()
+            })
+        }),
+{
+    let q = r.push(b);
+    let t = pk_step(s, b);
+    lemma_vc_step(s.v, r, b, 2);
+    if pk_past(s.v) {
+        let k = 2 + s.v.n;
+        assert(q.skip(k as int).drop_last() =~= r.skip(k as int));
+        assert(q.skip(k as int).last() == b);
+    } else if q.len() >= 2 && q.len() >= 2 + t.v.n {
+        assert(q.skip((2 + t.v.n) as int) =~= Seq::<u8>::empty());
+    }
+}
+
+proof fn lemma_pk_inv(q: Seq<u8>)
+    ensures
+        pk_inv(pk_run(pk_init(), q), q),
+    decreases q.len(),
+{
+    if q.len() > 0 {
+        let r = q.drop_last();
+        lemma_pk_inv(r);
+        lemma_pk_step_ids(pk_run(pk_init(), r), r, q.last());
+        lemma_pk_step_bn(pk_run(pk_init(), r), r, q.last());
+        assert(r.push(q.last()) =~= q);
+    }
+}
+
+/// pre_shared_key's theorem: the machine decides `rfc_offered_psks_ok`.
+pub proof fn theorem_pk(d: Seq<u8>)
+    ensures
+        pk_ok(pk_run(pk_init(), d)) == rfc_offered_psks_ok(d),
+{
+    lemma_pk_inv(d);
+    let s = pk_run(pk_init(), d);
+    if d.len() >= 2 {
+        let n = be(d, 2);
+        if 7 <= n && 2 + n <= d.len() {
+            let ids = d.subrange(2, (2 + n) as int);
+            let rest = d.skip((2 + n) as int);
+            assert(vc_content(d, 2, s.v.n) == ids);
+            lemma_vl_inv(ids_p(), ids);
+            lemma_vl_end(ids_p(), s.ids, ids);
+            lemma_vl_spec_ok(ids, ids_p());
+            theorem_vls(bn_p(), 33, rest);
+            if let Some(c) = rfc_vec_exact(rest, 33, 0xffff) {
+                lemma_vl_spec_ok(c, bn_p());
+            }
+        }
+    }
+}
+
+pub proof fn theorem_pk_run_concat(s: PkS, a: Seq<u8>, b: Seq<u8>)
+    ensures
+        pk_run(pk_run(s, a), b) == pk_run(s, a + b),
+    decreases b.len(),
+{
+    hide(pk_step);
+    if b.len() == 0 {
+        assert(a + b =~= a);
+    } else {
+        theorem_pk_run_concat(s, a, b.drop_last());
+        assert((a + b).drop_last() =~= a + b.drop_last());
+    }
+}
+
+// =============================================================================
 // Layer 2a: the entry cursor (an h-byte header, then an opaque<..2^16-1> vector)
 // =============================================================================
 
@@ -616,6 +1916,7 @@ pub proof fn theorem_ks_run_concat(s: KsS, a: Seq<u8>, b: Seq<u8>)
     ensures ks_run(ks_run(s, a), b) == ks_run(s, a + b),
     decreases b.len(),
 {
+    hide(ks_step);
     if b.len() == 0 { assert(a + b =~= a); } else {
         theorem_ks_run_concat(s, a, b.drop_last());
         assert((a + b).drop_last() =~= a + b.drop_last());
@@ -654,22 +1955,31 @@ pub proof fn lemma_first_secp(l: Seq<SpecKeyShare>)
 /// The list machine: the entry cursor (1-byte name_type), the current name (ghost payload), the host_name so far,
 /// `d` (ghost) where the current entry starts, and `bad` (skip mode: a second host_name, decided at its type
 /// byte, or an empty host_name).
-pub struct SnL { pub e: Ec, pub nm: Seq<u8>, pub host: Option<Seq<u8>>, pub d: nat, pub bad: bool }
+/// P4: `rf` is CH1's host_name and `hc` the compare of this list's host_name against it, byte by byte.
+pub struct SnL { pub e: Ec, pub nm: Seq<u8>, pub host: Option<Seq<u8>>, pub d: nat, pub bad: bool, pub rf: Seq<u8>, pub hc: Cm }
 
-pub open spec fn snl_init() -> SnL { SnL { e: ec_init(), nm: seq![], host: None, d: 0, bad: false } }
+pub open spec fn snl_init(rf: Seq<u8>) -> SnL { SnL { e: ec_init(), nm: seq![], host: None, d: 0, bad: false, rf, hc: cm_init() } }
+
+pub open spec fn host_or(h: Option<Seq<u8>>) -> Seq<u8> { match h { Some(x) => x, None => seq![] } }
+
+/// The host compare covers the host_name being read, else the host_name kept.
+pub open spec fn snl_hc_ok(s: SnL) -> bool {
+    s.hc == cm_fold(s.rf, if s.e.hv.k >= 1 && s.e.hv.n == 0 { s.nm } else { host_or(s.host) })
+}
 
 pub open spec fn snl_step(s: SnL, b: u8) -> SnL {
     if s.bad { s } else {
         let e2 = ec_step(s.e, b, 1);
         let nm2 = if ec_body(s.e, 1) { s.nm.push(b) } else { s.nm };
+        let hc2 = if ec_body(s.e, 1) && s.e.hv.n == 0 { cm_add(s.rf, s.hc, b) } else { s.hc };
         if s.e.hv.k == 0 && b == 0 && s.host is Some {
             SnL { bad: true, ..s }
         } else if e2.hv.k >= 1 && e2.hv.n == 0 && e2.lv.k == 2 && e2.lv.n < 1 {
             SnL { bad: true, ..s }
         } else if ec_done(e2, 1) {
-            SnL { e: ec_init(), nm: seq![], host: if e2.hv.n == 0 { Some(nm2) } else { s.host }, d: s.d + e2.hv.k, bad: false }
+            SnL { e: ec_init(), nm: seq![], host: if e2.hv.n == 0 { Some(nm2) } else { s.host }, d: s.d + e2.hv.k, bad: false, rf: s.rf, hc: hc2 }
         } else {
-            SnL { e: e2, nm: nm2, ..s }
+            SnL { e: e2, nm: nm2, hc: hc2, ..s }
         }
     }
 }
@@ -693,6 +2003,7 @@ pub open spec fn snl_inv(s: SnL, q: Seq<u8>) -> bool {
         &&& (s.e.hv.k >= 1 && s.e.hv.n == 0 && s.e.lv.k >= 2) ==> s.e.lv.n >= 1
         &&& (s.e.hv.k >= 1 && s.e.hv.n == 0) ==> s.host is None
         &&& s.nm == ec_content(s.e, r, 1)
+        &&& snl_hc_ok(s)
     }
     &&& s.bad ==> r.len() >= 1 && r[0] == 0 && (s.host is Some || (r.len() >= 3 && be(r.skip(1), 2) == 0))
 }
@@ -770,6 +2081,7 @@ proof fn lemma_snl_done_list(p: Seq<u8>, d: nat, e2: Ec, b: u8)
 /// The invariant at an entry boundary.
 proof fn lemma_snl_idle(t: SnL, q: Seq<u8>)
     requires t.e == ec_init(), t.nm == Seq::<u8>::empty(), t.d == q.len(), !t.bad, rfc_sn_list(q) == Some(t.host),
+        t.hc == cm_fold(t.rf, host_or(t.host)),
     ensures snl_inv(t, q),
 {
     reveal(snl_inv);
@@ -788,6 +2100,7 @@ proof fn lemma_snl_step_done(s: SnL, p: Seq<u8>, b: u8)
     let e2 = ec_step(s.e, b, 1);
     lemma_ec_step(s.e, r, b, 1);
     lemma_snl_done_list(p, s.d, e2, b);
+    if ec_body(s.e, 1) && s.e.hv.n == 0 { lemma_cm_push(s.rf, s.nm, b); }
     lemma_snl_idle(snl_step(s, b), p.push(b));
 }
 
@@ -805,6 +2118,7 @@ proof fn lemma_snl_step_more(s: SnL, p: Seq<u8>, b: u8)
     assert(q.skip(s.d as int) =~= r.push(b));
     lemma_ec_step(s.e, r, b, 1);
     if s.e.hv.k == 0 { assert(r.push(b)[0] == b); }
+    if ec_body(s.e, 1) && s.e.hv.n == 0 { lemma_cm_push(s.rf, s.nm, b); }
 }
 
 proof fn lemma_snl_step_tobad(s: SnL, p: Seq<u8>, b: u8)
@@ -836,8 +2150,8 @@ proof fn lemma_snl_step(s: SnL, p: Seq<u8>, b: u8)
     else { lemma_snl_step_more(s, p, b); }
 }
 
-proof fn lemma_snl_inv(q: Seq<u8>)
-    ensures snl_inv(snl_run(snl_init(), q), q),
+proof fn lemma_snl_inv(rf: Seq<u8>, q: Seq<u8>)
+    ensures snl_inv(snl_run(snl_init(rf), q), q), snl_run(snl_init(rf), q).rf == rf,
     decreases q.len(),
 {
     if q.len() == 0 {
@@ -845,8 +2159,8 @@ proof fn lemma_snl_inv(q: Seq<u8>)
         assert(q.take(0) =~= Seq::<u8>::empty());
         assert(q.skip(0) =~= q);
     } else {
-        lemma_snl_inv(q.drop_last());
-        lemma_snl_step(snl_run(snl_init(), q.drop_last()), q.drop_last(), q.last());
+        lemma_snl_inv(rf, q.drop_last());
+        lemma_snl_step(snl_run(snl_init(rf), q.drop_last()), q.drop_last(), q.last());
         assert(q.drop_last().push(q.last()) =~= q);
     }
 }
@@ -861,6 +2175,7 @@ proof fn lemma_snl_host_first(r: Seq<u8>)
 proof fn lemma_snl_end(s: SnL, c: Seq<u8>)
     requires snl_inv(s, c),
     ensures rfc_sn_list(c) == (if snl_ok(s) { Some(s.host) } else { None::<Option<Seq<u8>>> }),
+        !s.bad ==> snl_hc_ok(s),
 {
     reveal(snl_inv);
     let r = c.skip(s.d as int);
@@ -879,7 +2194,7 @@ proof fn lemma_snl_end(s: SnL, c: Seq<u8>)
 /// The server_name body: the server_name_list vector's cursor and the list machine on its content.
 pub struct SnS { pub v: Vc, pub l: SnL }
 
-pub open spec fn sn_init() -> SnS { SnS { v: vc_init(), l: snl_init() } }
+pub open spec fn sn_init(rf: Seq<u8>) -> SnS { SnS { v: vc_init(), l: snl_init(rf) } }
 
 pub open spec fn sn_step(s: SnS, b: u8) -> SnS {
     SnS { v: vc_step(s.v, b, 2), l: if vc_body(s.v, 2) { snl_step(s.l, b) } else { s.l } }
@@ -895,39 +2210,41 @@ pub open spec fn sn_result(s: SnS) -> Option<Option<Seq<u8>>> {
     if vc_done(s.v, 2) && s.v.n >= 1 && snl_ok(s.l) { Some(s.l.host) } else { None }
 }
 
-pub open spec fn sn_inv(s: SnS, q: Seq<u8>) -> bool {
-    vc_inv(s.v, q, 2) && s.l == snl_run(snl_init(), vc_content(q, 2, s.v.n))
+pub open spec fn sn_inv(rf: Seq<u8>, s: SnS, q: Seq<u8>) -> bool {
+    vc_inv(s.v, q, 2) && s.l == snl_run(snl_init(rf), vc_content(q, 2, s.v.n))
 }
 
-proof fn lemma_sn_inv(q: Seq<u8>)
-    ensures sn_inv(sn_run(sn_init(), q), q),
+proof fn lemma_sn_inv(rf: Seq<u8>, q: Seq<u8>)
+    ensures sn_inv(rf, sn_run(sn_init(rf), q), q),
     decreases q.len(),
 {
     if q.len() > 0 {
         let p = q.drop_last();
-        lemma_sn_inv(p);
-        let s = sn_run(sn_init(), p);
+        lemma_sn_inv(rf, p);
+        let s = sn_run(sn_init(rf), p);
         lemma_vc_step(s.v, p, q.last(), 2);
         assert(p.push(q.last()) =~= q);
         if vc_body(s.v, 2) {
             let c = vc_content(p, 2, s.v.n);
             assert(c.push(q.last()).drop_last() =~= c);
         } else if p.len() < 2 {
-            assert(vc_content(q, 2, sn_run(sn_init(), q).v.n) =~= vc_content(p, 2, s.v.n));
+            assert(vc_content(q, 2, sn_run(sn_init(rf), q).v.n) =~= vc_content(p, 2, s.v.n));
         }
     }
 }
 
-/// Step 2's server_name theorem: the machine decides `rfc_server_name`.
-pub proof fn theorem_sn(d: Seq<u8>)
-    ensures sn_result(sn_run(sn_init(), d)) == rfc_server_name(d),
+/// Step 2's server_name theorem: the machine decides `rfc_server_name`, and when it parses, the host compare
+/// (P4) is the compare of its host_name against `rf`.
+pub proof fn theorem_sn(rf: Seq<u8>, d: Seq<u8>)
+    ensures sn_result(sn_run(sn_init(rf), d)) == rfc_server_name(d),
+        sn_result(sn_run(sn_init(rf), d)) is Some ==> sn_run(sn_init(rf), d).l.hc == cm_fold(rf, host_or(sn_run(sn_init(rf), d).l.host)),
 {
-    lemma_sn_inv(d);
-    let s = sn_run(sn_init(), d);
+    lemma_sn_inv(rf, d);
+    let s = sn_run(sn_init(rf), d);
     theorem_vc(s.v, d, 1, 0xffff);
     if vc_done(s.v, 2) {
         let c = vc_content(d, 2, s.v.n);
-        lemma_snl_inv(c);
+        lemma_snl_inv(rf, c);
         lemma_snl_end(s.l, c);
     }
 }
@@ -936,6 +2253,7 @@ pub proof fn theorem_sn_run_concat(s: SnS, a: Seq<u8>, b: Seq<u8>)
     ensures sn_run(sn_run(s, a), b) == sn_run(s, a + b),
     decreases b.len(),
 {
+    hide(sn_step);
     if b.len() == 0 { assert(a + b =~= a); } else {
         theorem_sn_run_concat(s, a, b.drop_last());
         assert((a + b).drop_last() =~= a + b.drop_last());
@@ -943,59 +2261,80 @@ pub proof fn theorem_sn_run_concat(s: SnS, a: Seq<u8>, b: Seq<u8>)
 }
 
 // =============================================================================
-// Layer 3a: the body dispatch. key_share and server_name are the machines above; the nine others are
-// uninterpreted here and carry their theorems as the hypothesis `bodies_hyp` (Task 5 discharges it).
+// Layer 3a: the body dispatch, one machine per recognized extension, each started with what it compares or
+// looks up (CH1's field, the table)
 // =============================================================================
 
-/// The nine bodies' state (abstract in the spike).
-pub struct UB { pub raw: Seq<u8> }
-
-pub uninterp spec fn u_init(t: u16) -> UB;
-pub uninterp spec fn u_step(t: u16, s: UB, b: u8) -> UB;
-/// groups, signature_algorithms, supported_versions, signature_algorithms_cert.
-pub uninterp spec fn u_list16(t: u16, s: UB) -> Option<Seq<u16>>;
-/// supported_versions: TLS 1.3 offered (a bit, so step 5 reads no list).
-pub uninterp spec fn u_has13(s: UB) -> bool;
-pub uninterp spec fn u_alpn(s: UB) -> Option<Seq<Seq<u8>>>;
-/// pre_shared_key, early_data, cookie.
-pub uninterp spec fn u_ok(t: u16, s: UB) -> bool;
-pub uninterp spec fn u_modes(s: UB) -> Option<Seq<u8>>;
-
-pub open spec fn u_run(t: u16, s: UB, q: Seq<u8>) -> UB
-    decreases q.len(),
-{
-    if q.len() == 0 { s } else { u_step(t, u_run(t, s, q.drop_last()), q.last()) }
+pub enum BodyS {
+    Ks(KsS),
+    Sn(SnS),
+    /// supported_groups, signature_algorithms, signature_algorithms_cert, supported_versions.
+    L16(u16, L16S),
+    Al(AlS),
+    Pk(PkS),
+    /// early_data: a byte was seen.
+    Ed(bool),
+    Ck(Vc),
+    Pm(PmS),
+    Tp(TpB),
+    Skip,
 }
 
-pub open spec fn u_fin(t: u16, d: Seq<u8>) -> UB { u_run(t, u_init(t), d) }
-
-/// The nine body theorems Task 5 proves.
-pub open spec fn bodies_hyp() -> bool {
-    &&& forall|d: Seq<u8>| #[trigger] rfc_groups(d) == u_list16(EXT_SUPPORTED_GROUPS, u_fin(EXT_SUPPORTED_GROUPS, d))
-    &&& forall|d: Seq<u8>| #[trigger] rfc_sig_schemes(d) == u_list16(EXT_SIGNATURE_ALGORITHMS, u_fin(EXT_SIGNATURE_ALGORITHMS, d))
-        && rfc_sig_schemes(d) == u_list16(EXT_SIGNATURE_ALGORITHMS_CERT, u_fin(EXT_SIGNATURE_ALGORITHMS_CERT, d))
-    &&& forall|d: Seq<u8>| #[trigger] rfc_versions(d) == u_list16(EXT_SUPPORTED_VERSIONS, u_fin(EXT_SUPPORTED_VERSIONS, d))
-        && (rfc_versions(d) is Some ==> u_has13(u_fin(EXT_SUPPORTED_VERSIONS, d)) == rfc_versions(d)->Some_0.contains(TLS13))
-    &&& forall|d: Seq<u8>| #[trigger] rfc_alpn(d) == u_alpn(u_fin(EXT_ALPN, d))
-    &&& forall|d: Seq<u8>| #[trigger] rfc_offered_psks_ok(d) == u_ok(EXT_PRE_SHARED_KEY, u_fin(EXT_PRE_SHARED_KEY, d))
-    &&& forall|d: Seq<u8>| #[trigger] rfc_early_data_ok(d) == u_ok(EXT_EARLY_DATA, u_fin(EXT_EARLY_DATA, d))
-    &&& forall|d: Seq<u8>| #[trigger] rfc_cookie_ok(d) == u_ok(EXT_COOKIE, u_fin(EXT_COOKIE, d))
-    &&& forall|d: Seq<u8>| #[trigger] rfc_psk_modes(d) == u_modes(u_fin(EXT_PSK_KEY_EXCHANGE_MODES, d))
-}
-
-pub enum BodyS { Ks(KsS), Sn(SnS), U(u16, UB), Tp(Seq<u8>), Skip }
-
-pub open spec fn is_u9(t: u16) -> bool {
-    t == EXT_SUPPORTED_GROUPS || t == EXT_SIGNATURE_ALGORITHMS || t == EXT_ALPN || t == EXT_PRE_SHARED_KEY
-        || t == EXT_EARLY_DATA || t == EXT_SUPPORTED_VERSIONS || t == EXT_COOKIE || t == EXT_PSK_KEY_EXCHANGE_MODES
+pub open spec fn is_l16(t: u16) -> bool {
+    t == EXT_SUPPORTED_GROUPS || t == EXT_SIGNATURE_ALGORITHMS || t == EXT_SUPPORTED_VERSIONS
         || t == EXT_SIGNATURE_ALGORITHMS_CERT
+}
+
+pub open spec fn l16_ce(t: u16) -> nat {
+    if t == EXT_SUPPORTED_VERSIONS { 254 } else if t == EXT_SUPPORTED_GROUPS { 0xffff } else { 0xfffe }
+}
+
+pub open spec fn opt_or<T>(o: Option<Seq<T>>) -> Seq<T> {
+    match o { Some(x) => x, None => seq![] }
+}
+
+/// CH1's list a u16 body compares against.
+pub open spec fn l16_ref(env: ChEnv, t: u16) -> Seq<u16> {
+    match env.k {
+        None => seq![],
+        Some(v) => if t == EXT_SUPPORTED_VERSIONS { v.versions }
+            else if t == EXT_SUPPORTED_GROUPS { opt_or(v.groups) }
+            else if t == EXT_SIGNATURE_ALGORITHMS { v.sig_algs }
+            else { opt_or(v.sig_algs_cert) },
+    }
+}
+
+/// supported_versions looks for TLS 1.3, supported_groups for secp256r1, the scheme lists for the table.
+pub open spec fn l16_lp(env: ChEnv, t: u16) -> LP {
+    LP {
+        tgt: if t == EXT_SUPPORTED_VERSIONS { TLS13 } else { SECP256R1 },
+        d: if t == EXT_SIGNATURE_ALGORITHMS || t == EXT_SIGNATURE_ALGORITHMS_CERT { env.cfg.d } else { seq![] },
+        r: l16_ref(env, t),
+    }
+}
+
+pub open spec fn al_ref(env: ChEnv) -> Seq<u8> {
+    match env.k { Some(v) => match v.alpn { Some(l) => alpn_bytes(l), None => seq![] }, None => seq![] }
+}
+
+pub open spec fn sn_ref(env: ChEnv) -> Seq<u8> {
+    match env.k { Some(v) => host_or(v.server_name), None => seq![] }
+}
+
+pub open spec fn tp_ref(env: ChEnv) -> Seq<u8> {
+    match env.k { Some(v) => v.transport_params, None => seq![] }
 }
 
 pub open spec fn body_init(env: ChEnv, t: u16) -> BodyS {
     if t == EXT_KEY_SHARE { BodyS::Ks(ks_init()) }
-    else if t == EXT_SERVER_NAME { BodyS::Sn(sn_init()) }
-    else if t == EXT_QUIC_TRANSPORT_PARAMETERS { BodyS::Tp(seq![]) }
-    else if is_u9(t) { BodyS::U(t, u_init(t)) }
+    else if t == EXT_SERVER_NAME { BodyS::Sn(sn_init(sn_ref(env))) }
+    else if t == EXT_QUIC_TRANSPORT_PARAMETERS { BodyS::Tp(tp_init(tp_ref(env))) }
+    else if is_l16(t) { BodyS::L16(t, l16_init(l16_lp(env, t))) }
+    else if t == EXT_ALPN { BodyS::Al(al_init(al_ref(env))) }
+    else if t == EXT_PRE_SHARED_KEY { BodyS::Pk(pk_init()) }
+    else if t == EXT_EARLY_DATA { BodyS::Ed(false) }
+    else if t == EXT_COOKIE { BodyS::Ck(vc_init()) }
+    else if t == EXT_PSK_KEY_EXCHANGE_MODES { BodyS::Pm(pm_init()) }
     else { BodyS::Skip }
 }
 
@@ -1003,8 +2342,13 @@ pub open spec fn body_step(s: BodyS, b: u8) -> BodyS {
     match s {
         BodyS::Ks(k) => BodyS::Ks(ks_step(k, b)),
         BodyS::Sn(x) => BodyS::Sn(sn_step(x, b)),
-        BodyS::U(t, u) => BodyS::U(t, u_step(t, u, b)),
-        BodyS::Tp(r) => BodyS::Tp(r.push(b)),
+        BodyS::L16(t, u) => BodyS::L16(t, l16_step(len_width(l16_ce(t)), u, b)),
+        BodyS::Al(a) => BodyS::Al(al_step(a, b)),
+        BodyS::Pk(p) => BodyS::Pk(pk_step(p, b)),
+        BodyS::Ed(_) => BodyS::Ed(true),
+        BodyS::Ck(v) => BodyS::Ck(vc_step(v, b, 2)),
+        BodyS::Pm(m) => BodyS::Pm(pm_step(m, b)),
+        BodyS::Tp(r) => BodyS::Tp(tp_step(r, b)),
         BodyS::Skip => BodyS::Skip,
     }
 }
@@ -1020,17 +2364,19 @@ pub proof fn lemma_body_run(s: BodyS, q: Seq<u8>)
         body_run(s, q) == (match s {
             BodyS::Ks(k) => BodyS::Ks(ks_run(k, q)),
             BodyS::Sn(x) => BodyS::Sn(sn_run(x, q)),
-            BodyS::U(t, u) => BodyS::U(t, u_run(t, u, q)),
-            BodyS::Tp(r) => BodyS::Tp(r + q),
+            BodyS::L16(t, u) => BodyS::L16(t, l16_run(len_width(l16_ce(t)), u, q)),
+            BodyS::Al(a) => BodyS::Al(al_run(a, q)),
+            BodyS::Pk(p) => BodyS::Pk(pk_run(p, q)),
+            BodyS::Ed(e) => BodyS::Ed(ed_run(e, q)),
+            BodyS::Ck(v) => BodyS::Ck(vc_run(v, q, 2)),
+            BodyS::Pm(m) => BodyS::Pm(pm_run(m, q)),
+            BodyS::Tp(r) => BodyS::Tp(tp_run(r, q)),
             BodyS::Skip => BodyS::Skip,
         }),
     decreases q.len(),
 {
-    if q.len() == 0 {
-        if let BodyS::Tp(r) = s { assert(r + q =~= r); }
-    } else {
+    if q.len() > 0 {
         lemma_body_run(s, q.drop_last());
-        if let BodyS::Tp(r) = s { assert((r + q.drop_last()).push(q.last()) =~= r + q); }
     }
 }
 
@@ -1471,6 +2817,7 @@ pub proof fn theorem_extl_run_concat(env: ChEnv, s: ExtL, a: Seq<u8>, b: Seq<u8>
     ensures extl_run(env, extl_run(env, s, a), b) == extl_run(env, s, a + b),
     decreases b.len(),
 {
+    hide(extl_step);
     if b.len() == 0 { assert(a + b =~= a); } else {
         theorem_extl_run_concat(env, s, a, b.drop_last());
         assert((a + b).drop_last() =~= a + b.drop_last());
@@ -1550,6 +2897,7 @@ pub proof fn theorem_xb_run_concat(env: ChEnv, s: XbS, a: Seq<u8>, b: Seq<u8>)
     ensures xb_run(env, xb_run(env, s, a), b) == xb_run(env, s, a + b),
     decreases b.len(),
 {
+    hide(xb_step);
     if b.len() == 0 { assert(a + b =~= a); } else {
         theorem_xb_run_concat(env, s, a, b.drop_last());
         assert((a + b).drop_last() =~= a + b.drop_last());
@@ -2057,6 +3405,16 @@ pub proof fn lemma_pick_spec(body: Seq<u8>)
     hide(rfc_key_shares);
     hide(rfc_ch_fields);
     hide(spec_find);
+    hide(rfc_ch_ext_check);
+    if let Some(f) = rfc_ch_fields(body) {
+        lemma_ext_check_err(rfc_ch_exts(f));
+    }
+}
+
+/// Every block-rule failure is illegal_parameter.
+proof fn lemma_ext_check_err(x: Seq<SpecExt>)
+    ensures rfc_ch_ext_check(x) is Err ==> rfc_ch_ext_check(x)->Err_0 == ALERT_ILLEGAL_PARAMETER,
+{
 }
 
 // ---- the machine's inputs: each recognized type's first body, read through its result ----
@@ -2070,22 +3428,29 @@ pub open spec fn ks_of(o: Option<BodyS>) -> Option<Option<Seq<SpecKeyShare>>> {
     match o { Some(BodyS::Ks(k)) => Some(ks_result(k)), Some(_) => Some(None), None => None }
 }
 pub open spec fn l16_of(t: u16, o: Option<BodyS>) -> Option<Option<Seq<u16>>> {
-    match o { Some(BodyS::U(_, u)) => Some(u_list16(t, u)), Some(_) => Some(None), None => None }
+    match o { Some(BodyS::L16(_, u)) => Some(l16_result(2, l16_ce(t), u)), Some(_) => Some(None), None => None }
 }
 pub open spec fn alpn_of(o: Option<BodyS>) -> Option<Option<Seq<Seq<u8>>>> {
-    match o { Some(BodyS::U(_, u)) => Some(u_alpn(u)), Some(_) => Some(None), None => None }
+    match o { Some(BodyS::Al(a)) => Some(al_result(a)), Some(_) => Some(None), None => None }
 }
-pub open spec fn ok_of(t: u16, o: Option<BodyS>) -> Option<bool> {
-    match o { Some(BodyS::U(_, u)) => Some(u_ok(t, u)), Some(_) => Some(false), None => None }
+pub open spec fn pk_of(o: Option<BodyS>) -> Option<bool> {
+    match o { Some(BodyS::Pk(p)) => Some(pk_ok(p)), Some(_) => Some(false), None => None }
+}
+pub open spec fn ed_of(o: Option<BodyS>) -> Option<bool> {
+    match o { Some(BodyS::Ed(e)) => Some(!e), Some(_) => Some(false), None => None }
+}
+pub open spec fn ck_of(o: Option<BodyS>) -> Option<bool> {
+    match o { Some(BodyS::Ck(v)) => Some(ck_ok(v)), Some(_) => Some(false), None => None }
 }
 pub open spec fn modes_of(o: Option<BodyS>) -> Option<Option<Seq<u8>>> {
-    match o { Some(BodyS::U(_, u)) => Some(u_modes(u)), Some(_) => Some(None), None => None }
+    match o { Some(BodyS::Pm(m)) => Some(pm_result(m)), Some(_) => Some(None), None => None }
 }
+/// supported_versions offers TLS 1.3: a bit, so step 5 reads no list.
 pub open spec fn has13_of(o: Option<BodyS>) -> bool {
-    match o { Some(BodyS::U(_, u)) => u_list16(EXT_SUPPORTED_VERSIONS, u) is Some && u_has13(u), _ => false }
+    match o { Some(BodyS::L16(_, u)) => l16_result(2, 254, u) is Some && u.sm.hit, _ => false }
 }
 pub open spec fn tp_of(o: Option<BodyS>) -> Option<Seq<u8>> {
-    match o { Some(BodyS::Tp(r)) => Some(r), Some(_) => Some(seq![]), None => None }
+    match o { Some(BodyS::Tp(r)) => Some(r.raw), Some(_) => Some(seq![]), None => None }
 }
 
 pub open spec fn ch_in_mach(s: ChS) -> ChIn {
@@ -2101,11 +3466,11 @@ pub open spec fn ch_in_mach(s: ChS) -> ChIn {
         sg: l16_of(EXT_SUPPORTED_GROUPS, slot(m, EXT_SUPPORTED_GROUPS)),
         sa: l16_of(EXT_SIGNATURE_ALGORITHMS, slot(m, EXT_SIGNATURE_ALGORITHMS)),
         al: alpn_of(slot(m, EXT_ALPN)),
-        pk: ok_of(EXT_PRE_SHARED_KEY, slot(m, EXT_PRE_SHARED_KEY)),
-        ed: ok_of(EXT_EARLY_DATA, slot(m, EXT_EARLY_DATA)),
+        pk: pk_of(slot(m, EXT_PRE_SHARED_KEY)),
+        ed: ed_of(slot(m, EXT_EARLY_DATA)),
         sv: l16_of(EXT_SUPPORTED_VERSIONS, slot(m, EXT_SUPPORTED_VERSIONS)),
         sv13: has13_of(slot(m, EXT_SUPPORTED_VERSIONS)),
-        ck: ok_of(EXT_COOKIE, slot(m, EXT_COOKIE)),
+        ck: ck_of(slot(m, EXT_COOKIE)),
         pm: modes_of(slot(m, EXT_PSK_KEY_EXCHANGE_MODES)),
         sc: l16_of(EXT_SIGNATURE_ALGORITHMS_CERT, slot(m, EXT_SIGNATURE_ALGORITHMS_CERT)),
         ks: ks_of(slot(m, EXT_KEY_SHARE)),
@@ -2113,8 +3478,8 @@ pub open spec fn ch_in_mach(s: ChS) -> ChIn {
     }
 }
 
-/// The machine's answer at the body's end: the field layer, then `ch_pick`. The CH2-against-CH1 flag (P4,
-/// Task 5) is a separate component this never reads.
+/// The machine's answer at the body's end: the field layer, then `ch_pick`. The CH2-against-CH1 flag
+/// (`cmp_flag`, P4) is a separate component this never reads.
 pub open spec fn ch_result(s: ChS) -> Result<SpecClientHello, u64> {
     if !ch_fields_ok(s) { Err(ALERT_DECODE_ERROR) } else { ch_pick(ch_in_mach(s)) }
 }
@@ -2140,7 +3505,7 @@ proof fn lemma_in_sn_ks(env: ChEnv, x: Seq<SpecExt>)
     lemma_slot(env, x, EXT_KEY_SHARE);
     if let Some(d) = spec_find(x, EXT_SERVER_NAME) {
         lemma_body_run(body_init(env, EXT_SERVER_NAME), d);
-        theorem_sn(d);
+        theorem_sn(sn_ref(env), d);
     }
     if let Some(d) = spec_find(x, EXT_KEY_SHARE) {
         lemma_body_run(body_init(env, EXT_KEY_SHARE), d);
@@ -2148,8 +3513,27 @@ proof fn lemma_in_sn_ks(env: ChEnv, x: Seq<SpecExt>)
     }
 }
 
+/// A u16 body's slot reads `rfc_u16_vec`, and supported_versions' bit reads TLS 1.3 in its list.
+proof fn lemma_in_l16(env: ChEnv, x: Seq<SpecExt>, t: u16)
+    requires is_l16(t),
+    ensures
+        l16_of(t, slot(ext_bodies(env, x), t))
+            == (match spec_find(x, t) { Some(d) => Some(rfc_u16_vec(d, 2, l16_ce(t))), None => None }),
+        t == EXT_SUPPORTED_VERSIONS ==> has13_of(slot(ext_bodies(env, x), t)) == (match spec_find(x, t) {
+            Some(d) => match rfc_versions(d) { Some(l) => l.contains(TLS13), None => false },
+            None => false,
+        }),
+{
+    lemma_slot(env, x, t);
+    if let Some(d) = spec_find(x, t) {
+        let p = l16_lp(env, t);
+        lemma_body_run(body_init(env, t), d);
+        theorem_l16(p, d, 2, l16_ce(t));
+        lemma_lsum(p, l16_run(len_width(l16_ce(t)), l16_init(p), d).u.list);
+    }
+}
+
 proof fn lemma_in_u16s(env: ChEnv, x: Seq<SpecExt>)
-    requires bodies_hyp(),
     ensures
         l16_of(EXT_SUPPORTED_GROUPS, slot(ext_bodies(env, x), EXT_SUPPORTED_GROUPS))
             == (match spec_find(x, EXT_SUPPORTED_GROUPS) { Some(d) => Some(rfc_groups(d)), None => None }),
@@ -2164,78 +3548,70 @@ proof fn lemma_in_u16s(env: ChEnv, x: Seq<SpecExt>)
             None => false,
         }),
 {
-    lemma_slot(env, x, EXT_SUPPORTED_GROUPS);
-    lemma_slot(env, x, EXT_SIGNATURE_ALGORITHMS);
-    lemma_slot(env, x, EXT_SIGNATURE_ALGORITHMS_CERT);
-    lemma_slot(env, x, EXT_SUPPORTED_VERSIONS);
-    if let Some(d) = spec_find(x, EXT_SUPPORTED_GROUPS) {
-        lemma_body_run(body_init(env, EXT_SUPPORTED_GROUPS), d);
-        assert(rfc_groups(d) == u_list16(EXT_SUPPORTED_GROUPS, u_fin(EXT_SUPPORTED_GROUPS, d)));
+    lemma_in_l16(env, x, EXT_SUPPORTED_GROUPS);
+    lemma_in_l16(env, x, EXT_SIGNATURE_ALGORITHMS);
+    lemma_in_l16(env, x, EXT_SIGNATURE_ALGORITHMS_CERT);
+    lemma_in_l16(env, x, EXT_SUPPORTED_VERSIONS);
+}
+
+proof fn lemma_in_al_pk(env: ChEnv, x: Seq<SpecExt>)
+    ensures
+        alpn_of(slot(ext_bodies(env, x), EXT_ALPN)) == (match spec_find(x, EXT_ALPN) { Some(d) => Some(rfc_alpn(d)), None => None }),
+        pk_of(slot(ext_bodies(env, x), EXT_PRE_SHARED_KEY))
+            == (match spec_find(x, EXT_PRE_SHARED_KEY) { Some(d) => Some(rfc_offered_psks_ok(d)), None => None }),
+{
+    lemma_slot(env, x, EXT_ALPN);
+    lemma_slot(env, x, EXT_PRE_SHARED_KEY);
+    if let Some(d) = spec_find(x, EXT_ALPN) {
+        lemma_body_run(body_init(env, EXT_ALPN), d);
+        theorem_al(al_ref(env), d);
     }
-    if let Some(d) = spec_find(x, EXT_SIGNATURE_ALGORITHMS) {
-        lemma_body_run(body_init(env, EXT_SIGNATURE_ALGORITHMS), d);
-        assert(rfc_sig_schemes(d) == u_list16(EXT_SIGNATURE_ALGORITHMS, u_fin(EXT_SIGNATURE_ALGORITHMS, d)));
-    }
-    if let Some(d) = spec_find(x, EXT_SIGNATURE_ALGORITHMS_CERT) {
-        lemma_body_run(body_init(env, EXT_SIGNATURE_ALGORITHMS_CERT), d);
-        assert(rfc_sig_schemes(d) == u_list16(EXT_SIGNATURE_ALGORITHMS_CERT, u_fin(EXT_SIGNATURE_ALGORITHMS_CERT, d)));
-    }
-    if let Some(d) = spec_find(x, EXT_SUPPORTED_VERSIONS) {
-        lemma_body_run(body_init(env, EXT_SUPPORTED_VERSIONS), d);
-        assert(rfc_versions(d) == u_list16(EXT_SUPPORTED_VERSIONS, u_fin(EXT_SUPPORTED_VERSIONS, d)));
+    if let Some(d) = spec_find(x, EXT_PRE_SHARED_KEY) {
+        lemma_body_run(body_init(env, EXT_PRE_SHARED_KEY), d);
+        theorem_pk(d);
     }
 }
 
-proof fn lemma_in_rest(env: ChEnv, x: Seq<SpecExt>)
-    requires bodies_hyp(),
+proof fn lemma_in_ed_ck(env: ChEnv, x: Seq<SpecExt>)
     ensures
-        alpn_of(slot(ext_bodies(env, x), EXT_ALPN)) == (match spec_find(x, EXT_ALPN) { Some(d) => Some(rfc_alpn(d)), None => None }),
-        ok_of(EXT_PRE_SHARED_KEY, slot(ext_bodies(env, x), EXT_PRE_SHARED_KEY))
-            == (match spec_find(x, EXT_PRE_SHARED_KEY) { Some(d) => Some(rfc_offered_psks_ok(d)), None => None }),
-        ok_of(EXT_EARLY_DATA, slot(ext_bodies(env, x), EXT_EARLY_DATA))
+        ed_of(slot(ext_bodies(env, x), EXT_EARLY_DATA))
             == (match spec_find(x, EXT_EARLY_DATA) { Some(d) => Some(rfc_early_data_ok(d)), None => None }),
-        ok_of(EXT_COOKIE, slot(ext_bodies(env, x), EXT_COOKIE))
+        ck_of(slot(ext_bodies(env, x), EXT_COOKIE))
             == (match spec_find(x, EXT_COOKIE) { Some(d) => Some(rfc_cookie_ok(d)), None => None }),
+{
+    lemma_slot(env, x, EXT_EARLY_DATA);
+    lemma_slot(env, x, EXT_COOKIE);
+    if let Some(d) = spec_find(x, EXT_EARLY_DATA) {
+        lemma_body_run(body_init(env, EXT_EARLY_DATA), d);
+        theorem_ed(d);
+    }
+    if let Some(d) = spec_find(x, EXT_COOKIE) {
+        lemma_body_run(body_init(env, EXT_COOKIE), d);
+        theorem_ck(d);
+    }
+}
+
+proof fn lemma_in_pm_tp(env: ChEnv, x: Seq<SpecExt>)
+    ensures
         modes_of(slot(ext_bodies(env, x), EXT_PSK_KEY_EXCHANGE_MODES))
             == (match spec_find(x, EXT_PSK_KEY_EXCHANGE_MODES) { Some(d) => Some(rfc_psk_modes(d)), None => None }),
         tp_of(slot(ext_bodies(env, x), EXT_QUIC_TRANSPORT_PARAMETERS)) == spec_find(x, EXT_QUIC_TRANSPORT_PARAMETERS),
 {
-    lemma_slot(env, x, EXT_ALPN);
-    lemma_slot(env, x, EXT_PRE_SHARED_KEY);
-    lemma_slot(env, x, EXT_EARLY_DATA);
-    lemma_slot(env, x, EXT_COOKIE);
     lemma_slot(env, x, EXT_PSK_KEY_EXCHANGE_MODES);
     lemma_slot(env, x, EXT_QUIC_TRANSPORT_PARAMETERS);
-    if let Some(d) = spec_find(x, EXT_ALPN) {
-        lemma_body_run(body_init(env, EXT_ALPN), d);
-        assert(rfc_alpn(d) == u_alpn(u_fin(EXT_ALPN, d)));
-    }
-    if let Some(d) = spec_find(x, EXT_PRE_SHARED_KEY) {
-        lemma_body_run(body_init(env, EXT_PRE_SHARED_KEY), d);
-        assert(rfc_offered_psks_ok(d) == u_ok(EXT_PRE_SHARED_KEY, u_fin(EXT_PRE_SHARED_KEY, d)));
-    }
-    if let Some(d) = spec_find(x, EXT_EARLY_DATA) {
-        lemma_body_run(body_init(env, EXT_EARLY_DATA), d);
-        assert(rfc_early_data_ok(d) == u_ok(EXT_EARLY_DATA, u_fin(EXT_EARLY_DATA, d)));
-    }
-    if let Some(d) = spec_find(x, EXT_COOKIE) {
-        lemma_body_run(body_init(env, EXT_COOKIE), d);
-        assert(rfc_cookie_ok(d) == u_ok(EXT_COOKIE, u_fin(EXT_COOKIE, d)));
-    }
     if let Some(d) = spec_find(x, EXT_PSK_KEY_EXCHANGE_MODES) {
         lemma_body_run(body_init(env, EXT_PSK_KEY_EXCHANGE_MODES), d);
-        assert(rfc_psk_modes(d) == u_modes(u_fin(EXT_PSK_KEY_EXCHANGE_MODES, d)));
+        theorem_pm(d);
     }
     if let Some(d) = spec_find(x, EXT_QUIC_TRANSPORT_PARAMETERS) {
         lemma_body_run(body_init(env, EXT_QUIC_TRANSPORT_PARAMETERS), d);
-        assert(Seq::<u8>::empty() + d =~= d);
+        theorem_tp(tp_ref(env), d);
     }
 }
 
 /// The machine's inputs equal the spec's.
 proof fn lemma_in_mach(env: ChEnv, s: ChS, f: SpecChFields)
     requires
-        bodies_hyp(),
         f.legacy_version == be(s.pre, 2) as u16,
         f.random == s.pre.subrange(2, 34),
         f.legacy_session_id == s.sid,
@@ -2249,12 +3625,13 @@ proof fn lemma_in_mach(env: ChEnv, s: ChS, f: SpecChFields)
     lemma_ext_bad(x);
     lemma_in_sn_ks(env, x);
     lemma_in_u16s(env, x);
-    lemma_in_rest(env, x);
+    lemma_in_al_pk(env, x);
+    lemma_in_ed_ck(env, x);
+    lemma_in_pm_tp(env, x);
 }
 
 /// P3's unit theorem for any CH1 view: the machine's answer at the body's end is `rfc_client_hello`'s.
 pub proof fn theorem_ch_any(cfg: CfgTable, ch1: Option<ChKeptView>, body: Seq<u8>)
-    requires bodies_hyp(),
     ensures ch_result(ch_run(cfg, ch_init(ch1), body)) == rfc_client_hello(body),
 {
     let s = ch_run(cfg, ch_init(ch1), body);
@@ -2268,7 +3645,6 @@ pub proof fn theorem_ch_any(cfg: CfgTable, ch1: Option<ChKeptView>, body: Seq<u8
 
 /// P3's unit theorem: the machine's answer at the body's end is `rfc_client_hello`'s.
 pub proof fn theorem_ch(cfg: CfgTable, body: Seq<u8>)
-    requires bodies_hyp(),
     ensures ch_result(ch_run(cfg, ch_init(None), body)) == rfc_client_hello(body),
 {
     theorem_ch_any(cfg, None, body);
