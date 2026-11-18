@@ -28,8 +28,8 @@
     - `eq` call counts: the signer calls `pow_step_ct` 8 times; `pow_step_ct` calls `mont_mul_n` twice and `select_n` once; `select_n` and `cond_sub` call `ct_mask` once each;
     - `ge` call counts: `scalar_in_range` at least once each from `p256_public_key` and `p256_ecdh`, and at least twice from `p256_ecdsa_sign`;
     - `straight pow_step_ct`: no conditional jump (any `j*` but `jmp`, and `loop*`), no indirect `jmp`, no `cmov*`, no `set*`. Every instruction of the exponent step runs on every call;
-    - `callers` (dump-wide, so a dead copy can only add a caller and fail): `select_n` is called only by `pow_step_ct`, `ct_mask` only by `cond_sub` and `select_n`, `scalar_in_range` only by the three P-256 entry points;
-    - `nojcc-between rsa_pss_sha256_sign pow_step_ct`: no conditional or indirect jump between the signer's first and last call to `pow_step_ct`, the unrolled block that extracts the 8 bits of a byte of d and passes them on.
+    - `callers` (dump-wide, so a dead copy can only add a caller and fail): `pow_step_ct` is called only by the signer, `select_n` only by `pow_step_ct`, `ct_mask` only by `cond_sub` and `select_n`, `scalar_in_range` only by the three P-256 entry points;
+    - `nojcc-between rsa_pss_sha256_sign pow_step_ct`: no conditional or indirect jump from the signer's byte load (the last `movzbl` before its first call to `pow_step_ct`) to its last call to `pow_step_ct`. That span is the load of a byte of d, the extraction of its 8 bits and the 8 calls. It fails if there is no such call, or no `movzbl` before the first one. The outer loop's bound check on the public byte index comes before the load and is outside the span.
 
     Until 2026-11-17 the signer's row was "at least 8 calls to `select_n`", which the dead `nl == 0` clone satisfied while the live loop called `select_n` once (docs/rca/2026-11-16-ct-binary-codegen-units.md, follow-up). Before 2026-11-16 it was `ct_mask` at least 8 times, which held only while the codegen-unit partition inlined `select_n` there;
   - before the build, `scripts/ct-inline-lint.sh`: every fn the rules name (`ct-structure.sh --outline`: `ct_mask`, `scalar_in_range`, `cond_sub`, `select_n`, `mont_mul_n`, `pow_step_ct`, `rsa_pss_sha256_sign`, `p256_public_key`, `p256_ecdh`, `p256_ecdsa_sign`) carries `#[inline(never)]` in its source, so the shape read is the source's. The list is derived from the rules, so a rule cannot name a fn the lint skips;
@@ -57,12 +57,12 @@
 
    4a. If a changed symbol is a timed target or is inlined into one, rerun the timing tests per "Timing tests" and record the run.
 5. A structural failure is not cleared by `--update`. Restore the barrier in the source, or change the check in the script in a reviewed commit that carries a fresh read.
-6. A change to the normalisation alone (the script, not the code) may be re-digested without a fresh read, provided the recipe's whole-dump md5 is unchanged and the old rules applied to the new build reproduce the old digests. Record both in this doc. This does not cover an `objdump` change: both conditions hash objdump's own text. Use step 7 for that.
+6. A change to the normalisation alone (the script, not the code) may be re-digested without a fresh read, provided the recipe's whole-dump md5 is unchanged and the old rules applied to the new build reproduce the old digests, `X` lines included (each from its defining unit's dump, `target/ct-binary/ct-binary/dep/<crate>/`). Record both in this doc. This does not cover an `objdump` change: both conditions hash objdump's own text. Use step 7 for that.
 7. `objdump` only (the gate reports a new `objdump` line). Identical `.text` bytes are not enough: in a relocatable object every call and data reference is a zero displacement plus a relocation entry.
    1. Build the commit that last wrote the digests file (`git log -1 --format=%H -- docs/crypto-binary-digests.txt`) in a scratch worktree, with the same toolchain, as the Recipe builds it.
-   2. `cmp` each of its extracted `.rcgu.o` units against the same-named unit of the current build (`target/ct-binary/ct-binary/`). Whole objects, so the relocation tables are compared too.
-   3. If every unit is identical, the code is the code read: run `--update` with no read. Record in Gate records the new `objdump` line, the recipe's whole-dump md5 under the new objdump, and the commit compared against.
-   4. Otherwise, read per step 2 every symbol whose digest changed.
+   2. `cmp` each of its extracted `.rcgu.o` units against the same-named unit of the current build (`target/ct-binary/ct-binary/`). Whole objects, so the relocation tables are compared too. Do the same for the unit that defines each `X` line's symbol (today byteq's, `target/ct-binary/ct-binary/dep/byteq/`), against that crate's unit in the old build.
+   3. If every unit is identical, crypto's and the `X` lines' units alike, the code is the code read: run `--update` with no read. Record in Gate records the new `objdump` line, the recipe's whole-dump md5 under the new objdump, and the commit compared against.
+   4. Otherwise, read per step 2 every symbol whose digest changed, `X` lines included.
 
 ### Gate records
 

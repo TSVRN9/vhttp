@@ -61,9 +61,12 @@
     is out of line by its source:
     - `eq` call counts;
     - `straight pow_step_ct`: no conditional or indirect jump, no cmov, no setcc;
-    - `callers`, dump-wide, for `select_n`, `ct_mask` and `scalar_in_range`. A dead copy can only add a caller,
-      which fails;
-    - `nojcc-between rsa_pss_sha256_sign pow_step_ct`: no branch inside the unrolled 8-bit block.
+    - `callers`, dump-wide, for `pow_step_ct` (only the signer; fix round 2), `select_n`, `ct_mask` and
+      `scalar_in_range`. A dead copy can only add a caller, which fails, and a live exponent loop moved into another
+      fn shows up as a second caller of `pow_step_ct`;
+    - `nojcc-between rsa_pss_sha256_sign pow_step_ct`: no conditional or indirect jump from the byte load (the last
+      `movzbl` before the first call) to the last call, which covers the load, the 8 bits' extraction and the 8 calls
+      (fix round 2; round 1 started the span at the first call, after bit 7's extraction).
   - A dead clone that calls `pow_step_ct` breaks the `eq 8` count. A dead clone that inlines `pow_step_ct` adds a
     caller of `select_n`.
 - **Evidence**: gate demos in `scripts/gate-demos.sh`, each on a copy of the real build's split dump:

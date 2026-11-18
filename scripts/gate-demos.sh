@@ -1346,10 +1346,12 @@ expect_fail "ct-binary: missing digest file" "ct-binary: no $tmp/cb/digests.txt"
 expect_fail "ct-binary: --digests without a file" "usage: ct-binary.sh" "$root/scripts/ct-binary.sh" --digests
 
 # ct-structure (scripts/ct-structure.sh DIR: ct-binary's structural rules), each on a fresh copy of the real build's split
-# dump that the cb pass above left in target/ct-binary/ct-binary: a planted branch and a planted cmov in pow_step_ct
-# (straight); select_n inlined into pow_step_ct (calls, callers); a second select_n caller (callers); a dead clone's ninth
-# pow_step_ct call in the signer (calls eq); a jcc between the signer's pow_step_ct calls and no such call at all
-# (nojcc-between); no dump dir.
+# dump that the cb pass above left in target/ct-binary/ct-binary: a planted branch, cmov, setcc, loop and indirect jmp in
+# pow_step_ct (straight); select_n inlined into pow_step_ct (calls, callers); a second select_n caller and a second
+# pow_step_ct caller (callers); a dead clone's ninth pow_step_ct call in the signer (calls eq); scalar_in_range inlined
+# into p256_ecdh (calls ge); a jcc between the signer's pow_step_ct calls, one between the byte load and the first call,
+# no byte load, and no such call at all (nojcc-between); ct_mask's body changed (body); scalar_in_range defined twice
+# (out); an unknown rule kind; no dump dir.
 cs() { "$root/scripts/ct-structure.sh" "$tmp/cs"; }
 csfresh() { rm -rf "$tmp/cs"; mkdir -p "$tmp/cs"; cp -r "$root/target/ct-binary/ct-binary/syms" "$root/target/ct-binary/ct-binary/fn" "$tmp/cs/"; }
 csfn() { k=$(awk -F'\t' -v s="$1" '$2 == s { print $1 }' "$tmp/cs/syms"); [ -n "$k" ] || die "ct-structure demo: no $1 in the dump"; echo "$tmp/cs/fn/$k"; }
@@ -1361,22 +1363,47 @@ expect_fail "ct-structure: a branch on the bit in pow_step_ct" "crypto::rsa::pow
 csfresh; f=$(csfn crypto::rsa::pow_step_ct)
 sed -i '1a cmovne %rax,%rbx' "$f"
 expect_fail "ct-structure: a cmov in pow_step_ct" "crypto::rsa::pow_step_ct is not straight-line (first: cmovne" cs
+csfresh; sed -i '1a sete %al' "$(csfn crypto::rsa::pow_step_ct)"
+expect_fail "ct-structure: a setcc in pow_step_ct" "crypto::rsa::pow_step_ct is not straight-line (first: sete" cs
+csfresh; sed -i '1a loop 45 <crypto::rsa::pow_step_ct+0x45>' "$(csfn crypto::rsa::pow_step_ct)"
+expect_fail "ct-structure: a loop in pow_step_ct" "crypto::rsa::pow_step_ct is not straight-line (first: loop" cs
+csfresh; sed -i '1a jmp *%rax' "$(csfn crypto::rsa::pow_step_ct)"
+expect_fail "ct-structure: an indirect jmp in pow_step_ct" "crypto::rsa::pow_step_ct is not straight-line (first: jmp *%rax" cs
 csfresh; f=$(csfn crypto::rsa::pow_step_ct)
 sed -i '/_6crypto6bignum8select_n-0x4$/d' "$f"
 expect_fail "ct-structure: select_n inlined into pow_step_ct" "crypto::rsa::pow_step_ct has 0 PLT32 calls to crypto::bignum::select_n" cs
 expect_fail "ct-structure: select_n inlined into pow_step_ct (callers)" "the fns calling crypto::bignum::select_n are { }" cs
 csfresh; grep '_6crypto6bignum8select_n-0x4$' "$(csfn crypto::rsa::pow_step_ct)" >> "$(csfn crypto::bignum::cond_sub)"
 expect_fail "ct-structure: a second select_n caller" "the fns calling crypto::bignum::select_n are { crypto::bignum::cond_sub crypto::rsa::pow_step_ct }" cs
+csfresh; grep -m1 '_6crypto3rsa11pow_step_ct-0x4$' "$(csfn crypto::rsa::rsa_pss_sha256_sign)" >> "$(csfn crypto::bignum::cond_sub)"
+expect_fail "ct-structure: a second pow_step_ct caller" "the fns calling crypto::rsa::pow_step_ct are { crypto::bignum::cond_sub crypto::rsa::rsa_pss_sha256_sign }" cs
+csfresh; sed -i '/_6crypto4p25615scalar_in_range-0x4$/d' "$(csfn crypto::p256::p256_ecdh)"
+expect_fail "ct-structure: scalar_in_range inlined into p256_ecdh" "crypto::p256::p256_ecdh has 0 PLT32 calls to crypto::p256::scalar_in_range, the audit read 1 (ge)" cs
+csfresh; sed -i 's/^neg /not /' "$(csfn crypto::bignum::ct_mask)"
+expect_fail "ct-structure: ct_mask's body changed" "crypto::bignum::ct_mask's body is not mov neg ret" cs
+csfresh; grep -P '\tcrypto::p256::scalar_in_range$' "$tmp/cs/syms" | sed 's/^[0-9]*/999/' >> "$tmp/cs/syms"
+expect_fail "ct-structure: scalar_in_range defined twice" "crypto::p256::scalar_in_range is not one out-of-line function" cs
 csfresh; f=$(csfn crypto::rsa::rsa_pss_sha256_sign)
 grep -m1 '_6crypto3rsa11pow_step_ct-0x4$' "$f" >> "$f"
 expect_fail "ct-structure: a ninth pow_step_ct call in the signer" "crypto::rsa::rsa_pss_sha256_sign has 9 PLT32 calls to crypto::rsa::pow_step_ct, the audit read 8 (eq)" cs
 csfresh; f=$(csfn crypto::rsa::rsa_pss_sha256_sign)
 l=$(grep -n -m1 '_6crypto3rsa11pow_step_ct-0x4$' "$f" | cut -d: -f1)
 sed -i "${l}a test %rcx,%rcx\nje 100 <crypto::rsa::rsa_pss_sha256_sign+0x100>" "$f"
-expect_fail "ct-structure: a jcc between the signer's pow_step_ct calls" "crypto::rsa::rsa_pss_sha256_sign has a branch between its first and last call to crypto::rsa::pow_step_ct (first: je" cs
+expect_fail "ct-structure: a jcc between the signer's pow_step_ct calls" "crypto::rsa::rsa_pss_sha256_sign has a branch between its byte load and its last call to crypto::rsa::pow_step_ct (first: je" cs
+csfresh; f=$(csfn crypto::rsa::rsa_pss_sha256_sign)
+l=$(grep -n -m1 '_6crypto3rsa11pow_step_ct-0x4$' "$f" | cut -d: -f1)
+l=$(awk -v l="$l" 'NR < l && $1 == "movzbl" { k = NR } END { print k }' "$f")
+sed -i "${l}a test \$0x80,%ecx\njne 100 <crypto::rsa::rsa_pss_sha256_sign+0x100>" "$f"
+expect_fail "ct-structure: a branch on the byte before the first pow_step_ct call" "crypto::rsa::rsa_pss_sha256_sign has a branch between its byte load and its last call to crypto::rsa::pow_step_ct (first: jne" cs
+csfresh; f=$(csfn crypto::rsa::rsa_pss_sha256_sign)
+l=$(grep -n -m1 '_6crypto3rsa11pow_step_ct-0x4$' "$f" | cut -d: -f1)
+sed -i "1,${l}{/^movzbl /d}" "$f"
+expect_fail "ct-structure: no byte load before the signer's first pow_step_ct call" "(first: no byte load (movzbl) before the first call)" cs
 csfresh; f=$(csfn crypto::rsa::rsa_pss_sha256_sign)
 sed -i '/_6crypto3rsa11pow_step_ct-0x4$/d' "$f"
-expect_fail "ct-structure: no pow_step_ct call in the signer" "(first: no call to crypto::rsa::pow_step_ct at all)" cs
+expect_fail "ct-structure: no pow_step_ct call in the signer" "(first: no call at all)" cs
+csfresh; sed 's/^nojcc-between /bogus-kind /' "$root/scripts/ct-structure.sh" > "$tmp/cs-unknown.sh"
+expect_fail "ct-structure: an unknown rule kind" "ct-structure: unknown rule bogus-kind" sh "$tmp/cs-unknown.sh" "$tmp/cs"
 expect_fail "ct-structure: no dump dir" "ct-structure: no $tmp/nosuch/syms" "$root/scripts/ct-structure.sh" "$tmp/nosuch"
 
 # ct-inline-lint (scripts/ct-inline-lint.sh SRCDIR PATH..), on a copy of crates/crypto/src with ct-binary's list

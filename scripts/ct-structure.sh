@@ -14,7 +14,9 @@ set -o pipefail
 #   straight F         F has no conditional jump (j* but jmp, loop*), no indirect jmp, no cmov*, no set*: every
 #                      instruction runs on every call
 #   callers G F..      the fns holding a PLT32 relocation to G are exactly F.. (a dead copy can only add a caller)
-#   nojcc-between F G  F has no conditional jump or indirect jmp between its first and last PLT32 relocation to G
+#   nojcc-between F G  F has no conditional jump or indirect jmp from its byte load (the last movzbl before its first
+#                      PLT32 relocation to G) to its last relocation to G: the load of a byte of d, its 8 bits'
+#                      extraction and the 8 calls are one straight block. No call, or no movzbl before it, fails
 rules='body crypto::bignum::ct_mask mov neg ret
 out crypto::p256::scalar_in_range
 calls crypto::rsa::rsa_pss_sha256_sign crypto::rsa::pow_step_ct 8 eq
@@ -27,6 +29,7 @@ calls crypto::p256::p256_ecdh crypto::p256::scalar_in_range 1 ge
 calls crypto::ecdsa::p256_ecdsa_sign crypto::p256::scalar_in_range 2 ge
 straight crypto::rsa::pow_step_ct
 straight crypto::bignum::ct_mask
+callers crypto::rsa::pow_step_ct crypto::rsa::rsa_pss_sha256_sign
 callers crypto::bignum::select_n crypto::rsa::pow_step_ct
 callers crypto::bignum::ct_mask crypto::bignum::cond_sub crypto::bignum::select_n
 callers crypto::p256::scalar_in_range crypto::ecdsa::p256_ecdsa_sign crypto::p256::p256_ecdh crypto::p256::p256_public_key
@@ -93,12 +96,17 @@ while read -r kind a rest; do
             [ "$got" = "$want" ] || err "the fns calling $a are { $got}, the audit read { $want}: a caller appeared or went, re-read every fn that calls $a $recipe" ;;
         nojcc-between)
             if f=$(fnfile "$a"); then
-                # the lines strictly between the first and last relocation to G; "none" if F has none
-                l=$(r=$(relre "$rest") awk '$0 ~ ENVIRON["r"] { if (!a) a = NR; b = NR } { t[NR] = $0 }
-                    END { if (!a) print "none"; else for (i = a + 1; i < b; i++) print t[i] }' "$f")
-                [ "$l" != none ] || l="no call to $rest at all"
-                [ "$l" = "no call to $rest at all" ] || l=$(printf '%s\n' "$l" | branch)
-                [ -z "$l" ] || err "$a has a branch between its first and last call to $rest (first: $l): re-read $a $recipe"
+                # the lines after the byte load up to the last relocation to G; a "!" line says why there is no span
+                l=$(r=$(relre "$rest") awk '$0 ~ ENVIRON["r"] { if (!a) a = NR; b = NR }
+                    !a && $1 == "movzbl" { z = NR }
+                    { t[NR] = $0 }
+                    END { if (!a) print "!no call at all"; else if (!z) print "!no byte load (movzbl) before the first call"
+                        else for (i = z + 1; i < b; i++) print t[i] }' "$f")
+                case $l in
+                    "!"*) l=${l#!} ;;
+                    *) l=$(printf '%s\n' "$l" | branch) ;;
+                esac
+                [ -z "$l" ] || err "$a has a branch between its byte load and its last call to $rest (first: $l): re-read $a $recipe"
             else
                 err "$a is not one out-of-line function: re-read it and its callers $recipe"
             fi ;;
