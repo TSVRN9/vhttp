@@ -3413,6 +3413,7 @@ pub open spec fn ch_in_spec(f: SpecChFields) -> ChIn {
 }
 
 /// Pure spec: `rfc_client_hello` is the field layer, then `ch_pick` over `ch_in_spec`.
+#[verifier::spinoff_prover]
 pub proof fn lemma_pick_spec(body: Seq<u8>)
     ensures rfc_client_hello(body) == (match rfc_ch_fields(body) {
         None => Err(ALERT_DECODE_ERROR),
@@ -4161,6 +4162,7 @@ proof fn lemma_mask_sig(cfg: CfgTable, ch1: Option<ChKeptView>, body: Seq<u8>)
 /// P5 for any CH1 view: each summary bit equals the parsed ClientHello's `contains`, each mask bit over the
 /// table `d` (sorted, distinct, at most 64) equals `contains(d[i])`, and the share count and first secp256r1
 /// share are the list's.
+#[verifier::spinoff_prover]
 pub proof fn theorem_ch_masks_any(cfg: CfgTable, ch1: Option<ChKeptView>, body: Seq<u8>)
     requires
         d_ok(cfg.d),
