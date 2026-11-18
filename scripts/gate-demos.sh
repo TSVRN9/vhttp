@@ -1316,7 +1316,7 @@ expect_fail "ct-report: manifest without roots" "no root in" cr
 
 # ct-binary (scripts/ct-binary.sh --digests FILE: the real build, dump and checks against a canned digest file): one digest byte
 # changed; one byte of the X line (byteq's push_slice, code crypto calls in another rlib) changed; an objdump that lists no
-# function; an objdump that fails; a missing digest file.
+# function; an objdump that fails; an objdump that lists nothing for byteq's unit; a missing digest file.
 cb() { "$root/scripts/ct-binary.sh" --digests "$tmp/cb/digests.txt"; }
 mkdir -p "$tmp/cb/bin" "$tmp/cb/bad"
 cp "$root/docs/crypto-binary-digests.txt" "$tmp/cb/digests.txt"
@@ -1337,6 +1337,10 @@ printf '#!/bin/sh\n[ "${1-}" = --version ] && echo "GNU objdump fake" || true\n'
 expect_fail "ct-binary: objdump lists no function" "no function in the disassembly" env PATH="$tmp/cb/bin:$PATH" "$root/scripts/ct-binary.sh" --digests "$root/docs/crypto-binary-digests.txt"
 printf '#!/bin/sh\nexit 1\n' > "$tmp/cb/bin/objdump"
 expect_fail "ct-binary: objdump fails" "objdump failed on" env PATH="$tmp/cb/bin:$PATH" "$root/scripts/ct-binary.sh" --digests "$root/docs/crypto-binary-digests.txt"
+# An objdump that lists nothing for byteq's unit (nm and objdump disagree on a cross-crate callee): the X line fails closed.
+od=$(command -v objdump) || die "ct-binary: no objdump"
+printf '#!/bin/sh\ncase "$*" in */dep/byteq/*) exit 0 ;; esac\nexec "%s" "$@"\n' "$od" > "$tmp/cb/bin/objdump"
+expect_fail "ct-binary: byteq's push_slice missing from its unit's dump" "is not one function in the disassembly of byteq's unit" env PATH="$tmp/cb/bin:$PATH" "$root/scripts/ct-binary.sh" --digests "$root/docs/crypto-binary-digests.txt"
 rm "$tmp/cb/digests.txt"
 expect_fail "ct-binary: missing digest file" "ct-binary: no $tmp/cb/digests.txt" cb
 expect_fail "ct-binary: --digests without a file" "usage: ct-binary.sh" "$root/scripts/ct-binary.sh" --digests
