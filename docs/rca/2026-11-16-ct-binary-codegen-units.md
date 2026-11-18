@@ -42,3 +42,36 @@
     - a named fn that does not exist fails;
     - no PATH fails.
   - The re-read of all 38 functions is recorded in `docs/crypto-binary-audit.md`, Gate records, 2026-11-16.
+
+## Follow-up: the replacement row counted dead code (2026-11-17, Task 7a fix round 1)
+
+- **Defect**: the 2026-11-16 signer row, "at least 8 calls to `select_n`", passed on the 8 calls in LLVM's `nl == 0`
+  clone of the exponent loop. That clone is dead under `rsasp1`'s `k >= 256`. The live loop called `select_n` once per
+  bit, inside a loop with inlined `mont_mul_n`. A later build that turned the live mask into a branch would have kept
+  the row green. The clone appeared because `mont_mul_n` was inlined into the signer, and its `nl` loops gave LLVM a
+  reason to version on `nl == 0`.
+- **Escape**: a whole-function relocation count cannot tell live code from dead code. The 2026-11-16 read named the
+  clone, but nothing turned "the counted calls are live" into a check. The Task 7a review found it.
+- **Class**: C14, the same subclass: a gate assertion whose truth depends on how LLVM shapes code, here on its loop
+  versioning.
+- **Catch**: the checked property moves to code where every instruction runs.
+  - `pow_step_ct` and `mont_mul_n` carry `#[inline(never)]`. The signer now calls `pow_step_ct` exactly 8 times, one
+    unrolled byte, and the clone is gone.
+  - `scripts/ct-structure.sh` holds the rules, and its `--outline` list feeds `ct-inline-lint.sh`, so every named fn
+    is out of line by its source:
+    - `eq` call counts;
+    - `straight pow_step_ct`: no conditional or indirect jump, no cmov, no setcc;
+    - `callers`, dump-wide, for `select_n`, `ct_mask` and `scalar_in_range`. A dead copy can only add a caller,
+      which fails;
+    - `nojcc-between rsa_pss_sha256_sign pow_step_ct`: no branch inside the unrolled 8-bit block.
+  - A dead clone that calls `pow_step_ct` breaks the `eq 8` count. A dead clone that inlines `pow_step_ct` adds a
+    caller of `select_n`.
+- **Evidence**: gate demos in `scripts/gate-demos.sh`, each on a copy of the real build's split dump:
+  - a branch on the bit, and a cmov, in `pow_step_ct` (`straight`);
+  - `select_n` inlined into `pow_step_ct` (`calls`, `callers`);
+  - a second `select_n` caller (`callers`);
+  - a ninth `pow_step_ct` call in the signer (`eq`);
+  - a jcc between the signer's `pow_step_ct` calls, and no such call at all (`nojcc-between`);
+  - `pow_step_ct` without `#[inline(never)]` (`ct-inline-lint`).
+
+  The read is in docs/crypto-binary-audit.md, Gate records, 2026-11-17.

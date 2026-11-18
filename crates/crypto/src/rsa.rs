@@ -476,6 +476,7 @@ fn modulus_bits(n: &[u8]) -> (r: usize)
 }
 
 // One always-multiply step.
+#[inline(never)]
 #[cfg_attr(ct_check, ct::secret(r, x, bit, m, mp), ct::public(nl))]
 fn pow_step_ct(r: &[u64; 64], x: &[u64; 64], bit: u64, m: &[u64; 64], mp: u64, nl: usize, Ghost(ri): Ghost<int>, Ghost(xd): Ghost<int>, Ghost(ev): Ghost<nat>) -> (o: [u64; 64])
     requires

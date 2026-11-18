@@ -617,6 +617,7 @@ fn cond_sub(t: &[u64; 66], m: &[u64; 64], nl: usize) -> (r: [u64; 64])
 }
 
 // Montgomery product: r < m and r * R == a * b (mod m), R = wp(nl).
+#[inline(never)]
 #[cfg_attr(ct_check, ct::secret(a, b, m, mp), ct::public(nl))]
 pub(crate) fn mont_mul_n(a: &[u64; 64], b: &[u64; 64], m: &[u64; 64], mp: u64, nl: usize) -> (r: [u64; 64])
     requires

@@ -60,7 +60,8 @@ def scope(deps, paths, up=None):
     extra = []
     if hit & CT or any(p.startswith(('tools/ct-', 'scripts/ct-')) for p in paths):
         extra.append('ct')
-    if 'crypto' in hit or any(p in ('scripts/ct-binary.sh', 'docs/crypto-binary-digests.txt') for p in paths):
+    if 'crypto' in hit or any(p in ('scripts/ct-binary.sh', 'scripts/ct-structure.sh', 'scripts/ct-inline-lint.sh',
+                                    'docs/crypto-binary-digests.txt') for p in paths):
         extra.append('binary')
     if 'server' in hit or 'scripts/interop.sh' in paths:
         extra.append('interop')
@@ -138,6 +139,7 @@ def selftest():
         (['docs/roadmap.md', 'crates/nosuch/x.rs'], [], []),
         (['scripts/rlimit-gate.sh'], [], ['demos']),
         (['tools/ct-front/src/main.rs'], [], ['ct', 'demos']),
+        (['scripts/ct-structure.sh'], [], ['ct', 'binary', 'demos']),
     ]
     dev = [
         (['crates/wire/src/varint.rs'], ['wire', 'h3', 'quic', 'tls', 'quictls', 'server'], ['ct', 'interop']),

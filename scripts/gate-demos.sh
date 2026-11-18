@@ -1315,7 +1315,8 @@ fresh ctreport; rm -rf "$tmp/cr"; mv "$tmp/ctreport" "$tmp/cr"
 expect_fail "ct-report: manifest without roots" "no root in" cr
 
 # ct-binary (scripts/ct-binary.sh --digests FILE: the real build, dump and checks against a canned digest file): one digest byte
-# changed; an objdump that lists no function; an objdump that fails; a missing digest file.
+# changed; one byte of the X line (byteq's push_slice, code crypto calls in another rlib) changed; an objdump that lists no
+# function; an objdump that fails; a missing digest file.
 cb() { "$root/scripts/ct-binary.sh" --digests "$tmp/cb/digests.txt"; }
 mkdir -p "$tmp/cb/bin" "$tmp/cb/bad"
 cp "$root/docs/crypto-binary-digests.txt" "$tmp/cb/digests.txt"
@@ -1325,6 +1326,13 @@ c=$(sed -n "${l}s/^\(.\).*/\1/p" "$tmp/cb/digests.txt")
 [ "$c" = 0 ] && r=1 || r=0
 sed -i "${l}s/^./$r/" "$tmp/cb/digests.txt"
 expect_fail "ct-binary: one digest byte differs" "object code differs from $tmp/cb/digests.txt" cb
+cp "$root/docs/crypto-binary-digests.txt" "$tmp/cb/digests.txt"
+l=$(grep -n -m1 '^X byteq [0-9a-f]\{64\} <byteq::capvec::CapVec<u8>>::push_slice$' "$tmp/cb/digests.txt" | cut -d: -f1)
+[ -n "$l" ] || die "ct-binary: no X line for byteq's push_slice in docs/crypto-binary-digests.txt"
+c=$(sed -n "${l}s/^X byteq \(.\).*/\1/p" "$tmp/cb/digests.txt")
+[ "$c" = 0 ] && r=1 || r=0
+sed -i "${l}s/^X byteq ./X byteq $r/" "$tmp/cb/digests.txt"
+expect_fail "ct-binary: the X digest of byteq's push_slice differs" "object code differs from $tmp/cb/digests.txt" cb
 printf '#!/bin/sh\n[ "${1-}" = --version ] && echo "GNU objdump fake" || true\n' > "$tmp/cb/bin/objdump"; chmod +x "$tmp/cb/bin/objdump"
 expect_fail "ct-binary: objdump lists no function" "no function in the disassembly" env PATH="$tmp/cb/bin:$PATH" "$root/scripts/ct-binary.sh" --digests "$root/docs/crypto-binary-digests.txt"
 printf '#!/bin/sh\nexit 1\n' > "$tmp/cb/bin/objdump"
@@ -1333,15 +1341,56 @@ rm "$tmp/cb/digests.txt"
 expect_fail "ct-binary: missing digest file" "ct-binary: no $tmp/cb/digests.txt" cb
 expect_fail "ct-binary: --digests without a file" "usage: ct-binary.sh" "$root/scripts/ct-binary.sh" --digests
 
-# ct-inline-lint (scripts/ct-inline-lint.sh SRCDIR PATH..), on a copy of crates/crypto/src with ct-binary's list: select_n
-# loses its #[inline(never)] (the 2026-11-16 codegen-unit escape); a named fn that does not exist; no PATH.
-il() { "$root/scripts/ct-inline-lint.sh" "$tmp/il" crypto::bignum::ct_mask crypto::bignum::select_n crypto::bignum::cond_sub crypto::p256::scalar_in_range; }
+# ct-structure (scripts/ct-structure.sh DIR: ct-binary's structural rules), each on a fresh copy of the real build's split
+# dump that the cb pass above left in target/ct-binary/ct-binary: a planted branch and a planted cmov in pow_step_ct
+# (straight); select_n inlined into pow_step_ct (calls, callers); a second select_n caller (callers); a dead clone's ninth
+# pow_step_ct call in the signer (calls eq); a jcc between the signer's pow_step_ct calls and no such call at all
+# (nojcc-between); no dump dir.
+cs() { "$root/scripts/ct-structure.sh" "$tmp/cs"; }
+csfresh() { rm -rf "$tmp/cs"; mkdir -p "$tmp/cs"; cp -r "$root/target/ct-binary/ct-binary/syms" "$root/target/ct-binary/ct-binary/fn" "$tmp/cs/"; }
+csfn() { k=$(awk -F'\t' -v s="$1" '$2 == s { print $1 }' "$tmp/cs/syms"); [ -n "$k" ] || die "ct-structure demo: no $1 in the dump"; echo "$tmp/cs/fn/$k"; }
+csfresh
+expect_pass "ct-structure: the real build's dump" cs
+f=$(csfn crypto::rsa::pow_step_ct)
+sed -i '1a test %rcx,%rcx\njne 45 <crypto::rsa::pow_step_ct+0x45>' "$f"
+expect_fail "ct-structure: a branch on the bit in pow_step_ct" "crypto::rsa::pow_step_ct is not straight-line (first: jne" cs
+csfresh; f=$(csfn crypto::rsa::pow_step_ct)
+sed -i '1a cmovne %rax,%rbx' "$f"
+expect_fail "ct-structure: a cmov in pow_step_ct" "crypto::rsa::pow_step_ct is not straight-line (first: cmovne" cs
+csfresh; f=$(csfn crypto::rsa::pow_step_ct)
+sed -i '/_6crypto6bignum8select_n-0x4$/d' "$f"
+expect_fail "ct-structure: select_n inlined into pow_step_ct" "crypto::rsa::pow_step_ct has 0 PLT32 calls to crypto::bignum::select_n" cs
+expect_fail "ct-structure: select_n inlined into pow_step_ct (callers)" "the fns calling crypto::bignum::select_n are { }" cs
+csfresh; grep '_6crypto6bignum8select_n-0x4$' "$(csfn crypto::rsa::pow_step_ct)" >> "$(csfn crypto::bignum::cond_sub)"
+expect_fail "ct-structure: a second select_n caller" "the fns calling crypto::bignum::select_n are { crypto::bignum::cond_sub crypto::rsa::pow_step_ct }" cs
+csfresh; f=$(csfn crypto::rsa::rsa_pss_sha256_sign)
+grep -m1 '_6crypto3rsa11pow_step_ct-0x4$' "$f" >> "$f"
+expect_fail "ct-structure: a ninth pow_step_ct call in the signer" "crypto::rsa::rsa_pss_sha256_sign has 9 PLT32 calls to crypto::rsa::pow_step_ct, the audit read 8 (eq)" cs
+csfresh; f=$(csfn crypto::rsa::rsa_pss_sha256_sign)
+l=$(grep -n -m1 '_6crypto3rsa11pow_step_ct-0x4$' "$f" | cut -d: -f1)
+sed -i "${l}a test %rcx,%rcx\nje 100 <crypto::rsa::rsa_pss_sha256_sign+0x100>" "$f"
+expect_fail "ct-structure: a jcc between the signer's pow_step_ct calls" "crypto::rsa::rsa_pss_sha256_sign has a branch between its first and last call to crypto::rsa::pow_step_ct (first: je" cs
+csfresh; f=$(csfn crypto::rsa::rsa_pss_sha256_sign)
+sed -i '/_6crypto3rsa11pow_step_ct-0x4$/d' "$f"
+expect_fail "ct-structure: no pow_step_ct call in the signer" "(first: no call to crypto::rsa::pow_step_ct at all)" cs
+expect_fail "ct-structure: no dump dir" "ct-structure: no $tmp/nosuch/syms" "$root/scripts/ct-structure.sh" "$tmp/nosuch"
+
+# ct-inline-lint (scripts/ct-inline-lint.sh SRCDIR PATH..), on a copy of crates/crypto/src with ct-binary's list
+# (ct-structure.sh --outline): select_n loses its #[inline(never)] (the 2026-11-16 codegen-unit escape); pow_step_ct loses
+# it (the exponent loop's step, owner 2026-11-16 r2); a named fn that does not exist; no PATH.
+# shellcheck disable=SC2046 # the outline is a word list
+il() { "$root/scripts/ct-inline-lint.sh" "$tmp/il" $("$root/scripts/ct-structure.sh" --outline); }
 rm -rf "$tmp/il"; cp -r "$root/crates/crypto/src" "$tmp/il"
 expect_pass "ct-inline-lint: crypto's source" il
 l=$(grep -n '^pub(crate) fn select_n(' "$tmp/il/bignum.rs" | cut -d: -f1)
 l=$(awk -v l="$l" 'NR < l && /^#\[inline\(never\)\]$/ { k = NR } END { print k }' "$tmp/il/bignum.rs")
 sed -i "${l}d" "$tmp/il/bignum.rs"
 expect_fail "ct-inline-lint: select_n without #[inline(never)]" "crypto::bignum::select_n has no #[inline(never)]" il
+rm -rf "$tmp/il"; cp -r "$root/crates/crypto/src" "$tmp/il"
+l=$(grep -n '^fn pow_step_ct(' "$tmp/il/rsa.rs" | cut -d: -f1)
+l=$(awk -v l="$l" 'NR < l && /^#\[inline\(never\)\]$/ { k = NR } END { print k }' "$tmp/il/rsa.rs")
+sed -i "${l}d" "$tmp/il/rsa.rs"
+expect_fail "ct-inline-lint: pow_step_ct without #[inline(never)]" "crypto::rsa::pow_step_ct has no #[inline(never)]" il
 expect_fail "ct-inline-lint: a named fn that does not exist" "crypto::bignum::nosuch is defined 0 times" "$root/scripts/ct-inline-lint.sh" "$tmp/il" crypto::bignum::nosuch
 expect_fail "ct-inline-lint: no PATH" "usage: ct-inline-lint.sh" "$root/scripts/ct-inline-lint.sh" "$tmp/il"
 

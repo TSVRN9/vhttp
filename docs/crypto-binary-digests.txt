@@ -36,7 +36,8 @@ d90f23d6e68313a6186f86dda55e9205299686277140a9dba1bfd95b1d6a52fb crypto::p256::p
 bb957f453cff03e850a3f7ee516d1e1c90c2520815db01c1806374b5b54f8550 crypto::p256::point_add_ct
 d2dbe2dfe4f82d3f3ee11e7ff82b4827e1b1ed824c1a1c01a1a9398b49b334ee crypto::p256::scalar_in_range
 6cfe899629859f4226c481c2739db6b0fda075ca19619200e9b9cc945bcb1b7c crypto::p256::scalar_mult_ct
-d7a0324f209025e971f56f94883efad816f772b34cd49ad4d5f9a8933bf17269 crypto::rsa::rsa_pss_sha256_sign
+6333e77a602720852825d2bde0b40f44a721fb0e27929d2991b52db55b9ef655 crypto::rsa::pow_step_ct
+96453e623b85f169fe0093c926c1dd54e12dd872e073d8f87d9459a57fa27ec7 crypto::rsa::rsa_pss_sha256_sign
 15590d8b61766fc487cdd4ee42359df05b1729fc028d182c12885095daeeb488 crypto::sha256::compress
 f37d745167da34718e50cd7ae7554c7e6a063440cb281941f944d5c306478032 crypto::sha256::sha256
 f710339c5774b82c6375c678f20c32ef02ca692f2a2fe071ad1ece747674eb21 crypto::sha256::sha256_cat
@@ -53,3 +54,16 @@ U tls crypto::p256::p256_ecdh
 U tls crypto::p256::p256_public_key
 U tls crypto::rsa::rsa_pss_sha256_sign
 U tls crypto::sha256::sha256
+X byteq 90c497e5e74b407e34e4be704f5fffe83b544f40b32087fa4e0003dd98adcbae <byteq::capvec::CapVec<u8>>::push_slice
+I <alloc::raw_vec::RawVec<u8>>::grow_one
+I <byteq::capvec::CapVec<u8>>::push_slice
+I _Unwind_Resume
+I __rustc::__rust_alloc
+I __rustc::__rust_dealloc
+I __rustc::__rust_no_alloc_shim_is_unstable_v2
+I alloc::raw_vec::handle_error
+I core::panicking::panic_bounds_check
+I core::slice::index::slice_index_fail
+I memcpy
+I memset
+I rust_eh_personality
