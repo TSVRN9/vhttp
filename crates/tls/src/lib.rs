@@ -6,6 +6,7 @@ pub mod config;
 pub mod ext;
 pub mod flight;
 pub mod handshake;
+pub mod hs_machine;
 pub mod hkdf_label;
 pub mod negotiate;
 pub mod pl;
