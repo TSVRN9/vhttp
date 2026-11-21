@@ -3,6 +3,7 @@
 use crate::bytes::*;
 #[allow(unused_imports)]
 use crate::hmac::*;
+use byteq::capvec::CapVec;
 use vstd::prelude::*;
 
 verus! {
@@ -97,6 +98,19 @@ fn copy_t(buf: &mut Vec<u8>, t: &[u8; 32])
     assert(buf@ =~= t@ + old(buf)@.skip(32));
 }
 
+// Block i (0-based) of ceil(len / 32) starts below len: the output so far is 32 * i octets, all of whole blocks.
+proof fn lemma_block_below(len: nat, i: nat)
+    requires
+        i < (len + 31) / 32,
+    ensures
+        32 * i < len,
+{
+    assert(32 * i < len) by (nonlinear_arith)
+        requires
+            i < (len + 31) / 32,
+    ;
+}
+
 /// RFC 5869 §2.2; verified against spec_hkdf_extract.
 #[cfg_attr(ct_check, ct::secret(ikm), ct::public(salt))]
 pub fn hkdf_extract(salt: &[u8], ikm: &[u8]) -> (r: [u8; 32])
@@ -121,18 +135,20 @@ pub fn hkdf_expand(prk: &[u8], info: &[u8], len: usize) -> (r: Vec<u8>)
         r@ == spec_hkdf_expand(prk@, info@, len as nat),
 {
     let n = (len + 31) / 32;
-    let mut out: Vec<u8> = Vec::with_capacity(len);
+    // Exact capacities: out is len octets, buf is T(i-1) | info | i, then rewritten in place.
+    let mut out: CapVec<u8> = CapVec::new(len);
     if n == 0 {
         assert(out@ =~= spec_hkdf_expand(prk@, info@, len as nat));
-        return out;
+        return out.into_vec();
     }
     // ponytail: info is copied once into buf; a streaming HMAC would avoid the copy if info ever
     // gets large (TLS HkdfLabel is <= 520 bytes).
     // buf is T(i-1) | info | i; T(0) is empty, so T(1) hashes buf[32..].
-    let mut buf: Vec<u8> = Vec::with_capacity(info.len() + 33);
-    buf.extend_from_slice([0u8; 32].as_slice());
-    buf.extend_from_slice(info);
+    let mut buf: CapVec<u8> = CapVec::new(info.len() + 33);
+    buf.push_slice([0u8; 32].as_slice());
+    buf.push_slice(info);
     buf.push(1);
+    let mut buf: Vec<u8> = buf.into_vec();
     let ghost il = info@.len() as int;
     proof {
         assert(buf@.subrange(32, buf@.len() as int) =~= hkdf_t(prk@, info@, 0) + info@ + seq![1u8]);
@@ -144,7 +160,7 @@ pub fn hkdf_expand(prk: &[u8], info: &[u8], len: usize) -> (r: Vec<u8>)
     } else {
         32
     };
-    out.extend_from_slice(vstd::slice::slice_subrange(t.as_slice(), 0, k));
+    out.push_slice(vstd::slice::slice_subrange(t.as_slice(), 0, k));
     proof {
         assert(hkdf_t_cat(prk@, info@, 0) + hkdf_t(prk@, info@, 1) =~= hkdf_t(prk@, info@, 1));
         assert(out@ =~= hkdf_t_cat(prk@, info@, 1).take(k as int));
@@ -157,6 +173,8 @@ pub fn hkdf_expand(prk: &[u8], info: &[u8], len: usize) -> (r: Vec<u8>)
             len <= 8160,
             n == (len + 31) / 32,
             1 <= i <= n <= 255,
+            out.wf(),
+            out.cap() == len,
             buf@.len() == il + 33,
             il == info@.len(),
             buf@.subrange(32, il + 32) == info@,
@@ -169,6 +187,9 @@ pub fn hkdf_expand(prk: &[u8], info: &[u8], len: usize) -> (r: Vec<u8>)
             out@ == hkdf_t_cat(prk@, info@, i as nat).take(out@.len() as int),
         decreases n - i,
     {
+        proof {
+            lemma_block_below(len as nat, i as nat);
+        }
         copy_t(&mut buf, &t);
         i += 1;
         let last = buf.len() - 1;
@@ -188,7 +209,7 @@ pub fn hkdf_expand(prk: &[u8], info: &[u8], len: usize) -> (r: Vec<u8>)
             32
         };
         let ghost o0 = out@;
-        out.extend_from_slice(vstd::slice::slice_subrange(t.as_slice(), 0, k));
+        out.push_slice(vstd::slice::slice_subrange(t.as_slice(), 0, k));
         proof {
             assert(o0 =~= hkdf_t_cat(prk@, info@, (i - 1) as nat));
             assert(out@ =~= hkdf_t_cat(prk@, info@, i as nat).take(out@.len() as int));
@@ -197,7 +218,7 @@ pub fn hkdf_expand(prk: &[u8], info: &[u8], len: usize) -> (r: Vec<u8>)
     proof {
         lemma_hkdf_t_cat_len(prk@, info@, n as nat);
     }
-    out
+    out.into_vec()
 }
 
 } // verus!

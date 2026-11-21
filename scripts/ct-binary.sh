@@ -1,9 +1,11 @@
 #!/bin/sh
 # Binary gate on crates/crypto (docs/crypto-binary-audit.md, "Gate"): build the workspace as it
 # ships, disassemble the rlib's units per the audit's recipe, normalise each function, and diff a
-# sha256 per function against docs/crypto-binary-digests.txt. Also checks that ct_mask stays a
-# real call and scalar_in_range stays out of line, and that no other workspace rlib defines a
-# crypto:: symbol. It detects change, not leaks: a digest change needs a fresh read of every
+# sha256 per function against docs/crypto-binary-digests.txt. Code crypto calls in another workspace rlib is hashed
+# from that rlib (X lines), and every symbol crypto imports is listed (I lines). The structural checks
+# (scripts/ct-structure.sh) pin the RSA exponent loop, ct_mask and scalar_in_range; no other workspace rlib may define
+# a crypto:: symbol. Every fn the structural checks name carries #[inline(never)] in its source
+# (scripts/ct-inline-lint.sh), so the structure read is the source's, not the codegen-unit partition's. It detects change, not leaks: a digest change needs a fresh read of every
 # changed symbol before `--update`. Target dir: $root/target/ct-binary, wiped whenever the content
 # stamp of the workspace sources changes; the dump and the per-function text stay in its ct-binary/.
 set -eu
@@ -27,6 +29,11 @@ case "${1-}" in
     "") ;;
     *) die "usage: ct-binary.sh [--update | --digests FILE]" ;;
 esac
+# The fns the structural checks name (scripts/ct-structure.sh's rules); each must carry #[inline(never)] in its source.
+outline=$("$root/scripts/ct-structure.sh" --outline) || die "ct-structure.sh --outline failed"
+[ -n "$outline" ] || die "ct-structure.sh --outline printed no fn"
+# shellcheck disable=SC2086 # $outline is a word list
+"$root/scripts/ct-inline-lint.sh" "$root/crates/crypto/src" $outline || die "a structurally checked fn lacks #[inline(never)] (above)"
 for t in cargo ar objdump nm sha256sum awk sed diff find xargs git; do
     command -v "$t" >/dev/null || die "missing tool: $t"
 done
@@ -71,19 +78,25 @@ v=$(objdump --version) || die "objdump --version failed"
 objver=$(printf '%s\n' "$v" | sed -n 1p)
 [ -n "$objver" ] || die "objdump --version printed nothing"
 
+# splitfns DUMP DIR: normalise DUMP into DIR/norm and write DIR/syms (ordinal TAB symbol) and DIR/fn/<ordinal>.
 # Normalise: drop file and section headers (they carry paths and mangled crate hashes), each
 # line's offset column and objdump's `# ...` comments; strip `.llvm.N` suffixes, the per-unit
 # hash in `anon.<hash>.N` and `.Lanon.<hash>.N`, and the function ordinal in `.LCPI<k>_N`;
 # squeeze blanks. Opcodes, operands (function-relative jump targets included) and relocations stay.
-sed -E 's/\.llvm\.[0-9]+//g; s/(\.L)?anon\.[0-9a-f]{32}\./\1anon./g; s/\.LCPI[0-9]+_/.LCPI_/g' \
-    "$x/dump" > "$x/norm" || die "sed failed on $x/dump"
-awk -v d="$x/fn" '
-    /^[0-9a-f]+ <.*>:$/ { n++; f = d "/" n; s = $0; sub(/^[0-9a-f]+ </, "", s); sub(/>:$/, "", s)
-        printf "%s\t%s\n", n, s > (d "/../syms"); printf "" > f; next }
-    /file format|^Disassembly of section / { f = ""; next }
-    f == "" || /^[ \t]*$/ { next }
-    { sub(/^[ \t]+[0-9a-f]+:[ \t]+/, ""); sub(/[ \t]+#.*$/, ""); gsub(/[ \t]+/, " "); print > f }' \
-    "$x/norm" || die "awk failed on $x/norm"
+splitfns() {
+    mkdir -p "$2/fn"
+    sed -E 's/\.llvm\.[0-9]+//g; s/(\.L)?anon\.[0-9a-f]{32}\./\1anon./g; s/\.LCPI[0-9]+_/.LCPI_/g' \
+        "$1" > "$2/norm" || die "sed failed on $1"
+    : > "$2/syms"
+    awk -v d="$2/fn" '
+        /^[0-9a-f]+ <.*>:$/ { n++; f = d "/" n; s = $0; sub(/^[0-9a-f]+ </, "", s); sub(/>:$/, "", s)
+            printf "%s\t%s\n", n, s > (d "/../syms"); printf "" > f; next }
+        /file format|^Disassembly of section / { f = ""; next }
+        f == "" || /^[ \t]*$/ { next }
+        { sub(/^[ \t]+[0-9a-f]+:[ \t]+/, ""); sub(/[ \t]+#.*$/, ""); gsub(/[ \t]+/, " "); print > f }' \
+        "$2/norm" || die "awk failed on $2/norm"
+}
+splitfns "$x/dump" "$x"
 [ -s "$x/syms" ] || die "no function in the disassembly of $rlib"
 (cd "$x/fn" && sha256sum -- *) > "$x/sums" || die "sha256sum failed"
 
@@ -92,6 +105,7 @@ err() { echo "ct-binary: $*" >&2; errs=$((errs + 1)); }
 # Dependents: no other workspace rlib may define a crypto:: symbol (crypto code copied into its
 # units, which this gate does not hash); their `U crypto::` references are tracked below.
 : > "$x/refs"
+: > "$x/defs"
 ndep=0
 for r in "$T"/release/lib*.rlib; do
     c=$(basename "$r" .rlib); c=${c#lib}
@@ -100,7 +114,8 @@ for r in "$T"/release/lib*.rlib; do
     us=$(members "$r" "$x/dep/$c") || exit 1
     for m in $us; do
         nm -C "$x/dep/$c/$m" > "$x/dep/$c/$m.nm" || die "nm failed on $m"
-        awk -v c="$c" '{ sub(/^[0-9a-f]* +/, ""); t = $1; s = substr($0, length(t) + 2) }
+        awk -v c="$c" -v m="$m" -v defs="$x/defs" '{ sub(/^[0-9a-f]* +/, ""); t = $1; s = substr($0, length(t) + 2) }
+            t == "T" || t == "W" { printf "%s\t%s\t%s\n", c, m, s >> defs }
             s ~ /(^|[^A-Za-z0-9_])crypto::/ { print (t == "U" ? "U" : "D"), c, s }' \
             "$x/dep/$c/$m.nm" >> "$x/refs" || die "reading nm output of $m failed"
     done
@@ -115,6 +130,30 @@ fi
 grep -q '^U tls ' "$x/refs" ||
     err "tls references no crypto:: symbol (or tls's rlib is missing): every call into crypto became inlined code, re-read tls's callers of crypto $recipe"
 
+# Imports: every symbol crypto's units reference but do not define (I lines), so a new out-of-line callee anywhere
+# shows as a diff. One a workspace rlib defines (T or W) is crypto's code living in that rlib's unit: hash it from there
+# with the same normalisation (X lines; today byteq's CapVec<u8>::push_slice). Toolchain imports stay unhashed.
+for m in $units; do
+    nm -C "$x/$m" || die "nm failed on $m"
+done | awk '$1 == "U" { sub(/^[ \t]*U[ \t]+/, ""); print }' | LC_ALL=C sort -u > "$x/imports" || die "reading crypto's imports failed"
+[ -s "$x/imports" ] || die "crypto's units import no symbol: nm saw nothing"
+: > "$x/xdigests"
+tab=$(printf '\t')
+awk -F'\t' 'NR == FNR { u[$0] = 1; next } $3 in u' "$x/imports" "$x/defs" | LC_ALL=C sort -u > "$x/xhits" ||
+    die "matching crypto's imports against the workspace rlibs failed"
+while IFS=$tab read -r c m s; do
+    d=$x/xdep/$c/$m
+    if [ ! -d "$d" ]; then
+        mkdir -p "$d"
+        objdump -dr --no-show-raw-insn -C "$x/dep/$c/$m" > "$d/dump" || die "objdump failed on $m"
+        splitfns "$d/dump" "$d"
+    fi
+    k=$(awk -F'\t' -v s="$s" '$2 == s { print $1 }' "$d/syms")
+    [ "$(printf '%s\n' "$k" | grep -c .)" -eq 1 ] || die "$s, which crypto calls, is not one function in the disassembly of $c's unit $m"
+    h=$(sha256sum < "$d/fn/$k") || die "sha256sum failed"
+    echo "X $c ${h%% *} $s" >> "$x/xdigests"
+done < "$x/xhits"
+
 {
     echo "# crates/crypto object code, one sha256 per normalised function (scripts/ct-binary.sh)."
     echo "# Rewrite only with --update, after a fresh read $recipe."
@@ -123,6 +162,8 @@ grep -q '^U tls ' "$x/refs" ||
     awk 'NR == FNR { h[$2] = $1; next } { t = index($0, "\t"); print h[substr($0, 1, t - 1)], substr($0, t + 1) }' \
         "$x/sums" "$x/syms" | LC_ALL=C sort -k2
     { grep '^U ' "$x/refs" || [ $? -eq 1 ]; } | LC_ALL=C sort -u
+    LC_ALL=C sort -u "$x/xdigests"
+    sed 's/^/I /' "$x/imports"
 } > "$x/digests"
 fns=$(grep -c '^[0-9a-f]\{64\} ' "$x/digests" || true)
 [ "$fns" -eq "$(wc -l < "$x/syms")" ] || die "$(wc -l < "$x/syms") functions but $fns digests"
@@ -133,37 +174,8 @@ if [ "$update" -eq 0 ] && [ -f "$cmp_to" ]; then
     grep -qxF "objdump $objver" "$cmp_to" ||
         err "objdump is now '$objver', $cmp_to records another: digests may move with no code change; follow update protocol step 7 in $audit (build the commit that last wrote $tracked, cmp its whole .rcgu.o units, relocations included, against this build's in $x; identical: re-digest with --update and record the new objdump line and md5 in Gate records; otherwise re-read every changed symbol $recipe)"
 fi
-# Structural checks, in every mode. fnfile prints the normalised text's path of a symbol defined once.
-fnfile() {
-    k=$(awk -F'\t' -v s="$1" '$2 == s { print $1 }' "$x/syms")
-    [ "$(printf '%s\n' "$k" | grep -c .)" -eq 1 ] && echo "$x/fn/$k"
-}
-if f=$(fnfile crypto::bignum::ct_mask); then
-    [ "$(awk '{ print $1 }' "$f" | tr '\n' ' ')" = "mov neg ret " ] ||
-        err "crypto::bignum::ct_mask's body is not mov/neg/ret: re-read it and its callers $recipe"
-else
-    err "crypto::bignum::ct_mask is not one out-of-line function: it was inlined, re-read cond_sub, select_n and rsa_pss_sha256_sign $recipe"
-fi
-fnfile crypto::p256::scalar_in_range >/dev/null ||
-    err "crypto::p256::scalar_in_range is not one out-of-line function (F1): re-read p256_public_key, p256_ecdh and p256_ecdsa_sign $recipe"
-# Call sites the audit read: caller, callee, the callee's mangled tail (a call to a local symbol
-# relocates against its .text section), and the count. ct_mask: 8 exponent-bit sites in the
-# signer, 1 each in cond_sub and select_n; scalar_in_range: once per range check (F1).
-for c in "crypto::rsa::rsa_pss_sha256_sign crypto::bignum::ct_mask 6bignum7ct_mask 8" \
-    "crypto::bignum::cond_sub crypto::bignum::ct_mask 6bignum7ct_mask 1" \
-    "crypto::bignum::select_n crypto::bignum::ct_mask 6bignum7ct_mask 1" \
-    "crypto::p256::p256_public_key crypto::p256::scalar_in_range 4p25615scalar_in_range 1" \
-    "crypto::p256::p256_ecdh crypto::p256::scalar_in_range 4p25615scalar_in_range 1" \
-    "crypto::ecdsa::p256_ecdsa_sign crypto::p256::scalar_in_range 4p25615scalar_in_range 2"; do
-    set -- $c
-    if f=$(fnfile "$1"); then
-        got=$(grep -cE "^R_X86_64_PLT32 ($2|\\.text\\.[^ ]*$3)-0x4\$" "$f" || true)
-        [ "$got" -ge "$4" ] ||
-            err "$1 has $got PLT32 calls to $2, the audit read $4: $2 is inlined there, re-read $1 $recipe"
-    else
-        err "$1 is not one out-of-line function: re-read it and its callers $recipe"
-    fi
-done
+# Structural checks, in every mode (scripts/ct-structure.sh); a failure blocks --update.
+"$root/scripts/ct-structure.sh" "$x" || err "the structural checks above failed: the shape the audit read moved; --update cannot clear it (update protocol step 5)"
 
 if [ "$update" -eq 1 ]; then
     [ "$errs" -eq 0 ] || die "structural checks failed; $tracked not written"

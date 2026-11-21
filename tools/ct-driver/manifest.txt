@@ -21,3 +21,16 @@ root crypto::rsa::rsa_pss_sign_inner
 # std/vstd calls are ctmir::sem's std model; the one policy call is the declassify shim
 # (crates/crypto/src/ct.rs).
 declassify crypto::ct::declassify
+
+# byteq: crypto's exact-capacity buffers (CapVec, 9b4 Task 7a); built with -Zalways-encode-mir and dumped
+# (ct-check.sh) so its bodies resolve.
+translate-crate byteq
+# byteq's bodies carry no ct attributes: every CapVec method crypto calls takes its buffer and data secret, so its
+# body is checked with them secret (secret labels only add obligations; the `checked byteq::` lines of
+# expected-labels.txt pin them). The index of `set` is public.
+label byteq::capvec::CapVec::push secret(self,x)
+label byteq::capvec::CapVec::push_slice secret(self,s)
+label byteq::capvec::CapVec::set secret(self,x) public(i)
+label byteq::capvec::CapVec::as_slice secret(self)
+label byteq::capvec::CapVec::into_vec secret(self)
+label byteq::capvec::CapVec::len secret(self)
