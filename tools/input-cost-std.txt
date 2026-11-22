@@ -192,6 +192,7 @@ O1 <std::vec::Vec<u8> as vstd::pervasive::VecAdditionalExecFns<u8>>::set
 O1 std::vec::Vec::with_capacity
 O1 <u64 as std::cmp::Ord>::max
 O1 verus_builtin::Ghost::assume_new_fallback
+O1 verus_builtin::Tracked::assume_new_fallback
 O1 vest_lib::core::exec::error::ParseError::non_canonical
 O1 vest_lib::core::exec::error::ParseError::unexpected_eof
 O1 vstd::slice::slice_subrange

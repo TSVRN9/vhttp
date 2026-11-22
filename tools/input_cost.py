@@ -81,8 +81,8 @@ so its loops need a loops-ledger line and its GROW/SHIFT/DROP/RCLONE/INDIRECT si
 may have owner `startup` (once per process, not per datagram); that owner is refused on any other line.
 
 Creation-site diagnostics (extra, not the guarantee): a fn pointer or a value unsized to `dyn` made in a reached
-workspace block, unless its one use is an argument of that block's call to `Ghost::assume_new_fallback` (Verus's
-erased ghost closures; the key is pinned); the same in a reached std body whose instance name names a workspace path
+workspace block, unless its one use is an argument of that block's call to `Ghost::assume_new_fallback` or
+`Tracked::assume_new_fallback` (Verus's erased ghost and tracked closures; the keys are pinned); the same in a reached std body whose instance name names a workspace path
 or a `{closure@crates/` closure; an argument into non-workspace code whose type carries a fn pointer or dyn value
 (through &, raw pointers, Box, Rc, Arc, tuples, arrays, slices and ADT type arguments); such a value stored into a
 place in workspace code; a re-entered workspace fn returning one into non-workspace code.
@@ -132,12 +132,12 @@ so scripts/input-cost-demos.sh can show each demo failing only because of its ru
 Limits (named, with their owners): the dumper (TRUSTED.md's ct-driver row); the std table's classes (a reviewed,
 digest-pinned table; a TRUSTED.md row in 9b4 Task 4); how long a ledgered loop or an allowed COPY/LINEAR runs (its
 owner's cost ensures; 9t4's tr-51); `#[cfg]` differences between this release dump and the verified build (the dump
-uses the release profile verify.sh tests). Matching the Budget type by its path is a name check: 9b4 Task 6's
-structural gate (tools/cost_charge.py) checks what a budget parameter does.
+uses the release profile verify.sh tests). Matching the Budget type by its path is a name check: what a budget
+parameter does is Verus's (spec §12 B1) and tools/budget_rules.py's (B5: decreases shapes, type positions, call edges).
 """
 import collections, hashlib, importlib.util, json, os, re, sys
 
-STD_DIGEST = '46ac37ef07f2d5005cf79fa5699af8d157621188ee087b707972c7625f302faa'
+STD_DIGEST = '942a1b530c7ea4aa026ec70be242a585fff676c4b2aff1f9ef68df29c01337d6'
 STD_CRATES = {'std', 'core', 'alloc'}
 OWNERS = {'std::vec::Vec', 'alloc::raw_vec::RawVec', 'alloc::raw_vec::RawVecInner', 'std::collections::VecDeque',
           'std::rc::Rc', 'std::sync::Arc', 'std::collections::BTreeMap', 'std::collections::LinkedList',
@@ -147,7 +147,9 @@ WRAPPER_CLASSES = CLASSES[1:] + ('DROP', 'RCLONE')
 CLONE_NAMES = {'clone', 'clone_from', 'to_vec', 'to_owned', 'clone_into'}
 AVL = ('quic::avl::', 'byteq::avl::')
 PANIC_EXEMPT = {'std::rt::panic_fmt', 'core::panicking::panic_nounwind_fmt', 'core::panicking::assert_failed_inner'}
-GHOST_KEYS = {'verus_builtin::Ghost::assume_new_fallback'}  # the one callee the ghost-closure exception names
+# the callees the ghost-closure exception names: Verus erases a Ghost(..) or Tracked(..) value to one of these (9b4
+# Task 6a: each Tracked<&mut Budget> argument), whose body ignores the fn pointer and returns a PhantomData
+GHOST_KEYS = {'verus_builtin::Ghost::assume_new_fallback', 'verus_builtin::Tracked::assume_new_fallback'}
 INTRINSIC_NOCALL = {'std::intrinsics::size_of_val', 'std::intrinsics::align_of_val'}  # read a vtable, call nothing
 LINK_SRC = re.compile(r'\b(global_allocator|no_mangle|export_name|link_section|linkage|link_name|__rdl_\w*|'
                       r'__rust_\w*)\b')
@@ -1925,7 +1927,8 @@ def run(opts):
 
 def clean_pointer_use(d, body, place, edges, isws, summary):
     """A fn pointer or dyn value made in workspace code may only go, as a plain local appearing nowhere else, into the
-    same block's call to `Ghost::assume_new_fallback` (Verus's erased ghost closures; its body calls nothing). The
+    same block's call to `Ghost::assume_new_fallback` or `Tracked::assume_new_fallback` (Verus's erased ghost and
+    tracked closures; each body calls nothing). The
     dump reuses a local across blocks, so each block holding it must hold exactly that pair. A diagnostic: the
     call-site rule is the guarantee."""
     if place['projection']:
