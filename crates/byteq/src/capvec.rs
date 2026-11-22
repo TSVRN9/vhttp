@@ -1,6 +1,7 @@
 //! `CapVec<T>`: a `Vec` with a ghost capacity, the exact `Vec::with_capacity` argument, and every push proved below
 //! it. std guarantees a push below the capacity never reallocates (TRUSTED.md's Vec row); this module is the one
 //! place that guarantee is used. The ghost field takes no space: a `CapVec<T>` is a `Vec<T>` in memory.
+use crate::budget::Budget;
 use vstd::prelude::*;
 
 verus! {
@@ -159,6 +160,49 @@ impl CapVec<u8> {
         }
         assert(s@.subrange(0, s@.len() as int) =~= s@);
         Ghost(work)
+    }
+
+    /// `push_slice` on the budget (9b4 spec §12 B1): one tick per byte. `push_slice` stays budget-less (crypto calls
+    /// it and its object code is digest-pinned, docs/crypto-binary-digests.txt); budgeted callers call this one.
+    pub fn push_slice_b(&mut self, s: &[u8], Tracked(b): Tracked<&mut Budget>) -> (r: Ghost<nat>)
+        requires
+            old(self).wf(),
+            old(self)@.len() + s@.len() <= old(self).cap(),
+            old(b).n() >= s@.len(),
+        ensures
+            final(self).wf(),
+            final(self)@ == old(self)@ + s@,
+            final(self).cap() == old(self).cap(),
+            r@ == s@.len(),
+            r@ == old(b).n() - final(b).n(),
+    {
+        let ghost n0 = b.n();
+        let mut i: usize = 0;
+        while i < s.len()
+            invariant
+                self.wf(),
+                self.cap() == old(self).cap(),
+                old(self)@.len() + s@.len() <= self.cap(),
+                i <= s@.len(),
+                self@ == old(self)@ + s@.subrange(0, i as int),
+                n0 >= s@.len(),
+                b.n() + i == n0,
+            decreases b.n(),
+        {
+            proof {
+                b.tick(1);
+            }
+            self.push(s[i]);
+            proof {
+                assert(s@.subrange(0, i + 1) == s@.subrange(0, i as int).push(s@[i as int]));
+                assert(old(self)@ + s@.subrange(0, i + 1) =~= (old(self)@ + s@.subrange(0, i as int)).push(
+                    s@[i as int],
+                ));
+            }
+            i = i + 1;
+        }
+        assert(s@.subrange(0, s@.len() as int) =~= s@);
+        Ghost((n0 - b.n()) as nat)
     }
 }
 
