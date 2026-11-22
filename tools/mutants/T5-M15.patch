@@ -1,9 +1,10 @@
 diff --git a/crates/quic/src/conn.rs b/crates/quic/src/conn.rs
+index b23593b..773a33f 100644
 --- a/crates/quic/src/conn.rs
 +++ b/crates/quic/src/conn.rs
-@@ -3705,12 +3705,19 @@
-         ensures
+@@ -6030,12 +6030,19 @@ impl Connection {
              final(self).wf(),
+             final(self).settled(),
              final(out).wf(),
 -            final(out).cap() == old(out).cap(),
              final(self).out_log() == old(self).out_log(),
@@ -24,7 +25,7 @@ diff --git a/crates/quic/src/conn.rs b/crates/quic/src/conn.rs
              // A read of at least the unread bytes drains the level.
              old(self).phase_spec() is Open && max >= old(self).crypto_contiguous_spec(level) - old(self).crypto_base_spec(
                  level,
-@@ -3725,8 +3732,12 @@
+@@ -6050,8 +6057,12 @@ impl Connection {
              !(old(self).phase_spec() is Open) ==> final(out)@.len() == 0,
              final(self).phase_spec() == old(self).phase_spec(),
              drained_kept(*final(self), *old(self)),
@@ -39,9 +40,9 @@ diff --git a/crates/quic/src/conn.rs b/crates/quic/src/conn.rs
              // The cost: linear in the bytes it may take (`CryptoStream::read`).
              r@ <= 18 * crypto_read_len(*old(self), level, max) + 5608,
      {
-@@ -3763,6 +3774,12 @@
-             lemma_backlog3(old(self).crx_i, old(self).crx_h, old(self).crx_1);
-             lemma_backlog3(self.crx_i, self.crx_h, self.crx_1);
+@@ -6066,6 +6077,12 @@ impl Connection {
+         proof {
+             reveal(Connection::same_streams);
          }
 +        if out.len() > 0 {
 +            let n = out.len() - 1;
@@ -49,6 +50,6 @@ diff --git a/crates/quic/src/conn.rs b/crates/quic/src/conn.rs
 +            let _ = t.push_slice(vstd::slice::slice_subrange(out.as_slice(), 0, n));
 +            *out = t;
 +        }
-         r
+         Ghost(c)
      }
  

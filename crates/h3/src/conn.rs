@@ -21,6 +21,8 @@
 //!   knows it delivered `on_stream_reset`, and tells the application that any `RequestBody`
 //!   stream for that request has been aborted.
 use vstd::prelude::*;
+#[allow(unused_imports)]
+use vstd::arithmetic::power2::*;
 use vstd::slice::slice_to_vec;
 use wire::varint::VARINT_MAX;
 #[allow(unused_imports)]
@@ -31,11 +33,14 @@ use crate::frame::*;
 pub use crate::limits::*;
 use crate::message::*;
 use crate::qpack::field_section::*;
-use crate::request::{ReqError, ReqEvent, RequestStream, SpecReqEvent};
+use crate::request::{ReqError, ReqEvent, RequestStream, SpecReqEvent, MAX_REQ_EVENTS};
+use byteq::capvec::CapVec;
 use crate::uni::{SeenUni, SpecUniEvent, UniEvent, UniKind, UniStream};
 // Used only in ghost code, which a plain `cargo build` erases.
 #[allow(unused_imports)]
-use crate::qpack::int::PREFIX_INT_MAX;
+use crate::qpack::int::*;
+#[allow(unused_imports)]
+use crate::qpack::static_table::*;
 #[allow(unused_imports)]
 use crate::{request, uni};
 
@@ -656,20 +661,26 @@ proof fn lemma_writes_one(x: SpecOutput, id: u64)
     }
 }
 
-/// Moves `v` into reverse order, so popping yields its elements first to last.
-fn rev<T>(v: Vec<T>) -> (r: Vec<T>)
+/// Moves `v` into reverse order in an exact buffer, so popping yields its elements first to last: one allocation, the
+/// free of `v`, one unit per element moved.
+fn rev<T>(v: Vec<T>) -> (r: (Vec<T>, Ghost<nat>))
     ensures
-        r@.len() == v@.len(),
-        forall|i: int| 0 <= i < v@.len() ==> r@[i] == v@[v@.len() - 1 - i],
+        r.0@.len() == v@.len(),
+        forall|i: int| 0 <= i < v@.len() ==> r.0@[i] == v@[v@.len() - 1 - i],
+        r.1@ <= v@.len() + 2,
 {
     let ghost v0 = v@;
     let mut v = v;
-    let mut r: Vec<T> = Vec::new();
+    let mut r: CapVec<T> = CapVec::new(v.len());
+    let ghost mut work: nat = 2;
     while v.len() > 0
         invariant
             v@.len() + r@.len() == v0.len(),
             v@ == v0.take(v@.len() as int),
             forall|i: int| 0 <= i < r@.len() ==> r@[i] == v0[v0.len() - 1 - i],
+            r.wf(),
+            r.cap() == v0.len(),
+            work == r@.len() + 2,
         decreases v@.len(),
     {
         let ghost n = v@.len();
@@ -680,11 +691,14 @@ fn rev<T>(v: Vec<T>) -> (r: Vec<T>)
                     assert(v@ =~= v0.take(v@.len() as int));
                 }
                 r.push(x);
+                proof {
+                    work = work + 1;
+                }
             },
             None => {},
         }
     }
-    r
+    (r.into_vec(), Ghost(work))
 }
 
 fn status_line(status: u16) -> (f: FieldLine)
@@ -800,6 +814,289 @@ fn fits_peer_x(fields: &[FieldLine], peer: Option<u64>) -> (r: bool)
     true
 }
 
+/// `write_response`'s bytes: a HEADERS frame of `enc` then the body frames carry `r`.
+proof fn lemma_write_wire(enc: Seq<u8>, data: Seq<u8>, r: SpecResponse)
+    requires
+        enc.len() <= VARINT_MAX,
+        rfc_decode_field_section(enc) == Ok::<Fields, u64>(resp_fields(r)),
+        data == spec_frame_bytes(FRAME_HEADERS, enc) + body_frames(r.body),
+    ensures
+        response_wire(data, r),
+{
+    hide(rfc_decode_field_section);
+    hide(body_frames);
+    let b = body_frames(r.body);
+    lemma_frame_bytes_roundtrip(FRAME_HEADERS, enc, b);
+    let h = spec_frame_header_bytes(FRAME_HEADERS, enc.len() as u64).len();
+    assert(data.skip((h + enc.len()) as int) =~= b);
+}
+
+/// `write_response`'s one output.
+proof fn lemma_one_write(o0: Seq<Output>, out: Seq<Output>, w: Output, id: u64, r: SpecResponse)
+    requires
+        out == o0.push(w),
+        match w@ {
+            SpecOutput::StreamWrite { stream_id, data, fin } => stream_id == id && fin && response_wire(data, r),
+            _ => false,
+        },
+    ensures
+        extends(o0, out),
+        one_response(added(o0, out), id, r),
+{
+    hide(response_wire);
+    lemma_added_refl(o0);
+    lemma_added_push(o0, o0, w);
+    assert(added(o0, out) =~= seq![w@]);
+}
+
+/// The input path's 421 (D10): HEADERS, the section prefix `00 00`, then `:status 421` as an indexed line of static
+/// entry 69 (`FF 06`).
+const ANSWER_421: [u8; 6] = [0x01, 0x04, 0x00, 0x00, 0xFF, 0x06];
+/// The input path's 501 (D10): HEADERS, `00 00`, then a literal line naming static entry 24 (`:status`, `5F 09`) with
+/// the raw 3-byte value "501".
+const ANSWER_501: [u8; 10] = [0x01, 0x08, 0x00, 0x00, 0x5F, 0x09, 0x03, 0x35, 0x30, 0x31];
+
+/// A zero first byte is the prefix integer 0 in one byte.
+#[verifier::spinoff_prover]
+proof fn lemma_zero_prefix(n: u8, b: Seq<u8>)
+    requires
+        7 <= n <= 8,
+        b.len() > 0,
+        b[0] == 0u8,
+    ensures
+        rfc_prefix_int(n, b) == (PrefixIntSpec::Value { value: 0, consumed: 1 }),
+{
+    lemma2_to64();
+}
+
+/// The prefix `00 00` (Required Insert Count 0, Base 0) then one line `l` of `:status` decodes to an empty response's
+/// fields.
+#[verifier::spinoff_prover]
+proof fn lemma_one_line_section(l: Seq<u8>, status: u16)
+    requires
+        l.len() > 0,
+        rfc_field_line(l) == Some(((lit_status(), status_digits(status)), l.len())),
+    ensures
+        rfc_decode_field_section(seq![0u8, 0u8] + l) == Ok::<Fields, u64>(resp_fields(empty_response(status))),
+{
+    hide(rfc_field_line);
+    hide(rfc_prefix_int);
+    let f = (lit_status(), status_digits(status));
+    let b = seq![0u8, 0u8] + l;
+    let rest = b.skip(1);
+    assert(b[0] == 0u8);
+    assert(rest[0] == 0u8);
+    assert(rest.skip(1) =~= l);
+    lemma_zero_prefix(8, b);
+    lemma_zero_prefix(7, rest);
+    assert(0u8 & 0x80u8 == 0u8) by (bit_vector);
+    assert(l.skip(l.len() as int) =~= Seq::<u8>::empty());
+    reveal_with_fuel(rfc_field_lines, 2);
+    assert(rfc_field_lines(l) == Some(seq![f] + Seq::<(Seq<u8>, Seq<u8>)>::empty()));
+    assert(seq![f] + Seq::<(Seq<u8>, Seq<u8>)>::empty() =~= resp_fields(empty_response(status)));
+}
+
+/// An empty response's section, `:status` and its 3 digits, is 7 + 3 + 32 = 42 bytes.
+#[verifier::spinoff_prover]
+proof fn lemma_status_size(status: u16)
+    ensures
+        fields_size(resp_fields(empty_response(status))) == 42,
+{
+    let r = resp_fields(empty_response(status));
+    assert(r =~= seq![(lit_status(), status_digits(status))]);
+    assert(r.drop_last() =~= Seq::<(Seq<u8>, Seq<u8>)>::empty());
+    reveal_with_fuel(fields_size, 2);
+}
+
+/// The indexed line of static entry 69.
+spec fn line_421() -> Seq<u8> {
+    seq![0xFFu8, 0x06u8]
+}
+
+/// The literal line naming static entry 24 with the raw value "501".
+spec fn line_501() -> Seq<u8> {
+    seq![0x5Fu8, 0x09u8, 0x03u8, 0x35u8, 0x30u8, 0x31u8]
+}
+
+/// `ANSWER_421` and `ANSWER_501` are HEADERS frames (type 1, a one-byte length) of the prefix `00 00` and the line.
+#[verifier::spinoff_prover]
+proof fn lemma_answer_bytes()
+    ensures
+        ANSWER_421@ == seq![1u8, 4u8] + (seq![0u8, 0u8] + line_421()),
+        ANSWER_501@ == seq![1u8, 8u8] + (seq![0u8, 0u8] + line_501()),
+{
+    assert(ANSWER_421@ =~= seq![1u8, 4u8] + (seq![0u8, 0u8] + line_421()));
+    assert(ANSWER_501@ =~= seq![1u8, 8u8] + (seq![0u8, 0u8] + line_501()));
+}
+
+/// Static entry 69 is `:status 421`.
+#[verifier::spinoff_prover]
+proof fn lemma_entry_69()
+    ensures
+        spec_static_entry(69) == Some((lit_status(), status_digits(421))),
+{
+    assert(spec_static_entry(69) == Some((lit_status(), status_digits(421)))) by (compute_only);
+}
+
+/// Static entry 24 is `:status 103`, so a name reference to it names `:status`.
+#[verifier::spinoff_prover]
+proof fn lemma_entry_24()
+    ensures
+        spec_static_entry(24) == Some((lit_status(), seq![49u8, 48u8, 51u8])),
+{
+    assert(spec_static_entry(24) == Some((lit_status(), seq![49u8, 48u8, 51u8]))) by (compute_only);
+}
+
+/// The indexed line `FF 06` (static entry 69: 63 in the 6-bit prefix, then the continuation 6) decodes to
+/// `:status 421` (RFC 9204 §4.5.2).
+#[verifier::spinoff_prover]
+proof fn lemma_line_421()
+    ensures
+        line_421().len() == 2,
+        rfc_field_line(line_421()) == Some(((lit_status(), status_digits(421)), line_421().len())),
+{
+    hide(spec_static_entry);
+    hide(rfc_prefix_int);
+    lemma2_to64();
+    lemma_entry_69();
+    assert(0xffu8 >> 2u8 == 63u8) by (bit_vector);
+    assert(0xc0u8 | 63u8 == 0xFFu8) by (bit_vector);
+    assert(spec_prefix_int_bytes(6, 0xc0, 69) =~= line_421());
+    theorem_prefix_int_roundtrip(6, 0xc0, 69);
+    assert(0xFFu8 & 0x80u8 != 0u8) by (bit_vector);
+    assert(0xFFu8 & 0x40u8 != 0u8) by (bit_vector);
+}
+
+/// The raw string `03 '501'` (length 3 in the 7-bit prefix, no Huffman) decodes to "501" (RFC 9204 §4.1.2).
+#[verifier::spinoff_prover]
+proof fn lemma_value_501()
+    ensures
+        spec_prefix_int_bytes(7, 0x00, 3) + status_digits(501) == seq![0x03u8, 0x35u8, 0x30u8, 0x31u8],
+        rfc_string(7, seq![0x03u8, 0x35u8, 0x30u8, 0x31u8]) == Some((status_digits(501), 4nat)),
+{
+    hide(rfc_prefix_int);
+    lemma2_to64();
+    let v = status_digits(501);
+    assert(v =~= seq![53u8, 48u8, 49u8]);
+    assert(0xffu8 >> 1u8 == 127u8) by (bit_vector);
+    assert(0x00u8 | 3u8 == 0x03u8) by (bit_vector);
+    let q = spec_prefix_int_bytes(7, 0x00, 3) + v;
+    assert(q =~= seq![0x03u8, 0x35u8, 0x30u8, 0x31u8]);
+    theorem_prefix_int_roundtrip(7, 0x00, 3);
+    lemma_prefix_int_append(7, spec_prefix_int_bytes(7, 0x00, 3), v);
+    assert(q.subrange(1, 4) =~= v);
+    assert((3u8 >> 7u8) & 1u8 == 0u8) by (bit_vector);
+}
+
+/// The literal line `5F 09 03 '501'` (a name reference to static entry 24: 15 in the 4-bit prefix, then the
+/// continuation 9; then the value) decodes to `:status 501` (RFC 9204 §4.5.4).
+#[verifier::spinoff_prover]
+proof fn lemma_line_501()
+    ensures
+        line_501().len() == 6,
+        rfc_field_line(line_501()) == Some(((lit_status(), status_digits(501)), line_501().len())),
+{
+    hide(spec_static_entry);
+    hide(rfc_prefix_int);
+    hide(rfc_string);
+    lemma2_to64();
+    lemma_entry_24();
+    lemma_value_501();
+    assert(0xffu8 >> 4u8 == 15u8) by (bit_vector);
+    assert(0x50u8 | 15u8 == 0x5Fu8) by (bit_vector);
+    let p = spec_prefix_int_bytes(4, 0x50, 24);
+    let q = seq![0x03u8, 0x35u8, 0x30u8, 0x31u8];
+    assert(p =~= seq![0x5Fu8, 0x09u8]);
+    let l = p + q;
+    theorem_prefix_int_roundtrip(4, 0x50, 24);
+    lemma_prefix_int_append(4, p, q);
+    assert(l[0] == 0x5Fu8);
+    assert(l.skip(2) =~= q);
+    assert(0x5Fu8 & 0x80u8 == 0u8) by (bit_vector);
+    assert(0x5Fu8 & 0x40u8 != 0u8) by (bit_vector);
+    assert(0x5Fu8 & 0x10u8 != 0u8) by (bit_vector);
+    assert(l =~= line_501());
+}
+
+/// A HEADERS frame (type 1, a one-byte length `n`) of the prefix `00 00` and one `:status` line `l`, and no DATA: its
+/// header parses to `(2, HEADERS, n)`, its section decodes (RFC 9204) to that one line, and it carries the empty
+/// response (`response_wire`).
+#[verifier::spinoff_prover]
+proof fn lemma_short_wire(l: Seq<u8>, n: u8, data: Seq<u8>, status: u16)
+    requires
+        l.len() > 0,
+        rfc_field_line(l) == Some(((lit_status(), status_digits(status)), l.len())),
+        l.len() + 2 == n <= 63,
+        data == seq![1u8, n] + (seq![0u8, 0u8] + l),
+    ensures
+        data.len() == 2 + n,
+        rfc_frame_header(data) == Some((2nat, FRAME_HEADERS, n as u64)),
+        rfc_decode_field_section(data.subrange(2, 2 + n)) == Ok::<Fields, u64>(
+            seq![(lit_status(), status_digits(status))],
+        ),
+        response_wire(data, empty_response(status)),
+{
+    hide(rfc_field_line);
+    hide(rfc_decode_field_section);
+    hide(response_wire);
+    let enc = seq![0u8, 0u8] + l;
+    lemma_one_line_section(l, status);
+    lemma_serialize_bytes::<true>(FRAME_HEADERS);
+    lemma_serialize_bytes::<true>(n as u64);
+    assert(spec_frame_bytes(FRAME_HEADERS, enc) + body_frames(Seq::empty()) =~= data);
+    lemma_frame_bytes_roundtrip(FRAME_HEADERS, enc, Seq::empty());
+    assert(spec_frame_bytes(FRAME_HEADERS, enc).add(Seq::empty()) =~= data);
+    assert(data.subrange(2, 2 + n) =~= enc);
+    assert(resp_fields(empty_response(status)) =~= seq![(lit_status(), status_digits(status))]);
+    lemma_write_wire(enc, data, empty_response(status));
+}
+
+/// What a peer receives as `ANSWER_421`: a HEADERS frame (header `01 04`) whose 4-byte field section decodes, by the
+/// RFC 9204 model, to exactly `[(":status", "421")]`, and no DATA, so it carries the empty 421 (`response_wire`).
+#[verifier::spinoff_prover]
+proof fn lemma_answer_421()
+    ensures
+        ANSWER_421@.len() == 6,
+        rfc_frame_header(ANSWER_421@) == Some((2nat, FRAME_HEADERS, 4u64)),
+        rfc_decode_field_section(ANSWER_421@.subrange(2, 6)) == Ok::<Fields, u64>(
+            seq![(lit_status(), seq![0x34u8, 0x32u8, 0x31u8])],
+        ),
+        response_wire(ANSWER_421@, empty_response(421)),
+{
+    hide(rfc_field_line);
+    hide(rfc_decode_field_section);
+    hide(rfc_frame_header);
+    hide(response_wire);
+    hide(line_421);
+    lemma_line_421();
+    lemma_answer_bytes();
+    lemma_short_wire(line_421(), 4, ANSWER_421@, 421);
+    assert(status_digits(421) =~= seq![0x34u8, 0x32u8, 0x31u8]);
+}
+
+/// What a peer receives as `ANSWER_501`: a HEADERS frame (header `01 08`) whose 8-byte field section decodes, by the
+/// RFC 9204 model, to exactly `[(":status", "501")]`, and no DATA, so it carries the empty 501 (`response_wire`).
+#[verifier::spinoff_prover]
+proof fn lemma_answer_501()
+    ensures
+        ANSWER_501@.len() == 10,
+        rfc_frame_header(ANSWER_501@) == Some((2nat, FRAME_HEADERS, 8u64)),
+        rfc_decode_field_section(ANSWER_501@.subrange(2, 10)) == Ok::<Fields, u64>(
+            seq![(lit_status(), seq![0x35u8, 0x30u8, 0x31u8])],
+        ),
+        response_wire(ANSWER_501@, empty_response(501)),
+{
+    hide(rfc_field_line);
+    hide(rfc_decode_field_section);
+    hide(rfc_frame_header);
+    hide(response_wire);
+    hide(line_501);
+    lemma_line_501();
+    lemma_answer_bytes();
+    lemma_short_wire(line_501(), 8, ANSWER_501@, 501);
+    assert(status_digits(501) =~= seq![0x35u8, 0x30u8, 0x31u8]);
+}
+
 /// Writes `r` on `id` with FIN, `:status` first. `false` (nothing written): the field section
 /// exceeds the peer's limit, or a frame would be too long to encode.
 #[verifier::spinoff_prover]
@@ -819,6 +1116,12 @@ fn write_response(id: u64, r: &Response, peer: Option<u64>, out: &mut Vec<Output
             fields_size(resp_fields(r@)),
         ),
 {
+    hide(response_wire);
+    hide(one_response);
+    hide(rfc_decode_field_section);
+    hide(rfc_frame_header);
+    hide(spec_frame_bytes);
+    hide(spec_varint);
     let mut fields: Vec<FieldLine> = Vec::new();
     fields.push(status_line(r.status));
     proof {
@@ -863,21 +1166,15 @@ fn write_response(id: u64, r: &Response, peer: Option<u64>, out: &mut Vec<Output
         put_frame(FRAME_DATA, &r.body, &mut data);
     }
     proof {
-        let b = body_frames(r.body@);
         assert(enc@.skip(0) =~= enc@);
-        assert(data@ =~= spec_frame_bytes(FRAME_HEADERS, enc@) + b);
-        lemma_frame_bytes_roundtrip(FRAME_HEADERS, enc@, b);
-        let h = spec_frame_header_bytes(FRAME_HEADERS, enc@.len() as u64).len();
-        assert(data@.skip((h + enc@.len()) as int) =~= b);
+        assert(data@ =~= spec_frame_bytes(FRAME_HEADERS, enc@) + body_frames(r.body@));
+        lemma_write_wire(enc@, data@, r@);
     }
     let ghost o0 = out@;
     let w = Output::StreamWrite { stream_id: id, data, fin: true };
     out.push(w);
     proof {
-        lemma_added_refl(o0);
-        lemma_added_push(o0, o0, w);
-        assert(added(o0, out@) =~= seq![w@]);
-        assert(added(o0, out@).take(1) =~= added(o0, out@));
+        lemma_one_write(o0, out@, w, id, r@);
     }
     true
 }
@@ -1276,14 +1573,52 @@ fn find_uni(s: &Vec<UniEntry>, id: u64) -> (r: Option<usize>)
     None
 }
 
+/// The outputs one input call (`on_stream_data`, `on_stream_reset`, `on_stop_sending`) adds at most: on a request
+/// stream, one per event (at most `MAX_REQ_EVENTS`), then an answer's write and STOP_SENDING in place of its event, or
+/// a stream error's reset and STOP_SENDING (`feed_req`); a close or a reset elsewhere is one. `MAX_REQ_EVENTS + 2`,
+/// proved sufficient by the entry points' ensures (5 fails `feed_req`'s).
+pub const MAX_OUTS: usize = 6;
+
+/// The answer frame for `status`, `ANSWER_421` or `ANSWER_501`, copied into an exact buffer: one allocation and its
+/// at most 10 bytes.
+fn answer_frame(status: u16) -> (r: (Vec<u8>, Ghost<nat>))
+    requires
+        status == 501 || status == 421,
+    ensures
+        response_wire(r.0@, empty_response(status)),
+        r.1@ <= 11,
+{
+    if status == 421 {
+        let mut d: CapVec<u8> = CapVec::new(6);
+        let Ghost(c) = d.push_slice(&ANSWER_421);
+        proof {
+            lemma_answer_421();
+        }
+        (d.into_vec(), Ghost(1 + c))
+    } else {
+        let mut d: CapVec<u8> = CapVec::new(10);
+        let Ghost(c) = d.push_slice(&ANSWER_501);
+        proof {
+            lemma_answer_501();
+        }
+        (d.into_vec(), Ghost(1 + c))
+    }
+}
+
 /// Answers the request on `e` itself with an empty `status` response (rejecting it if the
 /// peer's limit doesn't admit that) and stops processing it.
-fn answer(e: &mut ReqEntry, status: u16, fin: bool, peer: Option<u64>, out: &mut Vec<Output>)
+fn answer(e: &mut ReqEntry, status: u16, fin: bool, peer: Option<u64>, out: &mut CapVec<Output>) -> (r: Ghost<nat>)
     requires
         old(e).id % 4 == 0,
         old(e).stream.wf(),
         status == 501 || status == 421,
+        old(out).wf(),
+        old(out)@.len() + 2 <= old(out).cap(),
     ensures
+        final(out).wf(),
+        final(out).cap() == old(out).cap(),
+        final(out)@.len() <= old(out)@.len() + 2,
+        r@ <= c_ans(),
         extends(old(out)@, final(out)@),
         answered_outs(
             old(e).id,
@@ -1299,18 +1634,35 @@ fn answer(e: &mut ReqEntry, status: u16, fin: bool, peer: Option<u64>, out: &mut
         !final(e).rx_open && !final(e).send_open,
         final(e).fin_seen == (old(e).fin_seen || fin),
 {
+    hide(response_wire);
     let ghost o0 = out@;
+    // One unit per output pushed (at most 2), and the limit comparison.
+    let ghost mut work: nat = 3;
     proof {
         lemma_added_refl(o0);
+        lemma_status_size(status);
     }
     if e.send_open {
-        let r = Response { status, headers: Vec::new(), body: Vec::new() };
-        proof {
-            assert(fields_view(r.headers@) =~= Seq::<(Seq<u8>, Seq<u8>)>::empty());
-            assert(r.body@ =~= Seq::<u8>::empty());
-            assert(r@ == empty_response(status));
-        }
-        if write_response(e.id, &r, peer, out) {
+        //= https://www.rfc-editor.org/rfc/rfc9114#section-4.2.2
+        //# An implementation that
+        //# has received this parameter SHOULD NOT send an HTTP message header
+        //# that exceeds the indicated size, as the peer will likely refuse to
+        //# process it.
+        // The section is `:status` and 3 digits: 7 + 3 + 32 = 42 (`lemma_status_size`).
+        let fits = match peer {
+            None => true,
+            Some(l) => 42 <= l,
+        };
+        if fits {
+            let (data, Ghost(cf)) = answer_frame(status);
+            proof {
+                work = work + cf;
+            }
+            let w = Output::StreamWrite { stream_id: e.id, data, fin: true };
+            out.push(w);
+            proof {
+                lemma_one_write(o0, out@, w, e.id, empty_response(status));
+            }
             let ghost o1 = out@;
             stop(e.id, H3_NO_ERROR, fin, out);
             proof {
@@ -1327,11 +1679,25 @@ fn answer(e: &mut ReqEntry, status: u16, fin: bool, peer: Option<u64>, out: &mut
     e.rx_open = false;
     e.send_open = false;
     e.fin_seen = e.fin_seen || fin;
+    Ghost(work)
+}
+
+/// `answer`'s cost: the limit comparison, at most 2 outputs, and `answer_frame`'s buffer, one allocation and its at
+/// most 10 bytes.
+#[verifier::inline]
+spec fn c_ans() -> nat {
+    14
 }
 
 /// STOP_SENDING with `code` unless `fin`.
-fn stop(id: u64, code: u64, fin: bool, out: &mut Vec<Output>)
+fn stop(id: u64, code: u64, fin: bool, out: &mut CapVec<Output>)
+    requires
+        old(out).wf(),
+        old(out)@.len() + 1 <= old(out).cap(),
     ensures
+        final(out).wf(),
+        final(out).cap() == old(out).cap(),
+        final(out)@.len() <= old(out)@.len() + 1,
         extends(old(out)@, final(out)@),
         added(old(out)@, final(out)@) == stop_outs(id, code, fin),
 {
@@ -1349,8 +1715,14 @@ fn stop(id: u64, code: u64, fin: bool, out: &mut Vec<Output>)
     }
 }
 
-fn reject(id: u64, fin: bool, out: &mut Vec<Output>)
+fn reject(id: u64, fin: bool, out: &mut CapVec<Output>)
+    requires
+        old(out).wf(),
+        old(out)@.len() + 2 <= old(out).cap(),
     ensures
+        final(out).wf(),
+        final(out).cap() == old(out).cap(),
+        final(out)@.len() <= old(out)@.len() + 2,
         extends(old(out)@, final(out)@),
         added(old(out)@, final(out)@) == rejected_outs(id, fin),
 {
@@ -1650,20 +2022,159 @@ proof fn lemma_answer_done(
     assert(req_outs(id, s, tr, err, cx, added(o1, o2)));
 }
 
+/// `deliver`'s answered return at event `k`: the outputs are complete and keep `deliver`'s output shape, and the head
+/// flags see nothing new (an answer is never a `Request`).
+proof fn lemma_answered_ret(
+    id: u64,
+    ev: Seq<SpecReqEvent>,
+    k: int,
+    tr: Fields,
+    tr0: Fields,
+    err: Option<ReqError>,
+    cx: Ctx,
+    status: u16,
+    o0: Seq<Output>,
+    o1: Seq<Output>,
+    o2: Seq<Output>,
+)
+    requires
+        0 <= k < ev.len(),
+        id % 4 == 0,
+        extends(o0, o1),
+        extends(o1, o2),
+        req_only(added(o0, o1)),
+        no_close(added(o0, o1)),
+        forall|x: Seq<SpecOutput>| #[trigger]
+            req_outs(id, ev.skip(k), tr, err, cx, x) ==> req_outs(
+                id,
+                ev,
+                tr0,
+                err,
+                cx,
+                added(o0, o1) + x,
+            ),
+        answered_outs(id, status, cx, added(o1, o2)),
+        match ev[k] {
+            SpecReqEvent::Head(SpecRequestHead::Connect { .. }) => status == 501,
+            SpecReqEvent::Head(SpecRequestHead::Request(r)) => !http_scheme(r.scheme) && status
+                == 421,
+            _ => false,
+        },
+    ensures
+        extends(o0, o2),
+        req_only(added(o0, o2)),
+        no_close(added(o0, o2)),
+        req_outs(id, ev, tr0, err, cx, added(o0, o2)),
+        has_request(added(o0, o2)) == has_request(added(o0, o1)),
+        head_req(added(o0, o2)) == head_req(added(o0, o1)),
+        !no_internal(ev),
+{
+    lemma_answer_done(id, ev, k, tr, tr0, err, cx, status, o0, o1, o2);
+    lemma_answered_shape(id, status, cx, added(o1, o2));
+    lemma_req_concat(added(o0, o1), added(o1, o2), false);
+    lemma_has_request_concat(added(o0, o1), added(o1, o2));
+    lemma_head_req_concat(added(o0, o1), added(o1, o2));
+    assert(internal_head(ev[k]));
+}
+
+/// The buffers an event's value frees when it is dropped: a request head's four strings, its field list and each
+/// line's two; a CONNECT's authority; a body; a trailer list and each line's two.
+spec fn ev_frees(e: SpecReqEvent) -> nat {
+    match e {
+        SpecReqEvent::Head(SpecRequestHead::Request(r)) => 5 + 2 * r.headers.len(),
+        SpecReqEvent::Head(SpecRequestHead::Connect { .. }) => 1,
+        SpecReqEvent::BodyBytes(_) => 1,
+        SpecReqEvent::Trailers(t) => 1 + 2 * t.len(),
+        SpecReqEvent::End => 0,
+    }
+}
+
+/// The buffers events free when they are dropped.
+spec fn frees(s: Seq<SpecReqEvent>) -> nat
+    decreases s.len(),
+{
+    if s.len() == 0 {
+        0
+    } else {
+        frees(s.drop_last()) + ev_frees(s.last())
+    }
+}
+
+/// Events free at most 5 buffers each and 2 per field line they carry.
+proof fn lemma_frees(s: Seq<SpecReqEvent>)
+    ensures
+        frees(s) <= 5 * s.len() + 2 * request::ev_lines(s),
+    decreases s.len(),
+{
+    if s.len() > 0 {
+        lemma_frees(s.drop_last());
+    }
+}
+
+/// The events from `k` on carry at most the lines all of them do.
+proof fn lemma_lines_suffix(s: Seq<SpecReqEvent>, k: int)
+    requires
+        0 <= k <= s.len(),
+    ensures
+        request::ev_lines(s.skip(k)) <= request::ev_lines(s),
+{
+    request::lemma_tally_append(s.take(k), s.skip(k));
+    assert(s.take(k) + s.skip(k) =~= s);
+}
+
+/// `deliver`'s cost on an answered return at event `k`: the work so far, `extra` (the event's step, the scheme check,
+/// the answer and the reversed buffer's free) and the events it drops stay within its bound. The lower bound on
+/// `extra` is the catch for an early return that drops its iteration's step or a free (RCA 2026-11-21-early-return-cost).
+proof fn lemma_answered_cost(ev: Seq<SpecReqEvent>, k: int, work: nat, extra: nat)
+    requires
+        0 <= k < ev.len(),
+        work <= ev.len() + 2 + 31 * k,
+        c_step() + 1 <= extra <= c_step() + 20 + c_ans() + 1,
+    ensures
+        work + extra + frees(ev.skip(k)) <= c_dlv() * (ev.len() + 1) + 2 * request::ev_lines(ev),
+{
+    lemma_frees(ev.skip(k));
+    lemma_lines_suffix(ev, k);
+}
+
+/// One more output that is request-only and no close keeps `req_only` and `no_close`.
+proof fn lemma_added_kept(a0: Seq<SpecOutput>, a1: Seq<SpecOutput>)
+    requires
+        req_only(a0),
+        no_close(a0),
+        a1 == a0 || (a1 == a0.push(a1.last()) && ctrl_free(a1.last()) && stop_ok(a1.last()) && body_ok(a1.last())
+            && !(a1.last() is CloseConnection)),
+    ensures
+        req_only(a1),
+        no_close(a1),
+{
+    if a1 != a0 {
+        assert forall|i: int| 0 <= i < a1.len() implies ctrl_free(#[trigger] a1[i]) && stop_ok(a1[i]) && body_ok(
+            a1[i],
+        ) && !(a1[i] is CloseConnection) by {
+            if i < a1.len() - 1 {
+                assert(a1[i] == a0[i]);
+            }
+        }
+    }
+}
+
 /// Outputs what the request machine's new events `evs` mean, in order; stops at a request the
 /// connection answers itself (`true`). Otherwise (`false`) the outputs followed by the error's
 /// outputs are `req_outs`.
 fn deliver(
     e: &mut ReqEntry,
-    evs: Vec<ReqEvent>,
+    evs: CapVec<ReqEvent>,
     fin: bool,
     peer: Option<u64>,
     Ghost(ev): Ghost<Seq<SpecReqEvent>>,
     Ghost(err): Ghost<Option<ReqError>>,
     Ghost(cx): Ghost<Ctx>,
-    out: &mut Vec<Output>,
-) -> (answered: bool)
+    out: &mut CapVec<Output>,
+) -> (r: (bool, Ghost<nat>))
     requires
+        old(out).wf(),
+        old(out)@.len() + ev.len() + 1 <= old(out).cap(),
         ev == request::views(evs@),
         cx == (Ctx { fin, peer, send_open: old(e).send_open }),
         request::bodies_from(evs@, 0),
@@ -1676,7 +2187,7 @@ fn deliver(
         extends(old(out)@, final(out)@),
         req_only(added(old(out)@, final(out)@)),
         no_close(added(old(out)@, final(out)@)),
-        answered ==> req_outs(
+        r.0 ==> req_outs(
             old(e).id,
             ev,
             fields_view(old(e).trailers@),
@@ -1684,7 +2195,7 @@ fn deliver(
             cx,
             added(old(out)@, final(out)@),
         ),
-        !answered ==> req_outs(
+        !r.0 ==> req_outs(
             old(e).id,
             ev,
             fields_view(old(e).trailers@),
@@ -1692,21 +2203,27 @@ fn deliver(
             cx,
             added(old(out)@, final(out)@) + err_outs(old(e).id, err, cx),
         ),
-        answered == !no_internal(ev),
+        r.0 == !no_internal(ev),
         final(e).head == (old(e).head || has_request(added(old(out)@, final(out)@))),
         final(e).is_head == (old(e).is_head || head_req(added(old(out)@, final(out)@))),
-        answered ==> !final(e).rx_open && !final(e).send_open && final(e).fin_seen == (old(
+        r.0 ==> !final(e).rx_open && !final(e).send_open && final(e).fin_seen == (old(
             e,
         ).fin_seen || fin),
-        !answered ==> final(e).rx_open && final(e).send_open == old(e).send_open
+        !r.0 ==> final(e).rx_open && final(e).send_open == old(e).send_open
             && final(e).fin_seen == old(e).fin_seen,
+        r.1@ <= c_dlv() * (ev.len() + 1) + 2 * request::ev_lines(ev),
+        final(out).wf(),
+        final(out).cap() == old(out).cap(),
+        final(out)@.len() <= old(out)@.len() + ev.len() + (if r.0 { 1nat } else { 0nat }),
 {
     let ghost id = e.id;
     let ghost o0 = out@;
     let ghost tr0 = fields_view(e.trailers@);
     let n = evs.len();
     let ghost evs0 = evs@;
-    let mut rv = rev(evs);
+    let (rv0, Ghost(wr)) = rev(evs.into_vec());
+    let mut rv = rv0;
+    let ghost mut work: nat = wr;
     let mut k: usize = 0;
     proof {
         assert forall|i: int| 0 <= i < rv@.len() implies request::body_nonempty(#[trigger] rv@[i]) by {
@@ -1759,6 +2276,12 @@ fn deliver(
             forall|i: int| 0 <= i < k ==> !internal_head(#[trigger] ev[i]),
             e.head == (old(e).head || has_request(added(o0, out@))),
             e.is_head == (old(e).is_head || head_req(added(o0, out@))),
+            work <= n + 2 + 31 * k,
+            ev.len() == n,
+            out.wf(),
+            out.cap() == old(out).cap(),
+            out@.len() <= o0.len() + k,
+            o0.len() + n + 1 <= out.cap(),
         decreases n - k,
     {
         let ghost tr = fields_view(e.trailers@);
@@ -1769,45 +2292,77 @@ fn deliver(
                 proof {
                     assert(false);
                 }
-                return false;
+                return (false, Ghost(work));
             },
         };
         proof {
             assert(x@ == ev[k as int]);
             assert(request::body_nonempty(x));
         }
+        // The status the connection answers this event with itself (D10), 0 for none: 501 for a CONNECT, which we do
+        // not implement, and 421 for a scheme other than http/https, for which we are not an origin.
+        //= https://www.rfc-editor.org/rfc/rfc9110#section-9.1
+        //# An origin server that receives a
+        //# request method that is unrecognized or not implemented SHOULD respond
+        //# with the 501 (Not Implemented) status code.
+        //= https://www.rfc-editor.org/rfc/rfc9110#section-15.5.20
+        //# An origin server (or
+        //# gateway acting on behalf of the origin server) sends 421 to reject a
+        //# target URI that does not match an origin for which the server has
+        //# been configured (Section 4.3.1) or does not match the connection
+        //# context over which the request was received (Section 7.4).
+        //= https://www.rfc-editor.org/rfc/rfc9110#section-7.4
+        //# Unless the connection is from a trusted gateway, an origin server
+        //# MUST reject a request if any scheme-specific requirements for the
+        //# target URI are not met.
+        let ghost mut cs: nat = 0;
+        let status: u16 = match &x {
+            ReqEvent::Head(RequestHead::Connect { .. }) => 501,
+            ReqEvent::Head(RequestHead::Request(req)) => {
+                let (http, Ghost(c)) = is_http_scheme(req.scheme.as_slice());
+                proof {
+                    cs = c;
+                }
+                if http {
+                    0
+                } else {
+                    421
+                }
+            },
+            _ => 0,
+        };
+        if status != 0 {
+            let Ghost(ca) = answer(e, status, fin, peer, out);
+            // This event's step, as at the loop's end, its scheme check and answer, and the reversed buffer's free (1);
+            // `lemma_answered_cost` requires the step and the free to be in it. The answered event and those after it
+            // are dropped here.
+            let ghost extra: nat = c_step() + cs + ca + 1;
+            proof {
+                lemma_answered_ret(id, ev, k as int, tr, tr0, err, cx, status, o0, o1, out@);
+                lemma_answered_cost(ev, k as int, work, extra);
+            }
+            return (true, Ghost(work + extra + frees(ev.skip(k as int))));
+        }
         match x {
             ReqEvent::Head(RequestHead::Connect { .. }) => {
-                answer(e, 501, fin, peer, out);
                 proof {
-                    lemma_answer_done(id, ev, k as int, tr, tr0, err, cx, 501, o0, o1, out@);
-                    lemma_answered_shape(id, 501, cx, added(o1, out@));
-                    lemma_req_concat(added(o0, o1), added(o1, out@), false);
-                    lemma_has_request_concat(added(o0, o1), added(o1, out@));
-                    lemma_head_req_concat(added(o0, o1), added(o1, out@));
-                    assert(internal_head(ev[k as int]));
+                    assert(false);
                 }
-                return true;
+                return (false, Ghost(work));
             },
             ReqEvent::Head(RequestHead::Request(req)) => {
-                if !is_http_scheme(req.scheme.as_slice()) {
-                    answer(e, 421, fin, peer, out);
-                    proof {
-                        lemma_answer_done(id, ev, k as int, tr, tr0, err, cx, 421, o0, o1, out@);
-                        lemma_answered_shape(id, 421, cx, added(o1, out@));
-                        lemma_req_concat(added(o0, o1), added(o1, out@), false);
-                        lemma_has_request_concat(added(o0, o1), added(o1, out@));
-                        lemma_head_req_concat(added(o0, o1), added(o1, out@));
-                        assert(internal_head(ev[k as int]));
-                    }
-                    return true;
-                }
                 e.head = true;
                 let head_method: [u8; 4] = [72u8, 69u8, 65u8, 68u8];
                 proof {
                     assert(head_method@ =~= lit_head_method());
                 }
-                e.is_head = e.is_head || eq_bytes(req.method.as_slice(), &head_method);
+                let (is_hm, Ghost(ch)) = eq_bytes_w(req.method.as_slice(), &head_method);
+                proof {
+                    // at most c_eq·(4 + 1) = 5, against the 4-byte literal
+                    assert(ch <= 5);
+                    work = work + cs + ch;
+                }
+                e.is_head = e.is_head || is_hm;
                 let w = Output::Request { stream_id: e.id, head: req };
                 proof {
                     lemma_deliver(id, ev, k as int, tr, tr, tr0, err, cx, o0, o1, w);
@@ -1858,25 +2413,34 @@ fn deliver(
             },
         }
         proof {
-            let a = added(o0, out@);
-            if out@.len() > o1.len() {
-                assert(a == added(o0, o1).push(a.last()));
-                assert forall|i: int| 0 <= i < a.len() implies ctrl_free(#[trigger] a[i]) && stop_ok(
-                    a[i],
-                ) && body_ok(a[i]) && !(a[i] is CloseConnection) by {
-                    if i < a.len() - 1 {
-                        assert(a[i] == added(o0, o1)[i]);
-                    }
-                }
-            }
+            lemma_added_kept(added(o0, o1), added(o0, out@));
         }
         k += 1;
+        proof {
+            // a request head's scheme and method checks are charged above, at most 20 + 5
+            work = work + c_step();
+        }
     }
     proof {
         assert(ev.skip(n as int) =~= Seq::<SpecReqEvent>::empty());
         assert(req_outs(id, ev.skip(n as int), fields_view(e.trailers@), err, cx, err_outs(id, err, cx)));
     }
-    false
+    (false, Ghost(work + 1))
+}
+
+/// The cost constant of `deliver`, per event: at most 31 (an `http` scheme check 20, a HEAD method check 5, the step
+/// `c_step` 6) and one for the reversal; the reversal's allocation and the two frees fit the constant term. On an
+/// answered return the dropped events (`frees`, at most 5 each plus 2 per field line) add `2·ev_lines(ev)` to the bound.
+#[verifier::inline]
+spec fn c_dlv() -> nat {
+    32
+}
+
+/// `deliver`'s step per event, wherever the event's iteration ends (the loop's end or an answered return): the pop,
+/// the output push and the event's move. One name for both paths, so an early return cannot drop part of it.
+#[verifier::inline]
+spec fn c_step() -> nat {
+    6
 }
 
 /// Outputs what the request machine's error means (`err_outs`); `true` for a connection error.
@@ -1886,12 +2450,17 @@ fn push_err(
     send_open: bool,
     fin: bool,
     Ghost(cx): Ghost<Ctx>,
-    out: &mut Vec<Output>,
+    out: &mut CapVec<Output>,
 ) -> (closing: bool)
     requires
         cx.send_open == send_open,
         cx.fin == fin,
+        old(out).wf(),
+        old(out)@.len() + 2 <= old(out).cap(),
     ensures
+        final(out).wf(),
+        final(out).cap() == old(out).cap(),
+        final(out)@.len() <= old(out)@.len() + 2,
         extends(old(out)@, final(out)@),
         added(old(out)@, final(out)@) == err_outs(id, request::err_of(*res), cx),
         closing == (*res matches Err(ReqError::Connection(_))),
@@ -1938,11 +2507,16 @@ pub open spec fn req_err(all: Seq<u8>, fin: bool) -> Option<ReqError> {
 
 /// Feeds `data` to the request machine of `e` and outputs what its events and error mean.
 /// Returns whether the connection must close (the last output is then CloseConnection).
-fn feed_req(e: &mut ReqEntry, data: &[u8], fin: bool, peer: Option<u64>, out: &mut Vec<Output>) -> (closing: bool)
+fn feed_req(e: &mut ReqEntry, data: &[u8], fin: bool, peer: Option<u64>, out: &mut CapVec<Output>) -> (closing: bool)
     requires
         req_entry_ok(*old(e)),
         old(e).rx_open,
+        old(out).wf(),
+        old(out)@.len() + MAX_OUTS <= old(out).cap(),
     ensures
+        final(out).wf(),
+        final(out).cap() == old(out).cap(),
+        final(out)@.len() <= old(out)@.len() + MAX_OUTS,
         final(e).id == old(e).id,
         req_entry_ok(*final(e)),
         extends(old(out)@, final(out)@),
@@ -1977,15 +2551,18 @@ fn feed_req(e: &mut ReqEntry, data: &[u8], fin: bool, peer: Option<u64>, out: &m
     let ghost o0 = out@;
     let ghost em0 = e.stream.emitted();
     let ghost so = e.send_open;
-    let mut evs: Vec<ReqEvent> = Vec::new();
-    let res = e.stream.on_data(data, fin, &mut evs);
+    let mut evs: CapVec<ReqEvent> = CapVec::new(MAX_REQ_EVENTS);
+    // Task 11 charges `on_data`'s and `deliver`'s costs once `feed_req` returns its cost.
+    let (res, Ghost(_cr)) = e.stream.on_data(data, fin, &mut evs);
     proof {
         assert(evs@.skip(0) =~= evs@);
         assert(e.stream.emitted().skip(em0.len() as int) =~= request::views(evs@));
     }
     let ghost err = request::err_of(res);
     let ghost cx = Ctx { fin, peer, send_open: e.send_open };
-    if deliver(e, evs, fin, peer, Ghost(request::views(evs@)), Ghost(err), Ghost(cx), out) {
+    let ghost evv = request::views(evs@);
+    let (answered, Ghost(_cd)) = deliver(e, evs, fin, peer, Ghost(evv), Ghost(err), Ghost(cx), out);
+    if answered {
         proof {
             lemma_added_refl(out@);
             lemma_req_concat(added(o0, out@), Seq::empty(), false);
@@ -2277,6 +2854,18 @@ pub open spec fn pairs_fs(p: Seq<(u64, u64)>, cur: Option<u64>) -> Option<u64>
     } else {
         pairs_fs(p.drop_last(), cur)
     }
+}
+
+/// `apply_settings`' cost over a uni call's events is linear in the call: at most `d / 3 + 1` events (the capacity) and
+/// at most `(d + buffered) / 2` SETTINGS pairs (`UniStream::on_data`).
+proof fn lemma_settings_apply_cost(ca: nat, n: nat, pairs: nat, d: nat, b: nat)
+    requires
+        ca <= 1 + n + pairs,
+        n <= d / 3 + 1,
+        2 * pairs <= d + b,
+    ensures
+        ca <= 2 * d + b + 2,
+{
 }
 
 /// The peer's MAX_FIELD_SECTION_SIZE after its uni-stream events `e`, starting from `cur`.
@@ -2598,11 +3187,15 @@ impl H3Conn {
     }
 
     /// Outputs CloseConnection and latches the connection closed.
-    fn close(&mut self, code: u64, out: &mut Vec<Output>)
+    fn close(&mut self, code: u64, out: &mut CapVec<Output>)
         requires
             old(self).ctrl_inv(),
             !old(self).closed,
+            old(out).wf(),
+            old(out)@.len() + 1 <= old(out).cap(),
         ensures
+            final(out).wf(),
+            final(out).cap() == old(out).cap(),
             final(self).wf(),
             final(self).closed,
             final(self).ctrl == old(self).ctrl,
@@ -2718,6 +3311,7 @@ impl H3Conn {
     /// Sends GOAWAY with `goaway_id`: one past the highest request accepted (0 if none), never
     /// more than an earlier GOAWAY. Opens the control stream first if needed, so SETTINGS stays
     /// its first frame.
+    #[verifier::spinoff_prover]
     pub fn shutdown(&mut self, out: &mut Vec<Output>)
         requires
             old(self).wf(),
@@ -2863,10 +3457,15 @@ impl H3Conn {
     }
 
     /// Data on stream `stream_id` (`fin`: the peer's sending part ends after it).
-    pub fn on_stream_data(&mut self, stream_id: u64, data: &[u8], fin: bool, out: &mut Vec<Output>)
+    pub fn on_stream_data(&mut self, stream_id: u64, data: &[u8], fin: bool, out: &mut CapVec<Output>)
         requires
             old(self).wf(),
+            old(out).wf(),
+            old(out)@.len() + MAX_OUTS <= old(out).cap(),
         ensures
+            final(out).wf(),
+            final(out).cap() == old(out).cap(),
+            final(out)@.len() <= old(out)@.len() + MAX_OUTS,
             step(*old(self), *final(self), old(out)@, final(out)@),
             final(self).goaways() == old(self).goaways(),
             frame(*old(self), *final(self), Some(stream_id)),
@@ -2918,12 +3517,17 @@ impl H3Conn {
     }
 
     #[verifier::spinoff_prover]
-    fn request_data(&mut self, id: u64, data: &[u8], fin: bool, out: &mut Vec<Output>)
+    fn request_data(&mut self, id: u64, data: &[u8], fin: bool, out: &mut CapVec<Output>)
         requires
             old(self).wf(),
             !old(self).closed,
             id % 4 == 0,
+            old(out).wf(),
+            old(out)@.len() + MAX_OUTS <= old(out).cap(),
         ensures
+            final(out).wf(),
+            final(out).cap() == old(out).cap(),
+            final(out)@.len() <= old(out)@.len() + MAX_OUTS,
             step(*old(self), *final(self), old(out)@, final(out)@),
             final(self).goaways() == old(self).goaways(),
             final(self).peer_max == old(self).peer_max,
@@ -3022,14 +3626,19 @@ impl H3Conn {
 
     /// `request_data` for a stream with no entry yet (split out for the rlimit).
     #[verifier::spinoff_prover]
-    fn request_data_new(&mut self, id: u64, data: &[u8], fin: bool, out: &mut Vec<Output>)
+    fn request_data_new(&mut self, id: u64, data: &[u8], fin: bool, out: &mut CapVec<Output>)
         requires
             old(self).wf(),
             !old(self).closed,
             id % 4 == 0,
             !old(self).rstate@.contains_key(id),
             forall|k: int| 0 <= k < old(self).reqs@.len() ==> (#[trigger] old(self).reqs@[k]).id != id,
+            old(out).wf(),
+            old(out)@.len() + MAX_OUTS <= old(out).cap(),
         ensures
+            final(out).wf(),
+            final(out).cap() == old(out).cap(),
+            final(out)@.len() <= old(out)@.len() + MAX_OUTS,
             step(*old(self), *final(self), old(out)@, final(out)@),
             final(self).goaways() == old(self).goaways(),
             final(self).peer_max == old(self).peer_max,
@@ -3139,18 +3748,25 @@ impl H3Conn {
         }
     }
 
-    fn uni_data(&mut self, id: u64, data: &[u8], fin: bool, out: &mut Vec<Output>)
+    #[verifier::spinoff_prover]
+    fn uni_data(&mut self, id: u64, data: &[u8], fin: bool, out: &mut CapVec<Output>)
         requires
             old(self).wf(),
             !old(self).closed,
             id % 4 == 2,
+            old(out).wf(),
+            old(out)@.len() + 1 <= old(out).cap(),
         ensures
+            final(out).wf(),
+            final(out).cap() == old(out).cap(),
+            final(out)@.len() <= old(out)@.len() + 1,
             step(*old(self), *final(self), old(out)@, final(out)@),
             final(self).goaways() == old(self).goaways(),
             frame(*old(self), *final(self), Some(id)),
             uni_fed(*old(self), *final(self), id, data@, fin, added(old(out)@, final(out)@)),
             final(self).highest == old(self).highest,
     {
+        hide(uni::rfc_uni_stream);
         let ghost c0 = *self;
         let ghost o0 = out@;
         let found = find_uni(&self.unis, id);
@@ -3174,8 +3790,10 @@ impl H3Conn {
             },
         };
         let ghost e_old = e;
-        let mut evs: Vec<UniEvent> = Vec::new();
-        let r = e.stream.on_data(data, fin, &mut self.seen, &mut evs);
+        let mut evs: CapVec<UniEvent> = CapVec::new(data.len() / 3 + 1);
+        // `uni_data` returns no cost yet (Task 11's interface, as `feed_req`): it adds `on_data`'s cost, `apply_settings`'
+        // (proved at most 2·d + buffered + 2 below) and the frees of `evs` and of a stream dropped on an error or a FIN.
+        let (r, Ghost(_cu)) = e.stream.on_data(data, fin, &mut self.seen, &mut evs);
         self.uhist = Ghost(self.uhist@.insert(id, uni_hist_of(e)));
         proof {
             assert(evs@.skip(0) =~= evs@);
@@ -3189,7 +3807,17 @@ impl H3Conn {
                 self.close(c, out);
             },
             Ok(()) => {
-                self.apply_settings(&evs);
+                let Ghost(ca) = self.apply_settings(&evs);
+                proof {
+                    evs.lemma_wf();
+                    lemma_settings_apply_cost(
+                        ca,
+                        evs@.len(),
+                        uni::ev_pairs(uni::views(evs@)),
+                        data@.len(),
+                        e_old.stream.buffered(),
+                    );
+                }
                 if !fin {
                     match found {
                         Some(i) => {
@@ -3239,12 +3867,14 @@ impl H3Conn {
     //# extensible protocol elements.
     /// Records the peer's SETTINGS_MAX_FIELD_SECTION_SIZE (the last one); every other identifier
     /// is ignored (the QPACK settings don't matter with a dynamic table of capacity 0).
-    fn apply_settings(&mut self, evs: &Vec<UniEvent>)
+    fn apply_settings(&mut self, evs: &CapVec<UniEvent>) -> (r: Ghost<nat>)
         ensures
             final(self).peer_max == events_fs(uni::views(evs@), old(self).peer_max),
             *final(self) == (H3Conn { peer_max: final(self).peer_max, ..*old(self) }),
+            r@ <= 1 + evs@.len() + uni::ev_pairs(uni::views(evs@)),
     {
         let ghost ev = uni::views(evs@);
+        let ghost mut work: nat = 1;
         let mut k: usize = 0;
         proof {
             assert(ev.take(0) =~= Seq::<SpecUniEvent>::empty());
@@ -3255,14 +3885,16 @@ impl H3Conn {
                 ev == uni::views(evs@),
                 *self == (H3Conn { peer_max: self.peer_max, ..*old(self) }),
                 self.peer_max == events_fs(ev.take(k as int), old(self).peer_max),
+                work <= 1 + k + uni::ev_pairs(ev.take(k as int)),
             decreases evs@.len() - k,
         {
             let ghost before = self.peer_max;
+            let ghost w0 = work;
             proof {
                 assert(ev.take(k + 1).drop_last() =~= ev.take(k as int));
                 assert(ev.take(k + 1).last() == evs@[k as int]@);
             }
-            if let UniEvent::PeerSettings(v) = &evs[k] {
+            if let UniEvent::PeerSettings(v) = evs.index(k) {
                 let mut j: usize = 0;
                 proof {
                     assert(v@.take(0) =~= Seq::<(u64, u64)>::empty());
@@ -3272,6 +3904,7 @@ impl H3Conn {
                         j <= v@.len(),
                         *self == (H3Conn { peer_max: self.peer_max, ..*old(self) }),
                         self.peer_max == pairs_fs(v@.take(j as int), before),
+                        work == w0 + j,
                     decreases v@.len() - j,
                 {
                     let (s, x) = v[j];
@@ -3283,16 +3916,23 @@ impl H3Conn {
                         self.peer_max = Some(x);
                     }
                     j += 1;
+                    proof {
+                        work = work + 1;
+                    }
                 }
                 proof {
                     assert(v@.take(v@.len() as int) =~= v@);
                 }
             }
             k += 1;
+            proof {
+                work = work + 1;
+            }
         }
         proof {
             assert(ev.take(evs@.len() as int) =~= ev);
         }
+        Ghost(work)
     }
 
     /// Closes our sending part of request entry `i`; the entry is dropped if the request has
@@ -3372,10 +4012,15 @@ impl H3Conn {
     /// is handled as H3_NO_ERROR would be. A reset peer control or QPACK stream closes the
     /// connection; any other uni stream is forgotten silently. A request stream is forgotten,
     /// and our sending part, if still open, is reset (`reset_outs`).
-    pub fn on_stream_reset(&mut self, stream_id: u64, _code: u64, out: &mut Vec<Output>)
+    pub fn on_stream_reset(&mut self, stream_id: u64, _code: u64, out: &mut CapVec<Output>)
         requires
             old(self).wf(),
+            old(out).wf(),
+            old(out)@.len() + MAX_OUTS <= old(out).cap(),
         ensures
+            final(out).wf(),
+            final(out).cap() == old(out).cap(),
+            final(out)@.len() <= old(out)@.len() + MAX_OUTS,
             step(*old(self), *final(self), old(out)@, final(out)@),
             final(self).goaways() == old(self).goaways(),
             frame(*old(self), *final(self), Some(stream_id)),
@@ -3494,10 +4139,15 @@ impl H3Conn {
     /// nothing (RFC 9114 §8). On our control stream it is a request to close a critical stream:
     /// H3_CLOSED_CRITICAL_STREAM. On a request stream, the pending response is dropped (the QUIC
     /// layer answers with RESET_STREAM, RFC 9000 §3.5); the request is still received.
-    pub fn on_stop_sending(&mut self, stream_id: u64, _code: u64, out: &mut Vec<Output>)
+    pub fn on_stop_sending(&mut self, stream_id: u64, _code: u64, out: &mut CapVec<Output>)
         requires
             old(self).wf(),
+            old(out).wf(),
+            old(out)@.len() + MAX_OUTS <= old(out).cap(),
         ensures
+            final(out).wf(),
+            final(out).cap() == old(out).cap(),
+            final(out)@.len() <= old(out)@.len() + MAX_OUTS,
             step(*old(self), *final(self), old(out)@, final(out)@),
             final(self).goaways() == old(self).goaways(),
             frame(*old(self), *final(self), Some(stream_id)),
@@ -3602,6 +4252,14 @@ impl H3Conn {
         hide(valid_response);
         hide(fits_peer);
         hide(resp_fields);
+        hide(ctrl_preamble);
+        hide(goaway_frames);
+        hide(spec_frame_bytes);
+        hide(spec_frame_header_bytes);
+        hide(spec_varint);
+        hide(spec_pairs_bytes);
+        hide(rfc_frame_header);
+        hide(response_wire);
         let ghost c0 = *self;
         let ghost o0 = out@;
         proof {

@@ -27,14 +27,14 @@ use std::sync::{Arc, Mutex, OnceLock};
 use tls::config::ServerConfig;
 use tls::flight::Level;
 
-const NOW: u64 = 10;
+pub const NOW: u64 = 10;
 
 fn cfg() -> &'static ServerConfig {
     static C: OnceLock<ServerConfig> = OnceLock::new();
     C.get_or_init(tc::ecdsa_cfg)
 }
 
-fn R(n: u8) -> Rand {
+pub fn R(n: u8) -> Rand {
     Rand { conn: qc::rnd(n), refeed: qc::rnd(n + 50), complete: qc::rnd(n + 100), tls: [n; 96] }
 }
 
@@ -212,6 +212,13 @@ fn dup(fs: &[Frame]) -> Vec<Frame> {
             Frame::Stream { stream_id, offset, data, fin } => {
                 Frame::Stream { stream_id: *stream_id, offset: *offset, data: data.clone(), fin: *fin }
             },
+            Frame::Ack(a) => Frame::Ack(quic::ack::AckFrame {
+                largest: a.largest,
+                delay: a.delay,
+                first_range: a.first_range,
+                ranges: a.ranges.clone(),
+                ecn: a.ecn,
+            }),
             _ => panic!("dup"),
         })
         .collect()
@@ -232,8 +239,21 @@ impl Client {
 
     /// A client whose ClientHello carries `pad` 40-byte dummy ALPN protocols after `h3`.
     pub fn with_alpn_pad(pad: usize) -> Client {
+        Client::with_pad_odcid(pad, qc::S1)
+    }
+
+    /// The largest packet number received at 1-RTT, if any.
+    pub fn largest_one_rtt(&self) -> Option<u64> {
+        self.largest[2]
+    }
+
+    /// A client whose first Initial goes to `odcid` (a server tells connections apart by it).
+    pub fn with_odcid(odcid: [u8; 8]) -> Client {
+        Client::with_pad_odcid(0, odcid)
+    }
+
+    fn with_pad_odcid(pad: usize, odcid: [u8; 8]) -> Client {
         let (tls, log) = rustls_client(pad);
-        let odcid = qc::S1;
         let mut c = Client {
             tls,
             log,
@@ -312,7 +332,7 @@ impl Client {
 
     /// One datagram of coalesced packets, Initial then Handshake then 1-RTT (RFC 9000 §12.2). An
     /// Initial packet is padded so that the datagram is 1200 bytes.
-    fn dgram(&mut self, parts: Vec<(Level, Vec<Frame>)>) -> Vec<u8> {
+    pub fn dgram(&mut self, parts: Vec<(Level, Vec<Frame>)>) -> Vec<u8> {
         let mut parts = parts;
         parts.sort_by_key(|(l, _)| idx(*l));
         let mut rest = Vec::new();
@@ -467,7 +487,7 @@ fn accept(c: &mut Client) -> (QuicServer<'static>, Vec<(bool, Pkts)>) {
     assert_eq!(ds.len(), 1);
     assert_eq!(ds[0].len(), 1200);
     let mut app = Vec::new();
-    let mut s = QuicServer::accept(cfg(), &ds[0], 0, 0, &R(1), &qc::ltp(), &mut app).expect("accepted");
+    let mut s = QuicServer::accept(cfg(), &ds[0], 0, 0, &R(1), &qc::ltp(), &mut app).0.expect("accepted");
     let mut log = Vec::new();
     pull_server(&mut s, c, &mut log);
     (s, log)
@@ -518,7 +538,7 @@ fn done(log: &[(bool, Pkts)]) -> bool {
 
 /// The server up to the point where the client holds the whole server flight: the HRR round and
 /// the flight round are done; the client's Finished is pending.
-fn flight() -> (QuicServer<'static>, Client, Vec<(bool, Pkts)>) {
+pub fn flight() -> (QuicServer<'static>, Client, Vec<(bool, Pkts)>) {
     let mut c = Client::new();
     let (mut s, mut log) = accept(&mut c);
     let d = c.datagrams(None);
@@ -648,7 +668,7 @@ fn zero_rtt_dropped() {
     let mut d = c.datagrams(None).remove(0);
     d.extend(zero_rtt(&qc::S1));
     let mut app = Vec::new();
-    let mut s = QuicServer::accept(cfg(), &d, 0, 0, &R(1), &qc::ltp(), &mut app).expect("accepted");
+    let mut s = QuicServer::accept(cfg(), &d, 0, 0, &R(1), &qc::ltp(), &mut app).0.expect("accepted");
     let mut log = Vec::new();
     pull_server(&mut s, &mut c, &mut log);
     log.extend(run(&mut s, &mut c, 6));
@@ -754,7 +774,7 @@ pub fn big_ch(c: &mut Client, from: usize) -> (Vec<u8>, Vec<Vec<u8>>) {
 pub fn gap_fill(c: &mut Client) -> (QuicServer<'static>, Vec<u8>) {
     let (ch, ds) = big_ch(c, 1);
     let mut app = Vec::new();
-    let mut s = QuicServer::accept(cfg(), &ds[0], 0, 0, &R(1), &qc::ltp(), &mut app).expect("accepted");
+    let mut s = QuicServer::accept(cfg(), &ds[0], 0, 0, &R(1), &qc::ltp(), &mut app).0.expect("accepted");
     for (j, d) in ds[1..].iter().enumerate() {
         send(&mut s, d, 2 + j as u8);
         // Every byte so far is out of order: nothing for TLS, nothing to pump.
@@ -771,7 +791,7 @@ fn big_client_hello_accepted_unsplit() {
     let mut c = Client::with_alpn_pad(200);
     let (_, ds) = big_ch(&mut c, 0);
     let mut app = Vec::new();
-    let mut s = QuicServer::accept(cfg(), &ds[0], 0, 0, &R(1), &qc::ltp(), &mut app).expect("accepted");
+    let mut s = QuicServer::accept(cfg(), &ds[0], 0, 0, &R(1), &qc::ltp(), &mut app).0.expect("accepted");
     assert!(!s.has_backlog());
     for (j, d) in ds[1..].iter().enumerate() {
         send(&mut s, d, 2 + j as u8);
@@ -830,4 +850,64 @@ fn closing_with_backlog_frees_slots() {
         n += 1;
     }
     assert!(!s.conn().teardown_pending());
+}
+
+/// D13, end to end: a request whose bytes arrive with byte 0 last. The frame filling the gap hands h3
+/// one byte (a frame delivers at most its own length, D12); the rest waits in the stream queue
+/// (`has_backlog`), and `pump_backlog` delivers it until none is left: the whole body reaches h3.
+#[test]
+fn stream_backlog_pumped() {
+    use h3::conn::Output;
+    use h3::frame::serialize_frame_header;
+    use h3::qpack::field_section::{encode_field_section, FieldLine};
+    use quic::h3_server::AppEvent;
+    let (mut s, mut c, _) = established();
+    // The key discards' teardown slots first (the CRYPTO send contexts' sets, D10 (e)), as the shell's loop does.
+    let mut k = 0u8;
+    while s.has_backlog() {
+        assert!(k < 32, "still backlog after {k} pumps");
+        s.pump_backlog(NOW, &R(100 + k), &mut Vec::new());
+        k += 1;
+    }
+    let fl = |n: &[u8], v: &[u8]| FieldLine { name: n.to_vec(), value: v.to_vec() };
+    let mut h = Vec::new();
+    encode_field_section(
+        &[fl(b":method", b"POST"), fl(b":scheme", b"https"), fl(b":authority", b"localhost"), fl(b":path", b"/")],
+        &mut h,
+    );
+    // Within the test's stream window (100 bytes, `qc::ltp`).
+    let body = vec![b'x'; 50];
+    let mut w = Vec::new();
+    serialize_frame_header(0x01, h.len() as u64, &mut w);
+    w.extend_from_slice(&h);
+    serialize_frame_header(0x00, body.len() as u64, &mut w);
+    w.extend_from_slice(&body);
+    let mut app = Vec::new();
+    let tail = Frame::Stream { stream_id: 0, offset: 1, data: w[1..].to_vec(), fin: true };
+    let d = c.dgram(vec![(Level::OneRtt, vec![tail])]);
+    s.receive(&d, 0, NOW, &R(70), &mut app);
+    assert!(!s.has_backlog());
+    let head = Frame::Stream { stream_id: 0, offset: 0, data: w[..1].to_vec(), fin: false };
+    let d = c.dgram(vec![(Level::OneRtt, vec![head])]);
+    s.receive(&d, 0, NOW, &R(71), &mut app);
+    assert!(s.has_backlog());
+    assert_eq!(s.conn().phase(), Phase::Open);
+    let mut n = 0u8;
+    while s.has_backlog() {
+        assert!(n < 32, "still backlog after {n} pumps");
+        s.pump_backlog(NOW, &R(72 + n), &mut app);
+        n += 1;
+    }
+    let mut got = 0;
+    let (mut req, mut end) = (false, false);
+    for e in &app {
+        match e {
+            AppEvent::H3(Output::Request { stream_id: 0, .. }) => req = true,
+            AppEvent::H3(Output::RequestBody { stream_id: 0, data }) => got += data.len(),
+            AppEvent::H3(Output::RequestEnd { stream_id: 0, .. }) => end = true,
+            _ => {},
+        }
+    }
+    assert!(req && end, "request {req}, end {end}");
+    assert_eq!(got, body.len());
 }

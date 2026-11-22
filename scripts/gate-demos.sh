@@ -4,7 +4,7 @@ set -o pipefail
 # gate-demos.sh: each cheap gate gets a canned bad input (a temp copy of a fixture in
 # tools/gate-demos/ with one change applied) and must exit non-zero with its message; every fixture
 # first passes unchanged, so a demo cannot fail for the wrong reason. Covers lint-scripts,
-# check-quotes, the citation gate, the RFC-quantity gate (its git demos in throwaway repos), acceptance (many bad changes, including real-git runs), escape-gate (three), the cost-charge gate, crypto_cost's realloc count (a debug build of a workspace copy), the rlimit gate and the mutant registry (scripts/mutants.sh; its run demos call Verus
+# check-quotes, the citation gate, the RFC-quantity gate (its git demos in throwaway repos), acceptance (many bad changes, including real-git runs), escape-gate (three), the cost-charge gate, crypto_cost's realloc count (a debug build of a workspace copy), the rlimit gate, the seed gate (tools/rlseeds.py) and the mutant registry (scripts/mutants.sh; its run demos call Verus
 # on the fixture crate), the declassify and deps gates, ct-check's report reader (ct-report.sh), ct-binary (against its real build), the test gate, the carryover gate and the requirements status gate (throwaway repos). Takes a few seconds, plus about a minute the first time vstd builds in target/mutants-demo (and a debug build in
 # target/realloc-demo).
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -299,18 +299,38 @@ fresh escape
 printf 'assume_specification[ f ](x: u8);\n' >> "$tmp/escape/crates/demo/src/lib.rs"
 expect_fail "escape-gate: assume_specification" "unaccounted escape" esc
 
-# cost-charge gate (scripts/cost-charge.sh, 9b1 D6a), on copies of the real avl.rs, frags.rs and every byteq src/*.rs:
+# cost-charge gate (scripts/cost-charge.sh, 9b1 D6a), on copies of the real avl.rs, frags.rs, ranges.rs, send_stream.rs
+# (9b2 Task 8a: copied, so the gate's file list fails closed on neither), ring.rs (9b2 Task 9) and every byteq src/*.rs:
 # fill's while without its `work` invariant line (named by its line), a recursive exec fn returning no
 # Ghost<nat>, fill's ensures not reading its cost, fill's charge deleted or made `+ 0`, take_run's in-loop charge deleted, open_up dropping gather's
 # cost, merge binding rebuild's cost as a plain name, a call on a receiver other than self dropping push_slice's cost
 # (9b2 ruling 1), queue.rs's take_front naming push_slice's cost only in an assert (frags.rs's wrapper exemption is
 # keyed by file), a fn named insert in another impl of frags.rs asserting insert_w's cost (keyed by impl path), a new
 # byteq file with an uncharged while (byteq's src/ is listed, not named), a byteq file with a fn and no verus! block, a
-# `loop` and a `for`, a missing file; the real tree passes.
+# `loop` and a `for`, a missing file; 9b2 fix round 1 (I6), each passed by the tool before it, which read neither
+# crypto_stream.rs nor the per-fn files conn.rs and quictls's server.rs: crypto_stream.rs's retire dropping join2's cost,
+# refeed's OneRtt feed cost stubbed to 0 behind `let _ =` (the call kept), the T3b-F1 mutant patch itself (the call
+# deleted, its cost a literal ghost 0), receive's returned cost
+# stubbed to `Ghost(0)`, crypto_drop dropping a retire's cost; fix round
+# 2, each passed by b937472's tool: retire returning a literal `Ghost(1)`, `work = 0;` in receive's proof block, a second
+# `let ghost mut work` in receive, a stale LITERAL_OK entry (bal's arm no longer literal); 9b2 Task 10d, each passed by
+# the tool before it (which allowed validate_hs_path's drop and did not read pipeline.rs): validate_hs_path dropping
+# discard's cost as a statement, refeed_one_rtt dropping on_datagram's cost (pipeline.rs, a per-fn file now), a stale
+# not-a-cost exemption (transmit's `out.clear()` gone), `pipeline::receive` imported as `receive_datagram` (the rename
+# that hid its call from the gate); fix round 1: on_acked_stream dropping on_frame_acked's cost (streams.rs's cost fns
+# are callees now), a not-a-cost exemption whose target fn returns a cost; the real tree passes.
 expect_pass "cost-charge: the real tree" "$root/scripts/cost-charge.sh" "$root"
 ccq=$tmp/cost/crates/quic/src
 ccb=$tmp/cost/crates/byteq/src
-cfresh() { rm -rf "${tmp:?}/cost"; mkdir -p "$ccq" "$ccb"; cp "$root/crates/quic/src/avl.rs" "$root/crates/quic/src/frags.rs" "$ccq/"; cp "$root"/crates/byteq/src/*.rs "$ccb/"; }
+cct=$tmp/cost/crates/quictls/src
+cfresh() {
+  rm -rf "${tmp:?}/cost"; mkdir -p "$ccq" "$ccb" "$cct"
+  cp "$root/crates/quic/src/avl.rs" "$root/crates/quic/src/frags.rs" "$root/crates/quic/src/crypto_stream.rs" "$root/crates/quic/src/conn.rs" "$ccq/"
+  cp "$root/crates/quic/src/pipeline.rs" "$root/crates/quic/src/streams.rs" "$root/crates/quic/src/recv_stream.rs" "$ccq/"
+  cp "$root/crates/quic/src/ack_track.rs" "$ccq/"
+  cp "$root/crates/quic/src/ranges.rs" "$root/crates/quic/src/send_stream.rs" "$root/crates/quic/src/ring.rs" "$ccq/"
+  cp "$root"/crates/byteq/src/*.rs "$ccb/"; cp "$root/crates/quictls/src/server.rs" "$cct/"
+}
 cc() { "$root/scripts/cost-charge.sh" "$tmp/cost"; }
 cfresh
 expect_pass "cost-charge: an unchanged copy" cc
@@ -375,6 +395,88 @@ expect_fail "cost-charge: a for" "\`for\` in fill: only \`while\` loops are chec
 cfresh
 rm "$ccq/avl.rs"
 expect_fail "cost-charge: a missing file" "cannot read crates/quic/src/avl.rs" cc
+cfresh
+once '^                work = work \+ cj;$' "$ccq/crypto_stream.rs"
+sed -i 's/^                work = work + cj;$/                assert(cj >= 0);/' "$ccq/crypto_stream.rs"
+expect_fail "cost-charge: retire drops join2's cost (crypto_stream.rs, I6)" "CryptoStream::retire drops the cost cj binds from join2" cc
+cfresh
+once '^        let \(_, Ghost\(w\)\) = self\.feed\(Level::OneRtt, now, r, true, max\);$' "$cct/server.rs"
+sed -i 's/^        let (_, Ghost(w)) = self\.feed(Level::OneRtt, now, r, true, max);$/        let _ = self.feed(Level::OneRtt, now, r, true, max);\n        let ghost w: nat = 0;/' "$cct/server.rs"
+expect_fail "cost-charge: refeed's feed cost dropped behind let _ (I6)" "QuicServer::refeed does not bind the cost feed returns as Ghost(x)" cc
+cfresh
+patch -p1 -s -d "$tmp/cost" < "$root/tools/mutants/T3b-F1.patch" || die "cost-charge demo: T3b-F1.patch does not apply to the copy"
+expect_fail "cost-charge: the T3b-F1 mutant itself (refeed's feed deleted, its cost a literal 0; I6)" "QuicServer::refeed binds the ghost w to a literal" cc
+cfresh
+once '^            assert\(refed ==> !keep\);$' "$cct/server.rs"
+rl=$(($(grep -n '^            assert(refed ==> !keep);$' "$cct/server.rs" | cut -d: -f1) + 2))
+sed -i "${rl}s/^        Ghost(work)$/        Ghost(0)/" "$cct/server.rs"
+expect_fail "cost-charge: receive's cost returned as Ghost(0) (I6)" "crates/quictls/src/server.rs:$rl: QuicServer::receive builds the literal cost Ghost(0)" cc
+cfresh
+once '^            work = work \+ c1 \+ c2 \+ c3;$' "$ccq/conn.rs"
+sed -i 's/^            work = work + c1 + c2 + c3;$/            work = work + c1 + c2;/' "$ccq/conn.rs"
+expect_fail "cost-charge: crypto_drop drops a retire's cost (conn.rs per-fn, I6)" "Connection::crypto_drop drops the cost c3 binds from retire" cc
+cfresh
+once '^        let Ghost\(c\) = self\.discard\(PacketKind::Initial\);$' "$ccq/conn.rs"
+sed -i 's/^        let Ghost(c) = self\.discard(PacketKind::Initial);$/        self.discard(PacketKind::Initial);/' "$ccq/conn.rs"
+expect_fail "cost-charge: validate_hs_path drops discard's cost, no allowance left (Task 10d item 2)" "Connection::validate_hs_path drops the cost discard returns" cc
+cfresh
+once '^        let Ghost\(cd\) = c\.on_datagram\(path, 0, rx\.packets, rx\.error, now, rand\);$' "$ccq/pipeline.rs"
+sed -i 's/^        let Ghost(cd) = c\.on_datagram(path, 0, rx\.packets, rx\.error, now, rand);$/        c.on_datagram(path, 0, rx.packets, rx.error, now, rand);/' "$ccq/pipeline.rs"
+expect_fail "cost-charge: refeed_one_rtt drops on_datagram's cost (pipeline.rs, Task 10d item 3)" "refeed_one_rtt drops the cost on_datagram returns" cc
+cfresh
+once '^    out\.clear\(\);$' "$ccq/pipeline.rs"
+sed -i 's/^    out\.clear();$/    out.truncate(0);/' "$ccq/pipeline.rs"
+expect_fail "cost-charge: a stale not-a-cost exemption (Task 10d)" "not-a-cost exemption for clear in transmit matches no call" cc
+cfresh
+once '^use quic::pipeline::\{accept_datagram, initial_dcid, refeed_one_rtt\};$' "$cct/server.rs"
+sed -i 's/^use quic::pipeline::{accept_datagram, initial_dcid, refeed_one_rtt};$/use quic::pipeline::{accept_datagram, initial_dcid, receive as receive_datagram, refeed_one_rtt};/' "$cct/server.rs"
+expect_fail "cost-charge: a cost fn imported under another name (Task 10d: receive as receive_datagram)" "renames the cost fn receive" cc
+cfresh
+once '^            let Ghost\(c\) = s\.on_frame_acked\(f\);$' "$ccq/conn.rs"
+sed -i 's/^            let Ghost(c) = s\.on_frame_acked(f);$/            s.on_frame_acked(f);/' "$ccq/conn.rs"
+expect_fail "cost-charge: on_acked_stream drops on_frame_acked's cost (streams.rs callee-only, Task 10d fix round 1)" "Connection::on_acked_stream drops the cost on_frame_acked returns" cc
+cfresh
+once '^    pub fn on_packet\(&mut self, pn: u64, ack_eliciting: bool, now: u64\)$' "$ccq/ack_track.rs"
+sed -i 's/^    pub fn on_packet(&mut self, pn: u64, ack_eliciting: bool, now: u64)$/    pub fn on_packet(\&mut self, pn: u64, ack_eliciting: bool, now: u64) -> (r: Ghost<nat>)/' "$ccq/ack_track.rs"
+expect_fail "cost-charge: a not-a-cost exemption whose target returns a cost (fail-closed, Task 10d fix round 1)" "its target RecvPns::on_packet returns a Ghost<nat> cost" cc
+cfresh
+# retire's return (9b2 Task 10d: on_fill and on_crypto_c return Ghost(work) too, so the line is found inside retire)
+rtl=$(awk '/fn retire\(/ { f = 1 } f && /^        Ghost\(work\)$/ { print NR; exit }' "$ccq/crypto_stream.rs")
+[ -n "$rtl" ] || die "cost-charge demo: retire's Ghost(work) not found in the copy"
+sed -i "${rtl}s/^        Ghost(work)$/        Ghost(1)/" "$ccq/crypto_stream.rs"
+expect_fail "cost-charge: retire returns a literal Ghost(1) (crypto_stream.rs, fix round 2)" "CryptoStream::retire builds the literal cost Ghost(1)" cc
+cfresh
+once '^            assert\(refed ==> !keep\);$' "$cct/server.rs"
+sed -i 's/^            assert(refed ==> !keep);$/&\n            work = 0;/' "$cct/server.rs"
+expect_fail "cost-charge: receive zeroes work in a proof block (per-fn file, fix round 2)" "QuicServer::receive assigns work other than as" cc
+cfresh
+sed -i 's/^            assert(refed ==> !keep);$/&\n        }\n        let ghost mut work: nat = 0;\n        proof {/' "$cct/server.rs"
+expect_fail "cost-charge: receive rebinds work after its charges (fix round 2)" "QuicServer::receive binds work again" cc
+cfresh
+once '^        \(mk\(l, k, v, r\), Ghost\(1\)\)$' "$ccq/avl.rs"
+sed -i 's/^        (mk(l, k, v, r), Ghost(1))$/        (mk(l, k, v, r), Ghost(1nat + 0))/' "$ccq/avl.rs"
+expect_fail "cost-charge: a stale literal-return exemption (fix round 2)" "literal-return exemption for bal matches no literal cost" cc
+cfresh
+once '^                    let Ghost\(c4\) = free\(l3\);$' "$ccq/ranges.rs"
+fl=$(grep -n '^                    let Ghost(c4) = free(l3);$' "$ccq/ranges.rs" | cut -d: -f1)
+sed -i 's/^                    let Ghost(c4) = free(l3);$/                    free(l3);/; s/^                        work = work + c3 + c4;$/                        work = work + c3;/' "$ccq/ranges.rs"
+expect_fail "cost-charge: add's left-neighbour detach drops free's cost (ranges.rs, 9b2 Task 8a)" "crates/quic/src/ranges.rs:$fl: RangeSet::take_left drops the cost free returns" cc
+cfresh
+once '^        while c < n && self\.slots\[c\]\.1 <= b$' "$ccq/send_stream.rs"
+sl=$(grep -n '^        while c < n && self.slots\[c\].1 <= b$' "$ccq/send_stream.rs" | cut -d: -f1)
+# close_slots' first charge, the one inside that while (the first `work = work + 1;` after it)
+cl=$(awk -v w="$sl" 'NR > w && /^                work = work \+ 1;$/ { print NR; exit }' "$ccq/send_stream.rs")
+[ -n "$cl" ] || die "cost-charge demo: close_slots' charge not found in the copy"
+sed -i "${cl}d" "$ccq/send_stream.rs"
+expect_fail "cost-charge: close_slots' while without its charge (send_stream.rs, 9b2 Task 8a, D15)" "crates/quic/src/send_stream.rs:$sl: while whose body does not charge work" cc
+cfresh
+once '^            let Ghost\(c\) = self\.take_page\(pos, nxt, &mut out\);$' "$ccq/ring.rs"
+tl=$(grep -n '^            let Ghost(c) = self.take_page(pos, nxt, &mut out);$' "$ccq/ring.rs" | cut -d: -f1)
+# deliver's charge of take_page's cost, the first `work = work + c + 1;` after that call
+cl=$(awk -v w="$tl" 'NR > w && /^                work = work \+ c \+ 1;$/ { print NR; exit }' "$ccq/ring.rs")
+[ -n "$cl" ] || die "cost-charge demo: deliver's take_page charge not found in the copy"
+sed -i "${cl}s/work = work + c + 1;/work = work + 1;/" "$ccq/ring.rs"
+expect_fail "cost-charge: deliver drops take_page's cost (ring.rs, 9b2 Task 9, D11)" "crates/quic/src/ring.rs:$tl: Ring::deliver drops the cost c binds from take_page" cc
 
 # The no-realloc claim (spec "The bound", TRUSTED.md's Vec row): fill's fresh piece made by CapVec::new(0) instead of
 # CapVec::new(n) must fail crypto_ooo_cost_linear on reallocs (under Verus it fails push's precondition). A copy of the
@@ -439,6 +541,55 @@ printf 'version 0.2026.10.04.426d8b0\n' > "$tmp/short-pin"; pin=$tmp/short-pin
 expect_fail "rlimit-gate: pin file without commit and toolchain" "lacks a version, commit or toolchain" rl
 pin=$root/tools/verus-pin.txt
 expect_fail "rlimit-gate: no --pin" "no --pin FILE given" python3 -I "$root/tools/rl.py" --gate quic "$tmp/rl.json"
+
+# Seed gate (tools/rlseeds.py, run by scripts/rlimit-seeds.sh; RCA docs/rca/2026-11-16-smt-order-fragility.md): a fn
+# that verifies under seed 0 and fails or exceeds its cap or ceiling under another seed is caught. The fixture is the
+# rlimit gate's log renamed to h3 (the ceilings file may not hold quic lines); seed 1's copy differs in one rlimit.
+sed 's/quic::/h3::/g; s/"module": "quic"/"module": "h3"/' "$tmp/rlimit/quic.json" > "$tmp/rs-base.json"
+rs1() { sed 's/"rlimit": 120000, "success": true/"rlimit": 120001, "success": true/' "$tmp/rs-base.json" > "$tmp/rs-1.json"; }
+printf 'h3 h3::conn::edge 8000000\n' > "$tmp/rs-ceil.txt"
+rs() { python3 -I "$root/tools/rlseeds.py" h3 --pin "$pin" --ceilings "$tmp/rs-ceil.txt" "$tmp/rs-0.json" "$tmp/rs-1.json"; }
+cp "$tmp/rs-base.json" "$tmp/rs-0.json"; rs1
+expect_pass "rlimit-seeds" rs
+cp "$tmp/rs-base.json" "$tmp/rs-1.json"
+expect_fail "rlimit-seeds: identical runs (the seed had no effect)" "the seed option had no effect" rs
+rs1; sed -i 's/"rlimit": 120001, "success": true/"rlimit": 12000000, "success": false/' "$tmp/rs-1.json"
+expect_fail "rlimit-seeds: passes seed 0, FAIL row under seed 1" "seed 1: FAIL row h3::conn::small" rs
+rs1; sed -i 's/"rlimit": 7630000/"rlimit": 8000001/' "$tmp/rs-1.json"
+expect_fail "rlimit-seeds: over the cap under seed 1 only" "h3::conn::poll_max_data at 8000001 (seed 1) is above its cap" rs
+rs1; printf 'h3 h3::conn::edge 7999999\n' > "$tmp/rs-ceil.txt"
+expect_fail "rlimit-seeds: over its ceiling line" "h3::conn::edge at 8000000 (seed 0) is above its ceiling 7999999" rs
+printf 'h3 h3::conn::edge\n' > "$tmp/rs-ceil.txt"
+expect_fail "rlimit-seeds: a malformed ceilings line" "malformed line" rs
+printf 'h3 h3::conn::edge 8000000\n' > "$tmp/rs-ceil.txt"; sed -i 's/"errors": 0/"errors": 1/' "$tmp/rs-1.json"
+expect_fail "rlimit-seeds: a seed's run not clean" "seed 1: run not clean" rs
+rs1; sed -i 's/"verified": [0-9]*/"verified": 0/' "$tmp/rs-1.json"
+expect_fail "rlimit-seeds: a seed that verified nothing" "seed 1: run not clean" rs
+: > "$tmp/rs-1.json"
+expect_fail "rlimit-seeds: an empty seed log" "seed 1: 0 verification-results objects" rs
+# rlimit-seeds.sh itself, in a copy of the tree with a stub `cargo` (VERUS_HOME leads PATH): each seed's run prints the
+# fixture (seed 1's perturbed); a non-zero exit under one seed fails the gate after every seed is read.
+rsd=$tmp/rsd
+mkdir -p "$rsd/scripts" "$rsd/tools" "$rsd/crates/h3/src" "$rsd/bin"
+cp "$root/scripts/rlimit-seeds.sh" "$rsd/scripts/"; cp "$root/tools/rlseeds.py" "$root/tools/verus-pin.txt" "$rsd/tools/"
+: > "$rsd/tools/rlimit-ceilings.txt"
+cp "$tmp/rs-base.json" "$rsd/fixture.json"
+cat > "$rsd/bin/cargo" <<'STUB'
+#!/bin/sh
+case $1 in
+    metadata) printf '{"target_directory": "%s/target"}\n' "$RSD" ;;
+    clean) ;;
+    verus)
+        s=0
+        for a in "$@"; do case $a in smt.random_seed=*) s=${a#*=} ;; esac; done
+        sed "s/\"rlimit\": 120000,/\"rlimit\": 12000$s,/" "$RSD/fixture.json"
+        if [ "$s" = "${RSD_FAIL:-none}" ]; then exit 1; fi ;;
+esac
+STUB
+chmod +x "$rsd/bin/cargo"
+rsh() { env RSD="$rsd" RSD_FAIL="${1:-none}" VERUS_HOME="$rsd/bin" RS_OUT="$rsd/out" "$rsd/scripts/rlimit-seeds.sh" h3 3; }
+expect_pass "rlimit-seeds.sh (stub cargo)" rsh
+expect_fail "rlimit-seeds.sh: verus exits non-zero under seed 2 only" "verus exited non-zero under seed(s) 2" rsh 2
 
 # clean-tree.sh (F5): an untracked file, a modified tracked file and a non-repo dir fail; a clean repo passes.
 ct() { "$root/scripts/clean-tree.sh" "$tmp/ctree"; }

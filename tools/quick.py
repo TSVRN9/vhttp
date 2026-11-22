@@ -124,7 +124,7 @@ def check(base, crate, mod, fn=None):
 
 
 def selftest():
-    deps = {'byteq': set(), 'wire': set(), 'crypto': {'byteq'}, 'ctcore': set(), 'ctmir': {'ctcore'}, 'h3': {'wire'},
+    deps = {'byteq': set(), 'wire': set(), 'crypto': {'byteq'}, 'ctcore': set(), 'ctmir': {'ctcore'}, 'h3': {'byteq', 'wire'},
             'tls': {'byteq', 'crypto'}, 'quic': {'byteq', 'crypto', 'h3', 'wire'}, 'quictls': {'crypto', 'h3', 'quic', 'tls'},
             'server': {'h3', 'quic', 'quictls', 'tls'}}
     # dev edges: ctcore's tests use ctmir (a cycle with ctmir's normal edge), tls's tests use wire
@@ -132,7 +132,7 @@ def selftest():
     cases = [
         (['crates/wire/src/varint.rs'], ['wire', 'h3', 'quic', 'quictls', 'server'], ['ct', 'interop']),
         (['crates/quictls/src/server.rs'], ['quictls', 'server'], ['interop']),
-        (['crates/byteq/src/capvec.rs'], ['byteq', 'crypto', 'quic', 'tls', 'quictls', 'server'], ['ct', 'binary', 'interop']),
+        (['crates/byteq/src/capvec.rs'], ['byteq', 'crypto', 'h3', 'quic', 'tls', 'quictls', 'server'], ['ct', 'binary', 'interop']),
         (['crates/ctcore/src/lib.rs'], ['ctcore', 'ctmir'], ['ct']),
         (['crates/crypto/src/sha256.rs'], ['crypto', 'quic', 'tls', 'quictls', 'server'], ['ct', 'binary', 'interop']),
         (['Cargo.lock'], order(deps), ['ct', 'binary', 'interop']),

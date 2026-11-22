@@ -1282,17 +1282,19 @@ pub fn pop_min<V>(t: Tree<V>) -> (r: (Tree<V>, u64, V, Ghost<nat>))
 /// Frees the first `(budget - 1) / (c_pop() * (ht(t) + 1) + 1)` entries (at least one: a stored height is at most 126),
 /// each a `pop_min` plus one unit for its value, after one unit for the root's height read, so the cost stays within
 /// `budget` (D7(d)).
-pub fn pop_some<V>(t: &mut Tree<V>, budget: u64) -> (r: Ghost<nat>)
+pub fn pop_some<V>(t: &mut Tree<V>, budget: u64) -> (r: (u64, Ghost<nat>))
     requires
         wf(*old(t)),
         c_pop() * 127 + 2 <= budget,
     ensures
         wf(*final(t)),
+        // How many went.
+        r.0 == seq(*old(t)).len() - seq(*final(t)).len(),
         seq(*old(t)).len() > 0 ==> seq(*final(t)).len() < seq(*old(t)).len(),
         seq(*final(t)).len() <= seq(*old(t)).len(),
         // The smallest entries go: what stays is a suffix.
         seq(*final(t)) == seq(*old(t)).skip(seq(*old(t)).len() - seq(*final(t)).len()),
-        r@ <= budget,
+        r.1@ <= budget,
 {
     let ghost n0 = seq(*t).len();
     let ghost s0 = seq(*t);
@@ -1345,7 +1347,7 @@ pub fn pop_some<V>(t: &mut Tree<V>, budget: u64) -> (r: Ghost<nat>)
     proof {
         vstd::arithmetic::mul::lemma_mul_inequality(i as int, n as int, u as int);
     }
-    Ghost(work)
+    (i, Ghost(work))
 }
 
 /// `b`'s first entry `(m, mv)` sits between `a`'s keys and the rest of `b`'s.
@@ -1458,36 +1460,71 @@ pub fn drain_cap<V>(t: Tree<V>, out: &mut byteq::capvec::CapVec<(u64, V)>) -> (r
     }
 }
 
-/// Appends `t`'s entries, in order, to `out`, consuming `t`.
-pub fn drain<V>(t: Tree<V>, out: &mut Vec<(u64, V)>) -> (r: Ghost<nat>)
+/// The cost constant of `first`.
+pub open spec fn c_first() -> nat {
+    1
+}
+
+/// The first entry, if any: one unit per node on the left spine, its empty left child included.
+pub fn first<V>(t: &Tree<V>) -> (r: (Option<(u64, &V)>, Ghost<nat>))
+    requires
+        wf(*t),
     ensures
-        final(out)@ == old(out)@ + seq(t),
-        r@ <= c_drain() * (2 * seq(t).len() + 1),
+        (r.0 is Some) == (seq(*t).len() > 0),
+        r.0 matches Some(p) ==> p.0 == seq(*t)[0].0 && *p.1 == seq(*t)[0].1,
+        r.1@ <= c_first() * (ht(*t) + 1),
+    decreases *t,
+{
+    let ghost mut work: nat = 1;
+    match t {
+        None => (None, Ghost(work)),
+        Some(b) => {
+            proof {
+                lemma_seq_node(*t);
+                assert(wf(b.left));
+                assert(ht(b.left) + 1 <= ht(*t));
+                assert(c_first() == 1);
+            }
+            if b.left.is_none() {
+                proof {
+                    // The empty left child.
+                    work = work + 1;
+                }
+                (Some((b.key, &b.val)), Ghost(work))
+            } else {
+                let (r, Ghost(c)) = first(&b.left);
+                proof {
+                    work = work + c;
+                }
+                (r, Ghost(work))
+            }
+        },
+    }
+}
+
+/// The cost constant of `free`.
+pub open spec fn c_free() -> nat {
+    1
+}
+
+/// Drops every node of `t` here, one unit each and one per empty child: an implicit `Drop` is uncharged (D10 (a)).
+pub fn free<V>(t: Tree<V>) -> (r: Ghost<nat>)
+    ensures
+        r@ <= c_free() * (2 * seq(t).len() + 1),
     decreases t,
 {
     let ghost t0 = t;
     let ghost mut work: nat = 1;
     match t {
-        None => {
-            proof {
-                assert(out@ + seq(t0) =~= out@);
-            }
-            Ghost(work)
-        },
+        None => Ghost(work),
         Some(n) => {
-            let Node { key: x, val: v, h: _, left: l, right: r } = *n;
-            let ghost o0 = out@;
-            let Ghost(cl) = drain(l, out);
-            let ghost o1 = out@;
-            out.push((x, v));
+            let Node { key: _, val: _, h: _, left: l, right: r } = *n;
             proof {
-                // Only the `a.push(x) + b` clause is used; the second `seq(r)` fills the unused `c`.
-                lemma_seq_assoc(o1, seq(r), (x, v), seq(r));
+                assert(seq(t0).len() == seq(l).len() + 1 + seq(r).len());
             }
-            let Ghost(cr) = drain(r, out);
+            let Ghost(cl) = free(l);
+            let Ghost(cr) = free(r);
             proof {
-                lemma_seq_assoc(o0, seq(l), (x, v), seq(r));
-                assert(seq(t0) == seq(l) + seq![(x, v)] + seq(r));
                 work = work + cl + cr;
             }
             Ghost(work)

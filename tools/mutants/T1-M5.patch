@@ -1,11 +1,12 @@
 diff --git a/crates/quic/src/conn.rs b/crates/quic/src/conn.rs
+index b23593b..5ba783c 100644
 --- a/crates/quic/src/conn.rs
 +++ b/crates/quic/src/conn.rs
-@@ -3598,7 +3598,6 @@
+@@ -5855,7 +5855,6 @@ impl Connection {
          proof {
              self.recovery.lemma_pto_pos(PacketKind::OneRtt, self.peer_mad_spec());
          }
 -        self.lc.enter_closing(self.now, pto, app, code, reason);
-         self.streams = None;
+         let ghost cs = *self;
+         self.bury_streams();
          proof {
-             assert forall|t: u64| t < u64::MAX && t <= o.now && #[trigger] o.timers_later(t) implies self.timers_later(t) by {
