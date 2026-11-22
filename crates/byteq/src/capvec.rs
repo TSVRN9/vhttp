@@ -74,6 +74,41 @@ impl<T> CapVec<T> {
         self.v.set(i, x);
     }
 
+    /// An in-place swap: `x` goes in at `i`, the element it displaces comes out (9b5 F15).
+    pub fn replace(&mut self, i: usize, x: T) -> (r: T)
+        requires
+            old(self).wf(),
+            i < old(self)@.len(),
+        ensures
+            final(self).wf(),
+            final(self)@ == old(self)@.update(i as int, x),
+            final(self).cap() == old(self).cap(),
+            r == old(self)@[i as int],
+    {
+        let mut x = x;
+        self.v.set_and_swap(i, &mut x);
+        x
+    }
+
+    /// Removes the last element; a `Vec` never shrinks its allocation on its own (TRUSTED.md's Vec row, (c)).
+    pub fn pop(&mut self) -> (r: Option<T>)
+        requires
+            old(self).wf(),
+        ensures
+            final(self).wf(),
+            final(self).cap() == old(self).cap(),
+            old(self)@.len() > 0 ==> r == Some(old(self)@.last()) && final(self)@ == old(self)@.drop_last(),
+            old(self)@.len() == 0 ==> r is None && final(self)@ == old(self)@,
+    {
+        let r = self.v.pop();
+        proof {
+            if old(self)@.len() > 0 {
+                assert(self@ =~= old(self)@.drop_last());
+            }
+        }
+        r
+    }
+
     pub fn index(&self, i: usize) -> (r: &T)
         requires
             i < self@.len(),
