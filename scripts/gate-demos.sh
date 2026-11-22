@@ -300,13 +300,14 @@ printf 'assume_specification[ f ](x: u8);\n' >> "$tmp/escape/crates/demo/src/lib
 expect_fail "escape-gate: assume_specification" "unaccounted escape" esc
 
 # cost-charge gate (scripts/cost-charge.sh, 9b1 D6a), on copies of the real avl.rs, frags.rs, ranges.rs, send_stream.rs
-# (9b2 Task 8a: copied, so the gate's file list fails closed on neither), ring.rs (9b2 Task 9) and every byteq src/*.rs:
+# (9b2 Task 8a: copied, so the gate's file list fails closed on neither), ring.rs (9b2 Task 9) and every byteq src/*.rs
+# (callee-only since 9b4 Task 6a: byteq is on the linear budget, spec §12 B1, so its own drops are Verus errors):
 # fill's while without its `work` invariant line (named by its line), a recursive exec fn returning no
 # Ghost<nat>, fill's ensures not reading its cost, fill's charge deleted or made `+ 0`, take_run's in-loop charge deleted, open_up dropping gather's
-# cost, merge binding rebuild's cost as a plain name, a call on a receiver other than self dropping push_slice's cost
-# (9b2 ruling 1), queue.rs's take_front naming push_slice's cost only in an assert (frags.rs's wrapper exemption is
-# keyed by file), a fn named insert in another impl of frags.rs asserting insert_w's cost (keyed by impl path), a new
-# byteq file with an uncharged while (byteq's src/ is listed, not named), a byteq file with a fn and no verus! block, a
+# cost, merge binding rebuild's cost as a plain name, a quic fn dropping the cost of byteq's ByteQueue::push_slice on a
+# receiver other than self (9b2 ruling 1; byteq's cost fns stay callees of the unconverted quic files, 9b4 Task 6a), a
+# fn named insert in another impl of frags.rs asserting insert_w's cost (keyed by impl path), a byteq file with a fn and
+# no verus! block (byteq's src/ is listed, not named), a
 # `loop` and a `for`, a missing file; 9b2 fix round 1 (I6), each passed by the tool before it, which read neither
 # crypto_stream.rs nor the per-fn files conn.rs and quictls's server.rs: crypto_stream.rs's retire dropping join2's cost,
 # refeed's OneRtt feed cost stubbed to 0 behind `let _ =` (the call kept), the T3b-F1 mutant patch itself (the call
@@ -368,20 +369,13 @@ once '^    let \(t2, Ghost\(_p\), Ghost\(c2\)\) = rebuild\(' "$ccq/frags.rs"
 sed -i 's/^    let (t2, Ghost(_p), Ghost(c2)) = rebuild(/    let (t2, Ghost(_p), c2) = rebuild(/' "$ccq/frags.rs"
 expect_fail "cost-charge: merge binds rebuild's cost as a plain name" "merge does not bind the cost rebuild returns as Ghost(x)" cc
 cfresh
-once '^} // verus!$' "$ccb/capvec.rs"
-sed -i 's|^} // verus!$|fn fill_demo(q: \&mut CapVec<u8>, s: \&[u8])\n    requires\n        old(q).wf(),\n        old(q)@.len() + s@.len() <= old(q).cap(),\n{\n    q.push_slice(s);\n}\n\n} // verus!|' "$ccb/capvec.rs"
-expect_fail "cost-charge: a receiver call drops push_slice's cost (9b2 ruling 1)" "fill_demo drops the cost push_slice returns" cc
-cfresh
-once '^            work = work \+ c1;$' "$ccb/queue.rs"
-sed -i 's/^            work = work + c1;$/            assert(c1 == n);/' "$ccb/queue.rs"
-expect_fail "cost-charge: queue.rs's take_front is no wrapper (an assert does not charge)" "ByteQueue::take_front drops the cost c1 binds from push_slice" cc
+once '^} // verus!$' "$ccq/frags.rs"
+sed -i 's|^} // verus!$|fn fill_demo(q: \&mut byteq::queue::ByteQueue, s: \&[u8])\n    requires\n        old(q).wf(),\n        old(q)@.len() + s@.len() <= byteq::queue::MAX_QUEUE,\n{\n    q.push_slice(s);\n}\n\n} // verus!|' "$ccq/frags.rs"
+expect_fail "cost-charge: a quic receiver call drops byteq's ByteQueue::push_slice cost (9b2 ruling 1; 9b4 Task 6a)" "fill_demo drops the cost push_slice returns" cc
 cfresh
 once '^} // verus!$' "$ccq/frags.rs"
 sed -i 's|^} // verus!$|struct DemoW;\n\nimpl DemoW {\n    fn insert(f: \&mut Frags, lo: u64, off: u64, data: \&[u8])\n        requires\n            old(f).wf(),\n            off + data@.len() <= VARINT_MAX,\n    {\n        let Ghost(c) = f.insert_w(lo, off, data);\n        proof {\n            assert(c >= 0);\n        }\n    }\n}\n\n} // verus!|' "$ccq/frags.rs"
 expect_fail "cost-charge: an insert in another impl of frags.rs is no wrapper (keyed by impl path)" "DemoW::insert binds the cost insert_w returns but returns no Ghost<nat> cost and is not a public wrapper" cc
-cfresh
-printf 'use vstd::prelude::*;\n\nverus! {\n\nfn spin_demo(n: u64) {\n    let mut i: u64 = 0;\n    while i < n\n        invariant\n            i <= n,\n        decreases n - i,\n    {\n        i = i + 1;\n    }\n}\n\n} // verus!\n' > "$ccb/spin_demo.rs"
-expect_fail "cost-charge: a new byteq file with an uncharged while (src/ listed, not named)" "crates/byteq/src/spin_demo.rs:7: while without an invariant naming work" cc
 cfresh
 printf 'pub fn outside_demo() -> u8 {\n    0\n}\n' > "$ccb/outside_demo.rs"
 expect_fail "cost-charge: a byteq file with a fn and no verus! block" "crates/byteq/src/outside_demo.rs: no verus! block" cc
