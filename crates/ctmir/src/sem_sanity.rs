@@ -7,7 +7,7 @@ use crate::mir::*;
 #[cfg(verus_keep_ghost)]
 use crate::sem::*;
 #[cfg(verus_keep_ghost)]
-use ctcore::sem::{binop, read_at, write_at, Event, Frame, Loc, Root, Val, PE};
+use ctcore::sem::{binop, mk_frame, read_at, with_locals, write_at, Event, Frame, Loc, Root, Val, PE};
 #[cfg(verus_keep_ghost)]
 use ctcore::syntax::{BinOp as COp, IntTy as CTy};
 #[cfg(verus_keep_ghost)]
@@ -249,7 +249,7 @@ proof fn tiny_s1_ok(m: MirCrate)
     requires tiny_ok(m),
     ensures stmt_ok(m, tb(m), tb(m).blocks@[0].statements@[1]),
 {
-    let fr = Frame { locals: seq![], slots: seq![] };
+    let fr = mk_frame(seq![], seq![]);
     let ops = tb(m).blocks@[0].statements@[1].kind->Assign_1->Aggregate_1@;
     tiny_const(m, fr, ops[0], 1, false);
     tiny_const(m, fr, ops[1], 2, false);
@@ -263,7 +263,7 @@ proof fn tiny_s45_ok(m: MirCrate, pol: CallPolicy)
     ensures stmt_ok(m, tb(m), tb(m).blocks@[0].statements@[4]), stmt_ok(m, tb(m), tb(m).blocks@[0].statements@[5]),
         term_ok(m, pol, tb(m), tb(m).blocks@[0].terminator.kind),
 {
-    let fr = Frame { locals: seq![], slots: seq![] };
+    let fr = mk_frame(seq![], seq![]);
     let ss0 = tb(m).blocks@[0].statements@;
     tiny_tys(m);
     tiny_const(m, fr, bin_y(ss0[4]), 3, true);
@@ -292,7 +292,7 @@ proof fn tiny_bb1_ok(m: MirCrate, pol: CallPolicy)
 {
     reveal(block_ok);
     let b = tb(m);
-    let fr = Frame { locals: seq![], slots: seq![] };
+    let fr = mk_frame(seq![], seq![]);
     tiny_tys(m);
     let ss1 = b.blocks@[1].statements@;
     tiny_const(m, fr, bin_y(ss1[1]), 2, false);
@@ -344,7 +344,7 @@ proof fn tiny_read_local(m: MirCrate, fr: Frame, op: Operand, l: nat)
 {
 }
 
-pub open spec fn put_local(fr: Frame, l: nat, v: Val) -> Frame { Frame { locals: fr.locals.update(l as int, v), slots: fr.slots } }
+pub open spec fn put_local(fr: Frame, l: nat, v: Val) -> Frame { with_locals(fr, fr.locals.update(l as int, v)) }
 
 proof fn tiny_store0(fr: Frame, p: Place, l: nat, v: Val)
     requires local0(p, l), l < fr.locals.len(),
@@ -544,7 +544,7 @@ proof fn tiny_bb1_stmts(m: MirCrate, fr: Frame, a: Seq<Val>, i: u128)
 pub open spec fn tiny_args(a: Seq<Val>, i: u128) -> Seq<Val> { seq![Val::Shr(Box::new(Val::Arr(a))), Val::Int(i)] }
 
 pub open spec fn tiny_fr0(a: Seq<Val>, i: u128) -> Frame {
-    Frame { locals: seq![Val::Unit, Val::Shr(Box::new(Val::Arr(a))), Val::Int(i), Val::Unit, Val::Unit, Val::Unit, Val::Unit], slots: seq![] }
+    mk_frame(seq![Val::Unit, Val::Shr(Box::new(Val::Arr(a))), Val::Int(i), Val::Unit, Val::Unit, Val::Unit, Val::Unit], seq![])
 }
 
 proof fn tiny_entry(m: MirCrate, a: Seq<Val>, i: u128)
@@ -877,8 +877,8 @@ pub fn call_crate() -> (m: MirCrate) ensures callc_ok(m) {
 pub open spec fn l1() -> Loc { Loc { root: Root::Local(1), path: seq![] } }
 pub open spec fn s0() -> Loc { Loc { root: Root::Slot(0), path: seq![] } }
 
-pub open spec fn cfr_in(x: u128) -> Frame { Frame { locals: seq![unit_val(), Val::Mut(s0())], slots: seq![Val::Int(x)] } }
-pub open spec fn cfr_out() -> Frame { Frame { locals: seq![unit_val(), Val::Mut(s0())], slots: seq![Val::Int(7)] } }
+pub open spec fn cfr_in(x: u128) -> Frame { mk_frame(seq![unit_val(), Val::Mut(s0())], seq![Val::Int(x)]) }
+pub open spec fn cfr_out() -> Frame { mk_frame(seq![unit_val(), Val::Mut(s0())], seq![Val::Int(7)]) }
 
 /// The callee's `(*_1) = 7`: `_1` holds `Mut(Slot(0))`, so the write lands in slot 0. Cost 1.
 proof fn callee_stmt(m: MirCrate, x: u128)
@@ -928,8 +928,8 @@ proof fn tiny_const_any(m: MirCrate, fr: Frame, op: Operand, x: u8)
     assert(dfuel(m) > 0) by (nonlinear_arith) requires dfuel(m) == (m.tys@.len() + 1) * (m.allocs@.len() + 1);
 }
 
-pub open spec fn call_fr1(x: u128) -> Frame { Frame { locals: seq![unit_val(), Val::Int(x), Val::Mut(l1())], slots: seq![] } }
-pub open spec fn call_fr2() -> Frame { Frame { locals: seq![unit_val(), Val::Int(7), Val::Mut(l1())], slots: seq![] } }
+pub open spec fn call_fr1(x: u128) -> Frame { mk_frame(seq![unit_val(), Val::Int(x), Val::Mut(l1())], seq![]) }
+pub open spec fn call_fr2() -> Frame { mk_frame(seq![unit_val(), Val::Int(7), Val::Mut(l1())], seq![]) }
 
 /// The empty key names no std-model row.
 proof fn call_not_std(m: MirCrate, g: GenericArgs)
@@ -985,7 +985,7 @@ proof fn callee_block_ok(m: MirCrate, pol: CallPolicy)
     reveal_with_fuel(find_from, 4);
     let f = m.insts@[1].body->Some_0;
     let fs = f.blocks@[0].statements@[0];
-    tiny_const_any(m, Frame { locals: seq![], slots: seq![] }, fs.kind->Assign_1->Use_0, 7);
+    tiny_const_any(m, mk_frame(seq![], seq![]), fs.kind->Assign_1->Use_0, 7);
     let ps = (fs.kind->Assign_0).projection@;
     assert(rigid(m, 4) matches Some(RigidTy::Ref(_, p, mu)) && p == 2 && mu is Mut);
     assert(!(rigid(m, 2) matches Some(RigidTy::Str)));
@@ -1034,7 +1034,7 @@ proof fn call_enter(m: MirCrate, x: u128)
     assert(mir_entry(m, 1, vs, seq![Val::Int(x)]).locals =~= cfr_in(x).locals);
 }
 
-pub open spec fn call_fw() -> Frame { Frame { locals: seq![unit_val(), Val::Int(7), Val::Mut(l1())], slots: seq![] } }
+pub open spec fn call_fw() -> Frame { mk_frame(seq![unit_val(), Val::Int(7), Val::Mut(l1())], seq![]) }
 
 /// Leaving f: its return value is `Unit` (a `()` body never writes `_0`); slot 0 (7) is written
 /// back to the caller's `_1`.
@@ -1083,7 +1083,7 @@ proof fn call_term(m: MirCrate, pol: CallPolicy, x: u128, fuel: nat)
     };
 }
 
-pub open spec fn call_fr0(x: u128) -> Frame { Frame { locals: seq![unit_val(), Val::Int(x), Val::Unit], slots: seq![] } }
+pub open spec fn call_fr0(x: u128) -> Frame { mk_frame(seq![unit_val(), Val::Int(x), Val::Unit], seq![]) }
 
 /// The caller's `_2 = &mut _1`: `Mut` of `_1`'s location. Cost 1.
 proof fn caller_stmt(m: MirCrate, x: u128)
@@ -1653,7 +1653,7 @@ pub fn order_crate() -> (m: MirCrate) ensures order_ok(m) {
 }
 
 pub open spec fn order_fr(a: Seq<Val>, i: u128, x: u128, g: Val) -> Frame {
-    Frame { locals: seq![unit_val(), Val::Arr(a), Val::Int(i), Val::Int(x), g], slots: seq![] }
+    mk_frame(seq![unit_val(), Val::Arr(a), Val::Int(i), Val::Int(x), g], seq![])
 }
 
 /// **Fact 4b.** The declassify call with an `Index` destination: `[Declass(Int(x)), Idx(i)]`.
@@ -2048,7 +2048,7 @@ proof fn ext_blocks_ok(m: MirCrate, pol: CallPolicy, b: Body, a: nat, v: nat)
 }
 
 pub open spec fn ext_out(fr: Frame) -> Frame {
-    Frame { locals: fr.locals.update(4, Val::Shr(Box::new(Val::Arr(seq![])))).update(3, Val::Shr(Box::new(Val::Arr(seq![])))).update(0, Val::Unit), slots: fr.slots }
+    with_locals(fr, fr.locals.update(4, Val::Shr(Box::new(Val::Arr(seq![])))).update(3, Val::Shr(Box::new(Val::Arr(seq![])))).update(0, Val::Unit))
 }
 
 /// bb0's statements: `_4 = &_a` and the Unsize cast, both `Shr(Arr([]))`; 2 steps.
@@ -2056,7 +2056,7 @@ proof fn ext_stmts(m: MirCrate, b: Body, a: nat, v: nat, fr: Frame)
     requires ext_ok(m), ext_body(b, a, v), (a == 1 && v == 2) || (a == 2 && v == 1), fr.locals.len() == 5,
         fr.locals[a as int] == Val::Arr(seq![]),
     ensures exec_stmts(m, b, fr, b.blocks@[0].statements@, 2)
-        == Some((Frame { locals: fr.locals.update(4, Val::Shr(Box::new(Val::Arr(seq![])))).update(3, Val::Shr(Box::new(Val::Arr(seq![])))), slots: fr.slots },
+        == Some((with_locals(fr, fr.locals.update(4, Val::Shr(Box::new(Val::Arr(seq![])))).update(3, Val::Shr(Box::new(Val::Arr(seq![]))))),
             Seq::<Event>::empty(), 2nat)),
 {
     reveal(exec_stmt);
@@ -2091,7 +2091,7 @@ proof fn ext_run(m: MirCrate, pol: CallPolicy, b: Body, a: nat, v: nat, fr: Fram
     ext_stmts(m, b, a, v, fr);
     let e = Seq::<Event>::empty();
     let r = Val::Shr(Box::new(Val::Arr(seq![])));
-    let f2 = Frame { locals: fr.locals.update(4, r).update(3, r), slots: fr.slots };
+    let f2 = with_locals(fr, fr.locals.update(4, r).update(3, r));
     ext_call(m, pol, b, a, v, f2, n, xs, fuel);
     assert(put_local(f2, 0, Val::Unit) == ext_out(fr));
     assert(e + e =~= e);
@@ -2145,8 +2145,7 @@ proof fn ext_call(m: MirCrate, pol: CallPolicy, b: Body, a: nat, v: nat, f2: Fra
 pub open spec fn s_at(n: nat) -> Loc { Loc { root: Root::Slot(n), path: seq![] } }
 
 pub open spec fn cea_out(xs: Seq<Val>) -> Frame {
-    Frame { locals: seq![Val::Unit, Val::Mut(s_at(0)), Val::Arr(seq![]), Val::Shr(Box::new(Val::Arr(seq![]))), Val::Shr(Box::new(Val::Arr(seq![])))],
-        slots: seq![Val::Arr(xs)] }
+    mk_frame(seq![Val::Unit, Val::Mut(s_at(0)), Val::Arr(seq![]), Val::Shr(Box::new(Val::Arr(seq![]))), Val::Shr(Box::new(Val::Arr(seq![])))], seq![Val::Arr(xs)])
 }
 
 /// **Fact 8a (CE-A).** f completes, with the Vec unchanged: its never-assigned `[u8; 0]` local
@@ -2164,7 +2163,7 @@ pub proof fn fact_ce_a(m: MirCrate, pol: CallPolicy, args: Seq<Val>, xs: Seq<Val
 }
 
 pub open spec fn cea_in(xs: Seq<Val>) -> Frame {
-    Frame { locals: seq![Val::Unit, Val::Mut(s_at(0)), Val::Arr(seq![]), Val::Unit, Val::Unit], slots: seq![Val::Arr(xs)] }
+    mk_frame(seq![Val::Unit, Val::Mut(s_at(0)), Val::Arr(seq![]), Val::Unit, Val::Unit], seq![Val::Arr(xs)])
 }
 
 /// f's entry frame: `_1` the slot location; the never-assigned `_2: [u8; 0]` is `Arr([])`.
@@ -2212,10 +2211,10 @@ proof fn root_blocks_ok(m: MirCrate, pol: CallPolicy)
     assert(term_ok(m, pol, c, t));
 }
 
-pub open spec fn ceb_root(xs: Seq<Val>) -> Frame { Frame { locals: seq![Val::Unit, Val::Mut(s_at(0))], slots: seq![Val::Arr(xs)] } }
+pub open spec fn ceb_root(xs: Seq<Val>) -> Frame { mk_frame(seq![Val::Unit, Val::Mut(s_at(0))], seq![Val::Arr(xs)]) }
 
 pub open spec fn ceb_h0(xs: Seq<Val>) -> Frame {
-    Frame { locals: seq![Val::Unit, Val::Arr(seq![]), Val::Mut(s_at(1)), Val::Unit, Val::Unit], slots: seq![Val::Unit, Val::Arr(xs)] }
+    mk_frame(seq![Val::Unit, Val::Arr(seq![]), Val::Mut(s_at(1)), Val::Unit, Val::Unit], seq![Val::Unit, Val::Arr(xs)])
 }
 
 /// The root's call: the `ZeroSized` argument is `Arr([])`; h runs (4 steps) and its slot is

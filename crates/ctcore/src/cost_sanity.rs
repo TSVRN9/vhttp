@@ -89,7 +89,7 @@ pub proof fn lemma_read_local(fr: Frame, pl: Place, x: usize)
 /// `x := v` for an empty-projection place.
 pub proof fn lemma_assign_local(fr: Frame, pl: Place, x: usize, v: Val)
     requires local(pl, x), (x as nat) < fr.locals.len(),
-    ensures assign(fr, pl, v).0 == (Frame { locals: fr.locals.update(x as int, v), slots: fr.slots }),
+    ensures assign(fr, pl, v).0 == (with_locals(fr, fr.locals.update(x as int, v))),
 {
     lemma_read_local(fr, pl, x);
     assert(local_loc(x as nat).path.len() == 0);
@@ -348,7 +348,7 @@ proof fn lemma_b0_len(p: Program, c: Cert, sums: Seq<Option<Poly>>, fr: Frame)
         assert(len_ok(v1));
         lemma_elems_len_ok(fr, v1);
         let n = elems(fr, v1).len();
-        let f1 = Frame { locals: fr.locals.update(4, Val::Int(n as u128)), slots: fr.slots };
+        let f1 = with_locals(fr, fr.locals.update(4, Val::Int(n as u128)));
         lemma_assign_local(fr, d, 4, Val::Int(n as u128));
         lemma_assign_local(f1, d2, 2, Val::Int(0));
         let fr1 = exec_stmts(blk.stmts@, 0, fr).0;
@@ -425,11 +425,11 @@ proof fn lemma_post_double_ref(p: Program, ls: Seq<FnLab>, fr: Frame) -> (n: nat
     if let Stmt::Assign(d4, Rvalue::Len(q5)) = blk.stmts@[1] {
     if let Stmt::Assign(d2, _) = blk.stmts@[2] {
         lemma_read_deref(fr, q);
-        let f1 = Frame { locals: fr.locals.update(5, w), slots: fr.slots };
+        let f1 = with_locals(fr, fr.locals.update(5, w));
         lemma_assign_local(fr, d5, 5, w);
         lemma_read_local(f1, q5, 5);
         assert(elems(f1, w) == elems(fr, w));
-        let f2 = Frame { locals: f1.locals.update(4, Val::Int(n as u128)), slots: f1.slots };
+        let f2 = with_locals(f1, f1.locals.update(4, Val::Int(n as u128)));
         lemma_assign_local(f1, d4, 4, Val::Int(n as u128));
         lemma_assign_local(f2, d2, 2, Val::Int(0));
     } } }

@@ -300,41 +300,39 @@ proof fn lemma_nth_len_ok(vs: Seq<Val>, i: nat)
     if i < vs.len() { assert(len_ok(vs[i as int])); }
 }
 
+/// The cell a root names is `len_ok`, and writing a `len_ok` value into it keeps `frame_len_ok`.
+pub proof fn lemma_root_len_ok(fr: Frame, r: Root, v: Val)
+    requires frame_len_ok(fr), len_ok(v),
+    ensures len_ok(root_cell(fr, r)), frame_len_ok(root_put(fr, r, v)),
+{
+    let g = root_put(fr, r, v);
+    lemma_root_put(fr, r, v, g);
+    if root_live(fr, r) {
+        lemma_root_cell(fr, r);
+        if let Some(i) = root_local(r) { assert(len_ok(fr.locals[i as int])); }
+        if let Some(j) = root_slot(r) { assert(len_ok(fr.slots[j as int])); }
+    } else {
+        assert(root_cell(fr, r) == Val::Unit);
+    }
+    assert forall|k: int| 0 <= k < g.locals.len() implies len_ok(#[trigger] g.locals[k]) by { assert(len_ok(fr.locals[k])); }
+    assert forall|k: int| 0 <= k < g.slots.len() implies len_ok(#[trigger] g.slots[k]) by { assert(len_ok(fr.slots[k])); }
+}
+
 pub proof fn lemma_read_loc_len_ok(fr: Frame, l: Loc)
     requires frame_len_ok(fr),
     ensures len_ok(read_loc(fr, l)),
 {
-    match l.root {
-        Root::Local(i) => {
-            lemma_nth_len_ok(fr.locals, i);
-            lemma_read_at_len_ok(nth(fr.locals, i), l.path);
-        },
-        Root::Slot(j) => {
-            lemma_nth_len_ok(fr.slots, j);
-            lemma_read_at_len_ok(nth(fr.slots, j), l.path);
-        },
-    }
+    lemma_root_len_ok(fr, l.root, Val::Unit);
+    lemma_read_at_len_ok(root_cell(fr, l.root), l.path);
 }
 
 proof fn lemma_write_loc_len_ok(fr: Frame, l: Loc, w: Val)
     requires frame_len_ok(fr), len_ok(w),
     ensures frame_len_ok(write_loc(fr, l, w)),
 {
-    let g = write_loc(fr, l, w);
-    match l.root {
-        Root::Local(i) => if i < fr.locals.len() {
-            lemma_write_at_len_ok(fr.locals[i as int], l.path, w);
-            assert forall|k: int| 0 <= k < g.locals.len() implies len_ok(#[trigger] g.locals[k]) by {
-                if k != i as int { assert(len_ok(fr.locals[k])); }
-            }
-        },
-        Root::Slot(j) => if j < fr.slots.len() {
-            lemma_write_at_len_ok(fr.slots[j as int], l.path, w);
-            assert forall|k: int| 0 <= k < g.slots.len() implies len_ok(#[trigger] g.slots[k]) by {
-                if k != j as int { assert(len_ok(fr.slots[k])); }
-            }
-        },
-    }
+    lemma_root_len_ok(fr, l.root, Val::Unit);
+    lemma_write_at_len_ok(root_cell(fr, l.root), l.path, w);
+    lemma_root_len_ok(fr, l.root, write_at(root_cell(fr, l.root), l.path, w));
 }
 
 /// A place walk's snapshot cursor reads a `len_ok` value.

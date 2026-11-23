@@ -21,6 +21,8 @@ use crate::sim_op::*;
 use crate::sim_rv::*;
 #[allow(unused_imports)]
 use crate::sim_stmt::*;
+#[cfg(verus_keep_ghost)]
+use ctcore::sem::with_locals;
 #[allow(unused_imports)]
 use ctcore::sem::{Cur, Event, Frame, Loc, Val};
 #[allow(unused_imports)]
@@ -670,6 +672,35 @@ pub proof fn lemma_call_parts(m: MirCrate, pol: CallPolicy, b: Body, func: Opera
 {
 }
 
+/// `lemma_call_parts` for a destination that reads nothing (`dest_ok`): its events are gone from the step's.
+pub proof fn lemma_call_parts_dest(m: MirCrate, pol: CallPolicy, b: Body, func: Operand, args: Seq<Operand>, dest: Place, tb: nat, fr: Frame, fuel: nat)
+    requires call_step(m, pol, b, func, args, dest, tb, fr, fuel) is Jump, dest_ok(dest),
+    ensures ({
+        let (j, gargs) = callee_of(m, func)->Some_0;
+        let (vs, e1, k1) = eval_ops(m, fr, args, args.len())->Some_0;
+        let (pl, e2) = eval_place(fr, dest)->Some_0;
+        let r = call_res(m, pol, b, j, gargs, vs, dest, fr, fuel);
+        &&& callee_of(m, func) is Some && j < m.insts@.len() && eval_ops(m, fr, args, args.len()) is Some
+        &&& eval_place(fr, dest) is Some && pl is At && e2 == Seq::<Event>::empty() && r is Ok && store(r->Ok_0.1, pl->At_0, r->Ok_0.0) is Some
+        &&& call_step(m, pol, b, func, args, dest, tb, fr, fuel)
+            == Step::Jump(tb, store(r->Ok_0.1, pl->At_0, r->Ok_0.0)->Some_0, e1 + r->Ok_0.2, 1 + k1 + r->Ok_0.3)
+    }),
+{
+    hide(call_step);
+    hide(body_call);
+    hide(mir_run);
+    hide(eval_ops);
+    hide(eval_place);
+    hide(store);
+    lemma_call_parts(m, pol, b, func, args, dest, tb, fr, fuel);
+    assert(no_index(dest));
+    lemma_noidx_ev(fr, dest);
+    let (j, gargs) = callee_of(m, func)->Some_0;
+    let e1 = eval_ops(m, fr, args, args.len())->Some_0.1;
+    let e3 = call_res(m, pol, b, j, gargs, eval_ops(m, fr, args, args.len())->Some_0.0, dest, fr, fuel)->Ok_0.2;
+    assert(e1 + e3 + Seq::<Event>::empty() == e1 + e3);
+}
+
 /// The MIR parts of a call step that jumps.
 pub open spec fn mcall(m: MirCrate, b: Body, args: Seq<Operand>, dest: Place, f1: Frame) -> (Seq<Val>, Seq<Event>, nat, Loc) {
     let (vs, e1, k1) = eval_ops(m, f1, args, args.len())->Some_0;
@@ -694,14 +725,22 @@ proof fn lemma_call_leaf(m: MirCrate, pol: Policy, ord: Seq<usize>, b: Body, fun
     }),
 {
     hide(call_step);
-    hide(drop_step);
     hide(body_call);
-    hide(mir_run);
     hide(lowers_ops);
     hide(fr_rel);
-    lemma_call_parts(m, cpol(pol), b, func, args, dest, tb as nat, f1, fuel);
+    hide(call_out);
+    hide(ctcore::sem::intr_eff);
+    hide(ctcore::sem::exec_stmts);
+    hide(ctcore::sem::place_walk);
+    hide(leaf_call);
+    hide(lowers_call);
+    hide(place_ty);
     let (j, gargs) = callee_of(m, func)->Some_0;
     let key = m.insts@[j as int].key@;
+    assert(ct is Call && callee_of(m, func) is Some && is_leaf(m, cpol(pol), key, gargs) && intr_of(m, cpol(pol), key, gargs) == Some(ct->Call_0->Intr_0)
+        && lowers_ops(m, b, args, ct->Call_1@, pre, base) && lowers_place(m, b, dest, ct->Call_2, true) && dest_ok(dest)
+        && dest_ul_ok(m, b, dest)) by { reveal(lowers_call); }
+    lemma_call_parts_dest(m, cpol(pol), b, func, args, dest, tb as nat, f1, fuel);
     let (vs, e1, k1, l) = mcall(m, b, args, dest, f1);
     let dty = place_ty(m, b, dest);
     lemma_ops(m, b, f1, fcs, args, ct->Call_1@, pre, base);
@@ -710,11 +749,53 @@ proof fn lemma_call_leaf(m: MirCrate, pol: Policy, ord: Seq<usize>, b: Body, fun
     let k = ct->Call_0->Intr_0;
     lemma_leaf(m, cpol(pol), key, gargs, dty, vs, f1, fct);
     let (v, f2, e3, x) = leaf_call(m, cpol(pol), key, gargs, dty, vs, f1)->Some_0;
-    let (f2c, _, _) = ctcore::sem::intr_eff(k, fct, vs)->Some_0;
+    crate::sim_entry::lemma_leaf_len(m, cpol(pol), key, gargs, dty, vs, f1);
+    lemma_leaf_tail(m, b, dest, p, ct, f1, fct, fuel, vs, (v, f2, e3, x), call_step(m, cpol(pol), b, func, args, dest, tb as nat, f1, fuel), pre.len());
+}
+
+/// A leaf call's destination write: core's write of the intrinsic's result matches MIR's store.
+proof fn lemma_leaf_tail(m: MirCrate, b: Body, dest: Place, p: c::Program, ct: c::Term, f1: Frame, fct: Frame, fuel: nat, vs: Seq<Val>,
+    r: (Val, Frame, Seq<Event>, nat), st: Step, n: nat)
+    requires
+        ct is Call && ct->Call_0 is Intr,
+        ctcore::sem::op_vals(fct, ct->Call_1@) == vs,
+        leaf_sim(ct->Call_0->Intr_0, r, fct, vs),
+        lowers_place(m, b, dest, ct->Call_2, true), dest_ok(dest), eval_place(f1, dest) is Some,
+        store(r.1, eval_place(f1, dest)->Some_0.0->At_0, r.0) is Some,
+        st is Jump && st->Jump_1 == store(r.1, eval_place(f1, dest)->Some_0.0->At_0, r.0)->Some_0,
+        st->Jump_2 == ctcore::sem::ops_ev(fct, ct->Call_1@) + r.2 && st->Jump_3 == 1 + n + r.3,
+    ensures call_out(p, ct, fct, fuel) matches Some((f3c, e, x)) && fr_rel(st->Jump_1, f3c) && e == st->Jump_2
+        && st->Jump_3 == 1 + n + x && f3c.locals.len() == fct.locals.len(),
+        st->Jump_1.locals.len() == r.1.locals.len(),
+{
+    hide(call_out);
+    hide(fr_rel);
+    hide(ctcore::sem::intr_eff);
+    let f2c = ctcore::sem::intr_eff(ct->Call_0->Intr_0, fct, vs)->Some_0.0;
+    let l = eval_place(f1, dest)->Some_0.0->At_0;
     lemma_lowers_place(m, b, dest, ct->Call_2, true);
     lemma_dest(f1, f2c, dest, ct->Call_2);
-    lemma_store(f2, f2c, l, v);
-    assert(e1 + e3 + Seq::<Event>::empty() == e1 + e3);
+    lemma_store(r.1, f2c, l, r.0);
+    lemma_intr_out(p, ct, fct, fuel, vs, r, l, st, n);
+}
+
+/// The core outcome of an intrinsic call, assembled.
+proof fn lemma_intr_out(p: c::Program, ct: c::Term, fct: Frame, fuel: nat, vs: Seq<Val>, r: (Val, Frame, Seq<Event>, nat), l: Loc, st: Step, n: nat)
+    requires
+        ct is Call && ct->Call_0 is Intr,
+        ctcore::sem::op_vals(fct, ct->Call_1@) == vs,
+        leaf_sim(ct->Call_0->Intr_0, r, fct, vs),
+        ctcore::sem::place_loc(ctcore::sem::intr_eff(ct->Call_0->Intr_0, fct, vs)->Some_0.0, ct->Call_2) == Some((l, Seq::<Event>::empty())),
+        fr_rel(st->Jump_1, ctcore::sem::write_loc(ctcore::sem::intr_eff(ct->Call_0->Intr_0, fct, vs)->Some_0.0, l, r.0)),
+        st is Jump && st->Jump_2 == ctcore::sem::ops_ev(fct, ct->Call_1@) + r.2 && st->Jump_3 == 1 + n + r.3,
+    ensures call_out(p, ct, fct, fuel) matches Some((f3c, e, x)) && fr_rel(st->Jump_1, f3c) && e == st->Jump_2
+        && st->Jump_3 == 1 + n + x && f3c.locals.len() == fct.locals.len(),
+{
+    hide(ctcore::sem::intr_eff);
+    hide(fr_rel);
+    let f2c = ctcore::sem::intr_eff(ct->Call_0->Intr_0, fct, vs)->Some_0.0;
+    assert(ctcore::sem::write_loc(f2c, l, r.0).locals.len() == f2c.locals.len());
+    assert(ctcore::sem::ops_ev(fct, ct->Call_1@) + r.2 + Seq::<Event>::empty() == ctcore::sem::ops_ev(fct, ct->Call_1@) + r.2);
 }
 
 /// A body call: core's call (copy-in, the callee's run, write-back, destination) matches MIR's,
@@ -739,31 +820,23 @@ proof fn lemma_call_body(m: MirCrate, pol: Policy, ord: Seq<usize>, b: Body, fun
 {
     hide(ctcore::sem::call_enter);
     hide(ctcore::sem::call_leave);
-    hide(ctcore::sem::ops_ev);
-    hide(ctcore::sem::op_vals);
-    hide(mir_entry);
-    hide(call_slots);
-    hide(eval_ops);
-    hide(eval_place);
-    hide(return_to);
-    hide(store);
-    hide(lowers_body);
     hide(lowers_call);
-    hide(lowers_drop);
-    hide(body_sim_pre);
     hide(call_step);
-    hide(drop_step);
     hide(body_call);
     hide(mir_run);
     hide(lowers_ops);
     hide(fr_rel);
-    lemma_call_parts(m, cpol(pol), b, func, args, dest, tb as nat, f1, fuel);
+    hide(call_out);
+    hide(ctcore::sem::run_from);
+    hide(return_to);
+    hide(store);
     let (j, gargs) = callee_of(m, func)->Some_0;
     let cb = inst_body(m, j)->Some_0;
-    let (vs, e1, k1, l) = mcall(m, b, args, dest, f1);
-    assert(!is_leaf(m, cpol(pol), m.insts@[j as int].key@, gargs) && inst_body(m, j) is Some && fn_of(ord, ct->Call_0->Fn_0, j)
+    assert(callee_of(m, func) is Some && !is_leaf(m, cpol(pol), m.insts@[j as int].key@, gargs) && inst_body(m, j) is Some && fn_of(ord, ct->Call_0->Fn_0, j)
         && lowers_ops(m, b, args, ct->Call_1@, pre, base) && lowers_place(m, b, dest, ct->Call_2, true) && dest_ok(dest)
         && ct is Call && ct->Call_3 == tb) by { reveal(lowers_call); }
+    lemma_call_parts_dest(m, cpol(pol), b, func, args, dest, tb as nat, f1, fuel);
+    let (vs, e1, k1, l) = mcall(m, b, args, dest, f1);
     assert(call_res(m, cpol(pol), b, j, gargs, vs, dest, f1, fuel) == body_call(m, cpol(pol), j, cb, vs, f1, fuel));
     lemma_body_call_ok(m, cpol(pol), j, cb, vs, f1, fuel);
     let h = ct->Call_0->Fn_0 as nat;
@@ -772,18 +845,9 @@ proof fn lemma_call_body(m: MirCrate, pol: Policy, ord: Seq<usize>, b: Body, fun
     lemma_stmts_len(pre, 0, fcs);
     // the callee: its image is fn h, and the induction hypothesis applies to its run
     assert(h < ord.len() && ord[h as int] as nat == j);
-    assert(fn_ok(m, pol, ord, p, h as int));
-    let rh = choose|rh: Seq<bool>| lowers_body(m, pol, ord, ord[h as int] as nat, p.fns@[h as int], rh);
-    assert(lowers_body(m, pol, ord, ord[h as int] as nat, p.fns@[h as int], rh));
-    lemma_lb_entry(m, pol, ord, j, p.fns@[h as int], rh);
-    assert(body_sim_pre(m, pol, ord, j, p, h, rh)) by { reveal(body_sim_pre); }
-    let me = mir_entry(m, j, vs, call_slots(m, cb, f1, vs));
-    lemma_call_entry(m, j, cb, p, h, f1, fct, ct->Call_1@, vs);
+    lemma_glue_callee(m, pol, ord, p, h, j, cb, f1, fct, ct->Call_1@, vs, fuel);
     let (cfe, wb, ae) = ctcore::sem::call_enter(p, h, fct, ct->Call_1@);
-    lemma_block(m, pol, ord, j, p, h, rh, 0, me, cfe, (fuel - 1) as nat);
-    let o = mir_run(m, cpol(pol), j, me, (fuel - 1) as nat);
-    assert(o == run_block(m, cpol(pol), inst_body(m, j)->Some_0, 0, me, (fuel - 1) as nat)) by { reveal(mir_run); }
-    assert(o is Done);
+    let o = mir_run(m, cpol(pol), j, mir_entry(m, j, vs, call_slots(m, cb, f1, vs)), (fuel - 1) as nat);
     let (cf, e3, s3) = (o->Done_0, o->Done_1, o->Done_2);
     let (cfc, _, _) = ctcore::sem::run_from(p, h, 0, cfe, (fuel - 1) as nat)->Some_0;
     lemma_lowers_place(m, b, dest, ct->Call_2, true);
@@ -798,8 +862,7 @@ proof fn lemma_call_body(m: MirCrate, pol: Policy, ord: Seq<usize>, b: Body, fun
     let f3m = store(rt.1, l, rt.0)->Some_0;
     let st = call_step(m, cpol(pol), b, func, args, dest, tb as nat, f1, fuel);
     assert(call_res(m, cpol(pol), b, j, gargs, vs, dest, f1, fuel) == Ok::<(Val, Frame, Seq<Event>, nat), Out>((rt.0, rt.1, e3, s3)));
-    assert(eval_place(f1, dest)->Some_0.1 == Seq::<Event>::empty());
-    assert(st == Step::Jump(tb as nat, f3m, e1 + e3 + Seq::<Event>::empty(), 1 + k1 + s3));
+    assert(st == Step::Jump(tb as nat, f3m, e1 + e3, 1 + k1 + s3));
     assert(wb == wb_of(vs) && ae == e1);
     lemma_body_out(p, ct, fct, fuel, h, wb, ae, cfe, cfc, e3, s3, f3m, st, e1, pre.len());
 }
@@ -812,11 +875,129 @@ proof fn lemma_body_out(p: c::Program, ct: c::Term, fct: Frame, fuel: nat, h: na
         ctcore::sem::call_enter(p, h, fct, ct->Call_1@) == (cfe, wb, ae),
         ctcore::sem::run_from(p, h, 0, cfe, (fuel - 1) as nat) == Some((cfc, e3, s3)),
         fr_rel(f3m, ctcore::sem::call_leave(fct, cfc, wb, ct->Call_2).0), ctcore::sem::call_leave(fct, cfc, wb, ct->Call_2).1 == Seq::<Event>::empty(),
-        st is Jump && st->Jump_1 == f3m && st->Jump_2 == ae + e3 + Seq::<Event>::empty() && st->Jump_3 == 1 + n + s3,
+        st is Jump && st->Jump_1 == f3m && st->Jump_2 == ae + e3 && st->Jump_3 == 1 + n + s3,
         ctcore::sem::call_leave(fct, cfc, wb, ct->Call_2).0.locals.len() == fct.locals.len(),
     ensures call_out(p, ct, fct, fuel) matches Some((f3c, e, x)) && fr_rel(st->Jump_1, f3c) && e == st->Jump_2 && st->Jump_3 == 1 + n + x
         && f3c.locals.len() == fct.locals.len(),
 {
+    assert(ae + e3 + Seq::<Event>::empty() == ae + e3);
+}
+
+/// A callee's run (a body call's or a drop glue's): its entry frames agree, and by the induction hypothesis at one less
+/// fuel core's run of fn `h` matches MIR's run of instance `j`.
+proof fn lemma_glue_callee(m: MirCrate, pol: Policy, ord: Seq<usize>, p: c::Program, h: nat, j: nat, cb: Body, f1: Frame, fct: Frame,
+    cargs: Seq<c::Operand>, vs: Seq<Val>, fuel: nat)
+    requires
+        prog_ok(m, pol, ord, p), h < ord.len(), ord[h as int] as nat == j, inst_body(m, j) == Some(cb),
+        args_ok(m, cb, f1, vs), fr_rel(f1, fct), ctcore::sem::op_vals(fct, cargs) == vs, fuel > 0,
+        mir_run(m, cpol(pol), j, mir_entry(m, j, vs, call_slots(m, cb, f1, vs)), (fuel - 1) as nat) is Done,
+    ensures ({
+        let (cfe, wb, ae) = ctcore::sem::call_enter(p, h, fct, cargs);
+        let o = mir_run(m, cpol(pol), j, mir_entry(m, j, vs, call_slots(m, cb, f1, vs)), (fuel - 1) as nat);
+        &&& wb == wb_of(vs) && ae == ctcore::sem::ops_ev(fct, cargs)
+        &&& ctcore::sem::run_from(p, h, 0, cfe, (fuel - 1) as nat) matches Some((cfc, e, s))
+            && fr_rel(o->Done_0, cfc) && e == o->Done_1 && s == o->Done_2
+    }),
+    decreases fuel, 0nat,
+{
+    hide(ctcore::sem::call_enter);
+    hide(ctcore::sem::ops_ev);
+    hide(ctcore::sem::op_vals);
+    hide(mir_entry);
+    hide(call_slots);
+    hide(lowers_body);
+    hide(body_sim_pre);
+    hide(mir_run);
+    hide(fr_rel);
+    assert(fn_ok(m, pol, ord, p, h as int));
+    let rh = choose|rh: Seq<bool>| lowers_body(m, pol, ord, ord[h as int] as nat, p.fns@[h as int], rh);
+    assert(lowers_body(m, pol, ord, ord[h as int] as nat, p.fns@[h as int], rh));
+    lemma_lb_entry(m, pol, ord, j, p.fns@[h as int], rh);
+    assert(body_sim_pre(m, pol, ord, j, p, h, rh)) by { reveal(body_sim_pre); }
+    let me = mir_entry(m, j, vs, call_slots(m, cb, f1, vs));
+    lemma_call_entry(m, j, cb, p, h, f1, fct, cargs, vs);
+    let (cfe, wb, ae) = ctcore::sem::call_enter(p, h, fct, cargs);
+    lemma_block(m, pol, ord, j, p, h, rh, 0, me, cfe, (fuel - 1) as nat);
+    assert(mir_run(m, cpol(pol), j, me, (fuel - 1) as nat) == run_block(m, cpol(pol), inst_body(m, j)->Some_0, 0, me, (fuel - 1) as nat))
+        by { reveal(mir_run); }
+}
+
+/// MIR's drop through glue that jumps, in normal form: the place's location (it emits nothing), the glue's run, and the
+/// step's frame, events and cost.
+proof fn lemma_glue_parts(m: MirCrate, pol: CallPolicy, b: Body, place: Place, tb: nat, fr: Frame, fuel: nat)
+    requires drop_step(m, pol, b, place, tb, fr, fuel) is Jump, no_index(place),
+        place_ty(m, b, place) matches Some(t) && drop_row(m, t) matches Some(d) && !(d.empty || vec_int(m, t)),
+    ensures ({
+        let d = drop_row(m, place_ty(m, b, place)->Some_0)->Some_0;
+        let (jg, gb) = glue_of(m, d.glue)->Some_0;
+        let l = eval_place(fr, place)->Some_0.0->At_0;
+        let vs = seq![Val::Mut(l)];
+        let o = mir_run(m, pol, jg, mir_entry(m, jg, vs, call_slots(m, gb, fr, vs)), (fuel - 1) as nat);
+        &&& glue_of(m, d.glue) is Some && eval_place(fr, place) == Some((PRes::At(l), Seq::<Event>::empty()))
+        &&& fuel > 0 && args_ok(m, gb, fr, vs) && o is Done && return_to(m, gb, fr, vs, o->Done_0) is Some
+        &&& drop_step(m, pol, b, place, tb, fr, fuel) == Step::Jump(tb, return_to(m, gb, fr, vs, o->Done_0)->Some_0.1, o->Done_1, 2 + o->Done_2)
+    }),
+{
+    hide(drop_step);
+    hide(body_call);
+    hide(mir_run);
+    hide(return_to);
+    hide(mir_entry);
+    hide(call_slots);
+    lemma_drop_parts(m, pol, b, place, tb, fr, fuel);
+    let d = drop_row(m, place_ty(m, b, place)->Some_0)->Some_0;
+    let (jg, gb) = glue_of(m, d.glue)->Some_0;
+    let vs = seq![Val::Mut(eval_place(fr, place)->Some_0.0->At_0)];
+    lemma_body_call_ok(m, pol, jg, gb, vs, fr, fuel);
+    lemma_noidx_ev(fr, place);
+    let o = mir_run(m, pol, jg, mir_entry(m, jg, vs, call_slots(m, gb, fr, vs)), (fuel - 1) as nat);
+    assert(Seq::<Event>::empty() + o->Done_1 == o->Done_1);
+}
+
+/// Core's `x = &mut place` (a drop's prefix): `x` holds the place's location, no events.
+proof fn lemma_drop_ref(m: MirCrate, b: Body, place: Place, pre: Seq<c::Stmt>, x: nat, f1: Frame, fcs: Frame, l: Loc)
+    requires
+        pre.len() == 1, pre[0] is Assign, pre[0]->Assign_0.local == x, pre[0]->Assign_0.proj@.len() == 0, pre[0]->Assign_1 is RefMut,
+        lowers_place(m, b, place, pre[0]->Assign_1->RefMut_0, true),
+        fr_rel(f1, fcs), f1.locals.len() <= x < fcs.locals.len(),
+        eval_place(f1, place) == Some((PRes::At(l), Seq::<Event>::empty())),
+    ensures ({
+        let fct = with_locals(fcs, fcs.locals.update(x as int, Val::Mut(l)));
+        &&& ctcore::sem::exec_stmts(pre, 0, fcs) == (fct, Seq::<Event>::empty())
+        &&& fr_rel(f1, fct) && fct.locals.len() == fcs.locals.len()
+    }),
+{
+    hide(fr_rel);
+    let s0 = pre[0];
+    let cp = s0->Assign_1->RefMut_0;
+    lemma_lowers_place(m, b, place, cp, true);
+    lemma_place(f1, fcs, place, cp);
+    lemma_tmp_assign(fcs, s0, x);
+    let fct = with_locals(fcs, fcs.locals.update(x as int, Val::Mut(l)));
+    assert(ctcore::sem::eval_rv(fcs, s0->Assign_1) == (Val::Mut(l), Seq::<Event>::empty()));
+    assert(ctcore::sem::exec_stmts(pre, 1, fct) == (fct, Seq::<Event>::empty()));
+    assert(ctcore::sem::exec_stmts(pre, 0, fcs) == (fct, Seq::<Event>::empty() + Seq::<Event>::empty()));
+    assert(Seq::<Event>::empty() + Seq::<Event>::empty() == Seq::<Event>::empty());
+    assert(fr_rel(f1, fct)) by {
+        reveal(fr_rel);
+        assert forall|i: int| 0 <= i < f1.locals.len() implies #[trigger] f1.locals[i] == fct.locals[i] by { assert(f1.locals[i] == fcs.locals[i]); }
+    }
+}
+
+/// The core outcome of a drop glue's call (no argument events), assembled.
+proof fn lemma_glue_out(p: c::Program, ct: c::Term, fct: Frame, fuel: nat, h: nat, wb: Seq<Option<Loc>>, cfe: Frame, cfc: Frame,
+    e3: Seq<Event>, s3: nat, f3m: Frame, st: Step, n: nat)
+    requires
+        ct is Call && ct->Call_0 == c::Callee::Fn(h as usize), h as usize as nat == h,
+        ctcore::sem::call_enter(p, h, fct, ct->Call_1@) == (cfe, wb, Seq::<Event>::empty()),
+        ctcore::sem::run_from(p, h, 0, cfe, (fuel - 1) as nat) == Some((cfc, e3, s3)),
+        fr_rel(f3m, ctcore::sem::call_leave(fct, cfc, wb, ct->Call_2).0), ctcore::sem::call_leave(fct, cfc, wb, ct->Call_2).1 == Seq::<Event>::empty(),
+        st is Jump && st->Jump_1 == f3m && st->Jump_2 == e3 && st->Jump_3 == 1 + n + s3,
+        ctcore::sem::call_leave(fct, cfc, wb, ct->Call_2).0.locals.len() == fct.locals.len(),
+    ensures call_out(p, ct, fct, fuel) matches Some((f3c, e, x)) && fr_rel(st->Jump_1, f3c) && e == st->Jump_2 && st->Jump_3 == 1 + n + x
+        && f3c.locals.len() == fct.locals.len(),
+{
+    assert(Seq::<Event>::empty() + e3 + Seq::<Event>::empty() == e3);
 }
 
 /// A call terminator that jumps.
@@ -829,16 +1010,12 @@ proof fn lemma_call_facts(m: MirCrate, pol: Policy, ord: Seq<usize>, j: nat, p: 
     decreases fuel, 2nat,
 {
     hide(call_step);
-    hide(drop_step);
-    hide(body_call);
-    hide(mir_run);
     hide(exec_stmts);
     hide(ctcore::sem::exec_stmts);
     hide(xs);
     hide(fr_rel);
     hide(run_block);
     hide(ctcore::sem::run_from);
-    hide(lowers_body);
     hide(lowers_term_at);
     hide(step_term);
     hide(blk_pre_ok);
@@ -918,23 +1095,14 @@ proof fn lemma_drop_glue(m: MirCrate, pol: Policy, ord: Seq<usize>, b: Body, nlo
 {
     hide(ctcore::sem::call_enter);
     hide(ctcore::sem::call_leave);
-    hide(ctcore::sem::ops_ev);
-    hide(ctcore::sem::op_vals);
-    hide(mir_entry);
-    hide(call_slots);
-    hide(eval_ops);
-    hide(eval_place);
-    hide(return_to);
-    hide(store);
-    hide(lowers_body);
-    hide(lowers_call);
     hide(lowers_drop);
-    hide(body_sim_pre);
-    hide(call_step);
     hide(drop_step);
     hide(body_call);
     hide(mir_run);
     hide(fr_rel);
+    hide(ctcore::sem::exec_stmts);
+    hide(call_out);
+    hide(ctcore::sem::run_from);
     let t = place_ty(m, b, place)->Some_0;
     let d = drop_row(m, t)->Some_0;
     let (jg, gb) = glue_of(m, d.glue)->Some_0;
@@ -946,24 +1114,12 @@ proof fn lemma_drop_glue(m: MirCrate, pol: Policy, ord: Seq<usize>, b: Body, nlo
         && s0->Assign_1 is RefMut && lowers_place(m, b, place, cp, true) && nloc <= x < ncore
         && ct is Call && ct->Call_0 is Fn && fn_of(ord, ct->Call_0->Fn_0, jg) && ct->Call_3 == target
         && ct->Call_1@.len() == 1 && is_tmp(ct->Call_1@[0], x) && y.proj@.len() == 0 && nloc <= y.local < ncore && y.local != x) by { reveal(lowers_drop); }
-    lemma_drop_parts(m, cpol(pol), b, place, target as nat, f1, fuel);
-    let (l, e) = (eval_place(f1, place)->Some_0.0->At_0, eval_place(f1, place)->Some_0.1);
+    lemma_glue_parts(m, cpol(pol), b, place, target as nat, f1, fuel);
+    let l = eval_place(f1, place)->Some_0.0->At_0;
     let vs = seq![Val::Mut(l)];
-    lemma_body_call_ok(m, cpol(pol), jg, gb, vs, f1, fuel);
-    lemma_noidx_ev(f1, place);
     // x = &mut place
-    lemma_lowers_place(m, b, place, cp, true);
-    lemma_place(f1, fcs, place, cp);
-    lemma_tmp_assign(fcs, s0, x);
-    let fct = Frame { locals: fcs.locals.update(x as int, Val::Mut(l)), slots: fcs.slots };
-    assert(ctcore::sem::eval_rv(fcs, s0->Assign_1) == (Val::Mut(l), Seq::<Event>::empty()));
-    assert(ctcore::sem::exec_stmts(pre, 1, fct) == (fct, Seq::<Event>::empty()));
-    assert(ctcore::sem::exec_stmts(pre, 0, fcs) == (fct, Seq::<Event>::empty() + Seq::<Event>::empty()));
-    assert(Seq::<Event>::empty() + Seq::<Event>::empty() == Seq::<Event>::empty());
-    assert(fr_rel(f1, fct)) by {
-        reveal(fr_rel);
-        assert forall|i: int| 0 <= i < f1.locals.len() implies #[trigger] f1.locals[i] == fct.locals[i] by { assert(f1.locals[i] == fcs.locals[i]); }
-    }
+    lemma_drop_ref(m, b, place, pre, x, f1, fcs, l);
+    let fct = with_locals(fcs, fcs.locals.update(x as int, Val::Mut(l)));
     // the call of the glue's fn on `x`
     let cargs = ct->Call_1@;
     lemma_eval_tmp(fct, cargs[0], x);
@@ -971,40 +1127,52 @@ proof fn lemma_drop_glue(m: MirCrate, pol: Policy, ord: Seq<usize>, b: Body, nlo
     assert(ctcore::sem::ops_ev(fct, cargs) == Seq::<Event>::empty()) by { reveal(ctcore::sem::ops_ev); lemma_ops_ev_dep(fct, cargs, x, x + 1); }
     let h = ct->Call_0->Fn_0 as nat;
     assert(h < ord.len() && ord[h as int] as nat == jg);
-    assert(fn_ok(m, pol, ord, p, h as int));
-    let rh = choose|rh: Seq<bool>| lowers_body(m, pol, ord, ord[h as int] as nat, p.fns@[h as int], rh);
-    assert(lowers_body(m, pol, ord, ord[h as int] as nat, p.fns@[h as int], rh));
-    lemma_lb_entry(m, pol, ord, jg, p.fns@[h as int], rh);
-    assert(body_sim_pre(m, pol, ord, jg, p, h, rh)) by { reveal(body_sim_pre); }
-    let me = mir_entry(m, jg, vs, call_slots(m, gb, f1, vs));
-    lemma_call_entry(m, jg, gb, p, h, f1, fct, cargs, vs);
+    lemma_glue_callee(m, pol, ord, p, h, jg, gb, f1, fct, cargs, vs, fuel);
     let (cfe, wb, ae) = ctcore::sem::call_enter(p, h, fct, cargs);
-    lemma_block(m, pol, ord, jg, p, h, rh, 0, me, cfe, (fuel - 1) as nat);
-    let o = mir_run(m, cpol(pol), jg, me, (fuel - 1) as nat);
-    assert(o == run_block(m, cpol(pol), inst_body(m, jg)->Some_0, 0, me, (fuel - 1) as nat)) by { reveal(mir_run); }
-    assert(o is Done);
+    let o = mir_run(m, cpol(pol), jg, mir_entry(m, jg, vs, call_slots(m, gb, f1, vs)), (fuel - 1) as nat);
     let (cf, e2, s2) = (o->Done_0, o->Done_1, o->Done_2);
     let (cfc, _, _) = ctcore::sem::run_from(p, h, 0, cfe, (fuel - 1) as nat)->Some_0;
-    assert(ctcore::sem::run_from(p, h, 0, cfe, (fuel - 1) as nat) == Some((cfc, e2, s2)));
-    assert(fr_rel(cf, cfc));
-    // write-back, then the unit result into temp y
+    let st = drop_step(m, cpol(pol), b, place, target as nat, f1, fuel);
+    lemma_glue_leave(m, gb, p, ct, f1, fct, fuel, h, vs, cfe, wb, cf, cfc, e2, s2, st, pre.len());
+}
+
+/// A drop glue's return: write-back of its `&mut` slot, then its unit result into the temp `y`; core's outcome assembled.
+proof fn lemma_glue_leave(m: MirCrate, gb: Body, p: c::Program, ct: c::Term, f1: Frame, fct: Frame, fuel: nat, h: nat, vs: Seq<Val>,
+    cfe: Frame, wb: Seq<Option<Loc>>, cf: Frame, cfc: Frame, e2: Seq<Event>, s2: nat, st: Step, n: nat)
+    requires
+        ct is Call && ct->Call_0 == c::Callee::Fn(h as usize), h as usize as nat == h,
+        ctcore::sem::call_enter(p, h, fct, ct->Call_1@) == (cfe, wb, Seq::<Event>::empty()),
+        ctcore::sem::run_from(p, h, 0, cfe, (fuel - 1) as nat) == Some((cfc, e2, s2)),
+        fr_rel(cf, cfc), fr_rel(f1, fct), args_ok(m, gb, f1, vs), vs.len() == 1, wb == wb_of(vs),
+        return_to(m, gb, f1, vs, cf) is Some,
+        ct->Call_2.proj@.len() == 0, f1.locals.len() <= ct->Call_2.local < fct.locals.len(),
+        st is Jump && st->Jump_1 == return_to(m, gb, f1, vs, cf)->Some_0.1 && st->Jump_2 == e2 && st->Jump_3 == 1 + n + s2,
+    ensures call_out(p, ct, fct, fuel) matches Some((f3c, e, x)) && fr_rel(st->Jump_1, f3c) && e == st->Jump_2 && st->Jump_3 == 1 + n + x
+        && f3c.locals.len() == fct.locals.len(),
+        st->Jump_1.locals.len() == f1.locals.len(),
+{
+    hide(ctcore::sem::call_enter);
+    hide(ctcore::sem::call_leave);
+    hide(ctcore::sem::run_from);
+    hide(ctcore::sem::place_walk);
+    hide(return_to);
+    hide(call_out);
+    hide(fr_rel);
+    let y = ct->Call_2;
     let (v, f2) = return_to(m, gb, f1, vs, cf)->Some_0;
     assert(write_back(m, gb, f1, vs, cf.slots, vs.len()) == Some(f2)) by { reveal(return_to); }
     assert(fr_rel(cf, cfc) ==> cf.slots == cfc.slots) by { reveal(fr_rel); }
     lemma_wb(m, gb, f1, fct, vs, cf.slots, 1);
     assert(wb_of(vs).subrange(0, 1) =~= wb_of(vs));
-    assert(wb == wb_of(vs) && ae == Seq::<Event>::empty());
     let gw = ctcore::sem::write_back(fct, cfc.slots, wb);
     assert(fr_rel(f2, gw));
     let rv = ctcore::sem::nth(cfc.locals, 0);
-    assert(ctcore::sem::place_walk(gw, y) == (Cur::L(ctcore::sem::local_loc(y.local as nat)), Seq::<Event>::empty()));
+    assert(ctcore::sem::place_walk(gw, y) == (Cur::L(ctcore::sem::local_loc(y.local as nat)), Seq::<Event>::empty()))
+        by { reveal(ctcore::sem::place_walk); }
     assert(ctcore::sem::call_leave(fct, cfc, wb, y) == (ctcore::sem::write_loc(gw, ctcore::sem::local_loc(y.local as nat), rv), Seq::<Event>::empty()))
         by { reveal(ctcore::sem::call_leave); }
     lemma_tmp_write(f2, gw, y.local as nat, rv);
-    let st = drop_step(m, cpol(pol), b, place, target as nat, f1, fuel);
-    assert(st == Step::Jump(target as nat, f2, e + e2, 2 + s2));
-    assert(e + e2 == ae + e2 + Seq::<Event>::empty());
-    lemma_body_out(p, ct, fct, fuel, h, wb, ae, cfe, cfc, e2, s2, f2, st, Seq::<Event>::empty(), pre.len());
+    lemma_glue_out(p, ct, fct, fuel, h, wb, cfe, cfc, e2, s2, f2, st, n);
 }
 
 /// A drop terminator that jumps.
@@ -1016,24 +1184,19 @@ proof fn lemma_drop_facts(m: MirCrate, pol: Policy, ord: Seq<usize>, j: nat, p: 
     ensures jump_sim(m, pol, j, p, g, r, bb, fm, fc, fuel, fnext),
     decreases fuel, 2nat,
 {
-    hide(call_step);
     hide(drop_step);
-    hide(body_call);
-    hide(mir_run);
     hide(exec_stmts);
     hide(ctcore::sem::exec_stmts);
     hide(xs);
     hide(fr_rel);
     hide(run_block);
     hide(ctcore::sem::run_from);
-    hide(lowers_body);
     hide(lowers_term_at);
     hide(step_term);
     hide(blk_pre_ok);
     hide(body_sim_pre);
     hide(post_stmts);
     hide(lowers_term);
-    hide(ss_rel);
     hide(lowers_drop);
     hide(call_out);
     let b = inst_body(m, j)->Some_0;

@@ -67,6 +67,7 @@ pub proof fn lemma_op_eval(m: MirCrate, fm: Frame, fc: Frame, x: Operand, y: c::
 }
 
 /// The first `n` operands' images, run in order.
+#[verifier::spinoff_prover]
 pub proof fn lemma_ops_prefix(m: MirCrate, b: Body, os: Seq<Operand>, ys: Seq<c::Operand>, pre: Seq<c::Stmt>, base: nat, n: nat, fc0: Frame)
     requires lowers_ops(m, b, os, ys, pre, base), n <= os.len(), fc0.locals.len() >= base + pre.len(),
     ensures ({
@@ -96,13 +97,41 @@ pub proof fn lemma_ops_prefix(m: MirCrate, b: Body, os: Seq<Operand>, ys: Seq<c:
         let (g2, e2) = xs(pre, lo as int, hi as int, g1);
         assert(e1 + e2 == Seq::<Event>::empty());
         lemma_same_out_trans(fc0, g1, g2, base, base + lo, base + hi);
-        assert forall|i: nat| i < n implies op_good(m, #[trigger] os[i as int], ys[i as int], base + ops_charge(m, os, i), base + ops_charge(m, os, i + 1), g2) by {
-            if i < k {
-                lemma_charge_mono(m, os, i + 1, k);
-                lemma_op_good_survives(m, os[i as int], ys[i as int], base + ops_charge(m, os, i), base + ops_charge(m, os, i + 1), g1, g2, base + lo, base + hi);
-            }
-        }
+        lemma_ops_prefix_good(m, os, ys, base, k, g1, g2);
     }
+}
+
+/// Operands `0..k` that are good in `g1` stay good in `g2`, which only wrote the temps of operand `k`.
+#[verifier::spinoff_prover]
+proof fn lemma_ops_prefix_good(m: MirCrate, os: Seq<Operand>, ys: Seq<c::Operand>, base: nat, k: nat, g1: Frame, g2: Frame)
+    requires
+        k < os.len(), ys.len() == os.len(),
+        forall|i: nat| i < k ==> op_good(m, #[trigger] os[i as int], ys[i as int], base + ops_charge(m, os, i), base + ops_charge(m, os, i + 1), g1),
+        op_good(m, os[k as int], ys[k as int], base + ops_charge(m, os, k), base + ops_charge(m, os, k + 1), g2),
+        same_out(g1, g2, base + ops_charge(m, os, k), base + ops_charge(m, os, k + 1)),
+        g1.locals.len() >= base + ops_charge(m, os, k),
+    ensures
+        forall|i: nat| i < k + 1 ==> op_good(m, #[trigger] os[i as int], ys[i as int], base + ops_charge(m, os, i), base + ops_charge(m, os, i + 1), g2),
+{
+    hide(op_good);
+    hide(ops_charge);
+    assert forall|i: nat| i < k + 1 implies op_good(m, #[trigger] os[i as int], ys[i as int], base + ops_charge(m, os, i), base + ops_charge(m, os, i + 1), g2) by {
+        if i < k { lemma_ops_good_one(m, os, ys, base, k, i, g1, g2); }
+    }
+}
+
+#[verifier::spinoff_prover]
+proof fn lemma_ops_good_one(m: MirCrate, os: Seq<Operand>, ys: Seq<c::Operand>, base: nat, k: nat, i: nat, g1: Frame, g2: Frame)
+    requires
+        i < k, k < os.len(), ys.len() == os.len(),
+        op_good(m, os[i as int], ys[i as int], base + ops_charge(m, os, i), base + ops_charge(m, os, i + 1), g1),
+        same_out(g1, g2, base + ops_charge(m, os, k), base + ops_charge(m, os, k + 1)),
+        g1.locals.len() >= base + ops_charge(m, os, k),
+    ensures op_good(m, os[i as int], ys[i as int], base + ops_charge(m, os, i), base + ops_charge(m, os, i + 1), g2),
+{
+    lemma_charge_mono(m, os, i + 1, k);
+    lemma_op_good_survives(m, os[i as int], ys[i as int], base + ops_charge(m, os, i), base + ops_charge(m, os, i + 1), g1, g2,
+        base + ops_charge(m, os, k), base + ops_charge(m, os, k + 1));
 }
 
 proof fn lemma_ops_at(m: MirCrate, b: Body, os: Seq<Operand>, ys: Seq<c::Operand>, pre: Seq<c::Stmt>, base: nat, k: nat)
