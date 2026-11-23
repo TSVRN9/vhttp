@@ -4,12 +4,16 @@
 pub mod check;
 pub mod cost;
 pub mod cost_check;
+pub mod cost_rel;
+pub mod cost_rel_check;
 pub mod cost_sanity;
 pub mod cost_sym;
 pub mod ct;
 pub mod ct_lemmas;
 pub mod infer;
+pub mod infer_rel;
 pub mod loops;
+pub mod mints;
 pub mod ni;
 pub mod sem;
 pub mod sem_sanity;

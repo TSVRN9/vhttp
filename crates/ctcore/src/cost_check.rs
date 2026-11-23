@@ -996,7 +996,7 @@ fn mono_canonical(m: &Mono) -> (r: bool) {
     m.atoms.len() < 2 || (m.atoms.len() == 2 && !atom_lt(&m.atoms[1], &m.atoms[0]))
 }
 
-fn poly_canonical(p: &Poly) -> (r: bool) {
+pub fn poly_canonical(p: &Poly) -> (r: bool) {
     let mut i: usize = 0;
     while i < p.monos.len()
         invariant i <= p.monos@.len(),
@@ -1504,7 +1504,7 @@ fn pull_len(rels: &Vec<Rel>, facts: &Vec<Fact>, x: usize) -> (r: Option<Atom>)
 
 /// The image of a `Gap`'s subtrahend, where the two values are equal.
 #[allow(unused_variables)]
-fn pull_exact(rels: &Vec<Rel>, facts: &Vec<Fact>, b: &Atom) -> (r: Option<Atom>)
+pub fn pull_exact(rels: &Vec<Rel>, facts: &Vec<Fact>, b: &Atom) -> (r: Option<Atom>)
     ensures r matches Some(img) ==> atom_exact(rels@, facts@, *b, img),
 {
     let r = match b {
@@ -2468,7 +2468,7 @@ pub open spec fn edges_ok(c: Cert, e: SymEff, facts: Seq<Fact>, pot: Poly, upc: 
     forall|j: int| 0 <= j < e.edge.len() ==> #[trigger] edge_ok(c, e, facts, pot, upc, crc, k1, j)
 }
 
-fn check_edges(c: &Cert, e: &Eff, facts: &Vec<Fact>, pot: &Poly, upc: &Poly, crc: &Poly, k1: u64) -> (r: bool)
+pub fn check_edges(c: &Cert, e: &Eff, facts: &Vec<Fact>, pot: &Poly, upc: &Poly, crc: &Poly, k1: u64) -> (r: bool)
     ensures r ==> edges_ok(*c, eff_view(*e), facts@, *pot, *upc, *crc, k1 as nat),
 {
     let mut i: usize = 0;
@@ -2483,7 +2483,7 @@ fn check_edges(c: &Cert, e: &Eff, facts: &Vec<Fact>, pot: &Poly, upc: &Poly, crc
 }
 
 /// The edge taken pays. The charge is any value `crc` and `upc` cover.
-proof fn lemma_edge_taken(c: Cert, e: SymEff, facts: Seq<Fact>, pot: Poly, upc: Poly, crc: Poly, k1: nat, pre: Frame, post: Frame, t: usize, i: int, chg: nat)
+pub proof fn lemma_edge_taken(c: Cert, e: SymEff, facts: Seq<Fact>, pot: Poly, upc: Poly, crc: Poly, k1: nat, pre: Frame, post: Frame, t: usize, i: int, chg: nat)
     requires
         edges_ok(c, e, facts, pot, upc, crc, k1), facts_hold(pre, facts), eff_sound(e, pre, post, t as nat),
         0 <= i < e.edge.len(), e.edge[i].0 == t, chg + poly_val(pre, crc) <= poly_val(pre, upc),

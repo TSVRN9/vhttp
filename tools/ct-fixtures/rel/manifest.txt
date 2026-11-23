@@ -1,0 +1,21 @@
+# Relative-cost fixtures' roots (TRUSTED grammar: crates/ctmir/src/policy.rs), read by scripts/ct-check.sh's costrel run
+# over mir-ct_rel.json. byteq (the budget stub) and verus_builtin (Tracked::assume_new_fallback's body) are translated.
+translate-crate byteq
+translate-crate verus_builtin
+cost-root ct_rel::rel_loop_tick
+cost-root ct_rel::rel_loop_no_tick
+cost-root ct_rel::rel_loop_counted
+cost-root ct_rel::rel_rec_path
+cost-root ct_rel::rel_rec_two
+cost-root ct_rel::rel_rec_two_unpaid
+cost-root ct_rel::rel_box_path
+cost-root ct_rel::rel_box_two
+cost-root ct_rel::rel_box_drop
+cost-root ct_rel::rel_box_new
+cost-root ct_rel::rel_copy
+cost-root ct_rel::rel_extend
+cost-root ct_rel::rel_tracked_args
+cost-root ct_rel::rel_mint_root
+cost-root ct_rel::rel_mint_twice
+cost-root ct_rel::rel_mint_in_callee
+cost-root ct_rel::rel_mint_loop

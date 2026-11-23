@@ -179,7 +179,7 @@ pub open spec fn cert_for(p: Program, f: nat, c: Cert, sums: Seq<Option<Poly>>) 
     &&& poly_same(sums[f as int].unwrap(), c.blocks@[0].pot)
 }
 
-proof fn lemma_monos_view(fr: Frame, a: Seq<Mono>, b: Seq<Mono>)
+pub proof fn lemma_monos_view(fr: Frame, a: Seq<Mono>, b: Seq<Mono>)
     requires a.len() == b.len(), forall|i: int| 0 <= i < a.len() ==> #[trigger] mono_view_eq(a[i], b[i]),
     ensures monos_val(fr, a) == monos_val(fr, b),
     decreases a.len(),
@@ -584,7 +584,7 @@ pub proof fn lemma_intr_len_ok(k: Intrinsic, fr: Frame, args: Seq<Operand>, dst:
 
 // ------------------------------------------------------------------ len_ok: calls and runs
 
-proof fn lemma_call_enter_len_ok(p: Program, g: nat, fr: Frame, args: Seq<Operand>)
+pub proof fn lemma_call_enter_len_ok(p: Program, g: nat, fr: Frame, args: Seq<Operand>)
     requires frame_len_ok(fr),
     ensures frame_len_ok(call_enter(p, g, fr, args).0),
 {
@@ -612,7 +612,7 @@ proof fn lemma_write_back_len_ok(fr: Frame, slots: Seq<Val>, wb: Seq<Option<Loc>
     }
 }
 
-proof fn lemma_call_leave_len_ok(fr: Frame, out: Frame, wb: Seq<Option<Loc>>, dst: Place)
+pub proof fn lemma_call_leave_len_ok(fr: Frame, out: Frame, wb: Seq<Option<Loc>>, dst: Place)
     requires frame_len_ok(fr), frame_len_ok(out),
     ensures frame_len_ok(call_leave(fr, out, wb, dst).0),
 {
@@ -696,7 +696,7 @@ pub proof fn lemma_plc_stmts(p: Program, ls: Seq<FnLab>, f: nat, ss: Seq<Stmt>, 
 }
 
 /// Block `b`'s statements keep `plc`; its terminator is typed.
-proof fn lemma_plc_block(p: Program, ls: Seq<FnLab>, f: nat, b: nat, fr: Frame)
+pub proof fn lemma_plc_block(p: Program, ls: Seq<FnLab>, f: nat, b: nat, fr: Frame)
     requires ok_prog(p, ls), f < p.fns@.len(), b < p.fns@[f as int].blocks@.len(), plc(p, ls, f, fr),
     ensures
         plc(p, ls, f, exec_stmts(p.fns@[f as int].blocks@[b as int].stmts@, 0, fr).0),
@@ -712,7 +712,7 @@ proof fn lemma_plc_block(p: Program, ls: Seq<FnLab>, f: nat, b: nat, fr: Frame)
 }
 
 /// The callee entry frame of a typed call satisfies `plc`.
-proof fn lemma_plc_enter(p: Program, ls: Seq<FnLab>, f: nat, g: usize, args: Vec<Operand>, dst: Place, next: usize, fr: Frame)
+pub proof fn lemma_plc_enter(p: Program, ls: Seq<FnLab>, f: nat, g: usize, args: Vec<Operand>, dst: Place, next: usize, fr: Frame)
     requires
         ok_prog(p, ls), f < p.fns@.len(), plc(p, ls, f, fr),
         ok_term(p, ls, f, Term::Call(Callee::Fn(g), args, dst, next)),

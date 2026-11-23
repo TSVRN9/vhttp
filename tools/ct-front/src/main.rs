@@ -2,7 +2,7 @@
 //! `ctmir::pipeline::pipeline` once, and writes its `Ok` report to the out-file, or its `Err` to
 //! stderr with exit 1. It decides nothing.
 //!
-//! Usage: `ct-front <check | cost | selftest=<vectors>> <dump.json> <out-file> <manifest>...`
+//! Usage: `ct-front <check | cost | costrel | selftest=<vectors>> <dump.json> <out-file> <manifest>...`
 use ctmir::pipeline::{pipeline, Mode};
 use std::process::exit;
 
@@ -18,11 +18,12 @@ fn read(path: &str) -> Vec<u8> {
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.len() < 4 {
-        die("usage: ct-front <check | cost | selftest=<vectors>> <dump.json> <out-file> <manifest>...");
+        die("usage: ct-front <check | cost | costrel | selftest=<vectors>> <dump.json> <out-file> <manifest>...");
     }
     let mode = match args[0].as_str() {
         "check" => Mode::Check,
         "cost" => Mode::Cost,
+        "costrel" => Mode::CostRel,
         m => match m.strip_prefix("selftest=") {
             Some(v) => Mode::Selftest(read(v)),
             None => die(&format!("unknown mode {m:?}")),
