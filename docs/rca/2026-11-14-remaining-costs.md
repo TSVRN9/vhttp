@@ -110,7 +110,7 @@ Skeleton (9b4 Task 1). Task 16 completes the Catch and Evidence bullets once the
     then refuses a charge below what runs.
   - D4, rfc-quantity names resolved from Verus's VIR.
 - **Evidence:** (Task 16 adds the gate demos and the mutants.)
-  - The spec commits c1682dd, e65c3ee, 9eeffad and cebead4 (§1's re-read rows, Appendix A's mechanical list).
+  - The spec commits 0c16573, fb9ebed, 0dd27bb and 6f4a858 (§1's re-read rows, Appendix A's mechanical list).
   - Spec §9 and §9a: Task 1's dump, the reachability counts, the loop seed, the DROP census, and the budget spikes
     with their mutants.
   - Later, Task 2's `--list` output, committed under `tools/gate-demos/input-cost/`.

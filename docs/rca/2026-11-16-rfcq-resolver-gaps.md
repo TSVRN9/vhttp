@@ -2,7 +2,7 @@
 
 9b4 Task 3 built `tools/vir.py`, which reads Verus's resolved VIR, and `tools/rfcq_shadow.py`. The shadow compares,
 for each root of `tools/rfc-quantity-allow.txt`, the item set that 9b2's text resolver hashes into the root's digest
-(`tools/rfc_quantity.py` at phase-9b2 0744353) with VIR's item set. In each gap below, an edit to text that a root's
+(`tools/rfc_quantity.py` at phase-9b2 40d3b46) with VIR's item set. In each gap below, an edit to text that a root's
 vouches rest on moves no digest, so the edit would not force a re-review. Gaps 1 and 2 are 9b2's. Gap 3 is shared by
 both resolvers.
 
@@ -61,7 +61,7 @@ both resolvers.
   - The code that runs for the elements is `KeyShareEntry`'s DeepView impl (tls/src/ch_ext.rs:28), whose `self@` runs
     `KeyShareEntry::view`. VIR names that impl only as an atom: `:impl_paths ((ImplPath TraitImplPath
     tls::ch_ext::impl&%5) ..)`.
-  - `vir.py` at d375e71 classified only `(Fun ..)` nodes, so it never saw the atom and nothing failed. 9b2 misses it too
+  - `vir.py` at d358354 classified only `(Fun ..)` nodes, so it never saw the atom and nothing failed. 9b2 misses it too
     (gap 2), so the shadow showed no difference.
   - An edit to `KeyShareEntry::deep_view` or `KeyShareEntry::view` would have moved no digest under either resolver,
     although `key_changes_allowed_err`'s vouched value rests on both.
@@ -86,7 +86,7 @@ both resolvers.
   - **The shadow's doc states its limit**, and the `impl-path:` class is checked.
 - **Evidence**:
   - `tools/vir.py --selftest`: "a workspace impl run inside a vstd generic (`Option<Vec<Z>>.deep_view()` ...)". The
-    reader at d375e71 gives `{deep_allowed_err}` on that fixture root, and the fixed reader gives the root plus
+    reader at d358354 gives `{deep_allowed_err}` on that fixture root, and the fixed reader gives the root plus
     `Z::deep_view`, `Z::view` and `a::X`.
   - The selftest also has "an atom naming a workspace path in an unknown context fails closed" and "a workspace impl run
     through with no fn in any log fails closed".

@@ -3,7 +3,7 @@
 # sites of CALLEE in CALLER and is the tree's count. It only shrinks: a new line, a raised count, an owner that is a
 # merged phase or a stale line fails (scripts/input-cost.sh --old-open <the ledger at the task's base commit>). A 9b4
 # line's reason names its task; avl internals are never here. Seeded from `scripts/input-cost.sh --list` at 8c3c200
-# (crates as a293f81; tools/gate-demos/input-cost/list-a293f81.txt).
+# (crates as 629dbc2; tools/gate-demos/input-cost/list-629dbc2.txt).
 <h3::frame::QuicVarInt<true> as vest_lib::core::exec::serializer::Serializer<std::vec::Vec<u8>, u64>>::serialize_into	<std::vec::Vec<u8> as vest_lib::core::exec::output::OutputBuf>::write_byte	GROW	15	9b4	Task 13: h3 varint serialization into a pre-sized CapVec-backed buffer (OD1, F26; vest write_byte)
 crypto::ecdsa::push_der_uint	std::vec::Vec::push	GROW	4	9b4	Task 8: tls::sign calls serialize_ecdsa_der into a growable Vec; Task 8 switches it to serialize_ecdsa_der_cap (Task 7a) and the Vec builder goes
 crypto::ecdsa::serialize_ecdsa_der	std::vec::Vec::push	GROW	2	9b4	Task 8: tls::sign calls serialize_ecdsa_der into a growable Vec; Task 8 switches it to serialize_ecdsa_der_cap (Task 7a) and the Vec builder goes

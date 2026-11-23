@@ -29,8 +29,8 @@ atom that names a workspace path, not on this comparison.
 import importlib.util, os, re, subprocess, sys
 
 # phase-9b2, the last commit changing the resolver's code (tools/rfc_quantity.py or tools/acceptance.py); a later one,
-# 7a42b84, changes only rfc_quantity.py's ALLOW_DIGEST line, which the shadow does not use
-PIN = '07443531023469da3dd9c1fbb91caff6b68a8e53'
+# 3d6820c, changes only rfc_quantity.py's ALLOW_DIGEST line, which the shadow does not use
+PIN = '40d3b46e6a163b396fd458e85b64bb30d8cd6d63'
 CRATES = ('quic', 'quictls', 'h3', 'tls')  # the brief's three, and tls: a root reaches tls's View impl, whose body only tls's own log holds
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.dont_write_bytecode = True
