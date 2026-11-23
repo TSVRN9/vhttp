@@ -10,7 +10,7 @@ set -o pipefail
 # under crates/ or tools/, or a timeout/sleep/ulimit -t/date +%s/time.time in a script under DIR or a tools/*.py, must be listed
 # in DIR/wallclock-allow.txt (tab-separated: path relative to DIR/.., kinds (comma-separated), exact number of matching lines, reason; kinds:
 # print-only, measurement, hang-guard, protocol-timer, poll, fixture, grace). The patterns cover the guard forms too: timeout
-# with any flag, `hang N`, `front N`, ulimit -t in any flag spelling, $EPOCHSECONDS, `time cmd`, curl --max-time. A stale entry
+# with any flag, `hang N`, `front N`, ulimit -t in any flag spelling, $EPOCHSECONDS/$SECONDS, `time cmd`, prlimit, curl -m/--max-time; Rust also UNIX_EPOCH, clock_gettime and Command::new("timeout"). A stale entry
 # or a changed count fails, so each new use is reviewed (a changed guard value that keeps the line count is the reviewer's to
 # see: the entry's reason states each value). A hang-guard's reason gives the loaded CPU or wall time it was measured at and
 # is at least 10x it; a Rust line that asserts on a time value fails even in a listed file. With no DIR argument the allow-list must exist. Comment lines are skipped.
@@ -48,8 +48,8 @@ if [ -f "$allow" ] || [ "$strict" -eq 1 ]; then
     [ -f "$allow" ] || { echo "lint-scripts: $allow is missing" >&2; exit 1; }
     root=$(cd "$dir/.." && pwd)
     sp='[[:space:];&|(]'
-    rs_pat='(^|[^[:alnum:]_])(Instant|SystemTime)([^[:alnum:]_]|$)|\.elapsed\(\)|thread::sleep|recv_timeout|set_(read|write)_timeout|wait_timeout|Duration::|--max-time|/proc/loadavg|_rdtsc'
-    sh_pat="(^|$sp)(timeout[[:space:]]+(-|[0-9\$\"])|sleep[[:space:]]+[0-9\$\"]|hang[[:space:]]+[0-9\$\"]|front[[:space:]]+[0-9\$\"])|(^|[;&|(])[[:space:]]*time[[:space:]]+[^[:space:]]|ulimit[[:space:]]+-[A-Za-z]*t|date[[:space:]]+\+%s|EPOCH(SECONDS|REALTIME)|(^|[^[:alnum:]_])SECONDS=|/usr/bin/time|--max-time|time\.(time|monotonic|perf_counter|sleep)\("
+    rs_pat='(^|[^[:alnum:]_])(Instant|SystemTime)([^[:alnum:]_]|$)|\.elapsed\(\)|thread::sleep|recv_timeout|set_(read|write)_timeout|wait_timeout|Duration::|--max-time|/proc/loadavg|_rdtsc|Command::new\("timeout"\)|UNIX_EPOCH|clock_gettime'
+    sh_pat="(^|$sp)(timeout[[:space:]]+(-|[0-9\$\"])|sleep[[:space:]]+[0-9\$\"]|hang[[:space:]]+[0-9\$\"]|front[[:space:]]+[0-9\$\"])|(^|[;&|(])[[:space:]]*time[[:space:]]+[^[:space:]]|ulimit[[:space:]]+-[A-Za-z]*t|date[[:space:]]+\+%s|EPOCH(SECONDS|REALTIME)|(^|[^[:alnum:]_])SECONDS=|\\\$\{?SECONDS|prlimit[[:space:]]|curl[[:space:]]([^|;]*[[:space:]])?-m[[:space:]]*[0-9]|/usr/bin/time|--max-time|time\.(time|monotonic|perf_counter|sleep)\("
     found=$(mktemp)
     # count FILE PATTERN: the non-comment lines of FILE matching PATTERN (grep exit 1 is no match; 2 is an error).
     count() {

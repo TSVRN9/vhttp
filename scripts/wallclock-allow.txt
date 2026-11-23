@@ -15,4 +15,5 @@ scripts/ct-lib.sh	hang-guard	1	hang: RLIMIT_CPU per process; each caller's limit
 scripts/gate-demos.sh	poll,fixture	11	the 0.1 s poll interval of until_or_ended (state, not time; no clock guard, see its comment) and demo text holding the forms the lint and hang demos feed those gates
 scripts/mutants.sh	print-only,grace	4	a printed per-mutant duration (2 lines); drain's 10 s TERM-to-KILL grace and 5 s final wait (cleanup: no caller reads its outcome)
 scripts/p256_pratt_factor.py	print-only	2	prints how long the factoring took
-scripts/quick.sh	print-only	5	prints each step's seconds
+scripts/quick-lib.sh	print-only	3	prints each step's seconds
+scripts/quick.sh	print-only	4	prints the run's seconds

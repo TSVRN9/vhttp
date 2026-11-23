@@ -125,7 +125,7 @@ expect_fail "lint-scripts: ulimit -t in a script (a comment is skipped)" "script
 wl
 printf 'x=$(date +%%s)\n' >> "$tmp/wl/scripts/good.sh"
 expect_fail "lint-scripts: date +%s in a script" "scripts/good.sh: 1 time-source lines" lintwl
-for form in 'timeout -k 5 10 cargo test' 'timeout --signal=KILL 10 x' '(ulimit -St 10 && exec true)' 'hang 99999 cargo test' 'x=$EPOCHSECONDS' 'time cargo test' 'curl --max-time 10 u' 'front 150 check a b'; do
+for form in 'timeout -k 5 10 cargo test' 'timeout --signal=KILL 10 x' '(ulimit -St 10 && exec true)' 'hang 99999 cargo test' 'x=$EPOCHSECONDS' 'time cargo test' 'curl --max-time 10 u' 'front 150 check a b' 'x=$SECONDS' 'prlimit --cpu=10 cmd' 'curl -m 5 u'; do
     wl
     printf '%s\n' "$form" >> "$tmp/wl/scripts/good.sh"
     expect_fail "lint-scripts: the guard form $form" "scripts/good.sh: 1 time-source lines, not in the allow-list" lintwl
@@ -136,6 +136,11 @@ expect_fail "lint-scripts: curl --max-time in a Rust test" "crates/x/tests/c.rs:
 wl
 printf 'fn c() { let _ = std::fs::read_to_string("/proc/loadavg"); }\n' > "$tmp/wl/crates/x/tests/c.rs"
 expect_fail "lint-scripts: a load-average read in a Rust test" "crates/x/tests/c.rs: 1 time-source lines, not in the allow-list" lintwl
+for rsform in 'Command::new("timeout")' 'let _ = std::time::UNIX_EPOCH;' 'unsafe { libc::clock_gettime(0, p) };'; do
+    wl
+    printf 'fn c() { %s }\n' "$rsform" > "$tmp/wl/crates/x/tests/c.rs"
+    expect_fail "lint-scripts: the Rust form $rsform" "crates/x/tests/c.rs: 1 time-source lines, not in the allow-list" lintwl
+done
 printf 'import time\nt = time.time()\n' > "$tmp/wl/scripts/m.py"
 expect_fail "lint-scripts: time.time in a python script" "scripts/m.py: 1 time-source lines" lintwl
 
@@ -172,6 +177,26 @@ expect_fail "steps_diff: a panic vector now completes" "the selftest's per-vecto
 printf 'pass a steps=40\npass b panic\n' > "$tmp/rep.txt"
 expect_fail "steps_diff: a vector missing from the run" "the selftest's per-vector steps differ" sdf wire "$tmp/exp.txt" "$tmp/rep.txt"
 expect_fail "steps_diff: no pinned lines for the run" "has no 'quic' lines" sdf quic "$tmp/exp.txt" "$tmp/rep.txt"
+
+# quick-lib.sh (quick.sh's gate bookkeeping): with cont=1 a failing early gate still lets an independent later gate run, a gate that
+# needs the failed one is NOT REACHED, all appear in the summary, and the exit is non-zero; an all-passing run exits 0; without
+# cont a failure ends the run.
+qrun() {  # qrun <mode> <gates..>: sources quick-lib.sh in a fresh results dir and runs the gate lines given
+    qm=$1
+    shift
+    sh -c 'set -eu; out=$1; root=$2; cont=$3; fail() { echo "quick: $*" >&2; exit 1; }; mkdir -p "$out"; shift 3; . "$root/scripts/quick-lib.sh"; eval "$1"; summary' sh "$tmp/qout$qm" "$root" "$qm" "$@"
+}
+qf=$(qrun 1 'step early-fail false; step independent true; stepd early-fail needs-early true; stepd independent needs-independent true' 2>&1) && die "quick-lib: a run with a failed gate exited 0:
+$qf"
+for want in 'FAILED	early-fail' 'passed	independent' 'NOT REACHED	needs-early (needs early-fail)' 'passed	needs-independent' '4 gates: 2 passed, 1 failed, 1 not reached'; do
+    printf '%s\n' "$qf" | grep -F -- "$want" > /dev/null || die "quick-lib: the summary lacks '$want':
+$qf"
+done
+echo "gate-demos: quick-lib: a failing early gate still lets an independent later gate run, and all four appear in the summary"
+n=$((n + 1))
+expect_pass "quick-lib: every gate passes" qrun 1 'step a true; stepd a b true'
+rm -rf "$tmp/qout0"
+expect_fail "quick-lib: without cont a failing gate ends the run" "quick: early-fail failed" qrun 0 'step early-fail false; step later true'
 
 # grep_hits (scripts/ct-lib.sh): 0 on a match, 1 on none, a failure on a missing file or a bad pattern.
 gh() { sh -c 'set -eu; fail() { echo "ct-check: $*" >&2; exit 1; }; . "$1"; shift; rc=0; grep_hits "$@" || rc=$?; echo "rc=$rc"' sh "$root/scripts/ct-lib.sh" "$@" ; }

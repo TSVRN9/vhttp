@@ -72,15 +72,20 @@ masks the gates behind it. Status partial (see Limits).
   `Instant` or `SystemTime` fails even in a listed file. quick.sh runs it on every change.
 - Print-only `Instant` uses in tests were deleted rather than listed (rsa_speed, sign_speed, p256_speed, the timings in
   gcm_64kib, eval_probe, ctmir's json and schema tests).
-- Process (the masking): a task closes only when every gate quick.sh runs was reached and passed. quick.sh already exits
-  non-zero at the first failing gate; the rule is that a gate that was not reached is a red gate, never "re-run owed".
+- The masking is closed structurally (scripts/quick-lib.sh, used by quick.sh). A failing gate no longer stops the run: every
+  gate whose inputs exist still runs, a gate that needs another's output (declassify needs ct-check's report) is NOT REACHED
+  when that gate did not pass, and the end prints every gate as passed, FAILED or NOT REACHED with a count. A failed or
+  unreached gate makes the exit non-zero, so "re-run owed" cannot close a task. Demo: a failing early gate still lets an
+  independent later gate run, and all appear in the summary. verify.sh is not changed: it is a straight-line script whose
+  final line needs every gate's output, with no loop to run through failures; it stops at the first failing gate, and the
+  cat-C19 checker's scope includes it.
 
 ## Limits and residue
 
 - Status partial, not closed. By rule 9 a class closes with a proof obligation or a verified checker. The lint, `budget`,
   `steps_diff` and `hang` are unproved shell and awk, and by rules 3 and 4 an unproved script carries no guarantee; the exact
   counts they check are the pass criterion, and a script that stopped checking them would not be noticed. The open row
-  `cat-C19` (owner sc) is the verified checker that replaces them. The 9b5 sites are the open row `load-sensitive-9b5`.
+  `cat-C19` (owner phase 12, as cat-C2 and cat-C4: the scaffold phase merges before a Verus checker exists) is the verified checker that replaces them. The 9b5 sites are the open row `load-sensitive-9b5`.
 - The lint does not see a time compared through a variable (`let dt = ..; assert!(dt < ..)`) in a listed file, a clock read
   through a path it does not name, or a wall bound in another language; and a guard's value can change without changing its
   line count, so the reviewer reads the entry's reason. That is why a listed file is reviewed by a person and the count is

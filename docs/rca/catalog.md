@@ -256,7 +256,7 @@ Existing-gate abbreviations: V = `scripts/verify.sh` (verus verify of all crates
 **C19 LOAD-SENSITIVE GATE** (a pass or fail that depends on elapsed time or machine load: a wall `timeout`, a time ratio, a socket timeout read as silence).
  EXISTING NOW: ct-check's exact step pins (tools/ct-driver/expected-steps.txt per vector, step-budget.txt per run) and CPU hang guards at >= 10x the loaded cost; `scripts/lint-scripts.sh` with `scripts/wallclock-allow.txt` (every time source and guard form listed with kind and exact count; a Rust assert on a time value fails), demos in gate-demos.sh; initial_exchange checks silence by order (and exactly, in-process).
  REMAINING GAP: the 9b5 branch's tls `reader_cost` and quic `input_cost`/`crypto_cost` (load-sensitive-9b5); dudect measures time by nature (hand-run, not a gate, no guarantee); the lint, `budget`, `steps_diff` and `hang` are unproved scripts, so by rules 3, 4 and 9 the class is not closed.
- PROPOSED: a verified checker in Verus that replaces the lint and the shell step reads (cat-C19); a task closes only when every gate quick.sh runs was reached (a gate that was not reached is a red gate).
+ PROPOSED: a verified checker in Verus that replaces the lint and the shell step reads (cat-C19); quick.sh runs every gate whose inputs exist after a failure and counts a not-reached gate as a failure (scripts/quick-lib.sh); verify.sh still stops at its first failure (cat-C19).
  STATUS: partial (new instances caught by unproved scripts; verified checker cat-C19 open; 9b5 sites open)
 
 ---

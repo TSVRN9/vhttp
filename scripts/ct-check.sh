@@ -105,9 +105,9 @@ echo "ct-check: fixtures $n/$n"
 # Selftest: every vector line of selftest.txt must report `pass`; counted per crate prefix.
 r=$CT_OUT/crypto/selftest-crypto.txt
 front $cg "selftest=$st" "$CT_OUT/crypto/mir-crypto.json" "$r" "$cm"
+grep_hits -v '^pass ' "$r" >&2 && fail "selftest: vectors failed (above)"
 budget crypto "$ct/step-budget.txt" "$r"
 steps_diff crypto "$ct/expected-steps.txt" "$r"
-grep_hits -v '^pass ' "$r" >&2 && fail "selftest: vectors failed (above)"
 v=$(grep -c '^crypto::' "$st")
 p=$(grep -c "^pass " "$r" || true)
 [ "$p" -eq "$v" ] || fail "selftest: $p of $v vectors passed"
@@ -115,6 +115,7 @@ echo "ct-check: selftest $p/$v"
 
 for c in wire h3 quic; do
     front $t "selftest=$st" "$CT_OUT/parsers/mir-$c.json" "$CT_OUT/parsers/selftest-$c.txt" "$cm" "$pm"
+    grep_hits -v '^pass ' "$CT_OUT/parsers/selftest-$c.txt" >&2 && fail "selftest parsers ($c): vectors failed (above)"
     budget $c "$ct/step-budget.txt" "$CT_OUT/parsers/selftest-$c.txt"
     steps_diff $c "$ct/expected-steps.txt" "$CT_OUT/parsers/selftest-$c.txt"
 done
@@ -237,8 +238,8 @@ got=$CT_OUT/semconf/selftest-semconf.txt
 # activation, is a `fail`); the whole run takes well under a second (a 60 s CPU hang guard), and its steps
 # are budgeted.
 front 60 "selftest=$sc/vectors.txt" "$CT_OUT/semconf/mir-semconf.json" "$got" "$sc/manifest.txt"
-budget semconf "$ct/step-budget.txt" "$got"
 grep_hits -v '^pass ' "$got" >&2 && fail "semconf: vectors failed (above)"
+budget semconf "$ct/step-budget.txt" "$got"
 v=$(grep -c '^semconf::' "$sc/vectors.txt")
 p=$(grep -c '^pass ' "$got" || true)
 [ "$p" -eq "$v" ] || fail "semconf: $p of $v vectors passed"
