@@ -193,10 +193,12 @@ pub open spec fn unit_sig(m: MirCrate, k: nat) -> bool {
     }
 }
 
-/// (B) verus!'s private stub `#[allow(unused_imports)] fn name() { unimplemented!() }`.
+/// (B) verus!'s private stub `#[allow(unused_imports)] fn name() { unimplemented!() }`, by its signature and
+/// attributes only: an upstream stub has no body in a downstream dump (a body-less over-classification is
+/// fail-closed: reached, it is `StubReached`; unreached, it is dead code).
 pub open spec fn stub_b(ds: Seq<Dump9>, x: nat, k: nat) -> bool {
     let m = ds[x as int].m;
-    m.insts@[k as int].kind is Item && unit_sig(m, k) && panic_body(m, k)
+    m.insts@[k as int].kind is Item && unit_sig(m, k)
         && match def_row(ds, x, k) {
             Some((_, r)) => in_verus(r)
                 && match r.attrs { Some(v) => v@.len() == 1 && trim_spec(v@[0]@) == b"#[allow(unused_imports)]"@, None => false },

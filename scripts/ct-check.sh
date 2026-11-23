@@ -106,10 +106,12 @@ echo "ct-check: fixtures $n/$n"
 
 # E9 (Task 16, FD-6): the verified clause over the e9 fixtures' two dumps (e9fix and shell). The fixtures' lines must
 # equal tools/ct-fixtures/e9/expected.txt; a stub is never a root. Under today's plain build only "outside verus!",
-# "derive inside verus!" (and Clone's acceptance) are witnessed: spec fns and the escape attributes exist only in
+# "derive inside verus!" (and Clone's acceptance) and a reified stub-shaped closure are witnessed: spec fns and the
+# escape attributes exist only in
 # Verus's Erase-mode compile, whose verdicts are tools/ct-fixtures/e9/expected-erase.txt (gated once the shipped build
-# is that compile). The real tree's would-be pin is tools/ct-driver/expected-e9.txt (the non-`ok` lines of E9 over the
-# Erase-mode dumps of server and its 7 workspace crates, server's bin included); each failing class is a carryover.
+# is that compile). The real tree's would-be pin is tools/ct-driver/expected-e9.txt (the non-`ok` lines and every
+# `e9-entry` line of E9 over the Erase-mode dumps of server and its 7 workspace crates, server's bin included); each
+# failing class is a carryover.
 r=$CT_OUT/e9fix/e9.txt
 front $t e9 "$CT_OUT/e9fix/mir-e9fix.json" "$r" "$CT_OUT/e9fix/mir-shell.json"
 grep_hits '(e9fix|shell)::' "$r" | LC_ALL=C sort > "$CT_OUT/e9fix/e9-fixtures.txt" || fail "e9: no fixture line"

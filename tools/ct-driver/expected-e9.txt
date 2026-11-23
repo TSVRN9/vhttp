@@ -256,3 +256,4 @@ e9-at server::run Unmarked
 e9-at server::run::{closure#0} Unmarked
 e9-at server::send_all Unmarked
 e9-at server::setopt Unmarked
+e9-entry server::main ok

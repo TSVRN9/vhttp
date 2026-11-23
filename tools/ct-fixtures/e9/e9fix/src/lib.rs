@@ -50,6 +50,14 @@ pub fn pos_ghost_closure(x: u8) -> (r: u8)
     x
 }
 
+/// A closure shaped like a ghost stub (C), reified and called: only `assume_new_fallback`'s argument may be one, so
+/// `StubReached`.
+#[inline(never)]
+pub fn neg_closure_reified() -> u8 {
+    let f: fn() -> u8 = || { unimplemented!() };
+    f()
+}
+
 /// `#[verifier::external]` on the enclosing impl: `Escape`.
 #[cfg(verus_keep_ghost)]
 #[verifier::external]

@@ -355,7 +355,7 @@ pub fn x_stub_abc(ds: &Vec<Dump9>, x: usize, k: usize) -> (r: (bool, bool))
                 Some(v) => v.len() == 1 && { let t = trim(&v[0]); bytes_eq(t.as_slice(), b"#[allow(unused_imports)]") },
                 None => false,
             };
-            let b = pb && x_unit_sig(m, k) && iv && only;
+            let b = item && x_unit_sig(m, k) && iv && only;
             let c = pb && iv && bytes_eq(r.kind.as_slice(), b"Closure");
             (a || b, c)
         },
@@ -867,11 +867,11 @@ pub fn x_local(ds: &Vec<Dump9>, x: usize, j: usize, succ: &Vec<usize>, stubs: &V
         if stubs[k] && !x_allowed(ds, x, j, k, gct) { return Some(b"StubReached"); }
         t += 1;
     }
-    let n = m.insts.len();
+    let _n = m.insts.len();
     proof {
         assert forall|k: nat| k < ds@[x as int].m.insts@.len() && #[trigger] edge(ds@, x as nat, j as nat, k) && stub(ds@, x as nat, k)
             implies allowed(ds@, x as nat, j as nat, k) by {
-            assert(k < n);
+            assert(k < _n);
             assert(succ@.contains(k as usize));
             let q = choose|q: int| 0 <= q < succ@.len() && succ@[q] == k as usize;
             assert(succ@[q] as nat == k);
