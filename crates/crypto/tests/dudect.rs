@@ -7,9 +7,11 @@
 //!     taskset -c 2 cargo test --release -p crypto --test dudect -- --ignored --nocapture --test-threads 1
 //!
 //! This file measures time (TSC ticks), so its verdict is a statistic over timings and no count
-//! replaces it. It is not a gate: every test is `#[ignore]`d, no script runs it, and nothing
-//! cites a verdict. The load average is printed, never compared; a noisy run fails the control
-//! below, so it fails closed. scripts/wallclock-allow.txt lists the file.
+//! replaces it. It is not a gate: every test is `#[ignore]`d and no script runs it. Its hand runs
+//! are recorded in docs/crypto-binary-audit.md ("Timing tests") as unverified sanity evidence;
+//! they carry no guarantee (binary-level constant time rests on premise P-CPU and the ct-binary
+//! digest checks, TRUSTED.md). The load average is printed, never compared; a noisy run fails the
+//! control below, so it fails closed. scripts/wallclock-allow.txt lists the file.
 //!
 //! Each target test first runs the leaky control through the same harness; the target's verdict
 //! counts only if the control gives |t| > 10.

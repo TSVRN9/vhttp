@@ -17,26 +17,46 @@ grep_hits() {
     [ "$grc" -le 1 ] || fail "grep_hits: grep failed (exit $grc) on $*"
     return "$grc"
 }
-# hang <cpu-secs> <cmd>..: <cmd> under a CPU-time hang guard (RLIMIT_CPU per process, so machine load does not move it; set
-# at least 10x the unloaded CPU time measured for that command). A hung or runaway command fails; it is never a gate.
+# hang <cpu-secs> <cmd>..: <cmd> under a CPU-time hang guard (RLIMIT_CPU per process: soft and hard limit alike, so SIGKILL
+# at the limit; time spent waiting does not count). Set at least 10x the CPU time measured for that command under load, since
+# load itself inflates CPU time (2-3x seen); a command that blocks without using CPU is not stopped. Never a gate.
 hang() {
     hg=$1
     shift
     (ulimit -t "$hg" && exec "$@")
 }
 
-# budget <run> <budget file> <report>: the `pass <path> steps=<n>` lines of <report> total at most <run>'s line of <budget file>
-# (`<run> <max steps>`). MIR steps are deterministic: this fails on a code or evaluator change that makes a vector do more
-# work, and on nothing else. Fails if <run> has no line, <report> is missing, or it holds no steps line.
+# budget <run> <pin file> <report>: the `pass <path> steps=<n>` lines of <report> total exactly <run>'s line of <pin file>
+# (`<run> <steps>`). MIR steps are deterministic (fixed vectors, fixed MIR), so any difference is a real change in what a
+# vector does: review it, then re-pin in the same commit with the reason. Every `pass` line must be `pass <path> steps=<n>` or
+# `pass <path> panic`; a panic vector adds no steps (steps_diff pins it). Fails if <run> has no line, <report> is missing or
+# holds no steps line.
 budget() {
-    [ $# -eq 3 ] || fail "budget: usage: budget RUN BUDGETFILE REPORT"
+    [ $# -eq 3 ] || fail "budget: usage: budget RUN PINFILE REPORT"
     [ -f "$2" ] && [ -f "$3" ] || fail "budget: no $2 or $3"
     bmax=$(awk -v r="$1" '$1 == r && $2 ~ /^[0-9]+$/ { print $2 }' "$2")
     [ -n "$bmax" ] || fail "budget: no '$1 <steps>' line in $2"
+    bbad=$(awk '/^pass / && $0 !~ /^pass [^ ]+ (steps=[0-9]+|panic)$/' "$3")
+    [ -z "$bbad" ] || fail "$1: a pass line of $3 is neither 'pass <path> steps=<n>' nor 'pass <path> panic': $bbad"
     bused=$(awk '/^pass .* steps=[0-9]+$/ { sub(/.*steps=/, ""); s += $0; k++ } END { if (k) printf "%.0f", s }' "$3")
     [ -n "$bused" ] || fail "$1: no 'pass .. steps=' line in $3"
-    [ "$bused" -le "$bmax" ] || fail "$1: the selftest took $bused MIR steps, over its budget of $bmax"
-    echo "ct-check: $1 steps $bused (budget $bmax)"
+    [ "$bused" -eq "$bmax" ] || fail "$1: the selftest took $bused MIR steps, $2 pins $bmax (review the change, then re-pin it with its reason)"
+    echo "ct-check: $1 steps $bused (pinned)"
+}
+
+# steps_diff <run> <expected file> <report>: the `pass` lines of <report> equal the lines `<run> <pass line>` of <expected file>,
+# vector by vector, in order. Fails if the expected file has no line for <run>.
+steps_diff() {
+    [ $# -eq 3 ] || fail "steps_diff: usage: steps_diff RUN EXPECTED REPORT"
+    [ -f "$2" ] && [ -f "$3" ] || fail "steps_diff: no $2 or $3"
+    sd=$(mktemp -d)
+    awk -v r="$1" '$1 == r { sub(/^[^ ]+ /, ""); print }' "$2" > "$sd/want"
+    awk '/^pass / { print }' "$3" > "$sd/got"
+    [ -s "$sd/want" ] || { rm -rf "$sd"; fail "steps_diff: $2 has no '$1' lines"; }
+    sdr=0
+    diff -u "$sd/want" "$sd/got" >&2 || sdr=$?
+    rm -rf "$sd"
+    [ "$sdr" -eq 0 ] || fail "$1: the selftest's per-vector steps differ from $2 (diff above: < pinned, > run; review, then re-pin with the reason)"
 }
 
 # verdicts <report>: one line per root, `ok <path>` or `reject <path> <K1,K2,..>` (kinds sorted

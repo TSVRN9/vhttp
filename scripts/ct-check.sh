@@ -58,8 +58,7 @@ dump() {
 }
 
 # front <cpu-secs> <mode> <dump> <out> <manifest>..: ct-front under a CPU-time hang guard (hang, ct-lib.sh; <cpu-secs> is at
-# least 10x the unloaded CPU time measured for that run, never a gate: the gates are the step budgets, tools/ct-driver/
-# step-budget.txt); fails unless it exits 0 and writes <out> (an Err writes no out-file, and <out> is
+# least 10x the loaded CPU time measured for that run, never a gate: the gates are the exact step counts); fails unless it exits 0 and writes <out> (an Err writes no out-file, and <out> is
 # removed first).
 front() {
     secs=$1 mode=$2 d=$3 o=$4
@@ -85,12 +84,13 @@ dump parsers wire,h3,quic "$encode"
 export RUSTFLAGS='--cfg ct_negative'
 dump negative crypto ""
 unset RUSTFLAGS
-# No gate here reads a clock (rule 11). The selftests are gated by MIR step budgets (tools/ct-driver/step-budget.txt,
-# `budget` in ct-lib.sh): the crypto selftest runs every vector on ctmir::sem through the verified evaluator
-# (p256_ecdsa_sign is 1.5e8 MIR steps), about 8.3e8 steps in all. The CPU limits are hang guards only (`hang`, RLIMIT_CPU, so
-# machine load cannot trip them), each at least 10x the CPU time measured for its run: the other fronts take at most 1.2 s of
-# CPU (t=300), the crypto selftest 241 s measured under load 10-20 (cg=3000), the ctmir eval/interp tests 76 s including a
-# cold build (800) and eval_probe 48 s (600).
+# No gate here reads a clock (rule 11). The selftests are gated by exact MIR step counts: each vector's `pass` line against
+# tools/ct-driver/expected-steps.txt (`steps_diff`) and each run's total against tools/ct-driver/step-budget.txt (`budget`),
+# both in ct-lib.sh. The crypto selftest runs every vector on ctmir::sem through the verified evaluator (p256_ecdsa_sign is
+# 1.5e8 MIR steps), 8.3e8 steps in all. The CPU limits are hang guards only (`hang`, RLIMIT_CPU: waiting is not counted, and
+# the 10x margin below covers load inflating CPU time), each at least 10x the CPU time measured under load 10-20 for its run:
+# the other fronts take at most 1.2 s of CPU (t=300), the crypto selftest 241 s (cg=3000), semconf under 1 s (60), the ctmir
+# eval/interp tests 76 s including a cold build (800) and eval_probe 48 s (600).
 t=300
 cg=3000
 
@@ -106,6 +106,7 @@ echo "ct-check: fixtures $n/$n"
 r=$CT_OUT/crypto/selftest-crypto.txt
 front $cg "selftest=$st" "$CT_OUT/crypto/mir-crypto.json" "$r" "$cm"
 budget crypto "$ct/step-budget.txt" "$r"
+steps_diff crypto "$ct/expected-steps.txt" "$r"
 grep_hits -v '^pass ' "$r" >&2 && fail "selftest: vectors failed (above)"
 v=$(grep -c '^crypto::' "$st")
 p=$(grep -c "^pass " "$r" || true)
@@ -115,6 +116,7 @@ echo "ct-check: selftest $p/$v"
 for c in wire h3 quic; do
     front $t "selftest=$st" "$CT_OUT/parsers/mir-$c.json" "$CT_OUT/parsers/selftest-$c.txt" "$cm" "$pm"
     budget $c "$ct/step-budget.txt" "$CT_OUT/parsers/selftest-$c.txt"
+    steps_diff $c "$ct/expected-steps.txt" "$CT_OUT/parsers/selftest-$c.txt"
 done
 r=$CT_OUT/parsers/selftest.txt
 cat "$CT_OUT/parsers/selftest-wire.txt" "$CT_OUT/parsers/selftest-h3.txt" "$CT_OUT/parsers/selftest-quic.txt" > "$r"

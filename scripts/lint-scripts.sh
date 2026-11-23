@@ -9,9 +9,11 @@ set -o pipefail
 # Wall-clock sources (rule 11: no gate or test passes or fails on elapsed time or machine load): a time source in a Rust file
 # under crates/ or tools/, or a timeout/sleep/ulimit -t/date +%s/time.time in a script under DIR or a tools/*.py, must be listed
 # in DIR/wallclock-allow.txt (tab-separated: path relative to DIR/.., kinds (comma-separated), exact number of matching lines, reason; kinds:
-# print-only, measurement, hang-guard, protocol-timer, poll). A stale entry or a changed count fails, so each new use is
-# reviewed. A hang-guard's reason gives the measured unloaded CPU time it is at least 10x; a Rust line that asserts on a time
-# value fails even in a listed file. With no DIR argument the allow-list must exist. Comment lines are skipped.
+# print-only, measurement, hang-guard, protocol-timer, poll, fixture, grace). The patterns cover the guard forms too: timeout
+# with any flag, `hang N`, `front N`, ulimit -t in any flag spelling, $EPOCHSECONDS, `time cmd`, curl --max-time. A stale entry
+# or a changed count fails, so each new use is reviewed (a changed guard value that keeps the line count is the reviewer's to
+# see: the entry's reason states each value). A hang-guard's reason gives the loaded CPU or wall time it was measured at and
+# is at least 10x it; a Rust line that asserts on a time value fails even in a listed file. With no DIR argument the allow-list must exist. Comment lines are skipped.
 dir=${1:-$(dirname "$0")}
 strict=0
 [ $# -gt 0 ] || strict=1
@@ -45,8 +47,9 @@ allow=$dir/wallclock-allow.txt
 if [ -f "$allow" ] || [ "$strict" -eq 1 ]; then
     [ -f "$allow" ] || { echo "lint-scripts: $allow is missing" >&2; exit 1; }
     root=$(cd "$dir/.." && pwd)
-    rs_pat='(^|[^[:alnum:]_])(Instant|SystemTime)([^[:alnum:]_]|$)|\.elapsed\(\)|thread::sleep|recv_timeout|set_(read|write)_timeout|wait_timeout|Duration::'
-    sh_pat='(^|[[:space:];&|(])(timeout|sleep)[[:space:]]+[0-9$"]|ulimit[[:space:]]+-t|date[[:space:]]+\+%s|(^|[^[:alnum:]_])SECONDS=|/usr/bin/time|time\.(time|monotonic|perf_counter|sleep)\('
+    sp='[[:space:];&|(]'
+    rs_pat='(^|[^[:alnum:]_])(Instant|SystemTime)([^[:alnum:]_]|$)|\.elapsed\(\)|thread::sleep|recv_timeout|set_(read|write)_timeout|wait_timeout|Duration::|--max-time|/proc/loadavg|_rdtsc'
+    sh_pat="(^|$sp)(timeout[[:space:]]+(-|[0-9\$\"])|sleep[[:space:]]+[0-9\$\"]|hang[[:space:]]+[0-9\$\"]|front[[:space:]]+[0-9\$\"])|(^|[;&|(])[[:space:]]*time[[:space:]]+[^[:space:]]|ulimit[[:space:]]+-[A-Za-z]*t|date[[:space:]]+\+%s|EPOCH(SECONDS|REALTIME)|(^|[^[:alnum:]_])SECONDS=|/usr/bin/time|--max-time|time\.(time|monotonic|perf_counter|sleep)\("
     found=$(mktemp)
     # count FILE PATTERN: the non-comment lines of FILE matching PATTERN (grep exit 1 is no match; 2 is an error).
     count() {
@@ -75,7 +78,7 @@ $(find "$d" -name '*.rs' -not -path '*/target/*' | sort)"
     done
     sort -o "$found" "$found"
     mis=$(awk -F'\t' '
-        FILENAME == ARGV[1] { if ($0 !~ /^[[:space:]]*(#|$)/) { if (NF < 4 || $4 == "" || $2 !~ /^(print-only|measurement|hang-guard|protocol-timer|poll)(,(print-only|measurement|hang-guard|protocol-timer|poll))*$/ || $3 !~ /^[0-9]+$/) printf "malformed entry: %s\n", $0; else want[$1] = $3 } next }
+        FILENAME == ARGV[1] { if ($0 !~ /^[[:space:]]*(#|$)/) { if (NF < 4 || $4 == "" || $2 !~ /^(print-only|measurement|hang-guard|protocol-timer|poll|fixture|grace)(,(print-only|measurement|hang-guard|protocol-timer|poll|fixture|grace))*$/ || $3 !~ /^[0-9]+$/) printf "malformed entry: %s\n", $0; else want[$1] = $3 } next }
         { got[$1] = $2 }
         END {
             for (f in got) if (!(f in want)) printf "%s: %s time-source lines, not in the allow-list\n", f, got[f]; else if (want[f] != got[f]) printf "%s: %s time-source lines, the allow-list says %s\n", f, got[f], want[f]

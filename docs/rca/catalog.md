@@ -147,7 +147,8 @@ Existing-gate abbreviations: V = `scripts/verify.sh` (verus verify of all crates
 - **9a2 final review I3, M1, M2** (I, M, M): this catalog said 3b's mutations were unregistered and m11 caught; a vouch in tools/rfc-quantity-allow.txt said `on_crypto` records empty and already-read frames (it returns before); design and plan lines were stale after T7. Fix: the 9a2 final fix's doc commits and 6a92bfd (the vouch, ALLOW_DIGEST re-pinned). -> C1, C2
 
 ### Scaffold (2026-11-21)
-- **9b4 T7a, sc GT-1** (I): gates and tests passing or failing on elapsed time or load: ct-check's `timeout 150/300/600` (the crypto selftest at 241 s CPU under load against 74 s measured), quic `input_cost`/`crypto_cost` time bounds (9b5 branch), `initial_exchange`'s 500 ms socket timeouts as both reply and silence. Fix: the commit that adds docs/rca/2026-11-21-load-sensitive-gates.md. ESCAPE: rule 11 was prose; a bound at 2x one quiet measurement was read as a gate; the deterministic step count existed and was unused for the budget. -> C19 [caught now: scripts/lint-scripts.sh + wallclock-allow.txt; ct-check step budgets]
+- **9b4 T7a, sc GT-1** (I): gates and tests passing or failing on elapsed time or load: ct-check's `timeout 150/300/600` (the crypto selftest at 241 s CPU under load against 74 s measured), quic `input_cost`/`crypto_cost` time bounds (9b5 branch), `initial_exchange`'s 500 ms socket timeouts as both reply and silence. Fix: the commit that adds docs/rca/2026-11-21-load-sensitive-gates.md. ESCAPE: rule 11 was prose; a bound at 2x one quiet measurement was read as a gate; the deterministic step count existed and was unused for the budget. -> C19 [partial: scripts/lint-scripts.sh + wallclock-allow.txt and ct-check's exact step pins catch new instances, as unproved scripts; verified checker open (cat-C19); the 9b5 sites open (load-sensitive-9b5)]
+- **sc FD-8 close, 2026-11-23** (I): `declassify` never ran at FD-8's close because ct-check, which quick.sh and verify.sh run first, tripped its 150 s bound under load; the stale `aes128_gcm_open#1` TRUSTED.md row (gcm.rs:811, the site moved to :894 by FD-8 round 2) reached phase-sc and was found only on GT-1's run. Fix 44c4d81. ESCAPE: a gate sequence that stops at its first failure hides every gate after it, and Task 18 was closed with "ct-check re-run owed". -> C2 [the stale line reference: caught by the declassify gate once it ran], C19 [the masking]
 
 ### Older phases, from the fix-commit log only (subject lines; severity unknown)
 - **S1** (Phases 1-2, h3/QPACK): 6ac2563 sender MUSTs in serializers; ca6c1b7 message validation hardening; d2576fb `te` connection-specific, CONNECT authority-form; ea6a38a HEAD + content-length per status; 52e8122 final responses only; e4ed141 skip unknown control frames without buffering; 1d1831e GOAWAY highest. ESCAPE (shared): ensures/matrix claimed clauses the code did not enforce until a task review. -> C7 [scheduled 9a, 9b, 9c], C5 [partial; scheduled 9a/9b/9c]
@@ -253,10 +254,10 @@ Existing-gate abbreviations: V = `scripts/verify.sh` (verus verify of all crates
  STATUS: open
 
 **C19 LOAD-SENSITIVE GATE** (a pass or fail that depends on elapsed time or machine load: a wall `timeout`, a time ratio, a socket timeout read as silence).
- EXISTING NOW: ct-check's step budgets (tools/ct-driver/step-budget.txt) and CPU hang guards at >= 10x the measured cost; `scripts/lint-scripts.sh` with `scripts/wallclock-allow.txt` (every time source listed with kind and exact count; a Rust assert on a time value fails), demos in gate-demos.sh; initial_exchange proves silence by order.
- REMAINING GAP: the 9b5 branch's tls `reader_cost` and quic `input_cost`/`crypto_cost` (convert at merge); dudect measures time by nature (hand-run, not a gate); the lint is an unproved regex over source.
- PROPOSED: none beyond the above; the lint reports the 9b5 sites when they merge.
- STATUS: caught now
+ EXISTING NOW: ct-check's exact step pins (tools/ct-driver/expected-steps.txt per vector, step-budget.txt per run) and CPU hang guards at >= 10x the loaded cost; `scripts/lint-scripts.sh` with `scripts/wallclock-allow.txt` (every time source and guard form listed with kind and exact count; a Rust assert on a time value fails), demos in gate-demos.sh; initial_exchange checks silence by order (and exactly, in-process).
+ REMAINING GAP: the 9b5 branch's tls `reader_cost` and quic `input_cost`/`crypto_cost` (load-sensitive-9b5); dudect measures time by nature (hand-run, not a gate, no guarantee); the lint, `budget`, `steps_diff` and `hang` are unproved scripts, so by rules 3, 4 and 9 the class is not closed.
+ PROPOSED: a verified checker in Verus that replaces the lint and the shell step reads (cat-C19); a task closes only when every gate quick.sh runs was reached (a gate that was not reached is a red gate).
+ STATUS: partial (new instances caught by unproved scripts; verified checker cat-C19 open; 9b5 sites open)
 
 ---
 ## 3. Summary table (ordered by count x severity)
@@ -281,7 +282,7 @@ Existing-gate abbreviations: V = `scripts/verify.sh` (verus verify of all crates
 | C16 PLAN DRIFT | 7 | preflights of 3d2, 3e, 4c, 5e, 8b, 8d, 9a | manual preflight | plan-lint.sh | S | open |
 | C17 SECRET HYGIENE | 3 | 3e T2 I2; S4 e587b9e; (4c Rand) | hand-written Debug | derive(Debug) grep gate | S | open |
 | C18 UNVERIFIED SHELL | 2 | 3e T6; 3e preflight C1/C2 | shell tests, reviewer probes | tracked seeded fuzz + getsockopt test | S | open |
-| C19 LOAD-SENSITIVE GATE | 1 | 9b4 T7a, sc GT-1 | ct-check step budgets + CPU hang guards, lint-scripts.sh + wallclock-allow.txt | convert the 9b5 sites at merge | S | caught now |
+| C19 LOAD-SENSITIVE GATE | 2 | 9b4 T7a, sc GT-1; sc FD-8 close (2026-11-23) | ct-check exact step pins + CPU hang guards, lint-scripts.sh + wallclock-allow.txt (unproved scripts) | verified checker (cat-C19); convert the 9b5 sites (load-sensitive-9b5) | M | partial |
 
 Counts are findings (a grouped entry such as "T1a-i I1-I4" counts once per group, preflights once per phase); an entry tagged with two classes is counted in both.
 

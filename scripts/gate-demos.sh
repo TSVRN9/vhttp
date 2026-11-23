@@ -125,6 +125,17 @@ expect_fail "lint-scripts: ulimit -t in a script (a comment is skipped)" "script
 wl
 printf 'x=$(date +%%s)\n' >> "$tmp/wl/scripts/good.sh"
 expect_fail "lint-scripts: date +%s in a script" "scripts/good.sh: 1 time-source lines" lintwl
+for form in 'timeout -k 5 10 cargo test' 'timeout --signal=KILL 10 x' '(ulimit -St 10 && exec true)' 'hang 99999 cargo test' 'x=$EPOCHSECONDS' 'time cargo test' 'curl --max-time 10 u' 'front 150 check a b'; do
+    wl
+    printf '%s\n' "$form" >> "$tmp/wl/scripts/good.sh"
+    expect_fail "lint-scripts: the guard form $form" "scripts/good.sh: 1 time-source lines, not in the allow-list" lintwl
+done
+wl
+printf 'fn c() { run("--max-time", "10"); }\n' > "$tmp/wl/crates/x/tests/c.rs"
+expect_fail "lint-scripts: curl --max-time in a Rust test" "crates/x/tests/c.rs: 1 time-source lines, not in the allow-list" lintwl
+wl
+printf 'fn c() { let _ = std::fs::read_to_string("/proc/loadavg"); }\n' > "$tmp/wl/crates/x/tests/c.rs"
+expect_fail "lint-scripts: a load-average read in a Rust test" "crates/x/tests/c.rs: 1 time-source lines, not in the allow-list" lintwl
 printf 'import time\nt = time.time()\n' > "$tmp/wl/scripts/m.py"
 expect_fail "lint-scripts: time.time in a python script" "scripts/m.py: 1 time-source lines" lintwl
 
@@ -133,17 +144,34 @@ expect_fail "lint-scripts: time.time in a python script" "scripts/m.py: 1 time-s
 hg() { sh -c 'set -eu; fail() { echo "ct-check: $*" >&2; exit 1; }; . "$1"; shift; hang "$@"' sh "$root/scripts/ct-lib.sh" "$@"; }
 expect_pass "hang: a command under its CPU limit" hg 5 true
 expect_pass "hang: a wall-clock wait is not CPU time" hg 1 sleep 2
-expect_fail "hang: a spinning command is stopped by its CPU limit" "" hg 1 sh -c 'while :; do :; done'
+hgrc() { rc=0; hg "$@" > /dev/null 2>&1 || rc=$?; echo "rc=$rc"; }
+spin=$(hgrc 1 sh -c 'while :; do :; done')
+case $spin in rc=137 | rc=152) echo "gate-demos: hang: a spinning command is stopped by its CPU limit ($spin)"; n=$((n + 1)) ;; *) die "hang: a spinning command: want rc=137 (SIGKILL) or rc=152 (SIGXCPU), got $spin" ;; esac
 bg() { sh -c 'set -eu; fail() { echo "ct-check: $*" >&2; exit 1; }; . "$1"; shift; budget "$@"' sh "$root/scripts/ct-lib.sh" "$@"; }
 printf 'wire\t60\nh3\t7400\n' > "$tmp/bud.txt"
+printf '# a comment\nwire pass a steps=40\nwire pass b panic\nwire pass c steps=20\nh3 pass d steps=1\n' > "$tmp/exp.txt"
 printf 'pass a steps=40\npass b panic\npass c steps=20\n' > "$tmp/rep.txt"
 expect_pass "budget: a total at its budget" bg wire "$tmp/bud.txt" "$tmp/rep.txt"
 printf 'pass a steps=40\npass c steps=21\n' > "$tmp/rep.txt"
-expect_fail "budget: a total over its budget" "wire: the selftest took 61 MIR steps, over its budget of 60" bg wire "$tmp/bud.txt" "$tmp/rep.txt"
+expect_fail "budget: a total over its pin" "wire: the selftest took 61 MIR steps, $tmp/bud.txt pins 60" bg wire "$tmp/bud.txt" "$tmp/rep.txt"
+printf 'pass a steps=40\npass c steps=19\n' > "$tmp/rep.txt"
+expect_fail "budget: a total under its pin" "wire: the selftest took 59 MIR steps, $tmp/bud.txt pins 60" bg wire "$tmp/bud.txt" "$tmp/rep.txt"
+printf 'pass a steps=40\npass c steps=20 \n' > "$tmp/rep.txt"
+expect_fail "budget: a malformed pass line" "neither 'pass <path> steps=<n>' nor 'pass <path> panic'" bg wire "$tmp/bud.txt" "$tmp/rep.txt"
 expect_fail "budget: a run with no budget line" "budget: no 'quic <steps>' line" bg quic "$tmp/bud.txt" "$tmp/rep.txt"
 printf 'pass a panic\n' > "$tmp/rep.txt"
 expect_fail "budget: a report with no steps line" "no 'pass .. steps=' line" bg wire "$tmp/bud.txt" "$tmp/rep.txt"
 expect_fail "budget: a missing report" "budget: no" bg wire "$tmp/bud.txt" "$tmp/norep.txt"
+sdf() { sh -c 'set -eu; fail() { echo "ct-check: $*" >&2; exit 1; }; . "$1"; shift; steps_diff "$@"' sh "$root/scripts/ct-lib.sh" "$@"; }
+printf 'pass a steps=40\npass b panic\npass c steps=20\n' > "$tmp/rep.txt"
+expect_pass "steps_diff: every vector as pinned" sdf wire "$tmp/exp.txt" "$tmp/rep.txt"
+printf 'pass a steps=40\npass b panic\npass c steps=21\n' > "$tmp/rep.txt"
+expect_fail "steps_diff: one vector's steps differ" "the selftest's per-vector steps differ" sdf wire "$tmp/exp.txt" "$tmp/rep.txt"
+printf 'pass a steps=40\npass b steps=3\npass c steps=20\n' > "$tmp/rep.txt"
+expect_fail "steps_diff: a panic vector now completes" "the selftest's per-vector steps differ" sdf wire "$tmp/exp.txt" "$tmp/rep.txt"
+printf 'pass a steps=40\npass b panic\n' > "$tmp/rep.txt"
+expect_fail "steps_diff: a vector missing from the run" "the selftest's per-vector steps differ" sdf wire "$tmp/exp.txt" "$tmp/rep.txt"
+expect_fail "steps_diff: no pinned lines for the run" "has no 'quic' lines" sdf quic "$tmp/exp.txt" "$tmp/rep.txt"
 
 # grep_hits (scripts/ct-lib.sh): 0 on a match, 1 on none, a failure on a missing file or a bad pattern.
 gh() { sh -c 'set -eu; fail() { echo "ct-check: $*" >&2; exit 1; }; . "$1"; shift; rc=0; grep_hits "$@" || rc=$?; echo "rc=$rc"' sh "$root/scripts/ct-lib.sh" "$@" ; }
@@ -1083,7 +1111,9 @@ nowt() {  # nowt <dir> <name>: no mutants-* worktree left in $tmp/<dir> (a faili
 $wl" ;; esac
 }
 # until_or_ended <pid> <cmd..>: poll <cmd> every 0.1 s until it passes (0) or process <pid> has ended (1). The wait is on
-# state, never a time bound, so machine load cannot fail it.
+# state, never a time bound, so machine load cannot fail it. It has no clock guard of its own: the awaited `mutants.sh run`
+# ends by itself (its Verus runs finish), and that is what ends this loop. `kill -0` sees an ended child only because /bin/sh
+# here is bash, which reaps background jobs; under dash an unreaped zombie would keep the loop going.
 until_or_ended() { up=$1; shift; until "$@"; do kill -0 "$up" 2> /dev/null || return 1; sleep 0.1; done; }
 mrepo m1
 expect_pass "mutants check" mut m1 check
