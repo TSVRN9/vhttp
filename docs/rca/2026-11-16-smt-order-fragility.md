@@ -93,7 +93,7 @@ crate.
      neither branch had swept: with no edit to them, `sem_sanity::fact_call_order` reached 11,031,733 under seed 4
      (1.8M-2.5M on seeds 0-3), `sim_run::lemma_run_from_jump` 7,426,370 under seed 0 (0.6M-1.7M on the others) and
      `sem_sanity::tiny_const` 6,313,715 under seed 4. Fixes (8553f3b): `fact_call_order`'s argument and destination
-     steps moved to `order_call_args` and `order_call_dest` (max 1.16M), `lemma_run_from_jump` spun off (max 0.92M),
+     steps moved to `order_call_args` and `order_call_dest` (max 1.16M), `lemma_run_from_jump` spun off (max 0.92M; pinned, not fixed at the source),
      `tiny_const` split by width (`tiny_const_wide` max 3.67M). The merge kept H-B's `lemma_ops_prefix` split (below)
      and dropped Task 4's `lemma_ops_good_extend`, which fixed the same failure.
   11. Scaffold CT-H H-B round 0 (phase-sc-hb, 4f94044, a proof-only accessor refactor in ctcore and ctmir): unrelated
