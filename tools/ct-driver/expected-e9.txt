@@ -1,0 +1,259 @@
+e9 <for<'a> fn(&'a quic::send_stream::SendStream) -> usize {quic::send_stream::SendStream::buf_capacity} as std::ops::FnMut<(&quic::send_stream::SendStream,)>>::call_mut Unmarked
+e9 <quic::aead::PacketKeys as std::fmt::Debug>::fmt Unmarked
+e9 <quic::h3_server::SendError as std::cmp::PartialEq>::eq Derive
+e9 <std::iter::Filter<I, P> as std::iter::Iterator>::count::to_usize::<&std::option::Option<std::boxed::Box<quic::ring::Page>>, {closure@crates/quic/src/ring.rs:1783:51: 1783:54}>::{closure#0} Unmarked
+e9 <std::iter::Filter<std::slice::Iter<'_, std::option::Option<std::boxed::Box<quic::ring::Page>>>, {closure@crates/quic/src/ring.rs:1783:51: 1783:54}> as std::iter::Iterator>::count Unmarked
+e9 <std::iter::FilterMap<std::slice::Iter<'_, quic::streams::Entry>, {closure@crates/quic/src/streams.rs:7629:40: 7629:43}> as std::iter::Iterator>::fold::<usize, {closure@std::iter::adapters::map::map_fold<&quic::send_stream::SendStream, usize, usize, for<'a> fn(&'a quic::send_stream::SendStream) -> usize {quic::send_stream::SendStream::buf_capacity}, {closure@<usize as std::iter::Sum>::sum<std::iter::Map<std::iter::FilterMap<std::slice::Iter<'_, quic::streams::Entry>, {closure@crates/quic/src/streams.rs:7629:40: 7629:43}>, for<'a> fn(&'a quic::send_stream::SendStream) -> usize {quic::send_stream::SendStream::buf_capacity}>>::{closure#0}}>::{closure#0}}> Unmarked
+e9 <std::iter::FilterMap<std::slice::Iter<'_, server::Conn<'_>>, {closure@crates/server/src/lib.rs:240:38: 240:41}> as std::iter::Iterator>::fold::<u64, {closure@std::iter::Iterator::min_by::fold<u64, for<'a, 'b> fn(&'a u64, &'b u64) -> std::cmp::Ordering {<u64 as std::cmp::Ord>::cmp}>::{closure#0}}> Unmarked
+e9 <std::iter::FilterMap<std::slice::Iter<'_, server::Conn<'_>>, {closure@crates/server/src/lib.rs:240:38: 240:41}> as std::iter::Iterator>::min Unmarked
+e9 <std::iter::FilterMap<std::slice::Iter<'_, server::Conn<'_>>, {closure@crates/server/src/lib.rs:240:38: 240:41}> as std::iter::Iterator>::min_by::<for<'a, 'b> fn(&'a u64, &'b u64) -> std::cmp::Ordering {<u64 as std::cmp::Ord>::cmp}> Unmarked
+e9 <std::iter::FilterMap<std::slice::Iter<'_, server::Conn<'_>>, {closure@crates/server/src/lib.rs:240:38: 240:41}> as std::iter::Iterator>::next Unmarked
+e9 <std::iter::FilterMap<std::slice::Iter<'_, server::Conn<'_>>, {closure@crates/server/src/lib.rs:240:38: 240:41}> as std::iter::Iterator>::reduce::<{closure@std::iter::Iterator::min_by::fold<u64, for<'a, 'b> fn(&'a u64, &'b u64) -> std::cmp::Ordering {<u64 as std::cmp::Ord>::cmp}>::{closure#0}}> Unmarked
+e9 <std::iter::Map<std::iter::FilterMap<std::slice::Iter<'_, quic::streams::Entry>, {closure@crates/quic/src/streams.rs:7629:40: 7629:43}>, for<'a> fn(&'a quic::send_stream::SendStream) -> usize {quic::send_stream::SendStream::buf_capacity}> as std::iter::Iterator>::fold::<usize, {closure@<usize as std::iter::Sum>::sum<std::iter::Map<std::iter::FilterMap<std::slice::Iter<'_, quic::streams::Entry>, {closure@crates/quic/src/streams.rs:7629:40: 7629:43}>, for<'a> fn(&'a quic::send_stream::SendStream) -> usize {quic::send_stream::SendStream::buf_capacity}>>::{closure#0}}> Unmarked
+e9 <std::iter::Map<std::iter::FilterMap<std::slice::Iter<'_, quic::streams::Entry>, {closure@crates/quic/src/streams.rs:7629:40: 7629:43}>, for<'a> fn(&'a quic::send_stream::SendStream) -> usize {quic::send_stream::SendStream::buf_capacity}> as std::iter::Iterator>::sum::<usize> Unmarked
+e9 <std::iter::Map<std::str::Split<'_, char>, {closure@crates/server/src/main.rs:20:26: 20:29}> as std::iter::Iterator>::collect::<std::vec::Vec<u16>> Unmarked
+e9 <std::iter::Map<std::str::Split<'_, char>, {closure@crates/server/src/main.rs:20:26: 20:29}> as std::iter::Iterator>::next Unmarked
+e9 <std::iter::Rev<std::slice::Iter<'_, u8>> as std::iter::Iterator>::try_fold::<usize, {closure@<std::iter::TakeWhile<I, P> as std::iter::Iterator>::try_fold::check<'_, &u8, usize, std::ops::try_trait::NeverShortCircuit<usize>, {closure@crates/server/src/lib.rs:437:45: 437:48}, {closure@std::ops::try_trait::NeverShortCircuit<usize>::wrap_mut_2<usize, &u8, {closure@<std::iter::TakeWhile<std::iter::Rev<std::slice::Iter<'_, u8>>, {closure@crates/server/src/lib.rs:437:45: 437:48}> as std::iter::Iterator>::count::{closure#0}}>::{closure#0}}>::{closure#0}}, std::ops::ControlFlow<std::ops::try_trait::NeverShortCircuit<usize>, usize>> Unmarked
+e9 <std::iter::TakeWhile<I, P> as std::iter::Iterator>::try_fold::check::<'_, &u8, usize, std::ops::try_trait::NeverShortCircuit<usize>, {closure@crates/server/src/lib.rs:437:45: 437:48}, {closure@std::ops::try_trait::NeverShortCircuit<usize>::wrap_mut_2<usize, &u8, {closure@<std::iter::TakeWhile<std::iter::Rev<std::slice::Iter<'_, u8>>, {closure@crates/server/src/lib.rs:437:45: 437:48}> as std::iter::Iterator>::count::{closure#0}}>::{closure#0}}>::{closure#0} Unmarked
+e9 <std::iter::TakeWhile<std::iter::Rev<std::slice::Iter<'_, u8>>, {closure@crates/server/src/lib.rs:437:45: 437:48}> as std::iter::Iterator>::count Unmarked
+e9 <std::iter::TakeWhile<std::iter::Rev<std::slice::Iter<'_, u8>>, {closure@crates/server/src/lib.rs:437:45: 437:48}> as std::iter::Iterator>::fold::<usize, {closure@<std::iter::TakeWhile<std::iter::Rev<std::slice::Iter<'_, u8>>, {closure@crates/server/src/lib.rs:437:45: 437:48}> as std::iter::Iterator>::count::{closure#0}}> Unmarked
+e9 <std::iter::TakeWhile<std::iter::Rev<std::slice::Iter<'_, u8>>, {closure@crates/server/src/lib.rs:437:45: 437:48}> as std::iter::Iterator>::try_fold::<usize, {closure@std::ops::try_trait::NeverShortCircuit<usize>::wrap_mut_2<usize, &u8, {closure@<std::iter::TakeWhile<std::iter::Rev<std::slice::Iter<'_, u8>>, {closure@crates/server/src/lib.rs:437:45: 437:48}> as std::iter::Iterator>::count::{closure#0}}>::{closure#0}}, std::ops::try_trait::NeverShortCircuit<usize>> Unmarked
+e9 <std::result::Result<(), quic::h3_server::SendError> as std::cmp::PartialEq>::eq Derive
+e9 <std::slice::Iter<'_, quic::h3_server::Pending> as std::iter::Iterator>::fold::<usize, {closure@crates/quic/src/h3_server.rs:1321:42: 1321:48}> Unmarked
+e9 <std::slice::Iter<'_, quic::streams::Entry> as std::iter::Iterator>::fold::<usize, {closure@std::iter::adapters::filter_map::filter_map_fold<&quic::streams::Entry, &quic::send_stream::SendStream, usize, {closure@crates/quic/src/streams.rs:7629:40: 7629:43}, {closure@std::iter::adapters::map::map_fold<&quic::send_stream::SendStream, usize, usize, for<'a> fn(&'a quic::send_stream::SendStream) -> usize {quic::send_stream::SendStream::buf_capacity}, {closure@<usize as std::iter::Sum>::sum<std::iter::Map<std::iter::FilterMap<std::slice::Iter<'_, quic::streams::Entry>, {closure@crates/quic/src/streams.rs:7629:40: 7629:43}>, for<'a> fn(&'a quic::send_stream::SendStream) -> usize {quic::send_stream::SendStream::buf_capacity}>>::{closure#0}}>::{closure#0}}>::{closure#0}}> Unmarked
+e9 <std::slice::Iter<'_, server::Conn<'_>> as std::iter::Iterator>::any::<{closure@crates/server/src/lib.rs:320:31: 320:34}> Unmarked
+e9 <std::slice::Iter<'_, server::Conn<'_>> as std::iter::Iterator>::find_map::<u64, &mut {closure@crates/server/src/lib.rs:240:38: 240:41}> Unmarked
+e9 <std::slice::Iter<'_, server::Conn<'_>> as std::iter::Iterator>::fold::<u64, {closure@std::iter::adapters::filter_map::filter_map_fold<&server::Conn<'_>, u64, u64, {closure@crates/server/src/lib.rs:240:38: 240:41}, {closure@std::iter::Iterator::min_by::fold<u64, for<'a, 'b> fn(&'a u64, &'b u64) -> std::cmp::Ordering {<u64 as std::cmp::Ord>::cmp}>::{closure#0}}>::{closure#0}}> Unmarked
+e9 <std::slice::Iter<'_, server::Conn<'_>> as std::iter::Iterator>::position::<{closure@crates/server/src/lib.rs:342:36: 342:39}> Unmarked
+e9 <std::slice::Iter<'_, std::net::SocketAddr> as std::iter::Iterator>::position::<{closure@crates/server/src/lib.rs:260:66: 260:69}> Unmarked
+e9 <std::slice::Iter<'_, std::option::Option<std::boxed::Box<quic::ring::Page>>> as std::iter::Iterator>::fold::<usize, {closure@std::iter::adapters::map::map_fold<&std::option::Option<std::boxed::Box<quic::ring::Page>>, usize, usize, {closure@<std::iter::Filter<I, P> as std::iter::Iterator>::count::to_usize<&std::option::Option<std::boxed::Box<quic::ring::Page>>, {closure@crates/quic/src/ring.rs:1783:51: 1783:54}>::{closure#0}}, {closure@<usize as std::iter::Sum>::sum<std::iter::Map<std::slice::Iter<'_, std::option::Option<std::boxed::Box<quic::ring::Page>>>, {closure@<std::iter::Filter<I, P> as std::iter::Iterator>::count::to_usize<&std::option::Option<std::boxed::Box<quic::ring::Page>>, {closure@crates/quic/src/ring.rs:1783:51: 1783:54}>::{closure#0}}>>::{closure#0}}>::{closure#0}}> Unmarked
+e9 <std::slice::Iter<'_, u8> as std::iter::DoubleEndedIterator>::try_rfold::<usize, {closure@<std::iter::TakeWhile<I, P> as std::iter::Iterator>::try_fold::check<'_, &u8, usize, std::ops::try_trait::NeverShortCircuit<usize>, {closure@crates/server/src/lib.rs:437:45: 437:48}, {closure@std::ops::try_trait::NeverShortCircuit<usize>::wrap_mut_2<usize, &u8, {closure@<std::iter::TakeWhile<std::iter::Rev<std::slice::Iter<'_, u8>>, {closure@crates/server/src/lib.rs:437:45: 437:48}> as std::iter::Iterator>::count::{closure#0}}>::{closure#0}}>::{closure#0}}, std::ops::ControlFlow<std::ops::try_trait::NeverShortCircuit<usize>, usize>> Unmarked
+e9 <std::slice::Iter<'_, u8> as std::iter::Iterator>::fold::<usize, {closure@crates/server/src/lib.rs:497:46: 497:52}> Unmarked
+e9 <std::slice::Windows<'_, u8> as std::iter::Iterator>::any::<{closure@crates/server/src/lib.rs:591:43: 591:46}> Unmarked
+e9 <std::slice::Windows<'_, u8> as std::iter::Iterator>::try_fold::<(), {closure@std::iter::Iterator::any::check<&[u8], {closure@crates/server/src/lib.rs:591:43: 591:46}>::{closure#0}}, std::ops::ControlFlow<()>> Unmarked
+e9 <std::vec::Vec<u16> as std::iter::FromIterator<u16>>::from_iter::<std::iter::Map<std::str::Split<'_, char>, {closure@crates/server/src/main.rs:20:26: 20:29}>> Unmarked
+e9 <std::vec::Vec<u16> as std::vec::spec_extend::SpecExtend<u16, std::iter::Map<std::str::Split<'_, char>, {closure@crates/server/src/main.rs:20:26: 20:29}>>>::spec_extend Unmarked
+e9 <std::vec::Vec<u16> as std::vec::spec_from_iter::SpecFromIter<u16, std::iter::Map<std::str::Split<'_, char>, {closure@crates/server/src/main.rs:20:26: 20:29}>>>::from_iter Unmarked
+e9 <std::vec::Vec<u16> as std::vec::spec_from_iter_nested::SpecFromIterNested<u16, std::iter::Map<std::str::Split<'_, char>, {closure@crates/server/src/main.rs:20:26: 20:29}>>>::from_iter Unmarked
+e9 <tls::flight::Level as std::fmt::Debug>::fmt Derive
+e9 <tls::flight::TlsEvent as std::fmt::Debug>::fmt Unmarked
+e9 <usize as std::iter::Sum>::sum::<std::iter::Map<std::iter::FilterMap<std::slice::Iter<'_, quic::streams::Entry>, {closure@crates/quic/src/streams.rs:7629:40: 7629:43}>, for<'a> fn(&'a quic::send_stream::SendStream) -> usize {quic::send_stream::SendStream::buf_capacity}>> Unmarked
+e9 <{closure@crates/server/src/lib.rs:464:15: 464:17} as std::ops::FnOnce<()>>::call_once Unmarked
+e9 <{closure@crates/server/src/lib.rs:518:15: 518:17} as std::ops::FnOnce<()>>::call_once Unmarked
+e9 byteq::capvec::CapVec::<u8>::capacity Unmarked
+e9 byteq::queue::ByteQueue::caps Unmarked
+e9 byteq::queue::ByteQueue::caps::{closure#0} Unmarked
+e9 byteq::queue::ByteQueue::newest Unmarked
+e9 byteq::queue::ByteQueue::newest::{closure#0} Unmarked
+e9 quic::ack_track::RecvPns::ranges_capacity Unmarked
+e9 quic::cid::PeerCids::retire_capacity Unmarked
+e9 quic::conn::Connection::crypto_capacity Unmarked
+e9 quic::conn::Connection::path_budget Unmarked
+e9 quic::conn::Connection::path_budget::{closure#0} Unmarked
+e9 quic::conn::Connection::send_buffered Unmarked
+e9 quic::conn::Connection::send_buffered::{closure#0} Unmarked
+e9 quic::conn::Connection::send_range_counts Unmarked
+e9 quic::conn::Connection::send_range_counts::{closure#0} Unmarked
+e9 quic::crypto_stream::CryptoStream::capacities Unmarked
+e9 quic::crypto_stream::CryptoStream::capacities::go Unmarked
+e9 quic::frags::Frags::capacity Unmarked
+e9 quic::frags::Frags::capacity::go Unmarked
+e9 quic::frags::Frags::chunk_lens Unmarked
+e9 quic::frags::Frags::chunk_lens::go Unmarked
+e9 quic::h3_server::H3Server::pending_bytes Unmarked
+e9 quic::h3_server::H3Server::pending_bytes::{closure#0} Unmarked
+e9 quic::path::Paths::capacities Unmarked
+e9 quic::ranges::PieceSet::to_vec Unmarked
+e9 quic::ranges::RangeSet::to_vec Unmarked
+e9 quic::ranges::walk Unmarked
+e9 quic::reassembly::Reassembly::page_count Unmarked
+e9 quic::recv_stream::RecvStream::page_count Unmarked
+e9 quic::ring::Ring::has_slots Unmarked
+e9 quic::ring::Ring::page_count Unmarked
+e9 quic::ring::Ring::page_count::{closure#0} Unmarked
+e9 quic::route::CidTable::capacities Unmarked
+e9 quic::send_stream::SendStream::buf_capacity Unmarked
+e9 quic::send_stream::SendStream::range_sets Unmarked
+e9 quic::sent::SentPackets::inflight_capacity Unmarked
+e9 quic::streams::Streams::send_buffered Unmarked
+e9 quic::streams::Streams::send_capacity Unmarked
+e9 quic::streams::Streams::send_capacity::{closure#0} Unmarked
+e9 quic::streams::Streams::send_range_counts Unmarked
+e9 server::Conn::<'_>::respond Unmarked
+e9 server::Conn::<'_>::take_requests Unmarked
+e9 server::Server::<'_>::addr_count Unmarked
+e9 server::Server::<'_>::conn_count Unmarked
+e9 server::Server::<'_>::deadline Unmarked
+e9 server::Server::<'_>::deadline::{closure#0} Unmarked
+e9 server::Server::<'_>::has_backlog Unmarked
+e9 server::Server::<'_>::has_backlog::{closure#0} Unmarked
+e9 server::Server::<'_>::index Unmarked
+e9 server::Server::<'_>::index::{closure#0} Unmarked
+e9 server::Server::<'_>::new Unmarked
+e9 server::Server::<'_>::on_datagram Unmarked
+e9 server::Server::<'_>::on_datagram::{closure#0} Unmarked
+e9 server::Server::<'_>::on_wake Unmarked
+e9 server::Server::<'_>::pump Unmarked
+e9 server::Server::<'_>::quic Unmarked
+e9 server::Server::<'_>::service Unmarked
+e9 server::base64 Unmarked
+e9 server::base64::{closure#0} Unmarked
+e9 server::bind Unmarked
+e9 server::der Unmarked
+e9 server::der::{closure#0} Unmarked
+e9 server::fail Unmarked
+e9 server::fill_random Unmarked
+e9 server::load_config Unmarked
+e9 server::load_config::{closure#0} Unmarked
+e9 server::load_config::{closure#1} Unmarked
+e9 server::local_params Unmarked
+e9 server::main Unmarked
+e9 server::main::{closure#0} Unmarked
+e9 server::main::{closure#0}::{closure#0} Unmarked
+e9 server::main::{closure#1} Unmarked
+e9 server::main::{closure#1}::{closure#0} Unmarked
+e9 server::main::{closure#2} Unmarked
+e9 server::main::{closure#2}::{closure#0} Unmarked
+e9 server::main::{closure#3} Unmarked
+e9 server::main::{closure#4} Unmarked
+e9 server::main::{closure#5} Unmarked
+e9 server::pem_blocks Unmarked
+e9 server::pem_blocks::{closure#0} Unmarked
+e9 server::pem_blocks::{closure#1} Unmarked
+e9 server::pem_blocks::{closure#2} Unmarked
+e9 server::pem_blocks::{closure#3} Unmarked
+e9 server::pkcs8_p256_scalar Unmarked
+e9 server::pkcs8_p256_scalar::{closure#0} Unmarked
+e9 server::pkcs8_p256_scalar::{closure#1} Unmarked
+e9 server::rand Unmarked
+e9 server::read_timeout Unmarked
+e9 server::read_timeout::{closure#0} Unmarked
+e9 server::response Unmarked
+e9 server::run Unmarked
+e9 server::run::{closure#0} Unmarked
+e9 server::send_all Unmarked
+e9 server::setopt Unmarked
+e9 std::iter::Iterator::any::check::<&[u8], {closure@crates/server/src/lib.rs:591:43: 591:46}>::{closure#0} Unmarked
+e9 std::iter::adapters::filter_map::filter_map_fold::<&quic::streams::Entry, &quic::send_stream::SendStream, usize, {closure@crates/quic/src/streams.rs:7629:40: 7629:43}, {closure@std::iter::adapters::map::map_fold<&quic::send_stream::SendStream, usize, usize, for<'a> fn(&'a quic::send_stream::SendStream) -> usize {quic::send_stream::SendStream::buf_capacity}, {closure@<usize as std::iter::Sum>::sum<std::iter::Map<std::iter::FilterMap<std::slice::Iter<'_, quic::streams::Entry>, {closure@crates/quic/src/streams.rs:7629:40: 7629:43}>, for<'a> fn(&'a quic::send_stream::SendStream) -> usize {quic::send_stream::SendStream::buf_capacity}>>::{closure#0}}>::{closure#0}}>::{closure#0} Unmarked
+e9 std::iter::adapters::filter_map::filter_map_fold::<&server::Conn<'_>, u64, u64, {closure@crates/server/src/lib.rs:240:38: 240:41}, {closure@std::iter::Iterator::min_by::fold<u64, for<'a, 'b> fn(&'a u64, &'b u64) -> std::cmp::Ordering {<u64 as std::cmp::Ord>::cmp}>::{closure#0}}>::{closure#0} Unmarked
+e9 std::iter::adapters::map::map_fold::<&quic::send_stream::SendStream, usize, usize, for<'a> fn(&'a quic::send_stream::SendStream) -> usize {quic::send_stream::SendStream::buf_capacity}, {closure@<usize as std::iter::Sum>::sum<std::iter::Map<std::iter::FilterMap<std::slice::Iter<'_, quic::streams::Entry>, {closure@crates/quic/src/streams.rs:7629:40: 7629:43}>, for<'a> fn(&'a quic::send_stream::SendStream) -> usize {quic::send_stream::SendStream::buf_capacity}>>::{closure#0}}>::{closure#0} Unmarked
+e9 std::iter::adapters::map::map_fold::<&std::option::Option<std::boxed::Box<quic::ring::Page>>, usize, usize, {closure@<std::iter::Filter<I, P> as std::iter::Iterator>::count::to_usize<&std::option::Option<std::boxed::Box<quic::ring::Page>>, {closure@crates/quic/src/ring.rs:1783:51: 1783:54}>::{closure#0}}, {closure@<usize as std::iter::Sum>::sum<std::iter::Map<std::slice::Iter<'_, std::option::Option<std::boxed::Box<quic::ring::Page>>>, {closure@<std::iter::Filter<I, P> as std::iter::Iterator>::count::to_usize<&std::option::Option<std::boxed::Box<quic::ring::Page>>, {closure@crates/quic/src/ring.rs:1783:51: 1783:54}>::{closure#0}}>>::{closure#0}}>::{closure#0} Unmarked
+e9 std::ops::function::impls::<impl std::ops::FnMut<(&server::Conn<'_>,)> for &mut {closure@crates/server/src/lib.rs:240:38: 240:41}>::call_mut Unmarked
+e9 std::option::Option::<&byteq::queue::Mig>::map_or::<&[u8], {closure@crates/byteq/src/queue.rs:575:53: 575:56}> Unmarked
+e9 std::option::Option::<&byteq::queue::Mig>::map_or::<usize, {closure@crates/byteq/src/queue.rs:568:47: 568:50}> Unmarked
+e9 std::option::Option::<&quic::streams::Streams>::and_then::<(usize, usize, usize), {closure@crates/quic/src/conn.rs:13861:40: 13861:43}> Unmarked
+e9 std::option::Option::<&quic::streams::Streams>::and_then::<usize, {closure@crates/quic/src/conn.rs:13867:40: 13867:43}> Unmarked
+e9 std::option::Option::<&str>::and_then::<&str, {closure@crates/server/src/lib.rs:470:139: 470:142}> Unmarked
+e9 std::option::Option::<&str>::and_then::<&str, {closure@crates/server/src/lib.rs:470:69: 470:72}> Unmarked
+e9 std::option::Option::<(&[u8], &[u8])>::ok_or_else::<std::string::String, {closure@crates/server/src/lib.rs:518:15: 518:17}> Unmarked
+e9 std::option::Option::<std::string::String>::unwrap_or_else::<{closure@crates/server/src/main.rs:13:60: 13:62}> Unmarked
+e9 std::option::Option::<std::vec::Vec<u8>>::ok_or_else::<std::string::String, {closure@crates/server/src/lib.rs:464:15: 464:17}> Unmarked
+e9 std::option::Option::<tls::config::ServerConfig>::ok_or_else::<std::string::String, {closure@crates/server/src/lib.rs:597:81: 597:83}> Unmarked
+e9 std::option::Option::<u64>::map::<std::time::Duration, {closure@crates/server/src/lib.rs:133:18: 133:21}> Unmarked
+e9 std::option::Option::<usize>::map::<u64, {closure@crates/quic/src/conn.rs:13874:33: 13874:36}> Unmarked
+e9 std::result::Result::<&str, std::str::Utf8Error>::map_err::<std::string::String, {closure@crates/server/src/lib.rs:465:49: 465:52}> Unmarked
+e9 std::result::Result::<[u8; 32], std::array::TryFromSliceError>::map_err::<std::string::String, {closure@crates/server/src/lib.rs:567:26: 567:29}> Unmarked
+e9 std::result::Result::<std::net::SocketAddr, std::net::AddrParseError>::unwrap_or_else::<{closure@crates/server/src/main.rs:30:56: 30:59}> Unmarked
+e9 std::result::Result::<std::net::UdpSocket, std::io::Error>::and_then::<(), {closure@crates/server/src/main.rs:31:49: 31:52}> Unmarked
+e9 std::result::Result::<std::vec::Vec<u8>, std::io::Error>::unwrap_or_else::<{closure@crates/server/src/main.rs:28:58: 28:61}> Unmarked
+e9 std::result::Result::<tls::config::ServerConfig, std::string::String>::unwrap_or_else::<{closure@crates/server/src/main.rs:29:86: 29:89}> Unmarked
+e9 std::result::Result::<u16, std::num::ParseIntError>::unwrap_or_else::<{closure@crates/server/src/main.rs:20:72: 20:75}> Unmarked
+e9 std::vec::Vec::<u16>::extend_desugared::<std::iter::Map<std::str::Split<'_, char>, {closure@crates/server/src/main.rs:20:26: 20:29}>> Unmarked
+e9-at <quic::aead::PacketKeys as std::fmt::Debug>::fmt Unmarked
+e9-at <quic::h3_server::SendError as std::cmp::PartialEq>::eq Derive
+e9-at <tls::flight::Level as std::fmt::Debug>::fmt Derive
+e9-at <tls::flight::TlsEvent as std::fmt::Debug>::fmt Unmarked
+e9-at byteq::capvec::CapVec::<u8>::capacity Unmarked
+e9-at byteq::queue::ByteQueue::caps Unmarked
+e9-at byteq::queue::ByteQueue::caps::{closure#0} Unmarked
+e9-at byteq::queue::ByteQueue::newest Unmarked
+e9-at byteq::queue::ByteQueue::newest::{closure#0} Unmarked
+e9-at quic::ack_track::RecvPns::ranges_capacity Unmarked
+e9-at quic::cid::PeerCids::retire_capacity Unmarked
+e9-at quic::conn::Connection::crypto_capacity Unmarked
+e9-at quic::conn::Connection::path_budget Unmarked
+e9-at quic::conn::Connection::path_budget::{closure#0} Unmarked
+e9-at quic::conn::Connection::send_buffered Unmarked
+e9-at quic::conn::Connection::send_buffered::{closure#0} Unmarked
+e9-at quic::conn::Connection::send_range_counts Unmarked
+e9-at quic::conn::Connection::send_range_counts::{closure#0} Unmarked
+e9-at quic::crypto_stream::CryptoStream::capacities Unmarked
+e9-at quic::crypto_stream::CryptoStream::capacities::go Unmarked
+e9-at quic::frags::Frags::capacity Unmarked
+e9-at quic::frags::Frags::capacity::go Unmarked
+e9-at quic::frags::Frags::chunk_lens Unmarked
+e9-at quic::frags::Frags::chunk_lens::go Unmarked
+e9-at quic::h3_server::H3Server::pending_bytes Unmarked
+e9-at quic::h3_server::H3Server::pending_bytes::{closure#0} Unmarked
+e9-at quic::path::Paths::capacities Unmarked
+e9-at quic::ranges::PieceSet::to_vec Unmarked
+e9-at quic::ranges::RangeSet::to_vec Unmarked
+e9-at quic::ranges::walk Unmarked
+e9-at quic::reassembly::Reassembly::page_count Unmarked
+e9-at quic::recv_stream::RecvStream::page_count Unmarked
+e9-at quic::ring::Ring::has_slots Unmarked
+e9-at quic::ring::Ring::page_count Unmarked
+e9-at quic::ring::Ring::page_count::{closure#0} Unmarked
+e9-at quic::route::CidTable::capacities Unmarked
+e9-at quic::send_stream::SendStream::buf_capacity Unmarked
+e9-at quic::send_stream::SendStream::range_sets Unmarked
+e9-at quic::sent::SentPackets::inflight_capacity Unmarked
+e9-at quic::streams::Streams::send_buffered Unmarked
+e9-at quic::streams::Streams::send_capacity Unmarked
+e9-at quic::streams::Streams::send_capacity::{closure#0} Unmarked
+e9-at quic::streams::Streams::send_range_counts Unmarked
+e9-at server::Conn::<'_>::respond Unmarked
+e9-at server::Conn::<'_>::take_requests Unmarked
+e9-at server::Server::<'_>::addr_count Unmarked
+e9-at server::Server::<'_>::conn_count Unmarked
+e9-at server::Server::<'_>::deadline Unmarked
+e9-at server::Server::<'_>::deadline::{closure#0} Unmarked
+e9-at server::Server::<'_>::has_backlog Unmarked
+e9-at server::Server::<'_>::has_backlog::{closure#0} Unmarked
+e9-at server::Server::<'_>::index Unmarked
+e9-at server::Server::<'_>::index::{closure#0} Unmarked
+e9-at server::Server::<'_>::new Unmarked
+e9-at server::Server::<'_>::on_datagram Unmarked
+e9-at server::Server::<'_>::on_datagram::{closure#0} Unmarked
+e9-at server::Server::<'_>::on_wake Unmarked
+e9-at server::Server::<'_>::pump Unmarked
+e9-at server::Server::<'_>::quic Unmarked
+e9-at server::Server::<'_>::service Unmarked
+e9-at server::base64 Unmarked
+e9-at server::base64::{closure#0} Unmarked
+e9-at server::bind Unmarked
+e9-at server::der Unmarked
+e9-at server::der::{closure#0} Unmarked
+e9-at server::fail Unmarked
+e9-at server::fill_random Unmarked
+e9-at server::load_config Unmarked
+e9-at server::load_config::{closure#0} Unmarked
+e9-at server::load_config::{closure#1} Unmarked
+e9-at server::local_params Unmarked
+e9-at server::main Unmarked
+e9-at server::main::{closure#0} Unmarked
+e9-at server::main::{closure#0}::{closure#0} Unmarked
+e9-at server::main::{closure#1} Unmarked
+e9-at server::main::{closure#1}::{closure#0} Unmarked
+e9-at server::main::{closure#2} Unmarked
+e9-at server::main::{closure#2}::{closure#0} Unmarked
+e9-at server::main::{closure#3} Unmarked
+e9-at server::main::{closure#4} Unmarked
+e9-at server::main::{closure#5} Unmarked
+e9-at server::pem_blocks Unmarked
+e9-at server::pem_blocks::{closure#0} Unmarked
+e9-at server::pem_blocks::{closure#1} Unmarked
+e9-at server::pem_blocks::{closure#2} Unmarked
+e9-at server::pem_blocks::{closure#3} Unmarked
+e9-at server::pkcs8_p256_scalar Unmarked
+e9-at server::pkcs8_p256_scalar::{closure#0} Unmarked
+e9-at server::pkcs8_p256_scalar::{closure#1} Unmarked
+e9-at server::rand Unmarked
+e9-at server::read_timeout Unmarked
+e9-at server::read_timeout::{closure#0} Unmarked
+e9-at server::response Unmarked
+e9-at server::run Unmarked
+e9-at server::run::{closure#0} Unmarked
+e9-at server::send_all Unmarked
+e9-at server::setopt Unmarked
+e9-entry server::main ok

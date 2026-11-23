@@ -2,7 +2,8 @@
 # Constant-time and step-bound checks through the verified front end. Builds tools/ct-driver (the
 # decision-free MIR dumper) and tools/ct-front (I/O around the verified ctmir::pipeline), then
 # dumps each run's crates (scripts/ct-zarr.py checks every dump) and runs ct-front over the dumps:
-# the fixtures' verdicts against tools/ct-fixtures/expected.txt; the selftest vectors
+# the fixtures' verdicts against tools/ct-fixtures/expected.txt; E9's fixtures against tools/ct-fixtures/e9/expected.txt;
+# the selftest vectors
 # (tools/ct-driver/selftest.txt) over crypto and over the parser crates (wire, h3, quic); the
 # fixtures' and the parser targets' step bounds against their expected-cost.txt; crypto's roots
 # (all must be ok) with every `checked` line pinned by tools/ct-driver/expected-labels.txt; the
@@ -79,6 +80,7 @@ st=$ct/selftest.txt
 # (vest_lib, a registry dependency, is outside the wrapper and keeps rustc's own encoding).
 encode=$(sed -nE 's/^[[:space:]]*translate-crate[[:space:]]+([^[:space:]#]+).*/\1/p' "$pm" | paste -sd, -)
 dump fixtures ct_fixtures "" --manifest-path "$fx/Cargo.toml"
+dump e9fix e9fix,shell,e9up "" --manifest-path "$fx/e9/Cargo.toml"
 dump crypto crypto ""
 dump parsers wire,byteq,h3,quic "$encode"
 export RUSTFLAGS='--cfg ct_negative'
@@ -101,6 +103,23 @@ no_missing "$fx/manifest.txt" "$got"
 diff -u "$fx/expected.txt" "$got" || fail "fixtures: verdicts differ from expected.txt"
 n=$(wc -l < "$fx/expected.txt" | tr -d ' ')
 echo "ct-check: fixtures $n/$n"
+
+# E9 (Task 16, FD-6): the verified clause over the e9 fixtures' three dumps (e9fix, shell, and e9up, whose fns e9fix
+# reaches only through a vtable, a constant's or a static's fn pointer). The fixtures' lines (each once: two dumps can
+# blame one instance) must equal tools/ct-fixtures/e9/expected.txt; a stub is never a root. Under today's plain build only "outside verus!",
+# "derive inside verus!" (and Clone's acceptance) and a reified stub-shaped closure are witnessed: spec fns and the
+# escape attributes exist only in
+# Verus's Erase-mode compile, whose verdicts are tools/ct-fixtures/e9/expected-erase.txt (gated once the shipped build
+# is that compile). The real tree's would-be pin is tools/ct-driver/expected-e9.txt (the non-`ok` lines and every
+# `e9-entry` line of E9 over the Erase-mode dumps of server and its 7 workspace crates, server's bin included); each
+# failing class is a carryover.
+r=$CT_OUT/e9fix/e9.txt
+front $t e9 "$CT_OUT/e9fix/mir-e9fix.json" "$r" "$CT_OUT/e9fix/mir-shell.json" "$CT_OUT/e9fix/mir-e9up.json"
+grep_hits '(e9fix|shell|e9up)::' "$r" | LC_ALL=C sort -u > "$CT_OUT/e9fix/e9-fixtures.txt" || fail "e9: no fixture line"
+diff -u "$fx/e9/expected.txt" "$CT_OUT/e9fix/e9-fixtures.txt" || fail "e9 fixtures: lines differ from tools/ct-fixtures/e9/expected.txt"
+grep_hits '^e9 e9fix::neg_stub_root ' "$r" >&2 && fail "e9: a ghost stub was reported as a root"
+n=$(wc -l < "$fx/e9/expected.txt" | tr -d ' ')
+echo "ct-check: e9 fixtures $n/$n"
 
 # Selftest: every vector line of selftest.txt must report `pass`; counted per crate prefix.
 r=$CT_OUT/crypto/selftest-crypto.txt

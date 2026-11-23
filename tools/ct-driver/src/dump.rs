@@ -1,7 +1,12 @@
 //! ct-dump (TRUSTED, unverified, decision-free): the driver writes `$CT_OUT/mir-<crate>.json`, the spec's §Dump
 //! object: rustc_public values and query answers, each `serde_json::to_string`'d, plus the tables that say what an
-//! integer id denotes. Bodies: the closure from every monomorphic local fn item over every resolved callee and drop
-//! glue, in any crate. Value conditions are only "already visited?", `null` for `None`/`Err`, the spec's selections,
+//! integer id denotes. Bodies: the closure from every monomorphic local fn item and every `MonoItem::Fn` of rustc's
+//! own collection (`mono`) over every resolved callee, reified fn, used or mentioned item and drop glue, in any crate.
+//! E9's record (Task 16, FD-6): `mono` (each codegenned instance; whether it is called from outside MIR, the entry fn
+//! or an extern indicator; the items its codegen uses and its MIR mentions, the collector's own `items_of_instance`
+//! answer; and `raw`, what its vtables and constants' pointers reach with no locality filter, raw.rs), `reifies` (each `ReifyFnPointer`/`ClosureFnPointer` operand type with the instance it reifies to) and `marks`
+//! (each dumped instance's def and its ancestors: path, parent, `DefKind`, the `expn_that_defined` chain, the tool
+//! attributes); ctmir decides what any of it means. Value conditions are only "already visited?", `null` for `None`/`Err`, the spec's selections,
 //! structural matches past rustc_public visitor gaps, and the query preconditions noted inline. `dangling` re-reads
 //! the output; the file gets its final name only if no id dangles.
 
@@ -12,13 +17,18 @@ use rustc_public::mir::visit::Location;
 use rustc_public::mir::{AggregateKind, Body, MirVisitor, ProjectionElem, Rvalue, TerminatorKind, VarDebugInfo};
 use rustc_public::mir::VarDebugInfoContents;
 use rustc_public::ty::{AdtDef, AdtKind, Allocation, ConstantKind, GenericArgs, MirConst, Pattern, RigidTy, Span, Ty};
-use rustc_public::ty::{TyConst, TyConstId, TyConstKind, TyKind};
+use rustc_public::ty::{ClosureKind, TyConst, TyConstId, TyConstKind, TyKind};
 use rustc_public::visitor::{Visitable, Visitor};
 use rustc_public::{CrateDef, CrateDefType, ItemKind};
 use serde_json::Value;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::ControlFlow;
 use std::path::Path;
+use rustc_middle::mono::{CollectionMode, MonoItem};
+use rustc_middle::ty::TyCtxt;
+use rustc_public::mir::{CastKind, PointerCoercion, StatementKind};
+use rustc_public::rustc_internal::{internal, stable};
+use rustc_public::CrateItem;
 
 macro_rules! js { ($e:expr) => { serde_json::to_string(&$e).expect("serde_json::to_string") }; }
 
@@ -26,16 +36,75 @@ macro_rules! js { ($e:expr) => { serde_json::to_string(&$e).expect("serde_json::
 #[derive(Default)]
 struct Dump {
     insts: Vec<String>, calls: Vec<String>, drops: Vec<String>, tys: Vec<String>, adts: Vec<String>,
-    consts: Vec<String>, layouts: Vec<String>, allocs: Vec<String>, spans: Vec<String>,
+    consts: Vec<String>, layouts: Vec<String>, allocs: Vec<String>, spans: Vec<String>, reifies: Vec<String>,
+    order: Vec<Instance>, seen_reify: HashSet<Ty>,
     seen_inst: HashSet<Instance>, seen_call: HashSet<Ty>, seen_drop: HashSet<Ty>, seen_ty: HashSet<Ty>,
     seen_const: HashSet<TyConstId>, seen_alloc: HashSet<AllocId>, seen_span: HashSet<Span>, seen_lay: HashSet<Ty>,
     adt_fields: HashMap<Ty, Vec<Ty>>,
     inst_work: Vec<Instance>, ty_work: Vec<Ty>, alloc_work: Vec<AllocId>, lay_work: Vec<Ty>,
 }
 
-/// Dumps crate `krate` to `out/mir-<krate>.json`. On a dangling id it fails, leaving only `mir-<krate>.json.tmp`.
-pub fn dump(krate: &str, out: &Path) -> Result<(), String> {
+/// Dumps crate `krate` to `out/mir-<file>.json` (`file` is `krate`, or `<krate>-bin` for a bin). On a dangling id it
+/// fails, leaving only `mir-<file>.json.tmp`.
+pub fn dump(tcx: TyCtxt<'_>, krate: &str, file: &str, out: &Path) -> Result<(), String> {
     let mut d = Dump::default();
+    // rustc's codegen set (the query codegen reads next in this invocation), in its CGU order, each instance once.
+    let mut mono = Vec::new();
+    let mut seen_mono = HashSet::new();
+    for cgu in tcx.collect_and_partition_mono_items(()).codegen_units {
+        for (item, _) in cgu.items() {
+            if let MonoItem::Fn(i) = item {
+                if seen_mono.insert(*i) {
+                    mono.push(*i);
+                }
+            }
+        }
+    }
+    let entry = tcx.entry_fn(()).map(|(e, _)| e);
+    let mut monos = Vec::new();
+    for i in mono {
+        let s: Instance = stable(i);
+        d.inst(s);
+        // called from outside MIR: the crate's entry fn (rustc's C `main` shim calls it) or an extern indicator
+        // (`#[no_mangle]`, `#[export_name]`, ..)
+        let item = matches!(i.def, rustc_middle::ty::InstanceKind::Item(_));
+        let ext = item && (entry == Some(i.def_id()) || tcx.codegen_fn_attrs(i.def_id()).contains_extern_indicator());
+        // the collector's own edges: what codegen of `i` uses, then what its MIR mentions (fns, and the statics
+        // used; `Err` is a normalization error)
+        let (fns, ments, statics) = match tcx.items_of_instance((i, CollectionMode::UsedItems)) {
+            Ok((used, mentioned)) => {
+                let mut st = Vec::new();
+                let mut fns = |items: &[rustc_span::Spanned<MonoItem<'_>>], st: &mut Vec<rustc_public::DefId>| {
+                    let mut f = Vec::new();
+                    for u in items {
+                        match u.node {
+                            MonoItem::Fn(c) => {
+                                let c: Instance = stable(c);
+                                d.inst(c);
+                                f.push(c.def);
+                            }
+                            MonoItem::Static(def) => st.push(stable(def)),
+                            MonoItem::GlobalAsm(_) => {}
+                        }
+                    }
+                    f
+                };
+                let u = fns(used, &mut st);
+                let mt = fns(mentioned, &mut st);
+                (Some(u), Some(mt), st)
+            }
+            Err(_) => (None, None, Vec::new()),
+        };
+        // what a vtable or a constant's pointers reach, unfiltered (raw.rs)
+        let raw: Vec<_> = crate::raw::raw_edges(tcx, i).into_iter().map(|c| {
+            let c: Instance = stable(c);
+            d.inst(c);
+            c.def
+        }).collect();
+        let row = format!(r#"{{"inst":{},"entry":{},"uses":{},"mentions":{},"raw":{},"statics":{}}}"#,
+            js!(s.def), js!(ext), js!(fns), js!(ments), js!(raw), js!(statics));
+        monos.push(row);
+    }
     let mut items = Vec::new();
     for item in rustc_public::all_local_items() {
         if item.kind() != ItemKind::Fn {
@@ -49,16 +118,21 @@ pub fn dump(krate: &str, out: &Path) -> Result<(), String> {
     }
     d.run()?;
     d.layouts();
+    // every local item (generic ones too: another crate's dump may instantiate them) and every dumped instance's def
+    let defs: Vec<rustc_public::DefId> = rustc_public::all_local_items().iter().map(|i| i.def_id())
+        .chain(d.order.iter().map(|i| i.def.def_id())).collect();
+    let marks = marks(tcx, &defs);
     let mut text = format!(r#"{{"crate":{}"#, js!(krate));
     let tables = [
         ("items", &items), ("insts", &d.insts), ("calls", &d.calls), ("drops", &d.drops), ("tys", &d.tys),
         ("adts", &d.adts), ("consts", &d.consts), ("layouts", &d.layouts), ("allocs", &d.allocs), ("spans", &d.spans),
+        ("mono", &monos), ("reifies", &d.reifies), ("marks", &marks),
     ];
     for (name, rows) in tables {
         text += &format!(r#","{name}":[{}]"#, rows.join(","));
     }
     text += "}";
-    let (file, tmp) = (out.join(format!("mir-{krate}.json")), out.join(format!("mir-{krate}.json.tmp")));
+    let (file, tmp) = (out.join(format!("mir-{file}.json")), out.join(format!("mir-{file}.json.tmp")));
     std::fs::write(&tmp, &text).map_err(|e| format!("{}: {e}", tmp.display()))?;
     let v: Value = serde_json::from_str(&text).map_err(|e| format!("{}: re-read: {e}", tmp.display()))?;
     let bad = dangling(&v);
@@ -67,6 +141,50 @@ pub fn dump(krate: &str, out: &Path) -> Result<(), String> {
         return Err(format!("{}: {} dangling ids, first: {}", tmp.display(), bad.len(), first.join(", ")));
     }
     std::fs::rename(&tmp, &file).map_err(|e| format!("{}: {e}", file.display()))
+}
+
+/// One `marks` row per def in `defs` and per ancestor of one (`opt_parent` up to the crate root), first seen first: its
+/// `DefPathHash` (the def's identity across compilations), path (rustc_public's, crate-qualified), parent, `DefKind`, the expansions from
+/// `expn_that_defined` up to the root (innermost first; `mac`/`krate` null for an expansion without a macro def, e.g.
+/// a registered tool attribute), and its tool attributes (rustc_public's `all_tool_attrs`, as `items[].attrs`); both
+/// lists are null for a def of another crate (that crate's own dump has them).
+fn marks(tcx: TyCtxt<'_>, defs: &[rustc_public::DefId]) -> Vec<String> {
+    let (mut rows, mut seen) = (Vec::new(), HashSet::new());
+    for d in defs {
+        let mut cur = Some(internal(tcx, *d));
+        while let Some(did) = cur {
+            if !seen.insert(did) {
+                break;
+            }
+            let parent = tcx.opt_parent(did);
+            // `expn_that_defined` is in another crate's metadata only for some def kinds (rustc_metadata's
+            // `should_encode_expn_that_defined`), and a missing entry is an ICE: read it for local defs only.
+            let expn = did.as_local().map(|_| {
+                let (mut v, mut e) = (Vec::new(), tcx.expn_that_defined(did));
+                while e != rustc_span::ExpnId::root() {
+                    let x = e.expn_data();
+                    let (mac, mk) = match x.macro_def_id {
+                        Some(m) => (Some(tcx.def_path_str(m)), Some(tcx.crate_name(m.krate).to_string())),
+                        None => (None, None),
+                    };
+                    v.push(format!(r#"{{"kind":{},"mac":{},"krate":{}}}"#, js!(format!("{:?}", x.kind)), js!(mac), js!(mk)));
+                    e = x.parent;
+                }
+                format!("[{}]", v.join(","))
+            });
+            let sdef: rustc_public::DefId = stable(did);
+            // likewise attributes: some foreign def kinds have no `attributes` entry (an ICE), so local defs only
+            let attrs: Option<Vec<String>> = did.as_local()
+                .map(|_| CrateItem(sdef).all_tool_attrs().iter().map(|a| a.as_str().to_string()).collect());
+            let (a, b) = tcx.def_path_hash(did).0.split();
+            let (def, hash, path) = (js!(sdef), js!(format!("{:016x}{:016x}", a.as_u64(), b.as_u64())), js!(sdef.name()));
+            let (par, kind) = (js!(parent.map(|p| stable::<_>(p))), js!(format!("{:?}", tcx.def_kind(did))));
+            rows.push(format!(r#"{{"def":{def},"hash":{hash},"path":{path},"parent":{par},"kind":{kind},"expn":{},"attrs":{}}}"#,
+                expn.unwrap_or_else(|| "null".into()), js!(attrs)));
+            cur = parent;
+        }
+    }
+    rows
 }
 
 impl Dump {
@@ -87,6 +205,7 @@ impl Dump {
     fn inst(&mut self, i: Instance) {
         if self.seen_inst.insert(i) {
             self.inst_work.push(i);
+            self.order.push(i);
         }
     }
 
@@ -126,6 +245,26 @@ impl Dump {
             self.span(l.span); // `super_local_decl` passes it only as a `Location`
         }
         for blk in &b.blocks {
+            for st in &blk.statements {
+                // a fn item or closure reified to a fn pointer: the instance it becomes (`resolve_for_fn_ptr`, or the
+                // `FnOnce` instance rustc's collector takes for a closure)
+                let StatementKind::Assign(_, Rvalue::Cast(CastKind::PointerCoercion(pc), op, _)) = &st.kind else { continue };
+                if !matches!(pc, PointerCoercion::ReifyFnPointer(_) | PointerCoercion::ClosureFnPointer(_)) {
+                    continue;
+                }
+                let t = op.ty(b.locals()).map_err(|e| format!("reified operand type: {e}"))?;
+                let _ = Visitor::visit_ty(self, &t);
+                if !self.seen_reify.insert(t) {
+                    continue;
+                }
+                let r = match t.kind().rigid() {
+                    Some(RigidTy::FnDef(def, args)) => Instance::resolve_for_fn_ptr(*def, args).ok(),
+                    Some(RigidTy::Closure(def, args)) => Instance::resolve_closure(*def, args, ClosureKind::FnOnce).ok(),
+                    _ => None,
+                };
+                r.into_iter().for_each(|r| self.inst(r));
+                self.reifies.push(format!(r#"{{"fn_ty":{},"inst":{}}}"#, js!(t), js!(r.map(|r| r.def))));
+            }
             match &blk.terminator.kind {
                 TerminatorKind::Call { func, .. } => {
                     let t = func.ty(b.locals()).map_err(|e| format!("callee type: {e}"))?;
@@ -306,7 +445,7 @@ impl MirVisitor for Dump {
 /// - TyConstId: the `id` of the `{kind, id}` TyConst at payload index 1 of `Array` and `Repeat`, under the variants
 ///   `Const` (`GenericArgKind`, `TermKind`) and `Ty` (`ConstantKind`), and under `Pattern::Range`'s `start`, `end`;
 /// - AllocId: the second element of each `ptrs` pair (`ProvenanceMap`);
-/// - Span: the key `span`; InstanceDef: the keys `inst`, `resolved`, `glue`.
+/// - Span: the key `span`; InstanceDef: the keys `inst`, `resolved`, `glue` and the lists `uses`, `mentions`, `raw`.
 ///
 /// A non-number at a Ty position (`Ref`'s `BorrowKind`, `FieldsShape::Array`'s object), or a TyConst position not
 /// holding an object with a numeric `id` (`WrappingRange`'s `start`), is not a reference.
@@ -347,6 +486,7 @@ fn refs(v: &Value, r: &mut [BTreeSet<u64>; 5]) {
                     "ptrs" => x.as_array().into_iter().flatten().map(|p| (ALLOC, at(p, 1))).collect(),
                     "span" => vec![(SPAN, x.as_u64())],
                     "inst" | "resolved" | "glue" => vec![(INST, x.as_u64())],
+                    "uses" | "mentions" | "raw" => list(x).into_iter().map(|id| (INST, Some(id))).collect(),
                     _ => vec![],
                 };
                 for (table, id) in found {
