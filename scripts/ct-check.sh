@@ -32,19 +32,18 @@ cargo build --release --locked -q --manifest-path "$root/tools/ct-front/Cargo.to
     || fail "ct-front build failed"
 front_bin=$CT_TARGET_DIR/front/release/ct-front
 
-# dump <run> <crates> <encode> <cargo args..>: a fresh dump build (ct-lib.sh `shipped`) of each of the
-# comma-separated <crates> (cargo skips fresh crates, and CT_* are not cargo inputs, so clean them first), the
-# comma-separated <encode> crates with -Zalways-encode-mir; empties $CT_OUT/<run>, fails unless
-# each crate's mir-<crate>.json exists and passes ct-zarr.py.
+# dump <run> <crates> <cargo args..>: a fresh dump build (ct-lib.sh `shipped`) of each of the
+# comma-separated <crates> (cargo skips fresh crates, and CT_* are not cargo inputs, so clean them first); empties
+# $CT_OUT/<run>, fails unless each crate's mir-<crate>.json exists and passes ct-zarr.py.
 dump() {
-    run=$1 crates=$2 em=$3
-    shift 3
+    run=$1 crates=$2
+    shift 2
     td=$CT_TARGET_DIR/$run
     rm -rf "${CT_OUT:?}/$run"
     for c in $(printf '%s' "$crates" | tr ',' ' '); do
         cargo clean --release -q -p "$c" "$@" --target-dir "$td"
     done
-    shipped "$driver" "$CT_OUT/$run" "$crates" "$em" build --release --locked -q "$@" --target-dir "$td" \
+    shipped "$driver" "$CT_OUT/$run" "$crates" build --release --locked -q "$@" --target-dir "$td" \
         || fail "$run: dump build failed"
     for c in $(printf '%s' "$crates" | tr ',' ' '); do
         f=$CT_OUT/$run/mir-$c.json
@@ -69,16 +68,18 @@ fx=$root/tools/ct-fixtures
 cm=$ct/manifest.txt
 pm=$ct/manifest-parsers.txt
 st=$ct/selftest.txt
-dump fixtures ct_fixtures "" --manifest-path "$fx/Cargo.toml"
+# The shipped config's per-package copies (-Zalways-encode-mir for the translate-crate crates) cannot drift.
+shipped_check "$root/.cargo/shipped.toml" "$pm"
+dump fixtures ct_fixtures --manifest-path "$fx/Cargo.toml"
 # The shipped build: crypto's and the parsers' dumps (and every other crate of -p server's) come from it.
-dump shipped "$shipped_crates" "$(shipped_encode)" -p server
+dump shipped "$shipped_crates" -p server
 shp=$CT_OUT/shipped
 rm -rf "${CT_OUT:?}/crypto" "${CT_OUT:?}/parsers"
 mkdir -p "$CT_OUT/crypto" "$CT_OUT/parsers"
 # The negative control: RUSTFLAGS is appended after the shipped profile's rustflags (it replaces only [build] rustflags,
 # which no config here sets).
 export RUSTFLAGS='--cfg ct_negative'
-dump negative crypto "" -p crypto
+dump negative crypto -p crypto
 unset RUSTFLAGS
 # No gate here reads a clock (rule 11). The selftests are gated by exact MIR step counts: each vector's `pass` line against
 # tools/ct-driver/expected-steps.txt (`steps_diff`) and each run's total against tools/ct-driver/step-budget.txt (`budget`),
@@ -228,7 +229,7 @@ sc=$fx/semconf
 cargo test --release --locked -q --manifest-path "$sc/Cargo.toml" --target-dir "$CT_TARGET_DIR/semconf-native" > /dev/null \
     || fail "semconf: native vector run failed"
 diff -u "$sc/vectors.txt" "$CT_TARGET_DIR/semconf-native/semconf-vectors.txt" || fail "semconf: native vectors differ from vectors.txt"
-dump semconf semconf "" --manifest-path "$sc/Cargo.toml"
+dump semconf semconf --manifest-path "$sc/Cargo.toml"
 got=$CT_OUT/semconf/selftest-semconf.txt
 # A `=> panic` vector passes only when the MIR run panics (running out of fuel, 2^32 blocks per
 # activation, is a `fail`); the whole run takes well under a second (a 60 s CPU hang guard), and its steps

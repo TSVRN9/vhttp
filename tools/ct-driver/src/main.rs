@@ -1,12 +1,9 @@
 //! ct-dump (TRUSTED, unverified, decision-free; `tools/ct-driver`): the MIR dumper of the
-//! verified front end. It runs as `RUSTC_WORKSPACE_WRAPPER`. A crate named in `CT_CRATES`
-//! (comma-separated) compiles in-process under rustc_public with the flags cargo gives it (the driver adds none but
-//! the one below; the shipped build's are in `.cargo/shipped.toml`) and is dumped to
+//! verified front end. It runs as `RUSTC_WORKSPACE_WRAPPER` of the shipped build. A crate named in `CT_CRATES`
+//! (comma-separated) compiles in-process under rustc_public with exactly the flags cargo gives it (the driver adds
+//! none: every flag that shapes what is compiled or analysed is in `.cargo/shipped.toml`) and is dumped to
 //! `$CT_OUT/mir-<crate>.json` (`dump.rs`; `CT_OUT` is created if missing); every other invocation
-//! passes through to rustc unchanged. A crate named in `CT_ENCODE_MIR` (comma-separated) also gets
-//! `-Zalways-encode-mir`, so the crates compiled after it see all its bodies; ct-check.sh names the
-//! manifests' `translate-crate` crates there. The flag changes which MIR is available, never what it
-//! is. Every check, verdict and report is `ctmir::pipeline`'s, run by `tools/ct-front`.
+//! passes through to rustc unchanged. Every check, verdict and report is `ctmir::pipeline`'s, run by `tools/ct-front`.
 #![feature(rustc_private)]
 extern crate rustc_driver;
 extern crate rustc_interface;
@@ -75,7 +72,7 @@ fn die(msg: &str) -> ! {
 
 fn main() {
     // argv[1] is the real rustc (RUSTC_WORKSPACE_WRAPPER protocol), the rest its arguments.
-    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    let args: Vec<String> = std::env::args().skip(1).collect();
     if args.is_empty() {
         die("usage: ct-driver <rustc> <args..> (run as RUSTC_WORKSPACE_WRAPPER)");
     }
@@ -86,9 +83,6 @@ fn main() {
     };
     let out = PathBuf::from(std::env::var("CT_OUT").unwrap_or_else(|_| die("CT_OUT is not set")));
     std::fs::create_dir_all(&out).unwrap_or_else(|e| die(&format!("{}: {e}", out.display())));
-    if env_list("CT_ENCODE_MIR").contains(&krate) {
-        args.push("-Zalways-encode-mir".into());
-    }
     let res = run!(&args, || match dump::dump(&krate, &out) {
         Ok(()) => ControlFlow::Continue(()),
         Err(e) => ControlFlow::Break(e),

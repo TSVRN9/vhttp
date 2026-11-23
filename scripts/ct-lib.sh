@@ -118,26 +118,49 @@ ct_driver() {
     echo "$1/release"
 }
 
-# shipped_encode: the crates compiled with -Zalways-encode-mir, so the crates compiled after them see all their bodies: the
-# `translate-crate` lines of tools/ct-driver/manifest-parsers.txt (vest_lib, a registry dependency, is outside the wrapper
-# and keeps rustc's own encoding). The flag changes rmeta only: the object code is the same (lane C probe P6).
-shipped_encode() {
-    sed -nE 's/^[[:space:]]*translate-crate[[:space:]]+([^[:space:]#]+).*/\1/p' "$root/tools/ct-driver/manifest-parsers.txt" | paste -sd, -
+# shipped_check <shipped.toml> <manifest-parsers.txt>: every flag that shapes what the analysis sees is in the shipped config,
+# so its per-package copies must not drift (a package entry replaces the profile's rustflags): the package entries other
+# than verus_builtin's are exactly the manifest's `translate-crate` crates under $root/crates (a registry crate keeps rustc's
+# own encoding), each one's rustflags exactly the profile's plus
+# -Zalways-encode-mir, and verus_builtin's exactly the profile's `--cfg verus_keep_ghost` and `-Zinline-mir=no`.
+shipped_check() {
+    [ $# -eq 2 ] || fail "shipped_check: usage: shipped_check SHIPPED_TOML MANIFEST"
+    python3 -I - "$1" "$2" "$root" <<'PY' || fail "shipped_check: $1 and $2 disagree (above)"
+import os, re, sys, tomllib
+cfg, man, root = sys.argv[1], sys.argv[2], sys.argv[3]
+rel = tomllib.load(open(cfg, 'rb'))['profile']['release']
+want = {m.group(1) for m in re.finditer(r'(?m)^[ \t]*translate-crate[ \t]+([^\s#]+)', open(man).read())}
+# workspace crates only: a registry crate (vest_lib) keeps rustc's own encoding
+want = {c for c in want if os.path.isdir(os.path.join(root, 'crates', c))}
+pk = {k: v for k, v in rel.get('package', {}).items() if k != 'verus_builtin'}
+bad = []
+if set(pk) != want:
+    bad.append('%s: per-package entries %s, translate-crate crates %s' % (cfg, sorted(pk), sorted(want)))
+# verus_builtin registers its tools and features itself: it keeps only the profile's cfg and -Zinline-mir=no.
+vb = rel.get('package', {}).get('verus_builtin', {}).get('rustflags')
+if vb != [f for f in rel['rustflags'] if f in ('--cfg', 'verus_keep_ghost', '-Zinline-mir=no')]:
+    bad.append("%s: [profile.release.package.verus_builtin] rustflags are not the profile's --cfg verus_keep_ghost and -Zinline-mir=no" % cfg)
+for k, v in sorted(pk.items()):
+    if v.get('rustflags') != rel['rustflags'] + ['-Zalways-encode-mir']:
+        bad.append("%s: [profile.release.package.%s] rustflags are not the profile's plus -Zalways-encode-mir" % (cfg, k))
+for b in bad:
+    print('shipped_check: ' + b, file=sys.stderr)
+sys.exit(1 if bad else 0)
+PY
 }
 
-# shipped <driver dir> <out> <crates> <encode> <cargo subcommand> <args..>: cargo with the shipped build's configuration and
-# ct-driver as the workspace wrapper, dumping each of the comma-separated <crates> to <out>/mir-<crate>.json and compiling
-# the <encode> crates with -Zalways-encode-mir. The wrapper is named `ct-driver`, found through PATH with <driver dir> put
+# shipped <driver dir> <out> <crates> <cargo subcommand> <args..>: cargo with the shipped build's configuration and
+# ct-driver as the workspace wrapper, dumping each of the comma-separated <crates> to <out>/mir-<crate>.json. The wrapper is named `ct-driver`, found through PATH with <driver dir> put
 # first: cargo hashes the wrapper's path into every crate's -C metadata, so an absolute path would make the object code
 # (and ct-binary's digests) depend on where the driver was built. Fails unless the name resolves to <driver dir>'s binary
 # (no other ct-driver on PATH may stand in for the dumper); the resolved path goes to stderr, the build log.
 shipped() {
-    [ $# -ge 5 ] || fail "shipped: usage: shipped DRIVER_DIR OUT CRATES ENCODE SUBCOMMAND [ARGS..]"
-    sd=$1 so=$2 sc=$3 se=$4
-    shift 4
+    [ $# -ge 4 ] || fail "shipped: usage: shipped DRIVER_DIR OUT CRATES SUBCOMMAND [ARGS..]"
+    sd=$1 so=$2 sc=$3
+    shift 3
     sp=$(PATH=$sd:$PATH command -v ct-driver) || fail "shipped: no ct-driver in $sd"
     [ "$sp" = "$sd/ct-driver" ] || fail "shipped: ct-driver resolves to $sp, not $sd/ct-driver"
     echo "shipped: ct-driver is $sp" >&2
-    PATH=$sd:$PATH RUSTC_BOOTSTRAP=1 RUSTC_WORKSPACE_WRAPPER=ct-driver CT_CRATES=$sc CT_ENCODE_MIR=$se CT_OUT=$so \
+    PATH=$sd:$PATH RUSTC_BOOTSTRAP=1 RUSTC_WORKSPACE_WRAPPER=ct-driver CT_CRATES=$sc CT_OUT=$so \
         cargo --config "$root/.cargo/shipped.toml" "$@"
 }

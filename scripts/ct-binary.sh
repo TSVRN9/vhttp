@@ -47,7 +47,7 @@ sums=$(printf '%s\n' "$files" | xargs -d '\n' sha256sum) || die "sha256sum of th
 stamp=$(printf '%s\n' "$sums" | sha256sum)
 [ "$(cat "$T/ct-binary.stamp" 2>/dev/null || true)" = "$stamp" ] || rm -rf "$T"
 drv=$(ct_driver "$T/driver") || exit 1
-shipped "$drv" "$T/mir" "$shipped_crates" "$(shipped_encode)" build --release --locked -q -p server --target-dir "$T" \
+shipped "$drv" "$T/mir" "$shipped_crates" build --release --locked -q -p server --target-dir "$T" \
     || die "the shipped build failed"
 printf '%s\n' "$stamp" > "$T/ct-binary.stamp"
 # rlib_of CRATE: the one rlib the build wrote for workspace crate CRATE (-p server leaves them in deps/; the stamp wipes
