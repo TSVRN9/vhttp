@@ -48,7 +48,7 @@ than the RFC, or one the RFC does not require.
   - `flight_kx_allowed_err` allows a zero-secret rejection only as `rfc_dh_zero_abort(SECP256R1, z)`, which is false.
     So any secp256r1 rejection of a valid secret fails `flight_kx`'s acceptance ensures.
   - Mutant SC4-V2 shows this: it re-adds a check that rejects a secret whose first and last octets are zero, and the
-    proof of `flight_kx` fails at its postcondition naming `flight_kx_allowed_err`.
+    proof of `flight_kx` fails at its ensures, at the mutant's exit (the Err clause is `flight_kx_allowed_err`).
   - `lemma_flight_kx_allowed_err_rejects` (mutant SC4-V1) shows the clause is not vacuous, with concrete accepted and
     refused cases.
 - **Behaviour.** The zero check is gone from `spec_flight`, `lemma_flight_kx_err`, `lemma_flight_sig_err`,
