@@ -4,14 +4,14 @@ Status: fixed for h3 in phase 9b3 Task 4b (the commit that adds this file). The 
 crate.
 
 - **Defect**: several h3 proofs verified only on the path Z3 happened to take. Any edit that changed the SMT query's
-  shape (not its meaning) sent them past `--rlimit 4` or far up toward it. The trigger was 9b3 Task 4 (05adcf1), which
+  shape (not its meaning) sent them past `--rlimit 4` or far up toward it. The trigger was 9b3 Task 4 (170a39b), which
   rewrote `build_headers` and removed h3's last `Vec::extend_from_slice` call. vstd's `extend_from_slice` spec was the
   only reachable item that put `View::view` before `Seq::new` and `array_view` in the crate's declaration order. Without
   it, every h3 module's SMT prelude lists the same declarations and axioms in a different order. The content is
   identical; only the order changes. To reproduce: run `cargo verus focus -- --rlimit 4 --verify-only-module
-  qpack::field_section --log smt --log-dir DIR` in crates/h3 at 12ec841 (before) and at 05adcf1 with
+  qpack::field_section --log smt --log-dir DIR` in crates/h3 at 71994e6 (before) and at 170a39b with
   `smt_order_anchor` deleted (after), then diff `DIR/qpack__field_section.smt2`: only moved lines differ. The table is
-  `scripts/quick.sh h3` (one crate run, seed 0) at 12ec841 and at 05adcf1 without the anchor:
+  `scripts/quick.sh h3` (one crate run, seed 0) at 71994e6 and at 170a39b without the anchor:
 
   | fn | before | after the reorder |
   |---|---:|---:|
@@ -72,8 +72,8 @@ crate.
      (`by (compute_only)` over `code_inv_upto(256)`, then `lemma_code_inv_upto`; at most 1.14M), not searched. Splitting
      the table into halves did not help (the upper half walks past the lower half's branches: 9.6M-12M). No ensures was
      weakened. Caught by `rlimit-seeds.sh h3 5`.
-  9. Scaffold FD-8 (Task 18, phase-sc, 79c88b6..abf37d7): the first crypto 5-seed sweep found three fns failing on
-     main 9361a13, none listed anywhere (closed row `mem-gcm-tag` said `gcm_tag_exec` was under 8M):
+  9. Scaffold FD-8 (Task 18, phase-sc, 98dc6cc..1daf85b): the first crypto 5-seed sweep found three fns failing on
+     main 71f5c09, none listed anywhere (closed row `mem-gcm-tag` said `gcm_tag_exec` was under 8M):
      `p256::scalar_mult_ct` (FAIL under seed 1, 12,832,856), `gcm::gcm_tag_exec` (11,714,254, seed 4) and
      `ecdsa::serialize_ecdsa_der` (8,253,186, seed 3); crypto had only ever been measured on seed 0. In ctcore,
      `wb_bb1` drifted from 4.85M to 6.87M after an unrelated split in its module, and `sanity_index_emits_idx` moved
@@ -81,7 +81,7 @@ crate.
      `scalar_mult_ct` to 989,743, `gcm_tag_exec` to 3,902,671, `serialize_ecdsa_der` to 683,775 (specs hidden, per-step
      lemmas), `wb_bb1` to 222,208 (`wb_bb1_stmt`); round 3 split `mont::mont_step` (7,652,653, seed 1) to 3,634,111.
      Caught by `rlimit-seeds.sh crypto 5` and `ctcore 5`, run from scratch copies because phase-sc had no seed gate.
-  10. Scaffold Task 4 Step 0 (phase-sc-t4, removing crypto's `global`; merged into phase-sc at 2a51205): with no proof
+  10. Scaffold Task 4 Step 0 (phase-sc-t4, removing crypto's `global`; merged into phase-sc at 6d7185c): with no proof
      edit, `mont::mont_mul` drifted to 8.04M (seed 3), ctmir `pipeline::insert_sorted` failed seeds 2 and 4,
      `json_inj::lemma_ftail` reached 7.85M and `policy::parse_manifests` 7.68M; the global also reached tls, where
      `client_hello::theorem_ch_fields_canonical` failed seed 2 (9.46M) and `server::lemma_drain_events` (7.48M),
@@ -89,19 +89,19 @@ crate.
      (tls max 5.05M with the global put back in a scratch copy). `hkdf_expand` took 15.7M until
      `hide(spec_hmac_sha256)`. Fixes at the source (`lemma_mont_rows`, an explicit last step, `hide(fitem)`, own
      provers, `lemma_ch_after_sid`/`lemma_ch_join`, `build_flight` split into `flight_kx`/`flight_tail` 5.60M).
-     The merge into phase-sc (2a51205) put Task 4's width-free ctmir context under H-B's accessors, a combination
+     The merge into phase-sc (6d7185c) put Task 4's width-free ctmir context under H-B's accessors, a combination
      neither branch had swept: with no edit to them, `sem_sanity::fact_call_order` reached 11,031,733 under seed 4
      (1.8M-2.5M on seeds 0-3), `sim_run::lemma_run_from_jump` 7,426,370 under seed 0 (0.6M-1.7M on the others) and
-     `sem_sanity::tiny_const` 6,313,715 under seed 4. Fixes (8553f3b): `fact_call_order`'s argument and destination
+     `sem_sanity::tiny_const` 6,313,715 under seed 4. Fixes (1396097): `fact_call_order`'s argument and destination
      steps moved to `order_call_args` and `order_call_dest` (max 1.16M), `lemma_run_from_jump` spun off (max 0.92M; pinned, not fixed at the source),
      `tiny_const` split by width (`tiny_const_wide` max 3.67M). The merge kept H-B's `lemma_ops_prefix` split (below)
      and dropped Task 4's `lemma_ops_good_extend`, which fixed the same failure.
-  11. Scaffold CT-H H-B round 0 (phase-sc-hb, 4f94044, a proof-only accessor refactor in ctcore and ctmir): unrelated
+  11. Scaffold CT-H H-B round 0 (phase-sc-hb, 62beffe, a proof-only accessor refactor in ctcore and ctmir): unrelated
      edits made `x_wt_args`' loop invariant unknown (fixed by `spinoff_prover`) and `nav`'s ensures unknown after a
      `base_v` edit (one assert); `sim_run::lemma_call_leaf` rose 33% from a literal no-op edit; and
      `sim_op::lemma_ops_prefix` already failed on phase-sc's base at 12,000,000 under seed 2 (split, 4.0M; Task 4 Step 0
      fixed the same failure independently on its branch, 1.28M).
-  12. Scaffold CT-H H-B fix round 1 (488b4ac, 8a07a8e): adding `callee_frame` to ctcore `sem.rs` sent the untouched
+  12. Scaffold CT-H H-B fix round 1 (2a305c5, e21caa7): adding `callee_frame` to ctcore `sem.rs` sent the untouched
      `sanity_index_emits_idx` from 4.65M to 7.87M (its statement step split out: 0.29M + 2.53M); I2's comment and
      `callee_frame` edits sent `lemma_run_from_jump` from 3.54M to 6.05M and `lemma_drop_facts` from 3.79M to 5.78M
      (back to 2.32M and 2.79M). In isolated per-fn runs `lemma_call_leaf` reached 8.54M and `lemma_drop_glue` 9.31M;
@@ -132,7 +132,7 @@ crate.
     `rfc_decode_field_section`, `spec_prefix_int_bytes`, `rfc_req`, `rfc_headers`, `ctrl_preamble`, `goaway_frames`,
     `spec_frame_bytes`, `spec_varint`, `rfc_control`, ...). The profile of `send_response` showed why: 72% of its
     quantifier instantiations were vstd's `array_index` and `Seq::new` index axioms, reached through the control
-    stream's serialization specs, which it never needs to unfold. To reproduce: at 4bf5976 with `smt_order_anchor`
+    stream's serialization specs, which it never needs to unfold. To reproduce: at a76cacb with `smt_order_anchor`
     deleted, run `cargo verus focus -- --rlimit 4 --verify-only-module conn --verify-function H3Conn::send_response
     --profile --smt-option smt.random_seed=0` in crates/h3 (the top two quantifiers are vstd array.rs:57 and
     seq.rs:1403).
@@ -176,7 +176,7 @@ crate.
     log", "rlimit-seeds: identical runs (the seed had no effect)", each after "rlimit-seeds: unchanged fixture passes";
     and "rlimit-seeds.sh: verus exits non-zero under seed 2 only" (the script with a stub `cargo`), after
     "rlimit-seeds.sh (stub cargo)".
-  - The h3 sweep: before this commit (05adcf1/4bf5976 sources, anchor in place) `scripts/rlimit-seeds.sh h3 5` failed
+  - The h3 sweep: before this commit (170a39b/a76cacb sources, anchor in place) `scripts/rlimit-seeds.sh h3 5` failed
     on the 10 fns above; after it, `rlimit-seeds: h3 5 seeds ok`, with the per-fn maxima in the table below.
 
   | fn | max over seeds 0-4 before, anchor in | before, no anchor | after (no anchor) |

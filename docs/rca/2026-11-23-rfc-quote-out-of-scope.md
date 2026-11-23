@@ -6,7 +6,7 @@ an acceptance clause.
 
 ## Defect
 
-- Since 5ab2ff9 (2026-10-28, phase 4b), `tls::flight` checked the ECDHE result for the all-zero value and returned
+- Since f416f3e (2026-10-28, phase 4b), `tls::flight` checked the ECDHE result for the all-zero value and returned
   illegal_parameter:
   - `spec_flight` had a `z == zeros32()` branch;
   - `lemma_flight_kx_err` had the matching conjunct;

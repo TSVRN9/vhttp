@@ -22,10 +22,10 @@ hid the gates after it.
 - Print-only timings (`Instant` in rsa, p256, ecdsa, gcm, ctmir tests) carried no verdict but looked like benchmarks a gate
   could grow out of.
 - Incident, 2026-11-23, the masking. On phase-sc, ct-check never got past its 150 s bound under load, and quick.sh and
-  verify.sh run the `declassify` gate after ct-check, so declassify did not run at FD-8's close. FD-8 round 2 (7459197's
+  verify.sh run the `declassify` gate after ct-check, so declassify did not run at FD-8's close. FD-8 round 2 (4fd4757's
   line) moved `aes128_gcm_open#1` in gcm.rs from line 811 to 894 without updating TRUSTED.md's row; Task 18 was closed with
   "ct-check re-run owed", so the result of the masked gate was never seen. The stale row reached phase-sc and was found only
-  when GT-1's own quick.sh run got past ct-check and failed at declassify; fixed in 44c4d81. The defect itself is C2 (a stale
+  when GT-1's own quick.sh run got past ct-check and failed at declassify; fixed in 413811b. The defect itself is C2 (a stale
   line reference), which the declassify gate catches once it runs.
 
 ## Escape
