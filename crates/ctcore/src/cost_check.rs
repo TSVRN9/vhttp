@@ -2380,6 +2380,7 @@ pub fn term_charge(p: &Program, t: &Term, sums: &Vec<Option<Poly>>) -> (r: Optio
                     if r is Some {
                         let ch = r.unwrap();
                         assert forall|fr: Frame| #[trigger] charge_covers(*p, *t, sums@, ch, fr) by {
+                            lemma_cost_to_vec(fr, op_vals(fr, args@));
                             assert(poly_val(fr, ch) >= elems(fr, nth(op_vals(fr, args@), 0)).len());
                         }
                     }
@@ -2392,6 +2393,7 @@ pub fn term_charge(p: &Program, t: &Term, sums: &Vec<Option<Poly>>) -> (r: Optio
                     if r is Some {
                         let ch = r.unwrap();
                         assert forall|fr: Frame| #[trigger] charge_covers(*p, *t, sums@, ch, fr) by {
+                            lemma_cost_extend(fr, op_vals(fr, args@));
                             assert(poly_val(fr, ch) >= elems(fr, nth(op_vals(fr, args@), 1)).len());
                         }
                     }

@@ -509,62 +509,204 @@ pub open spec fn grow(fr: Frame, m: Val, xs: Seq<Val>) -> Option<Frame> {
     }
 }
 
-/// The intrinsic's effect on the frame, its result value and its own events.
+/// The intrinsic's effect on the frame, its result value and its own events. Each arm is its own closed spec (`eff_*`)
+/// with its definition as the ensures of `lemma_eff_*`: a proof unfolds only the arms it uses, by calling their lemmas,
+/// and no other module's SMT context holds an arm's definition. A new intrinsic adds one arm here and its own pair.
 pub open spec fn intr_eff(k: Intrinsic, fr: Frame, vs: Seq<Val>) -> Option<(Frame, Val, Seq<Event>)> {
-    let (a0, a1, a2) = (nth(vs, 0), nth(vs, 1), nth(vs, 2));
     match k {
-        Intrinsic::Declassify => Some((fr, a0, seq![Event::Declass(a0)])),
-        Intrinsic::GhostUnit => Some((fr, Val::Unit, seq![])),
-        Intrinsic::VecNew => Some((fr, Val::Arr(seq![]), seq![])),
-        Intrinsic::VecWithCapacity => Some((fr, Val::Arr(seq![]), seq![Event::Alloc(as_int(a0))])),
-        Intrinsic::VecPush => match grow(fr, a0, seq![a1]) {
-            Some(f) => Some((f, Val::Unit, seq![])),
-            None => None,
-        },
-        Intrinsic::VecExtendFromSlice => match grow(fr, a0, elems(fr, a1)) {
-            Some(f) => Some((f, Val::Unit, seq![])),
-            None => None,
-        },
-        Intrinsic::VecAsSlice | Intrinsic::ArrayAsSlice => Some((fr, a0, seq![])),
-        Intrinsic::VecLen => Some((fr, Val::Int(elems(fr, a0).len() as u128), seq![])),
-        Intrinsic::VecSet => {
-            let i = as_int(a1);
-            let f = match a0 {
-                Val::Mut(l) => write_loc(fr, Loc { root: l.root, path: l.path.push(PE::Index(i as nat)) }, a2),
-                _ => fr,
-            };
-            Some((f, Val::Unit, seq![Event::Idx(i)]))
-        },
-        Intrinsic::VecIndex => {
-            let i = as_int(a1);
-            Some((fr, Val::Shr(Box::new(nth(elems(fr, a0), i as nat))), seq![Event::Idx(i)]))
-        },
-        Intrinsic::SliceSubrange => {
-            let s = elems(fr, a0);
-            let (lo, hi) = (as_int(a1), as_int(a2));
-            let h = if (hi as nat) < s.len() { hi as int } else { s.len() as int };
-            let l = if (lo as int) < h { lo as int } else { h };
-            Some((fr, Val::Shr(Box::new(Val::Arr(s.subrange(l, h)))), seq![Event::Range(lo, hi)]))
-        },
-        Intrinsic::SliceToVec => {
-            let s = elems(fr, a0);
-            if s.len() > USIZE_MAX { None } else { Some((fr, Val::Arr(s), seq![])) }
-        },
-        Intrinsic::Wrapping(op, ty) => {
-            let (a, b) = (as_int(a0), as_int(a1));
-            Some((fr, Val::Int(binop(op, ty, a, b)), op_ev(op, a, b)))
-        },
+        Intrinsic::Declassify => eff_declassify(fr, vs),
+        Intrinsic::GhostUnit => eff_ghost_unit(fr, vs),
+        Intrinsic::VecNew => eff_vec_new(fr, vs),
+        Intrinsic::VecWithCapacity => eff_with_capacity(fr, vs),
+        Intrinsic::VecPush => eff_push(fr, vs),
+        Intrinsic::VecExtendFromSlice => eff_extend(fr, vs),
+        Intrinsic::VecAsSlice | Intrinsic::ArrayAsSlice => eff_as_slice(fr, vs),
+        Intrinsic::VecLen => eff_vec_len(fr, vs),
+        Intrinsic::VecSet => eff_vec_set(fr, vs),
+        Intrinsic::VecIndex => eff_vec_index(fr, vs),
+        Intrinsic::SliceSubrange => eff_subrange(fr, vs),
+        Intrinsic::SliceToVec => eff_to_vec(fr, vs),
+        Intrinsic::Wrapping(op, ty) => eff_wrapping(op, ty, fr, vs),
     }
 }
 
-/// Steps beyond the terminator's 1.
+pub closed spec fn eff_declassify(fr: Frame, vs: Seq<Val>) -> Option<(Frame, Val, Seq<Event>)> { Some((fr, nth(vs, 0), seq![Event::Declass(nth(vs, 0))])) }
+
+pub proof fn lemma_eff_declassify(fr: Frame, vs: Seq<Val>)
+    ensures eff_declassify(fr, vs) == Some((fr, nth(vs, 0), seq![Event::Declass(nth(vs, 0))])),
+{
+}
+
+pub closed spec fn eff_ghost_unit(fr: Frame, vs: Seq<Val>) -> Option<(Frame, Val, Seq<Event>)> { Some((fr, Val::Unit, seq![])) }
+
+pub proof fn lemma_eff_ghost_unit(fr: Frame, vs: Seq<Val>)
+    ensures eff_ghost_unit(fr, vs) == Some((fr, Val::Unit, seq![])),
+{
+}
+
+pub closed spec fn eff_vec_new(fr: Frame, vs: Seq<Val>) -> Option<(Frame, Val, Seq<Event>)> { Some((fr, Val::Arr(seq![]), seq![])) }
+
+pub proof fn lemma_eff_vec_new(fr: Frame, vs: Seq<Val>)
+    ensures eff_vec_new(fr, vs) == Some((fr, Val::Arr(seq![]), seq![])),
+{
+}
+
+pub closed spec fn eff_with_capacity(fr: Frame, vs: Seq<Val>) -> Option<(Frame, Val, Seq<Event>)> { Some((fr, Val::Arr(seq![]), seq![Event::Alloc(as_int(nth(vs, 0)))])) }
+
+pub proof fn lemma_eff_with_capacity(fr: Frame, vs: Seq<Val>)
+    ensures eff_with_capacity(fr, vs) == Some((fr, Val::Arr(seq![]), seq![Event::Alloc(as_int(nth(vs, 0)))])),
+{
+}
+
+pub closed spec fn eff_push(fr: Frame, vs: Seq<Val>) -> Option<(Frame, Val, Seq<Event>)> {
+    match grow(fr, nth(vs, 0), seq![nth(vs, 1)]) {
+        Some(f) => Some((f, Val::Unit, seq![])),
+        None => None,
+    }
+}
+
+pub proof fn lemma_eff_push(fr: Frame, vs: Seq<Val>)
+    ensures eff_push(fr, vs) == ({
+        match grow(fr, nth(vs, 0), seq![nth(vs, 1)]) {
+            Some(f) => Some((f, Val::Unit, seq![])),
+            None => None,
+        }
+    }),
+{
+}
+
+pub closed spec fn eff_extend(fr: Frame, vs: Seq<Val>) -> Option<(Frame, Val, Seq<Event>)> {
+    match grow(fr, nth(vs, 0), elems(fr, nth(vs, 1))) {
+        Some(f) => Some((f, Val::Unit, seq![])),
+        None => None,
+    }
+}
+
+pub proof fn lemma_eff_extend(fr: Frame, vs: Seq<Val>)
+    ensures eff_extend(fr, vs) == ({
+        match grow(fr, nth(vs, 0), elems(fr, nth(vs, 1))) {
+            Some(f) => Some((f, Val::Unit, seq![])),
+            None => None,
+        }
+    }),
+{
+}
+
+pub closed spec fn eff_as_slice(fr: Frame, vs: Seq<Val>) -> Option<(Frame, Val, Seq<Event>)> { Some((fr, nth(vs, 0), seq![])) }
+
+pub proof fn lemma_eff_as_slice(fr: Frame, vs: Seq<Val>)
+    ensures eff_as_slice(fr, vs) == Some((fr, nth(vs, 0), seq![])),
+{
+}
+
+pub closed spec fn eff_vec_len(fr: Frame, vs: Seq<Val>) -> Option<(Frame, Val, Seq<Event>)> { Some((fr, Val::Int(elems(fr, nth(vs, 0)).len() as u128), seq![])) }
+
+pub proof fn lemma_eff_vec_len(fr: Frame, vs: Seq<Val>)
+    ensures eff_vec_len(fr, vs) == Some((fr, Val::Int(elems(fr, nth(vs, 0)).len() as u128), seq![])),
+{
+}
+
+pub closed spec fn eff_vec_set(fr: Frame, vs: Seq<Val>) -> Option<(Frame, Val, Seq<Event>)> {
+    let i = as_int(nth(vs, 1));
+    let f = match nth(vs, 0) {
+        Val::Mut(l) => write_loc(fr, Loc { root: l.root, path: l.path.push(PE::Index(i as nat)) }, nth(vs, 2)),
+        _ => fr,
+    };
+    Some((f, Val::Unit, seq![Event::Idx(i)]))
+}
+
+pub proof fn lemma_eff_vec_set(fr: Frame, vs: Seq<Val>)
+    ensures eff_vec_set(fr, vs) == ({
+        let i = as_int(nth(vs, 1));
+        let f = match nth(vs, 0) {
+            Val::Mut(l) => write_loc(fr, Loc { root: l.root, path: l.path.push(PE::Index(i as nat)) }, nth(vs, 2)),
+            _ => fr,
+        };
+        Some((f, Val::Unit, seq![Event::Idx(i)]))
+    }),
+{
+}
+
+pub closed spec fn eff_vec_index(fr: Frame, vs: Seq<Val>) -> Option<(Frame, Val, Seq<Event>)> {
+    let i = as_int(nth(vs, 1));
+    Some((fr, Val::Shr(Box::new(nth(elems(fr, nth(vs, 0)), i as nat))), seq![Event::Idx(i)]))
+}
+
+pub proof fn lemma_eff_vec_index(fr: Frame, vs: Seq<Val>)
+    ensures eff_vec_index(fr, vs) == ({
+        let i = as_int(nth(vs, 1));
+        Some((fr, Val::Shr(Box::new(nth(elems(fr, nth(vs, 0)), i as nat))), seq![Event::Idx(i)]))
+    }),
+{
+}
+
+pub closed spec fn eff_subrange(fr: Frame, vs: Seq<Val>) -> Option<(Frame, Val, Seq<Event>)> {
+    let s = elems(fr, nth(vs, 0));
+    let (lo, hi) = (as_int(nth(vs, 1)), as_int(nth(vs, 2)));
+    let h = if (hi as nat) < s.len() { hi as int } else { s.len() as int };
+    let l = if (lo as int) < h { lo as int } else { h };
+    Some((fr, Val::Shr(Box::new(Val::Arr(s.subrange(l, h)))), seq![Event::Range(lo, hi)]))
+}
+
+pub proof fn lemma_eff_subrange(fr: Frame, vs: Seq<Val>)
+    ensures eff_subrange(fr, vs) == ({
+        let s = elems(fr, nth(vs, 0));
+        let (lo, hi) = (as_int(nth(vs, 1)), as_int(nth(vs, 2)));
+        let h = if (hi as nat) < s.len() { hi as int } else { s.len() as int };
+        let l = if (lo as int) < h { lo as int } else { h };
+        Some((fr, Val::Shr(Box::new(Val::Arr(s.subrange(l, h)))), seq![Event::Range(lo, hi)]))
+    }),
+{
+}
+
+pub closed spec fn eff_to_vec(fr: Frame, vs: Seq<Val>) -> Option<(Frame, Val, Seq<Event>)> {
+    let s = elems(fr, nth(vs, 0));
+    if s.len() > USIZE_MAX { None } else { Some((fr, Val::Arr(s), seq![])) }
+}
+
+pub proof fn lemma_eff_to_vec(fr: Frame, vs: Seq<Val>)
+    ensures eff_to_vec(fr, vs) == ({
+        let s = elems(fr, nth(vs, 0));
+        if s.len() > USIZE_MAX { None } else { Some((fr, Val::Arr(s), seq![])) }
+    }),
+{
+}
+
+pub closed spec fn eff_wrapping(op: BinOp, ty: IntTy, fr: Frame, vs: Seq<Val>) -> Option<(Frame, Val, Seq<Event>)> {
+    let (a, b) = (as_int(nth(vs, 0)), as_int(nth(vs, 1)));
+    Some((fr, Val::Int(binop(op, ty, a, b)), op_ev(op, a, b)))
+}
+
+pub proof fn lemma_eff_wrapping(op: BinOp, ty: IntTy, fr: Frame, vs: Seq<Val>)
+    ensures eff_wrapping(op, ty, fr, vs) == ({
+        let (a, b) = (as_int(nth(vs, 0)), as_int(nth(vs, 1)));
+        Some((fr, Val::Int(binop(op, ty, a, b)), op_ev(op, a, b)))
+    }),
+{
+}
+
+/// Steps beyond the terminator's 1. Each non-zero arm is its own closed spec (`cost_*`, unfolded by `lemma_cost_*`).
 pub open spec fn intr_cost(k: Intrinsic, fr: Frame, args: Seq<Operand>) -> nat {
     let vs = op_vals(fr, args);
     match k {
-        Intrinsic::VecExtendFromSlice => elems(fr, nth(vs, 1)).len(),
-        Intrinsic::SliceToVec => elems(fr, nth(vs, 0)).len(),
+        Intrinsic::VecExtendFromSlice => cost_extend(fr, vs),
+        Intrinsic::SliceToVec => cost_to_vec(fr, vs),
         _ => 0,
     }
+}
+
+pub closed spec fn cost_extend(fr: Frame, vs: Seq<Val>) -> nat { elems(fr, nth(vs, 1)).len() }
+
+pub proof fn lemma_cost_extend(fr: Frame, vs: Seq<Val>)
+    ensures cost_extend(fr, vs) == elems(fr, nth(vs, 1)).len(),
+{
+}
+
+pub closed spec fn cost_to_vec(fr: Frame, vs: Seq<Val>) -> nat { elems(fr, nth(vs, 0)).len() }
+
+pub proof fn lemma_cost_to_vec(fr: Frame, vs: Seq<Val>)
+    ensures cost_to_vec(fr, vs) == elems(fr, nth(vs, 0)).len(),
+{
 }
 
 /// Events: the args', then the intrinsic's, then the dst place's.

@@ -515,8 +515,9 @@ proof fn lemma_intr_read_len_ok(k: Intrinsic, fr: Frame, vs: Seq<Val>)
     lemma_elems_len_ok(fr, nth(vs, 0));
     let s = elems(fr, nth(vs, 0));
     match k {
-        Intrinsic::VecIndex => lemma_nth_len_ok(s, as_int(nth(vs, 1)) as nat),
+        Intrinsic::VecIndex => { lemma_eff_vec_index(fr, vs); lemma_nth_len_ok(s, as_int(nth(vs, 1)) as nat) },
         Intrinsic::SliceSubrange => {
+            lemma_eff_subrange(fr, vs);
             let (lo, hi) = (as_int(nth(vs, 1)), as_int(nth(vs, 2)));
             let h = if (hi as nat) < s.len() { hi as int } else { s.len() as int };
             let l = if (lo as int) < h { lo as int } else { h };
@@ -526,7 +527,7 @@ proof fn lemma_intr_read_len_ok(k: Intrinsic, fr: Frame, vs: Seq<Val>)
             assert(len_ok(Val::Arr(a)));
             assert(len_ok(Val::Shr(Box::new(Val::Arr(a)))));
         },
-        _ => {},
+        _ => lemma_eff_to_vec(fr, vs),
     }
 }
 
@@ -539,24 +540,35 @@ proof fn lemma_intr_eff_len_ok(k: Intrinsic, fr: Frame, vs: Seq<Val>)
     lemma_nth_len_ok(vs, 2);
     let (a0, a1, a2) = (nth(vs, 0), nth(vs, 1), nth(vs, 2));
     match k {
+        Intrinsic::Declassify => lemma_eff_declassify(fr, vs),
+        Intrinsic::GhostUnit => lemma_eff_ghost_unit(fr, vs),
+        Intrinsic::VecAsSlice | Intrinsic::ArrayAsSlice => lemma_eff_as_slice(fr, vs),
+        Intrinsic::VecLen => lemma_eff_vec_len(fr, vs),
+        Intrinsic::Wrapping(op, ty) => lemma_eff_wrapping(op, ty, fr, vs),
         Intrinsic::VecNew | Intrinsic::VecWithCapacity => {
+            lemma_eff_vec_new(fr, vs);
+            lemma_eff_with_capacity(fr, vs);
             let e = Seq::<Val>::empty();
             assert forall|i: int| 0 <= i < e.len() implies len_ok(#[trigger] e[i]) by {}
         },
         Intrinsic::VecPush => {
+            lemma_eff_push(fr, vs);
             let xs = seq![a1];
             assert forall|i: int| 0 <= i < xs.len() implies len_ok(#[trigger] xs[i]) by {}
             lemma_grow_len_ok(fr, a0, xs);
         },
         Intrinsic::VecExtendFromSlice => {
+            lemma_eff_extend(fr, vs);
             lemma_elems_len_ok(fr, a1);
             lemma_grow_len_ok(fr, a0, elems(fr, a1));
         },
-        Intrinsic::VecSet => if let Val::Mut(l) = a0 {
-            lemma_write_loc_len_ok(fr, Loc { root: l.root, path: l.path.push(PE::Index(as_int(a1) as nat)) }, a2);
+        Intrinsic::VecSet => {
+            lemma_eff_vec_set(fr, vs);
+            if let Val::Mut(l) = a0 {
+                lemma_write_loc_len_ok(fr, Loc { root: l.root, path: l.path.push(PE::Index(as_int(a1) as nat)) }, a2);
+            }
         },
         Intrinsic::VecIndex | Intrinsic::SliceSubrange | Intrinsic::SliceToVec => lemma_intr_read_len_ok(k, fr, vs),
-        _ => {},
     }
 }
 

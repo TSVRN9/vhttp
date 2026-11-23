@@ -70,6 +70,8 @@ pub proof fn lemma_run_from_jump(p: c::Program, f: nat, bb: nat, fc: Frame, fuel
         }
     }),
 {
+    hide(ctcore::sem::exec_intr);
+    hide(ctcore::sem::call_enter);
     let blk = p.fns@[f as int].blocks@[bb as int];
     let (f1, t1) = ctcore::sem::exec_stmts(blk.stmts@, 0, fc);
     assert(t1 + Seq::<Event>::empty() == t1);

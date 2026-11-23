@@ -1062,16 +1062,19 @@ pub proof fn lemma_plc_intr_write(p: Program, ls: Seq<FnLab>, f: nat, fr: Frame,
     lemma_arg_val(p, ls, f, fr, args, 1);
     match k {
         Intrinsic::VecPush => {
+            lemma_eff_push(fr, vs);
             assert(no_mut(nth(vs, 1)));
             let xs = seq![nth(vs, 1)];
             assert forall|i: int| 0 <= i < xs.len() implies no_mut(#[trigger] xs[i]) by {}
             lemma_plc_grow(p, ls, f, fr, nth(vs, 0), xs);
         },
         Intrinsic::VecExtendFromSlice => {
+            lemma_eff_extend(fr, vs);
             lemma_elems_no_mut(p, ls, f, fr, nth(vs, 1));
             lemma_plc_grow(p, ls, f, fr, nth(vs, 0), elems(fr, nth(vs, 1)));
         },
         _ => {
+            lemma_eff_vec_set(fr, vs);
             lemma_arg_val(p, ls, f, fr, args, 2);
             assert(no_mut(nth(vs, 2)));
             if let Val::Mut(m) = nth(vs, 0) {
@@ -1093,14 +1096,19 @@ pub proof fn lemma_plc_intr_val(p: Program, ls: Seq<FnLab>, f: nat, fr: Frame, k
     if args.len() > 0 { lemma_arg_val(p, ls, f, fr, args, 0); }
     match k {
         Intrinsic::Declassify | Intrinsic::VecAsSlice | Intrinsic::ArrayAsSlice => {
+            lemma_eff_declassify(fr, vs);
+            lemma_eff_as_slice(fr, vs);
             assert(no_mut(nth(vs, 0)));
             assert(intr_eff(k, fr, vs) matches Some((g, r, _)) ==> g == fr && no_mut(r));
         },
         Intrinsic::VecNew | Intrinsic::VecWithCapacity => {
+            lemma_eff_vec_new(fr, vs);
+            lemma_eff_with_capacity(fr, vs);
             let e = Seq::<Val>::empty();
             assert forall|i: int| 0 <= i < e.len() implies no_mut(#[trigger] e[i]) by {}
         },
         Intrinsic::VecIndex => {
+            lemma_eff_vec_index(fr, vs);
             lemma_elems_no_mut(p, ls, f, fr, nth(vs, 0));
             let i = as_int(nth(vs, 1)) as nat;
             if i < elems(fr, nth(vs, 0)).len() { assert(no_mut(elems(fr, nth(vs, 0))[i as int])); }
@@ -1108,6 +1116,7 @@ pub proof fn lemma_plc_intr_val(p: Program, ls: Seq<FnLab>, f: nat, fr: Frame, k
             assert(intr_eff(k, fr, vs) matches Some((g, r, _)) ==> g == fr && no_mut(r));
         },
         Intrinsic::SliceSubrange => {
+            lemma_eff_subrange(fr, vs);
             lemma_elems_no_mut(p, ls, f, fr, nth(vs, 0));
             let s = elems(fr, nth(vs, 0));
             let (lo, hi) = (as_int(nth(vs, 1)), as_int(nth(vs, 2)));
@@ -1120,9 +1129,13 @@ pub proof fn lemma_plc_intr_val(p: Program, ls: Seq<FnLab>, f: nat, fr: Frame, k
             assert(intr_eff(k, fr, vs) == Some((fr, Val::Shr(Box::new(Val::Arr(a))), seq![Event::Range(lo, hi)])));
         },
         Intrinsic::SliceToVec => {
+            lemma_eff_to_vec(fr, vs);
             lemma_elems_no_mut(p, ls, f, fr, nth(vs, 0));
             assert(intr_eff(k, fr, vs) matches Some((g, r, _)) ==> g == fr && no_mut(r));
         },
+        Intrinsic::GhostUnit => lemma_eff_ghost_unit(fr, vs),
+        Intrinsic::VecLen => lemma_eff_vec_len(fr, vs),
+        Intrinsic::Wrapping(op, ty) => lemma_eff_wrapping(op, ty, fr, vs),
         _ => {},
     }
     assert(intr_eff(k, fr, vs) matches Some((g, r, _)) ==> g == fr && no_mut(r));

@@ -221,13 +221,25 @@ pub proof fn sanity_shift_emits_amount(p: Program)
     let fr = fr3(Val::Unit, Val::Int(1), Val::Int(3));
     let f1 = fr3(Val::Int(binop(BinOp::Shl, IntTy::U32, 1, 3)), Val::Int(1), Val::Int(3));
     let ss = p.fns@[0].blocks@[0].stmts@;
+    shift_stmt(ss[0]);
     assert(exec_stmts(ss, 0, fr) == (f1, seq![Event::Shamt(3)])) by {
         reveal_with_fuel(exec_stmts, 2);
-        assert(exec_stmt(fr, ss[0]).0.locals =~= f1.locals);
-        assert(exec_stmt(fr, ss[0]).1 =~= seq![Event::Shamt(3)]);
         assert(seq![Event::Shamt(3)] + Seq::<Event>::empty() =~= seq![Event::Shamt(3)]);
     }
     assert(run_from(p, 0, 0, fr, 1) == Some((f1, seq![Event::Shamt(3)], 2nat))) by { reveal(run_from); }
+}
+
+/// `sanity_shift_emits_amount`'s statement.
+proof fn shift_stmt(s: Stmt)
+    requires s matches Stmt::Assign(d, Rvalue::Bin(o, IntTy::U32, Operand::Copy(a), Operand::Copy(b)))
+        && o == BinOp::Shl && local(d, 0) && local(a, 1) && local(b, 2),
+    ensures exec_stmt(fr3(Val::Unit, Val::Int(1), Val::Int(3)), s)
+        == (fr3(Val::Int(binop(BinOp::Shl, IntTy::U32, 1, 3)), Val::Int(1), Val::Int(3)), seq![Event::Shamt(3)]),
+{
+    let fr = fr3(Val::Unit, Val::Int(1), Val::Int(3));
+    let f1 = fr3(Val::Int(binop(BinOp::Shl, IntTy::U32, 1, 3)), Val::Int(1), Val::Int(3));
+    assert(exec_stmt(fr, s).0.locals =~= f1.locals);
+    assert(exec_stmt(fr, s).1 =~= seq![Event::Shamt(3)]);
 }
 
 /// 2 blocks, 3 statements: 3 statements + 2 terminators = 5 steps.
@@ -573,6 +585,7 @@ proof fn push_intr(fr: Frame, args: Seq<Operand>, dst: Place)
         exec_intr(Intrinsic::VecPush, fr, args, dst)
             == Some((fr2(Val::Unit, Val::Mut(slot0()), seq![Val::Arr(seq![Val::Int(1), Val::Int(9)])]), Seq::<Event>::empty(), 0nat)),
 {
+    lemma_eff_push(fr, op_vals(fr, args));
     let e = Seq::<Event>::empty();
     let f2 = fr2(Val::Unit, Val::Mut(slot0()), seq![Val::Arr(seq![Val::Int(1), Val::Int(9)])]);
     if let Operand::Copy(a) = args[0] { assert(read_place(fr, a).1 == e); }
@@ -628,7 +641,7 @@ pub proof fn sanity_push_overflow_is_none(p: Program)
     assert(exec_stmts(p.fns@[0].blocks@[0].stmts@, 0, fr) == (fr, Seq::<Event>::empty())) by { reveal(exec_stmts); }
     if let Term::Call(_, _, dst, _) = p.fns@[0].blocks@[0].term {
         assert(exec_intr(Intrinsic::VecPush, fr, args, dst) is None) by {
-            reveal(exec_intr);
+            reveal(exec_intr); lemma_eff_push(fr, op_vals(fr, args));
             assert(op_vals(fr, args) =~= seq![Val::Mut(slot0()), Val::Int(9)]);
             assert(grow(fr, Val::Mut(slot0()), seq![Val::Int(9)]) is None);
         }
@@ -647,6 +660,7 @@ proof fn declassify_intr(fr: Frame, args: Seq<Operand>, dst: Place)
         exec_intr(Intrinsic::Declassify, fr, args, dst)
             == Some((fr2(Val::Int(42), Val::Int(42), seq![]), seq![Event::Declass(Val::Int(42))], 0nat)),
 {
+    lemma_eff_declassify(fr, op_vals(fr, args));
     let e = Seq::<Event>::empty();
     let ev = seq![Event::Declass(Val::Int(42))];
     let f2 = fr2(Val::Int(42), Val::Int(42), seq![]);
@@ -694,6 +708,7 @@ proof fn subrange_intr(fr: Frame, args: Seq<Operand>, dst: Place)
         exec_intr(Intrinsic::SliceSubrange, fr, args, dst) == Some((fr2(d, r, seq![]), seq![Event::Range(1, 10)], 0nat))
     }),
 {
+    lemma_eff_subrange(fr, op_vals(fr, args));
     let e = Seq::<Event>::empty();
     let ev = seq![Event::Range(1, 10)];
     let r = Val::Shr(Box::new(Val::Arr(seq![Val::Int(1), Val::Int(2), Val::Int(3)])));
@@ -918,7 +933,7 @@ pub proof fn sanity_vec_set_events(p: Program)
     assert(exec_stmts(p.fns@[0].blocks@[1].stmts@, 0, f2) == (f2, e)) by { reveal(exec_stmts); }
     if let Term::Call(_, _, dst, _) = p.fns@[0].blocks@[0].term {
         assert(exec_intr(Intrinsic::VecSet, fr, args, dst) == Some((f2, ev, 0nat))) by {
-            reveal(exec_intr);
+            reveal(exec_intr); lemma_eff_vec_set(fr, op_vals(fr, args));
             vec_set_parts(fr, args, dst);
             assert(seq![Event::Idx(0)] + seq![Event::Idx(1)] + e =~= ev);
         }
@@ -946,7 +961,7 @@ pub proof fn sanity_with_capacity_alloc(p: Program)
     assert(exec_stmts(p.fns@[0].blocks@[1].stmts@, 0, f2) == (f2, e)) by { reveal(exec_stmts); }
     if let Term::Call(_, _, dst, _) = p.fns@[0].blocks@[0].term {
         assert(exec_intr(Intrinsic::VecWithCapacity, fr, args, dst) == Some((f2, ev, 0nat))) by {
-            reveal(exec_intr);
+            reveal(exec_intr); lemma_eff_with_capacity(fr, op_vals(fr, args));
             ops_ev_1(fr, args);
             assert(op_vals(fr, args) =~= seq![Val::Int(16)]);
             assert(assign(fr, dst, Val::Arr(seq![])).0.locals =~= f2.locals);
@@ -1013,7 +1028,7 @@ pub proof fn sanity_vec_index_idx(p: Program)
     assert(exec_stmts(p.fns@[0].blocks@[1].stmts@, 0, f2) == (f2, e)) by { reveal(exec_stmts); }
     if let Term::Call(_, _, dst, _) = p.fns@[0].blocks@[0].term {
         assert(exec_intr(Intrinsic::VecIndex, fr, args, dst) == Some((f2, ev, 0nat))) by {
-            reveal(exec_intr);
+            reveal(exec_intr); lemma_eff_vec_index(fr, op_vals(fr, args));
             vec_index_parts(fr, args, dst);
             assert(e + ev + e =~= ev);
         }
@@ -1068,7 +1083,7 @@ pub proof fn sanity_wrapping_events(p: Program)
     assert(exec_stmts(p.fns@[0].blocks@[1].stmts@, 0, f2) == (f2, e)) by { reveal(exec_stmts); }
     if let Term::Call(_, _, dst, _) = p.fns@[0].blocks@[0].term {
         assert(exec_intr(Intrinsic::Wrapping(BinOp::Div, IntTy::U32), fr, args, dst) == Some((f2, ev, 0nat))) by {
-            reveal(exec_intr);
+            reveal(exec_intr); lemma_eff_wrapping(BinOp::Div, IntTy::U32, fr, op_vals(fr, args));
             wrapping_parts(fr, args, dst);
             assert(e + ev + e =~= ev);
         }
@@ -1139,7 +1154,7 @@ pub proof fn sanity_extend_cost(p: Program)
     assert(exec_stmts(p.fns@[0].blocks@[1].stmts@, 0, f2) == (f2, e)) by { reveal(exec_stmts); }
     if let Term::Call(_, _, dst, _) = p.fns@[0].blocks@[0].term {
         assert(exec_intr(Intrinsic::VecExtendFromSlice, fr, args, dst) == Some((f2, e, 2nat))) by {
-            reveal(exec_intr);
+            reveal(exec_intr); lemma_eff_extend(fr, op_vals(fr, args)); lemma_cost_extend(fr, op_vals(fr, args));
             extend_parts(fr, args, dst);
             assert(e + e + e =~= e);
         }
