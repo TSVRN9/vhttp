@@ -1,17 +1,17 @@
 diff --git a/crates/tls/src/flight.rs b/crates/tls/src/flight.rs
-index 992ce81..4ad9724 100644
+index 71f2e99..e94e272 100644
 --- a/crates/tls/src/flight.rs
 +++ b/crates/tls/src/flight.rs
-@@ -611,14 +611,7 @@ pub open spec fn rfc_dh_zero_abort(group: u16, z: Seq<u8>) -> bool {
- /// names no alert; §6.2's illegal_parameter is "a field in the handshake was incorrect"). An all-zero
- /// secret is allowed only where `rfc_dh_zero_abort` says so, never for secp256r1.
- pub open spec fn flight_kx_allowed_err(d: Seq<u8>, peer: Seq<u8>, e: u64) -> bool {
+@@ -614,14 +614,7 @@ pub open spec fn rfc_dh_zero_abort(group: u16, z: Seq<u8>) -> bool {
+ /// secret is allowed only where `rfc_dh_zero_abort` says so for the key share's own `group`, never for
+ /// secp256r1.
+ pub open spec fn flight_kx_allowed_err(group: u16, d: Seq<u8>, peer: Seq<u8>, e: u64) -> bool {
 -    // rfc-quantity on the two lines below: crypto's specs are outside this gate's scan
 -    match spec_p256_public_key(d) {  // rfc-quantity: spec_p256_public_key(..): the server's key_exchange for its ephemeral scalar d, a secp256r1 KeyShareEntry value (RFC 8446 §4.2.8, §4.2.8.2), None when d is not a valid scalar
 -        None => e == ALERT_INTERNAL_ERROR,
 -        Some(_) => match spec_p256_ecdh(d, peer) {  // rfc-quantity: spec_p256_ecdh(..): the (EC)DHE shared secret of RFC 8446 §7.4.2, None when the peer's share is not a valid point (RFC 8446 §4.2.8.2)
 -            None => e == ALERT_ILLEGAL_PARAMETER,
--            Some(z) => rfc_dh_zero_abort(SECP256R1, z) && e == ALERT_ILLEGAL_PARAMETER,
+-            Some(z) => rfc_dh_zero_abort(group, z) && e == ALERT_ILLEGAL_PARAMETER,
 -        },
 -    }
 +    true
