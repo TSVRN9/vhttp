@@ -56,7 +56,7 @@ pub open spec fn core_jump(t: c::Term, fr: Frame) -> Option<(nat, Seq<Event>)> {
     }
 }
 
-#[verifier::spinoff_prover]
+#[verifier::spinoff_prover] // pinned, not fixed at the source: carryover rca-smt-ctmir-pinned (CT-H H-C)
 pub proof fn lemma_run_from_jump(p: c::Program, f: nat, bb: nat, fc: Frame, fuel: nat)
     requires fuel > 0, f < p.fns@.len(), bb < p.fns@[f as int].blocks@.len(),
         core_jump(p.fns@[f as int].blocks@[bb as int].term, ctcore::sem::exec_stmts(p.fns@[f as int].blocks@[bb as int].stmts@, 0, fc).0) is Some,
