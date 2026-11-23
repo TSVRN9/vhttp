@@ -614,6 +614,35 @@ fn flight_events(tp: &Vec<u8>, sh: Vec<u8>, hs: &HsSecrets, data: Vec<u8>, c_ap:
     evs
 }
 
+//= https://www.rfc-editor.org/rfc/rfc8446#section-7.4.2
+//# Implementations MUST check whether the computed Diffie-Hellman shared
+//# secret is the all-zero value and abort if so, as described in
+//# Section 6 of [RFC7748].
+/// The key-exchange failures `flight_kx` may report, each with the alert RFC 8446 gives it: our own
+/// ephemeral scalar `d` out of range is internal_error (§6.2, an error unrelated to the peer); the
+/// peer's key share not a valid P-256 point is illegal_parameter (§4.2.8.2, peers MUST validate);
+/// an all-zero shared secret is illegal_parameter (§7.4.2, MUST abort).
+pub open spec fn flight_kx_allowed_err(d: Seq<u8>, peer: Seq<u8>, e: u64) -> bool {
+    match spec_p256_public_key(d) {
+        None => e == ALERT_INTERNAL_ERROR,
+        Some(_) => match spec_p256_ecdh(d, peer) {
+            None => e == ALERT_ILLEGAL_PARAMETER,
+            Some(z) => z == zeros32() && e == ALERT_ILLEGAL_PARAMETER,
+        },
+    }
+}
+
+/// `flight_kx_allowed_err` is not vacuous: a valid scalar, a valid peer share and a nonzero secret
+/// allow no code, and a valid scalar with an invalid peer share allows only illegal_parameter.
+proof fn lemma_flight_kx_allowed_err_rejects(d: Seq<u8>, peer: Seq<u8>, e: u64)
+    ensures
+        spec_p256_public_key(d) is Some && (spec_p256_ecdh(d, peer) matches Some(z) && z != zeros32())
+            ==> !flight_kx_allowed_err(d, peer, e),
+        spec_p256_public_key(d) is Some && spec_p256_ecdh(d, peer) is None && e != ALERT_ILLEGAL_PARAMETER
+            ==> !flight_kx_allowed_err(d, peer, e),
+{
+}
+
 /// build_flight's key exchange and its first three messages (ServerHello, EncryptedExtensions,
 /// Certificate), none of which depends on a transcript hash. Err is the key-exchange alert
 /// `lemma_flight_kx_err` gives `spec_flight`; Ok carries what `lemma_flight_ok` requires of them.
@@ -636,9 +665,7 @@ fn flight_kx(
             let d = rand@.subrange(32, 64);
             let peer = ch@.key_shares.unwrap()[share as int].key_exchange;
             match r {
-                Err(e) => (spec_p256_public_key(d) is None && e == ALERT_INTERNAL_ERROR) || (spec_p256_public_key(d) is Some
-                    && spec_p256_ecdh(d, peer) is None && e == ALERT_ILLEGAL_PARAMETER) || (spec_p256_public_key(d) is Some
-                    && spec_p256_ecdh(d, peer) == Some(zeros32()) && e == ALERT_ILLEGAL_PARAMETER),
+                Err(e) => flight_kx_allowed_err(d, peer, e),
                 Ok((sh, ee, cert, z, salt, pk)) => {
                     &&& spec_p256_public_key(d) == Some(pk@)
                     &&& spec_p256_ecdh(d, peer) == Some(z@)
