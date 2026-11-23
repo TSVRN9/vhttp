@@ -23,15 +23,76 @@ fn start() -> SocketAddr {
 
 fn client(server: SocketAddr) -> UdpSocket {
     let s = UdpSocket::bind("127.0.0.1:0").unwrap();
-    s.set_read_timeout(Some(Duration::from_millis(500))).unwrap();
+    // A hang guard only (a reply takes well under 1 s unloaded); no test passes or fails on this bound.
+    s.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
     s.connect(server).unwrap();
     s
 }
 
+/// Checked by order, under premises: the shell (lib.rs `run`) reads, answers and sends one datagram before it reads the next,
+/// loopback delivers in order and loses nothing, and a datagram creates no later sends. Under those, an unknown-version
+/// Initial with its own connection IDs gets a stateless Version Negotiation naming them, so that reply being the next datagram
+/// read means the datagrams before it drew no reply. The stateless cases are also checked exactly, in-process, below.
 fn assert_silent(s: &UdpSocket) {
+    s.send(&probe()).unwrap();
     let mut buf = [0u8; 3600];
-    let e = s.recv(&mut buf).unwrap_err();
-    assert!(matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut), "{e}");
+    let n = s.recv(&mut buf).unwrap();
+    assert_eq!(&buf[..n], &probe_vn()[..]);
+}
+
+const PROBE_DCID: [u8; 8] = [0xa5; 8];
+const PROBE_SCID: [u8; 4] = [0x5a; 4];
+
+/// An unknown-version Initial whose connection IDs differ from `unknown_version`'s, so its Version Negotiation cannot equal a
+/// reply to any other datagram of these tests.
+fn probe() -> Vec<u8> {
+    let mut d = vec![0xc0, 0x1a, 0x2a, 0x3a, 0x4a, 0x08];
+    d.extend_from_slice(&PROBE_DCID);
+    d.push(PROBE_SCID.len() as u8);
+    d.extend_from_slice(&PROBE_SCID);
+    d.resize(1200, 0);
+    d
+}
+
+fn probe_vn() -> Vec<u8> {
+    let mut exp = vec![0xc0, 0, 0, 0, 0, PROBE_SCID.len() as u8];
+    exp.extend_from_slice(&PROBE_SCID);
+    exp.push(PROBE_DCID.len() as u8);
+    exp.extend_from_slice(&PROBE_DCID);
+    exp.extend_from_slice(&[0, 0, 0, 1]);
+    exp
+}
+
+fn vn_reply() -> Vec<u8> {
+    let mut exp = vec![0xc0, 0, 0, 0, 0, 0x00, 0x08];
+    exp.extend_from_slice(&S1);
+    exp.extend_from_slice(&[0, 0, 0, 1]);
+    exp
+}
+
+fn rng(b: &mut [u8]) -> std::io::Result<()> {
+    b.fill(7);
+    Ok(())
+}
+
+/// What `Server::on_datagram` does with `d` in-process: the replies it queues and the connections it holds afterwards.
+fn in_process(d: &[u8]) -> (Vec<Vec<u8>>, usize) {
+    let cfg = load_config(include_bytes!("data/cert.pem"), include_bytes!("data/key.pem"), vec![]).unwrap();
+    let mut s = server::Server::new(&cfg, rng);
+    let mut send = Vec::new();
+    s.on_datagram(d, "127.0.0.1:9".parse().unwrap(), 1, &mut send).unwrap();
+    (send.into_iter().map(|(b, _)| b).collect(), s.conn_count())
+}
+
+#[test]
+fn in_process_unknown_version_is_one_vn_and_no_state() {
+    assert_eq!(in_process(&probe()), (vec![probe_vn()], 0));
+    assert_eq!(in_process(&unknown_version(1200)), (vec![vn_reply()], 0));
+}
+
+#[test]
+fn in_process_small_datagrams_are_dropped_with_no_state() {
+    assert_eq!(in_process(&unknown_version(1199)), (vec![], 0));
 }
 
 fn assert_a2_reply(s: &UdpSocket) {
@@ -56,9 +117,7 @@ fn a2_gets_close_0x178() {
     assert_a2_reply(&c);
 }
 
-#[test]
-fn initial_1199_ignored() {
-    let c = client(start());
+fn initial_1199() -> Vec<u8> {
     let p = OutPacket {
         kind: PacketKind::Initial,
         dcid: S1.to_vec(),
@@ -72,10 +131,21 @@ fn initial_1199_ignored() {
     let mut d = Vec::new();
     protect(&p, &CLIENT, &mut d);
     assert_eq!(d.len(), 1199);
-    c.send(&d).unwrap();
+    d
+}
+
+#[test]
+fn initial_1199_ignored() {
+    let c = client(start());
+    c.send(&initial_1199()).unwrap();
     assert_silent(&c);
     c.send(&A2).unwrap();
     assert_a2_reply(&c);
+}
+
+#[test]
+fn in_process_initial_1199_is_dropped_with_no_state() {
+    assert_eq!(in_process(&initial_1199()), (vec![], 0));
 }
 
 fn unknown_version(len: usize) -> Vec<u8> {
@@ -92,10 +162,7 @@ fn unknown_version_gets_vn() {
     c.send(&unknown_version(1200)).unwrap();
     let mut buf = [0u8; 3600];
     let n = c.recv(&mut buf).unwrap();
-    let mut exp = vec![0xc0, 0, 0, 0, 0, 0x00, 0x08];
-    exp.extend_from_slice(&S1);
-    exp.extend_from_slice(&[0, 0, 0, 1]);
-    assert_eq!(&buf[..n], &exp[..]);
+    assert_eq!(&buf[..n], &vn_reply()[..]);
     assert_silent(&c);
 }
 

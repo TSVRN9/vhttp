@@ -179,16 +179,3 @@ fn ecdh_peer_edge_cases() {
     assert_eq!(p256_ecdh(&nm1, &g).map(|z| z.to_vec()), rc_ecdh(&nm1, &g));
     assert_eq!(p256_ecdh(&nm1, &g).unwrap(), P256_GX);
 }
-
-#[test]
-#[ignore] // timing only; run with --release -- --ignored --nocapture
-fn p256_speed() {
-    let (i, gr) = (h(I), h(GR));
-    let t = std::time::Instant::now();
-    std::hint::black_box(p256_public_key(std::hint::black_box(&i)));
-    let pk = t.elapsed();
-    let t = std::time::Instant::now();
-    std::hint::black_box(p256_ecdh(std::hint::black_box(&i), &gr));
-    let dh = t.elapsed();
-    println!("p256_public_key {pk:?}, p256_ecdh {dh:?}");
-}
