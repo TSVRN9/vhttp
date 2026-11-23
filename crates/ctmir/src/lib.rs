@@ -38,3 +38,8 @@ pub mod sim_run;
 pub mod sim_stmt;
 pub mod text;
 pub mod vectors;
+// E9 (Task 16, FD-6), last: a module added before the others reorders every query's declarations
+pub mod e9;
+pub mod e9_check;
+pub mod e9_rec;
+pub mod e9_run;

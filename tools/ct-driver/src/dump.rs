@@ -138,7 +138,7 @@ pub fn dump(tcx: TyCtxt<'_>, krate: &str, file: &str, out: &Path) -> Result<(), 
 }
 
 /// One `marks` row per def in `defs` and per ancestor of one (`opt_parent` up to the crate root), first seen first: its
-/// `DefPathHash` (the def's identity across compilations), path, parent, `DefKind`, the expansions from
+/// `DefPathHash` (the def's identity across compilations), path (rustc_public's, crate-qualified), parent, `DefKind`, the expansions from
 /// `expn_that_defined` up to the root (innermost first; `mac`/`krate` null for an expansion without a macro def, e.g.
 /// a registered tool attribute), and its tool attributes (rustc_public's `all_tool_attrs`, as `items[].attrs`); both
 /// lists are null for a def of another crate (that crate's own dump has them).
@@ -171,7 +171,7 @@ fn marks(tcx: TyCtxt<'_>, defs: &[rustc_public::DefId]) -> Vec<String> {
             let attrs: Option<Vec<String>> = did.as_local()
                 .map(|_| CrateItem(sdef).all_tool_attrs().iter().map(|a| a.as_str().to_string()).collect());
             let (a, b) = tcx.def_path_hash(did).0.split();
-            let (def, hash, path) = (js!(sdef), js!(format!("{:016x}{:016x}", a.as_u64(), b.as_u64())), js!(tcx.def_path_str(did)));
+            let (def, hash, path) = (js!(sdef), js!(format!("{:016x}{:016x}", a.as_u64(), b.as_u64())), js!(sdef.name()));
             let (par, kind) = (js!(parent.map(|p| stable::<_>(p))), js!(format!("{:?}", tcx.def_kind(did))));
             rows.push(format!(r#"{{"def":{def},"hash":{hash},"path":{path},"parent":{par},"kind":{kind},"expn":{},"attrs":{}}}"#,
                 expn.unwrap_or_else(|| "null".into()), js!(attrs)));
