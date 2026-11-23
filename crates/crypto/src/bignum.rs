@@ -987,6 +987,43 @@ pub(crate) fn limbs_from_be_n(b: &[u8], nl: usize) -> (r: [u64; 64])
     r
 }
 
+// One limb of limbs_to_be_n's loop: limb j's eight big-endian octets, written below the
+// octets of limbs 0..j, extend their value to limbs 0..j+1.
+proof fn lemma_limbs_be_step(l: Seq<u64>, nl: nat, j: nat, before: Seq<u8>, out: Seq<u8>)
+    requires
+        j < nl <= 64,
+        l.len() == 64,
+        before.len() == 8 * nl,
+        os2ip(before.subrange(8 * (nl - j), 8 * nl as int)) == limbs(l, j),
+        ({
+            let (v, off) = (l[j as int], 8 * (nl - 1 - j));
+            out == before.update(off, (v >> 56) as u8).update(off + 1, (v >> 48) as u8).update(off + 2, (v >> 40) as u8)
+                .update(off + 3, (v >> 32) as u8).update(off + 4, (v >> 24) as u8).update(off + 5, (v >> 16) as u8)
+                .update(off + 6, (v >> 8) as u8).update(off + 7, v as u8)
+        }),
+    ensures
+        os2ip(out.subrange(8 * (nl - (j + 1)), 8 * nl as int)) == limbs(l, j + 1),
+{
+    let (v, total) = (l[j as int], 8 * nl);
+    let off = 8 * (nl - 1 - j);
+    let q = out.subrange(off as int, off + 8);
+    let t = out.subrange(off + 8, total as int);
+    assert(off + 8 == 8 * (nl - j));
+    lemma_i2osp_be8(v);
+    assert(q =~= i2osp(v as nat, 8));
+    vstd::arithmetic::power::lemma_pow_positive(256, 8);
+    assert(pow(256, 8) == 0x1_0000_0000_0000_0000) by { reveal_with_fuel(pow, 9); }
+    lemma_os2ip_i2osp(v as nat, 8);
+    assert(t =~= before.subrange(off + 8, total as int));
+    assert(out.subrange(off as int, total as int) =~= q + t);
+    assert(t.len() == 8 * j);
+    lemma_os2ip_append(q, t);
+    lemma_wp_256(j);
+    lemma_mul_is_commutative(v as int, wp(j));
+    assert(limbs(l, j + 1) == limbs(l, j) + v as int * wp(j));
+    assert(8 * (nl - (j + 1)) == off);
+}
+
 // big-endian octets of limbs, low k octets.
 #[verifier::spinoff_prover]
 #[cfg_attr(ct_check, ct::secret(l), ct::public(nl, k))]
@@ -1034,23 +1071,7 @@ pub(crate) fn limbs_to_be_n(l: &[u64; 64], nl: usize, k: usize) -> (r: Vec<u8>)
         out.set(off + 6, (v >> 8) as u8);
         out.set(off + 7, v as u8);
         proof {
-            let jn = j as nat;
-            let q = out@.subrange(off as int, off + 8);
-            let t = out@.subrange(off + 8, total as int);
-            assert(off + 8 == 8 * (nl - j));
-            lemma_i2osp_be8(v);
-            assert(q =~= i2osp(v as nat, 8));
-            vstd::arithmetic::power::lemma_pow_positive(256, 8);
-            assert(pow(256, 8) == 0x1_0000_0000_0000_0000) by { reveal_with_fuel(pow, 9); }
-            lemma_os2ip_i2osp(v as nat, 8);
-            assert(t =~= before.subrange(off + 8, total as int));
-            assert(out@.subrange(off as int, total as int) =~= q + t);
-            assert(t.len() == 8 * jn);
-            lemma_os2ip_append(q, t);
-            lemma_wp_256(jn);
-            lemma_mul_is_commutative(v as int, wp(jn));
-            assert(limbs(l@, jn + 1) == limbs(l@, jn) + v as int * wp(jn));
-            assert(8 * (nl - (j + 1)) == off);
+            lemma_limbs_be_step(l@, nl as nat, j as nat, before, out@);
         }
         j = j + 1;
     }

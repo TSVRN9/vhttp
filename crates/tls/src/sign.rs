@@ -31,7 +31,8 @@ pub open spec fn spec_cv_raw(key: SpecSigningKey, m: Seq<u8>, salt: Seq<u8>) -> 
     }
 }
 
-/// `None` for an invalid ECDSA scalar, or a signature over 0xffff octets.
+/// `None` for an invalid ECDSA scalar, no suitable RFC 6979 nonce within `ECDSA_SIGN_MAX_ATTEMPTS`
+/// attempts, or a signature over 0xffff octets.
 pub open spec fn spec_cv_signature(key: SpecSigningKey, th: Seq<u8>, salt: Seq<u8>) -> Option<
     Seq<u8>,
 > {

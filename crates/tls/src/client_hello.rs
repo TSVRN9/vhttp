@@ -139,21 +139,52 @@ pub proof fn theorem_ch_fields_canonical(body: Seq<u8>)
         lemma_be_canonical(body, 2);
         assert(be(body, 2) as u16 as nat == be(body, 2));
         assert(p0 == body.take(2));
-        lemma_ch_ext_block_canonical(r3);
-        assert(r3 == t);
-        lemma_vec_canonical(r2, 1, 255, comp, r3);
-        assert(r2 == c + t);
-        lemma_u16_list_canonical(cs, f.cipher_suites);
-        lemma_vec_canonical(r1, 2, 0xfffe, cs, r2);
-        assert(r1 == b + (c + t));
+        lemma_ch_after_sid(r1, cs, r2, f.cipher_suites, comp, r3, f.exts);
         lemma_vec_canonical(body.skip(34), 0, 32, sid, r1);
-        assert(body.skip(34) == a + (b + (c + t)));
-        lemma_cat_assoc(p0 + f.random, a, b + (c + t));
-        lemma_cat_assoc(p0 + f.random + a, b, c + t);
-        lemma_cat_assoc(p0 + f.random + a + b, c, t);
+        lemma_ch_join(body, p0, f.random, a, b, c, t);
         assert(spec_ch_fields_bytes(f) == p0 + f.random + a + b + c + t);
-        assert(body =~= p0 + f.random + a + b + c + t);
     }
+}
+
+// The bytes after the session id are the canonical cipher_suites, compression and extensions.
+proof fn lemma_ch_after_sid(
+    r1: Seq<u8>,
+    cs: Seq<u8>,
+    r2: Seq<u8>,
+    suites: Seq<u16>,
+    comp: Seq<u8>,
+    r3: Seq<u8>,
+    exts: Option<Seq<SpecExt>>,
+)
+    requires
+        rfc_vec(r1, 2, 0xfffe) == Some((cs, r2)),
+        rfc_u16_list(cs) == Some(suites),
+        rfc_vec(r2, 1, 255) == Some((comp, r3)),
+        rfc_ch_ext_block(r3) == Some(exts),
+    ensures
+        r1 == spec_vec_bytes(0xfffe, spec_u16_list_bytes(suites)) + (spec_vec_bytes(255, comp)
+            + spec_ch_ext_block_bytes(exts)),
+{
+    lemma_ch_ext_block_canonical(r3);
+    lemma_vec_canonical(r2, 1, 255, comp, r3);
+    lemma_u16_list_canonical(cs, suites);
+    lemma_vec_canonical(r1, 2, 0xfffe, cs, r2);
+}
+
+// body = version | random | the rest, regrouped to the left.
+proof fn lemma_ch_join(body: Seq<u8>, p0: Seq<u8>, rnd: Seq<u8>, a: Seq<u8>, b: Seq<u8>, c: Seq<u8>, t: Seq<u8>)
+    requires
+        body.len() >= 34,
+        p0 == body.take(2),
+        rnd == body.subrange(2, 34),
+        body.skip(34) == a + (b + (c + t)),
+    ensures
+        body == p0 + rnd + a + b + c + t,
+{
+    lemma_cat_assoc(p0 + rnd, a, b + (c + t));
+    lemma_cat_assoc(p0 + rnd + a, b, c + t);
+    lemma_cat_assoc(p0 + rnd + a + b, c, t);
+    assert(body =~= p0 + rnd + a + b + c + t);
 }
 
 // =============================================================================

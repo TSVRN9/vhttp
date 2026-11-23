@@ -898,9 +898,11 @@ proof fn lemma_ladder_bits(hi: nat, ev: nat, byte: u8, b: u8)
 {
     bv_bit_u8(byte, b);
     lemma_pow2_unfold((b + 1) as nat);
-    assert(hi * pow2((b + 1) as nat) == 2 * (hi * pow2(b as nat))) by {
-        broadcast use group_mul_properties;
-    }
+    let (p, p1) = (pow2(b as nat), pow2((b + 1) as nat));
+    assert(hi * p1 == 2 * (hi * p)) by (nonlinear_arith)
+        requires
+            p1 == 2 * p,
+    ;
 }
 
 // SEC 1 v2 §2.2.1 kP by double-and-add-always, MSB first: every bit computes D = R + R and

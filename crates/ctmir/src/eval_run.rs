@@ -313,7 +313,8 @@ fn std_push(m: &MirCrate, dty: Option<Ty>, vs: Vec<CVal>, fr: &mut CFrame) -> (r
     if vs.len() != 2 { return Err(Halt::Panic); }
     let (a, x) = split2(vs);
     let (l, n) = match mut_arr_x(fr, &a) { Some(r) => r, None => return Err(Halt::Panic) };
-    if n == usize::MAX { return Err(Halt::Panic); }
+    // past USZ (2^64 - 1) the model panics; a narrower host gives up first
+    if n == usize::MAX { return Err(if n as u64 == u64::MAX { Halt::Panic } else { Halt::GaveUp }); }
     let mut ys: Vec<CVal> = Vec::new();
     ys.push(x);
     proof {

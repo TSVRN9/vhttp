@@ -97,9 +97,9 @@ pub open spec fn spec_flight(
         None => Err(ALERT_INTERNAL_ERROR),
         Some(pk) => match spec_p256_ecdh(d, peer) {
             None => Err(ALERT_ILLEGAL_PARAMETER),
-            Some(z) => if z == zeros32() {
-                Err(ALERT_ILLEGAL_PARAMETER)
-            } else {
+            // RFC 8446 §7.4.2's all-zero check is for X25519 and X448 only; for secp256r1 every x-coordinate,
+            // zero included, is a valid secret
+            Some(z) => {
                 let sh = spec_server_hello_bytes(
                     rand.subrange(0, 32),
                     ch.legacy_session_id,
@@ -385,10 +385,6 @@ proof fn lemma_flight_kx_err(
                 SpecFlight,
                 u64,
             >(ALERT_ILLEGAL_PARAMETER)
-            &&& spec_p256_public_key(d) is Some && spec_p256_ecdh(d, peer) == Some(zeros32()) ==> f == Err::<
-                SpecFlight,
-                u64,
-            >(ALERT_ILLEGAL_PARAMETER)
         }),
 {
     hide(spec_sha256);
@@ -425,7 +421,6 @@ proof fn lemma_flight_sig_err(
     requires
         spec_p256_public_key(rand.subrange(32, 64)) == Some(pk),
         spec_p256_ecdh(rand.subrange(32, 64), ch.key_shares.unwrap()[share as int].key_exchange) == Some(z),
-        z != zeros32(),
         t2 == t0 + spec_server_hello_bytes(rand.subrange(0, 32), ch.legacy_session_id, SECP256R1, pk)
             + spec_encrypted_extensions_bytes(tp) + spec_certificate_bytes(cfg[chain as int].der),
         spec_cv_signature(cfg[chain as int].key, spec_sha256(t2), rand.subrange(64, 96)) is None,
@@ -472,7 +467,6 @@ proof fn lemma_flight_ok(
     requires
         spec_p256_public_key(rand.subrange(32, 64)) == Some(pk),
         spec_p256_ecdh(rand.subrange(32, 64), ch.key_shares.unwrap()[share as int].key_exchange) == Some(z),
-        z != zeros32(),
         ({
             let sh = spec_server_hello_bytes(rand.subrange(0, 32), ch.legacy_session_id, SECP256R1, pk);
             let t1 = t0 + sh;
@@ -554,27 +548,6 @@ fn take32(b: &[u8; TLS_RAND_LEN], off: usize) -> (r: [u8; 32])
     r
 }
 
-fn is_zero(z: &[u8; 32]) -> (r: bool)
-    ensures
-        r == (z@ == zeros32()),
-{
-    let mut i: usize = 0;
-    while i < 32
-        invariant
-            i <= 32,
-            forall|j: int| 0 <= j < i ==> z@[j] == 0,
-        decreases 32 - i,
-    {
-        if z[i] != 0 {
-            assert(z@[i as int] != zeros32()[i as int]);
-            return false;
-        }
-        i += 1;
-    }
-    assert(z@ =~= zeros32());
-    true
-}
-
 /// The flight's five events, in spec_flight's order (split from build_flight: C11).
 fn flight_events(tp: &Vec<u8>, sh: Vec<u8>, hs: &HsSecrets, data: Vec<u8>, c_ap: [u8; 32], s_ap: [u8; 32]) -> (evs: Vec<
     TlsEvent,
@@ -612,6 +585,316 @@ fn flight_events(tp: &Vec<u8>, sh: Vec<u8>, hs: &HsSecrets, data: Vec<u8>, c_ap:
         SpecTlsEvent::Secrets { level: Level::OneRtt, client: c_ap@, server: s_ap@ },
     ]);
     evs
+}
+
+//= https://www.rfc-editor.org/rfc/rfc8446#section-7.4.2
+//= type=exception
+//= reason=X25519/X448 not offered: this server negotiates only secp256r1; the model keeps the rule's scope so no acceptance clause can apply it to secp256r1
+//# For these curves, implementations SHOULD use the approach specified
+//# in [RFC7748] to calculate the Diffie-Hellman shared secret.
+//# Implementations MUST check whether the computed Diffie-Hellman shared
+//# secret is the all-zero value and abort if so, as described in
+//# Section 6 of [RFC7748].
+/// RFC 8446 §7.4.2's all-zero abort with its scope as written: "these curves" are X25519 and X448
+/// (the paragraph opens "For X25519 and X448"); the secp256r1 paragraph has no such check, and a
+/// zero x-coordinate is a valid P-256 secret. An acceptance clause allows a zero-secret rejection
+/// only through this model, so a rejection on another curve fails its proof.
+pub open spec fn rfc_dh_zero_abort(group: u16, z: Seq<u8>) -> bool {
+    (group == X25519 || group == X448) && forall|i: int| 0 <= i < z.len() ==> z[i] == 0
+}
+
+//= https://www.rfc-editor.org/rfc/rfc8446#section-4.2.8.2
+//# For the curves secp256r1, secp384r1, and secp521r1, peers MUST
+//# validate each other's public value Q by ensuring that the point is a
+//# valid point on the elliptic curve.
+/// The key-exchange failures `flight_kx` may report, each with the alert RFC 8446 gives it: our own
+/// ephemeral scalar `d` out of range is internal_error (§6.2, an error unrelated to the peer); the
+/// peer's key share not a valid P-256 point is illegal_parameter (§4.2.8.2 requires the check and
+/// names no alert; §6.2's illegal_parameter is "a field in the handshake was incorrect"). An all-zero
+/// secret is allowed only where `rfc_dh_zero_abort` says so for the key share's own `group`, never for
+/// secp256r1.
+pub open spec fn flight_kx_allowed_err(group: u16, d: Seq<u8>, peer: Seq<u8>, e: u64) -> bool {
+    // rfc-quantity on the two lines below: crypto's specs are outside this gate's scan
+    match spec_p256_public_key(d) {  // rfc-quantity: spec_p256_public_key(..): the server's key_exchange for its ephemeral scalar d, a secp256r1 KeyShareEntry value (RFC 8446 §4.2.8, §4.2.8.2), None when d is not a valid scalar
+        None => e == ALERT_INTERNAL_ERROR,
+        Some(_) => match spec_p256_ecdh(d, peer) {  // rfc-quantity: spec_p256_ecdh(..): the (EC)DHE shared secret of RFC 8446 §7.4.2, None when the peer's share is not a valid point (RFC 8446 §4.2.8.2)
+            None => e == ALERT_ILLEGAL_PARAMETER,
+            Some(z) => rfc_dh_zero_abort(group, z) && e == ALERT_ILLEGAL_PARAMETER,
+        },
+    }
+}
+
+/// `flight_kx_allowed_err` is not vacuous. Concretely, an invalid scalar (the empty string) allows
+/// internal_error and refuses illegal_parameter; and a valid scalar with a valid peer share allows no
+/// code (in particular no zero-secret rejection on secp256r1), with an invalid share only
+/// illegal_parameter.
+proof fn lemma_flight_kx_allowed_err_rejects(d: Seq<u8>, peer: Seq<u8>, e: u64)
+    ensures
+        flight_kx_allowed_err(SECP256R1, Seq::empty(), Seq::empty(), ALERT_INTERNAL_ERROR),
+        !flight_kx_allowed_err(SECP256R1, Seq::empty(), Seq::empty(), ALERT_ILLEGAL_PARAMETER),
+        spec_p256_public_key(d) is Some && spec_p256_ecdh(d, peer) is Some ==> !flight_kx_allowed_err(
+            SECP256R1,
+            d,
+            peer,
+            e,
+        ),
+        spec_p256_public_key(d) is Some && spec_p256_ecdh(d, peer) is None && e != ALERT_ILLEGAL_PARAMETER
+            ==> !flight_kx_allowed_err(SECP256R1, d, peer, e),
+{
+}
+
+/// build_flight's key exchange and its first three messages (ServerHello, EncryptedExtensions,
+/// Certificate), none of which depends on a transcript hash. Err is the key-exchange alert
+/// `lemma_flight_kx_err` gives `spec_flight`; Ok carries what `lemma_flight_ok` requires of them.
+fn flight_kx(
+    cfg: &ServerConfig,
+    local_tp: &[u8],
+    ch: &ClientHello,
+    chain: usize,
+    share: usize,
+    rand: &[u8; TLS_RAND_LEN],
+) -> (r: Result<(Vec<u8>, Vec<u8>, Vec<u8>, [u8; 32], [u8; 32], Ghost<Seq<u8>>), u64>)
+    requires
+        cfg.wf(),
+        local_tp@.len() <= 1024,
+        exists|b: Seq<u8>| rfc_client_hello(b) == Ok::<SpecClientHello, u64>(ch@),
+        chain < cfg@.len(),
+        ch@.key_shares matches Some(ks) && share < ks.len() && ks[share as int].group == SECP256R1,
+    ensures
+        ({
+            let d = rand@.subrange(32, 64);
+            let peer = ch@.key_shares.unwrap()[share as int].key_exchange;
+            match r {
+                Err(e) => flight_kx_allowed_err(ch@.key_shares.unwrap()[share as int].group, d, peer, e),
+                Ok((sh, ee, cert, z, salt, pk)) => {
+                    &&& spec_p256_public_key(d) == Some(pk@)
+                    &&& spec_p256_ecdh(d, peer) == Some(z@)
+                    &&& sh@ == spec_server_hello_bytes(rand@.subrange(0, 32), ch@.legacy_session_id, SECP256R1, pk@)
+                    &&& ee@ == spec_encrypted_extensions_bytes(local_tp@)
+                    &&& cert@ == spec_certificate_bytes(cfg@[chain as int].der)
+                    &&& sh@.len() <= 0x1000 && ee@.len() <= 0x1000 && cert@.len() <= 0x100_0004
+                    &&& salt@ == rand@.subrange(64, 96)
+                },
+            }
+        }),
+{
+    hide(spec_server_hello_bytes);
+    hide(rfc_client_hello);
+    hide(zeros32);
+    hide(spec_sha256);
+    hide(spec_hkdf_expand_label);
+    hide(spec_hmac_sha256);
+    hide(spec_finished_key);
+    hide(spec_handshake_secret);
+    hide(spec_master_secret);
+    hide(spec_p256_public_key);
+    hide(spec_p256_ecdh);
+    hide(spec_encrypted_extensions_bytes);
+    hide(spec_certificate_bytes);
+    hide(spec_certificate_verify_bytes);
+    hide(spec_finished_bytes);
+    hide(spec_cv_signature);
+    let ghost b = choose|b: Seq<u8>| rfc_client_hello(b) == Ok::<SpecClientHello, u64>(ch@);
+    proof {
+        lemma_client_hello_ok(b);
+    }
+    let ks = match &ch.key_shares {
+        Some(ks) => ks,
+        None => {
+            assert(false);
+            return Err(ALERT_INTERNAL_ERROR);
+        },
+    };
+    let peer = &ks[share].key_exchange;
+    assert(ks.deep_view()[share as int] == ks@[share as int]@);
+    let c = &cfg.chains[chain];
+    assert(cfg@[chain as int] == c@);
+
+    //= https://www.rfc-editor.org/rfc/rfc8446#section-4.1.3
+    //= type=exception
+    //= reason=client-only
+    //# Upon receiving a message with type server_hello, implementations MUST
+    //# first examine the Random value and, if it matches this value, process
+    //# it as described in Section 4.1.4).
+    //= https://www.rfc-editor.org/rfc/rfc8446#section-4.1.3
+    //= type=exception
+    //= reason=client-only
+    //# A legacy TLS client performing renegotiation with TLS 1.2 or prior
+    //# and which receives a TLS 1.3 ServerHello during renegotiation MUST
+    //# abort the handshake with a "protocol_version" alert.
+    //= https://www.rfc-editor.org/rfc/rfc8446#section-4.1.3
+    //# This structure is
+    //# generated by the server and MUST be generated independently of the
+    //# ClientHello.random.
+    //= https://www.rfc-editor.org/rfc/rfc8446#section-4.1.3
+    //# but the remaining bytes MUST be random.
+    // The ServerHello random is rand[0..32]; ch.random is never read.
+    //= https://www.rfc-editor.org/rfc/rfc8446#section-4.1.3
+    //# TLS 1.3 servers which negotiate TLS 1.2 or below in
+    //# response to a ClientHello MUST set the last 8 bytes of their Random
+    //# value specially in their ServerHello.
+    // vacuous: 4a rejects every ClientHello without 0x0304 (protocol_version), so we never negotiate ≤ 1.2
+    //= https://www.rfc-editor.org/rfc/rfc8446#section-4.1.3
+    //# If negotiating TLS 1.2, TLS 1.3 servers MUST set the last 8 bytes of
+    //# their Random value to the bytes:
+    // vacuous: 4a rejects every ClientHello without 0x0304 (protocol_version), so we never negotiate ≤ 1.2
+    //= https://www.rfc-editor.org/rfc/rfc8446#section-4.1.3
+    //# If negotiating TLS 1.1 or below, TLS 1.3 servers MUST, and TLS 1.2
+    //# servers SHOULD, set the last 8 bytes of their ServerHello.Random
+    //# value to the bytes:
+    // vacuous: 4a rejects every ClientHello without 0x0304 (protocol_version), so we never negotiate ≤ 1.2
+    let random = take32(rand, 0);
+    let d = take32(rand, 32);
+    let salt = take32(rand, 64);
+
+    let pk = match p256_public_key(d.as_slice()) {
+        Some(pk) => pk,
+        None => return Err(ALERT_INTERNAL_ERROR),
+    };
+    assert(pk.deep_view() =~= pk@);
+    // §4.2.8.2 "peers MUST validate": p256_ecdh is None for an invalid peer point.
+    //= https://www.rfc-editor.org/rfc/rfc8446#section-7.4.2
+    //# leading zeros found in this
+    //# octet string MUST NOT be truncated.
+    // The shared secret is the full 32-octet x-coordinate, a [u8; 32].
+    let z = match p256_ecdh(d.as_slice(), peer.as_slice()) {
+        Some(z) => z,
+        None => return Err(ALERT_ILLEGAL_PARAMETER),
+    };
+    assert(z.deep_view() =~= z@);
+    // No all-zero check: RFC 8446 §7.4.2's is for X25519 and X448 only (rfc_dh_zero_abort), and this
+    // server negotiates only secp256r1, whose zero x-coordinate is a valid secret.
+
+    // D9: ServerHello, EncryptedExtensions and Certificate first (none depends on a transcript hash), then one exact
+    // transcript buffer, `lemma_cv_len`'s bound as the CertificateVerify's slack (freed when the call returns).
+    // ServerHello. legacy_session_id_echo is ch.legacy_session_id (empty, 4a).
+    //= https://www.rfc-editor.org/rfc/rfc8446#section-2
+    //# the server's share MUST
+    //# be in the same group as one of the client's shares.
+    // `share` indexes a secp256r1 KeyShareEntry (the requires), and ours is secp256r1.
+    let mut sh: Vec<u8> = Vec::new();
+    assert(!spec_reserved_group(SECP256R1)) by (compute);
+    serialize_server_hello(&random, ch.legacy_session_id.as_slice(), SECP256R1, pk.as_slice(), &mut sh);
+    proof {
+        lemma_sh_len(random@, ch@.legacy_session_id, pk@);
+    }
+    //= https://www.rfc-editor.org/rfc/rfc8446#section-4.3.1
+    //# In all handshakes, the server MUST send the EncryptedExtensions
+    //# message immediately after the ServerHello message.
+    //= https://www.rfc-editor.org/rfc/rfc8446#section-4.3.1
+    //= type=exception
+    //= reason=client-only
+    //# The client MUST check EncryptedExtensions for the
+    //# presence of any forbidden extensions and if any are found MUST abort
+    //# the handshake with an "illegal_parameter" alert.
+    let mut ee: Vec<u8> = Vec::new();
+    serialize_encrypted_extensions(local_tp, &mut ee);
+    proof {
+        lemma_ee_len(local_tp@);
+    }
+    //= https://www.rfc-editor.org/rfc/rfc8446#section-4.4.2
+    //# The server MUST send a Certificate message whenever the agreed-upon
+    //# key exchange method uses certificates for authentication
+    //= https://www.rfc-editor.org/rfc/rfc8446#appendix-C.5
+    //# applications
+    //# MUST NOT use TLS in such a way absent explicit configuration or a
+    //# specific application profile.
+    // Every flight carries Certificate and CertificateVerify.
+    //= https://www.rfc-editor.org/rfc/rfc8446#section-4.4.2
+    //# The sender's certificate MUST come in the first
+    //# CertificateEntry in the list.
+    //= https://www.rfc-editor.org/rfc/rfc8446#section-4.4.2
+    //# with the exception of the end-entity certificate which
+    //# MUST be first.
+    // trusted config: der[0] is the end-entity certificate (TRUSTED.md, config row); serialize_certificate keeps the order
+    let mut cert: Vec<u8> = Vec::new();
+    serialize_certificate(&c.der, &mut cert);
+    proof {
+        lemma_cert_len(c.der.deep_view());
+    }
+    Ok((sh, ee, cert, z, salt, Ghost(pk@)))
+}
+
+/// build_flight after the signature: CertificateVerify and the server Finished on the transcript
+/// `t` (ClientHello..Certificate), the handshake data, and the 1-RTT secrets and client Finished
+/// over the full transcript, each as `lemma_flight_ok` requires it.
+fn flight_tail(
+    t: CapVec<u8>,
+    ee: &Vec<u8>,
+    cert: &Vec<u8>,
+    scheme: u16,
+    sig: &Vec<u8>,
+    hs: &HsSecrets,
+) -> (r: (Vec<u8>, [u8; 32], [u8; 32], [u8; 32], Ghost<Seq<u8>>, Ghost<Seq<u8>>))
+    requires
+        t.wf(),
+        t@.len() <= 0x200_0000,
+        t@.len() + 0x1_0008 + 36 <= t.cap(),
+        !spec_reserved_scheme(scheme),
+        sig@.len() <= 0xffff,
+        ee@.len() <= 0x1000,
+        cert@.len() <= 0x100_0004,
+    ensures
+        ({
+            let (data, cfin, c_ap, s_ap, sfin, master) = r;
+            let t3 = t@ + spec_certificate_verify_bytes(scheme, sig@);
+            let t4 = t3 + spec_finished_bytes(sfin@);
+            &&& sfin@ == spec_hmac_sha256(spec_finished_key(hs.server@), spec_sha256(t3))
+            &&& master@ == spec_master_secret(hs.hs@)
+            &&& c_ap@ == spec_hkdf_expand_label(master@, LABEL_C_AP@, spec_sha256(t4), 32)
+            &&& s_ap@ == spec_hkdf_expand_label(master@, LABEL_S_AP@, spec_sha256(t4), 32)
+            &&& cfin@ == spec_hmac_sha256(spec_finished_key(hs.client@), spec_sha256(t4))
+            &&& data@ == ee@ + cert@ + spec_certificate_verify_bytes(scheme, sig@) + spec_finished_bytes(sfin@)
+        }),
+{
+    hide(spec_server_hello_bytes);
+    hide(rfc_client_hello);
+    hide(zeros32);
+    hide(spec_sha256);
+    hide(spec_hkdf_expand_label);
+    hide(spec_hmac_sha256);
+    hide(spec_finished_key);
+    hide(spec_handshake_secret);
+    hide(spec_master_secret);
+    hide(spec_p256_public_key);
+    hide(spec_p256_ecdh);
+    hide(spec_encrypted_extensions_bytes);
+    hide(spec_certificate_bytes);
+    hide(spec_certificate_verify_bytes);
+    hide(spec_finished_bytes);
+    hide(spec_cv_signature);
+    let mut t = t;
+    //= https://www.rfc-editor.org/rfc/rfc8446#section-4.4.3
+    //# When sent, this message MUST appear immediately after
+    //# the Certificate message and immediately prior to the Finished
+    //# message.
+    // by construction: CV goes into `data` right after the Certificate and right before the Finished
+    let mut cv: Vec<u8> = Vec::new();
+    serialize_certificate_verify(scheme, sig.as_slice(), &mut cv);
+    proof {
+        lemma_cv_len(scheme, sig@);
+    }
+    let _ = t.push_slice(cv.as_slice());
+    let ghost t3 = t@;
+    let th3 = sha256(t.as_slice());
+    let sfin = verify_data(&hs.server, &th3);
+    let mut fin: Vec<u8> = Vec::new();
+    serialize_finished(&sfin, &mut fin);
+    proof {
+        lemma_fin_len(sfin@);
+    }
+    let _ = t.push_slice(fin.as_slice());
+    let mut dc: CapVec<u8> = CapVec::new(ee.len() + cert.len() + cv.len() + fin.len());
+    let _ = dc.push_slice(ee.as_slice());
+    let _ = dc.push_slice(cert.as_slice());
+    let _ = dc.push_slice(cv.as_slice());
+    let _ = dc.push_slice(fin.as_slice());
+    let data = dc.into_vec();
+    let th4 = sha256(t.as_slice());
+    let master = master_secret(&hs.hs);
+    let (c_ap, s_ap) = app_secrets(&master, &th4);
+    let cfin = verify_data(&hs.client, &th4);
+    (data, cfin, c_ap, s_ap, Ghost(sfin@), Ghost(master@))
 }
 
 /// `(chain, scheme, share)` is a `Choice::Proceed` from `negotiate` (the facts of
@@ -671,133 +954,16 @@ pub fn build_flight(
     hide(spec_finished_bytes);
     hide(spec_cv_signature);
     let ghost t0v = t0@;
-    let ghost b = choose|b: Seq<u8>| rfc_client_hello(b) == Ok::<SpecClientHello, u64>(ch@);
-    proof {
-        lemma_client_hello_ok(b);
-    }
-    let ks = match &ch.key_shares {
-        Some(ks) => ks,
-        None => {
-            assert(false);
-            return Err(ALERT_INTERNAL_ERROR);
-        },
-    };
-    let peer = &ks[share].key_exchange;
-    assert(ks.deep_view()[share as int] == ks@[share as int]@);
     let c = &cfg.chains[chain];
     assert(cfg@[chain as int] == c@);
     assert(chain_wf(cfg@[chain as int]));
-
-    //= https://www.rfc-editor.org/rfc/rfc8446#section-4.1.3
-    //= type=exception
-    //= reason=client-only
-    //# Upon receiving a message with type server_hello, implementations MUST
-    //# first examine the Random value and, if it matches this value, process
-    //# it as described in Section 4.1.4).
-    //= https://www.rfc-editor.org/rfc/rfc8446#section-4.1.3
-    //= type=exception
-    //= reason=client-only
-    //# A legacy TLS client performing renegotiation with TLS 1.2 or prior
-    //# and which receives a TLS 1.3 ServerHello during renegotiation MUST
-    //# abort the handshake with a "protocol_version" alert.
-    //= https://www.rfc-editor.org/rfc/rfc8446#section-4.1.3
-    //# This structure is
-    //# generated by the server and MUST be generated independently of the
-    //# ClientHello.random.
-    //= https://www.rfc-editor.org/rfc/rfc8446#section-4.1.3
-    //# but the remaining bytes MUST be random.
-    // The ServerHello random is rand[0..32]; ch.random is never read.
-    //= https://www.rfc-editor.org/rfc/rfc8446#section-4.1.3
-    //# TLS 1.3 servers which negotiate TLS 1.2 or below in
-    //# response to a ClientHello MUST set the last 8 bytes of their Random
-    //# value specially in their ServerHello.
-    // vacuous: 4a rejects every ClientHello without 0x0304 (protocol_version), so we never negotiate ≤ 1.2
-    //= https://www.rfc-editor.org/rfc/rfc8446#section-4.1.3
-    //# If negotiating TLS 1.2, TLS 1.3 servers MUST set the last 8 bytes of
-    //# their Random value to the bytes:
-    // vacuous: 4a rejects every ClientHello without 0x0304 (protocol_version), so we never negotiate ≤ 1.2
-    //= https://www.rfc-editor.org/rfc/rfc8446#section-4.1.3
-    //# If negotiating TLS 1.1 or below, TLS 1.3 servers MUST, and TLS 1.2
-    //# servers SHOULD, set the last 8 bytes of their ServerHello.Random
-    //# value to the bytes:
-    // vacuous: 4a rejects every ClientHello without 0x0304 (protocol_version), so we never negotiate ≤ 1.2
-    let random = take32(rand, 0);
-    let d = take32(rand, 32);
-    let salt = take32(rand, 64);
     proof {
         lemma_flight_kx_err(cfg@, local_tp@, t0v, ch@, chain as nat, scheme, share as nat, rand@);
     }
-
-    let pk = match p256_public_key(d.as_slice()) {
-        Some(pk) => pk,
-        None => return Err(ALERT_INTERNAL_ERROR),
+    let (sh, ee, cert, z, salt, Ghost(pk)) = match flight_kx(cfg, local_tp, ch, chain, share, rand) {
+        Ok(k) => k,
+        Err(e) => return Err(e),
     };
-    assert(pk.deep_view() =~= pk@);
-    // §4.2.8.2 "peers MUST validate": p256_ecdh is None for an invalid peer point.
-    //= https://www.rfc-editor.org/rfc/rfc8446#section-7.4.2
-    //# leading zeros found in this
-    //# octet string MUST NOT be truncated.
-    // The shared secret is the full 32-octet x-coordinate, a [u8; 32].
-    let z = match p256_ecdh(d.as_slice(), peer.as_slice()) {
-        Some(z) => z,
-        None => return Err(ALERT_ILLEGAL_PARAMETER),
-    };
-    assert(z.deep_view() =~= z@);
-    //= https://www.rfc-editor.org/rfc/rfc8446#section-7.4.2
-    //# Implementations MUST check whether the computed Diffie-Hellman shared
-    //# secret is the all-zero value and abort if so, as described in
-    //# Section 6 of [RFC7748].
-    if is_zero(&z) {
-        return Err(ALERT_ILLEGAL_PARAMETER);
-    }
-
-    // D9: ServerHello, EncryptedExtensions and Certificate first (none depends on a transcript hash), then one exact
-    // transcript buffer, `lemma_cv_len`'s bound as the CertificateVerify's slack (freed when the call returns).
-    // ServerHello. legacy_session_id_echo is ch.legacy_session_id (empty, 4a).
-    //= https://www.rfc-editor.org/rfc/rfc8446#section-2
-    //# the server's share MUST
-    //# be in the same group as one of the client's shares.
-    // `share` indexes a secp256r1 KeyShareEntry (the requires), and ours is secp256r1.
-    let mut sh: Vec<u8> = Vec::new();
-    assert(!spec_reserved_group(SECP256R1)) by (compute);
-    serialize_server_hello(&random, ch.legacy_session_id.as_slice(), SECP256R1, pk.as_slice(), &mut sh);
-    proof {
-        lemma_sh_len(random@, ch@.legacy_session_id, pk@);
-    }
-    //= https://www.rfc-editor.org/rfc/rfc8446#section-4.3.1
-    //# In all handshakes, the server MUST send the EncryptedExtensions
-    //# message immediately after the ServerHello message.
-    //= https://www.rfc-editor.org/rfc/rfc8446#section-4.3.1
-    //= type=exception
-    //= reason=client-only
-    //# The client MUST check EncryptedExtensions for the
-    //# presence of any forbidden extensions and if any are found MUST abort
-    //# the handshake with an "illegal_parameter" alert.
-    let mut ee: Vec<u8> = Vec::new();
-    serialize_encrypted_extensions(local_tp, &mut ee);
-    proof {
-        lemma_ee_len(local_tp@);
-    }
-    //= https://www.rfc-editor.org/rfc/rfc8446#section-4.4.2
-    //# The server MUST send a Certificate message whenever the agreed-upon
-    //# key exchange method uses certificates for authentication
-    //= https://www.rfc-editor.org/rfc/rfc8446#appendix-C.5
-    //# applications
-    //# MUST NOT use TLS in such a way absent explicit configuration or a
-    //# specific application profile.
-    // Every flight carries Certificate and CertificateVerify.
-    //= https://www.rfc-editor.org/rfc/rfc8446#section-4.4.2
-    //# The sender's certificate MUST come in the first
-    //# CertificateEntry in the list.
-    //= https://www.rfc-editor.org/rfc/rfc8446#section-4.4.2
-    //# with the exception of the end-entity certificate which
-    //# MUST be first.
-    // trusted config: der[0] is the end-entity certificate (TRUSTED.md, config row); serialize_certificate keeps the order
-    let mut cert: Vec<u8> = Vec::new();
-    serialize_certificate(&c.der, &mut cert);
-    proof {
-        lemma_cert_len(c.der.deep_view());
-    }
     let mut t: CapVec<u8> = CapVec::new(t0.len() + sh.len() + ee.len() + cert.len() + 0x1_0008 + 36);
     let _ = t.push_slice(t0.as_slice());
     let _ = t.push_slice(sh.as_slice());
@@ -816,7 +982,7 @@ pub fn build_flight(
         Ok(s) => s,
         Err(e) => {
             proof {
-                lemma_flight_sig_err(cfg@, local_tp@, t0v, ch@, chain as nat, scheme, share as nat, rand@, pk@, z@, t2);
+                lemma_flight_sig_err(cfg@, local_tp@, t0v, ch@, chain as nat, scheme, share as nat, rand@, pk, z@, t2);
             }
             return Err(e);
         },
@@ -829,36 +995,7 @@ pub fn build_flight(
             assert(!spec_reserved_scheme(RSA_PSS_RSAE_SHA256)) by (compute);
         }
     }
-    //= https://www.rfc-editor.org/rfc/rfc8446#section-4.4.3
-    //# When sent, this message MUST appear immediately after
-    //# the Certificate message and immediately prior to the Finished
-    //# message.
-    // by construction: CV goes into `data` right after the Certificate and right before the Finished
-    let mut cv: Vec<u8> = Vec::new();
-    serialize_certificate_verify(scheme, sig.as_slice(), &mut cv);
-    proof {
-        lemma_cv_len(scheme, sig@);
-    }
-    let _ = t.push_slice(cv.as_slice());
-    let ghost t3 = t@;
-    let th3 = sha256(t.as_slice());
-    let sfin = verify_data(&hs.server, &th3);
-    let mut fin: Vec<u8> = Vec::new();
-    serialize_finished(&sfin, &mut fin);
-    proof {
-        lemma_fin_len(sfin@);
-    }
-    let _ = t.push_slice(fin.as_slice());
-    let mut dc: CapVec<u8> = CapVec::new(ee.len() + cert.len() + cv.len() + fin.len());
-    let _ = dc.push_slice(ee.as_slice());
-    let _ = dc.push_slice(cert.as_slice());
-    let _ = dc.push_slice(cv.as_slice());
-    let _ = dc.push_slice(fin.as_slice());
-    let data = dc.into_vec();
-    let th4 = sha256(t.as_slice());
-    let master = master_secret(&hs.hs);
-    let (c_ap, s_ap) = app_secrets(&master, &th4);
-    let cfin = verify_data(&hs.client, &th4);
+    let (data, cfin, c_ap, s_ap, Ghost(sfin), Ghost(master)) = flight_tail(t, &ee, &cert, scheme, &sig, &hs);
     proof {
         lemma_flight_ok(
             cfg@,
@@ -869,12 +1006,12 @@ pub fn build_flight(
             scheme,
             share as nat,
             rand@,
-            pk@,
+            pk,
             z@,
             sig@,
             hs@,
-            sfin@,
-            master@,
+            sfin,
+            master,
             c_ap@,
             s_ap@,
             cfin@,

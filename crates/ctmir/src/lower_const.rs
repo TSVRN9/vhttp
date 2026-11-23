@@ -980,7 +980,8 @@ pub fn x_dfuel(m: &MirCrate) -> (r: Option<usize>)
     if m.tys.len() < 0xffff_ffff && m.allocs.len() < 0xffff_ffff {
         proof { assert((m.tys@.len() + 1) * (m.allocs@.len() + 1) <= 0xffff_ffff * 0xffff_ffff) by (nonlinear_arith)
             requires m.tys@.len() < 0xffff_ffff, m.allocs@.len() < 0xffff_ffff; }
-        Some((m.tys.len() + 1) * (m.allocs.len() + 1))
+        let f = (m.tys.len() as u64 + 1) * (m.allocs.len() as u64 + 1);
+        if f as u128 <= usize::MAX as u128 { Some(f as usize) } else { None }
     } else { None }
 }
 

@@ -412,6 +412,7 @@ pub open spec fn spec_flight_shaped(f: Seq<SpecTlsEvent>) -> bool {
     &&& f[4] matches SpecTlsEvent::Secrets { level: Level::OneRtt, .. }
 }
 
+#[verifier::spinoff_prover]
 proof fn lemma_flight_shape(
     cfg: Seq<SpecCertChain>,
     tp: Seq<u8>,
@@ -533,6 +534,7 @@ spec fn spec_call_shape(x: Seq<SpecTlsEvent>, p: SpecPhase, p2: SpecPhase) -> bo
         && spec_flight_shaped(x.subrange(1, 6)) && p is Start && p2 is WaitFinished
 }
 
+#[verifier::spinoff_prover]
 proof fn lemma_drain_events(
     cfg: Seq<SpecCertChain>,
     tp: Seq<u8>,
@@ -1461,6 +1463,7 @@ impl<'a> ServerHandshake<'a> {
 
     /// Feeds CRYPTO data received at `level`. Events are appended to `ev` only when the call
     /// succeeds; a failure is final (`Failed` returns its first error from then on).
+    #[verifier::spinoff_prover]
     pub fn on_crypto(
         &mut self,
         level: Level,

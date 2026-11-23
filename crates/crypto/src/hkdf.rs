@@ -116,10 +116,12 @@ pub fn hkdf_expand(prk: &[u8], info: &[u8], len: usize) -> (r: Vec<u8>)
     requires
         prk@.len() == 32,
         info@.len() <= MAX_INPUT_LEN,
+        info@.len() + 33 <= usize::MAX,  // buf's length; implied by MAX_INPUT_LEN on 64-bit targets
         len <= 8160,
     ensures
         r@ == spec_hkdf_expand(prk@, info@, len as nat),
 {
+    hide(spec_hmac_sha256);
     let n = (len + 31) / 32;
     let mut out: Vec<u8> = Vec::with_capacity(len);
     if n == 0 {

@@ -504,24 +504,7 @@ pub(crate) fn mont_mul(a: &[u64; 4], b: &[u64; 4], m: &[u64; 4], mp: u64) -> (r:
     let (t, q3) = mont_step(t3, a[3], *b, *m, mp);
     let ghost qq = q0@ + q1@ * 0x1_0000_0000_0000_0000 + q2@ * 0x1_0000_0000_0000_0000_0000_0000_0000_0000 + q3@ * 0x1_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000;
     proof {
-        lemma_acc4(
-            a[0] as int * v4(*b),
-            a[1] as int * v4(*b),
-            a[2] as int * v4(*b),
-            a[3] as int * v4(*b),
-            q0@ * v4(*m),
-            q1@ * v4(*m),
-            q2@ * v4(*m),
-            q3@ * v4(*m),
-            v5(t1),
-            v5(t2),
-            v5(t3),
-            v5(t),
-        );
-        lemma_distr4(v4(*b), a[0] as int, a[1] as int, a[2] as int, a[3] as int);
-        lemma_distr4(v4(*m), q0@, q1@, q2@, q3@);
-        lemma_mul_is_commutative(v4(*a), v4(*b));
-        lemma_mul_is_commutative(qq, v4(*m));
+        lemma_mont_rows(*a, v4(*b), v4(*m), q0@, q1@, q2@, q3@, v5(t1), v5(t2), v5(t3), v5(t));
     }
     assert(v5(t) * 0x1_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000 == v4(*a) * v4(*b) + qq * v4(*m));
     let (d0, e0) = sbb(t[0], m[0], 0);
@@ -575,6 +558,24 @@ pub(crate) fn mont_mul(a: &[u64; 4], b: &[u64; 4], m: &[u64; 4], mp: u64) -> (r:
         lemma_mont_final(v5(t), v4(*a) * v4(*b), qq, v4(*m), v4(r));
     }
     r
+}
+
+// The four CIOS rows accumulate a * b + q * m, q the rows' quotients as one 256-bit number.
+proof fn lemma_mont_rows(a: [u64; 4], b: int, m: int, q0: int, q1: int, q2: int, q3: int, t1: int, t2: int, t3: int, t4: int)
+    requires
+        t1 * 0x1_0000_0000_0000_0000 == a[0] as int * b + q0 * m,
+        t2 * 0x1_0000_0000_0000_0000 == t1 + a[1] as int * b + q1 * m,
+        t3 * 0x1_0000_0000_0000_0000 == t2 + a[2] as int * b + q2 * m,
+        t4 * 0x1_0000_0000_0000_0000 == t3 + a[3] as int * b + q3 * m,
+    ensures
+        t4 * 0x1_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000 == v4(a) * b + (q0 + q1 * 0x1_0000_0000_0000_0000 + q2 * 0x1_0000_0000_0000_0000_0000_0000_0000_0000 + q3 * 0x1_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000) * m,
+{
+    let qq = q0 + q1 * 0x1_0000_0000_0000_0000 + q2 * 0x1_0000_0000_0000_0000_0000_0000_0000_0000 + q3 * 0x1_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000;
+    lemma_acc4(a[0] as int * b, a[1] as int * b, a[2] as int * b, a[3] as int * b, q0 * m, q1 * m, q2 * m, q3 * m, t1, t2, t3, t4);
+    lemma_distr4(b, a[0] as int, a[1] as int, a[2] as int, a[3] as int);
+    lemma_distr4(m, q0, q1, q2, q3);
+    lemma_mul_is_commutative(v4(a), b);
+    lemma_mul_is_commutative(qq, m);
 }
 
 // a + b + cin as (low limb, carry).

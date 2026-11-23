@@ -20,6 +20,7 @@ root	quictls::server::key_changes_allowed_err	b87ee603c4985015d33af86928918fe18d
 root	h3::qpack::field_section::line_allowed_err	f036ffd3c4b413d52a999fe6d5faf852e95e6541fad7bca1963f37c797af1a16
 root	h3::message::connect_allowed_err	04f9eadb96674fdd863e8192d9f6d60068931dd4c9d97716d3439f638c63d8cf
 root	h3::message::request_allowed_err	9b2695f3d6f1c48794f8409828ccdeb55bbadcddc70f4daeb2821f49b6356f06
+root	tls::flight::flight_kx_allowed_err	68507b14e7435f71c19e679d337e34ab1e15729cb9eb5262e99805c13ea146f6
 pin	quic::crypto_stream::crypto_allowed_err	quic::crypto_stream::CryptoStream::on_crypto
 pin	quic::crypto_stream::crypto_allowed_err	quic::crypto_stream::CryptoStream::on_crypto_c
 pin	quic::crypto_stream::crypto_allowed_err	quic::crypto_stream::CryptoStream::retire
@@ -114,3 +115,9 @@ name	h3::message::request_allowed_err	h3::message::request_allowed_err	meth	the 
 name	h3::message::request_allowed_err	h3::message::request_allowed_err	scheme	the :scheme pseudo-header field's value, as validate_request passes it from lookup (RFC 9114 §4.3.1)
 name	h3::message::request_allowed_err	h3::message::request_allowed_err	path	the :path pseudo-header field's value, as validate_request passes it from lookup (RFC 9114 §4.3.1)
 name	h3::message::request_allowed_err	h3::message::request_allowed_err	c	the error code request_x returns, compared with the RFC's H3_MESSAGE_ERROR for a malformed request (RFC 9114 §4.1.2, §8.1)
+name	tls::flight::flight_kx_allowed_err	tls::flight::flight_kx_allowed_err	d	the server's ephemeral private scalar, the private value behind its KeyShareEntry (RFC 8446 §4.2.8)
+name	tls::flight::flight_kx_allowed_err	tls::flight::flight_kx_allowed_err	peer	the client's KeyShareEntry.key_exchange for secp256r1 (RFC 8446 §4.2.8, §4.2.8.2)
+name	tls::flight::flight_kx_allowed_err	tls::flight::flight_kx_allowed_err	e	the alert code flight_kx returns, compared with RFC 8446's internal_error and illegal_parameter codes (RFC 8446 §6.2)
+name	tls::flight::flight_kx_allowed_err	tls::flight::rfc_dh_zero_abort	group	the NamedGroup of the client's KeyShareEntry that the key exchange uses (RFC 8446 §4.2.8, §4.2.7), compared with x25519 and x448, the curves RFC 8446 §7.4.2's all-zero abort names
+name	tls::flight::flight_kx_allowed_err	tls::flight::rfc_dh_zero_abort	z	the (EC)DHE shared secret of RFC 8446 §7.4.2, checked for the all-zero value
+name	tls::flight::flight_kx_allowed_err	tls::flight::rfc_dh_zero_abort	i	an octet position in the shared secret z (RFC 8446 §7.4.2, "the all-zero value")

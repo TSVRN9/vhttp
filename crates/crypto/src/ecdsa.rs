@@ -106,16 +106,26 @@ pub open spec fn least_suitable(x: Seq<u8>, h1: Seq<u8>, i: nat) -> bool {
     suitable(x, h1, i) && forall|j: nat| j < i ==> !#[trigger] suitable(x, h1, j)
 }
 
+/// The number of RFC 6979 §3.2 step h attempts before signing gives up (attempts 0 to 3); step h
+/// itself loops without bound. An attempt fails with probability about 2^-32 (k >= n, since n is
+/// about 2^256 - 2^224; r = 0 or s = 0 about 2^-256), so all 4 fail with probability about 2^-128
+/// per signature, and the worst case is 4 scalar multiplications.
+/// BoringSSL caps its own nonce retry loop at 32 (`kMaxIterations`, ecdsa.cc.inc), where a retry
+/// happens only on r = 0 or s = 0.
+pub const ECDSA_SIGN_MAX_ATTEMPTS: u32 = 4;
+
 /// ECDSA P-256/SHA-256 signing (FIPS 186-5 §6.4.1) with the nonce of RFC 6979 §3.2, as
 /// r || s, each I2OSP'd to 32 octets. None for d outside [1, n - 1] (SEC 1 v2 §3.2.1 step 1),
-/// and None if no attempt is suitable. No low-S normalization: s is returned as computed.
+/// and None if none of the first ECDSA_SIGN_MAX_ATTEMPTS attempts is suitable: that bound is the
+/// one departure from RFC 6979 §3.2 step h, which retries without end. No low-S normalization:
+/// s is returned as computed.
 pub open spec fn spec_ecdsa_p256_sha256_sign(d: Seq<u8>, msg: Seq<u8>) -> Option<Seq<u8>> {
     if !scalar_valid(d) {
         None
     } else {
         let h1 = spec_sha256(msg);
-        if exists|i: nat| #[trigger] least_suitable(d, h1, i) {
-            let i = choose|i: nat| #[trigger] least_suitable(d, h1, i);
+        if exists|i: nat| i < ECDSA_SIGN_MAX_ATTEMPTS && #[trigger] least_suitable(d, h1, i) {
+            let i = choose|i: nat| i < ECDSA_SIGN_MAX_ATTEMPTS && #[trigger] least_suitable(d, h1, i);
             let k = rfc6979_k(d, h1, i);
             Some(i2osp(ecdsa_r(k), 32) + i2osp(ecdsa_s(os2ip(d), ecdsa_h(h1), k), 32))
         } else {
@@ -124,9 +134,9 @@ pub open spec fn spec_ecdsa_p256_sha256_sign(d: Seq<u8>, msg: Seq<u8>) -> Option
     }
 }
 
-/// FIPS 186-5 §6.4.1 with RFC 6979 §3.2 nonces; verified against spec_ecdsa_p256_sha256_sign. Partially correct: loops while no attempt is suitable (probability ~2^-256), as RFC 6979 §3.2 step h does.
+/// FIPS 186-5 §6.4.1 with RFC 6979 §3.2 nonces; verified against spec_ecdsa_p256_sha256_sign,
+/// at most ECDSA_SIGN_MAX_ATTEMPTS attempts.
 #[cfg_attr(ct_check, ct::secret(d), ct::public(msg))]
-#[verifier::exec_allows_no_decreases_clause]
 pub fn p256_ecdsa_sign(d: &[u8], msg: &[u8]) -> (r: Option<[u8; 64]>)
     requires
         d@.len() == 32,
@@ -149,24 +159,26 @@ pub fn p256_ecdsa_sign(d: &[u8], msg: &[u8]) -> (r: Option<[u8; 64]>)
     }
     let h1 = sha256(msg);
     let (mut kk, mut vv) = rfc6979_init_exec(d, &h1);
-    let ghost mut i: nat = 0;
+    let mut i: u32 = 0;
     proof {
         assert(d@.subrange(0, 32) =~= d@);
         assert(h1@.subrange(0, 32) =~= h1@);
     }
-    loop
+    while i < ECDSA_SIGN_MAX_ATTEMPTS
         invariant
+            i <= ECDSA_SIGN_MAX_ATTEMPTS,
             d@.len() == 32,
             scalar_valid(d@),
             d@.subrange(0, 32) == d@,
             h1@.subrange(0, 32) == h1@,
             h1@ == spec_sha256(msg@),
-            (kk@, vv@) == rfc6979_state(d@, h1@, i),
+            (kk@, vv@) == rfc6979_state(d@, h1@, i as nat),
             forall|j: nat| j < i ==> !#[trigger] suitable(d@, h1@, j),
+        decreases ECDSA_SIGN_MAX_ATTEMPTS - i,
     {
         let (t, k2, v2) = rfc6979_next(&kk, &vv);
         proof {
-            lemma_rfc6979_step(d@, h1@, i);
+            lemma_rfc6979_step(d@, h1@, i as nat);
             assert(t@.subrange(0, 32) =~= t@);
         }
         // ct: declassify k in [1, n - 1] (the RFC 6979 §3.2 step h.3 retry, probability ~2^-32)
@@ -178,19 +190,18 @@ pub fn p256_ecdsa_sign(d: &[u8], msg: &[u8]) -> (r: Option<[u8; 64]>)
                 && crate::ct::declassify(is_zero4(&s)) == 0
             {
                 proof {
-                    lemma_least_suitable_choose(d@, h1@, i);
+                    lemma_least_suitable_choose(d@, h1@, i as nat);
                 }
                 let sig = cat64(&limbs_to_be(&r), &limbs_to_be(&s));
                 assert(sig.deep_view() =~= sig@);
                 return Some(sig);
             }
         }
-        proof {
-            i = i + 1;
-        }
+        i = i + 1;
         kk = k2;
         vv = v2;
     }
+    None
 }
 
 /// X.690 §8.3.2: the minimal big-endian octets of x (one octet 0x00 for 0).
@@ -866,18 +877,19 @@ proof fn lemma_least_suitable_unique(x: Seq<u8>, h1: Seq<u8>, i: nat, i2: nat)
     }
 }
 
-// The first suitable attempt is the one the spec's choose picks.
+// The first suitable attempt, within the bound, is the one the spec's choose picks.
 proof fn lemma_least_suitable_choose(x: Seq<u8>, h1: Seq<u8>, i: nat)
     requires
+        i < ECDSA_SIGN_MAX_ATTEMPTS,
         suitable(x, h1, i),
         forall|j: nat| j < i ==> !#[trigger] suitable(x, h1, j),
     ensures
-        exists|c: nat| #[trigger] least_suitable(x, h1, c),
-        (choose|c: nat| #[trigger] least_suitable(x, h1, c)) == i,
+        exists|c: nat| c < ECDSA_SIGN_MAX_ATTEMPTS && #[trigger] least_suitable(x, h1, c),
+        (choose|c: nat| c < ECDSA_SIGN_MAX_ATTEMPTS && #[trigger] least_suitable(x, h1, c)) == i,
 {
     hide(suitable);
     assert(least_suitable(x, h1, i));
-    let c = choose|c: nat| #[trigger] least_suitable(x, h1, c);
+    let c = choose|c: nat| c < ECDSA_SIGN_MAX_ATTEMPTS && #[trigger] least_suitable(x, h1, c);
     lemma_least_suitable_unique(x, h1, i, c);
 }
 

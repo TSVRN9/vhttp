@@ -597,6 +597,27 @@ fn add_round_key_exec(s: &[u8; 16], rk: &[u8; 176], round: usize, Ghost(key): Gh
     out
 }
 
+// expand_key's step: writing word i in place keeps words 0..i and adds word i.
+proof fn lemma_key_words_extend(old: Seq<u8>, rk: Seq<u8>, key: Seq<u8>, i: nat, x0: u8, x1: u8, x2: u8, x3: u8)
+    requires
+        4 <= i < 44,
+        old.len() == 176,
+        forall|j: nat| j < i ==> old.subrange(4 * j as int, 4 * j + 4 as int) == #[trigger] key_word(key, j),
+        ({ let k = 4 * i as int; rk == old.update(k, x0).update(k + 1, x1).update(k + 2, x2).update(k + 3, x3) }),
+        seq![x0, x1, x2, x3] == key_word(key, i),
+    ensures
+        forall|j: nat| j < i + 1 ==> rk.subrange(4 * j as int, 4 * j + 4 as int) == #[trigger] key_word(key, j),
+{
+    hide(key_word);
+    assert forall|j: nat| j < i + 1 implies rk.subrange(4 * j as int, 4 * j + 4 as int) == #[trigger] key_word(key, j) by {
+        if j < i {
+            assert(rk.subrange(4 * j as int, 4 * j + 4 as int) =~= old.subrange(4 * j as int, 4 * j + 4 as int));
+        } else {
+            assert(rk.subrange(4 * j as int, 4 * j + 4 as int) =~= seq![x0, x1, x2, x3]);
+        }
+    }
+}
+
 // FIPS 197 §5.2, Algorithm 2 (Nk = 4): the 44-word key schedule, one word per step.
 #[verifier::spinoff_prover]
 #[cfg_attr(ct_check, ct::secret(key))]
@@ -678,17 +699,8 @@ pub(crate) fn expand_key(key: &[u8]) -> (rk: [u8; 176])
         rk[4 * i + 3] = b3 ^ t3;
         proof {
             assert(key_word(key@, i as nat) == xor_bytes(back, temp));
-            assert forall|j: nat| j < i + 1 implies rk@.subrange(4 * j as int, 4 * j + 4 as int)
-                == #[trigger] key_word(key@, j) by {
-                if j < i {
-                    assert(rk@.subrange(4 * j as int, 4 * j + 4 as int) =~= old.subrange(
-                        4 * j as int,
-                        4 * j + 4 as int,
-                    ));
-                } else {
-                    assert(rk@.subrange(4 * j as int, 4 * j + 4 as int) =~= xor_bytes(back, temp));
-                }
-            }
+            assert(seq![b0 ^ t0, b1 ^ t1, b2 ^ t2, b3 ^ t3] =~= key_word(key@, i as nat));
+            lemma_key_words_extend(old, rk@, key@, i as nat, b0 ^ t0, b1 ^ t1, b2 ^ t2, b3 ^ t3);
         }
         // FIPS 197 §5.2: Rcon[j + 1] = xtime(Rcon[j]) for j >= 1.
         if (i + 1) % 4 == 0 {
