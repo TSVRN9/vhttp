@@ -665,6 +665,7 @@ fn ents_exec(ms: &Vec<Vec<u8>>) -> (r: (Vec<Vec<Vec<u8>>>, Vec<(usize, usize, Ve
 
 /// **The manifest parser**: manifests `ms`, in order, as one `Policy`. `Err` names the manifest
 /// (1-based, in `ms`'s order), the line and what is wrong.
+#[verifier::spinoff_prover]
 pub fn parse_manifests(ms: &Vec<Vec<u8>>) -> (r: Result<Policy, Vec<u8>>)
     ensures r matches Ok(pol) ==> policy_of(views(ms@), pol),
 {
