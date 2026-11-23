@@ -4,13 +4,13 @@ set -o pipefail
 # rlimit-gate.sh [ROOT]: verify every crate under ROOT/crates at `--rlimit 4 --no-cheating` (`cargo verus focus`: a crate's
 # own fns, its dependencies type-checked only; `cargo verus verify -- --no-cheating` trips on vstd's own assumes, S5) and
 # fail on any FAIL row, a run that left no JSON, or (quic, quictls, byteq) a fn above 8,000,000, and every fn above
-# 8,000,000 in any other crate must be in the shrink-only tools/rlimit-ceilings.txt. C11 PROOF-BUDGET FRAGILITY. Measured
-# on a fresh target: `-- --rlimit 4` reaches vstd, whose lemma_indistinguishable_quotients needs more than 4, so vstd is
-# built first at the default limit, unflagged (via the smallest crate; the flag never sees vstd's own assumes, so this
-# warm-up is the one Verus run without it); and cargo does not fingerprint verus args, so each crate is cleaned (in focus's
-# verus-partial dir) before its rlimit-4 run (otherwise a cached crate verifies nothing and prints no JSON). `server` is
-# unverified shell code (cargo verus only type-checks it, no rows), so it is the one crate named as ungated;
-# rlimit-ceilings.sh fails if its src has proofs.
+# 8,000,000 in any other crate must be in the shrink-only tools/rlimit-ceilings.txt. C11 PROOF-BUDGET FRAGILITY. Under
+# `cargo verus verify`, `-- --rlimit 4` reached vstd, whose lemma_indistinguishable_quotients needs more than 4; `focus`
+# verifies only the crate's own fns, but the cold-cache warm-up stays (scaffold Task 4): one unflagged default-limit build
+# of vstd and the smallest crate first (the flag does not see vstd's own assumes, so it is the one Verus run without it).
+# Cargo does not fingerprint verus args, so each crate is cleaned (in focus's verus-partial dir) before its rlimit-4 run
+# (otherwise a cached crate verifies nothing and prints no JSON). `server` is unverified shell code (cargo verus only
+# type-checks it, no rows), so it is the one crate named as ungated; rlimit-ceilings.sh fails if its src has proofs.
 root=${1:-$(cd "$(dirname "$0")/.." && pwd)}
 tools=$(cd "$(dirname "$0")/../tools" && pwd)
 verus_ver=$(sed -n 's/^version //p' "$tools/verus-pin.txt")
