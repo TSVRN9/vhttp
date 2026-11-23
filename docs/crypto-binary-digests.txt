@@ -40,6 +40,7 @@ d2dbe2dfe4f82d3f3ee11e7ff82b4827e1b1ed824c1a1c01a1a9398b49b334ee crypto::p256::s
 96453e623b85f169fe0093c926c1dd54e12dd872e073d8f87d9459a57fa27ec7 crypto::rsa::rsa_pss_sha256_sign
 15590d8b61766fc487cdd4ee42359df05b1729fc028d182c12885095daeeb488 crypto::sha256::compress
 f37d745167da34718e50cd7ae7554c7e6a063440cb281941f944d5c306478032 crypto::sha256::sha256
+8135808e4abdbc3967dbe5618b4d3c1e039f6ac08456a2ded921a095af803d1b crypto::sha256::sha256_block
 f710339c5774b82c6375c678f20c32ef02ca692f2a2fe071ad1ece747674eb21 crypto::sha256::sha256_cat
 U quic crypto::aes::aes128_encrypt_block
 U quic crypto::gcm::aes128_gcm_open
@@ -54,6 +55,7 @@ U tls crypto::p256::p256_ecdh
 U tls crypto::p256::p256_public_key
 U tls crypto::rsa::rsa_pss_sha256_sign
 U tls crypto::sha256::sha256
+U tls crypto::sha256::sha256_block
 X byteq 90c497e5e74b407e34e4be704f5fffe83b544f40b32087fa4e0003dd98adcbae <byteq::capvec::CapVec<u8>>::push_slice
 I <alloc::raw_vec::RawVec<u8>>::grow_one
 I <byteq::capvec::CapVec<u8>>::push_slice

@@ -4,4 +4,5 @@
 pub mod avl;
 pub mod budget;
 pub mod capvec;
+pub mod chunks;
 pub mod queue;

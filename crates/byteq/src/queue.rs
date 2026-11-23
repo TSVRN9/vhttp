@@ -1,7 +1,8 @@
 //! `ByteQueue` (9b2 D4, D5): a byte queue whose readers always see one contiguous region, with a proved worst-case
 //! cost per call. Bytes live in an active `CapVec` `a` from `head` on; a migration copies them, a few per push, into a
 //! larger `b` (D4's copy rate 3), so no call copies the whole queue. `push_slice` (at most `7d + 4`) is the one writer;
-//! the read side (D5) is `len`, `peek`, `as_slice` (free), `drop_front` (at most 2) and `take_front` (at most `n + 3`).
+//! the read side (D5) is `len`, `peek`, `as_slice` (free), `drop_front` (at most 2) and `take_front` (at most `n + 3`);
+//! `into_bytes` (9b5 D4, at most 1) moves the bytes out of a queue with nothing consumed from the front.
 //! `caps` and `newest`, outside `verus!`, are unverified test-only accessors (TRUSTED.md lists them).
 //!
 //! D5 fixes the shape 9b5's incremental parsers take over a queue they own:
@@ -14,10 +15,10 @@ use vstd::prelude::*;
 
 verus! {
 
-/// The longest queue (D1): every capacity, `3·S + MIN_CAP` < 2^30, fits a 32-bit `usize`.
+/// The longest queue (D1): every capacity, `max(floor, 3·S)` <= `3·MAX_QUEUE` < 2^30, fits a 32-bit `usize`.
 pub const MAX_QUEUE: usize = 0x1000_0000;
 
-/// The smallest buffer a push allocates (D4).
+/// The smallest buffer a push allocates (D4) on a queue from `new`; `new_floor` takes its own (9b5 D4).
 pub const MIN_CAP: usize = 64;
 
 /// A migration in progress: `b` (capacity `cb`) holds a copy of `a[bs..c)`.
@@ -33,6 +34,8 @@ pub struct ByteQueue {
     ca: usize,
     head: usize,
     mig: Option<Mig>,
+    /// The floor (9b5 D4): the smallest buffer a push allocates, `new_floor`'s argument.
+    mc: usize,
     /// Only spec fns read it, which a plain `cargo build` erases.
     #[allow(dead_code)]
     pk: Ghost<nat>,
@@ -59,7 +62,7 @@ impl ByteQueue {
         &&& m.b@ == self.a@.subrange(m.bs as int, m.c as int)
         &&& r <= 2 * room
         &&& 2 * (la - m.bs) + r <= m.cb
-        &&& m.cb <= vstd::math::max(MIN_CAP as int, (3 * self.pk@) as int)
+        &&& m.cb <= vstd::math::max(self.mc as int, (3 * self.pk@) as int)
     }
 
     pub closed spec fn wf(&self) -> bool {
@@ -68,12 +71,24 @@ impl ByteQueue {
         &&& self.head <= self.a@.len()
         &&& self.a@.len() <= self.ca
         &&& self@.len() <= self.pk@ <= MAX_QUEUE
-        &&& self.ca <= vstd::math::max(MIN_CAP as int, (3 * self.pk@) as int)
+        &&& 1 <= self.mc <= MAX_QUEUE
+        &&& self.ca <= vstd::math::max(self.mc as int, (3 * self.pk@) as int)
         &&& self@.len() == 0 ==> self.ca == 0 && self.mig is None && self.pk@ == 0
         &&& match self.mig {
             None => 2 * self.a@.len() <= self.ca,
             Some(m) => self.mig_wf(m),
         }
+    }
+
+    /// The floor: every buffer is at most `max(floor, 3·peak)` bytes.
+    pub closed spec fn floor(&self) -> nat {
+        self.mc as nat
+    }
+
+    /// Nothing consumed from the front since the queue was made or last drained (`head == 0`): the active buffer is
+    /// the whole view, mid-migration too (`b` is a copy).
+    pub closed spec fn front_clean(&self) -> bool {
+        self.head == 0
     }
 
     /// The largest length plus push since the queue was last empty.
@@ -95,8 +110,8 @@ impl ByteQueue {
         ensures
             self@.len() <= MAX_QUEUE,
             self@.len() <= self.peak() <= MAX_QUEUE,
-            self.requested() <= 2 * vstd::math::max(MIN_CAP as int, (3 * self.peak()) as int),
-            !self.migrating() ==> self.requested() <= vstd::math::max(MIN_CAP as int, (3 * self.peak()) as int),
+            self.requested() <= 2 * vstd::math::max(self.floor() as int, (3 * self.peak()) as int),
+            !self.migrating() ==> self.requested() <= vstd::math::max(self.floor() as int, (3 * self.peak()) as int),
             self@.len() == 0 ==> self.peak() == 0 && self.requested() == 0,
     {
     }
@@ -138,14 +153,30 @@ impl ByteQueue {
         }
     }
 
-    /// No allocation: `CapVec::new(0)`.
+    /// No allocation: `CapVec::new(0)`; the floor `MIN_CAP`.
     pub fn new() -> (r: ByteQueue)
         ensures
             r.wf(),
             r@ == Seq::<u8>::empty(),
             r.peak() == 0,
+            r.floor() == MIN_CAP,
+            r.front_clean(),
     {
-        let r = ByteQueue { a: CapVec::new(0), ca: 0, head: 0, mig: None, pk: Ghost(0) };
+        ByteQueue::new_floor(MIN_CAP)
+    }
+
+    /// No allocation; buffers at least `mc` bytes (9b5 D4: the parsers pass 1).
+    pub fn new_floor(mc: usize) -> (r: ByteQueue)
+        requires
+            1 <= mc <= MAX_QUEUE,
+        ensures
+            r.wf(),
+            r@ == Seq::<u8>::empty(),
+            r.peak() == 0,
+            r.floor() == mc,
+            r.front_clean(),
+    {
+        let r = ByteQueue { a: CapVec::new(0), ca: 0, head: 0, mig: None, mc, pk: Ghost(0) };
         assert(r@ =~= Seq::<u8>::empty());
         r
     }
@@ -188,6 +219,7 @@ impl ByteQueue {
             final(self).wf(),
             final(self)@ == old(self)@.skip(n as int),
             final(self)@.len() > 0 ==> final(self).peak() == old(self).peak(),
+            final(self).floor() == old(self).floor(),
             r@ <= 2,
             r@ == old(b).n() - final(b).n(),
     {
@@ -224,6 +256,7 @@ impl ByteQueue {
             r.0.cap() == n,
             r.1@ <= n + 3,
             final(self)@.len() > 0 ==> final(self).peak() == old(self).peak(),
+            final(self).floor() == old(self).floor(),
             n == 0 ==> *final(self) == *old(self),
     {
         let tracked mut b = crate::budget::mint_transit((n + 3) as nat);
@@ -246,6 +279,7 @@ impl ByteQueue {
             r.1@ <= n + 3,
             r.1@ == old(b).n() - final(b).n(),
             final(self)@.len() > 0 ==> final(self).peak() == old(self).peak(),
+            final(self).floor() == old(self).floor(),
             n == 0 ==> *final(self) == *old(self),
     {
         let ghost n0 = b.n();
@@ -292,6 +326,7 @@ impl ByteQueue {
             final(self).ca == old(self).ca,
             final(self).head == old(self).head,
             final(self).mig == old(self).mig,
+            final(self).mc == old(self).mc,
             final(self).pk@ == vstd::math::max(old(self).pk@ as int, (old(self)@.len() + s@.len()) as int),
             r@ == s@.len(),
             r@ == old(b).n() - final(b).n(),
@@ -303,7 +338,7 @@ impl ByteQueue {
         r
     }
 
-    /// Starts a migration from `head` into `CapVec::new(max(MIN_CAP, 3·sz))` (cost 1: the allocation).
+    /// Starts a migration from `head` into `CapVec::new(max(mc, 3·sz))` (cost 1: the allocation).
     fn mig_start(&mut self, sz: usize, Tracked(b): Tracked<&mut Budget>) -> (r: Ghost<nat>)
         requires
             old(b).n() >= 1,
@@ -314,11 +349,12 @@ impl ByteQueue {
             final(self).ca == old(self).ca,
             final(self).head == old(self).head,
             final(self).pk == old(self).pk,
+            final(self).mc == old(self).mc,
             final(self).mig is Some,
             final(self).mig->0.b.wf(),
             final(self).mig->0.b@ == Seq::<u8>::empty(),
             final(self).mig->0.cb == final(self).mig->0.b.cap(),
-            final(self).mig->0.cb == vstd::math::max(MIN_CAP as int, 3 * sz),
+            final(self).mig->0.cb == vstd::math::max(old(self).mc as int, 3 * sz),
             final(self).mig->0.bs == old(self).head,
             final(self).mig->0.c == old(self).head,
             r@ == 1,
@@ -328,8 +364,8 @@ impl ByteQueue {
         proof {
             b.tick(1);
         }
-        let cb = if 3 * sz < MIN_CAP {
-            MIN_CAP
+        let cb = if 3 * sz < self.mc {
+            self.mc
         } else {
             3 * sz
         };
@@ -348,6 +384,7 @@ impl ByteQueue {
             final(self).ca == old(self).ca,
             final(self).head == old(self).head,
             final(self).pk == old(self).pk,
+            final(self).mc == old(self).mc,
             final(self).mig->0.cb == old(self).mig->0.cb,
             final(self).mig->0.bs == old(self).mig->0.bs,
             final(self).mig->0.c == old(self).mig->0.c + r@,
@@ -397,6 +434,8 @@ impl ByteQueue {
             final(self).ca == old(self).mig->0.cb,
             final(self).a@.len() == old(self).a@.len() - old(self).mig->0.bs,
             final(self).pk == old(self).pk,
+            final(self).mc == old(self).mc,
+            final(self).head == old(self).head - old(self).mig->0.bs,
             r@ == 1,
             r@ == old(b).n() - final(b).n(),
     {
@@ -416,7 +455,7 @@ impl ByteQueue {
         Ghost((n0 - b.n()) as nat)
     }
 
-    /// D4 case 4: a fresh `CapVec` of `max(MIN_CAP, 3·S)` gets the live bytes, then `s`; the old `a` is freed (cost:
+    /// D4 case 4: a fresh `CapVec` of `max(mc, 3·S)` gets the live bytes, then `s`; the old `a` is freed (cost:
     /// the bytes copied, the allocation and the free).
     fn q_rebuild(&mut self, s: &[u8], Tracked(b): Tracked<&mut Budget>) -> (r: Ghost<nat>)
         requires
@@ -430,6 +469,8 @@ impl ByteQueue {
             final(self).mig is None,
             final(self)@ == old(self)@ + s@,
             final(self).pk@ == vstd::math::max(old(self).pk@ as int, (old(self)@.len() + s@.len()) as int),
+            final(self).mc == old(self).mc,
+            final(self).head == 0,
             r@ == old(self)@.len() + s@.len() + 2,
             r@ == old(b).n() - final(b).n(),
     {
@@ -438,8 +479,8 @@ impl ByteQueue {
             b.tick(2);
         }
         let sz = self.a.len() - self.head + s.len();
-        let c = if 3 * sz < MIN_CAP {
-            MIN_CAP
+        let c = if 3 * sz < self.mc {
+            self.mc
         } else {
             3 * sz
         };
@@ -453,6 +494,27 @@ impl ByteQueue {
         self.pk = Ghost(p);
         assert(self@ =~= old(self)@ + s@);
         Ghost((n0 - b.n()) as nat)
+    }
+
+    /// D4 case 2 (`L_a + d <= C/2`): append in place (cost `d`).
+    fn push_c2(&mut self, s: &[u8], Tracked(b): Tracked<&mut Budget>) -> (r: Ghost<nat>)
+        requires
+            old(b).n() >= s@.len(),
+            old(self).wf(),
+            old(self).mig is None,
+            0 < s@.len(),
+            old(self)@.len() + s@.len() <= MAX_QUEUE,
+            old(self).a@.len() + s@.len() <= old(self).ca / 2,
+        ensures
+            final(self).wf(),
+            final(self)@ == old(self)@ + s@,
+            final(self).pk@ == vstd::math::max(old(self).pk@ as int, (old(self)@.len() + s@.len()) as int),
+            r@ == s@.len(),
+            r@ == old(b).n() - final(b).n(),
+            final(self).mc == old(self).mc,
+            final(self).head == old(self).head,
+    {
+        self.q_append(s, Tracked(b))
     }
 
     /// D4 case 3 (`d <= C/2 < L_a + d`): append, start a migration of the `S` live bytes, copy `3d` of them; swap if
@@ -471,6 +533,42 @@ impl ByteQueue {
             r@ == Self::idle_cost(old(self).a@.len(), old(self)@.len(), old(self).ca as nat, s@.len()),
             r@ <= 4 * s@.len() + 2,
             r@ == old(b).n() - final(b).n(),
+            final(self).mc == old(self).mc,
+            old(self).head == 0 ==> final(self).head == 0,
+    {
+        let ghost n0 = b.n();
+        self.c3_begin(s, Tracked(b));
+        if self.copied() {
+            self.mig_swap(Tracked(b));
+            return Ghost((n0 - b.n()) as nat);
+        }
+        Ghost((n0 - b.n()) as nat)
+    }
+
+    /// `push_c3` up to the swap: append, start a migration of the `S` live bytes, copy `3d` of them (cost
+    /// `d + 1 + min(S, 3d)`).
+    fn c3_begin(&mut self, s: &[u8], Tracked(b): Tracked<&mut Budget>) -> (r: Ghost<nat>)
+        requires
+            old(b).n() >= 4 * s@.len() + 1,
+            old(self).wf(),
+            old(self).mig is None,
+            0 < s@.len() <= old(self).ca / 2 < old(self).a@.len() + s@.len(),
+            old(self)@.len() + s@.len() <= MAX_QUEUE,
+        ensures
+            final(self).wf(),
+            final(self)@ == old(self)@ + s@,
+            final(self).pk@ == vstd::math::max(old(self).pk@ as int, (old(self)@.len() + s@.len()) as int),
+            final(self).mig is Some,
+            final(self).a@.len() == old(self).a@.len() + s@.len(),
+            final(self).head == old(self).head,
+            final(self).mig->0.bs == old(self).head,
+            final(self).mig->0.c == old(self).head + vstd::math::min(
+                (old(self)@.len() + s@.len()) as int,
+                (3 * s@.len()) as int,
+            ),
+            final(self).mc == old(self).mc,
+            r@ == s@.len() + 1 + vstd::math::min((old(self)@.len() + s@.len()) as int, (3 * s@.len()) as int),
+            r@ == old(b).n() - final(b).n(),
     {
         let ghost n0 = b.n();
         let d = s.len();
@@ -479,14 +577,11 @@ impl ByteQueue {
         self.mig_start(sz, Tracked(b));
         assert(self.mig->0.b@ =~= self.a@.subrange(self.head as int, self.head as int));
         self.mig_step(3 * d, Tracked(b));
-        if self.copied() {
-            self.mig_swap(Tracked(b));
-            return Ghost((n0 - b.n()) as nat);
-        }
         Ghost((n0 - b.n()) as nat)
     }
 
     /// D4 cases 2, 3 and 4 (not migrating; cost at most `4d + 2`).
+    #[verifier::spinoff_prover]
     fn push_idle(&mut self, s: &[u8], Tracked(b): Tracked<&mut Budget>) -> (r: Ghost<nat>)
         requires
             old(b).n() >= 4 * s@.len() + 2,
@@ -501,9 +596,11 @@ impl ByteQueue {
             r@ == Self::idle_cost(old(self).a@.len(), old(self)@.len(), old(self).ca as nat, s@.len()),
             r@ <= 4 * s@.len() + 2,
             r@ == old(b).n() - final(b).n(),
+            final(self).mc == old(self).mc,
+            old(self).head == 0 ==> final(self).head == 0,
     {
         if self.a.len() + s.len() <= self.ca / 2 {
-            self.q_append(s, Tracked(b))
+            self.push_c2(s, Tracked(b))
         } else if s.len() <= self.ca / 2 {
             self.push_c3(s, Tracked(b))
         } else {
@@ -513,6 +610,7 @@ impl ByteQueue {
 
     /// D4 case 1 (migrating): copy `3d` more; if that finishes the copy, swap and leave `s` to the caller (cost at
     /// most `3d + 1`), else append `s` to `a` (cost at most `4d`).
+    #[verifier::spinoff_prover]
     fn push_mig(&mut self, s: &[u8], Tracked(b): Tracked<&mut Budget>) -> (r: Ghost<nat>)
         requires
             old(b).n() >= 4 * s@.len(),
@@ -533,6 +631,8 @@ impl ByteQueue {
             final(self).mig is None ==> final(self).a@.len() == old(self).a@.len() - old(self).mig->0.bs
                 && final(self).ca == old(self).mig->0.cb,
             r@ == old(b).n() - final(b).n(),
+            final(self).mc == old(self).mc,
+            old(self).head == 0 ==> final(self).head == 0,
     {
         let ghost n0 = b.n();
         self.mig_step(3 * s.len(), Tracked(b));
@@ -540,17 +640,41 @@ impl ByteQueue {
             self.mig_swap(Tracked(b));
             return Ghost((n0 - b.n()) as nat);
         }
+        self.mig_append(s, Tracked(b));
+        Ghost((n0 - b.n()) as nat)
+    }
+
+    /// `push_mig`'s append while the copy goes on: `s` onto `a`, within the room the step left (cost `d`).
+    fn mig_append(&mut self, s: &[u8], Tracked(b): Tracked<&mut Budget>) -> (r: Ghost<nat>)
+        requires
+            old(b).n() >= s@.len(),
+            old(self).wf(),
+            old(self).mig is Some,
+            old(self)@.len() + s@.len() <= MAX_QUEUE,
+            old(self).a@.len() + s@.len() - old(self).mig->0.c <= 2 * (old(self).ca - old(self).a@.len() - s@.len()),
+            2 * (old(self).a@.len() + s@.len() - old(self).mig->0.bs) + (old(self).a@.len() + s@.len()
+                - old(self).mig->0.c) <= old(self).mig->0.cb,
+        ensures
+            final(self).wf(),
+            final(self)@ == old(self)@ + s@,
+            final(self).pk@ == vstd::math::max(old(self).pk@ as int, (old(self)@.len() + s@.len()) as int),
+            final(self).mig == old(self).mig,
+            final(self).head == old(self).head,
+            final(self).mc == old(self).mc,
+            r@ == s@.len(),
+            r@ == old(b).n() - final(b).n(),
+    {
         let ghost a1 = self.a@;
-        self.q_append(s, Tracked(b));
+        let r = self.q_append(s, Tracked(b));
         assert(self.a@.subrange(self.mig->0.bs as int, self.mig->0.c as int) =~= a1.subrange(
             self.mig->0.bs as int,
             self.mig->0.c as int,
         ));
-        Ghost((n0 - b.n()) as nat)
+        r
     }
 
     /// Appends `s` (D4): a no-op for empty `s`; else case 1 while migrating, then, if it swapped, cases 2-4 with
-    /// `C := cb`. At most `7d + 4` (case 1 then 3); at most two buffers of `max(MIN_CAP, 3·S)` each.
+    /// `C := cb`. At most `7d + 4` (case 1 then 3); at most two buffers of `max(mc, 3·S)` each.
     pub fn push_slice(&mut self, s: &[u8]) -> (r: Ghost<nat>)
         requires
             old(self).wf(),
@@ -561,7 +685,9 @@ impl ByteQueue {
             r@ == old(self).push_cost(s@.len()),
             r@ <= 7 * s@.len() + 4,
             final(self).peak() == vstd::math::max(old(self).peak() as int, (old(self)@.len() + s@.len()) as int),
-            final(self).requested() <= 2 * vstd::math::max(MIN_CAP as int, (3 * final(self).peak()) as int),
+            final(self).requested() <= 2 * vstd::math::max(final(self).floor() as int, (3 * final(self).peak()) as int),
+            final(self).floor() == old(self).floor(),
+            old(self).front_clean() ==> final(self).front_clean(),
             s@.len() == 0 ==> *final(self) == *old(self) && r@ == 0,
     {
         let tracked mut b = crate::budget::mint_transit((7 * s@.len() + 4) as nat);
@@ -570,6 +696,7 @@ impl ByteQueue {
     }
 
     /// `push_slice` on the budget (9b4 spec §12 B1).
+    #[verifier::spinoff_prover]
     pub fn push_slice_b(&mut self, s: &[u8], Tracked(b): Tracked<&mut Budget>) -> (r: Ghost<nat>)
         requires
             old(self).wf(),
@@ -582,7 +709,9 @@ impl ByteQueue {
             r@ <= 7 * s@.len() + 4,
             r@ == old(b).n() - final(b).n(),
             final(self).peak() == vstd::math::max(old(self).peak() as int, (old(self)@.len() + s@.len()) as int),
-            final(self).requested() <= 2 * vstd::math::max(MIN_CAP as int, (3 * final(self).peak()) as int),
+            final(self).requested() <= 2 * vstd::math::max(final(self).floor() as int, (3 * final(self).peak()) as int),
+            final(self).floor() == old(self).floor(),
+            old(self).front_clean() ==> final(self).front_clean(),
             s@.len() == 0 ==> *final(self) == *old(self) && r@ == 0,
     {
         let ghost n0 = b.n();
@@ -621,6 +750,7 @@ impl ByteQueue {
             final(self)@ == old(self)@.skip(n as int),
             r@ <= 2,
             final(self)@.len() > 0 ==> final(self).peak() == old(self).peak(),
+            final(self).floor() == old(self).floor(),
             n == 0 ==> *final(self) == *old(self),
     {
         let tracked mut b = crate::budget::mint_transit(2);
@@ -640,6 +770,7 @@ impl ByteQueue {
             r@ <= 2,
             r@ == old(b).n() - final(b).n(),
             final(self)@.len() > 0 ==> final(self).peak() == old(self).peak(),
+            final(self).floor() == old(self).floor(),
             n == 0 ==> *final(self) == *old(self),
     {
         let ghost n0 = b.n();
@@ -649,6 +780,28 @@ impl ByteQueue {
         }
         self.q_advance(n, Tracked(b));
         Ghost((n0 - b.n()) as nat)
+    }
+
+    /// The bytes by move (9b5 D4: O(1)): the active buffer is the whole view when nothing was consumed from the front,
+    /// a migration's copy `b` is freed (cost 1, its free). The `Vec` keeps its capacity, at most `max(floor, 3·peak)`.
+    /// Not `into_vec`: tools/cost_charge.py matches cost fns by name, and `CapVec::into_vec` returns no cost.
+    pub fn into_bytes(self) -> (r: (Vec<u8>, Ghost<nat>))
+        requires
+            self.wf(),
+            self.front_clean(),
+        ensures
+            r.0@ == self@,
+            r.1@ <= 1,
+    {
+        let ghost mut work: nat = 0;
+        let ByteQueue { a: act, mig: m, .. } = self;
+        if m.is_some() {
+            proof {
+                work = work + 1;
+            }
+        }
+        assert(act@.subrange(0, act@.len() as int) =~= act@);
+        (act.into_vec(), Ghost(work))
     }
 }
 

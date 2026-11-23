@@ -8,6 +8,7 @@ crypto pass crypto::sha256::sha256 steps=19560
 crypto pass crypto::sha256::sha256 steps=10371
 crypto pass crypto::sha256::sha256 steps=19560
 crypto pass crypto::sha256::sha256 steps=27936
+crypto pass crypto::sha256::sha256_block steps=9173
 crypto pass crypto::hmac::hmac_sha256 steps=39457
 crypto pass crypto::gcm::aes128_gcm_seal steps=1406780
 crypto pass crypto::gcm::gf128_mul_exec steps=2567

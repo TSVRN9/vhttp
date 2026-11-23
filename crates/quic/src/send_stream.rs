@@ -1057,6 +1057,7 @@ impl SendStream {
     /// `wf` but the sets and the clauses `on_data_acked` restores only at its end.
     closed spec fn core(&self) -> bool {
         &&& self.buf.wf()
+        &&& self.buf.floor() == byteq::queue::MIN_CAP
         &&& self.peak == self.buf.peak()
         &&& self.credit.wf()
         &&& self.credit.used_spec() == self.sent_end

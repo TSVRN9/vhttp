@@ -106,6 +106,7 @@ checked crypto::sha256::compress secret=h,src ret=p
 checked crypto::sha256::maj_exec secret=x,y,z ret=s
 checked crypto::sha256::schedule secret=src ret=s
 checked crypto::sha256::sha256 secret=msg ret=s
+checked crypto::sha256::sha256_block secret=h,block ret=p
 checked crypto::sha256::sha256_cat secret=prefix,msg ret=s
 checked crypto::sha256::ssig0_exec secret=x ret=s
 checked crypto::sha256::ssig1_exec secret=x ret=s

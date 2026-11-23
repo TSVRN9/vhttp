@@ -33,7 +33,7 @@ send and recovery paths; parts of 9b/9c that do not touch them may go earlier. P
 | 5c | verified P-256, ECDH, ECDSA | merged | - | `2026-10-28-phase-5c-p256.md`; ce000b2 |
 | 5d | P-256 group law | merged | - | `2026-10-28-phase-5d-group-law.md`; 919aa16 |
 | 5e | verified RSA-PSS signing, vectors | merged | - | `2026-11-02-phase-5e-rsa-vectors.md`; de3ff96 |
-| 6 | loss recovery and congestion control (RFC 9002) | unplanned | 5 | none; design spec `:118-119` |
+| 6 | loss recovery and congestion control (RFC 9002) | in progress | 5 | `2026-11-14-phase-6-recovery.md` |
 | 7a | binary CT gate and timing tests | merged | - | `2026-11-03-phase-7a-binary-ct-gate.md`; cf48393 |
 | 7 | full conformance and browsers (rest of Phase 7) | unplanned | 9 | none; design spec `:120-122` |
 | 8a | verified constant-time checker | merged | - | `2026-10-28-phase-8a-ct-checker.md`; ab6434e |
@@ -50,7 +50,7 @@ send and recovery paths; parts of 9b/9c that do not touch them may go earlier. P
 | 9b2 | verified byte queue and lazy delivery (`crates/byteq`, `quic::ring`): CryptoStream, HsReader, the TLS transcript, SendStream, Reassembly, `pump_backlog` | merged | - | `2026-11-13-phase-9b2-byte-queue.md`; 5f1d93a |
 | 9b3 | h3 input costs: cookie merge linear, SETTINGS duplicates by merge sort, frame buffers on `ByteQueue`, stream table on `byteq::avl`, completed-frame work proved linear | merged | - | `2026-11-14-phase-9b3-h3-input-costs.md`; 9b1 spec D10 (owner decision 2026-11-12); `docs/rca/2026-11-12-cost-sweep.md`; 57b98ba |
 | 9b4 | the remaining sites of docs/rca/2026-11-12-cost-sweep.md (server conns table, tls ext bitmap, ack/inflight/route tables, builders) and the sweep as a gate; a semantic check of 9b1's cost charge (MIR-step bounds for Frags::insert/after_insert/take_front by ctmir's verified cost analysis, or a ghost-cost discipline Verus enforces) | in progress | 4 (after 9b1, before Phase 6) | `2026-11-14-phase-9b4-remaining-costs.md` (spec and plan); 9b1 spec D10 (owner decision 2026-11-12); `docs/rca/2026-11-12-cost-sweep.md` |
-| 9b5 | incremental parsing: TLS handshake messages, h3 frames and QPACK field sections parsed as bytes arrive, so no call does more than O(d + log n) | unplanned | 4 (after 9b4, before Phase 6) | none; owner decision 2026-11-12 |
+| 9b5 | incremental parsing: TLS handshake messages, h3 frames and QPACK field sections parsed as bytes arrive, so no call does more than O(d + log n) | in progress | 4 (after 9b4, before Phase 6) | `2026-11-14-phase-9b5-incremental-parsing.md` |
 | sc | scaffold: every remaining interface specified and stubbed top-down from the end-to-end theorem, bodies filled against frozen interfaces; supersedes 9b4's Tasks 4-16 and 9b5's Tasks 8-fix to 19 | unplanned | 4 (after 9b2 and 9b3 merge) | none; scaffold design spec of 2026-11-21 (drafting) |
 | 9c | frame errors, h3 to quic closes, tls own limits | unplanned | 4 (parts that touch no `conn.rs` send or recovery path), 6 (the rest) | none; Phase 9 spec `:51`, `:143-161` |
 | 9t1 | `decode_crate` functional | unplanned | 7 | none; Phase 9 spec `:271` |
