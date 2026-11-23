@@ -81,7 +81,7 @@ crate.
      `scalar_mult_ct` to 989,743, `gcm_tag_exec` to 3,902,671, `serialize_ecdsa_der` to 683,775 (specs hidden, per-step
      lemmas), `wb_bb1` to 222,208 (`wb_bb1_stmt`); round 3 split `mont::mont_step` (7,652,653, seed 1) to 3,634,111.
      Caught by `rlimit-seeds.sh crypto 5` and `ctcore 5`, run from scratch copies because phase-sc had no seed gate.
-  10. Scaffold Task 4 Step 0 (phase-sc-t4, removing crypto's `global`; not yet merged into phase-sc): with no proof
+  10. Scaffold Task 4 Step 0 (phase-sc-t4, removing crypto's `global`; merged into phase-sc at 2a51205): with no proof
      edit, `mont::mont_mul` drifted to 8.04M (seed 3), ctmir `pipeline::insert_sorted` failed seeds 2 and 4,
      `json_inj::lemma_ftail` reached 7.85M and `policy::parse_manifests` 7.68M; the global also reached tls, where
      `client_hello::theorem_ch_fields_canonical` failed seed 2 (9.46M) and `server::lemma_drain_events` (7.48M),
@@ -89,6 +89,13 @@ crate.
      (tls max 5.05M with the global put back in a scratch copy). `hkdf_expand` took 15.7M until
      `hide(spec_hmac_sha256)`. Fixes at the source (`lemma_mont_rows`, an explicit last step, `hide(fitem)`, own
      provers, `lemma_ch_after_sid`/`lemma_ch_join`, `build_flight` split into `flight_kx`/`flight_tail` 5.60M).
+     The merge into phase-sc (2a51205) put Task 4's width-free ctmir context under H-B's accessors, a combination
+     neither branch had swept: with no edit to them, `sem_sanity::fact_call_order` reached 11,031,733 under seed 4
+     (1.8M-2.5M on seeds 0-3), `sim_run::lemma_run_from_jump` 7,426,370 under seed 0 (0.6M-1.7M on the others) and
+     `sem_sanity::tiny_const` 6,313,715 under seed 4. Fixes (8553f3b): `fact_call_order`'s argument and destination
+     steps moved to `order_call_args` and `order_call_dest` (max 1.16M), `lemma_run_from_jump` spun off (max 0.92M),
+     `tiny_const` split by width (`tiny_const_wide` max 3.67M). The merge kept H-B's `lemma_ops_prefix` split (below)
+     and dropped Task 4's `lemma_ops_good_extend`, which fixed the same failure.
   11. Scaffold CT-H H-B round 0 (phase-sc-hb, 4f94044, a proof-only accessor refactor in ctcore and ctmir): unrelated
      edits made `x_wt_args`' loop invariant unknown (fixed by `spinoff_prover`) and `nav`'s ensures unknown after a
      `base_v` edit (one assert); `sim_run::lemma_call_leaf` rose 33% from a literal no-op edit; and
