@@ -9,7 +9,9 @@
 #![feature(rustc_private)]
 extern crate rustc_driver;
 extern crate rustc_interface;
+extern crate rustc_hir;
 extern crate rustc_middle;
+extern crate rustc_span;
 #[macro_use]
 extern crate rustc_public;
 extern crate rustc_public_bridge;
@@ -91,7 +93,8 @@ fn main() {
     if env_list("CT_ENCODE_MIR").contains(&krate) {
         args.push("-Zalways-encode-mir".into());
     }
-    let res = run!(&args, || match dump::dump(&krate, &out) {
+    let file = if args.windows(2).any(|w| w[0] == "--crate-type" && w[1] == "bin") { format!("{krate}-bin") } else { krate.clone() };
+    let res = run_with_tcx!(&args, |tcx| match dump::dump(tcx, &krate, &file, &out) {
         Ok(()) => ControlFlow::Continue(()),
         Err(e) => ControlFlow::Break(e),
     });
