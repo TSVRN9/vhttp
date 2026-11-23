@@ -219,8 +219,6 @@ pub fn check_rel_block(p: &Program, f: usize, b: usize, c: &Cert, sums: &Vec<Opt
         }
         return true;
     }
-    let args = match &blk.term { Term::Call(_, args, _, _) => args, _ => return false };
-    let g = g.unwrap();
     let facts = &c.blocks[b].facts;
     let pot = &c.blocks[b].pot;
     let k = blk.stmts.len() as u64;

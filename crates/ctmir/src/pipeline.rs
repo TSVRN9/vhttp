@@ -1491,7 +1491,7 @@ fn cost_rel_root(m: &MirCrate, pol: &Policy, r: &Vec<u8>, keys: &mut Keys, acc: 
     requires acc_ok(*m, *pol, old(acc)@),
     ensures res is Ok ==> acc_ok(*m, *pol, final(acc)@),
 {
-    let (p, infos) = match lower(m, pol, r.as_slice(), keys) {
+    let (p, _infos) = match lower(m, pol, r.as_slice(), keys) {
         Ok(x) => x,
         Err(es) => {
             let mut k: usize = 0;
@@ -1517,7 +1517,7 @@ fn cost_rel_root(m: &MirCrate, pol: &Policy, r: &Vec<u8>, keys: &mut Keys, acc: 
     if !ctcore::check::check_prog(&p, &ls) { return none_line(Ghost(*m), Ghost(*pol), acc, r, b"NotTyped"); }
     if let Some(why) = mint_why(&p) { return none_line(Ghost(*m), Ghost(*pol), acc, r, why); }
     if !no_mints(&p) { return Err(cat(b"mint_why passed a minting program: ", r.as_slice())); }
-    let (k1, sums, certs) = match ctcore::infer_rel::analyze_rel(&p) {
+    let (k1, sums, _certs) = match ctcore::infer_rel::analyze_rel(&p) {
         Ok(x) => x,
         Err(ctcore::infer_rel::RelWhy::NotConstant) => return none_line(Ghost(*m), Ghost(*pol), acc, r, b"UnpaidLinear"),
         Err(ctcore::infer_rel::RelWhy::NotWf) => return none_line(Ghost(*m), Ghost(*pol), acc, r, b"NotWf"),
@@ -1527,8 +1527,8 @@ fn cost_rel_root(m: &MirCrate, pol: &Policy, r: &Vec<u8>, keys: &mut Keys, acc: 
     let poly = match &sums[0] { Some(q) => q, None => return none_line(Ghost(*m), Ghost(*pol), acc, r, b"UnpaidCycle") };
     let k0 = match const_value(poly) { Some(v) => v, None => return none_line(Ghost(*m), Ghost(*pol), acc, r, b"UnpaidCycle") };
     proof {
-        lemma_root_claim(*m, *pol, r@, p, infos@, ls@);
-        theorem_cost_rel_mir(*m, *pol, r@, p, infos@, ls@, certs@, sums@, k1 as nat, *poly, Seq::<nat>::empty());
+        lemma_root_claim(*m, *pol, r@, p, _infos@, ls@);
+        theorem_cost_rel_mir(*m, *pol, r@, p, _infos@, ls@, _certs@, sums@, k1 as nat, *poly, Seq::<nat>::empty());
     }
     let mut l = Vec::new();
     put(&mut l, b"cost-rel ");

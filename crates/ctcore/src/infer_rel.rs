@@ -11,8 +11,8 @@ use crate::check::check_wf;
 use crate::cost::*;
 #[allow(unused_imports)]
 use crate::cost_check::{check_cert, poly_copy, term_charge};
-#[cfg(verus_keep_ghost)]
-use crate::cost_rel::cert_rel_for;
+#[allow(unused_imports)]
+use crate::cost_rel::*;
 #[allow(unused_imports)]
 use crate::cost_rel_check::revalidate_rel;
 use crate::loops::build_cert;
