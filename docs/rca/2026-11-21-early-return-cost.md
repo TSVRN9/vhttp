@@ -10,7 +10,7 @@ Status: fixed in 9b3 Task 9 fix round 1 for `deliver`. The gate rule for every c
   - 9b3 Task 7 charged the return as `work + 32 + frees(..)`, where the `32` was a placeholder for `answer`.
   - Task 9 replaced the placeholder with the bound costs of `is_http_scheme` and `answer` (`cs + ca`), and the frees.
     In doing so it dropped what the placeholder had silently covered:
-    1. the free of the reversed buffer `rv`, found by the Task 9 self-check and fixed in e87e29b;
+    1. the free of the reversed buffer `rv`, found by the Task 9 self-check and fixed in 7af3915;
     2. the pop of event k, which the Task 9 review found (I1).
   - Both units still verified: the return's bound has at least 20 units of margin.
 - **Incidents**: the two misses above, at the same return, in one task. The Task 7 review's I1 was the same kind of

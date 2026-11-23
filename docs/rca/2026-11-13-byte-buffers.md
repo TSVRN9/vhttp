@@ -16,13 +16,13 @@ is in).
 - **Catch**: spec D15 (Task 11 records it here).
 - **Evidence**: the measurement below; the gate demos and mutants of Task 11.
 
-## Sweep rows re-read (9b2 Task 1, merged tip 0d7c37c)
+## Sweep rows re-read (9b2 Task 1, merged tip 0deb487)
 
-Each 9b2 row of the sweep, read line by line at 0d7c37c (main a293f81 with 9b1 merged in). None of these files changed
-between d0f4392 (the spec's line numbers) and 0d7c37c except `frags.rs` (9b1's AVL), so every site is where the spec's
+Each 9b2 row of the sweep, read line by line at 0deb487 (main 629dbc2 with 9b1 merged in). None of these files changed
+between 3398032 (the spec's line numbers) and 0deb487 except `frags.rs` (9b1's AVL), so every site is where the spec's
 table puts it; the cost column says where the re-read and the measurement refine the spec's text.
 
-| row | site (spec, d0f4392) | site at 0d7c37c | cost, re-read |
+| row | site (spec, 3398032) | site at 0deb487 | cost, re-read |
 |---|---|---|---|
 | Q4 | `CryptoStream::read`, crypto_stream.rs:491 | same (fn at :471, `out.append(&mut self.buf)` at :491, `self.buf = Vec::new()` at :493) | as the spec: hands over every unread byte. "std's growth of `out`": quictls passes a fresh empty `b` (Q-T1), and `append` into an empty `Vec` reserves once (one alloc, no realloc); growth happens only into a non-empty `out`, i.e. `crypto_drop`'s `sink` (Q6) |
 | Q5 | `CryptoStream::on_fill`, crypto_stream.rs:457 | same (`on_fill` at :443, `self.ooo.take_front(self.contig, &mut self.buf)` at :457); `Frags::take_front` is now 9b1's at frags.rs:4164 (`take_front_w`) | as the spec: the newly contiguous run is pushed into `buf`, whose reallocs copy the unread bytes (3-5 reallocs per fill, measured below). Bounded by `MAX_CRYPTO_BUFFER` held bytes plus the frame |
@@ -40,7 +40,7 @@ table puts it; the cost column says where the re-read and the measurement refine
 | Q7 | `SendStream::on_data_acked`, send_stream.rs:1023 | same (`ponytail:` at :984, `split_off((nb - ab))` at :1023) | as the spec: the largest 1 KiB ACK requested 131136, 262208, 524352 bytes (half the stream plus 64) for 256 KiB, 512 KiB, 1 MiB; each `split_off` is a fresh allocation, not a realloc |
 | Q8 | `SendStream::write`, send_stream.rs:519 | same (`extend_from_slice(data)` at :519) | as the spec, but only from the second write on: a first write into the empty `buf` is one exact allocation (`send_ack_1k` writes once, so it does not exercise Q8) |
 
-## Measured (9b2 Task 1, release, code at 0d7c37c, tests as committed with this file)
+## Measured (9b2 Task 1, release, code at 0deb487, tests as committed with this file)
 
 `crates/quic/tests/input_cost.rs` and `crates/tls/tests/reader_cost.rs` (all `#[ignore]`d; run with
 `cargo test --release -p quic --test input_cost -- --ignored --test-threads=1 --nocapture` and

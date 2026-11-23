@@ -2,8 +2,8 @@
 
 Status: written with the 9b3 spec (`docs/superpowers/specs/2026-11-14-phase-9b3-h3-input-costs-design.md`, D5, D13),
 before the fix. 9b3 Task 1 commits the failing test below. 9b3's last task completes Catch and Evidence with the fix
-commit, the gate demos and the mutant ids. Line numbers are at e8d97e5 (phase-9b2's tip; h3 is unchanged from main
-a293f81).
+commit, the gate demos and the mutant ids. Line numbers are at bf7822d (phase-9b2's tip; h3 is unchanged from main
+629dbc2).
 
 - **Defect**: `build_headers` (crates/h3/src/message.rs:1374-1436) builds `Request.headers` for every request HEADERS
   frame. `validate_request` calls it at :1493, and `headers_frame` (request.rs:839) calls `validate_request`. It merges
@@ -31,7 +31,7 @@ a293f81).
   The cost is per call. A HEADERS frame that arrives over many calls is decoded and merged in the one call that
   delivers its last byte (`RequestStream::top_up` and `run`, request.rs:1695 and :1210), so a call given `d = 1`
   pays all of it.
-- **Incidents**: introduced in 7feebeb (2026-10-28, phase 2b, "verified request/response field validation") along with
+- **Incidents**: introduced in e699d9c (2026-10-28, phase 2b, "verified request/response field validation") along with
   the comment at :1372. Found 2026-11-12 by the cost sweep (`docs/rca/2026-11-12-cost-sweep.md` rows H1 and H2; the
   sweep's §F notes that the comment leaves out the copy). No test or interop run has triggered it: `cookie_merge`
   (crates/h3/tests/message.rs) merges two lines.
@@ -88,7 +88,7 @@ a293f81).
 - **Evidence** (to complete): the measurement below; Task 1's failing test; the gate demos and the mutant at 9b3's
   last task.
 
-## Measured (9b3 spec, release build of h3 at e8d97e5)
+## Measured (9b3 spec, release build of h3 at bf7822d)
 
 Method: one HEADERS frame on a fresh `h3::request::RequestStream`, fed whole to `on_data`.
 - The frame holds `:method GET`, `:scheme https` and `:path /` (static indexed lines), `:authority a` (a name
