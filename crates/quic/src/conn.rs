@@ -3625,6 +3625,7 @@ impl Connection {
             final(self).crypto_kept(*old(self)),
             r@ <= crate::avl::c_join2() * 127 + 1 + c_sfree(),
     {
+        let ghost mut work: nat = 0;
         self.record_packet(k, pn, eliciting, now);
         let ghost s1 = *self;
         self.note_peer_used(path, dcid);
@@ -3636,12 +3637,12 @@ impl Connection {
         match k {
             PacketKind::Handshake => {
                 if !matches!(self.paths.state(self.hs_path), PathState::Validated) {
-                    let r = self.validate_hs_path();
+                    let Ghost(cd) = self.validate_hs_path();
                     proof {
+                        work = work + cd;
                         self.lemma_grew_trans(s2, *old(self));
                         Connection::lemma_crypto_kept_g_trans(*old(self), s2, *self, 0, 0);
                     }
-                    return r;
                 }
             },
             PacketKind::OneRtt => {
@@ -3653,7 +3654,7 @@ impl Connection {
             },
             PacketKind::Initial => {},
         }
-        Ghost(0)
+        Ghost(work)
     }
 
     /// The frames of one packet, stopping at the first error or once no longer Open: in `[CC,
@@ -4048,16 +4049,18 @@ impl Connection {
         proof {
             reveal(crate::crx::crx_ok);
         }
-        let r = match k {
+        let ghost mut work: nat = 0;
+        let (r, Ghost(cc)) = match k {
             PacketKind::Initial => self.crx_i.on_crypto_c(offset, data),
             PacketKind::Handshake => self.crx_h.on_crypto_c(offset, data),
             PacketKind::OneRtt => self.crx_1.on_crypto_c(offset, data),
         };
         proof {
+            work = work + cc;
             lemma_backlog3(old(self).crx_i, old(self).crx_h, old(self).crx_1);
             lemma_backlog3(self.crx_i, self.crx_h, self.crx_1);
         }
-        r
+        (r, Ghost(work))
     }
 
     /// `on_crypto_frame`'s close on CRYPTO_BUFFER_EXCEEDED: Closing with that code and no reason, the streams buried
