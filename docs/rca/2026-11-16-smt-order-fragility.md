@@ -72,6 +72,36 @@ crate.
      (`by (compute_only)` over `code_inv_upto(256)`, then `lemma_code_inv_upto`; at most 1.14M), not searched. Splitting
      the table into halves did not help (the upper half walks past the lower half's branches: 9.6M-12M). No ensures was
      weakened. Caught by `rlimit-seeds.sh h3 5`.
+  9. Scaffold FD-8 (Task 18, phase-sc, 79c88b6..abf37d7): the first crypto 5-seed sweep found three fns failing on
+     main 9361a13, none listed anywhere (closed row `mem-gcm-tag` said `gcm_tag_exec` was under 8M):
+     `p256::scalar_mult_ct` (FAIL under seed 1, 12,832,856), `gcm::gcm_tag_exec` (11,714,254, seed 4) and
+     `ecdsa::serialize_ecdsa_der` (8,253,186, seed 3); crypto had only ever been measured on seed 0. In ctcore,
+     `wb_bb1` drifted from 4.85M to 6.87M after an unrelated split in its module, and `sanity_index_emits_idx` moved
+     from 7,946,077 to 2,892,399 (down) with no edit to it. Fixes, proof-only (ct-binary digests unchanged):
+     `scalar_mult_ct` to 989,743, `gcm_tag_exec` to 3,902,671, `serialize_ecdsa_der` to 683,775 (specs hidden, per-step
+     lemmas), `wb_bb1` to 222,208 (`wb_bb1_stmt`); round 3 split `mont::mont_step` (7,652,653, seed 1) to 3,634,111.
+     Caught by `rlimit-seeds.sh crypto 5` and `ctcore 5`, run from scratch copies because phase-sc had no seed gate.
+  10. Scaffold Task 4 Step 0 (phase-sc-t4, removing crypto's `global`; not yet merged into phase-sc): with no proof
+     edit, `mont::mont_mul` drifted to 8.04M (seed 3), ctmir `pipeline::insert_sorted` failed seeds 2 and 4,
+     `json_inj::lemma_ftail` reached 7.85M and `policy::parse_manifests` 7.68M; the global also reached tls, where
+     `client_hello::theorem_ch_fields_canonical` failed seed 2 (9.46M) and `server::lemma_drain_events` (7.48M),
+     `ServerHandshake::on_crypto` (6.82M), `lemma_flight_shape` (6.46M) and `flight::build_flight` (7.41M) rose
+     (tls max 5.05M with the global put back in a scratch copy). `hkdf_expand` took 15.7M until
+     `hide(spec_hmac_sha256)`. Fixes at the source (`lemma_mont_rows`, an explicit last step, `hide(fitem)`, own
+     provers, `lemma_ch_after_sid`/`lemma_ch_join`, `build_flight` split into `flight_kx`/`flight_tail` 5.60M).
+  11. Scaffold CT-H H-B round 0 (phase-sc-hb, 4f94044, a proof-only accessor refactor in ctcore and ctmir): unrelated
+     edits made `x_wt_args`' loop invariant unknown (fixed by `spinoff_prover`) and `nav`'s ensures unknown after a
+     `base_v` edit (one assert); `sim_run::lemma_call_leaf` rose 33% from a literal no-op edit; and
+     `sim_op::lemma_ops_prefix` already failed on phase-sc's base at 12,000,000 under seed 2 (split, 4.0M; Task 4 Step 0
+     fixed the same failure independently on its branch, 1.28M).
+  12. Scaffold CT-H H-B fix round 1 (488b4ac, 8a07a8e): adding `callee_frame` to ctcore `sem.rs` sent the untouched
+     `sanity_index_emits_idx` from 4.65M to 7.87M (its statement step split out: 0.29M + 2.53M); I2's comment and
+     `callee_frame` edits sent `lemma_run_from_jump` from 3.54M to 6.05M and `lemma_drop_facts` from 3.79M to 5.78M
+     (back to 2.32M and 2.79M). In isolated per-fn runs `lemma_call_leaf` reached 8.54M and `lemma_drop_glue` 9.31M;
+     the cause was the hide-fuel quantifier (Finding below), not vstd's `Seq` lemmas as the review's profile suggested:
+     cutting `lemma_drop_glue`'s hides from 25 to 10 (stage lemmas in normal form) took it to 5.21M, and
+     `lemma_call_leaf`'s from 16 to 11 took it to 4.63M, on every seed. With zero hides `lemma_drop_glue` hits
+     12,000,000 on 2 seeds, so the hides that stop real unfolding stay.
 - **Escape**: the rlimit gate (`scripts/rlimit-gate.sh`, `tools/rl.py --gate`) and the ceilings ratchet
   (`scripts/rlimit-ceilings.sh`) measure one run under Z3's default seed. A number from one run says nothing about the
   margin: a proof can pass at 7.9M on that path and fail on the next. The ceilings file even recorded fns above the
@@ -121,7 +151,14 @@ crate.
     under `--verify-function`: `feed_req_ok` with 11 hides took 10.8M (174,019 instances of that quantifier in the
     `smt.qi.profile`), 0.19M with none. `shutdown`, once split, was 5.2M unpinned with 10 hides and about 0.12M with none.
     `lemma_feed_done` and `lemma_new_done` went from 5.4M to 1.7M and 2.5M when their 3 hides went. So hide only what
-    would otherwise unfold, and measure: an opaque spec fn revealed in its own lemmas costs nothing at the use site. quic's `frags::lemma_merge_end` is likewise pinned by `spinoff_prover` (incident 7, 1.00M-1.02M over
+    would otherwise unfold, and measure: an opaque spec fn revealed in its own lemmas costs nothing at the use site. Confirmed in scaffold H-B (incident 12): of `lemma_drop_glue`'s 165,089
+    instantiations, 108,221 were `..._lemma_drop_glue_nondefault_fuel_definition`, the single quantifier `forall id.
+    fuel_bool(id) == fuel_bool_default(id) || id == f1 || ... || id == fN` (trigger `fuel_bool(id)`), so each hide adds
+    a disjunct to every instantiation (136,420 decisions, 9,678 conflicts at 25 hides). Diagnostic: Verus's
+    `--profile-all` reports only user-level quantifiers and misses it; for a fn that is costly with few user-level
+    instantiations, log its query (`--log smt --log-dir DIR`), run `z3 -st smt.qi.profile=true` on the `.smt2` file and
+    read the internal qids. Rule: prefer stage lemmas with normal-form ensures and keep each composer's hides to the ones
+    whose unfolding it really avoids. quic's `frags::lemma_merge_end` is likewise pinned by `spinoff_prover` (incident 7, 1.00M-1.02M over
     seeds 0-4); 9b4, which brings quic under the seed gate, owns fixing it at the source (one lemma per ensures): carryover
     `rca-smt-quic-pinned`, which also owns extending `rlimit-seeds.sh` to every crate. Both are the scaffold's fill task
     GT-2 (9b4 Task 4 maps to SH-1 and GT-2; ruling 2026-11-23, 9b3 final review B-I4).
