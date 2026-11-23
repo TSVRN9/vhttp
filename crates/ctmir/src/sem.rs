@@ -1095,6 +1095,9 @@ pub open spec fn is_leaf(m: MirCrate, pol: CallPolicy, key: Seq<u8>, gargs: Gene
 /// except that a local of unit-like type holds its one value, `ul_val` (a ZST read never fails,
 /// MiniRust; rustc's `RemoveZsts` removes assignments to ZST places, so a run reads this value):
 /// the canonical `Unit`, or the structural value of a type holding an array.
+/// Built from scratch (`mk_frame`). With CT-H's heap (H-C) its heap is a parameter: at a root's entry the quantified
+/// entry heap under `heap_ok` (CT-H Q2 ruling); in `body_call` the caller's `fr.heap`, as core's `call_enter` carries
+/// it (`callee_frame`).
 pub open spec fn mir_entry(m: MirCrate, i: nat, args: Seq<Val>, slots: Seq<Val>) -> Frame {
     match inst_body(m, i) {
         Some(b) => mk_frame(Seq::new(b.locals@.len(), |k: int| entry_local(m, b, args, k)), slots),

@@ -192,10 +192,11 @@ pub open spec fn len_ok(v: Val) -> bool
 
 // ------------------------------------------------------------------ frames and places
 
-// The seam for `Root` and `Frame`. Frames are built by `mk_frame`/`with_locals`/`with_slots`, roots are classified by
-// `root_local`/`root_slot` and addressed by `root_live`/`root_cell`/`root_put` (all `#[verifier::inline]`, so a proof sees
-// the same terms as before). Matches on `Root` stay in this block, in `read_loc`/`write_loc`, in `ct.rs` (`root_lab`,
-// `root_ok`), and in the dispatch lemmas `lemma_agree_cell`, `lemma_agree_put` and `lemma_plc_cell` (`ct_lemmas.rs`).
+// The seam for `Root` and `Frame`. Frames are built by `mk_frame`/`with_locals`/`with_slots`/`callee_frame`, roots are
+// classified by `root_local`/`root_slot` and addressed by `root_live`/`root_cell`/`root_put` (all `#[verifier::inline]`,
+// so a proof sees the same terms as before). Matches on `Root` stay in this block, in `read_loc`/`write_loc`, in `ct.rs`
+// (`root_lab`, `root_ok`), and in the dispatch lemmas `lemma_agree_cell`, `lemma_agree_put` and `lemma_plc_cell`
+// (`ct_lemmas.rs`).
 // A new root kind or frame field changes those, not their users.
 
 #[verifier::inline]
@@ -206,6 +207,11 @@ pub open spec fn with_locals(fr: Frame, locals: Seq<Val>) -> Frame { Frame { loc
 
 #[verifier::inline]
 pub open spec fn with_slots(fr: Frame, slots: Seq<Val>) -> Frame { Frame { slots, ..fr } }
+
+/// A callee's frame: new `locals` and `slots`, every other field of the caller's `fr` carried over (the heap, CT-H §7.2).
+/// `mk_frame` is only for frames with no caller: `init_entry`, ctmir's `mir_entry` and `fv` (see their comments).
+#[verifier::inline]
+pub open spec fn callee_frame(fr: Frame, locals: Seq<Val>, slots: Seq<Val>) -> Frame { with_slots(with_locals(fr, locals), slots) }
 
 /// `Some(x)` for the local `x`.
 #[verifier::inline]
@@ -292,7 +298,8 @@ pub open spec fn write_loc(fr: Frame, l: Loc, w: Val) -> Frame {
     }
 }
 
-/// `read_loc` and `write_loc` go through the root's cell.
+/// `read_loc` and `write_loc` go through the root's cell. No user yet: it is the interface lemma if H-C closes
+/// `read_loc`/`write_loc` (H-B review §2), so callers can rewrite through `root_cell`/`root_put` without unfolding them.
 pub proof fn lemma_loc_cell(fr: Frame, l: Loc, w: Val)
     ensures
         read_loc(fr, l) == read_at(root_cell(fr, l.root), l.path),
@@ -585,7 +592,7 @@ pub open spec fn call_enter(p: Program, g: nat, fr: Frame, args: Seq<Operand>) -
         } else { Val::Unit });
     let slots = Seq::new(vs.len(), |j: int| match vs[j] { Val::Mut(l) => read_loc(fr, l), _ => Val::Unit });
     let wb = Seq::new(vs.len(), |j: int| match vs[j] { Val::Mut(l) => Some(l), _ => None });
-    (mk_frame(locals, slots), wb, ops_ev(fr, args))
+    (callee_frame(fr, locals, slots), wb, ops_ev(fr, args))
 }
 
 /// Writes back slots `0..wb.len()` to their locs, in caller order.
@@ -690,7 +697,8 @@ pub open spec fn run_fn(p: Program, f: nat, fr: Frame, fuel: nat) -> Res {
 
 /// The entry frame the theorems quantify over: `Mut(Slot(j), [])` in local `1 + j` for every
 /// `Ty::Mut` parameter (ignoring `args[j]`), `args[j]` in the other parameter locals, `Unit`
-/// elsewhere, and `slots` as the slots.
+/// elsewhere, and `slots` as the slots. Built from scratch (`mk_frame`): a root's entry has no caller. With CT-H's heap
+/// (H-C), the entry heap is a parameter the claims quantify over under `heap_ok` (CT-H Q2 ruling), not a default heap.
 pub open spec fn init_entry(p: Program, f: nat, args: Seq<Val>, slots: Seq<Val>) -> Frame {
     let body = p.fns@[f as int];
     if f >= p.fns@.len() { mk_frame(seq![], slots) } else {

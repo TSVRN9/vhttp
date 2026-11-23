@@ -137,21 +137,37 @@ pub proof fn sanity_index_emits_idx(p: Program)
     let ss = p.fns@[0].blocks@[0].stmts@;
     assert(exec_stmts(ss, 0, fr) == (f1, seq![Event::Idx(1)])) by {
         reveal_with_fuel(exec_stmts, 2);
-        if let Stmt::Assign(d, Rvalue::Use(Operand::Copy(src))) = ss[0] {
-            let ps = src.proj@;
-            let l1 = Loc { root: Root::Local(1), path: seq![PE::Index(1)] };
-            assert(step(fr, Cur::L(local_loc(1)), ps[0]) == (Cur::L(l1), seq![Event::Idx(1)]));
-            assert(walk(fr, ps, 1, Cur::L(l1)) == (Cur::L(l1), e));
-            assert(walk(fr, ps, 0, Cur::L(local_loc(1))) == (Cur::L(l1), seq![Event::Idx(1)]));
-            assert(read_at(get(a, PE::Index(1)), l1.path.drop_first()) == Val::Int(20));
-            assert(read_place(fr, src) == (Val::Int(20), seq![Event::Idx(1)]));
-            assert(walk(fr, d.proj@, 0, Cur::L(local_loc(0))) == (Cur::L(local_loc(0)), e));
-        }
-        assert(exec_stmt(fr, ss[0]).0.locals =~= f1.locals);
-        assert(exec_stmt(fr, ss[0]).1 =~= seq![Event::Idx(1)]);
+        lemma_index_stmt(ss[0]);
         assert(seq![Event::Idx(1)] + e =~= seq![Event::Idx(1)]);
     }
     assert(run_from(p, 0, 0, fr, 1) == Some((f1, seq![Event::Idx(1)], 2nat))) by { reveal(run_from); }
+}
+
+/// `sanity_index_emits_idx`'s statement: `_1[_2]` reads 20 into `_0` and emits `Idx(1)`.
+proof fn lemma_index_stmt(s: Stmt)
+    requires
+        s matches Stmt::Assign(d, Rvalue::Use(Operand::Copy(src))) && local(d, 0) && src.local == 1 && src.proj@ == seq![Proj::Index(2)],
+    ensures ({
+        let a = Val::Arr(seq![Val::Int(10), Val::Int(20), Val::Int(30)]);
+        exec_stmt(mk_frame(seq![Val::Unit, a, Val::Int(1)], seq![]), s) == (mk_frame(seq![Val::Int(20), a, Val::Int(1)], seq![]), seq![Event::Idx(1)])
+    }),
+{
+    let e = Seq::<Event>::empty();
+    let a = Val::Arr(seq![Val::Int(10), Val::Int(20), Val::Int(30)]);
+    let fr = mk_frame(seq![Val::Unit, a, Val::Int(1)], seq![]);
+    let f1 = mk_frame(seq![Val::Int(20), a, Val::Int(1)], seq![]);
+    if let Stmt::Assign(d, Rvalue::Use(Operand::Copy(src))) = s {
+        let ps = src.proj@;
+        let l1 = Loc { root: Root::Local(1), path: seq![PE::Index(1)] };
+        assert(step(fr, Cur::L(local_loc(1)), ps[0]) == (Cur::L(l1), seq![Event::Idx(1)]));
+        assert(walk(fr, ps, 1, Cur::L(l1)) == (Cur::L(l1), e));
+        assert(walk(fr, ps, 0, Cur::L(local_loc(1))) == (Cur::L(l1), seq![Event::Idx(1)]));
+        assert(read_at(get(a, PE::Index(1)), l1.path.drop_first()) == Val::Int(20));
+        assert(read_place(fr, src) == (Val::Int(20), seq![Event::Idx(1)]));
+        assert(walk(fr, d.proj@, 0, Cur::L(local_loc(0))) == (Cur::L(local_loc(0)), e));
+    }
+    assert(exec_stmt(fr, s).0.locals =~= f1.locals);
+    assert(exec_stmt(fr, s).1 =~= seq![Event::Idx(1)]);
 }
 
 /// `_0 = Bin(op, U32, _1, _2); return`
