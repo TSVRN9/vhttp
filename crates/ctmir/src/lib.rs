@@ -3,15 +3,6 @@
 //! `mir` mirrors the rustc_public types the dump holds, and `schema` decodes a parsed dump into
 //! them against `decode_*`, serde's derive conventions as a spec.
 #![allow(unused_braces)]
-use vstd::prelude::*;
-
-verus! {
-
-// x86-64 (the dump's layouts are)
-global size_of usize == 8;
-
-} // verus!
-
 pub mod eval;
 pub mod eval_const;
 pub mod eval_run;

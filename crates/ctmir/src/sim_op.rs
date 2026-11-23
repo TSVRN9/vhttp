@@ -80,27 +80,49 @@ pub proof fn lemma_ops_prefix(m: MirCrate, b: Body, os: Seq<Operand>, ys: Seq<c:
     hide(op_good);
     hide(lowers_op);
     hide(lowers_ops);
+    hide(ops_charge);
     if n == 0 {
+        reveal(ops_charge);
         lemma_xs_empty(pre, 0, fc0);
     } else {
         let k = (n - 1) as nat;
         lemma_ops_prefix(m, b, os, ys, pre, base, k, fc0);
         lemma_ops_at(m, b, os, ys, pre, base, k);
         lemma_charge_mono(m, os, n, os.len());
+        lemma_charge_mono(m, os, k, n);
         let (lo, hi) = (ops_charge(m, os, k), ops_charge(m, os, n));
         let (g1, e1) = xs(pre, 0, lo as int, fc0);
         lemma_xs_split(pre, 0, lo as int, hi as int, fc0);
         lemma_xs_len(pre, 0, lo as int, fc0);
         let seg = pre.subrange(lo as int, hi as int);
+        assert(lo <= hi && seg.len() == hi - lo);
         lemma_op_img(m, b, os[k as int], ys[k as int], seg, base + lo, g1);
         let (g2, e2) = xs(pre, lo as int, hi as int, g1);
         assert(e1 + e2 == Seq::<Event>::empty());
         lemma_same_out_trans(fc0, g1, g2, base, base + lo, base + hi);
-        assert forall|i: nat| i < n implies op_good(m, #[trigger] os[i as int], ys[i as int], base + ops_charge(m, os, i), base + ops_charge(m, os, i + 1), g2) by {
-            if i < k {
-                lemma_charge_mono(m, os, i + 1, k);
-                lemma_op_good_survives(m, os[i as int], ys[i as int], base + ops_charge(m, os, i), base + ops_charge(m, os, i + 1), g1, g2, base + lo, base + hi);
-            }
+        lemma_ops_good_extend(m, os, ys, base, k, g1, g2);
+    }
+}
+
+/// The operands before `k` stay ready while operand `k`'s temps run.
+proof fn lemma_ops_good_extend(m: MirCrate, os: Seq<Operand>, ys: Seq<c::Operand>, base: nat, k: nat, g1: Frame, g2: Frame)
+    requires
+        k < os.len(),
+        g1.locals.len() >= base + ops_charge(m, os, k),
+        same_out(g1, g2, base + ops_charge(m, os, k), base + ops_charge(m, os, k + 1)),
+        op_good(m, os[k as int], ys[k as int], base + ops_charge(m, os, k), base + ops_charge(m, os, k + 1), g2),
+        forall|i: nat| i < k ==> op_good(m, #[trigger] os[i as int], ys[i as int], base + ops_charge(m, os, i), base + ops_charge(m, os, i + 1), g1),
+    ensures
+        forall|i: nat| i < k + 1 ==> op_good(m, #[trigger] os[i as int], ys[i as int], base + ops_charge(m, os, i), base + ops_charge(m, os, i + 1), g2),
+{
+    hide(op_good);
+    hide(same_out);
+    hide(ops_charge);
+    let (lo, hi) = (ops_charge(m, os, k), ops_charge(m, os, k + 1));
+    assert forall|i: nat| i < k + 1 implies op_good(m, #[trigger] os[i as int], ys[i as int], base + ops_charge(m, os, i), base + ops_charge(m, os, i + 1), g2) by {
+        if i < k {
+            lemma_charge_mono(m, os, i + 1, k);
+            lemma_op_good_survives(m, os[i as int], ys[i as int], base + ops_charge(m, os, i), base + ops_charge(m, os, i + 1), g1, g2, base + lo, base + hi);
         }
     }
 }

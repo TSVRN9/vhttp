@@ -340,11 +340,15 @@ pub fn nav<'a>(v: &'a CVal, p: &Vec<XPE>, k: usize) -> (r: (Option<&'a CVal>, Op
             if *i < vs.len() { nav(&vs[*i], p, k + 1) } else { proof { lemma_xread_unit(rest.drop_first()); } (None, None) }
         },
         (XPE::Index(i), CVal::Arr(vs)) => {
-            if *i < vs.len() as u128 { nav(&vs[*i as usize], p, k + 1) } else { proof { lemma_xread_unit(rest.drop_first()); } (None, None) }
+            if *i < vs.len() as u128 { proof { assert(*i as usize as int == *i as int); } nav(&vs[*i as usize], p, k + 1) } else { proof { lemma_xread_unit(rest.drop_first()); } (None, None) }
         },
         (XPE::Variant(j), CVal::Adt(_t, _vs)) => {
             if k + 1 == p.len() {
-                proof { assert(rest.drop_first().len() == 0); }
+                proof {
+                    assert(rest.drop_first().len() == 0);
+                    assert(xget(cv(*v), rest[0]) == Val::Adt(*j as nat, cvs(_vs@)));
+                    assert(xread(cv(*v), rest) == xread(xget(cv(*v), rest[0]), rest.drop_first()));
+                }
                 (Some(v), Some(*j))
             } else {
                 proof {
@@ -504,7 +508,11 @@ pub fn set_at(v: CVal, p: &Vec<CPE>, k: usize, w: CVal) -> (r: CVal)
         },
         (CPE::Variant(_j), CVal::Adt(t, vs)) => {
             if k + 1 == p.len() {
-                proof { assert(path.drop_first().len() == 0); lemma_cv(w); }
+                proof {
+                    assert(path.drop_first().len() == 0);
+                    lemma_cv(w);
+                    assert(write_at(v0, path, cv(w)) == put(v0, path[0], cv(w))) by { reveal_with_fuel(write_at, 2); }
+                }
                 match w {
                     CVal::Adt(_, ws) => { let r = CVal::Adt(t, ws); proof { lemma_cv(r); } r },
                     _ => { let r = CVal::Adt(t, vs); proof { lemma_cv(r); } r },

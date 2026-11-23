@@ -5,7 +5,7 @@ verus! {
 
 /// Every variable-length input is at most 2^60 bytes, so derived hash inputs stay below
 /// FIPS 180-4's 2^64-bit limit.
-pub const MAX_INPUT_LEN: usize = 0x1000_0000_0000_0000;
+pub const MAX_INPUT_LEN: u64 = 0x1000_0000_0000_0000;
 
 /// RFC 8017 §4.2 OS2IP: big-endian octet string to nonnegative integer.
 pub open spec fn os2ip(s: Seq<u8>) -> nat

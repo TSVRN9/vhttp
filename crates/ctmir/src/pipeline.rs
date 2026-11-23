@@ -1539,7 +1539,10 @@ fn insert_sorted(v: &mut Vec<Vec<u8>>, x: Vec<u8>)
             if y == x@ { assert(views(v@)[k as int] == y); }
         }
         assert(o == old(v)@);
-        assert(forall|y: Seq<u8>| views(v@).contains(y) <==> (views(old(v)@).contains(y) || y == x@));
+        assert forall|y: Seq<u8>| views(v@).contains(y) <==> (views(old(v)@).contains(y) || y == x@) by {
+            assert(views(o) == views(old(v)@));
+            assert(views(v@).contains(y) <==> (views(o).contains(y) || y == x@));
+        }
     }
 }
 

@@ -10,7 +10,7 @@ use vstd::prelude::*;
 verus! {
 
 /// SP 800-38D §5.2.1.1: len(P) <= 2^39 - 256 bits, i.e. 2^36 - 32 bytes.
-pub const GCM_MAX_PT_LEN: usize = 0xF_FFFF_FFE0;
+pub const GCM_MAX_PT_LEN: u64 = 0xF_FFFF_FFE0;
 
 /// SP 800-38D §6.3 Algorithm 1, steps 2-3 from loop index i: bit x_i is `(x >> (127 - i)) & 1`.
 pub open spec fn gf128_loop(x: u128, z: u128, v: u128, i: nat) -> u128
@@ -815,6 +815,7 @@ pub fn aes128_gcm_seal(key: &[u8], nonce: &[u8], aad: &[u8], pt: &[u8]) -> (r: V
         nonce@.len() == 12,
         aad@.len() <= MAX_INPUT_LEN,
         pt@.len() <= GCM_MAX_PT_LEN,
+        pt@.len() + 16 <= usize::MAX,  // the output's length; implied by GCM_MAX_PT_LEN on 64-bit targets
     ensures
         r@ == spec_gcm_seal(key@, nonce@, aad@, pt@),
 {
