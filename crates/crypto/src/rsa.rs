@@ -994,21 +994,4 @@ mod tests {
         assert_eq!(n4.len(), 513);
         assert_eq!(modulus_bits(&n4), 4096);
     }
-
-    // cargo test --release -p crypto rsa_speed -- --ignored --nocapture; on a hybrid CPU pin to a P-core (taskset -c 0 on this machine): cores differ by 1.8x
-    #[test]
-    #[ignore]
-    fn rsa_speed() {
-        for bits in [2048, 3072, 4096] {
-            let (n, d, _) = key(bits);
-            let k = bits / 8;
-            let m = pkcs1_em(b"speed", k);
-            let first = rsasp1(&n, &d, &m, k);
-            let start = std::time::Instant::now();
-            for _ in 0..20 {
-                assert_eq!(rsasp1(&n, &d, &m, k), first);
-            }
-            println!("rsasp1 {bits}: {:.2} ms", start.elapsed().as_secs_f64() * 1e3 / 20.0);
-        }
-    }
 }

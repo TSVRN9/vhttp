@@ -98,12 +98,3 @@ fn sign_verifies() {
         }
     }
 }
-
-#[test]
-#[ignore] // timing only; run with --release -- --ignored --nocapture
-fn sign_speed() {
-    let d = h(D);
-    let t = std::time::Instant::now();
-    std::hint::black_box(p256_ecdsa_sign(std::hint::black_box(&d), b"sample"));
-    println!("p256_ecdsa_sign {:?}", t.elapsed());
-}

@@ -1,0 +1,11 @@
+# <run> <MIR steps its selftest vectors total, exactly>: scripts/ct-check.sh's `budget` (ct-lib.sh) sums the `pass <path>
+# steps=<n>` lines of the run's report and fails on any difference. MIR steps are deterministic (fixed vectors, fixed MIR),
+# so load never moves them and an equal count needs no slack: a difference is a real change in what a vector does. Review
+# it, then re-pin here and in tools/ct-driver/expected-steps.txt (the per-vector pins; semconf has the total only, its
+# vectors are pinned by tools/ct-fixtures/semconf/vectors.txt) in the same commit, with the reason in the message.
+# `pass <path> panic` vectors add no steps; expected-steps.txt pins that they stay panics.
+crypto	832487277
+wire	53
+h3	6707
+quic	1086
+semconf	100316
