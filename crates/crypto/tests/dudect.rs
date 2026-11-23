@@ -6,6 +6,11 @@
 //!     cargo test --release -p crypto --test dudect --no-run
 //!     taskset -c 2 cargo test --release -p crypto --test dudect -- --ignored --nocapture --test-threads 1
 //!
+//! This file measures time (TSC ticks), so its verdict is a statistic over timings and no count
+//! replaces it. It is not a gate: every test is `#[ignore]`d, no script runs it, and nothing
+//! cites a verdict. The load average is printed, never compared; a noisy run fails the control
+//! below, so it fails closed. scripts/wallclock-allow.txt lists the file.
+//!
 //! Each target test first runs the leaky control through the same harness; the target's verdict
 //! counts only if the control gives |t| > 10.
 
@@ -91,7 +96,7 @@ fn dudect<I: Clone>(name: &str, n: usize, fixed: I, mut gen: impl FnMut(&mut Rng
     const BATCH: usize = 100;
     let cpus = proc_field("/proc/self/status", "Cpus_allowed_list:");
     assert!(cpus.parse::<u32>().is_ok(), "allowed CPUs '{cpus}': pin to one CPU with taskset -c <cpu> (see this file's header)");
-    let (wall, load) = (Instant::now(), proc_field("/proc/loadavg", ""));
+    let load = proc_field("/proc/loadavg", "");
     let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
     let (mut ts, mut cs) = (Vec::with_capacity(n), Vec::with_capacity(n));
     let mut inputs = Vec::with_capacity(BATCH);
@@ -116,14 +121,13 @@ fn dudect<I: Clone>(name: &str, n: usize, fixed: I, mut gen: impl FnMut(&mut Rng
     let (t, kept, m, se) = welch_cropped(&ts, &cs);
     assert!(kept >= n);
     println!(
-        "dudect {name}: n {} kept {kept} |t| {:.2} mean fixed {:.1} random {:.1} 10se {:.1} ({}), wall {:.1} s, load {load} -> {}, cpus {}",
+        "dudect {name}: n {} kept {kept} |t| {:.2} mean fixed {:.1} random {:.1} 10se {:.1} ({}), load {load} -> {}, cpus {}",
         ts.len(),
         t.abs(),
         m[1],
         m[0],
         10.0 * se,
         if cfg!(target_arch = "x86_64") { "TSC ticks" } else { "ns" },
-        wall.elapsed().as_secs_f64(),
         proc_field("/proc/loadavg", ""),
         cpus,
     );

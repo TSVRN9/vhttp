@@ -146,6 +146,9 @@ Existing-gate abbreviations: V = `scripts/verify.sh` (verus verify of all crates
 - **9a2 final review I2** (I): five planned mutations (T3b-M1, D1, T5-M15, T5-M5, the accept-drop) were not in the registry, though a ledger ruling required them before the merge on the premise that "the merge gate enforces it"; the omissions were recorded only in the gitignored ledger. Fix 6843319 (path-dependency rows and loop-invariant kills in tools/mutants.py, demos c7cbd79; `accept_settle` ad46ccd so the accept-drop, T3b-G4, fails by name). ESCAPE: the gate checks only rows that exist. -> C3, C6 [scheduled 12 (9r3 Task 2 found no cheap sound catch: the rulings live in the gitignored ledger, D1 and the accept-drop match no id pattern, and registry ids carry no phase, so a later plan's T1-M1 would match 9a's row): no gate ties a mutation a plan or ruling names to the registry; carryover r9a2-plan-mut]
 - **9a2 final review I3, M1, M2** (I, M, M): this catalog said 3b's mutations were unregistered and m11 caught; a vouch in tools/rfc-quantity-allow.txt said `on_crypto` records empty and already-read frames (it returns before); design and plan lines were stale after T7. Fix: the 9a2 final fix's doc commits and 6a92bfd (the vouch, ALLOW_DIGEST re-pinned). -> C1, C2
 
+### Scaffold (2026-11-21)
+- **9b4 T7a, sc GT-1** (I): gates and tests passing or failing on elapsed time or load: ct-check's `timeout 150/300/600` (the crypto selftest at 241 s CPU under load against 74 s measured), quic `input_cost`/`crypto_cost` time bounds (9b5 branch), `initial_exchange`'s 500 ms socket timeouts as both reply and silence. Fix: the commit that adds docs/rca/2026-11-21-load-sensitive-gates.md. ESCAPE: rule 11 was prose; a bound at 2x one quiet measurement was read as a gate; the deterministic step count existed and was unused for the budget. -> C19 [caught now: scripts/lint-scripts.sh + wallclock-allow.txt; ct-check step budgets]
+
 ### Older phases, from the fix-commit log only (subject lines; severity unknown)
 - **S1** (Phases 1-2, h3/QPACK): 6ac2563 sender MUSTs in serializers; ca6c1b7 message validation hardening; d2576fb `te` connection-specific, CONNECT authority-form; ea6a38a HEAD + content-length per status; 52e8122 final responses only; e4ed141 skip unknown control frames without buffering; 1d1831e GOAWAY highest. ESCAPE (shared): ensures/matrix claimed clauses the code did not enforce until a task review. -> C7 [scheduled 9a, 9b, 9c], C5 [partial; scheduled 9a/9b/9c]
 - **S2** (3a-3c, quic): 6e458fb spin bit missing in short-header serializer; a2a92f0 poll_frames not tied to bytes sent/credit; 3889c1c, ceb1fa1, 0db5249 send/reassembly copies O(n) per ack/pop (algorithmic cost). -> C6 [partial: registry built in 9r2 T2 (scripts/mutants.sh); this sweep's mutants were never kept as patches and are not registered], C15 [open]
@@ -249,6 +252,12 @@ Existing-gate abbreviations: V = `scripts/verify.sh` (verus verify of all crates
  PROPOSED: tracked seeded fuzz of `Server::on_datagram/on_wake` asserting slot growth only on gated packets and settled `deadline()`; `getsockopt` assertions for V6ONLY/DF in a socket test (S).
  STATUS: open
 
+**C19 LOAD-SENSITIVE GATE** (a pass or fail that depends on elapsed time or machine load: a wall `timeout`, a time ratio, a socket timeout read as silence).
+ EXISTING NOW: ct-check's step budgets (tools/ct-driver/step-budget.txt) and CPU hang guards at >= 10x the measured cost; `scripts/lint-scripts.sh` with `scripts/wallclock-allow.txt` (every time source listed with kind and exact count; a Rust assert on a time value fails), demos in gate-demos.sh; initial_exchange proves silence by order.
+ REMAINING GAP: the 9b5 branch's tls `reader_cost` and quic `input_cost`/`crypto_cost` (convert at merge); dudect measures time by nature (hand-run, not a gate); the lint is an unproved regex over source.
+ PROPOSED: none beyond the above; the lint reports the 9b5 sites when they merge.
+ STATUS: caught now
+
 ---
 ## 3. Summary table (ordered by count x severity)
 
@@ -272,6 +281,7 @@ Existing-gate abbreviations: V = `scripts/verify.sh` (verus verify of all crates
 | C16 PLAN DRIFT | 7 | preflights of 3d2, 3e, 4c, 5e, 8b, 8d, 9a | manual preflight | plan-lint.sh | S | open |
 | C17 SECRET HYGIENE | 3 | 3e T2 I2; S4 e587b9e; (4c Rand) | hand-written Debug | derive(Debug) grep gate | S | open |
 | C18 UNVERIFIED SHELL | 2 | 3e T6; 3e preflight C1/C2 | shell tests, reviewer probes | tracked seeded fuzz + getsockopt test | S | open |
+| C19 LOAD-SENSITIVE GATE | 1 | 9b4 T7a, sc GT-1 | ct-check step budgets + CPU hang guards, lint-scripts.sh + wallclock-allow.txt | convert the 9b5 sites at merge | S | caught now |
 
 Counts are findings (a grouped entry such as "T1a-i I1-I4" counts once per group, preflights once per phase); an entry tagged with two classes is counted in both.
 

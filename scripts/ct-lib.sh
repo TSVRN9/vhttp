@@ -17,6 +17,28 @@ grep_hits() {
     [ "$grc" -le 1 ] || fail "grep_hits: grep failed (exit $grc) on $*"
     return "$grc"
 }
+# hang <cpu-secs> <cmd>..: <cmd> under a CPU-time hang guard (RLIMIT_CPU per process, so machine load does not move it; set
+# at least 10x the unloaded CPU time measured for that command). A hung or runaway command fails; it is never a gate.
+hang() {
+    hg=$1
+    shift
+    (ulimit -t "$hg" && exec "$@")
+}
+
+# budget <run> <budget file> <report>: the `pass <path> steps=<n>` lines of <report> total at most <run>'s line of <budget file>
+# (`<run> <max steps>`). MIR steps are deterministic: this fails on a code or evaluator change that makes a vector do more
+# work, and on nothing else. Fails if <run> has no line, <report> is missing, or it holds no steps line.
+budget() {
+    [ $# -eq 3 ] || fail "budget: usage: budget RUN BUDGETFILE REPORT"
+    [ -f "$2" ] && [ -f "$3" ] || fail "budget: no $2 or $3"
+    bmax=$(awk -v r="$1" '$1 == r && $2 ~ /^[0-9]+$/ { print $2 }' "$2")
+    [ -n "$bmax" ] || fail "budget: no '$1 <steps>' line in $2"
+    bused=$(awk '/^pass .* steps=[0-9]+$/ { sub(/.*steps=/, ""); s += $0; k++ } END { if (k) printf "%.0f", s }' "$3")
+    [ -n "$bused" ] || fail "$1: no 'pass .. steps=' line in $3"
+    [ "$bused" -le "$bmax" ] || fail "$1: the selftest took $bused MIR steps, over its budget of $bmax"
+    echo "ct-check: $1 steps $bused (budget $bmax)"
+}
+
 # verdicts <report>: one line per root, `ok <path>` or `reject <path> <K1,K2,..>` (kinds sorted
 # and unique), sorted.
 verdicts() {

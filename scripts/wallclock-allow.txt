@@ -1,0 +1,14 @@
+# path	kinds	exact count of matching lines	reason. scripts/lint-scripts.sh: every wall-clock source (a Rust Instant/SystemTime/
+# elapsed()/Duration::/sleep/socket timeout, or a script's timeout/sleep/ulimit -t/date +%s/time.time) is listed here with its
+# exact line count, so each new use is reviewed. Kinds: print-only (a printed figure nothing compares), measurement (the file's
+# subject is a time, it is no gate), hang-guard (a CPU-time or count bound at least 10x the measured unloaded cost, never a
+# pass criterion), protocol-timer (a deadline the server itself implements), poll (a wait on process state).
+crates/crypto/tests/dudect.rs	measurement	3	hand-run timing statistic (TSC ticks); #[ignore]d, in no script; its header says why no count replaces it
+crates/server/src/lib.rs	protocol-timer	5	the server's own clock and the socket read timeout for the next protocol deadline
+crates/server/tests/initial_exchange.rs	hang-guard	1	client socket read timeout 30 s; a reply takes under 0.1 s; silence is proved by an ordered probe, not by waiting
+crates/server/tests/shell.rs	protocol-timer	2	read_timeout's pure arithmetic on Durations; no clock is read
+scripts/ct-lib.sh	hang-guard	1	hang: RLIMIT_CPU per process; each caller's limit is at least 10x its measured CPU time (see ct-check.sh)
+scripts/gate-demos.sh	poll,hang-guard	7	poll interval of until_or_ended (state, not time); fixtures and demos of the lint and of hang
+scripts/mutants.sh	print-only,poll	4	a printed per-mutant duration (2 lines); the 10 s TERM-to-KILL grace and 5 s final wait of drain
+scripts/p256_pratt_factor.py	print-only	2	prints how long the factoring took
+scripts/quick.sh	print-only	5	prints each step's seconds

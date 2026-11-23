@@ -23,15 +23,26 @@ fn start() -> SocketAddr {
 
 fn client(server: SocketAddr) -> UdpSocket {
     let s = UdpSocket::bind("127.0.0.1:0").unwrap();
-    s.set_read_timeout(Some(Duration::from_millis(500))).unwrap();
+    // A hang guard only (a reply takes well under 1 s unloaded); no test passes or fails on this bound.
+    s.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
     s.connect(server).unwrap();
     s
 }
 
+/// Nothing was sent for the datagrams before this call: the server answers one socket's datagrams in order and an
+/// unknown-version Initial gets a stateless Version Negotiation, so that reply being the next datagram read is the proof.
 fn assert_silent(s: &UdpSocket) {
+    s.send(&unknown_version(1200)).unwrap();
     let mut buf = [0u8; 3600];
-    let e = s.recv(&mut buf).unwrap_err();
-    assert!(matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut), "{e}");
+    let n = s.recv(&mut buf).unwrap();
+    assert_eq!(&buf[..n], &vn_reply()[..]);
+}
+
+fn vn_reply() -> Vec<u8> {
+    let mut exp = vec![0xc0, 0, 0, 0, 0, 0x00, 0x08];
+    exp.extend_from_slice(&S1);
+    exp.extend_from_slice(&[0, 0, 0, 1]);
+    exp
 }
 
 fn assert_a2_reply(s: &UdpSocket) {
@@ -92,10 +103,7 @@ fn unknown_version_gets_vn() {
     c.send(&unknown_version(1200)).unwrap();
     let mut buf = [0u8; 3600];
     let n = c.recv(&mut buf).unwrap();
-    let mut exp = vec![0xc0, 0, 0, 0, 0, 0x00, 0x08];
-    exp.extend_from_slice(&S1);
-    exp.extend_from_slice(&[0, 0, 0, 1]);
-    assert_eq!(&buf[..n], &exp[..]);
+    assert_eq!(&buf[..n], &vn_reply()[..]);
     assert_silent(&c);
 }
 

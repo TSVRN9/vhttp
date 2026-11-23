@@ -86,6 +86,65 @@ fresh lint
 printf 'grep_hits x /nonexistent %s fail "found"\ngrep -q x f || fail "missing"\n# grep x f %s fail\n' '&&' '&&' >> "$tmp/lint/good.sh"
 expect_pass "lint-scripts: grep_hits form, grep .. || fail and a comment" "$root/scripts/lint-scripts.sh" "$tmp/lint"
 
+# lint-scripts, wall-clock sources (rule 11): a time source in a test or script fails unless the allow-list names it with its
+# kind and exact count; a Rust assert on a time value fails even when listed. $tmp/wl is a root with scripts/ and crates/.
+wl() {  # wl <good|bad..>: a clean tree whose Rust test prints a timing, listed as print-only
+    rm -rf "${tmp:?}/wl"; mkdir -p "$tmp/wl/scripts" "$tmp/wl/crates/x/tests"
+    cp "$fx/lint/good.sh" "$tmp/wl/scripts/good.sh"
+    printf 'fn t() {\n    let t0 = std::time::Instant::now();\n    println!("{:?}", t0.elapsed());\n}\n' > "$tmp/wl/crates/x/tests/t.rs"
+    printf 'crates/x/tests/t.rs\tprint-only\t2\tprints a timing, no assert\n' > "$tmp/wl/scripts/wallclock-allow.txt"
+}
+lintwl() { "$root/scripts/lint-scripts.sh" "$tmp/wl/scripts"; }
+wl
+expect_pass "lint-scripts: a listed print-only timing" lintwl
+printf '    assert!(t0.elapsed() < std::time::Duration::from_secs(2));\n' >> "$tmp/wl/crates/x/tests/t.rs"
+expect_fail "lint-scripts: a wall-clock assert in a test" "asserts on a time value" lintwl
+wl
+printf 'fn u() { let _ = std::time::Instant::now(); }\n' > "$tmp/wl/crates/x/tests/u.rs"
+expect_fail "lint-scripts: an unlisted time source in a test" "crates/x/tests/u.rs: 1 time-source lines, not in the allow-list" lintwl
+wl
+printf '    let _ = std::time::SystemTime::now();\n' >> "$tmp/wl/crates/x/tests/t.rs"
+expect_fail "lint-scripts: a listed file gains a time source (count differs)" "crates/x/tests/t.rs: 3 time-source lines, the allow-list says 2" lintwl
+wl
+: > "$tmp/wl/scripts/wallclock-allow.txt"
+expect_fail "lint-scripts: a timing with an empty allow-list" "crates/x/tests/t.rs: 2 time-source lines, not in the allow-list" lintwl
+wl
+printf 'crates/x/tests/gone.rs\tprint-only\t1\tstale\n' >> "$tmp/wl/scripts/wallclock-allow.txt"
+expect_fail "lint-scripts: a stale allow-list entry" "crates/x/tests/gone.rs: in the allow-list but no time-source line" lintwl
+wl
+printf 'crates/x/tests/t.rs\tbogus\t2\tx\n' > "$tmp/wl/scripts/wallclock-allow.txt"
+expect_fail "lint-scripts: an allow-list entry of an unknown kind" "malformed entry" lintwl
+wl
+printf 'timeout 150 cargo test\n' >> "$tmp/wl/scripts/good.sh"
+expect_fail "lint-scripts: a wall-clock timeout in a script" "scripts/good.sh: 1 time-source lines, not in the allow-list" lintwl
+printf 'scripts/good.sh\thang-guard\t1\tmeasured 5 s CPU, guard 150 s\n' >> "$tmp/wl/scripts/wallclock-allow.txt"
+expect_pass "lint-scripts: a listed hang guard" lintwl
+wl
+printf '(ulimit -t 30 && exec true)\n# timeout 5 x\n' >> "$tmp/wl/scripts/good.sh"
+expect_fail "lint-scripts: ulimit -t in a script (a comment is skipped)" "scripts/good.sh: 1 time-source lines" lintwl
+wl
+printf 'x=$(date +%%s)\n' >> "$tmp/wl/scripts/good.sh"
+expect_fail "lint-scripts: date +%s in a script" "scripts/good.sh: 1 time-source lines" lintwl
+printf 'import time\nt = time.time()\n' > "$tmp/wl/scripts/m.py"
+expect_fail "lint-scripts: time.time in a python script" "scripts/m.py: 1 time-source lines" lintwl
+
+# ct-lib.sh's hang guard and step budget: a CPU limit stops a spinning command and ignores wall time; the step budget fails
+# over its total and in no other way.
+hg() { sh -c 'set -eu; fail() { echo "ct-check: $*" >&2; exit 1; }; . "$1"; shift; hang "$@"' sh "$root/scripts/ct-lib.sh" "$@"; }
+expect_pass "hang: a command under its CPU limit" hg 5 true
+expect_pass "hang: a wall-clock wait is not CPU time" hg 1 sleep 2
+expect_fail "hang: a spinning command is stopped by its CPU limit" "" hg 1 sh -c 'while :; do :; done'
+bg() { sh -c 'set -eu; fail() { echo "ct-check: $*" >&2; exit 1; }; . "$1"; shift; budget "$@"' sh "$root/scripts/ct-lib.sh" "$@"; }
+printf 'wire\t60\nh3\t7400\n' > "$tmp/bud.txt"
+printf 'pass a steps=40\npass b panic\npass c steps=20\n' > "$tmp/rep.txt"
+expect_pass "budget: a total at its budget" bg wire "$tmp/bud.txt" "$tmp/rep.txt"
+printf 'pass a steps=40\npass c steps=21\n' > "$tmp/rep.txt"
+expect_fail "budget: a total over its budget" "wire: the selftest took 61 MIR steps, over its budget of 60" bg wire "$tmp/bud.txt" "$tmp/rep.txt"
+expect_fail "budget: a run with no budget line" "budget: no 'quic <steps>' line" bg quic "$tmp/bud.txt" "$tmp/rep.txt"
+printf 'pass a panic\n' > "$tmp/rep.txt"
+expect_fail "budget: a report with no steps line" "no 'pass .. steps=' line" bg wire "$tmp/bud.txt" "$tmp/rep.txt"
+expect_fail "budget: a missing report" "budget: no" bg wire "$tmp/bud.txt" "$tmp/norep.txt"
+
 # grep_hits (scripts/ct-lib.sh): 0 on a match, 1 on none, a failure on a missing file or a bad pattern.
 gh() { sh -c 'set -eu; fail() { echo "ct-check: $*" >&2; exit 1; }; . "$1"; shift; rc=0; grep_hits "$@" || rc=$?; echo "rc=$rc"' sh "$root/scripts/ct-lib.sh" "$@" ; }
 printf 'a\nb\n' > "$tmp/gh.txt"
@@ -1023,8 +1082,9 @@ nowt() {  # nowt <dir> <name>: no mutants-* worktree left in $tmp/<dir> (a faili
     case $wl in *"/mutants-"*) die "$2: worktree left behind:
 $wl" ;; esac
 }
-# upto <tenths> <cmd..>: poll <cmd> every 0.1 s until it passes; 1 after <tenths> tries.
-upto() { ut=$1; shift; i=0; until "$@"; do [ "$i" -lt "$ut" ] || return 1; sleep 0.1; i=$((i + 1)); done; }
+# until_or_ended <pid> <cmd..>: poll <cmd> every 0.1 s until it passes (0) or process <pid> has ended (1). The wait is on
+# state, never a time bound, so machine load cannot fail it.
+until_or_ended() { up=$1; shift; until "$@"; do kill -0 "$up" 2> /dev/null || return 1; sleep 0.1; done; }
 mrepo m1
 expect_pass "mutants check" mut m1 check
 sed -i 's/if n > 10 { Err(7) }/if n > 10 { Err(9) }/' "$tmp/m1/crates/demo/src/acc.rs"
@@ -1129,10 +1189,12 @@ chmod +x "$tmp/stragcargo/cargo"
 env PATH="$tmp/stragcargo:$PATH" "$tmp/mt/scripts/mutants.sh" run > "$tmp/mt.out" 2>&1 &
 rp=$!
 busy() { wp=$(pgrep -o -f "$tmp/mt/scripts/mutants.sh worker") && pgrep -s "$wp" -x rust_verify > /dev/null; }
-upto 1200 busy || { kill "$rp"; wait "$rp" || true; die "mutants run: TERM: no worker running Verus (rust_verify) within 120 s:
+until_or_ended "$rp" busy || { wait "$rp" || true; die "mutants run: TERM: the run ended before a worker ran Verus (rust_verify):
 $(cat "$tmp/mt.out")"; }
 kill -TERM "$rp"
-sleep 1  # stop is draining now (the straggler holds the group for 10 s)
+# stop is draining once Verus is gone from the worker's session (the straggler holds the group for 10 s)
+verus_gone() { ! pgrep -s "$wp" -x rust_verify > /dev/null; }
+until_or_ended "$rp" verus_gone || true
 kill -TERM "$rp" 2> /dev/null || true
 rc=0
 wait "$rp" || rc=$?
