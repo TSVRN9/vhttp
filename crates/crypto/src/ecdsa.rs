@@ -356,6 +356,41 @@ fn push_der_uint(sig: &[u8], z: usize, end: usize, len: usize, out: &mut Vec<u8>
     assert(out@ =~= old(out)@ + seq![0x02u8, len as u8] + c);
 }
 
+/// The contents length of the INTEGER whose minimal octets are sig[z..end].
+proof fn lemma_der_len(sig: Seq<u8>, z: int, end: int)
+    requires
+        32 <= end <= sig.len(),
+        end - 32 <= z < end,
+        min_octets(os2ip(sig.subrange(end - 32, end))) == sig.subrange(z, end),
+    ensures
+        der_uint_content(os2ip(sig.subrange(end - 32, end))).len() == if sig[z] >= 0x80u8 {
+            end - z + 1
+        } else {
+            end - z
+        },
+{
+    hide(min_octets);
+    hide(os2ip);
+    assert(sig.subrange(z, end)[0] == sig[z]);
+}
+
+/// spec_ecdsa_der(sig) after o: the SEQUENCE header, then the two INTEGERs.
+proof fn lemma_der_cat(o: Seq<u8>, sig: Seq<u8>, lr: usize, ls: usize)
+    requires
+        sig.len() == 64,
+        lr == der_uint_content(os2ip(sig.subrange(0, 32))).len(),
+        ls == der_uint_content(os2ip(sig.subrange(32, 64))).len(),
+    ensures
+        o.push(0x30u8).push((4 + lr + ls) as u8) + seq![0x02u8, lr as u8] + der_uint_content(os2ip(sig.subrange(0, 32)))
+            + seq![0x02u8, ls as u8] + der_uint_content(os2ip(sig.subrange(32, 64))) == o + spec_ecdsa_der(sig),
+{
+    hide(min_octets);
+    hide(os2ip);
+    hide(der_uint_content);
+    assert(o.push(0x30u8).push((4 + lr + ls) as u8) + seq![0x02u8, lr as u8] + der_uint_content(os2ip(sig.subrange(0, 32)))
+        + seq![0x02u8, ls as u8] + der_uint_content(os2ip(sig.subrange(32, 64))) =~= o + spec_ecdsa_der(sig));
+}
+
 /// Appends the DER ECDSA-Sig-Value of r || s (`spec_ecdsa_der`) to `out`.
 pub fn serialize_ecdsa_der(sig: &[u8], out: &mut Vec<u8>)
     requires
@@ -363,15 +398,25 @@ pub fn serialize_ecdsa_der(sig: &[u8], out: &mut Vec<u8>)
     ensures
         final(out)@ == old(out)@ + spec_ecdsa_der(sig@),
 {
+    // der_start states min_octets' value; the lemmas use only that.
+    hide(min_octets);
+    hide(os2ip);
+    hide(der_uint_content);
     let zr = der_start(sig, 0);
     let zs = der_start(sig, 32);
+    proof {
+        lemma_der_len(sig@, zr as int, 32);
+        lemma_der_len(sig@, zs as int, 64);
+    }
     let lr: usize = if sig[zr] >= 0x80 { 33 - zr } else { 32 - zr };
     let ls: usize = if sig[zs] >= 0x80 { 65 - zs } else { 64 - zs };
     out.push(0x30);
     out.push((4 + lr + ls) as u8);
     push_der_uint(sig, zr, 32, lr, out);
     push_der_uint(sig, zs, 64, ls, out);
-    assert(out@ =~= old(out)@ + spec_ecdsa_der(sig@));
+    proof {
+        lemma_der_cat(old(out)@, sig@, lr, ls);
+    }
 }
 
 // ---- Scalars mod n in Montgomery form over crate::mont (R = 2^256); values from Task 1 Step 4 ----

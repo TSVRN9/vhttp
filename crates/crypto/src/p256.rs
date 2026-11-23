@@ -871,6 +871,38 @@ pub(crate) proof fn lemma_g_on_curve()
     lemma_p256_consts();
 }
 
+// One double-and-add-always step of scalar_mult_ct: the doubling D = ev P + ev P is (2 ev) P and
+// A = P + D is (2 ev + 1) P.
+proof fn lemma_ladder_points(ev: nat, pv: SpecPoint)
+    requires
+        pv is Infinity || (pv is Affine && on_curve(pv->0, pv->1)),
+    ensures
+        point_add(scalar_mult(ev, pv), scalar_mult(ev, pv)) == scalar_mult((2 * ev) as nat, pv),
+        point_add(pv, scalar_mult((2 * ev) as nat, pv)) == scalar_mult((2 * ev + 1) as nat, pv),
+{
+    hide(point_add);
+    crate::p256_group::lemma_scalar_mult_double(ev, pv);
+    // one unfold: (2 ev + 1) P = P + (2 ev) P
+    assert(((2 * ev + 1) as nat - 1) as nat == (2 * ev) as nat);
+}
+
+// The scalar prefix after bit b of byte: ev' = 2 ev + bit.
+proof fn lemma_ladder_bits(hi: nat, ev: nat, byte: u8, b: u8)
+    requires
+        b < 8,
+        ev == hi * pow2(b as nat) + ((byte as u32) >> ((8 - b) as u32)),
+    ensures
+        ((byte >> (7 - b)) & 1) <= 1,
+        (2 * ev + ((byte >> (7 - b)) & 1)) as nat == hi * pow2((b + 1) as nat) + ((byte as u32) >> ((8 - (b + 1))
+            as u32)),
+{
+    bv_bit_u8(byte, b);
+    lemma_pow2_unfold((b + 1) as nat);
+    assert(hi * pow2((b + 1) as nat) == 2 * (hi * pow2(b as nat))) by {
+        broadcast use group_mul_properties;
+    }
+}
+
 // SEC 1 v2 §2.2.1 kP by double-and-add-always, MSB first: every bit computes D = R + R and
 // A = P + D, then a masked select keeps A (bit 1) or D (bit 0). The bits are those of the
 // big-endian scalar, so after byte j, bit b, R = (prefix) P (D6).
@@ -891,9 +923,13 @@ pub(crate) fn scalar_mult_ct(k: &[u8], pt: &AffPt) -> (r: AffPt)
 {
     hide(point_add);
     hide(finv);
+    hide(scalar_mult);
     let ghost pv = pt_view(*pt);
     proof {
         assert(k@.take(0) =~= Seq::<u8>::empty());
+        assert(scalar_mult(0, pv) == SpecPoint::Infinity) by {
+            reveal_with_fuel(scalar_mult, 1);
+        }
     }
     let mut r = AffPt { x: [0; 4], y: [0; 4], inf: 1 };
     let mut j: usize = 0;
@@ -928,23 +964,11 @@ pub(crate) fn scalar_mult_ct(k: &[u8], pt: &AffPt) -> (r: AffPt)
             decreases 8 - b,
         {
             proof {
-                crate::p256_group::lemma_scalar_mult_double(ev, pv);
+                lemma_ladder_points(ev, pv);
+                lemma_ladder_bits(hi, ev, byte, b);
             }
             let d = point_add_ct(&r, &r);
             let a = point_add_ct(pt, &d);
-            proof {
-                // one unfold: (2 ev + 1) P = P + (2 ev) P
-                assert(((2 * ev + 1) as nat - 1) as nat == (2 * ev) as nat);
-                assert(scalar_mult((2 * ev + 1) as nat, pv) == point_add(
-                    pv,
-                    scalar_mult((2 * ev) as nat, pv),
-                ));
-                bv_bit_u8(byte, b);
-                lemma_pow2_unfold((b + 1) as nat);
-                assert(hi * pow2((b + 1) as nat) == 2 * (hi * pow2(b as nat))) by {
-                    broadcast use group_mul_properties;
-                }
-            }
             // ct: bit of the secret scalar, shifted out by the public amount 7 - b; no branch
             let bit = ((byte >> (7 - b)) & 1) as u64;
             r = sel_pt(bit, &a, &d);

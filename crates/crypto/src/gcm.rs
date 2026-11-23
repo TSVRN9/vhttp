@@ -605,6 +605,105 @@ proof fn lemma_pad16(d: Seq<u8>)
     }
 }
 
+// SP 800-38D §7.1 step 5: the GHASH input S = A || 0^v || C || 0^u || [len(A)]_64 || [len(C)]_64, in its
+// three parts.
+proof fn lemma_tag_layout(aad: Seq<u8>, c: Seq<u8>)
+    ensures
+        ({
+            let pa = aad + zero_pad16(aad);
+            let pc = c + zero_pad16(c);
+            let ls = i2osp(8 * aad.len(), 8) + i2osp(8 * c.len(), 8);
+            let s = aad + zero_pad16(aad) + c + zero_pad16(c) + i2osp(8 * aad.len(), 8) + i2osp(8 * c.len(), 8);
+            &&& ls.len() == 16
+            &&& pa.len() % 16 == 0
+            &&& s.len() == pa.len() + pc.len() + 16
+            &&& s.subrange(0, pa.len() as int) == pa
+            &&& s.subrange(pa.len() as int, (pa.len() + pc.len()) as int) == pc
+            &&& s.subrange((pa.len() + pc.len()) as int, s.len() as int) == ls
+            &&& s.take(0).len() == 0
+        }),
+{
+    let pa = aad + zero_pad16(aad);
+    let pc = c + zero_pad16(c);
+    let ls = i2osp(8 * aad.len(), 8) + i2osp(8 * c.len(), 8);
+    let s = aad + zero_pad16(aad) + c + zero_pad16(c) + i2osp(8 * aad.len(), 8) + i2osp(8 * c.len(), 8);
+    lemma_i2osp_len(8 * aad.len(), 8);
+    lemma_i2osp_len(8 * c.len(), 8);
+    lemma_pad16(aad);
+    assert(s =~= pa + pc + ls);
+    assert(s.subrange(0, pa.len() as int) =~= pa);
+    assert(s.subrange(pa.len() as int, (pa.len() + pc.len()) as int) =~= pc);
+    assert(s.subrange((pa.len() + pc.len()) as int, s.len() as int) =~= ls);
+    assert(s.take(0).len() == 0);
+}
+
+// SP 800-38D §7.1 step 5: [len(A)]_64 || [len(C)]_64 from its sixteen stored bytes.
+proof fn lemma_len_block(lb: Seq<u8>, la: u64, lc: u64)
+    requires
+        lb.len() == 16,
+        lb[0] == (la >> 56) as u8,
+        lb[1] == (la >> 48) as u8,
+        lb[2] == (la >> 40) as u8,
+        lb[3] == (la >> 32) as u8,
+        lb[4] == (la >> 24) as u8,
+        lb[5] == (la >> 16) as u8,
+        lb[6] == (la >> 8) as u8,
+        lb[7] == la as u8,
+        lb[8] == (lc >> 56) as u8,
+        lb[9] == (lc >> 48) as u8,
+        lb[10] == (lc >> 40) as u8,
+        lb[11] == (lc >> 32) as u8,
+        lb[12] == (lc >> 24) as u8,
+        lb[13] == (lc >> 16) as u8,
+        lb[14] == (lc >> 8) as u8,
+        lb[15] == lc as u8,
+    ensures
+        lb == i2osp(la as nat, 8) + i2osp(lc as nat, 8),
+{
+    crate::sha256::lemma_i2osp_be8(la);
+    crate::sha256::lemma_i2osp_be8(lc);
+    assert(lb =~= i2osp(la as nat, 8) + i2osp(lc as nat, 8));
+}
+
+// SP 800-38D §6.4 step 4: the last block of GHASH.
+proof fn lemma_ghash_last(h: u128, s: Seq<u8>, n: int)
+    requires
+        0 <= n,
+        s.len() == n + 16,
+    ensures
+        ghash(h, s) == gf128_mul(ghash(h, s.take(n)) ^ (os2ip(s.subrange(n, s.len() as int)) as u128), h),
+{
+    hide(gf128_mul);
+    assert(s.subrange(0, n) =~= s.take(n));
+}
+
+// SP 800-38D §6.5: GCTR_K(J0, X) on the one full block X = [y]_128.
+proof fn lemma_tag_gctr(key: Seq<u8>, nonce: Seq<u8>, y: u128, yb: Seq<u8>, ks: Seq<u8>, t: Seq<u8>)
+    requires
+        nonce.len() == 12,
+        yb == i2osp(y as nat, 16),
+        ks == spec_aes128_encrypt(key, nonce + i2osp(1, 4)),
+        ks.len() == 16,
+        t.len() == 16,
+        forall|k: int| 0 <= k < 16 ==> #[trigger] t[k] == yb[k] ^ ks[k],
+    ensures
+        t == gctr(key, gcm_j0(nonce), i2osp(y as nat, 16)),
+{
+    hide(spec_aes128_encrypt);
+    hide(gf128_mul);
+    hide(key_word);
+    let x = i2osp(y as nat, 16);
+    lemma_j0(nonce);
+    lemma_i2osp_len(y as nat, 16);
+    assert(x.subrange(16, 16) =~= Seq::<u8>::empty());
+    assert(gctr(key, inc32(gcm_j0(nonce)), Seq::<u8>::empty()) == Seq::<u8>::empty());
+    assert(gctr(key, gcm_j0(nonce), x) == xor_bytes(
+        x.subrange(0, 16),
+        spec_aes128_encrypt(key, gcm_j0(nonce)).subrange(0, 16),
+    ) + gctr(key, inc32(gcm_j0(nonce)), x.subrange(16, 16)));
+    assert(t =~= gctr(key, gcm_j0(nonce), x));
+}
+
 // SP 800-38D §7.1 steps 1, 2, 5, 6: the tag GCTR_K(J0, GHASH_H(A || 0^v || C || 0^u || lengths)).
 #[cfg_attr(ct_check, ct::secret(rk, c), ct::public(nonce, aad))]
 fn gcm_tag_exec(
@@ -625,6 +724,8 @@ fn gcm_tag_exec(
     hide(spec_aes128_encrypt);
     hide(gf128_mul);
     hide(key_word);
+    hide(ghash);
+    hide(gctr);
     // SP 800-38D §7.1 step 1: H = CIPH_K(0^128).
     let zero = [0u8; 16];
     assert(zero@ =~= Seq::new(16, |i: int| 0u8));
@@ -639,14 +740,10 @@ fn gcm_tag_exec(
         8,
     );
     proof {
-        lemma_i2osp_len(8 * aad@.len(), 8);
-        lemma_i2osp_len(8 * c@.len(), 8);
-        lemma_pad16(aad@);
-        assert(s =~= pa + pc + ls);
-        assert(s.subrange(0, pa.len() as int) =~= pa);
-        assert(s.subrange(pa.len() as int, (pa.len() + pc.len()) as int) =~= pc);
-        assert(s.subrange((pa.len() + pc.len()) as int, s.len() as int) =~= ls);
-        assert(s.take(0).len() == 0);
+        lemma_tag_layout(aad@, c@);
+        assert(ghash(h, s.take(0)) == 0) by {
+            reveal_with_fuel(ghash, 1);
+        }
     }
     // SP 800-38D §7.1 step 5: GHASH over A || 0^v, then C || 0^u.
     let y = ghash_padded(0, h, aad, Ghost(s), Ghost(0));
@@ -672,18 +769,14 @@ fn gcm_tag_exec(
     lb[14] = (lc >> 8) as u8;
     lb[15] = lc as u8;
     proof {
-        crate::sha256::lemma_i2osp_be8(la);
-        crate::sha256::lemma_i2osp_be8(lc);
-        assert(lb@ =~= ls);
+        lemma_len_block(lb@, la, lc);
     }
     let lbv = load_be128(lb.as_slice(), 0);
     proof {
         let n = (pa.len() + pc.len()) as int;
         assert(lb@.subrange(0, 16) =~= lb@);
         assert(s.take(s.len() as int) =~= s);
-        assert(s.subrange(0, n) =~= s.take(n));
-        // SP 800-38D §6.4 step 4: the length block of GHASH.
-        assert(ghash(h, s) == gf128_mul(ghash(h, s.take(n)) ^ (os2ip(ls) as u128), h));
+        lemma_ghash_last(h, s, n);
     }
     let y = gf128_mul_exec(y ^ lbv, h);
     // SP 800-38D §7.1 step 6: T = GCTR_K(J0, S), one full block.
@@ -702,17 +795,7 @@ fn gcm_tag_exec(
         i += 1;
     }
     proof {
-        let x = i2osp(y as nat, 16);
-        lemma_j0(nonce@);
-        lemma_i2osp_len(y as nat, 16);
-        assert(x.subrange(16, 16) =~= Seq::<u8>::empty());
-        assert(gctr(key, inc32(gcm_j0(nonce@)), Seq::<u8>::empty()) == Seq::<u8>::empty());
-        // SP 800-38D §6.5: GCTR on one full block.
-        assert(gctr(key, gcm_j0(nonce@), x) == xor_bytes(
-            x.subrange(0, 16),
-            spec_aes128_encrypt(key, gcm_j0(nonce@)).subrange(0, 16),
-        ) + gctr(key, inc32(gcm_j0(nonce@)), x.subrange(16, 16)));
-        assert(t@ =~= gctr(key, gcm_j0(nonce@), x));
+        lemma_tag_gctr(key, nonce@, y, yb@, ks@, t@);
     }
     t
 }
