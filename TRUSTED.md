@@ -1,18 +1,35 @@
 ## Guarantee statement: premises (owner, 2026-11-21)
 
+If rustc, Verus and Z3 are correct and these seven premises hold, every line of the program runs according to its
+spec. The list is fixed: nothing is added to it.
+
 1. **P-MIR, the MIR semantics model.**
-   - Contents: `ctmir::sem` and its leakage events, the step charges, the std model table (TRUSTED.md:49, :51), and the
-     `Box`/heap subset E4 adds (§6.3).
+   - Contents: `ctmir::sem` and its leakage events, the step charges and the std model table (rows "CT semantics" and
+     "Cost model" below), and the `Box`/heap subset ctmir adds for heap trees.
    - Differentially tested against rustc-compiled execution: 9t6's never-Stuck, C12's differential fuzz of `sem`
      against native, and the selftest vectors.
-2. **P-CPU, the CPU executes the compiled code as compiled**, including timing below MIR (TRUSTED.md:39-41, :50).
-3. **P-OS, the OS's role**, narrowed to exactly §5.5's list, the DF `setsockopt` included.
+2. **P-CPU, the CPU executes the compiled code as compiled**, including timing below MIR (the three "Timing of ..."
+   rows and "Compiler and CPU preserve MIR-level CT" below).
+3. **P-OS, the OS's role**, exactly these behaviours and nothing else:
+   1. memory isolation: nothing outside the process writes its memory, except the buffer a syscall is handed, within
+      the length std passes;
+   2. faithful loading and a sufficient stack: the loader maps the binary as built and starts `main`; the stack holds
+      the deepest call chain;
+   3. the allocator's contract: each allocation returns disjoint memory of the requested layout, or the process
+      aborts;
+   4. the DF bit (RFC 9000 §14): the adapter's one `unsafe` `setsockopt` at startup, and whether the kernel then sets
+      the bit on every datagram;
+   5. the forwarding itself: each adapter method's syscall does what its name says (that the method calls it with the
+      arguments given is a verified MIR-level check).
 4. **(iv) the MIR channel**: rustc's MIR as delivered to the analyser, that is ct-dump and its JSON and schema specs
-   (TRUSTED.md:44, :45).
-5. **(v) the specs as the claim's statement**: the RFC and standard transcriptions (TRUSTED.md:6, :63, :66-:71), the
-   CT policy inputs (:48), and the declassify premises public only by a probability bound (:59-:61).
-6. **(vi) the allocator's byte accounting**: the bytes behind T7's proved lengths and per-node allocations (§6.6).
-7. **(vii) time spent inside `Io` calls**: T8's MIR half counts the turn's own steps, not the forwarded syscalls.
+   (rows "CT front end: the MIR dump" and "CT front end: the JSON and schema specs" below).
+5. **(v) the specs as the claim's statement**: the RFC and standard transcriptions (the hand-written Verus
+   formalization of each RFC; the generated `spec_static_entry`/`spec_huff_code`; the SHA-256 and RSASSA-PSS spec
+   rows), the CT policy inputs (row "CT manifest"), and the declassify premises public only by a probability bound
+   (the `p256_ecdsa_sign#2`-`#4` rows).
+6. **(vi) the allocator's byte accounting**: the bytes behind the proved lengths and per-node allocations.
+7. **(vii) time spent inside `Io` calls**: the turn's cost bound counts the turn's own steps, not the forwarded
+   syscalls.
 
 Every row below is open work.
 
