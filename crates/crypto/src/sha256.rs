@@ -547,6 +547,86 @@ proof fn lemma_pad_tail(m: Seq<u8>)
     assert(base + n - 8 == l + 1 + zeros);
 }
 
+/// One whole message block at byte k of m: the blocks of the padded message from k on are those
+/// from k + 64 on, after compressing m's bytes k..k + 64.
+proof fn lemma_pad_step(m: Seq<u8>, k: int, h: Seq<u32>)
+    requires
+        0 <= k,
+        k + 64 <= m.len(),
+    ensures
+        sha256_blocks(h, sha256_pad(m).skip(k)) == sha256_blocks(
+            sha256_compress(h, m.subrange(k, k + 64)),
+            sha256_pad(m).skip(k + 64),
+        ),
+{
+    hide(sha256_compress);
+    lemma_i2osp_len(8 * m.len(), 8);
+    lemma_pad_block(m, k);
+    let p = sha256_pad(m).skip(k);
+    assert(p.len() >= 64);
+    assert(sha256_blocks(h, p) == sha256_blocks(sha256_compress(h, p.take(64)), p.skip(64)));
+}
+
+/// FIPS 180-4 §5.1.1: the final buffer's first n bytes are the padded message from byte k on.
+proof fn lemma_tail_buf(m: Seq<u8>, nb: int, r: int, buf: Seq<u8>, n: int, bits: u64)
+    requires
+        0 <= nb,
+        0 <= r < 64,
+        m.len() == 64 * nb + r,
+        n == if r < 56 {
+            64int
+        } else {
+            128int
+        },
+        bits as nat == 8 * m.len(),
+        buf.len() == 128,
+        forall|j: int| 0 <= j < r ==> buf[j] == m[64 * nb + j],
+        buf[r] == 0x80u8,
+        forall|j: int| r < j < n - 8 ==> buf[j] == 0u8,
+        buf[n - 8] == (bits >> 56) as u8,
+        buf[n - 7] == (bits >> 48) as u8,
+        buf[n - 6] == (bits >> 40) as u8,
+        buf[n - 5] == (bits >> 32) as u8,
+        buf[n - 4] == (bits >> 24) as u8,
+        buf[n - 3] == (bits >> 16) as u8,
+        buf[n - 2] == (bits >> 8) as u8,
+        buf[n - 1] == bits as u8,
+    ensures
+        sha256_pad(m).skip(64 * nb) =~= buf.take(n),
+{
+    hide(sha256_pad);
+    lemma_fundamental_div_mod_converse(m.len() as int, 64, nb, r);
+    lemma_pad_tail(m);
+    lemma_i2osp_be8(bits);
+}
+
+/// The blocks of the final buffer's first n bytes: one compress (n = 64) or two (n = 128).
+proof fn lemma_tail_blocks(h: Seq<u32>, buf: Seq<u8>, n: int)
+    requires
+        buf.len() == 128,
+        n == 64 || n == 128,
+    ensures
+        n == 64 ==> sha256_blocks(h, buf.take(n)) == sha256_compress(h, buf.subrange(0, 64)),
+        n == 128 ==> sha256_blocks(h, buf.take(n)) == sha256_compress(
+            sha256_compress(h, buf.subrange(0, 64)),
+            buf.subrange(64, 128),
+        ),
+{
+    hide(sha256_compress);
+    let bb = buf.take(n);
+    assert(bb.take(64) =~= buf.subrange(0, 64));
+    let h1 = sha256_compress(h, bb.take(64));
+    assert(sha256_blocks(h, bb) == sha256_blocks(h1, bb.skip(64)));
+    if n == 128 {
+        let b2 = bb.skip(64);
+        assert(b2.take(64) =~= buf.subrange(64, 128));
+        assert(sha256_blocks(h1, b2) == sha256_blocks(sha256_compress(h1, b2.take(64)), b2.skip(64)));
+        assert(sha256_blocks(sha256_compress(h1, b2.take(64)), b2.skip(64)) == sha256_compress(h1, b2.take(64)));
+    } else {
+        assert(sha256_blocks(h1, bb.skip(64)) == h1);
+    }
+}
+
 // FIPS 180-4 §5.1.1, §6.2: SHA-256 of prefix || msg, where prefix is empty or one block
 // (HMAC's padded key).
 #[verifier::spinoff_prover]
@@ -579,12 +659,8 @@ pub(crate) fn sha256_cat(prefix: &[u8], msg: &[u8]) -> (r: [u8; 32])
     if prefix.len() == 64 {
         let ghost h0 = h@;
         proof {
-            lemma_pad_block(m, 0);
+            lemma_pad_step(m, 0, h0);
             assert(m.subrange(0, 64) =~= prefix@.subrange(0, 64));
-            assert(sha256_blocks(h0, pad.skip(0)) == sha256_blocks(
-                sha256_compress(h0, pad.skip(0).take(64)),
-                pad.skip(0).skip(64),
-            ));
         }
         compress(&mut h, prefix, 0);
         proof {
@@ -607,12 +683,8 @@ pub(crate) fn sha256_cat(prefix: &[u8], msg: &[u8]) -> (r: [u8; 32])
         let ghost h0 = h@;
         proof {
             let k = prefix@.len() + off;
-            lemma_pad_block(m, k as int);
+            lemma_pad_step(m, k as int, h0);
             assert(m.subrange(k as int, k + 64) =~= msg@.subrange(off as int, off + 64));
-            assert(sha256_blocks(h0, pad.skip(k as int)) == sha256_blocks(
-                sha256_compress(h0, pad.skip(k as int).take(64)),
-                pad.skip(k as int).skip(64),
-            ));
         }
         compress(&mut h, msg, off);
         off += 64;
@@ -651,38 +723,17 @@ pub(crate) fn sha256_cat(prefix: &[u8], msg: &[u8]) -> (r: [u8; 32])
     buf[n - 3] = (bits >> 16) as u8;
     buf[n - 2] = (bits >> 8) as u8;
     buf[n - 1] = bits as u8;
-    let ghost k = prefix@.len() + off;
-    let ghost bb = buf@.take(n as int);
     proof {
-        lemma_fundamental_div_mod_converse(m.len() as int, 64, nb, r as int);
-        lemma_pad_tail(m);
-        lemma_i2osp_be8(bits);
         assert(bits as nat == 8 * m.len());
-        assert(pad.skip(k as int) =~= bb);
+        lemma_tail_buf(m, nb, r as int, buf@, n as int, bits);
     }
     let ghost h0 = h@;
-    compress(&mut h, buf.as_slice(), 0);
     proof {
-        assert(bb.take(64) =~= buf@.subrange(0, 64));
-        assert(sha256_blocks(h0, bb) == sha256_blocks(
-            sha256_compress(h0, bb.take(64)),
-            bb.skip(64),
-        ));
+        lemma_tail_blocks(h0, buf@, n as int);
     }
+    compress(&mut h, buf.as_slice(), 0);
     if n == 128 {
-        let ghost h1 = h@;
         compress(&mut h, buf.as_slice(), 64);
-        proof {
-            let b2 = bb.skip(64);
-            assert(b2.take(64) =~= buf@.subrange(64, 128));
-            assert(sha256_blocks(h1, b2) == sha256_blocks(
-                sha256_compress(h1, b2.take(64)),
-                b2.skip(64),
-            ));
-            assert(sha256_blocks(h@, b2.skip(64)) == h@);
-        }
-    } else {
-        assert(sha256_blocks(h@, bb.skip(64)) == h@);
     }
     assert(h@ == target);
     words_be(&h)

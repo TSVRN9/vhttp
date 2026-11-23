@@ -333,6 +333,18 @@ proof fn wb_callee(p: Program)
     assert(run_from(p, 1, 0, wb_cf(0), 1) == Some((wb_cf(7), e, 2nat))) by { reveal(run_from); }
 }
 
+/// Caller bb1's `_0 = _1` after the write-back.
+proof fn wb_bb1_stmt(st: Stmt)
+    requires st matches Stmt::Assign(d, Rvalue::Use(Operand::Copy(s))) && local(d, 0) && local(s, 1),
+    ensures exec_stmt(fr4(Val::Unit, Val::Int(7), Val::Mut(local_loc(1))), st)
+        == (fr4(Val::Int(7), Val::Int(7), Val::Mut(local_loc(1))), Seq::<Event>::empty()),
+{
+    let e = Seq::<Event>::empty();
+    let (fc, fd) = (fr4(Val::Unit, Val::Int(7), Val::Mut(local_loc(1))), fr4(Val::Int(7), Val::Int(7), Val::Mut(local_loc(1))));
+    assert(exec_stmt(fc, st).0.locals =~= fd.locals);
+    assert(e + e =~= e);
+}
+
 /// Caller bb1 `_0 = _1; return` after the write-back.
 proof fn wb_bb1(p: Program)
     requires
@@ -353,11 +365,7 @@ proof fn wb_bb1(p: Program)
     let e = Seq::<Event>::empty();
     let (fc, fd) = (fr4(Val::Unit, Val::Int(7), Val::Mut(local_loc(1))), fr4(Val::Int(7), Val::Int(7), Val::Mut(local_loc(1))));
     let s1 = p.fns@[0].blocks@[1].stmts@;
-    assert(exec_stmt(fc, s1[0]) == (fd, e)) by {
-        reveal(exec_stmt);
-        assert(exec_stmt(fc, s1[0]).0.locals =~= fd.locals);
-        assert(e + e =~= e);
-    }
+    wb_bb1_stmt(s1[0]);
     assert(exec_stmts(s1, 0, fc) == (fd, e)) by {
         reveal_with_fuel(exec_stmts, 2);
         assert(e + e =~= e);
@@ -517,6 +525,52 @@ pub open spec fn intr_args(p: Program) -> Seq<Operand> { p.fns@[0].blocks@[0].te
 
 pub open spec fn fr2(a: Val, b: Val, slots: Seq<Val>) -> Frame { Frame { locals: seq![a, b], slots } }
 
+/// `run_fn` of an `intr_prog` whose intrinsic step gives `(f2, ev, 0)`: both blocks are statement-free.
+proof fn intr_run(p: Program, k: Intrinsic, fr: Frame, f2: Frame, ev: Seq<Event>)
+    requires
+        intr_prog(p, k),
+        exec_intr(k, fr, intr_args(p), p.fns@[0].blocks@[0].term->Call_2) == Some((f2, ev, 0nat)),
+    ensures run_fn(p, 0, fr, 2) == Some((f2, ev, 2nat)),
+{
+    hide(run_from);
+    hide(exec_stmts);
+    hide(exec_intr);
+    hide(call_enter);
+    hide(call_leave);
+    let e = Seq::<Event>::empty();
+    assert(exec_stmts(p.fns@[0].blocks@[0].stmts@, 0, fr) == (fr, e)) by { reveal(exec_stmts); }
+    assert(exec_stmts(p.fns@[0].blocks@[1].stmts@, 0, f2) == (f2, e)) by { reveal(exec_stmts); }
+    assert(run_from(p, 0, 1, f2, 1) == Some((f2, e, 1nat))) by { reveal(run_from); }
+    assert(e + ev + e =~= ev);
+    assert(run_from(p, 0, 0, fr, 2) == Some((f2, ev, 2nat))) by { reveal(run_from); }
+}
+
+/// The intrinsic step of `sanity_push_appends`.
+proof fn push_intr(fr: Frame, args: Seq<Operand>, dst: Place)
+    requires
+        fr == fr2(Val::Unit, Val::Mut(slot0()), seq![Val::Arr(seq![Val::Int(1)])]),
+        local(dst, 0),
+        args.len() == 2,
+        args[0] matches Operand::Copy(a) && local(a, 1),
+        args[1] == Operand::Const(IntTy::U8, 9),
+    ensures
+        exec_intr(Intrinsic::VecPush, fr, args, dst)
+            == Some((fr2(Val::Unit, Val::Mut(slot0()), seq![Val::Arr(seq![Val::Int(1), Val::Int(9)])]), Seq::<Event>::empty(), 0nat)),
+{
+    let e = Seq::<Event>::empty();
+    let f2 = fr2(Val::Unit, Val::Mut(slot0()), seq![Val::Arr(seq![Val::Int(1), Val::Int(9)])]);
+    if let Operand::Copy(a) = args[0] { assert(read_place(fr, a).1 == e); }
+    assert(eval_op(fr, args[0]).1 == e);
+    assert(eval_op(fr, args[1]).1 == e);
+    ops_ev_empty(fr, args);
+    assert(op_vals(fr, args) =~= seq![Val::Mut(slot0()), Val::Int(9)]);
+    assert(seq![Val::Int(1)] + seq![Val::Int(9)] =~= seq![Val::Int(1), Val::Int(9)]);
+    assert(write_loc(fr, slot0(), Val::Arr(seq![Val::Int(1), Val::Int(9)])).slots =~= f2.slots);
+    assert(grow(fr, Val::Mut(slot0()), seq![Val::Int(9)]) == Some(f2));
+    assert(assign(f2, dst, Val::Unit).0.locals =~= f2.locals);
+    assert(e + e + e =~= e);
+}
+
 /// `_0 = Vec::push(_1, const 9_u8)` with `_1 = Mut(Slot(0), [])` and slot 0 = `[1]`.
 pub proof fn sanity_push_appends(p: Program)
     requires
@@ -533,30 +587,10 @@ pub proof fn sanity_push_appends(p: Program)
     hide(exec_intr);
     hide(call_enter);
     hide(call_leave);
-    let e = Seq::<Event>::empty();
     let fr = fr2(Val::Unit, Val::Mut(slot0()), seq![Val::Arr(seq![Val::Int(1)])]);
     let f2 = fr2(Val::Unit, Val::Mut(slot0()), seq![Val::Arr(seq![Val::Int(1), Val::Int(9)])]);
-    let args = intr_args(p);
-    assert(exec_stmts(p.fns@[0].blocks@[0].stmts@, 0, fr) == (fr, e)) by { reveal(exec_stmts); }
-    assert(exec_stmts(p.fns@[0].blocks@[1].stmts@, 0, f2) == (f2, e)) by { reveal(exec_stmts); }
-    if let Term::Call(_, _, dst, _) = p.fns@[0].blocks@[0].term {
-        assert(exec_intr(Intrinsic::VecPush, fr, args, dst) == Some((f2, e, 0nat))) by {
-            reveal(exec_intr);
-            if let Operand::Copy(a) = args[0] { assert(read_place(fr, a).1 == e); }
-            assert(eval_op(fr, args[0]).1 == e);
-            assert(eval_op(fr, args[1]).1 == e);
-            ops_ev_empty(fr, args);
-            assert(op_vals(fr, args) =~= seq![Val::Mut(slot0()), Val::Int(9)]);
-            assert(seq![Val::Int(1)] + seq![Val::Int(9)] =~= seq![Val::Int(1), Val::Int(9)]);
-            assert(write_loc(fr, slot0(), Val::Arr(seq![Val::Int(1), Val::Int(9)])).slots =~= f2.slots);
-            assert(grow(fr, Val::Mut(slot0()), seq![Val::Int(9)]) == Some(f2));
-            assert(assign(f2, dst, Val::Unit).0.locals =~= f2.locals);
-            assert(e + e + e =~= e);
-        }
-    }
-    assert(run_from(p, 0, 1, f2, 1) == Some((f2, e, 1nat))) by { reveal(run_from); }
-    assert(e + e + e =~= e);
-    assert(run_from(p, 0, 0, fr, 2) == Some((f2, e, 2nat))) by { reveal(run_from); }
+    push_intr(fr, intr_args(p), p.fns@[0].blocks@[0].term->Call_2);
+    intr_run(p, Intrinsic::VecPush, fr, f2, Seq::<Event>::empty());
 }
 
 /// A push onto an `Arr` of length usize::MAX gives `None` (Rust: capacity overflow).
@@ -586,6 +620,28 @@ pub proof fn sanity_push_overflow_is_none(p: Program)
     assert(run_from(p, 0, 0, fr, 2) is None) by { reveal(run_from); }
 }
 
+/// The intrinsic step of `sanity_declassify_event`.
+proof fn declassify_intr(fr: Frame, args: Seq<Operand>, dst: Place)
+    requires
+        fr == fr2(Val::Unit, Val::Int(42), seq![]),
+        local(dst, 0),
+        args.len() == 1,
+        args[0] matches Operand::Copy(a) && local(a, 1),
+    ensures
+        exec_intr(Intrinsic::Declassify, fr, args, dst)
+            == Some((fr2(Val::Int(42), Val::Int(42), seq![]), seq![Event::Declass(Val::Int(42))], 0nat)),
+{
+    let e = Seq::<Event>::empty();
+    let ev = seq![Event::Declass(Val::Int(42))];
+    let f2 = fr2(Val::Int(42), Val::Int(42), seq![]);
+    if let Operand::Copy(a) = args[0] { assert(read_place(fr, a) == (Val::Int(42), e)); }
+    assert(eval_op(fr, args[0]).1 == e);
+    ops_ev_empty(fr, args);
+    assert(op_vals(fr, args) =~= seq![Val::Int(42)]);
+    assert(assign(fr, dst, Val::Int(42)).0.locals =~= f2.locals);
+    assert(e + ev + e =~= ev);
+}
+
 /// `_0 = declassify(_1)` with 42 emits `Declass(42)`.
 pub proof fn sanity_declassify_event(p: Program)
     requires
@@ -601,27 +657,41 @@ pub proof fn sanity_declassify_event(p: Program)
     hide(exec_intr);
     hide(call_enter);
     hide(call_leave);
-    let e = Seq::<Event>::empty();
-    let ev = seq![Event::Declass(Val::Int(42))];
     let fr = fr2(Val::Unit, Val::Int(42), seq![]);
     let f2 = fr2(Val::Int(42), Val::Int(42), seq![]);
-    let args = intr_args(p);
-    assert(exec_stmts(p.fns@[0].blocks@[0].stmts@, 0, fr) == (fr, e)) by { reveal(exec_stmts); }
-    assert(exec_stmts(p.fns@[0].blocks@[1].stmts@, 0, f2) == (f2, e)) by { reveal(exec_stmts); }
-    if let Term::Call(_, _, dst, _) = p.fns@[0].blocks@[0].term {
-        assert(exec_intr(Intrinsic::Declassify, fr, args, dst) == Some((f2, ev, 0nat))) by {
-            reveal(exec_intr);
-            if let Operand::Copy(a) = args[0] { assert(read_place(fr, a) == (Val::Int(42), e)); }
-            assert(eval_op(fr, args[0]).1 == e);
-            ops_ev_empty(fr, args);
-            assert(op_vals(fr, args) =~= seq![Val::Int(42)]);
-            assert(assign(fr, dst, Val::Int(42)).0.locals =~= f2.locals);
-            assert(e + ev + e =~= ev);
-        }
-    }
-    assert(run_from(p, 0, 1, f2, 1) == Some((f2, e, 1nat))) by { reveal(run_from); }
+    declassify_intr(fr, intr_args(p), p.fns@[0].blocks@[0].term->Call_2);
+    intr_run(p, Intrinsic::Declassify, fr, f2, seq![Event::Declass(Val::Int(42))]);
+}
+
+/// The intrinsic step of `sanity_subrange_clamps`.
+proof fn subrange_intr(fr: Frame, args: Seq<Operand>, dst: Place)
+    requires
+        fr == fr2(Val::Unit, Val::Shr(Box::new(Val::Arr(seq![Val::Int(1), Val::Int(2), Val::Int(3)]))), seq![]),
+        local(dst, 0),
+        args.len() == 3,
+        args[0] matches Operand::Copy(a) && local(a, 1),
+        args[1] == Operand::Const(IntTy::Usize, 1),
+        args[2] == Operand::Const(IntTy::Usize, 10),
+    ensures ({
+        let r = Val::Shr(Box::new(Val::Arr(seq![Val::Int(1), Val::Int(2), Val::Int(3)])));
+        let d = Val::Shr(Box::new(Val::Arr(seq![Val::Int(2), Val::Int(3)])));
+        exec_intr(Intrinsic::SliceSubrange, fr, args, dst) == Some((fr2(d, r, seq![]), seq![Event::Range(1, 10)], 0nat))
+    }),
+{
+    let e = Seq::<Event>::empty();
+    let ev = seq![Event::Range(1, 10)];
+    let r = Val::Shr(Box::new(Val::Arr(seq![Val::Int(1), Val::Int(2), Val::Int(3)])));
+    let d = Val::Shr(Box::new(Val::Arr(seq![Val::Int(2), Val::Int(3)])));
+    let f2 = fr2(d, r, seq![]);
+    if let Operand::Copy(a) = args[0] { assert(read_place(fr, a) == (r, e)); }
+    assert(eval_op(fr, args[0]).1 == e);
+    assert(eval_op(fr, args[1]).1 == e);
+    assert(eval_op(fr, args[2]).1 == e);
+    ops_ev_empty(fr, args);
+    assert(op_vals(fr, args) =~= seq![r, Val::Int(1), Val::Int(10)]);
+    assert(seq![Val::Int(1), Val::Int(2), Val::Int(3)].subrange(1, 3) =~= seq![Val::Int(2), Val::Int(3)]);
+    assert(assign(fr, dst, d).0.locals =~= f2.locals);
     assert(e + ev + e =~= ev);
-    assert(run_from(p, 0, 0, fr, 2) == Some((f2, ev, 2nat))) by { reveal(run_from); }
 }
 
 /// `_0 = slice_subrange(_1, 1, 10)` on a 3-element slice clamps `hi` to 3: `dst = &[2, 3]`,
@@ -645,32 +715,11 @@ pub proof fn sanity_subrange_clamps(p: Program)
     hide(exec_intr);
     hide(call_enter);
     hide(call_leave);
-    let e = Seq::<Event>::empty();
-    let ev = seq![Event::Range(1, 10)];
     let r = Val::Shr(Box::new(Val::Arr(seq![Val::Int(1), Val::Int(2), Val::Int(3)])));
     let d = Val::Shr(Box::new(Val::Arr(seq![Val::Int(2), Val::Int(3)])));
     let fr = fr2(Val::Unit, r, seq![]);
-    let f2 = fr2(d, r, seq![]);
-    let args = intr_args(p);
-    assert(exec_stmts(p.fns@[0].blocks@[0].stmts@, 0, fr) == (fr, e)) by { reveal(exec_stmts); }
-    assert(exec_stmts(p.fns@[0].blocks@[1].stmts@, 0, f2) == (f2, e)) by { reveal(exec_stmts); }
-    if let Term::Call(_, _, dst, _) = p.fns@[0].blocks@[0].term {
-        assert(exec_intr(Intrinsic::SliceSubrange, fr, args, dst) == Some((f2, ev, 0nat))) by {
-            reveal(exec_intr);
-            if let Operand::Copy(a) = args[0] { assert(read_place(fr, a) == (r, e)); }
-            assert(eval_op(fr, args[0]).1 == e);
-            assert(eval_op(fr, args[1]).1 == e);
-            assert(eval_op(fr, args[2]).1 == e);
-            ops_ev_empty(fr, args);
-            assert(op_vals(fr, args) =~= seq![r, Val::Int(1), Val::Int(10)]);
-            assert(seq![Val::Int(1), Val::Int(2), Val::Int(3)].subrange(1, 3) =~= seq![Val::Int(2), Val::Int(3)]);
-            assert(assign(fr, dst, d).0.locals =~= f2.locals);
-            assert(e + ev + e =~= ev);
-        }
-    }
-    assert(run_from(p, 0, 1, f2, 1) == Some((f2, e, 1nat))) by { reveal(run_from); }
-    assert(e + ev + e =~= ev);
-    assert(run_from(p, 0, 0, fr, 2) == Some((f2, ev, 2nat))) by { reveal(run_from); }
+    subrange_intr(fr, intr_args(p), p.fns@[0].blocks@[0].term->Call_2);
+    intr_run(p, Intrinsic::SliceSubrange, fr, fr2(d, r, seq![]), seq![Event::Range(1, 10)]);
 }
 
 /// `ops_ev` of one operand.
