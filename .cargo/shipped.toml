@@ -1,0 +1,26 @@
+# The shipped build, which is also the analysed build (design §6.9; ct-check, ct-binary and interop build with it):
+#   RUSTC_BOOTSTRAP=1 cargo --config .cargo/shipped.toml build --release --locked -p server
+# under tools/ct-driver as the workspace wrapper (scripts/ct-lib.sh `shipped`), so one rustc invocation per crate writes
+# both the object code and the MIR ctmir reads. It is Verus's Erase-mode compile: `verus!` keeps ghost code as erased
+# stubs and keeps the verifier attributes E9 reads. Profile rustflags are a nightly cargo feature, so this file is only
+# ever named with --config (in .cargo/config.toml every cargo command in the tree would need RUSTC_BOOTSTRAP=1).
+[unstable]
+profile-rustflags = true
+
+# Every crate but verus_builtin: the cfg and the crate attributes Verus's own driver gives its Erase-mode compile, and
+# -Zinline-mir=no, so a callee stays a call in the MIR ctmir reads (LLVM still inlines: P-CPU).
+[profile.release]
+rustflags = [
+    "--cfg", "verus_keep_ghost", "-Zinline-mir=no",
+    "-Zcrate-attr=feature(register_tool)", "-Zcrate-attr=register_tool(verus)", "-Zcrate-attr=register_tool(verifier)",
+    "-Zcrate-attr=register_tool(verusfmt)", "-Zcrate-attr=feature(stmt_expr_attributes)", "-Zcrate-attr=feature(rustc_attrs)",
+    "-Zcrate-attr=feature(tuple_trait)", "-Zcrate-attr=feature(unboxed_closures)", "-Zcrate-attr=feature(negative_impls)",
+    "-Zcrate-attr=feature(try_trait_v2)",
+    # Erase mode leaves ghost stubs unused (thousands of warnings); lint levels do not change codegen.
+    "-Aunused", "-Ainternal_features", "-Aunexpected_cfgs",
+]
+
+# verus_builtin registers its tools and enables its features itself under verus_keep_ghost (a second registration or
+# feature is an error). A package entry replaces the profile's flags.
+[profile.release.package.verus_builtin]
+rustflags = ["--cfg", "verus_keep_ghost", "-Zinline-mir=no"]

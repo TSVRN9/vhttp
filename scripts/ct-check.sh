@@ -1,7 +1,9 @@
 #!/bin/sh
 # Constant-time and step-bound checks through the verified front end. Builds tools/ct-driver (the
 # decision-free MIR dumper) and tools/ct-front (I/O around the verified ctmir::pipeline), then
-# dumps each run's crates (scripts/ct-zarr.py checks every dump) and runs ct-front over the dumps:
+# dumps each run's crates (scripts/ct-zarr.py checks every dump) and runs ct-front over the dumps. Every
+# dump build is the shipped build's configuration (ct-lib.sh `shipped`, .cargo/shipped.toml), and the
+# crypto and parser dumps come from the shipped build itself (`-p server`, run `shipped`):
 # the fixtures' verdicts against tools/ct-fixtures/expected.txt; the selftest vectors
 # (tools/ct-driver/selftest.txt) over crypto and over the parser crates (wire, h3, quic); the
 # fixtures' and the parser targets' step bounds against their expected-cost.txt; crypto's roots
@@ -24,17 +26,14 @@ CT_OUT=${CT_OUT:-$CT_TARGET_DIR/out}
 unset CARGO_TARGET_DIR RUSTFLAGS
 fail() { echo "ct-check: $*" >&2; exit 1; }
 
-sr=$(rustc --print sysroot)
-RUSTC_BOOTSTRAP=1 RUSTFLAGS="-L $sr/lib -C link-args=-Wl,-rpath,$sr/lib" \
-    cargo build --release --locked -q --manifest-path "$root/tools/ct-driver/Cargo.toml" \
-    --target-dir "$CT_TARGET_DIR/driver" || fail "driver build failed"
-driver=$CT_TARGET_DIR/driver/release/ct-driver
+. "$root/scripts/ct-lib.sh"
+driver=$(ct_driver "$CT_TARGET_DIR/driver") || exit 1
 cargo build --release --locked -q --manifest-path "$root/tools/ct-front/Cargo.toml" --target-dir "$CT_TARGET_DIR/front" \
     || fail "ct-front build failed"
 front_bin=$CT_TARGET_DIR/front/release/ct-front
 
-# dump <run> <crates> <encode> <cargo args..>: a fresh dump build of each of the comma-separated
-# <crates> (cargo skips fresh crates, and CT_* are not cargo inputs, so clean them first), the
+# dump <run> <crates> <encode> <cargo args..>: a fresh dump build (ct-lib.sh `shipped`) of each of the
+# comma-separated <crates> (cargo skips fresh crates, and CT_* are not cargo inputs, so clean them first), the
 # comma-separated <encode> crates with -Zalways-encode-mir; empties $CT_OUT/<run>, fails unless
 # each crate's mir-<crate>.json exists and passes ct-zarr.py.
 dump() {
@@ -42,13 +41,10 @@ dump() {
     shift 3
     td=$CT_TARGET_DIR/$run
     rm -rf "${CT_OUT:?}/$run"
-    pkgs=$(printf '%s' "$crates" | tr ',' '\n' | sed 's/^/-p /' | tr '\n' ' ')
     for c in $(printf '%s' "$crates" | tr ',' ' '); do
         cargo clean --release -q -p "$c" "$@" --target-dir "$td"
     done
-    # shellcheck disable=SC2086 # $pkgs is the word list `-p a -p b ..`
-    RUSTC_WORKSPACE_WRAPPER=$driver RUSTC_BOOTSTRAP=1 CT_CRATES=$crates CT_ENCODE_MIR=$em CT_OUT=$CT_OUT/$run \
-        cargo build --release --locked -q $pkgs "$@" --target-dir "$td" \
+    shipped "$driver" "$CT_OUT/$run" "$crates" "$em" build --release --locked -q "$@" --target-dir "$td" \
         || fail "$run: dump build failed"
     for c in $(printf '%s' "$crates" | tr ',' ' '); do
         f=$CT_OUT/$run/mir-$c.json
@@ -68,21 +64,21 @@ front() {
     [ -f "$o" ] || fail "ct-front $mode $d wrote no $o"
 }
 
-. "$root/scripts/ct-lib.sh"
-
 ct=$root/tools/ct-driver
 fx=$root/tools/ct-fixtures
 cm=$ct/manifest.txt
 pm=$ct/manifest-parsers.txt
 st=$ct/selftest.txt
-# The parser crates' translate-crate lines name the crates compiled with -Zalways-encode-mir
-# (vest_lib, a registry dependency, is outside the wrapper and keeps rustc's own encoding).
-encode=$(sed -nE 's/^[[:space:]]*translate-crate[[:space:]]+([^[:space:]#]+).*/\1/p' "$pm" | paste -sd, -)
 dump fixtures ct_fixtures "" --manifest-path "$fx/Cargo.toml"
-dump crypto crypto ""
-dump parsers wire,byteq,h3,quic "$encode"
+# The shipped build: crypto's and the parsers' dumps (and every other crate of -p server's) come from it.
+dump shipped "$shipped_crates" "$(shipped_encode)" -p server
+shp=$CT_OUT/shipped
+rm -rf "${CT_OUT:?}/crypto" "${CT_OUT:?}/parsers"
+mkdir -p "$CT_OUT/crypto" "$CT_OUT/parsers"
+# The negative control: RUSTFLAGS is appended after the shipped profile's rustflags (it replaces only [build] rustflags,
+# which no config here sets).
 export RUSTFLAGS='--cfg ct_negative'
-dump negative crypto ""
+dump negative crypto "" -p crypto
 unset RUSTFLAGS
 # No gate here reads a clock (rule 11). The selftests are gated by exact MIR step counts: each vector's `pass` line against
 # tools/ct-driver/expected-steps.txt (`steps_diff`) and each run's total against tools/ct-driver/step-budget.txt (`budget`),
@@ -104,7 +100,7 @@ echo "ct-check: fixtures $n/$n"
 
 # Selftest: every vector line of selftest.txt must report `pass`; counted per crate prefix.
 r=$CT_OUT/crypto/selftest-crypto.txt
-front $cg "selftest=$st" "$CT_OUT/crypto/mir-crypto.json" "$r" "$cm"
+front $cg "selftest=$st" "$shp/mir-crypto.json" "$r" "$cm"
 grep_hits -v '^pass ' "$r" >&2 && fail "selftest: vectors failed (above)"
 budget crypto "$ct/step-budget.txt" "$r"
 steps_diff crypto "$ct/expected-steps.txt" "$r"
@@ -114,7 +110,7 @@ p=$(grep -c "^pass " "$r" || true)
 echo "ct-check: selftest $p/$v"
 
 for c in wire h3 quic; do
-    front $t "selftest=$st" "$CT_OUT/parsers/mir-$c.json" "$CT_OUT/parsers/selftest-$c.txt" "$cm" "$pm"
+    front $t "selftest=$st" "$shp/mir-$c.json" "$CT_OUT/parsers/selftest-$c.txt" "$cm" "$pm"
     grep_hits -v '^pass ' "$CT_OUT/parsers/selftest-$c.txt" >&2 && fail "selftest parsers ($c): vectors failed (above)"
     budget $c "$ct/step-budget.txt" "$CT_OUT/parsers/selftest-$c.txt"
     steps_diff $c "$ct/expected-steps.txt" "$CT_OUT/parsers/selftest-$c.txt"
@@ -143,7 +139,7 @@ echo "ct-check: cost fixtures $n/$n"
 # fails. Re-recording expected-cost.txt cannot hide a lost bound: every `# predicted: bounded`
 # target must still be bounded, and the root count is the pre-registered 36 plus 9b3's sort_ids_w (37).
 for c in wire h3 quic; do
-    front $t cost "$CT_OUT/parsers/mir-$c.json" "$CT_OUT/parsers/cost-$c.txt" "$cm" "$pm" "$ct/cost-targets.txt"
+    front $t cost "$shp/mir-$c.json" "$CT_OUT/parsers/cost-$c.txt" "$cm" "$pm" "$ct/cost-targets.txt"
 done
 reports="$CT_OUT/parsers/cost-wire.txt $CT_OUT/parsers/cost-h3.txt $CT_OUT/parsers/cost-quic.txt"
 # shellcheck disable=SC2086 # $reports is a list of paths without spaces
@@ -172,7 +168,7 @@ lines=$({ grep -rh --include='*.rs' 'declassify(' "$root/crates/crypto/src" || [
 # Crypto: every manifest root ok, no reject, and every `checked` line (each fn's labels) as pinned.
 # F = distinct checked fns, R = manifest roots, D = declassify sites. verify.sh reads this report.
 report=$CT_OUT/crypto/report-crypto.txt
-front $t check "$CT_OUT/crypto/mir-crypto.json" "$report" "$cm"
+front $t check "$shp/mir-crypto.json" "$report" "$cm"
 CT_OUT=$CT_OUT "$root/scripts/ct-report.sh" "$report" "$cm" "$ct/expected-labels.txt" "$CT_OUT/crypto" || exit 1
 f=$(awk '$1 == "checked" { print $2 }' "$report" | LC_ALL=C sort -u | wc -l | tr -d ' ')
 r=$(grep -c '^root ' "$cm")

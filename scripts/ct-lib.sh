@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 set -o pipefail
-# ct-lib.sh: the report readers of ct-check.sh (sourced; the sourcer defines fail and CT_OUT).
+# ct-lib.sh: the report readers of ct-check.sh and the shipped build (sourced; the sourcer defines fail, CT_OUT and root).
 
 # grep_hits [-v] PATTERN FILE..: (ERE) prints the matching lines; returns 0 on a match, 1 on none, and
 # fails on a missing file or a grep exit of 2 or more (a bare `grep .. && fail` reads those as no match).
@@ -98,4 +98,46 @@ cost_no_missing() {
     while IFS= read -r p; do
         grep -qF -e "bounded $p deg=" -e "none $p " "$@" || fail "cost-root with no verdict: $p"
     done < "$CT_OUT/cost-roots.txt"
+}
+
+# The shipped build (design §6.9): Verus's Erase-mode compile with -Zinline-mir=no, its flags in .cargo/shipped.toml (named
+# with --config only, since profile rustflags need nightly cargo), under tools/ct-driver as the workspace wrapper, so one
+# rustc invocation per crate writes both the object code and the MIR dump. ct-check, ct-binary and interop build with it.
+# The workspace crates of `-p server`, each dumped:
+shipped_crates=byteq,crypto,h3,quic,quictls,server,tls,wire
+
+# ct_driver <target-dir>: builds tools/ct-driver (linked against the pinned toolchain's rustc_private) into <target-dir> and
+# prints the directory that holds the `ct-driver` binary. Needs $root.
+ct_driver() {
+    [ $# -eq 1 ] || fail "ct_driver: usage: ct_driver TARGET_DIR"
+    cdsr=$(rustc --print sysroot) || fail "rustc --print sysroot failed"
+    RUSTC_BOOTSTRAP=1 RUSTFLAGS="-L $cdsr/lib -C link-args=-Wl,-rpath,$cdsr/lib" \
+        cargo build --release --locked -q --manifest-path "$root/tools/ct-driver/Cargo.toml" --target-dir "$1" \
+        || fail "driver build failed"
+    [ -x "$1/release/ct-driver" ] || fail "driver build wrote no $1/release/ct-driver"
+    echo "$1/release"
+}
+
+# shipped_encode: the crates compiled with -Zalways-encode-mir, so the crates compiled after them see all their bodies: the
+# `translate-crate` lines of tools/ct-driver/manifest-parsers.txt (vest_lib, a registry dependency, is outside the wrapper
+# and keeps rustc's own encoding). The flag changes rmeta only: the object code is the same (lane C probe P6).
+shipped_encode() {
+    sed -nE 's/^[[:space:]]*translate-crate[[:space:]]+([^[:space:]#]+).*/\1/p' "$root/tools/ct-driver/manifest-parsers.txt" | paste -sd, -
+}
+
+# shipped <driver dir> <out> <crates> <encode> <cargo subcommand> <args..>: cargo with the shipped build's configuration and
+# ct-driver as the workspace wrapper, dumping each of the comma-separated <crates> to <out>/mir-<crate>.json and compiling
+# the <encode> crates with -Zalways-encode-mir. The wrapper is named `ct-driver`, found through PATH with <driver dir> put
+# first: cargo hashes the wrapper's path into every crate's -C metadata, so an absolute path would make the object code
+# (and ct-binary's digests) depend on where the driver was built. Fails unless the name resolves to <driver dir>'s binary
+# (no other ct-driver on PATH may stand in for the dumper); the resolved path goes to stderr, the build log.
+shipped() {
+    [ $# -ge 5 ] || fail "shipped: usage: shipped DRIVER_DIR OUT CRATES ENCODE SUBCOMMAND [ARGS..]"
+    sd=$1 so=$2 sc=$3 se=$4
+    shift 4
+    sp=$(PATH=$sd:$PATH command -v ct-driver) || fail "shipped: no ct-driver in $sd"
+    [ "$sp" = "$sd/ct-driver" ] || fail "shipped: ct-driver resolves to $sp, not $sd/ct-driver"
+    echo "shipped: ct-driver is $sp" >&2
+    PATH=$sd:$PATH RUSTC_BOOTSTRAP=1 RUSTC_WORKSPACE_WRAPPER=ct-driver CT_CRATES=$sc CT_ENCODE_MIR=$se CT_OUT=$so \
+        cargo --config "$root/.cargo/shipped.toml" "$@"
 }

@@ -1,11 +1,13 @@
 #!/bin/sh
-# Binary gate on crates/crypto (docs/crypto-binary-audit.md, "Gate"): build the workspace as it
-# ships, disassemble the rlib's units per the audit's recipe, normalise each function, and diff a
-# sha256 per function against docs/crypto-binary-digests.txt. Also checks that ct_mask stays a
+# Binary gate on crates/crypto (docs/crypto-binary-audit.md, "Gate"): build the server as it
+# ships (the shipped invocation, scripts/ct-lib.sh `shipped`: .cargo/shipped.toml under
+# tools/ct-driver), disassemble the rlib's units per the audit's recipe, normalise each function, and
+# diff a sha256 per function against docs/crypto-binary-digests.txt. Also checks that ct_mask stays a
 # real call and scalar_in_range stays out of line, and that no other workspace rlib defines a
 # crypto:: symbol. It detects change, not leaks: a digest change needs a fresh read of every
 # changed symbol before `--update`. Target dir: $root/target/ct-binary, wiped whenever the content
-# stamp of the workspace sources changes; the dump and the per-function text stay in its ct-binary/.
+# stamp of the workspace sources, the cargo config or the driver changes; the dump and the
+# per-function text stay in its ct-binary/, the shipped build's MIR dumps in its mir/.
 set -eu
 set -o pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -27,23 +29,34 @@ case "${1-}" in
     "") ;;
     *) die "usage: ct-binary.sh [--update | --digests FILE]" ;;
 esac
-for t in cargo ar objdump nm sha256sum awk sed diff find xargs git; do
+for t in cargo rustc ar objdump nm sha256sum awk sed diff find xargs git paste; do
     command -v "$t" >/dev/null || die "missing tool: $t"
 done
-# The gate builds the shipped profile only; anything that would change codegen is refused.
-bad=$({ env | grep -E '^(RUSTFLAGS|CARGO_ENCODED_RUSTFLAGS|CARGO_BUILD_[A-Z_]*|CARGO_PROFILE_[A-Z_]*|CARGO_TARGET_[A-Z0-9_]*_RUSTFLAGS|CARGO_INCREMENTAL|RUSTC|RUSTC_WRAPPER|RUSTC_WORKSPACE_WRAPPER)=' || [ $? -eq 1 ]; } | cut -d= -f1)
+# The gate builds the shipped invocation only; anything inherited that would change codegen or the dumper is refused
+# (CT_TARGET_DIR and CT_OUT are verify.sh's output dirs, not driver inputs).
+bad=$({ env | grep -E '^(RUSTFLAGS|CARGO_ENCODED_RUSTFLAGS|CARGO_BUILD_[A-Z_]*|CARGO_PROFILE_[A-Z_]*|CARGO_TARGET_[A-Z0-9_]*_RUSTFLAGS|CARGO_UNSTABLE_[A-Z_]*|CARGO_INCREMENTAL|RUSTC|RUSTC_WRAPPER|RUSTC_WORKSPACE_WRAPPER|CT_[A-Z0-9_]*)=' | grep -vE '^CT_(TARGET_DIR|OUT)=' || [ $? -eq 1 ]; } | cut -d= -f1)
 [ -z "$bad" ] || die "refusing to build with" $bad "set: the gate checks the shipped build"
 
 # Content stamp: cargo trusts mtimes for path packages, so a source change that keeps an old
-# mtime would leave a stale rlib. Any change to the workspace's non-test sources wipes the dir.
-files=$(find crates Cargo.toml Cargo.lock rust-toolchain.toml -path 'crates/*/tests' -prune -o \
-    -path 'crates/*/target' -prune -o -type f -print) || die "find failed"
+# mtime would leave a stale rlib. Any change to the workspace's non-test sources, the cargo config (.cargo: the shipped
+# flags) or the driver (it runs rustc in-process, and cargo does not fingerprint a wrapper's content) wipes the dir.
+files=$(find crates Cargo.toml Cargo.lock rust-toolchain.toml .cargo tools/ct-driver -path 'crates/*/tests' -prune -o \
+    -path 'crates/*/target' -prune -o -path 'tools/ct-driver/target' -prune -o -type f -print) || die "find failed"
 files=$(printf '%s\n' "$files" | LC_ALL=C sort) || die "sort failed"
 sums=$(printf '%s\n' "$files" | xargs -d '\n' sha256sum) || die "sha256sum of the sources failed"
 stamp=$(printf '%s\n' "$sums" | sha256sum)
 [ "$(cat "$T/ct-binary.stamp" 2>/dev/null || true)" = "$stamp" ] || rm -rf "$T"
-cargo build --release --locked -q --target-dir "$T" || die "cargo build --release failed"
+drv=$(ct_driver "$T/driver") || exit 1
+shipped "$drv" "$T/mir" "$shipped_crates" "$(shipped_encode)" build --release --locked -q -p server --target-dir "$T" \
+    || die "the shipped build failed"
 printf '%s\n' "$stamp" > "$T/ct-binary.stamp"
+# rlib_of CRATE: the one rlib the build wrote for workspace crate CRATE (-p server leaves them in deps/; the stamp wipes
+# the dir on any input change, so a second one is a stale build).
+rlib_of() {
+    set -- "$T"/release/deps/lib"$1"-*.rlib
+    [ $# -eq 1 ] && [ -f "$1" ] || die "expected one rlib, found: $*"
+    echo "$1"
+}
 
 x=$T/ct-binary
 rm -rf "$x"
@@ -59,7 +72,7 @@ members() {
     (cd "$2" && ar x "$1") || die "ar x failed on $1"
     printf '%s\n' "$l" | { grep 'rcgu\.o$' || [ $? -eq 1 ]; }
 }
-rlib=$T/release/libcrypto.rlib
+rlib=$(rlib_of crypto) || exit 1
 units=$(members "$rlib" "$x") || exit 1
 nunits=$(printf '%s\n' "$units" | { grep -c . || [ $? -eq 1 ]; })
 [ "$nunits" -gt 0 ] || die "no .rcgu.o member in $rlib"
@@ -93,9 +106,9 @@ err() { echo "ct-binary: $*" >&2; errs=$((errs + 1)); }
 # units, which this gate does not hash); their `U crypto::` references are tracked below.
 : > "$x/refs"
 ndep=0
-for r in "$T"/release/lib*.rlib; do
-    c=$(basename "$r" .rlib); c=${c#lib}
+for c in $(printf '%s' "$shipped_crates" | tr ',' ' '); do
     [ "$c" != crypto ] || continue
+    r=$(rlib_of "$c") || exit 1
     ndep=$((ndep + 1))
     us=$(members "$r" "$x/dep/$c") || exit 1
     for m in $us; do
@@ -111,7 +124,7 @@ if grep_hits '^D ' "$x/refs" > /dev/null; then
 fi
 # Both below would leave --update writing a digests file with no U block.
 [ "$ndep" -gt 0 ] ||
-    err "no workspace rlib besides libcrypto.rlib in $T/release: the dependents' calls into crypto are unchecked, re-read tls's callers of crypto $recipe"
+    err "no workspace rlib besides libcrypto's in $T/release/deps: the dependents' calls into crypto are unchecked, re-read tls's callers of crypto $recipe"
 grep -q '^U tls ' "$x/refs" ||
     err "tls references no crypto:: symbol (or tls's rlib is missing): every call into crypto became inlined code, re-read tls's callers of crypto $recipe"
 

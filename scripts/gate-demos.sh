@@ -152,6 +152,17 @@ expect_pass "hang: a wall-clock wait is not CPU time" hg 1 sleep 2
 hgrc() { rc=0; hg "$@" > /dev/null 2>&1 || rc=$?; echo "rc=$rc"; }
 spin=$(hgrc 1 sh -c 'while :; do :; done')
 case $spin in rc=137 | rc=152) echo "gate-demos: hang: a spinning command is stopped by its CPU limit ($spin)"; n=$((n + 1)) ;; *) die "hang: a spinning command: want rc=137 (SIGKILL) or rc=152 (SIGXCPU), got $spin" ;; esac
+# ct-lib.sh's shipped build names the dumper `ct-driver` through PATH: an impostor earlier on PATH is passed over for the
+# given driver dir, and a driver dir without one fails before cargo runs (a stub cargo here, which prints its args).
+mkdir -p "$tmp/shp/drv" "$tmp/shp/imp" "$tmp/shp/none" "$tmp/shp/bin"
+printf '#!/bin/sh\n' > "$tmp/shp/drv/ct-driver"; printf '#!/bin/sh\n' > "$tmp/shp/imp/ct-driver"
+printf '#!/bin/sh\necho "cargo $*"\n' > "$tmp/shp/bin/cargo"
+chmod +x "$tmp/shp/drv/ct-driver" "$tmp/shp/imp/ct-driver" "$tmp/shp/bin/cargo"
+shp() { PATH="$tmp/shp/imp:$tmp/shp/bin:$PATH" sh -c 'set -eu; root=$2; fail() { echo "ct-check: $*" >&2; exit 1; }; . "$1"; shipped "$3" o c "" build' sh "$root/scripts/ct-lib.sh" "$root" "$@"; }
+expect_pass "shipped: the given driver dir's ct-driver" shp "$tmp/shp/drv"
+out=$(shp "$tmp/shp/drv" 2>&1)
+case $out in *"shipped: ct-driver is $tmp/shp/drv/ct-driver"*) echo "gate-demos: shipped: logs the resolved driver"; n=$((n + 1)) ;; *) die "shipped: no resolved-driver line: $out" ;; esac
+expect_fail "shipped: a driver dir with no ct-driver (an impostor on PATH)" "ct-driver resolves to $tmp/shp/imp/ct-driver" shp "$tmp/shp/none"
 bg() { sh -c 'set -eu; fail() { echo "ct-check: $*" >&2; exit 1; }; . "$1"; shift; budget "$@"' sh "$root/scripts/ct-lib.sh" "$@"; }
 printf 'wire\t60\nh3\t7400\n' > "$tmp/bud.txt"
 printf '# a comment\nwire pass a steps=40\nwire pass b panic\nwire pass c steps=20\nh3 pass d steps=1\n' > "$tmp/exp.txt"
@@ -1723,8 +1734,10 @@ expect_fail "test-floor: not a git checkout" "not a git checkout" tfloor tf3
 # ran no test; curl without HTTP3 and no quiche; a present curl that passes; a root with no interop.rs.
 ifake=$tmp/ifake; mkdir -p "$ifake/bin" "$ifake/repo/crates/server/tests"
 git -C "$ifake/repo" init -q -b main; : > "$ifake/repo/crates/server/tests/interop.rs"
+mkdir -p "$ifake/repo/tools/ct-driver"; : > "$ifake/repo/tools/ct-driver/manifest-parsers.txt"
 printf '#!/bin/sh\necho "curl 9 HTTP3"\n' > "$ifake/bin/curl"
-printf '#!/bin/sh\nfor a; do last=$a; done\ncase $FAKE in ok) echo "test $last ... ok";; fail) echo "test $last ... FAILED"; exit 101;; none) echo "running 0 tests";; esac\n' > "$ifake/bin/cargo"
+# the fake cargo "builds" the driver: an executable ct-driver under the --target-dir it is given
+printf '#!/bin/sh\nfor a; do [ "${prev-}" != --target-dir ] || td=$a; prev=$a; last=$a; done\ncase " $* " in *" --manifest-path "*ct-driver*) mkdir -p "$td/release"; printf "#!/bin/sh\\n" > "$td/release/ct-driver"; chmod +x "$td/release/ct-driver"; exit 0;; esac\ncase $FAKE in ok) echo "test $last ... ok";; fail) echo "test $last ... FAILED"; exit 101;; none) echo "running 0 tests";; esac\n' > "$ifake/bin/cargo"
 chmod +x "$ifake/bin/curl" "$ifake/bin/cargo"
 iop() { env -u QUICHE_CLIENT PATH="$ifake/bin:$PATH" FAKE=$1 "$root/scripts/interop.sh" "$ifake/repo"; }
 expect_pass "interop: a present curl whose tests pass" iop ok

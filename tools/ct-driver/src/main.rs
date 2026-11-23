@@ -1,6 +1,7 @@
 //! ct-dump (TRUSTED, unverified, decision-free; `tools/ct-driver`): the MIR dumper of the
 //! verified front end. It runs as `RUSTC_WORKSPACE_WRAPPER`. A crate named in `CT_CRATES`
-//! (comma-separated) compiles in-process under rustc_public with the analysis flags and is dumped to
+//! (comma-separated) compiles in-process under rustc_public with the flags cargo gives it (the driver adds none but
+//! the one below; the shipped build's are in `.cargo/shipped.toml`) and is dumped to
 //! `$CT_OUT/mir-<crate>.json` (`dump.rs`; `CT_OUT` is created if missing); every other invocation
 //! passes through to rustc unchanged. A crate named in `CT_ENCODE_MIR` (comma-separated) also gets
 //! `-Zalways-encode-mir`, so the crates compiled after it see all its bodies; ct-check.sh names the
@@ -85,9 +86,6 @@ fn main() {
     };
     let out = PathBuf::from(std::env::var("CT_OUT").unwrap_or_else(|_| die("CT_OUT is not set")));
     std::fs::create_dir_all(&out).unwrap_or_else(|e| die(&format!("{}: {e}", out.display())));
-    for f in ["-Zinline-mir=no", "--cfg", "ct_check", "-Zcrate-attr=feature(register_tool)", "-Zcrate-attr=register_tool(ct)"] {
-        args.push(f.to_string());
-    }
     if env_list("CT_ENCODE_MIR").contains(&krate) {
         args.push("-Zalways-encode-mir".into());
     }
