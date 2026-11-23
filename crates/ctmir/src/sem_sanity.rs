@@ -325,17 +325,30 @@ proof fn tiny_const(m: MirCrate, fr: Frame, op: Operand, x: u8, wide: bool)
     requires tiny_ok(m), if wide { cint(op, 1, b8(x)) } else { cint(op, 2, b1(x)) },
     ensures eval_op(m, fr, op) == Some((Val::Int(x as u128), seq![], 0nat)),
 {
+    if wide { tiny_const_wide(m, fr, op, x) } else { tiny_const_narrow(m, fr, op, x) }
+}
+
+proof fn tiny_const_wide(m: MirCrate, fr: Frame, op: Operand, x: u8)
+    requires tiny_ok(m), cint(op, 1, b8(x)),
+    ensures eval_op(m, fr, op) == Some((Val::Int(x as u128), seq![], 0nat)),
+{
     tiny_tys(m);
     reveal_with_fuel(find_from, 7);
     reveal_with_fuel(le, 9);
-    let c = op->Constant_0;
-    let a = c.const_.kind->Allocated_0;
-    if wide {
-        assert(le(a, 7, 1) == Some(0nat));
-        assert(le(a, 0, 8) == Some(x as nat));
-    } else {
-        assert(le(a, 0, 1) == Some(x as nat));
-    }
+    let a = op->Constant_0.const_.kind->Allocated_0;
+    assert(le(a, 7, 1) == Some(0nat));
+    assert(le(a, 0, 8) == Some(x as nat));
+}
+
+proof fn tiny_const_narrow(m: MirCrate, fr: Frame, op: Operand, x: u8)
+    requires tiny_ok(m), cint(op, 2, b1(x)),
+    ensures eval_op(m, fr, op) == Some((Val::Int(x as u128), seq![], 0nat)),
+{
+    tiny_tys(m);
+    reveal_with_fuel(find_from, 7);
+    reveal_with_fuel(le, 9);
+    let a = op->Constant_0.const_.kind->Allocated_0;
+    assert(le(a, 0, 1) == Some(x as nat));
 }
 
 proof fn tiny_read_local(m: MirCrate, fr: Frame, op: Operand, l: nat)
@@ -1663,19 +1676,48 @@ pub proof fn fact_call_order(m: MirCrate, pol: CallPolicy, a: Seq<Val>, i: u128,
         == Step::Jump(1, order_fr(a.update(i as int, Val::Int(x)), i, x, g), seq![Event::Declass(Val::Int(x)), Event::Idx(i)], 1nat),
 {
     reveal_with_fuel(find_from, 3);
-    reveal_with_fuel(eval_ops, 2);
-    reveal_with_fuel(write_at, 2);
-    let b = m.insts@[0].body->Some_0;
-    let t = b.blocks@[0].terminator.kind;
-    let fr = order_fr(a, i, x, g);
+    order_call_args(m, a, i, x, g);
+    order_call_dest(m, a, i, x, g);
     let e = Seq::<Event>::empty();
-    let dest = t->Call_destination;
+    assert(e + seq![Event::Declass(Val::Int(x))] + seq![Event::Idx(i)] =~= seq![Event::Declass(Val::Int(x)), Event::Idx(i)]);
+}
+
+/// Fact 4b's arguments: bb0's callee is instance 1 (key empty), and its one argument `copy _3` gives `Int(x)`, no events.
+proof fn order_call_args(m: MirCrate, a: Seq<Val>, i: u128, x: u128, g: Val)
+    requires order_ok(m),
+    ensures ({
+        let t = (m.insts@[0].body->Some_0).blocks@[0].terminator.kind;
+        &&& callee_of(m, t->Call_func) == Some((1nat, m.calls@[0].args))
+        &&& m.insts@[1].key@ =~= Seq::<u8>::empty()
+        &&& eval_ops(m, order_fr(a, i, x, g), t->Call_args@, 1) == Some((seq![Val::Int(x)], Seq::<Event>::empty(), 0nat))
+    }),
+{
+    reveal_with_fuel(find_from, 3);
+    reveal_with_fuel(eval_ops, 2);
+    let t = (m.insts@[0].body->Some_0).blocks@[0].terminator.kind;
+    let e = Seq::<Event>::empty();
     assert(callee_of(m, t->Call_func) == Some((1nat, m.calls@[0].args)));
     assert(m.insts@[1].key@ =~= Seq::<u8>::empty());
-    assert(eval_ops(m, fr, t->Call_args@, 1) == Some((seq![Val::Int(x)], e, 0nat))) by {
+    assert(eval_ops(m, order_fr(a, i, x, g), t->Call_args@, 1) == Some((seq![Val::Int(x)], e, 0nat))) by {
         assert(seq![].push(Val::Int(x)) =~= seq![Val::Int(x)]);
         assert(e + e =~= e);
     };
+}
+
+/// Fact 4b's destination: `_1[_2]` evaluates to `_1[i]` with `Idx(i)`, and storing `Int(x)` there updates `a` at `i`.
+proof fn order_call_dest(m: MirCrate, a: Seq<Val>, i: u128, x: u128, g: Val)
+    requires order_ok(m), (i as nat) < a.len(),
+    ensures ({
+        let dest = (m.insts@[0].body->Some_0).blocks@[0].terminator.kind->Call_destination;
+        let l = Loc { root: Root::Local(1), path: seq![PE::Index(i as nat)] };
+        &&& eval_place(order_fr(a, i, x, g), dest) == Some((PRes::At(l), seq![Event::Idx(i)]))
+        &&& store(order_fr(a, i, x, g), l, Val::Int(x)) == Some(order_fr(a.update(i as int, Val::Int(x)), i, x, g))
+    }),
+{
+    reveal_with_fuel(write_at, 2);
+    let fr = order_fr(a, i, x, g);
+    let e = Seq::<Event>::empty();
+    let dest = (m.insts@[0].body->Some_0).blocks@[0].terminator.kind->Call_destination;
     let l = Loc { root: Root::Local(1), path: seq![PE::Index(i as nat)] };
     assert(places(fr, PRes::At(Loc { root: Root::Local(1), path: seq![] }), dest.projection@, 0)
         == Some((PRes::At(Loc { root: Root::Local(1), path: seq![] }), e)));
@@ -1687,7 +1729,6 @@ pub proof fn fact_call_order(m: MirCrate, pol: CallPolicy, a: Seq<Val>, i: u128,
     };
     let fr2 = order_fr(a.update(i as int, Val::Int(x)), i, x, g);
     assert(store(fr, l, Val::Int(x)) == Some(fr2)) by { assert(fr.locals.update(1, Val::Arr(a.update(i as int, Val::Int(x)))) =~= fr2.locals); };
-    assert(e + seq![Event::Declass(Val::Int(x))] + seq![Event::Idx(i)] =~= seq![Event::Declass(Val::Int(x)), Event::Idx(i)]);
 }
 
 pub open spec fn g_val() -> Val { Val::Adt(0, seq![Val::Adt(0, seq![])]) }
