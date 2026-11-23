@@ -155,16 +155,16 @@ if f=$(fnfile crypto::bignum::ct_mask); then
     [ "$(awk '{ print $1 }' "$f" | tr '\n' ' ')" = "mov neg ret " ] ||
         err "crypto::bignum::ct_mask's body is not mov/neg/ret: re-read it and its callers $recipe"
 else
-    err "crypto::bignum::ct_mask is not one out-of-line function: it was inlined, re-read cond_sub, select_n and rsa_pss_sha256_sign $recipe"
+    err "crypto::bignum::ct_mask is not one out-of-line function: it was inlined, re-read cond_sub and rsa_pss_sha256_sign $recipe"
 fi
 fnfile crypto::p256::scalar_in_range >/dev/null ||
     err "crypto::p256::scalar_in_range is not one out-of-line function (F1): re-read p256_public_key, p256_ecdh and p256_ecdsa_sign $recipe"
 # Call sites the audit read: caller, callee, the callee's mangled tail (a call to a local symbol
-# relocates against its .text section), and the count. ct_mask: 8 exponent-bit sites in the
-# signer, 1 each in cond_sub and select_n; scalar_in_range: once per range check (F1).
-for c in "crypto::rsa::rsa_pss_sha256_sign crypto::bignum::ct_mask 6bignum7ct_mask 8" \
+# relocates against its .text section), and the count. ct_mask (since Task 16's -Zinline-mir=no; audit Gate records,
+# 2026-11-23): 3 sites in the signer's exponent-bit loop body (the two inlined cond_subs of its two Montgomery
+# products and the inlined select_n), 1 in the out-of-line cond_sub; scalar_in_range: once per range check (F1).
+for c in "crypto::rsa::rsa_pss_sha256_sign crypto::bignum::ct_mask 6bignum7ct_mask 3" \
     "crypto::bignum::cond_sub crypto::bignum::ct_mask 6bignum7ct_mask 1" \
-    "crypto::bignum::select_n crypto::bignum::ct_mask 6bignum7ct_mask 1" \
     "crypto::p256::p256_public_key crypto::p256::scalar_in_range 4p25615scalar_in_range 1" \
     "crypto::p256::p256_ecdh crypto::p256::scalar_in_range 4p25615scalar_in_range 1" \
     "crypto::ecdsa::p256_ecdsa_sign crypto::p256::scalar_in_range 4p25615scalar_in_range 2"; do
