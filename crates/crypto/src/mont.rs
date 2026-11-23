@@ -155,6 +155,142 @@ proof fn lemma_chain4(
     assert(w * w * w * w * w == 0x1_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000);
 }
 
+// The CIOS quotient digit clears the low limb: z = 0 in z + d0 * 2^64 = q * m0 + s0.
+proof fn lemma_z_zero(s0: int, mp: int, m0: int, q: int, z: int, d0: int)
+    requires
+        0 <= s0,
+        0 <= mp,
+        0 <= m0,
+        (m0 * mp + 1) % 0x1_0000_0000_0000_0000 == 0,
+        q == (s0 * mp) % 0x1_0000_0000_0000_0000,
+        z + d0 * 0x1_0000_0000_0000_0000 == q * m0 + s0,
+        0 <= z < 0x1_0000_0000_0000_0000,
+    ensures
+        z == 0,
+{
+    lemma_q_zero(s0, mp, m0);
+    assert(z + d0 * 0x1_0000_0000_0000_0000 == s0 + q * m0);
+    lemma_mod_multiples_vanish(d0, z, 0x1_0000_0000_0000_0000int);
+    lemma_small_mod(z as nat, 0x1_0000_0000_0000_0000nat);
+}
+
+// The first carry chain of a CIOS row: s0..s5 is t + ai * B.
+proof fn lemma_row_s(t: [u64; 5], ai: u64, b: [u64; 4], s: [u64; 5], s5: u64, c: [u64; 4])
+    requires
+        s[0] as int + c[0] as int * 0x1_0000_0000_0000_0000 == ai as int * b[0] as int + t[0] as int + 0,
+        s[1] as int + c[1] as int * 0x1_0000_0000_0000_0000 == ai as int * b[1] as int + t[1] as int + c[0] as int,
+        s[2] as int + c[2] as int * 0x1_0000_0000_0000_0000 == ai as int * b[2] as int + t[2] as int + c[1] as int,
+        s[3] as int + c[3] as int * 0x1_0000_0000_0000_0000 == ai as int * b[3] as int + t[3] as int + c[2] as int,
+        s[4] as int + s5 as int * 0x1_0000_0000_0000_0000 == t[4] as int + c[3] as int,
+    ensures
+        s[0] as int + s[1] as int * 0x1_0000_0000_0000_0000 + s[2] as int * 0x1_0000_0000_0000_0000_0000_0000_0000_0000 + s[3] as int * 0x1_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000 + s[4] as int * 0x1_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000 + s5 as int * 0x1_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000 == v5(t) + ai as int * v4(b),
+{
+    lemma_mul4(ai as int, b);
+    lemma_chain4(
+        ai as int * b[0] as int,
+        ai as int * b[1] as int,
+        ai as int * b[2] as int,
+        ai as int * b[3] as int,
+        t[0] as int,
+        t[1] as int,
+        t[2] as int,
+        t[3] as int,
+        t[4] as int,
+        s[0] as int,
+        s[1] as int,
+        s[2] as int,
+        s[3] as int,
+        s[4] as int,
+        s5 as int,
+        c[0] as int,
+        c[1] as int,
+        c[2] as int,
+        c[3] as int,
+    );
+}
+
+// The second carry chain of a CIOS row: (s0..s4 + q * M) / 2^64 is u0..u3, y5 (its low limb is 0).
+proof fn lemma_row_u(m: [u64; 4], q: u64, s: [u64; 5], u: [u64; 4], y5: u64, d: [u64; 4])
+    requires
+        0 + d[0] as int * 0x1_0000_0000_0000_0000 == q as int * m[0] as int + s[0] as int + 0,
+        u[0] as int + d[1] as int * 0x1_0000_0000_0000_0000 == q as int * m[1] as int + s[1] as int + d[0] as int,
+        u[1] as int + d[2] as int * 0x1_0000_0000_0000_0000 == q as int * m[2] as int + s[2] as int + d[1] as int,
+        u[2] as int + d[3] as int * 0x1_0000_0000_0000_0000 == q as int * m[3] as int + s[3] as int + d[2] as int,
+        u[3] as int + y5 as int * 0x1_0000_0000_0000_0000 == s[4] as int + d[3] as int,
+    ensures
+        u[0] as int * 0x1_0000_0000_0000_0000 + u[1] as int * 0x1_0000_0000_0000_0000_0000_0000_0000_0000 + u[2] as int * 0x1_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000 + u[3] as int * 0x1_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000 + y5 as int * 0x1_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000
+            == q as int * v4(m) + s[0] as int + s[1] as int * 0x1_0000_0000_0000_0000 + s[2] as int * 0x1_0000_0000_0000_0000_0000_0000_0000_0000 + s[3] as int * 0x1_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000 + s[4] as int * 0x1_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000,
+{
+    lemma_mul4(q as int, m);
+    lemma_chain4(
+        q as int * m[0] as int,
+        q as int * m[1] as int,
+        q as int * m[2] as int,
+        q as int * m[3] as int,
+        s[0] as int,
+        s[1] as int,
+        s[2] as int,
+        s[3] as int,
+        s[4] as int,
+        0,
+        u[0] as int,
+        u[1] as int,
+        u[2] as int,
+        u[3] as int,
+        y5 as int,
+        d[0] as int,
+        d[1] as int,
+        d[2] as int,
+        d[3] as int,
+    );
+}
+
+// The two carry chains of one CIOS row (s: t + ai * B, then u: (s + q * M) / 2^64) close into
+// r * 2^64 == t + ai * B + q * M with r = [u0, u1, u2, u3, s5 + y5] < 2M.
+proof fn lemma_row_close(
+    t: [u64; 5],
+    ai: u64,
+    b: [u64; 4],
+    m: [u64; 4],
+    q: u64,
+    s: [u64; 5],
+    s5: u64,
+    c: [u64; 4],
+    u: [u64; 4],
+    y5: u64,
+    d: [u64; 4],
+)
+    requires
+        v4(b) < v4(m),
+        v5(t) < 2 * v4(m),
+        s[0] as int + c[0] as int * 0x1_0000_0000_0000_0000 == ai as int * b[0] as int + t[0] as int + 0,
+        s[1] as int + c[1] as int * 0x1_0000_0000_0000_0000 == ai as int * b[1] as int + t[1] as int + c[0] as int,
+        s[2] as int + c[2] as int * 0x1_0000_0000_0000_0000 == ai as int * b[2] as int + t[2] as int + c[1] as int,
+        s[3] as int + c[3] as int * 0x1_0000_0000_0000_0000 == ai as int * b[3] as int + t[3] as int + c[2] as int,
+        s[4] as int + s5 as int * 0x1_0000_0000_0000_0000 == t[4] as int + c[3] as int,
+        0 + d[0] as int * 0x1_0000_0000_0000_0000 == q as int * m[0] as int + s[0] as int + 0,
+        u[0] as int + d[1] as int * 0x1_0000_0000_0000_0000 == q as int * m[1] as int + s[1] as int + d[0] as int,
+        u[1] as int + d[2] as int * 0x1_0000_0000_0000_0000 == q as int * m[2] as int + s[2] as int + d[1] as int,
+        u[2] as int + d[3] as int * 0x1_0000_0000_0000_0000 == q as int * m[3] as int + s[3] as int + d[2] as int,
+        u[3] as int + y5 as int * 0x1_0000_0000_0000_0000 == s[4] as int + d[3] as int,
+    ensures
+        s5 + y5 <= 1,
+        v5([u[0], u[1], u[2], u[3], (s5 + y5) as u64]) * 0x1_0000_0000_0000_0000 == v5(t) + ai as int * v4(b) + q as int * v4(m),
+        v5([u[0], u[1], u[2], u[3], (s5 + y5) as u64]) < 2 * v4(m),
+{
+    lemma_row_s(t, ai, b, s, s5, c);
+    lemma_row_u(m, q, s, u, y5, d);
+    lemma_mul_upper_bound(ai as int, 0xffff_ffff_ffff_ffff, v4(b), v4(m));
+    lemma_mul_upper_bound(q as int, 0xffff_ffff_ffff_ffff, v4(m), v4(m));
+    lemma_mul_nonnegative(ai as int, v4(b));
+    lemma_mul_nonnegative(q as int, v4(m));
+    let total = v5(t) + ai as int * v4(b) + q as int * v4(m);
+    assert(total < 2 * v4(m) * 0x1_0000_0000_0000_0000);
+    assert(s5 as int + y5 as int <= 1);
+    let r = [u[0], u[1], u[2], u[3], (s5 + y5) as u64];
+    assert(v5(r) * 0x1_0000_0000_0000_0000 == total);
+}
+
 // One CIOS row: r * 2^64 == t + ai * B + q * M, with r < 2M.
 #[cfg_attr(ct_check, ct::secret(t, ai, b), ct::public(m, mp))]
 // `z` is read only by proof code, which a plain `cargo build` erases.
@@ -183,30 +319,6 @@ fn mont_step(t: [u64; 5], ai: u64, b: [u64; 4], m: [u64; 4], mp: u64) -> (r: (
     proof {
         bv_split128(x);
         lemma_fundamental_div_mod(x as int, 0x1_0000_0000_0000_0000int);
-        lemma_mul4(ai as int, b);
-    }
-    proof {
-        lemma_chain4(
-            ai as int * b[0] as int,
-            ai as int * b[1] as int,
-            ai as int * b[2] as int,
-            ai as int * b[3] as int,
-            t[0] as int,
-            t[1] as int,
-            t[2] as int,
-            t[3] as int,
-            t[4] as int,
-            s0 as int,
-            s1 as int,
-            s2 as int,
-            s3 as int,
-            s4 as int,
-            s5 as int,
-            c0 as int,
-            c1 as int,
-            c2 as int,
-            c3 as int,
-        );
     }
     proof {
         lemma_mac_bound(s0 as int, mp as int, 0, 0);
@@ -218,13 +330,8 @@ fn mont_step(t: [u64; 5], ai: u64, b: [u64; 4], m: [u64; 4], mp: u64) -> (r: (
     let q: u64 = pr as u64;
     let (z, d0) = mac(q, m[0], s0, 0);
     proof {
-        lemma_q_zero(s0 as int, mp as int, m[0] as int);
+        lemma_z_zero(s0 as int, mp as int, m[0] as int, q as int, z as int, d0 as int);
     }
-    proof {
-        lemma_mod_multiples_vanish(d0 as int, z as int, 0x1_0000_0000_0000_0000int);
-        lemma_small_mod(z as nat, 0x1_0000_0000_0000_0000nat);
-    }
-    assert(z == 0);
     let (u0, d1) = mac(q, m[1], s1, d0);
     let (u1, d2) = mac(q, m[2], s2, d1);
     let (u2, d3) = mac(q, m[3], s3, d2);
@@ -234,39 +341,10 @@ fn mont_step(t: [u64; 5], ai: u64, b: [u64; 4], m: [u64; 4], mp: u64) -> (r: (
     proof {
         bv_split128(y);
         lemma_fundamental_div_mod(y as int, 0x1_0000_0000_0000_0000int);
-        lemma_mul4(q as int, m);
-        lemma_chain4(
-            q as int * m[0] as int,
-            q as int * m[1] as int,
-            q as int * m[2] as int,
-            q as int * m[3] as int,
-            s0 as int,
-            s1 as int,
-            s2 as int,
-            s3 as int,
-            s4 as int,
-            z as int,
-            u0 as int,
-            u1 as int,
-            u2 as int,
-            u3 as int,
-            y5 as int,
-            d0 as int,
-            d1 as int,
-            d2 as int,
-            d3 as int,
-        );
-        lemma_mul_upper_bound(ai as int, 0xffff_ffff_ffff_ffff, v4(b), v4(m));
-        lemma_mul_upper_bound(q as int, 0xffff_ffff_ffff_ffff, v4(m), v4(m));
-        lemma_mul_nonnegative(ai as int, v4(b));
-        lemma_mul_nonnegative(q as int, v4(m));
+        lemma_row_close(t, ai, b, m, q, [s0, s1, s2, s3, s4], s5, [c0, c1, c2, c3], [u0, u1, u2, u3], y5, [d0, d1, d2, d3]);
     }
-    let ghost total = v5(t) + ai as int * v4(b) + q as int * v4(m);
-    assert(total < 2 * v4(m) * 0x1_0000_0000_0000_0000);
-    assert(s5 as int + y5 as int <= 1);
     let u4: u64 = s5 + y5;
     let r = [u0, u1, u2, u3, u4];
-    assert(v5(r) * 0x1_0000_0000_0000_0000 == total);
     (r, Ghost(q as int))
 }
 
