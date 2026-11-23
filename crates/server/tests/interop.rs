@@ -19,8 +19,10 @@ fn curl_has_http3() -> bool {
     Command::new("curl").arg("--version").output().map_or(false, |o| String::from_utf8_lossy(&o.stdout).contains("HTTP3"))
 }
 
+/// `--max-time` is a hang guard only (an exchange takes under a second); the verdict is curl's exit status and the
+/// response bytes the tests compare, never how long the exchange took.
 fn curl(args: &[&str]) -> std::process::Output {
-    Command::new("curl").args(["--http3-only", "-k", "-sS", "--max-time", "10"]).args(args).output().unwrap()
+    Command::new("curl").args(["--http3-only", "-k", "-sS", "--max-time", "300"]).args(args).output().unwrap()
 }
 
 #[test]

@@ -165,36 +165,13 @@ fn rfc9001_initial_aead() {
 #[test]
 fn gcm_64kib() {
     use aes_gcm::aead::{Aead, KeyInit, Payload};
-    use std::time::Instant;
     let (k, n, aad) = ([7u8; 16], [9u8; 12], [0x5au8; 20]);
     let pt: Vec<u8> = (0..65536usize).map(|i| (i * 7) as u8).collect();
     let rc = aes_gcm::Aes128Gcm::new(&k.into());
-    let t = Instant::now();
     let ct = aes128_gcm_seal(&k, &n, &aad, &pt);
-    let seal = t.elapsed();
     assert_eq!(ct, rc.encrypt(&n.into(), Payload { msg: &pt, aad: &aad }).unwrap());
-    let t = Instant::now();
-    let back = aes128_gcm_open(&k, &n, &aad, &ct);
-    let open = t.elapsed();
-    assert_eq!(back, Some(pt.clone()));
+    assert_eq!(aes128_gcm_open(&k, &n, &aad, &ct), Some(pt.clone()));
     // GHASH only: 64 KiB of aad, no plaintext
-    let t = Instant::now();
     let tag = aes128_gcm_seal(&k, &n, &pt, &[]);
-    let ghash = t.elapsed();
     assert_eq!(tag, rc.encrypt(&n.into(), Payload { msg: &[], aad: &pt }).unwrap());
-    // 4096 single blocks, each with its own key schedule
-    let t = Instant::now();
-    for b in pt.chunks(16) {
-        std::hint::black_box(aes128_encrypt_block(&k, b));
-    }
-    let ecb = t.elapsed();
-    let us = |d: std::time::Duration| d.as_secs_f64() * 1e6 / 4096.0;
-    println!(
-        "gcm_64kib: seal {seal:?}, open {open:?}; per 16-byte block: seal {:.3} us, GHASH {:.3} us, \
-         AES {:.3} us, aes128_encrypt_block {:.3} us",
-        us(seal),
-        us(ghash),
-        us(seal) - us(ghash),
-        us(ecb)
-    );
 }

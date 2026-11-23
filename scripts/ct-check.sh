@@ -9,9 +9,9 @@
 # negative control (--cfg ct_negative; exactly its one reject); and the semconf conformance check:
 # its native vectors (tools/ct-fixtures/semconf) are regenerated and diffed against vectors.txt,
 # and every vector must pass ct-front's verified selftest (which runs ctmir::sem through the
-# verified evaluator) within a time bound; finally every dump
+# verified evaluator) within a MIR step budget; finally every dump
 # must parse and decode with no `Unknown` (ctmir's `dumps` tests). Every ct-front run
-# is under `timeout` and must exit 0 and write its report into a freshly emptied run dir. Target
+# is under a CPU-time hang guard and must exit 0 and write its report into a freshly emptied run dir. Target
 # dirs live under CT_TARGET_DIR (default $root/target/ct), one subdir per run; dumps and reports
 # under $CT_OUT/<run>.
 set -eu
@@ -57,13 +57,14 @@ dump() {
     done
 }
 
-# front <secs> <mode> <dump> <out> <manifest>..: ct-front under a <secs> time bound; fails unless
-# it exits 0 and writes <out> (an Err writes no out-file, and <out> is removed first).
+# front <cpu-secs> <mode> <dump> <out> <manifest>..: ct-front under a CPU-time hang guard (hang, ct-lib.sh; <cpu-secs> is at
+# least 10x the loaded CPU time measured for that run, never a gate: the gates are the exact step counts); fails unless it exits 0 and writes <out> (an Err writes no out-file, and <out> is
+# removed first).
 front() {
     secs=$1 mode=$2 d=$3 o=$4
     shift 4
     rm -f "$o"
-    timeout "$secs" "$front_bin" "$mode" "$d" "$o" "$@" || fail "ct-front $mode $d failed or ran past $secs s"
+    hang "$secs" "$front_bin" "$mode" "$d" "$o" "$@" || fail "ct-front $mode $d failed (or hit its $secs s CPU hang guard)"
     [ -f "$o" ] || fail "ct-front $mode $d wrote no $o"
 }
 
@@ -83,10 +84,15 @@ dump parsers wire,h3,quic "$encode"
 export RUSTFLAGS='--cfg ct_negative'
 dump negative crypto ""
 unset RUSTFLAGS
-# The other runs take seconds; 300 s only bounds a hang. The crypto selftest runs every vector on
-# ctmir::sem through the verified evaluator (p256_ecdsa_sign is 1.5e8 MIR steps); it takes about a
-# minute and gets its own 150 s bound (8d addendum decision 5), so the bound is enforced.
+# No gate here reads a clock (rule 11). The selftests are gated by exact MIR step counts: each vector's `pass` line against
+# tools/ct-driver/expected-steps.txt (`steps_diff`) and each run's total against tools/ct-driver/step-budget.txt (`budget`),
+# both in ct-lib.sh. The crypto selftest runs every vector on ctmir::sem through the verified evaluator (p256_ecdsa_sign is
+# 1.5e8 MIR steps), 8.3e8 steps in all. The CPU limits are hang guards only (`hang`, RLIMIT_CPU: waiting is not counted, and
+# the 10x margin below covers load inflating CPU time), each at least 10x the CPU time measured under load 10-20 for its run:
+# the other fronts take at most 1.2 s of CPU (t=300), the crypto selftest 241 s (cg=3000), semconf under 1 s (60), the ctmir
+# eval/interp tests 76 s including a cold build (800) and eval_probe 48 s (600).
 t=300
+cg=3000
 
 front $t check "$CT_OUT/fixtures/mir-ct_fixtures.json" "$CT_OUT/fixtures/report-ct_fixtures.txt" "$fx/manifest.txt"
 got=$CT_OUT/fixtures/verdicts.txt
@@ -98,8 +104,10 @@ echo "ct-check: fixtures $n/$n"
 
 # Selftest: every vector line of selftest.txt must report `pass`; counted per crate prefix.
 r=$CT_OUT/crypto/selftest-crypto.txt
-front 150 "selftest=$st" "$CT_OUT/crypto/mir-crypto.json" "$r" "$cm"
+front $cg "selftest=$st" "$CT_OUT/crypto/mir-crypto.json" "$r" "$cm"
 grep_hits -v '^pass ' "$r" >&2 && fail "selftest: vectors failed (above)"
+budget crypto "$ct/step-budget.txt" "$r"
+steps_diff crypto "$ct/expected-steps.txt" "$r"
 v=$(grep -c '^crypto::' "$st")
 p=$(grep -c "^pass " "$r" || true)
 [ "$p" -eq "$v" ] || fail "selftest: $p of $v vectors passed"
@@ -107,6 +115,9 @@ echo "ct-check: selftest $p/$v"
 
 for c in wire h3 quic; do
     front $t "selftest=$st" "$CT_OUT/parsers/mir-$c.json" "$CT_OUT/parsers/selftest-$c.txt" "$cm" "$pm"
+    grep_hits -v '^pass ' "$CT_OUT/parsers/selftest-$c.txt" >&2 && fail "selftest parsers ($c): vectors failed (above)"
+    budget $c "$ct/step-budget.txt" "$CT_OUT/parsers/selftest-$c.txt"
+    steps_diff $c "$ct/expected-steps.txt" "$CT_OUT/parsers/selftest-$c.txt"
 done
 r=$CT_OUT/parsers/selftest.txt
 cat "$CT_OUT/parsers/selftest-wire.txt" "$CT_OUT/parsers/selftest-h3.txt" "$CT_OUT/parsers/selftest-quic.txt" > "$r"
@@ -224,10 +235,11 @@ diff -u "$sc/vectors.txt" "$CT_TARGET_DIR/semconf-native/semconf-vectors.txt" ||
 dump semconf semconf "" --manifest-path "$sc/Cargo.toml"
 got=$CT_OUT/semconf/selftest-semconf.txt
 # A `=> panic` vector passes only when the MIR run panics (running out of fuel, 2^32 blocks per
-# activation, is a `fail`); the whole run takes well under a second, and the 60 s bound stops a
-# looping vector.
+# activation, is a `fail`); the whole run takes well under a second (a 60 s CPU hang guard), and its steps
+# are budgeted.
 front 60 "selftest=$sc/vectors.txt" "$CT_OUT/semconf/mir-semconf.json" "$got" "$sc/manifest.txt"
 grep_hits -v '^pass ' "$got" >&2 && fail "semconf: vectors failed (above)"
+budget semconf "$ct/step-budget.txt" "$got"
 v=$(grep -c '^semconf::' "$sc/vectors.txt")
 p=$(grep -c '^pass ' "$got" || true)
 [ "$p" -eq "$v" ] || fail "semconf: $p of $v vectors passed"
@@ -235,12 +247,12 @@ echo "ct-check: semconf $p/$v"
 
 # The evaluator's and the selftest's own tests (tiny.json fixtures; not part of verify.sh's proofs),
 # then eval_probe over the crypto dump: sha256 and p256_public_key on mir_eval must take the step
-# counts the deleted core interpreter took (about 16 s).
-timeout 600 cargo test --release --locked -q -p ctmir --test eval --test interp --target-dir "$CT_TARGET_DIR/ctmir-tests" > "$CT_OUT/ctmir-tests.log" 2>&1 \
-    || { cat "$CT_OUT/ctmir-tests.log" >&2; fail "ctmir: the eval/interp tests failed or ran past 600 s"; }
-CT_DUMP_DIR=$CT_OUT timeout 300 cargo test --release --locked -q -p ctmir --test eval --target-dir "$CT_TARGET_DIR/ctmir-tests" \
+# counts the deleted core interpreter took (eval_probe asserts the steps). The CPU limits are hang guards (`hang`).
+hang 800 cargo test --release --locked -q -p ctmir --test eval --test interp --target-dir "$CT_TARGET_DIR/ctmir-tests" > "$CT_OUT/ctmir-tests.log" 2>&1 \
+    || { cat "$CT_OUT/ctmir-tests.log" >&2; fail "ctmir: the eval/interp tests failed (or hit their CPU hang guard)"; }
+hang 600 env CT_DUMP_DIR="$CT_OUT" cargo test --release --locked -q -p ctmir --test eval --target-dir "$CT_TARGET_DIR/ctmir-tests" \
     -- --ignored --exact eval_probe > "$CT_OUT/eval-probe.log" 2>&1 \
-    || { cat "$CT_OUT/eval-probe.log" >&2; fail "ctmir: eval_probe (MIR steps equal the core's) failed or ran past 300 s"; }
+    || { cat "$CT_OUT/eval-probe.log" >&2; fail "ctmir: eval_probe (MIR steps equal the core's) failed (or hit its CPU hang guard)"; }
 grep -q '^test result: ok. 1 passed' "$CT_OUT/eval-probe.log" || { cat "$CT_OUT/eval-probe.log" >&2; fail "ctmir: eval_probe did not run exactly one passing test"; }
 
 # Every dump above parses with the verified reader and decodes with no `Unknown` variant (a

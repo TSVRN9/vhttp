@@ -199,9 +199,7 @@ fn eval_probe() {
             if shr && !matches!(x, CVal::Shr(_)) { CVal::Shr(Box::new(clone(x))) } else { clone(x) }
         }).collect();
         let slots: Vec<CVal> = args.iter().map(|_| CVal::Unit).collect();
-        let t0 = std::time::Instant::now();
         let e = mir_eval(&m, &tb, &pol, i, &args, &slots, FUEL);
-        let dt = t0.elapsed();
         let (kind, n, ret) = match &e {
             Ev::Done(fr, n) => ("Done", *n, show(&fr.locals[0])),
             Ev::Panic => ("Panic", 0, String::new()),
@@ -209,7 +207,7 @@ fn eval_probe() {
             Ev::GaveUp => ("GaveUp", 0, String::new()),
         };
         let ret = if ret.len() > 60 { format!("{}..", &ret[..60]) } else { ret };
-        println!("probe {path} mir={kind} steps={n} time={:.2}s ret={ret}", dt.as_secs_f64());
+        println!("probe {path} mir={kind} steps={n} ret={ret}");
         if let Some(w) = want { assert_eq!((kind, n), ("Done", *w), "{path}: MIR steps differ from core's"); }
     }
 }
