@@ -2870,10 +2870,10 @@ fn index_of_u64(v: &Vec<u64>, x: u64) -> (r: Option<usize>)
 } // verus!
 const _: () = assert!(LOCAL_CID_LEN >= 1);
 
+#[cfg(feature = "test-support")]
 impl PeerCids {
     /// Test support: the retire lists' allocated capacity. Verus models `Vec` length, not
     /// capacity, so the allocation bound is checked by test only (TRUSTED.md).
-    #[cfg(feature = "test-support")]
     #[doc(hidden)]
     pub fn retire_capacity(&self) -> usize {
         self.retire_pending.capacity() + self.retire_unacked.capacity()

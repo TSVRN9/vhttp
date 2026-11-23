@@ -6,8 +6,9 @@ set -o pipefail
 # fail on any FAIL row, a run that left no JSON, or (quic, quictls, byteq) a fn above 8,000,000, and every fn above
 # 8,000,000 in any other crate must be in the shrink-only tools/rlimit-ceilings.txt. C11 PROOF-BUDGET FRAGILITY. Under
 # `cargo verus verify`, `-- --rlimit 4` reached vstd, whose lemma_indistinguishable_quotients needs more than 4; `focus`
-# verifies only the crate's own fns, but the cold-cache warm-up stays (scaffold Task 4): one unflagged default-limit build
-# of vstd and the smallest crate first (the flag does not see vstd's own assumes, so it is the one Verus run without it).
+# verifies only the crate's own fns and only type-checks their dependencies. So the one unflagged run, `cargo verus verify
+# -p wire` at the default limit, is the only Verus run that re-checks vstd's and vest_lib's own proofs (TRUSTED.md relies on
+# it); their assumes are counted in TRUSTED.md, so `--no-cheating` cannot apply to it, and no verdict row is read from it.
 # Cargo does not fingerprint verus args, so each crate is cleaned (in focus's verus-partial dir) before its rlimit-4 run
 # (otherwise a cached crate verifies nothing and prints no JSON). `server` is unverified shell code (cargo verus only
 # type-checks it, no rows), so it is the one crate named as ungated; rlimit-ceilings.sh fails if its src has proofs.
@@ -34,7 +35,7 @@ want=$(printf '%s\n' $order | LC_ALL=C sort | tr '\n' ' ')
 [ "$have" = "$want" ] || fail "crates/ holds [$have] but the dependency order lists [$want]; update order in scripts/rlimit-gate.sh"
 set --
 for n in $order; do set -- "$@" "crates/$n/"; done
-(cd "$root" && cargo verus verify -p wire > "$out/warm.log" 2>&1) || { cat "$out/warm.log"; fail "default-limit warm-up of vstd and wire failed"; }
+(cd "$root" && cargo verus verify -p wire > "$out/warm.log" 2>&1) || { cat "$out/warm.log"; fail "default-limit re-check of vstd's, vest_lib's and wire's proofs failed"; }
 best=0 bestfn=
 for c in "$@"; do
     n=$(basename "$c")

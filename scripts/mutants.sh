@@ -9,8 +9,8 @@ set -o pipefail
 #   run     in throwaway `git worktree`s of HEAD (never the caller's tree; MUTANTS_JOBS of them, default 4, each taking
 #           every MUTANTS_JOBS-th row), for each row: the unmutated fn verifies
 #           and its named tests pass; then with the patch applied alone, each path dependency it touches still verifies
-#           whole on its own (`cargo verus focus` in that crate: 0 errors, no rlimit text; otherwise a patch breaking the
-#           dependency's proof would pass as a kill here), `cargo verus focus -- --verify-only-module
+#           whole on its own (`cargo verus focus -- --no-cheating` in that crate: 0 errors, no rlimit text; otherwise a patch breaking the
+#           dependency's proof would pass as a kill here), `cargo verus focus -- --no-cheating --verify-only-module
 #           <module> --verify-function <fn>` reports >= 1 error and a postcondition/precondition/assertion/loop-invariant
 #           block matching <regex> with no rlimit text, and every named test prints `test <name> ... FAILED`. `focus`
 #           verifies only the crate (plain `verify -- ARGS` passes ARGS to the dependencies too). `verus --version`

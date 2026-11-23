@@ -164,9 +164,9 @@ impl CapVec<u8> {
 
 } // verus!
 
+#[cfg(feature = "test-support")]
 impl<T> CapVec<T> {
     /// Test support: the allocated capacity. Verus models `Vec` length, not capacity (TRUSTED.md).
-    #[cfg(feature = "test-support")]
     #[doc(hidden)]
     pub fn capacity(&self) -> usize {
         self.v.capacity()

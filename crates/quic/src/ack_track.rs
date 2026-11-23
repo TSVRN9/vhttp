@@ -1739,10 +1739,10 @@ proof fn lemma_pairs_step(r: Seq<(u64, u64)>, k: int)
 }
 
 } // verus!
+#[cfg(feature = "test-support")]
 impl RecvPns {
     /// Test support: the range list's allocated capacity. Verus models `Vec` length, not
     /// capacity, so the allocation bound is checked by test only (TRUSTED.md).
-    #[cfg(feature = "test-support")]
     #[doc(hidden)]
     pub fn ranges_capacity(&self) -> usize {
         self.ranges.capacity()

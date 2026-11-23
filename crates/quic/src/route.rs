@@ -1192,10 +1192,10 @@ pub fn route(datagram: &[u8], table: &CidTable) -> (r: Route)
 } // verus!
 const _: () = assert!(MAX_CONNS == MAX_TABLE / PER_CONN);
 
+#[cfg(feature = "test-support")]
 impl CidTable {
     /// Test support: the three lists' allocated capacities. Verus models `Vec` length, not
     /// capacity, so the release on `remove_conn` is checked by test only (TRUSTED.md).
-    #[cfg(feature = "test-support")]
     #[doc(hidden)]
     pub fn capacities(&self) -> (usize, usize, usize) {
         (self.cids.capacity(), self.tokens.capacity(), self.conns.capacity())

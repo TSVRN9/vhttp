@@ -1558,9 +1558,9 @@ fn walk(t: &crate::avl::Tree<u64>, out: &mut Vec<(u64, u64)>) {
     }
 }
 
+#[cfg(feature = "test-support")]
 impl RangeSet {
     /// Test support: the ranges in order.
-    #[cfg(feature = "test-support")]
     #[doc(hidden)]
     pub fn to_vec(&self) -> Vec<(u64, u64)> {
         let mut v = Vec::new();
@@ -1569,9 +1569,9 @@ impl RangeSet {
     }
 }
 
+#[cfg(feature = "test-support")]
 impl PieceSet {
     /// Test support: the pieces in order.
-    #[cfg(feature = "test-support")]
     #[doc(hidden)]
     pub fn to_vec(&self) -> Vec<(u64, u64)> {
         let mut v = Vec::new();

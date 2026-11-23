@@ -1314,9 +1314,9 @@ impl H3Server {
 
 } // verus!
 
+#[cfg(feature = "test-support")]
 impl H3Server {
     /// Bytes waiting to be written.
-    #[cfg(feature = "test-support")]
     #[doc(hidden)]
     pub fn pending_bytes(&self) -> usize {
         self.pending.iter().fold(0usize, |a, e| a.saturating_add(e.data.len() - e.off))

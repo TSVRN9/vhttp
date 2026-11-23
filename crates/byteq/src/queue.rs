@@ -561,9 +561,9 @@ impl ByteQueue {
 
 } // verus!
 
+#[cfg(feature = "test-support")]
 impl ByteQueue {
     /// Test support: `(ca, cb)`, `cb` 0 when not migrating.
-    #[cfg(feature = "test-support")]
     #[doc(hidden)]
     pub fn caps(&self) -> (usize, usize) {
         (self.ca, self.mig.as_ref().map_or(0, |m| m.cb))
@@ -571,7 +571,6 @@ impl ByteQueue {
 
     /// Test support: the address of the newest buffer (`b` while migrating, else `a`), which changes exactly when a
     /// push allocates a buffer (a swap moves `b`, still the newest, into `a`).
-    #[cfg(feature = "test-support")]
     #[doc(hidden)]
     pub fn newest(&self) -> *const u8 {
         self.mig.as_ref().map_or(self.a.as_slice(), |m| m.b.as_slice()).as_ptr()

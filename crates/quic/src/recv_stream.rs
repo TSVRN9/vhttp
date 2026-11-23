@@ -2029,9 +2029,9 @@ impl RecvStream {
 
 } // verus!
 
+#[cfg(feature = "test-support")]
 impl RecvStream {
     /// Test support: the reassembly ring's pages allocated, 0 once reset.
-    #[cfg(feature = "test-support")]
     #[doc(hidden)]
     pub fn page_count(&self) -> usize {
         match &self.re {

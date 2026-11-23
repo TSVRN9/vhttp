@@ -1618,10 +1618,10 @@ impl Paths {
 }
 
 } // verus!
+#[cfg(feature = "test-support")]
 impl Paths {
     /// Test support: the allocated capacities of the path list and of path `id`'s response
     /// list. Verus models `Vec` length, not capacity (TRUSTED.md).
-    #[cfg(feature = "test-support")]
     #[doc(hidden)]
     pub fn capacities(&self, id: PathId) -> (usize, usize) {
         let mut r = 0;

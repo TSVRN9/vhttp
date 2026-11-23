@@ -687,10 +687,10 @@ proof fn lemma_split_step(a: SpecAck, o: Seq<SentPacket>, k: int)
 }
 
 } // verus!
+#[cfg(feature = "test-support")]
 impl SentPackets {
     /// Test support: the in-flight list's allocated capacity. Verus models `Vec` length, not
     /// capacity, so the allocation bound is checked by test only (TRUSTED.md).
-    #[cfg(feature = "test-support")]
     #[doc(hidden)]
     pub fn inflight_capacity(&self) -> usize {
         self.inflight.capacity()

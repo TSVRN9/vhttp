@@ -2989,9 +2989,9 @@ impl SendStream {
 
 } // verus!
 
+#[cfg(feature = "test-support")]
 impl SendStream {
     /// Test support: the send queue's allocated capacity, both buffers while it migrates.
-    #[cfg(feature = "test-support")]
     #[doc(hidden)]
     pub fn buf_capacity(&self) -> usize {
         let (a, b) = self.buf.caps();
@@ -2999,7 +2999,6 @@ impl SendStream {
     }
 
     /// Test support: the acked and lost ranges and the pieces in flight.
-    #[cfg(feature = "test-support")]
     #[doc(hidden)]
     pub fn range_sets(&self) -> (Vec<(u64, u64)>, Vec<(u64, u64)>, Vec<(u64, u64)>) {
         (self.acked.to_vec(), self.lost.to_vec(), self.flight.to_vec())

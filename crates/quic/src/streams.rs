@@ -7622,16 +7622,15 @@ impl Streams {
 
 } // verus!
 
+#[cfg(feature = "test-support")]
 impl Streams {
     /// Test support: the send queues' allocated capacity (`SendStream::buf_capacity`), summed.
-    #[cfg(feature = "test-support")]
     #[doc(hidden)]
     pub fn send_capacity(&self) -> usize {
         self.entries.iter().filter_map(|e| e.send.as_ref()).map(SendStream::buf_capacity).sum()
     }
 
     /// Test support: stream `id`'s sending part's acked, lost and in-flight counts.
-    #[cfg(feature = "test-support")]
     #[doc(hidden)]
     pub fn send_range_counts(&self, id: u64) -> Option<(usize, usize, usize)> {
         for e in &self.entries {
@@ -7643,7 +7642,6 @@ impl Streams {
     }
 
     /// Test support: stream `id`'s sending part's bytes buffered, the window its range bound is in (D10 (d)).
-    #[cfg(feature = "test-support")]
     #[doc(hidden)]
     pub fn send_buffered(&self, id: u64) -> Option<usize> {
         for e in &self.entries {

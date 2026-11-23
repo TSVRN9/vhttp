@@ -274,7 +274,6 @@ pub open spec fn space_idx(k: PacketKind) -> int {
 }
 
 /// HANDSHAKE_DONE (§19.20): not due, owed, sent and unacknowledged, or acknowledged.
-#[derive(Clone, Copy)]
 pub enum HsDone {
     No,
     Pending,
@@ -3503,6 +3502,29 @@ impl Connection {
         !duplicate && count_challenges(p.frames.as_slice()) <= room
     }
 
+    /// Records packet `pn` of space `k` as received at `now`, so it can be acknowledged; `on_packet` calls it
+    /// only after every frame returned `Ok` (P10).
+    fn record_packet(&mut self, k: PacketKind, pn: u64, eliciting: bool, now: u64)
+        requires
+            old(self).wf(),
+            old(self).settled(),
+            !old(self).recv(k).is_duplicate_spec(pn),
+            pn <= PN_MAX,
+        ensures
+            final(self).wf(),
+            final(self).settled(),
+            final(self).paths == old(self).paths,
+            final(self).out_log() == old(self).out_log(),
+            final(self).crypto_kept(*old(self)),
+    {
+        match k {
+            PacketKind::Initial => self.recv_i.on_packet(pn, eliciting, now),
+            PacketKind::Handshake => self.recv_h.on_packet(pn, eliciting, now),
+            PacketKind::OneRtt => self.recv_1.on_packet(pn, eliciting, now),
+        }
+        self.idle.on_packet_processed(now);
+    }
+
     //= https://www.rfc-editor.org/rfc/rfc9000#section-13.1
     //# A packet MUST NOT be acknowledged until packet protection has been
     //# successfully removed and all frames contained in the packet have been
@@ -3511,7 +3533,6 @@ impl Connection {
     /// can be acknowledged, only after every frame returned `Ok`.
     /// Returns its cost, `c_unit()` per unit of its load (9b2 Task 10d): its frames', and the Initial space's discard
     /// when it is the first Handshake packet (`validate_hs_path`).
-    #[verifier::spinoff_prover]
     fn on_packet(
         &mut self,
         path: PathId,
@@ -3565,31 +3586,74 @@ impl Connection {
         if !matches!(self.lc.phase(), Phase::Open) {
             return (Ok(()), Ghost(work));
         }
-        match k {
-            PacketKind::Initial => self.recv_i.on_packet(pn, eliciting, now),
-            PacketKind::Handshake => self.recv_h.on_packet(pn, eliciting, now),
-            PacketKind::OneRtt => self.recv_1.on_packet(pn, eliciting, now),
+        let Ghost(cd) = self.after_frames(k, path, pn, dcid.as_slice(), eliciting, non_probing, now, rand);
+        proof {
+            work = work + cd;
+            Connection::lemma_crypto_kept_g_trans(*old(self), s1, *self, g, 0);
         }
-        self.idle.on_packet_processed(now);
-        self.note_peer_used(path, dcid.as_slice());
+        (Ok(()), Ghost(work))
+    }
+
+    /// The rest of `on_packet` once its frames returned `Ok` and the connection is still Open: records the packet
+    /// (`record_packet`) and the DCID the peer used on `path`, then a Handshake packet validates the handshake path
+    /// and a 1-RTT packet may migrate. Returns the cost of the Initial space's discard, if any.
+    fn after_frames(
+        &mut self,
+        k: PacketKind,
+        path: PathId,
+        pn: u64,
+        dcid: &[u8],
+        eliciting: bool,
+        non_probing: bool,
+        now: u64,
+        rand: &[u8; RAND_LEN],
+    ) -> (r: Ghost<nat>)
+        requires
+            old(self).wf(),
+            old(self).settled(),
+            old(self).paths.has(path),
+            !old(self).recv(k).is_duplicate_spec(pn),
+            pn <= PN_MAX,
+            dcid@.len() <= MAX_CID_LEN,
+        ensures
+            final(self).amp_grew(*old(self)),
+            final(self).wf(),
+            final(self).settled(),
+            final(self).out_log() == old(self).out_log(),
+            final(self).paths.has(path),
+            final(self).paths.path(path).peer_used == Some(dcid@),
+            final(self).crypto_kept(*old(self)),
+            r@ <= crate::avl::c_join2() * 127 + 1 + c_sfree(),
+    {
+        self.record_packet(k, pn, eliciting, now);
+        let ghost s1 = *self;
+        self.note_peer_used(path, dcid);
+        let ghost s2 = *self;
+        proof {
+            s2.lemma_grew_trans(s1, *old(self));
+            Connection::lemma_crypto_kept_g_trans(*old(self), s1, s2, 0, 0);
+        }
         match k {
             PacketKind::Handshake => {
                 if !matches!(self.paths.state(self.hs_path), PathState::Validated) {
-                    let Ghost(cd) = self.validate_hs_path();
+                    let r = self.validate_hs_path();
                     proof {
-                        work = work + cd;
+                        self.lemma_grew_trans(s2, *old(self));
+                        Connection::lemma_crypto_kept_g_trans(*old(self), s2, *self, 0, 0);
                     }
+                    return r;
                 }
             },
             PacketKind::OneRtt => {
                 self.after_one_rtt(path, non_probing, pn, now, rand);
+                proof {
+                    self.lemma_grew_trans(s2, *old(self));
+                    Connection::lemma_crypto_kept_g_trans(*old(self), s2, *self, 0, 0);
+                }
             },
             PacketKind::Initial => {},
         }
-        proof {
-            Connection::lemma_crypto_kept_g_trans(*old(self), s1, *self, g, 0);
-        }
-        (Ok(()), Ghost(work))
+        Ghost(0)
     }
 
     /// The frames of one packet, stopping at the first error or once no longer Open: in `[CC,
@@ -3950,26 +4014,50 @@ impl Connection {
             // The level's store: its walk and insert (`CryptoStream::on_crypto_c`, 9b2 Task 10d item 1).
             r.1@ <= 10 * data@.len() + 16078,
     {
+        let pto = self.pto();
+        let (r, Ghost(cc)) = self.store_crypto(k, offset, data);
+        if let Err(c) = r {
+            self.close_crypto_err(c, now, pto);
+            return (Err(c), Ghost(cc));
+        }
+        (Ok(()), Ghost(cc))
+    }
+
+    /// `on_crypto_frame`'s store: level `k`'s `on_crypto_c`, nothing else changed; on `Err` nothing at all (split
+    /// for the rlimit).
+    #[verifier::spinoff_prover]
+    fn store_crypto(&mut self, k: PacketKind, offset: u64, data: &[u8]) -> (r: (Result<(), u64>, Ghost<nat>))
+        requires
+            old(self).wf(),
+            old(self).phase_spec() is Open,
+            old(self).live(k),
+            offset + data@.len() <= VARINT_MAX,
+        ensures
+            final(self).wf(),
+            *final(self) == (Connection {
+                crx_i: final(self).crx_i,
+                crx_h: final(self).crx_h,
+                crx_1: final(self).crx_1,
+                ..*old(self)
+            }),
+            final(self).frames_kept_g(*old(self), data@.len()),
+            r.0 is Err <==> crypto_allowed_err(old(self).crx_spec(k), offset, data@.len(), CRYPTO_BUFFER_EXCEEDED),
+            r.0 is Err ==> r.0 == Err::<(), u64>(CRYPTO_BUFFER_EXCEEDED) && *final(self) == *old(self),
+            r.1@ <= 10 * data@.len() + 16078,
+    {
         proof {
             reveal(crate::crx::crx_ok);
         }
-        let ghost mut work: nat = 0;
-        let pto = self.pto();
-        let (r, Ghost(cc)) = match k {
+        let r = match k {
             PacketKind::Initial => self.crx_i.on_crypto_c(offset, data),
             PacketKind::Handshake => self.crx_h.on_crypto_c(offset, data),
             PacketKind::OneRtt => self.crx_1.on_crypto_c(offset, data),
         };
         proof {
-            work = work + cc;
             lemma_backlog3(old(self).crx_i, old(self).crx_h, old(self).crx_1);
             lemma_backlog3(self.crx_i, self.crx_h, self.crx_1);
         }
-        if let Err(c) = r {
-            self.close_crypto_err(c, now, pto);
-            return (Err(c), Ghost(work));
-        }
-        (Ok(()), Ghost(work))
+        r
     }
 
     /// `on_crypto_frame`'s close on CRYPTO_BUFFER_EXCEEDED: Closing with that code and no reason, the streams buried
@@ -13842,10 +13930,10 @@ impl Connection {
 
 } // verus!
 
+#[cfg(feature = "test-support")]
 impl Connection {
     /// Test support: the allocated capacity of space `k`'s CRYPTO buffers. Verus models `Vec`
     /// length, not capacity (TRUSTED.md).
-    #[cfg(feature = "test-support")]
     #[doc(hidden)]
     pub fn crypto_capacity(&self, k: PacketKind) -> usize {
         let (c, tx) = match k {
@@ -13857,14 +13945,12 @@ impl Connection {
     }
 
     /// Test support: stream `id`'s acked, lost and in-flight send-range counts (3d Task 1, 9b2 Task 8a).
-    #[cfg(feature = "test-support")]
     #[doc(hidden)]
     pub fn send_range_counts(&self, id: u64) -> Option<(usize, usize, usize)> {
         self.streams.as_ref().and_then(|s| s.send_range_counts(id))
     }
 
     /// Test support: stream `id`'s send bytes buffered (9b2 Task 8a).
-    #[cfg(feature = "test-support")]
     #[doc(hidden)]
     pub fn send_buffered(&self, id: u64) -> Option<usize> {
         self.streams.as_ref().and_then(|s| s.send_buffered(id))
@@ -13872,7 +13958,6 @@ impl Connection {
 
     /// Test support: the amplification budget of `q`, None when absent (the only reading of a
     /// path's receive count before `poll_transmit` exists).
-    #[cfg(feature = "test-support")]
     #[doc(hidden)]
     pub fn path_budget(&self, q: PathId) -> Option<u64> {
         self.paths.index(q).map(|_| self.paths.budget(q))
