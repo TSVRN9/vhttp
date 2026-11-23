@@ -623,12 +623,10 @@ fn flight_events(tp: &Vec<u8>, sh: Vec<u8>, hs: &HsSecrets, data: Vec<u8>, c_ap:
 /// peer's key share not a valid P-256 point is illegal_parameter (§4.2.8.2, peers MUST validate);
 /// an all-zero shared secret is illegal_parameter (§7.4.2, MUST abort).
 pub open spec fn flight_kx_allowed_err(d: Seq<u8>, peer: Seq<u8>, e: u64) -> bool {
-    match spec_p256_public_key(d) {
+    // rfc-quantity on the two lines below: crypto's specs are outside this gate's scan
+    match spec_p256_public_key(d) {  // rfc-quantity: spec_p256_public_key(..): the server's key_exchange for its ephemeral scalar d, a secp256r1 KeyShareEntry value (RFC 8446 §4.2.8, §4.2.8.2), None when d is not a valid scalar
         None => e == ALERT_INTERNAL_ERROR,
-        Some(_) => match spec_p256_ecdh(d, peer) {
-            None => e == ALERT_ILLEGAL_PARAMETER,
-            Some(z) => z == zeros32() && e == ALERT_ILLEGAL_PARAMETER,
-        },
+        Some(_) => (spec_p256_ecdh(d, peer) is None || spec_p256_ecdh(d, peer) == Some(zeros32())) && e == ALERT_ILLEGAL_PARAMETER,  // rfc-quantity: spec_p256_ecdh(..): the (EC)DHE shared secret of RFC 8446 §7.4.2, None when the peer's share is not a valid point (RFC 8446 §4.2.8.2)
     }
 }
 
