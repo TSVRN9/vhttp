@@ -1,3 +1,21 @@
+## Guarantee statement: premises (owner, 2026-11-21)
+
+1. **P-MIR, the MIR semantics model.**
+   - Contents: `ctmir::sem` and its leakage events, the step charges, the std model table (TRUSTED.md:49, :51), and the
+     `Box`/heap subset E4 adds (§6.3).
+   - Differentially tested against rustc-compiled execution: 9t6's never-Stuck, C12's differential fuzz of `sem`
+     against native, and the selftest vectors.
+2. **P-CPU, the CPU executes the compiled code as compiled**, including timing below MIR (TRUSTED.md:39-41, :50).
+3. **P-OS, the OS's role**, narrowed to exactly §5.5's list, the DF `setsockopt` included.
+4. **(iv) the MIR channel**: rustc's MIR as delivered to the analyser, that is ct-dump and its JSON and schema specs
+   (TRUSTED.md:44, :45).
+5. **(v) the specs as the claim's statement**: the RFC and standard transcriptions (TRUSTED.md:6, :63, :66-:71), the
+   CT policy inputs (:48), and the declassify premises public only by a probability bound (:59-:61).
+6. **(vi) the allocator's byte accounting**: the bytes behind T7's proved lengths and per-node allocations (§6.6).
+7. **(vii) time spent inside `Io` calls**: T8's MIR half counts the turn's own steps, not the forwarded syscalls.
+
+Every row below is open work.
+
 ## Trusted base (from the design spec)
 
 - rustc, Verus (including its `by (compute)` interpreter), Z3, and vstd's specs of std.
