@@ -603,6 +603,7 @@ fn kind_text(k: &ctcore::RejectKind) -> &'static [u8] {
         ctcore::RejectKind::NotWf => b"NotWf",
         ctcore::RejectKind::Recursion => b"Recursion",
         ctcore::RejectKind::InferFailed => b"InferFailed",
+        ctcore::RejectKind::SecretTick => b"SecretTick",
     }
 }
 

@@ -25,7 +25,8 @@ pub enum PE { Field(nat), Index(nat), Variant(nat) }
 /// Slot `j` holds the copied-in pointee of parameter `1 + j` when that parameter is `&mut`.
 pub struct Frame { pub locals: Seq<Val>, pub slots: Seq<Val> }
 
-pub enum Event { Cond(u128), Idx(u128), DivOps(u128, u128), Shamt(u128), Declass(Val), Alloc(u128), Range(u128, u128) }
+/// `Tick(k)` and `Mint` are emitted by calls of the marked fns (`call_ev`), first in the callee's part of the trace.
+pub enum Event { Cond(u128), Idx(u128), DivOps(u128, u128), Shamt(u128), Declass(Val), Alloc(u128), Range(u128, u128), Tick(u128), Mint }
 
 pub type Res = Option<(Frame, Seq<Event>, nat)>;
 
@@ -752,6 +753,21 @@ pub open spec fn write_back(fr: Frame, slots: Seq<Val>, wb: Seq<Option<Loc>>) ->
     }
 }
 
+/// The event of a call of a fn marked `mk` on argument values `vs`: `Tick(k)` with `k` the second argument (the first
+/// is the erased `Tracked` budget), `Mint`, or none.
+pub open spec fn mark_ev(mk: Mark, vs: Seq<Val>) -> Seq<Event> {
+    match mk {
+        Mark::Plain => seq![],
+        Mark::Tick => seq![Event::Tick(as_int(nth(vs, 1)))],
+        Mark::Mint => seq![Event::Mint],
+    }
+}
+
+/// The event a call of fn `g` emits before its body's events (Task 16 F1).
+pub open spec fn call_ev(p: Program, g: nat, fr: Frame, args: Seq<Operand>) -> Seq<Event> {
+    mark_ev(if g < p.fns@.len() { p.fns@[g as int].mark } else { Mark::Plain }, op_vals(fr, args))
+}
+
 /// Write-back, then `dst := callee.locals[0]`.
 pub open spec fn call_leave(fr: Frame, callee: Frame, wb: Seq<Option<Loc>>, dst: Place) -> (Frame, Seq<Event>) {
     assign(write_back(fr, callee.slots, wb), dst, nth(callee.locals, 0))
@@ -810,7 +826,7 @@ pub open spec fn run_from(p: Program, f: nat, b: nat, fr: Frame, fuel: nat) -> R
                 match run_from(p, g as nat, 0, cf, fuel1) {
                     Some((cf2, ct, cn)) => {
                         let (f2, de) = call_leave(f1, cf2, wb, dst);
-                        let pre = t1 + ae + ct + de;
+                        let pre = t1 + ae + call_ev(p, g as nat, f1, args@) + ct + de;
                         match run_from(p, f, next as nat, f2, fuel1) {
                             Some((f3, t3, n3)) => Some((f3, pre + t3, n1 + cn + n3)),
                             None => None,

@@ -166,7 +166,7 @@ fn probe_secret_option() {
             K::SecretSwitch => "SecretSwitch".into(), K::SecretAssert => "SecretAssert".into(), K::SecretIndex => "SecretIndex".into(),
             K::SecretDivOperand => "SecretDivOperand".into(), K::SecretShift => "SecretShift".into(), K::SecretAlloc => "SecretAlloc".into(),
             K::SecretRange => "SecretRange".into(), K::ArgLabel(j) => format!("ArgLabel({j})"), K::RetLabel => "RetLabel".into(),
-            K::MutLabel => "MutLabel".into(), K::NotWf => "NotWf".into(), K::Recursion => "Recursion".into(), K::InferFailed => "InferFailed".into(),
+            K::MutLabel => "MutLabel".into(), K::NotWf => "NotWf".into(), K::Recursion => "Recursion".into(), K::InferFailed => "InferFailed".into(), K::SecretTick => "SecretTick".into(),
         }
     };
     for glue_secret in [None, Some(false), Some(true)] {

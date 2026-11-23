@@ -683,6 +683,21 @@ pub proof fn lemma_call_enter_agree(p: Program, ls: Seq<FnLab>, f: nat, g: nat, 
     lemma_call_enter_frames(p, ls, f, g, args, fr1, fr2);
 }
 
+/// A call's event (`call_ev`) is the same in two agreeing runs: a tick's amount is public (`ok_term`).
+pub proof fn lemma_call_ev_agree(p: Program, ls: Seq<FnLab>, f: nat, g: nat, args: Seq<Operand>, fr1: Frame, fr2: Frame)
+    requires
+        g < p.fns@.len(), agree(p, ls, f, fr1, fr2), plc(p, ls, f, fr1), plc(p, ls, f, fr2),
+        forall|j: int| 0 <= j < args.len() ==> ok_arg(p.fns@[f as int], ls[f as int], p.fns@[g as int], ls[g as int], j, #[trigger] args[j]),
+        p.fns@[g as int].mark is Tick && args.len() > 1 ==> !sec_op(p.fns@[f as int], ls[f as int], args[1]),
+    ensures call_ev(p, g, fr1, args) == call_ev(p, g, fr2, args),
+{
+    if p.fns@[g as int].mark is Tick && args.len() > 1 {
+        assert(ok_arg(p.fns@[f as int], ls[f as int], p.fns@[g as int], ls[g as int], 1, args[1]));
+        lemma_eval_op_agree(p, ls, f, fr1, fr2, args[1]);
+        assert(nth(op_vals(fr1, args), 1) == nth(op_vals(fr2, args), 1));
+    }
+}
+
 /// Writing back slots related at the label of each write-back loc's root keeps `agree`.
 pub proof fn lemma_write_back_agree(p: Program, ls: Seq<FnLab>, f: nat, fr1: Frame, fr2: Frame, sl1: Seq<Val>, sl2: Seq<Val>, wb: Seq<Option<Loc>>)
     requires
@@ -762,19 +777,21 @@ pub proof fn ni_call_fn(p: Program, ls: Seq<FnLab>, f: nat, b: nat, fr1: Frame, 
     if let Term::Call(Callee::Fn(gi), args, dst, next) = blk.term {
         let g = gi as nat;
         lemma_call_enter_agree(p, ls, f, g, args@, g1, g2);
+        lemma_call_ev_agree(p, ls, f, g, args@, g1, g2);
         let (c1, wb, ae) = call_enter(p, g, g1, args@);
+        let ce = call_ev(p, g, g1, args@);
         let c2 = call_enter(p, g, g2, args@).0;
         let (q1, q2) = (run_from(p, g, 0, c1, fu), run_from(p, g, 0, c2, fu));
         assert(run_from(p, f, b, fr1, fuel) == match q1 {
             Some((cf, ct, cn)) => match run_from(p, f, next as nat, call_leave(g1, cf, wb, dst).0, fu) {
-                Some((h, t, n)) => Some((h, t1 + ae + ct + call_leave(g1, cf, wb, dst).1 + t, n1 + cn + n)),
+                Some((h, t, n)) => Some((h, t1 + ae + ce + ct + call_leave(g1, cf, wb, dst).1 + t, n1 + cn + n)),
                 None => None,
             },
             None => None,
         });
         assert(run_from(p, f, b, fr2, fuel) == match q2 {
             Some((cf, ct, cn)) => match run_from(p, f, next as nat, call_leave(g2, cf, wb, dst).0, fu) {
-                Some((h, t, n)) => Some((h, t1 + ae + ct + call_leave(g2, cf, wb, dst).1 + t, n1 + cn + n)),
+                Some((h, t, n)) => Some((h, t1 + ae + ce + ct + call_leave(g2, cf, wb, dst).1 + t, n1 + cn + n)),
                 None => None,
             },
             None => None,
@@ -789,11 +806,11 @@ pub proof fn ni_call_fn(p: Program, ls: Seq<FnLab>, f: nat, b: nat, fr1: Frame, 
             lemma_agree_out(p, ls, g, cf1, cf2);
             lemma_call_leave_agree(p, ls, f, gi, args, dst, next, g1, g2, cf1, cf2);
             ni(p, ls, f, next as nat, h1, h2, fu);
-            if diverge(u1, u2) { dv_prefix(t1 + ae + ct1 + de1, u1, u2); }
+            if diverge(u1, u2) { dv_prefix(t1 + ae + ce + ct1 + de1, u1, u2); }
         } else {
-            dv_prefix(t1 + ae, ct1, ct2);
-            dv_append(t1 + ae + ct1, t1 + ae + ct2, de1, de2);
-            dv_append(t1 + ae + ct1 + de1, t1 + ae + ct2 + de2, u1, u2);
+            dv_prefix(t1 + ae + ce, ct1, ct2);
+            dv_append(t1 + ae + ce + ct1, t1 + ae + ce + ct2, de1, de2);
+            dv_append(t1 + ae + ce + ct1 + de1, t1 + ae + ce + ct2 + de2, u1, u2);
         }
     }
 }

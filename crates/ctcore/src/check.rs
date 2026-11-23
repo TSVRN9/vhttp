@@ -404,6 +404,7 @@ pub fn check_term(p: &Program, ls: &Vec<FnLab>, f: usize, t: &Term) -> (r: bool)
                 j += 1;
             }
             check_place(b, l, dst) && (!gl.locals[0] || l.locals[dst.local])
+                && !(matches!(gb.mark, Mark::Tick) && args.len() > 1 && sec_operand(b, l, &args[1]))
         },
         Term::Call(Callee::Intr(k), args, dst, _) => check_intr(b, l, k, args, dst),
         Term::Return => true,

@@ -30,7 +30,7 @@ verus! {
 
 pub enum RejectKind {
     SecretSwitch, SecretAssert, SecretIndex, SecretDivOperand, SecretShift, SecretAlloc, SecretRange,
-    ArgLabel(usize), RetLabel, MutLabel, NotWf, Recursion, InferFailed,
+    ArgLabel(usize), RetLabel, MutLabel, NotWf, Recursion, InferFailed, SecretTick,
 }
 
 /// A rejection site: fn `f`, block `block`, statement `stmt` (`None` = the terminator).
@@ -152,6 +152,7 @@ fn term_kinds(p: &Program, ls: &Vec<FnLab>, b: &Body, l: &Vec<bool>, t: &Term, o
             }
             place_kinds(b, l, dst, out);
             if get(gl, 0) && !get(l, dst.local) { out.push(RejectKind::RetLabel); }
+            if matches!(gb.mark, Mark::Tick) && args.len() > 1 && op_sec(l, &args[1]) { out.push(RejectKind::SecretTick); }
         },
         Term::Call(Callee::Intr(k), args, dst, _) => {
             place_kinds(b, l, dst, out);

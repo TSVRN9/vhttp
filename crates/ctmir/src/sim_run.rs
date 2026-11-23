@@ -72,6 +72,8 @@ pub proof fn lemma_run_from_jump(p: c::Program, f: nat, bb: nat, fc: Frame, fuel
 {
     hide(ctcore::sem::exec_intr);
     hide(ctcore::sem::call_enter);
+    hide(ctcore::sem::call_ev);
+    hide(ctcore::sem::call_leave);
     let blk = p.fns@[f as int].blocks@[bb as int];
     let (f1, t1) = ctcore::sem::exec_stmts(blk.stmts@, 0, fc);
     assert(t1 + Seq::<Event>::empty() == t1);
@@ -542,7 +544,7 @@ pub open spec fn call_out(p: c::Program, ct: c::Term, f1: Frame, fuel: nat) -> O
             match ctcore::sem::run_from(p, h as nat, 0, cf, (fuel - 1) as nat) {
                 Some((cf2, ct2, cn)) => {
                     let (f2, de) = ctcore::sem::call_leave(f1, cf2, wb, dst);
-                    Some((f2, ae + ct2 + de, cn))
+                    Some((f2, ae + ctcore::sem::call_ev(p, h as nat, f1, args@) + ct2 + de, cn))
                 },
                 None => None,
             }
@@ -575,10 +577,11 @@ proof fn lemma_rf_call(p: c::Program, f: nat, bb: nat, fc: Frame, fuel: nat)
     if blk.term->Call_0 is Fn {
         lemma_rf_fn(p, f, bb, fc, fuel);
         let (cf, wb, ae) = ctcore::sem::call_enter(p, blk.term->Call_0->Fn_0 as nat, f1, blk.term->Call_1@);
+        let ce = ctcore::sem::call_ev(p, blk.term->Call_0->Fn_0 as nat, f1, blk.term->Call_1@);
         if let Some((cf2, ct2, cn)) = ctcore::sem::run_from(p, blk.term->Call_0->Fn_0 as nat, 0, cf, (fuel - 1) as nat) {
             let (f2, de) = ctcore::sem::call_leave(f1, cf2, wb, blk.term->Call_2);
             if let Some((f3, t3, n3)) = ctcore::sem::run_from(p, f, blk.term->Call_3 as nat, f2, (fuel - 1) as nat) {
-                assert(t1 + ae + ct2 + de + t3 == t1 + (ae + ct2 + de) + t3);
+                assert(t1 + ae + ce + ct2 + de + t3 == t1 + (ae + ce + ct2 + de) + t3);
             }
         }
     } else {
@@ -627,7 +630,7 @@ pub proof fn lemma_body_call_ok(m: MirCrate, pol: CallPolicy, j: nat, cb: Body, 
         &&& fuel > 0 && args_ok(m, cb, fr, vs) && o is Done
         &&& return_to(m, cb, fr, vs, o->Done_0) is Some
         &&& body_call(m, pol, j, cb, vs, fr, fuel) == Ok::<(Val, Frame, Seq<Event>, nat), Out>((return_to(m, cb, fr, vs, o->Done_0)->Some_0.0,
-                return_to(m, cb, fr, vs, o->Done_0)->Some_0.1, o->Done_1, o->Done_2))
+                return_to(m, cb, fr, vs, o->Done_0)->Some_0.1, ctcore::sem::mark_ev(key_mark(m.insts@[j as int].key@), vs) + o->Done_1, o->Done_2))
     }),
 {
 }
@@ -833,6 +836,8 @@ proof fn lemma_call_body(m: MirCrate, pol: Policy, ord: Seq<usize>, b: Body, fun
     hide(ctcore::sem::run_from);
     hide(return_to);
     hide(store);
+    hide(ctcore::sem::call_ev);
+    hide(ctcore::sem::mark_ev);
     let (j, gargs) = callee_of(m, func)->Some_0;
     let cb = inst_body(m, j)->Some_0;
     assert(callee_of(m, func) is Some && !is_leaf(m, cpol(pol), m.insts@[j as int].key@, gargs) && inst_body(m, j) is Some && fn_of(ord, ct->Call_0->Fn_0, j)
@@ -864,26 +869,28 @@ proof fn lemma_call_body(m: MirCrate, pol: Policy, ord: Seq<usize>, b: Body, fun
     let rt = return_to(m, cb, f1, vs, cf)->Some_0;
     let f3m = store(rt.1, l, rt.0)->Some_0;
     let st = call_step(m, cpol(pol), b, func, args, dest, tb as nat, f1, fuel);
-    assert(call_res(m, cpol(pol), b, j, gargs, vs, dest, f1, fuel) == Ok::<(Val, Frame, Seq<Event>, nat), Out>((rt.0, rt.1, e3, s3)));
-    assert(st == Step::Jump(tb as nat, f3m, e1 + e3, 1 + k1 + s3));
+    let mk = ctcore::sem::mark_ev(key_mark(m.insts@[j as int].key@), vs);
+    assert(call_res(m, cpol(pol), b, j, gargs, vs, dest, f1, fuel) == Ok::<(Val, Frame, Seq<Event>, nat), Out>((rt.0, rt.1, mk + e3, s3)));
+    assert(st == Step::Jump(tb as nat, f3m, e1 + (mk + e3), 1 + k1 + s3));
     assert(wb == wb_of(vs) && ae == e1);
-    lemma_body_out(p, ct, fct, fuel, h, wb, ae, cfe, cfc, e3, s3, f3m, st, e1, pre.len());
+    assert(e1 + (mk + e3) =~= ae + mk + e3);
+    lemma_body_out(p, ct, fct, fuel, h, wb, ae, mk, cfe, cfc, e3, s3, f3m, st, e1, pre.len());
 }
 
 /// The core outcome of a body call, assembled.
-proof fn lemma_body_out(p: c::Program, ct: c::Term, fct: Frame, fuel: nat, h: nat, wb: Seq<Option<Loc>>, ae: Seq<Event>, cfe: Frame, cfc: Frame,
-    e3: Seq<Event>, s3: nat, f3m: Frame, st: Step, e1: Seq<Event>, n: nat)
+proof fn lemma_body_out(p: c::Program, ct: c::Term, fct: Frame, fuel: nat, h: nat, wb: Seq<Option<Loc>>, ae: Seq<Event>, ce: Seq<Event>,
+    cfe: Frame, cfc: Frame, e3: Seq<Event>, s3: nat, f3m: Frame, st: Step, e1: Seq<Event>, n: nat)
     requires
         ct is Call && ct->Call_0 == c::Callee::Fn(h as usize), h as usize as nat == h,
-        ctcore::sem::call_enter(p, h, fct, ct->Call_1@) == (cfe, wb, ae),
+        ctcore::sem::call_enter(p, h, fct, ct->Call_1@) == (cfe, wb, ae), ctcore::sem::call_ev(p, h, fct, ct->Call_1@) == ce,
         ctcore::sem::run_from(p, h, 0, cfe, (fuel - 1) as nat) == Some((cfc, e3, s3)),
         fr_rel(f3m, ctcore::sem::call_leave(fct, cfc, wb, ct->Call_2).0), ctcore::sem::call_leave(fct, cfc, wb, ct->Call_2).1 == Seq::<Event>::empty(),
-        st is Jump && st->Jump_1 == f3m && st->Jump_2 == ae + e3 && st->Jump_3 == 1 + n + s3,
+        st is Jump && st->Jump_1 == f3m && st->Jump_2 == ae + ce + e3 && st->Jump_3 == 1 + n + s3,
         ctcore::sem::call_leave(fct, cfc, wb, ct->Call_2).0.locals.len() == fct.locals.len(),
     ensures call_out(p, ct, fct, fuel) matches Some((f3c, e, x)) && fr_rel(st->Jump_1, f3c) && e == st->Jump_2 && st->Jump_3 == 1 + n + x
         && f3c.locals.len() == fct.locals.len(),
 {
-    assert(ae + e3 + Seq::<Event>::empty() == ae + e3);
+    assert(ae + ce + e3 + Seq::<Event>::empty() == ae + ce + e3);
 }
 
 /// A callee's run (a body call's or a drop glue's): its entry frames agree, and by the induction hypothesis at one less
@@ -898,6 +905,7 @@ proof fn lemma_glue_callee(m: MirCrate, pol: Policy, ord: Seq<usize>, p: c::Prog
         let (cfe, wb, ae) = ctcore::sem::call_enter(p, h, fct, cargs);
         let o = mir_run(m, cpol(pol), j, mir_entry(m, j, vs, call_slots(m, cb, f1, vs)), (fuel - 1) as nat);
         &&& wb == wb_of(vs) && ae == ctcore::sem::ops_ev(fct, cargs)
+        &&& ctcore::sem::call_ev(p, h, fct, cargs) == ctcore::sem::mark_ev(key_mark(m.insts@[j as int].key@), vs)
         &&& ctcore::sem::run_from(p, h, 0, cfe, (fuel - 1) as nat) matches Some((cfc, e, s))
             && fr_rel(o->Done_0, cfc) && e == o->Done_1 && s == o->Done_2
     }),
@@ -915,6 +923,7 @@ proof fn lemma_glue_callee(m: MirCrate, pol: Policy, ord: Seq<usize>, p: c::Prog
     assert(fn_ok(m, pol, ord, p, h as int));
     let rh = choose|rh: Seq<bool>| lowers_body(m, pol, ord, ord[h as int] as nat, p.fns@[h as int], rh);
     assert(lowers_body(m, pol, ord, ord[h as int] as nat, p.fns@[h as int], rh));
+    assert(p.fns@[h as int].mark == key_mark(m.insts@[j as int].key@)) by { reveal(lowers_body); }
     lemma_lb_entry(m, pol, ord, j, p.fns@[h as int], rh);
     assert(body_sim_pre(m, pol, ord, j, p, h, rh)) by { reveal(body_sim_pre); }
     let me = mir_entry(m, j, vs, call_slots(m, cb, f1, vs));
@@ -938,7 +947,8 @@ proof fn lemma_glue_parts(m: MirCrate, pol: CallPolicy, b: Body, place: Place, t
         let o = mir_run(m, pol, jg, mir_entry(m, jg, vs, call_slots(m, gb, fr, vs)), (fuel - 1) as nat);
         &&& glue_of(m, d.glue) is Some && eval_place(fr, place) == Some((PRes::At(l), Seq::<Event>::empty()))
         &&& fuel > 0 && args_ok(m, gb, fr, vs) && o is Done && return_to(m, gb, fr, vs, o->Done_0) is Some
-        &&& drop_step(m, pol, b, place, tb, fr, fuel) == Step::Jump(tb, return_to(m, gb, fr, vs, o->Done_0)->Some_0.1, o->Done_1, 2 + o->Done_2)
+        &&& drop_step(m, pol, b, place, tb, fr, fuel) == Step::Jump(tb, return_to(m, gb, fr, vs, o->Done_0)->Some_0.1,
+                ctcore::sem::mark_ev(key_mark(m.insts@[jg as int].key@), vs) + o->Done_1, 2 + o->Done_2)
     }),
 {
     hide(drop_step);
@@ -954,7 +964,8 @@ proof fn lemma_glue_parts(m: MirCrate, pol: CallPolicy, b: Body, place: Place, t
     lemma_body_call_ok(m, pol, jg, gb, vs, fr, fuel);
     lemma_noidx_ev(fr, place);
     let o = mir_run(m, pol, jg, mir_entry(m, jg, vs, call_slots(m, gb, fr, vs)), (fuel - 1) as nat);
-    assert(Seq::<Event>::empty() + o->Done_1 == o->Done_1);
+    let mk = ctcore::sem::mark_ev(key_mark(m.insts@[jg as int].key@), vs);
+    assert(Seq::<Event>::empty() + (mk + o->Done_1) == mk + o->Done_1);
 }
 
 /// Core's `x = &mut place` (a drop's prefix): `x` holds the place's location, no events.
@@ -995,12 +1006,13 @@ proof fn lemma_glue_out(p: c::Program, ct: c::Term, fct: Frame, fuel: nat, h: na
         ctcore::sem::call_enter(p, h, fct, ct->Call_1@) == (cfe, wb, Seq::<Event>::empty()),
         ctcore::sem::run_from(p, h, 0, cfe, (fuel - 1) as nat) == Some((cfc, e3, s3)),
         fr_rel(f3m, ctcore::sem::call_leave(fct, cfc, wb, ct->Call_2).0), ctcore::sem::call_leave(fct, cfc, wb, ct->Call_2).1 == Seq::<Event>::empty(),
-        st is Jump && st->Jump_1 == f3m && st->Jump_2 == e3 && st->Jump_3 == 1 + n + s3,
+        st is Jump && st->Jump_1 == f3m && st->Jump_2 == ctcore::sem::call_ev(p, h, fct, ct->Call_1@) + e3 && st->Jump_3 == 1 + n + s3,
         ctcore::sem::call_leave(fct, cfc, wb, ct->Call_2).0.locals.len() == fct.locals.len(),
     ensures call_out(p, ct, fct, fuel) matches Some((f3c, e, x)) && fr_rel(st->Jump_1, f3c) && e == st->Jump_2 && st->Jump_3 == 1 + n + x
         && f3c.locals.len() == fct.locals.len(),
 {
-    assert(Seq::<Event>::empty() + e3 + Seq::<Event>::empty() == e3);
+    let ce = ctcore::sem::call_ev(p, h, fct, ct->Call_1@);
+    assert(Seq::<Event>::empty() + ce + e3 + Seq::<Event>::empty() == ce + e3);
 }
 
 /// A call terminator that jumps.
@@ -1149,7 +1161,8 @@ proof fn lemma_glue_leave(m: MirCrate, gb: Body, p: c::Program, ct: c::Term, f1:
         fr_rel(cf, cfc), fr_rel(f1, fct), args_ok(m, gb, f1, vs), vs.len() == 1, wb == wb_of(vs),
         return_to(m, gb, f1, vs, cf) is Some,
         ct->Call_2.proj@.len() == 0, f1.locals.len() <= ct->Call_2.local < fct.locals.len(),
-        st is Jump && st->Jump_1 == return_to(m, gb, f1, vs, cf)->Some_0.1 && st->Jump_2 == e2 && st->Jump_3 == 1 + n + s2,
+        st is Jump && st->Jump_1 == return_to(m, gb, f1, vs, cf)->Some_0.1
+            && st->Jump_2 == ctcore::sem::call_ev(p, h, fct, ct->Call_1@) + e2 && st->Jump_3 == 1 + n + s2,
     ensures call_out(p, ct, fct, fuel) matches Some((f3c, e, x)) && fr_rel(st->Jump_1, f3c) && e == st->Jump_2 && st->Jump_3 == 1 + n + x
         && f3c.locals.len() == fct.locals.len(),
         st->Jump_1.locals.len() == f1.locals.len(),

@@ -332,11 +332,12 @@ pub proof fn lemma_rf_fn(p: c::Program, f: nat, bb: nat, fc: Frame, fuel: nat)
         let (h, args, dst, next) = (blk.term->Call_0->Fn_0, blk.term->Call_1, blk.term->Call_2, blk.term->Call_3);
         let (f1, t1) = ctcore::sem::exec_stmts(blk.stmts@, 0, fc);
         let (cf, wb, ae) = ctcore::sem::call_enter(p, h as nat, f1, args@);
+        let ce = ctcore::sem::call_ev(p, h as nat, f1, args@);
         ctcore::sem::run_from(p, f, bb, fc, fuel) == match ctcore::sem::run_from(p, h as nat, 0, cf, (fuel - 1) as nat) {
             Some((cf2, ct, cn)) => {
                 let (f2, de) = ctcore::sem::call_leave(f1, cf2, wb, dst);
                 match ctcore::sem::run_from(p, f, next as nat, f2, (fuel - 1) as nat) {
-                    Some((f3, t3, n3)) => Some((f3, t1 + ae + ct + de + t3, blk.stmts@.len() + 1 + cn + n3)),
+                    Some((f3, t3, n3)) => Some((f3, t1 + ae + ce + ct + de + t3, blk.stmts@.len() + 1 + cn + n3)),
                     None => None,
                 }
             },

@@ -421,6 +421,7 @@ pub proof fn sanity_mut_arg_written_back(p: Program)
         p.fns@[1].blocks@[0].stmts@[0] matches Stmt::Assign(d, Rvalue::Use(Operand::Const(IntTy::U8, 7)))
             && d.local == 1 && d.proj@ == seq![Proj::Deref],
         p.fns@[1].blocks@[0].term == Term::Return,
+        p.fns@[1].mark is Plain,
     ensures
         run_fn(p, 0, fr4(Val::Unit, Val::Unit, Val::Unit), 2)
             == Some((fr4(Val::Int(7), Val::Int(7), Val::Mut(local_loc(1))), Seq::<Event>::empty(), 7nat)),
@@ -447,7 +448,7 @@ pub proof fn sanity_mut_arg_written_back(p: Program)
             assert(call_leave(fb, wb_cf(7), wb, dst).0.locals =~= fc.locals);
         }
     }
-    assert(e + e + e + e + e =~= e);
+    assert(e + e + e + e + e + e =~= e);
     assert(run_from(p, 0, 0, fr, 2) == Some((fr4(Val::Int(7), Val::Int(7), m1), e, 7nat))) by { reveal(run_from); }
 }
 
@@ -821,6 +822,7 @@ pub proof fn sanity_call_trace_includes_callee(p: Program)
         p.fns@[1].blocks@[0].term matches Term::Assert(c, exp, b) && c == Operand::Const(IntTy::Bool, 1) && exp && b == 1,
         p.fns@[1].blocks@[1].stmts@.len() == 0,
         p.fns@[1].blocks@[1].term == Term::Return,
+        p.fns@[1].mark is Plain,
     ensures
         run_fn(p, 0, fr4(Val::Unit, arr_10_20_30(), Val::Int(1)), 3)
             == Some((fr4(Val::Unit, arr_10_20_30(), Val::Int(1)), seq![Event::Idx(1), Event::Cond(1)], 4nat)),
@@ -863,8 +865,54 @@ pub proof fn sanity_call_trace_includes_callee(p: Program)
             assert(assign(fr, dst, Val::Unit).0.locals =~= fr.locals);
         }
     }
-    assert(e + seq![Event::Idx(1)] + seq![Event::Cond(1)] + e + e =~= seq![Event::Idx(1), Event::Cond(1)]);
+    assert(e + seq![Event::Idx(1)] + e + seq![Event::Cond(1)] + e + e =~= seq![Event::Idx(1), Event::Cond(1)]);
     assert(run_from(p, 0, 0, fr, 3) == Some((fr, seq![Event::Idx(1), Event::Cond(1)], 4nat))) by { reveal(run_from); }
+}
+
+/// Caller: `_1 = f1(const (), const 5_u64) -> bb1`, `bb1: return`; callee fn 1, tick-marked: `return`. The call emits
+/// `Tick(5)` before the callee's (empty) part; steps 1 + 1 + 1 (Task 16 F1: the tick body runs like any fn's).
+pub proof fn sanity_tick_call_emits(p: Program)
+    requires
+        p.fns@.len() == 2,
+        p.fns@[0].blocks@.len() == 2,
+        p.fns@[0].blocks@[0].stmts@.len() == 0,
+        p.fns@[0].blocks@[0].term matches Term::Call(Callee::Fn(1), args, d, 1)
+            && args@ == seq![Operand::Lit(ConstVal::Unit), Operand::Const(IntTy::U64, 5)] && local(d, 1),
+        p.fns@[0].blocks@[1].stmts@.len() == 0,
+        p.fns@[0].blocks@[1].term == Term::Return,
+        p.fns@[1].mark is Tick,
+        p.fns@[1].blocks@.len() == 1,
+        p.fns@[1].blocks@[0].stmts@.len() == 0,
+        p.fns@[1].blocks@[0].term == Term::Return,
+    ensures run_fn(p, 0, fr2(Val::Unit, Val::Unit, seq![]), 2) matches Some((_, t, n)) && t == seq![Event::Tick(5)] && n == 3,
+{
+    hide(run_from);
+    hide(exec_stmts);
+    hide(exec_intr);
+    hide(call_enter);
+    hide(call_leave);
+    let e = Seq::<Event>::empty();
+    let fr = fr2(Val::Unit, Val::Unit, seq![]);
+    assert(exec_stmts(p.fns@[0].blocks@[0].stmts@, 0, fr) == (fr, e)) by { reveal(exec_stmts); }
+    if let Term::Call(_, args, dst, _) = p.fns@[0].blocks@[0].term {
+        let (cf, wb, ae) = call_enter(p, 1, fr, args@);
+        assert(ae == e) by {
+            reveal(call_enter);
+            reveal_with_fuel(ops_ev, 3);
+            assert(args@.drop_last().drop_last() =~= Seq::<Operand>::empty());
+            assert(e + e + e =~= e);
+        }
+        assert(op_vals(fr, args@)[1] == Val::Int(5));
+        assert(call_ev(p, 1, fr, args@) == seq![Event::Tick(5)]);
+        assert(exec_stmts(p.fns@[1].blocks@[0].stmts@, 0, cf) == (cf, e)) by { reveal(exec_stmts); }
+        assert(run_from(p, 1, 0, cf, 1) == Some((cf, e, 1nat))) by { reveal(run_from); }
+        let (f2, de) = call_leave(fr, cf, wb, dst);
+        assert(de == e) by { reveal(call_leave); }
+        assert(exec_stmts(p.fns@[0].blocks@[1].stmts@, 0, f2) == (f2, e)) by { reveal(exec_stmts); }
+        assert(run_from(p, 0, 1, f2, 1) == Some((f2, e, 1nat))) by { reveal(run_from); }
+        assert(e + e + seq![Event::Tick(5)] + e + e + e =~= seq![Event::Tick(5)]);
+        assert(run_from(p, 0, 0, fr, 2) == Some((f2, seq![Event::Tick(5)], 3nat))) by { reveal(run_from); }
+    }
 }
 
 pub open spec fn set_fr(x: Val) -> Frame {
