@@ -489,7 +489,7 @@ pub proof fn lemma_exec_stmts_len_ok(ss: Seq<Stmt>, k: nat, fr: Frame)
 
 // ------------------------------------------------------------------ len_ok: intrinsics
 
-/// 8a's overflow rule: `grow` gives `None` past usize::MAX elements.
+/// 8a's overflow rule: `grow` gives `None` past `USIZE_MAX` elements.
 proof fn lemma_grow_len_ok(fr: Frame, m: Val, xs: Seq<Val>)
     requires frame_len_ok(fr), vals_len_ok(xs),
     ensures grow(fr, m, xs) matches Some(g) ==> frame_len_ok(g),
@@ -613,7 +613,7 @@ proof fn lemma_call_leave_len_ok(fr: Frame, out: Frame, wb: Seq<Option<Loc>>, ds
     lemma_assign_len_ok(write_back(fr, out.slots, wb), dst, nth(out.locals, 0));
 }
 
-/// A returning run keeps every length within usize::MAX.
+/// A returning run keeps every length within `USIZE_MAX`.
 pub proof fn lemma_run_len_ok(p: Program, f: nat, b: nat, fr: Frame, fuel: nat)
     requires frame_len_ok(fr), run_from(p, f, b, fr, fuel) is Some,
     ensures frame_len_ok(run_from(p, f, b, fr, fuel).unwrap().0),

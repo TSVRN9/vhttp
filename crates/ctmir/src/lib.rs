@@ -3,6 +3,9 @@
 //! `mir` mirrors the rustc_public types the dump holds, and `schema` decodes a parsed dump into
 //! them against `decode_*`, serde's derive conventions as a spec.
 #![allow(unused_braces)]
+// The proofs hold for any width; what they are about (P-MIR, the binary audit) is 64-bit.
+#[cfg(not(target_pointer_width = "64"))]
+compile_error!("ctmir reads x86-64 MIR dumps (P-MIR's model): build for a 64-bit target");
 pub mod eval;
 pub mod eval_const;
 pub mod eval_run;

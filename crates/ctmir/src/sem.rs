@@ -1003,7 +1003,7 @@ pub open spec fn mut_arr(fr: Frame, v: Val) -> Option<(Loc, Seq<Val>)> {
 pub open spec fn int_arg(v: Val) -> Option<u128> { match v { Val::Int(n) => Some(n), _ => None } }
 
 /// A std row's result, new frame, events and extra cost. A vstd precondition that fails, or a
-/// length past `usize::MAX`, is a panic: `None`.
+/// length past `USZ` (2^64 − 1), is a panic: `None`.
 pub open spec fn std_apply(m: MirCrate, f: StdFn, dty: Option<Ty>, vs: Seq<Val>, fr: Frame) -> Option<(Val, Frame, Seq<Event>, nat)> {
     match f {
         StdFn::VecNew => if vs.len() == 0 { Some((Val::Arr(seq![]), fr, seq![], 0)) } else { None },

@@ -1,4 +1,7 @@
 #![allow(unused_braces)]
+// The proofs hold for any width; what they are about (P-MIR, the binary audit) is 64-bit.
+#[cfg(not(target_pointer_width = "64"))]
+compile_error!("crypto's binary CT audit and P-MIR's model are x86-64: build for a 64-bit target");
 pub mod aes;
 mod bignum;
 pub mod bytes;

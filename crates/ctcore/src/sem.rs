@@ -177,7 +177,7 @@ pub open spec fn write_at(v: Val, path: Seq<PE>, w: Val) -> Val
     if path.len() == 0 { w } else { put(v, path[0], write_at(get(v, path[0]), path.drop_first(), w)) }
 }
 
-/// Every `Arr` inside `v` has length <= usize::MAX.
+/// Every `Arr` inside `v` has length <= `USIZE_MAX` (2^64 − 1).
 pub open spec fn len_ok(v: Val) -> bool
     decreases v,
 {
@@ -401,7 +401,7 @@ pub open spec fn exec_stmts(ss: Seq<Stmt>, k: nat, fr: Frame) -> (Frame, Seq<Eve
 
 // ------------------------------------------------------------------ intrinsics
 
-/// Appends `xs` to the `Arr` that `m` (a `Mut`) targets; `None` past usize::MAX elements.
+/// Appends `xs` to the `Arr` that `m` (a `Mut`) targets; `None` past `USIZE_MAX` (2^64 − 1) elements.
 pub open spec fn grow(fr: Frame, m: Val, xs: Seq<Val>) -> Option<Frame> {
     match m {
         Val::Mut(l) => match read_loc(fr, l) {

@@ -106,11 +106,13 @@ pub open spec fn least_suitable(x: Seq<u8>, h1: Seq<u8>, i: nat) -> bool {
     suitable(x, h1, i) && forall|j: nat| j < i ==> !#[trigger] suitable(x, h1, j)
 }
 
-/// The number of RFC 6979 §3.2 step h attempts before signing gives up (attempts 0 to 31). Step h
-/// itself loops without bound. An attempt fails with probability about 2^-32 (k >= n, since
-/// n is about 2^256 - 2^224; r = 0 or s = 0 about 2^-256), so all 32 fail with probability about
-/// 2^-1024. BoringSSL caps the same loop (`kMaxIterations = 32` in ecdsa.cc.inc).
-pub const ECDSA_SIGN_MAX_ATTEMPTS: u32 = 32;
+/// The number of RFC 6979 §3.2 step h attempts before signing gives up (attempts 0 to 3); step h
+/// itself loops without bound. An attempt fails with probability about 2^-32 (k >= n, since n is
+/// about 2^256 - 2^224; r = 0 or s = 0 about 2^-256), so all 4 fail with probability about 2^-128
+/// per signature, and the worst case is 4 scalar multiplications.
+/// BoringSSL caps its own nonce retry loop at 32 (`kMaxIterations`, ecdsa.cc.inc), where a retry
+/// happens only on r = 0 or s = 0.
+pub const ECDSA_SIGN_MAX_ATTEMPTS: u32 = 4;
 
 /// ECDSA P-256/SHA-256 signing (FIPS 186-5 §6.4.1) with the nonce of RFC 6979 §3.2, as
 /// r || s, each I2OSP'd to 32 octets. None for d outside [1, n - 1] (SEC 1 v2 §3.2.1 step 1),

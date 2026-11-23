@@ -614,45 +614,43 @@ fn flight_events(tp: &Vec<u8>, sh: Vec<u8>, hs: &HsSecrets, data: Vec<u8>, c_ap:
     evs
 }
 
-/// `(chain, scheme, share)` is a `Choice::Proceed` from `negotiate` (the facts of
-/// `theorem_proceed_facts`). Returns the events and the client Finished verify_data to expect.
-pub fn build_flight(
+/// build_flight's key exchange and its first three messages (ServerHello, EncryptedExtensions,
+/// Certificate), none of which depends on a transcript hash. Err is the key-exchange alert
+/// `lemma_flight_kx_err` gives `spec_flight`; Ok carries what `lemma_flight_ok` requires of them.
+fn flight_kx(
     cfg: &ServerConfig,
     local_tp: &[u8],
-    t0: Vec<u8>,
     ch: &ClientHello,
     chain: usize,
-    scheme: u16,
     share: usize,
     rand: &[u8; TLS_RAND_LEN],
-) -> (r: Result<(Vec<TlsEvent>, [u8; 32]), u64>)
+) -> (r: Result<(Vec<u8>, Vec<u8>, Vec<u8>, [u8; 32], [u8; 32], Ghost<Seq<u8>>), u64>)
     requires
         cfg.wf(),
         local_tp@.len() <= 1024,
-        t0@.len() <= 0x2_0000,
         exists|b: Seq<u8>| rfc_client_hello(b) == Ok::<SpecClientHello, u64>(ch@),
         chain < cfg@.len(),
-        scheme == key_scheme(cfg@[chain as int].key),
-        ch@.sig_algs.contains(scheme),
-        ch@.key_shares matches Some(ks) && share < ks.len() && ks[share as int].group == SECP256R1,
-        ch@.alpn matches Some(a) && a.contains(H3_ALPN@),
+        ch@.key_shares matches Some(ks) && share < ks.len(),
     ensures
-        match spec_flight(cfg@, local_tp@, t0@, ch@, chain as nat, scheme, share as nat, rand@) {
-            Err(e) => r == Err::<(Vec<TlsEvent>, [u8; 32]), u64>(e),
-            Ok(f) => (r matches Ok((evs, vd)) ==> evs.deep_view() == f.events && vd@ == f.client_vd)
-                && (r matches Err(e) ==> e == ALERT_INTERNAL_ERROR),
-        },
-        // sign_cv is exact for both kinds; this iff stays ECDSA-only. ponytail: dropping the guard exceeds --rlimit 4 on build_flight; do it when a caller needs it.
-        cfg@[chain as int].key is EcdsaP256 ==> (r is Ok <==> spec_flight(
-            cfg@,
-            local_tp@,
-            t0@,
-            ch@,
-            chain as nat,
-            scheme,
-            share as nat,
-            rand@,
-        ) is Ok),
+        ({
+            let d = rand@.subrange(32, 64);
+            let peer = ch@.key_shares.unwrap()[share as int].key_exchange;
+            match r {
+                Err(e) => (spec_p256_public_key(d) is None && e == ALERT_INTERNAL_ERROR) || (spec_p256_public_key(d) is Some
+                    && spec_p256_ecdh(d, peer) is None && e == ALERT_ILLEGAL_PARAMETER) || (spec_p256_public_key(d) is Some
+                    && spec_p256_ecdh(d, peer) == Some(zeros32()) && e == ALERT_ILLEGAL_PARAMETER),
+                Ok((sh, ee, cert, z, salt, pk)) => {
+                    &&& spec_p256_public_key(d) == Some(pk@)
+                    &&& spec_p256_ecdh(d, peer) == Some(z@)
+                    &&& z@ != zeros32()
+                    &&& sh@ == spec_server_hello_bytes(rand@.subrange(0, 32), ch@.legacy_session_id, SECP256R1, pk@)
+                    &&& ee@ == spec_encrypted_extensions_bytes(local_tp@)
+                    &&& cert@ == spec_certificate_bytes(cfg@[chain as int].der)
+                    &&& sh@.len() <= 0x1000 && ee@.len() <= 0x1000 && cert@.len() <= 0x100_0004
+                    &&& salt@ == rand@.subrange(64, 96)
+                },
+            }
+        }),
 {
     hide(spec_server_hello_bytes);
     hide(rfc_client_hello);
@@ -670,7 +668,6 @@ pub fn build_flight(
     hide(spec_certificate_verify_bytes);
     hide(spec_finished_bytes);
     hide(spec_cv_signature);
-    let ghost t0v = t0@;
     let ghost b = choose|b: Seq<u8>| rfc_client_hello(b) == Ok::<SpecClientHello, u64>(ch@);
     proof {
         lemma_client_hello_ok(b);
@@ -686,7 +683,6 @@ pub fn build_flight(
     assert(ks.deep_view()[share as int] == ks@[share as int]@);
     let c = &cfg.chains[chain];
     assert(cfg@[chain as int] == c@);
-    assert(chain_wf(cfg@[chain as int]));
 
     //= https://www.rfc-editor.org/rfc/rfc8446#section-4.1.3
     //= type=exception
@@ -724,9 +720,6 @@ pub fn build_flight(
     let random = take32(rand, 0);
     let d = take32(rand, 32);
     let salt = take32(rand, 64);
-    proof {
-        lemma_flight_kx_err(cfg@, local_tp@, t0v, ch@, chain as nat, scheme, share as nat, rand@);
-    }
 
     let pk = match p256_public_key(d.as_slice()) {
         Some(pk) => pk,
@@ -798,37 +791,58 @@ pub fn build_flight(
     proof {
         lemma_cert_len(c.der.deep_view());
     }
-    let mut t: CapVec<u8> = CapVec::new(t0.len() + sh.len() + ee.len() + cert.len() + 0x1_0008 + 36);
-    let _ = t.push_slice(t0.as_slice());
-    let _ = t.push_slice(sh.as_slice());
-    let ghost t1 = t@;
-    let th1 = sha256(t.as_slice());
-    let hs = handshake_secrets(&z, &th1);
-    let _ = t.push_slice(ee.as_slice());
-    let _ = t.push_slice(cert.as_slice());
-    let ghost t2 = t@;
-    let th2 = sha256(t.as_slice());
+    Ok((sh, ee, cert, z, salt, Ghost(pk@)))
+}
 
-    //= https://www.rfc-editor.org/rfc/rfc8446#section-4.4.3
-    //# Servers MUST send this message when authenticating
-    //# via a certificate.
-    let sig = match sign_cv(&c.key, &th2, &salt) {
-        Ok(s) => s,
-        Err(e) => {
-            proof {
-                lemma_flight_sig_err(cfg@, local_tp@, t0v, ch@, chain as nat, scheme, share as nat, rand@, pk@, z@, t2);
-            }
-            return Err(e);
-        },
-    };
-    proof {
-        lemma_sig_len(c.key@, th2@, salt@, sig@);
-        if c.key@ is EcdsaP256 {
-            assert(!spec_reserved_scheme(ECDSA_SECP256R1_SHA256)) by (compute);
-        } else {
-            assert(!spec_reserved_scheme(RSA_PSS_RSAE_SHA256)) by (compute);
-        }
-    }
+/// build_flight after the signature: CertificateVerify and the server Finished on the transcript
+/// `t` (ClientHello..Certificate), the handshake data, and the 1-RTT secrets and client Finished
+/// over the full transcript, each as `lemma_flight_ok` requires it.
+fn flight_tail(
+    t: CapVec<u8>,
+    ee: &Vec<u8>,
+    cert: &Vec<u8>,
+    scheme: u16,
+    sig: &Vec<u8>,
+    hs: &HsSecrets,
+) -> (r: (Vec<u8>, [u8; 32], [u8; 32], [u8; 32], Ghost<Seq<u8>>, Ghost<Seq<u8>>))
+    requires
+        t.wf(),
+        t@.len() <= 0x200_0000,
+        t@.len() + 0x1_0008 + 36 <= t.cap(),
+        !spec_reserved_scheme(scheme),
+        sig@.len() <= 0xffff,
+        ee@.len() <= 0x1000,
+        cert@.len() <= 0x100_0004,
+    ensures
+        ({
+            let (data, cfin, c_ap, s_ap, sfin, master) = r;
+            let t3 = t@ + spec_certificate_verify_bytes(scheme, sig@);
+            let t4 = t3 + spec_finished_bytes(sfin@);
+            &&& sfin@ == spec_hmac_sha256(spec_finished_key(hs.server@), spec_sha256(t3))
+            &&& master@ == spec_master_secret(hs.hs@)
+            &&& c_ap@ == spec_hkdf_expand_label(master@, LABEL_C_AP@, spec_sha256(t4), 32)
+            &&& s_ap@ == spec_hkdf_expand_label(master@, LABEL_S_AP@, spec_sha256(t4), 32)
+            &&& cfin@ == spec_hmac_sha256(spec_finished_key(hs.client@), spec_sha256(t4))
+            &&& data@ == ee@ + cert@ + spec_certificate_verify_bytes(scheme, sig@) + spec_finished_bytes(sfin@)
+        }),
+{
+    hide(spec_server_hello_bytes);
+    hide(rfc_client_hello);
+    hide(zeros32);
+    hide(spec_sha256);
+    hide(spec_hkdf_expand_label);
+    hide(spec_hmac_sha256);
+    hide(spec_finished_key);
+    hide(spec_handshake_secret);
+    hide(spec_master_secret);
+    hide(spec_p256_public_key);
+    hide(spec_p256_ecdh);
+    hide(spec_encrypted_extensions_bytes);
+    hide(spec_certificate_bytes);
+    hide(spec_certificate_verify_bytes);
+    hide(spec_finished_bytes);
+    hide(spec_cv_signature);
+    let mut t = t;
     //= https://www.rfc-editor.org/rfc/rfc8446#section-4.4.3
     //# When sent, this message MUST appear immediately after
     //# the Certificate message and immediately prior to the Finished
@@ -859,6 +873,108 @@ pub fn build_flight(
     let master = master_secret(&hs.hs);
     let (c_ap, s_ap) = app_secrets(&master, &th4);
     let cfin = verify_data(&hs.client, &th4);
+    (data, cfin, c_ap, s_ap, Ghost(sfin@), Ghost(master@))
+}
+
+/// `(chain, scheme, share)` is a `Choice::Proceed` from `negotiate` (the facts of
+/// `theorem_proceed_facts`). Returns the events and the client Finished verify_data to expect.
+pub fn build_flight(
+    cfg: &ServerConfig,
+    local_tp: &[u8],
+    t0: Vec<u8>,
+    ch: &ClientHello,
+    chain: usize,
+    scheme: u16,
+    share: usize,
+    rand: &[u8; TLS_RAND_LEN],
+) -> (r: Result<(Vec<TlsEvent>, [u8; 32]), u64>)
+    requires
+        cfg.wf(),
+        local_tp@.len() <= 1024,
+        t0@.len() <= 0x2_0000,
+        exists|b: Seq<u8>| rfc_client_hello(b) == Ok::<SpecClientHello, u64>(ch@),
+        chain < cfg@.len(),
+        scheme == key_scheme(cfg@[chain as int].key),
+        ch@.sig_algs.contains(scheme),
+        ch@.key_shares matches Some(ks) && share < ks.len() && ks[share as int].group == SECP256R1,
+        ch@.alpn matches Some(a) && a.contains(H3_ALPN@),
+    ensures
+        match spec_flight(cfg@, local_tp@, t0@, ch@, chain as nat, scheme, share as nat, rand@) {
+            Err(e) => r == Err::<(Vec<TlsEvent>, [u8; 32]), u64>(e),
+            Ok(f) => (r matches Ok((evs, vd)) ==> evs.deep_view() == f.events && vd@ == f.client_vd)
+                && (r matches Err(e) ==> e == ALERT_INTERNAL_ERROR),
+        },
+        // sign_cv is exact for both kinds; this iff stays ECDSA-only. ponytail: dropping the guard exceeds --rlimit 4 on build_flight; do it when a caller needs it.
+        cfg@[chain as int].key is EcdsaP256 ==> (r is Ok <==> spec_flight(
+            cfg@,
+            local_tp@,
+            t0@,
+            ch@,
+            chain as nat,
+            scheme,
+            share as nat,
+            rand@,
+        ) is Ok),
+{
+    hide(spec_server_hello_bytes);
+    hide(rfc_client_hello);
+    hide(zeros32);
+    hide(spec_sha256);
+    hide(spec_hkdf_expand_label);
+    hide(spec_hmac_sha256);
+    hide(spec_finished_key);
+    hide(spec_handshake_secret);
+    hide(spec_master_secret);
+    hide(spec_p256_public_key);
+    hide(spec_p256_ecdh);
+    hide(spec_encrypted_extensions_bytes);
+    hide(spec_certificate_bytes);
+    hide(spec_certificate_verify_bytes);
+    hide(spec_finished_bytes);
+    hide(spec_cv_signature);
+    let ghost t0v = t0@;
+    let c = &cfg.chains[chain];
+    assert(cfg@[chain as int] == c@);
+    assert(chain_wf(cfg@[chain as int]));
+    proof {
+        lemma_flight_kx_err(cfg@, local_tp@, t0v, ch@, chain as nat, scheme, share as nat, rand@);
+    }
+    let (sh, ee, cert, z, salt, Ghost(pk)) = match flight_kx(cfg, local_tp, ch, chain, share, rand) {
+        Ok(k) => k,
+        Err(e) => return Err(e),
+    };
+    let mut t: CapVec<u8> = CapVec::new(t0.len() + sh.len() + ee.len() + cert.len() + 0x1_0008 + 36);
+    let _ = t.push_slice(t0.as_slice());
+    let _ = t.push_slice(sh.as_slice());
+    let ghost t1 = t@;
+    let th1 = sha256(t.as_slice());
+    let hs = handshake_secrets(&z, &th1);
+    let _ = t.push_slice(ee.as_slice());
+    let _ = t.push_slice(cert.as_slice());
+    let ghost t2 = t@;
+    let th2 = sha256(t.as_slice());
+
+    //= https://www.rfc-editor.org/rfc/rfc8446#section-4.4.3
+    //# Servers MUST send this message when authenticating
+    //# via a certificate.
+    let sig = match sign_cv(&c.key, &th2, &salt) {
+        Ok(s) => s,
+        Err(e) => {
+            proof {
+                lemma_flight_sig_err(cfg@, local_tp@, t0v, ch@, chain as nat, scheme, share as nat, rand@, pk, z@, t2);
+            }
+            return Err(e);
+        },
+    };
+    proof {
+        lemma_sig_len(c.key@, th2@, salt@, sig@);
+        if c.key@ is EcdsaP256 {
+            assert(!spec_reserved_scheme(ECDSA_SECP256R1_SHA256)) by (compute);
+        } else {
+            assert(!spec_reserved_scheme(RSA_PSS_RSAE_SHA256)) by (compute);
+        }
+    }
+    let (data, cfin, c_ap, s_ap, Ghost(sfin), Ghost(master)) = flight_tail(t, &ee, &cert, scheme, &sig, &hs);
     proof {
         lemma_flight_ok(
             cfg@,
@@ -869,12 +985,12 @@ pub fn build_flight(
             scheme,
             share as nat,
             rand@,
-            pk@,
+            pk,
             z@,
             sig@,
             hs@,
-            sfin@,
-            master@,
+            sfin,
+            master,
             c_ap@,
             s_ap@,
             cfin@,
