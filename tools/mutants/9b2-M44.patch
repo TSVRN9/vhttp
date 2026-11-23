@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/conn.rs b/crates/quic/src/conn.rs
-index 474335e..f4ff8f2 100644
+index 6995db9..a234d25 100644
 --- a/crates/quic/src/conn.rs
 +++ b/crates/quic/src/conn.rs
-@@ -3901,7 +3901,8 @@ impl Connection {
+@@ -3965,7 +3965,8 @@ impl Connection {
              let Ghost(c) = self.on_acked_frame(k, &frames[j]);
              proof {
                  lemma_tele(work, c, old(self).n_live() as int, n0 as int, self.n_live() as int);

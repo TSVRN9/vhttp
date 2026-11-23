@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/conn.rs b/crates/quic/src/conn.rs
-index 474335e..bc75baa 100644
+index 6995db9..be635ab 100644
 --- a/crates/quic/src/conn.rs
 +++ b/crates/quic/src/conn.rs
-@@ -3923,7 +3923,6 @@ impl Connection {
+@@ -3987,7 +3987,6 @@ impl Connection {
          requires
              old(self).wf(),
              old(self).phase_spec() is Open,
