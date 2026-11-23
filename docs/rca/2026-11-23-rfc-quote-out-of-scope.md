@@ -45,8 +45,11 @@ than the RFC, or one the RFC does not require.
 - **Verifier-enforced, at this site.**
   - §7.4.2's rule is transcribed as a model with its scope in the definition:
     `tls::flight::rfc_dh_zero_abort(group, z)`, true only for X25519 and X448 and an all-zero z.
-  - `flight_kx_allowed_err` allows a zero-secret rejection only as `rfc_dh_zero_abort(SECP256R1, z)`, which is false.
-    So any secp256r1 rejection of a valid secret fails `flight_kx`'s acceptance ensures.
+  - `flight_kx_allowed_err(group, ..)` allows a zero-secret rejection only as `rfc_dh_zero_abort(group, z)`, with `group`
+    the client KeyShareEntry's own NamedGroup. `flight_kx` requires that group to be secp256r1, so the scope comes from
+    the data, not from a literal. Any secp256r1 rejection of a valid secret fails `flight_kx`'s acceptance ensures.
+  - The model's `//=` annotation is `type=exception` with reason "X25519/X448 not offered". This is how declined
+    requirements are recorded, and it agrees with requirements.md's 7.4.2 (req) row (declined).
   - Mutant SC4-V2 shows this: it re-adds a check that rejects a secret whose first and last octets are zero, and the
     proof of `flight_kx` fails at its ensures, at the mutant's exit (the Err clause is `flight_kx_allowed_err`).
   - `lemma_flight_kx_allowed_err_rejects` (mutant SC4-V1) shows the clause is not vacuous, with concrete accepted and

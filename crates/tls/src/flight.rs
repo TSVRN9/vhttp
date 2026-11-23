@@ -588,6 +588,8 @@ fn flight_events(tp: &Vec<u8>, sh: Vec<u8>, hs: &HsSecrets, data: Vec<u8>, c_ap:
 }
 
 //= https://www.rfc-editor.org/rfc/rfc8446#section-7.4.2
+//= type=exception
+//= reason=X25519/X448 not offered: this server negotiates only secp256r1; the model keeps the rule's scope so no acceptance clause can apply it to secp256r1
 //# For these curves, implementations SHOULD use the approach specified
 //# in [RFC7748] to calculate the Diffie-Hellman shared secret.
 //# Implementations MUST check whether the computed Diffie-Hellman shared
@@ -609,14 +611,15 @@ pub open spec fn rfc_dh_zero_abort(group: u16, z: Seq<u8>) -> bool {
 /// ephemeral scalar `d` out of range is internal_error (§6.2, an error unrelated to the peer); the
 /// peer's key share not a valid P-256 point is illegal_parameter (§4.2.8.2 requires the check and
 /// names no alert; §6.2's illegal_parameter is "a field in the handshake was incorrect"). An all-zero
-/// secret is allowed only where `rfc_dh_zero_abort` says so, never for secp256r1.
-pub open spec fn flight_kx_allowed_err(d: Seq<u8>, peer: Seq<u8>, e: u64) -> bool {
+/// secret is allowed only where `rfc_dh_zero_abort` says so for the key share's own `group`, never for
+/// secp256r1.
+pub open spec fn flight_kx_allowed_err(group: u16, d: Seq<u8>, peer: Seq<u8>, e: u64) -> bool {
     // rfc-quantity on the two lines below: crypto's specs are outside this gate's scan
     match spec_p256_public_key(d) {  // rfc-quantity: spec_p256_public_key(..): the server's key_exchange for its ephemeral scalar d, a secp256r1 KeyShareEntry value (RFC 8446 §4.2.8, §4.2.8.2), None when d is not a valid scalar
         None => e == ALERT_INTERNAL_ERROR,
         Some(_) => match spec_p256_ecdh(d, peer) {  // rfc-quantity: spec_p256_ecdh(..): the (EC)DHE shared secret of RFC 8446 §7.4.2, None when the peer's share is not a valid point (RFC 8446 §4.2.8.2)
             None => e == ALERT_ILLEGAL_PARAMETER,
-            Some(z) => rfc_dh_zero_abort(SECP256R1, z) && e == ALERT_ILLEGAL_PARAMETER,
+            Some(z) => rfc_dh_zero_abort(group, z) && e == ALERT_ILLEGAL_PARAMETER,
         },
     }
 }
@@ -627,11 +630,16 @@ pub open spec fn flight_kx_allowed_err(d: Seq<u8>, peer: Seq<u8>, e: u64) -> boo
 /// illegal_parameter.
 proof fn lemma_flight_kx_allowed_err_rejects(d: Seq<u8>, peer: Seq<u8>, e: u64)
     ensures
-        flight_kx_allowed_err(Seq::empty(), Seq::empty(), ALERT_INTERNAL_ERROR),
-        !flight_kx_allowed_err(Seq::empty(), Seq::empty(), ALERT_ILLEGAL_PARAMETER),
-        spec_p256_public_key(d) is Some && spec_p256_ecdh(d, peer) is Some ==> !flight_kx_allowed_err(d, peer, e),
+        flight_kx_allowed_err(SECP256R1, Seq::empty(), Seq::empty(), ALERT_INTERNAL_ERROR),
+        !flight_kx_allowed_err(SECP256R1, Seq::empty(), Seq::empty(), ALERT_ILLEGAL_PARAMETER),
+        spec_p256_public_key(d) is Some && spec_p256_ecdh(d, peer) is Some ==> !flight_kx_allowed_err(
+            SECP256R1,
+            d,
+            peer,
+            e,
+        ),
         spec_p256_public_key(d) is Some && spec_p256_ecdh(d, peer) is None && e != ALERT_ILLEGAL_PARAMETER
-            ==> !flight_kx_allowed_err(d, peer, e),
+            ==> !flight_kx_allowed_err(SECP256R1, d, peer, e),
 {
 }
 
@@ -651,13 +659,13 @@ fn flight_kx(
         local_tp@.len() <= 1024,
         exists|b: Seq<u8>| rfc_client_hello(b) == Ok::<SpecClientHello, u64>(ch@),
         chain < cfg@.len(),
-        ch@.key_shares matches Some(ks) && share < ks.len(),
+        ch@.key_shares matches Some(ks) && share < ks.len() && ks[share as int].group == SECP256R1,
     ensures
         ({
             let d = rand@.subrange(32, 64);
             let peer = ch@.key_shares.unwrap()[share as int].key_exchange;
             match r {
-                Err(e) => flight_kx_allowed_err(d, peer, e),
+                Err(e) => flight_kx_allowed_err(ch@.key_shares.unwrap()[share as int].group, d, peer, e),
                 Ok((sh, ee, cert, z, salt, pk)) => {
                     &&& spec_p256_public_key(d) == Some(pk@)
                     &&& spec_p256_ecdh(d, peer) == Some(z@)
