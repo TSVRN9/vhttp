@@ -5,6 +5,7 @@
 use crate::bytes::*;
 #[allow(unused_imports)]
 use crate::sha256::*;
+use byteq::capvec::CapVec;
 use vstd::prelude::*;
 #[allow(unused_imports)]
 use vstd::arithmetic::power::*;
@@ -153,6 +154,7 @@ pub(crate) fn rsa_pss_sign_inner(n: &[u8], d: &[u8], msg: &[u8], salt: &[u8], Gh
 
 /// Total: under `rsa_key_wf` the spec has no error case. Only projects the key's fields; e, p and
 /// q are not read.
+#[inline(never)]
 pub fn rsa_pss_sha256_sign(key: &RsaPrivateKey, msg: &[u8], salt: &[u8]) -> (r: Vec<u8>)
     requires
         rsa_key_wf(key@),
@@ -193,20 +195,23 @@ fn mgf1_exec(seed: &[u8; 32], len: usize) -> (r: Vec<u8>)
 {
     hide(spec_sha256);
     let blocks: usize = (len + 31) / 32;
-    let mut out: Vec<u8> = Vec::with_capacity(blocks * 32);
+    // Exact capacities: out is the blocks' 32 octets each, input seed || C, r the first len octets.
+    let mut out: CapVec<u8> = CapVec::new(blocks * 32);
     let mut c: usize = 0;
     // ct: the loop count comes from the public len
     while c < blocks
         invariant
             blocks <= 16,
             c <= blocks,
+            out.wf(),
+            out.cap() == blocks * 32,
             out@.len() == c * 32,
             out@ == mgf1_blocks(seed@, c as nat),
         decreases blocks - c,
     {
         let w = c as u32;
-        let mut input: Vec<u8> = Vec::with_capacity(36);
-        input.extend_from_slice(seed.as_slice());
+        let mut input: CapVec<u8> = CapVec::new(36);
+        input.push_slice(seed.as_slice());
         input.push((w >> 24) as u8);
         input.push((w >> 16) as u8);
         input.push((w >> 8) as u8);
@@ -215,8 +220,9 @@ fn mgf1_exec(seed: &[u8; 32], len: usize) -> (r: Vec<u8>)
             lemma_i2osp_be4(w);
             assert(input@ =~= seed@ + i2osp(c as nat, 4));
         }
+        let input: Vec<u8> = input.into_vec();
         let h = sha256(input.as_slice());
-        out.extend_from_slice(h.as_slice());
+        out.push_slice(h.as_slice());
         c = c + 1;
         proof {
             assert(mgf1_blocks(seed@, c as nat) == mgf1_blocks(seed@, (c - 1) as nat) + spec_sha256(
@@ -228,10 +234,11 @@ fn mgf1_exec(seed: &[u8; 32], len: usize) -> (r: Vec<u8>)
         requires
             blocks == (len + 31) / 32,
     ;
-    let mut r: Vec<u8> = Vec::with_capacity(len);
-    r.extend_from_slice(vstd::slice::slice_subrange(out.as_slice(), 0, len));
+    let out: Vec<u8> = out.into_vec();
+    let mut r: CapVec<u8> = CapVec::new(len);
+    r.push_slice(vstd::slice::slice_subrange(out.as_slice(), 0, len));
     assert(r@ =~= mgf1_sha256(seed@, len as nat));
-    r
+    r.into_vec()
 }
 
 /// RFC 8017 §9.1.1 steps 2 and 5-12, in the order of the spec's let chain; verified against
@@ -250,12 +257,15 @@ fn emsa_pss_encode_exec(msg: &[u8], em_bits: usize, salt: &[u8]) -> (r: Vec<u8>)
     hide(spec_sha256);
     let em_len: usize = (em_bits + 7) / 8;
     let m_hash = sha256(msg);
-    let mut mp: Vec<u8> = Vec::with_capacity(72);
+    // Exact capacities: mp is 8 + 32 + 32 octets, db em_len - 33 (PS, 0x01, salt), out em_len.
+    let mut mp: CapVec<u8> = CapVec::new(72);
     let mut i: usize = 0;
     // ct: a constant count
     while i < 8
         invariant
             i <= 8,
+            mp.wf(),
+            mp.cap() == 72,
             mp@ == Seq::new(i as nat, |_j: int| 0x00u8),
         decreases 8 - i,
     {
@@ -263,18 +273,22 @@ fn emsa_pss_encode_exec(msg: &[u8], em_bits: usize, salt: &[u8]) -> (r: Vec<u8>)
         i = i + 1;
         assert(mp@ =~= Seq::new(i as nat, |_j: int| 0x00u8));
     }
-    mp.extend_from_slice(m_hash.as_slice());
-    mp.extend_from_slice(salt);
+    mp.push_slice(m_hash.as_slice());
+    mp.push_slice(salt);
     assert(mp@ =~= Seq::new(8, |_j: int| 0x00u8) + spec_sha256(msg@) + salt@);
+    let mp: Vec<u8> = mp.into_vec();
     let hh = sha256(mp.as_slice());
     let ghost spec_hh = spec_sha256(Seq::new(8, |_j: int| 0x00u8) + spec_sha256(msg@) + salt@);
     let ps_len: usize = em_len - 66;
-    let mut db: Vec<u8> = Vec::with_capacity(em_len - 33);
+    let mut db: CapVec<u8> = CapVec::new(em_len - 33);
     let mut p: usize = 0;
     // ct: the loop count comes from the public em_bits
     while p < ps_len
         invariant
             p <= ps_len,
+            ps_len == em_len - 66,
+            db.wf(),
+            db.cap() == em_len - 33,
             db@ == Seq::new(p as nat, |_j: int| 0x00u8),
         decreases ps_len - p,
     {
@@ -283,14 +297,15 @@ fn emsa_pss_encode_exec(msg: &[u8], em_bits: usize, salt: &[u8]) -> (r: Vec<u8>)
         assert(db@ =~= Seq::new(p as nat, |_j: int| 0x00u8));
     }
     db.push(1u8);
-    db.extend_from_slice(salt);
+    db.push_slice(salt);
     let ghost spec_db = Seq::new((em_len - 66) as nat, |_j: int| 0x00u8) + seq![0x01u8] + salt@;
     assert(db@ =~= spec_db);
     let mask = mgf1_exec(&hh, em_len - 33);
     proof {
         lemma_mgf1_len(hh@, (em_len - 33) as nat);
     }
-    let mut out: Vec<u8> = Vec::with_capacity(em_len);
+    let db: Vec<u8> = db.into_vec();
+    let mut out: CapVec<u8> = CapVec::new(em_len);
     let dbs = db.as_slice();
     let ms = mask.as_slice();
     let mut j: usize = 0;
@@ -304,6 +319,8 @@ fn emsa_pss_encode_exec(msg: &[u8], em_bits: usize, salt: &[u8]) -> (r: Vec<u8>)
             ms@ == mask@,
             db@.len() == em_len - 33,
             mask@.len() == em_len - 33,
+            out.wf(),
+            out.cap() == em_len,
             out@.len() == j,
             forall|q: int| 0 <= q < j ==> #[trigger] out@[q] == db@[q] ^ mask@[q],
         decreases em_len - 33 - j,
@@ -316,10 +333,10 @@ fn emsa_pss_encode_exec(msg: &[u8], em_bits: usize, salt: &[u8]) -> (r: Vec<u8>)
     // ct: the shift amount comes from the public em_bits
     let top: u8 = out.as_slice()[0] & (0xffu8 >> ((8 * em_len - em_bits) as u8));
     out.set(0, top);
-    out.extend_from_slice(hh.as_slice());
+    out.push_slice(hh.as_slice());
     out.push(0xbcu8);
     assert(out@ =~= masked.update(0, top) + spec_hh + seq![0xbcu8]);
-    out
+    out.into_vec()
 }
 
 #[allow(unused_imports)]
@@ -459,6 +476,7 @@ fn modulus_bits(n: &[u8]) -> (r: usize)
 }
 
 // One always-multiply step.
+#[inline(never)]
 #[cfg_attr(ct_check, ct::secret(r, x, bit, m, mp), ct::public(nl))]
 fn pow_step_ct(r: &[u64; 64], x: &[u64; 64], bit: u64, m: &[u64; 64], mp: u64, nl: usize, Ghost(ri): Ghost<int>, Ghost(xd): Ghost<int>, Ghost(ev): Ghost<nat>) -> (o: [u64; 64])
     requires

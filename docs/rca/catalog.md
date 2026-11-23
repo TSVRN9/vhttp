@@ -236,7 +236,7 @@ Existing-gate abbreviations: V = `scripts/verify.sh` (verus verify of all crates
  STATUS: open
 
 **C14 BINARY vs MIR CT / CT STYLE** (MIR proof does not bind LLVM; spec-RFC §9.5 style claims).
- EXISTING NOW: CB digest gate (49 fns), audit doc, dudect tests (`--ignored`, not in V), `ct_mask` `#[inline(never)]`.
+ EXISTING NOW: CB digest gate (39 fns since 2026-11-17, plus `X` digests of code crypto calls in other workspace rlibs and `I` lines for every import), its structural rules (`scripts/ct-structure.sh`: the RSA exponent step out of line and straight-line, `eq` call counts, `callers`, `nojcc-between`; 9b4 Task 7a) with `#[inline(never)]` on every fn they name (`scripts/ct-inline-lint.sh`), audit doc, dudect tests (`--ignored`, not in V), `ct_mask` `#[inline(never)]`.
  PROPOSED: quic packet protection as CT roots with the pn secret (8c follow-up, closes §9.5 residual) (L); LLVM-IR check that no `br` consumes a `ct_mask`-derived value in crypto (L); dudect run recorded by a generated TRUSTED line (S).
  STATUS: scheduled 9a design section 7
 

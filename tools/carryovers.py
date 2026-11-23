@@ -16,7 +16,8 @@ Reads ROOT/docs/roadmap.md (the table `| id | title | status | order | plan / me
   file cites is a row of the tsv, and an open one (9b3 Task 12; the class of 9b3 Task 11 review I1: a site citing a
   missing or closed row passed every gate). An id is a token `<prefix>-<word>[-<word>..]`, the longest one, whose prefix
   is one before the first `-` of a tsv id. A token that is a tsv id is always checked. The prefixes in PROSE also begin
-  English words (x-coordinate, cost-root), so an unknown token of theirs fails only after the cue `carryover`,
+  English words or other names (x-coordinate, cost-root, ct-declassify, the TRUSTED.md row kind; `ct` since the
+  phase-9b4 merge brought row ct-drop-capvec), so an unknown token of theirs fails only after the cue `carryover`,
   `carryovers` or `carryover:`, directly or later in a list (`carryovers a, b and x-c`).
   This is a docs-integrity check, not a cost guarantee.
 A missing file, an empty table or tsv, or a git error fails. Row deletion and un-merging are checked by scripts/carryovers.sh."""
@@ -27,7 +28,7 @@ STATUSES = {'merged', 'in progress', 'planned', 'unplanned'}
 UNTRACKED = re.compile(r'\.worktrees/|\.superpowers/|/tmp/|vt-[^/\s`]*-evidence')
 EVIDENCE_LINE = re.compile(r'^\s*- \*\*Evidence(:\*\*|\*\*:)')
 NAME = re.compile(r'^[A-Za-z_][A-Za-z0-9_]*$')
-PROSE = {'x', 'cost'}
+PROSE = {'x', 'cost', 'ct'}
 # the cue before a PROSE-prefixed id: `carryover`, `carryovers` or `carryover:`, then ids in a list (`a, b and c`)
 CUE = re.compile(r'carryovers?\s*:?\s*(?:`?[A-Za-z0-9-]+`?\s*(?:,|\band\b|\bor\b)\s*)*`?$')
 

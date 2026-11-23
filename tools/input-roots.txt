@@ -1,0 +1,14 @@
+# The input-cost gate's roots (tools/input_cost.py, 9b4 D2). `root KEY`: every workspace fn server::run's loop calls
+# (the gate reads the loop's callees from the MIR and fails on one missing here). `startup KEY REASON`: an entry point
+# of Server (a pub fn or a trait impl fn, read from the source) or another fn outside the loop; never a loop callee.
+root server::Server::on_datagram
+root server::Server::on_wake
+root server::Server::deadline
+root server::send_all
+root server::read_timeout
+root server::run::{closure#0}
+startup server::Server::new built once in run, before the loop
+startup server::Server::conn_count #[doc(hidden)] accessor for the tests; run never calls it
+startup server::Server::addr_count #[doc(hidden)] accessor for the tests; run never calls it
+startup server::load_config the certificate and key, read once by the binary before run
+startup server::bind the socket, opened once by the binary before run

@@ -11,3 +11,7 @@ verify = true
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_only)'] }
+
+[features]
+# Spec §12 B4: `budget::mint`. Enabled only by the unverified shell and by dev-dependencies.
+mint = []

@@ -17,3 +17,4 @@ scripts/mutants.sh	print-only,grace	4	a printed per-mutant duration (2 lines); d
 scripts/p256_pratt_factor.py	print-only	2	prints how long the factoring took
 scripts/quick-lib.sh	print-only	3	prints each step's seconds
 scripts/quick.sh	print-only	4	prints the run's seconds
+scripts/rfcq-shadow.sh	print-only	2	prints each crate's VIR-logging seconds; nothing compares them (the script is no gate, its header says so)

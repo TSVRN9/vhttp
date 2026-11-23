@@ -1,0 +1,79 @@
+# The fixture's std table (the real one is tools/input-cost-std.txt). Iterator::collect is left out on purpose (a demo).
+# The fn-pointer call_once shim, Waker::wake_by_ref and CustomOwner::drop are classed O1, as a reviewer might: a class
+# line never vouches for an indirect call, so the call-site demos still fail. The panic allowances mirror the real table.
+INDIRECT std::rt::panic_fmt | targets: none-from-dump: body-less; the panic message's formatters; a panic ends the process (F4), so once, at exit | pin dac1bdbc990704b1 body 340d995baebb1600
+INDIRECT core::panicking::panic_nounwind_fmt | targets: none-from-dump: body-less; as std::rt::panic_fmt, then an abort: once, at exit | pin 2befda8eee17c30e body bd2c03cf5503bda2
+INDIRECT core::panicking::assert_failed_inner | targets: none-from-dump: body-less; as std::rt::panic_fmt, once, at exit | pin d18e4ffbe8800627 body da8c14e7ec361c44
+O1 <core::io::error::CustomOwner as std::ops::Drop>::drop
+O1 std::convert::identity
+O1 std::ptr::null
+O1 std::task::RawWaker::new
+O1 std::task::Waker::from_raw
+O1 std::task::Waker::wake_by_ref
+COPY <std::option::Option<std::boxed::Box<fx_lib::Node>> as std::clone::Clone>::clone
+COPY <std::vec::Vec<fx_lib::Item> as std::clone::Clone>::clone
+GROW alloc::alloc::__rust_realloc
+GROW fx_vendor::grow
+GROW std::vec::Vec::push
+GROW std::vec::Vec::push_mut
+LDROP std::vec::Vec::clear
+LINEAR <std::slice::Iter<'_, u8> as std::iter::Iterator>::for_each
+LINEAR <std::slice::Iter<'_, u8> as std::iter::Iterator>::position
+LINEAR alloc::alloc::__rust_alloc_zeroed
+LINEAR std::intrinsics::copy
+LINEAR std::intrinsics::write_bytes
+LINEAR std::io::_eprint
+LINEAR std::net::UdpSocket::recv_from
+O1 <for<'a> fn(&'a mut std::vec::Vec<u8>) as std::ops::FnOnce<(&mut std::vec::Vec<u8>,)>>::call_once
+O1 <std::result::Result<(usize, std::net::SocketAddr), std::io::Error> as std::ops::Try>::branch
+O1 <std::slice::Iter<'_, u8> as std::iter::Iterator>::copied
+O1 <std::sync::LazyLock<u8> as std::ops::Deref>::deref
+O1 <std::vec::IntoIter<std::option::Option<std::boxed::Box<fx_lib::Node>>> as std::iter::Iterator>::next
+O1 <std::vec::Vec<std::option::Option<std::boxed::Box<fx_lib::Node>>> as std::iter::IntoIterator>::into_iter
+O1 alloc::alloc::__rust_alloc
+O1 alloc::alloc::__rust_dealloc
+O1 alloc::alloc::__rust_no_alloc_shim_is_unstable_v2
+O1 alloc::raw_vec::handle_error
+O1 core::fmt::rt::Argument::new_display
+O1 core::panicking::assert_failed_inner
+O1 core::panicking::panic
+O1 core::panicking::panic_nounwind
+O1 core::panicking::panic_nounwind_fmt
+O1 core::slice::<impl [u8]>::as_mut_ptr
+O1 core::slice::<impl [u8]>::as_ptr
+O1 core::slice::<impl [u8]>::iter
+O1 core::slice::index::slice_index_fail
+O1 std::alloc::handle_alloc_error
+O1 std::array::<impl std::ops::Index<std::ops::RangeTo<usize>> for [u8; 1500]>::index
+O1 std::boxed::Box::new
+O1 std::fmt::Arguments::new
+O1 std::intrinsics::align_of_val
+O1 std::intrinsics::arith_offset
+O1 std::intrinsics::assert_inhabited
+O1 std::intrinsics::atomic_load
+O1 std::intrinsics::ctpop
+O1 std::intrinsics::ptr_offset_from_unsigned
+O1 std::intrinsics::size_of_val
+O1 std::mem::drop
+O1 std::mem::forget
+O1 std::mem::replace
+O1 std::option::Option::map
+O1 std::option::Option::take
+O1 std::option::Option::unwrap_or
+O1 std::rc::Rc::new
+O1 std::rt::panic_fmt
+O1 std::sync::Arc::new
+O1 std::sys::sync::once::futex::Once::call
+O1 std::vec::Vec::capacity
+O1 std::vec::Vec::is_empty
+O1 std::vec::Vec::len
+O1 std::vec::Vec::new
+O1 std::vec::Vec::pop
+O1 std::vec::Vec::remove::assert_failed
+SHIFT std::vec::Vec::remove
+O1 fx_vendor::tick
+INDIRECT fx_vendor::tick | targets: none-from-dump: fx_vendor's own noop or noop2 (a third-party stand-in) | pin 2c648cfbc592bc5e body 8d3eeedf1ecf14b6
+O1 fx_vendor::noop
+O1 fx_vendor::noop2
+O1 std::option::expect_failed
+O1 std::os::fd::net::<impl std::os::fd::FromRawFd for std::net::UdpSocket>::from_raw_fd

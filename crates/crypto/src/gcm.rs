@@ -3,6 +3,7 @@
 use crate::aes::*;
 #[allow(unused_imports)]
 use crate::bytes::*;
+use byteq::capvec::CapVec;
 #[allow(unused_imports)]
 use vstd::arithmetic::div_mod::*;
 use vstd::prelude::*;
@@ -524,12 +525,16 @@ fn gctr_append(
     nonce: &[u8],
     c0: u32,
     x: &[u8],
-    out: &mut Vec<u8>,
+    out: &mut CapVec<u8>,
 )
     requires
         rk_ok(rk@, key),
         nonce@.len() == 12,
+        old(out).wf(),
+        old(out)@.len() + x@.len() <= old(out).cap(),
     ensures
+        final(out).wf(),
+        final(out).cap() == old(out).cap(),
         final(out)@ == old(out)@ + gctr(key, nonce@ + i2osp(c0 as nat, 4), x@),
 {
     hide(spec_aes128_encrypt);
@@ -544,6 +549,10 @@ fn gctr_append(
             rk_ok(rk@, key),
             nonce@.len() == 12,
             off <= x.len(),
+            out.wf(),
+            out.cap() == old(out).cap(),
+            old(out)@.len() + x@.len() <= old(out).cap(),
+            out@.len() == old(out)@.len() + off,
             out@ + gctr(key, nonce@ + i2osp(c as nat, 4), x@.skip(off as int)) == target,
         decreases x.len() - off,
     {
@@ -563,6 +572,10 @@ fn gctr_append(
                 n <= 16,
                 off + n <= x.len(),
                 j <= n,
+                out.wf(),
+                out.cap() == old(out).cap(),
+                old(out)@.len() + x@.len() <= old(out).cap(),
+                o.len() == old(out)@.len() + off,
                 out@.len() == o.len() + j,
                 forall|k: int| 0 <= k < o.len() ==> #[trigger] out@[k] == o[k],
                 forall|k: int| 0 <= k < j ==> out@[o.len() + k] == x@[off + k] ^ ks@[k],
@@ -623,6 +636,9 @@ proof fn lemma_tag_layout(aad: Seq<u8>, c: Seq<u8>)
             &&& s.take(0).len() == 0
         }),
 {
+    // Only the parts' lengths matter below.
+    hide(i2osp);
+    hide(zero_pad16);
     let pa = aad + zero_pad16(aad);
     let pc = c + zero_pad16(c);
     let ls = i2osp(8 * aad.len(), 8) + i2osp(8 * c.len(), 8);
@@ -823,7 +839,8 @@ pub fn aes128_gcm_seal(key: &[u8], nonce: &[u8], aad: &[u8], pt: &[u8]) -> (r: V
     hide(gf128_mul);
     hide(key_word);
     let rk = expand_key(key);
-    let mut out: Vec<u8> = Vec::with_capacity(pt.len() + 16);
+    // Exact capacity: C is pt.len() octets and T is 16.
+    let mut out: CapVec<u8> = CapVec::new(pt.len() + 16);
     // SP 800-38D §7.1 step 3: C = GCTR_K(inc32(J0), P), inc32(J0) = nonce || [2]_32.
     proof {
         lemma_j0(nonce@);
@@ -835,8 +852,8 @@ pub fn aes128_gcm_seal(key: &[u8], nonce: &[u8], aad: &[u8], pt: &[u8]) -> (r: V
     }
     // SP 800-38D §7.1 steps 4-7: the tag over A and C; the output is C || T.
     let t = gcm_tag_exec(&rk, Ghost(key@), nonce, aad, out.as_slice());
-    out.extend_from_slice(t.as_slice());
-    out
+    out.push_slice(t.as_slice());
+    out.into_vec()
 }
 
 /// SP 800-38D §7.2; verified against spec_gcm_open. The tag is checked before any plaintext is produced.
@@ -896,13 +913,13 @@ pub fn aes128_gcm_open(key: &[u8], nonce: &[u8], aad: &[u8], ct: &[u8]) -> (r: O
         return None;
     }
     // SP 800-38D §7.2 step 4: P = GCTR_K(inc32(J0), C), only after the tag matched.
-    let mut out: Vec<u8> = Vec::with_capacity(c.len());
+    let mut out: CapVec<u8> = CapVec::new(c.len());
     proof {
         lemma_j0(nonce@);
     }
     gctr_append(&rk, Ghost(key@), nonce, 2, c, &mut out);
     assert(out@ =~= gctr(key@, inc32(gcm_j0(nonce@)), c@));
-    Some(out)
+    Some(out.into_vec())
 }
 
 } // verus!

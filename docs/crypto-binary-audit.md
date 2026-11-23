@@ -1,6 +1,6 @@
 # Binary constant-time audit of crates/crypto (main at 8519022)
 
-**Status at ccd5a8f.** The body below is the audit of 8519022, unedited. Since then the shim is deleted (F2 and G1 are obsolete; the "Phase 5" deployment line it quotes is superseded by TRUSTED's RSA row). F1 is closed by `#[inline(never)]` on `scalar_in_range`. The shipped rlib is now 2 units; 7 of the 30 functions changed and were re-read, the other 23 have the same opcodes. The RSA read is the next section. Where the bodies below say verify.sh re-checks none of this, they predate the gate in the next section. Where they say no timing was measured, they predate "Timing tests" below.
+**Status at ccd5a8f.** The body below is the audit of 8519022, unedited. Since then the shim is deleted (F2 and G1 are obsolete; the "Phase 5" deployment line it quotes is superseded by TRUSTED's RSA row). F1 is closed by `#[inline(never)]` on `scalar_in_range`. The shipped rlib was then 2 units (1 since 2026-11-16, see Gate records); 7 of the 30 functions changed and were re-read, the other 23 have the same opcodes. The RSA read is the next section. Where the bodies below say verify.sh re-checks none of this, they predate the gate in the next section. Where they say no timing was measured, they predate "Timing tests" below.
 
 ## Gate (Phase 7a)
 
@@ -10,8 +10,8 @@
 
 - It runs the recipe's build: a plain workspace `cargo build --release --locked`, in `target/ct-binary` (fixed, not configurable). The dir is kept warm behind a content stamp: a sha256 over every non-test file under `crates/` (`crates/*/tests` and `crates/*/target` excluded), `Cargo.toml`, `Cargo.lock` and `rust-toolchain.toml`. Any change to that content wipes the dir, so the build is fresh whenever a source changed, whatever its mtime (cargo alone trusts mtimes for path packages). Otherwise the build is warm, and cargo's fingerprints cover toolchain and profile changes.
 - It refuses to run if `RUSTFLAGS`, `CARGO_ENCODED_RUSTFLAGS`, `CARGO_BUILD_*`, `CARGO_PROFILE_*`, `CARGO_TARGET_*_RUSTFLAGS`, `CARGO_INCREMENTAL`, `RUSTC` or a `RUSTC_*WRAPPER` is set. It does not look at cargo config files, `CARGO_HOME` or `RUSTUP_TOOLCHAIN` (none is in use today). In normal mode a build they change shows as a digest diff, but `--update` would record it as if it were the shipped build.
-- The rlib holds only `lib.rmeta`, `lib.rmeta-link` and `.rcgu.o` units, and the unit count equals the `units` line of `docs/crypto-binary-digests.txt`, today 2. The `objdump` line records `objdump --version`, because the digests hash objdump's text: a binutils update (a distro rebuild included, since the line carries the package release) can move every digest with no code change, and the message then points to update protocol step 7.
-- It disassembles each unit with `objdump -dr --no-show-raw-insn -C`, splits the output per function symbol and normalises each function. It then diffs one `<sha256> <symbol>` line per function against `docs/crypto-binary-digests.txt`. That covers every function in both units, 49 at ccd5a8f's source: the 30 non-RSA functions, the RSA and bignum functions, and the 9 `alloc`/`vstd` instantiations (read below).
+- The rlib holds only `lib.rmeta`, `lib.rmeta-link` and `.rcgu.o` units, and the unit count equals the `units` line of `docs/crypto-binary-digests.txt`, today 1 (2 until 2026-11-16). The `objdump` line records `objdump --version`, because the digests hash objdump's text: a binutils update (a distro rebuild included, since the line carries the package release) can move every digest with no code change, and the message then points to update protocol step 7.
+- It disassembles each unit with `objdump -dr --no-show-raw-insn -C`, splits the output per function symbol and normalises each function. It then diffs one `<sha256> <symbol>` line per function against `docs/crypto-binary-digests.txt`. That covers every function in the rlib's units: 39 in 1 unit since 2026-11-17 (49 in 2 units at ccd5a8f's source, which included 9 `alloc`/`vstd` instantiations, read below, that are no longer in crypto's object).
 - Normalisation:
   - drops the file-format and section headers, which carry paths and mangled crate hashes;
   - drops each line's offset column and objdump's `# ...` comments;
@@ -20,10 +20,19 @@
 
   Opcodes, operands (function-relative jump and call targets included) and relocations stay. Section-symbol relocations (`.text._RNv...`) keep the mangled crate hash, and the `anon.N`/`.Lanon.N` counters stay: both fail closed.
 - Dependents: every other workspace rlib in `target/ct-binary/release/` (its `.rcgu.o` units only) must define no symbol whose path contains `crypto::`, and its sorted `U crypto::` references are tracked as the `U <crate> <symbol>` block of the digests file (13 lines: 9 `tls`, 3 `quic` since Phase 3e, 1 `quictls` since Phase 4c). A reference that disappears means a call became inlined code.
+- Imports (since 2026-11-17): every symbol crypto's units reference but do not define (`nm -C`, `U`) is listed as an `I <symbol>` line, so a new out-of-line callee anywhere shows as a digest diff. An import that a workspace rlib defines (`T` or `W`) is crypto's code living in that rlib's unit: it is split and normalised from that unit's dump like crypto's own functions and hashed as an `X <crate> <sha256> <symbol>` line. Today that is one line, `<byteq::capvec::CapVec<u8>>::push_slice`. If such a symbol is not exactly one function in its unit's dump, the gate fails.
 - Structural checks run in every mode, `--update` included, which refuses to write the file if any fails:
-  - `crypto::bignum::ct_mask` is one out-of-line function, and its body is `mov`/`neg`/`ret`;
-  - `crypto::p256::scalar_in_range` is one out-of-line function (F1);
-  - the call sites read above, as `R_X86_64_PLT32` relocations against the symbol or its `.text` section: `ct_mask` at least 8 times in `rsa_pss_sha256_sign` and once each in `cond_sub` and `select_n`; `scalar_in_range` once each in `p256_public_key` and `p256_ecdh`, twice in `p256_ecdsa_sign`;
+  - the rules in `scripts/ct-structure.sh`, run on the split dump (RSA exponent rule, owner 2026-11-16 r2, in force since 2026-11-17). Relocations are `R_X86_64_PLT32` against the symbol or its `.text` section:
+    - `ct_mask` is one out-of-line function with body `mov`/`neg`/`ret`, and is `straight`;
+    - `scalar_in_range` is one out-of-line function (F1);
+    - `eq` call counts: the signer calls `pow_step_ct` 8 times; `pow_step_ct` calls `mont_mul_n` twice and `select_n` once; `select_n` and `cond_sub` call `ct_mask` once each;
+    - `ge` call counts: `scalar_in_range` at least once each from `p256_public_key` and `p256_ecdh`, and at least twice from `p256_ecdsa_sign`;
+    - `straight pow_step_ct`: no conditional jump (any `j*` but `jmp`, and `loop*`), no indirect `jmp`, no `cmov*`, no `set*`. Every instruction of the exponent step runs on every call;
+    - `callers` (dump-wide, so a dead copy can only add a caller and fail): `pow_step_ct` is called only by the signer, `select_n` only by `pow_step_ct`, `ct_mask` only by `cond_sub` and `select_n`, `scalar_in_range` only by the three P-256 entry points;
+    - `nojcc-between rsa_pss_sha256_sign pow_step_ct`: no conditional or indirect jump from the signer's byte load (the last `movzbl` before its first call to `pow_step_ct`) to its last call to `pow_step_ct`. That span is the load of a byte of d, the extraction of its 8 bits and the 8 calls. It fails if there is no such call, or no `movzbl` before the first one. The outer loop's bound check on the public byte index comes before the load and is outside the span.
+
+    Until 2026-11-17 the signer's row was "at least 8 calls to `select_n`", which the dead `nl == 0` clone satisfied while the live loop called `select_n` once (docs/rca/2026-11-16-ct-binary-codegen-units.md, follow-up). Before 2026-11-16 it was `ct_mask` at least 8 times, which held only while the codegen-unit partition inlined `select_n` there;
+  - before the build, `scripts/ct-inline-lint.sh`: every fn the rules name (`ct-structure.sh --outline`: `ct_mask`, `scalar_in_range`, `cond_sub`, `select_n`, `mont_mul_n`, `pow_step_ct`, `rsa_pss_sha256_sign`, `p256_public_key`, `p256_ecdh`, `p256_ecdsa_sign`) carries `#[inline(never)]` in its source, so the shape read is the source's. The list is derived from the rules, so a rule cannot name a fn the lint skips;
   - no dependent defines a `crypto::` symbol;
   - at least one dependent rlib was read, and the `U` block has `tls` lines, so `--update` cannot write a digests file without them.
 - Commit tripwire: the last commit touching `docs/crypto-binary-digests.txt` also touches this doc, and an uncommitted change to the digests file comes with one to this doc.
@@ -34,6 +43,7 @@
 - Leaks. A function whose digest is unchanged carries its earlier reading, nothing more. That reading has the limits stated in its section: tiers, loop-shape tracing, not dudect.
 - Data. Only executable sections are hashed. A constant or table in `.rodata` or `.data.rel.ro` is covered only through the relocations that reference it, not by its contents. Contents change values, not which addresses are touched or which branches run; jump tables and indexed lookups show in the hashed code.
 - Other builds: LTO, `codegen-units`, `target-cpu`, other targets, and a linked binary (`crates/server`'s, since 3e).
+- Toolchain code crypto calls: the `I` lines name each import, but the code behind them is not hashed. That includes liballoc's `<RawVec<u8>>::grow_one` (unreachable behind CapVec's proved capacity), `memcpy`, `memset`, the allocator shims and the panic paths. A toolchain change is expected to show as a digest change elsewhere. byteq's `push_slice` is hashed since 2026-11-17 (`X` line).
 - Code inlined into a dependent from its first build. `nm` sees only out-of-line copies and the references that remain, so a new call to crypto that is inlined from the start leaves no trace. Protocol step 2 covers it.
 - tls's own constant-time sites read above (`ct_eq32` inlined into `on_crypto`; the zero-share check read below is gone since scaffold Task 4 Step 0 fix round 2, RFC 8446 §7.4.2's check being X25519/X448-only) are not hashed: a change to them is not detected.
 - Toolchain and profile are not checked separately. A change to either is expected to show as a digest change.
@@ -41,18 +51,18 @@
 **Update protocol.**
 
 1. When the gate fails on a digest, the diff lists the changed, added and removed symbols. The script leaves the full dump and the per-function text in `target/ct-binary/ct-binary/`.
-2. Read every changed or added symbol per the Recipe (under "RSA object read"). Read it at least at the tier of its earlier reading, and whole if it is new or it calls `ct_mask` or `scalar_in_range`. Earlier tiers are recorded in four places: the Coverage table (the 30 non-RSA functions), "Jump classes, shipped rlib" (RSA and bignum), "Non-RSA symbols re-read" (the 7 re-read and `scalar_in_range`) and Gate records (the 9 instantiations, which need tier B, every jump and its flag producer, or a whole read). Tier C means re-running the criteria listed under Coverage; the script itself is not in the repo. A changed `units` line means every function is re-read. For a new or changed `pub fn` of crypto, confirm it appears as `U crypto::...` in its dependents' block. A removed `U` line: confirm in the dependent's source that the call is gone; otherwise it was inlined, so read the inlined code in the dependent's caller per the Recipe and record it.
+2. Read every changed or added symbol per the Recipe (under "RSA object read"). Read it at least at the tier of its earlier reading, and whole if it is new or it calls `ct_mask` or `scalar_in_range`. Earlier tiers are recorded in four places: the Coverage table (the 30 non-RSA functions), "Jump classes, shipped rlib" (RSA and bignum), "Non-RSA symbols re-read" (the 7 re-read and `scalar_in_range`) and Gate records (the 9 instantiations, which need tier B, every jump and its flag producer, or a whole read). Tier C means re-running the criteria listed under Coverage; the script itself is not in the repo. A changed `units` line means every function is re-read. For a new or changed `pub fn` of crypto, confirm it appears as `U crypto::...` in its dependents' block. A changed or new `X` line: read that symbol in its rlib's dump (`target/ct-binary/ct-binary/xdep/`) whole. A new `I` line is a new out-of-line callee: read the callers' call sites, and if it is not toolchain code, why it is not an `X` line. A removed `U` line: confirm in the dependent's source that the call is gone; otherwise it was inlined, so read the inlined code in the dependent's caller per the Recipe and record it.
 3. Record the read in this doc: date, commit, toolchain, the symbols and their verdicts.
 4. Then run `scripts/ct-binary.sh --update`, and commit the digests file together with the read.
 
    4a. Optionally, as a sanity measurement with no guarantee and no part in the update, rerun the timing tests ("Timing tests") on a quiet machine and record the run under Timing records. No gate runs them and no step waits on them (TRUSTED.md's "Compiler and CPU preserve MIR-level CT" row).
 5. A structural failure is not cleared by `--update`. Restore the barrier in the source, or change the check in the script in a reviewed commit that carries a fresh read.
-6. A change to the normalisation alone (the script, not the code) may be re-digested without a fresh read, provided the recipe's whole-dump md5 is unchanged and the old rules applied to the new build reproduce the old digests. Record both in this doc. This does not cover an `objdump` change: both conditions hash objdump's own text. Use step 7 for that.
+6. A change to the normalisation alone (the script, not the code) may be re-digested without a fresh read, provided the recipe's whole-dump md5 is unchanged and the old rules applied to the new build reproduce the old digests, `X` lines included (each from its defining unit's dump, `target/ct-binary/ct-binary/dep/<crate>/`). Record both in this doc. This does not cover an `objdump` change: both conditions hash objdump's own text. Use step 7 for that.
 7. `objdump` only (the gate reports a new `objdump` line). Identical `.text` bytes are not enough: in a relocatable object every call and data reference is a zero displacement plus a relocation entry.
    1. Build the commit that last wrote the digests file (`git log -1 --format=%H -- docs/crypto-binary-digests.txt`) in a scratch worktree, with the same toolchain, as the Recipe builds it.
-   2. `cmp` each of its extracted `.rcgu.o` units against the same-named unit of the current build (`target/ct-binary/ct-binary/`). Whole objects, so the relocation tables are compared too.
-   3. If every unit is identical, the code is the code read: run `--update` with no read. Record in Gate records the new `objdump` line, the recipe's whole-dump md5 under the new objdump, and the commit compared against.
-   4. Otherwise, read per step 2 every symbol whose digest changed.
+   2. `cmp` each of its extracted `.rcgu.o` units against the same-named unit of the current build (`target/ct-binary/ct-binary/`). Whole objects, so the relocation tables are compared too. Do the same for the unit that defines each `X` line's symbol (today byteq's, `target/ct-binary/ct-binary/dep/byteq/`), against that crate's unit in the old build.
+   3. If every unit is identical, crypto's and the `X` lines' units alike, the code is the code read: run `--update` with no read. Record in Gate records the new `objdump` line, the recipe's whole-dump md5 under the new objdump, and the commit compared against.
+   4. Otherwise, read per step 2 every symbol whose digest changed, `X` lines included.
 
 ### Gate records
 
@@ -74,8 +84,199 @@
 - **2026-11-03, this commit on base cf48393, rustc 1.98.1, GNU objdump 2.46.1.** Dependent added: quic (Phase 3e Task 1, `quic::hp::hp_mask`), 1 `U` line (`U quic crypto::aes::aes128_encrypt_block`), no `D` line, digests unchanged. Protocol step 2: the line is `U`, a call (`nm -C libquic.rlib` shows no defined `crypto::` symbol, so nothing was inlined); no crypto symbol changed, so no symbol read is due.
 - **2026-11-03, this commit on base cf48393, rustc 1.98.1, GNU objdump 2.46.1.** Dependent extended: quic (Phase 3e Task 2, `quic::aead::{seal_packet, open_packet}`), 2 `U` lines (`U quic crypto::gcm::aes128_gcm_open`, `U quic crypto::gcm::aes128_gcm_seal`), no `D` line, digests unchanged. Protocol step 2: both lines are `U`, calls (`nm -C libquic.rlib` shows no defined `crypto::` symbol, so nothing was inlined); no crypto symbol changed, so no symbol read is due.
 - **2026-11-05, this commit on base bc037c9, rustc 1.98.1, GNU objdump 2.46.1.** Dependent added: quictls (Phase 4c Task 1, `quictls::keys::initial_keys`), 1 `U` line (`U quictls crypto::hkdf::hkdf_extract`), no `D` line, digests unchanged. Protocol step 2: the line is `U`, a call (the dependents' `D` check passes, so no `crypto::` symbol is defined in libquictls and nothing was inlined); no crypto symbol changed, so no symbol read is due.
+
+- **2026-11-16, phase 9b4 Task 7a on base c27e98f, rustc 1.98.1, GNU objdump 2.46.1. Units 2 -> 1, structural rule changed, every function re-read.**
+
+  What changed:
+
+  - Task 7a moved crypto's input-path buffers onto `byteq::capvec::CapVec` (owner decision 2026-11-16). Crypto now
+    depends on byteq.
+  - The dependency alone moved 12 digests (the crate hash in section-symbol relocations) and kept 2 units.
+  - The `gctr_append`, `aes128_gcm_seal` and `aes128_gcm_open` edits made rustc partition the crate into 1 codegen
+    unit. In that build the structural checks failed: `select_n` was inlined, and the signer had 3 direct `ct_mask`
+    calls where the audit read 8.
+  - Owner rule (2026-11-16):
+    - every fn the structural checks name carries `#[inline(never)]`. That added the attribute to `cond_sub`,
+      `select_n`, `rsa_pss_sha256_sign`, `p256_public_key`, `p256_ecdh` and `p256_ecdsa_sign`;
+      `scripts/ct-inline-lint.sh` checks it;
+    - the signer's row becomes "at least 8 calls to `select_n`" (superseded 2026-11-17: the 8 were in a dead clone, see the next record);
+    - `select_n` and `cond_sub` each keep exactly one `ct_mask` call.
+  - RCA: docs/rca/2026-11-16-ct-binary-codegen-units.md. With the attributes, the 1-unit build passes every structural
+    check unchanged in meaning.
+  - Per protocol step 2, every function of the new build is read below: 38 symbols, the whole signer included.
+
+  The symbol set:
+
+  - 6 symbols are now inlined and gone as separate symbols: `add_mod`, `sub_mod` and `limbs_from_be` (into
+    `point_add_ct`, `fe_from_be` and `scalar_in_range`), and `limbs_from_be_n`, `limbs_to_be_n` and `pow2_mod` (into
+    the signer).
+  - 4 are new: `push_der_uint_cap`, `serialize_ecdsa_der_cap`, `reduce_n` and `fe_from_be`.
+  - The 9 `alloc`/`vstd` instantiations are no longer in crypto's object. `Vec`'s growth path is a GOT call to
+    liballoc's `<RawVec<u8>>::grow_one`. CapVec's pushes are proved below capacity, so that call is unreachable, but it
+    is present in the code: each push compares length to capacity first, a public value.
+  - `<byteq::capvec::CapVec<u8>>::push_slice` is a GOT call into libbyteq: 14 GOT references (15 source calls; `pad_be`'s two merge into one; corrected from 13 on 2026-11-17), in seal, `hkdf_expand`,
+    `pad_be` and the signer. It was read from `target/ct-binary/release/libbyteq.rlib` (below). The gate did not hash
+    it then; it does since 2026-11-17 (`X` line).
+
+  Method:
+
+  - The digest dump (`target/ct-binary/ct-binary/`), split per function.
+  - For every function: the instruction count, every conditional jump with the instruction that last set flags
+    before it, every cmov and setcc, every indexed non-`lea` memory operand, and a scan for
+    div/idiv/bsf/bsr/tzcnt/lzcnt/popcnt/rep and register-indirect calls.
+  - The scan found none of those instructions. The 7 register-indirect calls are GOT-loaded `grow_one` and
+    `push_slice`.
+  - The rest of the `call *0x0(%rip)` sites are GOT calls to `panic_bounds_check`, `slice_index_fail`, `handle_error`,
+    `memset`, `memcpy`, `__rust_alloc`, `__rust_dealloc` and `__rust_no_alloc_shim_is_unstable_v2`.
+  - Read whole: the earlier tier-A functions (`encrypt_rk`, `expand_key`, `gctr_append`, `aes128_gcm_open`,
+    `mont_pow`, `scalar_mult_ct`, `load_be64`), the new symbols, `select_n`, `cond_sub`, `ct_mask`, `pad_be`,
+    `hkdf_expand`, `reduce_n`, `fe_from_be` and the signer. The rest were read at tier B: every jump with its flag
+    producer, every cmov, every indexed operand.
+  - `serialize_ecdsa_der_cap` and `push_der_uint_cap` are instruction-identical to `serialize_ecdsa_der` and
+    `push_der_uint`, up to symbol names and anon-data labels (`CapVec::push` compiles to `Vec::push`).
+
+  **Clean**: no branch, cmov selector or memory index on secret data, outside the `ct-declassify:` rows, which hold as
+  before.
+
+  | Function | Instr | Jcc | cmov | setcc | Read | Verdict and evidence |
+  |---|---|---|---|---|---|---|
+  | `aes::encrypt_rk` | 294 | 17 | 0 | 0 | whole | Clean. 16 block-length bounds (`cmp $k,%rcx`), 1 round counter (`cmp $0xa0,%r13`). MixColumns in SSE `pcmpgtb/pand/pxor`. The one indexed load `movdqu (%r14,%r13,1)` is the round-key offset |
+  | `aes::expand_key` | 217 | 18 | 1 | 0 | whole | Clean. 16 key-length bounds, word counter `cmp $0x2d,%r12`, `test $0x3` on the word index; `cmovne` picks the rcon update on the index. All indices are `%r12`, the counter |
+  | `aes::sbox_ct` | 775 | 0 | 7 | 0 | C | Clean. No table. 7 `cmovns` as in the 2026-11-02 read. No indexed operand |
+  | `aes::sub_bytes_exec`, `aes::aes128_encrypt_block` | 57, 23 | 0 | 0 | 0 | whole | Clean. Calls only |
+  | `gcm::gctr_append` | 208 | 17 | 1 | 0 | whole | Clean. 12 nonce bounds; `cmp %r15,%r12; jae` input length; `cmovae` min(16, rest); `cmp %r12,%r15`, `cmp %r13,%r14` counters. The inlined CapVec push is `cmp (%rbx),%r12; jne`, length vs capacity, then `call grow_one` (unreachable). The store index is the output length |
+  | `gcm::gcm_tag_exec` | 342 | 13 | 5 | 0 | B | Clean. 1 bit counter (`add $-1,%rcx; jb`), 12 nonce bounds. The GF multiply selects through `test $0x40,%cl; cmovne` (public round counter) and `cmove`/`cmovne` on the H and data bits, as in the 2026-11-02 read |
+  | `gcm::ghash_padded` | 435 | 27 | 13 | 0 | B | Clean. Jumps are data-length bounds (`cmp 0x8(%rsp),..`), block counters and the two bit loops. 13 cmovs in the same GF pattern; data loads at public offsets |
+  | `gcm::aes128_gcm_open` | 82 | 5 | 0 | 0 | whole | Clean. Length (`cmp $0x10`), the declassified tag compare `pcmpeqb; pmovmskb; xor $0xffff; je` (`aes128_gcm_open#1` holds), allocation, drop paths. The output buffer is exactly `ct.len() - 16` |
+  | `gcm::aes128_gcm_seal` | 73 | 3 | 0 | 0 | whole | Clean. `add $0x10; js` length overflow, allocation result, drop path. Allocates `pt.len() + 16`; the tag goes through `push_slice` |
+  | `hkdf::hkdf_expand` | 185 | 13 | 2 | 0 | whole | Clean. Length overflow and zero (`test %r9`), allocation results, `info.len() + 33` overflow, capacity compares, `cmp $0x1e` on the buffer length, block counter; `cmovb`/`cmovae` are min(32, rest). Every store index is a counter |
+  | `hkdf::hkdf_extract`, `hmac::hmac_sha256`, `sha256::sha256` | 6-10 | 0 | 0 | 0 | whole | Clean. Thin wrappers |
+  | `hmac::hmac_sha256_core` | 111 | 7 | 0 | 0 | B | Clean. Key length (`cmp $0x40,%rdx`, public by D7), pad counters; indices are counters |
+  | `sha256::sha256_cat` | 163 | 9 | 3 | 1 | B | Clean. Message length and padding (`cmp $0x40`, `cmp $0x38`); cmovs and setcc are min/max on lengths |
+  | `sha256::compress` | 284 | 9 | 9 | 0 | B | Clean. `cmp $0x40,%rax` schedule, `cmp $0x100,%rax` rounds, source-length bounds; cmovs clamp offsets to the length; the K table is read by the round counter |
+  | `mont::mont_mul` | 331 | 0 | 0 | 8 | B | Clean. Carries through `setb`; final subtraction mask `cmp; mov $1; sbb $0; lea -1; neg; and; and; or` kept |
+  | `mont::mont_pow` | 216 | 9 | 0 | 0 | whole | Clean. 8 tests on the public exponent byte (`test $0x40,%r13b` etc.), exponent index counter `cmp $0x20,%r12` |
+  | `mont::load_be64` | 73 | 8 | 0 | 0 | whole | Clean. Offset vs length bounds; loads at the offset |
+  | `p256::fe_from_be` (new, out of line) | 67 | 1 | 0 | 1 | whole | Clean. The one jump `test $0x1,%dl; jne` is the coordinate range on public peer bytes (`fe_from_be#1` holds) |
+  | `p256::point_add_ct` | 776 | 0 | 10 | 25 | B | Clean. No jump. `select4`, from the inlined `add_mod`/`sub_mod`, keeps `sbb/neg/and/or` masks. 10 `cmove`/`cmovne` select on the `or` of the infinity/zero flags; cmov is taken as data-independent, as in the 2026-11-02 read |
+  | `p256::scalar_mult_ct` | 103 | 3 | 0 | 1 | whole | Clean. `bt %r14,%r12; setb; neg; dec` then `pand/por` and `and/or`; jumps are the bit counter `add $0xff,%r14b; jb`, the byte counter `cmp $0x20` and the k-length bound |
+  | `p256::p256_public_key` | 277 | 1 | 0 | 0 | B | Clean. `call scalar_in_range; test %al,%al; je` (`#1`) |
+  | `p256::scalar_in_range` | 60 | 0 | 0 | 2 | whole | Clean. `setne`/`sete`/`and`, no jump (F1 stays closed) |
+  | `p256::p256_ecdh` | 308 | 10 | 0 | 8 | B | Clean. Range bit after `scalar_in_range` (`#1`); peer length `0x41` and tag 4; the two `fe_from_be` results (public peer); 4 on-curve limb compares (public peer, `sec1_decode_exec#1`); q.inf (`#2`) |
+  | `ecdsa::p256_ecdsa_sign` | 1062 | 29 | 2 | 1 | B | Clean. `#1` and `#2` after the two `scalar_in_range` calls; `#3`/`#4` are the `or` of r and of s, then `je`. The rest are HMAC pad counters (`cmp $0x1f`/`$0x40` on `%rax`) and copy loops on d's public length (`cmp $0x10,%r13`, `cmp $0x20,%r9`); cmovs clamp to d's length |
+  | `ecdsa::reduce_n` (new, out of line) | 46 | 0 | 0 | 0 | whole | Clean. `sbb/lea/neg/and/or` mask |
+  | `ecdsa::serialize_ecdsa_der`, `push_der_uint`, `serialize_ecdsa_der_cap`, `push_der_uint_cap` | 389, 80 each | 125, 10 | 1, 0 | 0 | whole (cap) | Not secret: the input is the public signature. Zero-strip compares (`cmpb $0,k(%rdi)`), sig-length bounds, the top-bit `js`, capacity compares |
+  | `bignum::mont_mul_n` | 130 | 11 | 2 | 2 | B | Clean. Counters and `nl` bounds; carries through `setb`/`adc`; cmovs clamp `nl` |
+  | `bignum::pad_be` | 77 | 6 | 0 | 0 | whole | Clean. Lengths, allocation, the zero-push loop with its capacity compare, then `push_slice` |
+  | `bignum::ct_mask` | 3 | 0 | 0 | 0 | whole | `mov/neg/ret` |
+  | `bignum::cond_sub` | 120 | 8 | 2 | 1 | whole | Clean. Borrow `cmp %r13,(%r14,%rbx,8); sbb; inc; xor; call ct_mask`, no jump; the copy is `pand/por` and `and/or`; jumps and cmovs are on `nl` |
+  | `bignum::select_n` | 77 | 5 | 2 | 0 | whole | Clean. `call ct_mask` on b, then the same masked copy; jumps and cmovs are on `nl` |
+  | `rsa::rsa_pss_sha256_sign` | 1530 | 127 | 20 | 9 | whole | Clean (below) |
+
+  The signer, read whole:
+
+  - It opens with `modulus_bits` over public n: 18 cmovs on n's bits.
+  - EMSA-PSS:
+    - mp is 72 octets: `push_slice` of mHash and the salt;
+    - db is `emLen - 33` octets: the PS zero loop and `0x01`, with capacity compares, then `push_slice` of the salt;
+    - MGF1: `blocks * 32` plus a 36-octet input per block, the 4 counter octets pushed with capacity compares, then
+      `push_slice` and the `len` result;
+    - the masked xor loop bounds on lengths;
+    - the top-bit clear `shl %cl; shr %cl`, with `%cl` from the public bit length;
+    - `push_slice` of H, then `0xbc`.
+  - `pad_be` three times; `load_be64` loops on the offset; `neg_inv64` as an `imul` chain with no jump.
+  - `pow2_mod`: a counted add/adc loop, then `cond_sub`.
+  - The exponent loop:
+    - the byte of d is loaded at the public counter;
+    - `bt %rax,%rcx; setb %dl` takes the bit;
+    - two inlined Montgomery products (carries `setb`/`adc`, loops on `nl`, `cmp $0xc8,%rbx` a public bound), each
+      ending in `call cond_sub`;
+    - the bit goes only into `call select_n`;
+    - an LLVM clone for `nl == 0`, dead under `rsasp1`'s `k >= 256`, unrolls the 8 bits as `shr $k; and $1; call
+      select_n`. These are the 8 `select_n` sites the structural row counts; the live loop holds 1 more.
+  - No jump reads the bit.
+  - `limbs_to_be_n` inlined: a zero fill with capacity compares, then byte stores at public indices with bounds checks.
+    The `k`-octet result goes through `push_slice`.
+  - The tail is panic, `handle_error` and unwind-dealloc stubs.
+  - The 2 cmovs besides `modulus_bits`' are `nl` clamps (`cmp $0x41`).
+  - 9 setcc: carries and the bit.
+  - Shared with the 2026-11-02 read's jump classes: `nl` and 0x40 bounds, counters, lengths, allocation, capacity,
+    drop paths.
+
+  `<byteq::capvec::CapVec<u8>>::push_slice`, read whole from libbyteq (not hashed by this gate):
+
+  - `test %rdx,%rdx; je` (empty slice);
+  - a loop over the slice length (`inc %r13; cmp %r13,%rbx; je`);
+  - `movzbl (%r14,%r13,1)` loads at the counter;
+  - `cmp (%r15),%r12; jne` compares length to capacity, then `call grow_one` (unreachable by CapVec's proof);
+  - the store at the length.
+  - **Clean.**
+
+  Dependents' `U` block: unchanged in meaning. tls still calls `serialize_ecdsa_der`, which keeps its exec code. The
+  new `ecdsa_der_len` has no out-of-line symbol: no crypto code calls it, and rustc emits a small `pub fn` only where it
+  is used. A future tls caller that inlines it shows as a `D crypto::` line, and the gate fails on that.
+
+- **2026-11-17, phase 9b4 Task 7a fix round 1 on 736a316, rustc 1.98.1, GNU objdump 2.46.1. RSA exponent rule r2,
+  cross-crate callees hashed.**
+
+  What changed:
+
+  - The 2026-11-16 signer row ("at least 8 calls to `select_n`") counted the 8 calls in LLVM's dead `nl == 0` clone;
+    the live loop called `select_n` once per bit (review I1). Owner rule 2026-11-16 r2: `#[inline(never)]` on
+    `crypto::rsa::pow_step_ct` and `crypto::bignum::mont_mul_n`, and the structural rules in
+    `scripts/ct-structure.sh` (Gate, "What it checks"): `eq` call counts, `straight`, `callers` and `nojcc-between`.
+    RCA follow-up in docs/rca/2026-11-16-ct-binary-codegen-units.md.
+  - `X` and `I` lines (review I2): `<byteq::capvec::CapVec<u8>>::push_slice` is hashed from libbyteq's unit, and
+    crypto's 12 imports are listed.
+  - Digest diff: `rsa_pss_sha256_sign` changed and `pow_step_ct` is new (39 functions). The other 37 digests are
+    unchanged, `mont_mul_n`, `select_n`, `cond_sub` and `ct_mask` included: `mont_mul_n` already had an out-of-line
+    copy, now its only form. The `U` block is unchanged. Of the timed targets only the signer moved.
+
+  Method as on 2026-11-16, on the gate's split dump. Instruction counts are non-relocation lines.
+
+  | Function | Instr | Jcc | cmov | setcc | Read | Verdict and evidence |
+  |---|---|---|---|---|---|---|
+  | `rsa::pow_step_ct` (new) | 41 | 0 | 0 | 0 | whole | Clean. Saves registers, `call mont_mul_n` (s = r·r), `call mont_mul_n` (t = s·x), `call select_n` (bit, t, s), returns. No indexed operand, no indirect call. `straight` holds |
+  | `bignum::mont_mul_n` | 130 | 11 | 2 | 2 | whole | Clean. Jumps: `test %rbx,%rbx; je` (nl == 0), `cmp $0x40` and `cmp $0x42` index bounds to `panic_bounds_check`, the inner loops `cmp %rdi,%rbx` on nl, the 4-way limb shift `cmp $0x4,%rbx; jae` and its counters, the outer loop `cmp %rbx,%r10`. `cmovb` is min(nl, 0x41), `cmovne` the unroll remainder on nl; `setb`/`adc` are carries; `mulq` on limbs; every index is a counter or nl. Ends in `call cond_sub`. Digest unchanged since the 2026-11-16 tier-B read; read whole now as the exponent step's multiply |
+  | `rsa::rsa_pss_sha256_sign` | 1198 | 96 | 18 | 4 | whole | Clean (below) |
+  | `<byteq::capvec::CapVec<u8>>::push_slice` (`X` line) | 37 | 3 | 0 | 0 | whole | Clean. The same text as the 2026-11-16 read: empty-slice test, the loop on the slice length, the load at the counter, the length-versus-capacity compare before the GOT call to `grow_one`, the store at the length |
+
+  The signer, read whole:
+
+  - `modulus_bits` over public n: the 18 cmovs, on n's bits (`test $k,%dil`) and its length; the loop on the counter.
+  - EMSA-PSS as on 2026-11-16: allocations of 72, `emLen - 33`, `blocks * 32`, 36 and `emLen` octets; `push_slice`;
+    stores at the length behind length-versus-capacity compares; the masked xor loop on lengths; the top-bit clear
+    `shl %cl; shr %cl` with `%cl` from the public bit length; `0xbc`.
+  - `pad_be` three times; the `load_be64` limb loops on public lengths; `neg_inv64` as an `imul` chain with no jump;
+    `call mont_mul_n` into Montgomery form; `pow2_mod` as an add/adc loop counted from nl with `cmp $0x40` bounds, its
+    4 `setb` carries, then `call cond_sub`; two more `call mont_mul_n`.
+  - The exponent loop:
+    - the outer loop on the public byte counter (`cmp %rcx,%rbx; je` the bound to the panic path, `cmp %rcx,%r14; jne`
+      the loop);
+    - the byte of d loaded once at the counter, `movzbl (%rax,%rcx,1)`;
+    - then 8 blocks, each `shr $k; and $1` (the first `shr $7`), `call pow_step_ct`, and a 512-octet `memcpy` of the
+      result back into r through a GOT-loaded register (`call *%rax`, then `call *%r13`);
+    - no jump of any kind between the first and the last `call pow_step_ct` (`nojcc-between`). The `nl == 0` clone is
+      gone. The bit reaches only `pow_step_ct`'s `bit` argument.
+  - `call mont_mul_n` out of Montgomery form; `limbs_to_be_n` inlined: a zero fill with capacity compares, byte stores
+    at public indices behind 8 bounds checks, the `k`-octet result through `push_slice`.
+  - The tail: drop paths (`test` of a capacity, `je`), panics, `handle_error` and unwind stubs.
+  - Every one of the 96 conditional jumps compares a counter, a length, nl, a constant bound, a capacity or an
+    allocation result. None reads d.
+  - Register-indirect calls: 13 in the signer, 8 GOT-loaded `memcpy` (the copy after each step) and 5 GOT-loaded
+    `grow_one` (`call *%r13` in the PS loop, `call *%rbx` for MGF1's 4 counter octets). Crypto-wide there are 15: the
+    other two are `pad_be`'s `grow_one` and `hkdf_expand`'s `push_slice`. The 2026-11-16 record named only `grow_one`
+    and `push_slice`.
+
+  Structural rules on this build: all pass. `select_n`'s only caller is `pow_step_ct`; `ct_mask`'s callers are
+  `cond_sub` and `select_n`; `scalar_in_range`'s are the three P-256 entry points. The demos are in
+  `scripts/gate-demos.sh` (`ct-structure`, the `X` line under `ct-binary`, `pow_step_ct` under `ct-inline-lint`).
+
+  **Clean.** Timing: the signer is a timed target, so the RSA timing test was re-run (Timing records, 2026-11-17).
+
 - **2026-11-23, this commit on base 95358d5, rustc 1.98.1, GNU objdump 2.46.1-1.fc44.** Scaffold Task 4 Step 0: the RFC 6979 §3.2 step h retry in `p256_ecdsa_sign` is bounded by `ECDSA_SIGN_MAX_ATTEMPTS` = 32 (an exec `u32` counter; None after 32 failed attempts), and crypto lost its `global size_of usize == 8` (proof-only elsewhere: `MAX_INPUT_LEN` and `GCM_MAX_PT_LEN` became `u64` spec bounds, new `requires` on `aes128_gcm_seal` and `hkdf_expand`, no exec change). Only `p256_ecdsa_sign`'s digest changed; units 2, `U` block and the other 48 digests unchanged. Whole read of `p256_ecdsa_sign` (it calls `scalar_in_range`), diffed against the same symbol built from 95358d5 (`cargo build --release -p crypto`, 2 units; normalised by the gate's rules it hashes to the old pin `4d8fa835…`, so the diff is against the code that was read and gated): 1200 -> 1206 instructions, 29 -> 30 conditional jumps, 2 `cmov`, 2 `setb` (the `+ n` carries of `reduce_n`/`ecdsa_s_exec`, as before). The jump and flag-producer sequence is the old one plus one: `xor %ebx,%ebx` before the loop, then at the retry entry (0x820 after r = 0 or s = 0, which reloads `%rbx` from its stack slot; 0x830 after k out of range) `inc %ebx; cmp $0x20,%ebx; je 14ea`, and 0x14ea stores the None tag. `%ebx` counts failed attempts only, so this jump reveals the loop count, already public through rows `p256_ecdsa_sign#2`-`#4`. The other 29 are those read before: `test %al,%al; je` after each `scalar_in_range` call (`#1` at the top, `#2` in the loop), the `or` chains of r and s with `je` (`#3`, `#4`; the r chain now ends in `%rax` where it ended in `%r12`), the HMAC pad counters (`cmp $0x40`, `cmp $0x1f`) and the 32-byte copy and msg-length bounds. Indexed operands are the old set (loop counters on stack buffers and the 32-byte copies); `scalar_in_range` is still two `R_X86_64_PLT32` calls. The removed `movb $0x0,0x0(%rbp); jmp` was the old early-None store, now shared at 0x14f2. **Clean.** Timing: not re-run (sanity measurement only, step 4a).
 - **2026-11-23, scaffold Task 4 Step 0 fix round 1, rustc 1.98.1, GNU objdump 2.46.1-1.fc44.** `ECDSA_SIGN_MAX_ATTEMPTS` lowered from 32 to 4 (the controller's ruling: about 2^-128 per signature, worst case 4 scalar multiplications). Only `p256_ecdsa_sign`'s digest changed (aa6155a1… -> 7f62666d…); the proof-only splits of `expand_key` and `limbs_to_be_n` in the same round left their digests unchanged. Read: the gate's normalised text of the symbol, diffed against the gate's own normalised text of the pinned version (aa6155a1…, saved from the previous gate run): 1265 lines each, one line differs, `cmp $0x20,%ebx` -> `cmp $0x4,%ebx`, the attempt counter's bound before `je` to the None store. Jumps, indexed operands and the two `scalar_in_range` calls are unchanged. **Clean.** Timing: not re-run (sanity measurement only, step 4a).
+- **2026-11-23, sc-fd5's merge of phase-9b4 at fffae7b (this commit), rustc 1.98.1, GNU objdump 2.46.1-1.fc44.** phase-sc (2 units, the bounded RFC 6979 retry above) meets phase-9b4 (1 unit since 2026-11-16, its CapVec buffers and `#[inline(never)]` attributes). Baseline: 9b4's digests file, the last read of the 1-unit build (fffae7b rebuilt by the Recipe in a scratch copy reproduces its pin `ac0483cb…` for the signer). Against it only `p256_ecdsa_sign` changed (ac0483cb… -> 2e03b62e…); units 1, the `objdump` line, the other 38 digests, the `X` line (byteq's `push_slice`), the `I` lines and the `U` block are unchanged, and every structural check passes. Whole read of the symbol (it calls `scalar_in_range`), diffed against 9b4's normalised text: 1108 -> 1116 lines. With stack offsets and jump targets canonicalised, the conditional jumps are 9b4's 29 plus one, `cmp $0x4,%ebx; je` to the None store (`movb $0x0,(%rax)` through the saved return pointer, then the epilogue); `%ebx` is zeroed by `xor %ebx,%ebx` before the loop, spilled across the attempt and incremented (`inc %ebx`) at the retry entry, so it counts failed attempts only and the jump reveals the loop count, already public through rows `p256_ecdsa_sign#2`-`#4`. The 3 cmov/setcc, the 35 calls (`scalar_in_range` still two `R_X86_64_PLT32` calls) and every indexed operand are 9b4's; the rest is register allocation and stack layout. The same delta as phase-sc's own two records above, now on the 1-unit build. **Clean.** Timing: not re-run (sanity measurement only, step 4a).
 
 ## Timing tests (Phase 7a)
 
@@ -141,6 +342,50 @@ Each run fails unless `/proc/self/status`'s `Cpus_allowed_list` is a single CPU.
   | `rsa_pss_sha256_sign` 2048 | 10600 / 10071 | 1.83 | 20404680.7 / 20390815.2 | 75566.3 | 66.3 s | 1 | 3.36 -> 3.54 |
 
   10 SE as a fraction of the call: AES 0.05%, GHASH 0.05%, tag compare 0.05%, ECDSA 0.05%, ECDH 0.06%, RSA 0.37%. In absolute terms that is about 6 ns, 85 ns, 10 ns, 2.4 µs, 3.1 µs and 23 µs. The P-256 calls take about 5 ms each here, as long as an RSA signature. They ran at the brief's 10^6 anyway: about 90 min each.
+
+- **2026-11-16, phase 9b4 Task 7a (b567684), rustc 1.98.1, Intel Core Ultra 7 258V.**
+
+  - Why it ran: every timed target's digest changed in the 1-unit re-pin (Gate records, 2026-11-16), so update protocol
+    step 4a applies.
+  - The timed `libcrypto` rlib is byte-identical to the gate's (`cmp`).
+  - Setup: three `taskset -c` processes on P-cores 1, 2 and 3. Core 1 ran AES, GHASH, the tag compare and RSA in
+    sequence; cores 2 and 3 ran ECDSA and ECDH.
+  - Other jobs ran at the same time (Verus in other worktrees, this task's ct-check and gate-demos), so the 1-minute
+    load was 5.8-15.1. The 10 SE floors are therefore wider than on 2026-11-03: RSA's is about 12x wider, the others
+    3-9x.
+  - The noise is symmetric: the classes interleave per call. It widens the floor and adds no bias.
+  - **All pass.**
+
+  | Target | n measured / kept | \|t\| | Mean fixed / random (ticks) | 10 SE (ticks) | Wall | CPU | Load |
+  |---|---|---|---|---|---|---|---|
+  | control, before each target | 1052700 / 1007286-1031840 | 276.41-315.58 | 70.2-87.6 / 64.1-79.3 | 0.2 | 0.1 s | 1, 2, 3 | 5.79-13.85 |
+  | `aes128_encrypt_block` | 1052700 / 1001609 | 1.00 | 41583.9 / 41582.5 | 14.0 | 13.5 s | 1 | 5.79 -> 6.33 |
+  | GHASH via `aes128_gcm_seal` | 1052700 / 1000076 | 1.21 | 784083.8 / 784367.3 | 2334.1 | 262.7 s | 1 | 6.33 -> 13.44 |
+  | tag compare via `aes128_gcm_open` | 1052700 / 1000416 | 0.10 | 102590.5 / 102587.8 | 283.3 | 38.3 s | 1 | 13.44 -> 15.06 |
+  | (probe: + planted early exit) | 1052700 / 1000479 | 1.50 | 94745.4 / 94785.2 | 264.5 | 33.3 s | 1 | 15.06 -> 13.85 |
+  | `p256_ecdsa_sign` | 1052700 / 1000067 | 0.01 | 20544515.5 / 20544596.4 | 72100.7 | 6780.3 s | 2 | 5.79 -> 6.07 |
+  | `p256_ecdh` | 1052700 / 1000066 | 0.88 | 20492531.0 / 20499014.1 | 73440.3 | 6807.8 s | 3 | 5.79 -> 8.26 |
+  | `rsa_pss_sha256_sign` 2048 | 10600 / 10071 | 0.59 | 29066795.5 / 29014675.0 | 882506.5 | 96.6 s | 1 | 13.85 -> 10.59 |
+
+  10 SE at about 3.3 GHz is about 4 ns (AES), 0.7 µs (GHASH), 86 ns (tag compare), 22 µs (ECDSA), 22 µs (ECDH) and
+  270 µs (RSA). A quiet-machine rerun would restore the 2026-11-03 floors.
+
+- **2026-11-17, phase 9b4 Task 7a fix round 1 (the tree of this commit), rustc 1.98.1, Intel Core Ultra 7 258V.**
+
+  - Why it ran: the signer's digest changed in the RSA exponent rule r2 re-pin (Gate records, 2026-11-17), so update
+    protocol step 4a applies. No other timed target's digest moved, so only RSA ran.
+  - The timed `libcrypto` rlib is byte-identical to the gate's (`cmp` of `target/release/deps/libcrypto-*.rlib`, the
+    only one, against `target/ct-binary/release/libcrypto.rlib`).
+  - Setup: `taskset -c 1`, `--exact rsa_pss_sha256_sign_d`. Other jobs from other worktrees were running; none of this
+    task's.
+  - **Pass.**
+
+  | Target | n measured / kept | \|t\| | Mean fixed / random (ticks) | 10 SE (ticks) | Wall | CPU | Load |
+  |---|---|---|---|---|---|---|---|
+  | control, before the target | 1052700 / 1016501 | 291.79 | 68.8 / 62.5 | 0.2 | 0.1 s | 1 | 8.12 |
+  | `rsa_pss_sha256_sign` 2048 | 10600 / 10071 | 0.18 | 21808121.3 / 21805536.8 | 146064.7 | 73.1 s | 1 | 8.12 -> 10.37 |
+
+  10 SE is about 44 µs at about 3.3 GHz: 6x tighter than the 2026-11-16 run and about 2x the 2026-11-03 floor.
 
 ## RSA object read (Phase 5e, source ccd5a8f)
 

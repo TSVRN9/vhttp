@@ -1,0 +1,2 @@
+# The fixture's wrappers: `CLASS PATH`, PATH the instance's def path with its declared generics.
+GROW fx_lib::CapVec::<T>::push
