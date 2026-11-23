@@ -16,7 +16,7 @@ pub open spec fn local(pl: Place, x: usize) -> bool { pl.local == x && pl.proj@.
 
 pub open spec fn slot0() -> Loc { Loc { root: Root::Slot(0), path: seq![] } }
 
-pub open spec fn fr1(v: Val) -> Frame { Frame { locals: seq![v], slots: seq![] } }
+pub open spec fn fr1(v: Val) -> Frame { mk_frame(seq![v], seq![]) }
 
 /// `_0 = const n_u8; return`
 pub open spec fn ret_const(blk: Block, n: u128) -> bool {
@@ -121,8 +121,8 @@ pub proof fn sanity_index_emits_idx(p: Program)
         p.fns@[0].blocks@[0].term == Term::Return,
     ensures ({
         let a = Val::Arr(seq![Val::Int(10), Val::Int(20), Val::Int(30)]);
-        run_fn(p, 0, Frame { locals: seq![Val::Unit, a, Val::Int(1)], slots: seq![] }, 1)
-            == Some((Frame { locals: seq![Val::Int(20), a, Val::Int(1)], slots: seq![] }, seq![Event::Idx(1)], 2nat))
+        run_fn(p, 0, mk_frame(seq![Val::Unit, a, Val::Int(1)], seq![]), 1)
+            == Some((mk_frame(seq![Val::Int(20), a, Val::Int(1)], seq![]), seq![Event::Idx(1)], 2nat))
     }),
 {
     hide(run_from);
@@ -132,8 +132,8 @@ pub proof fn sanity_index_emits_idx(p: Program)
     hide(call_leave);
     let e = Seq::<Event>::empty();
     let a = Val::Arr(seq![Val::Int(10), Val::Int(20), Val::Int(30)]);
-    let fr = Frame { locals: seq![Val::Unit, a, Val::Int(1)], slots: seq![] };
-    let f1 = Frame { locals: seq![Val::Int(20), a, Val::Int(1)], slots: seq![] };
+    let fr = mk_frame(seq![Val::Unit, a, Val::Int(1)], seq![]);
+    let f1 = mk_frame(seq![Val::Int(20), a, Val::Int(1)], seq![]);
     let ss = p.fns@[0].blocks@[0].stmts@;
     assert(exec_stmts(ss, 0, fr) == (f1, seq![Event::Idx(1)])) by {
         reveal_with_fuel(exec_stmts, 2);
@@ -164,7 +164,7 @@ pub open spec fn bin_prog(p: Program, op: BinOp) -> bool {
     &&& p.fns@[0].blocks@[0].term == Term::Return
 }
 
-pub open spec fn fr3(a: Val, b: Val, c: Val) -> Frame { Frame { locals: seq![a, b, c], slots: seq![] } }
+pub open spec fn fr3(a: Val, b: Val, c: Val) -> Frame { mk_frame(seq![a, b, c], seq![]) }
 
 /// `_0 = _1 / _2` with 7 and 2 emits `DivOps(7, 2)`; the quotient stays symbolic.
 pub proof fn sanity_div_emits_operands(p: Program)
@@ -248,9 +248,9 @@ pub proof fn sanity_steps_count(p: Program)
     assert(run_from(p, 0, 0, fr1(Val::Unit), 2) == Some((fr1(Val::Int(3)), e, 5nat))) by { reveal(run_from); }
 }
 
-pub open spec fn fr4(a: Val, b: Val, c: Val) -> Frame { Frame { locals: seq![a, b, c, Val::Unit], slots: seq![] } }
+pub open spec fn fr4(a: Val, b: Val, c: Val) -> Frame { mk_frame(seq![a, b, c, Val::Unit], seq![]) }
 
-pub open spec fn wb_cf(x: u128) -> Frame { Frame { locals: seq![Val::Unit, Val::Mut(slot0())], slots: seq![Val::Int(x)] } }
+pub open spec fn wb_cf(x: u128) -> Frame { mk_frame(seq![Val::Unit, Val::Mut(slot0())], seq![Val::Int(x)]) }
 
 /// `_2 = &mut _1`
 proof fn wb_refmut(st: Stmt)
@@ -523,7 +523,7 @@ pub open spec fn intr_prog(p: Program, k: Intrinsic) -> bool {
 
 pub open spec fn intr_args(p: Program) -> Seq<Operand> { p.fns@[0].blocks@[0].term->Call_1@ }
 
-pub open spec fn fr2(a: Val, b: Val, slots: Seq<Val>) -> Frame { Frame { locals: seq![a, b], slots } }
+pub open spec fn fr2(a: Val, b: Val, slots: Seq<Val>) -> Frame { mk_frame(seq![a, b], slots) }
 
 /// `run_fn` of an `intr_prog` whose intrinsic step gives `(f2, ev, 0)`: both blocks are statement-free.
 proof fn intr_run(p: Program, k: Intrinsic, fr: Frame, f2: Frame, ev: Seq<Event>)
@@ -770,7 +770,7 @@ proof fn idx_read(fr: Frame, pl: Place, x: usize, y: usize, s: Seq<Val>, i: u128
 
 pub open spec fn arr_10_20_30() -> Val { Val::Arr(seq![Val::Int(10), Val::Int(20), Val::Int(30)]) }
 
-pub open spec fn callee_fr() -> Frame { Frame { locals: seq![Val::Unit, Val::Int(20)], slots: seq![Val::Unit] } }
+pub open spec fn callee_fr() -> Frame { mk_frame(seq![Val::Unit, Val::Int(20)], seq![Val::Unit]) }
 
 /// Caller: `_3 = f1(_1[_2]) -> bb1`, `bb1: return`, with `_1 = [10, 20, 30]`, `_2 = 1`.
 /// Callee: `assert(const 1_bool == true) -> bb1`, `bb1: return`. The caller's trace is the
@@ -837,8 +837,7 @@ pub proof fn sanity_call_trace_includes_callee(p: Program)
 }
 
 pub open spec fn set_fr(x: Val) -> Frame {
-    Frame { locals: seq![Val::Unit, Val::Mut(slot0()), Val::Arr(seq![Val::Int(1), Val::Int(7)]), Val::Int(0)],
-        slots: seq![Val::Arr(seq![Val::Int(5), x])] }
+    mk_frame(seq![Val::Unit, Val::Mut(slot0()), Val::Arr(seq![Val::Int(1), Val::Int(7)]), Val::Int(0)], seq![Val::Arr(seq![Val::Int(5), x])])
 }
 
 /// The arg values, arg events, target write and dst write of `sanity_vec_set_events`.
@@ -1064,8 +1063,7 @@ pub proof fn sanity_wrapping_events(p: Program)
 }
 
 pub open spec fn ext_fr(v: Seq<Val>) -> Frame {
-    Frame { locals: seq![Val::Unit, Val::Mut(slot0()), Val::Shr(Box::new(Val::Arr(seq![Val::Int(3), Val::Int(4)])))],
-        slots: seq![Val::Arr(v)] }
+    mk_frame(seq![Val::Unit, Val::Mut(slot0()), Val::Shr(Box::new(Val::Arr(seq![Val::Int(3), Val::Int(4)])))], seq![Val::Arr(v)])
 }
 
 /// The arg values and events, the append and the dst write of `sanity_extend_cost`.
@@ -1153,7 +1151,7 @@ pub proof fn sanity_entry_mut_param(p: Program)
         p.fns@[0].locals@ == seq![Ty::Unit, Ty::Mut(Box::new(Ty::Int(IntTy::U8)))],
     ensures
         init_entry(p, 0, seq![Val::Int(5)], seq![Val::Int(6)])
-            == (Frame { locals: seq![Val::Unit, Val::Mut(slot0())], slots: seq![Val::Int(6)] }),
+            == (mk_frame(seq![Val::Unit, Val::Mut(slot0())], seq![Val::Int(6)])),
 {
     assert(init_entry(p, 0, seq![Val::Int(5)], seq![Val::Int(6)]).locals =~= seq![Val::Unit, Val::Mut(slot0())]);
 }

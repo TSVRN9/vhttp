@@ -260,10 +260,7 @@ proof fn lemma_row_vec(m: MirCrate, f: StdFn, dty: Option<Ty>, vs: Seq<Val>, fr:
             let w = Val::Arr(xs.update(i as int, vs[2]));
             lemma_store(fr, fc, l, w);
             let l2 = Loc { root: l.root, path: l.path.push(PE::Index(i as nat)) };
-            match l.root {
-                Root::Local(n) => lemma_write_at_snoc(fc.locals[n as int], l.path, PE::Index(i as nat), vs[2]),
-                Root::Slot(n) => lemma_write_at_snoc(fc.slots[n as int], l.path, PE::Index(i as nat), vs[2]),
-            }
+            lemma_write_at_snoc(ctcore::sem::root_cell(fc, l.root), l.path, PE::Index(i as nat), vs[2]);
             assert(ctcore::sem::write_loc(fc, l2, vs[2]) == ctcore::sem::write_loc(fc, l, w));
         },
     }

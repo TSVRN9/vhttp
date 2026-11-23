@@ -117,6 +117,49 @@ pub open spec fn crel(l: FnLab, c1: Cur, c2: Cur, s: bool) -> bool {
     }
 }
 
+/// Agreeing frames agree on the cell a root names.
+pub proof fn lemma_agree_cell(p: Program, ls: Seq<FnLab>, f: nat, fr1: Frame, fr2: Frame, r: Root)
+    requires agree(p, ls, f, fr1, fr2),
+    ensures val_rel(root_lab(ls[f as int], r), root_cell(fr1, r), root_cell(fr2, r)),
+{
+    let s = root_lab(ls[f as int], r);
+    match r {
+        Root::Local(i) => if i < fr1.locals.len() { assert(val_rel(s, fr1.locals[i as int], fr2.locals[i as int])); },
+        Root::Slot(j) => if j < fr1.slots.len() { assert(val_rel(s, fr1.slots[j as int], fr2.slots[j as int])); },
+    }
+}
+
+/// Replacing the cell a root names by values related at the root's label keeps `agree`.
+pub proof fn lemma_agree_put(p: Program, ls: Seq<FnLab>, f: nat, fr1: Frame, fr2: Frame, r: Root, v1: Val, v2: Val)
+    requires agree(p, ls, f, fr1, fr2), val_rel(root_lab(ls[f as int], r), v1, v2),
+    ensures agree(p, ls, f, root_put(fr1, r, v1), root_put(fr2, r, v2)),
+{
+    let lb = ls[f as int];
+    let (g1, g2) = (root_put(fr1, r, v1), root_put(fr2, r, v2));
+    match r {
+        Root::Local(i) => if i < fr1.locals.len() {
+            assert forall|x: int| 0 <= x < g1.locals.len() implies
+                val_rel(lab(lb, x as nat), #[trigger] g1.locals[x], g2.locals[x]) by {
+                if x != i as int { assert(val_rel(lab(lb, x as nat), fr1.locals[x], fr2.locals[x])); }
+            }
+            assert forall|j: int| 0 <= j < g1.slots.len() implies
+                val_rel(slot_lab(lb, j as nat), #[trigger] g1.slots[j], g2.slots[j]) by {
+                assert(val_rel(slot_lab(lb, j as nat), fr1.slots[j], fr2.slots[j]));
+            }
+        },
+        Root::Slot(i) => if i < fr1.slots.len() {
+            assert forall|j: int| 0 <= j < g1.slots.len() implies
+                val_rel(slot_lab(lb, j as nat), #[trigger] g1.slots[j], g2.slots[j]) by {
+                if j != i as int { assert(val_rel(slot_lab(lb, j as nat), fr1.slots[j], fr2.slots[j])); }
+            }
+            assert forall|x: int| 0 <= x < g1.locals.len() implies
+                val_rel(lab(lb, x as nat), #[trigger] g1.locals[x], g2.locals[x]) by {
+                assert(val_rel(lab(lb, x as nat), fr1.locals[x], fr2.locals[x]));
+            }
+        },
+    }
+}
+
 pub proof fn lemma_read_loc_agree(p: Program, ls: Seq<FnLab>, f: nat, fr1: Frame, fr2: Frame, loc: Loc)
     requires agree(p, ls, f, fr1, fr2),
     ensures
@@ -124,34 +167,35 @@ pub proof fn lemma_read_loc_agree(p: Program, ls: Seq<FnLab>, f: nat, fr1: Frame
         shape_eq(read_loc(fr1, loc), read_loc(fr2, loc)),
 {
     let s = root_lab(ls[f as int], loc.root);
-    let (v1, v2) = match loc.root {
-        Root::Local(i) => (nth(fr1.locals, i), nth(fr2.locals, i)),
-        Root::Slot(j) => (nth(fr1.slots, j), nth(fr2.slots, j)),
-    };
-    match loc.root {
-        Root::Local(i) => if i < fr1.locals.len() { assert(val_rel(s, fr1.locals[i as int], fr2.locals[i as int])); },
-        Root::Slot(j) => if j < fr1.slots.len() { assert(val_rel(s, fr1.slots[j as int], fr2.slots[j as int])); },
-    }
+    let (v1, v2) = (root_cell(fr1, loc.root), root_cell(fr2, loc.root));
+    lemma_agree_cell(p, ls, f, fr1, fr2, loc.root);
     assert(val_rel(s, v1, v2));
     if s { lemma_read_at_shape(v1, v2, loc.path); } else { lemma_shape_refl(read_loc(fr1, loc)); }
+}
+
+/// Under `plc`, a root's cell holds a `Mut` only when the root is a local, and a cell without one holds no `Mut` inside.
+pub proof fn lemma_plc_cell(p: Program, ls: Seq<FnLab>, f: nat, fr: Frame, r: Root)
+    requires plc(p, ls, f, fr),
+    ensures
+        !(root_cell(fr, r) is Mut) ==> no_mut(root_cell(fr, r)),
+        root_cell(fr, r) is Mut ==> (root_local(r) matches Some(x) && x < fr.locals.len() && root_cell(fr, r) == fr.locals[x as int]),
+{
+    match r {
+        Root::Local(i) => if i < fr.locals.len() { assert(no_mut(fr.locals[i as int]) || fr.locals[i as int] is Mut); },
+        Root::Slot(j) => if j < fr.slots.len() { assert(no_mut(fr.slots[j as int])); },
+    }
 }
 
 /// Under `plc`, a location reads a `Mut` only when it is an empty-path local holding it.
 pub proof fn lemma_read_loc_mut(p: Program, ls: Seq<FnLab>, f: nat, fr: Frame, loc: Loc)
     requires plc(p, ls, f, fr),
     ensures
-        no_mut(read_loc(fr, loc)) || (loc.path.len() == 0 && (loc.root matches Root::Local(x)
+        no_mut(read_loc(fr, loc)) || (loc.path.len() == 0 && (root_local(loc.root) matches Some(x)
             && x < fr.locals.len() && read_loc(fr, loc) == fr.locals[x as int] && fr.locals[x as int] is Mut)),
 {
-    let v = match loc.root {
-        Root::Local(i) => nth(fr.locals, i),
-        Root::Slot(j) => nth(fr.slots, j),
-    };
+    let v = root_cell(fr, loc.root);
+    lemma_plc_cell(p, ls, f, fr, loc.root);
     if !(v is Mut) {
-        match loc.root {
-            Root::Local(i) => if i < fr.locals.len() { assert(no_mut(fr.locals[i as int])); },
-            Root::Slot(j) => if j < fr.slots.len() { assert(no_mut(fr.slots[j as int])); },
-        }
         lemma_read_at_no_mut(v, loc.path);
     } else if loc.path.len() > 0 {
         lemma_read_at_no_mut(Val::Unit, loc.path.drop_first());
@@ -174,7 +218,7 @@ pub proof fn lemma_step_agree(p: Program, ls: Seq<FnLab>, f: nat, fr1: Frame, fr
                 let v1 = read_loc(fr1, a);
                 if v1 is Mut {
                     lemma_read_loc_mut(p, ls, f, fr1, a);
-                    if let Root::Local(x) = a.root { assert(fr1.locals[x as int] == v1); }
+                    if let Some(x) = root_local(a.root) { assert(fr1.locals[x as int] == v1); }
                 }
             },
             Cur::V(v1) => {},
@@ -321,34 +365,11 @@ pub proof fn lemma_write_loc_agree(p: Program, ls: Seq<FnLab>, f: nat, fr1: Fram
     requires agree(p, ls, f, fr1, fr2), val_rel(root_lab(ls[f as int], l.root), w1, w2),
     ensures agree(p, ls, f, write_loc(fr1, l, w1), write_loc(fr2, l, w2)),
 {
-    let lb = ls[f as int];
-    let (g1, g2) = (write_loc(fr1, l, w1), write_loc(fr2, l, w2));
-    match l.root {
-        Root::Local(i) => if i < fr1.locals.len() {
-            let (o1, o2) = (fr1.locals[i as int], fr2.locals[i as int]);
-            if lab(lb, i) { lemma_write_at_shape(o1, o2, l.path, w1, w2); }
-            assert forall|x: int| 0 <= x < g1.locals.len() implies
-                val_rel(lab(lb, x as nat), #[trigger] g1.locals[x], g2.locals[x]) by {
-                if x != i as int { assert(val_rel(lab(lb, x as nat), fr1.locals[x], fr2.locals[x])); }
-            }
-            assert forall|j: int| 0 <= j < g1.slots.len() implies
-                val_rel(slot_lab(lb, j as nat), #[trigger] g1.slots[j], g2.slots[j]) by {
-                assert(val_rel(slot_lab(lb, j as nat), fr1.slots[j], fr2.slots[j]));
-            }
-        },
-        Root::Slot(i) => if i < fr1.slots.len() {
-            let (o1, o2) = (fr1.slots[i as int], fr2.slots[i as int]);
-            if slot_lab(lb, i) { lemma_write_at_shape(o1, o2, l.path, w1, w2); }
-            assert forall|j: int| 0 <= j < g1.slots.len() implies
-                val_rel(slot_lab(lb, j as nat), #[trigger] g1.slots[j], g2.slots[j]) by {
-                if j != i as int { assert(val_rel(slot_lab(lb, j as nat), fr1.slots[j], fr2.slots[j])); }
-            }
-            assert forall|x: int| 0 <= x < g1.locals.len() implies
-                val_rel(lab(lb, x as nat), #[trigger] g1.locals[x], g2.locals[x]) by {
-                assert(val_rel(lab(lb, x as nat), fr1.locals[x], fr2.locals[x]));
-            }
-        },
-    }
+    let s = root_lab(ls[f as int], l.root);
+    let (o1, o2) = (root_cell(fr1, l.root), root_cell(fr2, l.root));
+    lemma_agree_cell(p, ls, f, fr1, fr2, l.root);
+    if s { lemma_write_at_shape(o1, o2, l.path, w1, w2); }
+    lemma_agree_put(p, ls, f, fr1, fr2, l.root, write_at(o1, l.path, w1), write_at(o2, l.path, w2));
 }
 
 /// Every frame agrees with itself.
@@ -556,7 +577,7 @@ pub proof fn lemma_const_no_mut(c: ConstVal)
 /// or a `root_ok` root), or a snapshot value with no `Mut`.
 pub open spec fn wr_inv(b: Body, fr: Frame, c: Cur) -> bool {
     match c {
-        Cur::L(a) => root_ok(b, fr, a.root) || (a.path.len() > 0 && (a.root matches Root::Local(x) && x < fr.locals.len())),
+        Cur::L(a) => root_ok(b, fr, a.root) || (a.path.len() > 0 && (root_local(a.root) matches Some(x) && x < fr.locals.len())),
         Cur::V(v) => no_mut(v),
     }
 }
@@ -574,7 +595,7 @@ pub proof fn lemma_step_plc(p: Program, ls: Seq<FnLab>, f: nat, fr: Frame, c: Cu
 {
     if let (Proj::Deref, Cur::L(a)) = (pr, c) {
         lemma_read_loc_mut(p, ls, f, fr, a);
-        if let Root::Local(x) = a.root { if x < fr.locals.len() { assert(fr.locals[x as int] is Mut ==> p.fns@[f as int].locals@[x as int] is Mut); } }
+        if let Some(x) = root_local(a.root) { if x < fr.locals.len() { assert(fr.locals[x as int] is Mut ==> p.fns@[f as int].locals@[x as int] is Mut); } }
         let v = read_loc(fr, a);
         if let Val::Shr(bx) = v { assert(no_mut(*bx)); }
     } else if let Cur::V(v) = c {
@@ -608,7 +629,7 @@ pub proof fn lemma_wr_read(p: Program, ls: Seq<FnLab>, f: nat, fr: Frame, c: Cur
 {
     if let Cur::L(a) = c {
         lemma_read_loc_mut(p, ls, f, fr, a);
-        if let Root::Local(x) = a.root { if x < fr.locals.len() { assert(fr.locals[x as int] is Mut ==> p.fns@[f as int].locals@[x as int] is Mut); } }
+        if let Some(x) = root_local(a.root) { if x < fr.locals.len() { assert(fr.locals[x as int] is Mut ==> p.fns@[f as int].locals@[x as int] is Mut); } }
     }
 }
 
@@ -650,25 +671,33 @@ pub proof fn lemma_place_plc(p: Program, ls: Seq<FnLab>, f: nat, fr: Frame, pl: 
     }
 }
 
+/// Under `plc`, writing through a root's cell leaves a value without `Mut`, or leaves the `Mut` there.
+pub proof fn lemma_plc_write_cell(p: Program, ls: Seq<FnLab>, f: nat, fr: Frame, r: Root, path: Seq<PE>, w: Val)
+    requires plc(p, ls, f, fr), no_mut(w),
+    ensures
+        root_live(fr, r) ==> (no_mut(write_at(root_cell(fr, r), path, w))
+            || (root_cell(fr, r) is Mut && write_at(root_cell(fr, r), path, w) == root_cell(fr, r))),
+{
+    lemma_plc_cell(p, ls, f, fr, r);
+    if root_live(fr, r) {
+        let o = root_cell(fr, r);
+        if o is Mut && path.len() > 0 {
+            assert(write_at(o, path, w) == o);
+        } else if !(o is Mut) {
+            lemma_write_at_no_mut(o, path, w);
+        }
+    }
+}
+
 pub proof fn lemma_write_loc_plc(p: Program, ls: Seq<FnLab>, f: nat, fr: Frame, loc: Loc, w: Val)
     requires plc(p, ls, f, fr), no_mut(w),
     ensures plc(p, ls, f, write_loc(fr, loc, w)),
 {
     let (b, l) = (p.fns@[f as int], ls[f as int]);
     let g = write_loc(fr, loc, w);
-    match loc.root {
-        Root::Local(i) => if i < fr.locals.len() {
-            let o = fr.locals[i as int];
-            if o is Mut && loc.path.len() > 0 {
-                assert(write_at(o, loc.path, w) == o);
-            } else if !(o is Mut) {
-                lemma_write_at_no_mut(o, loc.path, w);
-            }
-        },
-        Root::Slot(j) => if j < fr.slots.len() {
-            lemma_write_at_no_mut(fr.slots[j as int], loc.path, w);
-        },
-    }
+    lemma_plc_write_cell(p, ls, f, fr, loc.root, loc.path, w);
+    lemma_root_put(fr, loc.root, write_at(root_cell(fr, loc.root), loc.path, w), g);
+    if root_live(fr, loc.root) { lemma_root_cell(fr, loc.root); }
     assert forall|x: int| #![trigger g.locals[x]] 0 <= x < g.locals.len() implies (match g.locals[x] {
         Val::Mut(m) => b.locals@[x] is Mut && tgt_ok(b, l, g, m, lab(l, x as nat)),
         v => no_mut(v),
@@ -813,7 +842,7 @@ pub proof fn lemma_plc_setdiscr(p: Program, ls: Seq<FnLab>, f: nat, fr: Frame, p
         if no_mut(o) {
             if let Val::Adt(_, vs) = o { assert forall|i: int| 0 <= i < vs.len() implies no_mut(#[trigger] vs[i]) by {} }
             lemma_write_loc_plc(p, ls, f, fr, loc, w);
-        } else if let Root::Local(x) = loc.root {
+        } else if let Some(x) = root_local(loc.root) {
             assert(loc.path =~= Seq::<PE>::empty());
             assert(write_loc(fr, loc, w).locals =~= fr.locals);
         }

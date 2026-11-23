@@ -11,6 +11,8 @@ use crate::sem::*;
 use crate::sim::*;
 #[allow(unused_imports)]
 use crate::sim_exec::*;
+#[cfg(verus_keep_ghost)]
+use ctcore::sem::with_locals;
 #[allow(unused_imports)]
 use ctcore::sem::{Event, Frame, Val};
 #[allow(unused_imports)]
@@ -90,7 +92,7 @@ proof fn lemma_last_tmp(pre: Seq<c::Stmt>, base: nat, cnt: nat, y: c::Operand, f
         let (g, e) = xs(pre, 0, cnt as int, fc0);
         let (fc1, e2) = ctcore::sem::exec_stmts(pre, 0, fc0);
         let r = ctcore::sem::eval_rv(g, pre[cnt as int]->Assign_1);
-        &&& fc1 == Frame { locals: g.locals.update((base + cnt) as int, r.0), slots: g.slots }
+        &&& fc1 == with_locals(g, g.locals.update((base + cnt) as int, r.0))
         &&& e2 == e + r.1
         &&& ctcore::sem::eval_op(fc1, y) == (r.0, Seq::<Event>::empty())
         &&& g.locals.len() == fc0.locals.len() && fc1.locals.len() == fc0.locals.len()

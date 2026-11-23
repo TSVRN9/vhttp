@@ -2,6 +2,8 @@
 //! constant's image assigns, and the operands that read only those temps.
 #[allow(unused_imports)]
 use crate::sim::*;
+#[cfg(verus_keep_ghost)]
+use ctcore::sem::with_locals;
 #[allow(unused_imports)]
 use ctcore::sem::{Event, Frame, Val};
 #[allow(unused_imports)]
@@ -97,7 +99,7 @@ pub proof fn lemma_xs_all(ss: Seq<c::Stmt>, fr: Frame)
 pub proof fn lemma_tmp_assign(fr: Frame, s: c::Stmt, x: nat)
     requires s is Assign, s->Assign_0.local == x, s->Assign_0.proj@.len() == 0, x < fr.locals.len(),
     ensures ctcore::sem::exec_stmt(fr, s) == (
-        Frame { locals: fr.locals.update(x as int, ctcore::sem::eval_rv(fr, s->Assign_1).0), slots: fr.slots },
+        with_locals(fr, fr.locals.update(x as int, ctcore::sem::eval_rv(fr, s->Assign_1).0)),
         ctcore::sem::eval_rv(fr, s->Assign_1).1),
 {
     let pl = s->Assign_0;

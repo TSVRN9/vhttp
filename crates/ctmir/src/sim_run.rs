@@ -21,6 +21,8 @@ use crate::sim_op::*;
 use crate::sim_rv::*;
 #[allow(unused_imports)]
 use crate::sim_stmt::*;
+#[cfg(verus_keep_ghost)]
+use ctcore::sem::with_locals;
 #[allow(unused_imports)]
 use ctcore::sem::{Cur, Event, Frame, Loc, Val};
 #[allow(unused_imports)]
@@ -955,7 +957,7 @@ proof fn lemma_drop_glue(m: MirCrate, pol: Policy, ord: Seq<usize>, b: Body, nlo
     lemma_lowers_place(m, b, place, cp, true);
     lemma_place(f1, fcs, place, cp);
     lemma_tmp_assign(fcs, s0, x);
-    let fct = Frame { locals: fcs.locals.update(x as int, Val::Mut(l)), slots: fcs.slots };
+    let fct = with_locals(fcs, fcs.locals.update(x as int, Val::Mut(l)));
     assert(ctcore::sem::eval_rv(fcs, s0->Assign_1) == (Val::Mut(l), Seq::<Event>::empty()));
     assert(ctcore::sem::exec_stmts(pre, 1, fct) == (fct, Seq::<Event>::empty()));
     assert(ctcore::sem::exec_stmts(pre, 0, fcs) == (fct, Seq::<Event>::empty() + Seq::<Event>::empty()));

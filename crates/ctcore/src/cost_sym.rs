@@ -593,7 +593,7 @@ pub proof fn lemma_read_local(fr: Frame, pl: Place, x: usize)
 /// `x := v` for an empty-projection place.
 pub proof fn lemma_assign_local(fr: Frame, pl: Place, x: usize, v: Val)
     requires local(pl, x), (x as nat) < fr.locals.len(),
-    ensures assign(fr, pl, v).0 == (Frame { locals: fr.locals.update(x as int, v), slots: fr.slots }),
+    ensures assign(fr, pl, v).0 == (with_locals(fr, fr.locals.update(x as int, v))),
 {
     lemma_read_local(fr, pl, x);
     assert(local_loc(x as nat).path.len() == 0);
@@ -668,12 +668,9 @@ proof fn lemma_keep_len(p: Program, ls: Seq<FnLab>, f: nat, cur: Frame, post: Fr
     let (b, l) = (p.fns@[f as int], ls[f as int]);
     if let Val::Mut(m) = cur.locals[y] {
         assert(b.locals@[y] is Mut && tgt_ok(b, l, cur, m, lab(l, y as nat)));
-        match m.root {
-            Root::Local(z) => {
-                assert(post.locals[z as int] == cur.locals[z as int]);
-                assert(nth(post.locals, z) == nth(cur.locals, z));
-            },
-            Root::Slot(_) => {},
+        if let Some(z) = root_local(m.root) {
+            assert(post.locals[z as int] == cur.locals[z as int]);
+            assert(nth(post.locals, z) == nth(cur.locals, z));
         }
     }
 }

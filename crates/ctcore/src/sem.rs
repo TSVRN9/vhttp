@@ -192,6 +192,88 @@ pub open spec fn len_ok(v: Val) -> bool
 
 // ------------------------------------------------------------------ frames and places
 
+// The seam for `Root` and `Frame`. Frames are built by `mk_frame`/`with_locals`/`with_slots`, roots are classified by
+// `root_local`/`root_slot` and addressed by `root_live`/`root_cell`/`root_put` (all `#[verifier::inline]`, so a proof sees
+// the same terms as before). Matches on `Root` stay in this block, in `read_loc`/`write_loc`, in `ct.rs` (`root_lab`,
+// `root_ok`), and in the dispatch lemmas `lemma_agree_cell`, `lemma_agree_put` and `lemma_plc_cell` (`ct_lemmas.rs`).
+// A new root kind or frame field changes those, not their users.
+
+#[verifier::inline]
+pub open spec fn mk_frame(locals: Seq<Val>, slots: Seq<Val>) -> Frame { Frame { locals, slots } }
+
+#[verifier::inline]
+pub open spec fn with_locals(fr: Frame, locals: Seq<Val>) -> Frame { Frame { locals, ..fr } }
+
+#[verifier::inline]
+pub open spec fn with_slots(fr: Frame, slots: Seq<Val>) -> Frame { Frame { slots, ..fr } }
+
+/// `Some(x)` for the local `x`.
+#[verifier::inline]
+pub open spec fn root_local(r: Root) -> Option<nat> {
+    match r { Root::Local(x) => Some(x), Root::Slot(_) => None }
+}
+
+/// `Some(j)` for the slot `j`.
+#[verifier::inline]
+pub open spec fn root_slot(r: Root) -> Option<nat> {
+    match r { Root::Local(_) => None, Root::Slot(j) => Some(j) }
+}
+
+/// The root names a cell of `fr`.
+#[verifier::inline]
+pub open spec fn root_live(fr: Frame, r: Root) -> bool {
+    match r { Root::Local(i) => i < fr.locals.len(), Root::Slot(j) => j < fr.slots.len() }
+}
+
+/// The value in the root's cell (`Unit` when it is not live).
+#[verifier::inline]
+pub open spec fn root_cell(fr: Frame, r: Root) -> Val {
+    match r { Root::Local(i) => nth(fr.locals, i), Root::Slot(j) => nth(fr.slots, j) }
+}
+
+/// `fr` with the root's cell replaced by `v` (`fr` itself when it is not live).
+#[verifier::inline]
+pub open spec fn root_put(fr: Frame, r: Root, v: Val) -> Frame {
+    match r {
+        Root::Local(i) => if i < fr.locals.len() { with_locals(fr, fr.locals.update(i as int, v)) } else { fr },
+        Root::Slot(j) => if j < fr.slots.len() { with_slots(fr, fr.slots.update(j as int, v)) } else { fr },
+    }
+}
+
+/// `root_put` moves only the cell the root names.
+pub proof fn lemma_root_put(fr: Frame, r: Root, v: Val, g: Frame)
+    requires g == root_put(fr, r, v),
+    ensures
+        g.locals.len() == fr.locals.len(),
+        g.slots.len() == fr.slots.len(),
+        forall|x: int| 0 <= x < fr.locals.len() ==> #[trigger] g.locals[x]
+            == (if root_live(fr, r) && root_local(r) == Some(x as nat) { v } else { fr.locals[x] }),
+        forall|j: int| 0 <= j < fr.slots.len() ==> #[trigger] g.slots[j]
+            == (if root_live(fr, r) && root_slot(r) == Some(j as nat) { v } else { fr.slots[j] }),
+{
+}
+
+/// A second `root_put` at the same root overwrites the first.
+pub proof fn lemma_root_put_put(fr: Frame, r: Root, a: Val, b: Val)
+    ensures
+        root_live(root_put(fr, r, a), r) == root_live(fr, r),
+        root_put(root_put(fr, r, a), r, b) == root_put(fr, r, b),
+{
+    match r {
+        Root::Local(i) => if i < fr.locals.len() { assert(fr.locals.update(i as int, a).update(i as int, b) =~= fr.locals.update(i as int, b)); },
+        Root::Slot(j) => if j < fr.slots.len() { assert(fr.slots.update(j as int, a).update(j as int, b) =~= fr.slots.update(j as int, b)); },
+    }
+}
+
+/// A live root's cell is an entry of `locals` or of `slots`.
+pub proof fn lemma_root_cell(fr: Frame, r: Root)
+    requires root_live(fr, r),
+    ensures
+        root_local(r) matches Some(x) ==> x < fr.locals.len() && root_cell(fr, r) == fr.locals[x as int],
+        root_slot(r) matches Some(j) ==> j < fr.slots.len() && root_cell(fr, r) == fr.slots[j as int],
+{
+}
+
 pub open spec fn read_loc(fr: Frame, l: Loc) -> Val {
     match l.root {
         Root::Local(i) => read_at(nth(fr.locals, i), l.path),
@@ -202,12 +284,20 @@ pub open spec fn read_loc(fr: Frame, l: Loc) -> Val {
 pub open spec fn write_loc(fr: Frame, l: Loc, w: Val) -> Frame {
     match l.root {
         Root::Local(i) => if i < fr.locals.len() {
-            Frame { locals: fr.locals.update(i as int, write_at(fr.locals[i as int], l.path, w)), ..fr }
+            with_locals(fr, fr.locals.update(i as int, write_at(fr.locals[i as int], l.path, w)))
         } else { fr },
         Root::Slot(j) => if j < fr.slots.len() {
-            Frame { slots: fr.slots.update(j as int, write_at(fr.slots[j as int], l.path, w)), ..fr }
+            with_slots(fr, fr.slots.update(j as int, write_at(fr.slots[j as int], l.path, w)))
         } else { fr },
     }
+}
+
+/// `read_loc` and `write_loc` go through the root's cell.
+pub proof fn lemma_loc_cell(fr: Frame, l: Loc, w: Val)
+    ensures
+        read_loc(fr, l) == read_at(root_cell(fr, l.root), l.path),
+        write_loc(fr, l, w) == root_put(fr, l.root, write_at(root_cell(fr, l.root), l.path, w)),
+{
 }
 
 pub open spec fn local_loc(x: nat) -> Loc { Loc { root: Root::Local(x), path: seq![] } }
@@ -495,7 +585,7 @@ pub open spec fn call_enter(p: Program, g: nat, fr: Frame, args: Seq<Operand>) -
         } else { Val::Unit });
     let slots = Seq::new(vs.len(), |j: int| match vs[j] { Val::Mut(l) => read_loc(fr, l), _ => Val::Unit });
     let wb = Seq::new(vs.len(), |j: int| match vs[j] { Val::Mut(l) => Some(l), _ => None });
-    (Frame { locals, slots }, wb, ops_ev(fr, args))
+    (mk_frame(locals, slots), wb, ops_ev(fr, args))
 }
 
 /// Writes back slots `0..wb.len()` to their locs, in caller order.
@@ -603,14 +693,13 @@ pub open spec fn run_fn(p: Program, f: nat, fr: Frame, fuel: nat) -> Res {
 /// elsewhere, and `slots` as the slots.
 pub open spec fn init_entry(p: Program, f: nat, args: Seq<Val>, slots: Seq<Val>) -> Frame {
     let body = p.fns@[f as int];
-    if f >= p.fns@.len() { Frame { locals: seq![], slots } } else { Frame {
-        locals: Seq::new(body.locals@.len(), |i: int|
+    if f >= p.fns@.len() { mk_frame(seq![], slots) } else {
+        mk_frame(Seq::new(body.locals@.len(), |i: int|
             if 1 <= i <= body.nargs {
                 if body.locals@[i] is Mut { Val::Mut(Loc { root: Root::Slot((i - 1) as nat), path: seq![] }) }
                 else { nth(args, (i - 1) as nat) }
-            } else { Val::Unit }),
-        slots,
-    } }
+            } else { Val::Unit }), slots)
+    }
 }
 
 } // verus!

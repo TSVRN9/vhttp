@@ -23,7 +23,7 @@
 use crate::mir::*;
 // The shared vocabulary from `ctcore::sem` (spec §MIR semantics), and nothing else from it.
 #[cfg(verus_keep_ghost)]
-use ctcore::sem::{bits, binop, cast, get, ival, read_at, signed, unop, write_at, Res, Root, PE};
+use ctcore::sem::{bits, binop, cast, get, ival, mk_frame, read_at, signed, unop, with_locals, with_slots, write_at, Res, Root, PE};
 use ctcore::sem::{Event, Frame, Loc, Val};
 #[allow(unused_imports)]
 use ctcore::syntax::{BinOp as COp, IntTy as CTy, UnOp as CUn};
@@ -589,8 +589,8 @@ pub open spec fn root_val(fr: Frame, r: Root) -> Option<Val> {
 
 pub open spec fn set_root(fr: Frame, r: Root, v: Val) -> Frame {
     match r {
-        Root::Local(n) => Frame { locals: fr.locals.update(n as int, v), slots: fr.slots },
-        Root::Slot(n) => Frame { locals: fr.locals, slots: fr.slots.update(n as int, v) },
+        Root::Local(n) => with_locals(fr, fr.locals.update(n as int, v)),
+        Root::Slot(n) => with_slots(fr, fr.slots.update(n as int, v)),
     }
 }
 
@@ -1097,8 +1097,8 @@ pub open spec fn is_leaf(m: MirCrate, pol: CallPolicy, key: Seq<u8>, gargs: Gene
 /// the canonical `Unit`, or the structural value of a type holding an array.
 pub open spec fn mir_entry(m: MirCrate, i: nat, args: Seq<Val>, slots: Seq<Val>) -> Frame {
     match inst_body(m, i) {
-        Some(b) => Frame { locals: Seq::new(b.locals@.len(), |k: int| entry_local(m, b, args, k)), slots },
-        None => Frame { locals: seq![], slots },
+        Some(b) => mk_frame(Seq::new(b.locals@.len(), |k: int| entry_local(m, b, args, k)), slots),
+        None => mk_frame(seq![], slots),
     }
 }
 

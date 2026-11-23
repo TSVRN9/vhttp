@@ -6,7 +6,7 @@
 //! - A cursor inside a `Shr` snapshot is a path with `Snap` steps from a frame root (`XPE`), so a
 //!   read through a shared reference does not copy the snapshot either.
 #[cfg(verus_keep_ghost)]
-use ctcore::sem::{get, nth, pad, put, read_at, write_at};
+use ctcore::sem::{get, lemma_root_put_put, mk_frame, nth, pad, put, read_at, root_cell, root_live, root_put, write_at};
 #[cfg(verus_keep_ghost)]
 use ctcore::sem::{Frame, Loc, Root, Val, PE};
 use vstd::prelude::*;
@@ -57,7 +57,7 @@ pub open spec fn cv(v: CVal) -> Val
 
 pub open spec fn cvs(s: Seq<CVal>) -> Seq<Val> { Seq::new(s.len(), |i: int| cv(s[i])) }
 
-pub open spec fn fv(f: CFrame) -> Frame { Frame { locals: cvs(f.locals@), slots: cvs(f.slots@) } }
+pub open spec fn fv(f: CFrame) -> Frame { mk_frame(cvs(f.locals@), cvs(f.slots@)) }
 
 /// `cv` of an aggregate is its constructor over `cvs` of its elements.
 pub proof fn lemma_cv(v: CVal)
@@ -216,7 +216,7 @@ pub fn clone_cpe(e: &CPE) -> (r: CPE)
 pub fn clone_loc(l: &CLoc) -> (r: CLoc)
     ensures loc_v(r) == loc_v(*l),
 {
-    let root = match l.root { CRoot::Local(i) => CRoot::Local(i), CRoot::Slot(j) => CRoot::Slot(j) };
+    let root = clone_root(&l.root);
     let mut path: Vec<CPE> = Vec::new();
     let mut i: usize = 0;
     while i < l.path.len()
@@ -245,7 +245,7 @@ pub fn ceq(a: &CVal, b: &CVal) -> (r: bool)
         (CVal::Arr(xs), CVal::Arr(ys)) => ceq_vec(xs, ys),
         (CVal::Shr(x), CVal::Shr(y)) => ceq(&**x, &**y),
         (CVal::Mut(l), CVal::Mut(m)) => {
-            let r = match (&l.root, &m.root) { (CRoot::Local(i), CRoot::Local(j)) => *i == *j, (CRoot::Slot(i), CRoot::Slot(j)) => *i == *j, _ => false };
+            let r = root_eq(&l.root, &m.root);
             proof { if loc_v(*l) == loc_v(*m) { assert(root_v(l.root) == root_v(m.root)); } }
             r && pes_eq(&l.path, &m.path)
         },
@@ -331,6 +331,7 @@ pub fn nav<'a>(v: &'a CVal, p: &Vec<XPE>, k: usize) -> (r: (Option<&'a CVal>, Op
         assert(rest.drop_first() =~= p@.subrange(k + 1, p@.len() as int));
         assert(rest[0] == p@[k as int]);
         lemma_cv(*v);
+        assert(xread(cv(*v), rest) == xread(xget(cv(*v), rest[0]), rest.drop_first()));
     }
     match (&p[k], v) {
         (XPE::Field(i), CVal::Tup(vs)) => {
@@ -405,7 +406,7 @@ pub fn take_int(r: (Option<&CVal>, Option<usize>)) -> (n: u128)
 }
 
 pub open spec fn base_v(fr: Frame, r: Root) -> Val {
-    match r { Root::Local(i) => nth(fr.locals, i), Root::Slot(j) => nth(fr.slots, j) }
+    root_cell(fr, r)
 }
 
 pub fn base<'a>(fr: &'a CFrame, r: &CRoot) -> (b: Option<&'a CVal>)
@@ -674,6 +675,59 @@ pub fn cpath_of(path: &Vec<XPE>) -> (r: Vec<CPE>)
     }
     proof { assert(pes(r@) =~= xpes(path@)); }
     r
+}
+
+/// Exec twin of the `Root` seam: everything below matches on `CRoot`, so a new root kind changes only these fns.
+pub fn clone_root(r: &CRoot) -> (s: CRoot)
+    ensures s == *r,
+{
+    match r { CRoot::Local(i) => CRoot::Local(*i), CRoot::Slot(j) => CRoot::Slot(*j) }
+}
+
+pub fn root_eq(a: &CRoot, b: &CRoot) -> (r: bool)
+    ensures r == (root_v(*a) == root_v(*b)),
+{
+    match (a, b) { (CRoot::Local(i), CRoot::Local(j)) => *i == *j, (CRoot::Slot(i), CRoot::Slot(j)) => *i == *j, _ => false }
+}
+
+/// Moves the cell a live root names out of the frame, leaving `Unit`.
+pub fn take_root(fr: &mut CFrame, r: &CRoot) -> (x: CVal)
+    requires root_live(fv(*old(fr)), root_v(*r)),
+    ensures cv(x) == root_cell(fv(*old(fr)), root_v(*r)), fv(*final(fr)) == root_put(fv(*old(fr)), root_v(*r), Val::Unit),
+{
+    match r {
+        CRoot::Local(i) => {
+            let ghost o = fr.locals@;
+            let x = take_at(&mut fr.locals, *i);
+            proof { lemma_cvs_update(o, *i as int, CVal::Unit); }
+            x
+        },
+        CRoot::Slot(j) => {
+            let ghost o = fr.slots@;
+            let x = take_at(&mut fr.slots, *j);
+            proof { lemma_cvs_update(o, *j as int, CVal::Unit); }
+            x
+        },
+    }
+}
+
+/// Stores `y` in the cell a live root names.
+pub fn put_root(fr: &mut CFrame, r: &CRoot, y: CVal)
+    requires root_live(fv(*old(fr)), root_v(*r)),
+    ensures fv(*final(fr)) == root_put(fv(*old(fr)), root_v(*r), cv(y)),
+{
+    match r {
+        CRoot::Local(i) => {
+            let ghost o = fr.locals@;
+            fr.locals.set(*i, y);
+            proof { lemma_cvs_update(o, *i as int, y); }
+        },
+        CRoot::Slot(j) => {
+            let ghost o = fr.slots@;
+            fr.slots.set(*j, y);
+            proof { lemma_cvs_update(o, *j as int, y); }
+        },
+    }
 }
 
 } // verus!

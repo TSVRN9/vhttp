@@ -14,7 +14,7 @@ use crate::policy::{cpol, lemma_set_of};
 use crate::sem::*;
 use crate::sem::StdFn;
 #[cfg(verus_keep_ghost)]
-use ctcore::sem::{get, put, read_at, write_at, Event, Frame, PE};
+use ctcore::sem::{get, lemma_root_put_put, put, read_at, write_at, Event, Frame, PE};
 use ctcore::sem::Val;
 use vstd::prelude::*;
 
@@ -299,22 +299,11 @@ fn push_loc(fr: &mut CFrame, l: &CLoc, ys: Vec<CVal>)
     ensures store(fv(*old(fr)), loc_v(*l), Val::Arr(load(fv(*old(fr)), loc_v(*l))->Some_0->Arr_0 + cvs(ys@))) == Some(fv(*final(fr))),
 {
     proof { assert(l.path@.subrange(0, l.path@.len() as int) =~= l.path@); }
-    match l.root {
-        CRoot::Local(i) => {
-            let ghost o = fr.locals@;
-            let x = take_at(&mut fr.locals, i);
-            let y = push_at(x, &l.path, 0, ys);
-            fr.locals.set(i, y);
-            proof { assert(fr.locals@ == o.update(i as int, y)); lemma_cvs_update(o, i as int, y); }
-        },
-        CRoot::Slot(j) => {
-            let ghost o = fr.slots@;
-            let x = take_at(&mut fr.slots, j);
-            let y = push_at(x, &l.path, 0, ys);
-            fr.slots.set(j, y);
-            proof { assert(fr.slots@ == o.update(j as int, y)); lemma_cvs_update(o, j as int, y); }
-        },
-    }
+    let ghost f0 = fv(*fr);
+    let x = take_root(fr, &l.root);
+    let y = push_at(x, &l.path, 0, ys);
+    proof { lemma_root_put_put(f0, root_v(l.root), Val::Unit, cv(y)); }
+    put_root(fr, &l.root, y);
 }
 
 #[allow(unused_variables)] // used in the specs
