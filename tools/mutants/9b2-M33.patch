@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/conn.rs b/crates/quic/src/conn.rs
-index 6995db9..eda1e46 100644
+index 7210f0b..ef5a280 100644
 --- a/crates/quic/src/conn.rs
 +++ b/crates/quic/src/conn.rs
-@@ -5924,10 +5924,6 @@ impl Connection {
+@@ -5927,10 +5927,6 @@ impl Connection {
                      work = work + c;
                  }
                  // Its three trees move to its teardown slot in O(1), freed by `free_teardown` (D10 (e)).
