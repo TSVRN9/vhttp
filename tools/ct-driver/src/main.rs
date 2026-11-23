@@ -18,6 +18,7 @@ extern crate rustc_public_bridge;
 extern crate serde_json;
 
 mod dump;
+mod raw;
 
 use rustc_public::mir::mono::Instance;
 use rustc_public::CompilerError;

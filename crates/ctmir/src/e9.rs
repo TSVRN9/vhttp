@@ -244,12 +244,14 @@ pub open spec fn in_ids(m: MirCrate, us: Seq<usize>, k: nat) -> bool {
     exists|y: int| 0 <= y < us.len() && inst_idx(m, #[trigger] us[y]) == Some(k)
 }
 
-/// rustc's collector: codegen of `insts[j]` uses, or its MIR mentions, `insts[k]`.
+/// rustc's collector: codegen of `insts[j]` uses, or its MIR mentions, `insts[k]`; or a vtable or a constant's
+/// pointer of `insts[j]` reaches it (`raw`, unfiltered).
 pub open spec fn edge_u(ds: Seq<Dump9>, x: nat, j: nat, k: nat) -> bool {
     let (m, e) = (ds[x as int].m, ds[x as int].e);
     match mono_row(e, m.insts@[j as int].id) {
         Some(r) => (match r.uses { Some(us) => in_ids(m, us@, k), None => false })
-            || (match r.mentions { Some(ms) => in_ids(m, ms@, k), None => false }),
+            || (match r.mentions { Some(ms) => in_ids(m, ms@, k), None => false })
+            || in_ids(m, r.raw@, k),
         None => false,
     }
 }
@@ -294,6 +296,15 @@ pub open spec fn edge_r(ds: Seq<Dump9>, x: nat, j: nat, k: nat) -> bool {
     }
 }
 
+/// `insts[j]` may run `insts[k]`. Every way rustc's collector (rustc_monomorphize/src/collector.rs) reaches an
+/// instance from a codegenned one is an edge, whether `insts[k]` is codegenned in this crate or another:
+/// - direct calls, drop glue, reified fns and closures, vtable methods, pointers in constants and statics, of an
+///   instance codegenned here: `edge_u`'s `uses`/`mentions` (`items_of_instance`, the collector's own answer);
+/// - the same reached in another crate, which the collector filters out (`should_codegen_locally`): a call through a
+///   constant resolves by `callee_of` (`edge_c`; `resolved` makes an unresolved one a failure), a reification by
+///   `reifies` (`edge_r`), a vtable or a constant's pointer by `raw` (`edge_u`). Drop glue and shims are always
+///   codegenned here; a generic instance is codegenned here (no shared generics in the shipped build);
+/// - a call through a fn pointer or `dyn` runs an instance some reification, vtable or constant above produced.
 pub open spec fn edge(ds: Seq<Dump9>, x: nat, j: nat, k: nat) -> bool {
     edge_u(ds, x, j, k) || edge_c(ds[x as int].m, j, k) || edge_r(ds, x, j, k)
 }
@@ -406,12 +417,17 @@ pub open spec fn mono_ok(e: E9Rec, id: InstanceDef) -> bool {
     mono_row(e, id) matches Some(r) ==> r.uses is Some && r.mentions is Some && r.statics@.len() == 0
 }
 
-/// Every call through a constant and every reification in `insts[j]`'s body resolves (an edge is never lost).
+/// A constant of a `FnDef` type (a constant fn pointer's targets are `raw` edges).
+pub open spec fn fndef_const(m: MirCrate, f: Operand) -> bool {
+    match f { Operand::Constant(c) => rigid(m, c.const_.ty) matches Some(RigidTy::FnDef(_, _)), _ => false }
+}
+
+/// Every call of a constant fn item and every reification in `insts[j]`'s body resolves (an edge is never lost).
 pub open spec fn resolved(m: MirCrate, e: E9Rec, j: nat) -> bool {
     m.insts@[j as int].body is Some ==> {
         let b = m.insts@[j as int].body->Some_0;
         &&& forall|bi: int| 0 <= bi < b.blocks@.len() && (#[trigger] b.blocks@[bi]).terminator.kind is Call
-            && b.blocks@[bi].terminator.kind->Call_func is Constant ==> calls_to(m, b.blocks@[bi].terminator.kind->Call_func) is Some
+            && fndef_const(m, b.blocks@[bi].terminator.kind->Call_func) ==> calls_to(m, b.blocks@[bi].terminator.kind->Call_func) is Some
         &&& forall|bi: int, si: int| 0 <= bi < b.blocks@.len() && 0 <= si < b.blocks@[bi].statements@.len()
             && #[trigger] reify_cast(b.blocks@[bi].statements@[si]) is Some ==> reify_at(m, e, b.blocks@[bi].statements@[si]) is Some
     }

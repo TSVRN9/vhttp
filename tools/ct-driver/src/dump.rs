@@ -4,7 +4,7 @@
 //! own collection (`mono`) over every resolved callee, reified fn, used or mentioned item and drop glue, in any crate.
 //! E9's record (Task 16, FD-6): `mono` (each codegenned instance; whether it is called from outside MIR, the entry fn
 //! or an extern indicator; the items its codegen uses and its MIR mentions, the collector's own `items_of_instance`
-//! answer), `reifies` (each `ReifyFnPointer`/`ClosureFnPointer` operand type with the instance it reifies to) and `marks`
+//! answer; and `raw`, what its vtables and constants' pointers reach with no locality filter, raw.rs), `reifies` (each `ReifyFnPointer`/`ClosureFnPointer` operand type with the instance it reifies to) and `marks`
 //! (each dumped instance's def and its ancestors: path, parent, `DefKind`, the `expn_that_defined` chain, the tool
 //! attributes); ctmir decides what any of it means. Value conditions are only "already visited?", `null` for `None`/`Err`, the spec's selections,
 //! structural matches past rustc_public visitor gaps, and the query preconditions noted inline. `dangling` re-reads
@@ -95,8 +95,14 @@ pub fn dump(tcx: TyCtxt<'_>, krate: &str, file: &str, out: &Path) -> Result<(), 
             }
             Err(_) => (None, None, Vec::new()),
         };
-        let row = format!(r#"{{"inst":{},"entry":{},"uses":{},"mentions":{},"statics":{}}}"#,
-            js!(s.def), js!(ext), js!(fns), js!(ments), js!(statics));
+        // what a vtable or a constant's pointers reach, unfiltered (raw.rs)
+        let raw: Vec<_> = crate::raw::raw_edges(tcx, i).into_iter().map(|c| {
+            let c: Instance = stable(c);
+            d.inst(c);
+            c.def
+        }).collect();
+        let row = format!(r#"{{"inst":{},"entry":{},"uses":{},"mentions":{},"raw":{},"statics":{}}}"#,
+            js!(s.def), js!(ext), js!(fns), js!(ments), js!(raw), js!(statics));
         monos.push(row);
     }
     let mut items = Vec::new();
@@ -439,7 +445,7 @@ impl MirVisitor for Dump {
 /// - TyConstId: the `id` of the `{kind, id}` TyConst at payload index 1 of `Array` and `Repeat`, under the variants
 ///   `Const` (`GenericArgKind`, `TermKind`) and `Ty` (`ConstantKind`), and under `Pattern::Range`'s `start`, `end`;
 /// - AllocId: the second element of each `ptrs` pair (`ProvenanceMap`);
-/// - Span: the key `span`; InstanceDef: the keys `inst`, `resolved`, `glue` and the lists `uses`, `mentions`.
+/// - Span: the key `span`; InstanceDef: the keys `inst`, `resolved`, `glue` and the lists `uses`, `mentions`, `raw`.
 ///
 /// A non-number at a Ty position (`Ref`'s `BorrowKind`, `FieldsShape::Array`'s object), or a TyConst position not
 /// holding an object with a numeric `id` (`WrappingRange`'s `start`), is not a reference.
@@ -480,7 +486,7 @@ fn refs(v: &Value, r: &mut [BTreeSet<u64>; 5]) {
                     "ptrs" => x.as_array().into_iter().flatten().map(|p| (ALLOC, at(p, 1))).collect(),
                     "span" => vec![(SPAN, x.as_u64())],
                     "inst" | "resolved" | "glue" => vec![(INST, x.as_u64())],
-                    "uses" | "mentions" => list(x).into_iter().map(|id| (INST, Some(id))).collect(),
+                    "uses" | "mentions" | "raw" => list(x).into_iter().map(|id| (INST, Some(id))).collect(),
                     _ => vec![],
                 };
                 for (table, id) in found {

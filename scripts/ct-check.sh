@@ -80,7 +80,7 @@ st=$ct/selftest.txt
 # (vest_lib, a registry dependency, is outside the wrapper and keeps rustc's own encoding).
 encode=$(sed -nE 's/^[[:space:]]*translate-crate[[:space:]]+([^[:space:]#]+).*/\1/p' "$pm" | paste -sd, -)
 dump fixtures ct_fixtures "" --manifest-path "$fx/Cargo.toml"
-dump e9fix e9fix,shell "" --manifest-path "$fx/e9/Cargo.toml"
+dump e9fix e9fix,shell,e9up "" --manifest-path "$fx/e9/Cargo.toml"
 dump crypto crypto ""
 dump parsers wire,byteq,h3,quic "$encode"
 export RUSTFLAGS='--cfg ct_negative'
@@ -104,8 +104,9 @@ diff -u "$fx/expected.txt" "$got" || fail "fixtures: verdicts differ from expect
 n=$(wc -l < "$fx/expected.txt" | tr -d ' ')
 echo "ct-check: fixtures $n/$n"
 
-# E9 (Task 16, FD-6): the verified clause over the e9 fixtures' two dumps (e9fix and shell). The fixtures' lines must
-# equal tools/ct-fixtures/e9/expected.txt; a stub is never a root. Under today's plain build only "outside verus!",
+# E9 (Task 16, FD-6): the verified clause over the e9 fixtures' three dumps (e9fix, shell, and e9up, whose fns e9fix
+# reaches only through a vtable, a constant's or a static's fn pointer). The fixtures' lines (each once: two dumps can
+# blame one instance) must equal tools/ct-fixtures/e9/expected.txt; a stub is never a root. Under today's plain build only "outside verus!",
 # "derive inside verus!" (and Clone's acceptance) and a reified stub-shaped closure are witnessed: spec fns and the
 # escape attributes exist only in
 # Verus's Erase-mode compile, whose verdicts are tools/ct-fixtures/e9/expected-erase.txt (gated once the shipped build
@@ -113,8 +114,8 @@ echo "ct-check: fixtures $n/$n"
 # `e9-entry` line of E9 over the Erase-mode dumps of server and its 7 workspace crates, server's bin included); each
 # failing class is a carryover.
 r=$CT_OUT/e9fix/e9.txt
-front $t e9 "$CT_OUT/e9fix/mir-e9fix.json" "$r" "$CT_OUT/e9fix/mir-shell.json"
-grep_hits '(e9fix|shell)::' "$r" | LC_ALL=C sort > "$CT_OUT/e9fix/e9-fixtures.txt" || fail "e9: no fixture line"
+front $t e9 "$CT_OUT/e9fix/mir-e9fix.json" "$r" "$CT_OUT/e9fix/mir-shell.json" "$CT_OUT/e9fix/mir-e9up.json"
+grep_hits '(e9fix|shell|e9up)::' "$r" | LC_ALL=C sort -u > "$CT_OUT/e9fix/e9-fixtures.txt" || fail "e9: no fixture line"
 diff -u "$fx/e9/expected.txt" "$CT_OUT/e9fix/e9-fixtures.txt" || fail "e9 fixtures: lines differ from tools/ct-fixtures/e9/expected.txt"
 grep_hits '^e9 e9fix::neg_stub_root ' "$r" >&2 && fail "e9: a ghost stub was reported as a root"
 n=$(wc -l < "$fx/e9/expected.txt" | tr -d ' ')

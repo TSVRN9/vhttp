@@ -483,6 +483,7 @@ pub fn x_succs(ds: &Vec<Dump9>, x: usize, j: usize) -> (r: Vec<usize>)
         Some(q) => {
             match &e.mono[q].uses { Some(us) => push_ids(m, us, &mut out), None => {} }
             match &e.mono[q].mentions { Some(us) => push_ids(m, us, &mut out), None => {} }
+            push_ids(m, &e.mono[q].raw, &mut out);
         },
         None => {},
     }
@@ -806,14 +807,15 @@ fn x_resolved(m: &MirCrate, e: &E9Rec, j: usize) -> (r: bool)
     while bi < b.blocks.len()
         invariant bi <= b.blocks@.len(), m.insts@[j as int].body == Some(*b),
             forall|l: int| 0 <= l < bi && (#[trigger] b.blocks@[l]).terminator.kind is Call
-                && b.blocks@[l].terminator.kind->Call_func is Constant ==> calls_to(*m, b.blocks@[l].terminator.kind->Call_func) is Some,
+                && fndef_const(*m, b.blocks@[l].terminator.kind->Call_func) ==> calls_to(*m, b.blocks@[l].terminator.kind->Call_func) is Some,
             forall|l: int, s: int| 0 <= l < bi && 0 <= s < b.blocks@[l].statements@.len()
                 && #[trigger] reify_cast(b.blocks@[l].statements@[s]) is Some ==> reify_at(*m, *e, b.blocks@[l].statements@[s]) is Some,
         decreases b.blocks.len() - bi,
     {
         match &b.blocks[bi].terminator.kind {
             TerminatorKind::Call { func, .. } => {
-                if matches!(func, Operand::Constant(_)) && x_calls_to(m, func).is_none() { return false; }
+                let fd = match func { Operand::Constant(c) => matches!(x_rigid(m, c.const_.ty), Some(RigidTy::FnDef(_, _))), _ => false };
+                if fd && x_calls_to(m, func).is_none() { return false; }
             },
             _ => {},
         }

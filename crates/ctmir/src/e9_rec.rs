@@ -14,13 +14,15 @@ verus! {
 
 /// One `MonoItem::Fn` of rustc's collection: the instance; whether something outside MIR calls it (the entry fn, an
 /// extern indicator); the fns its codegen uses and its MIR mentions (`items_of_instance`; `None` on a normalization
-/// error); the statics it uses.
+/// error); the fns its vtables and its constants' pointers reach, with no locality filter (`raw`); the statics it
+/// uses.
 #[derive(Debug, PartialEq, Eq)]
 pub struct MonoRow {
     pub inst: InstanceDef,
     pub entry: bool,
     pub uses: Option<Vec<InstanceDef>>,
     pub mentions: Option<Vec<InstanceDef>>,
+    pub raw: Vec<InstanceDef>,
     pub statics: Vec<DefId>,
 }
 
@@ -66,12 +68,13 @@ pub open spec fn decode_opt_strs(j: Json, x: Option<Vec<Vec<u8>>>) -> bool {
 }
 
 pub open spec fn decode_mono_row(j: Json, x: MonoRow) -> bool {
-    obj(j, 5)
+    obj(j, 6)
     && key(j, 0) == b"inst"@ && decode_usize(fld(j, 0), x.inst)
     && key(j, 1) == b"entry"@ && decode_bool(fld(j, 1), x.entry)
     && key(j, 2) == b"uses"@ && decode_opt_ids(fld(j, 2), x.uses)
     && key(j, 3) == b"mentions"@ && decode_opt_ids(fld(j, 3), x.mentions)
-    && key(j, 4) == b"statics"@ && decode_ids(fld(j, 4), x.statics@)
+    && key(j, 4) == b"raw"@ && decode_ids(fld(j, 4), x.raw@)
+    && key(j, 5) == b"statics"@ && decode_ids(fld(j, 5), x.statics@)
 }
 
 pub open spec fn decode_reify_row(j: Json, x: ReifyRow) -> bool {
@@ -173,15 +176,16 @@ fn dec_opt_expns(j: Json) -> (r: Option<Option<Vec<Expn>>>)
 fn dec_mono_row(j: Json) -> (r: Option<MonoRow>)
     ensures match r { Some(x) => decode_mono_row(j, x), None => forall|x: MonoRow| !decode_mono_row(j, x) },
 {
-    if !(is_obj(&j, 5) && key_is(&j, 0, b"inst") && key_is(&j, 1, b"entry") && key_is(&j, 2, b"uses")
-        && key_is(&j, 3, b"mentions") && key_is(&j, 4, b"statics")) { return None; }
+    if !(is_obj(&j, 6) && key_is(&j, 0, b"inst") && key_is(&j, 1, b"entry") && key_is(&j, 2, b"uses")
+        && key_is(&j, 3, b"mentions") && key_is(&j, 4, b"raw") && key_is(&j, 5, b"statics")) { return None; }
     let mut f = into_members(j);
     let inst = dec_usize(take_fld(&mut f, 0))?;
     let entry = dec_bool(take_fld(&mut f, 1))?;
     let uses = dec_opt_ids(take_fld(&mut f, 2))?;
     let mentions = dec_opt_ids(take_fld(&mut f, 3))?;
-    let statics = dec_ids(take_fld(&mut f, 4))?;
-    Some(MonoRow { inst, entry, uses, mentions, statics })
+    let raw = dec_ids(take_fld(&mut f, 4))?;
+    let statics = dec_ids(take_fld(&mut f, 5))?;
+    Some(MonoRow { inst, entry, uses, mentions, raw, statics })
 }
 
 fn dec_reify_row(j: Json) -> (r: Option<ReifyRow>)

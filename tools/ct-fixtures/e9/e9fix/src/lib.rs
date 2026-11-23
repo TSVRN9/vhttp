@@ -58,6 +58,35 @@ pub fn neg_closure_reified() -> u8 {
     f()
 }
 
+/// Reaches e9up's `<U as Tr>::m` (outside `verus!`) only through a vtable: `Unmarked` at that fn.
+#[inline(never)]
+pub fn neg_vtable(u: &e9up::U) -> u8 {
+    let d: &dyn e9up::Tr = u;
+    d.m()
+}
+
+/// Reaches e9up's `up_by_const` (outside `verus!`) only through a fn pointer in a constant: `Unmarked` at that fn.
+#[inline(never)]
+pub fn neg_const_fnptr() -> u8 {
+    let f = e9up::BY_CONST;
+    f()
+}
+
+/// Reaches e9up's `up_by_static` (outside `verus!`) only through a fn pointer in a static: `Unmarked` at that fn.
+#[inline(never)]
+pub fn neg_static_fnptr() -> u8 {
+    let f = e9up::BY_STATIC;
+    f()
+}
+
+/// Reaches e9up's ghost stub `up_ghost` only through a fn pointer in a constant: `StubReached`.
+#[cfg(verus_keep_ghost)]
+#[inline(never)]
+pub fn neg_const_stub() -> u8 {
+    let f = e9up::BY_GHOST;
+    f()
+}
+
 /// `#[verifier::external]` on the enclosing impl: `Escape`.
 #[cfg(verus_keep_ghost)]
 #[verifier::external]
