@@ -1,0 +1,14 @@
+diff --git a/crates/tls/src/flight.rs b/crates/tls/src/flight.rs
+index 992ce81..bf2c450 100644
+--- a/crates/tls/src/flight.rs
++++ b/crates/tls/src/flight.rs
+@@ -754,6 +754,9 @@ fn flight_kx(
+         None => return Err(ALERT_ILLEGAL_PARAMETER),
+     };
+     assert(z.deep_view() =~= z@);
++    if z[0] == 0 && z[31] == 0 {
++        return Err(ALERT_ILLEGAL_PARAMETER);
++    }
+     // No all-zero check: RFC 8446 §7.4.2's is for X25519 and X448 only (rfc_dh_zero_abort), and this
+     // server negotiates only secp256r1, whose zero x-coordinate is a valid secret.
+ 
