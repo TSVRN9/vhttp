@@ -1,7 +1,7 @@
-# tools/mutants-last-run.txt: written by scripts/mutants.sh run on 2026-11-23T12:04Z under Verus 0.2026.10.04.426d8b0; verify.sh's main gate reads it
-crates 7c50412602798d33e2155321cee8af062470c194
-tree b6dad2541aeb980c7d39104de449eb5f7dc8cafc77de5afc18b56a41634a92b3
-tsv 4d3ee5df469914af9276f82dc7684b087d846382
+# tools/mutants-last-run.txt: written by scripts/mutants.sh run on 2026-11-23T12:57Z under Verus 0.2026.10.04.426d8b0; verify.sh's main gate reads it
+crates 13c7492c9a6b806498a7997acbc4284f0a30f708
+tree 5f2445da897da2e65500a775ea98ebc9538cd75cf679cbfe22371ec734d4cf45
+tsv be529d477a3741648eab32710a319d3772b80e9f
 T0-M1 pass 73f9613b17686d6f89aaff64ce46b6b1f8faa3a8
 T1-M1 pass 271e631b5d92abcfe373c4a3d420364ef51de7c3
 T1-M2 pass 2aaa243e85837b1cf06fc654dab100fe67de95f5
@@ -125,3 +125,5 @@ T7-M8 pass e3852a6676a3dc18b83f9acf2043d9262df4cef3
 9b2-M42 pass 4e4039961c63499371fcd0e24d224d55d5cd436a
 9b2-M43 pass d76b1005fe793c62ab4d031f4531db83604007cb
 9b2-M44 pass 859189d0fe4b5019185c2fb4c8951cc76f969203
+SC4-V1 pass 1e7d2d660ce9d04f2189308fbd5f5ff80acfaec4
+SC4-V2 pass 59e5f0b151edcea587b823b269115abd7c3f8811
