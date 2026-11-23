@@ -150,6 +150,8 @@ Existing-gate abbreviations: V = `scripts/verify.sh` (verus verify of all crates
 - **9b4 T7a, sc GT-1** (I): gates and tests passing or failing on elapsed time or load: ct-check's `timeout 150/300/600` (the crypto selftest at 241 s CPU under load against 74 s measured), quic `input_cost`/`crypto_cost` time bounds (9b5 branch), `initial_exchange`'s 500 ms socket timeouts as both reply and silence. Fix: the commit that adds docs/rca/2026-11-21-load-sensitive-gates.md. ESCAPE: rule 11 was prose; a bound at 2x one quiet measurement was read as a gate; the deterministic step count existed and was unused for the budget. -> C19 [partial: scripts/lint-scripts.sh + wallclock-allow.txt and ct-check's exact step pins catch new instances, as unproved scripts; verified checker open (cat-C19); the 9b5 sites open (load-sensitive-9b5)]
 - **sc FD-8 close, 2026-11-23** (I): `declassify` never ran at FD-8's close because ct-check, which quick.sh and verify.sh run first, tripped its 150 s bound under load; the stale `aes128_gcm_open#1` TRUSTED.md row (gcm.rs:811, the site moved to :894 by FD-8 round 2) reached phase-sc and was found only on GT-1's run. Fix 44c4d81. ESCAPE: a gate sequence that stops at its first failure hides every gate after it, and Task 18 was closed with "ct-check re-run owed". -> C2 [the stale line reference: caught by the declassify gate once it ran], C19 [the masking]
 
+- **sc Task 4 Step 0 re-review, 2026-11-23** (I): the TLS server rejected an all-zero P-256 ECDHE secret with illegal_parameter, citing RFC 8446 §7.4.2's MUST, which covers X25519/X448 only; since 5ab2ff9, and codified in `flight_kx_allowed_err` by fix round 1. Fix: fix round 2 (check removed; scoped model `rfc_dh_zero_abort`; mutants SC4-V1, SC4-V2). ESCAPE: the quotes gate and duvet check a quote's text, not its scope; the clause was written from behaviour plus a quote. docs/rca/2026-11-23-rfc-quote-out-of-scope.md. -> C20 [partial]
+
 ### Older phases, from the fix-commit log only (subject lines; severity unknown)
 - **S1** (Phases 1-2, h3/QPACK): 6ac2563 sender MUSTs in serializers; ca6c1b7 message validation hardening; d2576fb `te` connection-specific, CONNECT authority-form; ea6a38a HEAD + content-length per status; 52e8122 final responses only; e4ed141 skip unknown control frames without buffering; 1d1831e GOAWAY highest. ESCAPE (shared): ensures/matrix claimed clauses the code did not enforce until a task review. -> C7 [scheduled 9a, 9b, 9c], C5 [partial; scheduled 9a/9b/9c]
 - **S2** (3a-3c, quic): 6e458fb spin bit missing in short-header serializer; a2a92f0 poll_frames not tied to bytes sent/credit; 3889c1c, ceb1fa1, 0db5249 send/reassembly copies O(n) per ack/pop (algorithmic cost). -> C6 [partial: registry built in 9r2 T2 (scripts/mutants.sh); this sweep's mutants were never kept as patches and are not registered], C15 [open]
@@ -259,6 +261,12 @@ Existing-gate abbreviations: V = `scripts/verify.sh` (verus verify of all crates
  PROPOSED: a verified checker in Verus that replaces the lint and the shell step reads (cat-C19); quick.sh runs every gate whose inputs exist after a failure and counts a not-reached gate as a failure (scripts/quick-lib.sh); verify.sh still stops at its first failure (cat-C19).
  STATUS: partial (new instances caught by unproved scripts; verified checker cat-C19 open; 9b5 sites open)
 
+
+**C20 RFC SCOPE** (an RFC requirement quoted or encoded outside the scope its text gives it: curve, role, version, packet type or extension; the result is an error path or behaviour stricter than the RFC).
+ EXISTING NOW: at the one known site, the scoped model `tls::flight::rfc_dh_zero_abort` (RFC 8446 §7.4.2, X25519/X448 only), which `flight_kx_allowed_err` goes through, so a secp256r1 zero-secret rejection fails the proof (mutant SC4-V2); a one-off survey of every non-exception `//=` quote (docs/rca/2026-11-23-rfc-quote-out-of-scope.md) found no other out-of-scope use.
+ REMAINING GAP: a clause written straight from a quote can repeat it; the quotes gate and duvet check text identity only.
+ PROPOSED: every acceptance clause states the RFC rule as a transcribed `rfc_*` model with its scope in the definition (h3/quic practice), and duvet quotes carry the scope they apply to (rca-rfc-scope, owner 9c).
+ STATUS: partial
 ---
 ## 3. Summary table (ordered by count x severity)
 
@@ -283,6 +291,7 @@ Existing-gate abbreviations: V = `scripts/verify.sh` (verus verify of all crates
 | C17 SECRET HYGIENE | 3 | 3e T2 I2; S4 e587b9e; (4c Rand) | hand-written Debug | derive(Debug) grep gate | S | open |
 | C18 UNVERIFIED SHELL | 2 | 3e T6; 3e preflight C1/C2 | shell tests, reviewer probes | tracked seeded fuzz + getsockopt test | S | open |
 | C19 LOAD-SENSITIVE GATE | 2 | 9b4 T7a, sc GT-1; sc FD-8 close (2026-11-23) | ct-check exact step pins + CPU hang guards, lint-scripts.sh + wallclock-allow.txt (unproved scripts) | verified checker (cat-C19); convert the 9b5 sites (load-sensitive-9b5) | M | partial |
+| C20 RFC SCOPE | 1 | sc Task 4 Step 0 re-review (2026-11-23) | scoped model `rfc_dh_zero_abort` at the one site (mutant SC4-V2) | clauses over scoped `rfc_*` models; quote scope metadata (rca-rfc-scope) | I | partial |
 
 Counts are findings (a grouped entry such as "T1a-i I1-I4" counts once per group, preflights once per phase); an entry tagged with two classes is counted in both.
 

@@ -97,9 +97,9 @@ pub open spec fn spec_flight(
         None => Err(ALERT_INTERNAL_ERROR),
         Some(pk) => match spec_p256_ecdh(d, peer) {
             None => Err(ALERT_ILLEGAL_PARAMETER),
-            Some(z) => if z == zeros32() {
-                Err(ALERT_ILLEGAL_PARAMETER)
-            } else {
+            // RFC 8446 §7.4.2's all-zero check is for X25519 and X448 only; for secp256r1 every x-coordinate,
+            // zero included, is a valid secret
+            Some(z) => {
                 let sh = spec_server_hello_bytes(
                     rand.subrange(0, 32),
                     ch.legacy_session_id,
@@ -385,10 +385,6 @@ proof fn lemma_flight_kx_err(
                 SpecFlight,
                 u64,
             >(ALERT_ILLEGAL_PARAMETER)
-            &&& spec_p256_public_key(d) is Some && spec_p256_ecdh(d, peer) == Some(zeros32()) ==> f == Err::<
-                SpecFlight,
-                u64,
-            >(ALERT_ILLEGAL_PARAMETER)
         }),
 {
     hide(spec_sha256);
@@ -425,7 +421,6 @@ proof fn lemma_flight_sig_err(
     requires
         spec_p256_public_key(rand.subrange(32, 64)) == Some(pk),
         spec_p256_ecdh(rand.subrange(32, 64), ch.key_shares.unwrap()[share as int].key_exchange) == Some(z),
-        z != zeros32(),
         t2 == t0 + spec_server_hello_bytes(rand.subrange(0, 32), ch.legacy_session_id, SECP256R1, pk)
             + spec_encrypted_extensions_bytes(tp) + spec_certificate_bytes(cfg[chain as int].der),
         spec_cv_signature(cfg[chain as int].key, spec_sha256(t2), rand.subrange(64, 96)) is None,
@@ -472,7 +467,6 @@ proof fn lemma_flight_ok(
     requires
         spec_p256_public_key(rand.subrange(32, 64)) == Some(pk),
         spec_p256_ecdh(rand.subrange(32, 64), ch.key_shares.unwrap()[share as int].key_exchange) == Some(z),
-        z != zeros32(),
         ({
             let sh = spec_server_hello_bytes(rand.subrange(0, 32), ch.legacy_session_id, SECP256R1, pk);
             let t1 = t0 + sh;
@@ -554,27 +548,6 @@ fn take32(b: &[u8; TLS_RAND_LEN], off: usize) -> (r: [u8; 32])
     r
 }
 
-fn is_zero(z: &[u8; 32]) -> (r: bool)
-    ensures
-        r == (z@ == zeros32()),
-{
-    let mut i: usize = 0;
-    while i < 32
-        invariant
-            i <= 32,
-            forall|j: int| 0 <= j < i ==> z@[j] == 0,
-        decreases 32 - i,
-    {
-        if z[i] != 0 {
-            assert(z@[i as int] != zeros32()[i as int]);
-            return false;
-        }
-        i += 1;
-    }
-    assert(z@ =~= zeros32());
-    true
-}
-
 /// The flight's five events, in spec_flight's order (split from build_flight: C11).
 fn flight_events(tp: &Vec<u8>, sh: Vec<u8>, hs: &HsSecrets, data: Vec<u8>, c_ap: [u8; 32], s_ap: [u8; 32]) -> (evs: Vec<
     TlsEvent,
@@ -615,27 +588,48 @@ fn flight_events(tp: &Vec<u8>, sh: Vec<u8>, hs: &HsSecrets, data: Vec<u8>, c_ap:
 }
 
 //= https://www.rfc-editor.org/rfc/rfc8446#section-7.4.2
+//# For these curves, implementations SHOULD use the approach specified
+//# in [RFC7748] to calculate the Diffie-Hellman shared secret.
 //# Implementations MUST check whether the computed Diffie-Hellman shared
 //# secret is the all-zero value and abort if so, as described in
 //# Section 6 of [RFC7748].
+/// RFC 8446 §7.4.2's all-zero abort with its scope as written: "these curves" are X25519 and X448
+/// (the paragraph opens "For X25519 and X448"); the secp256r1 paragraph has no such check, and a
+/// zero x-coordinate is a valid P-256 secret. An acceptance clause allows a zero-secret rejection
+/// only through this model, so a rejection on another curve fails its proof.
+pub open spec fn rfc_dh_zero_abort(group: u16, z: Seq<u8>) -> bool {
+    (group == X25519 || group == X448) && forall|i: int| 0 <= i < z.len() ==> z[i] == 0
+}
+
+//= https://www.rfc-editor.org/rfc/rfc8446#section-4.2.8.2
+//# For the curves secp256r1, secp384r1, and secp521r1, peers MUST
+//# validate each other's public value Q by ensuring that the point is a
+//# valid point on the elliptic curve.
 /// The key-exchange failures `flight_kx` may report, each with the alert RFC 8446 gives it: our own
 /// ephemeral scalar `d` out of range is internal_error (§6.2, an error unrelated to the peer); the
-/// peer's key share not a valid P-256 point is illegal_parameter (§4.2.8.2, peers MUST validate);
-/// an all-zero shared secret is illegal_parameter (§7.4.2, MUST abort).
+/// peer's key share not a valid P-256 point is illegal_parameter (§4.2.8.2 requires the check and
+/// names no alert; §6.2's illegal_parameter is "a field in the handshake was incorrect"). An all-zero
+/// secret is allowed only where `rfc_dh_zero_abort` says so, never for secp256r1.
 pub open spec fn flight_kx_allowed_err(d: Seq<u8>, peer: Seq<u8>, e: u64) -> bool {
     // rfc-quantity on the two lines below: crypto's specs are outside this gate's scan
     match spec_p256_public_key(d) {  // rfc-quantity: spec_p256_public_key(..): the server's key_exchange for its ephemeral scalar d, a secp256r1 KeyShareEntry value (RFC 8446 §4.2.8, §4.2.8.2), None when d is not a valid scalar
         None => e == ALERT_INTERNAL_ERROR,
-        Some(_) => (spec_p256_ecdh(d, peer) is None || spec_p256_ecdh(d, peer) == Some(zeros32())) && e == ALERT_ILLEGAL_PARAMETER,  // rfc-quantity: spec_p256_ecdh(..): the (EC)DHE shared secret of RFC 8446 §7.4.2, None when the peer's share is not a valid point (RFC 8446 §4.2.8.2)
+        Some(_) => match spec_p256_ecdh(d, peer) {  // rfc-quantity: spec_p256_ecdh(..): the (EC)DHE shared secret of RFC 8446 §7.4.2, None when the peer's share is not a valid point (RFC 8446 §4.2.8.2)
+            None => e == ALERT_ILLEGAL_PARAMETER,
+            Some(z) => rfc_dh_zero_abort(SECP256R1, z) && e == ALERT_ILLEGAL_PARAMETER,
+        },
     }
 }
 
-/// `flight_kx_allowed_err` is not vacuous: a valid scalar, a valid peer share and a nonzero secret
-/// allow no code, and a valid scalar with an invalid peer share allows only illegal_parameter.
+/// `flight_kx_allowed_err` is not vacuous. Concretely, an invalid scalar (the empty string) allows
+/// internal_error and refuses illegal_parameter; and a valid scalar with a valid peer share allows no
+/// code (in particular no zero-secret rejection on secp256r1), with an invalid share only
+/// illegal_parameter.
 proof fn lemma_flight_kx_allowed_err_rejects(d: Seq<u8>, peer: Seq<u8>, e: u64)
     ensures
-        spec_p256_public_key(d) is Some && (spec_p256_ecdh(d, peer) matches Some(z) && z != zeros32())
-            ==> !flight_kx_allowed_err(d, peer, e),
+        flight_kx_allowed_err(Seq::empty(), Seq::empty(), ALERT_INTERNAL_ERROR),
+        !flight_kx_allowed_err(Seq::empty(), Seq::empty(), ALERT_ILLEGAL_PARAMETER),
+        spec_p256_public_key(d) is Some && spec_p256_ecdh(d, peer) is Some ==> !flight_kx_allowed_err(d, peer, e),
         spec_p256_public_key(d) is Some && spec_p256_ecdh(d, peer) is None && e != ALERT_ILLEGAL_PARAMETER
             ==> !flight_kx_allowed_err(d, peer, e),
 {
@@ -667,7 +661,6 @@ fn flight_kx(
                 Ok((sh, ee, cert, z, salt, pk)) => {
                     &&& spec_p256_public_key(d) == Some(pk@)
                     &&& spec_p256_ecdh(d, peer) == Some(z@)
-                    &&& z@ != zeros32()
                     &&& sh@ == spec_server_hello_bytes(rand@.subrange(0, 32), ch@.legacy_session_id, SECP256R1, pk@)
                     &&& ee@ == spec_encrypted_extensions_bytes(local_tp@)
                     &&& cert@ == spec_certificate_bytes(cfg@[chain as int].der)
@@ -761,13 +754,8 @@ fn flight_kx(
         None => return Err(ALERT_ILLEGAL_PARAMETER),
     };
     assert(z.deep_view() =~= z@);
-    //= https://www.rfc-editor.org/rfc/rfc8446#section-7.4.2
-    //# Implementations MUST check whether the computed Diffie-Hellman shared
-    //# secret is the all-zero value and abort if so, as described in
-    //# Section 6 of [RFC7748].
-    if is_zero(&z) {
-        return Err(ALERT_ILLEGAL_PARAMETER);
-    }
+    // No all-zero check: RFC 8446 §7.4.2's is for X25519 and X448 only (rfc_dh_zero_abort), and this
+    // server negotiates only secp256r1, whose zero x-coordinate is a valid secret.
 
     // D9: ServerHello, EncryptedExtensions and Certificate first (none depends on a transcript hash), then one exact
     // transcript buffer, `lemma_cv_len`'s bound as the CertificateVerify's slack (freed when the call returns).

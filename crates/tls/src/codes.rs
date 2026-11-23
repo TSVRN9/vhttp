@@ -63,6 +63,8 @@ pub const HT_MESSAGE_HASH: u8 = 254;  // message_hash
 
 // NamedGroup (RFC 8446 §4.2.7)
 pub const SECP256R1: u16 = 0x0017;  // secp256r1
+pub const X25519: u16 = 0x001D;  // x25519 (RFC 8446 §4.2.7); never negotiated here, named by rfc_dh_zero_abort
+pub const X448: u16 = 0x001E;  // x448 (RFC 8446 §4.2.7); never negotiated here, named by rfc_dh_zero_abort
 
 // SignatureScheme (RFC 8446 §4.2.3)
 pub const ECDSA_SECP256R1_SHA256: u16 = 0x0403;  // ecdsa_secp256r1_sha256

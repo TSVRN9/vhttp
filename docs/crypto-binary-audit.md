@@ -35,7 +35,7 @@
 - Data. Only executable sections are hashed. A constant or table in `.rodata` or `.data.rel.ro` is covered only through the relocations that reference it, not by its contents. Contents change values, not which addresses are touched or which branches run; jump tables and indexed lookups show in the hashed code.
 - Other builds: LTO, `codegen-units`, `target-cpu`, other targets, and a linked binary (`crates/server`'s, since 3e).
 - Code inlined into a dependent from its first build. `nm` sees only out-of-line copies and the references that remain, so a new call to crypto that is inlined from the start leaves no trace. Protocol step 2 covers it.
-- tls's own constant-time sites read above (`ct_eq32` inlined into `on_crypto`, the zero-share check in `flight_kx`, split out of `build_flight` in scaffold Task 4 Step 0) are not hashed: a change to them is not detected.
+- tls's own constant-time sites read above (`ct_eq32` inlined into `on_crypto`; the zero-share check read below is gone since scaffold Task 4 Step 0 fix round 2, RFC 8446 §7.4.2's check being X25519/X448-only) are not hashed: a change to them is not detected.
 - Toolchain and profile are not checked separately. A change to either is expected to show as a digest change.
 
 **Update protocol.**
@@ -375,7 +375,7 @@ Secret labels are from `ct::secret`. Jump classes: **len** public length or boun
 | Site | Verdict | Evidence |
 |---|---|---|
 | `tls::server::ct_eq32` (inlined into `on_crypto`) | Clean | 0x838-0x85e `pcmpeqb; pand; pmovmskb; cmp $0xffff,%ax; jne`. All 32 bytes, one branch |
-| Zero-share check in `tls::flight::build_flight` | Clean | 0x19a-0x1af `por; pcmpeqb; pmovmskb; xor $0xffff,%eax; je`. One branch on all-zero, a public abort outcome |
+| Zero-share check in `tls::flight::build_flight` (removed in scaffold Task 4 Step 0 fix round 2; this row is the historical read) | Clean | 0x19a-0x1af `por; pcmpeqb; pmovmskb; xor $0xffff,%eax; je`. One branch on all-zero, a public abort outcome |
 
 ## Findings
 
