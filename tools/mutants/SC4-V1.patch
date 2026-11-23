@@ -1,8 +1,8 @@
 diff --git a/crates/tls/src/flight.rs b/crates/tls/src/flight.rs
-index 71f2e99..e94e272 100644
+index 386c311..3268426 100644
 --- a/crates/tls/src/flight.rs
 +++ b/crates/tls/src/flight.rs
-@@ -614,14 +614,7 @@ pub open spec fn rfc_dh_zero_abort(group: u16, z: Seq<u8>) -> bool {
+@@ -615,14 +615,7 @@ pub open spec fn rfc_dh_zero_abort(group: u16, z: Seq<u8>) -> bool {
  /// secret is allowed only where `rfc_dh_zero_abort` says so for the key share's own `group`, never for
  /// secp256r1.
  pub open spec fn flight_kx_allowed_err(group: u16, d: Seq<u8>, peer: Seq<u8>, e: u64) -> bool {
