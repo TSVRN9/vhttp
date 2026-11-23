@@ -1777,6 +1777,7 @@ pub open spec fn c_rfree() -> nat {
 
 impl Ring {
     /// Test support: the pages allocated.
+    #[cfg(feature = "test-support")]
     #[doc(hidden)]
     pub fn page_count(&self) -> usize {
         match &self.slots {
@@ -1786,6 +1787,7 @@ impl Ring {
     }
 
     /// Test support: the slot vector exists (some byte has landed).
+    #[cfg(feature = "test-support")]
     #[doc(hidden)]
     pub fn has_slots(&self) -> bool {
         self.slots.is_some()

@@ -5486,6 +5486,7 @@ impl Frags {
 impl Frags {
     /// Test support: the bytes allocated for the chunks: per node, the node itself and its piece's capacity (the inner
     /// `Vec`'s). Verus models `Vec` length, not capacity (TRUSTED.md).
+    #[cfg(feature = "test-support")]
     #[doc(hidden)]
     pub fn capacity(&self) -> usize {
         fn go(t: &Tree<CapVec<u8>>) -> usize {
@@ -5498,6 +5499,7 @@ impl Frags {
     }
 
     /// Test support: each chunk's start and length, in order.
+    #[cfg(feature = "test-support")]
     #[doc(hidden)]
     pub fn chunk_lens(&self) -> Vec<(u64, usize)> {
         fn go(t: &Tree<CapVec<u8>>, out: &mut Vec<(u64, usize)>) {

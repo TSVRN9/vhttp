@@ -223,7 +223,7 @@ pub open spec fn rfc_decode_field_section(b: Seq<u8>) -> Result<Seq<(Seq<u8>, Se
 
 /// A field section the bounded decoder rejects: a QPACK error (a connection error code), or a
 /// decoded size over the budget.
-#[derive(Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "test-support", derive(Debug, PartialEq, Eq))]
 pub enum BoundedError {
     Qpack(u64),
     OverBudget,

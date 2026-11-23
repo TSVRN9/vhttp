@@ -57,7 +57,7 @@ one() {
     # cargo verus decides freshness by content (blake3) and ignores verus args, so an unchanged crate would be a cached
     # no-op that verifies nothing: clean it first (tools/mutants.py also fails a log without a results line).
     (cd "$wt" && cargo clean -q -p "$2" --target-dir "${CARGO_TARGET_DIR:-$wt/target}/verus-partial") < /dev/null > "$1.clean-cargo.log" 2>&1 || { : > "$1.json"; echo "cargo clean -p $2 failed" > "$1.log"; return 0; }
-    (cd "$wt/crates/$2" && cargo verus focus -- --verify-only-module "$3" --verify-function "$4" --output-json --time-expanded) \
+    (cd "$wt/crates/$2" && cargo verus focus -- --no-cheating --verify-only-module "$3" --verify-function "$4" --output-json --time-expanded) \
         < /dev/null > "$1.json" 2> "$1.log" || true
 }
 
@@ -67,7 +67,7 @@ deps() {
     [ "$2" = - ] && return 0
     for d in $(printf '%s\n' "$2" | tr ',' ' '); do
         (cd "$wt" && cargo clean -q -p "$d" --target-dir "${CARGO_TARGET_DIR:-$wt/target}/verus-partial") < /dev/null > "$1.dep-$d.clean-cargo.log" 2>&1 || { echo "cargo clean -p $d failed"; return 1; }
-        (cd "$wt/crates/$d" && cargo verus focus -- --output-json) < /dev/null > "$1.dep-$d.json" 2> "$1.dep-$d.log" || true
+        (cd "$wt/crates/$d" && cargo verus focus -- --no-cheating --output-json) < /dev/null > "$1.dep-$d.json" 2> "$1.dep-$d.log" || true
         mpy depok "$1.dep-$d" "$d" 2>&1 || return 1
     done
 }

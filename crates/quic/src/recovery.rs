@@ -63,7 +63,7 @@ pub open spec fn pto_base(space: PacketKind, peer_max_ack_delay_us: u64) -> u64 
     }
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "test-support", derive(Debug, PartialEq, Eq))]
 pub struct Recovery {
     pto_count: u32,
     /// Congestion window, in packets.

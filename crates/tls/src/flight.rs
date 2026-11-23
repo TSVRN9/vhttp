@@ -26,7 +26,8 @@ use vstd::prelude::*;
 
 verus! {
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy)]
+#[cfg_attr(feature = "test-support", derive(Debug, PartialEq, Eq))]
 pub enum Level {
     Initial,
     Handshake,
@@ -34,7 +35,7 @@ pub enum Level {
 }
 
 /// `Debug` is hand-written below (outside `verus!`): it never prints the traffic secrets.
-#[derive(PartialEq, Eq)]
+#[cfg_attr(feature = "test-support", derive(PartialEq, Eq))]
 pub enum TlsEvent {
     Send { level: Level, data: Vec<u8> },
     Secrets { level: Level, client: [u8; 32], server: [u8; 32] },
@@ -1024,6 +1025,7 @@ pub fn build_flight(
 
 } // verus!
 
+#[cfg(feature = "test-support")]
 impl core::fmt::Debug for TlsEvent {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {

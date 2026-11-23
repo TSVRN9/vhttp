@@ -722,6 +722,7 @@ impl Reassembly {
 
 impl Reassembly {
     /// Test support: the ring's pages allocated (Verus counts them as `pages()`; a page is 256 bytes and 256 flags).
+    #[cfg(feature = "test-support")]
     #[doc(hidden)]
     pub fn page_count(&self) -> usize {
         self.r.page_count()

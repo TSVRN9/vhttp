@@ -39,7 +39,7 @@ pub const MIN_PN_AND_PAYLOAD: usize = 4;
 // =============================================================================
 
 /// A received packet after decryption: the header fields and the parsed frames.
-#[derive(Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "test-support", derive(Debug, PartialEq, Eq))]
 pub struct PlainPacket {
     pub kind: PacketKind,
     pub dcid: Vec<u8>,
@@ -89,7 +89,7 @@ pub open spec fn plain_wf(p: SpecPlain) -> bool {
 
 /// A packet to protect and send. `padding` zero bytes (PADDING frames) follow the frames;
 /// `spin` is the 1-RTT spin bit, ignored for long headers.
-#[derive(Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "test-support", derive(Debug, PartialEq, Eq))]
 pub struct OutPacket {
     pub kind: PacketKind,
     pub dcid: Vec<u8>,
@@ -130,7 +130,7 @@ impl View for OutPacket {
 }
 
 /// The packets of one UDP datagram, in order, on path `path`.
-#[derive(Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "test-support", derive(Debug, PartialEq, Eq))]
 pub struct OutDatagram {
     pub path: PathId,
     pub packets: Vec<OutPacket>,

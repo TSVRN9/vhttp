@@ -17,7 +17,8 @@ verus! {
 
 /// Figure 3's receive states. "Reset Recvd" is passed through within one call; "Data Recvd"
 /// holds until delivery reaches the final size (9b2 D12).
-#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+#[derive(Clone, Copy)]
+#[cfg_attr(feature = "test-support", derive(Debug, PartialEq, Eq))]
 pub enum RecvState {
     Recv,
     SizeKnown,
@@ -27,7 +28,7 @@ pub enum RecvState {
 }
 
 /// What the stream layer reports to the application.
-#[derive(Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "test-support", derive(Debug, PartialEq, Eq))]
 pub enum StreamEvent {
     Data { id: u64, data: Vec<u8>, fin: bool },
     Reset { id: u64, code: u64 },
@@ -2030,6 +2031,7 @@ impl RecvStream {
 
 impl RecvStream {
     /// Test support: the reassembly ring's pages allocated, 0 once reset.
+    #[cfg(feature = "test-support")]
     #[doc(hidden)]
     pub fn page_count(&self) -> usize {
         match &self.re {

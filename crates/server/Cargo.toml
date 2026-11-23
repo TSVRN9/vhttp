@@ -11,6 +11,10 @@ h3 = { path = "../h3" }
 libc = "=0.2.191"
 
 [dev-dependencies]
+quic = { path = "../quic", features = ["test-support"] }
+quictls = { path = "../quictls", features = ["test-support"] }
+tls = { path = "../tls", features = ["test-support"] }
+h3 = { path = "../h3", features = ["test-support"] }
 crypto = { path = "../crypto" }
 rustls = { version = "=0.23.45", default-features = false, features = ["ring", "std"] }
 ring = "=0.17.14"

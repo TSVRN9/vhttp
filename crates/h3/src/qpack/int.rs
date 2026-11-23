@@ -17,7 +17,7 @@ pub const PREFIX_INT_MAX: u64 = 0x3FFF_FFFF_FFFF_FFFF;
 /// 63 bits even at N=1; the tenth is spare for zero padding.
 pub const PREFIX_INT_MAX_CONT: usize = 10;
 
-#[derive(Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "test-support", derive(Debug, PartialEq, Eq))]
 pub enum PrefixInt {
     Incomplete,
     Value { value: u64, consumed: usize },

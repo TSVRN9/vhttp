@@ -12,7 +12,7 @@ verus! {
 /// `Proceed`: send a ServerHello for `chain` (an index into the config), signing with `scheme`,
 /// keyed on the client's `share`-th KeyShareEntry. `Retry`: send a HelloRetryRequest for
 /// secp256r1.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "test-support", derive(Clone, Copy, Debug, PartialEq, Eq))]
 pub enum Choice {
     Proceed { chain: usize, scheme: u16, share: usize },
     Retry,

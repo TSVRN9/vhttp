@@ -62,6 +62,7 @@ dependencies = [
 name = "byteq"
 version = "0.1.0"
 dependencies = [
+ "byteq",
  "vstd",
 ]
 
@@ -324,6 +325,7 @@ name = "h3"
 version = "0.1.0"
 dependencies = [
  "byteq",
+ "h3",
  "vest_lib",
  "vstd",
  "wire",
@@ -469,6 +471,7 @@ dependencies = [
  "byteq",
  "crypto",
  "h3",
+ "quic",
  "vest_lib",
  "vstd",
  "wire",
@@ -481,6 +484,7 @@ dependencies = [
  "crypto",
  "h3",
  "quic",
+ "quictls",
  "ring",
  "rustls",
  "tls",
@@ -717,6 +721,7 @@ dependencies = [
  "crypto",
  "ring",
  "rustls",
+ "tls",
  "vstd",
 ]
 

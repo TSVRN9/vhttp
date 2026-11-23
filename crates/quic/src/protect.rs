@@ -515,7 +515,7 @@ fn protect_kept(d: &OutDatagram, keys: &[Option<KeyPair>; 3], out: &mut Vec<u8>)
 /// The packets of one received datagram, in order: those that decrypted and parsed, the first
 /// connection error (which stops the datagram), and the last 16 bytes when the first packet
 /// did not decrypt (a stateless reset candidate, RFC 9000 §10.3.1).
-#[derive(Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "test-support", derive(Debug, PartialEq, Eq))]
 pub struct Rx {
     pub packets: Vec<PlainPacket>,
     pub error: Option<(u64, PlainPacket)>,

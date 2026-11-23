@@ -11,8 +11,15 @@ h3 = { path = "../h3" }
 crypto = { path = "../crypto" }
 byteq = { path = "../byteq" }
 
+[features]
+# test-only accessors and derives (scaffold FD-2); enabled by the dev-dependency below, never by a shipped build
+test-support = ["byteq/test-support", "h3/test-support"]
+
 [package.metadata.verus]
 verify = true
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_only)'] }
+
+[dev-dependencies]
+quic = { path = ".", features = ["test-support"] }

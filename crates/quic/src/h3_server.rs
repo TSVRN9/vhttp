@@ -39,7 +39,7 @@ pub enum AppEvent {
     Aborted(u64),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "test-support", derive(Clone, Copy, Debug, PartialEq, Eq))]
 pub enum SendError {
     /// Earlier output is still waiting for send-buffer room; h3 was not called.
     Busy,
@@ -1316,6 +1316,7 @@ impl H3Server {
 
 impl H3Server {
     /// Bytes waiting to be written.
+    #[cfg(feature = "test-support")]
     #[doc(hidden)]
     pub fn pending_bytes(&self) -> usize {
         self.pending.iter().fold(0usize, |a, e| a.saturating_add(e.data.len() - e.off))

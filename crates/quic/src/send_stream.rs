@@ -11,7 +11,8 @@ use wire::varint::*;
 verus! {
 
 /// Figure 2's send states.
-#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+#[derive(Clone, Copy)]
+#[cfg_attr(feature = "test-support", derive(Debug, PartialEq, Eq))]
 pub enum SendState {
     Ready,
     Send,
@@ -58,7 +59,7 @@ pub open spec fn send_step_ok(a: SendState, b: SendState) -> bool {
 }
 
 /// One STREAM frame's worth of data: `new_bytes` of it were never sent before.
-#[derive(Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "test-support", derive(Debug, PartialEq, Eq))]
 pub struct Chunk {
     pub off: u64,
     pub data: Vec<u8>,
@@ -2990,6 +2991,7 @@ impl SendStream {
 
 impl SendStream {
     /// Test support: the send queue's allocated capacity, both buffers while it migrates.
+    #[cfg(feature = "test-support")]
     #[doc(hidden)]
     pub fn buf_capacity(&self) -> usize {
         let (a, b) = self.buf.caps();
@@ -2997,6 +2999,7 @@ impl SendStream {
     }
 
     /// Test support: the acked and lost ranges and the pieces in flight.
+    #[cfg(feature = "test-support")]
     #[doc(hidden)]
     pub fn range_sets(&self) -> (Vec<(u64, u64)>, Vec<(u64, u64)>, Vec<(u64, u64)>) {
         (self.acked.to_vec(), self.lost.to_vec(), self.flight.to_vec())

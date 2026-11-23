@@ -1,13 +1,16 @@
 #!/bin/sh
 set -eu
 set -o pipefail
-# rlimit-gate.sh [ROOT]: verify every crate under ROOT/crates at `--rlimit 4` (the gate replaces the default
-# `cargo verus verify` loop) and fail on any FAIL row, a run that left no JSON, or (quic, quictls, byteq) a fn above
-# 8,000,000, and every fn above 8,000,000 in any other crate must be in the shrink-only tools/rlimit-ceilings.txt. C11 PROOF-BUDGET FRAGILITY. Measured on a fresh target: `-- --rlimit 4` reaches vstd, whose
-# lemma_indistinguishable_quotients needs more than 4, so vstd is built first at the default limit (via the
-# smallest crate); and cargo does not fingerprint verus args, so each crate is cleaned before its rlimit-4 run
-# (otherwise a cached crate verifies nothing and prints no JSON). `server` is unverified shell code (cargo verus
-# only type-checks it, no rows), so it is the one crate named as ungated; rlimit-ceilings.sh fails if its src has proofs.
+# rlimit-gate.sh [ROOT]: verify every crate under ROOT/crates at `--rlimit 4 --no-cheating` (`cargo verus focus`: a crate's
+# own fns, its dependencies type-checked only; `cargo verus verify -- --no-cheating` trips on vstd's own assumes, S5) and
+# fail on any FAIL row, a run that left no JSON, or (quic, quictls, byteq) a fn above 8,000,000, and every fn above
+# 8,000,000 in any other crate must be in the shrink-only tools/rlimit-ceilings.txt. C11 PROOF-BUDGET FRAGILITY. Measured
+# on a fresh target: `-- --rlimit 4` reaches vstd, whose lemma_indistinguishable_quotients needs more than 4, so vstd is
+# built first at the default limit, unflagged (via the smallest crate; the flag never sees vstd's own assumes, so this
+# warm-up is the one Verus run without it); and cargo does not fingerprint verus args, so each crate is cleaned (in focus's
+# verus-partial dir) before its rlimit-4 run (otherwise a cached crate verifies nothing and prints no JSON). `server` is
+# unverified shell code (cargo verus only type-checks it, no rows), so it is the one crate named as ungated;
+# rlimit-ceilings.sh fails if its src has proofs.
 root=${1:-$(cd "$(dirname "$0")/.." && pwd)}
 tools=$(cd "$(dirname "$0")/../tools" && pwd)
 verus_ver=$(sed -n 's/^version //p' "$tools/verus-pin.txt")
@@ -21,6 +24,7 @@ mkdir -p "$out"
 rm -f "$out"/*.json  # no log of a removed crate survives into the ceilings check
 fail() { echo "rlimit-gate: $*" >&2; exit 1; }
 cd "$root"
+tdir=$(cargo metadata --no-deps --format-version 1 | python3 -I -c 'import json, sys; print(json.load(sys.stdin)["target_directory"])') || fail "cargo metadata gave no target_directory"
 # Dependency order, so a crate is verified once (its dependencies are already built and cached); a crate dir missing from
 # this list, or a name here with no dir, fails.
 order="wire byteq crypto ctcore ctmir h3 tls quic quictls server"
@@ -34,12 +38,12 @@ for n in $order; do set -- "$@" "crates/$n/"; done
 best=0 bestfn=
 for c in "$@"; do
     n=$(basename "$c")
-    cargo clean -p "$n" > /dev/null 2>&1 || fail "cargo clean -p $n failed"
+    cargo clean -p "$n" --target-dir "$tdir/verus-partial" > /dev/null 2>&1 || fail "cargo clean -p $n failed"
     if [ "$n" = "$ungated" ]; then
-        (cd "$c" && cargo verus verify) || fail "$n (ungated, type-check only) failed"
+        (cd "$c" && cargo verus focus -- --no-cheating) || fail "$n (ungated, type-check only) failed"
         continue
     fi
-    (cd "$c" && cargo verus verify -- --rlimit 4 --output-json --time-expanded > "$out/$n.json" 2> "$out/$n.err") || { cat "$out/$n.err"; fail "$n failed at rlimit 4 (see $out/$n.json)"; }
+    (cd "$c" && cargo verus focus -- --rlimit 4 --no-cheating --output-json --time-expanded > "$out/$n.json" 2> "$out/$n.err") || { cat "$out/$n.err"; fail "$n failed at rlimit 4 (see $out/$n.json)"; }
     case $n in quic|quictls|byteq) lim="--max $cap" ;; *) lim= ;; esac
     # shellcheck disable=SC2086
     line=$(python3 -I "$tools/rl.py" --gate "$n" --pin "$root/tools/verus-pin.txt" $lim "$out/$n.json") || exit 1

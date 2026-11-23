@@ -10,6 +10,10 @@ quic = { path = "../quic" }
 h3 = { path = "../h3" }
 crypto = { path = "../crypto" }
 
+[features]
+# test-only accessors and derives (scaffold FD-2); enabled by the dev-dependency below, never by a shipped build
+test-support = ["tls/test-support", "quic/test-support", "h3/test-support"]
+
 [package.metadata.verus]
 verify = true
 
@@ -17,5 +21,6 @@ verify = true
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_only)'] }
 
 [dev-dependencies]
+quictls = { path = ".", features = ["test-support"] }
 ring = "=0.17.14"
 rustls = { version = "=0.23.45", default-features = false, features = ["ring", "std"] }

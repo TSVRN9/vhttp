@@ -32,7 +32,7 @@ pub const MAX_TOKENS: usize = MAX_CONNS * PEER_CID_CAP as usize;
 
 /// A change a connection asks of the table: our CIDs it issued or retired, and the peer's
 /// reset tokens it learned or dropped.
-#[derive(Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "test-support", derive(Debug, PartialEq, Eq))]
 pub enum CidUpdate {
     Add(Vec<u8>),
     Remove(Vec<u8>),
@@ -41,7 +41,7 @@ pub enum CidUpdate {
 }
 
 /// Our connection IDs and the peers' reset tokens, each owned by one connection.
-#[derive(Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "test-support", derive(Debug, PartialEq, Eq))]
 pub struct CidTable {
     cids: Vec<(Vec<u8>, ConnId)>,
     tokens: Vec<([u8; 16], ConnId)>,
@@ -214,7 +214,7 @@ pub open spec fn list_update(
 // Routing spec
 // =============================================================================
 
-#[derive(Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "test-support", derive(Debug, PartialEq, Eq))]
 pub enum Route {
     Existing(ConnId),
     NewInitial,
@@ -1195,6 +1195,7 @@ const _: () = assert!(MAX_CONNS == MAX_TABLE / PER_CONN);
 impl CidTable {
     /// Test support: the three lists' allocated capacities. Verus models `Vec` length, not
     /// capacity, so the release on `remove_conn` is checked by test only (TRUSTED.md).
+    #[cfg(feature = "test-support")]
     #[doc(hidden)]
     pub fn capacities(&self) -> (usize, usize, usize) {
         (self.cids.capacity(), self.tokens.capacity(), self.conns.capacity())

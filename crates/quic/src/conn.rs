@@ -13845,6 +13845,7 @@ impl Connection {
 impl Connection {
     /// Test support: the allocated capacity of space `k`'s CRYPTO buffers. Verus models `Vec`
     /// length, not capacity (TRUSTED.md).
+    #[cfg(feature = "test-support")]
     #[doc(hidden)]
     pub fn crypto_capacity(&self, k: PacketKind) -> usize {
         let (c, tx) = match k {
@@ -13856,12 +13857,14 @@ impl Connection {
     }
 
     /// Test support: stream `id`'s acked, lost and in-flight send-range counts (3d Task 1, 9b2 Task 8a).
+    #[cfg(feature = "test-support")]
     #[doc(hidden)]
     pub fn send_range_counts(&self, id: u64) -> Option<(usize, usize, usize)> {
         self.streams.as_ref().and_then(|s| s.send_range_counts(id))
     }
 
     /// Test support: stream `id`'s send bytes buffered (9b2 Task 8a).
+    #[cfg(feature = "test-support")]
     #[doc(hidden)]
     pub fn send_buffered(&self, id: u64) -> Option<usize> {
         self.streams.as_ref().and_then(|s| s.send_buffered(id))
@@ -13869,6 +13872,7 @@ impl Connection {
 
     /// Test support: the amplification budget of `q`, None when absent (the only reading of a
     /// path's receive count before `poll_transmit` exists).
+    #[cfg(feature = "test-support")]
     #[doc(hidden)]
     pub fn path_budget(&self, q: PathId) -> Option<u64> {
         self.paths.index(q).map(|_| self.paths.budget(q))
