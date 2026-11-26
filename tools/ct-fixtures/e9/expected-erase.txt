@@ -15,6 +15,7 @@ e9 e9fix::neg_esc_internal_external_body Escape
 e9 e9fix::neg_esc_unknown_internal Escape
 e9 e9fix::neg_esc_verus_verify Unmarked
 e9 e9fix::neg_ext_clone Derive
+e9 e9fix::neg_ghost_exec GhostMode
 e9 e9fix::neg_no_decreases NoDecreases
 e9 e9fix::neg_outside Unmarked
 e9 e9fix::neg_spec_checked_reached StubReached
@@ -42,6 +43,7 @@ e9-at e9fix::neg_esc_external_fn_spec Escape
 e9-at e9fix::neg_esc_internal_external_body Escape
 e9-at e9fix::neg_esc_unknown_internal Escape
 e9-at e9fix::neg_esc_verus_verify Unmarked
+e9-at e9fix::neg_ghost_exec GhostMode
 e9-at e9fix::neg_no_decreases NoDecreases
 e9-at e9fix::neg_outside Unmarked
 e9-at e9fix::neg_spec_checked_reached StubReached

@@ -331,6 +331,7 @@ pub fn x_marked(ds: &Vec<Dump9>, x: usize, j: usize) -> (r: Option<&'static [u8]
         Some((y, q)) => {
             let r = &ds[y].e.marks[q];
             if !x_in_verus(r) { return Some(if x_derived(r) { b"Derive" } else { b"Unmarked" }); }
+            if x_has_mode(r) { return Some(b"GhostMode"); }
             match x_chain_ok(&ds[y].e, r.def) {
                 Ok(()) => None,
                 Err(ChainWhy::Escape) => Some(b"Escape"),
@@ -400,6 +401,42 @@ fn x_panic_body(m: &MirCrate, k: usize) -> (r: bool)
     }
 }
 
+fn x_builtin_term(m: &MirCrate, b: &Body, t: &TerminatorKind) -> (r: bool)
+    ensures r == builtin_term(*m, *b, *t),
+{
+    match t {
+        TerminatorKind::Call { func, .. } => match x_call_target(m, b, func) {
+            Some(a) => bytes_eq(m.insts[a].krate.as_slice(), b"verus_builtin"),
+            None => false,
+        },
+        TerminatorKind::Goto { .. } | TerminatorKind::SwitchInt { .. } | TerminatorKind::Return | TerminatorKind::Drop { .. }
+            | TerminatorKind::Resume | TerminatorKind::Assert { .. } | TerminatorKind::Unreachable => true,
+        _ => false,
+    }
+}
+
+fn x_builtin_body(m: &MirCrate, k: usize) -> (r: bool)
+    requires k < m.insts@.len(),
+    ensures r == builtin_body(*m, k as nat),
+{
+    let b = match &m.insts[k].body { Some(b) => b, None => { return false; } };
+    if b.blocks.len() < 1 || !matches!(b.blocks[0].terminator.kind, TerminatorKind::Call { .. }) { return false; }
+    let mut q: usize = 0;
+    while q < b.blocks.len()
+        invariant q <= b.blocks@.len(), k < m.insts@.len(), m.insts@[k as int].body == Some(*b),
+            b.blocks@.len() >= 1 && b.blocks@[0].terminator.kind is Call,
+            forall|z: int| 0 <= z < q ==> builtin_term(*m, *b, (#[trigger] b.blocks@[z]).terminator.kind),
+        decreases b.blocks.len() - q,
+    {
+        if !x_builtin_term(m, b, &b.blocks[q].terminator.kind) {
+            proof { assert(!builtin_term(*m, *b, b.blocks@[q as int].terminator.kind)); }
+            return false;
+        }
+        q += 1;
+    }
+    true
+}
+
 fn x_panic_if_body(m: &MirCrate, k: usize) -> (r: bool)
     requires k < m.insts@.len(),
     ensures r == panic_if_body(*m, k as nat),
@@ -454,7 +491,8 @@ pub fn x_stub_abc(ds: &Vec<Dump9>, x: usize, k: usize) -> (r: (bool, bool))
             let r = &ds[y].e.marks[q];
             let iv = x_in_verus(r);
             let pib = x_panic_if_body(m, k);
-            let a = pib && iv && x_has_mode(r);
+            let gb = x_builtin_body(m, k);
+            let a = (pib || gb) && iv && x_has_mode(r);
             let item = matches!(m.insts[k].kind, InstanceKind::Item);
             let pb = item && x_panic_body(m, k);
             let only = match &r.attrs {

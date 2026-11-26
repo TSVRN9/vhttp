@@ -165,6 +165,12 @@ pub fn neg_esc_external_fn_spec() -> u8 { 7 }
 #[inline(never)]
 pub fn neg_esc_unknown_internal() -> u8 { 7 }
 
+/// A ghost mode on a fn with a real body (not a stub): `GhostMode`.
+#[cfg(verus_keep_ghost)]
+#[verus::internal(proof)]
+#[inline(never)]
+pub fn neg_ghost_exec() -> u8 { 7 }
+
 /// `#[verifier::external]` on a type whose `Clone` is derived inside `verus!`: the derived clone is refused.
 #[cfg(verus_keep_ghost)]
 #[verifier::external]

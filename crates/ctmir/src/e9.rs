@@ -194,11 +194,11 @@ pub open spec fn chain_ok(e: E9Rec, d: DefId, fuel: nat) -> bool
     }
 }
 
-/// `insts[j]` of dump `x` is not of the workspace, or its def is inside `verus!` with no escape on it or an
-/// enclosing def.
+/// `insts[j]` of dump `x` is not of the workspace, or its def is inside `verus!`, is not a ghost fn (a ghost mode is
+/// accepted only on a stub, which no walk enters), and has no escape on it or an enclosing def.
 pub open spec fn marked(ds: Seq<Dump9>, x: nat, j: nat) -> bool {
     !in_ws(ds, ds[x as int].m.insts@[j as int].krate@) || match def_row(ds, x, j) {
-        Some((y, r)) => in_verus(r) && chain_ok(ds[y as int].e, r.def, ds[y as int].e.marks@.len() + 1),
+        Some((y, r)) => in_verus(r) && !has_mode(r) && chain_ok(ds[y as int].e, r.def, ds[y as int].e.marks@.len() + 1),
         None => false,
     }
 }
@@ -238,9 +238,35 @@ pub open spec fn has_mode(r: Mark) -> bool {
     match r.attrs { Some(v) => exists|q: int| 0 <= q < v@.len() && ghost_mode(trim_spec((#[trigger] v@[q])@)), None => false }
 }
 
-/// (A) a ghost (`spec`/`proof`) fn inside `verus!` (Erase mode keeps the pub ones, with a `panic!()` body).
+/// A terminator that calls only one of Verus's builtins (`verus_builtin`: `is_variant`, `get_variant_field`, ...), or
+/// that calls nothing.
+pub open spec fn builtin_term(m: MirCrate, b: Body, t: TerminatorKind) -> bool {
+    match t {
+        TerminatorKind::Call { func, .. } => match call_target(m, b, func) {
+            Some(a) => m.insts@[a as int].krate@ == b"verus_builtin"@,
+            None => false,
+        },
+        TerminatorKind::Goto { .. } | TerminatorKind::SwitchInt { .. } | TerminatorKind::Return | TerminatorKind::Drop { .. }
+            | TerminatorKind::Resume | TerminatorKind::Assert { .. } | TerminatorKind::Unreachable => true,
+        _ => false,
+    }
+}
+
+/// The body starts with a call and calls only Verus's builtins: what Erase mode keeps of a spec fn it does not stub
+/// (an enum's `arrow_*` field accessors).
+pub open spec fn builtin_body(m: MirCrate, k: nat) -> bool {
+    match m.insts@[k as int].body {
+        Some(b) => b.blocks@.len() >= 1 && b.blocks@[0].terminator.kind is Call
+            && forall|q: int| 0 <= q < b.blocks@.len() ==> builtin_term(m, b, (#[trigger] b.blocks@[q]).terminator.kind),
+        None => false,
+    }
+}
+
+/// (A) a ghost (`spec`/`proof`) fn inside `verus!` (Erase mode keeps the pub ones, with a `panic!()` body or, for a
+/// spec fn it does not stub, a body calling only Verus's builtins). A ghost mode on any other fn is refused (`marked`).
 pub open spec fn stub_a(ds: Seq<Dump9>, x: nat, k: nat) -> bool {
-    panic_if_body(ds[x as int].m, k) && match def_row(ds, x, k) { Some((_, r)) => in_verus(r) && has_mode(r), None => false }
+    (panic_if_body(ds[x as int].m, k) || builtin_body(ds[x as int].m, k))
+        && match def_row(ds, x, k) { Some((_, r)) => in_verus(r) && has_mode(r), None => false }
 }
 
 /// `fn()`: no inputs, unit output.
