@@ -2,6 +2,8 @@ e9 <e9fix::NegDerived as std::cmp::PartialEq>::eq Derive
 e9 <e9fix::PosClone as std::clone::Clone>::clone ok
 e9 <e9up::U as e9up::Tr>::m Unmarked
 e9 e9fix::S::pos_not_external ok
+e9 e9fix::neg_cfg_item Cfg
+e9 e9fix::neg_cfg_macro Cfg
 e9 e9fix::neg_closure_reified StubReached
 e9 e9fix::neg_const_fnptr Unmarked
 e9 e9fix::neg_derive_eq Derive
@@ -17,6 +19,8 @@ e9 e9up::up_by_static Unmarked
 e9 shell::run ok
 e9-at <e9fix::NegDerived as std::cmp::PartialEq>::eq Derive
 e9-at <e9up::U as e9up::Tr>::m Unmarked
+e9-at e9fix::neg_cfg_item Cfg
+e9-at e9fix::neg_cfg_macro Cfg
 e9-at e9fix::neg_closure_reified StubReached
 e9-at e9fix::neg_outside Unmarked
 e9-at e9up::up_by_const Unmarked

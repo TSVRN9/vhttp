@@ -1,6 +1,6 @@
-//! E9's fixtures. `pos_*` must get `e9 <path> ok`, `neg_*` a reason. The ones under `cfg(verus_keep_ghost)` exist only
-//! in Verus's Erase-mode compile (spec fns and the escape attributes are erased in a plain build), so they are judged
-//! only once the shipped build is that compile. Every witness is `#[inline(never)]`: a small fn is otherwise
+//! E9's fixtures. `pos_*` must get `e9 <path> ok`, `neg_*` a reason. The ones that exist only in Verus's Erase-mode
+//! compile (spec fns and the escape attributes are erased in a plain build) are in `e9erase`, judged once the shipped
+//! build is that compile. Every witness is `#[inline(never)]`: a small fn is otherwise
 //! cross-crate-inlinable and codegenned only where it is used (then judged there, through the join).
 #![allow(unused)]
 use vstd::prelude::*;
@@ -79,39 +79,8 @@ pub fn neg_static_fnptr() -> u8 {
     f()
 }
 
-/// Reaches e9up's ghost stub `up_ghost` only through a fn pointer in a constant: `StubReached`.
-#[cfg(verus_keep_ghost)]
-#[inline(never)]
-pub fn neg_const_stub() -> u8 {
-    let f = e9up::BY_GHOST;
-    f()
-}
-
-/// `#[verifier::external]` on the enclosing impl: `Escape`.
-#[cfg(verus_keep_ghost)]
-#[verifier::external]
-impl S {
-    #[inline(never)]
-    pub fn neg_external(&self) -> u8 { self.a }
-}
-
-/// `exec_allows_no_decreases_clause` off `shell::run`: `NoDecreases`.
-#[cfg(verus_keep_ghost)]
-#[verifier::exec_allows_no_decreases_clause]
-#[inline(never)]
-pub fn neg_no_decreases(n: u8) -> u8 {
-    let mut i = n;
-    while i > 0 { i = i - 1; }
-    i
-}
-
 /// A ghost stub (A): not a root.
 pub open spec fn neg_stub_root() -> u8 { 1 }
-
-/// A non-stub reaching a ghost stub: `StubReached` (Verus's mode check rejects this; the dump shows what E9 sees).
-#[cfg(verus_keep_ghost)]
-#[inline(never)]
-pub fn neg_stub_reached() -> u8 { neg_stub_root() }
 
 /// A called-from-outside-MIR root that is not a stub: `e9-entry .. ok`.
 #[no_mangle]
@@ -122,79 +91,18 @@ pub extern "C" fn pos_entry() -> u8 { 5 }
 #[no_mangle]
 pub extern "C" fn neg_entry_stub() { unimplemented!() }
 
-/// A private spec fn: Erase mode keeps it as verus!'s stub (B) `fn stub_b_priv() { unimplemented!() }`.
-#[cfg(verus_keep_ghost)]
-spec fn stub_b_priv() { }
-
-/// A non-stub reaching that stub (B): `StubReached`.
-#[cfg(verus_keep_ghost)]
-#[inline(never)]
-pub fn neg_stub_b_reached() { stub_b_priv(); }
-
 /// A pub `spec(checked)` fn: a stub (A) by its mode.
 pub open spec(checked) fn stub_spec_checked() -> u8 { 1 }
 
-/// Reaching it: `StubReached`.
-#[cfg(verus_keep_ghost)]
+/// An item that exists only where `verus_keep_ghost_body` is unset (the compile, not Verus's verification run): `Cfg`.
+#[cfg(not(verus_keep_ghost_body))]
 #[inline(never)]
-pub fn neg_spec_checked_reached() -> u8 { stub_spec_checked() }
+pub fn neg_cfg_item() -> u8 { 9 }
 
-/// Every escape spelling is refused (allow-list): `Escape`.
-#[cfg(verus_keep_ghost)]
-#[verifier::external_body]
+/// A branch on `verus_keep_ghost_body`: the compile takes the side Verus did not verify: `Cfg`.
 #[inline(never)]
-pub fn neg_esc_external_body() -> u8 { 7 }
-
-#[cfg(verus_keep_ghost)]
-#[verifier(external_body)]
-#[inline(never)]
-pub fn neg_esc_external_body_old() -> u8 { 7 }
-
-#[cfg(verus_keep_ghost)]
-#[verus::internal(external_body)]
-#[inline(never)]
-pub fn neg_esc_internal_external_body() -> u8 { 7 }
-
-#[cfg(verus_keep_ghost)]
-#[verifier::external_fn_specification]
-#[inline(never)]
-pub fn neg_esc_external_fn_spec() -> u8 { 7 }
-
-#[cfg(verus_keep_ghost)]
-#[verus::internal(trusted)]
-#[inline(never)]
-pub fn neg_esc_unknown_internal() -> u8 { 7 }
-
-/// A ghost mode on a fn with a real body (not a stub): `GhostMode`.
-#[cfg(verus_keep_ghost)]
-#[verus::internal(proof)]
-#[inline(never)]
-pub fn neg_ghost_exec() -> u8 { 7 }
-
-/// `#[verifier::external]` on a type whose `Clone` is derived inside `verus!`: the derived clone is refused.
-#[cfg(verus_keep_ghost)]
-#[verifier::external]
-#[derive(Clone)]
-pub struct NegExtClone { pub a: Vec<u8> }
-
-#[cfg(verus_keep_ghost)]
-#[inline(never)]
-pub fn neg_ext_clone(x: &NegExtClone) -> NegExtClone { x.clone() }
-
-/// `exec_allows_no_decreases_clause` on a fn named `run` outside crate `shell`: `NoDecreases`.
-#[cfg(verus_keep_ghost)]
-#[verifier::exec_allows_no_decreases_clause]
-#[inline(never)]
-pub fn run(n: u8) -> u8 {
-    let mut i = n;
-    while i > 0 { i = i - 1; }
-    i
+pub fn neg_cfg_macro() -> u8 {
+    if cfg!(verus_keep_ghost_body) { 1 } else { 2 }
 }
 
 } // verus!
-
-/// `verus_verify(external)` (the attribute-macro spelling) outside `verus!`: `Unmarked` and the escape.
-#[cfg(verus_keep_ghost)]
-#[vstd::prelude::verus_verify(external)]
-#[inline(never)]
-pub fn neg_esc_verus_verify() -> u8 { 7 }

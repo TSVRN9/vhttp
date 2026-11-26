@@ -180,14 +180,37 @@ pub open spec fn attrs_ok(a: Seq<Vec<u8>>, path: Seq<u8>) -> bool {
         benign(trim_spec(a[q]@)) || (nodecr(trim_spec(a[q]@)) && path == b"shell::run"@)
 }
 
+/// `t` occurs in `s` (bytes).
+pub open spec fn has_sub(s: Seq<u8>, t: Seq<u8>) -> bool {
+    exists|i: int| 0 <= i && i + t.len() <= s.len() && #[trigger] s.subrange(i, i + t.len()) == t
+}
+
+/// The record's predicate names Verus's own cfgs (`verus_keep_ghost`, `verus_keep_ghost_body`, `verus_verify..`).
+pub open spec fn names_verus(c: CfgRec) -> bool {
+    match c.pred { Some(p) => has_sub(p@, b"verus_keep_ghost"@) || has_sub(p@, b"verus_verify"@), None => false }
+}
+
+/// A cfg record E9 accepts: not a `#[cfg_attr]` (its predicate is lost: Verus's run may have taken the other side), and
+/// no predicate naming Verus's own cfgs. (A record verus_builtin_macros' code wrote could be accepted, Verus's erasure
+/// being the base, but its span data does not tell it from a user token `verus!` passes through: a `cfg!` written
+/// inside `verus!` expands under the `verus!` expansion, and the accessor records verus! generates carry root spans.
+/// So every such record is refused; on the real tree all of them sit on ghost stubs, which no walk enters.)
+pub open spec fn cfg_ok(c: CfgRec) -> bool {
+    c.kind@ != b"attr_trace"@ && !names_verus(c)
+}
+
+pub open spec fn cfgs_ok(r: Mark) -> bool {
+    match r.cfgs { Some(cs) => forall|q: int| 0 <= q < cs@.len() ==> cfg_ok(#[trigger] cs@[q]), None => false }
+}
+
 /// The def `d` and every enclosing def (its `marks` parents, in the same dump) have rows with attributes, all
-/// `attrs_ok`; at most `fuel` of them.
+/// `attrs_ok`, and cfg records, all `cfg_ok`; at most `fuel` of them.
 pub open spec fn chain_ok(e: E9Rec, d: DefId, fuel: nat) -> bool
     decreases fuel,
 {
     if fuel == 0 { false } else {
         match mark_at(e, d) {
-            Some(r) => r.attrs matches Some(a) && attrs_ok(a@, r.path@)
+            Some(r) => r.attrs matches Some(a) && attrs_ok(a@, r.path@) && cfgs_ok(r)
                 && match r.parent { Some(p) => chain_ok(e, p, (fuel - 1) as nat), None => true },
             None => false,
         }

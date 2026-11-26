@@ -35,8 +35,15 @@ pub struct ReifyRow { pub fn_ty: Ty, pub inst: Option<InstanceDef> }
 #[derive(Debug, PartialEq, Eq)]
 pub struct Expn { pub kind: Vec<u8>, pub mac: Option<Vec<u8>>, pub krate: Option<Vec<u8>> }
 
+/// A cfg record of an HIR owner: `kind` `trace` (a `#[cfg]` that held: `pred` its predicate, `expn` its span's
+/// expansion chain), `attr_trace` (a `#[cfg_attr]`: rustc keeps no predicate or span) or `macro` (a `cfg!`/`cfg_select!`:
+/// `pred` the invocation's source text, `expn` the chain of the code it produced).
+#[derive(Debug, PartialEq, Eq)]
+pub struct CfgRec { pub kind: Vec<u8>, pub pred: Option<Vec<u8>>, pub expn: Option<Vec<Expn>> }
+
 /// One def: its `DefPathHash` (hex), path, parent, `DefKind` (Debug), expansion chain from `expn_that_defined`
-/// (innermost first) and tool attributes. `expn` and `attrs` are `None` for a def of another crate.
+/// (innermost first), tool attributes and cfg records (empty unless the def is an HIR owner). `expn`, `attrs` and
+/// `cfgs` are `None` for a def of another crate.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Mark {
     pub def: DefId,
@@ -46,6 +53,7 @@ pub struct Mark {
     pub kind: Vec<u8>,
     pub expn: Option<Vec<Expn>>,
     pub attrs: Option<Vec<Vec<u8>>>,
+    pub cfgs: Option<Vec<CfgRec>>,
 }
 
 /// A codegenned static: its path, whether it is thread-local, and the fns its initializer's pointers reach.
@@ -112,8 +120,21 @@ pub open spec fn decode_opt_expns(j: Json, x: Option<Vec<Expn>>) -> bool {
     match x { None => j == Json::Null, Some(v) => decode_expns(j, v@) }
 }
 
+pub open spec fn decode_cfg(j: Json, x: CfgRec) -> bool {
+    obj(j, 3)
+    && key(j, 0) == b"kind"@ && decode_str(fld(j, 0), x.kind)
+    && key(j, 1) == b"pred"@ && decode_opt_str(fld(j, 1), x.pred)
+    && key(j, 2) == b"expn"@ && decode_opt_expns(fld(j, 2), x.expn)
+}
+
+pub open spec fn decode_cfgs(j: Json, xs: Seq<CfgRec>) -> bool { decode_list(j, xs, |j: Json, x: CfgRec| decode_cfg(j, x)) }
+
+pub open spec fn decode_opt_cfgs(j: Json, x: Option<Vec<CfgRec>>) -> bool {
+    match x { None => j == Json::Null, Some(v) => decode_cfgs(j, v@) }
+}
+
 pub open spec fn decode_mark(j: Json, x: Mark) -> bool {
-    obj(j, 7)
+    obj(j, 8)
     && key(j, 0) == b"def"@ && decode_usize(fld(j, 0), x.def)
     && key(j, 1) == b"hash"@ && decode_str(fld(j, 1), x.hash)
     && key(j, 2) == b"path"@ && decode_str(fld(j, 2), x.path)
@@ -121,6 +142,7 @@ pub open spec fn decode_mark(j: Json, x: Mark) -> bool {
     && key(j, 4) == b"kind"@ && decode_str(fld(j, 4), x.kind)
     && key(j, 5) == b"expn"@ && decode_opt_expns(fld(j, 5), x.expn)
     && key(j, 6) == b"attrs"@ && decode_opt_strs(fld(j, 6), x.attrs)
+    && key(j, 7) == b"cfgs"@ && decode_opt_cfgs(fld(j, 7), x.cfgs)
 }
 
 pub open spec fn decode_monos(j: Json, xs: Seq<MonoRow>) -> bool { decode_list(j, xs, |j: Json, x: MonoRow| decode_mono_row(j, x)) }
@@ -214,6 +236,30 @@ fn dec_opt_expns(j: Json) -> (r: Option<Option<Vec<Expn>>>)
     }
 }
 
+fn dec_cfg(j: Json) -> (r: Option<CfgRec>)
+    ensures match r { Some(x) => decode_cfg(j, x), None => forall|x: CfgRec| !decode_cfg(j, x) },
+{
+    if !(is_obj(&j, 3) && key_is(&j, 0, b"kind") && key_is(&j, 1, b"pred") && key_is(&j, 2, b"expn")) { return None; }
+    let mut f = into_members(j);
+    let kind = dec_str(take_fld(&mut f, 0))?;
+    let pred = dec_opt_str(take_fld(&mut f, 1))?;
+    let expn = dec_opt_expns(take_fld(&mut f, 2))?;
+    Some(CfgRec { kind, pred, expn })
+}
+
+fn dec_opt_cfgs(j: Json) -> (r: Option<Option<Vec<CfgRec>>>)
+    ensures match r { Some(x) => decode_opt_cfgs(j, x), None => forall|x: Option<Vec<CfgRec>>| !decode_opt_cfgs(j, x) },
+{
+    if is_null(&j) { return Some(None); }
+    match dec_cfgs(j) {
+        Some(v) => Some(Some(v)),
+        None => {
+            assert forall|x: Option<Vec<CfgRec>>| !decode_opt_cfgs(j, x) by { if x is Some { assert(!decode_cfgs(j, x->Some_0@)); } }
+            None
+        },
+    }
+}
+
 fn dec_mono_row(j: Json) -> (r: Option<MonoRow>)
     ensures match r { Some(x) => decode_mono_row(j, x), None => forall|x: MonoRow| !decode_mono_row(j, x) },
 {
@@ -277,8 +323,9 @@ fn dec_expn(j: Json) -> (r: Option<Expn>)
 fn dec_mark(j: Json) -> (r: Option<Mark>)
     ensures match r { Some(x) => decode_mark(j, x), None => forall|x: Mark| !decode_mark(j, x) },
 {
-    if !(is_obj(&j, 7) && key_is(&j, 0, b"def") && key_is(&j, 1, b"hash") && key_is(&j, 2, b"path")
-        && key_is(&j, 3, b"parent") && key_is(&j, 4, b"kind") && key_is(&j, 5, b"expn") && key_is(&j, 6, b"attrs")) {
+    if !(is_obj(&j, 8) && key_is(&j, 0, b"def") && key_is(&j, 1, b"hash") && key_is(&j, 2, b"path")
+        && key_is(&j, 3, b"parent") && key_is(&j, 4, b"kind") && key_is(&j, 5, b"expn") && key_is(&j, 6, b"attrs")
+        && key_is(&j, 7, b"cfgs")) {
         return None;
     }
     let mut f = into_members(j);
@@ -289,13 +336,15 @@ fn dec_mark(j: Json) -> (r: Option<Mark>)
     let kind = dec_str(take_fld(&mut f, 4))?;
     let expn = dec_opt_expns(take_fld(&mut f, 5))?;
     let attrs = dec_opt_strs(take_fld(&mut f, 6))?;
-    Some(Mark { def, hash, path, parent, kind, expn, attrs })
+    let cfgs = dec_opt_cfgs(take_fld(&mut f, 7))?;
+    Some(Mark { def, hash, path, parent, kind, expn, attrs, cfgs })
 }
 
 } // verus!
 
 dec_list!(dec_ids, usize, decode_ids, decode_usize, dec_usize);
 dec_list!(dec_expns, Expn, decode_expns, decode_expn, dec_expn);
+dec_list!(dec_cfgs, CfgRec, decode_cfgs, decode_cfg, dec_cfg);
 dec_list!(dec_monos, MonoRow, decode_monos, decode_mono_row, dec_mono_row);
 dec_list!(dec_reifies, ReifyRow, decode_reifies, decode_reify_row, dec_reify_row);
 dec_list!(dec_static_rows, StaticRow, decode_static_rows, decode_static_row, dec_static_row);

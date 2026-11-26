@@ -7,6 +7,7 @@
 //! manifests' `translate-crate` crates there. The flag changes which MIR is available, never what it
 //! is. Every check, verdict and report is `ctmir::pipeline`'s, run by `tools/ct-front`.
 #![feature(rustc_private)]
+extern crate rustc_ast;
 extern crate rustc_driver;
 extern crate rustc_interface;
 extern crate rustc_hir;

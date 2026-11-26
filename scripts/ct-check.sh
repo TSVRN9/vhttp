@@ -112,7 +112,7 @@ echo "ct-check: fixtures $n/$n"
 # alone (e9-shell.txt) exits 0. Under today's plain build: outside verus!, derives (Clone accepted), a reified
 # stub-shaped closure, vtable/const/static reach, entry ok and entry stub. Spec fns and the Verus attributes exist only
 # in Verus's Erase-mode compile; its verdicts are tools/ct-fixtures/e9/expected-erase.txt, gated once the shipped build
-# is that compile. The real tree's pin is tools/ct-driver/expected-e9.txt (the non-`ok` lines and every `e9-entry` line
+# is that compile (e9erase too, manifest e9-crates-erase.txt). The real tree's pin is tools/ct-driver/expected-e9.txt (the non-`ok` lines and every `e9-entry` line
 # of E9 over the Erase-mode dumps of server and its 7 crates under tools/ct-driver/e9-crates.txt), gated likewise.
 r=$CT_OUT/e9fix/e9.txt
 rm -f "$r"

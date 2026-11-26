@@ -21,14 +21,23 @@ pub open spec fn mono_view(x: MonoRow) -> (usize, bool, Option<Seq<usize>>, Opti
 
 pub open spec fn static_view(x: StaticRow) -> (usize, Vec<u8>, bool, Seq<usize>) { (x.def, x.path, x.tls, x.raw@) }
 
-pub open spec fn mark_view(x: Mark) -> (usize, Vec<u8>, Vec<u8>, Option<usize>, Vec<u8>, Option<Seq<Expn>>, Option<Seq<Vec<u8>>>) {
-    (x.def, x.hash, x.path, x.parent, x.kind, ov(x.expn), ov(x.attrs))
+pub open spec fn cfg_view(x: CfgRec) -> (Vec<u8>, Option<Vec<u8>>, Option<Seq<Expn>>) { (x.kind, x.pred, ov(x.expn)) }
+
+pub open spec fn ocv(x: Option<Vec<CfgRec>>) -> Option<Seq<(Vec<u8>, Option<Vec<u8>>, Option<Seq<Expn>>)>> {
+    match x { Some(v) => Some(v@.map_values(|c: CfgRec| cfg_view(c))), None => None }
+}
+
+pub open spec fn mark_view(x: Mark) -> (usize, Vec<u8>, Vec<u8>, Option<usize>, Vec<u8>, Option<Seq<Expn>>, Option<Seq<Vec<u8>>>,
+    Option<Seq<(Vec<u8>, Option<Vec<u8>>, Option<Seq<Expn>>)>>)
+{
+    (x.def, x.hash, x.path, x.parent, x.kind, ov(x.expn), ov(x.attrs), ocv(x.cfgs))
 }
 
 /// E9's record up to the views of its `Vec`s.
 pub open spec fn e9_view(x: E9Rec) -> (bool, Seq<(usize, bool, Option<Seq<usize>>, Option<Seq<usize>>, Seq<usize>, Seq<usize>)>,
     Seq<(usize, Vec<u8>, bool, Seq<usize>)>, Seq<AsmRow>, Seq<ReifyRow>,
-    Seq<(usize, Vec<u8>, Vec<u8>, Option<usize>, Vec<u8>, Option<Seq<Expn>>, Option<Seq<Vec<u8>>>)>)
+    Seq<(usize, Vec<u8>, Vec<u8>, Option<usize>, Vec<u8>, Option<Seq<Expn>>, Option<Seq<Vec<u8>>>,
+        Option<Seq<(Vec<u8>, Option<Vec<u8>>, Option<Seq<Expn>>)>>)>)
 {
     (x.share_generics, x.mono@.map_values(|r: MonoRow| mono_view(r)), x.statics@.map_values(|r: StaticRow| static_view(r)),
         x.asm@, x.reifies@, x.marks@.map_values(|r: Mark| mark_view(r)))
@@ -83,6 +92,15 @@ proof fn lemma_mark(j: Json, a: Mark, b: Mark)
 {
     if a.expn is Some && b.expn is Some { lemma_expns(fld(j, 5), a.expn->Some_0@, b.expn->Some_0@); }
     if a.attrs is Some && b.attrs is Some { assert(a.attrs->Some_0@ =~= b.attrs->Some_0@); }
+    if a.cfgs is Some && b.cfgs is Some {
+        let (u, v, o) = (a.cfgs->Some_0@, b.cfgs->Some_0@, fld(j, 7));
+        assert forall|i: int| 0 <= i < u.len() implies cfg_view(u[i]) == cfg_view(v[i]) by {
+            let e = items(o)[i];
+            assert(decode_cfg(e, u[i]) && decode_cfg(e, v[i]));
+            if u[i].expn is Some && v[i].expn is Some { lemma_expns(fld(e, 2), u[i].expn->Some_0@, v[i].expn->Some_0@); }
+        }
+        assert(u.map_values(|c: CfgRec| cfg_view(c)) =~= v.map_values(|c: CfgRec| cfg_view(c)));
+    }
 }
 
 /// **`decode_e9` is functional up to views.**

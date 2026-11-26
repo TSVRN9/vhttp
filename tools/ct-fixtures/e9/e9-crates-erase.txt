@@ -1,0 +1,10 @@
+# E9 manifest for the Erase-mode fixtures (e9erase as well): gated once the shipped build is Erase mode.
+member e9fix
+member e9up
+member shell
+member e9erase
+external core
+external alloc
+external std
+external verus_builtin
+external vstd
