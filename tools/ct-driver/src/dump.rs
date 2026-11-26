@@ -2,9 +2,11 @@
 //! object: rustc_public values and query answers, each `serde_json::to_string`'d, plus the tables that say what an
 //! integer id denotes. Bodies: the closure from every monomorphic local fn item and every `MonoItem::Fn` of rustc's
 //! own collection (`mono`) over every resolved callee, reified fn, used or mentioned item and drop glue, in any crate.
-//! E9's record (Task 16, FD-6): `mono` (each codegenned instance; whether it is called from outside MIR, the entry fn
+//! E9's record (Task 16, FD-6), the object `e9`: `share_generics`; `mono` (each codegenned instance; whether it is called from outside MIR, the entry fn
 //! or an extern indicator; the items its codegen uses and its MIR mentions, the collector's own `items_of_instance`
-//! answer; and `raw`, what its vtables and constants' pointers reach with no locality filter, raw.rs), `reifies` (each `ReifyFnPointer`/`ClosureFnPointer` operand type with the instance it reifies to) and `marks`
+//! answer; and `raw`, what its vtables, constants' pointers, thread-local refs and inline-asm symbols reach with no
+//! locality filter, raw.rs), `statics` (each codegenned static, thread-local or not, with what its initializer reaches),
+//! `asm` (each global asm item), `reifies` (each `ReifyFnPointer`/`ClosureFnPointer` operand type with the instance it reifies to) and `marks`
 //! (each dumped instance's def and its ancestors: path, parent, `DefKind`, the `expn_that_defined` chain, the tool
 //! attributes); ctmir decides what any of it means. Value conditions are only "already visited?", `null` for `None`/`Err`, the spec's selections,
 //! structural matches past rustc_public visitor gaps, and the query preconditions noted inline. `dangling` re-reads
@@ -49,14 +51,17 @@ struct Dump {
 pub fn dump(tcx: TyCtxt<'_>, krate: &str, file: &str, out: &Path) -> Result<(), String> {
     let mut d = Dump::default();
     // rustc's codegen set (the query codegen reads next in this invocation), in its CGU order, each instance once.
-    let mut mono = Vec::new();
+    let (mut mono, mut statics, mut asms) = (Vec::new(), Vec::new(), Vec::new());
     let mut seen_mono = HashSet::new();
     for cgu in tcx.collect_and_partition_mono_items(()).codegen_units {
         for (item, _) in cgu.items() {
-            if let MonoItem::Fn(i) = item {
-                if seen_mono.insert(*i) {
-                    mono.push(*i);
-                }
+            if !seen_mono.insert(*item) {
+                continue;
+            }
+            match item {
+                MonoItem::Fn(i) => mono.push(*i),
+                MonoItem::Static(def) => statics.push(*def),
+                MonoItem::GlobalAsm(id) => asms.push(id.owner_id.to_def_id()),
             }
         }
     }
@@ -105,6 +110,22 @@ pub fn dump(tcx: TyCtxt<'_>, krate: &str, file: &str, out: &Path) -> Result<(), 
             js!(s.def), js!(ext), js!(fns), js!(ments), js!(raw), js!(statics));
         monos.push(row);
     }
+    // each codegenned static: what its initializer's pointers reach, unfiltered (raw.rs); each global asm item
+    let mut srows = Vec::new();
+    for def in statics {
+        let raw: Vec<_> = crate::raw::static_edges(tcx, def).into_iter().map(|c| {
+            let c: Instance = stable(c);
+            d.inst(c);
+            c.def
+        }).collect();
+        let sdef: rustc_public::DefId = stable(def);
+        srows.push(format!(r#"{{"def":{},"path":{},"tls":{},"raw":{}}}"#,
+            js!(sdef), js!(sdef.name()), js!(tcx.is_thread_local_static(def)), js!(raw)));
+    }
+    let arows: Vec<String> = asms.into_iter().map(|def| {
+        let sdef: rustc_public::DefId = stable(def);
+        format!(r#"{{"def":{},"path":{}}}"#, js!(sdef), js!(sdef.name()))
+    }).collect();
     let mut items = Vec::new();
     for item in rustc_public::all_local_items() {
         if item.kind() != ItemKind::Fn {
@@ -126,12 +147,16 @@ pub fn dump(tcx: TyCtxt<'_>, krate: &str, file: &str, out: &Path) -> Result<(), 
     let tables = [
         ("items", &items), ("insts", &d.insts), ("calls", &d.calls), ("drops", &d.drops), ("tys", &d.tys),
         ("adts", &d.adts), ("consts", &d.consts), ("layouts", &d.layouts), ("allocs", &d.allocs), ("spans", &d.spans),
-        ("mono", &monos), ("reifies", &d.reifies), ("marks", &marks),
     ];
     for (name, rows) in tables {
         text += &format!(r#","{name}":[{}]"#, rows.join(","));
     }
-    text += "}";
+    // E9's record, one object (rustc's `share_generics` setting: E9's edges assume a generic is codegenned where used)
+    text += &format!(r#","e9":{{"share_generics":{}"#, js!(tcx.sess.opts.share_generics()));
+    for (name, rows) in [("mono", &monos), ("statics", &srows), ("asm", &arows), ("reifies", &d.reifies), ("marks", &marks)] {
+        text += &format!(r#","{name}":[{}]"#, rows.join(","));
+    }
+    text += "}}";
     let (file, tmp) = (out.join(format!("mir-{file}.json")), out.join(format!("mir-{file}.json.tmp")));
     std::fs::write(&tmp, &text).map_err(|e| format!("{}: {e}", tmp.display()))?;
     let v: Value = serde_json::from_str(&text).map_err(|e| format!("{}: re-read: {e}", tmp.display()))?;
@@ -140,7 +165,9 @@ pub fn dump(tcx: TyCtxt<'_>, krate: &str, file: &str, out: &Path) -> Result<(), 
         let first: Vec<&str> = bad.iter().take(10).map(|s| s.as_str()).collect();
         return Err(format!("{}: {} dangling ids, first: {}", tmp.display(), bad.len(), first.join(", ")));
     }
-    std::fs::rename(&tmp, &file).map_err(|e| format!("{}: {e}", file.display()))
+    // never over another dump: a hard link fails if `file` exists (two compilations of one crate name and type)
+    std::fs::hard_link(&tmp, &file).map_err(|e| format!("{}: {e} (a second dump of this crate?)", file.display()))?;
+    std::fs::remove_file(&tmp).map_err(|e| format!("{}: {e}", tmp.display()))
 }
 
 /// One `marks` row per def in `defs` and per ancestor of one (`opt_parent` up to the crate root), first seen first: its

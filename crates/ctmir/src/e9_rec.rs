@@ -48,8 +48,24 @@ pub struct Mark {
     pub attrs: Option<Vec<Vec<u8>>>,
 }
 
+/// A codegenned static: its path, whether it is thread-local, and the fns its initializer's pointers reach.
 #[derive(Debug, PartialEq, Eq)]
-pub struct E9Rec { pub mono: Vec<MonoRow>, pub reifies: Vec<ReifyRow>, pub marks: Vec<Mark> }
+pub struct StaticRow { pub def: DefId, pub path: Vec<u8>, pub tls: bool, pub raw: Vec<InstanceDef> }
+
+/// A codegenned global asm item.
+#[derive(Debug, PartialEq, Eq)]
+pub struct AsmRow { pub def: DefId, pub path: Vec<u8> }
+
+/// The dump's `e9` object: rustc's `share_generics` setting and the tables.
+#[derive(Debug, PartialEq, Eq)]
+pub struct E9Rec {
+    pub share_generics: bool,
+    pub mono: Vec<MonoRow>,
+    pub statics: Vec<StaticRow>,
+    pub asm: Vec<AsmRow>,
+    pub reifies: Vec<ReifyRow>,
+    pub marks: Vec<Mark>,
+}
 
 // ------------------------------------------------------------------ the decode spec
 
@@ -111,12 +127,37 @@ pub open spec fn decode_monos(j: Json, xs: Seq<MonoRow>) -> bool { decode_list(j
 pub open spec fn decode_reifies(j: Json, xs: Seq<ReifyRow>) -> bool { decode_list(j, xs, |j: Json, x: ReifyRow| decode_reify_row(j, x)) }
 pub open spec fn decode_marks(j: Json, xs: Seq<Mark>) -> bool { decode_list(j, xs, |j: Json, x: Mark| decode_mark(j, x)) }
 
+pub open spec fn decode_static_row(j: Json, x: StaticRow) -> bool {
+    obj(j, 4)
+    && key(j, 0) == b"def"@ && decode_usize(fld(j, 0), x.def)
+    && key(j, 1) == b"path"@ && decode_str(fld(j, 1), x.path)
+    && key(j, 2) == b"tls"@ && decode_bool(fld(j, 2), x.tls)
+    && key(j, 3) == b"raw"@ && decode_ids(fld(j, 3), x.raw@)
+}
+
+pub open spec fn decode_asm_row(j: Json, x: AsmRow) -> bool {
+    obj(j, 2)
+    && key(j, 0) == b"def"@ && decode_usize(fld(j, 0), x.def)
+    && key(j, 1) == b"path"@ && decode_str(fld(j, 1), x.path)
+}
+
+pub open spec fn decode_static_rows(j: Json, xs: Seq<StaticRow>) -> bool { decode_list(j, xs, |j: Json, x: StaticRow| decode_static_row(j, x)) }
+pub open spec fn decode_asm_rows(j: Json, xs: Seq<AsmRow>) -> bool { decode_list(j, xs, |j: Json, x: AsmRow| decode_asm_row(j, x)) }
+
+/// The `e9` object.
+pub open spec fn decode_e9_obj(j: Json, x: E9Rec) -> bool {
+    obj(j, 6)
+    && key(j, 0) == b"share_generics"@ && decode_bool(fld(j, 0), x.share_generics)
+    && key(j, 1) == b"mono"@ && decode_monos(fld(j, 1), x.mono@)
+    && key(j, 2) == b"statics"@ && decode_static_rows(fld(j, 2), x.statics@)
+    && key(j, 3) == b"asm"@ && decode_asm_rows(fld(j, 3), x.asm@)
+    && key(j, 4) == b"reifies"@ && decode_reifies(fld(j, 4), x.reifies@)
+    && key(j, 5) == b"marks"@ && decode_marks(fld(j, 5), x.marks@)
+}
+
 /// E9's record of the dump object `j` (whose other tables `schema::decode_crate` reads).
 pub open spec fn decode_e9(j: Json, x: E9Rec) -> bool {
-    obj(j, 14)
-    && key(j, 11) == b"mono"@ && decode_monos(fld(j, 11), x.mono@)
-    && key(j, 12) == b"reifies"@ && decode_reifies(fld(j, 12), x.reifies@)
-    && key(j, 13) == b"marks"@ && decode_marks(fld(j, 13), x.marks@)
+    obj(j, 12) && key(j, 11) == b"e9"@ && decode_e9_obj(fld(j, 11), x)
 }
 
 // ------------------------------------------------------------------ the decoders
@@ -198,6 +239,30 @@ fn dec_reify_row(j: Json) -> (r: Option<ReifyRow>)
     Some(ReifyRow { fn_ty, inst })
 }
 
+fn dec_static_row(j: Json) -> (r: Option<StaticRow>)
+    ensures match r { Some(x) => decode_static_row(j, x), None => forall|x: StaticRow| !decode_static_row(j, x) },
+{
+    if !(is_obj(&j, 4) && key_is(&j, 0, b"def") && key_is(&j, 1, b"path") && key_is(&j, 2, b"tls") && key_is(&j, 3, b"raw")) {
+        return None;
+    }
+    let mut f = into_members(j);
+    let def = dec_usize(take_fld(&mut f, 0))?;
+    let path = dec_str(take_fld(&mut f, 1))?;
+    let tls = dec_bool(take_fld(&mut f, 2))?;
+    let raw = dec_ids(take_fld(&mut f, 3))?;
+    Some(StaticRow { def, path, tls, raw })
+}
+
+fn dec_asm_row(j: Json) -> (r: Option<AsmRow>)
+    ensures match r { Some(x) => decode_asm_row(j, x), None => forall|x: AsmRow| !decode_asm_row(j, x) },
+{
+    if !(is_obj(&j, 2) && key_is(&j, 0, b"def") && key_is(&j, 1, b"path")) { return None; }
+    let mut f = into_members(j);
+    let def = dec_usize(take_fld(&mut f, 0))?;
+    let path = dec_str(take_fld(&mut f, 1))?;
+    Some(AsmRow { def, path })
+}
+
 fn dec_expn(j: Json) -> (r: Option<Expn>)
     ensures match r { Some(x) => decode_expn(j, x), None => forall|x: Expn| !decode_expn(j, x) },
 {
@@ -233,29 +298,27 @@ dec_list!(dec_ids, usize, decode_ids, decode_usize, dec_usize);
 dec_list!(dec_expns, Expn, decode_expns, decode_expn, dec_expn);
 dec_list!(dec_monos, MonoRow, decode_monos, decode_mono_row, dec_mono_row);
 dec_list!(dec_reifies, ReifyRow, decode_reifies, decode_reify_row, dec_reify_row);
+dec_list!(dec_static_rows, StaticRow, decode_static_rows, decode_static_row, dec_static_row);
+dec_list!(dec_asm_rows, AsmRow, decode_asm_rows, decode_asm_row, dec_asm_row);
 dec_list!(dec_marks, Mark, decode_marks, decode_mark, dec_mark);
 
 verus! {
 
-/// Decodes E9's three tables, as `schema::decode_parts` hands them back from the dump object `j`.
-pub fn dec_e9(Ghost(j): Ghost<Json>, a: Json, b: Json, c: Json) -> (r: Option<E9Rec>)
-    requires obj(j, 14), key(j, 11) == b"mono"@, key(j, 12) == b"reifies"@, key(j, 13) == b"marks"@,
-        a == fld(j, 11), b == fld(j, 12), c == fld(j, 13),
+/// Decodes E9's record, the `e9` member `schema::decode_parts` hands back from the dump object `j`.
+pub fn dec_e9(Ghost(j): Ghost<Json>, o: Json) -> (r: Option<E9Rec>)
+    requires obj(j, 12), key(j, 11) == b"e9"@, o == fld(j, 11),
     ensures match r { Some(x) => decode_e9(j, x), None => forall|x: E9Rec| !decode_e9(j, x) },
 {
-    let mono = match dec_monos(a) {
-        Some(v) => v,
-        None => { assert forall|x: E9Rec| !decode_e9(j, x) by {} return None; },
-    };
-    let reifies = match dec_reifies(b) {
-        Some(v) => v,
-        None => { assert forall|x: E9Rec| !decode_e9(j, x) by {} return None; },
-    };
-    let marks = match dec_marks(c) {
-        Some(v) => v,
-        None => { assert forall|x: E9Rec| !decode_e9(j, x) by {} return None; },
-    };
-    Some(E9Rec { mono, reifies, marks })
+    if !(is_obj(&o, 6) && key_is(&o, 0, b"share_generics") && key_is(&o, 1, b"mono") && key_is(&o, 2, b"statics")
+        && key_is(&o, 3, b"asm") && key_is(&o, 4, b"reifies") && key_is(&o, 5, b"marks")) { return None; }
+    let mut f = into_members(o);
+    let share_generics = match dec_bool(take_fld(&mut f, 0)) { Some(v) => v, None => { return None; } };
+    let mono = match dec_monos(take_fld(&mut f, 1)) { Some(v) => v, None => { return None; } };
+    let statics = match dec_static_rows(take_fld(&mut f, 2)) { Some(v) => v, None => { return None; } };
+    let asm = match dec_asm_rows(take_fld(&mut f, 3)) { Some(v) => v, None => { return None; } };
+    let reifies = match dec_reifies(take_fld(&mut f, 4)) { Some(v) => v, None => { return None; } };
+    let marks = match dec_marks(take_fld(&mut f, 5)) { Some(v) => v, None => { return None; } };
+    Some(E9Rec { share_generics, mono, statics, asm, reifies, marks })
 }
 
 } // verus!

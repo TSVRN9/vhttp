@@ -1,5 +1,6 @@
 //! ct-dump's raw edges (TRUSTED, unverified, decision-free; Task 16, FD-6): for a codegenned instance, every fn
-//! instance rustc's collector would reach through an unsizing cast's vtable or through a pointer inside a constant
+//! instance rustc's collector would reach through an unsizing cast's vtable, a pointer inside a constant or static
+//! (thread-local ones included), or an inline-asm `sym` operand
 //! (rustc_monomorphize/src/collector.rs: `find_tails_for_unsizing`, `create_mono_items_for_vtable_methods`,
 //! `collect_alloc`, mirrored here), without the collector's `should_codegen_locally` filter. That filter drops another
 //! crate's non-generic fns, which `items_of_instance` therefore never reports; the dump's `mono[].raw` keeps them.
@@ -14,15 +15,23 @@ use std::collections::HashSet;
 struct Raw<'tcx> {
     tcx: TyCtxt<'tcx>,
     inst: Instance<'tcx>,
-    body: &'tcx mir::Body<'tcx>,
+    body: Option<&'tcx mir::Body<'tcx>>,
     out: Vec<Instance<'tcx>>,
     seen: HashSet<AllocId>,
 }
 
-/// The vtable and constant-pointer instances of `inst`'s MIR (every block, and the pre-optimization mentions).
+/// The fns a static's initializer reaches (its pointers, followed through allocations, vtables and other statics).
+pub fn static_edges<'tcx>(tcx: TyCtxt<'tcx>, def: rustc_hir::def_id::DefId) -> Vec<Instance<'tcx>> {
+    let mut r = Raw { tcx, inst: Instance::mono(tcx, def), body: None, out: Vec::new(), seen: HashSet::new() };
+    r.static_init(def);
+    r.out
+}
+
+/// The vtable and constant-pointer instances of `inst`'s MIR (every block, and the pre-optimization mentions), and its
+/// thread-local refs' and inline-asm `sym` operands' targets.
 pub fn raw_edges<'tcx>(tcx: TyCtxt<'tcx>, inst: Instance<'tcx>) -> Vec<Instance<'tcx>> {
     let body = tcx.instance_mir(inst.def);
-    let mut r = Raw { tcx, inst, body, out: Vec::new(), seen: HashSet::new() };
+    let mut r = Raw { tcx, inst, body: Some(body), out: Vec::new(), seen: HashSet::new() };
     for m in body.mentioned_items() {
         if let MentionedItem::UnsizeCast { source_ty, target_ty } = m.node {
             let (s, t) = (r.mono(source_ty), r.mono(target_ty));
@@ -68,15 +77,19 @@ impl<'tcx> Raw<'tcx> {
                 let p = dyn_ty.principal().map(|p| tcx.instantiate_bound_regions_with_erased(p));
                 self.alloc(tcx.vtable_allocation((t, p)));
             }
-            GlobalAlloc::Static(def) => {
-                if !tcx.is_thread_local_static(def) && !tcx.is_foreign_item(def) {
-                    if let Ok(a) = tcx.eval_static_initializer(def) {
-                        let ps: Vec<AllocId> = a.inner().provenance().ptrs().values().map(|p| p.alloc_id()).collect();
-                        ps.into_iter().for_each(|p| self.alloc(p));
-                    }
-                }
-            }
+            GlobalAlloc::Static(def) => self.static_init(def),
             GlobalAlloc::TypeId { .. } => {}
+        }
+    }
+
+    /// A static's initializer (thread-local or not; a foreign static has none).
+    fn static_init(&mut self, def: rustc_hir::def_id::DefId) {
+        if self.tcx.is_foreign_item(def) {
+            return;
+        }
+        if let Ok(a) = self.tcx.eval_static_initializer(def) {
+            let ps: Vec<AllocId> = a.inner().provenance().ptrs().values().map(|p| p.alloc_id()).collect();
+            ps.into_iter().for_each(|p| self.alloc(p));
         }
     }
 
@@ -124,11 +137,36 @@ impl<'tcx> Raw<'tcx> {
 
 impl<'tcx> Visitor<'tcx> for Raw<'tcx> {
     fn visit_rvalue(&mut self, rv: &Rvalue<'tcx>, loc: mir::Location) {
-        if let Rvalue::Cast(CastKind::PointerCoercion(PointerCoercion::Unsize, _), op, target) = rv {
-            let (s, t) = (self.mono(op.ty(self.body, self.tcx)), self.mono(*target));
-            self.unsize(s, t);
+        match rv {
+            Rvalue::Cast(CastKind::PointerCoercion(PointerCoercion::Unsize, _), op, target) => {
+                if let Some(b) = self.body {
+                    let (s, t) = (self.mono(op.ty(b, self.tcx)), self.mono(*target));
+                    self.unsize(s, t);
+                }
+            }
+            Rvalue::ThreadLocalRef(def) => self.static_init(*def),
+            _ => {}
         }
         self.super_rvalue(rv, loc);
+    }
+
+    /// Inline asm's `sym` operands: a fn reified as the collector does (`resolve_for_fn_ptr`), a static's initializer.
+    fn visit_terminator(&mut self, t: &mir::Terminator<'tcx>, loc: mir::Location) {
+        if let mir::TerminatorKind::InlineAsm { operands, .. } = &t.kind {
+            for op in operands.iter() {
+                match op {
+                    mir::InlineAsmOperand::SymFn { value } => {
+                        if let ty::FnDef(def, args) = *self.mono(value.const_.ty()).kind() {
+                            let r = Instance::resolve_for_fn_ptr(self.tcx, TypingEnv::fully_monomorphized(), def, args);
+                            self.out.extend(r);
+                        }
+                    }
+                    mir::InlineAsmOperand::SymStatic { def_id } => self.static_init(*def_id),
+                    _ => {}
+                }
+            }
+        }
+        self.super_terminator(t, loc);
     }
 
     fn visit_const_operand(&mut self, c: &mir::ConstOperand<'tcx>, _: mir::Location) {

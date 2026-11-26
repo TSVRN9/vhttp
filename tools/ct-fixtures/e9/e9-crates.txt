@@ -1,0 +1,9 @@
+# E9's manifest for the fixtures: the members (each must have a dump) and the crates outside E9.
+member e9fix
+member e9up
+member shell
+external core
+external alloc
+external std
+external verus_builtin
+external vstd

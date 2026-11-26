@@ -3,7 +3,8 @@
 //! stderr with exit 1. It decides nothing.
 //!
 //! Usage: `ct-front <check | cost | selftest=<vectors>> <dump.json> <out-file> <manifest>...`, or
-//! `ct-front e9 <dump.json> <out-file> <dump.json>...` (E9 over one run's dumps, `ctmir::e9_run::e9_pipeline`).
+//! `ct-front e9=<manifest> <dump.json> <out-file> <dump.json>...` (E9 over one run's dumps, `ctmir::e9_run::e9_pipeline`:
+//! exit 0 when E9 holds everywhere, 3 when the report holds a failure, 1 on no report).
 use ctmir::pipeline::{pipeline, Mode};
 use std::process::exit;
 
@@ -18,13 +19,17 @@ fn read(path: &str) -> Vec<u8> {
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.len() < 4 {
-        die("usage: ct-front <check | cost | selftest=<vectors>> <dump.json> <out-file> <manifest>... | e9 <dump.json> <out-file> <dump.json>...");
+    if args.len() < 4 && !(args.len() == 3 && args[0].starts_with("e9=")) {
+        die("usage: ct-front <check | cost | selftest=<vectors>> <dump.json> <out-file> <manifest>... | e9=<manifest> <dump.json> <out-file> <dump.json>...");
     }
-    if args[0] == "e9" {
-        let dumps: Vec<Vec<u8>> = std::iter::once(&args[1]).chain(&args[3..]).map(|p| read(p)).collect();
-        match ctmir::e9_run::e9_pipeline(&dumps) {
-            Ok(report) => std::fs::write(&args[2], report).unwrap_or_else(|e| die(&format!("{}: {e}", args[2]))),
+    if let Some(man) = args[0].strip_prefix("e9=") {
+        let (man, dumps) = (read(man), std::iter::once(&args[1]).chain(&args[3..]).map(|p| read(p)).collect::<Vec<_>>());
+        match ctmir::e9_run::e9_pipeline(&dumps, &man) {
+            Ok((report, all)) => {
+                std::fs::write(&args[2], report).unwrap_or_else(|e| die(&format!("{}: {e}", args[2])));
+                // E9 incomplete (a failing root, static, entry stub or global asm): the report says which
+                if !all { exit(3) }
+            }
             Err(e) => die(&String::from_utf8_lossy(&e)),
         }
         return;

@@ -663,10 +663,9 @@ pub open spec fn decode_wrapping_range(j: Json, x: WrappingRange) -> bool {
 
 // ------------------------------------------------------------------ the dump's tables (spec §Dump)
 
-/// The dump's last three tables (`mono`, `reifies`, `marks`) are E9's record, decoded by `e9_rec::decode_e9`; here
-/// only their keys.
+/// The dump's last member (`e9`) is E9's record, decoded by `e9_rec::decode_e9`; here only its key.
 pub open spec fn decode_crate(j: Json, x: MirCrate) -> bool {
-    obj(j, 14)
+    obj(j, 12)
     && key(j, 0) == b"crate"@ && decode_str(fld(j, 0), x.crate_name)
     && key(j, 1) == b"items"@ && decode_items(fld(j, 1), x.items@)
     && key(j, 2) == b"insts"@ && decode_insts(fld(j, 2), x.insts@)
@@ -678,7 +677,7 @@ pub open spec fn decode_crate(j: Json, x: MirCrate) -> bool {
     && key(j, 8) == b"layouts"@ && decode_layouts(fld(j, 8), x.layouts@)
     && key(j, 9) == b"allocs"@ && decode_allocs(fld(j, 9), x.allocs@)
     && key(j, 10) == b"spans"@ && decode_spans(fld(j, 10), x.spans@)
-    && key(j, 11) == b"mono"@ && key(j, 12) == b"reifies"@ && key(j, 13) == b"marks"@
+    && key(j, 11) == b"e9"@
 }
 
 pub open spec fn decode_items(j: Json, xs: Seq<Item>) -> bool { decode_list(j, xs, |j: Json, x: Item| decode_item(j, x)) }
@@ -2190,21 +2189,20 @@ fn dec_wrapping_range(j: Json) -> (r: Option<WrappingRange>)
 pub fn decode(j: Json) -> (r: Option<MirCrate>)
     ensures match r { Some(x) => decode_crate(j, x), None => forall|x: MirCrate| !decode_crate(j, x) },
 {
-    match decode_parts(j) { Some((m, _, _, _)) => Some(m), None => None }
+    match decode_parts(j) { Some((m, _)) => Some(m), None => None }
 }
 
-/// Decodes one parsed `mir-<crate>.json`, and hands back E9's three tables undecoded.
-pub fn decode_parts(j: Json) -> (r: Option<(MirCrate, Json, Json, Json)>)
+/// Decodes one parsed `mir-<crate>.json`, and hands back E9's record undecoded.
+pub fn decode_parts(j: Json) -> (r: Option<(MirCrate, Json)>)
     ensures match r {
-        Some((x, a, b, c)) => decode_crate(j, x) && a == fld(j, 11) && b == fld(j, 12) && c == fld(j, 13),
+        Some((x, a)) => decode_crate(j, x) && a == fld(j, 11),
         None => forall|x: MirCrate| !decode_crate(j, x),
     },
 {
-    if !(is_obj(&j, 14) && key_is(&j, 0, b"crate") && key_is(&j, 1, b"items") && key_is(&j, 2, b"insts")
+    if !(is_obj(&j, 12) && key_is(&j, 0, b"crate") && key_is(&j, 1, b"items") && key_is(&j, 2, b"insts")
         && key_is(&j, 3, b"calls") && key_is(&j, 4, b"drops") && key_is(&j, 5, b"tys") && key_is(&j, 6, b"adts")
         && key_is(&j, 7, b"consts") && key_is(&j, 8, b"layouts") && key_is(&j, 9, b"allocs")
-        && key_is(&j, 10, b"spans") && key_is(&j, 11, b"mono") && key_is(&j, 12, b"reifies")
-        && key_is(&j, 13, b"marks")) { return None; }
+        && key_is(&j, 10, b"spans") && key_is(&j, 11, b"e9")) { return None; }
     let mut f = into_members(j);
     let crate_name = dec_str(take_fld(&mut f, 0))?;
     let items = dec_items(take_fld(&mut f, 1))?;
@@ -2217,10 +2215,8 @@ pub fn decode_parts(j: Json) -> (r: Option<(MirCrate, Json, Json, Json)>)
     let layouts = dec_layouts(take_fld(&mut f, 8))?;
     let allocs = dec_allocs(take_fld(&mut f, 9))?;
     let spans = dec_spans(take_fld(&mut f, 10))?;
-    let mono = take_fld(&mut f, 11);
-    let reifies = take_fld(&mut f, 12);
-    let marks = take_fld(&mut f, 13);
-    Some((MirCrate { crate_name, items, insts, calls, drops, tys, adts, consts, layouts, allocs, spans }, mono, reifies, marks))
+    let e9 = take_fld(&mut f, 11);
+    Some((MirCrate { crate_name, items, insts, calls, drops, tys, adts, consts, layouts, allocs, spans }, e9))
 }
 
 fn dec_item(j: Json) -> (r: Option<Item>)

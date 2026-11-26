@@ -94,7 +94,18 @@ fn main() {
     if env_list("CT_ENCODE_MIR").contains(&krate) {
         args.push("-Zalways-encode-mir".into());
     }
-    let file = if args.windows(2).any(|w| w[0] == "--crate-type" && w[1] == "bin") { format!("{krate}-bin") } else { krate.clone() };
+    // `--crate-type T` / `--crate-type=T`, each a comma-separated list: a bin dumps to `<crate>-bin`; one invocation of
+    // a bin and another type has no single dump name, so it is refused.
+    let mut types: Vec<String> = Vec::new();
+    for (k, a) in args.iter().enumerate() {
+        let v = if a == "--crate-type" { args.get(k + 1).cloned() } else { a.strip_prefix("--crate-type=").map(String::from) };
+        types.extend(v.iter().flat_map(|v| v.split(',').map(String::from)));
+    }
+    let bin = types.iter().any(|t| t == "bin");
+    if bin && types.iter().any(|t| t != "bin") {
+        die(&format!("crate {krate}: a bin compiled with other crate types ({})", types.join(",")));
+    }
+    let file = if bin { format!("{krate}-bin") } else { krate.clone() };
     let res = run_with_tcx!(&args, |tcx| match dump::dump(tcx, &krate, &file, &out) {
         Ok(()) => ControlFlow::Continue(()),
         Err(e) => ControlFlow::Break(e),

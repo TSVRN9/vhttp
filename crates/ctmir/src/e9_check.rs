@@ -42,6 +42,24 @@ pub fn x_mark_at(e: &E9Rec, d: DefId) -> (r: Option<usize>)
     None
 }
 
+pub fn x_static_row(e: &E9Rec, d: DefId) -> (r: Option<usize>)
+    ensures match r { Some(q) => q < e.statics@.len() && static_row(*e, d) == Some(e.statics@[q as int]), None => static_row(*e, d) is None },
+{
+    let mut i: usize = 0;
+    while i < e.statics.len()
+        invariant i <= e.statics@.len(), forall|l: int| 0 <= l < i ==> (#[trigger] e.statics@[l]).def != d,
+        decreases e.statics.len() - i,
+    {
+        if e.statics[i].def == d {
+            proof { lemma_find(e.statics@, |r: StaticRow| r.def == d, i as nat); }
+            return Some(i);
+        }
+        i += 1;
+    }
+    proof { lemma_find(e.statics@, |r: StaticRow| r.def == d, i as nat); }
+    None
+}
+
 pub fn x_mono_row(e: &E9Rec, id: InstanceDef) -> (r: Option<usize>)
     ensures match r { Some(q) => q < e.mono@.len() && mono_row(*e, id) == Some(e.mono@[q as int]), None => mono_row(*e, id) is None },
 {
@@ -157,10 +175,42 @@ fn x_link_is(l: &Expn, kind: &[u8], krate: &[u8]) -> (r: bool)
     bytes_eq(l.kind.as_slice(), kind) && match &l.krate { Some(k) => bytes_eq(k.as_slice(), krate), None => false }
 }
 
-fn x_verus_at(es: &Vec<Expn>, q: usize) -> (r: bool)
-    ensures r == verus_at(es@, q as nat),
+proof fn lemma_mac_at(es: Seq<Expn>, q: nat)
+    ensures mac_at(es, q) matches Some(c) ==> q <= c < es.len() && es[c as int].mac is Some,
+    decreases es.len() - q,
 {
-    match x_mac_at(es, q) { Some(a) => x_link_is(&es[a], b"Macro(Bang, \"verus\")", b"verus_builtin_macros"), None => false }
+    if q < es.len() && es[q as int].mac is None { lemma_mac_at(es, q + 1); }
+}
+
+fn x_link_ok(l: &Expn) -> (r: bool)
+    ensures r == link_ok(*l),
+{
+    let k = l.kind.as_slice();
+    bytes_eq(k, b"Macro(Attr, \"verifier::inline\")") || bytes_eq(k, b"Macro(Attr, \"verifier::opaque\")")
+        || bytes_eq(k, b"Macro(Attr, \"verifier::spinoff_prover\")") || bytes_eq(k, b"Macro(Attr, \"verifier::when_used_as_spec\")")
+        || bytes_eq(k, b"Macro(Attr, \"ct::secret\")") || bytes_eq(k, b"Macro(Attr, \"ct::public\")")
+}
+
+fn x_verus_after(es: &Vec<Expn>, q0: usize) -> (r: bool)
+    ensures r == verus_after(es@, q0 as nat),
+{
+    match x_mac_at(es, q0) {
+        Some(c) => {
+            proof { lemma_mac_at(es@, q0 as nat); }
+            if !x_link_is(&es[c], b"Macro(Bang, \"verus\")", b"verus_builtin_macros") { return false; }
+            let mut y: usize = q0;
+            while y < c
+                invariant q0 <= y <= c, c < es@.len(), mac_at(es@, q0 as nat) == Some(c as nat),
+                    forall|z: int| q0 <= z < y ==> link_ok(#[trigger] es@[z]),
+                decreases c - y,
+            {
+                if !x_link_ok(&es[y]) { return false; }
+                y += 1;
+            }
+            true
+        },
+        None => false,
+    }
 }
 
 pub fn x_in_verus(r: &Mark) -> (b: bool)
@@ -170,7 +220,7 @@ pub fn x_in_verus(r: &Mark) -> (b: bool)
         Some(es) => match x_mac_at(es, 0) {
             Some(a) => { let _n = es.len(); x_link_is(&es[a], b"Macro(Bang, \"verus\")", b"verus_builtin_macros")
                 || (x_link_is(&es[a], b"Macro(Derive, \"Clone\")", b"core") && match x_mac_at(es, a + 1) {
-                    Some(b) => x_link_is(&es[b], b"Macro(Attr, \"derive\")", b"core") && x_verus_at(es, b + 1),
+                    Some(b) => x_link_is(&es[b], b"Macro(Attr, \"derive\")", b"core") && x_verus_after(es, b + 1),
                     None => false,
                 }) },
             None => false,
@@ -187,60 +237,88 @@ pub fn x_derived(r: &Mark) -> bool {
     }
 }
 
-fn x_escape(t: &Vec<u8>) -> (r: bool)
-    ensures r == escape(t@),
+fn x_vattr(t: &Vec<u8>) -> (r: bool)
+    ensures r == vattr(t@),
 {
-    starts_pub(t, b"#[verifier::external") || starts_pub(t, b"#[verifier(external")
-        || starts_pub(t, b"#[verifier::assume_specification") || starts_pub(t, b"#[verifier(assume_specification")
+    starts_pub(t, b"#[verifier") || starts_pub(t, b"#![verifier") || starts_pub(t, b"#[verus") || starts_pub(t, b"#![verus")
 }
 
-fn x_nodecr(t: &Vec<u8>) -> (r: bool)
-    ensures r == nodecr(t@),
+fn x_when_used(t: &Vec<u8>) -> (r: bool)
+    ensures r == when_used(t@),
 {
-    starts_pub(t, b"#[verifier::exec_allows_no_decreases_clause") || starts_pub(t, b"#[verifier(exec_allows_no_decreases_clause")
+    let p: &[u8] = b"#[verifier::when_used_as_spec(";
+    if !starts_pub(t, p) || t.len() < p.len() + 3 || t[t.len() - 2] != 41u8 || t[t.len() - 1] != 93u8 { return false; }
+    let mut q: usize = p.len();
+    while q < t.len() - 2
+        invariant p@ == b"#[verifier::when_used_as_spec("@, p@.len() <= q <= t@.len() - 2, t@.len() >= p@.len() + 3,
+            forall|z: int| p@.len() <= z < q ==> ident_byte(#[trigger] t@[z]),
+        decreases t.len() - 2 - q,
+    {
+        let c = t[q];
+        if !((48 <= c && c <= 57) || (65 <= c && c <= 90) || (97 <= c && c <= 122) || c == 95) { return false; }
+        q += 1;
+    }
+    true
 }
 
-/// `Ok` iff `attrs_ok`; `Err(true)` for an escape, `Err(false)` for `exec_allows_no_decreases_clause` off `shell::run`.
-fn x_attrs_ok(a: &Vec<Vec<u8>>, path: &Vec<u8>) -> (r: Result<(), bool>)
+fn x_benign(t: &Vec<u8>) -> (r: bool)
+    ensures r == benign(t@),
+{
+    let s = t.as_slice();
+    bytes_eq(s, b"#[verifier::inline]") || bytes_eq(s, b"#[verifier::opaque]") || bytes_eq(s, b"#[verifier::spinoff_prover]")
+        || x_when_used(t)
+        || bytes_eq(s, b"#[verus::internal(open)]") || bytes_eq(s, b"#[verus::internal(closed)]") || bytes_eq(s, b"#[verus::internal(spec)]")
+        || bytes_eq(s, b"#[verus::internal(spec(checked))]") || bytes_eq(s, b"#[verus::internal(proof)]")
+        || bytes_eq(s, b"#[verus::internal(verus_macro)]") || bytes_eq(s, b"#[verus::internal(get_field_many_variants)]")
+}
+
+/// Why a def's attributes or a missing row fail `chain_ok`: `Escape`, `NoDecreases`, `NoMarks`.
+pub enum ChainWhy { Escape, NoDecreases, NoMarks }
+
+/// `Ok` iff `attrs_ok`.
+fn x_attrs_ok(a: &Vec<Vec<u8>>, path: &Vec<u8>) -> (r: Result<(), ChainWhy>)
     ensures r is Ok ==> attrs_ok(a@, path@),
 {
     let mut q: usize = 0;
     while q < a.len()
         invariant q <= a@.len(),
-            forall|l: int| 0 <= l < q ==> !escape(trim_spec((#[trigger] a@[l])@)) && (nodecr(trim_spec(a@[l]@)) ==> path@ == b"shell::run"@),
+            forall|l: int| 0 <= l < q && vattr(trim_spec((#[trigger] a@[l])@)) ==>
+                benign(trim_spec(a@[l]@)) || (nodecr(trim_spec(a@[l]@)) && path@ == b"shell::run"@),
         decreases a.len() - q,
     {
         let t = trim(&a[q]);
-        if x_escape(&t) { return Err(true); }
-        if x_nodecr(&t) && !bytes_eq(path.as_slice(), b"shell::run") { return Err(false); }
+        if x_vattr(&t) && !x_benign(&t) {
+            if !bytes_eq(t.as_slice(), b"#[verifier::exec_allows_no_decreases_clause]") { return Err(ChainWhy::Escape); }
+            if !bytes_eq(path.as_slice(), b"shell::run") { return Err(ChainWhy::NoDecreases); }
+        }
         q += 1;
     }
     Ok(())
 }
 
-/// `chain_ok` with fuel `marks.len() + 1`; `Err` as `x_attrs_ok`'s, or `Err(true)` for a missing row.
-pub fn x_chain_ok(e: &E9Rec, d: DefId) -> (r: Result<(), bool>)
+/// `chain_ok` with fuel `marks.len() + 1`.
+pub fn x_chain_ok(e: &E9Rec, d: DefId) -> (r: Result<(), ChainWhy>)
     ensures r is Ok ==> chain_ok(*e, d, e.marks@.len() + 1),
 {
     let mut cur = d;
-    let mut fuel: usize = if e.marks.len() < usize::MAX { e.marks.len() + 1 } else { return Err(true) };
+    let mut fuel: usize = if e.marks.len() < usize::MAX { e.marks.len() + 1 } else { return Err(ChainWhy::NoMarks) };
     let ghost f0 = fuel as nat;
     while fuel > 0
         invariant f0 == e.marks@.len() + 1, fuel <= f0, chain_ok(*e, cur, fuel as nat) ==> chain_ok(*e, d, f0),
         decreases fuel,
     {
-        let q = match x_mark_at(e, cur) { Some(q) => q, None => { return Err(true); } };
+        let q = match x_mark_at(e, cur) { Some(q) => q, None => { return Err(ChainWhy::NoMarks); } };
         let r = &e.marks[q];
         match &r.attrs {
             Some(a) => { x_attrs_ok(a, &r.path)?; },
-            None => { return Err(true); },
+            None => { return Err(ChainWhy::NoMarks); },
         }
         match r.parent {
             Some(p) => { cur = p; fuel = fuel - 1; },
             None => { return Ok(()); },
         }
     }
-    Err(true)
+    Err(ChainWhy::NoMarks)
 }
 
 /// Why `insts[j]` of dump `x` is not `marked`, or `None` when it is.
@@ -255,8 +333,9 @@ pub fn x_marked(ds: &Vec<Dump9>, x: usize, j: usize) -> (r: Option<&'static [u8]
             if !x_in_verus(r) { return Some(if x_derived(r) { b"Derive" } else { b"Unmarked" }); }
             match x_chain_ok(&ds[y].e, r.def) {
                 Ok(()) => None,
-                Err(true) => Some(b"Escape"),
-                Err(false) => Some(b"NoDecreases"),
+                Err(ChainWhy::Escape) => Some(b"Escape"),
+                Err(ChainWhy::NoDecreases) => Some(b"NoDecreases"),
+                Err(ChainWhy::NoMarks) => Some(b"NoMarks"),
             }
         },
         None => Some(b"NoMarks"),
@@ -286,35 +365,61 @@ fn x_panic_body(m: &MirCrate, k: usize) -> (r: bool)
 {
     match &m.insts[k].body {
         Some(b) => {
-            if b.blocks.len() != 1 { return false; }
-            match &b.blocks[0].terminator.kind {
-                TerminatorKind::Call { func, .. } => match x_calls_to(m, func) {
+            if b.blocks.len() < 1 { return false; }
+            let head = match &b.blocks[0].terminator.kind {
+                TerminatorKind::Call { func, target: None, .. } => match x_calls_to(m, func) {
                     Some(t) => bytes_eq(m.insts[t].key.as_slice(), b"core::panicking::panic"),
                     None => false,
                 },
                 _ => false,
+            };
+            if !head { return false; }
+            let mut q: usize = 1;
+            while q < b.blocks.len()
+                invariant 1 <= q <= b.blocks@.len(), k < m.insts@.len(), m.insts@[k as int].body == Some(*b),
+                    b.blocks@[0].terminator.kind is Call && b.blocks@[0].terminator.kind->Call_target is None
+                        && (match calls_to(*m, b.blocks@[0].terminator.kind->Call_func) {
+                            Some(t) => m.insts@[t as int].key@ == b"core::panicking::panic"@,
+                            None => false,
+                        }),
+                    forall|z: int| 1 <= z < q ==> (#[trigger] b.blocks@[z]).terminator.kind is Drop || b.blocks@[z].terminator.kind is Resume,
+                decreases b.blocks.len() - q,
+            {
+                match &b.blocks[q].terminator.kind {
+                    TerminatorKind::Drop { .. } | TerminatorKind::Resume => {},
+                    _ => {
+                        proof { assert(!(b.blocks@[q as int].terminator.kind is Drop || b.blocks@[q as int].terminator.kind is Resume)); }
+                        return false;
+                    },
+                }
+                q += 1;
             }
+            true
         },
         None => false,
     }
 }
 
-fn x_has_attr(r: &Mark, a: &[u8]) -> (b: bool)
-    ensures b == has_attr(*r, a@),
+fn x_panic_if_body(m: &MirCrate, k: usize) -> (r: bool)
+    requires k < m.insts@.len(),
+    ensures r == panic_if_body(*m, k as nat),
+{
+    m.insts[k].body.is_none() || x_panic_body(m, k)
+}
+
+fn x_has_mode(r: &Mark) -> (b: bool)
+    ensures b == has_mode(*r),
 {
     match &r.attrs {
         Some(v) => {
             let mut q: usize = 0;
             while q < v.len()
-                invariant q <= v@.len(), r.attrs == Some(*v), forall|l: int| 0 <= l < q ==> trim_spec((#[trigger] v@[l])@) != a@,
+                invariant q <= v@.len(), r.attrs == Some(*v), forall|l: int| 0 <= l < q ==> !ghost_mode(trim_spec((#[trigger] v@[l])@)),
                 decreases v.len() - q,
             {
                 let t = trim(&v[q]);
-                if bytes_eq(t.as_slice(), a) {
-                    proof {
-                        let w = r.attrs->Some_0;
-                        assert(w@[q as int] == v@[q as int]);
-                    }
+                if starts_pub(&t, b"#[verus::internal(spec") || starts_pub(&t, b"#[verus::internal(proof") {
+                    proof { let w = r.attrs->Some_0; assert(w@[q as int] == v@[q as int]); }
                     return true;
                 }
                 q += 1;
@@ -347,15 +452,16 @@ pub fn x_stub_abc(ds: &Vec<Dump9>, x: usize, k: usize) -> (r: (bool, bool))
     match x_def_row(ds, x, k) {
         Some((y, q)) => {
             let r = &ds[y].e.marks[q];
-            let a = x_has_attr(r, b"#[verus::internal(spec)]") || x_has_attr(r, b"#[verus::internal(proof)]");
+            let iv = x_in_verus(r);
+            let pib = x_panic_if_body(m, k);
+            let a = pib && iv && x_has_mode(r);
             let item = matches!(m.insts[k].kind, InstanceKind::Item);
             let pb = item && x_panic_body(m, k);
-            let iv = x_in_verus(r);
             let only = match &r.attrs {
                 Some(v) => v.len() == 1 && { let t = trim(&v[0]); bytes_eq(t.as_slice(), b"#[allow(unused_imports)]") },
                 None => false,
             };
-            let b = item && x_unit_sig(m, k) && iv && only;
+            let b = item && x_unit_sig(m, k) && pib && iv && only;
             let c = pb && iv && bytes_eq(r.kind.as_slice(), b"Closure");
             (a || b, c)
         },
@@ -484,11 +590,31 @@ pub fn x_succs(ds: &Vec<Dump9>, x: usize, j: usize) -> (r: Vec<usize>)
             match &e.mono[q].uses { Some(us) => push_ids(m, us, &mut out), None => {} }
             match &e.mono[q].mentions { Some(us) => push_ids(m, us, &mut out), None => {} }
             push_ids(m, &e.mono[q].raw, &mut out);
+            let ghost o0 = out@;
+            let ss = &e.mono[q].statics;
+            let mut y: usize = 0;
+            while y < ss.len()
+                invariant y <= ss@.len(), m == ds@[x as int].m, e == ds@[x as int].e, *ss == e.mono@[q as int].statics,
+                    forall|t: int| 0 <= t < out@.len() ==> out@[t] < m.insts@.len(),
+                    forall|kk: usize| o0.contains(kk) ==> out@.contains(kk),
+                    forall|z: int, kk: nat| 0 <= z < y && #[trigger] static_reach(*m, *e, ss@[z], kk) ==> out@.contains(kk as usize),
+                decreases ss.len() - y,
+            {
+                match x_static_row(e, ss[y]) { Some(sq) => push_ids(m, &e.statics[sq].raw, &mut out), None => {} }
+                y += 1;
+            }
         },
         None => {},
     }
     let ghost o1 = out@;
-    proof { assert forall|k: nat| edge_u(ds@, x as nat, j as nat, k) implies out@.contains(k as usize) by {} }
+    proof {
+        assert forall|k: nat| edge_u(ds@, x as nat, j as nat, k) implies out@.contains(k as usize) by {
+            let r = mono_row(*e, m.insts@[j as int].id)->Some_0;
+            if via_statics(*m, *e, r.statics@, k) {
+                let y = choose|y: int| 0 <= y < r.statics@.len() && #[trigger] static_reach(*m, *e, r.statics@[y], k);
+            }
+        }
+    }
     match &m.insts[j].body {
         Some(b) => {
             let mut bi: usize = 0;
@@ -497,14 +623,14 @@ pub fn x_succs(ds: &Vec<Dump9>, x: usize, j: usize) -> (r: Vec<usize>)
                     forall|t: int| 0 <= t < out@.len() ==> out@[t] < m.insts@.len(),
                     forall|kk: usize| o1.contains(kk) ==> out@.contains(kk),
                     forall|l: int| 0 <= l < bi && (#[trigger] b.blocks@[l]).terminator.kind is Call ==>
-                        (calls_to(*m, b.blocks@[l].terminator.kind->Call_func) matches Some(k) ==> out@.contains(k as usize)),
+                        (call_target(*m, *b, b.blocks@[l].terminator.kind->Call_func) matches Some(k) ==> out@.contains(k as usize)),
                     forall|l: int, s: int| 0 <= l < bi && 0 <= s < b.blocks@[l].statements@.len() ==>
                         (#[trigger] reify_at(*m, *e, b.blocks@[l].statements@[s]) matches Some(k) ==> out@.contains(k as usize)),
                 decreases b.blocks.len() - bi,
             {
                 let blk = &b.blocks[bi];
                 match &blk.terminator.kind {
-                    TerminatorKind::Call { func, .. } => match x_calls_to(m, func) {
+                    TerminatorKind::Call { func, .. } => match x_call_target(m, b, func) {
                         Some(k) => { proof { lemma_push_keeps(out@, k); } out.push(k); },
                         None => {},
                     },
@@ -517,7 +643,7 @@ pub fn x_succs(ds: &Vec<Dump9>, x: usize, j: usize) -> (r: Vec<usize>)
                         forall|t: int| 0 <= t < out@.len() ==> out@[t] < m.insts@.len(),
                         forall|kk: usize| o1.contains(kk) ==> out@.contains(kk),
                         forall|l: int| 0 <= l <= bi && (#[trigger] b.blocks@[l]).terminator.kind is Call ==>
-                            (calls_to(*m, b.blocks@[l].terminator.kind->Call_func) matches Some(k) ==> out@.contains(k as usize)),
+                            (call_target(*m, *b, b.blocks@[l].terminator.kind->Call_func) matches Some(k) ==> out@.contains(k as usize)),
                         forall|l: int, s: int| 0 <= l < bi && 0 <= s < b.blocks@[l].statements@.len() ==>
                             (#[trigger] reify_at(*m, *e, b.blocks@[l].statements@[s]) matches Some(k) ==> out@.contains(k as usize)),
                         forall|s: int| 0 <= s < si ==>
@@ -536,7 +662,7 @@ pub fn x_succs(ds: &Vec<Dump9>, x: usize, j: usize) -> (r: Vec<usize>)
                 assert forall|k: nat| edge(ds@, x as nat, j as nat, k) implies out@.contains(k as usize) by {
                     if edge_c(*m, j as nat, k) {
                         let l = choose|l: int| 0 <= l < b.blocks@.len() && (#[trigger] b.blocks@[l]).terminator.kind is Call
-                            && calls_to(*m, b.blocks@[l].terminator.kind->Call_func) == Some(k);
+                            && call_target(*m, *b, b.blocks@[l].terminator.kind->Call_func) == Some(k);
                     } else if edge_r(ds@, x as nat, j as nat, k) {
                         let (l, s) = choose|l: int, s: int| 0 <= l < b.blocks@.len() && 0 <= s < b.blocks@[l].statements@.len()
                             && #[trigger] reify_at(*m, *e, b.blocks@[l].statements@[s]) == Some(k);
@@ -653,6 +779,27 @@ fn x_ends(k: &[u8], t: &[u8]) -> (r: bool)
     true
 }
 
+fn x_calls_no_ptr(m: &MirCrate, a: usize) -> (r: bool)
+    requires a < m.insts@.len(),
+    ensures r ==> calls_no_ptr(*m, a as nat),
+{
+    let b = match &m.insts[a].body { Some(b) => b, None => { return false; } };
+    let mut q: usize = 0;
+    while q < b.blocks.len()
+        invariant q <= b.blocks@.len(), m.insts@[a as int].body == Some(*b),
+            forall|z: int| 0 <= z < q && (#[trigger] b.blocks@[z]).terminator.kind is Call ==> b.blocks@[z].terminator.kind->Call_func is Constant,
+        decreases b.blocks.len() - q,
+    {
+        match &b.blocks[q].terminator.kind {
+            TerminatorKind::Call { func: Operand::Constant(_), .. } => {},
+            TerminatorKind::Call { .. } => { return false; },
+            _ => {},
+        }
+        q += 1;
+    }
+    true
+}
+
 fn x_anf_call(m: &MirCrate, k: &TerminatorKind, l: Local) -> (r: bool)
     ensures r ==> anf_call(*m, *k, l),
 {
@@ -661,7 +808,7 @@ fn x_anf_call(m: &MirCrate, k: &TerminatorKind, l: Local) -> (r: bool)
             Some(a) => {
                 let key = m.insts[a].key.as_slice();
                 (x_ends(key, b"::Ghost::assume_new_fallback") || x_ends(key, b"::Tracked::assume_new_fallback"))
-                    && bytes_eq(m.insts[a].krate.as_slice(), b"verus_builtin") && args.len() == 1
+                    && bytes_eq(m.insts[a].krate.as_slice(), b"verus_builtin") && x_calls_no_ptr(m, a) && args.len() == 1
                     && match &args[0] { Operand::Move(p) => p.local == l && p.projection.len() == 0, _ => false }
             },
             None => false,
@@ -798,6 +945,42 @@ fn x_is_reify(s: &Statement) -> (r: bool)
 }
 
 /// `resolved` (sound).
+pub fn x_ty_target(m: &MirCrate, t: Ty) -> (r: Option<usize>)
+    ensures match r { Some(k) => k < m.insts@.len() && ty_target(*m, t) == Some(k as nat), None => ty_target(*m, t) is None },
+{
+    match crate::look::x_call_row(m, t) {
+        Some(q) => match m.calls[q].resolved { Some(id) => x_inst_idx(m, id), None => None },
+        None => None,
+    }
+}
+
+pub fn x_call_target(m: &MirCrate, b: &Body, f: &Operand) -> (r: Option<usize>)
+    ensures match r { Some(k) => k < m.insts@.len() && call_target(*m, *b, *f) == Some(k as nat), None => call_target(*m, *b, *f) is None },
+{
+    match f {
+        Operand::Constant(c) => x_ty_target(m, c.const_.ty),
+        Operand::Copy(p) | Operand::Move(p) => match crate::lower::x_place_ty(m, b, p) {
+            Some(t) => if matches!(x_rigid(m, t), Some(RigidTy::FnDef(_, _))) { x_ty_target(m, t) } else { None },
+            None => None,
+        },
+        _ => None,
+    }
+}
+
+fn x_func_ok(m: &MirCrate, b: &Body, f: &Operand) -> (r: bool)
+    ensures r ==> func_ok(*m, *b, *f),
+{
+    match f {
+        Operand::Constant(c) => !matches!(x_rigid(m, c.const_.ty), Some(RigidTy::FnDef(_, _))) || x_call_target(m, b, f).is_some(),
+        Operand::Copy(p) | Operand::Move(p) => match crate::lower::x_place_ty(m, b, p) {
+            Some(t) => matches!(x_rigid(m, t), Some(RigidTy::FnPtr(_)))
+                || (matches!(x_rigid(m, t), Some(RigidTy::FnDef(_, _))) && x_call_target(m, b, f).is_some()),
+            None => false,
+        },
+        _ => false,
+    }
+}
+
 fn x_resolved(m: &MirCrate, e: &E9Rec, j: usize) -> (r: bool)
     requires j < m.insts@.len(),
     ensures r ==> resolved(*m, *e, j as nat),
@@ -806,17 +989,15 @@ fn x_resolved(m: &MirCrate, e: &E9Rec, j: usize) -> (r: bool)
     let mut bi: usize = 0;
     while bi < b.blocks.len()
         invariant bi <= b.blocks@.len(), m.insts@[j as int].body == Some(*b),
-            forall|l: int| 0 <= l < bi && (#[trigger] b.blocks@[l]).terminator.kind is Call
-                && fndef_const(*m, b.blocks@[l].terminator.kind->Call_func) ==> calls_to(*m, b.blocks@[l].terminator.kind->Call_func) is Some,
+            forall|l: int| 0 <= l < bi ==> !((#[trigger] b.blocks@[l]).terminator.kind is Unknown)
+                && (b.blocks@[l].terminator.kind is Call ==> func_ok(*m, *b, b.blocks@[l].terminator.kind->Call_func)),
             forall|l: int, s: int| 0 <= l < bi && 0 <= s < b.blocks@[l].statements@.len()
                 && #[trigger] reify_cast(b.blocks@[l].statements@[s]) is Some ==> reify_at(*m, *e, b.blocks@[l].statements@[s]) is Some,
         decreases b.blocks.len() - bi,
     {
         match &b.blocks[bi].terminator.kind {
-            TerminatorKind::Call { func, .. } => {
-                let fd = match func { Operand::Constant(c) => matches!(x_rigid(m, c.const_.ty), Some(RigidTy::FnDef(_, _))), _ => false };
-                if fd && x_calls_to(m, func).is_none() { return false; }
-            },
+            TerminatorKind::Call { func, .. } => { if !x_func_ok(m, b, func) { return false; } },
+            TerminatorKind::Unknown(_) => { return false; },
             _ => {},
         }
         let mut si: usize = 0;
@@ -850,7 +1031,15 @@ pub fn x_local(ds: &Vec<Dump9>, x: usize, j: usize, succ: &Vec<usize>, stubs: &V
     match x_mono_row(e, m.insts[j].id) {
         Some(q) => {
             if e.mono[q].uses.is_none() || e.mono[q].mentions.is_none() { return Some(b"NoUses"); }
-            if e.mono[q].statics.len() != 0 { return Some(b"Statics"); }
+            let ss = &e.mono[q].statics;
+            let mut y: usize = 0;
+            while y < ss.len()
+                invariant y <= ss@.len(), forall|z: int| 0 <= z < y ==> static_row(*e, #[trigger] ss@[z]) is Some,
+                decreases ss.len() - y,
+            {
+                if x_static_row(e, ss[y]).is_none() { return Some(b"Statics"); }
+                y += 1;
+            }
         },
         None => {},
     }
