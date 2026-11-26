@@ -81,8 +81,8 @@ pub fn x_mono_row(e: &E9Rec, id: InstanceDef) -> (r: Option<usize>)
 /// The row of hash `h` with an expansion chain in `marks`, by index.
 fn x_local_row(e: &E9Rec, h: &Vec<u8>) -> (r: Option<usize>)
     ensures match r {
-        Some(q) => q < e.marks@.len() && find(e.marks@, |r: Mark| r.hash@ == h@ && r.expn is Some) == Some(q as nat),
-        None => find(e.marks@, |r: Mark| r.hash@ == h@ && r.expn is Some) is None,
+        Some(q) => q < e.marks@.len() && find(e.marks@, local_p(h@)) == Some(q as nat),
+        None => find(e.marks@, local_p(h@)) is None,
     },
 {
     let mut i: usize = 0;
@@ -91,12 +91,12 @@ fn x_local_row(e: &E9Rec, h: &Vec<u8>) -> (r: Option<usize>)
         decreases e.marks.len() - i,
     {
         if e.marks[i].expn.is_some() && bytes_eq(e.marks[i].hash.as_slice(), h.as_slice()) {
-            proof { lemma_find(e.marks@, |r: Mark| r.hash@ == h@ && r.expn is Some, i as nat); }
+            proof { lemma_find(e.marks@, local_p(h@), i as nat); }
             return Some(i);
         }
         i += 1;
     }
-    proof { lemma_find(e.marks@, |r: Mark| r.hash@ == h@ && r.expn is Some, i as nat); }
+    proof { lemma_find(e.marks@, local_p(h@), i as nat); }
     None
 }
 
@@ -175,7 +175,7 @@ fn x_link_is(l: &Expn, kind: &[u8], krate: &[u8]) -> (r: bool)
     bytes_eq(l.kind.as_slice(), kind) && match &l.krate { Some(k) => bytes_eq(k.as_slice(), krate), None => false }
 }
 
-proof fn lemma_mac_at(es: Seq<Expn>, q: nat)
+pub proof fn lemma_mac_at(es: Seq<Expn>, q: nat)
     ensures mac_at(es, q) matches Some(c) ==> q <= c < es.len() && es[c as int].mac is Some,
     decreases es.len() - q,
 {

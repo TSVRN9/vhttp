@@ -63,13 +63,16 @@ pub open spec fn mark_at(e: E9Rec, d: DefId) -> Option<Mark> {
     match find(e.marks@, |r: Mark| r.def == d) { Some(k) => Some(e.marks@[k as int]), None => None }
 }
 
+/// A row of hash `h` with an expansion chain.
+pub open spec fn local_p(h: Seq<u8>) -> spec_fn(Mark) -> bool { |r: Mark| r.hash@ == h && r.expn is Some }
+
 /// The first dump at or after `y` of crate `k` that defines the def of hash `h` (a row with an expansion chain), and
 /// that row.
 pub open spec fn local_in(ds: Seq<Dump9>, k: Seq<u8>, h: Seq<u8>, y: nat) -> Option<(nat, Mark)>
     decreases ds.len() - y,
 {
     if y >= ds.len() { None } else if ds[y as int].m.crate_name@ == k {
-        match find(ds[y as int].e.marks@, |r: Mark| r.hash@ == h && r.expn is Some) {
+        match find(ds[y as int].e.marks@, local_p(h)) {
             Some(q) => Some((y, ds[y as int].e.marks@[q as int])),
             None => local_in(ds, k, h, y + 1),
         }

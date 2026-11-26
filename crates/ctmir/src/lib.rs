@@ -41,6 +41,7 @@ pub mod vectors;
 // E9 (Task 16, FD-6), last: a module added before the others reorders every query's declarations
 pub mod e9;
 pub mod e9_check;
+pub mod e9_cong;
 pub mod e9_func;
 pub mod e9_rec;
 pub mod e9_run;
