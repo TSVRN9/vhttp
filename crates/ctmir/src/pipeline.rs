@@ -1426,13 +1426,19 @@ fn mint_why(p: &c::Program) -> Option<&'static [u8]> {
         decreases n - g,
     {
         if matches!(p.fns[g].mark, c::Mark::Mint) { any = true; }
+        g += 1;
+    }
+    let mut g: usize = 0;
+    while g < n
+        decreases n - g,
+    {
         let mut b: usize = 0;
         while b < p.fns[g].blocks.len()
             decreases p.fns@[g as int].blocks@.len() - b,
         {
             let t = &p.fns[g].blocks[b].term;
             if g != 0 && calls_mint(p, t) { return Some(b"MintOutsideRoot"); }
-            if any || calls_mint(p, t) {
+            if any {
                 if let c::Term::Call(c::Callee::Fn(h), _, _, _) = t {
                     if *h == 0 { return Some(b"MintOutsideRoot"); }
                 }
