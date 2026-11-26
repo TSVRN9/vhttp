@@ -337,6 +337,19 @@ demo "an allowed non-workspace body changed inside (no site or callee moved): it
 demo "the ghost-closure exception is pinned to Ghost::assume_new_fallback (not identity)" ghost-pin \
     'fn pointers or dyn values made in workspace code and passed where a call through them cannot be seen (fx_shell::Server::on_datagram' \
     ins on_datagram 'let p: fn(u8) -> u8 = |x| x + 1; let q = std::convert::identity(p); self.n += q(3) as u64;'
+# a stand-in crate named verus_builtin (as vendor/fx_vendor stands in for vest_lib): its `Ghost::other` is no member of GHOST_KEYS
+e_vbi() {
+    d=$tmp/fx/vendor/verus_builtin
+    mkdir -p "$d/src"
+    printf '[package]\nname = "verus_builtin"\nversion = "0.1.0"\nedition = "2021"\n' > "$d/Cargo.toml"
+    printf 'pub struct Ghost<A>(core::marker::PhantomData<A>);\nimpl<A> Ghost<A> {\n    pub fn other(_: fn() -> A) -> Self { Ghost(core::marker::PhantomData) }\n}\n' > "$d/src/lib.rs"
+    sub crates/fx_shell/Cargo.toml 's|^fx_vendor = .*|&\nverus_builtin = { path = "../../vendor/verus_builtin" }|'
+    cargo generate-lockfile --offline -q --manifest-path "$tmp/fx/Cargo.toml" || die "no lockfile for the verus_builtin stand-in"
+    ins on_datagram 'let p: fn() -> u8 = || 1; let _g = verus_builtin::Ghost::other(p);'
+}
+demo "the ghost-closure exception does not reach another verus_builtin callee (GHOST_KEYS is its two members)" ghost-pin \
+    'fn pointers or dyn values made in workspace code and passed where a call through them cannot be seen (fx_shell::Server::on_datagram' \
+    e_vbi
 e_shown2() {
     app "$LL" 'pub struct Shown2(pub u8);
 impl std::fmt::Display for Shown2 {

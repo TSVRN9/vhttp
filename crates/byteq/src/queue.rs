@@ -222,6 +222,7 @@ impl ByteQueue {
             final(self).floor() == old(self).floor(),
             r@ <= 2,
             r@ == old(b).n() - final(b).n(),
+            r@ == if final(self)@.len() == 0 { 2nat } else { 0nat },
     {
         let ghost n0 = b.n();
         let ghost v0 = self@;
@@ -235,10 +236,12 @@ impl ByteQueue {
             self.head = 0;
             self.mig = None;
             self.pk = Ghost(0);
+            assert(self@.len() == 0);
             assert(self@ =~= v0.skip(n as int));
             Ghost((n0 - b.n()) as nat)
         } else {
             assert(self@ =~= v0.skip(n as int));
+            assert(self@.len() > 0);
             Ghost((n0 - b.n()) as nat)
         }
     }
@@ -260,8 +263,7 @@ impl ByteQueue {
             n == 0 ==> *final(self) == *old(self),
     {
         let tracked mut b = crate::budget::mint_transit((n + 3) as nat);
-        let r = self.take_front_b(n, Tracked(&mut b));
-        r
+        self.take_front_b(n, Tracked(&mut b))
     }
 
     /// `take_front` on the budget (9b4 spec §12 B1).
@@ -278,6 +280,7 @@ impl ByteQueue {
             r.0.cap() == n,
             r.1@ <= n + 3,
             r.1@ == old(b).n() - final(b).n(),
+            r.1@ == n + 1 + (if n > 0 && final(self)@.len() == 0 { 2nat } else { 0nat }),
             final(self)@.len() > 0 ==> final(self).peak() == old(self).peak(),
             final(self).floor() == old(self).floor(),
             n == 0 ==> *final(self) == *old(self),
@@ -691,8 +694,7 @@ impl ByteQueue {
             s@.len() == 0 ==> *final(self) == *old(self) && r@ == 0,
     {
         let tracked mut b = crate::budget::mint_transit((7 * s@.len() + 4) as nat);
-        let r = self.push_slice_b(s, Tracked(&mut b));
-        r
+        self.push_slice_b(s, Tracked(&mut b))
     }
 
     /// `push_slice` on the budget (9b4 spec §12 B1).
@@ -754,8 +756,7 @@ impl ByteQueue {
             n == 0 ==> *final(self) == *old(self),
     {
         let tracked mut b = crate::budget::mint_transit(2);
-        let r = self.drop_front_b(n, Tracked(&mut b));
-        r
+        self.drop_front_b(n, Tracked(&mut b))
     }
 
     /// `drop_front` on the budget (9b4 spec §12 B1).
@@ -769,6 +770,7 @@ impl ByteQueue {
             final(self)@ == old(self)@.skip(n as int),
             r@ <= 2,
             r@ == old(b).n() - final(b).n(),
+            r@ == if n > 0 && final(self)@.len() == 0 { 2nat } else { 0nat },
             final(self)@.len() > 0 ==> final(self).peak() == old(self).peak(),
             final(self).floor() == old(self).floor(),
             n == 0 ==> *final(self) == *old(self),

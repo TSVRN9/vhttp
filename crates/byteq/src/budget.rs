@@ -40,9 +40,11 @@ pub proof fn mint(n: nat) -> (tracked b: Budget)
     Budget { n }
 }
 
-/// The migration's mint (spec §12 B4): only for wrappers that still-unconverted verified callers use, each caller a
-/// line of tools/budget-transit.txt; deleted by the last conversion task (Task 6f).
-pub proof fn mint_transit(n: nat) -> (tracked b: Budget)
+/// The migration's mint (spec §12 B4). Its callers are byteq's three pre-D3 wrappers (`ByteQueue::push_slice`,
+/// `take_front`, `drop_front`), which mint the budget their `_b` twin spends so that unconverted quic, tls, h3 and
+/// quictls callers keep their signatures. `pub(crate)`, so the compiler bounds its reach to byteq; Task 17's last lane
+/// deletes it (TRUSTED.md's open row).
+pub(crate) proof fn mint_transit(n: nat) -> (tracked b: Budget)
     ensures
         b.n() == n,
 {

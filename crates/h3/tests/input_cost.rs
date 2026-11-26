@@ -742,15 +742,20 @@ fn headers_bytewise_flat() {
 #[test]
 #[ignore = "9b5 Task 10: the request stream decodes the whole HEADERS frame in the completing call (F17)"]
 fn huffman_bytewise() {
-    // The longest value that fits both caps: the payload (MAX_FIELD_SECTION_SIZE) and the decoded budget
-    // (Σ name + value + 32). 8-bit codes, so a byte decodes to a byte (5-bit codes would decode past the budget).
-    let x = b'X';
-    assert_eq!(h3::qpack::huffman_table::huff_code(x as u16).1, 8);
+    // A value of 13-bit codes, the longest the payload cap (MAX_FIELD_SECTION_SIZE) allows: its decoded length (about
+    // 0.6 of the decoded budget, Σ name + value + 32) stays inside the budget, and the encoded string is close to
+    // 64 KiB. 13 and 8 are coprime, so with one byte per call most call boundaries fall mid-code and the decoder's
+    // saved partial code is resumed on nearly every call.
+    let x = (0x21u8..0x7F).find(|&c| h3::qpack::huffman_table::huff_code(c as u16).1 == 13).unwrap();
     let budget = h3::limits::MAX_FIELD_SECTION_SIZE as usize;
-    let l = budget - PSEUDO_SIZE - (1 + 32);
+    // the payload besides the value's bytes: the section prefix and pseudo lines (8), the name's length byte and its one
+    // byte (2), the value's 3-byte length (`prefix_int` of a 16-bit length on 7 bits)
+    let l = (budget - 8 - 2 - 3) * 8 / 13;
     let line = literal_line(b"x", &vec![x; l], true, &mut Default::default());
     let fr = headers(&line);
-    assert!(fr.len() - 4 <= budget && l > 65_000, "a 64 KiB Huffman string: payload {}", fr.len() - 4);
+    let payload = fr.len() - 5; // the type byte and a 4-byte length
+    assert!(payload <= budget && payload + 13 > budget, "a 64 KiB Huffman string: payload {payload}");
+    assert!(l + PSEUDO_SIZE + 1 + 32 <= budget, "the decoded size fits the budget");
     let (r, res, ev) = feed_flat(&fr, 1, "byte");
     assert_eq!(res, Ok(()));
     assert_eq!(head_fields(&ev), vec![(b"x".to_vec(), l)]);

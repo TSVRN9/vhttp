@@ -420,13 +420,15 @@ expect_fail "escape-gate: assume_specification" "unaccounted escape" esc
 
 # cost-charge gate (scripts/cost-charge.sh, 9b1 D6a), on copies of the real avl.rs, frags.rs, ranges.rs, send_stream.rs
 # (9b2 Task 8a: copied, so the gate's file list fails closed on neither), ring.rs (9b2 Task 9) and every byteq src/*.rs
-# (callee-only since 9b4 Task 6a: byteq is on the linear budget, spec §12 B1, so its own drops are Verus errors):
+# (byteq's fns taking the Budget are skipped since 9b4 Task 6a, their cost equalities are Verus's but a budget-less callee
+# or loop they reach is not, carryover sc-budget-unticked; every other byteq fn is checked, 9b4 review I1):
 # fill's while without its `work` invariant line (named by its line), a recursive exec fn returning no
 # Ghost<nat>, fill's ensures not reading its cost, fill's charge deleted or made `+ 0`, take_run's in-loop charge deleted, open_up dropping gather's
 # cost, merge binding rebuild's cost as a plain name, a quic fn dropping the cost of byteq's ByteQueue::push_slice on a
 # receiver other than self (9b2 ruling 1; byteq's cost fns stay callees of the unconverted quic files, 9b4 Task 6a), a
 # fn named insert in another impl of frags.rs asserting insert_w's cost (keyed by impl path), a byteq file with a fn and
-# no verus! block (byteq's src/ is listed, not named), a
+# no verus! block (byteq's src/ is listed, not named), a new byteq file with an uncharged while, and a byteq fn taking
+# the Budget with the same while (skipped), a
 # `loop` and a `for`, a missing file; 9b2 fix round 1 (I6), each passed by the tool before it, which read neither
 # crypto_stream.rs nor the per-fn files conn.rs and quictls's server.rs: crypto_stream.rs's retire dropping join2's cost,
 # refeed's OneRtt feed cost stubbed to 0 behind `let _ =` (the call kept), the T3b-F1 mutant patch itself (the call
@@ -498,6 +500,12 @@ expect_fail "cost-charge: an insert in another impl of frags.rs is no wrapper (k
 cfresh
 printf 'pub fn outside_demo() -> u8 {\n    0\n}\n' > "$ccb/outside_demo.rs"
 expect_fail "cost-charge: a byteq file with a fn and no verus! block" "crates/byteq/src/outside_demo.rs: no verus! block" cc
+cfresh
+printf 'use vstd::prelude::*;\n\nverus! {\n\nfn spin_demo(n: u64) {\n    let mut i: u64 = 0;\n    while i < n\n        invariant\n            i <= n,\n        decreases n - i,\n    {\n        i = i + 1;\n    }\n}\n\n} // verus!\n' > "$ccb/spin_demo.rs"
+expect_fail "cost-charge: a new byteq file with an uncharged while (src/ listed, not named; only budgeted fns are skipped, 9b4 review I1)" "crates/byteq/src/spin_demo.rs:7: while without an invariant naming work" cc
+cfresh
+printf 'use vstd::prelude::*;\nuse crate::budget::Budget;\n\nverus! {\n\nfn spin_demo(n: u64, Tracked(b): Tracked<&mut Budget>) {\n    let mut i: u64 = 0;\n    while i < n\n        invariant\n            i <= n,\n        decreases n - i,\n    {\n        i = i + 1;\n    }\n}\n\n} // verus!\n' > "$ccb/spin_demo.rs"
+expect_pass "cost-charge: a byteq fn taking the Budget is skipped (Verus checks its cost equality)" cc
 cfresh
 once '^    let mut v: CapVec<u8> = CapVec::new\(n as usize\);$' "$ccq/frags.rs"
 sed -i 's/^    let mut v: CapVec<u8> = CapVec::new(n as usize);$/&\n    loop { break; }/' "$ccq/frags.rs"

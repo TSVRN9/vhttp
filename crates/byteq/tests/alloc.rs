@@ -294,7 +294,9 @@ fn drained_queue_holds_nothing() {
     assert_eq!(r.q.caps(), (0, 0));
 }
 
-/// 9b5 D4: `into_bytes` mid-migration hands over the active buffer by move and frees only the migration's copy.
+/// 9b5 D4: `into_bytes` mid-migration hands over the active buffer by move and frees only the migration's copy. (The
+/// test keeps the name the brief gave it, `into_vec_mid_migration`: the fn is `ByteQueue::into_bytes`, renamed because
+/// tools/cost_charge.py matches cost fns by name and `CapVec::into_vec` returns no cost.)
 #[test]
 fn into_vec_mid_migration() {
     let src: [u8; 100] = core::array::from_fn(|i| i as u8 ^ 0x33);

@@ -208,6 +208,11 @@ impl<T> Chunks<T> {
     /// Drops at most `k` elements from the end, within the last chunk, then that chunk if it emptied, then `outer` if
     /// the list emptied (cost at most `k + 3`: the chunk out of `outer`, one per element, and the chunk back or its
     /// free and `outer`'s). True when the list is empty and holds no allocation.
+    ///
+    /// The unit is one per element drop (`let _ = c.pop()`), whatever the element owns. A caller whose `T` frees more
+    /// than one buffer per drop (a `FieldLine` frees its name and its value) charges the other `(buffers per T) − 1`
+    /// per dropped element itself, `(old.len − final.len)·((buffers per T) − 1)` more. Owners: 9b5 Task 18 (teardown)
+    /// and 9b5 Task 10 for any in-call use.
     pub fn free_some_w(&mut self, k: usize) -> (r: (bool, Ghost<nat>))
         requires
             old(self).wf(),
@@ -217,6 +222,7 @@ impl<T> Chunks<T> {
             final(self)@ == old(self)@.take(final(self)@.len() as int),
             final(self)@.len() + k >= old(self)@.len(),
             k > 0 && old(self)@.len() > 0 ==> final(self)@.len() < old(self)@.len(),
+            // one unit per element drop: a `T` freeing p buffers costs `(old.len − final.len)·(p − 1)` more, the caller's
             r.1@ <= k + 3,
     {
         let ghost bound: nat = (k + 3) as nat;
@@ -261,6 +267,7 @@ impl<T> Chunks<T> {
                 work = work + 1;
             }
             if self.len == 0 {
+                assert(self.outer@.len() == 0);
                 self.outer = CapVec::new(0);
                 proof {
                     work = work + 1;

@@ -133,7 +133,9 @@ Limits (named, with their owners): the dumper (TRUSTED.md's ct-driver row); the 
 digest-pinned table; a TRUSTED.md row in 9b4 Task 4); how long a ledgered loop or an allowed COPY/LINEAR runs (its
 owner's cost ensures; 9t4's tr-51); `#[cfg]` differences between this release dump and the verified build (the dump
 uses the release profile verify.sh tests). Matching the Budget type by its path is a name check: what a budget
-parameter does is Verus's (spec §12 B1) and tools/budget_rules.py's (B5: decreases shapes, type positions, call edges).
+parameter does is Verus's (spec §12 B1); the decreases shapes, type positions and call edges B5 wanted checked have no
+checker (tools/budget_rules.py was abandoned with phase-9b4-t5a): scaffold FD-5 and ctmir's `cost_rel_mir` (carryover
+sc-budget-unticked, TRUSTED.md's input-cost gate row) own them.
 """
 import collections, hashlib, importlib.util, json, os, re, sys
 
