@@ -13,5 +13,6 @@ verify = true
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_only)'] }
 
 [features]
-# Spec §12 B4: `budget::mint`. Enabled only by the unverified shell and by dev-dependencies.
-mint = []
+# Spec §6.3: `budget::mint`. Enabled by nothing yet (ruling 7: the pre-D3 wrappers stay ungated and mint through
+# `mint_transit`); the shell, or the first root caller, enables it, and dev-dependencies for tests.
+root = []

@@ -9,7 +9,7 @@
 //! `step(&mut self, src: &mut ByteQueue, budget: usize) -> (Progress, Ghost<nat>)`, ensuring
 //! `final(src)@ == old(src)@.skip(k)` for the `k <= budget` bytes consumed, cost at most `c · (budget + 1)`, and the
 //! parser state equal to the spec's fold over the consumed prefix.
-use crate::budget::Budget;
+use crate::budget::{tick, Budget};
 use crate::capvec::CapVec;
 use vstd::prelude::*;
 
@@ -228,9 +228,7 @@ impl ByteQueue {
         let ghost v0 = self@;
         self.head = self.head + n;
         if self.head == self.a.len() {
-            proof {
-                b.tick(2);
-            }
+            tick(Tracked(b), 2);
             self.a = CapVec::new(0);
             self.ca = 0;
             self.head = 0;
@@ -280,15 +278,14 @@ impl ByteQueue {
             r.0.cap() == n,
             r.1@ <= n + 3,
             r.1@ == old(b).n() - final(b).n(),
+            old(b).n() - final(b).n() <= n + 3,
             r.1@ == n + 1 + (if n > 0 && final(self)@.len() == 0 { 2nat } else { 0nat }),
             final(self)@.len() > 0 ==> final(self).peak() == old(self).peak(),
             final(self).floor() == old(self).floor(),
             n == 0 ==> *final(self) == *old(self),
     {
         let ghost n0 = b.n();
-        proof {
-            b.tick(1);
-        }
+        tick(Tracked(b), 1);
         let mut out = CapVec::new(n);
         if n == 0 {
             assert(out@ =~= self@.take(0));
@@ -364,9 +361,7 @@ impl ByteQueue {
             r@ == old(b).n() - final(b).n(),
     {
         let ghost n0 = b.n();
-        proof {
-            b.tick(1);
-        }
+        tick(Tracked(b), 1);
         let cb = if 3 * sz < self.mc {
             self.mc
         } else {
@@ -444,9 +439,7 @@ impl ByteQueue {
     {
         let ghost n0 = b.n();
         let ghost v0 = self@;
-        proof {
-            b.tick(1);
-        }
+        tick(Tracked(b), 1);
         let m = match self.mig.take() {
             Some(m) => m,
             None => return Ghost((n0 - b.n()) as nat),
@@ -478,9 +471,7 @@ impl ByteQueue {
             r@ == old(b).n() - final(b).n(),
     {
         let ghost n0 = b.n();
-        proof {
-            b.tick(2);
-        }
+        tick(Tracked(b), 2);
         let sz = self.a.len() - self.head + s.len();
         let c = if 3 * sz < self.mc {
             self.mc
@@ -698,8 +689,30 @@ impl ByteQueue {
     }
 
     /// `push_slice` on the budget (9b4 spec §12 B1).
-    #[verifier::spinoff_prover]
     pub fn push_slice_b(&mut self, s: &[u8], Tracked(b): Tracked<&mut Budget>) -> (r: Ghost<nat>)
+        requires
+            old(self).wf(),
+            old(self)@.len() + s@.len() <= MAX_QUEUE,
+            old(b).n() >= 7 * s@.len() + 4,
+        ensures
+            final(self).wf(),
+            final(self)@ == old(self)@ + s@,
+            r@ == old(self).push_cost(s@.len()),
+            r@ <= 7 * s@.len() + 4,
+            r@ == old(b).n() - final(b).n(),
+            old(b).n() - final(b).n() <= 7 * s@.len() + 4,
+            final(self).peak() == vstd::math::max(old(self).peak() as int, (old(self)@.len() + s@.len()) as int),
+            final(self).requested() <= 2 * vstd::math::max(final(self).floor() as int, (3 * final(self).peak()) as int),
+            final(self).floor() == old(self).floor(),
+            old(self).front_clean() ==> final(self).front_clean(),
+            s@.len() == 0 ==> *final(self) == *old(self) && r@ == 0,
+    {
+        self.push_slice_core(s, Tracked(b))
+    }
+
+    /// `push_slice_b`'s body without its cost-contract clause, which costs the solver more here than in a wrapper.
+    #[verifier::spinoff_prover]
+    fn push_slice_core(&mut self, s: &[u8], Tracked(b): Tracked<&mut Budget>) -> (r: Ghost<nat>)
         requires
             old(self).wf(),
             old(self)@.len() + s@.len() <= MAX_QUEUE,
@@ -771,6 +784,7 @@ impl ByteQueue {
             r@ <= 2,
             r@ == old(b).n() - final(b).n(),
             r@ == if n > 0 && final(self)@.len() == 0 { 2nat } else { 0nat },
+            old(b).n() - final(b).n() <= 2,
             final(self)@.len() > 0 ==> final(self).peak() == old(self).peak(),
             final(self).floor() == old(self).floor(),
             n == 0 ==> *final(self) == *old(self),

@@ -1,7 +1,7 @@
 //! `CapVec<T>`: a `Vec` with a ghost capacity, the exact `Vec::with_capacity` argument, and every push proved below
 //! it. std guarantees a push below the capacity never reallocates (TRUSTED.md's Vec row); this module is the one
 //! place that guarantee is used. The ghost field takes no space: a `CapVec<T>` is a `Vec<T>` in memory.
-use crate::budget::Budget;
+use crate::budget::{tick, Budget};
 use vstd::prelude::*;
 
 verus! {
@@ -224,9 +224,7 @@ impl CapVec<u8> {
                 b.n() + i == n0,
             decreases b.n(),
         {
-            proof {
-                b.tick(1);
-            }
+            tick(Tracked(b), 1);
             self.push(s[i]);
             proof {
                 assert(s@.subrange(0, i + 1) == s@.subrange(0, i as int).push(s@[i as int]));
