@@ -4026,7 +4026,6 @@ impl Connection {
 
     /// `on_crypto_frame`'s store: level `k`'s `on_crypto_c`, nothing else changed; on `Err` nothing at all (split
     /// for the rlimit).
-    #[verifier::spinoff_prover]
     fn store_crypto(&mut self, k: PacketKind, offset: u64, data: &[u8]) -> (r: (Result<(), u64>, Ghost<nat>))
         requires
             old(self).wf(),
