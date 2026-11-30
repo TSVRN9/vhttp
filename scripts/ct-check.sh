@@ -5,7 +5,8 @@
 # the fixtures' verdicts against tools/ct-fixtures/expected.txt; E9's fixtures against tools/ct-fixtures/e9/expected.txt;
 # the selftest vectors
 # (tools/ct-driver/selftest.txt) over crypto and over the parser crates (wire, h3, quic); the
-# fixtures' and the parser targets' step bounds against their expected-cost.txt; crypto's roots
+# fixtures' and the parser targets' step bounds against their expected-cost.txt; the relative-cost fixtures
+# (tools/ct-fixtures/rel) against expected-cost-rel.txt; crypto's roots
 # (all must be ok) with every `checked` line pinned by tools/ct-driver/expected-labels.txt; the
 # negative control (--cfg ct_negative; exactly its one reject); and the semconf conformance check:
 # its native vectors (tools/ct-fixtures/semconf) are regenerated and diffed against vectors.txt,
@@ -161,6 +162,20 @@ cost_verdicts "$r" > "$got"
 diff -u "$fx/expected-cost.txt" "$got" || fail "cost fixtures: verdicts differ from expected-cost.txt"
 n=$(wc -l < "$fx/expected-cost.txt" | tr -d ' ')
 echo "ct-check: cost fixtures $n/$n"
+
+# The relative-cost fixtures (Task 16, FD-6): their own workspace (vstd and a byteq budget stub, whose tick and mint
+# bodies are encoded and translated), so ct_fixtures' dump does not move. Verdicts and k1/k0 against
+# expected-cost-rel.txt, exactly.
+rx=$fx/rel
+dump rel ct_rel byteq --manifest-path "$rx/Cargo.toml"
+r=$CT_OUT/rel/costrel-ct_rel.txt
+front $t costrel "$CT_OUT/rel/mir-ct_rel.json" "$r" "$rx/manifest.txt"
+cost_no_missing "$rx/manifest.txt" "$r"
+got=$CT_OUT/rel/costrel-verdicts.txt
+cost_verdicts "$r" > "$got"
+diff -u "$fx/expected-cost-rel.txt" "$got" || fail "costrel fixtures: verdicts differ from expected-cost-rel.txt"
+n=$(wc -l < "$fx/expected-cost-rel.txt" | tr -d ' ')
+echo "ct-check: costrel fixtures $n/$n"
 
 # The parser targets' step bounds: tools/ct-driver/cost-targets.txt through wire, h3 and quic. A
 # header index moves with any edit to the function, so NotCounted payloads are stripped here (the

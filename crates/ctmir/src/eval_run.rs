@@ -470,6 +470,7 @@ fn ghost_unit(m: &MirCrate, tb: &Tabs, dty: Option<Ty>, fr: &CFrame) -> (r: R<(C
 }
 
 /// `std_apply`: a std row's result, the frame in place, and its extra cost.
+#[allow(unused_variables)]
 pub fn e_std_apply(m: &MirCrate, tb: &Tabs, f: &StdFn, dty: Option<Ty>, vs: Vec<CVal>, fr: &mut CFrame) -> (r: R<(CVal, u64)>)
     requires tabs_ok(*m, *tb),
     ensures std_ok(r, std_apply(*m, *f, dty, cvs(vs@), fv(*old(fr))), fv(*final(fr))),
@@ -496,7 +497,6 @@ pub fn e_std_apply(m: &MirCrate, tb: &Tabs, f: &StdFn, dty: Option<Ty>, vs: Vec<
                 _ => Err(Halt::Panic),
             }
         },
-        StdFn::GhostNew => ghost_unit(m, tb, dty, fr),
         _ => std_slices(m, f, dty, vs, fr),
     }
 }

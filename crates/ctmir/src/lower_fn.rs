@@ -584,6 +584,7 @@ proof fn lemma_body_close(m: MirCrate, pol: Policy, ord: Seq<usize>, j: nat, b: 
         forall|i: int| 0 <= i < b.locals@.len() ==> lowers_ty(m, #[trigger] b.locals@[i].ty, locals[i], tyf()) && !ul_arr(m, b.locals@[i].ty),
         r.len() == b.blocks@.len(), r.len() > 0, r[0], cb.blocks@.len() == b.blocks@.len(),
         blocks_rel(m, pol, ord, b, b.locals@.len(), cb.locals@.len(), r, cb.blocks@, b.blocks@.len()),
+        cb.mark == key_mark(m.insts@[j as int].key@),
     ensures lowers_body(m, pol, ord, j, cb, r),
 {
     reveal(blocks_rel);
@@ -838,13 +839,23 @@ pub fn lower_body(m: &MirCrate, pol: &Policy, order: &Vec<usize>, keys: &mut Key
     let info = FnInfo {
         path, is_root, attrs: attrs_of(m, x.def), param_names: param_names(b), block_sites, declassify_sites, stmt_sites, inst: j,
     };
-    let cb = c::Body { nargs: b.arg_count, locals, blocks };
+    let cb = c::Body { nargs: b.arg_count, locals, blocks, mark: x_key_mark(m.insts[j].key.as_slice()) };
     proof {
         assert(cb.locals@.len() == ncore);
         assert(cb.locals@.subrange(0, locals0.len() as int) =~= locals0);
         lemma_body_close(*m, *pol, order@, j as nat, *b, cb, seen@, locals0);
     }
     Some((cb, info, Ghost(seen@)))
+}
+
+/// `key_mark`.
+pub fn x_key_mark(key: &[u8]) -> (r: c::Mark)
+    ensures r == key_mark(key@),
+{
+    proof { lemma_key_mark(key@); }
+    if bytes_eq(key, b"byteq::budget::tick") { c::Mark::Tick }
+    else if bytes_eq(key, b"byteq::budget::mint") { c::Mark::Mint }
+    else { c::Mark::Plain }
 }
 
 // ------------------------------------------------------------------ the closure
@@ -1013,7 +1024,7 @@ pub fn lower(m: &MirCrate, pol: &Policy, root: &[u8], keys: &mut Keys) -> (r: Re
         Ok(j) => j,
         Err(e) => { let mut es = Vec::new(); es.push(Reject::Root { path: msg(root), msg: e }); return Err(es); },
     };
-    if !bind(keys, root, m.insts[j0].def, Some(j0)) {
+    if !bind(keys, root, m.insts[j0].def, Some(j0), true) {
         let mut es = Vec::new();
         es.push(Reject::Root { path: msg(root), msg: msg(b"ambiguous key: another root's closure reached a different fn under it") });
         return Err(es);

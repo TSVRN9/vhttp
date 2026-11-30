@@ -1,0 +1,17 @@
+cost-rel ct_rel::rel_loop_tick k1=16 k0=8
+cost-rel ct_rel::rel_rec_path k1=16 k0=5
+cost-rel ct_rel::rel_rec_two k1=32 k0=5
+cost-rel ct_rel::rel_tracked_args k1=1 k0=26
+none ct_rel::rel_box_drop Unsupported
+none ct_rel::rel_box_new Unsupported
+none ct_rel::rel_box_path Unsupported
+none ct_rel::rel_box_two Unsupported
+none ct_rel::rel_copy Unresolved
+none ct_rel::rel_extend UnpaidLinear
+none ct_rel::rel_loop_counted UnpaidCycle
+none ct_rel::rel_loop_no_tick UnpaidCycle
+none ct_rel::rel_mint_in_callee MintOutsideRoot
+none ct_rel::rel_mint_loop MintInCycle
+none ct_rel::rel_mint_root MintOutsideTurn
+none ct_rel::rel_mint_twice MintTwice
+none ct_rel::rel_rec_two_unpaid UnpaidCycle

@@ -1318,6 +1318,22 @@ proof fn lemma_intr_keeps(p: Program, ls: Seq<FnLab>, f: nat, k: Intrinsic, args
     requires plc(p, ls, f, fr), ok_intr(p.fns@[f as int], ls[f as int], k, args, dst), !intr_writer(p.fns@[f as int], k, args),
     ensures intr_eff(k, fr, op_vals(fr, args)) matches Some((g, _, _)) ==> g == fr,
 {
+    let vs = op_vals(fr, args);
+    match k {
+        Intrinsic::Declassify => lemma_eff_declassify(fr, vs),
+        Intrinsic::GhostUnit => lemma_eff_ghost_unit(fr, vs),
+        Intrinsic::VecNew => lemma_eff_vec_new(fr, vs),
+        Intrinsic::VecWithCapacity => lemma_eff_with_capacity(fr, vs),
+        Intrinsic::VecPush => lemma_eff_push(fr, vs),
+        Intrinsic::VecExtendFromSlice => lemma_eff_extend(fr, vs),
+        Intrinsic::VecAsSlice | Intrinsic::ArrayAsSlice => lemma_eff_as_slice(fr, vs),
+        Intrinsic::VecLen => lemma_eff_vec_len(fr, vs),
+        Intrinsic::VecSet => lemma_eff_vec_set(fr, vs),
+        Intrinsic::VecIndex => lemma_eff_vec_index(fr, vs),
+        Intrinsic::SliceSubrange => lemma_eff_subrange(fr, vs),
+        Intrinsic::SliceToVec => lemma_eff_to_vec(fr, vs),
+        Intrinsic::Wrapping(op, ty) => lemma_eff_wrapping(op, ty, fr, vs),
+    }
     if args.len() > 0 && (k is VecPush || k is VecSet || k is VecExtendFromSlice) {
         lemma_arg_val(p, ls, f, fr, args, 0);
     }
@@ -1338,18 +1354,20 @@ proof fn lemma_rule_intr_read(p: Program, ls: Seq<FnLab>, f: nat, rels: Seq<Rel>
     assert(nth(op_vals(cur, args), 0) == v);
     match k {
         Intrinsic::VecLen => {
+            lemma_eff_vec_len(cur, op_vals(cur, args));
             assert(len_ok(v));
             lemma_len_val(cur, v);
             lemma_rel_len(rels, y, x as nat, elems(cur, v).len(), pre, cur, post);
         },
-        Intrinsic::VecAsSlice => lemma_rel_shr(rels, y, x as nat, pre, cur, post),
+        Intrinsic::VecAsSlice => { lemma_eff_as_slice(cur, op_vals(cur, args)); lemma_rel_shr(rels, y, x as nat, pre, cur, post) },
         Intrinsic::SliceSubrange => {
+            lemma_eff_subrange(cur, op_vals(cur, args));
             let (s, lo, hi) = (elems(cur, v), as_int(nth(op_vals(cur, args), 1)), as_int(nth(op_vals(cur, args), 2)));
             let h = if (hi as nat) < s.len() { hi as int } else { s.len() as int };
             let l = if (lo as int) < h { lo as int } else { h };
             lemma_rel_subrange(rels, y, x as nat, s, l, h, pre, cur, post);
         },
-        _ => lemma_rel_to_vec(rels, y, x as nat, pre, cur, post),
+        _ => { lemma_eff_to_vec(cur, op_vals(cur, args)); lemma_rel_to_vec(rels, y, x as nat, pre, cur, post) },
     }
 }
 
@@ -1367,6 +1385,7 @@ proof fn lemma_rule_intr(p: Program, ls: Seq<FnLab>, f: nat, rels: Seq<Rel>, fac
                 lemma_rule_intr_read(p, ls, f, rels, x, k, args, dst, r, y, pre, cur, post);
             },
             Intrinsic::Wrapping(BinOp::Add, ty) => if y == x && args.len() > 1 && op_one(args[1]) {
+                lemma_eff_wrapping(BinOp::Add, ty, cur, op_vals(cur, args));
                 lemma_arg_val(p, ls, f, cur, args, 0);
                 lemma_arg_val(p, ls, f, cur, args, 1);
                 lemma_op_local(p, ls, f, cur, args[0]);

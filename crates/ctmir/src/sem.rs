@@ -23,10 +23,10 @@
 use crate::mir::*;
 // The shared vocabulary from `ctcore::sem` (spec §MIR semantics), and nothing else from it.
 #[cfg(verus_keep_ghost)]
-use ctcore::sem::{bits, binop, cast, get, ival, mk_frame, read_at, signed, unop, with_locals, with_slots, write_at, Res, Root, PE};
+use ctcore::sem::{bits, binop, cast, get, ival, mark_ev, mk_frame, read_at, signed, unop, with_locals, with_slots, write_at, Res, Root, PE};
 use ctcore::sem::{Event, Frame, Loc, Val};
 #[allow(unused_imports)]
-use ctcore::syntax::{BinOp as COp, IntTy as CTy, UnOp as CUn};
+use ctcore::syntax::{BinOp as COp, IntTy as CTy, Mark as CMark, UnOp as CUn};
 #[cfg(verus_keep_ghost)]
 use vstd::arithmetic::power2::pow2;
 use vstd::prelude::*;
@@ -942,7 +942,7 @@ pub open spec fn exec_stmts(m: MirCrate, b: Body, fr: Frame, ss: Seq<Statement>,
 
 pub enum StdFn {
     VecNew, VecWithCapacity, VecPush, VecExtendFromSlice, VecAsSlice, ArrayAsSlice, VecLen, VecSet, VecIndex,
-    SliceSubrange, SliceToVec, Wrapping(COp, CTy), GhostNew,
+    SliceSubrange, SliceToVec, Wrapping(COp, CTy),
 }
 
 pub open spec fn garg0(m: MirCrate, g: GenericArgs) -> Option<RigidTy> {
@@ -968,7 +968,6 @@ pub open spec fn is_u64_pair(m: MirCrate, r: Option<RigidTy>) -> bool {
 /// - `VecAdditionalExecFns::set` pervasive.rs:390 (`requires i < len`);
 /// - `slice_subrange` slice.rs:108 (`requires i <= j <= len`), `slice_to_vec` slice.rs:100;
 /// - `wrapping_add`/`wrapping_sub` std_specs/num.rs:98/112;
-/// - `Ghost::assume_new_fallback` verus_builtin lib.rs:517 (a ghost value: unit-like at run time).
 pub open spec fn std_model(m: MirCrate, key: Seq<u8>, gargs: GenericArgs) -> Option<StdFn> {
     let e = garg0(m, gargs);
     let u8_or_pair = is_u8(e) || is_u64_pair(m, e);
@@ -986,7 +985,6 @@ pub open spec fn std_model(m: MirCrate, key: Seq<u8>, gargs: GenericArgs) -> Opt
     else if key == b"vstd::slice::slice_to_vec"@ && is_u8(e) { Some(StdFn::SliceToVec) }
     else if key == b"core::num::<impl u32>::wrapping_add"@ { Some(StdFn::Wrapping(COp::Add, CTy::U32)) }
     else if key == b"core::num::<impl u64>::wrapping_sub"@ { Some(StdFn::Wrapping(COp::Sub, CTy::U64)) }
-    else if key == b"vstd::prelude::Ghost::assume_new_fallback"@ { Some(StdFn::GhostNew) }
     else { None }
 }
 
@@ -1061,10 +1059,6 @@ pub open spec fn std_apply(m: MirCrate, f: StdFn, dty: Option<Ty>, vs: Seq<Val>,
         StdFn::Wrapping(op, it) => if vs.len() == 2 {
             match (int_arg(vs[0]), int_arg(vs[1])) { (Some(a), Some(c)) => Some((Val::Int(binop(op, it, a, c)), fr, seq![], 0)), _ => None }
         } else { None },
-        StdFn::GhostNew => match dty {
-            Some(t) => if zst_dest(m, t) { Some((ul_val(m, t), fr, seq![], 0)) } else { None },
-            None => None,
-        },
     }
 }
 
@@ -1251,7 +1245,31 @@ pub open spec fn step_term(m: MirCrate, pol: CallPolicy, b: Body, t: TerminatorK
     }
 }
 
-/// A body call: enter with the `&mut` slots, run on 1 less fuel, return and write back.
+/// The mark of the fn whose instance key is `key` (Task 16 F1): `byteq::budget::tick` and `byteq::budget::mint` are
+/// ordinary bodies, run like any other, whose calls also emit `Tick(k)` / `Mint` (`mark_ev`) before the body's events.
+/// Closed (its definition is `lemma_key_mark`'s ensures), so no other module's context compares every callee key with
+/// the two names.
+pub closed spec fn key_mark(key: Seq<u8>) -> CMark {
+    if key == b"byteq::budget::tick"@ { CMark::Tick } else if key == b"byteq::budget::mint"@ { CMark::Mint } else { CMark::Plain }
+}
+
+pub proof fn lemma_key_mark(key: Seq<u8>)
+    ensures key_mark(key) == (if key == b"byteq::budget::tick"@ { CMark::Tick } else if key == b"byteq::budget::mint"@ { CMark::Mint }
+        else { CMark::Plain }),
+{
+}
+
+/// A key of another length than the two names is unmarked.
+pub proof fn lemma_key_plain(key: Seq<u8>)
+    requires key.len() != 19,
+    ensures key_mark(key) == CMark::Plain,
+{
+    assert(b"byteq::budget::tick"@.len() == 19);
+    assert(b"byteq::budget::mint"@.len() == 19);
+}
+
+/// A body call: enter with the `&mut` slots, run on 1 less fuel, return and write back. Events: the callee's mark
+/// event (`key_mark`), then its body's.
 pub open spec fn body_call(m: MirCrate, pol: CallPolicy, j: nat, cb: Body, vs: Seq<Val>, fr: Frame, fuel: nat)
     -> Result<(Val, Frame, Seq<Event>, nat), Out>
     decreases fuel, 0nat,
@@ -1259,7 +1277,7 @@ pub open spec fn body_call(m: MirCrate, pol: CallPolicy, j: nat, cb: Body, vs: S
     if fuel == 0 { Err(Out::Fuel) } else if !args_ok(m, cb, fr, vs) { Err(Out::Panic) } else {
         match mir_run(m, pol, j, mir_entry(m, j, vs, call_slots(m, cb, fr, vs)), (fuel - 1) as nat) {
             Out::Done(cf, e, s) => match return_to(m, cb, fr, vs, cf) {
-                Some((r, f2)) => Ok((r, f2, e, s)),
+                Some((r, f2)) => Ok((r, f2, mark_ev(key_mark(m.insts@[j as int].key@), vs) + e, s)),
                 None => Err(Out::Panic),
             },
             o => Err(o),
@@ -1498,7 +1516,6 @@ pub open spec fn std_arity(f: StdFn) -> Option<nat> {
         StdFn::VecWithCapacity | StdFn::VecAsSlice | StdFn::ArrayAsSlice | StdFn::VecLen | StdFn::SliceToVec => Some(1),
         StdFn::VecPush | StdFn::VecExtendFromSlice | StdFn::VecIndex | StdFn::Wrapping(_, _) => Some(2),
         StdFn::VecSet | StdFn::SliceSubrange => Some(3),
-        StdFn::GhostNew => None,
     }
 }
 
