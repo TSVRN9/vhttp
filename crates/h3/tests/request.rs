@@ -5,6 +5,17 @@ use h3::qpack::field_section::{encode_field_section, FieldLine};
 use byteq::capvec::CapVec;
 use h3::request::*;
 
+/// The filled prefix, in order (a slot-type `CapVec` has no `into_vec`).
+fn drain<T: byteq::capvec::Elem>(mut v: CapVec<T>) -> Vec<T> {
+    let mut r = Vec::with_capacity(v.len());
+    while let Some(x) = v.pop() {
+        r.push(x);
+    }
+    r.reverse();
+    r
+}
+
+
 fn fl(n: &str, v: &str) -> FieldLine {
     FieldLine { name: n.as_bytes().to_vec(), value: v.as_bytes().to_vec() }
 }
@@ -68,7 +79,7 @@ fn summary(ev: Vec<ReqEvent>) -> Vec<Ev> {
 fn call(s: &mut RequestStream, bytes: &[u8], fin: bool, ev: &mut Vec<ReqEvent>) -> Result<(), ReqError> {
     let mut e = CapVec::new(MAX_REQ_EVENTS);
     let r = s.on_data(bytes, fin, &mut e).0;
-    let e = e.into_vec();
+    let e = drain(e);
     assert!(e.len() <= MAX_REQ_EVENTS, "{} events in one call", e.len());
     assert!(e.iter().filter(|x| matches!(x, ReqEvent::Body(_))).count() <= 1, "more than one Body in one call");
     ev.extend(e);

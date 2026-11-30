@@ -78,7 +78,7 @@ pub const B_PUMP: u64 = 4096;
 
 /// The receive pipeline's cost per unit of load (9b2 Task 10d; `crypto_count::plains_load`: one per packet and per
 /// frame, plus each CRYPTO or STREAM data byte, at most the datagram's length). The largest cost of one unit is an ACK
-/// frame's removals (`c_ack()` = 199,143); a CRYPTO frame costs at most `10·d + 16,078` (`CryptoStream::on_crypto_c`),
+/// frame's removals (`c_ack()` = 199,143); a CRYPTO frame costs at most `11·d + 16,079` (`CryptoStream::on_crypto_c`),
 /// a stream-layer frame `c_srx` (at most `26·d + 6,000`), a packet's `validate_hs_path` one retire (1,654). Loose for
 /// every frame kind but the ACK: a per-datagram removal bound would tighten it (carryover cost-9b2-loose-unit, 9b4).
 pub open spec fn c_unit() -> nat {
@@ -179,7 +179,7 @@ pub open spec fn c_ack() -> nat {
 /// frame's (`c_srx`) and an ACK frame's (`c_ack`).
 proof fn lemma_frame_unit(f: SpecFrame)
     ensures
-        f matches SpecFrame::Crypto { data, .. } ==> 10 * data.len() + 16078 <= c_unit() * frame_load(f),
+        f matches SpecFrame::Crypto { data, .. } ==> 11 * data.len() + 16079 <= c_unit() * frame_load(f),
         is_stream_layer_frame(f) ==> c_srx(f) <= c_unit() * frame_load(f),
         c_ack() <= c_unit() * frame_load(f),
         crate::avl::c_join2() * 127 + 1 + c_sfree() <= c_unit(),
@@ -3948,7 +3948,7 @@ impl Connection {
             ),
             r.0 is Err ==> !(final(self).phase_spec() is Open),
             // The level's store: its walk and insert (`CryptoStream::on_crypto_c`, 9b2 Task 10d item 1).
-            r.1@ <= 10 * data@.len() + 16078,
+            r.1@ <= 11 * data@.len() + 16079,
     {
         proof {
             reveal(crate::crx::crx_ok);

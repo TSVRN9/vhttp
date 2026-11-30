@@ -1,8 +1,10 @@
 //! `Chunks<T>` (9b5 O4): a list of at most `MAX_LINES` elements held in chunks of `CHUNK`, each an exact `CapVec`, so
 //! a push never moves an element: O(1) per push, no migration, `get` O(1), the view the concatenation. The outer
-//! `CapVec` of `MAX_CHUNKS` slots is allocated at the first push. Dropping a `Chunks` runs every element's drop glue;
-//! `free_some_w` frees it a bounded piece per call (9b5 F14).
-use crate::capvec::CapVec;
+//! `CapVec` of `MAX_CHUNKS` slots is allocated at the first push. A `CapVec` of slots writes each slot when made and
+//! visits each when dropped, so the outer list costs `1 + MAX_CHUNKS` either way and a chunk at most `1 + CHUNK`
+//! (Task 15). Dropping a `Chunks` runs every element's drop glue; `free_some_w` frees it a bounded piece per call
+//! (9b5 F14).
+use crate::capvec::{CapVec, Elem};
 use vstd::prelude::*;
 
 verus! {
@@ -14,12 +16,12 @@ pub const MAX_CHUNKS: usize = 64;
 /// `CHUNK · MAX_CHUNKS`.
 pub const MAX_LINES: usize = 2048;
 
-pub struct Chunks<T> {
+pub struct Chunks<T: Elem> {
     outer: CapVec<CapVec<T>>,
     len: usize,
 }
 
-impl<T> View for Chunks<T> {
+impl<T: Elem> View for Chunks<T> {
     type V = Seq<T>;
 
     closed spec fn view(&self) -> Seq<T> {
@@ -27,7 +29,7 @@ impl<T> View for Chunks<T> {
     }
 }
 
-impl<T> Chunks<T> {
+impl<T: Elem> Chunks<T> {
     /// Chunk `j` is an exact `CapVec` of `CHUNK` holding `min(CHUNK, len − CHUNK·j)` elements.
     closed spec fn chunk_ok(&self, j: int) -> bool {
         let c = self.outer@[j];
@@ -96,8 +98,9 @@ impl<T> Chunks<T> {
         self.outer.index(i / CHUNK).index(i % CHUNK)
     }
 
-    /// Appends `x` (cost at most 4: the push and the chunk's push back onto `outer`, or, at a chunk boundary, the new
-    /// chunk's allocation and, at the first push, `outer`'s).
+    /// Appends `x` (cost at most `4 + CHUNK + MAX_CHUNKS`: the push and the chunk's push back onto `outer`, or, at a
+    /// chunk boundary, the new chunk's allocation and its `CHUNK` slot writes and, at the first push, `outer`'s
+    /// allocation and its `MAX_CHUNKS` slot writes).
     pub fn push_w(&mut self, x: T) -> (r: Ghost<nat>)
         requires
             old(self).wf(),
@@ -105,7 +108,7 @@ impl<T> Chunks<T> {
         ensures
             final(self).wf(),
             final(self)@ == old(self)@.push(x),
-            r@ <= 4,
+            r@ <= 4 + CHUNK + MAX_CHUNKS,
     {
         let ghost mut work: nat = 0;
         let ghost o = self.outer@;
@@ -114,7 +117,7 @@ impl<T> Chunks<T> {
             if self.len == 0 {
                 self.outer = CapVec::new(MAX_CHUNKS);
                 proof {
-                    work = work + 1;
+                    work = (work + 1 + MAX_CHUNKS) as nat;
                 }
             }
             let mut c = CapVec::new(CHUNK);
@@ -122,7 +125,7 @@ impl<T> Chunks<T> {
             self.outer.push(c);
             self.len = self.len + 1;
             proof {
-                work = work + 3;
+                work = (work + 3 + CHUNK) as nat;
                 assert(self.outer@.len() == o.len() + 1);
                 assert forall|j: int| 0 <= j < self.outer@.len() implies #[trigger] self.chunk_ok(j) by {
                     if j < o.len() {
@@ -206,8 +209,9 @@ impl<T> Chunks<T> {
     }
 
     /// Drops at most `k` elements from the end, within the last chunk, then that chunk if it emptied, then `outer` if
-    /// the list emptied (cost at most `k + 3`: the chunk out of `outer`, one per element, and the chunk back or its
-    /// free and `outer`'s). True when the list is empty and holds no allocation.
+    /// the list emptied (cost at most `k + 3 + CHUNK + MAX_CHUNKS`: the chunk out of `outer`, one per element, and the
+    /// chunk back or its free and its `CHUNK` slots, and `outer`'s free and its `MAX_CHUNKS` slots). True when the list
+    /// is empty and holds no allocation.
     ///
     /// The unit is one per element drop (`let _ = c.pop()`), whatever the element owns. A caller whose `T` frees more
     /// than one buffer per drop (a `FieldLine` frees its name and its value) charges the other `(buffers per T) − 1`
@@ -223,9 +227,9 @@ impl<T> Chunks<T> {
             final(self)@.len() + k >= old(self)@.len(),
             k > 0 && old(self)@.len() > 0 ==> final(self)@.len() < old(self)@.len(),
             // one unit per element drop: a `T` freeing p buffers costs `(old.len − final.len)·(p − 1)` more, the caller's
-            r.1@ <= k + 3,
+            r.1@ <= k + 3 + CHUNK + MAX_CHUNKS,
     {
-        let ghost bound: nat = (k + 3) as nat;
+        let ghost bound: nat = (k + 3 + CHUNK + MAX_CHUNKS) as nat;
         let ghost mut work: nat = 0;
         if self.len == 0 {
             assert(self@ =~= old(self)@.take(0));
@@ -251,7 +255,7 @@ impl<T> Chunks<T> {
                 c@ == c0.take(c0.len() - n),
                 work == n + 1,
                 work <= bound,
-                bound == k + 3,
+                bound == k + 3 + CHUNK + MAX_CHUNKS,
             decreases bound - work,
         {
             let _ = c.pop();
@@ -264,13 +268,15 @@ impl<T> Chunks<T> {
         self.len = self.len - n;
         if c.len() == 0 {
             proof {
-                work = work + 1;
+                // `c`'s free when this returns, and its slots
+                work = (work + 1 + CHUNK) as nat;
             }
             if self.len == 0 {
                 assert(self.outer@.len() == 0);
                 self.outer = CapVec::new(0);
                 proof {
-                    work = work + 1;
+                    // the old `outer`'s free and its slots
+                    work = (work + 1 + MAX_CHUNKS) as nat;
                 }
             }
         } else {

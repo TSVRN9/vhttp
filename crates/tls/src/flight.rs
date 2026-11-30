@@ -42,6 +42,10 @@ pub enum TlsEvent {
     Complete,
 }
 
+impl byteq::capvec::SlotType for TlsEvent {
+
+}
+
 pub enum SpecTlsEvent {
     Send { level: Level, data: Seq<u8> },
     Secrets { level: Level, client: Seq<u8>, server: Seq<u8> },
@@ -565,18 +569,19 @@ fn flight_events(tp: &Vec<u8>, sh: Vec<u8>, hs: &HsSecrets, data: Vec<u8>, c_ap:
     //# Protocol messages MUST be sent in the order defined in Section 4.4.1
     //# and shown in the diagrams in Section 2.
     // by construction: SH, then EE, Certificate, CertificateVerify, Finished, in spec_flight's order (theorem_flight_order)
-    let mut evs: CapVec<TlsEvent> = CapVec::new(5);
-    evs.push(TlsEvent::PeerParams(tp.clone()));
-    evs.push(TlsEvent::Send { level: Level::Initial, data: sh });
-    evs.push(TlsEvent::Secrets { level: Level::Handshake, client: hs.client, server: hs.server });
-    evs.push(TlsEvent::Send { level: Level::Handshake, data });
-    //= https://www.rfc-editor.org/rfc/rfc8446#section-2
-    //# Application Data MUST NOT be sent prior to sending the Finished
-    //# message
-    // The 1-RTT secrets are the last event, after the Finished; 3d sends no 1-RTT packet before
-    // on_handshake_complete.
-    evs.push(TlsEvent::Secrets { level: Level::OneRtt, client: c_ap, server: s_ap });
-    let evs = evs.into_vec();
+    // one exact allocation of the five, no push
+    let evs = vec![
+        TlsEvent::PeerParams(tp.clone()),
+        TlsEvent::Send { level: Level::Initial, data: sh },
+        TlsEvent::Secrets { level: Level::Handshake, client: hs.client, server: hs.server },
+        TlsEvent::Send { level: Level::Handshake, data },
+        //= https://www.rfc-editor.org/rfc/rfc8446#section-2
+        //# Application Data MUST NOT be sent prior to sending the Finished
+        //# message
+        // The 1-RTT secrets are the last event, after the Finished; 3d sends no 1-RTT packet before
+        // on_handshake_complete.
+        TlsEvent::Secrets { level: Level::OneRtt, client: c_ap, server: s_ap },
+    ];
     assert(evs.deep_view() =~= seq![
         SpecTlsEvent::PeerParams(tp@),
         SpecTlsEvent::Send { level: Level::Initial, data: sh@ },

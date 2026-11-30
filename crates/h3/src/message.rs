@@ -2092,10 +2092,11 @@ proof fn lemma_join_step(s: Fields, i: int)
     lemma_find_name_push(skel(p), x, lit_cookie());
 }
 
-/// The cost constant of `build_headers`.
+/// The cost constant of `build_headers` (22 since Task 15: `out`'s slots are written by `CapVec::new` and the blank
+/// ones dropped by `into_vec`'s cut, 2 per line).
 #[verifier::inline]
 spec fn c_bh() -> nat {
-    20
+    22
 }
 
 /// The per-line cost constant of `cookie_scan`.
@@ -2167,7 +2168,8 @@ fn build_headers(fields: &[FieldLine]) -> (r: (Vec<FieldLine>, Ghost<nat>))
     let (tot, Ghost(w1)) = cookie_scan(fields);
     let mut out: CapVec<FieldLine> = CapVec::new(fields.len());
     let mut merged: CapVec<u8> = CapVec::new(tot);
-    let ghost mut work: nat = w1 + 2;
+    // The two allocations, and `out`'s slots twice: each written by `new`, each blank one dropped by `into_vec`'s cut.
+    let ghost mut work: nat = w1 + 2 + 2 * fields@.len();
     let ck = x_cookie();
     let semi = x_semi();
     let mut first: Option<usize> = None;
@@ -2193,7 +2195,7 @@ fn build_headers(fields: &[FieldLine]) -> (r: (Vec<FieldLine>, Ghost<nat>))
             ) && cjoin(fv.take(i as int)) == Some(merged@),
             first matches Some(k) ==> forall|j: int|
                 0 <= j < out@.len() && j != k ==> (#[trigger] out@[j])@ == skel(fv.take(i as int))[j],
-            work <= w1 + 2 + 12 * i + fields_bytes(fv.take(i as int)),
+            work <= w1 + 2 + 2 * fields@.len() + 12 * i + fields_bytes(fv.take(i as int)),
         decreases fields.len() - i,
     {
         let f = &fields[i];

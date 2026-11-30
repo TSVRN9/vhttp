@@ -82,7 +82,7 @@ enum Alloc {
 }
 
 /// One entry of `Frags::insert`'s gather list: a chunk's start and its piece.
-const GATHER_ENTRY: usize = std::mem::size_of::<(u64, CapVec<u8>)>();
+const GATHER_ENTRY: usize = std::mem::size_of::<byteq::capvec::Slot<(u64, CapVec<u8>)>>();
 
 /// `Frags::insert`'s gather list (9b2 Task 6, coordinator ruling): one exact `CapVec` with room for the chunks the frame
 /// meets, at most `d` (`split_frame`'s proved `fm.len() <= e - s`), plus `B`'s first chunk, so one allocation of at most

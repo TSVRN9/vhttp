@@ -84,7 +84,7 @@ fn capvec_allocs_exact() {
     let c2 = counts();
     assert_eq!(c2[0] - c0[0], 3, "into_vec and drop allocate nothing");
     assert_eq!(c2[3] - c0[3], 3, "each allocation freed once");
-    assert_eq!(std::mem::size_of::<CapVec<u8>>(), std::mem::size_of::<Vec<u8>>(), "the ghost capacity takes no space");
+    assert_eq!(std::mem::size_of::<CapVec<u8>>(), std::mem::size_of::<Vec<u8>>() + std::mem::size_of::<usize>(), "a Vec and the fill count");
 }
 
 #[test]
@@ -356,7 +356,7 @@ fn chunks_push_get() {
     }
     let c1 = counts();
     assert_eq!(c1[0] - c0[0], 1 + n.div_ceil(32), "the outer slots, then one chunk per 32");
-    assert_eq!(c1[1] - c0[1], 64 * std::mem::size_of::<CapVec<u64>>() + n.div_ceil(32) * 32 * 8, "exact capacities");
+    assert_eq!(c1[1] - c0[1], 64 * std::mem::size_of::<byteq::capvec::Slot<CapVec<u64>>>() + n.div_ceil(32) * 32 * 8, "exact capacities");
     assert_eq!((c1[2] - c0[2], c1[3] - c0[3]), (0, 0), "no realloc, no free");
     for i in 0..n {
         assert_eq!(*c.get(i), 7 * i as u64);
@@ -366,16 +366,18 @@ fn chunks_push_get() {
     assert_eq!(counts()[0] - c1[0], 0, "replace_w allocates nothing");
 }
 
-/// 9b5 F14: `free_some_w(k)` drops at most `k` elements a call (each a 1-byte `Vec`, so each drop is one free), plus
+/// 9b5 F14: `free_some_w(k)` drops at most `k` elements a call (each a 1-byte `CapVec<u8>`, so each drop is one free), plus
 /// at most the emptied chunk and the outer slots, keeps a prefix, and frees everything by the end.
 #[test]
 fn chunks_free_some() {
     for k in [1, 5, 32, 100] {
         let n: usize = 1000;
         let c0 = counts();
-        let mut c = Chunks::<Vec<u8>>::new();
+        let mut c = Chunks::<CapVec<u8>>::new();
         for i in 0..n {
-            let _ = c.push_w(vec![i as u8]);
+            let mut v = CapVec::new(1);
+            let _ = v.push_slice(&[i as u8]);
+            let _ = c.push_w(v);
         }
         let made = counts()[0] - c0[0];
         assert_eq!(made, n + 1 + n.div_ceil(32));
@@ -385,7 +387,7 @@ fn chunks_free_some() {
             let freed = counts()[3] - d0;
             assert!(len0 - c.len() <= k && len0 > c.len(), "k = {k}: dropped {} of {len0}", len0 - c.len());
             assert!(freed <= k + 2, "k = {k}: {freed} frees in one call");
-            assert!((0..c.len()).all(|i| *c.get(i) == [i as u8]), "k = {k}: a prefix stays");
+            assert!((0..c.len()).all(|i| c.get(i).as_slice() == [i as u8]), "k = {k}: a prefix stays");
             if done {
                 break;
             }

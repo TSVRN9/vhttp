@@ -40,6 +40,10 @@ pub enum UniEvent {
     PeerMaxPushId(u64),
 }
 
+impl byteq::capvec::SlotType for UniEvent {
+
+}
+
 pub enum SpecUniEvent {
     PeerSettings(Seq<(u64, u64)>),
     PeerGoaway(u64),

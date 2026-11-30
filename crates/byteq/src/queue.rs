@@ -303,6 +303,7 @@ impl ByteQueue {
     closed spec fn copy_ok(&self) -> bool {
         let m = self.mig->0;
         &&& self.mig is Some
+        &&& self.a.wf()
         &&& m.b.wf()
         &&& m.cb == m.b.cap()
         &&& m.bs <= m.c <= self.a@.len()

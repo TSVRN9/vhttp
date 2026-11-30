@@ -915,6 +915,87 @@ impl H3Server {
         }
     }
 
+    /// `apply` on an exact buffer (`feed`'s), each output moved out in place.
+    fn apply_cv(&mut self, outs: byteq::capvec::CapVec<Output>, app: &mut Vec<AppEvent>)
+        requires
+            outs.wf(),
+            old(self).conn.wf(),
+
+            old(self).conn.settled(),
+            offs_ok(old(self).pending@),
+            old(self).log_ok(),
+        ensures
+            final(self).conn.wf(),
+
+            final(self).conn.settled(),
+            offs_ok(final(self).pending@),
+            final(self).log_ok(),
+            final(self).h3 == old(self).h3,
+            final(self).started == old(self).started,
+            final(self).conn.out_log() == old(self).conn.out_log(),
+            final(self).conn.events_spec() == old(self).conn.events_spec(),
+            forall|j: u64| #[trigger] (final(self).emitted@)(j) == (old(self).emitted@)(j) + writes_on(outs_view(outs@), j),
+            app_grew(old(app)@, final(app)@),
+            final(self).conn.keeps_later(old(self).conn),
+    {
+        let ghost s = outs@;
+        let ghost e0 = self.emitted@;
+        let ghost a0 = app@;
+        proof {
+            assert forall|j: u64| #[trigger] (self.emitted@)(j) == e0(j) + writes_on(outs_view(s.take(0)), j) by {
+                assert(outs_view(s.take(0)) =~= Seq::<SpecOutput>::empty());
+                assert(e0(j) + Seq::<u8>::empty() =~= e0(j));
+            }
+            self.conn.lemma_keeps_refl();
+        }
+        let mut outs = outs;
+        let mut k: usize = 0;
+        while k < outs.len()
+            invariant
+                outs.wf(),
+                outs@.len() == s.len(),
+                k <= s.len(),
+                forall|m: int| k <= m < s.len() ==> #[trigger] outs@[m] == s[m],
+                self.conn.wf(),
+
+                self.conn.settled(),
+                offs_ok(self.pending@),
+                self.log_ok(),
+                self.h3 == old(self).h3,
+                self.started == old(self).started,
+                self.conn.out_log() == old(self).conn.out_log(),
+                self.conn.events_spec() == old(self).conn.events_spec(),
+                forall|j: u64| #[trigger] (self.emitted@)(j) == e0(j) + writes_on(outs_view(s.take(k as int)), j),
+                app_grew(a0, app@),
+                self.conn.keeps_later(old(self).conn),
+            decreases s.len() - k,
+        {
+            let ghost i = k as int;
+            // moved out in place; the placeholder owns nothing
+            let o = outs.replace(k, Output::CloseConnection { code: 0 });
+            let ghost e1 = self.emitted@;
+            let ghost a1 = app@;
+            let ghost c0 = self.conn;
+            proof {
+                assert(s[i] == o);
+            }
+            self.apply_one(o, app);
+            proof {
+                self.conn.lemma_keeps_trans(c0, old(self).conn);
+                lemma_app_trans(a0, a1, app@);
+                assert forall|j: u64| #[trigger] (self.emitted@)(j) == e0(j) + writes_on(outs_view(s.take(i + 1)), j) by {
+                    lemma_writes_take(s, i, j);
+                    assert(e1(j) == e0(j) + writes_on(outs_view(s.take(i)), j));
+                    assert((self.emitted@)(j) =~= e0(j) + (writes_on(outs_view(s.take(i)), j) + write_of(s[i]@, j)));
+                }
+            }
+            k = k + 1;
+        }
+        proof {
+            assert(s.take(s.len() as int) =~= s);
+        }
+    }
+
     /// One event to one h3 method, then its outputs.
     #[verifier::spinoff_prover]
     fn feed(&mut self, e: StreamEvent, app: &mut Vec<AppEvent>)
@@ -968,7 +1049,7 @@ impl H3Server {
             assert(s1.skip(0) =~= s1);
             assert(added(o0, o1) =~= outs_view(s1));
         }
-        self.apply(outs.into_vec(), app);
+        self.apply_cv(outs, app);
         // E7: every peer reset of a request stream. Over-reporting after a completed request is harmless.
         if let Some(id) = aborted {
             let ghost a1 = app@;

@@ -14,6 +14,22 @@ use h3::uni::{SeenUni, UniEvent, UniStream};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
+/// The filled prefix, in order (a slot-type `CapVec` has no `into_vec`).
+fn drain<T: byteq::capvec::Elem>(mut v: CapVec<T>) -> Vec<T> {
+    let mut r = Vec::with_capacity(v.len());
+    while let Some(x) = v.pop() {
+        r.push(x);
+    }
+    r.reverse();
+    r
+}
+
+/// The filled prefix by reference (a slot-type `CapVec` has no `as_slice`).
+fn items<T: byteq::capvec::Elem>(v: &CapVec<T>) -> Vec<&T> {
+    (0..v.len()).map(|i| v.index(i)).collect()
+}
+
+
 struct Counting;
 
 // alloc, alloc_zeroed, realloc, dealloc calls; requested bytes (alloc sizes and realloc new sizes); the largest single
@@ -297,21 +313,21 @@ fn feed_request(fr: &[u8], step: usize, tag: &'static str) -> (Run, Vec<ReqEvent
     let mut all = Vec::new();
     for (i, ch) in fr.chunks(step).enumerate() {
         let last = (i + 1) * step >= fr.len();
-        let mut ev = Vec::new();
+        let mut ev = CapVec::new(0);
         r.call(tag, ch.len(), if last { fr.len() } else { 0 }, || {
             ev = req_call(&mut s, ch);
             s.buffered_len()
         });
-        all.extend(ev);
+        all.extend(drain(ev));
     }
     (r, all)
 }
 
 /// One `on_data` call (no FIN) with its `MAX_REQ_EVENTS` event buffer, which the call's allocations include.
-fn req_call(s: &mut RequestStream, b: &[u8]) -> Vec<ReqEvent> {
+fn req_call(s: &mut RequestStream, b: &[u8]) -> CapVec<ReqEvent> {
     let mut ev = CapVec::new(MAX_REQ_EVENTS);
     assert_eq!(s.on_data(b, false, &mut ev).0, Ok(()));
-    ev.into_vec()
+    ev
 }
 
 /// The request's headers: (name, value length).
@@ -429,11 +445,12 @@ fn data_frames_events() {
     let n = 5461;
     let data: Vec<u8> = (0..n).flat_map(|i| [0x00, 0x01, i as u8]).collect();
     let mut r = Run::default();
-    let mut ev = Vec::new();
+    let mut ev = CapVec::new(0);
     r.call("data", data.len(), 0, || {
         ev = req_call(&mut s, &data);
         s.buffered_len()
     });
+    let ev = drain(ev);
     report("data_frames_events", n, &r);
     let bodies: Vec<usize> = ev
         .iter()
@@ -458,15 +475,15 @@ fn data_frames_events() {
 fn feed_uni(b: &[u8], step: usize, tag: &'static str, done: impl Fn(usize, usize) -> usize) -> (Run, Vec<UniEvent>) {
     let (mut s, mut seen, mut r, mut all) = (UniStream::new(), fresh_seen(), Run::default(), Vec::new());
     for (i, ch) in b.chunks(step).enumerate() {
-        let mut ev = Vec::new();
+        let mut ev = CapVec::new(0);
         r.call(tag, ch.len(), done(i * step, ch.len()), || {
             // `H3Conn::uni_data`'s per-call event capacity, allocated in the call.
             let mut e = CapVec::new(ch.len() / 3 + 1);
             assert_eq!(s.on_data(ch, false, &mut seen, &mut e).0, Ok(()));
-            ev = e.into_vec();
+            ev = e;
             s.buffered_len()
         });
-        all.extend(ev);
+        all.extend(drain(ev));
     }
     (r, all)
 }
@@ -565,7 +582,7 @@ fn stream_table_flat() {
             c.on_stream_data(4 * i, &fr, false, &mut out);
             0
         });
-        assert!(matches!(out.as_slice(), [Output::Request { stream_id, .. }] if *stream_id == 4 * i));
+        assert!(matches!(items(&out)[..], [Output::Request { stream_id, .. }] if *stream_id == 4 * i));
     }
     for i in (0..n).rev() {
         let mut out = CapVec::new(MAX_OUTS);
@@ -573,7 +590,7 @@ fn stream_table_flat() {
             c.on_stream_data(4 * i, &[0x00, 0x01, b'x'], false, &mut out);
             0
         });
-        assert!(matches!(out.as_slice(), [Output::RequestBody { stream_id, data }] if *stream_id == 4 * i && data == b"x"));
+        assert!(matches!(items(&out)[..], [Output::RequestBody { stream_id, data }] if *stream_id == 4 * i && data == b"x"));
     }
     report("stream_table_flat", n as usize, &r);
     let fails = per_call_ok("stream_table_flat", n as usize, &r.0, false, COST_A);
@@ -598,7 +615,7 @@ fn answers_constant() {
             c.on_stream_data(4 * i as u64, fr, false, &mut out);
             0
         });
-        let [Output::StreamWrite { stream_id, data, fin: true }, Output::StopSending { code: 0x100, .. }] = out.as_slice() else {
+        let [Output::StreamWrite { stream_id, data, fin: true }, Output::StopSending { code: 0x100, .. }] = items(&out)[..] else {
             panic!("expected the answer then STOP_SENDING(H3_NO_ERROR)")
         };
         assert_eq!((*stream_id, &data[..]), (4 * i as u64, want));
@@ -618,12 +635,14 @@ fn feed_flat(fr: &[u8], step: usize, tag: &'static str) -> (Run, Result<(), h3::
     let (mut s, mut r, mut all) = (RequestStream::new(), Run::default(), Vec::new());
     for ch in fr.chunks(step) {
         let mut res = Ok(());
+        let mut kept = CapVec::new(0);
         r.call(tag, ch.len(), 0, || {
             let mut ev = CapVec::new(MAX_REQ_EVENTS);
             res = s.on_data(ch, false, &mut ev).0;
-            all.extend(ev.into_vec());
+            kept = ev;
             s.buffered_len()
         });
+        all.extend(drain(kept));
         if res.is_err() {
             return (r, res, all);
         }
@@ -637,7 +656,7 @@ fn feed_cuts(fr: &[u8], cuts: &[usize]) -> (Result<(), h3::request::ReqError>, V
     for &e in cuts.iter().chain([fr.len()].iter()) {
         let mut ev = CapVec::new(MAX_REQ_EVENTS);
         let res = s.on_data(&fr[at..e], false, &mut ev).0;
-        all.extend(ev.into_vec());
+        all.extend(drain(ev));
         at = e;
         if res.is_err() {
             return (res, canon(&all));
@@ -821,12 +840,14 @@ fn settings_bytewise_flat() {
         let (mut s, mut seen, mut r, mut ev) = (UniStream::new(), fresh_seen(), Run::default(), Vec::new());
         let mut res = Ok(());
         for ch in b.chunks(1) {
+            let mut kept = CapVec::new(0);
             r.call("byte", 1, 0, || {
                 let mut e = CapVec::new(ch.len() / 3 + 1);
                 res = s.on_data(ch, false, &mut seen, &mut e).0;
-                ev.extend(e.into_vec());
+                kept = e;
                 s.buffered_len()
             });
+            ev.extend(drain(kept));
             if res.is_err() {
                 break;
             }

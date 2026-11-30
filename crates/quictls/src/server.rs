@@ -569,7 +569,7 @@ impl<'a> QuicServer<'a> {
         // (Start, HrrSent): `PeerParams` comes only from a call leaving them (`theorem_event_discipline`).
         &&& self.h3.conn_spec().peer_tp_known_spec() ==> spec_rank(self.hs@.phase) <= 1
         // A stashed datagram fits a UDP payload.
-        &&& self.stash matches Some((v, _)) ==> v@.len() <= MAX_UDP_PAYLOAD
+        &&& self.stash matches Some((v, _)) ==> v.wf() && v@.len() <= MAX_UDP_PAYLOAD
     }
 
     /// No discarded keys (RFC 9001 §4.9.1, §4.9.2).
@@ -1811,8 +1811,8 @@ impl<'a> QuicServer<'a> {
                 <= MAX_CRYPTO_BUFFER + max ==> final(self).conn_spec().crypto_held(level_kind(l)) <= MAX_CRYPTO_BUFFER,
             // The read's cost, linear in `max` (`Connection::crypto_read`), and the retires of the call that completes
             // (`feed_tls`). Excluded: TLS's own step (D14, 9b5), and the buffer's allocation (`CapVec::new(n)`, one
-            // allocator call, no byte written) and free (one `CapVec<u8>` buffer), both uncharged here
-            // (cat-C15-semantic-cost, 9b4).
+            // `alloc_zeroed` call: `vec![0; n]`, the allocator zeroing `n` bytes, Task 15) and free (one `CapVec<u8>`
+            // buffer), both uncharged here (cat-C15-semantic-cost, 9b4).
             res.1@ <= 18 * max + 5608 + c_done(final(self).conn_spec(), old(self).conn_spec()),
     {
         let lk = kind(l);
@@ -1875,6 +1875,7 @@ impl<'a> QuicServer<'a> {
     #[verifier::spinoff_prover]
     fn feed_tls(&mut self, l: Level, b: &CapVec<u8>, now: u64, r: &Rand, was: bool) -> (res: (bool, Ghost<nat>))
         requires
+            b.wf(),
             old(self).wf(),
             level_rank(l) >= level_rank(old(self).level),
             was ==> l is OneRtt,

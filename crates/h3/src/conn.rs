@@ -64,6 +64,10 @@ pub enum Output {
     RequestEnd { stream_id: u64, trailers: Vec<FieldLine> },
 }
 
+impl byteq::capvec::SlotType for Output {
+
+}
+
 pub enum SpecOutput {
     StreamWrite { stream_id: u64, data: Seq<u8>, fin: bool },
     ResetStream { stream_id: u64, code: u64 },
@@ -663,46 +667,6 @@ proof fn lemma_writes_one(x: SpecOutput, id: u64)
             assert(Seq::<u8>::empty() + Seq::<u8>::empty() =~= Seq::<u8>::empty());
         },
     }
-}
-
-/// Moves `v` into reverse order in an exact buffer, so popping yields its elements first to last: one allocation, the
-/// free of `v`, one unit per element moved.
-fn rev<T>(v: Vec<T>) -> (r: (Vec<T>, Ghost<nat>))
-    ensures
-        r.0@.len() == v@.len(),
-        forall|i: int| 0 <= i < v@.len() ==> r.0@[i] == v@[v@.len() - 1 - i],
-        r.1@ <= v@.len() + 2,
-{
-    let ghost v0 = v@;
-    let mut v = v;
-    let mut r: CapVec<T> = CapVec::new(v.len());
-    let ghost mut work: nat = 2;
-    while v.len() > 0
-        invariant
-            v@.len() + r@.len() == v0.len(),
-            v@ == v0.take(v@.len() as int),
-            forall|i: int| 0 <= i < r@.len() ==> r@[i] == v0[v0.len() - 1 - i],
-            r.wf(),
-            r.cap() == v0.len(),
-            work == r@.len() + 2,
-        decreases v@.len(),
-    {
-        let ghost n = v@.len();
-        match v.pop() {
-            Some(x) => {
-                proof {
-                    assert(x == v0[n - 1]);
-                    assert(v@ =~= v0.take(v@.len() as int));
-                }
-                r.push(x);
-                proof {
-                    work = work + 1;
-                }
-            },
-            None => {},
-        }
-    }
-    (r.into_vec(), Ghost(work))
 }
 
 fn status_line(status: u16) -> (f: FieldLine)
@@ -2587,7 +2551,7 @@ proof fn lemma_lines_suffix(s: Seq<SpecReqEvent>, k: int)
 proof fn lemma_answered_cost(ev: Seq<SpecReqEvent>, k: int, work: nat, extra: nat)
     requires
         0 <= k < ev.len(),
-        work <= ev.len() + 2 + 31 * k,
+        work <= 1 + request::MAX_REQ_EVENTS + 31 * k,
         c_step() + 1 <= extra <= c_step() + 20 + c_ans() + 1,
     ensures
         work + extra + frees(ev.skip(k)) <= c_dlv() * (ev.len() + 1) + 2 * request::ev_lines(ev),
@@ -2656,6 +2620,9 @@ fn deliver(
     requires
         old(out).wf(),
         old(out)@.len() + ev.len() + 1 <= old(out).cap(),
+        evs.wf(),
+        // its drop (one free and one per slot) is charged as `1 + MAX_REQ_EVENTS`
+        evs.cap() <= request::MAX_REQ_EVENTS,
         ev == request::views(evs@),
         cx == (Ctx { fin, peer, send_open: old(e).send_open }),
         request::bodies_from(evs@, 0),
@@ -2703,13 +2670,13 @@ fn deliver(
     let ghost tr0 = fields_view(e.trailers@);
     let n = evs.len();
     let ghost evs0 = evs@;
-    let (rv0, Ghost(wr)) = rev(evs.into_vec());
-    let mut rv = rv0;
-    let ghost mut work: nat = wr;
+    let mut evs = evs;
+    // The drop of `evs` when this returns: its free and one per slot (each event is moved out, `End` left behind).
+    let ghost mut work: nat = (1 + request::MAX_REQ_EVENTS) as nat;
     let mut k: usize = 0;
     proof {
-        assert forall|i: int| 0 <= i < rv@.len() implies request::body_nonempty(#[trigger] rv@[i]) by {
-            assert(rv@[i] == evs0[n - 1 - i]);
+        assert forall|i: int| 0 <= i < n implies (#[trigger] evs@[i])@ == ev[i] by {
+            assert(request::views(evs0)[i] == evs0[i]@);
         }
         lemma_added_refl(o0);
         assert(ev.skip(0) =~= ev);
@@ -2729,9 +2696,10 @@ fn deliver(
         invariant
             k <= n,
             n == ev.len(),
-            rv@.len() + k == n,
-            forall|i: int| 0 <= i < rv@.len() ==> (#[trigger] rv@[i])@ == ev[n - 1 - i],
-            forall|i: int| 0 <= i < rv@.len() ==> request::body_nonempty(#[trigger] rv@[i]),
+            evs.wf(),
+            evs@.len() == n,
+            forall|i: int| k <= i < n ==> (#[trigger] evs@[i])@ == ev[i],
+            forall|i: int| k <= i < n ==> request::body_nonempty(#[trigger] evs@[i]),
             extends(o0, out@),
             forall|x: Seq<SpecOutput>| #[trigger]
                 req_outs(id, ev.skip(k as int), fields_view(e.trailers@), err, cx, x) ==> req_outs(
@@ -2758,7 +2726,7 @@ fn deliver(
             forall|i: int| 0 <= i < k ==> !internal_head(#[trigger] ev[i]),
             e.head == (old(e).head || has_request(added(o0, out@))),
             e.is_head == (old(e).is_head || head_req(added(o0, out@))),
-            work <= n + 2 + 31 * k,
+            work <= 1 + request::MAX_REQ_EVENTS + 31 * k,
             e.trailers@.len() <= old(e).trailers@.len() + request::ev_lines(ev.take(k as int)),
             ev.len() == n,
             out.wf(),
@@ -2769,15 +2737,7 @@ fn deliver(
     {
         let ghost tr = fields_view(e.trailers@);
         let ghost o1 = out@;
-        let x = match rv.pop() {
-            Some(x) => x,
-            None => {
-                proof {
-                    assert(false);
-                }
-                return (false, Ghost(work));
-            },
-        };
+        let x = evs.replace(k, ReqEvent::End);
         proof {
             assert(x@ == ev[k as int]);
             assert(request::body_nonempty(x));
@@ -2816,9 +2776,9 @@ fn deliver(
         };
         if status != 0 {
             let Ghost(ca) = answer(e, status, fin, peer, out);
-            // This event's step, as at the loop's end, its scheme check and answer, and the reversed buffer's free (1);
-            // `lemma_answered_cost` requires the step and the free to be in it. The answered event and those after it
-            // are dropped here.
+            // This event's step, as at the loop's end, its scheme check and answer, and one more (once the reversed
+            // buffer's free; kept as slack); `lemma_answered_cost` requires the step and it. The answered event and
+            // those after it are dropped here, with `evs` (paid in `work` from the start).
             // c_step double-counts the push/move the answer also counts (a 6-unit split): loose by design here.
             let ghost extra: nat = c_step() + cs + ca + 1;
             proof {
@@ -2916,8 +2876,8 @@ fn deliver(
 }
 
 /// The cost constant of `deliver`, per event: at most 31 (an `http` scheme check 20, a HEAD method check 5, the step
-/// `c_step` 6) and one for the reversal; the reversal's allocation and the two frees fit the constant term. On an
-/// answered return the dropped events (`frees`, at most 5 each plus 2 per field line) add `2·ev_lines(ev)` to the bound.
+/// `c_step` 6) and one spare; the drop of the event buffer (`1 + MAX_REQ_EVENTS`: its free and one per slot) fits the
+/// constant term. On an answered return the dropped events (`frees`, at most 5 each plus 2 per field line) add `2·ev_lines(ev)` to the bound.
 #[verifier::inline]
 spec fn c_dlv() -> nat {
     32
@@ -3092,7 +3052,7 @@ proof fn lemma_uni_cost(work: nat, ct: nat, cu: nat, h: nat, d: nat, b: nat, n: 
         ct <= c_take() * (h + 1),
         cu <= uni::c_uni() * (d + 16) + uni::c_uni_frame() * b,
         n <= d / 3 + 1,
-        work <= ct + cu + 2 * d + b + 13 * (h + 1) + 9 + n,
+        work <= ct + cu + 2 * d + b + 13 * (h + 1) + 9 + n + 2 * (d / 3 + 1),
     ensures
         work <= c_ud() * (d + 16) + uni::c_uni_frame() * b + b + c_take() * (h + 1) + 13 * (h + 1),
 {
@@ -3460,8 +3420,8 @@ fn feed_req(e: &mut ReqEntry, data: &[u8], fin: bool, peer: Option<u64>, out: &m
     let ghost em0 = e.stream.emitted();
     let ghost so = e.send_open;
     let ghost b0 = e.stream.buffered();
-    // The event buffer's allocation.
-    let ghost mut work: nat = 1;
+    // The event buffer's allocation and its `MAX_REQ_EVENTS` slot writes (`deliver` pays its drop).
+    let ghost mut work: nat = (1 + MAX_REQ_EVENTS) as nat;
     let mut evs: CapVec<ReqEvent> = CapVec::new(MAX_REQ_EVENTS);
     let (res, Ghost(cr)) = e.stream.on_data(data, fin, &mut evs);
     proof {
@@ -4796,6 +4756,8 @@ impl H3Conn {
         proof {
             lemma_tables_close(self.reqs, self.unis, self.rhist@, self.uhist@, self.rstate@, self.uset@);
             Self::lemma_idle(*self, out@);
+            lemma_added_refl(out@);
+            assert(added(out@, out@) == Seq::<SpecOutput>::empty());
         }
         Ghost(work)
     }
@@ -5107,8 +5069,8 @@ impl H3Conn {
         proof {
             lemma_fed_facts(e_old.stream, e.stream, data@, fin, c0.seen, self.seen, ev0, evs, r, cu);
             evs.lemma_wf();
-            // The box freed, and the event buffer's allocation.
-            work = work + ct + 2 + cu;
+            // The box freed, and the event buffer's allocation and its `data.len() / 3 + 1` slot writes.
+            work = work + ct + 2 + cu + (data@.len() / 3 + 1);
         }
         match r {
             Err(c) => {
@@ -5140,8 +5102,8 @@ impl H3Conn {
             },
         }
         proof {
-            // `evs` is dropped here: its buffer and each event's.
-            work = work + 1 + evs@.len();
+            // `evs` is dropped here: its buffer, each event's, and a visit per slot.
+            work = work + 1 + evs@.len() + (data@.len() / 3 + 1);
             lemma_uni_cost(work, ct, cu, h, data@.len(), e_old.stream.buffered(), evs@.len());
             lemma_uni_done(c0, *self, *old(out), *out, id, data@, fin, e_old, e, ev0, evs, r, cu);
         }
@@ -5226,6 +5188,8 @@ impl H3Conn {
     /// Records the peer's SETTINGS_MAX_FIELD_SECTION_SIZE (the last one); every other identifier
     /// is ignored (the QPACK settings don't matter with a dynamic table of capacity 0).
     fn apply_settings(&mut self, evs: &CapVec<UniEvent>) -> (r: Ghost<nat>)
+        requires
+            evs.wf(),
         ensures
             final(self).peer_max == events_fs(uni::views(evs@), old(self).peer_max),
             *final(self) == (H3Conn { peer_max: final(self).peer_max, ..*old(self) }),
@@ -5239,6 +5203,7 @@ impl H3Conn {
         }
         while k < evs.len()
             invariant
+                evs.wf(),
                 k <= evs@.len(),
                 ev == uni::views(evs@),
                 *self == (H3Conn { peer_max: self.peer_max, ..*old(self) }),

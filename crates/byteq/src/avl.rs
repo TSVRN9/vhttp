@@ -1447,8 +1447,8 @@ pub fn join2<V>(a: Tree<V>, b: Tree<V>) -> (r: (Tree<V>, Ghost<nat>))
     (c, Ghost(work))
 }
 
-/// `drain` into an exact buffer: `out` has room for every entry, so no push reallocates (D2).
-pub fn drain_cap<V>(t: Tree<V>, out: &mut crate::capvec::CapVec<(u64, V)>) -> (r: Ghost<nat>)
+/// `drain` into an exact buffer: `out` has room for every entry, each a slot write (D2).
+pub fn drain_cap<V>(t: Tree<V>, out: &mut crate::capvec::CapVec<(u64, V)>) -> (r: Ghost<nat>) where (u64, V): crate::capvec::Elem
     requires
         old(out).wf(),
         old(out)@.len() + seq(t).len() <= old(out).cap(),

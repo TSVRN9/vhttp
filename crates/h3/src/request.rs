@@ -27,6 +27,10 @@ pub enum ReqEvent {
     End,
 }
 
+impl byteq::capvec::SlotType for ReqEvent {
+
+}
+
 pub enum SpecReqEvent {
     Head(SpecRequestHead),
     /// In `rfc_request_stream`, all content so far; in `views` of exec events, one chunk.
@@ -1239,6 +1243,7 @@ fn headers_frame(p: &[u8], ph: &mut Phase, events: &mut CapVec<ReqEvent>) -> (r:
 fn flush(events: &mut CapVec<ReqEvent>, body: &mut Option<CapVec<u8>>) -> (r: Ghost<nat>)
     requires
         old(events).wf(),
+        room(*old(body), 0),
         pend(*old(body)).len() > 0 ==> old(events)@.len() < old(events).cap(),
     ensures
         *final(body) is None,
@@ -2156,6 +2161,7 @@ impl RequestStream {
     fn emit_body(&mut self, events: &mut CapVec<ReqEvent>, body: &mut Option<CapVec<u8>>) -> (r: Ghost<nat>)
         requires
             old(events).wf(),
+            room(*old(body), 0),
             pend(*old(body)).len() > 0 ==> old(events)@.len() < old(events).cap(),
         ensures
             *final(body) is None,

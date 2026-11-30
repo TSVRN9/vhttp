@@ -1780,7 +1780,7 @@ impl Ring {
     #[doc(hidden)]
     pub fn page_count(&self) -> usize {
         match &self.slots {
-            Some(v) => v.as_slice().iter().filter(|s| s.is_some()).count(),
+            Some(v) => (0..v.len()).filter(|&i| v.index(i).is_some()).count(),
             None => 0,
         }
     }

@@ -19,6 +19,55 @@ pub struct FieldLine {
     pub value: Vec<u8>,
 }
 
+/// Its own `CapVec` slot (a decoded list is a `Vec<FieldLine>` with no copy): a vacant slot is any line, `blank` the
+/// empty one, which owns no allocation.
+impl byteq::capvec::Elem for FieldLine {
+    type S = FieldLine;
+
+    open spec fn get(s: FieldLine) -> Option<FieldLine> {
+        Some(s)
+    }
+
+    open spec fn vacant(s: FieldLine) -> bool {
+        true
+    }
+
+    fn blank() -> (s: FieldLine) {
+        FieldLine { name: Vec::new(), value: Vec::new() }
+    }
+
+    proof fn lemma_cloned(a: FieldLine, b: FieldLine) {
+    }
+
+    fn put(x: FieldLine) -> (s: FieldLine) {
+        x
+    }
+
+    fn peek(s: &FieldLine) -> (r: &FieldLine) {
+        s
+    }
+
+    fn take(s: &mut FieldLine) -> (r: FieldLine) {
+        let mut r = FieldLine { name: Vec::new(), value: Vec::new() };
+        core::mem::swap(s, &mut r);
+        r
+    }
+}
+
+impl byteq::capvec::Plain for FieldLine {
+    proof fn lemma_get(s: FieldLine) {
+    }
+}
+
+impl Clone for FieldLine {
+    fn clone(&self) -> (r: FieldLine)
+        ensures
+            r@ == self@,
+    {
+        FieldLine { name: self.name.clone(), value: self.value.clone() }
+    }
+}
+
 impl View for FieldLine {
     type V = (Seq<u8>, Seq<u8>);
 
@@ -1026,10 +1075,11 @@ spec fn lines_free(n: nat) -> nat {
 
 /// The per-byte cost constant of `decode_lines` and `decode_lines_bounded`: each line's `c_line` per byte taken (2
 /// with its +1) and its push, plus its decoded bytes, at most 108 per byte taken with the 32 of overhead
-/// (`lemma_line_expansion`).
+/// (`lemma_line_expansion`), plus 2 per byte for the line list's slots (written by `CapVec::new`, the blank ones
+/// dropped at the end).
 #[verifier::inline]
 pub open spec fn c_lines() -> nat {
-    240
+    242
 }
 
 /// Decodes field line representations up to the end of `lines`. Each line takes at least one byte, so `out` is created
@@ -1054,7 +1104,9 @@ fn decode_lines(lines: &[u8]) -> (r: (Option<Vec<FieldLine>>, Ghost<nat>))
     let mut out: CapVec<FieldLine> = CapVec::new(lines.len());
     let mut pos: usize = 0;
     let ghost mut dec: nat = 0;
-    let ghost mut work: nat = 1;
+    // `out`'s allocation and its slots, twice: each written by `new`, and each blank one dropped by `into_vec`'s cut
+    // or by `out`'s drop at an error exit.
+    let ghost mut work: nat = (1 + 2 * lines@.len()) as nat;
     while pos < lines.len()
         invariant
             pos <= lines@.len(),
@@ -1064,7 +1116,7 @@ fn decode_lines(lines: &[u8]) -> (r: (Option<Vec<FieldLine>>, Ghost<nat>))
             out.cap() == lines@.len(),
             out@.len() <= pos,
             dec <= 76 * pos,
-            work <= 130 * pos + dec + 1,
+            work <= 130 * pos + dec + 1 + 2 * lines@.len(),
         decreases lines@.len() - pos,
     {
         let ghost w_it: nat = work;
@@ -1349,9 +1401,10 @@ fn decode_lines_bounded(lines: &[u8], budget: u64) -> (r: (Result<Vec<FieldLine>
         (budget / 32) as usize
     };
     let mut out: CapVec<FieldLine> = CapVec::new(cap);
+    // (`work` below: `out`'s allocation and its slots, twice, as in `decode_lines`)
     let mut pos: usize = 0;
     let mut left: u64 = budget;
-    let ghost mut work: nat = 1;
+    let ghost mut work: nat = (1 + 2 * cap) as nat;
     while pos < lines.len()
         invariant
             pos <= lines@.len(),
@@ -1366,7 +1419,7 @@ fn decode_lines_bounded(lines: &[u8], budget: u64) -> (r: (Result<Vec<FieldLine>
             out@.len() <= pos,
             32 * out@.len() + left <= budget,
             budget - left <= 108 * pos,
-            work <= 130 * pos + (budget - left) + 1,
+            work <= 130 * pos + (budget - left) + 1 + 2 * cap,
         decreases lines@.len() - pos,
     {
         let ghost w_it: nat = work;
