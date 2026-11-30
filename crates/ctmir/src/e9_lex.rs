@@ -99,12 +99,20 @@ pub open spec fn fa(s: Seq<u8>, i: nat, d: nat, instr: bool) -> nat
 
 pub open spec fn is_cfg_name(id: Seq<u8>) -> bool { id == b"cfg"@ || id == b"cfg_attr"@ || id == b"cfg_select"@ }
 
-/// One lex row E9 accepts (see the module doc).
+/// One lex row E9 accepts (see the module doc). A cfg-family identifier followed by a macro variable (`#[cfg $p]`,
+/// `#[cfg_attr $p]`, with `$p:tt = (..)`) is refused (review round 4, C4-1): the predicate comes from the invocation as a
+/// group no `cfg (` row reads. `(` is the only delimiter that takes effect after `cfg`/`cfg_attr`: rustc 1.98.1 rejects
+/// `#[cfg[test]]`, `#[cfg{test}]` ("wrong meta list delimiters"), `#[cfg_attr[test, inline]]`, `#[cfg_attr{..}]`
+/// ("wrong `cfg_attr` delimiters"), and `macro_rules! m { ($p:tt) => { #[cfg $p] pub fn f() {} }; } m!([test]);`
+/// likewise (probe: `rustc --edition 2021 c.rs`, kept in the Task 16 report), so a `cfg` before `[` or `{` (an index
+/// `cfg[i]`, as tls's) is no predicate; `cfg!`/`cfg_select!` are read through their `!` whatever the delimiter.
 pub open spec fn lex_row_ok(l: LexRow) -> bool {
     let id = strip_r(l.ident@);
     if l.ident@ == b"#[$"@ {
         pass_through(l)
     } else if (starts(id, b"verus_keep_ghost"@) && id != b"verus_keep_ghost"@) || starts(id, b"verus_verify"@) {
+        false
+    } else if is_cfg_name(id) && l.next@ == b"$"@ {
         false
     } else if is_cfg_name(id) && (l.next@ == b"("@ || l.next@ == b"!"@) {
         match l.group {
@@ -149,7 +157,9 @@ pub open spec fn lexed_at(e: E9Rec, s: Site) -> bool {
 
 /// The rustc builtin macros E9 accepts (by the last segment of the def path rustc prints): ones whose output depends only
 /// on their input tokens and the source (derives, `format_args`, `assert`, `panic`, `concat`, `stringify`, the
-/// position macros), and `cfg`/`cfg_select` (whose expansions `cfg_site_ok` ties to a lexed `cfg !`). Refused: every
+/// position macros; `file!()` gives the path rustc was handed for the file, workspace-relative for a member, so it is
+/// equal in both runs when both compile from the workspace root, as cargo does), and `cfg`/`cfg_select` (whose
+/// expansions `cfg_site_ok` ties to a lexed `cfg !`). Refused: every
 /// other builtin, among them `env!`, `option_env!`, `include!`/`include_str!`/`include_bytes!` (inputs outside the
 /// lexed text) and the cfg-family attribute macros `cfg_accessible`, `cfg_eval`. Every compile-time cfg form other than
 /// `cfg`, `cfg_attr` and `cfg_select` is such a builtin macro (`cfg_trace`/`cfg_attr_trace` are rustc's own markers,
@@ -226,12 +236,13 @@ pub open spec fn key_from(v: Seq<u8>, i: nat) -> Seq<u8>
     if i >= v.len() { v } else if v[i as int] == 61u8 { v.subrange(0, i as int) } else { key_from(v, i + 1) }
 }
 
-/// The compile is no test build, sets no allow-listed key by `--cfg` (`key_ok` claims those keys equal in both runs
+/// The compile is no test build, reads no `@file` of further arguments (rustc expands it after the dumper records the
+/// arguments: review round 4, I4-1), sets no allow-listed key by `--cfg` (`key_ok` claims those keys equal in both runs
 /// by construction: one set by hand would differ; `verus_keep_ghost` excepted, which the Erase-mode compile sets as
 /// Verus's run does), and, when the crate's lex names `verus_keep_ghost`, does set it (so that premise is checked).
 pub open spec fn args_ok(e: E9Rec) -> bool {
     let a = e.args@.map_values(|x: Vec<u8>| x@);
-    &&& forall|i: int| 0 <= i < a.len() ==> (#[trigger] a[i]) != b"--test"@
+    &&& forall|i: int| 0 <= i < a.len() ==> (#[trigger] a[i]) != b"--test"@ && !starts(a[i], b"@"@)
     &&& forall|i: int| 0 <= i < a.len() ==> match #[trigger] cfg_arg(a, i) {
         Some(v) => !(key_ok(key_from(v, 0)) && key_from(v, 0) != b"verus_keep_ghost"@),
         None => true,
@@ -310,7 +321,7 @@ fn x_site_eq(a: &Option<Site>, b: &Option<Site>) -> (r: bool)
     }
 }
 
-fn x_cfg_site_ok(e: &E9Rec, x: &ExpnRow) -> (r: bool)
+pub fn x_cfg_site_ok(e: &E9Rec, x: &ExpnRow) -> (r: bool)
     ensures r ==> cfg_site_ok(*e, *x),
 {
     let core = match (&x.krate, &x.mac) {
@@ -380,7 +391,7 @@ pub fn x_args_ok(e: &E9Rec) -> (r: bool)
     let mut i: usize = 0;
     while i < n
         invariant n == e.args@.len(), a == e.args@.map_values(|x: Vec<u8>| x@), i <= n,
-            forall|z: int| 0 <= z < i ==> (#[trigger] a[z]) != b"--test"@,
+            forall|z: int| 0 <= z < i ==> (#[trigger] a[z]) != b"--test"@ && !starts(a[z], b"@"@),
             forall|z: int| 0 <= z < i ==> match #[trigger] cfg_arg(a, z) {
                 Some(v) => !(key_ok(key_from(v, 0)) && key_from(v, 0) != b"verus_keep_ghost"@),
                 None => true,
@@ -390,7 +401,7 @@ pub fn x_args_ok(e: &E9Rec) -> (r: bool)
     {
         proof { assert(a[i as int] == e.args@[i as int]@); }
         let s = &e.args[i];
-        if crate::json::bytes_eq(s.as_slice(), b"--test") { return false; }
+        if crate::json::bytes_eq(s.as_slice(), b"--test") || crate::policy::starts_pub(s, b"@") { return false; }
         let v: Option<Vec<u8>> = if crate::json::bytes_eq(s.as_slice(), b"--cfg") && i + 1 < n {
             proof { assert(a[i + 1] == e.args@[i + 1]@); }
             let mut w: Vec<u8> = Vec::new(); crate::text::put(&mut w, e.args[i + 1].as_slice()); proof { assert(w@ =~= a[i + 1]); } Some(w)
@@ -614,6 +625,7 @@ pub fn x_lex_row_ok(l: &LexRow) -> (r: bool)
     let cfg = crate::json::bytes_eq(s, b"cfg");
     let attr = crate::json::bytes_eq(s, b"cfg_attr");
     let named = cfg || attr || crate::json::bytes_eq(s, b"cfg_select");
+    if named && crate::json::bytes_eq(l.next.as_slice(), b"$") { return false; }
     if !(named && (crate::json::bytes_eq(l.next.as_slice(), b"(") || crate::json::bytes_eq(l.next.as_slice(), b"!"))) { return true; }
     match &l.group {
         Some(g) => if cfg { x_pred_ok(g) } else if attr { let k = x_fa(g); x_pred_ok(&x_sub(g, 0, k)) } else { false },

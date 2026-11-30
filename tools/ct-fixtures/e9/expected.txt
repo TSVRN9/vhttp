@@ -4,6 +4,7 @@ e9 <e9up::U as e9up::Tr>::m Unmarked
 e9 <revp_derive::RevExtAfter as std::clone::Clone>::clone ok
 e9 <revp_derive::RevExtBodyAfter as std::clone::Clone>::clone ok
 e9 e9attrm::neg_attr_m Lex
+e9 e9cattr::neg_crate_attr Lex
 e9 e9cfg::neg_cfg_alias Cfg
 e9 e9cfg::neg_cfg_debug Cfg
 e9 e9cfg::neg_cfg_feature Lex
@@ -39,8 +40,8 @@ e9 e9pmuse::neg_proc_macro Macro
 e9 e9up::up_by_const Unmarked
 e9 e9up::up_by_static Unmarked
 e9 e9vkg::vkg Args
-e9 revp_aliasconst::rev_alias_const Macro
-e9 revp_callconst::rev_call_const Macro
+e9 revp_aliasconst::rev_alias_const CfgSite
+e9 revp_callconst::rev_call_const CfgSite
 e9 revp_callfn::rev_call_fn Cfg
 e9 revp_cfg::rev_cfg_alias Cfg
 e9 revp_cfg::rev_cfg_arm Lex
@@ -55,10 +56,19 @@ e9 revp_ext::rev_ext_dbg Lex
 e9 revp_nest::rev_nested Lex
 e9 revp_pm::rev_pm Macro
 e9 revp_tgt::rev_target_custom Cfg
+e9 rp_aliasstatic::rp_alias_static CfgSite
+e9 rp_argfile::rp_arg_file Args
+e9 rp_attrm_local::rp_attrm Lex
+e9 rp_bscfg::rp_bs_cfg Args
+e9 rp_cfgattrtt::rp_cfgattr_tt Lex
+e9 rp_cfgeval_v::rp_cfgeval_root Macro
+e9 rp_cfgtt::rp_cfg_tt Lex
+e9 rp_passwrap::rp_passwrap_root Lex
 e9 shell::run ok
 e9-at <e9fix::NegDerived as std::cmp::PartialEq>::eq Derive
 e9-at <e9up::U as e9up::Tr>::m Unmarked
 e9-at e9attrm::neg_attr_m Lex
+e9-at e9cattr::neg_crate_attr Lex
 e9-at e9cfg::neg_cfg_alias Cfg
 e9-at e9cfg::neg_cfg_debug Cfg
 e9-at e9cfg::neg_cfg_feature Lex
@@ -80,8 +90,8 @@ e9-at e9pmuse::neg_proc_macro Macro
 e9-at e9up::up_by_const Unmarked
 e9-at e9up::up_by_static Unmarked
 e9-at e9vkg::vkg Args
-e9-at revp_aliasconst::rev_alias_const Macro
-e9-at revp_callconst::rev_call_const Macro
+e9-at revp_aliasconst::rev_alias_const CfgSite
+e9-at revp_callconst::rev_call_const CfgSite
 e9-at revp_callfn::rev_call_fn Cfg
 e9-at revp_cfg::rev_cfg_alias Cfg
 e9-at revp_cfg::rev_cfg_arm Lex
@@ -92,6 +102,14 @@ e9-at revp_ext::rev_ext_dbg Lex
 e9-at revp_nest::rev_nested Lex
 e9-at revp_pm::rev_pm Macro
 e9-at revp_tgt::rev_target_custom Cfg
+e9-at rp_aliasstatic::rp_alias_static CfgSite
+e9-at rp_argfile::rp_arg_file Args
+e9-at rp_attrm_local::rp_attrm Lex
+e9-at rp_bscfg::rp_bs_cfg Args
+e9-at rp_cfgattrtt::rp_cfgattr_tt Lex
+e9-at rp_cfgeval_v::rp_cfgeval_root Macro
+e9-at rp_cfgtt::rp_cfg_tt Lex
+e9-at rp_passwrap::rp_passwrap_root Lex
 e9-entry e9fix::neg_entry_stub Stub
 e9-entry e9fix::pos_entry ok
 e9-lex e9cfg/src/lib.rs:1085 cfg Refused
@@ -111,11 +129,11 @@ e9-lex e9cfg/src/lib.rs:663 verus_keep_ghost_body Refused
 e9-lex e9cfg/src/lib.rs:885 cfg Refused
 e9-lex e9cfg/src/lib.rs:890 verus_keep_ghost_body Refused
 e9-lex e9passbad/src/lib.rs:158 cfg Refused
-e9-lex macro 1f3b7590ab596b9675ecc939c525a6f2 e9mac::debug_stmt:31 cfg Refused
-e9-lex macro 1f3b7590ab596b96ba44b03680bb845f e9mac::attr_m:26 #[$ Refused
-e9-lex macro 1f3b7590ab596b96f77e7e3417fbdcc7 e9mac::only_debug:18 cfg Refused
-e9-lex macro 2ee83e14fdac48e8e72176461905045c revmac::dbg_false:18 cfg Refused
-e9-lex macro 731bf150141d3b94756b54228d0f5f8a revmac::revmac2::inner2:18 cfg Refused
+e9-lex macro e9mac e9mac::attr_m:26 #[$ Refused
+e9-lex macro e9mac e9mac::debug_stmt:31 cfg Refused
+e9-lex macro e9mac e9mac::only_debug:18 cfg Refused
+e9-lex macro revmac revmac::dbg_false:18 cfg Refused
+e9-lex macro revmac2 revmac::revmac2::inner2:18 cfg Refused
 e9-lex revp_cfg/src/lib.rs:118 cfg Refused
 e9-lex revp_cfg/src/lib.rs:122 verus_keep_ghost_body Refused
 e9-lex revp_cfg/src/lib.rs:231 cfg Refused
@@ -123,5 +141,9 @@ e9-lex revp_cfg/src/lib.rs:337 cfg Refused
 e9-lex revp_cfg/src/lib.rs:341 verus_keep_ghost_body Refused
 e9-lex revp_cfg/src/lib.rs:476 verus_keep_ghost_body Refused
 e9-lex revp_tgt/src/lib.rs:131 cfg Refused
+e9-lex rp_attrm_local/src/lib.rs:94 #[$ Refused
+e9-lex rp_cfgattrtt/src/lib.rs:74 cfg_attr Refused
+e9-lex rp_cfgtt/src/lib.rs:85 cfg Refused
+e9-lex rp_passwrap/src/lib.rs:88 cfg Refused
 e9-macro e9pm e9pm::pm_one Refused
 e9-static e9up::BY_STATIC Unmarked
