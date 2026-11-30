@@ -1245,24 +1245,28 @@ pub open spec fn step_term(m: MirCrate, pol: CallPolicy, b: Body, t: TerminatorK
     }
 }
 
-/// The mark of the fn whose instance key is `key` (Task 16 F1): `byteq::budget::tick` and `byteq::budget::mint` are
-/// ordinary bodies, run like any other, whose calls also emit `Tick(k)` / `Mint` (`mark_ev`) before the body's events.
+/// The mark of the fn whose instance is defined in crate `krate` under key `key` (Task 16 F1): `byteq`'s
+/// `byteq::budget::tick` and `byteq::budget::mint` are ordinary bodies, run like any other, whose calls also emit
+/// `Tick(k)` / `Mint` (`mark_ev`) before the body's events. The defining crate is the dump's `krate` (the def's own
+/// crate, so a re-export elsewhere is unmarked); lowering refuses a marked fn of another signature (`x_key_mark`).
 /// Closed (its definition is `lemma_key_mark`'s ensures), so no other module's context compares every callee key with
 /// the two names.
-pub closed spec fn key_mark(key: Seq<u8>) -> CMark {
-    if key == b"byteq::budget::tick"@ { CMark::Tick } else if key == b"byteq::budget::mint"@ { CMark::Mint } else { CMark::Plain }
+pub closed spec fn key_mark(krate: Seq<u8>, key: Seq<u8>) -> CMark {
+    if krate != b"byteq"@ { CMark::Plain }
+    else if key == b"byteq::budget::tick"@ { CMark::Tick } else if key == b"byteq::budget::mint"@ { CMark::Mint } else { CMark::Plain }
 }
 
-pub proof fn lemma_key_mark(key: Seq<u8>)
-    ensures key_mark(key) == (if key == b"byteq::budget::tick"@ { CMark::Tick } else if key == b"byteq::budget::mint"@ { CMark::Mint }
+pub proof fn lemma_key_mark(krate: Seq<u8>, key: Seq<u8>)
+    ensures key_mark(krate, key) == (if krate != b"byteq"@ { CMark::Plain }
+        else if key == b"byteq::budget::tick"@ { CMark::Tick } else if key == b"byteq::budget::mint"@ { CMark::Mint }
         else { CMark::Plain }),
 {
 }
 
 /// A key of another length than the two names is unmarked.
-pub proof fn lemma_key_plain(key: Seq<u8>)
+pub proof fn lemma_key_plain(krate: Seq<u8>, key: Seq<u8>)
     requires key.len() != 19,
-    ensures key_mark(key) == CMark::Plain,
+    ensures key_mark(krate, key) == CMark::Plain,
 {
     assert(b"byteq::budget::tick"@.len() == 19);
     assert(b"byteq::budget::mint"@.len() == 19);
@@ -1277,7 +1281,7 @@ pub open spec fn body_call(m: MirCrate, pol: CallPolicy, j: nat, cb: Body, vs: S
     if fuel == 0 { Err(Out::Fuel) } else if !args_ok(m, cb, fr, vs) { Err(Out::Panic) } else {
         match mir_run(m, pol, j, mir_entry(m, j, vs, call_slots(m, cb, fr, vs)), (fuel - 1) as nat) {
             Out::Done(cf, e, s) => match return_to(m, cb, fr, vs, cf) {
-                Some((r, f2)) => Ok((r, f2, mark_ev(key_mark(m.insts@[j as int].key@), vs) + e, s)),
+                Some((r, f2)) => Ok((r, f2, mark_ev(key_mark(m.insts@[j as int].krate@, m.insts@[j as int].key@), vs) + e, s)),
                 None => Err(Out::Panic),
             },
             o => Err(o),

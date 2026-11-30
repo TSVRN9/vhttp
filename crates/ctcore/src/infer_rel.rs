@@ -24,7 +24,8 @@ use vstd::prelude::*;
 verus! {
 
 /// Why no relative bound.
-pub enum RelWhy { UnpaidCycle, NotConstant, NotWf }
+/// `Unvalidated`: the root's inferred certificate did not re-validate (`revalidate_rel` dropped it).
+pub enum RelWhy { UnpaidCycle, NotConstant, NotWf, Unvalidated }
 
 /// The value of a polynomial with no atoms, saturating; `None` if it has an atom.
 fn const_of(q: &Poly) -> Option<u64> {
@@ -447,6 +448,7 @@ pub fn analyze_rel(p: &Program) -> (r: Result<(u64, Vec<Option<Poly>>, Vec<Cert>
                     let sums = revalidate_rel(p, &certs, sums0, k1);
                     let root = n > 0 && match &sums[0] { Some(_) => true, None => false };
                     if root { return Ok((k1, sums, certs)); }
+                    why = RelWhy::Unvalidated;
                 }
             },
             Err(RelWhy::NotConstant) => { why = RelWhy::NotConstant; },
