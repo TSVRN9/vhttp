@@ -28,6 +28,7 @@ run() { # run NAME: the test must print `test NAME ... ok`
     if [ -z "$drv" ]; then
         drv=$(ct_driver "$T/driver") || exit 1
     fi
+    rm -rf "$T/mir" # the dumper never overwrites a dump: a crate cargo recompiles writes a fresh one
     out=$(cd "$root" && INTEROP_STRICT=1 QUICHE_CLIENT=$q shipped "$drv" "$T/mir" "$shipped_crates" test --release --locked \
         -p server --test interop --target-dir "$T" -- --ignored --exact "$1" 2>&1) || { printf '%s\n' "$out" >&2; die "$1 failed"; }
     printf '%s\n' "$out" | grep -q "^test $1 \.\.\. ok" || { printf '%s\n' "$out" >&2; die "$1 did not print ok"; }
