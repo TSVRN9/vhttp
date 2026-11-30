@@ -5,6 +5,7 @@ edition = "2021"
 
 [dependencies]
 e9up = { path = "../e9up" }
+e9mac = { path = "../e9mac" }
 vstd = "=0.0.0-2026-10-04-0306"
 
 [lints.rust]

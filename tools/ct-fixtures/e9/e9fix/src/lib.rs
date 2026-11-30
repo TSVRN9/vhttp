@@ -94,6 +94,14 @@ pub extern "C" fn neg_entry_stub() { unimplemented!() }
 /// A pub `spec(checked)` fn: a stub (A) by its mode.
 pub open spec(checked) fn stub_spec_checked() -> u8 { 1 }
 
+/// Another crate's macro whose body names only allowed cfgs (its body lexed from metadata): `ok`.
+#[inline(never)]
+pub fn pos_macro_allowed(x: u8) -> u8 {
+    let mut y = x;
+    e9mac::allowed_cfg!(y);
+    y
+}
+
 /// `spinoff_prover` on an exec fn (an attribute E9 accepts on a def that runs): `ok`.
 #[verifier::spinoff_prover]
 #[inline(never)]

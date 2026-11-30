@@ -304,7 +304,36 @@ pub proof fn lemma_marked(ds1: Seq<Dump9>, ds2: Seq<Dump9>, x: nat, j: nat)
         lemma_chain_ok(ds1[y as int].e, ds2[y as int].e, r1.def, ds1[y as int].e.marks@.len() + 1);
         assert(ds1[y as int].e.marks@.len() == e9_v(ds2[y as int].e).marks.len());
         lemma_lex(ds1[y as int].e, ds2[y as int].e);
+        lemma_inst_v(ds1[y as int].m, ds2[y as int].m);
+        lemma_expns(ds1[y as int].e, ds2[y as int].e, ds1[y as int].m.crate_name@);
         lemma_self_ok(ds1[y as int].e, ds2[y as int].e, r1, r2);
+    }
+}
+
+/// `expns_ok` agrees.
+pub proof fn lemma_expns(e1: E9Rec, e2: E9Rec, name: Seq<u8>)
+    requires e9_v(e1) == e9_v(e2),
+    ensures expns_ok(e1, name) == expns_ok(e2, name),
+{
+    lemma_map2(e1.expns@, e2.expns@, |x: ExpnRow| expn_row_v(x));
+    lemma_map2(e1.macros@, e2.macros@, |m: MacroRow| macro_row_v(m));
+    assert forall|k: Seq<u8>, p: Seq<u8>| #![trigger macro_ok(e1, k, p)] #![trigger macro_ok(e2, k, p)] macro_ok(e1, k, p) == macro_ok(e2, k, p) by {
+        if macro_ok(e1, k, p) {
+            let q = choose|q: int| 0 <= q < e1.macros@.len() && (#[trigger] e1.macros@[q]).krate@ == k && e1.macros@[q].path@ == p
+                && (e1.macros@[q].builtin || (e1.macros@[q].loaded@ == b"MacroDef"@ && e1.macros@[q].body is Some));
+            assert(macro_row_v(e1.macros@[q]) == macro_row_v(e2.macros@[q]));
+        }
+        if macro_ok(e2, k, p) {
+            let q = choose|q: int| 0 <= q < e2.macros@.len() && (#[trigger] e2.macros@[q]).krate@ == k && e2.macros@[q].path@ == p
+                && (e2.macros@[q].builtin || (e2.macros@[q].loaded@ == b"MacroDef"@ && e2.macros@[q].body is Some));
+            assert(macro_row_v(e1.macros@[q]) == macro_row_v(e2.macros@[q]));
+        }
+    }
+    assert forall|i: int| #![trigger e1.expns@[i]] #![trigger e2.expns@[i]] 0 <= i < e1.expns@.len() implies
+        expn_ok(e1, name, e1.expns@[i]) == expn_ok(e2, name, e2.expns@[i]) by {
+        assert(expn_row_v(e1.expns@[i]) == expn_row_v(e2.expns@[i]));
+        if let (Some(p1), Some(p2)) = (e1.expns@[i].mac, e2.expns@[i].mac) { assert(p1@ == p2@); }
+        if let (Some(k1), Some(k2)) = (e1.expns@[i].krate, e2.expns@[i].krate) { assert(k1@ == k2@); }
     }
 }
 

@@ -12,6 +12,8 @@ checksum = "6245d59a3e82a7fc217c5828a6692dbc6dfb63a0c8c90495621f7b9d79704a0e"
 name = "e9cfg"
 version = "0.1.0"
 dependencies = [
+ "e9mac",
+ "e9pm",
  "vstd",
 ]
 
@@ -27,9 +29,18 @@ dependencies = [
 name = "e9fix"
 version = "0.1.0"
 dependencies = [
+ "e9mac",
  "e9up",
  "vstd",
 ]
+
+[[package]]
+name = "e9mac"
+version = "0.1.0"
+
+[[package]]
+name = "e9pm"
+version = "0.1.0"
 
 [[package]]
 name = "e9up"

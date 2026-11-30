@@ -108,7 +108,81 @@ pub open spec fn lexed_at(e: E9Rec, s: Site) -> bool {
         && (strip_r(e.lex@[i].ident@) == b"cfg"@ || strip_r(e.lex@[i].ident@) == b"cfg_select"@) && e.lex@[i].next@ == b"!"@
 }
 
+// ------------------------------------------------------------------ the expansions (controller ruling, round 4)
+
+/// Another crate's macro `k::p` some expansion used is a `MacroDef` with its body in the dump (whose text the dumper
+/// lexed into `lex`, `lex_ok` judging it like a source file), or a rustc builtin.
+pub open spec fn macro_ok(e: E9Rec, k: Seq<u8>, p: Seq<u8>) -> bool {
+    exists|q: int| 0 <= q < e.macros@.len() && (#[trigger] e.macros@[q]).krate@ == k && e.macros@[q].path@ == p
+        && (e.macros@[q].builtin || (e.macros@[q].loaded@ == b"MacroDef"@ && e.macros@[q].body is Some))
+}
+
+/// A local expansion of crate `name`'s compilation E9 accepts: one without a macro def (a compiler pass, a desugaring,
+/// a registered tool attribute), of a macro of `name` itself (its source is lexed) or of `verus_builtin_macros`
+/// (Verus), or `macro_ok`. Any other macro (a proc macro, bang, attribute or derive, of another crate) is refused:
+/// what it writes into the crate is in no text E9 reads.
+pub open spec fn expn_ok(e: E9Rec, name: Seq<u8>, x: ExpnRow) -> bool {
+    match x.mac {
+        None => true,
+        Some(p) => match x.krate {
+            Some(k) => k@ == name || k@ == b"verus_builtin_macros"@ || macro_ok(e, k@, p@),
+            None => false,
+        },
+    }
+}
+
+/// Every local expansion of the dump is `expn_ok`. The table is every expansion of the compilation, wherever it came
+/// from (a nested expansion, one whose whole output a false cfg removed).
+pub open spec fn expns_ok(e: E9Rec, name: Seq<u8>) -> bool { forall|i: int| 0 <= i < e.expns@.len() ==> expn_ok(e, name, #[trigger] e.expns@[i]) }
+
 // ------------------------------------------------------------------ the checks
+
+fn x_macro_ok(e: &E9Rec, k: &Vec<u8>, p: &Vec<u8>) -> (r: bool)
+    ensures r ==> macro_ok(*e, k@, p@),
+{
+    let mut q: usize = 0;
+    while q < e.macros.len()
+        invariant q <= e.macros@.len(),
+        decreases e.macros.len() - q,
+    {
+        let m = &e.macros[q];
+        if crate::json::bytes_eq(m.krate.as_slice(), k.as_slice()) && crate::json::bytes_eq(m.path.as_slice(), p.as_slice())
+            && (m.builtin || (crate::json::bytes_eq(m.loaded.as_slice(), b"MacroDef") && m.body.is_some())) {
+            proof { assert(e.macros@[q as int] == *m); }
+            return true;
+        }
+        q += 1;
+    }
+    false
+}
+
+pub fn x_expn_ok(e: &E9Rec, name: &Vec<u8>, x: &ExpnRow) -> (r: bool)
+    ensures r ==> expn_ok(*e, name@, *x),
+{
+    match &x.mac {
+        None => true,
+        Some(p) => match &x.krate {
+            Some(k) => crate::json::bytes_eq(k.as_slice(), name.as_slice()) || crate::json::bytes_eq(k.as_slice(), b"verus_builtin_macros")
+                || x_macro_ok(e, k, p),
+            None => false,
+        },
+    }
+}
+
+/// `expns_ok`, or the first expansion that is not `expn_ok`'s index.
+pub fn x_expns_ok(e: &E9Rec, name: &Vec<u8>) -> (r: Result<(), usize>)
+    ensures r is Ok ==> expns_ok(*e, name@), r matches Err(q) ==> q < e.expns@.len(),
+{
+    let mut q: usize = 0;
+    while q < e.expns.len()
+        invariant q <= e.expns@.len(), forall|i: int| 0 <= i < q ==> expn_ok(*e, name@, #[trigger] e.expns@[i]),
+        decreases e.expns.len() - q,
+    {
+        if !x_expn_ok(e, name, &e.expns[q]) { return Err(q); }
+        q += 1;
+    }
+    Ok(())
+}
 
 fn x_strip_r(t: &Vec<u8>) -> (r: Vec<u8>)
     ensures r@ == strip_r(t@),

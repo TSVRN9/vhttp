@@ -370,6 +370,24 @@ fn chain_why(w: ChainWhy) -> &'static [u8] {
     }
 }
 
+/// Each dump's `dsrc` code.
+pub fn x_dsrc(ds: &Vec<Dump9>) -> (r: Vec<u8>)
+    ensures dsrc_ok(ds@, r@),
+{
+    let mut r: Vec<u8> = Vec::new();
+    let mut y: usize = 0;
+    while y < ds.len()
+        invariant y <= ds@.len(), r@.len() == y, forall|z: int| 0 <= z < y && r@[z] == 0 ==> dump_src_ok(#[trigger] ds@[z]),
+        decreases ds.len() - y,
+    {
+        let c: u8 = if crate::e9_lex::x_lex_bad(&ds[y].e, 0).is_some() { 1 }
+            else if crate::e9_lex::x_expns_ok(&ds[y].e, &ds[y].m.crate_name).is_err() { 2 } else { 0 };
+        r.push(c);
+        y += 1;
+    }
+    r
+}
+
 /// `derived`.
 fn x_derived_in(r: &Mark) -> (b: bool)
     ensures b == derived(*r),
@@ -409,8 +427,13 @@ fn x_self_ok(e: &E9Rec, r: &Mark) -> (res: Result<(), ChainWhy>)
 }
 
 /// Why `insts[j]` of dump `x` is not `marked`, or `None` when it is.
-pub fn x_marked(ds: &Vec<Dump9>, x: usize, j: usize) -> (r: Option<&'static [u8]>)
-    requires x < ds@.len(), j < ds@[x as int].m.insts@.len(),
+/// `dsrc[y]`: 0 when dump `y` is `dump_src_ok`, 1 when its lex is not, 2 when an expansion is not.
+pub open spec fn dsrc_ok(ds: Seq<Dump9>, dsrc: Seq<u8>) -> bool {
+    dsrc.len() == ds.len() && forall|y: int| 0 <= y < ds.len() && dsrc[y] == 0 ==> dump_src_ok(#[trigger] ds[y])
+}
+
+pub fn x_marked(ds: &Vec<Dump9>, x: usize, j: usize, dsrc: &Vec<u8>) -> (r: Option<&'static [u8]>)
+    requires x < ds@.len(), j < ds@[x as int].m.insts@.len(), dsrc_ok(ds@, dsrc@),
     ensures r is None ==> marked(ds@, x as nat, j as nat),
 {
     if !x_in_ws(ds, &ds[x].m.insts[j].krate) { return None; }
@@ -426,7 +449,8 @@ pub fn x_marked(ds: &Vec<Dump9>, x: usize, j: usize) -> (r: Option<&'static [u8]
             if x_derived_in(r) {
                 match x_self_ok(&ds[y].e, r) { Ok(()) => {}, Err(ChainWhy::NoMarks) => { return Some(b"DeriveNoSelf"); }, Err(_) => { return Some(b"DeriveSelf"); } }
             }
-            if crate::e9_lex::x_lex_bad(&ds[y].e, 0).is_some() { return Some(b"Lex"); }
+            if dsrc[y] == 1 { return Some(b"Lex"); }
+            if dsrc[y] != 0 { return Some(b"Macro"); }
             None
         },
         None => Some(b"NoMarks"),
@@ -1145,8 +1169,8 @@ fn x_resolved(m: &MirCrate, e: &E9Rec, j: usize) -> (r: bool)
 
 /// Why `insts[j]` of dump `x` is not `local_ok`, or `None` when it is, given its edge targets `succ` (complete), the
 /// stub flags and the reify rows' `ghost_closure_ty`.
-pub fn x_local(ds: &Vec<Dump9>, x: usize, j: usize, succ: &Vec<usize>, stubs: &Vec<bool>, gct: &Vec<bool>) -> (r: Option<&'static [u8]>)
-    requires x < ds@.len(), j < ds@[x as int].m.insts@.len(),
+pub fn x_local(ds: &Vec<Dump9>, x: usize, j: usize, succ: &Vec<usize>, stubs: &Vec<bool>, gct: &Vec<bool>, dsrc: &Vec<u8>) -> (r: Option<&'static [u8]>)
+    requires x < ds@.len(), j < ds@[x as int].m.insts@.len(), dsrc_ok(ds@, dsrc@),
         stubs@.len() == ds@[x as int].m.insts@.len(), forall|k: int| 0 <= k < stubs@.len() ==> stubs@[k] == stub(ds@, x as nat, k as nat),
         forall|t: int| 0 <= t < succ@.len() ==> succ@[t] < ds@[x as int].m.insts@.len(),
         forall|k: nat| k < ds@[x as int].m.insts@.len() && edge(ds@, x as nat, j as nat, k) ==> succ@.contains(k as usize),
@@ -1155,7 +1179,7 @@ pub fn x_local(ds: &Vec<Dump9>, x: usize, j: usize, succ: &Vec<usize>, stubs: &V
     ensures r is None ==> local_ok(ds@, x as nat, j as nat),
 {
     let (m, e) = (&ds[x].m, &ds[x].e);
-    match x_marked(ds, x, j) { Some(w) => { return Some(w); }, None => {} }
+    match x_marked(ds, x, j, dsrc) { Some(w) => { return Some(w); }, None => {} }
     match x_mono_row(e, m.insts[j].id) {
         Some(q) => {
             if e.mono[q].uses.is_none() || e.mono[q].mentions.is_none() { return Some(b"NoUses"); }
