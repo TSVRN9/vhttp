@@ -81,7 +81,7 @@ st=$ct/selftest.txt
 # (vest_lib, a registry dependency, is outside the wrapper and keeps rustc's own encoding).
 encode=$(sed -nE 's/^[[:space:]]*translate-crate[[:space:]]+([^[:space:]#]+).*/\1/p' "$pm" | paste -sd, -)
 dump fixtures ct_fixtures "" --manifest-path "$fx/Cargo.toml"
-dump e9fix e9fix,shell,e9up "" --manifest-path "$fx/e9/Cargo.toml"
+dump e9fix e9fix,shell,e9up,e9cfg "" --manifest-path "$fx/e9/Cargo.toml"
 dump crypto crypto ""
 dump parsers wire,byteq,h3,quic "$encode"
 export RUSTFLAGS='--cfg ct_negative'
@@ -105,9 +105,9 @@ diff -u "$fx/expected.txt" "$got" || fail "fixtures: verdicts differ from expect
 n=$(wc -l < "$fx/expected.txt" | tr -d ' ')
 echo "ct-check: fixtures $n/$n"
 
-# E9 (Task 16, FD-6): the verified clause over the e9 fixtures' three dumps (e9fix; e9up, whose fns e9fix reaches only
-# through a vtable, a constant's or a static's fn pointer; shell) under tools/ct-fixtures/e9/e9-crates.txt (members and
-# externals). ct-front exits 3 when the report holds a failure (E9 incomplete), 0 when E9 holds everywhere, 1 when there
+# E9 (Task 16, FD-6): the verified clause over the e9 fixtures' four dumps (e9fix; e9up, whose fns e9fix reaches only
+# through a vtable, a constant's or a static's fn pointer; shell; e9cfg, the source lex's refusals, one `e9-lex` line
+# each) under tools/ct-fixtures/e9/e9-crates.txt (members, their source directories and externals). ct-front exits 3 when the report holds a failure (E9 incomplete), 0 when E9 holds everywhere, 1 when there
 # is no report. The fixtures hold failures by design, so: exit 3, and the fixtures' lines (each once: two dumps can blame
 # one instance) equal tools/ct-fixtures/e9/expected.txt; a stub is never a root. Then the completeness witness: shell
 # alone (e9-shell.txt) exits 0. Under today's plain build: outside verus!, derives (Clone accepted), a reified
@@ -119,12 +119,19 @@ r=$CT_OUT/e9fix/e9.txt
 rm -f "$r"
 e9rc=0
 hang $t "$front_bin" "e9=$fx/e9/e9-crates.txt" "$CT_OUT/e9fix/mir-e9fix.json" "$r" "$CT_OUT/e9fix/mir-shell.json" \
-    "$CT_OUT/e9fix/mir-e9up.json" || e9rc=$?
+    "$CT_OUT/e9fix/mir-e9up.json" "$CT_OUT/e9fix/mir-e9cfg.json" || e9rc=$?
 [ "$e9rc" -eq 3 ] && [ -f "$r" ] || fail "e9 fixtures: ct-front exited $e9rc (3 expected: the fixtures hold failures)"
-grep_hits '(e9fix|shell|e9up)(::|/)' "$r" | LC_ALL=C sort -u > "$CT_OUT/e9fix/e9-fixtures.txt" || fail "e9: no fixture line"
+grep_hits '(e9fix|shell|e9up|e9cfg)(::|/)' "$r" | LC_ALL=C sort -u > "$CT_OUT/e9fix/e9-fixtures.txt" || fail "e9: no fixture line"
 diff -u "$fx/e9/expected.txt" "$CT_OUT/e9fix/e9-fixtures.txt" || fail "e9 fixtures: lines differ from tools/ct-fixtures/e9/expected.txt"
 grep_hits '^e9 e9fix::neg_stub_root ' "$r" >&2 && fail "e9: a ghost stub was reported as a root"
 front $t "e9=$fx/e9/e9-shell.txt" "$CT_OUT/e9fix/mir-shell.json" "$CT_OUT/e9fix/e9-shell.txt"
+# A member listed as external (e9up, whose source is under a member-dir) is a hard error: exit 1, no report.
+rm -f "$CT_OUT/e9fix/e9-bad.txt"
+e9rc=0
+hang $t "$front_bin" "e9=$fx/e9/e9-bad-external.txt" "$CT_OUT/e9fix/mir-e9fix.json" "$CT_OUT/e9fix/e9-bad.txt" \
+    "$CT_OUT/e9fix/mir-shell.json" "$CT_OUT/e9fix/mir-e9cfg.json" 2> "$CT_OUT/e9fix/e9-bad.err" || e9rc=$?
+[ "$e9rc" -eq 1 ] && [ ! -f "$CT_OUT/e9fix/e9-bad.txt" ] && grep_hits "source is under a member-dir: e9up" "$CT_OUT/e9fix/e9-bad.err" > /dev/null \
+    || fail "e9: an external under a member-dir was not refused (exit $e9rc)"
 n=$(wc -l < "$fx/e9/expected.txt" | tr -d ' ')
 echo "ct-check: e9 fixtures $n/$n"
 

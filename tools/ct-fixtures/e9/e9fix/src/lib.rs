@@ -94,15 +94,23 @@ pub extern "C" fn neg_entry_stub() { unimplemented!() }
 /// A pub `spec(checked)` fn: a stub (A) by its mode.
 pub open spec(checked) fn stub_spec_checked() -> u8 { 1 }
 
-/// An item that exists only where `verus_keep_ghost_body` is unset (the compile, not Verus's verification run): `Cfg`.
-#[cfg(not(verus_keep_ghost_body))]
+/// `spinoff_prover` on an exec fn (an attribute E9 accepts on a def that runs): `ok`.
+#[verifier::spinoff_prover]
 #[inline(never)]
-pub fn neg_cfg_item() -> u8 { 9 }
+pub fn pos_spinoff_exec() -> u8 { 6 }
 
-/// A branch on `verus_keep_ghost_body`: the compile takes the side Verus did not verify: `Cfg`.
+/// cfg predicates whose keys agree between the shipped build and Verus's run (`test`, `target_*`, `ct_negative`) and a
+/// variable named `cfg`: `ok` (their lex rows pass). (No `cfg_attr` is accepted: one that held leaves an HIR record
+/// with neither predicate nor span, refused whatever its source.)
 #[inline(never)]
-pub fn neg_cfg_macro() -> u8 {
-    if cfg!(verus_keep_ghost_body) { 1 } else { 2 }
+pub fn pos_cfg_allowed(x: u8) -> u8 {
+    let mut y = x;
+    #[cfg(not(test))]
+    { y = y; }
+    #[cfg(all(not(ct_negative), target_pointer_width = "64"))]
+    { y = y; }
+    let cfg: u8 = if cfg!(target_os = "linux") { 1 } else { 0 };
+    y
 }
 
 } // verus!

@@ -7,10 +7,13 @@
 //!   `expn_that_defined` for another crate's fns.
 //! - **Inside `verus!`** (`in_verus`): the def's innermost defining expansion that has a macro def (links without one,
 //!   the registered tool attributes, are skipped) is `verus!` from `verus_builtin_macros`, or core's `Clone` derive
-//!   directly inside `verus!` (Verus verifies that one). Any other derive, or a `macro_rules!` fn, inside `verus!`
-//!   fails it.
+//!   directly inside `verus!` (Verus verifies that one), whose impl's self type is inside `verus!` with no escape on it
+//!   (`self_ok`). Any other derive, or a `macro_rules!` fn, inside `verus!` fails it.
 //! - **No escape** (`chain_ok`): every Verus attribute (`#[verifier..`, `#[verus..`, outer or inner) on the def or an
-//!   enclosing def is on the allow-list `benign`; `exec_allows_no_decreases_clause` only on `shell::run`.
+//!   enclosing def is on the allow-list `exec_benign` (or `ghost_benign` on a ghost def);
+//!   `exec_allows_no_decreases_clause` only on `shell::run`; every cfg record is `cfg_ok`.
+//! - **Same cfgs as Verus's run** (`lex_ok`, `e9_lex`): the defining crate's source names no Verus cfg and every cfg
+//!   predicate in it names only keys the two runs agree on.
 //! - **Ghost stubs** (`stub`): Verus's Erase mode compiles ghost code as stubs: (A) a `#[verus::internal(spec..)]` /
 //!   `(proof..)` fn inside `verus!`; (B) verus!'s private stubs (`#[allow(unused_imports)] fn name() {
 //!   unimplemented!() }`); (C) a closure under `verus!` whose body is `panic_body`; (R) the `FnOnce` instance a (C)
@@ -24,8 +27,8 @@
 //!   instance a walk through non-stubs reaches from it is `local_ok`. A root called from outside MIR (the entry fn, an
 //!   extern indicator) is a non-stub (`e9_entry`; a stub one leaves E9 incomplete).
 //! - **Complete** (`e9_complete`): every mono row and static of every dump passes and no dump has global asm; the
-//!   run's dumps are exactly the manifest's members and every instance's crate is a member or a listed external
-//!   (`ws_ok`); a dump compiled with `share_generics` is refused.
+//!   run's dumps are exactly the manifest's members and every instance's crate is a member or a listed external, and no
+//!   external's source is under a member's directory (`ws_ok`); a dump compiled with `share_generics` is refused.
 //! The report lines and their claims: `line9_ok`; the run's statement: `e9_report_sound`.
 #[allow(unused_imports)]
 use crate::e9_rec::*;
@@ -35,6 +38,8 @@ use crate::json::*;
 use crate::json_inj::jeq;
 #[allow(unused_imports)]
 use crate::mir::*;
+#[cfg(verus_keep_ghost)]
+use crate::e9_lex::{lex_ok, lexed_at, pred_ok};
 #[cfg(verus_keep_ghost)]
 use crate::policy::starts;
 #[cfg(verus_keep_ghost)]
@@ -157,53 +162,53 @@ pub open spec fn when_used(t: Seq<u8>) -> bool {
         && forall|q: int| p.len() <= q < t.len() - 2 ==> ident_byte(#[trigger] t[q])
 }
 
-/// The Verus attributes E9 accepts, each one the Erase-mode dumps of the real tree and the fixtures carry:
-/// - `verifier::inline`, `verifier::opaque`: a spec fn's unfolding, in proofs only;
+/// The Verus attributes E9 accepts on a def that runs (review round 2, I-2: an attribute whose effect is only on ghost
+/// code, or which Verus does not check, is refused there):
 /// - `verifier::spinoff_prover`: the fn's proof runs in its own Z3 process;
-/// - `verifier::when_used_as_spec(f)`: spec code calling this exec fn means spec fn `f` (Verus checks the pair); the
-///   exec fn itself is verified as written;
-/// - `verus::internal(open)`, `(closed)`: a spec fn's body visibility;
-/// - `verus::internal(spec)`, `(spec(checked))`, `(proof)`: the fn's mode (a ghost fn is a stub, `stub_a`);
-/// - `verus::internal(verus_macro)`: the item came through `verus!`;
-/// - `verus::internal(get_field_many_variants)`: an enum field accessor (spec).
-/// Everything else (`external`, `external_body`, `external_fn_specification`, `verus::internal(external_body)`,
-/// `verus_verify(..)`, `exec_allows_no_decreases_clause` off `shell::run`, any mode or directive not listed) is refused.
-pub open spec fn benign(t: Seq<u8>) -> bool {
-    t == b"#[verifier::inline]"@ || t == b"#[verifier::opaque]"@ || t == b"#[verifier::spinoff_prover]"@ || when_used(t)
+/// - `verus::internal(verus_macro)`: the item came through `verus!`.
+/// Everything else is refused on it: `external`, `external_body`, `external_fn_specification`,
+/// `verus::internal(external_body)`, `verus_verify(..)`, `exec_allows_no_decreases_clause` off `shell::run`, any mode or
+/// directive not listed, and the ghost-only ones below. `verifier::when_used_as_spec(f)` is among those: spec code
+/// calling the exec fn means spec fn `f`, and Verus does not check the pair (a probe: `when_used_as_spec(spec_f)` on an
+/// exec fn returning 7, `spec_f` 0, proves `exec_f(3) == 0`).
+pub open spec fn exec_benign(t: Seq<u8>) -> bool {
+    t == b"#[verifier::spinoff_prover]"@ || t == b"#[verus::internal(verus_macro)]"@
+}
+
+/// The Verus attributes E9 accepts on a ghost def (one with a mode, `has_mode`: a stub, which no walk enters), besides
+/// `exec_benign`: `verifier::inline`, `verifier::opaque` (a spec fn's unfolding), `when_used_as_spec(f)`,
+/// `verus::internal(open)`, `(closed)` (a spec fn's body visibility), `(spec)`, `(spec(checked))`, `(proof)` (the
+/// mode), `(get_field_many_variants)` (an enum field accessor).
+pub open spec fn ghost_benign(t: Seq<u8>) -> bool {
+    t == b"#[verifier::inline]"@ || t == b"#[verifier::opaque]"@ || when_used(t)
         || t == b"#[verus::internal(open)]"@ || t == b"#[verus::internal(closed)]"@ || t == b"#[verus::internal(spec)]"@
         || t == b"#[verus::internal(spec(checked))]"@ || t == b"#[verus::internal(proof)]"@
-        || t == b"#[verus::internal(verus_macro)]"@ || t == b"#[verus::internal(get_field_many_variants)]"@
+        || t == b"#[verus::internal(get_field_many_variants)]"@
 }
 
 pub open spec fn nodecr(t: Seq<u8>) -> bool { t == b"#[verifier::exec_allows_no_decreases_clause]"@ }
 
-/// Every Verus attribute of the def at `path` is `benign`, or it is `exec_allows_no_decreases_clause` on `shell::run`.
-pub open spec fn attrs_ok(a: Seq<Vec<u8>>, path: Seq<u8>) -> bool {
+/// Every Verus attribute of the def at `path` is `exec_benign`, or `ghost_benign` on a ghost def, or it is
+/// `exec_allows_no_decreases_clause` on `shell::run`.
+pub open spec fn attrs_ok(a: Seq<Vec<u8>>, path: Seq<u8>, ghost: bool) -> bool {
     forall|q: int| 0 <= q < a.len() && vattr(trim_spec((#[trigger] a[q])@)) ==>
-        benign(trim_spec(a[q]@)) || (nodecr(trim_spec(a[q]@)) && path == b"shell::run"@)
+        exec_benign(trim_spec(a[q]@)) || (ghost && ghost_benign(trim_spec(a[q]@)))
+            || (nodecr(trim_spec(a[q]@)) && path == b"shell::run"@)
 }
 
-/// `t` occurs in `s` (bytes).
-pub open spec fn has_sub(s: Seq<u8>, t: Seq<u8>) -> bool {
-    exists|i: int| 0 <= i && i + t.len() <= s.len() && #[trigger] s.subrange(i, i + t.len()) == t
+/// A cfg record E9 accepts: a `#[cfg]` that held, whose predicate is `pred_ok` (`e9_lex`'s allow-list; a predicate
+/// naming Verus's own cfgs is refused, whoever wrote it: span data does not tell `verus!`'s records from user tokens it
+/// passes through, and on the real tree all of them sit on ghost stubs, which no walk enters); or a `cfg!`/`cfg_select!`
+/// expansion at a lexed `cfg !` (whose predicate `lex_ok` reads). A `#[cfg_attr]` record is refused (rustc keeps no
+/// predicate; the lex reads the source's).
+pub open spec fn cfg_ok(e: E9Rec, c: CfgRec) -> bool {
+    if c.kind@ == b"trace"@ { match c.pred { Some(p) => pred_ok(p@), None => false } }
+    else if c.kind@ == b"macro"@ { match c.site { Some(s) => lexed_at(e, s), None => false } }
+    else { false }
 }
 
-/// The record's predicate names Verus's own cfgs (`verus_keep_ghost`, `verus_keep_ghost_body`, `verus_verify..`).
-pub open spec fn names_verus(c: CfgRec) -> bool {
-    match c.pred { Some(p) => has_sub(p@, b"verus_keep_ghost"@) || has_sub(p@, b"verus_verify"@), None => false }
-}
-
-/// A cfg record E9 accepts: not a `#[cfg_attr]` (its predicate is lost: Verus's run may have taken the other side), and
-/// no predicate naming Verus's own cfgs. (A record verus_builtin_macros' code wrote could be accepted, Verus's erasure
-/// being the base, but its span data does not tell it from a user token `verus!` passes through: a `cfg!` written
-/// inside `verus!` expands under the `verus!` expansion, and the accessor records verus! generates carry root spans.
-/// So every such record is refused; on the real tree all of them sit on ghost stubs, which no walk enters.)
-pub open spec fn cfg_ok(c: CfgRec) -> bool {
-    c.kind@ != b"attr_trace"@ && !names_verus(c)
-}
-
-pub open spec fn cfgs_ok(r: Mark) -> bool {
-    match r.cfgs { Some(cs) => forall|q: int| 0 <= q < cs@.len() ==> cfg_ok(#[trigger] cs@[q]), None => false }
+pub open spec fn cfgs_ok(e: E9Rec, r: Mark) -> bool {
+    match r.cfgs { Some(cs) => forall|q: int| 0 <= q < cs@.len() ==> cfg_ok(e, #[trigger] cs@[q]), None => false }
 }
 
 /// The def `d` and every enclosing def (its `marks` parents, in the same dump) have rows with attributes, all
@@ -213,7 +218,7 @@ pub open spec fn chain_ok(e: E9Rec, d: DefId, fuel: nat) -> bool
 {
     if fuel == 0 { false } else {
         match mark_at(e, d) {
-            Some(r) => r.attrs matches Some(a) && attrs_ok(a@, r.path@) && cfgs_ok(r)
+            Some(r) => r.attrs matches Some(a) && attrs_ok(a@, r.path@, has_mode(r)) && cfgs_ok(e, r)
                 && match r.parent { Some(p) => chain_ok(e, p, (fuel - 1) as nat), None => true },
             None => false,
         }
@@ -224,7 +229,44 @@ pub open spec fn chain_ok(e: E9Rec, d: DefId, fuel: nat) -> bool
 /// accepted only on a stub, which no walk enters), and has no escape on it or an enclosing def.
 pub open spec fn marked(ds: Seq<Dump9>, x: nat, j: nat) -> bool {
     !in_ws(ds, ds[x as int].m.insts@[j as int].krate@) || match def_row(ds, x, j) {
-        Some((y, r)) => in_verus(r) && !has_mode(r) && chain_ok(ds[y as int].e, r.def, ds[y as int].e.marks@.len() + 1),
+        Some((y, r)) => in_verus(r) && !has_mode(r) && chain_ok(ds[y as int].e, r.def, ds[y as int].e.marks@.len() + 1)
+            && lex_ok(ds[y as int].e) && (derived(r) ==> self_ok(ds[y as int].e, r)),
+        None => false,
+    }
+}
+
+/// The def's innermost link with a macro def is not `verus!` (inside `verus!`, it is core's `Clone` derive).
+pub open spec fn derived(r: Mark) -> bool {
+    match r.expn { Some(es) => match mac_at(es@, 0) { Some(a) => !verus_link(es@[a as int]), None => false }, None => false }
+}
+
+/// A type inside `verus!`: its innermost link with a macro def is `verus!`, or core's `derive` attribute (which
+/// re-emits the type it sits on) with `verus!` next past `link_ok` links.
+pub open spec fn adt_in_verus(r: Mark) -> bool {
+    match r.expn {
+        Some(es) => match mac_at(es@, 0) {
+            Some(a) => verus_link(es@[a as int]) || (link_is(es@[a as int], b"Macro(Attr, \"derive\")"@, b"core"@) && verus_after(es@, a + 1)),
+            None => false,
+        },
+        None => false,
+    }
+}
+
+/// A derived impl item's impl (its parent) names a self-type ADT whose row is inside `verus!` and has no escape on it or
+/// an enclosing def (review round 2, C-1: an escape written on the type after the derive is on no link of the impl's
+/// chain, and the type is no ancestor of the impl).
+pub open spec fn self_ok(e: E9Rec, r: Mark) -> bool {
+    match r.parent {
+        Some(p) => match mark_at(e, p) {
+            Some(ir) => match ir.self_adt {
+                Some(a) => match mark_at(e, a) {
+                    Some(ar) => adt_in_verus(ar) && chain_ok(e, a, e.marks@.len() + 1),
+                    None => false,
+                },
+                None => false,
+            },
+            None => false,
+        },
         None => false,
     }
 }
@@ -671,9 +713,20 @@ pub open spec fn e9_complete(ds: Seq<Dump9>) -> bool {
 }
 
 /// The run's manifest, lines `member <crate>` (a workspace crate; it must have a dump), `external <crate>` (outside
-/// E9: the toolchain's crates, vstd, verus_builtin, ...), blank or `#` lines.
+/// E9: the toolchain's crates, vstd, verus_builtin, ...), `member-dir <dir>/` (a member's source directory), blank or
+/// `#` lines.
 pub open spec fn man_line(l: Seq<u8>) -> bool {
     l.len() == 0 || l[0] == 35u8 || starts(l, b"member "@) || starts(l, b"external "@)
+        || (starts(l, b"member-dir "@) && l.last() == 47u8)
+}
+
+/// A `member-dir <dir>/` line's directory: where a member's sources live, as the source map names them.
+pub open spec fn dir_of(l: Seq<u8>) -> Seq<u8> { l.subrange(11, l.len() as int) }
+
+/// A crate on the external list does not have its root source under a member's directory (review round 2, M-1: a
+/// member listed as external would be exempted silently).
+pub open spec fn src_ok(ls: Seq<Seq<u8>>, c: CrateRow) -> bool {
+    is_external(ls, c.name@) ==> forall|q: int| 0 <= q < ls.len() && starts(#[trigger] ls[q], b"member-dir "@) ==> !starts(c.src@, dir_of(ls[q]))
 }
 
 pub open spec fn is_member(ls: Seq<Seq<u8>>, k: Seq<u8>) -> bool { ls.contains(b"member "@ + k) }
@@ -689,6 +742,7 @@ pub open spec fn ws_ok(ds: Seq<Dump9>, man: Seq<u8>) -> bool {
         exists|x: int| 0 <= x < ds.len() && b"member "@ + (#[trigger] ds[x]).m.crate_name@ == ls[q]
     &&& forall|x: int, i: int| 0 <= x < ds.len() && 0 <= i < ds[x].m.insts@.len() ==>
         is_member(ls, (#[trigger] ds[x].m.insts@[i]).krate@) || is_external(ls, ds[x].m.insts@[i].krate@)
+    &&& forall|x: int, i: int| 0 <= x < ds.len() && 0 <= i < ds[x].e.crates@.len() ==> src_ok(ls, #[trigger] ds[x].e.crates@[i])
 }
 
 // ------------------------------------------------------------------ the report
@@ -701,6 +755,8 @@ pub open spec fn s_ok() -> Seq<u8> { seq![32u8, 111u8, 107u8, 10u8] }
 /// `e9-static `, `e9-asm ` (informational lines only).
 pub open spec fn p_static() -> Seq<u8> { seq![101u8, 57u8, 45u8, 115u8, 116u8, 97u8, 116u8, 105u8, 99u8, 32u8] }
 pub open spec fn p_asm() -> Seq<u8> { seq![101u8, 57u8, 45u8, 97u8, 115u8, 109u8, 32u8] }
+/// `e9-lex ` (informational lines only: a lex row that is not `lex_row_ok`).
+pub open spec fn p_lex() -> Seq<u8> { seq![101u8, 57u8, 45u8, 108u8, 101u8, 120u8, 32u8] }
 
 pub open spec fn ends_ok(l: Seq<u8>) -> bool { l.len() >= 4 && l.subrange(l.len() - 4, l.len() as int) == s_ok() }
 
@@ -710,7 +766,8 @@ pub open spec fn entry_line(name: Seq<u8>) -> Seq<u8> { p_entry() + name + s_ok(
 
 /// One E9 report line: a text without `\n`, then `\n`. An `e9 <name> ok` line claims `e9_root` of an instance named
 /// `<name>`; an `e9-entry <name> ok` line claims `e9_entry`. Every other line (`e9 <name> <Why>`, `e9-at <name>
-/// <Why>`, `e9-entry <name> Stub`, `e9-static <path> <Why>`, `e9-asm <path> Refused`) is informational.
+/// <Why>`, `e9-entry <name> Stub`, `e9-static <path> <Why>`, `e9-asm <path> Refused`, `e9-lex <file>:<offset> <ident>
+/// Refused`) is informational.
 #[verifier::opaque]
 pub open spec fn line9_ok(ds: Seq<Dump9>, l: Seq<u8>) -> bool {
     &&& l.len() > 0 && l.last() == 10u8 && no_nl(l.drop_last())

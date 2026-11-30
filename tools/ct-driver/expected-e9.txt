@@ -69,13 +69,17 @@ e9 crypto::bignum::pow2_mod Cfg
 e9 crypto::bignum::select_n Cfg
 e9 crypto::bignum::shift_down Cfg
 e9 crypto::bignum::sub_n Cfg
+e9 crypto::ct::declassify::<bool> Lex
+e9 crypto::ct::declassify::<u64> Lex
 e9 crypto::ecdsa::bits2octets_exec Cfg
 e9 crypto::ecdsa::cat33 Cfg
 e9 crypto::ecdsa::cat64 Cfg
 e9 crypto::ecdsa::cat97 Cfg
+e9 crypto::ecdsa::der_start Lex
 e9 crypto::ecdsa::ecdsa_r_exec Cfg
 e9 crypto::ecdsa::ecdsa_s_exec Cfg
 e9 crypto::ecdsa::p256_ecdsa_sign Cfg
+e9 crypto::ecdsa::push_der_uint Lex
 e9 crypto::ecdsa::reduce_n Cfg
 e9 crypto::ecdsa::rfc6979_init_exec Cfg
 e9 crypto::ecdsa::rfc6979_next Cfg
@@ -83,8 +87,10 @@ e9 crypto::ecdsa::sc_add Cfg
 e9 crypto::ecdsa::sc_in Cfg
 e9 crypto::ecdsa::sc_mul Cfg
 e9 crypto::ecdsa::sc_out Cfg
+e9 crypto::ecdsa::serialize_ecdsa_der Lex
 e9 crypto::gcm::aes128_gcm_open Cfg
 e9 crypto::gcm::aes128_gcm_seal Cfg
+e9 crypto::gcm::ctr_block Lex
 e9 crypto::gcm::gcm_tag_exec Cfg
 e9 crypto::gcm::gctr_append Cfg
 e9 crypto::gcm::gf128_mul_exec Cfg
@@ -114,19 +120,20 @@ e9 crypto::mont::sub4 Cfg
 e9 crypto::mont::sub_mod Cfg
 e9 crypto::p256::fe_add Cfg
 e9 crypto::p256::fe_eq Cfg
-e9 crypto::p256::fe_from_be Cfg
+e9 crypto::p256::fe_from_be Lex
 e9 crypto::p256::fe_inv Cfg
 e9 crypto::p256::fe_is_zero Cfg
 e9 crypto::p256::fe_mul Cfg
 e9 crypto::p256::fe_sub Cfg
 e9 crypto::p256::fe_to_be Cfg
+e9 crypto::p256::g_point Lex
 e9 crypto::p256::on_curve_fe Cfg
 e9 crypto::p256::p256_ecdh Cfg
 e9 crypto::p256::p256_public_key Cfg
 e9 crypto::p256::point_add_ct Cfg
 e9 crypto::p256::scalar_in_range Cfg
 e9 crypto::p256::scalar_mult_ct Cfg
-e9 crypto::p256::sec1_decode_exec Cfg
+e9 crypto::p256::sec1_decode_exec Lex
 e9 crypto::p256::sec1_encode_affine Cfg
 e9 crypto::p256::sel_pt Cfg
 e9 crypto::rsa::emsa_pss_encode_exec Cfg
@@ -134,7 +141,7 @@ e9 crypto::rsa::mgf1_exec Cfg
 e9 crypto::rsa::mod_pow_ct Cfg
 e9 crypto::rsa::modulus_bits Cfg
 e9 crypto::rsa::pow_step_ct Cfg
-e9 crypto::rsa::rsa_pss_sha256_sign Cfg
+e9 crypto::rsa::rsa_pss_sha256_sign Lex
 e9 crypto::rsa::rsa_pss_sign_inner Cfg
 e9 crypto::rsa::rsasp1 Cfg
 e9 crypto::sha256::add32_exec Cfg
@@ -149,35 +156,196 @@ e9 crypto::sha256::sha256_cat Cfg
 e9 crypto::sha256::ssig0_exec Cfg
 e9 crypto::sha256::ssig1_exec Cfg
 e9 crypto::sha256::words_be Cfg
+e9 h3::codes::is_h2_reserved_frame GhostAttr
+e9 h3::codes::is_h2_reserved_setting GhostAttr
+e9 h3::conn::H3Conn::on_stream_data GhostAttr
+e9 h3::conn::H3Conn::request_data GhostAttr
+e9 h3::conn::H3Conn::request_data_new GhostAttr
+e9 h3::conn::H3Conn::request_feed GhostAttr
+e9 h3::conn::H3Conn::send_response GhostAttr
+e9 h3::conn::H3Conn::uni_data GhostAttr
+e9 h3::conn::feed_req GhostAttr
+e9 h3::conn::feed_req_ok GhostAttr
+e9 h3::frame::parse_frame_payload GhostAttr
+e9 h3::frame::parse_settings GhostAttr
+e9 h3::frame::settings_ok GhostAttr
+e9 h3::message::check_response GhostAttr
+e9 h3::message::common_ok_x GhostAttr
+e9 h3::message::field_name_ok GhostAttr
+e9 h3::message::field_name_ok_w GhostAttr
+e9 h3::message::field_value_ok GhostAttr
+e9 h3::message::field_value_ok_w GhostAttr
+e9 h3::message::resp_header_ok_x GhostAttr
+e9 h3::message::syntax_ok_x GhostAttr
+e9 h3::message::tchar_lc GhostAttr
+e9 h3::message::validate_request GhostAttr
+e9 h3::message::validate_trailers GhostAttr
+e9 h3::message::vchar GhostAttr
+e9 h3::request::RequestStream::advance GhostAttr
+e9 h3::request::RequestStream::on_data GhostAttr
+e9 h3::request::headers_frame GhostAttr
+e9 h3::request::req_header_error GhostAttr
+e9 h3::request::run GhostAttr
+e9 h3::request::step_frame GhostAttr
+e9 h3::uni::UniStream::consume GhostAttr
+e9 h3::uni::UniStream::consume_control GhostAttr
+e9 h3::uni::UniStream::on_data GhostAttr
+e9 h3::uni::UniStream::parse_direct GhostAttr
+e9 h3::uni::UniStream::settle GhostAttr
+e9 h3::uni::UniStream::step GhostAttr
+e9 h3::uni::control_frame GhostAttr
+e9 h3::uni::control_frames GhostAttr
+e9 h3::uni::control_header_error GhostAttr
+e9 quic::ack_track::RecvPns::ack_only_allowed GhostAttr
+e9 quic::ack_track::RecvPns::has_new GhostAttr
+e9 quic::ack_track::RecvPns::is_duplicate GhostAttr
+e9 quic::ack_track::RecvPns::largest GhostAttr
 e9 quic::ack_track::RecvPns::ranges_capacity Unmarked
 e9 quic::aead::open_packet Cfg
 e9 quic::aead::seal_packet Cfg
+e9 quic::amp::AmpBudget::budget GhostAttr
+e9 quic::cid::LocalCids::is_active GhostAttr
+e9 quic::cid::PeerCids::is_active GhostAttr
 e9 quic::cid::PeerCids::retire_capacity Unmarked
+e9 quic::conn::Connection::ack_deadline_of GhostAttr
+e9 quic::conn::Connection::ack_due GhostAttr
+e9 quic::conn::Connection::active_path GhostAttr
+e9 quic::conn::Connection::add_space_packet GhostAttr
+e9 quic::conn::Connection::add_spaces GhostAttr
+e9 quic::conn::Connection::after_one_rtt GhostAttr
+e9 quic::conn::Connection::arrive GhostAttr
+e9 quic::conn::Connection::assign_dcid GhostAttr
+e9 quic::conn::Connection::assign_owed GhostAttr
+e9 quic::conn::Connection::backlog_step GhostAttr
+e9 quic::conn::Connection::build_close GhostAttr
+e9 quic::conn::Connection::build_path_datagram GhostAttr
+e9 quic::conn::Connection::build_space_packet GhostAttr
+e9 quic::conn::Connection::challenge_owed GhostAttr
+e9 quic::conn::Connection::choose_path GhostAttr
+e9 quic::conn::Connection::close GhostAttr
+e9 quic::conn::Connection::close_internal GhostAttr
+e9 quic::conn::Connection::close_on_error GhostAttr
+e9 quic::conn::Connection::close_packet GhostAttr
+e9 quic::conn::Connection::close_packets GhostAttr
+e9 quic::conn::Connection::close_timeout GhostAttr
+e9 quic::conn::Connection::collect_frames GhostAttr
+e9 quic::conn::Connection::collect_others GhostAttr
 e9 quic::conn::Connection::crypto_capacity Unmarked
+e9 quic::conn::Connection::crypto_frame GhostAttr
+e9 quic::conn::Connection::crypto_read GhostAttr
+e9 quic::conn::Connection::crypto_write GhostAttr
+e9 quic::conn::Connection::data_datagram GhostAttr
+e9 quic::conn::Connection::deliver_streams GhostAttr
+e9 quic::conn::Connection::discard_closed GhostAttr
+e9 quic::conn::Connection::ensure_path GhostAttr
+e9 quic::conn::Connection::expire_paths GhostAttr
+e9 quic::conn::Connection::fail_paths GhostAttr
+e9 quic::conn::Connection::fall_back GhostAttr
+e9 quic::conn::Connection::fire_pto GhostAttr
+e9 quic::conn::Connection::fire_ptos GhostAttr
+e9 quic::conn::Connection::gate_packet GhostAttr
+e9 quic::conn::Connection::header_bytes GhostAttr
+e9 quic::conn::Connection::idle_deadline GhostAttr
+e9 quic::conn::Connection::is_closed GhostAttr
+e9 quic::conn::Connection::is_stale GhostAttr
+e9 quic::conn::Connection::largest_pn GhostAttr
+e9 quic::conn::Connection::make_packet GhostAttr
+e9 quic::conn::Connection::migrate GhostAttr
+e9 quic::conn::Connection::next_pn_len GhostAttr
+e9 quic::conn::Connection::next_timeout GhostAttr
+e9 quic::conn::Connection::note_peer_used GhostAttr
+e9 quic::conn::Connection::on_cid_frame GhostAttr
+e9 quic::conn::Connection::on_counted GhostAttr
+e9 quic::conn::Connection::on_counted_one GhostAttr
+e9 quic::conn::Connection::on_crypto_frame GhostAttr
+e9 quic::conn::Connection::on_datagram GhostAttr
+e9 quic::conn::Connection::on_frame GhostAttr
+e9 quic::conn::Connection::on_frames GhostAttr
+e9 quic::conn::Connection::on_handshake_complete GhostAttr
+e9 quic::conn::Connection::on_lost_frame GhostAttr
+e9 quic::conn::Connection::on_packet GhostAttr
+e9 quic::conn::Connection::on_path_frame GhostAttr
+e9 quic::conn::Connection::on_path_response GhostAttr
+e9 quic::conn::Connection::on_peer_params GhostAttr
+e9 quic::conn::Connection::on_reset_candidate GhostAttr
+e9 quic::conn::Connection::on_stream_frame GhostAttr
+e9 quic::conn::Connection::on_timeout GhostAttr
+e9 quic::conn::Connection::on_tls_alert GhostAttr
+e9 quic::conn::Connection::open_timeout GhostAttr
 e9 quic::conn::Connection::path_budget Unmarked
 e9 quic::conn::Connection::path_budget::{closure#0} Unmarked
+e9 quic::conn::Connection::path_dcid GhostAttr
+e9 quic::conn::Connection::path_packet GhostAttr
+e9 quic::conn::Connection::path_state GhostAttr
+e9 quic::conn::Connection::peer_uni_limit GhostAttr
+e9 quic::conn::Connection::phase GhostAttr
+e9 quic::conn::Connection::poll_open GhostAttr
+e9 quic::conn::Connection::poll_transmit GhostAttr
+e9 quic::conn::Connection::pto GhostAttr
+e9 quic::conn::Connection::pto_deadline_of GhostAttr
+e9 quic::conn::Connection::pto_passed GhostAttr
+e9 quic::conn::Connection::repair_pairs GhostAttr
+e9 quic::conn::Connection::response_owed GhostAttr
+e9 quic::conn::Connection::rewrite_active GhostAttr
+e9 quic::conn::Connection::rewrite_path GhostAttr
+e9 quic::conn::Connection::rewrite_stale GhostAttr
+e9 quic::conn::Connection::room_for GhostAttr
 e9 quic::conn::Connection::send_buffered Unmarked
 e9 quic::conn::Connection::send_buffered::{closure#0} Unmarked
+e9 quic::conn::Connection::send_path_datagram GhostAttr
 e9 quic::conn::Connection::send_range_counts Unmarked
 e9 quic::conn::Connection::send_range_counts::{closure#0} Unmarked
+e9 quic::conn::Connection::split_pair GhostAttr
+e9 quic::conn::Connection::start_frames GhostAttr
+e9 quic::conn::Connection::stream_frames GhostAttr
+e9 quic::conn::Connection::stream_write GhostAttr
+e9 quic::conn::Connection::timeout_phase GhostAttr
+e9 quic::conn::Connection::validated_paths GhostAttr
 e9 quic::crypto_stream::CryptoStream::capacities Unmarked
 e9 quic::crypto_stream::CryptoStream::capacities::go Unmarked
+e9 quic::flow::RecvCredit::consumed GhostAttr
+e9 quic::flow::RecvCredit::limit GhostAttr
+e9 quic::flow::RecvCredit::pending GhostAttr
+e9 quic::flow::SendCredit::available GhostAttr
+e9 quic::flow::SendCredit::max GhostAttr
+e9 quic::flow::SendCredit::used GhostAttr
 e9 quic::frags::Frags::capacity Unmarked
 e9 quic::frags::Frags::capacity::go Unmarked
 e9 quic::frags::Frags::chunk_lens Unmarked
 e9 quic::frags::Frags::chunk_lens::go Unmarked
+e9 quic::h3_server::H3Server::apply GhostAttr
+e9 quic::h3_server::H3Server::apply_one GhostAttr
+e9 quic::h3_server::H3Server::feed GhostAttr
+e9 quic::h3_server::H3Server::feed_all GhostAttr
+e9 quic::h3_server::H3Server::flush GhostAttr
+e9 quic::h3_server::H3Server::flush_head GhostAttr
+e9 quic::h3_server::H3Server::on_datagram GhostAttr
+e9 quic::h3_server::H3Server::on_timeout GhostAttr
 e9 quic::h3_server::H3Server::pending_bytes Unmarked
 e9 quic::h3_server::H3Server::pending_bytes::{closure#0} Unmarked
+e9 quic::h3_server::H3Server::pump GhostAttr
+e9 quic::h3_server::H3Server::send_response GhostAttr
+e9 quic::h3_server::H3Server::shutdown GhostAttr
 e9 quic::hp::apply_hp Cfg
 e9 quic::hp::hp_mask Cfg
 e9 quic::hp::remove_hp Cfg
+e9 quic::lifecycle::Lifecycle::deadline GhostAttr
+e9 quic::lifecycle::Lifecycle::may_send_close GhostAttr
+e9 quic::lifecycle::Lifecycle::phase GhostAttr
+e9 quic::path::Paths::active GhostAttr
+e9 quic::path::Paths::budget GhostAttr
 e9 quic::path::Paths::capacities Unmarked
-e9 quic::pipeline::accept_datagram Cfg
+e9 quic::path::Paths::index GhostAttr
+e9 quic::path::Paths::last_validated GhostAttr
+e9 quic::path::Paths::mtu_failed GhostAttr
+e9 quic::path::Paths::mtu_ok GhostAttr
+e9 quic::path::Paths::state GhostAttr
+e9 quic::pipeline::accept_datagram GhostAttr
 e9 quic::pipeline::open_first Cfg
-e9 quic::pipeline::open_for Cfg
-e9 quic::pipeline::receive Cfg
-e9 quic::pipeline::refeed_one_rtt Cfg
-e9 quic::pipeline::transmit Cfg
+e9 quic::pipeline::open_for GhostAttr
+e9 quic::pipeline::receive GhostAttr
+e9 quic::pipeline::refeed_one_rtt GhostAttr
+e9 quic::pipeline::transmit GhostAttr
 e9 quic::protect::open_datagram Cfg
 e9 quic::protect::open_one Cfg
 e9 quic::protect::protect Cfg
@@ -188,19 +356,78 @@ e9 quic::protect::unprotect_at Cfg
 e9 quic::ranges::PieceSet::to_vec Unmarked
 e9 quic::ranges::RangeSet::to_vec Unmarked
 e9 quic::ranges::walk Unmarked
+e9 quic::reassembly::Reassembly::buf_len GhostAttr
 e9 quic::reassembly::Reassembly::page_count Unmarked
+e9 quic::recovery::Recovery::pto_deadline GhostAttr
+e9 quic::recovery::Recovery::pto_us GhostAttr
+e9 quic::recv_stream::RecvStream::buffered_len GhostAttr
+e9 quic::recv_stream::RecvStream::data_gate GhostAttr
+e9 quic::recv_stream::RecvStream::on_data GhostAttr
+e9 quic::recv_stream::RecvStream::on_reset GhostAttr
 e9 quic::recv_stream::RecvStream::page_count Unmarked
+e9 quic::recv_stream::RecvStream::pending_credit GhostAttr
+e9 quic::recv_stream::RecvStream::pending_stop GhostAttr
+e9 quic::recv_stream::RecvStream::retired_exec GhostAttr
 e9 quic::ring::Ring::has_slots Unmarked
 e9 quic::ring::Ring::page_count Unmarked
 e9 quic::ring::Ring::page_count::{closure#0} Unmarked
 e9 quic::route::CidTable::capacities Unmarked
+e9 quic::route::CidTable::has_room GhostAttr
+e9 quic::route::route GhostAttr
 e9 quic::send_stream::SendStream::buf_capacity Unmarked
+e9 quic::send_stream::SendStream::max GhostAttr
+e9 quic::send_stream::SendStream::new_len GhostAttr
+e9 quic::send_stream::SendStream::next_off GhostAttr
+e9 quic::send_stream::SendStream::pending_reset GhostAttr
+e9 quic::send_stream::SendStream::poll_data GhostAttr
+e9 quic::send_stream::SendStream::poll_data_w GhostAttr
 e9 quic::send_stream::SendStream::range_sets Unmarked
+e9 quic::send_stream::SendStream::send_new GhostAttr
 e9 quic::sent::SentPackets::inflight_capacity Unmarked
+e9 quic::sent::SentPackets::largest_acked GhostAttr
+e9 quic::sent::SentPackets::next_pn GhostAttr
+e9 quic::stream_id::StreamIds::local_uni_created GhostAttr
+e9 quic::stream_id::StreamIds::local_uni_limit GhostAttr
+e9 quic::stream_id::StreamIds::on_peer_stream GhostAttr
+e9 quic::stream_id::StreamIds::open_local_uni GhostAttr
+e9 quic::stream_id::StreamIds::peer_limit GhostAttr
+e9 quic::stream_id::StreamIds::pending_max_streams GhostAttr
+e9 quic::streams::Streams::apply_recv GhostAttr
+e9 quic::streams::Streams::check GhostAttr
+e9 quic::streams::Streams::deliver GhostAttr
+e9 quic::streams::Streams::deliver_at GhostAttr
+e9 quic::streams::Streams::deliver_at_head GhostAttr
+e9 quic::streams::Streams::deliver_some GhostAttr
+e9 quic::streams::Streams::local_uni_limit GhostAttr
+e9 quic::streams::Streams::on_frame GhostAttr
+e9 quic::streams::Streams::on_frame_lost GhostAttr
+e9 quic::streams::Streams::open_one GhostAttr
+e9 quic::streams::Streams::open_to GhostAttr
+e9 quic::streams::Streams::peer_max_data GhostAttr
+e9 quic::streams::Streams::poll_control GhostAttr
+e9 quic::streams::Streams::poll_credits GhostAttr
+e9 quic::streams::Streams::poll_frames GhostAttr
+e9 quic::streams::Streams::poll_max_data GhostAttr
+e9 quic::streams::Streams::poll_max_streams GhostAttr
+e9 quic::streams::Streams::poll_resets GhostAttr
+e9 quic::streams::Streams::poll_stops GhostAttr
+e9 quic::streams::Streams::poll_stream_at GhostAttr
+e9 quic::streams::Streams::poll_streams GhostAttr
+e9 quic::streams::Streams::recv_lost GhostAttr
+e9 quic::streams::Streams::recv_op_at GhostAttr
 e9 quic::streams::Streams::send_buffered Unmarked
 e9 quic::streams::Streams::send_capacity Unmarked
 e9 quic::streams::Streams::send_capacity::{closure#0} Unmarked
 e9 quic::streams::Streams::send_range_counts Unmarked
+e9 quic::streams::Streams::stream_frame GhostAttr
+e9 quic::streams::Streams::write GhostAttr
+e9 quic::streams::Streams::write_new GhostAttr
+e9 quic::streams::deliver_entry GhostAttr
+e9 quic::streams::feed_entry GhostAttr
+e9 quic::streams::feed_recv GhostAttr
+e9 quic::streams::feed_stream GhostAttr
+e9 quic::streams::poll_chunk GhostAttr
+e9 quic::streams::poll_stream GhostAttr
 e9 quictls::keys::initial_keys Cfg
 e9 quictls::server::QuicServer::<'_>::accept Cfg
 e9 server::Conn::<'_>::respond Unmarked
@@ -299,7 +526,7 @@ e9 tls::schedule::message_hash Cfg
 e9 tls::schedule::verify_data Cfg
 e9 tls::server::ServerHandshake::<'_>::on_crypto Cfg
 e9 tls::server::ServerHandshake::<'_>::step Cfg
-e9 tls::sign::sign_cv Cfg
+e9 tls::sign::sign_cv Lex
 e9 tls::sign::sign_ecdsa Cfg
 e9-at <quic::aead::PacketKeys as std::fmt::Debug>::fmt Unmarked
 e9-at <quic::h3_server::SendError as std::cmp::PartialEq>::eq Derive
@@ -334,13 +561,17 @@ e9-at crypto::bignum::pow2_mod Cfg
 e9-at crypto::bignum::select_n Cfg
 e9-at crypto::bignum::shift_down Cfg
 e9-at crypto::bignum::sub_n Cfg
+e9-at crypto::ct::declassify::<bool> Lex
+e9-at crypto::ct::declassify::<u64> Lex
 e9-at crypto::ecdsa::bits2octets_exec Cfg
 e9-at crypto::ecdsa::cat33 Cfg
 e9-at crypto::ecdsa::cat64 Cfg
 e9-at crypto::ecdsa::cat97 Cfg
+e9-at crypto::ecdsa::der_start Lex
 e9-at crypto::ecdsa::ecdsa_r_exec Cfg
 e9-at crypto::ecdsa::ecdsa_s_exec Cfg
 e9-at crypto::ecdsa::p256_ecdsa_sign Cfg
+e9-at crypto::ecdsa::push_der_uint Lex
 e9-at crypto::ecdsa::reduce_n Cfg
 e9-at crypto::ecdsa::rfc6979_init_exec Cfg
 e9-at crypto::ecdsa::rfc6979_next Cfg
@@ -348,8 +579,10 @@ e9-at crypto::ecdsa::sc_add Cfg
 e9-at crypto::ecdsa::sc_in Cfg
 e9-at crypto::ecdsa::sc_mul Cfg
 e9-at crypto::ecdsa::sc_out Cfg
+e9-at crypto::ecdsa::serialize_ecdsa_der Lex
 e9-at crypto::gcm::aes128_gcm_open Cfg
 e9-at crypto::gcm::aes128_gcm_seal Cfg
+e9-at crypto::gcm::ctr_block Lex
 e9-at crypto::gcm::gcm_tag_exec Cfg
 e9-at crypto::gcm::gctr_append Cfg
 e9-at crypto::gcm::gf128_mul_exec Cfg
@@ -379,17 +612,20 @@ e9-at crypto::mont::sub4 Cfg
 e9-at crypto::mont::sub_mod Cfg
 e9-at crypto::p256::fe_add Cfg
 e9-at crypto::p256::fe_eq Cfg
+e9-at crypto::p256::fe_from_be Lex
 e9-at crypto::p256::fe_inv Cfg
 e9-at crypto::p256::fe_is_zero Cfg
 e9-at crypto::p256::fe_mul Cfg
 e9-at crypto::p256::fe_sub Cfg
 e9-at crypto::p256::fe_to_be Cfg
+e9-at crypto::p256::g_point Lex
 e9-at crypto::p256::on_curve_fe Cfg
 e9-at crypto::p256::p256_ecdh Cfg
 e9-at crypto::p256::p256_public_key Cfg
 e9-at crypto::p256::point_add_ct Cfg
 e9-at crypto::p256::scalar_in_range Cfg
 e9-at crypto::p256::scalar_mult_ct Cfg
+e9-at crypto::p256::sec1_decode_exec Lex
 e9-at crypto::p256::sec1_encode_affine Cfg
 e9-at crypto::p256::sel_pt Cfg
 e9-at crypto::rsa::emsa_pss_encode_exec Cfg
@@ -397,6 +633,7 @@ e9-at crypto::rsa::mgf1_exec Cfg
 e9-at crypto::rsa::mod_pow_ct Cfg
 e9-at crypto::rsa::modulus_bits Cfg
 e9-at crypto::rsa::pow_step_ct Cfg
+e9-at crypto::rsa::rsa_pss_sha256_sign Lex
 e9-at crypto::rsa::rsa_pss_sign_inner Cfg
 e9-at crypto::rsa::rsasp1 Cfg
 e9-at crypto::sha256::add32_exec Cfg
@@ -411,7 +648,18 @@ e9-at crypto::sha256::sha256_cat Cfg
 e9-at crypto::sha256::ssig0_exec Cfg
 e9-at crypto::sha256::ssig1_exec Cfg
 e9-at crypto::sha256::words_be Cfg
+e9-at h3::codes::is_h2_reserved_frame GhostAttr
+e9-at h3::codes::is_h2_reserved_setting GhostAttr
+e9-at h3::message::tchar_lc GhostAttr
+e9-at h3::message::vchar GhostAttr
+e9-at quic::ack_track::RecvPns::ack_only_allowed GhostAttr
+e9-at quic::ack_track::RecvPns::has_new GhostAttr
+e9-at quic::ack_track::RecvPns::is_duplicate GhostAttr
+e9-at quic::ack_track::RecvPns::largest GhostAttr
 e9-at quic::ack_track::RecvPns::ranges_capacity Unmarked
+e9-at quic::amp::AmpBudget::budget GhostAttr
+e9-at quic::cid::LocalCids::is_active GhostAttr
+e9-at quic::cid::PeerCids::is_active GhostAttr
 e9-at quic::cid::PeerCids::retire_capacity Unmarked
 e9-at quic::conn::Connection::crypto_capacity Unmarked
 e9-at quic::conn::Connection::path_budget Unmarked
@@ -422,25 +670,56 @@ e9-at quic::conn::Connection::send_range_counts Unmarked
 e9-at quic::conn::Connection::send_range_counts::{closure#0} Unmarked
 e9-at quic::crypto_stream::CryptoStream::capacities Unmarked
 e9-at quic::crypto_stream::CryptoStream::capacities::go Unmarked
+e9-at quic::flow::RecvCredit::consumed GhostAttr
+e9-at quic::flow::RecvCredit::limit GhostAttr
+e9-at quic::flow::RecvCredit::pending GhostAttr
+e9-at quic::flow::SendCredit::available GhostAttr
+e9-at quic::flow::SendCredit::max GhostAttr
+e9-at quic::flow::SendCredit::used GhostAttr
 e9-at quic::frags::Frags::capacity Unmarked
 e9-at quic::frags::Frags::capacity::go Unmarked
 e9-at quic::frags::Frags::chunk_lens Unmarked
 e9-at quic::frags::Frags::chunk_lens::go Unmarked
 e9-at quic::h3_server::H3Server::pending_bytes Unmarked
 e9-at quic::h3_server::H3Server::pending_bytes::{closure#0} Unmarked
+e9-at quic::lifecycle::Lifecycle::deadline GhostAttr
+e9-at quic::lifecycle::Lifecycle::may_send_close GhostAttr
+e9-at quic::lifecycle::Lifecycle::phase GhostAttr
+e9-at quic::path::Paths::active GhostAttr
+e9-at quic::path::Paths::budget GhostAttr
 e9-at quic::path::Paths::capacities Unmarked
+e9-at quic::path::Paths::index GhostAttr
+e9-at quic::path::Paths::last_validated GhostAttr
+e9-at quic::path::Paths::mtu_failed GhostAttr
+e9-at quic::path::Paths::mtu_ok GhostAttr
+e9-at quic::path::Paths::state GhostAttr
 e9-at quic::ranges::PieceSet::to_vec Unmarked
 e9-at quic::ranges::RangeSet::to_vec Unmarked
 e9-at quic::ranges::walk Unmarked
+e9-at quic::reassembly::Reassembly::buf_len GhostAttr
 e9-at quic::reassembly::Reassembly::page_count Unmarked
+e9-at quic::recovery::Recovery::pto_us GhostAttr
+e9-at quic::recv_stream::RecvStream::buffered_len GhostAttr
 e9-at quic::recv_stream::RecvStream::page_count Unmarked
+e9-at quic::recv_stream::RecvStream::pending_credit GhostAttr
+e9-at quic::recv_stream::RecvStream::pending_stop GhostAttr
 e9-at quic::ring::Ring::has_slots Unmarked
 e9-at quic::ring::Ring::page_count Unmarked
 e9-at quic::ring::Ring::page_count::{closure#0} Unmarked
 e9-at quic::route::CidTable::capacities Unmarked
+e9-at quic::route::CidTable::has_room GhostAttr
 e9-at quic::send_stream::SendStream::buf_capacity Unmarked
+e9-at quic::send_stream::SendStream::max GhostAttr
+e9-at quic::send_stream::SendStream::next_off GhostAttr
+e9-at quic::send_stream::SendStream::pending_reset GhostAttr
 e9-at quic::send_stream::SendStream::range_sets Unmarked
 e9-at quic::sent::SentPackets::inflight_capacity Unmarked
+e9-at quic::sent::SentPackets::largest_acked GhostAttr
+e9-at quic::sent::SentPackets::next_pn GhostAttr
+e9-at quic::stream_id::StreamIds::local_uni_created GhostAttr
+e9-at quic::stream_id::StreamIds::local_uni_limit GhostAttr
+e9-at quic::stream_id::StreamIds::peer_limit GhostAttr
+e9-at quic::stream_id::StreamIds::pending_max_streams GhostAttr
 e9-at quic::streams::Streams::send_buffered Unmarked
 e9-at quic::streams::Streams::send_capacity Unmarked
 e9-at quic::streams::Streams::send_capacity::{closure#0} Unmarked
@@ -500,3 +779,104 @@ e9-at server::run::{closure#0} Unmarked
 e9-at server::send_all Unmarked
 e9-at server::setopt Unmarked
 e9-entry server::main ok
+e9-lex crates/crypto/src/aes.rs:11374 cfg_attr Refused
+e9-lex crates/crypto/src/aes.rs:12090 cfg_attr Refused
+e9-lex crates/crypto/src/aes.rs:12626 cfg_attr Refused
+e9-lex crates/crypto/src/aes.rs:13143 cfg_attr Refused
+e9-lex crates/crypto/src/aes.rs:14885 cfg_attr Refused
+e9-lex crates/crypto/src/aes.rs:16841 cfg_attr Refused
+e9-lex crates/crypto/src/aes.rs:19931 cfg_attr Refused
+e9-lex crates/crypto/src/aes.rs:21589 cfg_attr Refused
+e9-lex crates/crypto/src/aes.rs:5214 cfg_attr Refused
+e9-lex crates/crypto/src/aes.rs:6051 cfg_attr Refused
+e9-lex crates/crypto/src/bignum.rs:12608 cfg_attr Refused
+e9-lex crates/crypto/src/bignum.rs:16198 cfg_attr Refused
+e9-lex crates/crypto/src/bignum.rs:19486 cfg_attr Refused
+e9-lex crates/crypto/src/bignum.rs:19705 cfg_attr Refused
+e9-lex crates/crypto/src/bignum.rs:21410 cfg_attr Refused
+e9-lex crates/crypto/src/bignum.rs:23787 cfg_attr Refused
+e9-lex crates/crypto/src/bignum.rs:25917 cfg_attr Refused
+e9-lex crates/crypto/src/bignum.rs:28747 cfg_attr Refused
+e9-lex crates/crypto/src/bignum.rs:30943 cfg_attr Refused
+e9-lex crates/crypto/src/bignum.rs:32244 cfg_attr Refused
+e9-lex crates/crypto/src/bignum.rs:35484 cfg_attr Refused
+e9-lex crates/crypto/src/bignum.rs:38062 cfg_attr Refused
+e9-lex crates/crypto/src/bignum.rs:6649 cfg_attr Refused
+e9-lex crates/crypto/src/bignum.rs:9039 cfg_attr Refused
+e9-lex crates/crypto/src/ecdsa.rs:19477 cfg_attr Refused
+e9-lex crates/crypto/src/ecdsa.rs:20028 cfg_attr Refused
+e9-lex crates/crypto/src/ecdsa.rs:21278 cfg_attr Refused
+e9-lex crates/crypto/src/ecdsa.rs:21925 cfg_attr Refused
+e9-lex crates/crypto/src/ecdsa.rs:22429 cfg_attr Refused
+e9-lex crates/crypto/src/ecdsa.rs:23251 cfg_attr Refused
+e9-lex crates/crypto/src/ecdsa.rs:23840 cfg_attr Refused
+e9-lex crates/crypto/src/ecdsa.rs:25039 cfg_attr Refused
+e9-lex crates/crypto/src/ecdsa.rs:25786 cfg_attr Refused
+e9-lex crates/crypto/src/ecdsa.rs:26274 cfg_attr Refused
+e9-lex crates/crypto/src/ecdsa.rs:27141 cfg_attr Refused
+e9-lex crates/crypto/src/ecdsa.rs:28640 cfg_attr Refused
+e9-lex crates/crypto/src/ecdsa.rs:29289 cfg_attr Refused
+e9-lex crates/crypto/src/ecdsa.rs:6286 cfg_attr Refused
+e9-lex crates/crypto/src/gcm.rs:10131 cfg_attr Refused
+e9-lex crates/crypto/src/gcm.rs:16219 cfg_attr Refused
+e9-lex crates/crypto/src/gcm.rs:22975 cfg_attr Refused
+e9-lex crates/crypto/src/gcm.rs:26210 cfg_attr Refused
+e9-lex crates/crypto/src/gcm.rs:27482 cfg_attr Refused
+e9-lex crates/crypto/src/gcm.rs:5088 cfg_attr Refused
+e9-lex crates/crypto/src/gcm.rs:6257 cfg_attr Refused
+e9-lex crates/crypto/src/gcm.rs:9409 cfg_attr Refused
+e9-lex crates/crypto/src/hkdf.rs:2463 cfg_attr Refused
+e9-lex crates/crypto/src/hkdf.rs:3157 cfg_attr Refused
+e9-lex crates/crypto/src/hkdf.rs:3579 cfg_attr Refused
+e9-lex crates/crypto/src/hmac.rs:1444 cfg_attr Refused
+e9-lex crates/crypto/src/hmac.rs:3251 cfg_attr Refused
+e9-lex crates/crypto/src/mont.rs:13669 cfg_attr Refused
+e9-lex crates/crypto/src/mont.rs:15900 cfg_attr Refused
+e9-lex crates/crypto/src/mont.rs:21696 cfg_attr Refused
+e9-lex crates/crypto/src/mont.rs:25616 cfg_attr Refused
+e9-lex crates/crypto/src/mont.rs:26117 cfg_attr Refused
+e9-lex crates/crypto/src/mont.rs:27144 cfg_attr Refused
+e9-lex crates/crypto/src/mont.rs:28159 cfg_attr Refused
+e9-lex crates/crypto/src/mont.rs:29475 cfg_attr Refused
+e9-lex crates/crypto/src/mont.rs:29835 cfg_attr Refused
+e9-lex crates/crypto/src/mont.rs:30530 cfg_attr Refused
+e9-lex crates/crypto/src/mont.rs:31444 cfg_attr Refused
+e9-lex crates/crypto/src/mont.rs:3178 cfg_attr Refused
+e9-lex crates/crypto/src/mont.rs:38771 cfg_attr Refused
+e9-lex crates/crypto/src/mont.rs:44123 cfg_attr Refused
+e9-lex crates/crypto/src/mont.rs:44875 cfg_attr Refused
+e9-lex crates/crypto/src/mont.rs:45933 cfg_attr Refused
+e9-lex crates/crypto/src/p256.rs:15617 cfg_attr Refused
+e9-lex crates/crypto/src/p256.rs:16137 cfg_attr Refused
+e9-lex crates/crypto/src/p256.rs:16555 cfg_attr Refused
+e9-lex crates/crypto/src/p256.rs:16997 cfg_attr Refused
+e9-lex crates/crypto/src/p256.rs:19272 cfg_attr Refused
+e9-lex crates/crypto/src/p256.rs:19710 cfg_attr Refused
+e9-lex crates/crypto/src/p256.rs:20114 cfg_attr Refused
+e9-lex crates/crypto/src/p256.rs:21363 cfg_attr Refused
+e9-lex crates/crypto/src/p256.rs:23863 cfg_attr Refused
+e9-lex crates/crypto/src/p256.rs:26114 cfg_attr Refused
+e9-lex crates/crypto/src/p256.rs:27785 cfg_attr Refused
+e9-lex crates/crypto/src/p256.rs:31061 cfg_attr Refused
+e9-lex crates/crypto/src/p256.rs:7773 cfg_attr Refused
+e9-lex crates/crypto/src/p256.rs:8502 cfg_attr Refused
+e9-lex crates/crypto/src/p256.rs:9488 cfg_attr Refused
+e9-lex crates/crypto/src/rsa.rs:13150 cfg_attr Refused
+e9-lex crates/crypto/src/rsa.rs:16147 cfg_attr Refused
+e9-lex crates/crypto/src/rsa.rs:18120 cfg_attr Refused
+e9-lex crates/crypto/src/rsa.rs:24613 cfg_attr Refused
+e9-lex crates/crypto/src/rsa.rs:4967 cfg_attr Refused
+e9-lex crates/crypto/src/rsa.rs:6973 cfg_attr Refused
+e9-lex crates/crypto/src/rsa.rs:8879 cfg_attr Refused
+e9-lex crates/crypto/src/sha256.rs:10109 cfg_attr Refused
+e9-lex crates/crypto/src/sha256.rs:13818 cfg_attr Refused
+e9-lex crates/crypto/src/sha256.rs:19831 cfg_attr Refused
+e9-lex crates/crypto/src/sha256.rs:23417 cfg_attr Refused
+e9-lex crates/crypto/src/sha256.rs:6103 cfg_attr Refused
+e9-lex crates/crypto/src/sha256.rs:6333 cfg_attr Refused
+e9-lex crates/crypto/src/sha256.rs:6520 cfg_attr Refused
+e9-lex crates/crypto/src/sha256.rs:6716 cfg_attr Refused
+e9-lex crates/crypto/src/sha256.rs:6935 cfg_attr Refused
+e9-lex crates/crypto/src/sha256.rs:7153 cfg_attr Refused
+e9-lex crates/crypto/src/sha256.rs:7357 cfg_attr Refused
+e9-lex crates/crypto/src/sha256.rs:8370 cfg_attr Refused

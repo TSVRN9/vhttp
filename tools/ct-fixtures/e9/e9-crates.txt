@@ -1,7 +1,12 @@
-# E9's manifest for the fixtures: the members (each must have a dump) and the crates outside E9.
+# E9's manifest for the fixtures: the members (each must have a dump), their source directories, and the crates outside E9.
 member e9fix
 member e9up
 member shell
+member e9cfg
+member-dir e9fix/
+member-dir e9up/
+member-dir shell/
+member-dir e9cfg/
 external core
 external alloc
 external std
