@@ -263,6 +263,8 @@ pub open spec fn ok_term(p: Program, ls: Seq<FnLab>, f: nat, t: Term) -> bool {
             &&& ok_place(b, l, dst)
             // rule: Call(Fn(g)) | g's return label ⊑ wr(dst)
             &&& lab(gl, 0) ==> lab(l, dst.local as nat)
+            // rule: Call(Fn(g)) | a tick's amount public (its `Tick(k)` event shows it)
+            &&& gb.mark is Tick && args@.len() > 1 ==> !sec_op(b, l, args@[1])
         },
         // rule: Call(Intr) | per-intrinsic (ok_intr)
         Term::Call(Callee::Intr(k), args, dst, _) => ok_intr(b, l, k, args@, dst),

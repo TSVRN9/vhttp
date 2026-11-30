@@ -394,6 +394,7 @@ fn stable(b: &Body, lp: &Vec<bool>, bound: &Atom) -> bool {
         Atom::Const(_) => true,
         Atom::Val(y, _) => unwritten(b, lp, *y),
         Atom::Len(y) => unwritten(b, lp, *y),
+        Atom::Elems(y) => unwritten(b, lp, *y),
         Atom::Gap(_, _) => false,
     }
 }

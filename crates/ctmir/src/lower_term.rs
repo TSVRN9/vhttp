@@ -21,18 +21,41 @@ verus! {
 pub type Keys = Vec<(Vec<u8>, DefId, Option<usize>)>;
 
 /// Binds `key` to `(def, inst)`; `false` when it names something else already (`ct_key` drops
-/// generic args, so distinct fns can share one).
-pub fn bind(keys: &mut Keys, key: &[u8], def: DefId, inst: Option<usize>) -> bool {
+/// generic args, so distinct fns can share one). Several internal instances of one generic def may share a key that no
+/// policy or manifest line names (`named`; controller ruling, Task 16 F7: `Ghost::assume_new_fallback` at several
+/// `T`): each is translated like any fn, and no claim reads a key (a root's is named, so it stays unique). Distinct
+/// defs, a leaf beside an instance, and every named key stay refused.
+pub fn bind(keys: &mut Keys, key: &[u8], def: DefId, inst: Option<usize>, named: bool) -> bool {
     let mut k: usize = 0;
     while k < keys.len()
         invariant k <= keys@.len(),
         decreases keys.len() - k,
     {
-        if bytes_eq(keys[k].0.as_slice(), key) { return keys[k].1 == def && keys[k].2 == inst; }
+        if bytes_eq(keys[k].0.as_slice(), key) {
+            if keys[k].1 != def { return false; }
+            if keys[k].2 == inst { return true; }
+            return !named && keys[k].2.is_some() && inst.is_some();
+        }
         k += 1;
     }
     keys.push((msg(key), def, inst));
     true
+}
+
+/// A policy or manifest line names `key` (`translate-crate` and `internal-crate` name crates, not fns).
+pub fn named_key(pol: &Policy, key: &[u8]) -> bool {
+    has_exec(&pol.roots, key) || has_exec(&pol.cost_roots, key) || has_exec(&pol.declassify, key) || has_exec(&pol.ghost_unit, key)
+        || {
+            let mut i: usize = 0;
+            let mut hit = false;
+            while i < pol.labels.len()
+                decreases pol.labels.len() - i,
+            {
+                if bytes_eq(pol.labels[i].0.as_slice(), key) { hit = true; }
+                i += 1;
+            }
+            hit
+        }
 }
 
 /// The core fn of `insts[j]` in the fixed order.
@@ -90,7 +113,6 @@ pub fn x_intr_of(m: &MirCrate, pol: &Policy, key: &[u8], g: &GenericArgs) -> (r:
             StdFn::SliceSubrange => c::Intrinsic::SliceSubrange,
             StdFn::SliceToVec => c::Intrinsic::SliceToVec,
             StdFn::Wrapping(op, it) => c::Intrinsic::Wrapping(op, it),
-            StdFn::GhostNew => c::Intrinsic::GhostUnit,
         }),
         None => None,
     }
@@ -110,7 +132,6 @@ pub fn x_leaf_ok(m: &MirCrate, pol: &Policy, key: &[u8], g: &GenericArgs, n: usi
             StdFn::VecWithCapacity | StdFn::VecAsSlice | StdFn::ArrayAsSlice | StdFn::VecLen | StdFn::SliceToVec => n == 1,
             StdFn::VecPush | StdFn::VecExtendFromSlice | StdFn::VecIndex | StdFn::Wrapping(_, _) => n == 2,
             StdFn::VecSet | StdFn::SliceSubrange => n == 3,
-            StdFn::GhostNew => ghost_dest,
         },
         None => false,
     }
@@ -298,7 +319,7 @@ pub fn lower_call(m: &MirCrate, pol: &Policy, order: &Vec<usize>, keys: &mut Key
     let ga = &m.calls[k].args;
     let leaf = x_is_leaf(m, pol, key, ga);
     let internal = !leaf && is_internal(m, pol, j);
-    if !bind(keys, key, m.insts[j].def, if internal { Some(j) } else { None }) {
+    if !bind(keys, key, m.insts[j].def, if internal { Some(j) } else { None }, named_key(pol, key)) {
         let mut w = msg(b"ambiguous key ");
         let mut i: usize = 0;
         while i < key.len()

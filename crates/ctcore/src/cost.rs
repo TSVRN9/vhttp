@@ -16,8 +16,10 @@ verus! {
 
 // ------------------------------------------------------------------ bounds and certificates
 
-/// `Val` reads a local at a width, as MIR's comparisons do.
-pub enum Atom { Const(u64), Val(usize, IntTy), Len(usize), Gap(Box<Atom>, Box<Atom>) }
+/// `Val` reads a local at a width, as MIR's comparisons do. `Elems(x)` is `elems` of local `x`, as core `Len` and the
+/// extend/to_vec charges read it: `Len` follows any number of `Shr` (`shr_len`, for the `&&[u8]` parsers) while
+/// `elems` looks through only one, so `Len` only bounds those reads and `Elems` is exact.
+pub enum Atom { Const(u64), Val(usize, IntTy), Len(usize), Elems(usize), Gap(Box<Atom>, Box<Atom>) }
 
 /// `coef` times the product of `atoms`.
 // ponytail: at most 2 atoms, in canonical order (`check_cert` enforces it); higher degree needs a multiset-product lemma.
@@ -50,6 +52,15 @@ pub open spec fn len_nat(fr: Frame, v: Val) -> nat {
     match v { Val::Mut(l) => shr_len(read_loc(fr, l)), _ => shr_len(v) }
 }
 
+/// `elems`' length; closed (RCA 2026-11-16 incident 13), so an `atom_val` unfolding does not carry `elems`' cases into
+/// every context: `lemma_elems_n` unfolds it.
+pub closed spec fn elems_n(fr: Frame, v: Val) -> nat { elems(fr, v).len() }
+
+pub proof fn lemma_elems_n(fr: Frame, v: Val)
+    ensures elems_n(fr, v) == elems(fr, v).len(),
+{
+}
+
 pub open spec fn gap(a: nat, b: nat) -> nat {
     if a >= b { (a - b) as nat } else { 0 }
 }
@@ -61,6 +72,7 @@ pub open spec fn atom_val(fr: Frame, a: Atom) -> nat
         Atom::Const(c) => c as nat,
         Atom::Val(x, ty) => val_nat(ty, nth(fr.locals, x as nat)),
         Atom::Len(x) => len_nat(fr, nth(fr.locals, x as nat)),
+        Atom::Elems(x) => elems_n(fr, nth(fr.locals, x as nat)),
         Atom::Gap(x, y) => gap(atom_val(fr, *x), atom_val(fr, *y)),
     }
 }
@@ -179,7 +191,7 @@ pub open spec fn cert_for(p: Program, f: nat, c: Cert, sums: Seq<Option<Poly>>) 
     &&& poly_same(sums[f as int].unwrap(), c.blocks@[0].pot)
 }
 
-proof fn lemma_monos_view(fr: Frame, a: Seq<Mono>, b: Seq<Mono>)
+pub proof fn lemma_monos_view(fr: Frame, a: Seq<Mono>, b: Seq<Mono>)
     requires a.len() == b.len(), forall|i: int| 0 <= i < a.len() ==> #[trigger] mono_view_eq(a[i], b[i]),
     ensures monos_val(fr, a) == monos_val(fr, b),
     decreases a.len(),
@@ -515,8 +527,9 @@ proof fn lemma_intr_read_len_ok(k: Intrinsic, fr: Frame, vs: Seq<Val>)
     lemma_elems_len_ok(fr, nth(vs, 0));
     let s = elems(fr, nth(vs, 0));
     match k {
-        Intrinsic::VecIndex => lemma_nth_len_ok(s, as_int(nth(vs, 1)) as nat),
+        Intrinsic::VecIndex => { lemma_eff_vec_index(fr, vs); lemma_nth_len_ok(s, as_int(nth(vs, 1)) as nat) },
         Intrinsic::SliceSubrange => {
+            lemma_eff_subrange(fr, vs);
             let (lo, hi) = (as_int(nth(vs, 1)), as_int(nth(vs, 2)));
             let h = if (hi as nat) < s.len() { hi as int } else { s.len() as int };
             let l = if (lo as int) < h { lo as int } else { h };
@@ -526,7 +539,7 @@ proof fn lemma_intr_read_len_ok(k: Intrinsic, fr: Frame, vs: Seq<Val>)
             assert(len_ok(Val::Arr(a)));
             assert(len_ok(Val::Shr(Box::new(Val::Arr(a)))));
         },
-        _ => {},
+        _ => lemma_eff_to_vec(fr, vs),
     }
 }
 
@@ -539,24 +552,35 @@ proof fn lemma_intr_eff_len_ok(k: Intrinsic, fr: Frame, vs: Seq<Val>)
     lemma_nth_len_ok(vs, 2);
     let (a0, a1, a2) = (nth(vs, 0), nth(vs, 1), nth(vs, 2));
     match k {
+        Intrinsic::Declassify => lemma_eff_declassify(fr, vs),
+        Intrinsic::GhostUnit => lemma_eff_ghost_unit(fr, vs),
+        Intrinsic::VecAsSlice | Intrinsic::ArrayAsSlice => lemma_eff_as_slice(fr, vs),
+        Intrinsic::VecLen => lemma_eff_vec_len(fr, vs),
+        Intrinsic::Wrapping(op, ty) => lemma_eff_wrapping(op, ty, fr, vs),
         Intrinsic::VecNew | Intrinsic::VecWithCapacity => {
+            lemma_eff_vec_new(fr, vs);
+            lemma_eff_with_capacity(fr, vs);
             let e = Seq::<Val>::empty();
             assert forall|i: int| 0 <= i < e.len() implies len_ok(#[trigger] e[i]) by {}
         },
         Intrinsic::VecPush => {
+            lemma_eff_push(fr, vs);
             let xs = seq![a1];
             assert forall|i: int| 0 <= i < xs.len() implies len_ok(#[trigger] xs[i]) by {}
             lemma_grow_len_ok(fr, a0, xs);
         },
         Intrinsic::VecExtendFromSlice => {
+            lemma_eff_extend(fr, vs);
             lemma_elems_len_ok(fr, a1);
             lemma_grow_len_ok(fr, a0, elems(fr, a1));
         },
-        Intrinsic::VecSet => if let Val::Mut(l) = a0 {
-            lemma_write_loc_len_ok(fr, Loc { root: l.root, path: l.path.push(PE::Index(as_int(a1) as nat)) }, a2);
+        Intrinsic::VecSet => {
+            lemma_eff_vec_set(fr, vs);
+            if let Val::Mut(l) = a0 {
+                lemma_write_loc_len_ok(fr, Loc { root: l.root, path: l.path.push(PE::Index(as_int(a1) as nat)) }, a2);
+            }
         },
         Intrinsic::VecIndex | Intrinsic::SliceSubrange | Intrinsic::SliceToVec => lemma_intr_read_len_ok(k, fr, vs),
-        _ => {},
     }
 }
 
@@ -572,7 +596,7 @@ pub proof fn lemma_intr_len_ok(k: Intrinsic, fr: Frame, args: Seq<Operand>, dst:
 
 // ------------------------------------------------------------------ len_ok: calls and runs
 
-proof fn lemma_call_enter_len_ok(p: Program, g: nat, fr: Frame, args: Seq<Operand>)
+pub proof fn lemma_call_enter_len_ok(p: Program, g: nat, fr: Frame, args: Seq<Operand>)
     requires frame_len_ok(fr),
     ensures frame_len_ok(call_enter(p, g, fr, args).0),
 {
@@ -600,7 +624,7 @@ proof fn lemma_write_back_len_ok(fr: Frame, slots: Seq<Val>, wb: Seq<Option<Loc>
     }
 }
 
-proof fn lemma_call_leave_len_ok(fr: Frame, out: Frame, wb: Seq<Option<Loc>>, dst: Place)
+pub proof fn lemma_call_leave_len_ok(fr: Frame, out: Frame, wb: Seq<Option<Loc>>, dst: Place)
     requires frame_len_ok(fr), frame_len_ok(out),
     ensures frame_len_ok(call_leave(fr, out, wb, dst).0),
 {
@@ -684,7 +708,7 @@ pub proof fn lemma_plc_stmts(p: Program, ls: Seq<FnLab>, f: nat, ss: Seq<Stmt>, 
 }
 
 /// Block `b`'s statements keep `plc`; its terminator is typed.
-proof fn lemma_plc_block(p: Program, ls: Seq<FnLab>, f: nat, b: nat, fr: Frame)
+pub proof fn lemma_plc_block(p: Program, ls: Seq<FnLab>, f: nat, b: nat, fr: Frame)
     requires ok_prog(p, ls), f < p.fns@.len(), b < p.fns@[f as int].blocks@.len(), plc(p, ls, f, fr),
     ensures
         plc(p, ls, f, exec_stmts(p.fns@[f as int].blocks@[b as int].stmts@, 0, fr).0),
@@ -700,7 +724,7 @@ proof fn lemma_plc_block(p: Program, ls: Seq<FnLab>, f: nat, b: nat, fr: Frame)
 }
 
 /// The callee entry frame of a typed call satisfies `plc`.
-proof fn lemma_plc_enter(p: Program, ls: Seq<FnLab>, f: nat, g: usize, args: Vec<Operand>, dst: Place, next: usize, fr: Frame)
+pub proof fn lemma_plc_enter(p: Program, ls: Seq<FnLab>, f: nat, g: usize, args: Vec<Operand>, dst: Place, next: usize, fr: Frame)
     requires
         ok_prog(p, ls), f < p.fns@.len(), plc(p, ls, f, fr),
         ok_term(p, ls, f, Term::Call(Callee::Fn(g), args, dst, next)),

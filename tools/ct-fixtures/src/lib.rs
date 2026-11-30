@@ -361,8 +361,18 @@ pub mod fx {
 
     #[cfg_attr(ct_check, ct::public(a, b))]
     pub fn neg_ambiguous_generic(a: u32, b: u64) -> u64 {
-        // Unsupported: two instances of `id` reached under one key
+        // Unsupported: two instances of `id` reached under one key that a manifest line (label) names
         id(a) as u64 ^ id(b)
+    }
+
+    pub fn id2<T>(x: T) -> T {
+        x
+    }
+
+    #[cfg_attr(ct_check, ct::public(a, b))]
+    pub fn pos_generic_two_instances(a: u32, b: u64) -> u64 {
+        // two instances of `id2` under one key no policy line names: each is translated (Task 16 F7 ruling)
+        id2(a) as u64 ^ id2(b)
     }
 
     #[cfg_attr(ct_check, ct::public(x))]

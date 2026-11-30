@@ -26,7 +26,7 @@ fn body(nargs: usize, params: Vec<Ty>, n: usize, blocks: Vec<Block>) -> Body {
     let mut locals = vec![Ty::Unit];
     locals.extend(params);
     while locals.len() < n { locals.push(usz()); }
-    Body { nargs, locals, blocks }
+    Body { nargs, locals, blocks, mark: Mark::Plain }
 }
 
 fn v(x: usize) -> Atom { Atom::Val(x, U) }
@@ -390,8 +390,8 @@ fn settings_ok_prog() -> Program {
         /* 15 */ blk(vec![asg(0, Rvalue::Use(kb(1)))], Term::Goto(17)),
         /* 16 */ blk(vec![], Term::Goto(17)),
         /* 17 */ ret(),
-    ] };
-    let leaf = Body { nargs: 1, locals: vec![b(), t()], blocks: vec![ret()] };
+    ], mark: Mark::Plain };
+    let leaf = Body { nargs: 1, locals: vec![b(), t()], blocks: vec![ret()], mark: Mark::Plain };
     Program { fns: vec![main, leaf] }
 }
 fn settings_ok_cert(entry: u64) -> Cert {
@@ -461,7 +461,7 @@ fn prefix_prog() -> Program {
         /* 21 */ blk(vec![], Term::Goto(22)),
         /* 22 */ blk(vec![], Term::Goto(23)),
         /* 23 */ ret(),
-    ] };
+    ], mark: Mark::Plain };
     Program { fns: vec![main] }
 }
 fn prefix_cert(entry: u64) -> Cert {
@@ -507,7 +507,7 @@ fn take_str_prog() -> Program {
         /* 4 */ blk(vec![], intr(Intrinsic::SliceToVec, vec![cp(6)], 0, 5)),
         /* 5 */ blk(vec![], Term::Goto(6)),
         /* 6 */ ret(),
-    ] };
+    ], mark: Mark::Plain };
     Program { fns: vec![main] }
 }
 fn take_str_cert(entry: u64) -> Cert {

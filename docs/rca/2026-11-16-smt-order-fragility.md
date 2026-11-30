@@ -109,6 +109,15 @@ crate.
      cutting `lemma_drop_glue`'s hides from 25 to 10 (stage lemmas in normal form) took it to 5.21M, and
      `lemma_call_leaf`'s from 16 to 11 took it to 4.63M, on every seed. With zero hides `lemma_drop_glue` hits
      12,000,000 on 2 seeds, so the hides that stop real unfolding stay.
+  13. Scaffold FD-6 lane A (Task 16, d9aff89): splitting ctcore `intr_eff` into `#[verifier::opaque]` per-intrinsic
+     arms revealed at their use sites sent untouched statement lemmas up in every module that reaches `run_from`:
+     `sem_sanity::shr_ref` 1.94M to 4.97M (all five seeds), `lemma_index_stmt` 2.53M to 4.73M, ctmir
+     `lemma_run_from_jump` 0.92M to 4.76M. Cause: an opaque fn's definition stays in every module's SMT prelude as a
+     `fuel_bool`-guarded axiom, and Z3 explores it where nothing reveals it. Deleting those axioms from the logged
+     `.smt2` of `shr_ref` took it from 5.2M to 1.55M. Fix: each arm is a `closed spec fn` whose definition is the ensures
+     of an unfold lemma in `sem.rs` (`lemma_eff_*`); a closed fn's body is emitted only in its own module, and a use site
+     calls the lemma. The same pattern serves `key_mark` (ctmir). The next intrinsic arm (CT-H's `heap_eff`/`heap_cost`)
+     should follow it, not `#[verifier::opaque]`.
 - **Escape**: the rlimit gate (`scripts/rlimit-gate.sh`, `tools/rl.py --gate`) and the ceilings ratchet
   (`scripts/rlimit-ceilings.sh`) measure one run under Z3's default seed. A number from one run says nothing about the
   margin: a proof can pass at 7.9M on that path and fail on the next. The ceilings file even recorded fns above the
@@ -158,7 +167,9 @@ crate.
     under `--verify-function`: `feed_req_ok` with 11 hides took 10.8M (174,019 instances of that quantifier in the
     `smt.qi.profile`), 0.19M with none. `shutdown`, once split, was 5.2M unpinned with 10 hides and about 0.12M with none.
     `lemma_feed_done` and `lemma_new_done` went from 5.4M to 1.7M and 2.5M when their 3 hides went. So hide only what
-    would otherwise unfold, and measure: an opaque spec fn revealed in its own lemmas costs nothing at the use site. Confirmed in scaffold H-B (incident 12): of `lemma_drop_glue`'s 165,089
+    would otherwise unfold, and measure: an opaque spec fn revealed in its own lemmas costs nothing at the use site, but
+    its fuel-guarded definition still sits in every module that reaches it (incident 13); across modules a closed spec fn
+    with an unfold lemma keeps it out. Confirmed in scaffold H-B (incident 12): of `lemma_drop_glue`'s 165,089
     instantiations, 108,221 were `..._lemma_drop_glue_nondefault_fuel_definition`, the single quantifier `forall id.
     fuel_bool(id) == fuel_bool_default(id) || id == f1 || ... || id == fN` (trigger `fuel_bool(id)`), so each hide adds
     a disjunct to every instantiation (136,420 decisions, 9,678 conflicts at 25 hides). Diagnostic: Verus's

@@ -2,7 +2,7 @@
 //! `ctmir::pipeline::pipeline` once, and writes its `Ok` report to the out-file, or its `Err` to
 //! stderr with exit 1. It decides nothing.
 //!
-//! Usage: `ct-front <check | cost | selftest=<vectors>> <dump.json> <out-file> <manifest>...`, or
+//! Usage: `ct-front <check | cost | costrel | selftest=<vectors>> <dump.json> <out-file> <manifest>...`, or
 //! `ct-front e9=<manifest> <dump.json> <out-file> <dump.json>...` (E9 over one run's dumps, `ctmir::e9_run::e9_pipeline`:
 //! exit 0 when E9 holds everywhere, 3 when the report holds a failure, 1 on no report).
 use ctmir::pipeline::{pipeline, Mode};
@@ -20,7 +20,7 @@ fn read(path: &str) -> Vec<u8> {
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.len() < 4 && !(args.len() == 3 && args[0].starts_with("e9=")) {
-        die("usage: ct-front <check | cost | selftest=<vectors>> <dump.json> <out-file> <manifest>... | e9=<manifest> <dump.json> <out-file> <dump.json>...");
+        die("usage: ct-front <check | cost | costrel | selftest=<vectors>> <dump.json> <out-file> <manifest>... | e9=<manifest> <dump.json> <out-file> <dump.json>...");
     }
     if let Some(man) = args[0].strip_prefix("e9=") {
         let (man, dumps) = (read(man), std::iter::once(&args[1]).chain(&args[3..]).map(|p| read(p)).collect::<Vec<_>>());
@@ -37,6 +37,7 @@ fn main() {
     let mode = match args[0].as_str() {
         "check" => Mode::Check,
         "cost" => Mode::Cost,
+        "costrel" => Mode::CostRel,
         m => match m.strip_prefix("selftest=") {
             Some(v) => Mode::Selftest(read(v)),
             None => die(&format!("unknown mode {m:?}")),

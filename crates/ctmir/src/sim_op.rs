@@ -81,6 +81,7 @@ pub proof fn lemma_ops_prefix(m: MirCrate, b: Body, os: Seq<Operand>, ys: Seq<c:
     hide(op_good);
     hide(lowers_op);
     hide(lowers_ops);
+    hide(ctcore::sem::exec_stmts);
     if n == 0 {
         lemma_xs_empty(pre, 0, fc0);
     } else {

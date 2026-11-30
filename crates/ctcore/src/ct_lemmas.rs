@@ -944,6 +944,71 @@ pub proof fn lemma_arg_facts(p: Program, ls: Seq<FnLab>, f: nat, g: nat, args: S
     }
 }
 
+/// `lemma_call_enter_frames`' locals.
+proof fn lemma_enter_locals(p: Program, ls: Seq<FnLab>, f: nat, g: nat, args: Seq<Operand>, fr1: Frame, fr2: Frame)
+    requires
+        g < p.fns@.len(), args.len() == p.fns@[g as int].nargs,
+        p.fns@[g as int].nargs < p.fns@[g as int].locals@.len(),
+        agree(p, ls, f, fr1, fr2), plc(p, ls, f, fr1), plc(p, ls, f, fr2),
+        forall|j: int| 0 <= j < args.len() ==> #[trigger] arg_facts(p, ls, f, g, args, fr1, fr2, j),
+        forall|j: int| 0 <= j < args.len() ==> ok_arg(p.fns@[f as int], ls[f as int], p.fns@[g as int], ls[g as int], j, #[trigger] args[j]),
+    ensures ({
+        let (c1, c2) = (call_enter(p, g, fr1, args).0, call_enter(p, g, fr2, args).0);
+        let (gb, gl) = (p.fns@[g as int], ls[g as int]);
+        forall|i: int| 0 <= i < c1.locals.len() ==>
+            val_rel(lab(gl, i as nat), #[trigger] c1.locals[i], c2.locals[i])
+            && (match c1.locals[i] { Val::Mut(m) => gb.locals@[i] is Mut && tgt_ok(gb, gl, c1, m, lab(gl, i as nat)), v => no_mut(v) })
+            && (match c2.locals[i] { Val::Mut(m) => gb.locals@[i] is Mut && tgt_ok(gb, gl, c2, m, lab(gl, i as nat)), v => no_mut(v) })
+    }),
+{
+    let (b, l, gb, gl) = (p.fns@[f as int], ls[f as int], p.fns@[g as int], ls[g as int]);
+    let (c1, c2) = (call_enter(p, g, fr1, args).0, call_enter(p, g, fr2, args).0);
+    let (vs1, vs2) = (op_vals(fr1, args), op_vals(fr2, args));
+    assert forall|i: int| 0 <= i < c1.locals.len() implies
+        val_rel(lab(gl, i as nat), #[trigger] c1.locals[i], c2.locals[i])
+        && (match c1.locals[i] { Val::Mut(m) => gb.locals@[i] is Mut && tgt_ok(gb, gl, c1, m, lab(gl, i as nat)), v => no_mut(v) })
+        && (match c2.locals[i] { Val::Mut(m) => gb.locals@[i] is Mut && tgt_ok(gb, gl, c2, m, lab(gl, i as nat)), v => no_mut(v) })
+    by {
+        if 1 <= i <= vs1.len() {
+            let j = i - 1;
+            assert(arg_facts(p, ls, f, g, args, fr1, fr2, j) && ok_arg(b, l, gb, gl, j, args[j]));
+            assert((1 + j) as nat == i as nat);
+            if !(vs1[j] is Mut) { lemma_rel_shape(sec_op(b, l, args[j]), vs1[j], vs2[j]); }
+        }
+    }
+}
+
+/// `lemma_call_enter_frames`' slots.
+#[verifier::spinoff_prover]
+proof fn lemma_enter_slots(p: Program, ls: Seq<FnLab>, f: nat, g: nat, args: Seq<Operand>, fr1: Frame, fr2: Frame)
+    requires
+        g < p.fns@.len(), args.len() == p.fns@[g as int].nargs,
+        p.fns@[g as int].nargs < p.fns@[g as int].locals@.len(),
+        agree(p, ls, f, fr1, fr2), plc(p, ls, f, fr1), plc(p, ls, f, fr2),
+        forall|j: int| 0 <= j < args.len() ==> #[trigger] arg_facts(p, ls, f, g, args, fr1, fr2, j),
+        forall|j: int| 0 <= j < args.len() ==> ok_arg(p.fns@[f as int], ls[f as int], p.fns@[g as int], ls[g as int], j, #[trigger] args[j]),
+    ensures ({
+        let (c1, c2) = (call_enter(p, g, fr1, args).0, call_enter(p, g, fr2, args).0);
+        let (gb, gl) = (p.fns@[g as int], ls[g as int]);
+        forall|j: int| 0 <= j < c1.slots.len() ==>
+            val_rel(slot_lab(gl, j as nat), #[trigger] c1.slots[j], c2.slots[j]) && no_mut(c1.slots[j]) && no_mut(c2.slots[j])
+    }),
+{
+    let (b, l, gb, gl) = (p.fns@[f as int], ls[f as int], p.fns@[g as int], ls[g as int]);
+    let (c1, c2) = (call_enter(p, g, fr1, args).0, call_enter(p, g, fr2, args).0);
+    let (vs1, vs2) = (op_vals(fr1, args), op_vals(fr2, args));
+    assert forall|j: int| 0 <= j < c1.slots.len() implies
+        val_rel(slot_lab(gl, j as nat), #[trigger] c1.slots[j], c2.slots[j]) && no_mut(c1.slots[j]) && no_mut(c2.slots[j])
+    by {
+        assert(arg_facts(p, ls, f, g, args, fr1, fr2, j) && ok_arg(b, l, gb, gl, j, args[j]));
+        if let Val::Mut(m) = vs1[j] {
+            lemma_read_loc_agree(p, ls, f, fr1, fr2, m);
+            lemma_wr_read(p, ls, f, fr1, Cur::L(m));
+            lemma_wr_read(p, ls, f, fr2, Cur::L(m));
+        }
+    }
+}
+
 /// Under the call-site rule, the two callee frames agree and satisfy `plc` under `ls[g]`, and
 /// the write-back locs and the arg events are equal.
 pub proof fn lemma_call_enter_frames(p: Program, ls: Seq<FnLab>, f: nat, g: nat, args: Seq<Operand>, fr1: Frame, fr2: Frame)
@@ -965,28 +1030,8 @@ pub proof fn lemma_call_enter_frames(p: Program, ls: Seq<FnLab>, f: nat, g: nat,
     assert forall|j: int| 0 <= j < args.len() implies #[trigger] arg_facts(p, ls, f, g, args, fr1, fr2, j) by {
         lemma_arg_facts(p, ls, f, g, args, fr1, fr2, j);
     }
-    assert forall|i: int| 0 <= i < c1.locals.len() implies
-        val_rel(lab(gl, i as nat), #[trigger] c1.locals[i], c2.locals[i])
-        && (match c1.locals[i] { Val::Mut(m) => gb.locals@[i] is Mut && tgt_ok(gb, gl, c1, m, lab(gl, i as nat)), v => no_mut(v) })
-        && (match c2.locals[i] { Val::Mut(m) => gb.locals@[i] is Mut && tgt_ok(gb, gl, c2, m, lab(gl, i as nat)), v => no_mut(v) })
-    by {
-        if 1 <= i <= vs1.len() {
-            let j = i - 1;
-            assert(arg_facts(p, ls, f, g, args, fr1, fr2, j) && ok_arg(b, l, gb, gl, j, args[j]));
-            assert((1 + j) as nat == i as nat);
-            if !(vs1[j] is Mut) { lemma_rel_shape(sec_op(b, l, args[j]), vs1[j], vs2[j]); }
-        }
-    }
-    assert forall|j: int| 0 <= j < c1.slots.len() implies
-        val_rel(slot_lab(gl, j as nat), #[trigger] c1.slots[j], c2.slots[j]) && no_mut(c1.slots[j]) && no_mut(c2.slots[j])
-    by {
-        assert(arg_facts(p, ls, f, g, args, fr1, fr2, j) && ok_arg(b, l, gb, gl, j, args[j]));
-        if let Val::Mut(m) = vs1[j] {
-            lemma_read_loc_agree(p, ls, f, fr1, fr2, m);
-            lemma_wr_read(p, ls, f, fr1, Cur::L(m));
-            lemma_wr_read(p, ls, f, fr2, Cur::L(m));
-        }
-    }
+    lemma_enter_locals(p, ls, f, g, args, fr1, fr2);
+    lemma_enter_slots(p, ls, f, g, args, fr1, fr2);
     assert forall|j: int| 0 <= j < wb1.len() implies #[trigger] wb1[j] == wb2[j] by { assert(arg_facts(p, ls, f, g, args, fr1, fr2, j)); }
     assert(wb1 =~= wb2);
     assert forall|i: int| 0 <= i < args.len() implies ok_op(b, l, #[trigger] args[i]) by { assert(ok_arg(b, l, gb, gl, i, args[i])); }
@@ -1062,16 +1107,19 @@ pub proof fn lemma_plc_intr_write(p: Program, ls: Seq<FnLab>, f: nat, fr: Frame,
     lemma_arg_val(p, ls, f, fr, args, 1);
     match k {
         Intrinsic::VecPush => {
+            lemma_eff_push(fr, vs);
             assert(no_mut(nth(vs, 1)));
             let xs = seq![nth(vs, 1)];
             assert forall|i: int| 0 <= i < xs.len() implies no_mut(#[trigger] xs[i]) by {}
             lemma_plc_grow(p, ls, f, fr, nth(vs, 0), xs);
         },
         Intrinsic::VecExtendFromSlice => {
+            lemma_eff_extend(fr, vs);
             lemma_elems_no_mut(p, ls, f, fr, nth(vs, 1));
             lemma_plc_grow(p, ls, f, fr, nth(vs, 0), elems(fr, nth(vs, 1)));
         },
         _ => {
+            lemma_eff_vec_set(fr, vs);
             lemma_arg_val(p, ls, f, fr, args, 2);
             assert(no_mut(nth(vs, 2)));
             if let Val::Mut(m) = nth(vs, 0) {
@@ -1093,14 +1141,19 @@ pub proof fn lemma_plc_intr_val(p: Program, ls: Seq<FnLab>, f: nat, fr: Frame, k
     if args.len() > 0 { lemma_arg_val(p, ls, f, fr, args, 0); }
     match k {
         Intrinsic::Declassify | Intrinsic::VecAsSlice | Intrinsic::ArrayAsSlice => {
+            lemma_eff_declassify(fr, vs);
+            lemma_eff_as_slice(fr, vs);
             assert(no_mut(nth(vs, 0)));
             assert(intr_eff(k, fr, vs) matches Some((g, r, _)) ==> g == fr && no_mut(r));
         },
         Intrinsic::VecNew | Intrinsic::VecWithCapacity => {
+            lemma_eff_vec_new(fr, vs);
+            lemma_eff_with_capacity(fr, vs);
             let e = Seq::<Val>::empty();
             assert forall|i: int| 0 <= i < e.len() implies no_mut(#[trigger] e[i]) by {}
         },
         Intrinsic::VecIndex => {
+            lemma_eff_vec_index(fr, vs);
             lemma_elems_no_mut(p, ls, f, fr, nth(vs, 0));
             let i = as_int(nth(vs, 1)) as nat;
             if i < elems(fr, nth(vs, 0)).len() { assert(no_mut(elems(fr, nth(vs, 0))[i as int])); }
@@ -1108,6 +1161,7 @@ pub proof fn lemma_plc_intr_val(p: Program, ls: Seq<FnLab>, f: nat, fr: Frame, k
             assert(intr_eff(k, fr, vs) matches Some((g, r, _)) ==> g == fr && no_mut(r));
         },
         Intrinsic::SliceSubrange => {
+            lemma_eff_subrange(fr, vs);
             lemma_elems_no_mut(p, ls, f, fr, nth(vs, 0));
             let s = elems(fr, nth(vs, 0));
             let (lo, hi) = (as_int(nth(vs, 1)), as_int(nth(vs, 2)));
@@ -1120,9 +1174,13 @@ pub proof fn lemma_plc_intr_val(p: Program, ls: Seq<FnLab>, f: nat, fr: Frame, k
             assert(intr_eff(k, fr, vs) == Some((fr, Val::Shr(Box::new(Val::Arr(a))), seq![Event::Range(lo, hi)])));
         },
         Intrinsic::SliceToVec => {
+            lemma_eff_to_vec(fr, vs);
             lemma_elems_no_mut(p, ls, f, fr, nth(vs, 0));
             assert(intr_eff(k, fr, vs) matches Some((g, r, _)) ==> g == fr && no_mut(r));
         },
+        Intrinsic::GhostUnit => lemma_eff_ghost_unit(fr, vs),
+        Intrinsic::VecLen => lemma_eff_vec_len(fr, vs),
+        Intrinsic::Wrapping(op, ty) => lemma_eff_wrapping(op, ty, fr, vs),
         _ => {},
     }
     assert(intr_eff(k, fr, vs) matches Some((g, r, _)) ==> g == fr && no_mut(r));
