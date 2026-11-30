@@ -21,12 +21,14 @@ e9 e9fix::neg_outside Unmarked
 e9 e9fix::neg_static_fnptr Unmarked
 e9 e9fix::neg_vtable Unmarked
 e9 e9fix::pos_cfg_allowed ok
+e9 e9fix::pos_cfg_attr ok
 e9 e9fix::pos_derive_clone ok
 e9 e9fix::pos_entry ok
 e9 e9fix::pos_ghost_closure ok
 e9 e9fix::pos_inside ok
 e9 e9fix::pos_macro_allowed ok
 e9 e9fix::pos_spinoff_exec ok
+e9 e9fix::pos_vkg ok
 e9 e9pmuse::neg_proc_macro Macro
 e9 e9up::up_by_const Unmarked
 e9 e9up::up_by_static Unmarked

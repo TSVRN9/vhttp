@@ -197,14 +197,16 @@ pub open spec fn attrs_ok(a: Seq<Vec<u8>>, path: Seq<u8>, ghost: bool) -> bool {
 }
 
 /// A cfg record E9 accepts: a `#[cfg]` that held, whose predicate is `pred_ok` (`e9_lex`'s allow-list; a predicate
-/// naming Verus's own cfgs is refused, whoever wrote it: span data does not tell `verus!`'s records from user tokens it
+/// naming Verus's own cfgs other than exactly `verus_keep_ghost` is refused, whoever wrote it: span data does not tell `verus!`'s records from user tokens it
 /// passes through, and on the real tree all of them sit on ghost stubs, which no walk enters); or a `cfg!`/`cfg_select!`
-/// expansion at a lexed `cfg !` (whose predicate `lex_ok` reads). A `#[cfg_attr]` record is refused (rustc keeps no
-/// predicate; the lex reads the source's).
+/// expansion at a lexed `cfg !` (whose predicate `lex_ok` reads); or a `#[cfg_attr]` record (rustc keeps it whether the
+/// predicate held or not, with neither predicate nor span): every `cfg_attr` the compile meets is in a text `lex_ok`
+/// reads (the crate's source, another crate's `macro_rules` body) or comes from `verus!` (Verus), since `expns_ok`
+/// refuses every other macro, so its predicate is judged there.
 pub open spec fn cfg_ok(e: E9Rec, c: CfgRec) -> bool {
     if c.kind@ == b"trace"@ { match c.pred { Some(p) => pred_ok(p@), None => false } }
     else if c.kind@ == b"macro"@ { match c.site { Some(s) => lexed_at(e, s), None => false } }
-    else { false }
+    else { c.kind@ == b"attr_trace"@ }
 }
 
 pub open spec fn cfgs_ok(e: E9Rec, r: Mark) -> bool {

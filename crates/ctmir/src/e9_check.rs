@@ -289,7 +289,7 @@ fn x_cfg_ok(e: &E9Rec, c: &CfgRec) -> (r: bool)
         match &c.pred { Some(p) => crate::e9_lex::x_pred_ok(p), None => false }
     } else if bytes_eq(c.kind.as_slice(), b"macro") {
         match &c.site { Some(s) => crate::e9_lex::x_lexed_at(e, s), None => false }
-    } else { false }
+    } else { bytes_eq(c.kind.as_slice(), b"attr_trace") }
 }
 
 fn x_cfgs_ok(e: &E9Rec, r: &Mark) -> (b: bool)

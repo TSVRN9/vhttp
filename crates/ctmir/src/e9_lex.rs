@@ -2,9 +2,14 @@
 //! files (`E9Rec::lex`) must show for the shipped build and Verus's run of that crate to agree on every `cfg`.
 //!
 //! - No identifier names Verus's own cfgs (`verus_keep_ghost*`, `verus_verify*`) anywhere in a member's source:
-//!   Verus's run sets them, the shipped build does not (tokens `verus!` generates are not in a source file).
+//!   Verus's run sets them, the shipped build does not (tokens `verus!` generates are not in a source file). The one
+//!   exception is exactly `verus_keep_ghost`, also a `key_ok` key: the shipped build is Verus's Erase-mode compile,
+//!   which sets it as Verus's run does, so its value is equal in both (crypto's
+//!   `#![cfg_attr(not(verus_keep_ghost), feature(register_tool))]` needs it: the feature cannot go in rustflags, where
+//!   it collides with Verus's own compile). `verus_keep_ghost_body` and every other such name stay refused.
 //! - Every `cfg(..)`, `cfg!(..)` and `cfg_attr(..)` predicate in a member's source names only keys whose value is the
-//!   same in both runs by construction (`key_ok`): `test` (neither run is a test build), `target_*` (one host target;
+//!   same in both runs by construction (`key_ok`): `test` (neither run is a test build), `verus_keep_ghost` (above),
+//!   `target_*` (one host target;
 //!   `target_feature` is not, since `-C target-feature`/`target-cpu` flags may differ), and `ct_negative`, a `--cfg` that
 //!   only the CT negative control passes (scripts/ct-check.sh's fixture build), never the shipped build or Verus's run.
 //!   Everything else is refused: `debug_assertions` (Verus runs a dev profile, the shipped build is `--release`),
@@ -32,7 +37,7 @@ pub open spec fn sep_byte(c: u8) -> bool { c == 32 || c == 9 || c == 10 || c == 
 
 /// A cfg key whose value is the same in the shipped build and in Verus's run (see the module doc), or a combinator.
 pub open spec fn key_ok(k: Seq<u8>) -> bool {
-    k == b"all"@ || k == b"any"@ || k == b"not"@ || k == b"test"@ || k == b"ct_negative"@
+    k == b"all"@ || k == b"any"@ || k == b"not"@ || k == b"test"@ || k == b"ct_negative"@ || k == b"verus_keep_ghost"@
         || (starts(k, b"target_"@) && k != b"target_feature"@)
 }
 
@@ -85,7 +90,7 @@ pub open spec fn is_cfg_name(id: Seq<u8>) -> bool { id == b"cfg"@ || id == b"cfg
 /// One lex row E9 accepts (see the module doc).
 pub open spec fn lex_row_ok(l: LexRow) -> bool {
     let id = strip_r(l.ident@);
-    if starts(id, b"verus_keep_ghost"@) || starts(id, b"verus_verify"@) {
+    if (starts(id, b"verus_keep_ghost"@) && id != b"verus_keep_ghost"@) || starts(id, b"verus_verify"@) {
         false
     } else if is_cfg_name(id) && (l.next@ == b"("@ || l.next@ == b"!"@) {
         match l.group {
@@ -236,7 +241,7 @@ fn x_key_ok(k: &Vec<u8>) -> (r: bool)
 {
     let s = k.as_slice();
     crate::json::bytes_eq(s, b"all") || crate::json::bytes_eq(s, b"any") || crate::json::bytes_eq(s, b"not")
-        || crate::json::bytes_eq(s, b"test") || crate::json::bytes_eq(s, b"ct_negative")
+        || crate::json::bytes_eq(s, b"test") || crate::json::bytes_eq(s, b"ct_negative") || crate::json::bytes_eq(s, b"verus_keep_ghost")
         || (crate::policy::starts_pub(k, b"target_") && !crate::json::bytes_eq(s, b"target_feature"))
 }
 
@@ -303,7 +308,8 @@ pub fn x_lex_row_ok(l: &LexRow) -> (r: bool)
     ensures r == lex_row_ok(*l),
 {
     let id = x_strip_r(&l.ident);
-    if crate::policy::starts_pub(&id, b"verus_keep_ghost") || crate::policy::starts_pub(&id, b"verus_verify") { return false; }
+    if (crate::policy::starts_pub(&id, b"verus_keep_ghost") && !crate::json::bytes_eq(id.as_slice(), b"verus_keep_ghost"))
+        || crate::policy::starts_pub(&id, b"verus_verify") { return false; }
     let s = id.as_slice();
     let cfg = crate::json::bytes_eq(s, b"cfg");
     let attr = crate::json::bytes_eq(s, b"cfg_attr");
