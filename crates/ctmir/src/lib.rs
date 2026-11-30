@@ -42,6 +42,7 @@ pub mod vectors;
 pub mod e9;
 pub mod e9_check;
 pub mod e9_cong;
+pub mod e9_cong_mir;
 pub mod e9_func;
 pub mod e9_rec;
 pub mod e9_run;
