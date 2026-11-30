@@ -39,7 +39,7 @@ use crate::json_inj::jeq;
 #[allow(unused_imports)]
 use crate::mir::*;
 #[cfg(verus_keep_ghost)]
-use crate::e9_lex::{expns_ok, lex_ok, lexed_at, pred_ok};
+use crate::e9_lex::{args_ok, expns_ok, lex_ok, lexed_at, pred_ok};
 #[cfg(verus_keep_ghost)]
 use crate::policy::starts;
 #[cfg(verus_keep_ghost)]
@@ -238,8 +238,8 @@ pub open spec fn marked(ds: Seq<Dump9>, x: nat, j: nat) -> bool {
 }
 
 /// The defining dump's crate compiles the same as in Verus's run (`e9_lex`): its source lex and every one of its
-/// expansions pass.
-pub open spec fn dump_src_ok(d: Dump9) -> bool { lex_ok(d.e) && expns_ok(d.e, d.m.crate_name@) }
+/// expansions and its compiler arguments pass.
+pub open spec fn dump_src_ok(d: Dump9) -> bool { lex_ok(d.e) && expns_ok(d.e, d.m.crate_name@) && args_ok(d.e) }
 
 /// The def's innermost link with a macro def is not `verus!` (inside `verus!`, it is core's `Clone` derive).
 pub open spec fn derived(r: Mark) -> bool {
@@ -731,8 +731,13 @@ pub open spec fn dir_of(l: Seq<u8>) -> Seq<u8> { l.subrange(11, l.len() as int) 
 
 /// A crate on the external list does not have its root source under a member's directory (review round 2, M-1: a
 /// member listed as external would be exempted silently).
+/// Every crate of the compilation is a member or an external (review round 3), and an external's root source is an
+/// absolute path (the source map names a workspace crate's relative to the workspace: decision-free) not under a
+/// member's directory.
 pub open spec fn src_ok(ls: Seq<Seq<u8>>, c: CrateRow) -> bool {
-    is_external(ls, c.name@) ==> forall|q: int| 0 <= q < ls.len() && starts(#[trigger] ls[q], b"member-dir "@) ==> !starts(c.src@, dir_of(ls[q]))
+    &&& is_member(ls, c.name@) || is_external(ls, c.name@)
+    &&& is_external(ls, c.name@) ==> c.src@.len() > 0 && c.src@[0] == 47u8
+        && forall|q: int| 0 <= q < ls.len() && starts(#[trigger] ls[q], b"member-dir "@) ==> !starts(c.src@, dir_of(ls[q]))
 }
 
 pub open spec fn is_member(ls: Seq<Seq<u8>>, k: Seq<u8>) -> bool { ls.contains(b"member "@ + k) }

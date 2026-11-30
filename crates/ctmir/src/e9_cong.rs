@@ -12,6 +12,8 @@ use crate::mir::*;
 #[cfg(verus_keep_ghost)]
 use crate::e9_lex::*;
 #[cfg(verus_keep_ghost)]
+use crate::e9_view::site_v;
+#[cfg(verus_keep_ghost)]
 use crate::rel::trim_spec;
 #[cfg(verus_keep_ghost)]
 use crate::sem::{callee_of, find, find_from, inst_idx, place_ty, proj_ty, rigid, tys_along, ty_kind};
@@ -306,6 +308,7 @@ pub proof fn lemma_marked(ds1: Seq<Dump9>, ds2: Seq<Dump9>, x: nat, j: nat)
         lemma_lex(ds1[y as int].e, ds2[y as int].e);
         lemma_inst_v(ds1[y as int].m, ds2[y as int].m);
         lemma_expns(ds1[y as int].e, ds2[y as int].e, ds1[y as int].m.crate_name@);
+        lemma_args(ds1[y as int].e, ds2[y as int].e);
         lemma_self_ok(ds1[y as int].e, ds2[y as int].e, r1, r2);
     }
 }
@@ -317,24 +320,57 @@ pub proof fn lemma_expns(e1: E9Rec, e2: E9Rec, name: Seq<u8>)
 {
     lemma_map2(e1.expns@, e2.expns@, |x: ExpnRow| expn_row_v(x));
     lemma_map2(e1.macros@, e2.macros@, |m: MacroRow| macro_row_v(m));
-    assert forall|k: Seq<u8>, p: Seq<u8>| #![trigger macro_ok(e1, k, p)] #![trigger macro_ok(e2, k, p)] macro_ok(e1, k, p) == macro_ok(e2, k, p) by {
-        if macro_ok(e1, k, p) {
-            let q = choose|q: int| 0 <= q < e1.macros@.len() && (#[trigger] e1.macros@[q]).krate@ == k && e1.macros@[q].path@ == p
-                && (e1.macros@[q].builtin || (e1.macros@[q].loaded@ == b"MacroDef"@ && e1.macros@[q].body is Some));
+    lemma_lex(e1, e2);
+    assert forall|h: Seq<u8>| #![trigger macro_ok(e1, h)] #![trigger macro_ok(e2, h)] macro_ok(e1, h) == macro_ok(e2, h) by {
+        if macro_ok(e1, h) {
+            let q = choose|q: int| 0 <= q < e1.macros@.len() && (#[trigger] e1.macros@[q]).hash@ == h
+                && ((e1.macros@[q].builtin && builtin_ok(e1.macros@[q].path@))
+                    || (!e1.macros@[q].builtin && e1.macros@[q].loaded@ == b"MacroDef"@ && e1.macros@[q].body is Some));
             assert(macro_row_v(e1.macros@[q]) == macro_row_v(e2.macros@[q]));
         }
-        if macro_ok(e2, k, p) {
-            let q = choose|q: int| 0 <= q < e2.macros@.len() && (#[trigger] e2.macros@[q]).krate@ == k && e2.macros@[q].path@ == p
-                && (e2.macros@[q].builtin || (e2.macros@[q].loaded@ == b"MacroDef"@ && e2.macros@[q].body is Some));
+        if macro_ok(e2, h) {
+            let q = choose|q: int| 0 <= q < e2.macros@.len() && (#[trigger] e2.macros@[q]).hash@ == h
+                && ((e2.macros@[q].builtin && builtin_ok(e2.macros@[q].path@))
+                    || (!e2.macros@[q].builtin && e2.macros@[q].loaded@ == b"MacroDef"@ && e2.macros@[q].body is Some));
             assert(macro_row_v(e1.macros@[q]) == macro_row_v(e2.macros@[q]));
         }
     }
     assert forall|i: int| #![trigger e1.expns@[i]] #![trigger e2.expns@[i]] 0 <= i < e1.expns@.len() implies
         expn_ok(e1, name, e1.expns@[i]) == expn_ok(e2, name, e2.expns@[i]) by {
-        assert(expn_row_v(e1.expns@[i]) == expn_row_v(e2.expns@[i]));
-        if let (Some(p1), Some(p2)) = (e1.expns@[i].mac, e2.expns@[i].mac) { assert(p1@ == p2@); }
-        if let (Some(k1), Some(k2)) = (e1.expns@[i].krate, e2.expns@[i].krate) { assert(k1@ == k2@); }
+        let (x1, x2) = (e1.expns@[i], e2.expns@[i]);
+        assert(expn_row_v(x1) == expn_row_v(x2));
+        if let (Some(p1), Some(p2)) = (x1.mac, x2.mac) { assert(p1@ == p2@); }
+        if let (Some(k1), Some(k2)) = (x1.krate, x2.krate) { assert(k1@ == k2@); }
+        if let (Some(h1), Some(h2)) = (x1.mhash, x2.mhash) { assert(h1@ == h2@); }
+        if verus_gen(e1, x1) {
+            let j = choose|j: int| 0 <= j < e1.expns@.len() && site_v((#[trigger] e1.expns@[j]).site) == site_v(x1.site)
+                && match e1.expns@[j].krate { Some(k) => k@ == b"verus_builtin_macros"@, None => false };
+            assert(expn_row_v(e1.expns@[j]) == expn_row_v(e2.expns@[j]));
+            if let (Some(k1), Some(k2)) = (e1.expns@[j].krate, e2.expns@[j].krate) { assert(k1@ == k2@); }
+        }
+        if verus_gen(e2, x2) {
+            let j = choose|j: int| 0 <= j < e2.expns@.len() && site_v((#[trigger] e2.expns@[j]).site) == site_v(x2.site)
+                && match e2.expns@[j].krate { Some(k) => k@ == b"verus_builtin_macros"@, None => false };
+            assert(expn_row_v(e1.expns@[j]) == expn_row_v(e2.expns@[j]));
+            if let (Some(k1), Some(k2)) = (e1.expns@[j].krate, e2.expns@[j].krate) { assert(k1@ == k2@); }
+        }
+        assert(verus_gen(e1, x1) == verus_gen(e2, x2));
+        if let (Some(s1), Some(s2)) = (x1.site, x2.site) { assert(lexed_at(e1, s1) == lexed_at(e2, s2)); }
+        assert(cfg_site_ok(e1, x1) == cfg_site_ok(e2, x2));
     }
+}
+
+/// `args_ok` agrees.
+pub proof fn lemma_args(e1: E9Rec, e2: E9Rec)
+    requires e9_v(e1) == e9_v(e2),
+    ensures args_ok(e1) == args_ok(e2),
+{
+    lemma_map2(e1.lex@, e2.lex@, |l: LexRow| lex_v(l));
+    assert(e1.args@.map_values(|x: Vec<u8>| x@) == e2.args@.map_values(|x: Vec<u8>| x@));
+    let used1 = exists|i: int| 0 <= i < e1.lex@.len() && strip_r((#[trigger] e1.lex@[i]).ident@) == b"verus_keep_ghost"@;
+    let used2 = exists|i: int| 0 <= i < e2.lex@.len() && strip_r((#[trigger] e2.lex@[i]).ident@) == b"verus_keep_ghost"@;
+    if used1 { let i = choose|i: int| 0 <= i < e1.lex@.len() && strip_r((#[trigger] e1.lex@[i]).ident@) == b"verus_keep_ghost"@; assert(lex_v(e1.lex@[i]) == lex_v(e2.lex@[i])); }
+    if used2 { let i = choose|i: int| 0 <= i < e2.lex@.len() && strip_r((#[trigger] e2.lex@[i]).ident@) == b"verus_keep_ghost"@; assert(lex_v(e1.lex@[i]) == lex_v(e2.lex@[i])); }
 }
 
 pub proof fn lemma_self_ok(e1: E9Rec, e2: E9Rec, r1: Mark, r2: Mark)

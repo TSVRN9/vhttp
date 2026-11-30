@@ -107,16 +107,6 @@ pub fn pos_macro_allowed(x: u8) -> u8 {
 #[inline(never)]
 pub fn pos_cfg_attr() -> u8 { 3 }
 
-/// `verus_keep_ghost` exactly (set in Verus's run and in the shipped Erase-mode build alike): `ok`.
-#[inline(never)]
-pub fn pos_vkg(x: u8) -> u8 {
-    let mut y = x;
-    #[cfg(not(verus_keep_ghost))]
-    { y = y; }
-    let k: bool = cfg!(verus_keep_ghost);
-    y
-}
-
 /// `spinoff_prover` on an exec fn (an attribute E9 accepts on a def that runs): `ok`.
 #[verifier::spinoff_prover]
 #[inline(never)]

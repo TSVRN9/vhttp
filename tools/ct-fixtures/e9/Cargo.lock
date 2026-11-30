@@ -9,11 +9,26 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6245d59a3e82a7fc217c5828a6692dbc6dfb63a0c8c90495621f7b9d79704a0e"
 
 [[package]]
+name = "e9attrm"
+version = "0.1.0"
+dependencies = [
+ "e9mac",
+ "vstd",
+]
+
+[[package]]
 name = "e9cfg"
 version = "0.1.0"
 dependencies = [
  "e9mac",
  "e9pm",
+ "vstd",
+]
+
+[[package]]
+name = "e9cfgeval"
+version = "0.1.0"
+dependencies = [
  "vstd",
 ]
 
@@ -39,6 +54,22 @@ name = "e9mac"
 version = "0.1.0"
 
 [[package]]
+name = "e9passbad"
+version = "0.1.0"
+dependencies = [
+ "e9mac",
+ "vstd",
+]
+
+[[package]]
+name = "e9passok"
+version = "0.1.0"
+dependencies = [
+ "e9mac",
+ "vstd",
+]
+
+[[package]]
 name = "e9pm"
 version = "0.1.0"
 
@@ -52,6 +83,13 @@ dependencies = [
 
 [[package]]
 name = "e9up"
+version = "0.1.0"
+dependencies = [
+ "vstd",
+]
+
+[[package]]
+name = "e9vkg"
 version = "0.1.0"
 dependencies = [
  "vstd",
@@ -95,6 +133,92 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1fbf4db142a473a8d80c26bbf18454ed458bf8d26c8219c331daecfdbd079001"
 dependencies = [
  "proc-macro2",
+]
+
+[[package]]
+name = "revmac"
+version = "0.1.0"
+dependencies = [
+ "revmac2",
+]
+
+[[package]]
+name = "revmac2"
+version = "0.1.0"
+
+[[package]]
+name = "revp_aliasconst"
+version = "0.1.0"
+dependencies = [
+ "vstd",
+]
+
+[[package]]
+name = "revp_callconst"
+version = "0.1.0"
+dependencies = [
+ "revmac",
+ "vstd",
+]
+
+[[package]]
+name = "revp_callfn"
+version = "0.1.0"
+dependencies = [
+ "revmac",
+ "vstd",
+]
+
+[[package]]
+name = "revp_cfg"
+version = "0.1.0"
+dependencies = [
+ "vstd",
+]
+
+[[package]]
+name = "revp_derive"
+version = "0.1.0"
+dependencies = [
+ "vstd",
+]
+
+[[package]]
+name = "revp_env"
+version = "0.1.0"
+dependencies = [
+ "vstd",
+]
+
+[[package]]
+name = "revp_ext"
+version = "0.1.0"
+dependencies = [
+ "revmac",
+ "vstd",
+]
+
+[[package]]
+name = "revp_nest"
+version = "0.1.0"
+dependencies = [
+ "revmac",
+ "vstd",
+]
+
+[[package]]
+name = "revp_pm"
+version = "0.1.0"
+dependencies = [
+ "e9pm",
+ "vstd",
+]
+
+[[package]]
+name = "revp_tgt"
+version = "0.1.0"
+dependencies = [
+ "vstd",
 ]
 
 [[package]]

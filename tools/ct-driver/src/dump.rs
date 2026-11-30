@@ -53,7 +53,7 @@ struct Dump {
 
 /// Dumps crate `krate` to `out/mir-<file>.json` (`file` is `krate`, or `<krate>-bin` for a bin). On a dangling id it
 /// fails, leaving only `mir-<file>.json.tmp`.
-pub fn dump(tcx: TyCtxt<'_>, krate: &str, file: &str, out: &Path) -> Result<(), String> {
+pub fn dump(tcx: TyCtxt<'_>, krate: &str, file: &str, out: &Path, args: &[String]) -> Result<(), String> {
     let mut d = Dump::default();
     // rustc's codegen set (the query codegen reads next in this invocation), in its CGU order, each instance once.
     let (mut mono, mut statics, mut asms) = (Vec::new(), Vec::new(), Vec::new());
@@ -172,6 +172,8 @@ pub fn dump(tcx: TyCtxt<'_>, krate: &str, file: &str, out: &Path) -> Result<(), 
         ("lex", &lex), ("crates", &crates), ("expns", &expns), ("macros", &macros)] {
         text += &format!(r#","{name}":[{}]"#, rows.join(","));
     }
+    // the compiler invocation's arguments, as rustc received them (the driver's own additions included)
+    text += &format!(r#","args":{}"#, js!(args));
     text += "}}";
     let (file, tmp) = (out.join(format!("mir-{file}.json")), out.join(format!("mir-{file}.json.tmp")));
     std::fs::write(&tmp, &text).map_err(|e| format!("{}: {e}", tmp.display()))?;
@@ -305,20 +307,21 @@ fn cfgs(tcx: TyCtxt<'_>, l: rustc_span::def_id::LocalDefId) -> Vec<String> {
 
 /// E9's source lex: every source file of this crate in the source map (each one rustc read for it), lexed by
 /// `rustc_lexer` on the normalized text the source map holds (so offsets are the source map's). One row per identifier
-/// token (`r#` kept) whose name, without `r#`, is `cfg`, `cfg_attr` or `cfg_select`, or starts with `verus_keep_ghost` or
-/// `verus_verify`: its file, byte offset, the text of the next token that is not whitespace or a comment (`""` at the end),
-/// and the inner text of the delimited group that starts there, or after a `!` there (null if none).
+/// token (`r#` kept) whose name, without `r#`, starts with `cfg`, `verus_keep_ghost` or `verus_verify`: its file, byte offset, the text of the next token that is not whitespace or a comment (`""` at the end),
+/// and the inner text of the delimited group that starts there, or after a `!` there (null if none); and one row per
+/// `#[$`/`#![$` (an attribute whose meta starts with a macro variable). `mac` is the macro def's hash for a macro body's
+/// rows, null for a source file's.
 fn lex(tcx: TyCtxt<'_>) -> Vec<String> {
     let mut rows = Vec::new();
     for sf in tcx.sess.source_map().files().iter() {
         let Some(src) = sf.src.as_ref().filter(|_| sf.cnum == rustc_span::def_id::LOCAL_CRATE) else { continue };
-        lex_text(src, &js!(sf.name.prefer_local_unconditionally().to_string()), &mut rows);
+        lex_text(src, &js!(sf.name.prefer_local_unconditionally().to_string()), None, &mut rows);
     }
     rows
 }
 
 /// The lex rows of one text (`file` its JSON-quoted name), as `lex` describes them.
-fn lex_text(src: &str, file: &str, rows: &mut Vec<String>) {
+fn lex_text(src: &str, file: &str, mac: Option<&str>, rows: &mut Vec<String>) {
     use rustc_lexer::TokenKind as K;
     let mut toks = Vec::new();
     let mut at = 0usize;
@@ -342,19 +345,36 @@ fn lex_text(src: &str, file: &str, rows: &mut Vec<String>) {
         }
         None
     };
+    let mac = js!(mac);
     for (k, &(kind, a, b)) in toks.iter().enumerate() {
+        // an attribute whose meta starts with a macro variable, `#[$..` or `#![$..`: the row's ident is `#[$`, its next
+        // the token after `$`, its group the attribute's bracket group
+        if kind == K::Pound {
+            let o = if matches!(toks.get(k + 1), Some((K::Bang, _, _))) { k + 2 } else { k + 1 };
+            if matches!(toks.get(o), Some((K::OpenBracket, _, _))) && matches!(toks.get(o + 1), Some((K::Dollar, _, _))) {
+                rows.push(format!(r##"{{"file":{file},"off":{a},"ident":"#[$","next":{},"group":{},"mac":{mac}}}"##,
+                    js!(text(o + 2)), js!(group(o))));
+            }
+            continue;
+        }
         if !matches!(kind, K::Ident | K::RawIdent) {
             continue;
         }
         let id = &src[a..b];
         let bare = id.strip_prefix("r#").unwrap_or(id);
-        let named = matches!(bare, "cfg" | "cfg_attr" | "cfg_select") || bare.starts_with("verus_keep_ghost") || bare.starts_with("verus_verify");
+        let named = bare.starts_with("cfg") || bare.starts_with("verus_keep_ghost") || bare.starts_with("verus_verify");
         if !named {
             continue;
         }
         let g = if open(k + 1) { group(k + 1) } else if text(k + 1) == "!" && open(k + 2) { group(k + 2) } else { None };
-        rows.push(format!(r#"{{"file":{file},"off":{a},"ident":{},"next":{},"group":{}}}"#, js!(id), js!(text(k + 1)), js!(g)));
+        rows.push(format!(r#"{{"file":{file},"off":{a},"ident":{},"next":{},"group":{},"mac":{mac}}}"#, js!(id), js!(text(k + 1)), js!(g)));
     }
+}
+
+/// A def's `DefPathHash`, hex (as `marks[].hash`).
+fn hash_of(tcx: TyCtxt<'_>, d: rustc_span::def_id::DefId) -> String {
+    let (a, b) = tcx.def_path_hash(d).0.split();
+    format!("{:016x}{:016x}", a.as_u64(), b.as_u64())
 }
 
 /// The largest local expansion index any `links` chain or cfg record named (checked against the table's size).
@@ -385,7 +405,7 @@ fn expn_count() -> Result<u32, String> {
 /// parent, call site; then one row per macro def of another crate among them: whether metadata loads it as a
 /// `MacroDef` (`macro_rules`/`macro`) or a proc macro, whether it is `#[rustc_builtin_macro]`, and a `MacroDef`'s
 /// body text (as `rustc_ast_pretty` prints its tokens), which is lexed into `lex` under the file name
-/// `macro <krate> <path>`. Fails if a chain or cfg record named an expansion past the table.
+/// `macro <hash> <path>`. Fails if a chain or cfg record named an expansion past the table.
 fn expansions(tcx: TyCtxt<'_>, lex: &mut Vec<String>) -> Result<(Vec<String>, Vec<String>), String> {
     let n = expn_count()?;
     let seen = MAX_SEEN.load(std::sync::atomic::Ordering::SeqCst);
@@ -396,9 +416,9 @@ fn expansions(tcx: TyCtxt<'_>, lex: &mut Vec<String>) -> Result<(Vec<String>, Ve
     let (mut rows, mut defs) = (Vec::new(), Vec::new());
     for i in 0..n {
         let d = rustc_span::hygiene::LocalExpnId::from_u32(i).expn_data();
-        let (mac, mk) = match d.macro_def_id {
-            Some(m) => (Some(tcx.def_path_str(m)), Some(tcx.crate_name(m.krate).to_string())),
-            None => (None, None),
+        let (mac, mk, mh) = match d.macro_def_id {
+            Some(m) => (Some(tcx.def_path_str(m)), Some(tcx.crate_name(m.krate).to_string()), Some(hash_of(tcx, m))),
+            None => (None, None, None),
         };
         if let Some(m) = d.macro_def_id.filter(|m| !m.is_local()) {
             if !defs.contains(&m) { defs.push(m); }
@@ -407,12 +427,12 @@ fn expansions(tcx: TyCtxt<'_>, lex: &mut Vec<String>) -> Result<(Vec<String>, Ve
             let at = sm.lookup_byte_offset(d.call_site.lo());
             format!(r#"{{"file":{},"off":{}}}"#, js!(at.sf.name.prefer_local_unconditionally().to_string()), at.pos.0)
         };
-        rows.push(format!(r#"{{"id":{i},"kind":{},"mac":{},"krate":{},"parent":{},"site":{site}}}"#,
-            js!(format!("{:?}", d.kind)), js!(mac), js!(mk), js!(d.parent.as_local().map(|p| p.as_u32()))));
+        rows.push(format!(r#"{{"id":{i},"kind":{},"mac":{},"krate":{},"mhash":{},"parent":{},"site":{site}}}"#,
+            js!(format!("{:?}", d.kind)), js!(mac), js!(mk), js!(mh), js!(d.parent.as_local().map(|p| p.as_u32()))));
     }
     let mut macros = Vec::new();
     for m in defs {
-        let (path, krate) = (tcx.def_path_str(m), tcx.crate_name(m.krate).to_string());
+        let (path, krate, hash) = (tcx.def_path_str(m), tcx.crate_name(m.krate).to_string(), hash_of(tcx, m));
         let loaded = rustc_metadata::creader::CStore::from_tcx(tcx).load_macro_untracked(tcx, m);
         let (kind, builtin, body) = match loaded {
             rustc_metadata::creader::LoadedMacro::MacroDef { def, attrs, .. } => {
@@ -422,9 +442,9 @@ fn expansions(tcx: TyCtxt<'_>, lex: &mut Vec<String>) -> Result<(Vec<String>, Ve
             rustc_metadata::creader::LoadedMacro::ProcMacro(_) => ("ProcMacro", false, None),
         };
         if let Some(b) = &body {
-            lex_text(b, &js!(format!("macro {krate} {path}")), lex);
+            lex_text(b, &js!(format!("macro {hash} {path}")), Some(&hash), lex);
         }
-        macros.push(format!(r#"{{"krate":{},"path":{},"loaded":{},"builtin":{},"body":{}}}"#, js!(krate), js!(path), js!(kind), js!(builtin), js!(body)));
+        macros.push(format!(r#"{{"hash":{},"krate":{},"path":{},"loaded":{},"builtin":{},"body":{}}}"#, js!(hash), js!(krate), js!(path), js!(kind), js!(builtin), js!(body)));
     }
     Ok((rows, macros))
 }
