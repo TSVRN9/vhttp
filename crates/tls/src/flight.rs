@@ -42,10 +42,6 @@ pub enum TlsEvent {
     Complete,
 }
 
-impl byteq::capvec::SlotType for TlsEvent {
-
-}
-
 pub enum SpecTlsEvent {
     Send { level: Level, data: Seq<u8> },
     Secrets { level: Level, client: Seq<u8>, server: Seq<u8> },

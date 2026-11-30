@@ -632,8 +632,10 @@ echo '{"verification-results": {"success": true}}' > "$tmp/rl.json"
 expect_fail "rlimit-gate: truncated results object" "unreadable results" rl
 sed 's/"function-breakdown": \[[^]]*\]/"function-breakdown": []/' "$tmp/rlimit/quic.json" > "$tmp/rl.json"
 expect_fail "rlimit-gate: no rows" "no per-fn rows" rl
-sed 's/quic::conn::small", "rlimit": 120000/tls::big", "rlimit": 11000000/' "$tmp/rlimit/quic.json" > "$tmp/rl.json"
-expect_pass "rlimit-gate: a dependency's fn above the cap is not the gated crate's" rl
+{ cat "$tmp/rlimit/quic.json"; sed 's/quic::conn/tls::conn/g; s/tls::conn::small", "rlimit": 120000/tls::big", "rlimit": 11000000/' "$tmp/rlimit/quic.json"; } > "$tmp/rl.json"
+expect_pass "rlimit-gate: a dependency's fn above the cap (its own object) is not the gated crate's" rl
+sed 's/quic::conn::small", "rlimit": 120000/core::option::Option::take", "rlimit": 11000000/' "$tmp/rlimit/quic.json" > "$tmp/rl.json"
+expect_fail "rlimit-gate: a blanket impl's fn named after its type, in the gated crate's object" "core::option::Option::take at 11000000 is above 8000000" rl
 sed 's/quic::conn/tls::conn/g' "$tmp/rlimit/quic.json" > "$tmp/rl.json"
 expect_fail "rlimit-gate: no fns of the gated crate" "no rows for fns of quic" rl
 rm -f "$tmp/rl.json"
@@ -678,6 +680,8 @@ rs1; sed -i 's/"rlimit": 120001, "success": true/"rlimit": 12000000, "success": 
 expect_fail "rlimit-seeds: passes seed 0, FAIL row under seed 1" "seed 1: FAIL row h3::conn::small" rs
 rs1; sed -i 's/"rlimit": 7630000/"rlimit": 8000001/' "$tmp/rs-1.json"
 expect_fail "rlimit-seeds: over the cap under seed 1 only" "h3::conn::poll_max_data at 8000001 (seed 1) is above its cap" rs
+rs1; sed -i 's/h3::conn::small", "rlimit": 120001/core::option::Option::take", "rlimit": 8000001/' "$tmp/rs-1.json"
+expect_fail "rlimit-seeds: a blanket impl's fn named after its type, over the cap" "core::option::Option::take at 8000001 (seed 1) is above its cap" rs
 rs1; printf 'h3 h3::conn::edge 7999999\n' > "$tmp/rs-ceil.txt"
 expect_fail "rlimit-seeds: over its ceiling line" "h3::conn::edge at 8000000 (seed 0) is above its ceiling 7999999" rs
 printf 'h3 h3::conn::edge\n' > "$tmp/rs-ceil.txt"

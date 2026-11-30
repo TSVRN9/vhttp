@@ -101,11 +101,14 @@ for s, lg in enumerate(a):
             fail('seed %d: unreadable results object in %s' % (s, lg))
         if not clean:
             errs.append('seed %d: run not clean: %s' % (s, v))
+        # the object with a NAME:: row is NAME's own, and so is every row in it (a blanket impl's fns are named after
+        # their first type, e.g. byteq's `impl Elem for Option<Box<U>>` as core::option::Option::*)
+        mine = any(fn.startswith(name + '::') for _, fn, _ in rows)
         for r, fn, ok in rows:
             seen[fn] = r
             if not ok:
                 errs.append('seed %d: FAIL row %s at %d' % (s, fn, r))
-            if fn.startswith(name + '::'):
+            if mine:
                 own += 1
                 if r > mx.get(fn, (-1, 0))[0]:
                     mx[fn] = (r, s)
