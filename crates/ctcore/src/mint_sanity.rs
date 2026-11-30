@@ -5,7 +5,7 @@ use crate::mints::*;
 #[allow(unused_imports)]
 use crate::sem::*;
 #[allow(unused_imports)]
-use crate::sem_sanity::{fr2, local};
+use crate::sem_sanity::*;
 #[allow(unused_imports)]
 use crate::syntax::*;
 use vstd::prelude::*;
