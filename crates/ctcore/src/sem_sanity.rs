@@ -672,6 +672,7 @@ pub proof fn sanity_push_overflow_is_none(p: Program)
 }
 
 /// The intrinsic step of `sanity_declassify_event`.
+#[verifier::spinoff_prover]
 proof fn declassify_intr(fr: Frame, args: Seq<Operand>, dst: Place)
     requires
         fr == fr2(Val::Unit, Val::Int(42), seq![]),

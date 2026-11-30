@@ -1664,6 +1664,7 @@ fn inc_counter(rels: &Vec<Rel>, b: &Atom) -> (r: bool)
 }
 
 #[allow(unused_variables)]
+#[verifier::spinoff_prover]
 fn pull_gap(rels: &Vec<Rel>, facts: &Vec<Fact>, a: &Atom, a1: Atom, b: &Atom) -> (r: (Atom, bool))
     requires atom_up(rels@, facts@, *a, a1, false),
     ensures atom_up(rels@, facts@, Atom::Gap(Box::new(*a), Box::new(*b)), r.0, r.1),
