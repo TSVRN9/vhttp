@@ -439,6 +439,11 @@ proof fn lemma_atom_same(f1: Frame, f2: Frame, a: Atom)
     match a {
         Atom::Gap(x, y) => { lemma_atom_same(f1, f2, *x); lemma_atom_same(f1, f2, *y); },
         Atom::Len(x) => { assert(nth(f1.locals, x as nat) == nth(f2.locals, x as nat)); },
+        Atom::Elems(x) => {
+            assert(nth(f1.locals, x as nat) == nth(f2.locals, x as nat));
+            ctcore::cost::lemma_elems_n(f1, nth(f1.locals, x as nat));
+            ctcore::cost::lemma_elems_n(f2, nth(f2.locals, x as nat));
+        },
         Atom::Val(x, _) => { assert(nth(f1.locals, x as nat) == nth(f2.locals, x as nat)); },
         _ => {},
     }
@@ -1055,6 +1060,35 @@ pub fn one_checked(cks: &mut Vec<(Vec<u8>, Vec<u8>)>, path: &Vec<u8>, l: &Vec<u8
     Ok(())
 }
 
+/// `path` already has a `checked` line other than `l`.
+pub fn checked_clash(cks: &Vec<(Vec<u8>, Vec<u8>)>, path: &Vec<u8>, l: &Vec<u8>) -> bool {
+    let mut k: usize = 0;
+    while k < cks.len()
+        decreases cks.len() - k,
+    {
+        if bytes_eq(cks[k].0.as_slice(), path.as_slice()) { return !bytes_eq(cks[k].1.as_slice(), l.as_slice()); }
+        k += 1;
+    }
+    false
+}
+
+/// The path of a fn of this root whose `checked` line clashes with one recorded before or earlier in this root
+/// (two instances of an unnamed generic under different labels, F7's relaxed bind): the root is then rejected
+/// `AmbiguousLabels`, not the run (Task 16 review M4).
+fn root_clash(cks: &Vec<(Vec<u8>, Vec<u8>)>, infos: &Vec<FnInfo>, ls: &Vec<ctcore::ct::FnLab>) -> Option<Vec<u8>> {
+    let mut mine: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
+    let mut g: usize = 0;
+    while g < infos.len() && g < ls.len()
+        decreases infos.len() - g,
+    {
+        let cg = checked_text(&infos[g].path, &infos[g].param_names, &ls[g].locals);
+        if checked_clash(cks, &infos[g].path, &cg) || checked_clash(&mine, &infos[g].path, &cg) { return Some(copy(&infos[g].path)); }
+        mine.push((copy(&infos[g].path), cg));
+        g += 1;
+    }
+    None
+}
+
 /// `declassify <fn>#<k> <site>` per fn, its sites numbered from 1 in their (sorted) order.
 pub fn declass_bodies(ds: &Declass) -> Vec<Vec<u8>> {
     let mut out: Vec<Vec<u8>> = Vec::new();
@@ -1110,6 +1144,11 @@ fn check_root(m: &MirCrate, pol: &Policy, r: &Vec<u8>, keys: &mut Keys, acc: &mu
             return rejects(Ghost(*m), Ghost(*pol), acc, r, &ts);
         },
     };
+    if let Some(path) = root_clash(cks, &infos, &ls) {
+        let mut ts = Vec::new();
+        ts.push(cat(b"AmbiguousLabels two different checked lines for ", path.as_slice()));
+        return rejects(Ghost(*m), Ghost(*pol), acc, r, &ts);
+    }
     proof { lemma_root_claim(*m, *pol, r@, p, infos@, ls@); lemma_root_decl(*m, *pol, infos@[0].inst as nat, decl@, ls@); }
     let ghost i = infos@[0].inst as nat;
     let ghost lab = ls@[0].locals@;
@@ -1528,10 +1567,11 @@ fn cost_rel_root(m: &MirCrate, pol: &Policy, r: &Vec<u8>, keys: &mut Keys, acc: 
         Err(ctcore::infer_rel::RelWhy::NotConstant) => return none_line(Ghost(*m), Ghost(*pol), acc, r, b"UnpaidLinear"),
         Err(ctcore::infer_rel::RelWhy::NotWf) => return none_line(Ghost(*m), Ghost(*pol), acc, r, b"NotWf"),
         Err(ctcore::infer_rel::RelWhy::UnpaidCycle) => return none_line(Ghost(*m), Ghost(*pol), acc, r, b"UnpaidCycle"),
+        Err(ctcore::infer_rel::RelWhy::Unvalidated) => return none_line(Ghost(*m), Ghost(*pol), acc, r, b"Unvalidated"),
     };
     if sums.len() == 0 { return Err(cat(b"analyze_rel: no root summary: ", r.as_slice())); }
-    let poly = match &sums[0] { Some(q) => q, None => return none_line(Ghost(*m), Ghost(*pol), acc, r, b"UnpaidCycle") };
-    let k0 = match const_value(poly) { Some(v) => v, None => return none_line(Ghost(*m), Ghost(*pol), acc, r, b"UnpaidCycle") };
+    let poly = match &sums[0] { Some(q) => q, None => return none_line(Ghost(*m), Ghost(*pol), acc, r, b"Unvalidated") };
+    let k0 = match const_value(poly) { Some(v) => v, None => return none_line(Ghost(*m), Ghost(*pol), acc, r, b"RootNotConstant") };
     proof {
         lemma_root_claim(*m, *pol, r@, p, _infos@, ls@);
         theorem_cost_rel_mir(*m, *pol, r@, p, _infos@, ls@, _certs@, sums@, k1 as nat, *poly, Seq::<nat>::empty());

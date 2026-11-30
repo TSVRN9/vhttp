@@ -16,6 +16,7 @@ pub mod loops;
 pub mod mints;
 pub mod ni;
 pub mod sem;
+pub mod mint_sanity;
 pub mod sem_sanity;
 pub mod syntax;
 

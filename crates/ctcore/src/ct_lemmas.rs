@@ -979,6 +979,7 @@ proof fn lemma_enter_locals(p: Program, ls: Seq<FnLab>, f: nat, g: nat, args: Se
 }
 
 /// `lemma_call_enter_frames`' slots.
+#[verifier::spinoff_prover]
 proof fn lemma_enter_slots(p: Program, ls: Seq<FnLab>, f: nat, g: nat, args: Seq<Operand>, fr1: Frame, fr2: Frame)
     requires
         g < p.fns@.len(), args.len() == p.fns@[g as int].nargs,

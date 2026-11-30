@@ -3,6 +3,7 @@
 translate-crate byteq
 translate-crate verus_builtin
 cost-root ct_rel::rel_loop_tick
+cost-root ct_rel::rel_loop_tick8
 cost-root ct_rel::rel_loop_no_tick
 cost-root ct_rel::rel_loop_counted
 cost-root ct_rel::rel_rec_path

@@ -53,6 +53,7 @@ pub fn atom_copy(a: &Atom) -> (r: Atom)
         Atom::Const(c) => Atom::Const(*c),
         Atom::Val(x, t) => Atom::Val(*x, int_ty_copy(t)),
         Atom::Len(x) => Atom::Len(*x),
+        Atom::Elems(x) => Atom::Elems(*x),
         Atom::Gap(x, y) => Atom::Gap(Box::new(atom_copy(x)), Box::new(atom_copy(y))),
     }
 }
@@ -144,6 +145,7 @@ pub fn atom_eq(a: &Atom, b: &Atom) -> (r: bool)
         (Atom::Const(x), Atom::Const(y)) => *x == *y,
         (Atom::Val(x, s), Atom::Val(y, t)) => *x == *y && int_ty_eq(s, t),
         (Atom::Len(x), Atom::Len(y)) => *x == *y,
+        (Atom::Elems(x), Atom::Elems(y)) => *x == *y,
         (Atom::Gap(x1, y1), Atom::Gap(x2, y2)) => atom_eq(x1, x2) && atom_eq(y1, y2),
         _ => false,
     }
@@ -214,6 +216,7 @@ fn ex_rel_copy(rels: &Vec<Rel>, y: usize, ty: &IntTy) -> (r: Rel)
         Rel::Same => Rel::ValEq(Atom::Val(y, int_ty_copy(ty)), 0),
         Rel::ValEq(Atom::Val(z, t), k) => if int_ty_eq(&t, ty) { Rel::ValEq(Atom::Val(z, t), k) } else { Rel::Unknown },
         Rel::ValEq(Atom::Const(c), k) => if k == 0 { Rel::ValEq(Atom::Const(c), 0) } else { Rel::Unknown },
+        Rel::ValEq(Atom::Elems(z), k) => Rel::ValEq(Atom::Elems(z), k),
         Rel::ValLe(a) => Rel::ValLe(a),
         _ => Rel::Unknown,
     }
@@ -292,6 +295,7 @@ fn ex_inc_bound_ok(a: &Atom, ty: &IntTy) -> (r: bool)
         },
         Atom::Val(_, t) => int_ty_eq(t, ty),
         Atom::Len(_) => match ty { IntTy::Usize => true, _ => false },
+        Atom::Elems(_) => false,
         Atom::Gap(_, _) => false,
     }
 }
@@ -344,6 +348,34 @@ fn ex_rel_len(rels: &Vec<Rel>, y: usize) -> (r: Rel)
     match ex_len_atom(rels, y) { Some(a) => Rel::ValLe(a), None => Rel::Unknown }
 }
 
+fn ex_wide(ty: &IntTy) -> (r: bool)
+    ensures r == wide(*ty),
+{
+    match ty { IntTy::U64 | IntTy::Usize | IntTy::U128 => true, _ => false }
+}
+
+fn ex_rel_len_exact(rels: &Vec<Rel>, y: usize) -> (r: Rel)
+    ensures r == rel_len_exact(rels@, y),
+{
+    if match ex_rel_at(rels, y) { Rel::Same => true, _ => false } {
+        Rel::ValEq(Atom::Elems(y), 0)
+    } else {
+        ex_rel_len(rels, y)
+    }
+}
+
+fn ex_rel_cast(rels: &Vec<Rel>, from: &IntTy, to: &IntTy, op: &Operand) -> (r: Rel)
+    ensures r == rel_cast(rels@, *from, *to, *op),
+{
+    match ex_op_local(op) {
+        Some(y) => match ex_rel_at(rels, y) {
+            Rel::ValEq(Atom::Elems(z), k) => if ex_wide(from) && ex_wide(to) { Rel::ValEq(Atom::Elems(z), k) } else { Rel::Unknown },
+            _ => Rel::Unknown,
+        },
+        None => Rel::Unknown,
+    }
+}
+
 fn ex_rel_le(rels: &Vec<Rel>, y: usize) -> (r: Rel)
     ensures r == rel_le(rels@, y),
 {
@@ -387,7 +419,8 @@ fn ex_rule_stmt(b: &Body, rels: &Vec<Rel>, facts: &Vec<Fact>, x: usize, rv: &Rva
                 Rel::Unknown
             }
         },
-        Rvalue::Len(q) => if q.proj.len() == 0 { ex_rel_len(rels, q.local) } else { Rel::Unknown },
+        Rvalue::Cast(from, to, a) => ex_rel_cast(rels, from, to, a),
+        Rvalue::Len(q) => if q.proj.len() == 0 { ex_rel_len_exact(rels, q.local) } else { Rel::Unknown },
         Rvalue::RefShr(q) => if q.proj.len() == 0 { ex_rel_shr(rels, q.local) } else { Rel::Unknown },
         _ => Rel::Unknown,
     }
@@ -688,6 +721,7 @@ fn ex_atom_same(rels: &Vec<Rel>, a: &Atom) -> (r: bool)
         Atom::Const(_) => true,
         Atom::Val(x, _) => match ex_rel_at(rels, *x) { Rel::Same => true, _ => false },
         Atom::Len(x) => match ex_rel_at(rels, *x) { Rel::Same => true, _ => false },
+        Atom::Elems(x) => match ex_rel_at(rels, *x) { Rel::Same => true, _ => false },
         Atom::Gap(x, y) => ex_atom_same(rels, x) && ex_atom_same(rels, y),
     }
 }
@@ -940,6 +974,11 @@ pub open spec fn spec_atom_lt(a: Atom, b: Atom) -> bool
         },
         Atom::Len(x) => match b {
             Atom::Len(y) => x < y,
+            Atom::Elems(_) | Atom::Gap(_, _) => true,
+            _ => false,
+        },
+        Atom::Elems(x) => match b {
+            Atom::Elems(y) => x < y,
             Atom::Gap(_, _) => true,
             _ => false,
         },
@@ -981,6 +1020,11 @@ pub fn atom_lt(a: &Atom, b: &Atom) -> (r: bool)
         },
         Atom::Len(x) => match b {
             Atom::Len(y) => *x < *y,
+            Atom::Elems(_) | Atom::Gap(_, _) => true,
+            _ => false,
+        },
+        Atom::Elems(x) => match b {
+            Atom::Elems(y) => *x < *y,
             Atom::Gap(_, _) => true,
             _ => false,
         },
@@ -1016,7 +1060,7 @@ proof fn lemma_atoms0(fr: Frame, s: Seq<Atom>)
 {
 }
 
-proof fn lemma_atoms1(fr: Frame, s: Seq<Atom>)
+pub proof fn lemma_atoms1(fr: Frame, s: Seq<Atom>)
     requires s.len() == 1,
     ensures atoms_val(fr, s) == atom_val(fr, s[0]),
 {
@@ -1463,6 +1507,7 @@ fn pull_val(rels: &Vec<Rel>, facts: &Vec<Fact>, x: usize, ty: &IntTy) -> (r: Opt
         Rel::Same => Some(Atom::Val(x, int_ty_copy(ty))),
         Rel::ValEq(Atom::Val(y, t), k) => if *k == 0 && int_ty_eq(t, ty) { Some(Atom::Val(*y, int_ty_copy(ty))) } else { None },
         Rel::ValEq(Atom::Const(c), k) => if *k == 0 { Some(Atom::Const(*c)) } else { None },
+        Rel::ValEq(Atom::Elems(z), k) => if *k == 0 { Some(Atom::Len(*z)) } else { None },
         Rel::ValLe(a) => Some(atom_copy(a)),
         _ => None,
     };
@@ -1473,6 +1518,10 @@ fn pull_val(rels: &Vec<Rel>, facts: &Vec<Fact>, x: usize, ty: &IntTy) -> (r: Opt
                 implies atom_val(post, Atom::Val(x, *ty)) + di(false) <= atom_val(pre, img) by {
                 lemma_rel_sound_at(rels@, x, pre, post);
                 assert(val_nat(*ty, nth(post.locals, x as nat)) == atom_val(post, Atom::Val(x, *ty)));
+                if let Rel::ValEq(Atom::Elems(z), _) = rels@[x as int] {
+                    lemma_elems_n(pre, nth(pre.locals, z as nat));
+                    lemma_elems_le_len_nat(pre, nth(pre.locals, z as nat));
+                }
             }
         }
     }
@@ -1502,6 +1551,36 @@ fn pull_len(rels: &Vec<Rel>, facts: &Vec<Fact>, x: usize) -> (r: Option<Atom>)
     r
 }
 
+/// `Elems(x)` is kept by `Same`; otherwise it is bounded as `Len(x)` is.
+#[allow(unused_variables)]
+fn pull_elems(rels: &Vec<Rel>, facts: &Vec<Fact>, x: usize) -> (r: Option<Atom>)
+    ensures r matches Some(img) ==> atom_up(rels@, facts@, Atom::Elems(x), img, false),
+{
+    if x < rels.len() && match &rels[x] { Rel::Same => true, _ => false } {
+        let r = Atom::Elems(x);
+        proof {
+            assert forall|pre: Frame, post: Frame| #[trigger] pull_ctx(rels@, facts@, pre, post)
+                implies atom_val(post, Atom::Elems(x)) + di(false) <= atom_val(pre, r) by {
+                lemma_rel_sound_at(rels@, x, pre, post);
+            }
+        }
+        return Some(r);
+    }
+    let r = pull_len(rels, facts, x);
+    proof {
+        if r is Some {
+            let img = r.unwrap();
+            assert forall|pre: Frame, post: Frame| #[trigger] pull_ctx(rels@, facts@, pre, post)
+                implies atom_val(post, Atom::Elems(x)) + di(false) <= atom_val(pre, img) by {
+                assert(atom_val(post, Atom::Len(x)) + di(false) <= atom_val(pre, img));
+                lemma_elems_n(post, nth(post.locals, x as nat));
+                lemma_elems_le_len_nat(post, nth(post.locals, x as nat));
+            }
+        }
+    }
+    r
+}
+
 /// The image of a `Gap`'s subtrahend, where the two values are equal.
 #[allow(unused_variables)]
 pub fn pull_exact(rels: &Vec<Rel>, facts: &Vec<Fact>, b: &Atom) -> (r: Option<Atom>)
@@ -1512,6 +1591,7 @@ pub fn pull_exact(rels: &Vec<Rel>, facts: &Vec<Fact>, b: &Atom) -> (r: Option<At
             match &rels[*x] {
                 Rel::Same => Some(Atom::Val(*x, int_ty_copy(ty))),
                 Rel::ValEq(Atom::Val(y, t), k) => if *k == 0 && int_ty_eq(t, ty) { Some(Atom::Val(*y, int_ty_copy(ty))) } else { None },
+                Rel::ValEq(Atom::Elems(z), k) => if *k == 0 && ex_wide(ty) { Some(Atom::Elems(*z)) } else { None },
                 _ => None,
             }
         },
@@ -1522,6 +1602,7 @@ pub fn pull_exact(rels: &Vec<Rel>, facts: &Vec<Fact>, b: &Atom) -> (r: Option<At
                 _ => None,
             }
         },
+        Atom::Elems(x) => if *x < rels.len() && match &rels[*x] { Rel::Same => true, _ => false } { Some(Atom::Elems(*x)) } else { None },
         _ => None,
     };
     proof {
@@ -1532,6 +1613,7 @@ pub fn pull_exact(rels: &Vec<Rel>, facts: &Vec<Fact>, b: &Atom) -> (r: Option<At
                 match *b {
                     Atom::Val(x, _) => lemma_rel_sound_at(rels@, x, pre, post),
                     Atom::Len(x) => lemma_rel_sound_at(rels@, x, pre, post),
+                    Atom::Elems(x) => lemma_rel_sound_at(rels@, x, pre, post),
                     _ => {},
                 }
             }
@@ -1582,6 +1664,7 @@ fn inc_counter(rels: &Vec<Rel>, b: &Atom) -> (r: bool)
 }
 
 #[allow(unused_variables)]
+#[verifier::spinoff_prover]
 fn pull_gap(rels: &Vec<Rel>, facts: &Vec<Fact>, a: &Atom, a1: Atom, b: &Atom) -> (r: (Atom, bool))
     requires atom_up(rels@, facts@, *a, a1, false),
     ensures atom_up(rels@, facts@, Atom::Gap(Box::new(*a), Box::new(*b)), r.0, r.1),
@@ -1640,6 +1723,7 @@ fn pull_atom(rels: &Vec<Rel>, facts: &Vec<Fact>, a: &Atom) -> (r: Option<(Atom, 
         },
         Atom::Val(x, ty) => match pull_val(rels, facts, *x, ty) { Some(i) => Some((i, false)), None => None },
         Atom::Len(x) => match pull_len(rels, facts, *x) { Some(i) => Some((i, false)), None => None },
+        Atom::Elems(x) => match pull_elems(rels, facts, *x) { Some(i) => Some((i, false)), None => None },
         Atom::Gap(x, y) => match pull_atom(rels, facts, x) {
             Some((a1, d)) => {
                 let ghost g = a1;
@@ -2022,7 +2106,7 @@ pub fn bound_post(p: &Poly, pot: &Poly, e: &Eff, pre_facts: &Vec<Fact>, post_fac
 
 // ------------------------------------------------------------------ instantiating a summary
 
-proof fn lemma_read_empty(fr: Frame, q: Place)
+pub proof fn lemma_read_empty(fr: Frame, q: Place)
     requires q.proj@.len() == 0,
     ensures read_place(fr, q).0 == nth(fr.locals, q.local as nat),
 {
@@ -2058,6 +2142,28 @@ proof fn lemma_enter_copy(p: Program, g: nat, fr: Frame, args: Seq<Operand>, j: 
         assert(cf.locals[j as int] == Val::Mut(s));
         assert(cf.slots[j - 1] == read_loc(fr, l));
         assert(nth(cf.slots, (j - 1) as nat) == cf.slots[j - 1]);
+        assert(read_loc(cf, s) == cf.slots[j - 1]);
+    }
+}
+
+/// `lemma_enter_copy` for `Elems`.
+proof fn lemma_enter_copy_elems(p: Program, g: nat, fr: Frame, args: Seq<Operand>, j: usize, q: Place)
+    requires
+        g < p.fns@.len(), 1 <= j <= args.len(), (j as nat) < p.fns@[g as int].locals@.len(),
+        args[j - 1] == Operand::Copy(q), q.proj@.len() == 0,
+    ensures atom_val(enter_frame(p, g, fr, args), Atom::Elems(j)) == atom_val(fr, Atom::Elems(q.local)),
+{
+    lemma_read_empty(fr, q);
+    let cf = enter_frame(p, g, fr, args);
+    let vs = op_vals(fr, args);
+    assert(vs[j - 1] == nth(fr.locals, q.local as nat));
+    assert(nth(cf.locals, j as nat) == cf.locals[j as int]);
+    lemma_elems_n(cf, cf.locals[j as int]);
+    lemma_elems_n(fr, vs[j - 1]);
+    if let Val::Mut(l) = vs[j - 1] {
+        let s = Loc { root: Root::Slot((j - 1) as nat), path: seq![] };
+        assert(cf.locals[j as int] == Val::Mut(s));
+        assert(cf.slots[j - 1] == read_loc(fr, l));
         assert(read_loc(cf, s) == cf.slots[j - 1]);
     }
 }
@@ -2160,6 +2266,38 @@ fn inst_len(p: &Program, g: usize, args: &Vec<Operand>, j: usize) -> (r: Option<
     }
 }
 
+#[allow(unused_variables)]
+fn inst_elems(p: &Program, g: usize, args: &Vec<Operand>, j: usize) -> (r: Option<Atom>)
+    requires g < p.fns@.len(),
+    ensures r matches Some(img) ==> inst_eq(*p, g as nat, args@, Atom::Elems(j), img),
+{
+    let a = Atom::Elems(j);
+    if !is_param(p, g, args, j) {
+        let r = Atom::Const(0);
+        proof {
+            assert forall|fr: Frame| #[trigger] atom_val(fr, r) == atom_val(enter_frame(*p, g as nat, fr, args@), a) by {
+                lemma_enter_unit(*p, g as nat, fr, args@, j);
+                lemma_elems_n(enter_frame(*p, g as nat, fr, args@), Val::Unit);
+            }
+        }
+        return Some(r);
+    }
+    match &args[j - 1] {
+        Operand::Copy(q) => if q.proj.len() == 0 {
+            let r = Atom::Elems(q.local);
+            proof {
+                assert forall|fr: Frame| #[trigger] atom_val(fr, r) == atom_val(enter_frame(*p, g as nat, fr, args@), a) by {
+                    lemma_enter_copy_elems(*p, g as nat, fr, args@, j, *q);
+                }
+            }
+            Some(r)
+        } else {
+            None
+        },
+        _ => None,
+    }
+}
+
 fn inst_atom(p: &Program, g: usize, args: &Vec<Operand>, a: &Atom) -> (r: Option<Atom>)
     requires g < p.fns@.len(),
     ensures r matches Some(img) ==> inst_eq(*p, g as nat, args@, *a, img),
@@ -2175,6 +2313,7 @@ fn inst_atom(p: &Program, g: usize, args: &Vec<Operand>, a: &Atom) -> (r: Option
         },
         Atom::Val(j, ty) => inst_val(p, g, args, *j, ty),
         Atom::Len(j) => inst_len(p, g, args, *j),
+        Atom::Elems(j) => inst_elems(p, g, args, *j),
         Atom::Gap(x, y) => match (inst_atom(p, g, args, x), inst_atom(p, g, args, y)) {
             (Some(x2), Some(y2)) => {
                 let ghost (gx, gy) = (x2, y2);
@@ -2317,6 +2456,7 @@ fn empty_poly() -> (r: Poly)
 }
 
 /// `Len(y)` for an operand reading local `y`: a len-cost intrinsic's cost.
+/// `Elems` of the charged argument: exactly the extend/to_vec cost.
 fn len_charge(args: &Vec<Operand>, i: usize) -> (r: Option<Poly>)
     ensures r matches Some(ch) ==> forall|fr: Frame| #[trigger] poly_val(fr, ch) >= elems(fr, nth(op_vals(fr, args@), i as nat)).len(),
 {
@@ -2325,7 +2465,7 @@ fn len_charge(args: &Vec<Operand>, i: usize) -> (r: Option<Poly>)
         Operand::Copy(q) => if q.proj.len() == 0 {
             let y = q.local;
             let mut atoms: Vec<Atom> = Vec::new();
-            atoms.push(Atom::Len(y));
+            atoms.push(Atom::Elems(y));
             let m = Mono { coef: 1, atoms };
             let mut monos: Vec<Mono> = Vec::new();
             monos.push(m);
@@ -2335,12 +2475,12 @@ fn len_charge(args: &Vec<Operand>, i: usize) -> (r: Option<Poly>)
                     lemma_read_empty(fr, *q);
                     let v = nth(fr.locals, y as nat);
                     assert(nth(op_vals(fr, args@), i as nat) == v);
-                    lemma_elems_le_len_nat(fr, v);
                     lemma_atoms1(fr, m.atoms@);
                     assert(ch.monos@ =~= Seq::<Mono>::empty().push(m));
                     lemma_monos_empty(fr, Seq::<Mono>::empty());
                     lemma_monos_push(fr, Seq::<Mono>::empty(), m);
-                    assert(atom_val(fr, m.atoms@[0]) == len_nat(fr, v));
+                    lemma_elems_n(fr, v);
+                    assert(atom_val(fr, m.atoms@[0]) == elems(fr, v).len());
                 }
             }
             Some(ch)

@@ -138,9 +138,15 @@ pub open spec fn cert_rel_for(p: Program, f: nat, c: Cert, sums: Seq<Option<Poly
     &&& poly_same(sums[f as int].unwrap(), c.blocks@[0].pot)
 }
 
-#[verifier::opaque]
-pub open spec fn all_cert_rel_for(p: Program, certs: Seq<Cert>, sums: Seq<Option<Poly>>, k1: nat) -> bool {
+/// Closed, not opaque (RCA 2026-11-16 incident 13): `lemma_all_cert_rel_for` unfolds it.
+pub closed spec fn all_cert_rel_for(p: Program, certs: Seq<Cert>, sums: Seq<Option<Poly>>, k1: nat) -> bool {
     forall|g: int| 0 <= g < p.fns@.len() && sums[g] is Some ==> cert_rel_for(p, g as nat, certs[g], sums, k1)
+}
+
+pub proof fn lemma_all_cert_rel_for(p: Program, certs: Seq<Cert>, sums: Seq<Option<Poly>>, k1: nat)
+    ensures all_cert_rel_for(p, certs, sums, k1)
+        == forall|g: int| 0 <= g < p.fns@.len() && sums[g] is Some ==> cert_rel_for(p, g as nat, certs[g], sums, k1),
+{
 }
 
 /// The old clause implies the new one (income is never negative).
@@ -226,7 +232,7 @@ proof fn lemma_entry_rel(p: Program, certs: Seq<Cert>, sums: Seq<Option<Poly>>, 
         certs[g as int].blocks@[0].facts@.len() == 0,
         forall|fr: Frame| #[trigger] poly_val(fr, sums[g as int].unwrap()) == poly_val(fr, certs[g as int].blocks@[0].pot),
 {
-    reveal(all_cert_rel_for);
+    lemma_all_cert_rel_for(p, certs, sums, k1);
     assert(cert_rel_for(p, g, certs[g as int], sums, k1));
     assert forall|fr: Frame| #[trigger] poly_val(fr, sums[g as int].unwrap()) == poly_val(fr, certs[g as int].blocks@[0].pot) by {
         lemma_monos_view(fr, sums[g as int].unwrap().monos@, certs[g as int].blocks@[0].pot.monos@);
@@ -240,7 +246,7 @@ proof fn lemma_block_rel(p: Program, ls: Seq<FnLab>, certs: Seq<Cert>, sums: Seq
         plc(p, ls, f, fr), facts_hold(fr, certs[f as int].blocks@[b as int].facts@), frame_len_ok(fr),
     ensures block_rel_ok(p, f, b, certs[f as int], sums, k1, fr),
 {
-    reveal(all_cert_rel_for);
+    lemma_all_cert_rel_for(p, certs, sums, k1);
     assert(cert_rel_for(p, f, certs[f as int], sums, k1));
     assert(plc(p, ls, f, fr));
     assert(block_rel_ok(p, f, b, certs[f as int], sums, k1, fr));
@@ -447,7 +453,7 @@ pub proof fn theorem_cost_rel(p: Program, ls: Seq<FnLab>, certs: Seq<Cert>, sums
             <= poly_val(init_entry(p, f, args, slots), b) + k1 * ticks(run_fn(p, f, init_entry(p, f, args, slots), fuel).unwrap().1),
 {
     let e = init_entry(p, f, args, slots);
-    assert(all_cert_rel_for(p, certs, sums, k1)) by { reveal(all_cert_rel_for); }
+    assert(all_cert_rel_for(p, certs, sums, k1)) by { lemma_all_cert_rel_for(p, certs, sums, k1); }
     lemma_entry_rel(p, certs, sums, k1, f);
     lemma_entry_plc(p, ls, f, args, slots);
     lemma_init_entry_len_ok(p, f, args, slots);

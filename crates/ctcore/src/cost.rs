@@ -16,8 +16,10 @@ verus! {
 
 // ------------------------------------------------------------------ bounds and certificates
 
-/// `Val` reads a local at a width, as MIR's comparisons do.
-pub enum Atom { Const(u64), Val(usize, IntTy), Len(usize), Gap(Box<Atom>, Box<Atom>) }
+/// `Val` reads a local at a width, as MIR's comparisons do. `Elems(x)` is `elems` of local `x`, as core `Len` and the
+/// extend/to_vec charges read it: `Len` follows any number of `Shr` (`shr_len`, for the `&&[u8]` parsers) while
+/// `elems` looks through only one, so `Len` only bounds those reads and `Elems` is exact.
+pub enum Atom { Const(u64), Val(usize, IntTy), Len(usize), Elems(usize), Gap(Box<Atom>, Box<Atom>) }
 
 /// `coef` times the product of `atoms`.
 // ponytail: at most 2 atoms, in canonical order (`check_cert` enforces it); higher degree needs a multiset-product lemma.
@@ -50,6 +52,15 @@ pub open spec fn len_nat(fr: Frame, v: Val) -> nat {
     match v { Val::Mut(l) => shr_len(read_loc(fr, l)), _ => shr_len(v) }
 }
 
+/// `elems`' length; closed (RCA 2026-11-16 incident 13), so an `atom_val` unfolding does not carry `elems`' cases into
+/// every context: `lemma_elems_n` unfolds it.
+pub closed spec fn elems_n(fr: Frame, v: Val) -> nat { elems(fr, v).len() }
+
+pub proof fn lemma_elems_n(fr: Frame, v: Val)
+    ensures elems_n(fr, v) == elems(fr, v).len(),
+{
+}
+
 pub open spec fn gap(a: nat, b: nat) -> nat {
     if a >= b { (a - b) as nat } else { 0 }
 }
@@ -61,6 +72,7 @@ pub open spec fn atom_val(fr: Frame, a: Atom) -> nat
         Atom::Const(c) => c as nat,
         Atom::Val(x, ty) => val_nat(ty, nth(fr.locals, x as nat)),
         Atom::Len(x) => len_nat(fr, nth(fr.locals, x as nat)),
+        Atom::Elems(x) => elems_n(fr, nth(fr.locals, x as nat)),
         Atom::Gap(x, y) => gap(atom_val(fr, *x), atom_val(fr, *y)),
     }
 }

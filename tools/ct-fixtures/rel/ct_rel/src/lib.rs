@@ -22,6 +22,21 @@ pub fn rel_loop_tick(Tracked(b): Tracked<&mut Budget>, n: u64)
     }
 }
 
+/// 1': the same loop paid by `tick(b, 8)` per iteration: a constant amount above 1 (`k1 · 8`), so a smaller `k1`.
+#[inline(never)]
+pub fn rel_loop_tick8(Tracked(b): Tracked<&mut Budget>, n: u64)
+    requires n <= u64::MAX / 8, old(b).n() >= 8 * n,
+{
+    let mut i: u64 = 0;
+    while i < n
+        invariant i <= n, b.n() + 8 * i == old(b).n(),
+        decreases n - i,
+    {
+        tick(Tracked(b), 8);
+        i = i + 1;
+    }
+}
+
 /// 2: the same loop, no tick (a u64 counter).
 #[inline(never)]
 pub fn rel_loop_no_tick(n: u64) -> (r: u64) {
@@ -228,6 +243,15 @@ pub fn rel_mint_loop(n: u64) {
         tick(Tracked(&mut bud), 1);
         i = i + 1;
     }
+}
+
+/// CT mode (manifest-ct.txt): a tick of a secret amount is refused `SecretTick`.
+#[inline(never)]
+pub fn rel_secret_tick(k: u64)
+    requires k >= 1,
+{
+    let Tracked(mut bud) = mint(Ghost(k as nat));
+    tick(Tracked(&mut bud), k);
 }
 
 } // verus!
