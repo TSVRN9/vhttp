@@ -2,9 +2,14 @@
 //! files (`E9Rec::lex`) must show for the shipped build and Verus's run of that crate to agree on every `cfg`.
 //!
 //! - No identifier names Verus's own cfgs (`verus_keep_ghost*`, `verus_verify*`) anywhere in a member's source:
-//!   Verus's run sets them, the shipped build does not (tokens `verus!` generates are not in a source file).
+//!   Verus's run sets them, the shipped build does not (tokens `verus!` generates are not in a source file). The one
+//!   exception is exactly `verus_keep_ghost`, also a `key_ok` key: the shipped build is Verus's Erase-mode compile,
+//!   which sets it as Verus's run does, so its value is equal in both (crypto's
+//!   `#![cfg_attr(not(verus_keep_ghost), feature(register_tool))]` needs it: the feature cannot go in rustflags, where
+//!   it collides with Verus's own compile). `verus_keep_ghost_body` and every other such name stay refused.
 //! - Every `cfg(..)`, `cfg!(..)` and `cfg_attr(..)` predicate in a member's source names only keys whose value is the
-//!   same in both runs by construction (`key_ok`): `test` (neither run is a test build), `target_*` (one host target;
+//!   same in both runs by construction (`key_ok`): `test` (neither run is a test build), `verus_keep_ghost` (above),
+//!   `target_*` (one host target;
 //!   `target_feature` is not, since `-C target-feature`/`target-cpu` flags may differ), and `ct_negative`, a `--cfg` that
 //!   only the CT negative control passes (scripts/ct-check.sh's fixture build), never the shipped build or Verus's run.
 //!   Everything else is refused: `debug_assertions` (Verus runs a dev profile, the shipped build is `--release`),
@@ -15,6 +20,10 @@
 //! The cfg attribute itself cannot be renamed (rustc: "`kfg` is imported here, but it is a function-like macro").
 #[allow(unused_imports)]
 use crate::e9_rec::*;
+#[cfg(verus_keep_ghost)]
+use crate::e9::ends;
+#[cfg(verus_keep_ghost)]
+use crate::e9_view::site_v;
 #[cfg(verus_keep_ghost)]
 use crate::policy::starts;
 use vstd::prelude::*;
@@ -32,8 +41,16 @@ pub open spec fn sep_byte(c: u8) -> bool { c == 32 || c == 9 || c == 10 || c == 
 
 /// A cfg key whose value is the same in the shipped build and in Verus's run (see the module doc), or a combinator.
 pub open spec fn key_ok(k: Seq<u8>) -> bool {
-    k == b"all"@ || k == b"any"@ || k == b"not"@ || k == b"test"@ || k == b"ct_negative"@
-        || (starts(k, b"target_"@) && k != b"target_feature"@)
+    k == b"all"@ || k == b"any"@ || k == b"not"@ || k == b"test"@ || k == b"ct_negative"@ || k == b"verus_keep_ghost"@
+        || target_key(k)
+}
+
+/// rustc's builtin target cfg names whose value the target fixes (rustc_session's `default_configuration`):
+/// `target_feature` is not one (`-C target-feature`/`target-cpu` may differ), nor `target_has_reliable_*`.
+pub open spec fn target_key(k: Seq<u8>) -> bool {
+    k == b"target_abi"@ || k == b"target_arch"@ || k == b"target_endian"@ || k == b"target_env"@ || k == b"target_family"@
+        || k == b"target_has_atomic"@ || k == b"target_has_atomic_equal_alignment"@ || k == b"target_has_atomic_load_store"@
+        || k == b"target_os"@ || k == b"target_pointer_width"@ || k == b"target_thread_local"@ || k == b"target_vendor"@
 }
 
 /// The predicate text from byte `i` on, in state `st` (0 between tokens, 1 in an identifier that began at `a`, 2 in a
@@ -85,7 +102,9 @@ pub open spec fn is_cfg_name(id: Seq<u8>) -> bool { id == b"cfg"@ || id == b"cfg
 /// One lex row E9 accepts (see the module doc).
 pub open spec fn lex_row_ok(l: LexRow) -> bool {
     let id = strip_r(l.ident@);
-    if starts(id, b"verus_keep_ghost"@) || starts(id, b"verus_verify"@) {
+    if l.ident@ == b"#[$"@ {
+        pass_through(l)
+    } else if (starts(id, b"verus_keep_ghost"@) && id != b"verus_keep_ghost"@) || starts(id, b"verus_verify"@) {
         false
     } else if is_cfg_name(id) && (l.next@ == b"("@ || l.next@ == b"!"@) {
         match l.group {
@@ -99,6 +118,24 @@ pub open spec fn lex_row_ok(l: LexRow) -> bool {
     }
 }
 
+/// An attribute whose meta starts with a macro variable is exactly `#[$x]` / `#![$x]` (or a matcher's `#[$x:spec]`), a
+/// whole-meta pass-through, whose
+/// tokens come from the invocation, where every `cfg (` predicate is lexed): `#[$m($p)]` with `m = cfg` would build a
+/// cfg predicate no text holds.
+pub open spec fn pass_through(l: LexRow) -> bool {
+    match l.group {
+        Some(g) => l.next@.len() > 0 && id_start(l.next@[0]) && g@.len() >= l.next@.len() + 1
+            && g@.subrange(0, (l.next@.len() + 1) as int) == seq![36u8] + l.next@ && frag_tail(g@.subrange((l.next@.len() + 1) as int, g@.len() as int)),
+        None => false,
+    }
+}
+
+/// What may follow `$x` in such a group: nothing, or a matcher's fragment specifier `:spec` (`$(#[$a:meta])*` on the
+/// pattern side, which builds no attribute).
+pub open spec fn frag_tail(r: Seq<u8>) -> bool {
+    r.len() == 0 || (r.len() >= 2 && r[0] == 58u8 && forall|i: int| 1 <= i < r.len() ==> id_byte(#[trigger] r[i]))
+}
+
 /// Every lex row of the dump is `lex_row_ok`.
 pub open spec fn lex_ok(e: E9Rec) -> bool { forall|i: int| 0 <= i < e.lex@.len() ==> lex_row_ok(#[trigger] e.lex@[i]) }
 
@@ -110,22 +147,60 @@ pub open spec fn lexed_at(e: E9Rec, s: Site) -> bool {
 
 // ------------------------------------------------------------------ the expansions (controller ruling, round 4)
 
-/// Another crate's macro `k::p` some expansion used is a `MacroDef` with its body in the dump (whose text the dumper
-/// lexed into `lex`, `lex_ok` judging it like a source file), or a rustc builtin.
-pub open spec fn macro_ok(e: E9Rec, k: Seq<u8>, p: Seq<u8>) -> bool {
-    exists|q: int| 0 <= q < e.macros@.len() && (#[trigger] e.macros@[q]).krate@ == k && e.macros@[q].path@ == p
-        && (e.macros@[q].builtin || (e.macros@[q].loaded@ == b"MacroDef"@ && e.macros@[q].body is Some))
+/// The rustc builtin macros E9 accepts (by the last segment of the def path rustc prints): ones whose output depends only
+/// on their input tokens and the source (derives, `format_args`, `assert`, `panic`, `concat`, `stringify`, the
+/// position macros), and `cfg`/`cfg_select` (whose expansions `cfg_site_ok` ties to a lexed `cfg !`). Refused: every
+/// other builtin, among them `env!`, `option_env!`, `include!`/`include_str!`/`include_bytes!` (inputs outside the
+/// lexed text) and the cfg-family attribute macros `cfg_accessible`, `cfg_eval`. Every compile-time cfg form other than
+/// `cfg`, `cfg_attr` and `cfg_select` is such a builtin macro (`cfg_trace`/`cfg_attr_trace` are rustc's own markers,
+/// not writable in member code), so its use is an expansion row this list refuses; `cfg`/`cfg_attr` predicates are
+/// read where written (`lex_row_ok`), `cfg!`/`cfg_select!` expansions must sit at a lexed `cfg !` (`cfg_site_ok`), and
+/// `pass_through` closes the one route that builds an attribute from macro variables.
+pub open spec fn builtin_ok(p: Seq<u8>) -> bool {
+    ends(p, b"::assert"@) || ends(p, b"::cfg"@) || ends(p, b"::cfg_select"@) || ends(p, b"::derive"@)
+        || ends(p, b"::Clone"@) || ends(p, b"::Copy"@) || ends(p, b"::PartialEq"@) || ends(p, b"::Eq"@)
+        || ends(p, b"::PartialOrd"@) || ends(p, b"::Ord"@) || ends(p, b"::Hash"@) || ends(p, b"::Default"@)
+        || ends(p, b"::Debug"@) || ends(p, b"::format_args"@) || ends(p, b"::format_args_nl"@)
+        || ends(p, b"::unreachable"@) || ends(p, b"::panic"@) || ends(p, b"::concat"@) || ends(p, b"::stringify"@)
+        || ends(p, b"::line"@) || ends(p, b"::column"@) || ends(p, b"::file"@) || ends(p, b"::module_path"@)
+        || ends(p, b"::compile_error"@)
+}
+
+/// Another crate's macro of `DefPathHash` `h` some expansion used is a `MacroDef` (not builtin) with its body in the
+/// dump (whose text the dumper lexed into `lex`, `lex_ok` judging it like a source file), or a `builtin_ok` builtin.
+pub open spec fn macro_ok(e: E9Rec, h: Seq<u8>) -> bool {
+    exists|q: int| 0 <= q < e.macros@.len() && (#[trigger] e.macros@[q]).hash@ == h
+        && ((e.macros@[q].builtin && builtin_ok(e.macros@[q].path@))
+            || (!e.macros@[q].builtin && e.macros@[q].loaded@ == b"MacroDef"@ && e.macros@[q].body is Some))
+}
+
+/// An expansion of core's `cfg!`/`cfg_select!` (review round 3, C3-1).
+pub open spec fn core_cfg(x: ExpnRow) -> bool {
+    match (x.krate, x.mac) { (Some(k), Some(p)) => k@ == b"core"@ && (ends(p@, b"::cfg"@) || ends(p@, b"::cfg_select"@)), _ => false }
+}
+
+/// The expansion's call site is a `verus!` invocation's: a `cfg!` that `verus!` wrote (it carries the invocation's span,
+/// and its parent is the crate root, the proc macro's output being expanded at the root's level).
+pub open spec fn verus_gen(e: E9Rec, x: ExpnRow) -> bool {
+    x.site is Some && exists|j: int| 0 <= j < e.expns@.len() && site_v((#[trigger] e.expns@[j]).site) == site_v(x.site)
+        && match e.expns@[j].krate { Some(k) => k@ == b"verus_builtin_macros"@, None => false }
+}
+
+/// Crate-wide, every `cfg!`/`cfg_select!` expansion sits at a lexed `cfg !` (an alias `kfg!`, or `$m!($p)` with
+/// `m = cfg`, does not), unless `verus!` wrote it.
+pub open spec fn cfg_site_ok(e: E9Rec, x: ExpnRow) -> bool {
+    core_cfg(x) ==> (verus_gen(e, x) || match x.site { Some(s) => lexed_at(e, s), None => false })
 }
 
 /// A local expansion of crate `name`'s compilation E9 accepts: one without a macro def (a compiler pass, a desugaring,
 /// a registered tool attribute), of a macro of `name` itself (its source is lexed) or of `verus_builtin_macros`
-/// (Verus), or `macro_ok`. Any other macro (a proc macro, bang, attribute or derive, of another crate) is refused:
-/// what it writes into the crate is in no text E9 reads.
+/// (Verus), or `macro_ok` (joined by `DefPathHash`); and `cfg_site_ok`. Any other macro (a proc macro, bang, attribute
+/// or derive, of another crate) is refused: what it writes into the crate is in no text E9 reads.
 pub open spec fn expn_ok(e: E9Rec, name: Seq<u8>, x: ExpnRow) -> bool {
-    match x.mac {
+    cfg_site_ok(e, x) && match x.mac {
         None => true,
         Some(p) => match x.krate {
-            Some(k) => k@ == name || k@ == b"verus_builtin_macros"@ || macro_ok(e, k@, p@),
+            Some(k) => k@ == name || k@ == b"verus_builtin_macros"@ || match x.mhash { Some(h) => macro_ok(e, h@), None => false },
             None => false,
         },
     }
@@ -135,10 +210,78 @@ pub open spec fn expn_ok(e: E9Rec, name: Seq<u8>, x: ExpnRow) -> bool {
 /// from (a nested expansion, one whose whole output a false cfg removed).
 pub open spec fn expns_ok(e: E9Rec, name: Seq<u8>) -> bool { forall|i: int| 0 <= i < e.expns@.len() ==> expn_ok(e, name, #[trigger] e.expns@[i]) }
 
+// ------------------------------------------------------------------ the compiler's arguments (review round 3, I3-1)
+
+/// A `--cfg` argument's value at position `i`: `--cfg <v>` or `--cfg=<v>`.
+pub open spec fn cfg_arg(a: Seq<Seq<u8>>, i: int) -> Option<Seq<u8>> {
+    if a[i] == b"--cfg"@ && i + 1 < a.len() { Some(a[i + 1]) }
+    else if starts(a[i], b"--cfg="@) { Some(a[i].subrange(6, a[i].len() as int)) }
+    else { None }
+}
+
+/// The key of a `--cfg` value: up to its first `=`.
+pub open spec fn key_from(v: Seq<u8>, i: nat) -> Seq<u8>
+    decreases v.len() - i,
+{
+    if i >= v.len() { v } else if v[i as int] == 61u8 { v.subrange(0, i as int) } else { key_from(v, i + 1) }
+}
+
+/// The compile is no test build, sets no allow-listed key by `--cfg` (`key_ok` claims those keys equal in both runs
+/// by construction: one set by hand would differ; `verus_keep_ghost` excepted, which the Erase-mode compile sets as
+/// Verus's run does), and, when the crate's lex names `verus_keep_ghost`, does set it (so that premise is checked).
+pub open spec fn args_ok(e: E9Rec) -> bool {
+    let a = e.args@.map_values(|x: Vec<u8>| x@);
+    &&& forall|i: int| 0 <= i < a.len() ==> (#[trigger] a[i]) != b"--test"@
+    &&& forall|i: int| 0 <= i < a.len() ==> match #[trigger] cfg_arg(a, i) {
+        Some(v) => !(key_ok(key_from(v, 0)) && key_from(v, 0) != b"verus_keep_ghost"@),
+        None => true,
+    }
+    &&& (exists|i: int| 0 <= i < e.lex@.len() && strip_r((#[trigger] e.lex@[i]).ident@) == b"verus_keep_ghost"@) ==>
+        exists|i: int| 0 <= i < a.len() && #[trigger] cfg_arg(a, i) == Some(b"verus_keep_ghost"@)
+}
+
 // ------------------------------------------------------------------ the checks
 
-fn x_macro_ok(e: &E9Rec, k: &Vec<u8>, p: &Vec<u8>) -> (r: bool)
-    ensures r ==> macro_ok(*e, k@, p@),
+fn x_ends(p: &Vec<u8>, t: &[u8]) -> (r: bool)
+    ensures r == ends(p@, t@),
+{
+    if t.len() > p.len() { return false; }
+    let o = p.len() - t.len();
+    let mut q: usize = 0;
+    while q < t.len()
+        invariant q <= t@.len(), o + t@.len() == p@.len(), p@.len() == p.len(), t@.len() == t.len(), forall|z: int| 0 <= z < q ==> p@[o + z] == t@[z],
+        decreases t.len() - q,
+    {
+        if p[o + q] != t[q] {
+            proof { assert(p@.subrange(o as int, p@.len() as int)[q as int] != t@[q as int]); }
+            return false;
+        }
+        q += 1;
+    }
+    proof { assert(p@.subrange(o as int, p@.len() as int) =~= t@); }
+    true
+}
+
+fn x_builtin_ok(p: &Vec<u8>) -> (r: bool)
+    ensures r == builtin_ok(p@),
+{
+    x_ends(p, b"::assert") || x_ends(p, b"::cfg") || x_ends(p, b"::cfg_select") || x_ends(p, b"::derive")
+        || x_ends(p, b"::Clone") || x_ends(p, b"::Copy") || x_ends(p, b"::PartialEq") || x_ends(p, b"::Eq")
+        || x_ends(p, b"::PartialOrd") || x_ends(p, b"::Ord") || x_ends(p, b"::Hash") || x_ends(p, b"::Default")
+        || x_ends(p, b"::Debug") || x_ends(p, b"::format_args") || x_ends(p, b"::format_args_nl")
+        || x_ends(p, b"::unreachable") || x_ends(p, b"::panic") || x_ends(p, b"::concat") || x_ends(p, b"::stringify")
+        || x_ends(p, b"::line") || x_ends(p, b"::column") || x_ends(p, b"::file") || x_ends(p, b"::module_path")
+        || x_ends(p, b"::compile_error")
+}
+
+pub fn x_builtin_ok_pub(p: &Vec<u8>) -> (r: bool)
+    ensures r == builtin_ok(p@),
+{
+    x_builtin_ok(p)
+}
+
+fn x_macro_ok(e: &E9Rec, h: &Vec<u8>) -> (r: bool)
+    ensures r ==> macro_ok(*e, h@),
 {
     let mut q: usize = 0;
     while q < e.macros.len()
@@ -146,8 +289,9 @@ fn x_macro_ok(e: &E9Rec, k: &Vec<u8>, p: &Vec<u8>) -> (r: bool)
         decreases e.macros.len() - q,
     {
         let m = &e.macros[q];
-        if crate::json::bytes_eq(m.krate.as_slice(), k.as_slice()) && crate::json::bytes_eq(m.path.as_slice(), p.as_slice())
-            && (m.builtin || (crate::json::bytes_eq(m.loaded.as_slice(), b"MacroDef") && m.body.is_some())) {
+        if crate::json::bytes_eq(m.hash.as_slice(), h.as_slice())
+            && ((m.builtin && x_builtin_ok(&m.path))
+                || (!m.builtin && crate::json::bytes_eq(m.loaded.as_slice(), b"MacroDef") && m.body.is_some())) {
             proof { assert(e.macros@[q as int] == *m); }
             return true;
         }
@@ -156,17 +300,123 @@ fn x_macro_ok(e: &E9Rec, k: &Vec<u8>, p: &Vec<u8>) -> (r: bool)
     false
 }
 
+fn x_site_eq(a: &Option<Site>, b: &Option<Site>) -> (r: bool)
+    ensures r == (site_v(*a) == site_v(*b)),
+{
+    match (a, b) {
+        (Some(x), Some(y)) => crate::json::bytes_eq(x.file.as_slice(), y.file.as_slice()) && x.off == y.off,
+        (None, None) => true,
+        _ => false,
+    }
+}
+
+fn x_cfg_site_ok(e: &E9Rec, x: &ExpnRow) -> (r: bool)
+    ensures r ==> cfg_site_ok(*e, *x),
+{
+    let core = match (&x.krate, &x.mac) {
+        (Some(k), Some(p)) => crate::json::bytes_eq(k.as_slice(), b"core") && (x_ends(p, b"::cfg") || x_ends(p, b"::cfg_select")),
+        _ => false,
+    };
+    if !core { return true; }
+    if x.site.is_some() {
+        let mut j: usize = 0;
+        while j < e.expns.len()
+            invariant j <= e.expns@.len(), x.site is Some,
+            decreases e.expns.len() - j,
+        {
+            if let Some(k) = &e.expns[j].krate {
+                if crate::json::bytes_eq(k.as_slice(), b"verus_builtin_macros") && x_site_eq(&e.expns[j].site, &x.site) {
+                    proof {
+                        assert(site_v(e.expns@[j as int].site) == site_v(x.site));
+                        assert(match e.expns@[j as int].krate { Some(k) => k@ == b"verus_builtin_macros"@, None => false });
+                        let jj = j as int;
+                        assert(x.site is Some);
+                        assert(0 <= jj < e.expns@.len() && site_v(e.expns@[jj].site) == site_v(x.site)
+                            && match e.expns@[jj].krate { Some(k) => k@ == b"verus_builtin_macros"@, None => false });
+                        assert(verus_gen(*e, *x));
+                    }
+                    return true;
+                }
+            }
+            j += 1;
+        }
+    }
+    match &x.site { Some(s) => x_lexed_at(e, s), None => false }
+}
+
 pub fn x_expn_ok(e: &E9Rec, name: &Vec<u8>, x: &ExpnRow) -> (r: bool)
     ensures r ==> expn_ok(*e, name@, *x),
 {
-    match &x.mac {
+    x_cfg_site_ok(e, x) && match &x.mac {
         None => true,
-        Some(p) => match &x.krate {
+        Some(_) => match &x.krate {
             Some(k) => crate::json::bytes_eq(k.as_slice(), name.as_slice()) || crate::json::bytes_eq(k.as_slice(), b"verus_builtin_macros")
-                || x_macro_ok(e, k, p),
+                || match &x.mhash { Some(h) => x_macro_ok(e, h), None => false },
             None => false,
         },
     }
+}
+
+fn x_key_from(v: &Vec<u8>) -> (r: Vec<u8>)
+    ensures r@ == key_from(v@, 0),
+{
+    let mut i: usize = 0;
+    while i < v.len() && v[i] != 61u8
+        invariant i <= v@.len(), key_from(v@, 0) == key_from(v@, i as nat),
+        decreases v.len() - i,
+    {
+        i += 1;
+    }
+    if i < v.len() { x_sub(v, 0, i) } else { let mut r: Vec<u8> = Vec::new(); crate::text::put(&mut r, v.as_slice()); proof { assert(r@ =~= v@); } r }
+}
+
+/// `args_ok`.
+pub fn x_args_ok(e: &E9Rec) -> (r: bool)
+    ensures r ==> args_ok(*e),
+{
+    let ghost a = e.args@.map_values(|x: Vec<u8>| x@);
+    let n = e.args.len();
+    let mut set = false;
+    let mut i: usize = 0;
+    while i < n
+        invariant n == e.args@.len(), a == e.args@.map_values(|x: Vec<u8>| x@), i <= n,
+            forall|z: int| 0 <= z < i ==> (#[trigger] a[z]) != b"--test"@,
+            forall|z: int| 0 <= z < i ==> match #[trigger] cfg_arg(a, z) {
+                Some(v) => !(key_ok(key_from(v, 0)) && key_from(v, 0) != b"verus_keep_ghost"@),
+                None => true,
+            },
+            set ==> exists|z: int| 0 <= z < a.len() && #[trigger] cfg_arg(a, z) == Some(b"verus_keep_ghost"@),
+        decreases n - i,
+    {
+        proof { assert(a[i as int] == e.args@[i as int]@); }
+        let s = &e.args[i];
+        if crate::json::bytes_eq(s.as_slice(), b"--test") { return false; }
+        let v: Option<Vec<u8>> = if crate::json::bytes_eq(s.as_slice(), b"--cfg") && i + 1 < n {
+            proof { assert(a[i + 1] == e.args@[i + 1]@); }
+            let mut w: Vec<u8> = Vec::new(); crate::text::put(&mut w, e.args[i + 1].as_slice()); proof { assert(w@ =~= a[i + 1]); } Some(w)
+        } else if crate::policy::starts_pub(s, b"--cfg=") { Some(x_sub(s, 6, s.len())) } else { None };
+        proof { assert(match v { Some(w) => cfg_arg(a, i as int) == Some(w@), None => cfg_arg(a, i as int) is None }); }
+        if let Some(w) = &v {
+            let k = x_key_from(w);
+            if x_key_ok(&k) && !crate::json::bytes_eq(k.as_slice(), b"verus_keep_ghost") { return false; }
+            if crate::json::bytes_eq(w.as_slice(), b"verus_keep_ghost") {
+                proof { assert(cfg_arg(a, i as int) == Some(b"verus_keep_ghost"@)); }
+                set = true;
+            }
+        }
+        i += 1;
+    }
+    if set { return true; }
+    let mut q: usize = 0;
+    while q < e.lex.len()
+        invariant q <= e.lex@.len(), forall|z: int| 0 <= z < q ==> strip_r((#[trigger] e.lex@[z]).ident@) != b"verus_keep_ghost"@,
+        decreases e.lex.len() - q,
+    {
+        let id = x_strip_r(&e.lex[q].ident);
+        if crate::json::bytes_eq(id.as_slice(), b"verus_keep_ghost") { return false; }
+        q += 1;
+    }
+    true
 }
 
 /// `expns_ok`, or the first expansion that is not `expn_ok`'s index.
@@ -231,13 +481,25 @@ pub fn x_sub_pub(s: &Vec<u8>, a: usize, b: usize) -> (r: Vec<u8>)
     x_sub(s, a, b)
 }
 
+fn x_target_key(k: &Vec<u8>) -> (r: bool)
+    ensures r == target_key(k@),
+{
+    let s = k.as_slice();
+    crate::json::bytes_eq(s, b"target_abi") || crate::json::bytes_eq(s, b"target_arch") || crate::json::bytes_eq(s, b"target_endian")
+        || crate::json::bytes_eq(s, b"target_env") || crate::json::bytes_eq(s, b"target_family")
+        || crate::json::bytes_eq(s, b"target_has_atomic") || crate::json::bytes_eq(s, b"target_has_atomic_equal_alignment")
+        || crate::json::bytes_eq(s, b"target_has_atomic_load_store") || crate::json::bytes_eq(s, b"target_os")
+        || crate::json::bytes_eq(s, b"target_pointer_width") || crate::json::bytes_eq(s, b"target_thread_local")
+        || crate::json::bytes_eq(s, b"target_vendor")
+}
+
 fn x_key_ok(k: &Vec<u8>) -> (r: bool)
     ensures r == key_ok(k@),
 {
     let s = k.as_slice();
     crate::json::bytes_eq(s, b"all") || crate::json::bytes_eq(s, b"any") || crate::json::bytes_eq(s, b"not")
-        || crate::json::bytes_eq(s, b"test") || crate::json::bytes_eq(s, b"ct_negative")
-        || (crate::policy::starts_pub(k, b"target_") && !crate::json::bytes_eq(s, b"target_feature"))
+        || crate::json::bytes_eq(s, b"test") || crate::json::bytes_eq(s, b"ct_negative") || crate::json::bytes_eq(s, b"verus_keep_ghost")
+        || x_target_key(k)
 }
 
 pub fn x_pred_ok(s: &Vec<u8>) -> (r: bool)
@@ -299,11 +561,55 @@ proof fn lemma_fa_le(s: Seq<u8>, i: nat, d: nat, instr: bool)
     }
 }
 
+fn x_frag_tail(g: &Vec<u8>, a: usize) -> (r: bool)
+    requires a <= g@.len(),
+    ensures r == frag_tail(g@.subrange(a as int, g@.len() as int)),
+{
+    let ghost t = g@.subrange(a as int, g@.len() as int);
+    if a == g.len() { return true; }
+    if g.len() - a < 2 || g[a] != 58u8 { return false; }
+    let mut i = a + 1;
+    while i < g.len()
+        invariant a + 1 <= i <= g@.len(), t == g@.subrange(a as int, g@.len() as int), forall|z: int| 1 <= z < i - a ==> id_byte(#[trigger] t[z]),
+        decreases g.len() - i,
+    {
+        let c = g[i];
+        if !((48 <= c && c <= 57) || (65 <= c && c <= 90) || (97 <= c && c <= 122) || c == 95) {
+            proof { assert(t[i - a] == c); }
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+fn x_pass_through(l: &LexRow) -> (r: bool)
+    ensures r == pass_through(*l),
+{
+    match &l.group {
+        Some(g) => {
+            let n = &l.next;
+            if n.len() == 0 || !((65 <= n[0] && n[0] <= 90) || (97 <= n[0] && n[0] <= 122) || n[0] == 95) { return false; }
+            if g.len() == 0 || g.len() - 1 < n.len() { return false; }
+            let h = x_sub(g, 0, n.len() + 1);
+            let mut p: Vec<u8> = Vec::new();
+            p.push(36u8);
+            crate::text::put(&mut p, n.as_slice());
+            proof { assert(p@ =~= seq![36u8] + n@); }
+            if !crate::json::bytes_eq(h.as_slice(), p.as_slice()) { return false; }
+            x_frag_tail(g, n.len() + 1)
+        },
+        None => false,
+    }
+}
+
 pub fn x_lex_row_ok(l: &LexRow) -> (r: bool)
     ensures r == lex_row_ok(*l),
 {
+    if crate::json::bytes_eq(l.ident.as_slice(), b"#[$") { return x_pass_through(l); }
     let id = x_strip_r(&l.ident);
-    if crate::policy::starts_pub(&id, b"verus_keep_ghost") || crate::policy::starts_pub(&id, b"verus_verify") { return false; }
+    if (crate::policy::starts_pub(&id, b"verus_keep_ghost") && !crate::json::bytes_eq(id.as_slice(), b"verus_keep_ghost"))
+        || crate::policy::starts_pub(&id, b"verus_verify") { return false; }
     let s = id.as_slice();
     let cfg = crate::json::bytes_eq(s, b"cfg");
     let attr = crate::json::bytes_eq(s, b"cfg_attr");

@@ -11,3 +11,11 @@ macro_rules! only_debug { ($y:ident) => { #[cfg(debug_assertions)] { $y = 9; } }
 /// Only allowed predicates: accepted.
 #[macro_export]
 macro_rules! allowed_cfg { ($y:ident) => { #[cfg(all(not(test), not(ct_negative)))] { $y = $y + 2; } }; }
+
+/// An attribute built from macro variables (`#[$m($p)]`): with `m = cfg` it is a cfg no text holds: refused.
+#[macro_export]
+macro_rules! attr_m { ($m:ident, $p:ident) => { #[$m($p)] pub fn attr_m_fn() -> u8 { 1 } }; }
+
+/// A whole-meta pass-through (`#[$a]`): accepted; the invocation's own `cfg (` predicates are lexed where written.
+#[macro_export]
+macro_rules! pass { ($(#[$a:meta])* $f:ident) => { $(#[$a])* #[inline(never)] pub fn $f() -> u8 { 4 } }; }

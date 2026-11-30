@@ -4,5 +4,5 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
-e9pm = { path = "../e9pm" }
+e9pm = { path = "../../e9ext/e9pm" }
 vstd = "=0.0.0-2026-10-04-0306"

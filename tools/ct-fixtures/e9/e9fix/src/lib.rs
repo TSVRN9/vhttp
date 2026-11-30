@@ -102,14 +102,18 @@ pub fn pos_macro_allowed(x: u8) -> u8 {
     y
 }
 
+/// A `cfg_attr` on an allowed predicate (its HIR record has no predicate; the lex judges the source's): `ok`.
+#[cfg_attr(not(test), allow(dead_code))]
+#[inline(never)]
+pub fn pos_cfg_attr() -> u8 { 3 }
+
 /// `spinoff_prover` on an exec fn (an attribute E9 accepts on a def that runs): `ok`.
 #[verifier::spinoff_prover]
 #[inline(never)]
 pub fn pos_spinoff_exec() -> u8 { 6 }
 
 /// cfg predicates whose keys agree between the shipped build and Verus's run (`test`, `target_*`, `ct_negative`) and a
-/// variable named `cfg`: `ok` (their lex rows pass). (No `cfg_attr` is accepted: one that held leaves an HIR record
-/// with neither predicate nor span, refused whatever its source.)
+/// variable named `cfg`: `ok` (their lex rows pass).
 #[inline(never)]
 pub fn pos_cfg_allowed(x: u8) -> u8 {
     let mut y = x;

@@ -105,6 +105,12 @@ pub struct NegExtBodyAfter { pub a: Vec<u8> }
 #[inline(never)]
 pub fn neg_ext_body_after(x: &NegExtBodyAfter) -> NegExtBodyAfter { x.clone() }
 
+/// A `cfg_attr` on `not(verus_keep_ghost)` (false in the Erase-mode build, as crypto's crate attribute): its lex rows
+/// pass (`e9fix::pos_vkg` is the root witness).
+#[cfg_attr(not(verus_keep_ghost), allow(unused))]
+#[inline(never)]
+pub fn pos_vkg_attr() -> u8 { 2 }
+
 /// Ghost-only attributes on an exec fn (review round 2, I-2): `GhostAttr`.
 #[verus::internal(get_field_many_variants)]
 #[inline(never)]
