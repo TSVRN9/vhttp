@@ -197,13 +197,25 @@ pub proof fn sanity_div_emits_operands(p: Program)
     let fr = fr3(Val::Unit, Val::Int(7), Val::Int(2));
     let f1 = fr3(Val::Int(binop(BinOp::Div, IntTy::U32, 7, 2)), Val::Int(7), Val::Int(2));
     let ss = p.fns@[0].blocks@[0].stmts@;
+    div_stmt(ss[0]);
     assert(exec_stmts(ss, 0, fr) == (f1, seq![Event::DivOps(7, 2)])) by {
         reveal_with_fuel(exec_stmts, 2);
-        assert(exec_stmt(fr, ss[0]).0.locals =~= f1.locals);
-        assert(exec_stmt(fr, ss[0]).1 =~= seq![Event::DivOps(7, 2)]);
         assert(seq![Event::DivOps(7, 2)] + Seq::<Event>::empty() =~= seq![Event::DivOps(7, 2)]);
     }
     assert(run_from(p, 0, 0, fr, 1) == Some((f1, seq![Event::DivOps(7, 2)], 2nat))) by { reveal(run_from); }
+}
+
+/// `sanity_div_emits_operands`'s statement.
+proof fn div_stmt(s: Stmt)
+    requires s matches Stmt::Assign(d, Rvalue::Bin(o, IntTy::U32, Operand::Copy(a), Operand::Copy(b)))
+        && o == BinOp::Div && local(d, 0) && local(a, 1) && local(b, 2),
+    ensures exec_stmt(fr3(Val::Unit, Val::Int(7), Val::Int(2)), s)
+        == (fr3(Val::Int(binop(BinOp::Div, IntTy::U32, 7, 2)), Val::Int(7), Val::Int(2)), seq![Event::DivOps(7, 2)]),
+{
+    let fr = fr3(Val::Unit, Val::Int(7), Val::Int(2));
+    let f1 = fr3(Val::Int(binop(BinOp::Div, IntTy::U32, 7, 2)), Val::Int(7), Val::Int(2));
+    assert(exec_stmt(fr, s).0.locals =~= f1.locals);
+    assert(exec_stmt(fr, s).1 =~= seq![Event::DivOps(7, 2)]);
 }
 
 /// `_0 = _1 << _2` with 1 and 3 emits `Shamt(3)`; the result stays symbolic.
@@ -401,6 +413,19 @@ proof fn wb_bb1(p: Program)
     assert(run_from(p, 0, 1, fc, 1) == Some((fd, e, 2nat))) by { reveal(run_from); }
 }
 
+/// Leaving the callee: slot 0 (7) written back to `_1`, `_3 := ()`.
+proof fn wb_leave(dst: Place)
+    requires local(dst, 3),
+    ensures call_leave(fr4(Val::Unit, Val::Int(0), Val::Mut(local_loc(1))), wb_cf(7), seq![Some(local_loc(1))], dst)
+        == (fr4(Val::Unit, Val::Int(7), Val::Mut(local_loc(1))), Seq::<Event>::empty()),
+{
+    let (fb, fc) = (fr4(Val::Unit, Val::Int(0), Val::Mut(local_loc(1))), fr4(Val::Unit, Val::Int(7), Val::Mut(local_loc(1))));
+    let wb = seq![Some(local_loc(1))];
+    assert(write_back(fb, wb_cf(7).slots, wb.drop_last()) == fb);
+    assert(write_back(fb, wb_cf(7).slots, wb).locals =~= fc.locals);
+    assert(call_leave(fb, wb_cf(7), wb, dst).0.locals =~= fc.locals);
+}
+
 /// Caller fn 0: `_1 = 0; _2 = &mut _1; _3 = f1(_2) -> bb1`, `bb1: _0 = _1; return`.
 /// Callee fn 1 (one `&mut u8` parameter): `*_1 = 7; return`. The caller sees 7.
 pub proof fn sanity_mut_arg_written_back(p: Program)
@@ -432,6 +457,7 @@ pub proof fn sanity_mut_arg_written_back(p: Program)
     hide(exec_intr);
     hide(call_enter);
     hide(call_leave);
+    hide(call_ev);
     let e = Seq::<Event>::empty();
     let m1 = Val::Mut(local_loc(1));
     let (fr, fb, fc) = (fr4(Val::Unit, Val::Unit, Val::Unit), fr4(Val::Unit, Val::Int(0), m1), fr4(Val::Unit, Val::Int(7), m1));
@@ -439,14 +465,9 @@ pub proof fn sanity_mut_arg_written_back(p: Program)
     wb_callee(p);
     wb_bb1(p);
     if let Term::Call(_, args, dst, _) = p.fns@[0].blocks@[0].term {
+        assert(call_ev(p, 1, fb, args@) == e) by { lemma_call_ev(p, 1, fb, args@); }
         wb_enter(p, args@);
-        assert(call_leave(fb, wb_cf(7), seq![Some(local_loc(1))], dst) == (fc, e)) by {
-            reveal(call_leave);
-            let wb = seq![Some(local_loc(1))];
-            assert(write_back(fb, wb_cf(7).slots, wb.drop_last()) == fb);
-            assert(write_back(fb, wb_cf(7).slots, wb).locals =~= fc.locals);
-            assert(call_leave(fb, wb_cf(7), wb, dst).0.locals =~= fc.locals);
-        }
+        wb_leave(dst);
     }
     assert(e + e + e + e + e + e =~= e);
     assert(run_from(p, 0, 0, fr, 2) == Some((fr4(Val::Int(7), Val::Int(7), m1), e, 7nat))) by { reveal(run_from); }
@@ -845,6 +866,7 @@ pub proof fn sanity_call_trace_includes_callee(p: Program)
     assert(run_from(p, 1, 0, cf, 2) == Some((cf, seq![Event::Cond(1)], 2nat))) by { reveal(run_from); }
     assert(run_from(p, 0, 1, fr, 2) == Some((fr, e, 1nat))) by { reveal(run_from); }
     if let Term::Call(_, args, dst, _) = p.fns@[0].blocks@[0].term {
+        lemma_call_ev(p, 1, fr, args@);
         assert(call_enter(p, 1, fr, args@) == (cf, none, seq![Event::Idx(1)])) by {
             reveal(call_enter);
             if let Operand::Copy(a) = args@[0] {
@@ -903,6 +925,7 @@ pub proof fn sanity_tick_call_emits(p: Program)
             assert(e + e + e =~= e);
         }
         assert(op_vals(fr, args@)[1] == Val::Int(5));
+        lemma_call_ev(p, 1, fr, args@);
         assert(call_ev(p, 1, fr, args@) == seq![Event::Tick(5)]);
         assert(exec_stmts(p.fns@[1].blocks@[0].stmts@, 0, cf) == (cf, e)) by { reveal(exec_stmts); }
         assert(run_from(p, 1, 0, cf, 1) == Some((cf, e, 1nat))) by { reveal(run_from); }

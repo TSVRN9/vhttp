@@ -942,7 +942,7 @@ pub open spec fn exec_stmts(m: MirCrate, b: Body, fr: Frame, ss: Seq<Statement>,
 
 pub enum StdFn {
     VecNew, VecWithCapacity, VecPush, VecExtendFromSlice, VecAsSlice, ArrayAsSlice, VecLen, VecSet, VecIndex,
-    SliceSubrange, SliceToVec, Wrapping(COp, CTy), GhostNew,
+    SliceSubrange, SliceToVec, Wrapping(COp, CTy),
 }
 
 pub open spec fn garg0(m: MirCrate, g: GenericArgs) -> Option<RigidTy> {
@@ -968,7 +968,6 @@ pub open spec fn is_u64_pair(m: MirCrate, r: Option<RigidTy>) -> bool {
 /// - `VecAdditionalExecFns::set` pervasive.rs:390 (`requires i < len`);
 /// - `slice_subrange` slice.rs:108 (`requires i <= j <= len`), `slice_to_vec` slice.rs:100;
 /// - `wrapping_add`/`wrapping_sub` std_specs/num.rs:98/112;
-/// - `Ghost::assume_new_fallback` verus_builtin lib.rs:517 (a ghost value: unit-like at run time).
 pub open spec fn std_model(m: MirCrate, key: Seq<u8>, gargs: GenericArgs) -> Option<StdFn> {
     let e = garg0(m, gargs);
     let u8_or_pair = is_u8(e) || is_u64_pair(m, e);
@@ -986,7 +985,6 @@ pub open spec fn std_model(m: MirCrate, key: Seq<u8>, gargs: GenericArgs) -> Opt
     else if key == b"vstd::slice::slice_to_vec"@ && is_u8(e) { Some(StdFn::SliceToVec) }
     else if key == b"core::num::<impl u32>::wrapping_add"@ { Some(StdFn::Wrapping(COp::Add, CTy::U32)) }
     else if key == b"core::num::<impl u64>::wrapping_sub"@ { Some(StdFn::Wrapping(COp::Sub, CTy::U64)) }
-    else if key == b"vstd::prelude::Ghost::assume_new_fallback"@ { Some(StdFn::GhostNew) }
     else { None }
 }
 
@@ -1061,10 +1059,6 @@ pub open spec fn std_apply(m: MirCrate, f: StdFn, dty: Option<Ty>, vs: Seq<Val>,
         StdFn::Wrapping(op, it) => if vs.len() == 2 {
             match (int_arg(vs[0]), int_arg(vs[1])) { (Some(a), Some(c)) => Some((Val::Int(binop(op, it, a, c)), fr, seq![], 0)), _ => None }
         } else { None },
-        StdFn::GhostNew => match dty {
-            Some(t) => if zst_dest(m, t) { Some((ul_val(m, t), fr, seq![], 0)) } else { None },
-            None => None,
-        },
     }
 }
 
@@ -1522,7 +1516,6 @@ pub open spec fn std_arity(f: StdFn) -> Option<nat> {
         StdFn::VecWithCapacity | StdFn::VecAsSlice | StdFn::ArrayAsSlice | StdFn::VecLen | StdFn::SliceToVec => Some(1),
         StdFn::VecPush | StdFn::VecExtendFromSlice | StdFn::VecIndex | StdFn::Wrapping(_, _) => Some(2),
         StdFn::VecSet | StdFn::SliceSubrange => Some(3),
-        StdFn::GhostNew => None,
     }
 }
 

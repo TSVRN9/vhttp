@@ -596,6 +596,7 @@ proof fn tiny_run_bb1(m: MirCrate, pol: CallPolicy, a: Seq<Val>, i: u128, fuel: 
 }
 
 /// bb0's Assert(move _6, true): `_6 == 1`, so `Cond(1)` and on to bb1; cost 1.
+#[verifier::spinoff_prover] // own query 0.32-0.50M (base in-crate <= 0.53M); in the shared process it drifted to 1.18M
 proof fn tiny_term0(m: MirCrate, pol: CallPolicy, a: Seq<Val>, i: u128, fuel: nat)
     requires tiny_ok(m),
     ensures step_term(m, pol, tb(m), tb(m).blocks@[0].terminator.kind, fr_a(tiny_fr0(a, i), i), fuel)
@@ -964,7 +965,6 @@ proof fn call_not_std(m: MirCrate, g: GenericArgs)
     assert(b"vstd::slice::slice_to_vec"@.len() > 0);
     assert(b"core::num::<impl u32>::wrapping_add"@.len() > 0);
     assert(b"core::num::<impl u64>::wrapping_sub"@.len() > 0);
-    assert(b"vstd::prelude::Ghost::assume_new_fallback"@.len() > 0);
 }
 
 /// `()` (ty 10) is unit-like, with the canonical value `Unit`; `u8` and `&mut u8` are not.
@@ -995,6 +995,14 @@ proof fn callee_block_ok(m: MirCrate, pol: CallPolicy)
     ensures block_ok(m, pol, m.insts@[1].body->Some_0, (m.insts@[1].body->Some_0).blocks@[0]),
 {
     reveal(block_ok);
+    callee_stmt0_ok(m);
+}
+
+/// The callee's one statement passes `stmt_ok`.
+proof fn callee_stmt0_ok(m: MirCrate)
+    requires callc_ok(m),
+    ensures stmt_ok(m, m.insts@[1].body->Some_0, (m.insts@[1].body->Some_0).blocks@[0].statements@[0]),
+{
     reveal_with_fuel(find_from, 4);
     let f = m.insts@[1].body->Some_0;
     let fs = f.blocks@[0].statements@[0];
@@ -1085,6 +1093,7 @@ proof fn call_term(m: MirCrate, pol: CallPolicy, x: u128, fuel: nat)
     tiny_store0(fr, t->Call_destination, 0, Val::Unit);
     assert(m.insts@[1].key@ =~= Seq::<u8>::empty());
     lemma_key_plain(m.insts@[1].key@);
+    ctcore::sem::lemma_mark_ev(ctcore::syntax::Mark::Plain, vs);
     call_not_std(m, m.calls@[0].args);
     assert(!is_leaf(m, pol, m.insts@[1].key@, m.calls@[0].args));
     call_enter(m, x);
@@ -1131,14 +1140,38 @@ pub proof fn fact_mut_call(m: MirCrate, pol: CallPolicy, x: u128, fuel: nat)
     call_unit(m);
     caller_blocks_ok(m, pol);
     assert(mir_entry(m, 0, seq![Val::Int(x)], seq![]).locals =~= call_fr0(x).locals);
+    call_bb0(m, pol, x, fuel);
+}
+
+/// The caller's run from bb0: the call (`call_term`), then bb1.
+proof fn call_bb0(m: MirCrate, pol: CallPolicy, x: u128, fuel: nat)
+    requires callc_ok(m), fuel >= 2, !pol.declassify.contains(Seq::<u8>::empty()), !pol.ghost_unit.contains(Seq::<u8>::empty()),
+    ensures run_block(m, pol, m.insts@[0].body->Some_0, 0, call_fr0(x), fuel) == Out::Done(call_fr2(), Seq::<Event>::empty(), 5nat),
+{
+    let c = m.insts@[0].body->Some_0;
+    let e = Seq::<Event>::empty();
+    assert(e + e =~= e);
+    assert(e + e + e =~= e);
+    call_unit(m);
+    caller_blocks_ok(m, pol);
     caller_stmt(m, x);
     assert(exec_stmts(m, c, call_fr0(x), c.blocks@[0].statements@, 0) == Some((call_fr0(x), e, 0nat)));
     assert(exec_stmts(m, c, call_fr0(x), c.blocks@[0].statements@, 1) == Some((call_fr1(x), e, 1nat)));
     call_term(m, pol, x, fuel);
+    call_bb1(m, pol, (fuel - 1) as nat);
+}
+
+/// The caller's bb1 (`_0 = ..; return`) from the frame after the call.
+proof fn call_bb1(m: MirCrate, pol: CallPolicy, fuel: nat)
+    requires callc_ok(m), fuel >= 1, !pol.declassify.contains(Seq::<u8>::empty()), !pol.ghost_unit.contains(Seq::<u8>::empty()),
+    ensures run_block(m, pol, m.insts@[0].body->Some_0, 1, call_fr2(), fuel) == Out::Done(call_fr2(), Seq::<Event>::empty(), 1nat),
+{
+    let c = m.insts@[0].body->Some_0;
+    let e = Seq::<Event>::empty();
+    assert(e + e =~= e);
+    caller_blocks_ok(m, pol);
     assert(exec_stmts(m, c, call_fr2(), c.blocks@[1].statements@, 0) == Some((call_fr2(), e, 0nat)));
-    assert(step_term(m, pol, c, c.blocks@[1].terminator.kind, call_fr2(), (fuel - 1) as nat) == Step::Stop(Out::Done(call_fr2(), e, 1nat)));
-    assert(run_block(m, pol, c, 1, call_fr2(), (fuel - 1) as nat) == Out::Done(call_fr2(), e, 1nat));
-    assert(run_block(m, pol, c, 0, call_fr0(x), fuel) == Out::Done(call_fr2(), e, 5nat));
+    assert(step_term(m, pol, c, c.blocks@[1].terminator.kind, call_fr2(), fuel) == Step::Stop(Out::Done(call_fr2(), e, 1nat)));
 }
 
 // ================================================================== 5. the event order of a projection
@@ -1312,12 +1345,28 @@ proof fn direct_le(a: Allocation)
     requires a.bytes@ == b16(7, 9), a.provenance.ptrs@.len() == 0,
     ensures le(a, 0, 8) == Some(7nat), le(a, 8, 8) == Some(9nat),
 {
+    direct_le_lo(a);
+    direct_le_hi(a);
+}
+
+proof fn direct_le_lo(a: Allocation)
+    requires a.bytes@ == b16(7, 9), a.provenance.ptrs@.len() == 0,
+    ensures le(a, 0, 8) == Some(7nat),
+{
     reveal_with_fuel(le, 9);
     assert(le(a, 7, 1) == Some(0nat));
+}
+
+proof fn direct_le_hi(a: Allocation)
+    requires a.bytes@ == b16(7, 9), a.provenance.ptrs@.len() == 0,
+    ensures le(a, 8, 8) == Some(9nat),
+{
+    reveal_with_fuel(le, 9);
     assert(le(a, 15, 1) == Some(0nat));
 }
 
 /// **Fact 3c.** The `Direct`-tagged constant decodes to `Adt(1, [Int(9)])`, 1 node.
+#[verifier::spinoff_prover] // own query 0.55-0.70M (base in-crate <= 0.78M); in the shared process it drifted to 1.09M
 pub proof fn fact_direct(m: MirCrate, a: Allocation)
     requires direct_ok(m), a.bytes@ == b16(7, 9), a.provenance.ptrs@.len() == 0,
     ensures dec(m, 12, a, 0, dfuel(m)) == Some((Val::Adt(1, seq![Val::Int(9)]), 1nat)),
@@ -1556,6 +1605,7 @@ pub fn empty_crate() -> (m: MirCrate) ensures empty_ok(m) {
 }
 
 /// **Fact 3g.**
+#[verifier::spinoff_prover] // own query 0.36-0.56M (base in-crate <= 0.53M); in the shared process it drifted to 0.77M
 pub proof fn fact_empty_array_ref(m: MirCrate, a: Allocation)
     requires empty_ok(m), a.bytes@ == b8(1), a.provenance.ptrs@.len() == 0,
     ensures dec(m, 40, a, 0, dfuel(m)) == Some((Val::Shr(Box::new(Val::Arr(seq![]))), 1nat)), charged(m, 40),
@@ -1855,13 +1905,6 @@ pub proof fn fact_entry_unit(m: MirCrate, i: nat, args: Seq<Val>, slots: Seq<Val
 pub proof fn fact_zst_const_unit(m: MirCrate, c: ConstOperand)
     requires c.const_.kind is ZeroSized, unit_like(m, c.const_.ty, tfuel(m), true) is Some, !ul_arr(m, c.const_.ty),
     ensures const_val(m, c) == Some((Val::Unit, 0nat)),
-{
-}
-
-/// **Fact 7c.** `Ghost::assume_new_fallback` (the std row) gives `Unit` at a type without an array.
-pub proof fn fact_ghost_new_unit(m: MirCrate, t: Ty, vs: Seq<Val>, fr: Frame)
-    requires zst_dest(m, t), !ul_arr(m, t),
-    ensures std_apply(m, StdFn::GhostNew, Some(t), vs, fr) == Some((Val::Unit, fr, Seq::<Event>::empty(), 0nat)),
 {
 }
 
@@ -2362,6 +2405,7 @@ proof fn ceb_body(m: MirCrate, pol: CallPolicy, xs: Seq<Val>, fuel: nat)
     hide(call_slots);
     hide(return_to);
     lemma_key_plain(m.insts@[2].key@);
+    ctcore::sem::lemma_mark_ev(ctcore::syntax::Mark::Plain, ceb_vs());
     ceb_enter(m, xs);
     ceb_leave(m, xs);
     ceb_hrun(m, pol, xs, (fuel - 1) as nat);
@@ -2464,12 +2508,11 @@ pub proof fn fact_unit_arr_index(m: MirCrate, i: nat, args: Seq<Val>, slots: Seq
     assert(read_at(u, l1.path) == Val::Unit);
 }
 
-/// **Fact 8e.** A ghost result (the std row and a `ghost` policy key) at `[T; 0]` is `Arr([])`.
+/// **Fact 8e.** A ghost result (a `ghost` policy key) at `[T; 0]` is `Arr([])`.
 pub proof fn fact_ghost_arr(m: MirCrate, pol: CallPolicy, key: Seq<u8>, g: GenericArgs, t: Ty, vs: Seq<Val>, fr: Frame)
     requires m.tys@.len() >= 1, rigid(m, t) matches Some(RigidTy::Array(_, n)) && const_usize(m, n.id) == Some(0u64), zst_dest(m, t),
         pol.ghost_unit.contains(key), !pol.declassify.contains(key),
-    ensures std_apply(m, StdFn::GhostNew, Some(t), vs, fr) == Some((Val::Arr(seq![]), fr, Seq::<Event>::empty(), 0nat)),
-        leaf_call(m, pol, key, g, Some(t), vs, fr) == Some((Val::Arr(seq![]), fr, Seq::<Event>::empty(), 0nat)),
+    ensures leaf_call(m, pol, key, g, Some(t), vs, fr) == Some((Val::Arr(seq![]), fr, Seq::<Event>::empty(), 0nat)),
 {
     arr0_ul(m, t);
 }
@@ -2646,15 +2689,13 @@ pub proof fn fact_drop_forms(m: MirCrate, pol: CallPolicy, b: Body, fr: Frame, p
 /// **Fact 8h-7 (std rows).** No std row takes a unit-like value. `std_model` admits only `u8` and
 /// `(u64, u64)` elements, so the rows that store an argument as it is (`VecPush`'s `vs[1]`,
 /// `VecSet`'s `vs[2]`) never get one; every other argument is read through `shr_arr`, `mut_arr`
-/// or `int_arg`, which reject both forms (and `&` of either) alike; `Ghost::assume_new_fallback`
-/// ignores its arguments.
+/// or `int_arg`, which reject both forms (and `&` of either) alike.
 pub proof fn fact_std_forms(m: MirCrate, t: Ty, fr: Frame, l: Loc)
     requires zst_dest(m, t), load(fr, l) == Some(Val::Unit) || load(fr, l) == Some(Val::Adt(0, seq![])),
     ensures shr_arr(Val::Shr(Box::new(Val::Unit))) is None, shr_arr(Val::Shr(Box::new(Val::Adt(0, seq![])))) is None,
         shr_arr(Val::Unit) is None, shr_arr(Val::Adt(0, seq![])) is None,
         mut_arr(fr, Val::Mut(l)) is None, mut_arr(fr, Val::Unit) is None, mut_arr(fr, Val::Adt(0, seq![])) is None,
         int_arg(Val::Unit) is None, int_arg(Val::Adt(0, seq![])) is None,
-        std_apply(m, StdFn::GhostNew, Some(t), seq![Val::Unit], fr) == std_apply(m, StdFn::GhostNew, Some(t), seq![Val::Adt(0, seq![])], fr),
 {
 }
 

@@ -387,7 +387,6 @@ pub open spec fn intr_of(m: MirCrate, pol: CallPolicy, key: Seq<u8>, g: GenericA
                 StdFn::SliceSubrange => c::Intrinsic::SliceSubrange,
                 StdFn::SliceToVec => c::Intrinsic::SliceToVec,
                 StdFn::Wrapping(op, it) => c::Intrinsic::Wrapping(op, it),
-                StdFn::GhostNew => c::Intrinsic::GhostUnit,
             }),
             None => None,
         }

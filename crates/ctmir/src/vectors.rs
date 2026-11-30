@@ -464,6 +464,7 @@ fn all_dec_exec(t: &[u8]) -> (r: bool)
     true
 }
 
+#[verifier::spinoff_prover] // own query 0.57-0.63M (base in-crate <= 0.75M); in the shared process it drifted to 0.83M
 pub fn parse_value(t: &[u8], fuel: u128) -> (r: Option<CVal>)
     ensures match value(t@, fuel as nat) { Some(v) => r matches Some(x) && cv(x) == v, None => r is None },
     decreases fuel, 0nat,

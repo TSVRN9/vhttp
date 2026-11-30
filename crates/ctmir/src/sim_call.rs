@@ -197,7 +197,6 @@ pub open spec fn std_intr(f: StdFn) -> c::Intrinsic {
         StdFn::SliceSubrange => c::Intrinsic::SliceSubrange,
         StdFn::SliceToVec => c::Intrinsic::SliceToVec,
         StdFn::Wrapping(op, it) => c::Intrinsic::Wrapping(op, it),
-        StdFn::GhostNew => c::Intrinsic::GhostUnit,
     }
 }
 
@@ -283,7 +282,6 @@ proof fn lemma_row_pure(m: MirCrate, f: StdFn, dty: Option<Ty>, vs: Seq<Val>, fr
         StdFn::VecLen => ctcore::sem::lemma_eff_vec_len(fc, vs),
         StdFn::VecIndex => ctcore::sem::lemma_eff_vec_index(fc, vs),
         StdFn::SliceToVec => { ctcore::sem::lemma_eff_to_vec(fc, vs); ctcore::sem::lemma_cost_to_vec(fc, vs); },
-        StdFn::GhostNew => ctcore::sem::lemma_eff_ghost_unit(fc, vs),
         StdFn::SliceSubrange => {
             ctcore::sem::lemma_eff_subrange(fc, vs);
             let xs = shr_arr(vs[0])->Some_0;

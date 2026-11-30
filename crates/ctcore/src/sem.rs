@@ -754,8 +754,9 @@ pub open spec fn write_back(fr: Frame, slots: Seq<Val>, wb: Seq<Option<Loc>>) ->
 }
 
 /// The event of a call of a fn marked `mk` on argument values `vs`: `Tick(k)` with `k` the second argument (the first
-/// is the erased `Tracked` budget), `Mint`, or none.
-pub open spec fn mark_ev(mk: Mark, vs: Seq<Val>) -> Seq<Event> {
+/// is the erased `Tracked` budget), `Mint`, or none. Closed (its definition is `lemma_mark_ev`'s ensures), so no other
+/// module's context unfolds it at every call.
+pub closed spec fn mark_ev(mk: Mark, vs: Seq<Val>) -> Seq<Event> {
     match mk {
         Mark::Plain => seq![],
         Mark::Tick => seq![Event::Tick(as_int(nth(vs, 1)))],
@@ -763,9 +764,29 @@ pub open spec fn mark_ev(mk: Mark, vs: Seq<Val>) -> Seq<Event> {
     }
 }
 
+pub proof fn lemma_mark_ev(mk: Mark, vs: Seq<Val>)
+    ensures mark_ev(mk, vs) == (match mk {
+        Mark::Plain => Seq::<Event>::empty(),
+        Mark::Tick => seq![Event::Tick(as_int(nth(vs, 1)))],
+        Mark::Mint => seq![Event::Mint],
+    }),
+{
+}
+
 /// The event a call of fn `g` emits before its body's events (Task 16 F1).
 pub open spec fn call_ev(p: Program, g: nat, fr: Frame, args: Seq<Operand>) -> Seq<Event> {
     mark_ev(if g < p.fns@.len() { p.fns@[g as int].mark } else { Mark::Plain }, op_vals(fr, args))
+}
+
+/// `call_ev` unfolded (`lemma_mark_ev` at the callee's mark).
+pub proof fn lemma_call_ev(p: Program, g: nat, fr: Frame, args: Seq<Operand>)
+    ensures call_ev(p, g, fr, args) == (match (if g < p.fns@.len() { p.fns@[g as int].mark } else { Mark::Plain }) {
+        Mark::Plain => Seq::<Event>::empty(),
+        Mark::Tick => seq![Event::Tick(as_int(nth(op_vals(fr, args), 1)))],
+        Mark::Mint => seq![Event::Mint],
+    }),
+{
+    lemma_mark_ev(if g < p.fns@.len() { p.fns@[g as int].mark } else { Mark::Plain }, op_vals(fr, args));
 }
 
 /// Write-back, then `dst := callee.locals[0]`.

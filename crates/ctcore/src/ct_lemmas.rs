@@ -944,6 +944,70 @@ pub proof fn lemma_arg_facts(p: Program, ls: Seq<FnLab>, f: nat, g: nat, args: S
     }
 }
 
+/// `lemma_call_enter_frames`' locals.
+proof fn lemma_enter_locals(p: Program, ls: Seq<FnLab>, f: nat, g: nat, args: Seq<Operand>, fr1: Frame, fr2: Frame)
+    requires
+        g < p.fns@.len(), args.len() == p.fns@[g as int].nargs,
+        p.fns@[g as int].nargs < p.fns@[g as int].locals@.len(),
+        agree(p, ls, f, fr1, fr2), plc(p, ls, f, fr1), plc(p, ls, f, fr2),
+        forall|j: int| 0 <= j < args.len() ==> #[trigger] arg_facts(p, ls, f, g, args, fr1, fr2, j),
+        forall|j: int| 0 <= j < args.len() ==> ok_arg(p.fns@[f as int], ls[f as int], p.fns@[g as int], ls[g as int], j, #[trigger] args[j]),
+    ensures ({
+        let (c1, c2) = (call_enter(p, g, fr1, args).0, call_enter(p, g, fr2, args).0);
+        let (gb, gl) = (p.fns@[g as int], ls[g as int]);
+        forall|i: int| 0 <= i < c1.locals.len() ==>
+            val_rel(lab(gl, i as nat), #[trigger] c1.locals[i], c2.locals[i])
+            && (match c1.locals[i] { Val::Mut(m) => gb.locals@[i] is Mut && tgt_ok(gb, gl, c1, m, lab(gl, i as nat)), v => no_mut(v) })
+            && (match c2.locals[i] { Val::Mut(m) => gb.locals@[i] is Mut && tgt_ok(gb, gl, c2, m, lab(gl, i as nat)), v => no_mut(v) })
+    }),
+{
+    let (b, l, gb, gl) = (p.fns@[f as int], ls[f as int], p.fns@[g as int], ls[g as int]);
+    let (c1, c2) = (call_enter(p, g, fr1, args).0, call_enter(p, g, fr2, args).0);
+    let (vs1, vs2) = (op_vals(fr1, args), op_vals(fr2, args));
+    assert forall|i: int| 0 <= i < c1.locals.len() implies
+        val_rel(lab(gl, i as nat), #[trigger] c1.locals[i], c2.locals[i])
+        && (match c1.locals[i] { Val::Mut(m) => gb.locals@[i] is Mut && tgt_ok(gb, gl, c1, m, lab(gl, i as nat)), v => no_mut(v) })
+        && (match c2.locals[i] { Val::Mut(m) => gb.locals@[i] is Mut && tgt_ok(gb, gl, c2, m, lab(gl, i as nat)), v => no_mut(v) })
+    by {
+        if 1 <= i <= vs1.len() {
+            let j = i - 1;
+            assert(arg_facts(p, ls, f, g, args, fr1, fr2, j) && ok_arg(b, l, gb, gl, j, args[j]));
+            assert((1 + j) as nat == i as nat);
+            if !(vs1[j] is Mut) { lemma_rel_shape(sec_op(b, l, args[j]), vs1[j], vs2[j]); }
+        }
+    }
+}
+
+/// `lemma_call_enter_frames`' slots.
+proof fn lemma_enter_slots(p: Program, ls: Seq<FnLab>, f: nat, g: nat, args: Seq<Operand>, fr1: Frame, fr2: Frame)
+    requires
+        g < p.fns@.len(), args.len() == p.fns@[g as int].nargs,
+        p.fns@[g as int].nargs < p.fns@[g as int].locals@.len(),
+        agree(p, ls, f, fr1, fr2), plc(p, ls, f, fr1), plc(p, ls, f, fr2),
+        forall|j: int| 0 <= j < args.len() ==> #[trigger] arg_facts(p, ls, f, g, args, fr1, fr2, j),
+        forall|j: int| 0 <= j < args.len() ==> ok_arg(p.fns@[f as int], ls[f as int], p.fns@[g as int], ls[g as int], j, #[trigger] args[j]),
+    ensures ({
+        let (c1, c2) = (call_enter(p, g, fr1, args).0, call_enter(p, g, fr2, args).0);
+        let (gb, gl) = (p.fns@[g as int], ls[g as int]);
+        forall|j: int| 0 <= j < c1.slots.len() ==>
+            val_rel(slot_lab(gl, j as nat), #[trigger] c1.slots[j], c2.slots[j]) && no_mut(c1.slots[j]) && no_mut(c2.slots[j])
+    }),
+{
+    let (b, l, gb, gl) = (p.fns@[f as int], ls[f as int], p.fns@[g as int], ls[g as int]);
+    let (c1, c2) = (call_enter(p, g, fr1, args).0, call_enter(p, g, fr2, args).0);
+    let (vs1, vs2) = (op_vals(fr1, args), op_vals(fr2, args));
+    assert forall|j: int| 0 <= j < c1.slots.len() implies
+        val_rel(slot_lab(gl, j as nat), #[trigger] c1.slots[j], c2.slots[j]) && no_mut(c1.slots[j]) && no_mut(c2.slots[j])
+    by {
+        assert(arg_facts(p, ls, f, g, args, fr1, fr2, j) && ok_arg(b, l, gb, gl, j, args[j]));
+        if let Val::Mut(m) = vs1[j] {
+            lemma_read_loc_agree(p, ls, f, fr1, fr2, m);
+            lemma_wr_read(p, ls, f, fr1, Cur::L(m));
+            lemma_wr_read(p, ls, f, fr2, Cur::L(m));
+        }
+    }
+}
+
 /// Under the call-site rule, the two callee frames agree and satisfy `plc` under `ls[g]`, and
 /// the write-back locs and the arg events are equal.
 pub proof fn lemma_call_enter_frames(p: Program, ls: Seq<FnLab>, f: nat, g: nat, args: Seq<Operand>, fr1: Frame, fr2: Frame)
@@ -965,28 +1029,8 @@ pub proof fn lemma_call_enter_frames(p: Program, ls: Seq<FnLab>, f: nat, g: nat,
     assert forall|j: int| 0 <= j < args.len() implies #[trigger] arg_facts(p, ls, f, g, args, fr1, fr2, j) by {
         lemma_arg_facts(p, ls, f, g, args, fr1, fr2, j);
     }
-    assert forall|i: int| 0 <= i < c1.locals.len() implies
-        val_rel(lab(gl, i as nat), #[trigger] c1.locals[i], c2.locals[i])
-        && (match c1.locals[i] { Val::Mut(m) => gb.locals@[i] is Mut && tgt_ok(gb, gl, c1, m, lab(gl, i as nat)), v => no_mut(v) })
-        && (match c2.locals[i] { Val::Mut(m) => gb.locals@[i] is Mut && tgt_ok(gb, gl, c2, m, lab(gl, i as nat)), v => no_mut(v) })
-    by {
-        if 1 <= i <= vs1.len() {
-            let j = i - 1;
-            assert(arg_facts(p, ls, f, g, args, fr1, fr2, j) && ok_arg(b, l, gb, gl, j, args[j]));
-            assert((1 + j) as nat == i as nat);
-            if !(vs1[j] is Mut) { lemma_rel_shape(sec_op(b, l, args[j]), vs1[j], vs2[j]); }
-        }
-    }
-    assert forall|j: int| 0 <= j < c1.slots.len() implies
-        val_rel(slot_lab(gl, j as nat), #[trigger] c1.slots[j], c2.slots[j]) && no_mut(c1.slots[j]) && no_mut(c2.slots[j])
-    by {
-        assert(arg_facts(p, ls, f, g, args, fr1, fr2, j) && ok_arg(b, l, gb, gl, j, args[j]));
-        if let Val::Mut(m) = vs1[j] {
-            lemma_read_loc_agree(p, ls, f, fr1, fr2, m);
-            lemma_wr_read(p, ls, f, fr1, Cur::L(m));
-            lemma_wr_read(p, ls, f, fr2, Cur::L(m));
-        }
-    }
+    lemma_enter_locals(p, ls, f, g, args, fr1, fr2);
+    lemma_enter_slots(p, ls, f, g, args, fr1, fr2);
     assert forall|j: int| 0 <= j < wb1.len() implies #[trigger] wb1[j] == wb2[j] by { assert(arg_facts(p, ls, f, g, args, fr1, fr2, j)); }
     assert(wb1 =~= wb2);
     assert forall|i: int| 0 <= i < args.len() implies ok_op(b, l, #[trigger] args[i]) by { assert(ok_arg(b, l, gb, gl, i, args[i])); }

@@ -56,7 +56,6 @@ pub open spec fn core_jump(t: c::Term, fr: Frame) -> Option<(nat, Seq<Event>)> {
     }
 }
 
-#[verifier::spinoff_prover] // pinned, not fixed at the source: carryover rca-smt-ctmir-pinned (CT-H H-C)
 pub proof fn lemma_run_from_jump(p: c::Program, f: nat, bb: nat, fc: Frame, fuel: nat)
     requires fuel > 0, f < p.fns@.len(), bb < p.fns@[f as int].blocks@.len(),
         core_jump(p.fns@[f as int].blocks@[bb as int].term, ctcore::sem::exec_stmts(p.fns@[f as int].blocks@[bb as int].stmts@, 0, fc).0) is Some,
@@ -70,29 +69,85 @@ pub proof fn lemma_run_from_jump(p: c::Program, f: nat, bb: nat, fc: Frame, fuel
         }
     }),
 {
-    hide(ctcore::sem::exec_intr);
-    hide(ctcore::sem::call_enter);
-    hide(ctcore::sem::call_ev);
-    hide(ctcore::sem::call_leave);
+    match p.fns@[f as int].blocks@[bb as int].term {
+        c::Term::Goto(_) => lemma_rfj_goto(p, f, bb, fc, fuel),
+        c::Term::Switch(_, _, _) => lemma_rfj_switch(p, f, bb, fc, fuel),
+        _ => lemma_rfj_assert(p, f, bb, fc, fuel),
+    }
+}
+
+/// `lemma_run_from_jump` at a `Goto`.
+#[verifier::spinoff_prover]
+proof fn lemma_rfj_goto(p: c::Program, f: nat, bb: nat, fc: Frame, fuel: nat)
+    requires fuel > 0, f < p.fns@.len(), bb < p.fns@[f as int].blocks@.len(),
+        core_jump(p.fns@[f as int].blocks@[bb as int].term, ctcore::sem::exec_stmts(p.fns@[f as int].blocks@[bb as int].stmts@, 0, fc).0) is Some,
+        p.fns@[f as int].blocks@[bb as int].term is Goto,
+    ensures ({
+        let blk = p.fns@[f as int].blocks@[bb as int];
+        let (f1, t1) = ctcore::sem::exec_stmts(blk.stmts@, 0, fc);
+        let (t, e) = core_jump(blk.term, f1)->Some_0;
+        ctcore::sem::run_from(p, f, bb, fc, fuel) == match ctcore::sem::run_from(p, f, t, f1, (fuel - 1) as nat) {
+            Some((f2, t2, n2)) => Some((f2, t1 + e + t2, blk.stmts@.len() + 1 + n2)),
+            None => None,
+        }
+    }),
+{
     let blk = p.fns@[f as int].blocks@[bb as int];
     let (f1, t1) = ctcore::sem::exec_stmts(blk.stmts@, 0, fc);
     assert(t1 + Seq::<Event>::empty() == t1);
-    match blk.term {
-        c::Term::Switch(op, _, _) => {
-            let (v, e) = ctcore::sem::eval_op(f1, op);
-            let ce = seq![Event::Cond(ctcore::sem::as_int(v))];
-            if let Some((_, t2, _)) = ctcore::sem::run_from(p, f, core_jump(blk.term, f1)->Some_0.0, f1, (fuel - 1) as nat) {
-                assert(t1 + e + ce + t2 == t1 + (e + ce) + t2);
-            }
-        },
-        c::Term::Assert(op, _, _) => {
-            let (v, e) = ctcore::sem::eval_op(f1, op);
-            let ce = seq![Event::Cond(ctcore::sem::as_int(v))];
-            if let Some((_, t2, _)) = ctcore::sem::run_from(p, f, core_jump(blk.term, f1)->Some_0.0, f1, (fuel - 1) as nat) {
-                assert(t1 + e + ce + t2 == t1 + (e + ce) + t2);
-            }
-        },
-        _ => {},
+}
+
+/// `lemma_run_from_jump` at a `Switch`.
+#[verifier::spinoff_prover]
+proof fn lemma_rfj_switch(p: c::Program, f: nat, bb: nat, fc: Frame, fuel: nat)
+    requires fuel > 0, f < p.fns@.len(), bb < p.fns@[f as int].blocks@.len(),
+        core_jump(p.fns@[f as int].blocks@[bb as int].term, ctcore::sem::exec_stmts(p.fns@[f as int].blocks@[bb as int].stmts@, 0, fc).0) is Some,
+        p.fns@[f as int].blocks@[bb as int].term is Switch,
+    ensures ({
+        let blk = p.fns@[f as int].blocks@[bb as int];
+        let (f1, t1) = ctcore::sem::exec_stmts(blk.stmts@, 0, fc);
+        let (t, e) = core_jump(blk.term, f1)->Some_0;
+        ctcore::sem::run_from(p, f, bb, fc, fuel) == match ctcore::sem::run_from(p, f, t, f1, (fuel - 1) as nat) {
+            Some((f2, t2, n2)) => Some((f2, t1 + e + t2, blk.stmts@.len() + 1 + n2)),
+            None => None,
+        }
+    }),
+{
+    let blk = p.fns@[f as int].blocks@[bb as int];
+    let (f1, t1) = ctcore::sem::exec_stmts(blk.stmts@, 0, fc);
+    if let c::Term::Switch(op, _, _) = blk.term {
+        let (v, e) = ctcore::sem::eval_op(f1, op);
+        let ce = seq![Event::Cond(ctcore::sem::as_int(v))];
+        if let Some((_, t2, _)) = ctcore::sem::run_from(p, f, core_jump(blk.term, f1)->Some_0.0, f1, (fuel - 1) as nat) {
+            assert(t1 + e + ce + t2 == t1 + (e + ce) + t2);
+        }
+    }
+}
+
+/// `lemma_run_from_jump` at a passing `Assert`.
+#[verifier::spinoff_prover]
+proof fn lemma_rfj_assert(p: c::Program, f: nat, bb: nat, fc: Frame, fuel: nat)
+    requires fuel > 0, f < p.fns@.len(), bb < p.fns@[f as int].blocks@.len(),
+        core_jump(p.fns@[f as int].blocks@[bb as int].term, ctcore::sem::exec_stmts(p.fns@[f as int].blocks@[bb as int].stmts@, 0, fc).0) is Some,
+        p.fns@[f as int].blocks@[bb as int].term is Assert,
+    ensures ({
+        let blk = p.fns@[f as int].blocks@[bb as int];
+        let (f1, t1) = ctcore::sem::exec_stmts(blk.stmts@, 0, fc);
+        let (t, e) = core_jump(blk.term, f1)->Some_0;
+        ctcore::sem::run_from(p, f, bb, fc, fuel) == match ctcore::sem::run_from(p, f, t, f1, (fuel - 1) as nat) {
+            Some((f2, t2, n2)) => Some((f2, t1 + e + t2, blk.stmts@.len() + 1 + n2)),
+            None => None,
+        }
+    }),
+{
+    let blk = p.fns@[f as int].blocks@[bb as int];
+    let (f1, t1) = ctcore::sem::exec_stmts(blk.stmts@, 0, fc);
+    if let c::Term::Assert(op, _, _) = blk.term {
+        let (v, e) = ctcore::sem::eval_op(f1, op);
+        let ce = seq![Event::Cond(ctcore::sem::as_int(v))];
+        if let Some((_, t2, _)) = ctcore::sem::run_from(p, f, core_jump(blk.term, f1)->Some_0.0, f1, (fuel - 1) as nat) {
+            assert(t1 + e + ce + t2 == t1 + (e + ce) + t2);
+        }
     }
 }
 
@@ -836,17 +891,13 @@ proof fn lemma_call_body(m: MirCrate, pol: Policy, ord: Seq<usize>, b: Body, fun
     hide(ctcore::sem::run_from);
     hide(return_to);
     hide(store);
-    hide(ctcore::sem::call_ev);
-    hide(ctcore::sem::mark_ev);
     let (j, gargs) = callee_of(m, func)->Some_0;
     let cb = inst_body(m, j)->Some_0;
     assert(callee_of(m, func) is Some && !is_leaf(m, cpol(pol), m.insts@[j as int].key@, gargs) && inst_body(m, j) is Some && fn_of(ord, ct->Call_0->Fn_0, j)
         && lowers_ops(m, b, args, ct->Call_1@, pre, base) && lowers_place(m, b, dest, ct->Call_2, true) && dest_ok(dest)
         && ct is Call && ct->Call_3 == tb) by { reveal(lowers_call); }
-    lemma_call_parts_dest(m, cpol(pol), b, func, args, dest, tb as nat, f1, fuel);
+    lemma_call_body_jump(m, cpol(pol), b, func, args, dest, tb as nat, f1, fuel);
     let (vs, e1, k1, l) = mcall(m, b, args, dest, f1);
-    assert(call_res(m, cpol(pol), b, j, gargs, vs, dest, f1, fuel) == body_call(m, cpol(pol), j, cb, vs, f1, fuel));
-    lemma_body_call_ok(m, cpol(pol), j, cb, vs, f1, fuel);
     let h = ct->Call_0->Fn_0 as nat;
     lemma_ops(m, b, f1, fcs, args, ct->Call_1@, pre, base);
     let (fct, _) = ctcore::sem::exec_stmts(pre, 0, fcs);
@@ -858,23 +909,76 @@ proof fn lemma_call_body(m: MirCrate, pol: Policy, ord: Seq<usize>, b: Body, fun
     let o = mir_run(m, cpol(pol), j, mir_entry(m, j, vs, call_slots(m, cb, f1, vs)), (fuel - 1) as nat);
     let (cf, e3, s3) = (o->Done_0, o->Done_1, o->Done_2);
     let (cfc, _, _) = ctcore::sem::run_from(p, h, 0, cfe, (fuel - 1) as nat)->Some_0;
+    let rt = return_to(m, cb, f1, vs, cf)->Some_0;
+    let st = call_step(m, cpol(pol), b, func, args, dest, tb as nat, f1, fuel);
+    let mk = ctcore::sem::mark_ev(key_mark(m.insts@[j as int].key@), vs);
+    assert(wb == wb_of(vs) && ae == e1);
+    lemma_call_body_tail(m, b, dest, p, ct, f1, fct, fuel, h, cb, vs, cf, cfc, e3, s3, cfe, wb, ae, mk, l, st, pre.len());
+}
+
+/// A body call that jumps, in normal form: the callee's run, its return and the destination store, and the step's
+/// events (the arguments', the callee's mark event, its trace) and cost.
+proof fn lemma_call_body_jump(m: MirCrate, pol: CallPolicy, b: Body, func: Operand, args: Seq<Operand>, dest: Place, tb: nat, f1: Frame, fuel: nat)
+    requires call_step(m, pol, b, func, args, dest, tb, f1, fuel) is Jump, dest_ok(dest),
+        callee_of(m, func) is Some && !is_leaf(m, pol, m.insts@[callee_of(m, func)->Some_0.0 as int].key@, callee_of(m, func)->Some_0.1)
+        && inst_body(m, callee_of(m, func)->Some_0.0) is Some,
+    ensures ({
+        let (j, gargs) = callee_of(m, func)->Some_0;
+        let cb = inst_body(m, j)->Some_0;
+        let (vs, e1, k1, l) = mcall(m, b, args, dest, f1);
+        let o = mir_run(m, pol, j, mir_entry(m, j, vs, call_slots(m, cb, f1, vs)), (fuel - 1) as nat);
+        let rt = return_to(m, cb, f1, vs, o->Done_0)->Some_0;
+        let mk = ctcore::sem::mark_ev(key_mark(m.insts@[j as int].key@), vs);
+        &&& fuel > 0 && args_ok(m, cb, f1, vs) && o is Done && return_to(m, cb, f1, vs, o->Done_0) is Some
+        &&& eval_ops(m, f1, args, args.len()) is Some && j < m.insts@.len()
+        &&& eval_place(f1, dest) is Some && eval_place(f1, dest)->Some_0.0 == PRes::At(l)
+        &&& store(rt.1, l, rt.0) is Some
+        &&& call_step(m, pol, b, func, args, dest, tb, f1, fuel) == Step::Jump(tb, store(rt.1, l, rt.0)->Some_0, e1 + (mk + o->Done_1), 1 + k1 + o->Done_2)
+    }),
+{
+    hide(call_step);
+    hide(body_call);
+    hide(mir_run);
+    hide(return_to);
+    hide(store);
+    lemma_call_parts_dest(m, pol, b, func, args, dest, tb, f1, fuel);
+    let (j, gargs) = callee_of(m, func)->Some_0;
+    let cb = inst_body(m, j)->Some_0;
+    let (vs, e1, k1, l) = mcall(m, b, args, dest, f1);
+    assert(call_res(m, pol, b, j, gargs, vs, dest, f1, fuel) == body_call(m, pol, j, cb, vs, f1, fuel));
+    lemma_body_call_ok(m, pol, j, cb, vs, f1, fuel);
+}
+
+/// `lemma_call_body` after the callee's run: the return and destination store, and core's outcome assembled.
+proof fn lemma_call_body_tail(m: MirCrate, b: Body, dest: Place, p: c::Program, ct: c::Term, f1: Frame, fct: Frame, fuel: nat, h: nat,
+    cb: Body, vs: Seq<Val>, cf: Frame, cfc: Frame, e3: Seq<Event>, s3: nat, cfe: Frame, wb: Seq<Option<Loc>>, ae: Seq<Event>,
+    mk: Seq<Event>, l: Loc, st: Step, n: nat)
+    requires
+        ct is Call && ct->Call_0 == c::Callee::Fn(h as usize), h as usize as nat == h,
+        lowers_place(m, b, dest, ct->Call_2, true), dest_ok(dest),
+        fr_rel(f1, fct), args_ok(m, cb, f1, vs), fr_rel(cf, cfc), return_to(m, cb, f1, vs, cf) is Some,
+        eval_place(f1, dest) is Some && eval_place(f1, dest)->Some_0.0 == PRes::At(l),
+        store(return_to(m, cb, f1, vs, cf)->Some_0.1, l, return_to(m, cb, f1, vs, cf)->Some_0.0) is Some,
+        st == Step::Jump(st->Jump_0, store(return_to(m, cb, f1, vs, cf)->Some_0.1, l, return_to(m, cb, f1, vs, cf)->Some_0.0)->Some_0,
+            ae + (mk + e3), 1 + n + s3),
+        ctcore::sem::call_enter(p, h, fct, ct->Call_1@) == (cfe, wb, ae), wb == wb_of(vs),
+        ctcore::sem::call_ev(p, h, fct, ct->Call_1@) == mk,
+        ctcore::sem::run_from(p, h, 0, cfe, (fuel - 1) as nat) == Some((cfc, e3, s3)),
+    ensures call_out(p, ct, fct, fuel) matches Some((f3c, e, x)) && fr_rel(st->Jump_1, f3c) && e == st->Jump_2 && st->Jump_3 == 1 + n + x
+            && f3c.locals.len() == fct.locals.len(),
+        st->Jump_1.locals.len() == f1.locals.len(),
+{
+    hide(fr_rel);
+    hide(call_out);
+    hide(ctcore::sem::call_enter);
+    hide(ctcore::sem::call_leave);
+    hide(ctcore::sem::run_from);
     lemma_lowers_place(m, b, dest, ct->Call_2, true);
-    assert(fr_rel(f1, fct));
-    assert(args_ok(m, cb, f1, vs));
-    assert(fr_rel(cf, cfc));
-    assert(return_to(m, cb, f1, vs, cf) is Some);
-    assert(eval_place(f1, dest) is Some);
-    assert(store(return_to(m, cb, f1, vs, cf)->Some_0.1, eval_place(f1, dest)->Some_0.0->At_0, return_to(m, cb, f1, vs, cf)->Some_0.0) is Some);
     lemma_leave(m, cb, f1, fct, vs, cf, cfc, dest, ct->Call_2);
     let rt = return_to(m, cb, f1, vs, cf)->Some_0;
     let f3m = store(rt.1, l, rt.0)->Some_0;
-    let st = call_step(m, cpol(pol), b, func, args, dest, tb as nat, f1, fuel);
-    let mk = ctcore::sem::mark_ev(key_mark(m.insts@[j as int].key@), vs);
-    assert(call_res(m, cpol(pol), b, j, gargs, vs, dest, f1, fuel) == Ok::<(Val, Frame, Seq<Event>, nat), Out>((rt.0, rt.1, mk + e3, s3)));
-    assert(st == Step::Jump(tb as nat, f3m, e1 + (mk + e3), 1 + k1 + s3));
-    assert(wb == wb_of(vs) && ae == e1);
-    assert(e1 + (mk + e3) =~= ae + mk + e3);
-    lemma_body_out(p, ct, fct, fuel, h, wb, ae, mk, cfe, cfc, e3, s3, f3m, st, e1, pre.len());
+    assert(ae + (mk + e3) =~= ae + mk + e3);
+    lemma_body_out(p, ct, fct, fuel, h, wb, ae, mk, cfe, cfc, e3, s3, f3m, st, ae, n);
 }
 
 /// The core outcome of a body call, assembled.

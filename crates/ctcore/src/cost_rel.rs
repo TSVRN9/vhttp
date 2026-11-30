@@ -303,6 +303,7 @@ proof fn cost_rel_intr(p: Program, ls: Seq<FnLab>, certs: Seq<Cert>, sums: Seq<O
 proof fn lemma_income_paid(p: Program, k1: nat, g: nat, f1: Frame, args: Seq<Operand>)
     ensures income(p, k1, g, f1, args) <= k1 * ticks(call_ev(p, g, f1, args)),
 {
+    lemma_call_ev(p, g, f1, args);
     if g < p.fns@.len() && p.fns@[g as int].mark is Tick {
         let k = as_int(nth(op_vals(f1, args), 1));
         lemma_ticks_one(Event::Tick(k));

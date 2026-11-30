@@ -1024,7 +1024,7 @@ pub fn lower(m: &MirCrate, pol: &Policy, root: &[u8], keys: &mut Keys) -> (r: Re
         Ok(j) => j,
         Err(e) => { let mut es = Vec::new(); es.push(Reject::Root { path: msg(root), msg: e }); return Err(es); },
     };
-    if !bind(keys, root, m.insts[j0].def, Some(j0)) {
+    if !bind(keys, root, m.insts[j0].def, Some(j0), true) {
         let mut es = Vec::new();
         es.push(Reject::Root { path: msg(root), msg: msg(b"ambiguous key: another root's closure reached a different fn under it") });
         return Err(es);

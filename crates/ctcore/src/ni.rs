@@ -691,6 +691,8 @@ pub proof fn lemma_call_ev_agree(p: Program, ls: Seq<FnLab>, f: nat, g: nat, arg
         p.fns@[g as int].mark is Tick && args.len() > 1 ==> !sec_op(p.fns@[f as int], ls[f as int], args[1]),
     ensures call_ev(p, g, fr1, args) == call_ev(p, g, fr2, args),
 {
+    lemma_call_ev(p, g, fr1, args);
+    lemma_call_ev(p, g, fr2, args);
     if p.fns@[g as int].mark is Tick && args.len() > 1 {
         assert(ok_arg(p.fns@[f as int], ls[f as int], p.fns@[g as int], ls[g as int], 1, args[1]));
         lemma_eval_op_agree(p, ls, f, fr1, fr2, args[1]);

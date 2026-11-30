@@ -192,6 +192,7 @@ proof fn lemma_nm_call(p: Program, t1: Seq<Event>, f1: Frame, g: nat, args: Seq<
     lemma_nm_ops(f1, args);
     let ae = call_enter(p, g, f1, args).2;
     let ce = call_ev(p, g, f1, args);
+    lemma_call_ev(p, g, f1, args);
     if g < p.fns@.len() { assert(!(p.fns@[g as int].mark is Mint)); }
     assert(no_mint(ce));
     lemma_nm_add(t1, ae);
@@ -352,6 +353,7 @@ proof fn lemma_nm_call_plain(p: Program, t1: Seq<Event>, f1: Frame, h: nat, args
     lemma_nm_ops(f1, args);
     let ae = call_enter(p, h, f1, args).2;
     let ce = call_ev(p, h, f1, args);
+    lemma_call_ev(p, h, f1, args);
     assert(no_mint(ce));
     lemma_nm_add(t1, ae);
     lemma_nm_add(t1 + ae, ce);
@@ -375,6 +377,7 @@ proof fn lemma_call_mints(p: Program, t1: Seq<Event>, f1: Frame, h: nat, args: S
 {
     let ae = call_enter(p, h, f1, args).2;
     let ce = call_ev(p, h, f1, args);
+    lemma_call_ev(p, h, f1, args);
     lemma_nm_ops(f1, args);
     lemma_nm_add(t1, ae);
     lemma_nm_mints(t1 + ae);
