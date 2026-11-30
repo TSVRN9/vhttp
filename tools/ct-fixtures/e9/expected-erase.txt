@@ -35,6 +35,7 @@ e9 e9fix::pos_derive_clone ok
 e9 e9fix::pos_entry ok
 e9 e9fix::pos_ghost_closure ok
 e9 e9fix::pos_inside ok
+e9 e9fix::pos_macro_allowed ok
 e9 e9fix::pos_spinoff_exec ok
 e9 e9up::up_by_const Unmarked
 e9 e9up::up_by_static Unmarked

@@ -173,6 +173,10 @@ pub struct LexV { pub file: Seq<u8>, pub off: usize, pub ident: Seq<u8>, pub nex
 
 pub struct CrateRowV { pub name: Seq<u8>, pub src: Seq<u8> }
 
+pub struct ExpnRowV { pub id: usize, pub kind: Seq<u8>, pub mac: Option<Seq<u8>>, pub krate: Option<Seq<u8>>, pub parent: Option<usize>, pub site: Option<SiteV> }
+
+pub struct MacroRowV { pub krate: Seq<u8>, pub path: Seq<u8>, pub loaded: Seq<u8>, pub builtin: bool, pub body: Option<Seq<u8>> }
+
 pub struct MarkV {
     pub def: DefId, pub hash: Seq<u8>, pub path: Seq<u8>, pub parent: Option<DefId>, pub kind: Seq<u8>,
     pub expn: Option<Seq<ExpnV>>, pub attrs: Option<Seq<Seq<u8>>>, pub cfgs: Option<Seq<CfgV>>, pub self_adt: Option<DefId>,
@@ -189,7 +193,7 @@ pub struct AsmV { pub def: DefId, pub path: Seq<u8> }
 
 pub struct E9V {
     pub share_generics: bool, pub mono: Seq<MonoV>, pub statics: Seq<StaticV>, pub asm: Seq<AsmV>, pub reifies: Seq<ReifyRow>,
-    pub marks: Seq<MarkV>, pub lex: Seq<LexV>, pub crates: Seq<CrateRowV>,
+    pub marks: Seq<MarkV>, pub lex: Seq<LexV>, pub crates: Seq<CrateRowV>, pub expns: Seq<ExpnRowV>, pub macros: Seq<MacroRowV>,
 }
 
 /// One dump of an E9 run, as E9 reads it.
@@ -210,6 +214,14 @@ pub open spec fn cfg_v(c: CfgRec) -> CfgV { CfgV { kind: c.kind@, pred: ostr(c.p
 pub open spec fn lex_v(l: LexRow) -> LexV { LexV { file: l.file@, off: l.off, ident: l.ident@, next: l.next@, group: ostr(l.group) } }
 
 pub open spec fn crate_row_v(c: CrateRow) -> CrateRowV { CrateRowV { name: c.name@, src: c.src@ } }
+
+pub open spec fn expn_row_v(x: ExpnRow) -> ExpnRowV {
+    ExpnRowV { id: x.id, kind: x.kind@, mac: ostr(x.mac), krate: ostr(x.krate), parent: x.parent, site: site_v(x.site) }
+}
+
+pub open spec fn macro_row_v(m: MacroRow) -> MacroRowV {
+    MacroRowV { krate: m.krate@, path: m.path@, loaded: m.loaded@, builtin: m.builtin, body: ostr(m.body) }
+}
 
 pub open spec fn mark_v(r: Mark) -> MarkV {
     MarkV {
@@ -240,6 +252,8 @@ pub open spec fn e9_v(e: E9Rec) -> E9V {
         marks: e.marks@.map_values(|r: Mark| mark_v(r)),
         lex: e.lex@.map_values(|l: LexRow| lex_v(l)),
         crates: e.crates@.map_values(|c: CrateRow| crate_row_v(c)),
+        expns: e.expns@.map_values(|x: ExpnRow| expn_row_v(x)),
+        macros: e.macros@.map_values(|m: MacroRow| macro_row_v(m)),
     }
 }
 
@@ -694,6 +708,27 @@ pub proof fn lemma_e9_func(a: Json, b: Json, x: E9Rec, y: E9Rec)
         lemma_obj(ea, eb);
     }
     assert(x.crates@.map_values(|c: CrateRow| crate_row_v(c)) =~= y.crates@.map_values(|c: CrateRow| crate_row_v(c)));
+    let (pa, pb) = (fld(oa, 8), fld(ob, 8));
+    lemma_arr(pa, pb);
+    assert forall|i: int| 0 <= i < x.expns@.len() implies expn_row_v(x.expns@[i]) == expn_row_v(y.expns@[i]) by {
+        let (ea, eb) = (items(pa)[i], items(pb)[i]);
+        assert(decode_expn_row(ea, x.expns@[i]) && decode_expn_row(eb, y.expns@[i]));
+        lemma_obj(ea, eb);
+        lemma_ostr(fld(ea, 2), fld(eb, 2), x.expns@[i].mac, y.expns@[i].mac);
+        lemma_ostr(fld(ea, 3), fld(eb, 3), x.expns@[i].krate, y.expns@[i].krate);
+        lemma_opt_usize(fld(ea, 4), fld(eb, 4), x.expns@[i].parent, y.expns@[i].parent);
+        if let (Some(s1), Some(s2)) = (x.expns@[i].site, y.expns@[i].site) { lemma_obj(fld(ea, 5), fld(eb, 5)); }
+    }
+    assert(x.expns@.map_values(|r: ExpnRow| expn_row_v(r)) =~= y.expns@.map_values(|r: ExpnRow| expn_row_v(r)));
+    let (pa, pb) = (fld(oa, 9), fld(ob, 9));
+    lemma_arr(pa, pb);
+    assert forall|i: int| 0 <= i < x.macros@.len() implies macro_row_v(x.macros@[i]) == macro_row_v(y.macros@[i]) by {
+        let (ea, eb) = (items(pa)[i], items(pb)[i]);
+        assert(decode_macro_row(ea, x.macros@[i]) && decode_macro_row(eb, y.macros@[i]));
+        lemma_obj(ea, eb);
+        lemma_ostr(fld(ea, 4), fld(eb, 4), x.macros@[i].body, y.macros@[i].body);
+    }
+    assert(x.macros@.map_values(|m: MacroRow| macro_row_v(m)) =~= y.macros@.map_values(|m: MacroRow| macro_row_v(m)));
 }
 
 } // verus!

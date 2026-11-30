@@ -39,7 +39,7 @@ use crate::json_inj::jeq;
 #[allow(unused_imports)]
 use crate::mir::*;
 #[cfg(verus_keep_ghost)]
-use crate::e9_lex::{lex_ok, lexed_at, pred_ok};
+use crate::e9_lex::{expns_ok, lex_ok, lexed_at, pred_ok};
 #[cfg(verus_keep_ghost)]
 use crate::policy::starts;
 #[cfg(verus_keep_ghost)]
@@ -230,10 +230,14 @@ pub open spec fn chain_ok(e: E9Rec, d: DefId, fuel: nat) -> bool
 pub open spec fn marked(ds: Seq<Dump9>, x: nat, j: nat) -> bool {
     !in_ws(ds, ds[x as int].m.insts@[j as int].krate@) || match def_row(ds, x, j) {
         Some((y, r)) => in_verus(r) && !has_mode(r) && chain_ok(ds[y as int].e, r.def, ds[y as int].e.marks@.len() + 1)
-            && lex_ok(ds[y as int].e) && (derived(r) ==> self_ok(ds[y as int].e, r)),
+            && dump_src_ok(ds[y as int]) && (derived(r) ==> self_ok(ds[y as int].e, r)),
         None => false,
     }
 }
+
+/// The defining dump's crate compiles the same as in Verus's run (`e9_lex`): its source lex and every one of its
+/// expansions pass.
+pub open spec fn dump_src_ok(d: Dump9) -> bool { lex_ok(d.e) && expns_ok(d.e, d.m.crate_name@) }
 
 /// The def's innermost link with a macro def is not `verus!` (inside `verus!`, it is core's `Clone` derive).
 pub open spec fn derived(r: Mark) -> bool {
@@ -757,6 +761,8 @@ pub open spec fn p_static() -> Seq<u8> { seq![101u8, 57u8, 45u8, 115u8, 116u8, 9
 pub open spec fn p_asm() -> Seq<u8> { seq![101u8, 57u8, 45u8, 97u8, 115u8, 109u8, 32u8] }
 /// `e9-lex ` (informational lines only: a lex row that is not `lex_row_ok`).
 pub open spec fn p_lex() -> Seq<u8> { seq![101u8, 57u8, 45u8, 108u8, 101u8, 120u8, 32u8] }
+/// `e9-macro ` (informational lines only: another crate's macro whose expansions E9 refuses).
+pub open spec fn p_macro() -> Seq<u8> { seq![101u8, 57u8, 45u8, 109u8, 97u8, 99u8, 114u8, 111u8, 32u8] }
 
 pub open spec fn ends_ok(l: Seq<u8>) -> bool { l.len() >= 4 && l.subrange(l.len() - 4, l.len() as int) == s_ok() }
 
@@ -767,7 +773,7 @@ pub open spec fn entry_line(name: Seq<u8>) -> Seq<u8> { p_entry() + name + s_ok(
 /// One E9 report line: a text without `\n`, then `\n`. An `e9 <name> ok` line claims `e9_root` of an instance named
 /// `<name>`; an `e9-entry <name> ok` line claims `e9_entry`. Every other line (`e9 <name> <Why>`, `e9-at <name>
 /// <Why>`, `e9-entry <name> Stub`, `e9-static <path> <Why>`, `e9-asm <path> Refused`, `e9-lex <file>:<offset> <ident>
-/// Refused`) is informational.
+/// Refused`, `e9-macro <krate> <path> Refused`) is informational.
 #[verifier::opaque]
 pub open spec fn line9_ok(ds: Seq<Dump9>, l: Seq<u8>) -> bool {
     &&& l.len() > 0 && l.last() == 10u8 && no_nl(l.drop_last())
