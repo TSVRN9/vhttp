@@ -17,14 +17,15 @@ use vstd::prelude::*;
 
 verus! {
 
-/// The keys bound so far: key, def, the instance for an internal fn or root (`None` for a leaf).
-pub type Keys = Vec<(Vec<u8>, DefId, Option<usize>)>;
+/// The keys bound so far: key, def, the instance for an internal fn or root (`None` for a leaf), and whether a bind
+/// of it was named (a root, or a policy or manifest line).
+pub type Keys = Vec<(Vec<u8>, DefId, Option<usize>, bool)>;
 
 /// Binds `key` to `(def, inst)`; `false` when it names something else already (`ct_key` drops
 /// generic args, so distinct fns can share one). Several internal instances of one generic def may share a key that no
 /// policy or manifest line names (`named`; controller ruling, Task 16 F7: `Ghost::assume_new_fallback` at several
 /// `T`): each is translated like any fn, and no claim reads a key (a root's is named, so it stays unique). Distinct
-/// defs, a leaf beside an instance, and every named key stay refused.
+/// defs, a leaf beside an instance, and a second instance of a key any bind named (before or now) stay refused.
 pub fn bind(keys: &mut Keys, key: &[u8], def: DefId, inst: Option<usize>, named: bool) -> bool {
     let mut k: usize = 0;
     while k < keys.len()
@@ -33,12 +34,15 @@ pub fn bind(keys: &mut Keys, key: &[u8], def: DefId, inst: Option<usize>, named:
     {
         if bytes_eq(keys[k].0.as_slice(), key) {
             if keys[k].1 != def { return false; }
-            if keys[k].2 == inst { return true; }
-            return !named && keys[k].2.is_some() && inst.is_some();
+            if keys[k].2 == inst {
+                if named { keys.set(k, (msg(key), def, inst, true)); }
+                return true;
+            }
+            return !named && !keys[k].3 && keys[k].2.is_some() && inst.is_some();
         }
         k += 1;
     }
-    keys.push((msg(key), def, inst));
+    keys.push((msg(key), def, inst, named));
     true
 }
 
