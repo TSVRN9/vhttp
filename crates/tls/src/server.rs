@@ -1133,8 +1133,8 @@ proof fn lemma_hrr_len(sid: Seq<u8>)
 }
 
 // The call's event list is a plain `Vec` grown by `push`/`append` (cost-sweep T7, open under cat-C15-9b4): not moved to
-// CapVec slots (Q-d) because no per-call event bound is proved through `drain` to size it, and no claim rests on its
-// capacity.
+// CapVec slots (Q-d) because no per-call event bound is proved through `drain` to size it (sc-tls-event-slots), and no
+// claim rests on its capacity.
 fn push_event(acc: &mut Vec<TlsEvent>, e: TlsEvent)
     ensures
         final(acc).deep_view() == old(acc).deep_view() + seq![e.deep_view()],

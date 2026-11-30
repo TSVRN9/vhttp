@@ -1098,7 +1098,8 @@ fn write_response(id: u64, r: &Response, peer: Option<u64>, out: &mut Vec<Output
     hide(rfc_frame_header);
     hide(spec_frame_bytes);
     hide(spec_varint);
-    // the status line and the headers, in an exact buffer (design §6.6)
+    // the status line and the headers, in an exact buffer (design §6.6); unreachable guard (no `Vec` of 48-byte lines is
+    // that long) so that `1 + len` needs no overflow proof
     if r.headers.len() == usize::MAX {
         proof {
             lemma_added_refl(out@);
