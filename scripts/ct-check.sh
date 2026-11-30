@@ -78,7 +78,9 @@ shipped_check "$root/.cargo/shipped.toml" "$pm"
 dump fixtures ct_fixtures --manifest-path "$fx/Cargo.toml"
 dump e9fix e9fix,shell,e9up,e9cfg,e9pmuse,e9erase --manifest-path "$fx/e9/Cargo.toml"
 # The shipped build: crypto's, the parsers' and E9's real-tree dumps (every workspace crate of -p server) come from it.
-zarr=crypto,wire,byteq,h3,quic dump shipped "$shipped_crates" -p server
+zarr=crypto,wire,byteq,h3,quic
+dump shipped "$shipped_crates" -p server
+unset zarr
 shp=$CT_OUT/shipped
 rm -rf "${CT_OUT:?}/crypto" "${CT_OUT:?}/parsers"
 mkdir -p "$CT_OUT/crypto" "$CT_OUT/parsers"
@@ -235,7 +237,7 @@ echo "ct-check: costrel fixtures $n/$n, rel CT fixture $(wc -l < "$fx/expected-r
 # expected-cost-<dir>.txt.
 for w in rel-bad rel-nested; do
     c=ct_$(printf '%s' "$w" | tr '-' '_')
-    dump "$w" "byteq,$c" byteq --manifest-path "$fx/$w/Cargo.toml"
+    dump "$w" "byteq,$c" --manifest-path "$fx/$w/Cargo.toml"
     r=$CT_OUT/$w/costrel-$c.txt
     front $t costrel "$CT_OUT/$w/mir-$c.json" "$r" "$fx/$w/manifest.txt"
     cost_no_missing "$fx/$w/manifest.txt" "$r"

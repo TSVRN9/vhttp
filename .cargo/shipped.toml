@@ -25,13 +25,23 @@ rustflags = [
 [profile.release.package.verus_builtin]
 rustflags = ["--cfg", "verus_keep_ghost", "-Zinline-mir=no"]
 
-# The workspace `translate-crate` crates of tools/ct-driver/manifest-parsers.txt: the profile's flags (a package entry
-# replaces them, so they are repeated) plus -Zalways-encode-mir, so the crates compiled after them see all their bodies.
-# It changes rmeta, not the object code. vest_lib (a registry crate, also a translate-crate) keeps rustc's own encoding:
-# encoding all of its MIR changes h3's and quic's object code (LLVM gets more to inline). scripts/ct-check.sh fails
-# unless these entries are exactly that set and each list is exactly the profile's plus that one flag (ct-lib.sh
-# `shipped_check`).
+# The `translate-crate` crates of tools/ct-driver/manifest-parsers.txt: the profile's flags (a package entry replaces
+# them, so they are repeated) plus -Zalways-encode-mir, so the crates compiled after them see all their bodies. For wire
+# and byteq it changes rmeta, not the object code; for vest_lib it also changes h3's and quic's (more of its MIR is
+# available to them), and it is required: under -Zinline-mir=no rustc no longer encodes small non-#[inline] fns such as
+# vest_lib's ParseError::unexpected_eof, which the parsers' roots call. scripts/ct-check.sh fails unless these entries
+# are exactly that set and each list is exactly the profile's plus that one flag (ct-lib.sh `shipped_check`).
 [profile.release.package.byteq]
+rustflags = [
+    "--cfg", "verus_keep_ghost", "-Zinline-mir=no", "-Zcrate-attr=feature(register_tool)",
+    "-Zcrate-attr=register_tool(verus)", "-Zcrate-attr=register_tool(verifier)",
+    "-Zcrate-attr=register_tool(verusfmt)", "-Zcrate-attr=feature(stmt_expr_attributes)",
+    "-Zcrate-attr=feature(rustc_attrs)", "-Zcrate-attr=feature(tuple_trait)", "-Zcrate-attr=feature(unboxed_closures)",
+    "-Zcrate-attr=feature(negative_impls)", "-Zcrate-attr=feature(try_trait_v2)", "-Aunused", "-Ainternal_features",
+    "-Aunexpected_cfgs", "-Zalways-encode-mir",
+]
+
+[profile.release.package.vest_lib]
 rustflags = [
     "--cfg", "verus_keep_ghost", "-Zinline-mir=no", "-Zcrate-attr=feature(register_tool)",
     "-Zcrate-attr=register_tool(verus)", "-Zcrate-attr=register_tool(verifier)",

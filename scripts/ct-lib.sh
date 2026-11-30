@@ -120,8 +120,7 @@ ct_driver() {
 
 # shipped_check <shipped.toml> <manifest-parsers.txt>: every flag that shapes what the analysis sees is in the shipped config,
 # so its per-package copies must not drift (a package entry replaces the profile's rustflags): the package entries other
-# than verus_builtin's are exactly the manifest's `translate-crate` crates under $root/crates (a registry crate keeps rustc's
-# own encoding), each one's rustflags exactly the profile's plus
+# than verus_builtin's are exactly the manifest's `translate-crate` crates, each one's rustflags exactly the profile's plus
 # -Zalways-encode-mir, and verus_builtin's exactly the profile's `--cfg verus_keep_ghost` and `-Zinline-mir=no`.
 shipped_check() {
     [ $# -eq 2 ] || fail "shipped_check: usage: shipped_check SHIPPED_TOML MANIFEST"
@@ -130,8 +129,6 @@ import os, re, sys, tomllib
 cfg, man, root = sys.argv[1], sys.argv[2], sys.argv[3]
 rel = tomllib.load(open(cfg, 'rb'))['profile']['release']
 want = {m.group(1) for m in re.finditer(r'(?m)^[ \t]*translate-crate[ \t]+([^\s#]+)', open(man).read())}
-# workspace crates only: a registry crate (vest_lib) keeps rustc's own encoding
-want = {c for c in want if os.path.isdir(os.path.join(root, 'crates', c))}
 pk = {k: v for k, v in rel.get('package', {}).items() if k != 'verus_builtin'}
 bad = []
 if set(pk) != want:
@@ -153,14 +150,15 @@ PY
 # ct-driver as the workspace wrapper, dumping each of the comma-separated <crates> to <out>/mir-<crate>.json. The wrapper is named `ct-driver`, found through PATH with <driver dir> put
 # first: cargo hashes the wrapper's path into every crate's -C metadata, so an absolute path would make the object code
 # (and ct-binary's digests) depend on where the driver was built. Fails unless the name resolves to <driver dir>'s binary
-# (no other ct-driver on PATH may stand in for the dumper); the resolved path goes to stderr, the build log.
+# (no other ct-driver on PATH may stand in for the dumper); the resolved path goes to stderr, the build log. Its variables
+# are shp_*: a sourced fn shares the caller's globals.
 shipped() {
     [ $# -ge 4 ] || fail "shipped: usage: shipped DRIVER_DIR OUT CRATES SUBCOMMAND [ARGS..]"
-    sd=$1 so=$2 sc=$3
+    shp_dir=$1 shp_out=$2 shp_crates=$3
     shift 3
-    sp=$(PATH=$sd:$PATH command -v ct-driver) || fail "shipped: no ct-driver in $sd"
-    [ "$sp" = "$sd/ct-driver" ] || fail "shipped: ct-driver resolves to $sp, not $sd/ct-driver"
-    echo "shipped: ct-driver is $sp" >&2
-    PATH=$sd:$PATH RUSTC_BOOTSTRAP=1 RUSTC_WORKSPACE_WRAPPER=ct-driver CT_CRATES=$sc CT_OUT=$so \
+    shp_path=$(PATH=$shp_dir:$PATH command -v ct-driver) || fail "shipped: no ct-driver in $shp_dir"
+    [ "$shp_path" = "$shp_dir/ct-driver" ] || fail "shipped: ct-driver resolves to $shp_path, not $shp_dir/ct-driver"
+    echo "shipped: ct-driver is $shp_path" >&2
+    PATH=$shp_dir:$PATH RUSTC_BOOTSTRAP=1 RUSTC_WORKSPACE_WRAPPER=ct-driver CT_CRATES=$shp_crates CT_OUT=$shp_out \
         cargo --config "$root/.cargo/shipped.toml" "$@"
 }
