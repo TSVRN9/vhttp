@@ -1365,8 +1365,24 @@ proof fn direct_le_hi(a: Allocation)
     assert(le(a, 15, 1) == Some(0nat));
 }
 
+/// `fact_direct`'s variant selection: tag 7 picks variant 1.
+proof fn direct_sel(m: MirCrate, a: Allocation)
+    requires direct_ok(m), a.bytes@ == b16(7, 9), a.provenance.ptrs@.len() == 0,
+    ensures adt_sel(m.adts@[0], m.layouts@[0].shape, a, 0) == Some((1nat, (m.layouts@[0].shape.variants->Multiple_variants)@[1].offsets@)),
+        le(a, 0, 8) == Some(7nat), le(a, 8, 8) == Some(9nat),
+{
+    reveal_with_fuel(find_from, 3);
+    vstd::arithmetic::power2::lemma2_to64();
+    vstd::arithmetic::power2::lemma2_to64_rest();
+    direct_le(a);
+    let row = m.adts@[0];
+    let p = |v: AdtVariant| v.discr is Some && (v.discr->Some_0 as int) % (pow2(64) as int) == 7int;
+    assert(!p(row.variants@[0]));
+    assert(p(row.variants@[1]));
+    assert(tag_variant(row, TagEncoding::Direct, 7, 64) == Some(1nat));
+}
+
 /// **Fact 3c.** The `Direct`-tagged constant decodes to `Adt(1, [Int(9)])`, 1 node.
-#[verifier::spinoff_prover] // own query 0.55-0.70M (base in-crate <= 0.78M); in the shared process it drifted to 1.09M
 pub proof fn fact_direct(m: MirCrate, a: Allocation)
     requires direct_ok(m), a.bytes@ == b16(7, 9), a.provenance.ptrs@.len() == 0,
     ensures dec(m, 12, a, 0, dfuel(m)) == Some((Val::Adt(1, seq![Val::Int(9)]), 1nat)),
@@ -1374,15 +1390,10 @@ pub proof fn fact_direct(m: MirCrate, a: Allocation)
     reveal_with_fuel(find_from, 3);
     vstd::arithmetic::power2::lemma2_to64();
     vstd::arithmetic::power2::lemma2_to64_rest();
-    direct_le(a);
     let row = m.adts@[0];
     let l = m.layouts@[0].shape;
-    let p = |v: AdtVariant| v.discr is Some && (v.discr->Some_0 as int) % (pow2(64) as int) == 7int;
-    assert(!p(row.variants@[0]));
-    assert(p(row.variants@[1]));
-    assert(tag_variant(row, TagEncoding::Direct, 7, 64) == Some(1nat));
     let os = (l.variants->Multiple_variants)@[1].offsets@;
-    assert(adt_sel(row, l, a, 0) == Some((1nat, os)));
+    direct_sel(m, a);
     assert(rd_int(a, 8, CTy::U64) == Some(9u128));
     assert(dec(m, 13, a, 8, 2) == Some((Val::Int(9), 0nat)));
     let fs = row.variants@[1].fields@;
@@ -1605,16 +1616,22 @@ pub fn empty_crate() -> (m: MirCrate) ensures empty_ok(m) {
 }
 
 /// **Fact 3g.**
-#[verifier::spinoff_prover] // own query 0.36-0.56M (base in-crate <= 0.53M); in the shared process it drifted to 0.77M
+/// `fact_empty_array_ref`'s pointer bytes.
+proof fn empty_le(a: Allocation)
+    requires a.bytes@ == b8(1), a.provenance.ptrs@.len() == 0,
+    ensures le(a, 7, 1) == Some(0nat), le(a, 0, 8) is Some,
+{
+    reveal_with_fuel(le, 9);
+    assert(le(a, 7, 1) == Some(0nat));
+}
+
 pub proof fn fact_empty_array_ref(m: MirCrate, a: Allocation)
     requires empty_ok(m), a.bytes@ == b8(1), a.provenance.ptrs@.len() == 0,
     ensures dec(m, 40, a, 0, dfuel(m)) == Some((Val::Shr(Box::new(Val::Arr(seq![]))), 1nat)), charged(m, 40),
 {
     reveal_with_fuel(find_from, 4);
-    reveal_with_fuel(le, 9);
+    empty_le(a);
     prov_none(a, 0);
-    assert(le(a, 7, 1) == Some(0nat));
-    assert(le(a, 0, 8) is Some);
     assert(is_zst(m, 41));
     assert(const_usize(m, 0) == Some(0u64));
     assert(tfuel(m) == 4);
