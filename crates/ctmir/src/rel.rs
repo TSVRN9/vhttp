@@ -525,7 +525,7 @@ pub open spec fn lowers_body(m: MirCrate, pol: Policy, ord: Seq<usize>, j: nat, 
         let ncore = cb.locals@.len();
         &&& b.spread_arg is None && sig_ok(m, b) && locals_ok(m, b)
         &&& cb.nargs == b.arg_count && nloc <= ncore && cb.blocks@.len() == b.blocks@.len() && r.len() == b.blocks@.len()
-        &&& cb.mark == key_mark(m.insts@[j as int].krate@, m.insts@[j as int].path@)
+        &&& cb.mark == key_mark(m.insts@[j as int])
         &&& forall|k: int| 0 <= k < nloc ==> lowers_ty(m, #[trigger] b.locals@[k].ty, cb.locals@[k], tyf()) && !ul_arr(m, b.locals@[k].ty)
         &&& r.len() > 0 && r[0]
         &&& forall|bb: int| 0 <= bb < r.len() ==> #[trigger] block_rel(m, pol, ord, b, nloc, ncore, r, b.blocks@[bb], cb.blocks@[bb], r[bb])
@@ -554,10 +554,20 @@ pub open spec fn marks(r: Seq<bool>) -> Set<nat> {
     Seq::new(r.len(), |i: int| i as nat).filter(|i: nat| i < r.len() && r[i as int]).to_set()
 }
 
-/// Item `k` may be root `root`: its instance's key is `root`, or it is generic and its name is
+/// An attribute marking a Verus spec or proof item (`#[verus::internal(spec..)]`, `#[verus::internal(proof..)]`):
+/// ghost code, which Erase mode compiles as a stub with no instance (E9's stub rule A).
+pub open spec fn ghost_attr(t: Seq<u8>) -> bool {
+    starts(t, b"#[verus::internal(spec"@) || starts(t, b"#[verus::internal(proof"@)
+}
+
+pub open spec fn item_ghost(m: MirCrate, k: int) -> bool {
+    exists|q: int| 0 <= q < m.items@[k].attrs@.len() && #[trigger] ghost_attr(m.items@[k].attrs@[q]@)
+}
+
+/// Item `k` may be root `root`: not a ghost item, and its instance's key is `root`, or it is generic and its name is
 /// `root` (or holds `::<`, so its key could be anything).
 pub open spec fn item_may_be(m: MirCrate, k: int, root: Seq<u8>) -> bool {
-    match m.items@[k].inst {
+    !item_ghost(m, k) && match m.items@[k].inst {
         Some(id) => inst_idx(m, id) matches Some(j) && m.insts@[j as int].key@ == root,
         None => m.items@[k].name@ == root || has_lt(m.items@[k].name@),
     }

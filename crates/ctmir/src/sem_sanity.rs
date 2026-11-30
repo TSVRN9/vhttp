@@ -1092,7 +1092,7 @@ proof fn call_term(m: MirCrate, pol: CallPolicy, x: u128, fuel: nat)
     };
     tiny_store0(fr, t->Call_destination, 0, Val::Unit);
     assert(m.insts@[1].key@ =~= Seq::<u8>::empty());
-    lemma_key_plain(m.insts@[1].krate@, m.insts@[1].path@);
+    lemma_key_plain(m.insts@[1]);
     ctcore::sem::lemma_mark_ev(ctcore::syntax::Mark::Plain, vs);
     call_not_std(m, m.calls@[0].args);
     assert(!is_leaf(m, pol, m.insts@[1].key@, m.calls@[0].args));
@@ -2474,7 +2474,7 @@ proof fn ceb_body(m: MirCrate, pol: CallPolicy, xs: Seq<Val>, fuel: nat)
     hide(args_ok);
     hide(call_slots);
     hide(return_to);
-    lemma_key_plain(m.insts@[2].krate@, m.insts@[2].path@);
+    lemma_key_plain(m.insts@[2]);
     ctcore::sem::lemma_mark_ev(ctcore::syntax::Mark::Plain, ceb_vs());
     ceb_enter(m, xs);
     ceb_leave(m, xs);
