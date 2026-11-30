@@ -439,7 +439,11 @@ proof fn lemma_atom_same(f1: Frame, f2: Frame, a: Atom)
     match a {
         Atom::Gap(x, y) => { lemma_atom_same(f1, f2, *x); lemma_atom_same(f1, f2, *y); },
         Atom::Len(x) => { assert(nth(f1.locals, x as nat) == nth(f2.locals, x as nat)); },
-        Atom::Elems(x) => { assert(nth(f1.locals, x as nat) == nth(f2.locals, x as nat)); },
+        Atom::Elems(x) => {
+            assert(nth(f1.locals, x as nat) == nth(f2.locals, x as nat));
+            ctcore::cost::lemma_elems_n(f1, nth(f1.locals, x as nat));
+            ctcore::cost::lemma_elems_n(f2, nth(f2.locals, x as nat));
+        },
         Atom::Val(x, _) => { assert(nth(f1.locals, x as nat) == nth(f2.locals, x as nat)); },
         _ => {},
     }

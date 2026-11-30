@@ -52,6 +52,15 @@ pub open spec fn len_nat(fr: Frame, v: Val) -> nat {
     match v { Val::Mut(l) => shr_len(read_loc(fr, l)), _ => shr_len(v) }
 }
 
+/// `elems`' length; closed (RCA 2026-11-16 incident 13), so an `atom_val` unfolding does not carry `elems`' cases into
+/// every context: `lemma_elems_n` unfolds it.
+pub closed spec fn elems_n(fr: Frame, v: Val) -> nat { elems(fr, v).len() }
+
+pub proof fn lemma_elems_n(fr: Frame, v: Val)
+    ensures elems_n(fr, v) == elems(fr, v).len(),
+{
+}
+
 pub open spec fn gap(a: nat, b: nat) -> nat {
     if a >= b { (a - b) as nat } else { 0 }
 }
@@ -63,7 +72,7 @@ pub open spec fn atom_val(fr: Frame, a: Atom) -> nat
         Atom::Const(c) => c as nat,
         Atom::Val(x, ty) => val_nat(ty, nth(fr.locals, x as nat)),
         Atom::Len(x) => len_nat(fr, nth(fr.locals, x as nat)),
-        Atom::Elems(x) => elems(fr, nth(fr.locals, x as nat)).len(),
+        Atom::Elems(x) => elems_n(fr, nth(fr.locals, x as nat)),
         Atom::Gap(x, y) => gap(atom_val(fr, *x), atom_val(fr, *y)),
     }
 }

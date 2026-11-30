@@ -61,7 +61,7 @@ pub open spec fn rel_sound(rel: Rel, x: nat, pre: Frame, post: Frame) -> bool {
     let v = nth(pre.locals, x);
     let w = nth(post.locals, x);
     match rel {
-        Rel::Same => w == v && len_nat(post, w) == len_nat(pre, v) && elems(post, w).len() == elems(pre, v).len(),
+        Rel::Same => w == v && len_nat(post, w) == len_nat(pre, v) && elems_n(post, w) == elems_n(pre, v),
         Rel::ValEq(a, k) => val_eq_sound(a, k, w, pre),
         Rel::ValLe(a) => forall|ty2: IntTy| #[trigger] val_nat(ty2, w) <= atom_val(pre, a),
         Rel::LenEq(a) => len_nat(post, w) == atom_val(pre, a),
@@ -695,8 +695,10 @@ proof fn lemma_keep_len(p: Program, ls: Seq<FnLab>, f: nat, cur: Frame, post: Fr
         mut_local(p.fns@[f as int], r as int) || !mut_local(p.fns@[f as int], y),
     ensures
         len_nat(post, cur.locals[y]) == len_nat(cur, cur.locals[y]),
-        elems(post, cur.locals[y]).len() == elems(cur, cur.locals[y]).len(),
+        elems_n(post, cur.locals[y]) == elems_n(cur, cur.locals[y]),
 {
+    lemma_elems_n(post, cur.locals[y]);
+    lemma_elems_n(cur, cur.locals[y]);
     let (b, l) = (p.fns@[f as int], ls[f as int]);
     if let Val::Mut(m) = cur.locals[y] {
         assert(b.locals@[y] is Mut && tgt_ok(b, l, cur, m, lab(l, y as nat)));
@@ -711,7 +713,7 @@ proof fn lemma_rel_keep(rel: Rel, x: nat, pre: Frame, cur: Frame, post: Frame)
     requires
         rel_sound(rel, x, pre, cur), nth(post.locals, x) == nth(cur.locals, x),
         len_nat(post, nth(cur.locals, x)) == len_nat(cur, nth(cur.locals, x)),
-        elems(post, nth(cur.locals, x)).len() == elems(cur, nth(cur.locals, x)).len(),
+        elems_n(post, nth(cur.locals, x)) == elems_n(cur, nth(cur.locals, x)),
     ensures rel_sound(rel, x, pre, post),
 {
 }
@@ -1000,6 +1002,7 @@ proof fn lemma_rule_len(p: Program, ls: Seq<FnLab>, f: nat, rels: Seq<Rel>, x: n
     assert(nth(cur.locals, q.local as nat) == v);
     if rel_at(rels, q.local) is Same {
         lemma_rel_at(rels, q.local, pre, cur);
+        lemma_elems_n(cur, v);
         lemma_rel_exact_int(elems(cur, v).len(), nth(post.locals, x), atom_val(pre, Atom::Elems(q.local)));
     } else {
         lemma_rel_len(rels, q.local, x, elems(cur, v).len(), pre, cur, post);

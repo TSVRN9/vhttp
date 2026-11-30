@@ -1518,7 +1518,10 @@ fn pull_val(rels: &Vec<Rel>, facts: &Vec<Fact>, x: usize, ty: &IntTy) -> (r: Opt
                 implies atom_val(post, Atom::Val(x, *ty)) + di(false) <= atom_val(pre, img) by {
                 lemma_rel_sound_at(rels@, x, pre, post);
                 assert(val_nat(*ty, nth(post.locals, x as nat)) == atom_val(post, Atom::Val(x, *ty)));
-                if let Rel::ValEq(Atom::Elems(z), _) = rels@[x as int] { lemma_elems_le_len_nat(pre, nth(pre.locals, z as nat)); }
+                if let Rel::ValEq(Atom::Elems(z), _) = rels@[x as int] {
+                    lemma_elems_n(pre, nth(pre.locals, z as nat));
+                    lemma_elems_le_len_nat(pre, nth(pre.locals, z as nat));
+                }
             }
         }
     }
@@ -1570,6 +1573,7 @@ fn pull_elems(rels: &Vec<Rel>, facts: &Vec<Fact>, x: usize) -> (r: Option<Atom>)
             assert forall|pre: Frame, post: Frame| #[trigger] pull_ctx(rels@, facts@, pre, post)
                 implies atom_val(post, Atom::Elems(x)) + di(false) <= atom_val(pre, img) by {
                 assert(atom_val(post, Atom::Len(x)) + di(false) <= atom_val(pre, img));
+                lemma_elems_n(post, nth(post.locals, x as nat));
                 lemma_elems_le_len_nat(post, nth(post.locals, x as nat));
             }
         }
@@ -2126,7 +2130,6 @@ proof fn lemma_enter_copy(p: Program, g: nat, fr: Frame, args: Seq<Operand>, j: 
     ensures
         atom_val(enter_frame(p, g, fr, args), Atom::Val(j, ty)) == atom_val(fr, Atom::Val(q.local, ty)),
         atom_val(enter_frame(p, g, fr, args), Atom::Len(j)) == atom_val(fr, Atom::Len(q.local)),
-        atom_val(enter_frame(p, g, fr, args), Atom::Elems(j)) == atom_val(fr, Atom::Elems(q.local)),
 {
     lemma_read_empty(fr, q);
     let cf = enter_frame(p, g, fr, args);
@@ -2138,6 +2141,28 @@ proof fn lemma_enter_copy(p: Program, g: nat, fr: Frame, args: Seq<Operand>, j: 
         assert(cf.locals[j as int] == Val::Mut(s));
         assert(cf.slots[j - 1] == read_loc(fr, l));
         assert(nth(cf.slots, (j - 1) as nat) == cf.slots[j - 1]);
+        assert(read_loc(cf, s) == cf.slots[j - 1]);
+    }
+}
+
+/// `lemma_enter_copy` for `Elems`.
+proof fn lemma_enter_copy_elems(p: Program, g: nat, fr: Frame, args: Seq<Operand>, j: usize, q: Place)
+    requires
+        g < p.fns@.len(), 1 <= j <= args.len(), (j as nat) < p.fns@[g as int].locals@.len(),
+        args[j - 1] == Operand::Copy(q), q.proj@.len() == 0,
+    ensures atom_val(enter_frame(p, g, fr, args), Atom::Elems(j)) == atom_val(fr, Atom::Elems(q.local)),
+{
+    lemma_read_empty(fr, q);
+    let cf = enter_frame(p, g, fr, args);
+    let vs = op_vals(fr, args);
+    assert(vs[j - 1] == nth(fr.locals, q.local as nat));
+    assert(nth(cf.locals, j as nat) == cf.locals[j as int]);
+    lemma_elems_n(cf, cf.locals[j as int]);
+    lemma_elems_n(fr, vs[j - 1]);
+    if let Val::Mut(l) = vs[j - 1] {
+        let s = Loc { root: Root::Slot((j - 1) as nat), path: seq![] };
+        assert(cf.locals[j as int] == Val::Mut(s));
+        assert(cf.slots[j - 1] == read_loc(fr, l));
         assert(read_loc(cf, s) == cf.slots[j - 1]);
     }
 }
@@ -2251,6 +2276,7 @@ fn inst_elems(p: &Program, g: usize, args: &Vec<Operand>, j: usize) -> (r: Optio
         proof {
             assert forall|fr: Frame| #[trigger] atom_val(fr, r) == atom_val(enter_frame(*p, g as nat, fr, args@), a) by {
                 lemma_enter_unit(*p, g as nat, fr, args@, j);
+                lemma_elems_n(enter_frame(*p, g as nat, fr, args@), Val::Unit);
             }
         }
         return Some(r);
@@ -2260,7 +2286,7 @@ fn inst_elems(p: &Program, g: usize, args: &Vec<Operand>, j: usize) -> (r: Optio
             let r = Atom::Elems(q.local);
             proof {
                 assert forall|fr: Frame| #[trigger] atom_val(fr, r) == atom_val(enter_frame(*p, g as nat, fr, args@), a) by {
-                    lemma_enter_copy(*p, g as nat, fr, args@, j, *q, IntTy::Usize);
+                    lemma_enter_copy_elems(*p, g as nat, fr, args@, j, *q);
                 }
             }
             Some(r)
@@ -2452,6 +2478,7 @@ fn len_charge(args: &Vec<Operand>, i: usize) -> (r: Option<Poly>)
                     assert(ch.monos@ =~= Seq::<Mono>::empty().push(m));
                     lemma_monos_empty(fr, Seq::<Mono>::empty());
                     lemma_monos_push(fr, Seq::<Mono>::empty(), m);
+                    lemma_elems_n(fr, v);
                     assert(atom_val(fr, m.atoms@[0]) == elems(fr, v).len());
                 }
             }
