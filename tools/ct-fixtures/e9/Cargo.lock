@@ -17,6 +17,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "e9cattr"
+version = "0.1.0"
+dependencies = [
+ "vstd",
+]
+
+[[package]]
 name = "e9cfg"
 version = "0.1.0"
 dependencies = [
@@ -218,6 +225,63 @@ dependencies = [
 name = "revp_tgt"
 version = "0.1.0"
 dependencies = [
+ "vstd",
+]
+
+[[package]]
+name = "rp_aliasstatic"
+version = "0.1.0"
+dependencies = [
+ "vstd",
+]
+
+[[package]]
+name = "rp_argfile"
+version = "0.1.0"
+dependencies = [
+ "vstd",
+]
+
+[[package]]
+name = "rp_attrm_local"
+version = "0.1.0"
+dependencies = [
+ "vstd",
+]
+
+[[package]]
+name = "rp_bscfg"
+version = "0.1.0"
+dependencies = [
+ "vstd",
+]
+
+[[package]]
+name = "rp_cfgattrtt"
+version = "0.1.0"
+dependencies = [
+ "vstd",
+]
+
+[[package]]
+name = "rp_cfgeval_v"
+version = "0.1.0"
+dependencies = [
+ "vstd",
+]
+
+[[package]]
+name = "rp_cfgtt"
+version = "0.1.0"
+dependencies = [
+ "vstd",
+]
+
+[[package]]
+name = "rp_passwrap"
+version = "0.1.0"
+dependencies = [
+ "e9mac",
  "vstd",
 ]
 
