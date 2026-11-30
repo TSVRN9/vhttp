@@ -39,7 +39,7 @@ use crate::json_inj::jeq;
 #[allow(unused_imports)]
 use crate::mir::*;
 #[cfg(verus_keep_ghost)]
-use crate::e9_lex::{expns_ok, lex_ok, lexed_at, pred_ok};
+use crate::e9_lex::{args_ok, expns_ok, lex_ok, lexed_at, pred_ok};
 #[cfg(verus_keep_ghost)]
 use crate::policy::starts;
 #[cfg(verus_keep_ghost)]
@@ -197,14 +197,16 @@ pub open spec fn attrs_ok(a: Seq<Vec<u8>>, path: Seq<u8>, ghost: bool) -> bool {
 }
 
 /// A cfg record E9 accepts: a `#[cfg]` that held, whose predicate is `pred_ok` (`e9_lex`'s allow-list; a predicate
-/// naming Verus's own cfgs is refused, whoever wrote it: span data does not tell `verus!`'s records from user tokens it
+/// naming Verus's own cfgs other than exactly `verus_keep_ghost` is refused, whoever wrote it: span data does not tell `verus!`'s records from user tokens it
 /// passes through, and on the real tree all of them sit on ghost stubs, which no walk enters); or a `cfg!`/`cfg_select!`
-/// expansion at a lexed `cfg !` (whose predicate `lex_ok` reads). A `#[cfg_attr]` record is refused (rustc keeps no
-/// predicate; the lex reads the source's).
+/// expansion at a lexed `cfg !` (whose predicate `lex_ok` reads); or a `#[cfg_attr]` record (rustc keeps it whether the
+/// predicate held or not, with neither predicate nor span): every `cfg_attr` the compile meets is in a text `lex_ok`
+/// reads (the crate's source, another crate's `macro_rules` body) or comes from `verus!` (Verus), since `expns_ok`
+/// refuses every other macro, so its predicate is judged there.
 pub open spec fn cfg_ok(e: E9Rec, c: CfgRec) -> bool {
     if c.kind@ == b"trace"@ { match c.pred { Some(p) => pred_ok(p@), None => false } }
     else if c.kind@ == b"macro"@ { match c.site { Some(s) => lexed_at(e, s), None => false } }
-    else { false }
+    else { c.kind@ == b"attr_trace"@ }
 }
 
 pub open spec fn cfgs_ok(e: E9Rec, r: Mark) -> bool {
@@ -236,8 +238,8 @@ pub open spec fn marked(ds: Seq<Dump9>, x: nat, j: nat) -> bool {
 }
 
 /// The defining dump's crate compiles the same as in Verus's run (`e9_lex`): its source lex and every one of its
-/// expansions pass.
-pub open spec fn dump_src_ok(d: Dump9) -> bool { lex_ok(d.e) && expns_ok(d.e, d.m.crate_name@) }
+/// expansions and its compiler arguments pass.
+pub open spec fn dump_src_ok(d: Dump9) -> bool { lex_ok(d.e) && expns_ok(d.e, d.m.crate_name@) && args_ok(d.e) }
 
 /// The def's innermost link with a macro def is not `verus!` (inside `verus!`, it is core's `Clone` derive).
 pub open spec fn derived(r: Mark) -> bool {
@@ -729,8 +731,13 @@ pub open spec fn dir_of(l: Seq<u8>) -> Seq<u8> { l.subrange(11, l.len() as int) 
 
 /// A crate on the external list does not have its root source under a member's directory (review round 2, M-1: a
 /// member listed as external would be exempted silently).
+/// Every crate of the compilation is a member or an external (review round 3), and an external's root source is an
+/// absolute path (the source map names a workspace crate's relative to the workspace: decision-free) not under a
+/// member's directory.
 pub open spec fn src_ok(ls: Seq<Seq<u8>>, c: CrateRow) -> bool {
-    is_external(ls, c.name@) ==> forall|q: int| 0 <= q < ls.len() && starts(#[trigger] ls[q], b"member-dir "@) ==> !starts(c.src@, dir_of(ls[q]))
+    &&& is_member(ls, c.name@) || is_external(ls, c.name@)
+    &&& is_external(ls, c.name@) ==> c.src@.len() > 0 && c.src@[0] == 47u8
+        && forall|q: int| 0 <= q < ls.len() && starts(#[trigger] ls[q], b"member-dir "@) ==> !starts(c.src@, dir_of(ls[q]))
 }
 
 pub open spec fn is_member(ls: Seq<Seq<u8>>, k: Seq<u8>) -> bool { ls.contains(b"member "@ + k) }

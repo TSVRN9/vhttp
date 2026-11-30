@@ -289,7 +289,7 @@ fn x_cfg_ok(e: &E9Rec, c: &CfgRec) -> (r: bool)
         match &c.pred { Some(p) => crate::e9_lex::x_pred_ok(p), None => false }
     } else if bytes_eq(c.kind.as_slice(), b"macro") {
         match &c.site { Some(s) => crate::e9_lex::x_lexed_at(e, s), None => false }
-    } else { false }
+    } else { bytes_eq(c.kind.as_slice(), b"attr_trace") }
 }
 
 fn x_cfgs_ok(e: &E9Rec, r: &Mark) -> (b: bool)
@@ -381,7 +381,8 @@ pub fn x_dsrc(ds: &Vec<Dump9>) -> (r: Vec<u8>)
         decreases ds.len() - y,
     {
         let c: u8 = if crate::e9_lex::x_lex_bad(&ds[y].e, 0).is_some() { 1 }
-            else if crate::e9_lex::x_expns_ok(&ds[y].e, &ds[y].m.crate_name).is_err() { 2 } else { 0 };
+            else if crate::e9_lex::x_expns_ok(&ds[y].e, &ds[y].m.crate_name).is_err() { 2 }
+            else if !crate::e9_lex::x_args_ok(&ds[y].e) { 3 } else { 0 };
         r.push(c);
         y += 1;
     }
@@ -427,7 +428,8 @@ fn x_self_ok(e: &E9Rec, r: &Mark) -> (res: Result<(), ChainWhy>)
 }
 
 /// Why `insts[j]` of dump `x` is not `marked`, or `None` when it is.
-/// `dsrc[y]`: 0 when dump `y` is `dump_src_ok`, 1 when its lex is not, 2 when an expansion is not.
+/// `dsrc[y]`: 0 when dump `y` is `dump_src_ok`, 1 when its lex is not, 2 when an expansion is not, 3 when its
+/// arguments are not.
 pub open spec fn dsrc_ok(ds: Seq<Dump9>, dsrc: Seq<u8>) -> bool {
     dsrc.len() == ds.len() && forall|y: int| 0 <= y < ds.len() && dsrc[y] == 0 ==> dump_src_ok(#[trigger] ds[y])
 }
@@ -450,7 +452,8 @@ pub fn x_marked(ds: &Vec<Dump9>, x: usize, j: usize, dsrc: &Vec<u8>) -> (r: Opti
                 match x_self_ok(&ds[y].e, r) { Ok(()) => {}, Err(ChainWhy::NoMarks) => { return Some(b"DeriveNoSelf"); }, Err(_) => { return Some(b"DeriveSelf"); } }
             }
             if dsrc[y] == 1 { return Some(b"Lex"); }
-            if dsrc[y] != 0 { return Some(b"Macro"); }
+            if dsrc[y] == 2 { return Some(b"Macro"); }
+            if dsrc[y] != 0 { return Some(b"Args"); }
             None
         },
         None => Some(b"NoMarks"),

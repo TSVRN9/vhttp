@@ -102,7 +102,8 @@ fn main() {
         die(&format!("crate {krate}: a bin compiled with other crate types ({})", types.join(",")));
     }
     let file = if bin { format!("{krate}-bin") } else { krate.clone() };
-    let res = run_with_tcx!(&args, |tcx| match dump::dump(tcx, &krate, &file, &out) {
+    let rargs = args[1..].to_vec();
+    let res = run_with_tcx!(&args, |tcx| match dump::dump(tcx, &krate, &file, &out, &rargs) {
         Ok(()) => ControlFlow::Continue(()),
         Err(e) => ControlFlow::Break(e),
     });

@@ -606,7 +606,8 @@ fn dump_lines(ds: &Vec<Dump9>, x: usize, out: &mut Vec<Vec<u8>>, dsrc: &Vec<u8>)
         let r = &e.macros[q];
         let exempt = crate::json::bytes_eq(r.krate.as_slice(), m.crate_name.as_slice())
             || crate::json::bytes_eq(r.krate.as_slice(), b"verus_builtin_macros");
-        if !exempt && !(r.builtin || (crate::json::bytes_eq(r.loaded.as_slice(), b"MacroDef") && r.body.is_some())) {
+        if !exempt && !((r.builtin && crate::e9_lex::x_builtin_ok_pub(&r.path))
+            || (!r.builtin && crate::json::bytes_eq(r.loaded.as_slice(), b"MacroDef") && r.body.is_some())) {
             let mut name: Vec<u8> = Vec::new();
             put(&mut name, r.krate.as_slice());
             name.push(32u8);
@@ -703,7 +704,7 @@ fn x_ws_ok(ds: &Vec<Dump9>, man: &[u8]) -> (r: Result<(), Vec<u8>>)
             decreases ds@[x as int].e.crates@.len() - c,
         {
             if !x_src_ok(&ls, &ds[x].e.crates[c]) {
-                return Err(cat(b"e9: an external crate's source is under a member-dir: ", ds[x].e.crates[c].name.as_slice()));
+                return Err(cat(b"e9: a crate is neither a member nor an external, or an external's source is not absolute or is under a member-dir: ", ds[x].e.crates[c].name.as_slice()));
             }
             c += 1;
         }
@@ -766,7 +767,10 @@ fn x_listed(ls: &Vec<Vec<u8>>, p: &[u8], k: &Vec<u8>) -> (r: bool)
 fn x_src_ok(ls: &Vec<Vec<u8>>, c: &CrateRow) -> (r: bool)
     ensures r ==> src_ok(views(ls@), *c),
 {
-    if !x_listed(ls, b"external ", &c.name) { return true; }
+    let ext = x_listed(ls, b"external ", &c.name);
+    if !ext { return x_listed(ls, b"member ", &c.name); }
+    if !x_listed(ls, b"member ", &c.name) && !ext { return false; }
+    if c.src.len() == 0 || c.src[0] != 47u8 { return false; }
     let mut q: usize = 0;
     while q < ls.len()
         invariant q <= ls@.len(),

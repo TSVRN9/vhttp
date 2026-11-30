@@ -76,7 +76,7 @@ st=$ct/selftest.txt
 # The shipped config's per-package copies (-Zalways-encode-mir for the translate-crate crates) cannot drift.
 shipped_check "$root/.cargo/shipped.toml" "$pm"
 dump fixtures ct_fixtures --manifest-path "$fx/Cargo.toml"
-dump e9fix e9fix,shell,e9up,e9cfg,e9pmuse,e9erase --manifest-path "$fx/e9/Cargo.toml"
+dump e9fix e9fix,shell,e9up,e9cfg,e9pmuse,e9vkg,e9attrm,e9passok,e9passbad,e9cfgeval,revp_aliasconst,revp_callconst,revp_callfn,revp_cfg,revp_derive,revp_env,revp_ext,revp_nest,revp_pm,revp_tgt,e9erase --manifest-path "$fx/e9/Cargo.toml"
 # The shipped build: crypto's, the parsers' and E9's real-tree dumps (every workspace crate of -p server) come from it.
 zarr=crypto,wire,byteq,h3,quic
 dump shipped "$shipped_crates" -p server
@@ -109,9 +109,10 @@ echo "ct-check: fixtures $n/$n"
 
 # E9 (Task 16, FD-6): the verified clause over the e9 fixtures' dumps (e9fix; e9up, whose fns e9fix reaches only
 # through a vtable, a constant's or a static's fn pointer; shell; e9cfg, the source lex's refusals, one `e9-lex` line
-# each, and the uses of e9mac's macro_rules and e9pm's proc macro, two crates outside the dumps; e9pmuse, whose only
-# refusal is that proc macro: Macro) under tools/ct-fixtures/e9/e9-crates.txt (members, their source directories and
-# externals). ct-front exits 3 when the report holds a failure (E9 incomplete), 0 when E9 holds everywhere, 1 when there
+# each; the expansion and argument witnesses e9pmuse, e9vkg, e9attrm, e9passok, e9passbad, e9cfgeval; the review's
+# probes revp_*; the macro crates e9mac, e9pm, revmac, revmac2 are externals outside the workspace) under
+# tools/ct-fixtures/e9/e9-crates.txt (members, their source directories and every other crate of the compilations).
+# ct-front exits 3 when the report holds a failure (E9 incomplete), 0 when E9 holds everywhere, 1 when there
 # is no report. The fixtures hold failures by design, so: exit 3, and the fixtures' lines (each once: two dumps can blame
 # one instance) equal tools/ct-fixtures/e9/expected.txt; a stub is never a root. Then the completeness witness: shell
 # alone (e9-shell.txt) exits 0. Every dump is the shipped build's configuration, Verus's Erase mode (Task 16 lane C), so
@@ -121,19 +122,21 @@ echo "ct-check: fixtures $n/$n"
 r=$CT_OUT/e9fix/e9.txt
 rm -f "$r"
 e9rc=0
-hang $t "$front_bin" "e9=$fx/e9/e9-crates.txt" "$CT_OUT/e9fix/mir-e9fix.json" "$r" "$CT_OUT/e9fix/mir-shell.json" \
-    "$CT_OUT/e9fix/mir-e9up.json" "$CT_OUT/e9fix/mir-e9cfg.json" "$CT_OUT/e9fix/mir-e9pmuse.json" || e9rc=$?
+e9dumps=$(printf '%s' "e9fix,shell,e9up,e9cfg,e9pmuse,e9vkg,e9attrm,e9passok,e9passbad,e9cfgeval,revp_aliasconst,revp_callconst,revp_callfn,revp_cfg,revp_derive,revp_env,revp_ext,revp_nest,revp_pm,revp_tgt" | tr ',' '\n' | grep -v '^e9fix$' | sed "s|.*|$CT_OUT/e9fix/mir-&.json|")
+# shellcheck disable=SC2086 # $e9dumps is the list of dump paths (no spaces)
+hang $t "$front_bin" "e9=$fx/e9/e9-crates.txt" "$CT_OUT/e9fix/mir-e9fix.json" "$r" $e9dumps || e9rc=$?
 [ "$e9rc" -eq 3 ] && [ -f "$r" ] || fail "e9 fixtures: ct-front exited $e9rc (3 expected: the fixtures hold failures)"
-grep_hits '(e9fix|shell|e9up|e9cfg|e9mac|e9pm|e9pmuse)(::|/)' "$r" | LC_ALL=C sort -u > "$CT_OUT/e9fix/e9-fixtures.txt" || fail "e9: no fixture line"
+grep_hits '(e9fix|shell|e9up|e9cfg|e9pmuse|e9vkg|e9attrm|e9passok|e9passbad|e9cfgeval|e9erase|e9mac|e9pm|revp_[a-z]+|revmac2?)(::|/)' "$r" | LC_ALL=C sort -u > "$CT_OUT/e9fix/e9-fixtures.txt" || fail "e9: no fixture line"
 diff -u "$fx/e9/expected.txt" "$CT_OUT/e9fix/e9-fixtures.txt" || fail "e9 fixtures: lines differ from tools/ct-fixtures/e9/expected.txt"
 grep_hits '^e9 e9fix::neg_stub_root ' "$r" >&2 && fail "e9: a ghost stub was reported as a root"
 front $t "e9=$fx/e9/e9-shell.txt" "$CT_OUT/e9fix/mir-shell.json" "$CT_OUT/e9fix/e9-shell.txt"
 # A member listed as external (e9up, whose source is under a member-dir) is a hard error: exit 1, no report.
 rm -f "$CT_OUT/e9fix/e9-bad.txt"
 e9rc=0
+# shellcheck disable=SC2086 # as above, less e9up's
 hang $t "$front_bin" "e9=$fx/e9/e9-bad-external.txt" "$CT_OUT/e9fix/mir-e9fix.json" "$CT_OUT/e9fix/e9-bad.txt" \
-    "$CT_OUT/e9fix/mir-shell.json" "$CT_OUT/e9fix/mir-e9cfg.json" 2> "$CT_OUT/e9fix/e9-bad.err" || e9rc=$?
-[ "$e9rc" -eq 1 ] && [ ! -f "$CT_OUT/e9fix/e9-bad.txt" ] && grep_hits "source is under a member-dir: e9up" "$CT_OUT/e9fix/e9-bad.err" > /dev/null \
+    $(printf '%s\n' $e9dumps | grep -v '/mir-e9up.json$') 2> "$CT_OUT/e9fix/e9-bad.err" || e9rc=$?
+[ "$e9rc" -eq 1 ] && [ ! -f "$CT_OUT/e9fix/e9-bad.txt" ] && grep_hits "under a member-dir: e9up" "$CT_OUT/e9fix/e9-bad.err" > /dev/null \
     || fail "e9: an external under a member-dir was not refused (exit $e9rc)"
 n=$(wc -l < "$fx/e9/expected.txt" | tr -d ' ')
 echo "ct-check: e9 fixtures $n/$n"
@@ -142,12 +145,25 @@ r=$CT_OUT/e9fix/e9-erase.txt
 rm -f "$r"
 e9rc=0
 hang $t "$front_bin" "e9=$fx/e9/e9-crates-erase.txt" "$CT_OUT/e9fix/mir-e9fix.json" "$r" "$CT_OUT/e9fix/mir-shell.json" \
-    "$CT_OUT/e9fix/mir-e9up.json" "$CT_OUT/e9fix/mir-e9erase.json" || e9rc=$?
+    "$CT_OUT/e9fix/mir-e9up.json" "$CT_OUT/e9fix/mir-e9erase.json" "$CT_OUT/e9fix/mir-revp_derive.json" \
+    "$CT_OUT/e9fix/mir-e9vkg.json" || e9rc=$?
 [ "$e9rc" -eq 3 ] && [ -f "$r" ] || fail "e9 erase fixtures: ct-front exited $e9rc (3 expected: the fixtures hold failures)"
-grep_hits '(e9fix|shell|e9up|e9erase)(::|/)' "$r" | LC_ALL=C sort -u > "$CT_OUT/e9fix/e9-erase-fixtures.txt" || fail "e9 erase: no fixture line"
+grep_hits '(e9fix|shell|e9up|e9erase|revp_derive|e9vkg|e9mac|e9pm|revmac2?)(::|/)' "$r" | LC_ALL=C sort -u > "$CT_OUT/e9fix/e9-erase-fixtures.txt" || fail "e9 erase: no fixture line"
 diff -u "$fx/e9/expected-erase.txt" "$CT_OUT/e9fix/e9-erase-fixtures.txt" || fail "e9 erase fixtures: lines differ from tools/ct-fixtures/e9/expected-erase.txt"
 n=$(wc -l < "$fx/e9/expected-erase.txt" | tr -d ' ')
 echo "ct-check: e9 erase fixtures $n/$n"
+# Args, the refusal of a compile whose arguments differ from the shipped build's: e9vkg dumped again with an extra
+# `--cfg ct_negative` (an allowed key, but no shipped or Verus compile passes it), alone under e9-args.txt.
+export RUSTFLAGS='--cfg ct_negative'
+dump e9args e9vkg -p e9vkg --manifest-path "$fx/e9/Cargo.toml"
+unset RUSTFLAGS
+r=$CT_OUT/e9args/e9.txt
+rm -f "$r"
+e9rc=0
+hang $t "$front_bin" "e9=$fx/e9/e9-args.txt" "$CT_OUT/e9args/mir-e9vkg.json" "$r" || e9rc=$?
+[ "$e9rc" -eq 3 ] && [ -f "$r" ] && [ "$(grep -v ' ok$' "$r" | LC_ALL=C sort)" = "e9 e9vkg::vkg Args
+e9-at e9vkg::vkg Args" ] || fail "e9 args: want exactly e9vkg::vkg Args (exit 3), got exit $e9rc: $(cat "$r" 2>/dev/null)"
+echo "ct-check: e9 args witness"
 # The real tree: E9 over the shipped build's dumps (server's lib and bin and its 7 workspace crates) under
 # tools/ct-driver/e9-crates.txt. It cannot hold yet (code outside verus!, derives, escapes, when_used_as_spec on exec fns:
 # carryovers with their owners), so: exit 3, the culprit lines (every non-`ok` line, and every `e9-entry` line) equal
@@ -160,13 +176,9 @@ e9rc=0
 hang $t "$front_bin" "e9=$ct/e9-crates.txt" "$shp/mir-server-bin.json" "$r" $(for c in $(printf '%s' "$shipped_crates" | tr ',' ' '); do
     printf '%s ' "$shp/mir-$c.json"; done) || e9rc=$?
 [ "$e9rc" -eq 3 ] && [ -f "$r" ] || fail "e9 real tree: ct-front exited $e9rc (3 expected: E9 does not hold on the tree yet)"
-# shortcut: crypto's `#![cfg_attr(not(verus_keep_ghost), feature(register_tool))]` (its two lex rows) is left out of the
-# pin until lane B's round-3 E9 lex rule (verus_keep_ghost key_ok, controller ruling 2026-11-30) lands; delete this filter then.
-awk '$NF != "ok" || $1 == "e9-entry"' "$r" | grep -vE '^e9-lex crates/crypto/src/lib\.rs:[0-9]+ (cfg_attr|verus_keep_ghost) Refused$' |
-    LC_ALL=C sort -u > "$CT_OUT/shipped/e9-culprits.txt"
+awk '$NF != "ok" || $1 == "e9-entry"' "$r" | LC_ALL=C sort -u > "$CT_OUT/shipped/e9-culprits.txt"
 diff -u "$ct/expected-e9.txt" "$CT_OUT/shipped/e9-culprits.txt" || fail "e9 real tree: culprit lines differ from tools/ct-driver/expected-e9.txt"
 for c in $(printf '%s' "$shipped_crates" | tr ',' ' '); do
-    [ "$c" != crypto ] || continue # shortcut: the same pending crate-root lex rows fail every crypto def; drop this then
     if [ "$c" = server ]; then # the unverified shell: none of its own defs is in verus! yet (cutover); E9 must still cover it
         grep_hits '^e9 .*server::' "$r" > /dev/null && grep_hits '^e9-entry server::main ' "$r" > /dev/null \
             || fail "e9 real tree: no server line or no e9-entry line for server::main"

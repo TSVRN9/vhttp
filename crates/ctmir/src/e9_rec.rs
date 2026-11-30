@@ -50,17 +50,20 @@ pub struct CfgRec { pub kind: Vec<u8>, pub pred: Option<Vec<u8>>, pub expn: Opti
 /// `verus_keep_ghost`/`verus_verify`, at `file`/`off`; the next token's text (`next`, not whitespace or a comment); the
 /// inner text of the delimited group that starts there or after a `!` there (`group`).
 #[derive(Debug, PartialEq, Eq)]
-pub struct LexRow { pub file: Vec<u8>, pub off: usize, pub ident: Vec<u8>, pub next: Vec<u8>, pub group: Option<Vec<u8>> }
+pub struct LexRow { pub file: Vec<u8>, pub off: usize, pub ident: Vec<u8>, pub next: Vec<u8>, pub group: Option<Vec<u8>>, pub mac: Option<Vec<u8>> }
 
 /// A local expansion (rustc's hygiene table, every one): its `ExpnKind` (Debug), its macro def's path and crate (`None`
 /// without a macro def), its parent's index and its call site.
 #[derive(Debug, PartialEq, Eq)]
-pub struct ExpnRow { pub id: usize, pub kind: Vec<u8>, pub mac: Option<Vec<u8>>, pub krate: Option<Vec<u8>>, pub parent: Option<usize>, pub site: Option<Site> }
+pub struct ExpnRow {
+    pub id: usize, pub kind: Vec<u8>, pub mac: Option<Vec<u8>>, pub krate: Option<Vec<u8>>, pub mhash: Option<Vec<u8>>, pub parent: Option<usize>,
+    pub site: Option<Site>,
+}
 
 /// A macro def of another crate that some local expansion used: how metadata loads it (`MacroDef` or `ProcMacro`),
 /// whether it is `#[rustc_builtin_macro]`, and a `MacroDef`'s body text (lexed into `lex` as `macro <krate> <path>`).
 #[derive(Debug, PartialEq, Eq)]
-pub struct MacroRow { pub krate: Vec<u8>, pub path: Vec<u8>, pub loaded: Vec<u8>, pub builtin: bool, pub body: Option<Vec<u8>> }
+pub struct MacroRow { pub hash: Vec<u8>, pub krate: Vec<u8>, pub path: Vec<u8>, pub loaded: Vec<u8>, pub builtin: bool, pub body: Option<Vec<u8>> }
 
 /// A crate of the compilation: its name and its root source file's name.
 #[derive(Debug, PartialEq, Eq)]
@@ -103,6 +106,7 @@ pub struct E9Rec {
     pub crates: Vec<CrateRow>,
     pub expns: Vec<ExpnRow>,
     pub macros: Vec<MacroRow>,
+    pub args: Vec<Vec<u8>>,
 }
 
 // ------------------------------------------------------------------ the decode spec
@@ -163,12 +167,13 @@ pub open spec fn decode_cfg(j: Json, x: CfgRec) -> bool {
 }
 
 pub open spec fn decode_lex_row(j: Json, x: LexRow) -> bool {
-    obj(j, 5)
+    obj(j, 6)
     && key(j, 0) == b"file"@ && decode_str(fld(j, 0), x.file)
     && key(j, 1) == b"off"@ && decode_usize(fld(j, 1), x.off)
     && key(j, 2) == b"ident"@ && decode_str(fld(j, 2), x.ident)
     && key(j, 3) == b"next"@ && decode_str(fld(j, 3), x.next)
     && key(j, 4) == b"group"@ && decode_opt_str(fld(j, 4), x.group)
+    && key(j, 5) == b"mac"@ && decode_opt_str(fld(j, 5), x.mac)
 }
 
 pub open spec fn decode_crate_row(j: Json, x: CrateRow) -> bool {
@@ -176,22 +181,24 @@ pub open spec fn decode_crate_row(j: Json, x: CrateRow) -> bool {
 }
 
 pub open spec fn decode_expn_row(j: Json, x: ExpnRow) -> bool {
-    obj(j, 6)
+    obj(j, 7)
     && key(j, 0) == b"id"@ && decode_usize(fld(j, 0), x.id)
     && key(j, 1) == b"kind"@ && decode_str(fld(j, 1), x.kind)
     && key(j, 2) == b"mac"@ && decode_opt_str(fld(j, 2), x.mac)
     && key(j, 3) == b"krate"@ && decode_opt_str(fld(j, 3), x.krate)
-    && key(j, 4) == b"parent"@ && decode_opt_usize(fld(j, 4), x.parent)
-    && key(j, 5) == b"site"@ && decode_opt_site(fld(j, 5), x.site)
+    && key(j, 4) == b"mhash"@ && decode_opt_str(fld(j, 4), x.mhash)
+    && key(j, 5) == b"parent"@ && decode_opt_usize(fld(j, 5), x.parent)
+    && key(j, 6) == b"site"@ && decode_opt_site(fld(j, 6), x.site)
 }
 
 pub open spec fn decode_macro_row(j: Json, x: MacroRow) -> bool {
-    obj(j, 5)
-    && key(j, 0) == b"krate"@ && decode_str(fld(j, 0), x.krate)
-    && key(j, 1) == b"path"@ && decode_str(fld(j, 1), x.path)
-    && key(j, 2) == b"loaded"@ && decode_str(fld(j, 2), x.loaded)
-    && key(j, 3) == b"builtin"@ && decode_bool(fld(j, 3), x.builtin)
-    && key(j, 4) == b"body"@ && decode_opt_str(fld(j, 4), x.body)
+    obj(j, 6)
+    && key(j, 0) == b"hash"@ && decode_str(fld(j, 0), x.hash)
+    && key(j, 1) == b"krate"@ && decode_str(fld(j, 1), x.krate)
+    && key(j, 2) == b"path"@ && decode_str(fld(j, 2), x.path)
+    && key(j, 3) == b"loaded"@ && decode_str(fld(j, 3), x.loaded)
+    && key(j, 4) == b"builtin"@ && decode_bool(fld(j, 4), x.builtin)
+    && key(j, 5) == b"body"@ && decode_opt_str(fld(j, 5), x.body)
 }
 
 pub open spec fn decode_expn_rows(j: Json, xs: Seq<ExpnRow>) -> bool { decode_list(j, xs, |j: Json, x: ExpnRow| decode_expn_row(j, x)) }
@@ -242,7 +249,7 @@ pub open spec fn decode_asm_rows(j: Json, xs: Seq<AsmRow>) -> bool { decode_list
 
 /// The `e9` object.
 pub open spec fn decode_e9_obj(j: Json, x: E9Rec) -> bool {
-    obj(j, 10)
+    obj(j, 11)
     && key(j, 0) == b"share_generics"@ && decode_bool(fld(j, 0), x.share_generics)
     && key(j, 1) == b"mono"@ && decode_monos(fld(j, 1), x.mono@)
     && key(j, 2) == b"statics"@ && decode_static_rows(fld(j, 2), x.statics@)
@@ -253,6 +260,7 @@ pub open spec fn decode_e9_obj(j: Json, x: E9Rec) -> bool {
     && key(j, 7) == b"crates"@ && decode_crate_rows(fld(j, 7), x.crates@)
     && key(j, 8) == b"expns"@ && decode_expn_rows(fld(j, 8), x.expns@)
     && key(j, 9) == b"macros"@ && decode_macro_rows(fld(j, 9), x.macros@)
+    && key(j, 10) == b"args"@ && decode_strs(fld(j, 10), x.args@)
 }
 
 /// E9's record of the dump object `j` (whose other tables `schema::decode_crate` reads).
@@ -341,44 +349,47 @@ fn dec_cfg(j: Json) -> (r: Option<CfgRec>)
 fn dec_lex_row(j: Json) -> (r: Option<LexRow>)
     ensures match r { Some(x) => decode_lex_row(j, x), None => forall|x: LexRow| !decode_lex_row(j, x) },
 {
-    if !(is_obj(&j, 5) && key_is(&j, 0, b"file") && key_is(&j, 1, b"off") && key_is(&j, 2, b"ident") && key_is(&j, 3, b"next")
-        && key_is(&j, 4, b"group")) { return None; }
+    if !(is_obj(&j, 6) && key_is(&j, 0, b"file") && key_is(&j, 1, b"off") && key_is(&j, 2, b"ident") && key_is(&j, 3, b"next")
+        && key_is(&j, 4, b"group") && key_is(&j, 5, b"mac")) { return None; }
     let mut f = into_members(j);
     let file = dec_str(take_fld(&mut f, 0))?;
     let off = dec_usize(take_fld(&mut f, 1))?;
     let ident = dec_str(take_fld(&mut f, 2))?;
     let next = dec_str(take_fld(&mut f, 3))?;
     let group = dec_opt_str(take_fld(&mut f, 4))?;
-    Some(LexRow { file, off, ident, next, group })
+    let mac = dec_opt_str(take_fld(&mut f, 5))?;
+    Some(LexRow { file, off, ident, next, group, mac })
 }
 
 fn dec_expn_row(j: Json) -> (r: Option<ExpnRow>)
     ensures match r { Some(x) => decode_expn_row(j, x), None => forall|x: ExpnRow| !decode_expn_row(j, x) },
 {
-    if !(is_obj(&j, 6) && key_is(&j, 0, b"id") && key_is(&j, 1, b"kind") && key_is(&j, 2, b"mac") && key_is(&j, 3, b"krate")
-        && key_is(&j, 4, b"parent") && key_is(&j, 5, b"site")) { return None; }
+    if !(is_obj(&j, 7) && key_is(&j, 0, b"id") && key_is(&j, 1, b"kind") && key_is(&j, 2, b"mac") && key_is(&j, 3, b"krate")
+        && key_is(&j, 4, b"mhash") && key_is(&j, 5, b"parent") && key_is(&j, 6, b"site")) { return None; }
     let mut f = into_members(j);
     let id = dec_usize(take_fld(&mut f, 0))?;
     let kind = dec_str(take_fld(&mut f, 1))?;
     let mac = dec_opt_str(take_fld(&mut f, 2))?;
     let krate = dec_opt_str(take_fld(&mut f, 3))?;
-    let parent = dec_opt_usize(take_fld(&mut f, 4))?;
-    let site = dec_opt_site(take_fld(&mut f, 5))?;
-    Some(ExpnRow { id, kind, mac, krate, parent, site })
+    let mhash = dec_opt_str(take_fld(&mut f, 4))?;
+    let parent = dec_opt_usize(take_fld(&mut f, 5))?;
+    let site = dec_opt_site(take_fld(&mut f, 6))?;
+    Some(ExpnRow { id, kind, mac, krate, mhash, parent, site })
 }
 
 fn dec_macro_row(j: Json) -> (r: Option<MacroRow>)
     ensures match r { Some(x) => decode_macro_row(j, x), None => forall|x: MacroRow| !decode_macro_row(j, x) },
 {
-    if !(is_obj(&j, 5) && key_is(&j, 0, b"krate") && key_is(&j, 1, b"path") && key_is(&j, 2, b"loaded") && key_is(&j, 3, b"builtin")
-        && key_is(&j, 4, b"body")) { return None; }
+    if !(is_obj(&j, 6) && key_is(&j, 0, b"hash") && key_is(&j, 1, b"krate") && key_is(&j, 2, b"path") && key_is(&j, 3, b"loaded")
+        && key_is(&j, 4, b"builtin") && key_is(&j, 5, b"body")) { return None; }
     let mut f = into_members(j);
-    let krate = dec_str(take_fld(&mut f, 0))?;
-    let path = dec_str(take_fld(&mut f, 1))?;
-    let loaded = dec_str(take_fld(&mut f, 2))?;
-    let builtin = dec_bool(take_fld(&mut f, 3))?;
-    let body = dec_opt_str(take_fld(&mut f, 4))?;
-    Some(MacroRow { krate, path, loaded, builtin, body })
+    let hash = dec_str(take_fld(&mut f, 0))?;
+    let krate = dec_str(take_fld(&mut f, 1))?;
+    let path = dec_str(take_fld(&mut f, 2))?;
+    let loaded = dec_str(take_fld(&mut f, 3))?;
+    let builtin = dec_bool(take_fld(&mut f, 4))?;
+    let body = dec_opt_str(take_fld(&mut f, 5))?;
+    Some(MacroRow { hash, krate, path, loaded, builtin, body })
 }
 
 fn dec_crate_row(j: Json) -> (r: Option<CrateRow>)
@@ -507,9 +518,9 @@ pub fn dec_e9(Ghost(j): Ghost<Json>, o: Json) -> (r: Option<E9Rec>)
     requires obj(j, 12), key(j, 11) == b"e9"@, o == fld(j, 11),
     ensures match r { Some(x) => decode_e9(j, x), None => forall|x: E9Rec| !decode_e9(j, x) },
 {
-    if !(is_obj(&o, 10) && key_is(&o, 0, b"share_generics") && key_is(&o, 1, b"mono") && key_is(&o, 2, b"statics")
+    if !(is_obj(&o, 11) && key_is(&o, 0, b"share_generics") && key_is(&o, 1, b"mono") && key_is(&o, 2, b"statics")
         && key_is(&o, 3, b"asm") && key_is(&o, 4, b"reifies") && key_is(&o, 5, b"marks") && key_is(&o, 6, b"lex")
-        && key_is(&o, 7, b"crates") && key_is(&o, 8, b"expns") && key_is(&o, 9, b"macros")) { return None; }
+        && key_is(&o, 7, b"crates") && key_is(&o, 8, b"expns") && key_is(&o, 9, b"macros") && key_is(&o, 10, b"args")) { return None; }
     let mut f = into_members(o);
     let share_generics = match dec_bool(take_fld(&mut f, 0)) { Some(v) => v, None => { return None; } };
     let mono = match dec_monos(take_fld(&mut f, 1)) { Some(v) => v, None => { return None; } };
@@ -521,7 +532,8 @@ pub fn dec_e9(Ghost(j): Ghost<Json>, o: Json) -> (r: Option<E9Rec>)
     let crates = match dec_crate_rows(take_fld(&mut f, 7)) { Some(v) => v, None => { return None; } };
     let expns = match dec_expn_rows(take_fld(&mut f, 8)) { Some(v) => v, None => { return None; } };
     let macros = match dec_macro_rows(take_fld(&mut f, 9)) { Some(v) => v, None => { return None; } };
-    Some(E9Rec { share_generics, mono, statics, asm, reifies, marks, lex, crates, expns, macros })
+    let args = match crate::schema::dec_strs(take_fld(&mut f, 10)) { Some(v) => v, None => { return None; } };
+    Some(E9Rec { share_generics, mono, statics, asm, reifies, marks, lex, crates, expns, macros, args })
 }
 
 } // verus!
