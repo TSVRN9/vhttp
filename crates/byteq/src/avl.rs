@@ -1447,8 +1447,12 @@ pub fn join2<V>(a: Tree<V>, b: Tree<V>) -> (r: (Tree<V>, Ghost<nat>))
     (c, Ghost(work))
 }
 
-/// `drain` into an exact buffer: `out` has room for every entry, each a slot write (D2).
-pub fn drain_cap<V>(t: Tree<V>, out: &mut crate::capvec::CapVec<(u64, V)>) -> (r: Ghost<nat>) where (u64, V): crate::capvec::Elem
+/// `drain` into an exact buffer: `out` has room for every entry, each a slot write (D2). The values are `CapVec`s (the
+/// one `(u64, V)` slot type, quic frags' chunks), so the signature needs no `where` clause.
+pub fn drain_cap<T: crate::capvec::Elem>(
+    t: Tree<crate::capvec::CapVec<T>>,
+    out: &mut crate::capvec::CapVec<(u64, crate::capvec::CapVec<T>)>,
+) -> (r: Ghost<nat>)
     requires
         old(out).wf(),
         old(out)@.len() + seq(t).len() <= old(out).cap(),

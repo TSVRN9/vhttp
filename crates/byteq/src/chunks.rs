@@ -117,7 +117,7 @@ impl<T: Elem> Chunks<T> {
             if self.len == 0 {
                 self.outer = CapVec::new(MAX_CHUNKS);
                 proof {
-                    work = (work + 1 + MAX_CHUNKS) as nat;
+                    work = work + (1 + MAX_CHUNKS) as nat;
                 }
             }
             let mut c = CapVec::new(CHUNK);
@@ -125,7 +125,7 @@ impl<T: Elem> Chunks<T> {
             self.outer.push(c);
             self.len = self.len + 1;
             proof {
-                work = (work + 3 + CHUNK) as nat;
+                work = work + (3 + CHUNK) as nat;
                 assert(self.outer@.len() == o.len() + 1);
                 assert forall|j: int| 0 <= j < self.outer@.len() implies #[trigger] self.chunk_ok(j) by {
                     if j < o.len() {
@@ -269,14 +269,14 @@ impl<T: Elem> Chunks<T> {
         if c.len() == 0 {
             proof {
                 // `c`'s free when this returns, and its slots
-                work = (work + 1 + CHUNK) as nat;
+                work = work + (1 + CHUNK) as nat;
             }
             if self.len == 0 {
                 assert(self.outer@.len() == 0);
                 self.outer = CapVec::new(0);
                 proof {
                     // the old `outer`'s free and its slots
-                    work = (work + 1 + MAX_CHUNKS) as nat;
+                    work = work + (1 + MAX_CHUNKS) as nat;
                 }
             }
         } else {

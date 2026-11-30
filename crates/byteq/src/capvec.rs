@@ -2,8 +2,8 @@
 //! and the count `len` of its filled prefix. A push is a slot write plus the counter, so no `Vec::push` is reachable
 //! and nothing relies on std's "a push below capacity never reallocates". `Elem` picks the slot type: a `Plain` type
 //! (u8, bool, u64; h3's `FieldLine`) is its own slot, so `CapVec<u8>`'s bytes are a `Vec<u8>` and `as_slice`/`into_vec` copy nothing;
-//! any other type opts in with `SlotType` and sits in a `Slot<T>`. Making or dropping a slot-type `CapVec` visits every
-//! slot: O(cap).
+//! any other type opts in with `SlotType` and sits in a `Slot<T>`. Making any `CapVec` writes every slot (a `Plain` one
+//! zero-fills: cost `cap`, ruling R8, charged at the callers) and dropping a slot-type one visits every slot: O(cap).
 use crate::budget::{tick, Budget};
 use vstd::prelude::*;
 
@@ -317,7 +317,7 @@ impl<T: Elem> CapVec<T> {
     {
     }
 
-    /// A buffer of `c` vacant slots: `vec![blank; c]` (one allocation; a slot type writes all `c` slots).
+    /// A buffer of `c` vacant slots: `vec![blank; c]` (one allocation and `c` slot writes: cost `c + 1`, ruling R8).
     pub fn new(c: usize) -> (r: CapVec<T>)
         ensures
             r.wf(),
