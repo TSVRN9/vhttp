@@ -10,6 +10,8 @@ use crate::e9_view::*;
 #[allow(unused_imports)]
 use crate::mir::*;
 #[cfg(verus_keep_ghost)]
+use crate::e9_lex::*;
+#[cfg(verus_keep_ghost)]
 use crate::rel::trim_spec;
 #[cfg(verus_keep_ghost)]
 use crate::sem::{callee_of, find, find_from, inst_idx, place_ty, proj_ty, rigid, tys_along, ty_kind};
@@ -185,7 +187,10 @@ proof fn lemma_expns_at(es1: Seq<Expn>, es2: Seq<Expn>)
 
 pub proof fn lemma_in_verus(r1: Mark, r2: Mark)
     requires mark_v(r1) == mark_v(r2),
-    ensures in_verus(r1) == in_verus(r2), has_mode(r1) == has_mode(r2), cfgs_ok(r1) == cfgs_ok(r2),
+    ensures in_verus(r1) == in_verus(r2), has_mode(r1) == has_mode(r2), derived(r1) == derived(r2), r1.self_adt == r2.self_adt,
+        adt_in_verus(r1) == adt_in_verus(r2),
+        r1.cfgs is Some == r2.cfgs is Some,
+        (r1.cfgs is Some ==> r1.cfgs->Some_0@.map_values(|c: CfgRec| cfg_v(c)) == r2.cfgs->Some_0@.map_values(|c: CfgRec| cfg_v(c))),
         r1.kind@ == r2.kind@, r1.path@ == r2.path@, r1.def == r2.def, r1.parent == r2.parent, r1.hash@ == r2.hash@,
         r1.attrs is Some == r2.attrs is Some, r1.expn is Some == r2.expn is Some,
         (r1.attrs is Some ==> r1.attrs->Some_0@.map_values(|a: Vec<u8>| a@) == r2.attrs->Some_0@.map_values(|a: Vec<u8>| a@)),
@@ -201,6 +206,9 @@ pub proof fn lemma_in_verus(r1: Mark, r2: Mark)
             if let Some(b) = mac_at(u, a + 1) {
                 crate::e9_check::lemma_mac_at(u, a + 1);
                 assert(expn_v(u[b as int]) == expn_v(v[b as int]));
+                assert(verus_after(u, a + 1) == verus_after(v, a + 1)) by {
+                    assert forall|y: int| #![trigger u[y]] #![trigger v[y]] a + 1 <= y < b implies link_ok(u[y]) == link_ok(v[y]) by { assert(expn_v(u[y]) == expn_v(v[y])); }
+                }
                 lemma_mac_at(u, v, b + 1);
                 if let Some(c) = mac_at(u, b + 1) {
                     crate::e9_check::lemma_mac_at(u, b + 1);
@@ -218,18 +226,44 @@ pub proof fn lemma_in_verus(r1: Mark, r2: Mark)
         if has_mode(r1) { let q = choose|q: int| 0 <= q < u.len() && ghost_mode(trim_spec((#[trigger] u[q])@)); assert(ghost_mode(trim_spec(v[q]@))); }
         if has_mode(r2) { let q = choose|q: int| 0 <= q < v.len() && ghost_mode(trim_spec((#[trigger] v[q])@)); assert(ghost_mode(trim_spec(u[q]@))); }
     }
-    if r1.cfgs is Some {
-        let (u, v) = (r1.cfgs->Some_0@, r2.cfgs->Some_0@);
+}
+
+/// The source lex agrees: `lex_ok`, and `lexed_at` at equal sites.
+pub proof fn lemma_lex(e1: E9Rec, e2: E9Rec)
+    requires e9_v(e1) == e9_v(e2),
+    ensures lex_ok(e1) == lex_ok(e2),
+        forall|s1: Site, s2: Site| #![trigger lexed_at(e1, s1), lexed_at(e2, s2)] s1.file@ == s2.file@ && s1.off == s2.off
+            ==> lexed_at(e1, s1) == lexed_at(e2, s2),
+{
+    lemma_map2(e1.lex@, e2.lex@, |l: LexRow| lex_v(l));
+    assert forall|i: int| #![trigger e1.lex@[i]] #![trigger e2.lex@[i]] 0 <= i < e1.lex@.len() implies
+        lex_row_ok(e1.lex@[i]) == lex_row_ok(e2.lex@[i]) by {
+        assert(lex_v(e1.lex@[i]) == lex_v(e2.lex@[i]));
+        if let (Some(g1), Some(g2)) = (e1.lex@[i].group, e2.lex@[i].group) { assert(g1@ == g2@); }
+    }
+}
+
+/// `cfgs_ok` agrees.
+pub proof fn lemma_cfgs_ok(e1: E9Rec, e2: E9Rec, r1: Mark, r2: Mark)
+    requires e9_v(e1) == e9_v(e2), mark_v(r1) == mark_v(r2),
+    ensures cfgs_ok(e1, r1) == cfgs_ok(e2, r2),
+{
+    lemma_in_verus(r1, r2);
+    lemma_lex(e1, e2);
+    if let (Some(c1), Some(c2)) = (r1.cfgs, r2.cfgs) {
+        let (u, v) = (c1@, c2@);
         lemma_map2(u, v, |c: CfgRec| cfg_v(c));
-        assert forall|q: int| #![trigger u[q]] #![trigger v[q]] 0 <= q < u.len() implies cfg_ok(u[q]) == cfg_ok(v[q]) by {
+        assert forall|q: int| #![trigger u[q]] #![trigger v[q]] 0 <= q < u.len() implies cfg_ok(e1, u[q]) == cfg_ok(e2, v[q]) by {
             assert(cfg_v(u[q]) == cfg_v(v[q]));
+            if let (Some(p1), Some(p2)) = (u[q].pred, v[q].pred) { assert(p1@ == p2@); }
+            if let (Some(s1), Some(s2)) = (u[q].site, v[q].site) { assert(lexed_at(e1, s1) == lexed_at(e2, s2)); }
         }
     }
 }
 
-proof fn lemma_attrs_ok(a1: Seq<Vec<u8>>, a2: Seq<Vec<u8>>, path: Seq<u8>)
+proof fn lemma_attrs_ok(a1: Seq<Vec<u8>>, a2: Seq<Vec<u8>>, path: Seq<u8>, ghost: bool)
     requires a1.map_values(|a: Vec<u8>| a@) == a2.map_values(|a: Vec<u8>| a@),
-    ensures attrs_ok(a1, path) == attrs_ok(a2, path),
+    ensures attrs_ok(a1, path, ghost) == attrs_ok(a2, path, ghost),
 {
     lemma_map2(a1, a2, |a: Vec<u8>| a@);
     assert forall|q: int| #![trigger a1[q]] #![trigger a2[q]] 0 <= q < a1.len() implies a1[q]@ == a2[q]@ by {}
@@ -245,7 +279,8 @@ pub proof fn lemma_chain_ok(e1: E9Rec, e2: E9Rec, d: DefId, fuel: nat)
         if let Some(r1) = mark_at(e1, d) {
             let r2 = mark_at(e2, d)->Some_0;
             lemma_in_verus(r1, r2);
-            if r1.attrs is Some { lemma_attrs_ok(r1.attrs->Some_0@, r2.attrs->Some_0@, r1.path@); }
+            lemma_cfgs_ok(e1, e2, r1, r2);
+            if r1.attrs is Some { lemma_attrs_ok(r1.attrs->Some_0@, r2.attrs->Some_0@, r1.path@, has_mode(r1)); }
             if let Some(p) = r1.parent { lemma_chain_ok(e1, e2, p, (fuel - 1) as nat); }
         }
     }
@@ -268,6 +303,31 @@ pub proof fn lemma_marked(ds1: Seq<Dump9>, ds2: Seq<Dump9>, x: nat, j: nat)
         assert(e9_v(ds1[y as int].e) == e9_v(ds2[y as int].e));
         lemma_chain_ok(ds1[y as int].e, ds2[y as int].e, r1.def, ds1[y as int].e.marks@.len() + 1);
         assert(ds1[y as int].e.marks@.len() == e9_v(ds2[y as int].e).marks.len());
+        lemma_lex(ds1[y as int].e, ds2[y as int].e);
+        lemma_self_ok(ds1[y as int].e, ds2[y as int].e, r1, r2);
+    }
+}
+
+pub proof fn lemma_self_ok(e1: E9Rec, e2: E9Rec, r1: Mark, r2: Mark)
+    requires e9_v(e1) == e9_v(e2), mark_v(r1) == mark_v(r2),
+    ensures self_ok(e1, r1) == self_ok(e2, r2),
+{
+    lemma_in_verus(r1, r2);
+    lemma_map2(e1.marks@, e2.marks@, |r: Mark| mark_v(r));
+    if let Some(p) = r1.parent {
+        lemma_mark_at(e1, e2, p);
+        if let Some(i1) = mark_at(e1, p) {
+            let i2 = mark_at(e2, p)->Some_0;
+            lemma_in_verus(i1, i2);
+            if let Some(a) = i1.self_adt {
+                lemma_mark_at(e1, e2, a);
+                if let Some(a1) = mark_at(e1, a) {
+                    lemma_in_verus(a1, mark_at(e2, a)->Some_0);
+                    assert(adt_in_verus(a1) == adt_in_verus(mark_at(e2, a)->Some_0));
+                    lemma_chain_ok(e1, e2, a, e1.marks@.len() + 1);
+                }
+            }
+        }
     }
 }
 

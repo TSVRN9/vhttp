@@ -109,7 +109,7 @@ fn body(blocks: Vec<BasicBlock>, locals: Vec<LocalDecl>, arg_count: usize) -> (b
 fn inst(id: InstanceDef, b: Body) -> (x: Inst)
     ensures x.id == id, x.kind is Item, x.body matches Some(y) && y == b, x.key@.len() == 0,
 {
-    Inst { id, def: id, name: Vec::new(), key: Vec::new(), krate: Vec::new(), kind: InstanceKind::Item, body: Some(b), fn_sig: None }
+    Inst { id, def: id, name: Vec::new(), key: Vec::new(), krate: Vec::new(), path: Vec::new(), kind: InstanceKind::Item, body: Some(b), fn_sig: None }
 }
 
 fn krate(insts: Vec<Inst>, calls: Vec<Call>, drops: Vec<DropRow>, tys: Vec<TyRow>, adts: Vec<Adt>, layouts: Vec<LayoutRow>) -> (m: MirCrate)
@@ -1690,7 +1690,7 @@ fn call_to(fn_ty: Ty, args: Vec<Operand>, dest: Place, target: usize) -> (t: Ter
 }
 
 fn bare_inst(id: InstanceDef, key: Vec<u8>) -> (x: Inst) ensures x.id == id, x.key@ == key@ {
-    Inst { id, def: id, name: Vec::new(), key, krate: Vec::new(), kind: InstanceKind::Item, body: None, fn_sig: None }
+    Inst { id, def: id, name: Vec::new(), key, krate: Vec::new(), path: Vec::new(), kind: InstanceKind::Item, body: None, fn_sig: None }
 }
 
 pub fn order_crate() -> (m: MirCrate) ensures order_ok(m) {

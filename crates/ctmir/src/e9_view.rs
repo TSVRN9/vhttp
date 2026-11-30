@@ -165,11 +165,17 @@ pub open spec fn crate_v(m: MirCrate) -> CrateV {
 
 pub struct ExpnV { pub kind: Seq<u8>, pub mac: Option<Seq<u8>>, pub krate: Option<Seq<u8>> }
 
-pub struct CfgV { pub kind: Seq<u8>, pub pred: Option<Seq<u8>>, pub expn: Option<Seq<ExpnV>> }
+pub struct SiteV { pub file: Seq<u8>, pub off: usize }
+
+pub struct CfgV { pub kind: Seq<u8>, pub pred: Option<Seq<u8>>, pub expn: Option<Seq<ExpnV>>, pub site: Option<SiteV> }
+
+pub struct LexV { pub file: Seq<u8>, pub off: usize, pub ident: Seq<u8>, pub next: Seq<u8>, pub group: Option<Seq<u8>> }
+
+pub struct CrateRowV { pub name: Seq<u8>, pub src: Seq<u8> }
 
 pub struct MarkV {
     pub def: DefId, pub hash: Seq<u8>, pub path: Seq<u8>, pub parent: Option<DefId>, pub kind: Seq<u8>,
-    pub expn: Option<Seq<ExpnV>>, pub attrs: Option<Seq<Seq<u8>>>, pub cfgs: Option<Seq<CfgV>>,
+    pub expn: Option<Seq<ExpnV>>, pub attrs: Option<Seq<Seq<u8>>>, pub cfgs: Option<Seq<CfgV>>, pub self_adt: Option<DefId>,
 }
 
 pub struct MonoV {
@@ -183,7 +189,7 @@ pub struct AsmV { pub def: DefId, pub path: Seq<u8> }
 
 pub struct E9V {
     pub share_generics: bool, pub mono: Seq<MonoV>, pub statics: Seq<StaticV>, pub asm: Seq<AsmV>, pub reifies: Seq<ReifyRow>,
-    pub marks: Seq<MarkV>,
+    pub marks: Seq<MarkV>, pub lex: Seq<LexV>, pub crates: Seq<CrateRowV>,
 }
 
 /// One dump of an E9 run, as E9 reads it.
@@ -197,13 +203,20 @@ pub open spec fn expns_v(x: Option<Vec<Expn>>) -> Option<Seq<ExpnV>> {
     match x { Some(v) => Some(v@.map_values(|e: Expn| expn_v(e))), None => None }
 }
 
-pub open spec fn cfg_v(c: CfgRec) -> CfgV { CfgV { kind: c.kind@, pred: ostr(c.pred), expn: expns_v(c.expn) } }
+pub open spec fn site_v(s: Option<Site>) -> Option<SiteV> { match s { Some(x) => Some(SiteV { file: x.file@, off: x.off }), None => None } }
+
+pub open spec fn cfg_v(c: CfgRec) -> CfgV { CfgV { kind: c.kind@, pred: ostr(c.pred), expn: expns_v(c.expn), site: site_v(c.site) } }
+
+pub open spec fn lex_v(l: LexRow) -> LexV { LexV { file: l.file@, off: l.off, ident: l.ident@, next: l.next@, group: ostr(l.group) } }
+
+pub open spec fn crate_row_v(c: CrateRow) -> CrateRowV { CrateRowV { name: c.name@, src: c.src@ } }
 
 pub open spec fn mark_v(r: Mark) -> MarkV {
     MarkV {
         def: r.def, hash: r.hash@, path: r.path@, parent: r.parent, kind: r.kind@, expn: expns_v(r.expn),
         attrs: match r.attrs { Some(v) => Some(v@.map_values(|a: Vec<u8>| a@)), None => None },
         cfgs: match r.cfgs { Some(v) => Some(v@.map_values(|c: CfgRec| cfg_v(c))), None => None },
+        self_adt: r.self_adt,
     }
 }
 
@@ -225,6 +238,8 @@ pub open spec fn e9_v(e: E9Rec) -> E9V {
         asm: e.asm@.map_values(|r: AsmRow| asm_v(r)),
         reifies: e.reifies@,
         marks: e.marks@.map_values(|r: Mark| mark_v(r)),
+        lex: e.lex@.map_values(|l: LexRow| lex_v(l)),
+        crates: e.crates@.map_values(|c: CrateRow| crate_row_v(c)),
     }
 }
 
@@ -515,10 +530,10 @@ proof fn lemma_inst(a: Json, b: Json, x: Inst, y: Inst)
     ensures inst_v(x) == inst_v(y),
 {
     lemma_obj(a, b);
-    lemma_enum(fld(a, 5), fld(b, 5));
-    if x.body is Some && y.body is Some { lemma_body(fld(a, 6), fld(b, 6), x.body->Some_0, y.body->Some_0); }
+    lemma_enum(fld(a, 6), fld(b, 6));
+    if x.body is Some && y.body is Some { lemma_body(fld(a, 7), fld(b, 7), x.body->Some_0, y.body->Some_0); }
     if x.fn_sig is Some && y.fn_sig is Some {
-        let (sa, sb) = (fld(a, 7), fld(b, 7));
+        let (sa, sb) = (fld(a, 8), fld(b, 8));
         lemma_obj(sa, sb);
         lemma_usizes(fld(sa, 0), fld(sb, 0), x.fn_sig->Some_0.inputs_and_output@, y.fn_sig->Some_0.inputs_and_output@);
     }
@@ -583,6 +598,7 @@ proof fn lemma_mark(a: Json, b: Json, x: Mark, y: Mark)
     ensures mark_v(x) == mark_v(y),
 {
     lemma_obj(a, b);
+    lemma_opt_usize(fld(a, 8), fld(b, 8), x.self_adt, y.self_adt);
     lemma_expns(fld(a, 5), fld(b, 5), x.expn, y.expn);
     if x.attrs is Some && y.attrs is Some {
         let (u, v, pa, pb) = (x.attrs->Some_0@, y.attrs->Some_0@, fld(a, 6), fld(b, 6));
@@ -599,6 +615,7 @@ proof fn lemma_mark(a: Json, b: Json, x: Mark, y: Mark)
             lemma_obj(ea, eb);
             lemma_ostr(fld(ea, 1), fld(eb, 1), u[i].pred, v[i].pred);
             lemma_expns(fld(ea, 2), fld(eb, 2), u[i].expn, v[i].expn);
+            if let (Some(s1), Some(s2)) = (u[i].site, v[i].site) { lemma_obj(fld(ea, 3), fld(eb, 3)); }
         }
         assert(u.map_values(|c: CfgRec| cfg_v(c)) =~= v.map_values(|c: CfgRec| cfg_v(c)));
     }
@@ -660,6 +677,23 @@ pub proof fn lemma_e9_func(a: Json, b: Json, x: E9Rec, y: E9Rec)
         lemma_mark(items(pa)[i], items(pb)[i], x.marks@[i], y.marks@[i]);
     }
     assert(x.marks@.map_values(|r: Mark| mark_v(r)) =~= y.marks@.map_values(|r: Mark| mark_v(r)));
+    let (pa, pb) = (fld(oa, 6), fld(ob, 6));
+    lemma_arr(pa, pb);
+    assert forall|i: int| 0 <= i < x.lex@.len() implies lex_v(x.lex@[i]) == lex_v(y.lex@[i]) by {
+        let (ea, eb) = (items(pa)[i], items(pb)[i]);
+        assert(decode_lex_row(ea, x.lex@[i]) && decode_lex_row(eb, y.lex@[i]));
+        lemma_obj(ea, eb);
+        lemma_ostr(fld(ea, 4), fld(eb, 4), x.lex@[i].group, y.lex@[i].group);
+    }
+    assert(x.lex@.map_values(|l: LexRow| lex_v(l)) =~= y.lex@.map_values(|l: LexRow| lex_v(l)));
+    let (pa, pb) = (fld(oa, 7), fld(ob, 7));
+    lemma_arr(pa, pb);
+    assert forall|i: int| 0 <= i < x.crates@.len() implies crate_row_v(x.crates@[i]) == crate_row_v(y.crates@[i]) by {
+        let (ea, eb) = (items(pa)[i], items(pb)[i]);
+        assert(decode_crate_row(ea, x.crates@[i]) && decode_crate_row(eb, y.crates@[i]));
+        lemma_obj(ea, eb);
+    }
+    assert(x.crates@.map_values(|c: CrateRow| crate_row_v(c)) =~= y.crates@.map_values(|c: CrateRow| crate_row_v(c)));
 }
 
 } // verus!

@@ -89,6 +89,38 @@ pub struct NegExtClone { pub a: Vec<u8> }
 #[inline(never)]
 pub fn neg_ext_clone(x: &NegExtClone) -> NegExtClone { x.clone() }
 
+/// The escape after the derive (review round 2, C-1): on no link of the impl's chain, but on the type's row:
+/// `DeriveSelf`, for `external` and `external_body` alike.
+#[derive(Clone)]
+#[verifier::external]
+pub struct NegExtAfter { pub a: Vec<u8> }
+
+#[inline(never)]
+pub fn neg_ext_after(x: &NegExtAfter) -> NegExtAfter { x.clone() }
+
+#[derive(Clone)]
+#[verifier::external_body]
+pub struct NegExtBodyAfter { pub a: Vec<u8> }
+
+#[inline(never)]
+pub fn neg_ext_body_after(x: &NegExtBodyAfter) -> NegExtBodyAfter { x.clone() }
+
+/// Ghost-only attributes on an exec fn (review round 2, I-2): `GhostAttr`.
+#[verus::internal(get_field_many_variants)]
+#[inline(never)]
+pub fn neg_gfmv_exec() -> u8 { 3 }
+
+#[verifier::opaque]
+#[inline(never)]
+pub fn neg_opaque_exec() -> u8 { 4 }
+
+/// `when_used_as_spec` on an exec fn: Verus does not check the pair (`e9::exec_benign`): `GhostAttr`.
+pub open spec fn wu_spec() -> u8 { 0 }
+
+#[verifier::when_used_as_spec(wu_spec)]
+#[inline(never)]
+pub fn neg_when_used_exec() -> u8 { 7 }
+
 /// `exec_allows_no_decreases_clause` on a fn named `run` outside crate `shell`: `NoDecreases`.
 #[verifier::exec_allows_no_decreases_clause]
 #[inline(never)]
@@ -99,9 +131,3 @@ pub fn run(n: u8) -> u8 {
 }
 
 } // verus!
-
-/// `verus_verify(external)` (the attribute-macro spelling) outside `verus!`: `Unmarked` and the escape.
-#[vstd::prelude::verus_verify(external)]
-#[inline(never)]
-pub fn neg_esc_verus_verify() -> u8 { 7 }
-

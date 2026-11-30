@@ -182,12 +182,14 @@ fn put_pre(l: &mut Vec<u8>, kind: u8)
     else if kind == 3 {
         l.push(45u8); l.push(115u8); l.push(116u8); l.push(97u8); l.push(116u8); l.push(105u8); l.push(99u8); l.push(32u8);
     }
-    else { l.push(45u8); l.push(97u8); l.push(115u8); l.push(109u8); l.push(32u8); }
+    else if kind == 4 { l.push(45u8); l.push(97u8); l.push(115u8); l.push(109u8); l.push(32u8); }
+    else { l.push(45u8); l.push(108u8); l.push(101u8); l.push(120u8); l.push(32u8); }
     proof { assert(l@ =~= o + pre_of(kind)); }
 }
 
 pub open spec fn pre_of(kind: u8) -> Seq<u8> {
-    if kind == 0 { p_e9() } else if kind == 1 { p_entry() } else if kind == 2 { p_at() } else if kind == 3 { p_static() } else { p_asm() }
+    if kind == 0 { p_e9() } else if kind == 1 { p_entry() } else if kind == 2 { p_at() } else if kind == 3 { p_static() }
+    else if kind == 4 { p_asm() } else { p_lex() }
 }
 
 /// A line that starts with `a` does not start with `b` when they differ at an index both have.
@@ -569,6 +571,28 @@ fn dump_lines(ds: &Vec<Dump9>, x: usize, out: &mut Vec<Vec<u8>>) -> (r: Result<b
         a += 1;
     }
     let all = all && e.asm.len() == 0;
+    // each lex row E9 refuses (every root reaching a def of this dump fails `marked` on it)
+    let mut q: usize = 0;
+    while q < e.lex.len()
+        invariant q <= e.lex@.len(), e == ds@[x as int].e, x < ds@.len(), lines_ok(ds@, out@),
+            all ==> (forall|z: int| 0 <= z < e.mono@.len() ==> #[trigger] row_ok(ds@, x as nat, z))
+                && (forall|z: int| 0 <= z < e.statics@.len() ==> #[trigger] e9_static(ds@, x as nat, z as nat))
+                && e.asm@.len() == 0,
+        decreases e.lex.len() - q,
+    {
+        let l = &e.lex[q];
+        if !crate::e9_lex::x_lex_row_ok(l) {
+            let mut name: Vec<u8> = Vec::new();
+            put(&mut name, l.file.as_slice());
+            name.push(58u8);
+            put(&mut name, crate::text::dec(l.off as u64).as_slice());
+            name.push(32u8);
+            put(&mut name, l.ident.as_slice());
+            if has_nl(name.as_slice()) || !why_ok(b"Refused") { return Err(cat(b"e9: a lex row's file or ident holds a newline", b"")); }
+            info_line(Ghost(ds@), out, 5, &name, b"Refused");
+        }
+        q += 1;
+    }
     let mut c: usize = 0;
     while c < n
         invariant c <= n, n == ds@[x as int].m.insts@.len(), m == ds@[x as int].m, x < ds@.len(), lines_ok(ds@, out@),
@@ -615,8 +639,9 @@ fn x_ws_ok(ds: &Vec<Dump9>, man: &[u8]) -> (r: Result<(), Vec<u8>>)
         proof { assert(views(ls@)[q as int] == ls@[q as int]@); }
         let l = &ls[q];
         let mem = crate::policy::starts_pub(l, b"member ");
-        if !(l.len() == 0 || l[0] == 35u8 || mem || crate::policy::starts_pub(l, b"external ")) {
-            return Err(cat(b"e9: a manifest line is not `member`, `external`, `#` or blank: ", l.as_slice()));
+        let dir = crate::policy::starts_pub(l, b"member-dir ") && l.len() > 0 && l[l.len() - 1] == 47u8;
+        if !(l.len() == 0 || l[0] == 35u8 || mem || crate::policy::starts_pub(l, b"external ") || dir) {
+            return Err(cat(b"e9: a manifest line is not `member`, `external`, `member-dir <dir>/`, `#` or blank: ", l.as_slice()));
         }
         if mem {
             let mut y: usize = 0;
@@ -645,8 +670,20 @@ fn x_ws_ok(ds: &Vec<Dump9>, man: &[u8]) -> (r: Result<(), Vec<u8>>)
             forall|y: int| 0 <= y < x ==> is_member(lv, (#[trigger] ds@[y]).m.crate_name@),
             forall|y: int, i: int| 0 <= y < x && 0 <= i < ds@[y].m.insts@.len() ==>
                 is_member(lv, (#[trigger] ds@[y].m.insts@[i]).krate@) || is_external(lv, ds@[y].m.insts@[i].krate@),
+            forall|y: int, i: int| 0 <= y < x && 0 <= i < ds@[y].e.crates@.len() ==> src_ok(lv, #[trigger] ds@[y].e.crates@[i]),
         decreases ds.len() - x,
     {
+        let mut c: usize = 0;
+        while c < ds[x].e.crates.len()
+            invariant x < ds@.len(), c <= ds@[x as int].e.crates@.len(), views(ls@) == lv,
+                forall|w: int| 0 <= w < c ==> src_ok(lv, #[trigger] ds@[x as int].e.crates@[w]),
+            decreases ds@[x as int].e.crates@.len() - c,
+        {
+            if !x_src_ok(&ls, &ds[x].e.crates[c]) {
+                return Err(cat(b"e9: an external crate's source is under a member-dir: ", ds[x].e.crates[c].name.as_slice()));
+            }
+            c += 1;
+        }
         if !x_listed(&ls, b"member ", &ds[x].m.crate_name) { return Err(cat(b"e9: a dump's crate is not a member: ", ds[x].m.crate_name.as_slice())); }
         let mut i: usize = 0;
         while i < ds[x].m.insts.len()
@@ -678,21 +715,51 @@ fn cat2(a: &[u8], b: &[u8]) -> (r: Vec<u8>)
 
 /// `views(ls)` holds `p + k`.
 fn x_listed(ls: &Vec<Vec<u8>>, p: &[u8], k: &Vec<u8>) -> (r: bool)
-    ensures r ==> views(ls@).contains(p@ + k@),
+    ensures r == views(ls@).contains(p@ + k@),
 {
     let t = cat2(p, k.as_slice());
     let mut q: usize = 0;
     while q < ls.len()
-        invariant q <= ls@.len(), t@ == p@ + k@,
+        invariant q <= ls@.len(), t@ == p@ + k@, forall|z: int| 0 <= z < q ==> views(ls@)[z] != p@ + k@,
         decreases ls.len() - q,
     {
+        proof { assert(views(ls@)[q as int] == ls@[q as int]@); }
         if crate::json::bytes_eq(ls[q].as_slice(), t.as_slice()) {
             proof { assert(views(ls@)[q as int] == p@ + k@); }
             return true;
         }
         q += 1;
     }
+    proof {
+        if views(ls@).contains(p@ + k@) {
+            let z = choose|z: int| 0 <= z < views(ls@).len() && views(ls@)[z] == p@ + k@;
+            assert(views(ls@).len() == ls@.len());
+        }
+    }
     false
+}
+
+/// `src_ok` for one crate row.
+fn x_src_ok(ls: &Vec<Vec<u8>>, c: &CrateRow) -> (r: bool)
+    ensures r ==> src_ok(views(ls@), *c),
+{
+    if !x_listed(ls, b"external ", &c.name) { return true; }
+    let mut q: usize = 0;
+    while q < ls.len()
+        invariant q <= ls@.len(),
+            forall|z: int| 0 <= z < q && starts(#[trigger] views(ls@)[z], b"member-dir "@) ==> !starts(c.src@, dir_of(views(ls@)[z])),
+        decreases ls.len() - q,
+    {
+        proof { assert(views(ls@)[q as int] == ls@[q as int]@); }
+        let l = &ls[q];
+        if crate::policy::starts_pub(l, b"member-dir ") {
+            let d = crate::e9_lex::x_sub_pub(l, 11, l.len());
+            if crate::policy::starts_pub(&c.src, d.as_slice()) { return false; }
+        }
+        q += 1;
+    }
+    proof { assert(views(ls@).len() == ls@.len()); }
+    true
 }
 
 /// **E9's pipeline.** The dumps' bytes (one per crate compilation of the shipped build) and the manifest's in; the

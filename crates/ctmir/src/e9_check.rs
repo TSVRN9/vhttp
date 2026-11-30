@@ -261,78 +261,48 @@ fn x_when_used(t: &Vec<u8>) -> (r: bool)
     true
 }
 
-fn x_benign(t: &Vec<u8>) -> (r: bool)
-    ensures r == benign(t@),
+fn x_exec_benign(t: &Vec<u8>) -> (r: bool)
+    ensures r == exec_benign(t@),
 {
     let s = t.as_slice();
-    bytes_eq(s, b"#[verifier::inline]") || bytes_eq(s, b"#[verifier::opaque]") || bytes_eq(s, b"#[verifier::spinoff_prover]")
-        || x_when_used(t)
+    bytes_eq(s, b"#[verifier::spinoff_prover]") || bytes_eq(s, b"#[verus::internal(verus_macro)]")
+}
+
+fn x_ghost_benign(t: &Vec<u8>) -> (r: bool)
+    ensures r == ghost_benign(t@),
+{
+    let s = t.as_slice();
+    bytes_eq(s, b"#[verifier::inline]") || bytes_eq(s, b"#[verifier::opaque]") || x_when_used(t)
         || bytes_eq(s, b"#[verus::internal(open)]") || bytes_eq(s, b"#[verus::internal(closed)]") || bytes_eq(s, b"#[verus::internal(spec)]")
         || bytes_eq(s, b"#[verus::internal(spec(checked))]") || bytes_eq(s, b"#[verus::internal(proof)]")
-        || bytes_eq(s, b"#[verus::internal(verus_macro)]") || bytes_eq(s, b"#[verus::internal(get_field_many_variants)]")
+        || bytes_eq(s, b"#[verus::internal(get_field_many_variants)]")
 }
 
-/// Why a def's attributes or a missing row fail `chain_ok`: `Escape`, `NoDecreases`, `NoMarks`.
-pub enum ChainWhy { Escape, NoDecreases, NoMarks, Cfg }
+/// Why a def's attributes or a missing row fail `chain_ok`: `Escape`, `GhostAttr` (a ghost-only attribute on a def
+/// that runs), `NoDecreases`, `NoMarks`, `Cfg`.
+pub enum ChainWhy { Escape, GhostAttr, NoDecreases, NoMarks, Cfg }
 
-fn x_has_sub(s: &Vec<u8>, t: &[u8]) -> (r: bool)
-    ensures r == has_sub(s@, t@),
+fn x_cfg_ok(e: &E9Rec, c: &CfgRec) -> (r: bool)
+    ensures r ==> cfg_ok(*e, *c),
 {
-    if t.len() > s.len() {
-        proof { assert forall|i: int| 0 <= i && i + t@.len() <= s@.len() implies #[trigger] s@.subrange(i, i + t@.len()) != t@ by {} }
-        return false;
-    }
-    let n = s.len();
-    let last = n - t.len();
-    let mut i: usize = 0;
-    loop
-        invariant i <= last, last + t@.len() == s@.len(), n == s@.len(), forall|z: int| 0 <= z < i ==> #[trigger] s@.subrange(z, z + t@.len()) != t@,
-        decreases last - i,
-    {
-        let mut q: usize = 0;
-        let mut eq = true;
-        while q < t.len()
-            invariant q <= t@.len(), i <= last, last + t@.len() == s@.len(), n == s@.len(),
-                eq == (forall|z: int| 0 <= z < q ==> s@[i + z] == t@[z]),
-            decreases t.len() - q,
-        {
-            if s[i + q] != t[q] { eq = false; }
-            q += 1;
-        }
-        if eq {
-            proof { assert(s@.subrange(i as int, i + t@.len()) =~= t@); }
-            return true;
-        }
-        proof {
-            let w = choose|z: int| 0 <= z < t@.len() && s@[i + z] != t@[z];
-            assert(s@.subrange(i as int, i + t@.len())[w] != t@[w]);
-        }
-        if i == last {
-            proof { assert forall|z: int| 0 <= z && z + t@.len() <= s@.len() implies #[trigger] s@.subrange(z, z + t@.len()) != t@ by {} }
-            return false;
-        }
-        i += 1;
-    }
+    if bytes_eq(c.kind.as_slice(), b"trace") {
+        match &c.pred { Some(p) => crate::e9_lex::x_pred_ok(p), None => false }
+    } else if bytes_eq(c.kind.as_slice(), b"macro") {
+        match &c.site { Some(s) => crate::e9_lex::x_lexed_at(e, s), None => false }
+    } else { false }
 }
 
-fn x_cfg_ok(c: &CfgRec) -> (r: bool)
-    ensures r ==> cfg_ok(*c),
-{
-    if bytes_eq(c.kind.as_slice(), b"attr_trace") { return false; }
-    match &c.pred { Some(p) => !(x_has_sub(p, b"verus_keep_ghost") || x_has_sub(p, b"verus_verify")), None => true }
-}
-
-fn x_cfgs_ok(r: &Mark) -> (b: bool)
-    ensures b ==> cfgs_ok(*r),
+fn x_cfgs_ok(e: &E9Rec, r: &Mark) -> (b: bool)
+    ensures b ==> cfgs_ok(*e, *r),
 {
     match &r.cfgs {
         Some(cs) => {
             let mut q: usize = 0;
             while q < cs.len()
-                invariant q <= cs@.len(), r.cfgs == Some(*cs), forall|z: int| 0 <= z < q ==> cfg_ok(#[trigger] cs@[z]),
+                invariant q <= cs@.len(), r.cfgs == Some(*cs), forall|z: int| 0 <= z < q ==> cfg_ok(*e, #[trigger] cs@[z]),
                 decreases cs.len() - q,
             {
-                if !x_cfg_ok(&cs[q]) { return false; }
+                if !x_cfg_ok(e, &cs[q]) { return false; }
                 q += 1;
             }
             true
@@ -342,18 +312,20 @@ fn x_cfgs_ok(r: &Mark) -> (b: bool)
 }
 
 /// `Ok` iff `attrs_ok`.
-fn x_attrs_ok(a: &Vec<Vec<u8>>, path: &Vec<u8>) -> (r: Result<(), ChainWhy>)
-    ensures r is Ok ==> attrs_ok(a@, path@),
+fn x_attrs_ok(a: &Vec<Vec<u8>>, path: &Vec<u8>, ghost: bool) -> (r: Result<(), ChainWhy>)
+    ensures r is Ok ==> attrs_ok(a@, path@, ghost),
 {
     let mut q: usize = 0;
     while q < a.len()
         invariant q <= a@.len(),
             forall|l: int| 0 <= l < q && vattr(trim_spec((#[trigger] a@[l])@)) ==>
-                benign(trim_spec(a@[l]@)) || (nodecr(trim_spec(a@[l]@)) && path@ == b"shell::run"@),
+                exec_benign(trim_spec(a@[l]@)) || (ghost && ghost_benign(trim_spec(a@[l]@)))
+                    || (nodecr(trim_spec(a@[l]@)) && path@ == b"shell::run"@),
         decreases a.len() - q,
     {
         let t = trim(&a[q]);
-        if x_vattr(&t) && !x_benign(&t) {
+        if x_vattr(&t) && !x_exec_benign(&t) && !(ghost && x_ghost_benign(&t)) {
+            if x_ghost_benign(&t) { return Err(ChainWhy::GhostAttr); }
             if !bytes_eq(t.as_slice(), b"#[verifier::exec_allows_no_decreases_clause]") { return Err(ChainWhy::Escape); }
             if !bytes_eq(path.as_slice(), b"shell::run") { return Err(ChainWhy::NoDecreases); }
         }
@@ -376,16 +348,64 @@ pub fn x_chain_ok(e: &E9Rec, d: DefId) -> (r: Result<(), ChainWhy>)
         let q = match x_mark_at(e, cur) { Some(q) => q, None => { return Err(ChainWhy::NoMarks); } };
         let r = &e.marks[q];
         match &r.attrs {
-            Some(a) => { x_attrs_ok(a, &r.path)?; },
+            Some(a) => { x_attrs_ok(a, &r.path, x_has_mode(r))?; },
             None => { return Err(ChainWhy::NoMarks); },
         }
-        if !x_cfgs_ok(r) { return Err(ChainWhy::Cfg); }
+        if !x_cfgs_ok(e, r) { return Err(ChainWhy::Cfg); }
         match r.parent {
             Some(p) => { cur = p; fuel = fuel - 1; },
             None => { return Ok(()); },
         }
     }
     Err(ChainWhy::NoMarks)
+}
+
+fn chain_why(w: ChainWhy) -> &'static [u8] {
+    match w {
+        ChainWhy::Escape => b"Escape",
+        ChainWhy::GhostAttr => b"GhostAttr",
+        ChainWhy::NoDecreases => b"NoDecreases",
+        ChainWhy::NoMarks => b"NoMarks",
+        ChainWhy::Cfg => b"Cfg",
+    }
+}
+
+/// `derived`.
+fn x_derived_in(r: &Mark) -> (b: bool)
+    ensures b == derived(*r),
+{
+    match &r.expn {
+        Some(es) => match x_mac_at(es, 0) {
+            Some(a) => { let _n = es.len(); !x_link_is(&es[a], b"Macro(Bang, \"verus\")", b"verus_builtin_macros") },
+            None => false,
+        },
+        None => false,
+    }
+}
+
+fn x_adt_in_verus(r: &Mark) -> (b: bool)
+    ensures b == adt_in_verus(*r),
+{
+    match &r.expn {
+        Some(es) => match x_mac_at(es, 0) {
+            Some(a) => { let _n = es.len(); x_link_is(&es[a], b"Macro(Bang, \"verus\")", b"verus_builtin_macros")
+                || (x_link_is(&es[a], b"Macro(Attr, \"derive\")", b"core") && x_verus_after(es, a + 1)) },
+            None => false,
+        },
+        None => false,
+    }
+}
+
+/// `Ok` iff `self_ok`.
+fn x_self_ok(e: &E9Rec, r: &Mark) -> (res: Result<(), ChainWhy>)
+    ensures res is Ok ==> self_ok(*e, *r),
+{
+    let p = match r.parent { Some(p) => p, None => { return Err(ChainWhy::NoMarks); } };
+    let iq = match x_mark_at(e, p) { Some(q) => q, None => { return Err(ChainWhy::NoMarks); } };
+    let a = match e.marks[iq].self_adt { Some(a) => a, None => { return Err(ChainWhy::NoMarks); } };
+    let aq = match x_mark_at(e, a) { Some(q) => q, None => { return Err(ChainWhy::NoMarks); } };
+    if !x_adt_in_verus(&e.marks[aq]) { return Err(ChainWhy::Escape); }
+    x_chain_ok(e, a)
 }
 
 /// Why `insts[j]` of dump `x` is not `marked`, or `None` when it is.
@@ -400,12 +420,14 @@ pub fn x_marked(ds: &Vec<Dump9>, x: usize, j: usize) -> (r: Option<&'static [u8]
             if !x_in_verus(r) { return Some(if x_derived(r) { b"Derive" } else { b"Unmarked" }); }
             if x_has_mode(r) { return Some(b"GhostMode"); }
             match x_chain_ok(&ds[y].e, r.def) {
-                Ok(()) => None,
-                Err(ChainWhy::Escape) => Some(b"Escape"),
-                Err(ChainWhy::NoDecreases) => Some(b"NoDecreases"),
-                Err(ChainWhy::NoMarks) => Some(b"NoMarks"),
-                Err(ChainWhy::Cfg) => Some(b"Cfg"),
+                Ok(()) => {},
+                Err(w) => { return Some(chain_why(w)); },
             }
+            if x_derived_in(r) {
+                match x_self_ok(&ds[y].e, r) { Ok(()) => {}, Err(ChainWhy::NoMarks) => { return Some(b"DeriveNoSelf"); }, Err(_) => { return Some(b"DeriveSelf"); } }
+            }
+            if crate::e9_lex::x_lex_bad(&ds[y].e, 0).is_some() { return Some(b"Lex"); }
+            None
         },
         None => Some(b"NoMarks"),
     }
