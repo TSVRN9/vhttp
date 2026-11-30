@@ -694,9 +694,13 @@ fn status_line(status: u16) -> (f: FieldLine)
     FieldLine { name, value }
 }
 
-/// Appends copies of `h`.
-fn copy_fields(h: &[FieldLine], out: &mut Vec<FieldLine>)
+/// Appends copies of `h` into the slots of an exact `out` (design §6.6: no `Vec::push`).
+fn copy_fields(h: &[FieldLine], out: &mut CapVec<FieldLine>)
+    requires
+        old(out).wf(),
+        old(out)@.len() + h@.len() <= old(out).cap(),
     ensures
+        final(out).wf(),
         fields_view(final(out)@) == fields_view(old(out)@) + fields_view(h@),
 {
     let ghost o0 = fields_view(out@);
@@ -704,6 +708,10 @@ fn copy_fields(h: &[FieldLine], out: &mut Vec<FieldLine>)
     while i < h.len()
         invariant
             i <= h@.len(),
+            out.wf(),
+            out.cap() == old(out).cap(),
+            out@.len() == old(out)@.len() + i,
+            old(out)@.len() + h@.len() <= old(out).cap(),
             fields_view(out@) == o0 + fields_view(h@.take(i as int)),
         decreases h@.len() - i,
     {
@@ -1090,7 +1098,14 @@ fn write_response(id: u64, r: &Response, peer: Option<u64>, out: &mut Vec<Output
     hide(rfc_frame_header);
     hide(spec_frame_bytes);
     hide(spec_varint);
-    let mut fields: Vec<FieldLine> = Vec::new();
+    // the status line and the headers, in an exact buffer (design §6.6)
+    if r.headers.len() == usize::MAX {
+        proof {
+            lemma_added_refl(out@);
+        }
+        return false;
+    }
+    let mut fields: CapVec<FieldLine> = CapVec::new(1 + r.headers.len());
     fields.push(status_line(r.status));
     proof {
         assert(fields_view(fields@) =~= seq![(lit_status(), status_digits(r.status))]);
@@ -2002,14 +2017,14 @@ fn tbl_join<V>(lo: Tree<V>, hi: Tree<V>, Ghost(k): Ghost<u64>, Ghost(r): Ghost<u
 /// proved sufficient by the entry points' ensures (5 fails `feed_req`'s).
 pub const MAX_OUTS: usize = 6;
 
-/// The answer frame for `status`, `ANSWER_421` or `ANSWER_501`, copied into an exact buffer: one allocation and its
-/// at most 10 bytes.
+/// The answer frame for `status`, `ANSWER_421` or `ANSWER_501`, copied into an exact buffer: one allocation, its at
+/// most 10 zero-filled bytes (ruling R8) and their copies.
 fn answer_frame(status: u16) -> (r: (Vec<u8>, Ghost<nat>))
     requires
         status == 501 || status == 421,
     ensures
         response_wire(r.0@, empty_response(status)),
-        r.1@ <= 11,
+        r.1@ <= 21,
 {
     if status == 421 {
         let mut d: CapVec<u8> = CapVec::new(6);
@@ -2017,14 +2032,14 @@ fn answer_frame(status: u16) -> (r: (Vec<u8>, Ghost<nat>))
         proof {
             lemma_answer_421();
         }
-        (d.into_vec(), Ghost(1 + c))
+        (d.into_vec(), Ghost(1 + 6 + c))
     } else {
         let mut d: CapVec<u8> = CapVec::new(10);
         let Ghost(c) = d.push_slice(&ANSWER_501);
         proof {
             lemma_answer_501();
         }
-        (d.into_vec(), Ghost(1 + c))
+        (d.into_vec(), Ghost(1 + 10 + c))
     }
 }
 
@@ -2106,10 +2121,10 @@ fn answer(e: &mut ReqEntry, status: u16, fin: bool, peer: Option<u64>, out: &mut
 }
 
 /// `answer`'s cost: the limit comparison, at most 2 outputs, and `answer_frame`'s buffer, one allocation and its at
-/// most 10 bytes.
+/// most 10 bytes, each zero-filled then written (ruling R8).
 #[verifier::inline]
 spec fn c_ans() -> nat {
-    14
+    24
 }
 
 /// STOP_SENDING with `code` unless `fin`.
@@ -5029,6 +5044,7 @@ impl H3Conn {
 
     /// `on_stream_data` on a peer uni stream: its entry (or a new one) is taken out, its machine fed, and the entry put
     /// back unless the stream ended.
+    #[verifier::spinoff_prover]
     fn uni_data(&mut self, id: u64, data: &[u8], fin: bool, out: &mut CapVec<Output>) -> (r: Ghost<nat>)
         requires
             old(self).wf(),
