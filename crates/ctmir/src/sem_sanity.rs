@@ -2152,24 +2152,42 @@ proof fn ext_tys(m: MirCrate)
     assert(is_u8(garg0(m, m.calls@[0].args)));
 }
 
+/// bb0's two statements pass the subset gate.
+proof fn ext_b0_stmts_ok(m: MirCrate, b: Body, a: nat, v: nat)
+    requires ext_ok(m), ext_body(b, a, v), (a == 1 && v == 2) || (a == 2 && v == 1),
+    ensures stmt_ok(m, b, b.blocks@[0].statements@[0]), stmt_ok(m, b, b.blocks@[0].statements@[1]),
+{
+    ext_tys(m);
+    let ss = b.blocks@[0].statements@;
+    assert(stmt_ok(m, b, ss[0]));
+    assert(op_ty(m, b, ss[1].kind->Assign_1->Cast_1) == Some(24usize));
+}
+
+/// bb0's call terminator passes the subset gate.
+#[verifier::spinoff_prover]
+proof fn ext_b0_term_ok(m: MirCrate, pol: CallPolicy, b: Body, a: nat, v: nat)
+    requires ext_ok(m), ext_body(b, a, v), (a == 1 && v == 2) || (a == 2 && v == 1),
+        !pol.declassify.contains(ext_key()), !pol.ghost_unit.contains(ext_key()),
+    ensures term_ok(m, pol, b, b.blocks@[0].terminator.kind),
+{
+    reveal_with_fuel(find_from, 9);
+    ext_tys(m);
+    let t = b.blocks@[0].terminator.kind;
+    assert(callee_of(m, t->Call_func) == Some((1nat, m.calls@[0].args)));
+    assert(is_leaf(m, pol, m.insts@[1].key@, m.calls@[0].args));
+    assert(ops_ok(m, b, t->Call_args@));
+}
+
 /// f's and h's blocks pass the static subset gate.
 proof fn ext_blocks_ok(m: MirCrate, pol: CallPolicy, b: Body, a: nat, v: nat)
     requires ext_ok(m), ext_body(b, a, v), (a == 1 && v == 2) || (a == 2 && v == 1),
         !pol.declassify.contains(ext_key()), !pol.ghost_unit.contains(ext_key()),
     ensures block_ok(m, pol, b, b.blocks@[0]), block_ok(m, pol, b, b.blocks@[1]),
 {
+    ext_b0_stmts_ok(m, b, a, v);
+    ext_b0_term_ok(m, pol, b, a, v);
     reveal(block_ok);
-    reveal_with_fuel(find_from, 9);
     ext_tys(m);
-    let ss = b.blocks@[0].statements@;
-    assert(stmt_ok(m, b, ss[0]));
-    assert(op_ty(m, b, ss[1].kind->Assign_1->Cast_1) == Some(24usize));
-    assert(stmt_ok(m, b, ss[1]));
-    let t = b.blocks@[0].terminator.kind;
-    assert(callee_of(m, t->Call_func) == Some((1nat, m.calls@[0].args)));
-    assert(is_leaf(m, pol, m.insts@[1].key@, m.calls@[0].args));
-    assert(ops_ok(m, b, t->Call_args@));
-    assert(term_ok(m, pol, b, t));
 }
 
 pub open spec fn ext_out(fr: Frame) -> Frame {
