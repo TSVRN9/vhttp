@@ -775,6 +775,9 @@ pub fn e9_pipeline(dumps: &Vec<Vec<u8>>, man: &[u8]) -> (r: Result<(Vec<u8>, boo
             && decode_crate(js[y], ds@[y].m) && decode_e9(js[y], ds@[y].e) by {
             assert(views(dumps@)[y] == dumps@[y]@);
         }
+        assert(decodes(views(dumps@), js, ds@));
+        assert(e9_holds(ds@, man@, out@, all));
+        crate::e9_cong_run::lemma_every_decoding(views(dumps@), js, ds@, man@, out@, all);
         assert(e9_report_sound(views(dumps@), man@, out@, all));
     }
     Ok((out, all))

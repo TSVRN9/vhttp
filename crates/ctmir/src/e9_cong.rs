@@ -1,6 +1,6 @@
 //! E9's spec is congruent on views (Task 16, FD-6; review I5): two runs whose dumps have equal views (`vds`,
-//! `e9_view`) get the same verdict from every predicate of `e9`, so the statement holds for every decoding
-//! (`lemma_e9_congruent`, used by `e9_run::e9_pipeline`).
+//! `e9_view`) get the same verdict from every predicate of `e9`; this module has the record layer, `e9_cong_mir` the
+//! MIR layer, `e9_cong_run` the run layer and `lemma_e9_congruent` (`e9_run::e9_pipeline` uses it for every decoding).
 #[allow(unused_imports)]
 use crate::e9::*;
 #[allow(unused_imports)]

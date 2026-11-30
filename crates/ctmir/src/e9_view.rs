@@ -1,8 +1,7 @@
 //! E9's view of a dump (Task 16, FD-6; review I5): exactly what E9 reads of the MIR crate and of E9's record, with
 //! every `Vec` (byte strings included) as its `Seq` and the payloads E9 never reads (spans, raw `Json`, operators)
-//! dropped. E9's spec (`e9`) is stated over these views, so two decodings with equal views get the same verdict by
-//! construction; `lemma_crate_func` and `lemma_e9_func` prove that every decoding of every JSON value that prints a
-//! dump has the same views (functional up to `jeq`, across the decoders' whole projection).
+//! dropped. `lemma_crate_func` and `lemma_e9_func` prove that any two decodings of `jeq` JSON values have the same
+//! views; `e9_cong*` prove that E9's spec gives the same verdict on equal views.
 #[allow(unused_imports)]
 use crate::e9_rec::*;
 #[allow(unused_imports)]

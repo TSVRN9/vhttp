@@ -720,18 +720,34 @@ pub open spec fn line9_ok(ds: Seq<Dump9>, l: Seq<u8>) -> bool {
         e9_entry(ds, x, i) && l == entry_line(ds[x as int].m.insts@[i as int].name@)
 }
 
-/// **The E9 report is sound.** Each dump is `print(j)` of exactly one JSON value `j` (up to views), which decodes to
-/// its MIR crate (`decode_crate`) and E9 record (`decode_e9`, functional up to views: `e9_func::lemma_decode_e9_func`);
-/// the dumps are the manifest's members' (`ws_ok`); the report is lines, each `line9_ok` over all the run's dumps; and
-/// when `all` is true E9 holds for every codegenned instance and static of every dump (`e9_complete`).
+/// Each dump is `print(js[x])`, which decodes to MIR crate `ds[x].m` (`decode_crate`) and E9 record `ds[x].e`
+/// (`decode_e9`).
+pub open spec fn decodes(dumps: Seq<Seq<u8>>, js: Seq<Json>, ds: Seq<Dump9>) -> bool {
+    js.len() == dumps.len() && ds.len() == dumps.len()
+        && forall|x: int| 0 <= x < dumps.len() ==> #[trigger] print(js[x]) == dumps[x] && decode_crate(js[x], ds[x].m) && decode_e9(js[x], ds[x].e)
+}
+
+/// What the report claims of the run's dumps `ds`: they are the manifest's members' (`ws_ok`); the report is lines,
+/// each `line9_ok` over all of them; and when `all` is true E9 holds for every codegenned instance and static of every
+/// dump (`e9_complete`).
+pub open spec fn e9_holds(ds: Seq<Dump9>, man: Seq<u8>, out: Seq<u8>, all: bool) -> bool {
+    ws_ok(ds, man) && (all ==> e9_complete(ds))
+        && exists|lines: Seq<Seq<u8>>| out == lines.flatten() && forall|k: int| 0 <= k < lines.len() ==> line9_ok(ds, #[trigger] lines[k])
+}
+
+/// **The E9 report is sound.** Each dump is `print(j)` of exactly one JSON value `j` (up to views), and a decoding of
+/// the dumps exists for which the report's claims hold (`e9_holds`); and they hold for **every** decoding of the dumps
+/// (`decodes`: every JSON value printing each dump, every MIR crate and E9 record it decodes to), since decoding is
+/// functional up to E9's views (`e9_view`) and E9's spec agrees on equal views (`e9_cong_run::lemma_e9_congruent`).
 pub open spec fn e9_report_sound(dumps: Seq<Seq<u8>>, man: Seq<u8>, out: Seq<u8>, all: bool) -> bool {
-    exists|js: Seq<Json>, ds: Seq<Dump9>, lines: Seq<Seq<u8>>|
+    &&& exists|js: Seq<Json>, ds: Seq<Dump9>, lines: Seq<Seq<u8>>|
         js.len() == dumps.len() && ds.len() == dumps.len()
         && (forall|x: int| 0 <= x < dumps.len() ==> #[trigger] print(js[x]) == dumps[x]
             && (forall|j2: Json| #[trigger] print(j2) == dumps[x] ==> jeq(j2, js[x]))
             && decode_crate(js[x], ds[x].m) && decode_e9(js[x], ds[x].e))
         && ws_ok(ds, man) && (all ==> e9_complete(ds))
         && out == lines.flatten() && forall|k: int| 0 <= k < lines.len() ==> line9_ok(ds, #[trigger] lines[k])
+    &&& forall|js: Seq<Json>, ds: Seq<Dump9>| #[trigger] decodes(dumps, js, ds) ==> e9_holds(ds, man, out, all)
 }
 
 } // verus!
