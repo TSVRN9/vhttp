@@ -97,27 +97,48 @@ pub proof fn lemma_rv_place(m: MirCrate, b: Body, fm: Frame, fc0: Frame, rv: Rva
         rv is Ref || rv is Len || rv is Discriminant || rv is CopyForDeref || rv matches Rvalue::UnaryOp(UnOp::PtrMetadata, _),
     ensures rv_sim(fm, fc0, pre, base, cr, eval_rv(m, b, fm, rv)->Some_0),
 {
+    if rv is Ref { lemma_rv_place_ref(m, b, fm, fc0, rv, cr, pre, base); }
+    else if rv is UnaryOp { lemma_rv_place_meta(m, b, fm, fc0, rv, cr, pre, base); }
+    else { lemma_rv_place_read(m, b, fm, fc0, rv, cr, pre, base); }
+}
+
+proof fn lemma_rv_place_ref(m: MirCrate, b: Body, fm: Frame, fc0: Frame, rv: Rvalue, cr: c::Rvalue, pre: Seq<c::Stmt>, base: nat)
+    requires lowers_rv(m, b, rv, cr, pre, base), fr_rel(fm, fc0), eval_rv(m, b, fm, rv) is Some, rv is Ref,
+    ensures rv_sim(fm, fc0, pre, base, cr, eval_rv(m, b, fm, rv)->Some_0),
+{
+    assert(pre.len() == 0);
+    if let Rvalue::Ref(_, bk, p) = rv {
+        match bk {
+            BorrowKind::Shared => lemma_read_place(fm, fc0, p, cr->RefShr_0),
+            _ => lemma_place(fm, fc0, p, cr->RefMut_0),
+        }
+    }
+}
+
+proof fn lemma_rv_place_read(m: MirCrate, b: Body, fm: Frame, fc0: Frame, rv: Rvalue, cr: c::Rvalue, pre: Seq<c::Stmt>, base: nat)
+    requires lowers_rv(m, b, rv, cr, pre, base), fr_rel(fm, fc0), eval_rv(m, b, fm, rv) is Some,
+        rv is Len || rv is Discriminant || rv is CopyForDeref,
+    ensures rv_sim(fm, fc0, pre, base, cr, eval_rv(m, b, fm, rv)->Some_0),
+{
     assert(pre.len() == 0);
     match rv {
-        Rvalue::Ref(_, bk, p) => {
-            match bk {
-                BorrowKind::Shared => lemma_read_place(fm, fc0, p, cr->RefShr_0),
-                _ => lemma_place(fm, fc0, p, cr->RefMut_0),
-            }
-        },
-        Rvalue::Len(p) => {
-            lemma_read_place(fm, fc0, p, cr->Len_0);
-        },
+        Rvalue::Len(p) => lemma_read_place(fm, fc0, p, cr->Len_0),
         Rvalue::CopyForDeref(p) => lemma_read_place(fm, fc0, p, cr->Use_0->Copy_0),
-        Rvalue::Discriminant(p) => {
-            lemma_read_place(fm, fc0, p, cr->Discr_0);
-        },
-        Rvalue::UnaryOp(_, x) => {
-            let p = match x { Operand::Copy(p) => p, Operand::Move(p) => p, _ => x->Copy_0 };
-            lemma_read_place(fm, fc0, p, cr->Len_0);
-            if let Val::Mut(l) = read_place(fm, p)->Some_0.0 { lemma_load(fm, fc0, l); }
-        },
+        Rvalue::Discriminant(p) => lemma_read_place(fm, fc0, p, cr->Discr_0),
         _ => {},
+    }
+}
+
+proof fn lemma_rv_place_meta(m: MirCrate, b: Body, fm: Frame, fc0: Frame, rv: Rvalue, cr: c::Rvalue, pre: Seq<c::Stmt>, base: nat)
+    requires lowers_rv(m, b, rv, cr, pre, base), fr_rel(fm, fc0), eval_rv(m, b, fm, rv) is Some,
+        rv matches Rvalue::UnaryOp(UnOp::PtrMetadata, _),
+    ensures rv_sim(fm, fc0, pre, base, cr, eval_rv(m, b, fm, rv)->Some_0),
+{
+    assert(pre.len() == 0);
+    if let Rvalue::UnaryOp(_, x) = rv {
+        let p = match x { Operand::Copy(p) => p, Operand::Move(p) => p, _ => x->Copy_0 };
+        lemma_read_place(fm, fc0, p, cr->Len_0);
+        if let Val::Mut(l) = read_place(fm, p)->Some_0.0 { lemma_load(fm, fc0, l); }
     }
 }
 

@@ -183,13 +183,14 @@ fn put_pre(l: &mut Vec<u8>, kind: u8)
         l.push(45u8); l.push(115u8); l.push(116u8); l.push(97u8); l.push(116u8); l.push(105u8); l.push(99u8); l.push(32u8);
     }
     else if kind == 4 { l.push(45u8); l.push(97u8); l.push(115u8); l.push(109u8); l.push(32u8); }
-    else { l.push(45u8); l.push(108u8); l.push(101u8); l.push(120u8); l.push(32u8); }
+    else if kind == 5 { l.push(45u8); l.push(108u8); l.push(101u8); l.push(120u8); l.push(32u8); }
+    else { l.push(45u8); l.push(109u8); l.push(97u8); l.push(99u8); l.push(114u8); l.push(111u8); l.push(32u8); }
     proof { assert(l@ =~= o + pre_of(kind)); }
 }
 
 pub open spec fn pre_of(kind: u8) -> Seq<u8> {
     if kind == 0 { p_e9() } else if kind == 1 { p_entry() } else if kind == 2 { p_at() } else if kind == 3 { p_static() }
-    else if kind == 4 { p_asm() } else { p_lex() }
+    else if kind == 4 { p_asm() } else if kind == 5 { p_lex() } else { p_macro() }
 }
 
 /// A line that starts with `a` does not start with `b` when they differ at an index both have.
@@ -447,8 +448,8 @@ fn one_static(ds: &Vec<Dump9>, x: usize, s: usize, succ: &Vec<Vec<usize>>, stubs
 }
 
 /// The lines of dump `x`'s roots, and `e9-at` lines for the instances that made a root fail.
-fn dump_lines(ds: &Vec<Dump9>, x: usize, out: &mut Vec<Vec<u8>>) -> (r: Result<bool, Vec<u8>>)
-    requires x < ds@.len(), lines_ok(ds@, old(out)@), !ds@[x as int].e.share_generics,
+fn dump_lines(ds: &Vec<Dump9>, x: usize, out: &mut Vec<Vec<u8>>, dsrc: &Vec<u8>) -> (r: Result<bool, Vec<u8>>)
+    requires x < ds@.len(), lines_ok(ds@, old(out)@), !ds@[x as int].e.share_generics, dsrc_ok(ds@, dsrc@),
     ensures lines_ok(ds@, final(out)@),
         r matches Ok(true) ==> (forall|q: int| 0 <= q < ds@[x as int].e.mono@.len() ==> #[trigger] row_ok(ds@, x as nat, q))
             && (forall|s: int| 0 <= s < ds@[x as int].e.statics@.len() ==> #[trigger] e9_static(ds@, x as nat, s as nat))
@@ -511,11 +512,11 @@ fn dump_lines(ds: &Vec<Dump9>, x: usize, out: &mut Vec<Vec<u8>>) -> (r: Result<b
             forall|j: int, t: int| 0 <= j < n && 0 <= t < succ@[j]@.len() ==> #[trigger] succ@[j]@[t] < n,
             forall|j: nat, kk: nat| j < n && kk < n && #[trigger] edge(ds@, x as nat, j, kk) ==> succ@[j as int]@.contains(kk as usize),
             forall|q: int| 0 <= q < k ==> bad@[q] == why@[q] is Some,
-            forall|q: int| 0 <= q < k && !bad@[q] ==> local_ok(ds@, x as nat, q as nat),
+            forall|q: int| 0 <= q < k && !bad@[q] ==> local_ok(ds@, x as nat, q as nat), dsrc_ok(ds@, dsrc@),
         decreases n - k,
     {
         proof { assert forall|kk: nat| kk < n && edge(ds@, x as nat, k as nat, kk) implies succ@[k as int]@.contains(kk as usize) by {} }
-        let w = x_local(ds, x, k, &succ[k], &stubs, &gct);
+        let w = x_local(ds, x, k, &succ[k], &stubs, &gct, dsrc);
         bad.push(w.is_some());
         why.push(w);
         k += 1;
@@ -590,6 +591,28 @@ fn dump_lines(ds: &Vec<Dump9>, x: usize, out: &mut Vec<Vec<u8>>) -> (r: Result<b
             put(&mut name, l.ident.as_slice());
             if has_nl(name.as_slice()) || !why_ok(b"Refused") { return Err(cat(b"e9: a lex row's file or ident holds a newline", b"")); }
             info_line(Ghost(ds@), out, 5, &name, b"Refused");
+        }
+        q += 1;
+    }
+    // each macro of another crate whose expansions E9 refuses (a proc macro, or no body): once per macro row
+    let mut q: usize = 0;
+    while q < e.macros.len()
+        invariant q <= e.macros@.len(), e == ds@[x as int].e, x < ds@.len(), lines_ok(ds@, out@),
+            all ==> (forall|z: int| 0 <= z < e.mono@.len() ==> #[trigger] row_ok(ds@, x as nat, z))
+                && (forall|z: int| 0 <= z < e.statics@.len() ==> #[trigger] e9_static(ds@, x as nat, z as nat))
+                && e.asm@.len() == 0,
+        decreases e.macros.len() - q,
+    {
+        let r = &e.macros[q];
+        let exempt = crate::json::bytes_eq(r.krate.as_slice(), m.crate_name.as_slice())
+            || crate::json::bytes_eq(r.krate.as_slice(), b"verus_builtin_macros");
+        if !exempt && !(r.builtin || (crate::json::bytes_eq(r.loaded.as_slice(), b"MacroDef") && r.body.is_some())) {
+            let mut name: Vec<u8> = Vec::new();
+            put(&mut name, r.krate.as_slice());
+            name.push(32u8);
+            put(&mut name, r.path.as_slice());
+            if has_nl(name.as_slice()) || !why_ok(b"Refused") { return Err(cat(b"e9: a macro row's name holds a newline", b"")); }
+            info_line(Ghost(ds@), out, 6, &name, b"Refused");
         }
         q += 1;
     }
@@ -801,12 +824,13 @@ pub fn e9_pipeline(dumps: &Vec<Vec<u8>>, man: &[u8]) -> (r: Result<(Vec<u8>, boo
         x += 1;
     }
     x_ws_ok(&ds, man)?;
+    let dsrc = x_dsrc(&ds);
     let mut lines: Vec<Vec<u8>> = Vec::new();
     let mut all = true;
     let mut x: usize = 0;
     while x < ds.len()
         invariant x <= ds@.len(), lines_ok(ds@, lines@), loaded(dumps@, js, ds@, ds@.len() as int), ds@.len() == dumps@.len(),
-            js.len() == dumps@.len(), ws_ok(ds@, man@),
+            js.len() == dumps@.len(), ws_ok(ds@, man@), dsrc_ok(ds@, dsrc@),
             all ==> forall|y: int| 0 <= y < x ==> {
                 &&& forall|q: int| 0 <= q < ds@[y].e.mono@.len() ==> #[trigger] row_ok(ds@, y as nat, q)
                 &&& forall|s: int| 0 <= s < ds@[y].e.statics@.len() ==> #[trigger] e9_static(ds@, y as nat, s as nat)
@@ -815,7 +839,7 @@ pub fn e9_pipeline(dumps: &Vec<Vec<u8>>, man: &[u8]) -> (r: Result<(Vec<u8>, boo
         decreases ds.len() - x,
     {
         proof { assert(print(js[x as int]) == dumps@[x as int]@ ==> !ds@[x as int].e.share_generics); }
-        let ok = dump_lines(&ds, x, &mut lines)?;
+        let ok = dump_lines(&ds, x, &mut lines, &dsrc)?;
         all = all && ok;
         x += 1;
     }

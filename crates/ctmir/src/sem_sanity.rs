@@ -1820,22 +1820,45 @@ proof fn order_g(m: MirCrate)
     assert(!has_arr(m, 30, 3));
 }
 
+/// Fact 4c's lookups: the ghost call's callee, its (empty) arguments and its destination's type and store.
+proof fn fact_ghost_lookups(m: MirCrate, pol: CallPolicy, a: Seq<Val>, i: u128, x: u128, g: Val)
+    requires order_ok(m), pol.ghost_unit.contains(g_key()), !pol.declassify.contains(g_key()),
+    ensures ({
+        let b = m.insts@[0].body->Some_0;
+        let t = b.blocks@[1].terminator.kind;
+        let fr = order_fr(a, i, x, g);
+        &&& callee_of(m, t->Call_func) == Some((2nat, m.calls@[1].args))
+        &&& eval_ops(m, fr, t->Call_args@, 0) == Some((Seq::<Val>::empty(), Seq::<Event>::empty(), 0nat))
+        &&& place_ty(m, b, t->Call_destination) == Some(30usize)
+        &&& eval_place(fr, t->Call_destination) == Some((PRes::At(Loc { root: Root::Local(4), path: seq![] }), Seq::<Event>::empty()))
+        &&& store(fr, Loc { root: Root::Local(4), path: seq![] }, Val::Unit) == Some(put_local(fr, 4, Val::Unit))
+        &&& is_leaf(m, pol, m.insts@[2].key@, m.calls@[1].args)
+        &&& leaf_call(m, pol, m.insts@[2].key@, m.calls@[1].args, Some(30usize), Seq::<Val>::empty(), fr)
+            == Some((Val::Unit, fr, Seq::<Event>::empty(), 0nat))
+    }),
+{
+    reveal_with_fuel(find_from, 3);
+    let b = m.insts@[0].body->Some_0;
+    let t = b.blocks@[1].terminator.kind;
+    let fr = order_fr(a, i, x, g);
+    order_g(m);
+    assert(callee_of(m, t->Call_func) == Some((2nat, m.calls@[1].args)));
+    assert(eval_ops(m, fr, t->Call_args@, 0) == Some((Seq::<Val>::empty(), Seq::<Event>::empty(), 0nat)));
+    tiny_store0(fr, t->Call_destination, 4, Val::Unit);
+    assert(place_ty(m, b, t->Call_destination) == Some(30usize));
+}
+
 /// **Fact 4c.** The ghost call writes the canonical `Unit` for G, with no events, cost 1.
 pub proof fn fact_ghost(m: MirCrate, pol: CallPolicy, a: Seq<Val>, i: u128, x: u128, g: Val, fuel: nat)
     requires order_ok(m), pol.ghost_unit.contains(g_key()), !pol.declassify.contains(g_key()),
     ensures step_term(m, pol, m.insts@[0].body->Some_0, (m.insts@[0].body->Some_0).blocks@[1].terminator.kind, order_fr(a, i, x, g), fuel)
         == Step::Jump(2, order_fr(a, i, x, Val::Unit), Seq::<Event>::empty(), 1nat),
 {
-    reveal_with_fuel(find_from, 3);
     let b = m.insts@[0].body->Some_0;
     let t = b.blocks@[1].terminator.kind;
     let fr = order_fr(a, i, x, g);
     let e = Seq::<Event>::empty();
-    order_g(m);
-    assert(callee_of(m, t->Call_func) == Some((2nat, m.calls@[1].args)));
-    assert(eval_ops(m, fr, t->Call_args@, 0) == Some((Seq::<Val>::empty(), e, 0nat)));
-    tiny_store0(fr, t->Call_destination, 4, Val::Unit);
-    assert(place_ty(m, b, t->Call_destination) == Some(30usize));
+    fact_ghost_lookups(m, pol, a, i, x, g);
     let fr2 = order_fr(a, i, x, Val::Unit);
     assert(put_local(fr, 4, Val::Unit) == fr2) by { assert(fr.locals.update(4, Val::Unit) =~= fr2.locals); };
     assert(e + e + e =~= e);

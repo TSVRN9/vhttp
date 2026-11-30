@@ -71,6 +71,20 @@ pub fn verus_verify_probe() -> u8 { 5 }
 #[inline(never)]
 pub fn neg_cfg_alias() -> bool { kfg!(test) }
 
+/// Another crate's macro whose body holds `#[cfg(debug_assertions)]` on a statement, and one whose whole output is
+/// such a block (no HIR node keeps its expansion; the expansion table does): their bodies' lex rows are refused.
+#[inline(never)]
+pub fn neg_macro_debug(x: u8) -> u8 {
+    let mut y = x;
+    e9mac::debug_stmt!(y);
+    e9mac::only_debug!(y);
+    y
+}
+
+/// A proc macro of another crate: `e9-macro e9pm e9pm::pm_one Refused` (`e9pmuse` holds its `Macro` witness).
+#[inline(never)]
+pub fn neg_proc_macro() -> u8 { e9pm::pm_one!() }
+
 } // verus!
 
 verus! {

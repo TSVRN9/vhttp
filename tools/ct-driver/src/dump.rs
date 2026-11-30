@@ -9,8 +9,11 @@
 //! `asm` (each global asm item), `reifies` (each `ReifyFnPointer`/`ClosureFnPointer` operand type with the instance it reifies to) and `marks`
 //! (each dumped instance's def and its ancestors: path, parent, `DefKind`, the `expn_that_defined` chain, the tool
 //! attributes, cfg records, an impl's self-type ADT), `lex` (the crate's own source files' `cfg`-family and Verus-cfg
-//! identifiers, with the next token and the group that follows) and `crates` (each crate's name and root source file);
-//! ctmir decides what any of it means. Value conditions are only "already visited?", `null` for `None`/`Err`, the spec's selections,
+//! identifiers, with the next token and the group that follows; also every other crate's `macro_rules` body some local
+//! expansion used), `crates` (each crate's name and root source file), `expns` (every local expansion, from rustc's
+//! hygiene table: its size is read from the printed table, `debug_hygiene_data`, which the dump rests on: TRUSTED.md,
+//! the dump's row) and `macros` (each other crate's macro def those expansions used: loaded as a `MacroDef` or a proc
+//! macro, builtin or not, a `MacroDef`'s body text); ctmir decides what any of it means. Value conditions are only "already visited?", `null` for `None`/`Err`, the spec's selections,
 //! structural matches past rustc_public visitor gaps, and the query preconditions noted inline. `dangling` re-reads
 //! the output; the file gets its final name only if no id dangles.
 
@@ -151,7 +154,8 @@ pub fn dump(tcx: TyCtxt<'_>, krate: &str, file: &str, out: &Path) -> Result<(), 
     let defs: Vec<rustc_public::DefId> = rustc_public::all_local_items().iter().map(|i| i.def_id())
         .chain(d.order.iter().map(|i| i.def.def_id())).collect();
     let marks = marks(tcx, &defs);
-    let (lex, crates) = (lex(tcx), crates(tcx));
+    let (mut lex, crates) = (lex(tcx), crates(tcx));
+    let (expns, macros) = expansions(tcx, &mut lex)?;
     let mut text = format!(r#"{{"crate":{}"#, js!(krate));
     let tables = [
         ("items", &items), ("insts", &d.insts), ("calls", &d.calls), ("drops", &d.drops), ("tys", &d.tys),
@@ -163,7 +167,7 @@ pub fn dump(tcx: TyCtxt<'_>, krate: &str, file: &str, out: &Path) -> Result<(), 
     // E9's record, one object (rustc's `share_generics` setting: E9's edges assume a generic is codegenned where used)
     text += &format!(r#","e9":{{"share_generics":{}"#, js!(tcx.sess.opts.share_generics()));
     for (name, rows) in [("mono", &monos), ("statics", &srows), ("asm", &arows), ("reifies", &d.reifies), ("marks", &marks),
-        ("lex", &lex), ("crates", &crates)] {
+        ("lex", &lex), ("crates", &crates), ("expns", &expns), ("macros", &macros)] {
         text += &format!(r#","{name}":[{}]"#, rows.join(","));
     }
     text += "}}";
@@ -228,6 +232,7 @@ fn marks(tcx: TyCtxt<'_>, defs: &[rustc_public::DefId]) -> Vec<String> {
 fn links(tcx: TyCtxt<'_>, mut e: rustc_span::ExpnId) -> String {
     let mut v = Vec::new();
     while e != rustc_span::ExpnId::root() {
+        if let Some(l) = e.as_local() { MAX_SEEN.fetch_max(l.as_u32(), std::sync::atomic::Ordering::SeqCst); }
         let x = e.expn_data();
         let (mac, mk) = match x.macro_def_id {
             Some(m) => (Some(tcx.def_path_str(m)), Some(tcx.crate_name(m.krate).to_string())),
@@ -302,48 +307,124 @@ fn cfgs(tcx: TyCtxt<'_>, l: rustc_span::def_id::LocalDefId) -> Vec<String> {
 /// `verus_verify`: its file, byte offset, the text of the next token that is not whitespace or a comment (`""` at the end),
 /// and the inner text of the delimited group that starts there, or after a `!` there (null if none).
 fn lex(tcx: TyCtxt<'_>) -> Vec<String> {
-    use rustc_lexer::TokenKind as K;
     let mut rows = Vec::new();
     for sf in tcx.sess.source_map().files().iter() {
         let Some(src) = sf.src.as_ref().filter(|_| sf.cnum == rustc_span::def_id::LOCAL_CRATE) else { continue };
-        let file = js!(sf.name.prefer_local_unconditionally().to_string());
-        let mut toks = Vec::new();
-        let mut at = 0usize;
-        for t in rustc_lexer::tokenize(src, rustc_lexer::FrontmatterAllowed::Yes) {
-            let len = t.len as usize;
-            if !matches!(t.kind, K::Whitespace | K::LineComment { .. } | K::BlockComment { .. }) {
-                toks.push((t.kind, at, at + len));
-            }
-            at += len;
-        }
-        let text = |k: usize| toks.get(k).map(|&(_, a, b)| &src[a..b]).unwrap_or("");
-        let open = |k: usize| matches!(toks.get(k), Some((K::OpenParen | K::OpenBrace | K::OpenBracket, _, _)));
-        // the inner text of the group opened at token `k`
-        let group = |k: usize| {
-            let mut depth = 0i64;
-            for (q, &(kind, _, b)) in toks.iter().enumerate().skip(k) {
-                depth += match kind { K::OpenParen | K::OpenBrace | K::OpenBracket => 1, K::CloseParen | K::CloseBrace | K::CloseBracket => -1, _ => 0 };
-                if depth == 0 {
-                    return Some(&src[toks[k].2..toks[q].1]).filter(|_| q > k).or(Some(&src[toks[k].2..b - 1]));
-                }
-            }
-            None
-        };
-        for (k, &(kind, a, b)) in toks.iter().enumerate() {
-            if !matches!(kind, K::Ident | K::RawIdent) {
-                continue;
-            }
-            let id = &src[a..b];
-            let bare = id.strip_prefix("r#").unwrap_or(id);
-            let named = matches!(bare, "cfg" | "cfg_attr" | "cfg_select") || bare.starts_with("verus_keep_ghost") || bare.starts_with("verus_verify");
-            if !named {
-                continue;
-            }
-            let g = if open(k + 1) { group(k + 1) } else if text(k + 1) == "!" && open(k + 2) { group(k + 2) } else { None };
-            rows.push(format!(r#"{{"file":{file},"off":{a},"ident":{},"next":{},"group":{}}}"#, js!(id), js!(text(k + 1)), js!(g)));
-        }
+        lex_text(src, &js!(sf.name.prefer_local_unconditionally().to_string()), &mut rows);
     }
     rows
+}
+
+/// The lex rows of one text (`file` its JSON-quoted name), as `lex` describes them.
+fn lex_text(src: &str, file: &str, rows: &mut Vec<String>) {
+    use rustc_lexer::TokenKind as K;
+    let mut toks = Vec::new();
+    let mut at = 0usize;
+    for t in rustc_lexer::tokenize(src, rustc_lexer::FrontmatterAllowed::Yes) {
+        let len = t.len as usize;
+        if !matches!(t.kind, K::Whitespace | K::LineComment { .. } | K::BlockComment { .. }) {
+            toks.push((t.kind, at, at + len));
+        }
+        at += len;
+    }
+    let text = |k: usize| toks.get(k).map(|&(_, a, b)| &src[a..b]).unwrap_or("");
+    let open = |k: usize| matches!(toks.get(k), Some((K::OpenParen | K::OpenBrace | K::OpenBracket, _, _)));
+    // the inner text of the group opened at token `k`
+    let group = |k: usize| {
+        let mut depth = 0i64;
+        for (q, &(kind, _, _)) in toks.iter().enumerate().skip(k) {
+            depth += match kind { K::OpenParen | K::OpenBrace | K::OpenBracket => 1, K::CloseParen | K::CloseBrace | K::CloseBracket => -1, _ => 0 };
+            if depth == 0 {
+                return Some(&src[toks[k].2..toks[q].1]);
+            }
+        }
+        None
+    };
+    for (k, &(kind, a, b)) in toks.iter().enumerate() {
+        if !matches!(kind, K::Ident | K::RawIdent) {
+            continue;
+        }
+        let id = &src[a..b];
+        let bare = id.strip_prefix("r#").unwrap_or(id);
+        let named = matches!(bare, "cfg" | "cfg_attr" | "cfg_select") || bare.starts_with("verus_keep_ghost") || bare.starts_with("verus_verify");
+        if !named {
+            continue;
+        }
+        let g = if open(k + 1) { group(k + 1) } else if text(k + 1) == "!" && open(k + 2) { group(k + 2) } else { None };
+        rows.push(format!(r#"{{"file":{file},"off":{a},"ident":{},"next":{},"group":{}}}"#, js!(id), js!(text(k + 1)), js!(g)));
+    }
+}
+
+/// The largest local expansion index any `links` chain or cfg record named (checked against the table's size).
+static MAX_SEEN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// The number of local expansions: rustc_span keeps them in a private table with no count, so it is read from
+/// `debug_hygiene_data(false)`, which prints one `crate0::{{expn<i>}}: ..` line per local expansion (the dump rests on
+/// rustc's printed hygiene table here: TRUSTED.md, the dump's row). Fails unless the printed indices are exactly
+/// `0..n`.
+fn expn_count() -> Result<u32, String> {
+    let text = rustc_span::hygiene::debug_hygiene_data(false);
+    let mut ids = Vec::new();
+    for line in text.lines() {
+        if let Some(r) = line.strip_prefix("crate0::{{expn") {
+            let n = r.split("}}").next().unwrap_or("");
+            ids.push(n.parse::<u32>().map_err(|e| format!("hygiene table: bad index {n:?}: {e}"))?);
+        }
+    }
+    ids.sort_unstable();
+    if ids.iter().enumerate().any(|(k, &i)| i as usize != k) {
+        return Err(format!("hygiene table: local expansion indices are not 0..{} without gaps", ids.len()));
+    }
+    Ok(ids.len() as u32)
+}
+
+/// E9's expansion table (every local expansion of this compilation, whether or not any HIR node's span still carries
+/// it: an expansion whose whole output a false `#[cfg]` removed is here too): kind, its macro def's crate and path,
+/// parent, call site; then one row per macro def of another crate among them: whether metadata loads it as a
+/// `MacroDef` (`macro_rules`/`macro`) or a proc macro, whether it is `#[rustc_builtin_macro]`, and a `MacroDef`'s
+/// body text (as `rustc_ast_pretty` prints its tokens), which is lexed into `lex` under the file name
+/// `macro <krate> <path>`. Fails if a chain or cfg record named an expansion past the table.
+fn expansions(tcx: TyCtxt<'_>, lex: &mut Vec<String>) -> Result<(Vec<String>, Vec<String>), String> {
+    let n = expn_count()?;
+    let seen = MAX_SEEN.load(std::sync::atomic::Ordering::SeqCst);
+    if seen >= n {
+        return Err(format!("hygiene table: an expansion index {seen} past the table's {n}"));
+    }
+    let sm = tcx.sess.source_map();
+    let (mut rows, mut defs) = (Vec::new(), Vec::new());
+    for i in 0..n {
+        let d = rustc_span::hygiene::LocalExpnId::from_u32(i).expn_data();
+        let (mac, mk) = match d.macro_def_id {
+            Some(m) => (Some(tcx.def_path_str(m)), Some(tcx.crate_name(m.krate).to_string())),
+            None => (None, None),
+        };
+        if let Some(m) = d.macro_def_id.filter(|m| !m.is_local()) {
+            if !defs.contains(&m) { defs.push(m); }
+        }
+        let site = if d.call_site.is_dummy() { "null".to_string() } else {
+            let at = sm.lookup_byte_offset(d.call_site.lo());
+            format!(r#"{{"file":{},"off":{}}}"#, js!(at.sf.name.prefer_local_unconditionally().to_string()), at.pos.0)
+        };
+        rows.push(format!(r#"{{"id":{i},"kind":{},"mac":{},"krate":{},"parent":{},"site":{site}}}"#,
+            js!(format!("{:?}", d.kind)), js!(mac), js!(mk), js!(d.parent.as_local().map(|p| p.as_u32()))));
+    }
+    let mut macros = Vec::new();
+    for m in defs {
+        let (path, krate) = (tcx.def_path_str(m), tcx.crate_name(m.krate).to_string());
+        let loaded = rustc_metadata::creader::CStore::from_tcx(tcx).load_macro_untracked(tcx, m);
+        let (kind, builtin, body) = match loaded {
+            rustc_metadata::creader::LoadedMacro::MacroDef { def, attrs, .. } => {
+                let builtin = attrs.iter().any(|a| matches!(a, rustc_hir::Attribute::Parsed(rustc_hir::attrs::AttributeKind::RustcBuiltinMacro { .. })));
+                ("MacroDef", builtin, Some(rustc_ast_pretty::pprust::tts_to_string(&def.body.tokens)))
+            }
+            rustc_metadata::creader::LoadedMacro::ProcMacro(_) => ("ProcMacro", false, None),
+        };
+        if let Some(b) = &body {
+            lex_text(b, &js!(format!("macro {krate} {path}")), lex);
+        }
+        macros.push(format!(r#"{{"krate":{},"path":{},"loaded":{},"builtin":{},"body":{}}}"#, js!(krate), js!(path), js!(kind), js!(builtin), js!(body)));
+    }
+    Ok((rows, macros))
 }
 
 /// Each crate of this compilation (this one, then every upstream one): its name and its root source file's name.
