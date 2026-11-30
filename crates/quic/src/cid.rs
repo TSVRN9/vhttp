@@ -79,7 +79,7 @@ pub open spec fn ever_has_token(v: Seq<([u8; 8], [u8; 16])>, t: Seq<u8>) -> bool
 
 /// The connection IDs we issue. Sequence number `s` names `ever[s]`; seq 0 is our handshake
 /// Source Connection ID, whose token goes in our `stateless_reset_token` transport parameter.
-#[derive(Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "test-support", derive(Debug, PartialEq, Eq))]
 pub struct LocalCids {
     /// Issued and not retired by the peer, ascending sequence number.
     active: Vec<LocalEntry>,
@@ -2870,6 +2870,7 @@ fn index_of_u64(v: &Vec<u64>, x: u64) -> (r: Option<usize>)
 } // verus!
 const _: () = assert!(LOCAL_CID_LEN >= 1);
 
+#[cfg(feature = "test-support")]
 impl PeerCids {
     /// Test support: the retire lists' allocated capacity. Verus models `Vec` length, not
     /// capacity, so the allocation bound is checked by test only (TRUSTED.md).

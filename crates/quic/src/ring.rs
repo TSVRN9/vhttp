@@ -1775,6 +1775,7 @@ pub open spec fn c_rfree() -> nat {
 
 } // verus!
 
+#[cfg(feature = "test-support")]
 impl Ring {
     /// Test support: the pages allocated.
     #[doc(hidden)]

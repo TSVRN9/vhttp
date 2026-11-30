@@ -12,7 +12,7 @@ use crate::codes::*;
 
 verus! {
 
-#[derive(Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "test-support", derive(Debug, PartialEq, Eq))]
 pub struct AckFrame {
     pub largest: u64,
     pub delay: u64,

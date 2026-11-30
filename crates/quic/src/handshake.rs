@@ -124,7 +124,7 @@ pub fn is_local_tp_ok(tp: &TransportParams) -> (r: bool)
 // =============================================================================
 
 /// The connection IDs fixed by the client's first Initial packet, and our own.
-#[derive(Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "test-support", derive(Debug, PartialEq, Eq))]
 pub struct HandshakeIds {
     odcid: Vec<u8>,
     client_scid: Vec<u8>,

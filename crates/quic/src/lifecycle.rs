@@ -280,7 +280,8 @@ pub fn close_spaces(
     v
 }
 
-#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+#[derive(Clone, Copy)]
+#[cfg_attr(feature = "test-support", derive(Debug, PartialEq, Eq))]
 pub enum Phase {
     Open,
     Closing,

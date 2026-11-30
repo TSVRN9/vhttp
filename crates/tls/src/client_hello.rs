@@ -191,7 +191,7 @@ proof fn lemma_ch_join(body: Seq<u8>, p0: Seq<u8>, rnd: Seq<u8>, a: Seq<u8>, b: 
 // Validation: the check order is the requirement (Decision 9)
 // =============================================================================
 
-#[derive(Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "test-support", derive(Debug, PartialEq, Eq))]
 pub struct ClientHello {
     pub random: [u8; 32],
     pub legacy_session_id: Vec<u8>,

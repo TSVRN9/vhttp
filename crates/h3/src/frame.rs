@@ -12,13 +12,13 @@ use crate::codes::*;
 
 verus! {
 
-#[derive(Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "test-support", derive(Debug, PartialEq, Eq))]
 pub enum FrameHeader {
     Incomplete,
     Complete { ty: u64, len: u64, hdr_len: usize },
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "test-support", derive(Debug, PartialEq, Eq))]
 pub enum Frame {
     /// DATA carries no payload: the connection layer streams DATA bytes without buffering.
     Data,

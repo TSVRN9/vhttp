@@ -42,7 +42,7 @@ pub proof fn lemma_capped_implies(a: SpecAck, pn: u64)
 /// One ack-eliciting packet in flight. `frames` holds only the retransmittable frames: every
 /// frame but PADDING, PING, ACK, CONNECTION_CLOSE, PATH_CHALLENGE and PATH_RESPONSE. `size`
 /// is the packet's length on the wire (`out_packet_len`).
-#[derive(Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "test-support", derive(Debug, PartialEq, Eq))]
 pub struct SentPacket {
     pub pn: u64,
     pub time: u64,
@@ -687,6 +687,7 @@ proof fn lemma_split_step(a: SpecAck, o: Seq<SentPacket>, k: int)
 }
 
 } // verus!
+#[cfg(feature = "test-support")]
 impl SentPackets {
     /// Test support: the in-flight list's allocated capacity. Verus models `Vec` length, not
     /// capacity, so the allocation bound is checked by test only (TRUSTED.md).

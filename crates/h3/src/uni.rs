@@ -33,7 +33,7 @@ pub enum UniKind {
     Ignored,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "test-support", derive(Debug, PartialEq, Eq))]
 pub enum UniEvent {
     PeerSettings(Vec<(u64, u64)>),
     PeerGoaway(u64),

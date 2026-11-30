@@ -720,6 +720,7 @@ impl Reassembly {
 
 } // verus!
 
+#[cfg(feature = "test-support")]
 impl Reassembly {
     /// Test support: the ring's pages allocated (Verus counts them as `pages()`; a page is 256 bytes and 256 flags).
     #[doc(hidden)]

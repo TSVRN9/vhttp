@@ -9,8 +9,15 @@ vest_lib = "=0.2.2"
 byteq = { path = "../byteq" }
 wire = { path = "../wire" }
 
+[features]
+# test-only accessors and derives (scaffold FD-2); enabled by the dev-dependency below, never by a shipped build
+test-support = ["byteq/test-support"]
+
 [package.metadata.verus]
 verify = true
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_only)'] }
+
+[dev-dependencies]
+h3 = { path = ".", features = ["test-support"] }

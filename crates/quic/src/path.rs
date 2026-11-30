@@ -26,7 +26,8 @@ pub const MAX_PATHS: usize = 4;
 /// `response_room`, so a challenge is never lost inside a packet that is acknowledged.
 pub const MAX_RESPONSES: usize = 4;
 
-#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+#[derive(Clone, Copy)]
+#[cfg_attr(feature = "test-support", derive(Debug, PartialEq, Eq))]
 pub enum PathState {
     Unvalidated,
     Validating,
@@ -1617,6 +1618,7 @@ impl Paths {
 }
 
 } // verus!
+#[cfg(feature = "test-support")]
 impl Paths {
     /// Test support: the allocated capacities of the path list and of path `id`'s response
     /// list. Verus models `Vec` length, not capacity (TRUSTED.md).

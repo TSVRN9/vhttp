@@ -561,6 +561,7 @@ impl ByteQueue {
 
 } // verus!
 
+#[cfg(feature = "test-support")]
 impl ByteQueue {
     /// Test support: `(ca, cb)`, `cb` 0 when not migrating.
     #[doc(hidden)]

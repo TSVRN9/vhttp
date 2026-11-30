@@ -5,7 +5,7 @@ set -o pipefail
 # tools/gate-demos/ with one change applied) and must exit non-zero with its message; every fixture
 # first passes unchanged, so a demo cannot fail for the wrong reason. Covers lint-scripts,
 # check-quotes, the citation gate, the RFC-quantity gate (its git demos in throwaway repos), acceptance (many bad changes, including real-git runs), escape-gate (three), the cost-charge gate, crypto_cost's realloc count (a debug build of a workspace copy), the rlimit gate, the seed gate (tools/rlseeds.py) and the mutant registry (scripts/mutants.sh; its run demos call Verus
-# on the fixture crate), the declassify and deps gates, ct-check's report reader (ct-report.sh), ct-binary (against its real build), the test gate, the carryover gate and the requirements status gate (throwaway repos). Takes a few seconds, plus about a minute the first time vstd builds in target/mutants-demo (and a debug build in
+# on the fixture crate), --no-cheating after an unflagged build (quick.sh, rlimit-seeds.sh, rlimit-gate.sh, mutants.sh), the declassify and deps gates, ct-check's report reader (ct-report.sh), ct-binary (against its real build), the test gate, the carryover gate and the requirements status gate (throwaway repos). Takes a few seconds, plus about a minute the first time vstd builds in target/mutants-demo (and a debug build in
 # target/realloc-demo).
 root=$(cd "$(dirname "$0")/.." && pwd)
 fx=$root/tools/gate-demos
@@ -1368,6 +1368,54 @@ mrow m6 's/acc:demo_eleven_is_err7/acc:demo_eleven_is_er7/'
 expect_fail "mutants run: a misspelt test name" "test demo/acc:demo_eleven_is_er7 did not print '... ok'" mut m6 run D-kill
 mrow m6 's/\tacc\tdemo\t/\tacc\tdemo2\t/'
 expect_fail "mutants run: a fn name that is not in the module" "D-kill.clean.json: a VIR error, or not a --verify-function run" mut m6 run D-kill
+
+# --no-cheating cannot ride on a cache: cargo verus does not fingerprint verus args, so after an unflagged build a bare
+# flagged `cargo verus focus` finds the crate fresh and checks nothing. Each flagged script cleans the crate first, so
+# after an unflagged build of a crate holding `assume(false)`, quick.sh, rlimit-seeds.sh, rlimit-gate.sh and mutants.sh
+# each fail on the flag. The fixture: rlimit-gate.sh's ten crate names, each but server one trivial proof fn; quic gets
+# the assume.
+vh="${VERUS_HOME:-$HOME/.local/opt/verus/$pin_v/verus-x86-linux}"
+nc=$tmp/nc
+rm -rf "$nc"; mkdir -p "$nc/tools"
+cp -r "$root/scripts" "$nc/scripts"; cp "$root/tools/quick.py" "$root/tools/rl.py" "$root/tools/rlseeds.py" "$root/tools/ratchet_walk.py" "$root/tools/verus-pin.txt" \
+    "$nc/tools/"
+: > "$nc/tools/rlimit-ceilings.txt"
+cp "$fx/mutants/Cargo.lock" "$root/rust-toolchain.toml" "$nc/"
+printf '[workspace]\nmembers = ["crates/*"]\nresolver = "2"\n' > "$nc/Cargo.toml"
+for c in wire byteq crypto ctcore ctmir h3 tls quic quictls server; do
+    mkdir -p "$nc/crates/$c/src"
+    sed "s/^name = \"demo\"/name = \"$c\"/" "$fx/mutants/crates/demo/Cargo.toml" > "$nc/crates/$c/Cargo.toml"
+    printf 'use vstd::prelude::*;\n\nverus! {\n\nproof fn p()\n    ensures\n        true,\n{\n}\n\n} // verus!\n' > "$nc/crates/$c/src/lib.rs"
+done
+printf 'use vstd::prelude::*;\n' > "$nc/crates/server/src/lib.rs"  # shell code: rlimit-gate.sh fails a server with proofs
+git -C "$nc" init -q -b main; git -C "$nc" add -A; gitc nc commit -qm base  # rlimit-ceilings.sh reads main
+export CARGO_TARGET_DIR="$MUTANTS_TARGET_DIR/nc"
+ncq() { "$nc/scripts/quick.sh" quic; }
+ncs() { env RS_OUT="$nc/rs" "$nc/scripts/rlimit-seeds.sh" quic 1 || { cat "$nc/rs/quic/seed-0.err"; return 1; }; }
+ncg() { env RL_OUT="$nc/rl" "$nc/scripts/rlimit-gate.sh" "$nc"; }
+expect_pass "quick.sh: the flag fixture" ncq
+expect_pass "rlimit-seeds.sh: the flag fixture" ncs
+expect_pass "rlimit-gate.sh: the flag fixture" ncg
+sed -i 's/^{$/{\n    assume(false);/' "$nc/crates/quic/src/lib.rs"
+# ncb: the unflagged build that leaves quic fresh in focus's cache
+ncb() { (cd "$nc/crates/quic" && PATH="$vh:$PATH" cargo verus focus) > "$nc/unflagged.log" 2>&1 || die "the unflagged build of the flag fixture failed: $(cat "$nc/unflagged.log")"; }
+ncb
+expect_fail "quick.sh: assume(false) after an unflagged build" "assume/admit not allowed with --no-cheating" ncq
+ncb
+expect_fail "rlimit-seeds.sh: assume(false) after an unflagged build" "assume/admit not allowed with --no-cheating" ncs
+ncb
+expect_fail "rlimit-gate.sh: assume(false) after an unflagged build" "assume/admit not allowed with --no-cheating" ncg
+unset CARGO_TARGET_DIR
+mrepo mnc
+# in the lemma, on its own line 13, so D-kill.patch still applies exactly
+sed -i '13s/^{$/{ assume(false);/' "$tmp/mnc/crates/demo/src/acc.rs"
+grep -q '^{ assume(false);$' "$tmp/mnc/crates/demo/src/acc.rs" || die "mutants fixture: the assume(false) edit did not apply"
+gitc mnc commit -qam assume
+(cd "$tmp/mnc/crates/demo" && CARGO_TARGET_DIR="$MUTANTS_TARGET_DIR/w0" PATH="$vh:$PATH" cargo verus focus) > "$tmp/mnc.log" 2>&1 || die "the unflagged build of the mutants fixture failed: $(cat "$tmp/mnc.log")"
+# its unmutated run fails, and the flag's message is in that run's log
+mncr() { mut mnc run || { cat "$tmp/mnc/target/mutants/D-kill.clean.log"; return 1; }; }
+expect_fail "mutants run: assume(false) after an unflagged build" "assume/admit not allowed with --no-cheating" mncr
+nowt mnc "mutants run: assume(false)"
 
 # a patch in a path dependency, and the loop-invariant kinds (tools/gate-demos/mutants-dep: crate top depends on dep).
 # check: a dependency patch passes; a patch outside the row's crate and its path dependencies, and a row crate without a
