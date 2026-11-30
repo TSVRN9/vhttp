@@ -16,8 +16,10 @@ verus! {
 
 // ------------------------------------------------------------------ bounds and certificates
 
-/// `Val` reads a local at a width, as MIR's comparisons do.
-pub enum Atom { Const(u64), Val(usize, IntTy), Len(usize), Gap(Box<Atom>, Box<Atom>) }
+/// `Val` reads a local at a width, as MIR's comparisons do. `Elems(x)` is `elems` of local `x`, as core `Len` and the
+/// extend/to_vec charges read it: `Len` follows any number of `Shr` (`shr_len`, for the `&&[u8]` parsers) while
+/// `elems` looks through only one, so `Len` only bounds those reads and `Elems` is exact.
+pub enum Atom { Const(u64), Val(usize, IntTy), Len(usize), Elems(usize), Gap(Box<Atom>, Box<Atom>) }
 
 /// `coef` times the product of `atoms`.
 // ponytail: at most 2 atoms, in canonical order (`check_cert` enforces it); higher degree needs a multiset-product lemma.
@@ -61,6 +63,7 @@ pub open spec fn atom_val(fr: Frame, a: Atom) -> nat
         Atom::Const(c) => c as nat,
         Atom::Val(x, ty) => val_nat(ty, nth(fr.locals, x as nat)),
         Atom::Len(x) => len_nat(fr, nth(fr.locals, x as nat)),
+        Atom::Elems(x) => elems(fr, nth(fr.locals, x as nat)).len(),
         Atom::Gap(x, y) => gap(atom_val(fr, *x), atom_val(fr, *y)),
     }
 }
