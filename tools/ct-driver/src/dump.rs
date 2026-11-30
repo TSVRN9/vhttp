@@ -157,6 +157,15 @@ pub fn dump(tcx: TyCtxt<'_>, krate: &str, file: &str, out: &Path, args: &[String
         .chain(d.order.iter().map(|i| i.def.def_id())).collect();
     let marks = marks(tcx, &defs);
     let (mut lex, crates) = (lex(tcx), crates(tcx));
+    // each `-Zcrate-attr` value is lexed like a source file (`crate-attr <k>`, k its argument's index): the attribute
+    // is injected from no file
+    for (k, a) in args.iter().enumerate() {
+        let v = a.strip_prefix("-Zcrate-attr=")
+            .or_else(|| (a == "-Z").then(|| args.get(k + 1).and_then(|n| n.strip_prefix("crate-attr="))).flatten());
+        if let Some(v) = v {
+            lex_text(v, &js!(format!("crate-attr {k}")), None, &mut lex);
+        }
+    }
     let (expns, macros) = expansions(tcx, &mut lex)?;
     let mut text = format!(r#"{{"crate":{}"#, js!(krate));
     let tables = [
@@ -405,7 +414,7 @@ fn expn_count() -> Result<u32, String> {
 /// parent, call site; then one row per macro def of another crate among them: whether metadata loads it as a
 /// `MacroDef` (`macro_rules`/`macro`) or a proc macro, whether it is `#[rustc_builtin_macro]`, and a `MacroDef`'s
 /// body text (as `rustc_ast_pretty` prints its tokens), which is lexed into `lex` under the file name
-/// `macro <hash> <path>`. Fails if a chain or cfg record named an expansion past the table.
+/// `macro <krate> <path>` (the hash is the join key, in `mac`; a report line never prints it). Fails if a chain or cfg record named an expansion past the table.
 fn expansions(tcx: TyCtxt<'_>, lex: &mut Vec<String>) -> Result<(Vec<String>, Vec<String>), String> {
     let n = expn_count()?;
     let seen = MAX_SEEN.load(std::sync::atomic::Ordering::SeqCst);
@@ -442,7 +451,7 @@ fn expansions(tcx: TyCtxt<'_>, lex: &mut Vec<String>) -> Result<(Vec<String>, Ve
             rustc_metadata::creader::LoadedMacro::ProcMacro(_) => ("ProcMacro", false, None),
         };
         if let Some(b) = &body {
-            lex_text(b, &js!(format!("macro {hash} {path}")), Some(&hash), lex);
+            lex_text(b, &js!(format!("macro {krate} {path}")), Some(&hash), lex);
         }
         macros.push(format!(r#"{{"hash":{},"krate":{},"path":{},"loaded":{},"builtin":{},"body":{}}}"#, js!(hash), js!(krate), js!(path), js!(kind), js!(builtin), js!(body)));
     }

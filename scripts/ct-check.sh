@@ -76,7 +76,16 @@ st=$ct/selftest.txt
 # The shipped config's per-package copies (-Zalways-encode-mir for the translate-crate crates) cannot drift.
 shipped_check "$root/.cargo/shipped.toml" "$pm"
 dump fixtures ct_fixtures --manifest-path "$fx/Cargo.toml"
-dump e9fix e9fix,shell,e9up,e9cfg,e9pmuse,e9vkg,e9attrm,e9passok,e9passbad,e9cfgeval,revp_aliasconst,revp_callconst,revp_callfn,revp_cfg,revp_derive,revp_env,revp_ext,revp_nest,revp_pm,revp_tgt,e9erase --manifest-path "$fx/e9/Cargo.toml"
+dump e9fix e9fix,shell,e9up,e9cfg,e9pmuse,e9vkg,e9attrm,e9passok,e9passbad,e9cfgeval,revp_aliasconst,revp_callconst,revp_callfn,revp_cfg,revp_derive,revp_env,revp_ext,revp_nest,revp_pm,revp_tgt,rp_aliasstatic,rp_attrm_local,rp_bscfg,rp_cfgattrtt,rp_cfgeval_v,rp_cfgtt,rp_passwrap,e9erase --manifest-path "$fx/e9/Cargo.toml"
+# E9's argument witnesses (review round 4, I4-1): rp_argfile compiled through an `@file` of arguments, e9cattr with an
+# injected `-Zcrate-attr` (cargo rustc: the flag reaches that crate's compile only); both under the shipped config
+# (a subshell: an assignment before a shell function call outlives the call in POSIX sh)
+(export RUSTFLAGS="@$fx/e9/e9-argfile.txt"; dump e9arg rp_argfile --manifest-path "$fx/e9/Cargo.toml") || fail "e9arg: dump failed"
+rm -rf "${CT_OUT:?}/e9cattr"
+cargo clean --release -q -p e9cattr --manifest-path "$fx/e9/Cargo.toml" --target-dir "$CT_TARGET_DIR/e9cattr"
+shipped "$driver" "$CT_OUT/e9cattr" e9cattr rustc --release --locked -q -p e9cattr --manifest-path "$fx/e9/Cargo.toml" \
+    --target-dir "$CT_TARGET_DIR/e9cattr" -- '-Zcrate-attr=cfg_attr(debug_assertions,allow(unused))' || fail "e9cattr: dump build failed"
+[ -f "$CT_OUT/e9cattr/mir-e9cattr.json" ] || fail "e9cattr: no dump"
 # The shipped build: crypto's, the parsers' and E9's real-tree dumps (every workspace crate of -p server) come from it.
 zarr=crypto,wire,byteq,h3,quic
 dump shipped "$shipped_crates" -p server
@@ -122,11 +131,12 @@ echo "ct-check: fixtures $n/$n"
 r=$CT_OUT/e9fix/e9.txt
 rm -f "$r"
 e9rc=0
-e9dumps=$(printf '%s' "e9fix,shell,e9up,e9cfg,e9pmuse,e9vkg,e9attrm,e9passok,e9passbad,e9cfgeval,revp_aliasconst,revp_callconst,revp_callfn,revp_cfg,revp_derive,revp_env,revp_ext,revp_nest,revp_pm,revp_tgt" | tr ',' '\n' | grep -v '^e9fix$' | sed "s|.*|$CT_OUT/e9fix/mir-&.json|")
+e9dumps=$(printf '%s' "e9fix,shell,e9up,e9cfg,e9pmuse,e9vkg,e9attrm,e9passok,e9passbad,e9cfgeval,revp_aliasconst,revp_callconst,revp_callfn,revp_cfg,revp_derive,revp_env,revp_ext,revp_nest,revp_pm,revp_tgt,rp_aliasstatic,rp_attrm_local,rp_bscfg,rp_cfgattrtt,rp_cfgeval_v,rp_cfgtt,rp_passwrap" | tr ',' '\n' | grep -v '^e9fix$' | sed "s|.*|$CT_OUT/e9fix/mir-&.json|")
+e9dumps="$e9dumps $CT_OUT/e9arg/mir-rp_argfile.json $CT_OUT/e9cattr/mir-e9cattr.json"
 # shellcheck disable=SC2086 # $e9dumps is the list of dump paths (no spaces)
 hang $t "$front_bin" "e9=$fx/e9/e9-crates.txt" "$CT_OUT/e9fix/mir-e9fix.json" "$r" $e9dumps || e9rc=$?
 [ "$e9rc" -eq 3 ] && [ -f "$r" ] || fail "e9 fixtures: ct-front exited $e9rc (3 expected: the fixtures hold failures)"
-grep_hits '(e9fix|shell|e9up|e9cfg|e9pmuse|e9vkg|e9attrm|e9passok|e9passbad|e9cfgeval|e9erase|e9mac|e9pm|revp_[a-z]+|revmac2?)(::|/)' "$r" | LC_ALL=C sort -u > "$CT_OUT/e9fix/e9-fixtures.txt" || fail "e9: no fixture line"
+grep_hits '(e9fix|shell|e9up|e9cfg|e9pmuse|e9vkg|e9attrm|e9passok|e9passbad|e9cfgeval|e9cattr|e9erase|e9mac|e9pm|revp_[a-z]+|rp_[a-z_]+|revmac2?)(::|/)' "$r" | LC_ALL=C sort -u > "$CT_OUT/e9fix/e9-fixtures.txt" || fail "e9: no fixture line"
 diff -u "$fx/e9/expected.txt" "$CT_OUT/e9fix/e9-fixtures.txt" || fail "e9 fixtures: lines differ from tools/ct-fixtures/e9/expected.txt"
 grep_hits '^e9 e9fix::neg_stub_root ' "$r" >&2 && fail "e9: a ghost stub was reported as a root"
 front $t "e9=$fx/e9/e9-shell.txt" "$CT_OUT/e9fix/mir-shell.json" "$CT_OUT/e9fix/e9-shell.txt"
