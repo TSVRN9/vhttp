@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/ring.rs b/crates/quic/src/ring.rs
-index bf6ddb5..e8b18d2 100644
+index e50e139..b6b7253 100644
 --- a/crates/quic/src/ring.rs
 +++ b/crates/quic/src/ring.rs
-@@ -414,8 +414,9 @@ impl Page {
+@@ -418,8 +418,9 @@ impl Page {
                  work <= 3 * (i - lo),
              decreases hi - i,
          {
