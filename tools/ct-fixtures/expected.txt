@@ -22,6 +22,7 @@ ok ct_fixtures::fx::pos_vec_push_pair
 reject ct_fixtures::fx::W::g Root
 reject ct_fixtures::fx::neg_ambiguous_callee Unsupported
 reject ct_fixtures::fx::neg_ambiguous_generic Unsupported
+reject ct_fixtures::fx::neg_ambiguous_labels AmbiguousLabels
 reject ct_fixtures::fx::neg_box Unsupported
 reject ct_fixtures::fx::neg_char Unsupported
 reject ct_fixtures::fx::neg_closure_call Unsupported

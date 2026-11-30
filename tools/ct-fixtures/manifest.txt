@@ -53,6 +53,7 @@ root ct_fixtures::fx::W::g
 root ct_fixtures::fx::neg_ambiguous_callee
 root ct_fixtures::fx::neg_ambiguous_generic
 root ct_fixtures::fx::pos_generic_two_instances
+root ct_fixtures::fx::neg_ambiguous_labels
 root ct_fixtures::fx::pos_key_first_root
 root ct_fixtures::fx::neg_key_second_root
 # 8b translator coverage

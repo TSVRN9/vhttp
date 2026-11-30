@@ -143,11 +143,13 @@ pub fn dump(tcx: TyCtxt<'_>, krate: &str, file: &str, out: &Path) -> Result<(), 
         items.push(format!(r#"{{"def":{def},"name":{name},"inst":{inst},"attrs":{}}}"#, js!(attrs)));
     }
     d.run()?;
-    // each instance's def path in its defining crate (no re-exports), after `krate`: the first `,"kind":` of a row is
+    // each instance's def path in its defining crate (no re-exports) and its parent's `DefKind` (raw), after `krate`: the first `,"kind":` of a row is
     // its key (a JSON string value escapes its quotes)
     for (row, def) in d.insts.iter_mut().zip(d.inst_defs.iter()) {
-        let path = tcx.def_path(internal(tcx, *def)).to_string_no_crate_verbose();
-        *row = row.replacen(r#","kind":"#, &format!(r#","path":{},"kind":"#, js!(path)), 1);
+        let did = internal(tcx, *def);
+        let path = tcx.def_path(did).to_string_no_crate_verbose();
+        let parent_kind = tcx.opt_parent(did).map(|p| format!("{:?}", tcx.def_kind(p)));
+        *row = row.replacen(r#","kind":"#, &format!(r#","path":{},"parent_kind":{},"kind":"#, js!(path), js!(parent_kind)), 1);
     }
     d.layouts();
     // every local item (generic ones too: another crate's dump may instantiate them) and every dumped instance's def
@@ -775,9 +777,9 @@ mod tests {
                            "abi_align": 1, "size": {"num_bits": 8}});
         json!({"crate": "kc",
             "items": [{"def": 0, "name": "kc::f", "inst": 9, "attrs": ["#[ct::secret(a)]"]}],
-            "insts": [{"id": 9, "def": 0, "name": "kc::f", "key": "kc::f", "krate": "kc", "path": "::f", "kind": "Item", "body": body,
+            "insts": [{"id": 9, "def": 0, "name": "kc::f", "key": "kc::f", "krate": "kc", "path": "::f", "parent_kind": "Mod", "kind": "Item", "body": body,
                        "fn_sig": sig},
-                      {"id": 10, "def": 5, "name": "drop_in_place", "key": "drop_in_place", "krate": "core", "path": "::ptr::drop_in_place", "kind": "Shim",
+                      {"id": 10, "def": 5, "name": "drop_in_place", "key": "drop_in_place", "krate": "core", "path": "::ptr::drop_in_place", "parent_kind": "Mod", "kind": "Shim",
                        "body": null, "fn_sig": null}],
             "calls": [],
             "drops": [{"ty": 4, "glue": 10, "empty": true}],

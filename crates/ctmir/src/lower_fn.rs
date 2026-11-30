@@ -584,7 +584,7 @@ proof fn lemma_body_close(m: MirCrate, pol: Policy, ord: Seq<usize>, j: nat, b: 
         forall|i: int| 0 <= i < b.locals@.len() ==> lowers_ty(m, #[trigger] b.locals@[i].ty, locals[i], tyf()) && !ul_arr(m, b.locals@[i].ty),
         r.len() == b.blocks@.len(), r.len() > 0, r[0], cb.blocks@.len() == b.blocks@.len(),
         blocks_rel(m, pol, ord, b, b.locals@.len(), cb.locals@.len(), r, cb.blocks@, b.blocks@.len()),
-        cb.mark == key_mark(m.insts@[j as int].krate@, m.insts@[j as int].path@),
+        cb.mark == key_mark(m.insts@[j as int]),
     ensures lowers_body(m, pol, ord, j, cb, r),
 {
     reveal(blocks_rel);
@@ -839,7 +839,7 @@ pub fn lower_body(m: &MirCrate, pol: &Policy, order: &Vec<usize>, keys: &mut Key
     let info = FnInfo {
         path, is_root, attrs: attrs_of(m, x.def), param_names: param_names(b), block_sites, declassify_sites, stmt_sites, inst: j,
     };
-    let mark = x_key_mark(m.insts[j].krate.as_slice(), m.insts[j].path.as_slice());
+    let mark = x_key_mark(&m.insts[j]);
     // a marked fn has the budget stub's signature: `tick(Tracked<&mut Budget>, u64)`, `mint(Ghost<nat>)` (review I2)
     let shape = match mark {
         c::Mark::Tick => b.arg_count == 2 && locals.len() > 2 && matches!(locals[1], c::Ty::Unit)
@@ -861,13 +861,14 @@ pub fn lower_body(m: &MirCrate, pol: &Policy, order: &Vec<usize>, keys: &mut Key
 }
 
 /// `key_mark`.
-pub fn x_key_mark(krate: &[u8], path: &[u8]) -> (r: c::Mark)
-    ensures r == key_mark(krate@, path@),
+pub fn x_key_mark(i: &Inst) -> (r: c::Mark)
+    ensures r == key_mark(*i),
 {
-    proof { lemma_key_mark(krate@, path@); }
-    if !bytes_eq(krate, b"byteq") { c::Mark::Plain }
-    else if bytes_eq(path, b"::budget::tick") { c::Mark::Tick }
-    else if bytes_eq(path, b"::budget::mint") { c::Mark::Mint }
+    proof { lemma_key_mark(*i); }
+    let in_mod = match &i.parent_kind { Some(k) => bytes_eq(k.as_slice(), b"Mod"), None => false };
+    if !bytes_eq(i.krate.as_slice(), b"byteq") || !in_mod { c::Mark::Plain }
+    else if bytes_eq(i.path.as_slice(), b"::budget::tick") { c::Mark::Tick }
+    else if bytes_eq(i.path.as_slice(), b"::budget::mint") { c::Mark::Mint }
     else { c::Mark::Plain }
 }
 
@@ -976,12 +977,35 @@ fn x_has_lt(s: &Vec<u8>) -> (r: bool)
     false
 }
 
+fn x_item_ghost(m: &MirCrate, k: usize) -> (r: bool)
+    requires k < m.items@.len(),
+    ensures r == item_ghost(*m, k as int),
+{
+    let a = &m.items[k].attrs;
+    let mut q: usize = 0;
+    while q < a.len()
+        invariant q <= a@.len(), a@ == m.items@[k as int].attrs@,
+            forall|l: int| 0 <= l < q ==> !#[trigger] ghost_attr(a@[l]@),
+        decreases a.len() - q,
+    {
+        if starts_pub(&a[q], b"#[verus::internal(spec") || starts_pub(&a[q], b"#[verus::internal(proof") {
+            proof { assert(ghost_attr(m.items@[k as int].attrs@[q as int]@)); }
+            return true;
+        }
+        q += 1;
+    }
+    false
+}
+
 /// Item `k` may be `root`, and its instance's index.
 fn may_be(m: &MirCrate, k: usize, root: &[u8]) -> (r: (bool, Option<usize>))
     requires k < m.items@.len(),
     ensures r.0 == item_may_be(*m, k as int, root@), r.1 matches Some(j) ==> item_inst(*m, k as int) == Some(j as nat) && j < m.insts@.len(),
 {
     let it = &m.items[k];
+    if x_item_ghost(m, k) {
+        return (false, None);
+    }
     match it.inst {
         Some(id) => match x_inst_idx(m, id) {
             Some(j) => {

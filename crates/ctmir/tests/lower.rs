@@ -149,6 +149,23 @@ fn ambiguous_across_roots() {
     }
 }
 
+/// The shipped (Erase-mode) build's dumps carry Verus spec/proof items with no instance whose names hold `::<`
+/// (`<impl SpecParser for QuicVarInt<MINIMAL>>::spec_parse`): a generic item could be any root, but a ghost one never is.
+#[test]
+fn ghost_item_is_no_root_candidate() {
+    let mut m = dec(TINY);
+    let def = m.items[0].def;
+    let ghost = |attr: &str| Item { def, name: v("tiny::<impl Spec<A>>::spec_f"), inst: None, attrs: vec![v(attr)] };
+    m.items.push(ghost("#[verus::internal(spec)]"));
+    m.items.push(ghost("#[verus::internal(proof)]"));
+    assert!(lower(&m, &pol0(), b"tiny::call", &mut Vec::new()).is_ok(), "ghost items are skipped");
+    m.items.push(ghost("#[inline]"));
+    match lower(&m, &pol0(), b"tiny::call", &mut Vec::new()) {
+        Err(es) => assert!(es.iter().any(|e| matches!(e, Reject::Root { msg, .. } if s(msg).contains("root is ambiguous")))),
+        Ok(_) => panic!("a generic non-ghost item must keep the root ambiguous"),
+    }
+}
+
 /// Probe (Task 5 C2): label inference and `ctcore::explain` on the new `pos_drop_secret_option`
 /// program, the root's parameter declared secret, then with the glue's parameter declared secret.
 /// `CT_T5_OUT=<dir> cargo test -p ctmir --release --test lower -- --ignored probe_secret_option --nocapture`.

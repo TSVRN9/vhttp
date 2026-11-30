@@ -1245,27 +1245,28 @@ pub open spec fn step_term(m: MirCrate, pol: CallPolicy, b: Body, t: TerminatorK
     }
 }
 
-/// The mark of the fn whose instance is defined in crate `krate` at def path `path` (the dump's `krate` and `path`: the
-/// def's own crate and its path there, no re-exports) (Task 16 F1): `byteq`'s `::budget::tick` and `::budget::mint` are
-/// ordinary bodies, run like any other, whose calls also emit `Tick(k)` / `Mint` (`mark_ev`) before the body's events.
-/// Lowering refuses a marked fn of another signature (`x_key_mark`'s caller). Closed (its definition is
-/// `lemma_key_mark`'s ensures), so no other module's context compares every callee with the two names.
-pub closed spec fn key_mark(krate: Seq<u8>, path: Seq<u8>) -> CMark {
-    if krate != b"byteq"@ { CMark::Plain }
-    else if path == b"::budget::tick"@ { CMark::Tick } else if path == b"::budget::mint"@ { CMark::Mint } else { CMark::Plain }
+/// The mark of instance `i` (Task 16 F1): its def is `byteq`'s module item `::budget::tick` or `::budget::mint` (the
+/// dump's `krate`, `path` and `parent_kind`: the def's own crate, its path there with no re-exports, and its parent's
+/// kind, `Mod`, so a fn nested in a fn `budget` is not one). They are ordinary bodies, run like any other, whose calls
+/// also emit `Tick(k)` / `Mint` (`mark_ev`) before the body's events. Lowering refuses a marked fn of another signature
+/// (`x_key_mark`'s caller). Closed (its definition is `lemma_key_mark`'s ensures), so no other module's context compares
+/// every callee with the two names.
+pub closed spec fn key_mark(i: Inst) -> CMark {
+    if i.krate@ != b"byteq"@ || !(i.parent_kind matches Some(k) && k@ == b"Mod"@) { CMark::Plain }
+    else if i.path@ == b"::budget::tick"@ { CMark::Tick } else if i.path@ == b"::budget::mint"@ { CMark::Mint } else { CMark::Plain }
 }
 
-pub proof fn lemma_key_mark(krate: Seq<u8>, path: Seq<u8>)
-    ensures key_mark(krate, path) == (if krate != b"byteq"@ { CMark::Plain }
-        else if path == b"::budget::tick"@ { CMark::Tick } else if path == b"::budget::mint"@ { CMark::Mint }
+pub proof fn lemma_key_mark(i: Inst)
+    ensures key_mark(i) == (if i.krate@ != b"byteq"@ || !(i.parent_kind matches Some(k) && k@ == b"Mod"@) { CMark::Plain }
+        else if i.path@ == b"::budget::tick"@ { CMark::Tick } else if i.path@ == b"::budget::mint"@ { CMark::Mint }
         else { CMark::Plain }),
 {
 }
 
-/// A fn of a crate other than `byteq`, by the name's length, is unmarked.
-pub proof fn lemma_key_plain(krate: Seq<u8>, path: Seq<u8>)
-    requires krate.len() != 5,
-    ensures key_mark(krate, path) == CMark::Plain,
+/// An instance of a crate other than `byteq`, by the name's length, is unmarked.
+pub proof fn lemma_key_plain(i: Inst)
+    requires i.krate@.len() != 5,
+    ensures key_mark(i) == CMark::Plain,
 {
     assert(b"byteq"@.len() == 5);
 }
@@ -1279,7 +1280,7 @@ pub open spec fn body_call(m: MirCrate, pol: CallPolicy, j: nat, cb: Body, vs: S
     if fuel == 0 { Err(Out::Fuel) } else if !args_ok(m, cb, fr, vs) { Err(Out::Panic) } else {
         match mir_run(m, pol, j, mir_entry(m, j, vs, call_slots(m, cb, fr, vs)), (fuel - 1) as nat) {
             Out::Done(cf, e, s) => match return_to(m, cb, fr, vs, cf) {
-                Some((r, f2)) => Ok((r, f2, mark_ev(key_mark(m.insts@[j as int].krate@, m.insts@[j as int].path@), vs) + e, s)),
+                Some((r, f2)) => Ok((r, f2, mark_ev(key_mark(m.insts@[j as int]), vs) + e, s)),
                 None => Err(Out::Panic),
             },
             o => Err(o),

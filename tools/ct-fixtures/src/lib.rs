@@ -378,6 +378,36 @@ pub mod fx {
         id2(a) as u64 ^ id2(b)
     }
 
+    pub trait Mix {
+        fn mix(x: Self) -> u64;
+    }
+
+    impl Mix for u32 {
+        #[ct::secret(x)]
+        fn mix(x: Self) -> u64 {
+            0
+        }
+    }
+
+    impl Mix for u64 {
+        #[ct::secret(x)]
+        fn mix(x: Self) -> u64 {
+            x
+        }
+    }
+
+    #[ct::secret(x)]
+    pub fn id3<T: Mix>(x: T) -> u64 {
+        T::mix(x)
+    }
+
+    #[ct::secret(a, b)]
+    pub fn neg_ambiguous_labels(a: u32, b: u64) -> u64 {
+        // AmbiguousLabels: two instances of the unnamed `id3` whose return labels differ (public from u32's `mix`,
+        // secret from u64's)
+        id3(a) ^ id3(b)
+    }
+
     #[ct::public(x)]
     pub fn pos_key_first_root(x: u32) -> u32 {
         // binds ct_fixtures::fx::W::h to W::<u32>::h for this crate
