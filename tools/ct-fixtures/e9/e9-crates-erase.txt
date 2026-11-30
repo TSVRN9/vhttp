@@ -3,6 +3,10 @@ member e9fix
 member e9up
 member shell
 member e9erase
+member-dir e9fix/
+member-dir e9up/
+member-dir shell/
+member-dir e9erase/
 external core
 external alloc
 external std

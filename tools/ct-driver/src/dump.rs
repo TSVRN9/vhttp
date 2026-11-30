@@ -8,7 +8,9 @@
 //! locality filter, raw.rs), `statics` (each codegenned static, thread-local or not, with what its initializer reaches),
 //! `asm` (each global asm item), `reifies` (each `ReifyFnPointer`/`ClosureFnPointer` operand type with the instance it reifies to) and `marks`
 //! (each dumped instance's def and its ancestors: path, parent, `DefKind`, the `expn_that_defined` chain, the tool
-//! attributes); ctmir decides what any of it means. Value conditions are only "already visited?", `null` for `None`/`Err`, the spec's selections,
+//! attributes, cfg records, an impl's self-type ADT), `lex` (the crate's own source files' `cfg`-family and Verus-cfg
+//! identifiers, with the next token and the group that follows) and `crates` (each crate's name and root source file);
+//! ctmir decides what any of it means. Value conditions are only "already visited?", `null` for `None`/`Err`, the spec's selections,
 //! structural matches past rustc_public visitor gaps, and the query preconditions noted inline. `dangling` re-reads
 //! the output; the file gets its final name only if no id dangles.
 
@@ -143,6 +145,7 @@ pub fn dump(tcx: TyCtxt<'_>, krate: &str, file: &str, out: &Path) -> Result<(), 
     let defs: Vec<rustc_public::DefId> = rustc_public::all_local_items().iter().map(|i| i.def_id())
         .chain(d.order.iter().map(|i| i.def.def_id())).collect();
     let marks = marks(tcx, &defs);
+    let (lex, crates) = (lex(tcx), crates(tcx));
     let mut text = format!(r#"{{"crate":{}"#, js!(krate));
     let tables = [
         ("items", &items), ("insts", &d.insts), ("calls", &d.calls), ("drops", &d.drops), ("tys", &d.tys),
@@ -153,7 +156,8 @@ pub fn dump(tcx: TyCtxt<'_>, krate: &str, file: &str, out: &Path) -> Result<(), 
     }
     // E9's record, one object (rustc's `share_generics` setting: E9's edges assume a generic is codegenned where used)
     text += &format!(r#","e9":{{"share_generics":{}"#, js!(tcx.sess.opts.share_generics()));
-    for (name, rows) in [("mono", &monos), ("statics", &srows), ("asm", &arows), ("reifies", &d.reifies), ("marks", &marks)] {
+    for (name, rows) in [("mono", &monos), ("statics", &srows), ("asm", &arows), ("reifies", &d.reifies), ("marks", &marks),
+        ("lex", &lex), ("crates", &crates)] {
         text += &format!(r#","{name}":[{}]"#, rows.join(","));
     }
     text += "}}";
@@ -174,11 +178,13 @@ pub fn dump(tcx: TyCtxt<'_>, krate: &str, file: &str, out: &Path) -> Result<(), 
 /// `DefPathHash` (the def's identity across compilations), path (rustc_public's, crate-qualified), parent, `DefKind`, the expansions from
 /// `expn_that_defined` up to the root (innermost first; `mac`/`krate` null for an expansion without a macro def, e.g.
 /// a registered tool attribute), its tool attributes (rustc_public's `all_tool_attrs`, as `items[].attrs`) and its cfg
-/// records (`cfgs`); the three are null for a def of another crate (that crate's own dump has them).
+/// records (`cfgs`); the three are null for a def of another crate (that crate's own dump has them). A local impl's row
+/// also names its self type's ADT (`self_adt`, null for another self type), which then gets a row (and its ancestors).
 fn marks(tcx: TyCtxt<'_>, defs: &[rustc_public::DefId]) -> Vec<String> {
     let (mut rows, mut seen) = (Vec::new(), HashSet::new());
-    for d in defs {
-        let mut cur = Some(internal(tcx, *d));
+    let mut work: Vec<rustc_span::def_id::DefId> = defs.iter().rev().map(|d| internal(tcx, *d)).collect();
+    while let Some(d) = work.pop() {
+        let mut cur = Some(d);
         while let Some(did) = cur {
             if !seen.insert(did) {
                 break;
@@ -195,8 +201,17 @@ fn marks(tcx: TyCtxt<'_>, defs: &[rustc_public::DefId]) -> Vec<String> {
             let (a, b) = tcx.def_path_hash(did).0.split();
             let (def, hash, path) = (js!(sdef), js!(format!("{:016x}{:016x}", a.as_u64(), b.as_u64())), js!(sdef.name()));
             let (par, kind) = (js!(parent.map(|p| stable::<_>(p))), js!(format!("{:?}", tcx.def_kind(did))));
-            rows.push(format!(r#"{{"def":{def},"hash":{hash},"path":{path},"parent":{par},"kind":{kind},"expn":{},"attrs":{},"cfgs":{}}}"#,
-                expn.unwrap_or_else(|| "null".into()), js!(attrs), cfgs.map(|c| format!("[{}]", c.join(","))).unwrap_or_else(|| "null".into())));
+            let adt = match (did.is_local(), tcx.def_kind(did)) {
+                (true, rustc_hir::def::DefKind::Impl { .. }) => match tcx.type_of(did).instantiate_identity().skip_normalization().kind() {
+                    rustc_middle::ty::TyKind::Adt(a, _) => Some(a.did()),
+                    _ => None,
+                },
+                _ => None,
+            };
+            work.extend(adt);
+            rows.push(format!(r#"{{"def":{def},"hash":{hash},"path":{path},"parent":{par},"kind":{kind},"expn":{},"attrs":{},"cfgs":{},"self_adt":{}}}"#,
+                expn.unwrap_or_else(|| "null".into()), js!(attrs), cfgs.map(|c| format!("[{}]", c.join(","))).unwrap_or_else(|| "null".into()),
+                js!(adt.map(|a| stable::<_>(a)))));
             cur = parent;
         }
     }
@@ -234,8 +249,9 @@ fn pred(e: &rustc_ast::attr::data_structures::CfgEntry) -> String {
 
 /// The cfg records of an HIR owner (empty for a local def that is not one, whose owner is an ancestor): every
 /// `#[cfg]` that held (`CfgTrace`: its predicate and its span's expansion chain), every `#[cfg_attr]` (`CfgAttrTrace`:
-/// rustc keeps neither its predicate nor a span), and every `cfg!`/`cfg_select!` expansion in its bodies (the
-/// invocation's source text and the expansion chain of the code it produced).
+/// rustc keeps neither its predicate nor a span), and every expansion in its bodies of a macro whose definition is named
+/// `cfg` or `cfg_select` (whatever name the invocation used: the invocation's source text, its call site's file and
+/// byte offset, and the expansion chain of the code it produced).
 fn cfgs(tcx: TyCtxt<'_>, l: rustc_span::def_id::LocalDefId) -> Vec<String> {
     use rustc_hir::attrs::AttributeKind;
     let hid = tcx.local_def_id_to_hir_id(l);
@@ -248,11 +264,11 @@ fn cfgs(tcx: TyCtxt<'_>, l: rustc_span::def_id::LocalDefId) -> Vec<String> {
             match a {
                 rustc_hir::Attribute::Parsed(AttributeKind::CfgTrace(es)) => {
                     for (e, sp) in es.iter() {
-                        out.push(format!(r#"{{"kind":"trace","pred":{},"expn":{}}}"#, js!(pred(e)), links(tcx, sp.ctxt().outer_expn())));
+                        out.push(format!(r#"{{"kind":"trace","pred":{},"expn":{},"site":null}}"#, js!(pred(e)), links(tcx, sp.ctxt().outer_expn())));
                     }
                 }
                 rustc_hir::Attribute::Parsed(AttributeKind::CfgAttrTrace) => {
-                    out.push(r#"{"kind":"attr_trace","pred":null,"expn":null}"#.to_string());
+                    out.push(r#"{"kind":"attr_trace","pred":null,"expn":null,"site":null}"#.to_string());
                 }
                 _ => {}
             }
@@ -261,15 +277,76 @@ fn cfgs(tcx: TyCtxt<'_>, l: rustc_span::def_id::LocalDefId) -> Vec<String> {
     for n in tcx.hir_owner_nodes(hid.owner).nodes.iter() {
         if let rustc_hir::Node::Expr(e) = n.node {
             let d = e.span.ctxt().outer_expn_data();
-            if let rustc_span::hygiene::ExpnKind::Macro(_, name) = d.kind {
-                if name.as_str() == "cfg" || name.as_str() == "cfg_select" {
-                    let text = tcx.sess.source_map().span_to_snippet(d.call_site).ok();
-                    out.push(format!(r#"{{"kind":"macro","pred":{},"expn":{}}}"#, js!(text), links(tcx, e.span.ctxt().outer_expn())));
-                }
+            let named = d.macro_def_id.map(|m| tcx.item_name(m));
+            if named.is_some_and(|n| n.as_str() == "cfg" || n.as_str() == "cfg_select") {
+                let sm = tcx.sess.source_map();
+                let text = sm.span_to_snippet(d.call_site).ok();
+                let at = sm.lookup_byte_offset(d.call_site.lo());
+                let site = format!(r#"{{"file":{},"off":{}}}"#, js!(at.sf.name.prefer_local_unconditionally().to_string()), at.pos.0);
+                out.push(format!(r#"{{"kind":"macro","pred":{},"expn":{},"site":{site}}}"#, js!(text), links(tcx, e.span.ctxt().outer_expn())));
             }
         }
     }
     out
+}
+
+/// E9's source lex: every source file of this crate in the source map (each one rustc read for it), lexed by
+/// `rustc_lexer` on the normalized text the source map holds (so offsets are the source map's). One row per identifier
+/// token (`r#` kept) whose name, without `r#`, is `cfg`, `cfg_attr` or `cfg_select`, or starts with `verus_keep_ghost` or
+/// `verus_verify`: its file, byte offset, the text of the next token that is not whitespace or a comment (`""` at the end),
+/// and the inner text of the delimited group that starts there, or after a `!` there (null if none).
+fn lex(tcx: TyCtxt<'_>) -> Vec<String> {
+    use rustc_lexer::TokenKind as K;
+    let mut rows = Vec::new();
+    for sf in tcx.sess.source_map().files().iter() {
+        let Some(src) = sf.src.as_ref().filter(|_| sf.cnum == rustc_span::def_id::LOCAL_CRATE) else { continue };
+        let file = js!(sf.name.prefer_local_unconditionally().to_string());
+        let mut toks = Vec::new();
+        let mut at = 0usize;
+        for t in rustc_lexer::tokenize(src, rustc_lexer::FrontmatterAllowed::Yes) {
+            let len = t.len as usize;
+            if !matches!(t.kind, K::Whitespace | K::LineComment { .. } | K::BlockComment { .. }) {
+                toks.push((t.kind, at, at + len));
+            }
+            at += len;
+        }
+        let text = |k: usize| toks.get(k).map(|&(_, a, b)| &src[a..b]).unwrap_or("");
+        let open = |k: usize| matches!(toks.get(k), Some((K::OpenParen | K::OpenBrace | K::OpenBracket, _, _)));
+        // the inner text of the group opened at token `k`
+        let group = |k: usize| {
+            let mut depth = 0i64;
+            for (q, &(kind, _, b)) in toks.iter().enumerate().skip(k) {
+                depth += match kind { K::OpenParen | K::OpenBrace | K::OpenBracket => 1, K::CloseParen | K::CloseBrace | K::CloseBracket => -1, _ => 0 };
+                if depth == 0 {
+                    return Some(&src[toks[k].2..toks[q].1]).filter(|_| q > k).or(Some(&src[toks[k].2..b - 1]));
+                }
+            }
+            None
+        };
+        for (k, &(kind, a, b)) in toks.iter().enumerate() {
+            if !matches!(kind, K::Ident | K::RawIdent) {
+                continue;
+            }
+            let id = &src[a..b];
+            let bare = id.strip_prefix("r#").unwrap_or(id);
+            let named = matches!(bare, "cfg" | "cfg_attr" | "cfg_select") || bare.starts_with("verus_keep_ghost") || bare.starts_with("verus_verify");
+            if !named {
+                continue;
+            }
+            let g = if open(k + 1) { group(k + 1) } else if text(k + 1) == "!" && open(k + 2) { group(k + 2) } else { None };
+            rows.push(format!(r#"{{"file":{file},"off":{a},"ident":{},"next":{},"group":{}}}"#, js!(id), js!(text(k + 1)), js!(g)));
+        }
+    }
+    rows
+}
+
+/// Each crate of this compilation (this one, then every upstream one): its name and its root source file's name.
+fn crates(tcx: TyCtxt<'_>) -> Vec<String> {
+    let sm = tcx.sess.source_map();
+    std::iter::once(rustc_span::def_id::LOCAL_CRATE).chain(tcx.crates(()).iter().copied()).map(|c| {
+        let src = sm.span_to_filename(tcx.def_span(c.as_def_id())).prefer_local_unconditionally().to_string();
+        format!(r#"{{"name":{},"src":{}}}"#, js!(tcx.crate_name(c).to_string()), js!(src))
+    }).collect()
 }
 
 impl Dump {

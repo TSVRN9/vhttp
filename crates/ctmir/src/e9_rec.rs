@@ -1,4 +1,4 @@
-//! E9's record in a dump (Task 16, FD-6): the dump's `mono`, `reifies` and `marks` tables
+//! E9's record in a dump (Task 16, FD-6): the dump's `mono`, `statics`, `asm`, `reifies`, `marks`, `lex` and `crates` tables
 //! (tools/ct-driver/src/dump.rs), mirrored as written, with the decode spec (`decode_e9`, serde's conventions as in
 //! `schema`) and its verified decoders. The dumper decides nothing here; `e9` gives the tables their meaning.
 #[allow(unused_imports)]
@@ -35,15 +35,30 @@ pub struct ReifyRow { pub fn_ty: Ty, pub inst: Option<InstanceDef> }
 #[derive(Debug, PartialEq, Eq)]
 pub struct Expn { pub kind: Vec<u8>, pub mac: Option<Vec<u8>>, pub krate: Option<Vec<u8>> }
 
-/// A cfg record of an HIR owner: `kind` `trace` (a `#[cfg]` that held: `pred` its predicate, `expn` its span's
-/// expansion chain), `attr_trace` (a `#[cfg_attr]`: rustc keeps no predicate or span) or `macro` (a `cfg!`/`cfg_select!`:
-/// `pred` the invocation's source text, `expn` the chain of the code it produced).
+/// A source position: a source file's name (as the source map prints it) and a byte offset in its text.
 #[derive(Debug, PartialEq, Eq)]
-pub struct CfgRec { pub kind: Vec<u8>, pub pred: Option<Vec<u8>>, pub expn: Option<Vec<Expn>> }
+pub struct Site { pub file: Vec<u8>, pub off: usize }
+
+/// A cfg record of an HIR owner: `kind` `trace` (a `#[cfg]` that held: `pred` its predicate, `expn` its span's
+/// expansion chain), `attr_trace` (a `#[cfg_attr]`: rustc keeps no predicate or span) or `macro` (an expansion of a
+/// macro whose definition is named `cfg` or `cfg_select`: `pred` the invocation's source text, `expn` the chain of the
+/// code it produced, `site` the invocation's position).
+#[derive(Debug, PartialEq, Eq)]
+pub struct CfgRec { pub kind: Vec<u8>, pub pred: Option<Vec<u8>>, pub expn: Option<Vec<Expn>>, pub site: Option<Site> }
+
+/// A source lex row: an identifier token (`ident`, `r#` kept) named `cfg`, `cfg_attr`, `cfg_select`, or starting with
+/// `verus_keep_ghost`/`verus_verify`, at `file`/`off`; the next token's text (`next`, not whitespace or a comment); the
+/// inner text of the delimited group that starts there or after a `!` there (`group`).
+#[derive(Debug, PartialEq, Eq)]
+pub struct LexRow { pub file: Vec<u8>, pub off: usize, pub ident: Vec<u8>, pub next: Vec<u8>, pub group: Option<Vec<u8>> }
+
+/// A crate of the compilation: its name and its root source file's name.
+#[derive(Debug, PartialEq, Eq)]
+pub struct CrateRow { pub name: Vec<u8>, pub src: Vec<u8> }
 
 /// One def: its `DefPathHash` (hex), path, parent, `DefKind` (Debug), expansion chain from `expn_that_defined`
-/// (innermost first), tool attributes and cfg records (empty unless the def is an HIR owner). `expn`, `attrs` and
-/// `cfgs` are `None` for a def of another crate.
+/// (innermost first), tool attributes and cfg records (empty unless the def is an HIR owner); for a local impl, its
+/// self type's ADT. `expn`, `attrs` and `cfgs` are `None` for a def of another crate.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Mark {
     pub def: DefId,
@@ -54,6 +69,7 @@ pub struct Mark {
     pub expn: Option<Vec<Expn>>,
     pub attrs: Option<Vec<Vec<u8>>>,
     pub cfgs: Option<Vec<CfgRec>>,
+    pub self_adt: Option<DefId>,
 }
 
 /// A codegenned static: its path, whether it is thread-local, and the fns its initializer's pointers reach.
@@ -73,6 +89,8 @@ pub struct E9Rec {
     pub asm: Vec<AsmRow>,
     pub reifies: Vec<ReifyRow>,
     pub marks: Vec<Mark>,
+    pub lex: Vec<LexRow>,
+    pub crates: Vec<CrateRow>,
 }
 
 // ------------------------------------------------------------------ the decode spec
@@ -120,12 +138,37 @@ pub open spec fn decode_opt_expns(j: Json, x: Option<Vec<Expn>>) -> bool {
     match x { None => j == Json::Null, Some(v) => decode_expns(j, v@) }
 }
 
+pub open spec fn decode_site(j: Json, x: Site) -> bool {
+    obj(j, 2) && key(j, 0) == b"file"@ && decode_str(fld(j, 0), x.file) && key(j, 1) == b"off"@ && decode_usize(fld(j, 1), x.off)
+}
+
+pub open spec fn decode_opt_site(j: Json, x: Option<Site>) -> bool {
+    match x { None => j == Json::Null, Some(v) => decode_site(j, v) }
+}
+
 pub open spec fn decode_cfg(j: Json, x: CfgRec) -> bool {
-    obj(j, 3)
+    obj(j, 4)
     && key(j, 0) == b"kind"@ && decode_str(fld(j, 0), x.kind)
     && key(j, 1) == b"pred"@ && decode_opt_str(fld(j, 1), x.pred)
     && key(j, 2) == b"expn"@ && decode_opt_expns(fld(j, 2), x.expn)
+    && key(j, 3) == b"site"@ && decode_opt_site(fld(j, 3), x.site)
 }
+
+pub open spec fn decode_lex_row(j: Json, x: LexRow) -> bool {
+    obj(j, 5)
+    && key(j, 0) == b"file"@ && decode_str(fld(j, 0), x.file)
+    && key(j, 1) == b"off"@ && decode_usize(fld(j, 1), x.off)
+    && key(j, 2) == b"ident"@ && decode_str(fld(j, 2), x.ident)
+    && key(j, 3) == b"next"@ && decode_str(fld(j, 3), x.next)
+    && key(j, 4) == b"group"@ && decode_opt_str(fld(j, 4), x.group)
+}
+
+pub open spec fn decode_crate_row(j: Json, x: CrateRow) -> bool {
+    obj(j, 2) && key(j, 0) == b"name"@ && decode_str(fld(j, 0), x.name) && key(j, 1) == b"src"@ && decode_str(fld(j, 1), x.src)
+}
+
+pub open spec fn decode_lex_rows(j: Json, xs: Seq<LexRow>) -> bool { decode_list(j, xs, |j: Json, x: LexRow| decode_lex_row(j, x)) }
+pub open spec fn decode_crate_rows(j: Json, xs: Seq<CrateRow>) -> bool { decode_list(j, xs, |j: Json, x: CrateRow| decode_crate_row(j, x)) }
 
 pub open spec fn decode_cfgs(j: Json, xs: Seq<CfgRec>) -> bool { decode_list(j, xs, |j: Json, x: CfgRec| decode_cfg(j, x)) }
 
@@ -134,7 +177,7 @@ pub open spec fn decode_opt_cfgs(j: Json, x: Option<Vec<CfgRec>>) -> bool {
 }
 
 pub open spec fn decode_mark(j: Json, x: Mark) -> bool {
-    obj(j, 8)
+    obj(j, 9)
     && key(j, 0) == b"def"@ && decode_usize(fld(j, 0), x.def)
     && key(j, 1) == b"hash"@ && decode_str(fld(j, 1), x.hash)
     && key(j, 2) == b"path"@ && decode_str(fld(j, 2), x.path)
@@ -143,6 +186,7 @@ pub open spec fn decode_mark(j: Json, x: Mark) -> bool {
     && key(j, 5) == b"expn"@ && decode_opt_expns(fld(j, 5), x.expn)
     && key(j, 6) == b"attrs"@ && decode_opt_strs(fld(j, 6), x.attrs)
     && key(j, 7) == b"cfgs"@ && decode_opt_cfgs(fld(j, 7), x.cfgs)
+    && key(j, 8) == b"self_adt"@ && decode_opt_usize(fld(j, 8), x.self_adt)
 }
 
 pub open spec fn decode_monos(j: Json, xs: Seq<MonoRow>) -> bool { decode_list(j, xs, |j: Json, x: MonoRow| decode_mono_row(j, x)) }
@@ -168,13 +212,15 @@ pub open spec fn decode_asm_rows(j: Json, xs: Seq<AsmRow>) -> bool { decode_list
 
 /// The `e9` object.
 pub open spec fn decode_e9_obj(j: Json, x: E9Rec) -> bool {
-    obj(j, 6)
+    obj(j, 8)
     && key(j, 0) == b"share_generics"@ && decode_bool(fld(j, 0), x.share_generics)
     && key(j, 1) == b"mono"@ && decode_monos(fld(j, 1), x.mono@)
     && key(j, 2) == b"statics"@ && decode_static_rows(fld(j, 2), x.statics@)
     && key(j, 3) == b"asm"@ && decode_asm_rows(fld(j, 3), x.asm@)
     && key(j, 4) == b"reifies"@ && decode_reifies(fld(j, 4), x.reifies@)
     && key(j, 5) == b"marks"@ && decode_marks(fld(j, 5), x.marks@)
+    && key(j, 6) == b"lex"@ && decode_lex_rows(fld(j, 6), x.lex@)
+    && key(j, 7) == b"crates"@ && decode_crate_rows(fld(j, 7), x.crates@)
 }
 
 /// E9's record of the dump object `j` (whose other tables `schema::decode_crate` reads).
@@ -236,15 +282,65 @@ fn dec_opt_expns(j: Json) -> (r: Option<Option<Vec<Expn>>>)
     }
 }
 
+fn dec_site(j: Json) -> (r: Option<Site>)
+    ensures match r { Some(x) => decode_site(j, x), None => forall|x: Site| !decode_site(j, x) },
+{
+    if !(is_obj(&j, 2) && key_is(&j, 0, b"file") && key_is(&j, 1, b"off")) { return None; }
+    let mut f = into_members(j);
+    let file = dec_str(take_fld(&mut f, 0))?;
+    let off = dec_usize(take_fld(&mut f, 1))?;
+    Some(Site { file, off })
+}
+
+fn dec_opt_site(j: Json) -> (r: Option<Option<Site>>)
+    ensures match r { Some(x) => decode_opt_site(j, x), None => forall|x: Option<Site>| !decode_opt_site(j, x) },
+{
+    if is_null(&j) { return Some(None); }
+    match dec_site(j) {
+        Some(v) => Some(Some(v)),
+        None => {
+            assert forall|x: Option<Site>| !decode_opt_site(j, x) by { if x is Some { assert(!decode_site(j, x->Some_0)); } }
+            None
+        },
+    }
+}
+
 fn dec_cfg(j: Json) -> (r: Option<CfgRec>)
     ensures match r { Some(x) => decode_cfg(j, x), None => forall|x: CfgRec| !decode_cfg(j, x) },
 {
-    if !(is_obj(&j, 3) && key_is(&j, 0, b"kind") && key_is(&j, 1, b"pred") && key_is(&j, 2, b"expn")) { return None; }
+    if !(is_obj(&j, 4) && key_is(&j, 0, b"kind") && key_is(&j, 1, b"pred") && key_is(&j, 2, b"expn") && key_is(&j, 3, b"site")) {
+        return None;
+    }
     let mut f = into_members(j);
     let kind = dec_str(take_fld(&mut f, 0))?;
     let pred = dec_opt_str(take_fld(&mut f, 1))?;
     let expn = dec_opt_expns(take_fld(&mut f, 2))?;
-    Some(CfgRec { kind, pred, expn })
+    let site = dec_opt_site(take_fld(&mut f, 3))?;
+    Some(CfgRec { kind, pred, expn, site })
+}
+
+fn dec_lex_row(j: Json) -> (r: Option<LexRow>)
+    ensures match r { Some(x) => decode_lex_row(j, x), None => forall|x: LexRow| !decode_lex_row(j, x) },
+{
+    if !(is_obj(&j, 5) && key_is(&j, 0, b"file") && key_is(&j, 1, b"off") && key_is(&j, 2, b"ident") && key_is(&j, 3, b"next")
+        && key_is(&j, 4, b"group")) { return None; }
+    let mut f = into_members(j);
+    let file = dec_str(take_fld(&mut f, 0))?;
+    let off = dec_usize(take_fld(&mut f, 1))?;
+    let ident = dec_str(take_fld(&mut f, 2))?;
+    let next = dec_str(take_fld(&mut f, 3))?;
+    let group = dec_opt_str(take_fld(&mut f, 4))?;
+    Some(LexRow { file, off, ident, next, group })
+}
+
+fn dec_crate_row(j: Json) -> (r: Option<CrateRow>)
+    ensures match r { Some(x) => decode_crate_row(j, x), None => forall|x: CrateRow| !decode_crate_row(j, x) },
+{
+    if !(is_obj(&j, 2) && key_is(&j, 0, b"name") && key_is(&j, 1, b"src")) { return None; }
+    let mut f = into_members(j);
+    let name = dec_str(take_fld(&mut f, 0))?;
+    let src = dec_str(take_fld(&mut f, 1))?;
+    Some(CrateRow { name, src })
 }
 
 fn dec_opt_cfgs(j: Json) -> (r: Option<Option<Vec<CfgRec>>>)
@@ -323,9 +419,9 @@ fn dec_expn(j: Json) -> (r: Option<Expn>)
 fn dec_mark(j: Json) -> (r: Option<Mark>)
     ensures match r { Some(x) => decode_mark(j, x), None => forall|x: Mark| !decode_mark(j, x) },
 {
-    if !(is_obj(&j, 8) && key_is(&j, 0, b"def") && key_is(&j, 1, b"hash") && key_is(&j, 2, b"path")
+    if !(is_obj(&j, 9) && key_is(&j, 0, b"def") && key_is(&j, 1, b"hash") && key_is(&j, 2, b"path")
         && key_is(&j, 3, b"parent") && key_is(&j, 4, b"kind") && key_is(&j, 5, b"expn") && key_is(&j, 6, b"attrs")
-        && key_is(&j, 7, b"cfgs")) {
+        && key_is(&j, 7, b"cfgs") && key_is(&j, 8, b"self_adt")) {
         return None;
     }
     let mut f = into_members(j);
@@ -337,7 +433,8 @@ fn dec_mark(j: Json) -> (r: Option<Mark>)
     let expn = dec_opt_expns(take_fld(&mut f, 5))?;
     let attrs = dec_opt_strs(take_fld(&mut f, 6))?;
     let cfgs = dec_opt_cfgs(take_fld(&mut f, 7))?;
-    Some(Mark { def, hash, path, parent, kind, expn, attrs, cfgs })
+    let self_adt = dec_opt_usize(take_fld(&mut f, 8))?;
+    Some(Mark { def, hash, path, parent, kind, expn, attrs, cfgs, self_adt })
 }
 
 } // verus!
@@ -350,6 +447,8 @@ dec_list!(dec_reifies, ReifyRow, decode_reifies, decode_reify_row, dec_reify_row
 dec_list!(dec_static_rows, StaticRow, decode_static_rows, decode_static_row, dec_static_row);
 dec_list!(dec_asm_rows, AsmRow, decode_asm_rows, decode_asm_row, dec_asm_row);
 dec_list!(dec_marks, Mark, decode_marks, decode_mark, dec_mark);
+dec_list!(dec_lex_rows, LexRow, decode_lex_rows, decode_lex_row, dec_lex_row);
+dec_list!(dec_crate_rows, CrateRow, decode_crate_rows, decode_crate_row, dec_crate_row);
 
 verus! {
 
@@ -358,8 +457,9 @@ pub fn dec_e9(Ghost(j): Ghost<Json>, o: Json) -> (r: Option<E9Rec>)
     requires obj(j, 12), key(j, 11) == b"e9"@, o == fld(j, 11),
     ensures match r { Some(x) => decode_e9(j, x), None => forall|x: E9Rec| !decode_e9(j, x) },
 {
-    if !(is_obj(&o, 6) && key_is(&o, 0, b"share_generics") && key_is(&o, 1, b"mono") && key_is(&o, 2, b"statics")
-        && key_is(&o, 3, b"asm") && key_is(&o, 4, b"reifies") && key_is(&o, 5, b"marks")) { return None; }
+    if !(is_obj(&o, 8) && key_is(&o, 0, b"share_generics") && key_is(&o, 1, b"mono") && key_is(&o, 2, b"statics")
+        && key_is(&o, 3, b"asm") && key_is(&o, 4, b"reifies") && key_is(&o, 5, b"marks") && key_is(&o, 6, b"lex")
+        && key_is(&o, 7, b"crates")) { return None; }
     let mut f = into_members(o);
     let share_generics = match dec_bool(take_fld(&mut f, 0)) { Some(v) => v, None => { return None; } };
     let mono = match dec_monos(take_fld(&mut f, 1)) { Some(v) => v, None => { return None; } };
@@ -367,7 +467,9 @@ pub fn dec_e9(Ghost(j): Ghost<Json>, o: Json) -> (r: Option<E9Rec>)
     let asm = match dec_asm_rows(take_fld(&mut f, 3)) { Some(v) => v, None => { return None; } };
     let reifies = match dec_reifies(take_fld(&mut f, 4)) { Some(v) => v, None => { return None; } };
     let marks = match dec_marks(take_fld(&mut f, 5)) { Some(v) => v, None => { return None; } };
-    Some(E9Rec { share_generics, mono, statics, asm, reifies, marks })
+    let lex = match dec_lex_rows(take_fld(&mut f, 6)) { Some(v) => v, None => { return None; } };
+    let crates = match dec_crate_rows(take_fld(&mut f, 7)) { Some(v) => v, None => { return None; } };
+    Some(E9Rec { share_generics, mono, statics, asm, reifies, marks, lex, crates })
 }
 
 } // verus!

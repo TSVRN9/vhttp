@@ -1,5 +1,5 @@
 # E9's manifest for the shipped build (lane C's real-tree run): the workspace members, each with a dump (server's bin
-# included, crate name server), and the crates outside E9: the Rust toolchain's, Verus's (vstd, verus_builtin), and
+# included, crate name server), their source directories, and the crates outside E9: the Rust toolchain's, Verus's (vstd, verus_builtin), and
 # the registry crates the tree still uses (vest_lib, being dropped; libc, until the os adapter lands).
 member byteq
 member crypto
@@ -9,6 +9,14 @@ member quictls
 member server
 member tls
 member wire
+member-dir crates/byteq/
+member-dir crates/crypto/
+member-dir crates/h3/
+member-dir crates/quic/
+member-dir crates/quictls/
+member-dir crates/server/
+member-dir crates/tls/
+member-dir crates/wire/
 external core
 external alloc
 external std

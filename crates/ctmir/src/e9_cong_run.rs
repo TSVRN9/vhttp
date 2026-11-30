@@ -384,6 +384,12 @@ proof fn lemma_ws_ok1(ds1: Seq<Dump9>, ds2: Seq<Dump9>, man: Seq<u8>)
         lemma_at(ds1[x].m, ds2[x].m, i as nat);
         assert(is_member(ls, ds1[x].m.insts@[i].krate@) || is_external(ls, ds1[x].m.insts@[i].krate@));
     }
+    assert forall|x: int, i: int| 0 <= x < ds2.len() && 0 <= i < ds2[x].e.crates@.len() implies src_ok(ls, #[trigger] ds2[x].e.crates@[i]) by {
+        lemma_dx(ds1, ds2, x as nat);
+        lemma_map2(ds1[x].e.crates@, ds2[x].e.crates@, |c: CrateRow| crate_row_v(c));
+        assert(crate_row_v(ds1[x].e.crates@[i]) == crate_row_v(ds2[x].e.crates@[i]));
+        assert(src_ok(ls, ds1[x].e.crates@[i]));
+    }
 }
 
 proof fn lemma_line9_1(ds1: Seq<Dump9>, ds2: Seq<Dump9>, l: Seq<u8>)
