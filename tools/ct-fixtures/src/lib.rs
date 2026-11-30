@@ -375,14 +375,34 @@ pub mod fx {
         id2(a) as u64 ^ id2(b)
     }
 
-    pub fn id3<T>(x: T) -> T {
-        x
+    pub trait Mix {
+        fn mix(x: Self) -> u64;
     }
 
-    #[cfg_attr(ct_check, ct::secret(a), ct::public(b))]
+    impl Mix for u32 {
+        #[cfg_attr(ct_check, ct::secret(x))]
+        fn mix(x: Self) -> u64 {
+            0
+        }
+    }
+
+    impl Mix for u64 {
+        #[cfg_attr(ct_check, ct::secret(x))]
+        fn mix(x: Self) -> u64 {
+            x
+        }
+    }
+
+    #[cfg_attr(ct_check, ct::secret(x))]
+    pub fn id3<T: Mix>(x: T) -> u64 {
+        T::mix(x)
+    }
+
+    #[cfg_attr(ct_check, ct::secret(a, b))]
     pub fn neg_ambiguous_labels(a: u32, b: u64) -> u64 {
-        // AmbiguousLabels: two instances of the unnamed `id3`, one with a secret and one with a public parameter
-        id3(a) as u64 ^ id3(b)
+        // AmbiguousLabels: two instances of the unnamed `id3` whose return labels differ (public from u32's `mix`,
+        // secret from u64's)
+        id3(a) ^ id3(b)
     }
 
     #[cfg_attr(ct_check, ct::public(x))]
