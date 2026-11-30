@@ -584,7 +584,7 @@ proof fn lemma_body_close(m: MirCrate, pol: Policy, ord: Seq<usize>, j: nat, b: 
         forall|i: int| 0 <= i < b.locals@.len() ==> lowers_ty(m, #[trigger] b.locals@[i].ty, locals[i], tyf()) && !ul_arr(m, b.locals@[i].ty),
         r.len() == b.blocks@.len(), r.len() > 0, r[0], cb.blocks@.len() == b.blocks@.len(),
         blocks_rel(m, pol, ord, b, b.locals@.len(), cb.locals@.len(), r, cb.blocks@, b.blocks@.len()),
-        cb.mark == key_mark(m.insts@[j as int].krate@, m.insts@[j as int].key@),
+        cb.mark == key_mark(m.insts@[j as int].krate@, m.insts@[j as int].path@),
     ensures lowers_body(m, pol, ord, j, cb, r),
 {
     reveal(blocks_rel);
@@ -839,7 +839,7 @@ pub fn lower_body(m: &MirCrate, pol: &Policy, order: &Vec<usize>, keys: &mut Key
     let info = FnInfo {
         path, is_root, attrs: attrs_of(m, x.def), param_names: param_names(b), block_sites, declassify_sites, stmt_sites, inst: j,
     };
-    let mark = x_key_mark(m.insts[j].krate.as_slice(), m.insts[j].key.as_slice());
+    let mark = x_key_mark(m.insts[j].krate.as_slice(), m.insts[j].path.as_slice());
     // a marked fn has the budget stub's signature: `tick(Tracked<&mut Budget>, u64)`, `mint(Ghost<nat>)` (review I2)
     let shape = match mark {
         c::Mark::Tick => b.arg_count == 2 && locals.len() > 2 && matches!(locals[1], c::Ty::Unit)
@@ -861,13 +861,13 @@ pub fn lower_body(m: &MirCrate, pol: &Policy, order: &Vec<usize>, keys: &mut Key
 }
 
 /// `key_mark`.
-pub fn x_key_mark(krate: &[u8], key: &[u8]) -> (r: c::Mark)
-    ensures r == key_mark(krate@, key@),
+pub fn x_key_mark(krate: &[u8], path: &[u8]) -> (r: c::Mark)
+    ensures r == key_mark(krate@, path@),
 {
-    proof { lemma_key_mark(krate@, key@); }
+    proof { lemma_key_mark(krate@, path@); }
     if !bytes_eq(krate, b"byteq") { c::Mark::Plain }
-    else if bytes_eq(key, b"byteq::budget::tick") { c::Mark::Tick }
-    else if bytes_eq(key, b"byteq::budget::mint") { c::Mark::Mint }
+    else if bytes_eq(path, b"::budget::tick") { c::Mark::Tick }
+    else if bytes_eq(path, b"::budget::mint") { c::Mark::Mint }
     else { c::Mark::Plain }
 }
 

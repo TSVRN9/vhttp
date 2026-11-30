@@ -107,7 +107,7 @@ fn body(blocks: Vec<BasicBlock>, locals: Vec<LocalDecl>, arg_count: usize) -> (b
 }
 
 fn inst(id: InstanceDef, b: Body) -> (x: Inst)
-    ensures x.id == id, x.kind is Item, x.body matches Some(y) && y == b, x.key@.len() == 0,
+    ensures x.id == id, x.kind is Item, x.body matches Some(y) && y == b, x.key@.len() == 0, x.krate@.len() == 0,
 {
     Inst { id, def: id, name: Vec::new(), key: Vec::new(), krate: Vec::new(), path: Vec::new(), kind: InstanceKind::Item, body: Some(b), fn_sig: None }
 }
@@ -826,7 +826,7 @@ pub proof fn fact_niche(m: MirCrate, a: Allocation)
 
 pub open spec fn callc_ok(m: MirCrate) -> bool {
     m.insts@.len() == 2 && m.insts@[0].id == 0 && m.insts@[1].id == 1 && m.insts@[0].kind is Item && m.insts@[1].kind is Item
-    && m.insts@[0].body is Some && m.insts@[1].body is Some && m.insts@[1].key@.len() == 0
+    && m.insts@[0].body is Some && m.insts@[1].body is Some && m.insts@[1].key@.len() == 0 && m.insts@[1].krate@.len() == 0
     && m.tys@.len() == 3 && m.tys@[0].id == 2 && (m.tys@[0].kind matches TyKind::RigidTy(RigidTy::Uint(UintTy::U8)))
     && m.tys@[1].id == 4 && (m.tys@[1].kind matches TyKind::RigidTy(RigidTy::Ref(_, p, mu)) && p == 2 && mu is Mut)
     && m.tys@[2].id == 10 && (m.tys@[2].kind matches TyKind::RigidTy(RigidTy::Tuple(ts)) && ts@.len() == 0)
@@ -1092,7 +1092,7 @@ proof fn call_term(m: MirCrate, pol: CallPolicy, x: u128, fuel: nat)
     };
     tiny_store0(fr, t->Call_destination, 0, Val::Unit);
     assert(m.insts@[1].key@ =~= Seq::<u8>::empty());
-    lemma_key_plain(m.insts@[1].krate@, m.insts@[1].key@);
+    lemma_key_plain(m.insts@[1].krate@, m.insts@[1].path@);
     ctcore::sem::lemma_mark_ev(ctcore::syntax::Mark::Plain, vs);
     call_not_std(m, m.calls@[0].args);
     assert(!is_leaf(m, pol, m.insts@[1].key@, m.calls@[0].args));
@@ -1689,7 +1689,7 @@ fn call_to(fn_ty: Ty, args: Vec<Operand>, dest: Place, target: usize) -> (t: Ter
     TerminatorKind::Call { func: zst_fn(fn_ty), args, destination: dest, target: Some(target), unwind: Json::Null }
 }
 
-fn bare_inst(id: InstanceDef, key: Vec<u8>) -> (x: Inst) ensures x.id == id, x.key@ == key@ {
+fn bare_inst(id: InstanceDef, key: Vec<u8>) -> (x: Inst) ensures x.id == id, x.key@ == key@, x.krate@.len() == 0 {
     Inst { id, def: id, name: Vec::new(), key, krate: Vec::new(), path: Vec::new(), kind: InstanceKind::Item, body: None, fn_sig: None }
 }
 
@@ -1997,7 +1997,7 @@ pub open spec fn root_body(b: Body) -> bool {
 pub open spec fn ext_ok(m: MirCrate) -> bool {
     m.insts@.len() == 4 && m.insts@[0].id == 0 && m.insts@[1].id == 1 && m.insts@[2].id == 2 && m.insts@[3].id == 3
     && m.insts@[0].kind is Item && m.insts@[2].kind is Item && m.insts@[3].kind is Item
-    && m.insts@[1].key@ == ext_key() && m.insts@[2].key@.len() == 0
+    && m.insts@[1].key@ == ext_key() && m.insts@[2].key@.len() == 0 && m.insts@[2].krate@.len() == 0
     && (m.insts@[0].body matches Some(b) && b.arg_count == 1 && ext_body(b, 2, 1))
     && (m.insts@[2].body matches Some(b) && b.arg_count == 2 && ext_body(b, 1, 2))
     && (m.insts@[3].body matches Some(b) && root_body(b))
@@ -2433,7 +2433,7 @@ proof fn ceb_body(m: MirCrate, pol: CallPolicy, xs: Seq<Val>, fuel: nat)
     hide(args_ok);
     hide(call_slots);
     hide(return_to);
-    lemma_key_plain(m.insts@[2].krate@, m.insts@[2].key@);
+    lemma_key_plain(m.insts@[2].krate@, m.insts@[2].path@);
     ctcore::sem::lemma_mark_ev(ctcore::syntax::Mark::Plain, ceb_vs());
     ceb_enter(m, xs);
     ceb_leave(m, xs);

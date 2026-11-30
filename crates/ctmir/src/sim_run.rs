@@ -685,7 +685,7 @@ pub proof fn lemma_body_call_ok(m: MirCrate, pol: CallPolicy, j: nat, cb: Body, 
         &&& fuel > 0 && args_ok(m, cb, fr, vs) && o is Done
         &&& return_to(m, cb, fr, vs, o->Done_0) is Some
         &&& body_call(m, pol, j, cb, vs, fr, fuel) == Ok::<(Val, Frame, Seq<Event>, nat), Out>((return_to(m, cb, fr, vs, o->Done_0)->Some_0.0,
-                return_to(m, cb, fr, vs, o->Done_0)->Some_0.1, ctcore::sem::mark_ev(key_mark(m.insts@[j as int].krate@, m.insts@[j as int].key@), vs) + o->Done_1, o->Done_2))
+                return_to(m, cb, fr, vs, o->Done_0)->Some_0.1, ctcore::sem::mark_ev(key_mark(m.insts@[j as int].krate@, m.insts@[j as int].path@), vs) + o->Done_1, o->Done_2))
     }),
 {
 }
@@ -911,7 +911,7 @@ proof fn lemma_call_body(m: MirCrate, pol: Policy, ord: Seq<usize>, b: Body, fun
     let (cfc, _, _) = ctcore::sem::run_from(p, h, 0, cfe, (fuel - 1) as nat)->Some_0;
     let rt = return_to(m, cb, f1, vs, cf)->Some_0;
     let st = call_step(m, cpol(pol), b, func, args, dest, tb as nat, f1, fuel);
-    let mk = ctcore::sem::mark_ev(key_mark(m.insts@[j as int].krate@, m.insts@[j as int].key@), vs);
+    let mk = ctcore::sem::mark_ev(key_mark(m.insts@[j as int].krate@, m.insts@[j as int].path@), vs);
     assert(wb == wb_of(vs) && ae == e1);
     lemma_call_body_tail(m, b, dest, p, ct, f1, fct, fuel, h, cb, vs, cf, cfc, e3, s3, cfe, wb, ae, mk, l, st, pre.len());
 }
@@ -928,7 +928,7 @@ proof fn lemma_call_body_jump(m: MirCrate, pol: CallPolicy, b: Body, func: Opera
         let (vs, e1, k1, l) = mcall(m, b, args, dest, f1);
         let o = mir_run(m, pol, j, mir_entry(m, j, vs, call_slots(m, cb, f1, vs)), (fuel - 1) as nat);
         let rt = return_to(m, cb, f1, vs, o->Done_0)->Some_0;
-        let mk = ctcore::sem::mark_ev(key_mark(m.insts@[j as int].krate@, m.insts@[j as int].key@), vs);
+        let mk = ctcore::sem::mark_ev(key_mark(m.insts@[j as int].krate@, m.insts@[j as int].path@), vs);
         &&& fuel > 0 && args_ok(m, cb, f1, vs) && o is Done && return_to(m, cb, f1, vs, o->Done_0) is Some
         &&& eval_ops(m, f1, args, args.len()) is Some && j < m.insts@.len()
         &&& eval_place(f1, dest) is Some && eval_place(f1, dest)->Some_0.0 == PRes::At(l)
@@ -1009,7 +1009,7 @@ proof fn lemma_glue_callee(m: MirCrate, pol: Policy, ord: Seq<usize>, p: c::Prog
         let (cfe, wb, ae) = ctcore::sem::call_enter(p, h, fct, cargs);
         let o = mir_run(m, cpol(pol), j, mir_entry(m, j, vs, call_slots(m, cb, f1, vs)), (fuel - 1) as nat);
         &&& wb == wb_of(vs) && ae == ctcore::sem::ops_ev(fct, cargs)
-        &&& ctcore::sem::call_ev(p, h, fct, cargs) == ctcore::sem::mark_ev(key_mark(m.insts@[j as int].krate@, m.insts@[j as int].key@), vs)
+        &&& ctcore::sem::call_ev(p, h, fct, cargs) == ctcore::sem::mark_ev(key_mark(m.insts@[j as int].krate@, m.insts@[j as int].path@), vs)
         &&& ctcore::sem::run_from(p, h, 0, cfe, (fuel - 1) as nat) matches Some((cfc, e, s))
             && fr_rel(o->Done_0, cfc) && e == o->Done_1 && s == o->Done_2
     }),
@@ -1027,7 +1027,7 @@ proof fn lemma_glue_callee(m: MirCrate, pol: Policy, ord: Seq<usize>, p: c::Prog
     assert(fn_ok(m, pol, ord, p, h as int));
     let rh = choose|rh: Seq<bool>| lowers_body(m, pol, ord, ord[h as int] as nat, p.fns@[h as int], rh);
     assert(lowers_body(m, pol, ord, ord[h as int] as nat, p.fns@[h as int], rh));
-    assert(p.fns@[h as int].mark == key_mark(m.insts@[j as int].krate@, m.insts@[j as int].key@)) by { reveal(lowers_body); }
+    assert(p.fns@[h as int].mark == key_mark(m.insts@[j as int].krate@, m.insts@[j as int].path@)) by { reveal(lowers_body); }
     lemma_lb_entry(m, pol, ord, j, p.fns@[h as int], rh);
     assert(body_sim_pre(m, pol, ord, j, p, h, rh)) by { reveal(body_sim_pre); }
     let me = mir_entry(m, j, vs, call_slots(m, cb, f1, vs));
@@ -1052,7 +1052,7 @@ proof fn lemma_glue_parts(m: MirCrate, pol: CallPolicy, b: Body, place: Place, t
         &&& glue_of(m, d.glue) is Some && eval_place(fr, place) == Some((PRes::At(l), Seq::<Event>::empty()))
         &&& fuel > 0 && args_ok(m, gb, fr, vs) && o is Done && return_to(m, gb, fr, vs, o->Done_0) is Some
         &&& drop_step(m, pol, b, place, tb, fr, fuel) == Step::Jump(tb, return_to(m, gb, fr, vs, o->Done_0)->Some_0.1,
-                ctcore::sem::mark_ev(key_mark(m.insts@[jg as int].krate@, m.insts@[jg as int].key@), vs) + o->Done_1, 2 + o->Done_2)
+                ctcore::sem::mark_ev(key_mark(m.insts@[jg as int].krate@, m.insts@[jg as int].path@), vs) + o->Done_1, 2 + o->Done_2)
     }),
 {
     hide(drop_step);
@@ -1068,7 +1068,7 @@ proof fn lemma_glue_parts(m: MirCrate, pol: CallPolicy, b: Body, place: Place, t
     lemma_body_call_ok(m, pol, jg, gb, vs, fr, fuel);
     lemma_noidx_ev(fr, place);
     let o = mir_run(m, pol, jg, mir_entry(m, jg, vs, call_slots(m, gb, fr, vs)), (fuel - 1) as nat);
-    let mk = ctcore::sem::mark_ev(key_mark(m.insts@[jg as int].krate@, m.insts@[jg as int].key@), vs);
+    let mk = ctcore::sem::mark_ev(key_mark(m.insts@[jg as int].krate@, m.insts@[jg as int].path@), vs);
     assert(Seq::<Event>::empty() + (mk + o->Done_1) == mk + o->Done_1);
 }
 

@@ -525,7 +525,7 @@ pub open spec fn lowers_body(m: MirCrate, pol: Policy, ord: Seq<usize>, j: nat, 
         let ncore = cb.locals@.len();
         &&& b.spread_arg is None && sig_ok(m, b) && locals_ok(m, b)
         &&& cb.nargs == b.arg_count && nloc <= ncore && cb.blocks@.len() == b.blocks@.len() && r.len() == b.blocks@.len()
-        &&& cb.mark == key_mark(m.insts@[j as int].krate@, m.insts@[j as int].key@)
+        &&& cb.mark == key_mark(m.insts@[j as int].krate@, m.insts@[j as int].path@)
         &&& forall|k: int| 0 <= k < nloc ==> lowers_ty(m, #[trigger] b.locals@[k].ty, cb.locals@[k], tyf()) && !ul_arr(m, b.locals@[k].ty)
         &&& r.len() > 0 && r[0]
         &&& forall|bb: int| 0 <= bb < r.len() ==> #[trigger] block_rel(m, pol, ord, b, nloc, ncore, r, b.blocks@[bb], cb.blocks@[bb], r[bb])
