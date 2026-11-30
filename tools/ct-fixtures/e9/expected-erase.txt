@@ -1,30 +1,61 @@
+e9 <e9erase::NegExtClone as std::clone::Clone>::clone Derive
 e9 <e9fix::NegDerived as std::cmp::PartialEq>::eq Derive
 e9 <e9fix::PosClone as std::clone::Clone>::clone ok
 e9 <e9up::U as e9up::Tr>::m Unmarked
-e9 e9fix::S::neg_external Escape
+e9 e9erase::SE::neg_external Escape
+e9 e9erase::neg_const_stub StubReached
+e9 e9erase::neg_esc_external_body Escape
+e9 e9erase::neg_esc_external_body_old Escape
+e9 e9erase::neg_esc_external_fn_spec Escape
+e9 e9erase::neg_esc_internal_external_body Escape
+e9 e9erase::neg_esc_unknown_internal Escape
+e9 e9erase::neg_esc_verus_verify Unmarked
+e9 e9erase::neg_ext_clone Derive
+e9 e9erase::neg_ghost_exec GhostMode
+e9 e9erase::neg_no_decreases NoDecreases
+e9 e9erase::neg_spec_checked_reached StubReached
+e9 e9erase::neg_stub_b_reached StubReached
+e9 e9erase::neg_stub_reached StubReached
+e9 e9erase::run NoDecreases
 e9 e9fix::S::pos_not_external ok
+e9 e9fix::neg_cfg_item Cfg
+e9 e9fix::neg_cfg_macro Cfg
 e9 e9fix::neg_closure_reified StubReached
 e9 e9fix::neg_const_fnptr Unmarked
-e9 e9fix::neg_const_stub StubReached
 e9 e9fix::neg_derive_eq Derive
-e9 e9fix::neg_no_decreases NoDecreases
 e9 e9fix::neg_outside Unmarked
 e9 e9fix::neg_static_fnptr Unmarked
-e9 e9fix::neg_stub_reached StubReached
 e9 e9fix::neg_vtable Unmarked
 e9 e9fix::pos_derive_clone ok
+e9 e9fix::pos_entry ok
 e9 e9fix::pos_ghost_closure ok
 e9 e9fix::pos_inside ok
 e9 e9up::up_by_const Unmarked
 e9 e9up::up_by_static Unmarked
 e9 shell::run ok
+e9-at <e9erase::NegExtClone as std::clone::Clone>::clone Derive
 e9-at <e9fix::NegDerived as std::cmp::PartialEq>::eq Derive
 e9-at <e9up::U as e9up::Tr>::m Unmarked
-e9-at e9fix::S::neg_external Escape
+e9-at e9erase::SE::neg_external Escape
+e9-at e9erase::neg_const_stub StubReached
+e9-at e9erase::neg_esc_external_body Escape
+e9-at e9erase::neg_esc_external_body_old Escape
+e9-at e9erase::neg_esc_external_fn_spec Escape
+e9-at e9erase::neg_esc_internal_external_body Escape
+e9-at e9erase::neg_esc_unknown_internal Escape
+e9-at e9erase::neg_esc_verus_verify Unmarked
+e9-at e9erase::neg_ghost_exec GhostMode
+e9-at e9erase::neg_no_decreases NoDecreases
+e9-at e9erase::neg_spec_checked_reached StubReached
+e9-at e9erase::neg_stub_b_reached StubReached
+e9-at e9erase::neg_stub_reached StubReached
+e9-at e9erase::run NoDecreases
+e9-at e9fix::neg_cfg_item Cfg
+e9-at e9fix::neg_cfg_macro Cfg
 e9-at e9fix::neg_closure_reified StubReached
-e9-at e9fix::neg_const_stub StubReached
-e9-at e9fix::neg_no_decreases NoDecreases
 e9-at e9fix::neg_outside Unmarked
-e9-at e9fix::neg_stub_reached StubReached
 e9-at e9up::up_by_const Unmarked
 e9-at e9up::up_by_static Unmarked
+e9-entry e9fix::neg_entry_stub Stub
+e9-entry e9fix::pos_entry ok
+e9-static e9up::BY_STATIC Unmarked

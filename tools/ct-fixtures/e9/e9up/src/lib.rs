@@ -31,14 +31,3 @@ pub const BY_CONST: fn() -> u8 = up_by_const;
 pub fn up_by_static() -> u8 { 3 }
 
 pub static BY_STATIC: fn() -> u8 = up_by_static;
-
-verus! {
-
-/// A ghost stub (A) whose `fn` pointer a constant holds (Erase mode only: a plain build erases spec fns).
-#[cfg(verus_keep_ghost)]
-pub open spec fn up_ghost() -> u8 { 4 }
-
-} // verus!
-
-#[cfg(verus_keep_ghost)]
-pub const BY_GHOST: fn() -> u8 = up_ghost;
