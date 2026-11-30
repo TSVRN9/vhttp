@@ -286,6 +286,21 @@ proof fn lemma_ok_param(p: Program, ls: Seq<FnLab>)
         ls[f as int].locals@.len() == p.fns@[f as int].locals@.len() && ok_body(p, ls, f) by { assert(f == 0); }
 }
 
+/// `sanity_theorem_loop`'s entry premises: one `Int` argument, one `Unit` slot.
+proof fn lemma_loop_entry(p: Program, n: u128)
+    requires prog_param(p),
+    ensures entry_plc(p, 0, seq![Val::Int(n)], seq![Val::Unit]), vals_len_ok(seq![Val::Int(n)]), vals_len_ok(seq![Val::Unit]),
+        init_entry(p, 0, seq![Val::Int(n)], seq![Val::Unit]).locals[1] == Val::Int(n),
+{
+    let (args, slots) = (seq![Val::Int(n)], seq![Val::Unit]);
+    assert(entry_plc(p, 0, args, slots)) by {
+        assert forall|j: int| 0 <= j < 1 && !(p.fns@[0].locals@[1 + j] is Mut) implies no_mut(#[trigger] args[j]) by { assert(args[0] == Val::Int(n)); }
+        assert forall|j: int| 0 <= j < 1 implies no_mut(#[trigger] slots[j]) by { assert(slots[0] == Val::Unit); }
+    }
+    assert(vals_len_ok(args)) by { assert forall|i: int| 0 <= i < args.len() implies len_ok(#[trigger] args[i]) by { assert(args[0] == Val::Int(n)); } }
+    assert(vals_len_ok(slots)) by { assert forall|i: int| 0 <= i < slots.len() implies len_ok(#[trigger] slots[i]) by { assert(slots[0] == Val::Unit); } }
+}
+
 /// End to end: `theorem_cost`'s premises discharged on `while i < n`, all-public labels, a concrete `Int` argument.
 pub proof fn sanity_theorem_loop(p: Program, ls: Seq<FnLab>, c: Cert, sums: Seq<Option<Poly>>, n: u128, fuel: nat)
     requires
@@ -296,17 +311,13 @@ pub proof fn sanity_theorem_loop(p: Program, ls: Seq<FnLab>, c: Cert, sums: Seq<
         run_fn(p, 0, init_entry(p, 0, seq![Val::Int(n)], seq![Val::Unit]), fuel).unwrap().2
             <= 4 * val_nat(IntTy::Usize, Val::Int(n)) + 5,
 {
+    hide(init_entry);
     let (args, slots) = (seq![Val::Int(n)], seq![Val::Unit]);
     lemma_ok_param(p, ls);
     sanity_cert_loop_param(p, c, sums);
     let certs = seq![c];
     assert forall|g: int| 0 <= g < p.fns@.len() && sums[g] is Some implies cert_for(p, g as nat, certs[g], sums) by { assert(g == 0); }
-    assert(entry_plc(p, 0, args, slots)) by {
-        assert forall|j: int| 0 <= j < 1 && !(p.fns@[0].locals@[1 + j] is Mut) implies no_mut(#[trigger] args[j]) by { assert(args[0] == Val::Int(n)); }
-        assert forall|j: int| 0 <= j < 1 implies no_mut(#[trigger] slots[j]) by { assert(slots[0] == Val::Unit); }
-    }
-    assert(vals_len_ok(args)) by { assert forall|i: int| 0 <= i < args.len() implies len_ok(#[trigger] args[i]) by { assert(args[0] == Val::Int(n)); } }
-    assert(vals_len_ok(slots)) by { assert forall|i: int| 0 <= i < slots.len() implies len_ok(#[trigger] slots[i]) by { assert(slots[0] == Val::Unit); } }
+    lemma_loop_entry(p, n);
     theorem_cost(p, ls, certs, sums, 0, args, slots, fuel, c.blocks@[0].pot);
     let e = init_entry(p, 0, args, slots);
     lemma_p_lin(e, c.blocks@[0].pot, vu(1), 4, 5);

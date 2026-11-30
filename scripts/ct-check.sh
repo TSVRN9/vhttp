@@ -3,10 +3,12 @@
 # decision-free MIR dumper) and tools/ct-front (I/O around the verified ctmir::pipeline), then
 # dumps each run's crates (scripts/ct-zarr.py checks every dump) and runs ct-front over the dumps. Every
 # dump build is the shipped build's configuration (ct-lib.sh `shipped`, .cargo/shipped.toml), and the
-# crypto and parser dumps come from the shipped build itself (`-p server`, run `shipped`):
-# the fixtures' verdicts against tools/ct-fixtures/expected.txt; the selftest vectors
+# crypto, parser and E9 real-tree dumps come from the shipped build itself (`-p server`, run `shipped`):
+# the fixtures' verdicts against tools/ct-fixtures/expected.txt; E9's fixtures against tools/ct-fixtures/e9/expected-erase.txt;
+# the real tree's E9 report against tools/ct-driver/expected-e9.txt; the selftest vectors
 # (tools/ct-driver/selftest.txt) over crypto and over the parser crates (wire, h3, quic); the
-# fixtures' and the parser targets' step bounds against their expected-cost.txt; crypto's roots
+# fixtures' and the parser targets' step bounds against their expected-cost.txt; the relative-cost fixtures
+# (tools/ct-fixtures/rel) against expected-cost-rel.txt; crypto's roots
 # (all must be ok) with every `checked` line pinned by tools/ct-driver/expected-labels.txt; the
 # negative control (--cfg ct_negative; exactly its one reject); and the semconf conformance check:
 # its native vectors (tools/ct-fixtures/semconf) are regenerated and diffed against vectors.txt,
@@ -71,7 +73,8 @@ st=$ct/selftest.txt
 # The shipped config's per-package copies (-Zalways-encode-mir for the translate-crate crates) cannot drift.
 shipped_check "$root/.cargo/shipped.toml" "$pm"
 dump fixtures ct_fixtures --manifest-path "$fx/Cargo.toml"
-# The shipped build: crypto's and the parsers' dumps (and every other crate of -p server's) come from it.
+dump e9fix e9fix,shell,e9up,e9cfg,e9pmuse,e9erase --manifest-path "$fx/e9/Cargo.toml"
+# The shipped build: crypto's, the parsers' and E9's real-tree dumps (every workspace crate of -p server) come from it.
 dump shipped "$shipped_crates" -p server
 shp=$CT_OUT/shipped
 rm -rf "${CT_OUT:?}/crypto" "${CT_OUT:?}/parsers"
@@ -98,6 +101,66 @@ no_missing "$fx/manifest.txt" "$got"
 diff -u "$fx/expected.txt" "$got" || fail "fixtures: verdicts differ from expected.txt"
 n=$(wc -l < "$fx/expected.txt" | tr -d ' ')
 echo "ct-check: fixtures $n/$n"
+
+# E9 (Task 16, FD-6): the verified clause over the e9 fixtures' dumps (e9fix; e9up, whose fns e9fix reaches only
+# through a vtable, a constant's or a static's fn pointer; shell; e9cfg, the source lex's refusals, one `e9-lex` line
+# each, and the uses of e9mac's macro_rules and e9pm's proc macro, two crates outside the dumps; e9pmuse, whose only
+# refusal is that proc macro: Macro) under tools/ct-fixtures/e9/e9-crates.txt (members, their source directories and
+# externals). ct-front exits 3 when the report holds a failure (E9 incomplete), 0 when E9 holds everywhere, 1 when there
+# is no report. The fixtures hold failures by design, so: exit 3, and the fixtures' lines (each once: two dumps can blame
+# one instance) equal tools/ct-fixtures/e9/expected.txt; a stub is never a root. Then the completeness witness: shell
+# alone (e9-shell.txt) exits 0. Every dump is the shipped build's configuration, Verus's Erase mode (Task 16 lane C), so
+# the Verus attributes and the spec stubs are in it: e9erase's witnesses under e9-crates-erase.txt give
+# tools/ct-fixtures/e9/expected-erase.txt, and the real tree's E9 (the shipped dumps of server and its 7 crates under
+# tools/ct-driver/e9-crates.txt) gives tools/ct-driver/expected-e9.txt, both below.
+r=$CT_OUT/e9fix/e9.txt
+rm -f "$r"
+e9rc=0
+hang $t "$front_bin" "e9=$fx/e9/e9-crates.txt" "$CT_OUT/e9fix/mir-e9fix.json" "$r" "$CT_OUT/e9fix/mir-shell.json" \
+    "$CT_OUT/e9fix/mir-e9up.json" "$CT_OUT/e9fix/mir-e9cfg.json" "$CT_OUT/e9fix/mir-e9pmuse.json" || e9rc=$?
+[ "$e9rc" -eq 3 ] && [ -f "$r" ] || fail "e9 fixtures: ct-front exited $e9rc (3 expected: the fixtures hold failures)"
+grep_hits '(e9fix|shell|e9up|e9cfg|e9mac|e9pm|e9pmuse)(::|/)' "$r" | LC_ALL=C sort -u > "$CT_OUT/e9fix/e9-fixtures.txt" || fail "e9: no fixture line"
+diff -u "$fx/e9/expected.txt" "$CT_OUT/e9fix/e9-fixtures.txt" || fail "e9 fixtures: lines differ from tools/ct-fixtures/e9/expected.txt"
+grep_hits '^e9 e9fix::neg_stub_root ' "$r" >&2 && fail "e9: a ghost stub was reported as a root"
+front $t "e9=$fx/e9/e9-shell.txt" "$CT_OUT/e9fix/mir-shell.json" "$CT_OUT/e9fix/e9-shell.txt"
+# A member listed as external (e9up, whose source is under a member-dir) is a hard error: exit 1, no report.
+rm -f "$CT_OUT/e9fix/e9-bad.txt"
+e9rc=0
+hang $t "$front_bin" "e9=$fx/e9/e9-bad-external.txt" "$CT_OUT/e9fix/mir-e9fix.json" "$CT_OUT/e9fix/e9-bad.txt" \
+    "$CT_OUT/e9fix/mir-shell.json" "$CT_OUT/e9fix/mir-e9cfg.json" 2> "$CT_OUT/e9fix/e9-bad.err" || e9rc=$?
+[ "$e9rc" -eq 1 ] && [ ! -f "$CT_OUT/e9fix/e9-bad.txt" ] && grep_hits "source is under a member-dir: e9up" "$CT_OUT/e9fix/e9-bad.err" > /dev/null \
+    || fail "e9: an external under a member-dir was not refused (exit $e9rc)"
+n=$(wc -l < "$fx/e9/expected.txt" | tr -d ' ')
+echo "ct-check: e9 fixtures $n/$n"
+# The Erase-mode witnesses (e9erase: escapes, derives after an escape, attributes a stub may carry).
+r=$CT_OUT/e9fix/e9-erase.txt
+rm -f "$r"
+e9rc=0
+hang $t "$front_bin" "e9=$fx/e9/e9-crates-erase.txt" "$CT_OUT/e9fix/mir-e9fix.json" "$r" "$CT_OUT/e9fix/mir-shell.json" \
+    "$CT_OUT/e9fix/mir-e9up.json" "$CT_OUT/e9fix/mir-e9erase.json" || e9rc=$?
+[ "$e9rc" -eq 3 ] && [ -f "$r" ] || fail "e9 erase fixtures: ct-front exited $e9rc (3 expected: the fixtures hold failures)"
+grep_hits '(e9fix|shell|e9up|e9erase)(::|/)' "$r" | LC_ALL=C sort -u > "$CT_OUT/e9fix/e9-erase-fixtures.txt" || fail "e9 erase: no fixture line"
+diff -u "$fx/e9/expected-erase.txt" "$CT_OUT/e9fix/e9-erase-fixtures.txt" || fail "e9 erase fixtures: lines differ from tools/ct-fixtures/e9/expected-erase.txt"
+n=$(wc -l < "$fx/e9/expected-erase.txt" | tr -d ' ')
+echo "ct-check: e9 erase fixtures $n/$n"
+# The real tree: E9 over the shipped build's dumps (server's lib and bin and its 7 workspace crates) under
+# tools/ct-driver/e9-crates.txt. It cannot hold yet (code outside verus!, derives, escapes, when_used_as_spec on exec fns:
+# carryovers with their owners), so: exit 3, the culprit lines (every non-`ok` line, and every `e9-entry` line) equal
+# tools/ct-driver/expected-e9.txt, and every workspace crate has at least one `ok` root (E9 ran over each dump).
+r=$CT_OUT/shipped/e9.txt
+rm -f "$r"
+e9rc=0
+# shellcheck disable=SC2046 # the dump paths have no spaces
+hang $t "$front_bin" "e9=$ct/e9-crates.txt" "$shp/mir-server-bin.json" "$r" $(for c in $(printf '%s' "$shipped_crates" | tr ',' ' '); do
+    printf '%s ' "$shp/mir-$c.json"; done) || e9rc=$?
+[ "$e9rc" -eq 3 ] && [ -f "$r" ] || fail "e9 real tree: ct-front exited $e9rc (3 expected: E9 does not hold on the tree yet)"
+awk '$NF != "ok" || $1 == "e9-entry"' "$r" | LC_ALL=C sort -u > "$CT_OUT/shipped/e9-culprits.txt"
+diff -u "$ct/expected-e9.txt" "$CT_OUT/shipped/e9-culprits.txt" || fail "e9 real tree: culprit lines differ from tools/ct-driver/expected-e9.txt"
+for c in $(printf '%s' "$shipped_crates" | tr ',' ' '); do
+    grep_hits "^e9 <?$c::.* ok\$" "$r" > /dev/null || fail "e9 real tree: no ok root in crate $c"
+done
+ok=$(grep -c '^e9 .* ok$' "$r" || true)
+echo "ct-check: e9 real tree $ok roots ok, $(wc -l < "$ct/expected-e9.txt" | tr -d ' ') culprit lines (pinned)"
 
 # Selftest: every vector line of selftest.txt must report `pass`; counted per crate prefix.
 r=$CT_OUT/crypto/selftest-crypto.txt
@@ -133,6 +196,27 @@ cost_verdicts "$r" > "$got"
 diff -u "$fx/expected-cost.txt" "$got" || fail "cost fixtures: verdicts differ from expected-cost.txt"
 n=$(wc -l < "$fx/expected-cost.txt" | tr -d ' ')
 echo "ct-check: cost fixtures $n/$n"
+
+# The relative-cost fixtures (Task 16, FD-6): their own workspace (vstd and a byteq budget stub, whose tick and mint
+# bodies are encoded and translated), so ct_fixtures' dump does not move. The whole report, sorted, against
+# expected-cost-rel.txt, exactly: k1/k0 and every refusal's payload (review M7). Then the same dump in CT mode under
+# manifest-ct.txt (the SecretTick witness) against expected-rel-ct.txt.
+rx=$fx/rel
+dump rel ct_rel --manifest-path "$rx/Cargo.toml"
+r=$CT_OUT/rel/costrel-ct_rel.txt
+front $t costrel "$CT_OUT/rel/mir-ct_rel.json" "$r" "$rx/manifest.txt"
+cost_no_missing "$rx/manifest.txt" "$r"
+got=$CT_OUT/rel/costrel-verdicts.txt
+LC_ALL=C sort "$r" > "$got"
+diff -u "$fx/expected-cost-rel.txt" "$got" || fail "costrel fixtures: lines differ from expected-cost-rel.txt"
+n=$(wc -l < "$fx/expected-cost-rel.txt" | tr -d ' ')
+r=$CT_OUT/rel/report-ct_rel.txt
+front $t check "$CT_OUT/rel/mir-ct_rel.json" "$r" "$rx/manifest-ct.txt"
+got=$CT_OUT/rel/verdicts.txt
+verdicts "$r" > "$got"
+no_missing "$rx/manifest-ct.txt" "$got"
+diff -u "$fx/expected-rel-ct.txt" "$got" || fail "rel CT fixture: verdicts differ from expected-rel-ct.txt"
+echo "ct-check: costrel fixtures $n/$n, rel CT fixture $(wc -l < "$fx/expected-rel-ct.txt" | tr -d ' ')"
 
 # The parser targets' step bounds: tools/ct-driver/cost-targets.txt through wire, h3 and quic. A
 # header index moves with any edit to the function, so NotCounted payloads are stripped here (the

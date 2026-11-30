@@ -584,7 +584,6 @@ pub fn x_std_model(m: &MirCrate, key: &[u8], g: &GenericArgs) -> (r: Option<StdF
     else if bytes_eq(key, b"vstd::slice::slice_to_vec") && u8_ { Some(StdFn::SliceToVec) }
     else if bytes_eq(key, b"core::num::<impl u32>::wrapping_add") { Some(StdFn::Wrapping(COp::Add, CTy::U32)) }
     else if bytes_eq(key, b"core::num::<impl u64>::wrapping_sub") { Some(StdFn::Wrapping(COp::Sub, CTy::U64)) }
-    else if bytes_eq(key, b"vstd::prelude::Ghost::assume_new_fallback") { Some(StdFn::GhostNew) }
     else { None }
 }
 

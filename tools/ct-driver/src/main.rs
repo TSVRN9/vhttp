@@ -5,15 +5,22 @@
 //! `$CT_OUT/mir-<crate>.json` (`dump.rs`; `CT_OUT` is created if missing); every other invocation
 //! passes through to rustc unchanged. Every check, verdict and report is `ctmir::pipeline`'s, run by `tools/ct-front`.
 #![feature(rustc_private)]
+extern crate rustc_ast;
 extern crate rustc_driver;
 extern crate rustc_interface;
+extern crate rustc_lexer;
+extern crate rustc_metadata;
+extern crate rustc_ast_pretty;
+extern crate rustc_hir;
 extern crate rustc_middle;
+extern crate rustc_span;
 #[macro_use]
 extern crate rustc_public;
 extern crate rustc_public_bridge;
 extern crate serde_json;
 
 mod dump;
+mod raw;
 
 use rustc_public::mir::mono::Instance;
 use rustc_public::CompilerError;
@@ -83,7 +90,19 @@ fn main() {
     };
     let out = PathBuf::from(std::env::var("CT_OUT").unwrap_or_else(|_| die("CT_OUT is not set")));
     std::fs::create_dir_all(&out).unwrap_or_else(|e| die(&format!("{}: {e}", out.display())));
-    let res = run!(&args, || match dump::dump(&krate, &out) {
+    // `--crate-type T` / `--crate-type=T`, each a comma-separated list: a bin dumps to `<crate>-bin`; one invocation of
+    // a bin and another type has no single dump name, so it is refused.
+    let mut types: Vec<String> = Vec::new();
+    for (k, a) in args.iter().enumerate() {
+        let v = if a == "--crate-type" { args.get(k + 1).cloned() } else { a.strip_prefix("--crate-type=").map(String::from) };
+        types.extend(v.iter().flat_map(|v| v.split(',').map(String::from)));
+    }
+    let bin = types.iter().any(|t| t == "bin");
+    if bin && types.iter().any(|t| t != "bin") {
+        die(&format!("crate {krate}: a bin compiled with other crate types ({})", types.join(",")));
+    }
+    let file = if bin { format!("{krate}-bin") } else { krate.clone() };
+    let res = run_with_tcx!(&args, |tcx| match dump::dump(tcx, &krate, &file, &out) {
         Ok(()) => ControlFlow::Continue(()),
         Err(e) => ControlFlow::Break(e),
     });

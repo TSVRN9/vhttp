@@ -96,7 +96,7 @@ cost_no_missing() {
     sed -nE 's/^[[:space:]]*cost-root[[:space:]]+//; T; s/[[:space:]]+#.*$//; p' "$1" > "$CT_OUT/cost-roots.txt"
     shift
     while IFS= read -r p; do
-        grep -qF -e "bounded $p deg=" -e "none $p " "$@" || fail "cost-root with no verdict: $p"
+        grep -qF -e "bounded $p deg=" -e "none $p " -e "cost-rel $p k1=" "$@" || fail "cost-root with no verdict: $p"
     done < "$CT_OUT/cost-roots.txt"
 }
 

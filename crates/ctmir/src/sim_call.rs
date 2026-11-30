@@ -197,15 +197,14 @@ pub open spec fn std_intr(f: StdFn) -> c::Intrinsic {
         StdFn::SliceSubrange => c::Intrinsic::SliceSubrange,
         StdFn::SliceToVec => c::Intrinsic::SliceToVec,
         StdFn::Wrapping(op, it) => c::Intrinsic::Wrapping(op, it),
-        StdFn::GhostNew => c::Intrinsic::GhostUnit,
     }
 }
 
 /// An intrinsic's extra cost from its argument values (`intr_cost` is this at `op_vals`).
 pub open spec fn cost_of(k: c::Intrinsic, fr: Frame, vs: Seq<Val>) -> nat {
     match k {
-        c::Intrinsic::VecExtendFromSlice => ctcore::sem::elems(fr, ctcore::sem::nth(vs, 1)).len(),
-        c::Intrinsic::SliceToVec => ctcore::sem::elems(fr, ctcore::sem::nth(vs, 0)).len(),
+        c::Intrinsic::VecExtendFromSlice => ctcore::sem::cost_extend(fr, vs),
+        c::Intrinsic::SliceToVec => ctcore::sem::cost_to_vec(fr, vs),
         _ => 0,
     }
 }
@@ -248,14 +247,18 @@ proof fn lemma_row_vec(m: MirCrate, f: StdFn, dty: Option<Ty>, vs: Seq<Val>, fr:
     lemma_load(fr, fc, l);
     match f {
         StdFn::VecPush => {
+            ctcore::sem::lemma_eff_push(fc, vs);
             assert(xs.push(vs[1]) =~= xs + seq![vs[1]]);
             lemma_store(fr, fc, l, Val::Arr(xs.push(vs[1])));
         },
         StdFn::VecExtendFromSlice => {
+            ctcore::sem::lemma_eff_extend(fc, vs);
+            ctcore::sem::lemma_cost_extend(fc, vs);
             let ys = shr_arr(vs[1])->Some_0;
             lemma_store(fr, fc, l, Val::Arr(xs + ys));
         },
         _ => {
+            ctcore::sem::lemma_eff_vec_set(fc, vs);
             let i = vs[1]->Int_0;
             let w = Val::Arr(xs.update(i as int, vs[2]));
             lemma_store(fr, fc, l, w);
@@ -273,12 +276,19 @@ proof fn lemma_row_pure(m: MirCrate, f: StdFn, dty: Option<Ty>, vs: Seq<Val>, fr
     ensures leaf_sim(std_intr(f), std_apply(m, f, dty, vs, fr)->Some_0, fc, vs),
 {
     match f {
+        StdFn::VecNew => ctcore::sem::lemma_eff_vec_new(fc, vs),
+        StdFn::VecWithCapacity => ctcore::sem::lemma_eff_with_capacity(fc, vs),
+        StdFn::VecAsSlice | StdFn::ArrayAsSlice => ctcore::sem::lemma_eff_as_slice(fc, vs),
+        StdFn::VecLen => ctcore::sem::lemma_eff_vec_len(fc, vs),
+        StdFn::VecIndex => ctcore::sem::lemma_eff_vec_index(fc, vs),
+        StdFn::SliceToVec => { ctcore::sem::lemma_eff_to_vec(fc, vs); ctcore::sem::lemma_cost_to_vec(fc, vs); },
         StdFn::SliceSubrange => {
+            ctcore::sem::lemma_eff_subrange(fc, vs);
             let xs = shr_arr(vs[0])->Some_0;
             let (lo, hi) = (vs[1]->Int_0, vs[2]->Int_0);
             assert(ctcore::sem::elems(fc, vs[0]) == xs);
         },
-        StdFn::Wrapping(op, it) => {},
+        StdFn::Wrapping(op, it) => ctcore::sem::lemma_eff_wrapping(op, it, fc, vs),
         _ => {},
     }
 }
@@ -301,6 +311,8 @@ pub proof fn lemma_leaf(m: MirCrate, pol: CallPolicy, key: Seq<u8>, gargs: Gener
         !(dty matches Some(t) && ul_arr(m, t)),
     ensures leaf_sim(intr_of(m, pol, key, gargs)->Some_0, leaf_call(m, pol, key, gargs, dty, vs, fr)->Some_0, fc, vs),
 {
+    ctcore::sem::lemma_eff_declassify(fc, vs);
+    ctcore::sem::lemma_eff_ghost_unit(fc, vs);
     if !pol.declassify.contains(key) && !pol.ghost_unit.contains(key) {
         lemma_std_row(m, key, gargs, dty, vs, fr, fc);
         assert(intr_of(m, pol, key, gargs) == Some(std_intr(std_model(m, key, gargs)->Some_0)));
@@ -318,11 +330,12 @@ pub proof fn lemma_rf_fn(p: c::Program, f: nat, bb: nat, fc: Frame, fuel: nat)
         let (h, args, dst, next) = (blk.term->Call_0->Fn_0, blk.term->Call_1, blk.term->Call_2, blk.term->Call_3);
         let (f1, t1) = ctcore::sem::exec_stmts(blk.stmts@, 0, fc);
         let (cf, wb, ae) = ctcore::sem::call_enter(p, h as nat, f1, args@);
+        let ce = ctcore::sem::call_ev(p, h as nat, f1, args@);
         ctcore::sem::run_from(p, f, bb, fc, fuel) == match ctcore::sem::run_from(p, h as nat, 0, cf, (fuel - 1) as nat) {
             Some((cf2, ct, cn)) => {
                 let (f2, de) = ctcore::sem::call_leave(f1, cf2, wb, dst);
                 match ctcore::sem::run_from(p, f, next as nat, f2, (fuel - 1) as nat) {
-                    Some((f3, t3, n3)) => Some((f3, t1 + ae + ct + de + t3, blk.stmts@.len() + 1 + cn + n3)),
+                    Some((f3, t3, n3)) => Some((f3, t1 + ae + ce + ct + de + t3, blk.stmts@.len() + 1 + cn + n3)),
                     None => None,
                 }
             },

@@ -1,0 +1,14 @@
+# M-1's negative witness: e9up listed as external although its sources are a member's directory (exit 1).
+member e9fix
+member shell
+member e9cfg
+member-dir e9fix/
+member-dir e9up/
+member-dir shell/
+member-dir e9cfg/
+external e9up
+external core
+external alloc
+external std
+external verus_builtin
+external vstd
