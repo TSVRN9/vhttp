@@ -375,6 +375,16 @@ pub mod fx {
         id2(a) as u64 ^ id2(b)
     }
 
+    pub fn id3<T>(x: T) -> T {
+        x
+    }
+
+    #[cfg_attr(ct_check, ct::secret(a), ct::public(b))]
+    pub fn neg_ambiguous_labels(a: u32, b: u64) -> u64 {
+        // AmbiguousLabels: two instances of the unnamed `id3`, one with a secret and one with a public parameter
+        id3(a) as u64 ^ id3(b)
+    }
+
     #[cfg_attr(ct_check, ct::public(x))]
     pub fn pos_key_first_root(x: u32) -> u32 {
         // binds ct_fixtures::fx::W::h to W::<u32>::h for this crate

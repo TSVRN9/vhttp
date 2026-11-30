@@ -190,6 +190,19 @@ verdicts "$r" > "$got"
 no_missing "$rx/manifest-ct.txt" "$got"
 diff -u "$fx/expected-rel-ct.txt" "$got" || fail "rel CT fixture: verdicts differ from expected-rel-ct.txt"
 echo "ct-check: costrel fixtures $n/$n, rel CT fixture $(wc -l < "$fx/expected-rel-ct.txt" | tr -d ' ')"
+# The wrong-marker fixtures (review R2, R3), each a byteq stub in its own workspace: rel-bad's `budget::tick` has
+# another signature (refused), rel-nested's `::budget::tick` is nested in a fn (no marker). Each whole report against
+# expected-cost-<dir>.txt.
+for w in rel-bad rel-nested; do
+    c=ct_$(printf '%s' "$w" | tr '-' '_')
+    dump "$w" "byteq,$c" byteq --manifest-path "$fx/$w/Cargo.toml"
+    r=$CT_OUT/$w/costrel-$c.txt
+    front $t costrel "$CT_OUT/$w/mir-$c.json" "$r" "$fx/$w/manifest.txt"
+    cost_no_missing "$fx/$w/manifest.txt" "$r"
+    LC_ALL=C sort "$r" > "$CT_OUT/$w/costrel-lines.txt"
+    diff -u "$fx/expected-cost-$w.txt" "$CT_OUT/$w/costrel-lines.txt" || fail "$w fixtures: lines differ from expected-cost-$w.txt"
+done
+echo "ct-check: wrong-marker fixtures $(cat "$fx/expected-cost-rel-bad.txt" "$fx/expected-cost-rel-nested.txt" | wc -l | tr -d ' ')"
 
 # The parser targets' step bounds: tools/ct-driver/cost-targets.txt through wire, h3 and quic. A
 # header index moves with any edit to the function, so NotCounted payloads are stripped here (the
