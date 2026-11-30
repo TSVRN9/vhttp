@@ -27,6 +27,7 @@ e9 e9fix::pos_ghost_closure ok
 e9 e9fix::pos_inside ok
 e9 e9fix::pos_macro_allowed ok
 e9 e9fix::pos_spinoff_exec ok
+e9 e9pmuse::neg_proc_macro Macro
 e9 e9up::up_by_const Unmarked
 e9 e9up::up_by_static Unmarked
 e9 shell::run ok
@@ -46,6 +47,7 @@ e9-at e9cfg::neg_proc_macro Lex
 e9-at e9cfg::verus_verify_probe Lex
 e9-at e9fix::neg_closure_reified StubReached
 e9-at e9fix::neg_outside Unmarked
+e9-at e9pmuse::neg_proc_macro Macro
 e9-at e9up::up_by_const Unmarked
 e9-at e9up::up_by_static Unmarked
 e9-entry e9fix::neg_entry_stub Stub
@@ -60,8 +62,8 @@ e9-lex e9cfg/src/lib.rs:1589 cfg Refused
 e9-lex e9cfg/src/lib.rs:1684 cfg_attr Refused
 e9-lex e9cfg/src/lib.rs:1831 cfg Refused
 e9-lex e9cfg/src/lib.rs:1989 verus_verify_probe Refused
-e9-lex e9cfg/src/lib.rs:2720 cfg_select Refused
-e9-lex e9cfg/src/lib.rs:2914 verus_verify Refused
+e9-lex e9cfg/src/lib.rs:2758 cfg_select Refused
+e9-lex e9cfg/src/lib.rs:2952 verus_verify Refused
 e9-lex e9cfg/src/lib.rs:655 cfg Refused
 e9-lex e9cfg/src/lib.rs:663 verus_keep_ghost_body Refused
 e9-lex e9cfg/src/lib.rs:885 cfg Refused

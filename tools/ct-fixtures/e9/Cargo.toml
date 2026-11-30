@@ -1,5 +1,5 @@
 # E9's fixtures (Task 16, FD-6): one positive and one negative witness per refusal kind. Own workspace, dumped only by
 # scripts/ct-check.sh under ct-driver. `shell` is the one crate whose `run` may carry `exec_allows_no_decreases_clause`.
 [workspace]
-members = ["e9fix", "e9up", "shell", "e9erase", "e9cfg", "e9mac", "e9pm"]
+members = ["e9fix", "e9up", "shell", "e9erase", "e9cfg", "e9mac", "e9pm", "e9pmuse"]
 resolver = "2"

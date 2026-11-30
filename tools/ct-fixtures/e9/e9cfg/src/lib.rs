@@ -81,7 +81,7 @@ pub fn neg_macro_debug(x: u8) -> u8 {
     y
 }
 
-/// A proc macro of another crate: `e9-macro e9pm e9pm::pm_one Refused`.
+/// A proc macro of another crate: `e9-macro e9pm e9pm::pm_one Refused` (`e9pmuse` holds its `Macro` witness).
 #[inline(never)]
 pub fn neg_proc_macro() -> u8 { e9pm::pm_one!() }
 

@@ -43,6 +43,14 @@ name = "e9pm"
 version = "0.1.0"
 
 [[package]]
+name = "e9pmuse"
+version = "0.1.0"
+dependencies = [
+ "e9pm",
+ "vstd",
+]
+
+[[package]]
 name = "e9up"
 version = "0.1.0"
 dependencies = [
