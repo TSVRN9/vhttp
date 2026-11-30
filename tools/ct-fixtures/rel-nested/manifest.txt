@@ -1,0 +1,4 @@
+# Wrong-marker fixtures' roots (TRUSTED grammar: crates/ctmir/src/policy.rs), read by scripts/ct-check.sh's costrel run
+# over mir-ct_rel_nested.json. byteq (the wrong stub) is translated.
+translate-crate byteq
+cost-root ct_rel_nested::nested_tick_loop

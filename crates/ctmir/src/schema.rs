@@ -55,6 +55,9 @@ pub open spec fn decode_str(j: Json, x: Vec<u8>) -> bool { j == Json::Str(x) }
 pub open spec fn decode_opt_usize(j: Json, x: Option<usize>) -> bool {
     if j == Json::Null { x is None } else { x matches Some(n) && decode_usize(j, n) }
 }
+pub open spec fn decode_opt_str(j: Json, x: Option<Vec<u8>>) -> bool {
+    match x { None => j == Json::Null, Some(v) => decode_str(j, v) }
+}
 pub open spec fn decode_opt_u128(j: Json, x: Option<u128>) -> bool {
     if j == Json::Null { x is None } else { x matches Some(n) && decode_u128(j, n) }
 }
@@ -700,16 +703,17 @@ pub open spec fn decode_item(j: Json, x: Item) -> bool {
 }
 
 pub open spec fn decode_inst(j: Json, x: Inst) -> bool {
-    obj(j, 9)
+    obj(j, 10)
     && key(j, 0) == b"id"@ && decode_usize(fld(j, 0), x.id)
     && key(j, 1) == b"def"@ && decode_usize(fld(j, 1), x.def)
     && key(j, 2) == b"name"@ && decode_str(fld(j, 2), x.name)
     && key(j, 3) == b"key"@ && decode_str(fld(j, 3), x.key)
     && key(j, 4) == b"krate"@ && decode_str(fld(j, 4), x.krate)
     && key(j, 5) == b"path"@ && decode_str(fld(j, 5), x.path)
-    && key(j, 6) == b"kind"@ && decode_instance_kind(fld(j, 6), x.kind)
-    && key(j, 7) == b"body"@ && decode_opt_body(fld(j, 7), x.body)
-    && key(j, 8) == b"fn_sig"@ && decode_opt_fn_sig(fld(j, 8), x.fn_sig)
+    && key(j, 6) == b"parent_kind"@ && decode_opt_str(fld(j, 6), x.parent_kind)
+    && key(j, 7) == b"kind"@ && decode_instance_kind(fld(j, 7), x.kind)
+    && key(j, 8) == b"body"@ && decode_opt_body(fld(j, 8), x.body)
+    && key(j, 9) == b"fn_sig"@ && decode_opt_fn_sig(fld(j, 9), x.fn_sig)
 }
 
 pub open spec fn decode_call(j: Json, x: Call) -> bool {
@@ -901,6 +905,19 @@ pub fn dec_opt_usize(j: Json) -> (r: Option<Option<usize>>)
 {
     if is_null(&j) { return Some(None); }
     Some(Some(dec_usize(j)?))
+}
+
+pub fn dec_opt_str(j: Json) -> (r: Option<Option<Vec<u8>>>)
+    ensures match r { Some(x) => decode_opt_str(j, x), None => forall|x: Option<Vec<u8>>| !decode_opt_str(j, x) },
+{
+    if is_null(&j) { return Some(None); }
+    match dec_str(j) {
+        Some(v) => Some(Some(v)),
+        None => {
+            assert forall|x: Option<Vec<u8>>| !decode_opt_str(j, x) by { if x is Some { assert(!decode_str(j, x->Some_0)); } }
+            None
+        },
+    }
 }
 
 pub fn dec_opt_u128(j: Json) -> (r: Option<Option<u128>>)
@@ -2237,9 +2254,9 @@ fn dec_item(j: Json) -> (r: Option<Item>)
 fn dec_inst(j: Json) -> (r: Option<Inst>)
     ensures match r { Some(x) => decode_inst(j, x), None => forall|x: Inst| !decode_inst(j, x) },
 {
-    if !(is_obj(&j, 9) && key_is(&j, 0, b"id") && key_is(&j, 1, b"def") && key_is(&j, 2, b"name") && key_is(&j, 3, b"key")
-        && key_is(&j, 4, b"krate") && key_is(&j, 5, b"path") && key_is(&j, 6, b"kind") && key_is(&j, 7, b"body")
-        && key_is(&j, 8, b"fn_sig")) {
+    if !(is_obj(&j, 10) && key_is(&j, 0, b"id") && key_is(&j, 1, b"def") && key_is(&j, 2, b"name") && key_is(&j, 3, b"key")
+        && key_is(&j, 4, b"krate") && key_is(&j, 5, b"path") && key_is(&j, 6, b"parent_kind") && key_is(&j, 7, b"kind")
+        && key_is(&j, 8, b"body") && key_is(&j, 9, b"fn_sig")) {
         return None;
     }
     let mut f = into_members(j);
@@ -2249,10 +2266,11 @@ fn dec_inst(j: Json) -> (r: Option<Inst>)
     let key = dec_str(take_fld(&mut f, 3))?;
     let krate = dec_str(take_fld(&mut f, 4))?;
     let path = dec_str(take_fld(&mut f, 5))?;
-    let kind = dec_instance_kind(take_fld(&mut f, 6))?;
-    let body = dec_opt_body(take_fld(&mut f, 7))?;
-    let fn_sig = dec_opt_fn_sig(take_fld(&mut f, 8))?;
-    Some(Inst { id, def, name, key, krate, path, kind, body, fn_sig })
+    let parent_kind = dec_opt_str(take_fld(&mut f, 6))?;
+    let kind = dec_instance_kind(take_fld(&mut f, 7))?;
+    let body = dec_opt_body(take_fld(&mut f, 8))?;
+    let fn_sig = dec_opt_fn_sig(take_fld(&mut f, 9))?;
+    Some(Inst { id, def, name, key, krate, path, parent_kind, kind, body, fn_sig })
 }
 
 fn dec_call(j: Json) -> (r: Option<Call>)

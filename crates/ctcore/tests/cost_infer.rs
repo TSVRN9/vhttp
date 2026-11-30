@@ -33,6 +33,8 @@ fn body(nargs: usize, params: Vec<Ty>, n: usize, blocks: Vec<Block>) -> Body {
 
 fn v(x: usize) -> Atom { Atom::Val(x, U) }
 fn len(x: usize) -> Atom { Atom::Len(x) }
+/// The extend/to_vec charges' atom.
+fn elems(x: usize) -> Atom { Atom::Elems(x) }
 fn gap(a: Atom, b: Atom) -> Atom { Atom::Gap(Box::new(a), Box::new(b)) }
 fn m0(n: u64) -> Mono { Mono { coef: n, atoms: vec![] } }
 fn m1(n: u64, a: Atom) -> Mono { Mono { coef: n, atoms: vec![a] } }
@@ -198,6 +200,7 @@ fn show(s: &Option<Poly>) -> String {
             Atom::Const(n) => n.to_string(),
             Atom::Val(x, _) => format!("V{x}"),
             Atom::Len(x) => format!("L{x}"),
+            Atom::Elems(x) => format!("E{x}"),
             Atom::Gap(a, b) => format!("Gap({},{})", atom(a), atom(b)),
         }
     }
@@ -488,8 +491,8 @@ fn revalidation_drops_dependent_caller() {
     let p = Program { fns: vec![main, callee, indep] };
     let ic = cert(vec![bc(vec![], konst(1))]);
     // the callee's is one lower than valid, the caller's valid against the callee's summary
-    let cc = cert(vec![bc(vec![], poly(vec![m1(1, len(1)), m0(1)])), bc(vec![], konst(1))]);
-    let mc = cert(vec![bc(vec![], poly(vec![m1(1, len(1)), m0(3)])), bc(vec![], konst(1))]);
+    let cc = cert(vec![bc(vec![], poly(vec![m1(1, elems(1)), m0(1)])), bc(vec![], konst(1))]);
+    let mc = cert(vec![bc(vec![], poly(vec![m1(1, elems(1)), m0(3)])), bc(vec![], konst(1))]);
     let sums = || vec![Some(copy_poly(&mc.blocks[0].pot)), Some(copy_poly(&cc.blocks[0].pot)), Some(copy_poly(&ic.blocks[0].pot))];
     assert!(check_cert(&p, 0, &mc, &sums()));
     assert!(!check_cert(&p, 1, &cc, &sums()));
@@ -499,8 +502,8 @@ fn revalidation_drops_dependent_caller() {
     assert!(r[1].is_none());
     assert!(r[2].is_some(), "an independent fn survives a dropped callee and its caller");
     // and with the callee's one higher, both stand
-    let cc2 = cert(vec![bc(vec![], poly(vec![m1(1, len(1)), m0(2)])), bc(vec![], konst(1))]);
-    let mc2 = cert(vec![bc(vec![], poly(vec![m1(1, len(1)), m0(4)])), bc(vec![], konst(1))]);
+    let cc2 = cert(vec![bc(vec![], poly(vec![m1(1, elems(1)), m0(2)])), bc(vec![], konst(1))]);
+    let mc2 = cert(vec![bc(vec![], poly(vec![m1(1, elems(1)), m0(4)])), bc(vec![], konst(1))]);
     let s2 = vec![Some(copy_poly(&mc2.blocks[0].pot)), Some(copy_poly(&cc2.blocks[0].pot)), Some(copy_poly(&ic.blocks[0].pot))];
     let r = revalidate(&p, &vec![mc2, cc2, copy_cert(&ic)], s2);
     assert!(r[0].is_some() && r[1].is_some() && r[2].is_some());

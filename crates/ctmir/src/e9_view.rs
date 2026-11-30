@@ -544,10 +544,10 @@ proof fn lemma_inst(a: Json, b: Json, x: Inst, y: Inst)
     ensures inst_v(x) == inst_v(y),
 {
     lemma_obj(a, b);
-    lemma_enum(fld(a, 6), fld(b, 6));
-    if x.body is Some && y.body is Some { lemma_body(fld(a, 7), fld(b, 7), x.body->Some_0, y.body->Some_0); }
+    lemma_enum(fld(a, 7), fld(b, 7));
+    if x.body is Some && y.body is Some { lemma_body(fld(a, 8), fld(b, 8), x.body->Some_0, y.body->Some_0); }
     if x.fn_sig is Some && y.fn_sig is Some {
-        let (sa, sb) = (fld(a, 8), fld(b, 8));
+        let (sa, sb) = (fld(a, 9), fld(b, 9));
         lemma_obj(sa, sb);
         lemma_usizes(fld(sa, 0), fld(sb, 0), x.fn_sig->Some_0.inputs_and_output@, y.fn_sig->Some_0.inputs_and_output@);
     }

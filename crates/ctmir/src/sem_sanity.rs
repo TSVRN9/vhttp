@@ -109,7 +109,7 @@ fn body(blocks: Vec<BasicBlock>, locals: Vec<LocalDecl>, arg_count: usize) -> (b
 fn inst(id: InstanceDef, b: Body) -> (x: Inst)
     ensures x.id == id, x.kind is Item, x.body matches Some(y) && y == b, x.key@.len() == 0, x.krate@.len() == 0,
 {
-    Inst { id, def: id, name: Vec::new(), key: Vec::new(), krate: Vec::new(), path: Vec::new(), kind: InstanceKind::Item, body: Some(b), fn_sig: None }
+    Inst { id, def: id, name: Vec::new(), key: Vec::new(), krate: Vec::new(), path: Vec::new(), parent_kind: None, kind: InstanceKind::Item, body: Some(b), fn_sig: None }
 }
 
 fn krate(insts: Vec<Inst>, calls: Vec<Call>, drops: Vec<DropRow>, tys: Vec<TyRow>, adts: Vec<Adt>, layouts: Vec<LayoutRow>) -> (m: MirCrate)
@@ -1092,7 +1092,7 @@ proof fn call_term(m: MirCrate, pol: CallPolicy, x: u128, fuel: nat)
     };
     tiny_store0(fr, t->Call_destination, 0, Val::Unit);
     assert(m.insts@[1].key@ =~= Seq::<u8>::empty());
-    lemma_key_plain(m.insts@[1].krate@, m.insts@[1].path@);
+    lemma_key_plain(m.insts@[1]);
     ctcore::sem::lemma_mark_ev(ctcore::syntax::Mark::Plain, vs);
     call_not_std(m, m.calls@[0].args);
     assert(!is_leaf(m, pol, m.insts@[1].key@, m.calls@[0].args));
@@ -1690,7 +1690,7 @@ fn call_to(fn_ty: Ty, args: Vec<Operand>, dest: Place, target: usize) -> (t: Ter
 }
 
 fn bare_inst(id: InstanceDef, key: Vec<u8>) -> (x: Inst) ensures x.id == id, x.key@ == key@, x.krate@.len() == 0 {
-    Inst { id, def: id, name: Vec::new(), key, krate: Vec::new(), path: Vec::new(), kind: InstanceKind::Item, body: None, fn_sig: None }
+    Inst { id, def: id, name: Vec::new(), key, krate: Vec::new(), path: Vec::new(), parent_kind: None, kind: InstanceKind::Item, body: None, fn_sig: None }
 }
 
 pub fn order_crate() -> (m: MirCrate) ensures order_ok(m) {
@@ -2152,24 +2152,42 @@ proof fn ext_tys(m: MirCrate)
     assert(is_u8(garg0(m, m.calls@[0].args)));
 }
 
+/// bb0's two statements pass the subset gate.
+proof fn ext_b0_stmts_ok(m: MirCrate, b: Body, a: nat, v: nat)
+    requires ext_ok(m), ext_body(b, a, v), (a == 1 && v == 2) || (a == 2 && v == 1),
+    ensures stmt_ok(m, b, b.blocks@[0].statements@[0]), stmt_ok(m, b, b.blocks@[0].statements@[1]),
+{
+    ext_tys(m);
+    let ss = b.blocks@[0].statements@;
+    assert(stmt_ok(m, b, ss[0]));
+    assert(op_ty(m, b, ss[1].kind->Assign_1->Cast_1) == Some(24usize));
+}
+
+/// bb0's call terminator passes the subset gate.
+#[verifier::spinoff_prover]
+proof fn ext_b0_term_ok(m: MirCrate, pol: CallPolicy, b: Body, a: nat, v: nat)
+    requires ext_ok(m), ext_body(b, a, v), (a == 1 && v == 2) || (a == 2 && v == 1),
+        !pol.declassify.contains(ext_key()), !pol.ghost_unit.contains(ext_key()),
+    ensures term_ok(m, pol, b, b.blocks@[0].terminator.kind),
+{
+    reveal_with_fuel(find_from, 9);
+    ext_tys(m);
+    let t = b.blocks@[0].terminator.kind;
+    assert(callee_of(m, t->Call_func) == Some((1nat, m.calls@[0].args)));
+    assert(is_leaf(m, pol, m.insts@[1].key@, m.calls@[0].args));
+    assert(ops_ok(m, b, t->Call_args@));
+}
+
 /// f's and h's blocks pass the static subset gate.
 proof fn ext_blocks_ok(m: MirCrate, pol: CallPolicy, b: Body, a: nat, v: nat)
     requires ext_ok(m), ext_body(b, a, v), (a == 1 && v == 2) || (a == 2 && v == 1),
         !pol.declassify.contains(ext_key()), !pol.ghost_unit.contains(ext_key()),
     ensures block_ok(m, pol, b, b.blocks@[0]), block_ok(m, pol, b, b.blocks@[1]),
 {
+    ext_b0_stmts_ok(m, b, a, v);
+    ext_b0_term_ok(m, pol, b, a, v);
     reveal(block_ok);
-    reveal_with_fuel(find_from, 9);
     ext_tys(m);
-    let ss = b.blocks@[0].statements@;
-    assert(stmt_ok(m, b, ss[0]));
-    assert(op_ty(m, b, ss[1].kind->Assign_1->Cast_1) == Some(24usize));
-    assert(stmt_ok(m, b, ss[1]));
-    let t = b.blocks@[0].terminator.kind;
-    assert(callee_of(m, t->Call_func) == Some((1nat, m.calls@[0].args)));
-    assert(is_leaf(m, pol, m.insts@[1].key@, m.calls@[0].args));
-    assert(ops_ok(m, b, t->Call_args@));
-    assert(term_ok(m, pol, b, t));
 }
 
 pub open spec fn ext_out(fr: Frame) -> Frame {
@@ -2456,7 +2474,7 @@ proof fn ceb_body(m: MirCrate, pol: CallPolicy, xs: Seq<Val>, fuel: nat)
     hide(args_ok);
     hide(call_slots);
     hide(return_to);
-    lemma_key_plain(m.insts@[2].krate@, m.insts@[2].path@);
+    lemma_key_plain(m.insts@[2]);
     ctcore::sem::lemma_mark_ev(ctcore::syntax::Mark::Plain, ceb_vs());
     ceb_enter(m, xs);
     ceb_leave(m, xs);

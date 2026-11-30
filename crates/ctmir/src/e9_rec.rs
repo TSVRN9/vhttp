@@ -7,7 +7,7 @@ use crate::json::*;
 use crate::mir::*;
 #[allow(unused_imports)]
 use crate::schema::*;
-use crate::schema::{dec_list, dec_opt_usize, dec_str, dec_usize, dec_bool, into_members, is_null, is_obj, key_is, take, take_fld};
+use crate::schema::{dec_list, dec_opt_str, dec_opt_usize, dec_str, dec_usize, dec_bool, into_members, is_null, is_obj, key_is, take, take_fld};
 use vstd::prelude::*;
 
 verus! {
@@ -111,10 +111,6 @@ pub open spec fn decode_ids(j: Json, xs: Seq<usize>) -> bool { decode_list(j, xs
 
 pub open spec fn decode_opt_ids(j: Json, x: Option<Vec<usize>>) -> bool {
     match x { None => j == Json::Null, Some(v) => decode_ids(j, v@) }
-}
-
-pub open spec fn decode_opt_str(j: Json, x: Option<Vec<u8>>) -> bool {
-    match x { None => j == Json::Null, Some(v) => decode_str(j, v) }
 }
 
 pub open spec fn decode_opt_strs(j: Json, x: Option<Vec<Vec<u8>>>) -> bool {
@@ -274,19 +270,6 @@ fn dec_opt_ids(j: Json) -> (r: Option<Option<Vec<usize>>>)
         Some(v) => Some(Some(v)),
         None => {
             assert forall|x: Option<Vec<usize>>| !decode_opt_ids(j, x) by { if x is Some { assert(!decode_ids(j, x->Some_0@)); } }
-            None
-        },
-    }
-}
-
-fn dec_opt_str(j: Json) -> (r: Option<Option<Vec<u8>>>)
-    ensures match r { Some(x) => decode_opt_str(j, x), None => forall|x: Option<Vec<u8>>| !decode_opt_str(j, x) },
-{
-    if is_null(&j) { return Some(None); }
-    match dec_str(j) {
-        Some(v) => Some(Some(v)),
-        None => {
-            assert forall|x: Option<Vec<u8>>| !decode_opt_str(j, x) by { if x is Some { assert(!decode_str(j, x->Some_0)); } }
             None
         },
     }
