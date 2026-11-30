@@ -39,7 +39,7 @@ macro_rules! js { ($e:expr) => { serde_json::to_string(&$e).expect("serde_json::
 /// The output tables (rows as JSON text), the visited sets and the work lists.
 #[derive(Default)]
 struct Dump {
-    insts: Vec<String>, calls: Vec<String>, drops: Vec<String>, tys: Vec<String>, adts: Vec<String>,
+    insts: Vec<String>, inst_defs: Vec<rustc_public::DefId>, calls: Vec<String>, drops: Vec<String>, tys: Vec<String>, adts: Vec<String>,
     consts: Vec<String>, layouts: Vec<String>, allocs: Vec<String>, spans: Vec<String>, reifies: Vec<String>,
     order: Vec<Instance>, seen_reify: HashSet<Ty>,
     seen_inst: HashSet<Instance>, seen_call: HashSet<Ty>, seen_drop: HashSet<Ty>, seen_ty: HashSet<Ty>,
@@ -140,6 +140,12 @@ pub fn dump(tcx: TyCtxt<'_>, krate: &str, file: &str, out: &Path) -> Result<(), 
         items.push(format!(r#"{{"def":{def},"name":{name},"inst":{inst},"attrs":{}}}"#, js!(attrs)));
     }
     d.run()?;
+    // each instance's def path in its defining crate (no re-exports), after `krate`: the first `,"kind":` of a row is
+    // its key (a JSON string value escapes its quotes)
+    for (row, def) in d.insts.iter_mut().zip(d.inst_defs.iter()) {
+        let path = tcx.def_path(internal(tcx, *def)).to_string_no_crate_verbose();
+        *row = row.replacen(r#","kind":"#, &format!(r#","path":{},"kind":"#, js!(path)), 1);
+    }
     d.layouts();
     // every local item (generic ones too: another crate's dump may instantiate them) and every dumped instance's def
     let defs: Vec<rustc_public::DefId> = rustc_public::all_local_items().iter().map(|i| i.def_id())
@@ -397,6 +403,7 @@ impl Dump {
         let (krate, kind, body, sig) = (js!(i.def.krate().name), js!(i.kind), js!(body), js!(sig));
         let row = format!(r#"{{"id":{id},"def":{def},"name":{name},"key":{key},"krate":{krate},"kind":{kind},"#);
         self.insts.push(format!(r#"{row}"body":{body},"fn_sig":{sig}}}"#));
+        self.inst_defs.push(i.def.def_id());
         Ok(())
     }
 
@@ -687,9 +694,9 @@ mod tests {
                            "abi_align": 1, "size": {"num_bits": 8}});
         json!({"crate": "kc",
             "items": [{"def": 0, "name": "kc::f", "inst": 9, "attrs": ["#[ct::secret(a)]"]}],
-            "insts": [{"id": 9, "def": 0, "name": "kc::f", "key": "kc::f", "krate": "kc", "kind": "Item", "body": body,
+            "insts": [{"id": 9, "def": 0, "name": "kc::f", "key": "kc::f", "krate": "kc", "path": "::f", "kind": "Item", "body": body,
                        "fn_sig": sig},
-                      {"id": 10, "def": 5, "name": "drop_in_place", "key": "drop_in_place", "krate": "core", "kind": "Shim",
+                      {"id": 10, "def": 5, "name": "drop_in_place", "key": "drop_in_place", "krate": "core", "path": "::ptr::drop_in_place", "kind": "Shim",
                        "body": null, "fn_sig": null}],
             "calls": [],
             "drops": [{"ty": 4, "glue": 10, "empty": true}],
