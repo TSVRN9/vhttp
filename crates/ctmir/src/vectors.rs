@@ -344,17 +344,28 @@ fn hexval_exec(s: &[u8]) -> (r: Option<u128>)
         let d = hv_exec(s[i]);
         proof { assert(s@.subrange(0, i + 1).drop_last() =~= s@.subrange(0, i as int)); }
         if !big {
-            if n > (u128::MAX - d as u128) / 16 {
-                big = true;
-            } else {
-                n = n * 16 + d as u128;
-            }
+            match hex_step(n, d) { Some(v) => { n = v; }, None => { big = true; } }
         }
+        proof { lemma_hex_big(s@.subrange(0, i + 1)); }
         i += 1;
     }
     proof { assert(s@.subrange(0, s@.len() as int) =~= s@); }
     if big { None } else { Some(n) }
 }
+
+/// `n * 16 + d`, if it fits.
+fn hex_step(n: u128, d: u8) -> (r: Option<u128>)
+    requires d < 16,
+    ensures match r { Some(v) => v as nat == n as nat * 16 + d as nat, None => n as nat * 16 + d as nat > u128::MAX },
+{
+    if n > (u128::MAX - d as u128) / 16 { None } else { Some(n * 16 + d as u128) }
+}
+
+/// `hexval` only grows along a prefix: past `u128::MAX` at `s.drop_last()` means past it at `s`.
+proof fn lemma_hex_big(s: Seq<u8>)
+    requires s.len() > 0,
+    ensures hexval(s) >= hexval(s.drop_last()),
+{}
 
 fn decval_exec(s: &[u8]) -> (r: Option<usize>)
     requires all_dec(s@),

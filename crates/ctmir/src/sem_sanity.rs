@@ -2356,6 +2356,20 @@ proof fn ceb_ops(m: MirCrate, pol: CallPolicy, xs: Seq<Val>)
     }),
 {
     reveal_with_fuel(find_from, 9);
+    ceb_ops_eval(m, xs);
+    call_not_std(m, m.calls@[1].args);
+    assert(m.insts@[2].key@ =~= Seq::<u8>::empty());
+}
+
+/// `ceb_ops`'s operand evaluation, on its own.
+proof fn ceb_ops_eval(m: MirCrate, xs: Seq<Val>)
+    requires ext_ok(m),
+    ensures ({
+        let t = (m.insts@[3].body->Some_0).blocks@[0].terminator.kind;
+        eval_ops(m, ceb_root(xs), t->Call_args@, 2) == Some((seq![Val::Arr(seq![]), Val::Mut(s_at(0))], Seq::<Event>::empty(), 0nat))
+    }),
+{
+    reveal_with_fuel(find_from, 9);
     ext_tys(m);
     let t = (m.insts@[3].body->Some_0).blocks@[0].terminator.kind;
     let e = Seq::<Event>::empty();
@@ -2367,8 +2381,6 @@ proof fn ceb_ops(m: MirCrate, pol: CallPolicy, xs: Seq<Val>)
         assert(seq![Val::Arr(seq![])] =~= seq![].push(Val::Arr(seq![])));
         assert(vs =~= seq![Val::Arr(seq![])].push(Val::Mut(s_at(0))));
     };
-    call_not_std(m, m.calls@[1].args);
-    assert(m.insts@[2].key@ =~= Seq::<u8>::empty());
 }
 
 pub open spec fn ceb_vs() -> Seq<Val> { seq![Val::Arr(seq![]), Val::Mut(s_at(0))] }

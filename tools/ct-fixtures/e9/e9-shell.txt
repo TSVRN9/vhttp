@@ -1,0 +1,7 @@
+# E9 manifest for the completeness witness: shell alone (E9 holds everywhere, exit 0).
+member shell
+external core
+external alloc
+external std
+external verus_builtin
+external vstd
