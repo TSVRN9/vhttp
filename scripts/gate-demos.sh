@@ -456,7 +456,7 @@ cfresh() {
 cc() { "$root/scripts/cost-charge.sh" "$tmp/cost"; }
 cfresh
 expect_pass "cost-charge: an unchanged copy" cc
-sed -i '/^            work <= 1 + j,$/d' "$ccq/frags.rs"
+sed -i '/^            work <= 1 + n + j,$/d' "$ccq/frags.rs"
 wl=$(grep -n '^    while j < n$' "$ccq/frags.rs" | cut -d: -f1)
 [ -n "$wl" ] || die "cost-charge demo: fill's while not found in the copy"
 expect_fail "cost-charge: a while whose invariant lacks work" "crates/quic/src/frags.rs:$wl: while without an invariant naming work" cc
@@ -464,7 +464,7 @@ cfresh
 sed -i 's|^} // verus!$|fn depth<V>(t: \&Tree<V>) -> (r: u64)\n    decreases *t,\n{\n    match t {\n        None => 0,\n        Some(b) => depth(\&b.left),\n    }\n}\n\n} // verus!|' "$ccb/avl.rs"
 expect_fail "cost-charge: a recursive exec fn without a Ghost<nat> return" "depth recurses but returns no named Ghost<nat> cost" cc
 cfresh
-sed -i 's/^        r\.2@ <= n + 1,$/        true,/' "$ccq/frags.rs"
+sed -i 's/^        r\.2@ <= 2 \* n + 1,$/        true,/' "$ccq/frags.rs"
 expect_fail "cost-charge: a loop whose ensures do not read its cost" "fill loops but its ensures do not read its cost r.2@" cc
 # once <ERE> <file>: the demo's sed anchor is exactly one line of the copy.
 once() { [ "$(grep -cE -- "$1" "$2")" = 1 ] || die "cost-charge demo: '$1' is not exactly one line of $2"; }
@@ -613,7 +613,8 @@ rdt() { env CARGO_TARGET_DIR="$rd/target" cargo test --offline --locked -q --man
 expect_pass "crypto_cost: an unchanged workspace copy" rdt
 once '^    let mut v: CapVec<u8> = CapVec::new\(n as usize\);$' "$rd/ws/crates/quic/src/frags.rs"
 sed -i 's/^    let mut v: CapVec<u8> = CapVec::new(n as usize);$/    let mut v: CapVec<u8> = CapVec::new(0);/' "$rd/ws/crates/quic/src/frags.rs"
-expect_fail "crypto_cost: fill's pieces grown from CapVec::new(0)" "reallocs" rdt
+# Since scaffold Task 15's fixed-buffer CapVec a piece cannot grow: a too-small one refuses the push (Verus refuses it too).
+expect_fail "crypto_cost: fill's pieces made too small (CapVec::new(0))" "index out of bounds" rdt
 
 # rlimit gate (tools/rl.py --gate): a quic fn at 8,000,001; a FAIL row; empty and rowless logs; a missing log; two JSON objects.
 pin=$root/tools/verus-pin.txt

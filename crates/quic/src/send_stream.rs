@@ -1554,8 +1554,13 @@ impl SendStream {
         }
         let ghost aw = self.all_written@;
         let len = self.buf.len() as u64;
+        // State-sized: the queue's new buffer is zero-filled at `max(MIN_CAP, 3·(len + d))` (ruling R8), so an
+        // application write costs O(buffered + d), not O(d + log n) (carryover sc-fill-fixed-cap).
         let Ghost(w) = self.buf.push_slice(data);
-        assert(w <= 7 * data@.len() + 4);
+        assert(w <= 7 * data@.len() + 4 + vstd::math::max(
+            byteq::queue::MIN_CAP as int,
+            (3 * (len + data@.len())) as int,
+        ));
         if len + data.len() as u64 > self.peak {
             self.peak = len + data.len() as u64;
         }

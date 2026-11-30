@@ -179,7 +179,7 @@ pub open spec fn c_ack() -> nat {
 /// frame's (`c_srx`) and an ACK frame's (`c_ack`).
 proof fn lemma_frame_unit(f: SpecFrame)
     ensures
-        f matches SpecFrame::Crypto { data, .. } ==> 11 * data.len() + 16079 <= c_unit() * frame_load(f),
+        f matches SpecFrame::Crypto { data, .. } ==> 12 * data.len() + 16568 <= c_unit() * frame_load(f),
         is_stream_layer_frame(f) ==> c_srx(f) <= c_unit() * frame_load(f),
         c_ack() <= c_unit() * frame_load(f),
         crate::avl::c_join2() * 127 + 1 + c_sfree() <= c_unit(),
@@ -3948,7 +3948,7 @@ impl Connection {
             ),
             r.0 is Err ==> !(final(self).phase_spec() is Open),
             // The level's store: its walk and insert (`CryptoStream::on_crypto_c`, 9b2 Task 10d item 1).
-            r.1@ <= 11 * data@.len() + 16079,
+            r.1@ <= 12 * data@.len() + 16568,
     {
         proof {
             reveal(crate::crx::crx_ok);

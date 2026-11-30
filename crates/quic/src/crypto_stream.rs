@@ -468,7 +468,7 @@ impl CryptoStream {
     {
         let (r, Ghost(c)) = self.on_crypto_c(offset, data);
         proof {
-            assert(c <= 11 * data@.len() + 16079);
+            assert(c <= 12 * data@.len() + 16568);
         }
         r
     }
@@ -499,7 +499,7 @@ impl CryptoStream {
             final(self).td_nodes() == old(self).td_nodes(),
             final(self).load() <= old(self).load() + data@.len(),
             // The store's walk and insert (9b2 Task 10d): linear in the frame's bytes.
-            r.1@ <= 11 * data@.len() + 16079,
+            r.1@ <= 12 * data@.len() + 16568,
     {
         let ghost mut work: nat = 0;
         let end = offset + data.len() as u64;
@@ -564,7 +564,7 @@ impl CryptoStream {
             r.0 is Err ==> r.0 == Err::<(), u64>(CRYPTO_BUFFER_EXCEEDED) && *final(self) == *old(self),
             r.0 is Ok ==> stepped(*final(self), *old(self), offset, data@),
             // The walk (`after_insert_c`) and the insert (`insert_c`).
-            r.1@ <= 11 * data@.len() + 15946,
+            r.1@ <= 12 * data@.len() + 16435,
     {
         hide(rfc_received);
         hide(rfc_contiguous);
@@ -623,7 +623,7 @@ impl CryptoStream {
             !crypto_allowed_err(*old(self), offset, data@.len(), CRYPTO_BUFFER_EXCEEDED),
             stepped(*final(self), *old(self), offset, data@),
             // The insert (`insert_c`) and the run walk (`run_end_w`).
-            r@ <= 10 * data@.len() + 16079,
+            r@ <= 11 * data@.len() + 16568,
     {
         hide(rfc_received);
         hide(rfc_contiguous);

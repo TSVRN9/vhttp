@@ -265,24 +265,28 @@ proof fn lemma_walk(lo: nat, pos: nat, end: nat, q: nat, nxt: nat)
     }
 }
 
-/// `insert_bytes`'s total: the slot vector, then at most `3·d + 521` per page met.
-proof fn lemma_insert_cost(work: nat, w0: nat, d: nat, n: nat, m: nat)
+/// `insert_bytes`'s total: the slot vector (`w0`, at most `2·s`), then at most `3·d + 1033` per page met; the per-page
+/// slack of `c_ri()` holds the slot vector's `s` slot writes.
+proof fn lemma_insert_cost(work: nat, w0: nat, d: nat, n: nat, m: nat, s: nat)
     requires
         n <= d,
         m * 256 <= n + 510,
-        work <= w0 + 3 * n + 521 * m,
+        work <= w0 + 3 * n + 1033 * m,
+        w0 <= 2 * s,
+        s <= NP_MAX,
     ensures
-        work <= w0 + c_ri() * (d + 2 * (PAGE as nat)),
+        work <= s + c_ri() * (d + 2 * (PAGE as nat)),
 {
 }
 
-/// `deliver`'s total: the scan, the buffer, then at most `3·k + 9` per page met.
+/// `deliver`'s total: the scan, the buffer (an allocation and its `k` zero-filled slots, ruling R8), then at most
+/// `3·k + 9` per page met.
 proof fn lemma_deliver_cost(work: nat, max: nat, k: nat, c0: nat, m: nat)
     requires
         k <= max,
         c0 <= max + 1,
         m * 256 <= k + 510,
-        work <= c0 + 1 + 3 * k + 9 * m,
+        work <= c0 + 1 + k + 3 * k + 9 * m,
     ensures
         work <= c_rd() * (max + max / (PAGE as nat) + 2),
 {
@@ -499,14 +503,15 @@ impl Page {
     }
 }
 
-/// A page of zeros with no flag set.
+/// A page of zeros with no flag set: two buffers (each an allocation and its 256 zero-filled slots, ruling R8),
+/// 512 pushes and the box.
 fn new_page() -> (r: (Box<Page>, Ghost<nat>))
     ensures
         r.0.ok(),
         r.0.have@ == Seq::new(256, |_x: int| false),
-        r.1@ <= 515,
+        r.1@ <= 1027,
 {
-    let ghost mut work: nat = 2;
+    let ghost mut work: nat = 514;
     let mut bytes: CapVec<u8> = CapVec::new(256);
     let mut have: CapVec<bool> = CapVec::new(256);
     let mut i: usize = 0;
@@ -519,7 +524,7 @@ fn new_page() -> (r: (Box<Page>, Ghost<nat>))
             i <= 256,
             bytes@.len() == i,
             have@ == Seq::new(i as nat, |_x: int| false),
-            work == 2 + 2 * i,
+            work == 514 + 2 * i,
         decreases 256 - i,
     {
         bytes.push(0);
@@ -1283,7 +1288,8 @@ impl Ring {
         }
     }
 
-    /// The slot vector, all `None`: `np + 1` units, once per stream.
+    /// The slot vector, all `None`: `2·np + 1` units (the allocation, its `np` slot writes and `np` pushes), once per
+    /// stream.
     fn alloc_slots(&mut self) -> (r: Ghost<nat>)
         requires
             old(self).inv(),
@@ -1294,7 +1300,7 @@ impl Ring {
             final(self).base == old(self).base,
             final(self).w == old(self).w,
             final(self).view() == old(self).view(),
-            r@ <= NP_MAX,
+            r@ <= 2 * NP_MAX,
     {
         let ghost mut work: nat = 1;
         let np = self.np;
@@ -1307,6 +1313,9 @@ impl Ring {
             self.lemma_none();
         }
         let mut v: CapVec<Option<Box<Page>>> = CapVec::new(np);
+        proof {
+            work = work + np as nat;
+        }
         let mut i: usize = 0;
         while i < np
             invariant
@@ -1315,7 +1324,7 @@ impl Ring {
                 i <= np <= 257,
                 v@.len() == i,
                 forall|k: int| 0 <= k < i ==> v@[k] is None,
-                work == 1 + i,
+                work == 1 + np + i,
             decreases np - i,
         {
             v.push(None);
@@ -1349,7 +1358,7 @@ impl Ring {
             final(self).first == old(self).first,
             final(self).np == old(self).np,
             final(self).view() == put(old(self).view(), a as nat, off as nat, data@.subrange(0, b - off)),
-            r@ <= 3 * (b - a) + 520,
+            r@ <= 3 * (b - a) + 1032,
     {
         let ghost mut work: nat = 0;
         let s = self.slot(a);
@@ -1470,9 +1479,9 @@ impl Ring {
                 self.view() == put(old(self).view(), old(self).base as nat, off as nat, data@.subrange(0, pos - off)),
                 pos > lo && pos < end ==> pos as nat % 256 == 0,
                 met(lo as nat, pos as nat) * 256 <= pos - lo + 510,
-                work <= w0 + 3 * (pos - lo) + 521 * met(lo as nat, pos as nat),
+                work <= w0 + 3 * (pos - lo) + 1033 * met(lo as nat, pos as nat),
                 w0 <= if old(self).slots_none() {
-                    NP_MAX as nat
+                    2 * NP_MAX as nat
                 } else {
                     0
                 },
@@ -1500,7 +1509,11 @@ impl Ring {
         }
         proof {
             assert(data@.subrange(0, end - off) =~= data@);
-            lemma_insert_cost(work, w0, data@.len(), (end - lo) as nat, met(lo as nat, end as nat));
+            lemma_insert_cost(work, w0, data@.len(), (end - lo) as nat, met(lo as nat, end as nat), if old(self).slots_none() {
+                NP_MAX as nat
+            } else {
+                0
+            });
             self.lemma_mem();
         }
         Ghost(work)
@@ -1681,7 +1694,7 @@ impl Ring {
         let (k, Ghost(c0)) = self.scan(max);
         proof {
             self.lemma_inv_facts();
-            work = work + c0 + 1;
+            work = work + c0 + 1 + k as nat;
         }
         let mut out: CapVec<u8> = CapVec::new(k as usize);
         let end = self.base + k;
@@ -1712,7 +1725,7 @@ impl Ring {
                 out@.len() == pos - base,
                 pos > base && pos < end ==> pos as nat % 256 == 0,
                 met(base as nat, pos as nat) * 256 <= pos - base + 510,
-                work <= c0 + 1 + 3 * (pos - base) + 9 * met(base as nat, pos as nat),
+                work <= c0 + 1 + k + 3 * (pos - base) + 9 * met(base as nat, pos as nat),
             decreases end - pos,
         {
             let q = pos / PAGE;

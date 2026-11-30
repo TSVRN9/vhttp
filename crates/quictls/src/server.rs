@@ -92,9 +92,9 @@ spec fn c_done(c: Connection, o: Connection) -> nat {
 proof fn lemma_refeed_cost(c: nat, n: nat)
     requires
         n <= MAX_UDP_PAYLOAD,
-        c <= c_pipe(n) + 18 * n + 5608,
+        c <= c_pipe(n) + 19 * n + 5608,
     ensures
-        c <= c_pipe(MAX_UDP_PAYLOAD as nat) + 18 * MAX_UDP_PAYLOAD + 5608,
+        c <= c_pipe(MAX_UDP_PAYLOAD as nat) + 19 * MAX_UDP_PAYLOAD + 5608,
 {
     lemma_pipe_mono(n, MAX_UDP_PAYLOAD as nat);
 }
@@ -731,7 +731,7 @@ impl<'a> QuicServer<'a> {
             // The pipeline half (`accept_datagram`, `c_pipe(d)`), then TLS's first step on the datagram's
             // CRYPTO bytes (`accept_run`). Excluded: the connection's construction (`Connection::accept`'s tables,
             // the cost sweep's sites, 9b4), TLS's own step (D14, 9b5), `h3.pump` (9b4).
-            res.1@ <= c_pipe(d.len() as nat) + 2 * (18 * d.len() + 5608) + 5 * c_retire(),
+            res.1@ <= c_pipe(d.len() as nat) + 2 * (19 * d.len() + 5608) + 5 * c_retire(),
     {
         let ghost mut work: nat = 0;
         let dcid = match initial_dcid(d) {
@@ -808,7 +808,7 @@ impl<'a> QuicServer<'a> {
             app_grew(old(app)@, final(app)@),
             crypto_held_ok(final(self).conn_spec()),
             // The CRYPTO reads and the completing call's retires (`tls_step`), then a close's retires.
-            cost@ <= 2 * (18 * max + 5608) + 5 * c_retire(),
+            cost@ <= 2 * (19 * max + 5608) + 5 * c_retire(),
     {
         self.sync_keys();
         let Ghost(c1) = self.tls_step(now, r, max);
@@ -873,10 +873,10 @@ impl<'a> QuicServer<'a> {
             crypto_held_ok(final(self).conn_spec()),
             // The pipeline half (`pipeline::receive`, then `refeed_one_rtt` once TLS completes on this datagram;
             // `c_pipe(d)` each), the CRYPTO reads handing TLS its bytes (two levels, then the refed 1-RTT one,
-            // each linear in `d`), the stash copy (`d + 1`, only when there was no refeed), and the retires of
+            // each linear in `d`), the stash copy (`2d + 1`, only when there was no refeed), and the retires of
             // completion and of a close. Excluded: TLS's own step (D14, 9b5), `h3.pump` (9b4), and the free of the
             // stash this one replaces (one `CapVec<u8>` buffer, uncharged: cat-C15-semantic-cost, 9b4).
-            cost@ <= 2 * c_pipe(d.len() as nat) + 3 * (18 * d.len() + 5608) + 5 * c_retire(),
+            cost@ <= 2 * c_pipe(d.len() as nat) + 3 * (19 * d.len() + 5608) + 5 * c_retire(),
     {
         hide(spec_on_crypto);
         let ghost mut work: nat = 0;
@@ -911,7 +911,7 @@ impl<'a> QuicServer<'a> {
         let Ghost(c1) = self.tls_step(now, r, max);
         proof {
             work = work + c1;
-            assert(work <= c_pipe(d.len() as nat) + 2 * (18 * d.len() + 5608) + 2 * c_retire());
+            assert(work <= c_pipe(d.len() as nat) + 2 * (19 * d.len() + 5608) + 2 * c_retire());
         }
         let ghost mut refed = false;
         if !was && self.h3.conn().handshake_complete() {
@@ -920,7 +920,7 @@ impl<'a> QuicServer<'a> {
                 work = work + c2;
                 refed = true;
                 lemma_pipe_mono(max as nat, d.len() as nat);
-                assert(work <= 2 * c_pipe(d.len() as nat) + 3 * (18 * d.len() + 5608) + 2 * c_retire());
+                assert(work <= 2 * c_pipe(d.len() as nat) + 3 * (19 * d.len() + 5608) + 2 * c_retire());
             }
         }
         // D13's stash: CRYPTO backlog left while the handshake is incomplete keeps this datagram, whose 1-RTT
@@ -930,8 +930,8 @@ impl<'a> QuicServer<'a> {
             let mut v: CapVec<u8> = CapVec::new(d.len());
             let Ghost(cs) = v.push_slice(d);
             proof {
-                // The copy, and the buffer.
-                work = work + cs + 1;
+                // The copy, and the buffer: its allocation and its `d` zero-filled bytes (ruling R8).
+                work = work + cs + 1 + d.len() as nat;
             }
             self.stash = Some((v, path));
         } else {
@@ -971,7 +971,7 @@ impl<'a> QuicServer<'a> {
             }),
             // The refeed's pipeline half (`refeed_one_rtt`, `c_pipe`), then the 1-RTT read (`feed`; the
             // handshake completed before, so no retire). Excluded: TLS's own step (D14, 9b5).
-            cost@ <= c_pipe(max as nat) + 18 * max + 5608,
+            cost@ <= c_pipe(max as nat) + 19 * max + 5608,
     {
         hide(spec_on_crypto);
         let ghost mut work: nat = 0;
@@ -1149,8 +1149,8 @@ impl<'a> QuicServer<'a> {
             // (`refeed_one_rtt`, `c_pipe`) and 1-RTT read, a close's retires. Excluded: TLS's own step (D14,
             // 9b5), `h3.pump` (9b4), and the drop of the refed stash (one `CapVec<u8>` buffer, uncharged:
             // cat-C15-semantic-cost, 9b4).
-            res.0@ <= (B_PUMP + c_dsome()) + (18 * B_PUMP + 5608 + 2 * c_retire()) + (c_pipe(MAX_UDP_PAYLOAD as nat)
-                + 18 * MAX_UDP_PAYLOAD + 5608) + 3 * c_retire(),
+            res.0@ <= (B_PUMP + c_dsome()) + (19 * B_PUMP + 5608 + 2 * c_retire()) + (c_pipe(MAX_UDP_PAYLOAD as nat)
+                + 19 * MAX_UDP_PAYLOAD + 5608) + 3 * c_retire(),
     {
         let ghost mut work: nat = 0;
         let was = self.h3.conn().handshake_complete();
@@ -1269,7 +1269,7 @@ impl<'a> QuicServer<'a> {
             }) <= old(self).conn_spec().crypto_backlog(),
             // One level's read within `B_PUMP` bytes, and the completing call's retires (`feed`). Excluded: TLS's own
             // step (D14, 9b5).
-            cost@ <= 18 * B_PUMP + 5608 + 2 * c_retire(),
+            cost@ <= 19 * B_PUMP + 5608 + 2 * c_retire(),
     {
         let ghost mut work: nat = 0;
         let ghost c0 = self.h3.conn_spec();
@@ -1638,7 +1638,7 @@ impl<'a> QuicServer<'a> {
             final(self).conn_spec().phase_spec() is Open ==> crypto_held_ok(final(self).conn_spec()),
             // The CRYPTO reads, at most two levels each linear in `max`, and the retires of the call that completes
             // (`feed`). Excluded: TLS's own step (D14, 9b5).
-            cost@ <= 2 * (18 * max + 5608) + c_done(final(self).conn_spec(), old(self).conn_spec()),
+            cost@ <= 2 * (19 * max + 5608) + c_done(final(self).conn_spec(), old(self).conn_spec()),
     {
         let ghost mut work: nat = 0;
         let ghost c0 = self.h3.conn_spec();
@@ -1809,11 +1809,11 @@ impl<'a> QuicServer<'a> {
             // D6's induction step: a level holding at most `max` more than `crypto_held_ok` allows is back within it.
             final(self).conn_spec().phase_spec() is Open && old(self).conn_spec().crypto_held(level_kind(l))
                 <= MAX_CRYPTO_BUFFER + max ==> final(self).conn_spec().crypto_held(level_kind(l)) <= MAX_CRYPTO_BUFFER,
-            // The read's cost, linear in `max` (`Connection::crypto_read`), and the retires of the call that completes
-            // (`feed_tls`). Excluded: TLS's own step (D14, 9b5), and the buffer's allocation (`CapVec::new(n)`, one
-            // `alloc_zeroed` call: `vec![0; n]`, the allocator zeroing `n` bytes, Task 15) and free (one `CapVec<u8>`
-            // buffer), both uncharged here (cat-C15-semantic-cost, 9b4).
-            res.1@ <= 18 * max + 5608 + c_done(final(self).conn_spec(), old(self).conn_spec()),
+            // The read's cost, linear in `max` (`Connection::crypto_read`), the buffer's `n <= max` zero-filled bytes
+            // (`CapVec::new(n)` is `vec![0; n]`, ruling R8), and the retires of the call that completes (`feed_tls`).
+            // Excluded: TLS's own step (D14, 9b5), and the buffer's allocator call and free (one `CapVec<u8>` buffer),
+            // uncharged here (cat-C15-semantic-cost, 9b4).
+            res.1@ <= 18 * max + 5608 + max + c_done(final(self).conn_spec(), old(self).conn_spec()),
     {
         let lk = kind(l);
         let u = self.h3.conn().crypto_unread(lk);
@@ -1858,14 +1858,16 @@ impl<'a> QuicServer<'a> {
         }
         self.sync_keys();
         if b.len() == 0 {
-            return (true, Ghost(w));
+            return (true, Ghost(w + n as nat));
         }
         let ghost c1 = self.h3.conn_spec();
         let (cont, Ghost(wt)) = self.feed_tls(l, &b, now, r, was);
         let ghost mut work: nat = 0;
         proof {
             assert(fed_kept(self.h3.conn_spec(), c1));
-            work = work + w + wt;
+            // The read, TLS's half, and the buffer's `n` zero-filled bytes (ruling R8).
+            work = work + w + wt + n as nat;
+            assert(work <= 18 * max + 5608 + max + c_done(self.conn_spec(), old(self).conn_spec()));
         }
         (cont, Ghost(work))
     }
