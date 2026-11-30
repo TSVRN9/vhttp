@@ -1,5 +1,5 @@
 diff --git a/crates/tls/src/flight.rs b/crates/tls/src/flight.rs
-index d037791..b6f356b 100644
+index ebb7c05..e3f4dfd 100644
 --- a/crates/tls/src/flight.rs
 +++ b/crates/tls/src/flight.rs
 @@ -615,14 +615,7 @@ pub open spec fn rfc_dh_zero_abort(group: u16, z: Seq<u8>) -> bool {

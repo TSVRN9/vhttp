@@ -1,5 +1,5 @@
 diff --git a/crates/tls/src/flight.rs b/crates/tls/src/flight.rs
-index d037791..03aec3a 100644
+index ebb7c05..4a338dc 100644
 --- a/crates/tls/src/flight.rs
 +++ b/crates/tls/src/flight.rs
 @@ -763,6 +763,9 @@ fn flight_kx(
