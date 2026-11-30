@@ -52,19 +52,51 @@ fn mono_poly(c: u64, atoms: Vec<Atom>) -> (r: Poly)
     r
 }
 
-/// A lower bound of the income of a tick call: `k1 · k` for a constant amount `k >= 1`, else `k1` (a tick is worth at
-/// least 1); 0 for any other terminator. Constant, so it holds at the block's start for the call frame.
-// shortcut: no amount read through a local (`k1 · Val(x)` via `pull_exact`): MIR computes `len as u64` through a cast
-// and `PtrMetadata`, which `cost_sym` has no exact rule for; add one when a tick of a length must pay a linear op.
-pub fn income_poly(p: &Program, k1: u64, t: &Term) -> (r: Poly)
+/// A lower bound, at the block's start, of the income of a tick call: `k1 · a` when the amount is a local whose value
+/// is exactly `a` at the start (`pull_exact`: 6', `tick(b, src.len() as u64)` reads `Elems(src)`); else `k1 · k` for a
+/// constant amount `k >= 1`, else `k1` (a tick is worth at least 1); 0 for any other terminator.
+pub fn income_poly(p: &Program, k1: u64, t: &Term, es: &Eff, facts: &Vec<Fact>) -> (r: Poly)
     ensures
-        forall|fr: Frame| #[trigger] poly_val(fr, r) == poly_c(r),
-        t matches Term::Call(Callee::Fn(g), args, _, _) ==> forall|fr1: Frame| poly_c(r) <= #[trigger] income(*p, k1 as nat, g as nat, fr1, args@),
+        t matches Term::Call(Callee::Fn(g), args, _, _) ==> forall|pre: Frame, post: Frame, s: nat|
+            facts_hold(pre, facts@) && #[trigger] eff_sound(eff_view(*es), pre, post, s)
+                ==> poly_val(pre, r) <= income(*p, k1 as nat, g as nat, post, args@),
 {
     let none = mono_poly(0, Vec::new());
     proof { lemma_mono_c(none); }
     let (g, args) = match t { Term::Call(Callee::Fn(g), args, _, _) => (*g, args), _ => return none };
     if g >= p.fns.len() || !matches!(p.fns[g].mark, Mark::Tick) { return none; }
+    if args.len() >= 2 {
+        if let Operand::Copy(q) = &args[1] {
+            if q.proj.len() == 0 {
+                let x = q.local;
+                if let Some(img) = pull_exact(&es.rel, facts, &Atom::Val(x, IntTy::U64)) {
+                    let ghost gi = img;
+                    let mut atoms: Vec<Atom> = Vec::new();
+                    atoms.push(img);
+                    let r = mono_poly(k1, atoms);
+                    proof {
+                        let ghost a = args@;
+                        assert forall|pre: Frame, post: Frame, s: nat|
+                            facts_hold(pre, facts@) && #[trigger] eff_sound(eff_view(*es), pre, post, s)
+                                implies poly_val(pre, r) <= income(*p, k1 as nat, g as nat, post, a) by {
+                            assert(pull_ctx(es.rel@, facts@, pre, post));
+                            let w = atom_val(post, Atom::Val(x, IntTy::U64));
+                            assert(w == atom_val(pre, gi));
+                            lemma_atoms1(pre, r.monos@[0].atoms@);
+                            lemma_read_empty(post, *q);
+                            let v = nth(op_vals(post, a), 1);
+                            assert(v == eval_op(post, a[1]).0);
+                            assert(v == nth(post.locals, x as nat));
+                            lemma_uval_bounds(IntTy::U64, as_int(v));
+                            assert(w <= tick_amt(as_int(v)));
+                            lemma_mul_le_nat(k1 as nat, w, tick_amt(as_int(v)));
+                        }
+                    }
+                    return r;
+                }
+            }
+        }
+    }
     let c = if args.len() >= 2 {
         match &args[1] {
             Operand::Const(_, n) => if *n > 0 && *n <= u64::MAX as u128 {
@@ -77,12 +109,14 @@ pub fn income_poly(p: &Program, k1: u64, t: &Term) -> (r: Poly)
     proof {
         let ghost a = args@;
         lemma_mono_c(r);
-        assert forall|fr1: Frame| poly_c(r) <= #[trigger] income(*p, k1 as nat, g as nat, fr1, a) by {
-            let v = nth(op_vals(fr1, a), 1);
+        assert forall|pre: Frame, post: Frame, s: nat|
+            facts_hold(pre, facts@) && #[trigger] eff_sound(eff_view(*es), pre, post, s)
+                implies poly_val(pre, r) <= income(*p, k1 as nat, g as nat, post, a) by {
+            let v = nth(op_vals(post, a), 1);
             let amt = tick_amt(as_int(v));
             lemma_mul_ge(k1 as nat, amt);
             if a.len() >= 2 {
-                assert(v == eval_op(fr1, a[1]).0);
+                assert(v == eval_op(post, a[1]).0);
                 if let Operand::Const(_, n) = a[1] {
                     if n > 0 && n <= u64::MAX as u128 && (k1 as nat) * (n as nat) <= u64::MAX as nat {
                         assert(amt == n as nat);
@@ -170,9 +204,8 @@ proof fn lemma_tick_checked(p: Program, f: nat, b: nat, c: Cert, sums: Seq<Optio
             &&& forall|pre: Frame, post: Frame, s: nat| facts_hold(pre, facts) && #[trigger] eff_sound(es, pre, post, s)
                     ==> poly_val(post, charge) + poly_val(pre, crc) <= poly_val(pre, upc)
             &&& forall|fr: Frame| #[trigger] charge_covers(p, blk.term, sums, charge, fr)
-            &&& forall|fr: Frame| #[trigger] poly_val(fr, inc) == poly_c(inc)
-            &&& blk.term matches Term::Call(Callee::Fn(g), args, _, _)
-                    ==> forall|fr1: Frame| poly_c(inc) <= #[trigger] income(p, k1, g as nat, fr1, args@)
+            &&& blk.term matches Term::Call(Callee::Fn(g), args, _, _) ==> forall|pre: Frame, post: Frame, s: nat|
+                    facts_hold(pre, facts) && #[trigger] eff_sound(es, pre, post, s) ==> poly_val(pre, inc) <= income(p, k1, g as nat, post, args@)
             &&& forall|fr: Frame| #[trigger] poly_val(fr, pot2) == poly_val(fr, c.blocks@[b as int].pot) + poly_val(fr, inc)
             &&& edges_ok(c, sym_block(p.fns@[f as int], blk, facts), facts, pot2, upc, crc, blk.stmts@.len() + 1)
         }),
@@ -188,9 +221,8 @@ proof fn lemma_tick_checked(p: Program, f: nat, b: nat, c: Cert, sums: Seq<Optio
         assert(eff_sound(sym_stmts(p.fns@[f as int], blk.stmts@, facts), fr, fr1, 0));
         assert(charge_covers(p, blk.term, sums, charge, fr1));
         if let Term::Call(Callee::Fn(g), args, _, _) = blk.term {
-            assert(poly_c(inc) <= income(p, k1, g as nat, fr1, args@));
+            assert(poly_val(fr, inc) <= income(p, k1, g as nat, fr1, args@));
         }
-        assert(poly_val(fr, inc) == poly_c(inc));
         lemma_block_tick(p, ls, f, b, c, sums, k1, fr, upc, crc, charge, inc, pot2);
     }
 }
@@ -227,7 +259,7 @@ pub fn check_rel_block(p: &Program, f: usize, b: usize, c: &Cert, sums: &Vec<Opt
     let es = exec_sym_stmts(body, &blk.stmts, facts);
     let charge = match term_charge(p, &blk.term, sums) { Some(x) => x, None => return false };
     let (upc, crc) = match pull_post(&charge, &es, facts) { Some(x) => x, None => return false };
-    let inc = income_poly(p, k1, &blk.term);
+    let inc = income_poly(p, k1, &blk.term, &es, facts);
     let pot2 = match poly_add(pot, &inc) { Some(x) => x, None => return false };
     if !check_edges(c, &e, facts, &pot2, &upc, &crc, k + 1) { return false; }
     proof { lemma_tick_checked(*p, f as nat, b as nat, *c, sums@, k1 as nat, upc, crc, charge, inc, pot2); }

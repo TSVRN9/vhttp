@@ -1,8 +1,9 @@
 //! Untrusted inference of relative certificates (Task 16 F3): `check_cert_rel` re-validates every result, so a bug
 //! here costs coverage, never soundness. Callees with a constant absolute bound keep their absolute certificate
 //! (`build_cert`: counted loops, facts); every other fn gets constant potentials from a monotone fixpoint over all its
-//! blocks at once, with tick income `k1 · max(k, 1)` (`k` a constant amount, else 1) at each tick call, tried at
-//! `k1 = 1, 2, 4, .., 2^20`. A cycle (a loop or a recursion) no tick pays grows on every pass and is refused when the
+//! blocks at once, with tick income `income_poly`'s constant part at each tick call, tried at `k1 = 1, 2, 4, .., 2^20`;
+//! a non-constant charge (an extend's `Elems(src)`) is carried back as a non-constant potential (`fn_lins`) until a
+//! tick of exactly that amount pays it (`k1 · Elems(src)`), and refused (`NotConstant`) if it reaches block 0. A cycle (a loop or a recursion) no tick pays grows on every pass and is refused when the
 //! pass bound runs out: nothing reads a loop count, and `callee_order` is not consulted (recursion is admitted when
 //! certificate validation admits it).
 #[allow(unused_imports)]
@@ -10,11 +11,11 @@ use crate::check::check_wf;
 #[allow(unused_imports)]
 use crate::cost::*;
 #[allow(unused_imports)]
-use crate::cost_check::{check_cert, poly_copy, term_charge};
+use crate::cost_check::{atom_eq, check_cert, exec_sym_block, exec_sym_stmts, mono_copy, poly_add, poly_copy, poly_eq, pull_post, term_charge};
 #[allow(unused_imports)]
 use crate::cost_rel::*;
 #[allow(unused_imports)]
-use crate::cost_rel_check::revalidate_rel;
+use crate::cost_rel_check::{income_poly, revalidate_rel};
 use crate::loops::build_cert;
 #[allow(unused_imports)]
 use crate::syntax::*;
@@ -162,25 +163,134 @@ fn succs(t: &Term) -> Vec<usize> {
     v
 }
 
-/// A tick call's income at `k1`: `k1 · max(k, 1)` for a constant amount `k`, else `k1` (`income_poly` reads the same).
-fn tick_income(p: &Program, t: &Term, k1: u64) -> u64 {
-    if let Term::Call(Callee::Fn(g), args, _, _) = t {
-        if *g < p.fns.len() && matches!(p.fns[*g].mark, Mark::Tick) {
-            if args.len() >= 2 {
-                if let Operand::Const(_, n) = &args[1] {
-                    if *n > 0 && *n <= u64::MAX as u128 {
-                        return k1.saturating_mul(*n as u64);
-                    }
-                }
-            }
-            return k1;
-        }
+/// `q`'s constant monomials summed (saturating), and its other monomials.
+fn split_poly(q: &Poly) -> (u64, Poly) {
+    let mut c: u64 = 0;
+    let mut ms: Vec<Mono> = Vec::new();
+    let mut i: usize = 0;
+    while i < q.monos.len()
+        decreases q.monos.len() - i,
+    {
+        if q.monos[i].atoms.len() == 0 { c = c.saturating_add(q.monos[i].coef); } else { ms.push(mono_copy(&q.monos[i])); }
+        i += 1;
     }
-    0
+    (c, Poly { monos: ms })
 }
 
-/// One pass over block `b` of fn `g`: its potential from its successors', its constant charge and its income; `None`
-/// if the charge is not constant.
+/// `q` less up to `budget` of its monomials `c · a`.
+fn pay_lin(q: Poly, a: &Atom, budget: u64) -> Poly {
+    let mut left = budget;
+    let mut ms: Vec<Mono> = Vec::new();
+    let mut i: usize = 0;
+    while i < q.monos.len()
+        decreases q.monos.len() - i,
+    {
+        let m = &q.monos[i];
+        let hit = m.atoms.len() == 1 && atom_eq(&m.atoms[0], a);
+        if hit && m.coef <= left { left = left - m.coef; }
+        else if hit { ms.push(Mono { coef: m.coef - left, atoms: mono_copy(m).atoms }); left = 0; }
+        else { ms.push(mono_copy(m)); }
+        i += 1;
+    }
+    Poly { monos: ms }
+}
+
+/// Block `b`'s tick income at `k1` as `check_rel_block` reads it (`income_poly`, no facts): its constant part, and
+/// the atom `a` of a `k1 · a` part.
+fn block_income(p: &Program, g: usize, b: usize, k1: u64) -> (u64, Option<Atom>) {
+    if g >= p.fns.len() || b >= p.fns[g].blocks.len() { return (0, None); }
+    let blk = &p.fns[g].blocks[b];
+    let facts: Vec<Fact> = Vec::new();
+    let es = exec_sym_stmts(&p.fns[g], &blk.stmts, &facts);
+    let inc = income_poly(p, k1, &blk.term, &es, &facts);
+    let (c, lin) = split_poly(&inc);
+    if lin.monos.len() == 1 && lin.monos[0].atoms.len() == 1 { (c, Some(crate::cost_check::atom_copy(&lin.monos[0].atoms[0]))) } else { (c, None) }
+}
+
+/// One pass over block `b` of fn `g` for its non-constant potential (6', Task 16 review I1): its charge's non-constant
+/// part and its successors' (which must agree), pulled back to the block's start, less a tick's `k1 · a` income.
+#[verifier::loop_isolation(false)]
+fn block_lin(p: &Program, g: usize, b: usize, lins: &Vec<Poly>, sums: &Vec<Option<Poly>>, k1: u64) -> Result<Poly, RelWhy> {
+    if g >= p.fns.len() || b >= p.fns[g].blocks.len() { return Err(RelWhy::NotWf); }
+    let body = &p.fns[g];
+    let blk = &body.blocks[b];
+    let empty = Poly { monos: Vec::new() };
+    match &blk.term { Term::Abort | Term::Return => return Ok(empty), _ => {} }
+    let facts: Vec<Fact> = Vec::new();
+    let charge = match term_charge(p, &blk.term, sums) { Some(c) => c, None => return Err(RelWhy::NotConstant) };
+    let (_, ch) = split_poly(&charge);
+    let es = exec_sym_stmts(body, &blk.stmts, &facts);
+    let up_ch = if ch.monos.len() == 0 { empty } else {
+        match pull_post(&ch, &es, &facts) { Some((up, _)) => up, None => return Err(RelWhy::NotConstant) }
+    };
+    let ss = succs(&blk.term);
+    let mut succ: Option<usize> = None;
+    let mut j: usize = 0;
+    while j < ss.len()
+        decreases ss.len() - j,
+    {
+        let t = ss[j];
+        if t < lins.len() && lins[t].monos.len() > 0 {
+            match succ {
+                Some(u) => if u < lins.len() && !poly_eq(&lins[u], &lins[t]) { return Err(RelWhy::NotConstant); },
+                None => { succ = Some(t); },
+            }
+        }
+        j += 1;
+    }
+    let total = match succ {
+        Some(t) if t < lins.len() => {
+            let e = exec_sym_block(body, blk, &facts);
+            let up_s = match pull_post(&lins[t], &e, &facts) { Some((up, _)) => up, None => return Err(RelWhy::NotConstant) };
+            match poly_add(&up_ch, &up_s) { Some(q) => q, None => return Err(RelWhy::NotConstant) }
+        },
+        _ => up_ch,
+    };
+    match block_income(p, g, b, k1) {
+        (_, Some(a)) => Ok(pay_lin(total, &a, k1)),
+        _ => Ok(total),
+    }
+}
+
+/// Fn `g`'s non-constant potentials at `k1`: `Err` if they do not settle, or block 0 keeps one (summaries are constant).
+#[verifier::loop_isolation(false)]
+fn fn_lins(p: &Program, g: usize, sums: &Vec<Option<Poly>>, k1: u64) -> Result<Vec<Poly>, RelWhy> {
+    if g >= p.fns.len() { return Err(RelWhy::NotWf); }
+    let nb = p.fns[g].blocks.len();
+    let mut lins: Vec<Poly> = Vec::new();
+    while lins.len() < nb
+        decreases nb - lins.len(),
+    {
+        lins.push(Poly { monos: Vec::new() });
+    }
+    let bound = nb.saturating_add(1);
+    let mut pass: usize = 0;
+    while pass < bound
+        decreases bound - pass,
+    {
+        let mut changed = false;
+        let mut b: usize = nb;
+        while b > 0
+            decreases b,
+        {
+            b -= 1;
+            let q = block_lin(p, g, b, &lins, sums, k1)?;
+            if b < lins.len() && !poly_eq(&q, &lins[b]) {
+                lins.set(b, q);
+                changed = true;
+            }
+        }
+        if !changed {
+            if lins.len() > 0 && lins[0].monos.len() > 0 { return Err(RelWhy::NotConstant); }
+            return Ok(lins);
+        }
+        pass += 1;
+    }
+    Err(RelWhy::NotConstant)
+}
+
+/// One pass over block `b` of fn `g`: its constant potential from its successors', its charge's constant part and its
+/// income's (`fn_lins` carries the rest).
 #[verifier::loop_isolation(false)]
 fn block_need(p: &Program, g: usize, b: usize, pots: &Vec<Vec<u64>>, sums: &Vec<Option<Poly>>, k1: u64) -> Option<u64> {
     if g >= p.fns.len() || g >= pots.len() || b >= p.fns[g].blocks.len() { return None; }
@@ -188,7 +298,7 @@ fn block_need(p: &Program, g: usize, b: usize, pots: &Vec<Vec<u64>>, sums: &Vec<
     if let Term::Abort = &blk.term { return Some(0); }
     let k = (blk.stmts.len() as u64).saturating_add(1);
     if let Term::Return = &blk.term { return Some(k); }
-    let charge = match term_charge(p, &blk.term, sums) { Some(c) => match const_of(&c) { Some(v) => v, None => return None }, None => return None };
+    let charge = match term_charge(p, &blk.term, sums) { Some(c) => split_poly(&c).0, None => return None };
     let ss = succs(&blk.term);
     let mut best: u64 = 0;
     let mut j: usize = 0;
@@ -200,14 +310,14 @@ fn block_need(p: &Program, g: usize, b: usize, pots: &Vec<Vec<u64>>, sums: &Vec<
         j += 1;
     }
     let need = k.saturating_add(charge).saturating_add(best);
-    let inc = tick_income(p, &blk.term, k1);
+    let inc = block_income(p, g, b, k1).0;
     Some(if need > inc { need - inc } else { 0 })
 }
 
 /// The fixpoint at `k1` for the fns `fixed` leaves open; `None` if it does not settle within the pass bound or a charge
 /// is not constant (`NotConstant`).
 #[verifier::loop_isolation(false)]
-fn fixpoint(p: &Program, fixed: &Vec<Option<Poly>>, k1: u64) -> Result<(Vec<Vec<u64>>, Vec<Option<Poly>>), RelWhy> {
+fn fixpoint(p: &Program, fixed: &Vec<Option<Poly>>, k1: u64) -> Result<(Vec<Vec<u64>>, Vec<Vec<Poly>>, Vec<Option<Poly>>), RelWhy> {
     let n = p.fns.len();
     let mut pots: Vec<Vec<u64>> = Vec::new();
     let mut total: usize = 0;
@@ -270,7 +380,18 @@ fn fixpoint(p: &Program, fixed: &Vec<Option<Poly>>, k1: u64) -> Result<(Vec<Vec<
             }
             g += 1;
         }
-        if !changed { return Ok((pots, sums)); }
+        if !changed {
+            let mut lins: Vec<Vec<Poly>> = Vec::new();
+            let mut g: usize = 0;
+            while g < n
+                decreases n - g,
+            {
+                let open = match &fixed[g] { None => true, Some(_) => false };
+                lins.push(if open { fn_lins(p, g, &sums, k1)? } else { Vec::new() });
+                g += 1;
+            }
+            return Ok((pots, lins, sums));
+        }
         pass += 1;
     }
     Err(RelWhy::UnpaidCycle)
@@ -292,7 +413,7 @@ pub fn analyze_rel(p: &Program) -> (r: Result<(u64, Vec<Option<Poly>>, Vec<Cert>
         decreases tries,
     {
         match fixpoint(p, &fixed, k1) {
-            Ok((pots, sums0)) => {
+            Ok((pots, lins, sums0)) => {
                 let mut certs: Vec<Cert> = Vec::new();
                 let mut g: usize = 0;
                 while g < n
@@ -308,7 +429,11 @@ pub fn analyze_rel(p: &Program) -> (r: Result<(u64, Vec<Option<Poly>>, Vec<Cert>
                                 while b < pots[g].len()
                                     decreases pots@[g as int]@.len() - b,
                                 {
-                                    blocks.push(BlockCert { facts: Vec::new(), pot: const_poly(pots[g][b]) });
+                                    let c = const_poly(pots[g][b]);
+                                    let pot = if g < lins.len() && b < lins[g].len() {
+                                        match poly_add(&c, &lins[g][b]) { Some(q) => q, None => c }
+                                    } else { c };
+                                    blocks.push(BlockCert { facts: Vec::new(), pot });
                                     b += 1;
                                 }
                             }

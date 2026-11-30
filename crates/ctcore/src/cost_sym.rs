@@ -507,7 +507,7 @@ pub open spec fn inc_bound_ok(a: Atom, ty: IntTy) -> bool {
 
 // ------------------------------------------------------------------ arithmetic
 
-proof fn lemma_uval_bounds(ty: IntTy, a: u128)
+pub proof fn lemma_uval_bounds(ty: IntTy, a: u128)
     ensures 0 <= uval(ty, a) <= a, uval(ty, a) < pow2(bits(ty)), pow2(bits(ty)) > 0,
 {
     lemma_pow2_pos(bits(ty));

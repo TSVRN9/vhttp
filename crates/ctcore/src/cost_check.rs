@@ -1060,7 +1060,7 @@ proof fn lemma_atoms0(fr: Frame, s: Seq<Atom>)
 {
 }
 
-proof fn lemma_atoms1(fr: Frame, s: Seq<Atom>)
+pub proof fn lemma_atoms1(fr: Frame, s: Seq<Atom>)
     requires s.len() == 1,
     ensures atoms_val(fr, s) == atom_val(fr, s[0]),
 {
@@ -2101,7 +2101,7 @@ pub fn bound_post(p: &Poly, pot: &Poly, e: &Eff, pre_facts: &Vec<Fact>, post_fac
 
 // ------------------------------------------------------------------ instantiating a summary
 
-proof fn lemma_read_empty(fr: Frame, q: Place)
+pub proof fn lemma_read_empty(fr: Frame, q: Place)
     requires q.proj@.len() == 0,
     ensures read_place(fr, q).0 == nth(fr.locals, q.local as nat),
 {
