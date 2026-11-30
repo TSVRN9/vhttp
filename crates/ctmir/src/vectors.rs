@@ -475,6 +475,25 @@ fn all_dec_exec(t: &[u8]) -> (r: bool)
     true
 }
 
+/// `value`'s `0x` branch: an integer literal.
+fn parse_hex_int(t: &[u8]) -> (r: Option<CVal>)
+    ensures match int_lit(t@) {
+        Some((dg, w)) => if dg.len() > 0 && hexval(dg) < wmod(w) { r matches Some(x) && cv(x) == Val::Int(hexval(dg) as u128) } else { r is None },
+        None => r is None,
+    },
+{
+    match int_lit_exec(t) {
+        Some((dg, w)) => {
+            if dg.len() == 0 { return None; }
+            match hexval_exec(dg.as_slice()) {
+                Some(v) => if wmod_ok(v, w) { Some(CVal::Int(v)) } else { None },
+                None => None,
+            }
+        },
+        None => None,
+    }
+}
+
 pub fn parse_value(t: &[u8], fuel: u128) -> (r: Option<CVal>)
     ensures match value(t@, fuel as nat) { Some(v) => r matches Some(x) && cv(x) == v, None => r is None },
     decreases fuel, 0nat,
@@ -535,18 +554,7 @@ pub fn parse_value(t: &[u8], fuel: u128) -> (r: Option<CVal>)
             None => None,
         };
     }
-    if starts_with(t, b"0x") {
-        return match int_lit_exec(t) {
-            Some((dg, w)) => {
-                if dg.len() == 0 { return None; }
-                match hexval_exec(dg.as_slice()) {
-                    Some(v) => if wmod_ok(v, w) { Some(CVal::Int(v)) } else { None },
-                    None => None,
-                }
-            },
-            None => None,
-        };
-    }
+    if starts_with(t, b"0x") { return parse_hex_int(t); }
     if starts_with(t, b"[") && n >= 2 && t[n - 1] == 93u8 {
         let ps = split_top_exec(sub(t, 1, n - 1).as_slice());
         return match parse_values(&ps, fuel - 1) {
