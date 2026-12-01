@@ -80,6 +80,8 @@ pub fn x_intr_of(m: &MirCrate, pol: &Policy, key: &[u8], g: &GenericArgs) -> (r:
         Some(f) => Some(match f {
             StdFn::VecNew => c::Intrinsic::VecNew,
             StdFn::VecWithCapacity => c::Intrinsic::VecWithCapacity,
+            StdFn::VecFromElem => c::Intrinsic::VecFromElem,
+            StdFn::VecTruncate => c::Intrinsic::VecTruncate,
             StdFn::VecPush => c::Intrinsic::VecPush,
             StdFn::VecExtendFromSlice => c::Intrinsic::VecExtendFromSlice,
             StdFn::VecAsSlice => c::Intrinsic::VecAsSlice,
@@ -108,7 +110,8 @@ pub fn x_leaf_ok(m: &MirCrate, pol: &Policy, key: &[u8], g: &GenericArgs, n: usi
         Some(f) => match f {
             StdFn::VecNew => n == 0,
             StdFn::VecWithCapacity | StdFn::VecAsSlice | StdFn::ArrayAsSlice | StdFn::VecLen | StdFn::SliceToVec => n == 1,
-            StdFn::VecPush | StdFn::VecExtendFromSlice | StdFn::VecIndex | StdFn::Wrapping(_, _) => n == 2,
+            StdFn::VecFromElem | StdFn::VecTruncate | StdFn::VecPush | StdFn::VecExtendFromSlice | StdFn::VecIndex
+            | StdFn::Wrapping(_, _) => n == 2,
             StdFn::VecSet | StdFn::SliceSubrange => n == 3,
             StdFn::GhostNew => ghost_dest,
         },

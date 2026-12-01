@@ -187,6 +187,8 @@ pub open spec fn std_intr(f: StdFn) -> c::Intrinsic {
     match f {
         StdFn::VecNew => c::Intrinsic::VecNew,
         StdFn::VecWithCapacity => c::Intrinsic::VecWithCapacity,
+        StdFn::VecFromElem => c::Intrinsic::VecFromElem,
+        StdFn::VecTruncate => c::Intrinsic::VecTruncate,
         StdFn::VecPush => c::Intrinsic::VecPush,
         StdFn::VecExtendFromSlice => c::Intrinsic::VecExtendFromSlice,
         StdFn::VecAsSlice => c::Intrinsic::VecAsSlice,
@@ -206,6 +208,8 @@ pub open spec fn cost_of(k: c::Intrinsic, fr: Frame, vs: Seq<Val>) -> nat {
     match k {
         c::Intrinsic::VecExtendFromSlice => ctcore::sem::elems(fr, ctcore::sem::nth(vs, 1)).len(),
         c::Intrinsic::SliceToVec => ctcore::sem::elems(fr, ctcore::sem::nth(vs, 0)).len(),
+        c::Intrinsic::VecFromElem => ctcore::sem::cost_from_elem(fr, vs),
+        c::Intrinsic::VecTruncate => ctcore::sem::cost_truncate(fr, vs),
         _ => 0,
     }
 }
@@ -266,9 +270,29 @@ proof fn lemma_row_vec(m: MirCrate, f: StdFn, dty: Option<Ty>, vs: Seq<Val>, fr:
     }
 }
 
+/// The `vec![x; n]` and `truncate` rows (carryover cth-std-rows).
+proof fn lemma_row_vec_new(m: MirCrate, f: StdFn, dty: Option<Ty>, vs: Seq<Val>, fr: Frame, fc: Frame)
+    requires fr_rel(fr, fc), std_apply(m, f, dty, vs, fr) is Some, f is VecFromElem || f is VecTruncate,
+    ensures leaf_sim(std_intr(f), std_apply(m, f, dty, vs, fr)->Some_0, fc, vs),
+{
+    if f is VecFromElem {
+        ctcore::sem::lemma_eff_from_elem(fc, vs);
+        ctcore::sem::lemma_cost_from_elem(fc, vs);
+        let n = vs[1]->Int_0 as nat;
+        assert(Seq::new(n, |_i: int| ctcore::sem::nth(vs, 0)) =~= Seq::new(n, |_i: int| vs[0]));
+    } else {
+        let (l, xs) = mut_arr(fr, vs[0])->Some_0;
+        lemma_load(fr, fc, l);
+        ctcore::sem::lemma_eff_truncate(fc, vs);
+        ctcore::sem::lemma_cost_truncate(fc, vs);
+        let n = vs[1]->Int_0;
+        if (n as nat) <= xs.len() { lemma_store(fr, fc, l, Val::Arr(xs.take(n as int))); }
+    }
+}
+
 proof fn lemma_row_pure(m: MirCrate, f: StdFn, dty: Option<Ty>, vs: Seq<Val>, fr: Frame, fc: Frame)
     requires fr_rel(fr, fc), std_apply(m, f, dty, vs, fr) is Some, !(dty matches Some(t) && ul_arr(m, t)),
-        !(f is VecPush || f is VecExtendFromSlice || f is VecSet),
+        !(f is VecPush || f is VecExtendFromSlice || f is VecSet || f is VecFromElem || f is VecTruncate),
         f is Wrapping ==> (f->Wrapping_0 is Add || f->Wrapping_0 is Sub),
     ensures leaf_sim(std_intr(f), std_apply(m, f, dty, vs, fr)->Some_0, fc, vs),
 {
@@ -292,6 +316,7 @@ pub proof fn lemma_std_row(m: MirCrate, key: Seq<u8>, gargs: GenericArgs, dty: O
     let f = std_model(m, key, gargs)->Some_0;
     assert(f is Wrapping ==> (f->Wrapping_0 is Add || f->Wrapping_0 is Sub));
     if f is VecPush || f is VecExtendFromSlice || f is VecSet { lemma_row_vec(m, f, dty, vs, fr, fc); }
+    else if f is VecFromElem || f is VecTruncate { lemma_row_vec_new(m, f, dty, vs, fr, fc); }
     else { lemma_row_pure(m, f, dty, vs, fr, fc); }
 }
 

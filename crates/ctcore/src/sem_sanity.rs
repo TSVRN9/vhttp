@@ -958,6 +958,125 @@ pub proof fn sanity_with_capacity_alloc(p: Program)
     assert(run_from(p, 0, 0, fr, 2) == Some((f2, ev, 2nat))) by { reveal(run_from); }
 }
 
+/// The arg values and events, the value and the dst write of `sanity_from_elem_events`.
+proof fn from_elem_parts(fr: Frame, args: Seq<Operand>, dst: Place)
+    requires
+        fr == fr1(Val::Unit),
+        local(dst, 0),
+        args == seq![Operand::Const(IntTy::U8, 0), Operand::Const(IntTy::Usize, 3)],
+    ensures
+        op_vals(fr, args) == seq![Val::Int(0), Val::Int(3)],
+        ops_ev(fr, args) == Seq::<Event>::empty(),
+        fill(Val::Int(0), 3) == seq![Val::Int(0), Val::Int(0), Val::Int(0)],
+        assign(fr, dst, Val::Arr(seq![Val::Int(0), Val::Int(0), Val::Int(0)]))
+            == (fr1(Val::Arr(seq![Val::Int(0), Val::Int(0), Val::Int(0)])), Seq::<Event>::empty()),
+{
+    let e = Seq::<Event>::empty();
+    assert(eval_op(fr, args[0]).1 == e);
+    assert(eval_op(fr, args[1]).1 == e);
+    ops_ev_empty(fr, args);
+    assert(op_vals(fr, args) =~= seq![Val::Int(0), Val::Int(3)]);
+    assert(fill(Val::Int(0), 3) =~= seq![Val::Int(0), Val::Int(0), Val::Int(0)]);
+    let a = Val::Arr(seq![Val::Int(0), Val::Int(0), Val::Int(0)]);
+    assert(assign(fr, dst, a).0.locals =~= seq![a]);
+}
+
+/// `_0 = vec::from_elem(const 0_u8, const 3_usize)` makes `[0, 0, 0]`, emits `Cond(0)` (the zero test) then
+/// `Alloc(3)`, and costs 83 + 3 beyond its terminator.
+pub proof fn sanity_from_elem_events(p: Program)
+    requires intr_prog(p, Intrinsic::VecFromElem), intr_args(p) == seq![Operand::Const(IntTy::U8, 0), Operand::Const(IntTy::Usize, 3)],
+    ensures run_fn(p, 0, fr1(Val::Unit), 2)
+        == Some((fr1(Val::Arr(seq![Val::Int(0), Val::Int(0), Val::Int(0)])), seq![Event::Cond(0), Event::Alloc(3)], 88nat)),
+{
+    hide(run_from);
+    hide(exec_stmts);
+    hide(exec_intr);
+    hide(call_enter);
+    hide(call_leave);
+    let e = Seq::<Event>::empty();
+    let ev = seq![Event::Cond(0), Event::Alloc(3)];
+    let a = Val::Arr(seq![Val::Int(0), Val::Int(0), Val::Int(0)]);
+    let (fr, f2) = (fr1(Val::Unit), fr1(a));
+    let args = intr_args(p);
+    assert(exec_stmts(p.fns@[0].blocks@[0].stmts@, 0, fr) == (fr, e)) by { reveal(exec_stmts); }
+    assert(exec_stmts(p.fns@[0].blocks@[1].stmts@, 0, f2) == (f2, e)) by { reveal(exec_stmts); }
+    if let Term::Call(_, _, dst, _) = p.fns@[0].blocks@[0].term {
+        assert(exec_intr(Intrinsic::VecFromElem, fr, args, dst) == Some((f2, ev, 86nat))) by {
+            reveal(exec_intr);
+            from_elem_parts(fr, args, dst);
+            lemma_eff_from_elem(fr, op_vals(fr, args));
+            lemma_cost_from_elem(fr, op_vals(fr, args));
+            assert(e + ev + e =~= ev);
+        }
+    }
+    assert(run_from(p, 0, 1, f2, 1) == Some((f2, e, 1nat))) by { reveal(run_from); }
+    assert(e + ev + e =~= ev);
+    assert(run_from(p, 0, 0, fr, 2) == Some((f2, ev, 88nat))) by { reveal(run_from); }
+}
+
+pub open spec fn cut_fr(s: Seq<Val>) -> Frame { mk_frame(seq![Val::Unit, Val::Mut(slot0())], seq![Val::Arr(s)]) }
+
+/// The arg values and events, the cut and the dst write of `sanity_truncate_cuts`.
+proof fn truncate_parts(fr: Frame, args: Seq<Operand>, dst: Place)
+    requires
+        fr == cut_fr(seq![Val::Int(5), Val::Int(6)]),
+        local(dst, 0),
+        args.len() == 2,
+        args[0] matches Operand::Copy(a) && local(a, 1),
+        args[1] == Operand::Const(IntTy::Usize, 1),
+    ensures
+        op_vals(fr, args) == seq![Val::Mut(slot0()), Val::Int(1)],
+        ops_ev(fr, args) == Seq::<Event>::empty(),
+        cut(fr, Val::Mut(slot0()), 1) == cut_fr(seq![Val::Int(5)]),
+        elems(fr, Val::Mut(slot0())).len() == 2,
+        assign(cut_fr(seq![Val::Int(5)]), dst, Val::Unit) == (cut_fr(seq![Val::Int(5)]), Seq::<Event>::empty()),
+{
+    let e = Seq::<Event>::empty();
+    if let Operand::Copy(a) = args[0] { assert(read_place(fr, a) == (Val::Mut(slot0()), e)); }
+    assert(eval_op(fr, args[0]).1 == e);
+    assert(eval_op(fr, args[1]).1 == e);
+    ops_ev_empty(fr, args);
+    assert(op_vals(fr, args) =~= seq![Val::Mut(slot0()), Val::Int(1)]);
+    assert(seq![Val::Int(5), Val::Int(6)].take(1) =~= seq![Val::Int(5)]);
+    let f2 = cut_fr(seq![Val::Int(5)]);
+    assert(write_loc(fr, slot0(), Val::Arr(seq![Val::Int(5)])).slots =~= f2.slots);
+    assert(assign(f2, dst, Val::Unit).0.locals =~= f2.locals);
+}
+
+/// `_0 = Vec::truncate(_1, const 1_usize)` with `_1 = Mut(Slot(0), [])` and slot 0 `[5, 6]`: slot 0 becomes `[5]`, no
+/// event, and the cut costs 15 beyond its terminator.
+pub proof fn sanity_truncate_cuts(p: Program)
+    requires
+        intr_prog(p, Intrinsic::VecTruncate),
+        intr_args(p).len() == 2,
+        intr_args(p)[0] matches Operand::Copy(a) && local(a, 1),
+        intr_args(p)[1] == Operand::Const(IntTy::Usize, 1),
+    ensures run_fn(p, 0, cut_fr(seq![Val::Int(5), Val::Int(6)]), 2) == Some((cut_fr(seq![Val::Int(5)]), Seq::<Event>::empty(), 17nat)),
+{
+    hide(run_from);
+    hide(exec_stmts);
+    hide(exec_intr);
+    hide(call_enter);
+    hide(call_leave);
+    let e = Seq::<Event>::empty();
+    let (fr, f2) = (cut_fr(seq![Val::Int(5), Val::Int(6)]), cut_fr(seq![Val::Int(5)]));
+    let args = intr_args(p);
+    assert(exec_stmts(p.fns@[0].blocks@[0].stmts@, 0, fr) == (fr, e)) by { reveal(exec_stmts); }
+    assert(exec_stmts(p.fns@[0].blocks@[1].stmts@, 0, f2) == (f2, e)) by { reveal(exec_stmts); }
+    if let Term::Call(_, _, dst, _) = p.fns@[0].blocks@[0].term {
+        assert(exec_intr(Intrinsic::VecTruncate, fr, args, dst) == Some((f2, e, 15nat))) by {
+            reveal(exec_intr);
+            truncate_parts(fr, args, dst);
+            lemma_eff_truncate(fr, op_vals(fr, args));
+            lemma_cost_truncate(fr, op_vals(fr, args));
+            assert(e + e + e =~= e);
+        }
+    }
+    assert(run_from(p, 0, 1, f2, 1) == Some((f2, e, 1nat))) by { reveal(run_from); }
+    assert(e + e + e =~= e);
+    assert(run_from(p, 0, 0, fr, 2) == Some((f2, e, 17nat))) by { reveal(run_from); }
+}
+
 pub open spec fn r_10_20() -> Val { Val::Shr(Box::new(Val::Arr(seq![Val::Int(10), Val::Int(20)]))) }
 
 /// The arg values and events and the dst write of `sanity_vec_index_idx`.

@@ -950,6 +950,8 @@ proof fn call_not_std(m: MirCrate, g: GenericArgs)
 {
     assert(b"std::vec::Vec::new"@.len() > 0);
     assert(b"std::vec::Vec::with_capacity"@.len() > 0);
+    assert(b"std::vec::from_elem"@.len() > 0);
+    assert(b"std::vec::Vec::truncate"@.len() > 0);
     assert(b"std::vec::Vec::push"@.len() > 0);
     assert(b"std::vec::Vec::extend_from_slice"@.len() > 0);
     assert(b"std::vec::Vec::as_slice"@.len() > 0);
@@ -2063,6 +2065,8 @@ proof fn ext_tys(m: MirCrate)
     assert(unit_like(m, 24, 9, true) is None);
     assert(b"std::vec::Vec::new"@.len() == 18);
     assert(b"std::vec::Vec::with_capacity"@.len() == 28);
+    assert(b"std::vec::from_elem"@.len() == 19);
+    assert(b"std::vec::Vec::truncate"@.len() == 23);
     assert(b"std::vec::Vec::push"@.len() == 19);
     assert(ext_key().len() == 32);
     assert(is_u8(garg0(m, m.calls@[0].args)));

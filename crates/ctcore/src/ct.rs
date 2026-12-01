@@ -206,6 +206,10 @@ pub open spec fn ok_intr(b: Body, l: FnLab, k: Intrinsic, args: Seq<Operand>, ds
         Intrinsic::VecNew => args.len() == 0,
         // rule: Call(Intr) | VecWithCapacity n public
         Intrinsic::VecWithCapacity => args.len() == 1 && !sa(b, l, args, 0),
+        // rule: Call(Intr) | VecFromElem elem, n public (its body branches on elem == 0)
+        Intrinsic::VecFromElem => args.len() == 2 && !sa(b, l, args, 0) && !sa(b, l, args, 1) && !mut_op(b, args[0]),
+        // rule: Call(Intr) | VecTruncate n public
+        Intrinsic::VecTruncate => args.len() == 2 && !sa(b, l, args, 1),
         // rule: Call(Intr) | VecPush value ⊑ target
         Intrinsic::VecPush => args.len() == 2 && !mut_op(b, args[1]) && (sa(b, l, args, 1) ==> sa(b, l, args, 0)),
         // rule: Call(Intr) | VecExtendFromSlice value ⊑ target

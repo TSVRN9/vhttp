@@ -1049,11 +1049,40 @@ pub proof fn lemma_plc_grow(p: Program, ls: Seq<FnLab>, f: nat, fr: Frame, m: Va
     }
 }
 
-/// The writing intrinsics: VecPush, VecExtendFromSlice, VecSet.
+/// `VecTruncate` keeps a prefix of a good target's `no_mut` elements.
+pub proof fn lemma_plc_truncate(p: Program, ls: Seq<FnLab>, f: nat, fr: Frame, vs: Seq<Val>)
+    requires plc(p, ls, f, fr), arg_val_ok(p.fns@[f as int], ls[f as int], fr, nth(vs, 0)),
+    ensures eff_truncate(fr, vs) matches Some((g, r, _)) ==> plc(p, ls, f, g) && no_mut(r),
+{
+    lemma_eff_truncate(fr, vs);
+    if let Val::Mut(l) = nth(vs, 0) {
+        lemma_wr_read(p, ls, f, fr, Cur::L(l));
+        if let Val::Arr(s) = read_loc(fr, l) {
+            let n = as_int(nth(vs, 1));
+            if (n as nat) <= s.len() {
+                let a = s.take(n as int);
+                assert forall|i: int| 0 <= i < a.len() implies no_mut(#[trigger] a[i]) by { assert(a[i] == s[i]); }
+                lemma_write_loc_plc(p, ls, f, fr, l, Val::Arr(a));
+            }
+        }
+    }
+}
+
+/// `VecFromElem`: copies of a `no_mut` element, the frame unchanged.
+pub proof fn lemma_plc_from_elem(fr: Frame, vs: Seq<Val>)
+    requires no_mut(nth(vs, 0)),
+    ensures eff_from_elem(fr, vs) matches Some((g, r, _)) ==> g == fr && no_mut(r),
+{
+    lemma_eff_from_elem(fr, vs);
+    let a = fill(nth(vs, 0), as_int(nth(vs, 1)) as nat);
+    assert forall|i: int| 0 <= i < a.len() implies no_mut(#[trigger] a[i]) by {}
+}
+
+/// The writing intrinsics: VecPush, VecExtendFromSlice, VecSet, VecTruncate.
 pub proof fn lemma_plc_intr_write(p: Program, ls: Seq<FnLab>, f: nat, fr: Frame, k: Intrinsic, args: Seq<Operand>, dst: Place)
     requires
         plc(p, ls, f, fr), ok_intr(p.fns@[f as int], ls[f as int], k, args, dst),
-        k is VecPush || k is VecExtendFromSlice || k is VecSet,
+        k is VecPush || k is VecExtendFromSlice || k is VecSet || k is VecTruncate,
     ensures intr_eff(k, fr, op_vals(fr, args)) matches Some((g, r, _)) ==> plc(p, ls, f, g) && no_mut(r),
 {
     let (b, l) = (p.fns@[f as int], ls[f as int]);
@@ -1071,6 +1100,7 @@ pub proof fn lemma_plc_intr_write(p: Program, ls: Seq<FnLab>, f: nat, fr: Frame,
             lemma_elems_no_mut(p, ls, f, fr, nth(vs, 1));
             lemma_plc_grow(p, ls, f, fr, nth(vs, 0), elems(fr, nth(vs, 1)));
         },
+        Intrinsic::VecTruncate => lemma_plc_truncate(p, ls, f, fr, vs),
         _ => {
             lemma_arg_val(p, ls, f, fr, args, 2);
             assert(no_mut(nth(vs, 2)));
@@ -1086,7 +1116,7 @@ pub proof fn lemma_plc_intr_write(p: Program, ls: Seq<FnLab>, f: nat, fr: Frame,
 pub proof fn lemma_plc_intr_val(p: Program, ls: Seq<FnLab>, f: nat, fr: Frame, k: Intrinsic, args: Seq<Operand>, dst: Place)
     requires
         plc(p, ls, f, fr), ok_intr(p.fns@[f as int], ls[f as int], k, args, dst),
-        !(k is VecPush || k is VecExtendFromSlice || k is VecSet),
+        !(k is VecPush || k is VecExtendFromSlice || k is VecSet || k is VecTruncate),
     ensures intr_eff(k, fr, op_vals(fr, args)) matches Some((g, r, _)) ==> g == fr && no_mut(r),
 {
     let vs = op_vals(fr, args);
@@ -1100,6 +1130,7 @@ pub proof fn lemma_plc_intr_val(p: Program, ls: Seq<FnLab>, f: nat, fr: Frame, k
             let e = Seq::<Val>::empty();
             assert forall|i: int| 0 <= i < e.len() implies no_mut(#[trigger] e[i]) by {}
         },
+        Intrinsic::VecFromElem => lemma_plc_from_elem(fr, vs),
         Intrinsic::VecIndex => {
             lemma_elems_no_mut(p, ls, f, fr, nth(vs, 0));
             let i = as_int(nth(vs, 1)) as nat;
@@ -1135,7 +1166,7 @@ pub proof fn lemma_plc_intr(p: Program, ls: Seq<FnLab>, f: nat, fr: Frame, k: In
         exec_intr(k, fr, args, dst) is Some,
     ensures plc(p, ls, f, exec_intr(k, fr, args, dst).unwrap().0),
 {
-    if k is VecPush || k is VecExtendFromSlice || k is VecSet {
+    if k is VecPush || k is VecExtendFromSlice || k is VecSet || k is VecTruncate {
         lemma_plc_intr_write(p, ls, f, fr, k, args, dst);
     } else {
         lemma_plc_intr_val(p, ls, f, fr, k, args, dst);

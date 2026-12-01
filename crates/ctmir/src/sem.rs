@@ -941,7 +941,7 @@ pub open spec fn exec_stmts(m: MirCrate, b: Body, fr: Frame, ss: Seq<Statement>,
 // ------------------------------------------------------------------ the std model (decision 8)
 
 pub enum StdFn {
-    VecNew, VecWithCapacity, VecPush, VecExtendFromSlice, VecAsSlice, ArrayAsSlice, VecLen, VecSet, VecIndex,
+    VecNew, VecWithCapacity, VecFromElem, VecTruncate, VecPush, VecExtendFromSlice, VecAsSlice, ArrayAsSlice, VecLen, VecSet, VecIndex,
     SliceSubrange, SliceToVec, Wrapping(COp, CTy), GhostNew,
 }
 
@@ -961,7 +961,8 @@ pub open spec fn is_u64_pair(m: MirCrate, r: Option<RigidTy>) -> bool {
 
 /// The std-model rows (spec §MIR semantics "Std-model rows"), by `ct_key` and the first generic
 /// argument where the row admits element types. Effects mirror vstd 0.0.0-2026-10-04-0306:
-/// - `Vec::new` std_specs/vec.rs:100, `with_capacity` vec.rs:115, `push` vec.rs:141,
+/// - `Vec::new` std_specs/vec.rs:100, `with_capacity` vec.rs:115, `vec::from_elem` (`vec![x; n]`) vec.rs:388 (`n`
+///   elements, each `cloned` from `elem`: for `u8`, equal), `truncate` vec.rs:300, `push` vec.rs:141,
 ///   `extend_from_slice` vec.rs:163, `as_slice` vec.rs:236, `len` vec.rs:93, `Index::index`
 ///   vec.rs:184 (and `vec_index`, vec.rs:53, `requires i < len`);
 /// - `<[T; N]>::as_slice` array.rs:123;
@@ -969,11 +970,17 @@ pub open spec fn is_u64_pair(m: MirCrate, r: Option<RigidTy>) -> bool {
 /// - `slice_subrange` slice.rs:108 (`requires i <= j <= len`), `slice_to_vec` slice.rs:100;
 /// - `wrapping_add`/`wrapping_sub` std_specs/num.rs:98/112;
 /// - `Ghost::assume_new_fallback` verus_builtin lib.rs:517 (a ghost value: unit-like at run time).
+/// `from_elem` and `truncate` are rows only because their bodies leave the subset (raw pointers, `Transmute`, body-less
+/// intrinsics); their charges are the measured release path, H-A's method: `from_elem` 83 steps for `elem == 0` and 102
+/// otherwise, plus `n` for the fill (Task 15 ruling R8); `truncate` 15 when it cuts (`n <= len`), 5 when it returns.
+/// Open work: carryover cth-std-rows (CT-H H-C translates both bodies once raw pointers are in the subset).
 pub open spec fn std_model(m: MirCrate, key: Seq<u8>, gargs: GenericArgs) -> Option<StdFn> {
     let e = garg0(m, gargs);
     let u8_or_pair = is_u8(e) || is_u64_pair(m, e);
     if key == b"std::vec::Vec::new"@ && u8_or_pair { Some(StdFn::VecNew) }
     else if key == b"std::vec::Vec::with_capacity"@ && is_u8(e) { Some(StdFn::VecWithCapacity) }
+    else if key == b"std::vec::from_elem"@ && is_u8(e) { Some(StdFn::VecFromElem) }
+    else if key == b"std::vec::Vec::truncate"@ && is_u8(e) { Some(StdFn::VecTruncate) }
     else if key == b"std::vec::Vec::push"@ && u8_or_pair { Some(StdFn::VecPush) }
     else if key == b"std::vec::Vec::extend_from_slice"@ && is_u8(e) { Some(StdFn::VecExtendFromSlice) }
     else if key == b"std::vec::Vec::as_slice"@ && is_u8(e) { Some(StdFn::VecAsSlice) }
@@ -1008,6 +1015,23 @@ pub open spec fn std_apply(m: MirCrate, f: StdFn, dty: Option<Ty>, vs: Seq<Val>,
     match f {
         StdFn::VecNew => if vs.len() == 0 { Some((Val::Arr(seq![]), fr, seq![], 0)) } else { None },
         StdFn::VecWithCapacity => if vs.len() == 1 && vs[0] is Int { Some((Val::Arr(seq![]), fr, seq![Event::Alloc(vs[0]->Int_0)], 0)) } else { None },
+        StdFn::VecFromElem => if vs.len() == 2 {
+            match (int_arg(vs[0]), int_arg(vs[1])) {
+                (Some(x), Some(n)) => if (n as nat) <= USZ {
+                    Some((Val::Arr(Seq::new(n as nat, |_i: int| vs[0])), fr, seq![Event::Cond(x), Event::Alloc(n)],
+                        (if x == 0 { 83nat } else { 102nat }) + n as nat))
+                } else { None },
+                _ => None,
+            }
+        } else { None },
+        StdFn::VecTruncate => if vs.len() == 2 {
+            match (mut_arr(fr, vs[0]), int_arg(vs[1])) {
+                (Some((l, xs)), Some(n)) => if (n as nat) <= xs.len() {
+                    match store(fr, l, Val::Arr(xs.take(n as int))) { Some(fr2) => Some((unit_val(), fr2, seq![], 15)), None => None }
+                } else { Some((unit_val(), fr, seq![], 5)) },
+                _ => None,
+            }
+        } else { None },
         StdFn::VecPush => if vs.len() == 2 {
             match mut_arr(fr, vs[0]) {
                 Some((l, xs)) => if xs.len() + 1 <= USZ {
@@ -1496,7 +1520,8 @@ pub open spec fn std_arity(f: StdFn) -> Option<nat> {
     match f {
         StdFn::VecNew => Some(0),
         StdFn::VecWithCapacity | StdFn::VecAsSlice | StdFn::ArrayAsSlice | StdFn::VecLen | StdFn::SliceToVec => Some(1),
-        StdFn::VecPush | StdFn::VecExtendFromSlice | StdFn::VecIndex | StdFn::Wrapping(_, _) => Some(2),
+        StdFn::VecFromElem | StdFn::VecTruncate | StdFn::VecPush | StdFn::VecExtendFromSlice | StdFn::VecIndex
+        | StdFn::Wrapping(_, _) => Some(2),
         StdFn::VecSet | StdFn::SliceSubrange => Some(3),
         StdFn::GhostNew => None,
     }

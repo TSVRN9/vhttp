@@ -506,6 +506,36 @@ proof fn lemma_grow_len_ok(fr: Frame, m: Val, xs: Seq<Val>)
     }
 }
 
+/// `VecTruncate` keeps a prefix of an `Arr` whose elements are `len_ok`.
+proof fn lemma_truncate_len_ok(fr: Frame, vs: Seq<Val>)
+    requires frame_len_ok(fr),
+    ensures eff_truncate(fr, vs) matches Some((g, r, _)) ==> frame_len_ok(g) && len_ok(r),
+{
+    lemma_eff_truncate(fr, vs);
+    if let Val::Mut(l) = nth(vs, 0) {
+        lemma_read_loc_len_ok(fr, l);
+        if let Val::Arr(s) = read_loc(fr, l) {
+            let n = as_int(nth(vs, 1));
+            if (n as nat) <= s.len() {
+                let a = s.take(n as int);
+                assert forall|i: int| 0 <= i < a.len() implies len_ok(#[trigger] a[i]) by { assert(a[i] == s[i]); }
+                lemma_write_loc_len_ok(fr, l, Val::Arr(a));
+            }
+        }
+    }
+}
+
+/// `VecFromElem`: at most `USIZE_MAX` copies of a `len_ok` value.
+proof fn lemma_from_elem_len_ok(fr: Frame, vs: Seq<Val>)
+    requires vals_len_ok(vs),
+    ensures eff_from_elem(fr, vs) matches Some((g, r, _)) ==> g == fr && len_ok(r),
+{
+    lemma_eff_from_elem(fr, vs);
+    lemma_nth_len_ok(vs, 0);
+    let a = fill(nth(vs, 0), as_int(nth(vs, 1)) as nat);
+    assert forall|i: int| 0 <= i < a.len() implies len_ok(#[trigger] a[i]) by {}
+}
+
 /// The elements a read-only slice intrinsic returns.
 proof fn lemma_intr_read_len_ok(k: Intrinsic, fr: Frame, vs: Seq<Val>)
     requires frame_len_ok(fr), vals_len_ok(vs), k is VecIndex || k is SliceSubrange || k is SliceToVec,
@@ -543,6 +573,8 @@ proof fn lemma_intr_eff_len_ok(k: Intrinsic, fr: Frame, vs: Seq<Val>)
             let e = Seq::<Val>::empty();
             assert forall|i: int| 0 <= i < e.len() implies len_ok(#[trigger] e[i]) by {}
         },
+        Intrinsic::VecFromElem => lemma_from_elem_len_ok(fr, vs),
+        Intrinsic::VecTruncate => lemma_truncate_len_ok(fr, vs),
         Intrinsic::VecPush => {
             let xs = seq![a1];
             assert forall|i: int| 0 <= i < xs.len() implies len_ok(#[trigger] xs[i]) by {}
