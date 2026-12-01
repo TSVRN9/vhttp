@@ -5,7 +5,7 @@ set -o pipefail
 # tools/gate-demos/ with one change applied) and must exit non-zero with its message; every fixture
 # first passes unchanged, so a demo cannot fail for the wrong reason. Covers lint-scripts,
 # check-quotes, the citation gate, the RFC-quantity gate (its git demos in throwaway repos), acceptance (many bad changes, including real-git runs), escape-gate (three), the cost-charge gate, crypto_cost's realloc count (a debug build of a workspace copy), the rlimit gate, the seed gate (tools/rlseeds.py) and the mutant registry (scripts/mutants.sh; its run demos call Verus
-# on the fixture crate), --no-cheating after an unflagged build (quick.sh, rlimit-seeds.sh, rlimit-gate.sh, mutants.sh), the declassify and deps gates, ct-check's report reader (ct-report.sh), ct-binary (against its real build), the test gate, the carryover gate and the requirements status gate (throwaway repos). Takes a few seconds, plus about a minute the first time vstd builds in target/mutants-demo (and a debug build in
+# on the fixture crate), --no-cheating after an unflagged build (quick.sh, rlimit-seeds.sh, rlimit-gate.sh, mutants.sh), the declassify and deps gates, ct-check's report reader (ct-report.sh), ct-binary (against its real build), the test gate, the carryover gate, the conflict-marker gate and the requirements status gate (throwaway repos). Takes a few seconds, plus about a minute the first time vstd builds in target/mutants-demo (and a debug build in
 # target/realloc-demo).
 root=$(cd "$(dirname "$0")/.." && pwd)
 fx=$root/tools/gate-demos
@@ -408,6 +408,24 @@ gitrepo() {  # gitrepo <dir>: scripts and tools of the repo plus the acceptance 
     gitc "$1" commit -qm base
 }
 gitc() { d=$1; shift; git -C "$tmp/$d" -c user.email=d@d -c user.name=d -c commit.gpgsign=false "$@"; }
+# conflict-markers (C21, docs/rca/2026-12-01-conflict-markers-committed.md): a tracked line that is a git conflict marker
+# fails. Every conflicted file is made here at run time, so no tracked file holds a marker line.
+cmk() { "$root/scripts/conflict-markers.sh" "$tmp/cm"; }
+rm -rf "$tmp/cm"; mkdir -p "$tmp/cm"; git -C "$tmp/cm" init -q -b main
+printf 'a\nb\nc\n' > "$tmp/cm/T.md"; printf 'x\n========\n' > "$tmp/cm/h.md"; git -C "$tmp/cm" add -A; gitc cm commit -qm base
+expect_pass "conflict-markers: a clean repo (an 8-character ======== rule is not a marker)" cmk
+gitc cm checkout -qb side; printf 'a\nB2\nc\n' > "$tmp/cm/T.md"; gitc cm commit -qam side
+gitc cm checkout -q main; printf 'a\nB1\nc\n' > "$tmp/cm/T.md"; gitc cm commit -qam main
+gitc cm -c merge.conflictStyle=diff3 merge -q side > /dev/null 2>&1 && die "conflict-markers demo: the merge did not conflict"
+gitc cm commit -qam "merge with the conflict left in" # b8ae403's escape: git commits a staged conflicted path
+expect_fail "conflict-markers: a merge committed with its conflict unresolved (diff3)" "T.md:2:" cmk
+gitc cm reset -q --hard HEAD~1
+printf 'a\n=======\nc\n' > "$tmp/cm/T.md"; gitc cm commit -qam lone
+expect_fail "conflict-markers: a lone separator line" "T.md:2:=======" cmk
+printf 'a\n=======\r\nc\n' > "$tmp/cm/T.md"; gitc cm commit -qam crlf
+expect_fail "conflict-markers: a CRLF separator line" "unresolved merge conflict markers" cmk
+mkdir -p "$tmp/cm-norepo"
+expect_fail "conflict-markers: a root that is not a git repository" "git ls-files failed" "$root/scripts/conflict-markers.sh" "$tmp/cm-norepo"
 gaccept() { "$tmp/$1/scripts/acceptance.sh"; }
 gitrepo g1
 gitc g1 checkout -qb feat

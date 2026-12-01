@@ -157,6 +157,8 @@ Existing-gate abbreviations: V = `scripts/verify.sh` (verus verify of all crates
 
 - **sc Task 4 Step 0 re-review, 2026-11-23** (I): the TLS server rejected an all-zero P-256 ECDHE secret with illegal_parameter, citing RFC 8446 §7.4.2's MUST, which covers X25519/X448 only; since f416f3e, and codified in `flight_kx_allowed_err` by fix round 1. Fix: fix round 2 (check removed; scoped model `rfc_dh_zero_abort`; mutants SC4-V1, SC4-V2). ESCAPE: the quotes gate and duvet check a quote's text, not its scope; the clause was written from behaviour plus a quote. docs/rca/2026-11-23-rfc-quote-out-of-scope.md. -> C20 [partial]
 
+- **sc Task 16 lane merge b8ae403, found 2026-12-01** (I): the merge committed an unresolved conflict (git's three marker lines around three rows per side) into TRUSTED.md, so the file stated the CT semantics, Compiler and CPU and Cost model premises twice and in contradiction; carried through f6f31ae and 4bbb3d8. Fix 18b73d8. ESCAPE: TRUSTED.md is prose and its gates read only the row forms they need (removal cells, declassify and escape rows); nothing read the file whole, and quick.sh passed 28/28. docs/rca/2026-12-01-conflict-markers-committed.md. -> C21 [partial]
+
 ### Older phases, from the fix-commit log only (subject lines; severity unknown)
 - **S1** (Phases 1-2, h3/QPACK): d11b4c9 sender MUSTs in serializers; f815b41 message validation hardening; 8ccdb69 `te` connection-specific, CONNECT authority-form; 732f0e1 HEAD + content-length per status; 12d8094 final responses only; f93d666 skip unknown control frames without buffering; db061d4 GOAWAY highest. ESCAPE (shared): ensures/matrix claimed clauses the code did not enforce until a task review. -> C7 [scheduled 9a, 9b, 9c], C5 [partial; scheduled 9a/9b/9c]
 - **S2** (3a-3c, quic): 2e1caf6 spin bit missing in short-header serializer; 24abd35 poll_frames not tied to bytes sent/credit; 72410b3, 691a45a, ef4033d send/reassembly copies O(n) per ack/pop (algorithmic cost). -> C6 [partial: registry built in 9r2 T2 (scripts/mutants.sh); this sweep's mutants were never kept as patches and are not registered], C15 [open]
@@ -272,6 +274,13 @@ Existing-gate abbreviations: V = `scripts/verify.sh` (verus verify of all crates
  REMAINING GAP: a clause written straight from a quote can repeat it; the quotes gate and duvet check text identity only.
  PROPOSED: every acceptance clause states the RFC rule as a transcribed `rfc_*` model with its scope in the definition (h3/quic practice), and duvet quotes carry the scope they apply to (rca-rfc-scope, owner 9c).
  STATUS: partial
+
+
+**C21 MERGE RESIDUE** (a merge commits git's conflict markers into a tracked file that no gate parses whole: docs, TSV and txt pins, fixtures, text a gate reads by pattern).
+ EXISTING NOW: `scripts/conflict-markers.sh` in quick.sh and verify.sh: `git grep` over every tracked file fails on a line starting with git's `<<<<<<< `, `||||||| ` or `>>>>>>> ` marker or a line that is `=======` alone (trailing CR too); fail-closed (only "no match" over a non-empty file list passes); no file exempt; demos in gate-demos.sh ("conflict-markers").
+ REMAINING GAP: an unproved script, so by rules 3 and 4 it carries no guarantee; a non-default `conflict-marker-size` attribute would change the marker width (none is set).
+ PROPOSED: a checker written and proved in Verus, reading the tracked file list and bytes through channels already in the trusted base (cat-C21, owner 12).
+ STATUS: partial (new instances caught by an unproved script)
 ---
 ## 3. Summary table (ordered by count x severity)
 
@@ -297,6 +306,7 @@ Existing-gate abbreviations: V = `scripts/verify.sh` (verus verify of all crates
 | C18 UNVERIFIED SHELL | 2 | 3e T6; 3e preflight C1/C2 | shell tests, reviewer probes | tracked seeded fuzz + getsockopt test | S | open |
 | C19 LOAD-SENSITIVE GATE | 2 | 9b4 T7a, sc GT-1; sc FD-8 close (2026-11-23) | ct-check exact step pins + CPU hang guards, lint-scripts.sh + wallclock-allow.txt (unproved scripts) | verified checker (cat-C19); convert the 9b5 sites (load-sensitive-9b5) | M | partial |
 | C20 RFC SCOPE | 1 | sc Task 4 Step 0 re-review (2026-11-23) | scoped model `rfc_dh_zero_abort` at the one site (mutant SC4-V2) | clauses over scoped `rfc_*` models; quote scope metadata (rca-rfc-scope) | I | partial |
+| C21 MERGE RESIDUE | 1 | sc Task 16 lane merge b8ae403 (found 2026-12-01) | scripts/conflict-markers.sh (quick.sh, verify.sh; unproved script) | verified checker (cat-C21) | S | partial |
 
 Counts are findings (a grouped entry such as "T1a-i I1-I4" counts once per group, preflights once per phase); an entry tagged with two classes is counted in both.
 
