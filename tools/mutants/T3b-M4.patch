@@ -1,8 +1,8 @@
 diff --git a/crates/quictls/src/server.rs b/crates/quictls/src/server.rs
-index d66d216..fe1322f 100644
+index c78939e..a829e4c 100644
 --- a/crates/quictls/src/server.rs
 +++ b/crates/quictls/src/server.rs
-@@ -1986,13 +1986,6 @@ impl<'a> QuicServer<'a> {
+@@ -2018,13 +2018,6 @@ impl<'a> QuicServer<'a> {
                  self.conn_spec().out_log() == old(self).conn_spec().out_log(),
                  self.hs == old(self).hs,
                  forall|j: int| 0 <= j < ev.deep_view().len() ==> !spec_send_level(#[trigger] ev.deep_view()[j], Level::OneRtt),

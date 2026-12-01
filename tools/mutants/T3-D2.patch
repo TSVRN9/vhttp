@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/conn.rs b/crates/quic/src/conn.rs
-index 474335e..7094b49 100644
+index 16458f0..d87b2c7 100644
 --- a/crates/quic/src/conn.rs
 +++ b/crates/quic/src/conn.rs
-@@ -3967,7 +3967,7 @@ impl Connection {
+@@ -3987,7 +3987,7 @@ impl Connection {
          }
          if let Err(c) = r {
              self.close_crypto_err(c, now, pto);

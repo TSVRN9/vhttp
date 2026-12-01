@@ -1524,7 +1524,7 @@ spec fn c_ins1() -> nat {
 }
 
 spec fn c_ins2() -> nat {
-    10
+    11
 }
 
 /// `take_front`'s: at most `c_tf1() · (h + 1) · (max / K + 3) + c_tf2() · (max + CAP)`.
@@ -2332,6 +2332,7 @@ fn fill_all(cl: &CapVec<(u64, CapVec<u8>)>, data: &[u8], off: u64, s0: u64, me2:
         r.0.wf(),
         cwf(r.0@),
         pcs(mp(r.0@), s0 as nat, me2 as nat, me2 as nat, mp(cl@), data@, off as nat),
+        r.0.cap() == r.0@.len(),
         r.1@ <= 2 * (me2 - s0) + 3 * r.0@.len() + 1,
 {
     let ghost c = mp(cl@);
@@ -2925,6 +2926,7 @@ fn gather(m: Tree<CapVec<u8>>, b: Tree<CapVec<u8>>, _s: u64, e: u64, _s0: u64, l
         seq(r.1).len() <= seq(b).len(),
         r.0.1 is Some ==> (r.0.1->0).0 == r.2 && keys_gt(r.1, r.2),
         r.0.1 is None ==> keys_ge(r.1, r.2),
+        r.0.0.cap() == seq(m).len() + 1,
         r.3@ <= 5 * seq(m).len() + 7 * (ht(b) + 1) + 4,
 {
     let ghost fm = mp(seq(m));
@@ -3663,6 +3665,7 @@ fn open_up(t: Tree<CapVec<u8>>, s: u64, e: u64, _f: Ghost<Seq<(nat, Seq<u8>)>>) 
         s < e <= VARINT_MAX,
     ensures
         r.0.1.wf() && cwf(r.0.1@) && zwf(r.0.2) && cwf(seq(r.0.0)) && cwf(seq(r.0.3)),
+        r.0.1.cap() <= (e - s) + 1,
         ({
             let (a, cl, z, b2) = (r.0.0, mp(r.0.1@), r.0.2, r.0.3);
             let (s0, me2) = (r.1.0 as nat, r.1.1 as nat);
@@ -3735,6 +3738,7 @@ fn join_pieces(a: Tree<CapVec<u8>>, ps: CapVec<(u64, CapVec<u8>)>, _s0: u64, _me
         mp(ps@)[0].0 == _s0,
         end(mp(ps@).last()) == _me2,
         seq(a).len() + ps@.len() + 1 < pow2(63),
+        ps.cap() == ps@.len(),
     ensures
         cwf(seq(r.0)),
         crate::avl::wf(r.0),
@@ -3742,7 +3746,7 @@ fn join_pieces(a: Tree<CapVec<u8>>, ps: CapVec<(u64, CapVec<u8>)>, _s0: u64, _me
         seq(r.0).len() == seq(a).len() + ps@.len(),
         keys_lt(r.0, _me2),
         ht(r.0) <= _hh@ + ps@.len() + 1,
-        r.1@ <= 13 * (_hh@ + ps@.len() + 1) + 2 * ps@.len() + 2,
+        r.1@ <= 13 * (_hh@ + ps@.len() + 1) + 3 * ps@.len() + 3,
 {
     let ghost ps0 = ps@;
     let ghost np = ps@.len();
@@ -3756,7 +3760,7 @@ fn join_pieces(a: Tree<CapVec<u8>>, ps: CapVec<(u64, CapVec<u8>)>, _s0: u64, _me
     }
     let n = ps.len();
     let (pt, Ghost(c5)) = build(&mut ps, n);
-    // `ps`, emptied, drops at the end of this fn: its slots visited and its buffer freed, which the ghost cost does not count (frees are outside the cost model, TRUSTED.md's Vec row), as `merge`'s `mv`.
+    // `ps`, emptied, drops at the end of this fn: its `np` vacant slots visited and its buffer freed (`np + 1`, ruling 13).
     proof {
         assert(ps0.skip(0) =~= ps0);
         assert(seq(pt) == ps0);
@@ -3764,7 +3768,7 @@ fn join_pieces(a: Tree<CapVec<u8>>, ps: CapVec<(u64, CapVec<u8>)>, _s0: u64, _me
     }
     let (ap, Ghost(c6)) = join2(a, pt);
     proof {
-        work = work + c5 + c6;
+        work = work + c5 + c6 + np + 1;
         assert(keys_lt(ap, _me2)) by {
             lemma_keys_app(ap, a, pt, _me2);
             assert forall|i: int| 0 <= i < seq(a).len() implies #[trigger] seq(a)[i].0 < _me2 by {}
@@ -3802,11 +3806,12 @@ fn close_up(
         mp(ps@)[0].0 == _s0,
         end(mp(ps@).last()) == _me2,
         seq(a).len() + ps@.len() + 1 + seq(b2).len() < pow2(63),
+        ps.cap() == ps@.len(),
     ensures
         cwf(seq(r.0)),
         crate::avl::wf(r.0),
         mp(seq(r.0)) == mp(seq(a)) + mp(ps@) + (zs(z) + mp(seq(b2))),
-        r.1@ <= 26 * (_hh@ + 1) + 28 * ps@.len() + 16,
+        r.1@ <= 26 * (_hh@ + 1) + 29 * ps@.len() + 17,
 {
     let ghost ps0 = ps@;
     let ghost mut work: nat = 1;
@@ -3912,12 +3917,12 @@ proof fn lemma_ins_cost(h: nat, d: nat, m: nat, cw: nat, cm: nat)
     requires
         m <= d + 1,
         cw <= 2 * (2 * (h + 1) + m + 2),
-        cm <= 108 * (h + 1) + 8 * d + 1690,
+        cm <= 108 * (h + 1) + 9 * d + 1692,
     ensures
         1 + cw + cm <= c_ins1() * (h + 1) * (d / (K as nat) + 4) + c_ins2() * (d + 4 * K),
         1 + cw <= c_ins1() * (h + 1) * (d / (K as nat) + 4) + c_ins2() * (d + 4 * K),
         1 <= c_ins1() * (h + 1) * (d / (K as nat) + 4) + c_ins2() * (d + 4 * K),
-        1 + cw + cm <= 112 * (h + 1) + 10 * d + 1697,
+        1 + cw + cm <= 112 * (h + 1) + 11 * d + 1699,
 {
     assert((h + 1) * (d / (K as nat) + 4) >= (h + 1) * 4) by (nonlinear_arith);
     assert(c_ins1() * (h + 1) * (d / (K as nat) + 4) == 28 * ((h + 1) * (d / (K as nat) + 4))) by (nonlinear_arith)
@@ -4038,7 +4043,7 @@ fn merge(
         vw(mp(seq(r.0))) == put(vw(_f@), lo as nat, off as nat, data@),
         pos(mp(seq(r.0))).len() == sum_len(mp(seq(r.0))),
         r.1 == hi_of(mp(seq(r.0))),
-        r.2@ <= 108 * (ht(t) + 1) + 8 * data@.len() + 1689,
+        r.2@ <= 108 * (ht(t) + 1) + 9 * data@.len() + 1691,
 {
     let ghost f = _f@;
     let ghost h = ht(t);
@@ -4058,9 +4063,10 @@ fn merge(
         }
     }
     let (t2, Ghost(_p), Ghost(c2)) = rebuild(&mv, a, z, b2, data, lo, off, s0, me2, Ghost(h), Ghost(f));
-    // `mv` (M's drained chunks) drops at the end of this fn: an implicit O(|M|) free (its `|M| + 1` slots visited, each chunk freed) that the ghost cost does not count (frees are outside the cost model, TRUSTED.md's Vec row).
+    // `mv` (M's drained chunks) drops at the end of this fn: its `|M| + 1` slots visited (`cap() + 1` with the buffer's
+    // free, ruling 13); the chunks it frees are frees (TRUSTED.md's Vec row, cat-C15-semantic-cost).
     proof {
-        work = work + c1 + c2;
+        work = work + c1 + c2 + mv.cap() + 1;
     }
     (t2, hi, Ghost(work))
 }
@@ -5375,7 +5381,7 @@ impl Frags {
             final(self).view() == put(old(self).view(), _lo as nat, off as nat, data@),
             final(self).held == nh,
             final(self).count == nc,
-            r@ <= 108 * (ht(old(self).t) + 1) + 8 * data@.len() + 1690,
+            r@ <= 108 * (ht(old(self).t) + 1) + 9 * data@.len() + 1692,
     {
         let ghost f = self.fs();
         let ghost h = ht(self.t);
@@ -5399,7 +5405,7 @@ impl Frags {
     }
 
     /// `insert`, and its cost (D3): the all-held check by the walk, then one split pair, the merge into fresh pieces, and
-    /// the joins. The cost is bounded in the spec's form and additively, `112 (h + 1) + 10 d + 1697`.
+    /// the joins. The cost is bounded in the spec's form and additively, `112 (h + 1) + 11 d + 1699`.
     fn insert_w(&mut self, lo: u64, off: u64, data: &[u8]) -> (r: Ghost<nat>)
         requires
             old(self).wf(),
@@ -5412,7 +5418,7 @@ impl Frags {
             (forall|k: nat| (if lo >= off { lo } else { off }) <= k < off + data@.len() ==> #[trigger]
                 old(self).view().contains_key(k)) ==> *final(self) == *old(self),
             r@ <= c_ins1() * (ht(old(self).t) + 1) * (data@.len() / (K as nat) + 4) + c_ins2() * (data@.len() + 4 * K),
-            r@ <= 112 * (ht(old(self).t) + 1) + 10 * data@.len() + 1697,
+            r@ <= 112 * (ht(old(self).t) + 1) + 11 * data@.len() + 1699,
     {
         let ghost mut work: nat = 1;
         let ghost h = ht(self.t);
@@ -5470,12 +5476,12 @@ impl Frags {
         proof {
             assert(c <= c_ins1() * (ht(old(self).t) + 1) * (data@.len() / (K as nat) + 4) + c_ins2() * (data@.len()
                 + 4 * K));
-            assert(c <= 112 * (ht(old(self).t) + 1) + 10 * data@.len() + 1697);
+            assert(c <= 112 * (ht(old(self).t) + 1) + 11 * data@.len() + 1699);
         }
     }
 
     /// `insert` with its cost at the tree's height cap (126), for callers composing it (9b2 Task 10d: the CRYPTO
-    /// frame path): `112 · 127 + 10 d + 1697`.
+    /// frame path): `112 · 127 + 11 d + 1699`.
     pub fn insert_c(&mut self, lo: u64, off: u64, data: &[u8]) -> (r: Ghost<nat>)
         requires
             old(self).wf(),
@@ -5487,7 +5493,7 @@ impl Frags {
             final(self).count() == runs(put(old(self).view(), lo as nat, off as nat, data@).dom()),
             (forall|k: nat| (if lo >= off { lo } else { off }) <= k < off + data@.len() ==> #[trigger]
                 old(self).view().contains_key(k)) ==> *final(self) == *old(self),
-            r@ <= 10 * data@.len() + 15921,
+            r@ <= 11 * data@.len() + 15923,
     {
         proof {
             lemma_ht_le(self.t);

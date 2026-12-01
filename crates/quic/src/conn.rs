@@ -78,9 +78,10 @@ pub const B_PUMP: u64 = 4096;
 
 /// The receive pipeline's cost per unit of load (9b2 Task 10d; `crypto_count::plains_load`: one per packet and per
 /// frame, plus each CRYPTO or STREAM data byte, at most the datagram's length). The largest cost of one unit is an ACK
-/// frame's removals (`c_ack()` = 199,143); a CRYPTO frame costs at most `11·d + 16,079` (`CryptoStream::on_crypto_c`),
+/// frame's removals (`c_ack()` = 94,395); a CRYPTO frame costs at most `13·d + 16,570` (`CryptoStream::on_crypto_c`),
 /// a stream-layer frame `c_srx` (at most `26·d + 6,000`), a packet's `validate_hs_path` one retire (1,654). Loose for
-/// every frame kind but the ACK: a per-datagram removal bound would tighten it (carryover cost-9b2-loose-unit, 9b4).
+/// every frame kind, the ACK's about 2x since scaffold Task 15 (`c_gc` charges a terminal ring's slots, not pages): a
+/// per-datagram removal bound would tighten it (carryover cost-9b2-loose-unit, 9b4).
 pub open spec fn c_unit() -> nat {
     200_000
 }
@@ -179,7 +180,7 @@ pub open spec fn c_ack() -> nat {
 /// frame's (`c_srx`) and an ACK frame's (`c_ack`).
 proof fn lemma_frame_unit(f: SpecFrame)
     ensures
-        f matches SpecFrame::Crypto { data, .. } ==> 12 * data.len() + 16568 <= c_unit() * frame_load(f),
+        f matches SpecFrame::Crypto { data, .. } ==> c_crypto(data.len()) <= c_unit() * frame_load(f),
         is_stream_layer_frame(f) ==> c_srx(f) <= c_unit() * frame_load(f),
         c_ack() <= c_unit() * frame_load(f),
         crate::avl::c_join2() * 127 + 1 + c_sfree() <= c_unit(),
@@ -189,7 +190,10 @@ proof fn lemma_frame_unit(f: SpecFrame)
         requires
             c_unit() == 200_000,
     ;
-    assert(c_gc() == 981) by (compute_only);
+    assert(c_gc() == 465) by (compute_only);
+    if let SpecFrame::Crypto { data, .. } = f {
+        lemma_c_crypto(data.len());
+    }
     if let SpecFrame::Stream { data, .. } = f {
         let d = data.len();
         let q = d / (PAGE as nat);
@@ -200,6 +204,25 @@ proof fn lemma_frame_unit(f: SpecFrame)
         assert(c_srx(f) == c_feed(f) + c_gc());
         assert(c_srx(f) <= 26 * d + 6000);
     }
+}
+
+/// `on_packet`'s cost: its frames' (`c_unit()` per unit of their load) and at most one retire (`validate_hs_path`),
+/// within the packet's own unit. A lemma, so `on_packet` sees neither the frame bounds nor the product (the frame
+/// bounds' constants moved its rlimit 3.7M -> 7.9M, Task 15 fix round).
+proof fn lemma_packet_cost(cf: nat, cd: nat, fl: nat, pl: nat)
+    requires
+        cf <= c_unit() * fl,
+        cd <= crate::avl::c_join2() * 127 + 1 + c_sfree(),
+        pl == 1 + fl,
+    ensures
+        cf <= c_unit() * pl,
+        cf + cd <= c_unit() * pl,
+{
+    lemma_frame_unit(SpecFrame::Padding);
+    assert(c_unit() * pl == c_unit() + c_unit() * fl) by (nonlinear_arith)
+        requires
+            pl == 1 + fl,
+    ;
 }
 
 /// Charges against removals add up: `(n0 − n1)` removals then `(n1 − n2)` more are `(n0 − n2)`.
@@ -240,7 +263,7 @@ proof fn lemma_unit_step(work: nat, c: nat, before: nat, step: nat, all: nat, af
 /// sending part's teardown slot (its own `B_PUMP`, D10 (e)), the id lookup and the entry's removal, and its buffers
 /// freed.
 pub open spec fn c_dsome() -> nat {
-    c_rd() * (B_PUMP as nat + B_PUMP as nat / (PAGE as nat) + 2) + B_PUMP as nat + 2 * max_entries() + 3 + c_rfree()
+    c_rd() * (B_PUMP as nat + B_PUMP as nat / (PAGE as nat) + 2) + B_PUMP as nat + 2 * max_entries() + 3 + c_rempty()
         + c_sfree()
 }
 
@@ -3553,11 +3576,7 @@ impl Connection {
         let ghost s1 = *self;
         proof {
             work = work + cf;
-            lemma_frame_unit(SpecFrame::Padding);
-            assert(c_unit() * plain_load(p@) == c_unit() + c_unit() * frames_load(p@.frames)) by (nonlinear_arith)
-                requires
-                    plain_load(p@) == 1 + frames_load(p@.frames),
-            ;
+            lemma_packet_cost(cf, 0, frames_load(p@.frames), plain_load(p@));
         }
         if f.is_err() {
             return (f, Ghost(work));
@@ -3577,6 +3596,7 @@ impl Connection {
                 if !matches!(self.paths.state(self.hs_path), PathState::Validated) {
                     let Ghost(cd) = self.validate_hs_path();
                     proof {
+                        lemma_packet_cost(cf, cd, frames_load(p@.frames), plain_load(p@));
                         work = work + cd;
                     }
                 }
@@ -3948,7 +3968,7 @@ impl Connection {
             ),
             r.0 is Err ==> !(final(self).phase_spec() is Open),
             // The level's store: its walk and insert (`CryptoStream::on_crypto_c`, 9b2 Task 10d item 1).
-            r.1@ <= 12 * data@.len() + 16568,
+            r.1@ <= c_crypto(data@.len()),
     {
         proof {
             reveal(crate::crx::crx_ok);

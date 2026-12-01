@@ -1,5 +1,5 @@
 diff --git a/crates/quic/src/frags.rs b/crates/quic/src/frags.rs
-index 7f426ab..1966229 100644
+index e20f995..da0db4f 100644
 --- a/crates/quic/src/frags.rs
 +++ b/crates/quic/src/frags.rs
 @@ -2068,7 +2068,7 @@ spec fn zs(z: Option<(u64, CapVec<u8>)>) -> Seq<(nat, Seq<u8>)> {
@@ -11,7 +11,7 @@ index 7f426ab..1966229 100644
          rem
      } else if rem < CAP + K {
          rem / 2
-@@ -2374,7 +2374,7 @@ fn fill_all(cl: &CapVec<(u64, CapVec<u8>)>, data: &[u8], off: u64, s0: u64, me2:
+@@ -2375,7 +2375,7 @@ fn fill_all(cl: &CapVec<(u64, CapVec<u8>)>, data: &[u8], off: u64, s0: u64, me2:
          decreases me2 - q,
      {
          let rem = me2 - q;

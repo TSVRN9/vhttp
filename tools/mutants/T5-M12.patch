@@ -1,8 +1,8 @@
 diff --git a/crates/quictls/src/server.rs b/crates/quictls/src/server.rs
-index d66d216..02c9902 100644
+index c78939e..82159f9 100644
 --- a/crates/quictls/src/server.rs
 +++ b/crates/quictls/src/server.rs
-@@ -2011,6 +2011,7 @@ impl<'a> QuicServer<'a> {
+@@ -2043,6 +2043,7 @@ impl<'a> QuicServer<'a> {
                          assert(dv[i as int] == ev@[i as int].deep_view());
                          assert(dv[i as int] is PeerParams);
                      }

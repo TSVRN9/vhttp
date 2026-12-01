@@ -1,8 +1,8 @@
 diff --git a/crates/quictls/src/server.rs b/crates/quictls/src/server.rs
-index d66d216..fa9fa8b 100644
+index c78939e..ea3f004 100644
 --- a/crates/quictls/src/server.rs
 +++ b/crates/quictls/src/server.rs
-@@ -2155,7 +2155,7 @@ impl<'a> QuicServer<'a> {
+@@ -2187,7 +2187,7 @@ impl<'a> QuicServer<'a> {
          let ghost c0 = self.h3.conn_spec();
          // `Complete` gives 1-RTT keys, above Initial too: TLS leaves Initial there if the batch has
          // no `Secrets { Handshake }`.

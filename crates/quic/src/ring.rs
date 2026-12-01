@@ -1781,9 +1781,15 @@ impl Ring {
     }
 }
 
-/// Dropping a ring: its pages' three buffers each and the slot vector (`NP_MAX` bounds the slots, so the pages).
+/// Dropping a ring: its slot vector's slots each visited, its pages' three buffers each, and the vector (`NP_MAX`
+/// bounds the slots, so the pages).
 pub open spec fn c_rfree() -> nat {
-    3 * NP_MAX as nat + 1
+    4 * NP_MAX as nat + 1
+}
+
+/// Dropping a ring that holds no page (`pages() == 0`): its slot vector's slots each visited, and the vector.
+pub open spec fn c_rempty() -> nat {
+    NP_MAX as nat + 1
 }
 
 } // verus!

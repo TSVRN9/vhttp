@@ -1,8 +1,8 @@
 diff --git a/crates/quictls/src/server.rs b/crates/quictls/src/server.rs
-index d66d216..1a51ae5 100644
+index c78939e..7b852c4 100644
 --- a/crates/quictls/src/server.rs
 +++ b/crates/quictls/src/server.rs
-@@ -2156,7 +2156,6 @@ impl<'a> QuicServer<'a> {
+@@ -2188,7 +2188,6 @@ impl<'a> QuicServer<'a> {
          // `Complete` gives 1-RTT keys, above Initial too: TLS leaves Initial there if the batch has
          // no `Secrets { Handshake }`.
          if (to_hs || done) && self.unconsumed(Level::Initial, PacketKind::Initial) {

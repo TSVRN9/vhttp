@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/streams.rs b/crates/quic/src/streams.rs
-index 0a730d0..cae3992 100644
+index b9e19c0..af52e49 100644
 --- a/crates/quic/src/streams.rs
 +++ b/crates/quic/src/streams.rs
-@@ -1681,8 +1681,8 @@ pub open spec fn c_gc() -> nat {
+@@ -1682,8 +1682,8 @@ pub open spec fn c_gc() -> nat {
  /// delivery of at most its bytes (`deliver`); RESET_STREAM's ring free (`on_reset`).
  pub open spec fn c_feed(f: SpecFrame) -> nat {
      match f {
