@@ -418,7 +418,7 @@ gitc cm checkout -qb side; printf 'a\nB2\nc\n' > "$tmp/cm/T.md"; gitc cm commit 
 gitc cm checkout -q main; printf 'a\nB1\nc\n' > "$tmp/cm/T.md"; gitc cm commit -qam main
 gitc cm -c merge.conflictStyle=diff3 merge -q side > /dev/null 2>&1 && die "conflict-markers demo: the merge did not conflict"
 gitc cm commit -qam "merge with the conflict left in" # b8ae403's escape: git commits a staged conflicted path
-expect_fail "conflict-markers: a merge committed with its conflict unresolved (diff3)" "T.md:2:" cmk
+expect_fail "conflict-markers: a merge committed with its conflict unresolved (diff3; the base marker is seen)" "T.md:4:||||||| " cmk
 gitc cm reset -q --hard HEAD~1
 printf 'a\n=======\nc\n' > "$tmp/cm/T.md"; gitc cm commit -qam lone
 expect_fail "conflict-markers: a lone separator line" "T.md:2:=======" cmk
