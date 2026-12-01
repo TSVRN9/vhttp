@@ -262,6 +262,14 @@ addfn 'pub fn fresh_err(n: u64) -> (r: Result<(), u64>)
 expect_fail "acceptance: new unannotated fn" "new error-returning fn without an allowed_ ensures clause" acc
 echo "demo::fresh_err" >> "$tmp/acceptance/baseline.txt"
 expect_fail "acceptance: line appended to the baseline" "baseline line not in the merge-base baseline" acc
+# Scope (Task 16 ruling): an unannotated error fn in an analyser crate (ctmir) is out of scope; the same fn in any
+# other crate is a protocol crate's and still fails.
+afresh
+mkdir -p "$tmp/acceptance/crates/ctmir/src"
+printf 'use vstd::prelude::*;\n\nverus! {\n\npub fn an_err(n: u64) -> (r: Result<(), u64>)\n{\n    if n == 0 { Ok(()) } else { Err(1) }\n}\n\n} // verus!\n' > "$tmp/acceptance/crates/ctmir/src/lib.rs"
+expect_pass "acceptance: an analyser crate (ctmir) is out of scope" acc
+mv "$tmp/acceptance/crates/ctmir" "$tmp/acceptance/crates/quicx"
+expect_fail "acceptance: the same fn in a protocol crate" "new error-returning fn without an allowed_ ensures clause" acc
 afresh
 echo "demo::gone" >> "$tmp/acceptance/baseline.txt"
 expect_fail "acceptance: stale baseline line" "stale baseline line, no such fn: demo::gone" acc

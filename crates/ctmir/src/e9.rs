@@ -166,9 +166,9 @@ pub open spec fn when_used(t: Seq<u8>) -> bool {
 /// code, or which Verus does not check, is refused there):
 /// - `verifier::spinoff_prover`: the fn's proof runs in its own Z3 process;
 /// - `verus::internal(verus_macro)`: the item came through `verus!`.
-/// Everything else is refused on it: `external`, `external_body`, `external_fn_specification`,
-/// `verus::internal(external_body)`, `verus_verify(..)`, `exec_allows_no_decreases_clause` off `shell::run`, any mode or
-/// directive not listed, and the ghost-only ones below. `verifier::when_used_as_spec(f)` is among those: spec code
+/// Everything else is refused on it: the external-body / external-fn / external family in every spelling (the
+/// `verifier::` path, the `verus::internal(..)` form, Verus's verify-off directives), the no-decreases-clause allowance
+/// off `shell::run`, any mode or directive not listed, and the ghost-only ones below. `verifier::when_used_as_spec(f)` is among those: spec code
 /// calling the exec fn means spec fn `f`, and Verus does not check the pair (a probe: `when_used_as_spec(spec_f)` on an
 /// exec fn returning 7, `spec_f` 0, proves `exec_f(3) == 0`).
 pub open spec fn exec_benign(t: Seq<u8>) -> bool {
