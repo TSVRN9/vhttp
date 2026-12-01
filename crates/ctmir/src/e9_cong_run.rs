@@ -390,6 +390,13 @@ proof fn lemma_ws_ok1(ds1: Seq<Dump9>, ds2: Seq<Dump9>, man: Seq<u8>)
         assert(crate_row_v(ds1[x].e.crates@[i]) == crate_row_v(ds2[x].e.crates@[i]));
         assert(src_ok(ls, ds1[x].e.crates@[i]));
     }
+    assert forall|x: int| 0 <= x < ds2.len() implies crate::e9_feat::feats_x((#[trigger] ds2[x]).m.crate_name@, crate::rel::views(ds2[x].e.args@), ls) by {
+        lemma_dx(ds1, ds2, x as nat);
+        lemma_inst_v(ds1[x].m, ds2[x].m);
+        assert(crate::rel::views(ds1[x].e.args@) =~= e9_v(ds1[x].e).args);
+        assert(crate::rel::views(ds2[x].e.args@) =~= e9_v(ds2[x].e).args);
+        assert(crate::e9_feat::feats_x(ds1[x].m.crate_name@, crate::rel::views(ds1[x].e.args@), ls));
+    }
 }
 
 proof fn lemma_line9_1(ds1: Seq<Dump9>, ds2: Seq<Dump9>, l: Seq<u8>)

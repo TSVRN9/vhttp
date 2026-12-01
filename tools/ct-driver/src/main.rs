@@ -4,6 +4,9 @@
 //! none: every flag that shapes what is compiled or analysed is in `.cargo/shipped.toml`) and is dumped to
 //! `$CT_OUT/mir-<crate>.json` (`dump.rs`; `CT_OUT` is created if missing); every other invocation
 //! passes through to rustc unchanged. Every check, verdict and report is `ctmir::pipeline`'s, run by `tools/ct-front`.
+//! With `CT_VARGS` set (the Verus-configuration record, scripts/ct-lib.sh `vrun`), nothing is dumped: each invocation
+//! with a `--crate-name` first writes its arguments as one line `verus-args <crate>` + `\t<arg>`.. to a new file in that
+//! directory (`ctmir::e9_feat` reads them), then passes through to rustc.
 #![feature(rustc_private)]
 extern crate rustc_ast;
 extern crate rustc_driver;
@@ -77,6 +80,32 @@ fn die(msg: &str) -> ! {
     exit(1)
 }
 
+/// Writes `verus-args <krate>` + `\t<arg>` per argument + `\n` to a file of `dir` no other invocation wrote (a new name,
+/// never an overwrite). An argument holding a tab or a newline fails: the line could not be split back into arguments.
+fn vargs(dir: &str, krate: &str, args: &[String]) {
+    let mut line = format!("verus-args {krate}");
+    for a in args {
+        if a.contains(['\t', '\n']) {
+            die(&format!("CT_VARGS: crate {krate}: an argument holds a tab or a newline: {a:?}"));
+        }
+        line.push('\t');
+        line.push_str(a);
+    }
+    line.push('\n');
+    for n in 0u64.. {
+        let p = PathBuf::from(dir).join(format!("{krate}.{}.{n}.txt", std::process::id()));
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(&p) {
+            Ok(mut f) => {
+                use std::io::Write;
+                f.write_all(line.as_bytes()).unwrap_or_else(|e| die(&format!("{}: {e}", p.display())));
+                return;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => die(&format!("{}: {e}", p.display())),
+        }
+    }
+}
+
 fn main() {
     // argv[1] is the real rustc (RUSTC_WORKSPACE_WRAPPER protocol), the rest its arguments.
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -84,6 +113,13 @@ fn main() {
         die("usage: ct-driver <rustc> <args..> (run as RUSTC_WORKSPACE_WRAPPER)");
     }
     let krate = args.iter().position(|a| a == "--crate-name").and_then(|i| args.get(i + 1)).cloned();
+    if let Ok(dir) = std::env::var("CT_VARGS") {
+        if let Some(k) = &krate {
+            vargs(&dir, k, &args[1..]);
+        }
+        let st = Command::new(&args[0]).args(&args[1..]).status().unwrap_or_else(|e| die(&format!("{}: {e}", args[0])));
+        exit(st.code().unwrap_or(1));
+    }
     let Some(krate) = krate.filter(|k| env_list("CT_CRATES").contains(k)) else {
         let st = Command::new(&args[0]).args(&args[1..]).status().unwrap_or_else(|e| die(&format!("{}: {e}", args[0])));
         exit(st.code().unwrap_or(1));

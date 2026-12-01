@@ -120,7 +120,6 @@ e9-lex e9cfg/src/lib.rs:1089 verus_keep_ghost_body Refused
 e9-lex e9cfg/src/lib.rs:1152 cfg Refused
 e9-lex e9cfg/src/lib.rs:1156 verus_keep_ghost_body Refused
 e9-lex e9cfg/src/lib.rs:1383 cfg Refused
-e9-lex e9cfg/src/lib.rs:1548 cfg Refused
 e9-lex e9cfg/src/lib.rs:1589 cfg Refused
 e9-lex e9cfg/src/lib.rs:1684 cfg_attr Refused
 e9-lex e9cfg/src/lib.rs:1831 cfg Refused

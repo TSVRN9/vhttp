@@ -664,8 +664,8 @@ fn x_ws_ok(ds: &Vec<Dump9>, man: &[u8]) -> (r: Result<(), Vec<u8>>)
         let l = &ls[q];
         let mem = crate::policy::starts_pub(l, b"member ");
         let dir = crate::policy::starts_pub(l, b"member-dir ") && l.len() > 0 && l[l.len() - 1] == 47u8;
-        if !(l.len() == 0 || l[0] == 35u8 || mem || crate::policy::starts_pub(l, b"external ") || dir) {
-            return Err(cat(b"e9: a manifest line is not `member`, `external`, `member-dir <dir>/`, `#` or blank: ", l.as_slice()));
+        if !(l.len() == 0 || l[0] == 35u8 || mem || crate::policy::starts_pub(l, b"external ") || dir || crate::policy::starts_pub(l, b"verus-args ")) {
+            return Err(cat(b"e9: a manifest line is not `member`, `external`, `member-dir <dir>/`, `verus-args`, `#` or blank: ", l.as_slice()));
         }
         if mem {
             let mut y: usize = 0;
@@ -724,6 +724,7 @@ fn x_ws_ok(ds: &Vec<Dump9>, man: &[u8]) -> (r: Result<(), Vec<u8>>)
         }
         x += 1;
     }
+    crate::e9_feat::x_feats_ok(ds, &ls)?;
     Ok(())
 }
 

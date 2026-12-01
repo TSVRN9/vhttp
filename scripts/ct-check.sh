@@ -174,16 +174,82 @@ hang $t "$front_bin" "e9=$fx/e9/e9-args.txt" "$CT_OUT/e9args/mir-e9vkg.json" "$r
 [ "$e9rc" -eq 3 ] && [ -f "$r" ] && [ "$(grep -v ' ok$' "$r" | LC_ALL=C sort)" = "e9 e9vkg::vkg Args
 e9-at e9vkg::vkg Args" ] || fail "e9 args: want exactly e9vkg::vkg Args (exit 3), got exit $e9rc: $(cat "$r" 2>/dev/null)"
 echo "ct-check: e9 args witness"
+# The feature witnesses (ctmir::e9_feat, carryover fd6-feature-cfg): e9feat (a `cfg(feature = "x")` fn, a
+# `cfg_attr(feature = "x", ..)`, a `cfg!(feature = "x")`) dumped under the shipped config with `--features x`, with none
+# and with `--features test-support`, and recorded (ct-lib.sh `vrun`) the same three ways; also dumped with x set through
+# RUSTFLAGS as `--cfg=feature="x"`, and as the spaced `feature = "x"` (rustc reads it as feature x). Each run's manifest is
+# tools/ct-fixtures/e9/e9-feat.txt plus record sets (or none). Equal features: E9 holds (exit 0), with the gated fn
+# exactly when x is on. Unequal either way, unequal in one of two records, or no record: `Features`; test-support
+# shipped: `DevFeature`; a non-canonical `--cfg` value shipped, or an `@file` in a record: `CfgArg` (each a hard error:
+# exit 1, no report, the reason on stderr).
+fw() {
+    fw_r=e9feat-$1 fw_a=
+    [ "$1" = none ] || fw_a="--features $1"
+    fdump "$1" "$fw_a"
+    vrun "$driver" "$CT_OUT/$fw_r/vrun" "$CT_TARGET_DIR/e9feat-vrun" e9feat "$fw_a" "$fx/e9/e9feat"
+}
+# fdump <name> <cargo args>: e9feat's shipped dump into $CT_OUT/e9feat-<name> (CARGO_ENCODED_RUSTFLAGS as the caller sets it)
+fdump() {
+    rm -rf "${CT_OUT:?}/e9feat-$1"
+    cargo clean --release -q -p e9feat --manifest-path "$fx/e9/Cargo.toml" --target-dir "$CT_TARGET_DIR/e9feat"
+    # shellcheck disable=SC2086 # $2 is a word list
+    shipped "$driver" "$CT_OUT/e9feat-$1" e9feat build --release --locked -q -p e9feat $2 --manifest-path "$fx/e9/Cargo.toml" \
+        --target-dir "$CT_TARGET_DIR/e9feat" || fail "e9feat-$1: dump build failed"
+    [ -f "$CT_OUT/e9feat-$1/mir-e9feat.json" ] || fail "e9feat-$1: no dump"
+}
+# fe <shipped> <recorded[+recorded..] | norec | argfile> <exit> <text>: E9 over e9feat's <shipped> dump and those record
+# sets (argfile: one hand-written record whose argument is an @file) exits <exit>, and its report (exit 0) or stderr
+# (exit 1) holds a line matching <text>.
+fe() {
+    fe_m=$CT_OUT/e9feat-$1/run-$2.txt fe_r=$CT_OUT/e9feat-$1/e9-$2.txt
+    cp "$fx/e9/e9-feat.txt" "$fe_m"
+    case $2 in
+        norec) ;;
+        argfile) printf 'verus-args e9feat\t@%s\n' "$fx/e9/e9-argfile.txt" >> "$fe_m" ;;
+        *) for fe_s in $(printf '%s' "$2" | tr '+' ' '); do cat "$CT_OUT/e9feat-$fe_s/vrun"/*.txt >> "$fe_m"; done ;;
+    esac
+    rm -f "$fe_r"
+    fe_rc=0
+    hang $t "$front_bin" "e9=$fe_m" "$CT_OUT/e9feat-$1/mir-e9feat.json" "$fe_r" 2> "$fe_r.err" || fe_rc=$?
+    [ "$fe_rc" -eq "$3" ] || fail "e9 features: shipped $1, recorded $2: ct-front exited $fe_rc, not $3: $(cat "$fe_r.err")"
+    if [ "$3" -eq 0 ]; then fe_f=$fe_r; else fe_f=$fe_r.err; [ ! -f "$fe_r" ] || fail "e9 features: shipped $1, recorded $2: a report"; fi
+    grep_hits "$4" "$fe_f" > /dev/null || fail "e9 features: shipped $1, recorded $2: no line matching $4 in $fe_f"
+}
+fw x
+fw none
+fw test-support
+(export CARGO_ENCODED_RUSTFLAGS='--cfg=feature="x"'; fdump cfgeq "") || fail "e9feat-cfgeq: dump failed"
+(CARGO_ENCODED_RUSTFLAGS=$(printf '%s\037%s' --cfg 'feature = "x"'); export CARGO_ENCODED_RUSTFLAGS; fdump spaced "") || fail "e9feat-spaced: dump failed"
+fdiff='^ct-front: e9: Features: a Verus-configuration compile and the shipped compile of this crate pass different feature values: e9feat$'
+fe x x 0 '^e9 e9feat::gated ok$'
+fe none none 0 '^e9 e9feat::kept ok$'
+grep_hits '^e9 e9feat::gated ' "$CT_OUT/e9feat-none/e9-none.txt" > /dev/null && fail "e9 features: e9feat::gated without feature x"
+fe x none 1 "$fdiff"
+fe none x 1 "$fdiff"
+fe x x+none 1 "$fdiff"
+fe cfgeq none 1 "$fdiff"
+fe x norec 1 '^ct-front: e9: Features: no Verus-configuration record \(verus-args line\) of member e9feat$'
+fe test-support test-support 1 '^ct-front: e9: DevFeature: the shipped compile enables the dev-only feature test-support in crate e9feat$'
+fe spaced x 1 '^ct-front: e9: CfgArg: the shipped compile passes a --cfg value not in canonical form .* in crate e9feat$'
+fe none argfile 1 '^ct-front: e9: CfgArg: a Verus-configuration record holds an @file argument or a --cfg value not in canonical form .*: e9feat$'
+echo "ct-check: e9 feature witnesses 10/10"
 # The real tree: E9 over the shipped build's dumps (server's lib and bin and its 7 workspace crates) under
 # tools/ct-driver/e9-crates.txt. It cannot hold yet (code outside verus!, derives, escapes, when_used_as_spec on exec fns:
 # carryovers with their owners), so: exit 3, the culprit lines (every non-`ok` line, and every `e9-entry` line) equal
 # tools/ct-driver/expected-e9.txt, and every verified workspace crate has at least one `ok` root (E9 ran over each dump;
 # server, outside verus! until the cutover, has its lines and its e9-entry line).
+# Its run manifest is tools/ct-driver/e9-crates.txt plus the Verus-configuration record (ctmir::e9_feat; ct-lib.sh `vrun`):
+# every crate directory scripts/rlimit-gate.sh verifies, with no cargo feature flag, as every Verus invocation in
+# scripts/ runs (FD-5's byteq `root` must change both together). Records come only from vrun: the checked-in manifest
+# holds none.
+grep_hits '^verus-args' "$ct/e9-crates.txt" > /dev/null && fail "tools/ct-driver/e9-crates.txt holds a verus-args line"
+vrun "$driver" "$CT_OUT/vrun" "$CT_TARGET_DIR/vrun" "$(for d in crates/*/; do printf '%s,' "$(basename "$d")"; done)" "" crates/*/
+cat "$ct/e9-crates.txt" "$CT_OUT/vrun"/*.txt > "$CT_OUT/shipped/e9-run.txt"
 r=$CT_OUT/shipped/e9.txt
 rm -f "$r"
 e9rc=0
 # shellcheck disable=SC2046 # the dump paths have no spaces
-hang $t "$front_bin" "e9=$ct/e9-crates.txt" "$shp/mir-server-bin.json" "$r" $(for c in $(printf '%s' "$shipped_crates" | tr ',' ' '); do
+hang $t "$front_bin" "e9=$CT_OUT/shipped/e9-run.txt" "$shp/mir-server-bin.json" "$r" $(for c in $(printf '%s' "$shipped_crates" | tr ',' ' '); do
     printf '%s ' "$shp/mir-$c.json"; done) || e9rc=$?
 [ "$e9rc" -eq 3 ] && [ -f "$r" ] || fail "e9 real tree: ct-front exited $e9rc (3 expected: E9 does not hold on the tree yet)"
 awk '$NF != "ok" || $1 == "e9-entry"' "$r" | LC_ALL=C sort -u > "$CT_OUT/shipped/e9-culprits.txt"

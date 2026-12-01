@@ -13,7 +13,8 @@
 //!   enclosing def is on the allow-list `exec_benign` (or `ghost_benign` on a ghost def);
 //!   `exec_allows_no_decreases_clause` only on `shell::run`; every cfg record is `cfg_ok`.
 //! - **Same cfgs as Verus's run** (`lex_ok`, `e9_lex`): the defining crate's source names no Verus cfg and every cfg
-//!   predicate in it names only keys the two runs agree on.
+//!   predicate in it names only keys the two runs agree on; for `feature`, each dump's feature values equal those of
+//!   every Verus-configuration compile of its crate, and none is the dev-only `test-support` (`e9_feat`, in `ws_ok`).
 //! - **Ghost stubs** (`stub`): Verus's Erase mode compiles ghost code as stubs: (A) a `#[verus::internal(spec..)]` /
 //!   `(proof..)` fn inside `verus!`; (B) verus!'s private stubs (`#[allow(unused_imports)] fn name() {
 //!   unimplemented!() }`); (C) a closure under `verus!` whose body is `panic_body`; (R) the `FnOnce` instance a (C)
@@ -719,11 +720,12 @@ pub open spec fn e9_complete(ds: Seq<Dump9>) -> bool {
 }
 
 /// The run's manifest, lines `member <crate>` (a workspace crate; it must have a dump), `external <crate>` (outside
-/// E9: the toolchain's crates, vstd, verus_builtin, ...), `member-dir <dir>/` (a member's source directory), blank or
+/// E9: the toolchain's crates, vstd, verus_builtin, ...), `member-dir <dir>/` (a member's source directory),
+/// `verus-args <crate>` then `\t<arg>` per argument (a record of one Verus-configuration compile, `e9_feat`), blank or
 /// `#` lines.
 pub open spec fn man_line(l: Seq<u8>) -> bool {
     l.len() == 0 || l[0] == 35u8 || starts(l, b"member "@) || starts(l, b"external "@)
-        || (starts(l, b"member-dir "@) && l.last() == 47u8)
+        || (starts(l, b"member-dir "@) && l.last() == 47u8) || starts(l, b"verus-args "@)
 }
 
 /// A `member-dir <dir>/` line's directory: where a member's sources live, as the source map names them.
@@ -744,7 +746,8 @@ pub open spec fn is_member(ls: Seq<Seq<u8>>, k: Seq<u8>) -> bool { ls.contains(b
 pub open spec fn is_external(ls: Seq<Seq<u8>>, k: Seq<u8>) -> bool { ls.contains(b"external "@ + k) }
 
 /// The dumps are exactly the members' (every member has one, every dump is a member's), and every instance's crate is
-/// a member or an external: so `in_ws` is the member list, and a crate on neither list is a hard error.
+/// a member or an external: so `in_ws` is the member list, and a crate on neither list is a hard error. Each dump's
+/// feature values are those of every Verus-configuration compile of its crate, and no dev feature (`e9_feat`).
 pub open spec fn ws_ok(ds: Seq<Dump9>, man: Seq<u8>) -> bool {
     let ls = crate::policy::split(man, 10u8);
     &&& forall|q: int| 0 <= q < ls.len() ==> man_line(#[trigger] ls[q])
@@ -754,6 +757,7 @@ pub open spec fn ws_ok(ds: Seq<Dump9>, man: Seq<u8>) -> bool {
     &&& forall|x: int, i: int| 0 <= x < ds.len() && 0 <= i < ds[x].m.insts@.len() ==>
         is_member(ls, (#[trigger] ds[x].m.insts@[i]).krate@) || is_external(ls, ds[x].m.insts@[i].krate@)
     &&& forall|x: int, i: int| 0 <= x < ds.len() && 0 <= i < ds[x].e.crates@.len() ==> src_ok(ls, #[trigger] ds[x].e.crates@[i])
+    &&& crate::e9_feat::feats_ok(ds, ls)
 }
 
 // ------------------------------------------------------------------ the report

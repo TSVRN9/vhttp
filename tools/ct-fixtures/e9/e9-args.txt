@@ -30,3 +30,5 @@ external e9mac
 external e9pm
 external revmac
 external revmac2
+# Verus-configuration records (ctmir::e9_feat): no fixture crate is compiled with a feature, here or in its dump.
+verus-args e9vkg

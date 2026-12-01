@@ -8,12 +8,15 @@
 //!   `#![cfg_attr(not(verus_keep_ghost), feature(register_tool))]` needs it: the feature cannot go in rustflags, where
 //!   it collides with Verus's own compile). `verus_keep_ghost_body` and every other such name stay refused.
 //! - Every `cfg(..)`, `cfg!(..)` and `cfg_attr(..)` predicate in a member's source names only keys whose value is the
-//!   same in both runs by construction (`key_ok`): `test` (neither run is a test build), `verus_keep_ghost` (above),
+//!   same in both runs (`key_ok`): `test` (neither run is a test build), `verus_keep_ghost` (above),
 //!   `target_*` (one host target;
-//!   `target_feature` is not, since `-C target-feature`/`target-cpu` flags may differ), and `ct_negative`, a `--cfg` that
-//!   only the CT negative control passes (scripts/ct-check.sh's fixture build), never the shipped build or Verus's run.
+//!   `target_feature` is not, since `-C target-feature`/`target-cpu` flags may differ), `ct_negative`, a `--cfg` that
+//!   only the CT negative control passes (scripts/ct-check.sh's fixture build), never the shipped build or Verus's run,
+//!   and `feature`: not equal by construction, but `e9_feat::feats_ok`, a conjunct of
+//!   `ws_ok`, checks that each member's shipped compile passes exactly the feature values of every one of its
+//!   Verus-configuration compiles, and no dev-only feature.
 //!   Everything else is refused: `debug_assertions` (Verus runs a dev profile, the shipped build is `--release`),
-//!   `feature`, every other `--cfg` key, a macro variable (`cfg!($p)`), and any text the allow-list grammar does not
+//!   every other `--cfg` key, a macro variable (`cfg!($p)`), and any text the allow-list grammar does not
 //!   read (`pred_ok`). `cfg_select!` is refused (no member uses it; its arms are not a single predicate).
 //! - A `cfg!`/`cfg_select!` expansion in a body (found by the macro's definition, whatever name invoked it) sits at a
 //!   lexed `cfg !` (`lexed_at`), so an alias (`use core::cfg as kfg`) or a macro written elsewhere cannot hide one.
@@ -42,7 +45,7 @@ pub open spec fn sep_byte(c: u8) -> bool { c == 32 || c == 9 || c == 10 || c == 
 /// A cfg key whose value is the same in the shipped build and in Verus's run (see the module doc), or a combinator.
 pub open spec fn key_ok(k: Seq<u8>) -> bool {
     k == b"all"@ || k == b"any"@ || k == b"not"@ || k == b"test"@ || k == b"ct_negative"@ || k == b"verus_keep_ghost"@
-        || target_key(k)
+        || k == b"feature"@ || target_key(k)
 }
 
 /// rustc's builtin target cfg names whose value the target fixes (rustc_session's `default_configuration`):
@@ -239,12 +242,12 @@ pub open spec fn key_from(v: Seq<u8>, i: nat) -> Seq<u8>
 /// The compile is no test build, reads no `@file` of further arguments (rustc expands it after the dumper records the
 /// arguments: review round 4, I4-1), sets no allow-listed key by `--cfg` (`key_ok` claims those keys equal in both runs
 /// by construction: one set by hand would differ; `verus_keep_ghost` excepted, which the Erase-mode compile sets as
-/// Verus's run does), and, when the crate's lex names `verus_keep_ghost`, does set it (so that premise is checked).
+/// Verus's run does, and `feature`, which cargo sets and `e9_feat::feats_ok` compares with Verus's runs), and, when the crate's lex names `verus_keep_ghost`, does set it (so that premise is checked).
 pub open spec fn args_ok(e: E9Rec) -> bool {
     let a = e.args@.map_values(|x: Vec<u8>| x@);
     &&& forall|i: int| 0 <= i < a.len() ==> (#[trigger] a[i]) != b"--test"@ && !starts(a[i], b"@"@)
     &&& forall|i: int| 0 <= i < a.len() ==> match #[trigger] cfg_arg(a, i) {
-        Some(v) => !(key_ok(key_from(v, 0)) && key_from(v, 0) != b"verus_keep_ghost"@),
+        Some(v) => !(key_ok(key_from(v, 0)) && key_from(v, 0) != b"verus_keep_ghost"@ && key_from(v, 0) != b"feature"@),
         None => true,
     }
     &&& (exists|i: int| 0 <= i < e.lex@.len() && strip_r((#[trigger] e.lex@[i]).ident@) == b"verus_keep_ghost"@) ==>
@@ -381,6 +384,12 @@ fn x_key_from(v: &Vec<u8>) -> (r: Vec<u8>)
     if i < v.len() { x_sub(v, 0, i) } else { let mut r: Vec<u8> = Vec::new(); crate::text::put(&mut r, v.as_slice()); proof { assert(r@ =~= v@); } r }
 }
 
+pub fn x_key_from_pub(v: &Vec<u8>) -> (r: Vec<u8>)
+    ensures r@ == key_from(v@, 0),
+{
+    x_key_from(v)
+}
+
 /// `args_ok`.
 pub fn x_args_ok(e: &E9Rec) -> (r: bool)
     ensures r ==> args_ok(*e),
@@ -393,7 +402,7 @@ pub fn x_args_ok(e: &E9Rec) -> (r: bool)
         invariant n == e.args@.len(), a == e.args@.map_values(|x: Vec<u8>| x@), i <= n,
             forall|z: int| 0 <= z < i ==> (#[trigger] a[z]) != b"--test"@ && !starts(a[z], b"@"@),
             forall|z: int| 0 <= z < i ==> match #[trigger] cfg_arg(a, z) {
-                Some(v) => !(key_ok(key_from(v, 0)) && key_from(v, 0) != b"verus_keep_ghost"@),
+                Some(v) => !(key_ok(key_from(v, 0)) && key_from(v, 0) != b"verus_keep_ghost"@ && key_from(v, 0) != b"feature"@),
                 None => true,
             },
             set ==> exists|z: int| 0 <= z < a.len() && #[trigger] cfg_arg(a, z) == Some(b"verus_keep_ghost"@),
@@ -409,7 +418,7 @@ pub fn x_args_ok(e: &E9Rec) -> (r: bool)
         proof { assert(match v { Some(w) => cfg_arg(a, i as int) == Some(w@), None => cfg_arg(a, i as int) is None }); }
         if let Some(w) = &v {
             let k = x_key_from(w);
-            if x_key_ok(&k) && !crate::json::bytes_eq(k.as_slice(), b"verus_keep_ghost") { return false; }
+            if x_key_ok(&k) && !crate::json::bytes_eq(k.as_slice(), b"verus_keep_ghost") && !crate::json::bytes_eq(k.as_slice(), b"feature") { return false; }
             if crate::json::bytes_eq(w.as_slice(), b"verus_keep_ghost") {
                 proof { assert(cfg_arg(a, i as int) == Some(b"verus_keep_ghost"@)); }
                 set = true;
@@ -510,7 +519,7 @@ fn x_key_ok(k: &Vec<u8>) -> (r: bool)
     let s = k.as_slice();
     crate::json::bytes_eq(s, b"all") || crate::json::bytes_eq(s, b"any") || crate::json::bytes_eq(s, b"not")
         || crate::json::bytes_eq(s, b"test") || crate::json::bytes_eq(s, b"ct_negative") || crate::json::bytes_eq(s, b"verus_keep_ghost")
-        || x_target_key(k)
+        || crate::json::bytes_eq(s, b"feature") || x_target_key(k)
 }
 
 pub fn x_pred_ok(s: &Vec<u8>) -> (r: bool)

@@ -48,3 +48,4 @@ pub mod e9_lex;
 pub mod e9_rec;
 pub mod e9_run;
 pub mod e9_view;
+pub mod e9_feat;

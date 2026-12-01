@@ -162,3 +162,37 @@ shipped() {
     PATH=$shp_dir:$PATH RUSTC_BOOTSTRAP=1 RUSTC_WORKSPACE_WRAPPER=ct-driver CT_CRATES=$shp_crates CT_OUT=$shp_out \
         cargo --config "$root/.cargo/shipped.toml" "$@"
 }
+
+# vrun <driver dir> <out> <target dir> <packages> <cargo args> <dir>..: the Verus-configuration record that E9's feature
+# check reads (ctmir::e9_feat, carryover fd6-feature-cfg). Verus's own compile cannot be recorded in place (cargo-verus
+# makes `verus` cargo's RUSTC_WRAPPER, and it refuses a workspace wrapper), so in each <dir> this runs the cargo command
+# cargo-verus runs there for `cargo verus verify`/`focus` (`cargo check`, as `cargo verus verify -v` prints it) with the
+# same cargo feature flags (<cargo args>,
+# a word list: none for every Verus invocation in scripts/ today), one directory at a time (a multi-package selection
+# unifies features differently), with ct-driver as the workspace wrapper writing each rustc invocation's arguments as a
+# `verus-args` line into a new file of <out> (CT_VARGS). <out> is emptied and the comma-separated <packages> are cleaned
+# in <target dir> first: cargo runs no rustc for a fresh unit, so without the clean a member would leave no record. The
+# wrapper resolves as in `shipped`. cargo's output goes to <out>.log; fails if no record was written. Its variables are vr_*.
+# The trust in what it records: TRUSTED.md row "E9's Verus-configuration record".
+vrun() {
+    [ $# -ge 6 ] || fail "vrun: usage: vrun DRIVER_DIR OUT TARGET_DIR PACKAGES CARGO_ARGS DIR.."
+    vr_dir=$1 vr_out=$2 vr_td=$3 vr_pk=$4 vr_args=$5
+    shift 5
+    # rustflags from the caller's environment would reach these compiles and not Verus's
+    [ -z "${RUSTFLAGS-}" ] && [ -z "${CARGO_ENCODED_RUSTFLAGS-}" ] || fail "vrun: RUSTFLAGS or CARGO_ENCODED_RUSTFLAGS is set"
+    vr_path=$(PATH=$vr_dir:$PATH command -v ct-driver) || fail "vrun: no ct-driver in $vr_dir"
+    [ "$vr_path" = "$vr_dir/ct-driver" ] || fail "vrun: ct-driver resolves to $vr_path, not $vr_dir/ct-driver"
+    rm -rf "${vr_out:?}"
+    mkdir -p "$vr_out"
+    for vr_p in $(printf '%s' "$vr_pk" | tr ',' ' '); do
+        (cd "$1" && cargo clean -q -p "$vr_p" --target-dir "$vr_td") || fail "vrun: cargo clean -p $vr_p failed"
+    done
+    : > "$vr_out.log"
+    for vr_d in "$@"; do
+        # shellcheck disable=SC2086 # $vr_args is a word list
+        (cd "$vr_d" && PATH=$vr_dir:$PATH RUSTC_BOOTSTRAP=1 RUSTC_WORKSPACE_WRAPPER=ct-driver CT_VARGS=$vr_out \
+            cargo check --locked -q $vr_args --target-dir "$vr_td") 2>> "$vr_out.log" \
+            || { cat "$vr_out.log" >&2; fail "vrun: cargo check in $vr_d failed"; }
+    done
+    [ -n "$(ls "$vr_out")" ] || fail "vrun: no record in $vr_out"
+}

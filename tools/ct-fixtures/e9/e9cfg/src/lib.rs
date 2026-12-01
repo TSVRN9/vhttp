@@ -98,3 +98,6 @@ pub fn neg_cfg_select() -> u8 { cfg_select! { test => { 1 } _ => { 2 } } }
 #[inline(never)]
 pub fn neg_esc_verus_verify() -> u8 { 7 }
 
+
+// neg_cfg_feature: its `feature` predicate is admitted since E9 checks feature sets (ctmir::e9_feat); it stays a Lex
+// witness through its `cfg(foo)`.
