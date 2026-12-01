@@ -79,10 +79,10 @@ st=$ct/selftest.txt
 # (vest_lib, a registry dependency, is outside the wrapper and keeps rustc's own encoding).
 encode=$(sed -nE 's/^[[:space:]]*translate-crate[[:space:]]+([^[:space:]#]+).*/\1/p' "$pm" | paste -sd, -)
 dump fixtures ct_fixtures "" --manifest-path "$fx/Cargo.toml"
-dump crypto crypto,byteq byteq
+dump crypto crypto ""
 dump parsers wire,byteq,h3,quic "$encode"
 export RUSTFLAGS='--cfg ct_negative'
-dump negative crypto,byteq byteq
+dump negative crypto ""
 unset RUSTFLAGS
 # No gate here reads a clock (rule 11). The selftests are gated by exact MIR step counts: each vector's `pass` line against
 # tools/ct-driver/expected-steps.txt (`steps_diff`) and each run's total against tools/ct-driver/step-budget.txt (`budget`),

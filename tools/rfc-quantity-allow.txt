@@ -10,14 +10,14 @@
 #                                                  quantity the reason names
 # Each reason cites `RFC N §x`. A ratchet: ALLOW_DIGEST in tools/rfc_quantity.py pins these lines (--print-digest
 # allowlist), so any change needs that constant changed in the same diff. Stale lines (vouching for nothing) fail.
-root	quic::crypto_stream::crypto_allowed_err	bcc5d15e26a97a3d3d8849932cc9756b9756d8d7f82fb80215c0ab5fc4288099
+root	quic::crypto_stream::crypto_allowed_err	792a6f33affaad48253beb098a71f8f0c25511eaa7838df365bfa894258f52c6
 root	quic::recv_stream::recv_allowed_err	fc06c2be6eef72864d1897778683853a0eace09a3904407736cc2519098e0702
 root	quic::tp::allowed_tp_err	00825bb5f0ee687737b52913893166ec56e38839b9908efaccb79a40aa958dff
 root	quic::tp::allowed_tp_err_from	897e3fd606b35f770fee348b3adf2eaffdab6b8d30f2206641b46079c54ceb14
 root	quictls::server::tp_allowed_err	3a9636c51990246d9d434cd941f14454024940a53e81af576829cfc94ea74278
-root	quictls::server::superseded_allowed_err	ff54e6e2df0c2a6b8d02d8ca1a36291494177322d59ff2dc01203de30bac6fa6
-root	quictls::server::key_changes_allowed_err	b87ee603c4985015d33af86928918fe18db6f1c6b199e8bc0c3c6242f1de40e3
-root	h3::qpack::field_section::line_allowed_err	f036ffd3c4b413d52a999fe6d5faf852e95e6541fad7bca1963f37c797af1a16
+root	quictls::server::superseded_allowed_err	0da3688991f7d0e351f56b586053a0b622edfabbdb1ea65e8da929e2a32606dc
+root	quictls::server::key_changes_allowed_err	c0e83952e72533701723ece9f5ad4e7925d3c1a86e6f10409b0be426c078f440
+root	h3::qpack::field_section::line_allowed_err	96330f651391126e9958a87d3d7c745d8661efd2aa637e32b382e53930765c9b
 root	h3::message::connect_allowed_err	04f9eadb96674fdd863e8192d9f6d60068931dd4c9d97716d3439f638c63d8cf
 root	h3::message::request_allowed_err	9b2695f3d6f1c48794f8409828ccdeb55bbadcddc70f4daeb2821f49b6356f06
 root	tls::flight::flight_kx_allowed_err	68507b14e7435f71c19e679d337e34ab1e15729cb9eb5262e99805c13ea146f6

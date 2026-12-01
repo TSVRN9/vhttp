@@ -1627,8 +1627,9 @@ fresh ctreport; rm -rf "$tmp/cr"; mv "$tmp/ctreport" "$tmp/cr"
 expect_fail "ct-report: manifest without roots" "no root in" cr
 
 # ct-binary (scripts/ct-binary.sh --digests FILE: the real build, dump and checks against a canned digest file): one digest byte
-# changed; one byte of the X line (byteq's push_slice, code crypto calls in another rlib) changed; an objdump that lists no
-# function; an objdump that fails; an objdump that lists nothing for byteq's unit; a missing digest file.
+# changed; an X line (code crypto calls in another rlib; the shipped build has none since crypto's buffers left CapVec, so an
+# nm that lists byteq's push_slice among crypto's imports stands in) that matches, and one byte of it changed; an objdump that
+# lists no function; an objdump that fails; an objdump that lists nothing for byteq's unit; a missing digest file.
 cb() { "$root/scripts/ct-binary.sh" --digests "$tmp/cb/digests.txt"; }
 mkdir -p "$tmp/cb/bin" "$tmp/cb/bad"
 cp "$root/docs/crypto-binary-digests.txt" "$tmp/cb/digests.txt"
@@ -1639,12 +1640,24 @@ c=$(sed -n "${l}s/^\(.\).*/\1/p" "$tmp/cb/digests.txt")
 sed -i "${l}s/^./$r/" "$tmp/cb/digests.txt"
 expect_fail "ct-binary: one digest byte differs" "object code differs from $tmp/cb/digests.txt" cb
 cp "$root/docs/crypto-binary-digests.txt" "$tmp/cb/digests.txt"
+[ "$(grep -c '^X ' "$tmp/cb/digests.txt" || true)" -eq 0 ] || die "ct-binary: docs/crypto-binary-digests.txt has an X line: the synthetic one below would not be the only"
+# The synthetic X line: an nm that adds byteq's CapVec<u8>::push_slice (which libbyteq defines) to crypto's imports. The digests
+# the gate builds under it are the canned file, so the same build must pass against it and fail once an X byte changes.
+mkdir -p "$tmp/cb/nmbin"
+nm_real=$(command -v nm) || die "ct-binary: no nm"
+printf '#!/bin/sh\n"%s" "$@"\ncase "$*" in */crypto-*.rcgu.o) echo "                 U <byteq::capvec::CapVec<u8>>::push_slice" ;; esac\n' "$nm_real" > "$tmp/cb/nmbin/nm"
+chmod +x "$tmp/cb/nmbin/nm"
+env PATH="$tmp/cb/nmbin:$PATH" "$root/scripts/ct-binary.sh" --digests "$tmp/cb/none.txt" > "$tmp/cb/none.log" 2>&1 || true
+cp "$root/target/ct-binary/ct-binary/digests" "$tmp/cb/digests.txt"
+grep -q '^X byteq [0-9a-f]\{64\} <byteq::capvec::CapVec<u8>>::push_slice$' "$tmp/cb/digests.txt" ||
+    die "ct-binary: the synthetic import produced no X line for byteq's push_slice"
+cbx() { env PATH="$tmp/cb/nmbin:$PATH" "$@"; }
+expect_pass "ct-binary: a synthetic X line (byteq's push_slice) as a canned file" cbx "$root/scripts/ct-binary.sh" --digests "$tmp/cb/digests.txt"
 l=$(grep -n -m1 '^X byteq [0-9a-f]\{64\} <byteq::capvec::CapVec<u8>>::push_slice$' "$tmp/cb/digests.txt" | cut -d: -f1)
-[ -n "$l" ] || die "ct-binary: no X line for byteq's push_slice in docs/crypto-binary-digests.txt"
 c=$(sed -n "${l}s/^X byteq \(.\).*/\1/p" "$tmp/cb/digests.txt")
 [ "$c" = 0 ] && r=1 || r=0
 sed -i "${l}s/^X byteq ./X byteq $r/" "$tmp/cb/digests.txt"
-expect_fail "ct-binary: the X digest of byteq's push_slice differs" "object code differs from $tmp/cb/digests.txt" cb
+expect_fail "ct-binary: the X digest of byteq's push_slice differs" "object code differs from $tmp/cb/digests.txt" cbx "$root/scripts/ct-binary.sh" --digests "$tmp/cb/digests.txt"
 printf '#!/bin/sh\n[ "${1-}" = --version ] && echo "GNU objdump fake" || true\n' > "$tmp/cb/bin/objdump"; chmod +x "$tmp/cb/bin/objdump"
 expect_fail "ct-binary: objdump lists no function" "no function in the disassembly" env PATH="$tmp/cb/bin:$PATH" "$root/scripts/ct-binary.sh" --digests "$root/docs/crypto-binary-digests.txt"
 printf '#!/bin/sh\nexit 1\n' > "$tmp/cb/bin/objdump"
@@ -1652,7 +1665,7 @@ expect_fail "ct-binary: objdump fails" "objdump failed on" env PATH="$tmp/cb/bin
 # An objdump that lists nothing for byteq's unit (nm and objdump disagree on a cross-crate callee): the X line fails closed.
 od=$(command -v objdump) || die "ct-binary: no objdump"
 printf '#!/bin/sh\ncase "$*" in */dep/byteq/*) exit 0 ;; esac\nexec "%s" "$@"\n' "$od" > "$tmp/cb/bin/objdump"
-expect_fail "ct-binary: byteq's push_slice missing from its unit's dump" "is not one function in the disassembly of byteq's unit" env PATH="$tmp/cb/bin:$PATH" "$root/scripts/ct-binary.sh" --digests "$root/docs/crypto-binary-digests.txt"
+expect_fail "ct-binary: byteq's push_slice missing from its unit's dump" "is not one function in the disassembly of byteq's unit" env PATH="$tmp/cb/bin:$tmp/cb/nmbin:$PATH" "$root/scripts/ct-binary.sh" --digests "$root/docs/crypto-binary-digests.txt"
 rm "$tmp/cb/digests.txt"
 expect_fail "ct-binary: missing digest file" "ct-binary: no $tmp/cb/digests.txt" cb
 expect_fail "ct-binary: --digests without a file" "usage: ct-binary.sh" "$root/scripts/ct-binary.sh" --digests

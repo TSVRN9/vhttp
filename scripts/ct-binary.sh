@@ -132,7 +132,7 @@ grep -q '^U tls ' "$x/refs" ||
 
 # Imports: every symbol crypto's units reference but do not define (I lines), so a new out-of-line callee anywhere
 # shows as a diff. One a workspace rlib defines (T or W) is crypto's code living in that rlib's unit: hash it from there
-# with the same normalisation (X lines; today byteq's CapVec<u8>::push_slice). Toolchain imports stay unhashed.
+# with the same normalisation (X lines; none today). Toolchain imports stay unhashed.
 for m in $units; do
     nm -C "$x/$m" || die "nm failed on $m"
 done | awk '$1 == "U" { sub(/^[ \t]*U[ \t]+/, ""); print }' | LC_ALL=C sort -u > "$x/imports" || die "reading crypto's imports failed"
