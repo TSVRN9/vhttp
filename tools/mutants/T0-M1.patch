@@ -1,7 +1,7 @@
-diff --git a/crates/quic/src/conn.rs b/crates/quic/src/conn.rs
+diff --git a/crates/quic/src/conn/mod.rs b/crates/quic/src/conn/mod.rs
 index 5d025ed..326902e 100644
---- a/crates/quic/src/conn.rs
-+++ b/crates/quic/src/conn.rs
+--- a/crates/quic/src/conn/mod.rs
++++ b/crates/quic/src/conn/mod.rs
 @@ -10314,8 +10314,6 @@ impl Connection {
              c2.tx_timers(s0, now),
              *self == (Connection { idle: self.idle, ..c2 }),

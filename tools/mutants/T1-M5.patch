@@ -1,7 +1,7 @@
-diff --git a/crates/quic/src/conn.rs b/crates/quic/src/conn.rs
+diff --git a/crates/quic/src/conn/mod.rs b/crates/quic/src/conn/mod.rs
 index 5d025ed..ed926cb 100644
---- a/crates/quic/src/conn.rs
-+++ b/crates/quic/src/conn.rs
+--- a/crates/quic/src/conn/mod.rs
++++ b/crates/quic/src/conn/mod.rs
 @@ -6029,7 +6029,6 @@ impl Connection {
          proof {
              self.recovery.lemma_pto_pos(PacketKind::OneRtt, self.peer_mad_spec());

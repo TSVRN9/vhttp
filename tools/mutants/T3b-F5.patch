@@ -1,7 +1,7 @@
-diff --git a/crates/quic/src/conn.rs b/crates/quic/src/conn.rs
+diff --git a/crates/quic/src/conn/mod.rs b/crates/quic/src/conn/mod.rs
 index 7210f0b..17f4707 100644
---- a/crates/quic/src/conn.rs
-+++ b/crates/quic/src/conn.rs
+--- a/crates/quic/src/conn/mod.rs
++++ b/crates/quic/src/conn/mod.rs
 @@ -3988,7 +3988,6 @@ impl Connection {
          requires
              old(self).wf(),
