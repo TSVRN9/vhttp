@@ -1,7 +1,7 @@
-# tools/mutants-last-run.txt: written by scripts/mutants.sh run on 2026-11-23T12:57Z under Verus 0.2026.10.04.426d8b0; verify.sh's main gate reads it
-crates 13c7492c9a6b806498a7997acbc4284f0a30f708
-tree 5f2445da897da2e65500a775ea98ebc9538cd75cf679cbfe22371ec734d4cf45
-tsv be529d477a3741648eab32710a319d3772b80e9f
+# tools/mutants-last-run.txt: written by scripts/mutants.sh run on 2026-12-01T05:18Z under Verus 0.2026.10.04.426d8b0; verify.sh's main gate reads it
+crates 29c39f435f323bdcff7db2ad118c2cbc6fc742c6
+tree 6ddf7aa7ac901637965112fb0ca0d0c347eb1153417e0009f5eeac8b284f8218
+tsv f7fa2bf3347ef91bad491bb5dd32bfc3bff9dcd0
 T0-M1 pass 73f9613b17686d6f89aaff64ce46b6b1f8faa3a8
 T1-M1 pass 271e631b5d92abcfe373c4a3d420364ef51de7c3
 T1-M2 pass 2aaa243e85837b1cf06fc654dab100fe67de95f5
