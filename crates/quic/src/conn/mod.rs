@@ -61,6 +61,8 @@ use crate::amp::*;
 #[allow(unused_imports)]
 use wire::varint::*;
 
+mod parts;
+
 verus! {
 
 broadcast use crate::crx::lemma_crx_ok_closed;
@@ -1491,6 +1493,7 @@ impl Connection {
         ensures
             self.n_live() <= max_entries(),
     {
+        reveal(parts::wf_streams);
         if let Some(s) = self.streams {
             assert(self.wf_streams());
             s.lemma_n_entries();
@@ -1514,6 +1517,7 @@ impl Connection {
             self.stream_backlog() ==> self.rx_measure() > 0,
             self.stream_backlog() ==> self.phase_spec() is Open,
     {
+        reveal(parts::wf_streams); reveal(parts::wf_parts);
         let cap_q = rx_cap_q();
         let cap_d = rx_cap_d();
         assert(max_entries() * (2058 * kw()) <= max_entries() * (1 + 2058 * kw()) + 1) by (nonlinear_arith);
@@ -1540,6 +1544,7 @@ impl Connection {
         ensures
             r == self.stream_backlog(),
     {
+        proof { reveal(parts::wf_streams); }
         match &self.streams {
             Some(s) => s.stream_backlog(),
             None => false,
@@ -1654,6 +1659,7 @@ impl Connection {
             // A discarded Initial space buffers nothing: its read offset is its end.
             !c.live(PacketKind::Initial) ==> c.crypto_base_spec(PacketKind::Initial) == c.crypto_end_spec(PacketKind::Initial),
     {
+        reveal(parts::wf_parts);
         reveal(crate::crx::crx_ok);
     }
 
@@ -1720,6 +1726,7 @@ impl Connection {
             forall|k: PacketKind| #[trigger] c.crypto_td(k) > 0 ==> c.crypto_held(k) == 0,
             forall|k: PacketKind| #[trigger] c.crypto_load(k) == c.crypto_held(k) + c.crypto_td(k),
     {
+        reveal(parts::wf_parts);
         reveal(crate::crx::crx_ok);
         c.crx_i.lemma_load();
         c.crx_h.lemma_load();
@@ -1977,107 +1984,65 @@ impl Connection {
             self.tokens_registered@.contains(t) <==> reset_match(self.peer_cids.entries(), t@)
     }
 
+    /// `parts::wf_parts` of this state's fields.
     closed spec fn wf_parts(&self) -> bool {
-        &&& self.ids.wf()
-        &&& self.paths.wf()
-        &&& self.lc.wf()
-        &&& self.recovery.wf()
-        &&& self.recv_i.wf() && self.recv_i.kind_spec() is Initial
-        &&& self.recv_h.wf() && self.recv_h.kind_spec() is Handshake
-        &&& self.recv_1.wf() && self.recv_1.kind_spec() is OneRtt
-        &&& self.sent_i.wf()
-        &&& self.sent_h.wf()
-        &&& self.sent_1.wf()
-        &&& crate::crx::crx_ok(self.crx_i, self.crx_h, self.crx_1, self.live_i, self.live_h, self.complete, self.lc.phase_spec() is Open)
-        &&& self.ctx_i.wf()
-        &&& self.ctx_h.wf()
-        &&& ctxs_done(self.ctx_i, self.live_i, self.ctx_h, self.live_h)
-        &&& self.local_cids.wf()
-        &&& self.peer_cids.wf()
-        &&& local_tp_ok(self.local_tp@)
-        &&& server_tp_wf(self.local_tp@)
-        &&& self.peer_tp matches Some(t) ==> peer_tp_wf(t@)
-        &&& self.complete ==> (self.peer_tp is Some && self.streams is Some) || !(
-        self.lc.phase_spec() is Open)
-        &&& self.complete ==> !self.live_i && !self.live_h
-        &&& self.chal_used <= 4
-        &&& self.sent_i.inflight_spec().len() + self.sent_h.inflight_spec().len()
-            + self.sent_1.inflight_spec().len() <= MAX_INFLIGHT
-        &&& self.paths.has(self.hs_path)
-        &&& cids_only(self.cid_updates@)
+        parts::wf_parts(
+            self.ids,
+            self.paths,
+            self.lc,
+            self.recovery,
+            self.recv_i,
+            self.recv_h,
+            self.recv_1,
+            self.sent_i,
+            self.sent_h,
+            self.sent_1,
+            self.crx_i,
+            self.crx_h,
+            self.crx_1,
+            self.live_i,
+            self.live_h,
+            self.complete,
+            self.ctx_i,
+            self.ctx_h,
+            self.local_cids,
+            self.peer_cids,
+            self.local_tp,
+            self.peer_tp,
+            self.streams,
+            self.chal_used,
+            self.hs_path,
+            self.cid_updates@,
+        )
     }
 
-    /// `Streams` is never called after an `Err`. Closing moves it whole to `dead` in O(1) (`bury_streams`), whose
-    /// rings, queues and trees `backlog_step` frees a bounded step at a time (D13; 9b2 Task 10b); the shell drops the
-    /// connection only once Closed and `!has_backlog()`, so `dead` is empty by then (crates/server `service`). The
-    /// connection's own drop at removal (packet records, paths, CID and ACK tables) is uncharged: cat-C15-semantic-cost
-    /// (9b4).
     closed spec fn wf_streams(&self) -> bool {
-        &&& self.streams matches Some(s) ==> s.wf() && !s.failed() && self.lc.phase_spec() is Open
-        &&& !(self.lc.phase_spec() is Open) ==> self.streams is None
-        &&& self.dead matches Some(d) ==> d.wf() && !(self.lc.phase_spec() is Open)
+        parts::wf_streams(self.streams, self.dead, self.lc)
     }
 
-    /// §8.1, per path: the budget's `Sent` entries are exactly the logged datagrams.
     closed spec fn wf_amp(&self) -> bool {
-        forall|q: PathId|
-            #[trigger] self.paths.has(q) ==> amp_ok(self.paths.amp_trace(q)) && sent_entries(
-                self.paths.amp_trace(q),
-            ) == log_sends(self.out_log@, q)
+        parts::wf_amp(self.paths, self.out_log@)
     }
 
-    /// §12.3: `sent(k)` is drained on discard, never replaced, so `next_pn` never goes back.
     closed spec fn wf_pn(&self) -> bool {
-        &&& pns_ok(log_pns(self.out_log@, PacketKind::Initial), self.sent_i.next_pn_spec())
-        &&& pns_ok(log_pns(self.out_log@, PacketKind::Handshake), self.sent_h.next_pn_spec())
-        &&& pns_ok(log_pns(self.out_log@, PacketKind::OneRtt), self.sent_1.next_pn_spec())
+        parts::wf_pn(self.out_log@, self.sent_i, self.sent_h, self.sent_1)
     }
 
-    /// What lets `Paths::insert` add an id whose filtered log is empty.
     closed spec fn wf_log_paths(&self) -> bool {
-        forall|i: int|
-            0 <= i < self.out_log@.len() ==> #[trigger] self.paths.index_spec(
-                self.out_log@[i].path,
-            ) is Some
+        parts::wf_log_paths(self.out_log@, self.paths)
     }
 
-    //= https://www.rfc-editor.org/rfc/rfc9000#section-9.5
-    //# Similarly, an endpoint MUST NOT reuse a connection ID when sending to
-    //# more than one destination address.
-    /// The active path has a DCID, every DCID is active (§5.1.2 "MUST stop using") and used, and
-    /// §9.5: two paths share a DCID only if the peer used the same CID on both (its MAY: the
-    /// peer used the same CID from a new address, NAT rebinding).
     closed spec fn wf_dcids(&self) -> bool {
-        &&& self.paths.path(self.paths.active_spec()).dcid is Some
-        &&& forall|q: PathId| #[trigger]
-            self.paths.has(q) ==> (self.paths.path(q).dcid matches Some(c) ==> used_cid(
-                self.peer_cids.entries(),
-                c,
-            ))
-        &&& forall|q1: PathId, q2: PathId|
-            #[trigger] self.paths.has(q1) && #[trigger] self.paths.has(q2) && q1 != q2
-                && self.paths.path(q1).dcid is Some && self.paths.path(q1).dcid == self.paths.path(
-                q2,
-            ).dcid ==> self.paths.path(q1).peer_used == self.paths.path(q2).peer_used
+        parts::wf_dcids(self.paths, self.peer_cids)
     }
 
-    /// D10 (b): the records' pieces and `pend`'s are the pieces in flight, per space, each once.
     closed spec fn wf_pieces(&self) -> bool {
         self.pieces_with(self.pend@)
     }
 
     /// `pieces_ok` of this state's views with `pend` replaced by `p`.
     closed spec fn pieces_with(&self, p: PendPieces) -> bool {
-        pieces_ok(
-            self.sent_i.inflight_spec(),
-            self.sent_h.inflight_spec(),
-            self.sent_1.inflight_spec(),
-            self.ctx_i.flight_spec(),
-            self.ctx_h.flight_spec(),
-            tx_view_of(self.streams),
-            self.peer_tp is None,
-            p,
-        )
+        parts::wf_pieces(self.sent_i, self.sent_h, self.sent_1, self.ctx_i, self.ctx_h, self.streams, self.peer_tp, p)
     }
 
     /// `wf` but for `pieces_ok`.
@@ -2129,6 +2094,7 @@ impl Connection {
         ensures
             c1.pieces_with(np),
     {
+        reveal(parts::wf_pieces);
         if let SpecFrame::Crypto { offset, data } = g {
             if data.len() > 0 {
                 lemma_pieces_poll(
@@ -2185,6 +2151,7 @@ impl Connection {
             c1.pieces_with(np),
             tracks(frames_view(out0), frames_view(out1), c0.pend@.o, np.o),
     {
+        reveal(parts::wf_pieces);
         let new = frames_view(out1.skip(out0.len() as int));
         assert forall|i: int| 0 <= i < out0.len() implies #[trigger] out1[i] == out0[i] by {
             assert(out1.subrange(0, out0.len() as int)[i] == out1[i]);
@@ -2222,6 +2189,7 @@ impl Connection {
         ensures
             c1.pieces_with(pend_empty()),
     {
+        reveal(parts::wf_pieces);
         lemma_pend_settled(c0.pend@, k);
         assert(c0.pend@ == pend_with(pend_empty(), k, frame_pieces(frames))) by {
             match k {
@@ -2274,6 +2242,7 @@ impl Connection {
             }),
             c0.streams matches Some(a) ==> piece_in_flight(a, f),
     {
+        reveal(parts::wf_pieces); reveal(parts::wf_parts);
         lemma_pieces_held(
             c0.sent_i.inflight_spec(),
             c0.sent_h.inflight_spec(),
@@ -2322,6 +2291,7 @@ impl Connection {
         ensures
             c1.pieces_with(np),
     {
+        reveal(parts::wf_pieces);
         lemma_pieces_report(
             c0.sent_i.inflight_spec(),
             c0.sent_h.inflight_spec(),
@@ -2354,6 +2324,7 @@ impl Connection {
         ensures
             c1.pieces_with(np),
     {
+        reveal(parts::wf_pieces);
         match k {
             PacketKind::Initial => {
                 assert(c1.sent(PacketKind::Handshake).inflight_spec() == c0.sent(PacketKind::Handshake).inflight_spec());
@@ -2400,6 +2371,7 @@ impl Connection {
         ensures
             c1.wf_pieces(),
     {
+        reveal(parts::wf_pieces);
         lemma_pieces_drop(
             c0.sent_i.inflight_spec(),
             c0.sent_h.inflight_spec(),
@@ -2445,6 +2417,7 @@ impl Connection {
         ensures
             c1.wf_pieces(),
     {
+        reveal(parts::wf_pieces);
         let ri = c0.sent_i.inflight_spec();
         let rh = c0.sent_h.inflight_spec();
         let r1 = c0.sent_1.inflight_spec();
@@ -2476,6 +2449,7 @@ impl Connection {
             c1.wf_pieces(),
             c0.streams is None,
     {
+        reveal(parts::wf_pieces);
         lemma_pieces_new(
             c0.sent_i.inflight_spec(),
             c0.sent_h.inflight_spec(),
@@ -2504,9 +2478,12 @@ impl Connection {
         ensures
             c1.wf_pieces(),
     {
+        reveal(parts::wf_pieces);
     }
 
-    pub closed spec fn wf(&self) -> bool {
+    /// The conjunction of the opaque parts (design §8.1 form C): open to `conn` and its child modules, where an op that
+    /// leaves a part's fields alone keeps it by argument equality; outside `conn` the fields are private, so it is closed.
+    pub open(self) spec fn wf(&self) -> bool {
         &&& self.wf_parts()
         &&& self.wf_streams()
         &&& self.wf_amp()
@@ -2533,6 +2510,7 @@ impl Connection {
         ensures
             self.paths.path(q).dcid != Some(self.peer_cids.entries()[i].1@),
     {
+        reveal(parts::wf_dcids); reveal(parts::wf_parts);
         let e = self.peer_cids.entries();
         self.peer_cids.lemma_wf();
         if self.paths.path(q).dcid == Some(e[i].1@) {
@@ -2581,6 +2559,7 @@ impl Connection {
             r matches Some(c) ==> c.crypto_base_spec(PacketKind::Initial) == 0 && c.crypto_base_spec(PacketKind::Handshake) == 0,
             r matches Some(c) ==> c.crypto_backlog() == 0,
     {
+        proof { reveal(parts::wf_pieces); reveal(parts::wf_streams); reveal(parts::wf_amp); reveal(parts::wf_pn); reveal(parts::wf_log_paths); reveal(parts::wf_dcids); reveal(parts::wf_parts); }
         if datagram_len < MIN_INITIAL_DATAGRAM || !is_local_tp_ok(local_tp) {
             return None;
         }
@@ -2871,6 +2850,7 @@ impl Connection {
             *final(self) == (Connection { now: final(self).now, chal_used: 0, ..*old(self) }),
             final(self).now >= old(self).now,
     {
+        proof { reveal(parts::wf_parts); }
         if now > self.now {
             self.now = now;
         }
@@ -2899,6 +2879,7 @@ impl Connection {
             r is Some ==> final(self).paths.path(path).responses == old(self).paths.path(path).responses,
             *final(self) == (Connection { now: final(self).now, chal_used: final(self).chal_used, paths: final(self).paths, ..*old(self) }),
     {
+        proof { reveal(parts::wf_parts); }
         self.stamp(now);
         if matches!(self.lc.phase(), Phase::Draining | Phase::Closed) {
             return None;
@@ -2975,6 +2956,7 @@ impl Connection {
                 && old(self).gate_spec(path, datagram_len, &h)) ==> *final(self) == *old(self)),
             r@ <= c_unit() * plains_load(crate::protect::plains_view(packets@)),
     {
+        proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         let ghost g = plains_crypto(crate::protect::plains_view(packets@));
         let ghost mut work: nat = 0;
         let mut known = known;
@@ -3224,6 +3206,7 @@ impl Connection {
             final(self).rx_kept(*old(self)),
             ok ==> final(self).paths.has(path),
     {
+        proof { reveal(parts::wf_amp); reveal(parts::wf_log_paths); reveal(parts::wf_dcids); reveal(parts::wf_parts); }
         if self.paths.index(path).is_some() {
             return true;
         }
@@ -3307,6 +3290,7 @@ impl Connection {
             *final(self) == (Connection { paths: final(self).paths, ..*old(self) }),
             final(self).paths.path(path).responses == old(self).paths.path(path).responses,
     {
+        proof { reveal(parts::wf_parts); }
         let ghost s0 = *self;
         self.paths.on_recv(path, n);
         proof {
@@ -3331,6 +3315,7 @@ impl Connection {
             final(self).crypto_kept(*old(self)),
             r@ <= crate::avl::c_join2() * 127 + 1 + c_sfree(),
     {
+        proof { reveal(parts::wf_parts); }
         let ghost s0 = *self;
         self.paths.set_validated(self.hs_path);
         proof {
@@ -3359,6 +3344,7 @@ impl Connection {
             self.wf_log_paths(),
             self.wf_dcids(),
     {
+        reveal(parts::wf_parts);
         let t = o.paths.amp_trace(id);
         assert(t.push(e).drop_last() =~= t);
         assert(o.paths.has(id));
@@ -3380,6 +3366,7 @@ impl Connection {
             self.wf_amp(),
             self.wf_log_paths(),
     {
+        reveal(parts::wf_amp); reveal(parts::wf_log_paths);
         self.paths.lemma_wf();
         assert(self.wf_amp()) by {
             assert forall|q: PathId| #[trigger] self.paths.has(q) implies amp_ok(
@@ -3410,6 +3397,7 @@ impl Connection {
             self.paths.has(id) == o.paths.has(id),
             self.wf_dcids(),
     {
+        reveal(parts::wf_dcids);
         assert(self.wf_dcids()) by {
             assert forall|q: PathId| #[trigger]
                 self.paths.has(q) implies (self.paths.path(q).dcid matches Some(c) ==> used_cid(
@@ -3472,6 +3460,7 @@ impl Connection {
         ensures
             ok == self.gate_spec(path, len, p),
     {
+        proof { reveal(parts::wf_parts); }
         let dcid = p.dcid.as_slice();
         let duplicate = match p.kind {
             PacketKind::Initial => {
@@ -3517,6 +3506,7 @@ impl Connection {
             final(self).out_log() == old(self).out_log(),
             final(self).crypto_kept(*old(self)),
     {
+        proof { reveal(parts::wf_parts); }
         match k {
             PacketKind::Initial => self.recv_i.on_packet(pn, eliciting, now),
             PacketKind::Handshake => self.recv_h.on_packet(pn, eliciting, now),
@@ -3625,6 +3615,7 @@ impl Connection {
             final(self).crypto_kept(*old(self)),
             r@ <= crate::avl::c_join2() * 127 + 1 + c_sfree(),
     {
+        proof { reveal(parts::wf_parts); }
         let ghost mut work: nat = 0;
         self.record_packet(k, pn, eliciting, now);
         let ghost s1 = *self;
@@ -3767,6 +3758,7 @@ impl Connection {
             r.1@ <= c_unit() * frame_load(f@),
     {
         // The stream family reaches only 1-RTT, so `wf`'s `complete` clause gives `streams`.
+        proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         proof {
             if is_stream_layer_frame(f@) {
                 if let SpecFrame::Stream { offset, fin, .. } = f@ {
@@ -3859,6 +3851,7 @@ impl Connection {
             final(self).n_live() <= old(self).n_live(),
             r.1@ <= (old(self).n_live() - final(self).n_live()) * c_gc(),
     {
+        proof { reveal(parts::wf_pieces); reveal(parts::wf_pn); reveal(parts::wf_parts); }
         let ghost mut work: nat = 0;
         let mut acked: Vec<SentPacket> = Vec::new();
         proof {
@@ -3900,6 +3893,7 @@ impl Connection {
                 work <= (old(self).n_live() - self.n_live()) * c_gc(),
             decreases acked@.len() - i,
         {
+            proof { reveal(parts::wf_pieces); reveal(parts::wf_pn); reveal(parts::wf_parts); }
             proof {
                 lemma_pend_rec_step(acked@, i as int, base);
             }
@@ -4045,6 +4039,7 @@ impl Connection {
             r.0 is Err ==> r.0 == Err::<(), u64>(CRYPTO_BUFFER_EXCEEDED) && *final(self) == *old(self),
             r.1@ <= 10 * data@.len() + 16078,
     {
+        proof { reveal(parts::wf_parts); }
         proof {
             reveal(crate::crx::crx_ok);
         }
@@ -4081,6 +4076,7 @@ impl Connection {
             final(self).close_spec() == Some((false, CRYPTO_BUFFER_EXCEEDED, Seq::<u8>::empty())),
             final(self).dead_measure() <= old(self).dead_measure() + old(self).streams_measure() + max_entries() + 1,
     {
+        proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         let none: Vec<u8> = Vec::new();
         proof {
             assert(none@.take(0) =~= Seq::<u8>::empty());
@@ -4115,6 +4111,7 @@ impl Connection {
             r.1@ <= c_srx(f@),
     {
         // Before `Streams::on_frame`: after its `Err`, `wf` no longer holds.
+        proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         let pto = self.pto();
         let ghost s0 = self.streams->0;
         let ghost mut work: nat = 0;
@@ -4158,6 +4155,7 @@ impl Connection {
             final(self).frames_kept(*old(self)),
             r matches Err(c) ==> c <= VARINT_MAX,
     {
+        proof { reveal(parts::wf_parts); }
         match f {
             Frame::NewConnectionId { seq, retire_prior_to, cid, reset_token } => {
                 let ghost s0 = *self;
@@ -4212,6 +4210,7 @@ impl Connection {
             self.wf_rest(),
             self.dcids_weak(),
     {
+        reveal(parts::wf_dcids);
         let e0 = o.peer_cids.entries();
         let e1 = self.peer_cids.entries();
         assert forall|q: PathId, i: int|
@@ -4295,6 +4294,7 @@ impl Connection {
             self.dcids_weak(),
             forall|q: PathId| #[trigger] self.paths.has(q) ==> self.not_stale(q),
     {
+        reveal(parts::wf_dcids);
         let e = self.peer_cids.entries();
         assert forall|q: PathId, i: int|
             #[trigger] self.paths.has(q) && 0 <= i < e.len() && !(#[trigger] e[i]).3 implies self.paths.path(q).dcid
@@ -4317,6 +4317,7 @@ impl Connection {
         ensures
             self.wf_dcids(),
     {
+        reveal(parts::wf_dcids);
         let e = self.peer_cids.entries();
         assert forall|q: PathId| #[trigger] self.paths.has(q) implies (self.paths.path(q).dcid matches Some(c)
             ==> used_cid(e, c)) by {
@@ -4378,6 +4379,7 @@ impl Connection {
             final(self).lc == old(self).lc,
             final(self).clocks_kept(*old(self)),
     {
+        proof { reveal(parts::wf_parts); }
         let ghost s0 = *self;
         self.paths.set_dcid(q, d);
         proof {
@@ -4534,6 +4536,7 @@ impl Connection {
                 0 <= i < old(self).peer_cids.entries().len() ==> (
                 #[trigger] old(self).peer_cids.entries()[i]).3,
     {
+        proof { reveal(parts::wf_parts); }
         let ghost s0 = *self;
         match self.peer_cids.use_next() {
             None => false,
@@ -4565,6 +4568,7 @@ impl Connection {
             final(self).paths.active_spec() == old(self).paths.active_spec(),
             final(self).peer_used_kept(*old(self)),
     {
+        proof { reveal(parts::wf_parts); }
         if self.paths.dcid(q).is_some() {
             return;
         }
@@ -4604,6 +4608,7 @@ impl Connection {
             final(self).wf(),
             final(self).frames_kept(*old(self)),
     {
+        proof { reveal(parts::wf_parts); }
         let n = self.paths.len();
         let mut i: usize = 0;
         while i < n
@@ -4615,6 +4620,7 @@ impl Connection {
                 i <= n,
             decreases n - i,
         {
+            proof { reveal(parts::wf_parts); }
             let q = self.path_at(i);
             if self.paths.dcid(q).is_none() && (self.paths.has_response(q) || self.paths.challenge_owed(q)) {
                 self.assign_dcid(q, rand);
@@ -4641,6 +4647,7 @@ impl Connection {
                 #[trigger] self.paths.has(r) && self.paths.path(r).dcid == Some(d@)
                     ==> self.paths.path(r).peer_used == self.paths.path(a).peer_used,
     {
+        proof { reveal(parts::wf_parts); }
         proof {
             self.paths.lemma_wf();
         }
@@ -4686,6 +4693,7 @@ impl Connection {
             forall|q: PathId| #[trigger]
                 old(self).not_stale(q) && old(self).paths.has(q) ==> final(self).not_stale(q),
     {
+        proof { reveal(parts::wf_parts); }
         let n = self.paths.len();
         let ghost ids = self.paths.ids();
         let mut i: usize = 0;
@@ -4712,6 +4720,7 @@ impl Connection {
                     old(self).not_stale(q) && old(self).paths.has(q) ==> self.not_stale(q),
             decreases n - i,
         {
+            proof { reveal(parts::wf_parts); }
             let q = self.path_at(i);
             if self.pair_conflict(q, path) {
                 self.split_pair(q, path, Ghost(i as int));
@@ -4842,6 +4851,7 @@ impl Connection {
             final(self).frames_kept(*old(self)),
             final(self).paths.path(path).peer_used == Some(dcid@),
     {
+        proof { reveal(parts::wf_parts); }
         let ghost s0 = *self;
         proof {
             s0.lemma_weak_of_wf();
@@ -4952,6 +4962,7 @@ impl Connection {
             ),
             !kept(old(self).paths, final(self).paths, a) ==> final(self).phase_spec() is Closed,
     {
+        proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         proof {
             self.paths.lemma_wf();
             self.peer_cids.lemma_wf();
@@ -5028,6 +5039,7 @@ impl Connection {
                     x,
                 ),
     {
+        proof { reveal(parts::wf_parts); }
         if !self.is_stale(q) {
             return;
         }
@@ -5058,6 +5070,7 @@ impl Connection {
             final(self).wf(),
             final(self).frames_kept(*old(self)),
     {
+        proof { reveal(parts::wf_parts); }
         proof {
             self.paths.lemma_wf();
         }
@@ -5083,6 +5096,7 @@ impl Connection {
                 forall|k: int| 0 <= k < i ==> self.not_stale(#[trigger] ids[k]),
             decreases n - i,
         {
+            proof { reveal(parts::wf_parts); }
             let q = self.path_at(i);
             let ghost s1 = *self;
             self.rewrite_path(q, a);
@@ -5131,6 +5145,7 @@ impl Connection {
             final(self).frames_kept(*old(self)),
             r matches Err(c) ==> c <= VARINT_MAX,
     {
+        proof { reveal(parts::wf_parts); }
         match f {
             Frame::PathChallenge(d) => {
                 let ghost s0 = *self;
@@ -5175,6 +5190,7 @@ impl Connection {
                     self,
                 ).paths.state_spec(q) is Validated),
     {
+        proof { reveal(parts::wf_parts); }
         let was = self.validated_paths();
         let ghost s0 = *self;
         if let Some(q) = self.paths.on_response(data) {
@@ -5213,6 +5229,7 @@ impl Connection {
             forall|k: int|
                 0 <= k < r@.len() ==> r@[k] == (self.paths.state_spec(self.paths.ids()[k]) is Validated),
     {
+        proof { reveal(parts::wf_parts); }
         let n = self.paths.len();
         let mut r: Vec<bool> = Vec::new();
         let mut i: usize = 0;
@@ -5226,6 +5243,7 @@ impl Connection {
                     0 <= k < i ==> r@[k] == (self.paths.state_spec(self.paths.ids()[k]) is Validated),
             decreases n - i,
         {
+            proof { reveal(parts::wf_parts); }
             let q = self.path_at(i);
             r.push(matches!(self.paths.state(q), PathState::Validated));
             i += 1;
@@ -5261,6 +5279,7 @@ impl Connection {
                 )
             },
     {
+        proof { reveal(parts::wf_parts); }
         if self.chal_used == 4 {
             return None;
         }
@@ -5295,6 +5314,7 @@ impl Connection {
             old(self).chal_used < 4 ==> final(self).paths.path(q).owed,
             final(self).chal_used <= old(self).chal_used + 1,
     {
+        proof { reveal(parts::wf_parts); }
         if let Some(c) = self.next_challenge(rand) {
             let ghost s0 = *self;
             self.paths.start_challenge(q, c, now);
@@ -5360,6 +5380,7 @@ impl Connection {
             final(self).paths.active_spec() == old(self).paths.active_spec(),
     {
         // The peer is sending from here: probe again, at most one a 3·PTO (§14.2 allows it).
+        proof { reveal(parts::wf_dcids); reveal(parts::wf_parts); }
         if self.paths.needs_mtu_probe(path) {
             self.challenge_path(path, now, rand);
         }
@@ -5465,6 +5486,7 @@ impl Connection {
             },
     {
         // §9.5: no fresh CID for a second destination.
+        proof { reveal(parts::wf_dcids); reveal(parts::wf_parts); }
         if self.paths.dcid(path).is_none() {
             return;
         }
@@ -5527,6 +5549,7 @@ impl Connection {
             self.wf_log_paths(),
             self.wf_dcids(),
     {
+        reveal(parts::wf_amp); reveal(parts::wf_log_paths); reveal(parts::wf_dcids);
         assert forall|q: PathId| #[trigger] self.paths.has(q) implies amp_ok(self.paths.amp_trace(q))
             && sent_entries(self.paths.amp_trace(q)) == log_sends(self.out_log@, q) by {
             assert(o.paths.has(q));
@@ -5577,6 +5600,7 @@ impl Connection {
             final(self).n_live() <= old(self).n_live(),
             r@ <= (old(self).n_live() - final(self).n_live()) * c_gc(),
     {
+        proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         let _ = k;  // the space, read by the proof only
         proof {
             Connection::lemma_report_held(*old(self), k, f@);
@@ -5668,6 +5692,7 @@ impl Connection {
             old(self).routing_kept(*final(self), k, f@),
             final(self).streams == old(self).streams,
     {
+        proof { reveal(parts::wf_dcids); reveal(parts::wf_parts); }
         proof {
             Connection::lemma_report_held(*old(self), k, f@);
         }
@@ -5775,6 +5800,7 @@ impl Connection {
             },
             old(self).routing_kept(*final(self), k, f@),
     {
+        proof { reveal(parts::wf_pieces); reveal(parts::wf_streams); reveal(parts::wf_pn); reveal(parts::wf_dcids); reveal(parts::wf_parts); }
         proof {
             Connection::lemma_report_held(*old(self), k, f@);
         }
@@ -5907,6 +5933,7 @@ impl Connection {
             // 9b4).
             r@ <= crate::avl::c_join2() * 127 + 1 + c_sfree(),
     {
+        proof { reveal(parts::wf_pn); reveal(parts::wf_parts); }
         proof {
             reveal(crate::crx::crx_ok);
         }
@@ -6021,6 +6048,7 @@ impl Connection {
             final(self).keeps_later(*old(self)),
             final(self).crypto_same(*old(self)),
     {
+        proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         let ghost o = *self;
         if now > self.now {
             self.now = now;
@@ -6076,6 +6104,7 @@ impl Connection {
         ensures
             r == self.pto_spec(),
     {
+        proof { reveal(parts::wf_parts); }
         self.recovery.pto_us(PacketKind::OneRtt, self.peer_mad())
     }
 
@@ -6114,6 +6143,7 @@ impl Connection {
                 ==> final(self).closed_retired(),
             r@ <= 2 * (crate::avl::c_join2() * 127 + 1 + c_sfree()),
     {
+        proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         if !matches!(self.lc.phase(), Phase::Closed) {
             return Ghost(0);
         }
@@ -6161,6 +6191,7 @@ impl Connection {
     {
         hide(crate::reassembly::rfc_received);
         hide(crate::reassembly::rfc_contiguous);
+        proof { reveal(parts::wf_parts); }
         proof {
             reveal(crate::crx::crx_ok);
             self.crx_i.lemma_wf();
@@ -6302,6 +6333,7 @@ impl Connection {
                 PacketKind::OneRtt => a.crx_1.wf(),
             },
     {
+        reveal(parts::wf_parts);
         reveal(crate::crx::crx_ok);
     }
 
@@ -6342,6 +6374,7 @@ impl Connection {
     {
         hide(crate::reassembly::rfc_received);
         hide(crate::reassembly::rfc_contiguous);
+        reveal(parts::wf_parts);
         reveal(crate::crx::crx_ok);
         a.crx_spec(level).lemma_wf();
         lemma_backlog3(a.crx_i, a.crx_h, a.crx_1);
@@ -6355,6 +6388,7 @@ impl Connection {
         ensures
             r == self.crypto_contiguous_spec(level) - self.crypto_base_spec(level),
     {
+        proof { reveal(parts::wf_parts); }
         proof {
             reveal(crate::crx::crx_ok);
         }
@@ -6372,6 +6406,7 @@ impl Connection {
         ensures
             r == self.td_pending(),
     {
+        proof { reveal(parts::wf_parts); }
         self.crx_i.has_td() || self.crx_h.has_td() || self.crx_1.has_td() || self.ctx_i.has_td() || self.ctx_h.has_td()
             || self.dead.is_some()
     }
@@ -6435,6 +6470,7 @@ impl Connection {
             old(self).stream_backlog() ==> final(self).rx_measure() < old(self).rx_measure(),
             r@ <= c_dsome(),
     {
+        proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         let ghost o = *self;
         let ghost mut work: nat = 0;
         // No streams: nothing is delivered or reaped, so the cost is the 0 `work` starts at.
@@ -6504,6 +6540,7 @@ impl Connection {
             forall|k: PacketKind| #[trigger] final(self).live(k) == old(self).live(k),
             final(self).peer_tp_known_spec() == old(self).peer_tp_known_spec(),
     {
+        proof { reveal(parts::wf_parts); }
         proof {
             reveal(crate::crx::crx_ok);
         }
@@ -6546,6 +6583,7 @@ impl Connection {
             ).rx_measure(),
             r@ <= B_PUMP,
     {
+        proof { reveal(parts::wf_parts); }
         if self.ctx_i.has_td() {
             self.reap_ctx_i()
         } else if self.ctx_h.has_td() {
@@ -6574,6 +6612,7 @@ impl Connection {
             ).rx_measure(),
             r@ <= B_PUMP,
     {
+        proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         proof {
             assert(crate::avl::c_pop() * 127 + 2 <= B_PUMP);
         }
@@ -6606,6 +6645,7 @@ impl Connection {
             ).rx_measure(),
             r@ <= B_PUMP,
     {
+        proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         proof {
             assert(crate::avl::c_pop() * 127 + 2 <= B_PUMP);
         }
@@ -6668,6 +6708,7 @@ impl Connection {
             ).rx_measure(),
             r@ <= B_PUMP,
     {
+        proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         let ghost c0 = *self;
         proof {
             self.dead->0.lemma_measure();
@@ -6701,6 +6742,7 @@ impl Connection {
             ).rx_measure(),
             r@ <= B_PUMP,
     {
+        proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         proof {
             assert(C_DSTEP == c_dstep()) by (compute_only);
             assert(crate::avl::c_pop() * 127 + 2 + c_dstep() <= B_PUMP);
@@ -6740,6 +6782,7 @@ impl Connection {
             c1.wf(),
             c1.settled(),
     {
+        reveal(parts::wf_pieces); reveal(parts::wf_streams); reveal(parts::wf_parts);
         lemma_ctx_both(c0);
         lemma_ctx_both(c1);
         assert(c0.wf_pieces());
@@ -6802,6 +6845,7 @@ impl Connection {
         // The queue holds at most `MAX_QUEUE` bytes (`SendStream::write`'s requires); nothing proves a bound on the
         // bytes TLS writes per level yet, so a write past it is dropped, as one past `VARINT_MAX` is
         // (carryover cat-C15-crypto-write).
+        proof { reveal(parts::wf_pieces); reveal(parts::wf_parts); }
         if matches!(self.lc.phase(), Phase::Open) && data.len() <= MAX_QUEUE {
             match level {
                 PacketKind::Initial => if self.live_i && self.ctx_i.buffered() <= MAX_QUEUE - data.len() {
@@ -6878,6 +6922,7 @@ impl Connection {
             final(self).crypto_end_spec(PacketKind::Initial) == old(self).crypto_end_spec(PacketKind::Initial),
             drained_kept(*final(self), *old(self)),
     {
+        proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         if now > self.now {
             self.now = now;
         }
@@ -6934,6 +6979,7 @@ impl Connection {
                 0
             }),
     {
+        proof { reveal(parts::wf_parts); }
         if now > self.now {
             self.now = now;
         }
@@ -6990,6 +7036,7 @@ impl Connection {
             crypto_drained(*final(self), PacketKind::Initial) && crypto_drained(*final(self), PacketKind::Handshake),
             r@ <= 2 * (crate::avl::c_join2() * 127 + 1 + c_sfree()),
     {
+        proof { reveal(parts::wf_parts); }
         let ghost s0 = *self;
         let Ghost(c1) = self.discard(PacketKind::Initial);
         let ghost s1 = *self;
@@ -7062,6 +7109,7 @@ impl Connection {
             final(self).clocks_kept(*old(self)),
             final(self).crypto_same(*old(self)),
     {
+        proof { reveal(parts::wf_parts); }
         if !self.complete {
             return;
         }
@@ -7082,6 +7130,7 @@ impl Connection {
                 self.clocks_kept(*old(self)),
             decreases 4 - i,
         {
+            proof { reveal(parts::wf_parts); }
             let s = slice_subrange(rand.as_slice(), 24 * i, 24 * i + 24);
             if self.local_cids.issue(s, limit) {
                 self.cid_updates.push(CidUpdate::Add(slice_to_vec(slice_subrange(s, 0, 8))));
@@ -7129,6 +7178,7 @@ impl Connection {
             final(self).events_spec() == old(self).events_spec(),
             final(self).keeps_later(*old(self)),
     {
+        proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         let ghost o = *self;
         let r = match &mut self.streams {
             Some(s) => {
@@ -7187,6 +7237,7 @@ impl Connection {
             final(self).events_spec() == old(self).events_spec(),
             final(self).keeps_later(*old(self)),
     {
+        proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         let ghost o = *self;
         if let Some(s) = &mut self.streams {
             s.reset(id, code);
@@ -7211,6 +7262,7 @@ impl Connection {
             final(self).events_spec() == old(self).events_spec(),
             final(self).keeps_later(*old(self)),
     {
+        proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         let ghost o = *self;
         if let Some(s) = &mut self.streams {
             s.stop_sending(id, code);
@@ -7253,6 +7305,7 @@ impl Connection {
             final(self).crypto_kept(*old(self)),
             drained_kept(*final(self), *old(self)),
     {
+        proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         if now > self.now {
             self.now = now;
         }
@@ -7323,6 +7376,7 @@ impl Connection {
             ),
             final(self).keeps_later(*old(self)),
     {
+        proof { reveal(parts::wf_parts); }
         let ghost o = *self;
         let ghost n0 = out@.len() as int;
         let ghost updates = self.cid_updates@;
@@ -7519,6 +7573,7 @@ impl Connection {
         ensures
             self.header_bytes_spec(k) <= 40,
     {
+        reveal(parts::wf_dcids); reveal(parts::wf_parts);
         self.paths.lemma_wf();
         assert(path_ok(self.paths.path(self.paths.active_spec())));
     }
@@ -7532,6 +7587,7 @@ impl Connection {
             n == self.header_bytes_spec(k),
             n <= 40,
     {
+        proof { reveal(parts::wf_dcids); reveal(parts::wf_parts); }
         proof {
             self.paths.lemma_wf();
             assert(path_ok(self.paths.path(self.paths.active_spec())));
@@ -7567,6 +7623,7 @@ impl Connection {
                 None => self.room_spec(k, left as nat) is None,
             },
     {
+        proof { reveal(parts::wf_parts); }
         proof {
             self.sent(k).lemma_wf();
         }
@@ -7609,6 +7666,7 @@ impl Connection {
                     spec_frame_type(#[trigger] frames_view(r.0@)[i]),
                 ),
     {
+        proof { reveal(parts::wf_parts); }
         let mut fs: Vec<Frame> = Vec::new();
         proof {
             assert(frames_view(fs@) =~= Seq::<SpecFrame>::empty());
@@ -7697,6 +7755,7 @@ impl Connection {
             pend_kept_but(old(self).pend@, final(self).pend@, k),
             tracks(frames_view(old(fs)@), frames_view(final(fs)@), pend_of(old(self).pend@, k), pend_of(final(self).pend@, k)),
     {
+        proof { reveal(parts::wf_parts); }
         proof {
             self.ctx_i.lemma_wf();
             self.ctx_h.lemma_wf();
@@ -7858,6 +7917,7 @@ impl Connection {
                 + old(fs)@.len(),
             final(self).peer_cids == old(self).peer_cids,
     {
+        proof { reveal(parts::wf_parts); }
         let ghost s0 = *self;
         let ghost sf0 = frames_view(fs@);
         let ghost total = self.local_cids.pending_spec().len() + fs@.len();
@@ -7876,6 +7936,7 @@ impl Connection {
                 self.peer_cids == s0.peer_cids,
             decreases self.local_cids.pending_spec().len(),
         {
+            proof { reveal(parts::wf_parts); }
             let f = match self.local_cids.pending_frame() {
                 Some(f) => f,
                 None => break,
@@ -7918,6 +7979,7 @@ impl Connection {
             ).peer_cids.retire_pending_spec().len() + old(fs)@.len(),
             final(self).local_cids == old(self).local_cids,
     {
+        proof { reveal(parts::wf_dcids); reveal(parts::wf_parts); }
         let ghost s0 = *self;
         let ghost sf0 = frames_view(fs@);
         let ghost total = self.peer_cids.retire_pending_spec().len() + fs@.len();
@@ -7936,6 +7998,7 @@ impl Connection {
                 self.local_cids == s0.local_cids,
             decreases self.peer_cids.retire_pending_spec().len(),
         {
+            proof { reveal(parts::wf_dcids); reveal(parts::wf_parts); }
             let f = match self.peer_cids.pending_retire() {
                 Some(f) => f,
                 None => break,
@@ -7972,6 +8035,7 @@ impl Connection {
             pend_kept_but(old(self).pend@, final(self).pend@, PacketKind::OneRtt),
             tracks(frames_view(old(fs)@), frames_view(final(fs)@), old(self).pend@.o, final(self).pend@.o),
     {
+        proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         let ghost s0 = self.streams->0;
         let ghost out0 = fs@;
         match &mut self.streams {
@@ -8080,6 +8144,7 @@ impl Connection {
             r == ack_is_due(self.recv(k), spec_ms_to_us(self.local_tp.max_ack_delay), now),
             r ==> self.recv(k).ack_only_allowed(),
     {
+        proof { reveal(parts::wf_parts); }
         if !self.recv_ref(k).ack_only_allowed() {
             return false;
         }
@@ -8113,6 +8178,7 @@ impl Connection {
             out_packet_wf(p@, self.sent(k).largest_acked_spec()),
             out_packet_len(p@) <= room + self.header_bytes_spec(k) + p@.pn_len + AEAD_TAG_LEN + 3,
     {
+        proof { reveal(parts::wf_dcids); reveal(parts::wf_parts); }
         proof {
             self.paths.lemma_wf();
             assert(path_ok(self.paths.path(self.paths.active_spec())));
@@ -8208,6 +8274,7 @@ impl Connection {
             r matches Some((p, eliciting, _)) ==> pend_of(final(self).pend@, k) == frame_pieces(p@.frames)
                 && pend_kept_but(pend_empty(), final(self).pend@, k) && (!eliciting ==> final(self).settled()),
     {
+        proof { reveal(parts::wf_pieces); reveal(parts::wf_streams); reveal(parts::wf_parts); }
         proof {
             self.sent(k).lemma_wf();
         }
@@ -8287,6 +8354,7 @@ impl Connection {
         //# New packet numbers MUST be used for any new packets that are sent; as
         //# described in Section 17.2.5.3, reusing packet numbers could
         //# compromise packet protection.
+        proof { reveal(parts::wf_pieces); reveal(parts::wf_pn); reveal(parts::wf_parts); }
         let _ = match k {
             PacketKind::Initial => self.sent_i.take_pn(),
             PacketKind::Handshake => self.sent_h.take_pn(),
@@ -8308,6 +8376,7 @@ impl Connection {
             final(self).tx_fixed(*old(self)),
             final(self).pend == old(self).pend,
     {
+        proof { reveal(parts::wf_parts); }
         match k {
             PacketKind::Initial => self.recv_i.on_ack_sent(ack_only),
             PacketKind::Handshake => self.recv_h.on_ack_sent(ack_only),
@@ -8336,6 +8405,7 @@ impl Connection {
             final(self).tx_timers(*old(self), now),
             final(self).settled(),
     {
+        proof { reveal(parts::wf_pn); reveal(parts::wf_parts); }
         let size = packet_len(p);
         let rec = SentPacket {
             pn: p.pn,
@@ -8492,6 +8562,7 @@ impl Connection {
             !eliciting ==> final(self).sent(k).inflight_spec() == old(self).sent(k).inflight_spec(),
             final(self).tx_timers(*old(self), now),
     {
+        proof { reveal(parts::wf_parts); }
         let ghost s0 = *self;
         proof {
             lemma_not_inflight(s0.sent(k));
@@ -8686,6 +8757,7 @@ impl Connection {
             forall|t: u64| #[trigger] final(self).tx_timers(*old(self), t),
             final(self).expiries_kept(*old(self)),
     {
+        proof { reveal(parts::wf_pn); reveal(parts::wf_parts); }
         let ghost s0 = *self;
         let n = datagram_len(d);
         self.paths.on_sent(q, n as u64);
@@ -8778,6 +8850,7 @@ impl Connection {
             self.wf_log_paths(),
             self.wf_dcids(),
     {
+        reveal(parts::wf_amp); reveal(parts::wf_log_paths);
         let log = o.out_log@;
         let t = o.paths.amp_trace(q);
         assert(t.push(AmpEv::Sent(out_datagram_len(d))).drop_last() =~= t);
@@ -8937,6 +9010,7 @@ impl Connection {
         ensures
             self.built_ok(o, s.push(p)),
     {
+        reveal(parts::wf_parts);
         let k = p.kind;
         let s2 = s.push(p);
         assert(c.wf_parts());
@@ -9052,6 +9126,7 @@ impl Connection {
             forall|k: PacketKind|
                 #[trigger] pns_fresh(log_pns(self.out_log@, k), packets_pns(s, k), self.sent(k).next_pn_spec()),
     {
+        reveal(parts::wf_pn);
         assert(o.wf_pn());
         assert forall|k: PacketKind|
             #[trigger] pns_fresh(log_pns(self.out_log@, k), packets_pns(s, k), self.sent(k).next_pn_spec()) by {
@@ -9138,6 +9213,7 @@ impl Connection {
         ensures
             self.path_rules(o, d),
     {
+        reveal(parts::wf_dcids); reveal(parts::wf_parts);
         reveal(Connection::path_rules);
         o.paths.lemma_wf();
         assert(self.paths.has(d.path)) by {
@@ -9170,6 +9246,7 @@ impl Connection {
         ensures
             self.dcid_held(q, c),
     {
+        reveal(parts::wf_dcids);
     }
 
     /// Whether `paths.mtu_failed` holds for `q`.
@@ -9330,6 +9407,7 @@ impl Connection {
                     == old(self).sent(j).next_pn_spec()
             },
     {
+        proof { reveal(parts::wf_parts); }
         let ghost s = d@.packets;
         proof {
             assert(polled_placed(self.polled@, d@));
@@ -9545,6 +9623,7 @@ impl Connection {
             final(self).tx_timers(*old(self), now),
             r is None ==> final(self).acks_later(now),
     {
+        proof { reveal(parts::wf_parts); }
         let ghost s00 = *self;
         proof {
             self.lemma_tx_same(s00, now);
@@ -9642,6 +9721,7 @@ impl Connection {
                 n as nat,
             ),
     {
+        proof { reveal(parts::wf_parts); }
         proof {
             self.sent(k).lemma_wf();
         }
@@ -9907,6 +9987,7 @@ impl Connection {
                 && final(self).lc.deadline_spec() == old(self).lc.deadline_spec()),
             final(self).expiries_kept(*old(self)),
     {
+        proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         proof {
             self.paths.lemma_wf();
         }
@@ -10021,6 +10102,7 @@ impl Connection {
                 &&& self.paths.mtu_failed_spec(q) ==> padded
             },
     {
+        proof { reveal(parts::wf_parts); }
         let n = self.paths.len();
         let mut i: usize = 0;
         while i < n
@@ -10030,6 +10112,7 @@ impl Connection {
                 i <= n,
             decreases n - i,
         {
+            proof { reveal(parts::wf_parts); }
             let q = self.path_at(i);
             i += 1;
             let resp = self.paths.has_response(q);
@@ -10106,8 +10189,8 @@ impl Connection {
         // `kept`'s quantifier meets every path term of `wf`: it is opened only for the two `ids`
         // facts below, in `lemma_kept_steps` and in `lemma_path_timers`. The DCID and frame facts are the lemmas'.
         hide(kept);
-        hide(Connection::wf_dcids);
         hide(path_frames_ok);
+        proof { reveal(parts::wf_parts); }
         let ghost s0 = *self;
         let mut fs: Vec<Frame> = Vec::new();
         proof {
@@ -10214,6 +10297,7 @@ impl Connection {
             out_packet_wf(p@, self.sent(PacketKind::OneRtt).largest_acked_spec()),
             out_packet_len(p@) == 1 + p@.dcid.len() + pn_len + 9 * fs@.len() + AEAD_TAG_LEN,
     {
+        proof { reveal(parts::wf_parts); }
         proof {
             self.paths.lemma_wf();
             assert(path_ok(self.paths.path(q)));
@@ -10258,6 +10342,7 @@ impl Connection {
             forall|k: PacketKind|
                 #[trigger] pns_fresh(log_pns(self.out_log@, k), packets_pns(d.packets, k), self.sent(k).next_pn_spec()),
     {
+        reveal(parts::wf_pn);
         let s = d.packets;
         assert(o.wf_pn());
         assert forall|k: PacketKind|
@@ -10448,6 +10533,7 @@ impl Connection {
             o.paths.path(q).owed ==> final(self).paths.path(q).challenge is Some
                 && final(self).paths.path(q).challenge.unwrap().2 == (out_datagram_len(d@) == 1200),
     {
+        proof { reveal(parts::wf_parts); }
         let ghost s0 = *self;
         let fs = self.take_path_frames(q, expand, now);
         let ghost sf = frames_view(fs@);
@@ -10567,6 +10653,7 @@ impl Connection {
             },
             final(self).tx_timers(*old(self), now),
     {
+        proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         let ghost s0 = *self;
         proof {
             self.lemma_tx_same(s0, now);
@@ -10653,6 +10740,7 @@ impl Connection {
             final(self).crypto_kept(*old(self)),
             drained_kept(*final(self), *old(self)),
     {
+        proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         let ghost o = *old(self);
         let ghost n0 = now;
         proof {
@@ -10826,6 +10914,7 @@ impl Connection {
             final(self).out_log() == old(self).out_log(),
             final(self).sent(k).next_pn_spec() == next,
     {
+        proof { reveal(parts::wf_pieces); reveal(parts::wf_pn); reveal(parts::wf_parts); }
         match k {
             PacketKind::Initial => self.sent_i = SentPackets::new_at(next),
             PacketKind::Handshake => self.sent_h = SentPackets::new_at(next),
@@ -11504,6 +11593,7 @@ impl Connection {
         ensures
             r == self.ack_term(k),
     {
+        proof { reveal(parts::wf_parts); }
         if !self.is_live(k) {
             return None;
         }
@@ -11541,6 +11631,7 @@ impl Connection {
         ensures
             r == self.pto_term(k),
     {
+        proof { reveal(parts::wf_parts); }
         if !self.is_live(k) {
             return None;
         }
@@ -11559,6 +11650,7 @@ impl Connection {
             self.timers_cover(r),
             forall|now: u64| #[trigger] self.timers_later(now) && self.acks_later(now) ==> later(r, now),
     {
+        proof { reveal(parts::wf_parts); }
         let m0 = self.idle_deadline();
         let m1 = earlier(m0, self.ack_deadline_of(PacketKind::Initial));
         let m2 = earlier(m1, self.ack_deadline_of(PacketKind::Handshake));
@@ -11643,6 +11735,7 @@ impl Connection {
             self.timers_cover(r),
             forall|now: u64| #[trigger] self.timers_later(now) && self.acks_later(now) ==> later(r, now),
     {
+        proof { reveal(parts::wf_parts); }
         let pd = self.paths.deadline(self.pto());
         let r = earlier(self.lc.deadline(), pd);
         proof {
@@ -11687,6 +11780,7 @@ impl Connection {
             old(self).recovery.pto_count_spec() <= final(self).recovery.pto_count_spec(),
             final(self).now == old(self).now,
     {
+        proof { reveal(parts::wf_pn); reveal(parts::wf_parts); }
         let mut lost: Vec<SentPacket> = Vec::new();
         match k {
             PacketKind::Initial => self.sent_i.drain_inflight(&mut lost),
@@ -11723,6 +11817,7 @@ impl Connection {
                 pend_kept_but(s0.pend@, self.pend@, k),
             decreases lost@.len() - i,
         {
+            proof { reveal(parts::wf_pn); reveal(parts::wf_parts); }
             let frames = lost[i].frames.as_slice();
             let ghost fv = frames_view(frames@);
             let ghost rest = msum(base, rec_pieces(lost@.subrange(i as int + 1, lost@.len() as int)));
@@ -11745,6 +11840,7 @@ impl Connection {
                     pend_kept_but(s0.pend@, self.pend@, k),
                 decreases frames@.len() - j,
             {
+                proof { reveal(parts::wf_pn); reveal(parts::wf_parts); }
                 proof {
                     lemma_pend_step(fv, j as int, rest);
                     assert(fv[j as int] == frames@[j as int]@);
@@ -11860,6 +11956,7 @@ impl Connection {
                     pto0,
                 ),
     {
+        proof { reveal(parts::wf_parts); }
         let ghost s = *self;
         let a = self.paths.active();
         let mut active_failed = false;
@@ -11884,6 +11981,7 @@ impl Connection {
                     ),
             decreases self.paths.timed_count(),
         {
+            proof { reveal(parts::wf_parts); }
             let ghost s1 = *self;
             proof {
                 s1.paths.lemma_wf();
@@ -11971,6 +12069,7 @@ impl Connection {
     {
         // `fresh_dcid`'s `peer_used_kept` is never read here; unopened, its quantifier stays out.
         hide(Connection::peer_used_kept);
+        proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         proof {
             self.paths.lemma_wf();
         }
@@ -12030,6 +12129,7 @@ impl Connection {
             old(self).lc.phase_spec() is Open && old(self).idle_term() is Some && t >= old(self).idle_term()->0 ==> !(final(self).lc.phase_spec() is Open),
     {
         // Step 1: the closing and draining deadlines.
+        proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         self.lc.on_timeout(t);
         if !matches!(self.lc.phase(), Phase::Open) {
             let ghost cs = *self;
@@ -12080,6 +12180,7 @@ impl Connection {
                     pto0,
                 ),
     {
+        proof { reveal(parts::wf_parts); }
         let active_failed = self.expire_paths(t, pto0);
         let ghost s4 = *self;
         proof {
@@ -12230,6 +12331,7 @@ impl Connection {
             // No byte at or past the end was received: `r` is the end of the data received.
             forall|p: nat| #[trigger] self.crypto_received(k, p) ==> p < r,
     {
+        proof { reveal(parts::wf_parts); }
         proof {
             reveal(crate::crx::crx_ok);
             match k {
@@ -12277,6 +12379,7 @@ impl Connection {
             r == self.client_scid_spec().len(),
             r <= MAX_CID_LEN,
     {
+        proof { reveal(parts::wf_parts); }
         self.ids.client_scid().len()
     }
 
@@ -12288,6 +12391,7 @@ impl Connection {
             server_tp_wf(r@),
             local_tp_ok(r@),
     {
+        proof { reveal(parts::wf_parts); }
         &self.local_tp
     }
 
@@ -12298,6 +12402,7 @@ impl Connection {
         ensures
             self.wf() && self.live(PacketKind::OneRtt) && self.phase_spec() is Open ==> r is Some,
     {
+        proof { reveal(parts::wf_parts); }
         match &self.streams {
             Some(s) => Some(s.local_uni_limit()),
             None => None,
@@ -12335,6 +12440,7 @@ impl Connection {
         requires
             self.wf(),
     {
+        proof { reveal(parts::wf_parts); }
         self.lc.close_info()
     }
 
@@ -12343,6 +12449,7 @@ impl Connection {
         requires
             self.wf(),
     {
+        proof { reveal(parts::wf_parts); }
         match self.paths.index(q) {
             Some(_) => Some(self.paths.state(q)),
             None => None,
@@ -12354,6 +12461,7 @@ impl Connection {
         requires
             self.wf(),
     {
+        proof { reveal(parts::wf_parts); }
         match self.paths.index(q) {
             Some(_) => match self.paths.dcid(q) {
                 Some(d) => Some(slice_to_vec(d)),
@@ -12368,6 +12476,7 @@ impl Connection {
         requires
             self.wf(),
     {
+        proof { reveal(parts::wf_parts); }
         match self.paths.index(q) {
             Some(_) => self.paths.has_response(q),
             None => false,
@@ -12379,6 +12488,7 @@ impl Connection {
         requires
             self.wf(),
     {
+        proof { reveal(parts::wf_parts); }
         match self.paths.index(q) {
             Some(_) => self.paths.challenge_owed(q),
             None => false,
@@ -12903,6 +13013,7 @@ proof fn lemma_transmit_pn_max(o: Connection, c: Connection, d: SpecOutDatagram)
     ensures
         forall|i: int| 0 <= i < d.packets.len() ==> (#[trigger] d.packets[i]).pn < PN_MAX,
 {
+    reveal(parts::wf_parts);
     assert forall|i: int| 0 <= i < d.packets.len() implies (#[trigger] d.packets[i]).pn < PN_MAX by {
         let k = d.packets[i].kind;
         lemma_pns_member(d.packets, i);
@@ -13887,6 +13998,7 @@ impl Connection {
         ensures
             r == self.crypto_send_td_spec(k),
     {
+        proof { reveal(parts::wf_parts); }
         match k {
             PacketKind::Initial => self.ctx_i.td_len(),
             PacketKind::Handshake => self.ctx_h.td_len(),
@@ -13902,6 +14014,7 @@ impl Connection {
         ensures
             r == self.crypto_send_ranges_spec(k),
     {
+        proof { reveal(parts::wf_parts); }
         proof {
             self.ctx_i.lemma_weight_max();
             self.ctx_h.lemma_weight_max();

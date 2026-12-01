@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/conn/mod.rs b/crates/quic/src/conn/mod.rs
-index 5d025ed..8f80741 100644
+index aa40c2f..ceb8641 100644
 --- a/crates/quic/src/conn/mod.rs
 +++ b/crates/quic/src/conn/mod.rs
-@@ -6945,8 +6945,7 @@ impl Connection {
+@@ -6991,8 +6991,7 @@ impl Connection {
              return Ghost(0);
          }
          // ALPN first: §8.1's close is owed whatever else is wrong.
