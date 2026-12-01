@@ -1,6 +1,6 @@
 # CT manifest for crates/crypto (TRUSTED; grammar in crates/ctmir/src/policy.rs).
 # Paths are ct_keys: the resolved instance name with every `::<..>` generic-argument list removed.
-# Labels come from #[cfg_attr(ct_check, ct::secret(..), ct::public(..))] on the fn itself. Only
+# Labels come from #[ct::secret(..)] #[ct::public(..)] on the fn itself. Only
 # secret(..) is enforced; public(..) is a declaration, not a checked guarantee (sound for CT).
 
 # CT roots (spec §Labels and declassification).
@@ -21,3 +21,7 @@ root crypto::rsa::rsa_pss_sign_inner
 # std/vstd calls are ctmir::sem's std model; the one policy call is the declassify shim
 # (crates/crypto/src/ct.rs).
 declassify crypto::ct::declassify
+
+# Task 16 (FD-6, F7): vstd::prelude::Ghost::assume_new_fallback has no std row; its body (verus_builtin, encoded
+# cross-crate since #[inline(always)]) is translated like any fn, one instance per T (lower_term::bind).
+translate-crate verus_builtin

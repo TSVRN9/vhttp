@@ -152,6 +152,27 @@ expect_pass "hang: a wall-clock wait is not CPU time" hg 1 sleep 2
 hgrc() { rc=0; hg "$@" > /dev/null 2>&1 || rc=$?; echo "rc=$rc"; }
 spin=$(hgrc 1 sh -c 'while :; do :; done')
 case $spin in rc=137 | rc=152) echo "gate-demos: hang: a spinning command is stopped by its CPU limit ($spin)"; n=$((n + 1)) ;; *) die "hang: a spinning command: want rc=137 (SIGKILL) or rc=152 (SIGXCPU), got $spin" ;; esac
+# ct-lib.sh's shipped build names the dumper `ct-driver` through PATH: an impostor earlier on PATH is passed over for the
+# given driver dir, and a driver dir without one fails before cargo runs (a stub cargo here, which prints its args).
+mkdir -p "$tmp/shp/drv" "$tmp/shp/imp" "$tmp/shp/none" "$tmp/shp/bin"
+printf '#!/bin/sh\n' > "$tmp/shp/drv/ct-driver"; printf '#!/bin/sh\n' > "$tmp/shp/imp/ct-driver"
+printf '#!/bin/sh\necho "cargo $*"\n' > "$tmp/shp/bin/cargo"
+chmod +x "$tmp/shp/drv/ct-driver" "$tmp/shp/imp/ct-driver" "$tmp/shp/bin/cargo"
+shp() { PATH="$tmp/shp/imp:$tmp/shp/bin:$PATH" sh -c 'set -eu; root=$2; fail() { echo "ct-check: $*" >&2; exit 1; }; . "$1"; shipped "$3" o c "" build' sh "$root/scripts/ct-lib.sh" "$root" "$@"; }
+expect_pass "shipped: the given driver dir's ct-driver" shp "$tmp/shp/drv"
+out=$(shp "$tmp/shp/drv" 2>&1)
+case $out in *"shipped: ct-driver is $tmp/shp/drv/ct-driver"*) echo "gate-demos: shipped: logs the resolved driver"; n=$((n + 1)) ;; *) die "shipped: no resolved-driver line: $out" ;; esac
+expect_fail "shipped: a driver dir with no ct-driver (an impostor on PATH)" "ct-driver resolves to $tmp/shp/imp/ct-driver" shp "$tmp/shp/none"
+# ct-lib.sh's shipped_check: the shipped config's package entries are the translate-crate set, each the profile's flags plus
+# -Zalways-encode-mir, verus_builtin's the profile's cfg and -Zinline-mir=no; a drifted copy or a set mismatch fails.
+sck() { root=$root sh -c 'set -eu; fail() { echo "ct-check: $*" >&2; exit 1; }; . "$1"; shift; shipped_check "$@"' sh "$root/scripts/ct-lib.sh" "$@"; }
+expect_pass "shipped_check: the tracked config and manifest" sck "$root/.cargo/shipped.toml" "$root/tools/ct-driver/manifest-parsers.txt"
+printf 'translate-crate h3\n' | cat "$root/tools/ct-driver/manifest-parsers.txt" - > "$tmp/sck-man.txt"
+expect_fail "shipped_check: a translate-crate crate with no package entry" "translate-crate crates" sck "$root/.cargo/shipped.toml" "$tmp/sck-man.txt"
+awk '/^\[profile.release.package.wire\]/ { w = 1 } w && /-Aunused/ { sub(/"-Aunused", /, ""); w = 0 } { print }' "$root/.cargo/shipped.toml" > "$tmp/sck-drift.toml"
+expect_fail "shipped_check: a package copy that dropped a profile flag" "package.wire] rustflags are not the profile's" sck "$tmp/sck-drift.toml" "$root/tools/ct-driver/manifest-parsers.txt"
+sed 's/^rustflags = \["--cfg", "verus_keep_ghost", "-Zinline-mir=no"\]$/rustflags = ["--cfg", "verus_keep_ghost"]/' "$root/.cargo/shipped.toml" > "$tmp/sck-vb.toml"
+expect_fail "shipped_check: verus_builtin without -Zinline-mir=no" "package.verus_builtin] rustflags" sck "$tmp/sck-vb.toml" "$root/tools/ct-driver/manifest-parsers.txt"
 bg() { sh -c 'set -eu; fail() { echo "ct-check: $*" >&2; exit 1; }; . "$1"; shift; budget "$@"' sh "$root/scripts/ct-lib.sh" "$@"; }
 printf 'wire\t60\nh3\t7400\n' > "$tmp/bud.txt"
 printf '# a comment\nwire pass a steps=40\nwire pass b panic\nwire pass c steps=20\nh3 pass d steps=1\n' > "$tmp/exp.txt"
@@ -241,6 +262,14 @@ addfn 'pub fn fresh_err(n: u64) -> (r: Result<(), u64>)
 expect_fail "acceptance: new unannotated fn" "new error-returning fn without an allowed_ ensures clause" acc
 echo "demo::fresh_err" >> "$tmp/acceptance/baseline.txt"
 expect_fail "acceptance: line appended to the baseline" "baseline line not in the merge-base baseline" acc
+# Scope (Task 16 ruling): an unannotated error fn in an analyser crate (ctmir) is out of scope; the same fn in any
+# other crate is a protocol crate's and still fails.
+afresh
+mkdir -p "$tmp/acceptance/crates/ctmir/src"
+printf 'use vstd::prelude::*;\n\nverus! {\n\npub fn an_err(n: u64) -> (r: Result<(), u64>)\n{\n    if n == 0 { Ok(()) } else { Err(1) }\n}\n\n} // verus!\n' > "$tmp/acceptance/crates/ctmir/src/lib.rs"
+expect_pass "acceptance: an analyser crate (ctmir) is out of scope" acc
+mv "$tmp/acceptance/crates/ctmir" "$tmp/acceptance/crates/quicx"
+expect_fail "acceptance: the same fn in a protocol crate" "new error-returning fn without an allowed_ ensures clause" acc
 afresh
 echo "demo::gone" >> "$tmp/acceptance/baseline.txt"
 expect_fail "acceptance: stale baseline line" "stale baseline line, no such fn: demo::gone" acc
@@ -1772,7 +1801,8 @@ expect_fail "test-floor: not a git checkout" "not a git checkout" tfloor tf3
 ifake=$tmp/ifake; mkdir -p "$ifake/bin" "$ifake/repo/crates/server/tests"
 git -C "$ifake/repo" init -q -b main; : > "$ifake/repo/crates/server/tests/interop.rs"
 printf '#!/bin/sh\necho "curl 9 HTTP3"\n' > "$ifake/bin/curl"
-printf '#!/bin/sh\nfor a; do last=$a; done\ncase $FAKE in ok) echo "test $last ... ok";; fail) echo "test $last ... FAILED"; exit 101;; none) echo "running 0 tests";; esac\n' > "$ifake/bin/cargo"
+# the fake cargo "builds" the driver: an executable ct-driver under the --target-dir it is given
+printf '#!/bin/sh\nfor a; do [ "${prev-}" != --target-dir ] || td=$a; prev=$a; last=$a; done\ncase " $* " in *" --manifest-path "*ct-driver*) mkdir -p "$td/release"; printf "#!/bin/sh\\n" > "$td/release/ct-driver"; chmod +x "$td/release/ct-driver"; exit 0;; esac\ncase $FAKE in ok) echo "test $last ... ok";; fail) echo "test $last ... FAILED"; exit 101;; none) echo "running 0 tests";; esac\n' > "$ifake/bin/cargo"
 chmod +x "$ifake/bin/curl" "$ifake/bin/cargo"
 iop() { env -u QUICHE_CLIENT PATH="$ifake/bin:$PATH" FAKE=$1 "$root/scripts/interop.sh" "$ifake/repo"; }
 expect_pass "interop: a present curl whose tests pass" iop ok

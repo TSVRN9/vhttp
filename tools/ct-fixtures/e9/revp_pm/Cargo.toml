@@ -1,0 +1,11 @@
+[package]
+name = "revp_pm"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+vstd = "=0.0.0-2026-10-04-0306"
+e9pm = { path = "../../e9ext/e9pm" }
+
+[lints.rust]
+unexpected_cfgs = { level = "allow" }

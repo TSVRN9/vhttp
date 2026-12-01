@@ -191,7 +191,7 @@ proof fn lemma_addmul_top(tl: int, tt: int, ab: int, rl: int, c: int, vn: int, v
 }
 
 // t += a * b, over nl + 2 limbs.
-#[cfg_attr(ct_check, ct::secret(t, a, b), ct::public(nl))]
+#[ct::secret(t, a, b)] #[ct::public(nl)]
 fn addmul(t: &mut [u64; 66], a: u64, b: &[u64; 64], nl: usize)
     requires
         1 <= nl <= 64,
@@ -252,7 +252,7 @@ fn addmul(t: &mut [u64; 66], a: u64, b: &[u64; 64], nl: usize)
 }
 
 // t := t / 2^64, for t[0] == 0.
-#[cfg_attr(ct_check, ct::secret(t), ct::public(nl))]
+#[ct::secret(t)] #[ct::public(nl)]
 fn shift_down(t: &mut [u64; 66], nl: usize)
     requires
         1 <= nl <= 64,
@@ -358,7 +358,7 @@ proof fn lemma_row_end(tf: int, t0: int, a: int, q: int, bb: int, mm: int)
 }
 
 // One CIOS row: r * 2^64 == t + ai * B + q * M, with r < 2M.
-#[cfg_attr(ct_check, ct::secret(t, ai, b, m, mp), ct::public(nl))]
+#[ct::secret(t, ai, b, m, mp)] #[ct::public(nl)]
 fn mont_row(t: &mut [u64; 66], ai: u64, b: &[u64; 64], m: &[u64; 64], mp: u64, nl: usize) -> (q: Ghost<int>)
     requires
         1 <= nl <= 64,
@@ -460,7 +460,7 @@ proof fn lemma_sub_step(dl: int, e: int, tl: int, ml: int, v: int, x: int, e2: i
 }
 
 // d - e * R == t - m on nl limbs.
-#[cfg_attr(ct_check, ct::secret(t, m), ct::public(nl))]
+#[ct::secret(t, m)] #[ct::public(nl)]
 fn sub_n(t: &[u64; 66], m: &[u64; 64], nl: usize) -> (r: ([u64; 64], u64))
     requires
         1 <= nl <= 64,
@@ -557,7 +557,7 @@ proof fn lemma_cond_final(tt: int, tl: int, tn: int, tn1: int, mm: int, dl: int,
 // All ones for 1, zero for 0.
 // Not inlined: seen as sext(i1) in a limb loop, the mask becomes a loop-unswitched branch on the secret bit in release builds, which the MIR checker cannot see.
 #[inline(never)]
-#[cfg_attr(ct_check, ct::secret(b))]
+#[ct::secret(b)]
 pub(crate) fn ct_mask(b: u64) -> (r: u64)
     ensures
         r == 0u64.wrapping_sub(b),
@@ -566,7 +566,7 @@ pub(crate) fn ct_mask(b: u64) -> (r: u64)
 }
 
 // t - m if t >= m, else t, over the nl + 2 limb value t < 2m.
-#[cfg_attr(ct_check, ct::secret(t, m), ct::public(nl))]
+#[ct::secret(t, m)] #[ct::public(nl)]
 fn cond_sub(t: &[u64; 66], m: &[u64; 64], nl: usize) -> (r: [u64; 64])
     requires
         1 <= nl <= 64,
@@ -615,7 +615,7 @@ fn cond_sub(t: &[u64; 66], m: &[u64; 64], nl: usize) -> (r: [u64; 64])
 }
 
 // Montgomery product: r < m and r * R == a * b (mod m), R = wp(nl).
-#[cfg_attr(ct_check, ct::secret(a, b, m, mp), ct::public(nl))]
+#[ct::secret(a, b, m, mp)] #[ct::public(nl)]
 pub(crate) fn mont_mul_n(a: &[u64; 64], b: &[u64; 64], m: &[u64; 64], mp: u64, nl: usize) -> (r: [u64; 64])
     requires
         1 <= nl <= 64,
@@ -686,7 +686,7 @@ pub(crate) proof fn lemma_limbs_zero(s: Seq<u64>, n: nat)
 }
 
 // masked select over nl limbs.
-#[cfg_attr(ct_check, ct::secret(b, x, y), ct::public(nl))]
+#[ct::secret(b, x, y)] #[ct::public(nl)]
 pub(crate) fn select_n(b: u64, x: &[u64; 64], y: &[u64; 64], nl: usize) -> (r: [u64; 64])
     requires b <= 1, nl <= 64,
     ensures limbs(r@, nl as nat) == limbs((if b == 1 { *x } else { *y })@, nl as nat),
@@ -748,7 +748,7 @@ proof fn lemma_newton_lift(n: int, r: int, z: int, w: int, k2: int)
     lemma_mul_mod_noop_right(n, z, k2);
 }
 
-#[cfg_attr(ct_check, ct::secret(n, y))]
+#[ct::secret(n, y)]
 fn newton_step(n: u64, y: u64) -> (r: u64)
     ensures (r as int) % 0x1_0000_0000_0000_0000 == (y as int * (2 - n as int * y as int)) % 0x1_0000_0000_0000_0000,
 {
@@ -825,7 +825,7 @@ proof fn lemma_neg_inv(n: int, y: int, mp: int, w: int)
 }
 
 // m[0] * mp == -1 mod 2^64 for odd m0.
-#[cfg_attr(ct_check, ct::secret(m0))]
+#[ct::secret(m0)]
 pub(crate) fn neg_inv64(m0: u64) -> (mp: u64)
     requires m0 % 2 == 1,
     ensures (m0 as int * mp as int + 1) % 0x1_0000_0000_0000_0000 == 0,
@@ -899,7 +899,7 @@ proof fn lemma_os2ip_zeros(n: nat)
     }
 }
 
-#[cfg_attr(ct_check, ct::secret(b), ct::public(len))]
+#[ct::secret(b)] #[ct::public(len)]
 pub(crate) fn pad_be(b: &[u8], len: usize) -> (r: Vec<u8>)
     requires
         os2ip(b@) < pow(256, len as nat),
@@ -941,7 +941,7 @@ pub(crate) fn pad_be(b: &[u8], len: usize) -> (r: Vec<u8>)
 
 // Limbs of the big-endian 8 * nl octets.
 #[verifier::spinoff_prover]
-#[cfg_attr(ct_check, ct::secret(b), ct::public(nl))]
+#[ct::secret(b)] #[ct::public(nl)]
 pub(crate) fn limbs_from_be_n(b: &[u8], nl: usize) -> (r: [u64; 64])
     requires
         nl <= 64,
@@ -1026,7 +1026,7 @@ proof fn lemma_limbs_be_step(l: Seq<u64>, nl: nat, j: nat, before: Seq<u8>, out:
 
 // big-endian octets of limbs, low k octets.
 #[verifier::spinoff_prover]
-#[cfg_attr(ct_check, ct::secret(l), ct::public(nl, k))]
+#[ct::secret(l)] #[ct::public(nl, k)]
 pub(crate) fn limbs_to_be_n(l: &[u64; 64], nl: usize, k: usize) -> (r: Vec<u8>)
     requires
         1 <= nl <= 64,
@@ -1110,7 +1110,7 @@ proof fn lemma_cond_is_mod(rv: int, t: int, m: int)
 }
 
 #[verifier::spinoff_prover]
-#[cfg_attr(ct_check, ct::secret(m), ct::public(nl, count))]
+#[ct::secret(m)] #[ct::public(nl, count)]
 pub(crate) fn pow2_mod(m: &[u64; 64], nl: usize, count: usize) -> (r: [u64; 64])
     requires
         1 <= nl <= 64,

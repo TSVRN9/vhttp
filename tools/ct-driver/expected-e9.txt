@@ -1,0 +1,422 @@
+e9 <std::iter::FilterMap<std::slice::Iter<'_, server::Conn<'_>>, {closure@crates/server/src/lib.rs:240:38: 240:41}> as std::iter::Iterator>::fold::<u64, {closure@std::iter::Iterator::min_by::fold<u64, for<'a, 'b> fn(&'a u64, &'b u64) -> std::cmp::Ordering {<u64 as std::cmp::Ord>::cmp}>::{closure#0}}> Unmarked
+e9 <std::iter::FilterMap<std::slice::Iter<'_, server::Conn<'_>>, {closure@crates/server/src/lib.rs:240:38: 240:41}> as std::iter::Iterator>::min Unmarked
+e9 <std::iter::FilterMap<std::slice::Iter<'_, server::Conn<'_>>, {closure@crates/server/src/lib.rs:240:38: 240:41}> as std::iter::Iterator>::min_by::<for<'a, 'b> fn(&'a u64, &'b u64) -> std::cmp::Ordering {<u64 as std::cmp::Ord>::cmp}> Unmarked
+e9 <std::iter::FilterMap<std::slice::Iter<'_, server::Conn<'_>>, {closure@crates/server/src/lib.rs:240:38: 240:41}> as std::iter::Iterator>::next Unmarked
+e9 <std::iter::FilterMap<std::slice::Iter<'_, server::Conn<'_>>, {closure@crates/server/src/lib.rs:240:38: 240:41}> as std::iter::Iterator>::reduce::<{closure@std::iter::Iterator::min_by::fold<u64, for<'a, 'b> fn(&'a u64, &'b u64) -> std::cmp::Ordering {<u64 as std::cmp::Ord>::cmp}>::{closure#0}}> Unmarked
+e9 <std::iter::Map<std::str::Split<'_, char>, {closure@crates/server/src/main.rs:20:26: 20:29}> as std::iter::Iterator>::collect::<std::vec::Vec<u16>> Unmarked
+e9 <std::iter::Map<std::str::Split<'_, char>, {closure@crates/server/src/main.rs:20:26: 20:29}> as std::iter::Iterator>::next Unmarked
+e9 <std::iter::Rev<std::slice::Iter<'_, u8>> as std::iter::Iterator>::try_fold::<usize, {closure@<std::iter::TakeWhile<I, P> as std::iter::Iterator>::try_fold::check<'_, &u8, usize, std::ops::try_trait::NeverShortCircuit<usize>, {closure@crates/server/src/lib.rs:437:45: 437:48}, {closure@std::ops::try_trait::NeverShortCircuit<usize>::wrap_mut_2<usize, &u8, {closure@<std::iter::TakeWhile<std::iter::Rev<std::slice::Iter<'_, u8>>, {closure@crates/server/src/lib.rs:437:45: 437:48}> as std::iter::Iterator>::count::{closure#0}}>::{closure#0}}>::{closure#0}}, std::ops::ControlFlow<std::ops::try_trait::NeverShortCircuit<usize>, usize>> Unmarked
+e9 <std::iter::TakeWhile<I, P> as std::iter::Iterator>::try_fold::check::<'_, &u8, usize, std::ops::try_trait::NeverShortCircuit<usize>, {closure@crates/server/src/lib.rs:437:45: 437:48}, {closure@std::ops::try_trait::NeverShortCircuit<usize>::wrap_mut_2<usize, &u8, {closure@<std::iter::TakeWhile<std::iter::Rev<std::slice::Iter<'_, u8>>, {closure@crates/server/src/lib.rs:437:45: 437:48}> as std::iter::Iterator>::count::{closure#0}}>::{closure#0}}>::{closure#0} Unmarked
+e9 <std::iter::TakeWhile<std::iter::Rev<std::slice::Iter<'_, u8>>, {closure@crates/server/src/lib.rs:437:45: 437:48}> as std::iter::Iterator>::count Unmarked
+e9 <std::iter::TakeWhile<std::iter::Rev<std::slice::Iter<'_, u8>>, {closure@crates/server/src/lib.rs:437:45: 437:48}> as std::iter::Iterator>::fold::<usize, {closure@<std::iter::TakeWhile<std::iter::Rev<std::slice::Iter<'_, u8>>, {closure@crates/server/src/lib.rs:437:45: 437:48}> as std::iter::Iterator>::count::{closure#0}}> Unmarked
+e9 <std::iter::TakeWhile<std::iter::Rev<std::slice::Iter<'_, u8>>, {closure@crates/server/src/lib.rs:437:45: 437:48}> as std::iter::Iterator>::try_fold::<usize, {closure@std::ops::try_trait::NeverShortCircuit<usize>::wrap_mut_2<usize, &u8, {closure@<std::iter::TakeWhile<std::iter::Rev<std::slice::Iter<'_, u8>>, {closure@crates/server/src/lib.rs:437:45: 437:48}> as std::iter::Iterator>::count::{closure#0}}>::{closure#0}}, std::ops::try_trait::NeverShortCircuit<usize>> Unmarked
+e9 <std::slice::Iter<'_, server::Conn<'_>> as std::iter::Iterator>::any::<{closure@crates/server/src/lib.rs:320:31: 320:34}> Unmarked
+e9 <std::slice::Iter<'_, server::Conn<'_>> as std::iter::Iterator>::find_map::<u64, &mut {closure@crates/server/src/lib.rs:240:38: 240:41}> Unmarked
+e9 <std::slice::Iter<'_, server::Conn<'_>> as std::iter::Iterator>::fold::<u64, {closure@std::iter::adapters::filter_map::filter_map_fold<&server::Conn<'_>, u64, u64, {closure@crates/server/src/lib.rs:240:38: 240:41}, {closure@std::iter::Iterator::min_by::fold<u64, for<'a, 'b> fn(&'a u64, &'b u64) -> std::cmp::Ordering {<u64 as std::cmp::Ord>::cmp}>::{closure#0}}>::{closure#0}}> Unmarked
+e9 <std::slice::Iter<'_, server::Conn<'_>> as std::iter::Iterator>::position::<{closure@crates/server/src/lib.rs:342:36: 342:39}> Unmarked
+e9 <std::slice::Iter<'_, std::net::SocketAddr> as std::iter::Iterator>::position::<{closure@crates/server/src/lib.rs:260:66: 260:69}> Unmarked
+e9 <std::slice::Iter<'_, u8> as std::iter::DoubleEndedIterator>::try_rfold::<usize, {closure@<std::iter::TakeWhile<I, P> as std::iter::Iterator>::try_fold::check<'_, &u8, usize, std::ops::try_trait::NeverShortCircuit<usize>, {closure@crates/server/src/lib.rs:437:45: 437:48}, {closure@std::ops::try_trait::NeverShortCircuit<usize>::wrap_mut_2<usize, &u8, {closure@<std::iter::TakeWhile<std::iter::Rev<std::slice::Iter<'_, u8>>, {closure@crates/server/src/lib.rs:437:45: 437:48}> as std::iter::Iterator>::count::{closure#0}}>::{closure#0}}>::{closure#0}}, std::ops::ControlFlow<std::ops::try_trait::NeverShortCircuit<usize>, usize>> Unmarked
+e9 <std::slice::Iter<'_, u8> as std::iter::Iterator>::fold::<usize, {closure@crates/server/src/lib.rs:497:46: 497:52}> Unmarked
+e9 <std::slice::Windows<'_, u8> as std::iter::Iterator>::any::<{closure@crates/server/src/lib.rs:591:43: 591:46}> Unmarked
+e9 <std::slice::Windows<'_, u8> as std::iter::Iterator>::try_fold::<(), {closure@std::iter::Iterator::any::check<&[u8], {closure@crates/server/src/lib.rs:591:43: 591:46}>::{closure#0}}, std::ops::ControlFlow<()>> Unmarked
+e9 <std::vec::Vec<u16> as std::iter::FromIterator<u16>>::from_iter::<std::iter::Map<std::str::Split<'_, char>, {closure@crates/server/src/main.rs:20:26: 20:29}>> Unmarked
+e9 <std::vec::Vec<u16> as std::vec::spec_extend::SpecExtend<u16, std::iter::Map<std::str::Split<'_, char>, {closure@crates/server/src/main.rs:20:26: 20:29}>>>::spec_extend Unmarked
+e9 <std::vec::Vec<u16> as std::vec::spec_from_iter::SpecFromIter<u16, std::iter::Map<std::str::Split<'_, char>, {closure@crates/server/src/main.rs:20:26: 20:29}>>>::from_iter Unmarked
+e9 <std::vec::Vec<u16> as std::vec::spec_from_iter_nested::SpecFromIterNested<u16, std::iter::Map<std::str::Split<'_, char>, {closure@crates/server/src/main.rs:20:26: 20:29}>>>::from_iter Unmarked
+e9 <{closure@crates/server/src/lib.rs:464:15: 464:17} as std::ops::FnOnce<()>>::call_once Unmarked
+e9 <{closure@crates/server/src/lib.rs:518:15: 518:17} as std::ops::FnOnce<()>>::call_once Unmarked
+e9 h3::codes::is_h2_reserved_frame GhostAttr
+e9 h3::codes::is_h2_reserved_setting GhostAttr
+e9 h3::conn::H3Conn::on_stream_data GhostAttr
+e9 h3::conn::H3Conn::request_data GhostAttr
+e9 h3::conn::H3Conn::request_data_new GhostAttr
+e9 h3::conn::H3Conn::request_feed GhostAttr
+e9 h3::conn::H3Conn::send_response GhostAttr
+e9 h3::conn::H3Conn::uni_data GhostAttr
+e9 h3::conn::feed_req GhostAttr
+e9 h3::conn::feed_req_ok GhostAttr
+e9 h3::frame::parse_frame_payload GhostAttr
+e9 h3::frame::parse_settings GhostAttr
+e9 h3::frame::settings_ok GhostAttr
+e9 h3::message::check_response GhostAttr
+e9 h3::message::common_ok_x GhostAttr
+e9 h3::message::field_name_ok GhostAttr
+e9 h3::message::field_name_ok_w GhostAttr
+e9 h3::message::field_value_ok GhostAttr
+e9 h3::message::field_value_ok_w GhostAttr
+e9 h3::message::resp_header_ok_x GhostAttr
+e9 h3::message::syntax_ok_x GhostAttr
+e9 h3::message::tchar_lc GhostAttr
+e9 h3::message::validate_request GhostAttr
+e9 h3::message::validate_trailers GhostAttr
+e9 h3::message::vchar GhostAttr
+e9 h3::request::RequestStream::advance GhostAttr
+e9 h3::request::RequestStream::on_data GhostAttr
+e9 h3::request::headers_frame GhostAttr
+e9 h3::request::req_header_error GhostAttr
+e9 h3::request::run GhostAttr
+e9 h3::request::step_frame GhostAttr
+e9 h3::uni::UniStream::consume GhostAttr
+e9 h3::uni::UniStream::consume_control GhostAttr
+e9 h3::uni::UniStream::on_data GhostAttr
+e9 h3::uni::UniStream::parse_direct GhostAttr
+e9 h3::uni::UniStream::settle GhostAttr
+e9 h3::uni::UniStream::step GhostAttr
+e9 h3::uni::control_frame GhostAttr
+e9 h3::uni::control_frames GhostAttr
+e9 h3::uni::control_header_error GhostAttr
+e9 quic::ack_track::RecvPns::ack_only_allowed GhostAttr
+e9 quic::ack_track::RecvPns::has_new GhostAttr
+e9 quic::ack_track::RecvPns::is_duplicate GhostAttr
+e9 quic::ack_track::RecvPns::largest GhostAttr
+e9 quic::amp::AmpBudget::budget GhostAttr
+e9 quic::cid::LocalCids::is_active GhostAttr
+e9 quic::cid::PeerCids::is_active GhostAttr
+e9 quic::conn::Connection::ack_deadline_of GhostAttr
+e9 quic::conn::Connection::ack_due GhostAttr
+e9 quic::conn::Connection::active_path GhostAttr
+e9 quic::conn::Connection::add_space_packet GhostAttr
+e9 quic::conn::Connection::add_spaces GhostAttr
+e9 quic::conn::Connection::after_frames GhostAttr
+e9 quic::conn::Connection::after_one_rtt GhostAttr
+e9 quic::conn::Connection::arrive GhostAttr
+e9 quic::conn::Connection::assign_dcid GhostAttr
+e9 quic::conn::Connection::assign_owed GhostAttr
+e9 quic::conn::Connection::backlog_step GhostAttr
+e9 quic::conn::Connection::build_close GhostAttr
+e9 quic::conn::Connection::build_path_datagram GhostAttr
+e9 quic::conn::Connection::build_space_packet GhostAttr
+e9 quic::conn::Connection::challenge_owed GhostAttr
+e9 quic::conn::Connection::choose_path GhostAttr
+e9 quic::conn::Connection::close GhostAttr
+e9 quic::conn::Connection::close_internal GhostAttr
+e9 quic::conn::Connection::close_on_error GhostAttr
+e9 quic::conn::Connection::close_packet GhostAttr
+e9 quic::conn::Connection::close_packets GhostAttr
+e9 quic::conn::Connection::close_timeout GhostAttr
+e9 quic::conn::Connection::collect_frames GhostAttr
+e9 quic::conn::Connection::collect_others GhostAttr
+e9 quic::conn::Connection::crypto_frame GhostAttr
+e9 quic::conn::Connection::crypto_read GhostAttr
+e9 quic::conn::Connection::crypto_write GhostAttr
+e9 quic::conn::Connection::data_datagram GhostAttr
+e9 quic::conn::Connection::deliver_streams GhostAttr
+e9 quic::conn::Connection::discard_closed GhostAttr
+e9 quic::conn::Connection::ensure_path GhostAttr
+e9 quic::conn::Connection::expire_paths GhostAttr
+e9 quic::conn::Connection::fail_paths GhostAttr
+e9 quic::conn::Connection::fall_back GhostAttr
+e9 quic::conn::Connection::fire_pto GhostAttr
+e9 quic::conn::Connection::fire_ptos GhostAttr
+e9 quic::conn::Connection::gate_packet GhostAttr
+e9 quic::conn::Connection::header_bytes GhostAttr
+e9 quic::conn::Connection::idle_deadline GhostAttr
+e9 quic::conn::Connection::is_closed GhostAttr
+e9 quic::conn::Connection::is_stale GhostAttr
+e9 quic::conn::Connection::largest_pn GhostAttr
+e9 quic::conn::Connection::make_packet GhostAttr
+e9 quic::conn::Connection::migrate GhostAttr
+e9 quic::conn::Connection::next_pn_len GhostAttr
+e9 quic::conn::Connection::next_timeout GhostAttr
+e9 quic::conn::Connection::note_peer_used GhostAttr
+e9 quic::conn::Connection::on_cid_frame GhostAttr
+e9 quic::conn::Connection::on_counted GhostAttr
+e9 quic::conn::Connection::on_counted_one GhostAttr
+e9 quic::conn::Connection::on_crypto_frame GhostAttr
+e9 quic::conn::Connection::on_datagram GhostAttr
+e9 quic::conn::Connection::on_frame GhostAttr
+e9 quic::conn::Connection::on_frames GhostAttr
+e9 quic::conn::Connection::on_handshake_complete GhostAttr
+e9 quic::conn::Connection::on_lost_frame GhostAttr
+e9 quic::conn::Connection::on_packet GhostAttr
+e9 quic::conn::Connection::on_path_frame GhostAttr
+e9 quic::conn::Connection::on_path_response GhostAttr
+e9 quic::conn::Connection::on_peer_params GhostAttr
+e9 quic::conn::Connection::on_reset_candidate GhostAttr
+e9 quic::conn::Connection::on_stream_frame GhostAttr
+e9 quic::conn::Connection::on_timeout GhostAttr
+e9 quic::conn::Connection::on_tls_alert GhostAttr
+e9 quic::conn::Connection::open_timeout GhostAttr
+e9 quic::conn::Connection::path_dcid GhostAttr
+e9 quic::conn::Connection::path_packet GhostAttr
+e9 quic::conn::Connection::path_state GhostAttr
+e9 quic::conn::Connection::peer_uni_limit GhostAttr
+e9 quic::conn::Connection::phase GhostAttr
+e9 quic::conn::Connection::poll_open GhostAttr
+e9 quic::conn::Connection::poll_transmit GhostAttr
+e9 quic::conn::Connection::pto GhostAttr
+e9 quic::conn::Connection::pto_deadline_of GhostAttr
+e9 quic::conn::Connection::pto_passed GhostAttr
+e9 quic::conn::Connection::repair_pairs GhostAttr
+e9 quic::conn::Connection::response_owed GhostAttr
+e9 quic::conn::Connection::rewrite_active GhostAttr
+e9 quic::conn::Connection::rewrite_path GhostAttr
+e9 quic::conn::Connection::rewrite_stale GhostAttr
+e9 quic::conn::Connection::room_for GhostAttr
+e9 quic::conn::Connection::send_path_datagram GhostAttr
+e9 quic::conn::Connection::split_pair GhostAttr
+e9 quic::conn::Connection::start_frames GhostAttr
+e9 quic::conn::Connection::stream_frames GhostAttr
+e9 quic::conn::Connection::stream_write GhostAttr
+e9 quic::conn::Connection::timeout_phase GhostAttr
+e9 quic::conn::Connection::validated_paths GhostAttr
+e9 quic::flow::RecvCredit::consumed GhostAttr
+e9 quic::flow::RecvCredit::limit GhostAttr
+e9 quic::flow::RecvCredit::pending GhostAttr
+e9 quic::flow::SendCredit::available GhostAttr
+e9 quic::flow::SendCredit::max GhostAttr
+e9 quic::flow::SendCredit::used GhostAttr
+e9 quic::h3_server::H3Server::apply GhostAttr
+e9 quic::h3_server::H3Server::apply_one GhostAttr
+e9 quic::h3_server::H3Server::feed GhostAttr
+e9 quic::h3_server::H3Server::feed_all GhostAttr
+e9 quic::h3_server::H3Server::flush GhostAttr
+e9 quic::h3_server::H3Server::flush_head GhostAttr
+e9 quic::h3_server::H3Server::on_datagram GhostAttr
+e9 quic::h3_server::H3Server::on_timeout GhostAttr
+e9 quic::h3_server::H3Server::pump GhostAttr
+e9 quic::h3_server::H3Server::send_response GhostAttr
+e9 quic::h3_server::H3Server::shutdown GhostAttr
+e9 quic::lifecycle::Lifecycle::deadline GhostAttr
+e9 quic::lifecycle::Lifecycle::may_send_close GhostAttr
+e9 quic::lifecycle::Lifecycle::phase GhostAttr
+e9 quic::path::Paths::active GhostAttr
+e9 quic::path::Paths::budget GhostAttr
+e9 quic::path::Paths::index GhostAttr
+e9 quic::path::Paths::last_validated GhostAttr
+e9 quic::path::Paths::mtu_failed GhostAttr
+e9 quic::path::Paths::mtu_ok GhostAttr
+e9 quic::path::Paths::state GhostAttr
+e9 quic::pipeline::accept_datagram GhostAttr
+e9 quic::pipeline::open_for GhostAttr
+e9 quic::pipeline::receive GhostAttr
+e9 quic::pipeline::refeed_one_rtt GhostAttr
+e9 quic::pipeline::transmit GhostAttr
+e9 quic::reassembly::Reassembly::buf_len GhostAttr
+e9 quic::recovery::Recovery::pto_deadline GhostAttr
+e9 quic::recovery::Recovery::pto_us GhostAttr
+e9 quic::recv_stream::RecvStream::buffered_len GhostAttr
+e9 quic::recv_stream::RecvStream::data_gate GhostAttr
+e9 quic::recv_stream::RecvStream::on_data GhostAttr
+e9 quic::recv_stream::RecvStream::on_reset GhostAttr
+e9 quic::recv_stream::RecvStream::pending_credit GhostAttr
+e9 quic::recv_stream::RecvStream::pending_stop GhostAttr
+e9 quic::recv_stream::RecvStream::retired_exec GhostAttr
+e9 quic::route::CidTable::has_room GhostAttr
+e9 quic::route::route GhostAttr
+e9 quic::send_stream::SendStream::max GhostAttr
+e9 quic::send_stream::SendStream::new_len GhostAttr
+e9 quic::send_stream::SendStream::next_off GhostAttr
+e9 quic::send_stream::SendStream::pending_reset GhostAttr
+e9 quic::send_stream::SendStream::poll_data GhostAttr
+e9 quic::send_stream::SendStream::poll_data_w GhostAttr
+e9 quic::send_stream::SendStream::send_new GhostAttr
+e9 quic::sent::SentPackets::largest_acked GhostAttr
+e9 quic::sent::SentPackets::next_pn GhostAttr
+e9 quic::stream_id::StreamIds::local_uni_created GhostAttr
+e9 quic::stream_id::StreamIds::local_uni_limit GhostAttr
+e9 quic::stream_id::StreamIds::on_peer_stream GhostAttr
+e9 quic::stream_id::StreamIds::open_local_uni GhostAttr
+e9 quic::stream_id::StreamIds::peer_limit GhostAttr
+e9 quic::stream_id::StreamIds::pending_max_streams GhostAttr
+e9 quic::streams::Streams::apply_recv GhostAttr
+e9 quic::streams::Streams::check GhostAttr
+e9 quic::streams::Streams::deliver GhostAttr
+e9 quic::streams::Streams::deliver_at GhostAttr
+e9 quic::streams::Streams::deliver_at_head GhostAttr
+e9 quic::streams::Streams::deliver_some GhostAttr
+e9 quic::streams::Streams::local_uni_limit GhostAttr
+e9 quic::streams::Streams::on_frame GhostAttr
+e9 quic::streams::Streams::on_frame_lost GhostAttr
+e9 quic::streams::Streams::open_one GhostAttr
+e9 quic::streams::Streams::open_to GhostAttr
+e9 quic::streams::Streams::peer_max_data GhostAttr
+e9 quic::streams::Streams::poll_control GhostAttr
+e9 quic::streams::Streams::poll_credits GhostAttr
+e9 quic::streams::Streams::poll_frames GhostAttr
+e9 quic::streams::Streams::poll_max_data GhostAttr
+e9 quic::streams::Streams::poll_max_streams GhostAttr
+e9 quic::streams::Streams::poll_resets GhostAttr
+e9 quic::streams::Streams::poll_stops GhostAttr
+e9 quic::streams::Streams::poll_stream_at GhostAttr
+e9 quic::streams::Streams::poll_streams GhostAttr
+e9 quic::streams::Streams::recv_lost GhostAttr
+e9 quic::streams::Streams::recv_op_at GhostAttr
+e9 quic::streams::Streams::stream_frame GhostAttr
+e9 quic::streams::Streams::write GhostAttr
+e9 quic::streams::Streams::write_new GhostAttr
+e9 quic::streams::deliver_entry GhostAttr
+e9 quic::streams::feed_entry GhostAttr
+e9 quic::streams::feed_recv GhostAttr
+e9 quic::streams::feed_stream GhostAttr
+e9 quic::streams::poll_chunk GhostAttr
+e9 quic::streams::poll_stream GhostAttr
+e9 server::Conn::<'_>::respond Unmarked
+e9 server::Conn::<'_>::take_requests Unmarked
+e9 server::Server::<'_>::addr_count Unmarked
+e9 server::Server::<'_>::conn_count Unmarked
+e9 server::Server::<'_>::deadline Unmarked
+e9 server::Server::<'_>::deadline::{closure#0} Unmarked
+e9 server::Server::<'_>::has_backlog Unmarked
+e9 server::Server::<'_>::has_backlog::{closure#0} Unmarked
+e9 server::Server::<'_>::index Unmarked
+e9 server::Server::<'_>::index::{closure#0} Unmarked
+e9 server::Server::<'_>::new Unmarked
+e9 server::Server::<'_>::on_datagram Unmarked
+e9 server::Server::<'_>::on_datagram::{closure#0} Unmarked
+e9 server::Server::<'_>::on_wake Unmarked
+e9 server::Server::<'_>::pump Unmarked
+e9 server::Server::<'_>::quic Unmarked
+e9 server::Server::<'_>::service Unmarked
+e9 server::base64 Unmarked
+e9 server::base64::{closure#0} Unmarked
+e9 server::bind Unmarked
+e9 server::der Unmarked
+e9 server::der::{closure#0} Unmarked
+e9 server::fail Unmarked
+e9 server::fill_random Unmarked
+e9 server::load_config Unmarked
+e9 server::load_config::{closure#0} Unmarked
+e9 server::load_config::{closure#1} Unmarked
+e9 server::local_params Unmarked
+e9 server::main Unmarked
+e9 server::main::{closure#0} Unmarked
+e9 server::main::{closure#0}::{closure#0} Unmarked
+e9 server::main::{closure#1} Unmarked
+e9 server::main::{closure#1}::{closure#0} Unmarked
+e9 server::main::{closure#2} Unmarked
+e9 server::main::{closure#2}::{closure#0} Unmarked
+e9 server::main::{closure#3} Unmarked
+e9 server::main::{closure#4} Unmarked
+e9 server::main::{closure#5} Unmarked
+e9 server::pem_blocks Unmarked
+e9 server::pem_blocks::{closure#0} Unmarked
+e9 server::pem_blocks::{closure#1} Unmarked
+e9 server::pem_blocks::{closure#2} Unmarked
+e9 server::pem_blocks::{closure#3} Unmarked
+e9 server::pkcs8_p256_scalar Unmarked
+e9 server::pkcs8_p256_scalar::{closure#0} Unmarked
+e9 server::pkcs8_p256_scalar::{closure#1} Unmarked
+e9 server::rand Unmarked
+e9 server::read_timeout Unmarked
+e9 server::read_timeout::{closure#0} Unmarked
+e9 server::response Unmarked
+e9 server::run Unmarked
+e9 server::run::{closure#0} Unmarked
+e9 server::send_all Unmarked
+e9 server::setopt Unmarked
+e9 std::iter::Iterator::any::check::<&[u8], {closure@crates/server/src/lib.rs:591:43: 591:46}>::{closure#0} Unmarked
+e9 std::iter::adapters::filter_map::filter_map_fold::<&server::Conn<'_>, u64, u64, {closure@crates/server/src/lib.rs:240:38: 240:41}, {closure@std::iter::Iterator::min_by::fold<u64, for<'a, 'b> fn(&'a u64, &'b u64) -> std::cmp::Ordering {<u64 as std::cmp::Ord>::cmp}>::{closure#0}}>::{closure#0} Unmarked
+e9 std::ops::function::impls::<impl std::ops::FnMut<(&server::Conn<'_>,)> for &mut {closure@crates/server/src/lib.rs:240:38: 240:41}>::call_mut Unmarked
+e9 std::option::Option::<&str>::and_then::<&str, {closure@crates/server/src/lib.rs:470:139: 470:142}> Unmarked
+e9 std::option::Option::<&str>::and_then::<&str, {closure@crates/server/src/lib.rs:470:69: 470:72}> Unmarked
+e9 std::option::Option::<(&[u8], &[u8])>::ok_or_else::<std::string::String, {closure@crates/server/src/lib.rs:518:15: 518:17}> Unmarked
+e9 std::option::Option::<std::string::String>::unwrap_or_else::<{closure@crates/server/src/main.rs:13:60: 13:62}> Unmarked
+e9 std::option::Option::<std::vec::Vec<u8>>::ok_or_else::<std::string::String, {closure@crates/server/src/lib.rs:464:15: 464:17}> Unmarked
+e9 std::option::Option::<tls::config::ServerConfig>::ok_or_else::<std::string::String, {closure@crates/server/src/lib.rs:597:81: 597:83}> Unmarked
+e9 std::option::Option::<u64>::map::<std::time::Duration, {closure@crates/server/src/lib.rs:133:18: 133:21}> Unmarked
+e9 std::result::Result::<&str, std::str::Utf8Error>::map_err::<std::string::String, {closure@crates/server/src/lib.rs:465:49: 465:52}> Unmarked
+e9 std::result::Result::<[u8; 32], std::array::TryFromSliceError>::map_err::<std::string::String, {closure@crates/server/src/lib.rs:567:26: 567:29}> Unmarked
+e9 std::result::Result::<std::net::SocketAddr, std::net::AddrParseError>::unwrap_or_else::<{closure@crates/server/src/main.rs:30:56: 30:59}> Unmarked
+e9 std::result::Result::<std::net::UdpSocket, std::io::Error>::and_then::<(), {closure@crates/server/src/main.rs:31:49: 31:52}> Unmarked
+e9 std::result::Result::<std::vec::Vec<u8>, std::io::Error>::unwrap_or_else::<{closure@crates/server/src/main.rs:28:58: 28:61}> Unmarked
+e9 std::result::Result::<tls::config::ServerConfig, std::string::String>::unwrap_or_else::<{closure@crates/server/src/main.rs:29:86: 29:89}> Unmarked
+e9 std::result::Result::<u16, std::num::ParseIntError>::unwrap_or_else::<{closure@crates/server/src/main.rs:20:72: 20:75}> Unmarked
+e9 std::vec::Vec::<u16>::extend_desugared::<std::iter::Map<std::str::Split<'_, char>, {closure@crates/server/src/main.rs:20:26: 20:29}>> Unmarked
+e9-at h3::codes::is_h2_reserved_frame GhostAttr
+e9-at h3::codes::is_h2_reserved_setting GhostAttr
+e9-at h3::message::tchar_lc GhostAttr
+e9-at h3::message::vchar GhostAttr
+e9-at quic::ack_track::RecvPns::ack_only_allowed GhostAttr
+e9-at quic::ack_track::RecvPns::has_new GhostAttr
+e9-at quic::ack_track::RecvPns::is_duplicate GhostAttr
+e9-at quic::ack_track::RecvPns::largest GhostAttr
+e9-at quic::amp::AmpBudget::budget GhostAttr
+e9-at quic::cid::LocalCids::is_active GhostAttr
+e9-at quic::cid::PeerCids::is_active GhostAttr
+e9-at quic::flow::RecvCredit::consumed GhostAttr
+e9-at quic::flow::RecvCredit::limit GhostAttr
+e9-at quic::flow::RecvCredit::pending GhostAttr
+e9-at quic::flow::SendCredit::available GhostAttr
+e9-at quic::flow::SendCredit::max GhostAttr
+e9-at quic::flow::SendCredit::used GhostAttr
+e9-at quic::lifecycle::Lifecycle::deadline GhostAttr
+e9-at quic::lifecycle::Lifecycle::may_send_close GhostAttr
+e9-at quic::lifecycle::Lifecycle::phase GhostAttr
+e9-at quic::path::Paths::active GhostAttr
+e9-at quic::path::Paths::budget GhostAttr
+e9-at quic::path::Paths::index GhostAttr
+e9-at quic::path::Paths::last_validated GhostAttr
+e9-at quic::path::Paths::mtu_failed GhostAttr
+e9-at quic::path::Paths::mtu_ok GhostAttr
+e9-at quic::path::Paths::state GhostAttr
+e9-at quic::reassembly::Reassembly::buf_len GhostAttr
+e9-at quic::recovery::Recovery::pto_us GhostAttr
+e9-at quic::recv_stream::RecvStream::buffered_len GhostAttr
+e9-at quic::recv_stream::RecvStream::pending_credit GhostAttr
+e9-at quic::recv_stream::RecvStream::pending_stop GhostAttr
+e9-at quic::route::CidTable::has_room GhostAttr
+e9-at quic::send_stream::SendStream::max GhostAttr
+e9-at quic::send_stream::SendStream::next_off GhostAttr
+e9-at quic::send_stream::SendStream::pending_reset GhostAttr
+e9-at quic::sent::SentPackets::largest_acked GhostAttr
+e9-at quic::sent::SentPackets::next_pn GhostAttr
+e9-at quic::stream_id::StreamIds::local_uni_created GhostAttr
+e9-at quic::stream_id::StreamIds::local_uni_limit GhostAttr
+e9-at quic::stream_id::StreamIds::peer_limit GhostAttr
+e9-at quic::stream_id::StreamIds::pending_max_streams GhostAttr
+e9-at server::Conn::<'_>::respond Unmarked
+e9-at server::Conn::<'_>::take_requests Unmarked
+e9-at server::Server::<'_>::addr_count Unmarked
+e9-at server::Server::<'_>::conn_count Unmarked
+e9-at server::Server::<'_>::deadline Unmarked
+e9-at server::Server::<'_>::deadline::{closure#0} Unmarked
+e9-at server::Server::<'_>::has_backlog Unmarked
+e9-at server::Server::<'_>::has_backlog::{closure#0} Unmarked
+e9-at server::Server::<'_>::index Unmarked
+e9-at server::Server::<'_>::index::{closure#0} Unmarked
+e9-at server::Server::<'_>::new Unmarked
+e9-at server::Server::<'_>::on_datagram Unmarked
+e9-at server::Server::<'_>::on_datagram::{closure#0} Unmarked
+e9-at server::Server::<'_>::on_wake Unmarked
+e9-at server::Server::<'_>::pump Unmarked
+e9-at server::Server::<'_>::quic Unmarked
+e9-at server::Server::<'_>::service Unmarked
+e9-at server::base64 Unmarked
+e9-at server::base64::{closure#0} Unmarked
+e9-at server::bind Unmarked
+e9-at server::der Unmarked
+e9-at server::der::{closure#0} Unmarked
+e9-at server::fail Unmarked
+e9-at server::fill_random Unmarked
+e9-at server::load_config Unmarked
+e9-at server::load_config::{closure#0} Unmarked
+e9-at server::load_config::{closure#1} Unmarked
+e9-at server::local_params Unmarked
+e9-at server::main Unmarked
+e9-at server::main::{closure#0} Unmarked
+e9-at server::main::{closure#0}::{closure#0} Unmarked
+e9-at server::main::{closure#1} Unmarked
+e9-at server::main::{closure#1}::{closure#0} Unmarked
+e9-at server::main::{closure#2} Unmarked
+e9-at server::main::{closure#2}::{closure#0} Unmarked
+e9-at server::main::{closure#3} Unmarked
+e9-at server::main::{closure#4} Unmarked
+e9-at server::main::{closure#5} Unmarked
+e9-at server::pem_blocks Unmarked
+e9-at server::pem_blocks::{closure#0} Unmarked
+e9-at server::pem_blocks::{closure#1} Unmarked
+e9-at server::pem_blocks::{closure#2} Unmarked
+e9-at server::pem_blocks::{closure#3} Unmarked
+e9-at server::pkcs8_p256_scalar Unmarked
+e9-at server::pkcs8_p256_scalar::{closure#0} Unmarked
+e9-at server::pkcs8_p256_scalar::{closure#1} Unmarked
+e9-at server::rand Unmarked
+e9-at server::read_timeout Unmarked
+e9-at server::read_timeout::{closure#0} Unmarked
+e9-at server::response Unmarked
+e9-at server::run Unmarked
+e9-at server::run::{closure#0} Unmarked
+e9-at server::send_all Unmarked
+e9-at server::setopt Unmarked
+e9-entry server::main ok

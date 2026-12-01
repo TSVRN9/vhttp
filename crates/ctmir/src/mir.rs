@@ -390,6 +390,8 @@ pub struct Inst {
     pub name: Vec<u8>,
     pub key: Vec<u8>,
     pub krate: Vec<u8>,
+    pub path: Vec<u8>,
+    pub parent_kind: Option<Vec<u8>>,
     pub kind: InstanceKind,
     pub body: Option<Body>,
     pub fn_sig: Option<FnSig>,

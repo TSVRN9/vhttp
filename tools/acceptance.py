@@ -1,7 +1,13 @@
 """Error-path acceptance ratchet (Phase 9r R4). Run via scripts/acceptance.sh.
 
+Scope: the protocol crates. ANALYSERS (ctcore, ctmir) are excluded by name (Task 16 ruling, 2026-12-01): rule 5's
+acceptance clause is about RFC-required error paths; an analyser's refusal is fail-closed and its guarantee is the
+soundness theorems over the inputs it accepts, so an allowed_ clause there would be vacuous. Every other crate under
+crates/ is scanned, so a new crate is in scope by default.
+
 Usage: python3 -I tools/acceptance.py [--root DIR] [--baseline FILE] [--old-baseline FILE] [--count]
-Lists every exec fn inside a `verus!` block under DIR/crates (crates/crypto/src excluded) whose
+Lists every exec fn inside a `verus!` block under DIR/crates (crates/crypto/src and the analyser crates ctcore and
+ctmir excluded) whose
 return type mentions `Result`, `Error`, `Err` or an alias of one (`type R<T> = Result<T, E>;`
 anywhere in the scanned crates, matched as a whole word), and whether its ensures call an allowed
 spec fn: a `spec fn` (any crate, crypto/src included) named `allowed_*err`, `allowed_*err_from` or `*_allowed_err`,
@@ -40,7 +46,8 @@ clause is meaningful (that is the non-vacuity witnesses' proofs, whose presence 
 """
 import os, re, subprocess, sys
 
-MAX_BASELINE = 191  # lower this in the commit that deletes baseline lines
+ANALYSERS = ('ctcore', 'ctmir')
+MAX_BASELINE = 75  # lower this in the commit that deletes baseline lines
 ERR_SUBSTR = ['Result', 'Error', 'Err']
 ALLOWED_NAME = re.compile(r'^(?:allowed_\w*err(?:_from)?|\w+_allowed_err)$')
 CLAUSE = re.compile(r'\b(requires|ensures|recommends|decreases|opens_invariants|no_unwind|returns)\b')
@@ -284,6 +291,7 @@ def scan(root):
                 if ere0.search(r.group(1)): raise ValueError(f'{full}: `use {r.group(0)}` renames an error type or alias')
     for crate, rel, full, s in texts:
         if crate == 'crypto' and rel.startswith('src' + os.sep): continue
+        if crate in ANALYSERS: continue
         if re.search(r'(?<![A-Za-z0-9_])verus!\s*[(\[]', s): raise ValueError(f'{full}: a verus!(..) or verus![..] block is not scanned')
         parts = rel[:-3].split(os.sep)
         if parts[0] == 'src': parts = parts[1:]
