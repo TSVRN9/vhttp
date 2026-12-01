@@ -177,4 +177,67 @@ pub(crate) proof fn lemma_os2ip_tail(s: Seq<u8>, k: nat)
     }
 }
 
+/// dst[at..at + src.len()] := src, the rest unchanged: the in-place write into crypto's buffers, each made by
+/// `vec![0u8; n]` at its final length (ruling 12), at a public offset.
+#[cfg_attr(ct_check, ct::secret(dst, src), ct::public(at))]
+pub(crate) fn copy_at(dst: &mut Vec<u8>, at: usize, src: &[u8])
+    requires
+        at + src@.len() <= old(dst)@.len() <= usize::MAX,
+    ensures
+        final(dst)@ == old(dst)@.take(at as int) + src@ + old(dst)@.skip(at + src@.len()),
+{
+    let mut j: usize = 0;
+    while j < src.len()
+        invariant
+            j <= src@.len(),
+            at + src@.len() <= old(dst)@.len() <= usize::MAX,
+            dst@.len() == old(dst)@.len(),
+            forall|x: int| 0 <= x < j ==> #[trigger] dst@[at + x] == src@[x],
+            forall|x: int| 0 <= x < dst@.len() && !(at <= x < at + j) ==> #[trigger] dst@[x] == old(dst)@[x],
+        decreases src@.len() - j,
+    {
+        dst.set(at + j, src[j]);
+        j += 1;
+    }
+    let ghost want = old(dst)@.take(at as int) + src@ + old(dst)@.skip(at + src@.len());
+    assert forall|x: int| 0 <= x < dst@.len() implies #[trigger] dst@[x] == want[x] by {
+        if at <= x < at + j {
+            assert(dst@[at + (x - at)] == src@[x - at]);
+        }
+    }
+    assert(dst@ =~= want);
+}
+
+/// A left-to-right fill: when dst's first pos octets are pre, copying t's first k octets in at pos makes its first
+/// pos + k octets those of pre + t (o2 is copy_at's result on o).
+pub(crate) proof fn lemma_copy_at_prefix(o: Seq<u8>, o2: Seq<u8>, pre: Seq<u8>, t: Seq<u8>, pos: int, k: int)
+    requires
+        0 <= k <= t.len(),
+        pre.len() == pos,
+        pos + k <= o.len(),
+        o.take(pos) == pre,
+        o2 == o.take(pos) + t.subrange(0, k) + o.skip(pos + k),
+    ensures
+        o2.take(pos + k) == (pre + t).take(pos + k),
+        k == t.len() ==> o2.take(pos + k) == pre + t,
+{
+    assert(o2.take(pos + k) =~= (pre + t).take(pos + k));
+    assert((pre + t).take(pos + t.len()) =~= pre + t);
+}
+
+/// A copy that ends at dst's end leaves dst as its untouched prefix then src (o2 is copy_at's result on o).
+pub(crate) proof fn lemma_copy_at_end(o: Seq<u8>, o2: Seq<u8>, s: Seq<u8>, at: int)
+    requires
+        0 <= at,
+        at + s.len() == o.len(),
+        o2 == o.take(at) + s + o.skip(at + s.len()),
+    ensures
+        o2 == o.take(at) + s,
+        at == 0 ==> o2 == s,
+{
+    assert(o.skip(at + s.len()) =~= Seq::<u8>::empty());
+    assert(o2 =~= o.take(at) + s);
+    assert(o.take(0) + s =~= s);
+}
+
 } // verus!

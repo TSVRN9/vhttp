@@ -14,7 +14,6 @@ use vstd::arithmetic::mul::*;
 use vstd::arithmetic::power::*;
 #[allow(unused_imports)]
 use vstd::arithmetic::power2::*;
-use byteq::capvec::CapVec;
 use vstd::prelude::*;
 
 verus! {
@@ -911,37 +910,28 @@ pub(crate) fn pad_be(b: &[u8], len: usize) -> (r: Vec<u8>)
         r@.len() == len,
         os2ip(r@) == os2ip(b@),
 {
-    // Exact capacity: every branch writes len octets.
-    let mut r: CapVec<u8> = CapVec::new(len);
+    // Made at its final length: every branch writes len octets (the zero prefix is vec!'s fill).
+    let mut r: Vec<u8> = vec![0u8; len];
+    let ghost r0 = r@;
     // ct: branch on public lengths
     if b.len() >= len {
         let t = vstd::slice::slice_subrange(b, b.len() - len, b.len());
         proof { lemma_os2ip_tail(b@, len as nat); }
-        r.push_slice(t);
-        assert(r@ =~= b@.subrange(b@.len() - len, b@.len() as int));
+        copy_at(&mut r, 0, t);
+        proof { lemma_copy_at_end(r0, r@, t@, 0); }
     } else {
         let z = len - b.len();
-        let mut i: usize = 0;
-        // ct: loop on public lengths
-        while i < z
-            invariant i <= z, z == len - b.len(), r.wf(), r.cap() == len, r@ == Seq::new(i as nat, |_j: int| 0u8),
-            decreases z - i,
-        {
-            r.push(0u8);
-            i = i + 1;
-            assert(r@ =~= Seq::new(i as nat, |_j: int| 0u8));
-        }
-        let ghost zs = r@;
-        r.push_slice(b);
+        let ghost zs = Seq::new(z as nat, |_j: int| 0u8);
+        copy_at(&mut r, z, b);
         proof {
-            assert(r@ =~= zs + b@);
-            assert(i == z);
+            assert(r0.take(z as int) =~= zs);
+            lemma_copy_at_end(r0, r@, b@, z as int);
             lemma_os2ip_append(zs, b@);
             lemma_os2ip_zeros(z as nat);
             lemma_mul_basics(pow(256, b@.len()));
         }
     }
-    r.into_vec()
+    r
 }
 
 // Limbs of the big-endian 8 * nl octets.
@@ -1041,17 +1031,8 @@ pub(crate) fn limbs_to_be_n(l: &[u64; 64], nl: usize, k: usize) -> (r: Vec<u8>)
         r@ == i2osp(limbs(l@, nl as nat) as nat, k as nat),
 {
     let total: usize = 8 * nl;
-    // Exact capacities: out is the 8 * nl octets of the limbs, r their low k.
-    let mut out: CapVec<u8> = CapVec::new(total);
-    let mut z: usize = 0;
-    // ct: loop on the public nl
-    while z < total
-        invariant z <= total, out.wf(), out.cap() == total, out@.len() == z, total == 8 * nl,
-        decreases total - z,
-    {
-        out.push(0u8);
-        z = z + 1;
-    }
+    // Made at their final lengths: out is the 8 * nl octets of the limbs, r their low k.
+    let mut out: Vec<u8> = vec![0u8; total];
     let mut j: usize = 0;
     proof {
         assert(out@.subrange(total as int, total as int) =~= Seq::<u8>::empty());
@@ -1061,7 +1042,6 @@ pub(crate) fn limbs_to_be_n(l: &[u64; 64], nl: usize, k: usize) -> (r: Vec<u8>)
         invariant
             j <= nl <= 64,
             total == 8 * nl,
-            out.wf(),
             out@.len() == total,
             os2ip(out@.subrange(8 * (nl - j), total as int)) == limbs(l@, j as nat),
         decreases nl - j,
@@ -1089,14 +1069,14 @@ pub(crate) fn limbs_to_be_n(l: &[u64; 64], nl: usize, k: usize) -> (r: Vec<u8>)
         assert(os2ip(out@) == lv);
         lemma_os2ip_tail(out@, k as nat);
     }
-    let out: Vec<u8> = out.into_vec();
-    let mut r: CapVec<u8> = CapVec::new(k);
-    r.push_slice(vstd::slice::slice_subrange(out.as_slice(), total - k, total));
+    let mut r: Vec<u8> = vec![0u8; k];
+    let ghost r0 = r@;
+    copy_at(&mut r, 0, vstd::slice::slice_subrange(out.as_slice(), total - k, total));
     proof {
-        assert(r@ =~= out@.subrange(out@.len() - k as nat, out@.len() as int));
+        lemma_copy_at_end(r0, r@, out@.subrange(out@.len() - k as nat, out@.len() as int), 0);
         lemma_i2osp_os2ip(r@);
     }
-    r.into_vec()
+    r
 }
 
 proof fn lemma_double_mod(p: int, x: int, m: int)
