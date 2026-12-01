@@ -1,0 +1,3 @@
+[env]
+# crypto registers the `ct` tool (crates/crypto/src/lib.rs), an unstable feature on the pinned stable toolchain.
+RUSTC_BOOTSTRAP = "1"

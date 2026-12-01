@@ -1,6 +1,6 @@
 # CT manifest for crates/crypto (TRUSTED; grammar in crates/ctmir/src/policy.rs).
 # Paths are ct_keys: the resolved instance name with every `::<..>` generic-argument list removed.
-# Labels come from #[cfg_attr(ct_check, ct::secret(..), ct::public(..))] on the fn itself. Only
+# Labels come from #[ct::secret(..)] #[ct::public(..)] on the fn itself. Only
 # secret(..) is enforced; public(..) is a declaration, not a checked guarantee (sound for CT).
 
 # CT roots (spec §Labels and declassification).

@@ -45,117 +45,6 @@ e9 byteq::queue::ByteQueue::caps Unmarked
 e9 byteq::queue::ByteQueue::caps::{closure#0} Unmarked
 e9 byteq::queue::ByteQueue::newest Unmarked
 e9 byteq::queue::ByteQueue::newest::{closure#0} Unmarked
-e9 crypto::aes::add_round_key_exec Lex
-e9 crypto::aes::aes128_encrypt_block Lex
-e9 crypto::aes::encrypt_rk Lex
-e9 crypto::aes::expand_key Lex
-e9 crypto::aes::gmul_ct Lex
-e9 crypto::aes::mix_columns_exec Lex
-e9 crypto::aes::sbox_ct Lex
-e9 crypto::aes::shift_rows_exec Lex
-e9 crypto::aes::sub_bytes_exec Lex
-e9 crypto::aes::xtime_ct Lex
-e9 crypto::bignum::addmul Lex
-e9 crypto::bignum::cond_sub Lex
-e9 crypto::bignum::ct_mask Lex
-e9 crypto::bignum::limbs_from_be_n Lex
-e9 crypto::bignum::limbs_to_be_n Lex
-e9 crypto::bignum::mont_mul_n Lex
-e9 crypto::bignum::mont_row Lex
-e9 crypto::bignum::neg_inv64 Lex
-e9 crypto::bignum::newton_step Lex
-e9 crypto::bignum::pad_be Lex
-e9 crypto::bignum::pow2_mod Lex
-e9 crypto::bignum::select_n Lex
-e9 crypto::bignum::shift_down Lex
-e9 crypto::bignum::sub_n Lex
-e9 crypto::ct::declassify::<bool> Lex
-e9 crypto::ct::declassify::<u64> Lex
-e9 crypto::ecdsa::bits2octets_exec Lex
-e9 crypto::ecdsa::cat33 Lex
-e9 crypto::ecdsa::cat64 Lex
-e9 crypto::ecdsa::cat97 Lex
-e9 crypto::ecdsa::der_start Lex
-e9 crypto::ecdsa::ecdsa_r_exec Lex
-e9 crypto::ecdsa::ecdsa_s_exec Lex
-e9 crypto::ecdsa::p256_ecdsa_sign Lex
-e9 crypto::ecdsa::push_der_uint Lex
-e9 crypto::ecdsa::reduce_n Lex
-e9 crypto::ecdsa::rfc6979_init_exec Lex
-e9 crypto::ecdsa::rfc6979_next Lex
-e9 crypto::ecdsa::sc_add Lex
-e9 crypto::ecdsa::sc_in Lex
-e9 crypto::ecdsa::sc_mul Lex
-e9 crypto::ecdsa::sc_out Lex
-e9 crypto::ecdsa::serialize_ecdsa_der Lex
-e9 crypto::gcm::aes128_gcm_open Lex
-e9 crypto::gcm::aes128_gcm_seal Lex
-e9 crypto::gcm::ctr_block Lex
-e9 crypto::gcm::gcm_tag_exec Lex
-e9 crypto::gcm::gctr_append Lex
-e9 crypto::gcm::gf128_mul_exec Lex
-e9 crypto::gcm::ghash_padded Lex
-e9 crypto::gcm::load_be128 Lex
-e9 crypto::gcm::store_be128 Lex
-e9 crypto::hkdf::copy_t Lex
-e9 crypto::hkdf::hkdf_expand Lex
-e9 crypto::hkdf::hkdf_extract Lex
-e9 crypto::hmac::hmac_sha256 Lex
-e9 crypto::hmac::hmac_sha256_core Lex
-e9 crypto::mont::adc Lex
-e9 crypto::mont::add4 Lex
-e9 crypto::mont::add_mod Lex
-e9 crypto::mont::eq4 Lex
-e9 crypto::mont::is_zero4 Lex
-e9 crypto::mont::limbs_from_be Lex
-e9 crypto::mont::limbs_to_be Lex
-e9 crypto::mont::load_be64 Lex
-e9 crypto::mont::mac Lex
-e9 crypto::mont::mont_mul Lex
-e9 crypto::mont::mont_pow Lex
-e9 crypto::mont::mont_step Lex
-e9 crypto::mont::sbb Lex
-e9 crypto::mont::select4 Lex
-e9 crypto::mont::sub4 Lex
-e9 crypto::mont::sub_mod Lex
-e9 crypto::p256::fe_add Lex
-e9 crypto::p256::fe_eq Lex
-e9 crypto::p256::fe_from_be Lex
-e9 crypto::p256::fe_inv Lex
-e9 crypto::p256::fe_is_zero Lex
-e9 crypto::p256::fe_mul Lex
-e9 crypto::p256::fe_sub Lex
-e9 crypto::p256::fe_to_be Lex
-e9 crypto::p256::g_point Lex
-e9 crypto::p256::on_curve_fe Lex
-e9 crypto::p256::p256_ecdh Lex
-e9 crypto::p256::p256_public_key Lex
-e9 crypto::p256::point_add_ct Lex
-e9 crypto::p256::scalar_in_range Lex
-e9 crypto::p256::scalar_mult_ct Lex
-e9 crypto::p256::sec1_decode_exec Lex
-e9 crypto::p256::sec1_encode_affine Lex
-e9 crypto::p256::sel_pt Lex
-e9 crypto::rsa::emsa_pss_encode_exec Lex
-e9 crypto::rsa::mgf1_exec Lex
-e9 crypto::rsa::mod_pow_ct Lex
-e9 crypto::rsa::modulus_bits Lex
-e9 crypto::rsa::pow_step_ct Lex
-e9 crypto::rsa::rsa_pss_sha256_sign Lex
-e9 crypto::rsa::rsa_pss_sign_inner Lex
-e9 crypto::rsa::rsasp1 Lex
-e9 crypto::sha256::add32_exec Lex
-e9 crypto::sha256::bsig0_exec Lex
-e9 crypto::sha256::bsig1_exec Lex
-e9 crypto::sha256::ch_exec Lex
-e9 crypto::sha256::compress Lex
-e9 crypto::sha256::maj_exec Lex
-e9 crypto::sha256::schedule Lex
-e9 crypto::sha256::sha256 Lex
-e9 crypto::sha256::sha256_cat Lex
-e9 crypto::sha256::ssig0_exec Lex
-e9 crypto::sha256::ssig1_exec Lex
-e9 crypto::sha256::words_be Lex
 e9 h3::codes::is_h2_reserved_frame GhostAttr
 e9 h3::codes::is_h2_reserved_setting GhostAttr
 e9 h3::conn::H3Conn::on_stream_data GhostAttr
@@ -201,8 +90,6 @@ e9 quic::ack_track::RecvPns::has_new GhostAttr
 e9 quic::ack_track::RecvPns::is_duplicate GhostAttr
 e9 quic::ack_track::RecvPns::largest GhostAttr
 e9 quic::ack_track::RecvPns::ranges_capacity Unmarked
-e9 quic::aead::open_packet Lex
-e9 quic::aead::seal_packet Lex
 e9 quic::amp::AmpBudget::budget GhostAttr
 e9 quic::cid::LocalCids::is_active GhostAttr
 e9 quic::cid::PeerCids::is_active GhostAttr
@@ -326,9 +213,6 @@ e9 quic::h3_server::H3Server::pending_bytes::{closure#0} Unmarked
 e9 quic::h3_server::H3Server::pump GhostAttr
 e9 quic::h3_server::H3Server::send_response GhostAttr
 e9 quic::h3_server::H3Server::shutdown GhostAttr
-e9 quic::hp::apply_hp Lex
-e9 quic::hp::hp_mask Lex
-e9 quic::hp::remove_hp Lex
 e9 quic::lifecycle::Lifecycle::deadline GhostAttr
 e9 quic::lifecycle::Lifecycle::may_send_close GhostAttr
 e9 quic::lifecycle::Lifecycle::phase GhostAttr
@@ -341,18 +225,10 @@ e9 quic::path::Paths::mtu_failed GhostAttr
 e9 quic::path::Paths::mtu_ok GhostAttr
 e9 quic::path::Paths::state GhostAttr
 e9 quic::pipeline::accept_datagram GhostAttr
-e9 quic::pipeline::open_first Lex
 e9 quic::pipeline::open_for GhostAttr
 e9 quic::pipeline::receive GhostAttr
 e9 quic::pipeline::refeed_one_rtt GhostAttr
 e9 quic::pipeline::transmit GhostAttr
-e9 quic::protect::open_datagram Lex
-e9 quic::protect::open_one Lex
-e9 quic::protect::protect Lex
-e9 quic::protect::protect_datagram Lex
-e9 quic::protect::protect_kept Lex
-e9 quic::protect::unprotect Lex
-e9 quic::protect::unprotect_at Lex
 e9 quic::ranges::PieceSet::to_vec Unmarked
 e9 quic::ranges::RangeSet::to_vec Unmarked
 e9 quic::ranges::walk Unmarked
@@ -428,8 +304,6 @@ e9 quic::streams::feed_recv GhostAttr
 e9 quic::streams::feed_stream GhostAttr
 e9 quic::streams::poll_chunk GhostAttr
 e9 quic::streams::poll_stream GhostAttr
-e9 quictls::keys::initial_keys Lex
-e9 quictls::server::QuicServer::<'_>::accept Lex
 e9 server::Conn::<'_>::respond Unmarked
 e9 server::Conn::<'_>::take_requests Unmarked
 e9 server::Server::<'_>::addr_count Unmarked
@@ -510,24 +384,6 @@ e9 std::result::Result::<std::vec::Vec<u8>, std::io::Error>::unwrap_or_else::<{c
 e9 std::result::Result::<tls::config::ServerConfig, std::string::String>::unwrap_or_else::<{closure@crates/server/src/main.rs:29:86: 29:89}> Unmarked
 e9 std::result::Result::<u16, std::num::ParseIntError>::unwrap_or_else::<{closure@crates/server/src/main.rs:20:72: 20:75}> Unmarked
 e9 std::vec::Vec::<u16>::extend_desugared::<std::iter::Map<std::str::Split<'_, char>, {closure@crates/server/src/main.rs:20:26: 20:29}>> Unmarked
-e9 tls::config::p256_signing_key Lex
-e9 tls::flight::build_flight Lex
-e9 tls::flight::flight_kx Lex
-e9 tls::flight::flight_tail Lex
-e9 tls::hkdf_label::derive_secret Lex
-e9 tls::hkdf_label::hkdf_expand_label Lex
-e9 tls::hkdf_label::hkdf_expand_label_32 Lex
-e9 tls::schedule::app_secrets Lex
-e9 tls::schedule::derived Lex
-e9 tls::schedule::finished_key Lex
-e9 tls::schedule::handshake_secrets Lex
-e9 tls::schedule::master_secret Lex
-e9 tls::schedule::message_hash Lex
-e9 tls::schedule::verify_data Lex
-e9 tls::server::ServerHandshake::<'_>::on_crypto Lex
-e9 tls::server::ServerHandshake::<'_>::step Lex
-e9 tls::sign::sign_cv Lex
-e9 tls::sign::sign_ecdsa Lex
 e9-at <quic::aead::PacketKeys as std::fmt::Debug>::fmt Unmarked
 e9-at <quic::h3_server::SendError as std::cmp::PartialEq>::eq Derive
 e9-at <tls::flight::Level as std::fmt::Debug>::fmt Derive
@@ -537,117 +393,6 @@ e9-at byteq::queue::ByteQueue::caps Unmarked
 e9-at byteq::queue::ByteQueue::caps::{closure#0} Unmarked
 e9-at byteq::queue::ByteQueue::newest Unmarked
 e9-at byteq::queue::ByteQueue::newest::{closure#0} Unmarked
-e9-at crypto::aes::add_round_key_exec Lex
-e9-at crypto::aes::aes128_encrypt_block Lex
-e9-at crypto::aes::encrypt_rk Lex
-e9-at crypto::aes::expand_key Lex
-e9-at crypto::aes::gmul_ct Lex
-e9-at crypto::aes::mix_columns_exec Lex
-e9-at crypto::aes::sbox_ct Lex
-e9-at crypto::aes::shift_rows_exec Lex
-e9-at crypto::aes::sub_bytes_exec Lex
-e9-at crypto::aes::xtime_ct Lex
-e9-at crypto::bignum::addmul Lex
-e9-at crypto::bignum::cond_sub Lex
-e9-at crypto::bignum::ct_mask Lex
-e9-at crypto::bignum::limbs_from_be_n Lex
-e9-at crypto::bignum::limbs_to_be_n Lex
-e9-at crypto::bignum::mont_mul_n Lex
-e9-at crypto::bignum::mont_row Lex
-e9-at crypto::bignum::neg_inv64 Lex
-e9-at crypto::bignum::newton_step Lex
-e9-at crypto::bignum::pad_be Lex
-e9-at crypto::bignum::pow2_mod Lex
-e9-at crypto::bignum::select_n Lex
-e9-at crypto::bignum::shift_down Lex
-e9-at crypto::bignum::sub_n Lex
-e9-at crypto::ct::declassify::<bool> Lex
-e9-at crypto::ct::declassify::<u64> Lex
-e9-at crypto::ecdsa::bits2octets_exec Lex
-e9-at crypto::ecdsa::cat33 Lex
-e9-at crypto::ecdsa::cat64 Lex
-e9-at crypto::ecdsa::cat97 Lex
-e9-at crypto::ecdsa::der_start Lex
-e9-at crypto::ecdsa::ecdsa_r_exec Lex
-e9-at crypto::ecdsa::ecdsa_s_exec Lex
-e9-at crypto::ecdsa::p256_ecdsa_sign Lex
-e9-at crypto::ecdsa::push_der_uint Lex
-e9-at crypto::ecdsa::reduce_n Lex
-e9-at crypto::ecdsa::rfc6979_init_exec Lex
-e9-at crypto::ecdsa::rfc6979_next Lex
-e9-at crypto::ecdsa::sc_add Lex
-e9-at crypto::ecdsa::sc_in Lex
-e9-at crypto::ecdsa::sc_mul Lex
-e9-at crypto::ecdsa::sc_out Lex
-e9-at crypto::ecdsa::serialize_ecdsa_der Lex
-e9-at crypto::gcm::aes128_gcm_open Lex
-e9-at crypto::gcm::aes128_gcm_seal Lex
-e9-at crypto::gcm::ctr_block Lex
-e9-at crypto::gcm::gcm_tag_exec Lex
-e9-at crypto::gcm::gctr_append Lex
-e9-at crypto::gcm::gf128_mul_exec Lex
-e9-at crypto::gcm::ghash_padded Lex
-e9-at crypto::gcm::load_be128 Lex
-e9-at crypto::gcm::store_be128 Lex
-e9-at crypto::hkdf::copy_t Lex
-e9-at crypto::hkdf::hkdf_expand Lex
-e9-at crypto::hkdf::hkdf_extract Lex
-e9-at crypto::hmac::hmac_sha256 Lex
-e9-at crypto::hmac::hmac_sha256_core Lex
-e9-at crypto::mont::adc Lex
-e9-at crypto::mont::add4 Lex
-e9-at crypto::mont::add_mod Lex
-e9-at crypto::mont::eq4 Lex
-e9-at crypto::mont::is_zero4 Lex
-e9-at crypto::mont::limbs_from_be Lex
-e9-at crypto::mont::limbs_to_be Lex
-e9-at crypto::mont::load_be64 Lex
-e9-at crypto::mont::mac Lex
-e9-at crypto::mont::mont_mul Lex
-e9-at crypto::mont::mont_pow Lex
-e9-at crypto::mont::mont_step Lex
-e9-at crypto::mont::sbb Lex
-e9-at crypto::mont::select4 Lex
-e9-at crypto::mont::sub4 Lex
-e9-at crypto::mont::sub_mod Lex
-e9-at crypto::p256::fe_add Lex
-e9-at crypto::p256::fe_eq Lex
-e9-at crypto::p256::fe_from_be Lex
-e9-at crypto::p256::fe_inv Lex
-e9-at crypto::p256::fe_is_zero Lex
-e9-at crypto::p256::fe_mul Lex
-e9-at crypto::p256::fe_sub Lex
-e9-at crypto::p256::fe_to_be Lex
-e9-at crypto::p256::g_point Lex
-e9-at crypto::p256::on_curve_fe Lex
-e9-at crypto::p256::p256_ecdh Lex
-e9-at crypto::p256::p256_public_key Lex
-e9-at crypto::p256::point_add_ct Lex
-e9-at crypto::p256::scalar_in_range Lex
-e9-at crypto::p256::scalar_mult_ct Lex
-e9-at crypto::p256::sec1_decode_exec Lex
-e9-at crypto::p256::sec1_encode_affine Lex
-e9-at crypto::p256::sel_pt Lex
-e9-at crypto::rsa::emsa_pss_encode_exec Lex
-e9-at crypto::rsa::mgf1_exec Lex
-e9-at crypto::rsa::mod_pow_ct Lex
-e9-at crypto::rsa::modulus_bits Lex
-e9-at crypto::rsa::pow_step_ct Lex
-e9-at crypto::rsa::rsa_pss_sha256_sign Lex
-e9-at crypto::rsa::rsa_pss_sign_inner Lex
-e9-at crypto::rsa::rsasp1 Lex
-e9-at crypto::sha256::add32_exec Lex
-e9-at crypto::sha256::bsig0_exec Lex
-e9-at crypto::sha256::bsig1_exec Lex
-e9-at crypto::sha256::ch_exec Lex
-e9-at crypto::sha256::compress Lex
-e9-at crypto::sha256::maj_exec Lex
-e9-at crypto::sha256::schedule Lex
-e9-at crypto::sha256::sha256 Lex
-e9-at crypto::sha256::sha256_cat Lex
-e9-at crypto::sha256::ssig0_exec Lex
-e9-at crypto::sha256::ssig1_exec Lex
-e9-at crypto::sha256::words_be Lex
 e9-at h3::codes::is_h2_reserved_frame GhostAttr
 e9-at h3::codes::is_h2_reserved_setting GhostAttr
 e9-at h3::message::tchar_lc GhostAttr
@@ -779,104 +524,3 @@ e9-at server::run::{closure#0} Unmarked
 e9-at server::send_all Unmarked
 e9-at server::setopt Unmarked
 e9-entry server::main ok
-e9-lex crates/crypto/src/aes.rs:11374 cfg_attr Refused
-e9-lex crates/crypto/src/aes.rs:12090 cfg_attr Refused
-e9-lex crates/crypto/src/aes.rs:12626 cfg_attr Refused
-e9-lex crates/crypto/src/aes.rs:13143 cfg_attr Refused
-e9-lex crates/crypto/src/aes.rs:14885 cfg_attr Refused
-e9-lex crates/crypto/src/aes.rs:16841 cfg_attr Refused
-e9-lex crates/crypto/src/aes.rs:19931 cfg_attr Refused
-e9-lex crates/crypto/src/aes.rs:21589 cfg_attr Refused
-e9-lex crates/crypto/src/aes.rs:5214 cfg_attr Refused
-e9-lex crates/crypto/src/aes.rs:6051 cfg_attr Refused
-e9-lex crates/crypto/src/bignum.rs:12608 cfg_attr Refused
-e9-lex crates/crypto/src/bignum.rs:16198 cfg_attr Refused
-e9-lex crates/crypto/src/bignum.rs:19486 cfg_attr Refused
-e9-lex crates/crypto/src/bignum.rs:19705 cfg_attr Refused
-e9-lex crates/crypto/src/bignum.rs:21410 cfg_attr Refused
-e9-lex crates/crypto/src/bignum.rs:23787 cfg_attr Refused
-e9-lex crates/crypto/src/bignum.rs:25917 cfg_attr Refused
-e9-lex crates/crypto/src/bignum.rs:28747 cfg_attr Refused
-e9-lex crates/crypto/src/bignum.rs:30943 cfg_attr Refused
-e9-lex crates/crypto/src/bignum.rs:32244 cfg_attr Refused
-e9-lex crates/crypto/src/bignum.rs:35484 cfg_attr Refused
-e9-lex crates/crypto/src/bignum.rs:38062 cfg_attr Refused
-e9-lex crates/crypto/src/bignum.rs:6649 cfg_attr Refused
-e9-lex crates/crypto/src/bignum.rs:9039 cfg_attr Refused
-e9-lex crates/crypto/src/ecdsa.rs:19477 cfg_attr Refused
-e9-lex crates/crypto/src/ecdsa.rs:20028 cfg_attr Refused
-e9-lex crates/crypto/src/ecdsa.rs:21278 cfg_attr Refused
-e9-lex crates/crypto/src/ecdsa.rs:21925 cfg_attr Refused
-e9-lex crates/crypto/src/ecdsa.rs:22429 cfg_attr Refused
-e9-lex crates/crypto/src/ecdsa.rs:23251 cfg_attr Refused
-e9-lex crates/crypto/src/ecdsa.rs:23840 cfg_attr Refused
-e9-lex crates/crypto/src/ecdsa.rs:25039 cfg_attr Refused
-e9-lex crates/crypto/src/ecdsa.rs:25786 cfg_attr Refused
-e9-lex crates/crypto/src/ecdsa.rs:26274 cfg_attr Refused
-e9-lex crates/crypto/src/ecdsa.rs:27141 cfg_attr Refused
-e9-lex crates/crypto/src/ecdsa.rs:28640 cfg_attr Refused
-e9-lex crates/crypto/src/ecdsa.rs:29289 cfg_attr Refused
-e9-lex crates/crypto/src/ecdsa.rs:6286 cfg_attr Refused
-e9-lex crates/crypto/src/gcm.rs:10131 cfg_attr Refused
-e9-lex crates/crypto/src/gcm.rs:16219 cfg_attr Refused
-e9-lex crates/crypto/src/gcm.rs:22975 cfg_attr Refused
-e9-lex crates/crypto/src/gcm.rs:26210 cfg_attr Refused
-e9-lex crates/crypto/src/gcm.rs:27482 cfg_attr Refused
-e9-lex crates/crypto/src/gcm.rs:5088 cfg_attr Refused
-e9-lex crates/crypto/src/gcm.rs:6257 cfg_attr Refused
-e9-lex crates/crypto/src/gcm.rs:9409 cfg_attr Refused
-e9-lex crates/crypto/src/hkdf.rs:2463 cfg_attr Refused
-e9-lex crates/crypto/src/hkdf.rs:3157 cfg_attr Refused
-e9-lex crates/crypto/src/hkdf.rs:3579 cfg_attr Refused
-e9-lex crates/crypto/src/hmac.rs:1444 cfg_attr Refused
-e9-lex crates/crypto/src/hmac.rs:3251 cfg_attr Refused
-e9-lex crates/crypto/src/mont.rs:13669 cfg_attr Refused
-e9-lex crates/crypto/src/mont.rs:15900 cfg_attr Refused
-e9-lex crates/crypto/src/mont.rs:21696 cfg_attr Refused
-e9-lex crates/crypto/src/mont.rs:25616 cfg_attr Refused
-e9-lex crates/crypto/src/mont.rs:26117 cfg_attr Refused
-e9-lex crates/crypto/src/mont.rs:27144 cfg_attr Refused
-e9-lex crates/crypto/src/mont.rs:28159 cfg_attr Refused
-e9-lex crates/crypto/src/mont.rs:29475 cfg_attr Refused
-e9-lex crates/crypto/src/mont.rs:29835 cfg_attr Refused
-e9-lex crates/crypto/src/mont.rs:30530 cfg_attr Refused
-e9-lex crates/crypto/src/mont.rs:31444 cfg_attr Refused
-e9-lex crates/crypto/src/mont.rs:3178 cfg_attr Refused
-e9-lex crates/crypto/src/mont.rs:38771 cfg_attr Refused
-e9-lex crates/crypto/src/mont.rs:44123 cfg_attr Refused
-e9-lex crates/crypto/src/mont.rs:44875 cfg_attr Refused
-e9-lex crates/crypto/src/mont.rs:45933 cfg_attr Refused
-e9-lex crates/crypto/src/p256.rs:15617 cfg_attr Refused
-e9-lex crates/crypto/src/p256.rs:16137 cfg_attr Refused
-e9-lex crates/crypto/src/p256.rs:16555 cfg_attr Refused
-e9-lex crates/crypto/src/p256.rs:16997 cfg_attr Refused
-e9-lex crates/crypto/src/p256.rs:19272 cfg_attr Refused
-e9-lex crates/crypto/src/p256.rs:19710 cfg_attr Refused
-e9-lex crates/crypto/src/p256.rs:20114 cfg_attr Refused
-e9-lex crates/crypto/src/p256.rs:21363 cfg_attr Refused
-e9-lex crates/crypto/src/p256.rs:23863 cfg_attr Refused
-e9-lex crates/crypto/src/p256.rs:26114 cfg_attr Refused
-e9-lex crates/crypto/src/p256.rs:27785 cfg_attr Refused
-e9-lex crates/crypto/src/p256.rs:31061 cfg_attr Refused
-e9-lex crates/crypto/src/p256.rs:7773 cfg_attr Refused
-e9-lex crates/crypto/src/p256.rs:8502 cfg_attr Refused
-e9-lex crates/crypto/src/p256.rs:9488 cfg_attr Refused
-e9-lex crates/crypto/src/rsa.rs:13150 cfg_attr Refused
-e9-lex crates/crypto/src/rsa.rs:16147 cfg_attr Refused
-e9-lex crates/crypto/src/rsa.rs:18120 cfg_attr Refused
-e9-lex crates/crypto/src/rsa.rs:24613 cfg_attr Refused
-e9-lex crates/crypto/src/rsa.rs:4967 cfg_attr Refused
-e9-lex crates/crypto/src/rsa.rs:6973 cfg_attr Refused
-e9-lex crates/crypto/src/rsa.rs:8879 cfg_attr Refused
-e9-lex crates/crypto/src/sha256.rs:10109 cfg_attr Refused
-e9-lex crates/crypto/src/sha256.rs:13818 cfg_attr Refused
-e9-lex crates/crypto/src/sha256.rs:19831 cfg_attr Refused
-e9-lex crates/crypto/src/sha256.rs:23417 cfg_attr Refused
-e9-lex crates/crypto/src/sha256.rs:6103 cfg_attr Refused
-e9-lex crates/crypto/src/sha256.rs:6333 cfg_attr Refused
-e9-lex crates/crypto/src/sha256.rs:6520 cfg_attr Refused
-e9-lex crates/crypto/src/sha256.rs:6716 cfg_attr Refused
-e9-lex crates/crypto/src/sha256.rs:6935 cfg_attr Refused
-e9-lex crates/crypto/src/sha256.rs:7153 cfg_attr Refused
-e9-lex crates/crypto/src/sha256.rs:7357 cfg_attr Refused
-e9-lex crates/crypto/src/sha256.rs:8370 cfg_attr Refused

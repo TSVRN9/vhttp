@@ -1,8 +1,8 @@
 e9 <e9fix::NegDerived as std::cmp::PartialEq>::eq Derive
 e9 <e9fix::PosClone as std::clone::Clone>::clone ok
 e9 <e9up::U as e9up::Tr>::m Unmarked
-e9 <revp_derive::RevExtAfter as std::clone::Clone>::clone ok
-e9 <revp_derive::RevExtBodyAfter as std::clone::Clone>::clone ok
+e9 <revp_derive::RevExtAfter as std::clone::Clone>::clone DeriveSelf
+e9 <revp_derive::RevExtBodyAfter as std::clone::Clone>::clone DeriveSelf
 e9 e9attrm::neg_attr_m Lex
 e9 e9cattr::neg_crate_attr Lex
 e9 e9cfg::neg_cfg_alias Cfg
@@ -39,7 +39,7 @@ e9 e9passok::pos_pass_root ok
 e9 e9pmuse::neg_proc_macro Macro
 e9 e9up::up_by_const Unmarked
 e9 e9up::up_by_static Unmarked
-e9 e9vkg::vkg Args
+e9 e9vkg::vkg ok
 e9 revp_aliasconst::rev_alias_const CfgSite
 e9 revp_callconst::rev_call_const CfgSite
 e9 revp_callfn::rev_call_fn Cfg
@@ -47,10 +47,10 @@ e9 revp_cfg::rev_cfg_alias Cfg
 e9 revp_cfg::rev_cfg_arm Lex
 e9 revp_cfg::rev_cfg_debug Cfg
 e9 revp_cfg::rev_cfg_stmt Lex
-e9 revp_derive::rev_clone_after ok
-e9 revp_derive::rev_clone_body_after ok
-e9 revp_derive::rev_gfmv_exec ok
-e9 revp_derive::rev_opaque_exec ok
+e9 revp_derive::rev_clone_after DeriveSelf
+e9 revp_derive::rev_clone_body_after DeriveSelf
+e9 revp_derive::rev_gfmv_exec GhostAttr
+e9 revp_derive::rev_opaque_exec GhostAttr
 e9 revp_env::rev_env Macro
 e9 revp_ext::rev_ext_dbg Lex
 e9 revp_nest::rev_nested Lex
@@ -67,6 +67,8 @@ e9 rp_passwrap::rp_passwrap_root Lex
 e9 shell::run ok
 e9-at <e9fix::NegDerived as std::cmp::PartialEq>::eq Derive
 e9-at <e9up::U as e9up::Tr>::m Unmarked
+e9-at <revp_derive::RevExtAfter as std::clone::Clone>::clone DeriveSelf
+e9-at <revp_derive::RevExtBodyAfter as std::clone::Clone>::clone DeriveSelf
 e9-at e9attrm::neg_attr_m Lex
 e9-at e9cattr::neg_crate_attr Lex
 e9-at e9cfg::neg_cfg_alias Cfg
@@ -89,7 +91,6 @@ e9-at e9passok::pos_pass Unmarked
 e9-at e9pmuse::neg_proc_macro Macro
 e9-at e9up::up_by_const Unmarked
 e9-at e9up::up_by_static Unmarked
-e9-at e9vkg::vkg Args
 e9-at revp_aliasconst::rev_alias_const CfgSite
 e9-at revp_callconst::rev_call_const CfgSite
 e9-at revp_callfn::rev_call_fn Cfg
@@ -97,6 +98,8 @@ e9-at revp_cfg::rev_cfg_alias Cfg
 e9-at revp_cfg::rev_cfg_arm Lex
 e9-at revp_cfg::rev_cfg_debug Cfg
 e9-at revp_cfg::rev_cfg_stmt Lex
+e9-at revp_derive::rev_gfmv_exec GhostAttr
+e9-at revp_derive::rev_opaque_exec GhostAttr
 e9-at revp_env::rev_env Macro
 e9-at revp_ext::rev_ext_dbg Lex
 e9-at revp_nest::rev_nested Lex

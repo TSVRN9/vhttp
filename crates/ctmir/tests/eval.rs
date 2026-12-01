@@ -176,7 +176,7 @@ fn eval_panic() {
 #[ignore]
 fn eval_probe() {
     let dir = std::env::var("CT_DUMP_DIR").expect("CT_DUMP_DIR");
-    let m = dec(&std::fs::read(format!("{dir}/crypto/mir-crypto.json")).unwrap());
+    let m = dec(&std::fs::read(format!("{dir}/shipped/mir-crypto.json")).unwrap());
     let pol = ctmir::policy::parse_manifests(&vec![std::fs::read("../../tools/ct-driver/manifest.txt").unwrap()]).unwrap();
     let tb = tabs(&m).unwrap();
     let st = std::fs::read_to_string("../../tools/ct-driver/selftest.txt").unwrap();

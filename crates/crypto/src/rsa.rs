@@ -124,7 +124,7 @@ pub open spec fn spec_rsassa_pss_sign(k: RsaKeySpec, msg: Seq<u8>, salt: Seq<u8>
 /// RFC 8017 §8.1.1 with the public n and secret d apart, because ct labels are per parameter.
 /// Primality in `rsa_key_wf` can be established by no verified code; it flows up to the trusted
 /// shell's key loading.
-#[cfg_attr(ct_check, ct::secret(d, salt, msg), ct::public(n))]
+#[ct::secret(d, salt, msg)] #[ct::public(n)]
 pub(crate) fn rsa_pss_sign_inner(n: &[u8], d: &[u8], msg: &[u8], salt: &[u8], Ghost(ks): Ghost<RsaKeySpec>) -> (r: Vec<u8>)
     requires
         rsa_key_wf(ks),
@@ -184,7 +184,7 @@ proof fn lemma_mgf1_len(seed: Seq<u8>, len: nat)
 }
 
 /// RFC 8017 Appendix B.2.1; verified against mgf1_sha256. 512 is the largest emLen we sign with.
-#[cfg_attr(ct_check, ct::secret(seed), ct::public(len))]
+#[ct::secret(seed)] #[ct::public(len)]
 fn mgf1_exec(seed: &[u8; 32], len: usize) -> (r: Vec<u8>)
     requires
         len <= 512,
@@ -237,7 +237,7 @@ fn mgf1_exec(seed: &[u8; 32], len: usize) -> (r: Vec<u8>)
 /// RFC 8017 §9.1.1 steps 2 and 5-12, in the order of the spec's let chain; verified against
 /// emsa_pss_encode. 2047..=4095 are the emBits of the 2048-4096-bit moduli of `rsa_key_wf`.
 /// The length of msg is public: it sets the block count of sha256's loop. Only its content is secret.
-#[cfg_attr(ct_check, ct::secret(salt, msg), ct::public(em_bits))]
+#[ct::secret(salt, msg)] #[ct::public(em_bits)]
 fn emsa_pss_encode_exec(msg: &[u8], em_bits: usize, salt: &[u8]) -> (r: Vec<u8>)
     requires
         msg@.len() <= MAX_INPUT_LEN,
@@ -373,7 +373,7 @@ proof fn lemma_pow2_256(j: nat)
 /// The bit length of the public modulus. Only the low 512 octets are read, which the requires
 /// makes enough. The only fn that branches on n.
 #[verifier::spinoff_prover]
-#[cfg_attr(ct_check, ct::public(n))]
+#[ct::public(n)]
 fn modulus_bits(n: &[u8]) -> (r: usize)
     requires
         bitlen(os2ip(n@)) <= 4096,
@@ -459,7 +459,7 @@ fn modulus_bits(n: &[u8]) -> (r: usize)
 }
 
 // One always-multiply step.
-#[cfg_attr(ct_check, ct::secret(r, x, bit, m, mp), ct::public(nl))]
+#[ct::secret(r, x, bit, m, mp)] #[ct::public(nl)]
 fn pow_step_ct(r: &[u64; 64], x: &[u64; 64], bit: u64, m: &[u64; 64], mp: u64, nl: usize, Ghost(ri): Ghost<int>, Ghost(xd): Ghost<int>, Ghost(ev): Ghost<nat>) -> (o: [u64; 64])
     requires
         1 <= nl <= 64,
@@ -503,7 +503,7 @@ proof fn lemma_prefix_step(hi: int, p: int)
 
 // x^e in Montgomery form, 8k always-multiply steps: time depends on k and nl only.
 // ponytail: no CRT or window, 7 ms at 2048 bits, 52 ms at 4096; a 4-bit window saves about 37%, CRT about 75%, at the cost of a general FLT proof
-#[cfg_attr(ct_check, ct::secret(x, e, m, mp, one), ct::public(k, nl))]
+#[ct::secret(x, e, m, mp, one)] #[ct::public(k, nl)]
 fn mod_pow_ct(x: &[u64; 64], e: &[u8], k: usize, m: &[u64; 64], mp: u64, one: &[u64; 64], nl: usize, Ghost(ri): Ghost<int>) -> (r: [u64; 64])
     requires
         e@.len() == k,
@@ -697,7 +697,7 @@ proof fn lemma_rsq(nl: nat)
 /// RFC 8017 §5.2.1 RSASP1, form (a): m^d mod n as k octets.
 /// nl comes from the public k. n, d and em may be any length, with leading zeros; their lengths are public: pad_be's copy depends on them. The exponent loop runs 8k bits whatever d's length.
 #[verifier::spinoff_prover]
-#[cfg_attr(ct_check, ct::secret(n, d, em), ct::public(k))]
+#[ct::secret(n, d, em)] #[ct::public(k)]
 fn rsasp1(n: &[u8], d: &[u8], em: &[u8], k: usize) -> (r: Vec<u8>)
     requires
         256 <= k <= 512,

@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 set -o pipefail
-# ct-lib.sh: the report readers of ct-check.sh (sourced; the sourcer defines fail and CT_OUT).
+# ct-lib.sh: the report readers of ct-check.sh and the shipped build (sourced; the sourcer defines fail, CT_OUT and root).
 
 # grep_hits [-v] PATTERN FILE..: (ERE) prints the matching lines; returns 0 on a match, 1 on none, and
 # fails on a missing file or a grep exit of 2 or more (a bare `grep .. && fail` reads those as no match).
@@ -98,4 +98,67 @@ cost_no_missing() {
     while IFS= read -r p; do
         grep -qF -e "bounded $p deg=" -e "none $p " -e "cost-rel $p k1=" "$@" || fail "cost-root with no verdict: $p"
     done < "$CT_OUT/cost-roots.txt"
+}
+
+# The shipped build (design §6.9): Verus's Erase-mode compile with -Zinline-mir=no, its flags in .cargo/shipped.toml (named
+# with --config only, since profile rustflags need nightly cargo), under tools/ct-driver as the workspace wrapper, so one
+# rustc invocation per crate writes both the object code and the MIR dump. ct-check, ct-binary and interop build with it.
+# The workspace crates of `-p server`, each dumped:
+shipped_crates=byteq,crypto,h3,quic,quictls,server,tls,wire
+
+# ct_driver <target-dir>: builds tools/ct-driver (linked against the pinned toolchain's rustc_private) into <target-dir> and
+# prints the directory that holds the `ct-driver` binary. Needs $root.
+ct_driver() {
+    [ $# -eq 1 ] || fail "ct_driver: usage: ct_driver TARGET_DIR"
+    cdsr=$(rustc --print sysroot) || fail "rustc --print sysroot failed"
+    RUSTC_BOOTSTRAP=1 RUSTFLAGS="-L $cdsr/lib -C link-args=-Wl,-rpath,$cdsr/lib" \
+        cargo build --release --locked -q --manifest-path "$root/tools/ct-driver/Cargo.toml" --target-dir "$1" \
+        || fail "driver build failed"
+    [ -x "$1/release/ct-driver" ] || fail "driver build wrote no $1/release/ct-driver"
+    echo "$1/release"
+}
+
+# shipped_check <shipped.toml> <manifest-parsers.txt>: every flag that shapes what the analysis sees is in the shipped config,
+# so its per-package copies must not drift (a package entry replaces the profile's rustflags): the package entries other
+# than verus_builtin's are exactly the manifest's `translate-crate` crates, each one's rustflags exactly the profile's plus
+# -Zalways-encode-mir, and verus_builtin's exactly the profile's `--cfg verus_keep_ghost` and `-Zinline-mir=no`.
+shipped_check() {
+    [ $# -eq 2 ] || fail "shipped_check: usage: shipped_check SHIPPED_TOML MANIFEST"
+    python3 -I - "$1" "$2" "$root" <<'PY' || fail "shipped_check: $1 and $2 disagree (above)"
+import os, re, sys, tomllib
+cfg, man, root = sys.argv[1], sys.argv[2], sys.argv[3]
+rel = tomllib.load(open(cfg, 'rb'))['profile']['release']
+want = {m.group(1) for m in re.finditer(r'(?m)^[ \t]*translate-crate[ \t]+([^\s#]+)', open(man).read())}
+pk = {k: v for k, v in rel.get('package', {}).items() if k != 'verus_builtin'}
+bad = []
+if set(pk) != want:
+    bad.append('%s: per-package entries %s, translate-crate crates %s' % (cfg, sorted(pk), sorted(want)))
+# verus_builtin registers its tools and features itself: it keeps only the profile's cfg and -Zinline-mir=no.
+vb = rel.get('package', {}).get('verus_builtin', {}).get('rustflags')
+if vb != [f for f in rel['rustflags'] if f in ('--cfg', 'verus_keep_ghost', '-Zinline-mir=no')]:
+    bad.append("%s: [profile.release.package.verus_builtin] rustflags are not the profile's --cfg verus_keep_ghost and -Zinline-mir=no" % cfg)
+for k, v in sorted(pk.items()):
+    if v.get('rustflags') != rel['rustflags'] + ['-Zalways-encode-mir']:
+        bad.append("%s: [profile.release.package.%s] rustflags are not the profile's plus -Zalways-encode-mir" % (cfg, k))
+for b in bad:
+    print('shipped_check: ' + b, file=sys.stderr)
+sys.exit(1 if bad else 0)
+PY
+}
+
+# shipped <driver dir> <out> <crates> <cargo subcommand> <args..>: cargo with the shipped build's configuration and
+# ct-driver as the workspace wrapper, dumping each of the comma-separated <crates> to <out>/mir-<crate>.json. The wrapper is named `ct-driver`, found through PATH with <driver dir> put
+# first: cargo hashes the wrapper's path into every crate's -C metadata, so an absolute path would make the object code
+# (and ct-binary's digests) depend on where the driver was built. Fails unless the name resolves to <driver dir>'s binary
+# (no other ct-driver on PATH may stand in for the dumper); the resolved path goes to stderr, the build log. Its variables
+# are shp_*: a sourced fn shares the caller's globals.
+shipped() {
+    [ $# -ge 4 ] || fail "shipped: usage: shipped DRIVER_DIR OUT CRATES SUBCOMMAND [ARGS..]"
+    shp_dir=$1 shp_out=$2 shp_crates=$3
+    shift 3
+    shp_path=$(PATH=$shp_dir:$PATH command -v ct-driver) || fail "shipped: no ct-driver in $shp_dir"
+    [ "$shp_path" = "$shp_dir/ct-driver" ] || fail "shipped: ct-driver resolves to $shp_path, not $shp_dir/ct-driver"
+    echo "shipped: ct-driver is $shp_path" >&2
+    PATH=$shp_dir:$PATH RUSTC_BOOTSTRAP=1 RUSTC_WORKSPACE_WRAPPER=ct-driver CT_CRATES=$shp_crates CT_OUT=$shp_out \
+        cargo --config "$root/.cargo/shipped.toml" "$@"
 }

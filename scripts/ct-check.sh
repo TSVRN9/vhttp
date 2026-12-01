@@ -1,9 +1,11 @@
 #!/bin/sh
 # Constant-time and step-bound checks through the verified front end. Builds tools/ct-driver (the
 # decision-free MIR dumper) and tools/ct-front (I/O around the verified ctmir::pipeline), then
-# dumps each run's crates (scripts/ct-zarr.py checks every dump) and runs ct-front over the dumps:
-# the fixtures' verdicts against tools/ct-fixtures/expected.txt; E9's fixtures against tools/ct-fixtures/e9/expected.txt;
-# the selftest vectors
+# dumps each run's crates (scripts/ct-zarr.py checks every dump) and runs ct-front over the dumps. Every
+# dump build is the shipped build's configuration (ct-lib.sh `shipped`, .cargo/shipped.toml), and the
+# crypto, parser and E9 real-tree dumps come from the shipped build itself (`-p server`, run `shipped`):
+# the fixtures' verdicts against tools/ct-fixtures/expected.txt; E9's fixtures against tools/ct-fixtures/e9/expected-erase.txt;
+# the real tree's E9 report against tools/ct-driver/expected-e9.txt; the selftest vectors
 # (tools/ct-driver/selftest.txt) over crypto and over the parser crates (wire, h3, quic); the
 # fixtures' and the parser targets' step bounds against their expected-cost.txt; the relative-cost fixtures
 # (tools/ct-fixtures/rel) against expected-cost-rel.txt; crypto's roots
@@ -26,35 +28,31 @@ CT_OUT=${CT_OUT:-$CT_TARGET_DIR/out}
 unset CARGO_TARGET_DIR RUSTFLAGS
 fail() { echo "ct-check: $*" >&2; exit 1; }
 
-sr=$(rustc --print sysroot)
-RUSTC_BOOTSTRAP=1 RUSTFLAGS="-L $sr/lib -C link-args=-Wl,-rpath,$sr/lib" \
-    cargo build --release --locked -q --manifest-path "$root/tools/ct-driver/Cargo.toml" \
-    --target-dir "$CT_TARGET_DIR/driver" || fail "driver build failed"
-driver=$CT_TARGET_DIR/driver/release/ct-driver
+. "$root/scripts/ct-lib.sh"
+driver=$(ct_driver "$CT_TARGET_DIR/driver") || exit 1
 cargo build --release --locked -q --manifest-path "$root/tools/ct-front/Cargo.toml" --target-dir "$CT_TARGET_DIR/front" \
     || fail "ct-front build failed"
 front_bin=$CT_TARGET_DIR/front/release/ct-front
 
-# dump <run> <crates> <encode> <cargo args..>: a fresh dump build of each of the comma-separated
-# <crates> (cargo skips fresh crates, and CT_* are not cargo inputs, so clean them first), the
-# comma-separated <encode> crates with -Zalways-encode-mir; empties $CT_OUT/<run>, fails unless
-# each crate's mir-<crate>.json exists and passes ct-zarr.py.
+# dump <run> <crates> <cargo args..>: a fresh dump build (ct-lib.sh `shipped`) of each of the
+# comma-separated <crates> (cargo skips fresh crates, and CT_* are not cargo inputs, so clean them first); empties
+# $CT_OUT/<run>, fails unless each crate's mir-<crate>.json exists and passes ct-zarr.py. With $zarr set (a
+# comma-separated list), only those crates' dumps get the ct-zarr diagnostic: the shipped run's tls, quictls and server
+# dumps are read by E9 alone, which lowers no body (ct-zarr guards the translator's inputs).
 dump() {
-    run=$1 crates=$2 em=$3
-    shift 3
+    run=$1 crates=$2
+    shift 2
     td=$CT_TARGET_DIR/$run
     rm -rf "${CT_OUT:?}/$run"
-    pkgs=$(printf '%s' "$crates" | tr ',' '\n' | sed 's/^/-p /' | tr '\n' ' ')
     for c in $(printf '%s' "$crates" | tr ',' ' '); do
         cargo clean --release -q -p "$c" "$@" --target-dir "$td"
     done
-    # shellcheck disable=SC2086 # $pkgs is the word list `-p a -p b ..`
-    RUSTC_WORKSPACE_WRAPPER=$driver RUSTC_BOOTSTRAP=1 CT_CRATES=$crates CT_ENCODE_MIR=$em CT_OUT=$CT_OUT/$run \
-        cargo build --release --locked -q $pkgs "$@" --target-dir "$td" \
+    shipped "$driver" "$CT_OUT/$run" "$crates" build --release --locked -q "$@" --target-dir "$td" \
         || fail "$run: dump build failed"
     for c in $(printf '%s' "$crates" | tr ',' ' '); do
         f=$CT_OUT/$run/mir-$c.json
         [ -f "$f" ] || fail "$run: no $f"
+        case ",${zarr:-$crates}," in *",$c,"*) ;; *) continue ;; esac
         python3 -I "$root/scripts/ct-zarr.py" "$f" >&2 || fail "$run: $f holds a unit-like array site (above)"
     done
 }
@@ -70,32 +68,35 @@ front() {
     [ -f "$o" ] || fail "ct-front $mode $d wrote no $o"
 }
 
-. "$root/scripts/ct-lib.sh"
-
 ct=$root/tools/ct-driver
 fx=$root/tools/ct-fixtures
 cm=$ct/manifest.txt
 pm=$ct/manifest-parsers.txt
 st=$ct/selftest.txt
-# The parser crates' translate-crate lines name the crates compiled with -Zalways-encode-mir
-# (vest_lib, a registry dependency, is outside the wrapper and keeps rustc's own encoding).
-encode=$(sed -nE 's/^[[:space:]]*translate-crate[[:space:]]+([^[:space:]#]+).*/\1/p' "$pm" | paste -sd, -)
-dump fixtures ct_fixtures "" --manifest-path "$fx/Cargo.toml"
-dump e9fix e9fix,shell,e9up,e9cfg,e9pmuse,e9vkg,e9attrm,e9passok,e9passbad,e9cfgeval,revp_aliasconst,revp_callconst,revp_callfn,revp_cfg,revp_derive,revp_env,revp_ext,revp_nest,revp_pm,revp_tgt,rp_aliasstatic,rp_attrm_local,rp_bscfg,rp_cfgattrtt,rp_cfgeval_v,rp_cfgtt,rp_passwrap "" --manifest-path "$fx/e9/Cargo.toml"
+# The shipped config's per-package copies (-Zalways-encode-mir for the translate-crate crates) cannot drift.
+shipped_check "$root/.cargo/shipped.toml" "$pm"
+dump fixtures ct_fixtures --manifest-path "$fx/Cargo.toml"
+dump e9fix e9fix,shell,e9up,e9cfg,e9pmuse,e9vkg,e9attrm,e9passok,e9passbad,e9cfgeval,revp_aliasconst,revp_callconst,revp_callfn,revp_cfg,revp_derive,revp_env,revp_ext,revp_nest,revp_pm,revp_tgt,rp_aliasstatic,rp_attrm_local,rp_bscfg,rp_cfgattrtt,rp_cfgeval_v,rp_cfgtt,rp_passwrap,e9erase --manifest-path "$fx/e9/Cargo.toml"
 # E9's argument witnesses (review round 4, I4-1): rp_argfile compiled through an `@file` of arguments, e9cattr with an
-# injected `-Zcrate-attr` (cargo rustc: the flag reaches that crate's compile only)
+# injected `-Zcrate-attr` (cargo rustc: the flag reaches that crate's compile only); both under the shipped config
 # (a subshell: an assignment before a shell function call outlives the call in POSIX sh)
-(export RUSTFLAGS="@$fx/e9/e9-argfile.txt"; dump e9arg rp_argfile "" --manifest-path "$fx/e9/Cargo.toml") || fail "e9arg: dump failed"
+(export RUSTFLAGS="@$fx/e9/e9-argfile.txt"; dump e9arg rp_argfile --manifest-path "$fx/e9/Cargo.toml") || fail "e9arg: dump failed"
 rm -rf "${CT_OUT:?}/e9cattr"
 cargo clean --release -q -p e9cattr --manifest-path "$fx/e9/Cargo.toml" --target-dir "$CT_TARGET_DIR/e9cattr"
-RUSTC_WORKSPACE_WRAPPER=$driver RUSTC_BOOTSTRAP=1 CT_CRATES=e9cattr CT_ENCODE_MIR= CT_OUT=$CT_OUT/e9cattr \
-    cargo rustc --release --locked -q -p e9cattr --manifest-path "$fx/e9/Cargo.toml" --target-dir "$CT_TARGET_DIR/e9cattr" \
-    -- '-Zcrate-attr=cfg_attr(debug_assertions,allow(unused))' || fail "e9cattr: dump build failed"
+shipped "$driver" "$CT_OUT/e9cattr" e9cattr rustc --release --locked -q -p e9cattr --manifest-path "$fx/e9/Cargo.toml" \
+    --target-dir "$CT_TARGET_DIR/e9cattr" -- '-Zcrate-attr=cfg_attr(debug_assertions,allow(unused))' || fail "e9cattr: dump build failed"
 [ -f "$CT_OUT/e9cattr/mir-e9cattr.json" ] || fail "e9cattr: no dump"
-dump crypto crypto ""
-dump parsers wire,byteq,h3,quic "$encode"
+# The shipped build: crypto's, the parsers' and E9's real-tree dumps (every workspace crate of -p server) come from it.
+zarr=crypto,wire,byteq,h3,quic
+dump shipped "$shipped_crates" -p server
+unset zarr
+shp=$CT_OUT/shipped
+rm -rf "${CT_OUT:?}/crypto" "${CT_OUT:?}/parsers"
+mkdir -p "$CT_OUT/crypto" "$CT_OUT/parsers"
+# The negative control: RUSTFLAGS is appended after the shipped profile's rustflags (it replaces only [build] rustflags,
+# which no config here sets).
 export RUSTFLAGS='--cfg ct_negative'
-dump negative crypto ""
+dump negative crypto -p crypto
 unset RUSTFLAGS
 # No gate here reads a clock (rule 11). The selftests are gated by exact MIR step counts: each vector's `pass` line against
 # tools/ct-driver/expected-steps.txt (`steps_diff`) and each run's total against tools/ct-driver/step-budget.txt (`budget`),
@@ -123,11 +124,10 @@ echo "ct-check: fixtures $n/$n"
 # ct-front exits 3 when the report holds a failure (E9 incomplete), 0 when E9 holds everywhere, 1 when there
 # is no report. The fixtures hold failures by design, so: exit 3, and the fixtures' lines (each once: two dumps can blame
 # one instance) equal tools/ct-fixtures/e9/expected.txt; a stub is never a root. Then the completeness witness: shell
-# alone (e9-shell.txt) exits 0. Under today's plain build: outside verus!, derives (Clone accepted), a reified
-# stub-shaped closure, vtable/const/static reach, entry ok and entry stub. Spec fns and the Verus attributes exist only
-# in Verus's Erase-mode compile; its verdicts are tools/ct-fixtures/e9/expected-erase.txt, gated once the shipped build
-# is that compile (e9erase too, manifest e9-crates-erase.txt). The real tree's pin is tools/ct-driver/expected-e9.txt (the non-`ok` lines and every `e9-entry` line
-# of E9 over the Erase-mode dumps of server and its 7 crates under tools/ct-driver/e9-crates.txt), gated likewise.
+# alone (e9-shell.txt) exits 0. Every dump is the shipped build's configuration, Verus's Erase mode (Task 16 lane C), so
+# the Verus attributes and the spec stubs are in it: e9erase's witnesses under e9-crates-erase.txt give
+# tools/ct-fixtures/e9/expected-erase.txt, and the real tree's E9 (the shipped dumps of server and its 7 crates under
+# tools/ct-driver/e9-crates.txt) gives tools/ct-driver/expected-e9.txt, both below.
 r=$CT_OUT/e9fix/e9.txt
 rm -f "$r"
 e9rc=0
@@ -150,10 +150,58 @@ hang $t "$front_bin" "e9=$fx/e9/e9-bad-external.txt" "$CT_OUT/e9fix/mir-e9fix.js
     || fail "e9: an external under a member-dir was not refused (exit $e9rc)"
 n=$(wc -l < "$fx/e9/expected.txt" | tr -d ' ')
 echo "ct-check: e9 fixtures $n/$n"
+# The Erase-mode witnesses (e9erase: escapes, derives after an escape, attributes a stub may carry).
+r=$CT_OUT/e9fix/e9-erase.txt
+rm -f "$r"
+e9rc=0
+hang $t "$front_bin" "e9=$fx/e9/e9-crates-erase.txt" "$CT_OUT/e9fix/mir-e9fix.json" "$r" "$CT_OUT/e9fix/mir-shell.json" \
+    "$CT_OUT/e9fix/mir-e9up.json" "$CT_OUT/e9fix/mir-e9erase.json" "$CT_OUT/e9fix/mir-revp_derive.json" \
+    "$CT_OUT/e9fix/mir-e9vkg.json" || e9rc=$?
+[ "$e9rc" -eq 3 ] && [ -f "$r" ] || fail "e9 erase fixtures: ct-front exited $e9rc (3 expected: the fixtures hold failures)"
+grep_hits '(e9fix|shell|e9up|e9erase|revp_derive|e9vkg|e9mac|e9pm|revmac2?)(::|/)' "$r" | LC_ALL=C sort -u > "$CT_OUT/e9fix/e9-erase-fixtures.txt" || fail "e9 erase: no fixture line"
+diff -u "$fx/e9/expected-erase.txt" "$CT_OUT/e9fix/e9-erase-fixtures.txt" || fail "e9 erase fixtures: lines differ from tools/ct-fixtures/e9/expected-erase.txt"
+n=$(wc -l < "$fx/e9/expected-erase.txt" | tr -d ' ')
+echo "ct-check: e9 erase fixtures $n/$n"
+# Args, the refusal of a compile whose arguments differ from the shipped build's: e9vkg dumped again with an extra
+# `--cfg ct_negative` (an allowed key, but no shipped or Verus compile passes it), alone under e9-args.txt.
+export RUSTFLAGS='--cfg ct_negative'
+dump e9args e9vkg -p e9vkg --manifest-path "$fx/e9/Cargo.toml"
+unset RUSTFLAGS
+r=$CT_OUT/e9args/e9.txt
+rm -f "$r"
+e9rc=0
+hang $t "$front_bin" "e9=$fx/e9/e9-args.txt" "$CT_OUT/e9args/mir-e9vkg.json" "$r" || e9rc=$?
+[ "$e9rc" -eq 3 ] && [ -f "$r" ] && [ "$(grep -v ' ok$' "$r" | LC_ALL=C sort)" = "e9 e9vkg::vkg Args
+e9-at e9vkg::vkg Args" ] || fail "e9 args: want exactly e9vkg::vkg Args (exit 3), got exit $e9rc: $(cat "$r" 2>/dev/null)"
+echo "ct-check: e9 args witness"
+# The real tree: E9 over the shipped build's dumps (server's lib and bin and its 7 workspace crates) under
+# tools/ct-driver/e9-crates.txt. It cannot hold yet (code outside verus!, derives, escapes, when_used_as_spec on exec fns:
+# carryovers with their owners), so: exit 3, the culprit lines (every non-`ok` line, and every `e9-entry` line) equal
+# tools/ct-driver/expected-e9.txt, and every verified workspace crate has at least one `ok` root (E9 ran over each dump;
+# server, outside verus! until the cutover, has its lines and its e9-entry line).
+r=$CT_OUT/shipped/e9.txt
+rm -f "$r"
+e9rc=0
+# shellcheck disable=SC2046 # the dump paths have no spaces
+hang $t "$front_bin" "e9=$ct/e9-crates.txt" "$shp/mir-server-bin.json" "$r" $(for c in $(printf '%s' "$shipped_crates" | tr ',' ' '); do
+    printf '%s ' "$shp/mir-$c.json"; done) || e9rc=$?
+[ "$e9rc" -eq 3 ] && [ -f "$r" ] || fail "e9 real tree: ct-front exited $e9rc (3 expected: E9 does not hold on the tree yet)"
+awk '$NF != "ok" || $1 == "e9-entry"' "$r" | LC_ALL=C sort -u > "$CT_OUT/shipped/e9-culprits.txt"
+diff -u "$ct/expected-e9.txt" "$CT_OUT/shipped/e9-culprits.txt" || fail "e9 real tree: culprit lines differ from tools/ct-driver/expected-e9.txt"
+for c in $(printf '%s' "$shipped_crates" | tr ',' ' '); do
+    if [ "$c" = server ]; then # the unverified shell: none of its own defs is in verus! yet (cutover); E9 must still cover it
+        grep_hits '^e9 .*server::' "$r" > /dev/null && grep_hits '^e9-entry server::main ' "$r" > /dev/null \
+            || fail "e9 real tree: no server line or no e9-entry line for server::main"
+        continue
+    fi
+    grep_hits "^e9 <?$c::.* ok\$" "$r" > /dev/null || fail "e9 real tree: no ok root in crate $c"
+done
+ok=$(grep -c '^e9 .* ok$' "$r" || true)
+echo "ct-check: e9 real tree $ok roots ok, $(wc -l < "$ct/expected-e9.txt" | tr -d ' ') culprit lines (pinned)"
 
 # Selftest: every vector line of selftest.txt must report `pass`; counted per crate prefix.
 r=$CT_OUT/crypto/selftest-crypto.txt
-front $cg "selftest=$st" "$CT_OUT/crypto/mir-crypto.json" "$r" "$cm"
+front $cg "selftest=$st" "$shp/mir-crypto.json" "$r" "$cm"
 grep_hits -v '^pass ' "$r" >&2 && fail "selftest: vectors failed (above)"
 budget crypto "$ct/step-budget.txt" "$r"
 steps_diff crypto "$ct/expected-steps.txt" "$r"
@@ -163,7 +211,7 @@ p=$(grep -c "^pass " "$r" || true)
 echo "ct-check: selftest $p/$v"
 
 for c in wire h3 quic; do
-    front $t "selftest=$st" "$CT_OUT/parsers/mir-$c.json" "$CT_OUT/parsers/selftest-$c.txt" "$cm" "$pm"
+    front $t "selftest=$st" "$shp/mir-$c.json" "$CT_OUT/parsers/selftest-$c.txt" "$cm" "$pm"
     grep_hits -v '^pass ' "$CT_OUT/parsers/selftest-$c.txt" >&2 && fail "selftest parsers ($c): vectors failed (above)"
     budget $c "$ct/step-budget.txt" "$CT_OUT/parsers/selftest-$c.txt"
     steps_diff $c "$ct/expected-steps.txt" "$CT_OUT/parsers/selftest-$c.txt"
@@ -191,7 +239,7 @@ echo "ct-check: cost fixtures $n/$n"
 # expected-cost-rel.txt, exactly: k1/k0 and every refusal's payload (review M7). Then the same dump in CT mode under
 # manifest-ct.txt (the SecretTick witness) against expected-rel-ct.txt.
 rx=$fx/rel
-dump rel ct_rel byteq --manifest-path "$rx/Cargo.toml"
+dump rel ct_rel --manifest-path "$rx/Cargo.toml"
 r=$CT_OUT/rel/costrel-ct_rel.txt
 front $t costrel "$CT_OUT/rel/mir-ct_rel.json" "$r" "$rx/manifest.txt"
 cost_no_missing "$rx/manifest.txt" "$r"
@@ -211,7 +259,7 @@ echo "ct-check: costrel fixtures $n/$n, rel CT fixture $(wc -l < "$fx/expected-r
 # expected-cost-<dir>.txt.
 for w in rel-bad rel-nested; do
     c=ct_$(printf '%s' "$w" | tr '-' '_')
-    dump "$w" "byteq,$c" byteq --manifest-path "$fx/$w/Cargo.toml"
+    dump "$w" "byteq,$c" --manifest-path "$fx/$w/Cargo.toml"
     r=$CT_OUT/$w/costrel-$c.txt
     front $t costrel "$CT_OUT/$w/mir-$c.json" "$r" "$fx/$w/manifest.txt"
     cost_no_missing "$fx/$w/manifest.txt" "$r"
@@ -226,7 +274,7 @@ echo "ct-check: wrong-marker fixtures $(cat "$fx/expected-cost-rel-bad.txt" "$fx
 # fails. Re-recording expected-cost.txt cannot hide a lost bound: every `# predicted: bounded`
 # target must still be bounded, and the root count is the pre-registered 36 plus 9b3's sort_ids_w (37).
 for c in wire h3 quic; do
-    front $t cost "$CT_OUT/parsers/mir-$c.json" "$CT_OUT/parsers/cost-$c.txt" "$cm" "$pm" "$ct/cost-targets.txt"
+    front $t cost "$shp/mir-$c.json" "$CT_OUT/parsers/cost-$c.txt" "$cm" "$pm" "$ct/cost-targets.txt"
 done
 reports="$CT_OUT/parsers/cost-wire.txt $CT_OUT/parsers/cost-h3.txt $CT_OUT/parsers/cost-quic.txt"
 # shellcheck disable=SC2086 # $reports is a list of paths without spaces
@@ -255,7 +303,7 @@ lines=$({ grep -rh --include='*.rs' 'declassify(' "$root/crates/crypto/src" || [
 # Crypto: every manifest root ok, no reject, and every `checked` line (each fn's labels) as pinned.
 # F = distinct checked fns, R = manifest roots, D = declassify sites. verify.sh reads this report.
 report=$CT_OUT/crypto/report-crypto.txt
-front $t check "$CT_OUT/crypto/mir-crypto.json" "$report" "$cm"
+front $t check "$shp/mir-crypto.json" "$report" "$cm"
 CT_OUT=$CT_OUT "$root/scripts/ct-report.sh" "$report" "$cm" "$ct/expected-labels.txt" "$CT_OUT/crypto" || exit 1
 f=$(awk '$1 == "checked" { print $2 }' "$report" | LC_ALL=C sort -u | wc -l | tr -d ' ')
 r=$(grep -c '^root ' "$cm")
@@ -315,7 +363,7 @@ sc=$fx/semconf
 cargo test --release --locked -q --manifest-path "$sc/Cargo.toml" --target-dir "$CT_TARGET_DIR/semconf-native" > /dev/null \
     || fail "semconf: native vector run failed"
 diff -u "$sc/vectors.txt" "$CT_TARGET_DIR/semconf-native/semconf-vectors.txt" || fail "semconf: native vectors differ from vectors.txt"
-dump semconf semconf "" --manifest-path "$sc/Cargo.toml"
+dump semconf semconf --manifest-path "$sc/Cargo.toml"
 got=$CT_OUT/semconf/selftest-semconf.txt
 # A `=> panic` vector passes only when the MIR run panics (running out of fuel, 2^32 blocks per
 # activation, is a `fail`); the whole run takes well under a second (a 60 s CPU hang guard), and its steps
