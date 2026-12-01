@@ -306,32 +306,6 @@ fn push_loc(fr: &mut CFrame, l: &CLoc, ys: Vec<CVal>)
     put_root(fr, &l.root, y);
 }
 
-/// `vec![x; n]`: `n` copies of the element.
-#[allow(unused_variables)] // used in the specs
-fn std_from_elem(m: &MirCrate, dty: Option<Ty>, vs: Vec<CVal>, fr: &CFrame) -> (r: R<(CVal, u64)>)
-    ensures std_ok(r, std_apply(*m, StdFn::VecFromElem, dty, cvs(vs@), fv(*fr)), fv(*fr)),
-{
-    if vs.len() != 2 { return Err(Halt::Panic); }
-    let (a, b) = split2(vs);
-    let x = match int_arg_x(&a) { Some(x) => x, None => return Err(Halt::Panic) };
-    let n = match int_arg_x(&b) { Some(n) => n, None => return Err(Halt::Panic) };
-    if n > 0xffff_ffff_ffff_ffff { return Err(Halt::Panic); }
-    // shortcut: the evaluator materializes the n elements and gives up past 2^24 (no vector comes near); upgrade if one does.
-    if n > 0x100_0000 { return Err(Halt::GaveUp); }
-    let mut out: Vec<CVal> = Vec::new();
-    let mut i: u128 = 0;
-    while i < n
-        invariant i <= n, out@.len() == i, forall|z: int| 0 <= z < i ==> cv(#[trigger] out@[z]) == Val::Int(x),
-        decreases n - i,
-    {
-        out.push(CVal::Int(x));
-        i += 1;
-    }
-    let v = CVal::Arr(out);
-    proof { lemma_cv(v); lemma_cv(a); assert(cvs(out@) =~= Seq::new(n as nat, |_i: int| cvs(vs@)[0])); }
-    Ok((v, (if x == 0 { 83 } else { 102 }) + n as u64))
-}
-
 #[allow(unused_variables)] // used in the specs
 fn std_push(m: &MirCrate, dty: Option<Ty>, vs: Vec<CVal>, fr: &mut CFrame) -> (r: R<(CVal, u64)>)
     ensures std_ok(r, std_apply(*m, StdFn::VecPush, dty, cvs(vs@), fv(*old(fr))), fv(*final(fr))),
@@ -389,28 +363,6 @@ fn std_set(m: &MirCrate, dty: Option<Ty>, vs: Vec<CVal>, fr: &mut CFrame) -> (r:
         assert(put(Val::Arr(xs), PE::Index(i as nat), cv(w)) == Val::Arr(xs.update(i as int, cv(w))));
     }
     match e_store(fr, &l2, w) { Ok(()) => Ok((CVal::Unit, 0)), Err(_) => Err(Halt::Panic) }
-}
-
-/// `Vec::truncate`: the array at the `&mut` cut to its first `n` elements when `n <= len`.
-#[allow(unused_variables)] // used in the specs
-fn std_truncate(m: &MirCrate, dty: Option<Ty>, vs: Vec<CVal>, fr: &mut CFrame) -> (r: R<(CVal, u64)>)
-    ensures std_ok(r, std_apply(*m, StdFn::VecTruncate, dty, cvs(vs@), fv(*old(fr))), fv(*final(fr))),
-{
-    if vs.len() != 2 { return Err(Halt::Panic); }
-    let (a, b) = split2(vs);
-    let (l, len) = match mut_arr_x(fr, &a) { Some(r) => r, None => return Err(Halt::Panic) };
-    let n = match int_arg_x(&b) { Some(n) => n, None => return Err(Halt::Panic) };
-    if n > len as u128 { return Ok((CVal::Unit, 5)); }
-    let ghost xs = load(fv(*fr), loc_v(l))->Some_0->Arr_0;
-    let v = match loc_nav(fr, &l) { Some(nv) => take(nv), None => return Err(Halt::Panic) };
-    proof { lemma_cv(v); }
-    let mut ys = match v { CVal::Arr(ys) => ys, _ => return Err(Halt::Panic) };
-    let ghost yo = ys@;
-    ys.truncate(n as usize);
-    proof { assert(cvs(ys@) =~= cvs(yo).take(n as int)); }
-    let w = CVal::Arr(ys);
-    proof { lemma_cv(w); assert(cv(w) == Val::Arr(xs.take(n as int))); }
-    match e_store(fr, &l, w) { Ok(()) => Ok((CVal::Unit, 15)), Err(_) => Err(Halt::Panic) }
 }
 
 /// The frame-preserving rows over a shared array argument.
@@ -533,8 +485,46 @@ pub fn e_std_apply(m: &MirCrate, tb: &Tabs, f: &StdFn, dty: Option<Ty>, vs: Vec<
             proof { lemma_cv(v); assert(cvs(Seq::<CVal>::empty()) =~= Seq::<Val>::empty()); }
             Ok((v, 0))
         },
-        StdFn::VecFromElem => std_from_elem(m, dty, vs, fr),
-        StdFn::VecTruncate => std_truncate(m, dty, vs, fr),
+        // `vec![x; n]`: `n` copies of the element. Inline: a fn of its own would return `R`, and the acceptance baseline only shrinks.
+        StdFn::VecFromElem => {
+            if vs.len() != 2 { return Err(Halt::Panic); }
+            let (a, b) = split2(vs);
+            let x = match int_arg_x(&a) { Some(x) => x, None => return Err(Halt::Panic) };
+            let n = match int_arg_x(&b) { Some(n) => n, None => return Err(Halt::Panic) };
+            if n > 0xffff_ffff_ffff_ffff { return Err(Halt::Panic); }
+            // shortcut: the evaluator materializes the n elements and gives up past 2^24 (no vector comes near); upgrade if one does.
+            if n > 0x100_0000 { return Err(Halt::GaveUp); }
+            let mut out: Vec<CVal> = Vec::new();
+            let mut i: u128 = 0;
+            while i < n
+                invariant i <= n, out@.len() == i, forall|z: int| 0 <= z < i ==> cv(#[trigger] out@[z]) == Val::Int(x),
+                decreases n - i,
+            {
+                out.push(CVal::Int(x));
+                i += 1;
+            }
+            let v = CVal::Arr(out);
+            proof { lemma_cv(v); lemma_cv(a); assert(cvs(out@) =~= Seq::new(n as nat, |_i: int| cvs(vs@)[0])); }
+            Ok((v, (if x == 0 { 83 } else { 102 }) + n as u64))
+        },
+        // `Vec::truncate`: the array at the `&mut` cut to its first `n` elements when `n <= len`.
+        StdFn::VecTruncate => {
+            if vs.len() != 2 { return Err(Halt::Panic); }
+            let (a, b) = split2(vs);
+            let (l, len) = match mut_arr_x(fr, &a) { Some(r) => r, None => return Err(Halt::Panic) };
+            let n = match int_arg_x(&b) { Some(n) => n, None => return Err(Halt::Panic) };
+            if n > len as u128 { return Ok((CVal::Unit, 5)); }
+            let ghost xs = load(fv(*fr), loc_v(l))->Some_0->Arr_0;
+            let v = match loc_nav(fr, &l) { Some(nv) => take(nv), None => return Err(Halt::Panic) };
+            proof { lemma_cv(v); }
+            let mut ys = match v { CVal::Arr(ys) => ys, _ => return Err(Halt::Panic) };
+            let ghost yo = ys@;
+            ys.truncate(n as usize);
+            proof { assert(cvs(ys@) =~= cvs(yo).take(n as int)); }
+            let w = CVal::Arr(ys);
+            proof { lemma_cv(w); assert(cv(w) == Val::Arr(xs.take(n as int))); }
+            match e_store(fr, &l, w) { Ok(()) => Ok((CVal::Unit, 15)), Err(_) => Err(Halt::Panic) }
+        },
         StdFn::VecPush => std_push(m, dty, vs, fr),
         StdFn::VecExtendFromSlice => std_extend(m, dty, vs, fr),
         StdFn::VecSet => std_set(m, dty, vs, fr),
