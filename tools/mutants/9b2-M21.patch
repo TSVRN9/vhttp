@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/conn.rs b/crates/quic/src/conn.rs
-index 16458f0..978a257 100644
+index bcc353b..d99fa72 100644
 --- a/crates/quic/src/conn.rs
 +++ b/crates/quic/src/conn.rs
-@@ -3889,7 +3889,6 @@ impl Connection {
+@@ -3954,7 +3954,6 @@ impl Connection {
              final(self).paths == old(self).paths,
              final(self).wf(),
              final(self).frames_kept_np(*old(self)),
@@ -10,7 +10,7 @@ index 16458f0..978a257 100644
              final(self).n_live() <= old(self).n_live(),
              r@ <= (old(self).n_live() - final(self).n_live()) * c_gc(),
      {
-@@ -3900,7 +3899,8 @@ impl Connection {
+@@ -3965,7 +3964,8 @@ impl Connection {
              assert(fv.subrange(0, fv.len() as int) =~= fv);
          }
          // D10 (b): `pend` is the pieces of the frames not yet reported, then `rest`.
@@ -20,7 +20,7 @@ index 16458f0..978a257 100644
              invariant
                  self.paths == old(self).paths,
                  j <= frames@.len(),
-@@ -3925,10 +3925,6 @@ impl Connection {
+@@ -3990,10 +3990,6 @@ impl Connection {
              }
              j += 1;
          }

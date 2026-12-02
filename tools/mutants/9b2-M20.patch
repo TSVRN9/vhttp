@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/conn.rs b/crates/quic/src/conn.rs
-index 16458f0..3c51a0f 100644
+index bcc353b..e94a9e1 100644
 --- a/crates/quic/src/conn.rs
 +++ b/crates/quic/src/conn.rs
-@@ -13438,36 +13438,32 @@ fn record_frames(frames: &[Frame]) -> (r: Vec<Frame>)
+@@ -13528,36 +13528,32 @@ fn record_frames(frames: &[Frame]) -> (r: Vec<Frame>)
                  0,
              ),
          forall|j: int|
@@ -44,7 +44,7 @@ index 16458f0..3c51a0f 100644
              let ghost r0 = r@;
              r.push(c);
              proof {
-@@ -13484,7 +13480,7 @@ fn record_frames(frames: &[Frame]) -> (r: Vec<Frame>)
+@@ -13574,7 +13570,7 @@ fn record_frames(frames: &[Frame]) -> (r: Vec<Frame>)
                          assert(r@[i] == r0[i]);
                      }
                  }
@@ -53,7 +53,7 @@ index 16458f0..3c51a0f 100644
                      v,
                      frames@[m]@,
                      0,
-@@ -13497,16 +13493,8 @@ fn record_frames(frames: &[Frame]) -> (r: Vec<Frame>)
+@@ -13587,16 +13583,8 @@ fn record_frames(frames: &[Frame]) -> (r: Vec<Frame>)
                  }
              }
          }
