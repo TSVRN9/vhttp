@@ -1,5 +1,5 @@
 diff --git a/crates/quic/src/frags.rs b/crates/quic/src/frags.rs
-index 7f426ab..eef4a0c 100644
+index ffdc5d8..105bb37 100644
 --- a/crates/quic/src/frags.rs
 +++ b/crates/quic/src/frags.rs
 @@ -1129,8 +1129,9 @@ fn walk(t: &Tree<CapVec<u8>>, s: u64, e: u64, pe: Option<u64>) -> (r: (u64, usiz

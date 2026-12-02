@@ -1202,14 +1202,14 @@ impl RecvStream {
 
     pub closed spec fn buffered_len_spec(&self) -> usize {
         match self.re {
-            Some(r) => r.buf_len(),
+            Some(r) => r.buf_len_spec(),
             None => 0,
         }
     }
 
     pub closed spec fn pending_credit_spec(&self) -> Option<u64> {
         if self.state is Recv && self.stopped is None {
-            self.credit.pending()
+            self.credit.pending_spec()
         } else {
             None
         }
@@ -1243,8 +1243,8 @@ impl RecvStream {
         &&& s.state == self.state
         &&& s.high == self.high as nat
         &&& s.final_size == opt_nat(self.final_size)
-        &&& s.limit == self.credit.limit() as nat
-        &&& s.delivered == self.credit.consumed() as nat
+        &&& s.limit == self.credit.limit_spec() as nat
+        &&& s.delivered == self.credit.consumed_spec() as nat
         &&& s.stopped == self.stopped is Some
         &&& self.stop_pending ==> self.stopped is Some
         &&& self.stopped matches Some(c) ==> c <= VARINT_MAX
@@ -1265,19 +1265,19 @@ impl RecvStream {
             self.rfc().events == self.emitted(),
             recv_inv(self.id_spec(), self.rfc()),
             self.rfc().limit <= VARINT_MAX,
-            self.buffered_len() <= self.rfc().limit - self.rfc().delivered,
-            self.buffered_len() <= counted(self.rfc()) - retired(self.rfc()),
-            self.rfc().state is ResetRead ==> self.buffered_len() == 0,
-            self.pending_credit() matches Some(v) ==> self.rfc().limit <= v <= VARINT_MAX,
-            self.pending_credit() is Some ==> self.rfc().state is Recv && !self.rfc().stopped,
+            self.buffered_len_spec() <= self.rfc().limit - self.rfc().delivered,
+            self.buffered_len_spec() <= counted(self.rfc()) - retired(self.rfc()),
+            self.rfc().state is ResetRead ==> self.buffered_len_spec() == 0,
+            self.pending_credit_spec() matches Some(v) ==> self.rfc().limit <= v <= VARINT_MAX,
+            self.pending_credit_spec() is Some ==> self.rfc().state is Recv && !self.rfc().stopped,
             self.stop_code() is Some <==> self.rfc().stopped,
             self.stop_code() matches Some(c) ==> c <= VARINT_MAX,
-            self.pending_stop() is Some ==> self.pending_stop() == self.stop_code(),
-            self.pending_stop() is Some ==> self.rfc().state is Recv
+            self.pending_stop_spec() is Some ==> self.pending_stop_spec() == self.stop_code(),
+            self.pending_stop_spec() is Some ==> self.rfc().state is Recv
                 || self.rfc().state is SizeKnown,
             // Memory follows the bytes held (D11, D12): `pages · PAGE <= span + 2 · PAGE`.
-            self.buffered_phys() <= self.buffered_len() + 2 * PAGE,
-            self.buffered_len() == 0 ==> self.buffered_phys() == 0,
+            self.buffered_phys() <= self.buffered_len_spec() + 2 * PAGE,
+            self.buffered_len_spec() == 0 ==> self.buffered_phys() == 0,
             self.window_spec() <= MAX_RECV_WINDOW,
             self.rfc().limit <= self.rfc().delivered + self.window_spec(),
     {
@@ -1297,7 +1297,7 @@ impl RecvStream {
             r.trace() == Seq::<SpecRecvIn>::empty(),
             r.emitted() == Seq::<SpecStreamEvent>::empty(),
             r.stop_code() is None,
-            r.pending_stop() is None,
+            r.pending_stop_spec() is None,
     {
         let re = Reassembly::new(window);
         let r = RecvStream {
@@ -1380,7 +1380,6 @@ impl RecvStream {
         }
     }
 
-    #[verifier::when_used_as_spec(buffered_len_spec)]
     pub fn buffered_len(&self) -> (r: usize)
         requires
             self.wf(),
@@ -1395,7 +1394,6 @@ impl RecvStream {
 
     /// The MAX_STREAM_DATA value to send, if any: only in Recv (§3.3), and never after our
     /// STOP_SENDING.
-    #[verifier::when_used_as_spec(pending_credit_spec)]
     pub fn pending_credit(&self) -> (r: Option<u64>)
         ensures
             r == self.pending_credit_spec(),
@@ -1414,27 +1412,27 @@ impl RecvStream {
     pub fn commit_credit(&mut self)
         requires
             old(self).wf(),
-            old(self).pending_credit() is Some,
+            old(self).pending_credit_spec() is Some,
         ensures
             final(self).wf(),
             final(self).id_spec() == old(self).id_spec(),
             final(self).window_spec() == old(self).window_spec(),
             final(self).trace() == old(self).trace().push(
-                SpecRecvIn::Credit { limit: old(self).pending_credit()->0 as nat },
+                SpecRecvIn::Credit { limit: old(self).pending_credit_spec()->0 as nat },
             ),
             final(self).emitted() == old(self).emitted(),
             final(self).stop_code() == old(self).stop_code(),
-            final(self).pending_stop() == old(self).pending_stop(),
-            final(self).pending_credit() is None,
+            final(self).pending_stop_spec() == old(self).pending_stop_spec(),
+            final(self).pending_credit_spec() is None,
     {
         proof {
             self.credit.lemma_wf();
             lemma_recv_push(self.id, self.credit.window_spec(), self.trace@, SpecRecvIn::Credit {
-                limit: self.credit.pending()->0 as nat,
+                limit: self.credit.pending_spec()->0 as nat,
             });
         }
         self.trace = Ghost(
-            self.trace@.push(SpecRecvIn::Credit { limit: self.credit.pending()->0 as nat }),
+            self.trace@.push(SpecRecvIn::Credit { limit: self.credit.pending_spec()->0 as nat }),
         );
         self.credit.commit();
     }
@@ -1450,9 +1448,9 @@ impl RecvStream {
             final(self).trace() == old(self).trace(),
             final(self).emitted() == old(self).emitted(),
             final(self).stop_code() == old(self).stop_code(),
-            final(self).pending_stop() == old(self).pending_stop(),
+            final(self).pending_stop_spec() == old(self).pending_stop_spec(),
             (old(self).rfc().state is Recv && !old(self).rfc().stopped)
-                ==> final(self).pending_credit() is Some,
+                ==> final(self).pending_credit_spec() is Some,
     {
         self.credit.on_lost();
     }
@@ -1471,7 +1469,7 @@ impl RecvStream {
             queued == ((old(self).rfc().state is Recv || old(self).rfc().state is SizeKnown)
                 && !old(self).rfc().stopped),
             queued ==> final(self).trace() == old(self).trace().push(SpecRecvIn::Stop)
-                && final(self).stop_code() == Some(code) && final(self).pending_stop() == Some(
+                && final(self).stop_code() == Some(code) && final(self).pending_stop_spec() == Some(
                 code,
             ),
             !queued ==> *final(self) == *old(self),
@@ -1497,7 +1495,6 @@ impl RecvStream {
     //# by the peer.
     /// Our STOP_SENDING code to send, if any: only while data may still arrive (Recv or Size
     /// Known), so never after the peer's RESET_STREAM.
-    #[verifier::when_used_as_spec(pending_stop_spec)]
     pub fn pending_stop(&self) -> (r: Option<u64>)
         ensures
             r == self.pending_stop_spec(),
@@ -1523,8 +1520,8 @@ impl RecvStream {
             final(self).trace() == old(self).trace(),
             final(self).emitted() == old(self).emitted(),
             final(self).stop_code() == old(self).stop_code(),
-            final(self).pending_credit() == old(self).pending_credit(),
-            final(self).pending_stop() is None,
+            final(self).pending_credit_spec() == old(self).pending_credit_spec(),
+            final(self).pending_stop_spec() is None,
     {
         self.stop_pending = false;
     }
@@ -1541,12 +1538,12 @@ impl RecvStream {
             final(self).trace() == old(self).trace(),
             final(self).emitted() == old(self).emitted(),
             final(self).stop_code() == old(self).stop_code(),
-            final(self).pending_credit() == old(self).pending_credit(),
-            final(self).pending_stop() == if old(self).rfc().state is Recv
+            final(self).pending_credit_spec() == old(self).pending_credit_spec(),
+            final(self).pending_stop_spec() == if old(self).rfc().state is Recv
                 || old(self).rfc().state is SizeKnown {
                 old(self).stop_code()
             } else {
-                old(self).pending_stop()
+                old(self).pending_stop_spec()
             },
     {
         match self.state {
@@ -1592,10 +1589,10 @@ impl RecvStream {
                 }
             }),
             final(self).stop_code() == old(self).stop_code(),
-            final(self).pending_stop() == if final(self).rfc().state is DataRecvd {
+            final(self).pending_stop_spec() == if final(self).rfc().state is DataRecvd {
                 None
             } else {
-                old(self).pending_stop()
+                old(self).pending_stop_spec()
             },
             r.0 matches Err(c) ==> recv_allowed_err(
                 old(self).rfc(),
@@ -1757,10 +1754,10 @@ impl RecvStream {
             ),
             final(self).emitted() == old(self).emitted(),
             final(self).stop_code() == old(self).stop_code(),
-            final(self).pending_stop() == if final(self).rfc().state is DataRecvd {
+            final(self).pending_stop_spec() == if final(self).rfc().state is DataRecvd {
                 None
             } else {
-                old(self).pending_stop()
+                old(self).pending_stop_spec()
             },
             c@ <= (c_ri() + 1) * (data@.len() + 2 * PAGE) + NP_MAX,
     {
@@ -1838,10 +1835,10 @@ impl RecvStream {
                 &&& r.0 == s2.delivered - s1.delivered
             }),
             final(self).stop_code() == old(self).stop_code(),
-            final(self).pending_stop() == if terminal(final(self).rfc().state) {
+            final(self).pending_stop_spec() == if terminal(final(self).rfc().state) {
                 None
             } else {
-                old(self).pending_stop()
+                old(self).pending_stop_spec()
             },
             r.1@ <= c_rd() * (max + max as nat / (PAGE as nat) + 2) + 1,
     {
@@ -1956,13 +1953,13 @@ impl RecvStream {
                 }
             }),
             final(self).stop_code() == old(self).stop_code(),
-            final(self).pending_stop() == if terminal(final(self).rfc().state) {
+            final(self).pending_stop_spec() == if terminal(final(self).rfc().state) {
                 None
             } else {
-                old(self).pending_stop()
+                old(self).pending_stop_spec()
             },
             // Reset: nothing stays buffered; ignored in "Data Recvd", whose bytes are still delivered.
-            r.0 is Ok && !(old(self).rfc().state is DataRecvd) ==> final(self).buffered_len() == 0,
+            r.0 is Ok && !(old(self).rfc().state is DataRecvd) ==> final(self).buffered_len_spec() == 0,
             r.1@ <= c_rfree(),
     {
         let ghost t2 = self.trace@.push(

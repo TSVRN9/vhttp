@@ -1,5 +1,5 @@
 diff --git a/crates/quic/src/crypto_stream.rs b/crates/quic/src/crypto_stream.rs
-index b4e33b6..c9e2107 100644
+index 0504af2..d8f7f47 100644
 --- a/crates/quic/src/crypto_stream.rs
 +++ b/crates/quic/src/crypto_stream.rs
 @@ -26,7 +26,7 @@ broadcast use vstd::set_lib::range_set_properties;

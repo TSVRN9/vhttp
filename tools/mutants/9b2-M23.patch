@@ -1,5 +1,5 @@
 diff --git a/crates/quic/src/ring.rs b/crates/quic/src/ring.rs
-index e50e139..9e0e3bc 100644
+index 751c912..1947953 100644
 --- a/crates/quic/src/ring.rs
 +++ b/crates/quic/src/ring.rs
 @@ -1570,7 +1570,8 @@ impl Ring {

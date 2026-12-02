@@ -1,5 +1,5 @@
 diff --git a/crates/quic/src/tp.rs b/crates/quic/src/tp.rs
-index 17d8601..2ca8743 100644
+index f38c005..e661d08 100644
 --- a/crates/quic/src/tp.rs
 +++ b/crates/quic/src/tp.rs
 @@ -1069,7 +1069,7 @@ proof fn allowed_tp_err_decreases(b: Seq<u8>, p: int, ids: Set<u64>, t: SpecTp,

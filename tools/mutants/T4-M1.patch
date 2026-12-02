@@ -1,5 +1,5 @@
 diff --git a/crates/quic/src/tp.rs b/crates/quic/src/tp.rs
-index 17d8601..398a7b2 100644
+index f38c005..53cf36a 100644
 --- a/crates/quic/src/tp.rs
 +++ b/crates/quic/src/tp.rs
 @@ -953,7 +953,7 @@ pub open spec fn tp_value_invalid(id: u64, v: Seq<u8>) -> bool {

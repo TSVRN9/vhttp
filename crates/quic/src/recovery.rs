@@ -125,7 +125,6 @@ impl Recovery {
     }
 
     /// The probe timeout for `space` (RFC 9002 §6.2.1, Phase 6), doubled per PTO fired.
-    #[verifier::when_used_as_spec(pto_us_spec)]
     pub fn pto_us(&self, space: PacketKind, peer_max_ack_delay_us: u64) -> (r: u64)
         requires
             self.wf(),

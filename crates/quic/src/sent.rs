@@ -473,7 +473,6 @@ impl SentPackets {
         out.append(&mut taken);
     }
 
-    #[verifier::when_used_as_spec(largest_acked_spec)]
     pub fn largest_acked(&self) -> (r: Option<u64>)
         ensures
             r == self.largest_acked_spec(),
@@ -481,7 +480,6 @@ impl SentPackets {
         self.largest_acked
     }
 
-    #[verifier::when_used_as_spec(next_pn_spec)]
     pub fn next_pn(&self) -> (r: u64)
         ensures
             r == self.next_pn_spec(),

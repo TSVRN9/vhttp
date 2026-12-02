@@ -11,10 +11,10 @@
 # Each reason cites `RFC N §x`. A ratchet: ALLOW_DIGEST in tools/rfc_quantity.py pins these lines (--print-digest
 # allowlist), so any change needs that constant changed in the same diff. Stale lines (vouching for nothing) fail.
 root	quic::crypto_stream::crypto_allowed_err	bca192ab0315f24c107fc370ddb9b2881f10dc0e696627dfbb82cee451f34099
-root	quic::recv_stream::recv_allowed_err	fc06c2be6eef72864d1897778683853a0eace09a3904407736cc2519098e0702
+root	quic::recv_stream::recv_allowed_err	7e7997932f02411c02149bbcb0bef36f9eb6253e2391b875d3745d22ca6be24c
 root	quic::tp::allowed_tp_err	00825bb5f0ee687737b52913893166ec56e38839b9908efaccb79a40aa958dff
 root	quic::tp::allowed_tp_err_from	897e3fd606b35f770fee348b3adf2eaffdab6b8d30f2206641b46079c54ceb14
-root	quictls::server::tp_allowed_err	3a9636c51990246d9d434cd941f14454024940a53e81af576829cfc94ea74278
+root	quictls::server::tp_allowed_err	12776eddec006114e2c89d98fea63f021a7fd9e3d2470ddfd136cbdc4396008d
 root	quictls::server::superseded_allowed_err	0da3688991f7d0e351f56b586053a0b622edfabbdb1ea65e8da929e2a32606dc
 root	quictls::server::key_changes_allowed_err	3b201be1b659c46988b561126a4535a2976b46059056ec9ee13ec64c154aee93
 root	h3::qpack::field_section::line_allowed_err	96330f651391126e9958a87d3d7c745d8661efd2aa637e32b382e53930765c9b
@@ -79,6 +79,8 @@ call	quic::crypto_stream::crypto_allowed_err	quic::crypto_stream::ooo_runs	quic:
 name	quic::crypto_stream::crypto_allowed_err	quic::crypto_stream::crypto_allowed_err	len	the CRYPTO frame's Length, the byte count of its Crypto Data (RFC 9000 §19.6)
 pin	quictls::server::tp_allowed_err	quic::conn::Connection::accept
 pin	quictls::server::tp_allowed_err	quic::conn::Connection::client_scid_len
+pin	quictls::server::tp_allowed_err	quic::conn::Connection::accept_ensures
+pin	quictls::server::tp_allowed_err	quic::conn::Connection::accept_body
 call	quictls::server::tp_allowed_err	quictls::server::tp_allowed_err	quic::tp::allowed_tp_err	allowed_tp_err is itself a root predicate, its reads vouched under root quic::tp::allowed_tp_err: the client's transport parameters b do not parse, refusable with TRANSPORT_PARAMETER_ERROR (RFC 9000 §7.4, §18.2)
 call	quictls::server::tp_allowed_err	quictls::server::tp_allowed_err	quic::tp::rfc_transport_params	the client-direction parse of b (RFC 9000 §18). Its Err arm is conjoined here with allowed_tp_err(b), so a wrong Err can make the predicate false (a proof failure), never true (lemma_tp_err_allowed proves Err <==> allowed_tp_err); on Ok the one read is the parsed initial_source_connection_id, set by rfc_tp_value from the value bytes of the one 0x0f parameter in b (a duplicate is Err) (RFC 9000 §18.2); T5-M8 (server-direction parse) is the semantic catch
 name	quictls::server::tp_allowed_err	quictls::server::tp_allowed_err	t.initial_source_connection_id	the value of the client's initial_source_connection_id transport parameter in b (RFC 9000 §18.2), compared with the Source Connection ID of its first Initial (RFC 9000 §7.3)

@@ -188,7 +188,6 @@ impl AmpBudget {
     }
 
     /// How many more bytes may be sent now.
-    #[verifier::when_used_as_spec(budget_spec)]
     pub fn budget(&self) -> (b: u64)
         requires
             self.wf(),
@@ -223,7 +222,7 @@ impl AmpBudget {
     pub fn on_sent(&mut self, n: u64)
         requires
             old(self).wf(),
-            n <= old(self).budget(),
+            n <= old(self).budget_spec(),
         ensures
             final(self).wf(),
             final(self).trace() == old(self).trace().push(AmpEv::Sent(n as nat)),

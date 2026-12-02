@@ -20,7 +20,7 @@ tools/acceptance.py's parser):
     returns a cost itself;
   - no `loop`, `for .. in` or `exec_allows_no_decreases_clause` (loops and recursion this gate does not see);
   - no `use .. NAME as ALIAS` of a cost fn's NAME (its calls would go unmatched; 9b2 Task 10d).
-In the per-fn files ROOT/crates/quic/src/conn.rs, ROOT/crates/quictls/src/server.rs (9b2 fix round 1, I6) and
+In the per-fn files ROOT/crates/quic/src/conn/mod.rs, ROOT/crates/quictls/src/server.rs (9b2 fix round 1, I6) and
 ROOT/crates/quic/src/pipeline.rs (9b2 Task 10d: the receive pipeline's costs), their exec fns returning a Ghost<nat> are
 callees too, and every fn there is held to the callee-cost rule above, with no public wrappers and no allowed drop
 (9b2 Task 10d charged the last one, validate_hs_path's discard, and removed the allowance); their whiles and loops are
@@ -67,7 +67,7 @@ DIRS = ['crates/byteq/src']
 BUDGET_PARAM = 'Tracked<&mut Budget>'
 # Per-fn files: only their cost-carrying fns (an exec fn returning a Ghost<nat>) and the callers of one are checked, by
 # the callee-cost rules; their whiles and other fns are not this gate's (9b2 fix round 1, I6).
-PERFN = ['crates/quic/src/conn.rs', 'crates/quic/src/pipeline.rs', 'crates/quictls/src/server.rs']
+PERFN = ['crates/quic/src/conn/mod.rs', 'crates/quic/src/pipeline.rs', 'crates/quictls/src/server.rs']
 # Callee-only files (9b2 Task 10d fix round 1): their exec fns returning a Ghost<nat> are cost fns for every gated file
 # (a conn.rs call that drops `Streams::on_frame_acked`'s or `deliver_some`'s cost fails), but their own bodies are not
 # checked: their fns share names with std and cost fns, so the name-matched rules would misfire inside them. The calls
@@ -85,9 +85,9 @@ LITERAL_OK = {
 # exemption fails), or ('std', path) for a std method. Matched by name only until 9b4 resolves callees by path/type
 # (cat-C15-semantic-cost). An entry no call matches fails.
 NOT_COSTS = {
-    ('crates/quic/src/pipeline.rs', 'accept_datagram', 'accept'): ('crates/quic/src/conn.rs', 'Connection::accept'),
+    ('crates/quic/src/pipeline.rs', 'accept_datagram', 'accept'): ('crates/quic/src/conn/mod.rs', 'Connection::accept'),
     ('crates/quic/src/pipeline.rs', 'transmit', 'clear'): ('std', 'Vec::clear'),
-    ('crates/quic/src/conn.rs', 'Connection::record_packet', 'on_packet'): ('crates/quic/src/ack_track.rs', 'RecvPns::on_packet'),
+    ('crates/quic/src/conn/mod.rs', 'Connection::record_packet', 'on_packet'): ('crates/quic/src/ack_track.rs', 'RecvPns::on_packet'),
 }
 
 

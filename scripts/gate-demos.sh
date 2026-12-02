@@ -494,7 +494,8 @@ ccb=$tmp/cost/crates/byteq/src
 cct=$tmp/cost/crates/quictls/src
 cfresh() {
   rm -rf "${tmp:?}/cost"; mkdir -p "$ccq" "$ccb" "$cct"
-  cp "$root/crates/quic/src/frags.rs" "$root/crates/quic/src/crypto_stream.rs" "$root/crates/quic/src/conn.rs" "$ccq/"
+  cp "$root/crates/quic/src/frags.rs" "$root/crates/quic/src/crypto_stream.rs" "$ccq/"
+  mkdir -p "$ccq/conn"; cp "$root/crates/quic/src/conn/mod.rs" "$ccq/conn/"
   cp "$root/crates/quic/src/pipeline.rs" "$root/crates/quic/src/streams.rs" "$root/crates/quic/src/recv_stream.rs" "$ccq/"
   cp "$root/crates/quic/src/ack_track.rs" "$ccq/"
   cp "$root/crates/quic/src/ranges.rs" "$root/crates/quic/src/send_stream.rs" "$root/crates/quic/src/ring.rs" "$ccq/"
@@ -580,12 +581,12 @@ rl=$(($(grep -n '^            assert(refed ==> !keep);$' "$cct/server.rs" | cut 
 sed -i "${rl}s/^        Ghost(work)$/        Ghost(0)/" "$cct/server.rs"
 expect_fail "cost-charge: receive's cost returned as Ghost(0) (I6)" "crates/quictls/src/server.rs:$rl: QuicServer::receive builds the literal cost Ghost(0)" cc
 cfresh
-once '^            work = work \+ c1 \+ c2 \+ c3;$' "$ccq/conn.rs"
-sed -i 's/^            work = work + c1 + c2 + c3;$/            work = work + c1 + c2;/' "$ccq/conn.rs"
+once '^            work = work \+ c1 \+ c2 \+ c3;$' "$ccq/conn/mod.rs"
+sed -i 's/^            work = work + c1 + c2 + c3;$/            work = work + c1 + c2;/' "$ccq/conn/mod.rs"
 expect_fail "cost-charge: crypto_drop drops a retire's cost (conn.rs per-fn, I6)" "Connection::crypto_drop drops the cost c3 binds from retire" cc
 cfresh
-once '^        let Ghost\(c\) = self\.discard\(PacketKind::Initial\);$' "$ccq/conn.rs"
-sed -i 's/^        let Ghost(c) = self\.discard(PacketKind::Initial);$/        self.discard(PacketKind::Initial);/' "$ccq/conn.rs"
+once '^        let Ghost\(c\) = self\.discard\(PacketKind::Initial\);$' "$ccq/conn/mod.rs"
+sed -i 's/^        let Ghost(c) = self\.discard(PacketKind::Initial);$/        self.discard(PacketKind::Initial);/' "$ccq/conn/mod.rs"
 expect_fail "cost-charge: validate_hs_path drops discard's cost, no allowance left (Task 10d item 2)" "Connection::validate_hs_path drops the cost discard returns" cc
 cfresh
 once '^        let Ghost\(cd\) = c\.on_datagram\(path, 0, rx\.packets, rx\.error, now, rand\);$' "$ccq/pipeline.rs"
@@ -600,8 +601,8 @@ once '^use quic::pipeline::\{accept_datagram, initial_dcid, refeed_one_rtt\};$' 
 sed -i 's/^use quic::pipeline::{accept_datagram, initial_dcid, refeed_one_rtt};$/use quic::pipeline::{accept_datagram, initial_dcid, receive as receive_datagram, refeed_one_rtt};/' "$cct/server.rs"
 expect_fail "cost-charge: a cost fn imported under another name (Task 10d: receive as receive_datagram)" "renames the cost fn receive" cc
 cfresh
-once '^            let Ghost\(c\) = s\.on_frame_acked\(f\);$' "$ccq/conn.rs"
-sed -i 's/^            let Ghost(c) = s\.on_frame_acked(f);$/            s.on_frame_acked(f);/' "$ccq/conn.rs"
+once '^            let Ghost\(c\) = s\.on_frame_acked\(f\);$' "$ccq/conn/mod.rs"
+sed -i 's/^            let Ghost(c) = s\.on_frame_acked(f);$/            s.on_frame_acked(f);/' "$ccq/conn/mod.rs"
 expect_fail "cost-charge: on_acked_stream drops on_frame_acked's cost (streams.rs callee-only, Task 10d fix round 1)" "Connection::on_acked_stream drops the cost on_frame_acked returns" cc
 cfresh
 once '^    pub fn on_packet\(&mut self, pn: u64, ack_eliciting: bool, now: u64\)$' "$ccq/ack_track.rs"

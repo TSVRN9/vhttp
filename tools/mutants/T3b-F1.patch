@@ -1,5 +1,5 @@
 diff --git a/crates/quictls/src/server.rs b/crates/quictls/src/server.rs
-index a43974a..c9a0ff4 100644
+index b6ecc4e..21add6b 100644
 --- a/crates/quictls/src/server.rs
 +++ b/crates/quictls/src/server.rs
 @@ -1018,7 +1018,7 @@ impl<'a> QuicServer<'a> {

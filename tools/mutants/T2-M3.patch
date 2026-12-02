@@ -1,5 +1,5 @@
 diff --git a/crates/quictls/src/server.rs b/crates/quictls/src/server.rs
-index a43974a..a66b009 100644
+index b6ecc4e..6329aca 100644
 --- a/crates/quictls/src/server.rs
 +++ b/crates/quictls/src/server.rs
 @@ -295,7 +295,7 @@ fn shut(c: &mut Connection, code: u64, now: u64)

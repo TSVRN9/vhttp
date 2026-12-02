@@ -1261,16 +1261,16 @@ impl Frags {
         requires
             self.wf(),
         ensures
-            self.held() <= VARINT_MAX,
+            self.held_spec() <= VARINT_MAX,
             self.hi_spec() <= VARINT_MAX,
             forall|k: nat| #[trigger] self.view().contains_key(k) ==> k < self.hi_spec(),
-            self.count() > 0 ==> self.hi_spec() > 0 && self.view().contains_key(
+            self.count_spec() > 0 ==> self.hi_spec() > 0 && self.view().contains_key(
                 (self.hi_spec() - 1) as nat,
             ),
-            self.count() == 0 ==> self.view().dom() =~= Set::<nat>::empty(),
-            self.count() <= VARINT_MAX,
-            self.held() == self.view().dom().len(),
-            self.count() == runs(self.view().dom()),
+            self.count_spec() == 0 ==> self.view().dom() =~= Set::<nat>::empty(),
+            self.count_spec() <= VARINT_MAX,
+            self.held_spec() == self.view().dom().len(),
+            self.count_spec() == runs(self.view().dom()),
     {
         let f = self.fs();
         assert(self.view().dom() =~= pos(f));
@@ -1315,8 +1315,8 @@ impl Frags {
         ensures
             r.wf(),
             r.view() == Map::<nat, u8>::empty(),
-            r.held() == 0,
-            r.count() == 0,
+            r.held_spec() == 0,
+            r.count_spec() == 0,
     {
         let r = Frags { t: None, held: 0, count: 0, hi: 0 };
         proof {
@@ -1327,7 +1327,6 @@ impl Frags {
         r
     }
 
-    #[verifier::when_used_as_spec(held_spec)]
     pub fn held(&self) -> (r: u64)
         ensures
             r == self.held_spec(),
@@ -1335,7 +1334,6 @@ impl Frags {
         self.held
     }
 
-    #[verifier::when_used_as_spec(count_spec)]
     pub fn count(&self) -> (r: usize)
         ensures
             r == self.count_spec(),
@@ -5119,8 +5117,8 @@ impl Frags {
         requires
             self.wf(),
         ensures
-            self.nodes() <= self.held(),
-            self.held() == 0 <==> self.nodes() == 0,
+            self.nodes() <= self.held_spec(),
+            self.held_spec() == 0 <==> self.nodes() == 0,
     {
         self.lemma_size();
         if self.fs().len() == 0 {
@@ -5413,8 +5411,8 @@ impl Frags {
         ensures
             final(self).wf(),
             final(self).view() == put(old(self).view(), lo as nat, off as nat, data@),
-            final(self).held() == put(old(self).view(), lo as nat, off as nat, data@).dom().len(),
-            final(self).count() == runs(put(old(self).view(), lo as nat, off as nat, data@).dom()),
+            final(self).held_spec() == put(old(self).view(), lo as nat, off as nat, data@).dom().len(),
+            final(self).count_spec() == runs(put(old(self).view(), lo as nat, off as nat, data@).dom()),
             (forall|k: nat| (if lo >= off { lo } else { off }) <= k < off + data@.len() ==> #[trigger]
                 old(self).view().contains_key(k)) ==> *final(self) == *old(self),
             r@ <= c_ins1() * (ht(old(self).t) + 1) * (data@.len() / (K as nat) + 4) + c_ins2() * (data@.len() + 4 * K),
@@ -5465,8 +5463,8 @@ impl Frags {
         ensures
             final(self).wf(),
             final(self).view() == put(old(self).view(), lo as nat, off as nat, data@),
-            final(self).held() == put(old(self).view(), lo as nat, off as nat, data@).dom().len(),
-            final(self).count() == runs(put(old(self).view(), lo as nat, off as nat, data@).dom()),
+            final(self).held_spec() == put(old(self).view(), lo as nat, off as nat, data@).dom().len(),
+            final(self).count_spec() == runs(put(old(self).view(), lo as nat, off as nat, data@).dom()),
             // A frame holding no new position changes nothing: it returns after the walk, copying and allocating
             // nothing.
             (forall|k: nat| (if lo >= off { lo } else { off }) <= k < off + data@.len() ==> #[trigger]
@@ -5489,8 +5487,8 @@ impl Frags {
         ensures
             final(self).wf(),
             final(self).view() == put(old(self).view(), lo as nat, off as nat, data@),
-            final(self).held() == put(old(self).view(), lo as nat, off as nat, data@).dom().len(),
-            final(self).count() == runs(put(old(self).view(), lo as nat, off as nat, data@).dom()),
+            final(self).held_spec() == put(old(self).view(), lo as nat, off as nat, data@).dom().len(),
+            final(self).count_spec() == runs(put(old(self).view(), lo as nat, off as nat, data@).dom()),
             (forall|k: nat| (if lo >= off { lo } else { off }) <= k < off + data@.len() ==> #[trigger]
                 old(self).view().contains_key(k)) ==> *final(self) == *old(self),
             r@ <= 11 * data@.len() + 15923,

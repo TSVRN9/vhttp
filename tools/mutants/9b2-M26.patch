@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/streams.rs b/crates/quic/src/streams.rs
-index b9e19c0..99a4779 100644
+index 4fa1efc..2d14d6b 100644
 --- a/crates/quic/src/streams.rs
 +++ b/crates/quic/src/streams.rs
-@@ -3086,7 +3086,7 @@ impl Streams {
+@@ -3085,7 +3085,7 @@ impl Streams {
          // A queued entry stays until `deliver_some` pops it (D13: every queued id is a live entry's).
          let done = {
              let e = &self.entries[i];

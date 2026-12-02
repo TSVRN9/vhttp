@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/streams.rs b/crates/quic/src/streams.rs
-index b9e19c0..a05ff93 100644
+index 4fa1efc..0b42a2b 100644
 --- a/crates/quic/src/streams.rs
 +++ b/crates/quic/src/streams.rs
-@@ -7333,7 +7333,8 @@ impl Streams {
+@@ -7332,7 +7332,8 @@ impl Streams {
          let ghost mut work: nat = 0;
          if let Some(i) = self.find(id) {
              self.send_op_at(i, op, off, len, fin);

@@ -771,6 +771,7 @@ proof fn lemma_crypto_rt(offset: u64, data: Seq<u8>, rest: Seq<u8>)
     lemma_bytes_at(b, (vo.len() + vl.len()) as int, data, rest);
 }
 
+#[verifier::spinoff_prover]
 proof fn lemma_stream_rt(stream_id: u64, offset: u64, data: Seq<u8>, fin: bool, rest: Seq<u8>)
     requires
         stream_id <= VARINT_MAX,

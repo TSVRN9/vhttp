@@ -1,5 +1,5 @@
 diff --git a/crates/quic/src/tp.rs b/crates/quic/src/tp.rs
-index 17d8601..ee2bb62 100644
+index f38c005..baad1e4 100644
 --- a/crates/quic/src/tp.rs
 +++ b/crates/quic/src/tp.rs
 @@ -1022,7 +1022,6 @@ pub open spec fn allowed_tp_err_from(b: Seq<u8>, p: int, ids: Set<u64>, t: SpecT

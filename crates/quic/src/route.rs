@@ -1121,7 +1121,6 @@ impl CidTable {
         }
     }
 
-    #[verifier::when_used_as_spec(has_room_spec)]
     pub fn has_room(&self) -> (r: bool)
         ensures
             r == table_room(self@),

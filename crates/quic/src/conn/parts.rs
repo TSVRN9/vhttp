@@ -1,0 +1,148 @@
+//! `Connection::wf`'s parts (design §8.1 form C, spike S2): each a free spec fn of exactly the fields it constrains,
+//! `#[verifier::opaque]`, so no fn's context holds a part's body unless it reveals that part, and an op that leaves a
+//! part's fields alone keeps the part by argument equality, with no reveal and no lemma. Definitions only: the proofs
+//! that reveal a part live with the code that changes its fields.
+use vstd::prelude::*;
+
+use super::*;
+
+verus! {
+
+#[verifier::opaque]
+pub(crate) open spec fn wf_parts(
+    ids: HandshakeIds,
+    paths: Paths,
+    lc: Lifecycle,
+    recovery: Recovery,
+    recv_i: RecvPns,
+    recv_h: RecvPns,
+    recv_1: RecvPns,
+    sent_i: SentPackets,
+    sent_h: SentPackets,
+    sent_1: SentPackets,
+    crx_i: CryptoStream,
+    crx_h: CryptoStream,
+    crx_1: CryptoStream,
+    live_i: bool,
+    live_h: bool,
+    complete: bool,
+    ctx_i: SendStream,
+    ctx_h: SendStream,
+    local_cids: LocalCids,
+    peer_cids: PeerCids,
+    local_tp: TransportParams,
+    peer_tp: Option<TransportParams>,
+    streams: Option<Streams>,
+    chal_used: usize,
+    hs_path: PathId,
+    cid_updates: Seq<CidUpdate>,
+) -> bool {
+    &&& ids.wf()
+    &&& paths.wf()
+    &&& lc.wf()
+    &&& recovery.wf()
+    &&& recv_i.wf() && recv_i.kind_spec() is Initial
+    &&& recv_h.wf() && recv_h.kind_spec() is Handshake
+    &&& recv_1.wf() && recv_1.kind_spec() is OneRtt
+    &&& sent_i.wf()
+    &&& sent_h.wf()
+    &&& sent_1.wf()
+    &&& crate::crx::crx_ok(crx_i, crx_h, crx_1, live_i, live_h, complete, lc.phase_spec() is Open)
+    &&& ctx_i.wf()
+    &&& ctx_h.wf()
+    &&& ctxs_done(ctx_i, live_i, ctx_h, live_h)
+    &&& local_cids.wf()
+    &&& peer_cids.wf()
+    &&& local_tp_ok(local_tp@)
+    &&& server_tp_wf(local_tp@)
+    &&& peer_tp matches Some(t) ==> peer_tp_wf(t@)
+    &&& complete ==> (peer_tp is Some && streams is Some) || !(lc.phase_spec() is Open)
+    &&& complete ==> !live_i && !live_h
+    &&& chal_used <= 4
+    &&& sent_i.inflight_spec().len() + sent_h.inflight_spec().len() + sent_1.inflight_spec().len() <= MAX_INFLIGHT
+    &&& paths.has(hs_path)
+    &&& cids_only(cid_updates)
+}
+
+/// `Streams` is never called after an `Err`. Closing moves it whole to `dead` in O(1) (`bury_streams`), whose
+/// rings, queues and trees `backlog_step` frees a bounded step at a time (D13; 9b2 Task 10b); the shell drops the
+/// connection only once Closed and `!has_backlog()`, so `dead` is empty by then (crates/server `service`). The
+/// connection's own drop at removal (packet records, paths, CID and ACK tables) is uncharged: cat-C15-semantic-cost
+/// (9b4).
+#[verifier::opaque]
+pub(crate) open spec fn wf_streams(streams: Option<Streams>, dead: Option<DeadStreams>, lc: Lifecycle) -> bool {
+    &&& streams matches Some(s) ==> s.wf() && !s.failed_spec() && lc.phase_spec() is Open
+    &&& !(lc.phase_spec() is Open) ==> streams is None
+    &&& dead matches Some(d) ==> d.wf() && !(lc.phase_spec() is Open)
+}
+
+/// §8.1, per path: the budget's `Sent` entries are exactly the logged datagrams.
+#[verifier::opaque]
+pub(crate) open spec fn wf_amp(paths: Paths, out_log: Seq<SpecOutDatagram>) -> bool {
+    forall|q: PathId|
+        #[trigger] paths.has(q) ==> amp_ok(paths.amp_trace(q)) && sent_entries(paths.amp_trace(q)) == log_sends(
+            out_log,
+            q,
+        )
+}
+
+/// §12.3: `sent(k)` is drained on discard, never replaced, so `next_pn` never goes back.
+#[verifier::opaque]
+pub(crate) open spec fn wf_pn(
+    out_log: Seq<SpecOutDatagram>,
+    sent_i: SentPackets,
+    sent_h: SentPackets,
+    sent_1: SentPackets,
+) -> bool {
+    &&& pns_ok(log_pns(out_log, PacketKind::Initial), sent_i.next_pn_spec())
+    &&& pns_ok(log_pns(out_log, PacketKind::Handshake), sent_h.next_pn_spec())
+    &&& pns_ok(log_pns(out_log, PacketKind::OneRtt), sent_1.next_pn_spec())
+}
+
+/// What lets `Paths::insert` add an id whose filtered log is empty.
+#[verifier::opaque]
+pub(crate) open spec fn wf_log_paths(out_log: Seq<SpecOutDatagram>, paths: Paths) -> bool {
+    forall|i: int| 0 <= i < out_log.len() ==> #[trigger] paths.index_spec(out_log[i].path) is Some
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-9.5
+//# Similarly, an endpoint MUST NOT reuse a connection ID when sending to
+//# more than one destination address.
+/// The active path has a DCID, every DCID is active (§5.1.2 "MUST stop using") and used, and
+/// §9.5: two paths share a DCID only if the peer used the same CID on both (its MAY: the
+/// peer used the same CID from a new address, NAT rebinding).
+#[verifier::opaque]
+pub(crate) open spec fn wf_dcids(paths: Paths, peer_cids: PeerCids) -> bool {
+    &&& paths.path(paths.active_spec()).dcid is Some
+    &&& forall|q: PathId| #[trigger]
+        paths.has(q) ==> (paths.path(q).dcid matches Some(c) ==> used_cid(peer_cids.entries(), c))
+    &&& forall|q1: PathId, q2: PathId|
+        #[trigger] paths.has(q1) && #[trigger] paths.has(q2) && q1 != q2 && paths.path(q1).dcid is Some
+            && paths.path(q1).dcid == paths.path(q2).dcid ==> paths.path(q1).peer_used == paths.path(q2).peer_used
+}
+
+/// D10 (b): the records' pieces and `pend`'s are the pieces in flight, per space, each once.
+#[verifier::opaque]
+pub(crate) open spec fn wf_pieces(
+    sent_i: SentPackets,
+    sent_h: SentPackets,
+    sent_1: SentPackets,
+    ctx_i: SendStream,
+    ctx_h: SendStream,
+    streams: Option<Streams>,
+    peer_tp: Option<TransportParams>,
+    pend: PendPieces,
+) -> bool {
+    pieces_ok(
+        sent_i.inflight_spec(),
+        sent_h.inflight_spec(),
+        sent_1.inflight_spec(),
+        ctx_i.flight_spec(),
+        ctx_h.flight_spec(),
+        tx_view_of(streams),
+        peer_tp is None,
+        pend,
+    )
+}
+
+} // verus!

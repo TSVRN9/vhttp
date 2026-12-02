@@ -1,8 +1,8 @@
 diff --git a/crates/quictls/src/server.rs b/crates/quictls/src/server.rs
-index c78939e..dbc6d72 100644
+index b6ecc4e..62bcc75 100644
 --- a/crates/quictls/src/server.rs
 +++ b/crates/quictls/src/server.rs
-@@ -1938,11 +1938,11 @@ impl<'a> QuicServer<'a> {
+@@ -1960,11 +1960,11 @@ impl<'a> QuicServer<'a> {
          let ghost cfg = self.hs.cfg_view();
          let ghost tp = self.hs.tp_view();
          proof {

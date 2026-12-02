@@ -212,11 +212,11 @@ pub open spec fn rfc_stream_frame_check(ids: StreamIds, f: SpecFrame) -> Option<
                 Some(STREAM_STATE_ERROR)
             } else if k is ClientUni && receivers {
                 Some(STREAM_STATE_ERROR)
-            } else if k is ServerUni && receivers && !ids.local_uni_created(id) {
+            } else if k is ServerUni && receivers && !ids.local_uni_created_spec(id) {
                 Some(STREAM_STATE_ERROR)
             } else if (k is ClientBidi || k is ClientUni) && !peer_id_allowed(
                 id,
-                ids.peer_limit(k is ClientBidi),
+                ids.peer_limit_spec(k is ClientBidi),
             ) {
                 Some(STREAM_LIMIT_ERROR)
             } else {
@@ -958,7 +958,7 @@ spec fn val(e: Entry, q: int) -> int {
     if q >= 8 {
         match e.send {
             Some(p) => if q == 8 {
-                p.sent_end() as int
+                p.sent_end_spec() as int
             } else if q == 9 {
                 (p.held_spec() + res_of(p.td_window())) as int
             } else if q == 10 {
@@ -986,7 +986,7 @@ spec fn val_rx(e: Entry, q: int) -> int {
         }
     } else if q == 2 {
         match e.recv {
-            Some(r) => r.buffered_len() as int,
+            Some(r) => r.buffered_len_spec() as int,
             None => 0,
         }
     } else if q == 3 {
@@ -1237,7 +1237,7 @@ proof fn lemma_terms(e: Entry, rxb: u64, rxu: u64)
 
 /// A stream ID that was opened: by the peer, or by us.
 spec fn created(ids: StreamIds, id: u64) -> bool {
-    ids.peer_created(id) || ids.local_uni_created(id)
+    ids.peer_created_spec(id) || ids.local_uni_created_spec(id)
 }
 
 /// The per-entry invariants and the ID bookkeeping around them.
@@ -1284,7 +1284,7 @@ spec fn records_ok(
     removed: Set<u64>,
     resets: Map<u64, u64>,
 ) -> bool {
-    &&& forall|id: u64| #[trigger] rtr.contains_key(id) == ids.peer_created(id)
+    &&& forall|id: u64| #[trigger] rtr.contains_key(id) == ids.peer_created_spec(id)
     &&& forall|id: u64| #[trigger]
         removed.contains(id) ==> rtr.contains_key(id) && removed_ok(
             rfc_recv(
@@ -2021,7 +2021,7 @@ impl Streams {
 
     /// Peer stream `id` is open: created and not yet removed, so it has a receiving part.
     pub open spec fn rx_live(&self, id: u64) -> bool {
-        self.ids_spec().peer_created(id) && !self.is_removed(id)
+        self.ids_spec().peer_created_spec(id) && !self.is_removed(id)
     }
 
     /// Σ bytes sent over every sending part, removed ones included: what the peer's MAX_DATA
@@ -2105,9 +2105,9 @@ impl Streams {
         // What we sent, removed streams included, is what the peer's MAX_DATA was spent on.
         &&& self.conn_send.used_spec() == self.tx_gone@ + sum(self.entries@, 8)
         // Connection flow control (§4.1, §4.5, §19.9).
-        &&& self.conn_counted <= self.conn_recv.limit()
+        &&& self.conn_counted <= self.conn_recv.limit_spec()
         &&& self.conn_counted == self.gone@ + sum(self.entries@, 0)
-        &&& self.conn_recv.consumed() == self.gone@ + sum(self.entries@, 1)
+        &&& self.conn_recv.consumed_spec() == self.gone@ + sum(self.entries@, 1)
         // Live peer streams + closed ones = opened ones, per direction.
         &&& sum(self.entries@, 4) + self.ids.peer_credit_spec(true).consumed_spec()
             == self.ids.peer_opened_spec(true)
@@ -2287,7 +2287,7 @@ impl Streams {
             forall|id: u64| #[trigger]
                 self.tx_part(id) is Some ==> self.tx_part(id)->0.wf() && self.tx_part(
                     id,
-                )->0.sent_end() <= self.tx_part(id)->0.max(),
+                )->0.sent_end_spec() <= self.tx_part(id)->0.max_spec(),
             // Memory: the send queues' buffers hold at most their reservations, at most
             // `MAX_SEND_BUFFER` bytes in all.
             0 <= self.tx_capacity() <= self.tx_held() <= MAX_SEND_BUFFER,
@@ -2322,7 +2322,7 @@ impl Streams {
         self.conn_send.lemma_wf();
         assert forall|id: u64| #[trigger] self.tx_part(id) is Some implies self.tx_part(
             id,
-        )->0.wf() && self.tx_part(id)->0.sent_end() <= self.tx_part(id)->0.max() by {
+        )->0.wf() && self.tx_part(id)->0.sent_end_spec() <= self.tx_part(id)->0.max_spec() by {
             if has_id(s, id) {
                 let k = choose|k: int| 0 <= k < s.len() && (#[trigger] s[k]).id == id;
                 assert(entry_ok(s[k], self.rx_bidi, self.rx_uni));
@@ -2360,7 +2360,7 @@ impl Streams {
             stream_tp_ok(peer@),
         ensures
             r.wf(),
-            !r.failed(),
+            !r.failed_spec(),
             r.init_max_streams(true) == local.initial_max_streams_bidi,
             r.init_max_streams(false) == local.initial_max_streams_uni,
             r.conn_recv_spec().limit_spec() == local.initial_max_data,
@@ -2405,9 +2405,9 @@ impl Streams {
             r.ids.lemma_wf();
             crate::ring::lemma_window_ok(r.rx_bidi);
             crate::ring::lemma_window_ok(r.rx_uni);
-            assert(r.ids.peer_credit_spec(true).window_spec() == r.ids.peer_limit(true));
-            assert(r.ids.peer_credit_spec(false).window_spec() == r.ids.peer_limit(false));
-            assert forall|id: u64| #[trigger] r.rtr@.contains_key(id) == r.ids.peer_created(id) by {
+            assert(r.ids.peer_credit_spec(true).window_spec() == r.ids.peer_limit_spec(true));
+            assert(r.ids.peer_credit_spec(false).window_spec() == r.ids.peer_limit_spec(false));
+            assert forall|id: u64| #[trigger] r.rtr@.contains_key(id) == r.ids.peer_created_spec(id) by {
                 assert(r.ids.peer_opened_spec(true) == 0 && r.ids.peer_opened_spec(false) == 0);
             }
             assert forall|id: u64| #[trigger] r.resets@.contains_key(id) implies created(r.ids, id)
@@ -2416,7 +2416,6 @@ impl Streams {
         r
     }
 
-    #[verifier::when_used_as_spec(failed_spec)]
     pub fn failed(&self) -> (r: bool)
         ensures
             r == self.failed_spec(),
@@ -2534,7 +2533,7 @@ impl Streams {
             x <= VARINT_MAX,
             x % 4 == 0 || x % 4 == 2,
             x / 4 == old(self).ids.peer_opened_spec(x % 4 == 0),
-            peer_id_allowed(x, old(self).ids.peer_limit(x % 4 == 0)),
+            peer_id_allowed(x, old(self).ids.peer_limit_spec(x % 4 == 0)),
         ensures
             final(self).wf(),
             final(self).same_rest(*old(self)),
@@ -2581,12 +2580,12 @@ impl Streams {
             old(self).wf(),
             id <= VARINT_MAX,
             id % 4 == 0 || id % 4 == 2,
-            peer_id_allowed(id, old(self).ids.peer_limit(id % 4 == 0)),
+            peer_id_allowed(id, old(self).ids.peer_limit_spec(id % 4 == 0)),
         ensures
             final(self).wf(),
             final(self).same_rest(*old(self)),
             final(self).tx_held() == old(self).tx_held(),
-            final(self).ids.peer_created(id),
+            final(self).ids.peer_created_spec(id),
             forall|b: bool| #[trigger]
                 final(self).ids.peer_credit_spec(b) == old(self).ids.peer_credit_spec(b),
             final(self).ids.local_uni_spec() == old(self).ids.local_uni_spec(),
@@ -2613,7 +2612,7 @@ impl Streams {
                 forall|b: bool| #[trigger]
                     self.ids.peer_credit_spec(b) == s0.ids.peer_credit_spec(b),
                 self.ids.local_uni_spec() == s0.ids.local_uni_spec(),
-                peer_id_allowed(id, s0.ids.peer_limit(bidi)),
+                peer_id_allowed(id, s0.ids.peer_limit_spec(bidi)),
                 parts_kept(s0, *self),
                 forall|j: u64| #[trigger] self.tx_flight(j) == s0.tx_flight(j),
             decreases id + 4 - x,
@@ -2755,11 +2754,11 @@ impl Streams {
     pub fn deliver_some(&mut self, budget: u64, ev: &mut Vec<StreamEvent>) -> (r: Ghost<nat>)
         requires
             old(self).wf(),
-            !old(self).failed(),
+            !old(self).failed_spec(),
             crate::avl::c_pop() * 127 + 2 <= budget,
         ensures
             final(self).wf(),
-            !final(self).failed(),
+            !final(self).failed_spec(),
             final(self).conn_recv_spec().window_spec() == old(self).conn_recv_spec().window_spec(),
             final(self).tx_held() <= old(self).tx_held(),
             tx_kept_but(*old(self), *final(self), None),
@@ -2813,14 +2812,14 @@ impl Streams {
     fn deliver_at_head(&mut self, i: usize, budget: u64, ev: &mut Vec<StreamEvent>) -> (r: Ghost<nat>)
         requires
             old(self).wf(),
-            !old(self).failed(),
+            !old(self).failed_spec(),
             crate::avl::c_pop() * 127 + 2 <= budget,
             i < old(self).entries@.len(),
             old(self).q@.len() > 0,
             old(self).q@[0] == old(self).entries@[i as int].id,
         ensures
             final(self).wf(),
-            !final(self).failed(),
+            !final(self).failed_spec(),
             final(self).entries@.len() == old(self).entries@.len(),
             final(self).entries@[i as int].id == old(self).entries@[i as int].id,
             final(self).ids == old(self).ids,
@@ -3220,7 +3219,7 @@ impl Streams {
             frame_wf(f@),
             frame_stream_id(f@) == Some(id),
             rfc_stream_frame_check(old(self).ids_spec(), f@) is None,
-            id % 4 == 0 || id % 4 == 2 ==> old(self).ids.peer_created(id),
+            id % 4 == 0 || id % 4 == 2 ==> old(self).ids.peer_created_spec(id),
         ensures
             final(self).wf(),
             final(self).failed == old(self).failed,
@@ -3378,12 +3377,12 @@ impl Streams {
     pub fn on_frame(&mut self, f: &Frame, ev: &mut Vec<StreamEvent>) -> (r: (Result<(), u64>, Ghost<nat>))
         requires
             old(self).wf(),
-            !old(self).failed(),
+            !old(self).failed_spec(),
             frame_wf(f@),
             is_stream_layer_frame(f@),
         ensures
             final(self).wf(),
-            r.0 is Err <==> final(self).failed(),
+            r.0 is Err <==> final(self).failed_spec(),
             final(self).tx_held() <= old(self).tx_held(),
             final(self).conn_recv_spec().window_spec() == old(self).conn_recv_spec().window_spec(),
             rfc_stream_frame_check(old(self).ids_spec(), f@) is Some ==> *final(self) == old(
@@ -4486,7 +4485,7 @@ proof fn lemma_ids_frame(s0: Streams, s1: Streams)
     assert(s1.ids.peer_credit_spec(false).consumed_spec() == s0.ids.peer_credit_spec(
         false,
     ).consumed_spec());
-    assert(forall|y: u64| #[trigger] s1.ids.peer_created(y) == s0.ids.peer_created(y));
+    assert(forall|y: u64| #[trigger] s1.ids.peer_created_spec(y) == s0.ids.peer_created_spec(y));
     assert forall|y: u64| #[trigger] created(s1.ids, y) == created(s0.ids, y) by {}
 }
 
@@ -4655,7 +4654,7 @@ proof fn lemma_update(
             assert(t[k].id != id);
         }
     }
-    assert forall|y: u64| #[trigger] rtr.contains_key(y) == s0.ids.peer_created(y) by {
+    assert forall|y: u64| #[trigger] rtr.contains_key(y) == s0.ids.peer_created_spec(y) by {
         assert(rtr.contains_key(y) == s0.rtr@.contains_key(y));
     }
     assert forall|y: u64| #[trigger] s0.removed@.contains(y) implies rtr.contains_key(y)
@@ -4787,8 +4786,8 @@ proof fn lemma_gc(s0: Streams, s1: Streams, i: int, e: Entry)
         let kk = if k < i { k } else { k + 1 };
         assert(t[k] == a[kk]);
     }
-    assert forall|y: u64| #[trigger] s1.rtr@.contains_key(y) == s1.ids.peer_created(y) by {
-        assert(s0.rtr@.contains_key(y) == s0.ids.peer_created(y));
+    assert forall|y: u64| #[trigger] s1.rtr@.contains_key(y) == s1.ids.peer_created_spec(y) by {
+        assert(s0.rtr@.contains_key(y) == s0.ids.peer_created_spec(y));
     }
     assert forall|y: u64| #[trigger] s1.removed@.contains(y) implies s1.rtr@.contains_key(y)
         && removed_ok(rfc_recv(y, if y % 4 == 0 { s1.rx_bidi } else { s1.rx_uni }, s1.rtr@[y]))
@@ -4829,7 +4828,7 @@ proof fn lemma_open_one(s0: Streams, s1: Streams, x: u64, e: Entry)
         e.recv matches Some(r) && r.wf() && r.id_spec() == x && r.window_spec() == s0.rx_window(x)
             && r.trace() == Seq::<SpecRecvIn>::empty(),
         (x % 4 == 0) == (e.send is Some),
-        e.send matches Some(p) ==> p.wf() && p.reset_spec() is None && p.sent_end() == 0
+        e.send matches Some(p) ==> p.wf() && p.reset_spec() is None && p.sent_end_spec() == 0
             && p.held_spec() == 0 && p.td_nodes() == 0 && p.td_window() == 0,
         s1.entries@ == s0.entries@.push(e),
         s1.rtr@ == s0.rtr@.insert(x, Seq::<SpecRecvIn>::empty()),
@@ -4882,7 +4881,7 @@ proof fn lemma_open_one(s0: Streams, s1: Streams, x: u64, e: Entry)
     lemma_sum_push(a, e, 8);
     // Created before means a lower ID of this type, or another type.
     assert forall|y: u64| #[trigger] created(s0.ids, y) implies created(s1.ids, y) && y != x by {}
-    assert forall|y: u64| #[trigger] s1.ids.peer_created(y) == (s0.ids.peer_created(y) || y == x)
+    assert forall|y: u64| #[trigger] s1.ids.peer_created_spec(y) == (s0.ids.peer_created_spec(y) || y == x)
         by {}
     assert(!s0.rtr@.contains_key(x));
     assert(!s0.removed@.contains(x));
@@ -5047,11 +5046,11 @@ pub proof fn lemma_frames_bytes_push(fs: Seq<SpecFrame>, f: SpecFrame)
 pub open spec fn tx_ok(s: Streams, f: SpecFrame) -> bool {
     match f {
         SpecFrame::Stream { stream_id, offset, data, .. } => match s.tx_part(stream_id) {
-            Some(q) => offset + data.len() <= q.sent_end() && q.sent_end() <= q.max(),
+            Some(q) => offset + data.len() <= q.sent_end_spec() && q.sent_end_spec() <= q.max_spec(),
             None => false,
         },
         SpecFrame::ResetStream { stream_id, final_size, .. } => match s.tx_part(stream_id) {
-            Some(q) => final_size == q.sent_end(),
+            Some(q) => final_size == q.sent_end_spec(),
             None => false,
         },
         _ => true,
@@ -5062,7 +5061,7 @@ pub open spec fn tx_ok(s: Streams, f: SpecFrame) -> bool {
 spec fn tx_inv(s: Streams, f: SpecFrame) -> bool {
     match f {
         SpecFrame::Stream { stream_id, offset, data, .. } => match s.tx_part(stream_id) {
-            Some(q) => offset + data.len() <= q.sent_end(),
+            Some(q) => offset + data.len() <= q.sent_end_spec(),
             None => false,
         },
         SpecFrame::ResetStream { stream_id, error_code, final_size } => match s.tx_part(
@@ -5145,7 +5144,7 @@ proof fn lemma_tx_grows(s1: Streams, s2: Streams, i: int, n: int, o: Seq<Frame>)
             0 <= k < s1.entries@.len() && k != i ==> #[trigger] s2.entries@[k] == s1.entries@[k],
         s2.entries@[i].id == s1.entries@[i].id,
         s1.entries@[i].send is Some ==> s2.entries@[i].send is Some
-            && s2.entries@[i].send->0.sent_end() >= s1.entries@[i].send->0.sent_end()
+            && s2.entries@[i].send->0.sent_end_spec() >= s1.entries@[i].send->0.sent_end_spec()
             && s2.entries@[i].send->0.reset_spec() == s1.entries@[i].send->0.reset_spec(),
         out_tx(s1, n, o),
     ensures
@@ -5178,7 +5177,7 @@ proof fn lemma_out_tx_stream(s: Streams, n: int, o0: Seq<Frame>, out: Seq<Frame>
         out.len() >= o0.len(),
         out.subrange(0, o0.len() as int) == o0,
         s.tx_part(id) is Some,
-        streamed(out, o0.len() as int, id, s.tx_part(id)->0.sent_end()),
+        streamed(out, o0.len() as int, id, s.tx_part(id)->0.sent_end_spec()),
     ensures
         out_tx(s, n, out),
 {
@@ -5485,14 +5484,14 @@ fn poll_stream(
         final(p).wf(),
         final(cs).wf(),
         final(p).reset_spec() == old(p).reset_spec(),
-        final(cs).max() == old(cs).max(),
-        final(p).sent_end() - old(p).sent_end() == final(cs).used() - old(cs).used(),
-        final(p).sent_end() >= old(p).sent_end(),
+        final(cs).max_spec() == old(cs).max_spec(),
+        final(p).sent_end_spec() - old(p).sent_end_spec() == final(cs).used_spec() - old(cs).used_spec(),
+        final(p).sent_end_spec() >= old(p).sent_end_spec(),
         final(p).held_spec() <= old(p).held_spec(),
         out_ok(s0, pre, budget, final(out)@, *final(room)),
         final(out)@.len() >= old(out)@.len(),
         final(out)@.subrange(0, old(out)@.len() as int) == old(out)@,
-        streamed(final(out)@, old(out)@.len() as int, id, final(p).sent_end()),
+        streamed(final(out)@, old(out)@.len() as int, id, final(p).sent_end_spec()),
         gained(old(p).flight_spec(), final(p).flight_spec(), frames_view(final(out)@.skip(old(out)@.len() as int)), id),
 {
     hide(out_ok);
@@ -5517,13 +5516,13 @@ fn poll_stream(
             },
             out_ok(s0, pre, budget, out@, *room),
             p.reset_spec() == p0.reset_spec(),
-            cs.max() == c0.max(),
-            p.sent_end() - p0.sent_end() == cs.used() - c0.used(),
-            p.sent_end() >= p0.sent_end(),
+            cs.max_spec() == c0.max_spec(),
+            p.sent_end_spec() - p0.sent_end_spec() == cs.used_spec() - c0.used_spec(),
+            p.sent_end_spec() >= p0.sent_end_spec(),
             p.held_spec() <= p0.held_spec(),
             out@.len() >= o0.len(),
             out@.subrange(0, o0.len() as int) == o0,
-            streamed(out@, o0.len() as int, id, p.sent_end()),
+            streamed(out@, o0.len() as int, id, p.sent_end_spec()),
             gained(p0.flight_spec(), p.flight_spec(), frames_view(out@.skip(o0.len() as int)), id),
         decreases *room,
     {
@@ -5544,14 +5543,14 @@ fn poll_stream(
             break;
         }
         let best = best_fit(*room, hdr, p.want());
-        let ghost ps = p.sent_end();
+        let ghost ps = p.sent_end_spec();
         let ghost ob = out@;
         let ghost pf = p.flight_spec();
         if !poll_chunk(p, id, off, hdr, best, cs, room, out, Ghost(s0), Ghost(pre), Ghost(budget)) {
             break;
         }
         proof {
-            lemma_streamed_push(ob, o0, id, ps, p.sent_end(), out@.last());
+            lemma_streamed_push(ob, o0, id, ps, p.sent_end_spec(), out@.last());
             assert(ob.push(out@.last()) =~= out@);
             assert(frames_view(out@.skip(o0.len() as int)) =~= frames_view(ob.skip(o0.len() as int)) + seq![
                 out@.last()@,
@@ -5588,7 +5587,7 @@ fn poll_chunk(
             None => false,
         },
         out_ok(s0, pre, budget, old(out)@, *old(room)),
-        old(p).next_off() == Some(off),
+        old(p).next_off_spec() == Some(off),
         hdr == 1 + rfc_varint_min_len(id) + if off > 0 {
             rfc_varint_min_len(off)
         } else {
@@ -5602,15 +5601,15 @@ fn poll_chunk(
         final(p).wf(),
         final(cs).wf(),
         final(p).reset_spec() == old(p).reset_spec(),
-        final(cs).max() == old(cs).max(),
-        final(p).sent_end() - old(p).sent_end() == final(cs).used() - old(cs).used(),
-        final(p).sent_end() >= old(p).sent_end(),
+        final(cs).max_spec() == old(cs).max_spec(),
+        final(p).sent_end_spec() - old(p).sent_end_spec() == final(cs).used_spec() - old(cs).used_spec(),
+        final(p).sent_end_spec() >= old(p).sent_end_spec(),
         final(p).held_spec() <= old(p).held_spec(),
         out_ok(s0, pre, budget, final(out)@, *final(room)),
         !sent ==> final(out)@ == old(out)@ && *final(p) == *old(p),
         sent ==> *final(room) < *old(room) && final(out)@.len() == old(out)@.len() + 1 && final(out)@.drop_last()
             == old(out)@ && (final(out)@.last()@ matches SpecFrame::Stream { stream_id, offset, data, .. }
-            && stream_id == id && offset + data.len() <= final(p).sent_end()),
+            && stream_id == id && offset + data.len() <= final(p).sent_end_spec()),
         sent ==> gained(old(p).flight_spec(), final(p).flight_spec(), seq![final(out)@.last()@], id),
 {
     hide(out_ok);
@@ -5998,7 +5997,7 @@ proof fn lemma_id_bound(s: Streams, k: int)
         0 <= k < s.entries@.len(),
     ensures
         s.entries@[k].id <= VARINT_MAX,
-        s.entries@[k].recv is Some ==> s.ids.peer_created(s.entries@[k].id),
+        s.entries@[k].recv is Some ==> s.ids.peer_created_spec(s.entries@[k].id),
 {
     s.ids.lemma_wf();
     assert(MAX_STREAMS_LIMIT == 0x1000_0000_0000_0000) by (compute_only);
@@ -6117,10 +6116,10 @@ impl Streams {
     pub fn write(&mut self, id: u64, data: &[u8], fin: bool) -> (r: Result<(), ()>)
         requires
             old(self).wf(),
-            !old(self).failed(),
+            !old(self).failed_spec(),
         ensures
             final(self).wf(),
-            !final(self).failed(),
+            !final(self).failed_spec(),
             r is Ok <==> match old(self).tx_part(id) {
                 Some(p) => write_ok(p, data@.len()),
                 None => old(self).uni_openable(id) && data@.len() <= VARINT_MAX,
@@ -6167,7 +6166,7 @@ impl Streams {
             ({
                 let id = old(self).entries@[i as int].id;
                 &&& final(self).wf()
-                &&& final(self).failed() == old(self).failed()
+                &&& final(self).failed_spec() == old(self).failed_spec()
                 &&& final(self).rx_conn == old(self).rx_conn
                 &&& final(self).q == old(self).q
                 &&& final(self).rx_bidi == old(self).rx_bidi
@@ -6247,7 +6246,7 @@ impl Streams {
         ensures
             final(self).wf(),
             final(self).td_weight() == old(self).td_weight(),
-            final(self).failed() == old(self).failed(),
+            final(self).failed_spec() == old(self).failed_spec(),
             final(self).rx_conn == old(self).rx_conn,
             final(self).q == old(self).q,
             final(self).rx_bidi == old(self).rx_bidi,
@@ -6314,11 +6313,11 @@ impl Streams {
     pub fn reset(&mut self, id: u64, code: u64)
         requires
             old(self).wf(),
-            !old(self).failed(),
+            !old(self).failed_spec(),
             code <= VARINT_MAX,
         ensures
             final(self).wf(),
-            !final(self).failed(),
+            !final(self).failed_spec(),
             final(self).tx_held() <= old(self).tx_held(),
             final(self).conn_recv_spec().window_spec() == old(self).conn_recv_spec().window_spec(),
             final(self).reset_code(id) == match old(self).tx_part(id) {
@@ -6412,16 +6411,16 @@ impl Streams {
     pub fn flush(&mut self, id: u64)
         requires
             old(self).wf(),
-            !old(self).failed(),
+            !old(self).failed_spec(),
         ensures
             final(self).wf(),
-            !final(self).failed(),
+            !final(self).failed_spec(),
             final(self).tx_held() == old(self).tx_held(),
             final(self).conn_recv_spec().window_spec() == old(self).conn_recv_spec().window_spec(),
             match old(self).tx_part(id) {
                 Some(p) => final(self).tx_part(id) matches Some(q) && q.flush_point() == q.all_written().len()
                     && q.all_written() == p.all_written() && q.fin_written_spec() == p.fin_written_spec()
-                    && q.state() == p.state() && q.sent_end() == p.sent_end() && q.reset_spec() == p.reset_spec()
+                    && q.state() == p.state() && q.sent_end_spec() == p.sent_end_spec() && q.reset_spec() == p.reset_spec()
                     && q.held_spec() == p.held_spec() && q.flight_spec() == p.flight_spec(),
                 None => final(self).tx_part(id) is None,
             },
@@ -6482,11 +6481,11 @@ impl Streams {
     pub fn stop_sending(&mut self, id: u64, code: u64)
         requires
             old(self).wf(),
-            !old(self).failed(),
+            !old(self).failed_spec(),
             code <= VARINT_MAX,
         ensures
             final(self).wf(),
-            !final(self).failed(),
+            !final(self).failed_spec(),
             final(self).tx_held() <= old(self).tx_held(),
             final(self).conn_recv_spec().window_spec() == old(self).conn_recv_spec().window_spec(),
             forall|j: u64| j != id ==> #[trigger] final(self).rx_trace(j) == old(self).rx_trace(j),
@@ -6564,10 +6563,10 @@ impl Streams {
     pub fn poll_frames(&mut self, budget: usize, out: &mut Vec<Frame>)
         requires
             old(self).wf(),
-            !old(self).failed(),
+            !old(self).failed_spec(),
         ensures
             final(self).wf(),
-            !final(self).failed(),
+            !final(self).failed_spec(),
             final(self).tx_held() <= old(self).tx_held(),
             final(self).conn_recv_spec().window_spec() == old(self).conn_recv_spec().window_spec(),
             ({
@@ -7157,12 +7156,12 @@ impl Streams {
     pub fn on_frame_acked(&mut self, f: &Frame) -> (r: Ghost<nat>)
         requires
             old(self).wf(),
-            !old(self).failed(),
+            !old(self).failed_spec(),
             // D10 (b): a STREAM frame's piece is in flight unless its part was reset (conn's `pieces_ok`).
             piece_in_flight(*old(self), f@),
         ensures
             final(self).wf(),
-            !final(self).failed(),
+            !final(self).failed_spec(),
             final(self).tx_held() <= old(self).tx_held(),
             final(self).conn_recv_spec().window_spec() == old(self).conn_recv_spec().window_spec(),
             forall|j: u64| #[trigger] final(self).reset_code(j) == old(self).reset_code(j),
@@ -7211,12 +7210,12 @@ impl Streams {
     pub fn on_frame_lost(&mut self, f: &Frame)
         requires
             old(self).wf(),
-            !old(self).failed(),
+            !old(self).failed_spec(),
             // D10 (b): a STREAM frame's piece is in flight unless its part was reset (conn's `pieces_ok`).
             piece_in_flight(*old(self), f@),
         ensures
             final(self).wf(),
-            !final(self).failed(),
+            !final(self).failed_spec(),
             final(self).tx_held() <= old(self).tx_held(),
             final(self).conn_recv_spec().window_spec() == old(self).conn_recv_spec().window_spec(),
             forall|j: u64| #[trigger] final(self).reset_code(j) == old(self).reset_code(j),
@@ -7475,7 +7474,7 @@ proof fn lemma_swap_same_rx(s0: Streams, s1: Streams, i: int, ne: Entry)
         ne.recv == s0.entries@[i].recv,
         ne.queued == s0.entries@[i].queued,
         ne.send is Some == s0.entries@[i].send is Some,
-        ne.send matches Some(p) ==> p.wf() && p.sent_end() == s0.entries@[i].send->0.sent_end()
+        ne.send matches Some(p) ==> p.wf() && p.sent_end_spec() == s0.entries@[i].send->0.sent_end_spec()
             && p.reset_spec() == s0.entries@[i].send->0.reset_spec() && p.held_spec()
             <= s0.entries@[i].send->0.held_spec() && p.td_nodes() == s0.entries@[i].send->0.td_nodes()
             && p.td_window() == s0.entries@[i].send->0.td_window(),
@@ -7506,9 +7505,9 @@ proof fn lemma_push_local(s0: Streams, s1: Streams, e: Entry)
         e.id % 4 == 3,
         !created(s0.ids, e.id),
         s1.ids.wf(),
-        s1.ids.local_uni_created(e.id),
+        s1.ids.local_uni_created_spec(e.id),
         s1.ids.local_uni_spec().used_spec() == e.id / 4 + 1,
-        forall|x: u64| #[trigger] s0.ids.local_uni_created(x) ==> s1.ids.local_uni_created(x),
+        forall|x: u64| #[trigger] s0.ids.local_uni_created_spec(x) ==> s1.ids.local_uni_created_spec(x),
         forall|b: bool|
             {
                 &&& #[trigger] s1.ids.peer_opened_spec(b) == s0.ids.peer_opened_spec(b)
@@ -7516,7 +7515,7 @@ proof fn lemma_push_local(s0: Streams, s1: Streams, e: Entry)
             },
         e.recv is None,
         !e.queued,
-        e.send matches Some(p) && p.wf() && p.reset_spec() is None && p.sent_end() == 0 && p.td_nodes() == 0,
+        e.send matches Some(p) && p.wf() && p.reset_spec() is None && p.sent_end_spec() == 0 && p.td_nodes() == 0,
         sum(s0.entries@, 9) + val(e, 9) <= MAX_SEND_BUFFER,
         s1.entries@ == s0.entries@.push(e),
         s1 == (Streams { entries: s1.entries, ids: s1.ids, ..s0 }),
@@ -7548,7 +7547,7 @@ proof fn lemma_push_local(s0: Streams, s1: Streams, e: Entry)
         == 0);
     assert(s1.ids.peer_credit_spec(true) == s0.ids.peer_credit_spec(true));
     assert(s1.ids.peer_credit_spec(false) == s0.ids.peer_credit_spec(false));
-    assert forall|y: u64| #[trigger] s1.ids.peer_created(y) == s0.ids.peer_created(y) by {
+    assert forall|y: u64| #[trigger] s1.ids.peer_created_spec(y) == s0.ids.peer_created_spec(y) by {
         assert(s1.ids.peer_opened_spec(true) == s0.ids.peer_opened_spec(true));
         assert(s1.ids.peer_opened_spec(false) == s0.ids.peer_opened_spec(false));
     }
@@ -7589,8 +7588,8 @@ proof fn lemma_push_local(s0: Streams, s1: Streams, e: Entry)
         let k = choose|k: int| 0 <= k < a.len() && (#[trigger] a[k]).id == y;
         assert(t[k] == a[k]);
     }
-    assert forall|y: u64| #[trigger] s1.rtr@.contains_key(y) == s1.ids.peer_created(y) by {
-        assert(s0.rtr@.contains_key(y) == s0.ids.peer_created(y));
+    assert forall|y: u64| #[trigger] s1.rtr@.contains_key(y) == s1.ids.peer_created_spec(y) by {
+        assert(s0.rtr@.contains_key(y) == s0.ids.peer_created_spec(y));
     }
     assert forall|y: u64| #[trigger] s1.resets@.contains_key(y) implies created(s1.ids, y) by {
         assert(created(s0.ids, y));

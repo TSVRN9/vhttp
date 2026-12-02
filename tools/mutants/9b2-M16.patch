@@ -1,5 +1,5 @@
 diff --git a/crates/quic/src/send_stream.rs b/crates/quic/src/send_stream.rs
-index e77d827..072039e 100644
+index d8686b6..78ee1c9 100644
 --- a/crates/quic/src/send_stream.rs
 +++ b/crates/quic/src/send_stream.rs
 @@ -735,16 +735,11 @@ fn resend_len(r: u64, m: u64) -> (k: Option<u64>)

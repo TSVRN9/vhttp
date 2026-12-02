@@ -1,8 +1,8 @@
 diff --git a/crates/quictls/src/server.rs b/crates/quictls/src/server.rs
-index c78939e..1996db1 100644
+index b6ecc4e..c1a9d4a 100644
 --- a/crates/quictls/src/server.rs
 +++ b/crates/quictls/src/server.rs
-@@ -2266,9 +2266,6 @@ impl<'a> QuicServer<'a> {
+@@ -2288,9 +2288,6 @@ impl<'a> QuicServer<'a> {
          let ghost c0 = self.h3.conn_spec();
          // The §17.2 bound `tp_allowed_err` carries.
          let _ = self.h3.conn().client_scid_len();

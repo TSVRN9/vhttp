@@ -1,5 +1,5 @@
 diff --git a/crates/quic/src/crypto_stream.rs b/crates/quic/src/crypto_stream.rs
-index decf44c..f1937f5 100644
+index 0504af2..9f46887 100644
 --- a/crates/quic/src/crypto_stream.rs
 +++ b/crates/quic/src/crypto_stream.rs
 @@ -83,10 +83,7 @@ pub open spec fn ooo_runs(s: CryptoStream, off: u64, d: Seq<u8>) -> nat {

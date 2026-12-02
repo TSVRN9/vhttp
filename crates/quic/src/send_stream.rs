@@ -877,9 +877,9 @@ pub open spec fn chunk_ok(
     &&& c.data.len() > 0 || c.fin
     &&& c.data.len() <= max_len
     &&& c.new_bytes <= conn_avail
-    &&& s2.sent_end() == s1.sent_end() + c.new_bytes
-    &&& end <= s2.sent_end()
-    &&& s1.next_off() == Some(c.off)
+    &&& s2.sent_end_spec() == s1.sent_end_spec() + c.new_bytes
+    &&& end <= s2.sent_end_spec()
+    &&& s1.next_off_spec() == Some(c.off)
     &&& !(s2.state() is Ready)
 }
 
@@ -1164,10 +1164,10 @@ impl SendStream {
             self.ranges_held() == o.ranges_held(),
             self.flight_spec() == o.flight_spec(),
             self.flush_point() == o.flush_point(),
-            self.sent_end() == o.sent_end(),
-            self.max() == o.max(),
-            self.next_off() == o.next_off(),
-            self.pending_reset() == o.pending_reset(),
+            self.sent_end_spec() == o.sent_end_spec(),
+            self.max_spec() == o.max_spec(),
+            self.next_off_spec() == o.next_off_spec(),
+            self.pending_reset_spec() == o.pending_reset_spec(),
     {
     }
 
@@ -1176,26 +1176,26 @@ impl SendStream {
         requires
             self.wf(),
         ensures
-            self.sent_end() <= self.max(),
-            self.sent_end() <= self.all_written().len() <= VARINT_MAX,
-            self.acked_base_spec() <= self.sent_end(),
+            self.sent_end_spec() <= self.max_spec(),
+            self.sent_end_spec() <= self.all_written().len() <= VARINT_MAX,
+            self.acked_base_spec() <= self.sent_end_spec(),
             self.buffered_spec() == if is_reset(self.state()) {
                 0
             } else {
                 self.all_written().len() - self.acked_base_spec()
             },
-            self.state() is Ready ==> self.sent_end() == 0,
+            self.state() is Ready ==> self.sent_end_spec() == 0,
             (self.state() is DataSent || self.state() is DataRecvd) ==> self.fin_written_spec()
-                && self.sent_end() == self.all_written().len(),
+                && self.sent_end_spec() == self.all_written().len(),
             self.state() is DataSent ==> !(self.acked_base_spec() == self.all_written().len()
                 && self.fin_acked_spec()),
             self.state() is DataRecvd ==> self.acked_base_spec() == self.all_written().len()
                 && self.fin_acked_spec(),
             self.reset_spec() is Some <==> is_reset(self.state()),
-            self.reset_spec() matches Some(r) ==> r.0 <= VARINT_MAX && r.1 == self.sent_end(),
-            self.pending_reset() is Some ==> self.state() is ResetSent && self.pending_reset()
+            self.reset_spec() matches Some(r) ==> r.0 <= VARINT_MAX && r.1 == self.sent_end_spec(),
+            self.pending_reset_spec() is Some ==> self.state() is ResetSent && self.pending_reset_spec()
                 == self.reset_spec(),
-            self.next_off() matches Some(o) ==> o <= self.all_written().len(),
+            self.next_off_spec() matches Some(o) ==> o <= self.all_written().len(),
             self.acked_base_spec() <= self.acked_point_spec() <= self.all_written().len(),
             self.buffered_spec() <= 2 * (self.all_written().len() - self.acked_point_spec()),
             self.acked_point_spec() == self.all_written().len() <==> self.acked_base_spec()
@@ -1433,8 +1433,8 @@ impl SendStream {
             r.state() is Ready,
             r.all_written() == Seq::<u8>::empty(),
             !r.fin_written_spec(),
-            r.sent_end() == 0,
-            r.max() == max,
+            r.sent_end_spec() == 0,
+            r.max_spec() == max,
             r.reset_spec() is None,
             r.buffered_spec() == 0,
             r.held_spec() == 0,
@@ -1486,7 +1486,6 @@ impl SendStream {
         self.state
     }
 
-    #[verifier::when_used_as_spec(sent_end_spec)]
     pub fn sent_end(&self) -> (r: u64)
         ensures
             r == self.sent_end_spec(),
@@ -1495,7 +1494,6 @@ impl SendStream {
     }
 
     /// The peer's stream data limit.
-    #[verifier::when_used_as_spec(max_spec)]
     pub fn max(&self) -> (r: u64)
         ensures
             r == self.max_spec(),
@@ -1540,8 +1538,8 @@ impl SendStream {
                 &&& final(self).all_written() == old(self).all_written() + data@
                 &&& final(self).fin_written_spec() == fin
                 &&& final(self).state() == old(self).state()
-                &&& final(self).sent_end() == old(self).sent_end()
-                &&& final(self).max() == old(self).max()
+                &&& final(self).sent_end_spec() == old(self).sent_end_spec()
+                &&& final(self).max_spec() == old(self).max_spec()
                 &&& final(self).reset_spec() == old(self).reset_spec()
             },
             final(self).flight_spec() == old(self).flight_spec(),
@@ -1599,10 +1597,10 @@ impl SendStream {
             forall|b: nat| #[trigger] final(self).room_spec(b) == old(self).room_spec(b),
             final(self).range_count() == old(self).range_count(),
             final(self).ranges_held() == old(self).ranges_held(),
-            final(self).sent_end() == old(self).sent_end(),
-            final(self).max() == old(self).max(),
-            final(self).next_off() == old(self).next_off(),
-            final(self).pending_reset() == old(self).pending_reset(),
+            final(self).sent_end_spec() == old(self).sent_end_spec(),
+            final(self).max_spec() == old(self).max_spec(),
+            final(self).next_off_spec() == old(self).next_off_spec(),
+            final(self).pending_reset_spec() == old(self).pending_reset_spec(),
             final(self).flight_spec() == old(self).flight_spec(),
     {
         self.flush_to = self.written;
@@ -1620,9 +1618,9 @@ impl SendStream {
             send_step_ok(old(self).state(), final(self).state()),
             final(self).all_written() == old(self).all_written(),
             final(self).fin_written_spec() == old(self).fin_written_spec(),
-            final(self).max() == old(self).max(),
+            final(self).max_spec() == old(self).max_spec(),
             final(self).reset_spec() == old(self).reset_spec(),
-            final(self).pending_reset() == old(self).pending_reset(),
+            final(self).pending_reset_spec() == old(self).pending_reset_spec(),
             no_data(old(self).state()) ==> r is None,
             r is None ==> *final(self) == *old(self),
             r matches Some(c) ==> chunk_ok(*old(self), *final(self), c@, max_len, conn_avail),
@@ -1657,9 +1655,9 @@ impl SendStream {
             send_step_ok(old(self).state(), final(self).state()),
             final(self).all_written() == old(self).all_written(),
             final(self).fin_written_spec() == old(self).fin_written_spec(),
-            final(self).max() == old(self).max(),
+            final(self).max_spec() == old(self).max_spec(),
             final(self).reset_spec() == old(self).reset_spec(),
-            final(self).pending_reset() == old(self).pending_reset(),
+            final(self).pending_reset_spec() == old(self).pending_reset_spec(),
             no_data(old(self).state()) ==> r.0 is None,
             r.0 is None ==> *final(self) == *old(self),
             r.0 matches Some(c) ==> chunk_ok(*old(self), *final(self), c@, max_len, conn_avail),
@@ -1733,9 +1731,9 @@ impl SendStream {
             send_step_ok(old(self).state(), final(self).state()),
             final(self).all_written() == old(self).all_written(),
             final(self).fin_written_spec() == old(self).fin_written_spec(),
-            final(self).max() == old(self).max(),
+            final(self).max_spec() == old(self).max_spec(),
             final(self).reset_spec() == old(self).reset_spec(),
-            final(self).pending_reset() == old(self).pending_reset(),
+            final(self).pending_reset_spec() == old(self).pending_reset_spec(),
             r.0 is None ==> *final(self) == *old(self),
             r.0 matches Some(c) ==> chunk_ok(*old(self), *final(self), c@, max_len, 0),
             final(self).buffered_spec() == old(self).buffered_spec(),
@@ -1881,9 +1879,9 @@ impl SendStream {
             send_step_ok(old(self).state(), final(self).state()),
             final(self).all_written() == old(self).all_written(),
             final(self).fin_written_spec() == old(self).fin_written_spec(),
-            final(self).max() == old(self).max(),
+            final(self).max_spec() == old(self).max_spec(),
             final(self).reset_spec() == old(self).reset_spec(),
-            final(self).pending_reset() == old(self).pending_reset(),
+            final(self).pending_reset_spec() == old(self).pending_reset_spec(),
             r.0 is None ==> *final(self) == *old(self),
             r.0 matches Some(c) ==> chunk_ok(*old(self), *final(self), c@, max_len, conn_avail),
             final(self).buffered_spec() == old(self).buffered_spec(),
@@ -2080,7 +2078,6 @@ impl SendStream {
 
     /// The offset `poll_data` would send at next, if it sends anything. `Some` does not mean
     /// `poll_data` will send: credit may be 0, or the room short of the floor. Loop on `poll_data`'s result, not on this.
-    #[verifier::when_used_as_spec(next_off_spec)]
     pub fn next_off(&self) -> (r: Option<u64>)
         requires
             self.wf(),
@@ -2159,13 +2156,13 @@ impl SendStream {
             final(self).held_spec() <= old(self).held_spec(),
             send_step_ok(old(self).state(), final(self).state()),
             final(self).all_written() == old(self).all_written(),
-            final(self).sent_end() == old(self).sent_end(),
-            final(self).max() == old(self).max(),
+            final(self).sent_end_spec() == old(self).sent_end_spec(),
+            final(self).max_spec() == old(self).max_spec(),
             fresh == (old(self).state() is Ready || old(self).state() is Send
                 || old(self).state() is DataSent),
             fresh ==> final(self).state() is ResetSent && final(self).reset_spec() == Some(
-                (code, old(self).sent_end()),
-            ) && final(self).pending_reset() == Some((code, old(self).sent_end()))
+                (code, old(self).sent_end_spec()),
+            ) && final(self).pending_reset_spec() == Some((code, old(self).sent_end_spec()))
                 && final(self).buffered_spec() == 0,
             fresh ==> final(self).flight_spec() == Set::<(u64, u64)>::empty(),
             // The move: the sets to the slot, the window charged no more than the reservation it leaves.
@@ -2192,13 +2189,13 @@ impl SendStream {
             final(self).held_spec() <= old(self).held_spec(),
             send_step_ok(old(self).state(), final(self).state()),
             final(self).all_written() == old(self).all_written(),
-            final(self).sent_end() == old(self).sent_end(),
-            final(self).max() == old(self).max(),
+            final(self).sent_end_spec() == old(self).sent_end_spec(),
+            final(self).max_spec() == old(self).max_spec(),
             r.0 == (old(self).state() is Ready || old(self).state() is Send
                 || old(self).state() is DataSent),
             r.0 ==> final(self).state() is ResetSent && final(self).reset_spec() == Some(
-                (code, old(self).sent_end()),
-            ) && final(self).pending_reset() == Some((code, old(self).sent_end()))
+                (code, old(self).sent_end_spec()),
+            ) && final(self).pending_reset_spec() == Some((code, old(self).sent_end_spec()))
                 && final(self).buffered_spec() == 0,
             r.0 ==> final(self).flight_spec() == Set::<(u64, u64)>::empty(),
             r.0 ==> final(self).ranges_held() == 0 && final(self).td_nodes() == old(self).ranges_held()
@@ -2273,7 +2270,7 @@ impl SendStream {
         ensures
             final(self).wf(),
             final(self).state() is ResetRecvd || final(self).state() is DataRecvd,
-            final(self).pending_reset() is None,
+            final(self).pending_reset_spec() is None,
             final(self).flight_spec() == Set::<(u64, u64)>::empty(),
             final(self).ranges_held() == 0,
             final(self).buffered_spec() == 0,
@@ -2361,13 +2358,13 @@ impl SendStream {
             final(self).held_spec() <= old(self).held_spec(),
             send_step_ok(old(self).state(), final(self).state()),
             final(self).all_written() == old(self).all_written(),
-            final(self).sent_end() == old(self).sent_end(),
-            final(self).max() == old(self).max(),
+            final(self).sent_end_spec() == old(self).sent_end_spec(),
+            final(self).max_spec() == old(self).max_spec(),
             r.0 == (old(self).state() is Ready || old(self).state() is Send
                 || old(self).state() is DataSent),
             r.0 ==> final(self).state() is ResetSent && final(self).reset_spec() == Some(
-                (code, old(self).sent_end()),
-            ) && final(self).pending_reset() == Some((code, old(self).sent_end()))
+                (code, old(self).sent_end_spec()),
+            ) && final(self).pending_reset_spec() == Some((code, old(self).sent_end_spec()))
                 && final(self).buffered_spec() == 0,
             r.0 ==> final(self).flight_spec() == Set::<(u64, u64)>::empty(),
             r.0 ==> final(self).ranges_held() == 0 && final(self).td_nodes() == old(self).ranges_held()
@@ -2395,14 +2392,14 @@ impl SendStream {
             final(self).state() == old(self).state(),
             final(self).all_written() == old(self).all_written(),
             final(self).fin_written_spec() == old(self).fin_written_spec(),
-            final(self).sent_end() == old(self).sent_end(),
-            final(self).next_off() == old(self).next_off(),
+            final(self).sent_end_spec() == old(self).sent_end_spec(),
+            final(self).next_off_spec() == old(self).next_off_spec(),
             final(self).reset_spec() == old(self).reset_spec(),
-            final(self).pending_reset() == old(self).pending_reset(),
-            final(self).max() == if max > old(self).max() {
+            final(self).pending_reset_spec() == old(self).pending_reset_spec(),
+            final(self).max_spec() == if max > old(self).max_spec() {
                 max
             } else {
-                old(self).max()
+                old(self).max_spec()
             },
             final(self).flight_spec() == old(self).flight_spec(),
     {
@@ -2413,7 +2410,6 @@ impl SendStream {
     //# A sender MUST NOT send any of these frames from a terminal state
     //# ("Data Recvd" or "Reset Recvd").
     /// The RESET_STREAM `(code, final size)` to send, if any: only in Reset Sent.
-    #[verifier::when_used_as_spec(pending_reset_spec)]
     pub fn pending_reset(&self) -> (r: Option<(u64, u64)>)
         ensures
             r == self.pending_reset_spec(),
@@ -2441,11 +2437,11 @@ impl SendStream {
             final(self).held_spec() <= old(self).held_spec(),
             final(self).state() == old(self).state(),
             final(self).all_written() == old(self).all_written(),
-            final(self).sent_end() == old(self).sent_end(),
-            final(self).max() == old(self).max(),
-            final(self).next_off() == old(self).next_off(),
+            final(self).sent_end_spec() == old(self).sent_end_spec(),
+            final(self).max_spec() == old(self).max_spec(),
+            final(self).next_off_spec() == old(self).next_off_spec(),
             final(self).reset_spec() == old(self).reset_spec(),
-            final(self).pending_reset() is None,
+            final(self).pending_reset_spec() is None,
             final(self).flight_spec() == old(self).flight_spec(),
     {
         self.reset_pending = false;
@@ -2464,14 +2460,14 @@ impl SendStream {
             final(self).held_spec() <= old(self).held_spec(),
             final(self).state() == old(self).state(),
             final(self).all_written() == old(self).all_written(),
-            final(self).sent_end() == old(self).sent_end(),
-            final(self).max() == old(self).max(),
-            final(self).next_off() == old(self).next_off(),
+            final(self).sent_end_spec() == old(self).sent_end_spec(),
+            final(self).max_spec() == old(self).max_spec(),
+            final(self).next_off_spec() == old(self).next_off_spec(),
             final(self).reset_spec() == old(self).reset_spec(),
-            final(self).pending_reset() == if old(self).state() is ResetSent {
+            final(self).pending_reset_spec() == if old(self).state() is ResetSent {
                 old(self).reset_spec()
             } else {
-                old(self).pending_reset()
+                old(self).pending_reset_spec()
             },
             final(self).flight_spec() == old(self).flight_spec(),
     {
@@ -2498,11 +2494,11 @@ impl SendStream {
                 old(self).state()
             },
             final(self).all_written() == old(self).all_written(),
-            final(self).sent_end() == old(self).sent_end(),
-            final(self).max() == old(self).max(),
+            final(self).sent_end_spec() == old(self).sent_end_spec(),
+            final(self).max_spec() == old(self).max_spec(),
             final(self).reset_spec() == old(self).reset_spec(),
-            final(self).pending_reset() is None
-                || final(self).pending_reset() == old(self).pending_reset(),
+            final(self).pending_reset_spec() is None
+                || final(self).pending_reset_spec() == old(self).pending_reset_spec(),
             final(self).flight_spec() == old(self).flight_spec(),
     {
         if let SendState::ResetSent = self.state {
@@ -2688,10 +2684,10 @@ impl SendStream {
             send_step_ok(old(self).state(), final(self).state()),
             final(self).all_written() == old(self).all_written(),
             final(self).fin_written_spec() == old(self).fin_written_spec(),
-            final(self).sent_end() == old(self).sent_end(),
-            final(self).max() == old(self).max(),
+            final(self).sent_end_spec() == old(self).sent_end_spec(),
+            final(self).max_spec() == old(self).max_spec(),
             final(self).reset_spec() == old(self).reset_spec(),
-            final(self).pending_reset() == old(self).pending_reset(),
+            final(self).pending_reset_spec() == old(self).pending_reset_spec(),
             final(self).acked_base_spec() >= old(self).acked_base_spec(),
             old(self).state() is DataSent ==> (final(self).state() is DataRecvd <==> (
                 final(self).acked_base_spec() == final(self).all_written().len()
@@ -2728,10 +2724,10 @@ impl SendStream {
             send_step_ok(old(self).state(), final(self).state()),
             final(self).all_written() == old(self).all_written(),
             final(self).fin_written_spec() == old(self).fin_written_spec(),
-            final(self).sent_end() == old(self).sent_end(),
-            final(self).max() == old(self).max(),
+            final(self).sent_end_spec() == old(self).sent_end_spec(),
+            final(self).max_spec() == old(self).max_spec(),
             final(self).reset_spec() == old(self).reset_spec(),
-            final(self).pending_reset() == old(self).pending_reset(),
+            final(self).pending_reset_spec() == old(self).pending_reset_spec(),
             final(self).acked_base_spec() >= old(self).acked_base_spec(),
             old(self).state() is DataSent ==> (final(self).state() is DataRecvd <==> (
                 final(self).acked_base_spec() == final(self).all_written().len()
@@ -2884,10 +2880,10 @@ impl SendStream {
             final(self).state() == old(self).state(),
             final(self).all_written() == old(self).all_written(),
             final(self).fin_written_spec() == old(self).fin_written_spec(),
-            final(self).sent_end() == old(self).sent_end(),
-            final(self).max() == old(self).max(),
+            final(self).sent_end_spec() == old(self).sent_end_spec(),
+            final(self).max_spec() == old(self).max_spec(),
             final(self).reset_spec() == old(self).reset_spec(),
-            final(self).pending_reset() == old(self).pending_reset(),
+            final(self).pending_reset_spec() == old(self).pending_reset_spec(),
             final(self).acked_base_spec() == old(self).acked_base_spec(),
             (no_data(old(self).state()) || old(self).state() is Ready)
                 ==> *final(self) == *old(self),
@@ -2919,10 +2915,10 @@ impl SendStream {
             final(self).state() == old(self).state(),
             final(self).all_written() == old(self).all_written(),
             final(self).fin_written_spec() == old(self).fin_written_spec(),
-            final(self).sent_end() == old(self).sent_end(),
-            final(self).max() == old(self).max(),
+            final(self).sent_end_spec() == old(self).sent_end_spec(),
+            final(self).max_spec() == old(self).max_spec(),
             final(self).reset_spec() == old(self).reset_spec(),
-            final(self).pending_reset() == old(self).pending_reset(),
+            final(self).pending_reset_spec() == old(self).pending_reset_spec(),
             final(self).acked_base_spec() == old(self).acked_base_spec(),
             (no_data(old(self).state()) || old(self).state() is Ready)
                 ==> *final(self) == *old(self),

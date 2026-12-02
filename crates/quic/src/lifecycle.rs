@@ -359,12 +359,12 @@ impl Lifecycle {
     }
 
     pub closed spec fn within_budget(&self, n: u64) -> bool {
-        n <= self.budget.budget()
+        n <= self.budget.budget_spec()
     }
 
     /// The closing state's send decision, as the RFC states it.
     pub closed spec fn may_send_spec(&self, n: u64) -> bool {
-        self.phase is Closing && self.owed && (!self.first_sent || n <= self.budget.budget())
+        self.phase is Closing && self.owed && (!self.first_sent || n <= self.budget.budget_spec())
     }
 
     pub fn new() -> (r: Lifecycle)
@@ -382,7 +382,6 @@ impl Lifecycle {
         }
     }
 
-    #[verifier::when_used_as_spec(phase_spec)]
     pub fn phase(&self) -> (r: Phase)
         ensures
             r == self.phase_spec(),
@@ -390,7 +389,6 @@ impl Lifecycle {
         self.phase
     }
 
-    #[verifier::when_used_as_spec(deadline_spec)]
     pub fn deadline(&self) -> (r: Option<u64>)
         ensures
             r == self.deadline_spec(),
@@ -531,7 +529,6 @@ impl Lifecycle {
     //# MUST NOT send further packets.
     /// A close of `n` bytes may be sent now: only while Closing, only when owed, and after
     /// the first send within the closing budget.
-    #[verifier::when_used_as_spec(may_send_spec)]
     pub fn may_send_close(&self, n: u64) -> (r: bool)
         requires
             self.wf(),

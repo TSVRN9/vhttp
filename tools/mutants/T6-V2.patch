@@ -1,5 +1,5 @@
 diff --git a/crates/quic/src/recv_stream.rs b/crates/quic/src/recv_stream.rs
-index bd5cdd6..25272f5 100644
+index f22d097..f7bbf40 100644
 --- a/crates/quic/src/recv_stream.rs
 +++ b/crates/quic/src/recv_stream.rs
 @@ -396,7 +396,7 @@ pub open spec fn credit_after(s: SpecRecv, end: nat, fin: bool) -> nat {

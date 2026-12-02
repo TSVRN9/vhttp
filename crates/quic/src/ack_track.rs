@@ -173,7 +173,7 @@ impl RecvPns {
         requires
             self.wf(),
         ensures
-            self.eliciting_since_ack() > 0 ==> self.has_new() && self.range_count() > 0 && self.ack_only_allowed(),
+            self.eliciting_since_ack() > 0 ==> self.has_new_spec() && self.range_count() > 0 && self.ack_only_allowed_spec(),
     {
     }
 
@@ -369,7 +369,6 @@ impl RecvPns {
     //# number from the same packet number space.
     /// `pn` was processed already, is below the floor where we can no longer tell, or would
     /// force out a range that may hold an unacknowledged ack-eliciting packet.
-    #[verifier::when_used_as_spec(is_duplicate_spec)]
     pub fn is_duplicate(&self, pn: u64) -> (d: bool)
         requires
             self.wf(),
@@ -411,7 +410,6 @@ impl RecvPns {
         false
     }
 
-    #[verifier::when_used_as_spec(ack_only_allowed_spec)]
     pub fn ack_only_allowed(&self) -> (r: bool)
         ensures
             r == self.ack_only_allowed_spec(),
@@ -419,7 +417,6 @@ impl RecvPns {
         self.eliciting_since_ack > 0
     }
 
-    #[verifier::when_used_as_spec(has_new_spec)]
     pub fn has_new(&self) -> (r: bool)
         ensures
             r == self.has_new_spec(),
@@ -427,7 +424,6 @@ impl RecvPns {
         self.new_since_ack
     }
 
-    #[verifier::when_used_as_spec(largest_spec)]
     pub fn largest(&self) -> (r: Option<u64>)
         ensures
             r == self.largest_spec(),
@@ -440,14 +436,14 @@ impl RecvPns {
     pub fn on_packet(&mut self, pn: u64, ack_eliciting: bool, now: u64)
         requires
             old(self).wf(),
-            !old(self).is_duplicate(pn),
+            !old(self).is_duplicate_spec(pn),
             pn <= PN_MAX,
         ensures
             final(self).wf(),
             final(self).seen() == old(self).seen().insert(pn),
             final(self).kind_spec() == old(self).kind_spec(),
-            final(self).largest() == Some(
-                match old(self).largest() {
+            final(self).largest_spec() == Some(
+                match old(self).largest_spec() {
                     Some(l) => if l > pn {
                         l
                     } else {
@@ -462,7 +458,7 @@ impl RecvPns {
                 0nat
             }),
             final(self).ack_only_sent() == old(self).ack_only_sent(),
-            ack_eliciting ==> final(self).ack_only_allowed(),
+            ack_eliciting ==> final(self).ack_only_allowed_spec(),
             !ack_eliciting ==> final(self).eliciting_since_ack() == old(self).eliciting_since_ack()
                 && final(self).first_unacked() == old(self).first_unacked()
                 && final(self).unreported() == old(self).unreported(),
@@ -476,7 +472,7 @@ impl RecvPns {
             } else {
                 Some(now)
             }) && final(self).unreported() == old(self).unreported().insert(pn),
-            final(self).has_new(),
+            final(self).has_new_spec(),
     {
         let ghost s1 = self.seen@.insert(pn);
         let ghost u1 = if ack_eliciting {
@@ -629,7 +625,7 @@ impl RecvPns {
                     0
                 };
                 match r {
-                    None => self.largest() is None || spec_ack_bytes(
+                    None => self.largest_spec() is None || spec_ack_bytes(
                         self.ack_candidate(0, delay),
                     ).len() > max_len,
                     Some(a) => {
@@ -640,7 +636,7 @@ impl RecvPns {
                             self.ack_candidate(k + 1, delay),
                         ).len() > max_len
                         &&& spec_ack_bytes(a@).len() <= max_len
-                        &&& Some(a.largest) == self.largest()
+                        &&& Some(a.largest) == self.largest_spec()
                         &&& a.ecn is None
                         &&& ack_encodable(a@)
                         &&& rfc_ack_ranges_valid(a.largest, a.first_range, a.ranges@)
@@ -782,15 +778,15 @@ impl RecvPns {
     pub fn on_ack_sent(&mut self, ack_only: bool)
         requires
             old(self).wf(),
-            ack_only ==> old(self).ack_only_allowed(),
+            ack_only ==> old(self).ack_only_allowed_spec(),
         ensures
             final(self).wf(),
             final(self).seen() == old(self).seen(),
             final(self).kind_spec() == old(self).kind_spec(),
-            final(self).largest() == old(self).largest(),
+            final(self).largest_spec() == old(self).largest_spec(),
             final(self).eliciting_since_ack() == 0,
             final(self).unreported() == Set::<u64>::empty(),
-            !final(self).has_new(),
+            !final(self).has_new_spec(),
             final(self).eliciting_rcvd() == old(self).eliciting_rcvd(),
             final(self).ack_only_sent() == old(self).ack_only_sent() + (if ack_only {
                 1nat

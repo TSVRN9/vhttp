@@ -1,5 +1,5 @@
 diff --git a/crates/byteq/src/avl.rs b/crates/byteq/src/avl.rs
-index 827c294..ecc6b5f 100644
+index 3105906..989efcf 100644
 --- a/crates/byteq/src/avl.rs
 +++ b/crates/byteq/src/avl.rs
 @@ -911,7 +911,7 @@ pub fn join<V>(a: Tree<V>, k: u64, v: V, b: Tree<V>) -> (r: (Tree<V>, Ghost<nat>

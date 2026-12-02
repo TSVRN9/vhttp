@@ -1,10 +1,10 @@
-diff --git a/crates/quic/src/conn.rs b/crates/quic/src/conn.rs
-index bcc353b..b5bdb78 100644
---- a/crates/quic/src/conn.rs
-+++ b/crates/quic/src/conn.rs
-@@ -12251,7 +12251,6 @@ impl Connection {
-             forall|p: nat| #[trigger] self.crypto_received(k, p) ==> p < r,
+diff --git a/crates/quic/src/conn/mod.rs b/crates/quic/src/conn/mod.rs
+index 1fa6a88..023c1b6 100644
+--- a/crates/quic/src/conn/mod.rs
++++ b/crates/quic/src/conn/mod.rs
+@@ -13152,7 +13152,6 @@ impl Connection {
      {
+         proof { reveal(parts::wf_parts); }
          proof {
 -            reveal(crate::crx::crx_ok);
              match k {
