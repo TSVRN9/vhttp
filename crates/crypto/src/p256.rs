@@ -195,6 +195,7 @@ pub open spec fn spec_p256_ecdh(d: Seq<u8>, peer: Seq<u8>) -> Option<Seq<u8>> {
 }
 
 /// SEC 1 v2 §3.2.1 step 2 (Q = dG, §2.3.3 uncompressed); verified against spec_p256_public_key (dG != O by the Phase 5d group lemmas).
+#[inline(never)]
 #[ct::secret(d)]
 pub fn p256_public_key(d: &[u8]) -> (r: Option<[u8; 65]>)
     requires
@@ -222,6 +223,7 @@ pub fn p256_public_key(d: &[u8]) -> (r: Option<[u8; 65]>)
 }
 
 /// SEC 1 v2 §3.3.1; verified against spec_p256_ecdh.
+#[inline(never)]
 #[ct::secret(d)] #[ct::public(peer)]
 pub fn p256_ecdh(d: &[u8], peer: &[u8]) -> (r: Option<[u8; 32]>)
     requires

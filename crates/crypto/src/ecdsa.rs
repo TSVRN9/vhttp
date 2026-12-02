@@ -11,6 +11,7 @@ use crate::mont::*;
 use crate::p256::*;
 #[allow(unused_imports)]
 use crate::sha256::*;
+use byteq::capvec::CapVec;
 use vstd::prelude::*;
 #[allow(unused_imports)]
 use vstd::arithmetic::div_mod::*;
@@ -136,6 +137,7 @@ pub open spec fn spec_ecdsa_p256_sha256_sign(d: Seq<u8>, msg: Seq<u8>) -> Option
 
 /// FIPS 186-5 §6.4.1 with RFC 6979 §3.2 nonces; verified against spec_ecdsa_p256_sha256_sign,
 /// at most ECDSA_SIGN_MAX_ATTEMPTS attempts.
+#[inline(never)]
 #[ct::secret(d)] #[ct::public(msg)]
 pub fn p256_ecdsa_sign(d: &[u8], msg: &[u8]) -> (r: Option<[u8; 64]>)
     requires
@@ -425,6 +427,133 @@ pub fn serialize_ecdsa_der(sig: &[u8], out: &mut Vec<u8>)
     out.push((4 + lr + ls) as u8);
     push_der_uint(sig, zr, 32, lr, out);
     push_der_uint(sig, zs, 64, ls, out);
+    proof {
+        lemma_der_cat(old(out)@, sig@, lr, ls);
+    }
+}
+
+/// The octet count of `spec_ecdsa_der(sig)` (`lemma_ecdsa_der_len`), the capacity `serialize_ecdsa_der_cap` needs:
+/// the SEQUENCE and both INTEGER headers, 2 octets each, and the two contents.
+pub open spec fn spec_ecdsa_der_len(sig: Seq<u8>) -> nat {
+    6 + der_uint_content(os2ip(sig.subrange(0, 32))).len() + der_uint_content(os2ip(sig.subrange(32, 64))).len()
+}
+
+pub proof fn lemma_ecdsa_der_len(sig: Seq<u8>)
+    ensures
+        spec_ecdsa_der(sig).len() == spec_ecdsa_der_len(sig),
+{
+}
+
+/// The contents length of the INTEGER whose minimal octets are sig[z..off + 32]: those octets, plus
+/// the 0x00 that a set top bit needs. Apart so the DER builders' queries stay small.
+proof fn lemma_der_uint_len(sig: Seq<u8>, z: int, off: int)
+    requires
+        sig.len() == 64,
+        0 <= off <= 32,
+        off <= z < off + 32,
+        min_octets(os2ip(sig.subrange(off, off + 32))) == sig.subrange(z, off + 32),
+    ensures
+        der_uint_content(os2ip(sig.subrange(off, off + 32))).len() == if sig[z] >= 0x80u8 {
+            off + 33 - z
+        } else {
+            off + 32 - z
+        },
+{
+    assert(sig.subrange(z, off + 32)[0] == sig[z]);
+}
+
+/// `spec_ecdsa_der_len`, computed before any octet is written: 6 plus both INTEGER contents, so at most 72.
+pub fn ecdsa_der_len(sig: &[u8]) -> (n: usize)
+    requires
+        sig@.len() == 64,
+    ensures
+        n == spec_ecdsa_der_len(sig@),
+        n == spec_ecdsa_der(sig@).len(),
+        n <= 72,
+{
+    proof {
+        lemma_ecdsa_der_len(sig@);
+    }
+    let zr = der_start(sig, 0);
+    let zs = der_start(sig, 32);
+    proof {
+        lemma_der_uint_len(sig@, zr as int, 0);
+        lemma_der_uint_len(sig@, zs as int, 32);
+    }
+    let lr: usize = if sig[zr] >= 0x80 { 33 - zr } else { 32 - zr };
+    let ls: usize = if sig[zs] >= 0x80 { 65 - zs } else { 64 - zs };
+    6 + lr + ls
+}
+
+/// `push_der_uint` into an exact-capacity buffer: the 2 + len octets fit below its capacity.
+fn push_der_uint_cap(sig: &[u8], z: usize, end: usize, len: usize, out: &mut CapVec<u8>)
+    requires
+        z < end <= sig@.len(),
+        len == der_uint_content(os2ip(sig@.subrange(end - 32, end as int))).len(),
+        end >= 32,
+        min_octets(os2ip(sig@.subrange(end - 32, end as int))) == sig@.subrange(z as int, end as int),
+        old(out).wf(),
+        old(out)@.len() + 2 + len <= old(out).cap(),
+    ensures
+        final(out).wf(),
+        final(out).cap() == old(out).cap(),
+        final(out)@ == old(out)@ + seq![0x02u8, len as u8] + der_uint_content(os2ip(sig@.subrange(end - 32, end as int))),
+{
+    let ghost c = der_uint_content(os2ip(sig@.subrange(end - 32, end as int)));
+    let ghost m = sig@.subrange(z as int, end as int);
+    let ghost pre = if sig@[z as int] >= 0x80u8 { seq![0x00u8] } else { Seq::<u8>::empty() };
+    assert(c =~= pre + m);
+    out.push(0x02);
+    out.push(len as u8);
+    if sig[z] >= 0x80 {
+        out.push(0x00);
+    }
+    let ghost base = out@;
+    assert(base =~= old(out)@ + seq![0x02u8, len as u8] + pre);
+    let mut i = z;
+    while i < end
+        invariant
+            z <= i <= end <= sig@.len(),
+            out.wf(),
+            out.cap() == old(out).cap(),
+            base.len() + (end - z) <= out.cap(),
+            out@ =~= base + sig@.subrange(z as int, i as int),
+        decreases end - i,
+    {
+        out.push(sig[i]);
+        assert(sig@.subrange(z as int, i + 1) =~= sig@.subrange(z as int, i as int).push(sig@[i as int]));
+        i += 1;
+    }
+    assert(out@ =~= old(out)@ + seq![0x02u8, len as u8] + c);
+}
+
+/// `serialize_ecdsa_der` into an exact-capacity buffer with room for `ecdsa_der_len(sig)` octets.
+pub fn serialize_ecdsa_der_cap(sig: &[u8], out: &mut CapVec<u8>)
+    requires
+        sig@.len() == 64,
+        old(out).wf(),
+        old(out)@.len() + spec_ecdsa_der_len(sig@) <= old(out).cap(),
+    ensures
+        final(out).wf(),
+        final(out).cap() == old(out).cap(),
+        final(out)@ == old(out)@ + spec_ecdsa_der(sig@),
+{
+    // As serialize_ecdsa_der: der_start states min_octets' value; the lemmas use only that.
+    hide(min_octets);
+    hide(os2ip);
+    hide(der_uint_content);
+    let zr = der_start(sig, 0);
+    let zs = der_start(sig, 32);
+    proof {
+        lemma_der_len(sig@, zr as int, 32);
+        lemma_der_len(sig@, zs as int, 64);
+    }
+    let lr: usize = if sig[zr] >= 0x80 { 33 - zr } else { 32 - zr };
+    let ls: usize = if sig[zs] >= 0x80 { 65 - zs } else { 64 - zs };
+    out.push(0x30);
+    out.push((4 + lr + ls) as u8);
+    push_der_uint_cap(sig, zr, 32, lr, out);
+    push_der_uint_cap(sig, zs, 64, ls, out);
     proof {
         lemma_der_cat(old(out)@, sig@, lr, ls);
     }

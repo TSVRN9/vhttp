@@ -150,6 +150,8 @@ proof fn lemma_nm_eff(k: Intrinsic, fr: Frame, vs: Seq<Val>)
         Intrinsic::GhostUnit => lemma_eff_ghost_unit(fr, vs),
         Intrinsic::VecNew => lemma_eff_vec_new(fr, vs),
         Intrinsic::VecWithCapacity => lemma_eff_with_capacity(fr, vs),
+        Intrinsic::VecFromElem => lemma_eff_from_elem(fr, vs),
+        Intrinsic::VecTruncate => lemma_eff_truncate(fr, vs),
         Intrinsic::VecPush => lemma_eff_push(fr, vs),
         Intrinsic::VecExtendFromSlice => lemma_eff_extend(fr, vs),
         Intrinsic::VecAsSlice | Intrinsic::ArrayAsSlice => lemma_eff_as_slice(fr, vs),

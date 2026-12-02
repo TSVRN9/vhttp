@@ -572,6 +572,8 @@ pub fn x_std_model(m: &MirCrate, key: &[u8], g: &GenericArgs) -> (r: Option<StdF
     let u8_or_pair = u8_ || pair;
     if bytes_eq(key, b"std::vec::Vec::new") && u8_or_pair { Some(StdFn::VecNew) }
     else if bytes_eq(key, b"std::vec::Vec::with_capacity") && u8_ { Some(StdFn::VecWithCapacity) }
+    else if bytes_eq(key, b"std::vec::from_elem") && u8_ { Some(StdFn::VecFromElem) }
+    else if bytes_eq(key, b"std::vec::Vec::truncate") && u8_ { Some(StdFn::VecTruncate) }
     else if bytes_eq(key, b"std::vec::Vec::push") && u8_or_pair { Some(StdFn::VecPush) }
     else if bytes_eq(key, b"std::vec::Vec::extend_from_slice") && u8_ { Some(StdFn::VecExtendFromSlice) }
     else if bytes_eq(key, b"std::vec::Vec::as_slice") && u8_ { Some(StdFn::VecAsSlice) }
@@ -591,6 +593,7 @@ pub fn x_std_model(m: &MirCrate, key: &[u8], g: &GenericArgs) -> (r: Option<StdF
 /// `Unsupported`, as the old type-arg guard said, rather than `Unresolved`).
 pub fn std_key(key: &[u8]) -> bool {
     bytes_eq(key, b"std::vec::Vec::new") || bytes_eq(key, b"std::vec::Vec::with_capacity") || bytes_eq(key, b"std::vec::Vec::push")
+    || bytes_eq(key, b"std::vec::from_elem") || bytes_eq(key, b"std::vec::Vec::truncate")
     || bytes_eq(key, b"std::vec::Vec::extend_from_slice") || bytes_eq(key, b"std::vec::Vec::as_slice")
     || bytes_eq(key, b"std::vec::Vec::len") || bytes_eq(key, b"vstd::slice::slice_subrange") || bytes_eq(key, b"vstd::slice::slice_to_vec")
 }

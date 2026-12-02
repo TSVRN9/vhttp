@@ -377,6 +377,8 @@ pub open spec fn intr_of(m: MirCrate, pol: CallPolicy, key: Seq<u8>, g: GenericA
             Some(f) => Some(match f {
                 StdFn::VecNew => c::Intrinsic::VecNew,
                 StdFn::VecWithCapacity => c::Intrinsic::VecWithCapacity,
+                StdFn::VecFromElem => c::Intrinsic::VecFromElem,
+                StdFn::VecTruncate => c::Intrinsic::VecTruncate,
                 StdFn::VecPush => c::Intrinsic::VecPush,
                 StdFn::VecExtendFromSlice => c::Intrinsic::VecExtendFromSlice,
                 StdFn::VecAsSlice => c::Intrinsic::VecAsSlice,

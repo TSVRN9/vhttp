@@ -1672,9 +1672,10 @@ proof fn lemma_qm_pos(f: spec_fn(u64) -> nat, qv: Seq<u64>)
 }
 
 /// One entry's removal (`Streams::gc`, 9b2 Task 10d item 5): the removal's shift (at most the entries), the receiving
-/// part's ring (`c_rfree`) and the sending part's queue (`c_sfree`; its sets and slot are empty then).
+/// part's ring (`c_rempty`: terminal, so it holds no page) and the sending part's queue (`c_sfree`; its sets and slot
+/// are empty then).
 pub open spec fn c_gc() -> nat {
-    max_entries() + 1 + c_rfree() + c_sfree()
+    max_entries() + 1 + c_rempty() + c_sfree()
 }
 
 /// What a frame costs its receiving part (`feed_recv`, 9b2 Task 10d item 4): STREAM's insert (`on_data`) and the
@@ -1768,7 +1769,7 @@ pub open spec fn c_dstep() -> nat {
 }
 
 /// `c_dstep()`, exec: what `backlog_step` sets aside of its teardown `B_PUMP` for a dead step's frees.
-pub const C_DSTEP: u64 = 779;
+pub const C_DSTEP: u64 = 1037;
 
 impl DeadStreams {
     pub closed spec fn wf(&self) -> bool {
@@ -2749,7 +2750,8 @@ impl Streams {
     /// FIN or slot nodes are left, and removes the entry once all its parts are terminal and its slot is empty. One
     /// queue entry per call, so the call lowers `measure` while the queue is non-empty. Costs the delivery, the
     /// reaping, the id lookup (linear in the open streams, Q20, 9b4's) and the entry's removal with its buffers: the
-    /// receiving part's ring (`c_rfree`) and the sending part's queue (`c_sfree`; its sets and slot are empty then).
+    /// receiving part's ring (`c_rempty`: terminal, so no page) and the sending part's queue (`c_sfree`; its sets and
+    /// slot are empty then).
     pub fn deliver_some(&mut self, budget: u64, ev: &mut Vec<StreamEvent>) -> (r: Ghost<nat>)
         requires
             old(self).wf(),
@@ -2764,7 +2766,7 @@ impl Streams {
             final(self).measure() <= old(self).measure(),
             old(self).stream_backlog_spec() ==> final(self).measure() < old(self).measure(),
             !old(self).stream_backlog_spec() ==> *final(self) == *old(self) && final(ev)@ == old(ev)@,
-            r@ <= c_rd() * (budget + budget as nat / (PAGE as nat) + 2) + budget + 2 * max_entries() + 3 + c_rfree()
+            r@ <= c_rd() * (budget + budget as nat / (PAGE as nat) + 2) + budget + 2 * max_entries() + 3 + c_rempty()
                 + c_sfree(),
     {
         let ghost s0 = *self;
@@ -3040,8 +3042,9 @@ impl Streams {
     //# for the stream in the unterminated direction until that direction
     //# enters a terminal state.
     /// Removes entry `i` once all its parts are terminal and it is not queued (so its sending part's teardown slot is
-    /// empty, `qinv`); a removed peer stream is re-credited (MAX_STREAMS), and its buffers are dropped: a "Data Read"
-    /// receiving part's ring slot vector (one free; delivery freed its pages) and the sending part's queue (its sets
+    /// empty, `qinv`); a removed peer stream is re-credited (MAX_STREAMS), and its buffers are dropped: a terminal
+    /// receiving part's ring, which holds no page (asserted below), so its slots visited and its vector freed
+    /// (`c_rempty`), and the sending part's queue (its sets
     /// and slot are empty, asserted below: at most `c_sfree()`). Returns the removal's cost (`c_gc`, 0 when it removes
     /// nothing), so every caller charges it: `deliver_some`, the frame path and the ACK path (9b2 Task 10d item 5).
     fn gc(&mut self, i: usize) -> (r: Ghost<nat>)
@@ -3105,6 +3108,8 @@ impl Streams {
                 lemma_sum_kind_nonneg(a.remove(i as int), 6);
                 if let Some(r) = e.recv {
                     r.lemma_wf();
+                    // Terminal, so nothing buffered and its ring holds no page (`c_rempty`).
+                    assert(r.buffered_phys() == 0);
                 }
                 // The sending part dropped holds no node: not queued, so its slot is empty; terminal, so its sets are.
                 lemma_queue_ok(a, s0.q);
@@ -3119,7 +3124,7 @@ impl Streams {
                 lemma_sum_w_nonneg(a.remove(i as int));
                 lemma_entries_bound(s0);
                 // The shift, the ring and the queue.
-                work = work + s0.entries@.len() + 1 + c_rfree() + c_sfree();
+                work = work + s0.entries@.len() + 1 + c_rempty() + c_sfree();
             }
             self.tx_gone = Ghost((self.tx_gone@ + val(e, 8)) as nat);
             if e.id % 4 != 3 {

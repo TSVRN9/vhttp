@@ -704,7 +704,7 @@ fn x_ws_ok(ds: &Vec<Dump9>, man: &[u8]) -> (r: Result<(), Vec<u8>>)
             decreases ds@[x as int].e.crates@.len() - c,
         {
             if !x_src_ok(&ls, &ds[x].e.crates[c]) {
-                return Err(cat(b"e9: a crate is neither a member nor an external, or an external's source is not absolute or is under a member-dir: ", ds[x].e.crates[c].name.as_slice()));
+                return Err(cat(b"e9: a crate named byteq is not crates/byteq/src/lib.rs (the budget marker's crate), or a crate is neither a member nor an external, or an external's source is not absolute or is under a member-dir: ", ds[x].e.crates[c].name.as_slice()));
             }
             c += 1;
         }
@@ -764,10 +764,19 @@ fn x_listed(ls: &Vec<Vec<u8>>, p: &[u8], k: &Vec<u8>) -> (r: bool)
     false
 }
 
+/// `marker_src_ok` for one crate row.
+fn x_marker_src_ok(c: &CrateRow) -> (r: bool)
+    ensures r == marker_src_ok(c.name@, c.src@),
+{
+    proof { lemma_marker_src_ok(c.name@, c.src@); }
+    !bytes_eq(c.name.as_slice(), b"byteq") || bytes_eq(c.src.as_slice(), b"crates/byteq/src/lib.rs")
+}
+
 /// `src_ok` for one crate row.
 fn x_src_ok(ls: &Vec<Vec<u8>>, c: &CrateRow) -> (r: bool)
     ensures r ==> src_ok(views(ls@), *c),
 {
+    if !x_marker_src_ok(c) { return false; }
     let ext = x_listed(ls, b"external ", &c.name);
     if !ext { return x_listed(ls, b"member ", &c.name); }
     if !x_listed(ls, b"member ", &c.name) && !ext { return false; }

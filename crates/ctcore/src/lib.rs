@@ -173,7 +173,8 @@ fn term_kinds(p: &Program, ls: &Vec<FnLab>, b: &Body, l: &Vec<bool>, t: &Term, o
                 Intrinsic::VecNew => 0,
                 Intrinsic::Declassify | Intrinsic::VecWithCapacity | Intrinsic::VecAsSlice | Intrinsic::ArrayAsSlice
                 | Intrinsic::VecLen | Intrinsic::SliceToVec => 1,
-                Intrinsic::VecPush | Intrinsic::VecExtendFromSlice | Intrinsic::VecIndex | Intrinsic::Wrapping(_, _) => 2,
+                Intrinsic::VecFromElem | Intrinsic::VecTruncate | Intrinsic::VecPush | Intrinsic::VecExtendFromSlice | Intrinsic::VecIndex
+                | Intrinsic::Wrapping(_, _) => 2,
                 Intrinsic::VecSet | Intrinsic::SliceSubrange => 3,
                 Intrinsic::GhostUnit => n,
             };
@@ -183,6 +184,8 @@ fn term_kinds(p: &Program, ls: &Vec<FnLab>, b: &Body, l: &Vec<bool>, t: &Term, o
             }
             match k {
                 Intrinsic::VecWithCapacity => if op_sec(l, &args[0]) { out.push(RejectKind::SecretAlloc); },
+                Intrinsic::VecFromElem => if op_sec(l, &args[0]) || op_sec(l, &args[1]) { out.push(RejectKind::SecretAlloc); },
+                Intrinsic::VecTruncate => if op_sec(l, &args[1]) { out.push(RejectKind::SecretRange); },
                 Intrinsic::VecSet | Intrinsic::VecIndex => if op_sec(l, &args[1]) { out.push(RejectKind::SecretIndex); },
                 Intrinsic::SliceSubrange => if op_sec(l, &args[1]) || op_sec(l, &args[2]) { out.push(RejectKind::SecretRange); },
                 Intrinsic::Wrapping(op, _) => {

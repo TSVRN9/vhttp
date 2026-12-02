@@ -2,6 +2,22 @@ use byteq::capvec::CapVec;
 use h3::codes::*;
 use h3::uni::*;
 
+/// The filled prefix, in order (a slot-type `CapVec` has no `into_vec`).
+fn drain<T: byteq::capvec::Elem>(mut v: CapVec<T>) -> Vec<T> {
+    let mut r = Vec::with_capacity(v.len());
+    while let Some(x) = v.pop() {
+        r.push(x);
+    }
+    r.reverse();
+    r
+}
+
+/// The filled prefix by reference (a slot-type `CapVec` has no `as_slice`).
+fn items<T: byteq::capvec::Elem>(v: &CapVec<T>) -> Vec<&T> {
+    (0..v.len()).map(|i| v.index(i)).collect()
+}
+
+
 fn fresh() -> SeenUni {
     SeenUni { control: false, encoder: false, decoder: false }
 }
@@ -10,7 +26,7 @@ fn run_with(bytes: &[u8], fin: bool, seen: &mut SeenUni) -> (Result<(), u64>, Ve
     let mut s = UniStream::new();
     let mut ev = CapVec::new(bytes.len() / 3 + 1);
     let r = s.on_data(bytes, fin, seen, &mut ev).0;
-    (r, ev.into_vec())
+    (r, drain(ev))
 }
 
 /// Room for every event of a multi-call test (each call needs `d / 3 + 1` free).
@@ -105,7 +121,7 @@ fn chunking() {
     for b in stream.iter() {
         assert_eq!(s.on_data(&[*b], false, &mut seen, &mut ev).0, Ok(()));
     }
-    assert_eq!(ev.as_slice(), &run(&stream, false).1[..]);
+    assert_eq!(items(&ev), run(&stream, false).1.iter().collect::<Vec<_>>());
     // Encoder stream split mid-instruction (0x3f 0xe1 0x1f is capacity 4000 > 0).
     let mut s = UniStream::new();
     let mut seen = fresh();
@@ -129,7 +145,7 @@ fn large_unknown_frame_skipped() {
         for c in stream.chunks(size) {
             assert_eq!(s.on_data(c, false, &mut seen, &mut ev).0, Ok(()));
         }
-        assert_eq!(ev.as_slice(), &want()[..]);
+        assert_eq!(drain(ev), want());
     }
     // A FIN while skipping is still a closed critical stream.
     assert_eq!(run(&stream[..100], true).0, Err(H3_CLOSED_CRITICAL_STREAM));

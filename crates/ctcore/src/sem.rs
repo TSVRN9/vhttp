@@ -510,6 +510,72 @@ pub open spec fn grow(fr: Frame, m: Val, xs: Seq<Val>) -> Option<Frame> {
     }
 }
 
+/// Cuts the `Arr` that `m` (a `Mut`) targets to its first `n` elements when `n <= len` (`Vec::truncate`); else unchanged.
+pub open spec fn cut(fr: Frame, m: Val, n: u128) -> Frame {
+    match m {
+        Val::Mut(l) => match read_loc(fr, l) {
+            Val::Arr(s) => if (n as nat) <= s.len() { write_loc(fr, l, Val::Arr(s.take(n as int))) } else { fr },
+            _ => fr,
+        },
+        _ => fr,
+    }
+}
+
+/// `n` copies of `x` (`vec::from_elem`'s elements).
+pub open spec fn fill(x: Val, n: nat) -> Seq<Val> { Seq::new(n, |_i: int| x) }
+
+/// `VecFromElem`'s effect: `n` copies of the element, after `Cond(elem)` (the body's zero test) and `Alloc(n)`; `None`
+/// past `USIZE_MAX`. Closed with its definition as `lemma_eff_from_elem`'s ensures (as `eff_truncate`; FD-6's `eff_*`
+/// shape), so that unfolding `intr_eff` for another intrinsic does not unfold it.
+pub closed spec fn eff_from_elem(fr: Frame, vs: Seq<Val>) -> Option<(Frame, Val, Seq<Event>)> {
+    let (x, n) = (as_int(nth(vs, 0)), as_int(nth(vs, 1)));
+    if (n as nat) > USIZE_MAX { None } else { Some((fr, Val::Arr(fill(nth(vs, 0), n as nat)), seq![Event::Cond(x), Event::Alloc(n)])) }
+}
+
+pub proof fn lemma_eff_from_elem(fr: Frame, vs: Seq<Val>)
+    ensures eff_from_elem(fr, vs) == ({
+        let (x, n) = (as_int(nth(vs, 0)), as_int(nth(vs, 1)));
+        if (n as nat) > USIZE_MAX { None } else { Some((fr, Val::Arr(fill(nth(vs, 0), n as nat)), seq![Event::Cond(x), Event::Alloc(n)])) }
+    }),
+{
+}
+
+/// `VecTruncate`'s effect: the target cut to `n`, no event.
+pub closed spec fn eff_truncate(fr: Frame, vs: Seq<Val>) -> Option<(Frame, Val, Seq<Event>)> {
+    Some((cut(fr, nth(vs, 0), as_int(nth(vs, 1))), Val::Unit, seq![]))
+}
+
+pub proof fn lemma_eff_truncate(fr: Frame, vs: Seq<Val>)
+    ensures eff_truncate(fr, vs) == Some((cut(fr, nth(vs, 0), as_int(nth(vs, 1))), Val::Unit, seq![])),
+{
+}
+
+/// `vec::from_elem`'s measured path (H-A's method, ctmir's step rule): 83 steps for `elem == 0` (the zeroed
+/// allocation), 102 otherwise (`with_capacity_in` and `write_bytes`), plus `n` for the fill (Task 15 ruling R8);
+/// `n == 0` is over-counted. `n` past `USIZE_MAX` is a panic, where the charge is moot.
+pub closed spec fn cost_from_elem(fr: Frame, vs: Seq<Val>) -> nat {
+    let n = as_int(nth(vs, 1));
+    (if as_int(nth(vs, 0)) == 0 { 83nat } else { 102nat }) + if (n as nat) <= USIZE_MAX { n as nat } else { 0 }
+}
+
+pub proof fn lemma_cost_from_elem(fr: Frame, vs: Seq<Val>)
+    ensures cost_from_elem(fr, vs) == ({
+        let n = as_int(nth(vs, 1));
+        (if as_int(nth(vs, 0)) == 0 { 83nat } else { 102nat }) + if (n as nat) <= USIZE_MAX { n as nat } else { 0 }
+    }),
+{
+}
+
+/// `Vec::truncate`'s measured path: 15 steps when it cuts (`n <= len`), 5 when it returns at once.
+pub closed spec fn cost_truncate(fr: Frame, vs: Seq<Val>) -> nat {
+    if (as_int(nth(vs, 1)) as nat) <= elems(fr, nth(vs, 0)).len() { 15 } else { 5 }
+}
+
+pub proof fn lemma_cost_truncate(fr: Frame, vs: Seq<Val>)
+    ensures cost_truncate(fr, vs) == if (as_int(nth(vs, 1)) as nat) <= elems(fr, nth(vs, 0)).len() { 15nat } else { 5nat },
+{
+}
+
 /// The intrinsic's effect on the frame, its result value and its own events. Each arm is its own closed spec (`eff_*`)
 /// with its definition as the ensures of `lemma_eff_*`: a proof unfolds only the arms it uses, by calling their lemmas,
 /// and no other module's SMT context holds an arm's definition. A new intrinsic adds one arm here and its own pair.
@@ -519,6 +585,8 @@ pub open spec fn intr_eff(k: Intrinsic, fr: Frame, vs: Seq<Val>) -> Option<(Fram
         Intrinsic::GhostUnit => eff_ghost_unit(fr, vs),
         Intrinsic::VecNew => eff_vec_new(fr, vs),
         Intrinsic::VecWithCapacity => eff_with_capacity(fr, vs),
+        Intrinsic::VecFromElem => eff_from_elem(fr, vs),
+        Intrinsic::VecTruncate => eff_truncate(fr, vs),
         Intrinsic::VecPush => eff_push(fr, vs),
         Intrinsic::VecExtendFromSlice => eff_extend(fr, vs),
         Intrinsic::VecAsSlice | Intrinsic::ArrayAsSlice => eff_as_slice(fr, vs),
@@ -692,6 +760,8 @@ pub open spec fn intr_cost(k: Intrinsic, fr: Frame, args: Seq<Operand>) -> nat {
     match k {
         Intrinsic::VecExtendFromSlice => cost_extend(fr, vs),
         Intrinsic::SliceToVec => cost_to_vec(fr, vs),
+        Intrinsic::VecFromElem => cost_from_elem(fr, vs),
+        Intrinsic::VecTruncate => cost_truncate(fr, vs),
         _ => 0,
     }
 }

@@ -1,5 +1,6 @@
-# Task 16 (FD-6) relative-cost fixtures, their own workspace (vstd and a byteq stub, so ct_fixtures' dump does not move).
+# Task 16 (FD-6) relative-cost fixtures, their own workspace (vstd and crates/byteq's budget API, so ct_fixtures' dump does
+# not move).
 # Built only by scripts/ct-check.sh's costrel run, under ct-driver.
 [workspace]
-members = ["byteq", "ct_rel"]
+members = ["ct_rel"]
 resolver = "2"

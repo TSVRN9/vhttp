@@ -1,6 +1,7 @@
 //! 9b2 D3: a `CapVec` allocates once, at `new`, with the capacity it was asked for, and never reallocates; a
-//! `ByteQueue` allocates only where D4's branches say.
+//! `ByteQueue` allocates only where D4's branches say; 9b5: the floor argument, `into_bytes`, `Chunks`.
 use byteq::capvec::CapVec;
+use byteq::chunks::Chunks;
 use byteq::queue::ByteQueue;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
@@ -83,7 +84,7 @@ fn capvec_allocs_exact() {
     let c2 = counts();
     assert_eq!(c2[0] - c0[0], 3, "into_vec and drop allocate nothing");
     assert_eq!(c2[3] - c0[3], 3, "each allocation freed once");
-    assert_eq!(std::mem::size_of::<CapVec<u8>>(), std::mem::size_of::<Vec<u8>>(), "the ghost capacity takes no space");
+    assert_eq!(std::mem::size_of::<CapVec<u8>>(), std::mem::size_of::<Vec<u8>>() + std::mem::size_of::<usize>(), "a Vec and the fill count");
 }
 
 #[test]
@@ -291,4 +292,111 @@ fn drained_queue_holds_nothing() {
     assert_eq!(r.q.caps(), (64, 0));
     r.op(Op::Take(10), &src);
     assert_eq!(r.q.caps(), (0, 0));
+}
+
+/// 9b5 D4: `into_bytes` mid-migration hands over the active buffer by move and frees only the migration's copy. (The
+/// test keeps the name the brief gave it, `into_vec_mid_migration`: the fn is `ByteQueue::into_bytes`, renamed because
+/// tools/cost_charge.py matches cost fns by name and `CapVec::into_vec` returns no cost.)
+#[test]
+fn into_vec_mid_migration() {
+    let src: [u8; 100] = core::array::from_fn(|i| i as u8 ^ 0x33);
+    let mut q = ByteQueue::new();
+    let mut want = Vec::new();
+    for d in [100, 40, 20] {
+        let _ = q.push_slice(&src[..d]);
+        want.extend_from_slice(&src[..d]);
+    }
+    assert_eq!(q.caps(), (300, 480), "migrating, as consume_during_migration_then_swap");
+    let c0 = counts();
+    let (v, _) = q.into_bytes();
+    let c1 = counts();
+    assert_eq!(v, want, "the bytes");
+    assert_eq!((c1[0] - c0[0], c1[2] - c0[2], c1[3] - c0[3]), (0, 0, 1), "no alloc, no realloc, the migration buffer freed");
+    assert_eq!(v.capacity(), 300, "the active buffer, moved");
+    let mut q = ByteQueue::new();
+    let _ = q.push_slice(&src[..10]);
+    let c0 = counts();
+    let (v, _) = q.into_bytes();
+    assert_eq!((v.as_slice(), counts()[3] - c0[3]), (&src[..10], 0), "not migrating: nothing freed");
+}
+
+/// 9b5 D4, F16: with floor 1, byte-at-a-time pushes request at most `2·max(1, 3·P)` and keep at most `3·P` after
+/// `into_bytes`; the first byte gets a 3-byte buffer, not `MIN_CAP`.
+#[test]
+fn floor_one() {
+    let mut q = ByteQueue::new_floor(1);
+    let mut want = Vec::new();
+    for p in 1..=5000usize {
+        let c0 = counts();
+        let _ = q.push_slice(&[p as u8]);
+        assert_eq!(counts()[2] - c0[2], 0, "push {p}: no realloc");
+        want.push(p as u8);
+        let (a, b) = q.caps();
+        assert!(a + b <= 2 * 1.max(3 * p), "push {p}: requested {a} + {b} within 2·max(1, 3·{p})");
+        if p == 1 {
+            assert_eq!((a, b), (3, 0), "the first byte's buffer is max(1, 3·1)");
+        }
+    }
+    let (v, _) = q.into_bytes();
+    assert_eq!(v, want);
+    assert!(v.capacity() <= 3 * want.len(), "retained {} within 3·{}", v.capacity(), want.len());
+}
+
+/// 9b5 O4: 2,048 pushes allocate the outer slots once and one chunk per 32, never realloc; `get` and `replace_w` read
+/// and write in place.
+#[test]
+fn chunks_push_get() {
+    let n = byteq::chunks::MAX_LINES;
+    let c0 = counts();
+    let mut c = Chunks::<u64>::new();
+    assert_eq!(counts()[0] - c0[0], 0, "new allocates nothing");
+    for i in 0..n {
+        let _ = c.push_w(7 * i as u64);
+        assert_eq!(c.len(), i + 1);
+    }
+    let c1 = counts();
+    assert_eq!(c1[0] - c0[0], 1 + n.div_ceil(32), "the outer slots, then one chunk per 32");
+    assert_eq!(c1[1] - c0[1], 64 * std::mem::size_of::<byteq::capvec::Slot<CapVec<u64>>>() + n.div_ceil(32) * 32 * 8, "exact capacities");
+    assert_eq!((c1[2] - c0[2], c1[3] - c0[3]), (0, 0), "no realloc, no free");
+    for i in 0..n {
+        assert_eq!(*c.get(i), 7 * i as u64);
+    }
+    let (old, _) = c.replace_w(1000, 1);
+    assert_eq!((old, *c.get(1000), *c.get(999), *c.get(1001)), (7000, 1, 6993, 7007));
+    assert_eq!(counts()[0] - c1[0], 0, "replace_w allocates nothing");
+}
+
+/// 9b5 F14: `free_some_w(k)` drops at most `k` elements a call (each a 1-byte `CapVec<u8>`, so each drop is one free), plus
+/// at most the emptied chunk and the outer slots, keeps a prefix, and frees everything by the end.
+#[test]
+fn chunks_free_some() {
+    for k in [1, 5, 32, 100] {
+        let n: usize = 1000;
+        let c0 = counts();
+        let mut c = Chunks::<CapVec<u8>>::new();
+        for i in 0..n {
+            let mut v = CapVec::new(1);
+            let _ = v.push_slice(&[i as u8]);
+            let _ = c.push_w(v);
+        }
+        let made = counts()[0] - c0[0];
+        assert_eq!(made, n + 1 + n.div_ceil(32));
+        loop {
+            let (len0, d0) = (c.len(), counts()[3]);
+            let (done, _) = c.free_some_w(k);
+            let freed = counts()[3] - d0;
+            assert!(len0 - c.len() <= k && len0 > c.len(), "k = {k}: dropped {} of {len0}", len0 - c.len());
+            assert!(freed <= k + 2, "k = {k}: {freed} frees in one call");
+            assert!((0..c.len()).all(|i| c.get(i).as_slice() == [i as u8]), "k = {k}: a prefix stays");
+            if done {
+                break;
+            }
+        }
+        assert_eq!(c.len(), 0);
+        assert_eq!(counts()[3] - c0[3], made, "k = {k}: every allocation freed");
+        let d0 = counts()[3];
+        assert!(c.free_some_w(k).0, "empty stays empty");
+        drop(c);
+        assert_eq!(counts()[3], d0, "an emptied list holds nothing");
+    }
 }

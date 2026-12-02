@@ -299,7 +299,7 @@ fn block_writer(b: &Body, blk: &Block) -> bool {
     match &blk.term {
         Term::Call(Callee::Fn(_), args, dst, _) => any_mut_arg(b, args) || writer_place(b, dst),
         Term::Call(Callee::Intr(k), args, dst, _) => writer_place(b, dst) || match k {
-            Intrinsic::VecPush | Intrinsic::VecSet | Intrinsic::VecExtendFromSlice => args.len() > 0 && is_mut_op(b, &args[0]),
+            Intrinsic::VecPush | Intrinsic::VecSet | Intrinsic::VecExtendFromSlice | Intrinsic::VecTruncate => args.len() > 0 && is_mut_op(b, &args[0]),
             _ => false,
         },
         _ => false,

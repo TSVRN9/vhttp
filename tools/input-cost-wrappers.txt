@@ -1,0 +1,5 @@
+# The input-cost gate's wrappers (tools/input_cost.py, 9b4 D2): `CLASS PATH`, PATH an instance's def path with its
+# declared generics as the dump's calls table prints it (e.g. byteq::capvec::CapVec::<T>::push), never a bare name
+# (9b2 Defect 3). GROW and SHIFT only inside these; DROP and RCLONE only inside avl::free, avl::pop_some and the
+# teardown wrappers; COPY, LINEAR and LDROP inside budgeted files only through these. None exists on main yet: byteq
+# (9b2) brings the first; 9b4 Task 4 lists them.

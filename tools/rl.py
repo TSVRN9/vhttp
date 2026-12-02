@@ -109,7 +109,9 @@ if gate is not None:
         if not rows: gfail('no per-fn rows')
         for r in rows:
             if not r[2]: gfail('FAIL row %s'%(r,))
-        own=[r[:2] for r in rows if r[1].startswith(gate+'::')]
+        # NAME's own object is the one with a NAME:: row; all its rows are NAME's (a blanket impl's fns are named after
+        # their first type, e.g. byteq's `impl Elem for Option<Box<U>>` as core::option::Option::*)
+        own=[r[:2] for r in rows] if any(r[1].startswith(gate+'::') for r in rows) else []
         if own: best=max(best,max(own))
     if not best[1]: gfail('no rows for fns of %s'%gate)
     if mx is not None and best[0]>mx: gfail('%s at %d is above %d'%(best[1],best[0],mx))

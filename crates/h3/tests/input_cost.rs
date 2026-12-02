@@ -14,6 +14,22 @@ use h3::uni::{SeenUni, UniEvent, UniStream};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
+/// The filled prefix, in order (a slot-type `CapVec` has no `into_vec`).
+fn drain<T: byteq::capvec::Elem>(mut v: CapVec<T>) -> Vec<T> {
+    let mut r = Vec::with_capacity(v.len());
+    while let Some(x) = v.pop() {
+        r.push(x);
+    }
+    r.reverse();
+    r
+}
+
+/// The filled prefix by reference (a slot-type `CapVec` has no `as_slice`).
+fn items<T: byteq::capvec::Elem>(v: &CapVec<T>) -> Vec<&T> {
+    (0..v.len()).map(|i| v.index(i)).collect()
+}
+
+
 struct Counting;
 
 // alloc, alloc_zeroed, realloc, dealloc calls; requested bytes (alloc sizes and realloc new sizes); the largest single
@@ -297,21 +313,21 @@ fn feed_request(fr: &[u8], step: usize, tag: &'static str) -> (Run, Vec<ReqEvent
     let mut all = Vec::new();
     for (i, ch) in fr.chunks(step).enumerate() {
         let last = (i + 1) * step >= fr.len();
-        let mut ev = Vec::new();
+        let mut ev = CapVec::new(0);
         r.call(tag, ch.len(), if last { fr.len() } else { 0 }, || {
             ev = req_call(&mut s, ch);
             s.buffered_len()
         });
-        all.extend(ev);
+        all.extend(drain(ev));
     }
     (r, all)
 }
 
 /// One `on_data` call (no FIN) with its `MAX_REQ_EVENTS` event buffer, which the call's allocations include.
-fn req_call(s: &mut RequestStream, b: &[u8]) -> Vec<ReqEvent> {
+fn req_call(s: &mut RequestStream, b: &[u8]) -> CapVec<ReqEvent> {
     let mut ev = CapVec::new(MAX_REQ_EVENTS);
     assert_eq!(s.on_data(b, false, &mut ev).0, Ok(()));
-    ev.into_vec()
+    ev
 }
 
 /// The request's headers: (name, value length).
@@ -429,11 +445,12 @@ fn data_frames_events() {
     let n = 5461;
     let data: Vec<u8> = (0..n).flat_map(|i| [0x00, 0x01, i as u8]).collect();
     let mut r = Run::default();
-    let mut ev = Vec::new();
+    let mut ev = CapVec::new(0);
     r.call("data", data.len(), 0, || {
         ev = req_call(&mut s, &data);
         s.buffered_len()
     });
+    let ev = drain(ev);
     report("data_frames_events", n, &r);
     let bodies: Vec<usize> = ev
         .iter()
@@ -458,15 +475,15 @@ fn data_frames_events() {
 fn feed_uni(b: &[u8], step: usize, tag: &'static str, done: impl Fn(usize, usize) -> usize) -> (Run, Vec<UniEvent>) {
     let (mut s, mut seen, mut r, mut all) = (UniStream::new(), fresh_seen(), Run::default(), Vec::new());
     for (i, ch) in b.chunks(step).enumerate() {
-        let mut ev = Vec::new();
+        let mut ev = CapVec::new(0);
         r.call(tag, ch.len(), done(i * step, ch.len()), || {
             // `H3Conn::uni_data`'s per-call event capacity, allocated in the call.
             let mut e = CapVec::new(ch.len() / 3 + 1);
             assert_eq!(s.on_data(ch, false, &mut seen, &mut e).0, Ok(()));
-            ev = e.into_vec();
+            ev = e;
             s.buffered_len()
         });
-        all.extend(ev);
+        all.extend(drain(ev));
     }
     (r, all)
 }
@@ -565,7 +582,7 @@ fn stream_table_flat() {
             c.on_stream_data(4 * i, &fr, false, &mut out);
             0
         });
-        assert!(matches!(out.as_slice(), [Output::Request { stream_id, .. }] if *stream_id == 4 * i));
+        assert!(matches!(items(&out)[..], [Output::Request { stream_id, .. }] if *stream_id == 4 * i));
     }
     for i in (0..n).rev() {
         let mut out = CapVec::new(MAX_OUTS);
@@ -573,7 +590,7 @@ fn stream_table_flat() {
             c.on_stream_data(4 * i, &[0x00, 0x01, b'x'], false, &mut out);
             0
         });
-        assert!(matches!(out.as_slice(), [Output::RequestBody { stream_id, data }] if *stream_id == 4 * i && data == b"x"));
+        assert!(matches!(items(&out)[..], [Output::RequestBody { stream_id, data }] if *stream_id == 4 * i && data == b"x"));
     }
     report("stream_table_flat", n as usize, &r);
     let fails = per_call_ok("stream_table_flat", n as usize, &r.0, false, COST_A);
@@ -598,7 +615,7 @@ fn answers_constant() {
             c.on_stream_data(4 * i as u64, fr, false, &mut out);
             0
         });
-        let [Output::StreamWrite { stream_id, data, fin: true }, Output::StopSending { code: 0x100, .. }] = out.as_slice() else {
+        let [Output::StreamWrite { stream_id, data, fin: true }, Output::StopSending { code: 0x100, .. }] = items(&out)[..] else {
             panic!("expected the answer then STOP_SENDING(H3_NO_ERROR)")
         };
         assert_eq!((*stream_id, &data[..]), (4 * i as u64, want));
@@ -606,4 +623,277 @@ fn answers_constant() {
     report("answers_constant", 2, &r);
     let fails = per_call_ok("answers_constant", 2, &r.0, false, H3_F);
     assert!(fails.is_empty(), "{fails:#?}");
+}
+
+// ------------------------------------------------------------------ 9b5 Task 8: bytes as they arrive (9b5 F10)
+// 9b5's additions, kept together at the end of the file. Each ignored test fails today in `per_call_ok` (every call,
+// the completing one included, has `f = 0`: no completion allowance) and is un-ignored by the task it names.
+
+/// Feeds `fr` to a fresh `RequestStream`, `step` bytes per call, every call measured with `f = 0`, stopping at the
+/// first error. Returns the run, the outcome and the events.
+fn feed_flat(fr: &[u8], step: usize, tag: &'static str) -> (Run, Result<(), h3::request::ReqError>, Vec<ReqEvent>) {
+    let (mut s, mut r, mut all) = (RequestStream::new(), Run::default(), Vec::new());
+    for ch in fr.chunks(step) {
+        let mut res = Ok(());
+        let mut kept = CapVec::new(0);
+        r.call(tag, ch.len(), 0, || {
+            let mut ev = CapVec::new(MAX_REQ_EVENTS);
+            res = s.on_data(ch, false, &mut ev).0;
+            kept = ev;
+            s.buffered_len()
+        });
+        all.extend(drain(kept));
+        if res.is_err() {
+            return (r, res, all);
+        }
+    }
+    (r, Ok(()), all)
+}
+
+/// The outcome and events of `fr` cut at `cuts` (increasing, inside `fr`), unmeasured.
+fn feed_cuts(fr: &[u8], cuts: &[usize]) -> (Result<(), h3::request::ReqError>, Vec<String>) {
+    let (mut s, mut all, mut at) = (RequestStream::new(), Vec::new(), 0);
+    for &e in cuts.iter().chain([fr.len()].iter()) {
+        let mut ev = CapVec::new(MAX_REQ_EVENTS);
+        let res = s.on_data(&fr[at..e], false, &mut ev).0;
+        all.extend(drain(ev));
+        at = e;
+        if res.is_err() {
+            return (res, canon(&all));
+        }
+    }
+    (Ok(()), canon(&all))
+}
+
+/// The events, every byte of every field: `ReqEvent` has no `PartialEq`.
+fn canon(ev: &[ReqEvent]) -> Vec<String> {
+    let lines = |l: &[FieldLine]| l.iter().map(|f| format!("{:?}={:?}", f.name, f.value)).collect::<Vec<_>>().join(",");
+    ev.iter()
+        .map(|e| match e {
+            ReqEvent::Head(RequestHead::Request(q)) => format!(
+                "head {:?} {:?} {:?} {:?} [{}]",
+                q.method,
+                q.scheme,
+                q.authority,
+                q.path,
+                lines(&q.headers)
+            ),
+            ReqEvent::Head(RequestHead::Connect { authority }) => format!("connect {authority:?}"),
+            ReqEvent::Body(b) => format!("body {b:?}"),
+            ReqEvent::Trailers(t) => format!("trailers [{}]", lines(t)),
+            ReqEvent::End => "end".to_string(),
+        })
+        .collect()
+}
+
+/// A QPACK prefix integer (RFC 9204 §4.1.1, RFC 7541 §5.1): `first`'s bits above the `n`-bit prefix, then `x`.
+fn prefix_int(first: u8, n: u32, x: u64, o: &mut Vec<u8>) {
+    let m = (1u64 << n) - 1;
+    if x < m {
+        o.push(first | x as u8);
+        return;
+    }
+    o.push(first | m as u8);
+    let mut r = x - m;
+    while r >= 128 {
+        o.push(0x80 | (r & 0x7F) as u8);
+        r >>= 7;
+    }
+    o.push(r as u8);
+}
+
+/// HPACK Huffman (RFC 7541 §5.2, Appendix B) through h3's own code table, padded with the EOS prefix; the bit offset
+/// (from the code's start) at which each byte boundary inside a code falls is added to `offs`.
+fn huff(s: &[u8], offs: &mut std::collections::BTreeSet<u32>) -> Vec<u8> {
+    let (mut o, mut acc, mut bits, mut at) = (Vec::new(), 0u64, 0u32, 0u64);
+    for &c in s {
+        let (code, len) = h3::qpack::huffman_table::huff_code(c as u16);
+        for b in at..at + len as u64 {
+            if b % 8 == 0 && b > at {
+                offs.insert((b - at) as u32);
+            }
+        }
+        if at % 8 == 0 {
+            offs.insert(0);
+        }
+        at += len as u64;
+        acc = (acc << len) | code as u64;
+        bits += len as u32;
+        while bits >= 8 {
+            bits -= 8;
+            o.push((acc >> bits) as u8);
+        }
+    }
+    if bits > 0 {
+        o.push(((acc << (8 - bits)) | ((1u64 << (8 - bits)) - 1)) as u8);
+    }
+    o
+}
+
+/// A literal field line with a literal name (RFC 9204 §4.5.6), each string Huffman-coded when `h`.
+fn literal_line(name: &[u8], value: &[u8], h: bool, offs: &mut std::collections::BTreeSet<u32>) -> Vec<u8> {
+    let mut o = Vec::new();
+    let (n, v) = if h { (huff(name, offs), huff(value, offs)) } else { (name.to_vec(), value.to_vec()) };
+    prefix_int(0x20 | if h { 0x08 } else { 0 }, 3, n.len() as u64, &mut o);
+    o.extend_from_slice(&n);
+    prefix_int(if h { 0x80 } else { 0 }, 7, v.len() as u64, &mut o);
+    o.extend_from_slice(&v);
+    o
+}
+
+/// The pseudo-header lines of `headers` against the decoded budget: `:method GET`, `:scheme https`, `:path /`,
+/// `:authority a`, each `name + value + 32` (RFC 9114 §4.2.2).
+const PSEUDO_SIZE: usize = (7 + 3 + 32) + (7 + 5 + 32) + (5 + 1 + 32) + (10 + 1 + 32);
+
+#[test]
+#[ignore = "9b5 Task 10: the request stream decodes the whole HEADERS frame in the completing call"]
+fn headers_bytewise_flat() {
+    let fr = headers(&date_lines(413, 120));
+    assert_eq!(fr.len(), 50399, "9b3's frame bytes");
+    let (r, res, ev) = feed_flat(&fr, 1, "byte");
+    assert_eq!(res, Ok(()));
+    assert_eq!(head_fields(&ev).len(), 413);
+    report("headers_bytewise_flat", 413, &r);
+    let fails = per_call_ok("headers_bytewise_flat", 413, &r.0, true, H3_F);
+    assert!(fails.is_empty(), "{fails:#?}");
+}
+
+#[test]
+#[ignore = "9b5 Task 10: the request stream decodes the whole HEADERS frame in the completing call (F17)"]
+fn huffman_bytewise() {
+    // A value of 13-bit codes, the longest the payload cap (MAX_FIELD_SECTION_SIZE) allows: its decoded length (about
+    // 0.6 of the decoded budget, Σ name + value + 32) stays inside the budget, and the encoded string is close to
+    // 64 KiB. 13 and 8 are coprime, so with one byte per call most call boundaries fall mid-code and the decoder's
+    // saved partial code is resumed on nearly every call.
+    let x = (0x21u8..0x7F).find(|&c| h3::qpack::huffman_table::huff_code(c as u16).1 == 13).unwrap();
+    let budget = h3::limits::MAX_FIELD_SECTION_SIZE as usize;
+    // the payload besides the value's bytes: the section prefix and pseudo lines (8), the name's length byte and its one
+    // byte (2), the value's 3-byte length (`prefix_int` of a 16-bit length on 7 bits)
+    let l = (budget - 8 - 2 - 3) * 8 / 13;
+    let line = literal_line(b"x", &vec![x; l], true, &mut Default::default());
+    let fr = headers(&line);
+    let payload = fr.len() - 5; // the type byte and a 4-byte length
+    assert!(payload <= budget && payload + 13 > budget, "a 64 KiB Huffman string: payload {payload}");
+    assert!(l + PSEUDO_SIZE + 1 + 32 <= budget, "the decoded size fits the budget");
+    let (r, res, ev) = feed_flat(&fr, 1, "byte");
+    assert_eq!(res, Ok(()));
+    assert_eq!(head_fields(&ev), vec![(b"x".to_vec(), l)]);
+    report("huffman_bytewise", l, &r);
+    let fails = per_call_ok("huffman_bytewise", l, &r.0, true, H3_F);
+    assert!(fails.is_empty(), "{fails:#?}");
+}
+
+#[test]
+#[ignore = "9b5 Task 10: the request stream decodes the whole HEADERS frame in the completing call"]
+fn static_lines_bytewise() {
+    // `age: 0` (static 2, an indexed line 0xC2), the smallest entry (36 against the budget): 1,815 lines fit the
+    // decoded budget, 2,048 lines (the most a section can charge, F14) end in H3_EXCESSIVE_LOAD (RFC 9114 §4.2.2).
+    assert_eq!(h3::qpack::static_table::static_entry(2), Some((&b"age"[..], &b"0"[..])));
+    let fit = (h3::limits::MAX_FIELD_SECTION_SIZE as usize - PSEUDO_SIZE) / 36;
+    let mut fails = Vec::new();
+    for n in [fit, 2048] {
+        let fr = headers(&vec![0xC2; n]);
+        let (r, res, ev) = feed_flat(&fr, 1, "byte");
+        let whole = feed_cuts(&fr, &[]);
+        assert_eq!((&res, canon(&ev)), (&whole.0, whole.1), "n = {n}: bytewise equals whole");
+        if n == fit {
+            assert_eq!((res, head_fields(&ev)), (Ok(()), vec![(b"age".to_vec(), 1); n]));
+        } else {
+            assert_eq!(res, Err(h3::request::ReqError::Stream(h3::codes::H3_EXCESSIVE_LOAD)));
+        }
+        report("static_lines_bytewise", n, &r);
+        fails.extend(per_call_ok("static_lines_bytewise", n, &r.0, true, H3_F));
+    }
+    assert!(fails.is_empty(), "{fails:#?}");
+}
+
+#[test]
+#[ignore = "9b5 Task 10: the request stream decodes and merges the cookie lines in the completing call"]
+fn cookie_bytewise() {
+    let (m, v) = (904, 34);
+    let fr = headers(&cookie_lines(m, v));
+    let (r, res, ev) = feed_flat(&fr, 1, "byte");
+    assert_eq!(res, Ok(()));
+    assert_eq!(head_fields(&ev), vec![(b"cookie".to_vec(), m * v + (m - 1) * 2)]);
+    report("cookie_bytewise", m, &r);
+    let fails = per_call_ok("cookie_bytewise", m, &r.0, true, H3_F);
+    assert!(fails.is_empty(), "{fails:#?}");
+}
+
+#[test]
+#[ignore = "9b5 Task 11: the control stream checks a SETTINGS frame's identifiers in the completing call"]
+fn settings_bytewise_flat() {
+    // The most distinct pairs that fit MAX_SETTINGS_FRAME (361: 60 one-byte identifiers, then two-byte ones; 512
+    // pairs of two bytes would need 512 one-byte identifiers, and only 60 are not reserved), then the same frame with
+    // its last pair a duplicate of the first (H3_SETTINGS_ERROR, RFC 9114 §7.2.4).
+    let cap = h3::limits::MAX_SETTINGS_FRAME as usize;
+    let n = (1..).take_while(|&k| settings_payload(&settings_ids(k)).len() <= cap).last().unwrap();
+    assert_eq!(n, 361);
+    let ids = settings_ids(n);
+    let mut dup = ids.clone();
+    *dup.last_mut().unwrap() = ids[0];
+    let mut fails = Vec::new();
+    for (tag, ids) in [("distinct", &ids), ("duplicate last", &dup)] {
+        let fr = frame(0x04, &settings_payload(ids));
+        let mut b = vec![0x00];
+        b.extend_from_slice(&fr);
+        let (mut s, mut seen, mut r, mut ev) = (UniStream::new(), fresh_seen(), Run::default(), Vec::new());
+        let mut res = Ok(());
+        for ch in b.chunks(1) {
+            let mut kept = CapVec::new(0);
+            r.call("byte", 1, 0, || {
+                let mut e = CapVec::new(ch.len() / 3 + 1);
+                res = s.on_data(ch, false, &mut seen, &mut e).0;
+                kept = e;
+                s.buffered_len()
+            });
+            ev.extend(drain(kept));
+            if res.is_err() {
+                break;
+            }
+        }
+        if tag == "distinct" {
+            assert_eq!((res, ev), (Ok(()), vec![UniEvent::PeerSettings(ids.iter().map(|&i| (i, 0)).collect())]));
+        } else {
+            assert_eq!((res, ev.len()), (Err(h3::codes::H3_SETTINGS_ERROR), 0));
+        }
+        report(&format!("settings_bytewise_flat {tag}"), n, &r);
+        fails.extend(per_call_ok(&format!("settings_bytewise_flat {tag}"), n, &r.0, true, COST_A));
+    }
+    assert!(fails.is_empty(), "{fails:#?}");
+}
+
+/// 9b5 F28: a HEADERS frame cut in two at every byte, so at every continuation byte of every prefix integer and at
+/// every bit offset 0-7 inside a Huffman code, and fed one byte per call, gives the whole feed's outcome and events.
+#[test]
+fn adversarial_splits() {
+    let mut offs = std::collections::BTreeSet::new();
+    let mut lines = Vec::new();
+    // An indexed static line past the 6-bit prefix (a continuation byte): the first regular field at 63 or above.
+    let hi = (63..h3::qpack::static_table::STATIC_TABLE_LEN)
+        .find(|&i| !h3::qpack::static_table::static_entry(i).unwrap().0.starts_with(b":"))
+        .unwrap();
+    prefix_int(0xC0, 6, hi, &mut lines);
+    // A static name reference past the 4-bit prefix (`accept`, 29) with a raw value of 300 bytes (two continuation
+    // bytes after the 7-bit prefix).
+    prefix_int(0x50, 4, 29, &mut lines);
+    prefix_int(0x00, 7, 300, &mut lines);
+    lines.extend(std::iter::repeat_n(b'v', 300));
+    // A Huffman name past the 3-bit prefix, and a Huffman value of 5-bit `a`s and 13-bit codes, past 255 bytes.
+    let long = (0x21u8..0x7F).find(|&c| h3::qpack::huffman_table::huff_code(c as u16).1 == 13).unwrap();
+    let mut value = vec![b'a'; 400];
+    value.extend(std::iter::repeat_n(long, 16));
+    lines.extend(literal_line(b"x-adversarial-split", &value, true, &mut offs));
+    let fr = headers(&lines);
+    assert!((0..8).all(|b| offs.contains(&b)), "a byte boundary at every bit offset inside a code: {offs:?}");
+    let whole = feed_cuts(&fr, &[]);
+    let ReqEvent::Head(RequestHead::Request(_)) = &feed_flat(&fr, fr.len(), "whole").2[0] else {
+        panic!("the whole frame is a request")
+    };
+    assert_eq!(whole.0, Ok(()));
+    for p in 1..fr.len() {
+        assert_eq!(feed_cuts(&fr, &[p]), whole, "cut at {p} of {}", fr.len());
+    }
+    let (_, res, ev) = feed_flat(&fr, 1, "byte");
+    assert_eq!((res, canon(&ev)), whole, "one byte per call");
 }

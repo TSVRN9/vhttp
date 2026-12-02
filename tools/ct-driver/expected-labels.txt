@@ -22,6 +22,7 @@ checked crypto::bignum::pow2_mod secret=m ret=s
 checked crypto::bignum::select_n secret=b,x,y ret=s
 checked crypto::bignum::shift_down secret=t ret=p
 checked crypto::bignum::sub_n secret=t,m ret=s
+checked crypto::bytes::copy_at secret=dst,src ret=p
 checked crypto::ecdsa::bits2octets_exec secret=h1 ret=s
 checked crypto::ecdsa::cat33 secret=t ret=s
 checked crypto::ecdsa::cat64 secret=r,s ret=s
@@ -40,7 +41,7 @@ checked crypto::gcm::aes128_gcm_open secret=key ret=s
 checked crypto::gcm::aes128_gcm_seal secret=key,pt ret=s
 checked crypto::gcm::ctr_block secret= ret=p
 checked crypto::gcm::gcm_tag_exec secret=rk,c ret=s
-checked crypto::gcm::gctr_append secret=rk,x,out ret=p
+checked crypto::gcm::gctr_write secret=rk,x,out ret=p
 checked crypto::gcm::gf128_mul_exec secret=x,y ret=s
 checked crypto::gcm::ghash_padded secret=y,h,data ret=s
 checked crypto::gcm::load_be128 secret=src ret=s
@@ -99,6 +100,7 @@ checked crypto::sha256::compress secret=h,src ret=p
 checked crypto::sha256::maj_exec secret=x,y,z ret=s
 checked crypto::sha256::schedule secret=src ret=s
 checked crypto::sha256::sha256 secret=msg ret=s
+checked crypto::sha256::sha256_block secret=h,block ret=p
 checked crypto::sha256::sha256_cat secret=prefix,msg ret=s
 checked crypto::sha256::ssig0_exec secret=x ret=s
 checked crypto::sha256::ssig1_exec secret=x ret=s

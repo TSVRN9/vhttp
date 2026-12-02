@@ -136,6 +136,39 @@ spec fn mp(s: Seq<(u64, CapVec<u8>)>) -> Seq<(nat, Seq<u8>)> {
     Seq::new(s.len(), |i: int| (s[i].0 as nat, s[i].1@))
 }
 
+/// Every chunk's buffer is well formed, which reading it needs (a `CapVec` read requires `wf`, Task 15).
+spec fn cwf(s: Seq<(u64, CapVec<u8>)>) -> bool {
+    forall|j: int| 0 <= j < s.len() ==> (#[trigger] s[j]).1.wf()
+}
+
+proof fn lemma_cwf_cat(a: Seq<(u64, CapVec<u8>)>, b: Seq<(u64, CapVec<u8>)>)
+    ensures
+        cwf(a + b) == (cwf(a) && cwf(b)),
+{
+    if cwf(a + b) {
+        assert forall|j: int| 0 <= j < a.len() implies (#[trigger] a[j]).1.wf() by {
+            assert((a + b)[j] == a[j]);
+        }
+        assert forall|j: int| 0 <= j < b.len() implies (#[trigger] b[j]).1.wf() by {
+            assert((a + b)[a.len() + j] == b[j]);
+        }
+    }
+    if cwf(a) && cwf(b) {
+        assert forall|j: int| 0 <= j < (a + b).len() implies (#[trigger] (a + b)[j]).1.wf() by {
+            if j < a.len() {
+                assert((a + b)[j] == a[j]);
+            } else {
+                assert((a + b)[j] == b[j - a.len()]);
+            }
+        }
+    }
+}
+
+/// A chunk, if any, is well formed.
+spec fn zwf(z: Option<(u64, CapVec<u8>)>) -> bool {
+    z matches Some(x) ==> x.1.wf()
+}
+
 /// The end of the last chunk, 0 with none.
 spec fn hi_of(f: Seq<(nat, Seq<u8>)>) -> nat {
     if f.len() == 0 {
@@ -1179,6 +1212,7 @@ impl Frags {
     /// is the number of maximal runs of positions held; `hi` is the end of the last chunk.
     pub closed spec fn wf(&self) -> bool {
         &&& crate::avl::wf(self.t)
+        &&& cwf(seq(self.t))
         &&& ok(self.fs())
         &&& self.held == sum_len(self.fs())
         &&& self.held == self.view().dom().len()
@@ -1490,7 +1524,7 @@ spec fn c_ins1() -> nat {
 }
 
 spec fn c_ins2() -> nat {
-    8
+    11
 }
 
 /// `take_front`'s: at most `c_tf1() · (h + 1) · (max / K + 3) + c_tf2() · (max + CAP)`.
@@ -2048,23 +2082,26 @@ spec fn npc(x: int) -> int {
     (x + CAP - 1) / (CAP as int)
 }
 
-/// `n` bytes from position `q` into a fresh `CapVec` of capacity `n`, by exactly `n` pushes: those of the chunk of `cl`
-/// holding the position (`ci` the cursor), else `data`'s at `q - off`.
-fn fill(cl: &Vec<(u64, CapVec<u8>)>, data: &[u8], off: u64, q: u64, n: u64, ci: usize) -> (r: (
+/// `n` bytes from position `q` into a fresh `CapVec` of capacity `n` (its `n` zero-filled slots, ruling R8), by exactly
+/// `n` pushes: those of the chunk of `cl` holding the position (`ci` the cursor), else `data`'s at `q - off`.
+fn fill(cl: &CapVec<(u64, CapVec<u8>)>, data: &[u8], off: u64, q: u64, n: u64, ci: usize) -> (r: (
     CapVec<u8>,
     usize,
     Ghost<nat>,
 ))
     requires
+        cl.wf(),
+        cwf(cl@),
         ok(mp(cl@)),
         cur(mp(cl@), ci as int, q as nat),
         q + n <= VARINT_MAX,
         n <= CAP,
         forall|k: nat| q <= k < q + n && !#[trigger] pos(mp(cl@)).contains(k) ==> off <= k < off + data@.len(),
     ensures
+        r.0.wf(),
         r.0@ == Seq::new(n as nat, |j: int| src(mp(cl@), data@, off as nat, (q + j) as nat)),
         cur(mp(cl@), r.1 as int, (q + n) as nat),
-        r.2@ <= n + 1,
+        r.2@ <= 2 * n + 1,
 {
     let ghost c = mp(cl@);
     let ghost mut work: nat = 1;
@@ -2072,11 +2109,14 @@ fn fill(cl: &Vec<(u64, CapVec<u8>)>, data: &[u8], off: u64, q: u64, n: u64, ci: 
     let mut j: u64 = 0;
     let mut ci = ci;
     proof {
+        work = work + n as nat;
         lemma_at_ok(c);
         assert(v@ =~= Seq::new(0, |i: int| src(c, data@, off as nat, (q + i) as nat)));
     }
     while j < n
         invariant
+            cl.wf(),
+            cwf(cl@),
             ok(c),
             c == mp(cl@),
             j <= n,
@@ -2087,20 +2127,20 @@ fn fill(cl: &Vec<(u64, CapVec<u8>)>, data: &[u8], off: u64, q: u64, n: u64, ci: 
             v@ == Seq::new(j as nat, |i: int| src(c, data@, off as nat, (q + i) as nat)),
             forall|k: nat| q <= k < q + n && !#[trigger] pos(c).contains(k) ==> off <= k < off + data@.len(),
             forall|i: int, k: nat| #[trigger] inf(c, i, k) ==> pos(c).contains(k) && at(c, k) == c[i].1[k - c[i].0],
-            work <= 1 + j,
+            work <= 1 + n + j,
         decreases n - j,
     {
         let p = q + j;
         let ghost v0 = v@;
-        if ci < cl.len() && cl[ci].0 <= p {
+        if ci < cl.len() && cl.index(ci).0 <= p {
             proof {
                 assert(c[ci as int] == (cl@[ci as int].0 as nat, cl@[ci as int].1@));
                 assert(inf(c, ci as int, p as nat));
                 assert(end(c[ci as int]) <= VARINT_MAX);
             }
-            let b = *cl[ci].1.index((p - cl[ci].0) as usize);
+            let b = *cl.index(ci).1.index((p - cl.index(ci).0) as usize);
             v.push(b);
-            if p + 1 == cl[ci].0 + cl[ci].1.len() as u64 {
+            if p + 1 == cl.index(ci).0 + cl.index(ci).1.len() as u64 {
                 proof {
                     if ci + 1 < c.len() {
                         assert(end(c[ci as int]) <= c[ci + 1].0);
@@ -2242,6 +2282,19 @@ proof fn lemma_pcs_step(
     }
 }
 
+/// The pieces cut so far against `npc(me2 - s0)`, the exact count `fill_all`'s list is made for: room for one more
+/// while bytes are left, all of it used once none are.
+proof fn lemma_pcs_count(p: Seq<(nat, Seq<u8>)>, s0: nat, q: nat, me2: nat, c: Seq<(nat, Seq<u8>)>, d: Seq<u8>, off: nat)
+    requires
+        pcs(p, s0, q, me2, c, d, off),
+        q <= me2,
+    ensures
+        q < me2 ==> p.len() < npc(me2 - s0),
+        q == me2 ==> p.len() == npc(me2 - s0),
+{
+    reveal(pcs);
+}
+
 /// All pieces cut: what `close_up` needs of them.
 proof fn lemma_pcs_done(p: Seq<(nat, Seq<u8>)>, s0: nat, me2: nat, c: Seq<(nat, Seq<u8>)>, d: Seq<u8>, off: nat)
     requires
@@ -2258,25 +2311,40 @@ proof fn lemma_pcs_done(p: Seq<(nat, Seq<u8>)>, s0: nat, me2: nat, c: Seq<(nat, 
 }
 
 /// D3 step 5: the merged bytes of `[s0, me2)` (`cl`'s where a chunk of it holds them, else the frame's) cut into fresh
-/// pieces of `plen` bytes, each a `CapVec` of exactly its capacity.
-fn fill_all(cl: &Vec<(u64, CapVec<u8>)>, data: &[u8], off: u64, s0: u64, me2: u64, _s: u64, _e: u64) -> (r: (
-    Vec<(u64, CapVec<u8>)>,
+/// pieces of `plen` bytes, each a `CapVec` of exactly its capacity, in a list made for exactly their count
+/// `npc(me2 - s0)` (design §6.6: each piece a slot write and the counter; the list's slots each written when it is
+/// made).
+fn fill_all(cl: &CapVec<(u64, CapVec<u8>)>, data: &[u8], off: u64, s0: u64, me2: u64, _s: u64, _e: u64) -> (r: (
+    CapVec<(u64, CapVec<u8>)>,
     Ghost<nat>,
 ))
     requires
+        cl.wf(),
+        cwf(cl@),
         ok(mp(cl@)),
         within(mp(cl@), s0 as nat, me2 as nat),
         cov(mp(cl@), s0 as nat, me2 as nat, _s as nat, _e as nat),
         off <= _s,
         _e == off + data@.len(),
         s0 < me2 <= VARINT_MAX,
+        me2 - s0 <= (_e - _s) + 4 * K,
     ensures
+        r.0.wf(),
+        cwf(r.0@),
         pcs(mp(r.0@), s0 as nat, me2 as nat, me2 as nat, mp(cl@), data@, off as nat),
-        r.1@ <= (me2 - s0) + 2 * r.0@.len() + 1,
+        r.0.cap() == r.0@.len(),
+        r.1@ <= 2 * (me2 - s0) + 3 * r.0@.len() + 1,
 {
     let ghost c = mp(cl@);
     let ghost mut work: nat = 1;
-    let mut ps: Vec<(u64, CapVec<u8>)> = Vec::with_capacity(((me2 - s0 + (CAP - 1)) / CAP) as usize);
+    proof {
+        assert((me2 - s0 + (CAP - 1)) / (CAP as int) <= usize::MAX);
+    }
+    let np = ((me2 - s0 + (CAP - 1)) / CAP) as usize;
+    let mut ps: CapVec<(u64, CapVec<u8>)> = CapVec::new(np);
+    proof {
+        work = work + np as nat;
+    }
     let mut q = s0;
     let mut ci: usize = 0;
     proof {
@@ -2288,6 +2356,12 @@ fn fill_all(cl: &Vec<(u64, CapVec<u8>)>, data: &[u8], off: u64, s0: u64, me2: u6
     }
     while q < me2
         invariant
+            cl.wf(),
+            cwf(cl@),
+            ps.wf(),
+            ps.cap() == np,
+            np == npc(me2 - s0),
+            cwf(ps@),
             ok(c),
             c == mp(cl@),
             within(c, s0 as nat, me2 as nat),
@@ -2297,7 +2371,7 @@ fn fill_all(cl: &Vec<(u64, CapVec<u8>)>, data: &[u8], off: u64, s0: u64, me2: u6
             s0 <= q <= me2 <= VARINT_MAX,
             pcs(mp(ps@), s0 as nat, q as nat, me2 as nat, c, data@, off as nat),
             cur(c, ci as int, q as nat),
-            work <= 1 + (q - s0) + 2 * ps@.len(),
+            work <= 1 + np + 2 * (q - s0) + 2 * ps@.len(),
         decreases me2 - q,
     {
         let rem = me2 - q;
@@ -2314,14 +2388,21 @@ fn fill_all(cl: &Vec<(u64, CapVec<u8>)>, data: &[u8], off: u64, s0: u64, me2: u6
         }
         let (v, ci2, Ghost(cf)) = fill(cl, data, off, q, n, ci);
         proof {
+            lemma_pcs_count(mp(ps@), s0 as nat, q as nat, me2 as nat, c, data@, off as nat);
             lemma_pcs_step(ps@, q, v, s0 as nat, me2 as nat, c, data@, off as nat);
         }
+        let ghost ps0 = ps@;
         ps.push((q, v));
         q = q + n;
         ci = ci2;
         proof {
             work = work + cf + 1;
+            assert(ps@ =~= ps0 + seq![ps@.last()]);
+            lemma_cwf_cat(ps0, seq![ps@.last()]);
         }
+    }
+    proof {
+        lemma_pcs_count(mp(ps@), s0 as nat, q as nat, me2 as nat, c, data@, off as nat);
     }
     (ps, Ghost(work))
 }
@@ -2466,11 +2547,14 @@ proof fn lemma_build_node(o: Seq<(u64, CapVec<u8>)>, n: nat, l: Tree<CapVec<u8>>
 }
 
 /// The last `n` entries of `v`, in order, as a perfectly balanced tree (height `hb(n)`), built node by node.
-fn build(v: &mut Vec<(u64, CapVec<u8>)>, n: usize) -> (r: (Tree<CapVec<u8>>, Ghost<nat>))
+fn build(v: &mut CapVec<(u64, CapVec<u8>)>, n: usize) -> (r: (Tree<CapVec<u8>>, Ghost<nat>))
     requires
+        old(v).wf(),
         n <= old(v)@.len(),
         sorted(old(v)@),
     ensures
+        final(v).wf(),
+        final(v).cap() == old(v).cap(),
         final(v)@ == old(v)@.take(old(v)@.len() - n),
         seq(r.0) == old(v)@.skip(old(v)@.len() - n),
         crate::avl::wf(r.0),
@@ -2816,12 +2900,14 @@ proof fn lemma_gather_pop(
 /// `K`. `me2` ends the merged bytes; `rest` is `z` then what is left of `B`.
 #[verifier::spinoff_prover]
 fn gather(m: Tree<CapVec<u8>>, b: Tree<CapVec<u8>>, _s: u64, e: u64, _s0: u64, lc: bool) -> (r: (
-    (Vec<(u64, CapVec<u8>)>, Option<(u64, CapVec<u8>)>),
+    (CapVec<(u64, CapVec<u8>)>, Option<(u64, CapVec<u8>)>),
     Tree<CapVec<u8>>,
     u64,
     Ghost<nat>,
 ))
     requires
+        cwf(seq(m)),
+        cwf(seq(b)),
         crate::avl::wf(m),
         crate::avl::wf(b),
         seq(m).len() + seq(b).len() < pow2(63),
@@ -2830,13 +2916,18 @@ fn gather(m: Tree<CapVec<u8>>, b: Tree<CapVec<u8>>, _s: u64, e: u64, _s0: u64, l
         // `split_frame`'s bound on the chunks the frame meets: the list below is exact for them.
         seq(m).len() <= e - _s,
     ensures
+        r.0.0.wf(),
+        cwf(r.0.0@),
+        zwf(r.0.1),
+        cwf(seq(r.1)),
         gat(mp(r.0.0@), zs(r.0.1) + mp(seq(r.1)), mp(seq(m)), mp(seq(b)), _s0 as nat, r.2 as nat, _s as nat, e as nat, lc),
         crate::avl::wf(r.1),
         ht(r.1) <= ht(b),
         seq(r.1).len() <= seq(b).len(),
         r.0.1 is Some ==> (r.0.1->0).0 == r.2 && keys_gt(r.1, r.2),
         r.0.1 is None ==> keys_ge(r.1, r.2),
-        r.3@ <= 4 * seq(m).len() + 7 * (ht(b) + 1) + 3,
+        r.0.0.cap() == seq(m).len() + 1,
+        r.3@ <= 5 * seq(m).len() + 7 * (ht(b) + 1) + 4,
 {
     let ghost fm = mp(seq(m));
     let ghost fb = mp(seq(b));
@@ -2848,11 +2939,11 @@ fn gather(m: Tree<CapVec<u8>>, b: Tree<CapVec<u8>>, _s: u64, e: u64, _s0: u64, l
     }
     let (n, Ghost(c1)) = size(&m);
     // One exact list for the chunks the frame meets (at most `e - s`, `split_frame`) and `B`'s first: no push
-    // reallocates, and it is freed when `insert` returns.
+    // reallocates, and it is freed when `insert` returns. Its `n + 1` slots are each written when it is made.
     let mut cv: CapVec<(u64, CapVec<u8>)> = CapVec::new(n + 1);
     let Ghost(c2) = drain_cap(m, &mut cv);
     proof {
-        work = work + c1 + c2;
+        work = work + c1 + c2 + (n + 1) as nat;
         assert(cv@ =~= seq(m));
     }
     let mut me = e;
@@ -2868,11 +2959,15 @@ fn gather(m: Tree<CapVec<u8>>, b: Tree<CapVec<u8>>, _s: u64, e: u64, _s0: u64, l
         let zl = cv.index(zi).1.len();
         let ze = zk + zl as u64;
         if ze > e && zl as u64 >= K && !(lc && zi == 0) {
-            // Ends the exact list: `Vec::pop` never reallocates (TRUSTED.md, CapVec (c)).
-            let mut mv = cv.into_vec();
+            // Ends the exact list: a pop is a slot move and the counter.
+            let ghost cv0 = cv@;
+            let mut mv = cv;
             z = mv.pop();
             me = zk;
             proof {
+                assert(cv0 =~= mv@ + seq![cv0.last()]);
+                lemma_cwf_cat(mv@, seq![cv0.last()]);
+                assert(cv0[cv0.len() - 1] == cv0.last());
                 lemma_gather_kept(fm, fb, _s0 as nat, _s as nat, e as nat, lc);
                 assert(mp(mv@) =~= fm.drop_last());
                 assert(zs(z) == seq![fm.last()]);
@@ -2900,10 +2995,14 @@ fn gather(m: Tree<CapVec<u8>>, b: Tree<CapVec<u8>>, _s: u64, e: u64, _s0: u64, l
         if (wl as u64) < K {
             let (b2, wk, wv, Ghost(c4)) = pop_min(b);
             let ghost w = (wk as nat, wv@);
+            let ghost cv0 = cv@;
             cv.push((wk, wv));
-            let mv = cv.into_vec();
+            let mv = cv;
             proof {
                 work = work + c4;
+                lemma_cwf_cat(seq![(wk, wv)], seq(b2));
+                assert(mv@ =~= cv0 + seq![(wk, wv)]);
+                lemma_cwf_cat(cv0, seq![(wk, wv)]);
                 lemma_mp_cat(seq![(wk, wv)], seq(b2));
                 assert(mp(seq![(wk, wv)]) =~= seq![w]);
                 lemma_gather_pop(fm, fb, mp(seq(b2)), w, _s0 as nat, _s as nat, e as nat, lc, me as nat);
@@ -2923,7 +3022,7 @@ fn gather(m: Tree<CapVec<u8>>, b: Tree<CapVec<u8>>, _s: u64, e: u64, _s0: u64, l
         lemma_gather_nopop(fm, fb, _s0 as nat, _s as nat, e as nat, lc, me as nat);
         assert(zs(z) + fb =~= fb);
     }
-    ((cv.into_vec(), z), b, me, Ghost(work))
+    ((cv, z), b, me, Ghost(work))
 }
 
 /// Chunks all starting in `[a, b]` all count in `nm`.
@@ -3503,12 +3602,14 @@ fn split_frame(t: Tree<CapVec<u8>>, s: u64, e: u64, _f: Ghost<Seq<(nat, Seq<u8>)
     Ghost<nat>,
 ))
     requires
+        cwf(seq(t)),
         crate::avl::wf(t),
         ok(_f@),
         _f@ == mp(seq(t)),
         _f@.len() <= VARINT_MAX,
         s < e <= VARINT_MAX,
     ensures
+        cwf(seq(r.0.0)) && cwf(seq(r.0.1)) && cwf(seq(r.0.2)),
         ({
             let (a, m, b) = (r.0.0, r.0.1, r.0.2);
             let (lc, s0) = (r.1.0, r.1.1);
@@ -3540,6 +3641,8 @@ fn split_frame(t: Tree<CapVec<u8>>, s: u64, e: u64, _f: Ghost<Seq<(nat, Seq<u8>)
         lemma_split_cost(t, a, rt, c1);
         lemma_split_cost(rt, m, b, c2);
         lemma_split_frame(_f, t, a, rt, m, b, s0, s, e, lc);
+        lemma_cwf_cat(seq(a), seq(rt));
+        lemma_cwf_cat(seq(m), seq(b));
         assert(c_split6() == 37);
         work = work + c0 + c1 + c2;
     }
@@ -3549,17 +3652,20 @@ fn split_frame(t: Tree<CapVec<u8>>, s: u64, e: u64, _f: Ghost<Seq<(nat, Seq<u8>)
 /// D3 steps 1-4 on the tree `t` of chunks `f`: `split_frame`, then gather `M` (and maybe `B`'s first chunk) into
 /// `mv`. Returns `A`, `mv`, the kept `Rc`, what is left of `B`, `s0` and `me2`.
 fn open_up(t: Tree<CapVec<u8>>, s: u64, e: u64, _f: Ghost<Seq<(nat, Seq<u8>)>>) -> (r: (
-    (Tree<CapVec<u8>>, Vec<(u64, CapVec<u8>)>, Option<(u64, CapVec<u8>)>, Tree<CapVec<u8>>),
+    (Tree<CapVec<u8>>, CapVec<(u64, CapVec<u8>)>, Option<(u64, CapVec<u8>)>, Tree<CapVec<u8>>),
     (u64, u64),
     Ghost<nat>,
 ))
     requires
+        cwf(seq(t)),
         crate::avl::wf(t),
         ok(_f@),
         _f@ == mp(seq(t)),
         _f@.len() <= VARINT_MAX,
         s < e <= VARINT_MAX,
     ensures
+        r.0.1.wf() && cwf(r.0.1@) && zwf(r.0.2) && cwf(seq(r.0.0)) && cwf(seq(r.0.3)),
+        r.0.1.cap() <= (e - s) + 1,
         ({
             let (a, cl, z, b2) = (r.0.0, mp(r.0.1@), r.0.2, r.0.3);
             let (s0, me2) = (r.1.0 as nat, r.1.1 as nat);
@@ -3573,7 +3679,7 @@ fn open_up(t: Tree<CapVec<u8>>, s: u64, e: u64, _f: Ghost<Seq<(nat, Seq<u8>)>>) 
             &&& z is None ==> keys_ge(b2, r.1.1)
             &&& seq(a).len() + seq(b2).len() <= _f@.len()
         }),
-        r.2@ <= 82 * (ht(t) + 1) + 4 * (e - s) + 5,
+        r.2@ <= 82 * (ht(t) + 1) + 5 * (e - s) + 6,
 {
     let ghost _f = _f@;
     let ghost mut work: nat = 1;
@@ -3616,11 +3722,14 @@ proof fn lemma_piece_keys(ps: Seq<(u64, CapVec<u8>)>, s0: nat, me2: nat)
 }
 
 /// D3 step 6, first half: the pieces as a balanced tree, joined after `A`.
-fn join_pieces(a: Tree<CapVec<u8>>, ps: Vec<(u64, CapVec<u8>)>, _s0: u64, _me2: u64, _hh: Ghost<nat>) -> (r: (
+fn join_pieces(a: Tree<CapVec<u8>>, ps: CapVec<(u64, CapVec<u8>)>, _s0: u64, _me2: u64, _hh: Ghost<nat>) -> (r: (
     Tree<CapVec<u8>>,
     Ghost<nat>,
 ))
     requires
+        ps.wf(),
+        cwf(seq(a)),
+        cwf(ps@),
         crate::avl::wf(a),
         ht(a) <= _hh@,
         keys_lt(a, _s0),
@@ -3629,13 +3738,15 @@ fn join_pieces(a: Tree<CapVec<u8>>, ps: Vec<(u64, CapVec<u8>)>, _s0: u64, _me2: 
         mp(ps@)[0].0 == _s0,
         end(mp(ps@).last()) == _me2,
         seq(a).len() + ps@.len() + 1 < pow2(63),
+        ps.cap() == ps@.len(),
     ensures
+        cwf(seq(r.0)),
         crate::avl::wf(r.0),
         mp(seq(r.0)) == mp(seq(a)) + mp(ps@),
         seq(r.0).len() == seq(a).len() + ps@.len(),
         keys_lt(r.0, _me2),
         ht(r.0) <= _hh@ + ps@.len() + 1,
-        r.1@ <= 13 * (_hh@ + ps@.len() + 1) + 2 * ps@.len() + 2,
+        r.1@ <= 13 * (_hh@ + ps@.len() + 1) + 3 * ps@.len() + 3,
 {
     let ghost ps0 = ps@;
     let ghost np = ps@.len();
@@ -3649,6 +3760,7 @@ fn join_pieces(a: Tree<CapVec<u8>>, ps: Vec<(u64, CapVec<u8>)>, _s0: u64, _me2: 
     }
     let n = ps.len();
     let (pt, Ghost(c5)) = build(&mut ps, n);
+    // `ps`, emptied, drops at the end of this fn: its `np` vacant slots visited and its buffer freed (`np + 1`, ruling 13).
     proof {
         assert(ps0.skip(0) =~= ps0);
         assert(seq(pt) == ps0);
@@ -3656,7 +3768,7 @@ fn join_pieces(a: Tree<CapVec<u8>>, ps: Vec<(u64, CapVec<u8>)>, _s0: u64, _me2: 
     }
     let (ap, Ghost(c6)) = join2(a, pt);
     proof {
-        work = work + c5 + c6;
+        work = work + c5 + c6 + np + 1;
         assert(keys_lt(ap, _me2)) by {
             lemma_keys_app(ap, a, pt, _me2);
             assert forall|i: int| 0 <= i < seq(a).len() implies #[trigger] seq(a)[i].0 < _me2 by {}
@@ -3669,7 +3781,7 @@ fn join_pieces(a: Tree<CapVec<u8>>, ps: Vec<(u64, CapVec<u8>)>, _s0: u64, _me2: 
 /// D3 step 6: `A` and the pieces (`join_pieces`), the kept `Rc`, then what is left of `B`, joined in order.
 fn close_up(
     a: Tree<CapVec<u8>>,
-    ps: Vec<(u64, CapVec<u8>)>,
+    ps: CapVec<(u64, CapVec<u8>)>,
     z: Option<(u64, CapVec<u8>)>,
     b2: Tree<CapVec<u8>>,
     _s0: u64,
@@ -3677,6 +3789,11 @@ fn close_up(
     _hh: Ghost<nat>,
 ) -> (r: (Tree<CapVec<u8>>, Ghost<nat>))
     requires
+        ps.wf(),
+        cwf(seq(a)),
+        cwf(ps@),
+        zwf(z),
+        cwf(seq(b2)),
         crate::avl::wf(a),
         crate::avl::wf(b2),
         ht(a) <= _hh@,
@@ -3689,10 +3806,12 @@ fn close_up(
         mp(ps@)[0].0 == _s0,
         end(mp(ps@).last()) == _me2,
         seq(a).len() + ps@.len() + 1 + seq(b2).len() < pow2(63),
+        ps.cap() == ps@.len(),
     ensures
+        cwf(seq(r.0)),
         crate::avl::wf(r.0),
         mp(seq(r.0)) == mp(seq(a)) + mp(ps@) + (zs(z) + mp(seq(b2))),
-        r.1@ <= 26 * (_hh@ + 1) + 28 * ps@.len() + 16,
+        r.1@ <= 26 * (_hh@ + 1) + 29 * ps@.len() + 17,
 {
     let ghost ps0 = ps@;
     let ghost mut work: nat = 1;
@@ -3798,12 +3917,12 @@ proof fn lemma_ins_cost(h: nat, d: nat, m: nat, cw: nat, cm: nat)
     requires
         m <= d + 1,
         cw <= 2 * (2 * (h + 1) + m + 2),
-        cm <= 108 * (h + 1) + 6 * d + 1200,
+        cm <= 108 * (h + 1) + 9 * d + 1692,
     ensures
         1 + cw + cm <= c_ins1() * (h + 1) * (d / (K as nat) + 4) + c_ins2() * (d + 4 * K),
         1 + cw <= c_ins1() * (h + 1) * (d / (K as nat) + 4) + c_ins2() * (d + 4 * K),
         1 <= c_ins1() * (h + 1) * (d / (K as nat) + 4) + c_ins2() * (d + 4 * K),
-        1 + cw + cm <= 112 * (h + 1) + 8 * d + 1207,
+        1 + cw + cm <= 112 * (h + 1) + 11 * d + 1699,
 {
     assert((h + 1) * (d / (K as nat) + 4) >= (h + 1) * 4) by (nonlinear_arith);
     assert(c_ins1() * (h + 1) * (d / (K as nat) + 4) == 28 * ((h + 1) * (d / (K as nat) + 4))) by (nonlinear_arith)
@@ -3815,7 +3934,7 @@ proof fn lemma_ins_cost(h: nat, d: nat, m: nat, cw: nat, cm: nat)
 /// D3 steps 5-6 after `open_up`: cut the merged bytes into fresh pieces, then join `A`, the pieces, the kept `Rc` and
 /// what is left of `B`. Returns the tree and its pieces' chunks.
 fn rebuild(
-    mv: &Vec<(u64, CapVec<u8>)>,
+    mv: &CapVec<(u64, CapVec<u8>)>,
     a: Tree<CapVec<u8>>,
     z: Option<(u64, CapVec<u8>)>,
     b2: Tree<CapVec<u8>>,
@@ -3828,6 +3947,11 @@ fn rebuild(
     _f: Ghost<Seq<(nat, Seq<u8>)>>,
 ) -> (r: (Tree<CapVec<u8>>, Ghost<Seq<(nat, Seq<u8>)>>, Ghost<nat>))
     requires
+        mv.wf(),
+        cwf(mv@),
+        cwf(seq(a)),
+        zwf(z),
+        cwf(seq(b2)),
         ok(_f@),
         opened(
             _f@,
@@ -3850,6 +3974,7 @@ fn rebuild(
         z is None ==> keys_ge(b2, me2),
         seq(a).len() + seq(b2).len() <= _f@.len() <= VARINT_MAX,
     ensures
+        cwf(seq(r.0)),
         ({
             let (fa, p, rest) = (mp(seq(a)), r.1@, zs(z) + mp(seq(b2)));
             &&& crate::avl::wf(r.0)
@@ -3859,7 +3984,7 @@ fn rebuild(
             &&& pos(fa + p + rest).len() == sum_len(fa + p + rest)
             &&& hi_of(fa + p + rest) == (if rest.len() == 0 { me2 as nat } else { hi_of(_f@) })
         }),
-        r.2@ <= 26 * (_hh@ + 1) + 2 * (me2 - s0) + 146,
+        r.2@ <= 26 * (_hh@ + 1) + 3 * (me2 - s0) + 146,
 {
     let ghost f = _f@;
     let ghost fa = mp(seq(a));
@@ -3902,6 +4027,7 @@ fn merge(
     _f: Ghost<Seq<(nat, Seq<u8>)>>,
 ) -> (r: (Tree<CapVec<u8>>, u64, Ghost<nat>))
     requires
+        cwf(seq(t)),
         crate::avl::wf(t),
         ok(_f@),
         _f@ == mp(seq(t)),
@@ -3911,12 +4037,13 @@ fn merge(
         e == off + data@.len(),
         s < e <= VARINT_MAX,
     ensures
+        cwf(seq(r.0)),
         crate::avl::wf(r.0),
         ok(mp(seq(r.0))),
         vw(mp(seq(r.0))) == put(vw(_f@), lo as nat, off as nat, data@),
         pos(mp(seq(r.0))).len() == sum_len(mp(seq(r.0))),
         r.1 == hi_of(mp(seq(r.0))),
-        r.2@ <= 108 * (ht(t) + 1) + 6 * data@.len() + 1199,
+        r.2@ <= 108 * (ht(t) + 1) + 9 * data@.len() + 1691,
 {
     let ghost f = _f@;
     let ghost h = ht(t);
@@ -3936,9 +4063,10 @@ fn merge(
         }
     }
     let (t2, Ghost(_p), Ghost(c2)) = rebuild(&mv, a, z, b2, data, lo, off, s0, me2, Ghost(h), Ghost(f));
-    // `mv` (M's drained chunks) drops at the end of this fn: an implicit O(|M|) free that the ghost cost does not count (frees are outside the cost model, TRUSTED.md's Vec row).
+    // `mv` (M's drained chunks) drops at the end of this fn: its `|M| + 1` slots visited (`cap() + 1` with the buffer's
+    // free, ruling 13); the chunks it frees are frees (TRUSTED.md's Vec row, cat-C15-semantic-cost).
     proof {
-        work = work + c1 + c2;
+        work = work + c1 + c2 + mv.cap() + 1;
     }
     (t2, hi, Ghost(work))
 }
@@ -3953,6 +4081,7 @@ fn take_run(t: Tree<CapVec<u8>>, st: u64, max: u64, out: &mut CapVec<u8>, _f: Gh
     Ghost<nat>,
 ))
     requires
+        cwf(seq(t)),
         ok(_f@),
         _f@.len() < pow2(63),
         crate::avl::wf(t),
@@ -3962,6 +4091,7 @@ fn take_run(t: Tree<CapVec<u8>>, st: u64, max: u64, out: &mut CapVec<u8>, _f: Gh
         old(out).wf(),
         old(out)@.len() + max <= old(out).cap(),
     ensures
+        cwf(seq(res.0)),
         ({
             let (t2, r, i) = (res.0, res.1, res.2@);
             &&& 0 <= i <= _f@.len()
@@ -4013,6 +4143,7 @@ fn take_run(t: Tree<CapVec<u8>>, st: u64, max: u64, out: &mut CapVec<u8>, _f: Gh
             _f.len() < pow2(63),
             0 <= i <= _f.len(),
             crate::avl::wf(t),
+            cwf(seq(t)),
             mp(seq(t)) == _f.skip(i),
             ht(t) <= h <= 126,
             st <= r <= VARINT_MAX,
@@ -4037,6 +4168,8 @@ fn take_run(t: Tree<CapVec<u8>>, st: u64, max: u64, out: &mut CapVec<u8>, _f: Gh
         }
         let (t2, _k, v, Ghost(cp)) = pop_min(t);
         proof {
+            lemma_cwf_cat(seq![(_k, v)], seq(t2));
+            assert(seq![(_k, v)][0] == (_k, v));
             lemma_take_step(_f, i, t, t2, _k, v);
             assert(seq(t)[0] == (_k, v));
         }
@@ -4242,12 +4375,13 @@ proof fn lemma_tf_cut(f: Seq<(nat, Seq<u8>)>, i: int, st: nat, r: nat, rem: nat,
 }
 
 /// Moves the first `rem` bytes of `t`'s first chunk (`f[i]`, which holds more) into `out`; the rest of it goes back
-/// under its new start in a fresh piece of exactly its length, a run head.
+/// under its new start in a fresh piece of exactly its length (its slots zero-filled when made, ruling R8), a run head.
 fn cut_front(t: Tree<CapVec<u8>>, rem: u64, out: &mut CapVec<u8>, _f: Ghost<Seq<(nat, Seq<u8>)>>, _i: Ghost<int>) -> (res: (
     Tree<CapVec<u8>>,
     Ghost<nat>,
 ))
     requires
+        cwf(seq(t)),
         ok(_f@),
         _f@.len() < pow2(63),
         0 <= _i@ < _f@.len(),
@@ -4257,12 +4391,13 @@ fn cut_front(t: Tree<CapVec<u8>>, rem: u64, out: &mut CapVec<u8>, _f: Ghost<Seq<
         old(out).wf(),
         old(out)@.len() + rem <= old(out).cap(),
     ensures
+        cwf(seq(res.0)),
         crate::avl::wf(res.0),
         mp(seq(res.0)) == cut_rest(_f@, _i@, (_f@[_i@].0 + rem) as nat),
         final(out).wf(),
         final(out).cap() == old(out).cap(),
         final(out)@ == old(out)@ + _f@[_i@].1.subrange(0, rem as int),
-        res.1@ <= 12 * (ht(t) + 1) + CAP + 3,
+        res.1@ <= 12 * (ht(t) + 1) + 2 * CAP + 3,
 {
     let ghost f = _f@;
     let ghost i = _i@;
@@ -4274,6 +4409,8 @@ fn cut_front(t: Tree<CapVec<u8>>, rem: u64, out: &mut CapVec<u8>, _f: Ghost<Seq<
     let (t3, k, v, Ghost(cp)) = pop_min(t);
     proof {
         lemma_take_step(f, i, t, t3, k, v);
+        lemma_cwf_cat(seq![(k, v)], seq(t3));
+        assert(seq![(k, v)][0] == (k, v));
         assert(c_pop() == 6);
     }
     let n = v.len();
@@ -4296,9 +4433,10 @@ fn cut_front(t: Tree<CapVec<u8>>, rem: u64, out: &mut CapVec<u8>, _f: Ghost<Seq<
         lemma_mp_cat(seq![(r2, w)], seq(t3));
         assert(mp(seq![(r2, w)]) =~= seq![(r2 as nat, wv)]);
         assert(mp(seq(t4)) =~= cut_rest(f, i, r2 as nat));
+        lemma_cwf_cat(seq![(r2, w)], seq(t3));
         assert(c_join() == 6);
         assert(cj <= 6 * (ht(t3) + 1));
-        work = work + cp + c3 + 1 + c4 + cj + 1;
+        work = work + cp + c3 + 1 + c4 + cj + 1 + (n - ru) as nat;
     }
     (t4, Ghost(work))
 }
@@ -4309,7 +4447,7 @@ proof fn lemma_tf_cost(h: nat, max: nat, c: nat, c2: nat, work: nat, d: nat)
         d <= max,
         c <= 1 + 8 * (h + 1) + 9 * d,
         c2 <= h + 1,
-        work <= 1 + c + c2 + 12 * (h + 1) + CAP + 3,
+        work <= 1 + c + c2 + 12 * (h + 1) + 2 * CAP + 3,
     ensures
         work <= c_tf1() * (h + 1) * (max / (K as nat) + 3) + c_tf2() * (max + CAP),
 {
@@ -4327,6 +4465,7 @@ fn take_tree(t: Tree<CapVec<u8>>, st: u64, max: u64, out: &mut CapVec<u8>, _f: G
     Ghost<nat>,
 ))
     requires
+        cwf(seq(t)),
         ok(_f@),
         _f@.len() < pow2(63),
         crate::avl::wf(t),
@@ -4336,6 +4475,7 @@ fn take_tree(t: Tree<CapVec<u8>>, st: u64, max: u64, out: &mut CapVec<u8>, _f: G
         old(out).wf(),
         old(out)@.len() + max <= old(out).cap(),
     ensures
+        cwf(seq(res.0)),
         ({
             let (f, g, r) = (_f@, mp(seq(res.0)), res.1 as nat);
             &&& crate::avl::wf(res.0)
@@ -5168,6 +5308,7 @@ impl Frags {
         requires
             a.wf(),
             crate::avl::wf(b.t),
+            cwf(seq(b.t)),
             mp(seq(b.t)) == g,
             ok(g),
             st <= r,
@@ -5211,6 +5352,7 @@ impl Frags {
     proof fn lemma_merged(&self, g: Seq<(nat, Seq<u8>)>, pv: Map<nat, u8>)
         requires
             crate::avl::wf(self.t),
+            cwf(seq(self.t)),
             mp(seq(self.t)) == g,
             ok(g),
             vw(g) == pv,
@@ -5239,7 +5381,7 @@ impl Frags {
             final(self).view() == put(old(self).view(), _lo as nat, off as nat, data@),
             final(self).held == nh,
             final(self).count == nc,
-            r@ <= 108 * (ht(old(self).t) + 1) + 6 * data@.len() + 1200,
+            r@ <= 108 * (ht(old(self).t) + 1) + 9 * data@.len() + 1692,
     {
         let ghost f = self.fs();
         let ghost h = ht(self.t);
@@ -5263,7 +5405,7 @@ impl Frags {
     }
 
     /// `insert`, and its cost (D3): the all-held check by the walk, then one split pair, the merge into fresh pieces, and
-    /// the joins. The cost is bounded in the spec's form and additively, `112 (h + 1) + 8 d + 1207`.
+    /// the joins. The cost is bounded in the spec's form and additively, `112 (h + 1) + 11 d + 1699`.
     fn insert_w(&mut self, lo: u64, off: u64, data: &[u8]) -> (r: Ghost<nat>)
         requires
             old(self).wf(),
@@ -5276,7 +5418,7 @@ impl Frags {
             (forall|k: nat| (if lo >= off { lo } else { off }) <= k < off + data@.len() ==> #[trigger]
                 old(self).view().contains_key(k)) ==> *final(self) == *old(self),
             r@ <= c_ins1() * (ht(old(self).t) + 1) * (data@.len() / (K as nat) + 4) + c_ins2() * (data@.len() + 4 * K),
-            r@ <= 112 * (ht(old(self).t) + 1) + 8 * data@.len() + 1207,
+            r@ <= 112 * (ht(old(self).t) + 1) + 11 * data@.len() + 1699,
     {
         let ghost mut work: nat = 1;
         let ghost h = ht(self.t);
@@ -5334,12 +5476,12 @@ impl Frags {
         proof {
             assert(c <= c_ins1() * (ht(old(self).t) + 1) * (data@.len() / (K as nat) + 4) + c_ins2() * (data@.len()
                 + 4 * K));
-            assert(c <= 112 * (ht(old(self).t) + 1) + 8 * data@.len() + 1207);
+            assert(c <= 112 * (ht(old(self).t) + 1) + 11 * data@.len() + 1699);
         }
     }
 
     /// `insert` with its cost at the tree's height cap (126), for callers composing it (9b2 Task 10d: the CRYPTO
-    /// frame path): `112 · 127 + 8 d + 1207`.
+    /// frame path): `112 · 127 + 11 d + 1699`.
     pub fn insert_c(&mut self, lo: u64, off: u64, data: &[u8]) -> (r: Ghost<nat>)
         requires
             old(self).wf(),
@@ -5351,7 +5493,7 @@ impl Frags {
             final(self).count() == runs(put(old(self).view(), lo as nat, off as nat, data@).dom()),
             (forall|k: nat| (if lo >= off { lo } else { off }) <= k < off + data@.len() ==> #[trigger]
                 old(self).view().contains_key(k)) ==> *final(self) == *old(self),
-            r@ <= 8 * data@.len() + 15431,
+            r@ <= 11 * data@.len() + 15923,
     {
         proof {
             lemma_ht_le(self.t);

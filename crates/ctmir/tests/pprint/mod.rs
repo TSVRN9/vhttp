@@ -122,6 +122,8 @@ fn intr(k: &Intrinsic) -> String {
         Intrinsic::GhostUnit => "GhostUnit".into(),
         Intrinsic::VecNew => "VecNew".into(),
         Intrinsic::VecWithCapacity => "VecWithCapacity".into(),
+        Intrinsic::VecFromElem => "VecFromElem".into(),
+        Intrinsic::VecTruncate => "VecTruncate".into(),
         Intrinsic::VecPush => "VecPush".into(),
         Intrinsic::VecExtendFromSlice => "VecExtendFromSlice".into(),
         Intrinsic::VecAsSlice => "VecAsSlice".into(),

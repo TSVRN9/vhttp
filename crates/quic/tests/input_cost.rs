@@ -53,9 +53,10 @@ unsafe impl GlobalAlloc for Counting {
 #[global_allocator]
 static ALLOC: Counting = Counting;
 
-/// The owner's rule is O(d + log n) per call; the spec's per-call bounds are `7d + 4` units for a queue push and `n + 3`
-/// for a take (D4), so `COST_A = 8` per byte given, and `COST_B = 4096` covers the constant terms (a 56-byte node per chunk, at
-/// most 258 ring slots of 8 bytes and two 256-byte page arrays, D11).
+/// The owner's rule is O(d + log n) per call; the spec's per-call bounds are `7d + 4` units for a queue push (plus its new
+/// buffer's `max(floor, 3·S)` zero-fill, ruling R8, state-sized: carryover sc-fill-fixed-cap) and `2n + 3` for a take (D4),
+/// so `COST_A = 8` per byte given, and `COST_B = 4096` covers the constant terms (a 56-byte node per chunk, at most 258
+/// ring slots of 8 bytes and two 256-byte page arrays, D11).
 const COST_A: usize = 8;
 const COST_B: usize = 4096;
 /// byteq's `MIN_CAP` (D4); named apart so the RFC-quantity gate, which reads constants by name, never sees it.
@@ -66,7 +67,7 @@ const QUEUE_MIN_CAP: usize = 64;
 /// call may exceed the budget if it can be a queue buffer: the call was given bytes (D4 allocates only in `push_slice`
 /// with `d > 0`; an ACK or a read creates none) and the allocation is at most `3·(bytes held after the call) + MIN_CAP`
 /// (D4's memory bound); the rest of the call stays within the budget. The allocator sees no copy into that buffer: the
-/// work bound on it rests on D15's proved cost (`push_slice` at most `7d + 4`), not on this test. `exempt_cap` bounds
+/// work bound on it rests on D15's proved cost (`push_slice` at most `7d + 4 + max(floor, 3·S)`), not on this test. `exempt_cap` bounds
 /// how many calls a run may excuse so.
 fn bytes_ok(x: &Call, a: Alloc) -> bool {
     x.k[4] <= COST_A * x.d + COST_B || exempt(x, a == Alloc::Queue) || gather_ok(x, a)
@@ -82,7 +83,7 @@ enum Alloc {
 }
 
 /// One entry of `Frags::insert`'s gather list: a chunk's start and its piece.
-const GATHER_ENTRY: usize = std::mem::size_of::<(u64, CapVec<u8>)>();
+const GATHER_ENTRY: usize = std::mem::size_of::<byteq::capvec::Slot<(u64, CapVec<u8>)>>();
 
 /// `Frags::insert`'s gather list (9b2 Task 6, coordinator ruling): one exact `CapVec` with room for the chunks the frame
 /// meets, at most `d` (`split_frame`'s proved `fm.len() <= e - s`), plus `B`'s first chunk, so one allocation of at most

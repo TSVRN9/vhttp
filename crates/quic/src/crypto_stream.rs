@@ -28,6 +28,19 @@ pub const MAX_CRYPTO_BUFFER: u64 = 16384;
 /// Our own limit: the out-of-order bytes held form at most this many runs, one fragment each.
 pub const MAX_CRYPTO_RANGES: usize = 4096;
 
+/// A CRYPTO frame's cost bound (`on_crypto_c`): `13·d + 16,570`. Closed, so `Connection::on_crypto_frame` carries it
+/// as a term (its literal moved that fn's rlimit to 10.6M under seed 1, Task 15 fix round); `lemma_c_crypto` gives
+/// the value.
+pub closed spec fn c_crypto(d: nat) -> nat {
+    13 * d + 16570
+}
+
+pub proof fn lemma_c_crypto(d: nat)
+    ensures
+        c_crypto(d) == 13 * d + 16570,
+{
+}
+
 /// The end of the in-order CRYPTO data received: every byte below it has been received, and the
 /// byte at it has not. Bytes received past it are the out-of-order data of RFC 9000 §7.5.
 pub open spec fn crypto_contiguous(s: CryptoStream) -> nat {
@@ -468,7 +481,7 @@ impl CryptoStream {
     {
         let (r, Ghost(c)) = self.on_crypto_c(offset, data);
         proof {
-            assert(c <= 10 * data@.len() + 16078);
+            assert(c <= c_crypto(data@.len()));
         }
         r
     }
@@ -499,7 +512,7 @@ impl CryptoStream {
             final(self).td_nodes() == old(self).td_nodes(),
             final(self).load() <= old(self).load() + data@.len(),
             // The store's walk and insert (9b2 Task 10d): linear in the frame's bytes.
-            r.1@ <= 10 * data@.len() + 16078,
+            r.1@ <= c_crypto(data@.len()),
     {
         let ghost mut work: nat = 0;
         let end = offset + data.len() as u64;
@@ -564,7 +577,7 @@ impl CryptoStream {
             r.0 is Err ==> r.0 == Err::<(), u64>(CRYPTO_BUFFER_EXCEEDED) && *final(self) == *old(self),
             r.0 is Ok ==> stepped(*final(self), *old(self), offset, data@),
             // The walk (`after_insert_c`) and the insert (`insert_c`).
-            r.1@ <= 10 * data@.len() + 15945,
+            r.1@ <= 13 * data@.len() + 16437,
     {
         hide(rfc_received);
         hide(rfc_contiguous);
@@ -623,7 +636,7 @@ impl CryptoStream {
             !crypto_allowed_err(*old(self), offset, data@.len(), CRYPTO_BUFFER_EXCEEDED),
             stepped(*final(self), *old(self), offset, data@),
             // The insert (`insert_c`) and the run walk (`run_end_w`).
-            r@ <= 9 * data@.len() + 16078,
+            r@ <= 12 * data@.len() + 16570,
     {
         hide(rfc_received);
         hide(rfc_contiguous);

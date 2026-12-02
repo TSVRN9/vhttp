@@ -289,6 +289,21 @@ pub proof fn ni_i_with_capacity(p: Program, ls: Seq<FnLab>, f: nat, k: Intrinsic
     lemma_shape_refl(Val::Arr(seq![]));
 }
 
+pub proof fn ni_i_from_elem(p: Program, ls: Seq<FnLab>, f: nat, k: Intrinsic, args: Seq<Operand>, dst: Place, fr1: Frame, fr2: Frame)
+    requires intr_pre(p, ls, f, k, args, dst, fr1, fr2), k is VecFromElem,
+    ensures eff_rel(p, ls, f, k, args, dst, fr1, fr2),
+{
+    lemma_iarg(p, ls, f, fr1, fr2, args, 0);
+    lemma_iarg(p, ls, f, fr1, fr2, args, 1);
+    lemma_eff_from_elem(fr1, op_vals(fr1, args));
+    lemma_eff_from_elem(fr2, op_vals(fr2, args));
+    // rule: Call(Intr) | VecFromElem elem, n public (its body branches on elem == 0)
+    assert(!sa(p.fns@[f as int], ls[f as int], args, 0) && !sa(p.fns@[f as int], ls[f as int], args, 1));
+    let vs = op_vals(fr1, args);
+    assert(op_vals(fr2, args)[0] == vs[0] && op_vals(fr2, args)[1] == vs[1]);
+    lemma_shape_refl(Val::Arr(fill(nth(vs, 0), as_int(nth(vs, 1)) as nat)));
+}
+
 pub proof fn ni_i_push(p: Program, ls: Seq<FnLab>, f: nat, k: Intrinsic, args: Seq<Operand>, dst: Place, fr1: Frame, fr2: Frame)
     requires intr_pre(p, ls, f, k, args, dst, fr1, fr2), k is VecPush,
     ensures eff_rel(p, ls, f, k, args, dst, fr1, fr2),
@@ -361,6 +376,44 @@ pub proof fn ni_i_vec_set(p: Program, ls: Seq<FnLab>, f: nat, k: Intrinsic, args
         let loc = Loc { root: m.root, path: m.path.push(PE::Index(i as nat)) };
         lemma_write_loc_agree(p, ls, f, fr1, fr2, loc, nth(vs1, 2), nth(vs2, 2));
     }
+}
+
+/// `cut` at a shared target, by a public `n`.
+pub proof fn lemma_cut_agree(p: Program, ls: Seq<FnLab>, f: nat, fr1: Frame, fr2: Frame, m1: Val, m2: Val, n: u128)
+    requires
+        agree(p, ls, f, fr1, fr2), shape_eq(m1, m2),
+        m1 matches Val::Mut(l) ==> m2 == m1,
+    ensures agree(p, ls, f, cut(fr1, m1, n), cut(fr2, m2, n)),
+{
+    if let Val::Mut(l) = m1 {
+        lemma_read_loc_agree(p, ls, f, fr1, fr2, l);
+        if let (Val::Arr(a1), Val::Arr(a2)) = (read_loc(fr1, l), read_loc(fr2, l)) {
+            if (n as nat) <= a1.len() {
+                let (w1, w2) = (a1.take(n as int), a2.take(n as int));
+                if root_lab(ls[f as int], l.root) {
+                    assert forall|i: int| 0 <= i < w1.len() implies shape_eq(#[trigger] w1[i], w2[i]) by {
+                        assert(w1[i] == a1[i] && w2[i] == a2[i]);
+                    }
+                    assert(shape_eq(Val::Arr(w1), Val::Arr(w2)));
+                }
+                lemma_write_loc_agree(p, ls, f, fr1, fr2, l, Val::Arr(w1), Val::Arr(w2));
+            }
+        }
+    }
+}
+
+pub proof fn ni_i_truncate(p: Program, ls: Seq<FnLab>, f: nat, k: Intrinsic, args: Seq<Operand>, dst: Place, fr1: Frame, fr2: Frame)
+    requires intr_pre(p, ls, f, k, args, dst, fr1, fr2), k is VecTruncate,
+    ensures eff_rel(p, ls, f, k, args, dst, fr1, fr2),
+{
+    lemma_iarg(p, ls, f, fr1, fr2, args, 0);
+    lemma_iarg(p, ls, f, fr1, fr2, args, 1);
+    let (vs1, vs2) = (op_vals(fr1, args), op_vals(fr2, args));
+    // rule: Call(Intr) | VecTruncate n public
+    assert(!sa(p.fns@[f as int], ls[f as int], args, 1));
+    lemma_eff_truncate(fr1, vs1);
+    lemma_eff_truncate(fr2, vs2);
+    lemma_cut_agree(p, ls, f, fr1, fr2, nth(vs1, 0), nth(vs2, 0), as_int(nth(vs1, 1)));
 }
 
 pub proof fn ni_i_vec_index(p: Program, ls: Seq<FnLab>, f: nat, k: Intrinsic, args: Seq<Operand>, dst: Place, fr1: Frame, fr2: Frame)
@@ -455,6 +508,8 @@ pub proof fn ni_intr_eff(p: Program, ls: Seq<FnLab>, f: nat, k: Intrinsic, args:
         Intrinsic::GhostUnit => ni_i_ghost_unit(p, ls, f, k, args, dst, fr1, fr2),
         Intrinsic::VecNew => ni_i_vec_new(p, ls, f, k, args, dst, fr1, fr2),
         Intrinsic::VecWithCapacity => ni_i_with_capacity(p, ls, f, k, args, dst, fr1, fr2),
+        Intrinsic::VecFromElem => ni_i_from_elem(p, ls, f, k, args, dst, fr1, fr2),
+        Intrinsic::VecTruncate => ni_i_truncate(p, ls, f, k, args, dst, fr1, fr2),
         Intrinsic::VecPush => ni_i_push(p, ls, f, k, args, dst, fr1, fr2),
         Intrinsic::VecExtendFromSlice => ni_i_extend(p, ls, f, k, args, dst, fr1, fr2),
         Intrinsic::VecAsSlice | Intrinsic::ArrayAsSlice => ni_i_as_slice(p, ls, f, k, args, dst, fr1, fr2),
@@ -467,6 +522,18 @@ pub proof fn ni_intr_eff(p: Program, ls: Seq<FnLab>, f: nat, k: Intrinsic, args:
     }
 }
 
+/// The rows' charges read public values and lengths only: equal on agreeing frames.
+proof fn lemma_cost_rows_agree(p: Program, ls: Seq<FnLab>, f: nat, k: Intrinsic, args: Seq<Operand>, dst: Place, fr1: Frame, fr2: Frame)
+    requires intr_pre(p, ls, f, k, args, dst, fr1, fr2), k is VecFromElem || k is VecTruncate,
+    ensures intr_cost(k, fr1, args) == intr_cost(k, fr2, args),
+{
+    lemma_iarg(p, ls, f, fr1, fr2, args, 0);
+    lemma_iarg(p, ls, f, fr1, fr2, args, 1);
+    let (vs1, vs2) = (op_vals(fr1, args), op_vals(fr2, args));
+    if k is VecFromElem { lemma_cost_from_elem(fr1, vs1); lemma_cost_from_elem(fr2, vs2); }
+    else { lemma_cost_truncate(fr1, vs1); lemma_cost_truncate(fr2, vs2); }
+}
+
 pub proof fn ni_intr(p: Program, ls: Seq<FnLab>, f: nat, k: Intrinsic, args: Seq<Operand>, dst: Place, fr1: Frame, fr2: Frame)
     requires
         ok_intr(p.fns@[f as int], ls[f as int], k, args, dst),
@@ -477,6 +544,7 @@ pub proof fn ni_intr(p: Program, ls: Seq<FnLab>, f: nat, k: Intrinsic, args: Seq
     ni_intr_eff(p, ls, f, k, args, dst, fr1, fr2);
     if args.len() > 0 { lemma_iarg(p, ls, f, fr1, fr2, args, 0); }
     if args.len() > 1 { lemma_iarg(p, ls, f, fr1, fr2, args, 1); }
+    if k is VecFromElem || k is VecTruncate { lemma_cost_rows_agree(p, ls, f, k, args, dst, fr1, fr2); }
     assert(intr_cost(k, fr1, args) == intr_cost(k, fr2, args)) by {
         lemma_cost_extend(fr1, op_vals(fr1, args)); lemma_cost_extend(fr2, op_vals(fr2, args));
         lemma_cost_to_vec(fr1, op_vals(fr1, args)); lemma_cost_to_vec(fr2, op_vals(fr2, args));
@@ -484,7 +552,7 @@ pub proof fn ni_intr(p: Program, ls: Seq<FnLab>, f: nat, k: Intrinsic, args: Seq
     lemma_ops_ev_agree(p, ls, f, fr1, fr2, args);
     let (o1, o2) = (intr_eff(k, fr1, op_vals(fr1, args)), intr_eff(k, fr2, op_vals(fr2, args)));
     if o1 is Some {
-        if k is VecPush || k is VecExtendFromSlice || k is VecSet {
+        if k is VecPush || k is VecExtendFromSlice || k is VecSet || k is VecTruncate {
             lemma_plc_intr_write(p, ls, f, fr1, k, args, dst);
             lemma_plc_intr_write(p, ls, f, fr2, k, args, dst);
         } else {

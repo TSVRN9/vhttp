@@ -566,6 +566,7 @@ pub(crate) fn ct_mask(b: u64) -> (r: u64)
 }
 
 // t - m if t >= m, else t, over the nl + 2 limb value t < 2m.
+#[inline(never)]
 #[ct::secret(t, m)] #[ct::public(nl)]
 fn cond_sub(t: &[u64; 66], m: &[u64; 64], nl: usize) -> (r: [u64; 64])
     requires
@@ -615,6 +616,7 @@ fn cond_sub(t: &[u64; 66], m: &[u64; 64], nl: usize) -> (r: [u64; 64])
 }
 
 // Montgomery product: r < m and r * R == a * b (mod m), R = wp(nl).
+#[inline(never)]
 #[ct::secret(a, b, m, mp)] #[ct::public(nl)]
 pub(crate) fn mont_mul_n(a: &[u64; 64], b: &[u64; 64], m: &[u64; 64], mp: u64, nl: usize) -> (r: [u64; 64])
     requires
@@ -686,6 +688,7 @@ pub(crate) proof fn lemma_limbs_zero(s: Seq<u64>, n: nat)
 }
 
 // masked select over nl limbs.
+#[inline(never)]
 #[ct::secret(b, x, y)] #[ct::public(nl)]
 pub(crate) fn select_n(b: u64, x: &[u64; 64], y: &[u64; 64], nl: usize) -> (r: [u64; 64])
     requires b <= 1, nl <= 64,
@@ -907,30 +910,22 @@ pub(crate) fn pad_be(b: &[u8], len: usize) -> (r: Vec<u8>)
         r@.len() == len,
         os2ip(r@) == os2ip(b@),
 {
-    let mut r: Vec<u8> = Vec::with_capacity(len);
+    // Made at its final length: every branch writes len octets (the zero prefix is vec!'s fill).
+    let mut r: Vec<u8> = vec![0u8; len];
+    let ghost r0 = r@;
     // ct: branch on public lengths
     if b.len() >= len {
         let t = vstd::slice::slice_subrange(b, b.len() - len, b.len());
         proof { lemma_os2ip_tail(b@, len as nat); }
-        r.extend_from_slice(t);
-        assert(r@ =~= b@.subrange(b@.len() - len, b@.len() as int));
+        copy_at(&mut r, 0, t);
+        proof { lemma_copy_at_end(r0, r@, t@, 0); }
     } else {
         let z = len - b.len();
-        let mut i: usize = 0;
-        // ct: loop on public lengths
-        while i < z
-            invariant i <= z, r@ == Seq::new(i as nat, |_j: int| 0u8),
-            decreases z - i,
-        {
-            r.push(0u8);
-            i = i + 1;
-            assert(r@ =~= Seq::new(i as nat, |_j: int| 0u8));
-        }
-        let ghost zs = r@;
-        r.extend_from_slice(b);
+        let ghost zs = Seq::new(z as nat, |_j: int| 0u8);
+        copy_at(&mut r, z, b);
         proof {
-            assert(r@ =~= zs + b@);
-            assert(i == z);
+            assert(r0.take(z as int) =~= zs);
+            lemma_copy_at_end(r0, r@, b@, z as int);
             lemma_os2ip_append(zs, b@);
             lemma_os2ip_zeros(z as nat);
             lemma_mul_basics(pow(256, b@.len()));
@@ -1036,16 +1031,8 @@ pub(crate) fn limbs_to_be_n(l: &[u64; 64], nl: usize, k: usize) -> (r: Vec<u8>)
         r@ == i2osp(limbs(l@, nl as nat) as nat, k as nat),
 {
     let total: usize = 8 * nl;
-    let mut out: Vec<u8> = Vec::with_capacity(total);
-    let mut z: usize = 0;
-    // ct: loop on the public nl
-    while z < total
-        invariant z <= total, out@.len() == z, total == 8 * nl,
-        decreases total - z,
-    {
-        out.push(0u8);
-        z = z + 1;
-    }
+    // Made at their final lengths: out is the 8 * nl octets of the limbs, r their low k.
+    let mut out: Vec<u8> = vec![0u8; total];
     let mut j: usize = 0;
     proof {
         assert(out@.subrange(total as int, total as int) =~= Seq::<u8>::empty());
@@ -1082,10 +1069,11 @@ pub(crate) fn limbs_to_be_n(l: &[u64; 64], nl: usize, k: usize) -> (r: Vec<u8>)
         assert(os2ip(out@) == lv);
         lemma_os2ip_tail(out@, k as nat);
     }
-    let mut r: Vec<u8> = Vec::with_capacity(k);
-    r.extend_from_slice(vstd::slice::slice_subrange(out.as_slice(), total - k, total));
+    let mut r: Vec<u8> = vec![0u8; k];
+    let ghost r0 = r@;
+    copy_at(&mut r, 0, vstd::slice::slice_subrange(out.as_slice(), total - k, total));
     proof {
-        assert(r@ =~= out@.subrange(out@.len() - k as nat, out@.len() as int));
+        lemma_copy_at_end(r0, r@, out@.subrange(out@.len() - k as nat, out@.len() as int), 0);
         lemma_i2osp_os2ip(r@);
     }
     r

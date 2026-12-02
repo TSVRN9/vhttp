@@ -222,7 +222,7 @@ fn reader_never_copies_tail() {
             0
         });
         let k = r[0].0;
-        assert_eq!((k[0], k[1], k[2], k[4]), (1, 0, 0, 1000), "allocs, zeroed, reallocs, bytes: {k:?}");
+        assert_eq!((k[0], k[1], k[2], k[4]), (0, 1, 0, 1000), "allocs, zeroed (a CapVec is made by `vec![0; n]`), reallocs, bytes: {k:?}");
         assert_eq!(got, Some(Ok(Some(m.clone()))));
     }
     assert_eq!(h.next_message(1), Ok(None));

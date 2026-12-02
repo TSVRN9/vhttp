@@ -951,6 +951,8 @@ proof fn call_not_std(m: MirCrate, g: GenericArgs)
 {
     assert(b"std::vec::Vec::new"@.len() > 0);
     assert(b"std::vec::Vec::with_capacity"@.len() > 0);
+    assert(b"std::vec::from_elem"@.len() > 0);
+    assert(b"std::vec::Vec::truncate"@.len() > 0);
     assert(b"std::vec::Vec::push"@.len() > 0);
     assert(b"std::vec::Vec::extend_from_slice"@.len() > 0);
     assert(b"std::vec::Vec::as_slice"@.len() > 0);
@@ -1854,6 +1856,11 @@ pub proof fn fact_ghost(m: MirCrate, pol: CallPolicy, a: Seq<Val>, i: u128, x: u
     ensures step_term(m, pol, m.insts@[0].body->Some_0, (m.insts@[0].body->Some_0).blocks@[1].terminator.kind, order_fr(a, i, x, g), fuel)
         == Step::Jump(2, order_fr(a, i, x, Val::Unit), Seq::<Event>::empty(), 1nat),
 {
+    // fact_ghost_lookups states the leaf call's result: its definitions (and body_call's, the arm not taken) stay out
+    // of this query (merge drift: 7.56M on seed 3 at the Task 15/16 merge, 4.49M before).
+    hide(leaf_call);
+    hide(is_leaf);
+    hide(body_call);
     let b = m.insts@[0].body->Some_0;
     let t = b.blocks@[1].terminator.kind;
     let fr = order_fr(a, i, x, g);
@@ -2147,6 +2154,8 @@ proof fn ext_tys(m: MirCrate)
     assert(unit_like(m, 24, 9, true) is None);
     assert(b"std::vec::Vec::new"@.len() == 18);
     assert(b"std::vec::Vec::with_capacity"@.len() == 28);
+    assert(b"std::vec::from_elem"@.len() == 19);
+    assert(b"std::vec::Vec::truncate"@.len() == 23);
     assert(b"std::vec::Vec::push"@.len() == 19);
     assert(ext_key().len() == 32);
     assert(is_u8(garg0(m, m.calls@[0].args)));

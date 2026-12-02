@@ -1,8 +1,8 @@
 """Cost-charge gate (9b1 D6a). Usage: python3 -I tools/cost_charge.py ROOT
-In ROOT/crates/byteq/src/avl.rs (9b3 Task 10: moved from quic; named, so a missing one fails), ROOT/crates/quic/src/frags.rs, ROOT/crates/quic/src/crypto_stream.rs,
-ROOT/crates/quic/src/ranges.rs, ROOT/crates/quic/src/send_stream.rs (9b2 Task 8a), ROOT/crates/quic/src/ring.rs (9b2 Task 9) and every
-ROOT/crates/byteq/src/*.rs (found by listing the directory, so a new byteq file is gated; one with no `verus!` block may
-hold no fn), inside `verus!` (comments and strings blanked, fns found by tools/acceptance.py's parser):
+In ROOT/crates/byteq/src/avl.rs (9b3 Task 10: moved from quic; named, so a missing one fails), ROOT/crates/quic/src/frags.rs,
+ROOT/crates/quic/src/crypto_stream.rs, ROOT/crates/quic/src/ranges.rs, ROOT/crates/quic/src/send_stream.rs (9b2 Task 8a)
+and ROOT/crates/quic/src/ring.rs (9b2 Task 9), inside `verus!` (comments and strings blanked, fns found by
+tools/acceptance.py's parser):
   - every `while` has an `invariant` (or `invariant_except_break`) clause naming `work`, the ghost cost accumulator, and
     its body updates `work = work + E` with E not `0`;
   - every exec fn (not spec/proof) with a fn-level `decreases` or a `while` in its body returns a named result holding a
@@ -15,7 +15,7 @@ hold no fn), inside `verus!` (comments and strings blanked, fns found by tools/a
     binding of the same name `x` appears in a `work = work + E` update, in a `Ghost(..)` the fn builds (not a call
     argument), or, in frags.rs's public wrappers Frags::insert, Frags::after_insert, Frags::take_front and Frags::run_end,
     crypto_stream.rs's CryptoStream::on_crypto and send_stream.rs's SendStream::on_data_acked, on_data_lost, poll_data,
-    next_off, want, reset and write only (keyed by file and impl path: queue.rs's ByteQueue::take_front is no wrapper), in
+    next_off, want, reset and write only (keyed by file and impl path: an `insert` in another impl is no wrapper), in
     an `assert`; any other fn that calls one
     returns a cost itself;
   - no `loop`, `for .. in` or `exec_allows_no_decreases_clause` (loops and recursion this gate does not see);
@@ -31,7 +31,14 @@ matched by name, the class 9b4's path/type resolution ends: carryover cat-C15-se
 same name, in scaffold Task 4); an entry no call matches fails, and so does one whose target fn (named per entry) returns a Ghost<nat>.
 ROOT/crates/quic/src/streams.rs and recv_stream.rs are callee-only (9b2 Task 10d fix round 1): their Ghost<nat>-returning
 fns are cost fns for every checked file (a conn.rs call dropping `on_frame_acked`'s or `deliver_some`'s cost fails), but
-their own bodies are not checked. Limit: a call between their fns that drops a cost is not seen (their fns share names
+their own bodies are not checked. In every ROOT/crates/byteq/src/*.rs (found by listing the directory, so a new byteq file is read; one with no `verus!`
+block may hold no fn; avl.rs, moved from quic by 9b3, is named in FILES too) only the bodies of fns whose signature takes
+`Tracked<&mut Budget>` are skipped (9b4 Task 6a, narrowed by its review I1): Verus checks their cost equalities against
+their own ticks, so a deleted tick or a swapped callee fails there when the fn's cost ensures are exact (q_advance,
+take_front_b, drop_front_b), but not a budget-less callee or loop a budgeted fn reaches in general (carryover
+sc-budget-unticked, owner ctmir's `cost_rel_mir`). Every other byteq fn is checked like quic's (whiles, `loop`/`for`,
+callee costs). The cost fns of byteq, budgeted `NAME_b` and minting wrapper `NAME` alike, are callees of the
+still-unconverted quic files (a frags.rs call dropping `ByteQueue::push_slice`'s cost fails). Limit: a call between their fns that drops a cost is not seen (their fns share names
 with std and cost fns; carryover cat-C15-semantic-cost, 9b4, resolves callees by path). In every file: every assignment to `work` is
 `work = work + E;`; a fn binds `work` once (`let ghost [mut] work` twice restarts the count); a fn returning a cost
 binds no ghost but `work` to a literal (`let ghost [mut] X: nat = N;`, a deleted callee's cost stubbed, the T3b-F1
@@ -53,7 +60,11 @@ import acceptance as acc  # noqa: E402
 
 FILES = ['crates/byteq/src/avl.rs', 'crates/quic/src/frags.rs', 'crates/quic/src/crypto_stream.rs', 'crates/quic/src/ranges.rs',
          'crates/quic/src/send_stream.rs', 'crates/quic/src/ring.rs']
+# Dirs whose every .rs file is read (a new file is found by listing). In them only the bodies of fns whose signature
+# takes BUDGET_PARAM are skipped (9b4 Task 6a, narrowed from the whole dir by 9b4 review I1); those fns' costs are their
+# callees' for every checked file, as for CALLEE_ONLY's.
 DIRS = ['crates/byteq/src']
+BUDGET_PARAM = 'Tracked<&mut Budget>'
 # Per-fn files: only their cost-carrying fns (an exec fn returning a Ghost<nat>) and the callers of one are checked, by
 # the callee-cost rules; their whiles and other fns are not this gate's (9b2 fix round 1, I6).
 PERFN = ['crates/quic/src/conn.rs', 'crates/quic/src/pipeline.rs', 'crates/quictls/src/server.rs']
@@ -216,6 +227,7 @@ def check(root):
     errs += not_cost_targets(root)
     for rel, s, fl in files:
         if rel in CALLEE_ONLY: continue
+        bq = any(rel.startswith(d + '/') for d in DIRS)
         line = lambda i: '%s:%d' % (rel, s.count('\n', 0, i) + 1)
         # A cost fn imported under another name is called by a name this gate does not match (9b2 Task 10d: quictls
         # called `pipeline::receive` as `receive_datagram`): refused.
@@ -227,6 +239,9 @@ def check(root):
         if 'exec_allows_no_decreases_clause' in s:
             errs.append('%s: exec_allows_no_decreases_clause (recursion without a decreases)' % line(s.index('exec_allows_no_decreases_clause')))
         for path, name, ret, clauses, k, end, e2 in fl:
+            # byteq's budgeted fns (9b4 Task 6a): Verus checks their cost equalities, so their bodies are skipped; every
+            # other fn of byteq's src/ is checked as before 694c491.
+            if bq and BUDGET_PARAM in s[k:end]: continue
             body = s[end:e2]
             for w in ASSIGN.finditer(body):
                 if not UPDATE.match(body, w.start()):

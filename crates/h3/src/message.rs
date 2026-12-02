@@ -1793,7 +1793,7 @@ fn authority_ok_x(scheme: &[u8], a: Option<&[u8]>, h: Option<&[u8]>) -> (r: (boo
 fn request_authority_x(a: Option<&[u8]>, h: Option<&[u8]>) -> (r: (Vec<u8>, Ghost<nat>))
     ensures
         r.0@ == request_authority(opt_view(a), opt_view(h)),
-        r.1@ <= olen(opt_view(a)) + olen(opt_view(h)) + 1,
+        r.1@ <= 2 * (olen(opt_view(a)) + olen(opt_view(h))) + 1,
 {
     match a {
         Some(x) => copy_bytes(x),
@@ -1916,7 +1916,7 @@ pub proof fn lemma_section_expansion(b: Seq<u8>, budget: u64)
 fn copy_line(f: &FieldLine) -> (r: (FieldLine, Ghost<nat>))
     ensures
         r.0@ == f@,
-        r.1@ == f.name@.len() + f.value@.len() + 2,
+        r.1@ == 2 * (f.name@.len() + f.value@.len()) + 2,
 {
     let mut n = CapVec::new(f.name.len());
     let Ghost(cn) = n.push_slice(f.name.as_slice());
@@ -1924,7 +1924,8 @@ fn copy_line(f: &FieldLine) -> (r: (FieldLine, Ghost<nat>))
     let Ghost(cv) = v.push_slice(f.value.as_slice());
     assert(n@ =~= f.name@);
     assert(v@ =~= f.value@);
-    (FieldLine { name: n.into_vec(), value: v.into_vec() }, Ghost(cn + cv + 2))
+    // the two allocations and their zero-fills (ruling R8), then the copies
+    (FieldLine { name: n.into_vec(), value: v.into_vec() }, Ghost(cn + cv + 2 + f.name@.len() + f.value@.len()))
 }
 
 proof fn lemma_cookie_not_pseudo()
@@ -2092,10 +2093,12 @@ proof fn lemma_join_step(s: Fields, i: int)
     lemma_find_name_push(skel(p), x, lit_cookie());
 }
 
-/// The cost constant of `build_headers`.
+/// The cost constant of `build_headers` (22 since Task 15: `out`'s slots are written by `CapVec::new` and the blank
+/// ones dropped by `into_vec`'s cut, 2 per line; 24 since R8: each copied byte is zero-filled first, `merged`'s
+/// `tot <= bytes + 2·lines` bytes too).
 #[verifier::inline]
 spec fn c_bh() -> nat {
-    20
+    24
 }
 
 /// The per-line cost constant of `cookie_scan`.
@@ -2167,7 +2170,12 @@ fn build_headers(fields: &[FieldLine]) -> (r: (Vec<FieldLine>, Ghost<nat>))
     let (tot, Ghost(w1)) = cookie_scan(fields);
     let mut out: CapVec<FieldLine> = CapVec::new(fields.len());
     let mut merged: CapVec<u8> = CapVec::new(tot);
-    let ghost mut work: nat = w1 + 2;
+    // The two allocations, `merged`'s `tot` zero-filled bytes (ruling R8), and `out`'s slots twice: each written by
+    // `new`, each blank one dropped by `into_vec`'s cut.
+    let ghost mut work: nat = w1 + 2 + tot as nat + 2 * fields@.len();
+    proof {
+        lemma_ctotal_le(fv);
+    }
     let ck = x_cookie();
     let semi = x_semi();
     let mut first: Option<usize> = None;
@@ -2193,7 +2201,7 @@ fn build_headers(fields: &[FieldLine]) -> (r: (Vec<FieldLine>, Ghost<nat>))
             ) && cjoin(fv.take(i as int)) == Some(merged@),
             first matches Some(k) ==> forall|j: int|
                 0 <= j < out@.len() && j != k ==> (#[trigger] out@[j])@ == skel(fv.take(i as int))[j],
-            work <= w1 + 2 + 12 * i + fields_bytes(fv.take(i as int)),
+            work <= w1 + 2 + tot + 2 * fields@.len() + 12 * i + 2 * fields_bytes(fv.take(i as int)),
         decreases fields.len() - i,
     {
         let f = &fields[i];
@@ -2258,7 +2266,8 @@ fn build_headers(fields: &[FieldLine]) -> (r: (Vec<FieldLine>, Ghost<nat>))
             let ghost old_out = out@;
             out.set(k, FieldLine { name: nm.into_vec(), value: merged.into_vec() });
             proof {
-                work = work + 1 + cn;
+                // `nm`'s allocation, its 6 zero-filled bytes (ruling R8) and the copy
+                work = work + 7 + cn;
                 assert(fields_view(out@) =~= skel(fv).update(k as int, (lit_cookie(), cjoin(fv)->0)));
             }
         },
@@ -2305,7 +2314,7 @@ fn connect_x(av: Option<&[u8]>) -> (r: (Result<RequestHead, u64>, Ghost<nat>))
             Err(c) => c == H3_MESSAGE_ERROR && !(opt_view(av) matches Some(a) && authority_form(a)),
         },
         r.0 matches Err(c) ==> connect_allowed_err(opt_view(av), c),
-        r.1@ <= 3 * olen(opt_view(av)) + 3,
+        r.1@ <= 4 * olen(opt_view(av)) + 3,
 {
     match av {
         Some(auth) => {
@@ -2410,7 +2419,7 @@ fn request_x(fields: &[FieldLine], m: usize, sc: usize, pa: usize, av: Option<&[
             opt_view(hv),
             c,
         ),
-        r.1@ <= 36 * (fields_bytes(fields_view(fields@)) + fields@.len() + 1),
+        r.1@ <= 40 * (fields_bytes(fields_view(fields@)) + fields@.len() + 1),
 {
     let ghost fv = fields_view(fields@);
     proof {
@@ -2441,7 +2450,7 @@ fn request_x(fields: &[FieldLine], m: usize, sc: usize, pa: usize, av: Option<&[
 }
 
 /// The cost constant of `validate_request`: `common_ok_x` (360), five `find_first`s with their literals (95), and
-/// `request_x` (36), each per field byte, line and one; the CONNECT compare and `connect_x` fit in the rest.
+/// `request_x` (40 since R8: its copies zero-fill first), each per field byte, line and one; the CONNECT compare and `connect_x` fit in the rest.
 #[verifier::inline]
 pub open spec fn c_vr() -> nat {
     500

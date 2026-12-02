@@ -138,7 +138,7 @@ impl HsReader {
         HsReader { q: ByteQueue::new() }
     }
 
-    /// The queue's `push_slice`: O(data), the buffered bytes are never copied (D8).
+    /// The queue's `push_slice`: O(data) plus, when it allocates, the new buffer's zero-fill (sc-fill-fixed-cap).
     pub fn push(&mut self, data: &[u8])
         requires
             old(self).wf(),
@@ -147,7 +147,9 @@ impl HsReader {
             final(self).wf(),
             final(self)@ == old(self)@ + data@,
     {
-        // push_slice's cost (<= 7d + 4) is not surfaced here: TLS-side O(d) per call is 9b5's (cat-C15-stream-parse).
+        // push_slice's cost (<= 7d + 4 + max(floor, 3·S), S the length after the push: a new buffer's zero-fill, ruling
+        // R8, state-sized, sc-fill-fixed-cap) is not surfaced here: TLS-side O(d) per call is 9b5's
+        // (cat-C15-stream-parse).
         let _ = self.q.push_slice(data);
     }
 
@@ -197,7 +199,8 @@ impl HsReader {
         if have - 4 < len {
             return Ok(None);
         }
-        // take_front's cost (<= n + 3) is not surfaced here: 9b5's (cat-C15-stream-parse).
+        // take_front's cost (<= 2n + 3: the copy and its buffer's zero-fill, ruling R8) is not surfaced here: 9b5's
+        // (cat-C15-stream-parse).
         let (m, _) = self.q.take_front(4 + len);
         Ok(Some(m.into_vec()))
     }

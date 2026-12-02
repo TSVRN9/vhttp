@@ -365,7 +365,7 @@ pub open spec fn sym_stmts(b: Body, stmts: Seq<Stmt>, facts: Seq<Fact>) -> SymEf
 // ------------------------------------------------------------------ the terminator
 
 pub open spec fn intr_writer(b: Body, k: Intrinsic, args: Seq<Operand>) -> bool {
-    (k is VecPush || k is VecSet || k is VecExtendFromSlice) && args.len() > 0 && mut_op(b, args[0])
+    (k is VecPush || k is VecSet || k is VecExtendFromSlice || k is VecTruncate) && args.len() > 0 && mut_op(b, args[0])
 }
 
 pub open spec fn call_writer(b: Body, args: Seq<Operand>) -> bool {
@@ -1405,6 +1405,14 @@ proof fn lemma_call_sound(p: Program, ls: Seq<FnLab>, f: nat, g: nat, args: Vec<
     }
 }
 
+/// `VecFromElem`, and `VecTruncate` on a value that is no `&mut`, leave the frame as it is.
+proof fn lemma_rows_keep(fr: Frame, k: Intrinsic, vs: Seq<Val>)
+    requires k is VecFromElem || k is VecTruncate, k is VecTruncate ==> !(nth(vs, 0) is Mut),
+    ensures intr_eff(k, fr, vs) matches Some((g, _, _)) ==> g == fr,
+{
+    if k is VecFromElem { lemma_eff_from_elem(fr, vs); } else { lemma_eff_truncate(fr, vs); }
+}
+
 /// A non-writing intrinsic leaves the frame to its dst.
 proof fn lemma_intr_keeps(p: Program, ls: Seq<FnLab>, f: nat, k: Intrinsic, args: Seq<Operand>, dst: Place, fr: Frame)
     requires plc(p, ls, f, fr), ok_intr(p.fns@[f as int], ls[f as int], k, args, dst), !intr_writer(p.fns@[f as int], k, args),
@@ -1416,6 +1424,8 @@ proof fn lemma_intr_keeps(p: Program, ls: Seq<FnLab>, f: nat, k: Intrinsic, args
         Intrinsic::GhostUnit => lemma_eff_ghost_unit(fr, vs),
         Intrinsic::VecNew => lemma_eff_vec_new(fr, vs),
         Intrinsic::VecWithCapacity => lemma_eff_with_capacity(fr, vs),
+        Intrinsic::VecFromElem => lemma_eff_from_elem(fr, vs),
+        Intrinsic::VecTruncate => lemma_eff_truncate(fr, vs),
         Intrinsic::VecPush => lemma_eff_push(fr, vs),
         Intrinsic::VecExtendFromSlice => lemma_eff_extend(fr, vs),
         Intrinsic::VecAsSlice | Intrinsic::ArrayAsSlice => lemma_eff_as_slice(fr, vs),
@@ -1426,9 +1436,10 @@ proof fn lemma_intr_keeps(p: Program, ls: Seq<FnLab>, f: nat, k: Intrinsic, args
         Intrinsic::SliceToVec => lemma_eff_to_vec(fr, vs),
         Intrinsic::Wrapping(op, ty) => lemma_eff_wrapping(op, ty, fr, vs),
     }
-    if args.len() > 0 && (k is VecPush || k is VecSet || k is VecExtendFromSlice) {
+    if args.len() > 0 && (k is VecPush || k is VecSet || k is VecExtendFromSlice || k is VecTruncate) {
         lemma_arg_val(p, ls, f, fr, args, 0);
     }
+    if k is VecFromElem || k is VecTruncate { lemma_rows_keep(fr, k, op_vals(fr, args)); }
 }
 
 /// What an intrinsic with result `r` writes.

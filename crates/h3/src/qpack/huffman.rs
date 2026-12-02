@@ -870,10 +870,11 @@ spec fn c_hfree() -> nat {
     1
 }
 
-/// The cost constant of `huffman_decode_w`: per input byte, its read and 8 bit steps of at most 3 units.
+/// The cost constant of `huffman_decode_w`: per input byte, its read and 8 bit steps of at most 3 units, and `out`'s
+/// zero-fill (`CapVec::new` of `8·len/5` bytes, ruling R8: at most 2 per input byte).
 #[verifier::inline]
 pub open spec fn c_huff() -> nat {
-    25
+    27
 }
 
 /// Decodes a Huffman-coded string literal (RFC 7541 §5.2); `None` on any decoding error. The output is created at its
@@ -893,7 +894,9 @@ pub fn huffman_decode_w(input: &[u8]) -> (r: (Option<Vec<u8>>, Ghost<nat>))
     let mut acc: u32 = 0;
     let mut len: u32 = 0;
     let mut all_ones = true;
-    let ghost mut work: nat = 1;
+    // the allocation and its zero-fill (ruling R8)
+    let ghost fc: nat = out.cap();
+    let ghost mut work: nat = 1 + fc;
     proof {
         lemma2_to64();
         lemma_no_code_prefix_empty();
@@ -911,7 +914,9 @@ pub fn huffman_decode_w(input: &[u8]) -> (r: (Option<Vec<u8>>, Ghost<nat>))
             state_ok(bits, 8 * i, out@, acc, len, all_ones),
             out.wf(),
             out.cap() == bits.len() / 5,
-            work <= c_huff() * i + 1,
+            fc == bits.len() / 5,
+            fc <= 2 * input@.len(),
+            work <= 25 * i + 1 + fc,
         decreases input.len() - i,
     {
         let byte = input[i];
@@ -928,7 +933,9 @@ pub fn huffman_decode_w(input: &[u8]) -> (r: (Option<Vec<u8>>, Ghost<nat>))
                 state_ok(bits, 8 * i + j, out@, acc, len, all_ones),
                 out.wf(),
                 out.cap() == bits.len() / 5,
-                work <= c_huff() * i + 2 + 3 * j,
+                fc == bits.len() / 5,
+                fc <= 2 * input@.len(),
+                work <= 25 * i + 2 + 3 * j + fc,
             decreases 8 - j,
         {
             let ghost w_it: nat = work;
@@ -980,7 +987,8 @@ pub fn huffman_decode_w(input: &[u8]) -> (r: (Option<Vec<u8>>, Ghost<nat>))
         assert(bits.subrange(0, bits.len() as int) =~= bits);
         assert(bits.subrange(bits.len() as int, bits.len() as int) =~= Seq::<bool>::empty());
         assert(bits_of(acc as nat, len as nat) + Seq::empty() =~= bits_of(acc as nat, len as nat));
-        assert(c_huff() * input@.len() + 1 <= c_huff() * (input@.len() + 1)) by (nonlinear_arith);
+        assert(25 * input@.len() + 2 + fc <= c_huff() * (input@.len() + 1)) by (nonlinear_arith)
+            requires fc <= 2 * input@.len();
     }
     if len <= 7 && all_ones {
         proof {

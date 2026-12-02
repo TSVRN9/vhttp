@@ -153,6 +153,7 @@ pub(crate) fn rsa_pss_sign_inner(n: &[u8], d: &[u8], msg: &[u8], salt: &[u8], Gh
 
 /// Total: under `rsa_key_wf` the spec has no error case. Only projects the key's fields; e, p and
 /// q are not read.
+#[inline(never)]
 pub fn rsa_pss_sha256_sign(key: &RsaPrivateKey, msg: &[u8], salt: &[u8]) -> (r: Vec<u8>)
     requires
         rsa_key_wf(key@),
@@ -183,6 +184,34 @@ proof fn lemma_mgf1_len(seed: Seq<u8>, len: nat)
     assert(((len + 31) / 32) * 32 >= len) by (nonlinear_arith);
 }
 
+// mgf1_exec's hash input: seed copied in at 0 and the counter's four big-endian octets set after it is seed || C.
+proof fn lemma_mgf1_input(z: Seq<u8>, i1: Seq<u8>, i2: Seq<u8>, seed: Seq<u8>, w: u32)
+    requires
+        z.len() == 36,
+        seed.len() == 32,
+        i1 == z.take(0) + seed + z.skip(32),
+        i2 == i1.update(32, (w >> 24) as u8).update(33, (w >> 16) as u8).update(34, (w >> 8) as u8).update(35, w as u8),
+    ensures
+        i2 == seed + i2osp(w as nat, 4),
+{
+    lemma_i2osp_be4(w);
+    assert(i2 =~= seed + i2osp(w as nat, 4));
+}
+
+// mgf1_exec's result: the first len octets of the filled blocks, copied into a buffer of len octets.
+proof fn lemma_mgf1_take(z: Seq<u8>, r: Seq<u8>, out: Seq<u8>, blocks: Seq<u8>, len: int)
+    requires
+        0 <= len <= out.len(),
+        z.len() == len,
+        out.take(out.len() as int) == blocks,
+        r == z.take(0) + out.subrange(0, len) + z.skip(len),
+    ensures
+        r == blocks.subrange(0, len),
+{
+    assert(out.take(out.len() as int) =~= out);
+    assert(r =~= blocks.subrange(0, len));
+}
+
 /// RFC 8017 Appendix B.2.1; verified against mgf1_sha256. 512 is the largest emLen we sign with.
 #[ct::secret(seed)] #[ct::public(len)]
 fn mgf1_exec(seed: &[u8; 32], len: usize) -> (r: Vec<u8>)
@@ -193,30 +222,38 @@ fn mgf1_exec(seed: &[u8; 32], len: usize) -> (r: Vec<u8>)
 {
     hide(spec_sha256);
     let blocks: usize = (len + 31) / 32;
-    let mut out: Vec<u8> = Vec::with_capacity(blocks * 32);
+    // Made at their final lengths: out is the blocks' 32 octets each, input seed || C, r the first len octets.
+    let mut out: Vec<u8> = vec![0u8; blocks * 32];
     let mut c: usize = 0;
     // ct: the loop count comes from the public len
     while c < blocks
         invariant
             blocks <= 16,
             c <= blocks,
-            out@.len() == c * 32,
-            out@ == mgf1_blocks(seed@, c as nat),
+            out@.len() == blocks * 32,
+            out@.take(c * 32) == mgf1_blocks(seed@, c as nat),
         decreases blocks - c,
     {
         let w = c as u32;
-        let mut input: Vec<u8> = Vec::with_capacity(36);
-        input.extend_from_slice(seed.as_slice());
-        input.push((w >> 24) as u8);
-        input.push((w >> 16) as u8);
-        input.push((w >> 8) as u8);
-        input.push(w as u8);
+        let mut input: Vec<u8> = vec![0u8; 36];
+        let ghost z = input@;
+        copy_at(&mut input, 0, seed.as_slice());
+        let ghost i1 = input@;
+        input.set(32, (w >> 24) as u8);
+        input.set(33, (w >> 16) as u8);
+        input.set(34, (w >> 8) as u8);
+        input.set(35, w as u8);
         proof {
-            lemma_i2osp_be4(w);
-            assert(input@ =~= seed@ + i2osp(c as nat, 4));
+            lemma_mgf1_input(z, i1, input@, seed@, w);
         }
         let h = sha256(input.as_slice());
-        out.extend_from_slice(h.as_slice());
+        let ghost o = out@;
+        copy_at(&mut out, c * 32, h.as_slice());
+        proof {
+            lemma_mgf1_blocks_len(seed@, c as nat);
+            assert(h@.subrange(0, 32) =~= h@);
+            lemma_copy_at_prefix(o, out@, mgf1_blocks(seed@, c as nat), h@, c * 32, 32);
+        }
         c = c + 1;
         proof {
             assert(mgf1_blocks(seed@, c as nat) == mgf1_blocks(seed@, (c - 1) as nat) + spec_sha256(
@@ -228,15 +265,64 @@ fn mgf1_exec(seed: &[u8; 32], len: usize) -> (r: Vec<u8>)
         requires
             blocks == (len + 31) / 32,
     ;
-    let mut r: Vec<u8> = Vec::with_capacity(len);
-    r.extend_from_slice(vstd::slice::slice_subrange(out.as_slice(), 0, len));
-    assert(r@ =~= mgf1_sha256(seed@, len as nat));
+    let mut r: Vec<u8> = vec![0u8; len];
+    let ghost z = r@;
+    copy_at(&mut r, 0, vstd::slice::slice_subrange(out.as_slice(), 0, len));
+    proof {
+        lemma_mgf1_take(z, r@, out@, mgf1_blocks(seed@, blocks as nat), len as int);
+    }
     r
+}
+
+// emsa_pss_encode_exec's M' = (0x)00 00 00 00 00 00 00 00 || mHash || salt: mHash and salt copied over 72 zeros.
+proof fn lemma_pss_mp(z: Seq<u8>, m1: Seq<u8>, m2: Seq<u8>, mh: Seq<u8>, salt: Seq<u8>)
+    requires
+        z == Seq::new(72, |_j: int| 0x00u8),
+        mh.len() == 32,
+        salt.len() == 32,
+        m1 == z.take(8) + mh + z.skip(40),
+        m2 == m1.take(40) + salt + m1.skip(72),
+    ensures
+        m2 == Seq::new(8, |_j: int| 0x00u8) + mh + salt,
+{
+    assert(m2 =~= Seq::new(8, |_j: int| 0x00u8) + mh + salt);
+}
+
+// emsa_pss_encode_exec's DB = PS || 0x01 || salt: 0x01 and salt written over em_len - 33 zeros after ps zeros.
+proof fn lemma_pss_db(z: Seq<u8>, d1: Seq<u8>, d2: Seq<u8>, salt: Seq<u8>, ps: int)
+    requires
+        0 <= ps,
+        salt.len() == 32,
+        z == Seq::new((ps + 33) as nat, |_j: int| 0x00u8),
+        d1 == z.update(ps, 0x01u8),
+        d2 == d1.take(ps + 1) + salt + d1.skip(ps + 33),
+    ensures
+        d2 == Seq::new(ps as nat, |_j: int| 0x00u8) + seq![0x01u8] + salt,
+{
+    assert(d2 =~= Seq::new(ps as nat, |_j: int| 0x00u8) + seq![0x01u8] + salt);
+}
+
+// emsa_pss_encode_exec's EM = maskedDB (top bits cleared) || H || 0xbc, written in place over em_len octets.
+proof fn lemma_pss_out(o0: Seq<u8>, o1: Seq<u8>, o2: Seq<u8>, o3: Seq<u8>, masked: Seq<u8>, hh: Seq<u8>, top: u8)
+    requires
+        hh.len() == 32,
+        o0.len() == masked.len() + 33,
+        masked.len() > 0,
+        o0.take(masked.len() as int) == masked,
+        o1 == o0.update(0, top),
+        o2 == o1.take(masked.len() as int) + hh + o1.skip(masked.len() + 32 as int),
+        o3 == o2.update(masked.len() + 32 as int, 0xbcu8),
+    ensures
+        o3 == masked.update(0, top) + hh + seq![0xbcu8],
+{
+    assert(o1.take(masked.len() as int) =~= masked.update(0, top));
+    assert(o3 =~= masked.update(0, top) + hh + seq![0xbcu8]);
 }
 
 /// RFC 8017 §9.1.1 steps 2 and 5-12, in the order of the spec's let chain; verified against
 /// emsa_pss_encode. 2047..=4095 are the emBits of the 2048-4096-bit moduli of `rsa_key_wf`.
 /// The length of msg is public: it sets the block count of sha256's loop. Only its content is secret.
+#[verifier::spinoff_prover]
 #[ct::secret(salt, msg)] #[ct::public(em_bits)]
 fn emsa_pss_encode_exec(msg: &[u8], em_bits: usize, salt: &[u8]) -> (r: Vec<u8>)
     requires
@@ -250,47 +336,33 @@ fn emsa_pss_encode_exec(msg: &[u8], em_bits: usize, salt: &[u8]) -> (r: Vec<u8>)
     hide(spec_sha256);
     let em_len: usize = (em_bits + 7) / 8;
     let m_hash = sha256(msg);
-    let mut mp: Vec<u8> = Vec::with_capacity(72);
-    let mut i: usize = 0;
-    // ct: a constant count
-    while i < 8
-        invariant
-            i <= 8,
-            mp@ == Seq::new(i as nat, |_j: int| 0x00u8),
-        decreases 8 - i,
-    {
-        mp.push(0u8);
-        i = i + 1;
-        assert(mp@ =~= Seq::new(i as nat, |_j: int| 0x00u8));
+    // Made at their final lengths: mp is 8 + 32 + 32 octets, db em_len - 33 (PS, 0x01, salt), out em_len.
+    // The zeros of mp's 8-octet prefix and of PS are vec!'s fill.
+    let mut mp: Vec<u8> = vec![0u8; 72];
+    let ghost z = mp@;
+    copy_at(&mut mp, 8, m_hash.as_slice());
+    let ghost m1 = mp@;
+    copy_at(&mut mp, 40, salt);
+    proof {
+        assert(z =~= Seq::new(72, |_j: int| 0x00u8));
+        lemma_pss_mp(z, m1, mp@, m_hash@, salt@);
     }
-    mp.extend_from_slice(m_hash.as_slice());
-    mp.extend_from_slice(salt);
-    assert(mp@ =~= Seq::new(8, |_j: int| 0x00u8) + spec_sha256(msg@) + salt@);
     let hh = sha256(mp.as_slice());
-    let ghost spec_hh = spec_sha256(Seq::new(8, |_j: int| 0x00u8) + spec_sha256(msg@) + salt@);
     let ps_len: usize = em_len - 66;
-    let mut db: Vec<u8> = Vec::with_capacity(em_len - 33);
-    let mut p: usize = 0;
-    // ct: the loop count comes from the public em_bits
-    while p < ps_len
-        invariant
-            p <= ps_len,
-            db@ == Seq::new(p as nat, |_j: int| 0x00u8),
-        decreases ps_len - p,
-    {
-        db.push(0u8);
-        p = p + 1;
-        assert(db@ =~= Seq::new(p as nat, |_j: int| 0x00u8));
+    let mut db: Vec<u8> = vec![0u8; em_len - 33];
+    let ghost z = db@;
+    db.set(ps_len, 1u8);
+    let ghost d1 = db@;
+    copy_at(&mut db, ps_len + 1, salt);
+    proof {
+        assert(z =~= Seq::new((ps_len + 33) as nat, |_j: int| 0x00u8));
+        lemma_pss_db(z, d1, db@, salt@, ps_len as int);
     }
-    db.push(1u8);
-    db.extend_from_slice(salt);
-    let ghost spec_db = Seq::new((em_len - 66) as nat, |_j: int| 0x00u8) + seq![0x01u8] + salt@;
-    assert(db@ =~= spec_db);
     let mask = mgf1_exec(&hh, em_len - 33);
     proof {
         lemma_mgf1_len(hh@, (em_len - 33) as nat);
     }
-    let mut out: Vec<u8> = Vec::with_capacity(em_len);
+    let mut out: Vec<u8> = vec![0u8; em_len];
     let dbs = db.as_slice();
     let ms = mask.as_slice();
     let mut j: usize = 0;
@@ -304,21 +376,26 @@ fn emsa_pss_encode_exec(msg: &[u8], em_bits: usize, salt: &[u8]) -> (r: Vec<u8>)
             ms@ == mask@,
             db@.len() == em_len - 33,
             mask@.len() == em_len - 33,
-            out@.len() == j,
+            out@.len() == em_len,
             forall|q: int| 0 <= q < j ==> #[trigger] out@[q] == db@[q] ^ mask@[q],
         decreases em_len - 33 - j,
     {
-        out.push(dbs[j] ^ ms[j]);
+        out.set(j, dbs[j] ^ ms[j]);
         j = j + 1;
     }
     let ghost masked = xor_bytes(db@, mask@);
-    assert(out@ =~= masked);
+    assert(out@.take(em_len - 33) =~= masked);
     // ct: the shift amount comes from the public em_bits
     let top: u8 = out.as_slice()[0] & (0xffu8 >> ((8 * em_len - em_bits) as u8));
+    let ghost o0 = out@;
     out.set(0, top);
-    out.extend_from_slice(hh.as_slice());
-    out.push(0xbcu8);
-    assert(out@ =~= masked.update(0, top) + spec_hh + seq![0xbcu8]);
+    let ghost o1 = out@;
+    copy_at(&mut out, em_len - 33, hh.as_slice());
+    let ghost o2 = out@;
+    out.set(em_len - 1, 0xbcu8);
+    proof {
+        lemma_pss_out(o0, o1, o2, out@, masked, hh@, top);
+    }
     out
 }
 
@@ -459,6 +536,7 @@ fn modulus_bits(n: &[u8]) -> (r: usize)
 }
 
 // One always-multiply step.
+#[inline(never)]
 #[ct::secret(r, x, bit, m, mp)] #[ct::public(nl)]
 fn pow_step_ct(r: &[u64; 64], x: &[u64; 64], bit: u64, m: &[u64; 64], mp: u64, nl: usize, Ghost(ri): Ghost<int>, Ghost(xd): Ghost<int>, Ghost(ev): Ghost<nat>) -> (o: [u64; 64])
     requires

@@ -5,12 +5,23 @@ use h3::message::Response;
 use h3::qpack::field_section::{decode_field_section, encode_field_section, FieldLine};
 use byteq::capvec::CapVec;
 
+/// The filled prefix, in order (a slot-type `CapVec` has no `into_vec`).
+fn drain<T: byteq::capvec::Elem>(mut v: CapVec<T>) -> Vec<T> {
+    let mut r = Vec::with_capacity(v.len());
+    while let Some(x) = v.pop() {
+        r.push(x);
+    }
+    r.reverse();
+    r
+}
+
+
 /// An input call into its own `CapVec::new(MAX_OUTS)`, as h3_server's `feed`, then appended to `out`.
 fn call(out: &mut Vec<Output>, f: impl FnOnce(&mut CapVec<Output>)) {
     let mut o = CapVec::new(MAX_OUTS);
     f(&mut o);
     assert!(o.len() <= MAX_OUTS);
-    out.extend(o.into_vec());
+    out.extend(drain(o));
 }
 
 fn data(c: &mut H3Conn, id: u64, b: &[u8], fin: bool, out: &mut Vec<Output>) {

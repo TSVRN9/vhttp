@@ -159,6 +159,8 @@ mod tests {
     fn ct_key_strips_generic_args_only() {
         assert_eq!(k("std::vec::Vec::<u8>::push"), "std::vec::Vec::push");
         assert_eq!(k("std::vec::Vec::<u8, std::alloc::Global>::with_capacity"), "std::vec::Vec::with_capacity");
+        assert_eq!(k("std::vec::from_elem::<u8>"), "std::vec::from_elem");
+        assert_eq!(k("std::vec::Vec::<u8>::truncate"), "std::vec::Vec::truncate");
         assert_eq!(k("vstd::prelude::Ghost::<vstd::seq::Seq<u8>>::assume_new_fallback"), "vstd::prelude::Ghost::assume_new_fallback");
         assert_eq!(k("vstd::slice::slice_subrange::<u8>"), "vstd::slice::slice_subrange");
         assert_eq!(k("core::num::<impl u32>::wrapping_add"), "core::num::<impl u32>::wrapping_add");

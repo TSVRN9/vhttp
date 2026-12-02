@@ -525,9 +525,9 @@ proof fn lemma_settings_dup(v: Seq<(u64, u64)>, srt: Seq<u64>)
 proof fn lemma_sort_cost(n: nat, passes: nat, work: nat)
     requires
         passes <= clog2(n),
-        work <= 2 * n + 3 + passes * (2 * n),
+        work <= 4 * n + 3 + passes * (2 * n),
     ensures
-        work <= c_sort() * (n * (clog2(n) + 1) + 1),
+        work <= c_sort() * (n * (clog2(n) + 1) + 1) + 2 * n,
 {
     let c = clog2(n);
     vstd::arithmetic::mul::lemma_mul_inequality(passes as int, c as int, (2 * n) as int);
@@ -817,18 +817,19 @@ fn merge_pass(src: &[u64], w: usize, dst: &mut CapVec<u64>) -> (r: Ghost<nat>)
 }
 
 /// Copies the identifiers of `v` and sorts them by bottom-up merging: widths 1, 2, 4, .. below p, ping-ponging
-/// between two buffers (the copy and one more, filled once), so the sort allocates two buffers in all.
+/// between two buffers (the copy and one more, filled once), so the sort allocates two buffers in all; each is
+/// zero-filled by `CapVec::new` first (ruling R8: the `2n`).
 fn sort_ids_w(v: &[(u64, u64)]) -> (r: (CapVec<u64>, Ghost<nat>))
     ensures
         r.0.wf(),
         sorted_u64(r.0@),
         r.0@.to_multiset() == v@.map_values(|x: (u64, u64)| x.0).to_multiset(),
-        r.1@ <= c_sort() * (v@.len() * (clog2(v@.len() as nat) + 1) + 1),
+        r.1@ <= c_sort() * (v@.len() * (clog2(v@.len() as nat) + 1) + 1) + 2 * v@.len(),
 {
     let n = v.len();
     let ghost ids = v@.map_values(|x: (u64, u64)| x.0);
     let mut a: CapVec<u64> = CapVec::new(n);
-    let ghost mut work: nat = 1;
+    let ghost mut work: nat = 1 + n as nat;
     let mut i: usize = 0;
     while i < n
         invariant
@@ -838,7 +839,7 @@ fn sort_ids_w(v: &[(u64, u64)]) -> (r: (CapVec<u64>, Ghost<nat>))
             a.wf(),
             a.cap() == n,
             a@ == ids.take(i as int),
-            work == 1 + i,
+            work == 1 + n + i,
         decreases n - i,
     {
         a.push(v[i].0);
@@ -854,7 +855,7 @@ fn sort_ids_w(v: &[(u64, u64)]) -> (r: (CapVec<u64>, Ghost<nat>))
     let mut b: CapVec<u64> = CapVec::new(n);
     let mut f: usize = 0;
     proof {
-        work = work + 1;
+        work = work + 1 + n as nat;
     }
     while f < n
         invariant
@@ -863,7 +864,7 @@ fn sort_ids_w(v: &[(u64, u64)]) -> (r: (CapVec<u64>, Ghost<nat>))
             b.wf(),
             b.cap() == n,
             b@.len() == f,
-            work == 2 + n + f,
+            work == 2 + 3 * n + f,
         decreases n - f,
     {
         b.push(0);
@@ -892,7 +893,7 @@ fn sort_ids_w(v: &[(u64, u64)]) -> (r: (CapVec<u64>, Ghost<nat>))
             b@.len() == n,
             a@.to_multiset() == ids.to_multiset(),
             sorted_runs(a@, w as int),
-            work <= 2 * n + 2 + passes * (2 * n),
+            work <= 4 * n + 2 + passes * (2 * n),
         decreases n - w,
     {
         proof {
@@ -903,9 +904,9 @@ fn sort_ids_w(v: &[(u64, u64)]) -> (r: (CapVec<u64>, Ghost<nat>))
         a = b;
         b = t;
         proof {
-            assert(work + c <= 2 * n + 2 + (passes + 1) * (2 * n)) by (nonlinear_arith)
+            assert(work + c <= 4 * n + 2 + (passes + 1) * (2 * n)) by (nonlinear_arith)
                 requires
-                    work <= 2 * n + 2 + passes * (2 * n),
+                    work <= 4 * n + 2 + passes * (2 * n),
                     c <= 2 * n,
             {}
             work = work + c;
@@ -1215,7 +1216,8 @@ pub fn put_frame(ty: u64, body: &Vec<u8>, out: &mut Vec<u8>)
 // =============================================================================
 
 /// `parse_frame_payload`'s cost constant for every type but SETTINGS, over the payload length: a varint parse
-/// (`parse_varint_w`, at most `c_exact()`), then a copy into an exact `CapVec` and its allocation (PUSH_PROMISE).
+/// (`parse_varint_w`, at most `c_exact()`), then a copy into an exact `CapVec`, its allocation and zero-fill (HEADERS,
+/// PUSH_PROMISE).
 pub open spec fn c_pfp() -> nat {
     10
 }
@@ -1254,7 +1256,8 @@ pub fn parse_frame_payload(ty: u64, payload: &[u8]) -> (r: (Result<Frame, u64>, 
     } else if ty == FRAME_HEADERS {
         let mut v: CapVec<u8> = CapVec::new(payload.len());
         let Ghost(wp) = v.push_slice(payload);
-        (Ok(Frame::Headers(v.into_vec())), Ghost(wp + 1))
+        // the allocation, its zero-fill (ruling R8) and the copy
+        (Ok(Frame::Headers(v.into_vec())), Ghost(wp + 1 + payload@.len()))
     } else if ty == FRAME_CANCEL_PUSH {
         let (pv, Ghost(cv)) = parse_exact_varint(payload);
         match pv {
@@ -1273,7 +1276,8 @@ pub fn parse_frame_payload(ty: u64, payload: &[u8]) -> (r: (Result<Frame, u64>, 
                 proof {
                     assert(fs@ =~= payload@.skip(n as int));
                 }
-                (Ok(Frame::PushPromise { push_id: id, field_section: fs.into_vec() }), Ghost(cv + wp + 1))
+                // the allocation, its zero-fill (ruling R8) and the copy
+                (Ok(Frame::PushPromise { push_id: id, field_section: fs.into_vec() }), Ghost(cv + wp + 1 + rest@.len()))
             },
             None => (Err(H3_FRAME_ERROR), Ghost(cv)),
         }
@@ -1296,11 +1300,12 @@ pub fn parse_frame_payload(ty: u64, payload: &[u8]) -> (r: (Result<Frame, u64>, 
     }
 }
 
-/// `parse_settings`' bound from its accounting: `t` is its charges besides the sort's (at most 10d + 22), `p` its pairs.
+/// `parse_settings`' bound from its accounting: `t` is its charges besides the sort's (at most 11d + 22, the buffer's `d / 2`
+/// writes included), `p` its pairs, and the sort's two zero-filled buffers (`2p <= d`, ruling R8).
 proof fn lemma_pset_cost(d: nat, p: nat, t: nat)
     requires
         2 * p <= d,
-        t <= c_sort() * (p * (clog2(p) + 1) + 1) + 10 * d + 22,
+        t <= c_sort() * (p * (clog2(p) + 1) + 1) + 12 * d + 22,
     ensures
         t <= c_pset() * (d * (clog2(d) + 1) + 1),
 {
@@ -1335,13 +1340,16 @@ fn parse_settings(payload: &[u8]) -> (r: (Result<Frame, u64>, Ghost<nat>))
 {
     let ghost d = payload@.len() as nat;
     // a pair takes at least two bytes
-    let mut pairs: CapVec<(u64, u64)> = CapVec::new(payload.len() / 2);
-    let ghost mut work: nat = 1;
+    // An exact buffer filled in place and cut to its prefix (a `(u64, u64)` cannot be its own CapVec slot: Verus's
+    // trait checker rejects a tuple as `Elem::S`). Its allocation and its `d / 2` writes.
+    let mut pairs: Vec<(u64, u64)> = vec![(0u64, 0u64); payload.len() / 2];
+    let mut np: usize = 0;
+    let ghost mut work: nat = 1 + d / 2;
     let mut off: usize = 0;
     proof {
         assert(payload@.skip(0) =~= payload@);
         if let Some(r) = rfc_settings_pairs(payload@) {
-            assert(pairs@.add(r) =~= r);
+            assert(pairs@.take(np as int).add(r) =~= r);
         }
     }
     while off < payload.len()
@@ -1349,13 +1357,13 @@ fn parse_settings(payload: &[u8]) -> (r: (Result<Frame, u64>, Ghost<nat>))
             d == payload@.len(),
             off <= payload@.len(),
             rfc_settings_pairs(payload@) == (match rfc_settings_pairs(payload@.skip(off as int)) {
-                Some(rest) => Some(pairs@.add(rest)),
+                Some(rest) => Some(pairs@.take(np as int).add(rest)),
                 None => None,
             }),
-            pairs.wf(),
-            pairs.cap() == payload@.len() / 2,
-            2 * pairs@.len() <= off,
-            work <= 1 + 9 * off,
+            np <= pairs@.len(),
+            pairs@.len() == payload@.len() / 2,
+            2 * np <= off,
+            work <= 1 + d / 2 + 9 * off,
         decreases payload@.len() - off,
     {
         let ghost w_it: nat = work;
@@ -1372,7 +1380,7 @@ fn parse_settings(payload: &[u8]) -> (r: (Result<Frame, u64>, Ghost<nat>))
                 let ghost ret: nat = work + c_pfree();
                 proof {
                     lemma_paid(work, c_pfree(), ret);
-                    lemma_pset_cost(d, pairs@.len(), ret);
+                    lemma_pset_cost(d, np as nat, ret);
                 }
                 proof {
                     // the iteration's charges are in what the exit returns (rca-early-return-cost)
@@ -1395,7 +1403,7 @@ fn parse_settings(payload: &[u8]) -> (r: (Result<Frame, u64>, Ghost<nat>))
                 let ghost ret: nat = work + c_pfree();
                 proof {
                     lemma_paid(work, c_pfree(), ret);
-                    lemma_pset_cost(d, pairs@.len(), ret);
+                    lemma_pset_cost(d, np as nat, ret);
                 }
                 proof {
                     // the iteration's charges are in what the exit returns (rca-early-return-cost)
@@ -1410,17 +1418,19 @@ fn parse_settings(payload: &[u8]) -> (r: (Result<Frame, u64>, Ghost<nat>))
             assert(t.skip((n1 + n2) as int) =~= payload@.skip((off + n1 + n2) as int));
             lemma_decode_len_bounds(t);
             lemma_decode_len_bounds(t.skip(n1 as int));
-            assert(pairs@.push((id, v)).add(Seq::empty()) =~= pairs@.add(seq![(id, v)]));
+            assert(pairs@.take(np as int).push((id, v)).add(Seq::empty()) =~= pairs@.take(np as int).add(seq![(id, v)]));
         }
-        let ghost old_pairs = pairs@;
-        pairs.push((id, v));
+        let ghost old_pairs = pairs@.take(np as int);
+        pairs.set(np, (id, v));
+        np = np + 1;
+        assert(pairs@.take(np as int) =~= old_pairs.push((id, v)));
         off = off + n1 + n2;
         proof {
             work = work + 1;
             // unfold one step: rest(t_old) = [(id,v)] + rest(skip)
             match rfc_settings_pairs(payload@.skip(off as int)) {
                 Some(rest) => {
-                    assert(old_pairs.add(seq![(id, v)].add(rest)) =~= pairs@.add(rest));
+                    assert(old_pairs.add(seq![(id, v)].add(rest)) =~= pairs@.take(np as int).add(rest));
                 },
                 None => {},
             }
@@ -1428,9 +1438,11 @@ fn parse_settings(payload: &[u8]) -> (r: (Result<Frame, u64>, Ghost<nat>))
     }
     proof {
         assert(payload@.skip(off as int) =~= Seq::<u8>::empty());
-        assert(pairs@.add(Seq::empty()) =~= pairs@);
+        assert(pairs@.take(np as int).add(Seq::empty()) =~= pairs@.take(np as int));
     }
-    let pairs = pairs.into_vec();
+    let ghost pre = pairs@.take(np as int);
+    pairs.truncate(np);
+    assert(pairs@ =~= pre);
     let (sorted, Ghost(cs)) = sort_ids_w(pairs.as_slice());
     let (ok, Ghost(co)) = settings_ok(&pairs, sorted.as_slice());
     // the free of `sorted`, and of `pairs` on the error

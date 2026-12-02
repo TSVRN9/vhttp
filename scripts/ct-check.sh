@@ -148,6 +148,20 @@ hang $t "$front_bin" "e9=$fx/e9/e9-bad-external.txt" "$CT_OUT/e9fix/mir-e9fix.js
     $(printf '%s\n' $e9dumps | grep -v '/mir-e9up.json$') 2> "$CT_OUT/e9fix/e9-bad.err" || e9rc=$?
 [ "$e9rc" -eq 1 ] && [ ! -f "$CT_OUT/e9fix/e9-bad.txt" ] && grep_hits "under a member-dir: e9up" "$CT_OUT/e9fix/e9-bad.err" > /dev/null \
     || fail "e9: an external under a member-dir was not refused (exit $e9rc)"
+# The budget marker's crate (carryover fd6-marker-crate): a crate named byteq whose root source is not crates/byteq (here
+# an external at another path, added to e9fix's crate table) is a hard error: exit 1, no report.
+python3 -I -c 'import json, sys
+d = json.load(open(sys.argv[1]))
+d["e9"]["crates"].append({"name": "byteq", "src": "/elsewhere/byteq/src/lib.rs"})
+json.dump(d, open(sys.argv[2], "w"), separators=(",", ":"), ensure_ascii=False)' "$CT_OUT/e9fix/mir-e9fix.json" "$CT_OUT/e9fix/mir-e9fix-byteq.json" || fail "e9: writing the byteq witness dump failed"
+{ cat "$fx/e9/e9-crates.txt"; echo "external byteq"; } > "$CT_OUT/e9fix/e9-crates-byteq.txt"
+rm -f "$CT_OUT/e9fix/e9-byteq.txt"
+e9rc=0
+# shellcheck disable=SC2086 # as above
+hang $t "$front_bin" "e9=$CT_OUT/e9fix/e9-crates-byteq.txt" "$CT_OUT/e9fix/mir-e9fix-byteq.json" "$CT_OUT/e9fix/e9-byteq.txt" \
+    $e9dumps 2> "$CT_OUT/e9fix/e9-byteq.err" || e9rc=$?
+[ "$e9rc" -eq 1 ] && [ ! -f "$CT_OUT/e9fix/e9-byteq.txt" ] && grep_hits "a crate named byteq is not crates/byteq/src/lib\.rs \(the budget marker's crate\), .*: byteq\$" "$CT_OUT/e9fix/e9-byteq.err" > /dev/null \
+    || fail "e9: a crate named byteq outside crates/byteq was not refused (exit $e9rc)"
 n=$(wc -l < "$fx/e9/expected.txt" | tr -d ' ')
 echo "ct-check: e9 fixtures $n/$n"
 # The Erase-mode witnesses (e9erase: escapes, derives after an escape, attributes a stub may carry).
@@ -300,7 +314,7 @@ diff -u "$fx/expected-cost.txt" "$got" || fail "cost fixtures: verdicts differ f
 n=$(wc -l < "$fx/expected-cost.txt" | tr -d ' ')
 echo "ct-check: cost fixtures $n/$n"
 
-# The relative-cost fixtures (Task 16, FD-6): their own workspace (vstd and a byteq budget stub, whose tick and mint
+# The relative-cost fixtures (Task 16, FD-6): their own workspace (vstd and crates/byteq with `root`, whose tick and mint
 # bodies are encoded and translated), so ct_fixtures' dump does not move. The whole report, sorted, against
 # expected-cost-rel.txt, exactly: k1/k0 and every refusal's payload (review M7). Then the same dump in CT mode under
 # manifest-ct.txt (the SecretTick witness) against expected-rel-ct.txt.

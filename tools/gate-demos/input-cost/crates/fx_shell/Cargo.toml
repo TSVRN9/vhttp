@@ -1,0 +1,8 @@
+[package]
+name = "fx_shell"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+fx_lib = { path = "../fx_lib" }
+fx_vendor = { path = "../../vendor/fx_vendor" }

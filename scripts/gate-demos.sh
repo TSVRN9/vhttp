@@ -466,13 +466,16 @@ printf 'assume_specification[ f ](x: u8);\n' >> "$tmp/escape/crates/demo/src/lib
 expect_fail "escape-gate: assume_specification" "unaccounted escape" esc
 
 # cost-charge gate (scripts/cost-charge.sh, 9b1 D6a), on copies of the real avl.rs, frags.rs, ranges.rs, send_stream.rs
-# (9b2 Task 8a: copied, so the gate's file list fails closed on neither), ring.rs (9b2 Task 9) and every byteq src/*.rs:
+# (9b2 Task 8a: copied, so the gate's file list fails closed on neither), ring.rs (9b2 Task 9) and every byteq src/*.rs
+# (byteq's fns taking the Budget are skipped since 9b4 Task 6a, their cost equalities are Verus's but a budget-less callee
+# or loop they reach is not, carryover sc-budget-unticked; every other byteq fn is checked, 9b4 review I1):
 # fill's while without its `work` invariant line (named by its line), a recursive exec fn returning no
 # Ghost<nat>, fill's ensures not reading its cost, fill's charge deleted or made `+ 0`, take_run's in-loop charge deleted, open_up dropping gather's
-# cost, merge binding rebuild's cost as a plain name, a call on a receiver other than self dropping push_slice's cost
-# (9b2 ruling 1), queue.rs's take_front naming push_slice's cost only in an assert (frags.rs's wrapper exemption is
-# keyed by file), a fn named insert in another impl of frags.rs asserting insert_w's cost (keyed by impl path), a new
-# byteq file with an uncharged while (byteq's src/ is listed, not named), a byteq file with a fn and no verus! block, a
+# cost, merge binding rebuild's cost as a plain name, a quic fn dropping the cost of byteq's ByteQueue::push_slice on a
+# receiver other than self (9b2 ruling 1; byteq's cost fns stay callees of the unconverted quic files, 9b4 Task 6a), a
+# fn named insert in another impl of frags.rs asserting insert_w's cost (keyed by impl path), a byteq file with a fn and
+# no verus! block (byteq's src/ is listed, not named), a new byteq file with an uncharged while, and a byteq fn taking
+# the Budget with the same while (skipped), a
 # `loop` and a `for`, a missing file; 9b2 fix round 1 (I6), each passed by the tool before it, which read neither
 # crypto_stream.rs nor the per-fn files conn.rs and quictls's server.rs: crypto_stream.rs's retire dropping join2's cost,
 # refeed's OneRtt feed cost stubbed to 0 behind `let _ =` (the call kept), the T3b-F1 mutant patch itself (the call
@@ -500,7 +503,7 @@ cfresh() {
 cc() { "$root/scripts/cost-charge.sh" "$tmp/cost"; }
 cfresh
 expect_pass "cost-charge: an unchanged copy" cc
-sed -i '/^            work <= 1 + j,$/d' "$ccq/frags.rs"
+sed -i '/^            work <= 1 + n + j,$/d' "$ccq/frags.rs"
 wl=$(grep -n '^    while j < n$' "$ccq/frags.rs" | cut -d: -f1)
 [ -n "$wl" ] || die "cost-charge demo: fill's while not found in the copy"
 expect_fail "cost-charge: a while whose invariant lacks work" "crates/quic/src/frags.rs:$wl: while without an invariant naming work" cc
@@ -508,7 +511,7 @@ cfresh
 sed -i 's|^} // verus!$|fn depth<V>(t: \&Tree<V>) -> (r: u64)\n    decreases *t,\n{\n    match t {\n        None => 0,\n        Some(b) => depth(\&b.left),\n    }\n}\n\n} // verus!|' "$ccb/avl.rs"
 expect_fail "cost-charge: a recursive exec fn without a Ghost<nat> return" "depth recurses but returns no named Ghost<nat> cost" cc
 cfresh
-sed -i 's/^        r\.2@ <= n + 1,$/        true,/' "$ccq/frags.rs"
+sed -i 's/^        r\.2@ <= 2 \* n + 1,$/        true,/' "$ccq/frags.rs"
 expect_fail "cost-charge: a loop whose ensures do not read its cost" "fill loops but its ensures do not read its cost r.2@" cc
 # once <ERE> <file>: the demo's sed anchor is exactly one line of the copy.
 once() { [ "$(grep -cE -- "$1" "$2")" = 1 ] || die "cost-charge demo: '$1' is not exactly one line of $2"; }
@@ -534,23 +537,22 @@ once '^    let \(t2, Ghost\(_p\), Ghost\(c2\)\) = rebuild\(' "$ccq/frags.rs"
 sed -i 's/^    let (t2, Ghost(_p), Ghost(c2)) = rebuild(/    let (t2, Ghost(_p), c2) = rebuild(/' "$ccq/frags.rs"
 expect_fail "cost-charge: merge binds rebuild's cost as a plain name" "merge does not bind the cost rebuild returns as Ghost(x)" cc
 cfresh
-once '^} // verus!$' "$ccb/capvec.rs"
-sed -i 's|^} // verus!$|fn fill_demo(q: \&mut CapVec<u8>, s: \&[u8])\n    requires\n        old(q).wf(),\n        old(q)@.len() + s@.len() <= old(q).cap(),\n{\n    q.push_slice(s);\n}\n\n} // verus!|' "$ccb/capvec.rs"
-expect_fail "cost-charge: a receiver call drops push_slice's cost (9b2 ruling 1)" "fill_demo drops the cost push_slice returns" cc
-cfresh
-once '^            work = work \+ c1;$' "$ccb/queue.rs"
-sed -i 's/^            work = work + c1;$/            assert(c1 == n);/' "$ccb/queue.rs"
-expect_fail "cost-charge: queue.rs's take_front is no wrapper (an assert does not charge)" "ByteQueue::take_front drops the cost c1 binds from push_slice" cc
+once '^} // verus!$' "$ccq/frags.rs"
+sed -i 's|^} // verus!$|fn fill_demo(q: \&mut byteq::queue::ByteQueue, s: \&[u8])\n    requires\n        old(q).wf(),\n        old(q)@.len() + s@.len() <= byteq::queue::MAX_QUEUE,\n{\n    q.push_slice(s);\n}\n\n} // verus!|' "$ccq/frags.rs"
+expect_fail "cost-charge: a quic receiver call drops byteq's ByteQueue::push_slice cost (9b2 ruling 1; 9b4 Task 6a)" "fill_demo drops the cost push_slice returns" cc
 cfresh
 once '^} // verus!$' "$ccq/frags.rs"
 sed -i 's|^} // verus!$|struct DemoW;\n\nimpl DemoW {\n    fn insert(f: \&mut Frags, lo: u64, off: u64, data: \&[u8])\n        requires\n            old(f).wf(),\n            off + data@.len() <= VARINT_MAX,\n    {\n        let Ghost(c) = f.insert_w(lo, off, data);\n        proof {\n            assert(c >= 0);\n        }\n    }\n}\n\n} // verus!|' "$ccq/frags.rs"
 expect_fail "cost-charge: an insert in another impl of frags.rs is no wrapper (keyed by impl path)" "DemoW::insert binds the cost insert_w returns but returns no Ghost<nat> cost and is not a public wrapper" cc
 cfresh
-printf 'use vstd::prelude::*;\n\nverus! {\n\nfn spin_demo(n: u64) {\n    let mut i: u64 = 0;\n    while i < n\n        invariant\n            i <= n,\n        decreases n - i,\n    {\n        i = i + 1;\n    }\n}\n\n} // verus!\n' > "$ccb/spin_demo.rs"
-expect_fail "cost-charge: a new byteq file with an uncharged while (src/ listed, not named)" "crates/byteq/src/spin_demo.rs:7: while without an invariant naming work" cc
-cfresh
 printf 'pub fn outside_demo() -> u8 {\n    0\n}\n' > "$ccb/outside_demo.rs"
 expect_fail "cost-charge: a byteq file with a fn and no verus! block" "crates/byteq/src/outside_demo.rs: no verus! block" cc
+cfresh
+printf 'use vstd::prelude::*;\n\nverus! {\n\nfn spin_demo(n: u64) {\n    let mut i: u64 = 0;\n    while i < n\n        invariant\n            i <= n,\n        decreases n - i,\n    {\n        i = i + 1;\n    }\n}\n\n} // verus!\n' > "$ccb/spin_demo.rs"
+expect_fail "cost-charge: a new byteq file with an uncharged while (src/ listed, not named; only budgeted fns are skipped, 9b4 review I1)" "crates/byteq/src/spin_demo.rs:7: while without an invariant naming work" cc
+cfresh
+printf 'use vstd::prelude::*;\nuse crate::budget::Budget;\n\nverus! {\n\nfn spin_demo(n: u64, Tracked(b): Tracked<&mut Budget>) {\n    let mut i: u64 = 0;\n    while i < n\n        invariant\n            i <= n,\n        decreases n - i,\n    {\n        i = i + 1;\n    }\n}\n\n} // verus!\n' > "$ccb/spin_demo.rs"
+expect_pass "cost-charge: a byteq fn taking the Budget is skipped (Verus checks its cost equality)" cc
 cfresh
 once '^    let mut v: CapVec<u8> = CapVec::new\(n as usize\);$' "$ccq/frags.rs"
 sed -i 's/^    let mut v: CapVec<u8> = CapVec::new(n as usize);$/&\n    loop { break; }/' "$ccq/frags.rs"
@@ -658,7 +660,8 @@ rdt() { env CARGO_TARGET_DIR="$rd/target" cargo test --offline --locked -q --man
 expect_pass "crypto_cost: an unchanged workspace copy" rdt
 once '^    let mut v: CapVec<u8> = CapVec::new\(n as usize\);$' "$rd/ws/crates/quic/src/frags.rs"
 sed -i 's/^    let mut v: CapVec<u8> = CapVec::new(n as usize);$/    let mut v: CapVec<u8> = CapVec::new(0);/' "$rd/ws/crates/quic/src/frags.rs"
-expect_fail "crypto_cost: fill's pieces grown from CapVec::new(0)" "reallocs" rdt
+# Since scaffold Task 15's fixed-buffer CapVec a piece cannot grow: a too-small one refuses the push (Verus refuses it too).
+expect_fail "crypto_cost: fill's pieces made too small (CapVec::new(0))" "index out of bounds" rdt
 
 # rlimit gate (tools/rl.py --gate): a quic fn at 8,000,001; a FAIL row; empty and rowless logs; a missing log; two JSON objects.
 pin=$root/tools/verus-pin.txt
@@ -677,8 +680,10 @@ echo '{"verification-results": {"success": true}}' > "$tmp/rl.json"
 expect_fail "rlimit-gate: truncated results object" "unreadable results" rl
 sed 's/"function-breakdown": \[[^]]*\]/"function-breakdown": []/' "$tmp/rlimit/quic.json" > "$tmp/rl.json"
 expect_fail "rlimit-gate: no rows" "no per-fn rows" rl
-sed 's/quic::conn::small", "rlimit": 120000/tls::big", "rlimit": 11000000/' "$tmp/rlimit/quic.json" > "$tmp/rl.json"
-expect_pass "rlimit-gate: a dependency's fn above the cap is not the gated crate's" rl
+{ cat "$tmp/rlimit/quic.json"; sed 's/quic::conn/tls::conn/g; s/tls::conn::small", "rlimit": 120000/tls::big", "rlimit": 11000000/' "$tmp/rlimit/quic.json"; } > "$tmp/rl.json"
+expect_pass "rlimit-gate: a dependency's fn above the cap (its own object) is not the gated crate's" rl
+sed 's/quic::conn::small", "rlimit": 120000/core::option::Option::take", "rlimit": 11000000/' "$tmp/rlimit/quic.json" > "$tmp/rl.json"
+expect_fail "rlimit-gate: a blanket impl's fn named after its type, in the gated crate's object" "core::option::Option::take at 11000000 is above 8000000" rl
 sed 's/quic::conn/tls::conn/g' "$tmp/rlimit/quic.json" > "$tmp/rl.json"
 expect_fail "rlimit-gate: no fns of the gated crate" "no rows for fns of quic" rl
 rm -f "$tmp/rl.json"
@@ -723,6 +728,8 @@ rs1; sed -i 's/"rlimit": 120001, "success": true/"rlimit": 12000000, "success": 
 expect_fail "rlimit-seeds: passes seed 0, FAIL row under seed 1" "seed 1: FAIL row h3::conn::small" rs
 rs1; sed -i 's/"rlimit": 7630000/"rlimit": 8000001/' "$tmp/rs-1.json"
 expect_fail "rlimit-seeds: over the cap under seed 1 only" "h3::conn::poll_max_data at 8000001 (seed 1) is above its cap" rs
+rs1; sed -i 's/h3::conn::small", "rlimit": 120001/core::option::Option::take", "rlimit": 8000001/' "$tmp/rs-1.json"
+expect_fail "rlimit-seeds: a blanket impl's fn named after its type, over the cap" "core::option::Option::take at 8000001 (seed 1) is above its cap" rs
 rs1; printf 'h3 h3::conn::edge 7999999\n' > "$tmp/rs-ceil.txt"
 expect_fail "rlimit-seeds: over its ceiling line" "h3::conn::edge at 8000000 (seed 0) is above its ceiling 7999999" rs
 printf 'h3 h3::conn::edge\n' > "$tmp/rs-ceil.txt"
@@ -1715,7 +1722,9 @@ fresh ctreport; rm -rf "$tmp/cr"; mv "$tmp/ctreport" "$tmp/cr"
 expect_fail "ct-report: manifest without roots" "no root in" cr
 
 # ct-binary (scripts/ct-binary.sh --digests FILE: the real build, dump and checks against a canned digest file): one digest byte
-# changed; an objdump that lists no function; an objdump that fails; a missing digest file.
+# changed; an X line (code crypto calls in another rlib; the shipped build has none since crypto's buffers left CapVec, so an
+# nm that lists byteq's push_slice among crypto's imports stands in) that matches, and one byte of it changed; an objdump that
+# lists no function; an objdump that fails; an objdump that lists nothing for byteq's unit; a missing digest file.
 cb() { "$root/scripts/ct-binary.sh" --digests "$tmp/cb/digests.txt"; }
 mkdir -p "$tmp/cb/bin" "$tmp/cb/bad"
 cp "$root/docs/crypto-binary-digests.txt" "$tmp/cb/digests.txt"
@@ -1725,13 +1734,116 @@ c=$(sed -n "${l}s/^\(.\).*/\1/p" "$tmp/cb/digests.txt")
 [ "$c" = 0 ] && r=1 || r=0
 sed -i "${l}s/^./$r/" "$tmp/cb/digests.txt"
 expect_fail "ct-binary: one digest byte differs" "object code differs from $tmp/cb/digests.txt" cb
+cp "$root/docs/crypto-binary-digests.txt" "$tmp/cb/digests.txt"
+[ "$(grep -c '^X ' "$tmp/cb/digests.txt" || true)" -eq 0 ] || die "ct-binary: docs/crypto-binary-digests.txt has an X line: the synthetic one below would not be the only"
+# The synthetic X line: an nm that adds byteq's CapVec<u8>::push_slice (which libbyteq defines) to crypto's imports. The digests
+# the gate builds under it are the canned file, so the same build must pass against it and fail once an X byte changes.
+mkdir -p "$tmp/cb/nmbin"
+nm_real=$(command -v nm) || die "ct-binary: no nm"
+printf '#!/bin/sh\n"%s" "$@"\ncase "$*" in */crypto-*.rcgu.o) echo "                 U <byteq::capvec::CapVec<u8>>::push_slice" ;; esac\n' "$nm_real" > "$tmp/cb/nmbin/nm"
+chmod +x "$tmp/cb/nmbin/nm"
+env PATH="$tmp/cb/nmbin:$PATH" "$root/scripts/ct-binary.sh" --digests "$tmp/cb/none.txt" > "$tmp/cb/none.log" 2>&1 || true
+cp "$root/target/ct-binary/ct-binary/digests" "$tmp/cb/digests.txt"
+grep -q '^X byteq [0-9a-f]\{64\} <byteq::capvec::CapVec<u8>>::push_slice$' "$tmp/cb/digests.txt" ||
+    die "ct-binary: the synthetic import produced no X line for byteq's push_slice"
+cbx() { env PATH="$tmp/cb/nmbin:$PATH" "$@"; }
+expect_pass "ct-binary: a synthetic X line (byteq's push_slice) as a canned file" cbx "$root/scripts/ct-binary.sh" --digests "$tmp/cb/digests.txt"
+l=$(grep -n -m1 '^X byteq [0-9a-f]\{64\} <byteq::capvec::CapVec<u8>>::push_slice$' "$tmp/cb/digests.txt" | cut -d: -f1)
+c=$(sed -n "${l}s/^X byteq \(.\).*/\1/p" "$tmp/cb/digests.txt")
+[ "$c" = 0 ] && r=1 || r=0
+sed -i "${l}s/^X byteq ./X byteq $r/" "$tmp/cb/digests.txt"
+expect_fail "ct-binary: the X digest of byteq's push_slice differs" "object code differs from $tmp/cb/digests.txt" cbx "$root/scripts/ct-binary.sh" --digests "$tmp/cb/digests.txt"
 printf '#!/bin/sh\n[ "${1-}" = --version ] && echo "GNU objdump fake" || true\n' > "$tmp/cb/bin/objdump"; chmod +x "$tmp/cb/bin/objdump"
 expect_fail "ct-binary: objdump lists no function" "no function in the disassembly" env PATH="$tmp/cb/bin:$PATH" "$root/scripts/ct-binary.sh" --digests "$root/docs/crypto-binary-digests.txt"
 printf '#!/bin/sh\nexit 1\n' > "$tmp/cb/bin/objdump"
 expect_fail "ct-binary: objdump fails" "objdump failed on" env PATH="$tmp/cb/bin:$PATH" "$root/scripts/ct-binary.sh" --digests "$root/docs/crypto-binary-digests.txt"
+# An objdump that lists nothing for byteq's unit (nm and objdump disagree on a cross-crate callee): the X line fails closed.
+od=$(command -v objdump) || die "ct-binary: no objdump"
+printf '#!/bin/sh\ncase "$*" in */dep/byteq/*) exit 0 ;; esac\nexec "%s" "$@"\n' "$od" > "$tmp/cb/bin/objdump"
+expect_fail "ct-binary: byteq's push_slice missing from its unit's dump" "is not one function in the disassembly of byteq's unit" env PATH="$tmp/cb/bin:$tmp/cb/nmbin:$PATH" "$root/scripts/ct-binary.sh" --digests "$root/docs/crypto-binary-digests.txt"
 rm "$tmp/cb/digests.txt"
 expect_fail "ct-binary: missing digest file" "ct-binary: no $tmp/cb/digests.txt" cb
 expect_fail "ct-binary: --digests without a file" "usage: ct-binary.sh" "$root/scripts/ct-binary.sh" --digests
+
+# ct-structure (scripts/ct-structure.sh DIR: ct-binary's structural rules), each on a fresh copy of the real build's split
+# dump that the cb pass above left in target/ct-binary/ct-binary: a planted branch, cmov, setcc, loop and indirect jmp in
+# pow_step_ct (straight); select_n inlined into pow_step_ct (calls, callers); a second select_n caller and a second
+# pow_step_ct caller (callers); a dead clone's ninth pow_step_ct call in the signer (calls eq); scalar_in_range inlined
+# into p256_ecdh (calls ge); a jcc between the signer's pow_step_ct calls, one between the byte load and the first call,
+# no byte load, and no such call at all (nojcc-between); ct_mask's body changed (body); scalar_in_range defined twice
+# (out); an unknown rule kind; no dump dir.
+cs() { "$root/scripts/ct-structure.sh" "$tmp/cs"; }
+csfresh() { rm -rf "$tmp/cs"; mkdir -p "$tmp/cs"; cp -r "$root/target/ct-binary/ct-binary/syms" "$root/target/ct-binary/ct-binary/fn" "$tmp/cs/"; }
+csfn() { k=$(awk -F'\t' -v s="$1" '$2 == s { print $1 }' "$tmp/cs/syms"); [ -n "$k" ] || die "ct-structure demo: no $1 in the dump"; echo "$tmp/cs/fn/$k"; }
+csfresh
+expect_pass "ct-structure: the real build's dump" cs
+f=$(csfn crypto::rsa::pow_step_ct)
+sed -i '1a test %rcx,%rcx\njne 45 <crypto::rsa::pow_step_ct+0x45>' "$f"
+expect_fail "ct-structure: a branch on the bit in pow_step_ct" "crypto::rsa::pow_step_ct is not straight-line (first: jne" cs
+csfresh; f=$(csfn crypto::rsa::pow_step_ct)
+sed -i '1a cmovne %rax,%rbx' "$f"
+expect_fail "ct-structure: a cmov in pow_step_ct" "crypto::rsa::pow_step_ct is not straight-line (first: cmovne" cs
+csfresh; sed -i '1a sete %al' "$(csfn crypto::rsa::pow_step_ct)"
+expect_fail "ct-structure: a setcc in pow_step_ct" "crypto::rsa::pow_step_ct is not straight-line (first: sete" cs
+csfresh; sed -i '1a loop 45 <crypto::rsa::pow_step_ct+0x45>' "$(csfn crypto::rsa::pow_step_ct)"
+expect_fail "ct-structure: a loop in pow_step_ct" "crypto::rsa::pow_step_ct is not straight-line (first: loop" cs
+csfresh; sed -i '1a jmp *%rax' "$(csfn crypto::rsa::pow_step_ct)"
+expect_fail "ct-structure: an indirect jmp in pow_step_ct" "crypto::rsa::pow_step_ct is not straight-line (first: jmp *%rax" cs
+csfresh; f=$(csfn crypto::rsa::pow_step_ct)
+sed -i '/_6crypto6bignum8select_n-0x4$/d' "$f"
+expect_fail "ct-structure: select_n inlined into pow_step_ct" "crypto::rsa::pow_step_ct has 0 PLT32 calls to crypto::bignum::select_n" cs
+expect_fail "ct-structure: select_n inlined into pow_step_ct (callers)" "the fns calling crypto::bignum::select_n are { }" cs
+csfresh; grep '_6crypto6bignum8select_n-0x4$' "$(csfn crypto::rsa::pow_step_ct)" >> "$(csfn crypto::bignum::cond_sub)"
+expect_fail "ct-structure: a second select_n caller" "the fns calling crypto::bignum::select_n are { crypto::bignum::cond_sub crypto::rsa::pow_step_ct }" cs
+csfresh; grep -m1 '_6crypto3rsa11pow_step_ct-0x4$' "$(csfn crypto::rsa::rsa_pss_sha256_sign)" >> "$(csfn crypto::bignum::cond_sub)"
+expect_fail "ct-structure: a second pow_step_ct caller" "the fns calling crypto::rsa::pow_step_ct are { crypto::bignum::cond_sub crypto::rsa::rsa_pss_sha256_sign }" cs
+csfresh; sed -i '/_6crypto4p25615scalar_in_range-0x4$/d' "$(csfn crypto::p256::p256_ecdh)"
+expect_fail "ct-structure: scalar_in_range inlined into p256_ecdh" "crypto::p256::p256_ecdh has 0 PLT32 calls to crypto::p256::scalar_in_range, the audit read 1 (ge)" cs
+csfresh; sed -i 's/^neg /not /' "$(csfn crypto::bignum::ct_mask)"
+expect_fail "ct-structure: ct_mask's body changed" "crypto::bignum::ct_mask's body is not mov neg ret" cs
+csfresh; grep -P '\tcrypto::p256::scalar_in_range$' "$tmp/cs/syms" | sed 's/^[0-9]*/999/' >> "$tmp/cs/syms"
+expect_fail "ct-structure: scalar_in_range defined twice" "crypto::p256::scalar_in_range is not one out-of-line function" cs
+csfresh; f=$(csfn crypto::rsa::rsa_pss_sha256_sign)
+grep -m1 '_6crypto3rsa11pow_step_ct-0x4$' "$f" >> "$f"
+expect_fail "ct-structure: a ninth pow_step_ct call in the signer" "crypto::rsa::rsa_pss_sha256_sign has 9 PLT32 calls to crypto::rsa::pow_step_ct, the audit read 8 (eq)" cs
+csfresh; f=$(csfn crypto::rsa::rsa_pss_sha256_sign)
+l=$(grep -n -m1 '_6crypto3rsa11pow_step_ct-0x4$' "$f" | cut -d: -f1)
+sed -i "${l}a test %rcx,%rcx\nje 100 <crypto::rsa::rsa_pss_sha256_sign+0x100>" "$f"
+expect_fail "ct-structure: a jcc between the signer's pow_step_ct calls" "crypto::rsa::rsa_pss_sha256_sign has a branch between its byte load and its last call to crypto::rsa::pow_step_ct (first: je" cs
+csfresh; f=$(csfn crypto::rsa::rsa_pss_sha256_sign)
+l=$(grep -n -m1 '_6crypto3rsa11pow_step_ct-0x4$' "$f" | cut -d: -f1)
+l=$(awk -v l="$l" 'NR < l && $1 == "movzbl" { k = NR } END { print k }' "$f")
+sed -i "${l}a test \$0x80,%ecx\njne 100 <crypto::rsa::rsa_pss_sha256_sign+0x100>" "$f"
+expect_fail "ct-structure: a branch on the byte before the first pow_step_ct call" "crypto::rsa::rsa_pss_sha256_sign has a branch between its byte load and its last call to crypto::rsa::pow_step_ct (first: jne" cs
+csfresh; f=$(csfn crypto::rsa::rsa_pss_sha256_sign)
+l=$(grep -n -m1 '_6crypto3rsa11pow_step_ct-0x4$' "$f" | cut -d: -f1)
+sed -i "1,${l}{/^movzbl /d}" "$f"
+expect_fail "ct-structure: no byte load before the signer's first pow_step_ct call" "(first: no byte load (movzbl) before the first call)" cs
+csfresh; f=$(csfn crypto::rsa::rsa_pss_sha256_sign)
+sed -i '/_6crypto3rsa11pow_step_ct-0x4$/d' "$f"
+expect_fail "ct-structure: no pow_step_ct call in the signer" "(first: no call at all)" cs
+csfresh; sed 's/^nojcc-between /bogus-kind /' "$root/scripts/ct-structure.sh" > "$tmp/cs-unknown.sh"
+expect_fail "ct-structure: an unknown rule kind" "ct-structure: unknown rule bogus-kind" sh "$tmp/cs-unknown.sh" "$tmp/cs"
+expect_fail "ct-structure: no dump dir" "ct-structure: no $tmp/nosuch/syms" "$root/scripts/ct-structure.sh" "$tmp/nosuch"
+
+# ct-inline-lint (scripts/ct-inline-lint.sh SRCDIR PATH..), on a copy of crates/crypto/src with ct-binary's list
+# (ct-structure.sh --outline): select_n loses its #[inline(never)] (the 2026-11-16 codegen-unit escape); pow_step_ct loses
+# it (the exponent loop's step, owner 2026-11-16 r2); a named fn that does not exist; no PATH.
+# shellcheck disable=SC2046 # the outline is a word list
+il() { "$root/scripts/ct-inline-lint.sh" "$tmp/il" $("$root/scripts/ct-structure.sh" --outline); }
+rm -rf "$tmp/il"; cp -r "$root/crates/crypto/src" "$tmp/il"
+expect_pass "ct-inline-lint: crypto's source" il
+l=$(grep -n '^pub(crate) fn select_n(' "$tmp/il/bignum.rs" | cut -d: -f1)
+l=$(awk -v l="$l" 'NR < l && /^#\[inline\(never\)\]$/ { k = NR } END { print k }' "$tmp/il/bignum.rs")
+sed -i "${l}d" "$tmp/il/bignum.rs"
+expect_fail "ct-inline-lint: select_n without #[inline(never)]" "crypto::bignum::select_n has no #[inline(never)]" il
+rm -rf "$tmp/il"; cp -r "$root/crates/crypto/src" "$tmp/il"
+l=$(grep -n '^fn pow_step_ct(' "$tmp/il/rsa.rs" | cut -d: -f1)
+l=$(awk -v l="$l" 'NR < l && /^#\[inline\(never\)\]$/ { k = NR } END { print k }' "$tmp/il/rsa.rs")
+sed -i "${l}d" "$tmp/il/rsa.rs"
+expect_fail "ct-inline-lint: pow_step_ct without #[inline(never)]" "crypto::rsa::pow_step_ct has no #[inline(never)]" il
+expect_fail "ct-inline-lint: a named fn that does not exist" "crypto::bignum::nosuch is defined 0 times" "$root/scripts/ct-inline-lint.sh" "$tmp/il" crypto::bignum::nosuch
+expect_fail "ct-inline-lint: no PATH" "usage: ct-inline-lint.sh" "$root/scripts/ct-inline-lint.sh" "$tmp/il"
 
 # test gate (scripts/test-gate.sh DIR LOG): a crate with a failing test; one that does not build; one with no test; a missing dir.
 tg() { "$root/scripts/test-gate.sh" "$tmp/tg" "$tmp/tg.log"; }

@@ -566,18 +566,19 @@ fn flight_events(tp: &Vec<u8>, sh: Vec<u8>, hs: &HsSecrets, data: Vec<u8>, c_ap:
     //# Protocol messages MUST be sent in the order defined in Section 4.4.1
     //# and shown in the diagrams in Section 2.
     // by construction: SH, then EE, Certificate, CertificateVerify, Finished, in spec_flight's order (theorem_flight_order)
-    let mut evs: CapVec<TlsEvent> = CapVec::new(5);
-    evs.push(TlsEvent::PeerParams(tp.clone()));
-    evs.push(TlsEvent::Send { level: Level::Initial, data: sh });
-    evs.push(TlsEvent::Secrets { level: Level::Handshake, client: hs.client, server: hs.server });
-    evs.push(TlsEvent::Send { level: Level::Handshake, data });
-    //= https://www.rfc-editor.org/rfc/rfc8446#section-2
-    //# Application Data MUST NOT be sent prior to sending the Finished
-    //# message
-    // The 1-RTT secrets are the last event, after the Finished; 3d sends no 1-RTT packet before
-    // on_handshake_complete.
-    evs.push(TlsEvent::Secrets { level: Level::OneRtt, client: c_ap, server: s_ap });
-    let evs = evs.into_vec();
+    // one exact allocation of the five, no push
+    let evs = vec![
+        TlsEvent::PeerParams(tp.clone()),
+        TlsEvent::Send { level: Level::Initial, data: sh },
+        TlsEvent::Secrets { level: Level::Handshake, client: hs.client, server: hs.server },
+        TlsEvent::Send { level: Level::Handshake, data },
+        //= https://www.rfc-editor.org/rfc/rfc8446#section-2
+        //# Application Data MUST NOT be sent prior to sending the Finished
+        //# message
+        // The 1-RTT secrets are the last event, after the Finished; 3d sends no 1-RTT packet before
+        // on_handshake_complete.
+        TlsEvent::Secrets { level: Level::OneRtt, client: c_ap, server: s_ap },
+    ];
     assert(evs.deep_view() =~= seq![
         SpecTlsEvent::PeerParams(tp@),
         SpecTlsEvent::Send { level: Level::Initial, data: sh@ },
@@ -965,6 +966,9 @@ pub fn build_flight(
         Ok(k) => k,
         Err(e) => return Err(e),
     };
+    // sc-fill-fixed-cap: zero-fills this whole length (ruling R8), the transcript so far and room for the largest
+    // CertificateVerify and Finished, once per handshake; no cost is stated on this path (cat-C15-stream-parse,
+    // cat-C15-9b4-chain).
     let mut t: CapVec<u8> = CapVec::new(t0.len() + sh.len() + ee.len() + cert.len() + 0x1_0008 + 36);
     let _ = t.push_slice(t0.as_slice());
     let _ = t.push_slice(sh.as_slice());

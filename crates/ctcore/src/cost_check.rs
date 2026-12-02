@@ -653,7 +653,7 @@ fn ex_intr_writer(b: &Body, k: &Intrinsic, args: &Vec<Operand>) -> (r: bool)
     ensures r == intr_writer(*b, *k, args@),
 {
     match k {
-        Intrinsic::VecPush | Intrinsic::VecSet | Intrinsic::VecExtendFromSlice => args.len() > 0 && is_mut_op(b, &args[0]),
+        Intrinsic::VecPush | Intrinsic::VecSet | Intrinsic::VecExtendFromSlice | Intrinsic::VecTruncate => args.len() > 0 && is_mut_op(b, &args[0]),
         _ => false,
     }
 }
@@ -2491,6 +2491,124 @@ fn len_charge(args: &Vec<Operand>, i: usize) -> (r: Option<Poly>)
     }
 }
 
+/// `102 + n` for `from_elem`'s count operand `n` (a local read whole, or a constant): its cost at most.
+fn from_elem_charge(args: &Vec<Operand>) -> (r: Option<Poly>)
+    ensures r matches Some(ch) ==> forall|fr: Frame| #[trigger] poly_val(fr, ch) >= cost_from_elem(fr, op_vals(fr, args@)),
+{
+    if args.len() < 2 { return None; }
+    let a = match &args[1] {
+        Operand::Copy(q) => if q.proj.len() == 0 { Atom::Val(q.local, IntTy::Usize) } else { return None },
+        Operand::Const(_, n) => if *n <= u64::MAX as u128 { Atom::Const(*n as u64) } else { return None },
+        _ => return None,
+    };
+    let ghost g = a;
+    let m1 = match fold1(1, a) { Some(m) => m, None => return None };
+    let m0 = Mono { coef: 102, atoms: Vec::new() };
+    let mut monos: Vec<Mono> = Vec::new();
+    monos.push(m0);
+    monos.push(m1);
+    let ch = Poly { monos };
+    proof {
+        assert forall|fr: Frame| #[trigger] poly_val(fr, ch) >= cost_from_elem(fr, op_vals(fr, args@)) by {
+            lemma_cost_from_elem(fr, op_vals(fr, args@));
+            let v1 = nth(op_vals(fr, args@), 1);
+            let x = as_int(v1);
+            assert(v1 == eval_op(fr, args@[1]).0);
+            lemma_atoms0(fr, m0.atoms@);
+            assert(mono_val(fr, m1) == atom_val(fr, g));
+            assert(ch.monos@ =~= Seq::<Mono>::empty().push(m0).push(m1));
+            lemma_monos_empty(fr, Seq::<Mono>::empty());
+            lemma_monos_push(fr, Seq::<Mono>::empty(), m0);
+            lemma_monos_push(fr, Seq::<Mono>::empty().push(m0), m1);
+            assert(poly_val(fr, ch) == 102 + atom_val(fr, g));
+            if (x as nat) <= USIZE_MAX {
+                match args@[1] {
+                    Operand::Copy(q) => {
+                        lemma_read_empty(fr, q);
+                        assert(v1 == nth(fr.locals, q.local as nat));
+                        crate::cost_sanity::lemma_uval_small(x);
+                    },
+                    Operand::Const(_, n) => { assert(v1 == Val::Int(n)); },
+                    _ => {},
+                }
+                assert(atom_val(fr, g) == x as nat);
+            }
+        }
+    }
+    Some(ch)
+}
+
+/// The constant charge `c`.
+fn const_charge(c: u64) -> (r: Poly)
+    ensures forall|fr: Frame| #[trigger] poly_val(fr, r) == c,
+{
+    let m = Mono { coef: c, atoms: Vec::new() };
+    let mut monos: Vec<Mono> = Vec::new();
+    monos.push(m);
+    let r = Poly { monos };
+    proof {
+        assert forall|fr: Frame| #[trigger] poly_val(fr, r) == c by {
+            lemma_atoms0(fr, m.atoms@);
+            assert(r.monos@ =~= Seq::<Mono>::empty().push(m));
+            lemma_monos_empty(fr, Seq::<Mono>::empty());
+            lemma_monos_push(fr, Seq::<Mono>::empty(), m);
+        }
+    }
+    r
+}
+
+/// An intrinsic's charge: what `intr_cost` asks at most.
+fn intr_charge(k: &Intrinsic, args: &Vec<Operand>) -> (r: Option<Poly>)
+    ensures r matches Some(ch) ==> forall|fr: Frame| #[trigger] poly_val(fr, ch) >= intr_cost(*k, fr, args@),
+{
+    match k {
+        Intrinsic::SliceToVec => {
+            let r = len_charge(args, 0);
+            proof {
+                if r is Some {
+                    let ch = r.unwrap();
+                    assert forall|fr: Frame| #[trigger] poly_val(fr, ch) >= intr_cost(*k, fr, args@) by {
+                        lemma_cost_to_vec(fr, op_vals(fr, args@));
+                    }
+                }
+            }
+            r
+        },
+        Intrinsic::VecExtendFromSlice => {
+            let r = len_charge(args, 1);
+            proof {
+                if r is Some {
+                    let ch = r.unwrap();
+                    assert forall|fr: Frame| #[trigger] poly_val(fr, ch) >= intr_cost(*k, fr, args@) by {
+                        lemma_cost_extend(fr, op_vals(fr, args@));
+                    }
+                }
+            }
+            r
+        },
+        Intrinsic::VecFromElem => from_elem_charge(args),
+        Intrinsic::VecTruncate => {
+            let ch = const_charge(15);
+            proof {
+                assert forall|fr: Frame| #[trigger] poly_val(fr, ch) >= intr_cost(*k, fr, args@) by {
+                    lemma_cost_truncate(fr, op_vals(fr, args@));
+                    assert(poly_val(fr, ch) == 15);
+                }
+            }
+            Some(ch)
+        },
+        _ => {
+            let ch = empty_poly();
+            proof {
+                assert forall|fr: Frame| #[trigger] poly_val(fr, ch) >= intr_cost(*k, fr, args@) by {
+                    assert(poly_val(fr, ch) == 0);
+                }
+            }
+            Some(ch)
+        },
+    }
+}
+
 pub fn term_charge(p: &Program, t: &Term, sums: &Vec<Option<Poly>>) -> (r: Option<Poly>)
     ensures r matches Some(ch) ==> forall|fr: Frame| #[trigger] charge_covers(*p, *t, sums@, ch, fr),
 {
@@ -2513,42 +2631,17 @@ pub fn term_charge(p: &Program, t: &Term, sums: &Vec<Option<Poly>>) -> (r: Optio
                 None => None,
             }
         },
-        Term::Call(Callee::Intr(k), args, _, _) => match k {
-            Intrinsic::SliceToVec => {
-                let r = len_charge(args, 0);
-                proof {
-                    if r is Some {
-                        let ch = r.unwrap();
-                        assert forall|fr: Frame| #[trigger] charge_covers(*p, *t, sums@, ch, fr) by {
-                            lemma_cost_to_vec(fr, op_vals(fr, args@));
-                            assert(poly_val(fr, ch) >= elems(fr, nth(op_vals(fr, args@), 0)).len());
-                        }
-                    }
-                }
-                r
-            },
-            Intrinsic::VecExtendFromSlice => {
-                let r = len_charge(args, 1);
-                proof {
-                    if r is Some {
-                        let ch = r.unwrap();
-                        assert forall|fr: Frame| #[trigger] charge_covers(*p, *t, sums@, ch, fr) by {
-                            lemma_cost_extend(fr, op_vals(fr, args@));
-                            assert(poly_val(fr, ch) >= elems(fr, nth(op_vals(fr, args@), 1)).len());
-                        }
-                    }
-                }
-                r
-            },
-            _ => {
-                let ch = empty_poly();
-                proof {
+        Term::Call(Callee::Intr(k), args, _, _) => {
+            let r = intr_charge(k, args);
+            proof {
+                if r is Some {
+                    let ch = r.unwrap();
                     assert forall|fr: Frame| #[trigger] charge_covers(*p, *t, sums@, ch, fr) by {
-                        assert(poly_val(fr, ch) == 0);
+                        assert(poly_val(fr, ch) >= intr_cost(*k, fr, args@));
                     }
                 }
-                Some(ch)
-            },
+            }
+            r
         },
         _ => {
             let ch = empty_poly();
