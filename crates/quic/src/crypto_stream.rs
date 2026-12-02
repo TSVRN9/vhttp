@@ -28,8 +28,6 @@ pub const MAX_CRYPTO_BUFFER: u64 = 16384;
 /// Our own limit: the out-of-order bytes held form at most this many runs, one fragment each.
 pub const MAX_CRYPTO_RANGES: usize = 4096;
 
-/// The end of the in-order CRYPTO data received: every byte below it has been received, and the
-/// byte at it has not. Bytes received past it are the out-of-order data of RFC 9000 §7.5.
 /// A CRYPTO frame's cost bound (`on_crypto_c`): `13·d + 16,570`. Closed, so `Connection::on_crypto_frame` carries it
 /// as a term (its literal moved that fn's rlimit to 10.6M under seed 1, Task 15 fix round); `lemma_c_crypto` gives
 /// the value.
@@ -43,6 +41,8 @@ pub proof fn lemma_c_crypto(d: nat)
 {
 }
 
+/// The end of the in-order CRYPTO data received: every byte below it has been received, and the
+/// byte at it has not. Bytes received past it are the out-of-order data of RFC 9000 §7.5.
 pub open spec fn crypto_contiguous(s: CryptoStream) -> nat {
     rfc_contiguous(rfc_received(s.inserted_frames()))
 }
