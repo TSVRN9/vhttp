@@ -1118,6 +1118,7 @@ impl<'a> QuicServer<'a> {
     /// the handshake completed here, HTTP/3, a closed connection's CRYPTO bytes dropped, the keys synced. Returns its
     /// work and its progress `(delivered, freed)`: the CRYPTO backlog's drop across the CRYPTO step (the positions
     /// read for TLS), and the teardown nodes freed.
+    #[verifier::spinoff_prover]
     pub fn pump_backlog(&mut self, now: u64, r: &Rand, app: &mut Vec<AppEvent>) -> (res: (
         Ghost<nat>,
         Ghost<(nat, nat, nat)>,
@@ -1152,6 +1153,7 @@ impl<'a> QuicServer<'a> {
             res.0@ <= (B_PUMP + c_dsome()) + (18 * B_PUMP + 5608 + 2 * c_retire()) + (c_pipe(MAX_UDP_PAYLOAD as nat)
                 + 18 * MAX_UDP_PAYLOAD + 5608) + 3 * c_retire(),
     {
+        hide(Connection::backlog_step_ensures);
         let ghost mut work: nat = 0;
         let was = self.h3.conn().handshake_complete();
         let ghost c0 = self.h3.conn_spec();
@@ -1160,10 +1162,30 @@ impl<'a> QuicServer<'a> {
             Connection::lemma_backlog_split(c0);
         }
         let Ghost(cf) = self.h3.conn_mut().backlog_step();
+        let ghost c1 = self.h3.conn_spec();
         proof {
             work = work + cf;
+            // The step's relation opened here once, as the facts used below (split for the rlimit).
+            assert({
+                &&& c1.wf()
+                &&& c1.settled()
+                &&& c0.crypto_td_total() > 0 ==> c1.crypto_backlog() < c0.crypto_backlog()
+                &&& c0.crypto_td_total() > 0 ==> c1.crypto_td_total() < c0.crypto_td_total()
+                &&& c1.crypto_td_total() <= c0.crypto_td_total()
+                &&& c1.crypto_kept(c0)
+                &&& c1.phase_spec() == c0.phase_spec()
+                &&& forall|k: PacketKind| #[trigger] c1.crypto_contiguous_spec(k) == c0.crypto_contiguous_spec(k)
+                &&& forall|k: PacketKind| #[trigger] c1.crypto_base_spec(k) == c0.crypto_base_spec(k)
+                &&& forall|k: PacketKind| #[trigger] c1.live(k) == c0.live(k)
+                &&& c1.peer_tp_known_spec() == c0.peer_tp_known_spec()
+                &&& c1.rx_measure() <= c0.rx_measure()
+                &&& c0.stream_backlog() ==> c1.rx_measure() < c0.rx_measure()
+                &&& c0.crypto_td_total() == 0 && c0.td_pending() ==> c1.rx_measure() < c0.rx_measure()
+                &&& cf <= B_PUMP + c_dsome()
+            }) by {
+                reveal(Connection::backlog_step_ensures);
+            }
         }
-        let ghost c1 = self.h3.conn_spec();
         let ghost freed: nat = (c0.crypto_td_total() - c1.crypto_td_total()) as nat;
         let ghost popped: nat = (c0.rx_measure() - c1.rx_measure()) as nat;
         proof {

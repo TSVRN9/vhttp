@@ -106,7 +106,6 @@ pub proof fn lemma_contiguous_le(m: Map<nat, u8>, b: nat)
     }
 }
 
-/// `rfc_contiguous` is total: a `Map` has a finite domain, so some offset is not a key.
 /// `Reassembly::insert`'s count (split out for the rlimit): the offsets the frame adds are those of `[lo, end)` not
 /// yet received (below `base` all are), so the received set grows by exactly them, inside `[0, max(end, old_end))`.
 proof fn lemma_insert_count(ins: Seq<(nat, Seq<u8>)>, b: nat, off: nat, data: Seq<u8>, lo: nat, old_end: nat)
@@ -154,6 +153,7 @@ proof fn lemma_insert_count(ins: Seq<(nat, Seq<u8>)>, b: nat, off: nat, data: Se
     vstd::set_lib::lemma_len_subset(m2.dom(), Set::<nat>::range(0, top));
 }
 
+/// `rfc_contiguous` is total: a `Map` has a finite domain, so some offset is not a key.
 pub proof fn lemma_contiguous_exists(m: Map<nat, u8>)
     ensures
         !m.contains_key(rfc_contiguous(m)),

@@ -1,8 +1,8 @@
 diff --git a/crates/quictls/src/server.rs b/crates/quictls/src/server.rs
-index a43974a..b35d3bc 100644
+index 7da2f94..eeb66e8 100644
 --- a/crates/quictls/src/server.rs
 +++ b/crates/quictls/src/server.rs
-@@ -2236,7 +2236,6 @@ impl<'a> QuicServer<'a> {
+@@ -2258,7 +2258,6 @@ impl<'a> QuicServer<'a> {
          }
          match parse_transport_params(b.as_slice(), true) {
              Err(_) => {

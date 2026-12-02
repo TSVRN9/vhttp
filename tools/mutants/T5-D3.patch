@@ -1,8 +1,8 @@
 diff --git a/crates/quictls/src/server.rs b/crates/quictls/src/server.rs
-index a43974a..8fd013d 100644
+index 7da2f94..c6d014e 100644
 --- a/crates/quictls/src/server.rs
 +++ b/crates/quictls/src/server.rs
-@@ -2161,7 +2161,6 @@ impl<'a> QuicServer<'a> {
+@@ -2183,7 +2183,6 @@ impl<'a> QuicServer<'a> {
              return false;
          }
          if done && self.unconsumed(Level::Handshake, PacketKind::Handshake) {

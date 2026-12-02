@@ -1,8 +1,8 @@
 diff --git a/crates/quictls/src/server.rs b/crates/quictls/src/server.rs
-index a43974a..bc29ce2 100644
+index 7da2f94..3945463 100644
 --- a/crates/quictls/src/server.rs
 +++ b/crates/quictls/src/server.rs
-@@ -1775,6 +1775,22 @@ impl<'a> QuicServer<'a> {
+@@ -1797,6 +1797,22 @@ impl<'a> QuicServer<'a> {
              self.sync_keys();
              return false;
          }
