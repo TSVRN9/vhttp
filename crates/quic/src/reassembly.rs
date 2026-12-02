@@ -107,6 +107,53 @@ pub proof fn lemma_contiguous_le(m: Map<nat, u8>, b: nat)
 }
 
 /// `rfc_contiguous` is total: a `Map` has a finite domain, so some offset is not a key.
+/// `Reassembly::insert`'s count (split out for the rlimit): the offsets the frame adds are those of `[lo, end)` not
+/// yet received (below `base` all are), so the received set grows by exactly them, inside `[0, max(end, old_end))`.
+proof fn lemma_insert_count(ins: Seq<(nat, Seq<u8>)>, b: nat, off: nat, data: Seq<u8>, lo: nat, old_end: nat)
+    requires
+        b <= rfc_contiguous(rfc_received(ins)),
+        lo == (if off < b { b } else { off }),
+        forall|k: nat| #[trigger] rfc_received(ins).contains_key(k) ==> k < old_end,
+    ensures
+        ({
+            let m = rfc_received(ins);
+            let end = off + data.len();
+            let m2 = rfc_received(ins.push((off, data)));
+            let df = if lo < end {
+                Set::<nat>::range(lo, end).filter(|q: nat| !m.contains_key(q))
+            } else {
+                Set::<nat>::empty()
+            };
+            let top = if end > old_end { end } else { old_end };
+            &&& m2.dom() == m.dom() + df
+            &&& m.dom().disjoint(df)
+            &&& m2.dom().len() == m.dom().len() + df.len()
+            &&& m2.dom().len() <= top
+        }),
+{
+    let m = rfc_received(ins);
+    let end = off + data.len();
+    let rr = Set::<nat>::range(off, end);
+    let nf = |q: nat| !m.contains_key(q);
+    let df = rr.difference(m.dom());
+    if lo < end {
+        assert(df =~= Set::<nat>::range(lo, end).filter(nf)) by {
+            lemma_contiguous_exists(m);
+        }
+    } else {
+        assert(df =~= Set::<nat>::empty()) by {
+            lemma_contiguous_exists(m);
+        }
+    }
+    lemma_received_push(ins, off, data);
+    let m2 = rfc_received(ins.push((off, data)));
+    assert(m2.dom() =~= m.dom() + df);
+    vstd::set_lib::lemma_set_disjoint_lens(m.dom(), df);
+    let top = if end > old_end { end } else { old_end };
+    assert(m2.dom().subset_of(Set::<nat>::range(0, top)));
+    vstd::set_lib::lemma_len_subset(m2.dom(), Set::<nat>::range(0, top));
+}
+
 pub proof fn lemma_contiguous_exists(m: Map<nat, u8>)
     ensures
         !m.contains_key(rfc_contiguous(m)),
@@ -557,6 +604,7 @@ impl Reassembly {
     /// Buffers `data` at `off` in the ring. Bytes below `base`, or at an offset already held, are dropped. The caller
     /// keeps `off + data.len()` within the window. Costs the ring's insert: `O(d + PAGE)`, plus the slot vector on the
     /// stream's first byte.
+    #[verifier::spinoff_prover]
     pub fn insert(&mut self, off: u64, data: &[u8]) -> (r: Ghost<nat>)
         requires
             old(self).wf(),
@@ -597,26 +645,7 @@ impl Reassembly {
             (0, Ghost(0))
         };
         proof {
-            // The frame's offsets not received are those at or past `lo`: below `base` all are.
-            let rr = Set::<nat>::range(off as nat, end as nat);
-            let nf = |q: nat| !m.contains_key(q);
-            let df = rr.difference(m.dom());
-            if lo < end {
-                assert(df =~= Set::<nat>::range(lo as nat, end as nat).filter(nf)) by {
-                    lemma_contiguous_exists(m);
-                }
-            } else {
-                assert(df =~= Set::<nat>::empty()) by {
-                    lemma_contiguous_exists(m);
-                }
-            }
-            lemma_received_push(old(self).ins@, off as nat, data@);
-            let m2 = rfc_received(old(self).ins@.push((off as nat, data@)));
-            assert(m2.dom() =~= m.dom() + df);
-            vstd::set_lib::lemma_set_disjoint_lens(m.dom(), df);
-            let top = if end > old(self).end { end } else { old(self).end };
-            assert(m2.dom().subset_of(Set::<nat>::range(0, top as nat)));
-            vstd::set_lib::lemma_len_subset(m2.dom(), Set::<nat>::range(0, top as nat));
+            lemma_insert_count(old(self).ins@, b, off as nat, data@, lo as nat, old(self).end as nat);
         }
         self.cnt = self.cnt + fresh;
         // An empty frame records its offset only: no ring memory for it.

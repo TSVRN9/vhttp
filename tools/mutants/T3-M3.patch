@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/conn/mod.rs b/crates/quic/src/conn/mod.rs
-index e53eda8..e6ce5d2 100644
+index f5e4a16..7aa4bd2 100644
 --- a/crates/quic/src/conn/mod.rs
 +++ b/crates/quic/src/conn/mod.rs
-@@ -13111,7 +13111,6 @@ impl Connection {
+@@ -13132,7 +13132,6 @@ impl Connection {
      {
          proof { reveal(parts::wf_parts); }
          proof {

@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/conn/mod.rs b/crates/quic/src/conn/mod.rs
-index e53eda8..59e5dd1 100644
+index f5e4a16..345240e 100644
 --- a/crates/quic/src/conn/mod.rs
 +++ b/crates/quic/src/conn/mod.rs
-@@ -7418,7 +7418,7 @@ impl Connection {
+@@ -7422,7 +7422,7 @@ impl Connection {
          let ghost mut work: nat = 0;
          if let Some(d) = &mut self.dead {
              // The reaping within `B_PUMP - C_DSTEP` and the step's frees (`DeadStreams::reap`'s cost).

@@ -1037,6 +1037,7 @@ impl Paths {
     /// A PATH_RESPONSE with `data` arrived, on whatever path: it validates the path whose sent
     /// challenge it answers (the lowest such entry), and that path's MTU when the challenge's
     /// datagram reached 1200 bytes.
+    #[verifier::spinoff_prover]
     pub fn on_response(&mut self, data: [u8; 8]) -> (r: Option<PathId>)
         requires
             old(self).wf(),

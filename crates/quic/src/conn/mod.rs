@@ -6691,6 +6691,10 @@ impl Connection {
             assert forall|t: u64| t < u64::MAX && t <= o.now && #[trigger] o.timers_later(t) implies self.timers_later(t) by {
                 assert(self.pto_spec() == o.pto_spec());
             }
+            assert(self.paths_kept(o));
+            assert(self.wf());
+            assert(self.crypto_same(o));
+            assert(self.keeps_later(o));
         }
     }
 
@@ -8597,14 +8601,31 @@ impl Connection {
             }),
     {
         let ghost n0 = fs@.len();
+        let ghost s0 = *self;
+        let ghost v0 = frames_view(fs@);
         self.handshake_done_frame(left, fs, Ghost(base), Ghost(room));
         proof {
             if fs@.len() == n0 + 1 {
                 assert(frames_view(fs@)[n0 as int] == fs@.last()@);
             }
         }
+        let ghost s1 = *self;
+        let ghost v1 = frames_view(fs@);
+        let ghost n1 = fs@.len();
         self.new_cid_frames(left, fs, Ghost(base), Ghost(room));
+        let ghost s2 = *self;
+        let ghost v2 = frames_view(fs@);
+        let ghost n2 = fs@.len();
         self.retire_cid_frames(left, fs, Ghost(base), Ghost(room));
+        proof {
+            // The three steps composed one fact at a time (split for the rlimit).
+            assert(extends(v0, v1) && extends(v1, v2) && extends(v2, frames_view(fs@)));
+            assert(frame_pieces(frames_view(fs@)) == frame_pieces(v0));
+            assert(s1.peer_cids == s0.peer_cids && s1.local_cids == s0.local_cids);
+            assert(s2.peer_cids == s1.peer_cids && s2.hs_done == s1.hs_done);
+            assert(self.local_cids == s2.local_cids && self.hs_done == s2.hs_done);
+            assert(self.tx_kept(s0));
+        }
     }
 
     /// HANDSHAKE_DONE if it is owed and fits: it counts as Sent exactly when it is placed.
