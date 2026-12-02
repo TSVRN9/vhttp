@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/reassembly.rs b/crates/quic/src/reassembly.rs
-index b53959b..db0b868 100644
+index 098b246..450aa9b 100644
 --- a/crates/quic/src/reassembly.rs
 +++ b/crates/quic/src/reassembly.rs
-@@ -712,7 +712,7 @@ impl Reassembly {
+@@ -711,7 +711,7 @@ impl Reassembly {
              lemma_contiguous_exists(m);
              self.r.lemma_wf();
          }
