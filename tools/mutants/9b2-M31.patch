@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/conn/mod.rs b/crates/quic/src/conn/mod.rs
-index aa40c2f..115283e 100644
+index e53eda8..1def831 100644
 --- a/crates/quic/src/conn/mod.rs
 +++ b/crates/quic/src/conn/mod.rs
-@@ -6150,7 +6150,7 @@ impl Connection {
+@@ -6784,7 +6784,7 @@ impl Connection {
          let ghost s0 = *self;
          let Ghost(c1) = self.discard(PacketKind::Initial);
          let ghost s1 = *self;

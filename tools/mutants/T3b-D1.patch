@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/conn/mod.rs b/crates/quic/src/conn/mod.rs
-index aa40c2f..ec15fed 100644
+index e53eda8..319f9ff 100644
 --- a/crates/quic/src/conn/mod.rs
 +++ b/crates/quic/src/conn/mod.rs
-@@ -6245,9 +6245,6 @@ impl Connection {
+@@ -6892,9 +6892,6 @@ impl Connection {
              old(self).phase_spec() is Open && max >= old(self).crypto_contiguous_spec(level) - old(self).crypto_base_spec(
                  level,
              ) ==> final(self).crypto_base_spec(level) == old(self).crypto_contiguous_spec(level),

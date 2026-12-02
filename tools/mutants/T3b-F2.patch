@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/conn/mod.rs b/crates/quic/src/conn/mod.rs
-index aa40c2f..6d8bfe5 100644
+index e53eda8..a47f0dd 100644
 --- a/crates/quic/src/conn/mod.rs
 +++ b/crates/quic/src/conn/mod.rs
-@@ -5948,10 +5948,6 @@ impl Connection {
+@@ -6557,10 +6557,6 @@ impl Connection {
                  self.sent_i.drain_inflight(&mut lost);
                  // Retired at its end, which the glue still checks (RFC 9001 §4.1.3); the store goes to
                  // the teardown slot, freed by `free_teardown`.

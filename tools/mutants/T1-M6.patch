@@ -1,12 +1,12 @@
 diff --git a/crates/quic/src/conn/mod.rs b/crates/quic/src/conn/mod.rs
-index aa40c2f..00f8b86 100644
+index e53eda8..25e2690 100644
 --- a/crates/quic/src/conn/mod.rs
 +++ b/crates/quic/src/conn/mod.rs
-@@ -6022,7 +6022,6 @@ impl Connection {
+@@ -6631,7 +6631,6 @@ impl Connection {
      {
          let now = self.now;
          let none: Vec<u8> = Vec::new();
--        self.close(code, false, none.as_slice(), now);
+-        self.close_body(code, false, none.as_slice(), now);
      }
  
-     //= https://www.rfc-editor.org/rfc/rfc9000#section-10.2.1
+     /// Enters the closing state (the first error wins, §11.1) and drops the streams.

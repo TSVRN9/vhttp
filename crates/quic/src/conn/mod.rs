@@ -2500,6 +2500,579 @@ impl Connection {
         self.pend@ == pend_empty()
     }
 
+    // -------------------------------------------------------------------------
+    // Reading and re-establishing parts (design §8.1 form C): a part's body is in a fn's context only where that fn
+    // reveals it or calls one of these.
+    // -------------------------------------------------------------------------
+
+    /// `wf_parts`'s body, for the fns that read several of its conjuncts.
+    proof fn lemma_parts_facts(c: Connection)
+        requires
+            c.wf_parts(),
+        ensures
+            c.ids.wf(),
+            c.paths.wf(),
+            c.lc.wf(),
+            c.recovery.wf(),
+            c.recv_i.wf() && c.recv_i.kind_spec() is Initial,
+            c.recv_h.wf() && c.recv_h.kind_spec() is Handshake,
+            c.recv_1.wf() && c.recv_1.kind_spec() is OneRtt,
+            c.sent_i.wf(),
+            c.sent_h.wf(),
+            c.sent_1.wf(),
+            crate::crx::crx_ok(c.crx_i, c.crx_h, c.crx_1, c.live_i, c.live_h, c.complete, c.lc.phase_spec() is Open),
+            c.ctx_i.wf(),
+            c.ctx_h.wf(),
+            ctxs_done(c.ctx_i, c.live_i, c.ctx_h, c.live_h),
+            c.local_cids.wf(),
+            c.peer_cids.wf(),
+            local_tp_ok(c.local_tp@),
+            server_tp_wf(c.local_tp@),
+            c.peer_tp matches Some(t) ==> peer_tp_wf(t@),
+            c.complete ==> (c.peer_tp is Some && c.streams is Some) || !(c.lc.phase_spec() is Open),
+            c.complete ==> !c.live_i && !c.live_h,
+            c.chal_used <= 4,
+            c.sent_i.inflight_spec().len() + c.sent_h.inflight_spec().len() + c.sent_1.inflight_spec().len() <= MAX_INFLIGHT,
+            c.paths.has(c.hs_path),
+            cids_only(c.cid_updates@),
+    {
+        reveal(parts::wf_parts);
+    }
+
+    /// `wf_parts`'s bound on the packets in flight, for `poll_transmit`'s ensures.
+    proof fn lemma_parts_inflight(c: Connection)
+        requires
+            c.wf_parts(),
+        ensures
+            c.sent_i.inflight_spec().len() + c.sent_h.inflight_spec().len() + c.sent_1.inflight_spec().len()
+                <= MAX_INFLIGHT,
+    {
+        reveal(parts::wf_parts);
+    }
+
+    /// `wf_streams`'s body, for the ops that read it.
+    proof fn lemma_streams_facts(c: Connection)
+        requires
+            c.wf_streams(),
+        ensures
+            c.streams matches Some(s) ==> s.wf() && !s.failed() && c.lc.phase_spec() is Open,
+            !(c.lc.phase_spec() is Open) ==> c.streams is None,
+            c.dead matches Some(d) ==> d.wf() && !(c.lc.phase_spec() is Open),
+    {
+        reveal(parts::wf_streams);
+    }
+
+    /// `close`, `on_reset_candidate` and `poll_transmit`'s silent close: the phase leaves Open (or stays out of it),
+    /// the streams go to `dead`.
+    #[verifier::spinoff_prover]
+    proof fn close_preserves_wf_parts(o: Connection, n: Connection)
+        requires
+            o.wf_parts(),
+            n == (Connection { now: n.now, lc: n.lc, streams: None, dead: n.dead, polled: n.polled, ..o }),
+            n.lc.wf(),
+            !(n.lc.phase_spec() is Open),
+        ensures
+            n.wf_parts(),
+    {
+        reveal(parts::wf_parts);
+    }
+
+    #[verifier::spinoff_prover]
+    proof fn close_preserves_wf_streams(o: Connection, n: Connection)
+        requires
+            o.wf_streams(),
+            n.streams is None,
+            n.dead == o.dead || (o.streams is Some && (n.dead matches Some(d) && d.wf())),
+            !(n.lc.phase_spec() is Open),
+        ensures
+            n.wf_streams(),
+    {
+        reveal(parts::wf_streams);
+    }
+
+    /// `stream_write`, `stream_reset`, `stream_stop_sending`: only `streams` moved, and it stays well formed.
+    #[verifier::spinoff_prover]
+    proof fn stream_op_preserves_wf_parts(o: Connection, n: Connection)
+        requires
+            o.wf_parts(),
+            n == (Connection { streams: n.streams, ..o }),
+            o.streams is Some ==> n.streams is Some,
+        ensures
+            n.wf_parts(),
+    {
+        reveal(parts::wf_parts);
+    }
+
+    #[verifier::spinoff_prover]
+    proof fn stream_op_preserves_wf_streams(o: Connection, n: Connection)
+        requires
+            o.wf_streams(),
+            n == (Connection { streams: n.streams, ..o }),
+            o.streams is None ==> n.streams is None,
+            n.streams matches Some(s) ==> s.wf() && !s.failed(),
+        ensures
+            n.wf_streams(),
+    {
+        reveal(parts::wf_streams);
+    }
+
+    /// A path edited (`take_path_frames`): `paths` still well formed and holding the handshake path.
+    #[verifier::spinoff_prover]
+    proof fn paths_edit_preserves_wf_parts(o: Connection, n: Connection)
+        requires
+            o.wf_parts(),
+            n == (Connection { paths: n.paths, ..o }),
+            n.paths.wf(),
+            n.paths.has(n.hs_path),
+        ensures
+            n.wf_parts(),
+    {
+        reveal(parts::wf_parts);
+    }
+
+    /// `accept`'s postcondition as a relation (design §8.1): its ensures, text unchanged.
+    pub open spec fn accept_ensures(
+        first: &PlainPacket,
+        datagram_len: usize,
+        path: PathId,
+        now: u64,
+        rand: &[u8; RAND_LEN],
+        local_tp: &TransportParams,
+        r: Option<Connection>,
+    ) -> bool {
+        &&& r is None <==> (!(first.kind is Initial) || datagram_len < MIN_INITIAL_DATAGRAM
+            || first.dcid@.len() < 8 || first.dcid@.len() > MAX_CID_LEN || first.scid@.len()
+            > MAX_CID_LEN || !local_tp_ok(local_tp@))
+        &&& r matches Some(c) ==> c.wf() && c.out_log() == Seq::<SpecOutDatagram>::empty()
+        &&& r matches Some(c) ==> c.settled()
+        &&& r matches Some(c) ==> c.odcid_spec() == first.dcid@
+        //= https://www.rfc-editor.org/rfc/rfc9000#section-7.3
+        //# a mismatch between values received from a peer in these transport
+        //# parameters and the value sent in the corresponding Destination or
+        //# Source Connection ID fields of Initial packets.
+        // The value `on_peer_params` checks initial_source_connection_id against: the Source
+        // Connection ID field of the client's first Initial.
+        &&& r matches Some(c) ==> c.client_scid_spec() == first.scid@
+        // No transport parameters yet: TLS delivers them later (`on_peer_params`).
+        &&& r matches Some(c) ==> !c.peer_tp_known_spec()
+        &&& r matches Some(c) ==> c.crypto_base_spec(PacketKind::Initial) == 0 && c.crypto_base_spec(PacketKind::Handshake) == 0
+        &&& r matches Some(c) ==> c.crypto_backlog() == 0
+    }
+
+    /// `on_datagram`'s postcondition as a relation (design §8.1): its ensures, text unchanged.
+    pub open spec fn on_datagram_ensures(
+        old: Connection,
+        new: Connection,
+        path: PathId,
+        datagram_len: usize,
+        packets: Vec<PlainPacket>,
+        error: Option<(u64, PlainPacket)>,
+        now: u64,
+        rand: &[u8; RAND_LEN],
+        r: Ghost<nat>,
+    ) -> bool {
+        &&& new.wf()
+        &&& new.settled()
+        &&& new.out_log() == old.out_log()
+        // The pipeline half (9b2 Task 10d): `c_unit()` per unit of the packets' load (`plains_load`, at most the
+        // datagram's bytes): the CRYPTO stores' walks and inserts, the stream-layer frames' work, an ACK's stream
+        // removals, the first Handshake packet's discard. Excluded, each a site of docs/rca/2026-11-12-cost-sweep.md
+        // owned by 9b4: the received packet numbers' ranges (Q15), the ACK's walk of the in-flight records (Q16) and,
+        // per acknowledged frame, its SendStream or CRYPTO context's set update (`on_data_acked`, `on_reset_acked`,
+        // O(log n) each, as many as the records acknowledged; carryover cat-C15-9b4), the CID, path and stream-entry
+        // tables (Q13, Q14, Q17-Q20), the frame path's event pushes (Q21), a close (`close_internal`,
+        // `close_on_error`; Class B). TLS's step is quictls's (D14, 9b5). The packets' and frames' buffers it
+        // frees are charged here (`c_pdrop`, `c_dgfix`, fix round 2); their builders are the opening's (Q22-Q25).
+        &&& r@ <= c_dgram(plains_load(crate::protect::plains_view(packets@)))
+        // Nothing handed over: nothing freed, nothing done.
+        &&& packets@.len() == 0 && error is None ==> r@ == 0
+        // The positions held grow by at most the CRYPTO bytes of the packets, and not at all unless open.
+        &&& new.crypto_kept_g(old, plains_crypto(crate::protect::plains_view(packets@)))
+        &&& !(old.phase_spec() is Open) ==> new.crypto_kept(old)
+        // §8.1: a datagram on a known path is counted, and nothing after undoes the count.
+        &&& old.has_path(path) && !(old.phase_spec() is Draining) && !(old.phase_spec() is Closed) ==> recv_counted(
+            old.amp_trace(path),
+            new.amp_trace(path),
+            datagram_len as nat,
+        )
+        // An error alone: it closes the connection iff its header passes the gate.
+        &&& (packets@.len() == 0 && old.phase_spec() is Open ==> (error matches Some((_, h)) && old.gate_spec(path, datagram_len, &h) && old.has_path(path) ==> new.phase_spec() is Closing))
+        &&& packets@.len() == 0 && old.phase_spec() is Open ==> (!(error matches Some((_, h))
+            && old.gate_spec(path, datagram_len, &h)) ==> new.phase_spec() is Open)
+    }
+
+    /// `poll_transmit`'s postcondition as a relation (design §8.1): its ensures, text unchanged.
+    pub open spec fn poll_transmit_ensures(old: Connection, new: Connection, now: u64, r: Option<OutDatagram>) -> bool {
+        &&& new.wf()
+        &&& new.settled()
+        &&& new.out_log() == match r {
+            Some(d) => old.out_log().push(d@),
+            None => old.out_log(),
+        }
+        &&& r matches Some(d) ==> transmit_ok(old, new, d@)
+        &&& new.polled().len() > 0 ==> r is Some
+        &&& r matches Some(d) ==> polled_placed(new.polled(), d@)
+        &&& new.sent(PacketKind::Initial).inflight_spec().len() + new.sent(
+            PacketKind::Handshake,
+        ).inflight_spec().len() + new.sent(PacketKind::OneRtt).inflight_spec().len()
+            <= MAX_INFLIGHT
+        // P2.
+        &&& r matches Some(d) ==> initial_padded(d@)
+        // P3.
+        &&& old.phase_spec() is Draining || old.phase_spec() is Closed ==> r is None
+        &&& r matches Some(d) ==> (old.phase_spec() is Closing ==> only_close(d@) && new.close_sent(
+            old,
+            out_datagram_len(d@),
+        ))
+        // P6.
+        &&& r matches Some(d) ==> same_dcid(d@)
+        // P17.
+        &&& r matches Some(d) ==> (old.mtu_failed_at(d@.path) ==> mtu_failed_frames(d@))
+        // P12.
+        &&& r matches Some(d) ==> new.responses_echoed(old, d@)
+        // §8.2.1: challenge data is what was drawn for the path.
+        &&& r matches Some(d) ==> old.challenges_recorded(d@)
+        // P13.
+        &&& r matches Some(d) ==> path_expanded(d@, old.budget_at(d@.path))
+        // P14.
+        &&& r matches Some(d) ==> new.dcid_unshared(d@)
+        // §12.3.
+        &&& old.phase_spec() is Open ==> forall|k: PacketKind|
+            #[trigger] old.live(k) && old.sent(k).next_pn_spec() == PN_MAX ==> r is None
+                && new.phase_spec() is Closed
+        // A send moves no timer to `now` or before.
+        &&& now < u64::MAX && old.timers_later(now) ==> new.timers_later(now)
+        // §13.2.1: nothing more to send, so no ACK that could go is due.
+        &&& r is None ==> new.acks_later(now)
+        // The nonce's domain (3e `protect_ok`): every packet number is below 2^62 - 1.
+        &&& r matches Some(d) ==> forall|i: int|
+            0 <= i < d@.packets.len() ==> (#[trigger] d@.packets[i]).pn < PN_MAX
+        &&& new.crypto_kept(old)
+        &&& drained_kept(new, old)
+    }
+
+    /// `on_timeout`'s postcondition as a relation (design §8.1): its ensures, text unchanged.
+    pub open spec fn on_timeout_ensures(old: Connection, new: Connection, now: u64, rand: &[u8; RAND_LEN]) -> bool {
+        &&& new.wf()
+        &&& new.settled()
+        &&& new.out_log() == old.out_log()
+        &&& new.timed_out(old, now)
+        &&& new.timers_later(now)
+        &&& now <= new.now_spec()
+        &&& new.crypto_kept(old)
+        &&& drained_kept(new, old)
+    }
+
+    /// `close`'s postcondition as a relation (design §8.1): its ensures, text unchanged.
+    pub open spec fn close_ensures(
+        old: Connection,
+        new: Connection,
+        code: u64,
+        app: bool,
+        reason: &[u8],
+        now: u64,
+    ) -> bool {
+        &&& new.paths_kept(old)
+        &&& new.wf()
+        &&& new.settled()
+        &&& new.out_log() == old.out_log()
+        &&& old.phase_spec() is Open ==> new.phase_spec() is Closing
+        &&& !(old.phase_spec() is Open) ==> new.phase_spec() == old.phase_spec()
+        &&& old.phase_spec() is Open ==> new.close_spec() == Some((app, code, reason_cap(reason@)))
+        &&& !(old.phase_spec() is Open) ==> new.close_spec() == old.close_spec()
+        &&& new.events_spec() == old.events_spec()
+        &&& new.keeps_later(old)
+        &&& new.crypto_same(old)
+    }
+
+    /// `discard_closed`'s postcondition as a relation (design §8.1): its ensures, text unchanged.
+    pub open spec fn discard_closed_ensures(old: Connection, new: Connection, r: Ghost<nat>) -> bool {
+        &&& new.rx_measure() <= old.rx_measure()
+        &&& new.wf()
+        &&& new.settled()
+        &&& new.out_log() == old.out_log()
+        &&& new.phase_spec() == old.phase_spec()
+        &&& new.close_spec() == old.close_spec()
+        &&& new.crypto_kept(old)
+        &&& drained_kept(new, old)
+        &&& new.live(PacketKind::OneRtt) == old.live(PacketKind::OneRtt)
+        &&& !(old.phase_spec() is Closed) ==> new == old
+        &&& old.phase_spec() is Closed ==> !new.live(PacketKind::Initial) && !new.live(
+            PacketKind::Handshake,
+        )
+        &&& old.phase_spec() is Closed && (forall|k: PacketKind| #[trigger] old.crypto_held(k) == 0)
+            ==> new.closed_retired()
+        &&& r@ <= 2 * (crate::avl::c_join2() * 127 + 1 + c_sfree())
+    }
+
+    /// `backlog_step`'s postcondition as a relation (design §8.1): its ensures, text unchanged.
+    pub open spec fn backlog_step_ensures(old: Connection, new: Connection, r: Ghost<nat>) -> bool {
+        &&& new.wf()
+        &&& new.settled()
+        &&& old.crypto_td_total() > 0 ==> new.crypto_backlog() < old.crypto_backlog()
+        &&& old.crypto_td_total() > 0 ==> new.crypto_td_total() < old.crypto_td_total()
+        &&& new.crypto_td_total() <= old.crypto_td_total()
+        &&& new.crypto_kept(old)
+        &&& drained_kept(new, old)
+        &&& new.out_log() == old.out_log()
+        &&& new.phase_spec() == old.phase_spec()
+        &&& new.close_spec() == old.close_spec()
+        &&& forall|k: PacketKind| #[trigger] new.crypto_end_spec(k) == old.crypto_end_spec(k)
+        &&& forall|k: PacketKind| #[trigger] new.crypto_held(k) == old.crypto_held(k)
+        &&& forall|k: PacketKind| #[trigger] new.crypto_contiguous_spec(k) == old.crypto_contiguous_spec(k)
+        &&& forall|k: PacketKind| #[trigger] new.crypto_base_spec(k) == old.crypto_base_spec(k)
+        &&& forall|k: PacketKind, p: nat| #[trigger] new.crypto_received(k, p) == old.crypto_received(k, p)
+        &&& forall|k: PacketKind| #[trigger] new.live(k) == old.live(k)
+        &&& new.peer_tp_known_spec() == old.peer_tp_known_spec()
+        &&& new.rx_measure() <= old.rx_measure()
+        &&& old.stream_backlog() ==> new.rx_measure() < old.rx_measure()
+        // The send side's teardown (D10 (e)): a CRYPTO send context's slot or a closed connection's streams.
+        &&& old.crypto_td_total() == 0 && old.td_pending() ==> new.rx_measure() < old.rx_measure()
+        &&& r@ <= B_PUMP + c_dsome()
+    }
+
+    /// `free_teardown`'s postcondition as a relation (design §8.1): its ensures, text unchanged.
+    pub open spec fn free_teardown_ensures(old: Connection, new: Connection, r: Ghost<nat>) -> bool {
+        &&& new.rx_measure() <= old.rx_measure()
+        &&& old.crypto_td_total() == 0 && old.td_pending() ==> new.rx_measure() < old.rx_measure()
+        &&& new.wf()
+        &&& new.settled()
+        &&& r@ <= B_PUMP
+        &&& old.crypto_td_total() > 0 ==> new.crypto_backlog() < old.crypto_backlog()
+        &&& old.crypto_td_total() > 0 ==> new.crypto_td_total() < old.crypto_td_total()
+        &&& new.crypto_td_total() <= old.crypto_td_total()
+        &&& new.crypto_kept(old)
+        &&& drained_kept(new, old)
+        &&& new.out_log() == old.out_log()
+        &&& new.phase_spec() == old.phase_spec()
+        &&& new.close_spec() == old.close_spec()
+        &&& forall|k: PacketKind| #[trigger] new.crypto_end_spec(k) == old.crypto_end_spec(k)
+        &&& forall|k: PacketKind| #[trigger] new.crypto_held(k) == old.crypto_held(k)
+        &&& forall|k: PacketKind| #[trigger] new.crypto_contiguous_spec(k) == old.crypto_contiguous_spec(k)
+        &&& forall|k: PacketKind| #[trigger] new.crypto_base_spec(k) == old.crypto_base_spec(k)
+        &&& forall|k: PacketKind, p: nat| #[trigger] new.crypto_received(k, p) == old.crypto_received(k, p)
+        &&& forall|k: PacketKind| #[trigger] new.live(k) == old.live(k)
+        &&& new.peer_tp_known_spec() == old.peer_tp_known_spec()
+    }
+
+    /// `crypto_read`'s postcondition as a relation (design §8.1): its ensures, text unchanged.
+    pub open spec fn crypto_read_ensures(
+        old: Connection,
+        new: Connection,
+        level: PacketKind,
+        max: u64,
+        old_out: CapVec<u8>,
+        new_out: CapVec<u8>,
+        r: Ghost<nat>,
+    ) -> bool {
+        &&& new.rx_measure() <= old.rx_measure()
+        &&& new.wf()
+        &&& new.settled()
+        &&& new_out.wf()
+        &&& new_out.cap() == old_out.cap()
+        &&& new.out_log() == old.out_log()
+        &&& new_out@.len() <= old.crypto_end_spec(level) - old.crypto_base_spec(level)
+        &&& old.phase_spec() is Open ==> new_out@.len() == crypto_read_len(old, level, max)
+        &&& old.phase_spec() is Open ==> new.crypto_base_spec(level) == old.crypto_base_spec(level)
+            + new_out@.len()
+        // A read of at least the unread bytes drains the level.
+        &&& old.phase_spec() is Open && max >= old.crypto_contiguous_spec(level) - old.crypto_base_spec(
+            level,
+        ) ==> new.crypto_base_spec(level) == old.crypto_contiguous_spec(level)
+        &&& old.phase_spec() is Open && max >= old.crypto_contiguous_spec(level) - old.crypto_base_spec(
+            level,
+        ) ==> crypto_drained(new, level)
+        &&& old.crypto_end_spec(level) <= old.crypto_base_spec(level) ==> new_out@.len() == 0
+        // The read hands over exactly the bytes its offset passes; no other level's moves.
+        &&& new.crypto_kept_but(old, Some(level))
+        &&& new.peer_tp_known_spec() == old.peer_tp_known_spec()
+        &&& !(old.phase_spec() is Open) ==> new_out@.len() == 0
+        &&& new.phase_spec() == old.phase_spec()
+        &&& drained_kept(new, old)
+        &&& new.crypto_held(level) + new_out@.len() == old.crypto_held(level)
+        &&& new.crypto_backlog() + new_out@.len() == old.crypto_backlog()
+        // The cost: linear in the bytes it may take (`CryptoStream::read`).
+        &&& r@ <= 18 * crypto_read_len(old, level, max) + 5608
+    }
+
+    /// `crypto_write`'s postcondition as a relation (design §8.1): its ensures, text unchanged.
+    pub open spec fn crypto_write_ensures(old: Connection, new: Connection, level: PacketKind, data: &[u8]) -> bool {
+        &&& new.rx_measure() <= old.rx_measure()
+        &&& new.wf()
+        &&& new.settled()
+        &&& new.out_log() == old.out_log()
+        &&& new.crypto_kept(old)
+        &&& new.crypto_end_spec(PacketKind::Initial) == old.crypto_end_spec(PacketKind::Initial)
+        &&& new.phase_spec() == old.phase_spec()
+        &&& drained_kept(new, old)
+        &&& new.crypto_flushed(level)
+    }
+
+    /// `on_peer_params`'s postcondition as a relation (design §8.1): its ensures, text unchanged.
+    pub open spec fn on_peer_params_ensures(old: Connection, new: Connection, tp: &TransportParams, now: u64) -> bool {
+        &&& new.rx_measure() <= old.rx_measure()
+        &&& new.wf()
+        &&& new.settled()
+        &&& new.out_log() == old.out_log()
+        &&& old.phase_spec() is Open && !(new.phase_spec() is Open) ==> {
+            &&& new.phase_spec() is Closing
+            &&& new.close_spec() == Some((false, TRANSPORT_PARAMETER_ERROR, Seq::<u8>::empty()))
+            &&& tp@.initial_source_connection_id != Some(old.client_scid_spec())
+        }
+        &&& old.phase_spec() is Open && !old.peer_tp_known_spec() ==> (!(new.phase_spec() is Open)
+            <==> tp@.initial_source_connection_id != Some(old.client_scid_spec()))
+        &&& old.phase_spec() is Open && !old.peer_tp_known_spec() && tp@.initial_source_connection_id is None
+            ==> new.phase_spec() is Closing
+            && new.close_spec() == Some((false, TRANSPORT_PARAMETER_ERROR, Seq::<u8>::empty()))
+        &&& !(old.phase_spec() is Open) ==> new.phase_spec() == old.phase_spec()
+            && new.close_spec() == old.close_spec()
+        &&& new.crypto_kept_base(old)
+        &&& new.crypto_end_spec(PacketKind::Initial) == old.crypto_end_spec(PacketKind::Initial)
+        &&& drained_kept(new, old)
+    }
+
+    /// `on_handshake_complete`'s postcondition as a relation (design §8.1): its ensures, text unchanged.
+    pub open spec fn on_handshake_complete_ensures(
+        old: Connection,
+        new: Connection,
+        alpn: &[u8],
+        now: u64,
+        rand: &[u8; RAND_LEN],
+        r: Ghost<nat>,
+    ) -> bool {
+        &&& new.rx_measure() <= old.rx_measure()
+        // §8.1: an open, not yet complete connection whose ALPN is not `h3` closes with 0x0178.
+        &&& old.phase_spec() is Open && !old.live(PacketKind::OneRtt) && alpn@ != seq![0x68u8, 0x33u8]
+            ==> new.phase_spec() is Closing
+            && new.close_spec() == Some((false, (CRYPTO_ERROR_BASE + 0x78) as u64, Seq::<u8>::empty()))
+        &&& new.wf()
+        &&& new.settled()
+        &&& new.out_log() == old.out_log()
+        &&& new.crypto_kept(old)
+        &&& new.crypto_end_spec(PacketKind::Initial) == old.crypto_end_spec(PacketKind::Initial)
+        &&& new.phase_spec() is Open ==> old.phase_spec() is Open
+        &&& drained_kept(new, old)
+        &&& new.phase_spec() is Open ==> new.live(PacketKind::OneRtt)
+        &&& new.live(PacketKind::OneRtt) ==> crypto_drained(new, PacketKind::Initial)
+            && crypto_drained(new, PacketKind::Handshake)
+        // Initial's and Handshake's retires, only in the call that completes. Excluded: `discard`'s own (above),
+        // `issue_cids` and a close (`close_internal`): the cost sweep's other sites (9b4).
+        &&& r@ <= (if !old.live(PacketKind::OneRtt) && new.live(PacketKind::OneRtt) {
+            2 * (crate::avl::c_join2() * 127 + 1 + c_sfree())
+        } else {
+            0
+        })
+    }
+
+    /// `on_tls_alert`'s postcondition as a relation (design §8.1): its ensures, text unchanged.
+    pub open spec fn on_tls_alert_ensures(old: Connection, new: Connection, alert: u8, now: u64) -> bool {
+        &&& new.rx_measure() <= old.rx_measure()
+        &&& new.wf()
+        &&& new.settled()
+        &&& new.out_log() == old.out_log()
+        &&& old.phase_spec() is Open ==> new.phase_spec() is Closing
+            && new.close_spec() == Some((false, (CRYPTO_ERROR_BASE + alert as u64) as u64, Seq::<u8>::empty()))
+        &&& !(old.phase_spec() is Open) ==> new.phase_spec() == old.phase_spec()
+            && new.close_spec() == old.close_spec()
+        &&& new.crypto_kept(old)
+    }
+
+    /// `stream_write`'s postcondition as a relation (design §8.1): its ensures, text unchanged.
+    pub open spec fn stream_write_ensures(
+        old: Connection,
+        new: Connection,
+        id: u64,
+        data: &[u8],
+        fin: bool,
+        r: Result<usize, ()>,
+    ) -> bool {
+        &&& new.wf()
+        &&& new.settled()
+        &&& new.out_log() == old.out_log()
+        &&& r matches Ok(n) ==> n <= data@.len() && (n < data@.len() ==> n == old.send_room_spec(id))
+        &&& r matches Ok(n) ==> (n > 0 || data@.len() == 0 && fin) ==> new.fin_written(id) == (fin && n
+            == data@.len())
+        &&& (r matches Ok(n) && n == data@.len() ==> new.flushed(id))
+        &&& new.events_spec() == old.events_spec()
+        &&& new.keeps_later(old)
+    }
+
+    /// `stream_reset`'s postcondition as a relation (design §8.1): its ensures, text unchanged.
+    pub open spec fn stream_reset_ensures(old: Connection, new: Connection, id: u64, code: u64) -> bool {
+        &&& new.wf()
+        &&& new.settled()
+        &&& new.out_log() == old.out_log()
+        &&& new.events_spec() == old.events_spec()
+        &&& new.keeps_later(old)
+    }
+
+    /// `stream_stop_sending`'s postcondition as a relation (design §8.1): its ensures, text unchanged.
+    pub open spec fn stream_stop_sending_ensures(old: Connection, new: Connection, id: u64, code: u64) -> bool {
+        &&& new.wf()
+        &&& new.settled()
+        &&& new.out_log() == old.out_log()
+        &&& new.events_spec() == old.events_spec()
+        &&& new.keeps_later(old)
+    }
+
+    /// `on_reset_candidate`'s postcondition as a relation (design §8.1): its ensures, text unchanged.
+    pub open spec fn on_reset_candidate_ensures(old: Connection, new: Connection, tail: &[u8; 16], now: u64) -> bool {
+        &&& new.wf()
+        &&& new.settled()
+        &&& new.out_log() == old.out_log()
+        &&& old.reset_matches(tail@) && old.phase_spec() is Open ==> new.phase_spec() is Draining
+        &&& old.reset_matches(tail@) ==> !(new.phase_spec() is Open)
+        &&& !old.reset_matches(tail@) ==> new.phase_spec() == old.phase_spec()
+        &&& forall|q: PathId| #[trigger] new.amp_trace(q) == old.amp_trace(q)
+        &&& new.crypto_kept(old)
+        &&& drained_kept(new, old)
+    }
+
+    /// `poll_stream_events`'s postcondition as a relation (design §8.1): its ensures, text unchanged.
+    pub open spec fn poll_stream_events_ensures(
+        old: Connection,
+        new: Connection,
+        old_out: Vec<StreamEvent>,
+        new_out: Vec<StreamEvent>,
+    ) -> bool {
+        &&& new.wf()
+        &&& new.settled()
+        &&& new.out_log() == old.out_log()
+        &&& new_out@ == old_out@ + old.events_spec()
+        &&& new.events_spec().len() == 0
+        &&& new.keeps_later(old)
+    }
+
+    /// `poll_cid_updates`'s postcondition as a relation (design §8.1): its ensures, text unchanged.
+    pub open spec fn poll_cid_updates_ensures(
+        old: Connection,
+        new: Connection,
+        old_out: Vec<CidUpdate>,
+        new_out: Vec<CidUpdate>,
+    ) -> bool {
+        &&& new.wf()
+        &&& new.settled()
+        &&& new.out_log() == old.out_log()
+        &&& new.updates_spec().len() == 0
+        &&& new.tokens_in_sync()
+        &&& new_out@.len() >= old_out@.len() + old.updates_spec().len()
+        &&& forall|i: int|
+            0 <= i < old.updates_spec().len() ==> #[trigger] new_out@[old_out@.len()
+                + i] == old.updates_spec()[i]
+        &&& removes_before_adds(new_out@.skip(old_out@.len() as int))
+        &&& tokens_changed(
+            new_out@.skip(old_out@.len() as int),
+            old.registered(),
+            new.registered(),
+        )
+        &&& tokens_covered(
+            new_out@.skip(old_out@.len() as int),
+            old.registered(),
+            new.registered(),
+        )
+        &&& new.keeps_later(old)
+    }
+
     /// §9.5: no path holds an unused peer CID, so `use_next()` never reuses a path's CID.
     proof fn lemma_unused_cid_unheld(&self, i: int, q: PathId)
         requires
@@ -2529,8 +3102,24 @@ impl Connection {
 
     /// A connection for this client's first Initial. Nothing is processed or counted: the
     /// shell next calls `on_datagram` with the whole datagram.
-    #[verifier::spinoff_prover]
     pub fn accept(
+        first: &PlainPacket,
+        datagram_len: usize,
+        path: PathId,
+        now: u64,
+        rand: &[u8; RAND_LEN],
+        local_tp: &TransportParams,
+    ) -> (r: Option<Connection>)
+        requires
+            plain_wf(first@),
+        ensures
+            Self::accept_ensures(first, datagram_len, path, now, rand, local_tp, r),
+    {
+        Self::accept_body(first, datagram_len, path, now, rand, local_tp)
+    }
+
+    #[verifier::spinoff_prover]
+    fn accept_body(
         first: &PlainPacket,
         datagram_len: usize,
         path: PathId,
@@ -2753,17 +3342,37 @@ impl Connection {
         &&& !is_stream_layer_frame(f) ==> n.streams == self.streams
     }
 
+    /// A datagram of `datagram_len` bytes on `path`, with its decrypted packets in order: 3e discards
+    /// a packet it cannot decrypt and hands over the rest. `error` is the connection error that
+    /// stopped the datagram, with its packet's header (frames empty): after the packets, it closes
+    /// the connection only if that header passes the gate a packet would (`close_on_error`).
+    pub fn on_datagram(
+        &mut self,
+        path: PathId,
+        datagram_len: usize,
+        packets: Vec<PlainPacket>,
+        error: Option<(u64, PlainPacket)>,
+        now: u64,
+        rand: &[u8; RAND_LEN],
+    ) -> (r: Ghost<nat>)
+        requires
+            old(self).wf(),
+            old(self).settled(),
+            forall|i: int| 0 <= i < packets@.len() ==> plain_wf(#[trigger] packets@[i]@),
+            error matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
+        ensures
+            Self::on_datagram_ensures(*old(self), *final(self), path, datagram_len, packets, error, now, rand, r),
+    {
+        self.on_datagram_body(path, datagram_len, packets, error, now, rand)
+    }
+
     //= https://www.rfc-editor.org/rfc/rfc9000#section-12.2
     //# For example, if decryption fails (because the keys are
     //# not available or for any other reason), the receiver MAY either
     //# discard or buffer the packet for later processing and MUST attempt to
     //# process the remaining packets.
-    /// A datagram of `datagram_len` bytes on `path`, with its decrypted packets in order: 3e discards
-    /// a packet it cannot decrypt and hands over the rest. `error` is the connection error that
-    /// stopped the datagram, with its packet's header (frames empty): after the packets, it closes
-    /// the connection only if that header passes the gate a packet would (`close_on_error`).
     #[verifier::spinoff_prover]
-    pub fn on_datagram(
+    fn on_datagram_body(
         &mut self,
         path: PathId,
         datagram_len: usize,
@@ -3188,7 +3797,7 @@ impl Connection {
         }
         let now = self.now;
         let reason: Vec<u8> = Vec::new();
-        self.close(code, false, reason.as_slice(), now);
+        self.close_body(code, false, reason.as_slice(), now);
     }
 
     /// `path` is known, or now added; false at `MAX_PATHS`.
@@ -6022,15 +6631,26 @@ impl Connection {
     {
         let now = self.now;
         let none: Vec<u8> = Vec::new();
-        self.close(code, false, none.as_slice(), now);
+        self.close_body(code, false, none.as_slice(), now);
+    }
+
+    /// Enters the closing state (the first error wins, §11.1) and drops the streams.
+    pub fn close(&mut self, code: u64, app: bool, reason: &[u8], now: u64)
+        requires
+            old(self).wf(),
+            old(self).settled(),
+            code <= VARINT_MAX,
+        ensures
+            Self::close_ensures(*old(self), *final(self), code, app, reason, now),
+    {
+        self.close_body(code, app, reason, now)
     }
 
     //= https://www.rfc-editor.org/rfc/rfc9000#section-10.2.1
     //# An endpoint enters the closing state after initiating an immediate
     //# close.
-    /// Enters the closing state (the first error wins, §11.1) and drops the streams.
     #[verifier::spinoff_prover]
-    pub fn close(&mut self, code: u64, app: bool, reason: &[u8], now: u64)
+    fn close_body(&mut self, code: u64, app: bool, reason: &[u8], now: u64)
         requires
             old(self).wf(),
             old(self).settled(),
@@ -6048,8 +6668,11 @@ impl Connection {
             final(self).keeps_later(*old(self)),
             final(self).crypto_same(*old(self)),
     {
-        proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
+        proof { reveal(parts::wf_parts); }
         let ghost o = *self;
+        proof {
+            Connection::lemma_streams_facts(o);
+        }
         if now > self.now {
             self.now = now;
         }
@@ -6062,6 +6685,7 @@ impl Connection {
         self.bury_streams();
         proof {
             Connection::lemma_streams_conn(cs, *self);
+            Connection::close_preserves_wf_streams(o, *self);
         }
         proof {
             assert forall|t: u64| t < u64::MAX && t <= o.now && #[trigger] o.timers_later(t) implies self.timers_later(t) by {
@@ -6120,8 +6744,18 @@ impl Connection {
     /// `MAX_INFLIGHT` records moved) and recovery reset (`on_space_discarded`), the old receive state's drop
     /// (`RecvPns::new` replacing `recv_i`/`recv_h`) and the CID update's push (Q27): the cost sweep's other sites
     /// (docs/rca/2026-11-12-cost-sweep.md, owner 9b4).
-    #[verifier::spinoff_prover]
     pub fn discard_closed(&mut self) -> (r: Ghost<nat>)
+        requires
+            old(self).wf(),
+            old(self).settled(),
+        ensures
+            Self::discard_closed_ensures(*old(self), *final(self), r),
+    {
+        self.discard_closed_body()
+    }
+
+    #[verifier::spinoff_prover]
+    fn discard_closed_body(&mut self) -> (r: Ghost<nat>)
         requires
             old(self).wf(),
             old(self).settled(),
@@ -6222,8 +6856,21 @@ impl Connection {
 
     /// Moves `min(max, unread)` of `level`'s in-order CRYPTO bytes into the empty `out`, an exact buffer for them
     /// (`crypto_read_len`); nothing once the connection is no longer open.
-    #[verifier::spinoff_prover]
     pub fn crypto_read(&mut self, level: PacketKind, max: u64, out: &mut CapVec<u8>) -> (r: Ghost<nat>)
+        requires
+            old(self).wf(),
+            old(self).settled(),
+            old(out).wf(),
+            old(out)@.len() == 0,
+            old(out).cap() >= crypto_read_len(*old(self), level, max),
+        ensures
+            Self::crypto_read_ensures(*old(self), *final(self), level, max, *old(out), *final(out), r),
+    {
+        self.crypto_read_body(level, max, out)
+    }
+
+    #[verifier::spinoff_prover]
+    fn crypto_read_body(&mut self, level: PacketKind, max: u64, out: &mut CapVec<u8>) -> (r: Ghost<nat>)
         requires
             old(self).wf(),
             old(self).settled(),
@@ -6420,6 +7067,16 @@ impl Connection {
             old(self).wf(),
             old(self).settled(),
         ensures
+            Self::backlog_step_ensures(*old(self), *final(self), r),
+    {
+        self.backlog_step_body()
+    }
+
+    fn backlog_step_body(&mut self) -> (r: Ghost<nat>)
+        requires
+            old(self).wf(),
+            old(self).settled(),
+        ensures
             final(self).wf(),
             final(self).settled(),
             old(self).crypto_td_total() > 0 ==> final(self).crypto_backlog() < old(self).crypto_backlog(),
@@ -6448,7 +7105,7 @@ impl Connection {
         let ghost c0 = *self;
         let Ghost(cs) = self.deliver_streams();
         let ghost c1 = *self;
-        let Ghost(ct) = self.free_teardown();
+        let Ghost(ct) = self.free_teardown_body();
         proof {
             Connection::lemma_pump_frame(c0, c1);
         }
@@ -6511,8 +7168,18 @@ impl Connection {
     /// Frees part of the first non-empty teardown slot (a CRYPTO level's, a CRYPTO send context's, a closed
     /// connection's streams): at least one node or entry while any remain, at most `B_PUMP` units of work. Nothing
     /// else changes.
-    #[verifier::spinoff_prover]
     pub fn free_teardown(&mut self) -> (r: Ghost<nat>)
+        requires
+            old(self).wf(),
+            old(self).settled(),
+        ensures
+            Self::free_teardown_ensures(*old(self), *final(self), r),
+    {
+        self.free_teardown_body()
+    }
+
+    #[verifier::spinoff_prover]
+    fn free_teardown_body(&mut self) -> (r: Ghost<nat>)
         requires
             old(self).wf(),
             old(self).settled(),
@@ -6825,8 +7492,19 @@ impl Connection {
     }
 
     /// Queues CRYPTO data for `level`; ignored once its space is discarded.
-    #[verifier::spinoff_prover]
     pub fn crypto_write(&mut self, level: PacketKind, data: &[u8])
+        requires
+            old(self).wf(),
+            old(self).settled(),
+            !(level is OneRtt),
+        ensures
+            Self::crypto_write_ensures(*old(self), *final(self), level, data),
+    {
+        self.crypto_write_body(level, data)
+    }
+
+    #[verifier::spinoff_prover]
+    fn crypto_write_body(&mut self, level: PacketKind, data: &[u8])
         requires
             old(self).wf(),
             old(self).settled(),
@@ -6879,6 +7557,18 @@ impl Connection {
         }
     }
 
+    /// TLS delivered the client's transport parameters.
+    pub fn on_peer_params(&mut self, tp: &TransportParams, now: u64)
+        requires
+            old(self).wf(),
+            old(self).settled(),
+            peer_tp_wf(tp@),
+        ensures
+            Self::on_peer_params_ensures(*old(self), *final(self), tp, now),
+    {
+        self.on_peer_params_body(tp, now)
+    }
+
     //= https://www.rfc-editor.org/rfc/rfc9000#section-7.3
     //# An endpoint MUST treat the following as a connection error of type
     //# TRANSPORT_PARAMETER_ERROR or PROTOCOL_VIOLATION:
@@ -6894,9 +7584,8 @@ impl Connection {
     //# or the absence of the original_destination_connection_id transport
     //# parameter from the server as a connection error of type
     //# TRANSPORT_PARAMETER_ERROR.
-    /// TLS delivered the client's transport parameters.
     #[verifier::spinoff_prover]
-    pub fn on_peer_params(&mut self, tp: &TransportParams, now: u64)
+    fn on_peer_params_body(&mut self, tp: &TransportParams, now: u64)
         requires
             old(self).wf(),
             old(self).settled(),
@@ -6944,14 +7633,24 @@ impl Connection {
         }
     }
 
+    /// TLS finished, with this ALPN. After this no long-header packet is built.
+    pub fn on_handshake_complete(&mut self, alpn: &[u8], now: u64, rand: &[u8; RAND_LEN]) -> (r: Ghost<nat>)
+        requires
+            old(self).wf(),
+            old(self).settled(),
+        ensures
+            Self::on_handshake_complete_ensures(*old(self), *final(self), alpn, now, rand, r),
+    {
+        self.on_handshake_complete_body(alpn, now, rand)
+    }
+
     //= https://www.rfc-editor.org/rfc/rfc9001#section-8.1
     //# When using ALPN, endpoints MUST immediately close a connection (see
     //# Section 10.2 of [QUIC-TRANSPORT]) with a no_application_protocol TLS
     //# alert (QUIC error code 0x0178; see Section 4.8) if an application
     //# protocol is not negotiated.
-    /// TLS finished, with this ALPN. After this no long-header packet is built.
     #[verifier::spinoff_prover]
-    pub fn on_handshake_complete(&mut self, alpn: &[u8], now: u64, rand: &[u8; RAND_LEN]) -> (r: Ghost<nat>)
+    fn on_handshake_complete_body(&mut self, alpn: &[u8], now: u64, rand: &[u8; RAND_LEN]) -> (r: Ghost<nat>)
         requires
             old(self).wf(),
             old(self).settled(),
@@ -7064,15 +7763,25 @@ impl Connection {
         Ghost(work)
     }
 
+    /// TLS failed with this alert (RFC 9001 §4.8).
+    pub fn on_tls_alert(&mut self, alert: u8, now: u64)
+        requires
+            old(self).wf(),
+            old(self).settled(),
+        ensures
+            Self::on_tls_alert_ensures(*old(self), *final(self), alert, now),
+    {
+        self.on_tls_alert_body(alert, now)
+    }
+
     //= https://www.rfc-editor.org/rfc/rfc9001#section-4.8
     //# A TLS alert is converted into a QUIC connection error.  The
     //# AlertDescription value is added to 0x0100 to produce a QUIC error
     //# code from the range reserved for CRYPTO_ERROR; see Section 20.1 of
     //# [QUIC-TRANSPORT].  The resulting value is sent in a QUIC
     //# CONNECTION_CLOSE frame of type 0x1c.
-    /// TLS failed with this alert (RFC 9001 §4.8).
     #[verifier::spinoff_prover]
-    pub fn on_tls_alert(&mut self, alert: u8, now: u64)
+    fn on_tls_alert_body(&mut self, alert: u8, now: u64)
         requires
             old(self).wf(),
             old(self).settled(),
@@ -7168,15 +7877,7 @@ impl Connection {
             old(self).wf(),
             old(self).settled(),
         ensures
-            final(self).wf(),
-            final(self).settled(),
-            final(self).out_log() == old(self).out_log(),
-            r matches Ok(n) ==> n <= data@.len() && (n < data@.len() ==> n == old(self).send_room_spec(id)),
-            r matches Ok(n) ==> (n > 0 || data@.len() == 0 && fin) ==> final(self).fin_written(id) == (fin && n
-                == data@.len()),
-            r matches Ok(n) && n == data@.len() ==> final(self).flushed(id),
-            final(self).events_spec() == old(self).events_spec(),
-            final(self).keeps_later(*old(self)),
+            Self::stream_write_ensures(*old(self), *final(self), id, data, fin, r),
     {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         let ghost o = *self;
@@ -7214,6 +7915,12 @@ impl Connection {
         proof {
             Connection::lemma_streams_conn(cw, *self);
             self.lemma_keeps_streams(o);
+            // The relation's clauses one at a time (the folded goal alone costs half again; acceptance's ratchet
+            // keeps this op unsplit).
+            assert(self.wf());
+            assert(self.settled());
+            assert(self.out_log() == o.out_log());
+            assert(self.events_spec() == o.events_spec());
         }
         r
     }
@@ -7224,8 +7931,19 @@ impl Connection {
     }
 
     /// The application abandons sending on `id` (RESET_STREAM).
-    #[verifier::spinoff_prover]
     pub fn stream_reset(&mut self, id: u64, code: u64)
+        requires
+            old(self).wf(),
+            old(self).settled(),
+            code <= VARINT_MAX,
+        ensures
+            Self::stream_reset_ensures(*old(self), *final(self), id, code),
+    {
+        self.stream_reset_body(id, code)
+    }
+
+    #[verifier::spinoff_prover]
+    fn stream_reset_body(&mut self, id: u64, code: u64)
         requires
             old(self).wf(),
             old(self).settled(),
@@ -7249,8 +7967,19 @@ impl Connection {
     }
 
     /// The application stops reading `id` (STOP_SENDING).
-    #[verifier::spinoff_prover]
     pub fn stream_stop_sending(&mut self, id: u64, code: u64)
+        requires
+            old(self).wf(),
+            old(self).settled(),
+            code <= VARINT_MAX,
+        ensures
+            Self::stream_stop_sending_ensures(*old(self), *final(self), id, code),
+    {
+        self.stream_stop_sending_body(id, code)
+    }
+
+    #[verifier::spinoff_prover]
+    fn stream_stop_sending_body(&mut self, id: u64, code: u64)
         requires
             old(self).wf(),
             old(self).settled(),
@@ -7278,6 +8007,18 @@ impl Connection {
         reset_match(self.peer_cids.entries(), tail)
     }
 
+    /// A datagram's last 16 bytes, when its first packet will not decrypt or the shell routed it as
+    /// a reset: a match with a used, active CID's token ends the connection (§10.3.1).
+    pub fn on_reset_candidate(&mut self, tail: &[u8; 16], now: u64)
+        requires
+            old(self).wf(),
+            old(self).settled(),
+        ensures
+            Self::on_reset_candidate_ensures(*old(self), *final(self), tail, now),
+    {
+        self.on_reset_candidate_body(tail, now)
+    }
+
     //= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.1
     //# However, the comparison MUST be performed
     //# when the first packet in an incoming datagram either cannot be
@@ -7287,10 +8028,8 @@ impl Connection {
     //# If the last 16 bytes of the datagram are identical in value to a
     //# stateless reset token, the endpoint MUST enter the draining period
     //# and not send any further packets on this connection.
-    /// A datagram's last 16 bytes, when its first packet will not decrypt or the shell routed it as
-    /// a reset: a match with a used, active CID's token ends the connection (§10.3.1).
     #[verifier::spinoff_prover]
-    pub fn on_reset_candidate(&mut self, tail: &[u8; 16], now: u64)
+    fn on_reset_candidate_body(&mut self, tail: &[u8; 16], now: u64)
         requires
             old(self).wf(),
             old(self).settled(),
@@ -7330,6 +8069,16 @@ impl Connection {
             old(self).wf(),
             old(self).settled(),
         ensures
+            Self::poll_stream_events_ensures(*old(self), *final(self), *old(out), *final(out)),
+    {
+        self.poll_stream_events_body(out)
+    }
+
+    fn poll_stream_events_body(&mut self, out: &mut Vec<StreamEvent>)
+        requires
+            old(self).wf(),
+            old(self).settled(),
+        ensures
             final(self).wf(),
             final(self).settled(),
             final(self).out_log() == old(self).out_log(),
@@ -7348,8 +8097,18 @@ impl Connection {
 
     /// Moves `cid_updates` into `out`, then brings the registered reset tokens in line with
     /// `peer_cids.used_tokens()`, every `RemoveToken` before any `AddToken`.
-    #[verifier::spinoff_prover]
     pub fn poll_cid_updates(&mut self, out: &mut Vec<CidUpdate>)
+        requires
+            old(self).wf(),
+            old(self).settled(),
+        ensures
+            Self::poll_cid_updates_ensures(*old(self), *final(self), *old(out), *final(out)),
+    {
+        self.poll_cid_updates_body(out)
+    }
+
+    #[verifier::spinoff_prover]
+    fn poll_cid_updates_body(&mut self, out: &mut Vec<CidUpdate>)
         requires
             old(self).wf(),
             old(self).settled(),
@@ -8274,26 +9033,21 @@ impl Connection {
             r matches Some((p, eliciting, _)) ==> pend_of(final(self).pend@, k) == frame_pieces(p@.frames)
                 && pend_kept_but(pend_empty(), final(self).pend@, k) && (!eliciting ==> final(self).settled()),
     {
-        proof { reveal(parts::wf_pieces); reveal(parts::wf_streams); reveal(parts::wf_parts); }
         proof {
+            Connection::lemma_parts_facts(*old(self));
+            Connection::lemma_streams_facts(*old(self));
             self.sent(k).lemma_wf();
         }
         let pn_len = match pn_encode_len(self.sent_ref(k).next_pn(), self.sent_ref(k).largest_acked()) {
             Some(n) => n,
             None => {
                 self.lc.close_silently();
+                let ghost cs = *self;
                 self.bury_streams();
                 proof {
-                    lemma_pieces_none(
-                        old(self).sent_i.inflight_spec(),
-                        old(self).sent_h.inflight_spec(),
-                        old(self).sent_1.inflight_spec(),
-                        old(self).ctx_i.flight_spec(),
-                        old(self).ctx_h.flight_spec(),
-                        tx_view_of(old(self).streams),
-                        old(self).peer_tp is None,
-                        old(self).pend@,
-                    );
+                    Connection::lemma_streams_conn(cs, *self);
+                    Connection::close_preserves_wf_parts(*old(self), *self);
+                    Connection::close_preserves_wf_streams(*old(self), *self);
                 }
                 return None;
             },
@@ -10190,10 +10944,10 @@ impl Connection {
         // facts below, in `lemma_kept_steps` and in `lemma_path_timers`. The DCID and frame facts are the lemmas'.
         hide(kept);
         hide(path_frames_ok);
-        proof { reveal(parts::wf_parts); }
         let ghost s0 = *self;
         let mut fs: Vec<Frame> = Vec::new();
         proof {
+            Connection::lemma_parts_facts(s0);
             assert(frames_view(fs@) =~= Seq::<SpecFrame>::empty());
             assert(path_frames_ok(Seq::<SpecFrame>::empty())) by {
                 reveal(path_frames_ok);
@@ -10239,6 +10993,10 @@ impl Connection {
                 reveal(kept);
             }
             self.lemma_path_edit(s0, q);
+            assert(self.paths.has(self.hs_path)) by {
+                reveal(kept);
+            }
+            Connection::paths_edit_preserves_wf_parts(s0, *self);
             self.lemma_dcids_same(s0, q);
             self.lemma_path_timers(s0, q, now);
         }
@@ -10680,15 +11438,25 @@ impl Connection {
         }
     }
 
+    /// One datagram, or None. P1 (§8, §8.1, §14.1): `commit_datagram` is the only `on_sent`, and it
+    /// counts the padded datagram, so `wf_amp` bounds 3e's written bytes (`out_packet_len`), per path.
+    pub fn poll_transmit(&mut self, now: u64) -> (r: Option<OutDatagram>)
+        requires
+            old(self).wf(),
+            old(self).settled(),
+        ensures
+            Self::poll_transmit_ensures(*old(self), *final(self), now, r),
+    {
+        self.poll_transmit_body(now)
+    }
+
     //= https://www.rfc-editor.org/rfc/rfc9000#section-8
     //# Therefore, after receiving packets from an address that is not yet
     //# validated, an endpoint MUST limit the amount of data it sends to the
     //# unvalidated address to three times the amount of data received from
     //# that address.
-    /// One datagram, or None. P1 (§8, §8.1, §14.1): `commit_datagram` is the only `on_sent`, and it
-    /// counts the padded datagram, so `wf_amp` bounds 3e's written bytes (`out_packet_len`), per path.
     #[verifier::spinoff_prover]
-    pub fn poll_transmit(&mut self, now: u64) -> (r: Option<OutDatagram>)
+    fn poll_transmit_body(&mut self, now: u64) -> (r: Option<OutDatagram>)
         requires
             old(self).wf(),
             old(self).settled(),
@@ -12199,8 +12967,18 @@ impl Connection {
     }
 
     /// The timers `next_timeout` named. The clock never goes back, so a late or early `now` is safe.
-    #[verifier::spinoff_prover]
     pub fn on_timeout(&mut self, now: u64, rand: &[u8; RAND_LEN])
+        requires
+            old(self).wf(),
+            old(self).settled(),
+        ensures
+            Self::on_timeout_ensures(*old(self), *final(self), now, rand),
+    {
+        self.on_timeout_body(now, rand)
+    }
+
+    #[verifier::spinoff_prover]
+    fn on_timeout_body(&mut self, now: u64, rand: &[u8; RAND_LEN])
         requires
             old(self).wf(),
             old(self).settled(),
@@ -12264,7 +13042,7 @@ impl Connection {
         ensures
             r matches Some(t) ==> later(t, now),
     {
-        self.on_timeout(now, rand);
+        self.on_timeout_body(now, rand);
         let mut i: usize = 0;
         while i < cap
             invariant
@@ -12274,7 +13052,7 @@ impl Connection {
                 self.timers_later(now),
             decreases cap - i,
         {
-            if self.poll_transmit(now).is_none() {
+            if self.poll_transmit_body(now).is_none() {
                 return Some(self.next_timeout());
             }
             i += 1;

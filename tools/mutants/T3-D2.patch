@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/conn/mod.rs b/crates/quic/src/conn/mod.rs
-index aa40c2f..9fe31f2 100644
+index e53eda8..f10640c 100644
 --- a/crates/quic/src/conn/mod.rs
 +++ b/crates/quic/src/conn/mod.rs
-@@ -4013,7 +4013,7 @@ impl Connection {
+@@ -4622,7 +4622,7 @@ impl Connection {
          let (r, Ghost(cc)) = self.store_crypto(k, offset, data);
          if let Err(c) = r {
              self.close_crypto_err(c, now, pto);
