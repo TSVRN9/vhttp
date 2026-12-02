@@ -211,7 +211,7 @@ impl CryptoStream {
 
     /// The positions held at or past the read offset: unread in-order and out-of-order bytes.
     pub closed spec fn held_spec(&self) -> nat {
-        self.st.held() as nat
+        self.st.held_spec() as nat
     }
 
     /// The nodes in the teardown slot.
@@ -284,9 +284,9 @@ impl CryptoStream {
             self.hi > 0 ==> rfc_received(self.ins@).contains_key((self.hi - 1) as nat),
             !rfc_received(self.ins@).contains_key(self.contig as nat),
             forall|k: nat| k < self.contig ==> #[trigger] rfc_received(self.ins@).contains_key(k),
-            self.st.held() == (self.contig - self.base) + above(rfc_received(self.ins@).dom(), self.contig as nat).len(),
-            self.st.held() <= (self.contig - self.base) + MAX_CRYPTO_BUFFER,
-            self.hi <= self.base ==> self.st.held() == 0,
+            self.st.held_spec() == (self.contig - self.base) + above(rfc_received(self.ins@).dom(), self.contig as nat).len(),
+            self.st.held_spec() <= (self.contig - self.base) + MAX_CRYPTO_BUFFER,
+            self.hi <= self.base ==> self.st.held_spec() == 0,
     {
         let m = rfc_received(self.ins@);
         lemma_contiguous_exists(m);
@@ -906,7 +906,7 @@ spec fn stepped(b: CryptoStream, a: CryptoStream, off: u64, d: Seq<u8>) -> bool 
     &&& b.base == a.base
     &&& forall|p: nat| #[trigger] a.received(p) ==> b.received(p)
     &&& b.end_spec() >= a.end_spec()
-    &&& b.st.held() <= a.st.held() + d.len()
+    &&& b.st.held_spec() <= a.st.held_spec() + d.len()
     &&& b.td == a.td
 }
 
@@ -997,7 +997,7 @@ proof fn lemma_ooo_post(a: CryptoStream, b: CryptoStream, off: u64, d: Seq<u8>)
         off + d.len() <= VARINT_MAX,
         b.st.wf(),
         b.st.view() == put(a.st.view(), a.contig as nat, off as nat, d),
-        b.st.held() == put(a.st.view(), a.contig as nat, off as nat, d).dom().len(),
+        b.st.held_spec() == put(a.st.view(), a.contig as nat, off as nat, d).dom().len(),
         ooo_held(a, off, Seq::new(d.len(), |_i: int| 0u8)) <= MAX_CRYPTO_BUFFER,
         ooo_runs(a, off, Seq::new(d.len(), |_i: int| 0u8)) <= MAX_CRYPTO_RANGES,
         b.base == a.base,
@@ -1007,7 +1007,7 @@ proof fn lemma_ooo_post(a: CryptoStream, b: CryptoStream, off: u64, d: Seq<u8>)
         b.td == a.td,
     ensures
         b.core(),
-        b.st.held() <= a.st.held() + d.len(),
+        b.st.held_spec() <= a.st.held_spec() + d.len(),
 {
     let pm = put(a.st.view(), a.contig as nat, off as nat, d);
     lemma_ooo_count(a, off, d);
@@ -1065,7 +1065,7 @@ proof fn lemma_fill_post(a: CryptoStream, b: CryptoStream, off: u64, d: Seq<u8>)
         off + d.len() <= VARINT_MAX,
         b.st.wf(),
         b.st.view() == put(a.st.view(), a.contig as nat, off as nat, d),
-        b.st.held() == put(a.st.view(), a.contig as nat, off as nat, d).dom().len(),
+        b.st.held_spec() == put(a.st.view(), a.contig as nat, off as nat, d).dom().len(),
         a.contig <= b.contig <= VARINT_MAX,
         forall|k: nat| a.contig <= k < b.contig ==> #[trigger] b.st.view().contains_key(k),
         !b.st.view().contains_key(b.contig as nat),
@@ -1075,7 +1075,7 @@ proof fn lemma_fill_post(a: CryptoStream, b: CryptoStream, off: u64, d: Seq<u8>)
         b.td == a.td,
     ensures
         b.core(),
-        b.st.held() <= a.st.held() + d.len(),
+        b.st.held_spec() <= a.st.held_spec() + d.len(),
         b.contig - a.contig <= d.len() + MAX_CRYPTO_BUFFER,
         forall|c: u64| !#[trigger] crypto_allowed_err(a, off, d.len(), c),
 {

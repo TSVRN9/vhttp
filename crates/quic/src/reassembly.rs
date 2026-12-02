@@ -332,15 +332,15 @@ impl Reassembly {
         requires
             self.wf(),
         ensures
-            self.base() + self.buf_len() <= VARINT_MAX,
+            self.base() + self.buf_len_spec() <= VARINT_MAX,
             self.base() <= rfc_contiguous(rfc_received(self.inserted())),
             forall|k: nat| #[trigger]
                 rfc_received(self.inserted()).contains_key(k) ==> k < self.base()
-                    + self.buf_len(),
-            self.buf_len() <= self.window() <= MAX_RECV_WINDOW,
+                    + self.buf_len_spec(),
+            self.buf_len_spec() <= self.window() <= MAX_RECV_WINDOW,
             // Memory follows the bytes held (D11): `pages · PAGE <= span + 2 · PAGE`, none when nothing is held.
-            self.pages() * PAGE <= self.buf_len() + 2 * PAGE,
-            self.buf_len() == 0 ==> self.pages() == 0,
+            self.pages() * PAGE <= self.buf_len_spec() + 2 * PAGE,
+            self.buf_len_spec() == 0 ==> self.pages() == 0,
     {
         self.r.lemma_wf();
         let m = rfc_received(self.ins@);
@@ -354,8 +354,8 @@ impl Reassembly {
 
     /// The window ends at a received byte: no unreceived slot past the last byte held.
     pub closed spec fn tight(&self) -> bool {
-        self.buf_len() > 0 ==> rfc_received(self.inserted()).contains_key(
-            (self.base() + self.buf_len() - 1) as nat,
+        self.buf_len_spec() > 0 ==> rfc_received(self.inserted()).contains_key(
+            (self.base() + self.buf_len_spec() - 1) as nat,
         )
     }
 
@@ -373,7 +373,7 @@ impl Reassembly {
     pub proof fn lemma_new_tight(&self)
         requires
             self.wf(),
-            self.buf_len() == 0,
+            self.buf_len_spec() == 0,
         ensures
             self.tight(),
     {
@@ -389,8 +389,8 @@ impl Reassembly {
             off + d.len() > a.base(),
             b.inserted() == a.inserted().push((off as nat, d)),
             b.base() == a.base(),
-            b.base() + b.buf_len() <= if a.base() + a.buf_len() >= off + d.len() {
-                a.base() + a.buf_len()
+            b.base() + b.buf_len_spec() <= if a.base() + a.buf_len_spec() >= off + d.len() {
+                a.base() + a.buf_len_spec()
             } else {
                 off + d.len()
             },
@@ -410,7 +410,7 @@ impl Reassembly {
             a.tight(),
             b.wf(),
             b.inserted() == a.inserted(),
-            b.base() + b.buf_len() == a.base() + a.buf_len(),
+            b.base() + b.buf_len_spec() == a.base() + a.buf_len_spec(),
             b.base() >= a.base(),
         ensures
             b.tight(),
@@ -427,10 +427,10 @@ impl Reassembly {
             a.wf(),
             a.tight(),
             b.wf(),
-            off + d.len() <= a.base() + a.buf_len(),
+            off + d.len() <= a.base() + a.buf_len_spec(),
             b.inserted() == a.inserted().push((off as nat, d)),
             b.base() == a.base(),
-            b.base() + b.buf_len() <= a.base() + a.buf_len(),
+            b.base() + b.buf_len_spec() <= a.base() + a.buf_len_spec(),
         ensures
             b.tight(),
     {
@@ -448,7 +448,7 @@ impl Reassembly {
             r.wf(),
             r.inserted() == Seq::<(nat, Seq<u8>)>::empty(),
             r.base() == 0,
-            r.buf_len() == 0,
+            r.buf_len_spec() == 0,
             r.window() == w,
             r.pages() == 0,
     {
@@ -471,7 +471,6 @@ impl Reassembly {
         self.r.base_exec()
     }
 
-    #[verifier::when_used_as_spec(buf_len_spec)]
     pub fn buf_len(&self) -> (r: usize)
         requires
             self.wf(),
@@ -615,15 +614,15 @@ impl Reassembly {
             final(self).inserted() == old(self).inserted().push((off as nat, data@)),
             final(self).base() == old(self).base(),
             final(self).window() == old(self).window(),
-            final(self).base() + final(self).buf_len() <= if old(self).base() + old(self).buf_len()
+            final(self).base() + final(self).buf_len_spec() <= if old(self).base() + old(self).buf_len_spec()
                 >= off + data@.len() {
-                old(self).base() + old(self).buf_len()
+                old(self).base() + old(self).buf_len_spec()
             } else {
                 off + data@.len()
             },
             // An empty insert is a no-op but for the log, which records no byte.
             data@.len() == 0 ==> {
-                &&& final(self).buf_len() == old(self).buf_len()
+                &&& final(self).buf_len_spec() == old(self).buf_len_spec()
                 &&& final(self).pages() == old(self).pages()
                 &&& rfc_received(final(self).inserted()) == rfc_received(old(self).inserted())
                 &&& old(self).tight() ==> final(self).tight()
@@ -694,7 +693,7 @@ impl Reassembly {
             final(self).inserted() == old(self).inserted(),
             final(self).window() == old(self).window(),
             final(self).base() == old(self).base() + r.0@.len(),
-            final(self).base() + final(self).buf_len() == old(self).base() + old(self).buf_len(),
+            final(self).base() + final(self).buf_len_spec() == old(self).base() + old(self).buf_len_spec(),
             r.0@.len() == if old(self).base() + max <= rfc_contiguous(rfc_received(old(self).inserted())) {
                 max as nat
             } else {

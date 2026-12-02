@@ -2555,7 +2555,7 @@ impl Connection {
         requires
             c.wf_streams(),
         ensures
-            c.streams matches Some(s) ==> s.wf() && !s.failed() && c.lc.phase_spec() is Open,
+            c.streams matches Some(s) ==> s.wf() && !s.failed_spec() && c.lc.phase_spec() is Open,
             !(c.lc.phase_spec() is Open) ==> c.streams is None,
             c.dead matches Some(d) ==> d.wf() && !(c.lc.phase_spec() is Open),
     {
@@ -2609,7 +2609,7 @@ impl Connection {
             o.wf_streams(),
             n == (Connection { streams: n.streams, ..o }),
             o.streams is None ==> n.streams is None,
-            n.streams matches Some(s) ==> s.wf() && !s.failed(),
+            n.streams matches Some(s) ==> s.wf() && !s.failed_spec(),
         ensures
             n.wf_streams(),
     {
@@ -8422,7 +8422,7 @@ impl Connection {
             r.0@.len() <= 1,
             ack_ok(frames_view(r.0@), self.recv(k)),
             r.0@.len() == 1 ==> frames_view(r.0@)[0] is Ack,
-            self.recv(k).has_new() && self.recv(k).full_ack_fits(now, self.local_tp.ack_delay_exponent, room as int)
+            self.recv(k).has_new_spec() && self.recv(k).full_ack_fits(now, self.local_tp.ack_delay_exponent, room as int)
                 ==> r.0@.len() == 1,
             forall|i: int|
                 0 <= i < r.0@.len() ==> !ack_eliciting(
@@ -8922,7 +8922,7 @@ impl Connection {
             self.wf(),
         ensures
             r == ack_is_due(self.recv(k), spec_ms_to_us(self.local_tp.max_ack_delay), now),
-            r ==> self.recv(k).ack_only_allowed(),
+            r ==> self.recv(k).ack_only_allowed_spec(),
     {
         proof { reveal(parts::wf_parts); }
         if !self.recv_ref(k).ack_only_allowed() {
@@ -9029,7 +9029,7 @@ impl Connection {
             r is None ==> final(self).polled@.len() == 0,
             !(k is OneRtt) ==> final(self).polled == old(self).polled,
             // §13.2.1: a due ACK that fits goes out.
-            final(self).phase_spec() is Open && old(self).recv(k).has_new() && old(self).recv(k).full_ack_fits(
+            final(self).phase_spec() is Open && old(self).recv(k).has_new_spec() && old(self).recv(k).full_ack_fits(
                 now,
                 old(self).local_tp.ack_delay_exponent,
                 room as int,
@@ -9044,7 +9044,7 @@ impl Connection {
                 &&& eliciting == exists|i: int|
                     0 <= i < p@.frames.len() && ack_eliciting(spec_frame_type(#[trigger] p@.frames[i]))
                 &&& ack_only == !eliciting
-                &&& ack_only ==> old(self).recv(k).ack_only_allowed() && p@.frames[0] is Ack
+                &&& ack_only ==> old(self).recv(k).ack_only_allowed_spec() && p@.frames[0] is Ack
                 &&& eliciting ==> old(self).inflight_total() < MAX_INFLIGHT
                 &&& polled_in_packet(final(self).polled@, p@)
                 &&& k is Initial && eliciting ==> can_pad
@@ -9142,7 +9142,7 @@ impl Connection {
     fn commit_ack(&mut self, k: PacketKind, ack_only: bool)
         requires
             old(self).wf(),
-            ack_only ==> old(self).recv(k).ack_only_allowed(),
+            ack_only ==> old(self).recv(k).ack_only_allowed_spec(),
         ensures
             final(self).wf(),
             final(self).sends_kept(*old(self)),
@@ -9319,7 +9319,7 @@ impl Connection {
             p@.pn < PN_MAX,
             out_packet_sized(p@),
             ack_ok(p@.frames, old(self).recv(k)),
-            ack_only ==> old(self).recv(k).ack_only_allowed() && p@.frames[0] is Ack,
+            ack_only ==> old(self).recv(k).ack_only_allowed_spec() && p@.frames[0] is Ack,
             eliciting ==> old(self).inflight_total() < MAX_INFLIGHT,
             pend_of(old(self).pend@, k) == frame_pieces(p@.frames),
             pend_kept_but(pend_empty(), old(self).pend@, k),
@@ -9408,7 +9408,7 @@ impl Connection {
             r is None ==> final(self).now == old(self).now,
             final(self).tx_timers(*old(self), now),
             !(k is OneRtt) ==> final(self).polled == old(self).polled,
-            r is None && final(self).phase_spec() is Open && old(self).recv(k).has_new() && old(self).recv(k).full_ack_fits(
+            r is None && final(self).phase_spec() is Open && old(self).recv(k).has_new_spec() && old(self).recv(k).full_ack_fits(
                 now,
                 old(self).local_tp.ack_delay_exponent,
                 room as int,
@@ -13967,7 +13967,7 @@ pub open spec fn pns_fresh(log: Seq<u64>, s: Seq<u64>, next: u64) -> bool {
 
 /// `RecvPns::ack_deadline`'s ensures as a test: an ACK-only packet may go, and its ACK is due.
 spec fn ack_is_due(r: RecvPns, max_ack_delay_us: u64, now: u64) -> bool {
-    &&& r.ack_only_allowed()
+    &&& r.ack_only_allowed_spec()
     &&& r.eliciting_since_ack() > 0
     &&& now >= match r.kind_spec() {
         PacketKind::OneRtt => if r.eliciting_since_ack() >= 2 || r.ack_blocked() {

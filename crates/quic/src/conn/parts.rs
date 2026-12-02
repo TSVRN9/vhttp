@@ -71,7 +71,7 @@ pub(crate) open spec fn wf_parts(
 /// (9b4).
 #[verifier::opaque]
 pub(crate) open spec fn wf_streams(streams: Option<Streams>, dead: Option<DeadStreams>, lc: Lifecycle) -> bool {
-    &&& streams matches Some(s) ==> s.wf() && !s.failed() && lc.phase_spec() is Open
+    &&& streams matches Some(s) ==> s.wf() && !s.failed_spec() && lc.phase_spec() is Open
     &&& !(lc.phase_spec() is Open) ==> streams is None
     &&& dead matches Some(d) ==> d.wf() && !(lc.phase_spec() is Open)
 }

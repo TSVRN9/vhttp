@@ -112,7 +112,6 @@ impl RecvCredit {
         RecvCredit { limit: window, consumed: 0, window, cap, next: None }
     }
 
-    #[verifier::when_used_as_spec(limit_spec)]
     pub fn limit(&self) -> (r: u64)
         ensures
             r == self.limit_spec(),
@@ -120,7 +119,6 @@ impl RecvCredit {
         self.limit
     }
 
-    #[verifier::when_used_as_spec(consumed_spec)]
     pub fn consumed(&self) -> (r: u64)
         ensures
             r == self.consumed_spec(),
@@ -128,7 +126,6 @@ impl RecvCredit {
         self.consumed
     }
 
-    #[verifier::when_used_as_spec(pending_spec)]
     pub fn pending(&self) -> (r: Option<u64>)
         ensures
             r == self.pending_spec(),
@@ -140,19 +137,19 @@ impl RecvCredit {
     pub fn on_consumed(&mut self, n: u64)
         requires
             old(self).wf(),
-            old(self).consumed() + n <= old(self).limit(),
+            old(self).consumed_spec() + n <= old(self).limit_spec(),
         ensures
             final(self).wf(),
-            final(self).consumed() == old(self).consumed() + n,
-            final(self).limit() == old(self).limit(),
+            final(self).consumed_spec() == old(self).consumed_spec() + n,
+            final(self).limit_spec() == old(self).limit_spec(),
             final(self).window_spec() == old(self).window_spec(),
             final(self).cap_spec() == old(self).cap_spec(),
-            final(self).pending() == credit_after(
-                old(self).limit(),
-                final(self).consumed(),
+            final(self).pending_spec() == credit_after(
+                old(self).limit_spec(),
+                final(self).consumed_spec(),
                 old(self).window_spec(),
                 old(self).cap_spec(),
-                old(self).pending(),
+                old(self).pending_spec(),
             ),
     {
         self.consumed = self.consumed + n;
@@ -170,12 +167,12 @@ impl RecvCredit {
     pub fn commit(&mut self)
         requires
             old(self).wf(),
-            old(self).pending() is Some,
+            old(self).pending_spec() is Some,
         ensures
             final(self).wf(),
-            final(self).limit() == old(self).pending()->0,
-            final(self).pending() is None,
-            final(self).consumed() == old(self).consumed(),
+            final(self).limit_spec() == old(self).pending_spec()->0,
+            final(self).pending_spec() is None,
+            final(self).consumed_spec() == old(self).consumed_spec(),
             final(self).window_spec() == old(self).window_spec(),
             final(self).cap_spec() == old(self).cap_spec(),
     {
@@ -191,9 +188,9 @@ impl RecvCredit {
             old(self).wf(),
         ensures
             final(self).wf(),
-            final(self).pending() == Some(credit_resend(old(self).pending(), old(self).limit())),
-            final(self).limit() == old(self).limit(),
-            final(self).consumed() == old(self).consumed(),
+            final(self).pending_spec() == Some(credit_resend(old(self).pending_spec(), old(self).limit_spec())),
+            final(self).limit_spec() == old(self).limit_spec(),
+            final(self).consumed_spec() == old(self).consumed_spec(),
             final(self).window_spec() == old(self).window_spec(),
             final(self).cap_spec() == old(self).cap_spec(),
     {
@@ -247,7 +244,6 @@ impl SendCredit {
         SendCredit { max, used: 0 }
     }
 
-    #[verifier::when_used_as_spec(max_spec)]
     pub fn max(&self) -> (r: u64)
         ensures
             r == self.max_spec(),
@@ -255,7 +251,6 @@ impl SendCredit {
         self.max
     }
 
-    #[verifier::when_used_as_spec(used_spec)]
     pub fn used(&self) -> (r: u64)
         ensures
             r == self.used_spec(),
@@ -263,7 +258,6 @@ impl SendCredit {
         self.used
     }
 
-    #[verifier::when_used_as_spec(available_spec)]
     pub fn available(&self) -> (r: u64)
         requires
             self.wf(),
@@ -281,12 +275,12 @@ impl SendCredit {
             old(self).wf(),
         ensures
             final(self).wf(),
-            final(self).max() == if v > old(self).max() {
+            final(self).max_spec() == if v > old(self).max_spec() {
                 v
             } else {
-                old(self).max()
+                old(self).max_spec()
             },
-            final(self).used() == old(self).used(),
+            final(self).used_spec() == old(self).used_spec(),
     {
         if v > self.max {
             self.max = v;
@@ -296,11 +290,11 @@ impl SendCredit {
     pub fn consume(&mut self, n: u64)
         requires
             old(self).wf(),
-            n <= old(self).available(),
+            n <= old(self).available_spec(),
         ensures
             final(self).wf(),
-            final(self).max() == old(self).max(),
-            final(self).used() == old(self).used() + n,
+            final(self).max_spec() == old(self).max_spec(),
+            final(self).used_spec() == old(self).used_spec() + n,
     {
         self.used = self.used + n;
     }

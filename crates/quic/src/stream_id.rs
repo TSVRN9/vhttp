@@ -190,15 +190,15 @@ impl StreamIds {
         ensures
             r.wf(),
             forall|b: bool| #[trigger] r.peer_opened_spec(b) == 0,
-            r.peer_limit(true) == local_max_bidi,
-            r.peer_limit(false) == local_max_uni,
+            r.peer_limit_spec(true) == local_max_bidi,
+            r.peer_limit_spec(false) == local_max_uni,
             forall|b: bool|
                 {
                     &&& #[trigger] r.peer_credit_spec(b).consumed_spec() == 0
                     &&& r.peer_credit_spec(b).pending_spec() is None
-                    &&& r.peer_credit_spec(b).window_spec() == r.peer_limit(b)
+                    &&& r.peer_credit_spec(b).window_spec() == r.peer_limit_spec(b)
                 },
-            r.local_uni_limit() == peer_max_uni,
+            r.local_uni_limit_spec() == peer_max_uni,
             r.local_uni_spec().used_spec() == 0,
     {
         assert(MAX_STREAMS_LIMIT <= VARINT_MAX) by (compute_only);
@@ -229,7 +229,7 @@ impl StreamIds {
             spec_stream_kind(id) is ClientBidi || spec_stream_kind(id) is ClientUni,
         ensures
             final(self).wf(),
-            r is Err <==> !peer_id_allowed(id, old(self).peer_limit(id % 4 == 0)),
+            r is Err <==> !peer_id_allowed(id, old(self).peer_limit_spec(id % 4 == 0)),
             r matches Err(e) ==> e == STREAM_LIMIT_ERROR && *final(self) == *old(self),
             r matches Ok(Opened::Existing) ==> id / 4 < old(self).peer_opened_spec(id % 4 == 0)
                 && *final(self) == *old(self),
@@ -245,7 +245,7 @@ impl StreamIds {
                     final(self).peer_credit_spec(c) == old(self).peer_credit_spec(c)
                 &&& final(self).local_uni_spec() == old(self).local_uni_spec()
                 &&& forall|x: u64|
-                    x % 4 == id % 4 && first <= x <= id ==> #[trigger] final(self).peer_created(x)
+                    x % 4 == id % 4 && first <= x <= id ==> #[trigger] final(self).peer_created_spec(x)
             },
     {
         let bidi = id % 4 == 0;
@@ -281,7 +281,6 @@ impl StreamIds {
         }
     }
 
-    #[verifier::when_used_as_spec(peer_created_spec)]
     pub fn peer_created(&self, id: u64) -> (r: bool)
         ensures
             r == self.peer_created_spec(id),
@@ -296,7 +295,6 @@ impl StreamIds {
     }
 
     /// The MAX_STREAMS value for this direction as sent: the limit enforced on the peer.
-    #[verifier::when_used_as_spec(peer_limit_spec)]
     pub fn peer_limit(&self, bidi: bool) -> (r: u64)
         ensures
             r == self.peer_limit_spec(bidi),
@@ -348,7 +346,6 @@ impl StreamIds {
         }
     }
 
-    #[verifier::when_used_as_spec(pending_max_streams_spec)]
     pub fn pending_max_streams(&self, bidi: bool) -> (r: Option<u64>)
         ensures
             r == self.pending_max_streams_spec(bidi),
@@ -370,11 +367,11 @@ impl StreamIds {
     pub fn commit_max_streams(&mut self, bidi: bool)
         requires
             old(self).wf(),
-            old(self).pending_max_streams(bidi) is Some,
+            old(self).pending_max_streams_spec(bidi) is Some,
         ensures
             final(self).wf(),
-            final(self).peer_limit(bidi) == old(self).pending_max_streams(bidi)->0,
-            final(self).pending_max_streams(bidi) is None,
+            final(self).peer_limit_spec(bidi) == old(self).pending_max_streams_spec(bidi)->0,
+            final(self).pending_max_streams_spec(bidi) is None,
             forall|b: bool| #[trigger]
                 final(self).peer_opened_spec(b) == old(self).peer_opened_spec(b),
             final(self).peer_credit_spec(!bidi) == old(self).peer_credit_spec(!bidi),
@@ -404,8 +401,8 @@ impl StreamIds {
             old(self).wf(),
         ensures
             final(self).wf(),
-            final(self).pending_max_streams(bidi) == Some(
-                credit_resend(old(self).pending_max_streams(bidi), old(self).peer_limit(bidi)),
+            final(self).pending_max_streams_spec(bidi) == Some(
+                credit_resend(old(self).pending_max_streams_spec(bidi), old(self).peer_limit_spec(bidi)),
             ),
             forall|b: bool| #[trigger]
                 final(self).peer_opened_spec(b) == old(self).peer_opened_spec(b),
@@ -446,11 +443,11 @@ impl StreamIds {
             ok == (id == 4 * old(self).local_uni_spec().used_spec() + 3
                 && old(self).local_uni_spec().available_spec() > 0 && id / 4 < MAX_OWN_UNI),
             ok ==> final(self).local_uni_spec().used_spec() == old(self).local_uni_spec().used_spec()
-                + 1 && final(self).local_uni_limit() == old(self).local_uni_limit(),
+                + 1 && final(self).local_uni_limit_spec() == old(self).local_uni_limit_spec(),
             !ok ==> *final(self) == *old(self),
-            ok ==> !old(self).local_uni_created(id) && final(self).local_uni_created(id),
+            ok ==> !old(self).local_uni_created_spec(id) && final(self).local_uni_created_spec(id),
             forall|x: u64| #[trigger]
-                old(self).local_uni_created(x) ==> final(self).local_uni_created(x),
+                old(self).local_uni_created_spec(x) ==> final(self).local_uni_created_spec(x),
             forall|b: bool|
                 {
                     &&& #[trigger] final(self).peer_opened_spec(b) == old(self).peer_opened_spec(b)
@@ -469,7 +466,6 @@ impl StreamIds {
         }
     }
 
-    #[verifier::when_used_as_spec(local_uni_created_spec)]
     pub fn local_uni_created(&self, id: u64) -> (r: bool)
         ensures
             r == self.local_uni_created_spec(id),
@@ -492,10 +488,10 @@ impl StreamIds {
         ensures
             final(self).wf(),
             bidi ==> *final(self) == *old(self),
-            !bidi ==> final(self).local_uni_limit() == if max > old(self).local_uni_limit() {
+            !bidi ==> final(self).local_uni_limit_spec() == if max > old(self).local_uni_limit_spec() {
                 max
             } else {
-                old(self).local_uni_limit()
+                old(self).local_uni_limit_spec()
             },
             final(self).local_uni_spec().used_spec() == old(self).local_uni_spec().used_spec(),
             forall|b: bool|
@@ -509,7 +505,6 @@ impl StreamIds {
         }
     }
 
-    #[verifier::when_used_as_spec(local_uni_limit_spec)]
     pub fn local_uni_limit(&self) -> (r: u64)
         ensures
             r == self.local_uni_limit_spec(),

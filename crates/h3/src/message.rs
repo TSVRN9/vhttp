@@ -400,7 +400,6 @@ pub open spec fn tchar_lc_spec(b: u8) -> bool {
         || (97 <= b && b <= 122)
 }
 
-#[verifier::when_used_as_spec(tchar_lc_spec)]
 pub fn tchar_lc(b: u8) -> (r: bool)
     ensures
         r == tchar_lc_spec(b),
@@ -415,7 +414,6 @@ pub open spec fn vchar_spec(b: u8) -> bool {
     (0x21 <= b && b <= 0x7e) || b >= 0x80
 }
 
-#[verifier::when_used_as_spec(vchar_spec)]
 pub fn vchar(b: u8) -> (r: bool)
     ensures
         r == vchar_spec(b),

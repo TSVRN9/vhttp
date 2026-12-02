@@ -727,7 +727,6 @@ impl LocalCids {
     //# carry this connection ID for the duration of the connection or until
     //# its peer invalidates the connection ID via a RETIRE_CONNECTION_ID
     //# frame (Section 19.16).
-    #[verifier::when_used_as_spec(is_active_spec)]
     /// Whether `cid` is one of our active CIDs: packets carrying it are accepted (§5.1.1; the
     /// gate is wired in 3d2). An issued CID stays active until `on_retire` removes it.
     pub fn is_active(&self, cid: &[u8]) -> (r: bool)
@@ -1836,7 +1835,6 @@ impl PeerCids {
         self.largest_rpt
     }
 
-    #[verifier::when_used_as_spec(is_active_spec)]
     /// Whether `cid` is one of the peer's active CIDs (3d2 rewrites any stored destination CID
     /// that is no longer active, §5.1.2 "MUST stop using").
     pub fn is_active(&self, cid: &[u8]) -> (r: bool)

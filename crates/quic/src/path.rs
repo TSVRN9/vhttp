@@ -621,7 +621,6 @@ impl Paths {
         r
     }
 
-    #[verifier::when_used_as_spec(index_spec)]
     pub fn index(&self, id: PathId) -> (r: Option<usize>)
         requires
             self.wf(),
@@ -749,7 +748,6 @@ impl Paths {
     }
 
     /// How many bytes may be sent on path `id` now.
-    #[verifier::when_used_as_spec(budget_spec)]
     pub fn budget(&self, id: PathId) -> (b: u64)
         requires
             self.wf(),
@@ -1403,7 +1401,6 @@ impl Paths {
         best
     }
 
-    #[verifier::when_used_as_spec(active_spec)]
     pub fn active(&self) -> (r: PathId)
         ensures
             r == self.active_spec(),
@@ -1427,7 +1424,6 @@ impl Paths {
         self.active = id;
     }
 
-    #[verifier::when_used_as_spec(last_validated_spec)]
     pub fn last_validated(&self) -> (r: Option<PathId>)
         ensures
             r == self.last_validated_spec(),
@@ -1435,7 +1431,6 @@ impl Paths {
         self.last_validated
     }
 
-    #[verifier::when_used_as_spec(state_spec)]
     pub fn state(&self, id: PathId) -> (r: PathState)
         requires
             self.wf(),
@@ -1530,7 +1525,6 @@ impl Paths {
 
     /// Path `id`'s MTU is validated: by the handshake, or by an answered challenge whose
     /// datagram reached 1200 bytes.
-    #[verifier::when_used_as_spec(mtu_ok_spec)]
     pub fn mtu_ok(&self, id: PathId) -> (r: bool)
         requires
             self.wf(),
@@ -1548,7 +1542,6 @@ impl Paths {
 
     /// Path `id`'s MTU probe expired: it cannot carry 1200 bytes. 3d2's send gate sends only
     /// probes and CONNECTION_CLOSE on it (§14.2, cited there), and never keeps it active.
-    #[verifier::when_used_as_spec(mtu_failed_spec)]
     pub fn mtu_failed(&self, id: PathId) -> (r: bool)
         requires
             self.wf(),
