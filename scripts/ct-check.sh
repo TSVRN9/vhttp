@@ -160,7 +160,7 @@ e9rc=0
 # shellcheck disable=SC2086 # as above
 hang $t "$front_bin" "e9=$CT_OUT/e9fix/e9-crates-byteq.txt" "$CT_OUT/e9fix/mir-e9fix-byteq.json" "$CT_OUT/e9fix/e9-byteq.txt" \
     $e9dumps 2> "$CT_OUT/e9fix/e9-byteq.err" || e9rc=$?
-[ "$e9rc" -eq 1 ] && [ ! -f "$CT_OUT/e9fix/e9-byteq.txt" ] && grep_hits "the budget marker's crate byteq is not crates/byteq: /elsewhere/byteq/src/lib.rs" "$CT_OUT/e9fix/e9-byteq.err" > /dev/null \
+[ "$e9rc" -eq 1 ] && [ ! -f "$CT_OUT/e9fix/e9-byteq.txt" ] && grep_hits "a crate named byteq is not crates/byteq/src/lib\.rs \(the budget marker's crate\), .*: byteq\$" "$CT_OUT/e9fix/e9-byteq.err" > /dev/null \
     || fail "e9: a crate named byteq outside crates/byteq was not refused (exit $e9rc)"
 n=$(wc -l < "$fx/e9/expected.txt" | tr -d ' ')
 echo "ct-check: e9 fixtures $n/$n"

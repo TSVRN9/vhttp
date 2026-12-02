@@ -739,13 +739,19 @@ pub open spec fn dir_of(l: Seq<u8>) -> Seq<u8> { l.subrange(11, l.len() as int) 
 /// A crate named `byteq` is the workspace's `crates/byteq` (Task 15 M3): `key_mark` marks
 /// `byteq::budget::{tick, mint}` by the crate's name, so E9 pins that name to the member's root source.
 pub open spec fn src_ok(ls: Seq<Seq<u8>>, c: CrateRow) -> bool {
-    &&& marker_src_ok(c)
+    &&& marker_src_ok(c.name@, c.src@)
     &&& is_member(ls, c.name@) || is_external(ls, c.name@)
     &&& is_external(ls, c.name@) ==> c.src@.len() > 0 && c.src@[0] == 47u8
         && forall|q: int| 0 <= q < ls.len() && starts(#[trigger] ls[q], b"member-dir "@) ==> !starts(c.src@, dir_of(ls[q]))
 }
 
-pub open spec fn marker_src_ok(c: CrateRow) -> bool { c.name@ == b"byteq"@ ==> c.src@ == b"crates/byteq/src/lib.rs"@ }
+/// Closed, so the crate loops' invariants over `src_ok` do not unfold it (e9_pipeline 0.80M -> 1.49M open).
+pub closed spec fn marker_src_ok(name: Seq<u8>, src: Seq<u8>) -> bool { name == b"byteq"@ ==> src == b"crates/byteq/src/lib.rs"@ }
+
+pub proof fn lemma_marker_src_ok(name: Seq<u8>, src: Seq<u8>)
+    ensures marker_src_ok(name, src) == (name == b"byteq"@ ==> src == b"crates/byteq/src/lib.rs"@),
+{
+}
 
 pub open spec fn is_member(ls: Seq<Seq<u8>>, k: Seq<u8>) -> bool { ls.contains(b"member "@ + k) }
 pub open spec fn is_external(ls: Seq<Seq<u8>>, k: Seq<u8>) -> bool { ls.contains(b"external "@ + k) }

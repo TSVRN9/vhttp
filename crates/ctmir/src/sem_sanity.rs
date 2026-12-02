@@ -1856,6 +1856,11 @@ pub proof fn fact_ghost(m: MirCrate, pol: CallPolicy, a: Seq<Val>, i: u128, x: u
     ensures step_term(m, pol, m.insts@[0].body->Some_0, (m.insts@[0].body->Some_0).blocks@[1].terminator.kind, order_fr(a, i, x, g), fuel)
         == Step::Jump(2, order_fr(a, i, x, Val::Unit), Seq::<Event>::empty(), 1nat),
 {
+    // fact_ghost_lookups states the leaf call's result: its definitions (and body_call's, the arm not taken) stay out
+    // of this query (merge drift: 7.56M on seed 3 at the Task 15/16 merge, 4.49M before).
+    hide(leaf_call);
+    hide(is_leaf);
+    hide(body_call);
     let b = m.insts@[0].body->Some_0;
     let t = b.blocks@[1].terminator.kind;
     let fr = order_fr(a, i, x, g);
