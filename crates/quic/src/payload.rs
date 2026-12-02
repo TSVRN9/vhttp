@@ -16,7 +16,8 @@ verus! {
 
 /// The packet types whose payloads carry frames. 0-RTT is absent: a server discards 0-RTT
 /// packets before reading their payload.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy)]
+#[cfg_attr(feature = "test-support", derive(Debug, PartialEq, Eq))]
 pub enum PacketKind {
     Initial,
     Handshake,

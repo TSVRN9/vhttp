@@ -1,10 +1,10 @@
 # Parser-only lines (8b), loaded after manifest.txt by the parser runs of scripts/ct-check.sh
 # only, so crypto's runs never see them.
 # Parser crates (8b cost targets: wire, h3, quic). Their bodies reach wire's and vest_lib's;
-# ct-check.sh compiles wire with -Zalways-encode-mir (CT_ENCODE_MIR) so its bodies are dumped, and
+# the shipped build compiles wire with -Zalways-encode-mir (.cargo/shipped.toml) so its bodies are dumped, and
 # vest_lib's come from rustc's cross-crate encoding.
 translate-crate wire
-# byteq: h3 calls CapVec from 9b3 on; built with -Zalways-encode-mir and dumped (ct-check.sh) so its bodies resolve.
+# byteq: h3 calls CapVec from 9b3 on; built with -Zalways-encode-mir (.cargo/shipped.toml) and dumped so its bodies resolve.
 translate-crate byteq
 translate-crate vest_lib
 # vest_lib's Ghost fallback returns a ghost value: a call that returns () and does nothing.

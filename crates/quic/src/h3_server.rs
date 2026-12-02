@@ -39,7 +39,7 @@ pub enum AppEvent {
     Aborted(u64),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "test-support", derive(Clone, Copy, Debug, PartialEq, Eq))]
 pub enum SendError {
     /// Earlier output is still waiting for send-buffer room; h3 was not called.
     Busy,
@@ -1395,6 +1395,7 @@ impl H3Server {
 
 } // verus!
 
+#[cfg(feature = "test-support")]
 impl H3Server {
     /// Bytes waiting to be written.
     #[doc(hidden)]

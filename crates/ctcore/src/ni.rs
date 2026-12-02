@@ -246,6 +246,8 @@ pub proof fn ni_i_declassify(p: Program, ls: Seq<FnLab>, f: nat, k: Intrinsic, a
     requires intr_pre(p, ls, f, k, args, dst, fr1, fr2), k is Declassify,
     ensures eff_rel(p, ls, f, k, args, dst, fr1, fr2),
 {
+    lemma_eff_declassify(fr1, op_vals(fr1, args));
+    lemma_eff_declassify(fr2, op_vals(fr2, args));
     lemma_iarg(p, ls, f, fr1, fr2, args, 0);
     let (a1, a2) = (nth(op_vals(fr1, args), 0), nth(op_vals(fr2, args), 0));
     let (e1, e2) = (seq![Event::Declass(a1)], seq![Event::Declass(a2)]);
@@ -262,12 +264,16 @@ pub proof fn ni_i_ghost_unit(p: Program, ls: Seq<FnLab>, f: nat, k: Intrinsic, a
     requires intr_pre(p, ls, f, k, args, dst, fr1, fr2), k is GhostUnit,
     ensures eff_rel(p, ls, f, k, args, dst, fr1, fr2),
 {
+    lemma_eff_ghost_unit(fr1, op_vals(fr1, args));
+    lemma_eff_ghost_unit(fr2, op_vals(fr2, args));
 }
 
 pub proof fn ni_i_vec_new(p: Program, ls: Seq<FnLab>, f: nat, k: Intrinsic, args: Seq<Operand>, dst: Place, fr1: Frame, fr2: Frame)
     requires intr_pre(p, ls, f, k, args, dst, fr1, fr2), k is VecNew,
     ensures eff_rel(p, ls, f, k, args, dst, fr1, fr2),
 {
+    lemma_eff_vec_new(fr1, op_vals(fr1, args));
+    lemma_eff_vec_new(fr2, op_vals(fr2, args));
     lemma_shape_refl(Val::Arr(seq![]));
 }
 
@@ -275,6 +281,8 @@ pub proof fn ni_i_with_capacity(p: Program, ls: Seq<FnLab>, f: nat, k: Intrinsic
     requires intr_pre(p, ls, f, k, args, dst, fr1, fr2), k is VecWithCapacity,
     ensures eff_rel(p, ls, f, k, args, dst, fr1, fr2),
 {
+    lemma_eff_with_capacity(fr1, op_vals(fr1, args));
+    lemma_eff_with_capacity(fr2, op_vals(fr2, args));
     lemma_iarg(p, ls, f, fr1, fr2, args, 0);
     // rule: Call(Intr) | VecWithCapacity n public
     assert(!sa(p.fns@[f as int], ls[f as int], args, 0));
@@ -300,6 +308,8 @@ pub proof fn ni_i_push(p: Program, ls: Seq<FnLab>, f: nat, k: Intrinsic, args: S
     requires intr_pre(p, ls, f, k, args, dst, fr1, fr2), k is VecPush,
     ensures eff_rel(p, ls, f, k, args, dst, fr1, fr2),
 {
+    lemma_eff_push(fr1, op_vals(fr1, args));
+    lemma_eff_push(fr2, op_vals(fr2, args));
     let (b, l) = (p.fns@[f as int], ls[f as int]);
     lemma_iarg(p, ls, f, fr1, fr2, args, 0);
     lemma_iarg(p, ls, f, fr1, fr2, args, 1);
@@ -315,6 +325,8 @@ pub proof fn ni_i_extend(p: Program, ls: Seq<FnLab>, f: nat, k: Intrinsic, args:
     requires intr_pre(p, ls, f, k, args, dst, fr1, fr2), k is VecExtendFromSlice,
     ensures eff_rel(p, ls, f, k, args, dst, fr1, fr2),
 {
+    lemma_eff_extend(fr1, op_vals(fr1, args));
+    lemma_eff_extend(fr2, op_vals(fr2, args));
     let (b, l) = (p.fns@[f as int], ls[f as int]);
     lemma_iarg(p, ls, f, fr1, fr2, args, 0);
     lemma_iarg(p, ls, f, fr1, fr2, args, 1);
@@ -329,6 +341,8 @@ pub proof fn ni_i_as_slice(p: Program, ls: Seq<FnLab>, f: nat, k: Intrinsic, arg
     requires intr_pre(p, ls, f, k, args, dst, fr1, fr2), k is VecAsSlice || k is ArrayAsSlice,
     ensures eff_rel(p, ls, f, k, args, dst, fr1, fr2),
 {
+    lemma_eff_as_slice(fr1, op_vals(fr1, args));
+    lemma_eff_as_slice(fr2, op_vals(fr2, args));
     lemma_iarg(p, ls, f, fr1, fr2, args, 0);
     // rule: Call(Intr) | VecAsSlice/ArrayAsSlice result ⊒ source
     assert(sa(p.fns@[f as int], ls[f as int], args, 0) ==> lab(ls[f as int], dst.local as nat));
@@ -338,6 +352,8 @@ pub proof fn ni_i_vec_len(p: Program, ls: Seq<FnLab>, f: nat, k: Intrinsic, args
     requires intr_pre(p, ls, f, k, args, dst, fr1, fr2), k is VecLen,
     ensures eff_rel(p, ls, f, k, args, dst, fr1, fr2),
 {
+    lemma_eff_vec_len(fr1, op_vals(fr1, args));
+    lemma_eff_vec_len(fr2, op_vals(fr2, args));
     lemma_iarg(p, ls, f, fr1, fr2, args, 0);
 }
 
@@ -345,6 +361,8 @@ pub proof fn ni_i_vec_set(p: Program, ls: Seq<FnLab>, f: nat, k: Intrinsic, args
     requires intr_pre(p, ls, f, k, args, dst, fr1, fr2), k is VecSet,
     ensures eff_rel(p, ls, f, k, args, dst, fr1, fr2),
 {
+    lemma_eff_vec_set(fr1, op_vals(fr1, args));
+    lemma_eff_vec_set(fr2, op_vals(fr2, args));
     let (b, l) = (p.fns@[f as int], ls[f as int]);
     lemma_iarg(p, ls, f, fr1, fr2, args, 0);
     lemma_iarg(p, ls, f, fr1, fr2, args, 1);
@@ -402,6 +420,8 @@ pub proof fn ni_i_vec_index(p: Program, ls: Seq<FnLab>, f: nat, k: Intrinsic, ar
     requires intr_pre(p, ls, f, k, args, dst, fr1, fr2), k is VecIndex,
     ensures eff_rel(p, ls, f, k, args, dst, fr1, fr2),
 {
+    lemma_eff_vec_index(fr1, op_vals(fr1, args));
+    lemma_eff_vec_index(fr2, op_vals(fr2, args));
     let (b, l) = (p.fns@[f as int], ls[f as int]);
     lemma_iarg(p, ls, f, fr1, fr2, args, 0);
     lemma_iarg(p, ls, f, fr1, fr2, args, 1);
@@ -419,6 +439,8 @@ pub proof fn ni_i_subrange(p: Program, ls: Seq<FnLab>, f: nat, k: Intrinsic, arg
     requires intr_pre(p, ls, f, k, args, dst, fr1, fr2), k is SliceSubrange,
     ensures eff_rel(p, ls, f, k, args, dst, fr1, fr2),
 {
+    lemma_eff_subrange(fr1, op_vals(fr1, args));
+    lemma_eff_subrange(fr2, op_vals(fr2, args));
     let (b, l) = (p.fns@[f as int], ls[f as int]);
     lemma_iarg(p, ls, f, fr1, fr2, args, 0);
     lemma_iarg(p, ls, f, fr1, fr2, args, 1);
@@ -445,6 +467,8 @@ pub proof fn ni_i_to_vec(p: Program, ls: Seq<FnLab>, f: nat, k: Intrinsic, args:
     requires intr_pre(p, ls, f, k, args, dst, fr1, fr2), k is SliceToVec,
     ensures eff_rel(p, ls, f, k, args, dst, fr1, fr2),
 {
+    lemma_eff_to_vec(fr1, op_vals(fr1, args));
+    lemma_eff_to_vec(fr2, op_vals(fr2, args));
     lemma_iarg(p, ls, f, fr1, fr2, args, 0);
     // rule: Call(Intr) | SliceToVec result ⊒ source
     assert(sa(p.fns@[f as int], ls[f as int], args, 0) ==> lab(ls[f as int], dst.local as nat));
@@ -457,6 +481,8 @@ pub proof fn ni_i_wrapping(p: Program, ls: Seq<FnLab>, f: nat, k: Intrinsic, arg
     requires intr_pre(p, ls, f, k, args, dst, fr1, fr2), k is Wrapping,
     ensures eff_rel(p, ls, f, k, args, dst, fr1, fr2),
 {
+    lemma_eff_wrapping(k->Wrapping_0, k->Wrapping_1, fr1, op_vals(fr1, args));
+    lemma_eff_wrapping(k->Wrapping_0, k->Wrapping_1, fr2, op_vals(fr2, args));
     let (b, l) = (p.fns@[f as int], ls[f as int]);
     lemma_iarg(p, ls, f, fr1, fr2, args, 0);
     lemma_iarg(p, ls, f, fr1, fr2, args, 1);
@@ -519,7 +545,10 @@ pub proof fn ni_intr(p: Program, ls: Seq<FnLab>, f: nat, k: Intrinsic, args: Seq
     if args.len() > 0 { lemma_iarg(p, ls, f, fr1, fr2, args, 0); }
     if args.len() > 1 { lemma_iarg(p, ls, f, fr1, fr2, args, 1); }
     if k is VecFromElem || k is VecTruncate { lemma_cost_rows_agree(p, ls, f, k, args, dst, fr1, fr2); }
-    assert(intr_cost(k, fr1, args) == intr_cost(k, fr2, args));
+    assert(intr_cost(k, fr1, args) == intr_cost(k, fr2, args)) by {
+        lemma_cost_extend(fr1, op_vals(fr1, args)); lemma_cost_extend(fr2, op_vals(fr2, args));
+        lemma_cost_to_vec(fr1, op_vals(fr1, args)); lemma_cost_to_vec(fr2, op_vals(fr2, args));
+    }
     lemma_ops_ev_agree(p, ls, f, fr1, fr2, args);
     let (o1, o2) = (intr_eff(k, fr1, op_vals(fr1, args)), intr_eff(k, fr2, op_vals(fr2, args)));
     if o1 is Some {
@@ -722,6 +751,23 @@ pub proof fn lemma_call_enter_agree(p: Program, ls: Seq<FnLab>, f: nat, g: nat, 
     lemma_call_enter_frames(p, ls, f, g, args, fr1, fr2);
 }
 
+/// A call's event (`call_ev`) is the same in two agreeing runs: a tick's amount is public (`ok_term`).
+pub proof fn lemma_call_ev_agree(p: Program, ls: Seq<FnLab>, f: nat, g: nat, args: Seq<Operand>, fr1: Frame, fr2: Frame)
+    requires
+        g < p.fns@.len(), agree(p, ls, f, fr1, fr2), plc(p, ls, f, fr1), plc(p, ls, f, fr2),
+        forall|j: int| 0 <= j < args.len() ==> ok_arg(p.fns@[f as int], ls[f as int], p.fns@[g as int], ls[g as int], j, #[trigger] args[j]),
+        p.fns@[g as int].mark is Tick && args.len() > 1 ==> !sec_op(p.fns@[f as int], ls[f as int], args[1]),
+    ensures call_ev(p, g, fr1, args) == call_ev(p, g, fr2, args),
+{
+    lemma_call_ev(p, g, fr1, args);
+    lemma_call_ev(p, g, fr2, args);
+    if p.fns@[g as int].mark is Tick && args.len() > 1 {
+        assert(ok_arg(p.fns@[f as int], ls[f as int], p.fns@[g as int], ls[g as int], 1, args[1]));
+        lemma_eval_op_agree(p, ls, f, fr1, fr2, args[1]);
+        assert(nth(op_vals(fr1, args), 1) == nth(op_vals(fr2, args), 1));
+    }
+}
+
 /// Writing back slots related at the label of each write-back loc's root keeps `agree`.
 pub proof fn lemma_write_back_agree(p: Program, ls: Seq<FnLab>, f: nat, fr1: Frame, fr2: Frame, sl1: Seq<Val>, sl2: Seq<Val>, wb: Seq<Option<Loc>>)
     requires
@@ -801,19 +847,21 @@ pub proof fn ni_call_fn(p: Program, ls: Seq<FnLab>, f: nat, b: nat, fr1: Frame, 
     if let Term::Call(Callee::Fn(gi), args, dst, next) = blk.term {
         let g = gi as nat;
         lemma_call_enter_agree(p, ls, f, g, args@, g1, g2);
+        lemma_call_ev_agree(p, ls, f, g, args@, g1, g2);
         let (c1, wb, ae) = call_enter(p, g, g1, args@);
+        let ce = call_ev(p, g, g1, args@);
         let c2 = call_enter(p, g, g2, args@).0;
         let (q1, q2) = (run_from(p, g, 0, c1, fu), run_from(p, g, 0, c2, fu));
         assert(run_from(p, f, b, fr1, fuel) == match q1 {
             Some((cf, ct, cn)) => match run_from(p, f, next as nat, call_leave(g1, cf, wb, dst).0, fu) {
-                Some((h, t, n)) => Some((h, t1 + ae + ct + call_leave(g1, cf, wb, dst).1 + t, n1 + cn + n)),
+                Some((h, t, n)) => Some((h, t1 + ae + ce + ct + call_leave(g1, cf, wb, dst).1 + t, n1 + cn + n)),
                 None => None,
             },
             None => None,
         });
         assert(run_from(p, f, b, fr2, fuel) == match q2 {
             Some((cf, ct, cn)) => match run_from(p, f, next as nat, call_leave(g2, cf, wb, dst).0, fu) {
-                Some((h, t, n)) => Some((h, t1 + ae + ct + call_leave(g2, cf, wb, dst).1 + t, n1 + cn + n)),
+                Some((h, t, n)) => Some((h, t1 + ae + ce + ct + call_leave(g2, cf, wb, dst).1 + t, n1 + cn + n)),
                 None => None,
             },
             None => None,
@@ -828,11 +876,11 @@ pub proof fn ni_call_fn(p: Program, ls: Seq<FnLab>, f: nat, b: nat, fr1: Frame, 
             lemma_agree_out(p, ls, g, cf1, cf2);
             lemma_call_leave_agree(p, ls, f, gi, args, dst, next, g1, g2, cf1, cf2);
             ni(p, ls, f, next as nat, h1, h2, fu);
-            if diverge(u1, u2) { dv_prefix(t1 + ae + ct1 + de1, u1, u2); }
+            if diverge(u1, u2) { dv_prefix(t1 + ae + ce + ct1 + de1, u1, u2); }
         } else {
-            dv_prefix(t1 + ae, ct1, ct2);
-            dv_append(t1 + ae + ct1, t1 + ae + ct2, de1, de2);
-            dv_append(t1 + ae + ct1 + de1, t1 + ae + ct2 + de2, u1, u2);
+            dv_prefix(t1 + ae + ce, ct1, ct2);
+            dv_append(t1 + ae + ce + ct1, t1 + ae + ce + ct2, de1, de2);
+            dv_append(t1 + ae + ce + ct1 + de1, t1 + ae + ce + ct2 + de2, u1, u2);
         }
     }
 }

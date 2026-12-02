@@ -27,8 +27,8 @@ callees too, and every fn there is held to the callee-cost rule above, with no p
 not this gate's. NOT_COSTS keys, by (file, fn, callee), the calls in those fns that only share a cost fn's name (a call
 matched by name, the class 9b4's path/type resolution ends: carryover cat-C15-semantic-cost): pipeline.rs's
 `Connection::accept(` (QuicServer::accept is the cost fn) and `out.clear()` on a Vec (RangeSet::clear is), and conn.rs's
-`RecvPns::on_packet` calls inside `Connection::on_packet` (which returns a cost: its name is the acceptance baseline's,
-so it keeps it); an entry no call matches fails, and so does one whose target fn (named per entry) returns a Ghost<nat>.
+`RecvPns::on_packet` calls inside `Connection::record_packet` (split out of `Connection::on_packet`, a cost fn of the
+same name, in scaffold Task 4); an entry no call matches fails, and so does one whose target fn (named per entry) returns a Ghost<nat>.
 ROOT/crates/quic/src/streams.rs and recv_stream.rs are callee-only (9b2 Task 10d fix round 1): their Ghost<nat>-returning
 fns are cost fns for every checked file (a conn.rs call dropping `on_frame_acked`'s or `deliver_some`'s cost fails), but
 their own bodies are not checked. In every ROOT/crates/byteq/src/*.rs (found by listing the directory, so a new byteq file is read; one with no `verus!`
@@ -87,7 +87,7 @@ LITERAL_OK = {
 NOT_COSTS = {
     ('crates/quic/src/pipeline.rs', 'accept_datagram', 'accept'): ('crates/quic/src/conn.rs', 'Connection::accept'),
     ('crates/quic/src/pipeline.rs', 'transmit', 'clear'): ('std', 'Vec::clear'),
-    ('crates/quic/src/conn.rs', 'Connection::on_packet', 'on_packet'): ('crates/quic/src/ack_track.rs', 'RecvPns::on_packet'),
+    ('crates/quic/src/conn.rs', 'Connection::record_packet', 'on_packet'): ('crates/quic/src/ack_track.rs', 'RecvPns::on_packet'),
 }
 
 

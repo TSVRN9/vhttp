@@ -19,7 +19,7 @@
 //! (`std::array::<impl [u8; 16]>::as_slice`). `intr` lines are obsolete (the std behaviour is
 //! `ctmir::sem`'s std model) and rejected.
 //!
-//! Labels (in a `label` line and in `#[cfg_attr(ct_check, ct::secret(..), ct::public(..))]`):
+//! Labels (in a `label` line and in `#[ct::secret(..)] #[ct::public(..)]`):
 //! only `secret(..)` is enforced, as "this param is secret". A `public(..)` name is a declaration
 //! only; the checker accepts a declared-public param whose inferred label is secret. That is sound
 //! for constant time (the theorem's argument agreement just covers that slot less), so never read

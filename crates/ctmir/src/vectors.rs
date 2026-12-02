@@ -344,17 +344,28 @@ fn hexval_exec(s: &[u8]) -> (r: Option<u128>)
         let d = hv_exec(s[i]);
         proof { assert(s@.subrange(0, i + 1).drop_last() =~= s@.subrange(0, i as int)); }
         if !big {
-            if n > (u128::MAX - d as u128) / 16 {
-                big = true;
-            } else {
-                n = n * 16 + d as u128;
-            }
+            match hex_step(n, d) { Some(v) => { n = v; }, None => { big = true; } }
         }
+        proof { lemma_hex_big(s@.subrange(0, i + 1)); }
         i += 1;
     }
     proof { assert(s@.subrange(0, s@.len() as int) =~= s@); }
     if big { None } else { Some(n) }
 }
+
+/// `n * 16 + d`, if it fits.
+fn hex_step(n: u128, d: u8) -> (r: Option<u128>)
+    requires d < 16,
+    ensures match r { Some(v) => v as nat == n as nat * 16 + d as nat, None => n as nat * 16 + d as nat > u128::MAX },
+{
+    if n > (u128::MAX - d as u128) / 16 { None } else { Some(n * 16 + d as u128) }
+}
+
+/// `hexval` only grows along a prefix: past `u128::MAX` at `s.drop_last()` means past it at `s`.
+proof fn lemma_hex_big(s: Seq<u8>)
+    requires s.len() > 0,
+    ensures hexval(s) >= hexval(s.drop_last()),
+{}
 
 fn decval_exec(s: &[u8]) -> (r: Option<usize>)
     requires all_dec(s@),
@@ -464,6 +475,25 @@ fn all_dec_exec(t: &[u8]) -> (r: bool)
     true
 }
 
+/// `value`'s `0x` branch: an integer literal.
+fn parse_hex_int(t: &[u8]) -> (r: Option<CVal>)
+    ensures match int_lit(t@) {
+        Some((dg, w)) => if dg.len() > 0 && hexval(dg) < wmod(w) { r matches Some(x) && cv(x) == Val::Int(hexval(dg) as u128) } else { r is None },
+        None => r is None,
+    },
+{
+    match int_lit_exec(t) {
+        Some((dg, w)) => {
+            if dg.len() == 0 { return None; }
+            match hexval_exec(dg.as_slice()) {
+                Some(v) => if wmod_ok(v, w) { Some(CVal::Int(v)) } else { None },
+                None => None,
+            }
+        },
+        None => None,
+    }
+}
+
 pub fn parse_value(t: &[u8], fuel: u128) -> (r: Option<CVal>)
     ensures match value(t@, fuel as nat) { Some(v) => r matches Some(x) && cv(x) == v, None => r is None },
     decreases fuel, 0nat,
@@ -524,18 +554,7 @@ pub fn parse_value(t: &[u8], fuel: u128) -> (r: Option<CVal>)
             None => None,
         };
     }
-    if starts_with(t, b"0x") {
-        return match int_lit_exec(t) {
-            Some((dg, w)) => {
-                if dg.len() == 0 { return None; }
-                match hexval_exec(dg.as_slice()) {
-                    Some(v) => if wmod_ok(v, w) { Some(CVal::Int(v)) } else { None },
-                    None => None,
-                }
-            },
-            None => None,
-        };
-    }
+    if starts_with(t, b"0x") { return parse_hex_int(t); }
     if starts_with(t, b"[") && n >= 2 && t[n - 1] == 93u8 {
         let ps = split_top_exec(sub(t, 1, n - 1).as_slice());
         return match parse_values(&ps, fuel - 1) {

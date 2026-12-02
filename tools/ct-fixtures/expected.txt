@@ -6,6 +6,7 @@ ok ct_fixtures::fx::pos_const_niche
 ok ct_fixtures::fx::pos_const_ref_zst
 ok ct_fixtures::fx::pos_declassified_branch
 ok ct_fixtures::fx::pos_drop_bounded
+ok ct_fixtures::fx::pos_generic_two_instances
 ok ct_fixtures::fx::pos_ghost_arg
 ok ct_fixtures::fx::pos_key_first_root
 ok ct_fixtures::fx::pos_label_line
@@ -21,6 +22,7 @@ ok ct_fixtures::fx::pos_vec_push_pair
 reject ct_fixtures::fx::W::g Root
 reject ct_fixtures::fx::neg_ambiguous_callee Unsupported
 reject ct_fixtures::fx::neg_ambiguous_generic Unsupported
+reject ct_fixtures::fx::neg_ambiguous_labels AmbiguousLabels
 reject ct_fixtures::fx::neg_box Unsupported
 reject ct_fixtures::fx::neg_char Unsupported
 reject ct_fixtures::fx::neg_closure_call Unsupported

@@ -5,7 +5,7 @@ set -o pipefail
 # tools/gate-demos/ with one change applied) and must exit non-zero with its message; every fixture
 # first passes unchanged, so a demo cannot fail for the wrong reason. Covers lint-scripts,
 # check-quotes, the citation gate, the RFC-quantity gate (its git demos in throwaway repos), acceptance (many bad changes, including real-git runs), escape-gate (three), the cost-charge gate, crypto_cost's realloc count (a debug build of a workspace copy), the rlimit gate, the seed gate (tools/rlseeds.py) and the mutant registry (scripts/mutants.sh; its run demos call Verus
-# on the fixture crate), the declassify and deps gates, ct-check's report reader (ct-report.sh), ct-binary (against its real build), the test gate, the carryover gate and the requirements status gate (throwaway repos). Takes a few seconds, plus about a minute the first time vstd builds in target/mutants-demo (and a debug build in
+# on the fixture crate), --no-cheating after an unflagged build (quick.sh, rlimit-seeds.sh, rlimit-gate.sh, mutants.sh), the declassify and deps gates, ct-check's report reader (ct-report.sh), ct-binary (against its real build), the test gate, the carryover gate, the conflict-marker gate and the requirements status gate (throwaway repos). Takes a few seconds, plus about a minute the first time vstd builds in target/mutants-demo (and a debug build in
 # target/realloc-demo).
 root=$(cd "$(dirname "$0")/.." && pwd)
 fx=$root/tools/gate-demos
@@ -152,6 +152,27 @@ expect_pass "hang: a wall-clock wait is not CPU time" hg 1 sleep 2
 hgrc() { rc=0; hg "$@" > /dev/null 2>&1 || rc=$?; echo "rc=$rc"; }
 spin=$(hgrc 1 sh -c 'while :; do :; done')
 case $spin in rc=137 | rc=152) echo "gate-demos: hang: a spinning command is stopped by its CPU limit ($spin)"; n=$((n + 1)) ;; *) die "hang: a spinning command: want rc=137 (SIGKILL) or rc=152 (SIGXCPU), got $spin" ;; esac
+# ct-lib.sh's shipped build names the dumper `ct-driver` through PATH: an impostor earlier on PATH is passed over for the
+# given driver dir, and a driver dir without one fails before cargo runs (a stub cargo here, which prints its args).
+mkdir -p "$tmp/shp/drv" "$tmp/shp/imp" "$tmp/shp/none" "$tmp/shp/bin"
+printf '#!/bin/sh\n' > "$tmp/shp/drv/ct-driver"; printf '#!/bin/sh\n' > "$tmp/shp/imp/ct-driver"
+printf '#!/bin/sh\necho "cargo $*"\n' > "$tmp/shp/bin/cargo"
+chmod +x "$tmp/shp/drv/ct-driver" "$tmp/shp/imp/ct-driver" "$tmp/shp/bin/cargo"
+shp() { PATH="$tmp/shp/imp:$tmp/shp/bin:$PATH" sh -c 'set -eu; root=$2; fail() { echo "ct-check: $*" >&2; exit 1; }; . "$1"; shipped "$3" o c "" build' sh "$root/scripts/ct-lib.sh" "$root" "$@"; }
+expect_pass "shipped: the given driver dir's ct-driver" shp "$tmp/shp/drv"
+out=$(shp "$tmp/shp/drv" 2>&1)
+case $out in *"shipped: ct-driver is $tmp/shp/drv/ct-driver"*) echo "gate-demos: shipped: logs the resolved driver"; n=$((n + 1)) ;; *) die "shipped: no resolved-driver line: $out" ;; esac
+expect_fail "shipped: a driver dir with no ct-driver (an impostor on PATH)" "ct-driver resolves to $tmp/shp/imp/ct-driver" shp "$tmp/shp/none"
+# ct-lib.sh's shipped_check: the shipped config's package entries are the translate-crate set, each the profile's flags plus
+# -Zalways-encode-mir, verus_builtin's the profile's cfg and -Zinline-mir=no; a drifted copy or a set mismatch fails.
+sck() { root=$root sh -c 'set -eu; fail() { echo "ct-check: $*" >&2; exit 1; }; . "$1"; shift; shipped_check "$@"' sh "$root/scripts/ct-lib.sh" "$@"; }
+expect_pass "shipped_check: the tracked config and manifest" sck "$root/.cargo/shipped.toml" "$root/tools/ct-driver/manifest-parsers.txt"
+printf 'translate-crate h3\n' | cat "$root/tools/ct-driver/manifest-parsers.txt" - > "$tmp/sck-man.txt"
+expect_fail "shipped_check: a translate-crate crate with no package entry" "translate-crate crates" sck "$root/.cargo/shipped.toml" "$tmp/sck-man.txt"
+awk '/^\[profile.release.package.wire\]/ { w = 1 } w && /-Aunused/ { sub(/"-Aunused", /, ""); w = 0 } { print }' "$root/.cargo/shipped.toml" > "$tmp/sck-drift.toml"
+expect_fail "shipped_check: a package copy that dropped a profile flag" "package.wire] rustflags are not the profile's" sck "$tmp/sck-drift.toml" "$root/tools/ct-driver/manifest-parsers.txt"
+sed 's/^rustflags = \["--cfg", "verus_keep_ghost", "-Zinline-mir=no"\]$/rustflags = ["--cfg", "verus_keep_ghost"]/' "$root/.cargo/shipped.toml" > "$tmp/sck-vb.toml"
+expect_fail "shipped_check: verus_builtin without -Zinline-mir=no" "package.verus_builtin] rustflags" sck "$tmp/sck-vb.toml" "$root/tools/ct-driver/manifest-parsers.txt"
 bg() { sh -c 'set -eu; fail() { echo "ct-check: $*" >&2; exit 1; }; . "$1"; shift; budget "$@"' sh "$root/scripts/ct-lib.sh" "$@"; }
 printf 'wire\t60\nh3\t7400\n' > "$tmp/bud.txt"
 printf '# a comment\nwire pass a steps=40\nwire pass b panic\nwire pass c steps=20\nh3 pass d steps=1\n' > "$tmp/exp.txt"
@@ -241,6 +262,14 @@ addfn 'pub fn fresh_err(n: u64) -> (r: Result<(), u64>)
 expect_fail "acceptance: new unannotated fn" "new error-returning fn without an allowed_ ensures clause" acc
 echo "demo::fresh_err" >> "$tmp/acceptance/baseline.txt"
 expect_fail "acceptance: line appended to the baseline" "baseline line not in the merge-base baseline" acc
+# Scope (Task 16 ruling): an unannotated error fn in an analyser crate (ctmir) is out of scope; the same fn in any
+# other crate is a protocol crate's and still fails.
+afresh
+mkdir -p "$tmp/acceptance/crates/ctmir/src"
+printf 'use vstd::prelude::*;\n\nverus! {\n\npub fn an_err(n: u64) -> (r: Result<(), u64>)\n{\n    if n == 0 { Ok(()) } else { Err(1) }\n}\n\n} // verus!\n' > "$tmp/acceptance/crates/ctmir/src/lib.rs"
+expect_pass "acceptance: an analyser crate (ctmir) is out of scope" acc
+mv "$tmp/acceptance/crates/ctmir" "$tmp/acceptance/crates/quicx"
+expect_fail "acceptance: the same fn in a protocol crate" "new error-returning fn without an allowed_ ensures clause" acc
 afresh
 echo "demo::gone" >> "$tmp/acceptance/baseline.txt"
 expect_fail "acceptance: stale baseline line" "stale baseline line, no such fn: demo::gone" acc
@@ -379,6 +408,24 @@ gitrepo() {  # gitrepo <dir>: scripts and tools of the repo plus the acceptance 
     gitc "$1" commit -qm base
 }
 gitc() { d=$1; shift; git -C "$tmp/$d" -c user.email=d@d -c user.name=d -c commit.gpgsign=false "$@"; }
+# conflict-markers (C21, docs/rca/2026-12-01-conflict-markers-committed.md): a tracked line that is a git conflict marker
+# fails. Every conflicted file is made here at run time, so no tracked file holds a marker line.
+cmk() { "$root/scripts/conflict-markers.sh" "$tmp/cm"; }
+rm -rf "$tmp/cm"; mkdir -p "$tmp/cm"; git -C "$tmp/cm" init -q -b main
+printf 'a\nb\nc\n' > "$tmp/cm/T.md"; printf 'x\n========\n' > "$tmp/cm/h.md"; git -C "$tmp/cm" add -A; gitc cm commit -qm base
+expect_pass "conflict-markers: a clean repo (an 8-character ======== rule is not a marker)" cmk
+gitc cm checkout -qb side; printf 'a\nB2\nc\n' > "$tmp/cm/T.md"; gitc cm commit -qam side
+gitc cm checkout -q main; printf 'a\nB1\nc\n' > "$tmp/cm/T.md"; gitc cm commit -qam main
+gitc cm -c merge.conflictStyle=diff3 merge -q side > /dev/null 2>&1 && die "conflict-markers demo: the merge did not conflict"
+gitc cm commit -qam "merge with the conflict left in" # b8ae403's escape: git commits a staged conflicted path
+expect_fail "conflict-markers: a merge committed with its conflict unresolved (diff3; the base marker is seen)" "T.md:4:||||||| " cmk
+gitc cm reset -q --hard HEAD~1
+printf 'a\n=======\nc\n' > "$tmp/cm/T.md"; gitc cm commit -qam lone
+expect_fail "conflict-markers: a lone separator line" "T.md:2:=======" cmk
+printf 'a\n=======\r\nc\n' > "$tmp/cm/T.md"; gitc cm commit -qam crlf
+expect_fail "conflict-markers: a CRLF separator line" "unresolved merge conflict markers" cmk
+mkdir -p "$tmp/cm-norepo"
+expect_fail "conflict-markers: a root that is not a git repository" "git ls-files failed" "$root/scripts/conflict-markers.sh" "$tmp/cm-norepo"
 gaccept() { "$tmp/$1/scripts/acceptance.sh"; }
 gitrepo g1
 gitc g1 checkout -qb feat
@@ -1376,6 +1423,54 @@ expect_fail "mutants run: a misspelt test name" "test demo/acc:demo_eleven_is_er
 mrow m6 's/\tacc\tdemo\t/\tacc\tdemo2\t/'
 expect_fail "mutants run: a fn name that is not in the module" "D-kill.clean.json: a VIR error, or not a --verify-function run" mut m6 run D-kill
 
+# --no-cheating cannot ride on a cache: cargo verus does not fingerprint verus args, so after an unflagged build a bare
+# flagged `cargo verus focus` finds the crate fresh and checks nothing. Each flagged script cleans the crate first, so
+# after an unflagged build of a crate holding `assume(false)`, quick.sh, rlimit-seeds.sh, rlimit-gate.sh and mutants.sh
+# each fail on the flag. The fixture: rlimit-gate.sh's ten crate names, each but server one trivial proof fn; quic gets
+# the assume.
+vh="${VERUS_HOME:-$HOME/.local/opt/verus/$pin_v/verus-x86-linux}"
+nc=$tmp/nc
+rm -rf "$nc"; mkdir -p "$nc/tools"
+cp -r "$root/scripts" "$nc/scripts"; cp "$root/tools/quick.py" "$root/tools/rl.py" "$root/tools/rlseeds.py" "$root/tools/ratchet_walk.py" "$root/tools/verus-pin.txt" \
+    "$nc/tools/"
+: > "$nc/tools/rlimit-ceilings.txt"
+cp "$fx/mutants/Cargo.lock" "$root/rust-toolchain.toml" "$nc/"
+printf '[workspace]\nmembers = ["crates/*"]\nresolver = "2"\n' > "$nc/Cargo.toml"
+for c in wire byteq crypto ctcore ctmir h3 tls quic quictls server; do
+    mkdir -p "$nc/crates/$c/src"
+    sed "s/^name = \"demo\"/name = \"$c\"/" "$fx/mutants/crates/demo/Cargo.toml" > "$nc/crates/$c/Cargo.toml"
+    printf 'use vstd::prelude::*;\n\nverus! {\n\nproof fn p()\n    ensures\n        true,\n{\n}\n\n} // verus!\n' > "$nc/crates/$c/src/lib.rs"
+done
+printf 'use vstd::prelude::*;\n' > "$nc/crates/server/src/lib.rs"  # shell code: rlimit-gate.sh fails a server with proofs
+git -C "$nc" init -q -b main; git -C "$nc" add -A; gitc nc commit -qm base  # rlimit-ceilings.sh reads main
+export CARGO_TARGET_DIR="$MUTANTS_TARGET_DIR/nc"
+ncq() { "$nc/scripts/quick.sh" quic; }
+ncs() { env RS_OUT="$nc/rs" "$nc/scripts/rlimit-seeds.sh" quic 1 || { cat "$nc/rs/quic/seed-0.err"; return 1; }; }
+ncg() { env RL_OUT="$nc/rl" "$nc/scripts/rlimit-gate.sh" "$nc"; }
+expect_pass "quick.sh: the flag fixture" ncq
+expect_pass "rlimit-seeds.sh: the flag fixture" ncs
+expect_pass "rlimit-gate.sh: the flag fixture" ncg
+sed -i 's/^{$/{\n    assume(false);/' "$nc/crates/quic/src/lib.rs"
+# ncb: the unflagged build that leaves quic fresh in focus's cache
+ncb() { (cd "$nc/crates/quic" && PATH="$vh:$PATH" cargo verus focus) > "$nc/unflagged.log" 2>&1 || die "the unflagged build of the flag fixture failed: $(cat "$nc/unflagged.log")"; }
+ncb
+expect_fail "quick.sh: assume(false) after an unflagged build" "assume/admit not allowed with --no-cheating" ncq
+ncb
+expect_fail "rlimit-seeds.sh: assume(false) after an unflagged build" "assume/admit not allowed with --no-cheating" ncs
+ncb
+expect_fail "rlimit-gate.sh: assume(false) after an unflagged build" "assume/admit not allowed with --no-cheating" ncg
+unset CARGO_TARGET_DIR
+mrepo mnc
+# in the lemma, on its own line 13, so D-kill.patch still applies exactly
+sed -i '13s/^{$/{ assume(false);/' "$tmp/mnc/crates/demo/src/acc.rs"
+grep -q '^{ assume(false);$' "$tmp/mnc/crates/demo/src/acc.rs" || die "mutants fixture: the assume(false) edit did not apply"
+gitc mnc commit -qam assume
+(cd "$tmp/mnc/crates/demo" && CARGO_TARGET_DIR="$MUTANTS_TARGET_DIR/w0" PATH="$vh:$PATH" cargo verus focus) > "$tmp/mnc.log" 2>&1 || die "the unflagged build of the mutants fixture failed: $(cat "$tmp/mnc.log")"
+# its unmutated run fails, and the flag's message is in that run's log
+mncr() { mut mnc run || { cat "$tmp/mnc/target/mutants/D-kill.clean.log"; return 1; }; }
+expect_fail "mutants run: assume(false) after an unflagged build" "assume/admit not allowed with --no-cheating" mncr
+nowt mnc "mutants run: assume(false)"
+
 # a patch in a path dependency, and the loop-invariant kinds (tools/gate-demos/mutants-dep: crate top depends on dep).
 # check: a dependency patch passes; a patch outside the row's crate and its path dependencies, and a row crate without a
 # Cargo.toml, fail. run: the dependency patch is killed in top only after dep verifies whole on its own, and both loop-
@@ -1836,7 +1931,8 @@ expect_fail "test-floor: not a git checkout" "not a git checkout" tfloor tf3
 ifake=$tmp/ifake; mkdir -p "$ifake/bin" "$ifake/repo/crates/server/tests"
 git -C "$ifake/repo" init -q -b main; : > "$ifake/repo/crates/server/tests/interop.rs"
 printf '#!/bin/sh\necho "curl 9 HTTP3"\n' > "$ifake/bin/curl"
-printf '#!/bin/sh\nfor a; do last=$a; done\ncase $FAKE in ok) echo "test $last ... ok";; fail) echo "test $last ... FAILED"; exit 101;; none) echo "running 0 tests";; esac\n' > "$ifake/bin/cargo"
+# the fake cargo "builds" the driver: an executable ct-driver under the --target-dir it is given
+printf '#!/bin/sh\nfor a; do [ "${prev-}" != --target-dir ] || td=$a; prev=$a; last=$a; done\ncase " $* " in *" --manifest-path "*ct-driver*) mkdir -p "$td/release"; printf "#!/bin/sh\\n" > "$td/release/ct-driver"; chmod +x "$td/release/ct-driver"; exit 0;; esac\ncase $FAKE in ok) echo "test $last ... ok";; fail) echo "test $last ... FAILED"; exit 101;; none) echo "running 0 tests";; esac\n' > "$ifake/bin/cargo"
 chmod +x "$ifake/bin/curl" "$ifake/bin/cargo"
 iop() { env -u QUICHE_CLIENT PATH="$ifake/bin:$PATH" FAKE=$1 "$root/scripts/interop.sh" "$ifake/repo"; }
 expect_pass "interop: a present curl whose tests pass" iop ok

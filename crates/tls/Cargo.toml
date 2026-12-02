@@ -8,6 +8,10 @@ vstd = "=0.0.0-2026-10-04-0306"
 crypto = { path = "../crypto" }
 byteq = { path = "../byteq" }
 
+[features]
+# test-only accessors and derives (scaffold FD-2); enabled by the dev-dependency below, never by a shipped build
+test-support = ["byteq/test-support"]
+
 [package.metadata.verus]
 verify = true
 
@@ -15,5 +19,6 @@ verify = true
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_only)'] }
 
 [dev-dependencies]
+tls = { path = ".", features = ["test-support"] }
 ring = "=0.17.14"
 rustls = { version = "=0.23.45", default-features = false, features = ["ring", "std"] }

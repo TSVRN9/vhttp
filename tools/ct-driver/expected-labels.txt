@@ -105,3 +105,4 @@ checked crypto::sha256::sha256_cat secret=prefix,msg ret=s
 checked crypto::sha256::ssig0_exec secret=x ret=s
 checked crypto::sha256::ssig1_exec secret=x ret=s
 checked crypto::sha256::words_be secret=h ret=s
+checked vstd::prelude::Ghost::assume_new_fallback secret= ret=p

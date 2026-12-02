@@ -1,6 +1,6 @@
 # rlseeds.py NAME --pin FILE --ceilings FILE [--max N] LOG...: the seed gate (C11 PROOF-BUDGET FRAGILITY, RCA
-# docs/rca/2026-11-16-smt-order-fragility.md). Each LOG is one `cargo verus focus -- --rlimit 4 --output-json
-# --time-expanded --smt-option smt.random_seed=<i>` run of crate NAME. Fails if a LOG is unreadable or has no results
+# docs/rca/2026-11-16-smt-order-fragility.md). Each LOG is one `cargo verus focus -- --rlimit 4 --no-cheating
+# --output-json --time-expanded --smt-option smt.random_seed=<i>` run of crate NAME. Fails if a LOG is unreadable or has no results
 # object, a run is not clean, a run's verus version/commit/toolchain differs from the pin or is not a whole-crate run,
 # any fn has a FAIL row under any seed, every log has the same {fn: rlimit} map (with two or more logs: the seed option
 # had no effect), the ceilings FILE has a malformed line for NAME, or a fn of NAME exceeds, under any seed, its line in

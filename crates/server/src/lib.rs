@@ -193,7 +193,7 @@ impl Conn<'_> {
         while let Some(&id) = self.owed.first() {
             let r = self.q.send_response(id, &resp, &mut app);
             self.take_requests(&mut app);
-            if r == Err(SendError::Busy) {
+            if matches!(r, Err(SendError::Busy)) {
                 break;
             }
             self.owed.remove(0);

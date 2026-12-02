@@ -53,7 +53,7 @@ impl View for ReqEvent {
 }
 
 /// A connection error or a stream error, with its code.
-#[derive(Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "test-support", derive(Debug, PartialEq, Eq))]
 pub enum ReqError {
     Connection(u64),
     Stream(u64),

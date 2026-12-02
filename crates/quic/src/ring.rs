@@ -1794,6 +1794,7 @@ pub open spec fn c_rempty() -> nat {
 
 } // verus!
 
+#[cfg(feature = "test-support")]
 impl Ring {
     /// Test support: the pages allocated.
     #[doc(hidden)]

@@ -38,9 +38,15 @@ pub open spec fn writer_place(b: Body, pl: Place) -> bool {
     pl.local < b.locals@.len() && b.locals@[pl.local as int] is Mut && pl.proj@.len() > 0 && pl.proj@[0] is Deref
 }
 
-/// `ValEq(Val(y, ty), k)` holds at `ty` only; `ValEq(Const(c), 0)` bounds every width.
+/// The widths an exact `Elems` value is read at: unsigned, at least 64 bits.
+pub open spec fn wide(ty: IntTy) -> bool { ty is U64 || ty is Usize || ty is U128 }
+
+/// `ValEq(Val(y, ty), k)` holds at `ty` only; `ValEq(Const(c), 0)` bounds every width; `ValEq(Elems(y), k)` (a
+/// `u64`) is exact at the `wide` widths and bounds every width.
 pub open spec fn val_eq_sound(a: Atom, k: u64, w: Val, pre: Frame) -> bool {
     match a {
+        Atom::Elems(_) => atom_val(pre, a) + k <= u64::MAX && forall|ty2: IntTy| #[trigger] val_nat(ty2, w) <= atom_val(pre, a) + k
+            && (wide(ty2) ==> val_nat(ty2, w) == atom_val(pre, a) + k),
         Atom::Val(_, ty) => val_nat(ty, w) == atom_val(pre, a) + k,
         Atom::Const(c) => if k == 0 {
             forall|ty2: IntTy| #[trigger] val_nat(ty2, w) <= c
@@ -55,7 +61,7 @@ pub open spec fn rel_sound(rel: Rel, x: nat, pre: Frame, post: Frame) -> bool {
     let v = nth(pre.locals, x);
     let w = nth(post.locals, x);
     match rel {
-        Rel::Same => w == v && len_nat(post, w) == len_nat(pre, v),
+        Rel::Same => w == v && len_nat(post, w) == len_nat(pre, v) && elems_n(post, w) == elems_n(pre, v),
         Rel::ValEq(a, k) => val_eq_sound(a, k, w, pre),
         Rel::ValLe(a) => forall|ty2: IntTy| #[trigger] val_nat(ty2, w) <= atom_val(pre, a),
         Rel::LenEq(a) => len_nat(post, w) == atom_val(pre, a),
@@ -102,6 +108,7 @@ pub open spec fn rel_copy(rels: Seq<Rel>, y: usize, ty: IntTy) -> Rel {
         Rel::Same => Rel::ValEq(Atom::Val(y, ty), 0),
         Rel::ValEq(Atom::Val(z, t), k) => if t == ty { Rel::ValEq(Atom::Val(z, t), k) } else { Rel::Unknown },
         Rel::ValEq(Atom::Const(c), k) => if k == 0 { Rel::ValEq(Atom::Const(c), 0) } else { Rel::Unknown },
+        Rel::ValEq(Atom::Elems(z), k) => Rel::ValEq(Atom::Elems(z), k),
         Rel::ValLe(a) => Rel::ValLe(a),
         _ => Rel::Unknown,
     }
@@ -155,6 +162,26 @@ pub open spec fn rel_len(rels: Seq<Rel>, y: usize) -> Rel {
     match len_atom(rels, y) { Some(a) => Rel::ValLe(a), None => Rel::Unknown }
 }
 
+/// `x = Len(y)` for a `y` unchanged so far: exactly `Elems(y)`; else `rel_len`.
+pub open spec fn rel_len_exact(rels: Seq<Rel>, y: usize) -> Rel {
+    if rel_at(rels, y) is Same {
+        Rel::ValEq(Atom::Elems(y), 0)
+    } else {
+        rel_len(rels, y)
+    }
+}
+
+/// `x = y as to`, both widths `wide`: an exact `Elems` value survives.
+pub open spec fn rel_cast(rels: Seq<Rel>, from: IntTy, to: IntTy, op: Operand) -> Rel {
+    match op_local(op) {
+        Some(y) => match rel_at(rels, y) {
+            Rel::ValEq(Atom::Elems(z), k) => if wide(from) && wide(to) { Rel::ValEq(Atom::Elems(z), k) } else { Rel::Unknown },
+            _ => Rel::Unknown,
+        },
+        None => Rel::Unknown,
+    }
+}
+
 /// `x = copy (*y)`, `SliceSubrange(y, ..)`, `SliceToVec(y)`.
 pub open spec fn rel_le(rels: Seq<Rel>, y: usize) -> Rel {
     match len_atom(rels, y) { Some(a) => Rel::LenLe(a), None => Rel::Unknown }
@@ -183,7 +210,8 @@ pub open spec fn rule_stmt(b: Body, rels: Seq<Rel>, facts: Seq<Fact>, x: usize, 
         Rvalue::Use(Operand::Const(ty, n)) => rel_const(ty, n),
         Rvalue::Bin(op, ty, a, c) =>
             if op is Add && op_local(a) == Some(x) && op_one(c) { rel_inc(rels, facts, x, ty) } else { Rel::Unknown },
-        Rvalue::Len(q) => if q.proj@.len() == 0 { rel_len(rels, q.local) } else { Rel::Unknown },
+        Rvalue::Cast(from, to, a) => rel_cast(rels, from, to, a),
+        Rvalue::Len(q) => if q.proj@.len() == 0 { rel_len_exact(rels, q.local) } else { Rel::Unknown },
         Rvalue::RefShr(q) => if q.proj@.len() == 0 { rel_shr(rels, q.local) } else { Rel::Unknown },
         _ => Rel::Unknown,
     }
@@ -369,6 +397,7 @@ pub open spec fn atom_same(rels: Seq<Rel>, a: Atom) -> bool
         Atom::Const(_) => true,
         Atom::Val(x, _) => rel_at(rels, x) is Same,
         Atom::Len(x) => rel_at(rels, x) is Same,
+        Atom::Elems(x) => rel_at(rels, x) is Same,
         Atom::Gap(x, y) => atom_same(rels, *x) && atom_same(rels, *y),
     }
 }
@@ -471,13 +500,14 @@ pub open spec fn inc_bound_ok(a: Atom, ty: IntTy) -> bool {
         Atom::Const(c) => fits_ty(c, ty),
         Atom::Val(_, t) => t == ty,
         Atom::Len(_) => ty is Usize,
+        Atom::Elems(_) => false,
         Atom::Gap(_, _) => false,
     }
 }
 
 // ------------------------------------------------------------------ arithmetic
 
-proof fn lemma_uval_bounds(ty: IntTy, a: u128)
+pub proof fn lemma_uval_bounds(ty: IntTy, a: u128)
     ensures 0 <= uval(ty, a) <= a, uval(ty, a) < pow2(bits(ty)), pow2(bits(ty)) > 0,
 {
     lemma_pow2_pos(bits(ty));
@@ -663,8 +693,12 @@ proof fn lemma_keep_len(p: Program, ls: Seq<FnLab>, f: nat, cur: Frame, post: Fr
     requires
         plc(p, ls, f, cur), only_root(cur, post, r), 0 <= y < cur.locals.len(), y != r,
         mut_local(p.fns@[f as int], r as int) || !mut_local(p.fns@[f as int], y),
-    ensures len_nat(post, cur.locals[y]) == len_nat(cur, cur.locals[y]),
+    ensures
+        len_nat(post, cur.locals[y]) == len_nat(cur, cur.locals[y]),
+        elems_n(post, cur.locals[y]) == elems_n(cur, cur.locals[y]),
 {
+    lemma_elems_n(post, cur.locals[y]);
+    lemma_elems_n(cur, cur.locals[y]);
     let (b, l) = (p.fns@[f as int], ls[f as int]);
     if let Val::Mut(m) = cur.locals[y] {
         assert(b.locals@[y] is Mut && tgt_ok(b, l, cur, m, lab(l, y as nat)));
@@ -679,6 +713,7 @@ proof fn lemma_rel_keep(rel: Rel, x: nat, pre: Frame, cur: Frame, post: Frame)
     requires
         rel_sound(rel, x, pre, cur), nth(post.locals, x) == nth(cur.locals, x),
         len_nat(post, nth(cur.locals, x)) == len_nat(cur, nth(cur.locals, x)),
+        elems_n(post, nth(cur.locals, x)) == elems_n(cur, nth(cur.locals, x)),
     ensures rel_sound(rel, x, pre, post),
 {
 }
@@ -958,14 +993,69 @@ proof fn lemma_rule_len(p: Program, ls: Seq<FnLab>, f: nat, rels: Seq<Rel>, x: n
         plc(p, ls, f, cur), frame_len_ok(cur), ok_place(p.fns@[f as int], ls[f as int], q), q.proj@.len() == 0,
         rels_sound(rels, pre, cur),
         nth(post.locals, x) == Val::Int(elems(cur, read_place(cur, q).0).len() as u128),
-    ensures rel_sound(rel_len(rels, q.local), x, pre, post),
+    ensures rel_sound(rel_len_exact(rels, q.local), x, pre, post),
 {
     lemma_read_local(cur, q, q.local);
     let v = cur.locals[q.local as int];
     assert(len_ok(v));
     lemma_len_val(cur, v);
     assert(nth(cur.locals, q.local as nat) == v);
-    lemma_rel_len(rels, q.local, x, elems(cur, v).len(), pre, cur, post);
+    if rel_at(rels, q.local) is Same {
+        lemma_rel_at(rels, q.local, pre, cur);
+        lemma_elems_n(cur, v);
+        lemma_rel_exact_int(elems(cur, v).len(), nth(post.locals, x), atom_val(pre, Atom::Elems(q.local)));
+    } else {
+        lemma_rel_len(rels, q.local, x, elems(cur, v).len(), pre, cur, post);
+    }
+}
+
+/// `Int(n)` for an `n <= u64::MAX`: at most `n` at every width, exactly `n` at the `wide` ones.
+proof fn lemma_rel_exact_int(n: nat, w: Val, e: nat)
+    requires n <= u64::MAX, w == Val::Int(n as u128), e == n,
+    ensures forall|ty2: IntTy| #[trigger] val_nat(ty2, w) <= e && (wide(ty2) ==> val_nat(ty2, w) == e),
+{
+    assert forall|ty2: IntTy| #[trigger] val_nat(ty2, w) <= e && (wide(ty2) ==> val_nat(ty2, w) == e) by {
+        lemma_uval_bounds(ty2, n as u128);
+        if wide(ty2) {
+            lemma_unsigned_width(ty2);
+            lemma_small_mod(n, pow2(bits(ty2)));
+        }
+    }
+}
+
+/// `x = y as to`: `rel_cast`'s claim.
+proof fn lemma_rule_cast(p: Program, ls: Seq<FnLab>, f: nat, rels: Seq<Rel>, x: nat, from: IntTy, to: IntTy, a: Operand, pre: Frame, cur: Frame, post: Frame)
+    requires
+        plc(p, ls, f, cur), rels_sound(rels, pre, cur), ok_rv(p.fns@[f as int], ls[f as int], Rvalue::Cast(from, to, a)),
+        nth(post.locals, x) == eval_rv(cur, Rvalue::Cast(from, to, a)).0,
+    ensures rel_sound(rel_cast(rels, from, to, a), x, pre, post),
+{
+    if let Some(y) = op_local(a) {
+        if let Rel::ValEq(Atom::Elems(z), k) = rel_at(rels, y) {
+            if wide(from) && wide(to) {
+                lemma_op_local(p, ls, f, cur, a);
+                lemma_rel_at(rels, y, pre, cur);
+                let v = nth(cur.locals, y as nat);
+                let e = atom_val(pre, Atom::Elems(z)) + k;
+                assert(val_nat(from, v) == e);
+                let n = as_int(v);
+                lemma_unsigned_width(from);
+                lemma_unsigned_width(to);
+                lemma_uval_bounds(from, n);
+                if !(v is Int) { assert(n == 0); }
+                assert(uval(from, n) == e);
+                assert(!signed(from) && bits(to) >= 64);
+                assert(ival(from, n) == e);
+                assert(e < 0x1_0000_0000_0000_0000);
+                assert(pow2(bits(to)) >= 0x1_0000_0000_0000_0000);
+                lemma_small_mod(e as nat, pow2(bits(to)));
+                assert((e as int) % (pow2(bits(to)) as int) == e);
+                assert(trunc(to, ival(from, n)) == e as u128);
+                reveal(cast);
+                lemma_rel_exact_int(e as nat, nth(post.locals, x), e as nat);
+            }
+        }
+    }
 }
 
 proof fn lemma_rule_shr(p: Program, ls: Seq<FnLab>, f: nat, rels: Seq<Rel>, x: nat, q: Place, pre: Frame, cur: Frame, post: Frame)
@@ -999,6 +1089,7 @@ proof fn lemma_rule_stmt(p: Program, ls: Seq<FnLab>, f: nat, rels: Seq<Rel>, fac
             lemma_op_local(p, ls, f, cur, a);
             lemma_rel_inc_at(rels, facts, x, ty, pre, cur, post);
         },
+        Rvalue::Cast(from, to, a) => lemma_rule_cast(p, ls, f, rels, x as nat, from, to, a, pre, cur, post),
         Rvalue::Len(q) => if q.proj@.len() == 0 { lemma_rule_len(p, ls, f, rels, x as nat, q, pre, cur, post); },
         Rvalue::RefShr(q) => if q.proj@.len() == 0 { lemma_rule_shr(p, ls, f, rels, x as nat, q, pre, cur, post); },
         _ => {},
@@ -1128,6 +1219,7 @@ proof fn lemma_atom_same(rels: Seq<Rel>, a: Atom, pre: Frame, post: Frame)
     match a {
         Atom::Val(x, _) => lemma_rel_at(rels, x, pre, post),
         Atom::Len(x) => lemma_rel_at(rels, x, pre, post),
+        Atom::Elems(x) => lemma_rel_at(rels, x, pre, post),
         Atom::Gap(x, y) => {
             lemma_atom_same(rels, *x, pre, post);
             lemma_atom_same(rels, *y, pre, post);
@@ -1326,6 +1418,24 @@ proof fn lemma_intr_keeps(p: Program, ls: Seq<FnLab>, f: nat, k: Intrinsic, args
     requires plc(p, ls, f, fr), ok_intr(p.fns@[f as int], ls[f as int], k, args, dst), !intr_writer(p.fns@[f as int], k, args),
     ensures intr_eff(k, fr, op_vals(fr, args)) matches Some((g, _, _)) ==> g == fr,
 {
+    let vs = op_vals(fr, args);
+    match k {
+        Intrinsic::Declassify => lemma_eff_declassify(fr, vs),
+        Intrinsic::GhostUnit => lemma_eff_ghost_unit(fr, vs),
+        Intrinsic::VecNew => lemma_eff_vec_new(fr, vs),
+        Intrinsic::VecWithCapacity => lemma_eff_with_capacity(fr, vs),
+        Intrinsic::VecFromElem => lemma_eff_from_elem(fr, vs),
+        Intrinsic::VecTruncate => lemma_eff_truncate(fr, vs),
+        Intrinsic::VecPush => lemma_eff_push(fr, vs),
+        Intrinsic::VecExtendFromSlice => lemma_eff_extend(fr, vs),
+        Intrinsic::VecAsSlice | Intrinsic::ArrayAsSlice => lemma_eff_as_slice(fr, vs),
+        Intrinsic::VecLen => lemma_eff_vec_len(fr, vs),
+        Intrinsic::VecSet => lemma_eff_vec_set(fr, vs),
+        Intrinsic::VecIndex => lemma_eff_vec_index(fr, vs),
+        Intrinsic::SliceSubrange => lemma_eff_subrange(fr, vs),
+        Intrinsic::SliceToVec => lemma_eff_to_vec(fr, vs),
+        Intrinsic::Wrapping(op, ty) => lemma_eff_wrapping(op, ty, fr, vs),
+    }
     if args.len() > 0 && (k is VecPush || k is VecSet || k is VecExtendFromSlice || k is VecTruncate) {
         lemma_arg_val(p, ls, f, fr, args, 0);
     }
@@ -1347,18 +1457,20 @@ proof fn lemma_rule_intr_read(p: Program, ls: Seq<FnLab>, f: nat, rels: Seq<Rel>
     assert(nth(op_vals(cur, args), 0) == v);
     match k {
         Intrinsic::VecLen => {
+            lemma_eff_vec_len(cur, op_vals(cur, args));
             assert(len_ok(v));
             lemma_len_val(cur, v);
             lemma_rel_len(rels, y, x as nat, elems(cur, v).len(), pre, cur, post);
         },
-        Intrinsic::VecAsSlice => lemma_rel_shr(rels, y, x as nat, pre, cur, post),
+        Intrinsic::VecAsSlice => { lemma_eff_as_slice(cur, op_vals(cur, args)); lemma_rel_shr(rels, y, x as nat, pre, cur, post) },
         Intrinsic::SliceSubrange => {
+            lemma_eff_subrange(cur, op_vals(cur, args));
             let (s, lo, hi) = (elems(cur, v), as_int(nth(op_vals(cur, args), 1)), as_int(nth(op_vals(cur, args), 2)));
             let h = if (hi as nat) < s.len() { hi as int } else { s.len() as int };
             let l = if (lo as int) < h { lo as int } else { h };
             lemma_rel_subrange(rels, y, x as nat, s, l, h, pre, cur, post);
         },
-        _ => lemma_rel_to_vec(rels, y, x as nat, pre, cur, post),
+        _ => { lemma_eff_to_vec(cur, op_vals(cur, args)); lemma_rel_to_vec(rels, y, x as nat, pre, cur, post) },
     }
 }
 
@@ -1376,6 +1488,7 @@ proof fn lemma_rule_intr(p: Program, ls: Seq<FnLab>, f: nat, rels: Seq<Rel>, fac
                 lemma_rule_intr_read(p, ls, f, rels, x, k, args, dst, r, y, pre, cur, post);
             },
             Intrinsic::Wrapping(BinOp::Add, ty) => if y == x && args.len() > 1 && op_one(args[1]) {
+                lemma_eff_wrapping(BinOp::Add, ty, cur, op_vals(cur, args));
                 lemma_arg_val(p, ls, f, cur, args, 0);
                 lemma_arg_val(p, ls, f, cur, args, 1);
                 lemma_op_local(p, ls, f, cur, args[0]);

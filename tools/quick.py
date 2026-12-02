@@ -9,7 +9,8 @@
 #   selftest            scope's rules on a fixed workspace.
 import json, os, re, sys
 
-WHOLE = ('Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'tools/verus-pin.txt')  # every crate depends on these
+WHOLE = ('Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'tools/verus-pin.txt', '.cargo/config.toml',
+         '.cargo/shipped.toml')  # every crate depends on these (.cargo: every build's env, the shipped build's flags)
 CT = {'byteq', 'crypto', 'wire', 'h3', 'quic', 'ctcore', 'ctmir'}  # crates scripts/ct-check.sh dumps or is built from
 
 
@@ -137,6 +138,7 @@ def selftest():
         (['crates/ctcore/src/lib.rs'], ['ctcore', 'ctmir'], ['ct']),
         (['crates/crypto/src/sha256.rs'], ['crypto', 'quic', 'tls', 'quictls', 'server'], ['ct', 'binary', 'interop']),
         (['Cargo.lock'], order(deps), ['ct', 'binary', 'interop']),
+        (['.cargo/shipped.toml'], order(deps), ['ct', 'binary', 'interop']),
         (['docs/roadmap.md', 'crates/nosuch/x.rs'], [], []),
         (['scripts/rlimit-gate.sh'], [], ['demos']),
         (['tools/ct-front/src/main.rs'], [], ['ct', 'demos']),

@@ -30,7 +30,10 @@ pub enum Term {
 pub struct Block { pub stmts: Vec<Stmt>, pub term: Term }
 pub enum Ty { Int(IntTy), Unit, Tuple(Vec<Ty>), Adt(Vec<Vec<Ty>>), Array(Box<Ty>, u64),
               Slice(Box<Ty>), Vec(Box<Ty>), Shr(Box<Ty>), Mut(Box<Ty>) }
-pub struct Body { pub nargs: usize, pub locals: Vec<Ty>, pub blocks: Vec<Block> }
+/// The event a call of the fn emits before its body's (`sem::call_ev`): set by ctmir's lowering from the instance key,
+/// `Tick` for `byteq::budget::tick`, `Mint` for `byteq::budget::mint` (Task 16 F1). The bodies run like any fn's.
+pub enum Mark { Plain, Tick, Mint }
+pub struct Body { pub nargs: usize, pub locals: Vec<Ty>, pub blocks: Vec<Block>, pub mark: Mark }
 pub struct Program { pub fns: Vec<Body> }
 
 } // verus!

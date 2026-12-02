@@ -9,7 +9,7 @@ use vstd::slice::{slice_subrange, slice_to_vec};
 verus! {
 
 // RFC 8446 §4.2: `struct { ExtensionType extension_type; opaque extension_data<0..2^16-1>; }`
-#[derive(Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "test-support", derive(Debug, PartialEq, Eq))]
 pub struct Ext {
     pub ty: u16,
     pub data: Vec<u8>,

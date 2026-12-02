@@ -5625,6 +5625,7 @@ impl Frags {
 
 } // verus!
 
+#[cfg(feature = "test-support")]
 impl Frags {
     /// Test support: the bytes allocated for the chunks: per node, the node itself and its piece's capacity (the inner
     /// `Vec`'s). Verus models `Vec` length, not capacity (TRUSTED.md).

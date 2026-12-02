@@ -14,7 +14,7 @@ use crate::header::*;
 verus! {
 
 /// The transport parameters of one endpoint. An absent parameter holds its RFC default.
-#[derive(Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "test-support", derive(Debug, PartialEq, Eq))]
 pub struct TransportParams {
     pub original_destination_connection_id: Option<Vec<u8>>,
     pub max_idle_timeout: u64,

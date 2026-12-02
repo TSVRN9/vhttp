@@ -9,8 +9,8 @@ set -o pipefail
 #   run     in throwaway `git worktree`s of HEAD (never the caller's tree; MUTANTS_JOBS of them, default 4, each taking
 #           every MUTANTS_JOBS-th row), for each row: the unmutated fn verifies
 #           and its named tests pass; then with the patch applied alone, each path dependency it touches still verifies
-#           whole on its own (`cargo verus focus` in that crate: 0 errors, no rlimit text; otherwise a patch breaking the
-#           dependency's proof would pass as a kill here), `cargo verus focus -- --verify-only-module
+#           whole on its own (`cargo verus focus -- --no-cheating` in that crate: 0 errors, no rlimit text; otherwise a patch breaking the
+#           dependency's proof would pass as a kill here), `cargo verus focus -- --no-cheating --verify-only-module
 #           <module> --verify-function <fn>` reports >= 1 error and a postcondition/precondition/assertion/loop-invariant
 #           block matching <regex> with no rlimit text, and every named test prints `test <name> ... FAILED`. `focus`
 #           verifies only the crate (plain `verify -- ARGS` passes ARGS to the dependencies too). `verus --version`
@@ -57,7 +57,7 @@ one() {
     # cargo verus decides freshness by content (blake3) and ignores verus args, so an unchanged crate would be a cached
     # no-op that verifies nothing: clean it first (tools/mutants.py also fails a log without a results line).
     (cd "$wt" && cargo clean -q -p "$2" --target-dir "${CARGO_TARGET_DIR:-$wt/target}/verus-partial") < /dev/null > "$1.clean-cargo.log" 2>&1 || { : > "$1.json"; echo "cargo clean -p $2 failed" > "$1.log"; return 0; }
-    (cd "$wt/crates/$2" && cargo verus focus -- --verify-only-module "$3" --verify-function "$4" --output-json --time-expanded) \
+    (cd "$wt/crates/$2" && cargo verus focus -- --no-cheating --verify-only-module "$3" --verify-function "$4" --output-json --time-expanded) \
         < /dev/null > "$1.json" 2> "$1.log" || true
 }
 
@@ -67,7 +67,7 @@ deps() {
     [ "$2" = - ] && return 0
     for d in $(printf '%s\n' "$2" | tr ',' ' '); do
         (cd "$wt" && cargo clean -q -p "$d" --target-dir "${CARGO_TARGET_DIR:-$wt/target}/verus-partial") < /dev/null > "$1.dep-$d.clean-cargo.log" 2>&1 || { echo "cargo clean -p $d failed"; return 1; }
-        (cd "$wt/crates/$d" && cargo verus focus -- --output-json) < /dev/null > "$1.dep-$d.json" 2> "$1.dep-$d.log" || true
+        (cd "$wt/crates/$d" && cargo verus focus -- --no-cheating --output-json) < /dev/null > "$1.dep-$d.json" 2> "$1.dep-$d.log" || true
         mpy depok "$1.dep-$d" "$d" 2>&1 || return 1
     done
 }

@@ -1240,6 +1240,7 @@ proof fn lemma_hist_step(a: CryptoStream, b: CryptoStream, off: u64, d: Seq<u8>)
 
 } // verus!
 
+#[cfg(feature = "test-support")]
 impl CryptoStream {
     /// Test support: the allocated capacities of the store and of the teardown slot. Verus models `Vec` length, not
     /// capacity (TRUSTED.md).

@@ -11,7 +11,7 @@ fn cp(x: usize) -> Operand { Operand::Copy(pl(x)) }
 fn asg(x: usize, rv: Rvalue) -> Stmt { Stmt::Assign(pl(x), rv) }
 fn bin(op: BinOp, t: IntTy, a: Operand, b: Operand) -> Rvalue { Rvalue::Bin(op, t, a, b) }
 fn blk(stmts: Vec<Stmt>, term: Term) -> Block { Block { stmts, term } }
-fn body(nargs: usize, locals: Vec<Ty>, blocks: Vec<Block>) -> Body { Body { nargs, locals, blocks } }
+fn body(nargs: usize, locals: Vec<Ty>, blocks: Vec<Block>) -> Body { Body { nargs, locals, blocks, mark: Mark::Plain } }
 fn one(b: Body) -> Program { Program { fns: vec![b] } }
 fn call(g: usize, args: Vec<Operand>, dst: usize, next: usize) -> Term { Term::Call(Callee::Fn(g), args, pl(dst), next) }
 fn intr(k: Intrinsic, args: Vec<Operand>, dst: usize, next: usize) -> Term { Term::Call(Callee::Intr(k), args, pl(dst), next) }
@@ -32,6 +32,7 @@ fn kname(k: &RejectKind) -> String {
         RejectKind::NotWf => "NotWf".into(),
         RejectKind::Recursion => "Recursion".into(),
         RejectKind::InferFailed => "InferFailed".into(),
+        RejectKind::SecretTick => "SecretTick".into(),
     }
 }
 
@@ -233,4 +234,16 @@ fn unlabeled_callee_is_all_public() {
 fn rejects_recursion() {
     let p = one(body(1, vec![Ty::Unit, u8t(), Ty::Unit], vec![blk(vec![], call(0, vec![cp(1)], 2, 1)), ret()]));
     rejects(&p, vec![sec(1)], "Recursion");
+}
+
+#[test]
+fn tick_amount_secret_rejected_public_accepted() {
+    // fn f(k: u64 /* secret or not */) { tick((), k) }   fn tick(b: (), k: u64), tick-marked: its `Tick(k)` event shows k
+    let u64t = || Ty::Int(IntTy::U64);
+    let f = body(1, vec![Ty::Unit, u64t(), Ty::Unit], vec![blk(vec![], call(1, vec![Operand::Lit(ConstVal::Unit), cp(1)], 2, 1)), ret()]);
+    let mut t = body(2, vec![Ty::Unit, Ty::Unit, u64t()], vec![ret()]);
+    t.mark = Mark::Tick;
+    let p = Program { fns: vec![f, t] };
+    rejects(&p, vec![sec(1), None], "SecretTick");
+    accepts(&p, vec![None, None]);
 }

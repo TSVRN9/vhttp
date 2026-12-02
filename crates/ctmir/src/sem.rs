@@ -23,10 +23,10 @@
 use crate::mir::*;
 // The shared vocabulary from `ctcore::sem` (spec §MIR semantics), and nothing else from it.
 #[cfg(verus_keep_ghost)]
-use ctcore::sem::{bits, binop, cast, get, ival, mk_frame, read_at, signed, unop, with_locals, with_slots, write_at, Res, Root, PE};
+use ctcore::sem::{bits, binop, cast, get, ival, mark_ev, mk_frame, read_at, signed, unop, with_locals, with_slots, write_at, Res, Root, PE};
 use ctcore::sem::{Event, Frame, Loc, Val};
 #[allow(unused_imports)]
-use ctcore::syntax::{BinOp as COp, IntTy as CTy, UnOp as CUn};
+use ctcore::syntax::{BinOp as COp, IntTy as CTy, Mark as CMark, UnOp as CUn};
 #[cfg(verus_keep_ghost)]
 use vstd::arithmetic::power2::pow2;
 use vstd::prelude::*;
@@ -942,7 +942,7 @@ pub open spec fn exec_stmts(m: MirCrate, b: Body, fr: Frame, ss: Seq<Statement>,
 
 pub enum StdFn {
     VecNew, VecWithCapacity, VecFromElem, VecTruncate, VecPush, VecExtendFromSlice, VecAsSlice, ArrayAsSlice, VecLen, VecSet, VecIndex,
-    SliceSubrange, SliceToVec, Wrapping(COp, CTy), GhostNew,
+    SliceSubrange, SliceToVec, Wrapping(COp, CTy),
 }
 
 pub open spec fn garg0(m: MirCrate, g: GenericArgs) -> Option<RigidTy> {
@@ -969,7 +969,6 @@ pub open spec fn is_u64_pair(m: MirCrate, r: Option<RigidTy>) -> bool {
 /// - `VecAdditionalExecFns::set` pervasive.rs:390 (`requires i < len`);
 /// - `slice_subrange` slice.rs:108 (`requires i <= j <= len`), `slice_to_vec` slice.rs:100;
 /// - `wrapping_add`/`wrapping_sub` std_specs/num.rs:98/112;
-/// - `Ghost::assume_new_fallback` verus_builtin lib.rs:517 (a ghost value: unit-like at run time).
 /// `from_elem` and `truncate` are rows only because their bodies leave the subset (raw pointers, `Transmute`, body-less
 /// intrinsics); their charges are the measured release path, H-A's method: `from_elem` 83 steps for `elem == 0` and 102
 /// otherwise, plus `n` for the fill (Task 15 ruling R8); `truncate` 15 when it cuts (`n <= len`), 5 when it returns.
@@ -993,7 +992,6 @@ pub open spec fn std_model(m: MirCrate, key: Seq<u8>, gargs: GenericArgs) -> Opt
     else if key == b"vstd::slice::slice_to_vec"@ && is_u8(e) { Some(StdFn::SliceToVec) }
     else if key == b"core::num::<impl u32>::wrapping_add"@ { Some(StdFn::Wrapping(COp::Add, CTy::U32)) }
     else if key == b"core::num::<impl u64>::wrapping_sub"@ { Some(StdFn::Wrapping(COp::Sub, CTy::U64)) }
-    else if key == b"vstd::prelude::Ghost::assume_new_fallback"@ { Some(StdFn::GhostNew) }
     else { None }
 }
 
@@ -1085,10 +1083,6 @@ pub open spec fn std_apply(m: MirCrate, f: StdFn, dty: Option<Ty>, vs: Seq<Val>,
         StdFn::Wrapping(op, it) => if vs.len() == 2 {
             match (int_arg(vs[0]), int_arg(vs[1])) { (Some(a), Some(c)) => Some((Val::Int(binop(op, it, a, c)), fr, seq![], 0)), _ => None }
         } else { None },
-        StdFn::GhostNew => match dty {
-            Some(t) => if zst_dest(m, t) { Some((ul_val(m, t), fr, seq![], 0)) } else { None },
-            None => None,
-        },
     }
 }
 
@@ -1275,7 +1269,34 @@ pub open spec fn step_term(m: MirCrate, pol: CallPolicy, b: Body, t: TerminatorK
     }
 }
 
-/// A body call: enter with the `&mut` slots, run on 1 less fuel, return and write back.
+/// The mark of instance `i` (Task 16 F1): its def is `byteq`'s module item `::budget::tick` or `::budget::mint` (the
+/// dump's `krate`, `path` and `parent_kind`: the def's own crate, its path there with no re-exports, and its parent's
+/// kind, `Mod`, so a fn nested in a fn `budget` is not one). They are ordinary bodies, run like any other, whose calls
+/// also emit `Tick(k)` / `Mint` (`mark_ev`) before the body's events. Lowering refuses a marked fn of another signature
+/// (`x_key_mark`'s caller). Closed (its definition is `lemma_key_mark`'s ensures), so no other module's context compares
+/// every callee with the two names.
+pub closed spec fn key_mark(i: Inst) -> CMark {
+    if i.krate@ != b"byteq"@ || !(i.parent_kind matches Some(k) && k@ == b"Mod"@) { CMark::Plain }
+    else if i.path@ == b"::budget::tick"@ { CMark::Tick } else if i.path@ == b"::budget::mint"@ { CMark::Mint } else { CMark::Plain }
+}
+
+pub proof fn lemma_key_mark(i: Inst)
+    ensures key_mark(i) == (if i.krate@ != b"byteq"@ || !(i.parent_kind matches Some(k) && k@ == b"Mod"@) { CMark::Plain }
+        else if i.path@ == b"::budget::tick"@ { CMark::Tick } else if i.path@ == b"::budget::mint"@ { CMark::Mint }
+        else { CMark::Plain }),
+{
+}
+
+/// An instance of a crate other than `byteq`, by the name's length, is unmarked.
+pub proof fn lemma_key_plain(i: Inst)
+    requires i.krate@.len() != 5,
+    ensures key_mark(i) == CMark::Plain,
+{
+    assert(b"byteq"@.len() == 5);
+}
+
+/// A body call: enter with the `&mut` slots, run on 1 less fuel, return and write back. Events: the callee's mark
+/// event (`key_mark`), then its body's.
 pub open spec fn body_call(m: MirCrate, pol: CallPolicy, j: nat, cb: Body, vs: Seq<Val>, fr: Frame, fuel: nat)
     -> Result<(Val, Frame, Seq<Event>, nat), Out>
     decreases fuel, 0nat,
@@ -1283,7 +1304,7 @@ pub open spec fn body_call(m: MirCrate, pol: CallPolicy, j: nat, cb: Body, vs: S
     if fuel == 0 { Err(Out::Fuel) } else if !args_ok(m, cb, fr, vs) { Err(Out::Panic) } else {
         match mir_run(m, pol, j, mir_entry(m, j, vs, call_slots(m, cb, fr, vs)), (fuel - 1) as nat) {
             Out::Done(cf, e, s) => match return_to(m, cb, fr, vs, cf) {
-                Some((r, f2)) => Ok((r, f2, e, s)),
+                Some((r, f2)) => Ok((r, f2, mark_ev(key_mark(m.insts@[j as int]), vs) + e, s)),
                 None => Err(Out::Panic),
             },
             o => Err(o),
@@ -1523,7 +1544,6 @@ pub open spec fn std_arity(f: StdFn) -> Option<nat> {
         StdFn::VecFromElem | StdFn::VecTruncate | StdFn::VecPush | StdFn::VecExtendFromSlice | StdFn::VecIndex
         | StdFn::Wrapping(_, _) => Some(2),
         StdFn::VecSet | StdFn::SliceSubrange => Some(3),
-        StdFn::GhostNew => None,
     }
 }
 

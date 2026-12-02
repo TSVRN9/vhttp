@@ -6,7 +6,7 @@ verus! {
 
 pub const STATIC_TABLE_LEN: u64 = 99;
 
-#[derive(Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "test-support", derive(Debug, PartialEq, Eq))]
 pub enum StaticMatch {
     Exact(u64),
     Name(u64),

@@ -37,7 +37,7 @@ verus() {
         *) a="--verify-only-module $2 --verify-function $3" ;;
     esac
     # shellcheck disable=SC2086 # $a is a word list
-    (cd "crates/$1" && cargo verus focus -- --rlimit 4 $a --output-json --time-expanded) > "$b.json" 2> "$b.log" || { cat "$b.log" >&2; return 1; }
+    (cd "crates/$1" && cargo verus focus -- --rlimit 4 --no-cheating $a --output-json --time-expanded) > "$b.json" 2> "$b.log" || { cat "$b.log" >&2; return 1; }
     if [ $# -eq 1 ]; then
         case $1 in quic|quictls|byteq) lim="--max 8000000" ;; *) lim= ;; esac
         # shellcheck disable=SC2086
@@ -88,6 +88,7 @@ step deps "$root/scripts/deps-gate.sh" "$root"
 step escape "$root/scripts/escape-gate.sh" "$root"
 step cost-charge "$root/scripts/cost-charge.sh" "$root"
 step quotes "$root/scripts/check-quotes.sh"
+step conflict-markers "$root/scripts/conflict-markers.sh" "$root"
 step acceptance "$root/scripts/acceptance.sh"
 step citations python3 -I "$tools/citations.py" cite "$root"
 step closes python3 -I "$tools/citations.py" closes "$root" "$tools/mutants.tsv"

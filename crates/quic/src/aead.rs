@@ -31,7 +31,8 @@ pub const MAX_UDP_PAYLOAD: usize = 65535;
 
 /// One direction's packet protection keys (RFC 9001 §5.1): AEAD key, IV and header protection key.
 /// `Debug` (below, outside `verus!`) prints the field lengths only.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy)]
+#[cfg_attr(feature = "test-support", derive(PartialEq, Eq))]
 pub struct PacketKeys {
     pub key: [u8; 16],
     pub iv: [u8; 12],
@@ -61,7 +62,8 @@ impl DeepView for PacketKeys {
 }
 
 /// The keys of one packet number space: `rx` removes protection, `tx` applies it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy)]
+#[cfg_attr(feature = "test-support", derive(Debug, PartialEq, Eq))]
 pub struct KeyPair {
     pub rx: PacketKeys,
     pub tx: PacketKeys,
@@ -321,6 +323,7 @@ pub fn open_packet(k: &PacketKeys, pn: u64, header: &[u8], ct: &[u8]) -> (r: Opt
 
 } // verus!
 
+#[cfg(feature = "test-support")]
 impl core::fmt::Debug for PacketKeys {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("PacketKeys")

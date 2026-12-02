@@ -7627,6 +7627,7 @@ impl Streams {
 
 } // verus!
 
+#[cfg(feature = "test-support")]
 impl Streams {
     /// Test support: the send queues' allocated capacity (`SendStream::buf_capacity`), summed.
     #[doc(hidden)]

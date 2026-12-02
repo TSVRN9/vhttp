@@ -6,13 +6,18 @@ edition = "2021"
 [dependencies]
 vstd = "=0.0.0-2026-10-04-0306"
 
+[features]
+# test-only accessors and derives (scaffold FD-2); enabled by the dev-dependency below, never by a shipped build
+test-support = []
+# Spec §6.3: `budget::mint`. Enabled by nothing yet (ruling 7: the pre-D3 wrappers stay ungated and mint through
+# `mint_transit`); the shell, or the first root caller, enables it, and dev-dependencies for tests.
+root = []
+
 [package.metadata.verus]
 verify = true
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_only)'] }
 
-[features]
-# Spec §6.3: `budget::mint`. Enabled by nothing yet (ruling 7: the pre-D3 wrappers stay ungated and mint through
-# `mint_transit`); the shell, or the first root caller, enables it, and dev-dependencies for tests.
-root = []
+[dev-dependencies]
+byteq = { path = ".", features = ["test-support"] }

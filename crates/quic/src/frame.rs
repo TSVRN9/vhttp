@@ -14,7 +14,7 @@ use crate::header::*;
 
 verus! {
 
-#[derive(Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "test-support", derive(Debug, PartialEq, Eq))]
 pub enum Frame {
     Padding,
     Ping,

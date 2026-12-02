@@ -11,7 +11,7 @@ use crate::flow::*;
 verus! {
 
 /// Stream types by the two low bits of the ID (RFC 9000 Table 1).
-#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+#[cfg_attr(feature = "test-support", derive(Clone, Copy, Debug, PartialEq, Eq))]
 pub enum StreamKind {
     ClientBidi,
     ServerBidi,
@@ -58,7 +58,7 @@ pub const MAX_OWN_UNI: u64 = 3;
 
 /// What a peer stream ID did: name a stream already open, or open `count` new streams of its
 /// type, the lowest being `first`.
-#[derive(Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "test-support", derive(Debug, PartialEq, Eq))]
 pub enum Opened {
     Existing,
     New { first: u64, count: u64 },
