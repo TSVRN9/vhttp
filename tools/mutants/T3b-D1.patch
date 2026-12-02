@@ -1,14 +1,14 @@
 diff --git a/crates/quic/src/conn/mod.rs b/crates/quic/src/conn/mod.rs
-index f5e4a16..17ba6f5 100644
+index f5e4a16..7889a74 100644
 --- a/crates/quic/src/conn/mod.rs
 +++ b/crates/quic/src/conn/mod.rs
-@@ -6896,9 +6896,6 @@ impl Connection {
-             old(self).phase_spec() is Open && max >= old(self).crypto_contiguous_spec(level) - old(self).crypto_base_spec(
-                 level,
-             ) ==> final(self).crypto_base_spec(level) == old(self).crypto_contiguous_spec(level),
--            old(self).phase_spec() is Open && max >= old(self).crypto_contiguous_spec(level) - old(self).crypto_base_spec(
--                level,
--            ) ==> crypto_drained(*final(self), level),
-             old(self).crypto_end_spec(level) <= old(self).crypto_base_spec(level) ==> final(out)@.len() == 0,
-             // The read hands over exactly the bytes its offset passes; no other level's moves.
-             final(self).crypto_kept_but(*old(self), Some(level)),
+@@ -2879,9 +2879,6 @@ impl Connection {
+         &&& old.phase_spec() is Open && max >= old.crypto_contiguous_spec(level) - old.crypto_base_spec(
+             level,
+         ) ==> new.crypto_base_spec(level) == old.crypto_contiguous_spec(level)
+-        &&& old.phase_spec() is Open && max >= old.crypto_contiguous_spec(level) - old.crypto_base_spec(
+-            level,
+-        ) ==> crypto_drained(new, level)
+         &&& old.crypto_end_spec(level) <= old.crypto_base_spec(level) ==> new_out@.len() == 0
+         // The read hands over exactly the bytes its offset passes; no other level's moves.
+         &&& new.crypto_kept_but(old, Some(level))

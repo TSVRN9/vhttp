@@ -1,12 +1,12 @@
 diff --git a/crates/quic/src/conn/mod.rs b/crates/quic/src/conn/mod.rs
-index f5e4a16..e971b47 100644
+index f5e4a16..6f3249f 100644
 --- a/crates/quic/src/conn/mod.rs
 +++ b/crates/quic/src/conn/mod.rs
-@@ -6901,7 +6901,6 @@ impl Connection {
-             ) ==> crypto_drained(*final(self), level),
-             old(self).crypto_end_spec(level) <= old(self).crypto_base_spec(level) ==> final(out)@.len() == 0,
-             // The read hands over exactly the bytes its offset passes; no other level's moves.
--            final(self).crypto_kept_but(*old(self), Some(level)),
-             final(self).peer_tp_known_spec() == old(self).peer_tp_known_spec(),
-             !(old(self).phase_spec() is Open) ==> final(out)@.len() == 0,
-             final(self).phase_spec() == old(self).phase_spec(),
+@@ -2884,7 +2884,6 @@ impl Connection {
+         ) ==> crypto_drained(new, level)
+         &&& old.crypto_end_spec(level) <= old.crypto_base_spec(level) ==> new_out@.len() == 0
+         // The read hands over exactly the bytes its offset passes; no other level's moves.
+-        &&& new.crypto_kept_but(old, Some(level))
+         &&& new.peer_tp_known_spec() == old.peer_tp_known_spec()
+         &&& !(old.phase_spec() is Open) ==> new_out@.len() == 0
+         &&& new.phase_spec() == old.phase_spec()

@@ -1,8 +1,38 @@
 diff --git a/crates/quic/src/conn/mod.rs b/crates/quic/src/conn/mod.rs
-index f5e4a16..b476fce 100644
+index f5e4a16..c165b3c 100644
 --- a/crates/quic/src/conn/mod.rs
 +++ b/crates/quic/src/conn/mod.rs
-@@ -6886,12 +6886,19 @@ impl Connection {
+@@ -2869,12 +2869,15 @@ impl Connection {
+         &&& new.wf()
+         &&& new.settled()
+         &&& new_out.wf()
+-        &&& new_out.cap() == old_out.cap()
+         &&& new.out_log() == old.out_log()
+         &&& new_out@.len() <= old.crypto_end_spec(level) - old.crypto_base_spec(level)
+-        &&& old.phase_spec() is Open ==> new_out@.len() == crypto_read_len(old, level, max)
++        &&& old.phase_spec() is Open ==> new_out@.len() == crypto_read_len(old, level, max) - if crypto_read_len(old, level, max) > 0 {
++            1int
++        } else {
++            0int
++        }
+         &&& old.phase_spec() is Open ==> new.crypto_base_spec(level) == old.crypto_base_spec(level)
+-            + new_out@.len()
++            + crypto_read_len(old, level, max)
+         // A read of at least the unread bytes drains the level.
+         &&& old.phase_spec() is Open && max >= old.crypto_contiguous_spec(level) - old.crypto_base_spec(
+             level,
+@@ -2889,8 +2892,8 @@ impl Connection {
+         &&& !(old.phase_spec() is Open) ==> new_out@.len() == 0
+         &&& new.phase_spec() == old.phase_spec()
+         &&& drained_kept(new, old)
+-        &&& new.crypto_held(level) + new_out@.len() == old.crypto_held(level)
+-        &&& new.crypto_backlog() + new_out@.len() == old.crypto_backlog()
++        &&& new.crypto_held(level) + crypto_read_len(old, level, max) == old.crypto_held(level) || !(old.phase_spec() is Open)
++        &&& new.crypto_backlog() + crypto_read_len(old, level, max) == old.crypto_backlog() || !(old.phase_spec() is Open)
+         // The cost: linear in the bytes it may take (`CryptoStream::read`).
+         &&& r@ <= 18 * crypto_read_len(old, level, max) + 5608
+     }
+@@ -6886,12 +6889,19 @@ impl Connection {
              final(self).wf(),
              final(self).settled(),
              final(out).wf(),
@@ -25,7 +55,7 @@ index f5e4a16..b476fce 100644
              // A read of at least the unread bytes drains the level.
              old(self).phase_spec() is Open && max >= old(self).crypto_contiguous_spec(level) - old(self).crypto_base_spec(
                  level,
-@@ -6906,8 +6913,12 @@ impl Connection {
+@@ -6906,8 +6916,12 @@ impl Connection {
              !(old(self).phase_spec() is Open) ==> final(out)@.len() == 0,
              final(self).phase_spec() == old(self).phase_spec(),
              drained_kept(*final(self), *old(self)),
@@ -40,7 +70,7 @@ index f5e4a16..b476fce 100644
              // The cost: linear in the bytes it may take (`CryptoStream::read`).
              r@ <= 18 * crypto_read_len(*old(self), level, max) + 5608,
      {
-@@ -6922,6 +6933,12 @@ impl Connection {
+@@ -6922,6 +6936,12 @@ impl Connection {
          proof {
              reveal(Connection::same_streams);
          }

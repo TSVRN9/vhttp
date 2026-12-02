@@ -5,7 +5,7 @@ T1-M1	quic	conn	Connection::on_tls_alert_body	conn_rx:tls_alert_closes,conn_rx:t
 T1-M2	quic	conn	Connection::close_body	-	postcondition not satisfied.*close_spec\(\) == Some\(\(app, code, reason_cap	9a T1 Step 5 T1-M2: close passes !app to enter_closing
 T1-M3	quic	conn	Connection::on_peer_params_body	-	postcondition not satisfied.*TRANSPORT_PARAMETER_ERROR	9a T1 Step 5 T1-M3: on_peer_params calls close_internal(PROTOCOL_VIOLATION)
 T1-M4	quic	conn	Connection::on_peer_params_body	-	postcondition not satisfied.*TRANSPORT_PARAMETER_ERROR	9a T1 fix round 1 (review I1) T1-M4: delete close_internal(c) in on_peer_params
-T1-M5	quic	conn	Connection::close_body	-	postcondition not satisfied.*is Closing	9a T1 fix round 1 (C7) T1-M5: delete enter_closing in close
+T1-M5	quic	conn	Connection::close_body	-	postcondition not satisfied.*is Closing|precondition not satisfied.*!\(n\.lc\.phase_spec\(\) is Open\)	9a T1 fix round 1 (C7) T1-M5: delete enter_closing in close
 T1-M6	quic	conn	Connection::close_internal	-	postcondition not satisfied.*close_spec\(\) == Some\(\(false, code	9a T1 fix round 1 (C7) T1-M6: delete close in close_internal
 T1-M7	quic	conn	Connection::on_tls_alert_body	-	postcondition not satisfied.*close_spec\(\) == Some\(\(false, \(CRYPTO_ERROR_BASE	9a T1 fix round 1 (C7) T1-M7: delete close_internal in on_tls_alert
 T2-M1	quictls	server	report	-	postcondition not satisfied.*report_code	9a T2 Step 4 T2-M1: report's last branch shuts with PROTOCOL_VIOLATION
