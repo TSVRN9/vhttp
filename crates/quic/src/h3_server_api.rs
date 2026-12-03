@@ -149,21 +149,34 @@ proof fn lemma_allowed_h3s_send_err_rejects(v: SpecH3Server, id: u64, r: SpecRes
 
 /// Cost constants (§7.5: set with headroom, at most quictls's and at least h3's and tls's; a fill may lower one,
 /// never raise it without a ruling): per byte, per call, per tree level.
+/// Raised by Task 23 under the coordinator's rulings (b)/(c) of 2026-12-03 (RCA C23): each must cover what one glue call makes of the connection's and h3's calls
+/// (`h3_server_compose::lemma_h3s_cost_covers`).
 pub closed spec fn c_h3s_byte() -> nat {
-    0x200
+    0x10_0000
 }
 
 pub closed spec fn c_h3s_unit() -> nat {
-    0x4000
+    0x80_0000
 }
 
 pub closed spec fn c_h3s_level() -> nat {
-    0x400
+    0x1000
 }
 
-/// The memory one glue holds at most, its connection and h3 included (T7; at most quictls's `mem_qs`).
+/// The memory one glue holds at most, its connection and h3 included (T7; at most quictls's `mem_qs`). Raised by Task 23 under the coordinator's rulings (b)/(c) of 2026-12-03 (RCA C23):
+/// the connection's and h3's caps and the glue's own (`h3_server_compose::lemma_h3s_mem_parts`).
 pub closed spec fn mem_h3s() -> nat {
-    0x1C_0000
+    0x200_0000
+}
+
+/// The constants' values, for the layers that compose them (Task 23's cost and memory sums).
+pub proof fn lemma_h3s_cost_values()
+    ensures
+        c_h3s_byte() == 0x10_0000,
+        c_h3s_unit() == 0x80_0000,
+        c_h3s_level() == 0x1000,
+        mem_h3s() == 0x200_0000,
+{
 }
 
 pub open spec fn x_h3s_call(n: nat) -> nat {

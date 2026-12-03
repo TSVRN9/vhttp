@@ -33,6 +33,8 @@ use quic::h3_server::{AppEvent, SendError};
 use quic::payload::PacketKind;
 use quic::tp::TransportParams;
 use tls::flight::Level;
+#[cfg(verus_keep_ghost)]  // spec and proof fns: erased in a plain build
+use quic::h3_server_api::{c_h3s_byte, c_h3s_level, lemma_h3s_cost_values, mem_h3s, x_h3s_bytes, x_h3s_call};
 
 verus! {
 
@@ -215,6 +217,45 @@ pub proof fn lemma_pump_composes(
         pump_step(old, now, r, new, ev, prog),
 {
     reveal(pump_step);
+}
+
+} // verus!
+
+verus! {
+
+// =====================================================================================================================
+// Cost and memory: QuicServerApi's constants cover the calls it makes (RCA C23; Task 23, rulings (b)/(c))
+// =====================================================================================================================
+
+/// The calls one `QuicServerApi` call may make (the envelope `QuicServerG`'s fill stays within): at most `QS_CALLS`
+/// `H3ServerApi` and `TlsApi` calls, on at most `QS_BYTES · (d + 1)` units in all for a call on `d` units, and every
+/// `H3ServerApi::pump` charging per held event a glue call (`x_h3s_pump`).
+pub const QS_CALLS: u64 = 8;
+
+pub const QS_BYTES: u64 = 2;
+
+/// Each constant covers its callees' at the envelope (the glue's calls at the glue's largest size, `mem_h3s`).
+pub proof fn lemma_qs_cost_covers()
+    ensures
+        QS_BYTES * (c_h3s_byte() + x_h3s_call(mem_h3s()) + tls::api::c_tls_byte()) <= crate::api::c_qs_byte(),
+        QS_CALLS * (x_h3s_bytes(1, mem_h3s()) + tls::api::x_tls_on_crypto(1)) <= crate::api::c_qs_unit(),
+        QS_CALLS * c_h3s_level() <= crate::api::c_qs_level(),
+{
+    lemma_h3s_cost_values();
+    tls::api::lemma_tls_cost_values();
+    crate::api::lemma_qs_cost_values();
+    assert(h3::api::cost_log2(0x200_0000) == 25) by (compute);
+}
+
+/// T7 bottom-up: the connection's cap holds the glue's (its connection and h3 included), TLS's and its own (the
+/// stash's datagram, the key slots, the TLS call log: 1 MiB).
+pub proof fn lemma_qs_mem_parts()
+    ensures
+        mem_h3s() + tls::api::mem_tls() + 0x10_0000 <= crate::api::mem_qs(),
+{
+    lemma_h3s_cost_values();
+    tls::api::lemma_tls_cost_values();
+    crate::api::lemma_qs_cost_values();
 }
 
 } // verus!

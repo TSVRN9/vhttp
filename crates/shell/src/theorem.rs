@@ -638,11 +638,11 @@ pub open spec fn log2(n: nat) -> nat
 /// docs/rca/2026-12-03-turn-cost-below-callee-costs.md) so one turn covers the calls it makes: `lemma_turn_cost` (in
 /// `compose`) proves each unit's share at least the callees' bounds.
 pub closed spec fn c_turn_byte() -> nat {
-    0x10_0000
+    0x800_0000
 }
 
 pub closed spec fn c_turn_unit() -> nat {
-    0x100_0000
+    0x800_0000_0000
 }
 
 pub closed spec fn c_turn_level() -> nat {
@@ -717,7 +717,7 @@ pub open spec fn size_step() -> nat {
 
 /// A unit's own per-unit and per-level shares: half of `c_turn_unit()` and a quarter of `c_turn_level()`.
 pub closed spec fn c_unit_share() -> nat {
-    0x80_0000
+    0x400_0000_0000
 }
 
 pub closed spec fn c_level_share() -> nat {
@@ -866,10 +866,12 @@ pub proof fn lemma_shares()
 {
 }
 
-/// T7: the memory reserved per connection at accept (its fixed buffers and tree caps), and the server's own tables;
-/// set with headroom (§7.5).
+/// T7: the memory reserved per connection at accept (its fixed buffers and tree caps), and the server's own tables.
+/// The per-slot cap is derived, not chosen (coordinator's ruling (c), 2026-12-03): `QuicServerApi`'s cap, itself the
+/// sum of the glue's, TLS's and its own (`quictls::compose::lemma_qs_mem_parts`), down to the connection's and h3's
+/// (`quic::h3_server_compose::lemma_h3s_mem_parts`, `quic::api::cost::lemma_conn_mem_parts`).
 pub closed spec fn mem_conn() -> nat {
-    0x20_0000
+    quictls::api::mem_qs()
 }
 
 pub closed spec fn mem_tables() -> nat {
@@ -879,6 +881,46 @@ pub closed spec fn mem_tables() -> nat {
 #[allow(non_snake_case)]
 pub open spec fn MEM_TOTAL() -> nat {
     MAX_CONNS as nat * mem_conn() + mem_tables()
+}
+
+/// The closed constants' values, for `compose` (T7's and T8's sums).
+pub proof fn lemma_theorem_mem_values()
+    ensures
+        mem_tables() == 0x100_0000,
+        mem_conn() == quictls::api::mem_qs(),
+{
+}
+
+pub proof fn lemma_turn_values()
+    ensures
+        c_turn_byte() == 0x800_0000,
+        c_turn_unit() == 0x800_0000_0000,
+        c_turn_level() == 0x1_0000,
+        c_unit_share() == 0x400_0000_0000,
+        c_level_share() == 0x4000,
+{
+}
+
+/// The memory the slots hold: the sum of their `mem` (each its `QuicServerApi::mem_len`).
+pub open spec fn slots_mem(m: Map<ConnId, SpecSlot>) -> nat
+    decreases m.dom().len(),
+    via slots_mem_decreases
+{
+    if m.dom().finite() && m.dom().len() > 0 {
+        let c = m.dom().choose();
+        m[c].mem + slots_mem(m.remove(c))
+    } else {
+        0
+    }
+}
+
+#[via_fn]
+proof fn slots_mem_decreases(m: Map<ConnId, SpecSlot>) {
+    if m.dom().finite() && m.dom().len() > 0 {
+        let c = m.dom().choose();
+        assert(m.dom().contains(c));
+        assert(m.remove(c).dom() =~= m.dom().remove(c));
+    }
 }
 
 /// T7 of a view: every slot within its reservation, and their sum with the tables within `MEM_TOTAL`.

@@ -202,3 +202,46 @@ pub proof fn lemma_h3s_composes_on_timeout(
 }
 
 } // verus!
+
+verus! {
+
+// =====================================================================================================================
+// Cost and memory: the glue's constants cover the calls it makes (RCA C23; Task 23, rulings (b)/(c))
+// =====================================================================================================================
+
+/// The calls one glue call may make (the envelope `H3ServerG`'s fill stays within): at most `H3S_CALLS` connection
+/// and h3 calls, on at most `H3S_BYTES · (d + 1)` units in all, for a glue call on `d` units.
+pub const H3S_CALLS: u64 = 8;
+
+pub const H3S_BYTES: u64 = 2;
+
+/// Each glue constant covers its callees' at the envelope: per unit of input, per call, per tree level (the h3 calls
+/// run on the glue's state, so their `n` is the glue's).
+pub proof fn lemma_h3s_cost_covers()
+    ensures
+        H3S_BYTES * (crate::api::cost::c_conn_byte() + h3::api::c_h3_byte()) <= crate::h3_server_api::c_h3s_byte(),
+        H3S_CALLS * (crate::api::cost::c_conn_call() + crate::api::cost::c_conn_byte() + h3::api::c_h3_unit()
+            + h3::api::c_h3_byte()) <= crate::h3_server_api::c_h3s_unit(),
+        H3S_CALLS * h3::api::c_h3_level() <= crate::h3_server_api::c_h3s_level(),
+{
+    crate::api::cost::lemma_conn_cost_values();
+    h3::api::lemma_h3_cost_values();
+    crate::h3_server_api::lemma_h3s_cost_values();
+}
+
+/// T7 bottom-up: the glue's cap holds the connection's, h3's and its own (the pending queue's entries and the write
+/// history, 1 MiB); h3's cap holds the stream buffers the transport admits: every request stream's at `2 ·
+/// REQ_BUF_CAP` and every peer uni stream's at `2 · UNI_BUF_CAP` (BQF's fixed buffers, made at creation), at most
+/// `MAX_LOCAL_STREAMS` of each (our `initial_max_streams_*`, `local_tp_ok`), and 1 MiB for its tables.
+pub proof fn lemma_h3s_mem_parts()
+    ensures
+        crate::api::cost::conn_mem_cap() + h3::api::mem_h3() + 0x10_0000 <= crate::h3_server_api::mem_h3s(),
+        (crate::streams::MAX_LOCAL_STREAMS as nat) * (2 * (h3::request::REQ_BUF_CAP as nat) + 2 * (
+        h3::uni::UNI_BUF_CAP as nat)) + 0x10_0000 <= h3::api::mem_h3(),
+{
+    crate::api::cost::lemma_conn_cost_values();
+    h3::api::lemma_h3_cost_values();
+    crate::h3_server_api::lemma_h3s_cost_values();
+}
+
+} // verus!

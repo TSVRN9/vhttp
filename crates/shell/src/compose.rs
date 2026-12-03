@@ -766,6 +766,92 @@ pub open spec fn unit_hist(h2: Seq<Ev>, h3: Seq<Ev>, din: nat) -> bool {
         d.len() == din && #[trigger] dispatch_hist(h2, Ev::Recv { now, from, bytes: d }, h3)
 }
 
+/// The turn's first two events and the unit's: `h4` (after `transmit`) starts with `h0`, the clock read, the pool,
+/// and agrees with `h3` (after the unit) on `h3`'s length.
+proof fn lemma_turn_prefix(h0: Seq<Ev>, h2: Seq<Ev>, h3: Seq<Ev>, h4: Seq<Ev>, din: nat, e1: Ev, e2: Ev)
+    requires
+        h2 == h0.push(e1).push(e2),
+        unit_hist(h2, h3, din),
+        h4.len() >= h3.len(),
+        h4.take(h3.len() as int) == h3,
+    ensures
+        h3.len() >= h0.len() + 2,
+        forall|i: int| 0 <= i < h3.len() ==> #[trigger] h4[i] == h3[i],
+        h4.take(h0.len() as int) == h0,
+        h4[h0.len() as int] == e1,
+        h4[h0.len() + 1int] == e2,
+        h4.subrange(h0.len() as int, h0.len() + 2int) == seq![e1, e2],
+{
+    let n = h0.len() as int;
+    let m = h3.len() as int;
+    assert(h3.take(n + 2) =~= h2) by {
+        if h3 != h2 {
+            let (now, from, d) = choose|now: u64, from: Addr, d: Seq<u8>|
+                d.len() == din && #[trigger] dispatch_hist(h2, Ev::Recv { now, from, bytes: d }, h3);
+            assert(h3.take(n + 3).take(n + 2) =~= h3.take(n + 2));
+            assert(h2.push(Ev::Recv { now, from, bytes: d }).take(n + 2) =~= h2);
+        }
+    }
+    assert forall|i: int| 0 <= i < m implies #[trigger] h4[i] == h3[i] by {
+        assert(h4.take(m)[i] == h4[i]);
+    }
+    assert(h4.take(n) =~= h0) by {
+        assert forall|i: int| 0 <= i < n implies h4[i] == h0[i] by {
+            assert(h3.take(n + 2)[i] == h3[i]);
+            assert(h2[i] == h0[i]);
+        }
+    }
+    assert(h3.take(n + 2)[n] == h3[n]);
+    assert(h3.take(n + 2)[n + 1] == h3[n + 1]);
+    assert(h4.subrange(n, n + 2) =~= seq![e1, e2]);
+}
+
+/// The unit's events in `h4`: their `Recv` bytes are `din`, and from the first event after a `Recv` on every event
+/// is a send.
+proof fn lemma_turn_unit_events(n: int, h2: Seq<Ev>, h3: Seq<Ev>, h4: Seq<Ev>, din: nat)
+    requires
+        h2.len() == n + 2,
+        unit_hist(h2, h3, din),
+        h4.len() >= h3.len(),
+        forall|i: int| 0 <= i < h3.len() ==> #[trigger] h4[i] == h3[i],
+        all_sent(h4, h3.len() as int, h4.len() as int),
+    ensures
+        recv_bytes(h4.subrange(n + 2, h3.len() as int)) == din,
+        all_sent(h4, n + 3, h4.len() as int),
+        h4.len() > n + 2 ==> (h4[n + 2] is Recv || h4[n + 2] is Sent),
+{
+    let m = h3.len() as int;
+    reveal_with_fuel(recv_bytes, 3);
+    if h3 == h2 {
+        assert(h4.subrange(n + 2, m) =~= Seq::<Ev>::empty());
+        assert(all_sent(h4, n + 3, h4.len() as int));
+        if h4.len() > n + 2 {
+            assert(h4[n + 2] is Sent);
+        }
+    } else {
+        let (now, from, d) = choose|now: u64, from: Addr, d: Seq<u8>|
+            d.len() == din && #[trigger] dispatch_hist(h2, Ev::Recv { now, from, bytes: d }, h3);
+        let er = Ev::Recv { now, from, bytes: d };
+        assert(h3[n + 2] == er) by {
+            assert(h3.take(n + 3)[n + 2] == h3[n + 2]);
+        }
+        if m == n + 3 {
+            assert(h4.subrange(n + 2, m) =~= seq![er]);
+            assert(seq![er].drop_last() =~= Seq::<Ev>::empty());
+        } else {
+            assert(h3[n + 3] is Sent);
+            assert(h4.subrange(n + 2, m) =~= seq![er, h3[n + 3]]);
+            assert(seq![er, h3[n + 3]].drop_last() =~= seq![er]);
+            assert(seq![er].drop_last() =~= Seq::<Ev>::empty());
+        }
+        assert forall|i: int| n + 3 <= i < h4.len() implies #[trigger] h4[i] is Sent by {
+            if i < m {
+                assert(h4[i] == h3[i]);
+            }
+        }
+    }
+}
+
 /// The turn's events: the clock read and the pool (`h2`), the unit's (`h3`), then `transmit`'s sends (`h4`).
 pub proof fn lemma_turn_accounting(
     h0: Seq<Ev>,
@@ -796,69 +882,15 @@ pub proof fn lemma_turn_accounting(
 {
     let n = h0.len() as int;
     let m = h3.len() as int;
-    assert(h3.len() >= n + 2);
-    assert(h3.take(n + 2) =~= h2) by {
-        if h3 != h2 {
-            let (now, from, d) = choose|now: u64, from: Addr, d: Seq<u8>|
-                d.len() == din && #[trigger] dispatch_hist(h2, Ev::Recv { now, from, bytes: d }, h3);
-            assert(h3.take(n + 3).take(n + 2) =~= h3.take(n + 2));
-            assert(h2.push(Ev::Recv { now, from, bytes: d }).take(n + 2) =~= h2);
-        }
-    }
-    assert forall|i: int| 0 <= i < m implies #[trigger] h4[i] == h3[i] by {
-        assert(h4.take(m)[i] == h4[i]);
-    }
-    assert(h4.take(n) =~= h0) by {
-        assert forall|i: int| 0 <= i < n implies h4[i] == h0[i] by {
-            assert(h3.take(n + 2)[i] == h3[i]);
-            assert(h2[i] == h0[i]);
-        }
-    }
-    assert(h4[n] == e1) by {
-        assert(h3.take(n + 2)[n] == h3[n]);
-    }
-    assert(h4[n + 1] == e2) by {
-        assert(h3.take(n + 2)[n + 1] == h3[n + 1]);
-    }
+    lemma_turn_prefix(h0, h2, h3, h4, din, e1, e2);
+    lemma_turn_unit_events(n, h2, h3, h4, din);
     lemma_bytes_split(h4, n, n + 2, m);
     lemma_bytes_split(h4, n, m, h4.len() as int);
     lemma_all_sent_recv(h4, m, h4.len() as int);
-    assert(h4.subrange(n, n + 2) =~= seq![e1, e2]);
-    reveal_with_fuel(recv_bytes, 3);
     assert(recv_bytes(seq![e1, e2]) == 0) by {
+        reveal_with_fuel(recv_bytes, 3);
         assert(seq![e1, e2].drop_last() =~= seq![e1]);
         assert(seq![e1].drop_last() =~= Seq::<Ev>::empty());
-    }
-    if h3 == h2 {
-        assert(h4.subrange(n + 2, m) =~= Seq::<Ev>::empty());
-        assert(all_sent(h4, n + 3, h4.len() as int));
-        if h4.len() > n + 2 {
-            assert(h4[n + 2] is Sent);
-        }
-    } else {
-        let (now, from, d) = choose|now: u64, from: Addr, d: Seq<u8>|
-            d.len() == din && #[trigger] dispatch_hist(h2, Ev::Recv { now, from, bytes: d }, h3);
-        let er = Ev::Recv { now, from, bytes: d };
-        assert(h3[n + 2] == er) by {
-            assert(h3.take(n + 3)[n + 2] == h3[n + 2]);
-        }
-        if m == n + 3 {
-            assert(h4.subrange(n + 2, m) =~= seq![er]);
-            assert(seq![er].drop_last() =~= Seq::<Ev>::empty());
-        } else {
-            assert(h3[n + 3] is Sent);
-            assert(h4.subrange(n + 2, m) =~= seq![er, h3[n + 3]]);
-            assert(seq![er, h3[n + 3]].drop_last() =~= seq![er]);
-            assert(seq![er].drop_last() =~= Seq::<Ev>::empty());
-        }
-        assert(all_sent(h4, n + 3, h4.len() as int)) by {
-            assert forall|i: int| n + 3 <= i < h4.len() implies #[trigger] h4[i] is Sent by {
-                if i < m {
-                    assert(h4[i] == h3[i]);
-                }
-            }
-        }
-        lemma_bytes_split(h4, n + 2, n + 2, m);
     }
     assert(turn_shape(h0, h4, last_now));
     lemma_turn_shape(h0, h4, last_now);
