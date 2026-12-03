@@ -22,38 +22,53 @@ impl Streams {
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let mut acc: u64 = 0;
-        let mut i: usize = 0;
         proof {
             assert(self.entries@.take(0) =~= Seq::<Entry>::empty());
             lemma_sum_prefix_le(self.entries@, 0);
+            lemma_entries_bound(*self);
         }
-        while i < self.entries.len()
+        let (mut cur, _) = self.entries.em_first();
+        let ghost mut i: usize = 0;
+        while cur.is_some()
             invariant
                 self.wf(),
                 i <= self.entries@.len(),
+                cur == (if i < self.entries@.len() {
+                    Some(self.entries@[i as int].id)
+                } else {
+                    None::<u64>
+                }),
                 acc == sum(self.entries@.take(i as int), 9),
                 acc <= self.tx_held(),
             decreases self.entries@.len() - i,
         {
             proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
+            let k = cur.unwrap();
             proof {
                 assert(entry_ok(self.entries@[i as int], self.rx_bidi, self.rx_uni));
                 lemma_sum_take(self.entries@, i as int, 9);
                 lemma_sum_prefix_le(self.entries@, i as int + 1);
+                lemma_entries_bound(*self);
             }
-            let b = match &self.entries[i].send {
+            let (ent, _) = self.entries.em_get(k, Ghost(i));
+            let b = match &ent.send {
                 Some(p) => p.reserved(),
                 None => 0,
             };
             acc = acc + b;
-            i += 1;
+            let (nx, _) = self.entries.em_next(k, Ghost(i));
+            cur = nx;
+            proof {
+                i = (i + 1) as usize;
+            }
         }
         proof {
             assert(self.entries@.take(i as int) =~= self.entries@);
         }
         let free = MAX_SEND_BUFFER - acc;
-        if let Some(k) = self.find(id) {
-            if let Some(p) = &self.entries[k].send {
+        let (found, Ghost(k), _) = self.find(id);
+        if found {
+            if let Some(p) = &self.entry(id, Ghost(k)).0.send {
                 proof {
                     lemma_part_at(*self, k as int);
                     lemma_sum_buf_le(self.entries@, k as int);
@@ -109,9 +124,11 @@ impl Streams {
             return Err(());
         }
         let ghost s0 = *self;
-        let r = match self.find(id) {
-            Some(i) => self.write_at(i, data, fin),
-            None => self.write_new(id, data, fin),
+        let (found, Ghost(i), _) = self.find(id);
+        let r = if found {
+            self.write_at(id, Ghost(i), data, fin)
+        } else {
+            self.write_new(id, data, fin)
         };
         proof {
             lemma_kept_of_flights(s0, *self);
@@ -120,10 +137,11 @@ impl Streams {
         r
     }
 
-    pub(super) fn write_at(&mut self, i: usize, data: &[u8], fin: bool) -> (r: Result<(), ()>)
+    pub(super) fn write_at(&mut self, k: u64, Ghost(i): Ghost<usize>, data: &[u8], fin: bool) -> (r: Result<(), ()>)
         requires
             old(self).wf(),
             i < old(self).entries@.len(),
+            old(self).entries@[i as int].id == k,
             data@.len() <= old(self).send_room_spec(old(self).entries@[i as int].id),
         ensures
             ({
@@ -162,7 +180,10 @@ impl Streams {
             s0.ids.lemma_wf();
             assert(created(s0.ids, id));
         }
-        let ok = match &self.entries[i].send {
+        proof {
+            lemma_entries_bound(*self);
+        }
+        let ok = match &self.entry(k, Ghost(i)).0.send {
             Some(p) => p.writable(data.len()),
             None => false,
         };
@@ -176,14 +197,14 @@ impl Streams {
             p0.lemma_room((MAX_SEND_BUFFER - s0.tx_held() + p0.held_spec()) as nat, data@.len() as nat);
             p0.lemma_held();
         }
-        let mut e = Entry { id: 0, recv: None, send: None, queued: false };
-        self.entries.set_and_swap(i, &mut e);
+        let mut e = Entry { id: k, recv: None, send: None, queued: false };
+        let _ = self.entries.em_swap(k, Ghost(i), &mut e);
         if let Some(mut p) = e.send.take() {
             let _ = p.write(data, fin);
             e.send = Some(p);
         }
         let ghost ne = e;
-        self.entries.set_and_swap(i, &mut e);
+        let _ = self.entries.em_swap(k, Ghost(i), &mut e);
         proof {
             assert(self.entries@ == s0.entries@.update(i as int, ne));
             assert(ne.recv == s0.entries@[i as int].recv);
@@ -247,22 +268,28 @@ impl Streams {
         }
         let _ = p.write(data, fin);
         let e = Entry { id, recv: None, send: Some(p), queued: false };
-        self.entries.push(e);
+        proof {
+            lemma_entries_bound(s0);
+        }
+        let (Ghost(r), _) = self.entries.em_insert(e);
         proof {
             lemma_wt(0, 0, 0, 0);
-            lemma_push_local(s0, *self, e);
-            lemma_part_at(*self, s0.entries@.len() as int);
-            assert(self.entries@[s0.entries@.len() as int] == e);
+            lemma_push_local(s0, *self, r as int, e);
+            lemma_ins_idx(s0.entries@, r as int, e);
+            lemma_part_at(*self, r as int);
+            assert(self.entries@[r as int] == e);
             assert forall|j: u64| #[trigger] self.tx_flight(j) == s0.tx_flight(j) by {
                 if j != id && has_id(self.entries@, j) {
                     let k = choose|k: int| 0 <= k < self.entries@.len() && (#[trigger] self.entries@[k]).id == j;
-                    assert(k < s0.entries@.len());
-                    assert(self.entries@[k] == s0.entries@[k]);
+                    let kk = if k < r { k } else { k - 1 };
+                    assert(k != r);
+                    assert(self.entries@[k] == s0.entries@[kk]);
                     lemma_part_at(*self, k);
-                    lemma_part_at(s0, k);
+                    lemma_part_at(s0, kk);
                 } else if j != id && has_id(s0.entries@, j) {
                     let k = choose|k: int| 0 <= k < s0.entries@.len() && (#[trigger] s0.entries@[k]).id == j;
-                    assert(self.entries@[k] == s0.entries@[k]);
+                    let kk = if k < r { k } else { k + 1 };
+                    assert(self.entries@[kk] == s0.entries@[k]);
                 }
             }
         }
@@ -310,12 +337,14 @@ impl Streams {
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;
-        if let Some(i) = self.find(id) {
+        let (found, Ghost(i), _) = self.find(id);
+        if found {
             proof {
                 lemma_part_at(s0, i as int);
                 assert(entry_ok(s0.entries@[i as int], s0.rx_bidi, s0.rx_uni));
+                lemma_entries_bound(s0);
             }
-            let fresh = match &self.entries[i].send {
+            let fresh = match &self.entry(id, Ghost(i)).0.send {
                 Some(p) => match p.state_exec() {
                     SendState::Ready | SendState::Send | SendState::DataSent => true,
                     _ => false,
@@ -323,8 +352,8 @@ impl Streams {
                 None => false,
             };
             if fresh {
-                let mut e = Entry { id: 0, recv: None, send: None, queued: false };
-                self.entries.set_and_swap(i, &mut e);
+                let mut e = Entry { id: id, recv: None, send: None, queued: false };
+                let _ = self.entries.em_swap(id, Ghost(i), &mut e);
                 let ghost e0 = e;
                 if let Some(mut p) = e.send.take() {
                     let _ = p.reset(code);
@@ -355,7 +384,7 @@ impl Streams {
                     assert(val(ne, 11) + (if enq { kw() } else { 0int }) <= val(e0, 11));
                     lemma_reset_enqueue(s0, i as int, ne, enq);
                 }
-                self.entries.set_and_swap(i, &mut e);
+                let _ = self.entries.em_swap(id, Ghost(i), &mut e);
                 if enq {
                     self.q.push(id);
                 }
@@ -411,19 +440,21 @@ impl Streams {
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;
-        if let Some(i) = self.find(id) {
+        let (found, Ghost(i), _) = self.find(id);
+        if found {
             proof {
                 lemma_part_at(s0, i as int);
                 assert(entry_ok(s0.entries@[i as int], s0.rx_bidi, s0.rx_uni));
+                lemma_entries_bound(s0);
             }
-            let mut e = Entry { id: 0, recv: None, send: None, queued: false };
-            self.entries.set_and_swap(i, &mut e);
+            let mut e = Entry { id: id, recv: None, send: None, queued: false };
+            let _ = self.entries.em_swap(id, Ghost(i), &mut e);
             if let Some(mut p) = e.send.take() {
                 p.flush();
                 e.send = Some(p);
             }
             let ghost ne = e;
-            self.entries.set_and_swap(i, &mut e);
+            let _ = self.entries.em_swap(id, Ghost(i), &mut e);
             proof {
                 assert(self.entries@ == s0.entries@.update(i as int, ne));
                 lemma_swap_same_rx(s0, *self, i as int, ne);
@@ -489,13 +520,15 @@ impl Streams {
                 assert(s0.rtr@.contains_key(id));
             }
         }
-        if let Some(i) = self.find(id) {
+        let (found, Ghost(i), _) = self.find(id);
+        if found {
             proof {
                 assert(entry_ok(s0.entries@[i as int], s0.rx_bidi, s0.rx_uni));
+                lemma_entries_bound(s0);
             }
-            if self.entries[i].recv.is_some() {
-                let mut e = Entry { id: 0, recv: None, send: None, queued: false };
-                self.entries.set_and_swap(i, &mut e);
+            if self.entry(id, Ghost(i)).0.recv.is_some() {
+                let mut e = Entry { id: id, recv: None, send: None, queued: false };
+                let _ = self.entries.em_swap(id, Ghost(i), &mut e);
                 let ghost e0 = e;
                 if let Some(mut r) = e.recv.take() {
                     let _ = r.stop(code);
@@ -506,7 +539,7 @@ impl Streams {
                     e.recv = Some(r);
                 }
                 let ghost ne = e;
-                self.entries.set_and_swap(i, &mut e);
+                let _ = self.entries.em_swap(id, Ghost(i), &mut e);
                 proof {
                     assert(self.entries@ == s0.entries@.update(i as int, ne));
                     lemma_swap(s0, *self, i as int, ne);
@@ -541,10 +574,10 @@ impl Streams {
         requires
             old(self).wf(),
             !old(self).failed_spec(),
-            old(bud).n() >= 2 * data@.len() + 2 * write_cap(*old(self), id) + 1,
+            old(bud).n() >= 2 * data@.len() + 2 * write_cap(*old(self), id) + 1 + c_find() + c_ins(),
         ensures
             Self::write_ensures(*old(self), *final(self), id, data, fin, r),
-            old(bud).n() - final(bud).n() <= 2 * data@.len() + 2 * write_cap(*old(self), id) + 1,
+            old(bud).n() - final(bud).n() <= 2 * data@.len() + 2 * write_cap(*old(self), id) + 1 + c_find() + c_ins(),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         // Before any swap, so a refusal changes nothing.
@@ -552,9 +585,14 @@ impl Streams {
             return Err(());
         }
         let ghost s0 = *self;
-        let r = match self.find(id) {
-            Some(i) => self.write_at_b(i, data, fin, Tracked(bud)),
-            None => self.write_new_b(id, data, fin, Tracked(bud)),
+        proof {
+            assert(c_ins() >= 3 * c_swap()) by (compute_only);
+        }
+        let (found, Ghost(i)) = self.find_b(id, Tracked(bud));
+        let r = if found {
+            self.write_at_b(id, Ghost(i), data, fin, Tracked(bud))
+        } else {
+            self.write_new_b(id, data, fin, Tracked(bud))
         };
         proof {
             lemma_kept_of_flights(s0, *self);
@@ -563,14 +601,16 @@ impl Streams {
         r
     }
 
-    pub(super) fn write_at_b(&mut self, i: usize, data: &[u8], fin: bool, Tracked(bud): Tracked<&mut Budget>) -> (r: Result<(), ()>)
+    pub(super) fn write_at_b(&mut self, k: u64, Ghost(i): Ghost<usize>, data: &[u8], fin: bool, Tracked(bud): Tracked<&mut Budget>) -> (r: Result<(), ()>)
         requires
             old(self).wf(),
             i < old(self).entries@.len(),
+            old(self).entries@[i as int].id == k,
             data@.len() <= old(self).send_room_spec(old(self).entries@[i as int].id),
-            old(bud).n() >= 2 * data@.len() + 2 * write_cap(*old(self), old(self).entries@[i as int].id) + 1,
+            old(bud).n() >= 2 * data@.len() + 2 * write_cap(*old(self), old(self).entries@[i as int].id) + 1 + 3 * c_swap(),
         ensures
-            old(bud).n() - final(bud).n() <= 2 * data@.len() + 2 * write_cap(*old(self), old(self).entries@[i as int].id) + 1,
+            old(bud).n() - final(bud).n() <= 2 * data@.len() + 2 * write_cap(*old(self), old(self).entries@[i as int].id) + 1
+                + 3 * c_swap(),
             ({
                 let id = old(self).entries@[i as int].id;
                 &&& final(self).wf()
@@ -607,7 +647,10 @@ impl Streams {
             s0.ids.lemma_wf();
             assert(created(s0.ids, id));
         }
-        let ok = match &self.entries[i].send {
+        proof {
+            lemma_entries_bound(*self);
+        }
+        let ok = match &self.entry_b(k, Ghost(i), Tracked(bud)).send {
             Some(p) => p.writable(data.len()),
             None => false,
         };
@@ -621,14 +664,14 @@ impl Streams {
             p0.lemma_room((MAX_SEND_BUFFER - s0.tx_held() + p0.held_spec()) as nat, data@.len() as nat);
             p0.lemma_held();
         }
-        let mut e = Entry { id: 0, recv: None, send: None, queued: false };
-        self.entries.set_and_swap(i, &mut e);
+        let mut e = Entry { id: k, recv: None, send: None, queued: false };
+        self.entries.em_swap_b(k, Ghost(i), &mut e, Tracked(bud));
         if let Some(mut p) = e.send.take() {
             let _ = p.write_b(data, fin, Tracked(bud));
             e.send = Some(p);
         }
         let ghost ne = e;
-        self.entries.set_and_swap(i, &mut e);
+        self.entries.em_swap_b(k, Ghost(i), &mut e, Tracked(bud));
         proof {
             assert(self.entries@ == s0.entries@.update(i as int, ne));
             assert(ne.recv == s0.entries@[i as int].recv);
@@ -652,9 +695,9 @@ impl Streams {
             old(self).wf(),
             !has_id(old(self).entries@, id),
             data@.len() <= res_room((MAX_SEND_BUFFER - old(self).tx_held()) as nat, 0),
-            old(bud).n() >= 2 * data@.len() + 2 * write_cap(*old(self), id) + 1,
+            old(bud).n() >= 2 * data@.len() + 2 * write_cap(*old(self), id) + 1 + c_ins(),
         ensures
-            old(bud).n() - final(bud).n() <= 2 * data@.len() + 2 * write_cap(*old(self), id) + 1,
+            old(bud).n() - final(bud).n() <= 2 * data@.len() + 2 * write_cap(*old(self), id) + 1 + c_ins(),
             final(self).wf(),
             final(self).td_weight() == old(self).td_weight(),
             final(self).failed_spec() == old(self).failed_spec(),
@@ -694,22 +737,28 @@ impl Streams {
         }
         let _ = p.write_b(data, fin, Tracked(bud));
         let e = Entry { id, recv: None, send: Some(p), queued: false };
-        self.entries.push(e);
+        proof {
+            lemma_entries_bound(s0);
+        }
+        let Ghost(r) = self.entries.em_insert_b(e, Tracked(bud));
         proof {
             lemma_wt(0, 0, 0, 0);
-            lemma_push_local(s0, *self, e);
-            lemma_part_at(*self, s0.entries@.len() as int);
-            assert(self.entries@[s0.entries@.len() as int] == e);
+            lemma_push_local(s0, *self, r as int, e);
+            lemma_ins_idx(s0.entries@, r as int, e);
+            lemma_part_at(*self, r as int);
+            assert(self.entries@[r as int] == e);
             assert forall|j: u64| #[trigger] self.tx_flight(j) == s0.tx_flight(j) by {
                 if j != id && has_id(self.entries@, j) {
                     let k = choose|k: int| 0 <= k < self.entries@.len() && (#[trigger] self.entries@[k]).id == j;
-                    assert(k < s0.entries@.len());
-                    assert(self.entries@[k] == s0.entries@[k]);
+                    let kk = if k < r { k } else { k - 1 };
+                    assert(k != r);
+                    assert(self.entries@[k] == s0.entries@[kk]);
                     lemma_part_at(*self, k);
-                    lemma_part_at(s0, k);
+                    lemma_part_at(s0, kk);
                 } else if j != id && has_id(s0.entries@, j) {
                     let k = choose|k: int| 0 <= k < s0.entries@.len() && (#[trigger] s0.entries@[k]).id == j;
-                    assert(self.entries@[k] == s0.entries@[k]);
+                    let kk = if k < r { k } else { k + 1 };
+                    assert(self.entries@[kk] == s0.entries@[k]);
                 }
             }
         }
@@ -721,19 +770,21 @@ impl Streams {
             old(self).wf(),
             !old(self).failed_spec(),
             code <= VARINT_MAX,
-            old(bud).n() >= c_sfree(),
+            old(bud).n() >= c_sfree() + c_find() + 3 * c_swap(),
         ensures
             Self::reset_ensures(*old(self), *final(self), id, code),
-            old(bud).n() - final(bud).n() <= c_sfree(),
+            old(bud).n() - final(bud).n() <= c_sfree() + c_find() + 3 * c_swap(),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;
-        if let Some(i) = self.find(id) {
+        let (found, Ghost(i)) = self.find_b(id, Tracked(bud));
+        if found {
             proof {
                 lemma_part_at(s0, i as int);
                 assert(entry_ok(s0.entries@[i as int], s0.rx_bidi, s0.rx_uni));
+                lemma_entries_bound(s0);
             }
-            let fresh = match &self.entries[i].send {
+            let fresh = match &self.entry_b(id, Ghost(i), Tracked(bud)).send {
                 Some(p) => match p.state_exec() {
                     SendState::Ready | SendState::Send | SendState::DataSent => true,
                     _ => false,
@@ -741,8 +792,8 @@ impl Streams {
                 None => false,
             };
             if fresh {
-                let mut e = Entry { id: 0, recv: None, send: None, queued: false };
-                self.entries.set_and_swap(i, &mut e);
+                let mut e = Entry { id: id, recv: None, send: None, queued: false };
+                self.entries.em_swap_b(id, Ghost(i), &mut e, Tracked(bud));
                 let ghost e0 = e;
                 if let Some(mut p) = e.send.take() {
                     let _ = p.reset_b(code, Tracked(bud));
@@ -773,7 +824,7 @@ impl Streams {
                     assert(val(ne, 11) + (if enq { kw() } else { 0int }) <= val(e0, 11));
                     lemma_reset_enqueue(s0, i as int, ne, enq);
                 }
-                self.entries.set_and_swap(i, &mut e);
+                self.entries.em_swap_b(id, Ghost(i), &mut e, Tracked(bud));
                 if enq {
                     self.q.push(id);
                 }

@@ -41,10 +41,11 @@ impl Streams {
     }
 
     /// STREAM or RESET_STREAM `f` to entry `i`'s receiving part, then the connection credit.
-    pub(super) fn apply_recv(&mut self, i: usize, f: &Frame, ev: &mut Vec<StreamEvent>) -> (r: (Result<(), u64>, Ghost<nat>))
+    pub(super) fn apply_recv(&mut self, k: u64, Ghost(i): Ghost<usize>, f: &Frame, ev: &mut Vec<StreamEvent>) -> (r: (Result<(), u64>, Ghost<nat>))
         requires
             old(self).wf(),
             i < old(self).entries@.len(),
+            old(self).entries@[i as int].id == k,
             frame_wf(f@),
             frame_recv_in(f@) is Some,
             frame_stream_id(f@) == Some(old(self).entries@[i as int].id),
@@ -69,14 +70,17 @@ impl Streams {
             forall|j: u64| #[trigger]
                 final(self).rx_trace(j) == rx_trace_after(*old(self), f@, r.0, j),
             tx_kept_but(*old(self), *final(self), None),
-            r.1@ <= c_feed(f@),
+            r.1@ <= c_feed(f@) + 2 * c_swap(),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;
         let ghost id = self.entries@[i as int].id;
         let ghost a = self.entries@;
-        let mut e = Entry { id: 0, recv: None, send: None, queued: false };
-        self.entries.set_and_swap(i, &mut e);
+        let mut e = Entry { id: k, recv: None, send: None, queued: false };
+        proof {
+            lemma_entries_bound(s0);
+        }
+        let Ghost(cw1) = self.entries.em_swap(k, Ghost(i), &mut e);
         let ghost e0 = e;
         proof {
             assert(e0 == a[i as int]);
@@ -100,7 +104,7 @@ impl Streams {
         let xid = e.id;
         let ghost tr = e.recv->0.trace();
         let ghost ne = e;
-        self.entries.set_and_swap(i, &mut e);
+        let Ghost(cw2) = self.entries.em_swap(k, Ghost(i), &mut e);
         proof {
             assert(self.entries@ == a.update(i as int, ne));
             lemma_enqueue(s0, i as int, ne, enq);
@@ -138,7 +142,7 @@ impl Streams {
             assert(ne.send == e0.send);
             lemma_swap_flight(s0, *self, i as int, ne);
         }
-        (r, Ghost(c))
+        (r, Ghost(c + cw1 + cw2))
     }
 
     /// `deliver_some`'s postcondition as a relation (design §8.1): its ensures, text unchanged.
@@ -151,7 +155,7 @@ impl Streams {
         &&& new.measure() <= old.measure()
         &&& old.stream_backlog_spec() ==> new.measure() < old.measure()
         &&& !old.stream_backlog_spec() ==> new == old && new_ev == old_ev
-        &&& r@ <= c_rd() * (budget + budget as nat / (PAGE as nat) + 2) + budget + 2 * max_entries() + 3 + c_rempty()
+        &&& r@ <= c_rd() * (budget + budget as nat / (PAGE as nat) + 2) + budget + c_dmap() + c_rempty()
             + c_sfree()
     }
 
@@ -159,7 +163,8 @@ impl Streams {
     /// FIN) to `ev`, frees at most `budget` units of its sending part's teardown slot, re-queues it while bytes, the
     /// FIN or slot nodes are left, and removes the entry once all its parts are terminal and its slot is empty. One
     /// queue entry per call, so the call lowers `measure` while the queue is non-empty. Costs the delivery, the
-    /// reaping, the id lookup (linear in the open streams, Q20, 9b4's) and the entry's removal with its buffers: the
+    /// reaping, the id lookup (`c_find`), the entry's two swaps and the removal's read (`c_swap`), and the entry's removal
+    /// (`c_rm`) with its buffers: the
     /// receiving part's ring (`c_rempty`: terminal, so no page) and the sending part's queue (`c_sfree`; its sets and
     /// slot are empty then).
     pub fn deliver_some(&mut self, budget: u64, ev: &mut Vec<StreamEvent>) -> (r: Ghost<nat>)
@@ -183,41 +188,42 @@ impl Streams {
             },
             Some(x) => x,
         };
-        let i = match self.find(x) {
-            Some(i) => i,
-            None => {
-                proof {
-                    assert(qd(s0.entries@, x));
-                    let j = choose|j: int| 0 <= j < s0.entries@.len() && (#[trigger] s0.entries@[j]).id == x
-                        && s0.entries@[j].queued;
-                    assert(has_id(s0.entries@, x));
-                }
-                return Ghost(0);  // unreachable: a queued id is a live entry's (`qinv`)
-            },
-        };
+        let (found, Ghost(i), Ghost(cf)) = self.find(x);
+        if !found {
+            proof {
+                assert(qd(s0.entries@, x));
+                let j = choose|j: int| 0 <= j < s0.entries@.len() && (#[trigger] s0.entries@[j]).id == x
+                    && s0.entries@[j].queued;
+                assert(has_id(s0.entries@, x));
+            }
+            return Ghost(0);  // unreachable: a queued id is a live entry's (`qinv`)
+        }
         proof {
             lemma_entries_bound(s0);
         }
-        let Ghost(c) = self.deliver_at_head(i, budget, ev);
+        let k = x;
+        let Ghost(c) = self.deliver_at_head(k, Ghost(i), budget, ev);
         let ghost s2 = *self;
-        let Ghost(cg) = self.gc(i);
+        let (Ghost(cr), Ghost(cg0)) = self.gc(k, Ghost(i));
+        let ghost cg = cr + cg0;
         proof {
             lemma_backlog_same(s2, *self);
             lemma_gc_one(cg, s2.n_entries(), self.n_entries());
         }
-        // The lookup's scan, at most the entries; the removal's shift and the entry's buffers (`gc`).
-        Ghost(c + s0.entries@.len() + 1 + cg)
+        // The lookup, then the entry's removal and its buffers (`gc`).
+        Ghost(c + cf + cg)
     }
 
     /// `deliver_some` on entry `i`, the queue's head: pops it, delivers at most `budget` bytes, reaps at most
     /// `budget` units of its slot, and re-queues it while bytes, the FIN or slot nodes are left (split for the rlimit).
     #[verifier::spinoff_prover]
-    pub(super) fn deliver_at_head(&mut self, i: usize, budget: u64, ev: &mut Vec<StreamEvent>) -> (r: Ghost<nat>)
+    pub(super) fn deliver_at_head(&mut self, k: u64, Ghost(i): Ghost<usize>, budget: u64, ev: &mut Vec<StreamEvent>) -> (r: Ghost<nat>)
         requires
             old(self).wf(),
             !old(self).failed_spec(),
             crate::avl::c_pop() * 127 + 2 <= budget,
             i < old(self).entries@.len(),
+            old(self).entries@[i as int].id == k,
             old(self).q@.len() > 0,
             old(self).q@[0] == old(self).entries@[i as int].id,
         ensures
@@ -233,7 +239,7 @@ impl Streams {
             final(self).tx_held() <= old(self).tx_held(),
             tx_kept_but(*old(self), *final(self), None),
             final(self).measure() < old(self).measure(),
-            r@ <= c_rd() * (budget + budget as nat / (PAGE as nat) + 2) + 1 + budget,
+            r@ <= c_rd() * (budget + budget as nat / (PAGE as nat) + 2) + 1 + budget + 2 * c_swap(),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;
@@ -251,8 +257,11 @@ impl Streams {
             self.q.lemma_len();
         }
         let _ = self.q.pop();
-        let mut e = Entry { id: 0, recv: None, send: None, queued: false };
-        self.entries.set_and_swap(i, &mut e);
+        let mut e = Entry { id: k, recv: None, send: None, queued: false };
+        proof {
+            lemma_entries_bound(s0);
+        }
+        let Ghost(cw1) = self.entries.em_swap(k, Ghost(i), &mut e);
         let ghost e0 = e;
         let xid = e.id;
         let has_recv = e.recv.is_some();
@@ -273,7 +282,7 @@ impl Streams {
         let Ghost(c2) = cr;
         e.queued = ready || td;
         let ghost ne = e;
-        self.entries.set_and_swap(i, &mut e);
+        let Ghost(cw2) = self.entries.em_swap(k, Ghost(i), &mut e);
         proof {
             assert(e0 == a[i as int]);
             assert(self.entries@ == a.update(i as int, ne));
@@ -296,14 +305,15 @@ impl Streams {
             lemma_head_measure(s0, *self, i as int, ne);
             lemma_swap_flight(s0, *self, i as int, ne);
         }
-        Ghost(c + c2)
+        Ghost(c + c2 + cw1 + cw2)
     }
 
     /// STOP_SENDING or MAX_STREAM_DATA `f` to entry `i`'s sending part.
-    pub(super) fn apply_send(&mut self, i: usize, f: &Frame, ev: &mut Vec<StreamEvent>) -> (r: Ghost<nat>)
+    pub(super) fn apply_send(&mut self, k: u64, Ghost(i): Ghost<usize>, f: &Frame, ev: &mut Vec<StreamEvent>) -> (r: Ghost<nat>)
         requires
             old(self).wf(),
             i < old(self).entries@.len(),
+            old(self).entries@[i as int].id == k,
             frame_wf(f@),
             f@ is StopSending || f@ is MaxStreamData,
             frame_stream_id(f@) == Some(old(self).entries@[i as int].id),
@@ -349,7 +359,7 @@ impl Streams {
                 c_sfree()
             } else {
                 0
-            }),
+            }) + 2 * c_swap(),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;
@@ -357,8 +367,11 @@ impl Streams {
         let ghost id = self.entries@[i as int].id;
         let ghost a = self.entries@;
         let ghost ev0 = ev@;
-        let mut e = Entry { id: 0, recv: None, send: None, queued: false };
-        self.entries.set_and_swap(i, &mut e);
+        let mut e = Entry { id: k, recv: None, send: None, queued: false };
+        proof {
+            lemma_entries_bound(s0);
+        }
+        let Ghost(cw1) = self.entries.em_swap(k, Ghost(i), &mut e);
         let ghost e0 = e;
         proof {
             assert(e0 == a[i as int]);
@@ -409,7 +422,7 @@ impl Streams {
             }
             lemma_reset_enqueue(s0, i as int, ne, enq);
         }
-        self.entries.set_and_swap(i, &mut e);
+        let Ghost(cw2) = self.entries.em_swap(k, Ghost(i), &mut e);
         if enq {
             self.q.push(xid);
         }
@@ -438,7 +451,7 @@ impl Streams {
             }
             lemma_swap_flight(s0, *self, i as int, ne);
         }
-        Ghost(work)
+        Ghost(work + cw1 + cw2)
     }
 
     /// One of the five stream frames, naming stream `id`. Sets the latch on every `Err`. Returns its cost (`c_srx`).
@@ -483,7 +496,12 @@ impl Streams {
             self.ids.lemma_wf();
         }
         if id % 4 != 3 {
-            self.open_to(id);
+            let Ghost(co) = self.open_to(id);
+            proof {
+                self.lemma_n_entries();
+                lemma_open_le(co, s0.n_entries(), self.n_entries());
+                work = work + co;
+            }
         }
         let ghost s1 = *self;
         proof {
@@ -530,7 +548,7 @@ impl Streams {
                 event_views(final(ev)@),
                 r.0,
             ),
-            r.1@ <= c_srx(f@),
+            r.1@ <= c_find() + c_srx_at(f@),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;
@@ -542,30 +560,32 @@ impl Streams {
             assert(sp.events.skip(sp.events.len() as int) =~= Seq::<SpecStreamEvent>::empty());
             assert(event_views(ev0) + Seq::<SpecStreamEvent>::empty() =~= event_views(ev0));
         }
-        match self.find(id) {
-            None => {
-                proof {
-                    assert(frame_recv_in(f@) is Some ==> s0.rtr@.contains_key(id));
-                }
-                (Ok(()), Ghost(work))
-            },
-            Some(i) => {
-                let (r, Ghost(c)) = self.deliver_at(i, f, ev);
-                proof {
-                    work = work + c;
-                }
-                (r, Ghost(work))
-            },
+        let (found, Ghost(i), Ghost(cf)) = self.find(id);
+        proof {
+            work = work + cf;
+        }
+        if !found {
+            proof {
+                assert(frame_recv_in(f@) is Some ==> s0.rtr@.contains_key(id));
+            }
+            (Ok(()), Ghost(work))
+        } else {
+            let (r, Ghost(c)) = self.deliver_at(id, Ghost(i), f, ev);
+            proof {
+                work = work + c;
+            }
+            (r, Ghost(work))
         }
     }
 
     /// `deliver` to entry `i`, then `gc`; returns the part's cost and the removal's (`c_srx`).
     #[verifier::spinoff_prover]
-    pub(super) fn deliver_at(&mut self, i: usize, f: &Frame, ev: &mut Vec<StreamEvent>) -> (r: (Result<(), u64>, Ghost<nat>))
+    pub(super) fn deliver_at(&mut self, k: u64, Ghost(i): Ghost<usize>, f: &Frame, ev: &mut Vec<StreamEvent>) -> (r: (Result<(), u64>, Ghost<nat>))
         requires
             old(self).wf(),
             frame_wf(f@),
             i < old(self).entries@.len(),
+            old(self).entries@[i as int].id == k,
             frame_stream_id(f@) == Some(old(self).entries@[i as int].id),
             rfc_stream_frame_check(old(self).ids_spec(), f@) is None,
         ensures
@@ -582,7 +602,7 @@ impl Streams {
                 event_views(final(ev)@),
                 r.0,
             ),
-            r.1@ <= c_srx(f@),
+            r.1@ <= c_srx_at(f@),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;
@@ -597,14 +617,14 @@ impl Streams {
         }
         let r = match f {
             Frame::Stream { .. } | Frame::ResetStream { .. } => {
-                let (r, Ghost(c)) = self.apply_recv(i, f, ev);
+                let (r, Ghost(c)) = self.apply_recv(k, Ghost(i), f, ev);
                 proof {
                     work = work + c;
                 }
                 r
             },
             Frame::StopSending { .. } | Frame::MaxStreamData { .. } => {
-                let Ghost(c) = self.apply_send(i, f, ev);
+                let Ghost(c) = self.apply_send(k, Ghost(i), f, ev);
                 proof {
                     work = work + c;
                 }
@@ -621,7 +641,8 @@ impl Streams {
         }
         if r.is_ok() {
             let Ghost(cg) = self.gc_after(
-                i,
+                k,
+                Ghost(i),
                 Ghost(s0),
                 Ghost(f@),
                 Ghost(event_views(ev0)),
@@ -638,7 +659,8 @@ impl Streams {
     /// `deliver_at`'s `gc` of entry `i` once its frame applied (split for the rlimit).
     pub(super) fn gc_after(
         &mut self,
-        i: usize,
+        k: u64,
+        Ghost(i): Ghost<usize>,
         Ghost(s0): Ghost<Streams>,
         Ghost(f): Ghost<SpecFrame>,
         Ghost(ev0): Ghost<Seq<SpecStreamEvent>>,
@@ -648,6 +670,7 @@ impl Streams {
         requires
             old(self).wf(),
             i < old(self).entries@.len(),
+            old(self).entries@[i as int].id == k,
             frame_stream_id(f) == Some(old(self).entries@[i as int].id),
             post_rest(s0, *old(self), f, ev0, ev1, r),
             forall|j: u64| #[trigger] old(self).is_removed(j) == s0.is_removed(j),
@@ -658,12 +681,13 @@ impl Streams {
             final(self).tx_held() <= old(self).tx_held(),
             final(self).rx_conn == old(self).rx_conn,
             post_rest(s0, *final(self), f, ev0, ev1, r),
-            c@ <= c_gc(),
+            c@ <= c_swap() + c_gc(),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s1 = *self;
         let ghost id = self.entries@[i as int].id;
-        let Ghost(cg) = self.gc(i);
+        let (Ghost(cr), Ghost(cg0)) = self.gc(k, Ghost(i));
+        let ghost cg = cr + cg0;
         proof {
             lemma_post_gc(s0, s1, *self, f, id, ev0, ev1, r);
             lemma_gc_one(cg, s1.n_entries(), self.n_entries());
@@ -768,15 +792,16 @@ impl Streams {
         )
     }
 
-    pub(super) fn apply_recv_b(&mut self, i: usize, f: &Frame, ev: &mut Vec<StreamEvent>, Tracked(bud): Tracked<&mut Budget>) -> (r: Result<(), u64>)
+    pub(super) fn apply_recv_b(&mut self, k: u64, Ghost(i): Ghost<usize>, f: &Frame, ev: &mut Vec<StreamEvent>, Tracked(bud): Tracked<&mut Budget>) -> (r: Result<(), u64>)
         requires
             old(self).wf(),
             i < old(self).entries@.len(),
+            old(self).entries@[i as int].id == k,
             frame_wf(f@),
             frame_recv_in(f@) is Some,
             frame_stream_id(f@) == Some(old(self).entries@[i as int].id),
             old(self).entries@[i as int].id % 4 == 0 || old(self).entries@[i as int].id % 4 == 2,
-            old(bud).n() >= c_feed(f@),
+            old(bud).n() >= c_feed(f@) + 2 * c_swap(),
         ensures
             final(self).wf(),
             final(self).entries@.len() == old(self).entries@.len(),
@@ -797,14 +822,17 @@ impl Streams {
             forall|j: u64| #[trigger]
                 final(self).rx_trace(j) == rx_trace_after(*old(self), f@, r, j),
             tx_kept_but(*old(self), *final(self), None),
-            old(bud).n() - final(bud).n() <= c_feed(f@),
+            old(bud).n() - final(bud).n() <= c_feed(f@) + 2 * c_swap(),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;
         let ghost id = self.entries@[i as int].id;
         let ghost a = self.entries@;
-        let mut e = Entry { id: 0, recv: None, send: None, queued: false };
-        self.entries.set_and_swap(i, &mut e);
+        let mut e = Entry { id: k, recv: None, send: None, queued: false };
+        proof {
+            lemma_entries_bound(s0);
+        }
+        self.entries.em_swap_b(k, Ghost(i), &mut e, Tracked(bud));
         let ghost e0 = e;
         proof {
             assert(e0 == a[i as int]);
@@ -828,7 +856,7 @@ impl Streams {
         let xid = e.id;
         let ghost tr = e.recv->0.trace();
         let ghost ne = e;
-        self.entries.set_and_swap(i, &mut e);
+        self.entries.em_swap_b(k, Ghost(i), &mut e, Tracked(bud));
         proof {
             assert(self.entries@ == a.update(i as int, ne));
             lemma_enqueue(s0, i as int, ne, enq);
@@ -870,15 +898,16 @@ impl Streams {
     }
 
     #[verifier::spinoff_prover]
-    pub(super) fn deliver_at_head_b(&mut self, i: usize, budget: u64, ev: &mut Vec<StreamEvent>, Tracked(bud): Tracked<&mut Budget>)
+    pub(super) fn deliver_at_head_b(&mut self, k: u64, Ghost(i): Ghost<usize>, budget: u64, ev: &mut Vec<StreamEvent>, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
             !old(self).failed_spec(),
             crate::avl::c_pop() * 127 + 2 <= budget,
             i < old(self).entries@.len(),
+            old(self).entries@[i as int].id == k,
             old(self).q@.len() > 0,
             old(self).q@[0] == old(self).entries@[i as int].id,
-            old(bud).n() >= c_rd() * (budget + budget as nat / (PAGE as nat) + 2) + 1 + budget,
+            old(bud).n() >= c_rd() * (budget + budget as nat / (PAGE as nat) + 2) + 1 + budget + 2 * c_swap(),
         ensures
             final(self).wf(),
             !final(self).failed_spec(),
@@ -892,7 +921,7 @@ impl Streams {
             final(self).tx_held() <= old(self).tx_held(),
             tx_kept_but(*old(self), *final(self), None),
             final(self).measure() < old(self).measure(),
-            old(bud).n() - final(bud).n() <= c_rd() * (budget + budget as nat / (PAGE as nat) + 2) + 1 + budget,
+            old(bud).n() - final(bud).n() <= c_rd() * (budget + budget as nat / (PAGE as nat) + 2) + 1 + budget + 2 * c_swap(),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;
@@ -910,8 +939,11 @@ impl Streams {
             self.q.lemma_len();
         }
         let _ = self.q.pop();
-        let mut e = Entry { id: 0, recv: None, send: None, queued: false };
-        self.entries.set_and_swap(i, &mut e);
+        let mut e = Entry { id: k, recv: None, send: None, queued: false };
+        proof {
+            lemma_entries_bound(s0);
+        }
+        self.entries.em_swap_b(k, Ghost(i), &mut e, Tracked(bud));
         let ghost e0 = e;
         let xid = e.id;
         let has_recv = e.recv.is_some();
@@ -930,7 +962,7 @@ impl Streams {
         }
         e.queued = ready || td;
         let ghost ne = e;
-        self.entries.set_and_swap(i, &mut e);
+        self.entries.em_swap_b(k, Ghost(i), &mut e, Tracked(bud));
         proof {
             assert(e0 == a[i as int]);
             assert(self.entries@ == a.update(i as int, ne));
@@ -955,10 +987,11 @@ impl Streams {
         }
     }
 
-    pub(super) fn apply_send_b(&mut self, i: usize, f: &Frame, ev: &mut Vec<StreamEvent>, Tracked(bud): Tracked<&mut Budget>)
+    pub(super) fn apply_send_b(&mut self, k: u64, Ghost(i): Ghost<usize>, f: &Frame, ev: &mut Vec<StreamEvent>, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
             i < old(self).entries@.len(),
+            old(self).entries@[i as int].id == k,
             frame_wf(f@),
             f@ is StopSending || f@ is MaxStreamData,
             frame_stream_id(f@) == Some(old(self).entries@[i as int].id),
@@ -967,7 +1000,7 @@ impl Streams {
                 c_sfree()
             } else {
                 0
-            }),
+            }) + 2 * c_swap(),
         ensures
             final(self).wf(),
             final(self).entries@.len() == old(self).entries@.len(),
@@ -1009,15 +1042,18 @@ impl Streams {
                 c_sfree()
             } else {
                 0
-            }),
+            }) + 2 * c_swap(),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;
         let ghost id = self.entries@[i as int].id;
         let ghost a = self.entries@;
         let ghost ev0 = ev@;
-        let mut e = Entry { id: 0, recv: None, send: None, queued: false };
-        self.entries.set_and_swap(i, &mut e);
+        let mut e = Entry { id: k, recv: None, send: None, queued: false };
+        proof {
+            lemma_entries_bound(s0);
+        }
+        self.entries.em_swap_b(k, Ghost(i), &mut e, Tracked(bud));
         let ghost e0 = e;
         proof {
             assert(e0 == a[i as int]);
@@ -1065,7 +1101,7 @@ impl Streams {
             }
             lemma_reset_enqueue(s0, i as int, ne, enq);
         }
-        self.entries.set_and_swap(i, &mut e);
+        self.entries.em_swap_b(k, Ghost(i), &mut e, Tracked(bud));
         if enq {
             self.q.push(xid);
         }
@@ -1123,6 +1159,7 @@ impl Streams {
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;
+        let ghost b0 = bud.n();
         if let Some(c) = self.check(f, id) {
             self.failed = true;
             proof {
@@ -1137,7 +1174,11 @@ impl Streams {
             self.ids.lemma_wf();
         }
         if id % 4 != 3 {
-            self.open_to(id);
+            self.open_to_b(id, Tracked(bud));
+            proof {
+                self.lemma_n_entries();
+                lemma_open_le_b(b0, bud.n(), s0.n_entries(), self.n_entries());
+            }
         }
         let ghost s1 = *self;
         proof {
@@ -1167,7 +1208,7 @@ impl Streams {
             frame_stream_id(f@) == Some(id),
             rfc_stream_frame_check(old(self).ids_spec(), f@) is None,
             id % 4 == 0 || id % 4 == 2 ==> old(self).ids.peer_created_spec(id),
-            old(bud).n() >= c_srx(f@),
+            old(bud).n() >= c_find() + c_srx_at(f@),
         ensures
             final(self).wf(),
             final(self).failed == old(self).failed,
@@ -1182,7 +1223,7 @@ impl Streams {
                 event_views(final(ev)@),
                 r,
             ),
-            old(bud).n() - final(bud).n() <= c_srx(f@),
+            old(bud).n() - final(bud).n() <= c_find() + c_srx_at(f@),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;
@@ -1193,28 +1234,27 @@ impl Streams {
             assert(sp.events.skip(sp.events.len() as int) =~= Seq::<SpecStreamEvent>::empty());
             assert(event_views(ev0) + Seq::<SpecStreamEvent>::empty() =~= event_views(ev0));
         }
-        match self.find(id) {
-            None => {
-                proof {
-                    assert(frame_recv_in(f@) is Some ==> s0.rtr@.contains_key(id));
-                }
-                Ok(())
-            },
-            Some(i) => {
-                self.deliver_at_b(i, f, ev, Tracked(bud))
-            },
+        let (found, Ghost(i)) = self.find_b(id, Tracked(bud));
+        if !found {
+            proof {
+                assert(frame_recv_in(f@) is Some ==> s0.rtr@.contains_key(id));
+            }
+            Ok(())
+        } else {
+            self.deliver_at_b(id, Ghost(i), f, ev, Tracked(bud))
         }
     }
 
     #[verifier::spinoff_prover]
-    pub(super) fn deliver_at_b(&mut self, i: usize, f: &Frame, ev: &mut Vec<StreamEvent>, Tracked(bud): Tracked<&mut Budget>) -> (r: Result<(), u64>)
+    pub(super) fn deliver_at_b(&mut self, k: u64, Ghost(i): Ghost<usize>, f: &Frame, ev: &mut Vec<StreamEvent>, Tracked(bud): Tracked<&mut Budget>) -> (r: Result<(), u64>)
         requires
             old(self).wf(),
             frame_wf(f@),
             i < old(self).entries@.len(),
+            old(self).entries@[i as int].id == k,
             frame_stream_id(f@) == Some(old(self).entries@[i as int].id),
             rfc_stream_frame_check(old(self).ids_spec(), f@) is None,
-            old(bud).n() >= c_srx(f@),
+            old(bud).n() >= c_srx_at(f@),
         ensures
             final(self).wf(),
             final(self).failed == old(self).failed,
@@ -1229,7 +1269,7 @@ impl Streams {
                 event_views(final(ev)@),
                 r,
             ),
-            old(bud).n() - final(bud).n() <= c_srx(f@),
+            old(bud).n() - final(bud).n() <= c_srx_at(f@),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;
@@ -1243,10 +1283,10 @@ impl Streams {
         }
         let r = match f {
             Frame::Stream { .. } | Frame::ResetStream { .. } => {
-                self.apply_recv_b(i, f, ev, Tracked(bud))
+                self.apply_recv_b(k, Ghost(i), f, ev, Tracked(bud))
             },
             Frame::StopSending { .. } | Frame::MaxStreamData { .. } => {
-                self.apply_send_b(i, f, ev, Tracked(bud));
+                self.apply_send_b(k, Ghost(i), f, ev, Tracked(bud));
                 Ok(())
             },
             _ => Ok(()),
@@ -1260,7 +1300,8 @@ impl Streams {
         }
         if r.is_ok() {
             self.gc_after_b(
-                i,
+                k,
+                Ghost(i),
                 Ghost(s0),
                 Ghost(f@),
                 Ghost(event_views(ev0)),
@@ -1274,7 +1315,8 @@ impl Streams {
 
     pub(super) fn gc_after_b(
         &mut self,
-        i: usize,
+        k: u64,
+        Ghost(i): Ghost<usize>,
         Ghost(s0): Ghost<Streams>,
         Ghost(f): Ghost<SpecFrame>,
         Ghost(ev0): Ghost<Seq<SpecStreamEvent>>,
@@ -1285,24 +1327,25 @@ impl Streams {
         requires
             old(self).wf(),
             i < old(self).entries@.len(),
+            old(self).entries@[i as int].id == k,
             frame_stream_id(f) == Some(old(self).entries@[i as int].id),
             post_rest(s0, *old(self), f, ev0, ev1, r),
             forall|j: u64| #[trigger] old(self).is_removed(j) == s0.is_removed(j),
             forall|b: bool| #[trigger] old(self).peer_closed(b) == s0.peer_closed(b),
-            old(bud).n() >= c_gc(),
+            old(bud).n() >= c_swap() + c_gc(),
         ensures
             final(self).wf(),
             final(self).failed == old(self).failed,
             final(self).tx_held() <= old(self).tx_held(),
             final(self).rx_conn == old(self).rx_conn,
             post_rest(s0, *final(self), f, ev0, ev1, r),
-            old(bud).n() - final(bud).n() <= c_gc(),
+            old(bud).n() - final(bud).n() <= c_swap() + c_gc(),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s1 = *self;
         let ghost id = self.entries@[i as int].id;
         let ghost b0 = bud.n();
-        self.gc_b(i, Tracked(bud));
+        self.gc_b(k, Ghost(i), Tracked(bud));
         proof {
             lemma_post_gc(s0, s1, *self, f, id, ev0, ev1, r);
             lemma_gc_one_b(b0, bud.n(), s1.n_entries(), self.n_entries());
@@ -1314,12 +1357,12 @@ impl Streams {
             old(self).wf(),
             !old(self).failed_spec(),
             crate::avl::c_pop() * 127 + 2 <= budget,
-            old(bud).n() >= c_rd() * (budget + budget as nat / (PAGE as nat) + 2) + budget + 2 * max_entries() + 3
+            old(bud).n() >= c_rd() * (budget + budget as nat / (PAGE as nat) + 2) + budget + c_dmap()
                 + c_rempty() + c_sfree(),
         ensures
             Self::deliver_some_ensures_b(*old(self), *final(self), budget, old(ev)@, final(ev)@),
-            old(bud).n() - final(bud).n() <= c_rd() * (budget + budget as nat / (PAGE as nat) + 2) + budget + 2
-                * max_entries() + 3 + c_rempty() + c_sfree(),
+            old(bud).n() - final(bud).n() <= c_rd() * (budget + budget as nat / (PAGE as nat) + 2) + budget
+                + c_dmap() + c_rempty() + c_sfree(),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;
@@ -1334,27 +1377,24 @@ impl Streams {
             },
             Some(x) => x,
         };
-        let i = match self.find(x) {
-            Some(i) => i,
-            None => {
-                proof {
-                    assert(qd(s0.entries@, x));
-                    let j = choose|j: int| 0 <= j < s0.entries@.len() && (#[trigger] s0.entries@[j]).id == x
-                        && s0.entries@[j].queued;
-                    assert(has_id(s0.entries@, x));
-                }
-                return;  // unreachable: a queued id is a live entry's (`qinv`)
-            },
-        };
+        let (found, Ghost(i)) = self.find_b(x, Tracked(bud));
+        if !found {
+            proof {
+                assert(qd(s0.entries@, x));
+                let j = choose|j: int| 0 <= j < s0.entries@.len() && (#[trigger] s0.entries@[j]).id == x
+                    && s0.entries@[j].queued;
+                assert(has_id(s0.entries@, x));
+            }
+            return;  // unreachable: a queued id is a live entry's (`qinv`)
+        }
         proof {
             lemma_entries_bound(s0);
         }
-        // The lookup's scan, at most the entries; the removal's shift and the entry's buffers (`gc`).
-        tick(Tracked(bud), (self.entries.len() + 1) as u64);
-        self.deliver_at_head_b(i, budget, ev, Tracked(bud));
+        let k = x;
+        self.deliver_at_head_b(k, Ghost(i), budget, ev, Tracked(bud));
         let ghost s2 = *self;
         let ghost b2 = bud.n();
-        self.gc_b(i, Tracked(bud));
+        self.gc_b(k, Ghost(i), Tracked(bud));
         proof {
             lemma_backlog_same(s2, *self);
             lemma_gc_one_b(b2, bud.n(), s2.n_entries(), self.n_entries());

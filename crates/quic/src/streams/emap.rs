@@ -1,6 +1,8 @@
 //! The stream map (9b4 OD4, scaffold QS-1): the entries on a `byteq::avl` tree keyed by stream id, viewed as the
 //! sequence of entries in id order. Lookups, swaps, inserts and removals cost O(log n), the tree's height being at most
 //! `map_ht()` for `max_entries()` entries.
+// Keys and values bound for the proofs only (a popped key, a matched value) are unused in a plain `cargo build`.
+#![allow(unused_variables)]
 use super::*;
 use crate::avl;
 use crate::avl::Node;
@@ -324,6 +326,8 @@ fn tree_gt<V>(t: &avl::Tree<V>, k: u64) -> (r: (Option<u64>, Ghost<nat>))
 }
 
 /// `tree_gt` on the Budget API.
+// For the poll chain's budget forms (the transmit budget, L-QC).
+#[allow(dead_code)]
 fn tree_gt_b<V>(t: &avl::Tree<V>, k: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<u64>)
     requires
         avl::wf(*t),
@@ -469,12 +473,18 @@ impl EntryMap {
         }
     }
 
-    /// The ids strictly increase.
+    /// The count kept in exec.
+    pub(super) closed spec fn n_spec(&self) -> nat {
+        self.n as nat
+    }
+
+    /// The ids strictly increase, and the count is the entries'.
     pub(super) proof fn lemma_wf(&self)
         requires
             self.wf(),
         ensures
             forall|i: int, j: int| #![trigger self@[i], self@[j]] 0 <= i < j < self@.len() ==> self@[i].id < self@[j].id,
+            self.n_spec() == self@.len(),
     {
         avl::lemma_wf_sorted(self.t);
         let s = avl::seq(self.t);
@@ -515,10 +525,9 @@ impl EntryMap {
 
     /// How many entries. O(1).
     pub(super) fn em_len(&self) -> (r: usize)
-        requires
-            self.wf(),
         ensures
-            r == self@.len(),
+            r == self.n_spec(),
+            self.wf() ==> r == self@.len(),
     {
         self.n
     }
@@ -1259,6 +1268,8 @@ impl EntryMap {
         v
     }
 
+    // For the poll chain's budget forms (the transmit budget, L-QC).
+    #[allow(dead_code)]
     pub(super) fn em_first_b(&self, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<u64>)
         requires
             self.wf(),
@@ -1282,6 +1293,8 @@ impl EntryMap {
         }
     }
 
+    // For the poll chain's budget forms (the transmit budget, L-QC).
+    #[allow(dead_code)]
     pub(super) fn em_next_b(&self, k: u64, Ghost(i): Ghost<usize>, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<u64>)
         requires
             self.wf(),
@@ -1386,3 +1399,20 @@ impl EntryMap {
 }
 
 } // verus!
+
+#[cfg(feature = "test-support")]
+impl EntryMap {
+    /// Test support: the entries in id order, by an in-order walk.
+    pub(super) fn entries_vec(&self) -> Vec<&Entry> {
+        fn walk<'a>(t: &'a avl::Tree<Entry>, out: &mut Vec<&'a Entry>) {
+            if let Some(b) = t {
+                walk(&b.left, out);
+                out.push(&b.val);
+                walk(&b.right, out);
+            }
+        }
+        let mut v = Vec::new();
+        walk(&self.t, &mut v);
+        v
+    }
+}
