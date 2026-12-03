@@ -115,6 +115,16 @@ pub proof fn lemma_conn_cost_values()
 {
 }
 
+/// `RecoveryApi`'s cost constants, for its implementation's ticks (fill QREC).
+pub proof fn lemma_rec_cost_values()
+    ensures
+        c_rec_level() == 0x1000,
+        c_rec_call() == 0x1_0000,
+        x_rec(0) == 0x1_0000,
+        x_rec(2) == 0x1000 * 44 + 0x1_0000,
+{
+}
+
 /// The connection's fixed buffers and capped stores within its cap (T7, bottom-up; the QC fills prove each part):
 /// - the three CRYPTO send queues at `CRYPTO_SEND_CAP`, mirrored (`2 · cap` each);
 /// - the stream send buffers, whose reservations `Streams::wf` bounds by `MAX_SEND_BUFFER`;

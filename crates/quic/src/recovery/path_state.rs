@@ -14,6 +14,7 @@ use crate::recovery::sat_add;
 verus! {
 
 /// RFC 9002 §5 on one path (D5).
+#[derive(Clone, Copy)]
 pub struct PathRtt {
     latest: u64,
     min: u64,
@@ -169,6 +170,7 @@ impl PathRtt {
 }
 
 /// RFC 9002 §7 NewReno on one path (D8), with the slot's epoch (D13).
+#[derive(Clone, Copy)]
 pub struct PathCc {
     cwnd: u64,
     ssthresh: u64,
