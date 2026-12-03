@@ -85,8 +85,9 @@ const EXPAND: usize = 76;
 /// a third time (`request_authority_x`, when `:authority` is absent); `host` is not in the static table, so its value
 /// is a string literal of at most 8/5 bytes per encoded byte, within the slots' slack. Still O(f).
 const H3_F: usize = 2 * std::mem::size_of::<FieldLine>() + 2 * EXPAND + 2;
-/// byteq's `MIN_CAP` (9b2 D4); named apart so the RFC-quantity gate, which reads constants by name, never sees it.
-const QUEUE_MIN_CAP: usize = 64;
+/// The fixed frame buffers a stream is created with (scaffold spec §6.6: `ByteQueue::new(cap)` asks for `2·cap` bytes,
+/// once, when the stream opens): a request stream's and a uni stream's.
+const STREAM_BUFS: [usize; 2] = [2 * h3::request::REQ_BUF_CAP, 2 * h3::uni::UNI_BUF_CAP];
 
 /// One input call: its kind, allocator counts (`k[5]` its largest single request), the bytes it was given, `f` (the
 /// bytes of every frame completed in this call, 0: none), the bytes the stream holds after it.
@@ -137,24 +138,15 @@ fn budget(x: &Call, fa: usize) -> usize {
     COST_A * x.d + COST_B + if x.f > 0 { fa * x.f + COST_B } else { 0 }
 }
 
-/// 9b2's rule: in a test whose structure is a `ByteQueue` (`queue`), one allocation of a call given bytes may exceed the
-/// budget if it can be a queue buffer, at most `3·(bytes held after the call) + MIN_CAP`.
-fn bytes_ok(x: &Call, queue: bool, fa: usize) -> bool {
-    x.k[4] <= budget(x, fa) || exempt(x, queue, fa)
-}
-
-fn exempt(x: &Call, queue: bool, fa: usize) -> bool {
+/// Within the budget, or over it by exactly one stream's fixed frame buffer (its largest single allocation): the
+/// stream the call opened. No queue buffer is made after a stream opens (the byteq fill), so nothing else is excused.
+fn bytes_ok(x: &Call, fa: usize) -> bool {
     let b = budget(x, fa);
-    queue && x.k[4] > b && x.d > 0 && x.k[4] - x.k[5] <= b && x.k[5] <= 3 * x.held + QUEUE_MIN_CAP
+    x.k[4] <= b || (STREAM_BUFS.contains(&x.k[5]) && x.k[4] - x.k[5] <= b)
 }
 
-/// A queue allocates a new buffer at most twice per doubling of its peak from `MIN_CAP`.
-fn exempt_cap(peak: usize) -> usize {
-    2 * (peak / QUEUE_MIN_CAP).max(1).ilog2() as usize + 4
-}
-
-/// Each call: no realloc, and `bytes_ok`; at most `exempt_cap` excused calls. Returns the failures, worst call first.
-fn per_call_ok(name: &str, m: usize, c: &[Call], queue: bool, fa: usize) -> Vec<String> {
+/// Each call: no realloc, and `bytes_ok`. Returns the failures, worst call first.
+fn per_call_ok(name: &str, m: usize, c: &[Call], _queue: bool, fa: usize) -> Vec<String> {
     let mut f = Vec::new();
     let re: Vec<_> = c.iter().enumerate().filter(|(_, x)| x.k[2] != 0).collect();
     if let Some((i, x)) = re.iter().max_by_key(|(_, x)| (x.k[2], x.k[4])) {
@@ -168,15 +160,7 @@ fn per_call_ok(name: &str, m: usize, c: &[Call], queue: bool, fa: usize) -> Vec<
             x.d
         ));
     }
-    let peak = c.iter().map(|x| x.held).max().unwrap_or(0);
-    let ex = c.iter().filter(|x| exempt(x, queue, fa)).count();
-    if ex > exempt_cap(peak) {
-        f.push(format!(
-            "{name} n={m}: {ex} calls excused as queue buffers, more than {} (peak {peak} held)",
-            exempt_cap(peak)
-        ));
-    }
-    let over: Vec<_> = c.iter().enumerate().filter(|(_, x)| !bytes_ok(x, queue, fa)).collect();
+    let over: Vec<_> = c.iter().enumerate().filter(|(_, x)| !bytes_ok(x, fa)).collect();
     if let Some((i, x)) = over.iter().max_by_key(|(_, x)| x.k[4] - budget(x, fa).min(x.k[4])) {
         f.push(format!(
             "{name} n={m}: {} calls over the per-call budget (worst: call {i} ({}), {} bytes for d = {}, f = {}, budget {}, \

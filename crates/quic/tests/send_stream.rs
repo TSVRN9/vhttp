@@ -162,8 +162,8 @@ fn send_all(s: &mut SendStream, m: u64) -> Vec<(u64, u64)> {
 #[test]
 fn ack_releases_capacity() {
     // Everything written is acked: the send buffer keeps no allocation.
-    const W: usize = 1 << 16;
-    let mut s = SendStream::new(W as u64);
+    const W: usize = STREAM_SEND_CAP;
+    let mut s = SendStream::with_cap(W as u64, W);
     assert_eq!(s.write(&vec![7u8; W], true), Ok(()));
     assert!(s.buf_capacity() >= W);
     let p = send_all(&mut s, 1200);
@@ -294,7 +294,7 @@ fn partition_ok(s: &SendStream, written: u64) {
 #[test]
 fn partition_never_forgets() {
     let mut rng = Rng(0x8a_9b2);
-    let mut s = SendStream::new(1 << 20);
+    let mut s = SendStream::with_cap(1 << 20, 1 << 17);
     let mut written = 0u64;
     let mut acked = std::collections::BTreeSet::new();
     for step in 0..4000 {
@@ -349,7 +349,7 @@ fn partition_never_forgets() {
 #[test]
 fn send_ranges_bounded_under_selective_acks() {
     const W: usize = 64 << 10;
-    let mut s = SendStream::new(W as u64);
+    let mut s = SendStream::with_cap(W as u64, W);
     assert_eq!(s.write(&vec![8u8; W], true), Ok(()));
     let bound = |s: &SendStream| {
         let (a, l, f) = s.range_counts();
@@ -390,7 +390,7 @@ fn send_ranges_bounded_under_selective_acks() {
 #[test]
 fn range_gate_closes() {
     const W: usize = 64 << 10;
-    let mut s = SendStream::new(W as u64);
+    let mut s = SendStream::with_cap(W as u64, W);
     assert_eq!(s.write(&vec![9u8; W], true), Ok(()));
     let mut p = Vec::new();
     for _ in 0..130 {
@@ -414,7 +414,7 @@ fn range_gate_closes() {
 /// A stream of `w` bytes sent in `FLOOR`-byte pieces, odd pieces acknowledged and even ones lost: about `w / 256` nodes
 /// in its acked and lost sets.
 fn ranged(w: usize) -> SendStream {
-    let mut s = SendStream::new(w as u64);
+    let mut s = SendStream::with_cap(w as u64, w);
     assert_eq!(s.write(&vec![5u8; w], false), Ok(()));
     let mut p = Vec::new();
     while let Some(c) = s.poll_data(256, u64::MAX) {

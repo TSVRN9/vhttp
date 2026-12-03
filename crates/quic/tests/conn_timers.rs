@@ -374,8 +374,11 @@ fn pto_halves_cwnd() {
     p.initial_max_data = 1 << 30;
     p.initial_max_stream_data_bidi_local = 1 << 30;
     let mut c = established_tx_with(p);
-    c.on_datagram(0, 1200, vec![one(0, vec![stream(0, 0, b"GET", true)])], None, 30, &rnd(3));
-    assert_eq!(c.stream_write(0, &[7; 100_000], true), Ok(100_000));
+    // Seven streams of 16 KiB each (a stream's send queue holds `STREAM_SEND_CAP`): more than the window takes.
+    for k in 0..7u64 {
+        c.on_datagram(0, 1200, vec![one(k, vec![stream(4 * k, 0, b"GET", true)])], None, 30, &rnd(3));
+        assert_eq!(c.stream_write(4 * k, &[7; 16_384], true), Ok(16_384));
+    }
     let v = drain(&mut c, 30);
     assert_eq!(v.iter().filter(|d| eliciting(d)).count(), 9);
     let t = c.next_timeout().unwrap();

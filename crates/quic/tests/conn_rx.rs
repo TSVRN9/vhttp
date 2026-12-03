@@ -529,8 +529,8 @@ fn stream_write_partial() {
     p.initial_max_stream_data_bidi_local = 1 << 30;
     let mut c = established_with(p);
     c.on_datagram(0, 100, vec![one(0, vec![stream(0, b"GET", false)])], None, 30, &rnd(3));
-    // The send room is the 6·peak reservation (9b2 Task 8): MAX_SEND_BUFFER/6 into an empty queue.
-    assert_eq!(c.stream_write(0, &vec![7; (1 << 20) + 5], true), Ok(174_762));
+    // The send room into an empty queue is its fixed capacity (the byteq fill).
+    assert_eq!(c.stream_write(0, &vec![7; (1 << 20) + 5], true), Ok(quic::send_stream::STREAM_SEND_CAP));
     assert_eq!(c.stream_write(0, &[7; 5], true), Ok(0));
 }
 

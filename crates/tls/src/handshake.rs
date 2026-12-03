@@ -103,6 +103,11 @@ pub proof fn theorem_hs_roundtrip(body: Seq<u8>, rest: Seq<u8>, e: u8)
     assert(b.subrange(1, 4) =~= h + seq![]);
 }
 
+/// An `HsReader`'s fixed capacity, `4 + MAX_HS_BODY + MAX_TLS_FEED` (`ServerHandshake::buffer` checks the sum): the
+/// reader holds less than one whole message, header included, before a push of at most `MAX_TLS_FEED` bytes, so every
+/// push fits.
+pub const HS_READER_CAP: usize = 0x2_0004;
+
 /// Reassembles handshake messages from CRYPTO data; the view is the buffered bytes.
 pub struct HsReader {
     q: ByteQueue,
@@ -118,14 +123,14 @@ impl View for HsReader {
 
 impl HsReader {
     pub closed spec fn wf(&self) -> bool {
-        self.q.wf()
+        self.q.wf() && self.q.cap() == HS_READER_CAP
     }
 
     pub proof fn lemma_wf(&self)
         requires
             self.wf(),
         ensures
-            self@.len() <= MAX_QUEUE,
+            self@.len() <= HS_READER_CAP,
     {
         self.q.lemma_wf();
     }
@@ -135,21 +140,23 @@ impl HsReader {
             r.wf(),
             r@ == Seq::<u8>::empty(),
     {
-        HsReader { q: ByteQueue::new() }
+        proof {
+            assert(HS_READER_CAP <= MAX_QUEUE) by (compute);
+        }
+        HsReader { q: ByteQueue::new(HS_READER_CAP) }
     }
 
-    /// The queue's `push_slice`: O(data) plus, when it allocates, the new buffer's zero-fill (sc-fill-fixed-cap).
+    /// The queue's `push_slice`: two slot writes per byte, into the buffer `new` made (scaffold spec §6.6).
     pub fn push(&mut self, data: &[u8])
         requires
             old(self).wf(),
-            old(self)@.len() + data@.len() <= MAX_QUEUE,
+            old(self)@.len() + data@.len() <= HS_READER_CAP,
         ensures
             final(self).wf(),
             final(self)@ == old(self)@ + data@,
     {
-        // push_slice's cost (<= 7d + 4 + max(floor, 3·S), S the length after the push: a new buffer's zero-fill, ruling
-        // R8, state-sized, sc-fill-fixed-cap) is not surfaced here: TLS-side O(d) per call is 9b5's
-        // (cat-C15-stream-parse).
+        // push_slice's cost (2d) is not surfaced here: TLS-side O(d) per call is 9b5's (cat-C15-stream-parse). It fits:
+        // the refusal is unreachable under the requires.
         let _ = self.q.push_slice(data);
     }
 
