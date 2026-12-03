@@ -67,7 +67,9 @@ DIRS = ['crates/byteq/src']
 BUDGET_PARAM = 'Tracked<&mut Budget>'
 # Per-fn files: only their cost-carrying fns (an exec fn returning a Ghost<nat>) and the callers of one are checked, by
 # the callee-cost rules; their whiles and other fns are not this gate's (9b2 fix round 1, I6).
-PERFN = ['crates/quic/src/conn/mod.rs', 'crates/quic/src/pipeline.rs', 'crates/quictls/src/server.rs']
+PERFN = (['crates/quic/src/conn/%s.rs' % m for m in ('mod', 'accept', 'app', 'cids', 'close', 'getters', 'helpers', 'log', 'pieces', 'poll', 'rx',
+                                                       'rx_frames', 'timers', 'tls', 'tx_build', 'tx_close', 'tx_collect', 'tx_commit', 'tx_spec')]
+         + ['crates/quic/src/pipeline.rs', 'crates/quictls/src/server.rs'])
 # Callee-only files (9b2 Task 10d fix round 1): their exec fns returning a Ghost<nat> are cost fns for every gated file
 # (a conn.rs call that drops `Streams::on_frame_acked`'s or `deliver_some`'s cost fails), but their own bodies are not
 # checked: their fns share names with std and cost fns, so the name-matched rules would misfire inside them. The calls
@@ -85,9 +87,9 @@ LITERAL_OK = {
 # exemption fails), or ('std', path) for a std method. Matched by name only until 9b4 resolves callees by path/type
 # (cat-C15-semantic-cost). An entry no call matches fails.
 NOT_COSTS = {
-    ('crates/quic/src/pipeline.rs', 'accept_datagram', 'accept'): ('crates/quic/src/conn/mod.rs', 'Connection::accept'),
+    ('crates/quic/src/pipeline.rs', 'accept_datagram', 'accept'): ('crates/quic/src/conn/accept.rs', 'Connection::accept'),
     ('crates/quic/src/pipeline.rs', 'transmit', 'clear'): ('std', 'Vec::clear'),
-    ('crates/quic/src/conn/mod.rs', 'Connection::record_packet', 'on_packet'): ('crates/quic/src/ack_track.rs', 'RecvPns::on_packet'),
+    ('crates/quic/src/conn/rx.rs', 'Connection::record_packet', 'on_packet'): ('crates/quic/src/ack_track.rs', 'RecvPns::on_packet'),
 }
 
 
