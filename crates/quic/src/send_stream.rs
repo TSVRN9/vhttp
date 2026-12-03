@@ -1662,9 +1662,9 @@ impl SendStream {
             assert(self.buf@ =~= v0);
         }
         // It fits (the requires); 2 per byte.
-        let _pr = self.buf.push_slice(data);
+        let Ghost(w) = self.buf.push_slice(data);
         proof {
-            assert(_pr is Ok);
+            assert(w == 2 * data@.len());
         }
         self.written = self.written + data.len() as u64;
         self.all_written = Ghost(aw + data@);

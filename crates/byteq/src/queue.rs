@@ -6,7 +6,7 @@
 //! `push_slice` (exactly `2d`, or a refusal costing nothing when the bytes do not fit: `len + d > c`) is the one writer;
 //! the read side (D5) is `len`, `peek`, `as_slice`, `drop_front` (all free), and `take_front` (`2n + 1`, the copy and
 //! its exact `CapVec`); `into_bytes` (9b5 D4, free) moves the bytes out of a queue with nothing consumed from the front.
-//! `capacity` and `newest`, outside `verus!`, are unverified test-only accessors (TRUSTED.md lists them).
+//! `allocated` and `newest`, outside `verus!`, are unverified test-only accessors.
 //!
 //! D5 fixes the shape 9b5's incremental parsers take over a queue they own:
 //! `step(&mut self, src: &mut ByteQueue, budget: usize) -> (Progress, Ghost<nat>)`, ensuring
@@ -174,18 +174,27 @@ impl ByteQueue {
         }
     }
 
-    /// Appends `s` if it fits (`len + d <= cap`): two slot writes per byte (cost `2d`); else refuses, changing and
-    /// costing nothing.
-    pub fn push_slice(&mut self, s: &[u8]) -> (r: Result<Ghost<nat>, ()>)
+    /// Whether `d` more bytes fit: `len + d <= cap`.
+    pub fn fits(&self, d: usize) -> (r: bool)
+        requires
+            self.wf(),
+        ensures
+            r == (self@.len() + d <= self.cap()),
+    {
+        d <= self.c - self.n
+    }
+
+    /// Appends `s` if it fits (`len + d <= cap`): two slot writes per byte (cost `2d`); else refuses: the queue is
+    /// unchanged and the cost 0 (`fits` tells the two apart beforehand). The refusal is not a `Result`: cost-charge
+    /// keys cost fns by name, and `CapVec::push_slice` returns its cost whole.
+    pub fn push_slice(&mut self, s: &[u8]) -> (r: Ghost<nat>)
         requires
             old(self).wf(),
         ensures
             final(self).wf(),
             final(self).cap() == old(self).cap(),
-            r is Err <==> old(self)@.len() + s@.len() > old(self).cap(),
-            r is Err ==> *final(self) == *old(self),
-            r is Ok ==> final(self)@ == old(self)@ + s@,
-            r matches Ok(w) ==> w@ == 2 * s@.len(),
+            old(self)@.len() + s@.len() <= old(self).cap() ==> final(self)@ == old(self)@ + s@ && r@ == 2 * s@.len(),
+            old(self)@.len() + s@.len() > old(self).cap() ==> *final(self) == *old(self) && r@ == 0,
             old(self).front_clean() ==> final(self).front_clean(),
     {
         let tracked mut b = crate::budget::mint_transit((2 * s@.len()) as nat);
@@ -193,22 +202,21 @@ impl ByteQueue {
     }
 
     /// `push_slice` on the budget (9b4 spec §12 B1).
-    pub fn push_slice_b(&mut self, s: &[u8], Tracked(b): Tracked<&mut Budget>) -> (r: Result<Ghost<nat>, ()>)
+    pub fn push_slice_b(&mut self, s: &[u8], Tracked(b): Tracked<&mut Budget>) -> (r: Ghost<nat>)
         requires
             old(self).wf(),
             old(b).n() >= 2 * s@.len(),
         ensures
             final(self).wf(),
             final(self).cap() == old(self).cap(),
-            r is Err <==> old(self)@.len() + s@.len() > old(self).cap(),
-            r is Err ==> *final(self) == *old(self) && final(b).n() == old(b).n(),
-            r is Ok ==> final(self)@ == old(self)@ + s@,
-            r matches Ok(w) ==> w@ == 2 * s@.len() && w@ == old(b).n() - final(b).n(),
+            old(self)@.len() + s@.len() <= old(self).cap() ==> final(self)@ == old(self)@ + s@ && r@ == 2 * s@.len(),
+            old(self)@.len() + s@.len() > old(self).cap() ==> *final(self) == *old(self) && r@ == 0,
+            r@ == old(b).n() - final(b).n(),
             old(self).front_clean() ==> final(self).front_clean(),
     {
         let ghost n0 = b.n();
         if s.len() > self.c - self.n {
-            return Err(());
+            return Ghost((n0 - b.n()) as nat);
         }
         let mut i: usize = 0;
         while i < s.len()
@@ -235,7 +243,7 @@ impl ByteQueue {
             i = i + 1;
         }
         assert(s@.subrange(0, s@.len() as int) =~= s@);
-        Ok(Ghost((n0 - b.n()) as nat))
+        Ghost((n0 - b.n()) as nat)
     }
 
     /// Consumes the first `n` bytes; copies and frees nothing (cost 0). A queue left empty restarts at slot 0.

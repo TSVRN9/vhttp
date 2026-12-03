@@ -139,8 +139,9 @@ impl Run {
         let mut refused = false;
         let got = match op {
             Op::Push(d) => {
-                refused = self.q.push_slice(&src[..d]).is_err();
-                assert_eq!(refused, self.m.len() + d > self.cap, "{op:?}: refused exactly when it does not fit");
+                refused = !self.q.fits(d);
+                assert_eq!(refused, self.m.len() + d > self.cap, "{op:?}: fits exactly when it fits");
+                let _ = self.q.push_slice(&src[..d]);
                 None
             }
             Op::Take(n) => Some(self.q.take_front(n).0),
@@ -217,12 +218,13 @@ fn queue_model_random() {
 #[test]
 fn push_empty_is_noop() {
     let mut q = ByteQueue::new(4);
-    assert!(q.push_slice(&[]).is_ok());
+    let _ = q.push_slice(&[]);
     assert_eq!(q.len(), 0);
-    assert!(q.push_slice(&[1, 2, 3, 4]).is_ok());
-    assert!(q.push_slice(&[5]).is_err(), "full");
-    assert!(q.push_slice(&[]).is_ok(), "an empty push fits a full queue");
-    assert_eq!(q.as_slice(), &[1, 2, 3, 4]);
+    let _ = q.push_slice(&[1, 2, 3, 4]);
+    assert!(!q.fits(1), "full");
+    let _ = q.push_slice(&[5]);
+    assert_eq!(q.as_slice(), &[1, 2, 3, 4], "a refused push changes nothing");
+    assert!(q.fits(0), "an empty push fits a full queue");
 }
 
 /// 9b5 D4: `into_bytes` hands over the buffer by move, cut to the bytes, with nothing allocated.

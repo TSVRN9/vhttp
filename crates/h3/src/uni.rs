@@ -493,6 +493,12 @@ spec fn c_csm() -> nat {
     855
 }
 
+/// `UniStream::new`'s cost: its frame buffer's allocation and `2·UNI_BUF_CAP` zero-filled bytes (ruling R8), charged by
+/// the caller that opens the stream.
+pub open spec fn c_uni_new() -> nat {
+    2 * (UNI_BUF_CAP as nat) + 1
+}
+
 /// `on_data`'s cost per byte given (and per byte of the 16 the constant terms take): `consume`, `determine` (at most
 /// `c_det()`) and 1.
 #[verifier::inline]
@@ -1519,8 +1525,7 @@ impl UniStream {
         &&& !self.done ==> wf_live(*self)
     }
 
-    /// One allocation: the frame buffer at its fixed `UNI_BUF_CAP` (cost `2·UNI_BUF_CAP + 1`, its zero-fill, ruling R8,
-    /// constant).
+    /// One allocation: the frame buffer at its fixed `UNI_BUF_CAP` (cost `c_uni_new()`, constant, charged by the caller).
     pub fn new() -> (r: Self)
         ensures
             r.wf(),
@@ -1716,13 +1721,8 @@ impl UniStream {
             room
         };
         let head = slice_subrange(data, 0, i);
-        let _pr = self.buf.push_slice(head);
-        let ghost wp: nat = match _pr {
-            Ok(w) => w@,
-            Err(_) => 0,
-        };
+        let Ghost(wp) = self.buf.push_slice(head);
         proof {
-            assert(_pr is Ok);
         }
         let ghost b = self.buf@;
         // The varint parse's proved cost (at most c_varint(), 8), and 1 for this fn's own steps (the head slice, the
@@ -2215,13 +2215,8 @@ impl UniStream {
             Ok((n, sk)) => {
                 let tail = slice_subrange(s, n, s.len());
                 // It fits (UNI_BUF_CAP): 2 per byte.
-                let _pr = self.buf.push_slice(tail);
-                let ghost wp: nat = match _pr {
-                    Ok(w) => w@,
-                    Err(_) => 0,
-                };
+                let Ghost(wp) = self.buf.push_slice(tail);
                 proof {
-                    assert(_pr is Ok);
                 }
                 self.skip = sk;
                 proof {
@@ -2300,13 +2295,8 @@ impl UniStream {
             lemma_top_up_shape(buf1, piece@);
         }
         // It fits: `buf` plus `piece` is at most one frame (UNI_BUF_CAP); 2 per byte.
-        let _pr = self.buf.push_slice(piece);
-        let ghost wp: nat = match _pr {
-            Ok(w) => w@,
-            Err(_) => 0,
-        };
+        let Ghost(wp) = self.buf.push_slice(piece);
         proof {
-            assert(_pr is Ok);
         }
         self.all = Ghost(self.all@ + piece@);
         proof {
@@ -2372,13 +2362,8 @@ impl UniStream {
             let ghost all1 = self.all@;
             let ghost b0 = self.buf@;
             // It fits: `buf` plus `piece` is at most one frame (UNI_BUF_CAP); 2 per byte.
-            let _pr = self.buf.push_slice(piece);
-            let ghost wp: nat = match _pr {
-                Ok(w) => w@,
-                Err(_) => 0,
-            };
+            let Ghost(wp) = self.buf.push_slice(piece);
             proof {
-                assert(_pr is Ok);
             }
             self.all = Ghost(all1 + piece@);
             let ghost b = self.buf@;
@@ -2445,13 +2430,8 @@ impl UniStream {
                     }
                     let tail = slice_subrange(s, n, s.len());
                     // It fits: the unscanned tail of an instruction (UNI_BUF_CAP); 2 per byte.
-                    let _pr = self.buf.push_slice(tail);
-                    let ghost wp: nat = match _pr {
-                        Ok(w) => w@,
-                        Err(_) => 0,
-                    };
+                    let Ghost(wp) = self.buf.push_slice(tail);
                     proof {
-                        assert(_pr is Ok);
                     }
                     proof {
                         assert(self.buf@ =~= s@.skip(n as int));

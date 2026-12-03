@@ -894,6 +894,12 @@ spec fn c_it() -> nat {
     82076
 }
 
+/// `RequestStream::new`'s cost: its frame buffer's allocation and `2·REQ_BUF_CAP` zero-filled bytes (ruling R8), charged
+/// by the caller that opens the stream.
+pub open spec fn c_req_new() -> nat {
+    2 * (REQ_BUF_CAP as nat) + 1
+}
+
 /// `on_data`'s cost per byte given: `advance` and its loop iteration (`c_it() + 1`), rounded up.
 #[verifier::inline]
 pub open spec fn c_req() -> nat {
@@ -2136,8 +2142,7 @@ impl RequestStream {
         &&& !self.done ==> ready(*self, concat_bodies(self.emitted@))
     }
 
-    /// One allocation: the frame buffer at its fixed `REQ_BUF_CAP` (cost `2·REQ_BUF_CAP + 1`, its zero-fill, ruling R8,
-    /// constant).
+    /// One allocation: the frame buffer at its fixed `REQ_BUF_CAP` (cost `c_req_new()`, constant, charged by the caller).
     pub fn new() -> (r: Self)
         ensures
             r.wf(),
@@ -2521,13 +2526,8 @@ impl RequestStream {
                         lemma_buf_bound(tail@);
                     }
                     // It fits: the queue is empty and `tail` is under REQ_BUF_CAP (`lemma_buf_bound`); 2 per byte.
-                    let _pr = self.buf.push_slice(tail);
-                    let ghost wp: nat = match _pr {
-                        Ok(w) => w@,
-                        Err(_) => 0,
-                    };
+                    let Ghost(wp) = self.buf.push_slice(tail);
                     proof {
-                        assert(_pr is Ok);
                         assert(self.buf@ =~= s@.skip(n as int));
                         lemma_run_ok(all1 + s@, a1, m1, ph1, s@, self.mode, self.phase, a2, n);
                         assert(wp == 2 * tail@.len());
@@ -2671,14 +2671,9 @@ impl RequestStream {
         let piece = slice_subrange(data, j, j + k);
         let ghost q0 = q@;
         // It fits: `buf` plus `piece` is at most one frame header or one HEADERS frame (REQ_BUF_CAP).
-        let _pr = self.buf.push_slice(piece);
-        let ghost wp: nat = match _pr {
-            Ok(w) => w@,
-            Err(_) => 0,
-        };
+        let Ghost(wp) = self.buf.push_slice(piece);
         self.all = Ghost(self.all@ + piece@);
         proof {
-            assert(_pr is Ok);
             if k < avail {
                 if let FrameHeader::Complete { len, hdr_len, .. } = fh {
                     lemma_header_extend(q0, piece@);
