@@ -426,6 +426,7 @@ impl Recovery {
         &&& self.head < N
         &&& self.len <= N
         &&& forall|j: int| 0 <= j < self.len ==> #[trigger] bwf(self.at(j))
+        &&& forall|j: int| 1 <= j < self.len ==> (#[trigger] self.at(j)).next@ == 0
         &&& forall|j: int|
             0 <= j < N && (j - self.head + N) % (N as int) >= self.len ==> #[trigger] blank_ok(self.fifo@[j])
         &&& tree_ok(self.td0)
@@ -871,6 +872,9 @@ impl Recovery {
         assert forall|j: int| 0 <= j < new.len implies #[trigger] bwf(new.at(j)) by {
             assert(new.at(j) == old.at(j));
         }
+        assert forall|j: int| 1 <= j < new.len implies (#[trigger] new.at(j)).next@ == 0 by {
+            assert(new.at(j) == old.at(j));
+        }
         assert(new.backlog_v() =~= old.backlog_v());
     }
 
@@ -895,6 +899,9 @@ impl Recovery {
     {
         Self::lemma_set_slot(old, new, i, x);
         assert forall|j: int| 0 <= j < new.len implies #[trigger] bwf(new.at(j)) by {
+            assert(new.at(j) == old.at(j));
+        }
+        assert forall|j: int| 1 <= j < new.len implies (#[trigger] new.at(j)).next@ == 0 by {
             assert(new.at(j) == old.at(j));
         }
         assert(new.backlog_v() =~= old.backlog_v());
@@ -1322,6 +1329,9 @@ impl Recovery {
             assert forall|j: int| 0 <= j < self.len implies #[trigger] bwf(self.at(j)) by {
                 assert(self.at(j) == old(self).at(j));
             }
+            assert forall|j: int| 1 <= j < self.len implies (#[trigger] self.at(j)).next@ == 0 by {
+                assert(self.at(j) == old(self).at(j));
+            }
             assert forall|j: int| 0 <= j < self.n implies (#[trigger] self.slots@[j]).run@ == slot_fold(
                 self.slots@[j],
                 self.prefix(),
@@ -1586,6 +1596,11 @@ impl Recovery {
         assert(v == (SpecRecovery { backlog: o.backlog.push(sx), ..o }));
         lemma_pres_push(o, v, k, lost, recs);
         assert forall|j: int| 0 <= j < new.len implies #[trigger] bwf(new.at(j)) by {
+            if j < old.len {
+                assert(new.at(j) == old.at(j));
+            }
+        }
+        assert forall|j: int| 1 <= j < new.len implies (#[trigger] new.at(j)).next@ == 0 by {
             if j < old.len {
                 assert(new.at(j) == old.at(j));
             }
@@ -1858,6 +1873,9 @@ impl Recovery {
         assert forall|j: int| 0 <= j < new.len implies #[trigger] bwf(new.at(j)) by {
             assert(new.at(j) == old.at(j));
         }
+        assert forall|j: int| 1 <= j < new.len implies (#[trigger] new.at(j)).next@ == 0 by {
+            assert(new.at(j) == old.at(j));
+        }
         assert forall|j: int| 0 <= j < 3 implies #[trigger] new.lost_n[j] == lost_cnt(
             new.backlog_v(),
             new.space_gen@,
@@ -1925,6 +1943,9 @@ impl Recovery {
             assert(o.teardown > 0);
             lemma_pres_pump(o, self.v(), 0, 0);
             assert forall|j: int| 0 <= j < self.len implies #[trigger] bwf(self.at(j)) by {
+                assert(self.at(j) == old(self).at(j));
+            }
+            assert forall|j: int| 1 <= j < self.len implies (#[trigger] self.at(j)).next@ == 0 by {
                 assert(self.at(j) == old(self).at(j));
             }
             assert(self.prefix() == old(self).prefix());
