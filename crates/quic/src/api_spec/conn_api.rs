@@ -5,9 +5,12 @@ use vstd::prelude::*;
 use super::conn_view::SpecConn;
 #[allow(unused_imports)]
 use super::conn_vocab::*;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::conn::later;
 use crate::datagram::PathId;
-use crate::route::{rfc_route, SpecRoute, SpecTable};
+use crate::route::{SpecRoute, SpecTable};
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use crate::route::rfc_route;
 
 verus! {
 

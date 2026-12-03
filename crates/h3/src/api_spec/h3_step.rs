@@ -22,6 +22,9 @@ use crate::{request, uni};
 use wire::varint::*;
 // Named, so they win over `crate::conn::*`'s `H3Conn` versions.
 #[allow(unused_imports)]
+// (all spec fns: imported under verus_keep_ghost below)
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+#[allow(unused_imports)]
 use super::h3_vocab::{v_frame, v_rejected_id, v_req_call, v_req_fed, v_shutdown_outs, v_start_outs, v_state_before, v_step, v_uni_fed};
 
 verus! {

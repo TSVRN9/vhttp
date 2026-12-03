@@ -5,7 +5,10 @@ use vstd::prelude::*;
 use super::qs_view::*;
 use crate::server::TlsCall;
 #[allow(unused_imports)]
-use crate::server::{level_kind, level_rank, MAX_FEED};
+use crate::server::MAX_FEED;
+#[allow(unused_imports)]
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use crate::server::{level_kind, level_rank};
 #[allow(unused_imports)]
 use h3::message::SpecResponse;
 #[allow(unused_imports)]
@@ -13,16 +16,23 @@ use quic::api_spec::conn_view::SpecConn;
 #[allow(unused_imports)]
 use quic::api_spec::conn_vocab::*;
 #[allow(unused_imports)]
-use quic::datagram::{out_datagram_len, PathId, MAX_DATAGRAM};
+use quic::datagram::{PathId, MAX_DATAGRAM};
+#[allow(unused_imports)]
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use quic::datagram::out_datagram_len;
 #[allow(unused_imports)]
 use quic::aead::MAX_UDP_PAYLOAD;
 #[allow(unused_imports)]
 use quic::crypto_stream::MAX_CRYPTO_BUFFER;
 #[allow(unused_imports)]
-use quic::h3_server::{app_grew, AppEvent, SendError};
+use quic::h3_server::{AppEvent, SendError};
+#[allow(unused_imports)]
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use quic::h3_server::app_grew;
 #[allow(unused_imports)]
 use quic::payload::PacketKind;
 #[allow(unused_imports)]
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::protect::rfc_protect_datagram;
 #[allow(unused_imports)]
 use quic::route::CidUpdate;
