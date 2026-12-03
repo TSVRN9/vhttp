@@ -23,6 +23,10 @@ impl Ctr {
         Ctr { r: 0, g: Ghost(0) }
     }
 
+    pub fn dup(&self) -> (r: Ctr)
+        ensures r.wf() == self.wf(), r.val() == self.val(),
+    { Ctr { r: self.r, g: Ghost(self.g@) } }
+
     pub fn inc(&mut self)
         requires old(self).wf(),
         ensures final(self).wf(), final(self).val() == old(self).val() + 1,
@@ -85,6 +89,26 @@ impl XVc {
         }
         self.k.inc();
     }
+
+    pub fn dup(&self) -> (r: XVc)
+        requires self.wf(),
+        ensures r.wf(), r@ == self@, r.n == self.n,
+    { XVc { k: self.k.dup(), n: self.n } }
+
+    pub proof fn lemma_n(&self)
+        requires self.wf(),
+        ensures self.n < 0x100_0000,
+    {}
+
+    pub fn kge(&self, x: u32) -> (r: bool)
+        requires self.wf(),
+        ensures r == (self@.k >= x as nat),
+    { self.k.ge(x) }
+
+    pub fn kis(&self, x: u32) -> (r: bool)
+        requires self.wf(), x < u32::MAX,
+        ensures r == (self@.k == x as nat),
+    { self.k.is(x) }
 
     /// `vc_body`
     pub fn body(&self, w: u32) -> (r: bool)
@@ -151,6 +175,11 @@ impl View for XCm {
 
 impl XCm {
     pub closed spec fn wf(&self) -> bool { self.n.wf() }
+
+    pub fn dup(&self) -> (r: XCm)
+        requires self.wf(),
+        ensures r.wf(), r@ == self@,
+    { XCm { n: self.n.dup(), mm: self.mm } }
 
     pub fn new() -> (r: XCm)
         ensures r.wf(), r@ == cm_init(),
