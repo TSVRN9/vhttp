@@ -729,6 +729,25 @@ pub open(super) spec fn removed_fields(c0: H3Conn, c1: H3Conn, id: u64) -> nat {
     }
 }
 
+/// Two per trailer line held by request stream `id`'s entry in `c`: `removed_fields` read from the call's pre-state
+/// alone (`lemma_removed_held`), so a budgeted call can require it before the call (T17-template §(b)). Not
+/// `154·buffered_of(id)`: an entry keeps its trailers once their frame has left the buffer (until its FIN), and after a
+/// stream error, when `buffered_of` is 0.
+pub open(super) spec fn held_fields(c: H3Conn, id: u64) -> nat {
+    if id % 4 == 0 && tv(c.reqs).contains_key(id) {
+        2 * tv(c.reqs)[id].trailers@.len()
+    } else {
+        0
+    }
+}
+
+/// The trailer lines an entry's removal frees are those it held before the call.
+pub proof fn lemma_removed_held(c0: H3Conn, c1: H3Conn, id: u64)
+    ensures
+        removed_fields(c0, c1, id) <= held_fields(c0, id),
+{
+}
+
 /// The height of the table stream `id` is looked up in.
 pub open(super) spec fn ht_of(c: H3Conn, id: u64) -> nat {
     if id % 4 == 2 {

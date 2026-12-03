@@ -1,5 +1,6 @@
 //! Feeding a stream machine: answers, deliveries, the per-stream feed calls.
 use super::*;
+use byteq::budget::{tick, Budget};
 
 verus! {
 
@@ -1494,6 +1495,663 @@ pub(super) fn feed_req(e: &mut ReqEntry, data: &[u8], fin: bool, peer: Option<u6
         lemma_head_req_concat(added(o0, o2), added(o2, out@));
     }
     (closing, Ghost(work))
+}
+
+
+// =============================================================================
+// The budget forms (FD-7): each fn above that returns a `Ghost<nat>` cost, with its cost taken from the budget.
+// =============================================================================
+/// `answer_frame` on the Budget API.
+pub(super) fn answer_frame_b(status: u16, Tracked(bud): Tracked<&mut Budget>) -> (r: Vec<u8>)
+    requires
+        status == 501 || status == 421,
+        old(bud).n() >= 21,
+    ensures
+        response_wire(r@, empty_response(status)),
+        old(bud).n() - final(bud).n() <= 21,
+{
+    if status == 421 {
+        // The allocation and its 6 zero-filled bytes (ruling R8).
+        tick(Tracked(bud), 7);
+        let mut d: CapVec<u8> = CapVec::new(6);
+        let _ = d.push_slice_b(&ANSWER_421, Tracked(bud));
+        proof {
+            lemma_answer_421();
+        }
+        d.into_vec()
+    } else {
+        // The allocation and its 10 zero-filled bytes (ruling R8).
+        tick(Tracked(bud), 11);
+        let mut d: CapVec<u8> = CapVec::new(10);
+        let _ = d.push_slice_b(&ANSWER_501, Tracked(bud));
+        proof {
+            lemma_answer_501();
+        }
+        d.into_vec()
+    }
+}
+
+/// `answer` on the Budget API.
+pub(super) fn answer_b(
+    e: &mut ReqEntry,
+    status: u16,
+    fin: bool,
+    peer: Option<u64>,
+    out: &mut CapVec<Output>,
+    Tracked(bud): Tracked<&mut Budget>,
+)
+    requires
+        old(bud).n() >= c_ans(),
+        old(e).id % 4 == 0,
+        old(e).stream.wf(),
+        status == 501 || status == 421,
+        old(out).wf(),
+        old(out)@.len() + 2 <= old(out).cap(),
+    ensures
+        final(out).wf(),
+        final(out).cap() == old(out).cap(),
+        final(out)@.len() <= old(out)@.len() + 2,
+        old(bud).n() - final(bud).n() <= c_ans(),
+        extends(old(out)@, final(out)@),
+        answered_outs(
+            old(e).id,
+            status,
+            Ctx { fin, peer, send_open: old(e).send_open },
+            added(old(out)@, final(out)@),
+        ),
+        final(e).id == old(e).id,
+        final(e).stream == old(e).stream,
+        final(e).trailers == old(e).trailers,
+        final(e).head == old(e).head,
+        final(e).is_head == old(e).is_head,
+        !final(e).rx_open && !final(e).send_open,
+        final(e).fin_seen == (old(e).fin_seen || fin),
+{
+    hide(response_wire);
+    let ghost o0 = out@;
+    // One unit per output pushed (at most 2), and the limit comparison.
+    tick(Tracked(bud), 3);
+    proof {
+        lemma_added_refl(o0);
+        lemma_status_size(status);
+    }
+    if e.send_open {
+        //= https://www.rfc-editor.org/rfc/rfc9114#section-4.2.2
+        //# An implementation that
+        //# has received this parameter SHOULD NOT send an HTTP message header
+        //# that exceeds the indicated size, as the peer will likely refuse to
+        //# process it.
+        // The section is `:status` and 3 digits: 7 + 3 + 32 = 42 (`lemma_status_size`).
+        let fits = match peer {
+            None => true,
+            Some(l) => 42 <= l,
+        };
+        if fits {
+            let data = answer_frame_b(status, Tracked(bud));
+            let w = Output::StreamWrite { stream_id: e.id, data, fin: true };
+            out.push(w);
+            proof {
+                lemma_one_write(o0, out@, w, e.id, empty_response(status));
+            }
+            let ghost o1 = out@;
+            stop(e.id, H3_NO_ERROR, fin, out);
+            proof {
+                lemma_added_trans(o0, o1, out@);
+                assert(added(o0, out@).take(1) =~= added(o0, o1));
+                assert(added(o0, out@).skip(1) =~= added(o1, out@));
+            }
+        } else {
+            reject(e.id, fin, out);
+        }
+    } else {
+        stop(e.id, H3_NO_ERROR, fin, out);
+    }
+    e.rx_open = false;
+    e.send_open = false;
+    e.fin_seen = e.fin_seen || fin;
+}
+
+/// Charges the buffers event `x` frees when it is dropped (`ev_frees`), two ticks per field line so no sum overflows.
+pub(super) fn ev_frees_b(x: &ReqEvent, Tracked(bud): Tracked<&mut Budget>)
+    requires
+        old(bud).n() >= ev_frees(x@),
+    ensures
+        old(bud).n() - final(bud).n() == ev_frees(x@),
+{
+    match x {
+        ReqEvent::Head(RequestHead::Request(r)) => {
+            tick(Tracked(bud), 5);
+            let n = r.headers.len() as u64;
+            if n > 0 {
+                tick(Tracked(bud), n);
+                tick(Tracked(bud), n);
+            }
+        },
+        ReqEvent::Head(RequestHead::Connect { .. }) => {
+            tick(Tracked(bud), 1);
+        },
+        ReqEvent::Body(_) => {
+            tick(Tracked(bud), 1);
+        },
+        ReqEvent::Trailers(t) => {
+            tick(Tracked(bud), 1);
+            let n = t.len() as u64;
+            if n > 0 {
+                tick(Tracked(bud), n);
+                tick(Tracked(bud), n);
+            }
+        },
+        ReqEvent::End => {},
+    }
+}
+
+/// A prefix of events frees at most what all of them do.
+pub(super) proof fn lemma_frees_take(s: Seq<SpecReqEvent>, j: int)
+    requires
+        0 <= j <= s.len(),
+    ensures
+        frees(s.take(j)) <= frees(s),
+    decreases s.len(),
+{
+    if j < s.len() {
+        lemma_frees_take(s.drop_last(), j);
+        assert(s.drop_last().take(j) =~= s.take(j));
+    } else {
+        assert(s.take(j) =~= s);
+    }
+}
+
+/// `deliver_b`'s answered return drops the answered event `x` (event `k`) and the events after it, which `evs` still
+/// holds: their frees and one unit per later slot visited.
+pub(super) fn drop_rest_b(
+    x: &ReqEvent,
+    evs: &CapVec<ReqEvent>,
+    k: usize,
+    Ghost(ev): Ghost<Seq<SpecReqEvent>>,
+    Tracked(bud): Tracked<&mut Budget>,
+)
+    requires
+        evs.wf(),
+        k < evs@.len() == ev.len(),
+        x@ == ev[k as int],
+        forall|i: int| k < i < ev.len() ==> (#[trigger] evs@[i])@ == ev[i],
+        old(bud).n() >= (ev.len() - k - 1) + frees(ev.skip(k as int)),
+    ensures
+        old(bud).n() - final(bud).n() <= (ev.len() - k - 1) + frees(ev.skip(k as int)),
+{
+    let ghost b0 = bud.n();
+    let ghost s = ev.skip(k as int);
+    let n = evs.len();
+    proof {
+        assert(s.take(1).drop_last() =~= Seq::<SpecReqEvent>::empty());
+        assert(s.take(1).last() == ev[k as int]);
+        assert(frees(s.take(1)) == ev_frees(ev[k as int])) by {
+            reveal_with_fuel(frees, 2);
+        }
+        lemma_frees_take(s, 1);
+    }
+    ev_frees_b(x, Tracked(bud));
+    let mut i: usize = k + 1;
+    while i < n
+        invariant
+            evs.wf(),
+            n == evs@.len() == ev.len(),
+            k < i <= n,
+            s == ev.skip(k as int),
+            forall|j: int| k < j < ev.len() ==> (#[trigger] evs@[j])@ == ev[j],
+            b0 >= (ev.len() - k - 1) + frees(s),
+            b0 - bud.n() == (i - k - 1) + frees(s.take(i - k)),
+        decreases n - i,
+    {
+        proof {
+            assert(s.take(i + 1 - k).drop_last() =~= s.take(i - k));
+            assert(s.take(i + 1 - k).last() == ev[i as int]);
+            lemma_frees_take(s, i + 1 - k);
+        }
+        // This slot's visit.
+        tick(Tracked(bud), 1);
+        ev_frees_b(evs.index(i), Tracked(bud));
+        i += 1;
+    }
+    proof {
+        assert(s.take(n - k) =~= s);
+    }
+}
+
+/// `deliver_b`'s cost on an answered return at event `k`: the work before event `k`, its step, scheme check, answer and
+/// one spare, and `drop_rest_b` stay within `deliver`'s bound.
+pub(super) proof fn lemma_answered_cost_b(ev: Seq<SpecReqEvent>, k: int)
+    requires
+        0 <= k < ev.len(),
+    ensures
+        1 + request::MAX_REQ_EVENTS + 31 * k + c_step() + 20 + c_ans() + 1 + (ev.len() - k - 1) + frees(ev.skip(k))
+            <= c_dlv() * (ev.len() + 1) + 2 * request::ev_lines(ev),
+{
+    lemma_frees(ev.skip(k));
+    lemma_lines_suffix(ev, k);
+}
+
+/// `deliver` on the Budget API.
+pub(super) fn deliver_b(
+    e: &mut ReqEntry,
+    evs: CapVec<ReqEvent>,
+    fin: bool,
+    peer: Option<u64>,
+    Ghost(ev): Ghost<Seq<SpecReqEvent>>,
+    Ghost(err): Ghost<Option<ReqError>>,
+    Ghost(cx): Ghost<Ctx>,
+    out: &mut CapVec<Output>,
+    Tracked(bud): Tracked<&mut Budget>,
+) -> (r: bool)
+    requires
+        old(bud).n() >= c_dlv() * (ev.len() + 1) + 2 * request::ev_lines(ev),
+        old(out).wf(),
+        old(out)@.len() + ev.len() + 1 <= old(out).cap(),
+        evs.wf(),
+        // its drop (one free and one per slot) is charged as `1 + MAX_REQ_EVENTS`
+        evs.cap() <= request::MAX_REQ_EVENTS,
+        ev == request::views(evs@),
+        cx == (Ctx { fin, peer, send_open: old(e).send_open }),
+        request::bodies_from(evs@, 0),
+        old(e).id % 4 == 0,
+        old(e).stream.wf(),
+        old(e).rx_open,
+    ensures
+        final(e).id == old(e).id,
+        final(e).stream == old(e).stream,
+        extends(old(out)@, final(out)@),
+        req_only(added(old(out)@, final(out)@)),
+        no_close(added(old(out)@, final(out)@)),
+        r ==> req_outs(
+            old(e).id,
+            ev,
+            fields_view(old(e).trailers@),
+            err,
+            cx,
+            added(old(out)@, final(out)@),
+        ),
+        !r ==> req_outs(
+            old(e).id,
+            ev,
+            fields_view(old(e).trailers@),
+            err,
+            cx,
+            added(old(out)@, final(out)@) + err_outs(old(e).id, err, cx),
+        ),
+        r == !no_internal(ev),
+        final(e).head == (old(e).head || has_request(added(old(out)@, final(out)@))),
+        final(e).is_head == (old(e).is_head || head_req(added(old(out)@, final(out)@))),
+        r ==> !final(e).rx_open && !final(e).send_open && final(e).fin_seen == (old(
+            e,
+        ).fin_seen || fin),
+        !r ==> final(e).rx_open && final(e).send_open == old(e).send_open
+            && final(e).fin_seen == old(e).fin_seen,
+        old(bud).n() - final(bud).n() <= c_dlv() * (ev.len() + 1) + 2 * request::ev_lines(ev),
+        final(e).trailers@.len() <= old(e).trailers@.len() + request::ev_lines(ev),
+        final(out).wf(),
+        final(out).cap() == old(out).cap(),
+        final(out)@.len() <= old(out)@.len() + ev.len() + (if r { 1nat } else { 0nat }),
+{
+    let ghost id = e.id;
+    let ghost o0 = out@;
+    let ghost tr0 = fields_view(e.trailers@);
+    let ghost b0 = bud.n();
+    let n = evs.len();
+    let ghost evs0 = evs@;
+    let mut evs = evs;
+    // The drop of `evs` when this returns: its free and one per slot (each event is moved out, `End` left behind).
+    tick(Tracked(bud), (1 + MAX_REQ_EVENTS) as u64);
+    let mut k: usize = 0;
+    proof {
+        assert forall|i: int| 0 <= i < n implies (#[trigger] evs@[i])@ == ev[i] by {
+            assert(request::views(evs0)[i] == evs0[i]@);
+        }
+        lemma_added_refl(o0);
+        assert(ev.skip(0) =~= ev);
+        assert forall|x: Seq<SpecOutput>| #[trigger]
+            req_outs(id, ev.skip(0), tr0, err, cx, x) implies req_outs(
+            id,
+            ev,
+            tr0,
+            err,
+            cx,
+            added(o0, out@) + x,
+        ) by {
+            assert(added(o0, out@) + x =~= x);
+        }
+    }
+    while k < n
+        invariant
+            k <= n,
+            n == ev.len(),
+            evs.wf(),
+            evs@.len() == n,
+            forall|i: int| k <= i < n ==> (#[trigger] evs@[i])@ == ev[i],
+            forall|i: int| k <= i < n ==> request::body_nonempty(#[trigger] evs@[i]),
+            extends(o0, out@),
+            forall|x: Seq<SpecOutput>| #[trigger]
+                req_outs(id, ev.skip(k as int), fields_view(e.trailers@), err, cx, x) ==> req_outs(
+                    id,
+                    ev,
+                    tr0,
+                    err,
+                    cx,
+                    added(o0, out@) + x,
+                ),
+            req_only(added(o0, out@)),
+            no_close(added(o0, out@)),
+            o0 == old(out)@,
+            tr0 == fields_view(old(e).trailers@),
+            id == old(e).id,
+            e.id == id,
+            id % 4 == 0,
+            e.stream == old(e).stream,
+            old(e).stream.wf(),
+            e.rx_open,
+            e.fin_seen == old(e).fin_seen,
+            e.send_open == old(e).send_open,
+            cx == (Ctx { fin, peer, send_open: old(e).send_open }),
+            forall|i: int| 0 <= i < k ==> !internal_head(#[trigger] ev[i]),
+            e.head == (old(e).head || has_request(added(o0, out@))),
+            e.is_head == (old(e).is_head || head_req(added(o0, out@))),
+            b0 == old(bud).n(),
+            b0 >= c_dlv() * (ev.len() + 1) + 2 * request::ev_lines(ev),
+            b0 - bud.n() <= 1 + request::MAX_REQ_EVENTS + 31 * k,
+            e.trailers@.len() <= old(e).trailers@.len() + request::ev_lines(ev.take(k as int)),
+            ev.len() == n,
+            out.wf(),
+            out.cap() == old(out).cap(),
+            out@.len() <= o0.len() + k,
+            o0.len() + n + 1 <= out.cap(),
+        decreases n - k,
+    {
+        let ghost tr = fields_view(e.trailers@);
+        let ghost o1 = out@;
+        let ghost bk = bud.n();
+        // This event's step, wherever its iteration ends (the loop's end or an answered return): the pop, the output
+        // push and the event's move.
+        tick(Tracked(bud), 6);
+        let x = evs.replace(k, ReqEvent::End);
+        proof {
+            assert(x@ == ev[k as int]);
+            assert(request::body_nonempty(x));
+        }
+        // The status the connection answers this event with itself (D10), 0 for none: 501 for a CONNECT, which we do
+        // not implement, and 421 for a scheme other than http/https, for which we are not an origin.
+        //= https://www.rfc-editor.org/rfc/rfc9110#section-9.1
+        //# An origin server that receives a
+        //# request method that is unrecognized or not implemented SHOULD respond
+        //# with the 501 (Not Implemented) status code.
+        //= https://www.rfc-editor.org/rfc/rfc9110#section-15.5.20
+        //# An origin server (or
+        //# gateway acting on behalf of the origin server) sends 421 to reject a
+        //# target URI that does not match an origin for which the server has
+        //# been configured (Section 4.3.1) or does not match the connection
+        //# context over which the request was received (Section 7.4).
+        //= https://www.rfc-editor.org/rfc/rfc9110#section-7.4
+        //# Unless the connection is from a trusted gateway, an origin server
+        //# MUST reject a request if any scheme-specific requirements for the
+        //# target URI are not met.
+        let status: u16 = match &x {
+            ReqEvent::Head(RequestHead::Connect { .. }) => 501,
+            ReqEvent::Head(RequestHead::Request(req)) => {
+                let http = is_http_scheme_b(req.scheme.as_slice(), Tracked(bud));
+                if http {
+                    0
+                } else {
+                    421
+                }
+            },
+            _ => 0,
+        };
+        proof {
+            assert(bk - bud.n() <= c_step() + 20);
+        }
+        if status != 0 {
+            answer_b(e, status, fin, peer, out, Tracked(bud));
+            // One more (once the reversed buffer's free; kept as slack).
+            tick(Tracked(bud), 1);
+            let ghost bd = bud.n();
+            proof {
+                lemma_answered_ret(id, ev, k as int, tr, tr0, err, cx, status, o0, o1, out@);
+                lemma_answered_cost_b(ev, k as int);
+                lemma_lines_prefix(ev, k as int);
+                assert(b0 - bd <= 1 + request::MAX_REQ_EVENTS + 31 * k + c_step() + 20 + c_ans() + 1);
+            }
+            // The answered event and those after it are dropped here, with `evs`.
+            drop_rest_b(&x, &evs, k, Ghost(ev), Tracked(bud));
+            proof {
+                assert(bd - bud.n() <= (ev.len() - k - 1) + frees(ev.skip(k as int)));
+            }
+            return true;
+        }
+        match x {
+            ReqEvent::Head(RequestHead::Connect { .. }) => {
+                proof {
+                    assert(false);
+                }
+                return false;
+            },
+            ReqEvent::Head(RequestHead::Request(req)) => {
+                e.head = true;
+                let head_method: [u8; 4] = [72u8, 69u8, 65u8, 68u8];
+                proof {
+                    assert(head_method@ =~= lit_head_method());
+                }
+                // at most c_eq·(4 + 1) = 5, against the 4-byte literal
+                let is_hm = eq_bytes_w_b(req.method.as_slice(), &head_method, Tracked(bud));
+                e.is_head = e.is_head || is_hm;
+                let w = Output::Request { stream_id: e.id, head: req };
+                proof {
+                    lemma_deliver(id, ev, k as int, tr, tr, tr0, err, cx, o0, o1, w);
+                    lemma_has_request_push(added(o0, o1), w@);
+                    lemma_head_req_push(added(o0, o1), w@);
+                }
+                out.push(w);
+            },
+            ReqEvent::Body(d) => {
+                let w = Output::RequestBody { stream_id: e.id, data: d };
+                proof {
+                    lemma_deliver(id, ev, k as int, tr, tr, tr0, err, cx, o0, o1, w);
+                    lemma_has_request_push(added(o0, o1), w@);
+                    lemma_head_req_push(added(o0, o1), w@);
+                }
+                out.push(w);
+            },
+            ReqEvent::Trailers(t) => {
+                e.trailers = t;
+                proof {
+                    let s = ev.skip(k as int);
+                    assert(s[0] == ev[k as int]);
+                    assert(s.skip(1) =~= ev.skip(k + 1));
+                    assert forall|x: Seq<SpecOutput>| #[trigger]
+                        req_outs(id, ev.skip(k + 1), fields_view(e.trailers@), err, cx, x) implies req_outs(
+                        id,
+                        ev,
+                        tr0,
+                        err,
+                        cx,
+                        added(o0, out@) + x,
+                    ) by {
+                        assert(req_outs(id, s, tr, err, cx, x));
+                    }
+                }
+            },
+            ReqEvent::End => {
+                let mut t: Vec<FieldLine> = Vec::new();
+                core::mem::swap(&mut t, &mut e.trailers);
+                let w = Output::RequestEnd { stream_id: e.id, trailers: t };
+                proof {
+                    assert(fields_view(e.trailers@) =~= Seq::<(Seq<u8>, Seq<u8>)>::empty());
+                    lemma_deliver(id, ev, k as int, tr, Seq::empty(), tr0, err, cx, o0, o1, w);
+                    lemma_has_request_push(added(o0, o1), w@);
+                    lemma_head_req_push(added(o0, o1), w@);
+                }
+                out.push(w);
+            },
+        }
+        proof {
+            lemma_added_kept(added(o0, o1), added(o0, out@));
+            lemma_lines_step(ev, k as int);
+            // a request head's scheme and method checks, at most 20 + 5, beside the step
+            assert(bk - bud.n() <= 31);
+        }
+        k += 1;
+    }
+    proof {
+        assert(ev.skip(n as int) =~= Seq::<SpecReqEvent>::empty());
+        assert(req_outs(id, ev.skip(n as int), fields_view(e.trailers@), err, cx, err_outs(id, err, cx)));
+        assert(ev.take(n as int) =~= ev);
+    }
+    // The reversed buffer's free (kept as in `deliver`).
+    tick(Tracked(bud), 1);
+    false
+}
+
+/// `feed_req_ok` on the Budget API.
+pub(super) fn feed_req_ok_b(
+    e: &mut ReqEntry,
+    data: &[u8],
+    fin: bool,
+    peer: Option<u64>,
+    out: &mut CapVec<Output>,
+    Tracked(bud): Tracked<&mut Budget>,
+) -> (r: bool)
+    requires
+        old(bud).n() >= c_fr() * (data@.len() + 16) + c_frb() * old(e).stream.buffered(),
+        req_entry_ok(*old(e)),
+        old(e).rx_open,
+        old(out).wf(),
+        old(out)@.len() + MAX_OUTS <= old(out).cap(),
+    ensures
+        fed_ok(*old(e), *final(e), *old(out), *final(out), data@, fin, peer, r),
+        final(e).id == old(e).id,
+        req_entry_ok(*final(e)),
+        final(e).trailers@.len() <= old(e).trailers@.len() + 77 * (data@.len() + 16 + old(e).stream.buffered()),
+        old(bud).n() - final(bud).n() <= c_fr() * (data@.len() + 16) + c_frb() * old(e).stream.buffered(),
+{
+    let closing = feed_req_b(e, data, fin, peer, out, Tracked(bud));
+    proof {
+        lemma_fed_ok(*old(e), *e, *old(out), *out, data@, fin, peer, closing);
+    }
+    closing
+}
+
+/// `feed_req` on the Budget API.
+pub(super) fn feed_req_b(
+    e: &mut ReqEntry,
+    data: &[u8],
+    fin: bool,
+    peer: Option<u64>,
+    out: &mut CapVec<Output>,
+    Tracked(bud): Tracked<&mut Budget>,
+) -> (r: bool)
+    requires
+        old(bud).n() >= c_fr() * (data@.len() + 16) + c_frb() * old(e).stream.buffered(),
+        req_entry_ok(*old(e)),
+        old(e).rx_open,
+        old(out).wf(),
+        old(out)@.len() + MAX_OUTS <= old(out).cap(),
+    ensures
+        final(out).wf(),
+        final(out).cap() == old(out).cap(),
+        final(out)@.len() <= old(out)@.len() + MAX_OUTS,
+        extends(old(out)@, final(out)@),
+        final(e).stream.all() == old(e).stream.all() + data@,
+        final(e).stream.emitted().len() >= old(e).stream.emitted().len(),
+        final(e).stream.emitted().take(old(e).stream.emitted().len() as int) == old(e).stream.emitted(),
+        request::concat_bodies(final(e).stream.emitted()) == request::rfc_request_stream(
+            final(e).stream.all(),
+            fin,
+        ).0,
+        req_outs(
+            old(e).id,
+            final(e).stream.emitted().skip(old(e).stream.emitted().len() as int),
+            fields_view(old(e).trailers@),
+            req_err(final(e).stream.all(), fin),
+            Ctx { fin, peer, send_open: old(e).send_open },
+            added(old(out)@, final(out)@),
+        ),
+        outs_ok(added(old(out)@, final(out)@), r),
+        req_only(added(old(out)@, final(out)@)),
+        final(e).fin_seen == fin,
+        final(e).rx_open == (req_err(final(e).stream.all(), fin) is None && !fin && no_internal(
+            final(e).stream.emitted().skip(old(e).stream.emitted().len() as int),
+        )),
+        !r ==> final(e).send_open == (old(e).send_open && req_err(final(e).stream.all(), fin)
+            is None && no_internal(final(e).stream.emitted().skip(old(e).stream.emitted().len() as int))),
+        final(e).head == (old(e).head || has_request(added(old(out)@, final(out)@))),
+        final(e).is_head == (old(e).is_head || head_req(added(old(out)@, final(out)@))),
+        final(e).id == old(e).id,
+        req_entry_ok(*final(e)),
+        final(e).trailers@.len() <= old(e).trailers@.len() + 77 * (data@.len() + 16 + old(e).stream.buffered()),
+        old(bud).n() - final(bud).n() <= c_fr() * (data@.len() + 16) + c_frb() * old(e).stream.buffered(),
+{
+    hide(request::rfc_req);
+    let ghost id = e.id;
+    let ghost o0 = out@;
+    let ghost em0 = e.stream.emitted();
+    let ghost so = e.send_open;
+    let ghost b0 = e.stream.buffered();
+    let ghost n0 = bud.n();
+    // The event buffer's allocation and its `MAX_REQ_EVENTS` slot writes (`deliver_b` pays its drop).
+    tick(Tracked(bud), (1 + MAX_REQ_EVENTS) as u64);
+    let mut evs: CapVec<ReqEvent> = CapVec::new(MAX_REQ_EVENTS);
+    let res = e.stream.on_data_b(data, fin, &mut evs, Tracked(bud));
+    proof {
+        assert(evs@.skip(0) =~= evs@);
+        assert(e.stream.emitted().skip(em0.len() as int) =~= request::views(evs@));
+        assert(e.stream.emitted().take(em0.len() as int) =~= em0);
+    }
+    let ghost err = request::err_of(res);
+    let ghost cx = Ctx { fin, peer, send_open: e.send_open };
+    let ghost evv = request::views(evs@);
+    proof {
+        assert(c_dlv() * (evv.len() + 1) <= 160);
+    }
+    let answered = deliver_b(e, evs, fin, peer, Ghost(evv), Ghost(err), Ghost(cx), out, Tracked(bud));
+    if answered {
+        proof {
+            lemma_added_refl(out@);
+            lemma_req_concat(added(o0, out@), Seq::empty(), false);
+            assert(added(o0, out@) + Seq::<SpecOutput>::empty() =~= added(o0, out@));
+        }
+        return false;
+    }
+    let ghost o2 = out@;
+    let closing = push_err(e.id, &res, e.send_open, fin, Ghost(cx), out);
+    // `push_err`'s outputs, at most 2.
+    tick(Tracked(bud), 2);
+    match res {
+        Err(_) => {
+            e.rx_open = false;
+            e.send_open = false;
+        },
+        Ok(()) => {
+            if fin {
+                e.rx_open = false;
+            }
+        },
+    }
+    e.fin_seen = fin;
+    proof {
+        lemma_added_trans(o0, o2, out@);
+        lemma_err_outs_shape(id, err, cx);
+        lemma_req_concat(added(o0, o2), added(o2, out@), closing);
+        assert(!has_request(added(o2, out@))) by {
+            if has_request(added(o2, out@)) {
+                let i = choose|i: int| 0 <= i < added(o2, out@).len() && (#[trigger] added(o2, out@)[i]) is Request;
+                if let Some(ReqError::Stream(c)) = err {
+                    let a = if cx.send_open { seq![SpecOutput::ResetStream { stream_id: id, code: c }] } else { Seq::<SpecOutput>::empty() };
+                    let b = stop_outs(id, c, fin);
+                    if i < a.len() { assert((a + b)[i] == a[i]); } else { assert((a + b)[i] == b[i - a.len()]); }
+                }
+            }
+        }
+        lemma_has_request_concat(added(o0, o2), added(o2, out@));
+        lemma_head_req_concat(added(o0, o2), added(o2, out@));
+    }
+    closing
 }
 
 
