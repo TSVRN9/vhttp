@@ -1,4 +1,4 @@
-//! `RouteTable`, `RouteApi`'s implementation (fills QR-1, QR-2; design §9.4, `bind-siphash`): our connection IDs on a
+//! `RouteTable`, `RouteApi`'s implementation (fills QR-1, QR-2; design §9.4): our connection IDs on a
 //! three-level `byteq::avl` trie (9b4 F30), the peers' reset tokens on a trie keyed by a keyed SipHash of the token
 //! (the key drawn at boot), and the admitted connections with their own CID sets. Every operation is a constant
 //! number of trie operations on capped trees, within `x_route_op`; `remove_conn` takes one per entry of the
@@ -883,6 +883,8 @@ fn drain_toks(
 }
 
 /// Drains connection `c`'s CIDs (its set `set`) from the CID index.
+// The popped key's ghost bytes are read only by the proof.
+#[allow(unused_variables)]
 fn drain_cids(
     ci: T3<ConnId>,
     set: T3<Ghost<Seq<u8>>>,

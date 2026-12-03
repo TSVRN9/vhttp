@@ -81,7 +81,7 @@ impl<U: Units> Server<U> {
     }
 
     /// Builds the server from the operator's bytes and the result of the adapter's DF request (§5.5 item 4), then draws
-    /// a random pool whose first 16 bytes key the route table's reset-token index (design §9.4, `bind-siphash`). The
+    /// a random pool whose first 16 bytes key the route table's reset-token index (design §9.4, fill QR-2). The
     /// history records both: `[Start { cfg }, DfRequested { ok: df }, Rand { bytes }]`, a history `server_ok` holds of.
     #[allow(unused_variables)]  // `df` is recorded in the ghost history only
     pub fn boot<I: Io>(args: &[Vec<u8>], files: &[Vec<u8>], df: bool, io: &mut I) -> (r: Option<Self>)

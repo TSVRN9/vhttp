@@ -100,7 +100,7 @@ pub trait RouteApi: Sized {
     ;
 
     /// The empty table, its fixed-capacity trees created at full size (§6.6). `key` keys the reset-token index's SipHash
-    /// (§9.4, `bind-siphash`): the shell draws it from `Io::random` at boot. Correctness holds for every key.
+    /// (§9.4, fill QR-2): the shell draws it from `Io::random` at boot. Correctness holds for every key.
     fn new(key: &[u8; 16], Tracked(b): Tracked<&mut Budget>) -> (r: Self)
         requires
             old(b).n() >= x_route_op(0),
@@ -142,7 +142,7 @@ pub trait RouteApi: Sized {
             old(b).n() - final(b).n() <= x_route_remove(route_size(old(self).view())),
     ;
 
-    /// The connection whose peer reset token is `tail` (the final compare in constant time, `bind-siphash`).
+    /// The connection whose peer reset token is `tail` (through its SipHash under the boot key, a CT root; fill QR-2).
     fn reset_owner(&self, tail: &[u8; 16], Tracked(b): Tracked<&mut Budget>) -> (r: Option<ConnId>)
         requires
             self.wf(),

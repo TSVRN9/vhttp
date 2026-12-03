@@ -1,5 +1,5 @@
 //! SipHash-2-4 (Aumasson and Bernstein, "SipHash: a fast short-input PRF", 2012) on a 16-byte message: the keyed PRF of
-//! quic's reset-token index (design §9.4, `bind-siphash`; RFC 9000 §10.3.1 allows comparing tokens transformed by a
+//! quic's reset-token index (design §9.4, fill QR-2; RFC 9000 §10.3.1 allows comparing tokens transformed by a
 //! keyed PRF). Spec and verified exec code; straight-line ARX, so no branch or index depends on the key or the message.
 use vstd::prelude::*;
 
