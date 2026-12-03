@@ -3,7 +3,7 @@ byteq 9
 crypto 83
 ctcore 73
 ctmir 51
-h3 110
+h3 111
 quic 502
 quictls 35
 os 1

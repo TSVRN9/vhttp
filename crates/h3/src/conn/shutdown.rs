@@ -1,5 +1,6 @@
 //! GOAWAY and graceful shutdown.
 use super::*;
+use byteq::budget::{tick, Budget};
 
 verus! {
 
@@ -85,6 +86,155 @@ impl H3Conn {
                 }
             },
         }
+    }
+
+    /// `shutdown_ensures` over the one fresh output buffer `shutdown_b` returns (its old outputs are empty).
+    pub open spec fn shutdown_ensures_b(old: H3Conn, new: H3Conn, new_out: Seq<Output>) -> bool {
+        &&& step(old, new, Seq::<Output>::empty(), new_out)
+        &&& new.closed() == old.closed()
+        &&& frame(old, new, None::<u64>)
+        &&& new.peer_max_field_section() == old.peer_max_field_section()
+        &&& !old.closed() && goaway_id(old.highest_accepted(), old.goaways())
+            <= VARINT_MAX ==> new.goaways() == old.goaways().push(
+            goaway_id(old.highest_accepted(), old.goaways()) as u64,
+        )
+        &&& !old.closed() ==> new.ctrl_bytes().len() > 0
+        &&& added(Seq::<Output>::empty(), new_out) == shutdown_outs(old)
+        &&& new.highest_accepted() == old.highest_accepted()
+        &&& new.uni_seen() == old.uni_seen()
+    }
+
+    /// `shutdown` on the Budget API: its outputs by move, in a buffer of two slots (the most `shutdown` writes).
+    pub fn shutdown_b(&mut self, Tracked(b): Tracked<&mut Budget>) -> (r: CapVec<Output>)
+        requires
+            old(self).wf(),
+            old(b).n() >= 0x200,
+        ensures
+            r.wf(),
+            r@.len() <= r.cap(),
+            Self::shutdown_ensures_b(*old(self), *final(self), r@),
+            old(b).n() - final(b).n() <= 0x200,
+    {
+        tick(Tracked(b), 1);
+        tick(Tracked(b), 2);
+        let mut out: CapVec<Output> = CapVec::new(2);
+        self.shutdown_into_b(&mut out, Tracked(b));
+        out
+    }
+
+    /// `shutdown_body` on the Budget API, into a buffer with room for its two outputs.
+    fn shutdown_into_b(&mut self, out: &mut CapVec<Output>, Tracked(b): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(out).wf(),
+            old(out)@.len() + 2 <= old(out).cap(),
+            old(b).n() >= 200,
+        ensures
+            final(out).wf(),
+            final(out).cap() == old(out).cap(),
+            step(*old(self), *final(self), old(out)@, final(out)@),
+            final(self).closed() == old(self).closed(),
+            frame(*old(self), *final(self), None::<u64>),
+            final(self).peer_max_field_section() == old(self).peer_max_field_section(),
+            !old(self).closed() && goaway_id(old(self).highest_accepted(), old(self).goaways())
+                <= VARINT_MAX ==> final(self).goaways() == old(self).goaways().push(
+                goaway_id(old(self).highest_accepted(), old(self).goaways()) as u64,
+            ),
+            !old(self).closed() ==> final(self).ctrl_bytes().len() > 0,
+            added(old(out)@, final(out)@) == shutdown_outs(*old(self)),
+            final(self).highest_accepted() == old(self).highest_accepted(),
+            final(self).uni_seen() == old(self).uni_seen(),
+            old(b).n() - final(b).n() <= 200,
+    {
+        if self.closed {
+            proof {
+                Self::lemma_shutdown_closed(*self, out@);
+            }
+            return;
+        }
+        let ghost c0 = *self;
+        let ghost o0 = out@;
+        self.start_into_b(out, Tracked(b));
+        let ghost c1 = *self;
+        let ghost o1 = out@;
+        proof {
+            Self::lemma_started(c0, *self, o0, o1);
+        }
+        match self.goaway_target() {
+            Some(id) => {
+                self.send_goaway_b(id, out, Tracked(b));
+                proof {
+                    Self::lemma_shutdown_sent(c0, c1, *self, o0, o1, out@, id);
+                }
+            },
+            None => {
+                proof {
+                    Self::lemma_shutdown_none(c0, c1, o0, o1);
+                }
+            },
+        }
+    }
+
+    /// `send_goaway` on the Budget API, into a buffer with room for its one output.
+    fn send_goaway_b(&mut self, id: u64, out: &mut CapVec<Output>, Tracked(b): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            !old(self).closed,
+            old(self).started,
+            id <= VARINT_MAX,
+            old(self).goaways@.len() > 0 ==> id <= old(self).goaways@.last(),
+            old(self).highest is Some ==> old(self).highest->0 < id,
+            id % 4 == 0,
+            old(out).wf(),
+            old(out)@.len() + 1 <= old(out).cap(),
+            old(b).n() >= 80,
+        ensures
+            final(out).wf(),
+            final(out).cap() == old(out).cap(),
+            step(*old(self), *final(self), old(out)@, final(out)@),
+            !final(self).closed,
+            final(self).goaways@ == old(self).goaways@.push(id),
+            frame(*old(self), *final(self), None::<u64>),
+            final(self).peer_max == old(self).peer_max,
+            final(self).highest == old(self).highest,
+            final(self).seen == old(self).seen,
+            added(old(out)@, final(out)@) == seq![
+                SpecOutput::StreamWrite {
+                    stream_id: 3,
+                    data: spec_frame_bytes(FRAME_GOAWAY, spec_varint(id)),
+                    fin: false,
+                },
+            ],
+            old(b).n() - final(b).n() <= 80,
+    {
+        let ghost o0 = out@;
+        let g = new_goaway_c(id, Tracked(b));
+        let data = g.into_vec();
+        let w = Output::StreamWrite { stream_id: 3, data, fin: false };
+        tick(Tracked(b), 1);
+        out.push(w);
+        proof {
+            lemma_added_refl(o0);
+            lemma_added_push(o0, o0, w);
+            assert(added(o0, out@) =~= seq![w@]);
+            lemma_writes_one(w@, 3);
+            let g0 = self.goaways@;
+            let g1 = g0.push(id);
+            assert(g1.drop_last() =~= g0);
+            assert(goaway_frames(g1) == goaway_frames(g0) + data@);
+            assert(ctrl_preamble() + goaway_frames(g0) + data@ =~= ctrl_preamble() + goaway_frames(g1));
+            assert forall|i: int, j: int| 0 <= i < j < g1.len() implies g1[j] <= g1[i] by {
+                if j < g0.len() {
+                    assert(g0[j] <= g0[i]);
+                } else if i < g0.len() - 1 {
+                    assert(g0[g0.len() - 1] <= g0[i]);
+                }
+            }
+            assert(g1.take(g0.len() as int) =~= g0);
+        }
+        self.goaway = Some(id);
+        self.goaways = Ghost(self.goaways@.push(id));
+        self.ctrl = Ghost(self.ctrl@ + data@);
     }
 
     /// The ID `shutdown` sends, `goaway_id`, if it is encodable (split out of `shutdown` for the rlimit).
