@@ -7,6 +7,9 @@
 use crate::payload::*;
 use vstd::prelude::*;
 
+/// RFC 9002 as `RecoveryApi` implements it (fill QREC); the placeholder below stays the connection's until QC-6.
+pub mod path_state;
+
 verus! {
 
 // ponytail: placeholder recovery — fixed 999 ms initial PTO with doubling, packet-count AIMD window (10..64), PTO declares the space's in-flight data lost, against RFC 9002 §6.2 (a PTO "MUST NOT cause prior unacknowledged packets to be marked as lost"). Phase 6 (RFC 9002) replaces every body; the signatures stay.
