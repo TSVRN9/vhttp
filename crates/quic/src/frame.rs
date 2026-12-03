@@ -855,6 +855,7 @@ proof fn lemma_path_rt(d: Seq<u8>, rest: Seq<u8>)
     lemma_bytes_at(d + rest, 0, d, rest);
 }
 
+#[verifier::spinoff_prover]
 proof fn lemma_close_rt(app: bool, ec: u64, ft: u64, reason: Seq<u8>, rest: Seq<u8>)
     requires
         ec <= VARINT_MAX,
