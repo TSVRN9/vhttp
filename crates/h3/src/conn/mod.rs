@@ -167,6 +167,30 @@ pub open spec fn added(o0: Seq<Output>, o1: Seq<Output>) -> Seq<SpecOutput> {
 // The connection
 // =============================================================================
 
+/// A tracked request stream (its entry in `H3Conn::reqs`); kept here so its path stays `h3::conn::ReqEntry`.
+struct ReqEntry {
+    id: u64,
+    stream: RequestStream,
+    /// Request bytes are still processed: no FIN, error or internal answer yet.
+    rx_open: bool,
+    /// The peer's sending part has ended (FIN seen).
+    fin_seen: bool,
+    /// The request head was delivered to the application.
+    head: bool,
+    /// The delivered request's method is HEAD (its response carries no content).
+    is_head: bool,
+    /// Our sending part is open: no response, reset, or peer STOP_SENDING yet.
+    send_open: bool,
+    /// A trailer section received, held until the request ends.
+    trailers: Vec<FieldLine>,
+}
+
+/// A tracked peer uni stream.
+struct UniEntry {
+    id: u64,
+    stream: UniStream,
+}
+
 pub struct H3Conn {
     closed: bool,
     started: bool,

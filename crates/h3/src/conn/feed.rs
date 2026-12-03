@@ -174,6 +174,7 @@ pub(super) fn reject(id: u64, fin: bool, out: &mut CapVec<Output>)
     }
 }
 
+#[verifier::spinoff_prover]
 pub(super) proof fn lemma_answered_shape(id: u64, status: u16, cx: Ctx, o: Seq<SpecOutput>)
     requires
         answered_outs(id, status, cx, o),

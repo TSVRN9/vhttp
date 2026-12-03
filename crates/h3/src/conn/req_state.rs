@@ -7,23 +7,6 @@ verus! {
 // Per-stream state
 // =============================================================================
 
-pub(super) struct ReqEntry {
-    pub(super) id: u64,
-    pub(super) stream: RequestStream,
-    /// Request bytes are still processed: no FIN, error or internal answer yet.
-    pub(super) rx_open: bool,
-    /// The peer's sending part has ended (FIN seen).
-    pub(super) fin_seen: bool,
-    /// The request head was delivered to the application.
-    pub(super) head: bool,
-    /// The delivered request's method is HEAD (its response carries no content).
-    pub(super) is_head: bool,
-    /// Our sending part is open: no response, reset, or peer STOP_SENDING yet.
-    pub(super) send_open: bool,
-    /// A trailer section received, held until the request ends.
-    pub(super) trailers: Vec<FieldLine>,
-}
-
 pub(super) open spec fn req_entry_ok(e: ReqEntry) -> bool {
     &&& e.id % 4 == 0
     &&& e.stream.wf()
@@ -32,11 +15,6 @@ pub(super) open spec fn req_entry_ok(e: ReqEntry) -> bool {
 
 pub(super) open spec fn req_hist_of(e: ReqEntry) -> (Seq<u8>, Seq<SpecReqEvent>, Fields) {
     (e.stream.all(), e.stream.emitted(), fields_view(e.trailers@))
-}
-
-pub(super) struct UniEntry {
-    pub(super) id: u64,
-    pub(super) stream: UniStream,
 }
 
 pub(super) open spec fn uni_hist_of(e: UniEntry) -> (Seq<u8>, SeenUni, Seq<SpecUniEvent>) {
