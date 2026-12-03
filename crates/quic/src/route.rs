@@ -156,6 +156,12 @@ pub open spec fn table_wf(t: SpecTable) -> bool {
     &&& t.conns.len() <= MAX_CONNS
     &&& forall|c: ConnId| #[trigger] count_of(t.cids, c) <= PER_CONN
     &&& forall|c: ConnId| #[trigger] count_of(t.cids, c) > 0 ==> member(t.conns, c)
+    &&& keys_short(t.cids)
+}
+
+/// Every key is a version 1 connection ID's length at most (RFC 9000 §17.2: at most 20 bytes).
+pub open spec fn keys_short(s: Seq<(Seq<u8>, ConnId)>) -> bool {
+    forall|i: int| 0 <= i < s.len() ==> (#[trigger] s[i]).0.len() <= MAX_CID_LEN
 }
 
 /// Room for one more connection.
@@ -163,11 +169,12 @@ pub open spec fn table_room(t: SpecTable) -> bool {
     t.conns.len() < MAX_CONNS
 }
 
-/// What `apply(Add(k))` from connection `c` does: it fails only on a present key, at the
-/// connection's `PER_CONN` cap, or for a connection not yet admitted when `MAX_CONNS` are;
-/// never for lack of room in the list.
+/// What `apply(Add(k))` from connection `c` does: it fails only on a key longer than a version 1
+/// connection ID (RFC 9000 §17.2: such a key never matches a DCID `rfc_header` yields), a present
+/// key, at the connection's `PER_CONN` cap, or for a connection not yet admitted when `MAX_CONNS`
+/// are; never for lack of room in the list.
 pub open spec fn add_cid(old: SpecTable, new: SpecTable, c: ConnId, k: Seq<u8>, ok: bool) -> bool {
-    &&& ok == (find_key(old.cids, k) is None && count_of(old.cids, c) < PER_CONN && (member(
+    &&& ok == (k.len() <= MAX_CID_LEN && find_key(old.cids, k) is None && count_of(old.cids, c) < PER_CONN && (member(
         old.conns,
         c,
     ) || old.conns.len() < MAX_CONNS))
@@ -590,6 +597,50 @@ proof fn lemma_member_drop(s: Seq<ConnId>, c: ConnId, x: ConnId)
     }
 }
 
+/// Removing an entry keeps every key short.
+pub proof fn lemma_short_remove(s: Seq<(Seq<u8>, ConnId)>, i: int)
+    requires
+        keys_short(s),
+        0 <= i < s.len(),
+    ensures
+        keys_short(s.remove(i)),
+{
+    assert forall|j: int| 0 <= j < s.remove(i).len() implies (#[trigger] s.remove(i)[j]).0.len() <= MAX_CID_LEN by {
+        if j < i {
+            assert(s.remove(i)[j] == s[j]);
+        } else {
+            assert(s.remove(i)[j] == s[j + 1]);
+        }
+    }
+}
+
+/// Dropping a connection keeps every key short.
+pub proof fn lemma_short_drop(s: Seq<(Seq<u8>, ConnId)>, c: ConnId)
+    requires
+        keys_short(s),
+    ensures
+        keys_short(drop_conn(s, c)),
+    decreases s.len(),
+{
+    if s.len() > 0 {
+        let t = s.skip(1);
+        assert(keys_short(t)) by {
+            assert forall|j: int| 0 <= j < t.len() implies (#[trigger] t[j]).0.len() <= MAX_CID_LEN by {
+                assert(t[j] == s[j + 1]);
+            }
+        }
+        lemma_short_drop(t, c);
+        if s[0].1 != c {
+            let d = seq![s[0]] + drop_conn(t, c);
+            assert forall|j: int| 0 <= j < d.len() implies (#[trigger] d[j]).0.len() <= MAX_CID_LEN by {
+                if j > 0 {
+                    assert(d[j] == drop_conn(t, c)[j - 1]);
+                }
+            }
+        }
+    }
+}
+
 /// Owners drawn from `conns`, each with at most `PER_CONN` entries, fill at most
 /// `conns.len() * PER_CONN` entries.
 proof fn lemma_len_bound(s: Seq<(Seq<u8>, ConnId)>, conns: Seq<ConnId>)
@@ -983,7 +1034,7 @@ impl CidTable {
         let ghost s = old(self)@;
         match u {
             CidUpdate::Add(k) => {
-                if cid_index(&self.cids, k.as_slice()).is_some() || conn_count(&self.cids, c)
+                if k.len() > MAX_CID_LEN || cid_index(&self.cids, k.as_slice()).is_some() || conn_count(&self.cids, c)
                     >= PER_CONN {
                     return false;
                 }
@@ -997,6 +1048,14 @@ impl CidTable {
                 proof {
                     assert(self@.cids =~= s.cids.push((k@, c)));
                     lemma_unique_push(s.cids, (k@, c));
+                    assert(keys_short(self@.cids)) by {
+                        assert forall|i: int| 0 <= i < self@.cids.len() implies (#[trigger] self@.cids[i]).0.len()
+                            <= MAX_CID_LEN by {
+                            if i < s.cids.len() {
+                                assert(self@.cids[i] == s.cids[i]);
+                            }
+                        }
+                    }
                     assert forall|c2: ConnId| #[trigger] count_of(self@.cids, c2) <= PER_CONN && (
                     count_of(self@.cids, c2) > 0 ==> member(self@.conns, c2)) by {
                         lemma_count_push(s.cids, (k@, c), c2);
@@ -1020,6 +1079,7 @@ impl CidTable {
                         proof {
                             assert(self@.cids =~= s.cids.remove(i as int));
                             lemma_remove_first(s.cids, k@, i as int);
+                            lemma_short_remove(s.cids, i as int);
                             assert forall|c2: ConnId| #[trigger] count_of(self@.cids, c2) <= count_of(
                                 s.cids,
                                 c2,
@@ -1079,6 +1139,7 @@ impl CidTable {
         proof {
             lemma_drop_unique(s.cids, c);
             lemma_drop_unique(s.tokens, c);
+            lemma_short_drop(s.cids, c);
             lemma_member_drop(s.conns, c, c);
             assert forall|c2: ConnId| #[trigger] count_of(self@.cids, c2) <= PER_CONN && (count_of(
                 self@.cids,

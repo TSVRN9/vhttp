@@ -9,6 +9,7 @@ use vstd::prelude::*;
 use super::cost::*;
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::conn_api::route_spec;
+use crate::codes::MAX_CID_LEN;
 use crate::route::*;
 use byteq::budget::Budget;
 
@@ -75,8 +76,9 @@ pub open spec fn route_step_remove_conn(old: SpecTable, new: SpecTable, c: ConnI
     &&& new.conns == drop_id(old.conns, c)
 }
 
-/// `remove_conn`'s cost: each of `c`'s entries (at most `PER_CONN` CIDs and `MAX_TOKENS / MAX_CONNS` tokens, by
-/// `table_wf` and the per-connection token cap) is one operation, plus its admission entry.
+/// `remove_conn`'s cost: each of `c`'s entries is one operation, plus its admission entry. `table_wf` bounds its CIDs
+/// by `PER_CONN`; its tokens are bounded only by `MAX_TOKENS` (no per-connection cap), a constant that the factor
+/// `MAX_TOKENS / MAX_CONNS + 1` times `x_route_op`'s per-level constant covers.
 pub open spec fn x_route_remove(n: nat) -> nat {
     (PER_CONN as nat + (MAX_TOKENS / MAX_CONNS) as nat + 1) * x_route_op(n)
 }
@@ -97,8 +99,9 @@ pub trait RouteApi: Sized {
             self.mem_len() <= route_mem_cap(),
     ;
 
-    /// The empty table, its fixed-capacity trees created at full size (§6.6).
-    fn new(Tracked(b): Tracked<&mut Budget>) -> (r: Self)
+    /// The empty table, its fixed-capacity trees created at full size (§6.6). `key` keys the reset-token index's SipHash
+    /// (§9.4, `bind-siphash`): the shell draws it from `Io::random` at boot. Correctness holds for every key.
+    fn new(key: &[u8; 16], Tracked(b): Tracked<&mut Budget>) -> (r: Self)
         requires
             old(b).n() >= x_route_op(0),
         ensures
@@ -162,6 +165,8 @@ pub trait RouteApi: Sized {
 
 /// `apply`'s witness: an `Add` on the empty table succeeds and leaves a well-formed table.
 proof fn lemma_sat_route_add(c: ConnId, k: Seq<u8>)
+    requires
+        k.len() <= MAX_CID_LEN,
     ensures
         ({
             let t = SpecTable { cids: seq![(k, c)], conns: seq![c], ..route_empty() };
@@ -179,6 +184,8 @@ proof fn lemma_sat_route_add(c: ConnId, k: Seq<u8>)
     assert(keys_unique(t.cids.skip(1)));
     assert(keys_unique(t.cids));
     assert(keys_unique(t.tokens));
+    assert(t.cids[0].0 == k);
+    assert(keys_short(t.cids));
     assert forall|c2: ConnId| #[trigger] count_of(t.cids, c2) <= PER_CONN && (count_of(t.cids, c2) > 0 ==> member(
         t.conns,
         c2,
@@ -193,6 +200,8 @@ proof fn lemma_sat_route_add(c: ConnId, k: Seq<u8>)
 /// `RouteApi`'s satisfiability witness (§7.3): the empty table meets `route_inv`, and each method has an input and a
 /// result meeting its ensures (a call may tick nothing, so every cost clause holds with no work).
 pub proof fn sat_RouteApi(d: Seq<u8>, c: ConnId, k: Vec<u8>, tail: Seq<u8>)
+    requires
+        k@.len() <= MAX_CID_LEN,
     ensures
         route_inv(route_empty()),
         // `lookup`: the route of any datagram.
