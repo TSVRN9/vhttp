@@ -1204,7 +1204,7 @@ pub fn ser_server_hello(random: &[u8], pk: &[u8]) -> (r: CapVec<u8>)
 }
 
 /// HelloRetryRequest for secp256r1 (empty legacy_session_id_echo) in an exact buffer.
-pub fn ser_hrr(Tracked(b): Tracked<&mut Budget>) -> (r: CapVec<u8>)
+pub fn ser_hrr() -> (r: CapVec<u8>)
     requires
     ensures
         r.wf(),

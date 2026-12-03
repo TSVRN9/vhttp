@@ -451,7 +451,7 @@ proof fn lemma_flight_shape(
 
 /// The phase moves only forward, a step to `WaitFinished` comes from a ClientHello phase,
 /// and a step keeps the readers.
-proof fn lemma_step_facts(
+pub proof fn lemma_step_facts(
     cfg: Seq<SpecCertChain>,
     tp: Seq<u8>,
     s: SpecServerHs,

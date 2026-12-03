@@ -19,6 +19,7 @@ def twin(master):
             continue
         if re.fullmatch(r'\s*Tracked\(b\)(: Tracked<&mut Budget>)?,?\s*', line):
             continue
+        line = re.sub(r'\(Tracked\(b\): Tracked<&mut Budget>\)', '()', line)
         line = re.sub(r',\s*Tracked\(b\): Tracked<&mut Budget>', '', line)
         line = re.sub(r',\s*Tracked\(b\)', '', line)
         line = re.sub(r'\(Tracked\(b\)\)', '()', line)
