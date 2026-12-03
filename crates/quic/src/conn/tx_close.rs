@@ -1,0 +1,367 @@
+//! Transmit: CONNECTION_CLOSE packets and the closing datagram.
+
+use super::*;
+
+verus! {
+
+broadcast use crate::crx::lemma_crx_ok_closed;
+
+impl Connection {
+    /// The packet number length the next packet of space `k` takes; None if the space cannot number one.
+    #[verifier::spinoff_prover]
+    pub(super) fn next_pn_len(&self, k: PacketKind) -> (r: Option<u8>)
+        requires
+            self.wf(),
+        ensures
+            r matches Some(n) ==> self.sent(k).next_pn_spec() < PN_MAX && min_pn_len(
+                self.sent(k).next_pn_spec(),
+                self.sent(k).largest_acked_spec(),
+                n as nat,
+            ),
+    {
+        proof { reveal(parts::wf_parts); }
+        proof {
+            self.sent(k).lemma_wf();
+        }
+        if self.sent_ref(k).next_pn() >= PN_MAX {
+            return None;
+        }
+        pn_encode_len(self.sent_ref(k).next_pn(), self.sent_ref(k).largest_acked())
+    }
+
+    /// The close's packet for space `k`; its packet number is not taken yet.
+    #[verifier::spinoff_prover]
+    pub(super) fn close_packet(&self, k: PacketKind, pn_len: u8, app: bool, code: u64, reason: &[u8]) -> (p: OutPacket)
+        requires
+            self.wf(),
+            code <= VARINT_MAX,
+            reason@.len() <= 64,
+            min_pn_len(self.sent(k).next_pn_spec(), self.sent(k).largest_acked_spec(), pn_len as nat),
+        ensures
+            self.close_built(p@, k),
+    {
+        let f = close_frame(app, code, reason, k);
+        let ghost g = f@;
+        proof {
+            lemma_close_len(g);
+        }
+        let mut fs: Vec<Frame> = Vec::new();
+        fs.push(f);
+        proof {
+            assert(frames_view(fs@) =~= seq![g]);
+            assert(seq![g] =~= Seq::<SpecFrame>::empty().push(g));
+            lemma_frames_bytes_push(Seq::<SpecFrame>::empty(), g);
+            assert(frames_view(fs@)[0] == g);
+            assert(CLOSE_FRAME_MAX <= MAX_DATAGRAM);
+        }
+        proof {
+            self.lemma_header_bytes(k);
+        }
+        self.make_packet(k, fs, pn_len, Ghost(1int), Ghost(CLOSE_FRAME_MAX as nat))
+    }
+
+    /// `p` is `self`'s close for space `k`: one CONNECTION_CLOSE, under the next packet number.
+    pub(super) open(super) spec fn close_built(&self, p: SpecOutPacket, k: PacketKind) -> bool {
+        &&& p.kind == k
+        &&& p.pn == self.sent(k).next_pn_spec()
+        &&& p.dcid == self.space_dcid(k)
+        &&& out_packet_wf(p, self.sent(k).largest_acked_spec())
+        &&& out_packet_len(p) <= CLOSE_PACKET_MAX
+        &&& p.frames.len() == 1
+        &&& p.frames[0] is ConnectionClose
+    }
+
+    /// `spaces` are distinct live spaces, at most 2 (`close_spaces`).
+    pub(super) open(super) spec fn spaces_ok(&self, spaces: Seq<PacketKind>) -> bool {
+        &&& spaces.len() <= 2
+        &&& forall|i: int| 0 <= i < spaces.len() ==> self.live(#[trigger] spaces[i])
+        &&& forall|i: int, j: int| 0 <= i < j < spaces.len() ==> #[trigger] spaces[i] != #[trigger] spaces[j]
+    }
+
+    pub(super) proof fn lemma_spaces_ok(&self, spaces: Seq<PacketKind>)
+        requires
+            self.wf(),
+            self.complete ==> spaces == seq![PacketKind::OneRtt],
+            !self.complete ==> spaces == spec_close_spaces(self.live_i, self.live_h, false),
+        ensures
+            self.spaces_ok(spaces),
+    {
+        if !self.complete {
+            let i0 = if self.live_i {
+                seq![PacketKind::Initial]
+            } else {
+                Seq::empty()
+            };
+            let h0 = if self.live_h {
+                seq![PacketKind::Handshake]
+            } else {
+                Seq::empty()
+            };
+            assert(spaces =~= i0 + h0);
+            assert forall|i: int| 0 <= i < spaces.len() implies self.live(#[trigger] spaces[i]) by {
+                if self.live_i && i == 0 {
+                    assert(spaces[i] == PacketKind::Initial);
+                } else {
+                    assert(spaces[i] == PacketKind::Handshake);
+                }
+            }
+            assert forall|i: int, j: int| 0 <= i < j < spaces.len() implies #[trigger] spaces[i]
+                != #[trigger] spaces[j] by {
+                assert(spaces[i] == PacketKind::Initial && spaces[j] == PacketKind::Handshake);
+            }
+        } else {
+            assert(spaces[0] == PacketKind::OneRtt);
+        }
+    }
+
+    /// The close's packets, one per space; None if a space cannot number one.
+    #[verifier::spinoff_prover]
+    pub(super) fn close_packets(&self, spaces: &Vec<PacketKind>, app: bool, code: u64, reason: &[u8]) -> (r: Option<Vec<OutPacket>>)
+        requires
+            self.wf(),
+            code <= VARINT_MAX,
+            reason@.len() <= 64,
+            spaces@.len() <= 2,
+        ensures
+            r matches Some(ps) ==> {
+                &&& ps@.len() == spaces@.len()
+                &&& forall|i: int| 0 <= i < ps@.len() ==> self.close_built(#[trigger] ps@[i]@, spaces@[i])
+                &&& forall|i: int| 0 <= i < ps@.len() ==> self.sent(#[trigger] spaces@[i]).next_pn_spec() < PN_MAX
+                &&& packets_len(packets_view(ps@)) <= CLOSE_PACKET_MAX * ps@.len()
+            },
+    {
+        let mut ps: Vec<OutPacket> = Vec::new();
+        let mut j: usize = 0;
+        proof {
+            assert(packets_view(ps@) =~= Seq::<SpecOutPacket>::empty());
+        }
+        while j < spaces.len()
+            invariant
+                self.wf(),
+                code <= VARINT_MAX,
+                reason@.len() <= 64,
+                spaces@.len() <= 2,
+                j <= spaces@.len(),
+                ps@.len() == j,
+                forall|i: int| 0 <= i < j ==> self.close_built(#[trigger] ps@[i]@, spaces@[i]),
+                forall|i: int| 0 <= i < j ==> self.sent(#[trigger] spaces@[i]).next_pn_spec() < PN_MAX,
+                packets_len(packets_view(ps@)) <= CLOSE_PACKET_MAX * j,
+            decreases spaces@.len() - j,
+        {
+            let k = spaces[j];
+            let n = match self.next_pn_len(k) {
+                Some(n) => n,
+                None => return None,
+            };
+            let p = self.close_packet(k, n, app, code, reason);
+            let ghost v = p@;
+            let ghost s = packets_view(ps@);
+            ps.push(p);
+            proof {
+                let s2 = packets_view(ps@);
+                assert(s2 =~= s.push(v));
+                assert(s2.drop_last() =~= s);
+                assert(s2.last() == v);
+            }
+            j += 1;
+        }
+        Some(ps)
+    }
+
+    /// The numbers of `s`'s packets, built on `o` for the distinct spaces `spaces`, are taken.
+    #[verifier::spinoff_prover]
+    pub(super) fn commit_close_pns(&mut self, spaces: &Vec<PacketKind>, Ghost(s): Ghost<Seq<SpecOutPacket>>, Ghost(o): Ghost<Connection>)
+        requires
+            o.wf(),
+            old(self).wf(),
+            old(self).settled(),
+            old(self).tx_kept(o),
+            old(self).spaces_ok(spaces@),
+            s.len() == spaces@.len(),
+            forall|i: int| 0 <= i < s.len() ==> old(self).close_built(#[trigger] s[i], spaces@[i]),
+            forall|i: int| 0 <= i < s.len() ==> old(self).sent(#[trigger] spaces@[i]).next_pn_spec() < PN_MAX,
+        ensures
+            final(self).wf(),
+            final(self).settled(),
+            final(self).built_ok(o, s),
+            final(self).polled == old(self).polled,
+            final(self).tx_fixed(*old(self)),
+    {
+        let ghost c0 = *self;
+        let mut j: usize = 0;
+        proof {
+            self.lemma_built_empty(o);
+            assert(s.take(0) =~= Seq::<SpecOutPacket>::empty());
+        }
+        while j < spaces.len()
+            invariant
+                c0 == *old(self),
+                o.wf(),
+                c0.tx_kept(o),
+                c0.spaces_ok(spaces@),
+                s.len() == spaces@.len(),
+                forall|i: int| 0 <= i < s.len() ==> c0.close_built(#[trigger] s[i], spaces@[i]),
+                forall|i: int| 0 <= i < s.len() ==> c0.sent(#[trigger] spaces@[i]).next_pn_spec() < PN_MAX,
+                self.wf(),
+                self.settled(),
+                j <= spaces@.len(),
+                self.built_ok(o, s.take(j as int)),
+                self.polled == c0.polled,
+                self.tx_fixed(c0),
+                forall|i: int| j <= i < s.len() ==> self.sent(#[trigger] spaces@[i]).next_pn_spec() == c0.sent(spaces@[i]).next_pn_spec(),
+            decreases spaces@.len() - j,
+        {
+            let k = spaces[j];
+            let ghost c = *self;
+            let ghost v = s[j as int];
+            proof {
+                assert(c0.close_built(s[j as int], spaces@[j as int]));
+                assert(c0.sent(spaces@[j as int]).next_pn_spec() < PN_MAX);
+                assert(self.sent(k).next_pn_spec() == c0.sent(k).next_pn_spec());
+            }
+            self.commit_pn(k);
+            proof {
+                self.lemma_sent_kept(c, k);
+                self.lemma_seen_kept(c);
+                assert(c0.live(k));
+                assert(c.live(k));
+                c0.lemma_tx_kept(o);
+                assert(c.sent(k).largest_acked_spec() == o.sent(k).largest_acked_spec());
+                assert(c.space_dcid(k) == c0.space_dcid(k));
+                assert forall|i: int| 0 <= i < v.frames.len() implies (#[trigger] v.frames[i] matches SpecFrame::Ack(a)
+                    ==> i == 0 && ack_full(a, c.recv(k))) by {
+                    assert(i == 0);
+                }
+                assert forall|i: int| 0 <= i < v.frames.len() implies !(#[trigger] v.frames[i] is PathChallenge) && !(
+                v.frames[i] is PathResponse) by {
+                    assert(i == 0);
+                }
+                self.lemma_built_push(c, o, s.take(j as int), v);
+                assert(s.take(j as int + 1) =~= s.take(j as int).push(v));
+                assert forall|i: int| j + 1 <= i < s.len() implies self.sent(#[trigger] spaces@[i]).next_pn_spec()
+                    == c0.sent(spaces@[i]).next_pn_spec() by {
+                    assert(spaces@[j as int] != spaces@[i]);
+                }
+            }
+            j += 1;
+        }
+        proof {
+            assert(s.take(s.len() as int) =~= s);
+        }
+    }
+
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-10.2.1
+    //# An endpoint in the closing
+    //# state sends a packet containing a CONNECTION_CLOSE frame in response
+    //# to any incoming packet that it attributes to the connection.
+    /// The Closing state's datagram, if a close is owed and within both budgets: the path's (§8.1) and
+    /// the closing state's (`Lifecycle`). A packet number is taken only when the datagram goes.
+    #[verifier::spinoff_prover]
+    pub(super) fn build_close(&mut self, Ghost(o): Ghost<Connection>) -> (r: Option<OutDatagram>)
+        requires
+            o.wf(),
+            old(self).wf(),
+            old(self).settled(),
+            old(self).phase_spec() is Closing,
+            old(self).polled@.len() == 0,
+            old(self).tx_kept(o),
+        ensures
+            final(self).wf(),
+            final(self).settled(),
+            final(self).polled@.len() == 0,
+            final(self).out_log() == match r {
+                Some(d) => old(self).out_log().push(d@),
+                None => old(self).out_log(),
+            },
+            r matches Some(d) ==> {
+                &&& transmit_ok(o, *final(self), d@)
+                &&& out_datagram_len(d@) <= MAX_DATAGRAM
+                &&& only_close(d@)
+                &&& same_dcid(d@)
+                &&& final(self).close_sent(o, out_datagram_len(d@))
+                &&& final(self).path_rules(o, d@)
+            },
+            final(self).lc.phase_spec() is Closed || (final(self).lc.phase_spec() is Closing
+                && final(self).lc.deadline_spec() == old(self).lc.deadline_spec()),
+            final(self).expiries_kept(*old(self)),
+    {
+        proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
+        proof {
+            self.paths.lemma_wf();
+        }
+        let q = self.paths.active();
+        let (app, code, reason) = match self.lc.close_info() {
+            Some((a, c, r)) => (*a, *c, slice_to_vec(r.as_slice())),
+            None => return None,
+        };
+        let spaces = close_spaces(self.complete, self.live_i, self.live_h, self.complete);
+        proof {
+            self.lemma_spaces_ok(spaces@);
+        }
+        let ps = match self.close_packets(&spaces, app, code, reason.as_slice()) {
+            Some(ps) => ps,
+            None => {
+                // A close needs a packet number: the space is out of them (§12.3), or the next one
+                // can't be encoded against `largest_acked`.
+                self.lc.close_silently();
+                return None;
+            },
+        };
+        if ps.len() == 0 {
+            return None;
+        }
+        let d = OutDatagram { path: q, packets: ps };
+        let ghost s = d@.packets;
+        proof {
+            assert forall|i: int| 0 <= i < s.len() implies out_packet_sized(#[trigger] s[i]) by {
+                assert(s[i] == d.packets@[i]@);
+                assert(self.close_built(d.packets@[i]@, spaces@[i]));
+            }
+            assert forall|i: int| 0 <= i < s.len() implies self.close_built(#[trigger] s[i], spaces@[i]) by {
+                assert(s[i] == d.packets@[i]@);
+            }
+            assert(out_datagram_len(d@) <= CLOSE_PACKET_MAX * 2) by {
+                assert(CLOSE_PACKET_MAX * s.len() <= CLOSE_PACKET_MAX * 2) by (nonlinear_arith)
+                    requires
+                        s.len() <= 2,
+                ;
+            }
+        }
+        let n = datagram_len(&d) as u64;
+        //= https://www.rfc-editor.org/rfc/rfc9000#section-10.2.1
+        //# An endpoint in the closing state MUST either discard
+        //# packets received from an unvalidated address or limit the cumulative
+        //# size of packets it sends to an unvalidated address to three times the
+        //# size of packets it receives from that address.
+        //
+        //= https://www.rfc-editor.org/rfc/rfc9000#section-10.2.1
+        //# To avoid being used for an amplification attack,
+        //# such endpoints MUST limit the cumulative size of packets it sends to
+        //# three times the cumulative size of the packets that are received and
+        //# attributed to the connection.
+        if n > self.paths.budget(q) || !self.lc.may_send_close(n) {
+            return None;
+        }
+        let ghost c0 = *self;
+        self.commit_close_pns(&spaces, Ghost(s), Ghost(o));
+        proof {
+            self.lemma_built_fresh(o, s);
+            assert(self.paths == c0.paths);
+        }
+        let ghost c = *self;
+        self.commit_datagram(q, &d);
+        self.lc.on_close_sent(n);
+        proof {
+            self.lemma_only_logged(c);
+            self.lemma_built_sent(c, o, d@);
+            assert forall|i: int, j: int| 0 <= i < s.len() && 0 <= j < s[i].frames.len() implies #[trigger] s[i].frames[j]
+                is ConnectionClose by {
+                assert(c0.close_built(s[i], spaces@[i]));
+                assert(j == 0);
+            }
+        }
+        Some(d)
+    }
+}
+
+} // verus!

@@ -4,6 +4,8 @@ use super::*;
 
 verus! {
 
+broadcast use crate::crx::lemma_crx_ok_closed;
+
 impl Connection {
     /// The largest packet number received in space `k` (3e's `decode_pn` input).
     pub fn largest_pn(&self, k: PacketKind) -> (r: Option<u64>)

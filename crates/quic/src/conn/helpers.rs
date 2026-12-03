@@ -4,6 +4,8 @@ use super::*;
 
 verus! {
 
+broadcast use crate::crx::lemma_crx_ok_closed;
+
 /// A discarded space's CRYPTO send context was retired at its discard: terminal, its sets moved to its slot.
 /// Opaque: `wf` carries it as one atom; `lemma_ctx_done` states it.
 #[verifier::opaque]
