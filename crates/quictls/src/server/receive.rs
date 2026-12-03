@@ -15,13 +15,11 @@ impl<'a> QuicServer<'a> {
             Self::receive_ensures(*old(self), *final(self), old(app)@, final(app)@, d@, cost),
     {
         hide(spec_on_crypto);
-        reveal(wf_h3);
-        reveal(wf_hs);
-        reveal(wf_log);
-        reveal(wf_init);
-        reveal(wf_fed);
-        reveal(wf_phase);
         reveal(wf_stash);
+        reveal(wf_phase);
+        reveal(wf_fed);
+        reveal(wf_init);
+        reveal(wf_h3);
         let ghost mut work: nat = 0;
         let was = self.h3.conn().handshake_complete();
         let ghost c0 = self.h3.conn_spec();
@@ -124,13 +122,6 @@ impl<'a> QuicServer<'a> {
         reveal(wf_fed);
         reveal(wf_phase);
         reveal(wf_stash);
-        reveal(wf_h3);
-        reveal(wf_hs);
-        reveal(wf_log);
-        reveal(wf_init);
-        reveal(wf_fed);
-        reveal(wf_phase);
-        reveal(wf_stash);
         let ghost mut work: nat = 0;
         let ghost c1 = self.h3.conn_spec();
         // The same datagram and path as the first pass, with its own randomness: the first
@@ -225,13 +216,10 @@ impl<'a> QuicServer<'a> {
             // A close's retires (`drop_if_closed`). Excluded: `h3.pump` (9b4).
             cost@ <= 3 * c_retire(),
     {
-        reveal(wf_h3);
-        reveal(wf_hs);
-        reveal(wf_log);
-        reveal(wf_init);
-        reveal(wf_fed);
         reveal(wf_phase);
-        reveal(wf_stash);
+        reveal(wf_fed);
+        reveal(wf_init);
+        reveal(wf_h3);
         let ghost c2 = self.h3.conn_spec();
         self.h3.pump(app);
         proof {
@@ -261,12 +249,6 @@ impl<'a> QuicServer<'a> {
             r == (self.conn_spec().phase_spec() is Open && self.crypto_pending_spec()),
     {
         reveal(wf_h3);
-        reveal(wf_hs);
-        reveal(wf_log);
-        reveal(wf_init);
-        reveal(wf_fed);
-        reveal(wf_phase);
-        reveal(wf_stash);
         let c = self.h3.conn();
         matches!(c.phase(), Phase::Open) && ((rank(self.level) == 0 && c.crypto_unread(PacketKind::Initial) > 0) || (
         rank(self.level) <= 1 && c.crypto_unread(PacketKind::Handshake) > 0) || c.crypto_unread(PacketKind::OneRtt) > 0)

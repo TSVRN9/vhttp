@@ -124,13 +124,6 @@ proof fn lemma_loads_step(c: Connection, o: Connection, g: nat)
     ensures
         loads_ok(c),
 {
-    reveal(wf_h3);
-    reveal(wf_hs);
-    reveal(wf_log);
-    reveal(wf_init);
-    reveal(wf_fed);
-    reveal(wf_phase);
-    reveal(wf_stash);
     Connection::lemma_held_facts(o);
     assert forall|k: PacketKind| #[trigger] c.crypto_load(k) <= MAX_CRYPTO_BUFFER + MAX_UDP_PAYLOAD by {
         assert(o.crypto_held(k) <= MAX_CRYPTO_BUFFER);
@@ -227,13 +220,6 @@ fn initial_end(c: &Connection) -> (r: u64)
         forall|p: nat| #[trigger] c.crypto_received(PacketKind::Initial, p) ==> p < r,
         r > 0 ==> c.crypto_received(PacketKind::Initial, (r - 1) as nat),
 {
-    reveal(wf_h3);
-    reveal(wf_hs);
-    reveal(wf_log);
-    reveal(wf_init);
-    reveal(wf_fed);
-    reveal(wf_phase);
-    reveal(wf_stash);
     c.crypto_end(PacketKind::Initial)
 }
 
@@ -245,13 +231,6 @@ proof fn lemma_long_cid_mismatch(c: Connection, v: Seq<u8>)
     ensures
         Some(v) != Some(c.client_scid_spec()),
 {
-    reveal(wf_h3);
-    reveal(wf_hs);
-    reveal(wf_log);
-    reveal(wf_init);
-    reveal(wf_fed);
-    reveal(wf_phase);
-    reveal(wf_stash);
 }
 
 /// `tp_allowed_err` is not vacuous: the client's own SCID as its initial_source_connection_id.
@@ -261,13 +240,6 @@ proof fn lemma_tp_allowed_err_rejects(c: Connection)
     ensures
         !tp_allowed_err(c, seq![0x0fu8, 0x01u8, 0xabu8]),
 {
-    reveal(wf_h3);
-    reveal(wf_hs);
-    reveal(wf_log);
-    reveal(wf_init);
-    reveal(wf_fed);
-    reveal(wf_phase);
-    reveal(wf_stash);
     lemma_allowed_tp_err_rejects();
 }
 
@@ -275,13 +247,6 @@ fn rank(l: Level) -> (r: u8)
     ensures
         r == level_rank(l),
 {
-    reveal(wf_h3);
-    reveal(wf_hs);
-    reveal(wf_log);
-    reveal(wf_init);
-    reveal(wf_fed);
-    reveal(wf_phase);
-    reveal(wf_stash);
     match l {
         Level::Initial => 0,
         Level::Handshake => 1,
@@ -303,13 +268,6 @@ fn kind(l: Level) -> (k: PacketKind)
         (k is OneRtt) == (l is OneRtt),
         k == level_kind(l),
 {
-    reveal(wf_h3);
-    reveal(wf_hs);
-    reveal(wf_log);
-    reveal(wf_init);
-    reveal(wf_fed);
-    reveal(wf_phase);
-    reveal(wf_stash);
     match l {
         Level::Initial => PacketKind::Initial,
         Level::Handshake => PacketKind::Handshake,
@@ -346,13 +304,13 @@ fn shut(c: &mut Connection, code: u64, now: u64)
         final(c).crypto_kept(*old(c)),
         final(c).rx_measure() <= old(c).rx_measure(),
 {
-    reveal(wf_h3);
-    reveal(wf_hs);
-    reveal(wf_log);
-    reveal(wf_init);
-    reveal(wf_fed);
-    reveal(wf_phase);
     reveal(wf_stash);
+    reveal(wf_phase);
+    reveal(wf_fed);
+    reveal(wf_init);
+    reveal(wf_log);
+    reveal(wf_hs);
+    reveal(wf_h3);
     let none: Vec<u8> = Vec::new();
     c.close(code, false, none.as_slice(), now);
     proof {
@@ -422,13 +380,13 @@ fn report(c: &mut Connection, code: u64, now: u64)
         final(c).crypto_kept(*old(c)),
         final(c).rx_measure() <= old(c).rx_measure(),
 {
-    reveal(wf_h3);
-    reveal(wf_hs);
-    reveal(wf_log);
-    reveal(wf_init);
-    reveal(wf_fed);
-    reveal(wf_phase);
     reveal(wf_stash);
+    reveal(wf_phase);
+    reveal(wf_fed);
+    reveal(wf_init);
+    reveal(wf_log);
+    reveal(wf_hs);
+    reveal(wf_h3);
     if CRYPTO_ERROR_BASE <= code && code <= CRYPTO_ERROR_BASE + 0xff {
         c.on_tls_alert((code - CRYPTO_ERROR_BASE) as u8, now);
     } else if code <= 0x3fff_ffff_ffff_ffff {
@@ -630,12 +588,6 @@ impl<'a> QuicServer<'a> {
             final(self).keys@[1] == old(self).keys@[1],
     {
         reveal(wf_h3);
-        reveal(wf_hs);
-        reveal(wf_log);
-        reveal(wf_init);
-        reveal(wf_fed);
-        reveal(wf_phase);
-        reveal(wf_stash);
         if !self.h3.conn().is_live(PacketKind::OneRtt) && !matches!(self.h3.conn().phase(), Phase::Open) {
             self.keys[2] = None;
         }
@@ -814,13 +766,7 @@ impl<'a> QuicServer<'a> {
                 s.core_ok()
             }),
     {
-        reveal(wf_h3);
-        reveal(wf_hs);
         reveal(wf_log);
-        reveal(wf_init);
-        reveal(wf_fed);
-        reveal(wf_phase);
-        reveal(wf_stash);
         let l = self.log@.push(c);
         assert forall|i: int| 0 <= i < l.len() implies (#[trigger] l[i] matches TlsCall::Fed { level, current }
             ==> level_rank(level) >= level_rank(current)) by {
@@ -870,12 +816,6 @@ impl<'a> QuicServer<'a> {
             final(self).keys@[1] == old(self).keys@[1] || final(self).keys@[1] is None,
     {
         reveal(wf_h3);
-        reveal(wf_hs);
-        reveal(wf_log);
-        reveal(wf_init);
-        reveal(wf_fed);
-        reveal(wf_phase);
-        reveal(wf_stash);
         if !self.h3.conn().is_live(PacketKind::Initial) {
             self.keys[0] = None;
         }
@@ -892,12 +832,6 @@ impl<'a> QuicServer<'a> {
             r.wf(),
     {
         reveal(wf_h3);
-        reveal(wf_hs);
-        reveal(wf_log);
-        reveal(wf_init);
-        reveal(wf_fed);
-        reveal(wf_phase);
-        reveal(wf_stash);
         self.h3.conn()
     }
 }
@@ -947,13 +881,6 @@ proof fn lemma_held_ok_kept(c: Connection, o: Connection)
     ensures
         crypto_held_ok(c),
 {
-    reveal(wf_h3);
-    reveal(wf_hs);
-    reveal(wf_log);
-    reveal(wf_init);
-    reveal(wf_fed);
-    reveal(wf_phase);
-    reveal(wf_stash);
     lemma_held_ok_of(c);
     assert forall|k: PacketKind| #[trigger] c.crypto_held(k) <= MAX_CRYPTO_BUFFER by {
         assert(o.crypto_held(k) <= MAX_CRYPTO_BUFFER);
@@ -972,13 +899,6 @@ proof fn lemma_held_ok_of(c: Connection)
         (forall|k: PacketKind| #[trigger] c.crypto_held(k) <= MAX_CRYPTO_BUFFER) && loads_ok(c) ==> crypto_held_ok(c),
         crypto_held_ok(c) ==> loads_ok(c),
 {
-    reveal(wf_h3);
-    reveal(wf_hs);
-    reveal(wf_log);
-    reveal(wf_init);
-    reveal(wf_fed);
-    reveal(wf_phase);
-    reveal(wf_stash);
     Connection::lemma_held_facts(c);
 }
 
@@ -1000,13 +920,6 @@ proof fn lemma_one_rtt_rand_free(
         spec_on_crypto(cfg, tp, s, Level::OneRtt, data, r1).1 is Err,
 {
     hide(spec_drain);
-    reveal(wf_h3);
-    reveal(wf_hs);
-    reveal(wf_log);
-    reveal(wf_init);
-    reveal(wf_fed);
-    reveal(wf_phase);
-    reveal(wf_stash);
     reveal(wf_h3);
     reveal(wf_hs);
     reveal(wf_log);

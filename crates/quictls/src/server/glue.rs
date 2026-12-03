@@ -37,13 +37,8 @@ impl<'a> QuicServer<'a> {
             // (`feed`). Excluded: TLS's own step (D14, 9b5).
             cost@ <= 2 * (19 * max + 5609) + c_done(final(self).conn_spec(), old(self).conn_spec()),
     {
-        reveal(wf_h3);
-        reveal(wf_hs);
-        reveal(wf_log);
         reveal(wf_init);
-        reveal(wf_fed);
-        reveal(wf_phase);
-        reveal(wf_stash);
+        reveal(wf_h3);
         let ghost mut work: nat = 0;
         let ghost c0 = self.h3.conn_spec();
         proof {
@@ -163,13 +158,10 @@ impl<'a> QuicServer<'a> {
                 && final(self).conn_spec().phase_spec() is Closing && final(self).conn_spec().close_spec()
                 == Some((false, PROTOCOL_VIOLATION, Seq::<u8>::empty())),
     {
-        reveal(wf_h3);
-        reveal(wf_hs);
-        reveal(wf_log);
-        reveal(wf_init);
-        reveal(wf_fed);
         reveal(wf_phase);
-        reveal(wf_stash);
+        reveal(wf_fed);
+        reveal(wf_init);
+        reveal(wf_h3);
         if matches!(self.level, Level::Initial) {
             return true;
         }
@@ -224,13 +216,6 @@ impl<'a> QuicServer<'a> {
             // Excluded: TLS's own step (D14, 9b5), and the buffer's free (cat-C15-semantic-cost, 9b4).
             res.1@ <= 18 * max + 5608 + max + 1 + c_done(final(self).conn_spec(), old(self).conn_spec()),
     {
-        reveal(wf_h3);
-        reveal(wf_hs);
-        reveal(wf_log);
-        reveal(wf_init);
-        reveal(wf_fed);
-        reveal(wf_phase);
-        reveal(wf_stash);
         let (b, Ghost(w)) = self.feed_read(l, max);
         if b.len() == 0 {
             return (true, Ghost(w));
@@ -276,13 +261,10 @@ impl<'a> QuicServer<'a> {
             // stash). Excluded: the buffer's free (cat-C15-semantic-cost, 9b4).
             res.1@ <= 18 * max + 5608 + max + 1,
     {
-        reveal(wf_h3);
-        reveal(wf_hs);
-        reveal(wf_log);
-        reveal(wf_init);
-        reveal(wf_fed);
         reveal(wf_phase);
-        reveal(wf_stash);
+        reveal(wf_fed);
+        reveal(wf_init);
+        reveal(wf_h3);
         let lk = kind(l);
         let u = self.h3.conn().crypto_unread(lk);
         let m = max as u64;
@@ -353,13 +335,6 @@ impl<'a> QuicServer<'a> {
             res.1@ <= c_done(final(self).conn_spec(), old(self).conn_spec()),
     {
         hide(spec_on_crypto);
-        reveal(wf_h3);
-        reveal(wf_hs);
-        reveal(wf_log);
-        reveal(wf_init);
-        reveal(wf_fed);
-        reveal(wf_phase);
-        reveal(wf_stash);
         reveal(wf_h3);
         reveal(wf_hs);
         reveal(wf_log);
@@ -440,13 +415,8 @@ impl<'a> QuicServer<'a> {
             // The retires of the call that completes (`on_complete`).
             res.1@ <= c_done(final(self).conn_spec(), old(self).conn_spec()),
     {
-        reveal(wf_h3);
-        reveal(wf_hs);
-        reveal(wf_log);
-        reveal(wf_init);
         reveal(wf_fed);
-        reveal(wf_phase);
-        reveal(wf_stash);
+        reveal(wf_h3);
         let ghost mut work: nat = 0;
         if !self.key_changes(&ev, now) {
             self.sync_keys();
@@ -580,13 +550,8 @@ impl<'a> QuicServer<'a> {
             r == (self.unread(l, k) > 0),
             r == tls_unconsumed(*self, l, k),
     {
-        reveal(wf_h3);
         reveal(wf_hs);
-        reveal(wf_log);
-        reveal(wf_init);
-        reveal(wf_fed);
-        reveal(wf_phase);
-        reveal(wf_stash);
+        reveal(wf_h3);
         let e = self.h3.conn().crypto_end(k);
         let f = match l {
             Level::Initial => self.fed_i,
@@ -636,13 +601,10 @@ impl<'a> QuicServer<'a> {
                 (false, PROTOCOL_VIOLATION, Seq::<u8>::empty()),
             ),
     {
-        reveal(wf_h3);
-        reveal(wf_hs);
-        reveal(wf_log);
-        reveal(wf_init);
-        reveal(wf_fed);
         reveal(wf_phase);
-        reveal(wf_stash);
+        reveal(wf_fed);
+        reveal(wf_init);
+        reveal(wf_h3);
         let (to_hs, done) = key_events(ev);
         let ghost c0 = self.h3.conn_spec();
         // `Complete` gives 1-RTT keys, above Initial too: TLS leaves Initial there if the batch has
@@ -723,13 +685,10 @@ impl<'a> QuicServer<'a> {
                 (false, TRANSPORT_PARAMETER_ERROR, Seq::<u8>::empty()),
             ),
     {
-        reveal(wf_h3);
-        reveal(wf_hs);
-        reveal(wf_log);
-        reveal(wf_init);
-        reveal(wf_fed);
         reveal(wf_phase);
-        reveal(wf_stash);
+        reveal(wf_fed);
+        reveal(wf_init);
+        reveal(wf_h3);
         let ghost c0 = self.h3.conn_spec();
         // The §17.2 bound `tp_allowed_err` carries.
         let _ = self.h3.conn().client_scid_len();
@@ -794,13 +753,10 @@ impl<'a> QuicServer<'a> {
             final(self).conn_spec().crypto_kept(old(self).conn_spec()),
             fed_kept(final(self).conn_spec(), old(self).conn_spec()),
     {
-        reveal(wf_h3);
-        reveal(wf_hs);
-        reveal(wf_log);
-        reveal(wf_init);
-        reveal(wf_fed);
         reveal(wf_phase);
-        reveal(wf_stash);
+        reveal(wf_fed);
+        reveal(wf_init);
+        reveal(wf_h3);
         let ghost c0 = self.h3.conn_spec();
         self.h3.conn_mut().crypto_write(kind(l), data.as_slice());
         proof {
@@ -827,13 +783,13 @@ impl<'a> QuicServer<'a> {
             forall|p: nat| #[trigger] final(self).init_rx@.crypto_received(PacketKind::Initial, p) ==> p < final(self).init_end,
             final(self).init_end > 0 ==> final(self).init_rx@.crypto_received(PacketKind::Initial, (final(self).init_end - 1) as nat),
     {
-        reveal(wf_h3);
-        reveal(wf_hs);
-        reveal(wf_log);
-        reveal(wf_init);
-        reveal(wf_fed);
-        reveal(wf_phase);
         reveal(wf_stash);
+        reveal(wf_phase);
+        reveal(wf_fed);
+        reveal(wf_init);
+        reveal(wf_log);
+        reveal(wf_hs);
+        reveal(wf_h3);
         self.init_end = initial_end(self.h3.conn());
         self.init_rx = Ghost(self.h3.conn_spec());
     }
@@ -856,13 +812,9 @@ impl<'a> QuicServer<'a> {
             !(l is Handshake) ==> final(self).level == old(self).level,
             l is Handshake ==> final(self).level is Handshake,
     {
-        reveal(wf_h3);
-        reveal(wf_hs);
-        reveal(wf_log);
-        reveal(wf_init);
         reveal(wf_fed);
-        reveal(wf_phase);
-        reveal(wf_stash);
+        reveal(wf_init);
+        reveal(wf_h3);
         let kp = KeyPair { rx: packet_keys(client), tx: packet_keys(server) };
         match l {
             Level::Initial => self.keys[0] = Some(kp),
@@ -902,13 +854,10 @@ impl<'a> QuicServer<'a> {
             // Initial's and Handshake's retires, in the call that completes.
             res.1@ <= c_done(final(self).conn_spec(), old(self).conn_spec()),
     {
-        reveal(wf_h3);
-        reveal(wf_hs);
-        reveal(wf_log);
-        reveal(wf_init);
-        reveal(wf_fed);
         reveal(wf_phase);
-        reveal(wf_stash);
+        reveal(wf_fed);
+        reveal(wf_init);
+        reveal(wf_h3);
         let alpn: &[u8] = &H3_ALPN;
         // `on_handshake_complete` sets HANDSHAKE_DONE owed in the call that completes, so the next
         // `transmit` sends it (`rustls_quic_handshake` sees it in the next datagram).
