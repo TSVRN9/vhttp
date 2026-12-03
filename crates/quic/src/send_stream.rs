@@ -3,6 +3,7 @@
 //! and abandoned with RESET_STREAM (§3.3, §3.5).
 use vstd::prelude::*;
 use vstd::slice::{slice_subrange, slice_to_vec};
+use byteq::budget::{tick, Budget};
 use byteq::queue::ByteQueue;
 use crate::flow::*;
 use crate::ranges::*;
@@ -3094,6 +3095,1158 @@ impl SendStream {
             }
         }
         Ghost(work)
+    }
+}
+
+// ---- The budget forms (FD-7, T17-template.md): each `NAME_b` is `NAME` with its ghost cost replaced by ticks on
+// `bud`; the old fns above stay for the callers that have not converted.
+
+impl SendStream {
+    pub fn write_b(&mut self, data: &[u8], fin: bool, Tracked(bud): Tracked<&mut Budget>) -> (r: Result<(), ()>)
+        requires
+            old(self).wf(),
+            old(self).buffered_spec() + data@.len() <= old(self).cap_spec(),
+            old(bud).n() >= 2 * data@.len() + 2 * old(self).cap_spec() + 1,
+        ensures
+            final(self).ranges_held() == old(self).ranges_held(),
+            final(self).td_nodes() == old(self).td_nodes(),
+            final(self).td_window() == old(self).td_window(),
+            final(self).wf(),
+            send_step_ok(old(self).state(), final(self).state()),
+            r is Err <==> (!(old(self).state() is Ready || old(self).state() is Send)
+                || old(self).fin_written_spec() || old(self).all_written().len() + data@.len()
+                > VARINT_MAX),
+            r is Err ==> *final(self) == *old(self),
+            r is Ok ==> final(self).buffered_spec() == old(self).buffered_spec() + data@.len(),
+            r is Ok ==> final(self).peak_spec() == if old(self).peak_spec() > 0 || data@.len() > 0 {
+                old(self).cap_spec()
+            } else {
+                0
+            },
+            r is Ok ==> final(self).held_spec() == old(self).held_after(data@.len() as nat),
+            final(self).cap_spec() == old(self).cap_spec(),
+            r is Ok ==> {
+                &&& final(self).all_written() == old(self).all_written() + data@
+                &&& final(self).fin_written_spec() == fin
+                &&& final(self).state() == old(self).state()
+                &&& final(self).sent_end_spec() == old(self).sent_end_spec()
+                &&& final(self).max_spec() == old(self).max_spec()
+                &&& final(self).reset_spec() == old(self).reset_spec()
+            },
+            final(self).flight_spec() == old(self).flight_spec(),
+            old(bud).n() - final(bud).n() <= 2 * data@.len() + 2 * old(self).cap_spec() + 1,
+    {
+        let open = match self.state {
+            SendState::Ready | SendState::Send => true,
+            _ => false,
+        };
+        if !open || self.fin_written || data.len() as u64 > VARINT_MAX - self.written {
+            return Err(());
+        }
+        let ghost aw = self.all_written@;
+        proof {
+            self.buf.lemma_wf();
+        }
+        if data.len() > 0 && self.peak == 0 {
+            let ghost v0 = self.buf@;
+            // The queue's allocation: `2·cap` zero-filled bytes and the allocation (ruling R8), charged here.
+            tick(Tracked(bud), 2 * self.cap as u64 + 1);
+            self.buf = ByteQueue::new(self.cap);
+            self.peak = self.cap as u64;
+            assert(self.buf@ =~= v0);
+        }
+        // It fits (the requires); 2 per byte.
+        let Ghost(w) = self.buf.push_slice_b(data, Tracked(bud));
+        proof {
+            assert(w == 2 * data@.len());
+        }
+        self.written = self.written + data.len() as u64;
+        self.all_written = Ghost(aw + data@);
+        self.fin_written = fin;
+        proof {
+            assert(self.buf@ =~= self.all_written@.subrange(
+                self.acked_base as int,
+                self.written as int,
+            ));
+        }
+        Ok(())
+    }
+
+    pub fn poll_data_b(&mut self, max_len: u64, conn_avail: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<Chunk>)
+        requires
+            old(self).wf(),
+            old(bud).n() >= c_ss1() * (old(self).ht() + 1) + c_ss2() * MAX_FLUSH + max_len,
+        ensures
+            final(self).td_nodes() == old(self).td_nodes(),
+            final(self).td_window() == old(self).td_window(),
+            final(self).wf(),
+            send_step_ok(old(self).state(), final(self).state()),
+            final(self).all_written() == old(self).all_written(),
+            final(self).fin_written_spec() == old(self).fin_written_spec(),
+            final(self).max_spec() == old(self).max_spec(),
+            final(self).reset_spec() == old(self).reset_spec(),
+            final(self).pending_reset_spec() == old(self).pending_reset_spec(),
+            no_data(old(self).state()) ==> r is None,
+            r is None ==> *final(self) == *old(self),
+            r matches Some(c) ==> chunk_ok(*old(self), *final(self), c@, max_len, conn_avail),
+            final(self).buffered_spec() <= old(self).buffered_spec(),
+            final(self).held_spec() <= old(self).held_spec(),
+            r matches Some(c) && c@.off >= old(self).sent_end_spec() && c@.data.len() > 0
+                ==> old(self).range_count() < MAX_SEND_RANGES,
+            r matches Some(c) ==> (c@.data.len() > 0 ==> final(self).flight_spec() == old(self).flight_spec().insert(
+                (c@.off, (c@.off + c@.data.len()) as u64),
+            )),
+            (r is None || r->0@.data.len() == 0) ==> final(self).flight_spec() == old(self).flight_spec(),
+            r matches Some(c) ==> (c@.data.len() > 0 ==> !old(self).flight_spec().contains(
+                (c@.off, (c@.off + c@.data.len()) as u64),
+            )),
+            final(self).flush_point() == old(self).flush_point(),
+            old(bud).n() - final(bud).n() <= c_ss1() * (old(self).ht() + 1) + c_ss2() * MAX_FLUSH + max_len,
+    {
+        self.poll_data_w_b(max_len, conn_avail, Tracked(bud))
+    }
+
+    fn poll_data_w_b(&mut self, max_len: u64, conn_avail: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<Chunk>)
+        requires
+            old(self).wf(),
+            old(bud).n() >= c_ss1() * (old(self).ht() + 1) + c_ss2() * MAX_FLUSH + max_len,
+        ensures
+            final(self).td == old(self).td,
+            final(self).td_w == old(self).td_w,
+            final(self).wf(),
+            send_step_ok(old(self).state(), final(self).state()),
+            final(self).all_written() == old(self).all_written(),
+            final(self).fin_written_spec() == old(self).fin_written_spec(),
+            final(self).max_spec() == old(self).max_spec(),
+            final(self).reset_spec() == old(self).reset_spec(),
+            final(self).pending_reset_spec() == old(self).pending_reset_spec(),
+            no_data(old(self).state()) ==> r is None,
+            r is None ==> *final(self) == *old(self),
+            r matches Some(c) ==> chunk_ok(*old(self), *final(self), c@, max_len, conn_avail),
+            final(self).buffered_spec() <= old(self).buffered_spec(),
+            final(self).held_spec() <= old(self).held_spec(),
+            r matches Some(c) && c@.off >= old(self).sent_end_spec() && c@.data.len() > 0
+                ==> old(self).range_count() < MAX_SEND_RANGES,
+            r matches Some(c) ==> (c@.data.len() > 0 ==> final(self).flight_spec() == old(self).flight_spec().insert(
+                (c@.off, (c@.off + c@.data.len()) as u64),
+            )),
+            (r is None || r->0@.data.len() == 0) ==> final(self).flight_spec() == old(self).flight_spec(),
+            r matches Some(c) ==> (c@.data.len() > 0 ==> !old(self).flight_spec().contains(
+                (c@.off, (c@.off + c@.data.len()) as u64),
+            )),
+            final(self).flush_point() == old(self).flush_point(),
+            old(bud).n() - final(bud).n() <= c_ss1() * (old(self).ht() + 1) + c_ss2() * MAX_FLUSH + max_len,
+    {
+        match self.state {
+            SendState::DataRecvd | SendState::ResetSent | SendState::ResetRecvd => return None,
+            _ => {},
+        }
+        proof {
+            assert(c_ss1() == 400 && c_ss2() == 10);
+            self.acked.lemma_wf();
+            self.lost.lemma_wf();
+        }
+        if self.lost.len() > 0 {
+            self.retransmit_b(max_len, Tracked(bud))
+        } else {
+            // The new-data gate (3d D4), a throttle only: a lone FIN still goes.
+            let new_ok = self.acked.len() < MAX_SEND_RANGES as u64 && self.lost.len() < MAX_SEND_RANGES as u64
+                - self.acked.len();
+            self.send_new_b(max_len, conn_avail, new_ok, Tracked(bud))
+        }
+    }
+
+    fn retransmit_b(&mut self, max_len: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<Chunk>)
+        requires
+            old(self).wf(),
+            old(self).lost@.len() > 0,
+            !no_data(old(self).state),
+            old(bud).n() >= c_ss1() * (old(self).ht() + 1) + max_len,
+        ensures
+            final(self).td == old(self).td,
+            final(self).td_w == old(self).td_w,
+            final(self).wf(),
+            send_step_ok(old(self).state(), final(self).state()),
+            final(self).all_written() == old(self).all_written(),
+            final(self).fin_written_spec() == old(self).fin_written_spec(),
+            final(self).max_spec() == old(self).max_spec(),
+            final(self).reset_spec() == old(self).reset_spec(),
+            final(self).pending_reset_spec() == old(self).pending_reset_spec(),
+            r is None ==> *final(self) == *old(self),
+            r matches Some(c) ==> chunk_ok(*old(self), *final(self), c@, max_len, 0),
+            final(self).buffered_spec() == old(self).buffered_spec(),
+            final(self).held_spec() == old(self).held_spec(),
+            r matches Some(c) ==> c@.off < old(self).sent_end_spec(),
+            r matches Some(c) ==> c@.data.len() > 0,
+            r matches Some(c) ==> final(self).flight_spec() == old(self).flight_spec().insert(
+                (c@.off, (c@.off + c@.data.len()) as u64),
+            ),
+            r matches Some(c) ==> !old(self).flight_spec().contains((c@.off, (c@.off + c@.data.len()) as u64)),
+            final(self).flush_point() == old(self).flush_point(),
+            ({
+                let (s, e) = old(self).lost@[0];
+                &&& r is None ==> e - s > max_len && (e - s < 2 * FLOOR || max_len < FLOOR)
+                &&& r matches Some(c) ==> c@.data.len() == e - s || (c@.data.len() >= FLOOR && e - s
+                    - c@.data.len() >= FLOOR)
+            }),
+            old(bud).n() - final(bud).n() <= c_ss1() * (old(self).ht() + 1) + max_len,
+    {
+        let ghost s0 = *self;
+        proof {
+            assert(c_rs() == 100 && c_ss1() == 400);
+            assert(s0.flight.ht() <= s0.ht() && s0.lost.ht() <= s0.ht());
+            self.lost.lemma_wf();
+            self.flight.lemma_wf();
+            self.acked.lemma_wf();
+        }
+        let lf = self.lost.first_b(Tracked(bud));
+        let (s, e) = match lf {
+            Some(p) => p,
+            None => return None,
+        };
+        let k = match resend_len(e - s, max_len) {
+            Some(k) => k,
+            None => return None,
+        };
+        let end = s + k;
+        let ghost aw = self.all_written@;
+        let ghost ab = self.acked_base;
+        proof {
+            assert(s0.lost@[0] == (s, e));
+            assert(s < e);
+            lemma_piece_space(s0.acked@, s0.lost@, s0.flight@, s0.open_slots(), ab, s0.sent_end, end);
+        }
+        let data = slice_to_vec(
+            slice_subrange(
+                self.buf.as_slice(),
+                (s - self.acked_base) as usize,
+                (end - self.acked_base) as usize,
+            ),
+        );
+        proof {
+            assert(data@ =~= aw.subrange(s as int, end as int));
+        }
+        tick(Tracked(bud), k);
+        self.resend_piece_b(k, Tracked(bud));
+        let fin = end == self.written && self.fin_written;
+        if fin {
+            self.fin_lost = false;
+            self.state = SendState::DataSent;
+        }
+        Some(Chunk { off: s, data, fin, new_bytes: 0 })
+    }
+
+    fn resend_piece_b(&mut self, k: u64, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            !is_reset(old(self).state),
+            old(self).lost@.len() > 0,
+            0 < k <= old(self).lost@[0].1 - old(self).lost@[0].0,
+            k == old(self).lost@[0].1 - old(self).lost@[0].0 || (k >= FLOOR && old(self).lost@[0].1 - old(
+                self,
+            ).lost@[0].0 - k >= FLOOR),
+            old(bud).n() >= c_rs() * (old(self).lost.ht() + 1) + c_rs() * (old(self).lost.ht() + 1) + c_rs() * (old(
+                self,
+            ).flight.ht() + 1),
+        ensures
+            *final(self) == (SendStream { lost: final(self).lost, flight: final(self).flight, ..*old(self) }),
+            final(self).sets_ok(),
+            final(self).flight_spec() == old(self).flight_spec().insert(
+                (old(self).lost@[0].0, (old(self).lost@[0].0 + k) as u64),
+            ),
+            !old(self).flight_spec().contains((old(self).lost@[0].0, (old(self).lost@[0].0 + k) as u64)),
+            old(bud).n() - final(bud).n() <= c_rs() * (old(self).lost.ht() + 1) + c_rs() * (old(self).lost.ht() + 1) + c_rs() * (old(
+                self,
+            ).flight.ht() + 1),
+    {
+        let ghost s0 = *self;
+        proof {
+            self.lost.lemma_wf();
+            self.flight.lemma_wf();
+            self.acked.lemma_wf();
+        }
+        let lf = self.lost.first_b(Tracked(bud));
+        let s = match lf {
+            Some(p) => p.0,
+            None => return,
+        };
+        proof {
+            lemma_piece_space(s0.acked@, s0.lost@, s0.flight@, s0.open_slots(), s0.acked_base, s0.sent_end, (s
+                + k) as u64);
+            lemma_fresh(s0.flight@, s, (s + k) as u64);
+        }
+        self.lost.take_first_b(k, Tracked(bud));
+        self.flight.insert_piece_b(s, s + k, Tracked(bud));
+        proof {
+            lemma_resend(s0.acked@, s0.lost@, self.lost@, s0.flight@, self.flight@, s0.open_slots(), s0.acked_base, s0.sent_end, k);
+            self.lost.lemma_wf();
+            self.flight.lemma_wf();
+            lemma_parts_bound(self.acked@, self.lost@, self.flight@, self.open_slots(), s0.acked_base, s0.sent_end);
+            self.flight@.to_set_ensures();
+            s0.flight@.to_set_ensures();
+            assert(self.flight_spec() =~= s0.flight_spec().insert((s, (s + k) as u64)));
+        }
+    }
+
+    fn send_new_b(&mut self, max_len: u64, conn_avail: u64, new_ok: bool, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<Chunk>)
+        requires
+            old(self).wf(),
+            old(self).lost@.len() == 0,
+            !no_data(old(self).state),
+            old(bud).n() >= c_ss1() * (old(self).ht() + 1) + c_ss2() * MAX_FLUSH + max_len,
+        ensures
+            final(self).td == old(self).td,
+            final(self).td_w == old(self).td_w,
+            final(self).wf(),
+            send_step_ok(old(self).state(), final(self).state()),
+            final(self).all_written() == old(self).all_written(),
+            final(self).fin_written_spec() == old(self).fin_written_spec(),
+            final(self).max_spec() == old(self).max_spec(),
+            final(self).reset_spec() == old(self).reset_spec(),
+            final(self).pending_reset_spec() == old(self).pending_reset_spec(),
+            r is None ==> *final(self) == *old(self),
+            r matches Some(c) ==> chunk_ok(*old(self), *final(self), c@, max_len, conn_avail),
+            final(self).buffered_spec() == old(self).buffered_spec(),
+            final(self).held_spec() == old(self).held_spec(),
+            r matches Some(c) && c@.data.len() > 0 ==> new_ok,
+            r matches Some(c) ==> (c@.data.len() > 0 ==> final(self).flight_spec() == old(self).flight_spec().insert(
+                (c@.off, (c@.off + c@.data.len()) as u64),
+            )),
+            (r is None || r->0@.data.len() == 0) ==> final(self).flight_spec() == old(self).flight_spec(),
+            r matches Some(c) ==> (c@.data.len() > 0 ==> !old(self).flight_spec().contains(
+                (c@.off, (c@.off + c@.data.len()) as u64),
+            )),
+            final(self).flush_point() == old(self).flush_point(),
+            old(bud).n() - final(bud).n() <= c_ss1() * (old(self).ht() + 1) + c_ss2() * MAX_FLUSH + max_len,
+    {
+        let ghost s0 = *self;
+        proof {
+            assert(c_rs() == 100 && c_ss1() == 400 && c_ss2() == 10);
+            assert(s0.flight.ht() <= s0.ht());
+            self.credit.lemma_wf();
+        }
+        let off = self.sent_end;
+        let (len, short) = self.new_len(max_len, conn_avail, new_ok);
+        let end = off + len;
+        let owed = self.fin_written && match self.state {
+            SendState::DataSent => self.fin_lost,
+            _ => true,
+        };
+        let fin = end == self.written && owed;
+        if len == 0 && !fin {
+            return None;
+        }
+        let ghost aw = self.all_written@;
+        let ghost old_state = self.state;
+        let data = slice_to_vec(
+            slice_subrange(
+                self.buf.as_slice(),
+                (off - self.acked_base) as usize,
+                (end - self.acked_base) as usize,
+            ),
+        );
+        proof {
+            assert(data@ =~= aw.subrange(off as int, end as int));
+        }
+        if len > 0 {
+            tick(Tracked(bud), len);
+            self.push_piece_b(end, short, Tracked(bud));
+        }
+        if fin {
+            self.fin_lost = false;
+            self.state = SendState::DataSent;
+        } else {
+            self.state = SendState::Send;
+        }
+        proof {
+            self.credit.lemma_wf();
+            if old_state is Ready && fin {
+                assert(send_edge(SendState::Ready, SendState::Send) && send_edge(
+                    SendState::Send,
+                    SendState::DataSent,
+                ));
+            }
+        }
+        Some(Chunk { off, data, fin, new_bytes: len })
+    }
+
+    fn push_piece_b(&mut self, end: u64, short: bool, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            !no_data(old(self).state),
+            old(self).sent_end < end <= old(self).written,
+            end - old(self).sent_end <= old(self).credit.available_spec(),
+            end - old(self).sent_end >= FLOOR || (short && old(self).nslots < MAX_FLUSH),
+            old(bud).n() >= c_rs() * (old(self).flight.ht() + 1),
+        ensures
+            *final(self) == (SendStream {
+                flight: final(self).flight,
+                slots: final(self).slots,
+                nslots: final(self).nslots,
+                credit: final(self).credit,
+                sent_end: end,
+                ..*old(self)
+            }),
+            final(self).sets_ok(),
+            final(self).credit.wf(),
+            final(self).credit.used_spec() == end,
+            final(self).credit.max_spec() == old(self).credit.max_spec(),
+            final(self).flight_spec() == old(self).flight_spec().insert((old(self).sent_end, end)),
+            !old(self).flight_spec().contains((old(self).sent_end, end)),
+            old(bud).n() - final(bud).n() <= c_rs() * (old(self).flight.ht() + 1),
+    {
+        let ghost s0 = *self;
+        let off = self.sent_end;
+        proof {
+            self.flight.lemma_wf();
+            self.acked.lemma_wf();
+            self.lost.lemma_wf();
+            self.credit.lemma_wf();
+            lemma_parts_end(s0.acked@, s0.lost@, s0.flight@, s0.open_slots(), s0.acked_base, off);
+            lemma_fresh(s0.flight@, off, end);
+        }
+        self.flight.insert_piece_b(off, end, Tracked(bud));
+        let ghost sp0 = s0.open_slots();
+        if short && end - off < FLOOR {
+            self.slots[self.nslots] = (off, end);
+            self.nslots = self.nslots + 1;
+        }
+        self.credit.consume(end - off);
+        self.sent_end = end;
+        proof {
+            let sp = self.open_slots();
+            assert(sp =~= sp0.push((off, end)) || sp =~= sp0);
+            assert(sp != sp0 ==> sp =~= sp0.push((off, end)));
+            lemma_new_piece(s0.acked@, s0.lost@, s0.flight@, self.flight@, sp0, sp, s0.acked_base, off, end);
+            self.flight.lemma_wf();
+            lemma_parts_bound(self.acked@, self.lost@, self.flight@, sp, self.acked_base, end);
+            self.flight@.to_set_ensures();
+            s0.flight@.to_set_ensures();
+            assert(self.flight_spec() =~= s0.flight_spec().insert((off, end)));
+        }
+    }
+
+    pub fn next_off_b(&self, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<u64>)
+        requires
+            self.wf(),
+            old(bud).n() >= c_rs() * (self.ht() + 1),
+        ensures
+            r == self.next_off_spec(),
+            r matches Some(o) ==> o <= self.all_written().len(),
+            old(bud).n() - final(bud).n() <= c_rs() * (self.ht() + 1),
+    {
+        proof {
+            assert(c_rs() == 100);
+            assert(self.lost.ht() <= self.ht());
+        }
+        match self.state {
+            SendState::DataRecvd | SendState::ResetSent | SendState::ResetRecvd => return None,
+            _ => {},
+        }
+        let lf = self.lost.first_b(Tracked(bud));
+        proof {
+            if self.lost@.len() > 0 {
+                lemma_parts_end(self.acked@, self.lost@, self.flight@, self.open_slots(), self.acked_base, self.sent_end);
+                assert(self.lost@[0].0 < self.sent_end);
+            }
+        }
+        if let Some((s, _)) = lf {
+            return Some(s);
+        }
+        let owed = self.fin_written && match self.state {
+            SendState::DataSent => self.fin_lost,
+            _ => true,
+        };
+        if self.sent_end < self.written || owed {
+            Some(self.sent_end)
+        } else {
+            None
+        }
+    }
+
+    pub fn want_b(&self, Tracked(bud): Tracked<&mut Budget>) -> u64
+        requires
+            self.wf(),
+            old(bud).n() >= c_rs() * (self.ht() + 1),
+        ensures
+            old(bud).n() - final(bud).n() <= c_rs() * (self.ht() + 1),
+    {
+        proof {
+            assert(c_rs() == 100);
+            assert(self.lost.ht() <= self.ht());
+        }
+        let lf = self.lost.first_b(Tracked(bud));
+        proof {
+            self.lost.lemma_wf();
+        }
+        match lf {
+            Some((s, e)) => e - s,
+            None => self.written - self.sent_end,
+        }
+    }
+
+    pub fn reset_b(&mut self, code: u64, Tracked(bud): Tracked<&mut Budget>) -> (fresh: bool)
+        requires
+            old(self).wf(),
+            code <= VARINT_MAX,
+            old(bud).n() >= c_sfree(),
+        ensures
+            final(self).wf(),
+            final(self).buffered_spec() <= old(self).buffered_spec(),
+            final(self).held_spec() <= old(self).held_spec(),
+            send_step_ok(old(self).state(), final(self).state()),
+            final(self).all_written() == old(self).all_written(),
+            final(self).sent_end_spec() == old(self).sent_end_spec(),
+            final(self).max_spec() == old(self).max_spec(),
+            fresh == (old(self).state() is Ready || old(self).state() is Send
+                || old(self).state() is DataSent),
+            fresh ==> final(self).state() is ResetSent && final(self).reset_spec() == Some(
+                (code, old(self).sent_end_spec()),
+            ) && final(self).pending_reset_spec() == Some((code, old(self).sent_end_spec()))
+                && final(self).buffered_spec() == 0,
+            fresh ==> final(self).flight_spec() == Set::<(u64, u64)>::empty(),
+            // The move: the sets to the slot, the window charged no more than the reservation it leaves.
+            fresh ==> final(self).ranges_held() == 0 && final(self).td_nodes() == old(self).ranges_held()
+                && old(self).td_nodes() == 0 && final(self).td_window() <= old(self).peak_spec()
+                && final(self).held_spec() == 0,
+            !fresh ==> *final(self) == *old(self),
+            old(bud).n() - final(bud).n() <= c_sfree(),
+    {
+        self.reset_w_b(code, Tracked(bud))
+    }
+
+    fn reset_w_b(&mut self, code: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            old(self).wf(),
+            code <= VARINT_MAX,
+            old(bud).n() >= c_sfree(),
+        ensures
+            final(self).wf(),
+            final(self).buffered_spec() <= old(self).buffered_spec(),
+            final(self).held_spec() <= old(self).held_spec(),
+            send_step_ok(old(self).state(), final(self).state()),
+            final(self).all_written() == old(self).all_written(),
+            final(self).sent_end_spec() == old(self).sent_end_spec(),
+            final(self).max_spec() == old(self).max_spec(),
+            r == (old(self).state() is Ready || old(self).state() is Send
+                || old(self).state() is DataSent),
+            r ==> final(self).state() is ResetSent && final(self).reset_spec() == Some(
+                (code, old(self).sent_end_spec()),
+            ) && final(self).pending_reset_spec() == Some((code, old(self).sent_end_spec()))
+                && final(self).buffered_spec() == 0,
+            r ==> final(self).flight_spec() == Set::<(u64, u64)>::empty(),
+            r ==> final(self).ranges_held() == 0 && final(self).td_nodes() == old(self).ranges_held()
+                && old(self).td_nodes() == 0 && final(self).td_window() <= old(self).peak_spec()
+                && final(self).held_spec() == 0,
+            !r ==> *final(self) == *old(self),
+            old(bud).n() - final(bud).n() <= c_sfree(),
+    {
+        match self.state {
+            SendState::Ready | SendState::Send | SendState::DataSent => {},
+            _ => return false,
+        }
+        proof {
+            reveal(td_ok);
+            self.acked.lemma_wf();
+            self.lost.lemma_wf();
+            self.flight.lemma_wf();
+            self.buf.lemma_wf();
+            assert(self.sent_end - self.acked_base <= self.buf@.len());
+            if self.sent_end == self.acked_base {
+                self.lemma_empty_window();
+            }
+        }
+        let n = self.acked.len() + self.lost.len() + self.flight.len();
+        let w = self.sent_end - self.acked_base;
+        let mut acked = RangeSet::new();
+        let mut lost = RangeSet::new();
+        let mut flight = PieceSet::new();
+        core::mem::swap(&mut self.acked, &mut acked);
+        core::mem::swap(&mut self.lost, &mut lost);
+        core::mem::swap(&mut self.flight, &mut flight);
+        // The slot is empty (`td_ok`: a part not reset holds none), so nothing is dropped here.
+        self.td = TdSets { acked, lost, flight };
+        self.td_w = if n == 0 {
+            0
+        } else {
+            w
+        };
+        self.state = SendState::ResetSent;
+        self.reset = Some((code, self.sent_end));
+        self.reset_pending = true;
+        // The old queue's buffer is freed here (at most one).
+        self.buf = ByteQueue::new(0);
+        proof {
+            assert(c_sfree() == 2);
+        }
+        tick(Tracked(bud), 2);
+        self.peak = 0;
+        self.nslots = 0;
+        self.fin_lost = false;
+        self.fin_acked = false;
+        proof {
+            self.flight@.to_set_ensures();
+            assert(self.flight_spec() =~= Set::<(u64, u64)>::empty());
+            vstd::arithmetic::div_mod::lemma_div_is_ordered(
+                (old(self).sent_end - old(self).acked_base) as int,
+                w as int,
+                FLOOR as int,
+            );
+            assert(self.td_nodes() == old(self).ranges_held());
+            reveal(td_ok);
+        }
+        true
+    }
+
+    pub fn retire_b(&mut self, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(bud).n() >= c_sfree(),
+        ensures
+            final(self).wf(),
+            final(self).state() is ResetRecvd || final(self).state() is DataRecvd,
+            final(self).pending_reset_spec() is None,
+            final(self).flight_spec() == Set::<(u64, u64)>::empty(),
+            final(self).ranges_held() == 0,
+            final(self).buffered_spec() == 0,
+            final(self).td_nodes() == old(self).td_nodes() + old(self).ranges_held(),
+            old(bud).n() - final(bud).n() <= c_sfree(),
+    {
+        self.reset_w_b(0, Tracked(bud));
+        proof {
+            self.lemma_flight_idle();
+            if !is_reset(self.state) {
+                // Data Recvd: everything acknowledged, nothing held.
+                self.lemma_empty_window();
+            }
+        }
+        if let SendState::ResetSent = self.state {
+            self.state = SendState::ResetRecvd;
+            self.reset_pending = false;
+        }
+        proof {
+            reveal(td_ok);
+        }
+    }
+
+    pub fn reap_b(&mut self, budget: u64, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            crate::avl::c_pop() * 127 + 2 <= budget,
+            old(bud).n() >= budget,
+        ensures
+            final(self).wf(),
+            final(self).same_but_td(*old(self)),
+            final(self).td_nodes() <= old(self).td_nodes(),
+            old(self).td_nodes() > 0 ==> final(self).td_nodes() < old(self).td_nodes(),
+            final(self).td_window() <= old(self).td_window(),
+            old(bud).n() - final(bud).n() <= budget,
+    {
+        proof {
+            reveal(td_ok);
+        }
+        if self.td.acked.len() > 0 {
+            self.td.acked.reap_some_b(budget, Tracked(bud));
+        } else if self.td.lost.len() > 0 {
+            self.td.lost.reap_some_b(budget, Tracked(bud));
+        } else {
+            self.td.flight.reap_some_b(budget, Tracked(bud));
+        }
+        if self.td.acked.len() == 0 && self.td.lost.len() == 0 && self.td.flight.len() == 0 {
+            self.td_w = 0;
+        }
+        proof {
+            reveal(td_ok);
+            vstd::arithmetic::div_mod::lemma_div_is_ordered(0, self.td_w as int, FLOOR as int);
+        }
+    }
+
+    pub fn on_stop_sending_b(&mut self, code: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            old(self).wf(),
+            code <= VARINT_MAX,
+            old(bud).n() >= c_sfree(),
+        ensures
+            final(self).wf(),
+            final(self).buffered_spec() <= old(self).buffered_spec(),
+            final(self).held_spec() <= old(self).held_spec(),
+            send_step_ok(old(self).state(), final(self).state()),
+            final(self).all_written() == old(self).all_written(),
+            final(self).sent_end_spec() == old(self).sent_end_spec(),
+            final(self).max_spec() == old(self).max_spec(),
+            r == (old(self).state() is Ready || old(self).state() is Send
+                || old(self).state() is DataSent),
+            r ==> final(self).state() is ResetSent && final(self).reset_spec() == Some(
+                (code, old(self).sent_end_spec()),
+            ) && final(self).pending_reset_spec() == Some((code, old(self).sent_end_spec()))
+                && final(self).buffered_spec() == 0,
+            r ==> final(self).flight_spec() == Set::<(u64, u64)>::empty(),
+            r ==> final(self).ranges_held() == 0 && final(self).td_nodes() == old(self).ranges_held()
+                && old(self).td_nodes() == 0 && final(self).td_window() <= old(self).peak_spec()
+                && final(self).held_spec() == 0,
+            !r ==> *final(self) == *old(self),
+            // The old queue's buffers freed (`reset_w`), charged on the frame path (9b2 Task 10d).
+            old(bud).n() - final(bud).n() <= c_sfree(),
+    {
+        self.reset_w_b(code, Tracked(bud))
+    }
+
+    fn close_slots_b(&mut self, b: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: usize)
+        requires
+            old(self).nslots <= MAX_FLUSH,
+            disjoint(old(self).open_slots()),
+            old(bud).n() >= 2 * MAX_FLUSH + 1,
+        ensures
+            *final(self) == (SendStream { slots: final(self).slots, nslots: final(self).nslots, ..*old(self) }),
+            r <= old(self).nslots,
+            final(self).nslots == old(self).nslots - r,
+            final(self).open_slots() == old(self).open_slots().skip(r as int),
+            forall|k: int| 0 <= k < r ==> #[trigger] old(self).open_slots()[k].1 <= b,
+            forall|k: int| r <= k < old(self).nslots ==> #[trigger] old(self).open_slots()[k].1 > b,
+            old(bud).n() - final(bud).n() <= 2 * MAX_FLUSH + 1,
+    {
+        let ghost b0 = bud.n();
+        tick(Tracked(bud), 1);
+        let ghost sp = self.open_slots();
+        let ghost s0 = self.slots@;
+        let n = self.nslots;
+        let mut c: usize = 0;
+        while c < n && self.slots[c].1 <= b
+            invariant
+                c <= n,
+                n == self.nslots,
+                n <= MAX_FLUSH,
+                self.slots@ == s0,
+                sp == s0.subrange(0, n as int),
+                forall|k: int| 0 <= k < c ==> #[trigger] sp[k].1 <= b,
+                b0 >= 2 * MAX_FLUSH + 1,
+                b0 - bud.n() == 1 + c,
+            decreases n - c,
+        {
+            c = c + 1;
+            tick(Tracked(bud), 1);
+        }
+        proof {
+            if c < n {
+                assert(sp[c as int].1 > b);
+                assert forall|k: int| c <= k < n implies #[trigger] sp[k].1 > b by {
+                    if k > c {
+                        assert(sp[c as int].1 <= sp[k].0);
+                        assert(sp[k].0 < sp[k].1);
+                    }
+                }
+            }
+        }
+        let mut i: usize = 0;
+        while i + c < n
+            invariant
+                i + c <= n,
+                n <= MAX_FLUSH,
+                self.slots@.len() == MAX_FLUSH,
+                forall|k: int| 0 <= k < i ==> #[trigger] self.slots@[k] == s0[k + c],
+                forall|k: int| i <= k < MAX_FLUSH ==> #[trigger] self.slots@[k] == s0[k],
+                b0 >= 2 * MAX_FLUSH + 1,
+                b0 - bud.n() == 1 + c + i,
+            decreases n - c - i,
+        {
+            tick(Tracked(bud), 1);
+            let v = self.slots[i + c];
+            self.slots[i] = v;
+            i = i + 1;
+        }
+        self.nslots = n - c;
+        proof {
+            assert(self.open_slots() =~= sp.skip(c as int));
+        }
+        c
+    }
+
+    fn drop_prefix_b(&mut self, b: u64, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).core(),
+            !is_reset(old(self).state),
+            old(self).acked.wf(),
+            old(self).lost.wf(),
+            old(self).flight.wf(),
+            old(self).nslots <= MAX_FLUSH,
+            old(self).flush_to <= old(self).written,
+            !is_reset(old(self).state) ==> old(self).buf@.len() == old(self).written - old(self).acked_base,
+            parts(
+                old(self).acked@,
+                old(self).lost@,
+                old(self).flight@,
+                old(self).open_slots(),
+                old(self).acked_base,
+                old(self).sent_end,
+            ),
+            old(self).acked@.contains((old(self).acked_base, b)),
+            forall|p: (u64, u64)|
+                #[trigger] old(self).acked@.contains(p) && p != (old(self).acked_base, b) ==> p.0 > old(
+                    self,
+                ).acked_base,
+            old(bud).n() >= c_rs() * (old(self).acked.ht() + 1) + 2 * MAX_FLUSH + 3,
+        ensures
+            final(self).core(),
+            final(self).sets_ok(),
+            final(self).flush_to <= final(self).written,
+            final(self).buf@.len() == final(self).written - final(self).acked_base,
+            *final(self) == (SendStream {
+                buf: final(self).buf,
+                peak: final(self).peak,
+                acked: final(self).acked,
+                acked_base: final(self).acked_base,
+                slots: final(self).slots,
+                nslots: final(self).nslots,
+                ..*old(self)
+            }),
+            final(self).acked_base == b,
+            final(self).acked_base > old(self).acked_base,
+            final(self).buf@.len() <= old(self).buf@.len(),
+            final(self).peak <= old(self).peak,
+            final(self).acked.ht() <= old(self).acked.ht() + 1,
+            old(bud).n() - final(bud).n() <= c_rs() * (old(self).acked.ht() + 1) + 2 * MAX_FLUSH + 3,
+    {
+        let ghost s0 = *self;
+        let ab = self.acked_base;
+        proof {
+            lemma_parts_end(s0.acked@, s0.lost@, s0.flight@, s0.open_slots(), ab, s0.sent_end);
+            s0.acked.lemma_wf();
+            let j = choose|j: int| 0 <= j < s0.acked@.len() && s0.acked@[j] == (ab, b);
+            assert(ab < b <= s0.sent_end);
+            self.buf.lemma_wf();
+            assert(c_rs() == 100);
+        }
+        self.acked.remove_range_b(ab, b, Tracked(bud));
+        let ghost aw = self.all_written@;
+        let Ghost(_c2) = self.buf.drop_front_b((b - ab) as usize, Tracked(bud));
+        proof {
+            self.buf.lemma_wf();
+        }
+        // A drained queue frees its buffer (one free); the next write makes it anew.
+        if self.buf.len() == 0 {
+            self.buf = ByteQueue::new(0);
+            self.peak = 0;
+            tick(Tracked(bud), 1);
+        }
+        self.acked_base = b;
+        let _closed = self.close_slots_b(b, Tracked(bud));
+        proof {
+            assert(self.buf@ =~= aw.subrange(b as int, self.written as int));
+            self.acked.lemma_wf();
+            self.lost.lemma_wf();
+            self.flight.lemma_wf();
+            lemma_drop(
+                s0.acked@,
+                self.acked@,
+                s0.lost@,
+                s0.flight@,
+                s0.open_slots(),
+                self.open_slots(),
+                ab,
+                b,
+                s0.sent_end,
+                _closed as int,
+            );
+            lemma_parts_bound(self.acked@, self.lost@, self.flight@, self.open_slots(), b, self.sent_end);
+        }
+    }
+
+    pub fn on_data_acked_b(&mut self, off: u64, len: u64, fin: bool, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            // D10 (b): conn hands back the edges of a piece it sent; checked past the Send/Data Sent gate.
+            !is_reset(old(self).state()) && len > 0 ==> old(self).in_flight(off, len),
+            old(bud).n() >= c_ss1() * (old(self).ht() + 1) + c_ss2() * MAX_FLUSH,
+        ensures
+            final(self).td_nodes() == old(self).td_nodes(),
+            final(self).td_window() == old(self).td_window(),
+            final(self).wf(),
+            final(self).buffered_spec() <= old(self).buffered_spec(),
+            final(self).held_spec() <= old(self).held_spec(),
+            send_step_ok(old(self).state(), final(self).state()),
+            final(self).all_written() == old(self).all_written(),
+            final(self).fin_written_spec() == old(self).fin_written_spec(),
+            final(self).sent_end_spec() == old(self).sent_end_spec(),
+            final(self).max_spec() == old(self).max_spec(),
+            final(self).reset_spec() == old(self).reset_spec(),
+            final(self).pending_reset_spec() == old(self).pending_reset_spec(),
+            final(self).acked_base_spec() >= old(self).acked_base_spec(),
+            old(self).state() is DataSent ==> (final(self).state() is DataRecvd <==> (
+                final(self).acked_base_spec() == final(self).all_written().len()
+                && final(self).fin_acked_spec())),
+            !(old(self).state() is DataSent) ==> final(self).state() == old(self).state(),
+            (no_data(old(self).state()) || old(self).state() is Ready)
+                ==> *final(self) == *old(self),
+            final(self).flush_point() == old(self).flush_point(),
+            len > 0 && (old(self).state() is Send || old(self).state() is DataSent) && old(self).in_flight(off, len)
+                ==> final(self).flight_spec() == old(self).flight_spec().remove((off, (off + len) as u64)),
+            len > 0 && !old(self).in_flight(off, len) ==> final(self).flight_spec() == old(self).flight_spec()
+                && final(self).ranges_held() == old(self).ranges_held() && final(self).state() == old(self).state()
+                && final(self).acked_base_spec() == old(self).acked_base_spec(),
+            len == 0 ==> final(self).flight_spec() == old(self).flight_spec(),
+            old(bud).n() - final(bud).n() <= c_ss1() * (old(self).ht() + 1) + c_ss2() * MAX_FLUSH,
+    {
+        self.on_data_acked_w_b(off, len, fin, Tracked(bud));
+    }
+
+    fn on_data_acked_w_b(&mut self, off: u64, len: u64, fin: bool, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            !is_reset(old(self).state()) && len > 0 ==> old(self).in_flight(off, len),
+            old(bud).n() >= c_ss1() * (old(self).ht() + 1) + c_ss2() * MAX_FLUSH,
+        ensures
+            final(self).td == old(self).td,
+            final(self).td_w == old(self).td_w,
+            final(self).wf(),
+            final(self).buffered_spec() <= old(self).buffered_spec(),
+            final(self).held_spec() <= old(self).held_spec(),
+            send_step_ok(old(self).state(), final(self).state()),
+            final(self).all_written() == old(self).all_written(),
+            final(self).fin_written_spec() == old(self).fin_written_spec(),
+            final(self).sent_end_spec() == old(self).sent_end_spec(),
+            final(self).max_spec() == old(self).max_spec(),
+            final(self).reset_spec() == old(self).reset_spec(),
+            final(self).pending_reset_spec() == old(self).pending_reset_spec(),
+            final(self).acked_base_spec() >= old(self).acked_base_spec(),
+            old(self).state() is DataSent ==> (final(self).state() is DataRecvd <==> (
+                final(self).acked_base_spec() == final(self).all_written().len()
+                && final(self).fin_acked_spec())),
+            !(old(self).state() is DataSent) ==> final(self).state() == old(self).state(),
+            (no_data(old(self).state()) || old(self).state() is Ready)
+                ==> *final(self) == *old(self),
+            final(self).flush_point() == old(self).flush_point(),
+            len > 0 && (old(self).state() is Send || old(self).state() is DataSent) && old(self).in_flight(off, len)
+                ==> final(self).flight_spec() == old(self).flight_spec().remove((off, (off + len) as u64)),
+            len > 0 && !old(self).in_flight(off, len) ==> final(self).flight_spec() == old(self).flight_spec()
+                && final(self).ranges_held() == old(self).ranges_held() && final(self).state() == old(self).state()
+                && final(self).acked_base_spec() == old(self).acked_base_spec(),
+            len == 0 ==> final(self).flight_spec() == old(self).flight_spec(),
+            old(bud).n() - final(bud).n() <= c_ss1() * (old(self).ht() + 1) + c_ss2() * MAX_FLUSH,
+    {
+        match self.state {
+            SendState::Send | SendState::DataSent => {},
+            _ => return,
+        }
+        if len > 0 {
+            // The piece is in flight (the requires): `take` finds it, so no miss branch.
+            let _hit = self.ack_piece_b(off, off + len, Tracked(bud));
+            proof {
+                assert(_hit);
+            }
+        }
+        if fin {
+            if let SendState::DataSent = self.state {
+                self.fin_acked = true;
+                self.fin_lost = false;
+            }
+        }
+        if let SendState::DataSent = self.state {
+            if self.acked_base == self.written && self.fin_acked {
+                self.state = SendState::DataRecvd;
+            }
+        }
+    }
+
+    fn ack_piece_b(&mut self, off: u64, end: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            old(self).wf(),
+            old(self).state is Send || old(self).state is DataSent,
+            off < end <= VARINT_MAX,
+            old(bud).n() >= c_ss1() * (old(self).ht() + 1) + c_ss2() * MAX_FLUSH,
+        ensures
+            final(self).core(),
+            final(self).sets_ok(),
+            final(self).flush_to <= final(self).written,
+            final(self).buf@.len() == final(self).written - final(self).acked_base,
+            *final(self) == (SendStream {
+                buf: final(self).buf,
+                peak: final(self).peak,
+                acked: final(self).acked,
+                flight: final(self).flight,
+                acked_base: final(self).acked_base,
+                slots: final(self).slots,
+                nslots: final(self).nslots,
+                ..*old(self)
+            }),
+            final(self).acked_base >= old(self).acked_base,
+            final(self).buf@.len() <= old(self).buf@.len(),
+            final(self).peak <= old(self).peak,
+            old(self).flight@.contains((off, end)) ==> final(self).flight_spec() == old(self).flight_spec().remove(
+                (off, end),
+            ),
+            !old(self).flight@.contains((off, end)) ==> final(self).flight_spec() == old(self).flight_spec()
+                && final(self).ranges_held() == old(self).ranges_held() && final(self).acked_base
+                == old(self).acked_base,
+            r == old(self).flight@.contains((off, end)),
+            old(bud).n() - final(bud).n() <= c_ss1() * (old(self).ht() + 1) + c_ss2() * MAX_FLUSH,
+    {
+        let ghost s0 = *self;
+        proof {
+            assert(c_rs() == 100 && c_ss1() == 400 && c_ss2() == 10 && crate::avl::c_free() == 1);
+            assert(s0.flight.ht() <= s0.ht() && s0.acked.ht() <= s0.ht() && s0.lost.ht() <= s0.ht());
+            self.flight.lemma_wf();
+            self.acked.lemma_wf();
+            self.lost.lemma_wf();
+        }
+        let hit = self.flight.take_piece_b(off, end, Tracked(bud));
+        if !hit {
+            proof {
+                self.flight@.to_set_ensures();
+                s0.flight@.to_set_ensures();
+                assert(self.flight_spec() =~= s0.flight_spec());
+            }
+            return false;
+        }
+        proof {
+            lemma_piece_free(s0.acked@, s0.lost@, s0.flight@, s0.open_slots(), s0.acked_base, s0.sent_end, off, end);
+        }
+        let (am, bm) = self.acked.add_b(off, end, Tracked(bud));
+        proof {
+            lemma_ack(
+                s0.acked@,
+                self.acked@,
+                s0.lost@,
+                s0.flight@,
+                self.flight@,
+                s0.open_slots(),
+                s0.acked_base,
+                s0.sent_end,
+                off,
+                end,
+                am,
+                bm,
+            );
+            self.flight@.to_set_ensures();
+            s0.flight@.to_set_ensures();
+            assert(self.flight_spec() =~= s0.flight_spec().remove((off, end)));
+        }
+        if am == self.acked_base {
+            self.drop_prefix_b(bm, Tracked(bud));
+        } else {
+            proof {
+                self.acked.lemma_wf();
+                self.flight.lemma_wf();
+                lemma_parts_bound(self.acked@, self.lost@, self.flight@, self.open_slots(), self.acked_base, self.sent_end);
+            }
+        }
+        true
+    }
+
+    pub fn on_data_lost_b(&mut self, off: u64, len: u64, fin: bool, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            // D10 (b): conn hands back the edges of a piece it sent; checked past the Send/Data Sent gate.
+            !is_reset(old(self).state()) && len > 0 ==> old(self).in_flight(off, len),
+            old(bud).n() >= c_ss1() * (old(self).ht() + 1) + c_ss2() * MAX_FLUSH,
+        ensures
+            final(self).td_nodes() == old(self).td_nodes(),
+            final(self).td_window() == old(self).td_window(),
+            final(self).wf(),
+            final(self).buffered_spec() <= old(self).buffered_spec(),
+            final(self).held_spec() <= old(self).held_spec(),
+            final(self).state() == old(self).state(),
+            final(self).all_written() == old(self).all_written(),
+            final(self).fin_written_spec() == old(self).fin_written_spec(),
+            final(self).sent_end_spec() == old(self).sent_end_spec(),
+            final(self).max_spec() == old(self).max_spec(),
+            final(self).reset_spec() == old(self).reset_spec(),
+            final(self).pending_reset_spec() == old(self).pending_reset_spec(),
+            final(self).acked_base_spec() == old(self).acked_base_spec(),
+            (no_data(old(self).state()) || old(self).state() is Ready)
+                ==> *final(self) == *old(self),
+            final(self).flush_point() == old(self).flush_point(),
+            len > 0 && (old(self).state() is Send || old(self).state() is DataSent) && old(self).in_flight(off, len)
+                ==> final(self).flight_spec() == old(self).flight_spec().remove((off, (off + len) as u64)),
+            len > 0 && !old(self).in_flight(off, len) ==> final(self).flight_spec() == old(self).flight_spec()
+                && final(self).ranges_held() == old(self).ranges_held() && final(self).state() == old(self).state()
+                && final(self).acked_base_spec() == old(self).acked_base_spec(),
+            len == 0 ==> final(self).flight_spec() == old(self).flight_spec(),
+            old(bud).n() - final(bud).n() <= c_ss1() * (old(self).ht() + 1) + c_ss2() * MAX_FLUSH,
+    {
+        self.on_data_lost_w_b(off, len, fin, Tracked(bud));
+    }
+
+    fn on_data_lost_w_b(&mut self, off: u64, len: u64, fin: bool, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            !is_reset(old(self).state()) && len > 0 ==> old(self).in_flight(off, len),
+            old(bud).n() >= c_ss1() * (old(self).ht() + 1) + c_ss2() * MAX_FLUSH,
+        ensures
+            final(self).td == old(self).td,
+            final(self).td_w == old(self).td_w,
+            final(self).wf(),
+            final(self).buffered_spec() <= old(self).buffered_spec(),
+            final(self).held_spec() <= old(self).held_spec(),
+            final(self).state() == old(self).state(),
+            final(self).all_written() == old(self).all_written(),
+            final(self).fin_written_spec() == old(self).fin_written_spec(),
+            final(self).sent_end_spec() == old(self).sent_end_spec(),
+            final(self).max_spec() == old(self).max_spec(),
+            final(self).reset_spec() == old(self).reset_spec(),
+            final(self).pending_reset_spec() == old(self).pending_reset_spec(),
+            final(self).acked_base_spec() == old(self).acked_base_spec(),
+            (no_data(old(self).state()) || old(self).state() is Ready)
+                ==> *final(self) == *old(self),
+            final(self).flush_point() == old(self).flush_point(),
+            len > 0 && (old(self).state() is Send || old(self).state() is DataSent) && old(self).in_flight(off, len)
+                ==> final(self).flight_spec() == old(self).flight_spec().remove((off, (off + len) as u64)),
+            len > 0 && !old(self).in_flight(off, len) ==> final(self).flight_spec() == old(self).flight_spec()
+                && final(self).ranges_held() == old(self).ranges_held() && final(self).state() == old(self).state()
+                && final(self).acked_base_spec() == old(self).acked_base_spec(),
+            len == 0 ==> final(self).flight_spec() == old(self).flight_spec(),
+            old(bud).n() - final(bud).n() <= c_ss1() * (old(self).ht() + 1) + c_ss2() * MAX_FLUSH,
+    {
+        match self.state {
+            SendState::Send | SendState::DataSent => {},
+            _ => return,
+        }
+        if len > 0 {
+            let ghost s0 = *self;
+            proof {
+                assert(c_rs() == 100 && c_ss1() == 400 && c_ss2() == 10 && crate::avl::c_free() == 1);
+                assert(s0.flight.ht() <= s0.ht() && s0.acked.ht() <= s0.ht() && s0.lost.ht() <= s0.ht());
+                self.flight.lemma_wf();
+                self.lost.lemma_wf();
+                self.acked.lemma_wf();
+            }
+            // The piece is in flight (the requires): `take` finds it, so no miss branch.
+            let _hit = self.flight.take_piece_b(off, off + len, Tracked(bud));
+            proof {
+                assert(_hit);
+            }
+            proof {
+                lemma_piece_free(s0.acked@, s0.lost@, s0.flight@, s0.open_slots(), s0.acked_base, s0.sent_end, off, (
+                off + len) as u64);
+            }
+            let (_am, _bm) = self.lost.add_b(off, off + len, Tracked(bud));
+            proof {
+                lemma_lose(
+                    s0.acked@,
+                    s0.lost@,
+                    self.lost@,
+                    s0.flight@,
+                    self.flight@,
+                    s0.open_slots(),
+                    s0.acked_base,
+                    s0.sent_end,
+                    off,
+                    (off + len) as u64,
+                    _am,
+                    _bm,
+                );
+                self.lost.lemma_wf();
+                self.flight.lemma_wf();
+                lemma_parts_bound(self.acked@, self.lost@, self.flight@, self.open_slots(), self.acked_base, self.sent_end);
+                self.flight@.to_set_ensures();
+                s0.flight@.to_set_ensures();
+                assert(self.flight_spec() =~= s0.flight_spec().remove((off, (off + len) as u64)));
+            }
+        }
+        if fin && !self.fin_acked {
+            if let SendState::DataSent = self.state {
+                self.fin_lost = true;
+            }
+        }
     }
 }
 
