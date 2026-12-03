@@ -63,14 +63,17 @@ impl DeepView for CertChain {
     }
 }
 
+/// The chains are private to tls (design §5.2 rule 1): code outside the crate gets a `ServerConfig` only from the
+/// verified `build_config`, and the type invariant keeps `wf` on every value, so unverified code can neither build one
+/// that skips the checks nor change one after (TRUSTED.md's "the `chains` field is public" row ends here).
 pub struct ServerConfig {
-    pub chains: Vec<CertChain>,
+    pub(crate) chains: Vec<CertChain>,
 }
 
 impl View for ServerConfig {
     type V = Seq<SpecCertChain>;
 
-    open spec fn view(&self) -> Seq<SpecCertChain> {
+    open(crate) spec fn view(&self) -> Seq<SpecCertChain> {
         self.chains.deep_view()
     }
 }
@@ -97,6 +100,12 @@ pub open spec fn chain_wf(c: SpecCertChain) -> bool {
 impl ServerConfig {
     pub open spec fn wf(&self) -> bool {
         self@.len() >= 1 && forall|i: int| 0 <= i < self@.len() ==> chain_wf(#[trigger] self@[i])
+    }
+
+    /// The type invariant: every `ServerConfig` satisfies `wf` (`use_type_invariant` gives it to any holder).
+    #[verifier::type_invariant]
+    pub open spec fn inv(&self) -> bool {
+        self.wf()
     }
 }
 
@@ -149,10 +158,11 @@ pub fn build_config(chains: Vec<CertChain>) -> (r: Option<ServerConfig>)
         }
         i += 1;
     }
-    let c = ServerConfig { chains };
-    assert forall|j: int| 0 <= j < c@.len() implies chain_wf(#[trigger] c@[j]) by {
-        assert(c@[j] == c.chains@[j]@);
+    // the invariant is checked at the construction, so `wf` is proved of `chains` first
+    assert forall|j: int| 0 <= j < chains.deep_view().len() implies chain_wf(#[trigger] chains.deep_view()[j]) by {
+        assert(chains.deep_view()[j] == chains@[j]@);
     }
+    let c = ServerConfig { chains };
     Some(c)
 }
 

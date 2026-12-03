@@ -377,9 +377,7 @@ fn base(sh: Share) -> Vec<u8> {
 /// `ecdsa_cfg`'s chain with 59 more chain schemes: the table `D` of its distinct schemes (the chain's, the two key
 /// schemes, the three SHA-1 values) has 64 entries, O5's cap. None is offered, so selection takes pass 2.
 fn cfg64() -> ServerConfig {
-    let mut c = ecdsa_cfg();
-    c.chains[0].chain_schemes = (0..59).map(|k| 0x0700 + k).collect();
-    c
+    ecdsa_cfg_schemes((0..59).map(|k| 0x0700 + k).collect())
 }
 
 const R: [u8; 96] = [7u8; 96];
