@@ -1641,4 +1641,279 @@ impl Connection {
     }
 }
 
+// ---- The budget forms (FD-7 lane conn, T17-template): twins of the cost carriers above.
+impl Connection {
+    #[verifier::spinoff_prover]
+    pub(super) fn on_acked_stream_b(&mut self, k: PacketKind, f: &Frame, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            is_stream_layer_frame(f@),
+            piece_of(f@) matches Some(key) ==> pend_of(old(self).pend@, k).count(key) > 0,
+            old(bud).n() >= c_part_op() + c_gc(),
+        ensures
+            final(self).paths == old(self).paths,
+            final(self).wf(),
+            final(self).frames_kept_np(*old(self)),
+            final(self).pend@ == pend_with(old(self).pend@, k, pend_of(old(self).pend@, k).sub(ms_of(piece_of(f@)))),
+            final(self).hs_done == (if f@ is HandshakeDone {
+                HsDone::Acked
+            } else {
+                old(self).hs_done
+            }),
+            !(f@ is RetireConnectionId) ==> final(self).peer_cids == old(self).peer_cids,
+            f@ is RetireConnectionId ==> final(self).peer_cids.retire_pending_spec() == old(
+                self,
+            ).peer_cids.retire_pending_spec(),
+            final(self).local_cids == old(self).local_cids,
+            old(self).routing_kept(*final(self), k, f@),
+            final(self).n_live() <= old(self).n_live(),
+            old(bud).n() - final(bud).n() <= c_part_op() + (old(self).n_live() - final(self).n_live()) * c_gc(),
+    {
+        proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
+        let _ = k;  // the space, read by the proof only
+        proof {
+            Connection::lemma_report_held(*old(self), k, f@);
+        }
+        let ghost np = pend_with(old(self).pend@, k, pend_of(old(self).pend@, k).sub(ms_of(piece_of(f@))));
+        if let Some(s) = &mut self.streams {
+            proof {
+                lemma_ack_send_cost_le(*s, f@);
+            }
+            s.on_frame_acked_b(f, Tracked(bud));
+        }
+        proof {
+            Connection::lemma_report_conn(*old(self), *self, k, f@, np);
+        }
+        self.pend = Ghost(np);
+    }
+
+    #[verifier::spinoff_prover]
+    pub(super) fn on_acked_frame_b(&mut self, k: PacketKind, f: &Frame, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            piece_of(f@) matches Some(key) ==> pend_of(old(self).pend@, k).count(key) > 0,
+            old(bud).n() >= c_part_op() + c_gc(),
+        ensures
+            final(self).paths == old(self).paths,
+            final(self).wf(),
+            final(self).frames_kept_np(*old(self)),
+            final(self).pend@ == pend_with(old(self).pend@, k, pend_of(old(self).pend@, k).sub(ms_of(piece_of(f@)))),
+            final(self).hs_done == (if f@ is HandshakeDone {
+                HsDone::Acked
+            } else {
+                old(self).hs_done
+            }),
+            !(f@ is RetireConnectionId) ==> final(self).peer_cids == old(self).peer_cids,
+            f@ is RetireConnectionId ==> final(self).peer_cids.retire_pending_spec() == old(
+                self,
+            ).peer_cids.retire_pending_spec(),
+            final(self).local_cids == old(self).local_cids,
+            old(self).routing_kept(*final(self), k, f@),
+            final(self).n_live() <= old(self).n_live(),
+            old(bud).n() - final(bud).n() <= c_part_op() + (old(self).n_live() - final(self).n_live()) * c_gc(),
+    {
+        match f {
+            Frame::ResetStream { .. }
+            | Frame::StopSending { .. }
+            | Frame::Stream { .. }
+            | Frame::MaxData(_)
+            | Frame::MaxStreamData { .. }
+            | Frame::MaxStreams { .. }
+            | Frame::DataBlocked(_)
+            | Frame::StreamDataBlocked { .. }
+            | Frame::StreamsBlocked { .. } => {
+                self.on_acked_stream_b(k, f, Tracked(bud));
+            },
+            _ => self.on_acked_other_b(k, f, Tracked(bud)),
+        }
+    }
+
+    #[verifier::spinoff_prover]
+    pub(super) fn on_acked_other_b(&mut self, k: PacketKind, f: &Frame, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            !is_stream_layer_frame(f@),
+            piece_of(f@) matches Some(key) ==> pend_of(old(self).pend@, k).count(key) > 0,
+            old(bud).n() >= c_part_op(),
+        ensures
+            final(self).paths == old(self).paths,
+            final(self).wf(),
+            final(self).frames_kept_np(*old(self)),
+            final(self).pend@ == pend_with(old(self).pend@, k, pend_of(old(self).pend@, k).sub(ms_of(piece_of(f@)))),
+            final(self).hs_done == (if f@ is HandshakeDone {
+                HsDone::Acked
+            } else {
+                old(self).hs_done
+            }),
+            !(f@ is RetireConnectionId) ==> final(self).peer_cids == old(self).peer_cids,
+            f@ is RetireConnectionId ==> final(self).peer_cids.retire_pending_spec() == old(
+                self,
+            ).peer_cids.retire_pending_spec(),
+            final(self).local_cids == old(self).local_cids,
+            old(self).routing_kept(*final(self), k, f@),
+            final(self).streams == old(self).streams,
+            // The CRYPTO context's set update (`on_data_acked_b`), one sending-part worker call (L-QS-1).
+            old(bud).n() - final(bud).n() <= c_part_op(),
+    {
+        proof { reveal(parts::wf_dcids); reveal(parts::wf_parts); }
+        if let Frame::Crypto { .. } = f {
+            return self.acked_crypto_b(k, f, Tracked(bud));
+        }
+        proof {
+            Connection::lemma_report_held(*old(self), k, f@);
+        }
+        let ghost np = pend_with(old(self).pend@, k, pend_of(old(self).pend@, k).sub(ms_of(piece_of(f@))));
+        match f {
+            Frame::ResetStream { .. }
+            | Frame::StopSending { .. }
+            | Frame::Stream { .. }
+            | Frame::MaxData(_)
+            | Frame::MaxStreamData { .. }
+            | Frame::MaxStreams { .. }
+            | Frame::DataBlocked(_)
+            | Frame::StreamDataBlocked { .. }
+            | Frame::StreamsBlocked { .. } => {},
+            Frame::HandshakeDone => self.hs_done = HsDone::Acked,
+            Frame::RetireConnectionId(s) => self.peer_cids.retire_acked(*s),
+            _ => {},
+        }
+        proof {
+            Connection::lemma_report_conn(*old(self), *self, k, f@, np);
+        }
+        self.pend = Ghost(np);
+    }
+
+    /// `on_acked_other_b` on a CRYPTO frame (split from it for the rlimit: no `wf_dcids` reveal here).
+    #[verifier::spinoff_prover]
+    pub(super) fn acked_crypto_b(&mut self, k: PacketKind, f: &Frame, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            !is_stream_layer_frame(f@),
+            f@ is Crypto,
+            piece_of(f@) matches Some(key) ==> pend_of(old(self).pend@, k).count(key) > 0,
+            old(bud).n() >= c_part_op(),
+        ensures
+            final(self).paths == old(self).paths,
+            final(self).wf(),
+            final(self).frames_kept_np(*old(self)),
+            final(self).pend@ == pend_with(old(self).pend@, k, pend_of(old(self).pend@, k).sub(ms_of(piece_of(f@)))),
+            final(self).hs_done == (if f@ is HandshakeDone {
+                HsDone::Acked
+            } else {
+                old(self).hs_done
+            }),
+            !(f@ is RetireConnectionId) ==> final(self).peer_cids == old(self).peer_cids,
+            f@ is RetireConnectionId ==> final(self).peer_cids.retire_pending_spec() == old(
+                self,
+            ).peer_cids.retire_pending_spec(),
+            final(self).local_cids == old(self).local_cids,
+            old(self).routing_kept(*final(self), k, f@),
+            final(self).streams == old(self).streams,
+            // The CRYPTO context's set update (`on_data_acked_b`), one sending-part worker call (L-QS-1).
+            old(bud).n() - final(bud).n() <= c_part_op(),
+    {
+        proof { reveal(parts::wf_parts); }
+        proof {
+            Connection::lemma_report_held(*old(self), k, f@);
+        }
+        let ghost np = pend_with(old(self).pend@, k, pend_of(old(self).pend@, k).sub(ms_of(piece_of(f@))));
+        match f {
+            Frame::Crypto { offset, data } => match k {
+                PacketKind::Initial => {
+                    let ghost c = self.ctx_i;
+                    proof {
+                        lemma_ctx_both(*old(self));
+                        lemma_ctx_done(c, self.live_i);
+                    }
+                    part_acked_b(&mut self.ctx_i, *offset, data.len() as u64, false, Tracked(bud));
+                    proof {
+                        // A discarded space's context is terminal: the ACK leaves it as it was.
+                        if !self.live_i {
+                            assert(self.ctx_i == c);
+                        }
+                        lemma_ctx_done(self.ctx_i, self.live_i);
+                        lemma_ctx_both(*self);
+                    }
+                },
+                PacketKind::Handshake => {
+                    let ghost c = self.ctx_h;
+                    proof {
+                        lemma_ctx_both(*old(self));
+                        lemma_ctx_done(c, self.live_h);
+                    }
+                    part_acked_b(&mut self.ctx_h, *offset, data.len() as u64, false, Tracked(bud));
+                    proof {
+                        if !self.live_h {
+                            assert(self.ctx_h == c);
+                        }
+                        lemma_ctx_done(self.ctx_h, self.live_h);
+                        lemma_ctx_both(*self);
+                    }
+                },
+                PacketKind::OneRtt => {},
+            },
+            _ => {},
+        }
+        proof {
+            Connection::lemma_report_conn(*old(self), *self, k, f@, np);
+        }
+        self.pend = Ghost(np);
+    }
+}
+
+/// One sending-part worker call of a well-formed part is at most `c_part_op()` (heights at most 126).
+proof fn lemma_part_op_le(p: SendStream)
+    requires
+        p.wf(),
+    ensures
+        c_ss1() * (p.ht() + 1) + c_ss2() * crate::ranges::MAX_FLUSH <= c_part_op(),
+{
+    p.lemma_ht_le();
+    assert(c_ss1() * (p.ht() + 1) <= c_ss1() * 127) by (nonlinear_arith)
+        requires
+            p.ht() <= 126,
+    ;
+}
+
+/// `SendStream::on_data_acked_b` within `c_part_op()` (its height bound applied apart, for the rlimit).
+fn part_acked_b(p: &mut SendStream, off: u64, len: u64, fin: bool, Tracked(bud): Tracked<&mut Budget>)
+    requires
+        old(p).wf(),
+        !is_reset(old(p).state()) && len > 0 ==> old(p).in_flight(off, len),
+        old(bud).n() >= c_part_op(),
+    ensures
+        final(p).td_nodes() == old(p).td_nodes(),
+        final(p).td_window() == old(p).td_window(),
+        final(p).wf(),
+        final(p).buffered_spec() <= old(p).buffered_spec(),
+        final(p).held_spec() <= old(p).held_spec(),
+        send_step_ok(old(p).state(), final(p).state()),
+        final(p).all_written() == old(p).all_written(),
+        final(p).fin_written_spec() == old(p).fin_written_spec(),
+        final(p).sent_end_spec() == old(p).sent_end_spec(),
+        final(p).max_spec() == old(p).max_spec(),
+        final(p).reset_spec() == old(p).reset_spec(),
+        final(p).pending_reset_spec() == old(p).pending_reset_spec(),
+        final(p).acked_base_spec() >= old(p).acked_base_spec(),
+        old(p).state() is DataSent ==> (final(p).state() is DataRecvd <==> (
+            final(p).acked_base_spec() == final(p).all_written().len()
+            && final(p).fin_acked_spec())),
+        !(old(p).state() is DataSent) ==> final(p).state() == old(p).state(),
+        (no_data(old(p).state()) || old(p).state() is Ready)
+            ==> *final(p) == *old(p),
+        final(p).flush_point() == old(p).flush_point(),
+        len > 0 && (old(p).state() is Send || old(p).state() is DataSent) && old(p).in_flight(off, len)
+            ==> final(p).flight_spec() == old(p).flight_spec().remove((off, (off + len) as u64)),
+        len > 0 && !old(p).in_flight(off, len) ==> final(p).flight_spec() == old(p).flight_spec()
+            && final(p).ranges_held() == old(p).ranges_held() && final(p).state() == old(p).state()
+            && final(p).acked_base_spec() == old(p).acked_base_spec(),
+        len == 0 ==> final(p).flight_spec() == old(p).flight_spec(),
+        old(bud).n() - final(bud).n() <= c_part_op(),
+{
+    proof {
+        lemma_part_op_le(*p);
+    }
+    p.on_data_acked_b(off, len, fin, Tracked(bud));
+}
+
 } // verus!

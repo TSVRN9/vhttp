@@ -405,4 +405,232 @@ impl Connection {
     }
 }
 
+// ---- The budget forms (FD-7 lane conn, T17-template): twins of the cost carriers above.
+impl Connection {
+    #[verifier::spinoff_prover]
+    pub(super) fn on_ack_frame_b(&mut self, k: PacketKind, a: &AckFrame, now: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: Result<(), u64>)
+        requires
+            old(self).wf(),
+            rfc_ack_ranges_valid(a.largest, a.first_range, a.ranges@),
+            old(bud).n() >= (old(self).n_live() + 1) * c_gc() + c_part_op() * rec_frames(acked_of(a@, old(self).sent(k).inflight_spec())),
+        ensures
+            final(self).paths == old(self).paths,
+            final(self).wf(),
+            final(self).frames_kept(*old(self)),
+            r matches Err(c) ==> c <= VARINT_MAX,
+            final(self).n_live() <= old(self).n_live(),
+            // The acknowledged frames' sending-part updates, one worker call each (L-QS-1; Q16, cat-C15-9b4).
+            old(bud).n() - final(bud).n() <= (old(self).n_live() - final(self).n_live()) * c_gc() + c_part_op() * rec_frames(acked_of(a@, old(self).sent(k).inflight_spec())),
+    {
+        proof { reveal(parts::wf_pieces); reveal(parts::wf_pn); reveal(parts::wf_parts); }
+        let ghost b0 = bud.n();
+        let mut acked: Vec<SentPacket> = Vec::new();
+        proof {
+            lemma_unacked_len(a@, self.sent_i.inflight_spec());
+            lemma_unacked_len(a@, self.sent_h.inflight_spec());
+            lemma_unacked_len(a@, self.sent_1.inflight_spec());
+        }
+        let r = match k {
+            PacketKind::Initial => self.sent_i.on_ack(a, &mut acked),
+            PacketKind::Handshake => self.sent_h.on_ack(a, &mut acked),
+            PacketKind::OneRtt => self.sent_1.on_ack(a, &mut acked),
+        };
+        if r.is_err() {
+            return r;
+        }
+        // D10 (b): the acknowledged records' pieces join `pend`, to leave it frame by frame below.
+        let ghost base = pend_of(old(self).pend@, k);
+        let ghost np = pend_with(old(self).pend@, k, msum(base, rec_pieces(acked@)));
+        proof {
+            assert(acked@ =~= acked_of(a@, old(self).sent(k).inflight_spec()));
+            lemma_rec_pieces_split(a@, old(self).sent(k).inflight_spec());
+            Connection::lemma_take_conn(*old(self), *self, k, acked@, np);
+        }
+        self.pend = Ghost(np);
+        self.recovery.on_ack_received(k, acked.len(), a.delay, now);
+        let mut i: usize = 0;
+        proof {
+            assert(acked@.subrange(0, acked@.len() as int) =~= acked@);
+            assert(acked@.take(0) =~= Seq::<SentPacket>::empty());
+        }
+        while i < acked.len()
+            invariant
+                self.paths == old(self).paths,
+                i <= acked@.len(),
+                self.wf(),
+                self.frames_kept_np(*old(self)),
+                pend_of(self.pend@, k) == msum(base, rec_pieces(acked@.subrange(i as int, acked@.len() as int))),
+                pend_kept_but(old(self).pend@, self.pend@, k),
+                self.n_live() <= old(self).n_live(),
+                acked@ == acked_of(a@, old(self).sent(k).inflight_spec()),
+                b0 == old(bud).n(),
+                b0 >= (old(self).n_live() + 1) * c_gc() + c_part_op() * rec_frames(acked@),
+                b0 - bud.n() <= (old(self).n_live() - self.n_live()) * c_gc() + c_part_op() * rec_frames(acked@.take(i as int)),
+            decreases acked@.len() - i,
+        {
+            proof { reveal(parts::wf_pieces); reveal(parts::wf_pn); reveal(parts::wf_parts); }
+            proof {
+                lemma_pend_rec_step(acked@, i as int, base);
+            }
+            let ghost n0 = self.n_live();
+            let ghost u0 = bud.n();
+            proof {
+                lemma_rec_frames_take(acked@, i as int);
+                lemma_rec_frames_le(acked@, i as int + 1);
+                lemma_ack_room(b0, u0, old(self).n_live(), n0, c_gc(), c_part_op(), rec_frames(acked@),
+                    rec_frames(acked@.take(i as int)), acked@[i as int].frames@.len());
+            }
+            self.on_acked_record_b(
+                k,
+                acked[i].frames.as_slice(),
+                Ghost(msum(base, rec_pieces(acked@.subrange(i as int + 1, acked@.len() as int)))),
+                Tracked(bud),
+            );
+            proof {
+                lemma_ack_step(b0, u0, bud.n(), old(self).n_live(), n0, self.n_live(), c_gc(), c_part_op(),
+                    rec_frames(acked@.take(i as int)), acked@[i as int].frames@.len());
+            }
+            i += 1;
+        }
+        proof {
+            assert(acked@.take(acked@.len() as int) =~= acked@);
+            lemma_pend_end(Seq::<SpecFrame>::empty(), acked@, base);
+            lemma_pend_kept(old(self).pend@, self.pend@, k);
+        }
+        Ok(())
+    }
+
+    #[verifier::spinoff_prover]
+    pub(super) fn on_acked_record_b(&mut self, k: PacketKind, frames: &[Frame], Ghost(rest): Ghost<Multiset<PieceKey>>, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            pend_of(old(self).pend@, k) == frame_pieces(frames_view(frames@)).add(rest),
+            old(bud).n() >= (old(self).n_live() + 1) * c_gc() + c_part_op() * frames@.len(),
+        ensures
+            final(self).paths == old(self).paths,
+            final(self).wf(),
+            final(self).frames_kept_np(*old(self)),
+            final(self).pend@ == pend_with(old(self).pend@, k, rest),
+            final(self).n_live() <= old(self).n_live(),
+            old(bud).n() - final(bud).n() <= (old(self).n_live() - final(self).n_live()) * c_gc() + c_part_op() * frames@.len(),
+    {
+        let ghost b0 = bud.n();
+        let ghost fv = frames_view(frames@);
+        let mut j: usize = 0;
+        proof {
+            assert(fv.subrange(0, fv.len() as int) =~= fv);
+        }
+        // D10 (b): `pend` is the pieces of the frames not yet reported, then `rest`.
+        while j < frames.len()
+            invariant
+                self.paths == old(self).paths,
+                j <= frames@.len(),
+                fv == frames_view(frames@),
+                self.wf(),
+                self.frames_kept_np(*old(self)),
+                pend_of(self.pend@, k) == msum(frame_pieces(fv.subrange(j as int, fv.len() as int)), rest),
+                pend_kept_but(old(self).pend@, self.pend@, k),
+                self.n_live() <= old(self).n_live(),
+                b0 == old(bud).n(),
+                b0 >= (old(self).n_live() + 1) * c_gc() + c_part_op() * frames@.len(),
+                b0 - bud.n() <= (old(self).n_live() - self.n_live()) * c_gc() + c_part_op() * j,
+            decreases frames@.len() - j,
+        {
+            proof {
+                lemma_pend_step(fv, j as int, rest);
+                assert(fv[j as int] == frames@[j as int]@);
+            }
+            let ghost n0 = self.n_live();
+            let ghost u0 = bud.n();
+            proof {
+                lemma_ack_room(b0, u0, old(self).n_live(), n0, c_gc(), c_part_op(), frames@.len() as nat, j as nat, 1);
+            }
+            self.on_acked_frame_b(k, &frames[j], Tracked(bud));
+            proof {
+                lemma_ack_step(b0, u0, bud.n(), old(self).n_live(), n0, self.n_live(), c_gc(), c_part_op(), j as nat, 1);
+            }
+            j += 1;
+        }
+        proof {
+            lemma_pend_end(fv, Seq::<SentPacket>::empty(), rest);
+            lemma_pend_kept(old(self).pend@, self.pend@, k);
+        }
+    }
+}
+
+// ---- The ACK twins' budget arithmetic (FD-7 lane conn).
+
+/// The frames the records `s` hold, summed: an ACK's sending-part worker calls are at most these (L-QC-1).
+pub open spec fn rec_frames(s: Seq<SentPacket>) -> nat
+    decreases s.len(),
+{
+    if s.len() == 0 {
+        0
+    } else {
+        rec_frames(s.drop_last()) + s.last().frames@.len()
+    }
+}
+
+pub proof fn lemma_rec_frames_take(s: Seq<SentPacket>, i: int)
+    requires
+        0 <= i < s.len(),
+    ensures
+        rec_frames(s.take(i + 1)) == rec_frames(s.take(i)) + s[i].frames@.len(),
+{
+    assert(s.take(i + 1).drop_last() =~= s.take(i));
+}
+
+pub proof fn lemma_rec_frames_le(s: Seq<SentPacket>, i: int)
+    requires
+        0 <= i <= s.len(),
+    ensures
+        rec_frames(s.take(i)) <= rec_frames(s),
+    decreases s.len() - i,
+{
+    if i == s.len() {
+        assert(s.take(i) =~= s);
+    } else {
+        lemma_rec_frames_take(s, i);
+        lemma_rec_frames_le(s, i + 1);
+    }
+}
+
+/// Before a call in an ACK loop: what is left covers its `f` worker calls and its removal room.
+pub proof fn lemma_ack_room(b0: nat, u0: nat, n_old: nat, n0: nat, cg: nat, cp: nat, tot: nat, p: nat, f: nat)
+    requires
+        b0 >= (n_old + 1) * cg + cp * tot,
+        b0 - u0 <= (n_old - n0) * cg + cp * p,
+        p + f <= tot,
+        n0 <= n_old,
+    ensures
+        u0 >= (n0 + 1) * cg + cp * f,
+        u0 >= cp * f + cg,
+{
+    assert(u0 >= (n0 + 1) * cg + cp * f) by (nonlinear_arith)
+        requires
+            b0 >= (n_old + 1) * cg + cp * tot,
+            b0 - u0 <= (n_old - n0) * cg + cp * p,
+            p + f <= tot,
+            n0 <= n_old,
+    ;
+    assert((n0 + 1) * cg >= cg) by (nonlinear_arith);
+}
+
+/// After a call in an ACK loop: the spent budget adds up.
+pub proof fn lemma_ack_step(b0: nat, u0: nat, u1: nat, n_old: nat, n0: nat, n1: nat, cg: nat, cp: nat, p: nat, f: nat)
+    requires
+        b0 - u0 <= (n_old - n0) * cg + cp * p,
+        u0 - u1 <= cp * f + (n0 - n1) * cg,
+        n1 <= n0 <= n_old,
+    ensures
+        b0 - u1 <= (n_old - n1) * cg + cp * (p + f),
+{
+    assert(b0 - u1 <= (n_old - n1) * cg + cp * (p + f)) by (nonlinear_arith)
+        requires
+            b0 - u0 <= (n_old - n0) * cg + cp * p,
+            u0 - u1 <= cp * f + (n0 - n1) * cg,
+            n1 <= n0 <= n_old,
+    ;
+}
+
 } // verus!

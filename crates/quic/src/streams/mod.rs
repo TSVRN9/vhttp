@@ -78,6 +78,9 @@ mod recv;
 mod send;
 mod test_support;
 
+// The conn lane's per-frame ACK and loss bound (FD-7 lane conn).
+pub use acked::*;
+
 verus! {
 
 // ponytail: linear scan over open streams, bounded by our advertised stream windows; HashMap if concurrency grows past ~100.

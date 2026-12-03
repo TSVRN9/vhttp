@@ -548,4 +548,35 @@ impl Streams {
     }
 }
 
+/// One sending-part worker call (`on_data_acked` / `on_data_lost` and their `_b` twins) at most: heights at most 126
+/// (`SendStream::lemma_ht_le`). The conn lane's per-frame ACK and loss bound (L-QS-1).
+pub open spec fn c_part_op() -> nat {
+    c_ss1() * 127 + c_ss2() * (crate::ranges::MAX_FLUSH as nat)
+}
+
+/// `on_frame_acked_b` / `on_frame_lost_b`'s sending-part cost is at most one worker call (FD-7 lane conn).
+pub proof fn lemma_ack_send_cost_le(s: Streams, f: SpecFrame)
+    requires
+        s.wf(),
+    ensures
+        ack_send_cost(s, f) <= c_part_op(),
+        ack_send_cost_lost(s, f) <= c_part_op(),
+{
+    reveal(wf_limits);
+    reveal(wf_flow);
+    reveal(wf_send_buf);
+    reveal(wf_entries);
+    if let SpecFrame::Stream { stream_id, .. } = f {
+        if has_id(s.entries@, stream_id) {
+            let k = choose|k: int| 0 <= k < s.entries@.len() && (#[trigger] s.entries@[k]).id == stream_id;
+            assert(entry_ok(s.entries@[k], s.rx_bidi, s.rx_uni));
+            if let Some(p) = s.entries@[k].send {
+                p.lemma_ht_le();
+                assert(c_ss1() * (p.ht() + 1) <= c_ss1() * 127) by (nonlinear_arith)
+                    requires p.ht() <= 126;
+            }
+        }
+    }
+}
+
 } // verus!
