@@ -8,6 +8,7 @@ use crate::ch_ext::*;
 use crate::client_hello::*;
 #[allow(unused_imports)]
 use crate::pl::*;
+use crate::codes::*;
 use byteq::capvec::CapVec;
 use vstd::prelude::*;
 
@@ -23,6 +24,12 @@ pub const F_SC: u8 = 6;
 pub const F_AL: u8 = 7;
 pub const F_SN: u8 = 8;
 pub const F_TP: u8 = 9;
+/// The byte field a u16 body's reference list lives in.
+pub open spec fn l16_fld(t: u16) -> u8 {
+    if t == EXT_SUPPORTED_VERSIONS { F_SV } else if t == EXT_SUPPORTED_GROUPS { F_SG }
+    else if t == EXT_SIGNATURE_ALGORITHMS { F_SA } else { F_SC }
+}
+
 pub const KEPT_CAP: usize = 0x1_0000;
 
 #[derive(Clone, Copy)]
@@ -56,6 +63,8 @@ impl ChKept {
             Seq::empty()
         }
     }
+
+    pub closed spec fn bytes_pub(&self, i: int) -> Seq<u8> { self.bytes(i) }
 
     pub closed spec fn on(&self, i: int) -> bool { self.f@[i].on }
 
@@ -217,13 +226,32 @@ impl ChKept {
 
     pub proof fn lemma_lens(&self)
         requires self.wf(),
-        ensures forall|i: int| 0 <= i < 10 ==> (#[trigger] self.bytes(i)).len() <= 0x1_0000,
+        ensures
+            forall|i: int| 0 <= i < 10 ==> (#[trigger] self.bytes(i)).len() <= 0x1_0000,
+            forall|i: int| 0 <= i < 10 ==> (#[trigger] self.bytes_pub(i)).len() <= 0x1_0000,
     {
         self.buf.lemma_wf();
         assert forall|i: int| 0 <= i < 10 implies (#[trigger] self.bytes(i)).len() <= 0x1_0000 by {
             if self.f@[i].on {
                 assert(self.bytes(i).len() == self.f@[i].len as int);
             }
+        }
+    }
+
+    pub proof fn lemma_ref(&self, cfg: CfgTable, t: u16)
+        requires self.wf(), is_l16(t),
+        ensures l16_ref(ChEnv { cfg, k: Some(self.view()) }, t) == u16s(self.bytes(l16_fld(t) as int)),
+    {
+        self.lemma_view();
+        if !self.on(F_SG as int) { }
+        if t == EXT_SUPPORTED_VERSIONS {
+            assert(F_SV == 3);
+        } else if t == EXT_SUPPORTED_GROUPS {
+            assert(F_SG == 4);
+        } else if t == EXT_SIGNATURE_ALGORITHMS {
+            assert(F_SA == 5);
+        } else {
+            assert(F_SC == 6);
         }
     }
 
