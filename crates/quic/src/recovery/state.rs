@@ -1102,6 +1102,97 @@ impl Recovery {
             }
         }
     }
+
+    pub fn on_sent(
+        &mut self,
+        k: PacketKind,
+        pn: u64,
+        time: u64,
+        q: PathId,
+        size: u64,
+        in_flight: bool,
+        probe: bool,
+        Tracked(b): Tracked<&mut Budget>,
+    )
+        requires
+            old(self).wf_r(),
+            old(self).v().cc.contains_key(q),
+            size <= MAX_DATAGRAM,
+            in_flight ==> old(self).v().records_total < MAX_RECORDS,
+            in_flight && !probe ==> size <= send_room_spec(old(self).v(), q),
+            old(b).n() >= x_rec(0),
+        ensures
+            final(self).wf_r(),
+            rec_step_sent(old(self).v(), final(self).v(), k, pn, time, q, size, in_flight, probe),
+            old(b).n() - final(b).n() <= x_rec(0),
+    {
+        proof {
+            lemma_rec_cost_values();
+        }
+        tick(Tracked(b), 1);
+        let i = Self::idx(k);
+        if !in_flight {
+            self.ack_only_last[i] = Some((pn, time, q));
+            proof {
+                Self::lemma_v_frame(old(self), self);
+                Self::lemma_parts_frame(old(self), self);
+                assert(self.v().ack_only_last =~= old(self).v().ack_only_last.update(sp(k), Some((pn, time, q))));
+                lemma_pres_sent(old(self).v(), self.v(), k, pn, time, q, size, in_flight, probe);
+            }
+            return;
+        }
+        let j = self.find(q, Tracked(b));
+        proof {
+            old(self).lemma_slot(j as int);
+            old(self).lemma_sb_slot(j as int, i as int);
+            let o = old(self).v();
+            assert(o.cc[q].bytes_in_flight == sb(o, 0, q) + sb(o, 1, q) + sb(o, 2, q));
+            assert(o.space_count[i as int] <= o.records_total);
+        }
+        let mut x = self.slots[j];
+        let base = if x.touched[i] {
+            x.bytes[i]
+        } else {
+            0
+        };
+        x.cc.add_bytes(size);
+        x.bytes[i] = base + size;
+        x.touched[i] = true;
+        self.slots[j] = x;
+        self.space_count[i] = self.space_count[i] + 1;
+        self.records_total = self.records_total + 1;
+        self.mark_next[i] = false;
+        if probe {
+            self.probes_owed[i] = 0;
+            if Self::first_is(self.probe_first, k) {
+                self.probe_first = None;
+            }
+        } else {
+            self.burst_sent = self.burst_sent.saturating_add(size);
+        }
+        proof {
+            let o = old(self).v();
+            let v = self.v();
+            Self::lemma_set_slot(old(self), self, j as int, x);
+            assert forall|kk: int| 0 <= kk < 3 && kk != i implies #[trigger] smap(self.slots@, self.n as nat, f_sb(kk))
+                == smap(old(self).slots@, old(self).n as nat, f_sb(kk)) by {
+                assert(x.touched[kk] == old(self).slots@[j as int].touched[kk]);
+                assert(x.bytes[kk] == old(self).slots@[j as int].bytes[kk]);
+            }
+            assert(v.space_bytes =~= o.space_bytes.update(i as int, o.space_bytes[i as int].insert(q, (sb(o, i as int, q) + size) as u64)));
+            assert(v.space_count =~= o.space_count.update(i as int, o.space_count[i as int] + 1));
+            assert(v.mark_next =~= o.mark_next.update(i as int, false));
+            if probe {
+                assert(v.probes_owed =~= o.probes_owed.update(i as int, 0));
+            } else {
+                assert(v.probes_owed =~= o.probes_owed);
+            }
+            assert(self.backlog_v() =~= old(self).backlog_v());
+            assert(rec_step_sent(o, v, k, pn, time, q, size, in_flight, probe));
+            lemma_pres_sent(o, v, k, pn, time, q, size, in_flight, probe);
+            Self::lemma_parts_slot(old(self), self, j as int, x);
+        }
+    }
 }
 
 } // verus!
