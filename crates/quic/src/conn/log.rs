@@ -1,0 +1,112 @@
+//! What `wf` says of the ghost log.
+
+use super::*;
+
+verus! {
+
+broadcast use crate::crx::lemma_crx_ok_closed;
+
+/// The `Sent` sizes of an amplification trace, in order.
+pub open spec fn sent_entries(t: Seq<AmpEv>) -> Seq<nat>
+    decreases t.len(),
+{
+    if t.len() == 0 {
+        Seq::empty()
+    } else {
+        match t.last() {
+            AmpEv::Sent(n) => sent_entries(t.drop_last()).push(n),
+            _ => sent_entries(t.drop_last()),
+        }
+    }
+}
+
+/// The lengths of the datagrams logged on path `q`, in order.
+pub open spec fn log_sends(log: Seq<SpecOutDatagram>, q: PathId) -> Seq<nat>
+    decreases log.len(),
+{
+    if log.len() == 0 {
+        Seq::empty()
+    } else if log.last().path == q {
+        log_sends(log.drop_last(), q).push(out_datagram_len(log.last()))
+    } else {
+        log_sends(log.drop_last(), q)
+    }
+}
+
+/// The packet numbers of the packets of kind `k`, in order.
+pub open spec fn packets_pns(s: Seq<SpecOutPacket>, k: PacketKind) -> Seq<u64>
+    decreases s.len(),
+{
+    if s.len() == 0 {
+        Seq::empty()
+    } else if s.last().kind == k {
+        packets_pns(s.drop_last(), k).push(s.last().pn)
+    } else {
+        packets_pns(s.drop_last(), k)
+    }
+}
+
+/// The packet numbers of space `k` across the log, in order.
+pub open spec fn log_pns(log: Seq<SpecOutDatagram>, k: PacketKind) -> Seq<u64>
+    decreases log.len(),
+{
+    if log.len() == 0 {
+        Seq::empty()
+    } else {
+        log_pns(log.drop_last(), k) + packets_pns(log.last().packets, k)
+    }
+}
+
+/// Strictly increasing, and below `next` (`SentPackets::next_pn`).
+pub open spec fn pns_ok(s: Seq<u64>, next: u64) -> bool {
+    &&& forall|i: int, j: int| 0 <= i < j < s.len() ==> #[trigger] s[i] < #[trigger] s[j]
+    &&& forall|i: int| 0 <= i < s.len() ==> #[trigger] s[i] < next
+}
+
+/// Some active peer CID we have used is `c`. An unused one is held by no path, so `use_next()`
+/// gives a new destination its own CID, and every CID we send with has its token in
+/// `used_tokens()`.
+pub open spec fn used_cid(e: Seq<PeerEntry>, c: Seq<u8>) -> bool {
+    exists|i: int| 0 <= i < e.len() && (#[trigger] e[i]).1@ == c && e[i].3
+}
+
+/// `cid_updates` carries our CIDs only; `poll_cid_updates` adds the token updates.
+pub open spec fn cids_only(s: Seq<CidUpdate>) -> bool {
+    forall|i: int| 0 <= i < s.len() ==> #[trigger] s[i] is Add || s[i] is Remove
+}
+
+/// No `AddToken` precedes a `RemoveToken`: otherwise a connection briefly holds more than
+/// `PEER_CID_CAP` tokens, and with every connection at the cap `AddToken` fails at `MAX_TOKENS`.
+pub open spec fn removes_before_adds(s: Seq<CidUpdate>) -> bool {
+    forall|i: int, j: int|
+        0 <= i < j < s.len() && #[trigger] s[i] is AddToken ==> !(#[trigger] s[j] is RemoveToken)
+}
+
+/// Each token update in `s` is a real change from `before` to `after`.
+pub open spec fn tokens_changed(s: Seq<CidUpdate>, before: Seq<[u8; 16]>, after: Seq<[u8; 16]>) -> bool {
+    forall|i: int|
+        0 <= i < s.len() ==> match #[trigger] s[i] {
+            CidUpdate::RemoveToken(t) => before.contains(t) && !after.contains(t),
+            CidUpdate::AddToken(t) => after.contains(t) && !before.contains(t),
+            _ => true,
+        }
+}
+
+/// `s` holds a token update for every change from `before` to `after`.
+pub open spec fn tokens_covered(s: Seq<CidUpdate>, before: Seq<[u8; 16]>, after: Seq<[u8; 16]>) -> bool {
+    &&& forall|i: int|
+        0 <= i < before.len() && !after.contains(before[i]) ==> s.contains(
+            CidUpdate::RemoveToken(#[trigger] before[i]),
+        )
+    &&& forall|i: int|
+        0 <= i < after.len() && !before.contains(after[i]) ==> s.contains(
+            CidUpdate::AddToken(#[trigger] after[i]),
+        )
+}
+
+/// The reason phrase a close keeps: its first 64 bytes (`Lifecycle::enter_closing`'s cap).
+pub open spec fn reason_cap(r: Seq<u8>) -> Seq<u8> {
+    r.take(if r.len() > 64 { 64int } else { r.len() as int })
+}
+
+} // verus!
