@@ -12,6 +12,13 @@ impl<'a> QuicServer<'a> {
         ensures
             r == self.has_backlog_spec(),
     {
+        reveal(wf_h3);
+        reveal(wf_hs);
+        reveal(wf_log);
+        reveal(wf_init);
+        reveal(wf_fed);
+        reveal(wf_phase);
+        reveal(wf_stash);
         let c = self.h3.conn();
         self.crypto_pending() || (matches!(c.phase(), Phase::Open) && c.has_stream_backlog()) || c.teardown_pending()
     }
@@ -34,6 +41,20 @@ impl<'a> QuicServer<'a> {
             Self::pump_backlog_ensures(*old(self), *final(self), old(app)@, final(app)@, res),
     {
         hide(Connection::backlog_step_ensures);
+        reveal(wf_h3);
+        reveal(wf_hs);
+        reveal(wf_log);
+        reveal(wf_init);
+        reveal(wf_fed);
+        reveal(wf_phase);
+        reveal(wf_stash);
+        reveal(wf_h3);
+        reveal(wf_hs);
+        reveal(wf_log);
+        reveal(wf_init);
+        reveal(wf_fed);
+        reveal(wf_phase);
+        reveal(wf_stash);
         let ghost mut work: nat = 0;
         let was = self.h3.conn().handshake_complete();
         let ghost c0 = self.h3.conn_spec();
@@ -173,6 +194,13 @@ impl<'a> QuicServer<'a> {
             // step (D14, 9b5).
             cost@ <= 19 * B_PUMP + 5609 + 2 * c_retire(),
     {
+        reveal(wf_h3);
+        reveal(wf_hs);
+        reveal(wf_log);
+        reveal(wf_init);
+        reveal(wf_fed);
+        reveal(wf_phase);
+        reveal(wf_stash);
         let ghost mut work: nat = 0;
         let ghost c0 = self.h3.conn_spec();
         let ghost s0 = self.stash;
@@ -257,6 +285,13 @@ impl<'a> QuicServer<'a> {
             !(old(self).conn_spec().phase_spec() is Open) ==> (forall|k: PacketKind|
                 #[trigger] final(self).conn_spec().crypto_held(k) == 0),
     {
+        reveal(wf_h3);
+        reveal(wf_hs);
+        reveal(wf_log);
+        reveal(wf_init);
+        reveal(wf_fed);
+        reveal(wf_phase);
+        reveal(wf_stash);
         if matches!(self.h3.conn().phase(), Phase::Open) {
             return Ghost(0);
         }
@@ -287,6 +322,13 @@ impl<'a> QuicServer<'a> {
         ensures
             Self::retire_closed_ensures(*old(self), *final(self), cost),
     {
+        reveal(wf_h3);
+        reveal(wf_hs);
+        reveal(wf_log);
+        reveal(wf_init);
+        reveal(wf_fed);
+        reveal(wf_phase);
+        reveal(wf_stash);
         let ghost mut work: nat = 0;
         let ghost q0 = *self;
         if self.h3.conn().is_closed() {

@@ -14,6 +14,13 @@ impl<'a> QuicServer<'a> {
         ensures
             Self::transmit_ensures(*old(self), *final(self), now, final(out)@, r),
     {
+        reveal(wf_h3);
+        reveal(wf_hs);
+        reveal(wf_log);
+        reveal(wf_init);
+        reveal(wf_fed);
+        reveal(wf_phase);
+        reveal(wf_stash);
         let ghost c0 = self.h3.conn_spec();
         let r = quic::pipeline::transmit(self.h3.conn_mut(), now, &self.keys, out);
         proof {
@@ -33,6 +40,13 @@ impl<'a> QuicServer<'a> {
         ensures
             Self::on_timeout_ensures(*old(self), *final(self), now, old(app)@, final(app)@),
     {
+        reveal(wf_h3);
+        reveal(wf_hs);
+        reveal(wf_log);
+        reveal(wf_init);
+        reveal(wf_fed);
+        reveal(wf_phase);
+        reveal(wf_stash);
         let ghost c0 = self.h3.conn_spec();
         self.h3.on_timeout(now, rand, app);
         proof {
@@ -51,6 +65,13 @@ impl<'a> QuicServer<'a> {
         ensures
             Self::poll_cid_updates_ensures(*old(self), *final(self)),
     {
+        reveal(wf_h3);
+        reveal(wf_hs);
+        reveal(wf_log);
+        reveal(wf_init);
+        reveal(wf_fed);
+        reveal(wf_phase);
+        reveal(wf_stash);
         let ghost c0 = self.h3.conn_spec();
         self.h3.conn_mut().poll_cid_updates(out);
         proof {
@@ -70,6 +91,13 @@ impl<'a> QuicServer<'a> {
         ensures
             Self::on_reset_candidate_ensures(*old(self), *final(self), old(app)@, final(app)@),
     {
+        reveal(wf_h3);
+        reveal(wf_hs);
+        reveal(wf_log);
+        reveal(wf_init);
+        reveal(wf_fed);
+        reveal(wf_phase);
+        reveal(wf_stash);
         let ghost c0 = self.h3.conn_spec();
         self.h3.conn_mut().on_reset_candidate(tail, now);
         let ghost c1 = self.h3.conn_spec();
@@ -94,6 +122,13 @@ impl<'a> QuicServer<'a> {
         ensures
             Self::send_response_ensures(*old(self), *final(self), old(app)@, final(app)@, r),
     {
+        reveal(wf_h3);
+        reveal(wf_hs);
+        reveal(wf_log);
+        reveal(wf_init);
+        reveal(wf_fed);
+        reveal(wf_phase);
+        reveal(wf_stash);
         let ghost c0 = self.h3.conn_spec();
         let r = self.h3.send_response(id, resp, app);
         proof {
@@ -126,6 +161,13 @@ impl<'a> QuicServer<'a> {
         ensures
             r matches Some(t) ==> later(t, now),
     {
+        reveal(wf_h3);
+        reveal(wf_hs);
+        reveal(wf_log);
+        reveal(wf_init);
+        reveal(wf_fed);
+        reveal(wf_phase);
+        reveal(wf_stash);
         self.on_timeout(now, rand, app);
         let ghost c1 = self.conn_spec();
         let mut v: Vec<CidUpdate> = Vec::new();

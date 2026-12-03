@@ -21,6 +21,13 @@ impl<'a> QuicServer<'a> {
         ensures
             Self::accept_ensures(old(app)@, final(app)@, d@, res),
     {
+        reveal(wf_h3);
+        reveal(wf_hs);
+        reveal(wf_log);
+        reveal(wf_init);
+        reveal(wf_fed);
+        reveal(wf_phase);
+        reveal(wf_stash);
         let ghost mut work: nat = 0;
         let dcid = match initial_dcid(d) {
             Some(x) => x,
@@ -64,6 +71,13 @@ impl<'a> QuicServer<'a> {
             s.core_ok(),
             s.conn_spec() == c,
     {
+        reveal(wf_h3);
+        reveal(wf_hs);
+        reveal(wf_log);
+        reveal(wf_init);
+        reveal(wf_fed);
+        reveal(wf_phase);
+        reveal(wf_stash);
         let mut tp: Vec<u8> = Vec::new();
         serialize_server_params(c.local_params(), &mut tp);
         let ghost cs = c;
@@ -98,6 +112,13 @@ impl<'a> QuicServer<'a> {
             // The CRYPTO reads and the completing call's retires (`tls_step`), then a close's retires.
             cost@ <= 2 * (19 * max + 5609) + 5 * c_retire(),
     {
+        reveal(wf_h3);
+        reveal(wf_hs);
+        reveal(wf_log);
+        reveal(wf_init);
+        reveal(wf_fed);
+        reveal(wf_phase);
+        reveal(wf_stash);
         self.sync_keys();
         let Ghost(c1) = self.tls_step(now, r, max);
         let Ghost(c2) = self.accept_settle(app);
@@ -125,6 +146,13 @@ impl<'a> QuicServer<'a> {
             // A close's retires (`drop_if_closed`). Excluded: `h3.pump` (9b4).
             cost@ <= 3 * c_retire(),
     {
+        reveal(wf_h3);
+        reveal(wf_hs);
+        reveal(wf_log);
+        reveal(wf_init);
+        reveal(wf_fed);
+        reveal(wf_phase);
+        reveal(wf_stash);
         let ghost c0 = self.h3.conn_spec();
         self.h3.pump(app);
         proof {
