@@ -41,18 +41,21 @@ pub open spec fn gb(t: T3<[u8; 16]>, c: ConnId, x: Seq<u8>) -> Option<[u8; 16]> 
     g3(t, c, tw0(x), tw1(x))
 }
 
+#[verifier::opaque]
 pub open spec fn cid_idx(t: T3<ConnId>, s: Seq<(Seq<u8>, ConnId)>) -> bool {
     &&& ok3(t)
     &&& cnt3(t) == s.len()
     &&& forall|k: Seq<u8>| k.len() <= MAX_CID_LEN ==> #[trigger] gc(t, k) == find_key(s, k)
 }
 
+#[verifier::opaque]
 pub open spec fn tok_idx(t: T3<ConnId>, key: Seq<u8>, s: Seq<(Seq<u8>, ConnId)>) -> bool {
     &&& ok3(t)
     &&& cnt3(t) == s.len()
     &&& forall|x: Seq<u8>| x.len() == 16 ==> #[trigger] gt(t, key, x) == find_key(s, x)
 }
 
+#[verifier::opaque]
 pub open spec fn tbc_idx(t: T3<[u8; 16]>, s: Seq<(Seq<u8>, ConnId)>) -> bool {
     &&& ok3(t)
     &&& cnt3(t) == s.len()
@@ -63,6 +66,7 @@ pub open spec fn tbc_idx(t: T3<[u8; 16]>, s: Seq<(Seq<u8>, ConnId)>) -> bool {
 }
 
 /// Connection `c`'s own CID set.
+#[verifier::opaque]
 pub open spec fn set_ok(t: T3<Ghost<Seq<u8>>>, c: ConnId, s: Seq<(Seq<u8>, ConnId)>) -> bool {
     &&& ok3(t)
     &&& cnt3(t) == count_of(s, c)
@@ -72,6 +76,7 @@ pub open spec fn set_ok(t: T3<Ghost<Seq<u8>>>, c: ConnId, s: Seq<(Seq<u8>, ConnI
     &&& forall|k: Seq<u8>| k.len() <= MAX_CID_LEN && find_key(s, k) == Some(c) ==> #[trigger] gc(t, k) is Some
 }
 
+#[verifier::opaque]
 pub open spec fn conns_ok(t: Tree<ConnEntry>, s: Seq<(Seq<u8>, ConnId)>, conns: Seq<ConnId>) -> bool {
     &&& small(t)
     &&& seq(t).len() == conns.len()
@@ -102,6 +107,11 @@ pub proof fn lemma_cid_push(t: T3<ConnId>, t2: T3<ConnId>, s: Seq<(Seq<u8>, Conn
     ensures
         cid_idx(t2, s.push((k, c))),
 {
+    reveal(cid_idx);
+    reveal(tok_idx);
+    reveal(tbc_idx);
+    reveal(set_ok);
+    reveal(conns_ok);
     assert forall|k2: Seq<u8>| k2.len() <= MAX_CID_LEN implies #[trigger] gc(t2, k2) == find_key(s.push((k, c)), k2) by {
         lemma_find_push(s, (k, c), k2);
         if enc_cid(k2) == enc_cid(k) {
@@ -126,6 +136,11 @@ pub proof fn lemma_cid_remove(t: T3<ConnId>, t2: T3<ConnId>, s: Seq<(Seq<u8>, Co
     ensures
         cid_idx(t2, s.remove(i)),
 {
+    reveal(cid_idx);
+    reveal(tok_idx);
+    reveal(tbc_idx);
+    reveal(set_ok);
+    reveal(conns_ok);
     lemma_remove_first(s, k, i);
     assert forall|k2: Seq<u8>| k2.len() <= MAX_CID_LEN implies #[trigger] gc(t2, k2) == find_key(s.remove(i), k2) by {
         if enc_cid(k2) == enc_cid(k) {
@@ -149,6 +164,11 @@ pub proof fn lemma_tkey_inj(key: Seq<u8>, x1: Seq<u8>, x2: Seq<u8>)
     ensures
         x1 == x2,
 {
+    reveal(cid_idx);
+    reveal(tok_idx);
+    reveal(tbc_idx);
+    reveal(set_ok);
+    reveal(conns_ok);
     lemma_tok_inj(x1, x2);
 }
 
@@ -171,6 +191,11 @@ pub proof fn lemma_tok_push(
     ensures
         tok_idx(t2, key, s.push((x0, c))),
 {
+    reveal(cid_idx);
+    reveal(tok_idx);
+    reveal(tbc_idx);
+    reveal(set_ok);
+    reveal(conns_ok);
     assert forall|x: Seq<u8>| x.len() == 16 implies #[trigger] gt(t2, key, x) == find_key(s.push((x0, c)), x) by {
         lemma_find_push(s, (x0, c), x);
         if tkey(key, x) == tkey(key, x0) {
@@ -202,6 +227,11 @@ pub proof fn lemma_tok_remove(
     ensures
         tok_idx(t2, key, s.remove(i)),
 {
+    reveal(cid_idx);
+    reveal(tok_idx);
+    reveal(tbc_idx);
+    reveal(set_ok);
+    reveal(conns_ok);
     lemma_remove_first(s, x0, i);
     assert forall|x: Seq<u8>| x.len() == 16 implies #[trigger] gt(t2, key, x) == find_key(s.remove(i), x) by {
         if tkey(key, x) == tkey(key, x0) {
@@ -232,6 +262,11 @@ pub proof fn lemma_tbc_push(
     ensures
         tbc_idx(t2, s.push((arr@, c))),
 {
+    reveal(cid_idx);
+    reveal(tok_idx);
+    reveal(tbc_idx);
+    reveal(set_ok);
+    reveal(conns_ok);
     let s2 = s.push((arr@, c));
     assert forall|c2: u64, a: u64, b: u64| #[trigger]
         g3(t2, c2, a, b) matches Some(arr2) ==> tw0(arr2@) == a && tw1(arr2@) == b && find_key(s2, arr2@) == Some(
@@ -286,6 +321,11 @@ pub proof fn lemma_tbc_remove(
     ensures
         tbc_idx(t2, s.remove(i)),
 {
+    reveal(cid_idx);
+    reveal(tok_idx);
+    reveal(tbc_idx);
+    reveal(set_ok);
+    reveal(conns_ok);
     let s2 = s.remove(i);
     lemma_remove_first(s, x0, i);
     assert(find_key(s, x0) == Some(c)) by {
@@ -331,6 +371,11 @@ pub proof fn lemma_set_transfer(t: T3<Ghost<Seq<u8>>>, c: ConnId, s: Seq<(Seq<u8
     ensures
         set_ok(t, c, s2),
 {
+    reveal(cid_idx);
+    reveal(tok_idx);
+    reveal(tbc_idx);
+    reveal(set_ok);
+    reveal(conns_ok);
     assert forall|x: u64, y: u64, z: u64| #[trigger]
         g3(t, x, y, z) matches Some(g) ==> (x, y, z) == enc_cid(g@) && g@.len() <= MAX_CID_LEN && find_key(s2, g@)
         == Some(c) by {
@@ -364,6 +409,11 @@ pub proof fn lemma_set_push(
     ensures
         set_ok(t2, c, s.push((k, c))),
 {
+    reveal(cid_idx);
+    reveal(tok_idx);
+    reveal(tbc_idx);
+    reveal(set_ok);
+    reveal(conns_ok);
     let s2 = s.push((k, c));
     lemma_count_push(s, (k, c), c);
     assert forall|x: u64, y: u64, z: u64| #[trigger]
@@ -410,6 +460,11 @@ pub proof fn lemma_set_remove(
     ensures
         set_ok(t2, c, s.remove(i)),
 {
+    reveal(cid_idx);
+    reveal(tok_idx);
+    reveal(tbc_idx);
+    reveal(set_ok);
+    reveal(conns_ok);
     let s2 = s.remove(i);
     lemma_remove_first(s, k, i);
     lemma_count_remove(s, i, c);
@@ -458,6 +513,11 @@ pub proof fn lemma_conns_step(
     ensures
         conns_ok(t2, s2, conns2),
 {
+    reveal(cid_idx);
+    reveal(tok_idx);
+    reveal(tbc_idx);
+    reveal(set_ok);
+    reveal(conns_ok);
     assert forall|x: u64| #[trigger] mget(t2, x) is Some <==> member(conns2, x) by {
         if x != c {
             assert(mget(t, x) is Some <==> member(conns, x));
@@ -481,6 +541,11 @@ pub proof fn lemma_set_empty(c: ConnId, s: Seq<(Seq<u8>, ConnId)>)
     ensures
         set_ok(None::<Box<Node<T2<Ghost<Seq<u8>>>>>>, c, s),
 {
+    reveal(cid_idx);
+    reveal(tok_idx);
+    reveal(tbc_idx);
+    reveal(set_ok);
+    reveal(conns_ok);
     lemma_ok3_empty::<Ghost<Seq<u8>>>();
     assert forall|k: Seq<u8>| k.len() <= MAX_CID_LEN && find_key(s, k) == Some(c) implies #[trigger] gc(
         None::<Box<Node<T2<Ghost<Seq<u8>>>>>>,
@@ -488,6 +553,91 @@ pub proof fn lemma_set_empty(c: ConnId, s: Seq<(Seq<u8>, ConnId)>)
     ) is Some by {
         lemma_owned_count(s, k, c);
     }
+}
+
+// =====================================================================================================================
+// Reading the invariant (its pieces are opaque)
+// =====================================================================================================================
+
+pub proof fn lemma_cid_get(t: T3<ConnId>, s: Seq<(Seq<u8>, ConnId)>, k: Seq<u8>)
+    requires
+        cid_idx(t, s),
+    ensures
+        ok3(t),
+        cnt3(t) == s.len(),
+        k.len() <= MAX_CID_LEN ==> gc(t, k) == find_key(s, k),
+{
+    reveal(cid_idx);
+}
+
+pub proof fn lemma_tok_get(t: T3<ConnId>, key: Seq<u8>, s: Seq<(Seq<u8>, ConnId)>, x: Seq<u8>)
+    requires
+        tok_idx(t, key, s),
+    ensures
+        ok3(t),
+        cnt3(t) == s.len(),
+        x.len() == 16 ==> gt(t, key, x) == find_key(s, x),
+{
+    reveal(tok_idx);
+}
+
+pub proof fn lemma_tbc_get(t: T3<[u8; 16]>, s: Seq<(Seq<u8>, ConnId)>, c: ConnId, x: Seq<u8>)
+    requires
+        tbc_idx(t, s),
+    ensures
+        ok3(t),
+        cnt3(t) == s.len(),
+        x.len() == 16 ==> ((gb(t, c, x) is Some) == (find_key(s, x) == Some(c))),
+{
+    reveal(tbc_idx);
+    if x.len() == 16 {
+        if let Some(arr) = gb(t, c, x) {
+            lemma_tok_inj(arr@, x);
+        }
+    }
+}
+
+pub proof fn lemma_set_get(t: T3<Ghost<Seq<u8>>>, c: ConnId, s: Seq<(Seq<u8>, ConnId)>, k: Seq<u8>)
+    requires
+        set_ok(t, c, s),
+    ensures
+        ok3(t),
+        cnt3(t) == count_of(s, c),
+        k.len() <= MAX_CID_LEN ==> ((gc(t, k) is Some) == (find_key(s, k) == Some(c))),
+{
+    reveal(set_ok);
+    if k.len() <= MAX_CID_LEN {
+        if let Some(g) = gc(t, k) {
+            lemma_enc_cid_inj(g@, k);
+        }
+    }
+}
+
+pub proof fn lemma_set_sound(t: T3<Ghost<Seq<u8>>>, c: ConnId, s: Seq<(Seq<u8>, ConnId)>, x: u64, y: u64, z: u64)
+    requires
+        set_ok(t, c, s),
+        g3(t, x, y, z) is Some,
+    ensures
+        ({
+            let g = g3(t, x, y, z)->0;
+            &&& (x, y, z) == enc_cid(g@)
+            &&& g@.len() <= MAX_CID_LEN
+            &&& find_key(s, g@) == Some(c)
+        }),
+{
+    reveal(set_ok);
+}
+
+pub proof fn lemma_conns_get(t: Tree<ConnEntry>, s: Seq<(Seq<u8>, ConnId)>, conns: Seq<ConnId>, c: ConnId)
+    requires
+        conns_ok(t, s, conns),
+    ensures
+        small(t),
+        seq(t).len() == conns.len(),
+        (mget(t, c) is Some) == member(conns, c),
+        mget(t, c) matches Some(e) ==> e.n == count_of(s, c) && set_ok(e.cids, c, s),
+{
+    reveal(conns_ok);
 }
 
 } // verus!

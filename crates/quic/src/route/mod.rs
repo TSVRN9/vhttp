@@ -15,6 +15,7 @@ pub mod key;
 pub mod hdr;
 pub mod seqs;
 pub mod inv;
+pub mod table;
 
 verus! {
 
