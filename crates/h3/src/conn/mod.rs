@@ -39,6 +39,7 @@ use byteq::avl::{first, get_le, join, join2, pop_min, split, Tree};
 #[allow(unused_imports)]
 use byteq::avl::*;
 use byteq::capvec::CapVec;
+use byteq::budget::{tick, Budget};
 use crate::uni::{SeenUni, SpecUniEvent, UniEvent, UniKind, UniStream};
 // Used only in ghost code, which a plain `cargo build` erases.
 #[allow(unused_imports)]
@@ -480,6 +481,92 @@ impl H3Conn {
             Self::start_ensures(*old(self), *final(self), *old(out), *final(out)),
     {
         self.start_body(out)
+    }
+
+    /// `start_ensures` over the one fresh output buffer `start_b` returns (its old outputs are empty).
+    pub open spec fn start_ensures_b(old: H3Conn, new: H3Conn, new_out: Seq<Output>) -> bool {
+        &&& step(old, new, Seq::<Output>::empty(), new_out)
+        &&& new.closed() == old.closed()
+        &&& new.goaways() == old.goaways()
+        &&& new.highest_accepted() == old.highest_accepted()
+        &&& frame(old, new, None::<u64>)
+        &&& new.peer_max_field_section() == old.peer_max_field_section()
+        &&& !old.closed() ==> new.ctrl_bytes().len() > 0
+        &&& !old.closed() && old.ctrl_bytes().len() == 0 ==> new.ctrl_bytes()
+            == ctrl_preamble()
+        &&& added(Seq::<Output>::empty(), new_out) == start_outs(old)
+        &&& new.uni_seen() == old.uni_seen()
+    }
+
+    /// `start` on the Budget API: its outputs by move, in a buffer of one slot (the most `start` writes).
+    pub fn start_b(&mut self, Tracked(b): Tracked<&mut Budget>) -> (r: CapVec<Output>)
+        requires
+            old(self).wf(),
+            old(b).n() >= 0x100,
+        ensures
+            r.wf(),
+            r@.len() <= r.cap(),
+            Self::start_ensures_b(*old(self), *final(self), r@),
+            old(b).n() - final(b).n() <= 0x100,
+    {
+        tick(Tracked(b), 1);
+        tick(Tracked(b), 1);
+        let mut out: CapVec<Output> = CapVec::new(1);
+        self.start_into_b(&mut out, Tracked(b));
+        out
+    }
+
+    /// `start_body` on the Budget API, into a buffer with room for its one output.
+    pub(super) fn start_into_b(&mut self, out: &mut CapVec<Output>, Tracked(b): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(out).wf(),
+            old(out)@.len() + 1 <= old(out).cap(),
+            old(b).n() >= 80,
+        ensures
+            final(out).wf(),
+            final(out).cap() == old(out).cap(),
+            step(*old(self), *final(self), old(out)@, final(out)@),
+            final(self).closed() == old(self).closed(),
+            final(self).goaways() == old(self).goaways(),
+            final(self).highest_accepted() == old(self).highest_accepted(),
+            frame(*old(self), *final(self), None::<u64>),
+            final(self).peer_max_field_section() == old(self).peer_max_field_section(),
+            !old(self).closed() ==> final(self).ctrl_bytes().len() > 0,
+            !old(self).closed() && old(self).ctrl_bytes().len() == 0 ==> final(self).ctrl_bytes()
+                == ctrl_preamble(),
+            added(old(out)@, final(out)@) == start_outs(*old(self)),
+            final(self).uni_seen() == old(self).uni_seen(),
+            old(b).n() - final(b).n() <= 80,
+    {
+        if self.closed || self.started {
+            proof {
+                Self::lemma_idle(*self, out@);
+                if self.started {
+                    assert(self.ctrl@.len() >= ctrl_preamble().len());
+                    assert(ctrl_preamble().len() > 0);
+                }
+            }
+            return;
+        }
+        let ghost o0 = out@;
+        let pre = new_preamble_c(Tracked(b));
+        let data = pre.into_vec();
+        let w = Output::StreamWrite { stream_id: 3, data, fin: false };
+        tick(Tracked(b), 1);
+        out.push(w);
+        self.started = true;
+        self.ctrl = Ghost(ctrl_preamble());
+        proof {
+            lemma_added_refl(o0);
+            lemma_added_push(o0, o0, w);
+            assert(added(o0, out@) =~= seq![w@]);
+            lemma_writes_one(w@, 3);
+            assert(goaway_frames(self.goaways@) == Seq::<u8>::empty());
+            assert(ctrl_preamble() + Seq::<u8>::empty() =~= ctrl_preamble());
+            assert(Seq::<u8>::empty() + ctrl_preamble() =~= ctrl_preamble());
+            assert(self.goaways@.take(self.goaways@.len() as int) =~= self.goaways@);
+        }
     }
 
     //= https://www.rfc-editor.org/rfc/rfc9114#section-7.2.4.2
