@@ -13,6 +13,8 @@ pub mod map;
 pub mod trie;
 pub mod key;
 pub mod hdr;
+pub mod seqs;
+pub mod inv;
 
 verus! {
 
