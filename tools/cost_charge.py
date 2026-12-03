@@ -1,5 +1,6 @@
 """Cost-charge gate (9b1 D6a). Usage: python3 -I tools/cost_charge.py ROOT
-In ROOT/crates/byteq/src/avl.rs (9b3 Task 10: moved from quic; named, so a missing one fails), ROOT/crates/quic/src/frags.rs,
+In ROOT/crates/quic/src/frags/*.rs (FILES; avl.rs left the list with FD-7's template lane, scaffold T17A: it is read as a byteq
+file below),
 ROOT/crates/quic/src/crypto_stream.rs, ROOT/crates/quic/src/ranges.rs, ROOT/crates/quic/src/send_stream.rs (9b2 Task 8a)
 and ROOT/crates/quic/src/ring.rs (9b2 Task 9), inside `verus!` (comments and strings blanked, fns found by
 tools/acceptance.py's parser):
@@ -32,12 +33,13 @@ same name, in scaffold Task 4); an entry no call matches fails, and so does one 
 ROOT/crates/quic/src/streams/*.rs and recv_stream.rs are callee-only (9b2 Task 10d fix round 1): their Ghost<nat>-returning
 fns are cost fns for every checked file (a conn.rs call dropping `on_frame_acked`'s or `deliver_some`'s cost fails), but
 their own bodies are not checked. In every ROOT/crates/byteq/src/*.rs (found by listing the directory, so a new byteq file is read; one with no `verus!`
-block may hold no fn; avl.rs, moved from quic by 9b3, is named in FILES too) only the bodies of fns whose signature takes
-`Tracked<&mut Budget>` are skipped (9b4 Task 6a, narrowed by its review I1): Verus checks their cost equalities against
-their own ticks, so a deleted tick or a swapped callee fails there when the fn's cost ensures are exact (push_slice_b,
-take_front_b, drop_front_b), but not a budget-less callee or loop a budgeted fn reaches in general (carryover
-sc-budget-unticked, owner ctmir's `cost_rel_mir`). Every other byteq fn is checked like quic's (whiles, `loop`/`for`,
-callee costs). The cost fns of byteq, budgeted `NAME_b` and minting wrapper `NAME` alike, are callees of the
+block may hold no fn) and, since FD-7's template lane (scaffold T17A), in every checked file, the bodies of fns whose
+signature takes `Tracked<&mut Budget>` are skipped (9b4 Task 6a, narrowed by its review I1) but for one rule: such a fn
+calls no cost fn that does not take the Budget itself (its ghost cost would go unticked: call its budgeted `NAME_b`
+twin). Verus checks their cost bounds against their own ticks, so a deleted tick or a swapped callee fails there when the
+fn's cost ensures are exact (push_slice_b, take_front_b, drop_front_b), but not a budget-less non-cost callee or loop a
+budgeted fn reaches in general (carryover sc-budget-unticked, owner ctmir's `cost_rel_mir`). Every other byteq fn (the
+old avl fns among them) is checked like quic's (whiles, `loop`/`for`, callee costs). The cost fns of byteq, budgeted `NAME_b` and minting wrapper `NAME` alike, are callees of the
 still-unconverted quic files (a frags.rs call dropping `ByteQueue::push_slice`'s cost fails). Limit: a call between their fns that drops a cost is not seen (their fns share names
 with std and cost fns; carryover cat-C15-semantic-cost, 9b4, resolves callees by path). In every file: every assignment to `work` is
 `work = work + E;`; a fn binds `work` once (`let ghost [mut] work` twice restarts the count); a fn returning a cost
@@ -45,7 +47,7 @@ binds no ghost but `work` to a literal (`let ghost [mut] X: nat = N;`, a deleted
 shape) and builds no literal `Ghost(N)` after its first callee cost call or charge of work (a stubbed return), but for
 LITERAL_OK's keyed fns (avl::bal, frags::walk, frags::walk_run: match arms returning literals after a recursive arm's
 text; an entry that no longer fires fails).
-Fails naming file:line; fails closed on a missing file (avl.rs, frags.rs, crypto_stream.rs, ranges.rs, send_stream.rs,
+Fails naming file:line; fails closed on a missing file (frags/*.rs, crypto_stream.rs, ranges.rs, send_stream.rs,
 ring.rs, conn.rs, pipeline.rs, server.rs, or no byteq src/*.rs), no verus! block, or no looping or recursive fn or bound cost.
 Limit: a stubbed literal cost arm in avl::bal, frags::walk or frags::walk_run is not seen (LITERAL_OK; owned by
 carryover cat-C15-semantic-cost, 9b4). Limit: a stub helper cost fn (a fn returning a literal Ghost(N) before any call,
@@ -58,7 +60,7 @@ import os, re, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import acceptance as acc  # noqa: E402
 
-FILES = ['crates/byteq/src/avl.rs', 'crates/quic/src/frags/mod.rs', 'crates/quic/src/frags/runs.rs', 'crates/quic/src/frags/lemmas.rs', 'crates/quic/src/frags/after.rs', 'crates/quic/src/frags/insert.rs', 'crates/quic/src/frags/take.rs',
+FILES = ['crates/quic/src/frags/mod.rs', 'crates/quic/src/frags/runs.rs', 'crates/quic/src/frags/lemmas.rs', 'crates/quic/src/frags/after.rs', 'crates/quic/src/frags/insert.rs', 'crates/quic/src/frags/take.rs',
          'crates/quic/src/crypto_stream.rs', 'crates/quic/src/ranges.rs',
          'crates/quic/src/send_stream.rs', 'crates/quic/src/ring.rs']
 # Dirs whose every .rs file is read (a new file is found by listing). In them only the bodies of fns whose signature
@@ -229,6 +231,11 @@ def check(root):
                 raise ValueError('%s: two exec fns named %s return their cost at different places' % (path, name))
             costs[name] = ci
     call = re.compile(r'(?<!\w)(%s)\s*(?:::<[^>]*>\s*)?\(' % '|'.join(map(re.escape, sorted(costs))))
+    # Cost fns that take the Budget themselves (a `_b` twin still returning its ghost cost): a budgeted caller may call them.
+    budgeted = {name for rel, s, fl in files for path, name, ret, clauses, k, end, e2 in fl
+                if cost_idx(ret) is not None and BUDGET_PARAM in s[k:end]}
+    budgeted -= {name for rel, s, fl in files for path, name, ret, clauses, k, end, e2 in fl
+                 if cost_idx(ret) is not None and BUDGET_PARAM not in s[k:end]}
     errs += not_cost_targets(root)
     for rel, s, fl in files:
         if rel in CALLEE_ONLY: continue
@@ -244,9 +251,16 @@ def check(root):
         if 'exec_allows_no_decreases_clause' in s:
             errs.append('%s: exec_allows_no_decreases_clause (recursion without a decreases)' % line(s.index('exec_allows_no_decreases_clause')))
         for path, name, ret, clauses, k, end, e2 in fl:
-            # byteq's budgeted fns (9b4 Task 6a): Verus checks their cost equalities, so their bodies are skipped; every
-            # other fn of byteq's src/ is checked as before 694c491.
-            if bq and BUDGET_PARAM in s[k:end]: continue
+            # Budgeted fns (9b4 Task 6a; every file since FD-7's template lane, scaffold T17A): Verus checks their cost
+            # bounds against their own ticks, so their bodies are skipped, but for one rule: they call no cost fn of
+            # these files (an unbudgeted callee's ghost cost would go unticked; call its `_b` twin). Every other fn of
+            # byteq's src/ is checked as before 694c491.
+            if BUDGET_PARAM in s[k:end]:
+                for c in call.finditer(s, end, e2):
+                    if c.group(1) in budgeted: continue
+                    errs.append('%s: %s takes the Budget but calls the cost fn %s, whose cost it cannot tick: call its budgeted twin'
+                                % (line(c.start()), path, c.group(1)))
+                continue
             body = s[end:e2]
             for w in ASSIGN.finditer(body):
                 if not UPDATE.match(body, w.start()):
