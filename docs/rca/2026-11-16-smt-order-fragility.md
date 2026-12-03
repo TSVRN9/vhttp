@@ -118,6 +118,13 @@ crate.
      of an unfold lemma in `sem.rs` (`lemma_eff_*`); a closed fn's body is emitted only in its own module, and a use site
      calls the lemma. The same pattern serves `key_mark` (ctmir). The next intrinsic arm (CT-H's `heap_eff`/`heap_cost`)
      should follow it, not `#[verifier::opaque]`.
+  14. Scaffold SC-1b (Task 21, phase-sc-t21): adding the spec-only module `quic::h3_server_api` (traits, spec fns,
+     two `SlotType` impls) sent the untouched `ack_track::lemma_ack_range_is` from 1.07M (seed 0) to failing (12M) at
+     seeds 1 and 2 of `rlimit-seeds.sh quic 3`; without the module it is 0.36M at seed 1. A focused run of the lemma
+     alone passed, and `#[verifier::spinoff_prover]` alone did not help, so the module's added declarations, not
+     shared solver state, moved the path. Fix at the source: the lemma now asserts each step of its arithmetic
+     (`s0 == r[0].0`, the walk's smallest `== r[i].0`, both components of `ack_pairs(r)[i]`, the order facts of
+     `ranges_ok`), and keeps the spinoff; seed 1 is then 0.10M. The seeds gate caught it before any commit.
 - **Escape**: the rlimit gate (`scripts/rlimit-gate.sh`, `tools/rl.py --gate`) and the ceilings ratchet
   (`scripts/rlimit-ceilings.sh`) measure one run under Z3's default seed. A number from one run says nothing about the
   margin: a proof can pass at 7.9M on that path and fail on the next. The ceilings file even recorded fns above the
