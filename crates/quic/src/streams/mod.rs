@@ -72,6 +72,7 @@ use wire::varint::*;
 
 mod acked;
 mod dead;
+mod emap;
 mod map;
 mod poll;
 mod recv;
@@ -5604,6 +5605,47 @@ pub closed spec fn ack_send_cost_lost(s: Streams, f: SpecFrame) -> nat {
     match f {
         SpecFrame::Stream { stream_id, .. } => send_op_cost(s, stream_id, 2),
         _ => 0,
+    }
+}
+
+
+/// One map lookup (`Streams::find`): avl's `get_le` at most `map_ht()` high, and the key compare.
+pub open spec fn c_find() -> nat {
+    crate::avl::c_get() * (emap::map_ht() + 1) + 1
+}
+
+/// The most one ACK or loss of a STREAM or RESET_STREAM frame costs past its removal: the map lookup and the sending
+/// part's worker at height 126 (`SendStream::lemma_ht_le`). Input-only, so conn budgets the ACK/loss twins with it
+/// (`lemma_ack_cost_le`; L-QS concern 2).
+pub open spec fn c_ack_part() -> nat {
+    (c_ss1() * 127 + c_ss2() * crate::ranges::MAX_FLUSH + c_find()) as nat
+}
+
+/// `on_frame_acked_b`'s and `on_frame_lost_b`'s state-reading costs are within `c_ack_part()`.
+pub proof fn lemma_ack_cost_le(s: Streams, f: SpecFrame)
+    requires
+        s.wf(),
+    ensures
+        ack_send_cost(s, f) <= c_ack_part(),
+        ack_send_cost_lost(s, f) <= c_ack_part(),
+{
+    reveal(wf_limits);
+    reveal(wf_flow);
+    reveal(wf_send_buf);
+    reveal(wf_entries);
+    if let SpecFrame::Stream { stream_id, .. } = f {
+        let a = s.entries@;
+        if has_id(a, stream_id) {
+            let k = choose|k: int| 0 <= k < a.len() && (#[trigger] a[k]).id == stream_id;
+            assert(entry_ok(a[k], s.rx_bidi, s.rx_uni));
+            if let Some(p) = a[k].send {
+                p.lemma_ht_le();
+                assert(c_ss1() * (p.ht() + 1) <= c_ss1() * 127) by (nonlinear_arith)
+                    requires
+                        p.ht() <= 126,
+                ;
+            }
+        }
     }
 }
 

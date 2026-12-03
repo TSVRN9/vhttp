@@ -1029,6 +1029,20 @@ impl SendStream {
         }
     }
 
+    /// Each of the part's three trees (acked, lost, in flight) is at most 126 high: avl's `wf` caps a stored height at
+    /// 126, and each set's `wf` carries avl's `wf`. So the ACK, loss and poll workers' `c_ss1() · (ht + 1) + c_ss2() ·
+    /// MAX_FLUSH` is a constant (L-QS concern 2).
+    pub proof fn lemma_ht_le(&self)
+        requires
+            self.wf(),
+        ensures
+            self.ht() <= 126,
+    {
+        self.acked.lemma_wf();
+        self.lost.lemma_wf();
+        self.flight.lemma_wf();
+    }
+
     /// `[off, off + len)` is a piece in flight, exactly.
     pub closed spec fn in_flight(&self, off: u64, len: u64) -> bool {
         off + len <= VARINT_MAX && self.flight@.contains((off, (off + len) as u64))
