@@ -2350,7 +2350,7 @@ pub(super) fn fill_b(cl: &CapVec<(u64, CapVec<u8>)>, data: &[u8], off: u64, q: u
     if n > 0 {
         tick(Tracked(bud), n);
     }
-    let mut v: CapVec<u8> = CapVec::new(n as usize);
+    let mut v = CapVec::<u8>::new(n as usize);
     let mut j: u64 = 0;
     let mut ci = ci;
     proof {

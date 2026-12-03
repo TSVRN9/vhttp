@@ -4,6 +4,7 @@
 //! visits each when dropped, so the outer list costs `1 + MAX_CHUNKS` either way and a chunk at most `1 + CHUNK`
 //! (Task 15). Dropping a `Chunks` runs every element's drop glue; `free_some_w` frees it a bounded piece per call
 //! (9b5 F14).
+use crate::budget::{tick, Budget};
 use crate::capvec::{CapVec, Elem};
 use vstd::prelude::*;
 
@@ -299,5 +300,190 @@ impl<T: Elem> Chunks<T> {
         (self.len == 0, Ghost(work))
     }
 }
+
+// ---- The budget forms (FD-7 T17, L-QB): twins of `push_w`, `replace_w` and `free_some_w`, ticking a `Budget` in place of
+// the `Ghost<nat>`. The old fns stay for the callers that have not converted.
+
+impl<T: Elem> Chunks<T> {
+    /// `push_w` on the budget.
+    pub fn push_w_b(&mut self, x: T, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(self)@.len() < MAX_LINES,
+            old(bud).n() >= 4 + CHUNK + MAX_CHUNKS,
+        ensures
+            final(self).wf(),
+            final(self)@ == old(self)@.push(x),
+            old(bud).n() - final(bud).n() <= 4 + CHUNK + MAX_CHUNKS,
+    {
+        let ghost o = self.outer@;
+        let ghost l = self.len as int;
+        if self.len % CHUNK == 0 {
+            if self.len == 0 {
+                tick(Tracked(bud), (1 + MAX_CHUNKS) as u64);
+                self.outer = CapVec::new(MAX_CHUNKS);
+            }
+            tick(Tracked(bud), (3 + CHUNK) as u64);
+            let mut c = CapVec::new(CHUNK);
+            c.push(x);
+            self.outer.push(c);
+            self.len = self.len + 1;
+            proof {
+                assert(self.outer@.len() == o.len() + 1);
+                assert forall|j: int| 0 <= j < self.outer@.len() implies #[trigger] self.chunk_ok(j) by {
+                    if j < o.len() {
+                        assert(old(self).chunk_ok(j));
+                        assert(self.outer@[j] == o[j]);
+                    }
+                }
+                assert forall|i: int| 0 <= i < l + 1 implies #[trigger] self@[i] == old(self)@.push(x)[i] by {
+                    if i < l {
+                        old(self).lemma_at(i);
+                    }
+                }
+                assert(self@ =~= old(self)@.push(x));
+            }
+        } else {
+            tick(Tracked(bud), 3);
+            let mut c = self.outer.pop().unwrap();
+            let ghost c0 = c@;
+            proof {
+                assert(old(self).chunk_ok(o.len() - 1));
+            }
+            c.push(x);
+            let ghost c1 = c;
+            self.outer.push(c);
+            self.len = self.len + 1;
+            proof {
+                assert(self.outer@ =~= o.update(o.len() - 1, c1));
+                assert forall|j: int| 0 <= j < self.outer@.len() implies #[trigger] self.chunk_ok(j) by {
+                    if j < o.len() - 1 {
+                        assert(old(self).chunk_ok(j));
+                    }
+                }
+                assert forall|i: int| 0 <= i < l + 1 implies #[trigger] self@[i] == old(self)@.push(x)[i] by {
+                    if i < l {
+                        old(self).lemma_at(i);
+                    }
+                }
+                assert(self@ =~= old(self)@.push(x));
+            }
+        }
+    }
+
+    /// `replace_w` on the budget.
+    pub fn replace_w_b(&mut self, i: usize, x: T, Tracked(bud): Tracked<&mut Budget>) -> (r: T)
+        requires
+            old(self).wf(),
+            i < old(self)@.len(),
+            old(bud).n() >= 3,
+        ensures
+            final(self).wf(),
+            final(self)@ == old(self)@.update(i as int, x),
+            r == old(self)@[i as int],
+            old(bud).n() - final(bud).n() <= 3,
+    {
+        let ghost o = self.outer@;
+        proof {
+            self.lemma_at(i as int);
+        }
+        tick(Tracked(bud), 3);
+        let j = i / CHUNK;
+        let mut c = self.outer.replace(j, CapVec::new(0));
+        let y = c.replace(i % CHUNK, x);
+        let ghost c1 = c;
+        let _ = self.outer.replace(j, c);
+        proof {
+            assert(self.outer@ =~= o.update(j as int, c1));
+            assert forall|k: int| 0 <= k < self.outer@.len() implies #[trigger] self.chunk_ok(k) by {
+                if k != j {
+                    assert(old(self).chunk_ok(k));
+                }
+            }
+            assert forall|m: int| 0 <= m < self.len implies #[trigger] self@[m] == old(self)@.update(
+                i as int,
+                x,
+            )[m] by {
+                old(self).lemma_at(m);
+            }
+            assert(self@ =~= old(self)@.update(i as int, x));
+        }
+        y
+    }
+
+    /// `free_some_w` on the budget.
+    pub fn free_some_w_b(&mut self, k: usize, Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            old(self).wf(),
+            old(bud).n() >= k + 3 + CHUNK + MAX_CHUNKS,
+        ensures
+            final(self).wf(),
+            r == (final(self)@.len() == 0),
+            final(self)@ == old(self)@.take(final(self)@.len() as int),
+            final(self)@.len() + k >= old(self)@.len(),
+            k > 0 && old(self)@.len() > 0 ==> final(self)@.len() < old(self)@.len(),
+            old(bud).n() - final(bud).n() <= k + 3 + CHUNK + MAX_CHUNKS,
+    {
+        let ghost b0 = bud.n();
+        if self.len == 0 {
+            assert(self@ =~= old(self)@.take(0));
+            return true;
+        }
+        let ghost o = self.outer@;
+        let ghost l = self.len as int;
+        proof {
+            assert(old(self).chunk_ok(o.len() - 1));
+        }
+        tick(Tracked(bud), 1);
+        let mut c = self.outer.pop().unwrap();
+        let ghost c0 = c@;
+        let mut n: usize = 0;
+        while n < k && c.len() > 0
+            invariant
+                c.wf(),
+                c.cap() == CHUNK,
+                n <= k,
+                n <= c0.len(),
+                c@ == c0.take(c0.len() - n),
+                b0 >= k + 3 + CHUNK + MAX_CHUNKS,
+                b0 - bud.n() == n + 1,
+            decreases k - n,
+        {
+            tick(Tracked(bud), 1);
+            let _ = c.pop();
+            n = n + 1;
+            proof {
+                assert(c@ =~= c0.take(c0.len() - n));
+            }
+        }
+        self.len = self.len - n;
+        if c.len() == 0 {
+            // `c`'s free when this returns, and its slots
+            tick(Tracked(bud), (1 + CHUNK) as u64);
+            if self.len == 0 {
+                assert(self.outer@.len() == 0);
+                // the old `outer`'s free and its slots
+                tick(Tracked(bud), (1 + MAX_CHUNKS) as u64);
+                self.outer = CapVec::new(0);
+            }
+        } else {
+            tick(Tracked(bud), 1);
+            self.outer.push(c);
+        }
+        proof {
+            assert forall|j: int| 0 <= j < self.outer@.len() implies #[trigger] self.chunk_ok(j) by {
+                if j < o.len() - 1 {
+                    assert(old(self).chunk_ok(j));
+                }
+            }
+            assert forall|i: int| 0 <= i < self.len implies #[trigger] self@[i] == old(self)@[i] by {
+                old(self).lemma_at(i);
+            }
+            assert(self@ =~= old(self)@.take(self.len as int));
+        }
+        self.len == 0
+    }
+}
+
 
 } // verus!

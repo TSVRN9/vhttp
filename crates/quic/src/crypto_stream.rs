@@ -3,6 +3,7 @@
 //! they span, and a frame copies no in-order byte: `read` takes them lazily. CRYPTO data has no flow
 //! control (§4).
 use vstd::prelude::*;
+use byteq::budget::{tick, Budget};
 use byteq::capvec::CapVec;
 use crate::avl::Tree;
 use crate::codes::*;
@@ -1237,6 +1238,380 @@ proof fn lemma_hist_step(a: CryptoStream, b: CryptoStream, off: u64, d: Seq<u8>)
         }
     }
 }
+
+// ---- The budget forms (FD-7 T17, L-QB): twins of the cost carriers above, ticking a `Budget` in place of the `Ghost<nat>`.
+
+impl CryptoStream {
+    /// `retire` on the budget.
+    pub fn retire_b(&mut self, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(bud).n() >= crate::avl::c_join2() * 127 + 1,
+        ensures
+            final(self).wf(),
+            final(self).base_spec() == old(self).end_spec(),
+            final(self).buf_len_spec() == 0,
+            final(self).history() == old(self).history(),
+            forall|p: nat| #[trigger] final(self).received(p) == old(self).received(p),
+            crypto_contiguous(*final(self)) == old(self).end_spec(),
+            final(self).held_spec() == 0,
+            final(self).td_nodes() <= old(self).td_nodes() + old(self).held_spec(),
+            final(self).load() <= old(self).load(),
+            old(bud).n() - final(bud).n() <= crate::avl::c_join2() * 127 + 1,
+    {
+        tick(Tracked(bud), 1);
+        proof {
+            self.lemma_core();
+            self.st.lemma_nodes_le_held();
+            self.st.lemma_wf();
+            lemma_held_span(self.st.view().dom(), self.base as nat, self.hi as nat);
+        }
+        let end = self.hi;
+        let ghost a = *self;
+        let ghost d = Seq::new(end as nat, |_i: int| 0u8);
+        let mut s = Frags::new();
+        core::mem::swap(&mut self.st, &mut s);
+        let t = s.into_tree();
+        let ghost tg = t;
+        if self.td.is_none() {
+            self.td = t;
+        } else {
+            let mut slot: Tree<CapVec<u8>> = None;
+            core::mem::swap(&mut self.td, &mut slot);
+            proof {
+                assert forall|i: int, j: int|
+                    0 <= i < crate::avl::seq(slot).len() && 0 <= j < crate::avl::seq(t).len() implies #[trigger] crate::avl::seq(
+                    slot,
+                )[i].0 < #[trigger] crate::avl::seq(t)[j].0 by {
+                    assert(a.st.view().contains_key(crate::avl::seq(t)[j].0 as nat));
+                }
+                vstd::arithmetic::power2::lemma2_to64_rest();
+            }
+            proof {
+                if slot is Some {
+                    assert(slot->0.h <= 126);
+                }
+                if t is Some {
+                    assert(t->0.h <= 126);
+                }
+            }
+            let j = crate::avl::join2_b(slot, t, Tracked(bud));
+            self.td = j;
+        }
+        self.base = end;
+        self.contig = end;
+        self.ins = Ghost(Seq::<(nat, Seq<u8>)>::empty().push((0nat, d)));
+        proof {
+            let m = rfc_received(self.ins@);
+            lemma_received_push(Seq::<(nat, Seq<u8>)>::empty(), 0, d);
+            assert(rfc_received(Seq::<(nat, Seq<u8>)>::empty()) =~= Map::<nat, u8>::empty());
+            lemma_contiguous_is(m, end as nat);
+            self.st.lemma_wf();
+            self.st.lemma_nodes_le_held();
+            assert(above(m.dom(), end as nat) =~= Set::<nat>::empty());
+            assert(starts(Set::<nat>::empty()) =~= Set::<nat>::empty());
+            let n = crate::avl::seq(a.td).len();
+            assert(crate::avl::seq(self.td) == crate::avl::seq(a.td) + crate::avl::seq(tg));
+            assert forall|i: int| 0 <= i < crate::avl::seq(self.td).len() implies #[trigger] crate::avl::seq(self.td)[i].0
+                < end by {
+                if i < n {
+                    assert(crate::avl::seq(self.td)[i] == crate::avl::seq(a.td)[i]);
+                } else {
+                    assert(crate::avl::seq(self.td)[i] == crate::avl::seq(tg)[i - n]);
+                    assert(a.st.view().contains_key(crate::avl::seq(tg)[i - n].0 as nat));
+                }
+            }
+            assert forall|p: nat| #[trigger] self.received(p) implies m.contains_key(p) by {
+                assert(a.received(p));
+            }
+            if self.end_spec() > 0 {
+                assert(a.received((a.end_spec() - 1) as nat));
+            }
+        }
+    }
+
+    /// `on_crypto_c` on the budget.
+    pub fn on_crypto_c_b(&mut self, offset: u64, data: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Result<(), u64>)
+        requires
+            old(self).wf(),
+            offset + data@.len() <= VARINT_MAX,
+            old(bud).n() >= c_crypto(data@.len()),
+        ensures
+            final(self).wf(),
+            r is Err <==> crypto_allowed_err(*old(self), offset, data@.len(), CRYPTO_BUFFER_EXCEEDED),
+            r is Err ==> r == Err::<(), u64>(CRYPTO_BUFFER_EXCEEDED),
+            r matches Err(c) ==> crypto_allowed_err(*old(self), offset, data@.len(), c),
+            (r is Err || offset + data@.len() <= old(self).base_spec() || data@.len() == 0) ==> *final(self) == *old(self),
+            (r is Ok && offset + data@.len() > old(self).base_spec() && data@.len() > 0) ==> {
+                &&& final(self).inserted_frames() == old(self).inserted_frames().push((offset as nat, data@))
+                &&& final(self).base_spec() == old(self).base_spec()
+            },
+            forall|p: nat| #[trigger] old(self).received(p) ==> final(self).received(p),
+            final(self).end_spec() >= old(self).end_spec(),
+            final(self).held_spec() <= old(self).held_spec() + data@.len(),
+            final(self).td_nodes() == old(self).td_nodes(),
+            final(self).load() <= old(self).load() + data@.len(),
+            old(bud).n() - final(bud).n() <= c_crypto(data@.len()),
+    {
+        proof {
+            lemma_c_crypto(data@.len());
+        }
+        let end = offset + data.len() as u64;
+        if end <= self.base {
+            proof {
+                lemma_same(*self, offset, data@);
+            }
+            return Ok(());
+        }
+        if data.len() == 0 {
+            return Ok(());
+        }
+        let ghost a = *self;
+        if end <= self.contig {
+            self.ins = Ghost(self.ins@.push((offset as nat, data@)));
+            self.hist = Ghost(self.hist@.push((offset as nat, data@)));
+            proof {
+                lemma_same(a, offset, data@);
+                lemma_hist_step(a, *self, offset, data@);
+            }
+            return Ok(());
+        }
+        if offset > self.contig {
+            self.on_ooo_b(offset, data, Tracked(bud))
+        } else {
+            self.on_fill_b(offset, data, Tracked(bud));
+            Ok(())
+        }
+    }
+
+    /// `on_ooo` on the budget.
+    #[verifier::spinoff_prover]
+    fn on_ooo_b(&mut self, offset: u64, data: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Result<(), u64>)
+        requires
+            old(self).wf(),
+            offset + data@.len() <= VARINT_MAX,
+            offset > old(self).contig,
+            data@.len() > 0,
+            old(bud).n() >= 13 * data@.len() + 16437,
+        ensures
+            r is Err <==> crypto_allowed_err(*old(self), offset, data@.len(), CRYPTO_BUFFER_EXCEEDED),
+            r is Err ==> r == Err::<(), u64>(CRYPTO_BUFFER_EXCEEDED) && *final(self) == *old(self),
+            r is Ok ==> stepped(*final(self), *old(self), offset, data@),
+            old(bud).n() - final(bud).n() <= 13 * data@.len() + 16437,
+    {
+        hide(rfc_received);
+        hide(rfc_contiguous);
+        hide(put);
+        hide(ooo_held);
+        hide(ooo_runs);
+        hide(ooo_received);
+        hide(runs);
+        hide(above);
+        let ghost a = *self;
+        let (h, c) = self.st.after_insert_c_b(self.contig, offset, data, Tracked(bud));
+        proof {
+            lemma_ooo_count(a, offset, data@);
+        }
+        let run: usize = if self.contig > self.base {
+            1
+        } else {
+            0
+        };
+        if h - (self.contig - self.base) > MAX_CRYPTO_BUFFER || c - run > MAX_CRYPTO_RANGES {
+            //= https://www.rfc-editor.org/rfc/rfc9000#section-7.5
+            //# If an endpoint does not expand its buffer, it MUST close
+            //# the connection with a CRYPTO_BUFFER_EXCEEDED error code.
+            return Err(CRYPTO_BUFFER_EXCEEDED);
+        }
+        self.st.insert_c_b(self.contig, offset, data, Tracked(bud));
+        let end = offset + data.len() as u64;
+        if end > self.hi {
+            self.hi = end;
+        }
+        self.ins = Ghost(self.ins@.push((offset as nat, data@)));
+        self.hist = Ghost(self.hist@.push((offset as nat, data@)));
+        proof {
+            lemma_ooo_post(a, *self, offset, data@);
+            lemma_hist_step(a, *self, offset, data@);
+        }
+        Ok(())
+    }
+
+    /// `on_fill` on the budget. The run walk's requires states its cost at `gap_of`, the run's end, so the span facts
+    /// that `lemma_fill_post` proves of the new contiguous end are proved of `gap_of` before the walk, on the state
+    /// the walk will leave.
+    #[verifier::spinoff_prover]
+    fn on_fill_b(&mut self, offset: u64, data: &[u8], Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            offset + data@.len() <= VARINT_MAX,
+            offset <= old(self).contig < offset + data@.len(),
+            old(bud).n() >= 12 * data@.len() + 16570,
+        ensures
+            !crypto_allowed_err(*old(self), offset, data@.len(), CRYPTO_BUFFER_EXCEEDED),
+            stepped(*final(self), *old(self), offset, data@),
+            old(bud).n() - final(bud).n() <= 12 * data@.len() + 16570,
+    {
+        hide(rfc_received);
+        hide(rfc_contiguous);
+        let ghost a = *self;
+        self.st.insert_c_b(self.contig, offset, data, Tracked(bud));
+        let end = offset + data.len() as u64;
+        let ghost g = gap_of(self.st.view(), a.contig as nat);
+        proof {
+            self.st.lemma_gap(a.contig as nat);
+            let b0 = CryptoStream {
+                base: self.base,
+                contig: g as u64,
+                hi: if end > self.hi {
+                    end
+                } else {
+                    self.hi
+                },
+                st: self.st,
+                td: self.td,
+                ins: Ghost(self.ins@.push((offset as nat, data@))),
+                hist: Ghost(self.hist@.push((offset as nat, data@))),
+            };
+            lemma_fill_post(a, b0, offset, data@);
+            self.st.lemma_chunks_in_held(a.contig as nat, g);
+            lemma_walk_chunks((g - a.contig) as nat, data@.len());
+            self.st.lemma_tree_ht();
+            vstd::arithmetic::div_mod::lemma_div_is_ordered_by_denominator(data@.len() as int, 1, K as int);
+            assert(c_re1() == 3 && c_re2() == 2);
+        }
+        let r = self.st.run_end_w_b(self.contig, Tracked(bud));
+        self.contig = r;
+        if end > self.hi {
+            self.hi = end;
+        }
+        self.ins = Ghost(self.ins@.push((offset as nat, data@)));
+        self.hist = Ghost(self.hist@.push((offset as nat, data@)));
+        proof {
+            // the walk ended at `gap_of`: both are the first position at or past `contig` that is not held
+            assert(r == g) by {
+                if r < g {
+                    assert(self.st.view().contains_key(r as nat));
+                }
+                if g < r {
+                    assert(self.st.view().contains_key(g as nat));
+                }
+            }
+            lemma_fill_post(a, *self, offset, data@);
+            lemma_hist_step(a, *self, offset, data@);
+        }
+    }
+
+    /// `read` on the budget.
+    pub fn read_b(&mut self, max: u64, out: &mut CapVec<u8>, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(out).wf(),
+            old(out)@.len() == 0,
+            old(out).cap() >= crypto_take(*old(self), max),
+            old(bud).n() >= 18 * crypto_take(*old(self), max) + 5608,
+        ensures
+            final(self).wf(),
+            final(out).wf(),
+            final(out).cap() == old(out).cap(),
+            final(self).base_spec() == old(self).base_spec() + crypto_take(*old(self), max),
+            final(out)@ == rfc_prefix(
+                rfc_received(old(self).inserted_frames()),
+                old(self).base_spec() + crypto_take(*old(self), max),
+            ).subrange(old(self).base_spec() as int, (old(self).base_spec() + crypto_take(*old(self), max)) as int),
+            final(self).end_spec() == old(self).end_spec(),
+            final(self).inserted_frames() == old(self).inserted_frames(),
+            final(self).history() == old(self).history(),
+            forall|p: nat| #[trigger] final(self).received(p) == old(self).received(p),
+            final(self).held_spec() + crypto_take(*old(self), max) == old(self).held_spec(),
+            final(self).td_nodes() == old(self).td_nodes(),
+            final(self).load() + crypto_take(*old(self), max) == old(self).load(),
+            old(bud).n() - final(bud).n() <= 18 * crypto_take(*old(self), max) + 5608,
+    {
+        proof {
+            self.lemma_core();
+        }
+        let u = self.contig - self.base;
+        let k = if max < u {
+            max
+        } else {
+            u
+        };
+        let ghost a = *self;
+        let r = self.st.take_front_c_b(self.base, k, out, Tracked(bud));
+        proof {
+            if r < a.base + k {
+                assert(a.st.view().contains_key(r as nat));
+            }
+        }
+        self.base = r;
+        proof {
+            let m = rfc_received(self.ins@);
+            assert forall|i: int| 0 <= i < k implies #[trigger] out@[i] == m[(a.base + i) as nat] by {
+                assert(a.st.view().contains_key((a.base + i) as nat));
+            }
+            assert(out@ =~= rfc_prefix(m, (a.base + k) as nat).subrange(a.base as int, a.base + k));
+            self.st.lemma_wf();
+            a.st.lemma_wf();
+            self.st.lemma_nodes_le_held();
+            a.st.lemma_nodes_le_held();
+            lemma_store(self.st.view().dom(), m, r as nat, a.contig as nat);
+            lemma_store(a.st.view().dom(), m, a.base as nat, a.contig as nat);
+            if self.end_spec() > 0 {
+                assert(a.received((a.end_spec() - 1) as nat));
+            }
+            assert(self.st.wf());
+            assert(self.base <= self.contig <= self.hi <= VARINT_MAX);
+            assert(forall|p: nat| #[trigger] self.st.view().contains_key(p) <==> m.contains_key(p) && p >= self.base);
+            assert(forall|p: nat| #[trigger] self.st.view().contains_key(p) ==> self.st.view()[p] == m[p]);
+            assert(self.core());
+            assert(self.hist == a.hist && self.ins == a.ins && self.hi == a.hi);
+            assert(forall|p: nat| #[trigger] self.received(p) == a.received(p));
+        }
+    }
+
+    /// `free_some` on the budget.
+    pub fn free_some_b(&mut self, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(bud).n() >= B_PUMP,
+        ensures
+            final(self).wf(),
+            old(self).td_nodes() > 0 ==> final(self).td_nodes() < old(self).td_nodes(),
+            final(self).td_nodes() <= old(self).td_nodes(),
+            old(bud).n() - final(bud).n() <= B_PUMP,
+            final(self).base_spec() == old(self).base_spec(),
+            final(self).buf_len_spec() == old(self).buf_len_spec(),
+            final(self).inserted_frames() == old(self).inserted_frames(),
+            final(self).history() == old(self).history(),
+            final(self).held_spec() == old(self).held_spec(),
+            crypto_contiguous(*final(self)) == crypto_contiguous(*old(self)),
+            forall|p: nat| #[trigger] final(self).received(p) == old(self).received(p),
+            old(self).td_nodes() > 0 ==> final(self).load() < old(self).load(),
+            final(self).load() <= old(self).load(),
+    {
+        proof {
+            assert(crate::avl::c_pop() * 127 + 2 <= B_PUMP);
+        }
+        let ghost a = *self;
+        let _ = crate::avl::pop_some_b(&mut self.td, B_PUMP, Tracked(bud));
+        proof {
+            assert(self.st == a.st);
+            assert(crate::avl::wf(self.td));
+            assert forall|i: int| 0 <= i < crate::avl::seq(self.td).len() implies #[trigger] crate::avl::seq(self.td)[i].0
+                < self.base by {
+                let n = crate::avl::seq(a.td).len() - crate::avl::seq(self.td).len();
+                assert(crate::avl::seq(self.td)[i] == crate::avl::seq(a.td)[i + n]);
+            }
+            assert(self.core());
+            assert(self.hist == a.hist && self.ins == a.ins && self.base == a.base && self.hi == a.hi);
+            assert(self.end_spec() == a.end_spec());
+            assert(forall|p: nat| #[trigger] self.received(p) == a.received(p));
+            assert(self.wf());
+        }
+    }
+}
+
 
 } // verus!
 
