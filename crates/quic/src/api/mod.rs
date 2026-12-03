@@ -7,5 +7,5 @@
 //! of a trait method lives here: the fills implement the traits (QC-*, QR-*, QREC-*).
 pub mod conn;
 pub mod cost;
-//pub mod recovery;
+pub mod recovery;
 pub mod route;

@@ -4,27 +4,37 @@
 //! Methods are those of today's `Connection` that the glue (`pipeline`, `h3_server`, quictls, the shell) calls, with
 //! their signatures and requires (less `wf`/`settled`), so that `impl ConnApi for Connection` (fill QC-*, Task 24) is
 //! the existing code. Outputs that today append to a `&mut Vec` are returned by move in an exact `CapVec` (§9.1).
+// A plain build erases spec code, so imports only the specs use go unused there.
+#![allow(unused_imports)]
 use vstd::prelude::*;
 
 use super::cost::*;
+#[cfg(verus_keep_ghost)]
 use crate::api_spec::conn_api::next_timeout_ok;
 use crate::api_spec::conn_step::*;
 use crate::api_spec::conn_view::*;
 #[allow(unused_imports)]
 use crate::api_spec::conn_vocab::*;
 use crate::codes::MAX_CID_LEN;
+#[cfg(verus_keep_ghost)]
 use crate::handshake::local_tp_ok;
 use wire::varint::VARINT_MAX;
 use crate::conn::RAND_LEN;
-use crate::datagram::{plain_wf, OutDatagram, PathId, PlainPacket, SpecOutDatagram, SpecPlain};
+use crate::datagram::{OutDatagram, PathId, PlainPacket, SpecOutDatagram, SpecPlain};
+#[cfg(verus_keep_ghost)]
+use crate::datagram::plain_wf;
 use crate::lifecycle::Phase;
 use crate::path::PathState;
 use crate::payload::PacketKind;
+#[cfg(verus_keep_ghost)]
 use crate::protect::{error_view, plains_view};
+#[cfg(verus_keep_ghost)]
 use crate::crypto_count::plains_load;
 use crate::recv_stream::StreamEvent;
 use crate::route::CidUpdate;
-use crate::tp::{peer_tp_wf, server_tp_wf, TransportParams};
+use crate::tp::TransportParams;
+#[cfg(verus_keep_ghost)]
+use crate::tp::{peer_tp_wf, server_tp_wf};
 use byteq::budget::Budget;
 use byteq::capvec::{CapVec, SlotType};
 #[cfg(verus_keep_ghost)]

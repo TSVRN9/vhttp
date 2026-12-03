@@ -2,9 +2,12 @@
 //! of an incoming datagram (RFC 9000 §5.2, §10.3; design §9.4). Its view is `quic::route::SpecTable`; its relations
 //! are today's `CidTable` ensures over that view (text unchanged). Its implementation (fill QR-*) is the CID trie on
 //! `byteq::avl` and the SipHash-keyed token index (§9.4).
+// A plain build erases spec code, so imports only the specs use go unused there.
+#![allow(unused_imports)]
 use vstd::prelude::*;
 
 use super::cost::*;
+#[cfg(verus_keep_ghost)]
 use crate::api_spec::conn_api::route_spec;
 use crate::route::*;
 use byteq::budget::Budget;

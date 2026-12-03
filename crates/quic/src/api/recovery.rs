@@ -1,0 +1,1351 @@
+//! `RecoveryApi`: RFC 9002 loss recovery and congestion control, the contract of wt-6's spec (`2026-11-14-phase-6-recovery-
+//! design.md` at e725e0f, Goal and D1-D19). Its view is `SpecRecovery` (api_spec/conn_api.rs, D1's fields with the
+//! counters of D9, D11, D18). Its entry points are D1's `Recovery`'s, named as wt-6's plan (Tasks 2 and 4) names them
+//! (`add_path`, `on_path_validated`, `pto_period`, `on_pto_fired`, `push_batch`, `on_discard`, `pump_step`,
+//! `has_backlog`), plus the per-path operations D5, D6, D8 and D9 route through it (`on_sent`, `on_ack_sample`,
+//! `send_room`, `probe_ok`, `loss_delay`). The sent-packet stores stay in `SentPackets` (D1, D10): this trait sees a
+//! record when it is sent (`on_sent`), when it is detected acknowledged or lost (`push_batch`), when it is processed
+//! (`pump_step`) and when its space is discarded (`on_discard`).
+//!
+//! The properties of wt-6's Goal, as this trait states them:
+//! - P-cc: `on_sent` of an in-flight packet that is not a probe requires the room `send_room` reports (the window gate
+//!   D9 and the burst limit OD3), and `rec_inv` bounds `bytes_in_flight`;
+//! - P-acct: `bytes_in_flight` of a path is the sum of its spaces' `space_bytes`, raised at `on_sent`, lowered only when
+//!   `pump_step` processes the record or `on_discard` drops its space (§6.4); the tie to the stores' records is the
+//!   connection's `wf_rec` (fill QREC);
+//! - P-amp: `probe_ok` arms the PTO only when a probe fits the §8.1 budget (§6.2.2.1);
+//! - P-pto: `pto_period` is `sat_shl(base, pto_count)` with `base >= kGranularity`, `on_pto_fired` increases the
+//!   backoff, `on_ack_newly` and `on_discard` reset it;
+//! - P-timer: `loss_time` per space and `pto_period` are the terms the connection's `next_timeout` covers;
+//! - P-exit: a record leaves the accounting only through `pump_step` (acknowledged or declared lost, D8) or
+//!   `on_discard`.
+// A plain build erases spec code, so imports only the specs use go unused there.
+#![allow(unused_imports)]
+use vstd::prelude::*;
+
+use super::cost::*;
+use crate::api_spec::conn_api::*;
+use crate::datagram::{PathId, MAX_DATAGRAM};
+use crate::path::MAX_PATHS;
+use crate::payload::PacketKind;
+#[cfg(verus_keep_ghost)]
+use crate::recovery::{sat_add, sat_shl};
+use crate::sent::SentPacket;
+use byteq::avl::Tree;
+use byteq::budget::Budget;
+#[cfg(verus_keep_ghost)]
+use byteq::avl::seq;
+
+verus! {
+
+// =====================================================================================================================
+// Constants (wt-6 D3, D9; plan Task 2)
+// =====================================================================================================================
+
+pub const K_INITIAL_RTT_US: u64 = 333_000;
+
+pub const K_GRANULARITY_US: u64 = 1_000;
+
+pub const INITIAL_CWND: u64 = 12_000;
+
+pub const MIN_CWND: u64 = 2_400;
+
+/// `N`: the records in flight across the three stores and the backlog.
+pub const MAX_RECORDS: u64 = 1024;
+
+/// The probe reserve inside `N` (D9).
+pub const R_P: u64 = 32;
+
+pub const N_DATA: u64 = 992;
+
+/// `N_DATA · MAX_DATAGRAM`.
+pub const MAX_CWND: u64 = 1_190_400;
+
+/// OD3: the burst limit, the initial window.
+pub const BURST: u64 = 12_000;
+
+/// D7: the backoff stops where `sat_shl(v, 64) == u64::MAX` for every `v >= 1`.
+pub const MAX_PTO_SHIFT: u32 = 64;
+
+// =====================================================================================================================
+// The view's vocabulary
+// =====================================================================================================================
+
+/// A space's index in the per-space fields.
+pub open spec fn sp(k: PacketKind) -> int {
+    match k {
+        PacketKind::Initial => 0,
+        PacketKind::Handshake => 1,
+        PacketKind::OneRtt => 2,
+    }
+}
+
+/// `a - b`, 0 below.
+pub open spec fn sub0(a: u64, b: u64) -> u64 {
+    if a >= b {
+        (a - b) as u64
+    } else {
+        0
+    }
+}
+
+pub open spec fn max64(a: u64, b: u64) -> u64 {
+    if a >= b {
+        a
+    } else {
+        b
+    }
+}
+
+pub open spec fn min64(a: u64, b: u64) -> u64 {
+    if a <= b {
+        a
+    } else {
+        b
+    }
+}
+
+/// The bytes of space `k`'s records on path `q` (D11).
+pub open spec fn sb(v: SpecRecovery, k: int, q: PathId) -> u64 {
+    if v.space_bytes[k].contains_key(q) {
+        v.space_bytes[k][q]
+    } else {
+        0
+    }
+}
+
+/// A path slot's RTT estimator before any sample (RFC 9002 §6.2.2: kInitialRtt; D5).
+pub open spec fn rtt_init() -> SpecPathRtt {
+    SpecPathRtt {
+        latest: 0,
+        min: 0,
+        smoothed: K_INITIAL_RTT_US,
+        var: (K_INITIAL_RTT_US / 2) as u64,
+        has_sample: false,
+        first_sample_time: None,
+    }
+}
+
+/// A path slot's controller at its initial values (RFC 9002 §7.2), in `epoch`.
+pub open spec fn cc_init(epoch: u32) -> SpecPathCc {
+    SpecPathCc {
+        cwnd: INITIAL_CWND,
+        ssthresh: u64::MAX,
+        recovery_start: None,
+        bytes_in_flight: 0,
+        ca_acked: 0,
+        app_limited: false,
+        epoch,
+    }
+}
+
+/// The state `new` builds: one slot, for the handshake path.
+pub open spec fn rec_init(first: PathId) -> SpecRecovery {
+    SpecRecovery {
+        rtt: Map::empty().insert(first, rtt_init()),
+        cc: Map::empty().insert(first, cc_init(0)),
+        pto_count: 0,
+        loss_time: seq![None, None, None],
+        probes_owed: seq![0, 0, 0],
+        probe_first: None,
+        burst_sent: 0,
+        ack_only_last: seq![None, None, None],
+        mark_next: seq![false, false, false],
+        space_bytes: seq![Map::empty(), Map::empty(), Map::empty()],
+        space_count: seq![0, 0, 0],
+        space_gen: seq![0, 0, 0],
+        records_total: 0,
+        backlog: Seq::empty(),
+        teardown: 0,
+    }
+}
+
+/// What `wf` implies of the view (§9.1 `lemma_wf`).
+pub open spec fn rec_inv(v: SpecRecovery) -> bool {
+    &&& v.pto_count <= MAX_PTO_SHIFT
+    &&& v.loss_time.len() == 3
+    &&& v.probes_owed.len() == 3
+    &&& v.ack_only_last.len() == 3
+    &&& v.mark_next.len() == 3
+    &&& v.space_bytes.len() == 3
+    &&& v.space_count.len() == 3
+    &&& v.space_gen.len() == 3
+    &&& v.cc.dom() == v.rtt.dom()
+    &&& v.cc.dom().finite()
+    &&& v.cc.dom().len() <= MAX_PATHS
+    // NewReno's bounds (D8) and P-cc's state bound: `MAX_CWND + R_P · MAX_DATAGRAM` = `N · MAX_DATAGRAM`.
+    &&& forall|q: PathId| #[trigger] v.cc.contains_key(q) ==> {
+        &&& MIN_CWND <= v.cc[q].cwnd <= MAX_CWND
+        &&& v.cc[q].ca_acked < v.cc[q].cwnd
+        &&& v.cc[q].bytes_in_flight <= MAX_RECORDS * MAX_DATAGRAM
+        // P-acct, the half the view states: a path's bytes in flight are its spaces' bytes.
+        &&& v.cc[q].bytes_in_flight == sb(v, 0, q) + sb(v, 1, q) + sb(v, 2, q)
+    }
+    &&& v.records_total == v.space_count[0] + v.space_count[1] + v.space_count[2]
+    &&& v.records_total <= MAX_RECORDS
+    &&& v.probe_first matches Some(k) ==> v.probes_owed[sp(k)] > 0
+    &&& v.backlog.len() <= MAX_RECORDS
+    &&& forall|i: int| 0 <= i < v.backlog.len() ==> {
+        let b = #[trigger] v.backlog[i];
+        &&& b.space < 3
+        &&& b.gen <= v.space_gen[b.space as int]
+        &&& 0 < b.records.len()
+        &&& b.next < b.records.len()
+        &&& forall|j: int|
+            0 <= j < b.records.len() ==> v.cc.contains_key(#[trigger] b.records[j].path) && b.records[j].size
+                <= MAX_DATAGRAM
+    }
+}
+
+/// The records `pump_step` has left to process, and the teardown's nodes: its progress measure (D18).
+pub open spec fn backlog_left(b: Seq<SpecRecBatch>) -> nat
+    decreases b.len(),
+{
+    if b.len() == 0 {
+        0
+    } else {
+        (b[0].records.len() - b[0].next) as nat + backlog_left(b.skip(1))
+    }
+}
+
+pub open spec fn rec_measure(v: SpecRecovery) -> nat {
+    backlog_left(v.backlog) + v.teardown
+}
+
+/// D18: `pump_step` has work.
+pub open spec fn rec_has_backlog(v: SpecRecovery) -> bool {
+    v.backlog.len() > 0 || v.teardown > 0
+}
+
+// =====================================================================================================================
+// RTT (RFC 9002 §5; D5)
+// =====================================================================================================================
+
+//= https://www.rfc-editor.org/rfc/rfc9002#section-5.3
+//# *  MUST use the lesser of the acknowledgment delay and the peer's
+//# max_ack_delay after the handshake is confirmed; and
+/// The acknowledgment delay a sample of space `k` subtracts (§5.3): none for Initial (the MAY), the peer's delay for
+/// Handshake (the SHOULD: not clamped before confirmation), at most `max_ack_delay` for 1-RTT (confirmed on the server
+/// once 1-RTT is live, RFC 9001 §4.1.2).
+pub open spec fn rtt_ack_delay(k: PacketKind, ack_delay: u64, mad: u64) -> u64 {
+    match k {
+        PacketKind::Initial => 0,
+        PacketKind::Handshake => ack_delay,
+        PacketKind::OneRtt => min64(ack_delay, mad),
+    }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9002#section-5.2
+//# min_rtt MUST be set to the latest_rtt on the first RTT sample.
+//
+//= https://www.rfc-editor.org/rfc/rfc9002#section-5.2
+//# min_rtt MUST be set to the lesser of min_rtt and latest_rtt
+//# (Section 5.1) on all other samples.
+//
+//= https://www.rfc-editor.org/rfc/rfc9002#section-5.3
+//# *  MUST NOT subtract the acknowledgment delay from the RTT sample if
+//# the resulting value is smaller than the min_rtt.
+/// One RTT sample `latest` with acknowledgment delay `d` at `now` (§5.2, §5.3), in the integer forms of D2:
+/// `smoothed = s - s/8 + adjusted/8`, `var = v - v/4 + |s - adjusted|/4`, so no intermediate exceeds its inputs.
+pub open spec fn rtt_update(r: SpecPathRtt, latest: u64, d: u64, now: u64) -> SpecPathRtt {
+    if !r.has_sample {
+        SpecPathRtt {
+            latest,
+            min: latest,
+            smoothed: latest,
+            var: (latest / 2) as u64,
+            has_sample: true,
+            first_sample_time: Some(now),
+        }
+    } else {
+        let min = min64(r.min, latest);
+        let adjusted: u64 = if latest as int >= min as int + d as int {
+            (latest - d) as u64
+        } else {
+            latest
+        };
+        let diff: u64 = if r.smoothed >= adjusted {
+            (r.smoothed - adjusted) as u64
+        } else {
+            (adjusted - r.smoothed) as u64
+        };
+        SpecPathRtt {
+            latest,
+            min,
+            smoothed: (r.smoothed - r.smoothed / 8 + adjusted / 8) as u64,
+            var: (r.var - r.var / 4 + diff / 4) as u64,
+            has_sample: true,
+            first_sample_time: r.first_sample_time,
+        }
+    }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.1
+//# The PTO period MUST be at least kGranularity to avoid the timer
+//# expiring immediately.
+/// D7: the PTO before backoff on a path: `smoothed + max(4·var, kGranularity)`, plus the peer's `max_ack_delay` for
+/// 1-RTT, saturating.
+pub open spec fn rtt_base(r: SpecPathRtt, mad: u64, k: PacketKind) -> u64 {
+    let v4 = sat_add(sat_add(r.var, r.var), sat_add(r.var, r.var));
+    sat_add(
+        sat_add(r.smoothed, max64(v4, K_GRANULARITY_US)),
+        match k {
+            PacketKind::OneRtt => mad,
+            _ => 0,
+        },
+    )
+}
+
+/// D7, P-pto: the PTO period of space `k` on the active path.
+pub open spec fn pto_period_spec(v: SpecRecovery, active: PathId, k: PacketKind, mad: u64) -> u64 {
+    sat_shl(rtt_base(v.rtt[active], mad, k), v.pto_count as nat)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9002#section-6.1.2
+//# max(kTimeThreshold * max(smoothed_rtt, latest_rtt), kGranularity)
+/// §6.1.2 with kTimeThreshold = 9/8, saturating (D6).
+pub open spec fn loss_delay_spec(r: SpecPathRtt) -> u64 {
+    let m = max64(r.smoothed, r.latest);
+    max64(sat_add(m, (m / 8) as u64), K_GRANULARITY_US)
+}
+
+/// §7.6.1: `(smoothed + max(4·var, kGranularity) + max_ack_delay) · 3`, saturating.
+pub open spec fn pc_duration(r: SpecPathRtt, mad: u64) -> u64 {
+    let b = rtt_base(r, mad, PacketKind::OneRtt);
+    sat_add(sat_add(b, b), b)
+}
+
+// =====================================================================================================================
+// NewReno (RFC 9002 §7; D8, D9)
+// =====================================================================================================================
+
+/// A lost record of a current batch not yet declared (D9).
+pub open spec fn lost_pending(v: SpecRecovery) -> bool {
+    exists|i: int|
+        0 <= i < v.backlog.len() && (#[trigger] v.backlog[i]).lost && v.backlog[i].gen == v.space_gen[
+            v.backlog[i].space as int
+        ]
+}
+
+/// D9: the window a non-probe packet is gated on: `cwnd`, or what a recovery entry would leave while a lost record
+/// waits in the backlog, so deferring the declaration never lets more out than declaring at once.
+pub open spec fn cwnd_gate(v: SpecRecovery, q: PathId) -> u64 {
+    let c = v.cc[q].cwnd;
+    if lost_pending(v) {
+        min64(c, max64((c / 2) as u64, MIN_CWND))
+    } else {
+        c
+    }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9002#section-7
+//# An endpoint MUST NOT send a packet if it would cause bytes_in_flight
+//# (see Appendix B.2) to be larger than the congestion window, unless
+//# the packet is sent on a PTO timer expiration (see Section 6.2) or
+//# when entering recovery (see Section 7.3.2).
+//
+//= https://www.rfc-editor.org/rfc/rfc9002#section-7.7
+//# Senders MUST either use pacing or limit such bursts.
+/// P-cc and OD3: the bytes a non-probe in-flight packet on `q` may take: the gated window's room and the burst
+/// limit's, and none once `N_DATA` records are out (the probe reserve, D9).
+pub open spec fn send_room_spec(v: SpecRecovery, q: PathId) -> u64 {
+    if v.records_total >= N_DATA {
+        0
+    } else {
+        min64(sub0(cwnd_gate(v, q), v.cc[q].bytes_in_flight), sub0(BURST, v.burst_sent))
+    }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9002#section-7.8
+//# When this occurs, the congestion window
+//# SHOULD NOT be increased in either slow start or congestion avoidance.
+//
+//= https://www.rfc-editor.org/rfc/rfc9002#section-7.3.3
+//# A sender in congestion avoidance uses an Additive Increase
+//# Multiplicative Decrease (AIMD) approach that MUST limit the increase
+//# to the congestion window to at most one maximum datagram size for
+//# each congestion window that is acknowledged.
+/// D8 `on_acked`: the record leaves flight; the window grows unless application-limited (§7.8), sent before the
+/// recovery period began (§7.3.2), or sent on an earlier epoch of the slot (RFC 9000 §9.4); slow start adds its size,
+/// congestion avoidance one `MAX_DATAGRAM` per window acknowledged (§7.3.3, through `ca_acked`).
+pub open spec fn cc_on_acked(c: SpecPathCc, r: SpecRecord) -> SpecPathCc {
+    let bif = sub0(c.bytes_in_flight, r.size);
+    if c.app_limited || (c.recovery_start matches Some(s) && r.time <= s) || r.epoch != c.epoch {
+        SpecPathCc { bytes_in_flight: bif, ..c }
+    } else if c.cwnd < c.ssthresh {
+        SpecPathCc { bytes_in_flight: bif, cwnd: min64(sat_add(c.cwnd, r.size), MAX_CWND), ..c }
+    } else {
+        let a = sat_add(c.ca_acked, r.size);
+        if a >= c.cwnd {
+            SpecPathCc {
+                bytes_in_flight: bif,
+                ca_acked: (a - c.cwnd) as u64,
+                cwnd: min64(sat_add(c.cwnd, MAX_DATAGRAM as u64), MAX_CWND),
+                ..c
+            }
+        } else {
+            SpecPathCc { bytes_in_flight: bif, ca_acked: a, ..c }
+        }
+    }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9002#section-7.3.1
+//# The sender MUST exit slow start and enter a recovery period when a
+//# packet is lost or when the ECN-CE count reported by its peer
+//# increases.
+//
+//= https://www.rfc-editor.org/rfc/rfc9002#section-7.3.2
+//# On entering a recovery period, a sender MUST set the slow start
+//# threshold to half the value of the congestion window when loss is
+//# detected.  The congestion window MUST be set to the reduced value of
+//# the slow start threshold before exiting the recovery period.
+/// D8 `on_lost`, at `now`: the record leaves flight; a loss sent after the recovery period began (or with none) that
+/// is not a path datagram (OD6) and is of the slot's epoch enters recovery: `ssthresh = cwnd / 2`, `cwnd` reduced at
+/// once (the §7.3.2 MAY) to `max(ssthresh, kMinimumWindow)`.
+pub open spec fn cc_on_lost(c: SpecPathCc, r: SpecRecord, now: u64) -> SpecPathCc {
+    let bif = sub0(c.bytes_in_flight, r.size);
+    if !r.path_datagram && r.epoch == c.epoch && !(c.recovery_start matches Some(s) && r.time <= s) {
+        let ss = (c.cwnd / 2) as u64;
+        SpecPathCc {
+            bytes_in_flight: bif,
+            recovery_start: Some(now),
+            ssthresh: ss,
+            cwnd: max64(ss, MIN_CWND),
+            ca_acked: 0,
+            ..c
+        }
+    } else {
+        SpecPathCc { bytes_in_flight: bif, ..c }
+    }
+}
+
+/// §7.6.2's candidates on path `q`: ack-eliciting, not a path datagram, of the slot's epoch, sent after the path's
+/// first RTT sample (the SHOULD).
+pub open spec fn pc_eligible(r: SpecRecord, q: PathId, c: SpecPathCc, rt: SpecPathRtt) -> bool {
+    &&& r.path == q
+    &&& r.ack_eliciting
+    &&& !r.path_datagram
+    &&& r.epoch == c.epoch
+    &&& rt.first_sample_time matches Some(f) && r.time > f
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9002#section-7.6.2
+//# A sender establishes persistent congestion after the receipt of an
+//# acknowledgment if two packets that are ack-eliciting are declared
+//# lost, and:
+/// D8: persistent congestion on `q` in a lost batch: two candidates more than `dur` apart with no acknowledged packet
+/// number between them (a record carrying `acked_before` starts a new run).
+pub open spec fn pc_declared(recs: Seq<SpecRecord>, q: PathId, c: SpecPathCc, rt: SpecPathRtt, dur: u64) -> bool {
+    exists|i: int, j: int|
+        0 <= i < j < recs.len() && pc_eligible(#[trigger] recs[i], q, c, rt) && pc_eligible(#[trigger] recs[j], q, c, rt)
+            && recs[j].time - recs[i].time > dur && forall|l: int| i < l <= j ==> !(#[trigger] recs[l]).acked_before
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9002#section-7.6.2
+//# When persistent congestion is declared, the sender's congestion
+//# window MUST be reduced to the minimum congestion window
+//# (kMinimumWindow), similar to a TCP sender's response on an RTO
+//# [RFC5681].
+/// D8: a lost batch's persistent congestion, per path once the batch is processed: `cwnd = kMinimumWindow`, no
+/// recovery period, and (§5.2's SHOULD) `min_rtt` reset to the latest sample.
+pub open spec fn pc_apply(v: SpecRecovery, recs: Seq<SpecRecord>, mad: u64) -> SpecRecovery {
+    let hit = |q: PathId| pc_declared(recs, q, v.cc[q], v.rtt[q], pc_duration(v.rtt[q], mad));
+    SpecRecovery {
+        cc: Map::new(
+            v.cc.dom(),
+            |q: PathId|
+                if hit(q) {
+                    SpecPathCc { cwnd: MIN_CWND, recovery_start: None, ca_acked: 0, ..v.cc[q] }
+                } else {
+                    v.cc[q]
+                },
+        ),
+        rtt: Map::new(
+            v.rtt.dom(),
+            |q: PathId|
+                if v.cc.contains_key(q) && hit(q) {
+                    SpecPathRtt { min: v.rtt[q].latest, ..v.rtt[q] }
+                } else {
+                    v.rtt[q]
+                },
+        ),
+        ..v
+    }
+}
+
+// =====================================================================================================================
+// The step relations
+// =====================================================================================================================
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-9.4
+//# On confirming a peer's ownership of its new address, an endpoint MUST
+//# immediately reset the congestion controller and round-trip time
+//# estimator for the new path to initial values
+/// D13: path `q` validated: its RTT estimator and controller back to their initial values in a new epoch, except
+/// `bytes_in_flight` (its records are still in flight, P-acct).
+pub open spec fn rec_step_validated(old: SpecRecovery, new: SpecRecovery, q: PathId) -> bool {
+    new == SpecRecovery {
+        rtt: old.rtt.insert(q, rtt_init()),
+        cc: old.cc.insert(
+            q,
+            SpecPathCc { bytes_in_flight: old.cc[q].bytes_in_flight, ..cc_init((old.cc[q].epoch + 1) as u32) },
+        ),
+        ..old
+    }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9002#section-7.5
+//# Probe packets MUST NOT be blocked by the congestion controller.  A
+//# sender MUST however count these packets as being additionally in
+//# flight, since these packets add network load without establishing
+//# packet loss.
+/// D4, D5, D7, D8, D10: a packet of space `k` sent on `q`. In flight (ack-eliciting or padded): its bytes join `q`'s
+/// and the space's, it is a record, a probe clears its space's owed probe, the burst counts a non-probe, and the
+/// space's `acked_before` mark is spent. Not in flight (ACK-only): the space's ACK-only slot holds it.
+pub open spec fn rec_step_sent(
+    old: SpecRecovery,
+    new: SpecRecovery,
+    k: PacketKind,
+    pn: u64,
+    time: u64,
+    q: PathId,
+    size: u64,
+    in_flight: bool,
+    probe: bool,
+) -> bool {
+    let i = sp(k);
+    if in_flight {
+        new == SpecRecovery {
+            cc: old.cc.insert(
+                q,
+                SpecPathCc { bytes_in_flight: (old.cc[q].bytes_in_flight + size) as u64, ..old.cc[q] },
+            ),
+            space_bytes: old.space_bytes.update(i, old.space_bytes[i].insert(q, (sb(old, i, q) + size) as u64)),
+            space_count: old.space_count.update(i, old.space_count[i] + 1),
+            records_total: old.records_total + 1,
+            mark_next: old.mark_next.update(i, false),
+            burst_sent: if probe {
+                old.burst_sent
+            } else {
+                sat_add(old.burst_sent, size)
+            },
+            probes_owed: if probe {
+                old.probes_owed.update(i, 0)
+            } else {
+                old.probes_owed
+            },
+            probe_first: if probe && old.probe_first == Some(k) {
+                None
+            } else {
+                old.probe_first
+            },
+            ..old
+        }
+    } else {
+        new == SpecRecovery { ack_only_last: old.ack_only_last.update(i, Some((pn, time, q))), ..old }
+    }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.1
+//# When a PTO timer expires, the PTO backoff MUST be increased,
+//# resulting in the PTO period being set to twice its current value.
+/// D7: the PTO of space `k` fired: the backoff doubles (to saturation at 64), `k`'s probe is owed and goes first, and
+/// each other space with records in flight (`others`) owes one too. No record changes (§6.2: a PTO declares nothing
+/// lost).
+pub open spec fn rec_step_pto_fired(old: SpecRecovery, new: SpecRecovery, k: PacketKind, others: Seq<bool>) -> bool {
+    new == SpecRecovery {
+        pto_count: if old.pto_count < MAX_PTO_SHIFT {
+            (old.pto_count + 1) as u32
+        } else {
+            MAX_PTO_SHIFT
+        },
+        probes_owed: Seq::new(
+            3,
+            |j: int|
+                if j == sp(k) || others[j] {
+                    1nat
+                } else {
+                    old.probes_owed[j]
+                },
+        ),
+        probe_first: Some(k),
+        ..old
+    }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9002#section-6.4
+//# The sender MUST discard all recovery state
+//# associated with those packets and MUST remove them from the count of
+//# bytes in flight.
+/// D11: space `k`'s keys discarded: its bytes leave every path's flight at once with no congestion response, its
+/// records' count goes, its loss time, owed probe, ACK-only slot and mark are cleared, the backoff resets
+/// (Appendix B.9), its generation advances (its backlog entries are then freed unprocessed), and its store's `nodes`
+/// join the teardown.
+pub open spec fn rec_step_discard(old: SpecRecovery, new: SpecRecovery, k: PacketKind, nodes: nat) -> bool {
+    let i = sp(k);
+    new == SpecRecovery {
+        cc: Map::new(
+            old.cc.dom(),
+            |q: PathId| SpecPathCc { bytes_in_flight: sub0(old.cc[q].bytes_in_flight, sb(old, i, q)), ..old.cc[q] },
+        ),
+        loss_time: old.loss_time.update(i, None),
+        probes_owed: old.probes_owed.update(i, 0),
+        probe_first: if old.probe_first == Some(k) {
+            None
+        } else {
+            old.probe_first
+        },
+        ack_only_last: old.ack_only_last.update(i, None),
+        mark_next: old.mark_next.update(i, false),
+        pto_count: 0,
+        space_bytes: old.space_bytes.update(i, Map::empty()),
+        records_total: (old.records_total - old.space_count[i]) as nat,
+        space_count: old.space_count.update(i, 0),
+        space_gen: old.space_gen.update(i, (old.space_gen[i] + 1) as u32),
+        teardown: old.teardown + nodes,
+        ..old
+    }
+}
+
+/// D6, D18: records of space `k` detected acknowledged or lost join the backlog as one batch; they stay counted in
+/// flight (P-acct) until `pump_step` processes them.
+pub open spec fn rec_step_push(
+    old: SpecRecovery,
+    new: SpecRecovery,
+    k: PacketKind,
+    lost: bool,
+    recs: Seq<SpecRecord>,
+) -> bool {
+    new == SpecRecovery {
+        backlog: old.backlog.push(
+            SpecRecBatch { lost, space: sp(k) as nat, gen: old.space_gen[sp(k)], records: recs, next: 0 },
+        ),
+        ..old
+    }
+}
+
+/// The record `pump_step` processes next and reports (acknowledged `false`, lost `true`): the front batch's next one,
+/// if its space was not discarded since.
+pub open spec fn pump_report(v: SpecRecovery) -> Option<(bool, SpecRecord)> {
+    if v.teardown > 0 || v.backlog.len() == 0 {
+        None
+    } else {
+        let b = v.backlog[0];
+        if b.gen == v.space_gen[b.space as int] {
+            Some((b.lost, b.records[b.next as int]))
+        } else {
+            None
+        }
+    }
+}
+
+/// D8 at `now`: record `r` of batch `b` processed: its path's controller (`cc_on_lost` or `cc_on_acked`) and its
+/// space's counters.
+pub open spec fn pump_account(v: SpecRecovery, b: SpecRecBatch, r: SpecRecord, now: u64) -> SpecRecovery {
+    let i = b.space as int;
+    SpecRecovery {
+        cc: v.cc.insert(
+            r.path,
+            if b.lost {
+                cc_on_lost(v.cc[r.path], r, now)
+            } else {
+                cc_on_acked(v.cc[r.path], r)
+            },
+        ),
+        space_bytes: v.space_bytes.update(i, v.space_bytes[i].insert(r.path, sub0(sb(v, i, r.path), r.size))),
+        space_count: v.space_count.update(i, (v.space_count[i] - 1) as nat),
+        records_total: (v.records_total - 1) as nat,
+        ..v
+    }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9002#section-7.4
+//# Endpoints MUST NOT ignore the loss of packets that were sent after
+//# the earliest acknowledged packet in a given packet number space.
+/// D18: one step of the backlog: a teardown node freed, else the front batch's next record processed (a discarded
+/// space's record only skipped, D11); a batch done leaves the FIFO, and a lost one of a live space then applies §7.6's
+/// persistent congestion. Every detected record of a live space reaches `cc_on_lost` or `cc_on_acked`.
+pub open spec fn rec_step_pump(old: SpecRecovery, new: SpecRecovery, mad: u64, now: u64) -> bool {
+    if old.teardown > 0 {
+        new == SpecRecovery { teardown: (old.teardown - 1) as nat, ..old }
+    } else if old.backlog.len() == 0 {
+        new == old
+    } else {
+        let b = old.backlog[0];
+        let r = b.records[b.next as int];
+        let live = b.gen == old.space_gen[b.space as int];
+        let mid = if live {
+            pump_account(old, b, r, now)
+        } else {
+            old
+        };
+        if b.next + 1 >= b.records.len() {
+            let done = SpecRecovery { backlog: old.backlog.skip(1), ..mid };
+            new == if live && b.lost {
+                pc_apply(done, b.records, mad)
+            } else {
+                done
+            }
+        } else {
+            new == SpecRecovery { backlog: old.backlog.update(0, SpecRecBatch { next: b.next + 1, ..b }), ..mid }
+        }
+    }
+}
+
+/// D13: a slot for path `q` with initial values.
+pub open spec fn rec_step_add_path(old: SpecRecovery, new: SpecRecovery, q: PathId) -> bool {
+    new == SpecRecovery { rtt: old.rtt.insert(q, rtt_init()), cc: old.cc.insert(q, cc_init(0)), ..old }
+}
+
+/// D5: path `q`'s estimator takes a sample of space `k`.
+pub open spec fn rec_step_sample(
+    old: SpecRecovery,
+    new: SpecRecovery,
+    k: PacketKind,
+    q: PathId,
+    latest: u64,
+    ack_delay: u64,
+    mad: u64,
+    now: u64,
+) -> bool {
+    new == SpecRecovery {
+        rtt: old.rtt.insert(q, rtt_update(old.rtt[q], latest, rtt_ack_delay(k, ack_delay, mad), now)),
+        ..old
+    }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.1
+//# The PTO backoff factor is reset when an acknowledgment is received,
+//# except in the following case.
+/// §6.2.1 at a server: an acknowledgment of a new packet resets the backoff.
+pub open spec fn rec_step_newly(old: SpecRecovery, new: SpecRecovery) -> bool {
+    new == SpecRecovery { pto_count: 0, ..old }
+}
+
+/// D5: space `k`'s ACK-only slot cleared.
+pub open spec fn rec_step_ack_only_clear(old: SpecRecovery, new: SpecRecovery, k: PacketKind) -> bool {
+    new == SpecRecovery { ack_only_last: old.ack_only_last.update(sp(k), None), ..old }
+}
+
+/// D6: space `k`'s loss time set.
+pub open spec fn rec_step_loss_time(old: SpecRecovery, new: SpecRecovery, k: PacketKind, t: Option<u64>) -> bool {
+    new == SpecRecovery { loss_time: old.loss_time.update(sp(k), t), ..old }
+}
+
+/// D7: space `k`'s owed probe dropped.
+pub open spec fn rec_step_drop_probe(old: SpecRecovery, new: SpecRecovery, k: PacketKind) -> bool {
+    new == SpecRecovery {
+        probes_owed: old.probes_owed.update(sp(k), 0),
+        probe_first: if old.probe_first == Some(k) {
+            None
+        } else {
+            old.probe_first
+        },
+        ..old
+    }
+}
+
+/// OD3: a new burst allowance.
+pub open spec fn rec_step_burst_reset(old: SpecRecovery, new: SpecRecovery) -> bool {
+    new == SpecRecovery { burst_sent: 0, ..old }
+}
+
+/// D8: path `q`'s application-limited flag.
+pub open spec fn rec_step_app_limited(old: SpecRecovery, new: SpecRecovery, q: PathId, limited: bool) -> bool {
+    new == SpecRecovery { cc: old.cc.insert(q, SpecPathCc { app_limited: limited, ..old.cc[q] }), ..old }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.2.1
+//# If
+//# no additional data can be sent, the server's PTO timer MUST NOT be
+//# armed until datagrams have been received from the client because
+//# packets sent on PTO count against the anti-amplification limit.
+/// D9, P-amp: a probe of space `k` can be sent and recorded: a record is free, and the §8.1 `budget` of the path it
+/// goes on fits `min_len`, the space's smallest ack-eliciting packet, unless the path is validated.
+pub open spec fn probe_ok_spec(v: SpecRecovery, budget: u64, min_len: u64, validated: bool) -> bool {
+    v.records_total < MAX_RECORDS && (validated || budget >= min_len)
+}
+
+/// The view of a record handed over in a batch: its packet number, time, size and ack-eliciting flag are the
+/// `SentPacket`'s (the path, epoch and marks are the record's own fields once D13/D10 add them; the store ties them,
+/// QREC's `wf_rec`).
+pub open spec fn rec_matches(p: SentPacket, r: SpecRecord) -> bool {
+    &&& p.pn == r.pn
+    &&& p.time == r.time
+    &&& p.size == r.size
+    &&& p.ack_eliciting == r.ack_eliciting
+}
+
+pub trait RecoveryApi: Sized {
+    spec fn view(&self) -> SpecRecovery;
+
+    spec fn wf(&self) -> bool;
+
+    spec fn mem_len(&self) -> nat;
+
+    proof fn lemma_wf(&self)
+        requires
+            self.wf(),
+        ensures
+            rec_inv(self.view()),
+            self.mem_len() <= rec_mem_cap(),
+    ;
+
+    /// The state of a new connection: one slot, for the handshake path (D13).
+    fn new(first: PathId, Tracked(b): Tracked<&mut Budget>) -> (r: Self)
+        requires
+            old(b).n() >= x_rec(0),
+        ensures
+            r.wf(),
+            r.view() == rec_init(first),
+            old(b).n() - final(b).n() <= x_rec(0),
+    ;
+
+    /// A path slot for `q` with initial values, when `Paths` adds it (D13; paths never evict, so a slot is never
+    /// reused).
+    fn add_path(&mut self, q: PathId, Tracked(b): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            !old(self).view().cc.contains_key(q),
+            old(self).view().cc.dom().len() < MAX_PATHS,
+            old(b).n() >= x_rec(0),
+        ensures
+            final(self).wf(),
+            rec_step_add_path(old(self).view(), final(self).view(), q),
+            old(b).n() - final(b).n() <= x_rec(0),
+    ;
+
+    fn on_path_validated(&mut self, q: PathId, Tracked(b): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(self).view().cc.contains_key(q),
+            old(self).view().cc[q].epoch < u32::MAX,
+            old(b).n() >= x_rec(0),
+        ensures
+            final(self).wf(),
+            rec_step_validated(old(self).view(), final(self).view(), q),
+            old(b).n() - final(b).n() <= x_rec(0),
+    ;
+
+    /// The bytes a non-probe in-flight packet on `q` may take (P-cc, OD3, D9).
+    fn send_room(&self, q: PathId, Tracked(b): Tracked<&mut Budget>) -> (r: u64)
+        requires
+            self.wf(),
+            self.view().cc.contains_key(q),
+            old(b).n() >= x_rec(0),
+        ensures
+            r == send_room_spec(self.view(), q),
+            old(b).n() - final(b).n() <= x_rec(0),
+    ;
+
+    /// Whether a probe can be armed (D9, §6.2.2.1).
+    fn probe_ok(&self, budget: u64, min_len: u64, validated: bool, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf(),
+            old(b).n() >= x_rec(0),
+        ensures
+            r == probe_ok_spec(self.view(), budget, min_len, validated),
+            old(b).n() - final(b).n() <= x_rec(0),
+    ;
+
+    /// A packet of space `k` sent on `q` (`in_flight`: ack-eliciting or padded, RFC 9002 §2). P-cc: a non-probe in-flight
+    /// packet fits `send_room`; a probe needs only a free record (§7.5).
+    fn on_sent(
+        &mut self,
+        k: PacketKind,
+        pn: u64,
+        time: u64,
+        q: PathId,
+        size: u64,
+        in_flight: bool,
+        probe: bool,
+        Tracked(b): Tracked<&mut Budget>,
+    )
+        requires
+            old(self).wf(),
+            old(self).view().cc.contains_key(q),
+            size <= MAX_DATAGRAM,
+            in_flight ==> old(self).view().records_total < MAX_RECORDS,
+            in_flight && !probe ==> size <= send_room_spec(old(self).view(), q),
+            old(b).n() >= x_rec(0),
+        ensures
+            final(self).wf(),
+            rec_step_sent(old(self).view(), final(self).view(), k, pn, time, q, size, in_flight, probe),
+            old(b).n() - final(b).n() <= x_rec(0),
+    ;
+
+    /// An RTT sample of space `k` on path `q` (D5: the connection takes it only when §5.1 allows), with the peer's
+    /// reported delay `ack_delay` and `max_ack_delay` `mad`.
+    fn on_ack_sample(
+        &mut self,
+        k: PacketKind,
+        q: PathId,
+        latest: u64,
+        ack_delay: u64,
+        mad: u64,
+        now: u64,
+        Tracked(b): Tracked<&mut Budget>,
+    )
+        requires
+            old(self).wf(),
+            old(self).view().rtt.contains_key(q),
+            old(b).n() >= x_rec(0),
+        ensures
+            final(self).wf(),
+            rec_step_sample(old(self).view(), final(self).view(), k, q, latest, ack_delay, mad, now),
+            old(b).n() - final(b).n() <= x_rec(0),
+    ;
+
+    /// An ACK frame newly acknowledged a packet (the server's case: the backoff always resets).
+    fn on_ack_newly(&mut self, Tracked(b): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(b).n() >= x_rec(0),
+        ensures
+            final(self).wf(),
+            rec_step_newly(old(self).view(), final(self).view()),
+            old(b).n() - final(b).n() <= x_rec(0),
+    ;
+
+    /// An ACK frame of space `k` covered the ACK-only slot's packet (D5): a later frame cannot sample from it.
+    fn ack_only_clear(&mut self, k: PacketKind, Tracked(b): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(b).n() >= x_rec(0),
+        ensures
+            final(self).wf(),
+            rec_step_ack_only_clear(old(self).view(), final(self).view(), k),
+            old(b).n() - final(b).n() <= x_rec(0),
+    ;
+
+    /// D6: space `k`'s loss time, computed by its store (the earliest record below the largest acknowledged, plus
+    /// `loss_delay`).
+    fn set_loss_time(&mut self, k: PacketKind, t: Option<u64>, Tracked(b): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(b).n() >= x_rec(0),
+        ensures
+            final(self).wf(),
+            rec_step_loss_time(old(self).view(), final(self).view(), k, t),
+            old(b).n() - final(b).n() <= x_rec(0),
+    ;
+
+    /// §6.1.2's loss delay on the active path.
+    fn loss_delay(&self, active: PathId, Tracked(b): Tracked<&mut Budget>) -> (r: u64)
+        requires
+            self.wf(),
+            self.view().rtt.contains_key(active),
+            old(b).n() >= x_rec(0),
+        ensures
+            r == loss_delay_spec(self.view().rtt[active]),
+            r >= K_GRANULARITY_US,
+            old(b).n() - final(b).n() <= x_rec(0),
+    ;
+
+    /// P-pto: space `k`'s PTO period on the active path.
+    fn pto_period(&self, k: PacketKind, active: PathId, mad: u64, Tracked(b): Tracked<&mut Budget>) -> (r: u64)
+        requires
+            self.wf(),
+            self.view().rtt.contains_key(active),
+            old(b).n() >= x_rec(0),
+        ensures
+            r == pto_period_spec(self.view(), active, k, mad),
+            r >= K_GRANULARITY_US,
+            old(b).n() - final(b).n() <= x_rec(0),
+    ;
+
+    /// D7: the PTO of space `k` fired (armed only with no probe owed there); `others[j]`: space `j` also has records in
+    /// flight and every owed probe fits (`probe_ok_all`).
+    fn on_pto_fired(&mut self, k: PacketKind, others: [bool; 3], Tracked(b): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(b).n() >= x_rec(0),
+        ensures
+            final(self).wf(),
+            rec_step_pto_fired(old(self).view(), final(self).view(), k, others@),
+            old(b).n() - final(b).n() <= x_rec(0),
+    ;
+
+    /// D7: an owed probe that can no longer go (its `probe_ok` failed, its space was discarded, the connection left
+    /// Open) is dropped, so the PTO term of `k` is defined again (P-exit).
+    fn drop_probe(&mut self, k: PacketKind, Tracked(b): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(b).n() >= x_rec(0),
+        ensures
+            final(self).wf(),
+            rec_step_drop_probe(old(self).view(), final(self).view(), k),
+            old(b).n() - final(b).n() <= x_rec(0),
+    ;
+
+    /// OD3: an input call (`on_datagram`, `on_timeout`) opens a new burst allowance.
+    fn burst_reset(&mut self, Tracked(b): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(b).n() >= x_rec(0),
+        ensures
+            final(self).wf(),
+            rec_step_burst_reset(old(self).view(), final(self).view()),
+            old(b).n() - final(b).n() <= x_rec(0),
+    ;
+
+    /// D8: whether `q` is application-limited (§7.8).
+    fn set_app_limited(&mut self, q: PathId, limited: bool, Tracked(b): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(self).view().cc.contains_key(q),
+            old(b).n() >= x_rec(0),
+        ensures
+            final(self).wf(),
+            rec_step_app_limited(old(self).view(), final(self).view(), q, limited),
+            old(b).n() - final(b).n() <= x_rec(0),
+    ;
+
+    /// D6, D18: a batch of space `k`'s records, split out of its store by an ACK frame's range (acknowledged) or the
+    /// loss pass (lost), joins the backlog in O(1).
+    fn push_batch(
+        &mut self,
+        k: PacketKind,
+        lost: bool,
+        tree: Tree<SentPacket>,
+        recs: Ghost<Seq<SpecRecord>>,
+        Tracked(b): Tracked<&mut Budget>,
+    )
+        requires
+            old(self).wf(),
+            old(self).view().backlog.len() < MAX_RECORDS,
+            0 < recs@.len(),
+            recs@.len() == seq(tree).len(),
+            forall|i: int| 0 <= i < recs@.len() ==> rec_matches(#[trigger] seq(tree)[i].1, recs@[i]),
+            forall|i: int|
+                0 <= i < recs@.len() ==> old(self).view().cc.contains_key(#[trigger] recs@[i].path) && recs@[i].size
+                    <= MAX_DATAGRAM,
+            old(b).n() >= x_rec(0),
+        ensures
+            final(self).wf(),
+            rec_step_push(old(self).view(), final(self).view(), k, lost, recs@),
+            old(b).n() - final(b).n() <= x_rec(0),
+    ;
+
+    /// D11: space `k` (Initial or Handshake) discarded; its store moves to the teardown in O(1).
+    fn on_discard(&mut self, k: PacketKind, store: Tree<SentPacket>, Tracked(b): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            !(k is OneRtt),
+            old(self).view().space_gen[sp(k)] < u32::MAX,
+            old(b).n() >= x_rec(0),
+        ensures
+            final(self).wf(),
+            rec_step_discard(old(self).view(), final(self).view(), k, seq(store).len()),
+            old(b).n() - final(b).n() <= x_rec(0),
+    ;
+
+    /// D18: one step of the backlog at `now` (`mad` for §7.6.1's duration). It returns the record it processed, whose
+    /// frames the connection reports acknowledged or lost (D19: at most `MAX_REC_FRAMES` of them); while the backlog
+    /// is not empty the measure falls.
+    fn pump_step(&mut self, mad: u64, now: u64, Tracked(b): Tracked<&mut Budget>) -> (r: Option<(bool, SentPacket)>)
+        requires
+            old(self).wf(),
+            old(b).n() >= x_rec(2),
+        ensures
+            final(self).wf(),
+            rec_step_pump(old(self).view(), final(self).view(), mad, now),
+            match (r, pump_report(old(self).view())) {
+                (None, None) => true,
+                (Some((l, p)), Some((l2, rec))) => l == l2 && rec_matches(p, rec),
+                _ => false,
+            },
+            rec_has_backlog(old(self).view()) ==> rec_measure(final(self).view()) < rec_measure(old(self).view()),
+            old(b).n() - final(b).n() <= x_rec(2),
+    ;
+
+    fn has_backlog(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf(),
+            old(b).n() >= x_rec(0),
+        ensures
+            r == rec_has_backlog(self.view()),
+            old(b).n() - final(b).n() <= x_rec(0),
+    ;
+}
+
+// =====================================================================================================================
+// The satisfiability witness (§7.3)
+// =====================================================================================================================
+
+/// The record the witness sends and then has acknowledged: 1200 bytes on path 0, ack-eliciting.
+pub open spec fn sat_rec() -> SpecRecord {
+    SpecRecord {
+        pn: 0,
+        time: 0,
+        path: 0,
+        size: MAX_DATAGRAM as u64,
+        ack_eliciting: true,
+        epoch: 0,
+        path_datagram: false,
+        acked_before: false,
+    }
+}
+
+/// The witness's chain from `v0 = rec_init(0)`: the record sent (`v1`), pushed as an acknowledged batch (`v2`),
+/// processed (`v3`). Each is its relation's own expression.
+pub open spec fn sat_v1() -> SpecRecovery {
+    let old = rec_init(0);
+    let i = 0int;
+    let q = 0u64;
+    let size = MAX_DATAGRAM as u64;
+    SpecRecovery {
+        cc: old.cc.insert(q, SpecPathCc { bytes_in_flight: (old.cc[q].bytes_in_flight + size) as u64, ..old.cc[q] }),
+        space_bytes: old.space_bytes.update(i, old.space_bytes[i].insert(q, (sb(old, i, q) + size) as u64)),
+        space_count: old.space_count.update(i, old.space_count[i] + 1),
+        records_total: old.records_total + 1,
+        mark_next: old.mark_next.update(i, false),
+        burst_sent: sat_add(old.burst_sent, size),
+        probes_owed: old.probes_owed,
+        probe_first: old.probe_first,
+        ..old
+    }
+}
+
+pub open spec fn sat_batch() -> SpecRecBatch {
+    SpecRecBatch { lost: false, space: 0, gen: 0, records: seq![sat_rec()], next: 0 }
+}
+
+pub open spec fn sat_v2() -> SpecRecovery {
+    SpecRecovery { backlog: sat_v1().backlog.push(sat_batch()), ..sat_v1() }
+}
+
+pub open spec fn sat_v3() -> SpecRecovery {
+    SpecRecovery { backlog: sat_v2().backlog.skip(1), ..pump_account(sat_v2(), sat_batch(), sat_rec(), 0) }
+}
+
+/// The acknowledged record's `SentPacket`, in a one-node store.
+pub open spec fn sat_tree() -> Tree<SentPacket> {
+    Some(
+        Box::new(
+            byteq::avl::Node {
+                key: 0,
+                val: SentPacket { pn: 0, time: 0, size: MAX_DATAGRAM as u64, ack_eliciting: true, frames: arbitrary() },
+                h: 1,
+                left: None,
+                right: None,
+            },
+        ),
+    )
+}
+
+proof fn lemma_sat_rec_v0()
+    ensures
+        rec_inv(rec_init(0)),
+        rec_inv(SpecRecovery {
+            rtt: rec_init(0).rtt.insert(1, rtt_init()),
+            cc: rec_init(0).cc.insert(1, cc_init(0)),
+            ..rec_init(0)
+        }),
+{
+    let v = rec_init(0);
+    assert(v.cc.dom() =~= set![0u64]);
+    assert(v.rtt.dom() =~= set![0u64]);
+    assert(set![0u64].len() == 1) by {
+        assert(set![0u64] =~= Set::<u64>::empty().insert(0));
+    }
+    let w = SpecRecovery { rtt: v.rtt.insert(1, rtt_init()), cc: v.cc.insert(1, cc_init(0)), ..v };
+    assert(w.cc.dom() =~= set![0u64, 1u64]);
+    assert(w.rtt.dom() =~= set![0u64, 1u64]);
+    assert(set![0u64, 1u64].len() == 2) by {
+        assert(set![0u64, 1u64] =~= Set::<u64>::empty().insert(0).insert(1));
+    }
+}
+
+proof fn lemma_sat_rec_chain()
+    ensures
+        rec_step_sent(rec_init(0), sat_v1(), PacketKind::Initial, 0, 0, 0, MAX_DATAGRAM as u64, true, false),
+        MAX_DATAGRAM <= send_room_spec(rec_init(0), 0),
+        rec_inv(sat_v1()),
+        rec_step_push(sat_v1(), sat_v2(), PacketKind::Initial, false, seq![sat_rec()]),
+        rec_inv(sat_v2()),
+        seq(sat_tree()).len() == 1,
+        rec_matches(seq(sat_tree())[0].1, sat_rec()),
+        rec_step_pump(sat_v2(), sat_v3(), 0, 0),
+        pump_report(sat_v2()) == Some((false, sat_rec())),
+        rec_measure(sat_v3()) < rec_measure(sat_v2()),
+        rec_inv(sat_v3()),
+{
+    lemma_sat_rec_v0();
+    let v0 = rec_init(0);
+    assert(!lost_pending(v0));
+    let v1 = sat_v1();
+    assert(v1.cc.dom() =~= v0.cc.dom());
+    assert(v1.space_bytes[0].contains_key(0));
+    let v2 = sat_v2();
+    assert(v2.backlog =~= seq![sat_batch()]);
+    let t = sat_tree();
+    assert(seq(t) =~= seq![(0u64, t.unwrap().val)]) by {
+        assert(seq::<SentPacket>(None) =~= Seq::empty());
+    }
+    let v3 = sat_v3();
+    assert(v3.backlog =~= Seq::<SpecRecBatch>::empty());
+    assert(v3.cc.dom() =~= v0.cc.dom());
+    assert(backlog_left(v3.backlog) == 0);
+    assert(v2.backlog.skip(1) =~= Seq::<SpecRecBatch>::empty());
+    assert(backlog_left(v2.backlog) == 1);
+}
+
+/// The other relations, each from `rec_init(0)` or `sat_v1()`: the result is its relation's expression and meets
+/// `rec_inv`.
+proof fn lemma_sat_rec_steps()
+    ensures
+        ({
+            let v0 = rec_init(0);
+            let w = SpecRecovery {
+                rtt: v0.rtt.insert(0, rtt_init()),
+                cc: v0.cc.insert(
+                    0,
+                    SpecPathCc { bytes_in_flight: v0.cc[0].bytes_in_flight, ..cc_init((v0.cc[0].epoch + 1) as u32) },
+                ),
+                ..v0
+            };
+            rec_step_validated(v0, w, 0) && rec_inv(w)
+        }),
+        ({
+            let v0 = rec_init(0);
+            let w = SpecRecovery {
+                rtt: v0.rtt.insert(0, rtt_update(v0.rtt[0], 1000, rtt_ack_delay(PacketKind::Initial, 0, 25), 0)),
+                ..v0
+            };
+            rec_inv(w)
+        }),
+        ({
+            let v0 = rec_init(0);
+            let w = SpecRecovery {
+                pto_count: 1,
+                probes_owed: Seq::new(
+                    3,
+                    |j: int|
+                        if j == sp(PacketKind::Initial) || seq![false, false, false][j] {
+                            1nat
+                        } else {
+                            v0.probes_owed[j]
+                        },
+                ),
+                probe_first: Some(PacketKind::Initial),
+                ..v0
+            };
+            rec_step_pto_fired(v0, w, PacketKind::Initial, seq![false, false, false]) && rec_inv(w)
+        }),
+        ({
+            let old = sat_v1();
+            let k = PacketKind::Initial;
+            let i = 0int;
+            let w = SpecRecovery {
+                cc: Map::new(
+                    old.cc.dom(),
+                    |q: PathId| SpecPathCc { bytes_in_flight: sub0(old.cc[q].bytes_in_flight, sb(old, i, q)), ..old.cc[q] },
+                ),
+                loss_time: old.loss_time.update(i, None),
+                probes_owed: old.probes_owed.update(i, 0),
+                probe_first: old.probe_first,
+                ack_only_last: old.ack_only_last.update(i, None),
+                mark_next: old.mark_next.update(i, false),
+                pto_count: 0,
+                space_bytes: old.space_bytes.update(i, Map::empty()),
+                records_total: (old.records_total - old.space_count[i]) as nat,
+                space_count: old.space_count.update(i, 0),
+                space_gen: old.space_gen.update(i, (old.space_gen[i] + 1) as u32),
+                teardown: old.teardown + 0,
+                ..old
+            };
+            rec_step_discard(old, w, k, 0) && rec_inv(w)
+        }),
+        loss_delay_spec(rec_init(0).rtt[0]) >= K_GRANULARITY_US,
+        pto_period_spec(rec_init(0), 0, PacketKind::Initial, 25) >= K_GRANULARITY_US,
+{
+    lemma_sat_rec_v0();
+    let v0 = rec_init(0);
+    let w = SpecRecovery {
+        rtt: v0.rtt.insert(0, rtt_init()),
+        cc: v0.cc.insert(
+            0,
+            SpecPathCc { bytes_in_flight: v0.cc[0].bytes_in_flight, ..cc_init((v0.cc[0].epoch + 1) as u32) },
+        ),
+        ..v0
+    };
+    assert(w.cc.dom() =~= v0.cc.dom());
+    assert(w.rtt.dom() =~= v0.rtt.dom());
+    let w2 = SpecRecovery {
+        rtt: v0.rtt.insert(0, rtt_update(v0.rtt[0], 1000, rtt_ack_delay(PacketKind::Initial, 0, 25), 0)),
+        ..v0
+    };
+    assert(w2.rtt.dom() =~= v0.rtt.dom());
+    lemma_sat_rec_chain();
+    let old = sat_v1();
+    let w4 = SpecRecovery {
+        cc: Map::new(
+            old.cc.dom(),
+            |q: PathId| SpecPathCc { bytes_in_flight: sub0(old.cc[q].bytes_in_flight, sb(old, 0, q)), ..old.cc[q] },
+        ),
+        loss_time: old.loss_time.update(0, None),
+        probes_owed: old.probes_owed.update(0, 0),
+        probe_first: old.probe_first,
+        ack_only_last: old.ack_only_last.update(0, None),
+        mark_next: old.mark_next.update(0, false),
+        pto_count: 0,
+        space_bytes: old.space_bytes.update(0, Map::empty()),
+        records_total: (old.records_total - old.space_count[0]) as nat,
+        space_count: old.space_count.update(0, 0),
+        space_gen: old.space_gen.update(0, (old.space_gen[0] + 1) as u32),
+        teardown: old.teardown + 0,
+        ..old
+    };
+    assert(w4.cc.dom() =~= old.cc.dom());
+    assert(old.cc.dom() =~= v0.cc.dom());
+    assert(sat_shl(rtt_base(v0.rtt[0], 25, PacketKind::Initial), 0) == rtt_base(v0.rtt[0], 25, PacketKind::Initial));
+}
+
+/// `RecoveryApi`'s satisfiability witness (§7.3): `rec_init(0)` meets `rec_inv`, and each method has an input and a
+/// result meeting its ensures under its requires (a call may tick nothing, so every cost clause holds with no work;
+/// the queries return their spec values; `on_ack_newly`, `ack_only_clear`, `set_loss_time`, `drop_probe`,
+/// `burst_reset` and `set_app_limited` keep `rec_init(0)`'s invariant, which they leave but for a field `rec_inv`
+/// reads only through `probe_first`).
+pub proof fn sat_RecoveryApi()
+    ensures
+        rec_inv(rec_init(0)),
+        rec_inv(SpecRecovery {
+            rtt: rec_init(0).rtt.insert(1, rtt_init()),
+            cc: rec_init(0).cc.insert(1, cc_init(0)),
+            ..rec_init(0)
+        }),
+        rec_step_sent(rec_init(0), sat_v1(), PacketKind::Initial, 0, 0, 0, MAX_DATAGRAM as u64, true, false),
+        MAX_DATAGRAM <= send_room_spec(rec_init(0), 0),
+        rec_inv(sat_v1()),
+        rec_step_push(sat_v1(), sat_v2(), PacketKind::Initial, false, seq![sat_rec()]),
+        seq(sat_tree()).len() == 1,
+        rec_matches(seq(sat_tree())[0].1, sat_rec()),
+        rec_inv(sat_v2()),
+        rec_step_pump(sat_v2(), sat_v3(), 0, 0),
+        pump_report(sat_v2()) == Some((false, sat_rec())),
+        rec_measure(sat_v3()) < rec_measure(sat_v2()),
+        rec_inv(sat_v3()),
+        rec_inv(SpecRecovery { pto_count: 0, ..rec_init(0) }),
+        rec_inv(SpecRecovery { ack_only_last: rec_init(0).ack_only_last.update(0, None), ..rec_init(0) }),
+        rec_inv(SpecRecovery { loss_time: rec_init(0).loss_time.update(0, Some(1)), ..rec_init(0) }),
+        rec_inv(SpecRecovery { probes_owed: rec_init(0).probes_owed.update(0, 0), ..rec_init(0) }),
+        rec_inv(SpecRecovery { burst_sent: 0, ..rec_init(0) }),
+        rec_inv(SpecRecovery {
+            cc: rec_init(0).cc.insert(0, SpecPathCc { app_limited: true, ..rec_init(0).cc[0] }),
+            ..rec_init(0)
+        }),
+        loss_delay_spec(rec_init(0).rtt[0]) >= K_GRANULARITY_US,
+        pto_period_spec(rec_init(0), 0, PacketKind::Initial, 25) >= K_GRANULARITY_US,
+{
+    lemma_sat_rec_v0();
+    lemma_sat_rec_chain();
+    lemma_sat_rec_steps();
+    let v0 = rec_init(0);
+    assert(v0.ack_only_last.update(0, None) =~= v0.ack_only_last);
+    assert(v0.probes_owed.update(0, 0) =~= v0.probes_owed);
+    let w = SpecRecovery { cc: v0.cc.insert(0, SpecPathCc { app_limited: true, ..v0.cc[0] }), ..v0 };
+    assert(w.cc.dom() =~= v0.cc.dom());
+}
+
+} // verus!
