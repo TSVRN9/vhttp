@@ -634,13 +634,15 @@ pub open spec fn log2(n: nat) -> nat
 }
 
 /// Per received or sent byte, per unit, and per tree level: set with headroom (§7.5): a fill may lower one, never
-/// raise it without a ruling.
+/// raise it without a ruling. Raised by the coordinator's ruling (b) of 2026-12-03 (RCA C23,
+/// docs/rca/2026-12-03-turn-cost-below-callee-costs.md) so one turn covers the calls it makes: `lemma_turn_cost` (in
+/// `compose`) proves each unit's share at least the callees' bounds.
 pub closed spec fn c_turn_byte() -> nat {
-    4096
+    0x10_0000
 }
 
 pub closed spec fn c_turn_unit() -> nat {
-    0x10_0000
+    0x100_0000
 }
 
 pub closed spec fn c_turn_level() -> nat {
@@ -715,7 +717,7 @@ pub open spec fn size_step() -> nat {
 
 /// A unit's own per-unit and per-level shares: half of `c_turn_unit()` and a quarter of `c_turn_level()`.
 pub closed spec fn c_unit_share() -> nat {
-    0x8_0000
+    0x80_0000
 }
 
 pub closed spec fn c_level_share() -> nat {
@@ -746,6 +748,29 @@ pub open spec fn x_pump(n: nat) -> nat {
 /// `Units::transmit` for `d_out` bytes sent in at most `MAX_POLLS` datagrams.
 pub open spec fn x_transmit(d_out: nat, n: nat) -> nat {
     c_turn_byte() * d_out + MAX_POLLS as nat * x_unit(n)
+}
+
+/// The bytes the `Recv` events of `h` carry (T8's `d_in` over a stretch of the history).
+pub open spec fn recv_bytes(h: Seq<Ev>) -> nat
+    decreases h.len(),
+{
+    if h.len() == 0 {
+        0
+    } else {
+        recv_bytes(h.drop_last()) + match h.last() {
+            Ev::Recv { bytes, .. } => bytes.len(),
+            _ => 0,
+        }
+    }
+}
+
+/// T8's `d_in` and `d_out` for a turn from history `h0` to `h1`: the bytes of the events it appended.
+pub open spec fn turn_in(h0: Seq<Ev>, h1: Seq<Ev>) -> nat {
+    recv_bytes(h1.subrange(h0.len() as int, h1.len() as int))
+}
+
+pub open spec fn turn_out(h0: Seq<Ev>, h1: Seq<Ev>) -> nat {
+    sent_bytes(h1.subrange(h0.len() as int, h1.len() as int))
 }
 
 /// The bytes the `Sent` events of `h` carry (T8's `d_out` over a stretch of the history).
@@ -798,27 +823,29 @@ pub proof fn lemma_units_fit_turn(d_in: nat, d_out: nat, n0: nat, n1: nat)
 {
     lemma_log2_step(n0);
     lemma_log2_mono(n1, n0 + size_step());
+    lemma_shares();
     let l0 = log2(n0);
     let l1 = log2(n1);
-    assert(l1 <= l0 + 11);
-    assert(c_level_share() * (l1 + 1) <= c_level_share() * (l0 + 12)) by (nonlinear_arith)
+    let cu = c_turn_unit();
+    let cl = c_turn_level();
+    let su = c_unit_share();
+    let sl = c_level_share();
+    assert(sl * (l1 + 1) <= sl * (l0 + 12)) by (nonlinear_arith)
         requires
             l1 <= l0 + 11,
     ;
-    assert(x_unit(n1) + 0x2_0000 <= c_turn_unit() + c_turn_level() * (l0 + 1)) by (nonlinear_arith)
+    assert(su + sl * (l0 + 12) <= cu + cl * (l0 + 1)) by (nonlinear_arith)
         requires
-            x_unit(n1) == 0x8_0000 + 0x4000 * (l1 + 1),
-            0x4000 * (l1 + 1) <= 0x4000 * (l0 + 12),
-            c_turn_unit() == 0x10_0000,
-            c_turn_level() == 0x1_0000,
+            cu == 2 * su,
+            cl == 4 * sl,
+            8 * sl <= su,
     ;
-    assert(x_unit(n0) <= c_turn_unit() + c_turn_level() * (l0 + 1)) by (nonlinear_arith)
+    let t = cu + cl * (l0 + 1);
+    assert(x_unit(n0) <= t) by (nonlinear_arith)
         requires
-            x_unit(n0) == 0x8_0000 + 0x4000 * (l0 + 1),
-            c_turn_unit() == 0x10_0000,
-            c_turn_level() == 0x1_0000,
+            x_unit(n0) == su + sl * (l0 + 1),
+            su + sl * (l0 + 12) <= t,
     ;
-    let t = c_turn_unit() + c_turn_level() * (l0 + 1);
     assert(MAX_POLLS as nat * x_unit(n1) <= MAX_POLLS as nat * t) by (nonlinear_arith)
         requires
             x_unit(n1) <= t,
@@ -826,6 +853,17 @@ pub proof fn lemma_units_fit_turn(d_in: nat, d_out: nat, n0: nat, n1: nat)
     assert(c_turn_byte() * (d_in + 1) + c_turn_byte() * d_out == c_turn_byte() * (d_in + d_out + 1)) by (
     nonlinear_arith);
     assert((MAX_POLLS as nat + 2) * t == MAX_POLLS as nat * t + 2 * t) by (nonlinear_arith);
+}
+
+/// The shares' relation to the turn's constants: half the per-unit, a quarter of the per-level, and the per-level
+/// share at most an eighth of the per-unit share (what `lemma_units_fit_turn` needs for a unit's growth of the tree
+/// height term, `lemma_log2_step`).
+pub proof fn lemma_shares()
+    ensures
+        c_turn_unit() == 2 * c_unit_share(),
+        c_turn_level() == 4 * c_level_share(),
+        8 * c_level_share() <= c_unit_share(),
+{
 }
 
 /// T7: the memory reserved per connection at accept (its fixed buffers and tree caps), and the server's own tables;

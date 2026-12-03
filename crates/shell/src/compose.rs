@@ -1,0 +1,946 @@
+//! The spec-level composition at the shell (design §7.1, §9.9; SC-4, Task 23): each unit of work preserves
+//! `server_ok`, the units frame the slots they do not touch, the turn's events and ticks, and T7's sum.
+//!
+//! `server_ok(h, cfg)` asks for a run explaining `h` (theorem.rs). A run only ties its last view's history to `h`, so
+//! the server carries its run as ghost state and keeps `explained(view, run, units)`: the run explains the history
+//! and ends at the current view (spike S7, finding 1). Each unit appends run steps (`lemma_run_push`):
+//! - a datagram, a due timer, a backlog step, an observation: one step each;
+//! - a transmit: one step per send, since `conn_ok` allows one relation per step and `sent_ok` chains up to
+//!   `MAX_POLLS` `transmit_step`s (S7, finding 2). No theorem change.
+//!
+//! T2-T5 per connection follow from the units' frames (`units_frame`, Review Focus 2): a slot the unit does not touch
+//! keeps its view, so it moved by equality; the touched slot moved by its relation (`slots_moved`).
+use vstd::prelude::*;
+
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use crate::theorem::*;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use crate::units::*;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use quic::api_spec::conn_api::route_spec;
+#[allow(unused_imports)]
+use quic::datagram::{PathId, MAX_DATAGRAM};
+#[allow(unused_imports)]
+use quic::h3_server::AppEvent;
+#[allow(unused_imports)]
+use quic::route::{ConnId, SpecRoute, MAX_CONNS};
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use quictls::api_spec::qs_ensures::qs_ensures_on_reset_candidate;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use quictls::api_spec::qs_step::{accepted_ok, pump_step, receive_step, timeout_step, transmit_step};
+#[allow(unused_imports)]
+use quictls::api_spec::qs_view::{SpecQuicServer, SpecRand};
+
+verus! {
+
+// =====================================================================================================================
+// The run, one step at a time
+// =====================================================================================================================
+
+/// The run `run` (with its units) explains `v`'s history and ends at `v`: the server's ghost invariant.
+#[verifier::opaque]
+pub open spec fn explained(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>) -> bool {
+    &&& run.len() > 0
+    &&& run.last() == v
+    &&& server_ok_run(v.hist, v.cfg, run, units)
+}
+
+/// Every connection present before and after a step moved by one of its relations (T2-T5's per-step clause).
+pub open spec fn slots_moved(old: SpecServer, new: SpecServer) -> bool {
+    forall|c: ConnId|
+        old.slots.contains_key(c) && new.slots.contains_key(c) ==> #[trigger] conn_moved(
+            old.slots[c].q,
+            new.slots[c].q,
+        )
+}
+
+/// What a run step needs of its unit: `unit_ok`, the history extended, every connection moved by a relation.
+pub open spec fn step_ok(old: SpecServer, u: Unit, new: SpecServer) -> bool {
+    &&& unit_ok(old, u, new)
+    &&& new.hist.len() >= old.hist.len()
+    &&& new.hist.take(old.hist.len() as int) == old.hist
+    &&& slots_moved(old, new)
+}
+
+proof fn lemma_run_push_run(cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, u: Unit, new: SpecServer)
+    requires
+        run_ok(run.last().hist, cfg, run, units),
+        step_ok(run.last(), u, new),
+    ensures
+        run_ok(new.hist, cfg, run.push(new), units.push(u)),
+{
+    let run2 = run.push(new);
+    let units2 = units.push(u);
+    let n = units.len() as int;
+    assert forall|i: int| 0 <= i < units2.len() implies unit_ok(run2[i], #[trigger] units2[i], run2[i + 1]) by {
+        if i < n {
+            assert(run2[i] == run[i] && run2[i + 1] == run[i + 1] && units2[i] == units[i]);
+        }
+    }
+    assert forall|i: int| 0 <= i < units2.len() implies (#[trigger] run2[i + 1]).hist.take(
+        run2[i].hist.len() as int,
+    ) == run2[i].hist by {
+        if i < n {
+            assert(run2[i] == run[i] && run2[i + 1] == run[i + 1]);
+        }
+    }
+}
+
+proof fn lemma_run_push_t1(run: Seq<SpecServer>, units: Seq<Unit>, u: Unit, new: SpecServer)
+    requires
+        run.len() == units.len() + 1,
+        route_ok(run, units),
+        unit_ok(run.last(), u, new),
+    ensures
+        route_ok(run.push(new), units.push(u)),
+{
+    let run2 = run.push(new);
+    let units2 = units.push(u);
+    let n = units.len() as int;
+    reveal(route_ok);
+    assert forall|i: int| #![trigger units2[i]] 0 <= i < units2.len() implies (units2[i] matches Unit::Datagram {
+        d,
+        from,
+        now,
+        rnd,
+    } ==> dispatch_ok(run2[i], d, from, now, rnd, run2[i + 1])) by {
+        if i < n {
+            assert(run2[i] == run[i] && run2[i + 1] == run[i + 1] && units2[i] == units[i]);
+        }
+    }
+}
+
+proof fn lemma_run_push_t2(run: Seq<SpecServer>, new: SpecServer)
+    requires
+        run.len() > 0,
+        forall|c: ConnId| #[trigger] conn_ok(run, c),
+        slots_moved(run.last(), new),
+    ensures
+        forall|c: ConnId| #[trigger] conn_ok(run.push(new), c),
+{
+    let run2 = run.push(new);
+    let n = run.len() - 1;
+    assert forall|c: ConnId| #[trigger] conn_ok(run2, c) by {
+        assert(conn_ok(run, c));
+        reveal(conn_ok);
+        assert forall|i: int|
+            0 <= i < run2.len() - 1 && #[trigger] run2[i].slots.contains_key(c) && run2[i + 1].slots.contains_key(
+                c,
+            ) implies conn_moved(run2[i].slots[c].q, run2[i + 1].slots[c].q) by {
+            if i < n {
+                assert(run2[i] == run[i] && run2[i + 1] == run[i + 1]);
+                assert(run[i].slots.contains_key(c) && run[i + 1].slots.contains_key(c));
+            } else {
+                assert(run2[i] == run.last() && run2[i + 1] == new);
+            }
+        }
+    }
+}
+
+proof fn lemma_run_push_t6(run: Seq<SpecServer>, units: Seq<Unit>, u: Unit, new: SpecServer)
+    requires
+        run.len() == units.len() + 1,
+        admission_ok(run, units),
+        admitted_ok(run.last(), new),
+    ensures
+        admission_ok(run.push(new), units.push(u)),
+{
+    let run2 = run.push(new);
+    let units2 = units.push(u);
+    let n = units.len() as int;
+    reveal(admission_ok);
+    assert forall|i: int| 0 <= i < units2.len() implies #[trigger] admitted_ok(run2[i], run2[i + 1]) by {
+        if i < n {
+            assert(run2[i] == run[i] && run2[i + 1] == run[i + 1]);
+        }
+    }
+}
+
+/// One step appended to a run meeting T1-T6 gives a run meeting T1-T6 (each conjunct by its own lemma).
+pub proof fn lemma_run_push(cfg: SpecConfig, run: Seq<SpecServer>, units: Seq<Unit>, u: Unit, new: SpecServer)
+    requires
+        server_ok_run(run.last().hist, cfg, run, units),
+        step_ok(run.last(), u, new),
+    ensures
+        server_ok_run(new.hist, cfg, run.push(new), units.push(u)),
+{
+    lemma_run_push_run(cfg, run, units, u, new);
+    lemma_run_push_t1(run, units, u, new);
+    lemma_run_push_t2(run, new);
+    lemma_run_push_t6(run, units, u, new);
+}
+
+/// `explained` after one step.
+pub proof fn lemma_explained_push(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, u: Unit, new: SpecServer)
+    requires
+        explained(v, run, units),
+        step_ok(v, u, new),
+        new.cfg == v.cfg,
+    ensures
+        explained(new, run.push(new), units.push(u)),
+{
+    reveal(explained);
+    lemma_run_push(v.cfg, run, units, u, new);
+}
+
+/// A run explaining the view gives `server_ok` (the theorem's statement).
+pub proof fn lemma_explained_server_ok(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>)
+    requires
+        explained(v, run, units),
+    ensures
+        server_ok(v.hist, v.cfg),
+{
+    reveal(explained);
+    reveal_server_ok(v.hist, v.cfg);
+    assert(server_ok_run(v.hist, v.cfg, run, units));
+}
+
+/// Boot's run: the booted view, then the DF request's result (`Server::boot`).
+pub proof fn lemma_explained_boot(s0: SpecServer, e: Ev, s1: SpecServer)
+    requires
+        booted(s0),
+        observe_ok(s0, e, s1),
+    ensures
+        explained(s1, seq![s0, s1], seq![Unit::Observe { e }]),
+{
+    reveal(explained);
+    lemma_boot_run(s0.cfg, s0);
+    lemma_run_observe(s0.hist, s0.cfg, seq![s0], Seq::<Unit>::empty(), e, s1);
+    assert(seq![s0].push(s1) =~= seq![s0, s1]);
+    assert(Seq::<Unit>::empty().push(Unit::Observe { e }) =~= seq![Unit::Observe { e }]);
+}
+
+// =====================================================================================================================
+// Each unit preserves server_ok (`lemma_unit_preserves_<unit>`)
+// =====================================================================================================================
+
+/// An `Io` observation (`Unit::Observe`): the history grows by the event, no slot moves.
+pub proof fn lemma_unit_preserves_observe(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, e: Ev, new: SpecServer)
+    requires
+        explained(v, run, units),
+        observe_ok(v, e, new),
+    ensures
+        explained(new, run.push(new), units.push(Unit::Observe { e })),
+{
+    reveal(explained);
+    lemma_run_observe(v.hist, v.cfg, run, units, e, new);
+}
+
+/// The datagram unit's history: its `Recv`, then at most one `Sent` (a Version Negotiation or Retry answer).
+pub open spec fn dispatch_hist(h0: Seq<Ev>, e: Ev, h1: Seq<Ev>) -> bool {
+    &&& h1.len() == h0.len() + 1 || (h1.len() == h0.len() + 2 && h1.last() is Sent)
+    &&& h1.take(h0.len() + 1int) == h0.push(e)
+}
+
+/// `dispatch_ok` extends the history and moves each connection by a relation (T2 from the units' frames: every slot
+/// but the routed one is unchanged).
+pub proof fn lemma_dispatch_moves(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer)
+    requires
+        dispatch_ok(old, d, from, now, rnd, new),
+    ensures
+        new.hist.len() >= old.hist.len(),
+        new.hist.take(old.hist.len() as int) == old.hist,
+        slots_moved(old, new),
+        dispatch_hist(old.hist, Ev::Recv { now, from, bytes: d }, new.hist),
+        new.cfg == old.cfg,
+{
+    let recv = old.hist.push(Ev::Recv { now, from, bytes: d });
+    assert(recv.take(old.hist.len() as int) =~= old.hist);
+    if new.hist.len() > recv.len() {
+        assert(new.hist.take(old.hist.len() as int) =~= new.hist.take(recv.len() as int).take(
+            old.hist.len() as int,
+        ));
+    } else {
+        assert(new.hist.take(recv.len() as int) =~= new.hist);
+    }
+    match route_spec(old.route, d) {
+        SpecRoute::Existing(c) => {
+            if old.slots.contains_key(c) {
+                let (path, ev) = choose|path: PathId, ev: Seq<AppEvent>|
+                    path_of(old.slots[c], from, path, new.slots[c]) && #[trigger] receive_step(
+                        old.slots[c].q,
+                        d,
+                        path,
+                        now,
+                        rnd,
+                        new.slots[c].q,
+                        ev,
+                    );
+                assert(conn_moved(old.slots[c].q, new.slots[c].q));
+            }
+        },
+        SpecRoute::Reset(c) => {
+            if old.slots.contains_key(c) {
+                let ev = choose|ev: Seq<AppEvent>|
+                    #[trigger] qs_ensures_on_reset_candidate(
+                        old.slots[c].q,
+                        new.slots[c].q,
+                        d.subrange(d.len() - 16, d.len() as int),
+                        now,
+                        Seq::empty(),
+                        ev,
+                    );
+                assert(conn_moved(old.slots[c].q, new.slots[c].q));
+            }
+        },
+        _ => {},
+    }
+}
+
+pub proof fn lemma_unit_preserves_datagram(
+    v: SpecServer,
+    run: Seq<SpecServer>,
+    units: Seq<Unit>,
+    d: Seq<u8>,
+    from: Addr,
+    now: u64,
+    rnd: SpecRand,
+    new: SpecServer,
+)
+    requires
+        explained(v, run, units),
+        d.len() <= MAX_RECV,
+        dispatch_ok(v, d, from, now, rnd, new),
+        admitted_ok(v, new),
+    ensures
+        explained(new, run.push(new), units.push(Unit::Datagram { d, from, now, rnd })),
+        dispatch_hist(v.hist, Ev::Recv { now, from, bytes: d }, new.hist),
+{
+    let u = Unit::Datagram { d, from, now, rnd };
+    lemma_dispatch_moves(v, d, from, now, rnd, new);
+    assert(unit_ok(v, u, new));
+    lemma_explained_push(v, run, units, u, new);
+}
+
+/// A due timer's slot step (`timeout_step`): the history unchanged.
+pub proof fn lemma_unit_preserves_timer(
+    v: SpecServer,
+    run: Seq<SpecServer>,
+    units: Seq<Unit>,
+    now: u64,
+    rnd: SpecRand,
+    new: SpecServer,
+)
+    requires
+        explained(v, run, units),
+        unit_ok(v, Unit::Timer { now, rnd }, new),
+    ensures
+        explained(new, run.push(new), units.push(Unit::Timer { now, rnd })),
+        new.hist == v.hist,
+{
+    let (c, ev) = choose|c: ConnId, ev: Seq<AppEvent>|
+        v.timers.contains_key(c) && v.timers[c] <= now && v.slots.contains_key(c) && new.slots.contains_key(c)
+            && #[trigger] timeout_step(v.slots[c].q, now, rnd.conn, new.slots[c].q, ev) && units_frame(
+            v,
+            new,
+            Some(c),
+        ) && new.hist == v.hist;
+    assert(conn_moved(v.slots[c].q, new.slots[c].q));
+    assert(new.hist.take(v.hist.len() as int) =~= v.hist);
+    lemma_explained_push(v, run, units, Unit::Timer { now, rnd }, new);
+}
+
+/// One backlog step (`pump_step`): the history unchanged.
+pub proof fn lemma_unit_preserves_pump(
+    v: SpecServer,
+    run: Seq<SpecServer>,
+    units: Seq<Unit>,
+    now: u64,
+    rnd: SpecRand,
+    new: SpecServer,
+)
+    requires
+        explained(v, run, units),
+        unit_ok(v, Unit::Pump { now, rnd }, new),
+    ensures
+        explained(new, run.push(new), units.push(Unit::Pump { now, rnd })),
+        new.hist == v.hist,
+{
+    let (c, ev, prog) = choose|c: ConnId, ev: Seq<AppEvent>, prog: (nat, nat, nat)|
+        v.backlog.contains(c) && v.slots.contains_key(c) && new.slots.contains_key(c) && #[trigger] pump_step(
+            v.slots[c].q,
+            now,
+            rnd,
+            new.slots[c].q,
+            ev,
+            prog,
+        ) && units_frame(v, new, Some(c)) && new.hist == v.hist;
+    assert(conn_moved(v.slots[c].q, new.slots[c].q));
+    assert(new.hist.take(v.hist.len() as int) =~= v.hist);
+    lemma_explained_push(v, run, units, Unit::Pump { now, rnd }, new);
+}
+
+/// The view after the first `i` sends of `transmit` on `slot`: the slot at `chain[i]`, the history through its `i`-th
+/// `Sent`; everything else as before.
+pub open spec fn send_view(old: SpecServer, slot: ConnId, new: SpecServer, chain: Seq<SpecQuicServer>, i: int) -> SpecServer {
+    SpecServer {
+        slots: old.slots.insert(slot, SpecSlot { q: chain[i], ..old.slots[slot] }),
+        hist: new.hist.take(old.hist.len() + i),
+        ..old
+    }
+}
+
+/// One send, as a run step of its own.
+proof fn lemma_send_step(
+    old: SpecServer,
+    slot: ConnId,
+    now: u64,
+    new: SpecServer,
+    chain: Seq<SpecQuicServer>,
+    paths: Seq<PathId>,
+    i: int,
+)
+    requires
+        sent_ok(old, slot, now, new),
+        sends_chain(old, slot, now, new, chain, paths),
+        old.slots.dom().len() <= MAX_CONNS,
+        0 <= i,
+        i + 1 < new.hist.len() - old.hist.len(),
+    ensures
+        step_ok(
+            send_view(old, slot, new, chain, i),
+            Unit::Transmit { slot, now },
+            send_view(old, slot, new, chain, i + 1),
+        ),
+{
+    let a = send_view(old, slot, new, chain, i);
+    let b = send_view(old, slot, new, chain, i + 1);
+    assert(a.slots.dom() =~= old.slots.dom());
+    assert(b.slots.dom() =~= old.slots.dom());
+    assert(a.hist.len() == old.hist.len() + i);
+    assert(b.hist.len() == old.hist.len() + i + 1);
+    assert(b.hist.take(a.hist.len() as int) =~= a.hist);
+    assert(b.hist.take(old.hist.len() as int) =~= old.hist) by {
+        assert(new.hist.take(old.hist.len() as int) == old.hist);
+    }
+    assert(units_frame(a, b, Some(slot)));
+    let c2 = seq![chain[i], chain[i + 1]];
+    let p2 = seq![paths[i]];
+    assert(b.hist[a.hist.len() as int] == new.hist[old.hist.len() + i]);
+    assert(paths[i] == p2[0]);
+    assert(sends_chain(a, slot, now, b, c2, p2));
+    assert(sent_ok(a, slot, now, b));
+    assert(admitted_ok(a, b));
+    assert(unit_ok(a, Unit::Transmit { slot, now }, b));
+    assert(slots_moved(a, b)) by {
+        assert forall|c: ConnId| a.slots.contains_key(c) && b.slots.contains_key(c) implies #[trigger] conn_moved(
+            a.slots[c].q,
+            b.slots[c].q,
+        ) by {
+            if c == slot {
+                let e = new.hist[old.hist.len() + i];
+                assert(e matches Ev::Sent { bytes, .. } && transmit_step(
+                    chain[i],
+                    now,
+                    chain[i + 1],
+                    Some(paths[i]),
+                    bytes,
+                ));
+            }
+        }
+    }
+}
+
+/// The last send: from the view after `k - 1` sends to `new` itself (the rest of the slot, its timer, the table and
+/// the size move here).
+proof fn lemma_send_last(
+    old: SpecServer,
+    slot: ConnId,
+    now: u64,
+    new: SpecServer,
+    chain: Seq<SpecQuicServer>,
+    paths: Seq<PathId>,
+)
+    requires
+        sent_ok(old, slot, now, new),
+        sends_chain(old, slot, now, new, chain, paths),
+        admitted_ok(old, new),
+        new.hist.len() > old.hist.len(),
+    ensures
+        step_ok(
+            send_view(old, slot, new, chain, new.hist.len() - old.hist.len() - 1),
+            Unit::Transmit { slot, now },
+            new,
+        ),
+{
+    let k = new.hist.len() - old.hist.len();
+    let i = k - 1;
+    let a = send_view(old, slot, new, chain, i);
+    assert(a.slots.dom() =~= old.slots.dom());
+    assert(a.hist.len() == old.hist.len() + i);
+    assert(new.hist.take(a.hist.len() as int) =~= a.hist);
+    assert(units_frame(a, new, Some(slot)));
+    let c2 = seq![chain[i], chain[i + 1]];
+    let p2 = seq![paths[i]];
+    assert(new.hist[a.hist.len() as int] == new.hist[old.hist.len() + i]);
+    assert(paths[i] == p2[0]);
+    assert(sends_chain(a, slot, now, new, c2, p2));
+    assert(sent_ok(a, slot, now, new));
+    assert(admitted_ok(a, new));
+    assert(slots_moved(a, new)) by {
+        assert forall|c: ConnId| a.slots.contains_key(c) && new.slots.contains_key(c) implies #[trigger] conn_moved(
+            a.slots[c].q,
+            new.slots[c].q,
+        ) by {
+            if c == slot {
+                let e = new.hist[old.hist.len() + i];
+                assert(e matches Ev::Sent { bytes, .. } && transmit_step(
+                    chain[i],
+                    now,
+                    chain[i + 1],
+                    Some(paths[i]),
+                    bytes,
+                ));
+            }
+        }
+    }
+}
+
+/// The run after the first `i` sends.
+proof fn lemma_sends_prefix(
+    v: SpecServer,
+    run: Seq<SpecServer>,
+    units: Seq<Unit>,
+    slot: ConnId,
+    now: u64,
+    new: SpecServer,
+    chain: Seq<SpecQuicServer>,
+    paths: Seq<PathId>,
+    i: int,
+) -> (r: (Seq<SpecServer>, Seq<Unit>))
+    requires
+        explained(v, run, units),
+        sent_ok(v, slot, now, new),
+        sends_chain(v, slot, now, new, chain, paths),
+        v.slots.dom().len() <= MAX_CONNS,
+        0 <= i < new.hist.len() - v.hist.len(),
+    ensures
+        explained(send_view(v, slot, new, chain, i), r.0, r.1),
+    decreases i,
+{
+    if i == 0 {
+        let s0 = send_view(v, slot, new, chain, 0);
+        assert(s0.slots =~= v.slots);
+        assert(s0.hist =~= v.hist);
+        assert(s0 == v);
+        (run, units)
+    } else {
+        let (r0, u0) = lemma_sends_prefix(v, run, units, slot, now, new, chain, paths, i - 1);
+        lemma_send_step(v, slot, now, new, chain, paths, i - 1);
+        let s = send_view(v, slot, new, chain, i);
+        lemma_explained_push(send_view(v, slot, new, chain, i - 1), r0, u0, Unit::Transmit { slot, now }, s);
+        (r0.push(s), u0.push(Unit::Transmit { slot, now }))
+    }
+}
+
+/// The transmit unit's run steps: one per send, ending at `new` (S7 finding 2).
+pub proof fn lemma_unit_preserves_transmit(
+    v: SpecServer,
+    run: Seq<SpecServer>,
+    units: Seq<Unit>,
+    slot: ConnId,
+    now: u64,
+    new: SpecServer,
+) -> (r: (Seq<SpecServer>, Seq<Unit>))
+    requires
+        explained(v, run, units),
+        sent_ok(v, slot, now, new),
+        admitted_ok(v, new),
+        v.slots.dom().len() <= MAX_CONNS,
+    ensures
+        explained(new, r.0, r.1),
+        all_sent(new.hist, v.hist.len() as int, new.hist.len() as int),
+{
+    let k = new.hist.len() - v.hist.len();
+    let (chain, paths) = choose|chain: Seq<SpecQuicServer>, paths: Seq<PathId>| #[trigger]
+        sends_chain(v, slot, now, new, chain, paths);
+    lemma_sent_ok_all_sent(v, slot, now, new);
+    if k == 0 {
+        assert(unit_ok(v, Unit::Transmit { slot, now }, new));
+        assert(slots_moved(v, new));
+        lemma_explained_push(v, run, units, Unit::Transmit { slot, now }, new);
+        (run.push(new), units.push(Unit::Transmit { slot, now }))
+    } else {
+        let (r0, u0) = lemma_sends_prefix(v, run, units, slot, now, new, chain, paths, k - 1);
+        lemma_send_last(v, slot, now, new, chain, paths);
+        lemma_explained_push(send_view(v, slot, new, chain, k - 1), r0, u0, Unit::Transmit { slot, now }, new);
+        (r0.push(new), u0.push(Unit::Transmit { slot, now }))
+    }
+}
+
+// =====================================================================================================================
+// The units' frame (Review Focus 2)
+// =====================================================================================================================
+
+/// A unit touching slot `s` leaves every other slot's view, `mem_len`, addresses and timer unchanged: every unit's
+/// relation implies `units_frame` for some slot (an accepted connection's new slot, the routed one, the due one, the
+/// pumped one, the transmitted one), and an observation touches none.
+pub proof fn lemma_units_frame(old: SpecServer, u: Unit, new: SpecServer) -> (slot: Option<ConnId>)
+    requires
+        unit_ok(old, u, new),
+    ensures
+        units_frame(old, new, slot),
+        forall|c: ConnId|
+            slot != Some(c) && #[trigger] old.slots.contains_key(c) ==> new.slots.contains_key(c) && new.slots[c]
+                == old.slots[c],
+        u is Observe ==> slot is None,
+{
+    match u {
+        Unit::Datagram { d, from, now, rnd } => {
+            match route_spec(old.route, d) {
+                SpecRoute::Existing(c) => if old.slots.contains_key(c) {
+                    Some(c)
+                } else {
+                    None
+                },
+                SpecRoute::NewInitial => {
+                    if exists|c: ConnId, ev: Seq<AppEvent>| new.slots.contains_key(c) && !old.slots.contains_key(c)
+                        && #[trigger] accepted_ok(d, 0, now, rnd, old.cfg.params, Some(new.slots[c].q), ev)
+                        && new.slots[c].addrs == Map::empty().insert(0, from) && new.slots[c].started == now
+                        && units_frame(old, new, Some(c)) && new.hist == old.hist.push(
+                        Ev::Recv { now, from, bytes: d },
+                    ) {
+                        let (c, ev) = choose|c: ConnId, ev: Seq<AppEvent>|
+                            new.slots.contains_key(c) && !old.slots.contains_key(c) && #[trigger] accepted_ok(
+                                d,
+                                0,
+                                now,
+                                rnd,
+                                old.cfg.params,
+                                Some(new.slots[c].q),
+                                ev,
+                            ) && new.slots[c].addrs == Map::empty().insert(0, from) && new.slots[c].started == now
+                                && units_frame(old, new, Some(c)) && new.hist == old.hist.push(
+                                Ev::Recv { now, from, bytes: d },
+                            );
+                        Some(c)
+                    } else {
+                        None
+                    }
+                },
+                SpecRoute::Reset(c) => if old.slots.contains_key(c) {
+                    Some(c)
+                } else {
+                    None
+                },
+                _ => None,
+            }
+        },
+        Unit::Timer { now, rnd } => {
+            let (c, ev) = choose|c: ConnId, ev: Seq<AppEvent>|
+                old.timers.contains_key(c) && old.timers[c] <= now && old.slots.contains_key(c)
+                    && new.slots.contains_key(c) && #[trigger] timeout_step(
+                    old.slots[c].q,
+                    now,
+                    rnd.conn,
+                    new.slots[c].q,
+                    ev,
+                ) && units_frame(old, new, Some(c)) && new.hist == old.hist;
+            Some(c)
+        },
+        Unit::Pump { now, rnd } => {
+            let (c, ev, prog) = choose|c: ConnId, ev: Seq<AppEvent>, prog: (nat, nat, nat)|
+                old.backlog.contains(c) && old.slots.contains_key(c) && new.slots.contains_key(c)
+                    && #[trigger] pump_step(old.slots[c].q, now, rnd, new.slots[c].q, ev, prog) && units_frame(
+                    old,
+                    new,
+                    Some(c),
+                ) && new.hist == old.hist;
+            Some(c)
+        },
+        Unit::Transmit { slot, .. } => Some(slot),
+        Unit::Observe { .. } => {
+            assert(new.slots == old.slots);
+            None
+        },
+    }
+}
+
+// =====================================================================================================================
+// The turn's events (`turn_events_ok`) and bytes (T8's inputs)
+// =====================================================================================================================
+
+pub proof fn lemma_bytes_split(h: Seq<Ev>, a: int, b: int, c: int)
+    requires
+        0 <= a <= b <= c <= h.len(),
+    ensures
+        sent_bytes(h.subrange(a, c)) == sent_bytes(h.subrange(a, b)) + sent_bytes(h.subrange(b, c)),
+        recv_bytes(h.subrange(a, c)) == recv_bytes(h.subrange(a, b)) + recv_bytes(h.subrange(b, c)),
+    decreases c - b,
+{
+    if c == b {
+        assert(h.subrange(b, c) =~= Seq::<Ev>::empty());
+        assert(h.subrange(a, c) =~= h.subrange(a, b));
+    } else {
+        lemma_bytes_split(h, a, b, c - 1);
+        assert(h.subrange(a, c).drop_last() =~= h.subrange(a, c - 1));
+        assert(h.subrange(b, c).drop_last() =~= h.subrange(b, c - 1));
+    }
+}
+
+/// Every event in `h[a..b]` is a `Sent`.
+pub open spec fn all_sent(h: Seq<Ev>, a: int, b: int) -> bool {
+    forall|i: int| a <= i < b ==> #[trigger] h[i] is Sent
+}
+
+pub proof fn lemma_all_sent_recv(h: Seq<Ev>, a: int, b: int)
+    requires
+        0 <= a <= b <= h.len(),
+        all_sent(h, a, b),
+    ensures
+        recv_bytes(h.subrange(a, b)) == 0,
+    decreases b - a,
+{
+    if b > a {
+        lemma_all_sent_recv(h, a, b - 1);
+        assert(h.subrange(a, b).drop_last() =~= h.subrange(a, b - 1));
+        assert(h[b - 1] is Sent);
+    } else {
+        assert(h.subrange(a, b) =~= Seq::<Ev>::empty());
+    }
+}
+
+/// `sent_ok`'s new events are all `Sent`.
+pub proof fn lemma_sent_ok_all_sent(old: SpecServer, slot: ConnId, now: u64, new: SpecServer)
+    requires
+        sent_ok(old, slot, now, new),
+    ensures
+        all_sent(new.hist, old.hist.len() as int, new.hist.len() as int),
+{
+    let (chain, paths) = choose|chain: Seq<SpecQuicServer>, paths: Seq<PathId>| #[trigger]
+        sends_chain(old, slot, now, new, chain, paths);
+    assert(sends_chain(old, slot, now, new, chain, paths));
+    assert forall|i: int| old.hist.len() <= i < new.hist.len() implies #[trigger] new.hist[i] is Sent by {
+        let j = i - old.hist.len();
+        assert(0 <= j < new.hist.len() - old.hist.len());
+        assert(old.slots[slot].addrs.contains_key(paths[j]));
+    }
+}
+
+/// The shape of one turn's events: a clock read, a random pool, then the unit's (at most one `Recv` first), then
+/// sends.
+pub open spec fn turn_shape(h0: Seq<Ev>, h1: Seq<Ev>, last_now: u64) -> bool {
+    let n = h0.len() as int;
+    &&& h1.len() >= n + 2
+    &&& h1.take(n) == h0
+    &&& h1[n] matches Ev::Clock { read, now } && now == if read > last_now {
+        read
+    } else {
+        last_now
+    }
+    &&& h1[n + 1] is Rand
+    &&& all_sent(h1, n + 3, h1.len() as int)
+    &&& h1.len() > n + 2 ==> (h1[n + 2] is Recv || h1[n + 2] is Sent)
+}
+
+pub proof fn lemma_turn_shape(h0: Seq<Ev>, h1: Seq<Ev>, last_now: u64)
+    requires
+        turn_shape(h0, h1, last_now),
+    ensures
+        turn_events_ok(h0, h1, last_now),
+{
+    let n = h0.len() as int;
+    assert forall|i: int, j: int|
+        n < i < j < h1.len() && #[trigger] h1[i] is Recv && #[trigger] h1[j] is Recv implies false by {
+        if j >= n + 3 {
+            assert(h1[j] is Sent);
+        }
+    }
+    assert forall|i: int, j: int|
+        n < i < j < h1.len() && #[trigger] h1[i] is Rand && #[trigger] h1[j] is Rand implies false by {
+        if j >= n + 3 {
+            assert(h1[j] is Sent);
+        }
+    }
+    assert forall|i: int| n < i < h1.len() implies !(#[trigger] h1[i] is Clock) && !(h1[i] is Start) by {
+        if i >= n + 3 {
+            assert(h1[i] is Sent);
+        }
+    }
+}
+
+/// The unit's events: none (a timer or backlog step, or nothing received), or a datagram's (`dispatch_hist`).
+pub open spec fn unit_hist(h2: Seq<Ev>, h3: Seq<Ev>, din: nat) -> bool {
+    ||| h3 == h2 && din == 0
+    ||| exists|now: u64, from: Addr, d: Seq<u8>|
+        d.len() == din && #[trigger] dispatch_hist(h2, Ev::Recv { now, from, bytes: d }, h3)
+}
+
+/// The turn's events: the clock read and the pool (`h2`), the unit's (`h3`), then `transmit`'s sends (`h4`).
+pub proof fn lemma_turn_accounting(
+    h0: Seq<Ev>,
+    h2: Seq<Ev>,
+    h3: Seq<Ev>,
+    h4: Seq<Ev>,
+    last_now: u64,
+    din: nat,
+    e1: Ev,
+    e2: Ev,
+)
+    requires
+        h2 == h0.push(e1).push(e2),
+        e1 matches Ev::Clock { read, now } && now == if read > last_now {
+            read
+        } else {
+            last_now
+        },
+        e2 is Rand,
+        unit_hist(h2, h3, din),
+        h4.len() >= h3.len(),
+        h4.take(h3.len() as int) == h3,
+        all_sent(h4, h3.len() as int, h4.len() as int),
+    ensures
+        turn_events_ok(h0, h4, last_now),
+        turn_in(h0, h4) == din,
+        turn_out(h0, h4) >= sent_bytes(h4.subrange(h3.len() as int, h4.len() as int)),
+{
+    let n = h0.len() as int;
+    let m = h3.len() as int;
+    assert(h3.len() >= n + 2);
+    assert(h3.take(n + 2) =~= h2) by {
+        if h3 != h2 {
+            let (now, from, d) = choose|now: u64, from: Addr, d: Seq<u8>|
+                d.len() == din && #[trigger] dispatch_hist(h2, Ev::Recv { now, from, bytes: d }, h3);
+            assert(h3.take(n + 3).take(n + 2) =~= h3.take(n + 2));
+            assert(h2.push(Ev::Recv { now, from, bytes: d }).take(n + 2) =~= h2);
+        }
+    }
+    assert forall|i: int| 0 <= i < m implies #[trigger] h4[i] == h3[i] by {
+        assert(h4.take(m)[i] == h4[i]);
+    }
+    assert(h4.take(n) =~= h0) by {
+        assert forall|i: int| 0 <= i < n implies h4[i] == h0[i] by {
+            assert(h3.take(n + 2)[i] == h3[i]);
+            assert(h2[i] == h0[i]);
+        }
+    }
+    assert(h4[n] == e1) by {
+        assert(h3.take(n + 2)[n] == h3[n]);
+    }
+    assert(h4[n + 1] == e2) by {
+        assert(h3.take(n + 2)[n + 1] == h3[n + 1]);
+    }
+    lemma_bytes_split(h4, n, n + 2, m);
+    lemma_bytes_split(h4, n, m, h4.len() as int);
+    lemma_all_sent_recv(h4, m, h4.len() as int);
+    assert(h4.subrange(n, n + 2) =~= seq![e1, e2]);
+    reveal_with_fuel(recv_bytes, 3);
+    assert(recv_bytes(seq![e1, e2]) == 0) by {
+        assert(seq![e1, e2].drop_last() =~= seq![e1]);
+        assert(seq![e1].drop_last() =~= Seq::<Ev>::empty());
+    }
+    if h3 == h2 {
+        assert(h4.subrange(n + 2, m) =~= Seq::<Ev>::empty());
+        assert(all_sent(h4, n + 3, h4.len() as int));
+        if h4.len() > n + 2 {
+            assert(h4[n + 2] is Sent);
+        }
+    } else {
+        let (now, from, d) = choose|now: u64, from: Addr, d: Seq<u8>|
+            d.len() == din && #[trigger] dispatch_hist(h2, Ev::Recv { now, from, bytes: d }, h3);
+        let er = Ev::Recv { now, from, bytes: d };
+        assert(h3[n + 2] == er) by {
+            assert(h3.take(n + 3)[n + 2] == h3[n + 2]);
+        }
+        if m == n + 3 {
+            assert(h4.subrange(n + 2, m) =~= seq![er]);
+            assert(seq![er].drop_last() =~= Seq::<Ev>::empty());
+        } else {
+            assert(h3[n + 3] is Sent);
+            assert(h4.subrange(n + 2, m) =~= seq![er, h3[n + 3]]);
+            assert(seq![er, h3[n + 3]].drop_last() =~= seq![er]);
+            assert(seq![er].drop_last() =~= Seq::<Ev>::empty());
+        }
+        assert(all_sent(h4, n + 3, h4.len() as int)) by {
+            assert forall|i: int| n + 3 <= i < h4.len() implies #[trigger] h4[i] is Sent by {
+                if i < m {
+                    assert(h4[i] == h3[i]);
+                }
+            }
+        }
+        lemma_bytes_split(h4, n + 2, n + 2, m);
+    }
+    assert(turn_shape(h0, h4, last_now));
+    lemma_turn_shape(h0, h4, last_now);
+}
+
+// =====================================================================================================================
+// T8: the turn's ticks
+// =====================================================================================================================
+
+pub proof fn lemma_x_turn_mono(d_in: nat, a: nat, b: nat, n: nat)
+    requires
+        a <= b,
+    ensures
+        x_turn(d_in, a, n) <= x_turn(d_in, b, n),
+{
+    let c = c_turn_byte();
+    assert(c * (d_in + a + 1) <= c * (d_in + b + 1)) by (nonlinear_arith)
+        requires
+            a <= b,
+    ;
+}
+
+/// The turn's ticks: the unit's (`x - b3`), then `transmit`'s (`b3 - b4`), within `x_turn` at the turn's starting
+/// size; a turn ticks at most `X_TURN`.
+pub proof fn lemma_turn_used(din: nat, tout: nat, out: nat, n0: nat, n1: nat, x: nat, b3: nat, b4: nat)
+    requires
+        x == X_TURN(),
+        x - b3 <= x_datagram(din, n0),
+        b3 - b4 <= x_transmit(tout, n1),
+        n1 <= n0 + size_step(),
+        tout <= out,
+    ensures
+        x - b4 <= x_turn(din, out, n0),
+{
+    lemma_units_fit_turn(din, tout, n0, n1);
+    lemma_x_turn_mono(din, tout, out, n0);
+}
+
+/// `turn` at the end (T1-T8): the run explains the history (T1-T6 through `server_ok`), the turn's events are one
+/// unit's (`turn_events_ok`), and its ticks fit `x_turn` of its own bytes at its starting size (T8's Verus half).
+/// T7 is `Units::lemma_wf`'s with `lemma_mem_sum`.
+pub proof fn lemma_turn_preserves(
+    v0: SpecServer,
+    v2: SpecServer,
+    v3: SpecServer,
+    v4: SpecServer,
+    run: Seq<SpecServer>,
+    units: Seq<Unit>,
+    din: nat,
+    tout: nat,
+    e1: Ev,
+    e2: Ev,
+    b3: nat,
+    b4: nat,
+)
+    requires
+        explained(v4, run, units),
+        v2.hist == v0.hist.push(e1).push(e2),
+        e1 matches Ev::Clock { read, now } && now == if read > v0.last_now {
+            read
+        } else {
+            v0.last_now
+        },
+        e2 is Rand,
+        v2.size == v0.size,
+        unit_hist(v2.hist, v3.hist, din),
+        v3.size <= v2.size + size_step(),
+        v4.hist.len() >= v3.hist.len(),
+        v4.hist.take(v3.hist.len() as int) == v3.hist,
+        all_sent(v4.hist, v3.hist.len() as int, v4.hist.len() as int),
+        tout == sent_bytes(v4.hist.subrange(v3.hist.len() as int, v4.hist.len() as int)),
+        X_TURN() - b3 <= x_datagram(din, v0.size),
+        b3 - b4 <= x_transmit(tout, v3.size),
+    ensures
+        server_ok(v4.hist, v4.cfg),
+        turn_events_ok(v0.hist, v4.hist, v0.last_now),
+        turn_in(v0.hist, v4.hist) == din,
+        X_TURN() - b4 <= x_turn(turn_in(v0.hist, v4.hist), turn_out(v0.hist, v4.hist), v0.size),
+{
+    lemma_explained_server_ok(v4, run, units);
+    lemma_turn_accounting(v0.hist, v2.hist, v3.hist, v4.hist, v0.last_now, din, e1, e2);
+    lemma_turn_used(din, tout, turn_out(v0.hist, v4.hist), v0.size, v3.size, X_TURN(), b3, b4);
+}
+
+} // verus!
