@@ -58,7 +58,8 @@ import os, re, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import acceptance as acc  # noqa: E402
 
-FILES = ['crates/byteq/src/avl.rs', 'crates/quic/src/frags.rs', 'crates/quic/src/crypto_stream.rs', 'crates/quic/src/ranges.rs',
+FILES = ['crates/byteq/src/avl.rs', 'crates/quic/src/frags/mod.rs', 'crates/quic/src/frags/runs.rs', 'crates/quic/src/frags/lemmas.rs', 'crates/quic/src/frags/after.rs', 'crates/quic/src/frags/insert.rs', 'crates/quic/src/frags/take.rs',
+         'crates/quic/src/crypto_stream.rs', 'crates/quic/src/ranges.rs',
          'crates/quic/src/send_stream.rs', 'crates/quic/src/ring.rs']
 # Dirs whose every .rs file is read (a new file is found by listing). In them only the bodies of fns whose signature
 # takes BUDGET_PARAM are skipped (9b4 Task 6a, narrowed from the whole dir by 9b4 review I1); those fns' costs are their
@@ -77,8 +78,8 @@ CALLEE_ONLY = ['crates/quic/src/streams.rs', 'crates/quic/src/recv_stream.rs']
 # exemption, by (file, fn); an entry that no longer fires fails): their literal arms are cat-C15-semantic-cost's.
 LITERAL_OK = {
     ('crates/byteq/src/avl.rs', 'bal'),
-    ('crates/quic/src/frags.rs', 'walk'),
-    ('crates/quic/src/frags.rs', 'walk_run'),
+    ('crates/quic/src/frags/runs.rs', 'walk'),
+    ('crates/quic/src/frags/after.rs', 'walk_run'),
 }
 # Calls that share a cost fn's name but are not it (file, fn, callee) -> the fn they are: (file, path) of a workspace exec
 # fn, which must exist and return no Ghost<nat> (fail-closed: if it ever returns a cost, its calls are cost calls and the
@@ -116,7 +117,7 @@ def not_cost_targets(root):
             errs.append('%s: not-a-cost exemption for %s in %s: its target %s returns a Ghost<nat> cost' % (key[0], key[2], key[1], tp))
     return errs
 INV = re.compile(r'\b(invariant_except_break|invariant|ensures|decreases)\b')
-WRAPPERS = {('crates/quic/src/frags.rs', 'Frags::' + n) for n in ('insert', 'after_insert', 'take_front', 'run_end')} | {
+WRAPPERS = {('crates/quic/src/frags/' + f + '.rs', 'Frags::' + n) for f, n in (('insert', 'insert'), ('after', 'after_insert'), ('take', 'take_front'), ('after', 'run_end'))} | {
     ('crates/quic/src/crypto_stream.rs', 'CryptoStream::on_crypto')} | {
     ('crates/quic/src/send_stream.rs', 'SendStream::' + n)
     for n in ('on_data_acked', 'on_data_lost', 'poll_data', 'next_off', 'want', 'reset', 'write')}

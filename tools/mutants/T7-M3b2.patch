@@ -1,8 +1,8 @@
-diff --git a/crates/quic/src/frags.rs b/crates/quic/src/frags.rs
-index ffdc5d8..9de1134 100644
---- a/crates/quic/src/frags.rs
-+++ b/crates/quic/src/frags.rs
-@@ -2990,7 +2990,7 @@ fn gather(m: Tree<CapVec<u8>>, b: Tree<CapVec<u8>>, _s: u64, e: u64, _s0: u64, l
+diff --git a/crates/quic/src/frags/insert.rs b/crates/quic/src/frags/insert.rs
+index f7512b0..9eebdae 100644
+--- a/crates/quic/src/frags/insert.rs
++++ b/crates/quic/src/frags/insert.rs
+@@ -988,7 +988,7 @@ pub(super) fn gather(m: Tree<CapVec<u8>>, b: Tree<CapVec<u8>>, _s: u64, e: u64,
          work = work + c3;
      }
      if let Some(wl) = fl {

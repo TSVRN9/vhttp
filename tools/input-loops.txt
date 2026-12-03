@@ -141,12 +141,12 @@ quic::conn::record_frames	1	9t4	conn.rs's receive and transmit paths: their per-
 quic::conn::stream_run	1	9t4	conn.rs's receive and transmit paths: their per-call step bound is 9t4's (tr-51)
 quic::datagram::datagram_len	1	9b4	Task 7: a scan of a table capped by its wf (D5) or of one datagram; Task 7 states its bound
 quic::datagram::pick	1	9b4	Task 7: a scan of a table capped by its wf (D5) or of one datagram; Task 7 states its bound
-quic::frags::build	1	9b4	Task 6: budgeted in the D3 migration (decreases b.n())
-quic::frags::fill	1	9b4	Task 6: budgeted in the D3 migration (decreases b.n())
-quic::frags::fill_all	1	9b4	Task 6: budgeted in the D3 migration (decreases b.n())
-quic::frags::size::<std::vec::Vec<u8>>	1	9b4	Task 6: budgeted in the D3 migration (decreases b.n())
-quic::frags::take_run	1	9b4	Task 6: budgeted in the D3 migration (decreases b.n())
-quic::frags::walk	1	9b4	Task 6: budgeted in the D3 migration (decreases b.n())
+quic::frags::insert::build	1	9b4	Task 6: budgeted in the D3 migration (decreases b.n())
+quic::frags::insert::fill	1	9b4	Task 6: budgeted in the D3 migration (decreases b.n())
+quic::frags::insert::fill_all	1	9b4	Task 6: budgeted in the D3 migration (decreases b.n())
+quic::frags::insert::size::<std::vec::Vec<u8>>	1	9b4	Task 6: budgeted in the D3 migration (decreases b.n())
+quic::frags::take::take_run	1	9b4	Task 6: budgeted in the D3 migration (decreases b.n())
+quic::frags::runs::walk	1	9b4	Task 6: budgeted in the D3 migration (decreases b.n())
 quic::h3_server::H3Server::apply	1	9b4	Task 12: h3_server (D12)
 quic::h3_server::H3Server::feed_all	1	9b4	Task 12: h3_server (D12)
 quic::h3_server::H3Server::flush	1	9b4	Task 12: h3_server (D12)

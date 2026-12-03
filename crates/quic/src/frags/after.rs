@@ -1,0 +1,387 @@
+use super::*;
+use vstd::prelude::*;
+
+verus! {
+
+broadcast use vstd::set_lib::range_set_properties;
+
+impl Frags {
+    /// The end of the last chunk starting below `s` (`pre`), and `get_le`'s cost.
+    pub(super) fn pred(&self, s: u64) -> (r: (Option<u64>, Ghost<nat>))
+        requires
+            self.wf(),
+        ensures
+            pi(r.0) == pre(self.fs(), s as nat),
+            r.1@ <= ht(self.t) + 1,
+    {
+        let ghost f = self.fs();
+        if s == 0 {
+            proof {
+                lemma_pre_none(f, 0);
+            }
+            return (None, Ghost(0));
+        }
+        let (g, Ghost(c)) = get_le(&self.t, s - 1);
+        match g {
+            Some((k, v)) => {
+                proof {
+                    let i = choose|i: int| #[trigger] last_le(seq(self.t), (s - 1) as u64, i, k, *v);
+                    assert(f[i] == (k as nat, v@));
+                    assert forall|j: int| i < j < f.len() implies #[trigger] f[j].0 >= s by {
+                        assert(f[j].0 == seq(self.t)[j].0);
+                    }
+                    lemma_pre_at(f, s as nat, i);
+                }
+                (Some(k + v.len() as u64), Ghost(c))
+            },
+            None => {
+                proof {
+                    assert forall|j: int| 0 <= j < f.len() implies #[trigger] f[j].0 >= s by {
+                        assert(f[j].0 == seq(self.t)[j].0);
+                    }
+                    lemma_pre_none(f, s as nat);
+                }
+                (None, Ghost(c))
+            },
+        }
+    }
+
+    /// The `(held, count)` that `insert(lo, off, data)` would give, `self` unchanged, and the walk's cost.
+    pub(super) fn after_insert_w(&self, lo: u64, off: u64, data: &[u8]) -> (r: ((u64, usize), Ghost<nat>))
+        requires
+            self.wf(),
+            off + data@.len() <= VARINT_MAX,
+        ensures
+            r.0.0 == put(self.view(), lo as nat, off as nat, data@).dom().len(),
+            r.0.1 == runs(put(self.view(), lo as nat, off as nat, data@).dom()),
+            r.1@ <= c_walk() * (2 * (ht(self.t) + 1) + self.m_len(lo, off, data@) + 2),
+    {
+        let ghost mut work: nat = 1;
+        let ghost f = self.fs();
+        let s = if lo >= off { lo } else { off };
+        let e = off + data.len() as u64;
+        if s >= e {
+            proof {
+                assert(put(self.view(), lo as nat, off as nat, data@).dom() =~= self.view().dom());
+            }
+            return ((self.held, self.count), Ghost(work));
+        }
+        let (pe, Ghost(c0)) = self.pred(s);
+        proof {
+            work = work + c0;
+            self.lemma_counts(s as nat, e as nat);
+        }
+        let (cov, hd, _p, Ghost(c1)) = walk(&self.t, s, e, pe);
+        let ov: u64 = match pe {
+            Some(x) => if x > s {
+                (if x < e {
+                    x
+                } else {
+                    e
+                }) - s
+            } else {
+                0
+            },
+            None => 0,
+        };
+        let nx: usize = match pe {
+            Some(x) => if x >= s {
+                0
+            } else {
+                1
+            },
+            None => 1,
+        };
+        proof {
+            work = work + c1;
+            assert(c1 <= 2 * self.m_len(lo, off, data@) + 2 * ht(self.t) + 2);
+            assert(work <= 2 * (2 * (ht(self.t) + 1) + self.m_len(lo, off, data@) + 2));
+            assert(put(self.view(), lo as nat, off as nat, data@).dom() =~= pos(f) + Set::range(s as nat, e as nat));
+        }
+        ((self.held + ((e - s) - ov - cov), self.count - hd + nx), Ghost(work))
+    }
+
+    /// `lemma_after` on the store, with the walk's preconditions.
+    pub(super) proof fn lemma_counts(&self, s: nat, e: nat)
+        requires
+            self.wf(),
+            s < e <= VARINT_MAX,
+        ensures
+            ({
+                let f = self.fs();
+                let p = pre(f, s);
+                &&& clip(p, s, e) + cvf(f, s, e) <= e - s
+                &&& (pos(f) + Set::range(s, e)).len() + clip(p, s, e) + cvf(f, s, e) == self.held + (e - s)
+                &&& hds(f, s, e, p) <= self.count
+                &&& runs(pos(f) + Set::range(s, e)) + hds(f, s, e, p) == self.count + if p >= s {
+                    0nat
+                } else {
+                    1nat
+                }
+                &&& self.held <= VARINT_MAX
+                &&& self.count <= VARINT_MAX
+                &&& eok(f)
+            }),
+    {
+        let f = self.fs();
+        lemma_after(f, s, e);
+        vstd::set_lib::lemma_len_subset(pos(f), Set::range(0, VARINT_MAX as nat));
+        lemma_runs_le_len(pos(f));
+        assert(self.view().dom() =~= pos(f));
+        assert forall|i: int| 0 <= i < f.len() implies #[trigger] end(f[i]) <= VARINT_MAX by {}
+    }
+
+    /// `after_insert` with its cost at the tree's height cap (126), for callers composing it (9b2 Task 10d):
+    /// `2 · (2 · 127 + d + 3)`.
+    pub fn after_insert_c(&self, lo: u64, off: u64, data: &[u8]) -> (r: ((u64, usize), Ghost<nat>))
+        requires
+            self.wf(),
+            off + data@.len() <= VARINT_MAX,
+        ensures
+            r.0.0 == put(self.view(), lo as nat, off as nat, data@).dom().len(),
+            r.0.1 == runs(put(self.view(), lo as nat, off as nat, data@).dom()),
+            r.1@ <= 2 * data@.len() + 514,
+    {
+        let (r, Ghost(c)) = self.after_insert_w(lo, off, data);
+        proof {
+            self.lemma_m_le(lo, off, data@);
+            lemma_ht_le(self.t);
+            assert(c <= c_walk() * (2 * (ht(self.t) + 1) + data@.len() + 3));
+        }
+        (r, Ghost(c))
+    }
+
+    /// The `(held, count)` that `insert(lo, off, data)` would give, `self` unchanged.
+    pub fn after_insert(&self, lo: u64, off: u64, data: &[u8]) -> (r: (u64, usize))
+        requires
+            self.wf(),
+            off + data@.len() <= VARINT_MAX,
+        ensures
+            r.0 == put(self.view(), lo as nat, off as nat, data@).dom().len(),
+            r.1 == runs(put(self.view(), lo as nat, off as nat, data@).dom()),
+    {
+        let (r, Ghost(c)) = self.after_insert_w(lo, off, data);
+        proof {
+            self.lemma_m_le(lo, off, data@);
+            assert(c <= c_walk() * (2 * (ht(self.t) + 1) + data@.len() + 3));
+        }
+        r
+    }
+}
+
+/// The in-order walk from `c` (no chunk at or past `s` starts below `c`) through the chunks starting where the bytes
+/// so far end: their end `r`, and whether a chunk past `r` was met (the walk stops there). It enters a subtree only
+/// if it can hold a key in `[s, r]`, so it costs at most `vis(t, s, r)`.
+pub(super) fn walk_run(t: &Tree<CapVec<u8>>, s: u64, c: u64) -> (r: (u64, bool, Ghost<nat>))
+    requires
+        crate::avl::wf(*t),
+        ok(mp(seq(*t))),
+        s <= c <= VARINT_MAX,
+        fresh(mp(seq(*t)), s as nat, c as nat),
+    ensures
+        c <= r.0 <= VARINT_MAX,
+        held_in(mp(seq(*t)), c as nat, r.0 as nat),
+        past(mp(seq(*t)), s as nat, r.0 as nat),
+        !r.1 ==> upto(mp(seq(*t)), s as nat, r.0 as nat),
+        r.1 ==> mp(seq(*t)).len() > 0 && mp(seq(*t)).last().0 > r.0,
+        r.2@ <= vis(*t, s, r.0),
+    decreases *t,
+{
+    let ghost mut work: nat = 1;
+    match t {
+        None => {
+            proof {
+                lemma_rn_empty(mp(seq(*t)), s as nat, c as nat);
+            }
+            (c, false, Ghost(work))
+        },
+        Some(b) => {
+            let ghost (l, rr) = (mp(seq(b.left)), mp(seq(b.right)));
+            let ghost x = (b.key as nat, b.val@);
+            proof {
+                lemma_rn_node(*t);
+                lemma_rn_fresh(l, x, rr, s as nat, c as nat);
+            }
+            if b.key < s {
+                let (c3, d3, Ghost(w3)) = walk_run(&b.right, s, c);
+                proof {
+                    lemma_rn_skip(l, x, rr, s as nat, c as nat, c3 as nat, d3);
+                    work = work + w3;
+                }
+                return (c3, d3, Ghost(work));
+            }
+            let (c1, d1, Ghost(w1)) = if b.key > s {
+                walk_run(&b.left, s, c)
+            } else {
+                (c, false, Ghost(0))
+            };
+            proof {
+                lemma_rn_c1(l, x, rr, c as nat, c1 as nat);
+                work = work + w1;
+            }
+            if d1 || b.key != c1 {
+                proof {
+                    lemma_rn_stop(l, x, rr, s as nat, c as nat, c1 as nat, d1);
+                }
+                return (c1, true, Ghost(work));
+            }
+            let c2 = b.key + b.val.len() as u64;
+            let (c3, d3, Ghost(w3)) = walk_run(&b.right, s, c2);
+            proof {
+                lemma_rn_go(l, x, rr, s as nat, c as nat, c1 as nat, c3 as nat, d3);
+                if b.key > s {
+                    lemma_vis_mono(b.left, s, c1, c3);
+                }
+                work = work + w3;
+            }
+            (c3, d3, Ghost(work))
+        },
+    }
+}
+
+/// `run_end_w`'s cost constants: at most `c_re1() · (h + 1) + c_re2() · (chunks_in(p, r) + 1)`.
+pub open spec fn c_re1() -> nat {
+    3
+}
+
+pub open spec fn c_re2() -> nat {
+    2
+}
+
+impl Frags {
+    /// `run_end`, and its cost: a lookup for the chunk holding `p`, then the walk on from its end.
+    pub fn run_end_w(&self, p: u64) -> (r: (u64, Ghost<nat>))
+        requires
+            self.wf(),
+            p <= VARINT_MAX,
+        ensures
+            p <= r.0 <= VARINT_MAX,
+            forall|k: nat| p <= k < r.0 ==> #[trigger] self.view().contains_key(k),
+            !self.view().contains_key(r.0 as nat),
+            r.1@ <= c_re1() * (self.tree_ht() + 1) + c_re2() * (self.chunks_in(p as nat, r.0 as nat) + 1),
+    {
+        let ghost f = self.fs();
+        let ghost mut work: nat = 1;
+        proof {
+            assert(self.view().dom() =~= pos(f));
+            lemma_at_ok(f);
+        }
+        let (g, Ghost(c)) = get_le(&self.t, p);
+        proof {
+            work = work + c;
+            assert(c_get() == 1);
+        }
+        if let Some((k, v)) = g {
+            let ghost i = choose|i: int| #[trigger] last_le(seq(self.t), p, i, k, *v);
+            proof {
+                assert(f[i] == (k as nat, v@));
+                assert(end(f[i]) <= VARINT_MAX);
+            }
+            let e = k + v.len() as u64;
+            if e > p {
+                proof {
+                    reveal(fresh);
+                }
+                let (r, _d, Ghost(w)) = walk_run(&self.t, e, e);
+                proof {
+                    work = work + w;
+                    self.lemma_run_end_at(i, p as nat, e as nat, r as nat, w);
+                }
+                return (r, Ghost(work));
+            }
+            proof {
+                self.lemma_run_end_none(Some(i), p as nat);
+            }
+            return (p, Ghost(work));
+        }
+        proof {
+            self.lemma_run_end_none(None, p as nat);
+            lemma_nch_out(f, p as nat, p as nat);
+        }
+        (p, Ghost(work))
+    }
+
+    /// `run_end_w` with no run at `p`: `p` is not held.
+    pub(super) proof fn lemma_run_end_none(&self, i: Option<int>, p: nat)
+        requires
+            self.wf(),
+            i is None ==> keys_gt(self.t, p as u64),
+            i matches Some(i) ==> 0 <= i < self.fs().len() && self.fs()[i].0 <= p && end(self.fs()[i]) <= p && (forall|j: int|
+                i < j < seq(self.t).len() ==> #[trigger] seq(self.t)[j].0 > p),
+        ensures
+            !self.view().contains_key(p),
+            self.chunks_in(p, p) == 0,
+    {
+        let f = self.fs();
+        assert(self.view().dom() =~= pos(f));
+        lemma_nch_out(f, p, p);
+        if pos(f).contains(p) {
+            let j = choose|j: int| inf(f, j, p);
+            assert(f[j].0 == seq(self.t)[j].0);
+            if let Some(i) = i {
+                if j < i {
+                    assert(end(f[j]) <= f[i].0);
+                }
+            }
+        }
+    }
+
+    /// `run_end_w` after the walk from `e`, the end of chunk `i` (which holds `p`).
+    pub(super) proof fn lemma_run_end_at(&self, i: int, p: nat, e: nat, r: nat, w: nat)
+        requires
+            self.wf(),
+            0 <= i < self.fs().len(),
+            self.fs()[i].0 <= p < e,
+            e == end(self.fs()[i]),
+            e <= r <= VARINT_MAX,
+            held_in(self.fs(), e, r),
+            past(self.fs(), e, r),
+            w <= vis(self.t, e as u64, r as u64),
+        ensures
+            forall|k: nat| p <= k < r ==> #[trigger] self.view().contains_key(k),
+            !self.view().contains_key(r),
+            w <= 2 * (self.chunks_in(p, r) + 1) + 2 * ht(self.t),
+    {
+        reveal(held_in);
+        reveal(past);
+        let f = self.fs();
+        assert(self.view().dom() =~= pos(f));
+        assert forall|k: nat| p <= k < r implies #[trigger] pos(f).contains(k) by {
+            if k < e {
+                assert(inf(f, i, k));
+            }
+        }
+        assert forall|j: int| 0 <= j < f.len() implies #[trigger] f[j].0 != r && (end(f[j]) <= r || f[j].0 > r) by {
+            if j < i {
+                assert(end(f[j]) <= f[i].0);
+            } else if j > i {
+                assert(end(f[i]) <= f[j].0);
+            }
+        }
+        if pos(f).contains(r) {
+            let j = choose|j: int| inf(f, j, r);
+            assert(end(f[j]) <= r || f[j].0 > r);
+        }
+        lemma_vis(self.t, e as u64, r as u64);
+        lemma_nm_nch(f, p, e, r);
+    }
+
+    /// The end of the run holding or starting at `p` (`p` itself if no chunk holds it).
+    pub fn run_end(&self, p: u64) -> (r: u64)
+        requires
+            self.wf(),
+            p <= VARINT_MAX,
+        ensures
+            p <= r <= VARINT_MAX,
+            forall|k: nat| p <= k < r ==> #[trigger] self.view().contains_key(k),
+            !self.view().contains_key(r as nat),
+    {
+        let (r, Ghost(c)) = self.run_end_w(p);
+        proof {
+            assert(c <= c_re1() * (self.tree_ht() + 1) + c_re2() * (self.chunks_in(p as nat, r as nat) + 1));
+        }
+        r
+    }
+}
+
+} // verus!
