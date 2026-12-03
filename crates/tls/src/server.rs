@@ -884,6 +884,114 @@ proof fn lemma_drain_readers(
 }
 
 // =============================================================================
+// The drain one message at a time (the incremental exec's view of `spec_drain`)
+// =============================================================================
+
+/// Nothing is expected at `level`: the drain stops.
+pub proof fn lemma_drain_off(
+    cfg: Seq<SpecCertChain>,
+    tp: Seq<u8>,
+    s: SpecServerHs,
+    level: Level,
+    rand: Seq<u8>,
+    acc: Seq<SpecTlsEvent>,
+)
+    requires
+        !(spec_expected(s.phase) matches Some((l, _)) && l == level),
+    ensures
+        spec_drain(cfg, tp, s, level, rand, acc) == (s, Ok::<Seq<SpecTlsEvent>, u64>(acc)),
+{
+}
+
+/// The reader at `level` holds no whole message yet: the drain stops.
+pub proof fn lemma_drain_none(
+    cfg: Seq<SpecCertChain>,
+    tp: Seq<u8>,
+    s: SpecServerHs,
+    level: Level,
+    ty: u8,
+    rand: Seq<u8>,
+    acc: Seq<SpecTlsEvent>,
+)
+    requires
+        spec_expected(s.phase) == Some((level, ty)),
+        rfc_next_message(spec_reader(s, level), ty) == Ok::<Option<nat>, u64>(None),
+    ensures
+        spec_drain(cfg, tp, s, level, rand, acc) == (s, Ok::<Seq<SpecTlsEvent>, u64>(acc)),
+{
+}
+
+/// `spec_with_reader` twice is the second.
+pub proof fn lemma_with_reader2(s: SpecServerHs, l: Level, x: Seq<u8>, y: Seq<u8>)
+    ensures
+        spec_with_reader(spec_with_reader(s, l, x), l, y) == spec_with_reader(s, l, y),
+        !(l is OneRtt) ==> spec_reader(spec_with_reader(s, l, x), l) == x,
+        spec_with_reader(s, l, x).phase == s.phase,
+{
+}
+
+/// The reader begins with the whole message `r`: the drain steps it, the rest staying in the reader.
+pub proof fn lemma_drain_msg(
+    cfg: Seq<SpecCertChain>,
+    tp: Seq<u8>,
+    s: SpecServerHs,
+    level: Level,
+    ty: u8,
+    rand: Seq<u8>,
+    acc: Seq<SpecTlsEvent>,
+    r: Seq<u8>,
+    rest: Seq<u8>,
+)
+    requires
+        spec_expected(s.phase) == Some((level, ty)),
+        rfc_next_message(r, ty) == Ok::<Option<nat>, u64>(Some(r.len())),
+    ensures
+        spec_drain(cfg, tp, spec_with_reader(s, level, r + rest), level, rand, acc) == (match spec_step(
+            cfg,
+            tp,
+            spec_with_reader(s, level, rest),
+            r,
+            rand,
+        ) {
+            Err(e) => (spec_failed(spec_with_reader(s, level, rest), e), Err(e)),
+            Ok((s2, evs)) => spec_drain(cfg, tp, s2, level, rand, acc + evs),
+        }),
+{
+    hide(spec_step);
+    theorem_next_message_extend(r, rest, ty);
+    assert((r + rest).take(r.len() as int) =~= r);
+    assert((r + rest).skip(r.len() as int) =~= rest);
+    lemma_with_reader2(s, level, r + rest, rest);
+}
+
+/// The reader begins with a refused message: the drain fails with its alert.
+pub proof fn lemma_drain_err(
+    cfg: Seq<SpecCertChain>,
+    tp: Seq<u8>,
+    s: SpecServerHs,
+    level: Level,
+    ty: u8,
+    rand: Seq<u8>,
+    acc: Seq<SpecTlsEvent>,
+    r: Seq<u8>,
+    rest: Seq<u8>,
+    e: u64,
+)
+    requires
+        spec_expected(s.phase) == Some((level, ty)),
+        rfc_next_message(r, ty) == Err::<Option<nat>, u64>(e),
+    ensures
+        spec_drain(cfg, tp, spec_with_reader(s, level, r + rest), level, rand, acc) == (spec_failed(
+            spec_with_reader(s, level, r + rest),
+            e,
+        ), Err::<Seq<SpecTlsEvent>, u64>(e)),
+{
+    hide(spec_step);
+    theorem_next_message_extend(r, rest, ty);
+    lemma_with_reader2(s, level, r + rest, rest);
+}
+
+// =============================================================================
 // Exec
 // =============================================================================
 

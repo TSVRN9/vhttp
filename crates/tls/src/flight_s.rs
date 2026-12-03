@@ -316,7 +316,7 @@ pub open spec fn x_flight() -> nat {
 }
 
 /// A transcript hash (`snapshot` on the budget, its result alone).
-fn snap_b(h: &Sha256Stream, Tracked(b): Tracked<&mut Budget>) -> (r: [u8; 32])
+pub(crate) fn snap_b(h: &Sha256Stream, Tracked(b): Tracked<&mut Budget>) -> (r: [u8; 32])
     requires
         h.wf(),
         old(b).n() >= c_snap(),
@@ -328,7 +328,7 @@ fn snap_b(h: &Sha256Stream, Tracked(b): Tracked<&mut Budget>) -> (r: [u8; 32])
 }
 
 /// `snap_b`'s budget-less twin.
-fn snap(h: &Sha256Stream) -> (r: [u8; 32])
+pub(crate) fn snap(h: &Sha256Stream) -> (r: [u8; 32])
     requires
         h.wf(),
     ensures
@@ -826,7 +826,7 @@ fn flight_events_b(
     requires
         sh.wf(),
         data.wf(),
-        peer_tp@.len() <= 0xffff,
+        peer_tp@.len() <= 0x1_0000,
         old(evs).wf(),
         old(evs)@.len() + 5 <= old(evs).cap(),
         old(b).n() >= x_ev(),
@@ -904,7 +904,7 @@ fn flight_rest_b(
         old(hash)@.len() <= 0x2_0000,
         flight_ch_ok(cfg@, ch, chain as nat, scheme, share as nat),
         peer_tp@ == ch.transport_params,
-        peer_tp@.len() <= 0xffff,
+        peer_tp@.len() <= 0x1_0000,
         old(evs).wf(),
         old(evs)@.len() + 5 <= old(evs).cap(),
         spec_p256_public_key(rand@.subrange(32, 64)) == Some(pk),
@@ -981,7 +981,7 @@ pub fn build_flight_s_b(
         flight_ch_ok(cfg@, ch, chain as nat, scheme, share as nat),
         peer_ok(ch_peer(ch, share as nat), peer@),
         peer_tp@ == ch.transport_params,
-        peer_tp@.len() <= 0xffff,
+        peer_tp@.len() <= 0x1_0000,
         old(evs).wf(),
         old(evs)@.len() + 5 <= old(evs).cap(),
         old(b).n() >= x_flight(),
@@ -1558,7 +1558,7 @@ fn flight_events(
     requires
         sh.wf(),
         data.wf(),
-        peer_tp@.len() <= 0xffff,
+        peer_tp@.len() <= 0x1_0000,
         old(evs).wf(),
         old(evs)@.len() + 5 <= old(evs).cap(),
     ensures
@@ -1631,7 +1631,7 @@ fn flight_rest(
         old(hash)@.len() <= 0x2_0000,
         flight_ch_ok(cfg@, ch, chain as nat, scheme, share as nat),
         peer_tp@ == ch.transport_params,
-        peer_tp@.len() <= 0xffff,
+        peer_tp@.len() <= 0x1_0000,
         old(evs).wf(),
         old(evs)@.len() + 5 <= old(evs).cap(),
         spec_p256_public_key(rand@.subrange(32, 64)) == Some(pk),
@@ -1705,7 +1705,7 @@ pub fn build_flight_s(
         flight_ch_ok(cfg@, ch, chain as nat, scheme, share as nat),
         peer_ok(ch_peer(ch, share as nat), peer@),
         peer_tp@ == ch.transport_params,
-        peer_tp@.len() <= 0xffff,
+        peer_tp@.len() <= 0x1_0000,
         old(evs).wf(),
         old(evs)@.len() + 5 <= old(evs).cap(),
     ensures
