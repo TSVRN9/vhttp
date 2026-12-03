@@ -183,4 +183,91 @@ impl DeadStreams {
     }
 }
 
+
+// ---- The budget forms (FD-7, T17-template.md): `NAME_b` is `NAME` with its ghost cost ticked on `bud`.
+impl DeadStreams {
+    pub fn reap_b(&mut self, budget: u64, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(self).len_spec() > 0,
+            crate::avl::c_pop() * 127 + 2 <= budget,
+            old(bud).n() >= budget + c_dstep(),
+        ensures
+            final(self).wf(),
+            final(self).measure() < old(self).measure(),
+            old(bud).n() - final(bud).n() <= budget + c_dstep(),
+    {
+        proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
+        let ghost s0 = self.entries@;
+        let ghost b0 = bud.n();
+        let n = self.entries.len();
+        let mut e = Entry { id: 0, recv: None, send: None, queued: false };
+        self.entries.set_and_swap(n - 1, &mut e);
+        let ghost e0 = e;
+        proof {
+            assert(e0 == s0[n - 1]);
+            assert(dead_ok(e0));
+            if let Some(q) = e0.send {
+                q.lemma_td();
+                if q.td_nodes() > 0 {
+                    q.lemma_sets_idle();
+                }
+            }
+        }
+        let mut keep = false;
+        if let Some(mut p) = e.send.take() {
+            if !p.has_td() {
+                p.retire_b(Tracked(bud));
+            }
+            let ghost p1 = p;
+            if p.has_td() {
+                p.reap_b(budget, Tracked(bud));
+                proof {
+                    p.lemma_same_but_td(p1);
+                }
+                keep = true;
+            }
+            e.send = Some(p);
+        }
+        let ghost ne = e;
+        proof {
+            if let Some(p) = ne.send {
+                let q = e0.send->0;
+                lemma_wt(p.ranges_held(), p.td_nodes(), q.ranges_held(), q.td_nodes());
+            }
+        }
+        if keep {
+            self.entries.set_and_swap(n - 1, &mut e);
+            proof {
+                assert(self.entries@ == s0.update(n - 1, ne));
+                lemma_sum_update(s0, n - 1, ne, 11);
+                assert forall|k: int| 0 <= k < self.entries@.len() implies dead_ok(#[trigger] self.entries@[k]) by {
+                    if k != n - 1 {
+                        assert(self.entries@[k] == s0[k]);
+                    }
+                }
+            }
+        } else {
+            // The entry goes with no node left: its ring and its queue are what drop (`c_rfree() + c_sfree()`).
+            tick(Tracked(bud), (4 * NP_MAX + 3) as u64);
+            let _ = self.entries.pop();
+            proof {
+                assert(self.entries@ =~= s0.drop_last());
+                assert(s0.drop_last() =~= s0.remove(n - 1));
+                lemma_sum_remove(s0, n - 1, 11);
+                if let Some(p) = ne.send {
+                    assert(p.td_nodes() == 0);
+                }
+                assert forall|k: int| 0 <= k < self.entries@.len() implies dead_ok(#[trigger] self.entries@[k]) by {
+                    assert(self.entries@[k] == s0[k]);
+                }
+            }
+        }
+        proof {
+            lemma_sum_w_nonneg(s0);
+            lemma_sum_w_nonneg(self.entries@);
+        }
+    }
+}
+
 } // verus!

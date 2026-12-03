@@ -534,4 +534,267 @@ impl Streams {
     }
 }
 
+
+// ---- The budget forms (FD-7, T17-template.md): `NAME_b` is `NAME` with its callees' costs ticked on `bud`.
+impl Streams {
+    pub fn write_b(&mut self, id: u64, data: &[u8], fin: bool, Tracked(bud): Tracked<&mut Budget>) -> (r: Result<(), ()>)
+        requires
+            old(self).wf(),
+            !old(self).failed_spec(),
+            old(bud).n() >= 2 * data@.len() + 2 * write_cap(*old(self), id) + 1,
+        ensures
+            Self::write_ensures(*old(self), *final(self), id, data, fin, r),
+            old(bud).n() - final(bud).n() <= 2 * data@.len() + 2 * write_cap(*old(self), id) + 1,
+    {
+        proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
+        // Before any swap, so a refusal changes nothing.
+        if data.len() as u64 > self.send_room(id) {
+            return Err(());
+        }
+        let ghost s0 = *self;
+        let r = match self.find(id) {
+            Some(i) => self.write_at_b(i, data, fin, Tracked(bud)),
+            None => self.write_new_b(id, data, fin, Tracked(bud)),
+        };
+        proof {
+            lemma_kept_of_flights(s0, *self);
+            lemma_backlog_same(s0, *self);
+        }
+        r
+    }
+
+    pub(super) fn write_at_b(&mut self, i: usize, data: &[u8], fin: bool, Tracked(bud): Tracked<&mut Budget>) -> (r: Result<(), ()>)
+        requires
+            old(self).wf(),
+            i < old(self).entries@.len(),
+            data@.len() <= old(self).send_room_spec(old(self).entries@[i as int].id),
+            old(bud).n() >= 2 * data@.len() + 2 * write_cap(*old(self), old(self).entries@[i as int].id) + 1,
+        ensures
+            old(bud).n() - final(bud).n() <= 2 * data@.len() + 2 * write_cap(*old(self), old(self).entries@[i as int].id) + 1,
+            ({
+                let id = old(self).entries@[i as int].id;
+                &&& final(self).wf()
+                &&& final(self).failed_spec() == old(self).failed_spec()
+                &&& final(self).rx_conn == old(self).rx_conn
+                &&& final(self).q == old(self).q
+                &&& final(self).rx_bidi == old(self).rx_bidi
+                &&& final(self).rx_uni == old(self).rx_uni
+                &&& r is Ok <==> match old(self).tx_part(id) {
+                    Some(p) => write_ok(p, data@.len()),
+                    None => old(self).uni_openable(id) && data@.len() <= VARINT_MAX,
+                }
+                &&& r is Err ==> *final(self) == *old(self)
+                &&& r is Ok ==> match final(self).tx_part(id) {
+                    Some(q) => q.all_written() == (match old(self).tx_part(id) {
+                        Some(p) => p.all_written(),
+                        None => Seq::<u8>::empty(),
+                    }) + data@ && q.fin_written_spec() == fin,
+                    None => false,
+                }
+                &&& forall|j: u64| #[trigger] final(self).reset_code(j) == old(self).reset_code(j)
+                &&& forall|j: u64| #[trigger] final(self).rx_trace(j) == old(self).rx_trace(j)
+                &&& forall|j: u64| #[trigger] final(self).is_removed(j) == old(self).is_removed(j)
+                &&& forall|j: u64| #[trigger] final(self).tx_flight(j) == old(self).tx_flight(j)
+                &&& final(self).td_weight() == old(self).td_weight()
+            }),
+    {
+        proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
+        let ghost s0 = *self;
+        let ghost id = self.entries@[i as int].id;
+        proof {
+            lemma_part_at(s0, i as int);
+            assert(entry_ok(s0.entries@[i as int], s0.rx_bidi, s0.rx_uni));
+            s0.ids.lemma_wf();
+            assert(created(s0.ids, id));
+        }
+        let ok = match &self.entries[i].send {
+            Some(p) => p.writable(data.len()),
+            None => false,
+        };
+        if !ok {
+            return Err(());
+        }
+        proof {
+            let p0 = s0.entries@[i as int].send->0;
+            lemma_sum_buf_le(s0.entries@, i as int);
+            assert(MAX_SEND_BUFFER <= byteq::queue::MAX_QUEUE) by (compute_only);
+            p0.lemma_room((MAX_SEND_BUFFER - s0.tx_held() + p0.held_spec()) as nat, data@.len() as nat);
+            p0.lemma_held();
+        }
+        let mut e = Entry { id: 0, recv: None, send: None, queued: false };
+        self.entries.set_and_swap(i, &mut e);
+        if let Some(mut p) = e.send.take() {
+            let _ = p.write_b(data, fin, Tracked(bud));
+            e.send = Some(p);
+        }
+        let ghost ne = e;
+        self.entries.set_and_swap(i, &mut e);
+        proof {
+            assert(self.entries@ == s0.entries@.update(i as int, ne));
+            assert(ne.recv == s0.entries@[i as int].recv);
+            if let Some(r) = ne.recv {
+                assert(s0.rtr@.insert(id, r.trace()) =~= s0.rtr@);
+            }
+            lemma_swap(s0, *self, i as int, ne);
+            lemma_part_at(*self, i as int);
+            assert forall|j: u64| #[trigger] self.rx_trace(j) == s0.rx_trace(j) by {}
+            assert forall|j: u64| #[trigger] self.tx_flight(j) == s0.tx_flight(j) by {
+                if j != id {
+                    lemma_part_other(s0, *self, i as int, j);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn write_new_b(&mut self, id: u64, data: &[u8], fin: bool, Tracked(bud): Tracked<&mut Budget>) -> (r: Result<(), ()>)
+        requires
+            old(self).wf(),
+            !has_id(old(self).entries@, id),
+            data@.len() <= res_room((MAX_SEND_BUFFER - old(self).tx_held()) as nat, 0),
+            old(bud).n() >= 2 * data@.len() + 2 * write_cap(*old(self), id) + 1,
+        ensures
+            old(bud).n() - final(bud).n() <= 2 * data@.len() + 2 * write_cap(*old(self), id) + 1,
+            final(self).wf(),
+            final(self).td_weight() == old(self).td_weight(),
+            final(self).failed_spec() == old(self).failed_spec(),
+            final(self).rx_conn == old(self).rx_conn,
+            final(self).q == old(self).q,
+            final(self).rx_bidi == old(self).rx_bidi,
+            final(self).rx_uni == old(self).rx_uni,
+            r is Ok <==> old(self).uni_openable(id) && data@.len() <= VARINT_MAX,
+            r is Err ==> *final(self) == *old(self),
+            r is Ok ==> match final(self).tx_part(id) {
+                Some(q) => q.all_written() == Seq::<u8>::empty() + data@ && q.fin_written_spec()
+                    == fin,
+                None => false,
+            },
+            old(self).tx_part(id) is None,
+            forall|j: u64| #[trigger] final(self).reset_code(j) == old(self).reset_code(j),
+            forall|j: u64| #[trigger] final(self).rx_trace(j) == old(self).rx_trace(j),
+            forall|j: u64| #[trigger] final(self).is_removed(j) == old(self).is_removed(j),
+            forall|j: u64| #[trigger] final(self).tx_flight(j) == old(self).tx_flight(j),
+    {
+        proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
+        let ghost s0 = *self;
+        proof {
+            self.ids.lemma_wf();
+        }
+        if id % 4 != 3 || data.len() as u64 > VARINT_MAX {
+            return Err(());
+        }
+        if !self.ids.open_local_uni(id) {
+            return Err(());
+        }
+        let mut p = SendStream::new(self.tx_uni);
+        proof {
+            lemma_sum_buf_nonneg(s0.entries@);
+            assert(MAX_SEND_BUFFER <= byteq::queue::MAX_QUEUE) by (compute_only);
+            p.lemma_room((MAX_SEND_BUFFER - s0.tx_held()) as nat, data@.len() as nat);
+        }
+        let _ = p.write_b(data, fin, Tracked(bud));
+        let e = Entry { id, recv: None, send: Some(p), queued: false };
+        self.entries.push(e);
+        proof {
+            lemma_wt(0, 0, 0, 0);
+            lemma_push_local(s0, *self, e);
+            lemma_part_at(*self, s0.entries@.len() as int);
+            assert(self.entries@[s0.entries@.len() as int] == e);
+            assert forall|j: u64| #[trigger] self.tx_flight(j) == s0.tx_flight(j) by {
+                if j != id && has_id(self.entries@, j) {
+                    let k = choose|k: int| 0 <= k < self.entries@.len() && (#[trigger] self.entries@[k]).id == j;
+                    assert(k < s0.entries@.len());
+                    assert(self.entries@[k] == s0.entries@[k]);
+                    lemma_part_at(*self, k);
+                    lemma_part_at(s0, k);
+                } else if j != id && has_id(s0.entries@, j) {
+                    let k = choose|k: int| 0 <= k < s0.entries@.len() && (#[trigger] s0.entries@[k]).id == j;
+                    assert(self.entries@[k] == s0.entries@[k]);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub fn reset_b(&mut self, id: u64, code: u64, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            !old(self).failed_spec(),
+            code <= VARINT_MAX,
+            old(bud).n() >= c_sfree(),
+        ensures
+            Self::reset_ensures(*old(self), *final(self), id, code),
+            old(bud).n() - final(bud).n() <= c_sfree(),
+    {
+        proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
+        let ghost s0 = *self;
+        if let Some(i) = self.find(id) {
+            proof {
+                lemma_part_at(s0, i as int);
+                assert(entry_ok(s0.entries@[i as int], s0.rx_bidi, s0.rx_uni));
+            }
+            let fresh = match &self.entries[i].send {
+                Some(p) => match p.state_exec() {
+                    SendState::Ready | SendState::Send | SendState::DataSent => true,
+                    _ => false,
+                },
+                None => false,
+            };
+            if fresh {
+                let mut e = Entry { id: 0, recv: None, send: None, queued: false };
+                self.entries.set_and_swap(i, &mut e);
+                let ghost e0 = e;
+                if let Some(mut p) = e.send.take() {
+                    let _ = p.reset_b(code, Tracked(bud));
+                    e.send = Some(p);
+                }
+                // A non-empty slot is queued, for `deliver_some` to reap (D10 (e)).
+                let enq = !e.queued && match &e.send {
+                    Some(p) => p.has_td(),
+                    None => false,
+                };
+                if enq {
+                    e.queued = true;
+                }
+                let ghost ne = e;
+                proof {
+                    assert(e0 == s0.entries@[i as int]);
+                    assert(entry_ok(e0, s0.rx_bidi, s0.rx_uni));
+                    e0.send->0.lemma_td();
+                    e0.send->0.lemma_held();
+                    lemma_res_mono(ne.send->0.td_window(), e0.send->0.peak_spec());
+                    assert(val(ne, 9) <= val(e0, 9));
+                    lemma_wt(
+                        ne.send->0.ranges_held(),
+                        ne.send->0.td_nodes(),
+                        e0.send->0.ranges_held(),
+                        e0.send->0.td_nodes(),
+                    );
+                    assert(val(ne, 11) + (if enq { kw() } else { 0int }) <= val(e0, 11));
+                    lemma_reset_enqueue(s0, i as int, ne, enq);
+                }
+                self.entries.set_and_swap(i, &mut e);
+                if enq {
+                    self.q.push(id);
+                }
+                self.resets = Ghost(self.resets@.insert(id, code));
+                proof {
+                    assert(self.entries@ == s0.entries@.update(i as int, ne));
+                    assert(ne.recv == s0.entries@[i as int].recv);
+                    if let Some(r) = ne.recv {
+                        assert(s0.rtr@.insert(id, r.trace()) =~= s0.rtr@);
+                    }
+                    lemma_swap(s0, *self, i as int, ne);
+                    assert forall|j: u64| #[trigger] self.rx_trace(j) == s0.rx_trace(j) by {}
+                    assert forall|j: u64| j != id implies #[trigger] self.tx_flight(j) == s0.tx_flight(j) by {
+                        lemma_part_other(s0, *self, i as int, j);
+                    }
+                    assert(self.send_reset(id));
+                    lemma_reset_measure(s0, *self, i as int, ne, enq);
+                }
+            }
+        }
+    }
+}
+
 } // verus!
