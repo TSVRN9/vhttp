@@ -1,5 +1,9 @@
 # RCA: the turn's cost bound sits below the costs of the calls it makes (scaffold SC-3 / SC-1a)
 
+Status: fixed by Task 23 (phase-sc-t23): the turn's constants raised under the coordinator's ruling (b) and further
+to cover the nested layers, caught by `shell::cost::lemma_turn_cost` and `lemma_mem_sum`; the same shape one and two
+layers down is docs/rca/2026-12-03-layer-constants-below-callees.md.
+
 - **Defect.** `shell::theorem::x_turn` (Task 19, `dd3d9fb`) charges `c_turn_byte() = 4096` units per received or sent
   byte and `c_turn_unit() = 2^20` per unit. A turn's datagram unit reaches `Connection::on_datagram`, whose proved cost
   today is `c_dgram(load) = (c_unit() + 4) · load + 27` with `c_unit() = 200,000` (quic `conn::c_unit`, 9b2 Task 10d):
