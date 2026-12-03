@@ -151,4 +151,32 @@ impl Connection {
     }
 }
 
+// ---- The budget forms (FD-7 lane conn, T17-template): twins of the cost carriers above.
+impl Connection {
+    /// `accept` on the budget. It ticks the two CRYPTO send contexts' `SendStream::with_cap`, one `ByteQueue::new(0)`
+    /// each (`2·0 + 1`, R8); their queues' allocations are `write_b`'s, on the first write (ruling L-QC-3).
+    pub fn accept_b(
+        first: &PlainPacket,
+        datagram_len: usize,
+        path: PathId,
+        now: u64,
+        rand: &[u8; RAND_LEN],
+        local_tp: &TransportParams,
+        Tracked(bud): Tracked<&mut Budget>,
+    ) -> (r: Option<Connection>)
+        requires
+            plain_wf(first@),
+            old(bud).n() >= 2,
+        ensures
+            Self::accept_ensures(first, datagram_len, path, now, rand, local_tp, r),
+            old(bud).n() - final(bud).n() <= 2,
+    {
+        let r = Self::accept_body(first, datagram_len, path, now, rand, local_tp);
+        if r.is_some() {
+            tick(Tracked(bud), 2);
+        }
+        r
+    }
+}
+
 } // verus!

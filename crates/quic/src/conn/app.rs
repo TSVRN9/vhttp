@@ -212,4 +212,111 @@ impl Connection {
     }
 }
 
+// ---- The budget forms (FD-7 lane conn, T17-template): twins of the cost carriers above.
+impl Connection {
+    /// Stream `id`'s send-queue capacity (`streams::write_cap`), 0 without streams.
+    pub closed spec fn write_cap_spec(&self, id: u64) -> nat {
+        match self.streams {
+            Some(s) => write_cap(s, id),
+            None => 0,
+        }
+    }
+
+    #[verifier::spinoff_prover]
+    pub fn stream_write_b(&mut self, id: u64, data: &[u8], fin: bool, Tracked(bud): Tracked<&mut Budget>) -> (r: Result<usize, ()>)
+        requires
+            old(self).wf(),
+            old(self).settled(),
+            old(bud).n() >= 2 * data@.len() + 2 * old(self).write_cap_spec(id) + 1,
+        ensures
+            Self::stream_write_ensures(*old(self), *final(self), id, data, fin, r),
+            // The bytes' copy and the queue's allocation on the first write (`Streams::write_b`, R8; L-QS-2).
+            old(bud).n() - final(bud).n() <= 2 * data@.len() + 2 * old(self).write_cap_spec(id) + 1,
+    {
+        proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
+        let ghost o = *self;
+        let r = match &mut self.streams {
+            Some(s) => {
+                let room = s.send_room(id);
+                let n = if data.len() as u64 > room {
+                    room as usize
+                } else {
+                    data.len()
+                };
+                if n == 0 && !(fin && data.len() == 0) {
+                    Ok(0)
+                } else {
+                    match s.write_b(id, slice_subrange(data, 0, n), fin && n == data.len(), Tracked(bud)) {
+                        Ok(()) => Ok(n),
+                        Err(()) => Err(()),
+                    }
+                }
+            },
+            None => Err(()),
+        };
+        let ghost cw = *self;
+        proof {
+            Connection::lemma_streams_conn(o, cw);
+        }
+        // A write taken whole is a flush point (D10 (c)): each complete H3 output goes at the next transmission.
+        if let Ok(n) = r {
+            if n == data.len() {
+                if let Some(s) = &mut self.streams {
+                    s.flush(id);
+                }
+            }
+        }
+        proof {
+            Connection::lemma_streams_conn(cw, *self);
+            self.lemma_keeps_streams(o);
+            // The relation's clauses one at a time (the folded goal alone costs half again; acceptance's ratchet
+            // keeps this op unsplit).
+            assert(self.wf());
+            assert(self.settled());
+            assert(self.out_log() == o.out_log());
+            assert(self.events_spec() == o.events_spec());
+        }
+        r
+    }
+
+    pub fn stream_reset_b(&mut self, id: u64, code: u64, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(self).settled(),
+            code <= VARINT_MAX,
+            old(bud).n() >= c_sfree(),
+        ensures
+            Self::stream_reset_ensures(*old(self), *final(self), id, code),
+            old(bud).n() - final(bud).n() <= c_sfree(),
+    {
+        self.stream_reset_body_b(id, code, Tracked(bud))
+    }
+
+    #[verifier::spinoff_prover]
+    pub(super) fn stream_reset_body_b(&mut self, id: u64, code: u64, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(self).settled(),
+            code <= VARINT_MAX,
+            old(bud).n() >= c_sfree(),
+        ensures
+            final(self).wf(),
+            final(self).settled(),
+            final(self).out_log() == old(self).out_log(),
+            final(self).events_spec() == old(self).events_spec(),
+            final(self).keeps_later(*old(self)),
+            old(bud).n() - final(bud).n() <= c_sfree(),
+    {
+        proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
+        let ghost o = *self;
+        if let Some(s) = &mut self.streams {
+            s.reset_b(id, code, Tracked(bud));
+        }
+        proof {
+            Connection::lemma_streams_conn(o, *self);
+            self.lemma_keeps_streams(o);
+        }
+    }
+}
+
 } // verus!
