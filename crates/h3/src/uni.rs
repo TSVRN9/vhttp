@@ -3789,3 +3789,28 @@ impl UniStream {
 }
 
 } // verus!
+
+// A test oracle: the pairs of a SETTINGS event are ghost, so the events compare on the fold only.
+#[cfg(feature = "test-support")]
+impl std::fmt::Debug for UniEvent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            UniEvent::PeerSettings { fs, .. } => write!(f, "PeerSettings {{ fs: {fs:?} }}"),
+            UniEvent::PeerGoaway(i) => write!(f, "PeerGoaway({i})"),
+            UniEvent::PeerMaxPushId(i) => write!(f, "PeerMaxPushId({i})"),
+        }
+    }
+}
+
+#[cfg(feature = "test-support")]
+impl PartialEq for UniEvent {
+    fn eq(&self, o: &Self) -> bool {
+        match (self, o) {
+            (UniEvent::PeerSettings { fs: a, .. }, UniEvent::PeerSettings { fs: b, .. }) => a == b,
+            (UniEvent::PeerGoaway(a), UniEvent::PeerGoaway(b)) => a == b,
+            (UniEvent::PeerMaxPushId(a), UniEvent::PeerMaxPushId(b)) => a == b,
+            _ => false,
+        }
+    }
+}
+
