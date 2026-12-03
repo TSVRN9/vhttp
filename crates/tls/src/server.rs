@@ -1522,6 +1522,7 @@ impl<'a> ServerHandshake<'a> {
         let ghost s_in = self@;
         proof {
             theorem_reader_bound(cfg, tp, s_in, level, data@, rand@);
+            use_type_invariant(self.cfg);
         }
         if let SpecPhase::Failed = self.phase {
             return Err(self.err);
