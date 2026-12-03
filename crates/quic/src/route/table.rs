@@ -498,6 +498,48 @@ impl RouteTable {
                 }
             },
         }
+        proof {
+            lemma_cid_get(self.cidx, v.cids, k@);
+        }
+        self.add_cid_commit(c, k, x, y, z, en.is_some(), Tracked(bud));
+        true
+    }
+
+    /// `add_cid_op`'s update, once every check passed.
+    fn add_cid_commit(
+        &mut self,
+        c: ConnId,
+        k: &Vec<u8>,
+        x: u64,
+        y: u64,
+        z: u64,
+        admitted: bool,
+        Tracked(bud): Tracked<&mut Budget>,
+    )
+        requires
+            old(self).inv(),
+            k@.len() <= MAX_CID_LEN,
+            (x, y, z) == enc_cid(k@),
+            find_key(old(self).v@.cids, k@) is None,
+            count_of(old(self).v@.cids, c) < PER_CONN,
+            member(old(self).v@.conns, c) || old(self).v@.conns.len() < MAX_CONNS,
+            admitted == member(old(self).v@.conns, c),
+            old(bud).n() >= 7800,
+        ensures
+            final(self).inv(),
+            final(self).v@ == (SpecTable {
+                cids: old(self).v@.cids.push((k@, c)),
+                tokens: old(self).v@.tokens,
+                conns: if admitted { old(self).v@.conns } else { old(self).v@.conns.push(c) },
+            }),
+            old(bud).n() - final(bud).n() <= 7800,
+    {
+        let ghost v = self.v@;
+        proof {
+            lemma_cid_get(self.cidx, v.cids, k@);
+            lemma_conns_get(self.conns, v.cids, v.conns, c);
+            assert(count_of(v.cids, c) > 0 ==> member(v.conns, c));
+        }
         let mut ci: T3<ConnId> = None;
         core::mem::swap(&mut self.cidx, &mut ci);
         let ghost ci0 = ci;
@@ -529,7 +571,7 @@ impl RouteTable {
         let ghost e2g = e2;
         let ct2 = m_put_b(lo, c, e2, hi, Tracked(bud));
         self.conns = ct2;
-        if en.is_none() {
+        if !admitted {
             self.nconns = self.nconns + 1;
         }
         let ghost v2 = SpecTable {
@@ -541,7 +583,6 @@ impl RouteTable {
         proof {
             lemma_add_cid_inv(v, k@, c, ci0, ci2, ct0, ct2, lo, eo0, hi, s0, set2, gk, e2g);
         }
-        true
     }
 
     fn rem_cid_op(&mut self, c: ConnId, k: &Vec<u8>, Tracked(bud): Tracked<&mut Budget>) -> (ok: bool)
