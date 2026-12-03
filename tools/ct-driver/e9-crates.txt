@@ -7,6 +7,7 @@ member h3
 member quic
 member quictls
 member server
+member shell
 member tls
 member wire
 member-dir crates/
