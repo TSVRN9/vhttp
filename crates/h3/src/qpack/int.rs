@@ -4,6 +4,7 @@
 // Used only in ghost code, which a plain `cargo build` erases.
 #[allow(unused_imports)]
 use byteq::budget::{tick, Budget};
+use byteq::capvec::CapVec;
 use vstd::arithmetic::power2::*;
 use vstd::prelude::*;
 
@@ -702,6 +703,127 @@ pub fn serialize_prefix_int(n: u8, flags: u8, v: u64, out: &mut Vec<u8>)
     proof {
         assert(out@.push(r as u8) =~= out@.add(spec_prefix_cont_bytes(r)));
     }
+    out.push(r as u8);
+}
+
+// =============================================================================
+// The writer into an exact buffer (F-H3 H37, design §6.6): a tick per byte written.
+// =============================================================================
+
+/// A continuation group of `r` with `r >> 7k == 0` takes at most `k` bytes.
+proof fn lemma_cont_len(r: u64, k: u64)
+    requires
+        1 <= k <= 9,
+        r >> ((7 * k) as u64) == 0,
+    ensures
+        spec_prefix_cont_bytes(r).len() <= k,
+    decreases k,
+{
+    reveal_with_fuel(spec_prefix_cont_bytes, 2);
+    if r >= 128 {
+        let s = (7 * k) as u64;
+        assert(k >= 2) by (bit_vector)
+            requires
+                r >= 128,
+                1 <= k <= 9,
+                s == 7 * k,
+                r >> s == 0,
+        ;
+        let t = (7 * (k - 1)) as u64;
+        assert(((r >> 7u64) >> t) == (r >> (t + 7u64))) by (bit_vector)
+            requires
+                t <= 56,
+        ;
+        lemma_cont_len(r >> 7, (k - 1) as u64);
+    }
+}
+
+/// A prefix integer of a value within `PREFIX_INT_MAX` takes at most 10 bytes (one, then at most nine).
+pub proof fn lemma_prefix_int_len(n: u8, flags: u8, v: u64)
+    requires
+        1 <= n <= 8,
+        v <= PREFIX_INT_MAX,
+    ensures
+        1 <= spec_prefix_int_bytes(n, flags, v).len() <= 10,
+{
+    reveal_with_fuel(spec_prefix_cont_bytes, 2);
+    let m = (0xffu8 >> (8 - n) as u8);
+    if v >= m {
+        let r = (v - m) as u64;
+        assert(r >> 63 == 0) by (bit_vector)
+            requires
+                r <= 0x3FFF_FFFF_FFFF_FFFFu64,
+        ;
+        lemma_cont_len(r, 9);
+    }
+}
+
+/// `v` as its minimal `n`-bit prefix integer under `flags` (`spec_prefix_int_bytes`), appended to `out`'s free slots:
+/// a tick per byte written, at most 10.
+pub fn put_prefix_int_c(n: u8, flags: u8, v: u64, out: &mut CapVec<u8>, Tracked(bud): Tracked<&mut Budget>)
+    requires
+        1 <= n <= 8,
+        v <= PREFIX_INT_MAX,
+        flags as nat % pow2(n as nat) == 0,
+        old(out).wf(),
+        old(out)@.len() + spec_prefix_int_bytes(n, flags, v).len() <= old(out).cap(),
+        old(bud).n() >= 10,
+    ensures
+        final(out).wf(),
+        final(out).cap() == old(out).cap(),
+        final(out)@ == old(out)@ + spec_prefix_int_bytes(n, flags, v),
+        old(bud).n() - final(bud).n() <= 10,
+{
+    proof {
+        lemma_prefix_int_len(n, flags, v);
+    }
+    let mask: u8 = 0xffu8 >> (8 - n);
+    if v < mask as u64 {
+        tick(Tracked(bud), 1);
+        out.push(flags | v as u8);
+        proof {
+            assert(out@ =~= old(out)@.add(spec_prefix_int_bytes(n, flags, v)));
+        }
+        return;
+    }
+    tick(Tracked(bud), 1);
+    out.push(flags | mask);
+    let ghost base = out@;
+    let ghost r0 = (v - mask as u64) as u64;
+    let mut r: u64 = v - mask as u64;
+    proof {
+        assert(base.add(spec_prefix_cont_bytes(r0)) =~= old(out)@.add(spec_prefix_int_bytes(n, flags, v)));
+        reveal_with_fuel(spec_prefix_cont_bytes, 2);
+    }
+    while r >= 128
+        invariant
+            out.wf(),
+            out.cap() == old(out).cap(),
+            out@.add(spec_prefix_cont_bytes(r)) == old(out)@.add(spec_prefix_int_bytes(n, flags, v)),
+            old(out)@.len() + spec_prefix_int_bytes(n, flags, v).len() <= old(out).cap(),
+            spec_prefix_int_bytes(n, flags, v).len() <= 10,
+            old(bud).n() >= 10,
+            old(bud).n() - bud.n() == out@.len() - old(out)@.len(),
+        decreases r,
+    {
+        let b = ((r & 127) | 128) as u8;
+        proof {
+            assert((r >> 7) < r) by (bit_vector)
+                requires
+                    r >= 128,
+            ;
+            reveal_with_fuel(spec_prefix_cont_bytes, 2);
+            assert(out@.push(b).add(spec_prefix_cont_bytes(r >> 7)) =~= out@.add(spec_prefix_cont_bytes(r)));
+        }
+        tick(Tracked(bud), 1);
+        out.push(b);
+        r = r >> 7;
+    }
+    proof {
+        reveal_with_fuel(spec_prefix_cont_bytes, 2);
+        assert(out@.push(r as u8) =~= out@.add(spec_prefix_cont_bytes(r)));
+    }
+    tick(Tracked(bud), 1);
     out.push(r as u8);
 }
 

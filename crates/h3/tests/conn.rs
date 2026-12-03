@@ -811,3 +811,41 @@ fn budget_twins_agree() {
         }
     }
 }
+
+/// The budgeted outbound calls (H37) write the bytes the old ones do.
+#[test]
+fn outbound_twins_agree() {
+    use vstd::prelude::Tracked;
+    fn writes(o: &[Output]) -> Vec<(u64, Vec<u8>, bool)> {
+        o.iter()
+            .map(|w| match w {
+                Output::StreamWrite { stream_id, data, fin } => (*stream_id, data.clone(), *fin),
+                _ => panic!(),
+            })
+            .collect()
+    }
+    let (mut a, mut b) = (H3Conn::new(), H3Conn::new());
+    let (mut oa, mut ob) = (Vec::new(), Vec::new());
+    a.start(&mut oa);
+    ob.extend(drain(b.start_b(Tracked::assume_new())));
+    assert_eq!(writes(&oa), writes(&ob));
+    for c in [&mut a, &mut b] {
+        let mut out = Vec::new();
+        data(c, 2, &client_control(&[]), false, &mut out);
+        data(c, 0, &get("/x"), true, &mut out);
+    }
+    let r = resp(200, &[("content-type", "text/plain"), ("x-long", &"v".repeat(300))], "hello");
+    let (mut oa, mut ob) = (Vec::new(), Vec::new());
+    assert_eq!(a.send_response(0, &r, &mut oa), Ok(()));
+    let (res, o) = b.send_response_b(0, &r, Tracked::assume_new());
+    assert_eq!(res, Ok(()));
+    ob.extend(drain(o));
+    assert_eq!(writes(&oa), writes(&ob));
+    let (res, o) = b.send_response_b(0, &r, Tracked::assume_new());
+    assert_eq!(res, Err(()));
+    assert_eq!(o.len(), 0);
+    let (mut oa, mut ob) = (Vec::new(), Vec::new());
+    a.shutdown(&mut oa);
+    ob.extend(drain(b.shutdown_b(Tracked::assume_new())));
+    assert_eq!(writes(&oa), writes(&ob));
+}
