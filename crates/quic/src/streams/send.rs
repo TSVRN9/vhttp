@@ -65,11 +65,7 @@ impl Streams {
                 lemma_part_at(*self, k as int);
             }
         }
-        if free >= 128 {
-            free / 6
-        } else {
-            0
-        }
+        fresh_room(free)
     }
 
     /// `write`'s postcondition as a relation (design §8.1): its ensures, text unchanged.

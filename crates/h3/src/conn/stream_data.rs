@@ -38,7 +38,7 @@ impl H3Conn {
         // `buffered_of` (under a constant: `lemma_buffered_of`) is F, linear in the completed frame: F's excess over
         // d is carryover cat-C15-stream-parse (9b5).
         &&& r@ <= c_in() * (data@.len() + 1) + c_map() * (ht_of(old, stream_id) + 1) + c_held()
-            * old.buffered_of(stream_id) + c_free() * removed_fields(old, new, stream_id)
+            * old.buffered_of(stream_id) + c_free() * removed_fields(old, new, stream_id) + request::c_req_new()
     }
 
     pub fn on_stream_data(&mut self, stream_id: u64, data: &[u8], fin: bool, out: &mut CapVec<Output>) -> (r: Ghost<nat>)
@@ -100,7 +100,8 @@ impl H3Conn {
             // `buffered_of` (under a constant: `lemma_buffered_of`) is F, linear in the completed frame: F's excess over
             // d is carryover cat-C15-stream-parse (9b5).
             r@ <= c_in() * (data@.len() + 1) + c_map() * (ht_of(*old(self), stream_id) + 1) + c_held()
-                * old(self).buffered_of(stream_id) + c_free() * removed_fields(*old(self), *final(self), stream_id),
+                * old(self).buffered_of(stream_id) + c_free() * removed_fields(*old(self), *final(self), stream_id)
+                + request::c_req_new(),
     {
         if self.closed {
             proof {
@@ -118,6 +119,8 @@ impl H3Conn {
             let r = self.uni_data(stream_id, data, fin, out);
             proof {
                 reveal(uni_done);
+                // At most one stream is opened per call: a uni stream's buffer is the smaller.
+                assert(uni::c_uni_new() <= request::c_req_new()) by (compute_only);
             }
             r
         } else {
@@ -141,7 +144,7 @@ impl H3Conn {
             req_done(*old(self), *final(self), *old(out), *final(out), id, data@, fin),
             r@ <= c_in() * (data@.len() + 1) + c_map() * (ht(old(self).reqs) + 1) + c_held() * old(
                 self,
-            ).buffered_of(id) + c_free() * removed_fields(*old(self), *final(self), id),
+            ).buffered_of(id) + c_free() * removed_fields(*old(self), *final(self), id) + request::c_req_new(),
     {
         let ghost c0 = *self;
         let ghost mut work: nat = 0;
@@ -370,7 +373,7 @@ impl H3Conn {
             old(out)@.len() + MAX_OUTS <= old(out).cap(),
         ensures
             req_done(*old(self), *final(self), *old(out), *final(out), id, data, fin),
-            r@ <= c_take() * (ht(old(self).reqs) + 1) + c_join() * (ht(old(self).reqs) + 1) + 3,
+            r@ <= c_take() * (ht(old(self).reqs) + 1) + c_join() * (ht(old(self).reqs) + 1) + 3 + request::c_req_new(),
     {
         let ghost c0 = *self;
         let ghost o0 = out@;
@@ -395,6 +398,10 @@ impl H3Conn {
             work = work + 2;
         }
         if !fin {
+            proof {
+                // `RequestStream::new`'s buffer, made at its final length and zero-filled (ruling R8): a constant.
+                work = work + request::c_req_new();
+            }
             // Kept until the peer's FIN or reset, so data in flight is ignored.
             let e = ReqEntry {
                 id,
@@ -445,7 +452,8 @@ impl H3Conn {
             old(out)@.len() + MAX_OUTS <= old(out).cap(),
         ensures
             req_done(*old(self), *final(self), *old(out), *final(out), id, data@, fin),
-            r@ <= c_fr() * (data@.len() + 16) + 154 * (data@.len() + 16) + c_take() * (ht(old(self).reqs) + 1) + c_join() * (ht(old(self).reqs) + 1) + 4,
+            r@ <= c_fr() * (data@.len() + 16) + 154 * (data@.len() + 16) + c_take() * (ht(old(self).reqs) + 1) + c_join() * (ht(old(self).reqs) + 1) + 4
+                + request::c_req_new(),
     {
         let ghost c0 = *self;
         let ghost o0 = out@;
@@ -464,6 +472,8 @@ impl H3Conn {
         }
         proof {
             assert(!rejected_id(c0, id));
+            // `RequestStream::new`'s buffer, made at its final length and zero-filled (ruling R8): a constant.
+            work = work + request::c_req_new();
         }
         let mut e = ReqEntry {
             id,
@@ -546,7 +556,7 @@ impl H3Conn {
         ensures
             uni_done(*old(self), *final(self), *old(out), *final(out), id, data@, fin),
             r@ <= c_ud() * (data@.len() + 16) + uni::c_uni_frame() * old(self).buffered_of(id) + old(self).buffered_of(id)
-                + c_take() * (ht(old(self).unis) + 1) + c_join2() * (ht(old(self).unis) + 1),
+                + c_take() * (ht(old(self).unis) + 1) + c_join2() * (ht(old(self).unis) + 1) + uni::c_uni_new(),
     {
         hide(uni::fed);
         let ghost c0 = *self;
@@ -560,6 +570,7 @@ impl H3Conn {
         }
         let t = self.unis.take();
         let (lo, got, hi, Ghost(ct)) = uni_take_w(t, id);
+        let ghost opened = got is None;
         let mut e = match got {
             // The entry's box is freed here.
             Some(b) => *b,
@@ -613,6 +624,10 @@ impl H3Conn {
             work = work + 1 + evs@.len() + (data@.len() / 3 + 1);
             lemma_uni_cost(work, ct, cu, h, data@.len(), e_old.stream.buffered(), evs@.len());
             lemma_uni_done(c0, *self, *old(out), *out, id, data@, fin, e_old, e, ev0, evs, r, cu);
+            // An opened stream's `UniStream::new` buffer, made at its final length and zero-filled (ruling R8).
+            if opened {
+                work = work + uni::c_uni_new();
+            }
         }
         Ghost(work)
     }

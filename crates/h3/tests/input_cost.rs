@@ -85,9 +85,10 @@ const EXPAND: usize = 76;
 /// a third time (`request_authority_x`, when `:authority` is absent); `host` is not in the static table, so its value
 /// is a string literal of at most 8/5 bytes per encoded byte, within the slots' slack. Still O(f).
 const H3_F: usize = 2 * std::mem::size_of::<FieldLine>() + 2 * EXPAND + 2;
-/// The fixed frame buffers a stream is created with (scaffold spec §6.6: `ByteQueue::new(cap)` asks for `2·cap` bytes,
-/// once, when the stream opens): a request stream's and a uni stream's.
-const STREAM_BUFS: [usize; 2] = [2 * h3::request::REQ_BUF_CAP, 2 * h3::uni::UNI_BUF_CAP];
+/// The fixed frame buffer a call may open a stream with (scaffold spec §6.6: `ByteQueue::new(cap)` asks for `2·cap` bytes,
+/// once, when the stream opens), the larger of a request stream's and a uni stream's: the constant term
+/// `request::c_req_new()` of `on_stream_data`'s proved cost.
+const STREAM_OPEN: usize = 2 * h3::request::REQ_BUF_CAP;
 
 /// One input call: its kind, allocator counts (`k[5]` its largest single request), the bytes it was given, `f` (the
 /// bytes of every frame completed in this call, 0: none), the bytes the stream holds after it.
@@ -135,14 +136,12 @@ impl Run {
 
 /// `fa`: the per-byte constant of the frame a call completes, `H3_F` on a request stream, else `COST_A`.
 fn budget(x: &Call, fa: usize) -> usize {
-    COST_A * x.d + COST_B + if x.f > 0 { fa * x.f + COST_B } else { 0 }
+    COST_A * x.d + COST_B + STREAM_OPEN + if x.f > 0 { fa * x.f + COST_B } else { 0 }
 }
 
-/// Within the budget, or over it by exactly one stream's fixed frame buffer (its largest single allocation): the
-/// stream the call opened. No queue buffer is made after a stream opens (the byteq fill), so nothing else is excused.
+/// Within the budget, which counts a stream's opening buffer as the constant it is in the proved cost: nothing is excused.
 fn bytes_ok(x: &Call, fa: usize) -> bool {
-    let b = budget(x, fa);
-    x.k[4] <= b || (STREAM_BUFS.contains(&x.k[5]) && x.k[4] - x.k[5] <= b)
+    x.k[4] <= budget(x, fa)
 }
 
 /// Each call: no realloc, and `bytes_ok`. Returns the failures, worst call first.

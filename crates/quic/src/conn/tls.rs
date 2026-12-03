@@ -791,16 +791,16 @@ impl Connection {
             drained_kept(*final(self), *old(self)),
             final(self).crypto_flushed(level),
     {
-        // The queue holds at most `MAX_QUEUE` bytes (`SendStream::write`'s requires); nothing proves a bound on the
-        // bytes TLS writes per level yet, so a write past it is dropped, as one past `VARINT_MAX` is
-        // (carryover cat-C15-crypto-write).
+        // The queue holds at most `CRYPTO_SEND_CAP` bytes (`SendStream::write`'s requires, checked by `fits`); nothing
+        // proves a bound on the bytes TLS writes per level yet, so a write past it is dropped, as one past `VARINT_MAX`
+        // is (carryover cat-C15-crypto-write).
         proof { reveal(parts::wf_pieces); reveal(parts::wf_parts); }
         if matches!(self.lc.phase(), Phase::Open) && data.len() <= MAX_QUEUE {
             match level {
-                PacketKind::Initial => if self.live_i && self.ctx_i.buffered() <= MAX_QUEUE - data.len() {
+                PacketKind::Initial => if self.live_i && self.ctx_i.fits(data.len()) {
                     let _ = self.ctx_i.write(data, false);
                 },
-                PacketKind::Handshake => if self.live_h && self.ctx_h.buffered() <= MAX_QUEUE - data.len() {
+                PacketKind::Handshake => if self.live_h && self.ctx_h.fits(data.len()) {
                     let _ = self.ctx_h.write(data, false);
                 },
                 PacketKind::OneRtt => {},
