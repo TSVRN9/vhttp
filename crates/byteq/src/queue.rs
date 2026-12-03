@@ -259,32 +259,16 @@ impl ByteQueue {
             final(self)@.len() == 0 ==> final(self).front_clean(),
             n == 0 ==> *final(self) == *old(self),
     {
-        self.advance(n);
-        Ghost(0)
-    }
-
-    /// `drop_front`'s work, with no cost to return: budgeted callers call it without calling a ghost-cost fn.
-    fn advance(&mut self, n: usize)
-        requires
-            old(self).wf(),
-            n <= old(self)@.len(),
-        ensures
-            final(self).wf(),
-            final(self)@ == old(self)@.skip(n as int),
-            final(self).cap() == old(self).cap(),
-            final(self)@.len() == 0 ==> final(self).front_clean(),
-            n == 0 ==> *final(self) == *old(self),
-    {
         let ghost v0 = self@;
         if n == 0 {
             assert(self@ =~= v0.skip(0));
-            return;
+            return Ghost(0);
         }
         if n == self.n {
             self.pos = 0;
             self.n = 0;
             assert(self@ =~= v0.skip(n as int));
-            return;
+            return Ghost(0);
         }
         let c = self.c;
         let p = if self.pos + n >= c {
@@ -303,6 +287,7 @@ impl ByteQueue {
             }
             assert(self@ =~= v0.skip(n as int));
         }
+        Ghost(0)
     }
 
     /// `drop_front` on the budget (9b4 spec §12 B1): it charges nothing.
@@ -319,8 +304,7 @@ impl ByteQueue {
             final(self)@.len() == 0 ==> final(self).front_clean(),
             n == 0 ==> *final(self) == *old(self),
     {
-        self.advance(n);
-        Ghost(0)
+        self.drop_front(n)
     }
 
     /// Copies the first `n` bytes into an exact `CapVec` (one allocation, `n` zero-filled bytes, `n` pushes) and
@@ -369,7 +353,7 @@ impl ByteQueue {
         let s = vstd::slice::slice_subrange(self.as_slice(), 0, n);
         out.push_slice_b(s, Tracked(b));
         assert(out@ =~= self@.take(n as int));
-        self.advance(n);
+        self.drop_front(n);
         (out, Ghost((n0 - b.n()) as nat))
     }
 
