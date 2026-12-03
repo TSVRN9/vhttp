@@ -33,9 +33,11 @@ obligations at every layer.
     `quic::h3_server_compose::lemma_h3s_mem_parts`, `quictls::compose::lemma_qs_mem_parts`, `shell::cost::lemma_mem_sum`.
   - Each owner crate exports its closed constants' values (`lemma_*_cost_values`), so the summing layer reads the
     numbers its lemma compares; a constant lowered or raised without the sums fails Verus at the summing lemma.
-- **Evidence.** With the pre-T23 values restored, `lemma_h3s_cost_covers` fails on its first ensures
-  (`2 · (0x4_0000 + 0x100) <= 0x200` is false), `lemma_qs_mem_parts` on `0x1C_0000 + 0x4_0000 + 0x10_0000 <=
-  0x20_0000`, `lemma_mem_tls_readers` on `4 · 0x2_0004 + 0x7_0000 <= 0x4_0000`.
+- **Evidence.** With `c_h3s_byte` restored to 0x200 (its pre-T23 value, value lemma adjusted to match),
+  `scripts/quick.sh quic/h3_server_compose` fails: `postcondition not satisfied` at `lemma_h3s_cost_covers`'s first
+  ensures (`2 · (0x4_0000 + 0x100) <= 0x200`). The memory lemmas compare constants the same way
+  (`lemma_qs_mem_parts` would read `0x1C_0000 + 0x4_0000 + 0x10_0000 <= 0x20_0000`, false; `lemma_mem_tls_readers`
+  `4 · 0x2_0004 + 0x7_0000 <= 0x4_0000`, false).
 - **What the lemmas do not carry.** Each envelope (calls per call, bytes per call) is the bound the fills
   (`H3ServerG`, `QuicServerG`, the `Units` implementation) must stay within; their bodies' proofs establish it. The
   events a connection holds for h3 (`qs_events`) are charged per call and are not bounded by `qs_inv` yet: the turn's
