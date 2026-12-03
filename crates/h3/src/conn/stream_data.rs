@@ -1844,7 +1844,12 @@ impl H3Conn {
         // The box freed.
         tick(Tracked(bud), 1);
         let cap = data.len() / 3 + 1;
-        let (r, evs, Ghost(ev0)) = uni_on_data_b(&mut e.stream, data, fin, &mut self.seen, Tracked(bud));
+        let mut evs = uni_evs_b(data.len(), Tracked(bud));
+        let ghost ev0 = evs;
+        proof {
+            lemma_x_ucall(d, b);
+        }
+        let r = e.stream.on_data_b(data, fin, &mut self.seen, &mut evs, Tracked(bud));
         self.uhist = Ghost(self.uhist@.insert(id, uni_hist_of(e)));
         let ghost n1 = bud.n();
         proof {
@@ -2523,44 +2528,45 @@ pub(super) fn tick_uni_new(Tracked(bud): Tracked<&mut Budget>)
     tick(Tracked(bud), 2 * (uni::UNI_BUF_CAP as u64) + 1);
 }
 
-/// `uni_data_b`'s call into stream `s`: the event buffer `r.1`, made at its final length (`data.len() / 3 + 1` slots;
-/// its allocation and slot writes charged here), fed by `UniStream::on_data_b`; `r.2` is the buffer before the call.
-pub(super) fn uni_on_data_b(
-    s: &mut UniStream,
-    data: &[u8],
-    fin: bool,
-    seen: &mut SeenUni,
-    Tracked(bud): Tracked<&mut Budget>,
-) -> (r: (Result<(), u64>, CapVec<UniEvent>, Ghost<CapVec<UniEvent>>))
+/// `uni_data_b`'s event buffer for `n` bytes, made at its final length (`n / 3 + 1` slots): its allocation and slot
+/// writes.
+pub(super) fn uni_evs_b(n: usize, Tracked(bud): Tracked<&mut Budget>) -> (r: CapVec<UniEvent>)
     requires
-        old(bud).n() >= x_uod(data@.len() as nat, old(s).buffered()),
-        old(s).wf(),
-        !old(s).done(),
+        old(bud).n() >= x_evs(n as nat),
     ensures
-        r.2@@ == Seq::<UniEvent>::empty(),
-        r.2@.cap() == data@.len() / 3 + 1,
-        uni::fed(*old(s), *final(s), data@, fin, *old(seen), *final(seen), r.2@, r.1, r.0, 0),
-        old(bud).n() - final(bud).n() <= x_uod(data@.len() as nat, old(s).buffered()),
+        r.wf(),
+        r@ == Seq::<UniEvent>::empty(),
+        r.cap() == n / 3 + 1,
+        old(bud).n() - final(bud).n() == x_evs(n as nat),
 {
-    hide(uni::fed);
     proof {
-        reveal(x_uod);
+        reveal(x_evs);
     }
-    let cap = data.len() / 3 + 1;
-    // The event buffer's allocation and its `data.len() / 3 + 1` slot writes.
+    let cap = n / 3 + 1;
     tick(Tracked(bud), 1);
     tick(Tracked(bud), cap as u64);
-    let mut evs: CapVec<UniEvent> = CapVec::new(cap);
-    let ghost ev0 = evs;
-    let r = s.on_data_b(data, fin, seen, &mut evs, Tracked(bud));
-    (r, evs, Ghost(ev0))
+    CapVec::new(cap)
 }
 
-/// `uni_on_data_b`'s bound: the event buffer (its allocation and `d / 3 + 1` slot writes) and `UniStream::on_data_b`.
-/// Opaque, so `uni_data_b`'s context holds one term for it.
+/// `uni_evs_b`'s charge: the event buffer's allocation and its `d / 3 + 1` slot writes. Opaque, so `uni_data_b`'s
+/// context holds one term for it.
 #[verifier::opaque]
-pub(super) open spec fn x_uod(d: nat, b: nat) -> nat {
-    1 + (d / 3 + 1) + uni::c_uni() * (d + 16) + uni::c_uni_frame() * b
+pub(super) open spec fn x_evs(d: nat) -> nat {
+    1 + (d / 3 + 1)
+}
+
+/// `UniStream::on_data_b`'s bound. Opaque, so `uni_data_b`'s context holds one term for it until the call
+/// (`lemma_x_ucall`).
+#[verifier::opaque]
+pub(super) open spec fn x_ucall(d: nat, b: nat) -> nat {
+    uni::c_uni() * (d + 16) + uni::c_uni_frame() * b
+}
+
+pub(super) proof fn lemma_x_ucall(d: nat, b: nat)
+    ensures
+        x_ucall(d, b) == uni::c_uni() * (d + 16) + uni::c_uni_frame() * b,
+{
+    reveal(x_ucall);
 }
 
 /// What `uni_data_b` keeps for after the stream's call (`lemma_uni_tail`): either branch, the event buffer's drop and
@@ -2570,13 +2576,15 @@ pub(super) open spec fn x_utail(d: nat, b: nat, h: nat, cu: nat) -> nat {
     3 * (d / 3 + 1) + d + b + c_join2() * (h + 1) + 4 + cu
 }
 
-/// `uni_data`'s bound covers the take, the box's free, `uni_on_data_b` and what is kept for after it.
+/// `uni_data`'s bound covers the take, the box's free, the event buffer, `UniStream::on_data_b` and what is kept for
+/// after them.
 pub(super) proof fn lemma_uni_plan(d: nat, b: nat, h: nat, cu: nat)
     ensures
-        c_take() * (h + 1) + 1 + x_uod(d, b) + x_utail(d, b, h, cu) <= c_ud() * (d + 16) + uni::c_uni_frame() * b + b
+        c_take() * (h + 1) + 1 + x_evs(d) + x_ucall(d, b) + x_utail(d, b, h, cu) <= c_ud() * (d + 16) + uni::c_uni_frame() * b + b
             + c_take() * (h + 1) + c_join2() * (h + 1) + cu,
 {
-    reveal(x_uod);
+    reveal(x_evs);
+    reveal(x_ucall);
     reveal(x_utail);
 }
 
