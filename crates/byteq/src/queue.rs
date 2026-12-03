@@ -361,9 +361,8 @@ impl ByteQueue {
             r.1@ == 0,
     {
         let ghost v = self@;
-        let ByteQueue { buf, n, .. } = self;
-        let mut out = buf;
-        out.truncate(n);
+        let ByteQueue { buf: mut out, n: len, .. } = self;
+        out.truncate(len);
         assert(out@ =~= v);
         (out, Ghost(0))
     }

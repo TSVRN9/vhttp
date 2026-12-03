@@ -1450,7 +1450,7 @@ impl<'a> ServerHandshake<'a> {
             if data@.len() > 0 {
                 assert(spec_reader(old(self)@, level).len() < 4 + MAX_HS_BODY);
             }
-            assert(MAX_HS_BODY + 4 + MAX_TLS_FEED <= MAX_QUEUE) by (compute);
+            assert(crate::handshake::HS_READER_CAP == MAX_HS_BODY + 4 + MAX_TLS_FEED) by (compute);
         }
         match level {
             Level::Initial => self.initial.push(data),

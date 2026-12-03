@@ -966,10 +966,11 @@ pub fn build_flight(
         Ok(k) => k,
         Err(e) => return Err(e),
     };
-    // sc-fill-fixed-cap: zero-fills this whole length (ruling R8), the transcript so far and room for the largest
-    // CertificateVerify and Finished, once per handshake; no cost is stated on this path (cat-C15-stream-parse,
-    // cat-C15-9b4-chain).
-    let mut t: CapVec<u8> = CapVec::new(t0.len() + sh.len() + ee.len() + cert.len() + 0x1_0008 + 36);
+    // Sized from bounds, not from the transcript's length: `t0` (<= 0x2_0000) and the ServerHello (<= 0x1000) by their
+    // bounds, EncryptedExtensions and Certificate by the config (`local_tp`, the chain), then room for the largest
+    // CertificateVerify and Finished; its zero-fill (ruling R8), once per handshake, is constant in the state. No cost
+    // is stated on this path (cat-C15-stream-parse, cat-C15-9b4-chain).
+    let mut t: CapVec<u8> = CapVec::new(0x2_0000 + 0x1000 + ee.len() + cert.len() + 0x1_0008 + 36);
     let _ = t.push_slice(t0.as_slice());
     let _ = t.push_slice(sh.as_slice());
     let ghost t1 = t@;
