@@ -1169,4 +1169,34 @@ proof fn lemma_pump_done(
     lemma_pump_inv(old, b2, nb, mid, done, now);
 }
 
+/// The front batch's next record, when its space is live, is counted: its space and the totals hold at least it.
+pub proof fn lemma_front_live(v: SpecRecovery)
+    requires
+        rec_inv(v),
+        rec_acct(v),
+        v.backlog.len() > 0,
+        v.backlog[0].gen == v.space_gen[v.backlog[0].space as int],
+    ensures
+        ({
+            let b = v.backlog[0];
+            let r = b.records[b.next as int];
+            let i = b.space as int;
+            &&& v.space_count[i] >= 1
+            &&& v.records_total >= 1
+            &&& sb(v, i, r.path) >= r.size
+            &&& v.cc.contains_key(r.path)
+        }),
+{
+    let b = v.backlog[0];
+    let r = b.records[b.next as int];
+    let i = b.space as int;
+    let ki = kind_of(i);
+    assert(sp(ki) == i);
+    lemma_sums_front(v.backlog, b, v.space_gen, i as nat, r.path);
+    lemma_left_step(b, r.path);
+    assert(bl_count(v, ki) >= 1);
+    assert(bl_bytes(v, ki, r.path) >= r.size);
+    assert(v.space_count[i] <= v.records_total);
+}
+
 } // verus!
