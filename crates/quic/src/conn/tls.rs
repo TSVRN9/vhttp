@@ -1826,10 +1826,10 @@ impl Connection {
             old(self).wf(),
             old(self).settled(),
             !(level is OneRtt),
-            old(bud).n() >= 2 * data@.len() + 2 * old(self).crypto_cap_spec(level) + 1,
+            old(bud).n() >= (if data@.len() == 0 { 0 } else { 2 * data@.len() + 2 * old(self).crypto_cap_spec(level) + 1 }),
         ensures
             Self::crypto_write_ensures(*old(self), *final(self), level, data),
-            old(bud).n() - final(bud).n() <= 2 * data@.len() + 2 * old(self).crypto_cap_spec(level) + 1,
+            old(bud).n() - final(bud).n() <= (if data@.len() == 0 { 0 } else { 2 * data@.len() + 2 * old(self).crypto_cap_spec(level) + 1 }),
     {
         self.crypto_write_body_b(level, data, Tracked(bud))
     }
@@ -1840,7 +1840,7 @@ impl Connection {
             old(self).wf(),
             old(self).settled(),
             !(level is OneRtt),
-            old(bud).n() >= 2 * data@.len() + 2 * old(self).crypto_cap_spec(level) + 1,
+            old(bud).n() >= (if data@.len() == 0 { 0 } else { 2 * data@.len() + 2 * old(self).crypto_cap_spec(level) + 1 }),
         ensures
             final(self).rx_measure() <= old(self).rx_measure(),
             final(self).wf(),
@@ -1851,13 +1851,14 @@ impl Connection {
             final(self).phase_spec() == old(self).phase_spec(),
             drained_kept(*final(self), *old(self)),
             final(self).crypto_flushed(level),
-            old(bud).n() - final(bud).n() <= 2 * data@.len() + 2 * old(self).crypto_cap_spec(level) + 1,
+            old(bud).n() - final(bud).n() <= (if data@.len() == 0 { 0 } else { 2 * data@.len() + 2 * old(self).crypto_cap_spec(level) + 1 }),
     {
         // The queue holds at most `CRYPTO_SEND_CAP` bytes (`SendStream::write`'s requires, checked by `fits`); nothing
         // proves a bound on the bytes TLS writes per level yet, so a write past it is dropped, as one past `VARINT_MAX`
         // is (carryover cat-C15-crypto-write).
         proof { reveal(parts::wf_pieces); reveal(parts::wf_parts); }
-        if matches!(self.lc.phase(), Phase::Open) && data.len() <= MAX_QUEUE {
+        // An empty write queues nothing: skipped, so it takes no unit (ConnApi's `x_conn(0)`).
+        if matches!(self.lc.phase(), Phase::Open) && data.len() > 0 && data.len() <= MAX_QUEUE {
             match level {
                 PacketKind::Initial => if self.live_i && self.ctx_i.fits(data.len()) {
                     let _ = self.ctx_i.write_b(data, false, Tracked(bud));

@@ -1814,7 +1814,8 @@ impl Connection {
                 Ok(())
             },
             // The ACK path stays on the old fns until QC-6 moves it onto RecoveryApi (lazy reporting drained by
-            // `backlog_step`, coordinator ruling L-QC-1): its removals' ghost cost (at most `c_ack()`) is not ticked.
+            // `backlog_step`, coordinator ruling L-QC-1): its removals' ghost cost (at most `c_ack()`) is not ticked
+            // (carryover sc-qc6-ack-unticked; cost-charge's UNTICKED_OK).
             Frame::Ack(a) => {
                 let (r, Ghost(_c)) = self.on_ack_frame(k, a, now);
                 r

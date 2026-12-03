@@ -713,4 +713,13 @@ pub proof fn lemma_tx_poll_le(l: nat, n: nat)
     ;
 }
 
+/// The transmit budget fits ConnApi's `poll_transmit` cost (`x_conn(MAX_DATAGRAM)`, api/cost.rs).
+pub proof fn lemma_tx_fits()
+    ensures
+        c_tx() <= crate::api::cost::x_conn(MAX_DATAGRAM as nat),
+{
+    crate::api::cost::lemma_conn_cost_values();
+    assert(c_tx() <= 0x4_0000 * 1200 + 0x4_0000) by (compute);
+}
+
 } // verus!

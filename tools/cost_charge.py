@@ -36,7 +36,8 @@ their own bodies are not checked. In every ROOT/crates/byteq/src/*.rs (found by 
 block may hold no fn) and, since FD-7's template lane (scaffold T17A), in every checked file, the bodies of fns whose
 signature takes `Tracked<&mut Budget>` are skipped (9b4 Task 6a, narrowed by its review I1) but for one rule: such a fn
 calls no cost fn that does not take the Budget itself (its ghost cost would go unticked: call its budgeted `NAME_b`
-twin), unless that fn's ensures pin its cost to `== 0`. The rule is a sanity check accepted until this script is
+twin), unless that fn's ensures pin its cost to `== 0` or the call is UNTICKED_OK's (file, fn, callee): today only
+`on_frame_b`'s ACK branch, until QC-6 (carryover sc-qc6-ack-unticked); an entry no call matches fails. The rule is a sanity check accepted until this script is
 retired (coordinator, 2026-12-03); ctmir's cost_rel_mir owns the class (carryover sc-budget-unticked). Verus checks their cost bounds against their own ticks, so a deleted tick or a swapped callee fails there when the
 fn's cost ensures are exact (push_slice_b, take_front_b, drop_front_b), but not a budget-less non-cost callee or loop a
 budgeted fn reaches in general (carryover sc-budget-unticked, owner ctmir's `cost_rel_mir`). Every other byteq fn (the
@@ -96,6 +97,13 @@ NOT_COSTS = {
     ('crates/quic/src/pipeline.rs', 'accept_datagram', 'accept'): ('crates/quic/src/conn/accept.rs', 'Connection::accept'),
     ('crates/quic/src/pipeline.rs', 'transmit', 'clear'): ('std', 'Vec::clear'),
     ('crates/quic/src/conn/rx.rs', 'Connection::record_packet', 'on_packet'): ('crates/quic/src/ack_track.rs', 'RecvPns::on_packet'),
+}
+
+# Budgeted fns that still call an unbudgeted cost fn, by (file, fn, callee): the P1 rule's only exemption (coordinator
+# ruling L-QC-1, 2026-12-03). `on_frame_b`'s ACK branch stays on the old `on_ack_frame` until QC-6 moves the ACK path
+# onto RecoveryApi (its removals' cost unticked: carryover sc-qc6-ack-unticked). An entry no call matches fails.
+UNTICKED_OK = {
+    ('crates/quic/src/conn/rx.rs', 'Connection::on_frame_b', 'on_ack_frame'),
 }
 
 
@@ -222,7 +230,7 @@ def bodies(root):
 def check(root):
     errs, nfn, nwhile, nbound = [], 0, 0, 0
     files = bodies(root)
-    lits_seen, nc_seen = set(), set()
+    lits_seen, nc_seen, unticked_seen = set(), set(), set()
     costs = {}
     for rel, s, fl in files:
         for path, name, ret, clauses, k, end, e2 in fl:
@@ -266,6 +274,9 @@ def check(root):
             if BUDGET_PARAM in s[k:end]:
                 for c in call.finditer(s, end, e2):
                     if c.group(1) in budgeted: continue
+                    if (rel, path, c.group(1)) in UNTICKED_OK:
+                        unticked_seen.add((rel, path, c.group(1)))
+                        continue
                     errs.append('%s: %s takes the Budget but calls the cost fn %s, whose cost it cannot tick: call its budgeted twin'
                                 % (line(c.start()), path, c.group(1)))
                 continue
@@ -333,6 +344,8 @@ def check(root):
                     errs.append('%s: %s %s but its ensures do not read its cost %s' % (line(k), path, why, r))
     for d in sorted(set(NOT_COSTS) - nc_seen):
         errs.append('%s: not-a-cost exemption for %s in %s matches no call' % (d[0], d[2], d[1]))
+    for d in sorted(UNTICKED_OK - unticked_seen):
+        errs.append('%s: unticked-call exemption for %s in %s matches no call (QC-6 landed? drop the entry)' % (d[0], d[2], d[1]))
     for d in sorted(LITERAL_OK - lits_seen):
         errs.append('%s: literal-return exemption for %s matches no literal cost' % d)
     if errs:
