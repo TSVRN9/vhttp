@@ -1,6 +1,7 @@
 //! The scaffold's spec layer for h3 (SC-3, design §9.6, §9.10): the connection's view `SpecH3`, `H3Conn`'s call specs
 //! over it, and the step relations `H3Api` (Task 21) ensures. Spec only: no exec fn lives here.
 pub mod h3_codes;
+pub mod h3_height;
 pub mod h3_step;
 pub mod h3_view;
 pub mod h3_vocab;
