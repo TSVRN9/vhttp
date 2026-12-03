@@ -132,7 +132,7 @@ def selftest():
     up = {n: ds | {'ctcore': {'ctmir'}, 'tls': {'wire'}}.get(n, set()) for n, ds in deps.items()}
     cases = [
         (['crates/wire/src/varint.rs'], ['wire', 'h3', 'quic', 'quictls', 'server'], ['ct', 'interop']),
-        (['crates/quictls/src/server.rs'], ['quictls', 'server'], ['interop']),
+        (['crates/quictls/src/server/mod.rs'], ['quictls', 'server'], ['interop']),
         (['crates/byteq/src/capvec.rs'], ['byteq', 'crypto', 'h3', 'quic', 'tls', 'quictls', 'server'], ['ct', 'binary', 'interop']),
         (['crates/byteq/src/avl.rs'], ['byteq', 'crypto', 'h3', 'quic', 'tls', 'quictls', 'server'], ['ct', 'binary', 'interop']),
         (['crates/ctcore/src/lib.rs'], ['ctcore', 'ctmir'], ['ct']),

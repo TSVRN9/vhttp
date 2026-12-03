@@ -1,8 +1,7 @@
-diff --git a/crates/quictls/src/server.rs b/crates/quictls/src/server.rs
-index b6ecc4e..511ed4e 100644
---- a/crates/quictls/src/server.rs
-+++ b/crates/quictls/src/server.rs
-@@ -2453,7 +2453,6 @@ impl<'a> QuicServer<'a> {
+diff --git a/crates/quictls/src/server/glue.rs b/crates/quictls/src/server/glue.rs
+--- a/crates/quictls/src/server/glue.rs
++++ b/crates/quictls/src/server/glue.rs
+@@ -875,7 +875,6 @@
          }
          if matches!(self.level, Level::Initial) {
              // TLS leaves Initial here (no `Secrets { Handshake }` before it): as `on_secrets` does.

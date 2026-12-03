@@ -1,8 +1,7 @@
-diff --git a/crates/quictls/src/server.rs b/crates/quictls/src/server.rs
-index b6ecc4e..c11f522 100644
---- a/crates/quictls/src/server.rs
-+++ b/crates/quictls/src/server.rs
-@@ -1916,7 +1916,7 @@ impl<'a> QuicServer<'a> {
+diff --git a/crates/quictls/src/server/glue.rs b/crates/quictls/src/server/glue.rs
+--- a/crates/quictls/src/server/glue.rs
++++ b/crates/quictls/src/server/glue.rs
+@@ -301,7 +301,7 @@
          }
          if b.len() > 0 {
              match l {
