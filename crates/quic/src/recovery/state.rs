@@ -1408,6 +1408,247 @@ impl Recovery {
     {
         assert(new.v().space_bytes =~= old.v().space_bytes);
     }
+
+    pub open spec fn sbv(s: PathSlot, i: int) -> u64 {
+        if s.touched[i] {
+            s.bytes[i]
+        } else {
+            0
+        }
+    }
+
+    /// Slot `x` is `o` with space `i`'s bytes removed from its path's flight (D11).
+    pub open spec fn disc_slot(x: PathSlot, o: PathSlot, i: int) -> bool {
+        &&& x.id == o.id
+        &&& x.rtt == o.rtt
+        &&& x.run == o.run
+        &&& x.cc@ == (SpecPathCc { bytes_in_flight: sub0(o.cc@.bytes_in_flight, Self::sbv(o, i)), ..o.cc@ })
+        &&& x.touched@ == o.touched@.update(i, false)
+        &&& x.bytes@ == o.bytes@.update(i, 0)
+    }
+
+    pub fn on_discard(&mut self, k: PacketKind, store: Tree<SentRecord>, Tracked(b): Tracked<&mut Budget>)
+        requires
+            old(self).wf_r(),
+            !(k is OneRtt),
+            old(self).v().space_gen[sp(k)] < u32::MAX,
+            old(self).v().space_gen[sp(k)] == 0,
+            avl_wf(store),
+            forall|i: int| 0 <= i < seq(store).len() ==> (#[trigger] seq(store)[i]).1.rec_ok(),
+            seq(store).len() + bl_count(old(self).v(), k) <= old(self).v().space_count[sp(k)],
+            old(b).n() >= x_rec(0),
+        ensures
+            final(self).wf_r(),
+            rec_step_discard(old(self).v(), final(self).v(), k, seq(store).len()),
+            old(b).n() - final(b).n() <= x_rec(0),
+    {
+        proof {
+            lemma_rec_cost_values();
+            let o = old(self).v();
+            assert(o.space_count[sp(k)] <= o.records_total);
+        }
+        tick(Tracked(b), 1);
+        let i = Self::idx(k);
+        let mut j: usize = 0;
+        while j < self.n
+            invariant
+                self.n == old(self).n,
+                self.n <= MAX_PATHS,
+                i < 3,
+                j <= self.n,
+                forall|m: int| 0 <= m < j ==> Self::disc_slot(#[trigger] self.slots@[m], old(self).slots@[m], i as int),
+                forall|m: int| j <= m < 4 ==> #[trigger] self.slots@[m] == old(self).slots@[m],
+                self.pto_count == old(self).pto_count,
+                self.loss_time == old(self).loss_time,
+                self.probes_owed == old(self).probes_owed,
+                self.probe_first == old(self).probe_first,
+                self.burst_sent == old(self).burst_sent,
+                self.ack_only_last == old(self).ack_only_last,
+                self.mark_next == old(self).mark_next,
+                self.space_count == old(self).space_count,
+                self.space_gen == old(self).space_gen,
+                self.records_total == old(self).records_total,
+                self.lost_n == old(self).lost_n,
+                self.fifo == old(self).fifo,
+                self.head == old(self).head,
+                self.len == old(self).len,
+                self.td0 == old(self).td0,
+                self.td1 == old(self).td1,
+                old(b).n() >= 0x1_0000,
+                old(b).n() - b.n() <= 1 + j,
+            decreases self.n - j,
+        {
+            tick(Tracked(b), 1);
+            let mut x = self.slots[j];
+            let v = if x.touched[i] {
+                x.bytes[i]
+            } else {
+                0
+            };
+            x.cc.sub_bytes(v);
+            x.bytes[i] = 0;
+            x.touched[i] = false;
+            proof {
+                assert(x.touched@ =~= self.slots@[j as int].touched@.update(i as int, false));
+                assert(x.bytes@ =~= self.slots@[j as int].bytes@.update(i as int, 0));
+            }
+            self.slots[j] = x;
+            j = j + 1;
+        }
+        self.records_total = self.records_total - self.space_count[i];
+        self.space_count[i] = 0;
+        self.space_gen[i] = self.space_gen[i] + 1;
+        self.lost_n[i] = 0;
+        self.loss_time[i] = None;
+        self.probes_owed[i] = 0;
+        if Self::first_is(self.probe_first, k) {
+            self.probe_first = None;
+        }
+        self.ack_only_last[i] = None;
+        self.mark_next[i] = false;
+        self.pto_count = 0;
+        let ghost nodes = seq(store).len();
+        if i == 0 {
+            self.td0 = store;
+        } else {
+            self.td1 = store;
+        }
+        proof {
+            Self::lemma_discard_done(old(self), self, k, nodes);
+        }
+    }
+
+    #[verifier::spinoff_prover]
+    proof fn lemma_discard_done(old: &Recovery, new: &Recovery, k: PacketKind, nodes: nat)
+        requires
+            old.wf_r(),
+            !(k is OneRtt),
+            old.v().space_gen[sp(k)] == 0,
+            nodes + bl_count(old.v(), k) <= old.v().space_count[sp(k)],
+            new.n == old.n,
+            forall|m: int| 0 <= m < old.n ==> Self::disc_slot(#[trigger] new.slots@[m], old.slots@[m], sp(k)),
+            new.pto_count == 0,
+            new.loss_time@ == old.loss_time@.update(sp(k), None),
+            new.probes_owed@ == old.probes_owed@.update(sp(k), 0),
+            new.probe_first == if old.probe_first == Some(k) {
+                None
+            } else {
+                old.probe_first
+            },
+            new.burst_sent == old.burst_sent,
+            new.ack_only_last@ == old.ack_only_last@.update(sp(k), None),
+            new.mark_next@ == old.mark_next@.update(sp(k), false),
+            new.space_count@ == old.space_count@.update(sp(k), 0),
+            new.space_gen@ == old.space_gen@.update(sp(k), (old.space_gen[sp(k)] + 1) as u32),
+            new.records_total == old.records_total - old.space_count[sp(k)],
+            new.lost_n@ == old.lost_n@.update(sp(k), 0),
+            new.fifo == old.fifo,
+            new.head == old.head,
+            new.len == old.len,
+            sp(k) == 0 ==> new.td1 == old.td1 && tree_ok(new.td0) && seq(new.td0).len() == nodes,
+            sp(k) == 1 ==> new.td0 == old.td0 && tree_ok(new.td1) && seq(new.td1).len() == nodes,
+        ensures
+            new.wf_r(),
+            rec_step_discard(old.v(), new.v(), k, nodes),
+    {
+        let o = old.v();
+        let v = new.v();
+        let i = sp(k);
+        let n = old.n as nat;
+        assert(old.td0 is None || i != 0);
+        assert(old.td1 is None || i != 1);
+        assert(seq::<SentRecord>(None) =~= Seq::empty());
+        // The slots' maps.
+        assert(distinct(new.slots@, n)) by {
+            assert forall|a: int, c: int| 0 <= a < c < n implies (#[trigger] new.slots@[a]).id != (
+            #[trigger] new.slots@[c]).id by {
+                assert(Self::disc_slot(new.slots@[a], old.slots@[a], i));
+                assert(Self::disc_slot(new.slots@[c], old.slots@[c], i));
+            }
+        }
+        lemma_smap_congr(new.slots@, old.slots@, n, f_rtt(), f_rtt());
+        let ccm = Map::new(
+            o.cc.dom(),
+            |q: PathId| SpecPathCc { bytes_in_flight: sub0(o.cc[q].bytes_in_flight, sb(o, i, q)), ..o.cc[q] },
+        );
+        assert forall|q: PathId| #[trigger] v.cc.contains_key(q) == ccm.contains_key(q) && (v.cc.contains_key(q)
+            ==> v.cc[q] == ccm[q]) by {
+            lemma_smap_total(new.slots@, n, f_cc(), q);
+            lemma_smap_total(old.slots@, n, f_cc(), q);
+            if exists|m: int| 0 <= m < n && (#[trigger] old.slots@[m]).id == q {
+                let m = choose|m: int| 0 <= m < n && (#[trigger] old.slots@[m]).id == q;
+                assert(Self::disc_slot(new.slots@[m], old.slots@[m], i));
+                lemma_smap_get(new.slots@, n, f_cc(), m);
+                lemma_smap_get(old.slots@, n, f_cc(), m);
+                old.lemma_sb_slot(m, i);
+            }
+            if exists|m: int| 0 <= m < n && (#[trigger] new.slots@[m]).id == q {
+                let m = choose|m: int| 0 <= m < n && (#[trigger] new.slots@[m]).id == q;
+                assert(Self::disc_slot(new.slots@[m], old.slots@[m], i));
+            }
+        }
+        assert(v.cc =~= ccm);
+        assert forall|kk: int| 0 <= kk < 3 implies #[trigger] v.space_bytes[kk] == if kk == i {
+            Map::<PathId, u64>::empty()
+        } else {
+            o.space_bytes[kk]
+        } by {
+            if kk == i {
+                assert forall|q: PathId| !(#[trigger] smap(new.slots@, n, f_sb(kk)).contains_key(q)) by {
+                    lemma_smap_dom(new.slots@, n, f_sb(kk), q);
+                    if smap(new.slots@, n, f_sb(kk)).contains_key(q) {
+                        let m = choose|m: int| 0 <= m < n && (#[trigger] new.slots@[m]).id == q && f_sb(kk)(new.slots@[m]) is Some;
+                        assert(Self::disc_slot(new.slots@[m], old.slots@[m], i));
+                        assert(!new.slots@[m].touched@[i]);
+                    }
+                }
+                assert(smap(new.slots@, n, f_sb(kk)) =~= Map::<PathId, u64>::empty());
+            } else {
+                assert forall|m: int| 0 <= m < n implies (#[trigger] new.slots@[m]).id == old.slots@[m].id && f_sb(kk)(
+                    new.slots@[m],
+                ) == f_sb(kk)(old.slots@[m]) by {
+                    assert(Self::disc_slot(new.slots@[m], old.slots@[m], i));
+                    assert(new.slots@[m].touched@[kk] == old.slots@[m].touched@[kk]);
+                    assert(new.slots@[m].bytes@[kk] == old.slots@[m].bytes@[kk]);
+                }
+                lemma_smap_congr(new.slots@, old.slots@, n, f_sb(kk), f_sb(kk));
+            }
+        }
+        assert(v.space_bytes =~= o.space_bytes.update(i, Map::empty()));
+        assert(v.loss_time =~= o.loss_time.update(i, None));
+        assert(v.probes_owed =~= o.probes_owed.update(i, 0));
+        assert(v.ack_only_last =~= o.ack_only_last.update(i, None));
+        assert(v.mark_next =~= o.mark_next.update(i, false));
+        assert(v.space_count =~= o.space_count.update(i, 0));
+        assert(new.backlog_v() =~= old.backlog_v());
+        assert(v.teardown == o.teardown + nodes);
+        assert(rec_step_discard(o, v, k, nodes));
+        lemma_pres_discard(o, v, k, nodes);
+        // `parts_ok`
+        assert forall|j: int| 0 <= j < new.len implies #[trigger] bwf(new.at(j)) by {
+            assert(new.at(j) == old.at(j));
+        }
+        assert forall|j: int| 0 <= j < 3 implies #[trigger] new.lost_n[j] == lost_cnt(
+            new.backlog_v(),
+            new.space_gen@,
+            j as nat,
+        ) by {
+            assert forall|jj: int| 0 <= jj < o.backlog.len() implies (#[trigger] o.backlog[jj]).space < o.space_gen.len()
+                && o.backlog[jj].gen <= o.space_gen[o.backlog[jj].space as int] by {
+                let bb = o.backlog[jj];
+            }
+            lemma_lost_discard(old.backlog_v(), old.space_gen@, i, j as nat);
+            vstd::array::lemma_array_index(new.lost_n, j);
+            vstd::array::lemma_array_index(old.lost_n, j);
+        }
+        assert(new.prefix() == old.prefix());
+        assert forall|j: int| 0 <= j < new.n implies (#[trigger] new.slots@[j]).run@ == slot_fold(
+            new.slots@[j],
+            new.prefix(),
+        ) by {
+            assert(Self::disc_slot(new.slots@[j], old.slots@[j], i));
+        }
+    }
 }
 
 } // verus!
