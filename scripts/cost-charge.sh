@@ -14,7 +14,7 @@ set -o pipefail
 # are callee-only: their cost fns are callees of the checked files, their bodies unchecked (calls among them unseen:
 # cat-C15-semantic-cost, 9b4); in every file (every crates/byteq/src/*.rs is read) only the bodies of fns taking
 # the Budget (`Tracked<&mut Budget>`) are skipped (9b4 Task 6a, narrowed by its review I1; every file since FD-7's
-# T17A): Verus checks their cost bounds
+# T17A), but such a fn calls no cost fn that does not take the Budget (call its `_b` twin): Verus checks their cost bounds
 # against their own ticks, but not a budget-less callee or loop they reach (carryover sc-budget-unticked, owner ctmir's
 # cost_rel_mir); every other byteq fn, avl.rs's old fns and CapVec::push_slice among them, is checked like quic's. In every file work is assigned only as work = work + E and bound once per fn; a cost fn binds no ghost
 # but work to a literal (a stubbed callee cost) and builds no literal Ghost(N) after its first callee cost or charge (a

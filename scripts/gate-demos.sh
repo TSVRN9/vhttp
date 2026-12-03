@@ -495,7 +495,8 @@ expect_fail "escape-gate: assume_specification" "unaccounted escape" esc
 # fn named insert in another impl of frags.rs asserting insert_w's cost (keyed by impl path), a byteq file with a fn and
 # no verus! block (byteq's src/ is listed, not named), a new byteq file with an uncharged while, and a byteq fn taking
 # the Budget with the same while (skipped), a
-# `loop` and a `for`, a missing file; FD-7's template lane (T17A): a quic fn taking the Budget skipped like byteq's; 9b2 fix round 1 (I6), each passed by the tool before it, which read neither
+# `loop` and a `for`, a missing file; FD-7's template lane (T17A): a quic fn taking the Budget skipped like byteq's, and
+# avl's split_b calling the unbudgeted `join` (its ghost cost unticked); 9b2 fix round 1 (I6), each passed by the tool before it, which read neither
 # crypto_stream.rs nor the per-fn files conn.rs and quictls's server.rs: crypto_stream.rs's retire dropping join2's cost,
 # refeed's OneRtt feed cost stubbed to 0 behind `let _ =` (the call kept), the T3b-F1 mutant patch itself (the call
 # deleted, its cost a literal ghost 0), receive's returned cost
@@ -587,6 +588,10 @@ expect_fail "cost-charge: a missing file" "cannot read crates/quic/src/ring.rs" 
 cfresh
 printf 'use vstd::prelude::*;\nuse byteq::budget::Budget;\n\nverus! {\n\nfn spin_demo(n: u64, Tracked(b): Tracked<&mut Budget>) {\n    let mut i: u64 = 0;\n    while i < n\n        invariant\n            i <= n,\n        decreases n - i,\n    {\n        i = i + 1;\n    }\n}\n\n} // verus!\n' >> "$ccq/ring.rs"
 expect_pass "cost-charge: a quic fn taking the Budget is skipped too (FD-7 T17A)" cc
+cfresh
+once '^                let c = join_b\(None, x, v, r, Tracked\(bud\)\);$' "$ccb/avl.rs"
+sed -i 's/^                let c = join_b(None, x, v, r, Tracked(bud));$/                let (c, _) = join(None, x, v, r);/' "$ccb/avl.rs"
+expect_fail "cost-charge: a budgeted fn calls an unbudgeted cost fn, its ghost cost unticked (FD-7 T17A)" "split_b takes the Budget but calls the cost fn join" cc
 cfresh
 once '^                work = work \+ cj;$' "$ccq/crypto_stream.rs"
 sed -i 's/^                work = work + cj;$/                assert(cj >= 0);/' "$ccq/crypto_stream.rs"
