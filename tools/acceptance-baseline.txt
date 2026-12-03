@@ -76,3 +76,5 @@ tls::sign_cv
 wire::QuicVarInt as Parser::parse
 wire::QuicVarInt as Prepare::prepare
 h3::UniStream::step_held split-of h3::UniStream::step
+quic::RecvStream::on_reset_b split-of quic::RecvStream::on_reset
+quic::SendStream::write_b split-of quic::SendStream::write
