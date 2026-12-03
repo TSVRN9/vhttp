@@ -7,6 +7,7 @@ verus! {
 impl<'a> QuicServer<'a> {
     /// Clears `out`, then protects the next datagram into it and returns its path. A `Some` with
     /// an empty `out` means no packet had keys: send nothing, poll again.
+    #[verifier::spinoff_prover]
     pub fn transmit(&mut self, now: u64, out: &mut Vec<u8>) -> (r: Option<PathId>)
         requires
             old(self).wf(),
