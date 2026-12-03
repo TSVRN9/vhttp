@@ -1,8 +1,8 @@
-diff --git a/crates/quic/src/streams.rs b/crates/quic/src/streams.rs
+diff --git a/crates/quic/src/streams/mod.rs b/crates/quic/src/streams/mod.rs
 index 4fa1efc..07765c3 100644
---- a/crates/quic/src/streams.rs
-+++ b/crates/quic/src/streams.rs
-@@ -1682,8 +1682,8 @@ pub open spec fn c_gc() -> nat {
+--- a/crates/quic/src/streams/mod.rs
++++ b/crates/quic/src/streams/mod.rs
+@@ -1714,8 +1714,8 @@ pub open spec fn c_gc() -> nat {
  /// delivery of at most its bytes (`deliver`); RESET_STREAM's ring free (`on_reset`).
  pub open spec fn c_feed(f: SpecFrame) -> nat {
      match f {

@@ -29,7 +29,7 @@ matched by name, the class 9b4's path/type resolution ends: carryover cat-C15-se
 `Connection::accept(` (QuicServer::accept is the cost fn) and `out.clear()` on a Vec (RangeSet::clear is), and conn.rs's
 `RecvPns::on_packet` calls inside `Connection::record_packet` (split out of `Connection::on_packet`, a cost fn of the
 same name, in scaffold Task 4); an entry no call matches fails, and so does one whose target fn (named per entry) returns a Ghost<nat>.
-ROOT/crates/quic/src/streams.rs and recv_stream.rs are callee-only (9b2 Task 10d fix round 1): their Ghost<nat>-returning
+ROOT/crates/quic/src/streams/*.rs and recv_stream.rs are callee-only (9b2 Task 10d fix round 1): their Ghost<nat>-returning
 fns are cost fns for every checked file (a conn.rs call dropping `on_frame_acked`'s or `deliver_some`'s cost fails), but
 their own bodies are not checked. In every ROOT/crates/byteq/src/*.rs (found by listing the directory, so a new byteq file is read; one with no `verus!`
 block may hold no fn; avl.rs, moved from quic by 9b3, is named in FILES too) only the bodies of fns whose signature takes
@@ -72,7 +72,8 @@ PERFN = ['crates/quic/src/conn/mod.rs', 'crates/quic/src/pipeline.rs', 'crates/q
 # (a conn.rs call that drops `Streams::on_frame_acked`'s or `deliver_some`'s cost fails), but their own bodies are not
 # checked: their fns share names with std and cost fns, so the name-matched rules would misfire inside them. The calls
 # between their fns are this gate's gap, named here: carryover cat-C15-semantic-cost (9b4, callees resolved by path).
-CALLEE_ONLY = ['crates/quic/src/streams.rs', 'crates/quic/src/recv_stream.rs']
+CALLEE_ONLY = ['crates/quic/src/streams/' + m + '.rs' for m in ('mod', 'map', 'recv', 'send', 'poll', 'acked', 'dead', 'test_support')] + [
+    'crates/quic/src/recv_stream.rs']
 # Cost fns whose match arms return a literal cost after a recursive arm's text (the literal-return rule's only
 # exemption, by (file, fn); an entry that no longer fires fails): their literal arms are cat-C15-semantic-cost's.
 LITERAL_OK = {

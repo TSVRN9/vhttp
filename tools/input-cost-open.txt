@@ -137,10 +137,10 @@ quic::sent::SentPackets::on_sent	std::vec::Vec::push	GROW	1	6	OD5: sent.rs is Ph
 quic::sent::reversed	std::vec::Vec::push	GROW	1	6	OD5: sent.rs is Phase 6 recovery (an avl store, cap 1024, acked/lost to pump_backlog); 9b4 does not edit it
 quic::sent::split_acked	std::vec::Vec::push	GROW	2	6	OD5: sent.rs is Phase 6 recovery (an avl store, cap 1024, acked/lost to pump_backlog); 9b4 does not edit it
 quic::stateless::version_negotiation	std::vec::Vec::push	GROW	11	9b4	Task 7: D5 tables on CapVecs at their wf caps, OD1 builders on exact CapVecs (spec §1 Q13-Q17, Q22, Q25, Class B)
-quic::streams::Streams::apply_send	std::vec::Vec::push	GROW	1	9b4	Task 14: per-call exact sinks (D6, Q21)
-quic::streams::Streams::gc	std::vec::Vec::remove	SHIFT	1	9b4	Task 11: streams on byteq::avl (OD4, Q20)
-quic::streams::Streams::open_one	std::vec::Vec::push	GROW	1	9b4	Task 11: streams on byteq::avl (OD4, Q20)
-quic::streams::Streams::write_new	std::vec::Vec::push	GROW	1	9b4	Task 11: streams on byteq::avl (OD4, Q20)
+quic::streams::recv::Streams::apply_send	std::vec::Vec::push	GROW	1	9b4	Task 14: per-call exact sinks (D6, Q21)
+quic::streams::map::Streams::gc	std::vec::Vec::remove	SHIFT	1	9b4	Task 11: streams on byteq::avl (OD4, Q20)
+quic::streams::map::Streams::open_one	std::vec::Vec::push	GROW	1	9b4	Task 11: streams on byteq::avl (OD4, Q20)
+quic::streams::send::Streams::write_new	std::vec::Vec::push	GROW	1	9b4	Task 11: streams on byteq::avl (OD4, Q20)
 quic::streams::emit	std::vec::Vec::push	GROW	1	9b4	Task 14: per-call exact sinks (D6, Q21)
 quic::streams::poll_stream	std::vec::Vec::push	GROW	1	9b4	Task 14: per-call exact sinks (D6, Q21)
 server::Conn::respond	std::vec::Vec::remove	SHIFT	1	9b4	Task 15: the shell on Slots, IdRing and a sink (D8, D9, S1-S7)
