@@ -30,7 +30,7 @@ BUILD.
   The verified build and the shipped build are two compilations of one source. A check that runs only one of them
   vouches for nothing about the other.
 - **Catch**:
-  - `scripts/quick.sh`'s `verus()` builds the crate plainly (`cargo build --locked -p CRATE`) before its Verus run, and
+  - `scripts/quick.sh`'s `verus()` builds the crate plainly (`cargo build -p CRATE`) before its Verus run, and
     fails if that build fails.
   - It applies to every CRATE, CRATE/MOD and CRATE/MOD/FN target, and so to `vcache quick`.
   - `scripts/verify.sh`'s test gate remains the merge-time catch.

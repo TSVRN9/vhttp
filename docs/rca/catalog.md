@@ -287,7 +287,7 @@ Existing-gate abbreviations: V = `scripts/verify.sh` (verus verify of all crates
 ---
 
 **C22 GHOST-ONLY BUILD** (a source well-formed under Verus's `cfg(verus_keep_ghost)` and not under plain rustc: a named import of an erased spec or proof item, a cfg only Verus sets, an exec item naming an erased one).
- EXISTING NOW: `scripts/quick.sh`'s Verus step builds the crate plainly (`cargo build --locked -p CRATE`) before Verus, for every CRATE, CRATE/MOD and CRATE/MOD/FN target (so `vcache quick` too); verify.sh's test gate compiles every crate plainly at merge.
+ EXISTING NOW: `scripts/quick.sh`'s Verus step builds the crate plainly (`cargo build -p CRATE`) before Verus, for every CRATE, CRATE/MOD and CRATE/MOD/FN target (so `vcache quick` too); verify.sh's test gate compiles every crate plainly at merge.
  REMAINING GAP: none that carries a guarantee: a plain build that fails ships nothing, so the scripts only move the failure earlier.
  STATUS: caught
 ---

@@ -806,8 +806,8 @@ vnc() { env PATH="$nocargo" "$tmp/v2/scripts/verify.sh"; }
 expect_fail "verify.sh: cargo not on PATH" "verify.sh: cargo metadata --locked failed" vnc
 
 # rlimit ceilings ratchet (scripts/rlimit-ceilings.sh, in throwaway git repos like the acceptance.sh ones): an unlisted fn above 8M;
-# a listed fn above its value; a raised value and a new line against history; a quic line; a stale line; a missing file; server with verus!.
-rcrepo() {  # rcrepo <dir>: scripts, rl.py, the ceilings fixture and server src, one commit on main, then branch feat
+# a listed fn above its value; a raised value and a new line against history; a quic line; a stale line; a missing file; server or os with verus!.
+rcrepo() {  # rcrepo <dir>: scripts, rl.py, the ceilings fixture and server and os src, one commit on main, then branch feat
     rm -rf "${tmp:?}/$1"; mkdir -p "$tmp/$1/tools"
     cp -r "$root/scripts" "$tmp/$1/scripts"; cp "$root/tools/rl.py" "$root/tools/ratchet_walk.py" "$tmp/$1/tools/"
     cp -r "$fx/rlimit/ceilings/crates" "$fx/rlimit/ceilings/logs" "$tmp/$1/"; cp "$fx/rlimit/ceilings/tools/rlimit-ceilings.txt" "$tmp/$1/tools/"
@@ -861,6 +861,12 @@ expect_fail "rlimit-ceilings: server with #![verifier" "has proofs" rceil rc13
 rcrepo rc14
 rm -r "$tmp/rc14/crates/server"
 expect_fail "rlimit-ceilings: no server src" "crates/server/src is missing" rceil rc14
+rcrepo rc16
+printf 'verus! {\n}\n' >> "$tmp/rc16/crates/os/src/lib.rs"
+expect_fail "rlimit-ceilings: os (the adapter) containing verus!" "crates/os is exempt as unverified code but has proofs" rceil rc16
+rcrepo rc17
+rm -r "$tmp/rc17/crates/os"
+expect_fail "rlimit-ceilings: no os src" "crates/os/src is missing" rceil rc17
 rcrepo rc15
 cp "$tmp/rc15/logs/tls.json" "$tmp/rc15/logs/gone.json"
 expect_fail "rlimit-ceilings: log of a crate that is not under crates/" "stale log" rceil rc15
@@ -1437,12 +1443,13 @@ cp -r "$root/scripts" "$nc/scripts"; cp "$root/tools/quick.py" "$root/tools/rl.p
 : > "$nc/tools/rlimit-ceilings.txt"
 cp "$fx/mutants/Cargo.lock" "$root/rust-toolchain.toml" "$nc/"
 printf '[workspace]\nmembers = ["crates/*"]\nresolver = "2"\n' > "$nc/Cargo.toml"
-for c in wire byteq crypto ctcore ctmir h3 tls quic quictls server; do
+for c in wire byteq crypto ctcore ctmir h3 tls quic quictls shell server os; do
     mkdir -p "$nc/crates/$c/src"
     sed "s/^name = \"demo\"/name = \"$c\"/" "$fx/mutants/crates/demo/Cargo.toml" > "$nc/crates/$c/Cargo.toml"
     printf 'use vstd::prelude::*;\n\nverus! {\n\nproof fn p()\n    ensures\n        true,\n{\n}\n\n} // verus!\n' > "$nc/crates/$c/src/lib.rs"
 done
 printf 'use vstd::prelude::*;\n' > "$nc/crates/server/src/lib.rs"  # shell code: rlimit-gate.sh fails a server with proofs
+printf 'use vstd::prelude::*;\n' > "$nc/crates/os/src/lib.rs"  # adapter code: likewise
 git -C "$nc" init -q -b main; git -C "$nc" add -A; gitc nc commit -qm base  # rlimit-ceilings.sh reads main
 export CARGO_TARGET_DIR="$MUTANTS_TARGET_DIR/nc"
 ncq() { "$nc/scripts/quick.sh" quic; }
