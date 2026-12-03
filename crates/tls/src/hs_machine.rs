@@ -119,7 +119,7 @@ proof fn lemma_hs_step(s: HsS, p: Seq<u8>, b: u8, e: u8)
     }
 }
 
-proof fn lemma_hs_inv(q: Seq<u8>, e: u8)
+pub proof fn lemma_hs_inv(q: Seq<u8>, e: u8)
     ensures
         hs_inv(hs_run(hs_init(), q, e), q, e),
     decreases q.len(),
@@ -180,6 +180,43 @@ pub proof fn theorem_hs_run_concat(s: HsS, a: Seq<u8>, b: Seq<u8>, e: u8)
     }
 }
 
+/// An undecided machine over `q`: whether the header is whole, the body bytes seen, and that no message is framed.
+pub proof fn lemma_fr_open(q: Seq<u8>, e: u8)
+    requires
+        !hs_decided(hs_run(hs_init(), q, e), e),
+    ensures
+        ({
+            let s = hs_run(hs_init(), q, e);
+            &&& (s.tok.len() >= 4) == (q.len() >= 4)
+            &&& s.tok.len() <= 4
+            &&& q.len() >= 4 ==> s.seen == q.len() - 4 && s.seen < s.len && s.len <= MAX_HS_BODY as nat
+            &&& q.len() < 4 ==> s.seen == 0
+            &&& rfc_next_message(q, e) == Ok::<Option<nat>, u64>(None)
+        }),
+{
+    lemma_hs_inv(q, e);
+    theorem_hs_frame(q, e);
+}
+
+/// The byte that decides the machine ends the message or refuses it: a framed message is all of `q.push(b)`.
+pub proof fn lemma_fr_close(q: Seq<u8>, b: u8, e: u8)
+    requires
+        !hs_decided(hs_run(hs_init(), q, e), e),
+        hs_decided(hs_run(hs_init(), q.push(b), e), e),
+    ensures
+        rfc_next_message(q.push(b), e) != Ok::<Option<nat>, u64>(None),
+        rfc_next_message(q.push(b), e) matches Ok(Some(n)) ==> n == q.push(b).len(),
+        hs_read(hs_run(hs_init(), q.push(b), e), e) == rfc_next_message(q.push(b), e),
+{
+    lemma_fr_open(q, e);
+    theorem_hs_frame(q.push(b), e);
+    lemma_hs_inv(q.push(b), e);
+    if q.len() >= 4 {
+        assert(q.push(b).subrange(1, 4) =~= q.subrange(1, 4));
+        assert(q.push(b)[0] == q[0]);
+    }
+}
+
 // =============================================================================
 // P2: Finished
 // =============================================================================
@@ -216,7 +253,7 @@ pub open spec fn fin_result(s: FinS) -> Result<Seq<u8>, u64> {
     }
 }
 
-proof fn lemma_fin_inv(q: Seq<u8>)
+pub proof fn lemma_fin_inv(q: Seq<u8>)
     ensures
         fin_run(fin_init(), q).n == q.len(),
         fin_run(fin_init(), q).tok == q.take(if q.len() < 32 { q.len() as int } else { 32 }),

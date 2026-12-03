@@ -241,7 +241,7 @@ pub proof fn lemma_36(vd: Seq<u8>)
     assert(spec_finished_bytes(vd) =~= seq![HT_FINISHED, 0u8, 0u8, 32u8] + vd);
 }
 
-proof fn lemma_hrr_bytes_len()
+pub proof fn lemma_hrr_bytes_len()
     ensures
         spec_hello_retry_request_bytes(seq![], SECP256R1).len() == HRR_LEN,
 {
