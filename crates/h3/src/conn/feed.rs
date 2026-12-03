@@ -1055,18 +1055,6 @@ pub(super) proof fn lemma_fed_ok(
     reveal(fed_ok);
 }
 
-/// `uni_data`'s cost: the take (`ct`), `on_data` (`cu`), at most `2·d + b + 13·(h + 1) + 9` for the settings, the put
-/// or the join, the boxes, the output and the dropped stream's buffers, and the `n` events' frees (`n <= d / 3 + 1`).
-pub(super) proof fn lemma_uni_cost(work: nat, ct: nat, cu: nat, h: nat, d: nat, b: nat, n: nat)
-    requires
-        ct <= c_take() * (h + 1),
-        cu <= uni::c_uni() * (d + 16) + uni::c_uni_frame() * b,
-        n <= d / 3 + 1,
-        work <= ct + cu + 2 * d + b + 13 * (h + 1) + 9 + n + 2 * (d / 3 + 1),
-    ensures
-        work <= c_ud() * (d + 16) + uni::c_uni_frame() * b + b + c_take() * (h + 1) + 13 * (h + 1),
-{
-}
 
 /// What `uni_data` reads of `UniStream::on_data`'s ensures (`uni::fed`), the events buffer `e0` empty before.
 pub(super) proof fn lemma_fed_facts(
@@ -1089,8 +1077,8 @@ pub(super) proof fn lemma_fed_facts(
         s1.done() == (r is Err || fin),
         e1.wf(),
         e1.cap() == e0.cap(),
-        cost <= uni::c_uni() * (data.len() + 16) + uni::c_uni_frame() * s0.buffered(),
-        2 * uni::ev_pairs(uni::views(e1@)) <= data.len() + s0.buffered(),
+        cost <= uni::c_uni() * (data.len() + 1) + uni::c_uni_k(),
+        uni::ev_fs(e1@),
 {
     assert(e1@.skip(0) =~= e1@);
 }

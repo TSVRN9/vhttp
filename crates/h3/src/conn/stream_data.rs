@@ -42,97 +42,7 @@ impl H3Conn {
             * old.buffered_of(stream_id) + c_free() * removed_fields(old, new, stream_id) + request::c_req_new()
     }
 
-    pub fn on_stream_data(&mut self, stream_id: u64, data: &[u8], fin: bool, out: &mut CapVec<Output>) -> (r: Ghost<nat>)
-        requires
-            old(self).wf(),
-            old(out).wf(),
-            old(out)@.len() + MAX_OUTS <= old(out).cap(),
-        ensures
-            Self::on_stream_data_ensures(*old(self), *final(self), stream_id, data, fin, *old(out), *final(out), r),
-    {
-        self.on_stream_data_body(stream_id, data, fin, out)
-    }
 
-    /// Data on stream `stream_id` (`fin`: the peer's sending part ends after it). Its cost is linear in the bytes given,
-    /// logarithmic in the tracked streams of its kind (`ht_of`, avl's `lemma_height`), plus the frame it may complete
-    /// from bytes earlier calls buffered (`buffered_of`) and the trailer lines of an entry it removes (`removed_fields`).
-    fn on_stream_data_body(&mut self, stream_id: u64, data: &[u8], fin: bool, out: &mut CapVec<Output>) -> (r: Ghost<nat>)
-        requires
-            old(self).wf(),
-            old(out).wf(),
-            old(out)@.len() + MAX_OUTS <= old(out).cap(),
-        ensures
-            final(out).wf(),
-            final(out).cap() == old(out).cap(),
-            final(out)@.len() <= old(out)@.len() + MAX_OUTS,
-            step(*old(self), *final(self), old(out)@, final(out)@),
-            final(self).goaways() == old(self).goaways(),
-            frame(*old(self), *final(self), Some(stream_id)),
-            stream_id % 4 != 2 ==> final(self).peer_max_field_section() == old(
-                self,
-            ).peer_max_field_section(),
-            !old(self).closed() && stream_id % 4 != 0 && stream_id % 4 != 2 ==> added(
-                old(out)@,
-                final(out)@,
-            ) == seq![SpecOutput::CloseConnection { code: H3_STREAM_CREATION_ERROR }],
-            !old(self).closed() && stream_id % 4 == 0 ==> req_call(
-                *old(self),
-                *final(self),
-                stream_id,
-                data@,
-                fin,
-                added(old(out)@, final(out)@),
-            ),
-            !old(self).closed() && stream_id % 4 == 2 ==> uni_fed(
-                *old(self),
-                *final(self),
-                stream_id,
-                data@,
-                fin,
-                added(old(out)@, final(out)@),
-            ),
-            old(self).closed() || stream_id % 4 != 0 ==> final(self).highest_accepted() == old(
-                self,
-            ).highest_accepted(),
-            old(self).closed() || stream_id % 4 != 2 ==> final(self).uni_seen() == old(
-                self,
-            ).uni_seen(),
-            // `removed_fields` is not bounded by the call's input: N6, owned by carryover cat-C15-teardown (9b4).
-            // `buffered_of` (under a constant: `lemma_buffered_of`) is F, linear in the completed frame: F's excess over
-            // d is carryover cat-C15-stream-parse (9b5).
-            r@ <= c_in() * (data@.len() + 1) + c_map() * (ht_of(*old(self), stream_id) + 1) + c_held()
-                * old(self).buffered_of(stream_id) + c_free() * removed_fields(*old(self), *final(self), stream_id)
-                + request::c_req_new(),
-    {
-        if self.closed {
-            proof {
-                Self::lemma_idle(*self, out@);
-            }
-            return Ghost(0);
-        }
-        if stream_id % 4 == 0 {
-            let r = self.request_data(stream_id, data, fin, out);
-            proof {
-                reveal(req_done);
-            }
-            r
-        } else if stream_id % 4 == 2 {
-            let r = self.uni_data(stream_id, data, fin, out);
-            proof {
-                reveal(uni_done);
-                // At most one stream is opened per call: a uni stream's buffer is the smaller.
-                reveal(c_uopen);
-                assert(uni::c_uni_new() <= request::c_req_new()) by (compute_only);
-            }
-            r
-        } else {
-            // Server-initiated IDs: the peer cannot send on them (RFC 9000 §2.1); the QUIC layer
-            // normally refuses such data first.
-            self.close(H3_STREAM_CREATION_ERROR, out);
-            // The close's output.
-            Ghost(1)
-        }
-    }
 
     /// `on_stream_data` on a request stream: looks its entry up and dispatches on its state.
     pub(super) fn request_data(&mut self, id: u64, data: &[u8], fin: bool, out: &mut CapVec<Output>) -> (r: Ghost<nat>)
@@ -545,239 +455,8 @@ impl H3Conn {
         Ghost(work)
     }
 
-    /// `on_stream_data` on a peer uni stream: its entry (or a new one) is taken out, its machine fed, and the entry put
-    /// back unless the stream ended.
-    #[verifier::spinoff_prover]
-    pub(super) fn uni_data(&mut self, id: u64, data: &[u8], fin: bool, out: &mut CapVec<Output>) -> (r: Ghost<nat>)
-        requires
-            old(self).wf(),
-            !old(self).closed,
-            id % 4 == 2,
-            old(out).wf(),
-            old(out)@.len() + 1 <= old(out).cap(),
-        ensures
-            uni_done(*old(self), *final(self), *old(out), *final(out), id, data@, fin),
-            r@ <= c_ud() * (data@.len() + 16) + uni::c_uni_frame() * old(self).buffered_of(id) + old(self).buffered_of(id)
-                + c_take() * (ht(old(self).unis) + 1) + c_join2() * (ht(old(self).unis) + 1) + c_uopen(),
-    {
-        hide(uni::fed);
-        let ghost c0 = *self;
-        let ghost m0 = tv(self.unis);
-        let ghost h = ht(self.unis);
-        let ghost mut work: nat = 0;
-        proof {
-            lemma_tables_open(c0.reqs, c0.unis, c0.rhist@, c0.uhist@, c0.rstate@, c0.uset@);
-            lemma_uni_get(m0, c0.uhist@, c0.uset@, id);
-            assert(c_join() == 6 && c_join2() == 13);
-        }
-        let t = self.unis.take();
-        let (lo, got, hi, Ghost(ct)) = uni_take_w(t, id);
-        let mut e = match got {
-            // The entry's box is freed here.
-            Some(b) => *b,
-            None => UniEntry { id, stream: UniStream::new() },
-        };
-        let ghost e_old = e;
-        proof {
-            assert(c0.buffered_of(id) == e_old.stream.buffered());
-        }
-        let mut evs: CapVec<UniEvent> = CapVec::new(data.len() / 3 + 1);
-        let ghost ev0 = evs;
-        let (r, Ghost(cu)) = e.stream.on_data(data, fin, &mut self.seen, &mut evs);
-        self.uhist = Ghost(self.uhist@.insert(id, uni_hist_of(e)));
-        proof {
-            lemma_fed_facts(e_old.stream, e.stream, data@, fin, c0.seen, self.seen, ev0, evs, r, cu);
-            evs.lemma_wf();
-            // The box freed, and the event buffer's allocation and its `data.len() / 3 + 1` slot writes.
-            work = work + ct + 2 + cu + (data@.len() / 3 + 1);
-        }
-        match r {
-            Err(c) => {
-                // Put back, so the table's two halves are not dropped here.
-                let (j, Ghost(cp)) = uni_put_w(lo, Box::new(e), hi, Ghost(h));
-                self.unis = j;
-                self.close(c, out);
-                proof {
-                    // The new box, and the close's output.
-                    work = work + cp + 2;
-                }
-            },
-            Ok(()) => {
-                let Ghost(ca) = self.apply_settings(&evs);
-                proof {
-                    lemma_settings_apply_cost(
-                        ca,
-                        evs@.len(),
-                        uni::ev_pairs(uni::views(evs@)),
-                        data@.len(),
-                        e_old.stream.buffered(),
-                    );
-                    work = work + ca;
-                }
-                let Ghost(cs) = self.uni_store(e, lo, hi, fin, Ghost(m0), Ghost(c0.uhist@), Ghost(h));
-                proof {
-                    work = work + cs;
-                }
-            },
-        }
-        proof {
-            // `evs` is dropped here: its buffer, each event's, and a visit per slot.
-            work = work + 1 + evs@.len() + (data@.len() / 3 + 1);
-            lemma_uni_cost(work, ct, cu, h, data@.len(), e_old.stream.buffered(), evs@.len());
-            lemma_uni_done(c0, *self, *old(out), *out, id, data@, fin, e_old, e, ev0, evs, r, cu);
-        }
-        // A stream's `UniStream::new` buffer, made at its final length and zero-filled (ruling R8), charged whether or not
-        // this call opened one: an upper bound, and it keeps the branch out of this fn's context.
-        Ghost(work + c_uopen())
-    }
 
-    /// `uni_data`'s table update once the stream's call succeeded: `e` put back between `lo` and `hi`, or, at its FIN,
-    /// forgotten (only a stream of unknown type ends cleanly): the halves joined and `e` dropped.
-    pub(super) fn uni_store(
-        &mut self,
-        e: UniEntry,
-        lo: Tree<Box<UniEntry>>,
-        hi: Tree<Box<UniEntry>>,
-        fin: bool,
-        Ghost(m0): Ghost<Map<u64, Box<UniEntry>>>,
-        Ghost(h0): Ghost<Map<u64, UHist>>,
-        Ghost(h): Ghost<nat>,
-    ) -> (r: Ghost<nat>)
-        requires
-            tbl(lo, 2),
-            tbl(hi, 2),
-            keys_lt(lo, e.id),
-            keys_gt(hi, e.id),
-            e.id % 4 == 2,
-            ht(lo) <= h,
-            ht(hi) <= h,
-            tv(lo).union_prefer_right(tv(hi)) == m0.remove(e.id),
-            unis_ok(m0, h0),
-            uni_dom(m0, old(self).uset@),
-            old(self).uhist@ == h0.insert(e.id, uni_hist_of(e)),
-            !fin ==> e.stream.wf() && !e.stream.done(),
-            tbl(old(self).reqs, 0),
-            reqs_ok(tv(old(self).reqs), old(self).rhist@),
-            req_dom(tv(old(self).reqs), old(self).rstate@),
-        ensures
-            tables_ok(final(self).reqs, final(self).unis, final(self).rhist@, final(self).uhist@, final(self).rstate@, final(self).uset@),
-            *final(self) == (H3Conn { unis: final(self).unis, uset: final(self).uset, ..*old(self) }),
-            final(self).uset@ == (if fin {
-                old(self).uset@.remove(e.id)
-            } else {
-                old(self).uset@.insert(e.id)
-            }),
-            r@ <= c_join2() * (h + 1) + 2,
-    {
-        let ghost id = e.id;
-        let ghost mut work: nat = 0;
-        proof {
-            assert(c_join() == 6 && c_join2() == 13);
-        }
-        if !fin {
-            let b = Box::new(e);
-            proof {
-                lemma_uni_set(m0, h0, self.uset@, b);
-            }
-            let (j, Ghost(cp)) = uni_put_w(lo, b, hi, Ghost(h));
-            self.unis = j;
-            self.uset = Ghost(self.uset@.insert(id));
-            proof {
-                // The new box.
-                work = work + cp + 1;
-                lemma_map_put(m0, id, b);
-                lemma_tables_close(self.reqs, self.unis, self.rhist@, self.uhist@, self.rstate@, self.uset@);
-            }
-        } else {
-            let ghost us0 = self.uset@;
-            let (j, Ghost(cj)) = tbl_join(lo, hi, Ghost(id), Ghost(2), Ghost(h));
-            self.unis = j;
-            self.uset = Ghost(self.uset@.remove(id));
-            proof {
-                lemma_uni_del(m0, h0, self.uhist@, us0, id);
-                lemma_tables_close(self.reqs, self.unis, self.rhist@, self.uhist@, self.rstate@, self.uset@);
-                // `e` is dropped here: its queue's buffers.
-                work = work + cj + uni_frees();
-            }
-        }
-        Ghost(work)
-    }
 
-    //= https://www.rfc-editor.org/rfc/rfc9114#section-9
-    //# Implementations MUST ignore unknown or unsupported values in all
-    //# extensible protocol elements.
-    /// Records the peer's SETTINGS_MAX_FIELD_SECTION_SIZE (the last one); every other identifier
-    /// is ignored (the QPACK settings don't matter with a dynamic table of capacity 0).
-    pub(super) fn apply_settings(&mut self, evs: &CapVec<UniEvent>) -> (r: Ghost<nat>)
-        requires
-            evs.wf(),
-        ensures
-            final(self).peer_max == events_fs(uni::views(evs@), old(self).peer_max),
-            *final(self) == (H3Conn { peer_max: final(self).peer_max, ..*old(self) }),
-            r@ <= 1 + evs@.len() + uni::ev_pairs(uni::views(evs@)),
-    {
-        let ghost ev = uni::views(evs@);
-        let ghost mut work: nat = 1;
-        let mut k: usize = 0;
-        proof {
-            assert(ev.take(0) =~= Seq::<SpecUniEvent>::empty());
-        }
-        while k < evs.len()
-            invariant
-                evs.wf(),
-                k <= evs@.len(),
-                ev == uni::views(evs@),
-                *self == (H3Conn { peer_max: self.peer_max, ..*old(self) }),
-                self.peer_max == events_fs(ev.take(k as int), old(self).peer_max),
-                work <= 1 + k + uni::ev_pairs(ev.take(k as int)),
-            decreases evs@.len() - k,
-        {
-            let ghost before = self.peer_max;
-            let ghost w0 = work;
-            proof {
-                assert(ev.take(k + 1).drop_last() =~= ev.take(k as int));
-                assert(ev.take(k + 1).last() == evs@[k as int]@);
-            }
-            if let UniEvent::PeerSettings(v) = evs.index(k) {
-                let mut j: usize = 0;
-                proof {
-                    assert(v@.take(0) =~= Seq::<(u64, u64)>::empty());
-                }
-                while j < v.len()
-                    invariant
-                        j <= v@.len(),
-                        *self == (H3Conn { peer_max: self.peer_max, ..*old(self) }),
-                        self.peer_max == pairs_fs(v@.take(j as int), before),
-                        work == w0 + j,
-                    decreases v@.len() - j,
-                {
-                    let (s, x) = v[j];
-                    proof {
-                        assert(v@.take(j + 1).drop_last() =~= v@.take(j as int));
-                        assert(v@.take(j + 1).last() == v@[j as int]);
-                    }
-                    if s == SETTINGS_MAX_FIELD_SECTION_SIZE {
-                        self.peer_max = Some(x);
-                    }
-                    j += 1;
-                    proof {
-                        work = work + 1;
-                    }
-                }
-                proof {
-                    assert(v@.take(v@.len() as int) =~= v@);
-                }
-            }
-            k += 1;
-            proof {
-                work = work + 1;
-            }
-        }
-        proof {
-            assert(ev.take(evs@.len() as int) =~= ev);
-        }
-        Ghost(work)
-    }
 
     /// Closes our sending part of request stream `id`; its entry is dropped if the request has also ended.
     pub(super) fn end_send(&mut self, id: u64) -> (r: Ghost<nat>)
@@ -1800,12 +1479,13 @@ impl H3Conn {
         }
     }
 
-    /// `uni_data` on the Budget API.
+    /// `uni_data` on the Budget API: the call costs `c_ud()` per byte, the table's levels and a constant, whatever the
+    /// stream holds (9b5 P8, P11).
     #[verifier::spinoff_prover]
     pub(super) fn uni_data_b(&mut self, id: u64, data: &[u8], fin: bool, out: &mut CapVec<Output>, Tracked(bud): Tracked<&mut Budget>)
         requires
-            old(bud).n() >= c_ud() * (data@.len() + 16) + uni::c_uni_frame() * old(self).buffered_of(id) + old(self).buffered_of(id)
-                + c_take() * (ht(old(self).unis) + 1) + c_join2() * (ht(old(self).unis) + 1) + c_uopen(),
+            old(bud).n() >= c_ud() * (data@.len() + 1) + c_take() * (ht(old(self).unis) + 1) + c_join2() * (ht(old(self).unis) + 1)
+                + c_uopen() + c_uk(),
             old(self).wf(),
             !old(self).closed,
             id % 4 == 2,
@@ -1813,8 +1493,8 @@ impl H3Conn {
             old(out)@.len() + 1 <= old(out).cap(),
         ensures
             uni_done(*old(self), *final(self), *old(out), *final(out), id, data@, fin),
-            old(bud).n() - final(bud).n() <= c_ud() * (data@.len() + 16) + uni::c_uni_frame() * old(self).buffered_of(id) + old(self).buffered_of(id)
-                + c_take() * (ht(old(self).unis) + 1) + c_join2() * (ht(old(self).unis) + 1) + c_uopen(),
+            old(bud).n() - final(bud).n() <= c_ud() * (data@.len() + 1) + c_take() * (ht(old(self).unis) + 1)
+                + c_join2() * (ht(old(self).unis) + 1) + c_uopen() + c_uk(),
     {
         hide(uni::fed);
         let ghost c0 = *self;
@@ -1822,13 +1502,12 @@ impl H3Conn {
         let ghost h = ht(self.unis);
         let ghost n0 = bud.n();
         let ghost d = data@.len();
-        let ghost b = c0.buffered_of(id);
         let ghost cu = c_uopen();
         proof {
             lemma_tables_open(c0.reqs, c0.unis, c0.rhist@, c0.uhist@, c0.rstate@, c0.uset@);
             lemma_uni_get(m0, c0.uhist@, c0.uset@, id);
             assert(c_join() == 6 && c_join2() == 13);
-            lemma_uni_plan(d, b, h, cu);
+            lemma_uni_plan(d, h, cu);
         }
         let t = self.unis.take();
         let (lo, got, hi) = uni_take_w_b(t, id, Tracked(bud));
@@ -1838,16 +1517,13 @@ impl H3Conn {
             None => UniEntry { id, stream: UniStream::new() },
         };
         let ghost e_old = e;
-        proof {
-            assert(b == e_old.stream.buffered());
-        }
         // The box freed.
         tick(Tracked(bud), 1);
-        let cap = data.len() / 3 + 1;
+        let cap = data.len() / 2 + 1;
         let mut evs = uni_evs_b(data.len(), Tracked(bud));
         let ghost ev0 = evs;
         proof {
-            lemma_x_ucall(d, b);
+            lemma_x_ucall(d);
         }
         let r = e.stream.on_data_b(data, fin, &mut self.seen, &mut evs, Tracked(bud));
         self.uhist = Ghost(self.uhist@.insert(id, uni_hist_of(e)));
@@ -1855,7 +1531,7 @@ impl H3Conn {
         proof {
             lemma_fed_facts(e_old.stream, e.stream, data@, fin, c0.seen, self.seen, ev0, evs, r, 0);
             evs.lemma_wf();
-            lemma_uni_tail(d, b, h, cu, evs@.len(), uni::ev_pairs(uni::views(evs@)));
+            lemma_uni_tail(d, h, cu, evs@.len());
         }
         match r {
             Err(c) => {
@@ -1954,15 +1630,17 @@ impl H3Conn {
     //= https://www.rfc-editor.org/rfc/rfc9114#section-9
     //# Implementations MUST ignore unknown or unsupported values in all
     //# extensible protocol elements.
-    /// `apply_settings` on the Budget API.
+    /// `apply_settings` on the Budget API: one unit per event; a SETTINGS event carries the fold of its pairs, so it is
+    /// applied in O(1) (9b5 D17).
     pub(super) fn apply_settings_b(&mut self, evs: &CapVec<UniEvent>, Tracked(bud): Tracked<&mut Budget>)
         requires
-            old(bud).n() >= 1 + evs@.len() + uni::ev_pairs(uni::views(evs@)),
+            old(bud).n() >= 1 + evs@.len(),
             evs.wf(),
+            uni::ev_fs(evs@),
         ensures
             final(self).peer_max == events_fs(uni::views(evs@), old(self).peer_max),
             *final(self) == (H3Conn { peer_max: final(self).peer_max, ..*old(self) }),
-            old(bud).n() - final(bud).n() <= 1 + evs@.len() + uni::ev_pairs(uni::views(evs@)),
+            old(bud).n() - final(bud).n() <= 1 + evs@.len(),
     {
         let ghost ev = uni::views(evs@);
         let ghost b0 = bud.n();
@@ -1976,48 +1654,27 @@ impl H3Conn {
                 evs.wf(),
                 k <= evs@.len(),
                 ev == uni::views(evs@),
+                uni::ev_fs(evs@),
                 *self == (H3Conn { peer_max: self.peer_max, ..*old(self) }),
                 self.peer_max == events_fs(ev.take(k as int), old(self).peer_max),
                 b0 == old(bud).n(),
-                b0 >= 1 + evs@.len() + uni::ev_pairs(ev),
-                b0 - bud.n() <= 1 + k + uni::ev_pairs(ev.take(k as int)),
+                b0 >= 1 + evs@.len(),
+                b0 - bud.n() <= 1 + k,
             decreases evs@.len() - k,
         {
             let ghost before = self.peer_max;
             proof {
                 assert(ev.take(k + 1).drop_last() =~= ev.take(k as int));
                 assert(ev.take(k + 1).last() == evs@[k as int]@);
-                lemma_ev_pairs_take(ev, k + 1);
             }
             tick(Tracked(bud), 1);
-            let ghost w0 = b0 - bud.n();
-            if let UniEvent::PeerSettings(v) = evs.index(k) {
-                let mut j: usize = 0;
+            if let UniEvent::PeerSettings { fs, pairs } = evs.index(k) {
                 proof {
-                    assert(v@.take(0) =~= Seq::<(u64, u64)>::empty());
+                    assert(evs@[k as int] matches UniEvent::PeerSettings { fs: f2, pairs: p2 } ==> *fs == pairs_fs(p2@, None));
+                    uni::lemma_pairs_fs_or(pairs@, before);
                 }
-                while j < v.len()
-                    invariant
-                        j <= v@.len(),
-                        *self == (H3Conn { peer_max: self.peer_max, ..*old(self) }),
-                        self.peer_max == pairs_fs(v@.take(j as int), before),
-                        b0 >= w0 + v@.len(),
-                        b0 - bud.n() == w0 + j,
-                    decreases v@.len() - j,
-                {
-                    tick(Tracked(bud), 1);
-                    let (s, x) = v[j];
-                    proof {
-                        assert(v@.take(j + 1).drop_last() =~= v@.take(j as int));
-                        assert(v@.take(j + 1).last() == v@[j as int]);
-                    }
-                    if s == SETTINGS_MAX_FIELD_SECTION_SIZE {
-                        self.peer_max = Some(x);
-                    }
-                    j += 1;
-                }
-                proof {
-                    assert(v@.take(v@.len() as int) =~= v@);
+                if let Some(x) = fs {
+                    self.peer_max = Some(*x);
                 }
             }
             k += 1;
@@ -2515,7 +2172,7 @@ pub(super) fn tick_req_new(Tracked(bud): Tracked<&mut Budget>)
     tick(Tracked(bud), 2 * (request::REQ_BUF_CAP as u64) + 1);
 }
 
-/// Charges `UniStream::new`'s buffer, made at its final length and zero-filled (ruling R8): `c_uopen()`.
+/// Charges `UniStream::new`'s queues, made at their final lengths and zero-filled (ruling R8): `c_uopen()`.
 pub(super) fn tick_uni_new(Tracked(bud): Tracked<&mut Budget>)
     requires
         old(bud).n() >= c_uopen(),
@@ -2525,10 +2182,10 @@ pub(super) fn tick_uni_new(Tracked(bud): Tracked<&mut Budget>)
     proof {
         reveal(c_uopen);
     }
-    tick(Tracked(bud), 2 * (uni::UNI_BUF_CAP as u64) + 1);
+    tick(Tracked(bud), 2 * (uni::UNI_TOK_CAP as u64) + 2 * (crate::settings_machine::SETS_TOK_CAP as u64) + 20);
 }
 
-/// `uni_data_b`'s event buffer for `n` bytes, made at its final length (`n / 3 + 1` slots): its allocation and slot
+/// `uni_data_b`'s event buffer for `n` bytes, made at its final length (`n / 2 + 1` slots): its allocation and slot
 /// writes.
 pub(super) fn uni_evs_b(n: usize, Tracked(bud): Tracked<&mut Budget>) -> (r: CapVec<UniEvent>)
     requires
@@ -2536,35 +2193,35 @@ pub(super) fn uni_evs_b(n: usize, Tracked(bud): Tracked<&mut Budget>) -> (r: Cap
     ensures
         r.wf(),
         r@ == Seq::<UniEvent>::empty(),
-        r.cap() == n / 3 + 1,
+        r.cap() == n / 2 + 1,
         old(bud).n() - final(bud).n() == x_evs(n as nat),
 {
     proof {
         reveal(x_evs);
     }
-    let cap = n / 3 + 1;
+    let cap = n / 2 + 1;
     tick(Tracked(bud), 1);
     tick(Tracked(bud), cap as u64);
     CapVec::new(cap)
 }
 
-/// `uni_evs_b`'s charge: the event buffer's allocation and its `d / 3 + 1` slot writes. Opaque, so `uni_data_b`'s
+/// `uni_evs_b`'s charge: the event buffer's allocation and its `d / 2 + 1` slot writes. Opaque, so `uni_data_b`'s
 /// context holds one term for it.
 #[verifier::opaque]
 pub(super) open spec fn x_evs(d: nat) -> nat {
-    1 + (d / 3 + 1)
+    1 + (d / 2 + 1)
 }
 
 /// `UniStream::on_data_b`'s bound. Opaque, so `uni_data_b`'s context holds one term for it until the call
 /// (`lemma_x_ucall`).
 #[verifier::opaque]
-pub(super) open spec fn x_ucall(d: nat, b: nat) -> nat {
-    uni::c_uni() * (d + 16) + uni::c_uni_frame() * b
+pub(super) open spec fn x_ucall(d: nat) -> nat {
+    uni::c_uni() * (d + 1) + uni::c_uni_k()
 }
 
-pub(super) proof fn lemma_x_ucall(d: nat, b: nat)
+pub(super) proof fn lemma_x_ucall(d: nat)
     ensures
-        x_ucall(d, b) == uni::c_uni() * (d + 16) + uni::c_uni_frame() * b,
+        x_ucall(d) == uni::c_uni() * (d + 1) + uni::c_uni_k(),
 {
     reveal(x_ucall);
 }
@@ -2572,16 +2229,16 @@ pub(super) proof fn lemma_x_ucall(d: nat, b: nat)
 /// What `uni_data_b` keeps for after the stream's call (`lemma_uni_tail`): either branch, the event buffer's drop and
 /// `cu` (`c_uopen()`). Opaque, so `uni_data_b`'s context holds one term for it.
 #[verifier::opaque]
-pub(super) open spec fn x_utail(d: nat, b: nat, h: nat, cu: nat) -> nat {
-    3 * (d / 3 + 1) + d + b + c_join2() * (h + 1) + 4 + cu
+pub(super) open spec fn x_utail(d: nat, h: nat, cu: nat) -> nat {
+    3 * (d / 2 + 1) + c_join2() * (h + 1) + 4 + cu
 }
 
 /// `uni_data`'s bound covers the take, the box's free, the event buffer, `UniStream::on_data_b` and what is kept for
 /// after them.
-pub(super) proof fn lemma_uni_plan(d: nat, b: nat, h: nat, cu: nat)
+pub(super) proof fn lemma_uni_plan(d: nat, h: nat, cu: nat)
     ensures
-        c_take() * (h + 1) + 1 + x_evs(d) + x_ucall(d, b) + x_utail(d, b, h, cu) <= c_ud() * (d + 16) + uni::c_uni_frame() * b + b
-            + c_take() * (h + 1) + c_join2() * (h + 1) + cu,
+        c_take() * (h + 1) + 1 + x_evs(d) + x_ucall(d) + x_utail(d, h, cu) <= c_ud() * (d + 1) + c_take() * (h + 1)
+            + c_join2() * (h + 1) + cu + c_uk(),
 {
     reveal(x_evs);
     reveal(x_ucall);
@@ -2590,13 +2247,12 @@ pub(super) proof fn lemma_uni_plan(d: nat, b: nat, h: nat, cu: nat)
 
 /// What `uni_data_b` kept covers either branch (the put and the close's output, or the settings of the `nev` events and
 /// `uni_store_b`), then the event buffer's drop and `cu`.
-pub(super) proof fn lemma_uni_tail(d: nat, b: nat, h: nat, cu: nat, nev: nat, pairs: nat)
+pub(super) proof fn lemma_uni_tail(d: nat, h: nat, cu: nat, nev: nat)
     requires
-        nev <= d / 3 + 1,
-        2 * pairs <= d + b,
+        nev <= d / 2 + 1,
     ensures
-        (1 + nev + pairs) + c_join2() * (h + 1) + 2 + (1 + nev + (d / 3 + 1) + cu) <= x_utail(d, b, h, cu),
-        c_join() * (h + 1) + 2 + (1 + nev + (d / 3 + 1) + cu) <= x_utail(d, b, h, cu),
+        (1 + nev) + c_join2() * (h + 1) + 2 + (1 + nev + (d / 2 + 1) + cu) <= x_utail(d, h, cu),
+        c_join() * (h + 1) + 2 + (1 + nev + (d / 2 + 1) + cu) <= x_utail(d, h, cu),
 {
     reveal(x_utail);
 }
@@ -2626,22 +2282,6 @@ pub(super) fn tick_buf_drop_uni_new(n: usize, cap: usize, Tracked(bud): Tracked<
 {
     tick_buf_drop(n, cap, Tracked(bud));
     tick_uni_new(Tracked(bud));
-}
-
-/// A prefix of uni events carries at most the SETTINGS pairs all of them do.
-pub(super) proof fn lemma_ev_pairs_take(s: Seq<SpecUniEvent>, j: int)
-    requires
-        0 <= j <= s.len(),
-    ensures
-        uni::ev_pairs(s.take(j)) <= uni::ev_pairs(s),
-    decreases s.len(),
-{
-    if j < s.len() {
-        lemma_ev_pairs_take(s.drop_last(), j);
-        assert(s.drop_last().take(j) =~= s.take(j));
-    } else {
-        assert(s.take(j) =~= s);
-    }
 }
 
 } // verus!

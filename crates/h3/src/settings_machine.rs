@@ -483,6 +483,16 @@ impl SetsExec {
         self.fold
     }
 
+    /// A pair is open: the payload so far ends mid-pair.
+    pub fn pending(&self) -> (r: bool)
+        requires
+            self.wf(),
+        ensures
+            r == (self@.tok.len() > 0),
+    {
+        self.stok.len() > 0
+    }
+
     pub fn flags(&self) -> (r: u8)
         requires
             self.wf(),
