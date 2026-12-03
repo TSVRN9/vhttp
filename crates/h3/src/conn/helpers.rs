@@ -1,5 +1,9 @@
 //! Executable helpers: response writing.
 use super::*;
+use byteq::budget::{tick, Budget};
+// A spec fn: erased from a plain (non-Verus) build, so imported only where ghost code is kept.
+#[cfg(verus_keep_ghost)]
+use crate::api::h3_resp_too_long;
 
 verus! {
 
@@ -602,5 +606,334 @@ pub(super) fn write_response(id: u64, r: &Response, peer: Option<u64>, out: &mut
     true
 }
 
+
+// =============================================================================
+// The outbound builders on the storage rule (F-H3 H37, design §6.6): exact `CapVec`s, a tick per unit
+// =============================================================================
+
+// The target is 64-bit (the server's only one): rustc checks this, so it adds nothing to the trusted base. A response
+// the API admits (`h3_resp_too_long` false) has a frame of up to 2^63 bytes, which a narrower `usize` could not hold.
+#[allow(unused_braces)]
+global size_of usize == 8;
+
+/// `write_response_b`'s cost: the section's size `s` and the body.
+pub open spec fn c_wr(s: nat, body: nat) -> nat {
+    105 * s + 2 * body + 80
+}
+
+pub(super) proof fn lemma_fs_ls(f: Fields)
+    ensures
+        fields_size(f) == lines_size(f),
+    decreases f.len(),
+{
+    if f.len() > 0 {
+        lemma_fs_ls(f.drop_last());
+    }
+}
+
+pub(super) proof fn lemma_ls_cons(x: (Seq<u8>, Seq<u8>), h: Fields)
+    ensures
+        lines_size(seq![x] + h) == field_line_size(x) + lines_size(h),
+    decreases h.len(),
+{
+    if h.len() == 0 {
+        assert(seq![x] + h =~= seq![x]);
+        assert(seq![x].drop_last() =~= Seq::<(Seq<u8>, Seq<u8>)>::empty());
+    } else {
+        lemma_ls_cons(x, h.drop_last());
+        assert((seq![x] + h).drop_last() =~= seq![x] + h.drop_last());
+        assert((seq![x] + h).last() == h.last());
+    }
+}
+
+/// The section of `r` is its status line (42) and its headers.
+pub(super) proof fn lemma_resp_fields_size(r: SpecResponse)
+    ensures
+        fields_size(resp_fields(r)) == 42 + lines_size(r.headers),
+        fields_size(resp_fields(r)) >= 42,
+{
+    lemma_fs_ls(resp_fields(r));
+    lemma_ls_cons((lit_status(), status_digits(r.status)), r.headers);
+    lemma_ls_nonneg(r.headers);
+    assert(lit_status().len() == 7);
+    assert(status_digits(r.status).len() == 3);
+}
+
+fn x_status_name() -> (r: [u8; 7])
+    ensures
+        r@ == lit_status(),
+{
+    let l = [58u8, 115u8, 116u8, 97u8, 116u8, 117u8, 115u8];
+    assert(l@ =~= lit_status());
+    l
+}
+
+fn x_status_value(status: u16) -> (r: [u8; 3])
+    requires
+        100 <= status <= 599,
+    ensures
+        r@ == status_digits(status),
+{
+    let l = [(48 + status / 100) as u8, (48 + (status / 10) % 10) as u8, (48 + status % 10) as u8];
+    assert(l@ =~= status_digits(status));
+    l
+}
+
+/// The size of `r`'s field section, Σ(name + value + 32) over `:status` and the headers, if the section fits a frame
+/// (`fields_size + 2 <= VARINT_MAX`); a tick for the call and one per header line.
+fn resp_size_b(r: &Response, Tracked(bud): Tracked<&mut Budget>) -> (res: Option<u64>)
+    requires
+        valid_response(r@, false) || valid_response(r@, true),
+        old(bud).n() >= lines_size(r@.headers) + 1,
+    ensures
+        res matches Some(x) ==> x as int == fields_size(resp_fields(r@)) && x + 2 <= VARINT_MAX,
+        res is None ==> fields_size(resp_fields(r@)) + 2 > VARINT_MAX,
+        old(bud).n() - final(bud).n() <= lines_size(r@.headers) + 1,
+{
+    let ghost b0 = bud.n();
+    let ghost fv = r@.headers;
+    proof {
+        lemma_resp_fields_size(r@);
+        lemma_ls_nonneg(fv);
+        assert(fv.take(0) =~= Fields::empty());
+        assert(lines_size(Fields::empty()) == 0);
+    }
+    tick(Tracked(bud), 1);
+    let mut acc: u64 = 42;
+    let mut i: usize = 0;
+    while i < r.headers.len()
+        invariant
+            i <= r.headers.len(),
+            fv == r@.headers,
+            fv.len() == r.headers@.len(),
+            valid_response(r@, false) || valid_response(r@, true),
+            acc as int == 42 + lines_size(fv.take(i as int)),
+            acc + 2 <= VARINT_MAX,
+            i <= lines_size(fv.take(i as int)),
+            fields_size(resp_fields(r@)) == 42 + lines_size(fv),
+            b0 == old(bud).n(),
+            b0 >= lines_size(fv) + 1,
+            b0 - bud.n() == 1 + i,
+        decreases r.headers.len() - i,
+    {
+        tick(Tracked(bud), 1);
+        let f = &r.headers[i];
+        proof {
+            assert(fv[i as int] == f@);
+            assert(resp_header_ok(r@.headers[i as int]));
+            assert(fv.take(i as int + 1).drop_last() =~= fv.take(i as int));
+            assert(fv.take(i as int + 1).last() == f@);
+            lemma_ls_take(fv, i as int + 1);
+        }
+        let n = f.name.len() as u64;
+        let v = f.value.len() as u64;
+        let next = acc + n + v + 32;
+        if next + 2 > VARINT_MAX {
+            return None;
+        }
+        acc = next;
+        i += 1;
+    }
+    proof {
+        assert(fv.take(r.headers@.len() as int) =~= fv);
+        lemma_ls_take(fv, i as int);
+    }
+    Some(acc)
+}
+
+/// Our control stream's opening (`ctrl_preamble`: the stream type, then our SETTINGS frame) in an exact buffer.
+pub(super) fn new_preamble_c(Tracked(bud): Tracked<&mut Budget>) -> (r: CapVec<u8>)
+    requires
+        old(bud).n() >= 64,
+    ensures
+        r.wf(),
+        r.cap() == r@.len(),
+        r@ == ctrl_preamble(),
+        old(bud).n() - final(bud).n() <= 64,
+{
+    proof {
+        lemma_preamble_bytes();
+    }
+    tick(Tracked(bud), 1);
+    tick(Tracked(bud), 10);
+    let mut r: CapVec<u8> = CapVec::new(10);
+    r.push(0);
+    put_frame_header_c(FRAME_SETTINGS, 7, &mut r, Tracked(bud));
+    put_varint_c(SETTINGS_MAX_FIELD_SECTION_SIZE, &mut r, Tracked(bud));
+    put_varint_c(MAX_FIELD_SECTION_SIZE, &mut r, Tracked(bud));
+    put_varint_c(0x21, &mut r, Tracked(bud));
+    put_varint_c(0, &mut r, Tracked(bud));
+    proof {
+        assert(r@ =~= seq![0u8] + spec_frame_header_bytes(FRAME_SETTINGS, 7) + (spec_varint(SETTINGS_MAX_FIELD_SECTION_SIZE)
+            + spec_varint(MAX_FIELD_SECTION_SIZE) + spec_varint(0x21u64) + spec_varint(0u64)));
+        assert(r@ =~= ctrl_preamble());
+    }
+    r
+}
+
+/// The ten bytes of `ctrl_preamble`, by its parts.
+proof fn lemma_preamble_bytes()
+    ensures
+        ctrl_preamble().len() == 10,
+        spec_pairs_bytes(our_settings()) == spec_varint(SETTINGS_MAX_FIELD_SECTION_SIZE) + spec_varint(
+            MAX_FIELD_SECTION_SIZE,
+        ) + spec_varint(0x21u64) + spec_varint(0u64),
+        spec_pairs_bytes(our_settings()).len() == 7,
+        ctrl_preamble() == seq![0u8] + spec_frame_header_bytes(FRAME_SETTINGS, 7) + (spec_varint(
+            SETTINGS_MAX_FIELD_SECTION_SIZE,
+        ) + spec_varint(MAX_FIELD_SECTION_SIZE) + spec_varint(0x21u64) + spec_varint(0u64)),
+{
+    let s = our_settings();
+    assert(s.skip(1).skip(1) =~= Seq::<(u64, u64)>::empty());
+    reveal_with_fuel(spec_pairs_bytes, 3);
+    lemma_serialize_bytes::<true>(SETTINGS_MAX_FIELD_SECTION_SIZE);
+    lemma_serialize_bytes::<true>(MAX_FIELD_SECTION_SIZE);
+    lemma_serialize_bytes::<true>(0x21u64);
+    lemma_serialize_bytes::<true>(0u64);
+    lemma_serialize_bytes::<true>(FRAME_SETTINGS);
+    lemma_serialize_bytes::<true>(7u64);
+    assert(spec_pairs_bytes(s) =~= spec_varint(SETTINGS_MAX_FIELD_SECTION_SIZE) + spec_varint(MAX_FIELD_SECTION_SIZE)
+        + spec_varint(0x21u64) + spec_varint(0u64));
+    assert(ctrl_preamble() =~= seq![0u8] + spec_frame_header_bytes(FRAME_SETTINGS, 7) + spec_pairs_bytes(s));
+}
+
+/// GOAWAY(`id`) in an exact buffer.
+pub(super) fn new_goaway_c(id: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: CapVec<u8>)
+    requires
+        id <= VARINT_MAX,
+        old(bud).n() >= 64,
+    ensures
+        r.wf(),
+        r.cap() == r@.len(),
+        r@ == spec_frame_bytes(FRAME_GOAWAY, spec_varint(id)),
+        old(bud).n() - final(bud).n() <= 64,
+{
+    proof {
+        theorem_serialize_matches_rfc(id);
+        theorem_serialize_matches_rfc(FRAME_GOAWAY);
+    }
+    let pl = varint_len(id);
+    proof {
+        theorem_serialize_matches_rfc(pl as u64);
+    }
+    let hl = varint_len(FRAME_GOAWAY) + varint_len(pl as u64);
+    let total = hl + pl;
+    tick(Tracked(bud), 1);
+    tick(Tracked(bud), total as u64);
+    let mut r: CapVec<u8> = CapVec::new(total);
+    put_frame_header_c(FRAME_GOAWAY, pl as u64, &mut r, Tracked(bud));
+    put_varint_c(id, &mut r, Tracked(bud));
+    proof {
+        assert(spec_varint(id).len() == pl);
+        assert(r@ =~= spec_frame_bytes(FRAME_GOAWAY, spec_varint(id)));
+    }
+    r
+}
+
+/// `write_response` on the exact buffers: the field section into a temporary of its proved bound (`fields_size + 2`),
+/// then HEADERS and DATA into the one buffer of the frames' exact length, which the output keeps. `false`
+/// (nothing written): the section exceeds the peer's limit, or a frame cannot carry it (`h3_resp_too_long`).
+pub(super) fn write_response_b(id: u64, r: &Response, peer: Option<u64>, out: &mut CapVec<Output>, Tracked(bud): Tracked<&mut Budget>) -> (ok: bool)
+    requires
+        valid_response(r@, false) || valid_response(r@, true),
+        old(out).wf(),
+        old(out)@.len() + 1 <= old(out).cap(),
+        old(bud).n() >= c_wr(fields_size(resp_fields(r@)) as nat, r@.body.len()),
+    ensures
+        final(out).wf(),
+        final(out).cap() == old(out).cap(),
+        extends(old(out)@, final(out)@),
+        ok ==> fits_peer(peer, fields_size(resp_fields(r@))) && one_response(
+            added(old(out)@, final(out)@),
+            id,
+            r@,
+        ),
+        !ok ==> final(out)@ == old(out)@,
+        !ok ==> !fits_peer(peer, fields_size(resp_fields(r@))) || h3_resp_too_long(r@),
+        old(bud).n() - final(bud).n() <= c_wr(fields_size(resp_fields(r@)) as nat, r@.body.len()),
+{
+    hide(response_wire);
+    hide(one_response);
+    hide(rfc_decode_field_section);
+    hide(rfc_frame_header);
+    let ghost b0 = bud.n();
+    let ghost o0 = out@;
+    let ghost s = fields_size(resp_fields(r@));
+    proof {
+        lemma_resp_fields_size(r@);
+        lemma_added_refl(o0);
+    }
+    let sz = resp_size_b(r, Tracked(bud));
+    let fs = match sz {
+        None => {
+            return false;
+        },
+        Some(x) => x,
+    };
+    match peer {
+        Some(l) => {
+            if fs > l {
+                return false;
+            }
+        },
+        None => {},
+    }
+    let enc_cap = fs + 2;
+    tick(Tracked(bud), 1);
+    tick(Tracked(bud), enc_cap);
+    let mut enc: CapVec<u8> = CapVec::new(enc_cap as usize);
+    let sn = x_status_name();
+    let sv = x_status_value(r.status);
+    proof {
+        assert(r@.status >= 200);
+        assert forall|i: int| 0 <= i < r.headers@.len() implies #[trigger] r.headers@[i].name@.len()
+            <= PREFIX_INT_MAX && r.headers@[i].value@.len() <= PREFIX_INT_MAX by {
+            assert(r@.headers[i] == r.headers@[i]@);
+            assert(resp_header_ok(r@.headers[i]));
+        }
+        assert(seq![(sn@, sv@)] + fields_view(r.headers@) =~= resp_fields(r@));
+        lemma_fs_ls(resp_fields(r@));
+    }
+    put_section_c(sn.as_slice(), sv.as_slice(), r.headers.as_slice(), &mut enc, Tracked(bud));
+    let enc_len = enc.len();
+    if r.body.len() as u64 > VARINT_MAX {
+        return false;
+    }
+    proof {
+        theorem_serialize_matches_rfc(FRAME_HEADERS);
+        theorem_serialize_matches_rfc(enc_len as u64);
+        theorem_serialize_matches_rfc(FRAME_DATA);
+        theorem_serialize_matches_rfc(r.body@.len() as u64);
+    }
+    let hh = varint_len(FRAME_HEADERS) + varint_len(enc_len as u64);
+    let body_len = r.body.len();
+    let hd = if body_len > 0 {
+        varint_len(FRAME_DATA) + varint_len(body_len as u64)
+    } else {
+        0
+    };
+    let total: u64 = hh as u64 + enc_len as u64 + hd as u64 + body_len as u64;
+    tick(Tracked(bud), 1);
+    tick(Tracked(bud), total);
+    let mut data: CapVec<u8> = CapVec::new(total as usize);
+    put_frame_header_c(FRAME_HEADERS, enc_len as u64, &mut data, Tracked(bud));
+    let Ghost(_c1) = data.push_slice_b(enc.as_slice(), Tracked(bud));
+    if body_len > 0 {
+        put_frame_header_c(FRAME_DATA, body_len as u64, &mut data, Tracked(bud));
+        let Ghost(_c2) = data.push_slice_b(r.body.as_slice(), Tracked(bud));
+    }
+    proof {
+        assert(data@ =~= spec_frame_bytes(FRAME_HEADERS, enc@) + body_frames(r.body@));
+        lemma_write_wire(enc@, data@, r@);
+    }
+    tick(Tracked(bud), 1);
+    let w = Output::StreamWrite { stream_id: id, data: data.into_vec(), fin: true };
+    out.push(w);
+    tick(Tracked(bud), 1);
+    proof {
+        lemma_one_write(o0, out@, w, id, r@);
+    }
+    true
+}
 
 } // verus!

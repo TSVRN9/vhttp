@@ -3787,4 +3787,118 @@ pub fn content_length_b(fields: &[FieldLine], Tracked(bud): Tracked<&mut Budget>
     }
 }
 
+/// `resp_header_ok_x` on the Budget API: the four checks, always all run.
+fn resp_header_ok_x_b(f: &FieldLine, Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
+    requires
+        old(bud).n() >= f.name@.len() + f.value@.len() + 130,
+    ensures
+        r == resp_header_ok(f@),
+        old(bud).n() - final(bud).n() <= f.name@.len() + f.value@.len() + 130,
+{
+    let nm = field_name_ok_w_b(&f.name, Tracked(bud));
+    let vl = field_value_ok_w_b(&f.value, Tracked(bud));
+    let cs = is_conn_specific_x_w_b(&f.name, Tracked(bud));
+    let te = eq_bytes_w_b(&f.name, &x_te(), Tracked(bud));
+    nm && !is_pseudo_x(&f.name) && vl && !cs && !te && f.name.len() as u64 <= PREFIX_INT_MAX
+        && f.value.len() as u64 <= PREFIX_INT_MAX
+}
+
+/// `resp_cl_ok_x` on the Budget API.
+fn resp_cl_ok_x_b(f: &FieldLine, body_len: usize, status: u16, head: bool, Tracked(bud): Tracked<&mut Budget>) -> (r:
+    bool)
+    requires
+        old(bud).n() >= f.value@.len() + 16,
+    ensures
+        r == resp_cl_ok(f@, body_len as int, status, head),
+        old(bud).n() - final(bud).n() <= f.value@.len() + 16,
+{
+    if !eq_bytes_w_b(&f.name, &x_content_length(), Tracked(bud)) {
+        return true;
+    }
+    if status == 204 {
+        return false;
+    }
+    match parse_cl_w_b(&f.value, Tracked(bud)) {
+        Some(x) => head || status == 304 || x == body_len as u64,
+        None => false,
+    }
+}
+
+/// `check_response` on the Budget API: at most ten ticks per byte of the headers' size (name + value + 32 per line).
+pub fn check_response_b(r: &Response, head: bool, Tracked(bud): Tracked<&mut Budget>) -> (ok: bool)
+    requires
+        old(bud).n() >= 10 * lines_size(fields_view(r.headers@)) + 2,
+    ensures
+        ok == valid_response(r@, head),
+        old(bud).n() - final(bud).n() <= 10 * lines_size(fields_view(r.headers@)) + 2,
+{
+    let ghost b0 = bud.n();
+    let ghost fv = fields_view(r.headers@);
+    proof {
+        lemma_ls_nonneg(fv);
+    }
+    tick(Tracked(bud), 1);
+    if r.status < 200 || r.status > 599 {
+        return false;
+    }
+    if (head || r.status == 204 || r.status == 205 || r.status == 304) && r.body.len() > 0 {
+        return false;
+    }
+    proof {
+        assert(fv.take(0) =~= Fields::empty());
+        assert(lines_size(Fields::empty()) == 0);
+    }
+    let mut i = 0;
+    while i < r.headers.len()
+        invariant
+            i <= r.headers.len(),
+            fv == fields_view(r.headers@),
+            forall|k: int|
+                0 <= k < i ==> resp_header_ok(#[trigger] r.headers@[k]@) && resp_cl_ok(
+                    r.headers@[k]@,
+                    r.body@.len() as int,
+                    r.status,
+                    head,
+                ),
+            b0 == old(bud).n(),
+            b0 >= 10 * lines_size(fv) + 2,
+            b0 - bud.n() <= 1 + 10 * lines_size(fv.take(i as int)),
+        decreases r.headers.len() - i,
+    {
+        let f = &r.headers[i];
+        proof {
+            assert(fv.len() == r.headers@.len());
+            assert(fv[i as int] == f@);
+            assert(fv.take(i as int + 1).drop_last() =~= fv.take(i as int));
+            assert(fv.take(i as int + 1).last() == f@);
+            lemma_ls_take(fv, i as int + 1);
+        }
+        tick(Tracked(bud), 1);
+        let a = resp_header_ok_x_b(f, Tracked(bud));
+        let c = resp_cl_ok_x_b(f, r.body.len(), r.status, head, Tracked(bud));
+        if !a || !c {
+            proof {
+                assert(r@.headers[i as int] == r.headers@[i as int]@);
+                assert(!valid_response(r@, head)) by {
+                    if valid_response(r@, head) {
+                        assert(resp_header_ok(r@.headers[i as int]));
+                        assert(resp_cl_ok(r@.headers[i as int], r@.body.len() as int, r@.status, head));
+                    }
+                }
+            }
+            return false;
+        }
+        i += 1;
+    }
+    proof {
+        assert(fv.len() == r.headers@.len());
+        assert(fv.take(r.headers@.len() as int) =~= fv);
+        assert forall|k: int| 0 <= k < r@.headers.len() implies resp_header_ok(#[trigger] r@.headers[k])
+            && resp_cl_ok(r@.headers[k], r@.body.len() as int, r@.status, head) by {
+            assert(r@.headers[k] == r.headers@[k]@);
+        }
+    }
+    true
+}
+
 } // verus!
