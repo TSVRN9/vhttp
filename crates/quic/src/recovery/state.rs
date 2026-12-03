@@ -156,6 +156,205 @@ pub proof fn lemma_height21<V>(t: Tree<V>)
     }
 }
 
+/// The slots' views but the folds are unchanged (so are every map of the view).
+pub open spec fn same_proj(a: PathSlot, c: PathSlot) -> bool {
+    &&& a.id == c.id
+    &&& a.cc@ == c.cc@
+    &&& a.rtt@ == c.rtt@
+    &&& a.bytes@ == c.bytes@
+    &&& a.touched@ == c.touched@
+}
+
+/// Equal projections give equal maps.
+pub proof fn lemma_maps_same(a: Seq<PathSlot>, c: Seq<PathSlot>, n: nat)
+    requires
+        n <= a.len(),
+        n <= c.len(),
+        forall|m: int| 0 <= m < n ==> same_proj(#[trigger] a[m], c[m]),
+    ensures
+        smap(a, n, f_cc()) == smap(c, n, f_cc()),
+        smap(a, n, f_rtt()) == smap(c, n, f_rtt()),
+        forall|k: int| 0 <= k < 3 ==> #[trigger] smap(a, n, f_sb(k)) == smap(c, n, f_sb(k)),
+{
+    lemma_smap_congr(a, c, n, f_cc(), f_cc());
+    lemma_smap_congr(a, c, n, f_rtt(), f_rtt());
+    assert forall|k: int| 0 <= k < 3 implies #[trigger] smap(a, n, f_sb(k)) == smap(c, n, f_sb(k)) by {
+        assert forall|m: int| 0 <= m < n implies (#[trigger] a[m]).id == c[m].id && f_sb(k)(a[m]) == f_sb(k)(c[m]) by {
+            assert(same_proj(a[m], c[m]));
+        }
+        lemma_smap_congr(a, c, n, f_sb(k), f_sb(k));
+    }
+}
+
+/// D8: every slot's persistent-congestion fold takes record `r`.
+fn fold_all(
+    slots: &mut [PathSlot; 4],
+    n: usize,
+    time: u64,
+    acked_before: bool,
+    path: u64,
+    ack_eliciting: bool,
+    path_datagram: bool,
+    epoch: u32,
+    Ghost(r): Ghost<SpecRecord>,
+    Tracked(b): Tracked<&mut Budget>,
+)
+    requires
+        n <= MAX_PATHS,
+        r.time == time,
+        r.acked_before == acked_before,
+        r.path == path,
+        r.ack_eliciting == ack_eliciting,
+        r.path_datagram == path_datagram,
+        r.epoch == epoch,
+        old(b).n() >= 4,
+    ensures
+        forall|m: int| 0 <= m < 4 ==> same_proj(#[trigger] final(slots)@[m], old(slots)@[m]),
+        forall|m: int|
+            0 <= m < n ==> (#[trigger] final(slots)@[m]).run@ == run_step(
+                old(slots)@[m].run@,
+                r,
+                pc_eligible(
+                    r,
+                    old(slots)@[m].id,
+                    cc_key(old(slots)@[m].cc@.epoch),
+                    rtt_key(old(slots)@[m].rtt@.first_sample_time),
+                ),
+            ),
+        old(b).n() - final(b).n() <= 4,
+{
+    let mut m: usize = 0;
+    while m < n
+        invariant
+            m <= n <= MAX_PATHS,
+            r.time == time,
+            r.acked_before == acked_before,
+            r.path == path,
+            r.ack_eliciting == ack_eliciting,
+            r.path_datagram == path_datagram,
+            r.epoch == epoch,
+            forall|a: int| 0 <= a < 4 ==> same_proj(#[trigger] slots@[a], old(slots)@[a]),
+            forall|a: int|
+                0 <= a < m ==> (#[trigger] slots@[a]).run@ == run_step(
+                    old(slots)@[a].run@,
+                    r,
+                    pc_eligible(
+                        r,
+                        old(slots)@[a].id,
+                        cc_key(old(slots)@[a].cc@.epoch),
+                        rtt_key(old(slots)@[a].rtt@.first_sample_time),
+                    ),
+                ),
+            forall|a: int| m <= a < 4 ==> #[trigger] slots@[a] == old(slots)@[a],
+            old(b).n() >= 4,
+            old(b).n() - b.n() <= m,
+        decreases n - m,
+    {
+        tick(Tracked(b), 1);
+        let mut x = slots[m];
+        let el = x.id == path && ack_eliciting && !path_datagram && epoch == x.cc.epoch() && match x.rtt.first_sample_time() {
+            Some(f) => time > f,
+            None => false,
+        };
+        x.run.step(time, acked_before, el, Ghost(r));
+        slots[m] = x;
+        m = m + 1;
+    }
+}
+
+/// §7.6.2's response on every slot whose fold found persistent congestion over the batch.
+fn pc_all(slots: &mut [PathSlot; 4], n: usize, mad: u64, Tracked(b): Tracked<&mut Budget>)
+    requires
+        n <= MAX_PATHS,
+        old(b).n() >= 4,
+    ensures
+        forall|m: int| 0 <= m < 4 ==> {
+            let o = old(slots)@[m];
+            let x = #[trigger] final(slots)@[m];
+            let hit = m < n && o.run@.best > pc_duration(o.rtt@, mad);
+            &&& x.id == o.id
+            &&& x.run == o.run
+            &&& x.bytes@ == o.bytes@
+            &&& x.touched@ == o.touched@
+            &&& x.cc@ == if hit {
+                SpecPathCc { cwnd: MIN_CWND, recovery_start: None, ca_acked: 0, ..o.cc@ }
+            } else {
+                o.cc@
+            }
+            &&& x.rtt@ == if hit {
+                SpecPathRtt { min: o.rtt@.latest, ..o.rtt@ }
+            } else {
+                o.rtt@
+            }
+        },
+        old(b).n() - final(b).n() <= 4,
+{
+    let mut m: usize = 0;
+    while m < n
+        invariant
+            m <= n <= MAX_PATHS,
+            forall|a: int| 0 <= a < 4 ==> {
+                let o = old(slots)@[a];
+                let x = #[trigger] slots@[a];
+                let hit = a < m && o.run@.best > pc_duration(o.rtt@, mad);
+                &&& x.id == o.id
+                &&& x.run == o.run
+                &&& x.bytes@ == o.bytes@
+                &&& x.touched@ == o.touched@
+                &&& x.cc@ == if hit {
+                    SpecPathCc { cwnd: MIN_CWND, recovery_start: None, ca_acked: 0, ..o.cc@ }
+                } else {
+                    o.cc@
+                }
+                &&& x.rtt@ == if hit {
+                    SpecPathRtt { min: o.rtt@.latest, ..o.rtt@ }
+                } else {
+                    o.rtt@
+                }
+            },
+            old(b).n() >= 4,
+            old(b).n() - b.n() <= m,
+        decreases n - m,
+    {
+        tick(Tracked(b), 1);
+        let mut x = slots[m];
+        if x.run.best() > x.rtt.pc_dur(mad) {
+            x.cc.persistent();
+            x.rtt.min_to_latest();
+        }
+        slots[m] = x;
+        m = m + 1;
+    }
+}
+
+/// A new batch starts every fold afresh.
+fn reset_runs(slots: &mut [PathSlot; 4], n: usize, Tracked(b): Tracked<&mut Budget>)
+    requires
+        n <= MAX_PATHS,
+        old(b).n() >= 4,
+    ensures
+        forall|m: int| 0 <= m < 4 ==> same_proj(#[trigger] final(slots)@[m], old(slots)@[m]),
+        forall|m: int| 0 <= m < n ==> (#[trigger] final(slots)@[m]).run@ == run_empty(),
+        old(b).n() - final(b).n() <= 4,
+{
+    let mut m: usize = 0;
+    while m < n
+        invariant
+            m <= n <= MAX_PATHS,
+            forall|a: int| 0 <= a < 4 ==> same_proj(#[trigger] slots@[a], old(slots)@[a]),
+            forall|a: int| 0 <= a < m ==> (#[trigger] slots@[a]).run@ == run_empty(),
+            old(b).n() >= 4,
+            old(b).n() - b.n() <= m,
+        decreases n - m,
+    {
+        tick(Tracked(b), 1);
+        let mut x = slots[m];
+        x.run = PcRun::new();
+        slots[m] = x;
+        m = m + 1;
+    }
+}
+
 pub struct Recovery {
     slots: [PathSlot; 4],
     n: usize,
