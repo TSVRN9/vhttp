@@ -9,6 +9,7 @@
 //! (`t` empty) is what each call reports.
 use vstd::prelude::*;
 use vstd::slice::slice_subrange;
+use byteq::budget::{tick, Budget};
 use byteq::capvec::CapVec;
 use byteq::queue::ByteQueue;
 // Used only in ghost code, which a plain `cargo build` erases.
@@ -3415,6 +3416,1463 @@ proof fn lemma_qpack_end(s: UniStream, fin: bool)
         tail_of(s.kind, s.ctrl, s.skip, s.buf@ + Seq::empty(), fin),
     ));
     assert(s.emitted@ + Seq::<SpecUniEvent>::empty() =~= s.emitted@);
+}
+
+// =============================================================================
+// The budget forms (FD-7): each fn above that returns a `Ghost<nat>` cost, with its cost taken from the budget. A
+// spend is the int `old(bud).n() - final(bud).n()`; the lemmas that take a nat cost are called with the spend
+// clamped at 0 (their cost preconditions are upper bounds), and `fed` and `determined` are stated at cost 0 beside
+// the spend's own bound.
+// =============================================================================
+
+proof fn lemma_step_held_b(wt: int, ws: int, bl: nat, k: nat, f: nat, go: bool)
+    requires
+        1 <= k,
+        wt <= 2 * k + 18,
+        ws + c_cf() * f <= c_cf() * (bl + k) + c_set(),
+        f == 0 || f == bl + k,
+        go && f != 0 ==> bl + k <= 16,
+    ensures
+        go ==> wt + ws + c_uni_frame() * f <= c_uni_frame() * bl + c_stp() * k,
+        wt + ws + c_cf() * f <= c_uni_frame() * bl + c_stp() * k + c_tail(),
+{
+}
+
+proof fn lemma_step_held_err_b(wt: int, ws: int, bl: nat, k: nat)
+    requires
+        1 <= k,
+        wt <= 2 * k + 18,
+        ws <= c_cf() * (bl + k) + c_set(),
+    ensures
+        wt + ws <= c_uni_frame() * bl + c_stp() * k,
+{
+}
+
+/// A spend clamped at 0, for the lemmas that take a nat cost.
+spec fn clamp(w: int) -> nat {
+    if w > 0 {
+        w as nat
+    } else {
+        0
+    }
+}
+
+proof fn lemma_determined_free(s0: UniStream, s1: UniStream, data: Seq<u8>, seen0: SeenUni, seen1: SeenUni, r: Result<Option<usize>, u64>, w: nat)
+    requires
+        determined(s0, s1, data, seen0, seen1, r, w),
+    ensures
+        determined(s0, s1, data, seen0, seen1, r, 0),
+{
+}
+
+proof fn lemma_fed_free(
+    s0: UniStream,
+    s1: UniStream,
+    data: Seq<u8>,
+    fin: bool,
+    seen0: SeenUni,
+    seen1: SeenUni,
+    e0: CapVec<UniEvent>,
+    e1: CapVec<UniEvent>,
+    r: Result<(), u64>,
+    w: nat,
+)
+    requires
+        fed(s0, s1, data, fin, seen0, seen1, e0, e1, r, w),
+    ensures
+        fed(s0, s1, data, fin, seen0, seen1, e0, e1, r, 0),
+{
+}
+
+proof fn lemma_payload_cost_b(ty: u64, len: nat, wp: int)
+    requires
+        ty == FRAME_SETTINGS ==> len <= MAX_SETTINGS_FRAME,
+        ty == FRAME_SETTINGS ==> wp <= c_pset() * (len * (clog2(len) + 1) + 1),
+        ty != FRAME_SETTINGS ==> wp <= c_pfp() * (len + 1),
+    ensures
+        wp + 20 <= c_cf() * (len + 2),
+{
+    if ty == FRAME_SETTINGS {
+        lemma_settings_cost(len);
+    }
+}
+
+/// The budget a payload parse needs, from the budget `control_frame` holds when the payload has `len` bytes.
+proof fn lemma_payload_room(ty: u64, len: nat, avail: int)
+    requires
+        ty == FRAME_SETTINGS ==> len <= MAX_SETTINGS_FRAME,
+        avail >= c_cf() * (len + 2) - 20,
+    ensures
+        ty == FRAME_SETTINGS ==> avail >= c_pset() * (len * (clog2(len) + 1) + 1),
+        ty != FRAME_SETTINGS ==> avail >= c_pfp() * (len + 1),
+{
+    if ty == FRAME_SETTINGS {
+        lemma_settings_cost(len);
+    }
+}
+/// `control_frame` on the Budget API: consumes the frame at the front of `b`, dispatching on its type before parsing any payload.
+/// `Ok((0, 0))`: `b` is an incomplete header, or an incomplete buffered frame that passed its
+/// header checks. `Ok((b.len(), s))` with `s > 0`: an unknown frame whose last `s` payload bytes
+/// have not arrived. Otherwise `Ok((k, 0))`: one complete frame of `k` bytes. The header is parsed from `b`'s first 16
+/// bytes at most (N5). It returns at most one event, from a frame of at least 3 bytes or the stream's first (an empty
+/// SETTINGS has 2).
+fn control_frame_b(b: &[u8], st: &mut CtrlState, events: &mut CapVec<UniEvent>, Tracked(bud): Tracked<&mut Budget>) -> (r: Result<
+    (usize, u64),
+    u64,
+>)
+    requires
+        old(bud).n() >= c_cf() * (b@.len() + 1),
+        old(events).wf(),
+        b@.len() + tok(*old(st)) >= 3 ==> old(events)@.len() < old(events).cap(),
+    ensures
+        final(events).wf(),
+        final(events).cap() == old(events).cap(),
+        final(events)@.len() >= old(events)@.len(),
+        final(events)@.len() <= old(events)@.len() + 1,
+        final(events)@.take(old(events)@.len() as int) == old(events)@,
+        final(events)@.len() > old(events)@.len() ==> (r matches Ok((k, s)) && s == 0 && 3 <= k + tok(*old(st))
+            && tok(*final(st)) == 0),
+        tok(*final(st)) <= tok(*old(st)),
+        2 * ev_pairs(views(final(events)@.skip(old(events)@.len() as int))) <= match r {
+            Ok((k, _)) => k as nat,
+            Err(_) => 0nat,
+        },
+        match r {
+            Ok((k, s)) => {
+                &&& k <= b@.len()
+                &&& k == 0 ==> {
+                    &&& s == 0
+                    &&& final(events)@ == old(events)@
+                    &&& *final(st) == *old(st)
+                    &&& b@.len() < UNI_BUF_CAP
+                    &&& one_frame(b@)
+                    &&& forall|f: bool| #[trigger]
+                        rfc_control(b@, *old(st), f) == (Seq::<SpecUniEvent>::empty(), fin_err(f))
+                }
+                &&& k > 0 && s == 0 ==> ctrl_split(
+                    b@,
+                    *old(st),
+                    views(final(events)@.skip(old(events)@.len() as int)),
+                    b@.skip(k as int),
+                    *final(st),
+                )
+                &&& k > 0 && s == 0 ==> (rfc_frame_header(b@) matches Some((h, _, len)) && k == h + len)
+                &&& s > 0 ==> {
+                    &&& k == b@.len()
+                    &&& final(events)@ == old(events)@
+                    &&& *final(st) == *old(st)
+                    &&& forall|t: Seq<u8>, f: bool| #[trigger]
+                        rfc_control(b@ + t, *old(st), f) == skipping(s, *old(st), t, f)
+                }
+                &&& if k > 0 && s == 0 {
+                    old(bud).n() - final(bud).n() <= c_cf() * k
+                } else {
+                    old(bud).n() - final(bud).n() <= c_cf()
+                }
+            },
+            Err(e) => {
+                &&& final(events)@ == old(events)@
+                &&& forall|t: Seq<u8>, f: bool| #[trigger]
+                    rfc_control(b@ + t, *old(st), f) == (Seq::<SpecUniEvent>::empty(), Some(e))
+                &&& old(bud).n() - final(bud).n() <= c_cf() * (b@.len() + 1)
+            },
+        },
+{
+    hide(rfc_control);
+    hide(rfc_frame_payload);
+    hide(rfc_varint_decode);
+    hide(skipping);
+    let ghost st1 = *st;
+    let ghost ev0 = events@;
+    proof {
+        assert(events@.take(ev0.len() as int) =~= ev0);
+        lemma_pairs_none(ev0);
+    }
+    let m = if b.len() < 16 {
+        b.len()
+    } else {
+        16
+    };
+    let hp = slice_subrange(b, 0, m);
+    proof {
+        assert(hp@ =~= b@.take(m as int));
+        crate::request::lemma_header_take(b@, m as int);
+        lemma_frame_header_bounds(b@);
+    }
+    let fh = parse_frame_header_w_b(hp, Tracked(bud));
+    let (ty, len, hdr_len) = match fh {
+        FrameHeader::Incomplete => {
+            proof {
+                lemma_control_incomplete(b@, st1);
+            }
+            return Ok((0, 0));
+        },
+        FrameHeader::Complete { ty, len, hdr_len } => (ty, len, hdr_len),
+    };
+    tick(Tracked(bud), 1);
+    if let Some(e) = control_header_error(st, ty, len) {
+        proof {
+            assert forall|t: Seq<u8>, f: bool| #[trigger]
+                rfc_control(b@ + t, st1, f) == (Seq::<SpecUniEvent>::empty(), Some(e)) by {
+                lemma_control_frame(b@, st1, hdr_len as nat, ty, len, t, f);
+            }
+        }
+        return Err(e);
+    }
+    let avail = b.len() - hdr_len;
+    if len > avail as u64 {
+        if ty == FRAME_SETTINGS || ty == FRAME_GOAWAY || ty == FRAME_MAX_PUSH_ID {
+            // The header check capped `len` at MAX_SETTINGS_FRAME.
+            proof {
+                lemma_control_incomplete(b@, st1);
+            }
+            return Ok((0, 0));
+        }
+        // Unknown frame: drop the payload present and skip the rest as it arrives.
+        proof {
+            assert(b@.skip(hdr_len as int).skip(avail as int) =~= Seq::<u8>::empty());
+            assert forall|t: Seq<u8>, f: bool| #[trigger]
+                rfc_control(b@ + t, st1, f) == skipping((len - avail) as u64, st1, t, f) by {
+                lemma_unknown_frame(b@, st1, hdr_len as nat, ty, len, t, f);
+                lemma_skip_discard(len, st1, b@.skip(hdr_len as int), avail as nat, t, f);
+                assert(Seq::<u8>::empty() + t =~= t);
+            }
+        }
+        return Ok((b.len(), len - avail as u64));
+    }
+    let len = len as usize;
+    let k = hdr_len + len;
+    let payload = slice_subrange(b, hdr_len, k);
+    proof {
+        assert(payload@ =~= b@.subrange(hdr_len as int, k as int));
+    }
+    proof {
+        lemma_payload_room(ty, len as nat, bud.n() as int);
+    }
+    let ghost bp = bud.n();
+    let pr = parse_frame_payload_b(ty, payload, Tracked(bud));
+    proof {
+        lemma_payload_cost_b(ty, len as nat, bp - bud.n());
+    }
+    let frame = match pr {
+        Ok(f) => f,
+        Err(e) => {
+            proof {
+                assert forall|t: Seq<u8>, f: bool| #[trigger]
+                    rfc_control(b@ + t, st1, f) == (Seq::<SpecUniEvent>::empty(), Some(e)) by {
+                    lemma_control_frame(b@, st1, hdr_len as nat, ty, len as u64, t, f);
+                }
+            }
+            return Err(e);
+        },
+    };
+    let ghost fv = frame@;
+    proof {
+        lemma_event_frame_len(ty, payload@, fv);
+    }
+    let id_err = match frame {
+        Frame::Settings(v) => {
+            st.settings = true;
+            events.push(UniEvent::PeerSettings(v));
+            false
+        },
+        Frame::Goaway(id) => if st.goaway.is_some() && id > st.goaway.unwrap() {
+            true
+        } else {
+            st.goaway = Some(id);
+            events.push(UniEvent::PeerGoaway(id));
+            false
+        },
+        Frame::MaxPushId(id) => if st.max_push_id.is_some() && id < st.max_push_id.unwrap() {
+            true
+        } else {
+            st.max_push_id = Some(id);
+            events.push(UniEvent::PeerMaxPushId(id));
+            false
+        },
+        // A dropped HEADERS or PUSH_PROMISE frame frees its buffer: one unit of the 20 charged below.
+        _ => false,
+    };
+    if id_err {
+        proof {
+            assert forall|t: Seq<u8>, f: bool| #[trigger]
+                rfc_control(b@ + t, st1, f) == (Seq::<SpecUniEvent>::empty(), Some(H3_ID_ERROR)) by {
+                lemma_control_frame(b@, st1, hdr_len as nat, ty, len as u64, t, f);
+            }
+        }
+        tick(Tracked(bud), 2);
+        return Err(H3_ID_ERROR);
+    }
+    proof {
+        let (evs, st2) = rfc_control_frame(st1, fv)->Ok_0;
+        assert(*st == st2);
+        let mine = views(events@.skip(ev0.len() as int));
+        if events@.len() > ev0.len() {
+            let x = events@.last();
+            assert(events@ == ev0.push(x));
+            lemma_pairs_push(ev0, x);
+            lemma_views_push(ev0, ev0.len() as int, x);
+            assert(ev0.skip(ev0.len() as int) =~= Seq::<UniEvent>::empty());
+            assert(views(Seq::<UniEvent>::empty()) =~= Seq::<SpecUniEvent>::empty());
+            assert(mine =~= evs);
+        } else {
+            assert(events@.skip(ev0.len() as int) =~= Seq::<UniEvent>::empty());
+            assert(mine =~= evs);
+        }
+        assert forall|t: Seq<u8>, f: bool| #[trigger]
+            rfc_control(b@ + t, st1, f) == prepend(mine, rfc_control(b@.skip(k as int) + t, st2, f)) by {
+            lemma_control_frame(b@, st1, hdr_len as nat, ty, len as u64, t, f);
+        }
+    }
+    tick(Tracked(bud), 2);
+    Ok((k, 0))
+}
+
+/// `control_frames` on the Budget API: consumes the complete frames at the front of `buf`. `Ok((n, s))`: `s` bytes of an unknown
+/// payload are still to be skipped (then `n == buf.len()`), and `buf[n..]` completes nothing. It returns at most one
+/// event per 3 bytes of `buf`, the stream's first frame's counting as 3 (`tok`).
+fn control_frames_b(buf: &[u8], st: &mut CtrlState, events: &mut CapVec<UniEvent>, Tracked(bud): Tracked<&mut Budget>) -> (r: Result<
+    (usize, u64),
+    u64,
+>)
+    requires
+        old(bud).n() >= c_cfs() * (buf@.len() + 1),
+        old(events).wf(),
+        old(events)@.len() + (buf@.len() + tok(*old(st))) / 3 <= old(events).cap(),
+    ensures
+        final(events).wf(),
+        final(events).cap() == old(events).cap(),
+        final(events)@.len() >= old(events)@.len(),
+        final(events)@.take(old(events)@.len() as int) == old(events)@,
+        old(bud).n() - final(bud).n() <= c_cfs() * (buf@.len() + 1),
+        2 * ev_pairs(views(final(events)@.skip(old(events)@.len() as int))) <= match r {
+            Ok((n, _)) => n as nat,
+            Err(_) => buf@.len(),
+        },
+        match r {
+            Ok((n, s)) => {
+                &&& n <= buf@.len()
+                &&& s > 0 ==> n == buf@.len()
+                &&& buf@.len() - n < UNI_BUF_CAP
+                &&& one_frame(buf@.skip(n as int))
+                &&& forall|t: Seq<u8>, f: bool| #[trigger]
+                    rfc_control(buf@ + t, *old(st), f) == prepend(
+                        views(final(events)@.skip(old(events)@.len() as int)),
+                        skipping(s, *final(st), buf@.skip(n as int) + t, f),
+                    )
+                &&& settled(UniKind::Control, *final(st), s, buf@.skip(n as int))
+            },
+            Err(e) => forall|t: Seq<u8>, f: bool| #[trigger]
+                rfc_control(buf@ + t, *old(st), f) == (
+                    views(final(events)@.skip(old(events)@.len() as int)),
+                    Some(e),
+                ),
+        },
+{
+    hide(rfc_control);
+    hide(rfc_frame_header);
+    hide(rfc_frame_payload);
+    hide(rfc_varint_decode);
+    let ghost st0 = *st;
+    let ghost ev0 = events@;
+    let ghost bs0 = bud.n();
+    tick(Tracked(bud), 1);
+    let mut pos: usize = 0;
+    proof {
+        lemma_pairs_none(ev0);
+        assert(buf@.skip(0) =~= buf@);
+        assert(events@.skip(ev0.len() as int) =~= Seq::<UniEvent>::empty());
+        assert(views(Seq::<UniEvent>::empty()) =~= Seq::<SpecUniEvent>::empty());
+        assert forall|t: Seq<u8>, f: bool| #[trigger]
+            rfc_control(buf@ + t, st0, f) == prepend(
+                views(events@.skip(ev0.len() as int)),
+                rfc_control(buf@.skip(0) + t, st0, f),
+            ) by {
+            let x = rfc_control(buf@ + t, st0, f);
+            assert(Seq::<SpecUniEvent>::empty() + x.0 =~= x.0);
+        }
+        assert(events@.take(ev0.len() as int) =~= ev0);
+    }
+    while pos < buf.len()
+        invariant
+            ev0 == old(events)@,
+            st0 == *old(st),
+            pos <= buf@.len(),
+            events.wf(),
+            events.cap() == old(events).cap(),
+            events@.len() >= ev0.len(),
+            events@.take(ev0.len() as int) == ev0,
+            events@.len() + (buf@.len() - pos + tok(*st)) / 3 <= events.cap(),
+            bs0 == old(bud).n(),
+            bs0 >= c_cfs() * (buf@.len() + 1),
+            bs0 - bud.n() <= c_cfs() * pos + 1,
+            2 * ev_pairs(views(events@.skip(ev0.len() as int))) <= pos,
+            ctrl_split(buf@, st0, views(events@.skip(ev0.len() as int)), buf@.skip(pos as int), *st),
+        decreases buf@.len() - pos,
+    {
+        let rest = slice_subrange(buf, pos, buf.len());
+        assert(rest@ =~= buf@.skip(pos as int));
+        let ghost done = views(events@.skip(ev0.len() as int));
+        let ghost st1 = *st;
+        let ghost ev1 = events@;
+        tick(Tracked(bud), 1);
+        let r = control_frame_b(rest, st, events, Tracked(bud));
+        proof {
+            lemma_pairs_split(ev1, events@, ev0.len() as int);
+            lemma_views_split(ev1, events@, ev0.len() as int);
+            let mine = views(events@.skip(ev1.len() as int));
+            assert(views(events@.skip(ev0.len() as int)) == done + mine);
+        }
+        match r {
+            Err(e) => {
+                proof {
+                    assert(events@.skip(ev1.len() as int) =~= Seq::<UniEvent>::empty());
+                    assert(views(Seq::<UniEvent>::empty()) =~= Seq::<SpecUniEvent>::empty());
+                    assert(done + Seq::<SpecUniEvent>::empty() =~= done);
+                    assert forall|t: Seq<u8>, f: bool| #[trigger]
+                        rfc_control(buf@ + t, st0, f) == (done, Some(e)) by {
+                        assert(rfc_control(rest@ + t, st1, f) == (Seq::<SpecUniEvent>::empty(), Some(e)));
+                    }
+                }
+                return Err(e);
+            },
+            Ok((k, s)) => {
+                if k == 0 {
+                    proof {
+                        assert(events@.skip(ev1.len() as int) =~= Seq::<UniEvent>::empty());
+                        assert(views(Seq::<UniEvent>::empty()) =~= Seq::<SpecUniEvent>::empty());
+                        assert(done + Seq::<SpecUniEvent>::empty() =~= done);
+                        assert forall|t: Seq<u8>, f: bool| #[trigger]
+                            rfc_control(buf@ + t, st0, f) == prepend(
+                                done,
+                                skipping(0, *st, rest@ + t, f),
+                            ) by {
+                            lemma_skipping_zero(*st, rest@ + t, f);
+                        }
+                        assert forall|f: bool| #[trigger]
+                            tail_of(UniKind::Control, *st, 0, rest@, f) == (
+                                Seq::<SpecUniEvent>::empty(),
+                                fin_err(f),
+                            ) by {
+                            lemma_skipping_zero(*st, rest@, f);
+                        }
+                    }
+                    return Ok((pos, 0));
+                }
+                if s > 0 {
+                    proof {
+                        assert(events@.skip(ev1.len() as int) =~= Seq::<UniEvent>::empty());
+                        assert(views(Seq::<UniEvent>::empty()) =~= Seq::<SpecUniEvent>::empty());
+                        assert(done + Seq::<SpecUniEvent>::empty() =~= done);
+                        assert(buf@.skip(buf@.len() as int) =~= Seq::<u8>::empty());
+                        lemma_frame_header_bounds(Seq::<u8>::empty());
+                        lemma_settled_empty(*st, s);
+                        assert forall|t: Seq<u8>, f: bool| #[trigger]
+                            rfc_control(buf@ + t, st0, f) == prepend(
+                                done,
+                                skipping(s, *st, buf@.skip(buf@.len() as int) + t, f),
+                            ) by {
+                            assert(Seq::<u8>::empty() + t =~= t);
+                            assert(rfc_control(rest@ + t, st1, f) == skipping(s, st1, t, f));
+                            let x = skipping(s, st1, t, f);
+                            assert(done + x.0 =~= done + x.0);
+                        }
+                    }
+                    return Ok((buf.len(), s));
+                }
+                proof {
+                    let mine = views(events@.skip(ev1.len() as int));
+                    let next = buf@.skip(pos + k);
+                    assert(rest@.skip(k as int) =~= next);
+                    assert forall|t: Seq<u8>, f: bool| #[trigger]
+                        rfc_control(buf@ + t, st0, f) == prepend(done + mine, rfc_control(next + t, *st, f)) by {
+                        assert(rfc_control(rest@ + t, st1, f) == prepend(mine, rfc_control(rest@.skip(k as int) + t, *st, f)));
+                        let x = rfc_control(next + t, *st, f);
+                        assert(done + (mine + x.0) =~= (done + mine) + x.0);
+                    }
+                }
+                pos = pos + k;
+            },
+        }
+    }
+    proof {
+        assert(buf@.skip(pos as int) =~= Seq::<u8>::empty());
+        lemma_frame_header_bounds(Seq::<u8>::empty());
+        lemma_settled_empty(*st, 0);
+        assert forall|t: Seq<u8>, f: bool| #[trigger]
+            rfc_control(buf@ + t, st0, f) == prepend(
+                views(events@.skip(ev0.len() as int)),
+                skipping(0, *st, buf@.skip(pos as int) + t, f),
+            ) by {
+            lemma_skipping_zero(*st, buf@.skip(pos as int) + t, f);
+        }
+    }
+    Ok((pos, 0))
+}
+
+
+impl UniStream {
+    /// `on_data` on the Budget API: feeds the next `data` (`fin`: the stream ends after it). `Err(code)` is a connection
+    /// error. Afterwards the cumulative events and error are exactly `rfc_uni_stream` of every
+    /// byte received, so they don't depend on how the bytes were chunked. A call returns at most `data.len() / 3 + 1`
+    /// events and costs at most `c_uni()` per byte given (and 16 more) plus `c_uni_frame()` per byte held before it
+    /// (`fed`).
+    pub fn on_data_b(
+        &mut self,
+        data: &[u8],
+        fin: bool,
+        seen: &mut SeenUni,
+        events: &mut CapVec<UniEvent>,
+        Tracked(bud): Tracked<&mut Budget>,
+    ) -> (r: Result<(), u64>)
+        requires
+            old(bud).n() >= c_uni() * (data@.len() + 16) + c_uni_frame() * old(self).buffered(),
+            old(self).wf(),
+            !old(self).done(),
+            old(events).wf(),
+            old(events)@.len() + data@.len() / 3 + 1 <= old(events).cap(),
+        ensures
+            fed(*old(self), *final(self), data@, fin, *old(seen), *final(seen), *old(events), *final(events), r, 0),
+            old(bud).n() - final(bud).n() <= c_uni() * (data@.len() + 16) + c_uni_frame() * old(self).buffered(),
+    {
+        hide(fed);
+        hide(rfc_uni_stream);
+        hide(tail_of);
+        hide(ready);
+        hide(live_s);
+        hide(split_ok);
+        hide(one_frame);
+        hide(rfc_varint_decode);
+        hide(kind_of_bytes);
+        hide(consumed);
+        hide(wf_live);
+        let ghost bs0 = bud.n();
+        let ghost s0 = *self;
+        let ghost seen0 = *seen;
+        let ghost e0 = *events;
+        proof {
+            lemma_wf_unfold(s0);
+        }
+        if let UniKind::Ignored = self.kind {
+            self.all = Ghost(s0.all@ + data@);
+            self.done = fin;
+            proof {
+                lemma_fed_ignored(s0, *self, data@, fin, seen0, e0);
+            }
+            tick(Tracked(bud), 1);
+            proof {
+                lemma_fed_free(s0, *self, data@, fin, seen0, seen0, e0, *events, Ok(()), 1);
+            }
+            return Ok(());
+        }
+        self.done = true;
+        let mut i: usize = 0;
+        let ghost mut wd: int = 0;
+        if let UniKind::Undetermined = self.kind {
+            proof {
+                lemma_undetermined_done(s0, *self);
+            }
+            let ghost bd0 = bud.n();
+            let dr = self.determine_b(data, seen, Tracked(bud));
+            let ghost w: int = bd0 - bud.n();
+            match dr {
+                Err(e) => {
+                    tick(Tracked(bud), 1);
+                    proof {
+                        lemma_fed_det_err(s0, *self, data@, fin, seen0, *seen, e0, e, clamp(w));
+                        lemma_fed_free(s0, *self, data@, fin, seen0, *seen, e0, *events, Err(e), (clamp(w) + 1) as nat);
+                    }
+                    return Err(e);
+                },
+                Ok(None) => {
+                    let ghost s1 = *self;
+                    self.done = fin;
+                    tick(Tracked(bud), 1);
+                    proof {
+                        lemma_fed_det_none(s0, s1, *self, data@, fin, seen0, *seen, e0, clamp(w));
+                        lemma_fed_free(s0, *self, data@, fin, seen0, *seen, e0, *events, Ok(()), (clamp(w) + 1) as nat);
+                    }
+                    return Ok(());
+                },
+                Ok(Some(k)) => {
+                    proof {
+                        wd = w;
+                        lemma_live_empty(*self);
+                    }
+                    i = k;
+                },
+            }
+        } else {
+            proof {
+                lemma_set_done(s0, true);
+            }
+        }
+        let ghost sm = *self;
+        let ghost seen1 = *seen;
+        let rest = slice_subrange(data, i, data.len());
+        let ghost bc0 = bud.n();
+        let r = self.consume_b(rest, fin, events, Tracked(bud));
+        let ghost wc: int = bc0 - bud.n();
+        let ghost sc = *self;
+        if r.is_ok() {
+            self.done = false;
+        }
+        proof {
+            lemma_fed_consume(s0, sm, sc, *self, data@, i as nat, rest@, fin, seen0, seen1, e0, *events, r, clamp(wd), clamp(wc));
+            lemma_fed_free(s0, *self, data@, fin, seen0, seen1, e0, *events, r, (clamp(wd) + clamp(wc) + 1) as nat);
+        }
+        tick(Tracked(bud), 1);
+        r
+    }
+
+    /// `determine` on the Budget API: reads the stream type from at most the 8 bytes a varint can take. `Ok(Some(i))`: a
+    /// critical stream, with `data[i..]` still to feed and nothing held (bytes after the varint stay in `data`);
+    /// `Ok(None)`: all of `data` is consumed (`determined`).
+    #[verifier::spinoff_prover]
+    fn determine_b(&mut self, data: &[u8], seen: &mut SeenUni, Tracked(bud): Tracked<&mut Budget>) -> (r: Result<Option<usize>, u64>)
+        requires
+            old(bud).n() >= c_det(),
+            old(self).kind is Undetermined,
+            old(self).kind == kind_of_bytes(old(self).all@),
+            wf_live(*old(self)),
+        ensures
+            determined(*old(self), *final(self), data@, *old(seen), *final(seen), r, 0),
+            old(bud).n() - final(bud).n() <= c_det(),
+    {
+        hide(determined);
+        hide(rfc_varint_decode);
+        hide(live_s);
+        hide(wf_live);
+        hide(rfc_uni_stream);
+        hide(kind_of_bytes);
+        hide(seen_after);
+        let ghost bs0 = bud.n();
+        let ghost s0 = *self;
+        let ghost seen0 = *seen;
+        proof {
+            lemma_undetermined_def(s0);
+        }
+        self.seen0 = Ghost(*seen);
+        let bl = self.buf.len();
+        let room = 8 - bl;
+        let i = if data.len() < room {
+            data.len()
+        } else {
+            room
+        };
+        let head = slice_subrange(data, 0, i);
+        let ghost bp0 = bud.n();
+        let Ghost(wp0) = self.buf.push_slice_b(head, Tracked(bud));
+        let ghost wp: int = bp0 - bud.n();
+        proof {
+        }
+        let ghost b = self.buf@;
+        // The varint parse's proved cost (at most c_varint(), 8), and 1 for this fn's own steps (the head slice, the
+        // kind and `seen` checks).
+        let ghost bv0 = bud.n();
+        let pv = parse_varint_w_b(self.buf.as_slice(), Tracked(bud));
+        let ghost cv: int = bv0 - bud.n();
+        tick(Tracked(bud), 1);
+        let (n, ty) = match pv {
+            None => {
+                self.all = Ghost(s0.all@ + data@);
+                proof {
+                    lemma_det_none(s0, *self, data@, i as nat, head@, seen0, clamp(wp + cv + 1));
+                    lemma_determined_free(s0, *self, data@, seen0, *seen, Ok(None), clamp(wp + cv + 1));
+                }
+                return Ok(None);
+            },
+            Some(x) => x,
+        };
+        self.kind = kind_of(ty);
+        if ty == STREAM_PUSH || (ty == STREAM_CONTROL && seen.control) || (ty
+            == STREAM_QPACK_ENCODER && seen.encoder) || (ty == STREAM_QPACK_DECODER
+            && seen.decoder) {
+            self.all = Ghost(s0.all@ + data@);
+            proof {
+                lemma_det_err(s0, *self, data@, i as nat, head@, n as nat, ty, seen0, clamp(wp + cv + 1));
+                lemma_determined_free(s0, *self, data@, seen0, *seen, Err(H3_STREAM_CREATION_ERROR), clamp(wp + cv + 1));
+            }
+            return Err(H3_STREAM_CREATION_ERROR);
+        }
+        seen.control = seen.control || ty == STREAM_CONTROL;
+        seen.encoder = seen.encoder || ty == STREAM_QPACK_ENCODER;
+        seen.decoder = seen.decoder || ty == STREAM_QPACK_DECODER;
+        let ghost bd1 = bud.n();
+        let Ghost(_wd0) = self.buf.drop_front_b(self.buf.len(), Tracked(bud));
+        let ghost wd: int = bd1 - bud.n();
+        if let UniKind::Ignored = self.kind {
+            self.all = Ghost(s0.all@ + data@);
+            proof {
+                lemma_det_ignored(s0, *self, data@, i as nat, head@, b, n as nat, ty, seen0, *seen, clamp(wp + wd + cv + 1));
+                lemma_determined_free(s0, *self, data@, seen0, *seen, Ok(None), clamp(wp + wd + cv + 1));
+            }
+            return Ok(None);
+        }
+        proof {
+            lemma_det_decoded(s0, data@, i as nat, head@, b, n as nat, ty);
+        }
+        let k = n - bl;
+        self.all = Ghost(s0.all@ + data@.take(k as int));
+        proof {
+            lemma_det_some(s0, *self, data@, i as nat, head@, b, n as nat, ty, seen0, *seen, clamp(wp + wd + cv + 1));
+            lemma_determined_free(s0, *self, data@, seen0, *seen, Ok(Some(k)), clamp(wp + wd + cv + 1));
+        }
+        Ok(Some(k))
+    }
+
+    /// `consume` on the Budget API: feeds `seg` to a critical stream; then a FIN is H3_CLOSED_CRITICAL_STREAM.
+    fn consume_b(&mut self, seg: &[u8], fin: bool, events: &mut CapVec<UniEvent>, Tracked(bud): Tracked<&mut Budget>) -> (r: Result<
+        (),
+        u64,
+    >)
+        requires
+            old(bud).n() >= c_uni_frame() * old(self).buf@.len() + c_csm() * (seg@.len() + 1),
+            wf_live(*old(self)),
+            old(self).kind is Control || old(self).kind is QpackEncoder || old(self).kind is QpackDecoder,
+            old(events).wf(),
+            old(events)@.len() + seg@.len() / 3 + 1 <= old(events).cap(),
+        ensures
+            consumed(*old(self), *final(self), seg@, old(events)@, final(events)@, fin, r),
+            final(events).wf(),
+            final(events).cap() == old(events).cap(),
+            old(bud).n() - final(bud).n() <= c_uni_frame() * old(self).buf@.len() + c_csm() * (seg@.len() + 1),
+            2 * ev_pairs(views(final(events)@.skip(old(events)@.len() as int))) <= old(self).buf@.len() + seg@.len(),
+    {
+        if let UniKind::Control = self.kind {
+            self.consume_control_b(seg, fin, events, Tracked(bud))
+        } else {
+            let r = self.consume_qpack_b(seg, fin, Tracked(bud));
+            proof {
+                lemma_pairs_none(events@);
+                assert(events@.take(events@.len() as int) =~= events@);
+                assert(events@.skip(events@.len() as int) =~= Seq::<UniEvent>::empty());
+                assert(views(Seq::<UniEvent>::empty()) =~= Seq::<SpecUniEvent>::empty());
+                assert(self.emitted@ + Seq::<SpecUniEvent>::empty() =~= self.emitted@);
+            }
+            r
+        }
+    }
+
+    /// `consume_control` on the Budget API: unknown payloads are discarded straight from `seg`; `buf` only ever receives enough of
+    /// `seg` to complete a pending frame, never more than UNI_BUF_CAP bytes in total.
+    fn consume_control_b(&mut self, seg: &[u8], fin: bool, events: &mut CapVec<UniEvent>, Tracked(bud): Tracked<&mut Budget>) -> (r: Result<
+        (),
+        u64,
+    >)
+        requires
+            old(bud).n() >= c_uni_frame() * old(self).buf@.len() + c_csm() * (seg@.len() + 1),
+            wf_live(*old(self)),
+            old(self).kind is Control,
+            old(events).wf(),
+            old(events)@.len() + seg@.len() / 3 + 1 <= old(events).cap(),
+        ensures
+            consumed(*old(self), *final(self), seg@, old(events)@, final(events)@, fin, r),
+            final(events).wf(),
+            final(events).cap() == old(events).cap(),
+            old(bud).n() - final(bud).n() <= c_uni_frame() * old(self).buf@.len() + c_csm() * (seg@.len() + 1),
+            2 * ev_pairs(views(final(events)@.skip(old(events)@.len() as int))) <= old(self).buf@.len() + seg@.len(),
+    {
+        hide(rfc_control);
+        hide(rfc_tail);
+        hide(rfc_frame_payload);
+        hide(rfc_frame_header);
+        hide(rfc_varint_decode);
+        let mut j: usize = 0;
+        let ghost b0 = self.buf@.len();
+        let ghost bs0 = bud.n();
+        let ghost mut work: int = 0;
+        proof {
+            lemma_grew_refl(*self, events@);
+            lemma_pairs_none(events@);
+            assert(self.all@ + seg@.take(0) =~= self.all@);
+            lemma_room_start(self.buf@.len() > 0, self.ctrl, seg@.len());
+        }
+        while j < seg.len()
+            invariant
+                j <= seg@.len(),
+                self.kind is Control,
+                same_id(*old(self), *self),
+                grew(*old(self), *self, old(events)@, events@),
+                self.all@ == old(self).all@ + seg@.take(j as int),
+                wf_live(*self),
+                events.wf(),
+                events.cap() == old(events).cap(),
+                events@.len() + ev_room(self.buf@.len() > 0, self.ctrl, (seg@.len() - j) as nat) <= events.cap(),
+                b0 == old(self).buf@.len(),
+                bs0 == old(bud).n(),
+                bs0 >= c_uni_frame() * old(self).buf@.len() + c_csm() * (seg@.len() + 1),
+                work == bs0 - bud.n(),
+                j < seg@.len() ==> work + c_uni_frame() * self.buf@.len() <= c_uni_frame() * b0 + c_csm() * j,
+                work + c_cf() * self.buf@.len() <= c_uni_frame() * b0 + c_csm() * j + c_tail(),
+                2 * ev_pairs(views(events@.skip(old(events)@.len() as int))) + self.buf@.len() <= b0 + j,
+            decreases seg@.len() - j,
+        {
+            let ghost s1 = *self;
+            let ghost e1 = events@;
+            let ghost all1 = self.all@;
+            // this iteration's own unit
+            tick(Tracked(bud), 1);
+            let r = self.step_b(seg, j, events, Tracked(bud));
+            proof {
+                lemma_pairs_split(e1, events@, old(events)@.len() as int);
+                lemma_grew_trans(*old(self), s1, *self, old(events)@, e1, events@);
+                assert(all1 + seg@.skip(j as int) =~= old(self).all@ + seg@);
+                work = bs0 - bud.n();
+            }
+            match r {
+                Err(e) => {
+                    proof {
+                        assert(self.all@ + Seq::<u8>::empty() =~= self.all@);
+                        assert(rfc_uni_stream(self.all@ + Seq::empty(), fin, self.seen0@) == (
+                            self.emitted@,
+                            Some(e),
+                        ));
+                    }
+                    return Err(e);
+                },
+                Ok(j2) => {
+                    proof {
+                        assert(seg@.take(j as int) + seg@.subrange(j as int, j2 as int) =~= seg@.take(
+                            j2 as int,
+                        ));
+                        assert(old(self).all@ + seg@.take(j as int) + seg@.subrange(j as int, j2 as int)
+                            =~= old(self).all@ + seg@.take(j2 as int));
+                    }
+                    j = j2;
+                },
+            }
+        }
+        proof {
+            assert(seg@.take(seg@.len() as int) =~= seg@);
+            assert(self.buf@ + Seq::<u8>::empty() =~= self.buf@);
+            assert(self.all@ + Seq::<u8>::empty() =~= self.all@);
+            assert(rfc_uni_stream(self.all@ + Seq::empty(), fin, self.seen0@) == prepend(
+                self.emitted@,
+                tail_of(self.kind, self.ctrl, self.skip, self.buf@ + Seq::empty(), fin),
+            ));
+            assert(self.emitted@ + Seq::<SpecUniEvent>::empty() =~= self.emitted@);
+        }
+        if fin {
+            tick(Tracked(bud), 1);
+            return Err(H3_CLOSED_CRITICAL_STREAM);
+        }
+        tick(Tracked(bud), 1);
+        Ok(())
+    }
+
+    /// `step` on the Budget API: one step of progress through `seg[j..]`: discard a skipped payload, parse frames straight from `seg` when
+    /// nothing is held, or top up the held frame and settle it.
+    fn step_b(&mut self, seg: &[u8], j: usize, events: &mut CapVec<UniEvent>, Tracked(bud): Tracked<&mut Budget>) -> (r: Result<
+        usize,
+        u64,
+    >)
+        requires
+            old(bud).n() >= c_uni_frame() * old(self).buf@.len() + c_stp() * (seg@.len() - j) + c_tail(),
+            wf_live(*old(self)),
+            old(self).kind is Control,
+            j < seg@.len(),
+            old(events).wf(),
+            old(events)@.len() + ev_room(old(self).buf@.len() > 0, old(self).ctrl, (seg@.len() - j) as nat)
+                <= old(events).cap(),
+        ensures
+            same_id(*old(self), *final(self)),
+            grew(*old(self), *final(self), old(events)@, final(events)@),
+            final(self).buf.wf(),
+            final(events).wf(),
+            final(events).cap() == old(events).cap(),
+            match r {
+                Ok(j2) => {
+                    &&& j < j2 <= seg@.len()
+                    &&& final(self).all@ == old(self).all@ + seg@.subrange(j as int, j2 as int)
+                    &&& wf_live(*final(self))
+                    &&& final(events)@.len() + ev_room(
+                        final(self).buf@.len() > 0,
+                        final(self).ctrl,
+                        (seg@.len() - j2) as nat,
+                    ) <= final(events).cap()
+                    // while the call goes on; at its last step the held bytes keep `c_cf()` each, and the tail
+                    // push's `c_tail()` is paid (slack since the byteq fill)
+                    &&& j2 < seg@.len() ==> (old(bud).n() - final(bud).n()) + c_uni_frame() * final(self).buf@.len() <= c_uni_frame() * old(
+                        self,
+                    ).buf@.len() + c_stp() * (j2 - j)
+                    &&& (old(bud).n() - final(bud).n()) + c_cf() * final(self).buf@.len() <= c_uni_frame() * old(self).buf@.len() + c_stp() * (j2
+                        - j) + c_tail()
+                    &&& 2 * ev_pairs(views(final(events)@.skip(old(events)@.len() as int))) + final(self).buf@.len() <= old(self).buf@.len() + (j2 - j)
+                },
+                Err(e) => {
+                    &&& final(self).all@ == old(self).all@ + seg@.skip(j as int)
+                    &&& dead_with(*final(self), e)
+                    &&& old(bud).n() - final(bud).n() <= c_uni_frame() * old(self).buf@.len() + c_stp() * (seg@.len() - j)
+                    &&& 2 * ev_pairs(views(final(events)@.skip(old(events)@.len() as int))) <= old(self).buf@.len() + (seg@.len() - j)
+                },
+            },
+    {
+        hide(rfc_frame_header);
+        if self.skip > 0 {
+            let j2 = self.discard_b(seg, j, Tracked(bud));
+            proof {
+                lemma_grew_refl(*self, events@);
+                lemma_live_empty(*self);
+                lemma_pairs_none(events@);
+            }
+            Ok(j2)
+        } else if self.buf.len() == 0 {
+            let r = self.parse_direct_b(seg, j, events, Tracked(bud));
+            proof {
+                assert(seg@.skip(j as int) =~= seg@.subrange(j as int, seg@.len() as int));
+            }
+            proof {
+                events.lemma_wf();
+            }
+            match r {
+                Ok(()) => Ok(seg.len()),
+                Err(e) => Err(e),
+            }
+        } else {
+            self.step_held_b(seg, j, events, Tracked(bud))
+        }
+    }
+
+    /// `step_held` on the Budget API: `step` when a frame is held: top up the held frame and settle it (split out of `step` for the rlimit).
+    fn step_held_b(&mut self, seg: &[u8], j: usize, events: &mut CapVec<UniEvent>, Tracked(bud): Tracked<&mut Budget>) -> (r: Result<
+        usize,
+        u64,
+    >)
+        requires
+            old(bud).n() >= c_uni_frame() * old(self).buf@.len() + c_stp() * (seg@.len() - j) + c_tail(),
+            wf_live(*old(self)),
+            old(self).kind is Control,
+            old(self).skip == 0,
+            old(self).buf@.len() > 0,
+            j < seg@.len(),
+            old(events).wf(),
+            old(events)@.len() + ev_room(old(self).buf@.len() > 0, old(self).ctrl, (seg@.len() - j) as nat)
+                <= old(events).cap(),
+        ensures
+            same_id(*old(self), *final(self)),
+            grew(*old(self), *final(self), old(events)@, final(events)@),
+            final(self).buf.wf(),
+            final(events).wf(),
+            final(events).cap() == old(events).cap(),
+            match r {
+                Ok(j2) => {
+                    &&& j < j2 <= seg@.len()
+                    &&& final(self).all@ == old(self).all@ + seg@.subrange(j as int, j2 as int)
+                    &&& wf_live(*final(self))
+                    &&& final(events)@.len() + ev_room(
+                        final(self).buf@.len() > 0,
+                        final(self).ctrl,
+                        (seg@.len() - j2) as nat,
+                    ) <= final(events).cap()
+                    // while the call goes on; at its last step the held bytes keep `c_cf()` each, and the tail
+                    // push's `c_tail()` is paid (slack since the byteq fill)
+                    &&& j2 < seg@.len() ==> (old(bud).n() - final(bud).n()) + c_uni_frame() * final(self).buf@.len() <= c_uni_frame() * old(
+                        self,
+                    ).buf@.len() + c_stp() * (j2 - j)
+                    &&& (old(bud).n() - final(bud).n()) + c_cf() * final(self).buf@.len() <= c_uni_frame() * old(self).buf@.len() + c_stp() * (j2
+                        - j) + c_tail()
+                    &&& 2 * ev_pairs(views(final(events)@.skip(old(events)@.len() as int))) + final(self).buf@.len() <= old(self).buf@.len() + (j2 - j)
+                },
+                Err(e) => {
+                    &&& final(self).all@ == old(self).all@ + seg@.skip(j as int)
+                    &&& dead_with(*final(self), e)
+                    &&& old(bud).n() - final(bud).n() <= c_uni_frame() * old(self).buf@.len() + c_stp() * (seg@.len() - j)
+                    &&& 2 * ev_pairs(views(final(events)@.skip(old(events)@.len() as int))) <= old(self).buf@.len() + (seg@.len() - j)
+                },
+            },
+    {
+        hide(rfc_frame_header);
+        let ghost st0 = self.ctrl;
+        let ghost l0 = events@.len();
+        let ghost rem = (seg@.len() - j) as nat;
+        let ghost bl0 = self.buf@.len();
+        let ghost bt0 = bud.n();
+        let j2 = self.top_up_b(seg, j, Tracked(bud));
+        let ghost wt: int = bt0 - bud.n();
+        let ghost all2 = self.all@;
+        let ghost bl2 = self.buf@.len();
+        let ghost bs1 = bud.n();
+        let r = self.settle_b(events, Tracked(bud));
+        let ghost ws: int = bs1 - bud.n();
+        proof {
+            if r is Ok {
+                if j2 < seg.len() && self.buf@.len() != 0 {
+                    lemma_one_small(self.buf@);
+                }
+                lemma_step_held_b(wt, ws, bl0, (j2 - j) as nat, self.buf@.len(), j2 < seg.len());
+            } else {
+                lemma_step_held_err_b(wt, ws, bl0, (j2 - j) as nat);
+            }
+            lemma_room_settle(
+                l0,
+                events@.len(),
+                events.cap(),
+                st0,
+                self.ctrl,
+                rem,
+                (j2 - j) as nat,
+                self.buf@.len() > 0,
+            );
+        }
+        match r {
+            Ok(()) => Ok(j2),
+            Err(e) => {
+                let ghost t = seg@.skip(j2 as int);
+                self.all = Ghost(all2 + t);
+                proof {
+                    assert(old(self).all@ + seg@.subrange(j as int, j2 as int) + t =~= old(self).all@
+                        + seg@.skip(j as int));
+                    assert forall|u: Seq<u8>, f: bool| #[trigger]
+                        rfc_uni_stream(self.all@ + u, f, self.seen0@) == (self.emitted@, Some(e)) by {
+                        assert(all2 + (t + u) =~= self.all@ + u);
+                        assert(rfc_uni_stream(all2 + (t + u), f, self.seen0@) == (self.emitted@, Some(e)));
+                    }
+                }
+                Err(e)
+            },
+        }
+
+    }
+
+    /// Consumes the frame the held bytes complete, if any: they hold at most one frame (`at_most_one`).
+    fn settle_b(&mut self, events: &mut CapVec<UniEvent>, Tracked(bud): Tracked<&mut Budget>) -> (r: Result<(), u64>)
+        requires
+            old(bud).n() >= c_uni_frame() * old(self).buf@.len() + c_set(),
+            live_s(*old(self)),
+            old(self).kind is Control,
+            old(self).skip == 0,
+            at_most_one(old(self).buf@),
+            old(events).wf(),
+            old(events)@.len() < old(events).cap(),
+        ensures
+            same_id(*old(self), *final(self)),
+            grew(*old(self), *final(self), old(events)@, final(events)@),
+            final(self).all@ == old(self).all@,
+            final(self).buf.wf(),
+            final(events).wf(),
+            final(events).cap() == old(events).cap(),
+            final(events)@.len() <= old(events)@.len() + 1,
+            final(events)@.len() > old(events)@.len() ==> final(self).buf@.len() == 0 && tok(final(self).ctrl)
+                == 0,
+            tok(final(self).ctrl) <= tok(old(self).ctrl),
+            match r {
+                Ok(()) => {
+                    &&& wf_live(*final(self))
+                    &&& (old(bud).n() - final(bud).n()) + c_uni_frame() * final(self).buf@.len() <= c_uni_frame() * old(self).buf@.len()
+                        + c_set()
+                    // all of it consumed (at `c_cf()` per byte) or none of it, an incomplete frame
+                    &&& (old(bud).n() - final(bud).n()) + c_cf() * final(self).buf@.len() <= c_cf() * old(self).buf@.len() + c_set()
+                    &&& final(self).buf@.len() == 0 || (final(self).buf@ == old(self).buf@ && one_frame(
+                        old(self).buf@,
+                    ))
+                    &&& 2 * ev_pairs(views(final(events)@.skip(old(events)@.len() as int))) + final(self).buf@.len() <= old(self).buf@.len()
+                },
+                Err(e) => {
+                    &&& dead_with(*final(self), e)
+                    &&& old(bud).n() - final(bud).n() <= c_uni_frame() * old(self).buf@.len() + c_set()
+                    &&& old(bud).n() - final(bud).n() <= c_cf() * old(self).buf@.len() + c_set()
+                    &&& 2 * ev_pairs(views(final(events)@.skip(old(events)@.len() as int))) <= old(self).buf@.len()
+                },
+            },
+    {
+        let ghost ev0 = events@;
+        let ghost b = self.buf@;
+        let ghost st1 = self.ctrl;
+        let ghost e1 = self.emitted@;
+        tick(Tracked(bud), 1);
+        let res = control_frame_b(self.buf.as_slice(), &mut self.ctrl, events, Tracked(bud));
+        let ghost mine = views(events@.skip(ev0.len() as int));
+        self.emitted = Ghost(e1 + mine);
+        match res {
+            Err(e) => {
+                proof {
+                    assert(events@.skip(ev0.len() as int) =~= Seq::<UniEvent>::empty());
+                    assert(views(Seq::<UniEvent>::empty()) =~= Seq::<SpecUniEvent>::empty());
+                    lemma_settle_err(self.all@, self.seen0@, e1, st1, b, mine, e);
+                }
+                Err(e)
+            },
+            Ok((k, s)) => {
+                proof {
+                    if k == 0 || s > 0 {
+                        assert(events@.skip(ev0.len() as int) =~= Seq::<UniEvent>::empty());
+                        assert(views(Seq::<UniEvent>::empty()) =~= Seq::<SpecUniEvent>::empty());
+                    }
+                    lemma_settle_one(self.all@, self.seen0@, e1, st1, b, mine, self.ctrl, k as nat, s);
+                }
+                let Ghost(_wd) = self.buf.drop_front_b(k, Tracked(bud));
+                self.skip = s;
+                proof {
+                    assert(self.buf@ == b.skip(k as int));
+                }
+                Ok(())
+            },
+        }
+    }
+
+    /// Discards the next bytes of `seg` that belong to a skipped unknown payload.
+    fn discard_b(&mut self, seg: &[u8], j: usize, Tracked(bud): Tracked<&mut Budget>) -> (r: usize)
+        requires
+            old(bud).n() >= 1,
+            live_s(*old(self)),
+            old(self).kind is Control,
+            old(self).skip > 0,
+            j < seg@.len(),
+        ensures
+            same_id(*old(self), *final(self)),
+            final(self).emitted@ == old(self).emitted@,
+            final(self).buf == old(self).buf,
+            final(self).ctrl == old(self).ctrl,
+            j < r <= seg@.len(),
+            final(self).all@ == old(self).all@ + seg@.subrange(j as int, r as int),
+            live_s(*final(self)),
+            old(bud).n() - final(bud).n() <= 1,
+    {
+        tick(Tracked(bud), 1);
+        let avail = seg.len() - j;
+        let d: usize = if self.skip < avail as u64 {
+            self.skip as usize
+        } else {
+            avail
+        };
+        let ghost p = seg@.subrange(j as int, j + d);
+        let ghost all1 = self.all@;
+        let ghost buf1 = self.buf@;
+        let ghost skip1 = self.skip;
+        self.skip = self.skip - d as u64;
+        self.all = Ghost(self.all@ + p);
+        proof {
+            assert(p.skip(d as int) =~= Seq::<u8>::empty());
+            assert forall|t: Seq<u8>, f: bool| #[trigger]
+                rfc_uni_stream(self.all@ + t, f, self.seen0@) == prepend(
+                    self.emitted@,
+                    tail_of(self.kind, self.ctrl, self.skip, self.buf@ + t, f),
+                ) by {
+                assert(all1 + (p + t) =~= self.all@ + t);
+                assert(buf1 + (p + t) =~= p + t);
+                assert(self.buf@ + t =~= p.skip(d as int) + t);
+                assert(rfc_uni_stream(all1 + (p + t), f, self.seen0@) == prepend(
+                    self.emitted@,
+                    tail_of(self.kind, self.ctrl, skip1, buf1 + (p + t), f),
+                ));
+                lemma_skip_discard(skip1, self.ctrl, p, d as nat, t, f);
+            }
+        }
+        j + d
+    }
+
+    /// With nothing held, parses frames straight from `seg[j..]` and keeps only its incomplete tail.
+    fn parse_direct_b(&mut self, seg: &[u8], j: usize, events: &mut CapVec<UniEvent>, Tracked(bud): Tracked<&mut Budget>) -> (r: Result<
+        (),
+        u64,
+    >)
+        requires
+            old(bud).n() >= c_stp() * (seg@.len() - j) + c_tail(),
+            live_s(*old(self)),
+            old(self).kind is Control,
+            old(self).skip == 0,
+            old(self).buf@.len() == 0,
+            j < seg@.len(),
+            old(events).wf(),
+            old(events)@.len() + ((seg@.len() - j) as nat + tok(old(self).ctrl)) / 3 <= old(events).cap(),
+        ensures
+            same_id(*old(self), *final(self)),
+            grew(*old(self), *final(self), old(events)@, final(events)@),
+            final(self).all@ == old(self).all@ + seg@.skip(j as int),
+            final(self).buf.wf(),
+            final(events).wf(),
+            final(events).cap() == old(events).cap(),
+            match r {
+                Ok(()) => {
+                    &&& wf_live(*final(self))
+                    &&& (old(bud).n() - final(bud).n()) + c_uni_frame() * final(self).buf@.len() <= c_stp() * (seg@.len() - j) + c_tail()
+                    &&& 2 * ev_pairs(views(final(events)@.skip(old(events)@.len() as int))) + final(self).buf@.len() <= seg@.len() - j
+                },
+                Err(e) => {
+                    &&& dead_with(*final(self), e)
+                    &&& old(bud).n() - final(bud).n() <= c_stp() * (seg@.len() - j)
+                    &&& 2 * ev_pairs(views(final(events)@.skip(old(events)@.len() as int))) <= seg@.len() - j
+                },
+            },
+    {
+        hide(rfc_uni_stream);
+        hide(rfc_control);
+        hide(rfc_frame_header);
+        let s = slice_subrange(seg, j, seg.len());
+        let ghost ev0 = events@;
+        let ghost all1 = self.all@;
+        let ghost buf1 = self.buf@;
+        let ghost st1 = self.ctrl;
+        let ghost e1 = self.emitted@;
+        proof {
+            assert(s@ =~= seg@.skip(j as int));
+        }
+        tick(Tracked(bud), 1);
+        let res = control_frames_b(s, &mut self.ctrl, events, Tracked(bud));
+        self.emitted = Ghost(e1 + views(events@.skip(ev0.len() as int)));
+        self.all = Ghost(self.all@ + s@);
+        let ghost mine = views(events@.skip(ev0.len() as int));
+        proof {
+            assert forall|t: Seq<u8>, f: bool|
+                #![trigger rfc_uni_stream(self.all@ + t, f, self.seen0@)]
+                rfc_uni_stream(self.all@ + t, f, self.seen0@) == prepend(
+                    e1,
+                    rfc_control(s@ + t, st1, f),
+                ) by {
+                assert(all1 + (s@ + t) =~= self.all@ + t);
+                assert(buf1 + (s@ + t) =~= s@ + t);
+                assert(rfc_uni_stream(all1 + (s@ + t), f, self.seen0@) == prepend(
+                    e1,
+                    tail_of(self.kind, st1, 0, buf1 + (s@ + t), f),
+                ));
+                lemma_skipping_zero(st1, s@ + t, f);
+            }
+        }
+        match res {
+            Err(e) => Err(e),
+            Ok((n, sk)) => {
+                let tail = slice_subrange(s, n, s.len());
+                // It fits (UNI_BUF_CAP): 2 per byte.
+                let Ghost(_wp) = self.buf.push_slice_b(tail, Tracked(bud));
+                proof {
+                }
+                self.skip = sk;
+                proof {
+                    assert(tail@ =~= s@.skip(n as int));
+                    assert(self.buf@ =~= s@.skip(n as int));
+                    assert forall|t: Seq<u8>, f: bool| #[trigger]
+                        rfc_uni_stream(self.all@ + t, f, self.seen0@) == prepend(
+                            self.emitted@,
+                            tail_of(self.kind, self.ctrl, self.skip, self.buf@ + t, f),
+                        ) by {
+                        let x = skipping(sk, self.ctrl, self.buf@ + t, f);
+                        assert(e1 + (mine + x.0) =~= self.emitted@ + x.0);
+                    }
+                }
+                Ok(())
+            },
+        }
+    }
+
+    /// Moves just enough of `seg[j..]` into `buf` to complete its frame: one byte while the header is incomplete, then
+    /// the rest of the frame. The header is parsed from `buf`'s first 16 bytes at most (N5).
+    fn top_up_b(&mut self, seg: &[u8], j: usize, Tracked(bud): Tracked<&mut Budget>) -> (r: usize)
+        requires
+            old(bud).n() >= 2 * (seg@.len() - j) + 18,
+            live_s(*old(self)),
+            old(self).kind is Control,
+            old(self).skip == 0,
+            old(self).buf@.len() > 0,
+            one_frame(old(self).buf@),
+            j < seg@.len(),
+        ensures
+            same_id(*old(self), *final(self)),
+            final(self).emitted@ == old(self).emitted@,
+            final(self).ctrl == old(self).ctrl,
+            final(self).skip == old(self).skip,
+            j < r <= seg@.len(),
+            final(self).all@ == old(self).all@ + seg@.subrange(j as int, r as int),
+            final(self).buf@ == old(self).buf@ + seg@.subrange(j as int, r as int),
+            live_s(*final(self)),
+            at_most_one(final(self).buf@),
+            // the header parse (at most 17), the push (2 per byte) and 1: no term in the bytes held
+            old(bud).n() - final(bud).n() <= 2 * (r - j) + 18,
+            // a call that goes on holds an incomplete header (at most 16 bytes) or a complete frame
+            r < seg@.len() ==> final(self).buf@.len() <= 16 || (rfc_frame_header(final(self).buf@) matches Some(
+                (h, _, len),
+            ) && final(self).buf@.len() == h + len),
+    {
+        let bl = self.buf.len();
+        let q = self.buf.as_slice();
+        let m = if bl < 16 {
+            bl
+        } else {
+            16
+        };
+        let hp = slice_subrange(q, 0, m);
+        proof {
+            assert(hp@ =~= q@.take(m as int));
+            crate::request::lemma_header_take(q@, m as int);
+            lemma_frame_header_bounds(q@);
+        }
+        // The header parse's proved cost: at most c_fhdr() (17).
+        let fh = parse_frame_header_w_b(hp, Tracked(bud));
+        let need: usize = match fh {
+            FrameHeader::Incomplete => 1,
+            FrameHeader::Complete { len, hdr_len, .. } => hdr_len + len as usize - bl,
+        };
+        let avail = seg.len() - j;
+        let k = if avail < need {
+            avail
+        } else {
+            need
+        };
+        let piece = slice_subrange(seg, j, j + k);
+        let ghost all1 = self.all@;
+        let ghost buf1 = self.buf@;
+        proof {
+            lemma_top_up_shape(buf1, piece@);
+        }
+        // It fits: `buf` plus `piece` is at most one frame (UNI_BUF_CAP); 2 per byte.
+        let Ghost(_wp) = self.buf.push_slice_b(piece, Tracked(bud));
+        proof {
+        }
+        self.all = Ghost(self.all@ + piece@);
+        proof {
+            lemma_split_append(all1, self.seen0@, self.emitted@, self.kind, self.ctrl, self.skip, buf1, piece@);
+            if k < avail {
+                if let FrameHeader::Complete { len, hdr_len, .. } = fh {
+                    crate::request::lemma_header_extend(buf1, piece@);
+                }
+            }
+        }
+        // The header parse's and the push's costs, and 1 for this fn's own steps.
+        tick(Tracked(bud), 1);
+        j + k
+    }
+
+    /// QPACK streams emit no events, so only `buf` and the result change. While an instruction is held, one byte at a
+    /// time completes it (at most 11 held); then the rest is scanned in place and only its incomplete tail is kept.
+    /// `consume_qpack` on the Budget API.
+    fn consume_qpack_b(&mut self, seg: &[u8], fin: bool, Tracked(bud): Tracked<&mut Budget>) -> (r: Result<(), u64>)
+        requires
+            old(bud).n() >= c_csm() * (seg@.len() + 1),
+            wf_live(*old(self)),
+            old(self).kind is QpackEncoder || old(self).kind is QpackDecoder,
+        ensures
+            final(self).all@ == old(self).all@ + seg@,
+            final(self).seen0@ == old(self).seen0@,
+            final(self).kind == old(self).kind,
+            final(self).done == old(self).done,
+            final(self).emitted@ == old(self).emitted@,
+            final(self).ctrl == old(self).ctrl,
+            final(self).skip == old(self).skip,
+            final(self).buf.wf(),
+            rfc_uni_stream(final(self).all@, fin, final(self).seen0@) == (
+                final(self).emitted@,
+                err_of(r),
+            ),
+            r is Ok ==> !fin && wf_live(*final(self)),
+            old(bud).n() - final(bud).n() <= c_csm() * (seg@.len() + 1),
+    {
+        let ghost all0 = self.all@;
+        let ghost bs0 = bud.n();
+        let mut j: usize = 0;
+        proof {
+            assert(all0 + seg@.take(0) =~= all0);
+        }
+        while j < seg.len() && self.buf.len() > 0
+            invariant
+                j <= seg@.len(),
+                all0 == old(self).all@,
+                self.kind == old(self).kind,
+                self.seen0@ == old(self).seen0@,
+                self.done == old(self).done,
+                self.emitted@ == old(self).emitted@,
+                self.ctrl == old(self).ctrl,
+                self.skip == old(self).skip,
+                self.kind is QpackEncoder || self.kind is QpackDecoder,
+                self.all@ == all0 + seg@.take(j as int),
+                wf_live(*self),
+                // per byte held: a 1-byte push (2; 75 allowed, the rest slack since the byteq fill), a scan of at
+                // most 12 bytes (13 * 13), `drop_front` (0; 2 allowed) and 1
+                bs0 == old(bud).n(),
+                bs0 >= c_csm() * (seg@.len() + 1),
+                bs0 - bud.n() <= 247 * j,
+            decreases seg@.len() - j,
+        {
+            let piece = slice_subrange(seg, j, j + 1);
+            let ghost all1 = self.all@;
+            let ghost b0 = self.buf@;
+            // It fits: `buf` plus `piece` is at most one frame (UNI_BUF_CAP); 2 per byte.
+            tick(Tracked(bud), 1);
+            let Ghost(_wp) = self.buf.push_slice_b(piece, Tracked(bud));
+            proof {
+            }
+            self.all = Ghost(all1 + piece@);
+            let ghost b = self.buf@;
+            proof {
+                lemma_split_append(all1, self.seen0@, self.emitted@, self.kind, self.ctrl, self.skip, b0, piece@);
+                assert(piece@ =~= seg@.subrange(j as int, j + 1));
+                assert(all0 + seg@.take(j as int) + seg@.subrange(j as int, j + 1) =~= all0 + seg@.take(j + 1));
+            }
+            let scanned = if let UniKind::QpackEncoder = self.kind {
+                process_encoder_stream_b(self.buf.as_slice(), Tracked(bud))
+            } else {
+                process_decoder_stream_b(self.buf.as_slice(), Tracked(bud))
+            };
+            match scanned {
+                Ok(n) => {
+                    proof {
+                        lemma_qpack_keep(self.all@, self.seen0@, self.emitted@, self.kind, self.ctrl, b, n as nat);
+                    }
+                    let Ghost(_wd) = self.buf.drop_front_b(n, Tracked(bud));
+                    j = j + 1;
+                },
+                Err(e) => {
+                    let ghost t = seg@.skip(j + 1);
+                    self.all = Ghost(all0 + seg@);
+                    proof {
+                        assert(all1 + piece@ + t =~= all0 + seg@);
+                        lemma_qpack_dead(all1 + piece@, self.seen0@, self.emitted@, self.kind, self.ctrl, b, e, t);
+                    }
+                    return Err(e);
+                },
+            }
+        }
+        if j < seg.len() {
+            // Nothing held: scan the rest in place and keep only its incomplete tail.
+            let s = slice_subrange(seg, j, seg.len());
+            let ghost all1 = self.all@;
+            proof {
+                assert(s@ =~= seg@.skip(j as int));
+                assert(all1 + s@ =~= all0 + seg@);
+                lemma_split_append(all1, self.seen0@, self.emitted@, self.kind, self.ctrl, self.skip, self.buf@, s@);
+                assert(self.buf@ + s@ =~= s@);
+            }
+            self.all = Ghost(all0 + seg@);
+            tick(Tracked(bud), 1);
+            let scanned = if let UniKind::QpackEncoder = self.kind {
+                process_encoder_stream_b(s, Tracked(bud))
+            } else {
+                process_decoder_stream_b(s, Tracked(bud))
+            };
+            match scanned {
+                Ok(n) => {
+                    proof {
+                        lemma_qpack_keep(self.all@, self.seen0@, self.emitted@, self.kind, self.ctrl, s@, n as nat);
+                    }
+                    let tail = slice_subrange(s, n, s.len());
+                    // It fits: the unscanned tail of an instruction (UNI_BUF_CAP); 2 per byte.
+                    let Ghost(_wp) = self.buf.push_slice_b(tail, Tracked(bud));
+                    proof {
+                    }
+                    proof {
+                        assert(self.buf@ =~= s@.skip(n as int));
+                    }
+                },
+                Err(e) => {
+                    proof {
+                        assert(self.all@ + Seq::<u8>::empty() =~= self.all@);
+                        lemma_qpack_dead(self.all@, self.seen0@, self.emitted@, self.kind, self.ctrl, s@, e, Seq::empty());
+                    }
+                    return Err(e);
+                },
+            }
+        } else {
+            proof {
+                assert(seg@.take(j as int) =~= seg@);
+            }
+        }
+        proof {
+            lemma_qpack_end(*self, fin);
+        }
+        if fin {
+            return Err(H3_CLOSED_CRITICAL_STREAM);
+        }
+        Ok(())
+    }
 }
 
 } // verus!
