@@ -147,10 +147,10 @@ proof fn lemma_sat_timers(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_pee
     requires
         sat_base(z, zc, tp, tp_peer),
     ensures
-        conn_step_on_datagram(z, z, 1, 0, Seq::empty(), None, 0, Seq::empty()),
+        conn_step_on_datagram(z, z, 1, 0, Seq::empty(), None, 0, sat_rand()),
         conn_step_poll_transmit(z, z, 0, None),
         next_timeout_ok(z, z.lc.lc.deadline_spec()),
-        conn_step_on_timeout(z, z, 0, Seq::empty()),
+        conn_step_on_timeout(z, z, 0, sat_rand()),
         conn_step_on_reset_candidate(z, z, Seq::new(16, |_i: int| 0u8), 0),
 {
     assert(!z.paths.paths.has(1));
@@ -169,7 +169,7 @@ proof fn lemma_sat_tls(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_peer: 
         conn_step_crypto_write(z, z, PacketKind::Initial, Seq::empty()),
         conn_step_crypto_drop(z, z),
         conn_step_on_peer_params(z, z, tp_peer, 0),
-        conn_step_on_handshake_complete(z, z, Seq::empty(), 0, Seq::empty()),
+        conn_step_on_handshake_complete(z, z, Seq::empty(), 0, sat_rand()),
         conn_step_on_tls_alert(z, z, 0, 0),
 {
     lemma_sat_crypto(z);
@@ -216,7 +216,7 @@ proof fn lemma_sat_accept(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_pee
         sat_base(z, zc, tp, tp_peer),
     ensures
         plain_wf(sat_first(z.v_odcid_spec())),
-        conn_step_accept(sat_first(z.v_odcid_spec()), 1200, 0, 0, Seq::empty(), tp, Some(z)),
+        conn_step_accept(sat_first(z.v_odcid_spec()), 1200, 0, 0, sat_rand(), tp, Some(z)),
 {
     lemma_sat_crypto(z);
     assert(z.v_client_scid_spec() =~= Seq::<u8>::empty());

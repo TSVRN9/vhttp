@@ -685,6 +685,11 @@ pub open spec fn sat_first(dcid: Seq<u8>) -> SpecPlain {
     }
 }
 
+/// A `rand` argument the exec methods can be given: `RAND_LEN` bytes.
+pub open spec fn sat_rand() -> Seq<u8> {
+    Seq::new(RAND_LEN as nat, |_i: int| 0u8)
+}
+
 /// What `sat_ConnApi`'s view `z` meets: `conn_inv`, and for each method one input and one result meeting its ensures
 /// under its requires, the result's view meeting `conn_inv` (every ensures has `wf`). Each call may tick nothing, so
 /// every cost clause holds with no work; the getters, `has_backlog` and `next_timeout` return their spec values;
@@ -694,12 +699,12 @@ pub open spec fn conn_sat(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_pee
     &&& conn_inv(zc)
     // accept: a client Initial accepted into `z`.
     &&& plain_wf(sat_first(z.v_odcid_spec()))
-    &&& conn_step_accept(sat_first(z.v_odcid_spec()), 1200, 0, 0, Seq::empty(), tp, Some(z))
+    &&& conn_step_accept(sat_first(z.v_odcid_spec()), 1200, 0, 0, sat_rand(), tp, Some(z))
     // on_datagram: no packet on a path the connection does not have.
-    &&& conn_step_on_datagram(z, z, 1, 0, Seq::empty(), None, 0, Seq::empty())
+    &&& conn_step_on_datagram(z, z, 1, 0, Seq::empty(), None, 0, sat_rand())
     &&& conn_step_poll_transmit(z, z, 0, None)
     &&& next_timeout_ok(z, z.lc.lc.deadline_spec())
-    &&& conn_step_on_timeout(z, z, 0, Seq::empty())
+    &&& conn_step_on_timeout(z, z, 0, sat_rand())
     &&& 0 >= v_crypto_read_len(z, PacketKind::Initial, 0)
     &&& conn_step_crypto_read(z, z, PacketKind::Initial, 0, Seq::empty(), Seq::empty())
     &&& conn_step_crypto_write(z, z, PacketKind::Initial, Seq::empty())
@@ -707,7 +712,7 @@ pub open spec fn conn_sat(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_pee
     &&& conn_step_crypto_drop(z, z)
     &&& peer_tp_wf(tp_peer@)
     &&& conn_step_on_peer_params(z, z, tp_peer, 0)
-    &&& conn_step_on_handshake_complete(z, z, Seq::empty(), 0, Seq::empty())
+    &&& conn_step_on_handshake_complete(z, z, Seq::empty(), 0, sat_rand())
     &&& conn_step_on_tls_alert(z, z, 0, 0)
     &&& conn_step_stream_write(z, z, 0, Seq::empty(), false, Err(()))
     &&& conn_step_stream_reset(z, z, 0, 0)
