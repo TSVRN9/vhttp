@@ -1,0 +1,149 @@
+//! The pipeline's relations over `SpecConn` (quic::pipeline, spike S8): a received datagram opened against the
+//! connection's receive keys and largest packet numbers, handed to `on_datagram`, its reset tail to
+//! `on_reset_candidate`; the 1-RTT refeed once the handshake completes; the accepting datagram. Each is the
+//! composition of `conn_step_*` (conn_step.rs), opaque, revealed only where a caller assembles or takes it apart
+//! (S8 finding 4). `H3ServerApi`'s and `QuicServerApi`'s relations compose them.
+use vstd::prelude::*;
+
+use super::conn_step::*;
+use super::conn_view::SpecConn;
+#[allow(unused_imports)]
+use super::conn_vocab::*;
+use crate::aead::SpecKeyPair;
+use crate::cid::LOCAL_CID_LEN;
+use crate::datagram::{PathId, SpecPlain};
+use crate::header::{rfc_header, rfc_long_header, LongType, SpecHeader};
+use crate::payload::PacketKind;
+use crate::pipeline::rx_keys;
+use crate::protect::{rfc_open_datagram, SpecRx};
+use crate::tp::TransportParams;
+
+verus! {
+
+/// The largest packet number received per space, as `pipeline::open_for` reads them.
+pub open spec fn largest3(c: SpecConn) -> Seq<Option<u64>> {
+    seq![
+        c.v_recv(PacketKind::Initial).largest_spec(),
+        c.v_recv(PacketKind::Handshake).largest_spec(),
+        c.v_recv(PacketKind::OneRtt).largest_spec(),
+    ]
+}
+
+/// `pipeline::open_for`: the datagram opened with the 1-RTT keys gated on completion (RFC 9001 §5.7).
+pub open spec fn rx_of(c: SpecConn, keys: Seq<Option<SpecKeyPair>>, d: Seq<u8>) -> SpecRx {
+    rfc_open_datagram(d, rx_keys(keys, c.v_live(PacketKind::OneRtt)), largest3(c))
+}
+
+/// `pipeline::receive`'s middle state `c1`: after `on_datagram`, before the reset tail.
+pub open spec fn pipe_mid(
+    c0: SpecConn,
+    rx: SpecRx,
+    d: Seq<u8>,
+    path: PathId,
+    now: u64,
+    rand: Seq<u8>,
+    c1: SpecConn,
+    c2: SpecConn,
+) -> bool {
+    &&& conn_step_on_datagram(c0, c1, path, d.len() as usize, rx.packets, rx.error, now, rand)
+    &&& match rx.reset_tail {
+        Some(t) => conn_step_on_reset_candidate(c1, c2, t, now),
+        None => c2 == c1,
+    }
+}
+
+/// `pipeline::receive(c, d, path, now, rand, keys)`: every packet of the opened datagram to `on_datagram` (counted
+/// on its path even with none, RFC 9000 §8.1), then a reset tail to `on_reset_candidate` (§10.3.1).
+#[verifier::opaque]
+pub open spec fn pipe_receive_step(
+    c0: SpecConn,
+    keys: Seq<Option<SpecKeyPair>>,
+    d: Seq<u8>,
+    path: PathId,
+    now: u64,
+    rand: Seq<u8>,
+    c2: SpecConn,
+) -> bool {
+    d.len() <= usize::MAX && exists|c1: SpecConn| #[trigger] pipe_mid(c0, rx_of(c0, keys, d), d, path, now, rand, c1, c2)
+}
+
+pub open spec fn header_dcid(h: SpecHeader) -> Seq<u8> {
+    match h {
+        SpecHeader::Long { dcid, .. } => dcid,
+        SpecHeader::Short { dcid, .. } => dcid,
+        SpecHeader::UnsupportedVersion { dcid, .. } => dcid,
+    }
+}
+
+/// `pipeline::all_to`: every packet of `rx`, and its error's header, has Destination Connection ID `dcid`.
+pub open spec fn all_to_spec(rx: SpecRx, dcid: Seq<u8>) -> bool {
+    &&& forall|i: int| 0 <= i < rx.packets.len() ==> (#[trigger] rx.packets[i]).dcid == dcid
+    &&& rx.error matches Some((_, h)) ==> h.dcid == dcid
+}
+
+/// `pipeline::refeed_one_rtt(c, d, path, now, rand, keys)`: only an open, complete connection is refed; only the
+/// 1-RTT packet can open; it is processed only if it, and any error, has the first header's DCID (RFC 9000 §12.2); the
+/// datagram was already counted, so it counts 0 bytes.
+#[verifier::opaque]
+pub open spec fn refeed_step(
+    c: SpecConn,
+    keys: Seq<Option<SpecKeyPair>>,
+    d: Seq<u8>,
+    path: PathId,
+    now: u64,
+    rand: Seq<u8>,
+    n: SpecConn,
+) -> bool {
+    if !c.v_live(PacketKind::OneRtt) || !(c.v_phase_spec() is Open) {
+        n == c
+    } else {
+        match rfc_header(d, LOCAL_CID_LEN as nat) {
+            None => n == c,
+            Some(h) => {
+                let rx = rx_of(c, seq![None, None, keys[2]], d);
+                if all_to_spec(rx, header_dcid(h)) {
+                    conn_step_on_datagram(c, n, path, 0, rx.packets, rx.error, now, rand)
+                } else {
+                    n == c
+                }
+            },
+        }
+    }
+}
+
+/// `pipeline::accept_datagram(d, path, now, rand, local_tp, keys)`: a client Initial whose first packet (or error
+/// header) carries the first header's DCID, accepted by `Connection::accept`, then the whole datagram to
+/// `on_datagram`. `c0` is the accepted connection before its first datagram.
+pub open spec fn accept_mid(
+    d: Seq<u8>,
+    path: PathId,
+    now: u64,
+    rand: Seq<u8>,
+    local_tp: TransportParams,
+    keys: Seq<Option<SpecKeyPair>>,
+    c0: SpecConn,
+    c: SpecConn,
+) -> bool {
+    let rx = rfc_open_datagram(d, rx_keys(keys, false), seq![None, None, None]);
+    let p = if rx.packets.len() > 0 { rx.packets[0] } else { rx.error->Some_0.1 };
+    &&& rfc_long_header(d) matches Some(SpecHeader::Long { ty: LongType::Initial, dcid, .. }) && p.dcid == dcid
+    &&& rx.packets.len() > 0 || rx.error is Some
+    &&& conn_step_accept(p, d.len() as usize, path, now, rand, local_tp, Some(c0))
+    &&& conn_step_on_datagram(c0, c, path, d.len() as usize, rx.packets, rx.error, now, rand)
+}
+
+/// What `accept_datagram` returned: no connection, or one reached by `accept_mid`.
+#[verifier::opaque]
+pub open spec fn accept_datagram_step(
+    d: Seq<u8>,
+    path: PathId,
+    now: u64,
+    rand: Seq<u8>,
+    local_tp: TransportParams,
+    keys: Seq<Option<SpecKeyPair>>,
+    r: Option<SpecConn>,
+) -> bool {
+    r matches Some(c) ==> exists|c0: SpecConn| #[trigger] accept_mid(d, path, now, rand, local_tp, keys, c0, c)
+}
+
+} // verus!

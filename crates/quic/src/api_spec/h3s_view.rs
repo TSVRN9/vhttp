@@ -1,0 +1,64 @@
+//! `SpecH3Server`: the view of the h3-over-QUIC glue (today's `quic::h3_server::H3Server`, `H3ServerApi`'s planned
+//! `H3ServerG<C, H>`, design §9.6): the connection's and h3's views, the pending response queue, and the ghost write
+//! history `H3Server` keeps (`emitted`, `written`, `dropped`). The accessors below have `H3Server`'s names and bodies,
+//! so its ensures read the same over the view. `reset_ids` is 9b4 D12's reset-id set (fill H3-4); no relation of
+//! today's reads it.
+use vstd::prelude::*;
+
+use super::conn_view::SpecConn;
+use h3::api_spec::h3_view::SpecH3;
+
+verus! {
+
+/// One queued response write: stream, bytes, how far written, FIN.
+pub struct SpecPending {
+    pub id: u64,
+    pub data: Seq<u8>,
+    pub off: nat,
+    pub fin: bool,
+}
+
+pub struct SpecH3Server {
+    pub conn: SpecConn,
+    pub h3: SpecH3,
+    /// h3 has opened its control stream (`start`).
+    pub started: bool,
+    pub pending: Seq<SpecPending>,
+    pub reset_ids: Set<u64>,
+    /// Per stream, every byte h3 emitted, every byte passed to `stream_write`, and the streams whose queue was purged.
+    pub emitted: spec_fn(u64) -> Seq<u8>,
+    pub written: spec_fn(u64) -> Seq<u8>,
+    pub dropped: Set<u64>,
+}
+
+impl SpecH3Server {
+    pub open spec fn v_conn_spec(&self) -> SpecConn {
+        self.conn
+    }
+
+    pub open spec fn v_h3_spec(&self) -> SpecH3 {
+        self.h3
+    }
+
+    pub open spec fn v_started_spec(&self) -> bool {
+        self.started
+    }
+
+    pub open spec fn v_idle_spec(&self) -> bool {
+        self.pending.len() == 0
+    }
+
+    pub open spec fn v_emitted(&self, id: u64) -> Seq<u8> {
+        (self.emitted)(id)
+    }
+
+    pub open spec fn v_written(&self, id: u64) -> Seq<u8> {
+        (self.written)(id)
+    }
+
+    pub open spec fn v_dropped(&self, id: u64) -> bool {
+        self.dropped.contains(id)
+    }
+}
+
+} // verus!

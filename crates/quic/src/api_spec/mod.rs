@@ -1,0 +1,13 @@
+//! The scaffold's spec layer for quic (SC-3, design §5.3, §9.6, §9.10): the connection's view `SpecConn`,
+//! `Connection`'s spec vocabulary over it, the step relations `ConnApi` (Task 20) ensures, the pipeline's relations,
+//! the route and recovery views, and `H3ServerApi`'s view and relations (Task 21). Spec only: no exec fn lives here.
+//! conn_vocab.rs and conn_step.rs are written by tools/sc_conn_view.py, h3s_ensures.rs by tools/sc_rel.py
+//! (tools/sc_rel/h3s.json); `--check` tells whether they still match their sources.
+pub mod conn_api;
+pub mod conn_step;
+pub mod conn_view;
+pub mod conn_vocab;
+pub mod h3s_compose;
+pub mod h3s_ensures;
+pub mod h3s_view;
+pub mod pipe_step;

@@ -15,6 +15,7 @@ pub mod ack;
 pub mod ack_track;
 pub mod aead;
 pub mod amp;
+pub mod api_spec;
 pub use byteq::avl;
 pub mod cid;
 pub mod codes;
