@@ -1,4 +1,5 @@
 //! Exec mirrors of the spec machine's leaf layers (Vc, Ec, Cm, U16): bounded fields are real, payloads ghost.
+#[allow(unused_imports)]
 use crate::ch_machine::*;
 use vstd::prelude::*;
 
@@ -97,13 +98,23 @@ impl XVc {
 
     pub proof fn lemma_n(&self)
         requires self.wf(),
-        ensures self.n < 0x100_0000,
+        ensures
+            self.n < 0x100_0000,
+            self@.k == 0 ==> self.n == 0,
+            self@.k == 1 ==> self.n < 0x100,
+            self@.k == 2 ==> self.n < 0x1_0000,
     {}
 
     pub fn kge(&self, x: u32) -> (r: bool)
         requires self.wf(),
         ensures r == (self@.k >= x as nat),
     { self.k.ge(x) }
+
+    /// The saturated byte count.
+    pub fn kget(&self) -> (r: u32)
+        requires self.wf(),
+        ensures r as nat == if self@.k < u32::MAX as nat { self@.k } else { u32::MAX as nat },
+    { self.k.get() }
 
     pub fn kis(&self, x: u32) -> (r: bool)
         requires self.wf(), x < u32::MAX,
@@ -136,7 +147,12 @@ impl View for XEc {
 }
 
 impl XEc {
-    pub closed spec fn wf(&self) -> bool { self.hv.wf() && self.lv.wf() }
+    pub open spec fn wf(&self) -> bool { self.hv.wf() && self.lv.wf() }
+
+    pub fn dup(&self) -> (r: XEc)
+        requires self.wf(),
+        ensures r.wf(), r@ == self@,
+    { XEc { hv: self.hv.dup(), lv: self.lv.dup() } }
 
     pub fn new() -> (r: XEc)
         ensures r.wf(), r@ == ec_init(),
@@ -256,6 +272,7 @@ impl XU16 {
             let x = (self.hi as u16) * 256 + b as u16;
             self.odd = false;
             self.list = Ghost(self.list@.push(x));
+            let _ = x;
         }
     }
 }
