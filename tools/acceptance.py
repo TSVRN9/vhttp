@@ -436,7 +436,11 @@ def main(argv):
             sh = '::'.join([segs[0]] + segs[i:]) if i is not None else segs[0] + '::' + segs[-1]
             return sh if sh in cur else k
         ob = {norm_old(l.strip()) for l in open(old, encoding='utf-8') if l.strip() and not l.lstrip().startswith('#')}
-        for p in sorted(set(bl) - ob - {k for k, par in split.items() if par in ob}): fail.append(f'baseline line not in the merge-base baseline (the baseline only shrinks): {p}')
+        def root_of(k):  # a split of a split counts with the first parent (step_held_b -> step_held -> step)
+            seen = set()
+            while k in split and k not in seen: seen.add(k); k = split[k]
+            return k
+        for p in sorted(set(bl) - ob - {k for k in split if root_of(k) in ob}): fail.append(f'baseline line not in the merge-base baseline (the baseline only shrinks): {p}')
     for path, name, body in allowed:
         if vacuous(body): fail.append(f'vacuous allowed spec fn (body true, a match with all arms true, or a catch-all/Err arm true): {path}::{name}')
     try:

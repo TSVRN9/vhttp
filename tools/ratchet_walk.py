@@ -33,12 +33,13 @@ def short(k):
 
 
 def parse(text, mode):
-    d = {}
+    d, splits = {}, {}
     for l in text.splitlines():
         if not l.strip() or l.lstrip().startswith('#'):
             continue
         if mode == 'lines':  # the acceptance baseline: KEY, or KEY split-of PARENT (the same gap, keyed as its parent)
             d[short(l.strip().split(' split-of ')[-1])] = 0
+            if ' split-of ' in l: splits[short(l.strip().split(' split-of ')[0])] = short(l.strip().split(' split-of ')[-1])
         elif mode == 'ids':
             d[l.split('\t')[0]] = 0
         elif mode == 'merged':
@@ -62,6 +63,11 @@ def parse(text, mode):
             if f[1] in d:
                 raise Fail('duplicate ceilings line for %s' % f[1])
             d[f[1]] = int(f[2])
+    if mode == 'lines':  # a split of a split counts with the first parent
+        for k in list(d):
+            r, seen = k, set()
+            while r in splits and r not in seen: seen.add(r); r = splits[r]
+            if r != k: d.pop(k, None); d[r] = 0
     return d
 
 
