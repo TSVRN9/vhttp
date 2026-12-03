@@ -323,7 +323,7 @@ Existing-gate abbreviations: V = `scripts/verify.sh` (verus verify of all crates
 | C19 LOAD-SENSITIVE GATE | 2 | 9b4 T7a, sc GT-1; sc FD-8 close (2026-11-23) | ct-check exact step pins + CPU hang guards, lint-scripts.sh + wallclock-allow.txt (unproved scripts) | verified checker (cat-C19); convert the 9b5 sites (load-sensitive-9b5) | M | partial |
 | C20 RFC SCOPE | 1 | sc Task 4 Step 0 re-review (2026-11-23) | scoped model `rfc_dh_zero_abort` at the one site (mutant SC4-V2) | clauses over scoped `rfc_*` models; quote scope metadata (rca-rfc-scope) | I | partial |
 | C21 MERGE RESIDUE | 1 | sc Task 16 lane merge b8ae403 (found 2026-12-01) | scripts/conflict-markers.sh (quick.sh, verify.sh; unproved script) | verified checker (cat-C21) | S | partial |
-| C22 DUAL-BUILD DIVERGENCE | 1 | sc Task 19 0abbbc9/dd3d9fb (found 2026-12-03) | quick.sh's plain build before Verus; verify.sh's test gate | none needed (a failed build ships nothing) | S | caught |
+| C22 DUAL-BUILD DIVERGENCE | 1 | sc Task 19 0abbbc9/dd3d9fb (found 2026-12-03) | quick.sh's plain build before Verus; verify.sh's test gate | none needed (a failed build ships nothing); `vcache test CRATE` in the per-task dev loop (Task 21) | S | caught |
 | C23 CONTRACT CONSTANT DOES NOT COMPOSE | 1 | sc Task 20 (found 2026-12-03) | none | proof obligations: Task 23's `lemma_turn_cost` and `lemma_mem_sum` | M | open |
 
 Counts are findings (a grouped entry such as "T1a-i I1-I4" counts once per group, preflights once per phase); an entry tagged with two classes is counted in both.

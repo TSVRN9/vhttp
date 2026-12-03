@@ -4,7 +4,7 @@ ctcore: vstd
 ctmir: ctcore vstd
 h3: byteq vest_lib vstd wire
 quic: byteq crypto h3 vest_lib vstd wire
-quictls: crypto h3 quic tls vstd
+quictls: byteq crypto h3 quic tls vstd
 server: h3 libc quic quictls tls
 tls: byteq crypto vstd
 wire: vest_lib vstd

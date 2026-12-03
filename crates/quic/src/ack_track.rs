@@ -1526,7 +1526,10 @@ proof fn lemma_walk(r: Seq<(u64, u64)>, k: nat)
     }
 }
 
-/// Range `i` of `build_ack`'s frame is range `i + 1` of `r`.
+/// Range `i` of `build_ack`'s frame is range `i + 1` of `r`. Its own Z3 process: in the module's shared one it was
+/// seed-fragile (0.36M to over 12M across seeds once an unrelated module joined the crate; RCA
+/// 2026-11-16-smt-order-fragility's class).
+#[verifier::spinoff_prover]
 proof fn lemma_ack_range_is(r: Seq<(u64, u64)>, k: nat, delay: u64, i: int)
     requires
         ranges_ok(r),
@@ -1540,7 +1543,13 @@ proof fn lemma_ack_range_is(r: Seq<(u64, u64)>, k: nat, delay: u64, i: int)
     lemma_walk(r, i as nat);
     assert(a.ranges.take(i) =~= g.take(i));
     assert(a.ranges[i] == g[i]);
+    // Each step of the arithmetic, so no step is left to the solver's search.
+    assert(r[0].0 <= r[0].1 && r[i + 1].0 <= r[i + 1].1);
     assert(r[i + 1].1 + 1 < r[i].0);
+    assert(a.largest - a.first_range == r[0].0);
+    assert(spec_ack_smallest(a.largest - a.first_range, a.ranges.take(i)) == r[i].0);
+    assert(g[i].0 == r[i].0 - r[i + 1].1 - 2);
+    assert(g[i].1 == r[i + 1].1 - r[i + 1].0);
 }
 
 /// `build_ack`'s frame has valid ranges and fits its varints.

@@ -42,3 +42,16 @@ BUILD.
   `cfg(verus_keep_ghost)` was added to the `check-cfg` lists of h3, quic, quictls and shell.
   `tools/sc_conn_view.py`, the generator of `conn_vocab.rs` and `conn_step.rs`, emits the same attribute, and its
   `--check` passes.
+
+## Merged in: Task 21's report of the same defect (formerly `2026-12-03-spec-import-plain-build.md`)
+
+Task 21 found the same defect independently. Its RCA is folded in here, so the class has one RCA (coordinator,
+2026-12-03).
+- **A second instance.** Task 21's first commit (59c92da) repeated the named spec-fn imports in its four new `api.rs`
+  files (tls, h3, quic `h3_server_api.rs`, quictls). It gated them under `cfg(verus_keep_ghost)` itself (6605219).
+- **The class's other form.** A `cfg(verus_keep_ghost)`-only item used from exec code. It compiles under Verus and not
+  in the plain build, the same divergence the other way round.
+- **The escape, as Task 21 read it.** `scripts/test-gate.sh`, which builds every crate without ghost code, runs only
+  in the full quick.sh and verify.sh. The per-task dev loop (`vcache quick` / `vcache seeds`) did not run it.
+- **The catch it proposed.** `vcache test CRATE` for each crate a task changes, so the divergence shows on the task's
+  branch. quick.sh's plain build before Verus (above) now does this inside the Verus step for every target.

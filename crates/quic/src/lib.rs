@@ -30,6 +30,7 @@ pub mod flow;
 pub mod frags;
 pub mod frame;
 pub mod h3_server;
+pub mod h3_server_api;
 pub mod handshake;
 pub mod header;
 pub mod hp;

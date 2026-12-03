@@ -490,6 +490,7 @@ dependencies = [
 name = "quictls"
 version = "0.1.0"
 dependencies = [
+ "byteq",
  "crypto",
  "h3",
  "quic",
