@@ -1193,6 +1193,221 @@ impl Recovery {
             Self::lemma_parts_slot(old(self), self, j as int, x);
         }
     }
+
+    /// Ring positions: the `j`-th from `h` wraps once at most.
+    proof fn lemma_ring_ix(h: int, j: int)
+        requires
+            0 <= h < N,
+            0 <= j < N,
+        ensures
+            (h + j) % (N as int) == if h + j < N {
+                h + j
+            } else {
+                h + j - N
+            },
+    {
+    }
+
+    /// The ring with batch `x` written at its end.
+    proof fn lemma_ring_push(old: &Recovery, new: &Recovery, x: Batch)
+        requires
+            old.parts_ok(),
+            old.len < N,
+            new.head == old.head,
+            new.len == old.len + 1,
+            new.fifo@ == old.fifo@.update((old.head + old.len) % (N as int), x),
+        ensures
+            forall|j: int| 0 <= j < old.len ==> #[trigger] new.at(j) == old.at(j),
+            new.at(old.len as int) == x,
+            new.backlog_v() == old.backlog_v().push(bview(x)),
+            forall|j: int|
+                0 <= j < N && (j - new.head + N) % (N as int) >= new.len ==> #[trigger] new.fifo@[j] == old.fifo@[j]
+                    && (j - old.head + N) % (N as int) >= old.len,
+    {
+        let h = old.head as int;
+        let l = old.len as int;
+        Self::lemma_ring_ix(h, l);
+        assert forall|j: int| 0 <= j < old.len implies #[trigger] new.at(j) == old.at(j) by {
+            Self::lemma_ring_ix(h, j);
+        }
+        assert(new.backlog_v() =~= old.backlog_v().push(bview(x)));
+        assert forall|j: int| 0 <= j < N && (j - new.head + N) % (N as int) >= new.len implies #[trigger] new.fifo@[j]
+            == old.fifo@[j] && (j - old.head + N) % (N as int) >= old.len by {
+            Self::lemma_ring_ix(0, if j - h + N < N { j - h + N } else { j - h });
+        }
+    }
+
+    pub fn push_batch(
+        &mut self,
+        k: PacketKind,
+        lost: bool,
+        tree: Tree<SentRecord>,
+        recs: Ghost<Seq<SpecRecord>>,
+        Tracked(b): Tracked<&mut Budget>,
+    )
+        requires
+            old(self).wf_r(),
+            old(self).v().backlog.len() < MAX_RECORDS,
+            0 < recs@.len(),
+            recs@.len() == seq(tree).len(),
+            forall|i: int| 0 <= i < recs@.len() ==> rec_matches(#[trigger] seq(tree)[i].1, recs@[i]),
+            forall|i: int|
+                0 <= i < recs@.len() ==> old(self).v().cc.contains_key(#[trigger] recs@[i].path) && recs@[i].size
+                    <= MAX_DATAGRAM,
+            avl_wf(tree),
+            forall|i: int| 0 <= i < seq(tree).len() ==> (#[trigger] seq(tree)[i]).1.rec_ok(),
+            forall|i: int|
+                0 <= i < recs@.len() ==> (#[trigger] recs@[i]).epoch <= old(self).v().cc[recs@[i].path].epoch,
+            bl_count(old(self).v(), k) + recs@.len() <= old(self).v().space_count[sp(k)],
+            forall|q: PathId|
+                bl_bytes(old(self).v(), k, q) + bytes_on(recs@, q) <= #[trigger] sb(old(self).v(), sp(k), q),
+            forall|q: PathId|
+                #[trigger] sb(old(self).v(), sp(k), q) - bl_bytes(old(self).v(), k, q) - bytes_on(recs@, q)
+                    <= MAX_DATAGRAM * (old(self).v().space_count[sp(k)] - bl_count(old(self).v(), k)
+                    - recs@.len()),
+            old(b).n() >= x_rec(0),
+        ensures
+            final(self).wf_r(),
+            rec_step_push(old(self).v(), final(self).v(), k, lost, recs@),
+            old(b).n() - final(b).n() <= x_rec(0),
+    {
+        proof {
+            lemma_rec_cost_values();
+            let o = old(self).v();
+            assert(o.space_count[sp(k)] <= o.records_total);
+            assert(bwf(Batch { tree, space: sp(k) as usize, gen: o.space_gen[sp(k)], lost, recs, next: Ghost(0) })) by {
+                assert forall|j: int| 0 <= j < seq(tree).len() implies rec_matches(#[trigger] seq(tree)[j].1, recs@[0 + j]) by {}
+            }
+        }
+        tick(Tracked(b), 1);
+        let i = Self::idx(k);
+        let x = Batch { tree, space: i, gen: self.space_gen[i], lost, recs, next: Ghost(0) };
+        let p = (self.head + self.len) % N;
+        let _blank = self.fifo.replace(p, x);
+        self.len = self.len + 1;
+        if lost {
+            proof {
+                lemma_lost_le(old(self).backlog_v(), old(self).space_gen@, i as nat);
+            }
+            self.lost_n[i] = self.lost_n[i] + 1;
+        }
+        proof {
+            Self::lemma_push_done(old(self), self, x, k, lost, recs@);
+        }
+    }
+
+    /// `push_batch`'s state: the ring grew by `x` and the lost count of its space by `lost`.
+    #[verifier::spinoff_prover]
+    proof fn lemma_push_done(old: &Recovery, new: &Recovery, x: Batch, k: PacketKind, lost: bool, recs: Seq<SpecRecord>)
+        requires
+            old.wf_r(),
+            old.v().backlog.len() < MAX_RECORDS,
+            0 < recs.len(),
+            forall|i: int|
+                0 <= i < recs.len() ==> old.v().cc.contains_key(#[trigger] recs[i].path) && recs[i].size
+                    <= MAX_DATAGRAM,
+            forall|i: int| 0 <= i < recs.len() ==> (#[trigger] recs[i]).epoch <= old.v().cc[recs[i].path].epoch,
+            bl_count(old.v(), k) + recs.len() <= old.v().space_count[sp(k)],
+            forall|q: PathId| bl_bytes(old.v(), k, q) + bytes_on(recs, q) <= #[trigger] sb(old.v(), sp(k), q),
+            forall|q: PathId|
+                #[trigger] sb(old.v(), sp(k), q) - bl_bytes(old.v(), k, q) - bytes_on(recs, q) <= MAX_DATAGRAM * (
+                old.v().space_count[sp(k)] - bl_count(old.v(), k) - recs.len()),
+            bwf(x),
+            x.space == sp(k),
+            x.gen == old.space_gen[sp(k)],
+            x.lost == lost,
+            x.recs@ == recs,
+            x.next@ == 0,
+            new.fifo.wf(),
+            new.fifo.cap() == old.fifo.cap(),
+            new.fifo@ == old.fifo@.update((old.head + old.len) % (N as int), x),
+            new.head == old.head,
+            new.len == old.len + 1,
+            new.lost_n@ == if lost {
+                old.lost_n@.update(sp(k), (old.lost_n[sp(k)] + 1) as u64)
+            } else {
+                old.lost_n@
+            },
+            new.slots == old.slots,
+            new.n == old.n,
+            new.pto_count == old.pto_count,
+            new.loss_time == old.loss_time,
+            new.probes_owed == old.probes_owed,
+            new.probe_first == old.probe_first,
+            new.burst_sent == old.burst_sent,
+            new.ack_only_last == old.ack_only_last,
+            new.mark_next == old.mark_next,
+            new.space_count == old.space_count,
+            new.space_gen == old.space_gen,
+            new.records_total == old.records_total,
+            new.td0 == old.td0,
+            new.td1 == old.td1,
+        ensures
+            new.wf_r(),
+            rec_step_push(old.v(), new.v(), k, lost, recs),
+    {
+        let o = old.v();
+        let sx = SpecRecBatch { lost, space: sp(k) as nat, gen: o.space_gen[sp(k)], records: recs, next: 0 };
+        assert(bview(x) == sx);
+        Self::lemma_ring_push(old, new, x);
+        Self::lemma_v_frame_ring(old, new);
+        let v = new.v();
+        assert(v.backlog == o.backlog.push(sx));
+        assert(v == (SpecRecovery { backlog: o.backlog.push(sx), ..o }));
+        lemma_pres_push(o, v, k, lost, recs);
+        assert forall|j: int| 0 <= j < new.len implies #[trigger] bwf(new.at(j)) by {
+            if j < old.len {
+                assert(new.at(j) == old.at(j));
+            }
+        }
+        assert forall|j: int| 0 <= j < N && (j - new.head + N) % (N as int) >= new.len implies #[trigger] blank_ok(
+            new.fifo@[j],
+        ) by {}
+        assert forall|j: int| 0 <= j < 3 implies #[trigger] new.lost_n[j] == lost_cnt(
+            new.backlog_v(),
+            new.space_gen@,
+            j as nat,
+        ) by {
+            lemma_lost_push(old.backlog_v(), sx, old.space_gen@, j as nat);
+            vstd::array::lemma_array_index(new.lost_n, j);
+            vstd::array::lemma_array_index(old.lost_n, j);
+            assert(old.lost_n[j] == lost_cnt(old.backlog_v(), old.space_gen@, j as nat));
+            lemma_lost_le(old.backlog_v(), old.space_gen@, j as nat);
+            assert(new.backlog_v() == old.backlog_v().push(sx));
+            if lost && j == sp(k) {
+                assert(new.lost_n@[j] == old.lost_n@[j] + 1);
+            } else {
+                assert(new.lost_n@[j] == old.lost_n@[j]);
+            }
+        }
+        if old.len > 0 {
+            assert(new.at(0) == old.at(0));
+        } else {
+            assert(new.at(0) == x);
+            assert(recs.take(0) =~= Seq::<SpecRecord>::empty());
+        }
+        assert(new.prefix() == old.prefix());
+        assert forall|j: int| 0 <= j < new.n implies (#[trigger] new.slots@[j]).run@ == slot_fold(
+            new.slots@[j],
+            new.prefix(),
+        ) by {}
+    }
+
+    /// The view fields that read the slots and teardown, when only the ring moved.
+    proof fn lemma_v_frame_ring(old: &Recovery, new: &Recovery)
+        requires
+            new.slots == old.slots,
+            new.n == old.n,
+            new.td0 == old.td0,
+            new.td1 == old.td1,
+        ensures
+            new.v().rtt == old.v().rtt,
+            new.v().cc == old.v().cc,
+            new.v().space_bytes == old.v().space_bytes,
+            new.v().teardown == old.v().teardown,
+    {
+        assert(new.v().space_bytes =~= old.v().space_bytes);
+    }
 }
 
 } // verus!

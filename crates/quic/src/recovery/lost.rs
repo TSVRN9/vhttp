@@ -129,4 +129,15 @@ proof fn lemma_lost_pending_s(s: Seq<SpecRecBatch>, gens: Seq<u32>)
     }
 }
 
+/// At most one per batch.
+pub proof fn lemma_lost_le(s: Seq<SpecRecBatch>, gens: Seq<u32>, i: nat)
+    ensures
+        lost_cnt(s, gens, i) <= s.len(),
+    decreases s.len(),
+{
+    if s.len() > 0 {
+        lemma_lost_le(s.skip(1), gens, i);
+    }
+}
+
 } // verus!
