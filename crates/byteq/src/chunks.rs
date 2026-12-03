@@ -53,6 +53,15 @@ impl<T: Elem> Chunks<T> {
         &&& forall|j: int| 0 <= j < self.outer@.len() ==> #[trigger] self.chunk_ok(j)
     }
 
+    /// What callers may use of `wf`.
+    pub proof fn lemma_wf(&self)
+        requires
+            self.wf(),
+        ensures
+            self@.len() <= MAX_LINES,
+    {
+    }
+
     /// The element at `i` is in chunk `i / CHUNK` at `i % CHUNK`.
     proof fn lemma_at(&self, i: int)
         requires
@@ -301,6 +310,102 @@ impl<T: Elem> Chunks<T> {
     }
 }
 
+/// The chunks a run of pushes from length `l0` to `l1` opens: the multiples of `CHUNK` in `[l0, l1)`.
+pub open spec fn chunks_opens(l0: nat, l1: nat) -> nat {
+    ((l1 + CHUNK - 1) / (CHUNK as int) - (l0 + CHUNK - 1) / (CHUNK as int)) as nat
+}
+
+/// What `push_w_b` charges from length `l0` to `l1` (F-H3 H3-1): 3 a push, `CHUNK` more a chunk opened, and the outer
+/// list's allocation with its slots when the run starts empty.
+pub open spec fn chunks_cost(l0: nat, l1: nat) -> nat {
+    (3 * (l1 - l0) + CHUNK * chunks_opens(l0, l1) + if l0 == 0 && l1 > 0 {
+        1 + MAX_CHUNKS
+    } else {
+        0
+    }) as nat
+}
+
+/// One push opens a chunk exactly at a multiple of `CHUNK`.
+pub proof fn lemma_chunks_cost_one(l: nat)
+    ensures
+        chunks_cost(l, l + 1) == 3 + if l % (CHUNK as nat) == 0 {
+            CHUNK + if l == 0 {
+                1 + MAX_CHUNKS
+            } else {
+                0
+            }
+        } else {
+            0
+        },
+{
+    let c = CHUNK as int;
+    let li = l as int;
+    vstd::arithmetic::div_mod::lemma_fundamental_div_mod(li, c);
+    if li % c == 0 {
+        vstd::arithmetic::div_mod::lemma_div_multiples_vanish_fancy(li / c + 1, 0, c);
+        vstd::arithmetic::div_mod::lemma_div_multiples_vanish_fancy(li / c, c - 1, c);
+    } else {
+        vstd::arithmetic::div_mod::lemma_div_multiples_vanish_fancy(li / c + 1, li % c, c);
+        vstd::arithmetic::div_mod::lemma_div_multiples_vanish_fancy(li / c + 1, li % c - 1, c);
+    }
+}
+
+/// Runs add: the cost from `l0` to `l2` is the cost to `l1` and on.
+pub proof fn lemma_chunks_cost_add(l0: nat, l1: nat, l2: nat)
+    requires
+        l0 <= l1 <= l2,
+    ensures
+        chunks_cost(l0, l2) == chunks_cost(l0, l1) + chunks_cost(l1, l2),
+{
+    let c = CHUNK as int;
+    vstd::arithmetic::div_mod::lemma_div_is_ordered(l0 + c - 1, l1 + c - 1, c);
+    vstd::arithmetic::div_mod::lemma_div_is_ordered(l1 + c - 1, l2 + c - 1, c);
+    assert(CHUNK * chunks_opens(l0, l2) == CHUNK * chunks_opens(l0, l1) + CHUNK * chunks_opens(l1, l2))
+        by (nonlinear_arith)
+        requires
+            chunks_opens(l0, l2) == chunks_opens(l0, l1) + chunks_opens(l1, l2),
+    ;
+}
+
+/// A run of `k` pushes costs at most `5·k + CHUNK + 1 + MAX_CHUNKS`: at most `k / CHUNK + 1` chunks open in it.
+pub proof fn lemma_chunks_cost(l0: nat, l1: nat)
+    requires
+        l0 <= l1,
+    ensures
+        chunks_cost(l0, l1) <= 5 * (l1 - l0) + CHUNK + 1 + MAX_CHUNKS,
+{
+    let c = CHUNK as int;
+    let k = l1 - l0;
+    let a = (l0 + c - 1) / c;
+    let b = (l1 + c - 1) / c;
+    vstd::arithmetic::div_mod::lemma_fundamental_div_mod(l0 + c - 1, c);
+    vstd::arithmetic::div_mod::lemma_fundamental_div_mod(l1 + c - 1, c);
+    vstd::arithmetic::div_mod::lemma_fundamental_div_mod(k, c);
+    assert(c * b <= c * (a + k / c + 1) + c - 1) by (nonlinear_arith)
+        requires
+            l1 + c - 1 == c * b + (l1 + c - 1) % c,
+            l0 + c - 1 == c * a + (l0 + c - 1) % c,
+            k == c * (k / c) + k % c,
+            0 <= (l1 + c - 1) % c < c,
+            0 <= (l0 + c - 1) % c < c,
+            0 <= k % c < c,
+            l1 == l0 + k,
+    ;
+    assert(b <= a + k / c + 1) by (nonlinear_arith)
+        requires
+            c * b <= c * (a + k / c + 1) + c - 1,
+            c == 32,
+    ;
+    vstd::arithmetic::div_mod::lemma_div_is_ordered(l0 + c - 1, l1 + c - 1, c);
+    assert(c * (b - a) <= 2 * k + c) by (nonlinear_arith)
+        requires
+            0 <= b - a <= k / c + 1,
+            c == 32,
+            k >= 0,
+            c * (k / c) <= k,
+    ;
+}
+
 // ---- The budget forms (FD-7 T17, L-QB): twins of `push_w`, `replace_w` and `free_some_w`, ticking a `Budget` in place of
 // the `Ghost<nat>`. The old fns stay for the callers that have not converted.
 
@@ -315,9 +420,13 @@ impl<T: Elem> Chunks<T> {
             final(self).wf(),
             final(self)@ == old(self)@.push(x),
             old(bud).n() - final(bud).n() <= 4 + CHUNK + MAX_CHUNKS,
+            old(bud).n() - final(bud).n() == chunks_cost(old(self)@.len(), old(self)@.len() + 1),
     {
         let ghost o = self.outer@;
         let ghost l = self.len as int;
+        proof {
+            lemma_chunks_cost_one(l as nat);
+        }
         if self.len % CHUNK == 0 {
             if self.len == 0 {
                 tick(Tracked(bud), (1 + MAX_CHUNKS) as u64);
