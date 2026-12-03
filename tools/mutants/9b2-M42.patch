@@ -1,8 +1,8 @@
-diff --git a/crates/quic/src/streams/mod.rs b/crates/quic/src/streams/mod.rs
+diff --git a/crates/quic/src/streams.rs b/crates/quic/src/streams.rs
 index 4fa1efc..ec1d20c 100644
---- a/crates/quic/src/streams/mod.rs
-+++ b/crates/quic/src/streams/mod.rs
-@@ -1725,11 +1725,8 @@ pub open spec fn c_feed(f: SpecFrame) -> nat {
+--- a/crates/quic/src/streams.rs
++++ b/crates/quic/src/streams.rs
+@@ -1693,11 +1693,8 @@ pub open spec fn c_feed(f: SpecFrame) -> nat {
  /// (`c_feed`), a STOP_SENDING's reset (`c_sfree`) and the entry's removal (`c_gc`). Excluded: the id lookup's scan
  /// and the entries' growth (Q20, docs/rca/2026-11-12-cost-sweep.md, 9b4).
  pub open spec fn c_srx(f: SpecFrame) -> nat {
