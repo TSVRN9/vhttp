@@ -635,8 +635,9 @@ fl=$(grep -n '^                    let Ghost(c4) = free(l3);$' "$ccq/ranges.rs" 
 sed -i 's/^                    let Ghost(c4) = free(l3);$/                    free(l3);/; s/^                        work = work + c3 + c4;$/                        work = work + c3;/' "$ccq/ranges.rs"
 expect_fail "cost-charge: add's left-neighbour detach drops free's cost (ranges.rs, 9b2 Task 8a)" "crates/quic/src/ranges.rs:$fl: RangeSet::take_left drops the cost free returns" cc
 cfresh
-once '^        while c < n && self\.slots\[c\]\.1 <= b$' "$ccq/send_stream.rs"
-sl=$(grep -n '^        while c < n && self.slots\[c\].1 <= b$' "$ccq/send_stream.rs" | cut -d: -f1)
+# the first match: the old close_slots (its budgeted twin, later in the file, has the same loop head)
+sl=$(grep -n '^        while c < n && self.slots\[c\].1 <= b$' "$ccq/send_stream.rs" | head -n 1 | cut -d: -f1)
+[ -n "$sl" ] || die "cost-charge demo: close_slots' while not found in the copy"
 # close_slots' first charge, the one inside that while (the first `work = work + 1;` after it)
 cl=$(awk -v w="$sl" 'NR > w && /^                work = work \+ 1;$/ { print NR; exit }' "$ccq/send_stream.rs")
 [ -n "$cl" ] || die "cost-charge demo: close_slots' charge not found in the copy"
