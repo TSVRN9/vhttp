@@ -1952,6 +1952,592 @@ impl Recovery {
             assert(old(self).space_gen[0] == 0 ==> old(self).td0 is None);
         }
     }
+
+    /// The ring with its front batch rewritten in place.
+    proof fn lemma_ring_front(old: &Recovery, new: &Recovery, x: Batch)
+        requires
+            old.parts_ok(),
+            old.len > 0,
+            new.head == old.head,
+            new.len == old.len,
+            new.fifo@ == old.fifo@.update(old.head as int, x),
+        ensures
+            new.at(0) == x,
+            forall|j: int| 1 <= j < old.len ==> #[trigger] new.at(j) == old.at(j),
+            new.backlog_v() == old.backlog_v().update(0, bview(x)),
+            forall|j: int|
+                0 <= j < N && (j - new.head + N) % (N as int) >= new.len ==> #[trigger] new.fifo@[j] == old.fifo@[j],
+    {
+        let h = old.head as int;
+        Self::lemma_ring_ix(h, 0);
+        assert forall|j: int| 1 <= j < old.len implies #[trigger] new.at(j) == old.at(j) by {
+            Self::lemma_ring_ix(h, j);
+        }
+        assert(new.backlog_v() =~= old.backlog_v().update(0, bview(x)));
+        assert forall|j: int| 0 <= j < N && (j - new.head + N) % (N as int) >= new.len implies #[trigger] new.fifo@[j]
+            == old.fifo@[j] by {
+            Self::lemma_ring_ix(0, if j - h + N < N { j - h + N } else { j - h });
+        }
+    }
+
+    /// The ring with its front batch retired: a blank in its slot, the head one on.
+    proof fn lemma_ring_pop(old: &Recovery, new: &Recovery, x: Batch)
+        requires
+            old.parts_ok(),
+            old.len > 0,
+            blank_ok(x),
+            new.head == (old.head + 1) % (N as int),
+            new.len == old.len - 1,
+            new.fifo@ == old.fifo@.update(old.head as int, x),
+        ensures
+            forall|j: int| 0 <= j < new.len ==> #[trigger] new.at(j) == old.at(j + 1),
+            new.backlog_v() == old.backlog_v().skip(1),
+            forall|j: int|
+                0 <= j < N && (j - new.head + N) % (N as int) >= new.len ==> #[trigger] blank_ok(new.fifo@[j]),
+    {
+        let h = old.head as int;
+        Self::lemma_ring_ix(h, 1);
+        assert forall|j: int| 0 <= j < new.len implies #[trigger] new.at(j) == old.at(j + 1) by {
+            Self::lemma_ring_ix(h, j + 1);
+            Self::lemma_ring_ix(new.head as int, j);
+        }
+        assert(new.backlog_v() =~= old.backlog_v().skip(1));
+        assert forall|j: int| 0 <= j < N && (j - new.head + N) % (N as int) >= new.len implies #[trigger] blank_ok(
+            new.fifo@[j],
+        ) by {
+            if j != h {
+                Self::lemma_ring_ix(0, if j - h + N < N { j - h + N } else { j - h });
+                Self::lemma_ring_ix(0, if j - new.head + N < N { j - new.head + N } else { j - new.head });
+                assert(blank_ok(old.fifo@[j]));
+            }
+        }
+    }
+
+    /// The maps after §7.6.2's response are `pc_apply`'s: each slot's fold over the batch decides `pc_declared`.
+    proof fn lemma_pc_maps(s2: Seq<PathSlot>, s3: Seq<PathSlot>, n: nat, d: SpecRecovery, recs: Seq<SpecRecord>, mad: u64)
+        requires
+            n <= MAX_PATHS,
+            s2.len() == 4,
+            s3.len() == 4,
+            distinct(s2, n),
+            d.cc == smap(s2, n, f_cc()),
+            d.rtt == smap(s2, n, f_rtt()),
+            forall|m: int|
+                0 <= m < n ==> (#[trigger] s2[m]).run@ == pc_fold(
+                    recs,
+                    s2[m].id,
+                    cc_key(s2[m].cc@.epoch),
+                    rtt_key(s2[m].rtt@.first_sample_time),
+                ),
+            forall|m: int| 0 <= m < 4 ==> {
+                let o = s2[m];
+                let x = #[trigger] s3[m];
+                let hit = m < n && o.run@.best > pc_duration(o.rtt@, mad);
+                &&& x.id == o.id
+                &&& x.run == o.run
+                &&& x.bytes@ == o.bytes@
+                &&& x.touched@ == o.touched@
+                &&& x.cc@ == if hit {
+                    SpecPathCc { cwnd: MIN_CWND, recovery_start: None, ca_acked: 0, ..o.cc@ }
+                } else {
+                    o.cc@
+                }
+                &&& x.rtt@ == if hit {
+                    SpecPathRtt { min: o.rtt@.latest, ..o.rtt@ }
+                } else {
+                    o.rtt@
+                }
+            },
+        ensures
+            smap(s3, n, f_cc()) == pc_apply(d, recs, mad).cc,
+            smap(s3, n, f_rtt()) == pc_apply(d, recs, mad).rtt,
+            forall|k: int| 0 <= k < 3 ==> #[trigger] smap(s3, n, f_sb(k)) == smap(s2, n, f_sb(k)),
+    {
+        let p = pc_apply(d, recs, mad);
+        assert(distinct(s3, n)) by {
+            assert forall|a: int, c: int| 0 <= a < c < n implies (#[trigger] s3[a]).id != (#[trigger] s3[c]).id by {
+                assert(s3[a].id == s2[a].id && s3[c].id == s2[c].id);
+            }
+        }
+        assert forall|m: int| 0 <= m < n implies {
+            let q = (#[trigger] s2[m]).id;
+            (s2[m].run@.best > pc_duration(s2[m].rtt@, mad)) == pc_declared(
+                recs,
+                q,
+                d.cc[q],
+                d.rtt[q],
+                pc_duration(d.rtt[q], mad),
+            )
+        } by {
+            let q = s2[m].id;
+            lemma_smap_get(s2, n, f_cc(), m);
+            lemma_smap_get(s2, n, f_rtt(), m);
+            lemma_fold_congr(recs, q, cc_key(s2[m].cc@.epoch), rtt_key(s2[m].rtt@.first_sample_time), d.cc[q], d.rtt[q]);
+            lemma_fold_declared(recs, q, d.cc[q], d.rtt[q], pc_duration(d.rtt[q], mad));
+        }
+        assert forall|q: u64| #[trigger] smap(s3, n, f_cc()).contains_key(q) == p.cc.contains_key(q) && (smap(
+            s3,
+            n,
+            f_cc(),
+        ).contains_key(q) ==> smap(s3, n, f_cc())[q] == p.cc[q]) by {
+            lemma_smap_total(s3, n, f_cc(), q);
+            lemma_smap_total(s2, n, f_cc(), q);
+            if exists|m: int| 0 <= m < n && (#[trigger] s2[m]).id == q {
+                let m = choose|m: int| 0 <= m < n && (#[trigger] s2[m]).id == q;
+                lemma_smap_get(s3, n, f_cc(), m);
+                lemma_smap_get(s2, n, f_cc(), m);
+                lemma_smap_get(s2, n, f_rtt(), m);
+            }
+            if exists|m: int| 0 <= m < n && (#[trigger] s3[m]).id == q {
+                let m = choose|m: int| 0 <= m < n && (#[trigger] s3[m]).id == q;
+                assert(s2[m].id == q);
+            }
+        }
+        assert(smap(s3, n, f_cc()) =~= p.cc);
+        assert forall|q: u64| #[trigger] smap(s3, n, f_rtt()).contains_key(q) == p.rtt.contains_key(q) && (smap(
+            s3,
+            n,
+            f_rtt(),
+        ).contains_key(q) ==> smap(s3, n, f_rtt())[q] == p.rtt[q]) by {
+            lemma_smap_total(s3, n, f_rtt(), q);
+            lemma_smap_total(s2, n, f_rtt(), q);
+            lemma_smap_total(s2, n, f_cc(), q);
+            if exists|m: int| 0 <= m < n && (#[trigger] s2[m]).id == q {
+                let m = choose|m: int| 0 <= m < n && (#[trigger] s2[m]).id == q;
+                lemma_smap_get(s3, n, f_rtt(), m);
+                lemma_smap_get(s2, n, f_rtt(), m);
+                lemma_smap_get(s2, n, f_cc(), m);
+            }
+            if exists|m: int| 0 <= m < n && (#[trigger] s3[m]).id == q {
+                let m = choose|m: int| 0 <= m < n && (#[trigger] s3[m]).id == q;
+                assert(s2[m].id == q);
+            }
+        }
+        assert(smap(s3, n, f_rtt()) =~= p.rtt);
+        assert forall|k: int| 0 <= k < 3 implies #[trigger] smap(s3, n, f_sb(k)) == smap(s2, n, f_sb(k)) by {
+            assert forall|m: int| 0 <= m < n implies (#[trigger] s3[m]).id == s2[m].id && f_sb(k)(s3[m]) == f_sb(k)(
+                s2[m],
+            ) by {}
+            lemma_smap_congr(s3, s2, n, f_sb(k), f_sb(k));
+        }
+    }
+
+    /// The common state of the two endings of `pump_front`: everything but the slots and ring is `mid`'s.
+    pub closed spec fn front_common(old: &Recovery, new: &Recovery, mid: SpecRecovery) -> bool {
+        &&& new.n == old.n
+        &&& new.pto_count == old.pto_count
+        &&& new.loss_time == old.loss_time
+        &&& new.probes_owed == old.probes_owed
+        &&& new.probe_first == old.probe_first
+        &&& new.burst_sent == old.burst_sent
+        &&& new.ack_only_last == old.ack_only_last
+        &&& new.mark_next == old.mark_next
+        &&& new.space_gen == old.space_gen
+        &&& new.space_count@.map_values(|x: u64| x as nat) == mid.space_count
+        &&& new.records_total as nat == mid.records_total
+        &&& new.td0 is None
+        &&& new.td1 is None
+        &&& new.fifo.wf()
+        &&& new.fifo.cap() == N
+    }
+
+    /// The front batch kept, one record further on.
+    #[verifier::spinoff_prover]
+    proof fn lemma_front_kept(
+        old: &Recovery,
+        new: &Recovery,
+        mad: u64,
+        now: u64,
+        live: bool,
+        bv: SpecRecBatch,
+        r: SpecRecord,
+        s2: Seq<PathSlot>,
+        fb2: Batch,
+    )
+        requires
+            old.wf_r(),
+            old.td0 is None,
+            old.td1 is None,
+            old.len > 0,
+            bv == bview(old.at(0)),
+            r == bv.records[bv.next as int],
+            live == (bv.gen == old.space_gen[bv.space as int]),
+            Self::front_common(old, new, if live { pump_account(old.v(), bv, r, now) } else { old.v() }),
+            new.slots@ == s2,
+            new.head == old.head,
+            new.len == old.len,
+            new.lost_n == old.lost_n,
+            new.fifo@ == old.fifo@.update(old.head as int, fb2),
+            bwf(fb2),
+            bview(fb2) == (SpecRecBatch { next: bv.next + 1, ..bv }),
+            distinct(s2, old.n as nat),
+            ({
+                let mid = if live { pump_account(old.v(), bv, r, now) } else { old.v() };
+                &&& smap(s2, old.n as nat, f_cc()) == mid.cc
+                &&& smap(s2, old.n as nat, f_rtt()) == mid.rtt
+                &&& forall|k: int| 0 <= k < 3 ==> #[trigger] smap(s2, old.n as nat, f_sb(k)) == mid.space_bytes[k]
+            }),
+            forall|m: int| 0 <= m < old.n ==> (#[trigger] s2[m]).run@ == slot_fold(s2[m], bv.records.take(bv.next + 1int)),
+        ensures
+            new.wf_r(),
+            rec_step_pump(old.v(), new.v(), mad, now),
+    {
+        let o = old.v();
+        let mid = if live { pump_account(o, bv, r, now) } else { o };
+        let b2 = SpecRecBatch { next: bv.next + 1, ..bv };
+        Self::lemma_ring_front(old, new, fb2);
+        assert(o.backlog[0] == bv);
+        assert(seq::<SentRecord>(None) =~= Seq::empty());
+        let v = new.v();
+        assert(v.space_bytes =~= mid.space_bytes);
+        assert(v.probes_owed =~= mid.probes_owed);
+        assert(v == (SpecRecovery { backlog: o.backlog.update(0, b2), ..mid }));
+        assert(bv.next + 1 < bv.records.len());
+        assert(rec_step_pump(o, v, mad, now));
+        lemma_pres_pump(o, v, mad, now);
+        assert forall|j: int| 0 <= j < new.len implies #[trigger] bwf(new.at(j)) by {
+            if j > 0 {
+                assert(new.at(j) == old.at(j));
+            }
+        }
+        assert forall|j: int| 1 <= j < new.len implies (#[trigger] new.at(j)).next@ == 0 by {
+            assert(new.at(j) == old.at(j));
+        }
+        assert forall|j: int| 0 <= j < N && (j - new.head + N) % (N as int) >= new.len implies #[trigger] blank_ok(
+            new.fifo@[j],
+        ) by {
+            assert(new.fifo@[j] == old.fifo@[j]);
+        }
+        assert forall|j: int| 0 <= j < 3 implies #[trigger] new.lost_n[j] == lost_cnt(
+            new.backlog_v(),
+            new.space_gen@,
+            j as nat,
+        ) by {
+            lemma_lost_front(old.backlog_v(), b2, old.space_gen@, j as nat);
+            vstd::array::lemma_array_index(new.lost_n, j);
+            vstd::array::lemma_array_index(old.lost_n, j);
+            assert(old.lost_n[j] == lost_cnt(old.backlog_v(), old.space_gen@, j as nat));
+        }
+        assert(new.prefix() == bv.records.take(bv.next + 1int));
+    }
+
+    /// The front batch retired: the ring moves on, every fold restarts, and a lost batch of a live space applies
+    /// §7.6.2 (`s3`: the slots after `pc_all`, or `s2` when it did not run).
+    #[verifier::spinoff_prover]
+    proof fn lemma_front_retired(
+        old: &Recovery,
+        new: &Recovery,
+        mad: u64,
+        now: u64,
+        live: bool,
+        bv: SpecRecBatch,
+        r: SpecRecord,
+        s2: Seq<PathSlot>,
+        s3: Seq<PathSlot>,
+    )
+        requires
+            old.wf_r(),
+            old.td0 is None,
+            old.td1 is None,
+            old.len > 0,
+            bv == bview(old.at(0)),
+            r == bv.records[bv.next as int],
+            bv.next + 1 == bv.records.len(),
+            live == (bv.gen == old.space_gen[bv.space as int]),
+            Self::front_common(old, new, if live { pump_account(old.v(), bv, r, now) } else { old.v() }),
+            new.head == (old.head + 1) % (N as int),
+            new.len == old.len - 1,
+            new.lost_n@ == if live && bv.lost {
+                old.lost_n@.update(bv.space as int, (old.lost_n[bv.space as int] - 1) as u64)
+            } else {
+                old.lost_n@
+            },
+            new.fifo@[old.head as int] == old.fifo@[old.head as int] || true,
+            blank_ok(new.fifo@[old.head as int]),
+            forall|j: int| 0 <= j < N && j != old.head ==> #[trigger] new.fifo@[j] == old.fifo@[j],
+            new.fifo@.len() == N,
+            distinct(s2, old.n as nat),
+            s2.len() == 4,
+            s3.len() == 4,
+            ({
+                let mid = if live { pump_account(old.v(), bv, r, now) } else { old.v() };
+                &&& smap(s2, old.n as nat, f_cc()) == mid.cc
+                &&& smap(s2, old.n as nat, f_rtt()) == mid.rtt
+                &&& forall|k: int| 0 <= k < 3 ==> #[trigger] smap(s2, old.n as nat, f_sb(k)) == mid.space_bytes[k]
+            }),
+            forall|m: int| 0 <= m < old.n ==> (#[trigger] s2[m]).run@ == slot_fold(s2[m], bv.records),
+            !(live && bv.lost) ==> s3 == s2,
+            (live && bv.lost) ==> forall|m: int| 0 <= m < 4 ==> {
+                let o = s2[m];
+                let x = #[trigger] s3[m];
+                let hit = m < old.n && o.run@.best > pc_duration(o.rtt@, mad);
+                &&& x.id == o.id
+                &&& x.run == o.run
+                &&& x.bytes@ == o.bytes@
+                &&& x.touched@ == o.touched@
+                &&& x.cc@ == if hit {
+                    SpecPathCc { cwnd: MIN_CWND, recovery_start: None, ca_acked: 0, ..o.cc@ }
+                } else {
+                    o.cc@
+                }
+                &&& x.rtt@ == if hit {
+                    SpecPathRtt { min: o.rtt@.latest, ..o.rtt@ }
+                } else {
+                    o.rtt@
+                }
+            },
+            forall|m: int| 0 <= m < 4 ==> same_proj(#[trigger] new.slots@[m], s3[m]),
+            forall|m: int| 0 <= m < old.n ==> (#[trigger] new.slots@[m]).run@ == run_empty(),
+        ensures
+            new.wf_r(),
+            rec_step_pump(old.v(), new.v(), mad, now),
+    {
+        let o = old.v();
+        let mid = if live { pump_account(o, bv, r, now) } else { o };
+        let n = old.n as nat;
+        let done = SpecRecovery { backlog: o.backlog.skip(1), ..mid };
+        let x = new.fifo@[old.head as int];
+        assert(new.fifo@ =~= old.fifo@.update(old.head as int, x));
+        Self::lemma_ring_pop(old, new, x);
+        assert(o.backlog[0] == bv);
+        assert(seq::<SentRecord>(None) =~= Seq::empty());
+        lemma_maps_same(new.slots@, s3, n);
+        if live && bv.lost {
+            assert(bv.records.take(bv.next + 1int) =~= bv.records);
+            Self::lemma_pc_maps(s2, s3, n, done, bv.records, mad);
+        }
+        let v = new.v();
+        let want = if live && bv.lost { pc_apply(done, bv.records, mad) } else { done };
+        assert(v.space_bytes =~= want.space_bytes);
+        assert(v.probes_owed =~= want.probes_owed);
+        assert(v.cc == want.cc);
+        assert(v.rtt == want.rtt);
+        assert(v == want);
+        assert(rec_step_pump(o, v, mad, now));
+        lemma_pres_pump(o, v, mad, now);
+        // `parts_ok`
+        assert(distinct(new.slots@, n)) by {
+            assert forall|a: int, c: int| 0 <= a < c < n implies (#[trigger] new.slots@[a]).id != (
+            #[trigger] new.slots@[c]).id by {
+                assert(same_proj(new.slots@[a], s3[a]) && same_proj(new.slots@[c], s3[c]));
+                if live && bv.lost {
+                    assert(s3[a].id == s2[a].id && s3[c].id == s2[c].id);
+                }
+            }
+        }
+        assert forall|j: int| 0 <= j < new.len implies #[trigger] bwf(new.at(j)) by {
+            assert(new.at(j) == old.at(j + 1));
+        }
+        assert forall|j: int| 1 <= j < new.len implies (#[trigger] new.at(j)).next@ == 0 by {
+            assert(new.at(j) == old.at(j + 1));
+        }
+        assert forall|j: int| 0 <= j < 3 implies #[trigger] new.lost_n[j] == lost_cnt(
+            new.backlog_v(),
+            new.space_gen@,
+            j as nat,
+        ) by {
+            lemma_lost_front(old.backlog_v(), bv, old.space_gen@, j as nat);
+            vstd::array::lemma_array_index(new.lost_n, j);
+            vstd::array::lemma_array_index(old.lost_n, j);
+            assert(old.lost_n[j] == lost_cnt(old.backlog_v(), old.space_gen@, j as nat));
+        }
+        if new.len > 0 {
+            assert(new.at(0) == old.at(1));
+            assert(new.at(0).recs@.take(0) =~= Seq::<SpecRecord>::empty());
+        }
+        assert(new.prefix() =~= Seq::<SpecRecord>::empty());
+    }
+
+    /// D18: the front batch's next record processed (accounted when its space is live), the batch advanced or retired,
+    /// and a retired lost batch of a live space answered by §7.6.2.
+    #[verifier::spinoff_prover]
+    fn pump_front(&mut self, mad: u64, now: u64, Tracked(b): Tracked<&mut Budget>) -> (res: Option<(bool, SentRecord)>)
+        requires
+            old(self).wf_r(),
+            old(self).td0 is None,
+            old(self).td1 is None,
+            old(self).len > 0,
+            old(b).n() >= c_pop() * 22 + 20,
+        ensures
+            final(self).wf_r(),
+            rec_step_pump(old(self).v(), final(self).v(), mad, now),
+            match (res, pump_report(old(self).v())) {
+                (None, None) => true,
+                (Some((l, p)), Some((l2, rec))) => l == l2 && rec_matches(p, rec) && p.rec_ok(),
+                _ => false,
+            },
+            old(b).n() - final(b).n() <= c_pop() * 22 + 20,
+    {
+        let ghost o = old(self).v();
+        let h = self.head;
+        proof {
+            Self::lemma_ring_ix(h as int, 0);
+            assert(old(self).at(0) == old(self).fifo@[h as int]);
+            assert(o.backlog[0] == bview(old(self).at(0)));
+            lemma_tree_len(old(self).td0);
+            lemma_tree_len(old(self).td1);
+        }
+        let fb = self.fifo.replace(h, Self::blank());
+        let Batch { tree, space: i, gen, lost, recs, next } = fb;
+        let ghost bv = bview(fb);
+        let ghost r = recs@[next@ as int];
+        proof {
+            assert(bwf(fb));
+            lemma_height21(tree);
+            assert(o.backlog[0] == bv);
+            assert(bv.records[bv.next as int] == r);
+        }
+        let (t2, _key, rec) = byteq::avl::pop_min_b(tree, Tracked(b));
+        proof {
+            assert(seq(tree)[0] == (_key, rec)) by {
+                assert(seq(tree) == seq![(_key, rec)] + seq(t2));
+            }
+            assert(rec_matches(seq(tree)[0].1, recs@[next@ + 0int]));
+            assert(rec_matches(rec, r));
+            assert(rec.rec_ok());
+            assert(o.cc.contains_key(r.path) && r.size <= MAX_DATAGRAM);
+        }
+        let live = gen == self.space_gen[i];
+        if live {
+            proof {
+                lemma_front_live(o);
+                lemma_smap_dom(old(self).slots@, old(self).n as nat, f_cc(), r.path);
+            }
+            let j = find_slot(&self.slots, self.n, rec.path, Tracked(b));
+            proof {
+                old(self).lemma_slot(j as int);
+                old(self).lemma_sb_slot(j as int, i as int);
+            }
+            let mut x = self.slots[j];
+            if lost {
+                x.cc.on_lost(rec.size, rec.time, rec.epoch, rec.path_datagram, now, Ghost(r));
+            } else {
+                x.cc.on_acked(rec.size, rec.time, rec.epoch, Ghost(r));
+            }
+            let base = if x.touched[i] {
+                x.bytes[i]
+            } else {
+                0
+            };
+            x.bytes[i] = if base >= rec.size {
+                base - rec.size
+            } else {
+                0
+            };
+            x.touched[i] = true;
+            self.slots[j] = x;
+            self.space_count[i] = self.space_count[i] - 1;
+            self.records_total = self.records_total - 1;
+            proof {
+                Self::lemma_set_slot(old(self), self, j as int, x);
+                let mid = pump_account(o, bv, r, now);
+                let os = old(self).slots@[j as int];
+                assert(o.cc[r.path] == os.cc@);
+                assert(smap(self.slots@, self.n as nat, f_cc()) =~= mid.cc);
+                assert(smap(self.slots@, self.n as nat, f_rtt()) == mid.rtt) by {
+                    assert(x.rtt@ == os.rtt@);
+                }
+                assert forall|k: int| 0 <= k < 3 implies #[trigger] smap(self.slots@, self.n as nat, f_sb(k))
+                    == mid.space_bytes[k] by {
+                    if k != i {
+                        assert(x.touched[k] == os.touched[k] && x.bytes[k] == os.bytes[k]);
+                    } else {
+                        assert(smap(self.slots@, self.n as nat, f_sb(k)) =~= o.space_bytes[k].insert(
+                            r.path,
+                            sub0(sb(o, k, r.path), r.size),
+                        ));
+                    }
+                }
+            }
+        }
+        let ghost s1 = self.slots@;
+        let ghost mid = if live {
+            pump_account(o, bv, r, now)
+        } else {
+            o
+        };
+        proof {
+            if !live {
+                assert(o.space_bytes =~= Seq::new(3, |k: int| smap(s1, self.n as nat, f_sb(k))));
+            }
+            assert(smap(s1, self.n as nat, f_cc()) == mid.cc);
+            assert(smap(s1, self.n as nat, f_rtt()) == mid.rtt);
+            assert forall|k: int| 0 <= k < 3 implies #[trigger] smap(s1, self.n as nat, f_sb(k)) == mid.space_bytes[k] by {}
+            assert(self.space_count@.map_values(|x: u64| x as nat) =~= mid.space_count);
+            assert(self.records_total as nat == mid.records_total);
+            // The account left every fold and its key alone.
+            assert forall|m: int| 0 <= m < self.n implies (#[trigger] s1[m]).run@ == old(self).slots@[m].run@
+                && s1[m].id == old(self).slots@[m].id && s1[m].cc@.epoch == old(self).slots@[m].cc@.epoch
+                && s1[m].rtt@ == old(self).slots@[m].rtt@ by {}
+        }
+        fold_all(
+            &mut self.slots,
+            self.n,
+            rec.time,
+            rec.acked_before,
+            rec.path,
+            rec.ack_eliciting,
+            rec.path_datagram,
+            rec.epoch,
+            Ghost(r),
+            Tracked(b),
+        );
+        let ghost s2 = self.slots@;
+        proof {
+            lemma_maps_same(s2, s1, self.n as nat);
+            let pre = recs@.take(next@ as int);
+            assert(old(self).prefix() == pre);
+            assert(recs@.take(next@ + 1int) =~= pre.push(r));
+            assert forall|m: int| 0 <= m < self.n implies (#[trigger] s2[m]).run@ == slot_fold(s2[m], recs@.take(next@ + 1int)) by {
+                lemma_fold_push(pre, r, s2[m].id, cc_key(s2[m].cc@.epoch), rtt_key(s2[m].rtt@.first_sample_time));
+                assert(s2[m].run@ == run_step(s1[m].run@, r, pc_eligible(r, s1[m].id, cc_key(s1[m].cc@.epoch), rtt_key(s1[m].rtt@.first_sample_time))));
+                assert(old(self).slots@[m].run@ == slot_fold(old(self).slots@[m], pre));
+            }
+        }
+        if t2.is_none() {
+            proof {
+                lemma_tree_len(t2);
+            }
+            self.head = (h + 1) % N;
+            self.len = self.len - 1;
+            if live && lost {
+                proof {
+                    lemma_lost_front(old(self).backlog_v(), bv, old(self).space_gen@, i as nat);
+                }
+                self.lost_n[i] = self.lost_n[i] - 1;
+                pc_all(&mut self.slots, self.n, mad, Tracked(b));
+            }
+            let ghost s3 = self.slots@;
+            reset_runs(&mut self.slots, self.n, Tracked(b));
+            proof {
+                Self::lemma_front_retired(old(self), self, mad, now, live, bv, r, s2, s3);
+            }
+        } else {
+            let fb2 = Batch { tree: t2, space: i, gen, lost, recs, next: Ghost(next@ + 1) };
+            proof {
+                lemma_tree_len(t2);
+                assert(seq(tree) == seq![(_key, rec)] + seq(t2));
+                assert forall|j: int| 0 <= j < seq(t2).len() implies (#[trigger] seq(t2)[j]).1.rec_ok() && rec_matches(
+                    seq(t2)[j].1,
+                    recs@[next@ + 1 + j],
+                ) by {
+                    assert(seq(t2)[j] == seq(tree)[j + 1]);
+                    assert(rec_matches(seq(tree)[j + 1].1, recs@[next@ + (j + 1)]));
+                }
+                assert(bwf(fb2));
+            }
+            self.fifo.set(h, fb2);
+            proof {
+                assert(self.fifo@ =~= old(self).fifo@.update(h as int, fb2));
+                Self::lemma_front_kept(old(self), self, mad, now, live, bv, r, s2, fb2);
+            }
+        }
+        if live {
+            Some((lost, rec))
+        } else {
+            None
+        }
+    }
 }
 
 } // verus!
