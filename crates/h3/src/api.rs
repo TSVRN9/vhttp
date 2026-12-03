@@ -15,6 +15,7 @@ use crate::message::{Response, SpecResponse};
 use crate::uni::SeenUni;
 use byteq::budget::Budget;
 use byteq::capvec::CapVec;
+use crate::limits::H3_MAX_PEER_STREAMS;
 use wire::varint::VARINT_MAX;
 // A spec fn: erased from a plain (non-Verus) build, so imported only where ghost code is kept.
 #[cfg(verus_keep_ghost)]
@@ -216,6 +217,12 @@ pub trait H3Api: Sized {
         requires
             old(self).wf(),
             old(b).n() >= x_h3_stream_data(data@.len() as nat, old(self).mem_len()),
+            // The transport admits at most H3_MAX_PEER_STREAMS open peer streams of each type (RFC 9000 §4.6; ruling
+            // G1): a stream h3 does not track yet fits under that count.
+            stream_id % 4 == 0 && !old(self).view().v_req_known(stream_id) ==> old(self).view().v_req_count()
+                < H3_MAX_PEER_STREAMS,
+            stream_id % 4 == 2 && !old(self).view().v_uni_known(stream_id) ==> old(self).view().v_uni_count()
+                < H3_MAX_PEER_STREAMS,
         ensures
             final(self).wf(),
             r.wf(),
@@ -292,6 +299,9 @@ pub open spec fn h3_closed_view() -> SpecH3 {
 pub proof fn sat_H3Api(stream_id: u64, data: Seq<u8>, fin: bool, code: u64, resp: SpecResponse) -> (r: (SpecH3, SpecH3))
     ensures
         h3_fresh(r.0),
+        r.0.v_req_count() == 0,
+        r.0.v_uni_count() == 0,
+        0 < H3_MAX_PEER_STREAMS,
         h3_step_start(r.1, r.1, Seq::empty(), Seq::empty()),
         h3_step_shutdown(r.1, r.1, Seq::empty(), Seq::empty()),
         h3_step_on_stream_data(r.1, r.1, stream_id, data, fin, Seq::empty(), Seq::empty()),
