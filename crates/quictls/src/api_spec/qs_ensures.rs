@@ -5,7 +5,7 @@ use vstd::prelude::*;
 use super::qs_view::*;
 use crate::server::TlsCall;
 #[allow(unused_imports)]
-use crate::server::{level_rank, MAX_FEED};
+use crate::server::{level_kind, level_rank, MAX_FEED};
 #[allow(unused_imports)]
 use h3::message::SpecResponse;
 #[allow(unused_imports)]
@@ -16,6 +16,8 @@ use quic::api_spec::conn_vocab::*;
 use quic::datagram::{out_datagram_len, PathId, MAX_DATAGRAM};
 #[allow(unused_imports)]
 use quic::aead::MAX_UDP_PAYLOAD;
+#[allow(unused_imports)]
+use quic::crypto_stream::MAX_CRYPTO_BUFFER;
 #[allow(unused_imports)]
 use quic::h3_server::{app_grew, AppEvent, SendError};
 #[allow(unused_imports)]
@@ -87,6 +89,30 @@ pub open spec fn qs_ensures_refeed(old: SpecQuicServer, new: SpecQuicServer, d: 
         } else {
             0nat
         })
+}
+
+/// `QuicServer::feed`'s postcondition over the view, text unchanged but for the arguments' views, less `wf` and the
+/// cost. Stand-in for T12's `feed_ensures` (the split's f_ensures replaces it with no change of meaning).
+pub open spec fn qs_ensures_feed(old: SpecQuicServer, new: SpecQuicServer, l: Level, now: u64, r: SpecRand, was: bool, max: nat, ok: bool) -> bool {
+    &&& new.v_conn_spec().v_out_log() == old.v_conn_spec().v_out_log()
+    &&& ok && !(old.tls.hs.phase is Failed) ==> !(new.tls.hs.phase is Failed)
+    &&& new.tls.hs.phase is Failed && !(old.tls.hs.phase is Failed) && !was
+            ==> new.keys[2] is None
+    &&& was ==> new.keys[2] == old.keys[2]
+    &&& !ok ==> !(new.v_conn_spec().v_phase_spec() is Open)
+    &&& v_fed_kept(new.v_conn_spec(), old.v_conn_spec())
+    // A level whose unread bytes fit `max` is drained; else `max` of them went.
+    &&& new.v_conn_spec().v_phase_spec() is Open && old.v_conn_spec().v_crypto_contiguous_spec(level_kind(l))
+            <= old.v_conn_spec().v_crypto_base_spec(level_kind(l)) + max
+            ==> v_crypto_drained(new.v_conn_spec(), level_kind(l))
+    &&& old.v_conn_spec().v_phase_spec() is Open ==> new.v_conn_spec().v_crypto_backlog() + v_crypto_read_len(
+            old.v_conn_spec(),
+            level_kind(l),
+            max as u64,
+        ) <= old.v_conn_spec().v_crypto_backlog()
+    // D6's induction step: a level holding at most `max` more than `crypto_held_ok` allows is back within it.
+    &&& new.v_conn_spec().v_phase_spec() is Open && old.v_conn_spec().v_crypto_held(level_kind(l))
+            <= MAX_CRYPTO_BUFFER + max ==> new.v_conn_spec().v_crypto_held(level_kind(l)) <= MAX_CRYPTO_BUFFER
 }
 
 /// `QuicServer::settle`'s postcondition over the view, text unchanged but for the arguments' views, less `wf` and the

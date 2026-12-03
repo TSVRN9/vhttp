@@ -138,16 +138,15 @@ pub open spec fn delivered(old: SpecServer, c: ConnId, d: Seq<u8>, from: Addr, n
 /// - Reset(c): the candidate goes to `c` (`on_reset_candidate`, RFC 9000 §10.3.1).
 /// - Drop: nothing.
 pub open spec fn dispatch_ok(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, rnd: SpecRand, new: SpecServer) -> bool {
-    &&& new.hist.len() >= old.hist.len() + 1
-    &&& new.hist[old.hist.len() as int] == (Ev::Recv { now, from, bytes: d })
-    &&& new.hist.take(old.hist.len() as int) == old.hist
-    &&& match route_spec(old.route, d) {
-        SpecRoute::Existing(c) => if old.slots.contains_key(c) {
+    let recv = old.hist.push(Ev::Recv { now, from, bytes: d });
+    match route_spec(old.route, d) {
+        SpecRoute::Existing(c) => new.hist == recv && if old.slots.contains_key(c) {
             delivered(old, c, d, from, now, rnd, new)
         } else {
-            units_frame(old, new, None)
+            units_frame(old, new, None) && new.slots == old.slots
         },
-        SpecRoute::NewInitial => (exists|c: ConnId, ev: Seq<AppEvent>| new.slots.contains_key(c)
+        // accepted; or refused (no room, or a Retry: at most one datagram back to `from`, its bytes SH-9's)
+        SpecRoute::NewInitial => (new.hist == recv && exists|c: ConnId, ev: Seq<AppEvent>| new.slots.contains_key(c)
             && !old.slots.contains_key(c) && #[trigger] accepted_ok(
             d,
             0,
@@ -160,22 +159,32 @@ pub open spec fn dispatch_ok(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, 
             old,
             new,
             Some(c),
-        )) || units_frame(old, new, None),
-        SpecRoute::VersionNegotiation(v) => units_frame(old, new, None) && new.hist.len() == old.hist.len() + 2
-            && (new.hist.last() matches Ev::Sent { to, bytes, .. } && to == from && bytes == v),
-        SpecRoute::Reset(c) => old.slots.contains_key(c) ==> new.slots.contains_key(c) && units_frame(
-            old,
-            new,
-            Some(c),
-        ) && exists|ev: Seq<AppEvent>| #[trigger] quictls::api_spec::qs_ensures::qs_ensures_on_reset_candidate(
-            old.slots[c].q,
-            new.slots[c].q,
-            d.subrange(d.len() - 16, d.len() as int),
-            now,
-            Seq::empty(),
-            ev,
-        ),
-        SpecRoute::Drop => units_frame(old, new, None) && new.hist == old.hist.push(Ev::Recv { now, from, bytes: d }),
+        )) || (units_frame(old, new, None) && new.slots == old.slots && (new.hist == recv || (
+        new.hist.len() == recv.len() + 1 && new.hist.take(recv.len() as int) == recv && (new.hist.last() matches Ev::Sent {
+            to,
+            ..
+        } && to == from)))),
+        SpecRoute::VersionNegotiation(v) => units_frame(old, new, None) && new.slots == old.slots && new.hist.len()
+            == recv.len() + 1 && new.hist.take(recv.len() as int) == recv && (new.hist.last() matches Ev::Sent {
+            to,
+            bytes,
+            ..
+        } && to == from && bytes == v),
+        SpecRoute::Reset(c) => new.hist == recv && if old.slots.contains_key(c) {
+            new.slots.contains_key(c) && units_frame(old, new, Some(c)) && new.slots[c].addrs == old.slots[c].addrs
+                && new.slots[c].started == old.slots[c].started && exists|ev: Seq<AppEvent>| #[trigger]
+                quictls::api_spec::qs_ensures::qs_ensures_on_reset_candidate(
+                old.slots[c].q,
+                new.slots[c].q,
+                d.subrange(d.len() - 16, d.len() as int),
+                now,
+                Seq::empty(),
+                ev,
+            )
+        } else {
+            units_frame(old, new, None) && new.slots == old.slots
+        },
+        SpecRoute::Drop => units_frame(old, new, None) && new.slots == old.slots && new.hist == recv,
     }
 }
 
@@ -399,6 +408,25 @@ pub broadcast proof fn reveal_server_ok_to_t6(run: Seq<SpecServer>, units: Seq<U
             0 <= i < units.len() ==> #[trigger] admitted_ok(run[i], run[i + 1]),
 {
     reveal(admission_ok);
+}
+
+/// `server_ok` holds of the history `boot` leaves (`[Start { cfg }]`), with the one-view run and no unit: `run_ok`
+/// and T1-T6 are satisfiable where Task 22's `boot` and Task 23's induction start.
+pub proof fn lemma_server_ok_boot(cfg: SpecConfig, s0: SpecServer)
+    requires
+        s0.hist == seq![Ev::Start { cfg }],
+        s0.cfg == cfg,
+        s0.slots == Map::<ConnId, SpecSlot>::empty(),
+    ensures
+        server_ok(seq![Ev::Start { cfg }], cfg),
+{
+    let run = seq![s0];
+    let units = Seq::<Unit>::empty();
+    reveal(route_ok);
+    reveal(conn_ok);
+    reveal(admission_ok);
+    assert(run_ok(seq![Ev::Start { cfg }], cfg, run, units));
+    assert(server_ok_run(seq![Ev::Start { cfg }], cfg, run, units));
 }
 
 /// The assembling lemma: a run whose units each meet `unit_ok` meets T1 and T6 (T2-T5 are per connection, from the

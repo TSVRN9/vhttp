@@ -13,12 +13,12 @@ use quic::api_spec::conn_view::SpecConn;
 #[allow(unused_imports)]
 use quic::api_spec::conn_vocab::*;
 use quic::api_spec::h3s_compose::*;
-use quic::api_spec::h3s_view::SpecH3Server;
 use quic::api_spec::pipe_step::accept_datagram_step;
 use quic::datagram::{PathId, SpecOutDatagram};
 use quic::h3_server::{AppEvent, SendError};
 use quic::payload::PacketKind;
 use quic::tp::TransportParams;
+use tls::flight::Level;
 
 verus! {
 
@@ -48,7 +48,8 @@ pub open spec fn stash_after(s: SpecQuicServer, d: Seq<u8>, path: PathId) -> Opt
     }
 }
 
-/// `receive`'s intermediate states: `s1` after the pipeline, `s2` after TLS's step, `s3` after the refeed (or `s2`).
+/// `receive`'s intermediate states: `s1` after the pipeline, `s2` after TLS's step, `s2b` after the refeed's pipeline
+/// pass and `s3` after its 1-RTT feed (both `s2` when there is no refeed).
 pub open spec fn receive_mid(
     old: SpecQuicServer,
     d: Seq<u8>,
@@ -59,6 +60,7 @@ pub open spec fn receive_mid(
     ev: Seq<AppEvent>,
     s1: SpecQuicServer,
     s2: SpecQuicServer,
+    s2b: SpecQuicServer,
     s3: SpecQuicServer,
 ) -> bool {
     // the pipeline, under the keys held before the datagram; only the connection moves
@@ -70,10 +72,14 @@ pub open spec fn receive_mid(
     // the refeed, once TLS completed on this datagram: the 1-RTT packet under the new keys, then its CRYPTO bytes
     &&& if !old.v_conn_spec().v_live(PacketKind::OneRtt) && s2.v_conn_spec().v_live(PacketKind::OneRtt) {
         &&& qs_ensures_refeed(s2, s3, d, path, now, r, feed_max(d))
-        &&& exists|h: SpecH3Server| #[trigger] h3s_step_refeed(s2.h3s, s2.keys, d, path, now, r.refeed, h)
+        // the 1-RTT packet again, under the keys TLS just installed; only the connection moves
+        &&& h3s_step_refeed(s2.h3s, s2.keys, d, path, now, r.refeed, s2b.h3s)
+        &&& s2b == (SpecQuicServer { h3s: s2b.h3s, ..s2 })
+        // then the 1-RTT CRYPTO bytes that packet added, to TLS (`sync_keys`, `feed(OneRtt)`)
+        &&& exists|ok: bool| #[trigger] qs_ensures_feed(s2b, s3, Level::OneRtt, now, r, true, feed_max(d), ok)
         &&& s3.stash == s2.stash
     } else {
-        s3 == s2
+        s2b == s2 && s3 == s2
     }
     // the stash (D13), then `settle` (h3's pump, a closed connection's CRYPTO bytes dropped, the key slots synced)
     &&& new.stash == stash_after(s3, d, path)
@@ -92,8 +98,8 @@ pub open spec fn receive_step(
     ev: Seq<AppEvent>,
 ) -> bool {
     &&& qs_ensures_receive(old, new, d, path, now, r, Seq::empty(), ev)
-    &&& exists|s1: SpecQuicServer, s2: SpecQuicServer, s3: SpecQuicServer| #[trigger]
-        receive_mid(old, d, path, now, r, new, ev, s1, s2, s3)
+    &&& exists|s1: SpecQuicServer, s2: SpecQuicServer, s2b: SpecQuicServer, s3: SpecQuicServer| #[trigger]
+        receive_mid(old, d, path, now, r, new, ev, s1, s2, s2b, s3)
 }
 
 /// `transmit(now, out) -> r`: the connection's `poll_transmit` through `H3ServerApi`, protected under the keys held
