@@ -611,11 +611,6 @@ pub(super) fn write_response(id: u64, r: &Response, peer: Option<u64>, out: &mut
 // The outbound builders on the storage rule (F-H3 H37, design §6.6): exact `CapVec`s, a tick per unit
 // =============================================================================
 
-// The target is 64-bit (the server's only one): rustc checks this, so it adds nothing to the trusted base. A response
-// the API admits (`h3_resp_too_long` false) has a frame of up to 2^63 bytes, which a narrower `usize` could not hold.
-#[allow(unused_braces)]
-global size_of usize == 8;
-
 /// `write_response_b`'s cost: the section's size `s` and the body.
 pub open spec fn c_wr(s: nat, body: nat) -> nat {
     105 * s + 2 * body + 80
@@ -636,13 +631,18 @@ pub(super) proof fn lemma_ls_cons(x: (Seq<u8>, Seq<u8>), h: Fields)
         lines_size(seq![x] + h) == field_line_size(x) + lines_size(h),
     decreases h.len(),
 {
+    assert(lines_size(Seq::<(Seq<u8>, Seq<u8>)>::empty()) == 0);
     if h.len() == 0 {
         assert(seq![x] + h =~= seq![x]);
         assert(seq![x].drop_last() =~= Seq::<(Seq<u8>, Seq<u8>)>::empty());
+        assert(lines_size(seq![x]) == lines_size(seq![x].drop_last()) + field_line_size(seq![x].last()));
     } else {
         lemma_ls_cons(x, h.drop_last());
+        assert((seq![x] + h).len() == 1 + h.len());
         assert((seq![x] + h).drop_last() =~= seq![x] + h.drop_last());
         assert((seq![x] + h).last() == h.last());
+        assert(lines_size(seq![x] + h) == lines_size((seq![x] + h).drop_last()) + field_line_size((seq![x] + h).last()));
+        assert(lines_size(h) == lines_size(h.drop_last()) + field_line_size(h.last()));
     }
 }
 
@@ -716,7 +716,6 @@ fn resp_size_b(r: &Response, Tracked(bud): Tracked<&mut Budget>) -> (res: Option
             b0 - bud.n() == 1 + i,
         decreases r.headers.len() - i,
     {
-        tick(Tracked(bud), 1);
         let f = &r.headers[i];
         proof {
             assert(fv[i as int] == f@);
@@ -725,6 +724,7 @@ fn resp_size_b(r: &Response, Tracked(bud): Tracked<&mut Budget>) -> (res: Option
             assert(fv.take(i as int + 1).last() == f@);
             lemma_ls_take(fv, i as int + 1);
         }
+        tick(Tracked(bud), 1);
         let n = f.name.len() as u64;
         let v = f.value.len() as u64;
         let next = acc + n + v + 32;
@@ -830,53 +830,22 @@ pub(super) fn new_goaway_c(id: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: C
     r
 }
 
-/// `write_response` on the exact buffers: the field section into a temporary of its proved bound (`fields_size + 2`),
-/// then HEADERS and DATA into the one buffer of the frames' exact length, which the output keeps. `false`
-/// (nothing written): the section exceeds the peer's limit, or a frame cannot carry it (`h3_resp_too_long`).
-pub(super) fn write_response_b(id: u64, r: &Response, peer: Option<u64>, out: &mut CapVec<Output>, Tracked(bud): Tracked<&mut Budget>) -> (ok: bool)
+/// The section of `r` into a temporary of its proved bound (`fs + 2`, `fs` its size).
+fn encode_section_c(r: &Response, fs: u64, Tracked(bud): Tracked<&mut Budget>) -> (enc: CapVec<u8>)
     requires
         valid_response(r@, false) || valid_response(r@, true),
-        old(out).wf(),
-        old(out)@.len() + 1 <= old(out).cap(),
-        old(bud).n() >= c_wr(fields_size(resp_fields(r@)) as nat, r@.body.len()),
+        fs as int == fields_size(resp_fields(r@)),
+        fs + 2 <= VARINT_MAX,
+        old(bud).n() >= 101 * fs + 5,
     ensures
-        final(out).wf(),
-        final(out).cap() == old(out).cap(),
-        extends(old(out)@, final(out)@),
-        ok ==> fits_peer(peer, fields_size(resp_fields(r@))) && one_response(
-            added(old(out)@, final(out)@),
-            id,
-            r@,
-        ),
-        !ok ==> final(out)@ == old(out)@,
-        !ok ==> !fits_peer(peer, fields_size(resp_fields(r@))) || h3_resp_too_long(r@),
-        old(bud).n() - final(bud).n() <= c_wr(fields_size(resp_fields(r@)) as nat, r@.body.len()),
+        enc.wf(),
+        enc@.len() <= fs + 2,
+        rfc_decode_field_section(enc@) == Ok::<Fields, u64>(resp_fields(r@)),
+        old(bud).n() - final(bud).n() <= 101 * fs + 5,
 {
-    hide(response_wire);
-    hide(one_response);
     hide(rfc_decode_field_section);
-    hide(rfc_frame_header);
-    let ghost b0 = bud.n();
-    let ghost o0 = out@;
-    let ghost s = fields_size(resp_fields(r@));
     proof {
         lemma_resp_fields_size(r@);
-        lemma_added_refl(o0);
-    }
-    let sz = resp_size_b(r, Tracked(bud));
-    let fs = match sz {
-        None => {
-            return false;
-        },
-        Some(x) => x,
-    };
-    match peer {
-        Some(l) => {
-            if fs > l {
-                return false;
-            }
-        },
-        None => {},
     }
     let enc_cap = fs + 2;
     tick(Tracked(bud), 1);
@@ -895,10 +864,24 @@ pub(super) fn write_response_b(id: u64, r: &Response, peer: Option<u64>, out: &m
         lemma_fs_ls(resp_fields(r@));
     }
     put_section_c(sn.as_slice(), sv.as_slice(), r.headers.as_slice(), &mut enc, Tracked(bud));
+    enc
+}
+
+/// HEADERS (the section `enc`) and DATA (the body, if any) in the one buffer of their exact length.
+fn frame_wire_c(r: &Response, enc: &CapVec<u8>, Tracked(bud): Tracked<&mut Budget>) -> (data: CapVec<u8>)
+    requires
+        enc.wf(),
+        enc@.len() <= VARINT_MAX,
+        r@.body.len() <= VARINT_MAX,
+        enc@.len() + r@.body.len() + 32 <= usize::MAX,
+        old(bud).n() >= 2 * enc@.len() + 2 * r@.body.len() + 66,
+    ensures
+        data.wf(),
+        data.cap() == data@.len(),
+        data@ == spec_frame_bytes(FRAME_HEADERS, enc@) + body_frames(r@.body),
+        old(bud).n() - final(bud).n() <= 2 * enc@.len() + 2 * r@.body.len() + 66,
+{
     let enc_len = enc.len();
-    if r.body.len() as u64 > VARINT_MAX {
-        return false;
-    }
     proof {
         theorem_serialize_matches_rfc(FRAME_HEADERS);
         theorem_serialize_matches_rfc(enc_len as u64);
@@ -924,6 +907,68 @@ pub(super) fn write_response_b(id: u64, r: &Response, peer: Option<u64>, out: &m
     }
     proof {
         assert(data@ =~= spec_frame_bytes(FRAME_HEADERS, enc@) + body_frames(r.body@));
+    }
+    data
+}
+
+/// `write_response` on the exact buffers: the section into a temporary of its proved bound (`fields_size + 2`),
+/// then HEADERS and DATA into the one buffer of the frames' exact length, which the output keeps. `false`
+/// (nothing written): the section exceeds the peer's limit, a frame cannot carry it (`h3_resp_too_long`), or the
+/// wire cannot fit `usize` (`h3_resp_wire_over`).
+pub(super) fn write_response_b(id: u64, r: &Response, peer: Option<u64>, out: &mut CapVec<Output>, Tracked(bud): Tracked<&mut Budget>) -> (ok: bool)
+    requires
+        valid_response(r@, false) || valid_response(r@, true),
+        old(out).wf(),
+        old(out)@.len() + 1 <= old(out).cap(),
+        old(bud).n() >= c_wr(fields_size(resp_fields(r@)) as nat, r@.body.len()),
+    ensures
+        final(out).wf(),
+        final(out).cap() == old(out).cap(),
+        extends(old(out)@, final(out)@),
+        ok ==> fits_peer(peer, fields_size(resp_fields(r@))) && one_response(
+            added(old(out)@, final(out)@),
+            id,
+            r@,
+        ),
+        !ok ==> final(out)@ == old(out)@,
+        !ok ==> !fits_peer(peer, fields_size(resp_fields(r@))) || h3_resp_too_long(r@) || h3_resp_wire_over(r@),
+        old(bud).n() - final(bud).n() <= c_wr(fields_size(resp_fields(r@)) as nat, r@.body.len()),
+{
+    hide(response_wire);
+    hide(one_response);
+    hide(rfc_decode_field_section);
+    hide(rfc_frame_header);
+    let ghost o0 = out@;
+    proof {
+        lemma_resp_fields_size(r@);
+        lemma_added_refl(o0);
+    }
+    let sz = resp_size_b(r, Tracked(bud));
+    let fs = match sz {
+        None => {
+            return false;
+        },
+        Some(x) => x,
+    };
+    match peer {
+        Some(l) => {
+            if fs > l {
+                return false;
+            }
+        },
+        None => {},
+    }
+    if r.body.len() as u64 > VARINT_MAX {
+        return false;
+    }
+    // the wire (HEADERS and DATA, at most 16 bytes of header each) must fit `usize`
+    let wire_max: u64 = fs + 2 + r.body.len() as u64 + 32;
+    if wire_max > usize::MAX as u64 {
+        return false;
+    }
+    let enc = encode_section_c(r, fs, Tracked(bud));
+    let data = frame_wire_c(r, &enc, Tracked(bud));
+    proof {
         lemma_write_wire(enc@, data@, r@);
     }
     tick(Tracked(bud), 1);
