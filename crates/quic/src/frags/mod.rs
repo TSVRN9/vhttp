@@ -13,6 +13,7 @@ pub use after::*;
 pub use insert::*;
 pub use take::*;
 use crate::avl::*;
+use byteq::budget::{tick, Budget};
 use byteq::capvec::CapVec;
 use vstd::prelude::*;
 // Used only in ghost code, which a plain `cargo build` erases.

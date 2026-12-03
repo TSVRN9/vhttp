@@ -656,10 +656,10 @@ pub(super) proof fn lemma_tf_cost(h: nat, max: nat, c: nat, c2: nat, work: nat, 
         c2 <= h + 1,
         work <= 1 + c + c2 + 12 * (h + 1) + 2 * CAP + 3,
     ensures
-        work <= c_tf1() * (h + 1) * (max / (K as nat) + 3) + c_tf2() * (max + CAP),
+        work <= c_tf1() * (h + 1) * ((max as nat) / (K as nat) + 3) + c_tf2() * (max + CAP),
 {
-    assert((h + 1) * (max / (K as nat) + 3) >= 3 * (h + 1)) by (nonlinear_arith);
-    assert(8 * (h + 1) * (max / (K as nat) + 3) == 8 * ((h + 1) * (max / (K as nat) + 3))) by (nonlinear_arith);
+    assert((h + 1) * ((max as nat) / (K as nat) + 3) >= 3 * (h + 1)) by (nonlinear_arith);
+    assert(8 * (h + 1) * ((max as nat) / (K as nat) + 3) == 8 * ((h + 1) * ((max as nat) / (K as nat) + 3))) by (nonlinear_arith);
 }
 
 /// `take_front_w` on the tree `t` of chunks `f`: the run's chunks that fit whole (`take_run`), then, if the limit falls
@@ -905,5 +905,431 @@ impl Frags {
         r
     }
 }
+
+// ---- The budget forms (FD-7 T17, L-QB): twins of the cost carriers above, ticking a `Budget` in place of the `Ghost<nat>`.
+
+/// `front_at` on the budget.
+pub(super) fn front_at_b(t: &Tree<CapVec<u8>>, r: u64, Tracked(bud): Tracked<&mut Budget>) -> (res: Option<usize>)
+    requires
+        crate::avl::wf(*t),
+        keys_ge(*t, r),
+        old(bud).n() >= ht(*t) + 1,
+    ensures
+        res is Some <==> seq(*t).len() > 0 && seq(*t)[0].0 == r,
+        res is Some ==> res->0 == seq(*t)[0].1@.len(),
+        res is None ==> keys_gt(*t, r),
+        old(bud).n() - final(bud).n() <= ht(*t) + 1,
+{
+    proof {
+        assert(c_get() == 1);
+    }
+    let g = get_le_b(t, r, Tracked(bud));
+    match g {
+        Some((_k, v)) => {
+            proof {
+                let i = choose|i: int| #[trigger] last_le(seq(*t), r, i, _k, *v);
+                lemma_wf_sorted(*t);
+                assert(seq(*t)[0].0 >= r);
+                if i > 0 {
+                    assert(seq(*t)[0].0 < seq(*t)[i].0);
+                }
+            }
+            Some(v.len())
+        },
+        None => {
+            proof {
+                if seq(*t).len() > 0 {
+                    assert(seq(*t)[0].0 > r);
+                }
+            }
+            None
+        },
+    }
+}
+
+/// `take_run` on the budget. Its cost reads the end it reaches, so the requires states it at `max`, which that end
+/// never passes (`r - st <= max`).
+pub(super) fn take_run_b(t: Tree<CapVec<u8>>, st: u64, max: u64, out: &mut CapVec<u8>, _f: Ghost<Seq<(nat, Seq<u8>)>>, Tracked(bud): Tracked<&mut Budget>) -> (res: (
+    Tree<CapVec<u8>>,
+    u64,
+    Ghost<int>,
+))
+    requires
+        cwf(seq(t)),
+        ok(_f@),
+        _f@.len() < pow2(63),
+        crate::avl::wf(t),
+        mp(seq(t)) == _f@,
+        st <= VARINT_MAX,
+        forall|k: nat| #[trigger] pos(_f@).contains(k) ==> k >= st,
+        old(out).wf(),
+        old(out)@.len() + max <= old(out).cap(),
+        old(bud).n() >= 1 + 8 * (ht(t) + 1) + 9 * max,
+    ensures
+        cwf(seq(res.0)),
+        ({
+            let (t2, r, i) = (res.0, res.1, res.2@);
+            &&& 0 <= i <= _f@.len()
+            &&& crate::avl::wf(t2)
+            &&& ht(t2) <= ht(t)
+            &&& mp(seq(t2)) == _f@.skip(i)
+            &&& st <= r <= VARINT_MAX
+            &&& r - st <= max
+            &&& i == 0 <==> r == st
+            &&& i > 0 ==> r == end(_f@[i - 1])
+            &&& keys_ge(t2, r)
+            &&& seq(t2).len() > 0 && seq(t2)[0].0 == r ==> seq(t2)[0].1@.len() > max - (r - st)
+            &&& forall|k: nat| st <= k < r ==> #[trigger] pos(_f@).contains(k)
+            &&& final(out).wf()
+            &&& final(out).cap() == old(out).cap()
+            &&& final(out)@ == old(out)@ + Seq::new((r - st) as nat, |j: int| vw(_f@)[(st + j) as nat])
+        }),
+        old(bud).n() - final(bud).n() <= 1 + 8 * (ht(t) + 1) + 9 * (res.1 - st),
+{
+    let ghost _f = _f@;
+    let ghost h = ht(t);
+    tick(Tracked(bud), 1);
+    proof {
+        lemma_ht_le(t);
+        lemma_at_ok(_f);
+        assert forall|j: int| 0 <= j < _f.len() implies #[trigger] _f[j].0 >= st by {
+            assert(inf(_f, j, _f[j].0));
+        }
+        assert(_f.skip(0) =~= _f);
+        assert forall|j: int| 0 <= j < seq(t).len() implies #[trigger] seq(t)[j].0 >= st by {
+            assert(_f[j].0 == seq(t)[j].0);
+        }
+    }
+    let mut t = t;
+    let mut r = st;
+    let ghost mut i: int = 0;
+    let fl = front_at_b(&t, r, Tracked(bud));
+    let mut go = match fl {
+        Some(n) => n as u64 <= max,
+        None => false,
+    };
+    proof {
+        assert(out@ =~= old(out)@ + Seq::new((r - st) as nat, |j: int| vw(_f)[(st + j) as nat]));
+    }
+    while go
+        invariant
+            ok(_f),
+            _f.len() < pow2(63),
+            0 <= i <= _f.len(),
+            crate::avl::wf(t),
+            cwf(seq(t)),
+            mp(seq(t)) == _f.skip(i),
+            ht(t) <= h <= 126,
+            st <= r <= VARINT_MAX,
+            r - st <= max,
+            i == 0 <==> r == st,
+            i > 0 ==> r == end(_f[i - 1]),
+            forall|k: nat| #[trigger] pos(_f).contains(k) ==> k >= st,
+            forall|k: nat| st <= k < r ==> #[trigger] pos(_f).contains(k),
+            out.wf(),
+            out.cap() == old(out).cap(),
+            old(out)@.len() + max <= out.cap(),
+            out@ == old(out)@ + Seq::new((r - st) as nat, |j: int| vw(_f)[(st + j) as nat]),
+            keys_ge(t, r),
+            go ==> seq(t).len() > 0 && seq(t)[0].0 == r && seq(t)[0].1@.len() <= max - (r - st),
+            !go ==> (seq(t).len() > 0 && seq(t)[0].0 == r ==> seq(t)[0].1@.len() > max - (r - st)),
+            old(bud).n() >= 1 + 8 * (h + 1) + 9 * max,
+            old(bud).n() - bud.n() <= 1 + (h + 1) + (if i > 0 { 7 * (h + 1) } else { 0 }) + 9 * (r - st),
+        decreases seq(t).len(),
+    {
+        proof {
+            assert(seq(t).len() == mp(seq(t)).len());
+            assert(seq(t).len() == _f.len() - i);
+            assert(mp(seq(t))[0] == _f[i]);
+            assert(seq(t)[0].1@ == _f[i].1);
+            if i > 0 {
+                assert(fol(_f, i));
+                assert(seq(t)[0].1@.len() >= K);
+            }
+            assert(seq(t)[0].1@.len() > 0);
+            assert(c_pop() == 6);
+        }
+        tick(Tracked(bud), 1);
+        let ghost nb0 = bud.n();
+        let (t2, _k, v) = pop_min_b(t, Tracked(bud));
+        proof {
+            lemma_cwf_cat(seq![(_k, v)], seq(t2));
+            assert(seq![(_k, v)][0] == (_k, v));
+            lemma_take_step(_f, i, t, t2, _k, v);
+            assert(seq(t)[0] == (_k, v));
+        }
+        let ghost o1 = out@;
+        let ghost vv = v@;
+        let n = v.len() as u64;
+        let ghost nb1 = bud.n();
+        let _ = out.push_slice_b(v.as_slice(), Tracked(bud));
+        let ghost r0 = r;
+        r = r + n;
+        proof {
+            lemma_take_out(old(out)@, o1, vv, _f, st as nat, r0 as nat);
+            assert forall|kk: nat| st <= kk < r implies #[trigger] pos(_f).contains(kk) by {
+                if kk >= r0 {
+                    assert(pos(_f).contains((_k + (kk - _k)) as nat));
+                }
+            }
+        }
+        let fl = front_at_b(&t2, r, Tracked(bud));
+        proof {
+            assert(i > 0 ==> n >= K);
+            assert(i > 0 ==> 7 * (h + 1) + 1 <= 8 * n);
+        }
+        t = t2;
+        go = match fl {
+            Some(m) => m as u64 <= max - (r - st),
+            None => false,
+        };
+        proof {
+            i = i + 1;
+        }
+    }
+    (t, r, Ghost(i))
+}
+
+/// `cut_front` on the budget.
+pub(super) fn cut_front_b(t: Tree<CapVec<u8>>, rem: u64, out: &mut CapVec<u8>, _f: Ghost<Seq<(nat, Seq<u8>)>>, _i: Ghost<int>, Tracked(bud): Tracked<&mut Budget>) -> (res: Tree<CapVec<u8>>)
+    requires
+        cwf(seq(t)),
+        ok(_f@),
+        _f@.len() < pow2(63),
+        0 <= _i@ < _f@.len(),
+        crate::avl::wf(t),
+        mp(seq(t)) == _f@.skip(_i@),
+        0 < rem < _f@[_i@].1.len(),
+        old(out).wf(),
+        old(out)@.len() + rem <= old(out).cap(),
+        old(bud).n() >= 12 * (ht(t) + 1) + 2 * CAP + 3,
+    ensures
+        cwf(seq(res)),
+        crate::avl::wf(res),
+        mp(seq(res)) == cut_rest(_f@, _i@, (_f@[_i@].0 + rem) as nat),
+        final(out).wf(),
+        final(out).cap() == old(out).cap(),
+        final(out)@ == old(out)@ + _f@[_i@].1.subrange(0, rem as int),
+        old(bud).n() - final(bud).n() <= 12 * (ht(t) + 1) + 2 * CAP + 3,
+{
+    let ghost f = _f@;
+    let ghost i = _i@;
+    tick(Tracked(bud), 1);
+    proof {
+        assert(seq(t).len() == mp(seq(t)).len());
+        assert(seq(t).len() == f.len() - i);
+        assert(c_pop() == 6);
+        assert(c_join() == 6);
+        assert(f[i].1.len() <= CAP);
+        assert(CAP == 256);
+    }
+    let (t3, k, v) = pop_min_b(t, Tracked(bud));
+    proof {
+        lemma_take_step(f, i, t, t3, k, v);
+        lemma_cwf_cat(seq![(k, v)], seq(t3));
+        assert(seq![(k, v)][0] == (k, v));
+    }
+    let n = v.len();
+    let ru = rem as usize;
+    let _ = out.push_slice_b(vstd::slice::slice_subrange(v.as_slice(), 0, ru), Tracked(bud));
+    tick(Tracked(bud), 1);
+    tick(Tracked(bud), (n - ru) as u64);
+    let mut w: CapVec<u8> = CapVec::new(n - ru);
+    let _ = w.push_slice_b(vstd::slice::slice_subrange(v.as_slice(), ru, n), Tracked(bud));
+    let r2 = k + rem;
+    proof {
+        assert(w@ =~= f[i].1.subrange(rem as int, f[i].1.len() as int));
+        assert forall|j: int| 0 <= j < seq(t3).len() implies #[trigger] seq(t3)[j].0 > r2 by {}
+        assert(seq::<CapVec<u8>>(None).len() == 0);
+        assert(vstd::math::abs(ht(None::<Box<Node<CapVec<u8>>>>) - ht(t3)) + 1 == ht(t3) + 1);
+    }
+    let ghost wv = w@;
+    let t4 = join_b(None, r2, w, t3, Tracked(bud));
+    proof {
+        assert(seq(t4) =~= seq![(r2, w)] + seq(t3)) by {
+            assert(seq::<CapVec<u8>>(None) =~= Seq::<(u64, CapVec<u8>)>::empty());
+        }
+        lemma_mp_cat(seq![(r2, w)], seq(t3));
+        assert(mp(seq![(r2, w)]) =~= seq![(r2 as nat, wv)]);
+        assert(mp(seq(t4)) =~= cut_rest(f, i, r2 as nat));
+        lemma_cwf_cat(seq![(r2, w)], seq(t3));
+    }
+    tick(Tracked(bud), 1);
+    t4
+}
+
+/// `take_tree` on the budget.
+pub(super) fn take_tree_b(t: Tree<CapVec<u8>>, st: u64, max: u64, out: &mut CapVec<u8>, _f: Ghost<Seq<(nat, Seq<u8>)>>, Tracked(bud): Tracked<&mut Budget>) -> (res: (
+    Tree<CapVec<u8>>,
+    u64,
+    bool,
+))
+    requires
+        cwf(seq(t)),
+        ok(_f@),
+        _f@.len() < pow2(63),
+        crate::avl::wf(t),
+        mp(seq(t)) == _f@,
+        st <= VARINT_MAX,
+        forall|k: nat| #[trigger] pos(_f@).contains(k) ==> k >= st,
+        old(out).wf(),
+        old(out)@.len() + max <= old(out).cap(),
+        old(bud).n() >= c_tf1() * (ht(t) + 1) * (max / K + 3) + c_tf2() * (max + CAP),
+    ensures
+        cwf(seq(res.0)),
+        ({
+            let (f, g, r) = (_f@, mp(seq(res.0)), res.1 as nat);
+            &&& crate::avl::wf(res.0)
+            &&& ok(g)
+            &&& st <= r <= st + max
+            &&& forall|k: nat| st <= k < r ==> #[trigger] pos(f).contains(k)
+            &&& res.2 <==> pos(f).contains(r)
+            &&& r < st + max ==> !res.2
+            &&& forall|k: nat| #[trigger] pos(g).contains(k) <==> pos(f).contains(k) && k >= r
+            &&& forall|k: nat| #[trigger] pos(g).contains(k) ==> vw(g)[k] == vw(f)[k]
+            &&& pos(g).len() == sum_len(g)
+            &&& g.len() > 0 ==> end(g.last()) == end(f.last())
+            &&& final(out).wf()
+            &&& final(out).cap() == old(out).cap()
+            &&& final(out)@ == old(out)@ + Seq::new((r - st) as nat, |j: int| vw(f)[(st + j) as nat])
+        }),
+        old(bud).n() - final(bud).n() <= c_tf1() * (ht(t) + 1) * (max / K + 3) + c_tf2() * (max + CAP),
+{
+    let ghost f = _f@;
+    let ghost h = ht(t);
+    let ghost b0 = bud.n();
+    proof {
+        lemma_ht_le(t);
+        assert(c_tf1() == 8 && c_tf2() == 10 && CAP == 256);
+        assert((h + 1) * ((max as nat) / (K as nat) + 3) >= 3 * (h + 1)) by (nonlinear_arith);
+        assert(8 * (h + 1) * ((max as nat) / (K as nat) + 3) == 8 * ((h + 1) * ((max as nat) / (K as nat) + 3))) by (nonlinear_arith);
+    }
+    tick(Tracked(bud), 1);
+    let ghost b1 = bud.n();
+    let (t2, r, Ghost(i)) = take_run_b(t, st, max, out, Ghost(f), Tracked(bud));
+    proof {
+        lemma_take_end(f, i, st as nat, r, t2);
+    }
+    let ghost b2 = bud.n();
+    let fl = front_at_b(&t2, r, Tracked(bud));
+    let ghost b3 = bud.n();
+    let mut t = t2;
+    let mut r = r;
+    let mut held_at_end = fl.is_some();
+    if fl.is_some() && r - st < max {
+        let ghost o1 = out@;
+        let rem = max - (r - st);
+        proof {
+            assert(f.skip(i)[0] == f[i]);
+            assert(mp(seq(t))[0] == f[i]);
+        }
+        let t4 = cut_front_b(t, rem, out, Ghost(f), Ghost(i), Tracked(bud));
+        proof {
+            lemma_cut(f, i, (r + rem) as nat);
+            lemma_tf_cut(f, i, st as nat, r as nat, rem as nat, old(out)@, o1);
+        }
+        t = t4;
+        r = r + rem;
+        held_at_end = true;
+    }
+    proof {
+        let d = (r - st) as nat;
+        lemma_tf_cost(h, max as nat, 1 + 8 * (h + 1) + 9 * d, h + 1, 1 + (1 + 8 * (h + 1) + 9 * d) + (h + 1) + 12 * (h + 1) + 2 * (CAP as nat) + 3, d);
+    }
+    (t, r, held_at_end)
+}
+
+impl Frags {
+    /// `take_front_w` on the budget.
+    pub(super) fn take_front_w_b(&mut self, st: u64, max: u64, out: &mut CapVec<u8>, Tracked(bud): Tracked<&mut Budget>) -> (r: u64)
+        requires
+            old(self).wf(),
+            st <= VARINT_MAX,
+            forall|k: nat| #[trigger] old(self).view().contains_key(k) ==> k >= st,
+            old(out).wf(),
+            old(out)@.len() + max <= old(out).cap(),
+            old(bud).n() >= c_tf1() * (ht(old(self).t) + 1) * (max / K + 3) + c_tf2() * (max + CAP),
+        ensures
+            final(self).wf(),
+            st <= r <= st + max,
+            forall|k: nat| st <= k < r ==> #[trigger] old(self).view().contains_key(k),
+            r < st + max ==> !old(self).view().contains_key(r as nat),
+            final(out).wf(),
+            final(out).cap() == old(out).cap(),
+            final(out)@ == old(out)@ + Seq::new((r - st) as nat, |i: int| old(self).view()[(st + i) as nat]),
+            forall|k: nat| #[trigger]
+                final(self).view().contains_key(k) <==> old(self).view().contains_key(k) && k >= r,
+            forall|k: nat| #[trigger]
+                final(self).view().contains_key(k) ==> final(self).view()[k] == old(self).view()[k],
+            old(bud).n() - final(bud).n() <= c_tf1() * (ht(old(self).t) + 1) * (max / K + 3) + c_tf2() * (max + CAP),
+    {
+        let ghost f = self.fs();
+        let ghost a = *self;
+        proof {
+            self.lemma_size();
+            lemma_ht_le(self.t);
+            assert(self.view().dom() =~= pos(f));
+        }
+        let t = self.t.take();
+        let (t2, r, held_at_end) = take_tree_b(t, st, max, out, Ghost(f), Tracked(bud));
+        proof {
+            lemma_tf_post(pos(f), pos(mp(seq(t2))), st as nat, r as nat);
+        }
+        self.t = t2;
+        self.held = self.held - (r - st);
+        if r > st && !held_at_end {
+            self.count = self.count - 1;
+        }
+        if self.t.is_none() {
+            self.hi = 0;
+        }
+        proof {
+            Frags::lemma_tf_frags(a, *self, mp(seq(t2)), st as nat, r as nat);
+        }
+        r
+    }
+
+    /// `take_front_c` on the budget.
+    pub fn take_front_c_b(&mut self, st: u64, max: u64, out: &mut CapVec<u8>, Tracked(bud): Tracked<&mut Budget>) -> (r: u64)
+        requires
+            old(self).wf(),
+            st <= VARINT_MAX,
+            forall|k: nat| #[trigger] old(self).view().contains_key(k) ==> k >= st,
+            old(out).wf(),
+            old(out)@.len() + max <= old(out).cap(),
+            old(bud).n() >= 18 * max + 5608,
+        ensures
+            final(self).wf(),
+            st <= r <= st + max,
+            forall|k: nat| st <= k < r ==> #[trigger] old(self).view().contains_key(k),
+            r < st + max ==> !old(self).view().contains_key(r as nat),
+            final(out).wf(),
+            final(out).cap() == old(out).cap(),
+            final(out)@ == old(out)@ + Seq::new((r - st) as nat, |i: int| old(self).view()[(st + i) as nat]),
+            forall|k: nat| #[trigger]
+                final(self).view().contains_key(k) <==> old(self).view().contains_key(k) && k >= r,
+            forall|k: nat| #[trigger]
+                final(self).view().contains_key(k) ==> final(self).view()[k] == old(self).view()[k],
+            old(bud).n() - final(bud).n() <= 18 * max + 5608,
+    {
+        proof {
+            lemma_ht_le(self.t);
+        }
+        let ghost h = ht(self.t);
+        proof {
+            let q = max / K;
+            assert(c_tf1() == 8 && c_tf2() == 10 && K == 128 && CAP == 256);
+            vstd::arithmetic::div_mod::lemma_fundamental_div_mod(max as int, 128);
+            assert(q * 128 <= max);
+            assert(8 * (h + 1) * (q + 3) <= 1016 * (q + 3)) by (nonlinear_arith)
+                requires
+                    h + 1 <= 127,
+            ;
+            assert(8 * (h + 1) * (q + 3) + 10 * (max + 256) <= 18 * max + 5608);
+        }
+        self.take_front_w_b(st, max, out, Tracked(bud))
+    }
+}
+
 
 } // verus!
