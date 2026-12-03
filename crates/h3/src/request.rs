@@ -879,7 +879,7 @@ spec fn c_run() -> nat {
 }
 
 /// `advance`'s potential per held byte while the call goes on: `run`'s on it, and 3 more that no push spends since the
-/// queue's capacity is fixed (the byteq fill, sc-fill-fixed-cap): kept as slack so `c_frame()`, which callers read, holds.
+/// queue's capacity is fixed (the byteq fill): kept as slack so `c_frame()`, which callers read, holds.
 #[verifier::inline]
 spec fn c_pot() -> nat {
     40924

@@ -64,8 +64,6 @@ static ALLOC: Counting = Counting;
 /// `A` for this binary (Global Constraints, F26): 9b2's 8 per byte given, `COST_B = 4096` for the constant terms.
 const COST_A: usize = 8;
 const COST_B: usize = 4096;
-/// byteq's `MIN_CAP` (9b2 D4); named apart so the RFC-quantity gate, which reads constants by name, never sees it.
-const QUEUE_MIN_CAP: usize = 64;
 /// crates/tls/tests/stream_cost.rs's allowances (the 1024-word bitmap, D8; the flight, D11).
 const CH_BITMAP_BYTES: usize = 8192;
 const K_FL_BYTES: usize = 32768;
@@ -87,17 +85,6 @@ fn budget(x: &Call) -> usize {
     COST_A * x.d + COST_B + x.extra
 }
 
-/// 9b2's rule: one allocation of a call given bytes may exceed the budget if it can be a queue buffer, at most
-/// `3·held + MIN_CAP`.
-fn exempt(x: &Call) -> bool {
-    let b = budget(x);
-    x.k[4] > b && x.d > 0 && x.k[4] - x.k[5] <= b && x.k[5] <= 3 * x.held + QUEUE_MIN_CAP
-}
-
-fn exempt_cap(peak: usize) -> usize {
-    2 * (peak / QUEUE_MIN_CAP).max(1).ilog2() as usize + 4
-}
-
 fn per_call_ok(name: &str, c: &[Call]) -> Vec<String> {
     let mut f = Vec::new();
     let re: Vec<_> = c.iter().enumerate().filter(|(_, x)| x.k[2] != 0).collect();
@@ -111,12 +98,9 @@ fn per_call_ok(name: &str, c: &[Call]) -> Vec<String> {
             x.d
         ));
     }
-    let peak = c.iter().map(|x| x.held).max().unwrap_or(0);
-    let ex = c.iter().filter(|x| exempt(x)).count();
-    if ex > exempt_cap(peak) {
-        f.push(format!("{name}: {ex} calls excused as queue buffers, more than {} (peak {peak})", exempt_cap(peak)));
-    }
-    let over: Vec<_> = c.iter().enumerate().filter(|(_, x)| x.k[4] > budget(x) && !exempt(x)).collect();
+    // No queue buffer is made after accept (the byteq fill: the readers' buffers are fixed, made at accept), so no
+    // call is excused.
+    let over: Vec<_> = c.iter().enumerate().filter(|(_, x)| x.k[4] > budget(x)).collect();
     if let Some((i, x)) = over.iter().max_by_key(|(_, x)| x.k[4] - budget(x)) {
         f.push(format!(
             "{name}: {} calls over the per-call budget (worst: call {i}, {} bytes for d = {}, budget {}, largest single \

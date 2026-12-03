@@ -53,28 +53,21 @@ unsafe impl GlobalAlloc for Counting {
 #[global_allocator]
 static ALLOC: Counting = Counting;
 
-/// The owner's rule is O(d + log n) per call; the spec's per-call bounds are `7d + 4` units for a queue push (plus its new
-/// buffer's `max(floor, 3·S)` zero-fill, ruling R8, state-sized: carryover sc-fill-fixed-cap) and `2n + 3` for a take (D4),
+/// The owner's rule is O(d + log n) per call; the spec's per-call bounds are `2d` units for a queue push (its buffer is
+/// made once at its fixed capacity, the byteq fill) and `2n + 1` for a take,
 /// so `COST_A = 8` per byte given, and `COST_B = 4096` covers the constant terms (a 56-byte node per chunk, at most 258
 /// ring slots of 8 bytes and two 256-byte page arrays, D11).
 const COST_A: usize = 8;
 const COST_B: usize = 4096;
-/// byteq's `MIN_CAP` (D4); named apart so the RFC-quantity gate, which reads constants by name, never sees it.
-const QUEUE_MIN_CAP: usize = 64;
 
-/// Requested capacity is memory, not work: an uninitialized `with_capacity` is one allocator call, and D4 bounds the copies
-/// into it at 3 per byte pushed. So, in a test whose structure is a `ByteQueue` after 9b2 (`queue`), one allocation of a
-/// call may exceed the budget if it can be a queue buffer: the call was given bytes (D4 allocates only in `push_slice`
-/// with `d > 0`; an ACK or a read creates none) and the allocation is at most `3·(bytes held after the call) + MIN_CAP`
-/// (D4's memory bound); the rest of the call stays within the budget. The allocator sees no copy into that buffer: the
-/// work bound on it rests on D15's proved cost (`push_slice` at most `7d + 4 + max(floor, 3·S)`), not on this test. `exempt_cap` bounds
-/// how many calls a run may excuse so.
+/// Within the budget, or by `Frags::insert`'s gather list (`gather_ok`). A send queue's buffer (`2·cap` bytes, made on
+/// the first write to an empty part, the byteq fill) is within the budget in these tests, whose capacity is the write.
 fn bytes_ok(x: &Call, a: Alloc) -> bool {
-    x.k[4] <= COST_A * x.d + COST_B || exempt(x, a == Alloc::Queue) || gather_ok(x, a)
+    x.k[4] <= COST_A * x.d + COST_B || gather_ok(x, a)
 }
 
-/// Which allocation a call of the test's structure may make beyond the budget: a `ByteQueue`'s buffer (`exempt`), or
-/// `Frags::insert`'s gather list (`gather_ok`).
+/// Which allocation a call of the test's structure may make beyond the budget: `Frags::insert`'s gather list
+/// (`gather_ok`); `Queue` names a test on a send queue, which is excused nothing.
 #[derive(Clone, Copy, PartialEq)]
 enum Alloc {
     None,
@@ -93,21 +86,8 @@ fn gather_ok(x: &Call, a: Alloc) -> bool {
     a == Alloc::Gather && x.k[4] - x.k[5] <= budget && x.k[5] <= GATHER_ENTRY * (x.d + 1)
 }
 
-/// The call passes only by its queue-buffer allowance.
-fn exempt(x: &Call, queue: bool) -> bool {
-    let budget = COST_A * x.d + COST_B;
-    queue && x.k[4] > budget && x.d > 0 && x.k[4] - x.k[5] <= budget && x.k[5] <= 3 * x.held + QUEUE_MIN_CAP
-}
-
-/// A queue allocates a new buffer when its length reaches half the old one's capacity (D4), at most twice per doubling
-/// of its peak from `MIN_CAP`: `2·log2(peak / MIN_CAP) + 4` excused calls per run.
-fn exempt_cap(peak: usize) -> usize {
-    2 * (peak / QUEUE_MIN_CAP).max(1).ilog2() as usize + 4
-}
-
-/// Each call: no realloc, and `bytes_ok`; at most `exempt_cap` excused calls. Returns the failures, worst call first.
+/// Each call: no realloc, and `bytes_ok`. Returns the failures, worst call first.
 fn per_call_ok(name: &str, m: usize, c: &[Call], a: Alloc) -> Vec<String> {
-    let queue = a == Alloc::Queue;
     let mut f = Vec::new();
     let re: Vec<_> = c.iter().enumerate().filter(|(_, x)| x.k[2] != 0).collect();
     if let Some((i, x)) = re.iter().max_by_key(|(_, x)| x.k[2]) {
@@ -118,24 +98,15 @@ fn per_call_ok(name: &str, m: usize, c: &[Call], a: Alloc) -> Vec<String> {
             x.k[2]
         ));
     }
-    let peak = c.iter().map(|x| x.held).max().unwrap_or(0);
-    let ex = c.iter().filter(|x| exempt(x, queue)).count();
-    if ex > exempt_cap(peak) {
-        f.push(format!(
-            "{name} n={m}: {ex} calls excused as queue buffers, more than {} (peak {peak} held)",
-            exempt_cap(peak)
-        ));
-    }
     let over: Vec<_> = c.iter().enumerate().filter(|(_, x)| !bytes_ok(x, a)).collect();
     if let Some((i, x)) = over
         .iter()
         .max_by_key(|(_, x)| x.k[4] - (COST_A * x.d + COST_B).min(x.k[4]))
     {
         f.push(format!(
-            "{name} n={m}: {} calls request more than {COST_A}·d + {COST_B} bytes{} (worst: call {i} ({}), {} bytes \
+            "{name} n={m}: {} calls request more than {COST_A}·d + {COST_B} bytes (worst: call {i} ({}), {} bytes \
              for d = {}, largest single {}, {} held after)",
             over.len(),
-            if queue { " beyond one queue buffer" } else { "" },
             x.tag,
             x.k[4],
             x.d,
@@ -289,7 +260,7 @@ fn runs_then_fill(m: usize, r: &mut Run) {
 
 fn write_send_ack(m: usize, r: &mut Run) {
     let s = bytes(m);
-    let mut st = SendStream::new(m as u64);
+    let mut st = SendStream::with_cap(m as u64, m);
     r.call("write", m, || {
         assert_eq!(st.write(&s, true), Ok(()));
         (None, st.buffered())
@@ -398,7 +369,7 @@ fn ack_copies_no_stream_bytes() {
         (1..n).step_by(2).chain((0..n).step_by(2).rev()).collect(),
     ];
     for order in orders {
-        let mut s = SendStream::new(W as u64);
+        let mut s = SendStream::with_cap(W as u64, W);
         assert_eq!(s.write(&bytes(W), true), Ok(()));
         while s.poll_data(1024, u64::MAX).is_some() {}
         let mut bad = Vec::new();
@@ -440,7 +411,7 @@ impl SelRun {
 /// pieces); after 8 rounds everything is acknowledged. After every call the three sets hold at most
 /// `buffered()/256 + 4` entries, and each ACK or loss passes `node_call_ok`.
 fn sel_acks(b: usize, m: usize) -> SelRun {
-    let mut s = SendStream::new(1 << 40);
+    let mut s = SendStream::with_cap(1 << 40, b);
     let mut written = 0usize;
     let mut run = SelRun::default();
     let mut bad = Vec::new();
@@ -530,7 +501,7 @@ fn stream_reverse_fill() {
 #[test]
 fn reset_allocates_nothing() {
     const W: usize = 1 << 20;
-    let mut s = SendStream::new(W as u64);
+    let mut s = SendStream::with_cap(W as u64, W);
     assert_eq!(s.write(&bytes(W), false), Ok(()));
     let mut p = Vec::new();
     while let Some(c) = s.poll_data(256, u64::MAX) {

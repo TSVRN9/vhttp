@@ -34,7 +34,7 @@ fns are cost fns for every checked file (a conn.rs call dropping `on_frame_acked
 their own bodies are not checked. In every ROOT/crates/byteq/src/*.rs (found by listing the directory, so a new byteq file is read; one with no `verus!`
 block may hold no fn; avl.rs, moved from quic by 9b3, is named in FILES too) only the bodies of fns whose signature takes
 `Tracked<&mut Budget>` are skipped (9b4 Task 6a, narrowed by its review I1): Verus checks their cost equalities against
-their own ticks, so a deleted tick or a swapped callee fails there when the fn's cost ensures are exact (q_advance,
+their own ticks, so a deleted tick or a swapped callee fails there when the fn's cost ensures are exact (push_slice_b,
 take_front_b, drop_front_b), but not a budget-less callee or loop a budgeted fn reaches in general (carryover
 sc-budget-unticked, owner ctmir's `cost_rel_mir`). Every other byteq fn is checked like quic's (whiles, `loop`/`for`,
 callee costs). The cost fns of byteq, budgeted `NAME_b` and minting wrapper `NAME` alike, are callees of the

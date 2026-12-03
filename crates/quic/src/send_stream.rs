@@ -755,8 +755,9 @@ fn resend_len(r: u64, m: u64) -> (k: Option<u64>)
 pub const MAX_SEND_RANGES: usize = 64;
 
 /// The reservation a send queue of peak `pk` holds against `MAX_SEND_BUFFER` (owner decision
-/// 2026-11-17, option (b)): none while empty, else `2·max(MIN_CAP, 3·pk)` = `max(128, 6·pk)`, which
-/// bounds both of its buffers while it migrates (`ByteQueue::lemma_wf`).
+/// 2026-11-17, option (b)): none while empty, else `max(128, 6·pk)`. Since the byteq fill a queue's peak is its fixed
+/// capacity while it holds a buffer, and the buffer is `2·pk` bytes (`ByteQueue`'s mirror), within it; `res_of` also
+/// prices a teardown slot's window (`Streams`), so it keeps its form.
 pub open spec fn res_of(pk: nat) -> nat {
     if pk == 0 {
         0
@@ -767,11 +768,34 @@ pub open spec fn res_of(pk: nat) -> nat {
     }
 }
 
-/// The most bytes a write may take into a queue of length `len` with `b` bytes of reservation to
-/// spend: its peak may reach `b/6` (none below 128).
+/// The send queue's fixed capacity for an application stream (scaffold spec §6.6: made at that full size on the first
+/// write to an empty part, never grown). Its reservation `res_of(STREAM_SEND_CAP)` is 96 KiB, so at least 10 streams
+/// hold data at once under `MAX_SEND_BUFFER`; a write takes at most what is left of it (`Streams::send_room`).
+pub const STREAM_SEND_CAP: usize = 16384;
+
+/// A CRYPTO send context's queue capacity (`SendStream::with_cap`): the bytes TLS writes at one level, buffered until
+/// acknowledged. 128 KiB holds a handshake flight (EncryptedExtensions, CertificateVerify and Finished, under 0x1_1030
+/// bytes together) with a certificate chain of up to 60 KiB; a write that does not fit is dropped at the gate
+/// (`Connection::crypto_write`, carryover cat-C15-crypto-write), as one past `MAX_QUEUE` was.
+pub const CRYPTO_SEND_CAP: usize = 0x2_0000;
+
+/// The most bytes a write may take into an application stream's queue of length `len` with `b` bytes of reservation
+/// to spend: the queue's room, when `b` covers its reservation.
 pub open spec fn res_room(b: nat, len: nat) -> nat {
-    if b >= 128 && b / 6 >= len {
-        (b / 6 - len) as nat
+    if res_of(STREAM_SEND_CAP as nat) <= b && len <= STREAM_SEND_CAP {
+        (STREAM_SEND_CAP - len) as nat
+    } else {
+        0
+    }
+}
+
+/// `res_room(b, 0)`: what a write may take into a part not yet made.
+pub fn fresh_room(b: u64) -> (r: u64)
+    ensures
+        r == res_room(b as nat, 0),
+{
+    if 6 * (STREAM_SEND_CAP as u64) <= b {
+        STREAM_SEND_CAP as u64
     } else {
         0
     }
@@ -803,8 +827,8 @@ pub closed spec fn td_ok(td: TdSets, w: u64, reset: bool) -> bool {
     &&& w <= byteq::queue::MAX_QUEUE
 }
 
-/// The frees of dropping a part whose sets and slot are empty: its queue's at most two buffers (the second while it
-/// migrates); the empty trees are `None`.
+/// The frees of dropping a part whose sets and slot are empty: its queue's buffer (one since the byteq fill; 2 kept as
+/// the stated bound); the empty trees are `None`.
 pub open spec fn c_sfree() -> nat {
     2
 }
@@ -823,8 +847,10 @@ pub struct SendStream {
     state: SendState,
     /// The bytes `[acked_base, written)`.
     buf: ByteQueue,
-    /// `buf`'s peak, kept in exec for the reservation.
+    /// `buf`'s capacity, kept in exec for the reservation: `cap` while it holds a buffer, else 0.
     peak: u64,
+    /// The capacity `buf` is made with on the first write to an empty part.
+    cap: usize,
     acked_base: u64,
     written: u64,
     sent_end: u64,
@@ -920,7 +946,8 @@ impl SendStream {
         self.buf@.len()
     }
 
-    /// The largest length plus write since the queue was last empty.
+    /// The queue's capacity: `cap_spec()` while it holds a buffer (from the first write of a byte to an empty part until
+    /// an ack drains it or a reset), else 0.
     pub closed spec fn peak_spec(&self) -> nat {
         self.peak as nat
     }
@@ -931,14 +958,32 @@ impl SendStream {
         res_of(self.peak as nat)
     }
 
-    /// The bytes the send queue's buffers requested from the allocator (both while it migrates).
+    /// The bytes the send queue's buffer requested from the allocator (`2·peak`).
     pub closed spec fn capacity_spec(&self) -> nat {
         self.buf.requested()
     }
 
     /// The most bytes a `write` may take with the reservation within `b`.
     pub closed spec fn room_spec(&self, b: nat) -> nat {
-        res_room(b, self.buf@.len())
+        if res_of(self.cap as nat) <= b && self.buf@.len() <= self.cap {
+            (self.cap - self.buf@.len()) as nat
+        } else {
+            0
+        }
+    }
+
+    /// The capacity the part's queue is made with.
+    pub closed spec fn cap_spec(&self) -> nat {
+        self.cap as nat
+    }
+
+    /// The reservation after a write of `d` bytes: the full queue's once it holds a buffer.
+    pub closed spec fn held_after(&self, d: nat) -> nat {
+        if self.peak > 0 || d > 0 {
+            res_of(self.cap as nat)
+        } else {
+            0
+        }
     }
 
     /// Ranges held in the acked and lost sets.
@@ -1058,8 +1103,9 @@ impl SendStream {
     /// `wf` but the sets and the clauses `on_data_acked` restores only at its end.
     closed spec fn core(&self) -> bool {
         &&& self.buf.wf()
-        &&& self.buf.floor() == byteq::queue::MIN_CAP
-        &&& self.peak == self.buf.peak()
+        &&& self.cap <= byteq::queue::MAX_QUEUE
+        &&& self.buf.cap() == 0 || self.buf.cap() == self.cap
+        &&& self.peak == self.buf.cap()
         &&& self.credit.wf()
         &&& self.credit.used_spec() == self.sent_end
         &&& self.sent_end <= self.credit.max_spec()
@@ -1262,20 +1308,18 @@ impl SendStream {
         }
     }
 
-    /// A write of at most `room_spec(b)` bytes leaves the reservation within `b`, its peak `max(peak, len + d)`; one of
-    /// `room_spec(b) + 1` bytes would not.
+    /// A write of at most `room_spec(b)` bytes fits the queue and leaves the reservation within `b`; one of
+    /// `room_spec(b) + 1` bytes would not. An application stream's room is `res_room`'s.
     pub proof fn lemma_room(&self, b: nat, d: nat)
         requires
             self.wf(),
             self.held_spec() <= b,
         ensures
-            d <= self.room_spec(b) ==> self.buffered_spec() + d <= b && res_of(
-                vstd::math::max(self.peak_spec() as int, (self.buffered_spec() + d) as int) as nat,
-            ) <= b,
-            d == self.room_spec(b) + 1 ==> res_of(
-                vstd::math::max(self.peak_spec() as int, (self.buffered_spec() + d) as int) as nat,
-            ) > b,
+            d <= self.room_spec(b) ==> self.buffered_spec() + d <= self.cap_spec() && self.buffered_spec() + d <= b
+                && self.held_after(d) <= b,
+            d == self.room_spec(b) + 1 ==> self.buffered_spec() + d > self.cap_spec() || self.held_after(d) > b,
             self.room_spec(b) <= b,
+            self.cap_spec() == STREAM_SEND_CAP ==> self.room_spec(b) == res_room(b, self.buffered_spec()),
     {
         self.lemma_held();
     }
@@ -1396,12 +1440,36 @@ impl SendStream {
         ensures
             r == self.room_spec(b as nat),
     {
+        proof {
+            self.buf.lemma_wf();
+        }
+        let c = self.cap as u64;
+        let res = if c == 0 {
+            0
+        } else if 6 * c < 128 {
+            128
+        } else {
+            6 * c
+        };
         let len = self.buf.len() as u64;
-        if b >= 128 && b / 6 >= len {
-            b / 6 - len
+        if res <= b && len <= c {
+            c - len
         } else {
             0
         }
+    }
+
+    /// Whether a write of `d` bytes fits the queue: `buffered + d <= cap`.
+    pub fn fits(&self, d: usize) -> (r: bool)
+        requires
+            self.wf(),
+        ensures
+            r == (self.buffered_spec() + d <= self.cap_spec()),
+    {
+        proof {
+            self.buf.lemma_wf();
+        }
+        d <= self.cap - self.buf.len()
     }
 
     /// The send buffer's length: the bytes written past `acked_base`, none once reset.
@@ -1427,6 +1495,8 @@ impl SendStream {
         self.lemma_wf();
     }
 
+    /// An application stream's part: its queue's capacity `STREAM_SEND_CAP`, made on the first write. Allocates
+    /// nothing.
     pub fn new(max: u64) -> (r: SendStream)
         ensures
             r.wf(),
@@ -1439,6 +1509,33 @@ impl SendStream {
             r.buffered_spec() == 0,
             r.held_spec() == 0,
             r.peak_spec() == 0,
+            r.cap_spec() == STREAM_SEND_CAP,
+            r.flight_spec() == Set::<(u64, u64)>::empty(),
+            r.flush_point() == 0,
+            r.td_nodes() == 0,
+            r.td_window() == 0,
+            r.ranges_held() == 0,
+    {
+        Self::with_cap(max, STREAM_SEND_CAP)
+    }
+
+    /// A part whose queue's capacity is `cap` (a CRYPTO send context's, sized by the flight it carries). Allocates
+    /// nothing: the queue is made at `cap` on the first write.
+    pub fn with_cap(max: u64, cap: usize) -> (r: SendStream)
+        requires
+            cap <= byteq::queue::MAX_QUEUE,
+        ensures
+            r.wf(),
+            r.state() is Ready,
+            r.all_written() == Seq::<u8>::empty(),
+            !r.fin_written_spec(),
+            r.sent_end_spec() == 0,
+            r.max_spec() == max,
+            r.reset_spec() is None,
+            r.buffered_spec() == 0,
+            r.held_spec() == 0,
+            r.peak_spec() == 0,
+            r.cap_spec() == cap,
             r.flight_spec() == Set::<(u64, u64)>::empty(),
             r.flush_point() == 0,
             r.td_nodes() == 0,
@@ -1447,8 +1544,9 @@ impl SendStream {
     {
         let r = SendStream {
             state: SendState::Ready,
-            buf: ByteQueue::new(),
+            buf: ByteQueue::new(0),
             peak: 0,
+            cap,
             acked_base: 0,
             written: 0,
             sent_end: 0,
@@ -1515,7 +1613,7 @@ impl SendStream {
     pub fn write(&mut self, data: &[u8], fin: bool) -> (r: Result<(), ()>)
         requires
             old(self).wf(),
-            old(self).buffered_spec() + data@.len() <= byteq::queue::MAX_QUEUE,
+            old(self).buffered_spec() + data@.len() <= old(self).cap_spec(),
         ensures
             final(self).ranges_held() == old(self).ranges_held(),
             final(self).td_nodes() == old(self).td_nodes(),
@@ -1527,13 +1625,13 @@ impl SendStream {
                 > VARINT_MAX),
             r is Err ==> *final(self) == *old(self),
             r is Ok ==> final(self).buffered_spec() == old(self).buffered_spec() + data@.len(),
-            r is Ok ==> final(self).peak_spec() == vstd::math::max(
-                old(self).peak_spec() as int,
-                (old(self).buffered_spec() + data@.len()) as int,
-            ),
-            r is Ok ==> final(self).held_spec() == res_of(
-                vstd::math::max(old(self).peak_spec() as int, (old(self).buffered_spec() + data@.len()) as int) as nat,
-            ),
+            r is Ok ==> final(self).peak_spec() == if old(self).peak_spec() > 0 || data@.len() > 0 {
+                old(self).cap_spec()
+            } else {
+                0
+            },
+            r is Ok ==> final(self).held_spec() == old(self).held_after(data@.len() as nat),
+            final(self).cap_spec() == old(self).cap_spec(),
             r is Ok ==> {
                 &&& final(self).all_written() == old(self).all_written() + data@
                 &&& final(self).fin_written_spec() == fin
@@ -1552,16 +1650,21 @@ impl SendStream {
             return Err(());
         }
         let ghost aw = self.all_written@;
-        let len = self.buf.len() as u64;
-        // State-sized: the queue's new buffer is zero-filled at `max(MIN_CAP, 3·(len + d))` (ruling R8), so an
-        // application write costs O(buffered + d), not O(d + log n) (carryover sc-fill-fixed-cap).
-        let Ghost(w) = self.buf.push_slice(data);
-        assert(w <= 7 * data@.len() + 4 + vstd::math::max(
-            byteq::queue::MIN_CAP as int,
-            (3 * (len + data@.len())) as int,
-        ));
-        if len + data.len() as u64 > self.peak {
-            self.peak = len + data.len() as u64;
+        proof {
+            self.buf.lemma_wf();
+        }
+        // The first byte into an empty part makes its queue at the fixed capacity: one allocation and `2·cap` zero-filled
+        // bytes (ruling R8), constant in the state (scaffold spec §6.6).
+        if data.len() > 0 && self.peak == 0 {
+            let ghost v0 = self.buf@;
+            self.buf = ByteQueue::new(self.cap);
+            self.peak = self.cap as u64;
+            assert(self.buf@ =~= v0);
+        }
+        // It fits (the requires); 2 per byte.
+        let _pr = self.buf.push_slice(data);
+        proof {
+            assert(_pr is Ok);
         }
         self.written = self.written + data.len() as u64;
         self.all_written = Ghost(aw + data@);
@@ -2238,8 +2341,8 @@ impl SendStream {
         self.state = SendState::ResetSent;
         self.reset = Some((code, self.sent_end));
         self.reset_pending = true;
-        // The old queue's buffers are freed here: at most two.
-        self.buf = ByteQueue::new();
+        // The old queue's buffer is freed here (at most one).
+        self.buf = ByteQueue::new(0);
         proof {
             work = work + c_sfree();
         }
@@ -2641,8 +2744,13 @@ impl SendStream {
             work = work + c1 + c2;
             self.buf.lemma_wf();
         }
+        // A drained queue frees its buffer (one free); the next write makes it anew.
         if self.buf.len() == 0 {
+            self.buf = ByteQueue::new(0);
             self.peak = 0;
+            proof {
+                work = work + 1;
+            }
         }
         self.acked_base = b;
         let (_closed, Ghost(c3)) = self.close_slots(b);
@@ -2993,11 +3101,10 @@ impl SendStream {
 
 #[cfg(feature = "test-support")]
 impl SendStream {
-    /// Test support: the send queue's allocated capacity, both buffers while it migrates.
+    /// Test support: the send queue's allocated capacity.
     #[doc(hidden)]
     pub fn buf_capacity(&self) -> usize {
-        let (a, b) = self.buf.caps();
-        a + b
+        self.buf.allocated()
     }
 
     /// Test support: the acked and lost ranges and the pieces in flight.

@@ -1,8 +1,11 @@
 //! Phase 3d stream-layer bounds: the own-uni cap, the connection send-buffer cap (on the send
-//! queues' `max(128, 6·peak)` reservations since 9b2 Task 8) and the new-data gate on acked + lost
-//! ranges.
+//! queues' `max(128, 6·cap)` reservations since 9b2 Task 8, `cap` the queue's fixed `STREAM_SEND_CAP` since the
+//! byteq fill) and the new-data gate on acked + lost ranges.
 use quic::frame::Frame;
-use quic::send_stream::MAX_SEND_RANGES;
+use quic::send_stream::{MAX_SEND_RANGES, STREAM_SEND_CAP};
+
+/// A stream's send room into an empty queue: its fixed capacity.
+const ROOM: u64 = STREAM_SEND_CAP as u64;
 use quic::streams::*;
 use quic::tp::*;
 
@@ -53,19 +56,18 @@ fn own_uni_cap() {
     assert_eq!(s.local_uni_limit(), 100);
 }
 
-/// A client request on stream 0 with its send queue full: a queue of peak P reserves `6·P`, so an
-/// empty queue takes `MAX_SEND_BUFFER/6`.
+/// A client request on stream 0 with its send queue full: an empty queue takes its fixed capacity.
 fn full_buffer() -> Streams {
     let mut p = peer();
     p.initial_max_data = 1 << 30;
     p.initial_max_stream_data_bidi_local = 1 << 30;
     let mut s = Streams::new(&local(), &p);
     assert_eq!(feed(&mut s, S(0, 0, b"GET", true)), Ok(()));
-    assert_eq!(s.send_room(0), 174_762);
-    assert_eq!(s.write(0, &vec![7u8; 174_763], false), Err(()));
-    assert_eq!(s.write(0, &vec![7u8; 174_762], false), Ok(()));
+    assert_eq!(s.send_room(0), ROOM);
+    assert_eq!(s.write(0, &vec![7u8; ROOM as usize + 1], false), Err(()));
+    assert_eq!(s.write(0, &vec![7u8; ROOM as usize], false), Ok(()));
     assert_eq!(s.send_room(0), 0);
-    assert_eq!(s.send_capacity(), 3 * 174_762);
+    assert_eq!(s.send_capacity(), 2 * ROOM as usize);
     s
 }
 
@@ -89,7 +91,7 @@ fn room_after_ack() {
             s.on_frame_acked(f);
         }
     }
-    assert_eq!(s.send_room(0), 174_762);
+    assert_eq!(s.send_room(0), ROOM);
     assert_eq!(s.send_capacity(), 0);
     assert_eq!(s.open_streams(), 0);
 }
@@ -99,9 +101,9 @@ fn room_after_reset() {
     let mut s = Streams::new(&local(), &peer());
     assert_eq!(feed(&mut s, S(0, 0, b"GET", false)), Ok(()));
     assert_eq!(s.write(0, &[1; 1000], false), Ok(()));
-    assert_eq!(s.send_room(0), 174_762 - 1000);
+    assert_eq!(s.send_room(0), ROOM - 1000);
     s.reset(0, 1);
-    assert_eq!(s.send_room(0), 174_762);
+    assert_eq!(s.send_room(0), ROOM);
     assert_eq!(s.send_capacity(), 0);
 }
 
@@ -168,13 +170,13 @@ fn range_gate_pto_cycles() {
 }
 
 /// Carryover mem-9b2-send-cap: a send queue keeps its capacity until it is empty, so withheld ACKs
-/// keep memory held. Several streams each write 64 KiB with the FIN, sent in 1 KiB pieces, every
+/// keep memory held. Several streams each fill their queue with the FIN, sent in 1 KiB pieces, every
 /// piece acknowledged but the last: after every call the queues' capacity (the allocator's sizes)
-/// stays within `MAX_SEND_BUFFER` (each queue holds `6·64 KiB` reserved until it empties, so two
-/// fit), and a write past a stream's room is refused.
+/// stays within `MAX_SEND_BUFFER` (each queue holds `6·STREAM_SEND_CAP` reserved until it empties, so
+/// ten fit), and a write past a stream's room is refused.
 #[test]
 fn held_capacity_within_cap() {
-    const W: usize = 64 << 10;
+    const W: usize = STREAM_SEND_CAP;
     let mut p = peer();
     p.initial_max_data = 1 << 30;
     p.initial_max_stream_data_bidi_local = 1 << 30;
@@ -215,12 +217,12 @@ fn held_capacity_within_cap() {
         }
         assert!(held_back.is_some());
     }
-    assert!(written.len() == 2 && refused > 0, "written {} refused {refused}", written.len());
+    assert!(written.len() == 10 && refused > 0, "written {} refused {refused}", written.len());
 }
 
 /// The reservation's steady window (owner decision 2026-11-17, option (b)): a stream whose queue
-/// peaked at `MAX_SEND_BUFFER/6` has its room back byte for byte as its pieces are acknowledged,
-/// while the others wait until it empties (its reservation stays `6·peak` until then).
+/// is full has its room back byte for byte as its pieces are acknowledged; its reservation stays
+/// `6·STREAM_SEND_CAP` until it empties, which leaves another stream its whole room.
 #[test]
 fn room_refills_as_acks_arrive() {
     let mut p = peer();
@@ -229,8 +231,8 @@ fn room_refills_as_acks_arrive() {
     let mut s = Streams::new(&local(), &p);
     assert_eq!(feed(&mut s, S(0, 0, b"GET", true)), Ok(()));
     assert_eq!(feed(&mut s, S(4, 0, b"GET", true)), Ok(()));
-    assert_eq!(s.write(0, &vec![7u8; 174_762], false), Ok(()));
-    assert_eq!((s.send_room(0), s.send_room(4)), (0, 0));
+    assert_eq!(s.write(0, &vec![7u8; ROOM as usize], false), Ok(()));
+    assert_eq!((s.send_room(0), s.send_room(4)), (0, ROOM));
     let mut sent = Vec::new();
     loop {
         let out = poll(&mut s, 1024 + 32);
@@ -243,24 +245,24 @@ fn room_refills_as_acks_arrive() {
         Frame::Stream { data, .. } => data.len() as u64,
         _ => panic!("only STREAM frames"),
     };
-    assert_eq!(sent.iter().map(len).sum::<u64>(), 174_762);
+    assert_eq!(sent.iter().map(len).sum::<u64>(), ROOM);
     let (last, rest) = sent.split_last().unwrap();
     let mut acked = 0;
     for f in rest {
         s.on_frame_acked(f);
         acked += len(f);
-        assert_eq!((s.send_room(0), s.send_room(4)), (acked, 0));
-        assert!(s.send_capacity() <= 6 * 174_762);
+        assert_eq!((s.send_room(0), s.send_room(4)), (acked, ROOM));
+        assert!(s.send_capacity() <= 2 * ROOM as usize);
     }
     s.on_frame_acked(last);
-    assert_eq!((s.send_room(0), s.send_room(4)), (174_762, 174_762));
+    assert_eq!((s.send_room(0), s.send_room(4)), (ROOM, ROOM));
     assert_eq!(s.send_capacity(), 0);
 }
 
-/// Review Focus 7 (D10 (e), D13): STOP_SENDING on a stream holding hundreds of ranges resets it in O(1): its sets move
-/// to its teardown slot, whose window stays charged against `MAX_SEND_BUFFER`, so another stream's room stays below
-/// `MAX_SEND_BUFFER/6` while the slot holds nodes. The part is queued; `deliver_some` (the pump's STREAM half) frees
-/// the slot a budget at a time, and only then does the room come back whole and the finished entry go.
+/// Review Focus 7 (D10 (e), D13): STOP_SENDING on a stream holding dozens of ranges resets it in O(1): its sets move
+/// to its teardown slot, whose window stays charged against `MAX_SEND_BUFFER` (not enough, since the byteq fill, to
+/// cut another stream's room). The part is queued; `deliver_some` (the pump's STREAM half) frees the slot a budget at
+/// a time, and only then does the finished entry go.
 #[test]
 fn stop_sending_reaps_by_pump() {
     let mut p = peer();
@@ -268,7 +270,7 @@ fn stop_sending_reaps_by_pump() {
     p.initial_max_stream_data_bidi_local = 1 << 30;
     let mut s = Streams::new(&local(), &p);
     assert_eq!(feed(&mut s, S(0, 0, b"GET", true)), Ok(()));
-    assert_eq!(s.write(0, &vec![7u8; 174_762], false), Ok(()));
+    assert_eq!(s.write(0, &vec![7u8; ROOM as usize], false), Ok(()));
     let mut sent = Vec::new();
     loop {
         let out = poll(&mut s, 280);
@@ -285,7 +287,7 @@ fn stop_sending_reaps_by_pump() {
         }
     }
     let (a, l, f) = s.send_range_counts(0).unwrap();
-    assert!(a + l >= 600 && f == 0, "{a} acked, {l} lost, {f} in flight");
+    assert!(a + l >= 50 && f == 0, "{a} acked, {l} lost, {f} in flight");
     assert!(!s.stream_backlog());
     assert_eq!(feed(&mut s, Frame::StopSending { stream_id: 0, error_code: 5 }), Ok(()));
     assert_eq!(s.send_range_counts(0), Some((0, 0, 0)));
@@ -302,12 +304,12 @@ fn stop_sending_reaps_by_pump() {
     let mut steps = 0;
     while s.stream_backlog() {
         assert!(steps < 1000, "still backlog after {steps} steps");
-        assert!(s.send_room(4) < 174_762);
+        assert_eq!(s.send_room(4), ROOM);
         assert_eq!(s.open_streams(), 1);
         let _ = s.deliver_some(4096, &mut ev);
         steps += 1;
     }
-    assert!(steps >= 2, "{steps} steps");
-    assert_eq!(s.send_room(4), 174_762);
+    assert!(steps >= 1, "{steps} steps");
+    assert_eq!(s.send_room(4), ROOM);
     assert_eq!(s.open_streams(), 0);
 }
