@@ -10,7 +10,7 @@ set -o pipefail
 # crypto_stream.rs is gated whole (CryptoStream::on_crypto a wrapper); conn.rs, pipeline.rs and quictls's server.rs per
 # fn: their Ghost<nat>-returning fns are callees and every fn there keeps the callee costs it gets, with no allowed drop
 # (9b2 Task 10d), but for NOT_COSTS's keyed calls that only share a cost fn's name (each naming the fn it is, which must
-# return no Ghost<nat>); a cost fn imported under another name (`use .. as`) is refused. streams.rs and recv_stream.rs
+# return no Ghost<nat>); a cost fn imported under another name (`use .. as`) is refused. streams/*.rs and recv_stream.rs
 # are callee-only: their cost fns are callees of the checked files, their bodies unchecked (calls among them unseen:
 # cat-C15-semantic-cost, 9b4); in every crates/byteq/src/*.rs only the bodies of fns taking
 # the Budget (`Tracked<&mut Budget>`) are skipped (9b4 Task 6a, narrowed by its review I1): Verus checks their cost equalities

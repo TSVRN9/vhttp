@@ -496,7 +496,8 @@ cfresh() {
   rm -rf "${tmp:?}/cost"; mkdir -p "$ccq" "$ccb" "$cct"
   mkdir -p "$ccq/frags"; cp "$root"/crates/quic/src/frags/*.rs "$ccq/frags/"; cp "$root/crates/quic/src/crypto_stream.rs" "$ccq/"
   mkdir -p "$ccq/conn"; cp "$root/crates/quic/src/conn/mod.rs" "$ccq/conn/"
-  cp "$root/crates/quic/src/pipeline.rs" "$root/crates/quic/src/streams.rs" "$root/crates/quic/src/recv_stream.rs" "$ccq/"
+  cp "$root/crates/quic/src/pipeline.rs" "$root/crates/quic/src/recv_stream.rs" "$ccq/"
+  mkdir -p "$ccq/streams"; cp "$root"/crates/quic/src/streams/*.rs "$ccq/streams/"
   cp "$root/crates/quic/src/ack_track.rs" "$ccq/"
   cp "$root/crates/quic/src/ranges.rs" "$root/crates/quic/src/send_stream.rs" "$root/crates/quic/src/ring.rs" "$ccq/"
   cp "$root"/crates/byteq/src/*.rs "$ccb/"; mkdir -p "$cct/server"; cp "$root"/crates/quictls/src/server/*.rs "$cct/server/"
@@ -603,7 +604,7 @@ expect_fail "cost-charge: a cost fn imported under another name (Task 10d: recei
 cfresh
 once '^            let Ghost\(c\) = s\.on_frame_acked\(f\);$' "$ccq/conn/mod.rs"
 sed -i 's/^            let Ghost(c) = s\.on_frame_acked(f);$/            s.on_frame_acked(f);/' "$ccq/conn/mod.rs"
-expect_fail "cost-charge: on_acked_stream drops on_frame_acked's cost (streams.rs callee-only, Task 10d fix round 1)" "Connection::on_acked_stream drops the cost on_frame_acked returns" cc
+expect_fail "cost-charge: on_acked_stream drops on_frame_acked's cost (streams/ callee-only, Task 10d fix round 1)" "Connection::on_acked_stream drops the cost on_frame_acked returns" cc
 cfresh
 once '^    pub fn on_packet\(&mut self, pn: u64, ack_eliciting: bool, now: u64\)$' "$ccq/ack_track.rs"
 sed -i 's/^    pub fn on_packet(&mut self, pn: u64, ack_eliciting: bool, now: u64)$/    pub fn on_packet(\&mut self, pn: u64, ack_eliciting: bool, now: u64) -> (r: Ghost<nat>)/' "$ccq/ack_track.rs"

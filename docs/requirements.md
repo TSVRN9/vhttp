@@ -178,14 +178,14 @@ Total keyword count: 44 across 22 sections.
 |---|---|---|---|---|---|---|
 | 1.2 | Terms and Definitions (BCP 14 boilerplate) | 5 | no | N/A (boilerplate) | Keyword-definition boilerplate, not a requirement; no phase bucket fits, N/A used. | n/a |
 | 2.1 | Stream types and identifiers | 1 | yes | 3 | Never reuse a stream ID. ✅ 3c: crates/quic/src/stream_id.rs | proved:StreamIds::open_local_uni |
-| 2.2 | Sending and receiving data | 3 | yes | 3 | Ordered delivery; same data at same offset; respect peer flow limits. ✅ 3c: crates/quic/src/streams.rs (peer flow limits; ordered delivery in crates/quic/src/reassembly.rs and crates/quic/src/recv_stream.rs, unchanged retransmitted data in crates/quic/src/send_stream.rs) | proved:Reassembly::pop,SendStream::retransmit,poll_stream |
-| 3.2 | Receiving stream states | 1 | yes | 3 | Opening stream N implicitly creates all lower-numbered streams of that type. ✅ 3c: crates/quic/src/streams.rs | proved:Streams::on_frame,Streams::open_to |
+| 2.2 | Sending and receiving data | 3 | yes | 3 | Ordered delivery; same data at same offset; respect peer flow limits. ✅ 3c: crates/quic/src/streams/mod.rs (peer flow limits; ordered delivery in crates/quic/src/reassembly.rs and crates/quic/src/recv_stream.rs, unchanged retransmitted data in crates/quic/src/send_stream.rs) | proved:Reassembly::pop,SendStream::retransmit,poll_stream |
+| 3.2 | Receiving stream states | 1 | yes | 3 | Opening stream N implicitly creates all lower-numbered streams of that type. ✅ 3c: crates/quic/src/streams/mod.rs | proved:Streams::on_frame,Streams::open_to |
 | 3.3 | Permitted frame types | 2 | yes | 3 | No frames from terminal states; no STREAM/STREAM_DATA_BLOCKED after RESET_STREAM. ✅ 3c: crates/quic/src/send_stream.rs | proved:SendStream::poll_data,SendStream::retransmit |
-| 3.5 | Solicited state transitions | 1 | yes | 3 | STOP_SENDING in Ready/Send must trigger RESET_STREAM. ✅ 3c: crates/quic/src/streams.rs | proved:Streams::on_frame,SendStream::on_stop_sending |
-| 4.1 | Data flow control | 3 | yes | 3 | Do not exceed limits; FLOW_CONTROL_ERROR on violation; ignore non-increasing MAX_DATA/MAX_STREAM_DATA. 3c: crates/quic/src/streams.rs (non-increasing limits ignored in crates/quic/src/flow.rs) | proved:Streams::on_frame,SendCredit::on_max; open:9b; open:9c |
-| 4.2 | Increasing flow control limits | 1 | yes | 3 | Do not wait for *_BLOCKED before raising credit. ✅ 3c: crates/quic/src/streams.rs | proved:Streams::poll_credits,Streams::poll_max_data |
-| 4.4 | Handling stream cancellation | 1 | yes | 3 | Keep flow control state until terminal. ✅ 3c: crates/quic/src/streams.rs | proved:Streams::gc |
-| 4.5 | Stream final size | 2 | yes | 3 | Account final size in connection flow control; no data at/after final size. 3c: crates/quic/src/streams.rs | proved:Streams::on_frame,SendStream::send_new; open:9b; open:9c |
+| 3.5 | Solicited state transitions | 1 | yes | 3 | STOP_SENDING in Ready/Send must trigger RESET_STREAM. ✅ 3c: crates/quic/src/streams/mod.rs | proved:Streams::on_frame,SendStream::on_stop_sending |
+| 4.1 | Data flow control | 3 | yes | 3 | Do not exceed limits; FLOW_CONTROL_ERROR on violation; ignore non-increasing MAX_DATA/MAX_STREAM_DATA. 3c: crates/quic/src/streams/mod.rs (non-increasing limits ignored in crates/quic/src/flow.rs) | proved:Streams::on_frame,SendCredit::on_max; open:9b; open:9c |
+| 4.2 | Increasing flow control limits | 1 | yes | 3 | Do not wait for *_BLOCKED before raising credit. ✅ 3c: crates/quic/src/streams/mod.rs | proved:Streams::poll_credits,Streams::poll_max_data |
+| 4.4 | Handling stream cancellation | 1 | yes | 3 | Keep flow control state until terminal. ✅ 3c: crates/quic/src/streams/mod.rs | proved:Streams::gc |
+| 4.5 | Stream final size | 2 | yes | 3 | Account final size in connection flow control; no data at/after final size. 3c: crates/quic/src/streams/mod.rs | proved:Streams::on_frame,SendStream::send_new; open:9b; open:9c |
 | 4.6 | Controlling concurrency | 5 | yes | 3 | Stream limit > 2^60 is an error; STREAM_LIMIT_ERROR; ignore non-increasing MAX_STREAMS. 3c: crates/quic/src/stream_id.rs | proved:StreamIds::on_peer_stream,StreamIds::on_max_streams,parse_transport_params; open:9b; open:9c |
 | 5.1 | Connection ID | 3 | yes | 3 | CIDs must not be correlatable by observers; no zero-length-CID port sharing (we issue non-zero CIDs). zero-length port-sharing MUST: exception: LOCAL_CID_LEN = 8. ✅ 3d: crates/quic/src/cid.rs | proved:LocalCids::issue |
 | 5.1 (req) | Same CID not issued twice on a connection | 1 | yes | 3 | "the same connection ID MUST NOT be issued more than once on the same connection". ✅ 3d: crates/quic/src/cid.rs | proved:LocalCids::issue |
@@ -275,7 +275,7 @@ Total keyword count: 44 across 22 sections.
 | 10.3.3 | Looping | 1 | yes | 3 | Reset must be smaller than trigger. 3b: exception — we never send a Stateless Reset (stateless.rs) | declined |
 | 11 | Error handling | 1 | yes | 3 | No stateless reset if connection state exists. 3d: exception — no stateless reset is ever sent | declined |
 | 11.1 | Connection errors | 1 | yes | 3 | Fatal errors via CONNECTION_CLOSE. 3d: crates/quic/src/conn/mod.rs | proved:Connection::close_internal,Connection::build_close; open:9b; open:9c |
-| 11.2 | Stream errors | 1 | yes | 3 | RESET_STREAM only instigated by the application (HTTP/3 layer). ✅ 3c: crates/quic/src/streams.rs | proved:Streams::on_frame,Streams::reset |
+| 11.2 | Stream errors | 1 | yes | 3 | RESET_STREAM only instigated by the application (HTTP/3 layer). ✅ 3c: crates/quic/src/streams/mod.rs | proved:Streams::on_frame,Streams::reset |
 | 12.2 | Coalescing packets | 4 | yes | 3 | Process coalesced packets; same CID within datagram; ack separately. ✅ 3d: crates/quic/src/conn/mod.rs | proved:open_datagram,Connection::poll_transmit |
 | 12.3 | Packet numbers | 5 | yes | 3 | Monotonic, never reused, 2^62-1 limit closes silently, duplicate suppression after decryption. ✅ 3d: conn.rs + sent.rs/ack_track.rs | proved:SentPackets::take_pn,Connection::poll_transmit,RecvPns::is_duplicate |
 | 12.4 | Frames and frame types | 5 | yes | 3 | Rows for frame-type encoding below; no-frame packet and disallowed frame are PROTOCOL_VIOLATION; unknown frame FRAME_ENCODING_ERROR. 3b: crates/quic/src/payload.rs | proved:parse_payload; open:9b; open:9c |
@@ -325,18 +325,18 @@ Total keyword count: 44 across 22 sections.
 | 18.2 (req) | Server treats receipt of server-only parameter as TRANSPORT_PARAMETER_ERROR | 1 | yes | 3 | original_destination_connection_id, preferred_address, retry_source_connection_id, stateless_reset_token. 3b: crates/quic/src/tp.rs | proved:parse_transport_params; open:9b; open:9c |
 | 19.3 | ACK frames | 1 | yes | 3 | Handle both ACK types (with/without ECN). ✅ 3b: crates/quic/src/ack.rs | proved:parse_ack |
 | 19.3.1 | ACK ranges | 1 | yes | 3 | Negative computed PN is FRAME_ENCODING_ERROR. 3b: crates/quic/src/ack.rs | proved:parse_ack; open:9b; open:9c |
-| 19.4 | RESET_STREAM frames | 1 | yes | 3 | STREAM_STATE_ERROR for send-only stream. 3c: crates/quic/src/streams.rs | proved:Streams::on_frame; open:9b; open:9c |
-| 19.5 | STOP_SENDING frames | 2 | yes | 3 | STREAM_STATE_ERROR cases. 3c: crates/quic/src/streams.rs | proved:Streams::on_frame; open:9b; open:9c |
+| 19.4 | RESET_STREAM frames | 1 | yes | 3 | STREAM_STATE_ERROR for send-only stream. 3c: crates/quic/src/streams/mod.rs | proved:Streams::on_frame; open:9b; open:9c |
+| 19.5 | STOP_SENDING frames | 2 | yes | 3 | STREAM_STATE_ERROR cases. 3c: crates/quic/src/streams/mod.rs | proved:Streams::on_frame; open:9b; open:9c |
 | 19.6 | CRYPTO frames | 1 | yes | 3 | Offset limit error. 3b: crates/quic/src/frame.rs | proved:parse_frame; open:9b; open:9c |
 | 19.7 | NEW_TOKEN frames | 4 | partial | 3 | Server row below; others client-only/declined. 3b: crates/quic/src/frame.rs | proved:parse_frame; open:9b; open:9c |
 | 19.7 (req) | Token MUST NOT be empty | 1 | no | Declined (optional: NEW_TOKEN issuance) | Sender rule; we never send NEW_TOKEN. | declined |
 | 19.7 (req) | Client empty-token error; clients MUST NOT send NEW_TOKEN | 2 | no | N/A (client-only) |  | n/a |
 | 19.7 (req) | Server treats receipt of NEW_TOKEN as PROTOCOL_VIOLATION | 1 | yes | 3 | 3b: crates/quic/src/frame.rs | proved:parse_frame; open:9b; open:9c |
-| 19.8 | STREAM frames | 2 | yes | 3 | STREAM_STATE_ERROR; offset/length limit. 3c: crates/quic/src/streams.rs | proved:Streams::on_frame,parse_frame; open:9b; open:9c |
-| 19.9 | MAX_DATA frames | 2 | yes | 3 | FLOW_CONTROL_ERROR on excess. 3c: crates/quic/src/streams.rs | proved:Streams::on_frame,SendCredit::on_max; open:9b; open:9c |
-| 19.10 | MAX_STREAM_DATA frames | 4 | yes | 3 | 3c: crates/quic/src/streams.rs | proved:Streams::on_frame,SendStream::on_max_stream_data; open:9b; open:9c |
+| 19.8 | STREAM frames | 2 | yes | 3 | STREAM_STATE_ERROR; offset/length limit. 3c: crates/quic/src/streams/mod.rs | proved:Streams::on_frame,parse_frame; open:9b; open:9c |
+| 19.9 | MAX_DATA frames | 2 | yes | 3 | FLOW_CONTROL_ERROR on excess. 3c: crates/quic/src/streams/mod.rs | proved:Streams::on_frame,SendCredit::on_max; open:9b; open:9c |
+| 19.10 | MAX_STREAM_DATA frames | 4 | yes | 3 | 3c: crates/quic/src/streams/mod.rs | proved:Streams::on_frame,SendStream::on_max_stream_data; open:9b; open:9c |
 | 19.11 | MAX_STREAMS frames | 4 | yes | 3 | 3c: crates/quic/src/stream_id.rs | proved:StreamIds::on_max_streams,parse_frame; open:9b; open:9c |
-| 19.13 | STREAM_DATA_BLOCKED frames | 1 | yes | 3 | 3c: crates/quic/src/streams.rs | proved:Streams::on_frame; open:9b; open:9c |
+| 19.13 | STREAM_DATA_BLOCKED frames | 1 | yes | 3 | 3c: crates/quic/src/streams/mod.rs | proved:Streams::on_frame; open:9b; open:9c |
 | 19.14 | STREAMS_BLOCKED frames | 1 | yes | 3 | 3b: crates/quic/src/frame.rs | proved:parse_frame; open:9b; open:9c |
 | 19.15 | NEW_CONNECTION_ID frames | 8 | yes | 3 | Each requirement has its own row. 3d: crates/quic/src/cid.rs | proved:parse_frame,PeerCids::on_new_cid,LocalCids::issue; open:9b; open:9c |
 | 19.15 (req) | Length < 1 or > 20 is FRAME_ENCODING_ERROR | 1 | yes | 3 | 3b: crates/quic/src/frame.rs | proved:parse_frame; open:9b; open:9c |
