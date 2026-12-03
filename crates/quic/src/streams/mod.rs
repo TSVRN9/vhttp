@@ -79,6 +79,9 @@ mod recv;
 mod send;
 mod test_support;
 
+// The transmit budget's round constant (`c_poll_it`, FD-7 lane conn).
+pub use poll::*;
+
 verus! {
 
 // ponytail: linear scan over open streams, bounded by our advertised stream windows; HashMap if concurrency grows past ~100.
