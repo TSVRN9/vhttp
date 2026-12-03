@@ -8,7 +8,13 @@
 use crate::codes::*;
 #[allow(unused_imports)]
 use crate::frame::*;
+use crate::limits::MAX_SETTINGS_FRAME;
+use byteq::avl::{self, Tree};
+use byteq::budget::{tick, Budget};
+use byteq::queue::ByteQueue;
 use vstd::prelude::*;
+use vstd::slice::slice_subrange;
+use wire::varint::parse_varint_w_b;
 
 verus! {
 
@@ -359,6 +365,235 @@ pub proof fn theorem_set_run_concat(s: SetS, a: Seq<u8>, b: Seq<u8>)
         assert((a + b).drop_last() =~= a + b.drop_last());
         assert((a + b).last() == b.last());
         theorem_set_run_concat(s, a, b.drop_last());
+    }
+}
+
+// =============================================================================
+// The exec half (9b5 P11, D17): SETTINGS checked and folded one pair at a time.
+// =============================================================================
+
+/// The bytes an open pair holds at most, plus one: `SetsExec`'s token queue holds 16.
+pub const SETS_TOK_CAP: usize = 16;
+
+/// A pair completing at a byte: its membership test and insert in the set (at most 20 and `c_ins() * 20 = 380` at the
+/// 19-high ceiling of a 512-pair set) and the flag and fold updates.
+pub open spec fn c_pair() -> nat {
+    410
+}
+
+/// One byte fed to the pair machine, beside the potential `sets_pot`: the push (2), the varint parses (16) and 1, plus
+/// half of `c_pair()`, which the first byte of a pair pays for the byte that completes it.
+pub open spec fn c_sbyte() -> nat {
+    240
+}
+
+/// The potential of a pair under way.
+pub open spec fn sets_pot(s: SetS) -> nat {
+    if s.tok.len() > 0 {
+        220
+    } else {
+        0
+    }
+}
+
+/// The pair machine: `set_step`'s state in exec form. The identifiers seen are an AVL set (at most 512 nodes: a pair is
+/// at least 2 bytes of a payload of at most `MAX_SETTINGS_FRAME`), which lives with the control stream until the
+/// connection's teardown (R2); the open pair's bytes are at most 15.
+pub struct SetsExec {
+    ids: Tree<()>,
+    fold: Option<u64>,
+    flags: u8,
+    stok: ByteQueue,
+    s: Ghost<SetS>,
+    used: Ghost<nat>,
+}
+
+impl SetsExec {
+    /// The spec state.
+    pub closed spec fn view(&self) -> SetS {
+        self.s@
+    }
+
+    /// The payload bytes fed so far.
+    pub closed spec fn used(&self) -> nat {
+        self.used@
+    }
+
+    /// The bytes requested: the token queue's `2 * 16` and a node (40 bytes) per identifier held.
+    pub closed spec fn bytes(&self) -> nat {
+        self.stok.requested() + 40 * avl::seq(self.ids).len()
+    }
+
+    pub closed spec fn wf(&self) -> bool {
+        &&& avl::wf(self.ids)
+        &&& self.stok.wf()
+        &&& self.stok.cap() == SETS_TOK_CAP
+        &&& self.stok@ == self.s@.tok
+        &&& self.s@.tok.len() < 16
+        &&& tok_open(self.s@.tok)
+        &&& forall|x: u64| avl::has_key(self.ids, x) == #[trigger] self.s@.ids.contains(x)
+        &&& self.fold == self.s@.fold
+        &&& self.flags == self.s@.flags
+        &&& avl::seq(self.ids).len() <= self.s@.ps.len()
+        &&& 2 * self.s@.ps.len() + self.s@.tok.len() <= self.used@
+    }
+
+    /// At most 512 identifiers: `bytes()` is a constant.
+    pub proof fn lemma_bytes(&self)
+        requires
+            self.wf(),
+            self.used() <= MAX_SETTINGS_FRAME,
+        ensures
+            self.bytes() <= 2 * SETS_TOK_CAP + 40 * 512,
+    {
+        self.stok.lemma_wf();
+    }
+
+    pub fn new() -> (r: Self)
+        ensures
+            r.wf(),
+            r@ == set_init(),
+            r.used() == 0,
+            r.bytes() == 2 * SETS_TOK_CAP,
+    {
+        let r = SetsExec {
+            ids: None,
+            fold: None,
+            flags: 0,
+            stok: ByteQueue::new(SETS_TOK_CAP),
+            s: Ghost(set_init()),
+            used: Ghost(0),
+        };
+        proof {
+            assert(rfc_varint_decode(Seq::<u8>::empty()) is None);
+            assert(avl::seq(r.ids) =~= Seq::<(u64, ())>::empty());
+            assert forall|x: u64| avl::has_key(r.ids, x) == #[trigger] r.s@.ids.contains(x) by {
+                assert(!avl::has_key(r.ids, x));
+            }
+        }
+        r
+    }
+
+    pub fn fold(&self) -> (r: Option<u64>)
+        requires
+            self.wf(),
+        ensures
+            r == self@.fold,
+    {
+        self.fold
+    }
+
+    pub fn flags(&self) -> (r: u8)
+        requires
+            self.wf(),
+        ensures
+            r == self@.flags,
+    {
+        self.flags
+    }
+
+    /// One payload byte (`set_step`), paying `c_sbyte()` less the pair potential released.
+    pub fn step_b(&mut self, b: u8, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(self).used() < MAX_SETTINGS_FRAME,
+            old(bud).n() >= c_sbyte() + sets_pot(old(self)@),
+        ensures
+            final(self).wf(),
+            final(self)@ == set_step(old(self)@, b),
+            final(self).used() == old(self).used() + 1,
+            old(bud).n() - final(bud).n() + sets_pot(final(self)@) <= sets_pot(old(self)@) + c_sbyte(),
+    {
+        let ghost s0 = self.s@;
+        let ghost n0 = bud.n();
+        proof {
+            assert(MAX_SETTINGS_FRAME == 1024) by (compute);
+            assert(2 * s0.ps.len() <= self.used@);
+            assert(avl::seq(self.ids).len() <= 512);
+            avl::lemma_ht_512(self.ids);
+        }
+        tick(Tracked(bud), 1);
+        let one = [b];
+        let _w = self.stok.push_slice_b(&one, Tracked(bud));
+        let ghost t = s0.tok.push(b);
+        proof {
+            assert(one@ =~= seq![b]);
+            assert(self.stok@ =~= t);
+        }
+        self.used = Ghost(self.used@ + 1);
+        let p1 = parse_varint_w_b(self.stok.as_slice(), Tracked(bud));
+        let (n1, id) = match p1 {
+            None => {
+                self.s = Ghost(set_step(s0, b));
+                proof {
+                    lemma_decode_none_short(t);
+                    assert(tok_open(t));
+                    assert(set_step(s0, b).tok == t);
+                }
+                return;
+            },
+            Some(x) => x,
+        };
+        let rest = slice_subrange(self.stok.as_slice(), n1, self.stok.len());
+        proof {
+            assert(rest@ =~= t.skip(n1 as int));
+        }
+        let p2 = parse_varint_w_b(rest, Tracked(bud));
+        let v = match p2 {
+            None => {
+                self.s = Ghost(set_step(s0, b));
+                proof {
+                    lemma_decode_none_short(t.skip(n1 as int));
+                    lemma_decode_len_bounds(t);
+                    assert(tok_open(t));
+                    assert(set_step(s0, b).tok == t);
+                }
+                return;
+            },
+            Some((_, v)) => v,
+        };
+        proof {
+            assert(set_step(s0, b) == set_pair(s0, id, v));
+            lemma_tok_completes(s0.tok, b);
+            lemma_decode_len_bounds(t);
+            lemma_decode_len_bounds(t.skip(rfc_varint_decode(t).unwrap().0 as int));
+        }
+        let _d = self.stok.drop_front_b(self.stok.len(), Tracked(bud));
+        tick(Tracked(bud), 2);
+        let reserved = crate::codes::is_h2_reserved_setting(id);
+        let dup = avl::contains_b(&self.ids, id, Tracked(bud));
+        if !dup {
+            proof {
+                assert(byteq::avl::c_ins() == 19);
+            }
+            let ids = self.ids.take();
+            self.ids = avl::insert_b(ids, id, (), Tracked(bud));
+        } else {
+            proof {
+                assert(avl::has_key(self.ids, id));
+            }
+        }
+        if id == crate::codes::SETTINGS_MAX_FIELD_SECTION_SIZE {
+            self.fold = Some(v);
+        }
+        self.flags = if self.flags != 0 || reserved || dup {
+            1
+        } else {
+            0
+        };
+        self.s = Ghost(set_step(s0, b));
+        proof {
+            let s1 = set_pair(s0, id, v);
+            assert(self.s@ == s1);
+            assert(s1.tok =~= Seq::<u8>::empty());
+            assert(self.stok@ =~= Seq::<u8>::empty());
+            assert(rfc_varint_decode(Seq::<u8>::empty()) is None);
+            assert(tok_open(s1.tok));
+            assert(s1.ps.len() == s0.ps.len() + 1);
+            assert forall|x: u64| avl::has_key(self.ids, x) == #[trigger] s1.ids.contains(x) by {
+                assert(s1.ids.contains(x) == (s0.ids.contains(x) || x == id));
+            }
+        }
     }
 }
 
