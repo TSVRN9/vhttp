@@ -1,0 +1,45 @@
+//! The IO boundary (design §5.2): the only trait the unverified adapter (`crates/os`) implements. No method has a
+//! requires or an ensures, so any value the OS returns is consistent with it; every fact the theorem needs is enforced
+//! in verified code (`turn` clamps the clock, `recv`'s length is checked against the buffer, every `Io` call is
+//! recorded in the history). Every argument is owned, `Copy`, or a buffer owned by the call (rule 2), so no method can
+//! reach verified state.
+use vstd::prelude::*;
+
+use crate::theorem::{Addr, MAX_RECV};
+use quic::conn::RAND_LEN;
+#[allow(unused_imports)]
+use quictls::api_spec::qs_view::SpecRand;
+use tls::codes::TLS_RAND_LEN;
+
+verus! {
+
+/// The bytes one `random` call fills: the three connection pools and the TLS random of `quictls`' `Rand`.
+pub const RAND_POOL: usize = 3 * RAND_LEN + TLS_RAND_LEN;
+
+pub trait Io {
+    /// One datagram into `buf`, waiting at most until `wait_until` (µs on `clock`'s scale; `None`: no deadline), with
+    /// its length and sender; `None` when nothing arrived.
+    fn recv(&mut self, buf: &mut [u8; MAX_RECV], wait_until: Option<u64>) -> (r: Option<(usize, Addr)>);
+
+    /// Sends `d` to `to`; the result is recorded and trusted for nothing (aud-s3).
+    fn send(&mut self, d: &[u8], to: Addr) -> (r: bool);
+
+    /// The time in µs; any value is accepted (`turn` makes it monotone).
+    fn clock(&mut self) -> (r: u64);
+
+    /// Fresh random bytes; any bytes are accepted (§5.5).
+    fn random(&mut self, out: &mut [u8; RAND_POOL]);
+}
+
+/// The pool `random` filled, split the way `quictls::server::Rand` is (today's `crates/server` layout): the
+/// connection's, the refeed's, the completion's, then TLS's.
+pub open spec fn rand_of(p: Seq<u8>) -> SpecRand {
+    SpecRand {
+        conn: p.subrange(0, RAND_LEN as int),
+        refeed: p.subrange(RAND_LEN as int, 2 * RAND_LEN as int),
+        complete: p.subrange(2 * RAND_LEN as int, 3 * RAND_LEN as int),
+        tls: p.subrange(3 * RAND_LEN as int, RAND_POOL as int),
+    }
+}
+
+} // verus!

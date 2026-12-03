@@ -6,6 +6,7 @@
 # pass criterion), protocol-timer (a deadline the server itself implements), poll (a wait on process state), fixture (demo
 # text that holds the form), grace (a bounded wait before a forced stop whose outcome decides no verdict).
 crates/crypto/tests/dudect.rs	measurement	7	hand-run timing statistic (TSC via _rdtsc, an Instant fallback off x86-64, the printed load average); #[ignore]d, in no script; its header says why no count replaces it and that its runs carry no guarantee
+crates/os/src/lib.rs	protocol-timer	6	the adapter's `Io::clock` (µs since start) and `recv`'s socket read timeout up to the deadline the verified shell passes
 crates/server/src/lib.rs	protocol-timer	5	the server's own clock and the socket read timeout for the next protocol deadline
 crates/server/tests/initial_exchange.rs	hang-guard	1	client socket read timeout 30 s; a reply takes under 0.1 s unloaded (cargo test of the file: 0.06 s); silence is checked by order, not by waiting
 crates/server/tests/interop.rs	hang-guard	1	curl --max-time 300 s (wall: a blocked curl uses no CPU); the exchange measured 0.6-0.9 s wall under load 10-20 (>= 300x); the verdict is curl's exit status and the response bytes

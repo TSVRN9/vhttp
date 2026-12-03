@@ -4,16 +4,18 @@ set -o pipefail
 # rlimit-ceilings.sh ROOT LOGDIR: the ceilings ratchet over the per-crate JSON logs in LOGDIR (see tools/rl.py --ceilings):
 # every fn above 8,000,000 in any crate is listed in ROOT/tools/rlimit-ceilings.txt at no more than its listed value, the
 # file only shrinks (on a branch compared with the merge-base with main, skipped, and said so, when that commit has no
-# file; on main by the first-parent floor walk of tools/ratchet_walk.py), and the unverified-shell exemption of crates/server
-# holds only while crates/server/src exists and has no verus!, #[verifier, #![verifier or verus_spec; a log with no crate is stale.
+# file; on main by the first-parent floor walk of tools/ratchet_walk.py), and the unverified-code exemption of crates/server and
+# crates/os holds only while each one's src exists and has no verus!, #[verifier, #![verifier or verus_spec; a log with no crate is stale.
 root=${1:?root}
 logs=${2:?logdir}
 tools=$(cd "$(dirname "$0")/../tools" && pwd)
 die() { echo "rlimit-gate: $*" >&2; exit 1; }
-[ -d "$root/crates/server/src" ] || die "crates/server/src is missing (the unverified-shell exemption names a crate that must exist)"
-hits=$(grep -rnE 'verus!|#!?\[verifier|verus_spec' "$root/crates/server/src" || [ $? -eq 1 ])
-[ -z "$hits" ] || die "crates/server is exempt as unverified shell code but has proofs:
+for u in server os; do
+    [ -d "$root/crates/$u/src" ] || die "crates/$u/src is missing (the unverified-code exemption names a crate that must exist)"
+    hits=$(grep -rnE 'verus!|#!?\[verifier|verus_spec' "$root/crates/$u/src" || [ $? -eq 1 ])
+    [ -z "$hits" ] || die "crates/$u is exempt as unverified code but has proofs:
 $hits"
+done
 set -- "$logs"/*.json
 [ -f "$1" ] || die "no JSON logs in $logs"
 for f in "$@"; do

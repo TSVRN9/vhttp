@@ -9,29 +9,27 @@ use super::h3s_view::SpecH3Server;
 use crate::datagram::{PathId, SpecPlain};
 #[allow(unused_imports)]
 use crate::h3_server::{AppEvent, SendError};
-#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 #[allow(unused_imports)]
-use crate::h3_server::{app_grew};
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use crate::h3_server::app_grew;
 #[allow(unused_imports)]
 use crate::payload::PacketKind;
 #[allow(unused_imports)]
-use crate::recv_stream::{SpecStreamEvent};
-#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use crate::recv_stream::SpecStreamEvent;
 #[allow(unused_imports)]
-use crate::recv_stream::{event_views};
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use crate::recv_stream::event_views;
 #[allow(unused_imports)]
 use h3::api_spec::h3_view::SpecH3;
 #[allow(unused_imports)]
-// (all spec fns: imported under verus_keep_ghost below)
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-#[allow(unused_imports)]
 use h3::api_spec::h3_vocab::{v_frame, v_req_call, v_step, v_uni_fed};
 #[allow(unused_imports)]
 use h3::codes::*;
 #[allow(unused_imports)]
 use h3::conn::{Output, SpecOutput};
-#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 #[allow(unused_imports)]
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use h3::conn::{added, critical, ctrl_preamble, one_response, reset_outs, writes_on};
 #[allow(unused_imports)]
 use h3::message::SpecResponse;

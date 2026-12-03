@@ -30,6 +30,9 @@ tdir=$(cargo metadata --no-deps --format-version 1 | python3 -I -c 'import json,
 # verus CRATE [MOD [FN]]: cargo does not fingerprint verus args, so the crate is cleaned first (else a cached crate verifies nothing).
 verus() {
     b=$out/$(printf '%s' "$*" | tr ' :' '._')
+    # the plain build first: Verus sets cfg(verus_keep_ghost), so a crate can verify and still fail the shipped compile
+    # (docs/rca/2026-12-03-ghost-only-imports.md)
+    cargo build -q -p "$1" > "$b.plain.log" 2>&1 || { cat "$b.plain.log" >&2; echo "quick: plain cargo build -p $1 failed" >&2; return 1; }
     cargo clean -q -p "$1" --target-dir "$tdir/verus-partial" || return 1
     case $# in
         1) a= ;;
@@ -55,7 +58,7 @@ if [ $# -gt 0 ]; then
         set -- $t
         unset IFS
         [ $# -le 3 ] && [ -n "${1-}" ] && [ -d "crates/$1" ] || fail "bad target $t (targets are CRATE, CRATE/MOD or CRATE/MOD/FN)"
-        [ "$1" != server ] || fail "server has no proofs (cargo test -p server tests it)"
+        case $1 in server | os) fail "$1 has no proofs (cargo test -p $1 tests it)" ;; esac
         step "verus $t" verus "$@"
     done
     echo "quick: ok ($(($(date +%s) - t0)) s; Verus only) - not a verify.sh run, vouches for no commit"
@@ -76,7 +79,7 @@ has() { case " $extra " in *" $1 "*) return 0 ;; esac; return 1; }
 # From here a failing gate is recorded and the run goes on; the summary and the exit status say what failed or was not reached.
 cont=1
 for c in $crates; do
-    [ "$c" = server ] || step "verus $c" verus "$c"
+    case $c in server | os) ;; *) step "verus $c" verus "$c" ;; esac
 done
 if [ -n "$crates" ]; then
     pk=$(printf ' -p %s' $crates)

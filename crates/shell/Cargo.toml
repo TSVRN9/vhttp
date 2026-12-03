@@ -5,6 +5,8 @@ edition = "2021"
 
 [dependencies]
 vstd = "=0.0.0-2026-10-04-0306"
+# `root`: `budget::mint`, which only the shell enables (design §5.2 rule 4, §6.8)
+byteq = { path = "../byteq", features = ["root"] }
 quic = { path = "../quic" }
 quictls = { path = "../quictls" }
 tls = { path = "../tls" }
