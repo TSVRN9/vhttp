@@ -1,6 +1,7 @@
 //! HPACK/QPACK Huffman string decoding (RFC 7541 §5.2, used by RFC 9204 §4.1.2), proved sound
 //! and complete against `rfc_huffman_decodes`. No encoder: responses use H=0 literals.
 use super::huffman_table::*;
+use byteq::budget::{tick, Budget};
 use byteq::capvec::CapVec;
 // Used only in ghost code, which a plain `cargo build` erases.
 #[allow(unused_imports)]
@@ -1011,6 +1012,236 @@ pub fn huffman_decode_w(input: &[u8]) -> (r: (Option<Vec<u8>>, Ghost<nat>))
             crate::frame::lemma_paid(work, c_hfree(), ret);
         }
         (None, Ghost(ret))
+    }
+}
+
+/// Consumes bit `bits[t]` after the string `out` decoded so far: `(ok, the byte it completed)`, the caller appends the
+/// byte. `false` means no byte string decodes from `bits`. A completed code has at least 5 bits, so the string stays
+/// within `bits.len() / 5` bytes. One unit of cost, ticked: the step. (FD-7 twin of `feed_bit`.)
+// The completed byte is read only by proofs, which a plain `cargo build` erases.
+#[allow(unused_variables)]
+fn feed_bit_b(
+    acc: &mut u32,
+    len: &mut u32,
+    all_ones: &mut bool,
+    bit: bool,
+    Ghost(out): Ghost<Seq<u8>>,
+    Ghost(bits): Ghost<Seq<bool>>,
+    Ghost(t): Ghost<int>,
+    Tracked(bud): Tracked<&mut Budget>,
+) -> (r: (bool, Option<u8>))
+    requires
+        0 <= t < bits.len(),
+        old(bud).n() >= 1,
+        bits[t] == bit,
+        state_ok(bits, t, out, *old(acc), *old(len), *old(all_ones)),
+    ensures
+        r.0 ==> state_ok(bits, t + 1, stepped_out(out, r.1), *final(acc), *final(len), *final(all_ones)),
+        !r.0 ==> !decodable(Seq::empty(), bits),
+        r.1 is Some ==> out.len() + 1 <= bits.len() / 5,
+        old(bud).n() - final(bud).n() <= 1,
+{
+    tick(Tracked(bud), 1);
+    let ghost p = bits_of(*acc as nat, *len as nat);
+    let ghost q = p.push(bit);
+    let ghost rem = bits.subrange(t + 1, bits.len() as int);
+    proof {
+        assert(bits.subrange(t, bits.len() as int) =~= seq![bit] + rem);
+        assert(bits.subrange(0, t + 1) =~= bits.subrange(0, t).push(bit));
+        assert(encode_bits(out) + q =~= (encode_bits(out) + p).push(bit));
+        lemma_pow2_unfold(*len as nat + 1);
+        if *len < 29 {
+            lemma_pow2_strictly_increases(*len as nat, 29);
+        }
+        lemma2_to64();
+        lemma_bits_of_len(*acc as nat, *len as nat);
+        if p == ones(*len as nat) && bit {
+            assert(q =~= ones(*len as nat + 1));
+        }
+        if q == ones(*len as nat + 1) {
+            assert(p =~= ones(*len as nat)) by {
+                assert(forall|i: int| 0 <= i < p.len() ==> p[i] == q[i]);
+            }
+            assert(q[p.len() as int] == bit);
+        }
+    }
+    *acc = *acc * 2 + if bit { 1 } else { 0 };
+    *len = *len + 1;
+    *all_ones = *all_ones && bit;
+    proof {
+        let x = *acc as nat;
+        assert(x / 2 == *old(acc) as nat && (x % 2 == 1) == bit);
+        assert(bits_of(x, *len as nat) == q);
+    }
+    let sym = lookup(*acc, *len);
+    // `ok` from the match, not a literal per arm: ct-front translates no tuple constant such as `(true, Ghost(1))`.
+    let ok = match sym {
+        Some(c) => {
+            proof {
+                lemma_encode_push(out, c);
+                lemma_no_code_prefix_empty();
+                if decodable(Seq::empty(), bits) {
+                    lemma_step_hit(p, bit, rem, c as nat);
+                }
+                // The new string's codes end at bit t + 1, each at least 5 bits.
+                lemma_encode_len(out.push(c));
+                assert(encode_bits(out.push(c)) =~= bits.subrange(0, t + 1));
+                assert(out.len() + 1 <= bits.len() / 5);
+            }
+            *acc = 0;
+            *len = 0;
+            *all_ones = true;
+            proof {
+                lemma2_to64();
+                assert(bits_of(0, 0) =~= ones(0));
+                assert(bits.subrange(0, t + 1) =~= encode_bits(out.push(c)) + bits_of(0, 0));
+            }
+            true
+        },
+        None => {
+            proof {
+                assert forall|a: nat| a < 256 implies code_bits(a) != q by {
+                    lemma_sym_ok(a);
+                    lemma_bits_of_len(spec_huff_code(a).0 as nat, spec_huff_code(a).1);
+                    lemma_bits_of_len(*acc as nat, *len as nat);
+                    if code_bits(a) == q {
+                        lemma_bits_of_inj(spec_huff_code(a).0 as nat, *acc as nat, *len as nat);
+                    }
+                }
+                lemma_no_code_prefix_push(p, bit);
+                if decodable(Seq::empty(), bits) {
+                    lemma_step_miss(p, bit, rem);
+                }
+            }
+            *len < 30
+        },
+    };
+    (ok, sym)
+}
+
+/// `huffman_decode_w` on the Budget API (FD-7): the same decode, its cost taken from the budget.
+pub fn huffman_decode_w_b(input: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Option<Vec<u8>>)
+    requires
+        input@.len() <= usize::MAX / 8,
+        old(bud).n() >= c_huff() * (input@.len() + 1),
+    ensures
+        r matches Some(s) ==> rfc_huffman_decodes(input@, s@),
+        r is None ==> forall|s: Seq<u8>| !rfc_huffman_decodes(input@, s),
+        old(bud).n() - final(bud).n() <= c_huff() * (input@.len() + 1),
+{
+    let ghost b0 = bud.n();
+    let ghost bits = bytes_to_bits(input@);
+    let mut out: CapVec<u8> = CapVec::new(8 * input.len() / 5);
+    let mut acc: u32 = 0;
+    let mut len: u32 = 0;
+    let mut all_ones = true;
+    // the allocation and its zero-fill (ruling R8)
+    let ghost fc: nat = out.cap();
+    tick(Tracked(bud), 1 + (8 * input.len() / 5) as u64);
+    proof {
+        lemma2_to64();
+        lemma_no_code_prefix_empty();
+        assert(bits.subrange(0, 0) =~= encode_bits(out@) + bits_of(0, 0));
+        assert(bits_of(0, 0) =~= ones(0));
+        assert(bits.subrange(0, bits.len() as int) =~= bits);
+        assert(bits_of(0, 0) + bits =~= bits);
+    }
+    let mut i: usize = 0;
+    while i < input.len()
+        invariant
+            i <= input.len(),
+            input@.len() <= usize::MAX / 8,
+            bits == bytes_to_bits(input@),
+            state_ok(bits, 8 * i, out@, acc, len, all_ones),
+            out.wf(),
+            out.cap() == bits.len() / 5,
+            fc == bits.len() / 5,
+            fc <= 2 * input@.len(),
+            b0 == old(bud).n(),
+            b0 >= c_huff() * (input@.len() + 1),
+            b0 - bud.n() <= 25 * i + 1 + fc,
+        decreases input.len() - i,
+    {
+        let byte = input[i];
+        let mut j: u8 = 0;
+        tick(Tracked(bud), 1);
+        while j < 8
+            invariant
+                i < input.len(),
+                j <= 8,
+                byte == input@[i as int],
+                bits == bytes_to_bits(input@),
+                state_ok(bits, 8 * i + j, out@, acc, len, all_ones),
+                out.wf(),
+                out.cap() == bits.len() / 5,
+                fc == bits.len() / 5,
+                fc <= 2 * input@.len(),
+                b0 == old(bud).n(),
+                b0 >= c_huff() * (input@.len() + 1),
+                b0 - bud.n() <= 25 * i + 2 + 3 * j + fc,
+            decreases 8 - j,
+        {
+            let bit = (byte >> (7 - j)) & 1 == 1;
+            proof {
+                let t = 8 * i + j;
+                assert(t / 8 == i && t % 8 == j as int);
+                assert(bits[t] == bit);
+            }
+            let (ok, sym) = feed_bit_b(
+                &mut acc,
+                &mut len,
+                &mut all_ones,
+                bit,
+                Ghost(out@),
+                Ghost(bits),
+                Ghost(8 * i + j),
+                Tracked(bud),
+            );
+            if let Some(c) = sym {
+                out.push(c);
+            }
+            tick(Tracked(bud), 2);
+            if !ok {
+                proof {
+                    assert forall|s: Seq<u8>| !rfc_huffman_decodes(input@, s) by {
+                        if rfc_huffman_decodes(input@, s) {
+                            lemma_decodes_imp(input@, s);
+                        }
+                    }
+                }
+                // the exit's own charge: the free of `out`
+                tick(Tracked(bud), 1);  // c_hfree()
+                return None;
+            }
+            j += 1;
+        }
+        i += 1;
+    }
+    proof {
+        assert(bits.subrange(0, bits.len() as int) =~= bits);
+        assert(bits.subrange(bits.len() as int, bits.len() as int) =~= Seq::<bool>::empty());
+        assert(bits_of(acc as nat, len as nat) + Seq::empty() =~= bits_of(acc as nat, len as nat));
+        assert(25 * input@.len() + 2 + fc <= c_huff() * (input@.len() + 1)) by (nonlinear_arith)
+            requires fc <= 2 * input@.len();
+    }
+    if len <= 7 && all_ones {
+        proof {
+            assert(bits == encode_bits(out@) + ones(len as nat));
+        }
+        Some(out.into_vec())
+    } else {
+        proof {
+            assert forall|s: Seq<u8>| !rfc_huffman_decodes(input@, s) by {
+                if rfc_huffman_decodes(input@, s) {
+                    lemma_decodes_imp(input@, s);
+                    lemma_final(bits_of(acc as nat, len as nat));
+                    lemma_bits_of_len(acc as nat, len as nat);
+                }
+            }
+        }
+        // the free of `out`
+        tick(Tracked(bud), 1);  // c_hfree()
+        None
     }
 }
 

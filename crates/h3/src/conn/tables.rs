@@ -1,5 +1,6 @@
 //! The stream tables: avl trees keyed by stream ID, viewed as maps.
 use super::*;
+use byteq::budget::{tick, Budget};
 
 verus! {
 
@@ -807,5 +808,268 @@ pub(super) open spec fn req_done(c0: H3Conn, c1: H3Conn, o0: CapVec<Output>, o1:
     &&& c1.seen == c0.seen
 }
 
+// =============================================================================
+// The budget forms (FD-7): each fn above that returns a `Ghost<nat>` cost, with its cost taken from the budget.
+// =============================================================================
+/// `tbl_get` on the Budget API: the entry under key `k`, if any: `get_le`, then its key compared.
+pub(super) fn tbl_get_b<'a, V>(t: &'a Tree<V>, k: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<&'a V>)
+    requires
+        wf(*t),
+        old(bud).n() >= c_get() * (ht(*t) + 1) + 1,
+    ensures
+        (r is Some) == tv(*t).contains_key(k),
+        r matches Some(v) ==> *v == tv(*t)[k],
+        old(bud).n() - final(bud).n() <= c_get() * (ht(*t) + 1) + 1,
+{
+    tick(Tracked(bud), 1);
+    let g = get_le_b(t, k, Tracked(bud));
+    proof {
+        lemma_wf_sorted(*t);
+        lemma_mview_has(seq(*t), k);
+    }
+    match g {
+        Some((key, v)) => {
+            let ghost i = choose|i: int| #[trigger] last_le(seq(*t), k, i, key, *v);
+            if key == k {
+                proof {
+                    lemma_mview_at(seq(*t), i);
+                }
+                Some(v)
+            } else {
+                proof {
+                    let s = seq(*t);
+                    assert forall|j: int| 0 <= j < s.len() implies (#[trigger] s[j]).0 != k by {
+                        if j < i {
+                            assert(s[j].0 < s[i].0);
+                        }
+                    }
+                }
+                None
+            }
+        },
+        None => {
+            proof {
+                let s = seq(*t);
+                assert forall|j: int| 0 <= j < s.len() implies (#[trigger] s[j]).0 != k by {
+                    assert(s[j].0 > k);
+                }
+            }
+            None
+        },
+    }
+}
+
+/// Takes request stream `id`'s entry, if any, out of the table: the entries below it, the entry, and the entries above
+/// it (`split`, then `pop_min` of the upper part when its first key is `id`).
+// The popped key `k2` is read only by the proof.
+#[allow(unused_variables)]
+pub(super) fn req_take_w_b(t: Tree<Box<ReqEntry>>, id: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: (Tree<Box<ReqEntry>>, Option<Box<ReqEntry>>, Tree<Box<ReqEntry>>))
+    requires
+        old(bud).n() >= c_take() * (ht(t) + 1),
+        tbl(t, 0),
+    ensures
+        tbl(r.0, 0),
+        tbl(r.2, 0),
+        keys_lt(r.0, id),
+        keys_gt(r.2, id),
+        ht(r.0) <= ht(t),
+        ht(r.2) <= ht(t),
+        (r.1 is Some) == tv(t).contains_key(id),
+        r.1 matches Some(e) ==> e == tv(t)[id],
+        tv(r.0).union_prefer_right(tv(r.2)) == tv(t).remove(id),
+        old(bud).n() - final(bud).n() <= c_take() * (ht(t) + 1),
+{
+    let ghost t0 = t;
+    let ghost bs0 = bud.n();
+    proof {
+        lemma_tbl_len(t0, 0);
+        assert(c_split6() == 37 && c_first() == 1 && c_pop() == 6);
+    }
+    let (a, b) = split_b(t, id, Tracked(bud));
+    let ghost c1: nat = if bs0 - bud.n() > 0 { (bs0 - bud.n()) as nat } else { 0 };
+    proof {
+        lemma_split_cost(t0, a, b, c1);
+        lemma_split_tbl(t0, a, b, id, 0);
+    }
+    let f = first_b(&b, Tracked(bud));
+    let hit = match f {
+        Some((k, _)) => k == id,
+        None => false,
+    };
+    proof {
+        lemma_take_hit(t0, a, b, id, 0, hit);
+    }
+    if hit {
+        let ghost b0 = b;
+        let (b2, k2, e) = pop_min_b(b, Tracked(bud));
+        proof {
+            lemma_take(t0, a, b0, b2, id, k2, e, 0);
+        }
+        (a, Some(e), b2)
+    } else {
+        proof {
+            assert(tv(t0).remove(id) =~= tv(t0));
+            lemma_split_tbl(t0, a, b, id, 0);
+        }
+        (a, None, b)
+    }
+}
+
+/// Puts request entry `e` back between the tables `lo` and `hi` (`join`), `h` bounding their heights.
+pub(super) fn req_put_w_b(lo: Tree<Box<ReqEntry>>, e: Box<ReqEntry>, hi: Tree<Box<ReqEntry>>, Ghost(h): Ghost<nat>, Tracked(bud): Tracked<&mut Budget>) -> (r: Tree<Box<ReqEntry>>)
+    requires
+        old(bud).n() >= c_join() * (h + 1),
+        tbl(lo, 0),
+        tbl(hi, 0),
+        keys_lt(lo, e.id),
+        keys_gt(hi, e.id),
+        e.id % 4 == 0,
+        ht(lo) <= h,
+        ht(hi) <= h,
+    ensures
+        tbl(r, 0),
+        tv(r) == tv(lo).union_prefer_right(tv(hi)).insert(e.id, e),
+        old(bud).n() - final(bud).n() <= c_join() * (h + 1),
+{
+    let ghost (a, b) = (lo, hi);
+    let k = e.id;
+    proof {
+        lemma_put_len(a, k, e, b, 0);
+    }
+    let ghost ev = e;
+    let j = join_b(lo, k, e, hi, Tracked(bud));
+    proof {
+        reveal(keys_mod);
+        lemma_put(a, k, ev, b, j, 0);
+    }
+    j
+}
+
+/// `uni`'s `req_take_w`.
+// The popped key `k2` is read only by the proof.
+#[allow(unused_variables)]
+pub(super) fn uni_take_w_b(t: Tree<Box<UniEntry>>, id: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: (Tree<Box<UniEntry>>, Option<Box<UniEntry>>, Tree<Box<UniEntry>>))
+    requires
+        old(bud).n() >= c_take() * (ht(t) + 1),
+        tbl(t, 2),
+    ensures
+        tbl(r.0, 2),
+        tbl(r.2, 2),
+        keys_lt(r.0, id),
+        keys_gt(r.2, id),
+        ht(r.0) <= ht(t),
+        ht(r.2) <= ht(t),
+        (r.1 is Some) == tv(t).contains_key(id),
+        r.1 matches Some(e) ==> e == tv(t)[id],
+        tv(r.0).union_prefer_right(tv(r.2)) == tv(t).remove(id),
+        old(bud).n() - final(bud).n() <= c_take() * (ht(t) + 1),
+{
+    let ghost t0 = t;
+    let ghost bs0 = bud.n();
+    proof {
+        lemma_tbl_len(t0, 2);
+        assert(c_split6() == 37 && c_first() == 1 && c_pop() == 6);
+    }
+    let (a, b) = split_b(t, id, Tracked(bud));
+    let ghost c1: nat = if bs0 - bud.n() > 0 { (bs0 - bud.n()) as nat } else { 0 };
+    proof {
+        lemma_split_cost(t0, a, b, c1);
+        lemma_split_tbl(t0, a, b, id, 2);
+    }
+    let f = first_b(&b, Tracked(bud));
+    let hit = match f {
+        Some((k, _)) => k == id,
+        None => false,
+    };
+    proof {
+        lemma_take_hit(t0, a, b, id, 2, hit);
+    }
+    if hit {
+        let ghost b0 = b;
+        let (b2, k2, e) = pop_min_b(b, Tracked(bud));
+        proof {
+            lemma_take(t0, a, b0, b2, id, k2, e, 2);
+        }
+        (a, Some(e), b2)
+    } else {
+        proof {
+            assert(tv(t0).remove(id) =~= tv(t0));
+            lemma_split_tbl(t0, a, b, id, 2);
+        }
+        (a, None, b)
+    }
+}
+
+/// `uni`'s `req_put_w`.
+pub(super) fn uni_put_w_b(lo: Tree<Box<UniEntry>>, e: Box<UniEntry>, hi: Tree<Box<UniEntry>>, Ghost(h): Ghost<nat>, Tracked(bud): Tracked<&mut Budget>) -> (r: Tree<Box<UniEntry>>)
+    requires
+        old(bud).n() >= c_join() * (h + 1),
+        tbl(lo, 2),
+        tbl(hi, 2),
+        keys_lt(lo, e.id),
+        keys_gt(hi, e.id),
+        e.id % 4 == 2,
+        ht(lo) <= h,
+        ht(hi) <= h,
+    ensures
+        tbl(r, 2),
+        tv(r) == tv(lo).union_prefer_right(tv(hi)).insert(e.id, e),
+        old(bud).n() - final(bud).n() <= c_join() * (h + 1),
+{
+    let ghost (a, b) = (lo, hi);
+    let k = e.id;
+    proof {
+        lemma_put_len(a, k, e, b, 2);
+    }
+    let ghost ev = e;
+    let j = join_b(lo, k, e, hi, Tracked(bud));
+    proof {
+        reveal(keys_mod);
+        lemma_put(a, k, ev, b, j, 2);
+    }
+    j
+}
+
+/// The two tables around a taken entry, joined again without it (`join2`), `h` bounding their heights.
+pub(super) fn tbl_join_b<V>(lo: Tree<V>, hi: Tree<V>, Ghost(k): Ghost<u64>, Ghost(r): Ghost<u64>, Ghost(h): Ghost<nat>, Tracked(bud): Tracked<&mut Budget>) -> (res: Tree<V>)
+    requires
+        old(bud).n() >= c_join2() * (h + 1),
+        tbl(lo, r),
+        tbl(hi, r),
+        keys_lt(lo, k),
+        keys_gt(hi, k),
+        k % 4 == r,
+        ht(lo) <= h,
+        ht(hi) <= h,
+    ensures
+        tbl(res, r),
+        tv(res) == tv(lo).union_prefer_right(tv(hi)),
+        old(bud).n() - final(bud).n() <= c_join2() * (h + 1),
+{
+    proof {
+        reveal(keys_mod);
+    }
+    let ghost (a, b) = (lo, hi);
+    proof {
+        lemma_put_len(a, k, arbitrary(), b, r);
+        assert forall|i: int, j: int| 0 <= i < seq(a).len() && 0 <= j < seq(b).len() implies #[trigger] seq(a)[i].0
+            < #[trigger] seq(b)[j].0 by {
+            assert(seq(a)[i].0 < k && seq(b)[j].0 > k);
+        }
+    }
+    let j = join2_b(lo, hi, Tracked(bud));
+    proof {
+        let s = seq(j);
+        assert forall|i: int| 0 <= i < s.len() implies (#[trigger] s[i]).0 % 4 == r by {
+            if i < seq(a).len() {
+                assert(s[i] == seq(a)[i]);
+            } else {
+                assert(s[i] == seq(b)[i - seq(a).len()]);
+            }
+        }
+        lemma_mview_app(seq(a), seq(b));
+    }
+    j
+}
 
 } // verus!

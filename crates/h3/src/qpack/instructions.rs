@@ -12,6 +12,7 @@
 //# instructions on the encoder stream.
 // Used only in ghost code, which a plain `cargo build` erases.
 #[allow(unused_imports)]
+use byteq::budget::{tick, Budget};
 use vstd::arithmetic::power2::*;
 use vstd::prelude::*;
 use vstd::slice::slice_subrange;
@@ -188,6 +189,64 @@ pub fn process_encoder_stream(buf: &[u8]) -> (r: (Result<usize, u64>, Ghost<nat>
     (Ok(pos), Ghost(work))
 }
 
+/// `process_encoder_stream` on the Budget API (FD-7).
+pub fn process_encoder_stream_b(buf: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Result<usize, u64>)
+    requires
+        old(bud).n() >= c_instr() * (buf@.len() + 1),
+    ensures
+        result_view(r) == rfc_encoder_stream(buf@),
+        old(bud).n() - final(bud).n() <= c_instr() * (buf@.len() + 1),
+{
+    let ghost b0 = bud.n();
+    tick(Tracked(bud), 1);
+    let mut pos: usize = 0;
+    proof {
+        assert(buf@.skip(0) =~= buf@);
+        lemma_add_ok_zero(rfc_encoder_stream(buf@));
+    }
+    while pos < buf.len()
+        invariant
+            pos <= buf.len(),
+            b0 == old(bud).n(),
+            b0 >= c_instr() * (buf@.len() + 1),
+            b0 - bud.n() <= 12 * pos + 1,
+            rfc_encoder_stream(buf@) == add_ok(rfc_encoder_stream(buf@.skip(pos as int)), pos as nat),
+        decreases buf.len() - pos,
+    {
+        tick(Tracked(bud), 1);
+        if buf[pos] & 0xE0 != 0x20 {
+            return Err(QPACK_ENCODER_STREAM_ERROR);
+        }
+        let rest = slice_subrange(buf, pos, buf.len());
+        proof {
+            assert(rest@ =~= buf@.skip(pos as int));
+            lemma_prefix_int_consumed(5, rest@);
+        }
+        let pi = parse_prefix_int_w_b(5, rest, Tracked(bud));
+        match pi {
+            PrefixInt::Incomplete => {
+                return Ok(pos);
+            },
+            PrefixInt::TooLarge => {
+                return Err(QPACK_ENCODER_STREAM_ERROR);
+            },
+            PrefixInt::Value { value, consumed } => {
+                if value > 0 {
+                    return Err(QPACK_ENCODER_STREAM_ERROR);
+                }
+                proof {
+                    lemma_skip_skip(buf@, pos as int, consumed as int);
+                }
+                pos += consumed;
+            },
+        }
+    }
+    proof {
+        assert(buf@.skip(pos as int).len() == 0);
+    }
+    Ok(pos)
+}
+
 /// Split: once `b` scans to `Ok(n)`, bytes appended after it are scanned as if the first `n`
 /// (complete instructions) were gone.
 pub proof fn lemma_encoder_stream_split(b: Seq<u8>, t: Seq<u8>)
@@ -334,6 +393,61 @@ pub fn process_decoder_stream(buf: &[u8]) -> (r: (Result<usize, u64>, Ghost<nat>
         assert(buf@.skip(pos as int).len() == 0);
     }
     (Ok(pos), Ghost(work))
+}
+
+/// `process_decoder_stream` on the Budget API (FD-7).
+pub fn process_decoder_stream_b(buf: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Result<usize, u64>)
+    requires
+        old(bud).n() >= c_instr() * (buf@.len() + 1),
+    ensures
+        result_view(r) == rfc_decoder_stream(buf@),
+        old(bud).n() - final(bud).n() <= c_instr() * (buf@.len() + 1),
+{
+    let ghost b0 = bud.n();
+    tick(Tracked(bud), 1);
+    let mut pos: usize = 0;
+    proof {
+        assert(buf@.skip(0) =~= buf@);
+        lemma_add_ok_zero(rfc_decoder_stream(buf@));
+    }
+    while pos < buf.len()
+        invariant
+            pos <= buf.len(),
+            b0 == old(bud).n(),
+            b0 >= c_instr() * (buf@.len() + 1),
+            b0 - bud.n() <= 12 * pos + 1,
+            rfc_decoder_stream(buf@) == add_ok(rfc_decoder_stream(buf@.skip(pos as int)), pos as nat),
+        decreases buf.len() - pos,
+    {
+        tick(Tracked(bud), 1);
+        if buf[pos] & 0xC0 != 0x40 {
+            return Err(QPACK_DECODER_STREAM_ERROR);
+        }
+        let rest = slice_subrange(buf, pos, buf.len());
+        proof {
+            assert(rest@ =~= buf@.skip(pos as int));
+            lemma_prefix_int_consumed(6, rest@);
+        }
+        let pi = parse_prefix_int_w_b(6, rest, Tracked(bud));
+        match pi {
+            PrefixInt::Incomplete => {
+                return Ok(pos);
+            },
+            PrefixInt::TooLarge => {
+                return Err(QPACK_DECODER_STREAM_ERROR);
+            },
+            PrefixInt::Value { value: _, consumed } => {
+                proof {
+                    lemma_skip_skip(buf@, pos as int, consumed as int);
+                }
+                pos += consumed;
+            },
+        }
+    }
+    proof {
+        assert(buf@.skip(pos as int).len() == 0);
+    }
+    Ok(pos)
 }
 
 /// Split: once `b` scans to `Ok(n)`, bytes appended after it are scanned as if the first `n`

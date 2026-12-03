@@ -7,6 +7,7 @@ use crate::codes::H3_MESSAGE_ERROR;
 // Read only by `validate_request`'s requires, erased by a plain `cargo build`.
 #[allow(unused_imports)]
 use crate::limits::MAX_FIELD_SECTION_SIZE;
+use byteq::budget::{tick, Budget};
 use byteq::capvec::CapVec;
 // `fields_view` is ghost, erased by a plain `cargo build`.
 #[allow(unused_imports)]
@@ -2660,6 +2661,1130 @@ pub fn check_response(r: &Response, head: bool) -> (ok: bool)
         }
     }
     true
+}
+
+// =============================================================================
+// The budget forms (FD-7): each fn above that returns a `Ghost<nat>` cost, with its cost taken from the budget.
+// =============================================================================
+
+/// `eq_bytes_w` on the Budget API.
+pub fn eq_bytes_w_b(a: &[u8], b: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
+    requires
+        old(bud).n() >= c_eq() * ((if a@.len() <= b@.len() {
+            a@.len()
+        } else {
+            b@.len()
+        }) + 1),
+    ensures
+        r == (a@ == b@),
+        old(bud).n() - final(bud).n() <= c_eq() * ((if a@.len() <= b@.len() {
+            a@.len()
+        } else {
+            b@.len()
+        }) + 1),
+{
+    let ghost b0 = bud.n();
+    tick(Tracked(bud), 1);
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < a.len()
+        invariant
+            i <= a.len(),
+            a@.len() == b@.len(),
+            forall|k: int| 0 <= k < i ==> a@[k] == b@[k],
+            b0 == old(bud).n(),
+            b0 >= a@.len() + 1,
+            b0 - bud.n() == i + 1,
+        decreases a.len() - i,
+    {
+        tick(Tracked(bud), 1);
+        if a[i] != b[i] {
+            return false;
+        }
+        i += 1;
+    }
+    assert(a@ =~= b@);
+    true
+}
+
+/// `field_name_ok_w` on the Budget API.
+pub fn field_name_ok_w_b(n: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
+    requires
+        old(bud).n() >= n@.len() + 1,
+    ensures
+        r == valid_field_name(n@),
+        old(bud).n() - final(bud).n() <= n@.len() + 1,
+{
+    let ghost b0 = bud.n();
+    tick(Tracked(bud), 1);
+    if n.len() == 0 {
+        return false;
+    }
+    let mut i = 0;
+    while i < n.len()
+        invariant
+            i <= n.len(),
+            forall|k: int| 0 <= k < i ==> tchar_lc_spec(#[trigger] n@[k]),
+            b0 == old(bud).n(),
+            b0 >= n@.len() + 1,
+            b0 - bud.n() == i + 1,
+        decreases n.len() - i,
+    {
+        tick(Tracked(bud), 1);
+        if !tchar_lc(n[i]) {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// `field_value_ok_w` on the Budget API.
+pub fn field_value_ok_w_b(v: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
+    requires
+        old(bud).n() >= v@.len() + 1,
+    ensures
+        r == valid_field_value(v@),
+        old(bud).n() - final(bud).n() <= v@.len() + 1,
+{
+    let ghost b0 = bud.n();
+    tick(Tracked(bud), 1);
+    if v.len() == 0 {
+        return true;
+    }
+    if !vchar(v[0]) || !vchar(v[v.len() - 1]) {
+        return false;
+    }
+    let mut i = 0;
+    while i < v.len()
+        invariant
+            i <= v.len(),
+            forall|k: int| 0 <= k < i ==> vchar_spec(#[trigger] v@[k]) || v@[k] == 32 || v@[k] == 9,
+            b0 == old(bud).n(),
+            b0 >= v@.len() + 1,
+            b0 - bud.n() == i + 1,
+        decreases v.len() - i,
+    {
+        tick(Tracked(bud), 1);
+        if !(vchar(v[i]) || v[i] == 32 || v[i] == 9) {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+fn find_first_b(fields: &[FieldLine], lit: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Option<usize>)
+    requires
+        lit@.len() <= 17,
+        old(bud).n() >= c_find() * fields@.len() + 1,
+    ensures
+        match r {
+            Some(k) => k < fields.len() && find_name(fields_view(fields@), lit@) == Some(k as int),
+            None => find_name(fields_view(fields@), lit@) == None::<int>,
+        },
+        old(bud).n() - final(bud).n() <= c_find() * fields@.len() + 1,
+{
+    let ghost b0 = bud.n();
+    tick(Tracked(bud), 1);
+    let mut i = 0;
+    let mut r: Option<usize> = None;
+    while i < fields.len()
+        invariant
+            i <= fields.len(),
+            lit@.len() <= 17,
+            match r {
+                Some(k) => k < i && find_name(fields_view(fields@).take(i as int), lit@) == Some(
+                    k as int,
+                ),
+                None => find_name(fields_view(fields@).take(i as int), lit@) == None::<int>,
+            },
+            b0 == old(bud).n(),
+            b0 >= c_find() * fields@.len() + 1,
+            b0 - bud.n() <= c_find() * i + 1,
+        decreases fields.len() - i,
+    {
+        proof {
+            let t = fields_view(fields@).take(i as int + 1);
+            assert(t.drop_last() =~= fields_view(fields@).take(i as int));
+            assert(t.last() == fields@[i as int]@);
+        }
+        tick(Tracked(bud), 1);
+        if r.is_none() {
+            let e = eq_bytes_w_b(&fields[i].name, lit, Tracked(bud));
+            if e {
+                r = Some(i);
+            }
+        }
+        i += 1;
+    }
+    assert(fields_view(fields@).take(fields.len() as int) =~= fields_view(fields@));
+    r
+}
+
+fn count_x_b(fields: &[FieldLine], lit: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: usize)
+    requires
+        lit@.len() <= 17,
+        old(bud).n() >= c_find() * fields@.len() + 1,
+    ensures
+        r == count_name(fields_view(fields@), lit@),
+        old(bud).n() - final(bud).n() <= c_find() * fields@.len() + 1,
+{
+    let ghost b0 = bud.n();
+    tick(Tracked(bud), 1);
+    let mut i = 0;
+    let mut c: usize = 0;
+    while i < fields.len()
+        invariant
+            i <= fields.len(),
+            lit@.len() <= 17,
+            c <= i,
+            c == count_name(fields_view(fields@).take(i as int), lit@),
+            b0 == old(bud).n(),
+            b0 >= c_find() * fields@.len() + 1,
+            b0 - bud.n() <= c_find() * i + 1,
+        decreases fields.len() - i,
+    {
+        proof {
+            let t = fields_view(fields@).take(i as int + 1);
+            assert(t.drop_last() =~= fields_view(fields@).take(i as int));
+            assert(t.last() == fields@[i as int]@);
+        }
+        tick(Tracked(bud), 1);
+        let e = eq_bytes_w_b(&fields[i].name, lit, Tracked(bud));
+        if e {
+            c += 1;
+        }
+        i += 1;
+    }
+    assert(fields_view(fields@).take(fields.len() as int) =~= fields_view(fields@));
+    c
+}
+
+/// The four compares and their literals (29 bytes written).
+fn is_request_pseudo_x_b(n: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
+    requires
+        old(bud).n() >= 62,
+    ensures
+        r == request_pseudo(n@),
+        old(bud).n() - final(bud).n() <= 62,
+{
+    tick(Tracked(bud), 29);
+    let a = eq_bytes_w_b(n, &x_method(), Tracked(bud));
+    let b = eq_bytes_w_b(n, &x_scheme(), Tracked(bud));
+    let c = eq_bytes_w_b(n, &x_authority(), Tracked(bud));
+    let d = eq_bytes_w_b(n, &x_path(), Tracked(bud));
+    a || b || c || d
+}
+
+fn is_conn_specific_x_w_b(n: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
+    requires
+        old(bud).n() >= c_conn(),
+    ensures
+        r == conn_specific(n@),
+        old(bud).n() - final(bud).n() <= c_conn(),
+{
+    tick(Tracked(bud), 60);
+    let a = eq_bytes_w_b(n, &x_connection(), Tracked(bud));
+    let b = eq_bytes_w_b(n, &x_keep_alive(), Tracked(bud));
+    let c = eq_bytes_w_b(n, &x_proxy_connection(), Tracked(bud));
+    let d = eq_bytes_w_b(n, &x_transfer_encoding(), Tracked(bud));
+    let e = eq_bytes_w_b(n, &x_upgrade(), Tracked(bud));
+    a || b || c || d || e
+}
+
+fn syntax_ok_x_b(fields: &[FieldLine], Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
+    requires
+        old(bud).n() >= c_syn() * (fields_bytes(fields_view(fields@)) + fields@.len() + 1),
+    ensures
+        r == fields_syntax_ok(fields_view(fields@)),
+        old(bud).n() - final(bud).n() <= c_syn() * (fields_bytes(fields_view(fields@)) + fields@.len() + 1),
+{
+    let ghost fv = fields_view(fields@);
+    let ghost b0 = bud.n();
+    tick(Tracked(bud), 1);
+    let mut i = 0;
+    while i < fields.len()
+        invariant
+            i <= fields.len(),
+            fv == fields_view(fields@),
+            forall|k: int|
+                0 <= k < i ==> (request_pseudo((#[trigger] fv[k]).0) || valid_field_name(fv[k].0))
+                    && valid_field_value(fv[k].1),
+            b0 == old(bud).n(),
+            b0 >= c_syn() * (fields_bytes(fv) + fields@.len() + 1),
+            b0 - bud.n() <= c_syn() * (fields_bytes(fv.take(i as int)) + i) + 1,
+        decreases fields.len() - i,
+    {
+        let f = &fields[i];
+        proof {
+            assert(fv[i as int] == fields@[i as int]@);
+            lemma_fb_take(fv, i as int);
+        }
+        tick(Tracked(bud), 1);
+        let p = is_request_pseudo_x_b(&f.name, Tracked(bud));
+        let nm = if p {
+            p
+        } else {
+            field_name_ok_w_b(&f.name, Tracked(bud))
+        };
+        let vl = field_value_ok_w_b(&f.value, Tracked(bud));
+        if !((p || nm) && vl) {
+            return false;
+        }
+        i += 1;
+    }
+    assert(fv.take(fields.len() as int) =~= fv);
+    true
+}
+
+fn pseudo_first_x_b(fields: &[FieldLine], Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
+    requires
+        old(bud).n() >= fields@.len() + 1,
+    ensures
+        r == pseudo_first(fields_view(fields@)),
+        old(bud).n() - final(bud).n() <= fields@.len() + 1,
+{
+    let ghost fv = fields_view(fields@);
+    let ghost b0 = bud.n();
+    tick(Tracked(bud), 1);
+    let mut seen = false;
+    let mut i = 0;
+    while i < fields.len()
+        invariant
+            i <= fields.len(),
+            fv == fields_view(fields@),
+            b0 == old(bud).n(),
+            b0 >= fields@.len() + 1,
+            b0 - bud.n() == i + 1,
+            seen == exists|k: int| 0 <= k < i && !is_pseudo((#[trigger] fv[k]).0),
+            forall|a: int, b: int|
+                0 <= a < b < i && !is_pseudo((#[trigger] fv[a]).0) ==> !is_pseudo(
+                    (#[trigger] fv[b]).0,
+                ),
+        decreases fields.len() - i,
+    {
+        tick(Tracked(bud), 1);
+        proof {
+            assert(fv[i as int] == fields@[i as int]@);
+        }
+        let p = is_pseudo_x(&fields[i].name);
+        if p && seen {
+            proof {
+                let a = choose|k: int| 0 <= k < i && !is_pseudo((#[trigger] fv[k]).0);
+                assert(!pseudo_first(fv)) by {
+                    if pseudo_first(fv) {
+                        assert(0 <= a < i as int && !is_pseudo(fv[a].0));
+                    }
+                }
+            }
+            return false;
+        }
+        if !p {
+            seen = true;
+        }
+        i += 1;
+    }
+    true
+}
+
+fn pseudo_once_x_b(fields: &[FieldLine], Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
+    requires
+        old(bud).n() >= c_once() * (fields@.len() + 1),
+    ensures
+        r == pseudo_once(fields_view(fields@)),
+        old(bud).n() - final(bud).n() <= c_once() * (fields@.len() + 1),
+{
+    tick(Tracked(bud), 33);
+    let a = count_x_b(fields, &x_method(), Tracked(bud));
+    let b = count_x_b(fields, &x_scheme(), Tracked(bud));
+    let c = count_x_b(fields, &x_authority(), Tracked(bud));
+    let d = count_x_b(fields, &x_path(), Tracked(bud));
+    let e = count_x_b(fields, &x_host(), Tracked(bud));
+    a <= 1 && b <= 1 && c <= 1 && d <= 1 && e <= 1
+}
+
+fn no_conn_x_b(fields: &[FieldLine], Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
+    requires
+        old(bud).n() >= c_noconn() * fields@.len() + 1,
+    ensures
+        r == no_conn_fields(fields_view(fields@)),
+        old(bud).n() - final(bud).n() <= c_noconn() * fields@.len() + 1,
+{
+    let ghost fv = fields_view(fields@);
+    let ghost b0 = bud.n();
+    tick(Tracked(bud), 1);
+    let mut i = 0;
+    while i < fields.len()
+        invariant
+            i <= fields.len(),
+            fv == fields_view(fields@),
+            forall|k: int|
+                0 <= k < i ==> !conn_specific((#[trigger] fv[k]).0) && (fv[k].0 == lit_te()
+                    ==> fv[k].1 == lit_trailers()),
+            b0 == old(bud).n(),
+            b0 >= c_noconn() * fields@.len() + 1,
+            b0 - bud.n() <= c_noconn() * i + 1,
+        decreases fields.len() - i,
+    {
+        let f = &fields[i];
+        proof {
+            assert(fv[i as int] == fields@[i as int]@);
+        }
+        tick(Tracked(bud), 11);
+        let cs = is_conn_specific_x_w_b(&f.name, Tracked(bud));
+        let te = eq_bytes_w_b(&f.name, &x_te(), Tracked(bud));
+        let tr = eq_bytes_w_b(&f.value, &x_trailers(), Tracked(bud));
+        if cs || (te && !tr) {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// `parse_cl_w` on the Budget API.
+fn parse_cl_w_b(v: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Option<u64>)
+    requires
+        old(bud).n() >= v@.len() + 1,
+    ensures
+        match r {
+            Some(x) => cl_valid(v@) && x as int == digits_val(v@),
+            None => !cl_valid(v@),
+        },
+        old(bud).n() - final(bud).n() <= v@.len() + 1,
+{
+    let ghost b0 = bud.n();
+    tick(Tracked(bud), 1);
+    let mut acc: u64 = 0;
+    let mut i = 0;
+    while i < v.len()
+        invariant
+            i <= v.len(),
+            b0 == old(bud).n(),
+            b0 >= v@.len() + 1,
+            b0 - bud.n() == i + 1,
+            forall|k: int| 0 <= k < i ==> 48 <= #[trigger] v@[k] && v@[k] <= 57,
+            acc as int == digits_val(v@.take(i as int)),
+        decreases v.len() - i,
+    {
+        tick(Tracked(bud), 1);
+        let b = v[i];
+        if b < 48 || b > 57 {
+            return None;
+        }
+        let d = (b - 48) as u64;
+        proof {
+            assert(v@.take(i as int + 1).drop_last() =~= v@.take(i as int));
+        }
+        if acc > (u64::MAX - d) / 10 {
+            proof {
+                assert(acc as int * 10 + d as int >= 0x1_0000_0000_0000_0000);
+                lemma_digits_mono(v@, i as int + 1, v@.len() as int);
+                assert(v@.take(v@.len() as int) =~= v@);
+            }
+            return None;
+        }
+        acc = acc * 10 + d;
+        i += 1;
+    }
+    assert(v@.take(v.len() as int) =~= v@);
+    if v.len() == 0 {
+        None
+    } else {
+        Some(acc)
+    }
+}
+
+fn cl_ok_x_b(fields: &[FieldLine], Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
+    requires
+        old(bud).n() >= c_clok() * (fields_bytes(fields_view(fields@)) + fields@.len() + 1),
+    ensures
+        r == cl_ok(fields_view(fields@)),
+        old(bud).n() - final(bud).n() <= c_clok() * (fields_bytes(fields_view(fields@)) + fields@.len() + 1),
+{
+    let ghost fv = fields_view(fields@);
+    let ghost b0 = bud.n();
+    let first = find_first_b(fields, &x_content_length(), Tracked(bud));
+    proof {
+        lemma_find_name(fv, lit_content_length());
+    }
+    tick(Tracked(bud), 14);
+    let k = match first {
+        None => return true,
+        Some(k) => k,
+    };
+    proof {
+        assert(fv[k as int] == fields@[k as int]@);
+    }
+    let mut i = 0;
+    while i < fields.len()
+        invariant
+            i <= fields.len(),
+            k < fields.len(),
+            fv == fields_view(fields@),
+            find_name(fv, lit_content_length()) == Some(k as int),
+            lookup(fv, lit_content_length()) == Some(fv[k as int].1),
+            forall|j: int|
+                0 <= j < i && (#[trigger] fv[j]).0 == lit_content_length() ==> cl_valid(fv[j].1)
+                    && fv[j].1 == fv[k as int].1,
+            b0 == old(bud).n(),
+            b0 >= c_clok() * (fields_bytes(fv) + fields@.len() + 1),
+            b0 - bud.n() <= c_find() * fields.len() + 15 + 32 * i + 2 * fields_bytes(fv.take(i as int)),
+        decreases fields.len() - i,
+    {
+        let f = &fields[i];
+        proof {
+            assert(fv[i as int] == fields@[i as int]@);
+            lemma_fb_take(fv, i as int);
+        }
+        tick(Tracked(bud), 15);
+        let e = eq_bytes_w_b(&f.name, &x_content_length(), Tracked(bud));
+        if e {
+            let pc = parse_cl_w_b(&f.value, Tracked(bud));
+            let ok = match pc {
+                Some(_) => eq_bytes_w_b(&f.value, &fields[k].value, Tracked(bud)),
+                None => false,
+            };
+            if !ok {
+                return false;
+            }
+        }
+        i += 1;
+    }
+    assert(fv.take(fields.len() as int) =~= fv);
+    true
+}
+
+fn common_ok_x_b(fields: &[FieldLine], Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
+    requires
+        old(bud).n() >= c_common() * (fields_bytes(fields_view(fields@)) + fields@.len() + 1),
+    ensures
+        r == common_ok(fields_view(fields@)),
+        old(bud).n() - final(bud).n() <= c_common() * (fields_bytes(fields_view(fields@)) + fields@.len() + 1),
+{
+    let a = syntax_ok_x_b(fields, Tracked(bud));
+    if !a {
+        return false;
+    }
+    let b = pseudo_first_x_b(fields, Tracked(bud));
+    if !b {
+        return false;
+    }
+    let c = pseudo_once_x_b(fields, Tracked(bud));
+    if !c {
+        return false;
+    }
+    let d = no_conn_x_b(fields, Tracked(bud));
+    if !d {
+        return false;
+    }
+    cl_ok_x_b(fields, Tracked(bud))
+}
+
+fn eq_ci_x_b(s: &[u8], lit: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
+    requires
+        old(bud).n() >= (if s@.len() <= lit@.len() {
+            s@.len()
+        } else {
+            lit@.len()
+        }) + 1,
+    ensures
+        r == eq_ci(s@, lit@),
+        old(bud).n() - final(bud).n() <= s@.len() + 1,
+        old(bud).n() - final(bud).n() <= lit@.len() + 1,
+{
+    let ghost b0 = bud.n();
+    tick(Tracked(bud), 1);
+    if s.len() != lit.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < s.len()
+        invariant
+            i <= s.len(),
+            s@.len() == lit@.len(),
+            b0 == old(bud).n(),
+            b0 >= s@.len() + 1,
+            b0 - bud.n() == i + 1,
+            forall|k: int|
+                0 <= k < i ==> (if 65 <= #[trigger] s@[k] && s@[k] <= 90 {
+                    (s@[k] + 32) as u8
+                } else {
+                    s@[k]
+                }) == lit@[k],
+        decreases s.len() - i,
+    {
+        tick(Tracked(bud), 1);
+        let c = if 65 <= s[i] && s[i] <= 90 {
+            s[i] + 32
+        } else {
+            s[i]
+        };
+        if c != lit[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// `is_http_scheme` on the Budget API.
+pub fn is_http_scheme_b(s: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
+    requires
+        old(bud).n() >= 20,
+    ensures
+        r == http_scheme(s@),
+        old(bud).n() - final(bud).n() <= 20,
+{
+    tick(Tracked(bud), 4);
+    let a = eq_ci_x_b(s, &x_http(), Tracked(bud));
+    if a {
+        return true;
+    }
+    tick(Tracked(bud), 5);
+    eq_ci_x_b(s, &x_https(), Tracked(bud))
+}
+
+fn no_at_x_b(s: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
+    requires
+        old(bud).n() >= s@.len() + 1,
+    ensures
+        r == no_at(s@),
+        old(bud).n() - final(bud).n() <= s@.len() + 1,
+{
+    let ghost b0 = bud.n();
+    tick(Tracked(bud), 1);
+    let mut i = 0;
+    while i < s.len()
+        invariant
+            i <= s.len(),
+            b0 == old(bud).n(),
+            b0 >= s@.len() + 1,
+            b0 - bud.n() == i + 1,
+            forall|k: int| 0 <= k < i ==> (#[trigger] s@[k]) != 64u8,
+        decreases s.len() - i,
+    {
+        tick(Tracked(bud), 1);
+        if s[i] == 64 {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+fn authority_form_x_b(a: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
+    requires
+        old(bud).n() >= 2 * a@.len() + 2,
+    ensures
+        r == authority_form(a@),
+        old(bud).n() - final(bud).n() <= 2 * a@.len() + 2,
+{
+    let ghost b0 = bud.n();
+    tick(Tracked(bud), 1);
+    let mut i = a.len();
+    while i > 0 && 48 <= a[i - 1] && a[i - 1] <= 57
+        invariant
+            i <= a.len(),
+            b0 == old(bud).n(),
+            b0 >= 2 * a@.len() + 2,
+            b0 - bud.n() == a.len() - i + 1,
+            forall|k: int| i <= k < a.len() ==> is_digit(#[trigger] a@[k]),
+        decreases i,
+    {
+        tick(Tracked(bud), 1);
+        i -= 1;
+    }
+    proof {
+        lemma_trailing_digits(a@, i as int);
+    }
+    if i < a.len() && i >= 2 && a[i - 1] == 58 {
+        no_at_x_b(a, Tracked(bud))
+    } else {
+        false
+    }
+}
+
+fn authority_ok_x_b(scheme: &[u8], a: Option<&[u8]>, h: Option<&[u8]>, Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
+    requires
+        old(bud).n() >= 2 * olen(opt_view(a)) + olen(opt_view(h)) + 24,
+    ensures
+        r == authority_ok(scheme@, opt_view(a), opt_view(h)),
+        old(bud).n() - final(bud).n() <= 2 * olen(opt_view(a)) + olen(opt_view(h)) + 24,
+{
+    tick(Tracked(bud), 9);
+    let e1 = eq_ci_x_b(scheme, &x_http(), Tracked(bud));
+    let e2 = eq_ci_x_b(scheme, &x_https(), Tracked(bud));
+    if !(e1 || e2) {
+        return true;
+    }
+    match (a, h) {
+        (None, None) => false,
+        (Some(x), None) => if x.len() > 0 {
+            no_at_x_b(x, Tracked(bud))
+        } else {
+            false
+        },
+        (None, Some(y)) => if y.len() > 0 {
+            no_at_x_b(y, Tracked(bud))
+        } else {
+            false
+        },
+        (Some(x), Some(y)) => if x.len() > 0 {
+            let eq = eq_bytes_w_b(x, y, Tracked(bud));
+            if eq {
+                no_at_x_b(x, Tracked(bud))
+            } else {
+                false
+            }
+        } else {
+            false
+        },
+    }
+}
+
+fn request_authority_x_b(a: Option<&[u8]>, h: Option<&[u8]>, Tracked(bud): Tracked<&mut Budget>) -> (r: Vec<u8>)
+    requires
+        old(bud).n() >= 2 * (olen(opt_view(a)) + olen(opt_view(h))) + 1,
+    ensures
+        r@ == request_authority(opt_view(a), opt_view(h)),
+        old(bud).n() - final(bud).n() <= 2 * (olen(opt_view(a)) + olen(opt_view(h))) + 1,
+{
+    match a {
+        Some(x) => copy_bytes_b(x, Tracked(bud)),
+        None => match h {
+            Some(y) => copy_bytes_b(y, Tracked(bud)),
+            None => {
+                tick(Tracked(bud), 1);
+                Vec::new()
+            },
+        },
+    }
+}
+
+/// `copy_line` on the Budget API.
+fn copy_line_b(f: &FieldLine, Tracked(bud): Tracked<&mut Budget>) -> (r: FieldLine)
+    requires
+        old(bud).n() >= 2 * (f.name@.len() + f.value@.len()) + 2,
+    ensures
+        r@ == f@,
+        old(bud).n() - final(bud).n() == 2 * (f.name@.len() + f.value@.len()) + 2,
+{
+    // the two allocations and their zero-fills (ruling R8), then the copies
+    tick(Tracked(bud), 1);
+    if f.name.len() > 0 {
+        tick(Tracked(bud), f.name.len() as u64);
+    }
+    let mut n = CapVec::new(f.name.len());
+    let Ghost(_cn) = n.push_slice_b(f.name.as_slice(), Tracked(bud));
+    tick(Tracked(bud), 1);
+    if f.value.len() > 0 {
+        tick(Tracked(bud), f.value.len() as u64);
+    }
+    let mut v = CapVec::new(f.value.len());
+    let Ghost(_cv) = v.push_slice_b(f.value.as_slice(), Tracked(bud));
+    assert(n@ =~= f.name@);
+    assert(v@ =~= f.value@);
+    FieldLine { name: n.into_vec(), value: v.into_vec() }
+}
+
+fn cookie_scan_b(fields: &[FieldLine], Tracked(bud): Tracked<&mut Budget>) -> (r: usize)
+    requires
+        fields_bytes(fields_view(fields@)) + 2 * fields@.len() <= usize::MAX,
+        old(bud).n() >= c_scan() * fields@.len() + 1,
+    ensures
+        r == cookie_total(fields_view(fields@)),
+        old(bud).n() - final(bud).n() <= c_scan() * fields@.len() + 1,
+{
+    let ghost fv = fields_view(fields@);
+    let ghost b0 = bud.n();
+    tick(Tracked(bud), 1);
+    proof {
+        lemma_ctotal_le(fv);
+    }
+    let ck = x_cookie();
+    let mut t: usize = 0;
+    let mut i = 0;
+    while i < fields.len()
+        invariant
+            i <= fields.len(),
+            fv == fields_view(fields@),
+            ck@ == lit_cookie(),
+            ctotal(fv) <= usize::MAX,
+            t == ctotal(fv.take(i as int)),
+            b0 == old(bud).n(),
+            b0 >= c_scan() * fields@.len() + 1,
+            b0 - bud.n() <= c_scan() * i + 1,
+        decreases fields.len() - i,
+    {
+        proof {
+            lemma_join_step(fv, i as int);
+            lemma_take_le(fv, i as int + 1);
+            assert(fv[i as int] == fields@[i as int]@);
+        }
+        tick(Tracked(bud), 1);
+        let c = eq_bytes_w_b(fields[i].name.as_slice(), &ck, Tracked(bud));
+        if c {
+            t = t + fields[i].value.len() + 2;
+        }
+        i += 1;
+    }
+    assert(fv.take(fields.len() as int) =~= fv);
+    if t >= 2 {
+        t - 2
+    } else {
+        0
+    }
+}
+
+/// `build_headers` on the Budget API.
+fn build_headers_b(fields: &[FieldLine], Tracked(bud): Tracked<&mut Budget>) -> (r: Vec<FieldLine>)
+    requires
+        fields_bytes(fields_view(fields@)) + 2 * fields@.len() <= usize::MAX,
+        old(bud).n() >= c_bh() * (fields_bytes(fields_view(fields@)) + fields@.len() + 1),
+    ensures
+        fields_view(r@) == request_headers(fields_view(fields@)),
+        old(bud).n() - final(bud).n() <= c_bh() * (fields_bytes(fields_view(fields@)) + fields@.len() + 1),
+{
+    let ghost fv = fields_view(fields@);
+    let ghost b0 = bud.n();
+    proof {
+        lemma_ctotal_le(fv);
+    }
+    let tot = cookie_scan_b(fields, Tracked(bud));
+    let ghost w1 = b0 - bud.n();
+    // The two allocations, `merged`'s `tot` zero-filled bytes (ruling R8), and `out`'s slots twice: each written by
+    // `new`, each blank one dropped by `into_vec`'s cut.
+    tick(Tracked(bud), 2);
+    if tot > 0 {
+        tick(Tracked(bud), tot as u64);
+    }
+    if fields.len() > 0 {
+        tick(Tracked(bud), 2 * fields.len() as u64);
+    }
+    let mut out: CapVec<FieldLine> = CapVec::new(fields.len());
+    let mut merged: CapVec<u8> = CapVec::new(tot);
+    let ck = x_cookie();
+    let semi = x_semi();
+    let mut first: Option<usize> = None;
+    let mut i = 0;
+    while i < fields.len()
+        invariant
+            i <= fields.len(),
+            fv == fields_view(fields@),
+            ck@ == lit_cookie(),
+            semi@ == lit_semi(),
+            tot == cookie_total(fv),
+            out.wf(),
+            out.cap() == fields.len(),
+            merged.wf(),
+            merged.cap() == tot,
+            out@.len() <= i,
+            out@.len() == skel(fv.take(i as int)).len(),
+            first is None ==> cjoin(fv.take(i as int)) is None && merged@ == Seq::<u8>::empty(),
+            first is None ==> forall|j: int|
+                0 <= j < out@.len() ==> (#[trigger] out@[j])@ == skel(fv.take(i as int))[j],
+            first matches Some(k) ==> k < out@.len() && find_name(skel(fv.take(i as int)), lit_cookie()) == Some(
+                k as int,
+            ) && cjoin(fv.take(i as int)) == Some(merged@),
+            first matches Some(k) ==> forall|j: int|
+                0 <= j < out@.len() && j != k ==> (#[trigger] out@[j])@ == skel(fv.take(i as int))[j],
+            b0 == old(bud).n(),
+            b0 >= c_bh() * (fields_bytes(fv) + fields@.len() + 1),
+            tot <= fields_bytes(fv) + 2 * fields@.len(),
+            w1 <= c_scan() * fields@.len() + 1,
+            b0 - bud.n() <= w1 + 2 + tot + 2 * fields@.len() + 12 * i + 2 * fields_bytes(fv.take(i as int)),
+        decreases fields.len() - i,
+    {
+        let f = &fields[i];
+        let ghost p = fv.take(i as int);
+        let ghost q = fv.take(i as int + 1);
+        proof {
+            lemma_join_step(fv, i as int);
+            lemma_take_le(fv, i as int + 1);
+            lemma_fb_take(fv, i as int);
+            assert(fv[i as int] == f@);
+        }
+        tick(Tracked(bud), 1);
+        let c = eq_bytes_w_b(f.name.as_slice(), &ck, Tracked(bud));
+        if is_pseudo_x(&f.name) {
+        } else if !c {
+            let l = copy_line_b(f, Tracked(bud));
+            out.push(l);
+        } else {
+            let ghost fst = first is None;
+            match first {
+                None => {
+                    out.push(FieldLine { name: Vec::new(), value: Vec::new() });
+                    first = Some(out.len() - 1);
+                },
+                Some(_) => {
+                    let Ghost(_c2) = merged.push_slice_b(&semi, Tracked(bud));
+                },
+            }
+            let Ghost(_cv) = merged.push_slice_b(f.value.as_slice(), Tracked(bud));
+            proof {
+                if fst {
+                    assert(merged@ =~= f.value@);
+                }
+            }
+        }
+        i += 1;
+    }
+    proof {
+        assert(fv.take(fields.len() as int) =~= fv);
+        lemma_skel_cookie(fv);
+        lemma_headers_join(fv);
+    }
+    match first {
+        Some(k) => {
+            // Exactly full: pass 1's T is the join's length.
+            assert(merged@.len() == tot);
+            // `nm`'s allocation, its 6 zero-filled bytes (ruling R8) and the copy
+            tick(Tracked(bud), 7);
+            let mut nm = CapVec::new(6);
+            let Ghost(_cn) = nm.push_slice_b(&ck, Tracked(bud));
+            assert(nm@ =~= lit_cookie());
+            let ghost old_out = out@;
+            out.set(k, FieldLine { name: nm.into_vec(), value: merged.into_vec() });
+            proof {
+                assert(fields_view(out@) =~= skel(fv).update(k as int, (lit_cookie(), cjoin(fv)->0)));
+            }
+        },
+        None => {
+            proof {
+                assert(fields_view(out@) =~= skel(fv));
+            }
+        },
+    }
+    out.into_vec()
+}
+
+/// `connect_x` on the Budget API.
+fn connect_x_b(av: Option<&[u8]>, Tracked(bud): Tracked<&mut Budget>) -> (r: Result<RequestHead, u64>)
+    requires
+        old(bud).n() >= 4 * olen(opt_view(av)) + 3,
+    ensures
+        match r {
+            Ok(h) => opt_view(av) matches Some(a) && authority_form(a) && h@ == SpecRequestHead::Connect {
+                authority: a,
+            },
+            Err(c) => c == H3_MESSAGE_ERROR && !(opt_view(av) matches Some(a) && authority_form(a)),
+        },
+        r matches Err(c) ==> connect_allowed_err(opt_view(av), c),
+        old(bud).n() - final(bud).n() <= 4 * olen(opt_view(av)) + 3,
+{
+    match av {
+        Some(auth) => {
+            let af = authority_form_x_b(auth, Tracked(bud));
+            if af {
+                let a2 = copy_bytes_b(auth, Tracked(bud));
+                Ok(RequestHead::Connect { authority: a2 })
+            } else {
+                Err(H3_MESSAGE_ERROR)
+            }
+        },
+        None => {
+            tick(Tracked(bud), 1);
+            Err(H3_MESSAGE_ERROR)
+        },
+    }
+}
+
+/// `request_x` on the Budget API.
+fn request_x_b(
+    fields: &[FieldLine],
+    m: usize,
+    sc: usize,
+    pa: usize,
+    av: Option<&[u8]>,
+    hv: Option<&[u8]>,
+    Tracked(bud): Tracked<&mut Budget>,
+) -> (r: Result<RequestHead, u64>)
+    requires
+        m < fields.len(),
+        sc < fields.len(),
+        pa < fields.len(),
+        fields_bytes(fields_view(fields@)) + 32 * fields@.len() <= MAX_FIELD_SECTION_SIZE,
+        olen(opt_view(av)) <= fields_bytes(fields_view(fields@)),
+        olen(opt_view(hv)) <= fields_bytes(fields_view(fields@)),
+        old(bud).n() >= 40 * (fields_bytes(fields_view(fields@)) + fields@.len() + 1),
+    ensures
+        ({
+            let (meth, scheme, path) = (fields@[m as int].value@, fields@[sc as int].value@, fields@[pa as int].value@);
+            let (a, h) = (opt_view(av), opt_view(hv));
+            let ok = meth.len() > 0 && scheme.len() > 0 && path.len() > 0 && authority_ok(scheme, a, h);
+            match r {
+                Ok(hd) => ok && hd@ == SpecRequestHead::Request(
+                    SpecRequest {
+                        method: meth,
+                        scheme,
+                        authority: request_authority(a, h),
+                        path,
+                        headers: request_headers(fields_view(fields@)),
+                    },
+                ),
+                Err(c) => c == H3_MESSAGE_ERROR && !ok,
+            }
+        }),
+        r matches Err(c) ==> request_allowed_err(
+            fields@[m as int].value@,
+            fields@[sc as int].value@,
+            fields@[pa as int].value@,
+            opt_view(av),
+            opt_view(hv),
+            c,
+        ),
+        old(bud).n() - final(bud).n() <= 40 * (fields_bytes(fields_view(fields@)) + fields@.len() + 1),
+{
+    let ghost fv = fields_view(fields@);
+    proof {
+        assert(fv[m as int] == fields@[m as int]@);
+        assert(fv[sc as int] == fields@[sc as int]@);
+        assert(fv[pa as int] == fields@[pa as int]@);
+        lemma_fb_elem(fv, m as int);
+        lemma_fb_elem(fv, sc as int);
+        lemma_fb_elem(fv, pa as int);
+    }
+    let scheme = fields[sc].value.as_slice();
+    if !(fields[m].value.len() > 0 && scheme.len() > 0 && fields[pa].value.len() > 0) {
+        tick(Tracked(bud), 1);
+        return Err(H3_MESSAGE_ERROR);
+    }
+    let aok = authority_ok_x_b(scheme, av, hv, Tracked(bud));
+    if !aok {
+        return Err(H3_MESSAGE_ERROR);
+    }
+    let headers = build_headers_b(fields, Tracked(bud));
+    let method = copy_bytes_b(&fields[m].value, Tracked(bud));
+    let sch = copy_bytes_b(scheme, Tracked(bud));
+    let authority = request_authority_x_b(av, hv, Tracked(bud));
+    let path = copy_bytes_b(&fields[pa].value, Tracked(bud));
+    Ok(RequestHead::Request(Request { method, scheme: sch, authority, path, headers }))
+}
+
+/// `validate_request` on the Budget API.
+pub fn validate_request_b(fields: &[FieldLine], Tracked(bud): Tracked<&mut Budget>) -> (r: Result<RequestHead, u64>)
+    requires
+        fields_bytes(fields_view(fields@)) + 32 * fields@.len() <= MAX_FIELD_SECTION_SIZE,
+        old(bud).n() >= c_vr() * (fields_bytes(fields_view(fields@)) + fields@.len() + 1),
+    ensures
+        match r {
+            Ok(h) => rfc_validate_request(fields_view(fields@)) == Ok::<SpecRequestHead, u64>(h@),
+            Err(c) => rfc_validate_request(fields_view(fields@)) == Err::<SpecRequestHead, u64>(c),
+        },
+        old(bud).n() - final(bud).n() <= c_vr() * (fields_bytes(fields_view(fields@)) + fields@.len() + 1),
+{
+    let ghost fv = fields_view(fields@);
+    let ok = common_ok_x_b(fields, Tracked(bud));
+    if !ok {
+        return Err(H3_MESSAGE_ERROR);
+    }
+    tick(Tracked(bud), 33);
+    let mi = find_first_b(fields, &x_method(), Tracked(bud));
+    let si = find_first_b(fields, &x_scheme(), Tracked(bud));
+    let ai = find_first_b(fields, &x_authority(), Tracked(bud));
+    let pi = find_first_b(fields, &x_path(), Tracked(bud));
+    let hi = find_first_b(fields, &x_host(), Tracked(bud));
+    let m = match mi {
+        Some(m) => m,
+        None => return Err(H3_MESSAGE_ERROR),
+    };
+    let av = value_at(fields, ai);
+    proof {
+        assert(forall|k: int| 0 <= k < fields.len() ==> fv[k] == (#[trigger] fields@[k])@);
+        if let Some(a) = ai {
+            lemma_fb_elem(fv, a as int);
+        }
+    }
+    tick(Tracked(bud), 7);
+    let isc = eq_bytes_w_b(&fields[m].value, &x_connect(), Tracked(bud));
+    if isc {
+        if si.is_none() && pi.is_none() {
+            return connect_x_b(av, Tracked(bud));
+        }
+        return Err(H3_MESSAGE_ERROR);
+    }
+    match (si, pi) {
+        (Some(s), Some(p)) => {
+            let hv = value_at(fields, hi);
+            proof {
+                if let Some(h) = hi {
+                    lemma_fb_elem(fv, h as int);
+                }
+            }
+            request_x_b(fields, m, s, p, av, hv, Tracked(bud))
+        },
+        _ => Err(H3_MESSAGE_ERROR),
+    }
+}
+
+/// `validate_trailers` on the Budget API.
+pub fn validate_trailers_b(fields: &[FieldLine], Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
+    requires
+        old(bud).n() >= c_tr() * (fields_bytes(fields_view(fields@)) + fields@.len() + 1),
+    ensures
+        r == rfc_validate_trailers(fields_view(fields@)),
+        old(bud).n() - final(bud).n() <= c_tr() * (fields_bytes(fields_view(fields@)) + fields@.len() + 1),
+{
+    let ghost fv = fields_view(fields@);
+    let ghost b0 = bud.n();
+    tick(Tracked(bud), 1);
+    let mut i = 0;
+    while i < fields.len()
+        invariant
+            i <= fields.len(),
+            fv == fields_view(fields@),
+            forall|k: int|
+                0 <= k < i ==> !is_pseudo((#[trigger] fv[k]).0) && valid_field_name(fv[k].0)
+                    && valid_field_value(fv[k].1) && !conn_specific(fv[k].0) && fv[k].0 != lit_te(),
+            b0 == old(bud).n(),
+            b0 >= c_tr() * (fields_bytes(fv) + fields@.len() + 1),
+            b0 - bud.n() <= c_tr() * (fields_bytes(fv.take(i as int)) + i) + 1,
+        decreases fields.len() - i,
+    {
+        let f = &fields[i];
+        proof {
+            assert(fv[i as int] == fields@[i as int]@);
+            lemma_fb_take(fv, i as int);
+        }
+        tick(Tracked(bud), 3);
+        let nm = field_name_ok_w_b(&f.name, Tracked(bud));
+        let vl = field_value_ok_w_b(&f.value, Tracked(bud));
+        let cs = is_conn_specific_x_w_b(&f.name, Tracked(bud));
+        let te = eq_bytes_w_b(&f.name, &x_te(), Tracked(bud));
+        if is_pseudo_x(&f.name) || !nm || !vl || cs || te {
+            return false;
+        }
+        i += 1;
+    }
+    assert(fv.take(fields.len() as int) =~= fv);
+    true
+}
+
+/// `content_length` on the Budget API.
+pub fn content_length_b(fields: &[FieldLine], Tracked(bud): Tracked<&mut Budget>) -> (r: Option<u64>)
+    requires
+        old(bud).n() >= 20 * (fields_bytes(fields_view(fields@)) + fields@.len() + 1),
+    ensures
+        r == rfc_content_length(fields_view(fields@)),
+        old(bud).n() - final(bud).n() <= 20 * (fields_bytes(fields_view(fields@)) + fields@.len() + 1),
+{
+    let fi = find_first_b(fields, &x_content_length(), Tracked(bud));
+    tick(Tracked(bud), 14);
+    match fi {
+        Some(k) => {
+            proof {
+                assert(fields_view(fields@)[k as int] == fields@[k as int]@);
+                lemma_fb_elem(fields_view(fields@), k as int);
+            }
+            parse_cl_w_b(&fields[k].value, Tracked(bud))
+        },
+        None => None,
+    }
 }
 
 } // verus!

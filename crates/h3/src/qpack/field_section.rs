@@ -9,6 +9,7 @@ use crate::codes::QPACK_DECOMPRESSION_FAILED;
 #[allow(unused_imports)]
 use vstd::arithmetic::power2::*;
 use vstd::prelude::*;
+use byteq::budget::{tick, Budget};
 use byteq::capvec::CapVec;
 use vstd::slice::{slice_subrange, slice_to_vec};
 
@@ -2027,6 +2028,651 @@ pub fn encode_field_section(fields: &[FieldLine], out: &mut Vec<u8>)
     proof {
         assert(fields@.take(fields@.len() as int) =~= fields@);
         lemma_section_out(old(out)@, enc, out@, fields_view(fields@));
+    }
+}
+
+// =============================================================================
+// The budget forms (FD-7): each fn above that returns a `Ghost<nat>` cost, with its cost taken from the budget.
+// =============================================================================
+
+/// The input-only budget a field-line decoder needs on `b`: `c_line` per byte, plus two per decoded byte, and a field
+/// line decodes to at most 76 bytes per byte taken (`lemma_line_expansion`).
+#[verifier::inline]
+pub open spec fn c_line_req() -> nat {
+    216
+}
+
+/// `line_cost_ok` for a spend `w` taken from a budget.
+pub open spec fn line_cost_ok_b<E>(b: Seq<u8>, r: Result<(FieldLine, usize), E>, w: int) -> bool {
+    match r {
+        Ok((f, c)) => w <= c_line() * (c + 1) + 2 * line_bytes(f@),
+        Err(_) => w <= c_line() * (b.len() + 1),
+    }
+}
+
+/// `copy_bytes` on the Budget API.
+pub fn copy_bytes_b(s: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Vec<u8>)
+    requires
+        old(bud).n() >= 2 * s@.len() + 1,
+    ensures
+        r@ == s@,
+        old(bud).n() - final(bud).n() == 2 * s@.len() + 1,
+{
+    tick(Tracked(bud), 1);
+    if s.len() > 0 {
+        tick(Tracked(bud), s.len() as u64);
+    }
+    let mut v = CapVec::new(s.len());
+    let Ghost(_c) = v.push_slice_b(s, Tracked(bud));
+    assert(v@ =~= s@);
+    v.into_vec()
+}
+
+fn scan_string_b(n: u8, b: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Option<(Option<Vec<u8>>, usize, usize)>)
+    requires
+        1 <= n <= 7,
+        b@.len() <= usize::MAX / 8,
+        old(bud).n() >= c_str() * (b@.len() + 1),
+    ensures
+        match r {
+            Some((h, s, e)) => s <= e <= b@.len() && rfc_string(n, b@) == Some((str_of(h, b@, s, e), e as nat))
+                && old(bud).n() - final(bud).n() <= c_str() * (e + 1),
+            None => rfc_string(n, b@) is None,
+        },
+        old(bud).n() - final(bud).n() <= c_str() * (b@.len() + 1),
+{
+    let pi = parse_prefix_int_w_b(n, b, Tracked(bud));
+    tick(Tracked(bud), 1);
+    match pi {
+        PrefixInt::Value { value: len, consumed: c } => {
+            proof {
+                lemma_prefix_int_consumed(n, b@);
+            }
+            if len > (b.len() - c) as u64 {
+                return None;
+            }
+            let end = c + len as usize;
+            if (b[0] >> n) & 1 == 0 {
+                Some((None, c, end))
+            } else {
+                let raw = slice_subrange(b, c, end);
+                let hd = huffman_decode_w_b(raw, Tracked(bud));
+                match hd {
+                    Some(s) => {
+                        proof {
+                            let x = choose|x: Seq<u8>| rfc_huffman_decodes(raw@, x);
+                            lemma_huffman_unique(raw@, s@, x);
+                        }
+                        Some((Some(s), c, end))
+                    },
+                    None => None,
+                }
+            }
+        },
+        _ => None,
+    }
+}
+
+fn take_str_b(h: Option<Vec<u8>>, b: &[u8], s: usize, e: usize, Tracked(bud): Tracked<&mut Budget>) -> (r: Vec<u8>)
+    requires
+        s <= e <= b@.len(),
+        old(bud).n() >= 2 * (e - s) + 1,
+    ensures
+        r@ == str_of(h, b@, s, e),
+        old(bud).n() - final(bud).n() <= 2 * (e - s) + 1,
+{
+    match h {
+        Some(v) => {
+            tick(Tracked(bud), 1);
+            v
+        },
+        None => copy_bytes_b(slice_subrange(b, s, e), Tracked(bud)),
+    }
+}
+
+fn decode_string_b(n: u8, b: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Option<(Vec<u8>, usize)>)
+    requires
+        1 <= n <= 7,
+        b@.len() <= usize::MAX / 8,
+        old(bud).n() >= c_dstr() * (b@.len() + 1),
+    ensures
+        match r {
+            Some((s, c)) => c <= b@.len() && rfc_string(n, b@) == Some((s@, c as nat)) && old(bud).n()
+                - final(bud).n() <= c_dstr() * (c + 1),
+            None => rfc_string(n, b@) is None,
+        },
+        old(bud).n() - final(bud).n() <= c_dstr() * (b@.len() + 1),
+{
+    let sc = scan_string_b(n, b, Tracked(bud));
+    match sc {
+        Some((h, s, e)) => {
+            let v = take_str_b(h, b, s, e, Tracked(bud));
+            Some((v, e))
+        },
+        None => None,
+    }
+}
+
+fn copy_entry_b(n: &[u8], v: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: FieldLine)
+    requires
+        n@.len() + v@.len() <= 76,
+        old(bud).n() >= 2 * (n@.len() + v@.len()) + 2,
+    ensures
+        r@ == (n@, v@),
+        old(bud).n() - final(bud).n() == 2 * (n@.len() + v@.len()) + 2,
+{
+    let nm = copy_bytes_b(n, Tracked(bud));
+    let vl = copy_bytes_b(v, Tracked(bud));
+    FieldLine { name: nm, value: vl }
+}
+
+fn decode_field_line_b(b: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Option<(FieldLine, usize)>)
+    requires
+        b@.len() > 0,
+        b@.len() <= usize::MAX / 8,
+        old(bud).n() >= c_line_req() * (b@.len() + 1),
+    ensures
+        match r {
+            Some((f, c)) => rfc_field_line(b@) == Some((f@, c as nat)) && old(bud).n() - final(bud).n() <= c_line()
+                * (c + 1) + 2 * line_bytes(f@),
+            None => rfc_field_line(b@) is None && old(bud).n() - final(bud).n() <= c_line() * (b@.len() + 1),
+        },
+{
+    tick(Tracked(bud), 1);
+    let b0 = b[0];
+    if b0 & 0x80 != 0 {
+        if b0 & 0x40 == 0 {
+            return None;
+        }
+        let pi = parse_prefix_int_w_b(6, b, Tracked(bud));
+        match pi {
+            PrefixInt::Value { value, consumed } => match static_entry(value) {
+                Some((n, v)) => {
+                    proof {
+                        lemma_static_size(value as nat);
+                    }
+                    let f = copy_entry_b(n, v, Tracked(bud));
+                    Some((f, consumed))
+                },
+                None => None,
+            },
+            _ => None,
+        }
+    } else if b0 & 0x40 != 0 {
+        if b0 & 0x10 == 0 {
+            return None;
+        }
+        let pi = parse_prefix_int_w_b(4, b, Tracked(bud));
+        match pi {
+            PrefixInt::Value { value, consumed } => match static_entry(value) {
+                Some((n, _)) => {
+                    proof {
+                        lemma_prefix_int_consumed(4, b@);
+                        lemma_static_size(value as nat);
+                    }
+                    let ds = decode_string_b(7, slice_subrange(b, consumed, b.len()), Tracked(bud));
+                    match ds {
+                        Some((v, c2)) => {
+                            let nm = copy_bytes_b(n, Tracked(bud));
+                            Some((FieldLine { name: nm, value: v }, consumed + c2))
+                        },
+                        None => None,
+                    }
+                },
+                None => None,
+            },
+            _ => None,
+        }
+    } else if b0 & 0x20 != 0 {
+        proof {
+            lemma_string_consumed(3, b@);
+        }
+        let d1 = decode_string_b(3, b, Tracked(bud));
+        match d1 {
+            Some((name, c)) => {
+                let d2 = decode_string_b(7, slice_subrange(b, c, b.len()), Tracked(bud));
+                match d2 {
+                    Some((value, c3)) => Some((FieldLine { name, value }, c + c3)),
+                    None => None,
+                }
+            },
+            None => None,
+        }
+    } else {
+        None
+    }
+}
+
+/// `decode_field_section` on the Budget API.
+pub fn decode_field_section_b(b: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Result<Vec<FieldLine>, u64>)
+    requires
+        b@.len() <= usize::MAX / 8,
+        old(bud).n() >= c_sec() * (b@.len() + 1),
+    ensures
+        match r {
+            Ok(v) => rfc_decode_field_section(b@) == Ok::<_, u64>(fields_view(v@)),
+            Err(e) => rfc_decode_field_section(b@) == Err::<Seq<(Seq<u8>, Seq<u8>)>, u64>(e),
+        },
+        old(bud).n() - final(bud).n() <= c_sec() * (b@.len() + 1),
+{
+    tick(Tracked(bud), 1);
+    let p1 = parse_prefix_int_w_b(8, b, Tracked(bud));
+    let c = match p1 {
+        PrefixInt::Value { value, consumed } => {
+            if value != 0 {
+                return Err(QPACK_DECOMPRESSION_FAILED);
+            }
+            consumed
+        },
+        _ => return Err(QPACK_DECOMPRESSION_FAILED),
+    };
+    proof {
+        lemma_prefix_int_consumed(8, b@);
+    }
+    let rest = slice_subrange(b, c, b.len());
+    let p2 = parse_prefix_int_w_b(7, rest, Tracked(bud));
+    let c2 = match p2 {
+        PrefixInt::Value { consumed, .. } => consumed,
+        _ => return Err(QPACK_DECOMPRESSION_FAILED),
+    };
+    if rest[0] & 0x80 != 0 {
+        return Err(QPACK_DECOMPRESSION_FAILED);
+    }
+    proof {
+        lemma_prefix_int_consumed(7, rest@);
+        assert(rest@ =~= b@.skip(c as int));
+    }
+    let lines = slice_subrange(rest, c2, rest.len());
+    proof {
+        assert(lines@ =~= rest@.skip(c2 as int));
+    }
+    let dl = decode_lines_b(lines, Tracked(bud));
+    match dl {
+        Some(v) => Ok(v),
+        None => Err(QPACK_DECOMPRESSION_FAILED),
+    }
+}
+
+fn decode_lines_b(lines: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Option<Vec<FieldLine>>)
+    requires
+        lines@.len() <= usize::MAX / 8,
+        old(bud).n() >= c_lines() * (lines@.len() + 1),
+    ensures
+        match r {
+            Some(v) => rfc_field_lines(lines@) == Some(fields_view(v@)),
+            None => rfc_field_lines(lines@) is None,
+        },
+        old(bud).n() - final(bud).n() <= c_lines() * (lines@.len() + 1),
+{
+    hide(rfc_field_lines);
+    hide(rfc_field_line);
+    hide(lines_inv);
+    proof {
+        lemma_lines_start(lines@, 0);
+        assert(fields_view(Seq::<FieldLine>::empty()) =~= Seq::empty());
+    }
+    let ghost b0 = bud.n();
+    tick(Tracked(bud), 1 + 2 * lines.len() as u64);
+    let mut out: CapVec<FieldLine> = CapVec::new(lines.len());
+    let mut pos: usize = 0;
+    let ghost mut dec: nat = 0;
+    while pos < lines.len()
+        invariant
+            pos <= lines@.len(),
+            lines@.len() <= usize::MAX / 8,
+            lines_inv(lines@, pos as int, fields_view(out@)),
+            out.wf(),
+            out.cap() == lines@.len(),
+            out@.len() <= pos,
+            dec <= 76 * pos,
+            b0 == old(bud).n(),
+            b0 >= c_lines() * (lines@.len() + 1),
+            b0 - bud.n() <= 130 * pos + 2 * dec + 1 + 2 * lines@.len(),
+        decreases lines@.len() - pos,
+    {
+        let tail = slice_subrange(lines, pos, lines.len());
+        proof {
+            assert(tail@ =~= lines@.skip(pos as int));
+        }
+        let dl = decode_field_line_b(tail, Tracked(bud));
+        match dl {
+            Some((f, k)) => {
+                proof {
+                    lemma_lines_step(lines@, pos as int, k as nat, fields_view(out@), f@);
+                    lemma_line_expansion(tail@);
+                    assert(fields_view(out@.push(f)) =~= fields_view(out@).push(f@));
+                    dec = dec + line_bytes(f@);
+                }
+                tick(Tracked(bud), 1);
+                out.push(f);
+                pos += k;
+            },
+            None => {
+                proof {
+                    lemma_lines_none(lines@, pos as int, fields_view(out@));
+                }
+                // the exit's own charge: the free of `out` and its lines
+                tick(Tracked(bud), 2 * out.len() as u64 + 1);
+                return None;
+            },
+        }
+    }
+    proof {
+        lemma_lines_end(lines@, 0, pos as int, 0, fields_view(out@));
+    }
+    Some(out.into_vec())
+}
+
+fn indexed_line_b(b: &[u8], left: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: Result<
+    (FieldLine, usize),
+    BoundedError,
+>)
+    requires
+        b@.len() > 0,
+        b@[0] & 0x80u8 != 0,
+        b@[0] & 0x40u8 != 0,
+        old(bud).n() >= c_line_req() * (b@.len() + 1),
+    ensures
+        line_bounded_ok(b@, left, r),
+        r matches Err(e) ==> line_allowed_err(b@, left, e),
+        line_cost_ok_b(b@, r, old(bud).n() - final(bud).n()),
+{
+    tick(Tracked(bud), 1);
+    let pi = parse_prefix_int_w_b(6, b, Tracked(bud));
+    match pi {
+        PrefixInt::Value { value, consumed } => match static_entry(value) {
+            Some((n, v)) => if fits(n.len(), v.len(), left) {
+                proof {
+                    lemma_static_size(value as nat);
+                }
+                let f = copy_entry_b(n, v, Tracked(bud));
+                Ok((f, consumed))
+            } else {
+                Err(BoundedError::OverBudget)
+            },
+            None => Err(BoundedError::Qpack(QPACK_DECOMPRESSION_FAILED)),
+        },
+        _ => Err(BoundedError::Qpack(QPACK_DECOMPRESSION_FAILED)),
+    }
+}
+
+fn name_ref_line_b(b: &[u8], left: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: Result<
+    (FieldLine, usize),
+    BoundedError,
+>)
+    requires
+        b@.len() > 0,
+        b@.len() <= usize::MAX / 8,
+        b@[0] & 0x80u8 == 0,
+        b@[0] & 0x40u8 != 0,
+        old(bud).n() >= c_line_req() * (b@.len() + 1),
+    ensures
+        line_bounded_ok(b@, left, r),
+        r matches Err(e) ==> line_allowed_err(b@, left, e),
+        line_cost_ok_b(b@, r, old(bud).n() - final(bud).n()),
+{
+    tick(Tracked(bud), 1);
+    if b[0] & 0x10 == 0 {
+        return Err(BoundedError::Qpack(QPACK_DECOMPRESSION_FAILED));
+    }
+    let pi = parse_prefix_int_w_b(4, b, Tracked(bud));
+    match pi {
+        PrefixInt::Value { value, consumed } => match static_entry(value) {
+            Some((n, _)) => {
+                proof {
+                    lemma_prefix_int_consumed(4, b@);
+                    lemma_static_size(value as nat);
+                }
+                let rest = slice_subrange(b, consumed, b.len());
+                let sc = scan_string_b(7, rest, Tracked(bud));
+                match sc {
+                    Some((h, s, e)) => if fits(n.len(), str_len(&h, s, e), left) {
+                        let nm = copy_bytes_b(n, Tracked(bud));
+                        let v = take_str_b(h, rest, s, e, Tracked(bud));
+                        Ok((FieldLine { name: nm, value: v }, consumed + e))
+                    } else {
+                        Err(BoundedError::OverBudget)
+                    },
+                    None => Err(BoundedError::Qpack(QPACK_DECOMPRESSION_FAILED)),
+                }
+            },
+            None => Err(BoundedError::Qpack(QPACK_DECOMPRESSION_FAILED)),
+        },
+        _ => Err(BoundedError::Qpack(QPACK_DECOMPRESSION_FAILED)),
+    }
+}
+
+fn literal_line_b(b: &[u8], left: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: Result<
+    (FieldLine, usize),
+    BoundedError,
+>)
+    requires
+        b@.len() > 0,
+        b@.len() <= usize::MAX / 8,
+        b@[0] & 0x80u8 == 0,
+        b@[0] & 0x40u8 == 0,
+        b@[0] & 0x20u8 != 0,
+        old(bud).n() >= c_line_req() * (b@.len() + 1),
+    ensures
+        line_bounded_ok(b@, left, r),
+        r matches Err(e) ==> line_allowed_err(b@, left, e),
+        line_cost_ok_b(b@, r, old(bud).n() - final(bud).n()),
+{
+    tick(Tracked(bud), 1);
+    proof {
+        lemma_string_consumed(3, b@);
+    }
+    let s1 = scan_string_b(3, b, Tracked(bud));
+    match s1 {
+        Some((h1, a1, e1)) => {
+            let rest = slice_subrange(b, e1, b.len());
+            let s2 = scan_string_b(7, rest, Tracked(bud));
+            match s2 {
+                Some((h2, a2, e2)) => if fits(str_len(&h1, a1, e1), str_len(&h2, a2, e2), left) {
+                    let name = take_str_b(h1, b, a1, e1, Tracked(bud));
+                    let value = take_str_b(h2, rest, a2, e2, Tracked(bud));
+                    Ok((FieldLine { name, value }, e1 + e2))
+                } else {
+                    Err(BoundedError::OverBudget)
+                },
+                None => Err(BoundedError::Qpack(QPACK_DECOMPRESSION_FAILED)),
+            }
+        },
+        None => Err(BoundedError::Qpack(QPACK_DECOMPRESSION_FAILED)),
+    }
+}
+
+fn decode_field_line_bounded_b(b: &[u8], left: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: Result<
+    (FieldLine, usize),
+    BoundedError,
+>)
+    requires
+        b@.len() > 0,
+        b@.len() <= usize::MAX / 8,
+        old(bud).n() >= c_line_req() * (b@.len() + 1),
+    ensures
+        line_bounded_ok(b@, left, r),
+        line_cost_ok_b(b@, r, old(bud).n() - final(bud).n()),
+{
+    let b0 = b[0];
+    if b0 & 0x80 != 0 {
+        if b0 & 0x40 == 0 {
+            tick(Tracked(bud), 1);
+            return Err(BoundedError::Qpack(QPACK_DECOMPRESSION_FAILED));
+        }
+        indexed_line_b(b, left, Tracked(bud))
+    } else if b0 & 0x40 != 0 {
+        name_ref_line_b(b, left, Tracked(bud))
+    } else if b0 & 0x20 != 0 {
+        literal_line_b(b, left, Tracked(bud))
+    } else {
+        tick(Tracked(bud), 1);
+        Err(BoundedError::Qpack(QPACK_DECOMPRESSION_FAILED))
+    }
+}
+
+fn decode_lines_bounded_b(lines: &[u8], budget: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: Result<
+    Vec<FieldLine>,
+    BoundedError,
+>)
+    requires
+        lines@.len() <= usize::MAX / 8,
+        old(bud).n() >= c_lines() * (lines@.len() + 1),
+    ensures
+        match r {
+            Ok(v) => rfc_field_lines_bounded(lines@, budget) == Ok::<_, BoundedError>(fields_view(v@)),
+            Err(e) => rfc_field_lines_bounded(lines@, budget) == Err::<
+                Seq<(Seq<u8>, Seq<u8>)>,
+                BoundedError,
+            >(e),
+        },
+        old(bud).n() - final(bud).n() <= c_lines() * (lines@.len() + 1),
+{
+    hide(rfc_field_lines_bounded);
+    hide(rfc_field_line);
+    hide(lines_bounded_inv);
+    proof {
+        lemma_lines_start(lines@, budget);
+        assert(fields_view(Seq::<FieldLine>::empty()) =~= Seq::empty());
+    }
+    let n = lines.len();
+    let cap = if n as u64 <= budget / 32 {
+        n
+    } else {
+        (budget / 32) as usize
+    };
+    let ghost b0 = bud.n();
+    tick(Tracked(bud), 1 + 2 * cap as u64);
+    let mut out: CapVec<FieldLine> = CapVec::new(cap);
+    let mut pos: usize = 0;
+    let mut left: u64 = budget;
+    let ghost mut dec: nat = 0;
+    while pos < lines.len()
+        invariant
+            pos <= lines@.len(),
+            lines@.len() <= usize::MAX / 8,
+            lines_bounded_inv(lines@, budget, pos as int, left, fields_view(out@)),
+            left == budget - lines_size(fields_view(out@)),
+            out.wf(),
+            out.cap() == cap,
+            cap <= lines@.len(),
+            cap == lines@.len() || 32 * cap + 32 > budget,
+            out@.len() <= pos,
+            32 * out@.len() + left <= budget,
+            budget - left <= 108 * pos,
+            dec <= 76 * pos,
+            b0 == old(bud).n(),
+            b0 >= c_lines() * (lines@.len() + 1),
+            b0 - bud.n() <= 130 * pos + 2 * dec + 1 + 2 * cap,
+        decreases lines@.len() - pos,
+    {
+        let tail = slice_subrange(lines, pos, lines.len());
+        proof {
+            assert(tail@ =~= lines@.skip(pos as int));
+        }
+        let lr = decode_field_line_bounded_b(tail, left, Tracked(bud));
+        match lr {
+            Ok((f, k)) => {
+                proof {
+                    lemma_lines_bounded_step(lines@, budget, pos as int, left, k as nat, fields_view(out@), f@);
+                    lemma_line_expansion(tail@);
+                    assert(fields_view(out@.push(f)) =~= fields_view(out@).push(f@));
+                    dec = dec + line_bytes(f@);
+                }
+                tick(Tracked(bud), 1);
+                let ghost done = fields_view(out@);
+                left = left - f.name.len() as u64 - f.value.len() as u64 - 32;
+                out.push(f);
+                pos += k;
+                proof {
+                    assert(done.push(f@).drop_last() =~= done);
+                }
+            },
+            Err(e) => {
+                proof {
+                    lemma_lines_bounded_err(lines@, budget, pos as int, left, fields_view(out@), e);
+                }
+                // the exit's own charge: the free of `out` and its lines
+                tick(Tracked(bud), 2 * out.len() as u64 + 1);
+                return Err(e);
+            },
+        }
+    }
+    proof {
+        lemma_lines_end(lines@, budget, pos as int, left, fields_view(out@));
+    }
+    Ok(out.into_vec())
+}
+
+fn section_start_b(b: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Option<usize>)
+    requires
+        old(bud).n() >= 23,
+    ensures
+        match r {
+            Some(c) => c <= b@.len() && rfc_section_start(b@) == Some(c as nat),
+            None => rfc_section_start(b@) is None,
+        },
+        old(bud).n() - final(bud).n() <= 23,
+{
+    tick(Tracked(bud), 1);
+    let p1 = parse_prefix_int_w_b(8, b, Tracked(bud));
+    let c = match p1 {
+        PrefixInt::Value { value, consumed } => {
+            if value != 0 {
+                return None;
+            }
+            consumed
+        },
+        _ => return None,
+    };
+    proof {
+        lemma_prefix_int_consumed(8, b@);
+    }
+    let rest = slice_subrange(b, c, b.len());
+    let p2 = parse_prefix_int_w_b(7, rest, Tracked(bud));
+    let c2 = match p2 {
+        PrefixInt::Value { consumed, .. } => consumed,
+        _ => return None,
+    };
+    if rest[0] & 0x80 != 0 {
+        return None;
+    }
+    proof {
+        lemma_prefix_int_consumed(7, rest@);
+        assert(rest@ =~= b@.skip(c as int));
+    }
+    Some(c + c2)
+}
+
+/// `decode_field_section_bounded` on the Budget API.
+pub fn decode_field_section_bounded_b(b: &[u8], budget: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: Result<
+    Vec<FieldLine>,
+    BoundedError,
+>)
+    requires
+        b@.len() <= usize::MAX / 8,
+        old(bud).n() >= c_sec() * (b@.len() + 1),
+    ensures
+        match r {
+            Ok(v) => rfc_decode_field_section_bounded(b@, budget) == Ok::<_, BoundedError>(fields_view(v@)),
+            Err(e) => rfc_decode_field_section_bounded(b@, budget) == Err::<
+                Seq<(Seq<u8>, Seq<u8>)>,
+                BoundedError,
+            >(e),
+        },
+        old(bud).n() - final(bud).n() <= c_sec() * (b@.len() + 1),
+{
+    tick(Tracked(bud), 1);
+    let st = section_start_b(b, Tracked(bud));
+    match st {
+        None => Err(BoundedError::Qpack(QPACK_DECOMPRESSION_FAILED)),
+        Some(c) => {
+            let lines = slice_subrange(b, c, b.len());
+            proof {
+                assert(lines@ =~= b@.skip(c as int));
+            }
+            decode_lines_bounded_b(lines, budget, Tracked(bud))
+        },
     }
 }
 

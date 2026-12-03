@@ -3,6 +3,7 @@
 //! prefix shares its first byte with caller-owned flag bits.
 // Used only in ghost code, which a plain `cargo build` erases.
 #[allow(unused_imports)]
+use byteq::budget::{tick, Budget};
 use vstd::arithmetic::power2::*;
 use vstd::prelude::*;
 
@@ -532,6 +533,121 @@ pub fn parse_prefix_int_w(n: u8, buf: &[u8]) -> (r: (PrefixInt, Ghost<nat>))
         assert(buf@.skip(i as int).len() == 0);
     }
     (PrefixInt::Incomplete, Ghost(work))
+}
+
+/// `parse_prefix_int_w` on the Budget API (FD-7): the same decode, its cost taken from the budget.
+pub fn parse_prefix_int_w_b(n: u8, buf: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: PrefixInt)
+    requires
+        1 <= n <= 8,
+        old(bud).n() >= 11,
+    ensures
+        r@ == rfc_prefix_int(n, buf@),
+        old(bud).n() - final(bud).n() <= 11,
+{
+    let ghost b0 = bud.n();
+    tick(Tracked(bud), 1);
+    if buf.len() == 0 {
+        return PrefixInt::Incomplete;
+    }
+    let mask: u8 = 0xffu8 >> (8 - n);
+    proof {
+        lemma_low_bits(n, buf@[0]);
+    }
+    let pre: u8 = buf[0] & mask;
+    if pre < mask {
+        return PrefixInt::Value { value: pre as u64, consumed: 1 };
+    }
+    let mut acc: u64 = pre as u64;
+    let mut p: u64 = 1;
+    let mut i: usize = 1;
+    proof {
+        lemma2_to64();
+        assert(buf@.skip(1) == buf@.skip(i as int));
+    }
+    while i < buf.len()
+        invariant
+            1 <= i <= buf@.len(),
+            i <= 11,
+            bud.n() + i == b0,
+            b0 == old(bud).n(),
+            b0 >= 11,
+            acc <= PREFIX_INT_MAX,
+            i <= 10 ==> p as nat == pow2(7 * (i - 1) as nat),
+            i <= 10 ==> p > 0,
+            rfc_prefix_int(n, buf@) == rfc_prefix_cont(buf@.skip(i as int), (i - 1) as nat, acc as nat),
+        decreases buf@.len() - i,
+    {
+        if i > PREFIX_INT_MAX_CONT {
+            return PrefixInt::TooLarge;
+        }
+        let byte = buf[i];
+        // byte i's unit, charged before the exits that follow its read
+        tick(Tracked(bud), 1);
+        let d: u64 = (byte & 127) as u64;
+        assert(d < 128) by (bit_vector)
+            requires
+                d == (byte & 127) as u64,
+        ;
+        proof {
+            lemma_pow2_pos((7 * (i - 1)) as nat);
+            assert(buf@.skip(i as int)[0] == byte);
+            assert(buf@.skip(i as int).skip(1) =~= buf@.skip(i as int + 1));
+        }
+        let bound: u64 = (PREFIX_INT_MAX - acc) / p;
+        if d > bound {
+            proof {
+                // d > floor(x / p) implies d * p > x.
+                let x = (PREFIX_INT_MAX - acc) as nat;
+                assert(d as nat * p as nat > x) by (nonlinear_arith)
+                    requires
+                        d > bound,
+                        bound as nat == x / p as nat,
+                        p > 0,
+                ;
+            }
+            return PrefixInt::TooLarge;
+        }
+        proof {
+            let x = (PREFIX_INT_MAX - acc) as nat;
+            assert(d as nat * p as nat <= x) by (nonlinear_arith)
+                requires
+                    d <= bound,
+                    bound as nat == x / p as nat,
+                    p > 0,
+            ;
+            assert(d as u64 * p as u64 <= PREFIX_INT_MAX - acc);
+        }
+        acc = acc + d * p;
+        if byte & 128 == 0 {
+            return PrefixInt::Value { value: acc, consumed: i + 1 };
+        }
+        if i < PREFIX_INT_MAX_CONT {
+            proof {
+                lemma_pow2_adds((7 * (i - 1)) as nat, 7);
+                lemma2_to64();
+                assert(pow2(7) == 128);
+                assert(7 * i == 7 * (i - 1) + 7);
+                assert(p as nat * 128 == pow2(7 * i as nat)) by (nonlinear_arith)
+                    requires
+                        pow2(7 * i as nat) == pow2(7 * (i - 1) as nat) * pow2(7),
+                        p as nat == pow2(7 * (i - 1) as nat),
+                        pow2(7) == 128,
+                ;
+                lemma_pow2_adds(63, 1);
+                if 7 * i < 63 {
+                    lemma_pow2_strictly_increases(7 * i as nat, 63);
+                }
+                assert(pow2(64) == 0x1_0000_0000_0000_0000nat);
+                assert(p as nat * 128 < 0x1_0000_0000_0000_0000nat);
+            }
+            p = p * 128;
+        }
+        i += 1;
+    }
+    proof {
+        assert(buf@.skip(i as int).len() == 0);
+    }
+    PrefixInt::Incomplete
 }
 
 pub fn parse_prefix_int(n: u8, buf: &[u8]) -> (r: PrefixInt)
