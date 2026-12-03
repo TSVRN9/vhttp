@@ -56,6 +56,7 @@ use crate::frame::*;
 #[allow(unused_imports)]
 use crate::payload::*;
 use crate::idq::*;
+use byteq::budget::{tick, Budget};
 use crate::recv_stream::*;
 // Used only in contracts and ghost code, which a plain `cargo build` erases.
 #[allow(unused_imports)]
@@ -5319,5 +5320,301 @@ proof fn lemma_push_local(s0: Streams, s1: Streams, e: Entry)
         assert(created(s0.ids, y));
     }
 }
+
+
+// ---- The budget forms (FD-7, T17-template.md): `NAME_b` is `NAME` with its ghost cost ticked on `bud`.
+
+fn feed_recv_b(rs: &mut RecvStream, f: &Frame, room: u64, ev: &mut Vec<StreamEvent>, Tracked(bud): Tracked<&mut Budget>) -> (r: Result<u64, u64>)
+    requires
+        old(rs).wf(),
+        frame_wf(f@),
+        frame_recv_in(f@) is Some,
+        old(bud).n() >= c_feed(f@),
+    ensures
+        fed(*old(rs), *final(rs), f@, room, old(ev)@, final(ev)@, r),
+        old(bud).n() - final(bud).n() <= c_feed(f@),
+{
+    proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
+    let ghost r0 = *rs;
+    match f {
+        Frame::Stream { .. } => {
+            feed_stream_b(rs, f, room, ev, Tracked(bud))
+        },
+        Frame::ResetStream { error_code, final_size, .. } => {
+            let r = rs.on_reset_b(*error_code, *final_size, room, ev, Tracked(bud));
+            proof {
+                assert(r0.trace() + frame_recv_ins(f@) =~= r0.trace().push(frame_recv_in(f@)->0));
+            }
+            r
+        },
+        _ => Ok(0),
+    }
+}
+
+#[verifier::spinoff_prover]
+fn feed_stream_b(rs: &mut RecvStream, f: &Frame, room: u64, ev: &mut Vec<StreamEvent>, Tracked(bud): Tracked<&mut Budget>) -> (r: Result<u64, u64>)
+    requires
+        old(rs).wf(),
+        frame_wf(f@),
+        f@ is Stream,
+        old(bud).n() >= c_feed(f@),
+    ensures
+        fed(*old(rs), *final(rs), f@, room, old(ev)@, final(ev)@, r),
+        old(bud).n() - final(bud).n() <= c_feed(f@),
+        r matches Err(c) ==> match f@ {
+            SpecFrame::Stream { offset, data, fin, .. } => recv_allowed_err(
+                old(rs).rfc(),
+                offset as nat,
+                data.len(),
+                fin,
+                room as nat,
+                c,
+            ),
+            _ => true,
+        },
+{
+    proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
+    let ghost r0 = *rs;
+    proof {
+        r0.lemma_wf();
+    }
+    match f {
+        Frame::Stream { offset, data, fin, .. } => {
+            let r = rs.on_data_b(*offset, data.as_slice(), *fin, room, Tracked(bud));
+            if r.is_ok() {
+                let ghost r1 = *rs;
+                let _ = rs.deliver_b(data.len() as u64, ev, Tracked(bud));
+                proof {
+                    let i = frame_recv_in(f@)->0;
+                    let d = SpecRecvIn::Deliver { max: data@.len() };
+                    r1.lemma_wf();
+                    lemma_recv_push(r0.id_spec(), r0.window_spec(), r1.trace(), d);
+                    lemma_deliver_fields(r0.id_spec(), r1.rfc(), data@.len());
+                    assert(r0.trace() + frame_recv_ins(f@) =~= r0.trace().push(i).push(d));
+                }
+            }
+            r
+        },
+        _ => Ok(0),
+    }
+}
+
+#[verifier::spinoff_prover]
+fn deliver_entry_b(e: &mut Entry, budget: u64, ev: &mut Vec<StreamEvent>, Tracked(bud): Tracked<&mut Budget>) -> (r: (u64, bool))
+    requires
+        old(e).recv is Some,
+        old(e).recv->0.wf(),
+        budget >= 1,
+        old(bud).n() >= c_rd() * (budget + budget as nat / (PAGE as nat) + 2) + 1,
+    ensures
+        final(e).id == old(e).id,
+        final(e).send == old(e).send,
+        final(e).recv is Some,
+        ({
+            let r0 = old(e).recv->0;
+            let r1 = final(e).recv->0;
+            &&& r1.wf()
+            &&& r1.id_spec() == r0.id_spec()
+            &&& r1.window_spec() == r0.window_spec()
+            &&& r1.trace() == r0.trace().push(SpecRecvIn::Deliver { max: budget as nat })
+            &&& counted(r1.rfc()) == counted(r0.rfc())
+            &&& retired(r0.rfc()) + r.0 == retired(r1.rfc())
+            &&& r.1 ==> recv_pending(r1.rfc()) < recv_pending(r0.rfc())
+            &&& recv_pending(r1.rfc()) <= recv_pending(r0.rfc())
+        }),
+        r.1 == eready(*final(e)),
+        final(e).queued == r.1,
+        old(bud).n() - final(bud).n() <= c_rd() * (budget + budget as nat / (PAGE as nat) + 2) + 1,
+{
+    proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
+    let mut rs = match e.recv.take() {
+        Some(rs) => rs,
+        None => RecvStream::new(0, 0),  // unreachable: required Some
+    };
+    let ghost rs0 = rs;
+    let t0 = rs.retired_exec();
+    let _ = rs.deliver_b(budget, ev, Tracked(bud));
+    proof {
+        let x = rs0.id_spec();
+        let w = rs0.window_spec();
+        let d = SpecRecvIn::Deliver { max: budget as nat };
+        rs0.lemma_wf();
+        lemma_counted_monotone(x, w, rs0.trace(), d);
+        lemma_recv_push(x, w, rs0.trace(), d);
+        lemma_deliver_fields(x, rs0.rfc(), budget as nat);
+        lemma_deliver_progress(x, rs0.rfc(), budget as nat);
+    }
+    let t1 = rs.retired_exec();
+    let ready = rs.has_ready();
+    e.recv = Some(rs);
+    e.queued = ready;
+    (t1 - t0, ready)
+}
+
+#[verifier::spinoff_prover]
+fn feed_entry_b(e: &mut Entry, f: &Frame, room: u64, ev: &mut Vec<StreamEvent>, Tracked(bud): Tracked<&mut Budget>) -> (r: (
+    Result<u64, u64>,
+    u64,
+    bool,
+))
+    requires
+        old(e).recv is Some,
+        old(e).recv->0.wf(),
+        frame_wf(f@),
+        frame_recv_in(f@) is Some,
+        eready(*old(e)) ==> old(e).queued,
+        old(bud).n() >= c_feed(f@),
+    ensures
+        final(e).id == old(e).id,
+        final(e).send == old(e).send,
+        final(e).recv is Some,
+        fed(old(e).recv->0, final(e).recv->0, f@, room, old(ev)@, final(ev)@, r.0),
+        retired(old(e).recv->0.rfc()) + r.1 == retired(final(e).recv->0.rfc()),
+        r.0 matches Ok(n) ==> counted(old(e).recv->0.rfc()) + n == counted(final(e).recv->0.rfc()),
+        r.2 == (eready(*final(e)) && !old(e).queued),
+        final(e).queued == (old(e).queued || r.2),
+        r.0 is Err ==> *final(e) == *old(e),
+        old(bud).n() - final(bud).n() <= c_feed(f@),
+        // A STREAM frame's errors are RFC 9000's (`on_data`); a RESET_STREAM's are `on_reset`'s.
+        r.0 matches Err(c) ==> match f@ {
+            SpecFrame::Stream { offset, data, fin, .. } => recv_allowed_err(
+                old(e).recv->0.rfc(),
+                offset as nat,
+                data.len(),
+                fin,
+                room as nat,
+                c,
+            ),
+            _ => true,
+        },
+{
+    proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
+    let mut rs = match e.recv.take() {
+        Some(rs) => rs,
+        None => RecvStream::new(0, 0),  // unreachable: required Some
+    };
+    let ghost rs0 = rs;
+    let t0 = rs.retired_exec();
+    let res = match f {
+        Frame::Stream { .. } => feed_stream_b(&mut rs, f, room, ev, Tracked(bud)),
+        _ => feed_recv_b(&mut rs, f, room, ev, Tracked(bud)),
+    };
+    proof {
+        let id = rs0.id_spec();
+        let w = rs0.window_spec();
+        let i = frame_recv_in(f@)->0;
+        let t2 = rs0.trace().push(i);
+        if res is Ok {
+            lemma_counted_monotone(id, w, rs0.trace(), i);
+            if f@ is Stream {
+                lemma_counted_monotone(id, w, t2, frame_recv_ins(f@)[1]);
+                assert(rs.trace() =~= t2.push(frame_recv_ins(f@)[1]));
+            } else {
+                assert(rs.trace() =~= t2);
+            }
+        }
+    }
+    let t1 = rs.retired_exec();
+    let ready = rs.has_ready();
+    e.recv = Some(rs);
+    let enq = ready && !e.queued;
+    if enq {
+        e.queued = true;
+    }
+    (res, t1 - t0, enq)
+}
+
+/// `lemma_gc_one` on budget levels: `gc_b`'s drop from `b0` to `b1` is at most one entry's removal.
+proof fn lemma_gc_one_b(b0: nat, b1: nat, n0: nat, n1: nat)
+    requires
+        n1 <= n0 <= n1 + 1,
+        b0 - b1 <= (n0 - n1) * c_gc(),
+    ensures
+        b0 - b1 <= c_gc(),
+{
+    assert((n0 - n1) * c_gc() <= c_gc()) by (nonlinear_arith)
+        requires
+            0 <= n0 - n1 <= 1,
+    ;
+}
+
+
+/// What an ACK (op 0) or loss (op 2) costs stream `id`'s sending part: its worker's `c_ss1() * (h + 1) + c_ss2() *
+/// MAX_FLUSH` (D10 (e)), 0 for no such entry, for no sending part and for the reset ops. The old `send_op` left it out of
+/// its cost (the callee's cost was dropped, `sc-budget-unticked`); the budget form states it.
+spec fn entry_ack_cost(e: Entry) -> nat {
+    match e.send {
+        Some(p) => (c_ss1() * (p.ht() + 1) + c_ss2() * crate::ranges::MAX_FLUSH) as nat,
+        None => 0,
+    }
+}
+
+spec fn send_op_cost(s: Streams, id: u64, op: u8) -> nat {
+    if (op == 0 || op == 2) && has_id(s.entries@, id) {
+        entry_ack_cost(s.entries@[choose|k: int| 0 <= k < s.entries@.len() && (#[trigger] s.entries@[k]).id == id])
+    } else {
+        0
+    }
+}
+
+/// `on_frame_acked`'s sending-part cost: a STREAM frame's ACK (op 0).
+pub closed spec fn ack_send_cost(s: Streams, f: SpecFrame) -> nat {
+    match f {
+        SpecFrame::Stream { stream_id, .. } => send_op_cost(s, stream_id, 0),
+        _ => 0,
+    }
+}
+
+/// The removal `on_frame_acked` may charge: STREAM and RESET_STREAM frames run `gc`.
+pub open spec fn ack_gc_room(f: SpecFrame) -> nat {
+    match f {
+        SpecFrame::Stream { .. } | SpecFrame::ResetStream { .. } => c_gc(),
+        _ => 0,
+    }
+}
+
+/// The entry found at `i` is the one `send_op_cost` reads (ids are distinct).
+proof fn lemma_send_op_cost_at(s: Streams, i: int, op: u8)
+    requires
+        s.wf(),
+        0 <= i < s.entries@.len(),
+    ensures
+        send_op_cost(s, s.entries@[i].id, op) == if op == 0 || op == 2 {
+            entry_ack_cost(s.entries@[i])
+        } else {
+            0
+        },
+{
+    reveal(wf_limits);
+    reveal(wf_flow);
+    reveal(wf_send_buf);
+    reveal(wf_entries);
+    let a = s.entries@;
+    assert(ids_distinct(a));
+    assert(has_id(a, a[i].id));
+    if op == 0 || op == 2 {
+        let k = choose|k: int| 0 <= k < a.len() && (#[trigger] a[k]).id == a[i].id;
+        assert(k == i);
+    }
+}
+
+
+/// What a loss costs: a STREAM frame's sending-part worker (op 2); the other frames cost nothing.
+pub closed spec fn ack_send_cost_lost(s: Streams, f: SpecFrame) -> nat {
+    match f {
+        SpecFrame::Stream { stream_id, .. } => send_op_cost(s, stream_id, 2),
+        _ => 0,
+    }
+}
+
+
+/// The capacity of stream `id`'s send queue: its part's, or `STREAM_SEND_CAP` for the part `write` makes.
+pub closed spec fn write_cap(s: Streams, id: u64) -> nat {
+    match s.tx_part(id) {
+        Some(p) => p.cap_spec(),
+        None => STREAM_SEND_CAP as nat,
+    }
+}
+
 
 } // verus!

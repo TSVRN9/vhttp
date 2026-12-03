@@ -259,4 +259,112 @@ impl Streams {
     }
 }
 
+
+// ---- The budget forms (FD-7, T17-template.md): `NAME_b` is `NAME` with its ghost cost ticked on `bud`.
+impl Streams {
+    pub(super) fn gc_b(&mut self, i: usize, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            i < old(self).entries@.len(),
+            old(bud).n() >= c_gc(),
+        ensures
+            final(self).n_entries() <= old(self).n_entries() <= final(self).n_entries() + 1,
+            old(bud).n() - final(bud).n() <= (old(self).n_entries() - final(self).n_entries()) * c_gc(),
+            final(self).wf(),
+            final(self).same_traces(*old(self)),
+            final(self).resets == old(self).resets,
+            final(self).failed == old(self).failed,
+            final(self).conn_recv == old(self).conn_recv,
+            final(self).conn_counted == old(self).conn_counted,
+            final(self).tx_held() <= old(self).tx_held(),
+            final(self).td_weight() == old(self).td_weight(),
+            final(self).rx_conn == old(self).rx_conn,
+            ({
+                let id = old(self).entries@[i as int].id;
+                &&& forall|j: u64| #[trigger]
+                    final(self).is_removed(j) == (old(self).is_removed(j) || (j == id
+                        && final(self).is_removed(id)))
+                &&& final(self).is_removed(id) ==> !old(self).is_removed(id) && (id % 4 == 0 || id
+                    % 4 == 2)
+                &&& forall|b: bool| #[trigger]
+                    final(self).peer_closed(b) == old(self).peer_closed(b) || (
+                    final(self).peer_closed(b) == old(self).peer_closed(b) + 1 && (id % 4 == 0)
+                        == b && final(self).is_removed(id))
+            }),
+            tx_kept_but(*old(self), *final(self), None),
+    {
+        proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
+        let ghost s0 = *self;
+        let ghost a = self.entries@;
+        let ghost b0 = bud.n();
+        proof {
+            assert(entry_ok(a[i as int], self.rx_bidi, self.rx_uni));
+        }
+        // A queued entry stays until `deliver_some` pops it (D13: every queued id is a live entry's).
+        let done = {
+            let e = &self.entries[i];
+            !e.queued && (match &e.recv {
+                Some(r) => r.is_terminal(),
+                None => true,
+            }) && (match &e.send {
+                Some(p) => p.is_terminal(),
+                None => true,
+            })
+        };
+        if done {
+            proof {
+                lemma_entries_bound(s0);
+            }
+            // The shift, the ring and the queue (`c_gc`).
+            tick(Tracked(bud), (self.entries.len() + NP_MAX + 3) as u64);
+            let e = self.entries.remove(i);
+            proof {
+                assert(e == a[i as int]);
+                self.ids.lemma_wf();
+                lemma_sum_remove(a, i as int, 0);
+                lemma_sum_remove(a, i as int, 1);
+                lemma_sum_remove(a, i as int, 4);
+                lemma_sum_remove(a, i as int, 6);
+                lemma_sum_remove(a, i as int, 8);
+                lemma_sum_kind_nonneg(a.remove(i as int), 4);
+                lemma_sum_kind_nonneg(a.remove(i as int), 6);
+                if let Some(r) = e.recv {
+                    r.lemma_wf();
+                    // Terminal, so nothing buffered and its ring holds no page (`c_rempty`).
+                    assert(r.buffered_phys() == 0);
+                }
+                // The sending part dropped holds no node: not queued, so its slot is empty; terminal, so its sets are.
+                lemma_queue_ok(a, s0.q);
+                lemma_qinv_facts(a, s0.q@);
+                if let Some(p) = e.send {
+                    p.lemma_sets_idle();
+                    assert(p.td_nodes() == 0 && p.ranges_held() == 0);
+                    lemma_wt(0, 0, 0, 0);
+                }
+                lemma_sum_remove(a, i as int, 11);
+                lemma_sum_w_nonneg(a);
+                lemma_sum_w_nonneg(a.remove(i as int));
+                lemma_entries_bound(s0);
+            }
+            self.tx_gone = Ghost((self.tx_gone@ + val(e, 8)) as nat);
+            if e.id % 4 != 3 {
+                self.ids.on_peer_closed(e.id % 4 == 0);
+                self.removed = Ghost(self.removed@.insert(e.id));
+                self.gone = Ghost((self.gone@ + val(e, 0)) as nat);
+            }
+            proof {
+                lemma_gc(s0, *self, i as int, e);
+                lemma_gc_flight(s0, *self, i as int);
+                // The cost ensures, stated (9b3 Task 10: avl's move to byteq changed the SMT context and Z3 lost it).
+                assert(s0.n_entries() == self.n_entries() + 1);
+                assert(b0 - bud.n() <= (s0.n_entries() - self.n_entries()) * c_gc()) by (nonlinear_arith)
+                    requires
+                        s0.n_entries() - self.n_entries() == 1,
+                        b0 - bud.n() <= c_gc(),
+                ;
+            }
+        }
+    }
+}
+
 } // verus!
