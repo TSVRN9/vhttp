@@ -617,4 +617,321 @@ impl Streams {
     }
 }
 
+
+// ---- The transmit budget (FD-7 lane conn): `poll_frames`'s chain on the budget.
+
+/// One poll round's fixed work: `next_off_b` and `want_b` at height at most 126, and `poll_data_b`'s worker
+/// (`c_ack_part()` covers it). The round's copy is at most the room left, added by its callers.
+pub open spec fn c_poll_it() -> nat {
+    2 * crate::ranges::c_rs() * 127 + c_ack_part()
+}
+
+/// A part's per-call height terms within the round's constants.
+proof fn lemma_part_room(p: SendStream)
+    requires
+        p.wf(),
+    ensures
+        crate::ranges::c_rs() * (p.ht() + 1) <= crate::ranges::c_rs() * 127,
+        c_ss1() * (p.ht() + 1) + c_ss2() * crate::ranges::MAX_FLUSH <= c_ack_part(),
+{
+    p.lemma_ht_le();
+    assert(crate::ranges::c_rs() * (p.ht() + 1) <= crate::ranges::c_rs() * 127) by (nonlinear_arith)
+        requires
+            p.ht() <= 126,
+    ;
+    assert(c_ss1() * (p.ht() + 1) <= c_ss1() * 127) by (nonlinear_arith)
+        requires
+            p.ht() <= 126,
+    ;
+}
+
+proof fn lemma_poll_room(b0: nat, u: nat, r0: nat, r: nat, c: nat)
+    requires
+        b0 >= (r0 + 1) * c,
+        b0 - u <= (r0 - r) * c,
+        r <= r0,
+    ensures
+        u >= c,
+{
+    assert(u >= c) by (nonlinear_arith)
+        requires
+            b0 >= (r0 + 1) * c,
+            b0 - u <= (r0 - r) * c,
+            r <= r0,
+    ;
+}
+
+proof fn lemma_poll_step(b0: nat, u0: nat, u1: nat, r0: nat, r: nat, r1: nat, c: nat)
+    requires
+        b0 - u0 <= (r0 - r) * c,
+        u0 - u1 <= c,
+        r1 < r <= r0,
+    ensures
+        b0 - u1 <= (r0 - r1) * c,
+{
+    assert(b0 - u1 <= (r0 - r1) * c) by (nonlinear_arith)
+        requires
+            b0 - u0 <= (r0 - r) * c,
+            u0 - u1 <= c,
+            r1 < r <= r0,
+    ;
+}
+
+proof fn lemma_poll_end(b0: nat, u0: nat, u1: nat, r0: nat, r: nat, c: nat)
+    requires
+        b0 - u0 <= (r0 - r) * c,
+        u0 - u1 <= c,
+        r <= r0,
+    ensures
+        b0 - u1 <= (r0 - r + 1) * c,
+{
+    assert(b0 - u1 <= (r0 - r + 1) * c) by (nonlinear_arith)
+        requires
+            b0 - u0 <= (r0 - r) * c,
+            u0 - u1 <= c,
+            r <= r0,
+    ;
+}
+
+#[verifier::spinoff_prover]
+fn poll_stream_b(
+    p: &mut SendStream,
+    id: u64,
+    cs: &mut SendCredit,
+    room: &mut usize,
+    out: &mut Vec<Frame>,
+    Ghost(s0): Ghost<Streams>,
+    Ghost(pre): Ghost<Seq<Frame>>,
+    Ghost(budget): Ghost<nat>,
+    Tracked(bud): Tracked<&mut Budget>,
+)
+    requires
+        old(p).wf(),
+        old(cs).wf(),
+        id <= VARINT_MAX,
+        match s0.tx_part(id) {
+            Some(q) => !no_data(q.state()),
+            None => false,
+        },
+        out_ok(s0, pre, budget, old(out)@, *old(room)),
+        old(bud).n() >= (*old(room) + 1) * (c_poll_it() + *old(room)),
+    ensures
+        final(p).td_nodes() == old(p).td_nodes(),
+        final(p).td_window() == old(p).td_window(),
+        final(p).wf(),
+        final(cs).wf(),
+        final(p).reset_spec() == old(p).reset_spec(),
+        final(cs).max_spec() == old(cs).max_spec(),
+        final(p).sent_end_spec() - old(p).sent_end_spec() == final(cs).used_spec() - old(cs).used_spec(),
+        final(p).sent_end_spec() >= old(p).sent_end_spec(),
+        final(p).held_spec() <= old(p).held_spec(),
+        out_ok(s0, pre, budget, final(out)@, *final(room)),
+        final(out)@.len() >= old(out)@.len(),
+        final(out)@.subrange(0, old(out)@.len() as int) == old(out)@,
+        streamed(final(out)@, old(out)@.len() as int, id, final(p).sent_end_spec()),
+        gained(old(p).flight_spec(), final(p).flight_spec(), frames_view(final(out)@.skip(old(out)@.len() as int)), id),
+        // Each round: `next_off_b`, `want_b`, `poll_chunk_b` (`c_poll_it()` and at most the room); a sending round
+        // shrinks the room, the last round ends the loop.
+        *final(room) <= *old(room),
+        old(bud).n() - final(bud).n() <= (*old(room) - *final(room) + 1) * (c_poll_it() + *old(room)),
+{
+    hide(out_ok);
+    proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
+    proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
+    let ghost p0 = *p;
+    let ghost c0 = *cs;
+    let ghost o0 = out@;
+    let ghost r0: nat = *room as nat;
+    let ghost b0 = bud.n();
+    let ghost cc: nat = c_poll_it() + r0;
+    proof {
+        assert(out@.subrange(0, o0.len() as int) =~= o0);
+        assert(frames_view(o0.skip(o0.len() as int)) =~= Seq::<SpecFrame>::empty());
+        lemma_gained_empty(p0.flight_spec(), id);
+    }
+    loop
+        invariant_except_break
+            b0 - bud.n() <= (r0 - *room) * cc,
+        invariant
+            p.td_nodes() == p0.td_nodes(),
+            p.td_window() == p0.td_window(),
+            p.wf(),
+            cs.wf(),
+            id <= VARINT_MAX,
+            match s0.tx_part(id) {
+                Some(q) => !no_data(q.state()),
+                None => false,
+            },
+            out_ok(s0, pre, budget, out@, *room),
+            p.reset_spec() == p0.reset_spec(),
+            cs.max_spec() == c0.max_spec(),
+            p.sent_end_spec() - p0.sent_end_spec() == cs.used_spec() - c0.used_spec(),
+            p.sent_end_spec() >= p0.sent_end_spec(),
+            p.held_spec() <= p0.held_spec(),
+            out@.len() >= o0.len(),
+            out@.subrange(0, o0.len() as int) == o0,
+            streamed(out@, o0.len() as int, id, p.sent_end_spec()),
+            gained(p0.flight_spec(), p.flight_spec(), frames_view(out@.skip(o0.len() as int)), id),
+            *room <= r0,
+            cc == c_poll_it() + r0,
+            b0 == old(bud).n(),
+            b0 >= (r0 + 1) * cc,
+        ensures
+            b0 - bud.n() <= (r0 - *room + 1) * cc,
+        decreases *room,
+    {
+        proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
+        let ghost u0 = bud.n();
+        let ghost m0: nat = *room as nat;
+        proof {
+            lemma_poll_room(b0, u0, r0, m0, cc);
+            lemma_part_room(*p);
+        }
+        // `next_off` Some does not mean `poll_data` sends: loop on what `poll_data` returns.
+        let off = match p.next_off_b(Tracked(bud)) {
+            Some(o) => o,
+            None => {
+                proof {
+                    lemma_poll_end(b0, u0, bud.n(), r0, m0, cc);
+                }
+                break;
+            },
+        };
+        proof {
+            p.lemma_wf();
+        }
+        let hdr: usize = 1 + varint_len(id) + if off > 0 {
+            varint_len(off)
+        } else {
+            0
+        };
+        if *room < hdr + 1 {
+            proof {
+                lemma_poll_end(b0, u0, bud.n(), r0, m0, cc);
+            }
+            break;
+        }
+        let best = best_fit(*room, hdr, p.want_b(Tracked(bud)));
+        let ghost ps = p.sent_end_spec();
+        let ghost ob = out@;
+        let ghost pf = p.flight_spec();
+        if !poll_chunk_b(p, id, off, hdr, best, cs, room, out, Ghost(s0), Ghost(pre), Ghost(budget), Tracked(bud)) {
+            proof {
+                lemma_poll_end(b0, u0, bud.n(), r0, m0, cc);
+            }
+            break;
+        }
+        proof {
+            lemma_poll_step(b0, u0, bud.n(), r0, m0, *room as nat, cc);
+            lemma_streamed_push(ob, o0, id, ps, p.sent_end_spec(), out@.last());
+            assert(ob.push(out@.last()) =~= out@);
+            assert(frames_view(out@.skip(o0.len() as int)) =~= frames_view(ob.skip(o0.len() as int)) + seq![
+                out@.last()@,
+            ]);
+            lemma_gained_trans(p0.flight_spec(), pf, p.flight_spec(), frames_view(ob.skip(o0.len() as int)), seq![
+                out@.last()@,
+            ], id);
+        }
+    }
+}
+
+/// One `poll_data` of `p` at `off`, sized `best`, appended to `out` as a STREAM frame of stream `id` (split from
+/// `poll_stream` for the rlimit). `false`: nothing sent, nothing changed.
+
+#[verifier::spinoff_prover]
+fn poll_chunk_b(
+    p: &mut SendStream,
+    id: u64,
+    off: u64,
+    hdr: usize,
+    best: u64,
+    cs: &mut SendCredit,
+    room: &mut usize,
+    out: &mut Vec<Frame>,
+    Ghost(s0): Ghost<Streams>,
+    Ghost(pre): Ghost<Seq<Frame>>,
+    Ghost(budget): Ghost<nat>,
+    Tracked(bud): Tracked<&mut Budget>,
+) -> (sent: bool)
+    requires
+        old(p).wf(),
+        old(cs).wf(),
+        id <= VARINT_MAX,
+        match s0.tx_part(id) {
+            Some(q) => !no_data(q.state()),
+            None => false,
+        },
+        out_ok(s0, pre, budget, old(out)@, *old(room)),
+        old(p).next_off_spec() == Some(off),
+        hdr == 1 + rfc_varint_min_len(id) + if off > 0 {
+            rfc_varint_min_len(off)
+        } else {
+            0
+        },
+        best <= VARINT_MAX,
+        hdr + rfc_varint_min_len(best) + best <= *old(room),
+        old(bud).n() >= c_ack_part() + best,
+    ensures
+        final(p).td_nodes() == old(p).td_nodes(),
+        final(p).td_window() == old(p).td_window(),
+        final(p).wf(),
+        final(cs).wf(),
+        final(p).reset_spec() == old(p).reset_spec(),
+        final(cs).max_spec() == old(cs).max_spec(),
+        final(p).sent_end_spec() - old(p).sent_end_spec() == final(cs).used_spec() - old(cs).used_spec(),
+        final(p).sent_end_spec() >= old(p).sent_end_spec(),
+        final(p).held_spec() <= old(p).held_spec(),
+        out_ok(s0, pre, budget, final(out)@, *final(room)),
+        !sent ==> final(out)@ == old(out)@ && *final(p) == *old(p),
+        sent ==> *final(room) < *old(room) && final(out)@.len() == old(out)@.len() + 1 && final(out)@.drop_last()
+            == old(out)@ && (final(out)@.last()@ matches SpecFrame::Stream { stream_id, offset, data, .. }
+            && stream_id == id && offset + data.len() <= final(p).sent_end_spec()),
+        sent ==> gained(old(p).flight_spec(), final(p).flight_spec(), seq![final(out)@.last()@], id),
+        !sent ==> *final(room) == *old(room),
+        // `poll_data_b` at height at most 126 (`lemma_ack_cost_le`'s bound covers it).
+        old(bud).n() - final(bud).n() <= c_ack_part() + best,
+{
+    hide(out_ok);
+    proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
+    proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
+    proof {
+        cs.lemma_wf();
+        lemma_part_room(*p);
+    }
+    let ghost p0 = *p;
+    match p.poll_data_b(best, cs.available(), Tracked(bud)) {
+        None => false,
+        Some(c) => {
+            let ghost cv = c@;
+            proof {
+                p.lemma_wf();
+                lemma_stream_frame_len(id, cv.off, cv.data, cv.fin);
+                lemma_vlen_mono(cv.data.len() as u64, best);
+            }
+            //= https://www.rfc-editor.org/rfc/rfc9000#section-19.9
+            //# The sum of
+            //# the final sizes on all streams -- including streams in terminal
+            //# states -- MUST NOT exceed the value advertised by a receiver.
+            cs.consume(c.new_bytes);
+            let n = c.data.len();
+            let len = hdr + varint_len(n as u64) + n;
+            let f = Frame::Stream { stream_id: id, offset: c.off, data: c.data, fin: c.fin };
+            proof {
+                assert(f@ == SpecFrame::Stream { stream_id: id, offset: cv.off, data: cv.data, fin: cv.fin });
+                lemma_out_push(s0, pre, budget, out@, *room, f, (*room - len) as usize);
+            }
+            *room = *room - len;
+            let ghost ob = out@;
+            out.push(f);
+            proof {
+                assert(out@.drop_last() =~= ob);
+                p0.lemma_wf();
+                lemma_gained_one(p0.flight_spec(), p.flight_spec(), out@.last()@, id);
+            }
+            true
+        },
+    }
+}
+
+
 } // verus!
