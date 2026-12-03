@@ -1,0 +1,215 @@
+//! Application side.
+
+use super::*;
+
+verus! {
+
+broadcast use crate::crx::lemma_crx_ok_closed;
+
+impl Connection {
+    /// How many more bytes `stream_write` accepts on stream `id` (`Streams::send_room_spec`).
+    pub open(super) spec fn send_room_spec(&self, id: u64) -> int {
+        match self.streams {
+            Some(s) => s.send_room_spec(id),
+            None => 0,
+        }
+    }
+
+    /// Whether `id`'s sending part has its FIN written.
+    pub open(super) spec fn fin_written(&self, id: u64) -> bool {
+        self.streams matches Some(s) && s.tx_part(id) matches Some(p) && p.fin_written_spec()
+    }
+
+    /// Queues as much of `data` as the send buffer takes, with the FIN only if all of it fits;
+    /// `Ok(0)` with nothing changed when none of it does. `Err` unless Open with streams, or for a
+    /// stream that cannot be written.
+    #[verifier::spinoff_prover]
+    pub fn stream_write(&mut self, id: u64, data: &[u8], fin: bool) -> (r: Result<usize, ()>)
+        requires
+            old(self).wf(),
+            old(self).settled(),
+        ensures
+            Self::stream_write_ensures(*old(self), *final(self), id, data, fin, r),
+    {
+        proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
+        let ghost o = *self;
+        let r = match &mut self.streams {
+            Some(s) => {
+                let room = s.send_room(id);
+                let n = if data.len() as u64 > room {
+                    room as usize
+                } else {
+                    data.len()
+                };
+                if n == 0 && !(fin && data.len() == 0) {
+                    Ok(0)
+                } else {
+                    match s.write(id, slice_subrange(data, 0, n), fin && n == data.len()) {
+                        Ok(()) => Ok(n),
+                        Err(()) => Err(()),
+                    }
+                }
+            },
+            None => Err(()),
+        };
+        let ghost cw = *self;
+        proof {
+            Connection::lemma_streams_conn(o, cw);
+        }
+        // A write taken whole is a flush point (D10 (c)): each complete H3 output goes at the next transmission.
+        if let Ok(n) = r {
+            if n == data.len() {
+                if let Some(s) = &mut self.streams {
+                    s.flush(id);
+                }
+            }
+        }
+        proof {
+            Connection::lemma_streams_conn(cw, *self);
+            self.lemma_keeps_streams(o);
+            // The relation's clauses one at a time (the folded goal alone costs half again; acceptance's ratchet
+            // keeps this op unsplit).
+            assert(self.wf());
+            assert(self.settled());
+            assert(self.out_log() == o.out_log());
+            assert(self.events_spec() == o.events_spec());
+        }
+        r
+    }
+
+    /// Stream `id`'s sending part, if any, is flushed.
+    pub open(super) spec fn flushed(&self, id: u64) -> bool {
+        self.streams matches Some(s) ==> (s.tx_part(id) matches Some(p) ==> p.flush_point() == p.all_written().len())
+    }
+
+    /// The application abandons sending on `id` (RESET_STREAM).
+    pub fn stream_reset(&mut self, id: u64, code: u64)
+        requires
+            old(self).wf(),
+            old(self).settled(),
+            code <= VARINT_MAX,
+        ensures
+            Self::stream_reset_ensures(*old(self), *final(self), id, code),
+    {
+        self.stream_reset_body(id, code)
+    }
+
+    #[verifier::spinoff_prover]
+    pub(super) fn stream_reset_body(&mut self, id: u64, code: u64)
+        requires
+            old(self).wf(),
+            old(self).settled(),
+            code <= VARINT_MAX,
+        ensures
+            final(self).wf(),
+            final(self).settled(),
+            final(self).out_log() == old(self).out_log(),
+            final(self).events_spec() == old(self).events_spec(),
+            final(self).keeps_later(*old(self)),
+    {
+        proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
+        let ghost o = *self;
+        if let Some(s) = &mut self.streams {
+            s.reset(id, code);
+        }
+        proof {
+            Connection::lemma_streams_conn(o, *self);
+            self.lemma_keeps_streams(o);
+        }
+    }
+
+    /// The application stops reading `id` (STOP_SENDING).
+    pub fn stream_stop_sending(&mut self, id: u64, code: u64)
+        requires
+            old(self).wf(),
+            old(self).settled(),
+            code <= VARINT_MAX,
+        ensures
+            Self::stream_stop_sending_ensures(*old(self), *final(self), id, code),
+    {
+        self.stream_stop_sending_body(id, code)
+    }
+
+    #[verifier::spinoff_prover]
+    pub(super) fn stream_stop_sending_body(&mut self, id: u64, code: u64)
+        requires
+            old(self).wf(),
+            old(self).settled(),
+            code <= VARINT_MAX,
+        ensures
+            final(self).wf(),
+            final(self).settled(),
+            final(self).out_log() == old(self).out_log(),
+            final(self).events_spec() == old(self).events_spec(),
+            final(self).keeps_later(*old(self)),
+    {
+        proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
+        let ghost o = *self;
+        if let Some(s) = &mut self.streams {
+            s.stop_sending(id, code);
+        }
+        proof {
+            Connection::lemma_streams_conn(o, *self);
+            self.lemma_keeps_streams(o);
+        }
+    }
+
+    /// `tail` is the reset token of an active CID we have used.
+    pub open(super) spec fn reset_matches(&self, tail: Seq<u8>) -> bool {
+        reset_match(self.peer_cids.entries(), tail)
+    }
+
+    /// A datagram's last 16 bytes, when its first packet will not decrypt or the shell routed it as
+    /// a reset: a match with a used, active CID's token ends the connection (§10.3.1).
+    pub fn on_reset_candidate(&mut self, tail: &[u8; 16], now: u64)
+        requires
+            old(self).wf(),
+            old(self).settled(),
+        ensures
+            Self::on_reset_candidate_ensures(*old(self), *final(self), tail, now),
+    {
+        self.on_reset_candidate_body(tail, now)
+    }
+
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.1
+    //# However, the comparison MUST be performed
+    //# when the first packet in an incoming datagram either cannot be
+    //# associated with a connection or cannot be decrypted.
+    //
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.1
+    //# If the last 16 bytes of the datagram are identical in value to a
+    //# stateless reset token, the endpoint MUST enter the draining period
+    //# and not send any further packets on this connection.
+    #[verifier::spinoff_prover]
+    pub(super) fn on_reset_candidate_body(&mut self, tail: &[u8; 16], now: u64)
+        requires
+            old(self).wf(),
+            old(self).settled(),
+        ensures
+            final(self).wf(),
+            final(self).settled(),
+            final(self).out_log() == old(self).out_log(),
+            old(self).reset_matches(tail@) && old(self).phase_spec() is Open ==> final(self).phase_spec() is Draining,
+            old(self).reset_matches(tail@) ==> !(final(self).phase_spec() is Open),
+            !old(self).reset_matches(tail@) ==> final(self).phase_spec() == old(self).phase_spec(),
+            forall|q: PathId| #[trigger] final(self).amp_trace(q) == old(self).amp_trace(q),
+            final(self).crypto_kept(*old(self)),
+            drained_kept(*final(self), *old(self)),
+    {
+        proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
+        if now > self.now {
+            self.now = now;
+        }
+        if self.peer_cids.matches_reset(tail) {
+            let pto = self.pto();
+            self.lc.enter_draining(self.now, pto);
+            let ghost cs = *self;
+            self.bury_streams();
+            proof {
+                Connection::lemma_streams_conn(cs, *self);
+            }
+        }
+    }
+}
+
+} // verus!
