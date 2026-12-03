@@ -24,6 +24,11 @@ impl<'a> Env<'a> {
         }
     }
 
+    pub proof fn lemma_tab(&self)
+        requires self.wf(),
+        ensures self.tab.wf(), self.tab.d() == self.g@.cfg.d,
+    {}
+
     /// Every reference the bodies compare against is short enough for a saturating counter.
     pub proof fn lemma_lens(&self)
         requires self.wf(),
