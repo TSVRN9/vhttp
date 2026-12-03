@@ -197,7 +197,7 @@ Total keyword count: 44 across 22 sections.
 | 5.1.2 | Consuming and retiring connection IDs | 2 | yes | 3 | Retire CIDs below increased Retire Prior To before activating new one; never forget a CID without retiring it. ✅ 3d: crates/quic/src/cid.rs | proved:PeerCids::on_new_cid |
 | 5.2 | Matching packets to connections | 1 | yes | 3 | Error on bad packet content or fully revert changes. 3d: crates/quic/src/conn/mod.rs | proved:Connection::on_counted,Connection::close_on_error; open:9b |
 | 5.2.1 | Client packet handling | 1 | no | N/A (client-only) | Client discards packets with a different version. | n/a |
-| 5.2.2 | Server packet handling | 2 | yes | 3 | Drop smaller-than-1200 packets with unsupported version (no VN); drop all other unmatched packets. ✅ 3d: crates/quic/src/route.rs | proved:route |
+| 5.2.2 | Server packet handling | 2 | yes | 3 | Drop smaller-than-1200 packets with unsupported version (no VN); drop all other unmatched packets. ✅ 3d: crates/quic/src/route/ | proved:route |
 | 5.2.3 | Considerations for simple load balancers | 1 | yes | 3 | Conditional on simple LB deployment; avoid stateless reset oracle (see 21.11). 3d: route.rs (exception: never sends resets, no static key) | declined |
 | 6.1 | Sending Version Negotiation packets | 1 | yes | 3 | Never send VN in response to VN. ✅ 3b: crates/quic/src/stateless.rs | proved:version_negotiation |
 | 6.2 | Handling Version Negotiation packets | 3 | no | N/A (client-only) | Client behavior. | n/a |
