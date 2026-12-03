@@ -12,10 +12,19 @@ use super::conn_vocab::*;
 use crate::aead::SpecKeyPair;
 use crate::cid::LOCAL_CID_LEN;
 use crate::datagram::{PathId, SpecPlain};
-use crate::header::{rfc_header, rfc_long_header, LongType, SpecHeader};
+use crate::header::{LongType, SpecHeader};
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+#[allow(unused_imports)]
+use crate::header::{rfc_header, rfc_long_header};
 use crate::payload::PacketKind;
-use crate::pipeline::rx_keys;
-use crate::protect::{rfc_open_datagram, SpecRx};
+// (all spec fns: imported under verus_keep_ghost below)
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+#[allow(unused_imports)]
+use crate::pipeline::{rx_keys};
+use crate::protect::{SpecRx};
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+#[allow(unused_imports)]
+use crate::protect::{rfc_open_datagram};
 use crate::tp::TransportParams;
 
 verus! {

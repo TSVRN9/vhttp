@@ -13,7 +13,10 @@ use quic::api_spec::conn_view::SpecConn;
 #[allow(unused_imports)]
 use quic::api_spec::conn_vocab::*;
 use quic::api_spec::h3s_compose::*;
-use quic::api_spec::pipe_step::accept_datagram_step;
+// (all spec fns: imported under verus_keep_ghost below)
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+#[allow(unused_imports)]
+use quic::api_spec::pipe_step::{accept_datagram_step};
 use quic::datagram::{PathId, SpecOutDatagram};
 use quic::h3_server::{AppEvent, SendError};
 use quic::payload::PacketKind;

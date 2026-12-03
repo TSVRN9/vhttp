@@ -6,6 +6,9 @@ use super::conn_view::*;
 #[allow(unused_imports)]
 use crate::conn::*;
 #[allow(unused_imports)]
+// (all spec fns: imported under verus_keep_ghost below)
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+#[allow(unused_imports)]
 use crate::conn::{c_ack, c_dgfix, c_dgram, c_dsome, c_unit, carries_path_frame, covers, frame_in_datagram, has_eliciting_initial, initial_padded, later, one_response_at_most, packets_pns, path_expanded, pns_ok, polled_placed, reason_cap, recv_counted, removes_before_adds, tokens_changed, tokens_covered};
 #[allow(unused_imports)]
 use crate::ack::*;
