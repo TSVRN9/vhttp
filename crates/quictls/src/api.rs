@@ -20,18 +20,13 @@ use crate::api_spec::qs_view::*;
 use crate::server::{Rand, TlsCall};
 use byteq::budget::Budget;
 use byteq::capvec::CapVec;
-use h3::api::cost_log2;
-use h3::conn::{fields_size, resp_fields};
 use h3::message::{Response, SpecResponse};
 use quic::aead::{SpecKeyPair, MAX_UDP_PAYLOAD};
-use quic::api_spec::conn_api::next_timeout_ok;
-use quic::api_spec::conn_step::{conn_step_on_reset_candidate, conn_step_on_timeout, conn_step_poll_cid_updates, conn_step_poll_transmit};
 use quic::api_spec::conn_view::SpecConn;
 #[allow(unused_imports)]
 use quic::api_spec::conn_vocab::*;
 use quic::api_spec::h3s_compose::*;
 use quic::api_spec::h3s_view::SpecH3Server;
-use quic::api_spec::pipe_step::pipe_receive_step;
 use quic::codes::MAX_CID_LEN;
 use quic::conn::{B_PUMP, RAND_LEN};
 use quic::datagram::{PathId, MAX_DATAGRAM};
@@ -43,6 +38,17 @@ use quic::tp::TransportParams;
 use tls::api_spec::SpecTls;
 use tls::config::ServerConfig;
 use tls::flight::Level;
+// Spec fns: erased from a plain (non-Verus) build, so imported only where ghost code is kept.
+#[cfg(verus_keep_ghost)]
+use h3::api::cost_log2;
+#[cfg(verus_keep_ghost)]
+use h3::conn::{fields_size, resp_fields};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::conn_api::next_timeout_ok;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::conn_step::{conn_step_on_reset_candidate, conn_step_on_timeout, conn_step_poll_cid_updates, conn_step_poll_transmit};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::pipe_step::pipe_receive_step;
 
 verus! {
 

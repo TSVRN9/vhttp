@@ -19,7 +19,7 @@ test-support = ["tls/test-support", "quic/test-support", "h3/test-support"]
 verify = true
 
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_only)'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_only)', 'cfg(verus_keep_ghost)'] }
 
 [dev-dependencies]
 quictls = { path = ".", features = ["test-support"] }

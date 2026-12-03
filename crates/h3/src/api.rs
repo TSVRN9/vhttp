@@ -9,13 +9,16 @@ use vstd::prelude::*;
 
 use crate::api_spec::h3_step::*;
 use crate::api_spec::h3_view::SpecH3;
-use crate::conn::{fields_size, fits_peer, outs_view, resp_fields, Output, SpecOutput, MAX_OUTS};
-use crate::message::valid_response;
+#[allow(unused_imports)]
+use crate::conn::*;
 use crate::message::{Response, SpecResponse};
 use crate::uni::SeenUni;
 use byteq::budget::Budget;
 use byteq::capvec::CapVec;
 use wire::varint::VARINT_MAX;
+// A spec fn: erased from a plain (non-Verus) build, so imported only where ghost code is kept.
+#[cfg(verus_keep_ghost)]
+use crate::message::valid_response;
 
 verus! {
 

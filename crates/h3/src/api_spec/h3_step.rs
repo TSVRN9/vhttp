@@ -20,7 +20,8 @@ use crate::uni::{SeenUni, SpecUniEvent};
 use crate::{request, uni};
 #[allow(unused_imports)]
 use wire::varint::*;
-// Named, so they win over `crate::conn::*`'s `H3Conn` versions.
+// Named, so they win over `crate::conn::*`'s `H3Conn` versions; spec fns, so only where ghost code is kept.
+#[cfg(verus_keep_ghost)]
 #[allow(unused_imports)]
 use super::h3_vocab::{v_frame, v_rejected_id, v_req_call, v_req_fed, v_shutdown_outs, v_start_outs, v_state_before, v_step, v_uni_fed};
 

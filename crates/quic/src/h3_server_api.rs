@@ -20,7 +20,6 @@
 use vstd::prelude::*;
 
 use crate::aead::KeyPair;
-use crate::api_spec::conn_api::next_timeout_ok;
 use crate::api_spec::conn_step::*;
 use crate::api_spec::conn_view::SpecConn;
 #[allow(unused_imports)]
@@ -28,26 +27,39 @@ use crate::api_spec::conn_vocab::*;
 use crate::api_spec::h3s_compose::*;
 use crate::api_spec::h3s_ensures::*;
 use crate::api_spec::h3s_view::{SpecH3Server, SpecPending};
-use crate::api_spec::pipe_step::accept_datagram_step;
 use crate::codes::MAX_CID_LEN;
 use crate::conn::{B_PUMP, RAND_LEN};
-use crate::crypto_count::plains_load;
-use crate::datagram::{plain_wf, OutDatagram, PathId, PlainPacket, SpecOutDatagram, SpecPlain, MAX_DATAGRAM};
+use crate::datagram::{OutDatagram, PathId, PlainPacket, SpecOutDatagram, SpecPlain, MAX_DATAGRAM};
 use crate::h3_server::{AppEvent, SendError};
 use crate::lifecycle::Phase;
 use crate::payload::PacketKind;
-use crate::protect::plains_view;
-use crate::recv_stream::{event_views, SpecStreamEvent};
+use crate::recv_stream::SpecStreamEvent;
 use crate::route::CidUpdate;
 use crate::streams::MAX_LOCAL_STREAMS;
-use crate::tp::{peer_tp_wf, TransportParams};
+use crate::tp::TransportParams;
 use byteq::budget::Budget;
 use byteq::capvec::{CapVec, SlotType};
-use h3::api::{allowed_h3_response_err, cost_log2, h3_fresh};
 use h3::api_spec::h3_view::SpecH3;
 use h3::message::{Response, SpecResponse};
 use h3::uni::SeenUni;
 use wire::varint::VARINT_MAX;
+// Spec fns: erased from a plain (non-Verus) build, so imported only where ghost code is kept.
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::conn_api::next_timeout_ok;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::pipe_step::accept_datagram_step;
+#[cfg(verus_keep_ghost)]
+use crate::crypto_count::plains_load;
+#[cfg(verus_keep_ghost)]
+use crate::datagram::plain_wf;
+#[cfg(verus_keep_ghost)]
+use crate::protect::plains_view;
+#[cfg(verus_keep_ghost)]
+use crate::recv_stream::event_views;
+#[cfg(verus_keep_ghost)]
+use crate::tp::peer_tp_wf;
+#[cfg(verus_keep_ghost)]
+use h3::api::{allowed_h3_response_err, cost_log2, h3_fresh};
 
 verus! {
 
