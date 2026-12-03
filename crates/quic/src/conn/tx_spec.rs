@@ -1,0 +1,1020 @@
+//! What the frame helpers and the commit say of a transmit (spec fns and lemmas).
+
+use super::*;
+
+verus! {
+
+broadcast use crate::crx::lemma_crx_ok_closed;
+
+/// What `poll_transmit` guarantees of a datagram it returns, `o` the connection before it and `c`
+/// after.
+pub open spec fn transmit_ok(o: Connection, c: Connection, d: SpecOutDatagram) -> bool {
+    // P16.
+    &&& out_datagram_len(d) <= MAX_DATAGRAM
+    // P7.
+    &&& forall|i: int|
+        0 <= i < d.packets.len() ==> out_packet_wf(
+            #[trigger] d.packets[i],
+            c.sent(d.packets[i].kind).largest_acked_spec(),
+        )
+    // P4: fresh packet numbers, strictly increasing per space.
+    &&& forall|i: int|
+        0 <= i < d.packets.len() ==> o.sent((#[trigger] d.packets[i]).kind).next_pn_spec()
+            <= d.packets[i].pn
+    &&& forall|k: PacketKind| #[trigger] pns_ok(packets_pns(d.packets, k), c.sent(k).next_pn_spec())
+    // P5.
+    &&& forall|i: int, j: int|
+        0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() ==> (
+        #[trigger] d.packets[i].frames[j] matches SpecFrame::Ack(a) ==> forall|pn: u64|
+            #[trigger] ack_contains(a, pn) ==> c.recv(d.packets[i].kind).seen().contains(pn))
+    // P9.
+    &&& forall|i: int, j: int|
+        0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() && #[trigger] d.packets[i].frames[j]
+            is HandshakeDone ==> c.live(PacketKind::OneRtt)
+}
+
+/// A packet of `s` is in its space's packet number list.
+pub(super) proof fn lemma_pns_member(s: Seq<SpecOutPacket>, i: int)
+    requires
+        0 <= i < s.len(),
+    ensures
+        packets_pns(s, s[i].kind).contains(s[i].pn),
+    decreases s.len(),
+{
+    let k = s[i].kind;
+    let q = s.drop_last();
+    if i == s.len() - 1 {
+        assert(packets_pns(s, k) == packets_pns(q, k).push(s[i].pn));
+        assert(packets_pns(s, k).last() == s[i].pn);
+    } else {
+        lemma_pns_member(q, i);
+        assert(q[i] == s[i]);
+        let a = packets_pns(q, k);
+        let j = choose|j: int| 0 <= j < a.len() && a[j] == s[i].pn;
+        if s.last().kind == k {
+            assert(packets_pns(s, k) == a.push(s.last().pn));
+            assert(packets_pns(s, k)[j] == s[i].pn);
+        }
+    }
+}
+
+/// Every packet of a datagram `transmit_ok` accepts has a packet number below `PN_MAX`: P4
+/// puts it below its space's `next_pn`, which `SentPackets::wf` bounds by `PN_MAX`.
+pub(super) proof fn lemma_transmit_pn_max(o: Connection, c: Connection, d: SpecOutDatagram)
+    requires
+        c.wf(),
+        transmit_ok(o, c, d),
+    ensures
+        forall|i: int| 0 <= i < d.packets.len() ==> (#[trigger] d.packets[i]).pn < PN_MAX,
+{
+    reveal(parts::wf_parts);
+    assert forall|i: int| 0 <= i < d.packets.len() implies (#[trigger] d.packets[i]).pn < PN_MAX by {
+        let k = d.packets[i].kind;
+        lemma_pns_member(d.packets, i);
+        match k {
+            PacketKind::Initial => c.sent_i.lemma_wf(),
+            PacketKind::Handshake => c.sent_h.lemma_wf(),
+            PacketKind::OneRtt => c.sent_1.lemma_wf(),
+        }
+        let s = packets_pns(d.packets, k);
+        assert(pns_ok(s, c.sent(k).next_pn_spec()));
+        let j = choose|j: int| 0 <= j < s.len() && s[j] == d.packets[i].pn;
+        assert(s[j] < c.sent(k).next_pn_spec());
+    }
+}
+
+/// A datagram with an ack-eliciting Initial in it.
+pub open spec fn has_eliciting_initial(s: Seq<SpecOutPacket>) -> bool {
+    exists|i: int, j: int|
+        0 <= i < s.len() && s[i].kind is Initial && 0 <= j < s[i].frames.len() && ack_eliciting(
+            spec_frame_type(#[trigger] s[i].frames[j]),
+        )
+}
+
+/// P2 (§14.1): an ack-eliciting Initial goes out in exactly 1200 bytes.
+pub open spec fn initial_padded(d: SpecOutDatagram) -> bool {
+    has_eliciting_initial(d.packets) ==> out_datagram_len(d) == 1200
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-12.2
+//# Senders MUST NOT coalesce QUIC packets
+//# with different connection IDs into a single UDP datagram.
+/// P6: one Destination Connection ID in a datagram.
+pub open spec fn same_dcid(d: SpecOutDatagram) -> bool {
+    forall|i: int, j: int|
+        0 <= i < d.packets.len() && 0 <= j < d.packets.len() ==> #[trigger] d.packets[i].dcid
+            == #[trigger] d.packets[j].dcid
+}
+
+/// P3: only CONNECTION_CLOSE.
+pub open spec fn only_close(d: SpecOutDatagram) -> bool {
+    forall|i: int, j: int|
+        0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() ==> #[trigger] d.packets[i].frames[j]
+            is ConnectionClose
+}
+
+/// P17 (§14.2): what a path that cannot carry 1200 bytes may be sent: probes, in a 1200-byte
+/// datagram if one answers the peer, and CONNECTION_CLOSE.
+pub open spec fn mtu_failed_frames(d: SpecOutDatagram) -> bool {
+    forall|i: int, j: int|
+        0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() ==> {
+            &&& #[trigger] d.packets[i].frames[j] is PathChallenge || d.packets[i].frames[j] is PathResponse
+                || d.packets[i].frames[j] is Padding || d.packets[i].frames[j] is ConnectionClose
+            &&& d.packets[i].frames[j] is PathResponse ==> out_datagram_len(d) == 1200
+        }
+}
+
+/// `d`'s frames are all PATH_CHALLENGE or PATH_RESPONSE; its padding is not a frame here.
+pub open spec fn only_path_frames(d: SpecOutDatagram) -> bool {
+    forall|i: int, j: int|
+        0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() ==> #[trigger] d.packets[i].frames[j]
+            is PathResponse || d.packets[i].frames[j] is PathChallenge
+}
+
+/// `d` has at most one PATH_RESPONSE frame.
+pub open spec fn one_response_at_most(d: SpecOutDatagram) -> bool {
+    forall|i1: int, j1: int, i2: int, j2: int|
+        0 <= i1 < d.packets.len() && 0 <= j1 < d.packets[i1].frames.len() && 0 <= i2 < d.packets.len() && 0 <= j2
+            < d.packets[i2].frames.len() && #[trigger] d.packets[i1].frames[j1] is PathResponse
+            && #[trigger] d.packets[i2].frames[j2] is PathResponse ==> i1 == i2 && j1 == j2
+}
+
+/// A PATH_CHALLENGE or PATH_RESPONSE in `d`.
+pub open spec fn carries_path_frame(d: SpecOutDatagram) -> bool {
+    exists|i: int, j: int|
+        0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() && (#[trigger] d.packets[i].frames[j]
+            is PathChallenge || d.packets[i].frames[j] is PathResponse)
+}
+
+/// P13 (§8.2.1, §8.2.2): such a datagram is 1200 bytes, unless the path's budget, `budget` before
+/// this send, was under that.
+pub open spec fn path_expanded(d: SpecOutDatagram, budget: u64) -> bool {
+    carries_path_frame(d) ==> out_datagram_len(d) == 1200 || budget < 1200
+}
+
+/// P8: every frame in `polled` is in `d`.
+pub open spec fn polled_placed(polled: Seq<SpecFrame>, d: SpecOutDatagram) -> bool {
+    forall|i: int| 0 <= i < polled.len() ==> frame_in_datagram(d, #[trigger] polled[i])
+}
+
+pub open spec fn frame_in_datagram(d: SpecOutDatagram, f: SpecFrame) -> bool {
+    exists|m: int, n: int|
+        0 <= m < d.packets.len() && 0 <= n < d.packets[m].frames.len() && #[trigger] d.packets[m].frames[n] == f
+}
+
+pub(super) open spec fn polled_in_packet(polled: Seq<SpecFrame>, p: SpecOutPacket) -> bool {
+    in_tail(polled, p.frames, 0)
+}
+
+/// `n` is `pn_encode_len`'s answer.
+pub(super) open spec fn min_pn_len(pn: u64, la: Option<u64>, n: nat) -> bool {
+    &&& pn_len_ok(pn, la, n)
+    &&& forall|m: nat| 1 <= m < n ==> !pn_len_ok(pn, la, m)
+}
+
+/// The frames so far: sendable in space `k`, ack-eliciting from `base` on, and with `left` bytes
+/// still within `room`.
+pub(super) open spec fn tx_frames(sf: Seq<SpecFrame>, k: PacketKind, base: int, left: nat, room: nat) -> bool {
+    &&& 0 <= base <= sf.len()
+    &&& frames_sendable(sf, k)
+    &&& no_path_frames(sf)
+    &&& forall|i: int| base <= i < sf.len() ==> ack_eliciting(spec_frame_type(#[trigger] sf[i]))
+    &&& spec_frames_bytes(sf).len() + left <= room
+}
+
+/// No PATH_CHALLENGE or PATH_RESPONSE: `build_path_datagram` is their only sender.
+pub(super) open spec fn no_path_frames(sf: Seq<SpecFrame>) -> bool {
+    forall|i: int| 0 <= i < sf.len() ==> !(#[trigger] sf[i] is PathChallenge) && !(sf[i] is PathResponse)
+}
+
+pub(super) open spec fn extends(a: Seq<SpecFrame>, b: Seq<SpecFrame>) -> bool {
+    &&& a.len() <= b.len()
+    &&& forall|i: int| 0 <= i < a.len() ==> #[trigger] b[i] == a[i]
+}
+
+/// `f` is in `sf`, from `base` on.
+pub(super) open spec fn frame_from(sf: Seq<SpecFrame>, f: SpecFrame, base: int) -> bool {
+    exists|j: int| base <= j < sf.len() && #[trigger] sf[j] == f
+}
+
+pub(super) open spec fn in_tail(polled: Seq<SpecFrame>, sf: Seq<SpecFrame>, base: int) -> bool {
+    forall|i: int| 0 <= i < polled.len() ==> frame_from(sf, #[trigger] polled[i], base)
+}
+
+/// `a` is the frame for every range `r` remembers, and reports only what it has seen.
+pub(super) open spec fn ack_full(a: SpecAck, r: RecvPns) -> bool {
+    &&& a.ranges.len() + 1 == r.range_count()
+    &&& exists|d: u64| a == #[trigger] r.ack_candidate(a.ranges.len() as nat, d)
+    &&& forall|pn: u64| #[trigger] ack_contains(a, pn) ==> r.seen().contains(pn)
+}
+
+/// An ACK comes first and only first, and is `ack_full`.
+pub(super) open spec fn ack_ok(sf: Seq<SpecFrame>, r: RecvPns) -> bool {
+    forall|i: int|
+        0 <= i < sf.len() ==> (#[trigger] sf[i] matches SpecFrame::Ack(a) ==> i == 0 && ack_full(a, r))
+}
+
+/// `s` is `pns_ok`, and above everything in `log`.
+pub open spec fn pns_fresh(log: Seq<u64>, s: Seq<u64>, next: u64) -> bool {
+    &&& pns_ok(s, next)
+    &&& forall|i: int, j: int| 0 <= i < log.len() && 0 <= j < s.len() ==> #[trigger] log[i] < #[trigger] s[j]
+}
+
+/// `RecvPns::ack_deadline`'s ensures as a test: an ACK-only packet may go, and its ACK is due.
+pub(super) open spec fn ack_is_due(r: RecvPns, max_ack_delay_us: u64, now: u64) -> bool {
+    &&& r.ack_only_allowed_spec()
+    &&& r.eliciting_since_ack() > 0
+    &&& now >= match r.kind_spec() {
+        PacketKind::OneRtt => if r.eliciting_since_ack() >= 2 || r.ack_blocked() {
+            r.first_unacked()->0 as int
+        } else if r.first_unacked()->0 + max_ack_delay_us > u64::MAX {
+            u64::MAX as int
+        } else {
+            r.first_unacked()->0 + max_ack_delay_us
+        },
+        _ => r.first_unacked()->0 as int,
+    }
+}
+
+/// Every retransmittable frame of `frames` is in the record's `rec`.
+pub(super) open spec fn records(rec: Seq<SpecFrame>, frames: Seq<SpecFrame>) -> bool {
+    forall|j: int| 0 <= j < frames.len() && retransmittable(#[trigger] frames[j]) ==> frame_from(rec, frames[j], 0)
+}
+
+/// `s` is `o` with one record pushed: `p`'s, holding its retransmittable frames.
+pub(super) open spec fn recorded(o: Seq<SentPacket>, s: Seq<SentPacket>, p: SpecOutPacket) -> bool {
+    &&& s.len() == o.len() + 1
+    &&& s.drop_last() == o
+    &&& s.last().pn == p.pn
+    &&& records(s.last()@.frames, p.frames)
+}
+
+/// `record_frames`' second ensures, in `records`' terms.
+pub(super) proof fn lemma_record_holds(frames: Seq<Frame>, rec: Seq<Frame>)
+    requires
+        forall|j: int|
+            0 <= j < frames.len() && retransmittable(#[trigger] frames[j]@) ==> frame_from(
+                frames_view(rec),
+                frames[j]@,
+                0,
+            ),
+    ensures
+        records(frames_view(rec), frames_view(frames)),
+{
+    let v = frames_view(frames);
+    assert forall|j: int| 0 <= j < v.len() && retransmittable(#[trigger] v[j]) implies frame_from(
+        frames_view(rec),
+        v[j],
+        0,
+    ) by {
+        assert(v[j] == frames[j]@);
+    }
+}
+
+/// A record keeps these (3d D5).
+pub open spec fn retransmittable(f: SpecFrame) -> bool {
+    !(f is Padding || f is Ping || f is Ack || f is ConnectionClose || f is PathChallenge
+        || f is PathResponse)
+}
+
+/// The room arithmetic: a packet whose frames fit `room`, with sample padding, against `hdr` bytes
+/// of header (`header_bytes_spec`, whose 2-byte Length bounds the real one).
+pub(super) proof fn lemma_room(p: SpecOutPacket, room: nat, hdr: nat)
+    requires
+        out_packet_sized(p),
+        frames_len(p) <= room,
+        p.padding <= 3,
+        hdr == match p.kind {
+            PacketKind::OneRtt => 1 + p.dcid.len(),
+            PacketKind::Initial => 7 + p.dcid.len() + p.scid.len() + 1 + 2,
+            PacketKind::Handshake => 7 + p.dcid.len() + p.scid.len() + 2,
+        },
+    ensures
+        out_packet_len(p) <= room + hdr + p.pn_len + AEAD_TAG_LEN + 3,
+{
+}
+
+pub(super) proof fn lemma_tx_push(sf: Seq<SpecFrame>, f: SpecFrame, k: PacketKind, base: int, left: nat, room: nat, left2: nat)
+    requires
+        tx_frames(sf, k, base, left, room),
+        frame_wf(f),
+        frame_permitted(spec_frame_type(f), k),
+        ack_eliciting(spec_frame_type(f)),
+        !(f is PathChallenge) && !(f is PathResponse),
+        left2 + spec_frame_bytes(f).len() <= left,
+    ensures
+        tx_frames(sf.push(f), k, base, left2, room),
+        extends(sf, sf.push(f)),
+{
+    lemma_frames_bytes_push(sf, f);
+    let s2 = sf.push(f);
+    assert forall|i: int| 0 <= i < s2.len() implies frame_wf(#[trigger] s2[i]) && frame_permitted(
+        spec_frame_type(s2[i]),
+        k,
+    ) by {
+        if i < sf.len() {
+            assert(s2[i] == sf[i]);
+        }
+    }
+    assert forall|i: int| 0 <= i < s2.len() implies !(#[trigger] s2[i] is PathChallenge) && !(s2[i] is PathResponse) by {
+        if i < sf.len() {
+            assert(s2[i] == sf[i]);
+        }
+    }
+    assert forall|i: int| base <= i < s2.len() implies ack_eliciting(spec_frame_type(#[trigger] s2[i])) by {
+        if i < sf.len() {
+            assert(s2[i] == sf[i]);
+        }
+    }
+}
+
+pub(super) proof fn lemma_frames_bytes_append(a: Seq<SpecFrame>, b: Seq<SpecFrame>)
+    ensures
+        spec_frames_bytes(a + b).len() == spec_frames_bytes(a).len() + spec_frames_bytes(b).len(),
+    decreases b.len(),
+{
+    if b.len() == 0 {
+        assert(a + b =~= a);
+    } else {
+        let l = b.last();
+        let d = b.drop_last();
+        assert(a + b =~= (a + d).push(l));
+        assert(b =~= d.push(l));
+        lemma_frames_bytes_push(a + d, l);
+        lemma_frames_bytes_push(d, l);
+        lemma_frames_bytes_append(a, d);
+    }
+}
+
+/// A frame `poll_frames` returned elicits an ACK.
+pub(super) proof fn lemma_polled_eliciting(s: Streams, f: SpecFrame)
+    requires
+        polled_rule(s, f),
+    ensures
+        ack_eliciting(spec_frame_type(f)),
+{
+    if let SpecFrame::Stream { offset, fin, .. } = f {
+        lemma_stream_type_bits(if offset > 0 { 4 } else { 0 }, if fin { 1 } else { 0 });
+    }
+}
+
+/// `tx_frames` after `poll_frames`, which appended `out1.skip(out0.len())`.
+pub(super) proof fn lemma_polled(s0: Streams, out0: Seq<Frame>, out1: Seq<Frame>, base: int, left: nat, room: nat)
+    requires
+        tx_frames(frames_view(out0), PacketKind::OneRtt, base, left, room),
+        ({
+            let new = out1.skip(out0.len() as int);
+            &&& out1.len() >= out0.len()
+            &&& out1.subrange(0, out0.len() as int) == out0
+            &&& frames_sendable(frames_view(new), PacketKind::OneRtt)
+            &&& spec_frames_bytes(frames_view(new)).len() <= left
+            &&& forall|k: int| 0 <= k < new.len() ==> polled_rule(s0, (#[trigger] new[k])@)
+        }),
+    ensures
+        tx_frames(frames_view(out1), PacketKind::OneRtt, base, 0, room),
+        extends(frames_view(out0), frames_view(out1)),
+        out1.len() == out0.len() ==> out1 == out0,
+{
+    let n = out0.len() as int;
+    let new = out1.skip(n);
+    let v0 = frames_view(out0);
+    let v1 = frames_view(out1);
+    let vn = frames_view(new);
+    assert(out1 =~= out0 + new) by {
+        assert forall|i: int| 0 <= i < n implies out1[i] == out0[i] by {
+            assert(out1.subrange(0, n)[i] == out1[i]);
+        }
+    }
+    assert(v1 =~= v0 + vn);
+    lemma_frames_bytes_append(v0, vn);
+    assert forall|i: int| 0 <= i < v1.len() implies frame_wf(#[trigger] v1[i]) && frame_permitted(
+        spec_frame_type(v1[i]),
+        PacketKind::OneRtt,
+    ) by {
+        if i < n {
+            assert(v1[i] == v0[i]);
+        } else {
+            assert(v1[i] == vn[i - n]);
+        }
+    }
+    assert forall|i: int| 0 <= i < v1.len() implies !(#[trigger] v1[i] is PathChallenge) && !(v1[i] is PathResponse) by {
+        if i < n {
+            assert(v1[i] == v0[i]);
+        } else {
+            assert(v1[i] == vn[i - n]);
+            assert(polled_rule(s0, new[i - n]@));
+        }
+    }
+    assert forall|i: int| base <= i < v1.len() implies ack_eliciting(spec_frame_type(#[trigger] v1[i])) by {
+        if i < n {
+            assert(v1[i] == v0[i]);
+        } else {
+            assert(v1[i] == vn[i - n]);
+            assert(polled_rule(s0, new[i - n]@));
+            lemma_polled_eliciting(s0, v1[i]);
+        }
+    }
+    assert forall|i: int| 0 <= i < v0.len() implies #[trigger] v1[i] == v0[i] by {}
+}
+
+pub(super) proof fn lemma_in_tail(sf: Seq<SpecFrame>, mid: int, base: int)
+    requires
+        0 <= mid,
+        base <= mid <= sf.len(),
+    ensures
+        in_tail(sf.skip(mid), sf, base),
+{
+    let t = sf.skip(mid);
+    assert forall|i: int| 0 <= i < t.len() implies frame_from(sf, #[trigger] t[i], base) by {
+        assert(sf[mid + i] == t[i]);
+    }
+}
+
+/// With nothing past `n`, nothing was polled.
+pub(super) proof fn lemma_polled_empty(polled: Seq<SpecFrame>, sf: Seq<SpecFrame>, n: int)
+    requires
+        in_tail(polled, sf, n),
+    ensures
+        sf.len() as int <= n ==> polled.len() == 0,
+{
+    if sf.len() as int <= n && polled.len() > 0 {
+        let _ = polled[0];
+    }
+}
+
+/// `is_ack_eliciting`'s answer, for frames with an ACK before `n` and only ack-eliciting ones after.
+pub(super) proof fn lemma_eliciting(fs: Seq<Frame>, n: int)
+    requires
+        0 <= n <= fs.len(),
+        forall|i: int| 0 <= i < n ==> !ack_eliciting(spec_frame_type(#[trigger] frames_view(fs)[i])),
+        forall|i: int| n <= i < fs.len() ==> ack_eliciting(spec_frame_type(#[trigger] frames_view(fs)[i])),
+    ensures
+        (exists|i: int| 0 <= i < fs.len() && ack_eliciting(spec_frame_type(#[trigger] fs[i]@))) == (fs.len() > n),
+        (exists|i: int|
+            0 <= i < frames_view(fs).len() && ack_eliciting(spec_frame_type(#[trigger] frames_view(fs)[i])))
+            == (fs.len() > n),
+{
+    let v = frames_view(fs);
+    if fs.len() > n {
+        assert(v[n] == fs[n]@);
+        assert(ack_eliciting(spec_frame_type(fs[n]@)));
+        assert(ack_eliciting(spec_frame_type(v[n])));
+    } else {
+        assert forall|i: int| 0 <= i < fs.len() implies !ack_eliciting(spec_frame_type(#[trigger] fs[i]@)) by {
+            assert(v[i] == fs[i]@);
+        }
+    }
+}
+
+pub(super) proof fn lemma_ack_ok_extends(a: Seq<SpecFrame>, b: Seq<SpecFrame>, r: RecvPns, k: PacketKind, room: nat)
+    requires
+        ack_ok(a, r),
+        extends(a, b),
+        tx_frames(b, k, a.len() as int, 0, room),
+    ensures
+        ack_ok(b, r),
+{
+    assert forall|i: int| 0 <= i < b.len() implies (#[trigger] b[i] matches SpecFrame::Ack(x) ==> i == 0
+        && ack_full(x, r)) by {
+        if i >= a.len() {
+            assert(ack_eliciting(spec_frame_type(b[i])));
+        } else {
+            assert(b[i] == a[i]);
+        }
+    }
+}
+
+/// §13.2.1: the full frame reports every ack-eliciting packet number not yet reported.
+pub(super) proof fn lemma_ack_reports(a: SpecAck, r: RecvPns)
+    requires
+        r.wf(),
+        ack_full(a, r),
+    ensures
+        forall|u: u64| #[trigger] r.unreported().contains(u) ==> ack_contains(a, u),
+{
+    assert forall|u: u64| #[trigger] r.unreported().contains(u) implies ack_contains(a, u) by {
+        let d = choose|d: u64| a == #[trigger] r.ack_candidate(a.ranges.len() as nat, d);
+        r.lemma_unreported_acked(u, d);
+        assert((r.range_count() - 1) as nat == a.ranges.len() as nat);
+    }
+}
+
+/// A CONNECTION_CLOSE's bytes, at most: a 64-byte reason under `lemma_close_len`.
+#[allow(dead_code)]
+pub(super) const CLOSE_FRAME_MAX: usize = 83;
+
+/// A close's packet, at most: `CLOSE_FRAME_MAX`, a 40-byte header and 4-byte number, and what `lemma_room`
+/// adds. Two of them fit `MAX_DATAGRAM`.
+#[allow(dead_code)]
+pub(super) const CLOSE_PACKET_MAX: usize = 146;
+
+/// A datagram of nothing but CONNECTION_CLOSE passes P2 and P17.
+pub(super) proof fn lemma_only_close(d: SpecOutDatagram)
+    requires
+        only_close(d),
+    ensures
+        initial_padded(d),
+        mtu_failed_frames(d),
+{
+    if has_eliciting_initial(d.packets) {
+        let (a, b) = choose|a: int, b: int|
+            0 <= a < d.packets.len() && d.packets[a].kind is Initial && 0 <= b < d.packets[a].frames.len()
+                && ack_eliciting(spec_frame_type(#[trigger] d.packets[a].frames[b]));
+        assert(d.packets[a].frames[b] is ConnectionClose);
+    }
+    assert forall|i: int, j: int| 0 <= i < d.packets.len() && 0 <= j < d.packets[i].frames.len() implies {
+        &&& #[trigger] d.packets[i].frames[j] is PathChallenge || d.packets[i].frames[j] is PathResponse
+            || d.packets[i].frames[j] is Padding || d.packets[i].frames[j] is ConnectionClose
+        &&& d.packets[i].frames[j] is PathResponse ==> out_datagram_len(d) == 1200
+    } by {
+        assert(d.packets[i].frames[j] is ConnectionClose);
+    }
+}
+
+/// `pns_ok`, and nothing below `low`.
+pub(super) open spec fn pns_built(s: Seq<u64>, low: u64, next: u64) -> bool {
+    &&& pns_ok(s, next)
+    &&& forall|i: int| 0 <= i < s.len() ==> low <= #[trigger] s[i]
+}
+
+/// Padding changes no packet number.
+pub(super) proof fn lemma_pns_padded(s: Seq<SpecOutPacket>, i: int, x: nat, k: PacketKind)
+    requires
+        0 <= i < s.len(),
+    ensures
+        packets_pns(s.update(i, padded(s[i], x)), k) == packets_pns(s, k),
+    decreases s.len(),
+{
+    let u = s.update(i, padded(s[i], x));
+    if i == s.len() - 1 {
+        assert(u.drop_last() =~= s.drop_last());
+    } else {
+        assert(u.drop_last() =~= s.drop_last().update(i, padded(s[i], x)));
+        assert(s.drop_last()[i] == s[i]);
+        lemma_pns_padded(s.drop_last(), i, x, k);
+    }
+}
+
+/// `spec_frame_bytes` of a CONNECTION_CLOSE with a reason of at most 64 bytes.
+pub(super) proof fn lemma_close_len(f: SpecFrame)
+    requires
+        frame_wf(f),
+        f matches SpecFrame::ConnectionClose { reason, .. } && reason.len() <= 64,
+    ensures
+        spec_frame_bytes(f).len() <= CLOSE_FRAME_MAX,
+{
+    if let SpecFrame::ConnectionClose { app, error_code, frame_type, reason } = f {
+        theorem_serialize_matches_rfc(spec_frame_type(f));
+        theorem_serialize_matches_rfc(error_code);
+        theorem_serialize_matches_rfc(frame_type);
+        theorem_serialize_matches_rfc(reason.len() as u64);
+    }
+}
+
+pub(super) proof fn lemma_not_inflight(s: SentPackets)
+    requires
+        s.wf(),
+    ensures
+        !has_pn(s.inflight_spec(), s.next_pn_spec()),
+{
+    s.lemma_wf();
+    if has_pn(s.inflight_spec(), s.next_pn_spec()) {
+        let i = choose|i: int| 0 <= i < s.inflight_spec().len() && (#[trigger] s.inflight_spec()[i]).pn == s.next_pn_spec();
+        assert(s.inflight_spec()[i].pn < s.next_pn_spec());
+    }
+}
+
+/// `log + d` is still `pns_ok`, for `d` above everything logged.
+pub(super) proof fn lemma_pn_step(log: Seq<SpecOutDatagram>, d: SpecOutDatagram, k: PacketKind, next: u64)
+    requires
+        pns_ok(log_pns(log, k), next),
+        pns_fresh(log_pns(log, k), packets_pns(d.packets, k), next),
+    ensures
+        pns_ok(log_pns(log.push(d), k), next),
+{
+    let l = log.push(d);
+    assert(l.drop_last() =~= log);
+    assert(l.last() == d);
+    let a = log_pns(log, k);
+    let b = packets_pns(d.packets, k);
+    let c = a + b;
+    assert(log_pns(l, k) == c);
+    assert forall|i: int, j: int| 0 <= i < j < c.len() implies #[trigger] c[i] < #[trigger] c[j] by {
+        if j < a.len() {
+            assert(c[i] == a[i] && c[j] == a[j]);
+        } else if i < a.len() {
+            assert(c[i] == a[i] && c[j] == b[j - a.len()]);
+        } else {
+            assert(c[i] == b[i - a.len()] && c[j] == b[j - a.len()]);
+        }
+    }
+    assert forall|i: int| 0 <= i < c.len() implies #[trigger] c[i] < next by {
+        if i < a.len() {
+            assert(c[i] == a[i]);
+        } else {
+            assert(c[i] == b[i - a.len()]);
+        }
+    }
+}
+
+/// Copies a retransmittable frame; None for any other.
+#[verifier::spinoff_prover]
+pub(super) fn copy_frame(f: &Frame) -> (r: Option<Frame>)
+    ensures
+        (r is Some) == retransmittable(f@),
+        r matches Some(c) ==> c@ == f@,
+{
+    match f {
+        Frame::Padding | Frame::Ping | Frame::Ack(_) | Frame::ConnectionClose { .. }
+        | Frame::PathChallenge(_) | Frame::PathResponse(_) => None,
+        Frame::ResetStream { stream_id, error_code, final_size } => Some(
+            Frame::ResetStream { stream_id: *stream_id, error_code: *error_code, final_size: *final_size },
+        ),
+        Frame::StopSending { stream_id, error_code } => Some(
+            Frame::StopSending { stream_id: *stream_id, error_code: *error_code },
+        ),
+        Frame::Crypto { offset, data } => Some(
+            Frame::Crypto { offset: *offset, data: slice_to_vec(data.as_slice()) },
+        ),
+        Frame::Stream { stream_id, offset, data, fin } => Some(
+            Frame::Stream { stream_id: *stream_id, offset: *offset, data: slice_to_vec(data.as_slice()), fin: *fin },
+        ),
+        Frame::MaxData(v) => Some(Frame::MaxData(*v)),
+        Frame::MaxStreamData { stream_id, max } => Some(
+            Frame::MaxStreamData { stream_id: *stream_id, max: *max },
+        ),
+        Frame::MaxStreams { bidi, max } => Some(Frame::MaxStreams { bidi: *bidi, max: *max }),
+        Frame::DataBlocked(v) => Some(Frame::DataBlocked(*v)),
+        Frame::StreamDataBlocked { stream_id, max } => Some(
+            Frame::StreamDataBlocked { stream_id: *stream_id, max: *max },
+        ),
+        Frame::StreamsBlocked { bidi, max } => Some(Frame::StreamsBlocked { bidi: *bidi, max: *max }),
+        Frame::NewConnectionId { seq, retire_prior_to, cid, reset_token } => Some(
+            Frame::NewConnectionId {
+                seq: *seq,
+                retire_prior_to: *retire_prior_to,
+                cid: slice_to_vec(cid.as_slice()),
+                reset_token: *reset_token,
+            },
+        ),
+        Frame::RetireConnectionId(v) => Some(Frame::RetireConnectionId(*v)),
+        Frame::HandshakeDone => Some(Frame::HandshakeDone),
+    }
+}
+
+/// The retransmittable frames of `frames`, for a record. The copy is one packet's bytes.
+#[verifier::spinoff_prover]
+pub(super) fn record_frames(frames: &[Frame]) -> (r: Vec<Frame>)
+    ensures
+        forall|i: int|
+            0 <= i < r@.len() ==> retransmittable(#[trigger] r@[i]@) && frame_from(
+                frames_view(frames@),
+                r@[i]@,
+                0,
+            ),
+        forall|j: int|
+            0 <= j < frames@.len() && retransmittable(#[trigger] frames@[j]@) ==> frame_from(
+                frames_view(r@),
+                frames@[j]@,
+                0,
+            ),
+        // D10 (b): exactly the retransmittable frames, in order, so the record's pieces are the packet's.
+        frames_view(r@) == retained(frames_view(frames@)),
+{
+    let ghost fv = frames_view(frames@);
+    let mut r: Vec<Frame> = Vec::new();
+    let mut j: usize = 0;
+    proof {
+        assert(frames_view(r@) =~= retained(fv.subrange(0, 0)));
+    }
+    while j < frames.len()
+        invariant
+            j <= frames@.len(),
+            fv == frames_view(frames@),
+            frames_view(r@) == retained(fv.subrange(0, j as int)),
+            forall|i: int|
+                0 <= i < r@.len() ==> retransmittable(#[trigger] r@[i]@) && frame_from(fv, r@[i]@, 0),
+            forall|m: int|
+                0 <= m < j && retransmittable(#[trigger] frames@[m]@) ==> frame_from(
+                    frames_view(r@),
+                    frames@[m]@,
+                    0,
+                ),
+        decreases frames@.len() - j,
+    {
+        if let Some(c) = copy_frame(&frames[j]) {
+            let ghost r0 = r@;
+            r.push(c);
+            proof {
+                let n = r0.len() as int;
+                let v = frames_view(r@);
+                assert(fv[j as int] == frames@[j as int]@);
+                assert(v[n] == frames@[j as int]@);
+                assert forall|i: int| 0 <= i < r@.len() implies retransmittable(#[trigger] r@[i]@) && frame_from(
+                    fv,
+                    r@[i]@,
+                    0,
+                ) by {
+                    if i < n {
+                        assert(r@[i] == r0[i]);
+                    }
+                }
+                assert forall|m: int| 0 <= m < j + 1 && retransmittable(#[trigger] frames@[m]@) implies frame_from(
+                    v,
+                    frames@[m]@,
+                    0,
+                ) by {
+                    if m < j {
+                        let w = choose|w: int| 0 <= w < frames_view(r0).len() && #[trigger] frames_view(r0)[w] == frames@[m]@;
+                        assert(v[w] == r0[w]@);
+                        assert(frames_view(r0)[w] == r0[w]@);
+                    }
+                }
+            }
+        }
+        proof {
+            assert(fv.subrange(0, j as int + 1).drop_last() =~= fv.subrange(0, j as int));
+            assert(fv.subrange(0, j as int + 1).last() == frames@[j as int]@);
+            assert(frames_view(r@) =~= retained(fv.subrange(0, j as int + 1)));
+        }
+        j += 1;
+    }
+    proof {
+        assert(fv.subrange(0, fv.len() as int) =~= fv);
+    }
+    r
+}
+
+// ponytail: measures a frame by serializing it into a scratch buffer, one small frame per call; a per-variant frame_len if 3e profiles this as hot.
+/// The frame's encoded length.
+pub(super) fn frame_len(f: &Frame) -> (n: usize)
+    requires
+        frame_wf(f@),
+    ensures
+        n == spec_frame_bytes(f@).len(),
+{
+    let mut buf: Vec<u8> = Vec::new();
+    serialize_frame(f, &mut buf);
+    assert(buf@ =~= spec_frame_bytes(f@));
+    buf.len()
+}
+
+/// `add_space_packet`'s push of packet `v` (space `k`) after `s`: every packet measurable, the polled frames placed,
+/// and `pad` the Initial-elicits flag (split from it for the rlimit).
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_space_pushed(
+    s: Seq<SpecOutPacket>,
+    v: SpecOutPacket,
+    d: SpecOutDatagram,
+    polled: Seq<SpecFrame>,
+    pad0: bool,
+    pad1: bool,
+    k: PacketKind,
+    eliciting: bool,
+)
+    requires
+        d.packets == s.push(v),
+        forall|i: int| 0 <= i < s.len() ==> out_packet_sized(#[trigger] s[i]),
+        out_packet_sized(v),
+        v.kind == k,
+        in_tail(polled, v.frames, 0),
+        eliciting == exists|i: int| 0 <= i < v.frames.len() && ack_eliciting(spec_frame_type(#[trigger] v.frames[i])),
+        pad0 == has_eliciting_initial(s),
+        pad1 == (pad0 || (k is Initial && eliciting)),
+    ensures
+        forall|i: int| 0 <= i < d.packets.len() ==> out_packet_sized(#[trigger] d.packets[i]),
+        polled_placed(polled, d),
+        has_eliciting_initial(d.packets) == pad1,
+{
+    let s2 = d.packets;
+    assert forall|i: int| 0 <= i < s2.len() implies out_packet_sized(#[trigger] s2[i]) by {
+        if i < s.len() {
+            assert(s2[i] == s[i]);
+        }
+    }
+    assert forall|i: int| 0 <= i < polled.len() implies frame_in_datagram(d, #[trigger] polled[i]) by {
+        assert(frame_from(v.frames, polled[i], 0));
+        let n = choose|n: int| 0 <= n < v.frames.len() && #[trigger] v.frames[n] == polled[i];
+        assert(d.packets[s.len() as int] == v);
+        assert(d.packets[s.len() as int].frames[n] == polled[i]);
+    }
+    if eliciting && k is Initial {
+        let m = choose|m: int| 0 <= m < v.frames.len() && ack_eliciting(spec_frame_type(#[trigger] v.frames[m]));
+        assert(s2[s.len() as int].frames[m] == v.frames[m]);
+    }
+    if has_eliciting_initial(s2) {
+        let (a, b) = choose|a: int, b: int|
+            0 <= a < s2.len() && s2[a].kind is Initial && 0 <= b < s2[a].frames.len() && ack_eliciting(
+                spec_frame_type(#[trigger] s2[a].frames[b]),
+            );
+        if a == s.len() {
+            assert(s2[a].frames[b] == v.frames[b]);
+        } else {
+            assert(s2[a] == s[a]);
+        }
+    }
+    if has_eliciting_initial(s) {
+        let (a, b) = choose|a: int, b: int|
+            0 <= a < s.len() && s[a].kind is Initial && 0 <= b < s[a].frames.len() && ack_eliciting(
+                spec_frame_type(#[trigger] s[a].frames[b]),
+            );
+        assert(s2[a] == s[a]);
+    }
+}
+
+/// Appends a chunk of `poll_data` as a CRYPTO frame within `left` (split from `crypto_frame` for the rlimit).
+#[verifier::spinoff_prover]
+pub(super) fn push_crypto(
+    off: u64,
+    data: Vec<u8>,
+    head: usize,
+    left: &mut usize,
+    fs: &mut Vec<Frame>,
+    Ghost(k): Ghost<PacketKind>,
+    Ghost(base): Ghost<int>,
+    Ghost(room): Ghost<nat>,
+)
+    requires
+        !(k is OneRtt),
+        room <= MAX_DATAGRAM,
+        tx_frames(frames_view(old(fs)@), k, base, *old(left) as nat, room),
+        off + data@.len() <= VARINT_MAX,
+        head == 1 + rfc_varint_min_len(off) + 2,
+        head < *old(left),
+        data@.len() <= *old(left) - head,
+    ensures
+        frames_view(final(fs)@) == frames_view(old(fs)@).push(SpecFrame::Crypto { offset: off, data: data@ }),
+        tx_frames(frames_view(final(fs)@), k, base, *final(left) as nat, room),
+        extends(frames_view(old(fs)@), frames_view(final(fs)@)),
+{
+    let n = head - 2 + varint_len(data.len() as u64) + data.len();
+    let ghost sf0 = frames_view(fs@);
+    let ghost left0 = *left as nat;
+    let ghost g = SpecFrame::Crypto { offset: off, data: data@ };
+    proof {
+        lemma_crypto_len(off, data@);
+    }
+    fs.push(Frame::Crypto { offset: off, data });
+    *left = *left - n;
+    proof {
+        assert(frames_view(fs@) =~= sf0.push(g));
+        lemma_tx_push(sf0, g, k, base, left0, room, *left as nat);
+    }
+}
+
+/// Appends `f` if its encoding fits.
+#[verifier::spinoff_prover]
+pub(super) fn try_place(
+    f: Frame,
+    left: &mut usize,
+    fs: &mut Vec<Frame>,
+    Ghost(k): Ghost<PacketKind>,
+    Ghost(base): Ghost<int>,
+    Ghost(room): Ghost<nat>,
+) -> (placed: bool)
+    requires
+        tx_frames(frames_view(old(fs)@), k, base, *old(left) as nat, room),
+        frame_wf(f@),
+        frame_permitted(spec_frame_type(f@), k),
+        ack_eliciting(spec_frame_type(f@)),
+        !(f@ is PathChallenge) && !(f@ is PathResponse),
+        piece_of(f@) is None,
+    ensures
+        tx_frames(frames_view(final(fs)@), k, base, *final(left) as nat, room),
+        extends(frames_view(old(fs)@), frames_view(final(fs)@)),
+        frame_pieces(frames_view(final(fs)@)) == frame_pieces(frames_view(old(fs)@)),
+        !placed ==> final(fs)@ == old(fs)@ && *final(left) == *old(left),
+        placed ==> final(fs)@.len() == old(fs)@.len() + 1 && final(fs)@.last()@ == f@,
+{
+    let n = frame_len(&f);
+    if n > *left {
+        return false;
+    }
+    let ghost sf = frames_view(fs@);
+    let ghost left0 = *left as nat;
+    let ghost g = f@;
+    fs.push(f);
+    *left = *left - n;
+    proof {
+        assert(frames_view(fs@) =~= sf.push(g));
+        lemma_tx_push(sf, g, k, base, left0, room, *left as nat);
+        lemma_pieces_push_none(sf, g);
+    }
+    true
+}
+
+/// A datagram of the one packet `p`.
+pub(super) proof fn lemma_one_packet(p: SpecOutPacket, k: PacketKind)
+    ensures
+        packets_len(seq![p]) == out_packet_len(p),
+        packets_pns(seq![p], k) == if k == p.kind {
+            seq![p.pn]
+        } else {
+            Seq::<u64>::empty()
+        },
+{
+    let s = seq![p];
+    assert(s.drop_last() =~= Seq::<SpecOutPacket>::empty());
+    assert(s.last() == p);
+    assert(packets_len(s.drop_last()) == 0);
+    assert(packets_pns(s.drop_last(), k) == Seq::<u64>::empty());
+    assert(Seq::<u64>::empty().push(p.pn) =~= seq![p.pn]);
+}
+
+/// Two steps, each the identity or `kept` on `id`, are `kept` on `id`.
+pub(super) proof fn lemma_kept_steps(a: Paths, b: Paths, c: Paths, id: PathId)
+    requires
+        b == a || kept(a, b, id),
+        c == b || kept(b, c, id),
+    ensures
+        kept(a, c, id),
+{
+}
+
+/// The frames owed on a path, in the order they go: its oldest response, then its owed challenge.
+pub(super) open spec fn path_frames_of(a: SpecPath) -> Seq<SpecFrame> {
+    (if a.responses.len() > 0 {
+        seq![SpecFrame::PathResponse(a.responses[0]@)]
+    } else {
+        Seq::empty()
+    }) + (if a.owed {
+        seq![SpecFrame::PathChallenge(a.challenge.unwrap().0@)]
+    } else {
+        Seq::empty()
+    })
+}
+
+/// `path_frames_of`, read frame by frame.
+pub(super) proof fn lemma_path_frames_of(a: SpecPath)
+    ensures
+        forall|j: int|
+            0 <= j < path_frames_of(a).len() ==> (#[trigger] path_frames_of(a)[j] matches SpecFrame::PathResponse(x)
+                ==> j == 0 && a.responses.len() > 0 && x == a.responses[0]@),
+        forall|j: int|
+            0 <= j < path_frames_of(a).len() ==> (#[trigger] path_frames_of(a)[j] matches SpecFrame::PathChallenge(y)
+                ==> a.owed && y == a.challenge.unwrap().0@),
+{
+    let f = path_frames_of(a);
+    if a.responses.len() > 0 && a.owed {
+        assert(f[0] == SpecFrame::PathResponse(a.responses[0]@));
+        assert(f[1] == SpecFrame::PathChallenge(a.challenge.unwrap().0@));
+    } else if a.responses.len() > 0 {
+        assert(f =~= seq![SpecFrame::PathResponse(a.responses[0]@)]);
+    } else if a.owed {
+        assert(f =~= seq![SpecFrame::PathChallenge(a.challenge.unwrap().0@)]);
+    }
+}
+
+/// PATH frames only, 9 bytes each.
+pub(super) open spec fn path_frames_ok(sf: Seq<SpecFrame>) -> bool {
+    &&& frames_sendable(sf, PacketKind::OneRtt)
+    &&& spec_frames_bytes(sf).len() == 9 * sf.len()
+    &&& forall|j: int| 0 <= j < sf.len() ==> #[trigger] sf[j] is PathResponse || sf[j] is PathChallenge
+}
+
+pub(super) proof fn lemma_path_frame_push(sf: Seq<SpecFrame>, f: SpecFrame)
+    requires
+        path_frames_ok(sf),
+        f is PathChallenge || f is PathResponse,
+        frame_wf(f),
+    ensures
+        path_frames_ok(sf.push(f)),
+{
+    lemma_frames_bytes_push(sf, f);
+    lemma_path_frame_len(f);
+    let s2 = sf.push(f);
+    assert forall|j: int| 0 <= j < s2.len() implies frame_wf(#[trigger] s2[j]) && frame_permitted(
+        spec_frame_type(s2[j]),
+        PacketKind::OneRtt,
+    ) && (s2[j] is PathResponse || s2[j] is PathChallenge) by {
+        if j < sf.len() {
+            assert(s2[j] == sf[j]);
+        }
+    }
+}
+
+/// A PATH_CHALLENGE or PATH_RESPONSE is 9 bytes.
+pub(super) proof fn lemma_path_frame_len(f: SpecFrame)
+    requires
+        frame_wf(f),
+        f is PathChallenge || f is PathResponse,
+    ensures
+        spec_frame_bytes(f).len() == 9,
+{
+    theorem_serialize_matches_rfc(spec_frame_type(f));
+}
+
+/// `spec_frame_bytes` of a CRYPTO frame.
+pub(super) proof fn lemma_crypto_len(off: u64, d: Seq<u8>)
+    requires
+        off + d.len() <= VARINT_MAX,
+    ensures
+        spec_frame_bytes(SpecFrame::Crypto { offset: off, data: d }).len() == 1 + rfc_varint_min_len(off)
+            + rfc_varint_min_len(d.len() as u64) + d.len(),
+{
+    theorem_serialize_matches_rfc(FRAME_CRYPTO);
+    theorem_serialize_matches_rfc(off);
+    theorem_serialize_matches_rfc(d.len() as u64);
+}
+
+} // verus!

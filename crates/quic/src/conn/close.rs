@@ -1,0 +1,266 @@
+//! Discard and close.
+
+use super::*;
+
+verus! {
+
+broadcast use crate::crx::lemma_crx_ok_closed;
+
+impl Connection {
+    /// Leaving Open: the streams move whole to `dead` in O(1), freed by `backlog_step` (D13). Its measure takes at
+    /// most what the streams' and the open weight held (`Streams::into_dead`).
+    pub(super) fn bury_streams(&mut self)
+        requires
+            old(self).streams matches Some(s) ==> s.wf() && old(self).dead is None,
+        ensures
+            *final(self) == (Connection { streams: None, dead: final(self).dead, ..*old(self) }),
+            old(self).streams is None ==> final(self).dead == old(self).dead,
+            old(self).streams is Some ==> (final(self).dead matches Some(d) && d.wf()),
+            final(self).dead_measure() <= old(self).dead_measure() + old(self).streams_measure() + max_entries() + 1,
+    {
+        let ghost o = *self;
+        if let Some(s) = self.streams.take() {
+            proof {
+                assert(o.streams == Some(s));
+                assert(o.streams_measure() == s.measure());
+                assert(o.dead_measure() == 0);
+            }
+            proof {
+                s.lemma_measure();
+            }
+            self.dead = Some(s.into_dead());
+        }
+    }
+
+    /// Drops an Initial or Handshake space, once (RFC 9001 §4.9). `sent(k)` is drained, not
+    /// replaced: a fresh `SentPackets` would reset `next_pn` and break `wf_pn`.
+    #[verifier::spinoff_prover]
+    pub(super) fn discard(&mut self, k: PacketKind) -> (r: Ghost<nat>)
+        requires
+            old(self).wf(),
+            !(k is OneRtt),
+            old(self).settled(),
+        ensures
+            final(self).rx_measure() <= old(self).rx_measure(),
+            final(self).paths == old(self).paths,
+            final(self).wf(),
+            final(self).settled(),
+            !final(self).live(k),
+            k is Initial ==> final(self).live(PacketKind::Handshake) == old(self).live(
+                PacketKind::Handshake,
+            ),
+            k is Handshake ==> final(self).live(PacketKind::Initial) == old(self).live(
+                PacketKind::Initial,
+            ),
+            final(self).out_log() == old(self).out_log(),
+            final(self).paths == old(self).paths,
+            final(self).lc == old(self).lc,
+            final(self).complete == old(self).complete,
+            final(self).peer_tp == old(self).peer_tp,
+            final(self).streams == old(self).streams,
+            final(self).crypto_end_spec(PacketKind::Initial) == old(self).crypto_end_spec(PacketKind::Initial),
+            final(self).crypto_kept(*old(self)),
+            drained_kept(*final(self), *old(self)),
+            crypto_drained(*final(self), k),
+            // The store's retire (`CryptoStream::retire`) and the send context's (`SendStream::retire`). Excluded: the
+            // space's in-flight drain and recovery reset (`drain_inflight`, `on_space_discarded`), the old receive
+            // state's drop, the CID update's push (Q27): the cost sweep's other sites (docs/rca/2026-11-12-cost-sweep.md,
+            // 9b4).
+            r@ <= crate::avl::c_join2() * 127 + 1 + c_sfree(),
+    {
+        proof { reveal(parts::wf_pn); reveal(parts::wf_parts); }
+        proof {
+            reveal(crate::crx::crx_ok);
+        }
+        let ghost mut work: nat = 0;
+        let mut lost: Vec<SentPacket> = Vec::new();
+        match k {
+            PacketKind::Initial => {
+                if !self.live_i {
+                    return Ghost(work);
+                }
+                self.live_i = false;
+                self.sent_i.drain_inflight(&mut lost);
+                // Retired at its end, which the glue still checks (RFC 9001 §4.1.3); the store goes to
+                // the teardown slot, freed by `free_teardown`.
+                let Ghost(c) = self.crx_i.retire();
+                proof {
+                    work = work + c;
+                }
+                // Its three trees move to its teardown slot in O(1), freed by `free_teardown` (D10 (e)).
+                let Ghost(c2) = self.ctx_i.retire();
+                proof {
+                    work = work + c2;
+                }
+                self.recv_i = RecvPns::new(k);
+                self.cid_updates.push(CidUpdate::Remove(slice_to_vec(self.ids.odcid())));
+            },
+            PacketKind::Handshake => {
+                if !self.live_h {
+                    return Ghost(work);
+                }
+                self.live_h = false;
+                self.sent_h.drain_inflight(&mut lost);
+                let Ghost(c) = self.crx_h.retire();
+                proof {
+                    work = work + c;
+                }
+                let Ghost(c2) = self.ctx_h.retire();
+                proof {
+                    work = work + c2;
+                }
+                self.recv_h = RecvPns::new(k);
+            },
+            PacketKind::OneRtt => {},
+        }
+        self.recovery.on_space_discarded(k);
+        proof {
+            // D10 (b): the space's records dropped unreported and its context replaced, at a settled point.
+            assert(self.sent(k).inflight_spec() =~= Seq::<SentPacket>::empty());
+            Connection::lemma_drop_conn(*old(self), *self, k);
+            lemma_ctx_both(*old(self));
+            lemma_ctx_both(*self);
+            assert(cids_only(self.cid_updates@));
+            lemma_backlog3(old(self).crx_i, old(self).crx_h, old(self).crx_1);
+            lemma_backlog3(self.crx_i, self.crx_h, self.crx_1);
+        }
+        Ghost(work)
+    }
+
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-11.1
+    //# Errors that result in the connection being unusable, such as an
+    //# obvious violation of protocol semantics or corruption of state that
+    //# affects an entire connection, MUST be signaled using a
+    //# CONNECTION_CLOSE frame (Section 19.19).
+    //
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-10.3
+    //# An endpoint that wishes to communicate a fatal
+    //# connection error MUST use a CONNECTION_CLOSE frame if it is able.
+    /// Closes with a transport error.
+    #[verifier::spinoff_prover]
+    pub(super) fn close_internal(&mut self, code: u64)
+        requires
+            old(self).wf(),
+            old(self).settled(),
+            code <= VARINT_MAX,
+        ensures
+            final(self).rx_measure() <= old(self).rx_measure(),
+            final(self).paths == old(self).paths,
+            final(self).wf(),
+            final(self).settled(),
+            final(self).out_log() == old(self).out_log(),
+            old(self).phase_spec() is Open ==> final(self).phase_spec() is Closing
+                && final(self).close_spec() == Some((false, code, Seq::<u8>::empty())),
+            !(old(self).phase_spec() is Open) ==> final(self).phase_spec() == old(self).phase_spec()
+                && final(self).close_spec() == old(self).close_spec(),
+            final(self).crypto_same(*old(self)),
+    {
+        let now = self.now;
+        let none: Vec<u8> = Vec::new();
+        self.close_body(code, false, none.as_slice(), now);
+    }
+
+    /// Enters the closing state (the first error wins, §11.1) and drops the streams.
+    pub fn close(&mut self, code: u64, app: bool, reason: &[u8], now: u64)
+        requires
+            old(self).wf(),
+            old(self).settled(),
+            code <= VARINT_MAX,
+        ensures
+            Self::close_ensures(*old(self), *final(self), code, app, reason, now),
+    {
+        self.close_body(code, app, reason, now)
+    }
+
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-10.2.1
+    //# An endpoint enters the closing state after initiating an immediate
+    //# close.
+    #[verifier::spinoff_prover]
+    pub(super) fn close_body(&mut self, code: u64, app: bool, reason: &[u8], now: u64)
+        requires
+            old(self).wf(),
+            old(self).settled(),
+            code <= VARINT_MAX,
+        ensures
+            final(self).paths_kept(*old(self)),
+            final(self).wf(),
+            final(self).settled(),
+            final(self).out_log() == old(self).out_log(),
+            old(self).phase_spec() is Open ==> final(self).phase_spec() is Closing,
+            !(old(self).phase_spec() is Open) ==> final(self).phase_spec() == old(self).phase_spec(),
+            old(self).phase_spec() is Open ==> final(self).close_spec() == Some((app, code, reason_cap(reason@))),
+            !(old(self).phase_spec() is Open) ==> final(self).close_spec() == old(self).close_spec(),
+            final(self).events_spec() == old(self).events_spec(),
+            final(self).keeps_later(*old(self)),
+            final(self).crypto_same(*old(self)),
+    {
+        proof { reveal(parts::wf_parts); }
+        let ghost o = *self;
+        proof {
+            Connection::lemma_streams_facts(o);
+        }
+        if now > self.now {
+            self.now = now;
+        }
+        let pto = self.pto();
+        proof {
+            self.recovery.lemma_pto_pos(PacketKind::OneRtt, self.peer_mad_spec());
+        }
+        self.lc.enter_closing(self.now, pto, app, code, reason);
+        let ghost cs = *self;
+        self.bury_streams();
+        proof {
+            Connection::lemma_streams_conn(cs, *self);
+            Connection::close_preserves_wf_streams(o, *self);
+        }
+        proof {
+            assert forall|t: u64| t < u64::MAX && t <= o.now && #[trigger] o.timers_later(t) implies self.timers_later(t) by {
+                assert(self.pto_spec() == o.pto_spec());
+            }
+            assert(self.paths_kept(o));
+            assert(self.wf());
+            assert(self.crypto_same(o));
+            assert(self.keeps_later(o));
+        }
+    }
+
+    /// The peer's max_ack_delay in microseconds; its default until TLS delivers its parameters.
+    pub(super) open(super) spec fn peer_mad_spec(&self) -> u64 {
+        spec_ms_to_us(
+            match self.peer_tp {
+                Some(t) => t.max_ack_delay,
+                None => 25u64,
+            },
+        )
+    }
+
+    pub(super) fn peer_mad(&self) -> (r: u64)
+        ensures
+            r == self.peer_mad_spec(),
+    {
+        ms_to_us(
+            match &self.peer_tp {
+                Some(t) => t.max_ack_delay,
+                None => 25,
+            },
+        )
+    }
+
+    pub(super) open(super) spec fn pto_spec(&self) -> u64 {
+        self.recovery.pto_us_spec(PacketKind::OneRtt, self.peer_mad_spec())
+    }
+
+    /// The current 1-RTT probe timeout.
+    #[verifier::spinoff_prover]
+    pub(super) fn pto(&self) -> (r: u64)
+        requires
+            self.wf(),
+        ensures
+            r == self.pto_spec(),
+    {
+        proof { reveal(parts::wf_parts); }
+        self.recovery.pto_us(PacketKind::OneRtt, self.peer_mad())
+    }
+}
+
+} // verus!

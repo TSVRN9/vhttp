@@ -1,0 +1,457 @@
+//! Free helper fns and lemmas of the connection.
+
+use super::*;
+
+verus! {
+
+broadcast use crate::crx::lemma_crx_ok_closed;
+
+/// A discarded space's CRYPTO send context was retired at its discard: terminal, its sets moved to its slot.
+/// Opaque: `wf` carries it as one atom; `lemma_ctx_done` states it.
+#[verifier::opaque]
+pub open spec fn ctx_done(c: SendStream, live: bool) -> bool {
+    !live ==> (c.state() is ResetRecvd || c.state() is DataRecvd) && c.ranges_held() == 0
+}
+
+/// Both contexts' `ctx_done`, unfolded.
+pub(super) proof fn lemma_ctx_both(c: Connection)
+    ensures
+        ctxs_done(c.ctx_i, c.live_i, c.ctx_h, c.live_h) == (ctx_done(c.ctx_i, c.live_i) && ctx_done(c.ctx_h, c.live_h)),
+        ctx_done(c.ctx_i, c.live_i) == (!c.live_i ==> (c.ctx_i.state() is ResetRecvd || c.ctx_i.state() is DataRecvd)
+            && c.ctx_i.ranges_held() == 0),
+        ctx_done(c.ctx_h, c.live_h) == (!c.live_h ==> (c.ctx_h.state() is ResetRecvd || c.ctx_h.state() is DataRecvd)
+            && c.ctx_h.ranges_held() == 0),
+{
+    reveal(ctx_done);
+    reveal(ctxs_done);
+}
+
+/// Both contexts' `ctx_done`, one atom in `wf`.
+#[verifier::opaque]
+pub open spec fn ctxs_done(ci: SendStream, li: bool, ch: SendStream, lh: bool) -> bool {
+    ctx_done(ci, li) && ctx_done(ch, lh)
+}
+
+pub proof fn lemma_ctx_done(c: SendStream, live: bool)
+    ensures
+        ctx_done(c, live) == (!live ==> (c.state() is ResetRecvd || c.state() is DataRecvd) && c.ranges_held() == 0),
+{
+    reveal(ctx_done);
+}
+
+/// No level holds an unread in-order CRYPTO byte.
+pub open spec fn crypto_all_drained(c: Connection) -> bool {
+    forall|k: PacketKind| #[trigger] crypto_drained(c, k)
+}
+
+/// Level `k` holds no unread in-order CRYPTO byte: it has been read to its contiguous end.
+pub open spec fn crypto_drained(c: Connection, k: PacketKind) -> bool {
+    c.crypto_base_spec(k) == c.crypto_contiguous_spec(k)
+}
+
+/// How many bytes `crypto_read(k, max)` takes on an open connection: `max`, or every unread in-order byte if fewer.
+pub open spec fn crypto_read_len(c: Connection, k: PacketKind, max: u64) -> nat {
+    if max as int <= c.crypto_contiguous_spec(k) - c.crypto_base_spec(k) {
+        max as nat
+    } else {
+        (c.crypto_contiguous_spec(k) - c.crypto_base_spec(k)) as nat
+    }
+}
+
+/// The CRYPTO memory bound across calls: at every level, the positions held (unread in-order and out-of-order
+/// bytes) are at most `MAX_CRYPTO_BUFFER`, and the read offset is at most the contiguous end.
+pub open spec fn crypto_held_ok(c: Connection) -> bool {
+    forall|k: PacketKind|
+        #[trigger] c.crypto_held(k) <= MAX_CRYPTO_BUFFER && c.crypto_base_spec(k) <= c.crypto_contiguous_spec(k)
+            // Each level's positions held plus its teardown slot's nodes: one store retired from at most a
+            // datagram past `MAX_CRYPTO_BUFFER` (D6's slot bound).
+            && c.crypto_load(k) <= MAX_CRYPTO_BUFFER + crate::aead::MAX_UDP_PAYLOAD
+}
+
+/// Level `k` still takes CRYPTO frames: the connection is open and (for Initial, Handshake) the level live.
+pub open spec fn crypto_open_level(c: Connection, k: PacketKind) -> bool {
+    c.phase_spec() is Open && (k is OneRtt || c.live(k))
+}
+
+/// Every level drained in `o` is drained in `c`.
+pub open spec fn drained_kept(c: Connection, o: Connection) -> bool {
+    forall|k: PacketKind| #[trigger] crypto_drained(o, k) ==> crypto_drained(c, k)
+}
+
+/// §8.1: trace `t1` starts with `t0` and then the receipt of an `n`-byte datagram. Opaque, so a
+/// caller forwards it without unfolding sequence equality.
+#[verifier::opaque]
+pub open spec fn recv_counted(t0: Seq<AmpEv>, t1: Seq<AmpEv>, n: nat) -> bool {
+    t1.len() > t0.len() && t1.take(t0.len() + 1 as int) == t0.push(AmpEv::Recv(n))
+}
+
+/// `a`, if any, is later than `now`.
+pub open spec fn later(a: Option<u64>, now: u64) -> bool {
+    a matches Some(d) ==> now < d
+}
+
+/// `r` is no later than `a`.
+pub open spec fn covers(r: Option<u64>, a: Option<u64>) -> bool {
+    a matches Some(d) ==> r matches Some(m) && m <= d
+}
+
+pub(super) proof fn lemma_covers_chain(a: Option<u64>, b: Option<u64>, c: Option<u64>)
+    requires
+        covers(a, b),
+        covers(b, c),
+    ensures
+        covers(a, c),
+{
+}
+
+/// The earlier deadline; None only when both are.
+pub(super) fn earlier(a: Option<u64>, b: Option<u64>) -> (r: Option<u64>)
+    ensures
+        covers(r, a),
+        covers(r, b),
+        r == a || r == b,
+{
+    match (a, b) {
+        (Some(x), Some(y)) => Some(if x <= y {
+            x
+        } else {
+            y
+        }),
+        (Some(x), None) => Some(x),
+        (None, y) => y,
+    }
+}
+
+/// Whether two optional byte strings are equal.
+pub(super) fn opt_eq(a: Option<&[u8]>, b: Option<&[u8]>) -> (r: bool)
+    ensures
+        r == (opt_slice_view(a) == opt_slice_view(b)),
+{
+    match (a, b) {
+        (Some(x), Some(y)) => eq_bytes(x, y),
+        (None, None) => true,
+        _ => false,
+    }
+}
+
+/// A stream's receiving part fails only with constant codes.
+pub(super) proof fn lemma_recv_err(id: u64, window: u64, t: Seq<SpecRecvIn>)
+    ensures
+        rfc_recv(id, window, t).err matches Some(c) ==> c <= VARINT_MAX,
+    decreases t.len(),
+{
+    if t.len() > 0 {
+        let p = t.drop_last();
+        lemma_recv_err(id, window, p);
+        assert(p.push(t.last()) =~= t);
+        lemma_recv_push(id, window, p, t.last());
+        // A delivery has no error path (D12): it keeps the error field.
+        if let SpecRecvIn::Deliver { max } = t.last() {
+            lemma_deliver_fields(id, rfc_recv(id, window, p), max);
+        }
+    }
+}
+
+/// `Streams::on_frame`'s error codes are in range.
+pub(super) proof fn lemma_frame_err(s0: Streams, f: SpecFrame, r: Result<(), u64>)
+    requires
+        r == match rfc_stream_frame_check(s0.ids_spec(), f) {
+            Some(c) => Err(c),
+            None => rx_outcome(s0, f),
+        },
+    ensures
+        r matches Err(c) ==> c <= VARINT_MAX,
+{
+    if let (Some(id), Some(i)) = (frame_stream_id(f), frame_recv_in(f)) {
+        lemma_recv_err(id, s0.rx_window(id), s0.rx_trace(id).push(i));
+    }
+}
+
+/// Nothing is logged on a path absent from the log.
+pub(super) proof fn lemma_log_sends_absent(log: Seq<SpecOutDatagram>, q: PathId)
+    requires
+        forall|i: int| 0 <= i < log.len() ==> (#[trigger] log[i]).path != q,
+    ensures
+        log_sends(log, q) == Seq::<nat>::empty(),
+    decreases log.len(),
+{
+    if log.len() > 0 {
+        assert(log[log.len() - 1].path != q);
+        assert forall|i: int| 0 <= i < log.drop_last().len() implies (#[trigger] log.drop_last()[i]).path != q by {
+            assert(log.drop_last()[i] == log[i]);
+        }
+        lemma_log_sends_absent(log.drop_last(), q);
+    }
+}
+
+/// The PATH_CHALLENGE frames of `s`.
+pub(super) open(super) spec fn count_ch(s: Seq<Frame>) -> nat
+    decreases s.len(),
+{
+    if s.len() == 0 {
+        0
+    } else {
+        count_ch(s.drop_last()) + if s.last() is PathChallenge {
+            1nat
+        } else {
+            0
+        }
+    }
+}
+
+/// The PATH_CHALLENGE frames in `frames`.
+#[verifier::spinoff_prover]
+pub(super) fn count_challenges(frames: &[Frame]) -> (r: usize)
+    ensures
+        r == count_ch(frames@),
+{
+    let mut n: usize = 0;
+    let mut i: usize = 0;
+    while i < frames.len()
+        invariant
+            n <= i <= frames@.len(),
+            n == count_ch(frames@.take(i as int)),
+        decreases frames@.len() - i,
+    {
+        proof {
+            assert(frames@.take(i + 1).drop_last() =~= frames@.take(i as int));
+        }
+        if matches!(frames[i], Frame::PathChallenge(_)) {
+            n += 1;
+        }
+        i += 1;
+    }
+    proof {
+        assert(frames@.take(i as int) =~= frames@);
+    }
+    n
+}
+
+/// §9.1: some frame is not a probing frame.
+#[verifier::spinoff_prover]
+pub(super) fn has_non_probing(frames: &[Frame]) -> (r: bool)
+    ensures
+        r == exists|i: int|
+            #![trigger frames@[i]]
+            0 <= i < frames@.len() && !(frames@[i] is PathChallenge || frames@[i] is PathResponse
+                || frames@[i] is NewConnectionId || frames@[i] is Padding),
+{
+    let mut i: usize = 0;
+    while i < frames.len()
+        invariant
+            i <= frames@.len(),
+            forall|j: int|
+                #![trigger frames@[j]]
+                0 <= j < i ==> frames@[j] is PathChallenge || frames@[j] is PathResponse
+                    || frames@[j] is NewConnectionId || frames@[j] is Padding,
+        decreases frames@.len() - i,
+    {
+        if !matches!(
+            frames[i],
+            Frame::PathChallenge(_) | Frame::PathResponse(_) | Frame::NewConnectionId { .. } | Frame::Padding
+        ) {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// `TransportParams` derives no `Clone`.
+pub(super) fn copy_tp(t: &TransportParams) -> (r: TransportParams)
+    ensures
+        r@ == t@,
+{
+    TransportParams {
+        original_destination_connection_id: copy_opt(&t.original_destination_connection_id),
+        max_idle_timeout: t.max_idle_timeout,
+        stateless_reset_token: t.stateless_reset_token,
+        max_udp_payload_size: t.max_udp_payload_size,
+        initial_max_data: t.initial_max_data,
+        initial_max_stream_data_bidi_local: t.initial_max_stream_data_bidi_local,
+        initial_max_stream_data_bidi_remote: t.initial_max_stream_data_bidi_remote,
+        initial_max_stream_data_uni: t.initial_max_stream_data_uni,
+        initial_max_streams_bidi: t.initial_max_streams_bidi,
+        initial_max_streams_uni: t.initial_max_streams_uni,
+        ack_delay_exponent: t.ack_delay_exponent,
+        max_ack_delay: t.max_ack_delay,
+        disable_active_migration: t.disable_active_migration,
+        active_connection_id_limit: t.active_connection_id_limit,
+        initial_source_connection_id: copy_opt(&t.initial_source_connection_id),
+    }
+}
+
+pub(super) fn copy_opt(o: &Option<Vec<u8>>) -> (r: Option<Vec<u8>>)
+    ensures
+        opt_view(r) == opt_view(*o),
+{
+    match o {
+        Some(v) => Some(slice_to_vec(v.as_slice())),
+        None => None,
+    }
+}
+
+#[verifier::spinoff_prover]
+pub(super) fn has_token(v: &Vec<[u8; 16]>, t: &[u8; 16]) -> (r: bool)
+    ensures
+        r == v@.contains(*t),
+{
+    let mut i: usize = 0;
+    while i < v.len()
+        invariant
+            i <= v@.len(),
+            forall|j: int| 0 <= j < i ==> v@[j] != *t,
+        decreases v@.len() - i,
+    {
+        let x = v[i];
+        if eq_bytes(x.as_slice(), t.as_slice()) {
+            proof {
+                assert(x =~= *t);
+                assert(v@[i as int] == *t);
+            }
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// A `RemoveToken` for every token of `reg` that `used` lacks, and for no other.
+#[verifier::spinoff_prover]
+pub(super) fn push_removes(reg: &Vec<[u8; 16]>, used: &Vec<[u8; 16]>, out: &mut Vec<CidUpdate>)
+    ensures
+        final(out)@.len() >= old(out)@.len(),
+        forall|i: int| 0 <= i < old(out)@.len() ==> #[trigger] final(out)@[i] == old(out)@[i],
+        forall|i: int|
+            old(out)@.len() <= i < final(out)@.len() ==> (
+            #[trigger] final(out)@[i] matches CidUpdate::RemoveToken(t) && reg@.contains(t)
+                && !used@.contains(t)),
+        forall|i: int|
+            0 <= i < reg@.len() && !used@.contains(reg@[i]) ==> exists|w: int|
+                old(out)@.len() <= w < final(out)@.len() && #[trigger] final(out)@[w]
+                    == CidUpdate::RemoveToken(#[trigger] reg@[i]),
+{
+    let ghost s0 = out@;
+    let mut i: usize = 0;
+    while i < reg.len()
+        invariant
+            i <= reg@.len(),
+            out@.len() >= s0.len(),
+            forall|k: int| 0 <= k < s0.len() ==> #[trigger] out@[k] == s0[k],
+            forall|k: int|
+                s0.len() <= k < out@.len() ==> (#[trigger] out@[k] matches CidUpdate::RemoveToken(t)
+                    && reg@.contains(t) && !used@.contains(t)),
+            forall|k: int|
+                0 <= k < i && !used@.contains(reg@[k]) ==> exists|w: int|
+                    s0.len() <= w < out@.len() && #[trigger] out@[w] == CidUpdate::RemoveToken(
+                        #[trigger] reg@[k],
+                    ),
+        decreases reg@.len() - i,
+    {
+        let t = reg[i];
+        proof {
+            assert(reg@[i as int] == t);
+        }
+        if !has_token(used, &t) {
+            let ghost o = out@;
+            out.push(CidUpdate::RemoveToken(t));
+            proof {
+                assert(out@[o.len() as int] == CidUpdate::RemoveToken(t));
+                assert forall|k: int| s0.len() <= k < out@.len() implies (
+                #[trigger] out@[k] matches CidUpdate::RemoveToken(x) && reg@.contains(x)
+                    && !used@.contains(x)) by {
+                    if k < o.len() {
+                        assert(out@[k] == o[k]);
+                    }
+                }
+                assert forall|k: int|
+                    0 <= k < i + 1 && !used@.contains(reg@[k]) implies exists|w: int|
+                    s0.len() <= w < out@.len() && #[trigger] out@[w] == CidUpdate::RemoveToken(
+                        #[trigger] reg@[k],
+                    ) by {
+                    if k < i {
+                        let w = choose|w: int|
+                            s0.len() <= w < o.len() && #[trigger] o[w] == CidUpdate::RemoveToken(
+                                reg@[k],
+                            );
+                        assert(out@[w] == o[w]);
+                    } else {
+                        assert(out@[o.len() as int] == CidUpdate::RemoveToken(reg@[k]));
+                    }
+                }
+            }
+        }
+        i += 1;
+    }
+}
+
+/// An `AddToken` for every token of `used` that `reg` lacks, and for no other.
+#[verifier::spinoff_prover]
+pub(super) fn push_adds(reg: &Vec<[u8; 16]>, used: &Vec<[u8; 16]>, out: &mut Vec<CidUpdate>)
+    ensures
+        final(out)@.len() >= old(out)@.len(),
+        forall|i: int| 0 <= i < old(out)@.len() ==> #[trigger] final(out)@[i] == old(out)@[i],
+        forall|i: int|
+            old(out)@.len() <= i < final(out)@.len() ==> (
+            #[trigger] final(out)@[i] matches CidUpdate::AddToken(t) && used@.contains(t)
+                && !reg@.contains(t)),
+        forall|i: int|
+            0 <= i < used@.len() && !reg@.contains(used@[i]) ==> exists|w: int|
+                old(out)@.len() <= w < final(out)@.len() && #[trigger] final(out)@[w]
+                    == CidUpdate::AddToken(#[trigger] used@[i]),
+{
+    let ghost s0 = out@;
+    let mut i: usize = 0;
+    while i < used.len()
+        invariant
+            i <= used@.len(),
+            out@.len() >= s0.len(),
+            forall|k: int| 0 <= k < s0.len() ==> #[trigger] out@[k] == s0[k],
+            forall|k: int|
+                s0.len() <= k < out@.len() ==> (#[trigger] out@[k] matches CidUpdate::AddToken(t)
+                    && used@.contains(t) && !reg@.contains(t)),
+            forall|k: int|
+                0 <= k < i && !reg@.contains(used@[k]) ==> exists|w: int|
+                    s0.len() <= w < out@.len() && #[trigger] out@[w] == CidUpdate::AddToken(
+                        #[trigger] used@[k],
+                    ),
+        decreases used@.len() - i,
+    {
+        let t = used[i];
+        proof {
+            assert(used@[i as int] == t);
+        }
+        if !has_token(reg, &t) {
+            let ghost o = out@;
+            out.push(CidUpdate::AddToken(t));
+            proof {
+                assert(out@[o.len() as int] == CidUpdate::AddToken(t));
+                assert forall|k: int| s0.len() <= k < out@.len() implies (
+                #[trigger] out@[k] matches CidUpdate::AddToken(x) && used@.contains(x)
+                    && !reg@.contains(x)) by {
+                    if k < o.len() {
+                        assert(out@[k] == o[k]);
+                    }
+                }
+                assert forall|k: int|
+                    0 <= k < i + 1 && !reg@.contains(used@[k]) implies exists|w: int|
+                    s0.len() <= w < out@.len() && #[trigger] out@[w] == CidUpdate::AddToken(
+                        #[trigger] used@[k],
+                    ) by {
+                    if k < i {
+                        let w = choose|w: int|
+                            s0.len() <= w < o.len() && #[trigger] o[w] == CidUpdate::AddToken(
+                                used@[k],
+                            );
+                        assert(out@[w] == o[w]);
+                    } else {
+                        assert(out@[o.len() as int] == CidUpdate::AddToken(used@[k]));
+                    }
+                }
+            }
+        }
+        i += 1;
+    }
+}
+
+} // verus!
