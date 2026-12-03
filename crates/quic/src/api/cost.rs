@@ -29,10 +29,10 @@ pub closed spec fn c_conn_byte() -> nat {
 
 /// Per call: the work that does not scale with the call's bytes. Every table a connection holds is capped (records
 /// `N` = 1024 with `h <= 21`, CIDs, paths, streams within the flow-control limits), so its trees' height terms are
-/// constants folded in here; so is `backlog_step`'s `B_PUMP` share (`B_PUMP + c_dsome()` today) and `accept`'s
-/// zero-filled fixed buffers (§6.6).
+/// constants folded in here. Today's largest proved per-call constants are an ACK frame's removals (`c_ack()`, about
+/// 95,000) and `backlog_step`'s `B_PUMP + c_dsome()` (about 75,000); this is above both.
 pub closed spec fn c_conn_call() -> nat {
-    0x100_0000
+    0x4_0000
 }
 
 /// A `ConnApi` call of `d` units.
@@ -41,10 +41,10 @@ pub open spec fn x_conn(d: nat) -> nat {
 }
 
 /// The memory a connection holds at most: its fixed buffers, created at full size at `accept`, and its trees' nodes
-/// under their caps (§6.6, T7). Within the shell's per-slot reservation (`shell::theorem::mem_conn`, 2 MiB; Task 23
-/// proves the tie).
+/// under their caps (§6.6, T7). A share of the shell's per-slot reservation (`shell::theorem::mem_conn`, 2 MiB), which
+/// also holds the slot's TLS and h3 state (Task 23 proves the sum).
 pub closed spec fn conn_mem_cap() -> nat {
-    0x20_0000
+    0x18_0000
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -94,10 +94,10 @@ pub open spec fn x_rec(k: nat) -> nat {
     c_rec_level() * 22 * k + c_rec_call()
 }
 
-/// The recovery state's memory: at most `N` records of at most `MAX_REC_FRAMES` descriptors (wt-6 D17: about 627 KB
-/// worst case), the FIFO of capacity `N`, the slots; within the connection's `conn_mem_cap`.
+/// The recovery state's memory: at most `N` records of at most `MAX_REC_FRAMES` descriptors (wt-6 D17: 1024 · (16 · 32
+/// + 100) = 626,688 bytes worst case), the FIFO of capacity `N`, the slots; within the connection's `conn_mem_cap`.
 pub closed spec fn rec_mem_cap() -> nat {
-    0x10_0000
+    0xA_0000
 }
 
 /// The shell can rely on the per-connection memory bound covering recovery's (T7's bottom-up sum).

@@ -174,7 +174,8 @@ pub open spec fn stream_writable(v: SpecConn, id: u64, n: nat) -> bool {
 /// streams (the handshake is not complete, or it is closed), or the stream takes no write: not a sending stream we may
 /// write, finished (§4.5), or a new one beyond the peer's limit (§19.11).
 pub open spec fn allowed_stream_write_err(streams_live: bool, writable: bool) -> bool {
-    !streams_live || !writable
+    ||| !streams_live  // rfc-quantity: streams_live: whether the connection has streams: none before the handshake completes (RFC 9001 §4.1.1: application data only in 1-RTT) or once closed (RFC 9000 §10.2), ConnApi::stream_write passes `streams is Some`
+    ||| !writable  // rfc-quantity: writable: Streams::write's success condition (stream_writable): an open sending part below its final size (RFC 9000 §4.5) or our next unidirectional stream within the peer's limit (RFC 9000 §4.6, §19.11)
 }
 
 /// Rule 5's non-vacuity witness: a live connection whose stream takes the write may not refuse it.
@@ -220,7 +221,7 @@ pub trait ConnApi: Sized {
     ) -> (r: Option<Self>)
         requires
             plain_wf(first@),
-            old(b).n() >= x_conn(0),
+            old(b).n() >= x_conn(datagram_len as nat),
         ensures
             match r {
                 Some(c) => c.wf() && conn_step_accept(
@@ -234,7 +235,7 @@ pub trait ConnApi: Sized {
                 ),
                 None => conn_step_accept(first@, datagram_len, path, now, rand@, *local_tp, None),
             },
-            old(b).n() - final(b).n() <= x_conn(0),
+            old(b).n() - final(b).n() <= x_conn(datagram_len as nat),
     ;
 
     /// A datagram of `datagram_len` bytes on `path`, its decrypted packets in order, and the connection error that
