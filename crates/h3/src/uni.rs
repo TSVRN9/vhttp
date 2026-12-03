@@ -448,7 +448,7 @@ spec fn ev_room(held: bool, st: CtrlState, rem: nat) -> nat {
 /// `control_frame`'s cost constant: per byte of the frame it completes, its payload parse (a SETTINGS payload within
 /// MAX_SETTINGS_FRAME sorts at 275 per byte plus 25, `lemma_settings_cost`; any other at most `c_pfp()` per byte plus
 /// 10), the 16-byte header parse (17) and the event push or the free of a dropped frame; the constant of a call that
-/// completes none. 3 below `c_uni_frame()`: the held bytes' potential also pays a push's refill (ruling R8).
+/// completes none. 3 below `c_uni_frame()`: slack since the byteq fill (once a migrating push's refill).
 #[verifier::inline]
 spec fn c_cf() -> nat {
     277
@@ -466,15 +466,15 @@ spec fn c_set() -> nat {
     280
 }
 
-/// `determine`'s cost: its push of at most 8 bytes into a new buffer (`7·8 + 4` and the floor's 64 zero-filled bytes,
-/// ruling R8, sc-fill-fixed-cap), the varint parse (8), `drop_front` (2) and 1.
+/// `determine`'s cost: its push of at most 8 bytes (16; the 124 a migrating queue's push could take, its new buffer's
+/// zero-fill included, is kept as slack since the byteq fill), the varint parse (8), `drop_front` (now 0) and 1.
 #[verifier::inline]
 spec fn c_det() -> nat {
     135
 }
 
-/// The floor of a push's new buffer (`ByteQueue::new`'s 64, zero-filled: ruling R8), charged once per call by
-/// `parse_direct`'s tail push.
+/// Once the floor of a migrating push's new buffer, charged once per call by `parse_direct`'s tail push; slack since
+/// the byteq fill (the queue's buffer is made once, at `new`).
 #[verifier::inline]
 spec fn c_tail() -> nat {
     64
@@ -501,7 +501,7 @@ pub open spec fn c_uni() -> nat {
 }
 
 /// `on_data`'s cost per byte held before the call (the `F` term): the frame a call completes from its held bytes is
-/// parsed once (`c_cf()`), and they are copied once more if a push moves them to a new buffer (3, ruling R8).
+/// parsed once (`c_cf()`), and 3 of slack (once a migrating push's refill; no push copies held bytes since the byteq fill).
 #[verifier::inline]
 pub open spec fn c_uni_frame() -> nat {
     280
@@ -747,7 +747,7 @@ proof fn lemma_undetermined_def(s: UniStream)
     requires
         s.kind is Undetermined,
     ensures
-        wf_live(s) == (s.buf.wf() && s.buf.floor() == byteq::queue::MIN_CAP && s.all@ == s.buf@ && s.buf@.len() < 8 && s.emitted@.len() == 0 && s.ctrl
+        wf_live(s) == (s.buf.wf() && s.buf.cap() == UNI_BUF_CAP && s.all@ == s.buf@ && s.buf@.len() < 8 && s.emitted@.len() == 0 && s.ctrl
             == ctrl_init() && s.skip == 0),
 {
 }
@@ -757,7 +757,7 @@ proof fn lemma_ignored_def(s: UniStream)
     requires
         s.kind is Ignored,
     ensures
-        wf_live(s) == (s.buf.wf() && s.buf.floor() == byteq::queue::MIN_CAP && s.buf@.len() == 0 && split_ok(
+        wf_live(s) == (s.buf.wf() && s.buf.cap() == UNI_BUF_CAP && s.buf@.len() == 0 && split_ok(
             s.all@,
             s.seen0@,
             s.emitted@,
@@ -781,7 +781,7 @@ proof fn lemma_determined_live(s: UniStream, q: Seq<u8>, n: nat, ty: u64)
         s.kind == rfc_kind_of(ty),
         s.kind is Control || s.kind is QpackEncoder || s.kind is QpackDecoder,
         s.buf.wf(),
-        s.buf.floor() == byteq::queue::MIN_CAP,
+        s.buf.cap() == UNI_BUF_CAP,
         s.buf@.len() == 0,
         s.ctrl == ctrl_init(),
         s.skip == 0,
@@ -1519,6 +1519,8 @@ impl UniStream {
         &&& !self.done ==> wf_live(*self)
     }
 
+    /// One allocation: the frame buffer at its fixed `UNI_BUF_CAP` (cost `2·UNI_BUF_CAP + 1`, its zero-fill, ruling R8,
+    /// constant).
     pub fn new() -> (r: Self)
         ensures
             r.wf(),
@@ -1527,9 +1529,10 @@ impl UniStream {
             !r.done(),
             r.buffered() == 0,
     {
+        assert(UNI_BUF_CAP <= byteq::queue::MAX_QUEUE) by (compute);
         let r = UniStream {
             kind: UniKind::Undetermined,
-            buf: ByteQueue::new(),
+            buf: ByteQueue::new(UNI_BUF_CAP),
             ctrl: CtrlState { settings: false, max_push_id: None, goaway: None },
             skip: 0,
             done: false,
@@ -1713,7 +1716,14 @@ impl UniStream {
             room
         };
         let head = slice_subrange(data, 0, i);
-        let Ghost(wp) = self.buf.push_slice(head);
+        let _pr = self.buf.push_slice(head);
+        let ghost wp: nat = match _pr {
+            Ok(w) => w@,
+            Err(_) => 0,
+        };
+        proof {
+            assert(_pr is Ok);
+        }
         let ghost b = self.buf@;
         // The varint parse's proved cost (at most c_varint(), 8), and 1 for this fn's own steps (the head slice, the
         // kind and `seen` checks).
@@ -1926,7 +1936,7 @@ impl UniStream {
                         (seg@.len() - j2) as nat,
                     ) <= final(events).cap()
                     // while the call goes on; at its last step the held bytes keep `c_cf()` each, and the tail
-                    // push's floor is paid (ruling R8, sc-fill-fixed-cap)
+                    // push's `c_tail()` is paid (slack since the byteq fill)
                     &&& j2 < seg@.len() ==> r.1@ + c_uni_frame() * final(self).buf@.len() <= c_uni_frame() * old(
                         self,
                     ).buf@.len() + c_stp() * (j2 - j)
@@ -2204,8 +2214,15 @@ impl UniStream {
             Err(e) => (Err(e), Ghost(wc + 1)),
             Ok((n, sk)) => {
                 let tail = slice_subrange(s, n, s.len());
-                // sc-fill-fixed-cap: the push's new buffer is zero-filled (ruling R8), at most 64 + 3 per byte
-                let Ghost(wp) = self.buf.push_slice(tail);
+                // It fits (UNI_BUF_CAP): 2 per byte.
+                let _pr = self.buf.push_slice(tail);
+                let ghost wp: nat = match _pr {
+                    Ok(w) => w@,
+                    Err(_) => 0,
+                };
+                proof {
+                    assert(_pr is Ok);
+                }
                 self.skip = sk;
                 proof {
                     assert(tail@ =~= s@.skip(n as int));
@@ -2244,8 +2261,8 @@ impl UniStream {
             final(self).buf@ == old(self).buf@ + seg@.subrange(j as int, r.0 as int),
             live_s(*final(self)),
             at_most_one(final(self).buf@),
-            // the push's new buffer: its floor (64) and 3 per byte held after it (ruling R8, sc-fill-fixed-cap)
-            r.1@ <= 10 * (r.0 - j) + 3 * old(self).buf@.len() + 86,
+            // the header parse (at most 17), the push (2 per byte) and 1: no term in the bytes held
+            r.1@ <= 2 * (r.0 - j) + 18,
             // a call that goes on holds an incomplete header (at most 16 bytes) or a complete frame
             r.0 < seg@.len() ==> final(self).buf@.len() <= 16 || (rfc_frame_header(final(self).buf@) matches Some(
                 (h, _, len),
@@ -2282,8 +2299,15 @@ impl UniStream {
         proof {
             lemma_top_up_shape(buf1, piece@);
         }
-        // sc-fill-fixed-cap: the push may copy the held bytes into a new zero-filled buffer (ruling R8)
-        let Ghost(wp) = self.buf.push_slice(piece);
+        // It fits: `buf` plus `piece` is at most one frame (UNI_BUF_CAP); 2 per byte.
+        let _pr = self.buf.push_slice(piece);
+        let ghost wp: nat = match _pr {
+            Ok(w) => w@,
+            Err(_) => 0,
+        };
+        proof {
+            assert(_pr is Ok);
+        }
         self.all = Ghost(self.all@ + piece@);
         proof {
             lemma_split_append(all1, self.seen0@, self.emitted@, self.kind, self.ctrl, self.skip, buf1, piece@);
@@ -2338,8 +2362,8 @@ impl UniStream {
                 self.kind is QpackEncoder || self.kind is QpackDecoder,
                 self.all@ == all0 + seg@.take(j as int),
                 wf_live(*self),
-                // per byte held: a 1-byte push (11, and its new buffer's 64 zero-filled bytes: ruling R8,
-                // sc-fill-fixed-cap), a scan of at most 12 bytes (13 * 13), `drop_front` (2) and 1
+                // per byte held: a 1-byte push (2; 75 allowed, the rest slack since the byteq fill), a scan of at
+                // most 12 bytes (13 * 13), `drop_front` (0; 2 allowed) and 1
                 work <= 247 * j,
             decreases seg@.len() - j,
         {
@@ -2347,8 +2371,15 @@ impl UniStream {
             let piece = slice_subrange(seg, j, j + 1);
             let ghost all1 = self.all@;
             let ghost b0 = self.buf@;
-            // sc-fill-fixed-cap: the push may copy the held bytes into a new zero-filled buffer (ruling R8)
-            let Ghost(wp) = self.buf.push_slice(piece);
+            // It fits: `buf` plus `piece` is at most one frame (UNI_BUF_CAP); 2 per byte.
+            let _pr = self.buf.push_slice(piece);
+            let ghost wp: nat = match _pr {
+                Ok(w) => w@,
+                Err(_) => 0,
+            };
+            proof {
+                assert(_pr is Ok);
+            }
             self.all = Ghost(all1 + piece@);
             let ghost b = self.buf@;
             proof {
@@ -2413,8 +2444,15 @@ impl UniStream {
                         lemma_qpack_keep(self.all@, self.seen0@, self.emitted@, self.kind, self.ctrl, s@, n as nat);
                     }
                     let tail = slice_subrange(s, n, s.len());
-                    // sc-fill-fixed-cap: the push's new buffer is zero-filled (ruling R8)
-                    let Ghost(wp) = self.buf.push_slice(tail);
+                    // It fits: the unscanned tail of an instruction (UNI_BUF_CAP); 2 per byte.
+                    let _pr = self.buf.push_slice(tail);
+                    let ghost wp: nat = match _pr {
+                        Ok(w) => w@,
+                        Err(_) => 0,
+                    };
+                    proof {
+                        assert(_pr is Ok);
+                    }
                     proof {
                         assert(self.buf@ =~= s@.skip(n as int));
                         work = work + cs + wp + 1;
@@ -2493,7 +2531,7 @@ proof fn lemma_one_small(b: Seq<u8>)
 proof fn lemma_step_held(wt: nat, ws: nat, bl: nat, k: nat, f: nat, go: bool)
     requires
         1 <= k,
-        wt <= 10 * k + 3 * bl + 86,
+        wt <= 2 * k + 18,
         ws + c_cf() * f <= c_cf() * (bl + k) + c_set(),
         f == 0 || f == bl + k,
         go && f != 0 ==> bl + k <= 16,
@@ -2506,7 +2544,7 @@ proof fn lemma_step_held(wt: nat, ws: nat, bl: nat, k: nat, f: nat, go: bool)
 proof fn lemma_step_held_err(wt: nat, ws: nat, bl: nat, k: nat)
     requires
         1 <= k,
-        wt <= 10 * k + 3 * bl + 86,
+        wt <= 2 * k + 18,
         ws <= c_cf() * (bl + k) + c_set(),
     ensures
         wt + ws <= c_uni_frame() * bl + c_stp() * k,
@@ -2566,7 +2604,7 @@ spec fn det_start(s0: UniStream, data: Seq<u8>, i: nat, head: Seq<u8>) -> bool {
 /// The fields `determine` leaves alone, and the new `seen0`.
 spec fn det_frame(s0: UniStream, s1: UniStream, seen0: SeenUni) -> bool {
     &&& s1.buf.wf()
-    &&& s1.buf.floor() == byteq::queue::MIN_CAP
+    &&& s1.buf.cap() == UNI_BUF_CAP
     &&& s1.seen0@ == seen0
     &&& s1.emitted@ == s0.emitted@
     &&& s1.ctrl == s0.ctrl
@@ -2748,8 +2786,7 @@ pub open spec fn fed(
     &&& kind_of_bytes(s0.all()) is Undetermined ==> s1.seen_before() == seen0 && seen1 == seen_after(seen0, s1.all())
     &&& !(kind_of_bytes(s0.all()) is Undetermined) ==> s1.seen_before() == s0.seen_before() && seen1 == seen0
     // `c_uni_frame()·s0.buffered()` is F, linear in the completed frame: F's excess over d is carryover
-    // cat-C15-stream-parse (9b5). It also pays a push's refill of the held bytes into a new zero-filled buffer
-    // (ruling R8): sc-fill-fixed-cap.
+    // cat-C15-stream-parse (9b5). No push copies the held bytes: the queue's capacity is fixed at `new`.
     &&& cost <= c_uni() * (data.len() + 16) + c_uni_frame() * s0.buffered()
     &&& 2 * ev_pairs(views(e1@.skip(e0@.len() as int))) <= data.len() + s0.buffered()
 }
@@ -2960,7 +2997,7 @@ spec fn consumed(
 /// QPACK stream at most one incomplete instruction.
 spec fn wf_live(s: UniStream) -> bool {
     &&& s.buf.wf()
-    &&& s.buf.floor() == byteq::queue::MIN_CAP
+    &&& s.buf.cap() == UNI_BUF_CAP
     &&& match s.kind {
         UniKind::Undetermined => {
             &&& s.all@ == s.buf@
@@ -2980,7 +3017,7 @@ spec fn wf_live(s: UniStream) -> bool {
 
 spec fn live_s(s: UniStream) -> bool {
     &&& s.buf.wf()
-    &&& s.buf.floor() == byteq::queue::MIN_CAP
+    &&& s.buf.cap() == UNI_BUF_CAP
     &&& live(s.all@, s.seen0@, s.emitted@, s.kind, s.ctrl, s.skip, s.buf@)
 }
 

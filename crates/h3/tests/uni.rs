@@ -154,7 +154,7 @@ fn large_unknown_frame_skipped() {
 #[test]
 fn qpack_instruction_split_frees() {
     // A decoder-stream Stream Cancellation (0x7F, then continuation bytes) cut across calls: the queue holds the
-    // incomplete instruction only, and frees both buffers once it completes.
+    // incomplete instruction only, and holds nothing once it completes.
     let mut s = UniStream::new();
     let mut seen = fresh();
     let mut ev = evs();
@@ -165,7 +165,7 @@ fn qpack_instruction_split_frees() {
     assert_eq!(s.on_data(&[0x01, 0x7F], false, &mut seen, &mut ev).0, Ok(()));
     assert_eq!(s.buffered_len(), 1);
     assert_eq!(s.on_data(&[0x05], false, &mut seen, &mut ev).0, Ok(()));
-    // Both buffers are freed: UniStream's wf holds its queue's, which proves an empty queue holds none (ByteQueue::lemma_wf).
+    // Nothing is held once the instruction completes (the queue keeps its fixed buffer, made at `new`).
     assert_eq!(s.buffered_len(), 0);
     // The longest incomplete instruction: 0x7F and 10 continuation bytes, one per call, 11 held; an 11th is too large.
     let mut s = UniStream::new();

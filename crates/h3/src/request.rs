@@ -878,16 +878,17 @@ spec fn c_run() -> nat {
     40921
 }
 
-/// `advance`'s potential per held byte while the call goes on: `run`'s on it and 3 for the refill of a later
-/// `push_slice` that copies it into a new buffer (ruling R8, sc-fill-fixed-cap).
+/// `advance`'s potential per held byte while the call goes on: `run`'s on it, and 3 more that no push spends since the
+/// queue's capacity is fixed (the byteq fill, sc-fill-fixed-cap): kept as slack so `c_frame()`, which callers read, holds.
 #[verifier::inline]
 spec fn c_pot() -> nat {
     40924
 }
 
 /// The cost constant of `advance`, per byte of `data` it moves: `2·c_run() + 234` (`run` on the bytes, the rescan of
-/// the partial frame header it keeps, `top_up`'s or the tail's push with its new buffer's zero-fill: per push, its
-/// floor of 64 and 3 per byte added, and the potential `c_pot()` keeps for the bytes it holds).
+/// the partial frame header it keeps, `top_up`'s or the tail's push (2 per byte added, plus the header parse; the 64 and
+/// 3 per byte it allowed for a migrating queue's new buffer are slack since the byteq fill), and the potential `c_pot()`
+/// keeps for the bytes it holds).
 #[verifier::inline]
 spec fn c_it() -> nat {
     82076
@@ -900,7 +901,7 @@ pub open spec fn c_req() -> nat {
 }
 
 /// `on_data`'s cost per byte held before the call (the `F` term): the frame a call completes from `buf` is run once,
-/// and its bytes are copied once more if a push moves them to a new buffer (`c_pot()`, ruling R8).
+/// at `c_pot()` (whose 3 per byte, once a migrating push's refill, is slack since the byteq fill).
 #[verifier::inline]
 pub open spec fn c_frame() -> nat {
     41021
@@ -974,7 +975,7 @@ spec fn adv_cost(w: nat, b0: nat, b1: nat, f0: nat, f1: nat, m: nat, go: bool) -
 proof fn lemma_adv_buf(wt: nat, wr: nat, wd: nat, bl: nat, k: nat, n: nat, f0: nat, f1: nat, go: bool)
     requires
         1 <= k,
-        wt <= 10 * k + 3 * bl + 88,
+        wt <= 2 * k + 18,
         wr + f1 <= c_run() * (n + 1) + f0,
         wd <= 2,
         n <= bl + k,
@@ -1009,7 +1010,7 @@ proof fn lemma_adv_empty(wr: nat, wp: nat, n: nat, t: nat, f0: nat, f1: nat)
     requires
         1 <= n + t,
         wr + f1 <= c_run() * (n + 1) + f0,
-        wp <= 10 * t + 68,
+        wp <= 2 * t,
     ensures
         adv_cost(wr + wp + 1, 0, t, f0, f1, n + t, false),
 {
@@ -2016,8 +2017,7 @@ pub open spec fn fed(
     &&& bodies_from(e1@, e0@.len() as int)
     &&& rfc_request_stream(s1.all(), fin) == (concat_bodies(s1.emitted()), err_of(r))
     // `c_frame()·s0.buffered()` is F, linear in the completed frame: F's excess over d is carryover
-    // cat-C15-stream-parse (9b5). It also pays a push's refill of the held bytes into a new zero-filled buffer
-    // (ruling R8): sc-fill-fixed-cap.
+    // cat-C15-stream-parse (9b5). No push copies the held bytes: the queue's capacity is fixed at `new`.
     &&& cost <= c_req() * (data.len() + 16) + c_frame() * s0.buffered()
     &&& ev_lines(views(e1@.skip(e0@.len() as int))) <= 77 * (data.len() + 16 + s0.buffered())
     &&& nbody(views(e1@.skip(e0@.len() as int))) <= 1
@@ -2039,7 +2039,7 @@ pub struct RequestStream {
 /// and with `buf` empty while a payload is pending.
 spec fn ready(s: RequestStream, acc: Seq<SpecReqEvent>) -> bool {
     &&& s.buf.wf()
-    &&& s.buf.floor() == byteq::queue::MIN_CAP
+    &&& s.buf.cap() == REQ_BUF_CAP
     &&& mode_ok(s.mode, s.phase)
     &&& split_ok(s.all@, acc, s.mode, s.phase, s.buf@)
     &&& settled(s.mode, s.phase, acc, s.buf@)
@@ -2136,6 +2136,8 @@ impl RequestStream {
         &&& !self.done ==> ready(*self, concat_bodies(self.emitted@))
     }
 
+    /// One allocation: the frame buffer at its fixed `REQ_BUF_CAP` (cost `2·REQ_BUF_CAP + 1`, its zero-fill, ruling R8,
+    /// constant).
     pub fn new() -> (r: Self)
         ensures
             r.wf(),
@@ -2144,10 +2146,11 @@ impl RequestStream {
             !r.done(),
             r.buffered() == 0,
     {
+        assert(REQ_BUF_CAP <= byteq::queue::MAX_QUEUE) by (compute);
         let r = RequestStream {
             phase: Phase::AwaitHeaders,
             mode: Mode::Frames,
-            buf: ByteQueue::new(),
+            buf: ByteQueue::new(REQ_BUF_CAP),
             done: false,
             all: Ghost(Seq::empty()),
             emitted: Ghost(Seq::empty()),
@@ -2517,12 +2520,17 @@ impl RequestStream {
                         assert(tail@ =~= s@.skip(n as int));
                         lemma_buf_bound(tail@);
                     }
-                    // sc-fill-fixed-cap: the push's new buffer is zero-filled (ruling R8), at most 64 + 3 per byte
-                    let Ghost(wp) = self.buf.push_slice(tail);
+                    // It fits: the queue is empty and `tail` is under REQ_BUF_CAP (`lemma_buf_bound`); 2 per byte.
+                    let _pr = self.buf.push_slice(tail);
+                    let ghost wp: nat = match _pr {
+                        Ok(w) => w@,
+                        Err(_) => 0,
+                    };
                     proof {
+                        assert(_pr is Ok);
                         assert(self.buf@ =~= s@.skip(n as int));
                         lemma_run_ok(all1 + s@, a1, m1, ph1, s@, self.mode, self.phase, a2, n);
-                        assert(wp <= 10 * tail@.len() + 68);
+                        assert(wp == 2 * tail@.len());
                         lemma_adv_empty(
                             wr,
                             wp,
@@ -2610,7 +2618,7 @@ impl RequestStream {
     fn top_up(&mut self, data: &[u8], j: usize) -> (r: (usize, Ghost<nat>))
         requires
             old(self).buf.wf(),
-            old(self).buf.floor() == byteq::queue::MIN_CAP,
+            old(self).buf.cap() == REQ_BUF_CAP,
             buf_shape(old(self).buf@),
             old(self).buf@.len() > 0,
             j < data@.len(),
@@ -2624,9 +2632,9 @@ impl RequestStream {
             final(self).mode == old(self).mode,
             final(self).emitted@ == old(self).emitted@,
             final(self).done == old(self).done,
-            final(self).buf.floor() == old(self).buf.floor(),
-            // the push's new buffer: its floor (64) and 3 per byte held after it (ruling R8, sc-fill-fixed-cap)
-            r.1@ <= 10 * r.0 + 3 * old(self).buf@.len() + 88,
+            final(self).buf.cap() == old(self).buf.cap(),
+            // the header parse (at most 17), the push (2 per byte) and 1: no term in the bytes held
+            r.1@ <= 2 * r.0 + 18,
             // a call that goes on holds a full frame header (at most 16 bytes) or a complete frame
             r.0 < data@.len() - j ==> final(self).buf@.len() <= 16 || (rfc_frame_header(final(self).buf@) matches Some(
                 (h, _, len),
@@ -2662,10 +2670,15 @@ impl RequestStream {
         };
         let piece = slice_subrange(data, j, j + k);
         let ghost q0 = q@;
-        // sc-fill-fixed-cap: the push may copy the held bytes into a new zero-filled buffer (ruling R8)
-        let Ghost(wp) = self.buf.push_slice(piece);
+        // It fits: `buf` plus `piece` is at most one frame header or one HEADERS frame (REQ_BUF_CAP).
+        let _pr = self.buf.push_slice(piece);
+        let ghost wp: nat = match _pr {
+            Ok(w) => w@,
+            Err(_) => 0,
+        };
         self.all = Ghost(self.all@ + piece@);
         proof {
+            assert(_pr is Ok);
             if k < avail {
                 if let FrameHeader::Complete { len, hdr_len, .. } = fh {
                     lemma_header_extend(q0, piece@);
