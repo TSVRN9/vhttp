@@ -11,6 +11,7 @@
 use crate::codes::*;
 use crate::pl::*;
 use crypto::hkdf::*;
+use byteq::capvec::CapVec;
 use vstd::prelude::*;
 
 verus! {
@@ -44,20 +45,21 @@ pub fn hkdf_label(label: &[u8], context: &[u8], len: u16) -> (r: Vec<u8>)
         r@ == spec_hkdf_label(label@, context@, len as nat),
         r@.len() <= 2 + 1 + 255 + 1 + 255,
 {
-    let mut out: Vec<u8> = Vec::new();
-    put_u16(&mut out, len);
-    let mut full: Vec<u8> = Vec::new();
-    full.extend_from_slice(&LABEL_PREFIX);
-    full.extend_from_slice(label);
-    assert(full@ =~= LABEL_PREFIX@ + label@);
-    put_vec(&mut out, 255, &full);
-    put_vec(&mut out, 255, context);
+    // One exact buffer (9b4 T11): the length, the prefixed label, the context.
+    let n = 2 + 1 + 6 + label.len() + 1 + context.len();
+    let mut out: CapVec<u8> = CapVec::new(n);
+    out.push((len / 256) as u8);
+    out.push((len % 256) as u8);
+    out.push((6 + label.len()) as u8);
+    let _ = out.push_slice(&LABEL_PREFIX);
+    let _ = out.push_slice(label);
+    out.push(context.len() as u8);
+    let _ = out.push_slice(context);
     proof {
         assert(len_width(255) == 1);
-        assert(spec_be_bytes(len as nat, 2).len() == 2);
-        assert(spec_be_bytes(context@.len(), 1).len() == 1);
-        assert(spec_be_bytes((LABEL_PREFIX@ + label@).len(), 1).len() == 1);
+        assert(out@ =~= spec_hkdf_label(label@, context@, len as nat));
     }
+    let out = out.into_vec();
     out
 }
 

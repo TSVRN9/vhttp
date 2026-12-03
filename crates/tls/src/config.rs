@@ -225,6 +225,17 @@ impl ServerConfig {
         self.chains.len()
     }
 
+    /// Chain `i`'s signing key.
+    pub fn key_at(&self, i: usize) -> (r: &SigningKey)
+        requires
+            i < self@.len(),
+        ensures
+            r@ == self@[i as int].key,
+    {
+        assert(self@[i as int] == self.chains@[i as int]@);
+        &self.chains[i].key
+    }
+
     /// The scheme chain `i`'s key signs with.
     pub fn key_scheme_at(&self, i: usize) -> (r: u16)
         requires

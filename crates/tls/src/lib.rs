@@ -9,6 +9,7 @@ pub mod codes;
 pub mod config;
 pub mod ext;
 pub mod flight;
+pub mod flight_s;
 pub mod handshake;
 pub mod hs_machine;
 pub mod hkdf_label;

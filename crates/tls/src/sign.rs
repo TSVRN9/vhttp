@@ -3,6 +3,7 @@ use crate::codes::*;
 use crate::config::*;
 use crypto::ecdsa::*;
 use crypto::rsa::*;
+use byteq::capvec::CapVec;
 use vstd::prelude::*;
 
 verus! {
@@ -48,11 +49,14 @@ pub fn cv_content(th: &[u8; 32]) -> (r: Vec<u8>)
     ensures
         r@ == spec_cv_content(th@),
 {
-    let mut r: Vec<u8> = Vec::new();
+    // One exact buffer (9b4 T11): 64 spaces, the context string, the separator, the hash.
+    let mut r: CapVec<u8> = CapVec::new(130);
     let mut i: usize = 0;
     while i < 64
         invariant
             i <= 64,
+            r.wf(),
+            r.cap() == 130,
             r@ == Seq::new(i as nat, |_j| 0x20u8),
         decreases 64 - i,
     {
@@ -60,11 +64,11 @@ pub fn cv_content(th: &[u8; 32]) -> (r: Vec<u8>)
         i += 1;
         assert(r@ =~= Seq::new(i as nat, |_j| 0x20u8));
     }
-    r.extend_from_slice(&CV_SERVER_CONTEXT);
+    let _ = r.push_slice(&CV_SERVER_CONTEXT);
     r.push(0x00);
-    r.extend_from_slice(th);
+    let _ = r.push_slice(th);
     assert(r@ =~= spec_cv_content(th@));
-    r
+    r.into_vec()
 }
 
 fn sign_ecdsa(d: &[u8; 32], content: &Vec<u8>) -> (r: Option<Vec<u8>>)
@@ -81,11 +85,14 @@ fn sign_ecdsa(d: &[u8; 32], content: &Vec<u8>) -> (r: Option<Vec<u8>>)
             None
         },
         Some(rs) => {
-            let mut der = Vec::new();
-            serialize_ecdsa_der(&rs, &mut der);
+            proof {
+                lemma_ecdsa_der_len(rs@);
+            }
+            let mut der: CapVec<u8> = CapVec::new(ecdsa_der_len(&rs));
+            serialize_ecdsa_der_cap(&rs, &mut der);
             assert(spec_ecdsa_p256_sha256_sign(d@, content@) == Some(rs@));
             assert(der@ == spec_ecdsa_der(rs@));
-            Some(der)
+            Some(der.into_vec())
         },
     }
 }
