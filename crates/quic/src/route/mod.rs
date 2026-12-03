@@ -11,6 +11,8 @@ use crate::stateless::*;
 
 pub mod map;
 pub mod trie;
+pub mod key;
+pub mod hdr;
 
 verus! {
 
