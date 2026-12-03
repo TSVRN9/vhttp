@@ -1269,7 +1269,7 @@ impl<'a> ServerHandshake<'a> {
                 Ok((s2, evs)) => (r is Ok && final(self)@ == s2 && final(acc).deep_view() == old(
                     acc,
                 ).deep_view() + evs) || (r == Err::<(), u64>(ALERT_INTERNAL_ERROR)
-                    && s2.phase is WaitFinished),
+                    && s2.phase is WaitFinished && !crate::api::tls_cfg_ecdsa_only(old(self).cfg@)),
             },
             r is Ok ==> final(self).wf_core(),
     {
@@ -1402,7 +1402,17 @@ impl<'a> ServerHandshake<'a> {
                             rand,
                         ) {
                             Ok(x) => x,
-                            Err(e) => return Err(e),
+                            Err(e) => {
+                                proof {
+                                    // TLS-5: build_flight is exact for an ECDSA P-256 key, so an Err where the spec has a
+                                    // flight names a configured key that is not one.
+                                    if self.cfg@[chain as int].key is EcdsaP256 {
+                                        assert(spec_flight(self.cfg@, self.local_tp@, t, ch@, chain as nat, scheme,
+                                            share as nat, rand@) is Err);
+                                    }
+                                }
+                                return Err(e);
+                            },
                         };
                         self.phase = SpecPhase::WaitFinished;
                         self.ch1 = None;
@@ -1496,6 +1506,15 @@ impl<'a> ServerHandshake<'a> {
                     == old(ev).deep_view() + evs) || (r == Err::<(), u64>(ALERT_INTERNAL_ERROR)
                     && final(self)@ == spec_failed(s2, ALERT_INTERNAL_ERROR) && final(ev)@ == old(ev)@)
             }),
+            r matches Err(e) ==> crate::api::allowed_tls_err(
+                old(self).cfg_view(),
+                old(self).tp_view(),
+                old(self)@,
+                level,
+                data@,
+                rand@,
+                e,
+            ),
     {
         hide(spec_step);
         let ghost cfg = self.cfg@;
@@ -1586,6 +1605,7 @@ impl<'a> ServerHandshake<'a> {
                         if let Ok((s2, evs)) = spec_step(cfg, tp, s1, m@, rand@) {
                             assert(s_err.initial == s2.initial && s_err.handshake == s2.handshake);
                             assert(self@ == spec_failed(s2, ALERT_INTERNAL_ERROR));
+                            assert(crate::api::tls_signing_unavailable(cfg, level));
                         }
                     }
                     return Err(e);
