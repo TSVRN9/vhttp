@@ -1,5 +1,5 @@
 //! `Recovery` (wt-6 D1, D7, D9, D11, D13, D18; plan Task 4): the per-path slots, the per-space PTO, loss-time, probe
-//! and accounting state, the backlog of detected batches (a FIFO ring of fixed capacity `N` made once in `new`, §6.6),
+//! and accounting state, the backlog of detected batches (a FIFO ring of fixed capacity `N` = `MAX_RECORDS` made once in `new`, §6.6),
 //! and the teardown of discarded stores. Its view is `SpecRecovery`; its `wf` is `rec_inv` and `rec_acct` of the view
 //! plus the representation's own clauses, so every operation's view step is a `RecoveryApi` relation and
 //! `api::recovery_inv` carries the invariants across it.
@@ -42,8 +42,8 @@ pub open spec fn fifo_slot_bytes() -> nat {
     24
 }
 
-/// The FIFO's capacity: every batch holds a record, so at most `N` (`rec_inv`).
-pub const N: usize = 1024;
+/// The FIFO's capacity: every batch holds a record, so at most `N` = `MAX_RECORDS` (`rec_inv`).
+pub const FIFO_CAP: usize = 1024;
 
 /// One detected batch (D18): its records not yet processed, in packet-number order, with their views.
 pub struct Batch {
@@ -458,7 +458,7 @@ pub struct Recovery {
 impl Recovery {
     /// The ring's `j`-th batch.
     pub closed spec fn at(&self, j: int) -> Batch {
-        self.fifo@[(self.head + j) % (N as int)]
+        self.fifo@[(self.head + j) % (FIFO_CAP as int)]
     }
 
     pub closed spec fn backlog_v(&self) -> Seq<SpecRecBatch> {
@@ -498,14 +498,14 @@ impl Recovery {
         &&& 1 <= self.n <= MAX_PATHS
         &&& distinct(self.slots@, self.n as nat)
         &&& self.fifo.wf()
-        &&& self.fifo@.len() == N
-        &&& self.fifo.cap() == N
-        &&& self.head < N
-        &&& self.len <= N
+        &&& self.fifo@.len() == FIFO_CAP
+        &&& self.fifo.cap() == FIFO_CAP
+        &&& self.head < FIFO_CAP
+        &&& self.len <= FIFO_CAP
         &&& forall|j: int| 0 <= j < self.len ==> #[trigger] bwf(self.at(j))
         &&& forall|j: int| 1 <= j < self.len ==> (#[trigger] self.at(j)).next@ == 0
         &&& forall|j: int|
-            0 <= j < N && (j - self.head + N) % (N as int) >= self.len ==> #[trigger] blank_ok(self.fifo@[j])
+            0 <= j < FIFO_CAP && (j - self.head + FIFO_CAP) % (FIFO_CAP as int) >= self.len ==> #[trigger] blank_ok(self.fifo@[j])
         &&& tree_ok(self.td0)
         &&& tree_ok(self.td1)
         &&& self.space_gen[0] == 0 ==> self.td0 is None
@@ -609,19 +609,19 @@ impl Recovery {
         };
         let slots = [s0, s0, s0, s0];
         // `CapVec::new` writes every slot (R8).
-        tick(Tracked(b), (N + 1) as u64);
-        let mut fifo: CapVec<Batch> = CapVec::new(N);
+        tick(Tracked(b), (FIFO_CAP + 1) as u64);
+        let mut fifo: CapVec<Batch> = CapVec::new(FIFO_CAP);
         let mut i: usize = 0;
-        while i < N
+        while i < FIFO_CAP
             invariant
-                i <= N,
+                i <= FIFO_CAP,
                 fifo.wf(),
                 fifo@.len() == i,
-                fifo.cap() == N,
+                fifo.cap() == FIFO_CAP,
                 forall|j: int| 0 <= j < i ==> #[trigger] blank_ok(fifo@[j]),
                 old(b).n() >= 0x1_0000,
-                old(b).n() - b.n() == N + 2 + i,
-            decreases N - i,
+                old(b).n() - b.n() == FIFO_CAP + 2 + i,
+            decreases FIFO_CAP - i,
         {
             tick(Tracked(b), 1);
             fifo.push(Self::blank());
@@ -661,7 +661,7 @@ impl Recovery {
             assert(r.backlog_v() =~= Seq::<SpecRecBatch>::empty());
             assert(seq::<SentRecord>(None) =~= Seq::empty());
             assert forall|j: int|
-                0 <= j < N && (j - r.head + N) % (N as int) >= r.len implies #[trigger] blank_ok(r.fifo@[j]) by {}
+                0 <= j < FIFO_CAP && (j - r.head + FIFO_CAP) % (FIFO_CAP as int) >= r.len implies #[trigger] blank_ok(r.fifo@[j]) by {}
         }
         r
     }
@@ -1514,13 +1514,13 @@ impl Recovery {
     /// Ring positions: the `j`-th from `h` wraps once at most.
     proof fn lemma_ring_ix(h: int, j: int)
         requires
-            0 <= h < N,
-            0 <= j < N,
+            0 <= h < FIFO_CAP,
+            0 <= j < FIFO_CAP,
         ensures
-            (h + j) % (N as int) == if h + j < N {
+            (h + j) % (FIFO_CAP as int) == if h + j < FIFO_CAP {
                 h + j
             } else {
-                h + j - N
+                h + j - FIFO_CAP
             },
     {
     }
@@ -1529,17 +1529,17 @@ impl Recovery {
     proof fn lemma_ring_push(old: &Recovery, new: &Recovery, x: Batch)
         requires
             old.parts_ok(),
-            old.len < N,
+            old.len < FIFO_CAP,
             new.head == old.head,
             new.len == old.len + 1,
-            new.fifo@ == old.fifo@.update((old.head + old.len) % (N as int), x),
+            new.fifo@ == old.fifo@.update((old.head + old.len) % (FIFO_CAP as int), x),
         ensures
             forall|j: int| 0 <= j < old.len ==> #[trigger] new.at(j) == old.at(j),
             new.at(old.len as int) == x,
             new.backlog_v() == old.backlog_v().push(bview(x)),
             forall|j: int|
-                0 <= j < N && (j - new.head + N) % (N as int) >= new.len ==> #[trigger] new.fifo@[j] == old.fifo@[j]
-                    && (j - old.head + N) % (N as int) >= old.len,
+                0 <= j < FIFO_CAP && (j - new.head + FIFO_CAP) % (FIFO_CAP as int) >= new.len ==> #[trigger] new.fifo@[j] == old.fifo@[j]
+                    && (j - old.head + FIFO_CAP) % (FIFO_CAP as int) >= old.len,
     {
         let h = old.head as int;
         let l = old.len as int;
@@ -1548,9 +1548,9 @@ impl Recovery {
             Self::lemma_ring_ix(h, j);
         }
         assert(new.backlog_v() =~= old.backlog_v().push(bview(x)));
-        assert forall|j: int| 0 <= j < N && (j - new.head + N) % (N as int) >= new.len implies #[trigger] new.fifo@[j]
-            == old.fifo@[j] && (j - old.head + N) % (N as int) >= old.len by {
-            Self::lemma_ring_ix(0, if j - h + N < N { j - h + N } else { j - h });
+        assert forall|j: int| 0 <= j < FIFO_CAP && (j - new.head + FIFO_CAP) % (FIFO_CAP as int) >= new.len implies #[trigger] new.fifo@[j]
+            == old.fifo@[j] && (j - old.head + FIFO_CAP) % (FIFO_CAP as int) >= old.len by {
+            Self::lemma_ring_ix(0, if j - h + FIFO_CAP < FIFO_CAP { j - h + FIFO_CAP } else { j - h });
         }
     }
 
@@ -1599,7 +1599,7 @@ impl Recovery {
         tick(Tracked(b), 1);
         let i = Self::idx(k);
         let x = Batch { tree, space: i, gen: self.space_gen[i], lost, recs, next: Ghost(0) };
-        let p = (self.head + self.len) % N;
+        let p = (self.head + self.len) % FIFO_CAP;
         let _blank = self.fifo.replace(p, x);
         self.len = self.len + 1;
         if lost {
@@ -1637,7 +1637,7 @@ impl Recovery {
             x.next@ == 0,
             new.fifo.wf(),
             new.fifo.cap() == old.fifo.cap(),
-            new.fifo@ == old.fifo@.update((old.head + old.len) % (N as int), x),
+            new.fifo@ == old.fifo@.update((old.head + old.len) % (FIFO_CAP as int), x),
             new.head == old.head,
             new.len == old.len + 1,
             new.lost_n@ == if lost {
@@ -1682,7 +1682,7 @@ impl Recovery {
                 assert(new.at(j) == old.at(j));
             }
         }
-        assert forall|j: int| 0 <= j < N && (j - new.head + N) % (N as int) >= new.len implies #[trigger] blank_ok(
+        assert forall|j: int| 0 <= j < FIFO_CAP && (j - new.head + FIFO_CAP) % (FIFO_CAP as int) >= new.len implies #[trigger] blank_ok(
             new.fifo@[j],
         ) by {}
         assert forall|j: int| 0 <= j < 3 implies #[trigger] new.lost_n[j] == lost_cnt(
@@ -2043,7 +2043,7 @@ impl Recovery {
             forall|j: int| 1 <= j < old.len ==> #[trigger] new.at(j) == old.at(j),
             new.backlog_v() == old.backlog_v().update(0, bview(x)),
             forall|j: int|
-                0 <= j < N && (j - new.head + N) % (N as int) >= new.len ==> #[trigger] new.fifo@[j] == old.fifo@[j],
+                0 <= j < FIFO_CAP && (j - new.head + FIFO_CAP) % (FIFO_CAP as int) >= new.len ==> #[trigger] new.fifo@[j] == old.fifo@[j],
     {
         let h = old.head as int;
         Self::lemma_ring_ix(h, 0);
@@ -2051,9 +2051,9 @@ impl Recovery {
             Self::lemma_ring_ix(h, j);
         }
         assert(new.backlog_v() =~= old.backlog_v().update(0, bview(x)));
-        assert forall|j: int| 0 <= j < N && (j - new.head + N) % (N as int) >= new.len implies #[trigger] new.fifo@[j]
+        assert forall|j: int| 0 <= j < FIFO_CAP && (j - new.head + FIFO_CAP) % (FIFO_CAP as int) >= new.len implies #[trigger] new.fifo@[j]
             == old.fifo@[j] by {
-            Self::lemma_ring_ix(0, if j - h + N < N { j - h + N } else { j - h });
+            Self::lemma_ring_ix(0, if j - h + FIFO_CAP < FIFO_CAP { j - h + FIFO_CAP } else { j - h });
         }
     }
 
@@ -2063,14 +2063,14 @@ impl Recovery {
             old.parts_ok(),
             old.len > 0,
             blank_ok(x),
-            new.head == (old.head + 1) % (N as int),
+            new.head == (old.head + 1) % (FIFO_CAP as int),
             new.len == old.len - 1,
             new.fifo@ == old.fifo@.update(old.head as int, x),
         ensures
             forall|j: int| 0 <= j < new.len ==> #[trigger] new.at(j) == old.at(j + 1),
             new.backlog_v() == old.backlog_v().skip(1),
             forall|j: int|
-                0 <= j < N && (j - new.head + N) % (N as int) >= new.len ==> #[trigger] blank_ok(new.fifo@[j]),
+                0 <= j < FIFO_CAP && (j - new.head + FIFO_CAP) % (FIFO_CAP as int) >= new.len ==> #[trigger] blank_ok(new.fifo@[j]),
     {
         let h = old.head as int;
         Self::lemma_ring_ix(h, 1);
@@ -2079,12 +2079,12 @@ impl Recovery {
             Self::lemma_ring_ix(new.head as int, j);
         }
         assert(new.backlog_v() =~= old.backlog_v().skip(1));
-        assert forall|j: int| 0 <= j < N && (j - new.head + N) % (N as int) >= new.len implies #[trigger] blank_ok(
+        assert forall|j: int| 0 <= j < FIFO_CAP && (j - new.head + FIFO_CAP) % (FIFO_CAP as int) >= new.len implies #[trigger] blank_ok(
             new.fifo@[j],
         ) by {
             if j != h {
-                Self::lemma_ring_ix(0, if j - h + N < N { j - h + N } else { j - h });
-                Self::lemma_ring_ix(0, if j - new.head + N < N { j - new.head + N } else { j - new.head });
+                Self::lemma_ring_ix(0, if j - h + FIFO_CAP < FIFO_CAP { j - h + FIFO_CAP } else { j - h });
+                Self::lemma_ring_ix(0, if j - new.head + FIFO_CAP < FIFO_CAP { j - new.head + FIFO_CAP } else { j - new.head });
                 assert(blank_ok(old.fifo@[j]));
             }
         }
@@ -2215,7 +2215,7 @@ impl Recovery {
         &&& new.td0 is None
         &&& new.td1 is None
         &&& new.fifo.wf()
-        &&& new.fifo.cap() == N
+        &&& new.fifo.cap() == FIFO_CAP
     }
 
     /// The front batch kept, one record further on.
@@ -2280,7 +2280,7 @@ impl Recovery {
         assert forall|j: int| 1 <= j < new.len implies (#[trigger] new.at(j)).next@ == 0 by {
             assert(new.at(j) == old.at(j));
         }
-        assert forall|j: int| 0 <= j < N && (j - new.head + N) % (N as int) >= new.len implies #[trigger] blank_ok(
+        assert forall|j: int| 0 <= j < FIFO_CAP && (j - new.head + FIFO_CAP) % (FIFO_CAP as int) >= new.len implies #[trigger] blank_ok(
             new.fifo@[j],
         ) by {
             assert(new.fifo@[j] == old.fifo@[j]);
@@ -2322,7 +2322,7 @@ impl Recovery {
             bv.next + 1 == bv.records.len(),
             live == (bv.gen == old.space_gen[bv.space as int]),
             Self::front_common(old, new, if live { pump_account(old.v(), bv, r, now) } else { old.v() }),
-            new.head == (old.head + 1) % (N as int),
+            new.head == (old.head + 1) % (FIFO_CAP as int),
             new.len == old.len - 1,
             new.lost_n@ == if live && bv.lost {
                 old.lost_n@.update(bv.space as int, (old.lost_n[bv.space as int] - 1) as u64)
@@ -2331,8 +2331,8 @@ impl Recovery {
             },
             new.fifo@[old.head as int] == old.fifo@[old.head as int] || true,
             blank_ok(new.fifo@[old.head as int]),
-            forall|j: int| 0 <= j < N && j != old.head ==> #[trigger] new.fifo@[j] == old.fifo@[j],
-            new.fifo@.len() == N,
+            forall|j: int| 0 <= j < FIFO_CAP && j != old.head ==> #[trigger] new.fifo@[j] == old.fifo@[j],
+            new.fifo@.len() == FIFO_CAP,
             distinct(s2, old.n as nat),
             s2.len() == 4,
             s3.len() == 4,
@@ -2575,7 +2575,7 @@ impl Recovery {
             proof {
                 lemma_tree_len(t2);
             }
-            self.head = (h + 1) % N;
+            self.head = (h + 1) % FIFO_CAP;
             self.len = self.len - 1;
             if live && lost {
                 proof {
@@ -2657,7 +2657,7 @@ impl Recovery {
 
     /// T7: the FIFO's slots, every held record's node and frame buffer (the batches' and the teardown's).
     pub closed spec fn mem_r(&self) -> nat {
-        (N as nat) * fifo_slot_bytes() + bseq_mem(Seq::new(self.len as nat, |j: int| self.at(j))) + entries_mem(
+        (FIFO_CAP as nat) * fifo_slot_bytes() + bseq_mem(Seq::new(self.len as nat, |j: int| self.at(j))) + entries_mem(
             seq(self.td0),
         ) + entries_mem(seq(self.td1))
     }
@@ -2697,7 +2697,7 @@ impl Recovery {
         assert(self.mem_r() == 1024 * 24 + bseq_mem(rs) + entries_mem(seq(self.td0)) + entries_mem(seq(self.td1)));
         assert(rec_mem_cap() == 1916928);
         assert(616 * (3 * 1024) + 1024 * 24 == 1916928);
-        assert((N as nat) * fifo_slot_bytes() == 1024 * 24);
+        assert((FIFO_CAP as nat) * fifo_slot_bytes() == 1024 * 24);
     }
 }
 
