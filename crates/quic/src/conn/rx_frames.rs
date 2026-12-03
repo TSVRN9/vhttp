@@ -412,7 +412,7 @@ impl Connection {
         requires
             old(self).wf(),
             rfc_ack_ranges_valid(a.largest, a.first_range, a.ranges@),
-            old(bud).n() >= (old(self).n_live() + 1) * c_gc() + c_part_op() * rec_frames(acked_of(a@, old(self).sent(k).inflight_spec())),
+            old(bud).n() >= (old(self).n_live() + 1) * c_gc() + c_ack_part() * rec_frames(acked_of(a@, old(self).sent(k).inflight_spec())),
         ensures
             final(self).paths == old(self).paths,
             final(self).wf(),
@@ -420,7 +420,7 @@ impl Connection {
             r matches Err(c) ==> c <= VARINT_MAX,
             final(self).n_live() <= old(self).n_live(),
             // The acknowledged frames' sending-part updates, one worker call each (L-QS-1; Q16, cat-C15-9b4).
-            old(bud).n() - final(bud).n() <= (old(self).n_live() - final(self).n_live()) * c_gc() + c_part_op() * rec_frames(acked_of(a@, old(self).sent(k).inflight_spec())),
+            old(bud).n() - final(bud).n() <= (old(self).n_live() - final(self).n_live()) * c_gc() + c_ack_part() * rec_frames(acked_of(a@, old(self).sent(k).inflight_spec())),
     {
         proof { reveal(parts::wf_pieces); reveal(parts::wf_pn); reveal(parts::wf_parts); }
         let ghost b0 = bud.n();
@@ -464,8 +464,8 @@ impl Connection {
                 self.n_live() <= old(self).n_live(),
                 acked@ == acked_of(a@, old(self).sent(k).inflight_spec()),
                 b0 == old(bud).n(),
-                b0 >= (old(self).n_live() + 1) * c_gc() + c_part_op() * rec_frames(acked@),
-                b0 - bud.n() <= (old(self).n_live() - self.n_live()) * c_gc() + c_part_op() * rec_frames(acked@.take(i as int)),
+                b0 >= (old(self).n_live() + 1) * c_gc() + c_ack_part() * rec_frames(acked@),
+                b0 - bud.n() <= (old(self).n_live() - self.n_live()) * c_gc() + c_ack_part() * rec_frames(acked@.take(i as int)),
             decreases acked@.len() - i,
         {
             proof { reveal(parts::wf_pieces); reveal(parts::wf_pn); reveal(parts::wf_parts); }
@@ -477,7 +477,7 @@ impl Connection {
             proof {
                 lemma_rec_frames_take(acked@, i as int);
                 lemma_rec_frames_le(acked@, i as int + 1);
-                lemma_ack_room(b0, u0, old(self).n_live(), n0, c_gc(), c_part_op(), rec_frames(acked@),
+                lemma_ack_room(b0, u0, old(self).n_live(), n0, c_gc(), c_ack_part(), rec_frames(acked@),
                     rec_frames(acked@.take(i as int)), acked@[i as int].frames@.len());
             }
             self.on_acked_record_b(
@@ -487,7 +487,7 @@ impl Connection {
                 Tracked(bud),
             );
             proof {
-                lemma_ack_step(b0, u0, bud.n(), old(self).n_live(), n0, self.n_live(), c_gc(), c_part_op(),
+                lemma_ack_step(b0, u0, bud.n(), old(self).n_live(), n0, self.n_live(), c_gc(), c_ack_part(),
                     rec_frames(acked@.take(i as int)), acked@[i as int].frames@.len());
             }
             i += 1;
@@ -505,14 +505,14 @@ impl Connection {
         requires
             old(self).wf(),
             pend_of(old(self).pend@, k) == frame_pieces(frames_view(frames@)).add(rest),
-            old(bud).n() >= (old(self).n_live() + 1) * c_gc() + c_part_op() * frames@.len(),
+            old(bud).n() >= (old(self).n_live() + 1) * c_gc() + c_ack_part() * frames@.len(),
         ensures
             final(self).paths == old(self).paths,
             final(self).wf(),
             final(self).frames_kept_np(*old(self)),
             final(self).pend@ == pend_with(old(self).pend@, k, rest),
             final(self).n_live() <= old(self).n_live(),
-            old(bud).n() - final(bud).n() <= (old(self).n_live() - final(self).n_live()) * c_gc() + c_part_op() * frames@.len(),
+            old(bud).n() - final(bud).n() <= (old(self).n_live() - final(self).n_live()) * c_gc() + c_ack_part() * frames@.len(),
     {
         let ghost b0 = bud.n();
         let ghost fv = frames_view(frames@);
@@ -532,8 +532,8 @@ impl Connection {
                 pend_kept_but(old(self).pend@, self.pend@, k),
                 self.n_live() <= old(self).n_live(),
                 b0 == old(bud).n(),
-                b0 >= (old(self).n_live() + 1) * c_gc() + c_part_op() * frames@.len(),
-                b0 - bud.n() <= (old(self).n_live() - self.n_live()) * c_gc() + c_part_op() * j,
+                b0 >= (old(self).n_live() + 1) * c_gc() + c_ack_part() * frames@.len(),
+                b0 - bud.n() <= (old(self).n_live() - self.n_live()) * c_gc() + c_ack_part() * j,
             decreases frames@.len() - j,
         {
             proof {
@@ -543,11 +543,11 @@ impl Connection {
             let ghost n0 = self.n_live();
             let ghost u0 = bud.n();
             proof {
-                lemma_ack_room(b0, u0, old(self).n_live(), n0, c_gc(), c_part_op(), frames@.len() as nat, j as nat, 1);
+                lemma_ack_room(b0, u0, old(self).n_live(), n0, c_gc(), c_ack_part(), frames@.len() as nat, j as nat, 1);
             }
             self.on_acked_frame_b(k, &frames[j], Tracked(bud));
             proof {
-                lemma_ack_step(b0, u0, bud.n(), old(self).n_live(), n0, self.n_live(), c_gc(), c_part_op(), j as nat, 1);
+                lemma_ack_step(b0, u0, bud.n(), old(self).n_live(), n0, self.n_live(), c_gc(), c_ack_part(), j as nat, 1);
             }
             j += 1;
         }

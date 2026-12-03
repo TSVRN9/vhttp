@@ -1649,7 +1649,7 @@ impl Connection {
             old(self).wf(),
             is_stream_layer_frame(f@),
             piece_of(f@) matches Some(key) ==> pend_of(old(self).pend@, k).count(key) > 0,
-            old(bud).n() >= c_part_op() + c_gc(),
+            old(bud).n() >= c_ack_part() + c_gc(),
         ensures
             final(self).paths == old(self).paths,
             final(self).wf(),
@@ -1667,7 +1667,7 @@ impl Connection {
             final(self).local_cids == old(self).local_cids,
             old(self).routing_kept(*final(self), k, f@),
             final(self).n_live() <= old(self).n_live(),
-            old(bud).n() - final(bud).n() <= c_part_op() + (old(self).n_live() - final(self).n_live()) * c_gc(),
+            old(bud).n() - final(bud).n() <= c_ack_part() + (old(self).n_live() - final(self).n_live()) * c_gc(),
     {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         let _ = k;  // the space, read by the proof only
@@ -1677,7 +1677,7 @@ impl Connection {
         let ghost np = pend_with(old(self).pend@, k, pend_of(old(self).pend@, k).sub(ms_of(piece_of(f@))));
         if let Some(s) = &mut self.streams {
             proof {
-                lemma_ack_send_cost_le(*s, f@);
+                lemma_ack_cost_le(*s, f@);
             }
             s.on_frame_acked_b(f, Tracked(bud));
         }
@@ -1692,7 +1692,7 @@ impl Connection {
         requires
             old(self).wf(),
             piece_of(f@) matches Some(key) ==> pend_of(old(self).pend@, k).count(key) > 0,
-            old(bud).n() >= c_part_op() + c_gc(),
+            old(bud).n() >= c_ack_part() + c_gc(),
         ensures
             final(self).paths == old(self).paths,
             final(self).wf(),
@@ -1710,7 +1710,7 @@ impl Connection {
             final(self).local_cids == old(self).local_cids,
             old(self).routing_kept(*final(self), k, f@),
             final(self).n_live() <= old(self).n_live(),
-            old(bud).n() - final(bud).n() <= c_part_op() + (old(self).n_live() - final(self).n_live()) * c_gc(),
+            old(bud).n() - final(bud).n() <= c_ack_part() + (old(self).n_live() - final(self).n_live()) * c_gc(),
     {
         match f {
             Frame::ResetStream { .. }
@@ -1734,7 +1734,7 @@ impl Connection {
             old(self).wf(),
             !is_stream_layer_frame(f@),
             piece_of(f@) matches Some(key) ==> pend_of(old(self).pend@, k).count(key) > 0,
-            old(bud).n() >= c_part_op(),
+            old(bud).n() >= c_ack_part(),
         ensures
             final(self).paths == old(self).paths,
             final(self).wf(),
@@ -1753,7 +1753,7 @@ impl Connection {
             old(self).routing_kept(*final(self), k, f@),
             final(self).streams == old(self).streams,
             // The CRYPTO context's set update (`on_data_acked_b`), one sending-part worker call (L-QS-1).
-            old(bud).n() - final(bud).n() <= c_part_op(),
+            old(bud).n() - final(bud).n() <= c_ack_part(),
     {
         proof { reveal(parts::wf_dcids); reveal(parts::wf_parts); }
         if let Frame::Crypto { .. } = f {
@@ -1791,7 +1791,7 @@ impl Connection {
             !is_stream_layer_frame(f@),
             f@ is Crypto,
             piece_of(f@) matches Some(key) ==> pend_of(old(self).pend@, k).count(key) > 0,
-            old(bud).n() >= c_part_op(),
+            old(bud).n() >= c_ack_part(),
         ensures
             final(self).paths == old(self).paths,
             final(self).wf(),
@@ -1810,7 +1810,7 @@ impl Connection {
             old(self).routing_kept(*final(self), k, f@),
             final(self).streams == old(self).streams,
             // The CRYPTO context's set update (`on_data_acked_b`), one sending-part worker call (L-QS-1).
-            old(bud).n() - final(bud).n() <= c_part_op(),
+            old(bud).n() - final(bud).n() <= c_ack_part(),
     {
         proof { reveal(parts::wf_parts); }
         proof {
@@ -1861,12 +1861,12 @@ impl Connection {
     }
 }
 
-/// One sending-part worker call of a well-formed part is at most `c_part_op()` (heights at most 126).
+/// One sending-part worker call of a well-formed part is at most `c_ack_part()` (heights at most 126).
 proof fn lemma_part_op_le(p: SendStream)
     requires
         p.wf(),
     ensures
-        c_ss1() * (p.ht() + 1) + c_ss2() * crate::ranges::MAX_FLUSH <= c_part_op(),
+        c_ss1() * (p.ht() + 1) + c_ss2() * crate::ranges::MAX_FLUSH <= c_ack_part(),
 {
     p.lemma_ht_le();
     assert(c_ss1() * (p.ht() + 1) <= c_ss1() * 127) by (nonlinear_arith)
@@ -1875,12 +1875,12 @@ proof fn lemma_part_op_le(p: SendStream)
     ;
 }
 
-/// `SendStream::on_data_acked_b` within `c_part_op()` (its height bound applied apart, for the rlimit).
+/// `SendStream::on_data_acked_b` within `c_ack_part()` (its height bound applied apart, for the rlimit).
 fn part_acked_b(p: &mut SendStream, off: u64, len: u64, fin: bool, Tracked(bud): Tracked<&mut Budget>)
     requires
         old(p).wf(),
         !is_reset(old(p).state()) && len > 0 ==> old(p).in_flight(off, len),
-        old(bud).n() >= c_part_op(),
+        old(bud).n() >= c_ack_part(),
     ensures
         final(p).td_nodes() == old(p).td_nodes(),
         final(p).td_window() == old(p).td_window(),
@@ -1908,7 +1908,7 @@ fn part_acked_b(p: &mut SendStream, off: u64, len: u64, fin: bool, Tracked(bud):
             && final(p).ranges_held() == old(p).ranges_held() && final(p).state() == old(p).state()
             && final(p).acked_base_spec() == old(p).acked_base_spec(),
         len == 0 ==> final(p).flight_spec() == old(p).flight_spec(),
-        old(bud).n() - final(bud).n() <= c_part_op(),
+        old(bud).n() - final(bud).n() <= c_ack_part(),
 {
     proof {
         lemma_part_op_le(*p);
