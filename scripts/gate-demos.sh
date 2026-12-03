@@ -494,7 +494,7 @@ ccb=$tmp/cost/crates/byteq/src
 cct=$tmp/cost/crates/quictls/src
 cfresh() {
   rm -rf "${tmp:?}/cost"; mkdir -p "$ccq" "$ccb" "$cct"
-  cp "$root/crates/quic/src/frags.rs" "$root/crates/quic/src/crypto_stream.rs" "$ccq/"
+  mkdir -p "$ccq/frags"; cp "$root"/crates/quic/src/frags/*.rs "$ccq/frags/"; cp "$root/crates/quic/src/crypto_stream.rs" "$ccq/"
   mkdir -p "$ccq/conn"; cp "$root/crates/quic/src/conn/mod.rs" "$ccq/conn/"
   cp "$root/crates/quic/src/pipeline.rs" "$root/crates/quic/src/streams.rs" "$root/crates/quic/src/recv_stream.rs" "$ccq/"
   cp "$root/crates/quic/src/ack_track.rs" "$ccq/"
@@ -504,46 +504,46 @@ cfresh() {
 cc() { "$root/scripts/cost-charge.sh" "$tmp/cost"; }
 cfresh
 expect_pass "cost-charge: an unchanged copy" cc
-sed -i '/^            work <= 1 + n + j,$/d' "$ccq/frags.rs"
-wl=$(grep -n '^    while j < n$' "$ccq/frags.rs" | cut -d: -f1)
+sed -i '/^            work <= 1 + n + j,$/d' "$ccq/frags/insert.rs"
+wl=$(grep -n '^    while j < n$' "$ccq/frags/insert.rs" | cut -d: -f1)
 [ -n "$wl" ] || die "cost-charge demo: fill's while not found in the copy"
-expect_fail "cost-charge: a while whose invariant lacks work" "crates/quic/src/frags.rs:$wl: while without an invariant naming work" cc
+expect_fail "cost-charge: a while whose invariant lacks work" "crates/quic/src/frags/insert.rs:$wl: while without an invariant naming work" cc
 cfresh
 sed -i 's|^} // verus!$|fn depth<V>(t: \&Tree<V>) -> (r: u64)\n    decreases *t,\n{\n    match t {\n        None => 0,\n        Some(b) => depth(\&b.left),\n    }\n}\n\n} // verus!|' "$ccb/avl.rs"
 expect_fail "cost-charge: a recursive exec fn without a Ghost<nat> return" "depth recurses but returns no named Ghost<nat> cost" cc
 cfresh
-sed -i 's/^        r\.2@ <= 2 \* n + 1,$/        true,/' "$ccq/frags.rs"
+sed -i 's/^        r\.2@ <= 2 \* n + 1,$/        true,/' "$ccq/frags/insert.rs"
 expect_fail "cost-charge: a loop whose ensures do not read its cost" "fill loops but its ensures do not read its cost r.2@" cc
 # once <ERE> <file>: the demo's sed anchor is exactly one line of the copy.
 once() { [ "$(grep -cE -- "$1" "$2")" = 1 ] || die "cost-charge demo: '$1' is not exactly one line of $2"; }
-fw=$(grep -n '^    while j < n$' "$ccq/frags.rs" | cut -d: -f1)
+fw=$(grep -n '^    while j < n$' "$ccq/frags/insert.rs" | cut -d: -f1)
 [ -n "$fw" ] || die "cost-charge demo: fill's while not found in the copy"
 cfresh
-once '^            work = work \+ 1;$' "$ccq/frags.rs"
-sed -i '/^            work = work + 1;$/d' "$ccq/frags.rs"
-expect_fail "cost-charge: fill's while without its charge (review I1)" "crates/quic/src/frags.rs:$fw: while whose body does not charge work" cc
+once '^            work = work \+ 1;$' "$ccq/frags/insert.rs"
+sed -i '/^            work = work + 1;$/d' "$ccq/frags/insert.rs"
+expect_fail "cost-charge: fill's while without its charge (review I1)" "crates/quic/src/frags/insert.rs:$fw: while whose body does not charge work" cc
 cfresh
-sed -i 's/^            work = work + 1;$/            work = work + 0;/' "$ccq/frags.rs"
-expect_fail "cost-charge: fill's charge made + 0" "crates/quic/src/frags.rs:$fw: while whose body does not charge work" cc
+sed -i 's/^            work = work + 1;$/            work = work + 0;/' "$ccq/frags/insert.rs"
+expect_fail "cost-charge: fill's charge made + 0" "crates/quic/src/frags/insert.rs:$fw: while whose body does not charge work" cc
 cfresh
-once '^            work = work \+ cp \+ cw \+ c \+ 1;$' "$ccq/frags.rs"
-sed -i '/^            work = work + cp + cw + c + 1;$/d' "$ccq/frags.rs"
+once '^            work = work \+ cp \+ cw \+ c \+ 1;$' "$ccq/frags/take.rs"
+sed -i '/^            work = work + cp + cw + c + 1;$/d' "$ccq/frags/take.rs"
 expect_fail "cost-charge: take_run's in-loop charge deleted (review I1)" "take_run drops the cost cp binds from pop_min" cc
 cfresh
-once '^        work = work \+ c0 \+ c3;$' "$ccq/frags.rs"
-sed -i 's/^        work = work + c0 + c3;$/        work = work + c0;/' "$ccq/frags.rs"
+once '^        work = work \+ c0 \+ c3;$' "$ccq/frags/insert.rs"
+sed -i 's/^        work = work + c0 + c3;$/        work = work + c0;/' "$ccq/frags/insert.rs"
 expect_fail "cost-charge: open_up drops gather's cost" "open_up drops the cost c3 binds from gather" cc
 cfresh
-once '^    let \(t2, Ghost\(_p\), Ghost\(c2\)\) = rebuild\(' "$ccq/frags.rs"
-sed -i 's/^    let (t2, Ghost(_p), Ghost(c2)) = rebuild(/    let (t2, Ghost(_p), c2) = rebuild(/' "$ccq/frags.rs"
+once '^    let \(t2, Ghost\(_p\), Ghost\(c2\)\) = rebuild\(' "$ccq/frags/insert.rs"
+sed -i 's/^    let (t2, Ghost(_p), Ghost(c2)) = rebuild(/    let (t2, Ghost(_p), c2) = rebuild(/' "$ccq/frags/insert.rs"
 expect_fail "cost-charge: merge binds rebuild's cost as a plain name" "merge does not bind the cost rebuild returns as Ghost(x)" cc
 cfresh
-once '^} // verus!$' "$ccq/frags.rs"
-sed -i 's|^} // verus!$|fn fill_demo(q: \&mut byteq::queue::ByteQueue, s: \&[u8])\n    requires\n        old(q).wf(),\n        old(q)@.len() + s@.len() <= byteq::queue::MAX_QUEUE,\n{\n    q.push_slice(s);\n}\n\n} // verus!|' "$ccq/frags.rs"
+once '^} // verus!$' "$ccq/frags/insert.rs"
+sed -i 's|^} // verus!$|fn fill_demo(q: \&mut byteq::queue::ByteQueue, s: \&[u8])\n    requires\n        old(q).wf(),\n        old(q)@.len() + s@.len() <= byteq::queue::MAX_QUEUE,\n{\n    q.push_slice(s);\n}\n\n} // verus!|' "$ccq/frags/insert.rs"
 expect_fail "cost-charge: a quic receiver call drops byteq's ByteQueue::push_slice cost (9b2 ruling 1; 9b4 Task 6a)" "fill_demo drops the cost push_slice returns" cc
 cfresh
-once '^} // verus!$' "$ccq/frags.rs"
-sed -i 's|^} // verus!$|struct DemoW;\n\nimpl DemoW {\n    fn insert(f: \&mut Frags, lo: u64, off: u64, data: \&[u8])\n        requires\n            old(f).wf(),\n            off + data@.len() <= VARINT_MAX,\n    {\n        let Ghost(c) = f.insert_w(lo, off, data);\n        proof {\n            assert(c >= 0);\n        }\n    }\n}\n\n} // verus!|' "$ccq/frags.rs"
+once '^} // verus!$' "$ccq/frags/insert.rs"
+sed -i 's|^} // verus!$|struct DemoW;\n\nimpl DemoW {\n    fn insert(f: \&mut Frags, lo: u64, off: u64, data: \&[u8])\n        requires\n            old(f).wf(),\n            off + data@.len() <= VARINT_MAX,\n    {\n        let Ghost(c) = f.insert_w(lo, off, data);\n        proof {\n            assert(c >= 0);\n        }\n    }\n}\n\n} // verus!|' "$ccq/frags/insert.rs"
 expect_fail "cost-charge: an insert in another impl of frags.rs is no wrapper (keyed by impl path)" "DemoW::insert binds the cost insert_w returns but returns no Ghost<nat> cost and is not a public wrapper" cc
 cfresh
 printf 'pub fn outside_demo() -> u8 {\n    0\n}\n' > "$ccb/outside_demo.rs"
@@ -555,11 +555,11 @@ cfresh
 printf 'use vstd::prelude::*;\nuse crate::budget::Budget;\n\nverus! {\n\nfn spin_demo(n: u64, Tracked(b): Tracked<&mut Budget>) {\n    let mut i: u64 = 0;\n    while i < n\n        invariant\n            i <= n,\n        decreases n - i,\n    {\n        i = i + 1;\n    }\n}\n\n} // verus!\n' > "$ccb/spin_demo.rs"
 expect_pass "cost-charge: a byteq fn taking the Budget is skipped (Verus checks its cost equality)" cc
 cfresh
-once '^    let mut v: CapVec<u8> = CapVec::new\(n as usize\);$' "$ccq/frags.rs"
-sed -i 's/^    let mut v: CapVec<u8> = CapVec::new(n as usize);$/&\n    loop { break; }/' "$ccq/frags.rs"
+once '^    let mut v: CapVec<u8> = CapVec::new\(n as usize\);$' "$ccq/frags/insert.rs"
+sed -i 's/^    let mut v: CapVec<u8> = CapVec::new(n as usize);$/&\n    loop { break; }/' "$ccq/frags/insert.rs"
 expect_fail "cost-charge: a loop" "\`loop\` in fill: only \`while\` loops are checked" cc
 cfresh
-sed -i 's/^    let mut v: CapVec<u8> = CapVec::new(n as usize);$/&\n    for _x in 0..1u8 {}/' "$ccq/frags.rs"
+sed -i 's/^    let mut v: CapVec<u8> = CapVec::new(n as usize);$/&\n    for _x in 0..1u8 {}/' "$ccq/frags/insert.rs"
 expect_fail "cost-charge: a for" "\`for\` in fill: only \`while\` loops are checked" cc
 cfresh
 rm "$ccb/avl.rs"
@@ -655,12 +655,12 @@ rd=$root/target/realloc-demo
 rm -rf "$rd/ws"
 mkdir -p "$rd/ws"
 (cd "$root" && tar -cf - --exclude=target Cargo.toml Cargo.lock rust-toolchain.toml crates) | tar -C "$rd/ws" -xf - || die "realloc demo: cannot copy the workspace"
-# the last run left a patched quic build, older than frags.rs's restored mtime: touch it so cargo rebuilds quic.
-touch "$rd/ws/crates/quic/src/frags.rs"
+# the last run left a patched quic build, older than frags/insert.rs's restored mtime: touch it so cargo rebuilds quic.
+touch "$rd/ws/crates/quic/src/frags/insert.rs"
 rdt() { env CARGO_TARGET_DIR="$rd/target" cargo test --offline --locked -q --manifest-path "$rd/ws/Cargo.toml" -p quic --test crypto_cost; }
 expect_pass "crypto_cost: an unchanged workspace copy" rdt
-once '^    let mut v: CapVec<u8> = CapVec::new\(n as usize\);$' "$rd/ws/crates/quic/src/frags.rs"
-sed -i 's/^    let mut v: CapVec<u8> = CapVec::new(n as usize);$/    let mut v: CapVec<u8> = CapVec::new(0);/' "$rd/ws/crates/quic/src/frags.rs"
+once '^    let mut v: CapVec<u8> = CapVec::new\(n as usize\);$' "$rd/ws/crates/quic/src/frags/insert.rs"
+sed -i 's/^    let mut v: CapVec<u8> = CapVec::new(n as usize);$/    let mut v: CapVec<u8> = CapVec::new(0);/' "$rd/ws/crates/quic/src/frags/insert.rs"
 # Since scaffold Task 15's fixed-buffer CapVec a piece cannot grow: a too-small one refuses the push (Verus refuses it too).
 expect_fail "crypto_cost: fill's pieces made too small (CapVec::new(0))" "index out of bounds" rdt
 
