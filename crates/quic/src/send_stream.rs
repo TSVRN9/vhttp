@@ -3106,7 +3106,7 @@ impl SendStream {
         requires
             old(self).wf(),
             old(self).buffered_spec() + data@.len() <= old(self).cap_spec(),
-            old(bud).n() >= 2 * data@.len(),
+            old(bud).n() >= 2 * data@.len() + 2 * old(self).cap_spec() + 1,
         ensures
             final(self).ranges_held() == old(self).ranges_held(),
             final(self).td_nodes() == old(self).td_nodes(),
@@ -3134,7 +3134,7 @@ impl SendStream {
                 &&& final(self).reset_spec() == old(self).reset_spec()
             },
             final(self).flight_spec() == old(self).flight_spec(),
-            old(bud).n() - final(bud).n() <= 2 * data@.len(),
+            old(bud).n() - final(bud).n() <= 2 * data@.len() + 2 * old(self).cap_spec() + 1,
     {
         let open = match self.state {
             SendState::Ready | SendState::Send => true,
@@ -3149,6 +3149,8 @@ impl SendStream {
         }
         if data.len() > 0 && self.peak == 0 {
             let ghost v0 = self.buf@;
+            // The queue's allocation: `2·cap` zero-filled bytes and the allocation (ruling R8), charged here.
+            tick(Tracked(bud), 2 * self.cap as u64 + 1);
             self.buf = ByteQueue::new(self.cap);
             self.peak = self.cap as u64;
             assert(self.buf@ =~= v0);
