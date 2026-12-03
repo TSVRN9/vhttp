@@ -151,6 +151,8 @@ impl XSn {
         ensures
             final(self).wf(),
             final(self)@ == sn_step(old(self)@, b),
+            emit ==> final(self).l.kc@ == old(self).l.kc@.push(b),
+            !emit ==> final(self).l.kc@ == old(self).l.kc@,
     {
         let body = self.v.body(2);
         let mut emit = false;

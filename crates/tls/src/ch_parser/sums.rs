@@ -79,6 +79,11 @@ impl XL16 {
         ensures r as nat == if self@.sm.cm.n < u32::MAX as nat { self@.sm.cm.n } else { u32::MAX as nat },
     { self.sm.cm.cnt() }
 
+    pub fn in_body(&self, w: u32) -> (r: bool)
+        requires self.wf(), 1 <= w <= 2,
+        ensures r == vc_body(self@.v, w as nat),
+    { self.v.body(w) }
+
     /// `l16_step`. `ra` is the reference list's element at the compare's index.
     pub fn step(&mut self, b: u8, w: u32, tab: &SchemeTable, ra: Option<u16>)
         requires
