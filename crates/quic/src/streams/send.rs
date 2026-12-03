@@ -21,54 +21,52 @@ impl Streams {
             r as int == self.send_room_spec(id),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
-        let mut acc: u64 = 0;
         proof {
-            assert(self.entries@.take(0) =~= Seq::<Entry>::empty());
-            lemma_sum_prefix_le(self.entries@, 0);
             lemma_entries_bound(*self);
+            lemma_sum_prefix_le(self.entries@, 0);
+            assert(self.entries@.take(0) =~= Seq::<Entry>::empty());
         }
-        let (mut cur, _) = self.entries.em_first();
-        let ghost mut i: usize = 0;
-        while cur.is_some()
-            invariant
-                self.wf(),
-                i <= self.entries@.len(),
-                cur == (if i < self.entries@.len() {
-                    Some(self.entries@[i as int].id)
-                } else {
-                    None::<u64>
-                }),
-                acc == sum(self.entries@.take(i as int), 9),
-                acc <= self.tx_held(),
-            decreases self.entries@.len() - i,
-        {
-            proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
-            let k = cur.unwrap();
-            proof {
-                assert(entry_ok(self.entries@[i as int], self.rx_bidi, self.rx_uni));
-                lemma_sum_take(self.entries@, i as int, 9);
-                lemma_sum_prefix_le(self.entries@, i as int + 1);
-                lemma_entries_bound(*self);
-            }
-            let (ent, _) = self.entries.em_get(k, Ghost(i));
-            let b = match &ent.send {
-                Some(p) => p.reserved(),
-                None => 0,
-            };
-            acc = acc + b;
-            let (nx, _) = self.entries.em_next(k, Ghost(i));
-            cur = nx;
-            proof {
-                i = (i + 1) as usize;
-            }
-        }
-        proof {
-            assert(self.entries@.take(i as int) =~= self.entries@);
-        }
+        // The kept Σ of the reservations (`EntryMap::em_held`): O(1).
+        let acc = self.entries.em_held();
         let free = MAX_SEND_BUFFER - acc;
         let (found, Ghost(k), _) = self.find(id);
         if found {
             if let Some(p) = &self.entry(id, Ghost(k)).0.send {
+                proof {
+                    lemma_part_at(*self, k as int);
+                    lemma_sum_buf_le(self.entries@, k as int);
+                    assert(entry_ok(self.entries@[k as int], self.rx_bidi, self.rx_uni));
+                }
+                return p.room(free + p.held());
+            }
+            proof {
+                lemma_part_at(*self, k as int);
+            }
+        }
+        fresh_room(free)
+    }
+
+    /// `send_room` on the Budget API: the lookup and one read.
+    pub fn send_room_b(&self, id: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: u64)
+        requires
+            self.wf(),
+            old(bud).n() >= c_find() + c_swap(),
+        ensures
+            r as int == self.send_room_spec(id),
+            old(bud).n() - final(bud).n() <= c_find() + c_swap(),
+    {
+        proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
+        proof {
+            lemma_entries_bound(*self);
+            lemma_sum_prefix_le(self.entries@, 0);
+            assert(self.entries@.take(0) =~= Seq::<Entry>::empty());
+        }
+        // The kept Σ of the reservations (`EntryMap::em_held`): O(1).
+        let acc = self.entries.em_held();
+        let free = MAX_SEND_BUFFER - acc;
+        let (found, Ghost(k)) = self.find_b(id, Tracked(bud));
+        if found {
+            if let Some(p) = &self.entry_b(id, Ghost(k), Tracked(bud)).send {
                 proof {
                     lemma_part_at(*self, k as int);
                     lemma_sum_buf_le(self.entries@, k as int);
@@ -574,14 +572,14 @@ impl Streams {
         requires
             old(self).wf(),
             !old(self).failed_spec(),
-            old(bud).n() >= 2 * data@.len() + 2 * write_cap(*old(self), id) + 1 + c_find() + c_ins(),
+            old(bud).n() >= 2 * data@.len() + 2 * write_cap(*old(self), id) + 1 + c_find() + c_ins() + c_find() + c_swap(),
         ensures
             Self::write_ensures(*old(self), *final(self), id, data, fin, r),
-            old(bud).n() - final(bud).n() <= 2 * data@.len() + 2 * write_cap(*old(self), id) + 1 + c_find() + c_ins(),
+            old(bud).n() - final(bud).n() <= 2 * data@.len() + 2 * write_cap(*old(self), id) + 1 + c_find() + c_ins() + c_find() + c_swap(),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         // Before any swap, so a refusal changes nothing.
-        if data.len() as u64 > self.send_room(id) {
+        if data.len() as u64 > self.send_room_b(id, Tracked(bud)) {
             return Err(());
         }
         let ghost s0 = *self;

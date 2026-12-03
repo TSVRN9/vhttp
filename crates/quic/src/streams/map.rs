@@ -56,7 +56,7 @@ impl Streams {
             parts_kept(*old(self), *final(self)),
             forall|j: u64| #[trigger] final(self).tx_flight(j) == old(self).tx_flight(j),
             final(self).n_entries() == old(self).n_entries() + 1,
-            r@ <= c_ins(),
+            r@ <= c_open1(),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;
@@ -87,7 +87,8 @@ impl Streams {
             lemma_part_push(s0, *self, r as int, e);
             lemma_push_flight(s0, *self, r as int, e);
         }
-        Ghost(c)
+        // The map insert and the parts built (`c_pnew`).
+        Ghost(c + c_pnew())
     }
 
     //= https://www.rfc-editor.org/rfc/rfc9000#section-3.2
@@ -111,7 +112,7 @@ impl Streams {
             parts_kept(*old(self), *final(self)),
             forall|j: u64| #[trigger] final(self).tx_flight(j) == old(self).tx_flight(j),
             old(self).n_entries() <= final(self).n_entries(),
-            r@ <= (final(self).n_entries() - old(self).n_entries()) * c_ins(),
+            r@ <= (final(self).n_entries() - old(self).n_entries()) * c_open1(),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;
@@ -139,7 +140,7 @@ impl Streams {
                 parts_kept(s0, *self),
                 forall|j: u64| #[trigger] self.tx_flight(j) == s0.tx_flight(j),
                 s0.n_entries() <= self.n_entries(),
-                work <= (self.n_entries() - s0.n_entries()) * c_ins(),
+                work <= (self.n_entries() - s0.n_entries()) * c_open1(),
             decreases id + 4 - x,
         {
             proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
@@ -404,7 +405,7 @@ impl Streams {
             x % 4 == 0 || x % 4 == 2,
             x / 4 == old(self).ids.peer_opened_spec(x % 4 == 0),
             peer_id_allowed(x, old(self).ids.peer_limit_spec(x % 4 == 0)),
-            old(bud).n() >= c_ins(),
+            old(bud).n() >= c_open1(),
         ensures
             final(self).wf(),
             final(self).same_rest(*old(self)),
@@ -419,7 +420,7 @@ impl Streams {
             parts_kept(*old(self), *final(self)),
             forall|j: u64| #[trigger] final(self).tx_flight(j) == old(self).tx_flight(j),
             final(self).n_entries() == old(self).n_entries() + 1,
-            old(bud).n() - final(bud).n() <= c_ins(),
+            old(bud).n() - final(bud).n() <= c_open1(),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;
@@ -443,6 +444,8 @@ impl Streams {
             None
         };
         let e = Entry { id: x, recv: Some(recv), send, queued: false };
+        // The parts built (`c_pnew`), then the map insert.
+        tick(Tracked(bud), 2);
         let Ghost(r) = self.entries.em_insert_b(e, Tracked(bud));
         self.rtr = Ghost(self.rtr@.insert(x, Seq::empty()));
         proof {
@@ -452,7 +455,7 @@ impl Streams {
         }
     }
 
-    /// `open_to` on the Budget API: within `c_open()`, charged `c_ins()` per stream opened.
+    /// `open_to` on the Budget API: within `c_open()`, charged `c_open1()` per stream opened.
     pub(super) fn open_to_b(&mut self, id: u64, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
@@ -471,7 +474,7 @@ impl Streams {
             parts_kept(*old(self), *final(self)),
             forall|j: u64| #[trigger] final(self).tx_flight(j) == old(self).tx_flight(j),
             old(self).n_entries() <= final(self).n_entries(),
-            old(bud).n() - final(bud).n() <= (final(self).n_entries() - old(self).n_entries()) * c_ins(),
+            old(bud).n() - final(bud).n() <= (final(self).n_entries() - old(self).n_entries()) * c_open1(),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;
@@ -500,7 +503,7 @@ impl Streams {
                 forall|j: u64| #[trigger] self.tx_flight(j) == s0.tx_flight(j),
                 s0.n_entries() <= self.n_entries(),
                 b0 >= c_open(),
-                b0 - bud.n() <= (self.n_entries() - s0.n_entries()) * c_ins(),
+                b0 - bud.n() <= (self.n_entries() - s0.n_entries()) * c_open1(),
             decreases id + 4 - x,
         {
             proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }

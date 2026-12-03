@@ -1043,6 +1043,19 @@ impl SendStream {
         self.flight.lemma_wf();
     }
 
+    /// The part's reservation (`reserved()`: the queue's and the teardown slot's) is at most two full queues'.
+    pub proof fn lemma_res_le(&self)
+        requires
+            self.wf(),
+        ensures
+            self.held_spec() + res_of(self.td_window()) <= 2 * res_of(byteq::queue::MAX_QUEUE as nat),
+    {
+        self.lemma_td();
+        assert(self.peak as nat <= byteq::queue::MAX_QUEUE as nat);
+        lemma_res_mono(self.peak as nat, byteq::queue::MAX_QUEUE as nat);
+        lemma_res_mono(self.td_window(), byteq::queue::MAX_QUEUE as nat);
+    }
+
     /// `[off, off + len)` is a piece in flight, exactly.
     pub closed spec fn in_flight(&self, off: u64, len: u64) -> bool {
         off + len <= VARINT_MAX && self.flight@.contains((off, (off + len) as u64))
@@ -1630,6 +1643,7 @@ impl SendStream {
             old(self).wf(),
             old(self).buffered_spec() + data@.len() <= old(self).cap_spec(),
         ensures
+            final(self).cap_spec() == old(self).cap_spec(),
             final(self).ranges_held() == old(self).ranges_held(),
             final(self).td_nodes() == old(self).td_nodes(),
             final(self).td_window() == old(self).td_window(),
@@ -1698,6 +1712,7 @@ impl SendStream {
         requires
             old(self).wf(),
         ensures
+            final(self).cap_spec() == old(self).cap_spec(),
             final(self).td_nodes() == old(self).td_nodes(),
             final(self).td_window() == old(self).td_window(),
             final(self).wf(),
@@ -1730,6 +1745,7 @@ impl SendStream {
         requires
             old(self).wf(),
         ensures
+            final(self).cap_spec() == old(self).cap_spec(),
             final(self).td_nodes() == old(self).td_nodes(),
             final(self).td_window() == old(self).td_window(),
             final(self).wf(),
@@ -1767,6 +1783,7 @@ impl SendStream {
         requires
             old(self).wf(),
         ensures
+            final(self).cap_spec() == old(self).cap_spec(),
             final(self).td == old(self).td,
             final(self).td_w == old(self).td_w,
             final(self).wf(),
@@ -1843,6 +1860,7 @@ impl SendStream {
             old(self).lost@.len() > 0,
             !no_data(old(self).state),
         ensures
+            final(self).cap_spec() == old(self).cap_spec(),
             final(self).td == old(self).td,
             final(self).td_w == old(self).td_w,
             final(self).wf(),
@@ -1934,6 +1952,7 @@ impl SendStream {
                 self,
             ).lost@[0].0 - k >= FLOOR),
         ensures
+            final(self).cap_spec() == old(self).cap_spec(),
             *final(self) == (SendStream { lost: final(self).lost, flight: final(self).flight, ..*old(self) }),
             final(self).sets_ok(),
             final(self).flight_spec() == old(self).flight_spec().insert(
@@ -1991,6 +2010,7 @@ impl SendStream {
             old(self).lost@.len() == 0,
             !no_data(old(self).state),
         ensures
+            final(self).cap_spec() == old(self).cap_spec(),
             final(self).td == old(self).td,
             final(self).td_w == old(self).td_w,
             final(self).wf(),
@@ -2142,6 +2162,7 @@ impl SendStream {
             end - old(self).sent_end <= old(self).credit.available_spec(),
             end - old(self).sent_end >= FLOOR || (short && old(self).nslots < MAX_FLUSH),
         ensures
+            final(self).cap_spec() == old(self).cap_spec(),
             *final(self) == (SendStream {
                 flight: final(self).flight,
                 slots: final(self).slots,
@@ -2269,6 +2290,7 @@ impl SendStream {
             old(self).wf(),
             code <= VARINT_MAX,
         ensures
+            final(self).cap_spec() == old(self).cap_spec(),
             final(self).wf(),
             final(self).buffered_spec() <= old(self).buffered_spec(),
             final(self).held_spec() <= old(self).held_spec(),
@@ -2302,6 +2324,7 @@ impl SendStream {
             old(self).wf(),
             code <= VARINT_MAX,
         ensures
+            final(self).cap_spec() == old(self).cap_spec(),
             final(self).wf(),
             final(self).buffered_spec() <= old(self).buffered_spec(),
             final(self).held_spec() <= old(self).held_spec(),
@@ -2386,6 +2409,7 @@ impl SendStream {
         requires
             old(self).wf(),
         ensures
+            final(self).cap_spec() == old(self).cap_spec(),
             final(self).wf(),
             final(self).state() is ResetRecvd || final(self).state() is DataRecvd,
             final(self).pending_reset_spec() is None,
@@ -2433,6 +2457,7 @@ impl SendStream {
             old(self).wf(),
             crate::avl::c_pop() * 127 + 2 <= budget,
         ensures
+            final(self).cap_spec() == old(self).cap_spec(),
             final(self).wf(),
             final(self).same_but_td(*old(self)),
             final(self).td_nodes() <= old(self).td_nodes(),
@@ -2471,6 +2496,7 @@ impl SendStream {
             old(self).wf(),
             code <= VARINT_MAX,
         ensures
+            final(self).cap_spec() == old(self).cap_spec(),
             final(self).wf(),
             final(self).buffered_spec() <= old(self).buffered_spec(),
             final(self).held_spec() <= old(self).held_spec(),
@@ -2501,6 +2527,7 @@ impl SendStream {
         requires
             old(self).wf(),
         ensures
+            final(self).cap_spec() == old(self).cap_spec(),
             final(self).ranges_held() == old(self).ranges_held(),
             final(self).td_nodes() == old(self).td_nodes(),
             final(self).td_window() == old(self).td_window(),
@@ -2547,6 +2574,7 @@ impl SendStream {
         requires
             old(self).wf(),
         ensures
+            final(self).cap_spec() == old(self).cap_spec(),
             final(self).ranges_held() == old(self).ranges_held(),
             final(self).td_nodes() == old(self).td_nodes(),
             final(self).td_window() == old(self).td_window(),
@@ -2570,6 +2598,7 @@ impl SendStream {
         requires
             old(self).wf(),
         ensures
+            final(self).cap_spec() == old(self).cap_spec(),
             final(self).ranges_held() == old(self).ranges_held(),
             final(self).td_nodes() == old(self).td_nodes(),
             final(self).td_window() == old(self).td_window(),
@@ -2599,6 +2628,7 @@ impl SendStream {
         requires
             old(self).wf(),
         ensures
+            final(self).cap_spec() == old(self).cap_spec(),
             final(self).ranges_held() == old(self).ranges_held(),
             final(self).td_nodes() == old(self).td_nodes(),
             final(self).td_window() == old(self).td_window(),
@@ -2631,6 +2661,7 @@ impl SendStream {
             old(self).nslots <= MAX_FLUSH,
             disjoint(old(self).open_slots()),
         ensures
+            final(self).cap_spec() == old(self).cap_spec(),
             *final(self) == (SendStream { slots: final(self).slots, nslots: final(self).nslots, ..*old(self) }),
             r.0 <= old(self).nslots,
             final(self).nslots == old(self).nslots - r.0,
@@ -2722,6 +2753,7 @@ impl SendStream {
                     self,
                 ).acked_base,
         ensures
+            final(self).cap_spec() == old(self).cap_spec(),
             final(self).core(),
             final(self).sets_ok(),
             final(self).flush_to <= final(self).written,
@@ -2799,6 +2831,7 @@ impl SendStream {
             // D10 (b): conn hands back the edges of a piece it sent; checked past the Send/Data Sent gate.
             !is_reset(old(self).state()) && len > 0 ==> old(self).in_flight(off, len),
         ensures
+            final(self).cap_spec() == old(self).cap_spec(),
             final(self).td_nodes() == old(self).td_nodes(),
             final(self).td_window() == old(self).td_window(),
             final(self).wf(),
@@ -2839,6 +2872,7 @@ impl SendStream {
             old(self).wf(),
             !is_reset(old(self).state()) && len > 0 ==> old(self).in_flight(off, len),
         ensures
+            final(self).cap_spec() == old(self).cap_spec(),
             final(self).td == old(self).td,
             final(self).td_w == old(self).td_w,
             final(self).wf(),
@@ -2902,6 +2936,7 @@ impl SendStream {
             old(self).state is Send || old(self).state is DataSent,
             off < end <= VARINT_MAX,
         ensures
+            final(self).cap_spec() == old(self).cap_spec(),
             final(self).core(),
             final(self).sets_ok(),
             final(self).flush_to <= final(self).written,
@@ -2995,6 +3030,7 @@ impl SendStream {
             // D10 (b): conn hands back the edges of a piece it sent; checked past the Send/Data Sent gate.
             !is_reset(old(self).state()) && len > 0 ==> old(self).in_flight(off, len),
         ensures
+            final(self).cap_spec() == old(self).cap_spec(),
             final(self).td_nodes() == old(self).td_nodes(),
             final(self).td_window() == old(self).td_window(),
             final(self).wf(),
@@ -3030,6 +3066,7 @@ impl SendStream {
             old(self).wf(),
             !is_reset(old(self).state()) && len > 0 ==> old(self).in_flight(off, len),
         ensures
+            final(self).cap_spec() == old(self).cap_spec(),
             final(self).td == old(self).td,
             final(self).td_w == old(self).td_w,
             final(self).wf(),
@@ -3115,6 +3152,14 @@ impl SendStream {
 // ---- The budget forms (FD-7, T17-template.md): each `NAME_b` is `NAME` with its ghost cost replaced by ticks on
 // `bud`; the old fns above stay for the callers that have not converted.
 
+/// The data bytes of a polled chunk: what `poll_data_b` copies and charges (0 for none or a lone FIN).
+pub open spec fn chunk_len(r: Option<Chunk>) -> nat {
+    match r {
+        Some(c) => c@.data.len(),
+        None => 0,
+    }
+}
+
 impl SendStream {
     pub fn write_b(&mut self, data: &[u8], fin: bool, Tracked(bud): Tracked<&mut Budget>) -> (r: Result<(), ()>)
         requires
@@ -3122,6 +3167,7 @@ impl SendStream {
             old(self).buffered_spec() + data@.len() <= old(self).cap_spec(),
             old(bud).n() >= 2 * data@.len() + 2 * old(self).cap_spec() + 1,
         ensures
+            final(self).cap_spec() == old(self).cap_spec(),
             final(self).ranges_held() == old(self).ranges_held(),
             final(self).td_nodes() == old(self).td_nodes(),
             final(self).td_window() == old(self).td_window(),
@@ -3191,6 +3237,7 @@ impl SendStream {
             old(self).wf(),
             old(bud).n() >= c_ss1() * (old(self).ht() + 1) + c_ss2() * MAX_FLUSH + max_len,
         ensures
+            final(self).cap_spec() == old(self).cap_spec(),
             final(self).td_nodes() == old(self).td_nodes(),
             final(self).td_window() == old(self).td_window(),
             final(self).wf(),
@@ -3215,7 +3262,7 @@ impl SendStream {
                 (c@.off, (c@.off + c@.data.len()) as u64),
             )),
             final(self).flush_point() == old(self).flush_point(),
-            old(bud).n() - final(bud).n() <= c_ss1() * (old(self).ht() + 1) + c_ss2() * MAX_FLUSH + max_len,
+            old(bud).n() - final(bud).n() <= c_ss1() * (old(self).ht() + 1) + c_ss2() * MAX_FLUSH + chunk_len(r),
     {
         self.poll_data_w_b(max_len, conn_avail, Tracked(bud))
     }
@@ -3225,6 +3272,7 @@ impl SendStream {
             old(self).wf(),
             old(bud).n() >= c_ss1() * (old(self).ht() + 1) + c_ss2() * MAX_FLUSH + max_len,
         ensures
+            final(self).cap_spec() == old(self).cap_spec(),
             final(self).td == old(self).td,
             final(self).td_w == old(self).td_w,
             final(self).wf(),
@@ -3249,7 +3297,7 @@ impl SendStream {
                 (c@.off, (c@.off + c@.data.len()) as u64),
             )),
             final(self).flush_point() == old(self).flush_point(),
-            old(bud).n() - final(bud).n() <= c_ss1() * (old(self).ht() + 1) + c_ss2() * MAX_FLUSH + max_len,
+            old(bud).n() - final(bud).n() <= c_ss1() * (old(self).ht() + 1) + c_ss2() * MAX_FLUSH + chunk_len(r),
     {
         match self.state {
             SendState::DataRecvd | SendState::ResetSent | SendState::ResetRecvd => return None,
@@ -3277,6 +3325,7 @@ impl SendStream {
             !no_data(old(self).state),
             old(bud).n() >= c_ss1() * (old(self).ht() + 1) + max_len,
         ensures
+            final(self).cap_spec() == old(self).cap_spec(),
             final(self).td == old(self).td,
             final(self).td_w == old(self).td_w,
             final(self).wf(),
@@ -3303,7 +3352,7 @@ impl SendStream {
                 &&& r matches Some(c) ==> c@.data.len() == e - s || (c@.data.len() >= FLOOR && e - s
                     - c@.data.len() >= FLOOR)
             }),
-            old(bud).n() - final(bud).n() <= c_ss1() * (old(self).ht() + 1) + max_len,
+            old(bud).n() - final(bud).n() <= c_ss1() * (old(self).ht() + 1) + chunk_len(r),
     {
         let ghost s0 = *self;
         proof {
@@ -3363,6 +3412,7 @@ impl SendStream {
                 self,
             ).flight.ht() + 1),
         ensures
+            final(self).cap_spec() == old(self).cap_spec(),
             *final(self) == (SendStream { lost: final(self).lost, flight: final(self).flight, ..*old(self) }),
             final(self).sets_ok(),
             final(self).flight_spec() == old(self).flight_spec().insert(
@@ -3409,6 +3459,7 @@ impl SendStream {
             !no_data(old(self).state),
             old(bud).n() >= c_ss1() * (old(self).ht() + 1) + c_ss2() * MAX_FLUSH + max_len,
         ensures
+            final(self).cap_spec() == old(self).cap_spec(),
             final(self).td == old(self).td,
             final(self).td_w == old(self).td_w,
             final(self).wf(),
@@ -3431,7 +3482,7 @@ impl SendStream {
                 (c@.off, (c@.off + c@.data.len()) as u64),
             )),
             final(self).flush_point() == old(self).flush_point(),
-            old(bud).n() - final(bud).n() <= c_ss1() * (old(self).ht() + 1) + c_ss2() * MAX_FLUSH + max_len,
+            old(bud).n() - final(bud).n() <= c_ss1() * (old(self).ht() + 1) + c_ss2() * MAX_FLUSH + chunk_len(r),
     {
         let ghost s0 = *self;
         proof {
@@ -3493,6 +3544,7 @@ impl SendStream {
             end - old(self).sent_end >= FLOOR || (short && old(self).nslots < MAX_FLUSH),
             old(bud).n() >= c_rs() * (old(self).flight.ht() + 1),
         ensures
+            final(self).cap_spec() == old(self).cap_spec(),
             *final(self) == (SendStream {
                 flight: final(self).flight,
                 slots: final(self).slots,
@@ -3605,6 +3657,7 @@ impl SendStream {
             code <= VARINT_MAX,
             old(bud).n() >= c_sfree(),
         ensures
+            final(self).cap_spec() == old(self).cap_spec(),
             final(self).wf(),
             final(self).buffered_spec() <= old(self).buffered_spec(),
             final(self).held_spec() <= old(self).held_spec(),
@@ -3635,6 +3688,7 @@ impl SendStream {
             code <= VARINT_MAX,
             old(bud).n() >= c_sfree(),
         ensures
+            final(self).cap_spec() == old(self).cap_spec(),
             final(self).wf(),
             final(self).buffered_spec() <= old(self).buffered_spec(),
             final(self).held_spec() <= old(self).held_spec(),
@@ -3717,6 +3771,7 @@ impl SendStream {
             old(self).wf(),
             old(bud).n() >= c_sfree(),
         ensures
+            final(self).cap_spec() == old(self).cap_spec(),
             final(self).wf(),
             final(self).state() is ResetRecvd || final(self).state() is DataRecvd,
             final(self).pending_reset_spec() is None,
@@ -3749,6 +3804,7 @@ impl SendStream {
             crate::avl::c_pop() * 127 + 2 <= budget,
             old(bud).n() >= budget,
         ensures
+            final(self).cap_spec() == old(self).cap_spec(),
             final(self).wf(),
             final(self).same_but_td(*old(self)),
             final(self).td_nodes() <= old(self).td_nodes(),
@@ -3781,6 +3837,7 @@ impl SendStream {
             code <= VARINT_MAX,
             old(bud).n() >= c_sfree(),
         ensures
+            final(self).cap_spec() == old(self).cap_spec(),
             final(self).wf(),
             final(self).buffered_spec() <= old(self).buffered_spec(),
             final(self).held_spec() <= old(self).held_spec(),
@@ -3811,6 +3868,7 @@ impl SendStream {
             disjoint(old(self).open_slots()),
             old(bud).n() >= 2 * MAX_FLUSH + 1,
         ensures
+            final(self).cap_spec() == old(self).cap_spec(),
             *final(self) == (SendStream { slots: final(self).slots, nslots: final(self).nslots, ..*old(self) }),
             r <= old(self).nslots,
             final(self).nslots == old(self).nslots - r,
@@ -3900,6 +3958,7 @@ impl SendStream {
                 ).acked_base,
             old(bud).n() >= c_rs() * (old(self).acked.ht() + 1) + 2 * MAX_FLUSH + 3,
         ensures
+            final(self).cap_spec() == old(self).cap_spec(),
             final(self).core(),
             final(self).sets_ok(),
             final(self).flush_to <= final(self).written,
@@ -3972,6 +4031,7 @@ impl SendStream {
             !is_reset(old(self).state()) && len > 0 ==> old(self).in_flight(off, len),
             old(bud).n() >= c_ss1() * (old(self).ht() + 1) + c_ss2() * MAX_FLUSH,
         ensures
+            final(self).cap_spec() == old(self).cap_spec(),
             final(self).td_nodes() == old(self).td_nodes(),
             final(self).td_window() == old(self).td_window(),
             final(self).wf(),
@@ -4009,6 +4069,7 @@ impl SendStream {
             !is_reset(old(self).state()) && len > 0 ==> old(self).in_flight(off, len),
             old(bud).n() >= c_ss1() * (old(self).ht() + 1) + c_ss2() * MAX_FLUSH,
         ensures
+            final(self).cap_spec() == old(self).cap_spec(),
             final(self).td == old(self).td,
             final(self).td_w == old(self).td_w,
             final(self).wf(),
@@ -4068,6 +4129,7 @@ impl SendStream {
             off < end <= VARINT_MAX,
             old(bud).n() >= c_ss1() * (old(self).ht() + 1) + c_ss2() * MAX_FLUSH,
         ensures
+            final(self).cap_spec() == old(self).cap_spec(),
             final(self).core(),
             final(self).sets_ok(),
             final(self).flush_to <= final(self).written,
@@ -4153,6 +4215,7 @@ impl SendStream {
             !is_reset(old(self).state()) && len > 0 ==> old(self).in_flight(off, len),
             old(bud).n() >= c_ss1() * (old(self).ht() + 1) + c_ss2() * MAX_FLUSH,
         ensures
+            final(self).cap_spec() == old(self).cap_spec(),
             final(self).td_nodes() == old(self).td_nodes(),
             final(self).td_window() == old(self).td_window(),
             final(self).wf(),
@@ -4186,6 +4249,7 @@ impl SendStream {
             !is_reset(old(self).state()) && len > 0 ==> old(self).in_flight(off, len),
             old(bud).n() >= c_ss1() * (old(self).ht() + 1) + c_ss2() * MAX_FLUSH,
         ensures
+            final(self).cap_spec() == old(self).cap_spec(),
             final(self).td == old(self).td,
             final(self).td_w == old(self).td_w,
             final(self).wf(),

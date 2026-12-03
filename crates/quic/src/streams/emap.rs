@@ -419,6 +419,156 @@ fn tree_gt_b<V>(t: &avl::Tree<V>, k: u64, Tracked(bud): Tracked<&mut Budget>) ->
 pub(super) struct EntryMap {
     t: avl::Tree<Entry>,
     n: usize,
+    /// Σ of the entries' send reservations (`val(e, 9)`, `Streams::tx_held`), kept so `send_room` is O(1).
+    held: u64,
+}
+
+/// An entry's sending part, if any, is well formed and has the application streams' queue capacity.
+pub(super) open spec fn ent_ok(e: Entry) -> bool {
+    e.send matches Some(p) ==> p.wf() && p.cap_spec() == STREAM_SEND_CAP as nat
+}
+
+/// The most one entry reserves: two full queues' (`SendStream::lemma_res_le`).
+pub(super) open spec fn res_max() -> nat {
+    2 * res_of(byteq::queue::MAX_QUEUE as nat)
+}
+
+/// An entry's reservation (`val(e, 9)`). O(1).
+pub(super) fn ent_res(e: &Entry) -> (r: u64)
+    requires
+        ent_ok(*e),
+    ensures
+        r == val(*e, 9),
+{
+    match &e.send {
+        Some(p) => p.reserved(),
+        None => 0,
+    }
+}
+
+/// Reservations of well-formed entries: each within `res_max()` and the sum, the sum within `len · res_max()`.
+proof fn lemma_sum9(s: Seq<Entry>)
+    requires
+        forall|k: int| 0 <= k < s.len() ==> ent_ok(#[trigger] s[k]),
+    ensures
+        0 <= sum(s, 9) <= s.len() * res_max(),
+        forall|k: int| 0 <= k < s.len() ==> 0 <= #[trigger] val(s[k], 9) <= res_max(),
+        forall|k: int| 0 <= k < s.len() ==> val(#[trigger] s[k], 9) <= sum(s, 9),
+    decreases s.len(),
+{
+    assert forall|k: int| 0 <= k < s.len() implies 0 <= #[trigger] val(s[k], 9) <= res_max() by {
+        if let Some(p) = s[k].send {
+            p.lemma_res_le();
+        }
+    }
+    if s.len() > 0 {
+        let t = s.drop_last();
+        assert forall|k: int| 0 <= k < t.len() implies ent_ok(#[trigger] t[k]) by {
+            assert(t[k] == s[k]);
+        }
+        lemma_sum9(t);
+        assert(val(s.last(), 9) == val(s[s.len() - 1], 9));
+        assert forall|k: int| 0 <= k < s.len() implies val(#[trigger] s[k], 9) <= sum(s, 9) by {
+            if k < t.len() {
+                assert(t[k] == s[k]);
+                assert(val(t[k], 9) <= sum(t, 9));
+            }
+        }
+        assert(t.len() * res_max() + res_max() == s.len() * res_max()) by (nonlinear_arith)
+            requires
+                s.len() == t.len() + 1,
+        ;
+    }
+}
+
+/// The held sum after entry `i` of `v` becomes `e`: within a `u64`, every entry still well formed.
+proof fn lemma_upd_held(v: Seq<Entry>, i: int, e: Entry, h: int)
+    requires
+        forall|k: int| 0 <= k < v.len() ==> ent_ok(#[trigger] v[k]),
+        ent_ok(e),
+        0 <= i < v.len() <= max_entries(),
+        h == sum(v, 9),
+    ensures
+        forall|k: int| 0 <= k < v.len() ==> ent_ok(#[trigger] v.update(i, e)[k]),
+        val(v[i], 9) <= h,
+        sum(v.update(i, e), 9) == h - val(v[i], 9) + val(e, 9),
+        sum(v.update(i, e), 9) <= u64::MAX,
+{
+    lemma_sum9(v);
+    lemma_sum_update(v, i, e, 9);
+    let w = v.update(i, e);
+    assert forall|k: int| 0 <= k < v.len() implies ent_ok(#[trigger] w[k]) by {
+        if k != i {
+            assert(w[k] == v[k]);
+        }
+    }
+    lemma_sum9(w);
+    lemma_res_max(v.len());
+}
+
+/// `max_entries() + 1` reservations fit a `u64`.
+proof fn lemma_res_max(n: nat)
+    requires
+        n <= max_entries() + 1,
+    ensures
+        n * res_max() <= u64::MAX,
+{
+    assert(res_max() == 3_221_225_472) by (compute_only);
+    assert(max_entries() == 203) by (compute_only);
+    assert(n * res_max() <= 204 * 3_221_225_472) by (nonlinear_arith)
+        requires
+            n <= 204,
+            res_max() == 3_221_225_472,
+    ;
+}
+
+/// The held sum after inserting `e` at `r`: within a `u64`, every entry still well formed.
+proof fn lemma_ins_held(v: Seq<Entry>, r: int, e: Entry, h: int)
+    requires
+        forall|k: int| 0 <= k < v.len() ==> ent_ok(#[trigger] v[k]),
+        ent_ok(e),
+        0 <= r <= v.len() <= max_entries(),
+        h == sum(v, 9),
+    ensures
+        forall|k: int| 0 <= k < v.len() + 1 ==> ent_ok(#[trigger] v.insert(r, e)[k]),
+        sum(v.insert(r, e), 9) == h + val(e, 9),
+        sum(v.insert(r, e), 9) <= u64::MAX,
+{
+    lemma_sum_insert(v, r, e, 9);
+    lemma_ins_idx(v, r, e);
+    let w = v.insert(r, e);
+    assert forall|k: int| 0 <= k < v.len() + 1 implies ent_ok(#[trigger] w[k]) by {
+        if k < r {
+            assert(w[k] == v[k]);
+        } else if k > r {
+            assert(w[k] == v[k - 1]);
+        }
+    }
+    lemma_sum9(w);
+    lemma_res_max(w.len());
+}
+
+/// The held sum after removing entry `i`: every entry left well formed.
+proof fn lemma_rm_held(v: Seq<Entry>, i: int, h: int)
+    requires
+        forall|k: int| 0 <= k < v.len() ==> ent_ok(#[trigger] v[k]),
+        0 <= i < v.len(),
+        h == sum(v, 9),
+    ensures
+        forall|k: int| 0 <= k < v.len() - 1 ==> ent_ok(#[trigger] v.remove(i)[k]),
+        val(v[i], 9) <= h,
+        sum(v.remove(i), 9) == h - val(v[i], 9),
+{
+    lemma_sum9(v);
+    lemma_sum_remove(v, i, 9);
+    let w = v.remove(i);
+    assert forall|k: int| 0 <= k < v.len() - 1 implies ent_ok(#[trigger] w[k]) by {
+        if k < i {
+            assert(w[k] == v[k]);
+        } else {
+            assert(w[k] == v[k + 1]);
+        }
+    }
 }
 
 impl View for EntryMap {
@@ -463,6 +613,8 @@ impl EntryMap {
         &&& forall|i: int| 0 <= i < avl::seq(self.t).len() ==> (#[trigger] avl::seq(self.t)[i]).0 == avl::seq(
             self.t,
         )[i].1.id
+        &&& forall|i: int| 0 <= i < self@.len() ==> ent_ok(#[trigger] self@[i])
+        &&& self.held as int == sum(self@, 9)
     }
 
     /// The rank of the root's entry (`reap`'s, O(1) to reach).
@@ -485,6 +637,7 @@ impl EntryMap {
         ensures
             forall|i: int, j: int| #![trigger self@[i], self@[j]] 0 <= i < j < self@.len() ==> self@[i].id < self@[j].id,
             self.n_spec() == self@.len(),
+            forall|k: int| 0 <= k < self@.len() ==> ent_ok(#[trigger] self@[k]),
     {
         avl::lemma_wf_sorted(self.t);
         let s = avl::seq(self.t);
@@ -516,7 +669,7 @@ impl EntryMap {
             r.wf(),
             r@ == Seq::<Entry>::empty(),
     {
-        let r = EntryMap { t: None, n: 0 };
+        let r = EntryMap { t: None, n: 0, held: 0 };
         proof {
             assert(r@ =~= Seq::<Entry>::empty());
         }
@@ -530,6 +683,16 @@ impl EntryMap {
             self.wf() ==> r == self@.len(),
     {
         self.n
+    }
+
+    /// Σ of the entries' send reservations (`Streams::tx_held`). O(1).
+    pub(super) fn em_held(&self) -> (r: u64)
+        requires
+            self.wf(),
+        ensures
+            r == sum(self@, 9),
+    {
+        self.held
     }
 
     /// Whether stream `k` has an entry, and its rank if so: one descent and a compare.
@@ -639,10 +802,12 @@ impl EntryMap {
             i < old(self)@.len(),
             old(self)@[i as int].id == k,
             old(e).id == k,
+            ent_ok(*old(e)),
         ensures
             final(self).wf(),
             final(self)@ == old(self)@.update(i as int, *old(e)),
             *final(e) == old(self)@[i as int],
+            ent_ok(*final(e)),
             final(self).root_rank() == old(self).root_rank(),
             r@ <= c_swap(),
     {
@@ -651,7 +816,15 @@ impl EntryMap {
         }
         let ghost s0 = avl::seq(self.t);
         let ghost e0 = *e;
+        let ghost v0 = self@;
+        let r_in = ent_res(e);
         let Ghost(c) = tree_swap(&mut self.t, k, e, Ghost(i as int));
+        proof {
+            assert(*e == v0[i as int]);
+            lemma_upd_held(v0, i as int, e0, self.held as int);
+        }
+        let r_out = ent_res(e);
+        self.held = self.held - r_out + r_in;
         proof {
             let s1 = avl::seq(self.t);
             assert(s1 == s0.update(i as int, (k, e0)));
@@ -693,8 +866,11 @@ impl EntryMap {
     proof fn lemma_insert_view(m0: EntryMap, m1: EntryMap, a: Seq<(u64, Entry)>, b: Seq<(u64, Entry)>, e: Entry)
         requires
             m0.wf(),
+            m0@.len() <= max_entries(),
             avl::wf(m1.t),
             m1.n == m0.n + 1,
+            ent_ok(e),
+            m1.held as int == sum(m0@, 9) + val(e, 9),
             avl::seq(m0.t) == a + b,
             avl::seq(m1.t) == a + seq![(e.id, e)] + b,
         ensures
@@ -712,6 +888,8 @@ impl EntryMap {
             }
         }
         assert(m1@ =~= m0@.insert(na, e));
+        assert(m0@.len() == s0.len());
+        lemma_ins_held(m0@, na, e, sum(m0@, 9));
     }
 
     /// Inserts `e`, whose stream has no entry: `split` at its id, then `join` around it. Returns its rank.
@@ -720,6 +898,7 @@ impl EntryMap {
             old(self).wf(),
             old(self)@.len() <= max_entries(),
             !has_id(old(self)@, e.id),
+            ent_ok(e),
         ensures
             final(self).wf(),
             r.0@ <= old(self)@.len(),
@@ -745,9 +924,15 @@ impl EntryMap {
             }
         }
         let ghost ev = e;
+        let re = ent_res(&e);
+        proof {
+            lemma_ins_held(old(self)@, na, ev, self.held as int);
+            lemma_sum_insert(old(self)@, na, ev, 9);
+        }
         let (t2, Ghost(cj)) = avl::join(a, k, e, b);
         self.t = t2;
         self.n = self.n + 1;
+        self.held = self.held + re;
         proof {
             Self::lemma_insert_view(*old(self), *self, avl::seq(a), avl::seq(b), ev);
             assert(cj <= avl::c_join() * emap_ht1()) by (nonlinear_arith)
@@ -813,6 +998,12 @@ impl EntryMap {
         let (t2, Ghost(cj)) = avl::join2(a, b2);
         self.t = t2;
         self.n = self.n - 1;
+        proof {
+            assert(v == old(self)@[i as int]);
+            lemma_rm_held(old(self)@, i as int, old(self).held as int);
+        }
+        let rv = ent_res(&v);
+        self.held = self.held - rv;
         proof {
             let s1 = avl::seq(self.t);
             assert(avl::seq(b) == seq![(k2, v)] + avl::seq(b2));
@@ -973,6 +1164,12 @@ impl EntryMap {
         self.t = t2;
         self.n = self.n - 1;
         proof {
+            assert(v == old(self)@[old(self).root_rank()]);
+            lemma_rm_held(old(self)@, old(self).root_rank(), old(self).held as int);
+        }
+        let rv = ent_res(&v);
+        self.held = self.held - rv;
+        proof {
             let nl = avl::seq(l).len() as int;
             let s1 = avl::seq(self.t);
             assert(s0 == avl::seq(l) + seq![(x, v)] + avl::seq(r));
@@ -1097,11 +1294,13 @@ impl EntryMap {
             i < old(self)@.len(),
             old(self)@[i as int].id == k,
             old(e).id == k,
+            ent_ok(*old(e)),
             old(bud).n() >= c_swap(),
         ensures
             final(self).wf(),
             final(self)@ == old(self)@.update(i as int, *old(e)),
             *final(e) == old(self)@[i as int],
+            ent_ok(*final(e)),
             final(self).root_rank() == old(self).root_rank(),
             old(bud).n() - final(bud).n() <= c_swap(),
     {
@@ -1110,7 +1309,15 @@ impl EntryMap {
         }
         let ghost s0 = avl::seq(self.t);
         let ghost e0 = *e;
+        let ghost v0 = self@;
+        let r_in = ent_res(e);
         tree_swap_b(&mut self.t, k, e, Ghost(i as int), Tracked(bud));
+        proof {
+            assert(*e == v0[i as int]);
+            lemma_upd_held(v0, i as int, e0, self.held as int);
+        }
+        let r_out = ent_res(e);
+        self.held = self.held - r_out + r_in;
         proof {
             let s1 = avl::seq(self.t);
             assert(s1 == s0.update(i as int, (k, e0)));
@@ -1128,6 +1335,7 @@ impl EntryMap {
             old(self).wf(),
             old(self)@.len() <= max_entries(),
             !has_id(old(self)@, e.id),
+            ent_ok(e),
             old(bud).n() >= c_ins(),
         ensures
             final(self).wf(),
@@ -1173,9 +1381,15 @@ impl EntryMap {
             ;
         }
         let ghost ev = e;
+        let re = ent_res(&e);
+        proof {
+            lemma_ins_held(old(self)@, na, ev, self.held as int);
+            lemma_sum_insert(old(self)@, na, ev, 9);
+        }
         let t2 = avl::join_b(a, k, e, b, Tracked(bud));
         self.t = t2;
         self.n = self.n + 1;
+        self.held = self.held + re;
         proof {
             Self::lemma_insert_view(*old(self), *self, avl::seq(a), avl::seq(b), ev);
         }
@@ -1252,6 +1466,12 @@ impl EntryMap {
         let t2 = avl::join2_b(a, b2, Tracked(bud));
         self.t = t2;
         self.n = self.n - 1;
+        proof {
+            assert(v == old(self)@[i as int]);
+            lemma_rm_held(old(self)@, i as int, old(self).held as int);
+        }
+        let rv = ent_res(&v);
+        self.held = self.held - rv;
         proof {
             let s1 = avl::seq(self.t);
             assert(avl::seq(b) == seq![(k2, v)] + avl::seq(b2));
@@ -1380,6 +1600,12 @@ impl EntryMap {
         let t2 = avl::join2_b(l, r, Tracked(bud));
         self.t = t2;
         self.n = self.n - 1;
+        proof {
+            assert(v == old(self)@[old(self).root_rank()]);
+            lemma_rm_held(old(self)@, old(self).root_rank(), old(self).held as int);
+        }
+        let rv = ent_res(&v);
+        self.held = self.held - rv;
         proof {
             let nl = avl::seq(l).len() as int;
             let s1 = avl::seq(self.t);

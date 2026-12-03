@@ -1778,7 +1778,12 @@ pub open spec fn c_gc() -> nat {
 /// The most `open_to` charges: an insert (`c_ins`) per stream it opens, at most `max_entries()`, and one spare (its
 /// budget form's room for the last insert).
 pub open spec fn c_open() -> nat {
-    (max_entries() + 1) * c_ins()
+    (max_entries() + 1) * c_open1()
+}
+
+/// One implicit open: the map insert and the parts built (`c_pnew`).
+pub open spec fn c_open1() -> nat {
+    c_ins() + c_pnew()
 }
 
 /// What a frame costs its receiving part (`feed_recv`, 9b2 Task 10d item 4): STREAM's insert (`on_data`) and the
@@ -1815,6 +1820,27 @@ pub open spec fn c_dmap() -> nat {
     c_find() + 3 * c_swap() + c_rm() + 2
 }
 
+/// Every sending part has the application streams' queue capacity, so `write_b`'s `write_cap` is a constant.
+pub proof fn lemma_write_cap_le(s: Streams, id: u64)
+    requires
+        s.wf(),
+    ensures
+        write_cap(s, id) <= STREAM_SEND_CAP,
+{
+    s.entries.lemma_wf();
+    if has_id(s.entries@, id) {
+        let k = choose|k: int| 0 <= k < s.entries@.len() && (#[trigger] s.entries@[k]).id == id;
+        assert(ent_ok(s.entries@[k]));
+    }
+}
+
+/// What opening a stream builds besides its map node: the receiving part and, for a bidirectional stream, the sending
+/// part. Neither allocates (`Ring::new` makes no slot vector, `SendStream::new` no queue: both come with the first
+/// bytes, charged there), so each is one unit.
+pub open spec fn c_pnew() -> nat {
+    2
+}
+
 /// The map's cost constants as numbers, for conn's mirrors (`lemma_frame_unit`'s `c_gc` and `c_srx` bounds, `c_dsome`).
 pub proof fn lemma_map_costs()
     ensures
@@ -1823,8 +1849,8 @@ pub proof fn lemma_map_costs()
         c_ins() == 473,
         c_rm() == 616,
         c_gc() == 878,
-        c_open() == 96_492,
-        c_open() + c_find() + 3 * c_swap() == 96_537,
+        c_open() == 96_900,
+        c_open() + c_find() + 3 * c_swap() == 96_945,
         c_dmap() == 663,
         c_ack_part() == 50_885,
 {
@@ -1833,7 +1859,7 @@ pub proof fn lemma_map_costs()
     assert(c_ins() == 473) by (compute_only);
     assert(c_rm() == 616) by (compute_only);
     assert(c_gc() == 878) by (compute_only);
-    assert(c_open() == 96_492) by (compute_only);
+    assert(c_open() == 96_900) by (compute_only);
     assert(c_dmap() == 663) by (compute_only);
     assert(c_ack_part() == 50_885) by (compute_only);
 }
@@ -2552,13 +2578,13 @@ proof fn lemma_ins_step(w: nat, c: nat, n0: nat, n1: nat, n2: nat)
     requires
         n0 <= n1,
         w >= c,
-        w - c <= (n1 - n0) * c_ins(),
-        c <= c_ins(),
+        w - c <= (n1 - n0) * c_open1(),
+        c <= c_open1(),
         n2 == n1 + 1,
     ensures
-        w <= (n2 - n0) * c_ins(),
+        w <= (n2 - n0) * c_open1(),
 {
-    assert((n1 - n0) * c_ins() + c_ins() == (n2 - n0) * c_ins()) by (nonlinear_arith)
+    assert((n1 - n0) * c_open1() + c_open1() == (n2 - n0) * c_open1()) by (nonlinear_arith)
         requires
             n2 == n1 + 1,
     ;
@@ -2568,14 +2594,14 @@ proof fn lemma_ins_step(w: nat, c: nat, n0: nat, n1: nat, n2: nat)
 proof fn lemma_open_le(c: nat, n0: nat, n1: nat)
     requires
         n0 <= n1 <= max_entries(),
-        c <= (n1 - n0) * c_ins(),
+        c <= (n1 - n0) * c_open1(),
     ensures
         c <= c_open(),
 {
-    assert((n1 - n0) * c_ins() <= c_open()) by (nonlinear_arith)
+    assert((n1 - n0) * c_open1() <= c_open()) by (nonlinear_arith)
         requires
             n1 - n0 <= max_entries(),
-            c_open() == (max_entries() + 1) * c_ins(),
+            c_open() == (max_entries() + 1) * c_open1(),
     ;
 }
 
@@ -2583,24 +2609,24 @@ proof fn lemma_open_le(c: nat, n0: nat, n1: nat)
 proof fn lemma_open_le_b(b0: nat, b1: nat, n0: nat, n1: nat)
     requires
         n0 <= n1 <= max_entries(),
-        b0 - b1 <= (n1 - n0) * c_ins(),
+        b0 - b1 <= (n1 - n0) * c_open1(),
     ensures
         b0 - b1 <= c_open(),
 {
-    lemma_open_le(((n1 - n0) * c_ins()) as nat, n0, n1);
+    lemma_open_le(((n1 - n0) * c_open1()) as nat, n0, n1);
 }
 
 /// `open_to_b`'s charge so far, one more insert added.
 proof fn lemma_ins_step_b(b0: nat, b1: nat, b2: nat, n0: nat, n1: nat, n2: nat)
     requires
         n0 <= n1,
-        b0 - b1 <= (n1 - n0) * c_ins(),
-        b1 - b2 <= c_ins(),
+        b0 - b1 <= (n1 - n0) * c_open1(),
+        b1 - b2 <= c_open1(),
         n2 == n1 + 1,
     ensures
-        b0 - b2 <= (n2 - n0) * c_ins(),
+        b0 - b2 <= (n2 - n0) * c_open1(),
 {
-    assert((n1 - n0) * c_ins() + c_ins() == (n2 - n0) * c_ins()) by (nonlinear_arith)
+    assert((n1 - n0) * c_open1() + c_open1() == (n2 - n0) * c_open1()) by (nonlinear_arith)
         requires
             n2 == n1 + 1,
     ;
@@ -2611,14 +2637,14 @@ proof fn lemma_open_room(b0: nat, b1: nat, n0: nat, n1: nat)
     requires
         n0 <= n1 <= max_entries(),
         b0 >= c_open(),
-        b0 - b1 <= (n1 - n0) * c_ins(),
+        b0 - b1 <= (n1 - n0) * c_open1(),
     ensures
-        b1 >= c_ins(),
+        b1 >= c_open1(),
 {
-    assert((n1 - n0) * c_ins() + c_ins() <= c_open()) by (nonlinear_arith)
+    assert((n1 - n0) * c_open1() + c_open1() <= c_open()) by (nonlinear_arith)
         requires
             n1 - n0 <= max_entries(),
-            c_open() == (max_entries() + 1) * c_ins(),
+            c_open() == (max_entries() + 1) * c_open1(),
     ;
 }
 
@@ -4754,6 +4780,7 @@ fn poll_stream(
         },
         out_ok(s0, pre, budget, old(out)@, *old(room)),
     ensures
+        final(p).cap_spec() == old(p).cap_spec(),
         final(p).td_nodes() == old(p).td_nodes(),
         final(p).td_window() == old(p).td_window(),
         final(p).wf(),
@@ -4782,6 +4809,7 @@ fn poll_stream(
     }
     loop
         invariant
+            p.cap_spec() == p0.cap_spec(),
             p.td_nodes() == p0.td_nodes(),
             p.td_window() == p0.td_window(),
             p.wf(),
@@ -4874,6 +4902,7 @@ fn poll_chunk(
         best <= VARINT_MAX,
         hdr + rfc_varint_min_len(best) + best <= *old(room),
     ensures
+        final(p).cap_spec() == old(p).cap_spec(),
         final(p).td_nodes() == old(p).td_nodes(),
         final(p).td_window() == old(p).td_window(),
         final(p).wf(),
