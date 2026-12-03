@@ -482,25 +482,39 @@ pub(super) fn walk_run_b(t: &Tree<CapVec<u8>>, s: u64, c: u64, Ghost(lim): Ghost
 }
 
 
+/// `r` is the first position at or past `p` that is not held.
+pub open spec fn is_gap(m: Map<nat, u8>, p: nat, r: nat) -> bool {
+    p <= r && (forall|k: nat| p <= k < r ==> #[trigger] m.contains_key(k)) && !m.contains_key(r)
+}
+
 /// The first position at or past `p` that is not held (what `run_end_w` finds), which bounds its cost without reading
 /// its output.
 pub closed spec fn gap_of(m: Map<nat, u8>, p: nat) -> nat {
-    choose|r: nat| p <= r && (forall|k: nat| p <= k < r ==> #[trigger] m.contains_key(k)) && !m.contains_key(r)
+    choose|r: nat| #[trigger] is_gap(m, p, r)
 }
 
 /// A position not held, at or past `p`, exists below `hi` if one does at `hi`.
+#[verifier::spinoff_prover]
 proof fn lemma_gap_ex(m: Map<nat, u8>, p: nat, hi: nat)
     requires
         p <= hi,
         !m.contains_key(hi),
     ensures
-        exists|r: nat| p <= r && (forall|k: nat| p <= k < r ==> #[trigger] m.contains_key(k)) && !m.contains_key(r),
+        exists|r: nat| #[trigger] is_gap(m, p, r),
     decreases hi - p,
 {
     if m.contains_key(p) {
         lemma_gap_ex(m, p + 1, hi);
-        let r = choose|r: nat| p + 1 <= r && (forall|k: nat| p + 1 <= k < r ==> #[trigger] m.contains_key(k)) && !m.contains_key(r);
-        assert(p <= r && (forall|k: nat| p <= k < r ==> #[trigger] m.contains_key(k)) && !m.contains_key(r));
+        let r = choose|r: nat| #[trigger] is_gap(m, p + 1, r);
+        assert(is_gap(m, p, r)) by {
+            assert forall|k: nat| p <= k < r implies #[trigger] m.contains_key(k) by {
+                if k > p {
+                    assert(p + 1 <= k < r);
+                }
+            }
+        }
+    } else {
+        assert(is_gap(m, p, p));
     }
 }
 
@@ -519,6 +533,7 @@ impl Frags {
         assert(!self.view().contains_key(VARINT_MAX as nat));
         lemma_gap_ex(self.view(), p, VARINT_MAX as nat);
         let g = gap_of(self.view(), p);
+        assert(is_gap(self.view(), p, g));
         if g > VARINT_MAX {
             assert(self.view().contains_key(VARINT_MAX as nat));
         }
