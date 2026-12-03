@@ -12,19 +12,7 @@ impl<'a> QuicServer<'a> {
             old(self).wf(),
             crypto_held_ok(old(self).conn_spec()),
         ensures
-            final(self).wf(),
-            final(self).one_rtt_forgotten(),
-            app_grew(old(app)@, final(app)@),
-            // The memory bound after the datagram (D6): TLS was handed at least what it added at each level it
-            // reads, or the level is drained, or the connection closed and dropped its CRYPTO bytes; a slot holds
-            // one retired store.
-            crypto_held_ok(final(self).conn_spec()),
-            // The pipeline half (`pipeline::receive`, then `refeed_one_rtt` once TLS completes on this datagram;
-            // `c_pipe(d)` each), the CRYPTO reads handing TLS its bytes (two levels, then the refed 1-RTT one,
-            // each linear in `d`), the stash copy (`2d + 1`, only when there was no refeed), and the retires of
-            // completion and of a close. Excluded: TLS's own step (D14, 9b5), `h3.pump` (9b4), and the free of the
-            // stash this one replaces (one `CapVec<u8>` buffer, uncharged: cat-C15-semantic-cost, 9b4).
-            cost@ <= 2 * c_pipe(d.len() as nat) + 3 * (19 * d.len() + 5609) + 5 * c_retire(),
+            Self::receive_ensures(*old(self), *final(self), old(app)@, final(app)@, d@, cost),
     {
         hide(spec_on_crypto);
         let ghost mut work: nat = 0;

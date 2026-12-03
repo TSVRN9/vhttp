@@ -12,21 +12,7 @@ impl<'a> QuicServer<'a> {
             old(self).wf(),
             crypto_held_ok(old(self).conn_spec()),
         ensures
-            final(self).wf(),
-            crypto_held_ok(final(self).conn_spec()),
-            final(self).one_rtt_forgotten(),
-            r matches Some(q) ==> {
-                let l = final(self).conn_spec().out_log().last();
-                &&& final(self).conn_spec().out_log() == old(self).conn_spec().out_log().push(l)
-                &&& l.path == q
-                &&& final(out)@ == rfc_protect_datagram(l, old(self).keys_spec())
-                &&& final(out)@.len() <= out_datagram_len(l) <= MAX_DATAGRAM
-                &&& transmit_ok(old(self).conn_spec(), final(self).conn_spec(), l)
-            },
-            r is None ==> final(out)@ == Seq::<u8>::empty() && final(self).conn_spec().out_log()
-                == old(self).conn_spec().out_log() && final(self).conn_spec().acks_later(now),
-            now < u64::MAX && old(self).conn_spec().timers_later(now) ==> final(self).conn_spec().timers_later(now),
-            drained_kept(final(self).conn_spec(), old(self).conn_spec()),
+            Self::transmit_ensures(*old(self), *final(self), now, final(out)@, r),
     {
         let ghost c0 = self.h3.conn_spec();
         let r = quic::pipeline::transmit(self.h3.conn_mut(), now, &self.keys, out);
@@ -45,13 +31,7 @@ impl<'a> QuicServer<'a> {
             old(self).wf(),
             crypto_held_ok(old(self).conn_spec()),
         ensures
-            final(self).wf(),
-            crypto_held_ok(final(self).conn_spec()),
-            final(self).one_rtt_forgotten(),
-            app_grew(old(app)@, final(app)@),
-            now < u64::MAX ==> final(self).conn_spec().timers_later(now),
-            now <= final(self).conn_spec().now_spec(),
-            drained_kept(final(self).conn_spec(), old(self).conn_spec()),
+            Self::on_timeout_ensures(*old(self), *final(self), now, old(app)@, final(app)@),
     {
         let ghost c0 = self.h3.conn_spec();
         self.h3.on_timeout(now, rand, app);
@@ -69,11 +49,7 @@ impl<'a> QuicServer<'a> {
             old(self).wf(),
             crypto_held_ok(old(self).conn_spec()),
         ensures
-            final(self).wf(),
-            crypto_held_ok(final(self).conn_spec()),
-            final(self).one_rtt_forgotten(),
-            final(self).conn_spec().keeps_later(old(self).conn_spec()),
-            drained_kept(final(self).conn_spec(), old(self).conn_spec()),
+            Self::poll_cid_updates_ensures(*old(self), *final(self)),
     {
         let ghost c0 = self.h3.conn_spec();
         self.h3.conn_mut().poll_cid_updates(out);
@@ -92,11 +68,7 @@ impl<'a> QuicServer<'a> {
             old(self).wf(),
             crypto_held_ok(old(self).conn_spec()),
         ensures
-            final(self).wf(),
-            crypto_held_ok(final(self).conn_spec()),
-            final(self).one_rtt_forgotten(),
-            app_grew(old(app)@, final(app)@),
-            drained_kept(final(self).conn_spec(), old(self).conn_spec()),
+            Self::on_reset_candidate_ensures(*old(self), *final(self), old(app)@, final(app)@),
     {
         let ghost c0 = self.h3.conn_spec();
         self.h3.conn_mut().on_reset_candidate(tail, now);
@@ -120,11 +92,7 @@ impl<'a> QuicServer<'a> {
             old(self).wf(),
             crypto_held_ok(old(self).conn_spec()),
         ensures
-            final(self).wf(),
-            crypto_held_ok(final(self).conn_spec()),
-            final(self).one_rtt_forgotten(),
-            app_grew(old(app)@, final(app)@),
-            drained_kept(final(self).conn_spec(), old(self).conn_spec()),
+            Self::send_response_ensures(*old(self), *final(self), old(app)@, final(app)@, r),
     {
         let ghost c0 = self.h3.conn_spec();
         let r = self.h3.send_response(id, resp, app);

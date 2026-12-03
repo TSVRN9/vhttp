@@ -583,6 +583,126 @@ impl<'a> QuicServer<'a> {
         &&& self.keys_ok()
     }
 
+    // The op relations: each pub op's contract, which its ensures states as `Self::f_ensures(..)`.
+    pub open spec fn accept_ensures(app0: Seq<AppEvent>, app1: Seq<AppEvent>, d: Seq<u8>, res: (Option<QuicServer<'a>>, Ghost<nat>)) -> bool {
+        &&& (res.0 matches Some(q) ==> q.wf() && q.one_rtt_forgotten())
+        &&& app_grew(app0, app1)
+        &&& (res.0 matches Some(q) ==> crypto_held_ok(q.conn_spec()))
+        // The pipeline half (`accept_datagram`, `c_pipe(d)`), then TLS's first step on the datagram's
+        // CRYPTO bytes (`accept_run`). Excluded: the connection's construction (`Connection::accept`'s tables,
+        // the cost sweep's sites, 9b4), TLS's own step (D14, 9b5), `h3.pump` (9b4).
+        &&& res.1@ <= c_pipe(d.len() as nat) + 2 * (19 * d.len() + 5609) + 5 * c_retire()
+    }
+
+    pub open spec fn receive_ensures(old: QuicServer<'a>, new: QuicServer<'a>, app0: Seq<AppEvent>, app1: Seq<AppEvent>, d: Seq<u8>, cost: Ghost<nat>) -> bool {
+        &&& new.wf()
+        &&& new.one_rtt_forgotten()
+        &&& app_grew(app0, app1)
+        // The memory bound after the datagram (D6): TLS was handed at least what it added at each level it
+        // reads, or the level is drained, or the connection closed and dropped its CRYPTO bytes; a slot holds
+        // one retired store.
+        &&& crypto_held_ok(new.conn_spec())
+        // The pipeline half (`pipeline::receive`, then `refeed_one_rtt` once TLS completes on this datagram;
+        // `c_pipe(d)` each), the CRYPTO reads handing TLS its bytes (two levels, then the refed 1-RTT one,
+        // each linear in `d`), the stash copy (`2d + 1`, only when there was no refeed), and the retires of
+        // completion and of a close. Excluded: TLS's own step (D14, 9b5), `h3.pump` (9b4), and the free of the
+        // stash this one replaces (one `CapVec<u8>` buffer, uncharged: cat-C15-semantic-cost, 9b4).
+        &&& cost@ <= 2 * c_pipe(d.len() as nat) + 3 * (19 * d.len() + 5609) + 5 * c_retire()
+    }
+
+    pub open spec fn pump_backlog_ensures(old: QuicServer<'a>, new: QuicServer<'a>, app0: Seq<AppEvent>, app1: Seq<AppEvent>, res: (Ghost<nat>, Ghost<(nat, nat, nat)>)) -> bool {
+        &&& new.wf()
+        &&& new.one_rtt_forgotten()
+        &&& app_grew(app0, app1)
+        &&& crypto_held_ok(new.conn_spec())
+        // Progress (D13, as built): it frees a teardown node, delivers from the stream queue's head (its STREAM
+        // measure falls), takes at least one and at least `min(B_PUMP, pending_unread)` CRYPTO positions off the
+        // backlog (the unread bytes at the one level it feeds: the lowest at or above TLS's with any), or the
+        // connection leaves Open; the measure falls, so the shell's loop ends.
+        &&& old.has_backlog_spec() ==> res.1@.1 >= 1 || res.1@.2 >= 1 || (res.1@.0 >= 1 && res.1@.0 >= (if old.pending_unread() < B_PUMP {
+                old.pending_unread()
+            } else {
+                B_PUMP as nat
+            })) || (old.conn_spec().phase_spec() is Open && !(new.conn_spec().phase_spec() is Open))
+        &&& old.conn_spec().stream_backlog() ==> res.1@.2 >= 1
+        &&& old.has_backlog_spec() ==> new.backlog_measure() < old.backlog_measure()
+        // Its budgets: `B_PUMP` of STREAM delivery, `B_PUMP` of the popped stream's send-side slot reaping and
+        // `B_PUMP` of teardown (`Connection::backlog_step`, `B_PUMP + c_dsome()`), `B_PUMP`
+        // CRYPTO bytes read and the completing call's retires, the refed datagram's pipeline half
+        // (`refeed_one_rtt`, `c_pipe`) and 1-RTT read, a close's retires. Excluded: TLS's own step (D14,
+        // 9b5), `h3.pump` (9b4), and the drop of the refed stash (one `CapVec<u8>` buffer, uncharged:
+        // cat-C15-semantic-cost, 9b4).
+        &&& res.0@ <= (B_PUMP + c_dsome()) + (19 * B_PUMP + 5609 + 2 * c_retire()) + (c_pipe(MAX_UDP_PAYLOAD as nat)
+                + 19 * MAX_UDP_PAYLOAD + 5609) + 3 * c_retire()
+    }
+
+    pub open spec fn retire_closed_ensures(old: QuicServer<'a>, new: QuicServer<'a>, cost: Ghost<nat>) -> bool {
+        &&& new.wf()
+        &&& crypto_held_ok(new.conn_spec())
+        &&& new.one_rtt_forgotten()
+        // The shell calls it before each pump of a Closed connection: it never raises the measure, so the pumps
+        // still end (D13), and a Closed connection holds no stream, store or tree outside its teardown slots.
+        &&& new.backlog_measure() <= old.backlog_measure()
+        &&& new.conn_spec().phase_spec() == old.conn_spec().phase_spec()
+        &&& new.conn_spec().phase_spec() is Closed ==> new.conn_spec().closed_retired()
+        // The three stores' retires and the two spaces' discards. Excluded, as `Connection::discard` names them:
+        // each space's in-flight drain (`drain_inflight`) and recovery reset (`on_space_discarded`), the old receive
+        // state's drop and the CID update's push (Q27), the cost sweep's other sites (owner 9b4).
+        &&& cost@ <= 5 * c_retire()
+    }
+
+    pub open spec fn transmit_ensures(old: QuicServer<'a>, new: QuicServer<'a>, now: u64, out1: Seq<u8>, r: Option<PathId>) -> bool {
+        &&& new.wf()
+        &&& crypto_held_ok(new.conn_spec())
+        &&& new.one_rtt_forgotten()
+        &&& (r matches Some(q) ==> {
+                let l = new.conn_spec().out_log().last();
+                &&& new.conn_spec().out_log() == old.conn_spec().out_log().push(l)
+                &&& l.path == q
+                &&& out1 == rfc_protect_datagram(l, old.keys_spec())
+                &&& out1.len() <= out_datagram_len(l) <= MAX_DATAGRAM
+                &&& transmit_ok(old.conn_spec(), new.conn_spec(), l)
+            })
+        &&& r is None ==> out1 == Seq::<u8>::empty() && new.conn_spec().out_log()
+                == old.conn_spec().out_log() && new.conn_spec().acks_later(now)
+        &&& now < u64::MAX && old.conn_spec().timers_later(now) ==> new.conn_spec().timers_later(now)
+        &&& drained_kept(new.conn_spec(), old.conn_spec())
+    }
+
+    pub open spec fn on_timeout_ensures(old: QuicServer<'a>, new: QuicServer<'a>, now: u64, app0: Seq<AppEvent>, app1: Seq<AppEvent>) -> bool {
+        &&& new.wf()
+        &&& crypto_held_ok(new.conn_spec())
+        &&& new.one_rtt_forgotten()
+        &&& app_grew(app0, app1)
+        &&& now < u64::MAX ==> new.conn_spec().timers_later(now)
+        &&& now <= new.conn_spec().now_spec()
+        &&& drained_kept(new.conn_spec(), old.conn_spec())
+    }
+
+    pub open spec fn poll_cid_updates_ensures(old: QuicServer<'a>, new: QuicServer<'a>) -> bool {
+        &&& new.wf()
+        &&& crypto_held_ok(new.conn_spec())
+        &&& new.one_rtt_forgotten()
+        &&& new.conn_spec().keeps_later(old.conn_spec())
+        &&& drained_kept(new.conn_spec(), old.conn_spec())
+    }
+
+    pub open spec fn on_reset_candidate_ensures(old: QuicServer<'a>, new: QuicServer<'a>, app0: Seq<AppEvent>, app1: Seq<AppEvent>) -> bool {
+        &&& new.wf()
+        &&& crypto_held_ok(new.conn_spec())
+        &&& new.one_rtt_forgotten()
+        &&& app_grew(app0, app1)
+        &&& drained_kept(new.conn_spec(), old.conn_spec())
+    }
+
+    pub open spec fn send_response_ensures(old: QuicServer<'a>, new: QuicServer<'a>, app0: Seq<AppEvent>, app1: Seq<AppEvent>, r: Result<(), SendError>) -> bool {
+        &&& new.wf()
+        &&& crypto_held_ok(new.conn_spec())
+        &&& new.one_rtt_forgotten()
+        &&& app_grew(app0, app1)
+        &&& drained_kept(new.conn_spec(), old.conn_spec())
+    }
+
     /// D13's backlog: unread CRYPTO bytes at a level TLS expects while open, a stream with bytes or its FIN left to
     /// deliver while open, or a non-empty teardown slot.
     pub closed spec fn has_backlog_spec(&self) -> bool {

@@ -19,13 +19,7 @@ impl<'a> QuicServer<'a> {
         requires
             cfg.wf(),
         ensures
-            res.0 matches Some(q) ==> q.wf() && q.one_rtt_forgotten(),
-            app_grew(old(app)@, final(app)@),
-            res.0 matches Some(q) ==> crypto_held_ok(q.conn_spec()),
-            // The pipeline half (`accept_datagram`, `c_pipe(d)`), then TLS's first step on the datagram's
-            // CRYPTO bytes (`accept_run`). Excluded: the connection's construction (`Connection::accept`'s tables,
-            // the cost sweep's sites, 9b4), TLS's own step (D14, 9b5), `h3.pump` (9b4).
-            res.1@ <= c_pipe(d.len() as nat) + 2 * (19 * d.len() + 5609) + 5 * c_retire(),
+            Self::accept_ensures(old(app)@, final(app)@, d@, res),
     {
         let ghost mut work: nat = 0;
         let dcid = match initial_dcid(d) {

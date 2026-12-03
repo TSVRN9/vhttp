@@ -31,31 +31,7 @@ impl<'a> QuicServer<'a> {
             old(self).wf(),
             crypto_held_ok(old(self).conn_spec()),
         ensures
-            final(self).wf(),
-            final(self).one_rtt_forgotten(),
-            app_grew(old(app)@, final(app)@),
-            crypto_held_ok(final(self).conn_spec()),
-            // Progress (D13, as built): it frees a teardown node, delivers from the stream queue's head (its STREAM
-            // measure falls), takes at least one and at least `min(B_PUMP, pending_unread)` CRYPTO positions off the
-            // backlog (the unread bytes at the one level it feeds: the lowest at or above TLS's with any), or the
-            // connection leaves Open; the measure falls, so the shell's loop ends.
-            old(self).has_backlog_spec() ==> res.1@.1 >= 1 || res.1@.2 >= 1 || (res.1@.0 >= 1 && res.1@.0 >= (if old(
-                self,
-            ).pending_unread() < B_PUMP {
-                old(self).pending_unread()
-            } else {
-                B_PUMP as nat
-            })) || (old(self).conn_spec().phase_spec() is Open && !(final(self).conn_spec().phase_spec() is Open)),
-            old(self).conn_spec().stream_backlog() ==> res.1@.2 >= 1,
-            old(self).has_backlog_spec() ==> final(self).backlog_measure() < old(self).backlog_measure(),
-            // Its budgets: `B_PUMP` of STREAM delivery, `B_PUMP` of the popped stream's send-side slot reaping and
-            // `B_PUMP` of teardown (`Connection::backlog_step`, `B_PUMP + c_dsome()`), `B_PUMP`
-            // CRYPTO bytes read and the completing call's retires, the refed datagram's pipeline half
-            // (`refeed_one_rtt`, `c_pipe`) and 1-RTT read, a close's retires. Excluded: TLS's own step (D14,
-            // 9b5), `h3.pump` (9b4), and the drop of the refed stash (one `CapVec<u8>` buffer, uncharged:
-            // cat-C15-semantic-cost, 9b4).
-            res.0@ <= (B_PUMP + c_dsome()) + (19 * B_PUMP + 5609 + 2 * c_retire()) + (c_pipe(MAX_UDP_PAYLOAD as nat)
-                + 19 * MAX_UDP_PAYLOAD + 5609) + 3 * c_retire(),
+            Self::pump_backlog_ensures(*old(self), *final(self), old(app)@, final(app)@, res),
     {
         hide(Connection::backlog_step_ensures);
         let ghost mut work: nat = 0;
@@ -309,18 +285,7 @@ impl<'a> QuicServer<'a> {
             old(self).wf(),
             crypto_held_ok(old(self).conn_spec()),
         ensures
-            final(self).wf(),
-            crypto_held_ok(final(self).conn_spec()),
-            final(self).one_rtt_forgotten(),
-            // The shell calls it before each pump of a Closed connection: it never raises the measure, so the pumps
-            // still end (D13), and a Closed connection holds no stream, store or tree outside its teardown slots.
-            final(self).backlog_measure() <= old(self).backlog_measure(),
-            final(self).conn_spec().phase_spec() == old(self).conn_spec().phase_spec(),
-            final(self).conn_spec().phase_spec() is Closed ==> final(self).conn_spec().closed_retired(),
-            // The three stores' retires and the two spaces' discards. Excluded, as `Connection::discard` names them:
-            // each space's in-flight drain (`drain_inflight`) and recovery reset (`on_space_discarded`), the old receive
-            // state's drop and the CID update's push (Q27), the cost sweep's other sites (owner 9b4).
-            cost@ <= 5 * c_retire(),
+            Self::retire_closed_ensures(*old(self), *final(self), cost),
     {
         let ghost mut work: nat = 0;
         let ghost q0 = *self;
