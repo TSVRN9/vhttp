@@ -799,3 +799,7 @@ pub open spec fn v_transmit_ok(o: SpecConn, c: SpecConn, d: SpecOutDatagram) -> 
 /// `ConnApi`'s satisfiability lemmas (api/conn.rs `sat_ConnApi`), which read the closed bodies above.
 #[cfg(verus_keep_ghost)]
 pub mod sat;
+
+/// The composition lemmas over the closed bodies above (transitivity, `keeps_later` opened; Task 23).
+#[cfg(verus_keep_ghost)]
+pub mod trans;

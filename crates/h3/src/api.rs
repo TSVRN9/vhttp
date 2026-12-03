@@ -118,9 +118,21 @@ pub closed spec fn c_h3_level() -> nat {
     0x100
 }
 
-/// The memory one HTTP/3 connection holds at most (its stream tables and machines; T7).
+/// The memory one HTTP/3 connection holds at most (its stream tables and machines; T7). Raised by Task 23 under the coordinator's rulings (b)/(c) of 2026-12-03 (RCA C23): every request
+/// stream's buffer is made at its full `2 · REQ_BUF_CAP` at creation (BQF), so the streams the transport admits
+/// (quic's `MAX_LOCAL_STREAMS` of each type) take 12.7 MiB; `quic::h3_server_compose::lemma_h3s_mem_parts` sums them.
 pub closed spec fn mem_h3() -> nat {
-    0x10_0000
+    0xE0_0000
+}
+
+/// The constants' values, for the layers that compose them (Task 23's cost and memory sums).
+pub proof fn lemma_h3_cost_values()
+    ensures
+        c_h3_byte() == 0x100,
+        c_h3_unit() == 0x1000,
+        c_h3_level() == 0x100,
+        mem_h3() == 0xE0_0000,
+{
 }
 
 /// A call with no input bytes (`new`, `start`, `shutdown`, `on_stream_reset`, `on_stop_sending`) on a state of size `n`.

@@ -634,13 +634,15 @@ pub open spec fn log2(n: nat) -> nat
 }
 
 /// Per received or sent byte, per unit, and per tree level: set with headroom (§7.5): a fill may lower one, never
-/// raise it without a ruling.
+/// raise it without a ruling. Raised by the coordinator's ruling (b) of 2026-12-03 (RCA C23,
+/// docs/rca/2026-12-03-turn-cost-below-callee-costs.md) so one turn covers the calls it makes: `lemma_turn_cost` (in
+/// `compose`) proves each unit's share at least the callees' bounds.
 pub closed spec fn c_turn_byte() -> nat {
-    4096
+    0x800_0000
 }
 
 pub closed spec fn c_turn_unit() -> nat {
-    0x10_0000
+    0x800_0000_0000
 }
 
 pub closed spec fn c_turn_level() -> nat {
@@ -715,7 +717,7 @@ pub open spec fn size_step() -> nat {
 
 /// A unit's own per-unit and per-level shares: half of `c_turn_unit()` and a quarter of `c_turn_level()`.
 pub closed spec fn c_unit_share() -> nat {
-    0x8_0000
+    0x400_0000_0000
 }
 
 pub closed spec fn c_level_share() -> nat {
@@ -746,6 +748,29 @@ pub open spec fn x_pump(n: nat) -> nat {
 /// `Units::transmit` for `d_out` bytes sent in at most `MAX_POLLS` datagrams.
 pub open spec fn x_transmit(d_out: nat, n: nat) -> nat {
     c_turn_byte() * d_out + MAX_POLLS as nat * x_unit(n)
+}
+
+/// The bytes the `Recv` events of `h` carry (T8's `d_in` over a stretch of the history).
+pub open spec fn recv_bytes(h: Seq<Ev>) -> nat
+    decreases h.len(),
+{
+    if h.len() == 0 {
+        0
+    } else {
+        recv_bytes(h.drop_last()) + match h.last() {
+            Ev::Recv { bytes, .. } => bytes.len(),
+            _ => 0,
+        }
+    }
+}
+
+/// T8's `d_in` and `d_out` for a turn from history `h0` to `h1`: the bytes of the events it appended.
+pub open spec fn turn_in(h0: Seq<Ev>, h1: Seq<Ev>) -> nat {
+    recv_bytes(h1.subrange(h0.len() as int, h1.len() as int))
+}
+
+pub open spec fn turn_out(h0: Seq<Ev>, h1: Seq<Ev>) -> nat {
+    sent_bytes(h1.subrange(h0.len() as int, h1.len() as int))
 }
 
 /// The bytes the `Sent` events of `h` carry (T8's `d_out` over a stretch of the history).
@@ -798,27 +823,29 @@ pub proof fn lemma_units_fit_turn(d_in: nat, d_out: nat, n0: nat, n1: nat)
 {
     lemma_log2_step(n0);
     lemma_log2_mono(n1, n0 + size_step());
+    lemma_shares();
     let l0 = log2(n0);
     let l1 = log2(n1);
-    assert(l1 <= l0 + 11);
-    assert(c_level_share() * (l1 + 1) <= c_level_share() * (l0 + 12)) by (nonlinear_arith)
+    let cu = c_turn_unit();
+    let cl = c_turn_level();
+    let su = c_unit_share();
+    let sl = c_level_share();
+    assert(sl * (l1 + 1) <= sl * (l0 + 12)) by (nonlinear_arith)
         requires
             l1 <= l0 + 11,
     ;
-    assert(x_unit(n1) + 0x2_0000 <= c_turn_unit() + c_turn_level() * (l0 + 1)) by (nonlinear_arith)
+    assert(su + sl * (l0 + 12) <= cu + cl * (l0 + 1)) by (nonlinear_arith)
         requires
-            x_unit(n1) == 0x8_0000 + 0x4000 * (l1 + 1),
-            0x4000 * (l1 + 1) <= 0x4000 * (l0 + 12),
-            c_turn_unit() == 0x10_0000,
-            c_turn_level() == 0x1_0000,
+            cu == 2 * su,
+            cl == 4 * sl,
+            8 * sl <= su,
     ;
-    assert(x_unit(n0) <= c_turn_unit() + c_turn_level() * (l0 + 1)) by (nonlinear_arith)
+    let t = cu + cl * (l0 + 1);
+    assert(x_unit(n0) <= t) by (nonlinear_arith)
         requires
-            x_unit(n0) == 0x8_0000 + 0x4000 * (l0 + 1),
-            c_turn_unit() == 0x10_0000,
-            c_turn_level() == 0x1_0000,
+            x_unit(n0) == su + sl * (l0 + 1),
+            su + sl * (l0 + 12) <= t,
     ;
-    let t = c_turn_unit() + c_turn_level() * (l0 + 1);
     assert(MAX_POLLS as nat * x_unit(n1) <= MAX_POLLS as nat * t) by (nonlinear_arith)
         requires
             x_unit(n1) <= t,
@@ -828,10 +855,23 @@ pub proof fn lemma_units_fit_turn(d_in: nat, d_out: nat, n0: nat, n1: nat)
     assert((MAX_POLLS as nat + 2) * t == MAX_POLLS as nat * t + 2 * t) by (nonlinear_arith);
 }
 
-/// T7: the memory reserved per connection at accept (its fixed buffers and tree caps), and the server's own tables;
-/// set with headroom (§7.5).
+/// The shares' relation to the turn's constants: half the per-unit, a quarter of the per-level, and the per-level
+/// share at most an eighth of the per-unit share (what `lemma_units_fit_turn` needs for a unit's growth of the tree
+/// height term, `lemma_log2_step`).
+pub proof fn lemma_shares()
+    ensures
+        c_turn_unit() == 2 * c_unit_share(),
+        c_turn_level() == 4 * c_level_share(),
+        8 * c_level_share() <= c_unit_share(),
+{
+}
+
+/// T7: the memory reserved per connection at accept (its fixed buffers and tree caps), and the server's own tables.
+/// The per-slot cap is derived, not chosen (coordinator's ruling (c), 2026-12-03): `QuicServerApi`'s cap, itself the
+/// sum of the glue's, TLS's and its own (`quictls::compose::lemma_qs_mem_parts`), down to the connection's and h3's
+/// (`quic::h3_server_compose::lemma_h3s_mem_parts`, `quic::api::cost::lemma_conn_mem_parts`).
 pub closed spec fn mem_conn() -> nat {
-    0x20_0000
+    quictls::api::mem_qs()
 }
 
 pub closed spec fn mem_tables() -> nat {
@@ -841,6 +881,46 @@ pub closed spec fn mem_tables() -> nat {
 #[allow(non_snake_case)]
 pub open spec fn MEM_TOTAL() -> nat {
     MAX_CONNS as nat * mem_conn() + mem_tables()
+}
+
+/// The closed constants' values, for `compose` (T7's and T8's sums).
+pub proof fn lemma_theorem_mem_values()
+    ensures
+        mem_tables() == 0x100_0000,
+        mem_conn() == quictls::api::mem_qs(),
+{
+}
+
+pub proof fn lemma_turn_values()
+    ensures
+        c_turn_byte() == 0x800_0000,
+        c_turn_unit() == 0x800_0000_0000,
+        c_turn_level() == 0x1_0000,
+        c_unit_share() == 0x400_0000_0000,
+        c_level_share() == 0x4000,
+{
+}
+
+/// The memory the slots hold: the sum of their `mem` (each its `QuicServerApi::mem_len`).
+pub open spec fn slots_mem(m: Map<ConnId, SpecSlot>) -> nat
+    decreases m.dom().len(),
+    via slots_mem_decreases
+{
+    if m.dom().finite() && m.dom().len() > 0 {
+        let c = m.dom().choose();
+        m[c].mem + slots_mem(m.remove(c))
+    } else {
+        0
+    }
+}
+
+#[via_fn]
+proof fn slots_mem_decreases(m: Map<ConnId, SpecSlot>) {
+    if m.dom().finite() && m.dom().len() > 0 {
+        let c = m.dom().choose();
+        assert(m.dom().contains(c));
+        assert(m.remove(c).dom() =~= m.dom().remove(c));
+    }
 }
 
 /// T7 of a view: every slot within its reservation, and their sum with the tables within `MEM_TOTAL`.

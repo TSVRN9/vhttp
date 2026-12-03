@@ -44,9 +44,29 @@ pub closed spec fn c_tls_new() -> nat {
     0x1000
 }
 
-/// The memory one handshake holds at most (its readers, transcript, kept ClientHello; T7).
+/// The memory one handshake holds at most (its readers, transcript, kept ClientHello; T7). Raised by Task 23 under the coordinator's rulings (b)/(c) of 2026-12-03 (RCA C23): the two
+/// `HsReader`s alone are `2 · 2 · HS_READER_CAP` (512 KiB, BQF's mirrored queues; `lemma_mem_tls_readers`).
 pub closed spec fn mem_tls() -> nat {
-    0x4_0000
+    0x10_0000
+}
+
+/// The constants' values, for the layers that compose them (Task 23's cost and memory sums).
+pub proof fn lemma_tls_cost_values()
+    ensures
+        c_tls_byte() == 0x200,
+        c_tls_ch() == 0x2_0000,
+        c_tls_flight() == 0x1_0000,
+        c_tls_new() == 0x1000,
+        mem_tls() == 0x10_0000,
+{
+}
+
+/// The handshake's fixed buffers fit its cap: two readers of `HS_READER_CAP` on mirrored queues, with half the cap
+/// left for the transcript, the kept ClientHello and the flight under construction (the TLS fill proves the rest).
+pub proof fn lemma_mem_tls_readers()
+    ensures
+        2 * 2 * (crate::handshake::HS_READER_CAP as nat) + 0x7_0000 <= mem_tls(),
+{
 }
 
 pub open spec fn x_tls_new(tp_len: nat) -> nat {

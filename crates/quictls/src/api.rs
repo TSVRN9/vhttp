@@ -121,21 +121,34 @@ proof fn lemma_allowed_qs_send_err_rejects(v: SpecQuicServer, id: u64, r: SpecRe
 
 /// Cost constants (§7.5: set with headroom, at most the shell turn's per unit, at least `H3ServerApi`'s and the
 /// TLS step's; a fill may lower one, never raise it without a ruling): per byte, per call, per tree level.
+/// Raised by Task 23 under the coordinator's rulings (b)/(c) of 2026-12-03 (RCA C23): each must cover what one call makes of `H3ServerApi`'s and `TlsApi`'s calls
+/// (`compose::lemma_qs_cost_covers`).
 pub closed spec fn c_qs_byte() -> nat {
-    0x400
+    0x200_0000
 }
 
 pub closed spec fn c_qs_unit() -> nat {
-    0x8_0000
+    0x800_0000
 }
 
 pub closed spec fn c_qs_level() -> nat {
-    0x1000
+    0x1_0000
 }
 
 /// The memory one connection holds at most, TLS, h3 and the glue included (T7): the shell's per-slot reservation.
+/// Raised by Task 23 under the coordinator's rulings (b)/(c) of 2026-12-03 (RCA C23): the glue's, TLS's and its own (`compose::lemma_qs_mem_parts`).
 pub closed spec fn mem_qs() -> nat {
-    0x20_0000
+    0x220_0000
+}
+
+/// The constants' values, for the layers that compose them (Task 23's cost and memory sums).
+pub proof fn lemma_qs_cost_values()
+    ensures
+        c_qs_byte() == 0x200_0000,
+        c_qs_unit() == 0x800_0000,
+        c_qs_level() == 0x1_0000,
+        mem_qs() == 0x220_0000,
+{
 }
 
 pub open spec fn x_qs_call(n: nat) -> nat {

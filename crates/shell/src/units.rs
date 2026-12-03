@@ -8,8 +8,8 @@
 //! of its own. Not stated here, by the plan's split:
 //! - `boot`'s loader clause (`config_of(args, files) is None ==> r is None`: the verified PEM, PKCS#8, argument and
 //!   address loader, fills SH-6, SH-7 and SH-8);
-//! - `Server::mem_len() == Σ` of the components (Task 23's `lemma_mem_sum`); `wf` gives each implementation's
-//!   `mem_len() <= MEM_TOTAL()`.
+//! - nothing more of T7 than `lemma_wf`'s sum: `mem_len()` is the slots' `mem` plus the server's own tables
+//!   (`slots_mem`, `tables_mem`), and `compose::lemma_mem_sum` bounds that sum by `MEM_TOTAL()`.
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
@@ -112,6 +112,9 @@ pub trait Units: Sized + private::Sealed {
     /// T8's `n`.
     spec fn size(&self) -> nat;
 
+    /// T7: the memory of the server's own tables (route, timer index, backlog ring, `recv`'s buffer).
+    spec fn tables_mem(&self) -> nat;
+
     /// What callers may use of `wf`.
     proof fn lemma_wf(&self)
         requires
@@ -121,6 +124,10 @@ pub trait Units: Sized + private::Sealed {
             self.hist() == self.view().hist,
             self.size() == self.view().size,
             self.mem_len() <= MEM_TOTAL(),
+            // T7 bottom-up (§5.3): the slots' memory plus the tables', each within its cap (`mem_ok`, `mem_tables`)
+            self.view().slots.dom().finite(),
+            self.mem_len() == slots_mem(self.view().slots) + self.tables_mem(),
+            self.tables_mem() <= mem_tables(),
     ;
 
     /// Builds the configuration from the operator's bytes (§9.2's `boot`; its loader clause is the fills SH-6..8's).

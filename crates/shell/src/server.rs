@@ -1,22 +1,42 @@
 //! The shell's public API (design §5.2, §9.2): `Server<U: Units>`, the only type the unverified adapter holds. Its
-//! fields are private and its type invariant carries `wf`, so no pub fn has a requires: unverified code can neither
-//! build a `Server` nor change one except through verified fns. `turn` (one unit of work, §5.3's ensures; it mints
-//! `X_TURN` at its top) and `run` (`loop { s.turn(io) }`) are Task 23's, written with their proofs.
+//! fields are private and its type invariant carries `wf` and the ghost run explaining the history (`compose`), so no
+//! pub fn has a requires: unverified code can neither build a `Server` nor change one except through verified fns.
+//! `turn` is one unit of work with §5.3's ensures (it mints `X_TURN` at its top); `run` is `loop { s = turn(s, io) }`.
+//!
+//! `turn` takes the server by value and returns it (S7 finding 3): Verus refuses a `&mut` borrow of a field of a
+//! type-invariant struct unless the callee is `no_unwind`, which every `Units` fill below would then have to be.
 use vstd::prelude::*;
+use vstd::array::array_as_slice;
+use vstd::slice::slice_subrange;
 
+use crate::compose::*;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use crate::io::rand_of;
+use crate::io::{Io, RAND_POOL};
 #[allow(unused_imports)]
 use crate::theorem::*;
 use crate::units::*;
+use byteq::budget::{mint, Budget};
+#[allow(unused_imports)]
+use quic::datagram::MAX_DATAGRAM;
+use quic::route::ConnId;
 
 verus! {
 
-#[allow(dead_code)]  // the fields are `turn`'s and `run`'s (Task 23)
 pub struct Server<U: Units> {
     u: U,
     /// The monotone clock (`turn`: `now = max(last_now, io.clock())`), equal to the view's.
     last_now: u64,
     /// The units ticked in the last turn (T8's Verus half).
     used: Ghost<nat>,
+    /// The run explaining the history (`server_ok`'s witness), ending at the current view (`compose::explained`).
+    run: Ghost<Seq<SpecServer>>,
+    units: Ghost<Seq<Unit>>,
+    /// `recv`'s buffer, allocated once at boot (the server-wide tables of T7).
+    rx: Box<[u8; MAX_RECV]>,
+    /// A datagram received and not yet dispatched (its bytes are `rx[..len]`): `turn` waits for input before it reads
+    /// the clock, so a datagram that arrives while a timer or backlog step is due waits one turn here.
+    held: Option<(usize, Addr)>,
 }
 
 impl<U: Units> Server<U> {
@@ -24,6 +44,8 @@ impl<U: Units> Server<U> {
     spec fn inv(&self) -> bool {
         &&& self.u.wf()
         &&& self.last_now == self.u.view().last_now
+        &&& explained(self.u.view(), self.run@, self.units@)
+        &&& self.held matches Some((len, _)) ==> len <= MAX_RECV
     }
 
     pub closed spec fn view(&self) -> SpecServer {
@@ -36,6 +58,11 @@ impl<U: Units> Server<U> {
 
     pub closed spec fn cfg_spec(&self) -> SpecConfig {
         self.u.view().cfg
+    }
+
+    /// The monotone clock.
+    pub closed spec fn now_spec(&self) -> u64 {
+        self.u.view().last_now
     }
 
     /// T8's `n`.
@@ -72,14 +99,359 @@ impl<U: Units> Server<U> {
                 let ghost s0 = u.view();
                 let ghost e = Ev::DfRequested { ok: df };
                 u.record(Ghost(e));
+                let ghost s1 = u.view();
+                let ghost run0 = seq![s0, s1];
+                let ghost units0 = seq![Unit::Observe { e }];
                 proof {
                     u.lemma_wf();
-                    lemma_server_ok_boot_observe(s0.cfg, s0, e, u.view());
-                    assert(u.view().hist =~= seq![Ev::Start { cfg: s0.cfg }, e]);
+                    lemma_explained_boot(s0, e, s1);
+                    lemma_explained_server_ok(s1, seq![s0, s1], seq![Unit::Observe { e }]);
+                    assert(s1.hist =~= seq![Ev::Start { cfg: s0.cfg }, e]);
                 }
-                Some(Server { u, last_now: 0, used: Ghost(0) })
+                Some(
+                    Server {
+                        u,
+                        last_now: 0,
+                        used: Ghost(0),
+                        run: Ghost(run0),
+                        units: Ghost(units0),
+                        rx: Box::new([0u8; MAX_RECV]),
+                        held: None,
+                    },
+                )
             },
         }
+    }
+
+    /// One unit of work (§5.3): with no datagram held, no timer due and no backlog, wait for a datagram until the
+    /// earliest deadline; then the clock and a random pool recorded (the clock read after the wait, so the unit runs at
+    /// the time it runs: docs/rca/2026-12-03-turn-clock-before-wait.md); then a due timer's slot step, else a backlog
+    /// step, else the held datagram; then `transmit` on the slot the unit touched. No requires: the type invariant
+    /// carries `wf` and the run.
+    pub fn turn<I: Io>(s: Self, io: &mut I) -> (r: Self)
+        ensures
+            r.hist().len() >= s.hist().len(),
+            r.hist().take(s.hist().len() as int) == s.hist(),
+            server_ok(r.hist(), r.cfg_spec()),
+            r.cfg_spec() == s.cfg_spec(),
+            turn_events_ok(s.hist(), r.hist(), s.now_spec()),
+            r.mem_len() <= MEM_TOTAL(),
+            r.last_used() <= x_turn(turn_in(s.hist(), r.hist()), turn_out(s.hist(), r.hist()), s.size()),
+            r.last_used() <= X_TURN(),
+    {
+        proof {
+            use_type_invariant(&s);
+        }
+        let Server { mut u, last_now, used: _, run, units, mut rx, held } = s;
+        let ghost v0 = u.view();
+        proof {
+            u.lemma_wf();
+        }
+        let Tracked(mut b) = mint(Ghost(X_TURN()));
+        // the wait comes first: the only `recv`, before the clock is read
+        let held = wait(&u, last_now, held, &mut rx, io);
+        let (now, pool, Ghost(run2), Ghost(units2), Ghost(e1), Ghost(e2)) = observe(&mut u, last_now, io, run, units);
+        let ghost v2 = u.view();
+        let (touched, held, Ghost(run3), Ghost(units3), Ghost(din)) = one_unit(
+            &mut u,
+            now,
+            &pool,
+            &rx,
+            held,
+            io,
+            Ghost(run2),
+            Ghost(units2),
+            Tracked(&mut b),
+        );
+        let ghost v3 = u.view();
+        let ghost b3 = b.n();
+        proof {
+            u.lemma_wf();
+            lemma_x_turn_max(din, (MAX_POLLS * MAX_DATAGRAM) as nat, v0.size);
+            lemma_units_fit_turn(din, (MAX_POLLS * MAX_DATAGRAM) as nat, v0.size, v3.size);
+        }
+        let (Ghost(run4), Ghost(units4), Ghost(tout)) = transmit_touched(
+            &mut u,
+            touched,
+            now,
+            io,
+            Ghost(run3),
+            Ghost(units3),
+            Tracked(&mut b),
+        );
+        let ghost v4 = u.view();
+        let ghost used: nat = if X_TURN() >= b.n() {
+            (X_TURN() - b.n()) as nat
+        } else {
+            0
+        };
+        proof {
+            u.lemma_wf();
+            lemma_turn_preserves(v0, v2, v3, v4, run4, units4, din, tout, e1, e2, b3, b.n());
+            lemma_turn_events_prefix(v0.hist, v4.hist, v0.last_now);
+        }
+        Server { u, last_now: now, used: Ghost(used), run: Ghost(run4), units: Ghost(units4), rx, held }
+    }
+
+    /// The server's endless loop, verified (§5.2): `loop { s = turn(s, io) }`.
+    #[verifier::exec_allows_no_decreases_clause]
+    pub fn run<I: Io>(s: Self, io: &mut I) {
+        let mut s = s;
+        loop {
+            s = Self::turn(s, io);
+        }
+    }
+}
+
+/// `turn_events_ok` extends the history.
+proof fn lemma_turn_events_prefix(h0: Seq<Ev>, h1: Seq<Ev>, last_now: u64)
+    requires
+        turn_events_ok(h0, h1, last_now),
+    ensures
+        h1.len() >= h0.len(),
+        h1.take(h0.len() as int) == h0,
+{
+}
+
+/// The turn's wait: with nothing held, no timer due at `last_now` and no backlog, `recv` until the earliest deadline;
+/// a datagram longer than the buffer (`Io` has no ensures) is treated as nothing received. Nothing is recorded here:
+/// the datagram's `Recv` is the datagram unit's, in the turn that dispatches it, at that turn's clock.
+fn wait<U: Units, I: Io>(
+    u: &U,
+    last_now: u64,
+    held: Option<(usize, Addr)>,
+    rx: &mut [u8; MAX_RECV],
+    io: &mut I,
+) -> (r: Option<(usize, Addr)>)
+    requires
+        u.wf(),
+        held matches Some((len, _)) ==> len <= MAX_RECV,
+    ensures
+        r matches Some((len, _)) ==> len <= MAX_RECV,
+{
+    if held.is_some() {
+        return held;
+    }
+    let dl = u.deadline();
+    let due = match dl {
+        Some(t) => t <= last_now,
+        None => false,
+    };
+    if due || u.has_backlog() {
+        return None;
+    }
+    match io.recv(rx, dl) {
+        Some((len, from)) => if len <= MAX_RECV {
+            Some((len, from))
+        } else {
+            None
+        },
+        None => None,
+    }
+}
+
+/// The turn's two observations: the clock, made monotone, and the random pool.
+fn observe<U: Units, I: Io>(
+    u: &mut U,
+    last_now: u64,
+    io: &mut I,
+    run: Ghost<Seq<SpecServer>>,
+    units: Ghost<Seq<Unit>>,
+) -> (r: (u64, [u8; RAND_POOL], Ghost<Seq<SpecServer>>, Ghost<Seq<Unit>>, Ghost<Ev>, Ghost<Ev>))
+    requires
+        old(u).wf(),
+        last_now == old(u).view().last_now,
+        explained(old(u).view(), run@, units@),
+    ensures
+        final(u).wf(),
+        explained(final(u).view(), r.2@, r.3@),
+        r.4@ matches Ev::Clock { read, now } && now == r.0 && now == if read > last_now {
+            read
+        } else {
+            last_now
+        },
+        r.5@ == (Ev::Rand { bytes: r.1@ }),
+        final(u).view() == (SpecServer {
+            hist: old(u).view().hist.push(r.4@).push(r.5@),
+            last_now: r.0,
+            ..old(u).view()
+        }),
+{
+    let ghost v0 = u.view();
+    let read = io.clock();
+    let now = if read > last_now {
+        read
+    } else {
+        last_now
+    };
+    let ghost e1 = Ev::Clock { read, now };
+    u.record(Ghost(e1));
+    let ghost v1 = u.view();
+    proof {
+        lemma_unit_preserves_observe(v0, run@, units@, e1, v1);
+    }
+    let mut pool = [0u8; RAND_POOL];
+    io.random(&mut pool);
+    let ghost e2 = Ev::Rand { bytes: pool@ };
+    u.record(Ghost(e2));
+    let ghost v2 = u.view();
+    proof {
+        lemma_unit_preserves_observe(v1, run@.push(v1), units@.push(Unit::Observe { e: e1 }), e2, v2);
+    }
+    (
+        now,
+        pool,
+        Ghost(run@.push(v1).push(v2)),
+        Ghost(units@.push(Unit::Observe { e: e1 }).push(Unit::Observe { e: e2 })),
+        Ghost(e1),
+        Ghost(e2),
+    )
+}
+
+/// The unit: a due timer's slot step, else a backlog step, else the held datagram. `r.0` is the slot it touched,
+/// `r.1` what stays held, `r.4` the bytes it received.
+fn one_unit<U: Units, I: Io>(
+    u: &mut U,
+    now: u64,
+    pool: &[u8; RAND_POOL],
+    rx: &[u8; MAX_RECV],
+    held: Option<(usize, Addr)>,
+    io: &mut I,
+    run: Ghost<Seq<SpecServer>>,
+    units: Ghost<Seq<Unit>>,
+    Tracked(b): Tracked<&mut Budget>,
+) -> (r: (Option<ConnId>, Option<(usize, Addr)>, Ghost<Seq<SpecServer>>, Ghost<Seq<Unit>>, Ghost<nat>))
+    requires
+        old(u).wf(),
+        held matches Some((len, _)) ==> len <= MAX_RECV,
+        explained(old(u).view(), run@, units@),
+        old(b).n() == X_TURN(),
+    ensures
+        final(u).wf(),
+        explained(final(u).view(), r.2@, r.3@),
+        final(u).view().cfg == old(u).view().cfg,
+        final(u).view().last_now == old(u).view().last_now,
+        final(u).view().size <= old(u).view().size + size_step(),
+        r.0 matches Some(c) ==> final(u).view().slots.contains_key(c),
+        r.1 matches Some((len, _)) ==> len <= MAX_RECV,
+        unit_hist(old(u).view().hist, final(u).view().hist, r.4@),
+        r.4@ <= MAX_RECV,
+        old(b).n() - final(b).n() <= x_datagram(r.4@, old(u).view().size),
+{
+    let ghost v2 = u.view();
+    let ghost n0 = v2.size;
+    proof {
+        u.lemma_wf();
+        lemma_x_turn_max(0, (MAX_POLLS * MAX_DATAGRAM) as nat, n0);
+        lemma_units_fit_turn(0, (MAX_POLLS * MAX_DATAGRAM) as nat, n0, n0);
+    }
+    let dl = u.deadline();
+    if let Some(t) = dl {
+        if t <= now {
+            let c = u.on_timer(now, pool, Tracked(b));
+            let ghost v3 = u.view();
+            proof {
+                lemma_unit_preserves_timer(v2, run@, units@, now, rand_of(pool@), v3);
+            }
+            return (
+                Some(c),
+                held,
+                Ghost(run@.push(v3)),
+                Ghost(units@.push(Unit::Timer { now, rnd: rand_of(pool@) })),
+                Ghost(0),
+            );
+        }
+    }
+    if u.has_backlog() {
+        let c = u.pump(now, pool, Tracked(b));
+        let ghost v3 = u.view();
+        proof {
+            lemma_unit_preserves_pump(v2, run@, units@, now, rand_of(pool@), v3);
+        }
+        return (
+            Some(c),
+            held,
+            Ghost(run@.push(v3)),
+            Ghost(units@.push(Unit::Pump { now, rnd: rand_of(pool@) })),
+            Ghost(0),
+        );
+    }
+    match held {
+        Some((len, from)) => {
+            let d = slice_subrange(array_as_slice(rx), 0, len);
+            proof {
+                lemma_x_turn_max(d@.len() as nat, (MAX_POLLS * MAX_DATAGRAM) as nat, n0);
+                lemma_units_fit_turn(d@.len() as nat, (MAX_POLLS * MAX_DATAGRAM) as nat, n0, n0);
+            }
+            let t = u.on_datagram(d, from, now, pool, io, Tracked(b));
+            let ghost v3 = u.view();
+            proof {
+                lemma_unit_preserves_datagram(v2, run@, units@, d@, from, now, rand_of(pool@), v3);
+            }
+            (
+                t,
+                None,
+                Ghost(run@.push(v3)),
+                Ghost(units@.push(Unit::Datagram { d: d@, from, now, rnd: rand_of(pool@) })),
+                Ghost(d@.len() as nat),
+            )
+        },
+        None => (None, None, run, units, Ghost(0)),
+    }
+}
+
+/// `transmit` on the slot the unit touched, if any.
+fn transmit_touched<U: Units, I: Io>(
+    u: &mut U,
+    touched: Option<ConnId>,
+    now: u64,
+    io: &mut I,
+    run: Ghost<Seq<SpecServer>>,
+    units: Ghost<Seq<Unit>>,
+    Tracked(b): Tracked<&mut Budget>,
+) -> (r: (Ghost<Seq<SpecServer>>, Ghost<Seq<Unit>>, Ghost<nat>))
+    requires
+        old(u).wf(),
+        explained(old(u).view(), run@, units@),
+        touched matches Some(c) ==> old(u).view().slots.contains_key(c),
+        old(b).n() >= x_transmit((MAX_POLLS * MAX_DATAGRAM) as nat, old(u).view().size),
+    ensures
+        final(u).wf(),
+        explained(final(u).view(), r.0@, r.1@),
+        final(u).view().cfg == old(u).view().cfg,
+        final(u).view().last_now == old(u).view().last_now,
+        final(u).view().hist.len() >= old(u).view().hist.len(),
+        final(u).view().hist.take(old(u).view().hist.len() as int) == old(u).view().hist,
+        all_sent(final(u).view().hist, old(u).view().hist.len() as int, final(u).view().hist.len() as int),
+        r.2@ == sent_bytes(
+            final(u).view().hist.subrange(old(u).view().hist.len() as int, final(u).view().hist.len() as int),
+        ),
+        old(b).n() - final(b).n() <= x_transmit(r.2@, old(u).view().size),
+{
+    let ghost v3 = u.view();
+    proof {
+        u.lemma_wf();
+    }
+    match touched {
+        Some(slot) => {
+            u.transmit(slot, now, io, Tracked(b));
+            let ghost v4 = u.view();
+            let ghost mut r4 = Seq::<SpecServer>::empty();
+            let ghost mut u4 = Seq::<Unit>::empty();
+            proof {
+                let (a, c) = lemma_unit_preserves_transmit(v3, run@, units@, slot, now, v4);
+                r4 = a;
+                u4 = c;
+            }
+            (Ghost(r4), Ghost(u4), Ghost(sent_since(v3, v4)))
+        },
+        None => {
+            proof {
+                assert(v3.hist.take(v3.hist.len() as int) =~= v3.hist);
+                assert(v3.hist.subrange(v3.hist.len() as int, v3.hist.len() as int) =~= Seq::<Ev>::empty());
+            }
+            (run, units, Ghost(0))
+        },
     }
 }
 

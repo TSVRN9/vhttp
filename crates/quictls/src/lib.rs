@@ -2,5 +2,6 @@
 //! `ServerHandshake` and `Connection` (4c).
 pub mod api;
 pub mod api_spec;
+pub mod compose;
 pub mod keys;
 pub mod server;
