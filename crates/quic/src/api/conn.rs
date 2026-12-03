@@ -32,6 +32,8 @@ use crate::protect::{error_view, plains_view};
 use crate::crypto_count::plains_load;
 use crate::recv_stream::StreamEvent;
 use crate::route::CidUpdate;
+#[cfg(verus_keep_ghost)]
+use crate::streams::write_ok;
 use crate::tp::TransportParams;
 #[cfg(verus_keep_ghost)]
 use crate::tp::{peer_tp_wf, server_tp_wf};
@@ -134,6 +136,52 @@ pub open spec fn conn_step_crypto_drop(old: SpecConn, new: SpecConn) -> bool {
     &&& forall|k: PacketKind| #[trigger] v_crypto_drained(new, k)
     &&& forall|k: PacketKind| #[trigger] new.v_crypto_held(k) == 0
     &&& frame_crypto_drop(old, new)
+}
+
+/// The bytes `stream_write` attempts: all of `len`, or the stream's room if less (today's `Connection::stream_write`).
+pub open spec fn stream_write_len(v: SpecConn, id: u64, len: nat) -> nat {
+    if len > v.v_send_room_spec(id) {
+        if v.v_send_room_spec(id) >= 0 {
+            v.v_send_room_spec(id) as nat
+        } else {
+            0
+        }
+    } else {
+        len
+    }
+}
+
+/// Stream `id` takes a write of `n` bytes: an open sending part not finished and within the varint range, or our next
+/// unidirectional stream within the peer's limit (`Streams::write`'s success condition).
+pub open spec fn stream_writable(v: SpecConn, id: u64, n: nat) -> bool {
+    match v.streams.streams {
+        Some(s) => match s.tx_part(id) {
+            Some(p) => write_ok(p, n),
+            None => s.uni_openable(id) && n <= VARINT_MAX,
+        },
+        None => false,
+    }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-4.5
+//# An endpoint MUST NOT send data on a stream at or beyond the final
+//# size.
+//
+//= https://www.rfc-editor.org/rfc/rfc9000#section-19.11
+//# An endpoint MUST NOT open more streams than permitted by the current
+//# stream limit set by its peer.
+/// `stream_write`'s refusals, an application-API error (nothing is sent, nothing closes): the connection has no
+/// streams (the handshake is not complete, or it is closed), or the stream takes no write: not a sending stream we may
+/// write, finished (§4.5), or a new one beyond the peer's limit (§19.11).
+pub open spec fn allowed_stream_write_err(streams_live: bool, writable: bool) -> bool {
+    !streams_live || !writable
+}
+
+/// Rule 5's non-vacuity witness: a live connection whose stream takes the write may not refuse it.
+pub proof fn lemma_allowed_stream_write_err_rejects()
+    ensures
+        !allowed_stream_write_err(true, true),
+{
 }
 
 /// What `poll_cid_updates` hands over at most: the queued updates and one token update per peer CID slot each way.
@@ -353,6 +401,10 @@ pub trait ConnApi: Sized {
         ensures
             final(self).wf(),
             conn_step_stream_write(old(self).view(), final(self).view(), id, data@, fin, r),
+            r is Err ==> allowed_stream_write_err(
+                old(self).view().streams.streams is Some,
+                stream_writable(old(self).view(), id, stream_write_len(old(self).view(), id, data@.len())),
+            ),
             old(b).n() - final(b).n() <= x_conn(data@.len()),
     ;
 
