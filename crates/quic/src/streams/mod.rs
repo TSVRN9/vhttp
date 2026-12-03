@@ -1815,6 +1815,45 @@ pub open spec fn c_dmap() -> nat {
     c_find() + 3 * c_swap() + c_rm() + 2
 }
 
+/// The map's cost constants as numbers, for conn's mirrors (`lemma_frame_unit`'s `c_gc` and `c_srx` bounds, `c_dsome`).
+pub proof fn lemma_map_costs()
+    ensures
+        c_find() == 12,
+        c_swap() == 11,
+        c_ins() == 473,
+        c_rm() == 616,
+        c_gc() == 878,
+        c_open() == 96_492,
+        c_open() + c_find() + 3 * c_swap() == 96_537,
+        c_dmap() == 663,
+        c_ack_part() == 50_885,
+{
+    assert(c_find() == 12) by (compute_only);
+    assert(c_swap() == 11) by (compute_only);
+    assert(c_ins() == 473) by (compute_only);
+    assert(c_rm() == 616) by (compute_only);
+    assert(c_gc() == 878) by (compute_only);
+    assert(c_open() == 96_492) by (compute_only);
+    assert(c_dmap() == 663) by (compute_only);
+    assert(c_ack_part() == 50_885) by (compute_only);
+}
+
+/// A STREAM frame's `c_srx` is within `26·d + 103,000` (conn's `lemma_frame_unit` restates it, F-QS1-callsites.patch).
+pub proof fn lemma_srx_stream(f: SpecFrame)
+    requires
+        f is Stream,
+    ensures
+        c_srx(f) <= 26 * f->Stream_data.len() + 103_000,
+{
+    lemma_map_costs();
+    let d = f->Stream_data.len();
+    let q = d / (PAGE as nat);
+    assert(256 * q <= d) by {
+        vstd::arithmetic::div_mod::lemma_fundamental_div_mod(d as int, 256);
+    }
+    assert(c_feed(f) == 9 * (d + 512) + 258 + 16 * (d + q + 2) + 1);
+}
+
 /// The most entries: our peer streams of both directions and our own unidirectional ones.
 pub open spec fn max_entries() -> nat {
     (2 * MAX_LOCAL_STREAMS + MAX_OWN_UNI) as nat
