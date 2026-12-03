@@ -105,3 +105,12 @@ h3::run_b split-of h3::run
 h3::step_data_b split-of h3::step_data
 h3::step_frame_b split-of h3::step_frame
 h3::step_skip_b split-of h3::step_skip
+quic::Streams::apply_recv_b split-of quic::Streams::apply_recv
+quic::Streams::deliver_at_b split-of quic::Streams::deliver_at
+quic::Streams::deliver_b split-of quic::Streams::deliver
+quic::Streams::on_frame_b split-of quic::Streams::on_frame
+quic::Streams::stream_frame_b split-of quic::Streams::stream_frame
+quic::Streams::write_at_b split-of quic::Streams::write_at
+quic::Streams::write_b split-of quic::Streams::write
+quic::Streams::write_new_b split-of quic::Streams::write_new
+quic::feed_recv_b split-of quic::feed_recv
