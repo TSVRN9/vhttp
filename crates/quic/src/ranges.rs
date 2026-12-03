@@ -7,6 +7,7 @@ use vstd::prelude::*;
 #[allow(unused_imports)]
 use vstd::arithmetic::power2::*;
 use crate::avl::*;
+use byteq::budget::Budget;
 #[allow(unused_imports)]
 use wire::varint::VARINT_MAX;
 
@@ -1542,6 +1543,672 @@ impl PieceSet {
             }
             self.t = j;
             (false, Ghost(work))
+        }
+    }
+}
+
+// ---- The budget forms (FD-7, T17-template.md). Each `NAME_b` is `NAME` with its ghost cost replaced by ticks on `bud`;
+// the old fns above stay for the callers that have not converted.
+
+/// `cut_out` on the budget.
+fn cut_out_b(l: Tree<u64>, r2: Tree<u64>, Ghost(t): Ghost<Seq<(u64, u64)>>, Ghost(s): Ghost<u64>, Ghost(e): Ghost<u64>, Tracked(bud): Tracked<&mut Budget>) -> (res: Tree<u64>)
+    requires
+        wf(l),
+        wf(r2),
+        t == seq(l) + seq![(s, e)] + seq(r2),
+        disjoint(t),
+        capped(t),
+        keys_lt(l, s),
+        keys_gt(r2, s),
+        old(bud).n() >= c_join2() * (vstd::math::max(ht(l) as int, ht(r2) as int) + 1),
+    ensures
+        wf(res),
+        seq(res) == t.remove(t.index_of((s, e))),
+        seq(res) == seq(l) + seq(r2),
+        ht(res) <= vstd::math::max(ht(l) as int, ht(r2) as int) + 1,
+        old(bud).n() - final(bud).n() <= c_join2() * (vstd::math::max(ht(l) as int, ht(r2) as int) + 1),
+{
+    proof {
+        lemma_small(t);
+        lemma_join2_order(l, r2, s);
+        assert forall|i: int, j: int| 0 <= i < seq(l).len() && 0 <= j < seq(r2).len() implies #[trigger] seq(l)[i].0
+            < #[trigger] seq(r2)[j].0 by {
+            assert(seq(r2)[j].0 > s);
+        }
+        let n = seq(l).len() as int;
+        assert(t[n] == (s, e));
+        assert(t.contains((s, e)));
+        lemma_key_unique(t, n, (s, e));
+        assert(t.remove(n) =~= seq(l) + seq(r2));
+    }
+    join2_b(l, r2, Tracked(bud))
+}
+
+impl RangeSet {
+    pub fn clear_b(&mut self, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(bud).n() >= c_free() * (2 * old(self)@.len() + 1),
+        ensures
+            final(self).wf(),
+            final(self)@.len() == 0,
+            final(self).ht() == 0,
+            old(bud).n() - final(bud).n() <= c_free() * (2 * old(self)@.len() + 1),
+    {
+        let t = self.t.take();
+        free_b(t, Tracked(bud));
+        self.n = 0;
+    }
+
+    /// `reap_some` on the budget.
+    pub fn reap_some_b(&mut self, budget: u64, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            c_pop() * 127 + 2 <= budget,
+            old(bud).n() >= budget,
+        ensures
+            final(self).wf(),
+            final(self)@.len() <= old(self)@.len(),
+            old(self)@.len() > 0 ==> final(self)@.len() < old(self)@.len(),
+            old(bud).n() - final(bud).n() <= budget,
+    {
+        let ghost s0 = self@;
+        let k = pop_some_b(&mut self.t, budget, Tracked(bud));
+        self.n = self.n - k;
+        proof {
+            let s1 = seq(self.t);
+            assert(s1 == s0.skip(k as int));
+            assert forall|i: int| 0 <= i < s1.len() implies #[trigger] s1[i] == s0[i + k] by {}
+            assert(merged(s1)) by {
+                assert forall|i: int, j: int| 0 <= i < j < s1.len() implies #[trigger] s1[i].1 < #[trigger] s1[j].0 by {
+                    assert(s1[i] == s0[i + k] && s1[j] == s0[j + k]);
+                }
+                assert forall|i: int| 0 <= i < s1.len() implies #[trigger] s1[i].0 < s1[i].1 by {
+                    assert(s1[i] == s0[i + k]);
+                }
+            }
+            assert(capped(s1)) by {
+                assert forall|i: int| 0 <= i < s1.len() implies #[trigger] s1[i].1 <= VARINT_MAX by {
+                    assert(s1[i] == s0[i + k]);
+                }
+            }
+        }
+    }
+
+    pub fn first_b(&self, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<(u64, u64)>)
+        requires
+            self.wf(),
+            old(bud).n() >= c_rs() * (self.ht() + 1),
+        ensures
+            r == (if self@.len() > 0 { Some(self@[0]) } else { None::<(u64, u64)> }),
+            old(bud).n() - final(bud).n() <= c_rs() * (self.ht() + 1),
+    {
+        proof {
+            assert(c_rs() == 100 && c_first() == 1);
+        }
+        let p = first_b(&self.t, Tracked(bud));
+        match p {
+            Some((k, v)) => Some((k, *v)),
+            None => None,
+        }
+    }
+
+    /// `take_left` on the budget.
+    fn take_left_b(l: Tree<u64>, s: u64, Tracked(bud): Tracked<&mut Budget>) -> (res: (Tree<u64>, u64))
+        requires
+            wf(l),
+            merged(seq(l)),
+            capped(seq(l)),
+            forall|i: int| 0 <= i < seq(l).len() ==> #[trigger] seq(l)[i].1 <= s,
+            old(bud).n() >= 44 * (ht(l) + 1) + 1,
+        ensures
+            wf(res.0),
+            ht(res.0) <= ht(l),
+            merged(seq(res.0)),
+            capped(seq(res.0)),
+            res.1 <= s,
+            res.1 == s ==> seq(l) == seq(res.0),
+            res.1 < s ==> seq(l) == seq(res.0) + seq![(res.1, s)],
+            forall|i: int| 0 <= i < seq(res.0).len() ==> #[trigger] seq(res.0)[i].1 < res.1,
+            keys_lt(res.0, res.1),
+            old(bud).n() - final(bud).n() <= 44 * (ht(l) + 1) + 1,
+    {
+        let ghost l0 = seq(l);
+        let ghost b0 = bud.n();
+        proof {
+            assert(c_get() == 1 && c_split6() == 37 && c_pop() == 6 && c_free() == 1);
+        }
+        let last = get_le_b(&l, u64::MAX, Tracked(bud));
+        let lk: Option<(u64, u64)> = match last {
+            Some((k, v)) => Some((k, *v)),
+            None => None,
+        };
+        match lk {
+            Some((k0, v0)) => {
+                proof {
+                    let i = choose|i: int| #[trigger] last_le(l0, u64::MAX, i, k0, v0);
+                    if i < l0.len() - 1 {
+                        assert(l0[l0.len() - 1].0 > u64::MAX);
+                    }
+                    assert(i == l0.len() - 1);
+                }
+                if v0 == s {
+                    proof {
+                        lemma_small(l0);
+                    }
+                    let ghost b1 = bud.n();
+                    let (l1, l2) = split_b(l, k0, Tracked(bud));
+                    proof {
+                        lemma_split_cost(
+                            l,
+                            l1,
+                            l2,
+                            c_join() * (ht(l1) + ht(l2) + 4 * (ht(l) + 1)) + c_split() * (ht(l) + 1),
+                        );
+                        let n = l0.len() - 1;
+                        assert(l0[n] == (k0, s));
+                        // Only the last entry has a key at or past k0.
+                        assert forall|i: int| 0 <= i < seq(l1).len() implies #[trigger] seq(l1)[i] == l0[i] by {}
+                        assert(seq(l1).len() == n) by {
+                            if seq(l1).len() > n {
+                                assert(seq(l1)[n] == l0[n]);
+                                assert(seq(l1)[n].0 < k0);
+                            }
+                            if seq(l1).len() < n {
+                                let m = seq(l1).len() as int;
+                                assert(l0[m] == seq(l2)[0]);
+                                assert(seq(l2)[0].0 >= k0);
+                                assert(l0[m].0 < l0[m].1);
+                                assert(l0[m].1 < l0[n].0);
+                            }
+                        }
+                        assert(seq(l2).len() > 0);
+                    }
+                    let ghost b2 = bud.n();
+                    let (l3, _k, _v) = pop_min_b(l2, Tracked(bud));
+                    proof {
+                        assert(seq(l3).len() == 0);
+                    }
+                    free_b(l3, Tracked(bud));
+                    proof {
+                        assert(seq(l1) + seq![(k0, s)] =~= l0) by {
+                            assert(seq(l2) =~= seq![(k0, s)]);
+                        }
+                        lemma_parts(seq(l1), seq![(k0, s)]);
+                        assert forall|i: int| 0 <= i < seq(l1).len() implies #[trigger] seq(l1)[i].1 < k0 by {
+                            assert(seq(l1)[i] == l0[i]);
+                            assert(l0[i].1 < l0[l0.len() - 1].0);
+                        }
+                    }
+                    (l1, k0)
+                } else {
+                    proof {
+                        assert forall|i: int| 0 <= i < l0.len() implies #[trigger] l0[i].1 < s by {
+                            if i < l0.len() - 1 {
+                                assert(l0[i].1 < l0[l0.len() - 1].0);
+                            }
+                        }
+                        assert forall|i: int| 0 <= i < l0.len() implies #[trigger] l0[i].0 < s by {
+                            assert(l0[i].0 < l0[i].1);
+                        }
+                    }
+                    (l, s)
+                }
+            },
+            None => {
+                proof {
+                    assert(l0.len() == 0) by {
+                        if l0.len() > 0 {
+                            assert(l0[0].0 > u64::MAX);
+                        }
+                    }
+                }
+                (l, s)
+            },
+        }
+    }
+
+    /// `take_right` on the budget.
+    fn take_right_b(r: Tree<u64>, e: u64, Tracked(bud): Tracked<&mut Budget>) -> (res: (Tree<u64>, u64))
+        requires
+            wf(r),
+            merged(seq(r)),
+            capped(seq(r)),
+            forall|i: int| 0 <= i < seq(r).len() ==> #[trigger] seq(r)[i].0 >= e,
+            old(bud).n() >= 7 * (ht(r) + 1),
+        ensures
+            wf(res.0),
+            ht(res.0) <= ht(r),
+            merged(seq(res.0)),
+            capped(seq(res.0)),
+            res.1 >= e,
+            res.1 == e ==> seq(r) == seq(res.0),
+            res.1 > e ==> seq(r) == seq![(e, res.1)] + seq(res.0),
+            forall|i: int| 0 <= i < seq(res.0).len() ==> res.1 < #[trigger] seq(res.0)[i].0,
+            keys_gt(res.0, res.1),
+            res.1 <= VARINT_MAX || res.1 == e,
+            old(bud).n() - final(bud).n() <= 7 * (ht(r) + 1),
+    {
+        let ghost r0 = seq(r);
+        proof {
+            assert(c_first() == 1 && c_pop() == 6);
+        }
+        let fst = first_b(&r, Tracked(bud));
+        let fk: Option<(u64, u64)> = match fst {
+            Some((k, v)) => Some((k, *v)),
+            None => None,
+        };
+        match fk {
+            Some((k1, v1)) => {
+                if k1 == e {
+                    let (r2, _k, _v) = pop_min_b(r, Tracked(bud));
+                    proof {
+                        assert(seq![(e, v1)] + seq(r2) =~= r0);
+                        lemma_parts(seq![(e, v1)], seq(r2));
+                        assert(r0[0] == (e, v1));
+                        assert forall|i: int| 0 <= i < seq(r2).len() implies v1 < #[trigger] seq(r2)[i].0 by {
+                            assert(r0[i + 1] == seq(r2)[i]);
+                        }
+                    }
+                    (r2, v1)
+                } else {
+                    proof {
+                        assert forall|i: int| 0 <= i < r0.len() implies e < #[trigger] r0[i].0 by {
+                            if i > 0 {
+                                assert(r0[0].1 < r0[i].0);
+                            }
+                        }
+                    }
+                    (r, e)
+                }
+            },
+            None => (r, e),
+        }
+    }
+
+    /// `add` on the budget.
+    pub fn add_b(&mut self, s: u64, e: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: (u64, u64))
+        requires
+            old(self).wf(),
+            s < e <= VARINT_MAX,
+            forall|x: nat| s <= x < e ==> !covers(old(self)@, x),
+            old(bud).n() >= c_rs() * (old(self).ht() + 1) + c_free() * 3,
+        ensures
+            final(self).wf(),
+            forall|x: nat| #[trigger] covers(final(self)@, x) <==> covers(old(self)@, x) || (s <= x && x < e),
+            final(self)@.contains(r),
+            r.0 <= s,
+            e <= r.1,
+            r.0 == s || old(self)@.contains((r.0, s)),
+            r.1 == e || old(self)@.contains((e, r.1)),
+            forall|p: (u64, u64)| #[trigger] final(self)@.contains(p) && p != r ==> old(self)@.contains(p),
+            old(self)@.len() <= final(self)@.len() + 2,
+            final(self)@.len() <= old(self)@.len() + 1,
+            final(self).ht() <= old(self).ht() + 1,
+            old(bud).n() - final(bud).n() <= c_rs() * (old(self).ht() + 1) + c_free() * 3,
+    {
+        let ghost t0 = seq(self.t);
+        let ghost h = ht(self.t);
+        let ghost b0 = bud.n();
+        proof {
+            assert(t0 == old(self)@);
+            lemma_small(t0);
+            assert(c_split6() == 37 && c_join() == 6 && c_rs() == 100 && c_free() == 1);
+        }
+        let t = self.t.take();
+        let (l, r) = split_b(t, s, Tracked(bud));
+        proof {
+            lemma_split_cost(
+                t,
+                l,
+                r,
+                c_join() * (ht(l) + ht(r) + 4 * (ht(t) + 1)) + c_split() * (ht(t) + 1),
+            );
+            lemma_split_keys(l, r, s);
+            lemma_gap(t0, seq(l), seq(r), s, e);
+            lemma_parts(seq(l), seq(r));
+        }
+        let (left, ns) = RangeSet::take_left_b(l, s, Tracked(bud));
+        let (right, ne) = RangeSet::take_right_b(r, e, Tracked(bud));
+        let ghost (sl, sr) = (seq(left), seq(right));
+        proof {
+            lemma_join3(sl, (ns, ne), sr, true);
+            assert(sl.len() <= seq(l).len() && sr.len() <= seq(r).len());
+            assert(vstd::math::abs(ht(left) - ht(right)) <= h);
+        }
+        let j = join_b(left, ns, ne, right, Tracked(bud));
+        proof {
+            assert(ht(j) <= h + 1);
+            lemma_add_view(t0, seq(l), seq(r), sl, sr, seq(j), s, e, ns, ne);
+        }
+        let k = (if ns < s { 1u64 } else { 0 }) + (if ne > e { 1u64 } else { 0 });
+        self.t = j;
+        self.n = self.n + 1 - k;
+        (ns, ne)
+    }
+
+    /// `remove_range` on the budget.
+    // `e` names the range for the spec only.
+    #[allow(unused_variables)]
+    pub fn remove_range_b(&mut self, s: u64, e: u64, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(self)@.contains((s, e)),
+            old(bud).n() >= c_rs() * (old(self).ht() + 1),
+        ensures
+            final(self).wf(),
+            final(self)@ == old(self)@.remove(old(self)@.index_of((s, e))),
+            forall|x: nat| #[trigger] covers(final(self)@, x) <==> covers(old(self)@, x) && !(s <= x && x < e),
+            forall|p: (u64, u64)| #[trigger] final(self)@.contains(p) <==> old(self)@.contains(p) && p != (s, e),
+            final(self).ht() <= old(self).ht() + 1,
+            old(bud).n() - final(bud).n() <= c_rs() * (old(self).ht() + 1),
+    {
+        let ghost t0 = seq(self.t);
+        let ghost b0 = bud.n();
+        proof {
+            assert(t0 == old(self)@);
+            lemma_small(t0);
+            assert(c_split6() == 37 && c_join2() == 13 && c_pop() == 6 && c_rs() == 100);
+            assert(c_split6() == 37 && c_join2() == 13 && c_pop() == 6 && c_first() == 1);
+        }
+        let t = self.t.take();
+        let (l, r) = split_b(t, s, Tracked(bud));
+        proof {
+            lemma_split_cost(
+                t,
+                l,
+                r,
+                c_join() * (ht(l) + ht(r) + 4 * (ht(t) + 1)) + c_split() * (ht(t) + 1),
+            );
+            lemma_split_keys(l, r, s);
+            let i = choose|i: int| 0 <= i < t0.len() && t0[i] == (s, e);
+            let n = seq(l).len() as int;
+            assert(i >= n) by {
+                if i < n {
+                    assert(seq(l)[i] == t0[i]);
+                    assert(seq(l)[i].0 < s);
+                }
+            }
+            assert(t0[n] == seq(r)[0]);
+            assert(seq(r)[0].0 >= s);
+            assert(t0[n].0 < t0[n].1);
+            if i > n {
+                assert(t0[n].1 < t0[i].0);
+            }
+            assert(t0[n] == (s, e));
+        }
+        let (r2, _k, _v) = pop_min_b(r, Tracked(bud));
+        proof {
+            assert((seq![(_k, _v)] + seq(r2))[0] == (_k, _v));
+            assert(t0 =~= seq(l) + seq![(s, e)] + seq(r2));
+        }
+        let j = cut_out_b(l, r2, Ghost(t0), Ghost(s), Ghost(e), Tracked(bud));
+        proof {
+            let n = seq(l).len() as int;
+            assert(t0[n] == (s, e));
+            lemma_key_unique(t0, n, (s, e));
+            lemma_covers_remove(t0, n);
+            lemma_contains_remove(t0, n);
+            lemma_drop_mid(seq(l), (s, e), seq(r2));
+        }
+        self.t = j;
+        self.n = self.n - 1;
+    }
+
+    /// `take_first` on the budget.
+    pub fn take_first_b(&mut self, k: u64, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(self)@.len() > 0,
+            0 < k <= old(self)@[0].1 - old(self)@[0].0,
+            old(bud).n() >= c_rs() * (old(self).ht() + 1),
+        ensures
+            final(self).wf(),
+            forall|x: nat| #[trigger] covers(final(self)@, x) <==> covers(old(self)@, x) && !(old(self)@[0].0 <= x
+                && x < old(self)@[0].0 + k),
+            final(self)@ == (if k == old(self)@[0].1 - old(self)@[0].0 {
+                old(self)@.skip(1)
+            } else {
+                old(self)@.update(0, ((old(self)@[0].0 + k) as u64, old(self)@[0].1))
+            }),
+            final(self).ht() <= old(self).ht() + 1,
+            old(bud).n() - final(bud).n() <= c_rs() * (old(self).ht() + 1),
+    {
+        let ghost t0 = seq(self.t);
+        let ghost b0 = bud.n();
+        proof {
+            lemma_small(t0);
+            assert(c_rs() == 100 && c_pop() == 6 && c_join() == 6);
+        }
+        let t = self.t.take();
+        let (rest, s, e) = pop_min_b(t, Tracked(bud));
+        proof {
+            assert(t0[0] == (s, e));
+            assert(seq(rest) =~= t0.skip(1));
+            lemma_parts(seq![(s, e)], seq(rest));
+            lemma_covers_cat(seq![(s, e)], seq(rest));
+            lemma_covers_one((s, e));
+            assert forall|x: nat| #[trigger] covers(seq(rest), x) implies x >= e by {
+                let i = choose|i: int| 0 <= i < seq(rest).len() && #[trigger] inr(seq(rest)[i], x);
+                assert(t0[i + 1] == seq(rest)[i]);
+                assert(t0[0].1 < t0[i + 1].0);
+            }
+        }
+        if k == e - s {
+            self.t = rest;
+            self.n = self.n - 1;
+        } else {
+            proof {
+                assert forall|i: int| 0 <= i < seq(rest).len() implies (s + k) < #[trigger] seq(rest)[i].0 by {}
+                assert(keys_gt(rest, (s + k) as u64));
+            }
+            let j = join_b(None, s + k, e, rest, Tracked(bud));
+            proof {
+                let p = ((s + k) as u64, e);
+                lemma_join3(Seq::empty(), p, seq(rest), true);
+                assert(seq(j) =~= Seq::<(u64, u64)>::empty() + seq![p] + seq(rest));
+                assert(seq(j) =~= t0.update(0, p));
+                lemma_covers_cat(seq![p], seq(rest));
+                lemma_covers_one(p);
+                assert(seq(j) =~= seq![p] + seq(rest));
+            }
+            self.t = j;
+        }
+    }
+}
+
+impl PieceSet {
+    pub fn clear_b(&mut self, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(bud).n() >= c_free() * (2 * old(self)@.len() + 1),
+        ensures
+            final(self).wf(),
+            final(self)@.len() == 0,
+            final(self).ht() == 0,
+            old(bud).n() - final(bud).n() <= c_free() * (2 * old(self)@.len() + 1),
+    {
+        let t = self.t.take();
+        free_b(t, Tracked(bud));
+        self.n = 0;
+    }
+
+    /// `reap_some` on the budget.
+    pub fn reap_some_b(&mut self, budget: u64, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            c_pop() * 127 + 2 <= budget,
+            old(bud).n() >= budget,
+        ensures
+            final(self).wf(),
+            final(self)@.len() <= old(self)@.len(),
+            old(self)@.len() > 0 ==> final(self)@.len() < old(self)@.len(),
+            old(bud).n() - final(bud).n() <= budget,
+    {
+        let ghost s0 = self@;
+        let k = pop_some_b(&mut self.t, budget, Tracked(bud));
+        self.n = self.n - k;
+        proof {
+            let s1 = seq(self.t);
+            assert(s1 == s0.skip(k as int));
+            assert forall|i: int| 0 <= i < s1.len() implies #[trigger] s1[i] == s0[i + k] by {}
+            assert(disjoint(s1)) by {
+                assert forall|i: int, j: int| 0 <= i < j < s1.len() implies #[trigger] s1[i].1 <= #[trigger] s1[j].0 by {
+                    assert(s1[i] == s0[i + k] && s1[j] == s0[j + k]);
+                }
+                assert forall|i: int| 0 <= i < s1.len() implies #[trigger] s1[i].0 < s1[i].1 by {
+                    assert(s1[i] == s0[i + k]);
+                }
+            }
+            assert(capped(s1)) by {
+                assert forall|i: int| 0 <= i < s1.len() implies #[trigger] s1[i].1 <= VARINT_MAX by {
+                    assert(s1[i] == s0[i + k]);
+                }
+            }
+        }
+    }
+
+    /// `insert_piece` on the budget.
+    pub fn insert_piece_b(&mut self, s: u64, e: u64, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            s < e <= VARINT_MAX,
+            forall|x: nat| s <= x < e ==> !covers(old(self)@, x),
+            old(bud).n() >= c_rs() * (old(self).ht() + 1),
+        ensures
+            final(self).wf(),
+            forall|x: nat| #[trigger] covers(final(self)@, x) <==> covers(old(self)@, x) || (s <= x && x < e),
+            forall|p: (u64, u64)| #[trigger] final(self)@.contains(p) <==> old(self)@.contains(p) || p == (s, e),
+            final(self)@.len() == old(self)@.len() + 1,
+            final(self).ht() <= old(self).ht() + 1,
+            old(bud).n() - final(bud).n() <= c_rs() * (old(self).ht() + 1),
+    {
+        let ghost t0 = seq(self.t);
+        let ghost h = ht(self.t);
+        let ghost b0 = bud.n();
+        proof {
+            assert(t0 == old(self)@);
+            lemma_small(t0);
+            assert(c_split6() == 37 && c_join() == 6 && c_rs() == 100);
+        }
+        let t = self.t.take();
+        let (l, r) = split_b(t, s, Tracked(bud));
+        proof {
+            lemma_split_cost(
+                t,
+                l,
+                r,
+                c_join() * (ht(l) + ht(r) + 4 * (ht(t) + 1)) + c_split() * (ht(t) + 1),
+            );
+            lemma_split_keys(l, r, s);
+            lemma_gap(t0, seq(l), seq(r), s, e);
+            lemma_parts(seq(l), seq(r));
+            lemma_join3(seq(l), (s, e), seq(r), false);
+            assert(keys_gt(r, s)) by {
+                assert forall|i: int| 0 <= i < seq(r).len() implies #[trigger] seq(r)[i].0 > s by {}
+            }
+            assert(vstd::math::abs(ht(l) - ht(r)) <= h);
+        }
+        let j = join_b(l, s, e, r, Tracked(bud));
+        proof {
+            let f = seq(j);
+            lemma_covers_cat(seq(l) + seq![(s, e)], seq(r));
+            lemma_covers_cat(seq(l), seq![(s, e)]);
+            lemma_covers_cat(seq(l), seq(r));
+            lemma_covers_one((s, e));
+            lemma_contains_cat(seq(l) + seq![(s, e)], seq(r));
+            lemma_contains_cat(seq(l), seq![(s, e)]);
+            lemma_contains_cat(seq(l), seq(r));
+            assert forall|p: (u64, u64)| #[trigger] seq![(s, e)].contains(p) <==> p == (s, e) by {
+                if p == (s, e) {
+                    assert(seq![(s, e)][0] == p);
+                }
+            }
+        }
+        self.t = j;
+        self.n = self.n + 1;
+    }
+
+    /// `take_piece` on the budget.
+    pub fn take_piece_b(&mut self, s: u64, e: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            old(self).wf(),
+            old(bud).n() >= c_rs() * (old(self).ht() + 1) + c_free(),
+        ensures
+            final(self).wf(),
+            r == old(self)@.contains((s, e)),
+            r ==> final(self)@ == old(self)@.remove(old(self)@.index_of((s, e))),
+            r ==> forall|x: nat| #[trigger] covers(final(self)@, x) <==> covers(old(self)@, x) && !(s <= x && x < e),
+            r ==> forall|p: (u64, u64)| #[trigger] final(self)@.contains(p) <==> old(self)@.contains(p) && p != (s, e),
+            !r ==> final(self)@ == old(self)@,
+            final(self).ht() <= old(self).ht() + 1,
+            old(bud).n() - final(bud).n() <= c_rs() * (old(self).ht() + 1) + c_free(),
+    {
+        let ghost t0 = seq(self.t);
+        let ghost b0 = bud.n();
+        proof {
+            assert(t0 == old(self)@);
+            lemma_small(t0);
+            assert(c_split6() == 37 && c_join2() == 13 && c_pop() == 6 && c_first() == 1 && c_rs() == 100);
+        }
+        let t = self.t.take();
+        let (l, r) = split_b(t, s, Tracked(bud));
+        proof {
+            lemma_split_cost(
+                t,
+                l,
+                r,
+                c_join() * (ht(l) + ht(r) + 4 * (ht(t) + 1)) + c_split() * (ht(t) + 1),
+            );
+            lemma_split_keys(l, r, s);
+        }
+        let fst = first_b(&r, Tracked(bud));
+        let hit = match fst {
+            Some((k, v)) => k == s && *v == e,
+            None => false,
+        };
+        proof {
+            let n = seq(l).len() as int;
+            // `(s, e)`, if present, is the right part's first entry.
+            if t0.contains((s, e)) {
+                let i = choose|i: int| 0 <= i < t0.len() && t0[i] == (s, e);
+                assert(i >= n) by {
+                    if i < n {
+                        assert(seq(l)[i] == t0[i]);
+                        assert(seq(l)[i].0 < s);
+                    }
+                }
+                assert(t0[n] == seq(r)[0]);
+                assert(seq(r)[0].0 >= s);
+                if i > n {
+                    assert(t0[n].1 <= t0[i].0);
+                    assert(t0[n].0 < t0[n].1);
+                }
+            }
+        }
+        if hit {
+            let (r2, _k, _v) = pop_min_b(r, Tracked(bud));
+            proof {
+                assert((seq![(_k, _v)] + seq(r2))[0] == (_k, _v));
+                assert(t0 =~= seq(l) + seq![(s, e)] + seq(r2));
+                assert(t0[seq(l).len() as int] == (s, e));
+            }
+            let j = cut_out_b(l, r2, Ghost(t0), Ghost(s), Ghost(e), Tracked(bud));
+            proof {
+                assert(t0.contains((s, e)));
+                lemma_key_unique(t0, seq(l).len() as int, (s, e));
+                lemma_covers_remove(t0, seq(l).len() as int);
+                lemma_contains_remove(t0, seq(l).len() as int);
+                lemma_drop_mid(seq(l), (s, e), seq(r2));
+            }
+            self.t = j;
+            self.n = self.n - 1;
+            true
+        } else {
+            proof {
+                lemma_join2_order(l, r, s);
+            }
+            let j = join2_b(l, r, Tracked(bud));
+            self.t = j;
+            false
         }
     }
 }
