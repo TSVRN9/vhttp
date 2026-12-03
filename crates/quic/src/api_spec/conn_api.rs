@@ -8,6 +8,7 @@ use super::conn_vocab::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::conn::later;
 use crate::datagram::PathId;
+use crate::payload::PacketKind;
 use crate::route::{SpecRoute, SpecTable};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::route::rfc_route;
@@ -38,7 +39,7 @@ pub struct SpecPathRtt {
     pub first_sample_time: Option<u64>,
 }
 
-/// NewReno per path (wt-6 D8).
+/// NewReno per path (wt-6 D8), with the slot's `epoch`, bumped by each §9.4 reset (D13).
 pub struct SpecPathCc {
     pub cwnd: u64,
     pub ssthresh: u64,
@@ -46,41 +47,58 @@ pub struct SpecPathCc {
     pub bytes_in_flight: u64,
     pub ca_acked: u64,
     pub app_limited: bool,
+    pub epoch: u32,
 }
 
-/// One sent-packet record (wt-6 D4): packet number, send time, path, exact on-wire size, ack-eliciting.
+/// One sent-packet record (wt-6 D4): packet number, send time, path, exact on-wire size, ack-eliciting; the slot epoch
+/// it was sent in (D13), whether it is a path datagram (OD6: its loss is no congestion signal) and whether an
+/// acknowledged range lies just below it (D8, D10: it starts a new persistent-congestion run).
 pub struct SpecRecord {
     pub pn: u64,
     pub time: u64,
     pub path: PathId,
     pub size: u64,
     pub ack_eliciting: bool,
+    pub epoch: u32,
+    pub path_datagram: bool,
+    pub acked_before: bool,
 }
 
-/// One batch of the recovery backlog (wt-6 D6, D18): records detected acknowledged or lost in an input call,
-/// processed by `pump_backlog`.
+/// One batch of the recovery backlog (wt-6 D6, D18): records detected acknowledged or lost in an input call, of space
+/// `space` (0 Initial, 1 Handshake, 2 1-RTT) at discard generation `gen` (D11), processed in order by `pump_backlog`,
+/// `next` of them already.
 pub struct SpecRecBatch {
     pub lost: bool,
     pub space: nat,
+    pub gen: u32,
     pub records: Seq<SpecRecord>,
+    pub next: nat,
 }
 
-/// The recovery state, field names as wt-6's spec D1 (at e725e0f) gives them; per-space fields are indexed by space
-/// (0 Initial, 1 Handshake, 2 1-RTT). Today's `Connection` holds the placeholder `Recovery` (SpecConn's `rec`);
-/// the fill QREC-* replaces it with this view.
+/// The recovery state, field names as wt-6's spec D1 (at e725e0f) gives them, with the counters D9, D11 and D18 name
+/// (`space_count`, `space_gen`, `records_total`, the teardown's nodes). Per-space fields are indexed by space (0 Initial,
+/// 1 Handshake, 2 1-RTT); `space_bytes[k]` maps a path slot to the bytes of space `k`'s records on it (D11). Today's
+/// `Connection` holds the placeholder `Recovery` (SpecConn's `rec`); the fill QREC-* replaces it with this view.
 pub struct SpecRecovery {
     pub rtt: Map<PathId, SpecPathRtt>,
     pub cc: Map<PathId, SpecPathCc>,
     pub pto_count: u32,
     pub loss_time: Seq<Option<u64>>,
     pub probes_owed: Seq<nat>,
-    pub probe_first: bool,
+    /// The space whose owed probe goes first (D7: the fired one).
+    pub probe_first: Option<PacketKind>,
     pub burst_sent: u64,
     /// The most recent ACK-only packet per space: pn, time, path (D5).
     pub ack_only_last: Seq<Option<(u64, u64, PathId)>>,
-    pub mark_next: Seq<u64>,
-    pub space_bytes: Seq<u64>,
+    /// The next record sent in the space gets `acked_before` (D10).
+    pub mark_next: Seq<bool>,
+    pub space_bytes: Seq<Map<PathId, u64>>,
+    pub space_count: Seq<nat>,
+    pub space_gen: Seq<u32>,
+    pub records_total: nat,
     pub backlog: Seq<SpecRecBatch>,
+    /// The nodes of discarded spaces' stores not yet freed (D11, D18).
+    pub teardown: nat,
 }
 
 } // verus!

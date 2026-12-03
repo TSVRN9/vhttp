@@ -386,6 +386,9 @@ def main():
         o.extend(b)
         o.append('')
     o.append('} // verus!')
+    # A child module sees the closed bodies (Rust privacy): ConnApi's satisfiability lemmas live there (Task 20).
+    o += ['', '/// `ConnApi`\'s satisfiability lemmas (api/conn.rs `sat_ConnApi`), which read the closed bodies above.',
+          '#[cfg(verus_keep_ghost)]', 'pub mod sat;']
     ok = emit(os.path.join(outdir, 'conn_vocab.rs'), '\n'.join(o) + '\n', check)
     # the step relations and their frames
     fns = exec_fns(lines)

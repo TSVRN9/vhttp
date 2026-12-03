@@ -158,6 +158,7 @@ Existing-gate abbreviations: V = `scripts/verify.sh` (verus verify of all crates
 - **sc Task 4 Step 0 re-review, 2026-11-23** (I): the TLS server rejected an all-zero P-256 ECDHE secret with illegal_parameter, citing RFC 8446 §7.4.2's MUST, which covers X25519/X448 only; since f416f3e, and codified in `flight_kx_allowed_err` by fix round 1. Fix: fix round 2 (check removed; scoped model `rfc_dh_zero_abort`; mutants SC4-V1, SC4-V2). ESCAPE: the quotes gate and duvet check a quote's text, not its scope; the clause was written from behaviour plus a quote. docs/rca/2026-11-23-rfc-quote-out-of-scope.md. -> C20 [partial]
 
 - **sc Task 16 lane merge b8ae403, found 2026-12-01** (I): the merge committed an unresolved conflict (git's three marker lines around three rows per side) into TRUSTED.md, so the file stated the CT semantics, Compiler and CPU and Cost model premises twice and in contradiction; carried through f6f31ae and 4bbb3d8. Fix 18b73d8. ESCAPE: TRUSTED.md is prose and its gates read only the row forms they need (removal cells, declassify and escape rows); nothing read the file whole, and quick.sh passed 28/28. docs/rca/2026-12-01-conflict-markers-committed.md. -> C21 [partial]
+- **sc Task 20, found 2026-12-03** (I): `shell::theorem::x_turn` allows 4096 units per byte and 2^20 per unit, below the per-byte cost the datagram unit's `Connection::on_datagram` is proved at today (`c_unit() + 4` = 200,004) and so below `ConnApi`'s `c_conn_byte`; the slot's 2 MiB `mem_conn` is shared by the connection, TLS and h3. ESCAPE: the turn's constants were set before the traits it calls, and no lemma composes the callees' bounds into it. docs/rca/2026-12-03-turn-cost-below-callee-costs.md. -> C23 [open]
 
 - **sc Task 19 (SC-3) 0abbbc9/dd3d9fb, found 2026-12-03 by Task 22 and the integrator** (I): named imports of spec fns in the new `api_spec` modules (13 `use` lines, 11 files in h3, quic, quictls, shell) failed E0432 in a plain rustc build, where `verus!` erases spec fns, so `cargo build` of h3 and everything above it, the shipped `server` included, failed while every Verus run passed. Fix: phase-sc-t22, the imports under `#[cfg(verus_keep_ghost)]`. ESCAPE: the development loop ran only Verus (`quick.sh CRATE`, `vcache quick`/`seeds`), which sets `cfg(verus_keep_ghost)`; the plain build ran only in the full quick.sh and verify.sh, left to the integrator. docs/rca/2026-12-03-ghost-only-imports.md. -> C22 [caught]
 
@@ -284,12 +285,17 @@ Existing-gate abbreviations: V = `scripts/verify.sh` (verus verify of all crates
  REMAINING GAP: an unproved script, so by rules 3 and 4 it carries no guarantee; a non-default `conflict-marker-size` attribute would change the marker width (none is set).
  PROPOSED: a checker written and proved in Verus, reading the tracked file list and bytes through channels already in the trusted base (cat-C21, owner 12).
  STATUS: partial (new instances caught by an unproved script)
----
 
-**C22 GHOST-ONLY BUILD** (a source well-formed under Verus's `cfg(verus_keep_ghost)` and not under plain rustc: a named import of an erased spec or proof item, a cfg only Verus sets, an exec item naming an erased one).
+**C22 DUAL-BUILD DIVERGENCE** (a source well-formed under Verus's `cfg(verus_keep_ghost)` and not under plain rustc: a named import of an erased spec or proof item, a cfg only Verus sets, an exec item naming an erased one).
  EXISTING NOW: `scripts/quick.sh`'s Verus step builds the crate plainly (`cargo build -p CRATE`) before Verus, for every CRATE, CRATE/MOD and CRATE/MOD/FN target (so `vcache quick` too); verify.sh's test gate compiles every crate plainly at merge.
  REMAINING GAP: none that carries a guarantee: a plain build that fails ships nothing, so the scripts only move the failure earlier.
  STATUS: caught
+
+**C23 CONTRACT CONSTANT DOES NOT COMPOSE** (a cost or memory bound set "with headroom" without a proof against the bound of the layer that calls or contains it).
+ EXISTING NOW: none; each trait task states, in its report, the inequality its constants must meet against the layer above.
+ PROPOSED: proof obligations with the summing contract: Task 23's `lemma_turn_cost` (`x_turn` covers the `x_*` of every call a turn makes) and `lemma_mem_sum` (the slot's components within `mem_conn`).
+ STATUS: open (owner Task 23)
+---
 ---
 
 ## 3. Summary table (ordered by count x severity)
@@ -317,7 +323,8 @@ Existing-gate abbreviations: V = `scripts/verify.sh` (verus verify of all crates
 | C19 LOAD-SENSITIVE GATE | 2 | 9b4 T7a, sc GT-1; sc FD-8 close (2026-11-23) | ct-check exact step pins + CPU hang guards, lint-scripts.sh + wallclock-allow.txt (unproved scripts) | verified checker (cat-C19); convert the 9b5 sites (load-sensitive-9b5) | M | partial |
 | C20 RFC SCOPE | 1 | sc Task 4 Step 0 re-review (2026-11-23) | scoped model `rfc_dh_zero_abort` at the one site (mutant SC4-V2) | clauses over scoped `rfc_*` models; quote scope metadata (rca-rfc-scope) | I | partial |
 | C21 MERGE RESIDUE | 1 | sc Task 16 lane merge b8ae403 (found 2026-12-01) | scripts/conflict-markers.sh (quick.sh, verify.sh; unproved script) | verified checker (cat-C21) | S | partial |
-| C22 GHOST-ONLY BUILD | 1 | sc Task 19 0abbbc9/dd3d9fb (found 2026-12-03) | quick.sh's plain build before Verus; verify.sh's test gate | none needed (a failed build ships nothing) | S | caught |
+| C22 DUAL-BUILD DIVERGENCE | 1 | sc Task 19 0abbbc9/dd3d9fb (found 2026-12-03) | quick.sh's plain build before Verus; verify.sh's test gate | none needed (a failed build ships nothing) | S | caught |
+| C23 CONTRACT CONSTANT DOES NOT COMPOSE | 1 | sc Task 20 (found 2026-12-03) | none | proof obligations: Task 23's `lemma_turn_cost` and `lemma_mem_sum` | M | open |
 
 Counts are findings (a grouped entry such as "T1a-i I1-I4" counts once per group, preflights once per phase); an entry tagged with two classes is counted in both.
 

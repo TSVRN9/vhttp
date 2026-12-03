@@ -21,7 +21,7 @@ BUILD.
     - The full quick.sh, whose test gate compiles the plain build, is left to the integrator.
   - The integrator's merge caught it (phase-sc-int 69991c2 failed to build), one step later than it could have been
     caught.
-- **Class**: new, C22 GHOST-ONLY BUILD. Code is well-formed under Verus's cfg and not under plain rustc. The usual
+- **Class**: new, C22 DUAL-BUILD DIVERGENCE. Code is well-formed under Verus's cfg and not under plain rustc. The usual
   forms are:
   - a named import of an erased spec or proof item;
   - a `cfg` only Verus sets;
