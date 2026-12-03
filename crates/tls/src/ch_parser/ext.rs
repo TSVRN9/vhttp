@@ -242,7 +242,8 @@ impl XExt {
 impl XExt {
     /// Cannot be a table `d` the scheme bodies were not made with.
     pub closed spec fn tab_ok(&self, d: Seq<u16>) -> bool {
-        (match &self.sa { Some(x) => x.p@.d == d, None => true }) && (match &self.sc { Some(x) => x.p@.d == d, None => true })
+        (match self.slot_v(T_SA) { Some(BodyS::L16(_, u)) => u.p.d == d, _ => true })
+            && (match self.slot_v(T_SC) { Some(BodyS::L16(_, u)) => u.p.d == d, _ => true })
     }
 
     pub closed spec fn frame(&self, o: &XExt) -> bool {
@@ -259,6 +260,7 @@ impl XExt {
             final(self).wf(),
             final(self).cur_view() == body_step(old(self).cur_view(), b),
             final(self).frame(old(self)),
+            final(self).tab_ok(env.tab.d()),
     {
         proof { env.lemma_lens(); env.lemma_tab(); }
         let ct = self.ct;
@@ -280,11 +282,19 @@ impl XExt {
         else if ct == T_CK { self.step_ck(b); }
         else if ct == T_PM { self.step_pm(b); }
         else { self.step_tp(b, env); }
+        proof {
+            assert(self.slot_v(ct) is Some);
+            if ct == T_SA || ct == T_SC {
+                assert(self.cur_view() == body_step(old(self).cur_view(), b));
+            }
+            assert forall|t: u8| 1 <= t <= 12 && t != ct implies self.slot_v(t) == old(self).slot_v(t) by {}
+        }
     }
 
     fn step_ks(&mut self, b: u8)
         requires old(self).wf(), old(self).ct == T_KS, old(self).slot_v(T_KS) is Some,
         ensures final(self).wf(), final(self).cur_view() == body_step(old(self).cur_view(), b), final(self).frame(old(self)),
+            forall|t: u8| 1 <= t <= 12 && t != old(self).ct ==> final(self).slot_v(t) == old(self).slot_v(t),
     {
         proof { assert(old(self).slot_wf(T_KS)); }
         if let Some(x) = &mut self.ks { x.step(b); }
@@ -295,6 +305,7 @@ impl XExt {
         requires
             old(self).wf(), env.wf(), env.g@.k == old(self).kk@, old(self).ct == T_SN, old(self).slot_v(T_SN) is Some,
         ensures final(self).wf(), final(self).cur_view() == body_step(old(self).cur_view(), b), final(self).frame(old(self)),
+            forall|t: u8| 1 <= t <= 12 && t != old(self).ct ==> final(self).slot_v(t) == old(self).slot_v(t),
     {
         proof { assert(old(self).slot_wf(T_SN)); }
         if let Some(x) = &mut self.sn {
@@ -309,6 +320,7 @@ impl XExt {
         requires
             old(self).wf(), env.wf(), env.g@.k == old(self).kk@, old(self).ct == T_SG, old(self).slot_v(T_SG) is Some,
         ensures final(self).wf(), final(self).cur_view() == body_step(old(self).cur_view(), b), final(self).frame(old(self)),
+            forall|t: u8| 1 <= t <= 12 && t != old(self).ct ==> final(self).slot_v(t) == old(self).slot_v(t),
     {
         proof { assert(old(self).slot_wf(T_SG)); env.lemma_tab(); }
         if let Some(x) = &mut self.sg {
@@ -324,6 +336,7 @@ impl XExt {
             old(self).wf(), env.wf(), env.g@.k == old(self).kk@, old(self).ct == T_SA, old(self).slot_v(T_SA) is Some,
             old(self).tab_ok(env.tab.d()),
         ensures final(self).wf(), final(self).cur_view() == body_step(old(self).cur_view(), b), final(self).frame(old(self)),
+            forall|t: u8| 1 <= t <= 12 && t != old(self).ct ==> final(self).slot_v(t) == old(self).slot_v(t),
     {
         proof { assert(old(self).slot_wf(T_SA)); env.lemma_tab(); }
         if let Some(x) = &mut self.sa {
@@ -338,6 +351,7 @@ impl XExt {
         requires
             old(self).wf(), env.wf(), env.g@.k == old(self).kk@, old(self).ct == T_SV, old(self).slot_v(T_SV) is Some,
         ensures final(self).wf(), final(self).cur_view() == body_step(old(self).cur_view(), b), final(self).frame(old(self)),
+            forall|t: u8| 1 <= t <= 12 && t != old(self).ct ==> final(self).slot_v(t) == old(self).slot_v(t),
     {
         proof { assert(old(self).slot_wf(T_SV)); env.lemma_tab(); }
         if let Some(x) = &mut self.sv {
@@ -353,6 +367,7 @@ impl XExt {
             old(self).wf(), env.wf(), env.g@.k == old(self).kk@, old(self).ct == T_SC, old(self).slot_v(T_SC) is Some,
             old(self).tab_ok(env.tab.d()),
         ensures final(self).wf(), final(self).cur_view() == body_step(old(self).cur_view(), b), final(self).frame(old(self)),
+            forall|t: u8| 1 <= t <= 12 && t != old(self).ct ==> final(self).slot_v(t) == old(self).slot_v(t),
     {
         proof { assert(old(self).slot_wf(T_SC)); env.lemma_tab(); }
         if let Some(x) = &mut self.sc {
@@ -367,6 +382,7 @@ impl XExt {
         requires
             old(self).wf(), env.wf(), env.g@.k == old(self).kk@, old(self).ct == T_AL, old(self).slot_v(T_AL) is Some,
         ensures final(self).wf(), final(self).cur_view() == body_step(old(self).cur_view(), b), final(self).frame(old(self)),
+            forall|t: u8| 1 <= t <= 12 && t != old(self).ct ==> final(self).slot_v(t) == old(self).slot_v(t),
     {
         proof { assert(old(self).slot_wf(T_AL)); }
         if let Some(x) = &mut self.al {
@@ -380,6 +396,7 @@ impl XExt {
     fn step_pk(&mut self, b: u8)
         requires old(self).wf(), old(self).ct == T_PK, old(self).slot_v(T_PK) is Some,
         ensures final(self).wf(), final(self).cur_view() == body_step(old(self).cur_view(), b), final(self).frame(old(self)),
+            forall|t: u8| 1 <= t <= 12 && t != old(self).ct ==> final(self).slot_v(t) == old(self).slot_v(t),
     {
         proof { assert(old(self).slot_wf(T_PK)); }
         if let Some(x) = &mut self.pk { x.step(b); }
@@ -389,6 +406,7 @@ impl XExt {
     fn step_ed(&mut self)
         requires old(self).wf(), old(self).ct == T_ED, old(self).slot_v(T_ED) is Some,
         ensures final(self).wf(), final(self).cur_view() == body_step(old(self).cur_view(), 0), final(self).frame(old(self)),
+            forall|t: u8| 1 <= t <= 12 && t != old(self).ct ==> final(self).slot_v(t) == old(self).slot_v(t),
     {
         self.ed = Some(true);
         proof { self.wf_after(old(self), T_ED); }
@@ -397,6 +415,7 @@ impl XExt {
     fn step_ck(&mut self, b: u8)
         requires old(self).wf(), old(self).ct == T_CK, old(self).slot_v(T_CK) is Some,
         ensures final(self).wf(), final(self).cur_view() == body_step(old(self).cur_view(), b), final(self).frame(old(self)),
+            forall|t: u8| 1 <= t <= 12 && t != old(self).ct ==> final(self).slot_v(t) == old(self).slot_v(t),
     {
         proof { assert(old(self).slot_wf(T_CK)); }
         if let Some(x) = &mut self.ck { x.step(b, 2); }
@@ -406,6 +425,7 @@ impl XExt {
     fn step_pm(&mut self, b: u8)
         requires old(self).wf(), old(self).ct == T_PM, old(self).slot_v(T_PM) is Some,
         ensures final(self).wf(), final(self).cur_view() == body_step(old(self).cur_view(), b), final(self).frame(old(self)),
+            forall|t: u8| 1 <= t <= 12 && t != old(self).ct ==> final(self).slot_v(t) == old(self).slot_v(t),
     {
         proof { assert(old(self).slot_wf(T_PM)); }
         if let Some(x) = &mut self.pm { x.step(b); }
@@ -416,6 +436,7 @@ impl XExt {
         requires
             old(self).wf(), env.wf(), env.g@.k == old(self).kk@, old(self).ct == T_TP, old(self).slot_v(T_TP) is Some,
         ensures final(self).wf(), final(self).cur_view() == body_step(old(self).cur_view(), b), final(self).frame(old(self)),
+            forall|t: u8| 1 <= t <= 12 && t != old(self).ct ==> final(self).slot_v(t) == old(self).slot_v(t),
     {
         proof { assert(old(self).slot_wf(T_TP)); }
         if let Some(x) = &mut self.tp {
@@ -449,6 +470,7 @@ impl XExt {
             final(self).frame(old(self)),
             final(self).slot_v(tag) == Some(body_init(env.g@, tag_ty(tag))),
             final(self).slot_wf(tag),
+            old(self).tab_ok(env.tab.d()) ==> final(self).tab_ok(env.tab.d()),
             forall|t: u8| 1 <= t <= 12 && t != tag ==> final(self).slot_v(t) == old(self).slot_v(t) && final(self).slot_wf(t) == old(self).slot_wf(t),
     {
         proof { env.lemma_lens(); env.lemma_tab(); }
@@ -466,6 +488,46 @@ impl XExt {
         else { self.tp = Some(XTp::new(Ghost(tp_ref(env.g@)))); }
     }
 
+    /// `extl_step`.
+    pub fn step(&mut self, b: u8, env: &Env)
+        requires
+            old(self).wf(), env.wf(), env.g@.k == old(self).kk@, old(self).tab_ok(env.tab.d()),
+        ensures
+            final(self).wf(),
+            final(self)@ == extl_step(env.g@, old(self)@, b),
+            final(self).kk == old(self).kk,
+            final(self).tab_ok(env.tab.d()),
+    {
+        if self.e.hv.kis(1) {
+            self.type_byte(b, env);
+            return;
+        }
+        let body = self.e.body(2);
+        let mut e2 = self.e.dup();
+        e2.step(b, 2);
+        let ghost s1 = *self;
+        if body && self.ct != 0 {
+            self.step_cur(b, env);
+        }
+        proof {
+            // ct == 0: the body is Skip, which a byte leaves Skip
+            if body && s1.ct == 0 { assert(body_step(BodyS::Skip, b) == BodyS::Skip); }
+        }
+        if e2.done(2) {
+            let ty = e2.hv.n as u16;
+            let ghost s2 = *self;
+            self.bodies = Ghost(if s2.bodies@.contains_key(ty) { s2.bodies@ } else { s2.bodies@.insert(ty, s2.cur_view()) });
+            self.d = Ghost(self.d@ + e2.hv.k.val());
+            self.ct = 0;
+            self.e = XEc::new();
+            proof { lemma_done_wf(&s2, self, ty); }
+        } else {
+            let ghost m = *self;
+            self.e = e2;
+            proof { lemma_cont_wf(&s1, &m, self, b); }
+        }
+    }
+
     /// The second type byte: the type is known, the body starts (or is skipped for a repeated type).
     fn type_byte(&mut self, b: u8, env: &Env)
         requires
@@ -475,6 +537,7 @@ impl XExt {
             final(self).wf(),
             final(self)@ == extl_step(env.g@, old(self)@, b),
             final(self).kk == old(self).kk,
+            final(self).tab_ok(env.tab.d()),
     {
         proof { env.lemma_tab(); lemma_tag_inv(); }
         let ghost s1 = *self;
@@ -561,6 +624,71 @@ proof fn lemma_type_wf(s1: &XExt, s2: &XExt, ty: u16, tag: u8, seen: bool)
     assert forall|t: u8| 1 <= t <= 12 && s2.bodies@.contains_key(tag_ty(t)) implies #[trigger] s2.bodies@[tag_ty(t)] == s2.slot_v(t)->Some_0 by {
         assert(s1.bodies@[tag_ty(t)] == s1.slot_v(t)->Some_0);
         if !(seen || tag == 0) && t == tag { assert(!s1.bodies@.contains_key(tag_ty(tag))); }
+    }
+}
+
+
+/// The entry `s` was reading is complete: its body goes to `bodies`, the cursor restarts.
+#[verifier::spinoff_prover]
+proof fn lemma_done_wf(s: &XExt, s2: &XExt, ty: u16)
+    requires
+        s.wf(), s.e@.hv.k >= 2, ty == s.e@.hv.n as u16,
+        s2.bm_wf(), s2.seen_g == s.seen_g, s2.kk == s.kk,
+        s2.e.wf(), s2.e@ == ec_init(), s2.ct == 0,
+        forall|t: u8| 1 <= t <= 12 ==> s2.slot_v(t) == s.slot_v(t) && s2.slot_wf(t) == s.slot_wf(t),
+        s2.bodies@ == (if s.bodies@.contains_key(ty) { s.bodies@ } else { s.bodies@.insert(ty, s.cur_view()) }),
+    ensures s2.wf(),
+{
+    lemma_tag_inv();
+    assert(s.wf_a() && s.wf_s() && s.wf_l() && s.wf_b());
+    assert(s.seen_g@.contains(ty));
+    assert(s2.wf_a());
+    assert forall|t: u8| 1 <= t <= 12 implies #[trigger] s2.slot_wf(t) by { assert(s.slot_wf(t)); }
+    assert forall|t: u8| 1 <= t <= 12 implies (#[trigger] s2.slot_v(t) is Some) == s2.seen_g@.contains(tag_ty(t)) by {
+        assert(s.slot_v(t) is Some == s.seen_g@.contains(tag_ty(t)));
+    }
+    if s.ct != 0 {
+        assert(1 <= s.ct <= 12);
+        assert(tag_ty(s.ct) == ty);
+        assert(s.slot_v(s.ct) is Some);
+        assert(!s.bodies@.contains_key(ty));
+    }
+    assert forall|t: u8| 1 <= t <= 12 implies (#[trigger] s2.bodies@.contains_key(tag_ty(t))) == (s2.slot_v(t) is Some && s2.ct != t) by {
+        assert(ty_tag(tag_ty(t)) == t);
+        assert(s.bodies@.contains_key(tag_ty(t)) == (s.slot_v(t) is Some && s.ct != t));
+        if s.ct == 0 && s.bodies@.contains_key(ty) { assert(s2.bodies@ == s.bodies@); }
+        if tag_ty(t) == ty {
+            if s.ct == 0 { assert(s.slot_v(t) is Some); }
+        }
+    }
+    assert forall|t: u8| 1 <= t <= 12 && s2.bodies@.contains_key(tag_ty(t)) implies #[trigger] s2.bodies@[tag_ty(t)] == s2.slot_v(t)->Some_0 by {
+        assert(s.bodies@.contains_key(tag_ty(t)) ==> s.bodies@[tag_ty(t)] == s.slot_v(t)->Some_0);
+        if tag_ty(t) == ty && s.ct != 0 { assert(t == s.ct); }
+    }
+}
+
+/// An entry byte that neither starts nor ends an entry: only the cursor moves (`m`: after the body's step).
+#[verifier::spinoff_prover]
+proof fn lemma_cont_wf(s1: &XExt, m: &XExt, s2: &XExt, b: u8)
+    requires
+        s1.wf(), m.wf(), s1.e@.hv.k != 1, m.ct == s1.ct, m.e == s1.e,
+        s2.e.wf(), s2.e@ == ec_step(s1.e@, b, 2), !ec_done(s2.e@, 2),
+        s2.bm_wf(), s2.seen_g == m.seen_g, s2.bodies == m.bodies, s2.ct == m.ct,
+        forall|t: u8| 1 <= t <= 12 ==> s2.slot_v(t) == m.slot_v(t) && s2.slot_wf(t) == m.slot_wf(t),
+    ensures s2.wf(),
+{
+    assert(m.wf_a() && m.wf_s() && m.wf_l() && m.wf_b());
+    assert(s1.wf_a());
+    assert(s2.wf_a());
+    assert forall|t: u8| 1 <= t <= 12 implies #[trigger] s2.slot_wf(t) by { assert(m.slot_wf(t)); }
+    assert forall|t: u8| 1 <= t <= 12 implies (#[trigger] s2.slot_v(t) is Some) == s2.seen_g@.contains(tag_ty(t)) by {
+        assert(m.slot_v(t) is Some == m.seen_g@.contains(tag_ty(t)));
+    }
+    assert forall|t: u8| 1 <= t <= 12 implies (#[trigger] s2.bodies@.contains_key(tag_ty(t))) == (s2.slot_v(t) is Some && s2.ct != t) by {
+        assert(m.bodies@.contains_key(tag_ty(t)) == (m.slot_v(t) is Some && m.ct != t));
+    }
+    assert forall|t: u8| 1 <= t <= 12 && s2.bodies@.contains_key(tag_ty(t)) implies #[trigger] s2.bodies@[tag_ty(t)] == s2.slot_v(t)->Some_0 by {
+        assert(m.bodies@[tag_ty(t)] == m.slot_v(t)->Some_0);
     }
 }
 
