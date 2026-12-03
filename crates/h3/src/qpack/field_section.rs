@@ -1586,6 +1586,7 @@ proof fn lemma_exact_line(i: u64, f: (Seq<u8>, Seq<u8>))
 }
 
 /// Bytes emitted for a static name match decode to that name and the literal value.
+#[verifier::spinoff_prover]
 proof fn lemma_name_line(i: u64, name: Seq<u8>, value: Seq<u8>)
     requires
         i < STATIC_TABLE_LEN,
