@@ -3466,6 +3466,7 @@ impl RequestStream {
     /// `advance` on the Budget API: one step through `data[j..]`: with `buf` empty, runs straight over `data[j..]` and keeps
     /// its unconsumed tail; otherwise moves just enough of `data` into `buf` to complete its
     /// frame header or HEADERS frame, then runs over `buf` and drops what it consumed.
+    #[verifier::spinoff_prover]
     fn advance_b(
         &mut self,
         data: &[u8],
