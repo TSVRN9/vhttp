@@ -1974,52 +1974,104 @@ impl UniStream {
                 Err(e) => (Err(e), Ghost(w)),
             }
         } else {
-            let ghost st0 = self.ctrl;
-            let ghost l0 = events@.len();
-            let ghost rem = (seg@.len() - j) as nat;
-            let ghost bl0 = self.buf@.len();
-            let (j2, Ghost(wt)) = self.top_up(seg, j);
-            let ghost all2 = self.all@;
-            let ghost bl2 = self.buf@.len();
-            let (r, Ghost(ws)) = self.settle(events);
-            proof {
-                if r is Ok {
-                    if j2 < seg.len() && self.buf@.len() != 0 {
-                        lemma_one_small(self.buf@);
-                    }
-                    lemma_step_held(wt, ws, bl0, (j2 - j) as nat, self.buf@.len(), j2 < seg.len());
-                } else {
-                    lemma_step_held_err(wt, ws, bl0, (j2 - j) as nat);
-                }
-                lemma_room_settle(
-                    l0,
-                    events@.len(),
-                    events.cap(),
-                    st0,
-                    self.ctrl,
-                    rem,
-                    (j2 - j) as nat,
-                    self.buf@.len() > 0,
-                );
-            }
-            match r {
-                Ok(()) => (Ok(j2), Ghost(wt + ws)),
-                Err(e) => {
-                    let ghost t = seg@.skip(j2 as int);
-                    self.all = Ghost(all2 + t);
-                    proof {
-                        assert(old(self).all@ + seg@.subrange(j as int, j2 as int) + t =~= old(self).all@
-                            + seg@.skip(j as int));
-                        assert forall|u: Seq<u8>, f: bool| #[trigger]
-                            rfc_uni_stream(self.all@ + u, f, self.seen0@) == (self.emitted@, Some(e)) by {
-                            assert(all2 + (t + u) =~= self.all@ + u);
-                            assert(rfc_uni_stream(all2 + (t + u), f, self.seen0@) == (self.emitted@, Some(e)));
-                        }
-                    }
-                    (Err(e), Ghost(wt + ws))
-                },
-            }
+            self.step_held(seg, j, events)
         }
+    }
+
+    /// `step` when a frame is held: top up the held frame and settle it (split out of `step` for the rlimit).
+    fn step_held(&mut self, seg: &[u8], j: usize, events: &mut CapVec<UniEvent>) -> (r: (
+        Result<usize, u64>,
+        Ghost<nat>,
+    ))
+        requires
+            wf_live(*old(self)),
+            old(self).kind is Control,
+            old(self).skip == 0,
+            old(self).buf@.len() > 0,
+            j < seg@.len(),
+            old(events).wf(),
+            old(events)@.len() + ev_room(old(self).buf@.len() > 0, old(self).ctrl, (seg@.len() - j) as nat)
+                <= old(events).cap(),
+        ensures
+            same_id(*old(self), *final(self)),
+            grew(*old(self), *final(self), old(events)@, final(events)@),
+            final(self).buf.wf(),
+            final(events).wf(),
+            final(events).cap() == old(events).cap(),
+            match r.0 {
+                Ok(j2) => {
+                    &&& j < j2 <= seg@.len()
+                    &&& final(self).all@ == old(self).all@ + seg@.subrange(j as int, j2 as int)
+                    &&& wf_live(*final(self))
+                    &&& final(events)@.len() + ev_room(
+                        final(self).buf@.len() > 0,
+                        final(self).ctrl,
+                        (seg@.len() - j2) as nat,
+                    ) <= final(events).cap()
+                    // while the call goes on; at its last step the held bytes keep `c_cf()` each, and the tail
+                    // push's `c_tail()` is paid (slack since the byteq fill)
+                    &&& j2 < seg@.len() ==> r.1@ + c_uni_frame() * final(self).buf@.len() <= c_uni_frame() * old(
+                        self,
+                    ).buf@.len() + c_stp() * (j2 - j)
+                    &&& r.1@ + c_cf() * final(self).buf@.len() <= c_uni_frame() * old(self).buf@.len() + c_stp() * (j2
+                        - j) + c_tail()
+                    &&& 2 * ev_pairs(views(final(events)@.skip(old(events)@.len() as int))) + final(self).buf@.len() <= old(self).buf@.len() + (j2 - j)
+                },
+                Err(e) => {
+                    &&& final(self).all@ == old(self).all@ + seg@.skip(j as int)
+                    &&& dead_with(*final(self), e)
+                    &&& r.1@ <= c_uni_frame() * old(self).buf@.len() + c_stp() * (seg@.len() - j)
+                    &&& 2 * ev_pairs(views(final(events)@.skip(old(events)@.len() as int))) <= old(self).buf@.len() + (seg@.len() - j)
+                },
+            },
+    {
+        hide(rfc_frame_header);
+        let ghost st0 = self.ctrl;
+        let ghost l0 = events@.len();
+        let ghost rem = (seg@.len() - j) as nat;
+        let ghost bl0 = self.buf@.len();
+        let (j2, Ghost(wt)) = self.top_up(seg, j);
+        let ghost all2 = self.all@;
+        let ghost bl2 = self.buf@.len();
+        let (r, Ghost(ws)) = self.settle(events);
+        proof {
+            if r is Ok {
+                if j2 < seg.len() && self.buf@.len() != 0 {
+                    lemma_one_small(self.buf@);
+                }
+                lemma_step_held(wt, ws, bl0, (j2 - j) as nat, self.buf@.len(), j2 < seg.len());
+            } else {
+                lemma_step_held_err(wt, ws, bl0, (j2 - j) as nat);
+            }
+            lemma_room_settle(
+                l0,
+                events@.len(),
+                events.cap(),
+                st0,
+                self.ctrl,
+                rem,
+                (j2 - j) as nat,
+                self.buf@.len() > 0,
+            );
+        }
+        match r {
+            Ok(()) => (Ok(j2), Ghost(wt + ws)),
+            Err(e) => {
+                let ghost t = seg@.skip(j2 as int);
+                self.all = Ghost(all2 + t);
+                proof {
+                    assert(old(self).all@ + seg@.subrange(j as int, j2 as int) + t =~= old(self).all@
+                        + seg@.skip(j as int));
+                    assert forall|u: Seq<u8>, f: bool| #[trigger]
+                        rfc_uni_stream(self.all@ + u, f, self.seen0@) == (self.emitted@, Some(e)) by {
+                        assert(all2 + (t + u) =~= self.all@ + u);
+                        assert(rfc_uni_stream(all2 + (t + u), f, self.seen0@) == (self.emitted@, Some(e)));
+                    }
+                }
+                (Err(e), Ghost(wt + ws))
+            },
+        }
+
     }
 
     /// Consumes the frame the held bytes complete, if any: they hold at most one frame (`at_most_one`).
