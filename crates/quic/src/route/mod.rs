@@ -9,6 +9,9 @@ use crate::codes::*;
 use crate::header::*;
 use crate::stateless::*;
 
+pub mod map;
+pub mod trie;
+
 verus! {
 
 pub type ConnId = u64;
