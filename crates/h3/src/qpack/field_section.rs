@@ -2053,13 +2053,15 @@ pub open spec fn line_cost_ok_b<E>(b: Seq<u8>, r: Result<(FieldLine, usize), E>,
 /// `copy_bytes` on the Budget API.
 pub fn copy_bytes_b(s: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Vec<u8>)
     requires
-        s@.len() < usize::MAX,
         old(bud).n() >= 2 * s@.len() + 1,
     ensures
         r@ == s@,
         old(bud).n() - final(bud).n() == 2 * s@.len() + 1,
 {
-    tick(Tracked(bud), s.len() as u64 + 1);
+    tick(Tracked(bud), 1);
+    if s.len() > 0 {
+        tick(Tracked(bud), s.len() as u64);
+    }
     let mut v = CapVec::new(s.len());
     let Ghost(_c) = v.push_slice_b(s, Tracked(bud));
     assert(v@ =~= s@);
@@ -2114,7 +2116,6 @@ fn scan_string_b(n: u8, b: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Opt
 fn take_str_b(h: Option<Vec<u8>>, b: &[u8], s: usize, e: usize, Tracked(bud): Tracked<&mut Budget>) -> (r: Vec<u8>)
     requires
         s <= e <= b@.len(),
-        b@.len() < usize::MAX,
         old(bud).n() >= 2 * (e - s) + 1,
     ensures
         r@ == str_of(h, b@, s, e),
