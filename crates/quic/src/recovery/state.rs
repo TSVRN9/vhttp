@@ -22,7 +22,7 @@ use crate::sent::{RecFrame, SentRecord};
 use crate::recovery::{sat_add, sat_shl};
 use byteq::avl::{Node, Tree};
 #[cfg(verus_keep_ghost)]
-use byteq::avl::{seq, wf as avl_wf};
+use byteq::avl::{c_pop, seq, wf as avl_wf};
 use byteq::budget::{tick, Budget};
 use byteq::capvec::{CapVec, Slot, SlotType};
 
@@ -1678,6 +1678,58 @@ impl Recovery {
             new.prefix(),
         ) by {
             assert(Self::disc_slot(new.slots@[j], old.slots@[j], i));
+        }
+    }
+
+    /// D11, D18: one node of a discarded store freed.
+    fn pump_td(&mut self, Tracked(b): Tracked<&mut Budget>)
+        requires
+            old(self).wf_r(),
+            old(self).td0 is Some || old(self).td1 is Some,
+            old(b).n() >= c_pop() * 22 + 1,
+        ensures
+            final(self).wf_r(),
+            final(self).v() == (SpecRecovery { teardown: (old(self).v().teardown - 1) as nat, ..old(self).v() }),
+            old(b).n() - final(b).n() <= c_pop() * 22 + 1,
+    {
+        tick(Tracked(b), 1);
+        let first = self.td0.is_some();
+        let t = if first {
+            self.td0.take()
+        } else {
+            self.td1.take()
+        };
+        proof {
+            lemma_height21(t);
+        }
+        let (t2, _k, _rec) = byteq::avl::pop_min_b(t, Tracked(b));
+        proof {
+            assert(seq(t2).len() + 1 == seq(t).len()) by {
+                assert(seq(t).len() == (seq![(_k, _rec)] + seq(t2)).len());
+            }
+            assert forall|j: int| 0 <= j < seq(t2).len() implies (#[trigger] seq(t2)[j]).1.rec_ok() by {
+                assert(seq(t2)[j] == seq(t)[j + 1]);
+            }
+        }
+        if first {
+            self.td0 = t2;
+        } else {
+            self.td1 = t2;
+        }
+        proof {
+            let o = old(self).v();
+            assert(self.v().space_bytes =~= o.space_bytes);
+            assert(self.backlog_v() =~= old(self).backlog_v());
+            assert(self.v() == (SpecRecovery { teardown: (o.teardown - 1) as nat, ..o }));
+            lemma_tree_len(old(self).td0);
+            lemma_tree_len(old(self).td1);
+            assert(o.teardown > 0);
+            lemma_pres_pump(o, self.v(), 0, 0);
+            assert forall|j: int| 0 <= j < self.len implies #[trigger] bwf(self.at(j)) by {
+                assert(self.at(j) == old(self).at(j));
+            }
+            assert(self.prefix() == old(self).prefix());
+            assert(old(self).space_gen[0] == 0 ==> old(self).td0 is None);
         }
     }
 }
