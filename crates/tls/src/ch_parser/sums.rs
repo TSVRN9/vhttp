@@ -63,6 +63,7 @@ impl XL16 {
         &&& self.tgt == self.p@.tgt
         &&& !self.use_tab ==> self.p@.d == Seq::<u16>::empty()
         &&& self.p@.r.len() < u32::MAX
+        &&& self.u@ == u16_run(u16_init(), self.cont@)
     }
 
     pub fn new(Ghost(p): Ghost<LP>, tgt: u16, use_tab: bool) -> (r: XL16)
@@ -102,6 +103,7 @@ impl XL16 {
                 self.sm.add(Ghost(p), x, self.tgt, mask, ne);
             }
             self.u.step(b);
+            proof { assert(self.cont@.push(b).drop_last() =~= self.cont@); }
             self.cont = Ghost(self.cont@.push(b));
         }
         self.v.step(b, w);

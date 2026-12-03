@@ -183,7 +183,8 @@ impl View for XAl {
 }
 
 impl XAl {
-    pub closed spec fn wf(&self) -> bool { self.l.wf() && self.l.kind() == 0 && self.cm.wf() && self.rf@.len() < u32::MAX }
+    pub closed spec fn wf(&self) -> bool { self.l.wf() && self.l.kind() == 0 && self.cm.wf() && self.rf@.len() < u32::MAX
+        && self@ == al_run(al_init(self.rf@), self.raw@) }
 
     pub fn new(Ghost(rf): Ghost<Seq<u8>>) -> (r: XAl)
         requires rf.len() < u32::MAX,
@@ -204,6 +205,7 @@ impl XAl {
         self.l.step(b);
         let ne = ne8(ra, b);
         self.cm.add(Ghost(self.rf@), Ghost(b), ne);
+        proof { assert(self.raw@.push(b).drop_last() =~= self.raw@); }
         self.raw = Ghost(self.raw@.push(b));
     }
 

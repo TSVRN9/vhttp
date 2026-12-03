@@ -203,7 +203,7 @@ impl ChKept {
 
     pub fn tp(&self) -> (r: &[u8])
         requires self.wf(),
-        ensures r@ == self.view().transport_params,
+        ensures r@ == self.view().transport_params, r@.len() <= 0x1_0000,
     {
         proof { self.buf.lemma_wf(); }
         let f = self.f[F_TP as usize];
@@ -212,6 +212,18 @@ impl ChKept {
             vstd::slice::slice_subrange(s, f.off as usize, (f.off + f.len) as usize)
         } else {
             vstd::slice::slice_subrange(s, 0, 0)
+        }
+    }
+
+    pub proof fn lemma_lens(&self)
+        requires self.wf(),
+        ensures forall|i: int| 0 <= i < 10 ==> (#[trigger] self.bytes(i)).len() <= 0x1_0000,
+    {
+        self.buf.lemma_wf();
+        assert forall|i: int| 0 <= i < 10 implies (#[trigger] self.bytes(i)).len() <= 0x1_0000 by {
+            if self.f@[i].on {
+                assert(self.bytes(i).len() == self.f@[i].len as int);
+            }
         }
     }
 
