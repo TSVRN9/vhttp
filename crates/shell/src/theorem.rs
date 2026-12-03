@@ -9,6 +9,7 @@
 //! (S19 ruling); each conjunct is opened only by its own reveal lemma (S8 finding 4, S7's question per conjunct).
 use vstd::prelude::*;
 
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::api_spec::conn_api::route_spec;
 use quic::datagram::{PathId, MAX_DATAGRAM};
 use quic::h3_server::{AppEvent, SendError};

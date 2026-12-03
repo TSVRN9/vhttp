@@ -329,11 +329,11 @@ def header(lines, what, frees=(), conn_names=()):
     if 'step' in what:
         o += ['#[allow(unused_imports)]', 'use super::conn_vocab::*;']
         # the transcribed free fns by name, so they win over `crate::conn::*`'s `Connection` versions
-        o += ['#[allow(unused_imports)]', 'use super::conn_vocab::{%s};' % ', '.join(frees)]
+        o += ['#[allow(unused_imports)]', '#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build', 'use super::conn_vocab::{%s};' % ', '.join(frees)]
     o += ['#[allow(unused_imports)]', 'use crate::conn::*;']
     if conn_names:
         # quic::conn's own free spec fns by name: some (`covers`) shadow a glob the source also imports
-        o += ['#[allow(unused_imports)]', 'use crate::conn::{%s};' % ', '.join(conn_names)]
+        o += ['#[allow(unused_imports)]', '#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build', 'use crate::conn::{%s};' % ', '.join(conn_names)]
     # the source's own imports (its crate-relative globs), so every name in a copied body resolves as it did there
     for ln in lines[:200]:
         if ln.startswith('verus!'):
