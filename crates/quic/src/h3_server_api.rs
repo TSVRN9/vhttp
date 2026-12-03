@@ -164,9 +164,10 @@ pub closed spec fn c_h3s_level() -> nat {
 }
 
 /// The memory one glue holds at most, its connection and h3 included (T7; at most quictls's `mem_qs`). Raised by Task 23 under the coordinator's rulings (b)/(c) of 2026-12-03 (RCA C23):
-/// the connection's and h3's caps and the glue's own (`h3_server_compose::lemma_h3s_mem_parts`).
+/// the connection's and h3's caps and the glue's own (`h3_server_compose::lemma_h3s_mem_parts`). Raised with
+/// `conn_mem_cap` by F-QREC (ruling R5, 2026-12-03: recovery's derived `rec_mem_cap`).
 pub closed spec fn mem_h3s() -> nat {
-    0x200_0000
+    0x213_4000
 }
 
 /// The constants' values, for the layers that compose them (Task 23's cost and memory sums).
@@ -175,7 +176,7 @@ pub proof fn lemma_h3s_cost_values()
         c_h3s_byte() == 0x10_0000,
         c_h3s_unit() == 0x80_0000,
         c_h3s_level() == 0x1000,
-        mem_h3s() == 0x200_0000,
+        mem_h3s() == 0x213_4000,
 {
 }
 

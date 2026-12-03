@@ -355,6 +355,83 @@ fn reset_runs(slots: &mut [PathSlot; 4], n: usize, Tracked(b): Tracked<&mut Budg
     }
 }
 
+
+/// T7: a record's bytes: its node and its exact frame buffer.
+pub open spec fn rec_bytes(p: SentRecord) -> nat {
+    node_bytes() + frame_bytes() * p.frames.cap()
+}
+
+/// The most a record takes (`rec_ok`: at most `MAX_REC_FRAMES` descriptors).
+pub open spec fn rec_bytes_max() -> nat {
+    node_bytes() + frame_bytes() * 16
+}
+
+pub open spec fn entries_mem(s: Seq<(u64, SentRecord)>) -> nat
+    decreases s.len(),
+{
+    if s.len() == 0 {
+        0
+    } else {
+        rec_bytes(s[0].1) + entries_mem(s.skip(1))
+    }
+}
+
+pub proof fn lemma_entries_mem(s: Seq<(u64, SentRecord)>)
+    requires
+        forall|j: int| 0 <= j < s.len() ==> (#[trigger] s[j]).1.rec_ok(),
+    ensures
+        entries_mem(s) <= rec_bytes_max() * s.len(),
+    decreases s.len(),
+{
+    if s.len() > 0 {
+        assert forall|j: int| 0 <= j < s.skip(1).len() implies (#[trigger] s.skip(1)[j]).1.rec_ok() by {
+            assert(s.skip(1)[j] == s[j + 1]);
+        }
+        lemma_entries_mem(s.skip(1));
+        assert(s[0].1.rec_ok());
+        assert(rec_bytes(s[0].1) <= rec_bytes_max());
+        vstd::arithmetic::mul::lemma_mul_is_distributive_add(rec_bytes_max() as int, 1, (s.len() - 1) as int);
+    }
+}
+
+pub open spec fn bseq_mem(rs: Seq<Batch>) -> nat
+    decreases rs.len(),
+{
+    if rs.len() == 0 {
+        0
+    } else {
+        entries_mem(seq(rs[0].tree)) + bseq_mem(rs.skip(1))
+    }
+}
+
+pub open spec fn bviews(rs: Seq<Batch>) -> Seq<SpecRecBatch> {
+    Seq::new(rs.len(), |j: int| bview(rs[j]))
+}
+
+pub proof fn lemma_bseq_mem(rs: Seq<Batch>)
+    requires
+        forall|j: int| 0 <= j < rs.len() ==> #[trigger] bwf(rs[j]),
+    ensures
+        bseq_mem(rs) <= rec_bytes_max() * backlog_left(bviews(rs)),
+    decreases rs.len(),
+{
+    if rs.len() > 0 {
+        assert forall|j: int| 0 <= j < rs.skip(1).len() implies #[trigger] bwf(rs.skip(1)[j]) by {
+            assert(rs.skip(1)[j] == rs[j + 1]);
+        }
+        lemma_bseq_mem(rs.skip(1));
+        assert(bviews(rs.skip(1)) =~= bviews(rs).skip(1));
+        assert(bwf(rs[0]));
+        lemma_entries_mem(seq(rs[0].tree));
+        assert(bviews(rs)[0] == bview(rs[0]));
+        vstd::arithmetic::mul::lemma_mul_is_distributive_add(
+            rec_bytes_max() as int,
+            seq(rs[0].tree).len() as int,
+            backlog_left(bviews(rs.skip(1))) as int,
+        );
+    }
+}
+
 pub struct Recovery {
     slots: [PathSlot; 4],
     n: usize,
@@ -2537,6 +2614,90 @@ impl Recovery {
         } else {
             None
         }
+    }
+
+    pub fn pump_step(&mut self, mad: u64, now: u64, Tracked(b): Tracked<&mut Budget>) -> (r: Option<(bool, SentRecord)>)
+        requires
+            old(self).wf_r(),
+            old(b).n() >= x_rec(2),
+        ensures
+            final(self).wf_r(),
+            rec_step_pump(old(self).v(), final(self).v(), mad, now),
+            match (r, pump_report(old(self).v())) {
+                (None, None) => true,
+                (Some((l, p)), Some((l2, rec))) => l == l2 && rec_matches(p, rec) && p.rec_ok(),
+                _ => false,
+            },
+            rec_has_backlog(old(self).v()) ==> rec_measure(final(self).v()) < rec_measure(old(self).v()),
+            old(b).n() - final(b).n() <= x_rec(2),
+    {
+        proof {
+            lemma_rec_cost_values();
+            lemma_tree_len(self.td0);
+            lemma_tree_len(self.td1);
+            assert(c_pop() == 6);
+        }
+        tick(Tracked(b), 1);
+        let r = if self.td0.is_some() || self.td1.is_some() {
+            self.pump_td(Tracked(b));
+            None
+        } else if self.len == 0 {
+            proof {
+                assert(old(self).v().backlog =~= Seq::<SpecRecBatch>::empty());
+            }
+            None
+        } else {
+            self.pump_front(mad, now, Tracked(b))
+        };
+        proof {
+            lemma_pres_pump(old(self).v(), self.v(), mad, now);
+        }
+        r
+    }
+
+    /// T7: the FIFO's slots, every held record's node and frame buffer (the batches' and the teardown's).
+    pub closed spec fn mem_r(&self) -> nat {
+        (N as nat) * fifo_slot_bytes() + bseq_mem(Seq::new(self.len as nat, |j: int| self.at(j))) + entries_mem(
+            seq(self.td0),
+        ) + entries_mem(seq(self.td1))
+    }
+
+    /// `wf` gives `rec_inv` and the memory bound: at most `3 · N` held records (`lemma_held_bound`) of at most
+    /// `rec_bytes_max()` each, plus the FIFO.
+    pub proof fn lemma_wf_r(&self)
+        requires
+            self.wf_r(),
+        ensures
+            rec_inv(self.v()),
+            self.mem_r() <= rec_mem_cap(),
+    {
+        let rs = Seq::new(self.len as nat, |j: int| self.at(j));
+        assert forall|j: int| 0 <= j < rs.len() implies #[trigger] bwf(rs[j]) by {
+            assert(bwf(self.at(j)));
+        }
+        lemma_bseq_mem(rs);
+        assert(bviews(rs) =~= self.backlog_v());
+        lemma_entries_mem(seq(self.td0));
+        lemma_entries_mem(seq(self.td1));
+        lemma_held_bound(self.v());
+        crate::api::cost::lemma_rec_mem_value();
+        let h = backlog_left(self.backlog_v());
+        let t = seq(self.td0).len() + seq(self.td1).len();
+        assert(rec_bytes_max() == 616);
+        let a0 = seq(self.td0).len();
+        let a1 = seq(self.td1).len();
+        assert(rec_measure(self.v()) == h + a0 + a1);
+        assert(bseq_mem(rs) <= 616 * h);
+        assert(entries_mem(seq(self.td0)) <= 616 * a0);
+        assert(entries_mem(seq(self.td1)) <= 616 * a1);
+        assert(616 * h + 616 * a0 + 616 * a1 <= 616 * (3 * 1024)) by (nonlinear_arith)
+            requires
+                h + a0 + a1 <= 3 * 1024,
+        ;
+        assert(self.mem_r() == 1024 * 24 + bseq_mem(rs) + entries_mem(seq(self.td0)) + entries_mem(seq(self.td1)));
+        assert(rec_mem_cap() == 1916928);
+        assert(616 * (3 * 1024) + 1024 * 24 == 1916928);
+        assert((N as nat) * fifo_slot_bytes() == 1024 * 24);
     }
 }
 
