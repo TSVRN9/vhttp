@@ -6,6 +6,7 @@ pub mod api;
 pub mod api_spec;
 pub mod conn;
 pub mod frame;
+pub mod head;
 pub mod limits;
 pub mod message;
 pub mod qpack;
