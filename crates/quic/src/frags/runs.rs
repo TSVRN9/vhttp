@@ -1166,4 +1166,80 @@ pub(super) fn walk(t: &Tree<CapVec<u8>>, s: u64, e: u64, pe: Option<u64>) -> (r:
     }
 }
 
+// ---- The budget forms (FD-7 T17, L-QB): twins of the cost carriers above, ticking a `Budget` in place of the `Ghost<nat>`.
+
+/// `walk` on the budget: one unit per call it makes, exactly `vis(t, s, e)`.
+pub(super) fn walk_b(t: &Tree<CapVec<u8>>, s: u64, e: u64, pe: Option<u64>, Tracked(bud): Tracked<&mut Budget>) -> (r: (
+    u64,
+    usize,
+    Option<u64>,
+))
+    requires
+        crate::avl::wf(*t),
+        eok(mp(seq(*t))),
+        cvf(mp(seq(*t)), s as nat, e as nat) <= u64::MAX,
+        hds(mp(seq(*t)), s as nat, e as nat, pi(pe)) <= usize::MAX,
+        old(bud).n() >= vis(*t, s, e),
+    ensures
+        r.0 == cvf(mp(seq(*t)), s as nat, e as nat),
+        r.1 == hds(mp(seq(*t)), s as nat, e as nat, pi(pe)),
+        pi(r.2) == lp(mp(seq(*t)), s as nat, e as nat, pi(pe)),
+        old(bud).n() - final(bud).n() == vis(*t, s, e),
+        old(bud).n() - final(bud).n() <= 2 * nmt(*t, s, e) + 2 * ht(*t) + 2,
+    decreases *t,
+{
+    proof {
+        lemma_vis(*t, s, e);
+    }
+    tick(Tracked(bud), 1);
+    match t {
+        None => (0, 0, pe),
+        Some(b) => {
+            proof {
+                assert(crate::avl::wf(b.left) && crate::avl::wf(b.right));
+                lemma_walk_node(*t, s as nat, e as nat, pi(pe));
+                lemma_walk_skip(*t, s, e, pi(pe), lp(mp(seq(b.left)), s as nat, e as nat, pi(pe)));
+            }
+            if b.key < s {
+                let (c, h, p) = walk_b(&b.right, s, e, pe, Tracked(bud));
+                (c, h, p)
+            } else if b.key > e {
+                let (c, h, p) = walk_b(&b.left, s, e, pe, Tracked(bud));
+                (c, h, p)
+            } else {
+                let (c1, h1, p1) = if b.key > s {
+                    walk_b(&b.left, s, e, pe, Tracked(bud))
+                } else {
+                    (0, 0, pe)
+                };
+                let len = b.val.len() as u64;
+                let en = b.key + len;
+                let c2 = if en < e {
+                    len
+                } else {
+                    e - b.key
+                };
+                let h2: usize = match p1 {
+                    Some(x) => if x == b.key {
+                        0
+                    } else {
+                        1
+                    },
+                    None => 1,
+                };
+                proof {
+                    lemma_walk_skip(*t, s, e, pi(pe), en as int);
+                }
+                let (c3, h3, p3) = if b.key < e {
+                    walk_b(&b.right, s, e, Some(en), Tracked(bud))
+                } else {
+                    (0, 0, Some(en))
+                };
+                (c1 + c2 + c3, h1 + h2 + h3, p3)
+            }
+        },
+    }
+}
+
+
 } // verus!

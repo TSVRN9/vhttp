@@ -2323,4 +2323,931 @@ impl Frags {
     }
 }
 
+// ---- The budget forms (FD-7 T17, L-QB): twins of the cost carriers above, ticking a `Budget` in place of the `Ghost<nat>`.
+
+/// `fill` on the budget.
+pub(super) fn fill_b(cl: &CapVec<(u64, CapVec<u8>)>, data: &[u8], off: u64, q: u64, n: u64, ci: usize, Tracked(bud): Tracked<&mut Budget>) -> (r: (
+    CapVec<u8>,
+    usize,
+))
+    requires
+        cl.wf(),
+        cwf(cl@),
+        ok(mp(cl@)),
+        cur(mp(cl@), ci as int, q as nat),
+        q + n <= VARINT_MAX,
+        n <= CAP,
+        forall|k: nat| q <= k < q + n && !#[trigger] pos(mp(cl@)).contains(k) ==> off <= k < off + data@.len(),
+        old(bud).n() >= 2 * n + 1,
+    ensures
+        r.0.wf(),
+        r.0@ == Seq::new(n as nat, |j: int| src(mp(cl@), data@, off as nat, (q + j) as nat)),
+        cur(mp(cl@), r.1 as int, (q + n) as nat),
+        old(bud).n() - final(bud).n() <= 2 * n + 1,
+{
+    let ghost c = mp(cl@);
+    tick(Tracked(bud), 1);
+    if n > 0 {
+        tick(Tracked(bud), n);
+    }
+    let mut v: CapVec<u8> = CapVec::new(n as usize);
+    let mut j: u64 = 0;
+    let mut ci = ci;
+    proof {
+        lemma_at_ok(c);
+        assert(v@ =~= Seq::new(0, |i: int| src(c, data@, off as nat, (q + i) as nat)));
+    }
+    while j < n
+        invariant
+            cl.wf(),
+            cwf(cl@),
+            ok(c),
+            c == mp(cl@),
+            j <= n,
+            q + n <= VARINT_MAX,
+            v.wf(),
+            v.cap() == n,
+            cur(c, ci as int, (q + j) as nat),
+            v@ == Seq::new(j as nat, |i: int| src(c, data@, off as nat, (q + i) as nat)),
+            forall|k: nat| q <= k < q + n && !#[trigger] pos(c).contains(k) ==> off <= k < off + data@.len(),
+            forall|i: int, k: nat| #[trigger] inf(c, i, k) ==> pos(c).contains(k) && at(c, k) == c[i].1[k - c[i].0],
+            old(bud).n() >= 2 * n + 1,
+            old(bud).n() - bud.n() <= 1 + n + j,
+        decreases n - j,
+    {
+        tick(Tracked(bud), 1);
+        let p = q + j;
+        let ghost v0 = v@;
+        if ci < cl.len() && cl.index(ci).0 <= p {
+            proof {
+                assert(c[ci as int] == (cl@[ci as int].0 as nat, cl@[ci as int].1@));
+                assert(inf(c, ci as int, p as nat));
+                assert(end(c[ci as int]) <= VARINT_MAX);
+            }
+            let b = *cl.index(ci).1.index((p - cl.index(ci).0) as usize);
+            v.push(b);
+            if p + 1 == cl.index(ci).0 + cl.index(ci).1.len() as u64 {
+                proof {
+                    if ci + 1 < c.len() {
+                        assert(end(c[ci as int]) <= c[ci + 1].0);
+                    }
+                }
+                ci = ci + 1;
+            }
+        } else {
+            proof {
+                if pos(c).contains(p as nat) {
+                    let i = choose|i: int| inf(c, i, p as nat);
+                    if i > ci {
+                        assert(end(c[ci as int]) <= c[i].0);
+                    }
+                    assert(false);
+                }
+            }
+            v.push(data[(p - off) as usize]);
+        }
+        j = j + 1;
+        proof {
+            assert(v@ =~= Seq::new(j as nat, |i: int| src(c, data@, off as nat, (q + i) as nat)));
+        }
+    }
+    (v, ci)
+}
+
+/// `fill_all` on the budget. Its cost reads the number of pieces, which is `npc(me2 - s0)` (`lemma_pcs_count`).
+pub(super) fn fill_all_b(cl: &CapVec<(u64, CapVec<u8>)>, data: &[u8], off: u64, s0: u64, me2: u64, _s: u64, _e: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: CapVec<(u64, CapVec<u8>)>)
+    requires
+        cl.wf(),
+        cwf(cl@),
+        ok(mp(cl@)),
+        within(mp(cl@), s0 as nat, me2 as nat),
+        cov(mp(cl@), s0 as nat, me2 as nat, _s as nat, _e as nat),
+        off <= _s,
+        _e == off + data@.len(),
+        s0 < me2 <= VARINT_MAX,
+        me2 - s0 <= (_e - _s) + 4 * K,
+        old(bud).n() >= 2 * (me2 - s0) + 3 * npc(me2 - s0) + 1,
+    ensures
+        r.wf(),
+        cwf(r@),
+        pcs(mp(r@), s0 as nat, me2 as nat, me2 as nat, mp(cl@), data@, off as nat),
+        r.cap() == r@.len(),
+        r@.len() == npc(me2 - s0),
+        old(bud).n() - final(bud).n() <= 2 * (me2 - s0) + 3 * r@.len() + 1,
+{
+    let ghost c = mp(cl@);
+    tick(Tracked(bud), 1);
+    proof {
+        assert((me2 - s0 + (CAP - 1)) / (CAP as int) <= usize::MAX);
+        assert(CAP == 256);
+        assert(npc(me2 - s0) >= 1);
+    }
+    let np = ((me2 - s0 + (CAP - 1)) / CAP) as usize;
+    tick(Tracked(bud), np as u64);
+    let mut ps: CapVec<(u64, CapVec<u8>)> = CapVec::new(np);
+    let mut q = s0;
+    let mut ci: usize = 0;
+    proof {
+        assert(mp(ps@) =~= Seq::<(nat, Seq<u8>)>::empty());
+        lemma_pcs_empty(s0 as nat, me2 as nat, c, data@, off as nat);
+        if c.len() > 0 {
+            assert(s0 <= c[0].0);
+        }
+    }
+    while q < me2
+        invariant
+            cl.wf(),
+            cwf(cl@),
+            ps.wf(),
+            ps.cap() == np,
+            np == npc(me2 - s0),
+            cwf(ps@),
+            ok(c),
+            c == mp(cl@),
+            within(c, s0 as nat, me2 as nat),
+            cov(c, s0 as nat, me2 as nat, _s as nat, _e as nat),
+            off <= _s,
+            _e == off + data@.len(),
+            s0 <= q <= me2 <= VARINT_MAX,
+            pcs(mp(ps@), s0 as nat, q as nat, me2 as nat, c, data@, off as nat),
+            cur(c, ci as int, q as nat),
+            old(bud).n() >= 2 * (me2 - s0) + 3 * np + 1,
+            old(bud).n() - bud.n() <= 1 + np + 2 * (q - s0) + 2 * ps@.len(),
+        decreases me2 - q,
+    {
+        let rem = me2 - q;
+        let n = if rem <= CAP {
+            rem
+        } else if rem < CAP + K {
+            rem / 2
+        } else {
+            CAP
+        };
+        proof {
+            lemma_plen(rem as nat);
+            assert(n == plen(rem as nat));
+            lemma_pcs_count(mp(ps@), s0 as nat, q as nat, me2 as nat, c, data@, off as nat);
+        }
+        tick(Tracked(bud), 1);
+        let (v, ci2) = fill_b(cl, data, off, q, n, ci, Tracked(bud));
+        proof {
+            lemma_pcs_step(ps@, q, v, s0 as nat, me2 as nat, c, data@, off as nat);
+        }
+        let ghost ps0 = ps@;
+        ps.push((q, v));
+        q = q + n;
+        ci = ci2;
+        proof {
+            assert(ps@ =~= ps0 + seq![ps@.last()]);
+            lemma_cwf_cat(ps0, seq![ps@.last()]);
+        }
+    }
+    proof {
+        lemma_pcs_count(mp(ps@), s0 as nat, q as nat, me2 as nat, c, data@, off as nat);
+    }
+    ps
+}
+
+/// `size` on the budget.
+pub(super) fn size_b<V>(t: &Tree<V>, Tracked(bud): Tracked<&mut Budget>) -> (r: usize)
+    requires
+        seq(*t).len() <= usize::MAX,
+        old(bud).n() >= 2 * seq(*t).len() + 1,
+    ensures
+        r == seq(*t).len(),
+        old(bud).n() - final(bud).n() <= 2 * seq(*t).len() + 1,
+    decreases *t,
+{
+    tick(Tracked(bud), 1);
+    match t {
+        None => 0,
+        Some(b) => {
+            proof {
+                lemma_seq_node(*t);
+            }
+            let a = size_b(&b.left, Tracked(bud));
+            let c = size_b(&b.right, Tracked(bud));
+            a + 1 + c
+        },
+    }
+}
+
+/// `build` on the budget.
+pub(super) fn build_b(v: &mut CapVec<(u64, CapVec<u8>)>, n: usize, Tracked(bud): Tracked<&mut Budget>) -> (r: Tree<CapVec<u8>>)
+    requires
+        old(v).wf(),
+        n <= old(v)@.len(),
+        sorted(old(v)@),
+        old(bud).n() >= 2 * n + 1,
+    ensures
+        final(v).wf(),
+        final(v).cap() == old(v).cap(),
+        final(v)@ == old(v)@.take(old(v)@.len() - n),
+        seq(r) == old(v)@.skip(old(v)@.len() - n),
+        crate::avl::wf(r),
+        ht(r) == hb(n as nat),
+        old(bud).n() - final(bud).n() <= 2 * n + 1,
+    decreases n,
+{
+    let ghost o = v@;
+    let ghost m = o.len() as int;
+    tick(Tracked(bud), 1);
+    if n == 0 {
+        proof {
+            assert(o.take(m) =~= o);
+            assert(o.skip(m) =~= Seq::<(u64, CapVec<u8>)>::empty());
+        }
+        return None;
+    }
+    let nr = n / 2;
+    let nl = n - 1 - nr;
+    let r = build_b(v, nr, Tracked(bud));
+    proof {
+        lemma_sorted_take(o, m - nr);
+        assert(v@.len() == m - nr);
+    }
+    let (k, x) = v.pop().unwrap();
+    proof {
+        assert((k, x) == o[m - nr - 1]);
+        assert(v@ =~= o.take(m - nr - 1));
+        lemma_sorted_take(o, m - nr - 1);
+    }
+    let l = build_b(v, nl, Tracked(bud));
+    proof {
+        assert(v@ =~= o.take(m - n));
+        assert(o.take(m - nr - 1).skip(m - nr - 1 - nl) =~= o.subrange(m - n, m - nr - 1));
+        lemma_build_node(o, n as nat, l, k, x, r);
+    }
+    let h = height(&r) + 1;
+    let t = Some(Box::new(Node { key: k, val: x, h, left: l, right: r }));
+    proof {
+        assert(seq(t) == seq(l) + seq![(k, x)] + seq(r));
+    }
+    t
+}
+
+/// `find_lc` on the budget.
+pub(super) fn find_lc_b(t: &Tree<CapVec<u8>>, s: u64, _f: Ghost<Seq<(nat, Seq<u8>)>>, Tracked(bud): Tracked<&mut Budget>) -> (r: (bool, u64))
+    requires
+        crate::avl::wf(*t),
+        ok(_f@),
+        _f@ == mp(seq(*t)),
+        old(bud).n() >= ht(*t) + 1,
+    ensures
+        r.1 <= s,
+        !r.0 ==> r.1 == s,
+        r.0 ==> exists|j: int| 0 <= j < _f@.len() && #[trigger] _f@[j].0 == r.1 && end(_f@[j]) >= s,
+        forall|j: int|
+            0 <= j < _f@.len() && #[trigger] _f@[j].0 < r.1 ==> end(_f@[j]) <= r.1 && (end(_f@[j]) == r.1 ==> r.0),
+        forall|j: int| 0 <= j < _f@.len() && #[trigger] _f@[j].0 >= r.1 ==> (r.0 && _f@[j].0 == r.1) || _f@[j].0 > s,
+        old(bud).n() - final(bud).n() <= ht(*t) + 1,
+{
+    let ghost _f = _f@;
+    proof {
+        assert(c_get() == 1);
+    }
+    let g = get_le_b(t, s, Tracked(bud));
+    match g {
+        Some((k, v)) => {
+            let ghost i = choose|i: int| #[trigger] last_le(seq(*t), s, i, k, *v);
+            proof {
+                assert(_f[i] == (k as nat, v@));
+                assert(end(_f[i]) <= VARINT_MAX);
+                assert forall|j: int| 0 <= j < _f.len() implies (j < i ==> end(#[trigger] _f[j]) <= _f[i].0) && (j > i
+                    ==> _f[j].0 > s) by {
+                    if j > i {
+                        assert(_f[j].0 == seq(*t)[j].0);
+                    }
+                }
+            }
+            if k + v.len() as u64 >= s {
+                (true, k)
+            } else {
+                (false, s)
+            }
+        },
+        None => {
+            proof {
+                assert forall|j: int| 0 <= j < _f.len() implies #[trigger] _f[j].0 > s by {
+                    assert(_f[j].0 == seq(*t)[j].0);
+                }
+            }
+            (false, s)
+        },
+    }
+}
+
+/// `gather` on the budget.
+#[verifier::spinoff_prover]
+pub(super) fn gather_b(m: Tree<CapVec<u8>>, b: Tree<CapVec<u8>>, _s: u64, e: u64, _s0: u64, lc: bool, Tracked(bud): Tracked<&mut Budget>) -> (r: (
+    (CapVec<(u64, CapVec<u8>)>, Option<(u64, CapVec<u8>)>),
+    Tree<CapVec<u8>>,
+    u64,
+))
+    requires
+        cwf(seq(m)),
+        cwf(seq(b)),
+        crate::avl::wf(m),
+        crate::avl::wf(b),
+        seq(m).len() + seq(b).len() < pow2(63),
+        keys_ge(b, e),
+        mfacts(mp(seq(m)), mp(seq(b)), _s0 as nat, _s as nat, e as nat, lc),
+        seq(m).len() <= e - _s,
+        old(bud).n() >= 5 * seq(m).len() + 7 * (ht(b) + 1) + 4,
+    ensures
+        r.0.0.wf(),
+        cwf(r.0.0@),
+        zwf(r.0.1),
+        cwf(seq(r.1)),
+        gat(mp(r.0.0@), zs(r.0.1) + mp(seq(r.1)), mp(seq(m)), mp(seq(b)), _s0 as nat, r.2 as nat, _s as nat, e as nat, lc),
+        crate::avl::wf(r.1),
+        ht(r.1) <= ht(b),
+        seq(r.1).len() <= seq(b).len(),
+        r.0.1 is Some ==> (r.0.1->0).0 == r.2 && keys_gt(r.1, r.2),
+        r.0.1 is None ==> keys_ge(r.1, r.2),
+        r.0.0.cap() == seq(m).len() + 1,
+        old(bud).n() - final(bud).n() <= 5 * seq(m).len() + 7 * (ht(b) + 1) + 4,
+{
+    let ghost fm = mp(seq(m));
+    let ghost fb = mp(seq(b));
+    tick(Tracked(bud), 1);
+    proof {
+        lemma_gather_ok(fm, fb, _s0 as nat, _s as nat, e as nat, lc);
+        lemma2_to64_rest();
+        assert(c_drain() == 1 && c_pop() == 6);
+    }
+    let n = size_b(&m, Tracked(bud));
+    proof {
+        assert(n < pow2(63));
+        assert(pow2(63) < u64::MAX) by {
+            lemma2_to64_rest();
+        }
+    }
+    tick(Tracked(bud), n as u64 + 1);
+    let mut cv: CapVec<(u64, CapVec<u8>)> = CapVec::new(n + 1);
+    drain_cap_b(m, &mut cv, Tracked(bud));
+    proof {
+        assert(cv@ =~= seq(m));
+    }
+    let mut me = e;
+    let mut z: Option<(u64, CapVec<u8>)> = None;
+    if cv.len() > 0 {
+        let zi = cv.len() - 1;
+        proof {
+            assert(fm[zi as int] == (cv@[zi as int].0 as nat, cv@[zi as int].1@));
+            assert(fm.last() == fm[zi as int]);
+            assert(end(fm[zi as int]) <= VARINT_MAX);
+        }
+        let zk = cv.index(zi).0;
+        let zl = cv.index(zi).1.len();
+        let ze = zk + zl as u64;
+        if ze > e && zl as u64 >= K && !(lc && zi == 0) {
+            let ghost cv0 = cv@;
+            let mut mv = cv;
+            z = mv.pop();
+            me = zk;
+            proof {
+                assert(cv0 =~= mv@ + seq![cv0.last()]);
+                lemma_cwf_cat(mv@, seq![cv0.last()]);
+                assert(cv0[cv0.len() - 1] == cv0.last());
+                lemma_gather_kept(fm, fb, _s0 as nat, _s as nat, e as nat, lc);
+                assert(mp(mv@) =~= fm.drop_last());
+                assert(zs(z) == seq![fm.last()]);
+                assert forall|j: int| 0 <= j < seq(b).len() implies #[trigger] seq(b)[j].0 > zk by {
+                    assert(fb[j].0 == seq(b)[j].0);
+                }
+            }
+            return ((mv, z), b, me);
+        } else if ze > e {
+            me = ze;
+        }
+    }
+    proof {
+        assert(mp(cv@) == fm);
+        lemma_gather_m(fm, fb, _s0 as nat, _s as nat, e as nat, lc, me as nat);
+        assert forall|j: int| 0 <= j < seq(b).len() implies #[trigger] seq(b)[j].0 >= me by {
+            assert(fb[j].0 == seq(b)[j].0);
+        }
+    }
+    let fl = front_at_b(&b, me, Tracked(bud));
+    if let Some(wl) = fl {
+        if (wl as u64) < K {
+            let (b2, wk, wv) = pop_min_b(b, Tracked(bud));
+            let ghost w = (wk as nat, wv@);
+            let ghost cv0 = cv@;
+            cv.push((wk, wv));
+            let mv = cv;
+            proof {
+                lemma_cwf_cat(seq![(wk, wv)], seq(b2));
+                assert(mv@ =~= cv0 + seq![(wk, wv)]);
+                lemma_cwf_cat(cv0, seq![(wk, wv)]);
+                lemma_mp_cat(seq![(wk, wv)], seq(b2));
+                assert(mp(seq![(wk, wv)]) =~= seq![w]);
+                lemma_gather_pop(fm, fb, mp(seq(b2)), w, _s0 as nat, _s as nat, e as nat, lc, me as nat);
+                assert(mp(mv@) =~= fm.push(w));
+                assert(zs(z) + mp(seq(b2)) =~= mp(seq(b2)));
+                assert forall|j: int| 0 <= j < seq(b2).len() implies #[trigger] seq(b2)[j].0 >= me + wl by {
+                    assert(mp(seq(b2))[j].0 == seq(b2)[j].0);
+                }
+            }
+            return ((mv, z), b2, me + wl as u64);
+        }
+    }
+    proof {
+        if fb.len() > 0 && fb[0].0 == me {
+            assert(fl is Some);
+        }
+        lemma_gather_nopop(fm, fb, _s0 as nat, _s as nat, e as nat, lc, me as nat);
+        assert(zs(z) + fb =~= fb);
+    }
+    ((cv, z), b, me)
+}
+
+/// `split_frame` on the budget.
+pub(super) fn split_frame_b(t: Tree<CapVec<u8>>, s: u64, e: u64, _f: Ghost<Seq<(nat, Seq<u8>)>>, Tracked(bud): Tracked<&mut Budget>) -> (r: (
+    (Tree<CapVec<u8>>, Tree<CapVec<u8>>, Tree<CapVec<u8>>),
+    (bool, u64),
+))
+    requires
+        cwf(seq(t)),
+        crate::avl::wf(t),
+        ok(_f@),
+        _f@ == mp(seq(t)),
+        _f@.len() <= VARINT_MAX,
+        s < e <= VARINT_MAX,
+        old(bud).n() >= 75 * (ht(t) + 1) + 1,
+    ensures
+        cwf(seq(r.0.0)) && cwf(seq(r.0.1)) && cwf(seq(r.0.2)),
+        ({
+            let (a, m, b) = (r.0.0, r.0.1, r.0.2);
+            let (lc, s0) = (r.1.0, r.1.1);
+            let (fa, fm, fb) = (mp(seq(a)), mp(seq(m)), mp(seq(b)));
+            &&& _f@ == fa + fm + fb
+            &&& mfacts(fm, fb, s0 as nat, s as nat, e as nat, lc)
+            &&& ends_le(fa, s0 as nat)
+            &&& fa.len() > 0 && end(fa.last()) == s0 ==> lc && fm.len() > 0 && fm[0].1.len() >= K
+            &&& lc ==> fm.len() > 0 && fm[0].0 == s0
+            &&& fm.len() <= e - s
+            &&& s0 <= s
+            &&& s0 + CAP >= s
+            &&& crate::avl::wf(a) && keys_lt(a, s0) && ht(a) <= ht(t)
+            &&& crate::avl::wf(m)
+            &&& crate::avl::wf(b) && keys_ge(b, e) && ht(b) <= ht(t)
+            &&& seq(a).len() + seq(m).len() + seq(b).len() == _f@.len()
+        }),
+        old(bud).n() - final(bud).n() <= 75 * (ht(t) + 1) + 1,
+{
+    let ghost _f = _f@;
+    tick(Tracked(bud), 1);
+    proof {
+        lemma2_to64_rest();
+        assert(c_get() == 1 && c_split6() == 37);
+    }
+    let (lc, s0) = find_lc_b(&t, s, Ghost(_f), Tracked(bud));
+    let (a, rt) = split_b(t, s0, Tracked(bud));
+    proof {
+        lemma_split_cost(t, a, rt, (c_join() * (ht(a) + ht(rt) + 4 * (ht(t) + 1)) + c_split() * (ht(t) + 1)) as nat);
+    }
+    let (m, b) = split_b(rt, e, Tracked(bud));
+    proof {
+        lemma_split_cost(rt, m, b, (c_join() * (ht(m) + ht(b) + 4 * (ht(rt) + 1)) + c_split() * (ht(rt) + 1)) as nat);
+        lemma_split_frame(_f, t, a, rt, m, b, s0, s, e, lc);
+        lemma_cwf_cat(seq(a), seq(rt));
+        lemma_cwf_cat(seq(m), seq(b));
+    }
+    ((a, m, b), (lc, s0))
+}
+
+/// `open_up` on the budget.
+pub(super) fn open_up_b(t: Tree<CapVec<u8>>, s: u64, e: u64, _f: Ghost<Seq<(nat, Seq<u8>)>>, Tracked(bud): Tracked<&mut Budget>) -> (r: (
+    (Tree<CapVec<u8>>, CapVec<(u64, CapVec<u8>)>, Option<(u64, CapVec<u8>)>, Tree<CapVec<u8>>),
+    (u64, u64),
+))
+    requires
+        cwf(seq(t)),
+        crate::avl::wf(t),
+        ok(_f@),
+        _f@ == mp(seq(t)),
+        _f@.len() <= VARINT_MAX,
+        s < e <= VARINT_MAX,
+        old(bud).n() >= 82 * (ht(t) + 1) + 5 * (e - s) + 6,
+    ensures
+        r.0.1.wf() && cwf(r.0.1@) && zwf(r.0.2) && cwf(seq(r.0.0)) && cwf(seq(r.0.3)),
+        r.0.1.cap() <= (e - s) + 1,
+        ({
+            let (a, cl, z, b2) = (r.0.0, mp(r.0.1@), r.0.2, r.0.3);
+            let (s0, me2) = (r.1.0 as nat, r.1.1 as nat);
+            let (fa, rest) = (mp(seq(a)), zs(z) + mp(seq(b2)));
+            &&& opened(_f@, fa, cl, rest, s0, me2, s as nat, e as nat)
+            &&& s0 <= s < me2 <= VARINT_MAX
+            &&& me2 - s0 <= (e - s) + 4 * K
+            &&& crate::avl::wf(a) && keys_lt(a, r.1.0) && ht(a) <= ht(t)
+            &&& crate::avl::wf(b2) && ht(b2) <= ht(t)
+            &&& z is Some ==> (z->0).0 == r.1.1 && keys_gt(b2, r.1.1)
+            &&& z is None ==> keys_ge(b2, r.1.1)
+            &&& seq(a).len() + seq(b2).len() <= _f@.len()
+        }),
+        old(bud).n() - final(bud).n() <= 82 * (ht(t) + 1) + 5 * (e - s) + 6,
+{
+    let ghost _f = _f@;
+    tick(Tracked(bud), 1);
+    proof {
+        lemma2_to64_rest();
+    }
+    let ((a, m, b), (lc, s0)) = split_frame_b(t, s, e, Ghost(_f), Tracked(bud));
+    let ghost (fa, fm, fb) = (mp(seq(a)), mp(seq(m)), mp(seq(b)));
+    proof {
+        assert(seq(m).len() == fm.len());
+    }
+    let ((mv, z), b2, me2) = gather_b(m, b, s, e, s0, lc, Tracked(bud));
+    proof {
+        lemma_open_end(_f, fa, fm, fb, mp(mv@), zs(z) + mp(seq(b2)), s0 as nat, me2 as nat, s as nat, e as nat, lc);
+    }
+    ((a, mv, z, b2), (s0, me2))
+}
+
+/// `join_pieces` on the budget.
+pub(super) fn join_pieces_b(a: Tree<CapVec<u8>>, ps: CapVec<(u64, CapVec<u8>)>, _s0: u64, _me2: u64, _hh: Ghost<nat>, Tracked(bud): Tracked<&mut Budget>) -> (r: Tree<CapVec<u8>>)
+    requires
+        ps.wf(),
+        cwf(seq(a)),
+        cwf(ps@),
+        crate::avl::wf(a),
+        ht(a) <= _hh@,
+        keys_lt(a, _s0),
+        ok(mp(ps@)),
+        ps@.len() > 0,
+        mp(ps@)[0].0 == _s0,
+        end(mp(ps@).last()) == _me2,
+        seq(a).len() + ps@.len() + 1 < pow2(63),
+        ps.cap() == ps@.len(),
+        old(bud).n() >= 13 * (_hh@ + ps@.len() + 1) + 3 * ps@.len() + 3,
+    ensures
+        cwf(seq(r)),
+        crate::avl::wf(r),
+        mp(seq(r)) == mp(seq(a)) + mp(ps@),
+        seq(r).len() == seq(a).len() + ps@.len(),
+        keys_lt(r, _me2),
+        ht(r) <= _hh@ + ps@.len() + 1,
+        old(bud).n() - final(bud).n() <= 13 * (_hh@ + ps@.len() + 1) + 3 * ps@.len() + 3,
+{
+    let ghost ps0 = ps@;
+    let ghost np = ps@.len();
+    tick(Tracked(bud), 1);
+    let mut ps = ps;
+    proof {
+        lemma_ok_sorted(ps0);
+        lemma_piece_keys(ps0, _s0 as nat, _me2 as nat);
+        lemma_hb_le(np);
+        assert(c_join2() == 13);
+    }
+    let n = ps.len();
+    let pt = build_b(&mut ps, n, Tracked(bud));
+    // `ps`, emptied, drops at the end of this fn: its `np` vacant slots visited and its buffer freed (`np + 1`, ruling 13).
+    proof {
+        assert(n < pow2(63));
+        assert(pow2(63) < u64::MAX) by {
+            lemma2_to64_rest();
+        }
+    }
+    tick(Tracked(bud), n as u64 + 1);
+    proof {
+        assert(ps0.skip(0) =~= ps0);
+        assert(seq(pt) == ps0);
+        lemma_join2_order(a, pt, _s0);
+    }
+    let ap = join2_b(a, pt, Tracked(bud));
+    proof {
+        assert(keys_lt(ap, _me2)) by {
+            lemma_keys_app(ap, a, pt, _me2);
+            assert forall|i: int| 0 <= i < seq(a).len() implies #[trigger] seq(a)[i].0 < _me2 by {}
+        }
+        lemma_mp_cat(seq(a), seq(pt));
+    }
+    ap
+}
+
+/// `close_up` on the budget.
+pub(super) fn close_up_b(
+    a: Tree<CapVec<u8>>,
+    ps: CapVec<(u64, CapVec<u8>)>,
+    z: Option<(u64, CapVec<u8>)>,
+    b2: Tree<CapVec<u8>>,
+    _s0: u64,
+    _me2: u64,
+    _hh: Ghost<nat>,
+    Tracked(bud): Tracked<&mut Budget>,
+) -> (r: Tree<CapVec<u8>>)
+    requires
+        ps.wf(),
+        cwf(seq(a)),
+        cwf(ps@),
+        zwf(z),
+        cwf(seq(b2)),
+        crate::avl::wf(a),
+        crate::avl::wf(b2),
+        ht(a) <= _hh@,
+        ht(b2) <= _hh@,
+        keys_lt(a, _s0),
+        z is Some ==> (z->0).0 == _me2 && keys_gt(b2, _me2),
+        z is None ==> keys_ge(b2, _me2),
+        ok(mp(ps@)),
+        ps@.len() > 0,
+        mp(ps@)[0].0 == _s0,
+        end(mp(ps@).last()) == _me2,
+        seq(a).len() + ps@.len() + 1 + seq(b2).len() < pow2(63),
+        ps.cap() == ps@.len(),
+        old(bud).n() >= 26 * (_hh@ + 1) + 29 * ps@.len() + 17,
+    ensures
+        cwf(seq(r)),
+        crate::avl::wf(r),
+        mp(seq(r)) == mp(seq(a)) + mp(ps@) + (zs(z) + mp(seq(b2))),
+        old(bud).n() - final(bud).n() <= 26 * (_hh@ + 1) + 29 * ps@.len() + 17,
+{
+    let ghost ps0 = ps@;
+    tick(Tracked(bud), 1);
+    let ap = join_pieces_b(a, ps, _s0, _me2, _hh, Tracked(bud));
+    proof {
+        assert(c_join() == 6 && c_join2() == 13);
+    }
+    match z {
+        Some((zk, zv)) => {
+            let t2 = join_b(ap, zk, zv, b2, Tracked(bud));
+            proof {
+                lemma_mp_cat(seq(ap) + seq![(zk, zv)], seq(b2));
+                lemma_mp_cat(seq(ap), seq![(zk, zv)]);
+                assert(mp(seq![(zk, zv)]) =~= zs(z));
+                assert(mp(seq(t2)) =~= mp(seq(a)) + mp(ps0) + (zs(z) + mp(seq(b2))));
+            }
+            t2
+        },
+        None => {
+            proof {
+                lemma_join2_order(ap, b2, _me2);
+            }
+            let t2 = join2_b(ap, b2, Tracked(bud));
+            proof {
+                lemma_mp_cat(seq(ap), seq(b2));
+                assert(zs(z) + mp(seq(b2)) =~= mp(seq(b2)));
+                assert(mp(seq(t2)) =~= mp(seq(a)) + mp(ps0) + (zs(z) + mp(seq(b2))));
+            }
+            t2
+        },
+    }
+}
+
+/// `rebuild` on the budget.
+pub(super) fn rebuild_b(
+    mv: &CapVec<(u64, CapVec<u8>)>,
+    a: Tree<CapVec<u8>>,
+    z: Option<(u64, CapVec<u8>)>,
+    b2: Tree<CapVec<u8>>,
+    data: &[u8],
+    lo: u64,
+    off: u64,
+    s0: u64,
+    me2: u64,
+    _hh: Ghost<nat>,
+    _f: Ghost<Seq<(nat, Seq<u8>)>>,
+    Tracked(bud): Tracked<&mut Budget>,
+) -> (r: (Tree<CapVec<u8>>, Ghost<Seq<(nat, Seq<u8>)>>))
+    requires
+        mv.wf(),
+        cwf(mv@),
+        cwf(seq(a)),
+        zwf(z),
+        cwf(seq(b2)),
+        ok(_f@),
+        opened(
+            _f@,
+            mp(seq(a)),
+            mp(mv@),
+            zs(z) + mp(seq(b2)),
+            s0 as nat,
+            me2 as nat,
+            (if lo >= off { lo } else { off }) as nat,
+            (off + data@.len()) as nat,
+        ),
+        off + data@.len() <= VARINT_MAX,
+        s0 <= (if lo >= off { lo } else { off }) < me2 <= VARINT_MAX,
+        crate::avl::wf(a),
+        keys_lt(a, s0),
+        ht(a) <= _hh@,
+        crate::avl::wf(b2),
+        ht(b2) <= _hh@,
+        z is Some ==> (z->0).0 == me2 && keys_gt(b2, me2),
+        z is None ==> keys_ge(b2, me2),
+        seq(a).len() + seq(b2).len() <= _f@.len() <= VARINT_MAX,
+        old(bud).n() >= 26 * (_hh@ + 1) + 3 * (me2 - s0) + 146,
+    ensures
+        cwf(seq(r.0)),
+        ({
+            let (fa, p, rest) = (mp(seq(a)), r.1@, zs(z) + mp(seq(b2)));
+            &&& crate::avl::wf(r.0)
+            &&& mp(seq(r.0)) == fa + p + rest
+            &&& ok(fa + p + rest)
+            &&& vw(fa + p + rest) == put(vw(_f@), lo as nat, off as nat, data@)
+            &&& pos(fa + p + rest).len() == sum_len(fa + p + rest)
+            &&& hi_of(fa + p + rest) == (if rest.len() == 0 { me2 as nat } else { hi_of(_f@) })
+        }),
+        old(bud).n() - final(bud).n() <= 26 * (_hh@ + 1) + 3 * (me2 - s0) + 146,
+{
+    let ghost f = _f@;
+    let ghost fa = mp(seq(a));
+    let ghost cl = mp(mv@);
+    let ghost rest = zs(z) + mp(seq(b2));
+    tick(Tracked(bud), 1);
+    let s = if lo >= off {
+        lo
+    } else {
+        off
+    };
+    let e = off + data.len() as u64;
+    proof {
+        lemma2_to64_rest();
+        lemma_opened(f, fa, cl, rest, s0 as nat, me2 as nat, s as nat, e as nat);
+        assert(CAP == 256 && K == 128);
+        assert(npc(me2 - s0) * 256 <= (me2 - s0) + 255) by (nonlinear_arith);
+    }
+    let ps = fill_all_b(mv, data, off, s0, me2, s, e, Tracked(bud));
+    let ghost p = mp(ps@);
+    proof {
+        lemma_pcs_done(p, s0 as nat, me2 as nat, cl, data@, off as nat);
+    }
+    let t2 = close_up_b(a, ps, z, b2, s0, me2, _hh, Tracked(bud));
+    proof {
+        lemma_merge_ok(f, fa, cl, rest, p, s0 as nat, me2 as nat, lo as nat, off as nat, data@);
+        lemma_merge_view(f, fa, cl, rest, p, s0 as nat, me2 as nat, lo as nat, off as nat, data@);
+        lemma_merge_len(f, fa, cl, rest, p, s0 as nat, me2 as nat, lo as nat, off as nat, data@);
+        lemma_merge_hi(f, fa, cl, rest, p, s0 as nat, me2 as nat, lo as nat, off as nat, data@);
+    }
+    (t2, Ghost(p))
+}
+
+/// `merge` on the budget.
+pub(super) fn merge_b(
+    t: Tree<CapVec<u8>>,
+    hi0: u64,
+    lo: u64,
+    off: u64,
+    data: &[u8],
+    s: u64,
+    e: u64,
+    _f: Ghost<Seq<(nat, Seq<u8>)>>,
+    Tracked(bud): Tracked<&mut Budget>,
+) -> (r: (Tree<CapVec<u8>>, u64))
+    requires
+        cwf(seq(t)),
+        crate::avl::wf(t),
+        ok(_f@),
+        _f@ == mp(seq(t)),
+        _f@.len() <= VARINT_MAX,
+        hi0 == hi_of(_f@),
+        s == (if lo >= off { lo } else { off }),
+        e == off + data@.len(),
+        s < e <= VARINT_MAX,
+        old(bud).n() >= 108 * (ht(t) + 1) + 9 * data@.len() + 1691,
+    ensures
+        cwf(seq(r.0)),
+        crate::avl::wf(r.0),
+        ok(mp(seq(r.0))),
+        vw(mp(seq(r.0))) == put(vw(_f@), lo as nat, off as nat, data@),
+        pos(mp(seq(r.0))).len() == sum_len(mp(seq(r.0))),
+        r.1 == hi_of(mp(seq(r.0))),
+        old(bud).n() - final(bud).n() <= 108 * (ht(t) + 1) + 9 * data@.len() + 1691,
+{
+    let ghost f = _f@;
+    let ghost h = ht(t);
+    tick(Tracked(bud), 1);
+    let ((a, mv, z, b2), (s0, me2)) = open_up_b(t, s, e, Ghost(f), Tracked(bud));
+    let ghost rest = zs(z) + mp(seq(b2));
+    let hi = if z.is_none() && b2.is_none() {
+        me2
+    } else {
+        hi0
+    };
+    proof {
+        assert(rest.len() == 0 <==> z.is_none() && b2.is_none()) by {
+            if b2.is_some() {
+                lemma_seq_node(b2);
+            }
+        }
+    }
+    let (t2, Ghost(_p)) = rebuild_b(&mv, a, z, b2, data, lo, off, s0, me2, Ghost(h), Ghost(f), Tracked(bud));
+    // `mv` (M's drained chunks) drops at the end of this fn: its `|M| + 1` slots visited (`cap() + 1` with the buffer's
+    // free, ruling 13); the chunks it frees are frees (TRUSTED.md's Vec row, cat-C15-semantic-cost).
+    // `cap() <= (e - s) + 1` (`open_up_b`), and the exec side has no `cap()`: charge that bound.
+    tick(Tracked(bud), (e - s) + 2);
+    (t2, hi)
+}
+
+impl Frags {
+    /// `merge_w` on the budget.
+    pub(super) fn merge_w_b(&mut self, _lo: u64, off: u64, data: &[u8], s: u64, e: u64, nh: u64, nc: usize, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            s == (if _lo >= off { _lo } else { off }),
+            e == off + data@.len(),
+            s < e <= VARINT_MAX,
+            nh == put(old(self).view(), _lo as nat, off as nat, data@).dom().len(),
+            nc == runs(put(old(self).view(), _lo as nat, off as nat, data@).dom()),
+            old(bud).n() >= 108 * (ht(old(self).t) + 1) + 9 * data@.len() + 1692,
+        ensures
+            final(self).wf(),
+            final(self).view() == put(old(self).view(), _lo as nat, off as nat, data@),
+            final(self).held == nh,
+            final(self).count == nc,
+            old(bud).n() - final(bud).n() <= 108 * (ht(old(self).t) + 1) + 9 * data@.len() + 1692,
+    {
+        let ghost f = self.fs();
+        let ghost h = ht(self.t);
+        let ghost pv = put(self.view(), _lo as nat, off as nat, data@);
+        tick(Tracked(bud), 1);
+        proof {
+            self.lemma_size();
+            lemma2_to64_rest();
+        }
+        let t = self.t.take();
+        let (t2, hi) = merge_b(t, self.hi, _lo, off, data, s, e, Ghost(f), Tracked(bud));
+        self.t = t2;
+        self.held = nh;
+        self.count = nc;
+        self.hi = hi;
+        proof {
+            self.lemma_merged(mp(seq(t2)), pv);
+        }
+    }
+
+    /// `insert_w` on the budget. The requires states the additive bound; the ensures keeps both of the old ones.
+    pub(super) fn insert_w_b(&mut self, lo: u64, off: u64, data: &[u8], Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            off + data@.len() <= VARINT_MAX,
+            old(bud).n() >= 112 * (ht(old(self).t) + 1) + 11 * data@.len() + 1699,
+        ensures
+            final(self).wf(),
+            final(self).view() == put(old(self).view(), lo as nat, off as nat, data@),
+            final(self).held_spec() == put(old(self).view(), lo as nat, off as nat, data@).dom().len(),
+            final(self).count_spec() == runs(put(old(self).view(), lo as nat, off as nat, data@).dom()),
+            (forall|k: nat| (if lo >= off { lo } else { off }) <= k < off + data@.len() ==> #[trigger]
+                old(self).view().contains_key(k)) ==> *final(self) == *old(self),
+            old(bud).n() - final(bud).n() <= c_ins1() * (ht(old(self).t) + 1) * (data@.len() / (K as nat) + 4) + c_ins2() * (data@.len() + 4 * K),
+            old(bud).n() - final(bud).n() <= 112 * (ht(old(self).t) + 1) + 11 * data@.len() + 1699,
+    {
+        let ghost h = ht(self.t);
+        proof {
+            lemma_put_same(self.view(), lo as nat, off as nat, data@);
+            lemma_ins_cost(h, data@.len(), 0, 0, 0);
+        }
+        tick(Tracked(bud), 1);
+        let s = if lo >= off {
+            lo
+        } else {
+            off
+        };
+        let e = off + data.len() as u64;
+        if s >= e {
+            proof {
+                assert(put(self.view(), lo as nat, off as nat, data@) =~= self.view());
+            }
+            return ;
+        }
+        let ghost ml = self.m_len(lo, off, data@);
+        proof {
+            self.lemma_m_le(lo, off, data@);
+            lemma_ins_cost(h, data@.len(), ml, 2 * (2 * (h + 1) + ml + 2), 0);
+        }
+        let (nh, nc) = self.after_insert_w_b(lo, off, data, Tracked(bud));
+        if nh == self.held {
+            return ;
+        }
+        proof {
+            lemma_ins_cost(h, data@.len(), ml, 2 * (2 * (h + 1) + ml + 2), 108 * (h + 1) + 9 * data@.len() + 1692);
+        }
+        self.merge_w_b(lo, off, data, s, e, nh, nc, Tracked(bud));
+    }
+
+    /// `insert_c` on the budget.
+    pub fn insert_c_b(&mut self, lo: u64, off: u64, data: &[u8], Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            off + data@.len() <= VARINT_MAX,
+            old(bud).n() >= 11 * data@.len() + 15923,
+        ensures
+            final(self).wf(),
+            final(self).view() == put(old(self).view(), lo as nat, off as nat, data@),
+            final(self).held_spec() == put(old(self).view(), lo as nat, off as nat, data@).dom().len(),
+            final(self).count_spec() == runs(put(old(self).view(), lo as nat, off as nat, data@).dom()),
+            (forall|k: nat| (if lo >= off { lo } else { off }) <= k < off + data@.len() ==> #[trigger]
+                old(self).view().contains_key(k)) ==> *final(self) == *old(self),
+            old(bud).n() - final(bud).n() <= 11 * data@.len() + 15923,
+    {
+        proof {
+            lemma_ht_le(self.t);
+        }
+        self.insert_w_b(lo, off, data, Tracked(bud));
+    }
+}
+
+
 } // verus!
