@@ -20,4 +20,5 @@ mod mont;
 pub mod p256;
 pub mod rsa;
 pub mod sha256;
+pub mod siphash;
 mod p256_group;

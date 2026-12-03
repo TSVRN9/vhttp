@@ -80,19 +80,27 @@ impl<U: Units> Server<U> {
         self.used@
     }
 
-    /// Builds the server from the operator's bytes and the result of the adapter's DF request (§5.5 item 4), which the
-    /// history records: `[Start { cfg }, DfRequested { ok: df }]`, a history `server_ok` holds of.
+    /// Builds the server from the operator's bytes and the result of the adapter's DF request (§5.5 item 4), then draws
+    /// a random pool whose first 16 bytes key the route table's reset-token index (design §9.4, fill QR-2). The
+    /// history records both: `[Start { cfg }, DfRequested { ok: df }, Rand { bytes }]`, a history `server_ok` holds of.
     #[allow(unused_variables)]  // `df` is recorded in the ghost history only
-    pub fn boot(args: &[Vec<u8>], files: &[Vec<u8>], df: bool) -> (r: Option<Self>)
+    pub fn boot<I: Io>(args: &[Vec<u8>], files: &[Vec<u8>], df: bool, io: &mut I) -> (r: Option<Self>)
         ensures
             r matches Some(s) ==> {
-                &&& s.hist() == seq![Ev::Start { cfg: s.cfg_spec() }, Ev::DfRequested { ok: df }]
+                &&& exists|p: Seq<u8>|
+                    s.hist() == seq![Ev::Start { cfg: s.cfg_spec() }, Ev::DfRequested { ok: df }, Ev::Rand { bytes: p }]
                 &&& server_ok(s.hist(), s.cfg_spec())
                 &&& s.mem_len() <= MEM_TOTAL()
                 &&& s.last_used() == 0
             },
     {
-        match U::boot(args, files) {
+        let mut pool = [0u8; RAND_POOL];
+        io.random(&mut pool);
+        let key: [u8; 16] = [
+            pool[0], pool[1], pool[2], pool[3], pool[4], pool[5], pool[6], pool[7],
+            pool[8], pool[9], pool[10], pool[11], pool[12], pool[13], pool[14], pool[15],
+        ];
+        match U::boot(args, files, &key) {
             None => None,
             Some(u) => {
                 let mut u = u;
@@ -100,13 +108,19 @@ impl<U: Units> Server<U> {
                 let ghost e = Ev::DfRequested { ok: df };
                 u.record(Ghost(e));
                 let ghost s1 = u.view();
-                let ghost run0 = seq![s0, s1];
-                let ghost units0 = seq![Unit::Observe { e }];
+                let ghost e2 = Ev::Rand { bytes: pool@ };
+                u.record(Ghost(e2));
+                let ghost s2 = u.view();
+                let ghost run0 = seq![s0, s1, s2];
+                let ghost units0 = seq![Unit::Observe { e }, Unit::Observe { e: e2 }];
                 proof {
                     u.lemma_wf();
                     lemma_explained_boot(s0, e, s1);
-                    lemma_explained_server_ok(s1, seq![s0, s1], seq![Unit::Observe { e }]);
-                    assert(s1.hist =~= seq![Ev::Start { cfg: s0.cfg }, e]);
+                    lemma_unit_preserves_observe(s1, seq![s0, s1], seq![Unit::Observe { e }], e2, s2);
+                    assert(seq![s0, s1].push(s2) =~= run0);
+                    assert(seq![Unit::Observe { e }].push(Unit::Observe { e: e2 }) =~= units0);
+                    lemma_explained_server_ok(s2, run0, units0);
+                    assert(s2.hist =~= seq![Ev::Start { cfg: s0.cfg }, e, e2]);
                 }
                 Some(
                     Server {
