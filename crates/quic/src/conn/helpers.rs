@@ -631,4 +631,86 @@ pub fn tick_pdrop(packets: &Vec<PlainPacket>, Tracked(bud): Tracked<&mut Budget>
     }
 }
 
+// ---- The transmit twins' budget (FD-7 lane conn).
+
+/// One CRYPTO chunk's poll: `next_off_b` and `poll_data_b` at height at most 126, its copy within a datagram.
+pub open spec fn c_tx_crypto() -> nat {
+    c_poll_it() + MAX_DATAGRAM as nat
+}
+
+/// One 1-RTT packet's stream poll: `Streams::poll_frames_b` within a datagram and `max_entries()` streams.
+pub open spec fn c_tx_stream() -> nat {
+    (MAX_DATAGRAM as nat + max_entries()) * (c_poll_it() + MAX_DATAGRAM as nat)
+}
+
+/// One packet of space `k`: its stream poll (1-RTT) or its CRYPTO chunk.
+pub open spec fn c_tx_pkt(k: PacketKind) -> nat {
+    if k is OneRtt {
+        c_tx_stream()
+    } else {
+        c_tx_crypto()
+    }
+}
+
+/// One datagram (`poll_transmit`): an Initial, a Handshake and a 1-RTT packet at most.
+pub open spec fn c_tx() -> nat {
+    c_tx_stream() + 2 * c_tx_crypto()
+}
+
+/// A send context's per-call height terms within the transmit constants (heights at most 126).
+pub proof fn lemma_ctx_room(p: SendStream)
+    requires
+        p.wf(),
+    ensures
+        crate::ranges::c_rs() * (p.ht() + 1) <= crate::ranges::c_rs() * 127,
+        c_ss1() * (p.ht() + 1) + c_ss2() * crate::ranges::MAX_FLUSH <= c_ack_part(),
+{
+    p.lemma_ht_le();
+    assert(crate::ranges::c_rs() * (p.ht() + 1) <= crate::ranges::c_rs() * 127) by (nonlinear_arith)
+        requires
+            p.ht() <= 126,
+    ;
+    assert(c_ss1() * (p.ht() + 1) <= c_ss1() * 127) by (nonlinear_arith)
+        requires
+            p.ht() <= 126,
+    ;
+}
+
+/// A stream poll within a datagram is within `c_tx_stream()`.
+pub proof fn lemma_tx_stream_le(l: nat, n: nat)
+    requires
+        l <= MAX_DATAGRAM,
+        n <= max_entries(),
+    ensures
+        (l + n) * (c_poll_it() + l) <= c_tx_stream(),
+        c_tx_poll(l) <= c_tx_stream(),
+{
+    assert((l + n) * (c_poll_it() + l) <= (MAX_DATAGRAM as nat + max_entries()) * (c_poll_it() + MAX_DATAGRAM as nat)) by (nonlinear_arith)
+        requires
+            l <= MAX_DATAGRAM,
+            n <= max_entries(),
+    ;
+    assert((l + max_entries()) * (c_poll_it() + l) <= (MAX_DATAGRAM as nat + max_entries()) * (c_poll_it() + MAX_DATAGRAM as nat)) by (nonlinear_arith)
+        requires
+            l <= MAX_DATAGRAM,
+    ;
+}
+
+/// `Streams::poll_frames_b`'s bound at room `l` with `max_entries()` streams.
+pub open spec fn c_tx_poll(l: nat) -> nat {
+    (l + max_entries()) * (c_poll_it() + l)
+}
+
+pub proof fn lemma_tx_poll_le(l: nat, n: nat)
+    requires
+        n <= max_entries(),
+    ensures
+        (l + n) * (c_poll_it() + l) <= c_tx_poll(l),
+{
+    assert((l + n) * (c_poll_it() + l) <= (l + max_entries()) * (c_poll_it() + l)) by (nonlinear_arith)
+        requires
+            n <= max_entries(),
+    ;
+}
+
 } // verus!
