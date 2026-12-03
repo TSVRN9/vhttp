@@ -4,10 +4,58 @@ use super::*;
 verus! {
 
 impl H3Conn {
+    pub open spec fn on_stream_data_ensures(old: H3Conn, new: H3Conn, stream_id: u64, data: &[u8], fin: bool, old_out: CapVec<Output>, new_out: CapVec<Output>, r: Ghost<nat>) -> bool {
+        &&& new_out.wf()
+        &&& new_out.cap() == old_out.cap()
+        &&& new_out@.len() <= old_out@.len() + MAX_OUTS
+        &&& step(old, new, old_out@, new_out@)
+        &&& new.goaways() == old.goaways()
+        &&& frame(old, new, Some(stream_id))
+        &&& stream_id % 4 != 2 ==> new.peer_max_field_section() == old.peer_max_field_section()
+        &&& !old.closed() && stream_id % 4 != 0 && stream_id % 4 != 2 ==> added(
+            old_out@,
+            new_out@,
+        ) == seq![SpecOutput::CloseConnection { code: H3_STREAM_CREATION_ERROR }]
+        &&& !old.closed() && stream_id % 4 == 0 ==> req_call(
+            old,
+            new,
+            stream_id,
+            data@,
+            fin,
+            added(old_out@, new_out@),
+        )
+        &&& !old.closed() && stream_id % 4 == 2 ==> uni_fed(
+            old,
+            new,
+            stream_id,
+            data@,
+            fin,
+            added(old_out@, new_out@),
+        )
+        &&& old.closed() || stream_id % 4 != 0 ==> new.highest_accepted() == old.highest_accepted()
+        &&& old.closed() || stream_id % 4 != 2 ==> new.uni_seen() == old.uni_seen()
+        // `removed_fields` is not bounded by the call's input: N6, owned by carryover cat-C15-teardown (9b4).
+        // `buffered_of` (under a constant: `lemma_buffered_of`) is F, linear in the completed frame: F's excess over
+        // d is carryover cat-C15-stream-parse (9b5).
+        &&& r@ <= c_in() * (data@.len() + 1) + c_map() * (ht_of(old, stream_id) + 1) + c_held()
+            * old.buffered_of(stream_id) + c_free() * removed_fields(old, new, stream_id)
+    }
+
+    pub fn on_stream_data(&mut self, stream_id: u64, data: &[u8], fin: bool, out: &mut CapVec<Output>) -> (r: Ghost<nat>)
+        requires
+            old(self).wf(),
+            old(out).wf(),
+            old(out)@.len() + MAX_OUTS <= old(out).cap(),
+        ensures
+            Self::on_stream_data_ensures(*old(self), *final(self), stream_id, data, fin, *old(out), *final(out), r),
+    {
+        self.on_stream_data_body(stream_id, data, fin, out)
+    }
+
     /// Data on stream `stream_id` (`fin`: the peer's sending part ends after it). Its cost is linear in the bytes given,
     /// logarithmic in the tracked streams of its kind (`ht_of`, avl's `lemma_height`), plus the frame it may complete
     /// from bytes earlier calls buffered (`buffered_of`) and the trailer lines of an entry it removes (`removed_fields`).
-    pub fn on_stream_data(&mut self, stream_id: u64, data: &[u8], fin: bool, out: &mut CapVec<Output>) -> (r: Ghost<nat>)
+     fn on_stream_data_body(&mut self, stream_id: u64, data: &[u8], fin: bool, out: &mut CapVec<Output>) -> (r: Ghost<nat>)
         requires
             old(self).wf(),
             old(out).wf(),
@@ -781,6 +829,52 @@ impl H3Conn {
         Ghost(work)
     }
 
+    pub open spec fn on_stream_reset_ensures(old: H3Conn, new: H3Conn, stream_id: u64, _code: u64, old_out: CapVec<Output>, new_out: CapVec<Output>, r: Ghost<nat>) -> bool {
+        &&& new_out.wf()
+        &&& new_out.cap() == old_out.cap()
+        &&& new_out@.len() <= old_out@.len() + MAX_OUTS
+        &&& step(old, new, old_out@, new_out@)
+        &&& new.goaways() == old.goaways()
+        &&& frame(old, new, Some(stream_id))
+        &&& new.peer_max_field_section() == old.peer_max_field_section()
+        &&& !old.closed() && stream_id % 4 == 2 && old.uni_known(stream_id) && critical(
+            uni::kind_of_bytes(old.uni_hist(stream_id).0),
+        ) ==> added(old_out@, new_out@) == seq![
+            SpecOutput::CloseConnection { code: H3_CLOSED_CRITICAL_STREAM },
+        ]
+        &&& !old.closed() && stream_id % 4 == 2 && !(old.uni_known(stream_id) && critical(
+            uni::kind_of_bytes(old.uni_hist(stream_id).0),
+        )) ==> added(old_out@, new_out@) == Seq::<SpecOutput>::empty() && !new.closed()
+            && !new.uni_known(stream_id)
+        &&& !old.closed() && stream_id % 4 == 0 ==> added(old_out@, new_out@) == reset_outs(
+            stream_id,
+            old.req_state(stream_id),
+        ) && !new.closed() && !new.req_known(stream_id)
+        &&& !old.closed() && stream_id % 4 != 0 && stream_id % 4 != 2 ==> added(
+            old_out@,
+            new_out@,
+        ) == Seq::<SpecOutput>::empty() && !new.closed()
+        &&& new.highest_accepted() == old.highest_accepted()
+        &&& new.uni_seen() == old.uni_seen()
+        // `removed_fields` is not bounded by the call's input: N6, owned by carryover cat-C15-teardown (9b4).
+        &&& r@ <= c_in() + c_map() * (ht_of(old, stream_id) + 1) + c_free() * removed_fields(
+            old,
+            new,
+            stream_id,
+        )
+    }
+
+    pub fn on_stream_reset(&mut self, stream_id: u64, _code: u64, out: &mut CapVec<Output>) -> (r: Ghost<nat>)
+        requires
+            old(self).wf(),
+            old(out).wf(),
+            old(out)@.len() + MAX_OUTS <= old(out).cap(),
+        ensures
+            Self::on_stream_reset_ensures(*old(self), *final(self), stream_id, _code, *old(out), *final(out), r),
+    {
+        self.on_stream_reset_body(stream_id, _code, out)
+    }
+
     //= https://www.rfc-editor.org/rfc/rfc9114#section-6.2.1
     //# If either control
     //# stream is closed at any point, this MUST be treated as a connection
@@ -806,7 +900,7 @@ impl H3Conn {
     /// is handled as H3_NO_ERROR would be. A reset peer control or QPACK stream closes the
     /// connection; any other uni stream is forgotten silently. A request stream is forgotten,
     /// and our sending part, if still open, is reset (`reset_outs`).
-    pub fn on_stream_reset(&mut self, stream_id: u64, _code: u64, out: &mut CapVec<Output>) -> (r: Ghost<nat>)
+     fn on_stream_reset_body(&mut self, stream_id: u64, _code: u64, out: &mut CapVec<Output>) -> (r: Ghost<nat>)
         requires
             old(self).wf(),
             old(out).wf(),
@@ -1021,6 +1115,47 @@ impl H3Conn {
         Ghost(work)
     }
 
+    pub open spec fn on_stop_sending_ensures(old: H3Conn, new: H3Conn, stream_id: u64, _code: u64, old_out: CapVec<Output>, new_out: CapVec<Output>, r: Ghost<nat>) -> bool {
+        &&& new_out.wf()
+        &&& new_out.cap() == old_out.cap()
+        &&& new_out@.len() <= old_out@.len() + MAX_OUTS
+        &&& step(old, new, old_out@, new_out@)
+        &&& new.goaways() == old.goaways()
+        &&& frame(old, new, Some(stream_id))
+        &&& new.peer_max_field_section() == old.peer_max_field_section()
+        &&& !old.closed() && stream_id == 3 ==> added(old_out@, new_out@) == seq![
+            SpecOutput::CloseConnection { code: H3_CLOSED_CRITICAL_STREAM },
+        ]
+        &&& !old.closed() ==> !new.req_respondable(stream_id)
+        &&& !old.closed() && stream_id != 3 ==> added(old_out@, new_out@) == Seq::<
+            SpecOutput,
+        >::empty() && !new.closed() && new.req_receiving(stream_id) == old.req_receiving(stream_id) && (new.req_known(stream_id) ==> old.req_known(
+            stream_id,
+        ) && new.req_state(stream_id) == Some(
+            ReqState { send_open: false, ..old.req_state(stream_id)->0 },
+        ))
+        &&& new.req_hist(stream_id) == old.req_hist(stream_id)
+        &&& new.highest_accepted() == old.highest_accepted()
+        &&& new.uni_seen() == old.uni_seen()
+        // `removed_fields` is not bounded by the call's input: N6, owned by carryover cat-C15-teardown (9b4).
+        &&& r@ <= c_in() + c_map() * (ht_of(old, stream_id) + 1) + c_free() * removed_fields(
+            old,
+            new,
+            stream_id,
+        )
+    }
+
+    pub fn on_stop_sending(&mut self, stream_id: u64, _code: u64, out: &mut CapVec<Output>) -> (r: Ghost<nat>)
+        requires
+            old(self).wf(),
+            old(out).wf(),
+            old(out)@.len() + MAX_OUTS <= old(out).cap(),
+        ensures
+            Self::on_stop_sending_ensures(*old(self), *final(self), stream_id, _code, *old(out), *final(out), r),
+    {
+        self.on_stop_sending_body(stream_id, _code, out)
+    }
+
     //= https://www.rfc-editor.org/rfc/rfc9114#section-6.2.1
     //# The
     //# sender MUST NOT close the control stream, and the receiver MUST NOT
@@ -1029,7 +1164,7 @@ impl H3Conn {
     /// nothing (RFC 9114 §8). On our control stream it is a request to close a critical stream:
     /// H3_CLOSED_CRITICAL_STREAM. On a request stream, the pending response is dropped (the QUIC
     /// layer answers with RESET_STREAM, RFC 9000 §3.5); the request is still received.
-    pub fn on_stop_sending(&mut self, stream_id: u64, _code: u64, out: &mut CapVec<Output>) -> (r: Ghost<nat>)
+     fn on_stop_sending_body(&mut self, stream_id: u64, _code: u64, out: &mut CapVec<Output>) -> (r: Ghost<nat>)
         requires
             old(self).wf(),
             old(out).wf(),

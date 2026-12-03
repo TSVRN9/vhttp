@@ -5,6 +5,30 @@ verus! {
 
 impl H3Conn {
 
+    pub open spec fn shutdown_ensures(old: H3Conn, new: H3Conn, old_out: Vec<Output>, new_out: Vec<Output>) -> bool {
+        &&& step(old, new, old_out@, new_out@)
+        &&& new.closed() == old.closed()
+        &&& frame(old, new, None::<u64>)
+        &&& new.peer_max_field_section() == old.peer_max_field_section()
+        &&& !old.closed() && goaway_id(old.highest_accepted(), old.goaways())
+            <= VARINT_MAX ==> new.goaways() == old.goaways().push(
+            goaway_id(old.highest_accepted(), old.goaways()) as u64,
+        )
+        &&& !old.closed() ==> new.ctrl_bytes().len() > 0
+        &&& added(old_out@, new_out@) == shutdown_outs(old)
+        &&& new.highest_accepted() == old.highest_accepted()
+        &&& new.uni_seen() == old.uni_seen()
+    }
+
+    pub fn shutdown(&mut self, out: &mut Vec<Output>)
+        requires
+            old(self).wf(),
+        ensures
+            Self::shutdown_ensures(*old(self), *final(self), *old(out), *final(out)),
+    {
+        self.shutdown_body(out)
+    }
+
     //= https://www.rfc-editor.org/rfc/rfc9114#section-5.2
     //# Endpoints initiate the graceful shutdown of an HTTP/3 connection by
     //# sending a GOAWAY frame.
@@ -17,7 +41,7 @@ impl H3Conn {
     /// its first frame.
     // No cost return, and `out` grows through `start` and `send_goaway` (`Vec::new` plus `push`): an application-API
     // entry point, carryover cat-C15-9b4 (9b4).
-    pub fn shutdown(&mut self, out: &mut Vec<Output>)
+     fn shutdown_body(&mut self, out: &mut Vec<Output>)
         requires
             old(self).wf(),
         ensures
@@ -42,7 +66,7 @@ impl H3Conn {
         }
         let ghost c0 = *self;
         let ghost o0 = out@;
-        self.start(out);
+        self.start_body(out);
         let ghost c1 = *self;
         let ghost o1 = out@;
         proof {

@@ -4,6 +4,31 @@ use super::*;
 verus! {
 
 impl H3Conn {
+    pub open spec fn send_response_ensures(old: H3Conn, new: H3Conn, stream_id: u64, resp: &Response, old_out: Vec<Output>, new_out: Vec<Output>, r: Result<(), ()>) -> bool {
+            &&& step(old, new, old_out@, new_out@)
+            &&& new.goaways() == old.goaways()
+            &&& new.closed() == old.closed()
+            &&& new.peer_max_field_section() == old.peer_max_field_section()
+            &&& frame(old, new, Some(stream_id))
+            &&& new.req_hist(stream_id) == old.req_hist(stream_id)
+            &&& new.req_receiving(stream_id) == old.req_receiving(stream_id)
+            &&& new.highest_accepted() == old.highest_accepted()
+            &&& new.uni_seen() == old.uni_seen()
+            &&& r is Ok ==> !old.closed() && old.req_respondable(stream_id) && valid_response(
+                resp@,
+                old.req_state(stream_id)->0.is_head,
+            ) && fits_peer(old.peer_max_field_section(), fields_size(resp_fields(resp@)))
+                && one_response(added(old_out@, new_out@), stream_id, resp@) && !new.req_respondable(stream_id)
+                && (new.req_known(stream_id) ==> new.req_state(stream_id) == Some(
+                ReqState { send_open: false, ..old.req_state(stream_id)->0 },
+            ))
+            &&& r is Err ==> new_out@ == old_out@ && new.req_state(stream_id) == old.req_state(stream_id)
+            &&& old.closed() || !old.req_respondable(stream_id) || !valid_response(
+                resp@,
+                old.req_state(stream_id)->0.is_head,
+            ) ==> r is Err
+    }
+
     //= https://www.rfc-editor.org/rfc/rfc9114#section-4.1
     //# After sending a final
     //# response, the server MUST close the stream for sending.
@@ -20,28 +45,7 @@ impl H3Conn {
         requires
             old(self).wf(),
         ensures
-            step(*old(self), *final(self), old(out)@, final(out)@),
-            final(self).goaways() == old(self).goaways(),
-            final(self).closed() == old(self).closed(),
-            final(self).peer_max_field_section() == old(self).peer_max_field_section(),
-            frame(*old(self), *final(self), Some(stream_id)),
-            final(self).req_hist(stream_id) == old(self).req_hist(stream_id),
-            final(self).req_receiving(stream_id) == old(self).req_receiving(stream_id),
-            final(self).highest_accepted() == old(self).highest_accepted(),
-            final(self).uni_seen() == old(self).uni_seen(),
-            r is Ok ==> !old(self).closed() && old(self).req_respondable(stream_id) && valid_response(
-                resp@,
-                old(self).req_state(stream_id)->0.is_head,
-            ) && fits_peer(old(self).peer_max_field_section(), fields_size(resp_fields(resp@)))
-                && one_response(added(old(out)@, final(out)@), stream_id, resp@) && !final(self).req_respondable(stream_id)
-                && (final(self).req_known(stream_id) ==> final(self).req_state(stream_id) == Some(
-                ReqState { send_open: false, ..old(self).req_state(stream_id)->0 },
-            )),
-            r is Err ==> final(out)@ == old(out)@ && final(self).req_state(stream_id) == old(self).req_state(stream_id),
-            old(self).closed() || !old(self).req_respondable(stream_id) || !valid_response(
-                resp@,
-                old(self).req_state(stream_id)->0.is_head,
-            ) ==> r is Err,
+            Self::send_response_ensures(*old(self), *final(self), stream_id, resp, *old(out), *final(out), r),
     {
         hide(one_response);
         hide(valid_response);

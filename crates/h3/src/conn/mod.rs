@@ -459,13 +459,36 @@ impl H3Conn {
         assert(writes_on(Seq::<SpecOutput>::empty(), 3) == Seq::<u8>::empty());
     }
 
+    pub open spec fn start_ensures(old: H3Conn, new: H3Conn, old_out: Vec<Output>, new_out: Vec<Output>) -> bool {
+        &&& step(old, new, old_out@, new_out@)
+        &&& new.closed() == old.closed()
+        &&& new.goaways() == old.goaways()
+        &&& new.highest_accepted() == old.highest_accepted()
+        &&& frame(old, new, None::<u64>)
+        &&& new.peer_max_field_section() == old.peer_max_field_section()
+        &&& !old.closed() ==> new.ctrl_bytes().len() > 0
+        &&& !old.closed() && old.ctrl_bytes().len() == 0 ==> new.ctrl_bytes()
+            == ctrl_preamble()
+        &&& added(old_out@, new_out@) == start_outs(old)
+        &&& new.uni_seen() == old.uni_seen()
+    }
+
+    pub fn start(&mut self, out: &mut Vec<Output>)
+        requires
+            old(self).wf(),
+        ensures
+            Self::start_ensures(*old(self), *final(self), *old(out), *final(out)),
+    {
+        self.start_body(out)
+    }
+
     //= https://www.rfc-editor.org/rfc/rfc9114#section-7.2.4.2
     //# Endpoints MUST NOT require any data to be received from
     //# the peer prior to sending the SETTINGS frame; settings MUST be sent
     //# as soon as the transport is ready to send data.
     /// Opens our control stream: its type byte and our SETTINGS frame, on server uni stream 3.
     /// Needs nothing from the peer; a second call writes nothing.
-    pub fn start(&mut self, out: &mut Vec<Output>)
+     fn start_body(&mut self, out: &mut Vec<Output>)
         requires
             old(self).wf(),
         ensures
