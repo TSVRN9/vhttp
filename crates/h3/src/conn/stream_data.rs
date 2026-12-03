@@ -120,6 +120,7 @@ impl H3Conn {
             proof {
                 reveal(uni_done);
                 // At most one stream is opened per call: a uni stream's buffer is the smaller.
+                reveal(c_uopen);
                 assert(uni::c_uni_new() <= request::c_req_new()) by (compute_only);
             }
             r
@@ -556,7 +557,7 @@ impl H3Conn {
         ensures
             uni_done(*old(self), *final(self), *old(out), *final(out), id, data@, fin),
             r@ <= c_ud() * (data@.len() + 16) + uni::c_uni_frame() * old(self).buffered_of(id) + old(self).buffered_of(id)
-                + c_take() * (ht(old(self).unis) + 1) + c_join2() * (ht(old(self).unis) + 1) + uni::c_uni_new(),
+                + c_take() * (ht(old(self).unis) + 1) + c_join2() * (ht(old(self).unis) + 1) + c_uopen(),
     {
         hide(uni::fed);
         let ghost c0 = *self;
@@ -570,7 +571,6 @@ impl H3Conn {
         }
         let t = self.unis.take();
         let (lo, got, hi, Ghost(ct)) = uni_take_w(t, id);
-        let ghost opened = got is None;
         let mut e = match got {
             // The entry's box is freed here.
             Some(b) => *b,
@@ -624,12 +624,10 @@ impl H3Conn {
             work = work + 1 + evs@.len() + (data@.len() / 3 + 1);
             lemma_uni_cost(work, ct, cu, h, data@.len(), e_old.stream.buffered(), evs@.len());
             lemma_uni_done(c0, *self, *old(out), *out, id, data@, fin, e_old, e, ev0, evs, r, cu);
-            // An opened stream's `UniStream::new` buffer, made at its final length and zero-filled (ruling R8).
-            if opened {
-                work = work + uni::c_uni_new();
-            }
         }
-        Ghost(work)
+        // A stream's `UniStream::new` buffer, made at its final length and zero-filled (ruling R8), charged whether or not
+        // this call opened one: an upper bound, and it keeps the branch out of this fn's context.
+        Ghost(work + c_uopen())
     }
 
     /// `uni_data`'s table update once the stream's call succeeded: `e` put back between `lo` and `hi`, or, at its FIN,
@@ -1260,6 +1258,13 @@ impl H3Conn {
         Ghost(work)
     }
 
+}
+
+/// `UniStream::new`'s cost, `uni::c_uni_new()`: its buffer, made at its final length and zero-filled (ruling R8).
+/// Opaque, so `uni_data`'s context holds a constant, not its value (revealed where it is compared).
+#[verifier::opaque]
+pub(super) open spec fn c_uopen() -> nat {
+    uni::c_uni_new()
 }
 
 } // verus!
