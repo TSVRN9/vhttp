@@ -124,3 +124,27 @@ name	tls::flight::flight_kx_allowed_err	tls::flight::flight_kx_allowed_err	e	the
 name	tls::flight::flight_kx_allowed_err	tls::flight::rfc_dh_zero_abort	group	the NamedGroup of the client's KeyShareEntry that the key exchange uses (RFC 8446 §4.2.8, §4.2.7), compared with x25519 and x448, the curves RFC 8446 §7.4.2's all-zero abort names
 name	tls::flight::flight_kx_allowed_err	tls::flight::rfc_dh_zero_abort	z	the (EC)DHE shared secret of RFC 8446 §7.4.2, checked for the all-zero value
 name	tls::flight::flight_kx_allowed_err	tls::flight::rfc_dh_zero_abort	i	an octet position in the shared secret z (RFC 8446 §7.4.2, "the all-zero value")
+call	tls::api::allowed_tls_err	tls::api::allowed_tls_err	tls::server::spec_on_crypto	the handshake's outcome for this input, the alert RFC 8446 §4 and §6.2 prescribe as the frozen whole-unit spec transcribes it (each alert cited at its site there; a failed handshake repeats its alert, RFC 8446 §6.2)
+call	h3::api::allowed_h3_response_err	h3::api::allowed_h3_response_err	h3::message::valid_response	a well-formed response, RFC 9114 §4.1.2's malformed conditions and §4.3.2's :status, as the message spec transcribes them
+call	h3::api::allowed_h3_response_err	h3::api::allowed_h3_response_err	h3::conn::spec_responses::fits_peer	the peer's SETTINGS_MAX_FIELD_SECTION_SIZE rule, RFC 9114 §4.2.2
+call	h3::api::allowed_h3_response_err	h3::api::allowed_h3_response_err	h3::conn::spec_responses::fields_size	a field section's size, RFC 9114 §4.2.2 (name, value and 32 per line)
+call	h3::api::allowed_h3_response_err	h3::api::allowed_h3_response_err	h3::conn::spec_responses::resp_fields	the response's field section, :status first (RFC 9114 §4.3.2)
+call	h3::api::allowed_h3_response_err	h3::api::h3_resp_too_long	h3::conn::spec_responses::fields_size	a field section's size, RFC 9114 §4.2.2 (name, value and 32 per line)
+call	h3::api::allowed_h3_response_err	h3::api::h3_resp_too_long	h3::conn::spec_responses::resp_fields	the response's field section, :status first (RFC 9114 §4.3.2)
+name	h3::api::allowed_h3_response_err	h3::api::allowed_h3_response_err	id	the request stream the response is sent on, send_response's stream_id at its one call site (RFC 9114 §4.1: a response on the same stream as the request)
+name	h3::api::allowed_h3_response_err	h3::api::h3_resp_too_long	r.headers	the response's header fields (RFC 9114 §4.3.2), whose count the exec encoder must index
+name	h3::api::allowed_h3_response_err	h3::api::h3_resp_too_long	r.body	the response's content, carried in one DATA frame whose length is a varint (RFC 9114 §7.2.1, RFC 9000 §16)
+call	quic::h3_server_api::allowed_h3s_send_err	quic::h3_server_api::allowed_h3s_send_err	h3::api::allowed_h3_response_err	h3's acceptance predicate for a refused response, its own root (RFC 9114 §4.1, §4.1.2, §4.2.2, RFC 9000 §10.2.1, §16)
+name	quic::h3_server_api::allowed_h3s_send_err	quic::h3_server_api::allowed_h3s_send_err	e	the refusal send_response returns, Busy or Rejected (RFC 9000 §4.1 for Busy's flow-controlled backlog)
+name	quic::h3_server_api::allowed_h3s_send_err	quic::h3_server_api::allowed_h3s_send_err	v.h3	the HTTP/3 connection's view, passed whole to h3's acceptance predicate (RFC 9114 §4.1)
+call	quictls::api::allowed_qs_send_err	quictls::api::allowed_qs_send_err	quic::h3_server_api::allowed_h3s_send_err	the glue's acceptance predicate for a refused response, its own root (RFC 9000 §4.1, RFC 9114 §4.1)
+name	quictls::api::allowed_qs_send_err	quictls::api::allowed_qs_send_err	v.h3s	the h3-over-QUIC glue's view, passed whole to its acceptance predicate (RFC 9114 §4.1)
+name	tls::api::allowed_tls_err	tls::api::allowed_tls_err	e	the alert on_crypto fails with, an alert code of RFC 8446 §6.2 (0x100 plus the AlertDescription, as tls::codes encodes alerts)
+name	tls::api::allowed_tls_err	tls::api::tls_signing_unavailable	level	the encryption level of the CRYPTO data; only the Initial ClientHello's flight carries a CertificateVerify (RFC 9001 §4.1.3, RFC 8446 §4.4.3)
+name	tls::api::allowed_tls_err	tls::api::tls_cfg_ecdsa_only	cfg	the server's certificate chains, whose keys sign RFC 8446 §4.4.3's CertificateVerify
+name	tls::api::allowed_tls_err	tls::api::tls_cfg_ecdsa_only	i	an index of the server's certificate chains (RFC 8446 §4.4.2)
+name	tls::api::allowed_tls_err	tls::api::tls_cfg_ecdsa_only	cfg[i].key	a chain's signing key, the key RFC 8446 §4.4.3's CertificateVerify is signed with
+root	tls::api::allowed_tls_err	c7f033acf729a1c091b7228c84e9b2bf43cb455cdc5bd4434053da361abfb2b2
+root	h3::api::allowed_h3_response_err	babdcb0f6ba18a2492e21ea49a92920f29015cc8704bb252bb4e61f9f3ab4e54
+root	quic::h3_server_api::allowed_h3s_send_err	740072e1f7d51c3f61c8f73ba52f7c293b0cfb5f0183fea479e028c2029c7958
+root	quictls::api::allowed_qs_send_err	c8334541a93fb6584e9affb118d8820132edb1c75e86cdd7de87dbd317c077de
