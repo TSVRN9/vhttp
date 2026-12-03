@@ -131,8 +131,14 @@ def rows(root, tsv):
     except OSError as e:
         die('cannot read %s: %s' % (tsv, e))
     have = {'::'.join(f[1:4]) for f in (l.split('\t') for l in t.split('\n') if l.strip() and not l.startswith('#')) if len(f) > 3}
+    # matched on path-independent keys (acceptance.pinned_keys' form, owner 2026-12-03): a row's module may lag a move
+    def short(k):
+        segs = k.split('::')
+        i = next((j for j in range(1, len(segs)) if segs[j][:1].isupper()), None)
+        return '::'.join([segs[0]] + segs[i:]) if i is not None else segs[0] + '::' + segs[-1]
+    have |= {short(h) for h in have}
     bad = ['%s:%d: close-code fn %s has no row in tools/mutants.tsv (crate module fn); add a delete-the-close or wrong-code mutant'
-           % (os.path.relpath(f, root), ln, p) for f, ln, p in closes if p not in have]
+           % (os.path.relpath(f, root), ln, p) for f, ln, p in closes if p not in have and short(p) not in have]
     if bad:
         die('\n'.join(bad))
     print('citations: %d close-code fns, each named by a mutant row' % len(closes))

@@ -1,5 +1,0 @@
-# The input-cost gate's fixture (scripts/input-cost-demos.sh): its own workspace, built only under tools/ct-driver.
-# vendor/fx_vendor stands in for a third-party crate (vest_lib): not under crates/, never dumped.
-[workspace]
-members = ["crates/*"]
-resolver = "2"

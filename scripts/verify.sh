@@ -13,6 +13,7 @@ head=$(git -C "$root" rev-parse HEAD) || { echo "verify.sh: git rev-parse HEAD f
 (cd "$root" && cargo metadata --locked --format-version 1 > /dev/null) || { echo "verify.sh: cargo metadata --locked failed" >&2; exit 1; }
 # Conflict-marker gate (C21): no tracked file holds an unresolved merge conflict.
 "$root/scripts/conflict-markers.sh" "$root" || exit 1
+"$root/scripts/gates-wired.sh" "$root" || exit 1
 verus_ver=$(sed -n 's/^version //p' "$root/tools/verus-pin.txt")
 [ -n "$verus_ver" ] || { echo "verify.sh: no version line in tools/verus-pin.txt" >&2; exit 1; }
 VERUS_HOME="${VERUS_HOME:-$HOME/.local/opt/verus/$verus_ver/verus-x86-linux}"

@@ -7,7 +7,8 @@ Reads ROOT/docs/roadmap.md (the table `| id | title | status | order | plan / me
   (a tracked path), `commit:SHA` (`git cat-file -e SHA^{commit}`);
 - no `merged` phase owns an open row, and no TRUSTED.md row names a merged phase (the phase merged without its work);
 - a `merged` phase's plan / merge cell names a commit that is an ancestor of HEAD, and every first-parent merge commit of
-  HEAD whose subject is `Merge phase-<id>` or `Merge branch 'phase-<id>'` names a roadmap phase that is `merged`;
+  HEAD whose subject is `Merge phase-<id>` or `Merge branch 'phase-<id>'` names a roadmap phase that is `merged`
+  (`phase-<id>-<lane>`, a lane's integration merge, needs only its phase on the roadmap);
 - every TRUSTED.md table row has 4 cells and its last cell is `never (<reason>)` or starts with roadmap ids (every id
   before the first `(`);
 - no tracked `docs/rca/*.md` Evidence bullet (its line and indented continuation lines), TRUSTED.md, docs/requirements.md
@@ -115,7 +116,9 @@ def check(root):
         pid = name if name in phases else max((p for p in phases if name.startswith(p + '-')), key=len, default=None)
         if pid is None:
             raise Fail('merge %s merges phase-%s, which names no phase of docs/roadmap.md' % (m.group(1), name))
-        if phases[pid] != 'merged':
+        # a lane of a phase (`phase-<pid>-<lane>`, an integration merge) needs its phase on the roadmap, not merged;
+        # the phase's own branch merged (`phase-<pid>`) says the phase is merged
+        if name == pid and phases[pid] != 'merged':
             raise Fail('merge %s merges phase-%s, but docs/roadmap.md says %s is %s' % (m.group(1), name, pid, phases[pid]))
     fns = None
 

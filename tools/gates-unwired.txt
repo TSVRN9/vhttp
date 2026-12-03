@@ -1,0 +1,12 @@
+# Scripts quick.sh and verify.sh do not run, each with what it is (tools/gates_wired.py). A gate belongs in quick.sh or
+# verify.sh, never here: a line is for a generator or a tool whose output another check verifies.
+scripts/gen_p256_group.py	generator of crypto constants; its output is verified by Verus (by compute)
+scripts/gen_tables.py	generator of crypto tables; its output is verified by Verus
+scripts/p256_pratt_factor.py	generator of the P-256 Pratt certificates (scripts/p256_pratt.json), checked in Verus
+scripts/rfcq-shadow.sh	the rfc-quantity VIR shadow, not a gate (TRUSTED.md row, carryover sc-rfcq-resolve)
+tools/rfcq_shadow.py	the rfc-quantity VIR shadow, not a gate (TRUSTED.md row, carryover sc-rfcq-resolve)
+tools/vir.py	the VIR log reader of the rfc-quantity shadow, not a gate (carryover sc-rfcq-resolve)
+tools/sc_conn_view.py	generator of quic api_spec conn_vocab.rs/conn_step.rs (SC-3); its output is verified by Verus
+tools/sc_rel.py	generator of the SC-3 step relations; its output is verified by Verus
+tools/sc_vrename.py	the SC-3 generators' renamer (imported by sc_rel.py and sc_conn_view.py)
+tools/mut.py	a hand tool for writing a mutant patch (one exact replacement); the patches it helps write are run by mutants.sh

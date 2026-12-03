@@ -4,8 +4,8 @@
 #                            of <crate> (its [dependencies] in ROOT/crates/<crate>/Cargo.toml); deps lists those <d> (- if
 #                            none), for run to check that each still verifies on its own with the patch. Every row's patch
 #                            has a line `<id> <digest>` in mutants-changes.txt (next to TSV) whose digest is `changes` of
-#                            the patch: its file names and changed lines, not its offsets or context, so regenerating a
-#                            patch for moved lines keeps it, and a patch regenerated from a dirty tree, which absorbs the
+#                            the patch: its crates and changed lines, not its offsets, context or in-crate path, so
+#                            regenerating a patch for moved lines, or re-pointing it at a moved fn's new file, keeps it, and a patch regenerated from a dirty tree, which absorbs the
 #                            tree's other edits as extra hunks, fails (9b3 Task 12 fix round 2b; RCA
 #                            docs/rca/2026-11-23-mutant-patch-absorbs-edit.md). A missing file or line fails, and so does a line
 #                            whose id has no row (a stale pin; 9b3 final review B-M4)
@@ -81,8 +81,12 @@ def path_deps(root, crate):
 
 
 def changed(text):
-    """A patch's file names and changed lines, in order: what the mutation is, without offsets or context."""
-    return [('F ' + l[4:]) if l.startswith('+++ ') else l for l in text.split('\n')
+    """A patch's crates and changed lines, in order: what the mutation is, without offsets, context or the file's path
+    within its crate (owner 2026-12-03: a fn moved between modules keeps its mutants' digests)."""
+    def crate(path):
+        m = re.match(r'(?:b/)?crates/([^/]+)/', path)
+        return 'crates/' + m.group(1) if m else path
+    return [('F ' + crate(l[4:])) if l.startswith('+++ ') else l for l in text.split('\n')
             if l.startswith('+++ ') or (l[:1] in ('+', '-') and not l.startswith('--- '))]
 
 

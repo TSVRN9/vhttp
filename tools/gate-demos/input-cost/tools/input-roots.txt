@@ -1,5 +1,0 @@
-# The fixture's roots (tools/input_cost.py): `root KEY` or `startup KEY REASON`.
-root fx_shell::Server::on_datagram
-root fx_shell::Server::on_wake
-startup fx_shell::Server::new built once in run, before the loop
-startup fx_shell::load_config read once at startup

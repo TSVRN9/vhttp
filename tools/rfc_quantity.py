@@ -67,7 +67,7 @@ import hashlib, importlib.util, os, re, sys
 
 # sha256 of the allowlist's non-comment lines, sorted and joined by newlines: any change to the vouched-for set (a
 # new line, a swap, an edited reason) needs this constant changed in the same diff, so it is reviewed
-ALLOW_DIGEST = 'a23f88e0580a13a160f9fe7f51749355692e6ebe63ff748b7b76b8bffa0e0535'
+ALLOW_DIGEST = 'aafe182bc6cacb240733f6669b25e8d4687f4b4c01cf15c235158a5b69aab743'
 VSTD_TYPES = {'Seq', 'Set', 'Map', 'Multiset'}
 VSTD_METHODS = {'len', 'skip', 'take', 'subrange', 'push', 'last', 'first', 'drop_last', 'drop_first',
                 'contains', 'contains_key', 'insert', 'remove', 'union', 'intersect', 'difference', 'dom',
@@ -268,9 +268,10 @@ class Gate:
         b = max(st.rfind(';', 0, site[1]), st.rfind('}', 0, site[1]), st.rfind('{', 0, site[1]))
         return s[b + 1:hi + 1]
 
-    def callees_any(self, site):
+    def callees_any(self, site, methods=True):
         """Every scanned spec fn site the body of site calls, free or as a method (a vstd method name excepted, and an
-        unresolved name taken for vstd); raise when a name could mean more than one fn."""
+        unresolved name taken for vstd); raise when a name could mean more than one fn. `methods=False`: free calls
+        only (a pinned fn's, whose `self.x.wf()`-style method calls do not resolve by name)."""
         lo, hi = self.body(site)
         b = self.text[site[0]][lo:hi]
         out = []
@@ -280,7 +281,7 @@ class Gate:
             if b[p:p + 1] != '(' or nm in KEYWORDS or nm[0].isupper() or nm == 'self': continue
             pb = back(b, i)
             if pb >= 0 and (b[pb] == '.' or b[pb - 1:pb + 1] == '->'):
-                if nm in VSTD_METHODS: continue
+                if nm in VSTD_METHODS or not methods: continue
                 crate = site[2].split('::')[0]
                 cand = [x for x in self.sites if x[2].split('::')[-1] == nm and any(q[:1].isupper() for q in x[2].split('::')[1:-1])]
                 cand = [x for x in cand if x[2].split('::')[0] == crate] or cand
@@ -562,8 +563,16 @@ class Gate:
             if x[2] in texts: continue
             texts[x[2]], tsite[x[2]] = self.fn_text(x), (x[0], x[1])
             work += self.callees_any(x)
-        for x in pins:
-            if x[2] not in texts: texts[x[2]], tsite[x[2]] = self.fn_text(x), (x[0], x[1])
+        # a pinned spec or proof fn's free-fn callees too, transitively (RCA 2026-12-03-rfcq-pin-callees: a pinned
+        # predicate split into parts, `core_ok == wf_h3(..) && ..`, hashed only the part names, and an edit to a part
+        # asked for no review). Limits: method calls in a pinned fn (`self.h3.wf()`) do not resolve by name and are
+        # not followed; a pinned exec fn is hashed alone, as before.
+        work = list(pins)
+        while work:
+            x = work.pop()
+            if x[2] in texts: continue
+            texts[x[2]], tsite[x[2]] = self.fn_text(x), (x[0], x[1])
+            if not x[4]: work += self.callees_any(x, methods=False)
         files = {x[0] for x in list(walk) + list(allowed) + list(pins)}
         files |= {x[0] for x in self.sites + self.allsites if x[2] in texts}
         toks = {m.group(0) for v in texts.values() for m in IDENT.finditer(v)}
@@ -605,7 +614,9 @@ class Gate:
                     j = q.start()
                 d = self.const_at(n, f, off, segs) if segs else self.const_of(n, f, off)
                 if d is not None: used.setdefault(n, {})[d[2]] = d[3]
-        body = ''.join('%s\n%s\n' % (p, texts[p]) for p in sorted(texts))
+        pk = getattr(self, 'pk', {})
+        key = lambda p: pk.get(p, p)
+        body = ''.join('%s\n%s\n' % (key(p), texts[p]) for p in sorted(texts, key=key))
         body += ''.join('const %s\n%s\n' % (n, '\n'.join(used[n][k] for k in sorted(used[n]))) for n in sorted(used))
         return sha(body)
 
@@ -759,8 +770,14 @@ def main(argv):
         # the allowlist: every vouch is keyed by its root predicate, whose body text is pinned by the root's line
         rootd, calls, names, pins = {}, {}, {}, {}  # calls/names: root -> {(fn, x): used}; pins: root -> {fn path}
         al = read_list(allow, 'allowlist')
+        # the allowlist names fns by path-independent keys (acceptance.pinned_keys; owner 2026-12-03): each is read
+        # as the scanner's key of that fn, so a fn moved between modules keeps its lines and its digest
+        pk = acc_.pinned_keys([y[2] for y in g.allsites])
+        unpin = {v: k for k, v in pk.items()}
+        g.pk = pk
         for n, l in al:
             f = l.split('\t')
+            f = [f[0]] + [unpin.get(x, x) for x in f[1:3]] + ([unpin.get(f[3], f[3])] + f[4:] if f[0] == 'call' and len(f) > 3 else f[3:])
             if not (f[0] in ('root', 'pin') and len(f) == 3 or f[0] in ('call', 'name') and len(f) == 5) or not all(x.strip() for x in f):
                 raise Fail('%s:%d: not %s' % (allow, n, LINE_FORMS))
             if f[0] == 'root':
@@ -786,19 +803,21 @@ def main(argv):
             if len(f) != 6 or not all(x.strip() for x in f) or not f[3].isdigit() or not re.match(r'^9[a-z0-9]+\b', f[4]):
                 raise Fail('%s:%d: not `ROOT<TAB>FN<TAB>READ<TAB>COUNT<TAB>OWNER-PHASE ..<TAB>REASON`' % (opn, n))
             if not CITE.search(f[5]): fail.append('%s:%d: the reason cites no `RFC N §x`' % (opn, n))
+            f = [unpin.get(f[0], f[0]), unpin.get(f[1], f[1])] + f[2:]  # path-independent keys, as the allowlist's
             if (f[0], f[1], f[2]) in opens: fail.append('%s:%d: duplicate line' % (opn, n))
             opens[(f[0], f[1], f[2])] = int(f[3])
         if old is not None:
             olds = {}
             for n, l in read_list(old, 'merge-base open ratchet'):
                 f = l.split('\t')
-                if len(f) >= 4 and f[3].isdigit(): olds[(f[0], f[1], f[2])] = int(f[3])
+                if len(f) >= 4 and f[3].isdigit(): olds[(unpin.get(f[0], f[0]), unpin.get(f[1], f[1]), f[2])] = int(f[3])
             for k, c in sorted(opens.items()):
                 if k not in olds: fail.append('open line not in the merge-base open ratchet (the open ratchet only shrinks): %s' % '\t'.join(k))
                 elif c > olds[k]: fail.append('open line count %d above the merge-base\'s %d (the open ratchet only shrinks): %s' % (c, olds[k], '\t'.join(k)))
         # the predicates and everything they call
         roots = [g.site_of_pred(f, off, name) for f, off, name in g.apos]
         if not roots: raise Fail('no allowed_*err spec fn found under crates/')
+        if pd is not None and pd != 'allowlist': pd = unpin.get(pd, pd)
         if pd is not None and pd not in {r[2] for r in roots}: raise Fail('--print-digest: no predicate %s' % pd)
         hits = {}  # (root, fn, read) -> [(kind, file, line)]
         used_ann, nfns = set(), set()

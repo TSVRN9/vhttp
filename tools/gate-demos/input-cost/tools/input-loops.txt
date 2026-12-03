@@ -1,2 +1,0 @@
-# The fixture's loops ledger: INSTANCE	COUNT	OWNER	REASON
-fx_shell::Server::on_wake	1	10a	the fixture's ledgered loop (10a: wake scheduling)

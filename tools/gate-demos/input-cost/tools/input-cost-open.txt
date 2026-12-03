@@ -1,2 +1,0 @@
-# The fixture's open ledger: CALLER	CALLEE	CLASS	COUNT	OWNER	REASON
-fx_shell::Server::on_wake	std::vec::Vec::push	GROW	1	9b4	Task 3: the fixture's ledgered growth

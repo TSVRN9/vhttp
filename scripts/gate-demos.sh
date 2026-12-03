@@ -444,6 +444,25 @@ gitc g4 checkout -qb feat
 touch "$tmp/g4/x"; gitc g4 add x; gitc g4 commit -qm noop
 expect_pass "acceptance.sh git: unchanged baseline on a branch" gaccept g4
 
+# gates-wired (RCA docs/rca/2026-12-03-gate-unwired.md): a copy of scripts/ and tools/ passes; a new gate script that
+# quick.sh and verify.sh do not run, a listed script that they do run, a listed path that is gone, and a line without a
+# reason each fail.
+gwfresh() { rm -rf "${tmp:?}/gw"; mkdir -p "$tmp/gw"; cp -r "$root/scripts" "$root/tools" "$tmp/gw/"; }
+gw() { python3 -I "$root/tools/gates_wired.py" "$tmp/gw"; }
+gwfresh
+expect_pass "gates-wired: an unchanged copy" gw
+gwo=orph; gwo=${gwo}an-gate.sh  # built here, so this file (copied with scripts/) does not name it
+gwfresh; printf '#!/bin/sh\necho a gate nobody runs\n' > "$tmp/gw/scripts/$gwo"
+expect_fail "gates-wired: a gate script run by neither quick.sh nor verify.sh" "scripts/$gwo is run by neither quick.sh nor verify.sh" gw
+gwfresh; printf 'scripts/conflict-markers.sh\tclaimed not a gate\n' >> "$tmp/gw/tools/gates-unwired.txt"
+expect_fail "gates-wired: a listed script that quick.sh runs" "lists scripts/conflict-markers.sh, which quick.sh or verify.sh runs" gw
+gwfresh; printf 'tools/no_such.py\tgone\n' >> "$tmp/gw/tools/gates-unwired.txt"
+expect_fail "gates-wired: a listed path that does not exist" "lists tools/no_such.py, which does not exist" gw
+gwfresh; printf 'tools/extra.py\n' >> "$tmp/gw/tools/gates-unwired.txt"; : > "$tmp/gw/tools/extra.py"
+expect_fail "gates-wired: a line without a reason" "not \`PATH<TAB>what it is" gw
+gwfresh; sed -i '/gates-wired/d' "$tmp/gw/scripts/quick.sh" "$tmp/gw/scripts/verify.sh"
+gwl=gates-wired; expect_fail "gates-wired: the lint itself unwired" "scripts/$gwl.sh is run by neither" gw
+
 # escape-gate: assume( in a temp crate (the whole-file scan reports it, as it does for a split one); assume split across lines; external_body outside crypto.
 esc() { "$root/scripts/escape-gate.sh" "$tmp/escape"; }
 fresh escape
@@ -945,7 +964,7 @@ expect_fail "citations: no tsv" "cannot read" closes
 # qredig re-pins every root and the allowlist (what a reviewer does after re-reviewing), so a demo can show that a read is
 # still caught after the digests are updated; rqn runs with the re-pinned allowlist digest.
 qx=$tmp/rfcq/crates/quic/src
-qdig=36c9a7087dc8d06981727c66ddad8de36f60bc9e1322636693d8d4f1d21f39cc
+qdig=0da54c9c5f4f47c80fbab6e5c85a8b51ee472036090c50d99aa00f4fbf9b83c6
 rq() { python3 -I "$root/tools/rfc_quantity.py" --root "$tmp/rfcq" --allow-digest "$qdig" "$@"; }
 qal=$tmp/rfcq/tools/rfc-quantity-allow.txt
 qop=$tmp/rfcq/tools/rfc-quantity-open.txt
@@ -985,6 +1004,14 @@ fresh rfcq; sed -i 's/^        self.ins@$/        self.ins@.skip(1)/' "$qx/crypt
 expect_fail "rfc-quantity: probe N1a, Reassembly::inserted (pinned, called by the unfollowed crypto_contiguous) drops a frame" "re-review the vouches for quic::crypto_stream::crypto_allowed_err" rq
 fresh rfcq; sed -i 's/^    1u32 << (id as u32)$/    0u32/' "$qx/tp.rs"
 expect_fail "rfc-quantity: probe N3, tp_bit (called by the unfollowed rfc_tp_apply) returns 0" "re-review the vouches for quic::tp::allowed_tp_err_from" rq
+# A pinned spec fn's free callees join the digest (RCA 2026-12-03-rfcq-pin-callees): recv_inv's second conjunct moved into
+# a part and re-pinned, then the part edited; before the fix only the part's name was hashed and the edit passed.
+fresh rfcq; qadd recv_stream.rs 'pub open spec fn recv_inv_part(s: SpecRecv) -> bool { s.final_size is None ==> s.high == largest_received_offset(s.ins) }'
+once '^    &&& s.final_size is None ==> s.high == largest_received_offset\(s.ins\)$' "$qx/recv_stream.rs"
+sed -i 's/^    &&& s.final_size is None ==> s.high == largest_received_offset(s.ins)$/    \&\&\& recv_inv_part(s)/' "$qx/recv_stream.rs"; qredig
+expect_pass "rfc-quantity: recv_inv (pinned) split into a part, re-pinned" rqn
+sed -i 's/^pub open spec fn recv_inv_part(s: SpecRecv) -> bool { s.final_size is None ==> s.high == largest_received_offset(s.ins) }$/pub open spec fn recv_inv_part(s: SpecRecv) -> bool { true }/' "$qx/recv_stream.rs"
+expect_fail "rfc-quantity: a pinned spec fn's part edited (pins' callees hashed)" "re-review the vouches for $RR" rqn
 fresh rfcq; sed -i 's/^pub const MAX_CRYPTO_BUFFER: u64 = 16384;$/pub const MAX_CRYPTO_BUFFER: u64 = 0;/' "$qx/crypto_stream.rs"
 expect_fail "rfc-quantity: probe N2, a constant the predicate names changes" "re-review the vouches for quic::crypto_stream::crypto_allowed_err" rq
 fresh rfcq; sed -i 's/^pub open spec fn tp_server_only/#[verifier::external_body]\n&/' "$qx/tp.rs"
@@ -1105,12 +1132,12 @@ fresh rfcq; rm "$qop"
 expect_fail "rfc-quantity: no open ratchet" "cannot read the open ratchet" rq
 fresh rfcq; rm -r "$tmp/rfcq/crates"
 expect_fail "rfc-quantity: no crates/" "cannot scan crates/" rq
-fresh rfcq; sed -i '/^root\tquic::tp::allowed_tp_err\t/d' "$qal"
+fresh rfcq; sed -i '/^root\tquic::allowed_tp_err\t/d' "$qal"
 expect_fail "rfc-quantity: a predicate without a root line" "no \`root\` line for quic::tp::allowed_tp_err:" rq
 fresh rfcq; printf 'name\t%s\tquic::recv_stream::flow_trigger\tconn_room\tthe connection credit left (RFC 9000 §4.1)\n' "$RR" >> "$qal"
 sed -i '/\tconn_room\t/d' "$qop"
 expect_fail "rfc-quantity: the allowlist grows without ALLOW_DIGEST" "the allowlist's digest is not ALLOW_DIGEST" rq
-fresh rfcq; sed -i '/\tquic::crypto_stream::crypto_allowed_err\tc\t/d' "$qal"; sed -i 's/c == CRYPTO_BUFFER_EXCEEDED \&\& //' "$qx/crypto_stream.rs"
+fresh rfcq; sed -i '/\tquic::crypto_allowed_err\tc\t/d' "$qal"; sed -i 's/c == CRYPTO_BUFFER_EXCEEDED \&\& //' "$qx/crypto_stream.rs"
 printf 'name\t%s\tquic::recv_stream::flow_trigger\tconn_room\tthe connection credit left (RFC 9000 §4.1)\n' "$RR" >> "$qal"; sed -i '/\tconn_room\t/d' "$qop"
 expect_fail "rfc-quantity: the allowlist swaps a stale line for a new one (same count)" "the allowlist's digest is not ALLOW_DIGEST" rq
 fresh rfcq; sed -i 's/c == CRYPTO_BUFFER_EXCEEDED \&\& //' "$qx/crypto_stream.rs"; qredig
@@ -2052,6 +2079,8 @@ corepo co1; gitc co1 checkout -qb phase-2; gitc co1 commit -q --allow-empty -m t
 expect_fail "carryovers: a Merge phase-2 commit while 2 is in progress" "merges phase-2, but docs/roadmap.md says 2 is in progress" co co1
 corepo co1; gitc co1 checkout -qb phase-zz; gitc co1 commit -q --allow-empty -m zz; gitc co1 checkout -q main; gitc co1 merge -q --no-ff -m "Merge branch 'phase-zz'" phase-zz
 expect_fail "carryovers: a merge of a branch that names no phase" "merges phase-zz, which names no phase of docs/roadmap.md" co co1
+corepo co1; gitc co1 checkout -qb phase-2-lane; gitc co1 commit -q --allow-empty -m lane; gitc co1 checkout -q main; gitc co1 merge -q --no-ff -m "Merge phase-2-lane: an integration merge" phase-2-lane
+expect_pass "carryovers: a lane merge (Merge phase-2-lane) while 2 is in progress" co co1
 corepo co1; mkdir -p "$tmp/co1/tools/gate-demos/x"; printf 'fn only_fixture() {}\n' > "$tmp/co1/tools/gate-demos/x/lib.rs"; git -C "$tmp/co1" add -A
 sed -i 's/doc:TRUSTED.md/fn:only_fixture/' "$tmp/co1/$cot"
 expect_fail "carryovers: fn: evidence found only in a gate-demos fixture" 'no `fn only_fixture` in a tracked .rs file under crates/' co co1

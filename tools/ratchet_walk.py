@@ -23,13 +23,22 @@ def git(root, *a):
     return p.stdout.decode('utf-8')
 
 
+def short(k):
+    """A fn key without its module path (tools/acceptance.py pinned_keys, owner 2026-12-03): `crate::Type::..::fn` or
+    `crate::fn`, so a copy from before the path-independent keys walks with today's. Two fns that shorten alike are
+    one key here (a walk can only be stricter for it)."""
+    segs = k.split('::')
+    i = next((j for j in range(1, len(segs)) if segs[j][:1].isupper()), None)
+    return '::'.join([segs[0]] + segs[i:]) if i is not None else segs[0] + '::' + segs[-1]
+
+
 def parse(text, mode):
     d = {}
     for l in text.splitlines():
         if not l.strip() or l.lstrip().startswith('#'):
             continue
-        if mode == 'lines':
-            d[l.strip()] = 0
+        if mode == 'lines':  # the acceptance baseline: KEY, or KEY split-of PARENT (the same gap, keyed as its parent)
+            d[short(l.strip().split(' split-of ')[-1])] = 0
         elif mode == 'ids':
             d[l.split('\t')[0]] = 0
         elif mode == 'merged':
@@ -38,7 +47,7 @@ def parse(text, mode):
                 d[c[0]] = 0
         elif mode == 'open':
             f = l.split('\t')
-            d[tuple(f[:3]) if len(f) >= 4 and f[3].isdigit() else l] = int(f[3]) if len(f) >= 4 and f[3].isdigit() else 0
+            d[(short(f[0]), short(f[1]), f[2]) if len(f) >= 4 and f[3].isdigit() else l] = int(f[3]) if len(f) >= 4 and f[3].isdigit() else 0
         elif mode == 'floors':
             f = l.split()
             if len(f) != 2 or not f[1].isdigit():

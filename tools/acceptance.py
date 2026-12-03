@@ -360,6 +360,23 @@ def vacuous(body):
     return False
 
 
+
+def pinned_keys(keys):
+    """{internal key: pinned key} for the files that pin fns by name (the acceptance baseline, the rfc-quantity allowlist
+    and its digests; owner 2026-12-03): a key without the module path, so a fn moved between modules keeps its key.
+    A method (an item under a CamelCase type segment) is `crate::Type::..::fn`, a free fn `crate::fn`; names that
+    would collide this way (two such keys from different modules) keep their module path."""
+    def short(k):
+        segs = k.split('::')
+        i = next((j for j in range(1, len(segs)) if segs[j][:1].isupper()), None)
+        return '::'.join([segs[0]] + segs[i:]) if i is not None else segs[0] + '::' + segs[-1]
+    ks = set(keys)
+    sh = {k: short(k) for k in ks}
+    n = {}
+    for v in sh.values(): n[v] = n.get(v, 0) + 1
+    return {k: (v if n[v] == 1 else k) for k, v in sh.items()}
+
+
 def main(argv):
     root = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
     base = old = None
@@ -386,19 +403,40 @@ def main(argv):
         e = re.search(r'\bensures\b', cl)
         return bool(call and e and call.search(cl[e.start():]))
     carries = {p for p, v in err.items() if all(carries_one(cl) for r, cl in v if ere.search(r))}
+    # compared on path-independent keys (pinned_keys)
+    pk = pinned_keys(found)
+    found = {pk[p]: v for p, v in found.items()}
+    err = {pk[p]: v for p, v in err.items()}
+    carries = {pk[p] for p in carries}
     if not os.path.isfile(base): print(f'acceptance: no baseline {base}', file=sys.stderr); return 1
-    bl = [l.strip() for l in open(base, encoding='utf-8') if l.strip() and not l.lstrip().startswith('#')]
+    raw = [l.strip().split(' split-of ') for l in open(base, encoding='utf-8') if l.strip() and not l.lstrip().startswith('#')]
     fail = []
+    # `KEY split-of PARENT`: a fn split out of a baselined fn carries the same gap (coordinator, 2026-12-03); it counts
+    # with its parent against MAX_BASELINE and against the merge-base baseline (a key may hold spaces: `T as Tr::f`)
+    split = {t[0]: t[1] for t in raw if len(t) == 2}
+    for t in raw:
+        if len(t) > 2: fail.append(f'baseline line with two ` split-of `: {" split-of ".join(t)}')
+    bl = [t[0] for t in raw]
+    for k, par in sorted(split.items()):
+        if par not in bl: fail.append(f'split baseline line {k}: its parent {par} is not a baseline line')
     for p in sorted(set(err) - carries - set(bl)): fail.append(f'new error-returning fn without an allowed_ ensures clause (add the clause; the baseline only shrinks): {p}')
     for p in sorted(set(bl)):
         if p not in found: fail.append(f'stale baseline line, no such fn: {p}')
         elif p not in err: fail.append(f'stale baseline line, fn no longer returns an error type: {p}')
         elif p in carries: fail.append(f'stale baseline line, fn now carries the clause (delete the line): {p}')
     if len(bl) != len(set(bl)): fail.append('duplicate baseline lines')
-    if len(bl) > MAX_BASELINE: fail.append(f'baseline has {len(bl)} lines, more than MAX_BASELINE = {MAX_BASELINE} (the baseline only shrinks)')
+    if len(bl) - len(split) > MAX_BASELINE: fail.append(f'baseline has {len(bl)} lines, more than MAX_BASELINE = {MAX_BASELINE} (the baseline only shrinks)')
     if old is not None:
-        ob = {l.strip() for l in open(old, encoding='utf-8') if l.strip() and not l.lstrip().startswith('#')}
-        for p in sorted(set(bl) - ob): fail.append(f'baseline line not in the merge-base baseline (the baseline only shrinks): {p}')
+        # the merge-base's lines read on path-independent keys: an old `crate::module::..` line is the key it shortens to
+        # when that key names a fn of this tree
+        cur = set(pk.values())
+        def norm_old(l):
+            k = l.split(' split-of ')[0]
+            segs = k.split('::'); i = next((j for j in range(1, len(segs)) if segs[j][:1].isupper()), None)
+            sh = '::'.join([segs[0]] + segs[i:]) if i is not None else segs[0] + '::' + segs[-1]
+            return sh if sh in cur else k
+        ob = {norm_old(l.strip()) for l in open(old, encoding='utf-8') if l.strip() and not l.lstrip().startswith('#')}
+        for p in sorted(set(bl) - ob - {k for k, par in split.items() if par in ob}): fail.append(f'baseline line not in the merge-base baseline (the baseline only shrinks): {p}')
     for path, name, body in allowed:
         if vacuous(body): fail.append(f'vacuous allowed spec fn (body true, a match with all arms true, or a catch-all/Err arm true): {path}::{name}')
     try:
