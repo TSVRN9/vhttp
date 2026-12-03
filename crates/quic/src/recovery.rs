@@ -9,6 +9,7 @@ use vstd::prelude::*;
 
 /// RFC 9002 as `RecoveryApi` implements it (fill QREC); the placeholder below stays the connection's until QC-6.
 pub mod path_state;
+pub mod pc;
 
 verus! {
 
