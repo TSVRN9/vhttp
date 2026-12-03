@@ -1,8 +1,8 @@
 //! `RouteTable`'s invariant (QR-1, QR-2): each trie tied to the view's lists, and the lemmas that carry it across
 //! each update of one list.
 //! - `cidx`: our connection IDs, keyed `enc_cid`, to their connection (`cid_idx`);
-//! - `tidx`: the peers' reset tokens, keyed `(SipHash_key(token), words)`, to their connection (`tok_idx`);
-//! - `tbc`: the same tokens keyed `(connection, words)`, so a connection's tokens can be drained (`tbc_idx`);
+//! - `tidx`: the peers' reset tokens, keyed `crypto::siphash::token_key` (SipHash under the boot key, then the token's words masked by keyed SipHashes), to their connection (`tok_idx`);
+//! - `tbc`: the same tokens keyed `(connection, masked words)`, so a connection's tokens can be drained (`tbc_idx`);
 //! - `conns`: the admitted connections, each with its own CIDs keyed `enc_cid` (`conns_ok`, `set_ok`).
 use vstd::prelude::*;
 
@@ -12,8 +12,8 @@ use super::map::*;
 use super::seqs::*;
 use super::trie::*;
 use byteq::avl::*;
-#[cfg(verus_keep_ghost)]  // a spec fn: erased in a plain build
-use crypto::siphash::siphash24_16_spec;
+#[cfg(verus_keep_ghost)]  // spec and proof fns: erased in a plain build
+use crypto::siphash::{lemma_token_key_inj, token_key_spec};
 
 verus! {
 
@@ -30,15 +30,15 @@ pub open spec fn gc<V>(t: T3<V>, k: Seq<u8>) -> Option<V> {
 
 /// A reset token's key in the SipHash-keyed index.
 pub open spec fn tkey(key: Seq<u8>, x: Seq<u8>) -> (u64, u64, u64) {
-    (siphash24_16_spec(key, x), tw0(x), tw1(x))
+    token_key_spec(key, x)
 }
 
 pub open spec fn gt(t: T3<ConnId>, key: Seq<u8>, x: Seq<u8>) -> Option<ConnId> {
     g3(t, tkey(key, x).0, tkey(key, x).1, tkey(key, x).2)
 }
 
-pub open spec fn gb(t: T3<[u8; 16]>, c: ConnId, x: Seq<u8>) -> Option<[u8; 16]> {
-    g3(t, c, tw0(x), tw1(x))
+pub open spec fn gb(t: T3<[u8; 16]>, key: Seq<u8>, c: ConnId, x: Seq<u8>) -> Option<[u8; 16]> {
+    g3(t, c, tkey(key, x).1, tkey(key, x).2)
 }
 
 #[verifier::opaque]
@@ -56,12 +56,12 @@ pub open spec fn tok_idx(t: T3<ConnId>, key: Seq<u8>, s: Seq<(Seq<u8>, ConnId)>)
 }
 
 #[verifier::opaque]
-pub open spec fn tbc_idx(t: T3<[u8; 16]>, s: Seq<(Seq<u8>, ConnId)>) -> bool {
+pub open spec fn tbc_idx(t: T3<[u8; 16]>, key: Seq<u8>, s: Seq<(Seq<u8>, ConnId)>) -> bool {
     &&& ok3(t)
     &&& cnt3(t) == s.len()
     &&& forall|c: u64, a: u64, b: u64| #[trigger]
-        g3(t, c, a, b) matches Some(arr) ==> tw0(arr@) == a && tw1(arr@) == b && find_key(s, arr@) == Some(c)
-    &&& forall|c: u64, x: Seq<u8>| x.len() == 16 && find_key(s, x) == Some(c) ==> #[trigger] gb(t, c, x) is Some
+        g3(t, c, a, b) matches Some(arr) ==> tkey(key, arr@).1 == a && tkey(key, arr@).2 == b && find_key(s, arr@) == Some(c)
+    &&& forall|c: u64, x: Seq<u8>| x.len() == 16 && find_key(s, x) == Some(c) ==> #[trigger] gb(t, key, c, x) is Some
     &&& forall|c: u64| #[trigger] c3at(t, c) == count_of(s, c)
 }
 
@@ -159,8 +159,8 @@ pub proof fn lemma_tkey_inj(key: Seq<u8>, x1: Seq<u8>, x2: Seq<u8>)
     requires
         x1.len() == 16,
         x2.len() == 16,
-        tw0(x1) == tw0(x2),
-        tw1(x1) == tw1(x2),
+        tkey(key, x1).1 == tkey(key, x2).1,
+        tkey(key, x1).2 == tkey(key, x2).2,
     ensures
         x1 == x2,
 {
@@ -169,7 +169,7 @@ pub proof fn lemma_tkey_inj(key: Seq<u8>, x1: Seq<u8>, x2: Seq<u8>)
     reveal(tbc_idx);
     reveal(set_ok);
     reveal(conns_ok);
-    lemma_tok_inj(x1, x2);
+    lemma_token_key_inj(key, x1, x2);
 }
 
 pub proof fn lemma_tok_push(
@@ -244,23 +244,24 @@ pub proof fn lemma_tok_remove(
 pub proof fn lemma_tbc_push(
     t: T3<[u8; 16]>,
     t2: T3<[u8; 16]>,
+    key: Seq<u8>,
     s: Seq<(Seq<u8>, ConnId)>,
     arr: [u8; 16],
     c: ConnId,
 )
     requires
-        tbc_idx(t, s),
+        tbc_idx(t, key, s),
         find_key(s, arr@) is None,
         ok3(t2),
         cnt3(t2) == cnt3(t) + 1,
-        forall|x: u64, y: u64, z: u64| #[trigger] g3(t2, x, y, z) == if x == c && y == tw0(arr@) && z == tw1(arr@) {
+        forall|x: u64, y: u64, z: u64| #[trigger] g3(t2, x, y, z) == if x == c && y == tkey(key, arr@).1 && z == tkey(key, arr@).2 {
             Some(arr)
         } else {
             g3(t, x, y, z)
         },
         forall|x: u64| #[trigger] c3at(t2, x) == c3at(t, x) + if x == c { 1nat } else { 0 },
     ensures
-        tbc_idx(t2, s.push((arr@, c))),
+        tbc_idx(t2, key, s.push((arr@, c))),
 {
     reveal(cid_idx);
     reveal(tok_idx);
@@ -269,24 +270,20 @@ pub proof fn lemma_tbc_push(
     reveal(conns_ok);
     let s2 = s.push((arr@, c));
     assert forall|c2: u64, a: u64, b: u64| #[trigger]
-        g3(t2, c2, a, b) matches Some(arr2) ==> tw0(arr2@) == a && tw1(arr2@) == b && find_key(s2, arr2@) == Some(
+        g3(t2, c2, a, b) matches Some(arr2) ==> tkey(key, arr2@).1 == a && tkey(key, arr2@).2 == b && find_key(s2, arr2@) == Some(
         c2,
     ) by {
         if let Some(arr2) = g3(t2, c2, a, b) {
             lemma_find_push(s, (arr@, c), arr2@);
-            if !(c2 == c && a == tw0(arr@) && b == tw1(arr@)) {
+            if !(c2 == c && a == tkey(key, arr@).1 && b == tkey(key, arr@).2) {
                 assert(g3(t, c2, a, b) == Some(arr2));
             }
         }
     }
-    assert forall|c2: u64, x: Seq<u8>| x.len() == 16 && find_key(s2, x) == Some(c2) implies #[trigger] gb(
-        t2,
-        c2,
-        x,
-    ) is Some by {
+    assert forall|c2: u64, x: Seq<u8>| x.len() == 16 && find_key(s2, x) == Some(c2) implies #[trigger] gb(t2, key, c2, x) is Some by {
         lemma_find_push(s, (arr@, c), x);
         if find_key(s, x) is Some {
-            assert(gb(t, c2, x) is Some);
+            assert(gb(t, key, c2, x) is Some);
         }
     }
     assert forall|c2: u64| #[trigger] c3at(t2, c2) == count_of(s2, c2) by {
@@ -298,13 +295,14 @@ pub proof fn lemma_tbc_push(
 pub proof fn lemma_tbc_remove(
     t: T3<[u8; 16]>,
     t2: T3<[u8; 16]>,
+    key: Seq<u8>,
     s: Seq<(Seq<u8>, ConnId)>,
     x0: Seq<u8>,
     c: ConnId,
     i: int,
 )
     requires
-        tbc_idx(t, s),
+        tbc_idx(t, key, s),
         keys_unique(s),
         0 <= i < s.len(),
         s[i] == (x0, c),
@@ -312,14 +310,14 @@ pub proof fn lemma_tbc_remove(
         x0.len() == 16,
         ok3(t2),
         cnt3(t2) + 1 == cnt3(t),
-        forall|x: u64, y: u64, z: u64| #[trigger] g3(t2, x, y, z) == if x == c && y == tw0(x0) && z == tw1(x0) {
+        forall|x: u64, y: u64, z: u64| #[trigger] g3(t2, x, y, z) == if x == c && y == tkey(key, x0).1 && z == tkey(key, x0).2 {
             None
         } else {
             g3(t, x, y, z)
         },
         forall|x: u64| #[trigger] c3at(t2, x) + (if x == c { 1int } else { 0 }) == c3at(t, x),
     ensures
-        tbc_idx(t2, s.remove(i)),
+        tbc_idx(t2, key, s.remove(i)),
 {
     reveal(cid_idx);
     reveal(tok_idx);
@@ -333,7 +331,7 @@ pub proof fn lemma_tbc_remove(
         assert(s.skip(i)[0] == s[i]);
     }
     assert forall|c2: u64, a: u64, b: u64| #[trigger]
-        g3(t2, c2, a, b) matches Some(arr2) ==> tw0(arr2@) == a && tw1(arr2@) == b && find_key(s2, arr2@) == Some(
+        g3(t2, c2, a, b) matches Some(arr2) ==> tkey(key, arr2@).1 == a && tkey(key, arr2@).2 == b && find_key(s2, arr2@) == Some(
         c2,
     ) by {
         if let Some(arr2) = g3(t2, c2, a, b) {
@@ -343,15 +341,11 @@ pub proof fn lemma_tbc_remove(
             }
         }
     }
-    assert forall|c2: u64, x: Seq<u8>| x.len() == 16 && find_key(s2, x) == Some(c2) implies #[trigger] gb(
-        t2,
-        c2,
-        x,
-    ) is Some by {
+    assert forall|c2: u64, x: Seq<u8>| x.len() == 16 && find_key(s2, x) == Some(c2) implies #[trigger] gb(t2, key, c2, x) is Some by {
         assert(x != x0);
-        assert(gb(t, c2, x) is Some);
-        if c2 == c && tw0(x) == tw0(x0) && tw1(x) == tw1(x0) {
-            lemma_tok_inj(x, x0);
+        assert(gb(t, key, c2, x) is Some);
+        if c2 == c && tkey(key, x).1 == tkey(key, x0).1 && tkey(key, x).2 == tkey(key, x0).2 {
+            lemma_tkey_inj(key, x, x0);
         }
     }
     assert forall|c2: u64| #[trigger] c3at(t2, c2) == count_of(s2, c2) by {
@@ -581,18 +575,18 @@ pub proof fn lemma_tok_get(t: T3<ConnId>, key: Seq<u8>, s: Seq<(Seq<u8>, ConnId)
     reveal(tok_idx);
 }
 
-pub proof fn lemma_tbc_get(t: T3<[u8; 16]>, s: Seq<(Seq<u8>, ConnId)>, c: ConnId, x: Seq<u8>)
+pub proof fn lemma_tbc_get(t: T3<[u8; 16]>, key: Seq<u8>, s: Seq<(Seq<u8>, ConnId)>, c: ConnId, x: Seq<u8>)
     requires
-        tbc_idx(t, s),
+        tbc_idx(t, key, s),
     ensures
         ok3(t),
         cnt3(t) == s.len(),
-        x.len() == 16 ==> ((gb(t, c, x) is Some) == (find_key(s, x) == Some(c))),
+        x.len() == 16 ==> ((gb(t, key, c, x) is Some) == (find_key(s, x) == Some(c))),
 {
     reveal(tbc_idx);
     if x.len() == 16 {
-        if let Some(arr) = gb(t, c, x) {
-            lemma_tok_inj(arr@, x);
+        if let Some(arr) = gb(t, key, c, x) {
+            lemma_tkey_inj(key, arr@, x);
         }
     }
 }

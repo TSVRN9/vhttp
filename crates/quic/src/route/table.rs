@@ -1,6 +1,7 @@
 //! `RouteTable`, `RouteApi`'s implementation (fills QR-1, QR-2; design §9.4): our connection IDs on a
-//! three-level `byteq::avl` trie (9b4 F30), the peers' reset tokens on a trie keyed by a keyed SipHash of the token
-//! (the key drawn at boot), and the admitted connections with their own CID sets. Every operation is a constant
+//! three-level `byteq::avl` trie (9b4 F30), the peers' reset tokens on a trie keyed by `crypto::siphash::token_key`
+//! (a keyed SipHash of the token, then its words masked by keyed SipHashes, the key drawn at boot: no comparison in an
+//! index touches a raw token byte), and the admitted connections with their own CID sets. Every operation is a constant
 //! number of trie operations on capped trees, within `x_route_op`; `remove_conn` takes one per entry of the
 //! connection. The view is a ghost `SpecTable`: insertion order lives only there (`add_cid` pushes, `remove_conn` is an
 //! order-preserving `drop_conn`).
@@ -25,9 +26,7 @@ use crate::header::*;
 use crate::stateless::*;
 use byteq::avl::*;
 use byteq::budget::{tick, Budget};
-#[cfg(verus_keep_ghost)]
-use crypto::siphash::siphash24_16_spec;
-use crypto::siphash::siphash24_16;
+use crypto::siphash::token_key;
 
 verus! {
 
@@ -352,7 +351,7 @@ impl RouteTable {
         &&& ids_distinct(v.conns)
         &&& cid_idx(self.cidx, v.cids)
         &&& tok_idx(self.tidx, self.key@, v.tokens)
-        &&& tbc_idx(self.tbc, v.tokens)
+        &&& tbc_idx(self.tbc, self.key@, v.tokens)
         &&& conns_ok(self.conns, v.cids, v.conns)
         &&& self.nconns == v.conns.len()
         &&& self.ntoks == v.tokens.len()
@@ -388,8 +387,7 @@ impl RouteTable {
             r == find_key(self.v@.tokens, t@),
             old(bud).n() - final(bud).n() <= c_get3(),
     {
-        let h = siphash24_16(&self.key, t);
-        let (a, b) = tok_words(t);
+        let (h, a, b) = token_key(&self.key, t);
         proof {
             lemma_tok_get(self.tidx, self.key@, self.v@.tokens, t@);
         }
@@ -690,8 +688,7 @@ impl RouteTable {
         if self.ntoks >= MAX_TOKENS {
             return false;
         }
-        let h = siphash24_16(&self.key, t);
-        let (a, b) = tok_words(t);
+        let (h, a, b) = token_key(&self.key, t);
         proof {
             lemma_tok_get(self.tidx, self.key@, v.tokens, t@);
         }
@@ -707,7 +704,7 @@ impl RouteTable {
         core::mem::swap(&mut self.tbc, &mut tb);
         let ghost tb0 = tb;
         proof {
-            lemma_tbc_get(tb0, v.tokens, c, t@);
+            lemma_tbc_get(tb0, self.key@, v.tokens, c, t@);
         }
         let tb2 = ins3_b(tb, c, a, b, *t, Tracked(bud));
         self.tbc = tb2;
@@ -717,7 +714,7 @@ impl RouteTable {
         proof {
             lemma_wf_tok_push(v, t@, c);
             lemma_tok_push(ti0, ti2, self.key@, v.tokens, t@, c);
-            lemma_tbc_push(tb0, tb2, v.tokens, *t, c);
+            lemma_tbc_push(tb0, tb2, self.key@, v.tokens, *t, c);
         }
         true
     }
@@ -734,8 +731,7 @@ impl RouteTable {
             old(bud).n() - final(bud).n() <= c_apply(),
     {
         let ghost v = self.v@;
-        let h = siphash24_16(&self.key, t);
-        let (a, b) = tok_words(t);
+        let (h, a, b) = token_key(&self.key, t);
         proof {
             lemma_tok_get(self.tidx, self.key@, v.tokens, t@);
         }
@@ -756,7 +752,7 @@ impl RouteTable {
         core::mem::swap(&mut self.tbc, &mut tb);
         let ghost tb0 = tb;
         proof {
-            lemma_tbc_get(tb0, v.tokens, c, t@);
+            lemma_tbc_get(tb0, self.key@, v.tokens, c, t@);
         }
         let (tb2, _s) = rem3_b(tb, c, a, b, Tracked(bud));
         self.tbc = tb2;
@@ -767,7 +763,7 @@ impl RouteTable {
             lemma_remove_first(v.tokens, t@, i);
             lemma_wf_tok_remove(v, t@, i);
             lemma_tok_remove(ti0, ti2, self.key@, v.tokens, t@, i);
-            lemma_tbc_remove(tb0, tb2, v.tokens, t@, c, i);
+            lemma_tbc_remove(tb0, tb2, self.key@, v.tokens, t@, c, i);
         }
         true
     }
@@ -839,7 +835,7 @@ fn drain_toks(
         ok2(inner),
         cnt2(inner) == count_of(s0, c),
         forall|a: u64, b: u64| #[trigger]
-            g2(inner, a, b) matches Some(arr) ==> tw0(arr@) == a && tw1(arr@) == b && find_key(s0, arr@) == Some(c),
+            g2(inner, a, b) matches Some(arr) ==> tkey(key@, arr@).1 == a && tkey(key@, arr@).2 == b && find_key(s0, arr@) == Some(c),
         old(bud).n() >= count_of(s0, c) * c_tokdrain(),
     ensures
         tok_idx(r.0, key@, drop_conn(s0, c)),
@@ -862,7 +858,7 @@ fn drain_toks(
             ok2(inner),
             cnt2(inner) == count_of(s, c),
             forall|a: u64, b: u64| #[trigger]
-                g2(inner, a, b) matches Some(arr) ==> tw0(arr@) == a && tw1(arr@) == b && find_key(s, arr@) == Some(c),
+                g2(inner, a, b) matches Some(arr) ==> tkey(key@, arr@).1 == a && tkey(key@, arr@).2 == b && find_key(s, arr@) == Some(c),
             drop_conn(s, c) == drop_conn(s0, c),
             k0 == count_of(s0, c),
             k0 <= MAX_TOKENS,
@@ -884,7 +880,7 @@ fn drain_toks(
         let ghost in0 = inner;
         let ghost ti0 = ti;
         let (in2, a, b, arr) = pop2_b(inner, Tracked(bud));
-        let h = siphash24_16(key, &arr);
+        let (h, _a, _b) = token_key(key, &arr);
         proof {
             lemma_tok_get(ti0, key@, s, arr@);
         }
@@ -897,7 +893,7 @@ fn drain_toks(
             lemma_drop_remove(s, i, c);
             lemma_count_remove(s, i, c);
             assert forall|a2: u64, b2: u64| #[trigger]
-                g2(in2, a2, b2) matches Some(arr2) ==> tw0(arr2@) == a2 && tw1(arr2@) == b2 && find_key(s2, arr2@) == Some(
+                g2(in2, a2, b2) matches Some(arr2) ==> tkey(key@, arr2@).1 == a2 && tkey(key@, arr2@).2 == b2 && find_key(s2, arr2@) == Some(
                 c,
             ) by {
                 if let Some(arr2) = g2(in2, a2, b2) {
@@ -1009,9 +1005,16 @@ fn drain_cids(
 }
 
 /// `tbc` without connection `c`'s tokens.
-proof fn lemma_tbc_take(t: T3<[u8; 16]>, t2: T3<[u8; 16]>, inner: T2<[u8; 16]>, s: Seq<(Seq<u8>, ConnId)>, c: ConnId)
+proof fn lemma_tbc_take(
+    t: T3<[u8; 16]>,
+    t2: T3<[u8; 16]>,
+    inner: T2<[u8; 16]>,
+    key: Seq<u8>,
+    s: Seq<(Seq<u8>, ConnId)>,
+    c: ConnId,
+)
     requires
-        tbc_idx(t, s),
+        tbc_idx(t, key, s),
         keys_unique(s),
         ok3(t2),
         cnt2(inner) == c3at(t, c),
@@ -1020,31 +1023,31 @@ proof fn lemma_tbc_take(t: T3<[u8; 16]>, t2: T3<[u8; 16]>, inner: T2<[u8; 16]>, 
         forall|x: u64, y: u64, z: u64| #[trigger] g3(t2, x, y, z) == if x == c { None } else { g3(t, x, y, z) },
         forall|x: u64| #[trigger] c3at(t2, x) == if x == c { 0 } else { c3at(t, x) },
     ensures
-        tbc_idx(t2, drop_conn(s, c)),
+        tbc_idx(t2, key, drop_conn(s, c)),
         cnt2(inner) == count_of(s, c),
         forall|a: u64, b: u64| #[trigger]
-            g2(inner, a, b) matches Some(arr) ==> tw0(arr@) == a && tw1(arr@) == b && find_key(s, arr@) == Some(c),
+            g2(inner, a, b) matches Some(arr) ==> tkey(key, arr@).1 == a && tkey(key, arr@).2 == b && find_key(s, arr@) == Some(c),
 {
     reveal(tbc_idx);
     let d = drop_conn(s, c);
     lemma_count_drop(s, c, c);
     assert forall|c2: u64, a: u64, b: u64| #[trigger]
-        g3(t2, c2, a, b) matches Some(arr) ==> tw0(arr@) == a && tw1(arr@) == b && find_key(d, arr@) == Some(c2) by {
+        g3(t2, c2, a, b) matches Some(arr) ==> tkey(key, arr@).1 == a && tkey(key, arr@).2 == b && find_key(d, arr@) == Some(c2) by {
         if let Some(arr) = g3(t2, c2, a, b) {
             assert(g3(t, c2, a, b) == Some(arr));
             lemma_drop_find(s, c, arr@);
         }
     }
-    assert forall|c2: u64, x: Seq<u8>| x.len() == 16 && find_key(d, x) == Some(c2) implies #[trigger] gb(t2, c2, x) is Some by {
+    assert forall|c2: u64, x: Seq<u8>| x.len() == 16 && find_key(d, x) == Some(c2) implies #[trigger] gb(t2, key, c2, x) is Some by {
         lemma_drop_find(s, c, x);
-        assert(gb(t, c2, x) is Some);
+        assert(gb(t, key, c2, x) is Some);
     }
     assert forall|c2: u64| #[trigger] c3at(t2, c2) == count_of(d, c2) by {
         lemma_count_drop(s, c, c2);
         assert(c3at(t, c2) == count_of(s, c2));
     }
     assert forall|a: u64, b: u64| #[trigger]
-        g2(inner, a, b) matches Some(arr) ==> tw0(arr@) == a && tw1(arr@) == b && find_key(s, arr@) == Some(c) by {
+        g2(inner, a, b) matches Some(arr) ==> tkey(key, arr@).1 == a && tkey(key, arr@).2 == b && find_key(s, arr@) == Some(c) by {
         if let Some(arr) = g2(inner, a, b) {
             assert(g3(t, c, a, b) == Some(arr));
         }
@@ -1071,7 +1074,7 @@ impl RouteApi for RouteTable {
         let v = self.v@;
         lemma_cid_get(self.cidx, v.cids, Seq::empty());
         lemma_tok_get(self.tidx, self.key@, v.tokens, Seq::empty());
-        lemma_tbc_get(self.tbc, v.tokens, 0, Seq::empty());
+        lemma_tbc_get(self.tbc, self.key@, v.tokens, 0, Seq::empty());
         lemma_conns_get(self.conns, v.cids, v.conns, 0);
     }
 
@@ -1157,12 +1160,12 @@ impl RouteApi for RouteTable {
         core::mem::swap(&mut self.tbc, &mut tb);
         let ghost tb0 = tb;
         proof {
-            lemma_tbc_get(tb0, v.tokens, id, Seq::empty());
+            lemma_tbc_get(tb0, self.key@, v.tokens, id, Seq::empty());
         }
         let (tb2, inner) = take3_b(tb, id, Tracked(b));
         self.tbc = tb2;
         proof {
-            lemma_tbc_take(tb0, tb2, inner, v.tokens, id);
+            lemma_tbc_take(tb0, tb2, inner, self.key@, v.tokens, id);
         }
         let mut ti: T3<ConnId> = None;
         core::mem::swap(&mut self.tidx, &mut ti);

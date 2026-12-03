@@ -24,3 +24,8 @@ fill that verifies against it).
   `lemma_wf` exports. It also adds `key: &[u8; 16]` to `new`, drawn by `shell::Server::boot` from `Io::random` and
   recorded as a `Rand` event. Until every trait has its fill, a trait task lists, per method, the inputs its cost and
   memory bounds do not bound.
+- **Note (the token compare).** The fill first keyed the token trie's second and third levels by the token's raw
+  words, compared with ordinary branches after a match of the keyed SipHash. So the "final 16-byte compare is constant
+  time" of §9.4 was not met. Fixed in the same fill (coordinator, 2026-12-03): the levels are keyed by the words
+  XORed with SipHash masks of fixed tags under the boot key (`crypto::siphash::token_key`, a CT root). No index
+  comparison then touches a raw token byte, and the key stays injective (`lemma_token_key_inj`).

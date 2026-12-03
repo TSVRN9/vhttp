@@ -14,6 +14,7 @@ root crypto::hkdf::hkdf_extract
 root crypto::hkdf::hkdf_expand
 # SipHash-2-4 (CR-5): the reset-token index's keyed PRF (quic route, design §9.4, fill QR-2).
 root crypto::siphash::siphash24_16
+root crypto::siphash::token_key
 # P-256 (5c): every P-256 declassify site is reached from these three.
 root crypto::p256::p256_public_key
 root crypto::p256::p256_ecdh

@@ -1,6 +1,6 @@
 //! The route tries' keys (9b4 F30, design §9.4): a connection ID of at most 20 bytes as three big-endian words
-//! (bytes 0-7, 8-15, and 16-19 with the length in the low byte, zero-padded, so the encoding is injective); a reset
-//! token as its two big-endian words.
+//! (bytes 0-7, 8-15, and 16-19 with the length in the low byte, zero-padded, so the encoding is injective). A reset
+//! token's key is `crypto::siphash::token_key`.
 use vstd::prelude::*;
 
 use crate::codes::MAX_CID_LEN;
@@ -40,15 +40,6 @@ pub open spec fn p256(n: nat) -> nat
 /// A connection ID's trie key.
 pub open spec fn enc_cid(k: Seq<u8>) -> (u64, u64, u64) {
     (wbe(k, 0, 8) as u64, wbe(k, 8, 8) as u64, (wbe(k, 16, 4) * 256 + k.len()) as u64)
-}
-
-/// A reset token's words.
-pub open spec fn tw0(t: Seq<u8>) -> u64 {
-    wbe(t, 0, 8) as u64
-}
-
-pub open spec fn tw1(t: Seq<u8>) -> u64 {
-    wbe(t, 8, 8) as u64
 }
 
 pub proof fn lemma_wbe_bound(s: Seq<u8>, o: int, n: nat)
@@ -141,33 +132,6 @@ pub proof fn lemma_enc_cid_inj(k1: Seq<u8>, k2: Seq<u8>)
     assert(k1 =~= k2);
 }
 
-/// A token's two words determine it.
-pub proof fn lemma_tok_inj(t1: Seq<u8>, t2: Seq<u8>)
-    requires
-        t1.len() == 16,
-        t2.len() == 16,
-        tw0(t1) == tw0(t2),
-        tw1(t1) == tw1(t2),
-    ensures
-        t1 == t2,
-{
-    lemma_p256_values();
-    lemma_wbe_bound(t1, 0, 8);
-    lemma_wbe_bound(t2, 0, 8);
-    lemma_wbe_bound(t1, 8, 8);
-    lemma_wbe_bound(t2, 8, 8);
-    lemma_wbe_inj(t1, 0, t2, 0, 8);
-    lemma_wbe_inj(t1, 8, t2, 8, 8);
-    assert forall|i: int| 0 <= i < 16 implies t1[i] == t2[i] by {
-        if i < 8 {
-            assert(pb(t1, 0 + i) == pb(t2, 0 + i));
-        } else {
-            assert(pb(t1, 8 + (i - 8)) == pb(t2, 8 + (i - 8)));
-        }
-    }
-    assert(t1 =~= t2);
-}
-
 /// Byte `i` of `b[o..o + n]`, 0 past its end.
 fn byte_at(b: &[u8], o: usize, n: usize, i: usize) -> (r: u64)
     requires
@@ -238,21 +202,6 @@ pub fn enc_cid_at(b: &[u8], o: usize, n: usize) -> (r: (u64, u64, u64))
         assert(wbe(k, 16, 4) == w);
     }
     (a, c, w * 256 + n as u64)
-}
-
-/// A reset token's two words.
-pub fn tok_words(t: &[u8; 16]) -> (r: (u64, u64))
-    ensures
-        r == (tw0(t@), tw1(t@)),
-{
-    let s = t.as_slice();
-    proof {
-        assert(s@.subrange(0, 16) =~= t@);
-        lemma_p256_values();
-        lemma_wbe_bound(t@, 0, 8);
-        lemma_wbe_bound(t@, 8, 8);
-    }
-    (word8(s, 0, 16, 0), word8(s, 0, 16, 8))
 }
 
 } // verus!

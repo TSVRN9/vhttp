@@ -146,4 +146,74 @@ pub fn siphash24_16(key: &[u8; 16], m: &[u8; 16]) -> (r: u64)
     s.v0 ^ s.v1 ^ s.v2 ^ s.v3
 }
 
+/// The domain tags of the two word masks (distinct from any use of the key on a token itself).
+pub const TAG_W0: [u8; 16] = *b"quic-route-tok-0";
+
+pub const TAG_W1: [u8; 16] = *b"quic-route-tok-1";
+
+/// A reset token's key in quic's token index (design §9.4): its SipHash under the boot key, then its two
+/// little-endian words each XORed with a mask that is the SipHash of a fixed tag under the same key. Injective in the
+/// token (the words alone are), and nothing an index compares is a raw token byte.
+pub open spec fn token_key_spec(key: Seq<u8>, t: Seq<u8>) -> (u64, u64, u64) {
+    (
+        siphash24_16_spec(key, t),
+        le64(t, 0) ^ siphash24_16_spec(key, TAG_W0@),
+        le64(t, 8) ^ siphash24_16_spec(key, TAG_W1@),
+    )
+}
+
+proof fn bv_le64_inj(a0: u8, a1: u8, a2: u8, a3: u8, a4: u8, a5: u8, a6: u8, a7: u8, b0: u8, b1: u8, b2: u8, b3: u8, b4: u8, b5: u8, b6: u8, b7: u8, m: u64)
+    by (bit_vector)
+    requires
+        ((a0 as u64) | ((a1 as u64) << 8u64) | ((a2 as u64) << 16u64) | ((a3 as u64) << 24u64) | ((a4 as u64) << 32u64)
+            | ((a5 as u64) << 40u64) | ((a6 as u64) << 48u64) | ((a7 as u64) << 56u64)) ^ m == ((b0 as u64) | ((b1 as u64)
+            << 8u64) | ((b2 as u64) << 16u64) | ((b3 as u64) << 24u64) | ((b4 as u64) << 32u64) | ((b5 as u64) << 40u64) | ((
+        b6 as u64) << 48u64) | ((b7 as u64) << 56u64)) ^ m,
+    ensures
+        a0 == b0 && a1 == b1 && a2 == b2 && a3 == b3 && a4 == b4 && a5 == b5 && a6 == b6 && a7 == b7,
+{
+}
+
+/// Equal masked words at `o` mean equal bytes `o..o + 8`.
+proof fn lemma_le64_inj(s1: Seq<u8>, s2: Seq<u8>, o: int, m: u64)
+    requires
+        0 <= o,
+        o + 8 <= s1.len(),
+        o + 8 <= s2.len(),
+        le64(s1, o) ^ m == le64(s2, o) ^ m,
+    ensures
+        forall|i: int| o <= i < o + 8 ==> s1[i] == s2[i],
+{
+    bv_le64_inj(
+        s1[o], s1[o + 1], s1[o + 2], s1[o + 3], s1[o + 4], s1[o + 5], s1[o + 6], s1[o + 7],
+        s2[o], s2[o + 1], s2[o + 2], s2[o + 3], s2[o + 4], s2[o + 5], s2[o + 6], s2[o + 7], m,
+    );
+}
+
+/// The token key determines the token (its two masked words already do).
+pub proof fn lemma_token_key_inj(key: Seq<u8>, t1: Seq<u8>, t2: Seq<u8>)
+    requires
+        t1.len() == 16,
+        t2.len() == 16,
+        token_key_spec(key, t1).1 == token_key_spec(key, t2).1,
+        token_key_spec(key, t1).2 == token_key_spec(key, t2).2,
+    ensures
+        t1 == t2,
+{
+    lemma_le64_inj(t1, t2, 0, siphash24_16_spec(key, TAG_W0@));
+    lemma_le64_inj(t1, t2, 8, siphash24_16_spec(key, TAG_W1@));
+    assert(t1 =~= t2);
+}
+
+/// `token_key_spec` (a CT root: straight-line, no secret-dependent branch or index).
+#[ct::secret(key, t)]
+pub fn token_key(key: &[u8; 16], t: &[u8; 16]) -> (r: (u64, u64, u64))
+    ensures
+        r == token_key_spec(key@, t@),
+{
+    let m0 = siphash24_16(key, &TAG_W0);
+    let m1 = siphash24_16(key, &TAG_W1);
+    (siphash24_16(key, t), le64_exec(t, 0) ^ m0, le64_exec(t, 8) ^ m1)
+}
+
 } // verus!
