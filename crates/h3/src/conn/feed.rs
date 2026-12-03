@@ -1258,6 +1258,9 @@ pub(super) proof fn lemma_req_step(c0: H3Conn, c1: H3Conn, o0: CapVec<Output>, o
             assert(c1.rstate@.remove(id)[y] == c1.rstate@[y]);
             assert(c0.rstate@.remove(id)[y] == c0.rstate@[y]);
         }
+        // the history the same way (stated, so the proof does not hang on the solver's path; T21 merge drift)
+        assert(c1.rhist@.remove(id)[y] == c1.rhist@[y]);
+        assert(c0.rhist@.remove(id)[y] == c0.rhist@[y]);
         if c0.rhist@.contains_key(y) {
             assert(c0.rhist@.remove(id)[y] == c0.rhist@[y]);
         }
