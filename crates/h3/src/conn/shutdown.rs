@@ -41,7 +41,7 @@ impl H3Conn {
     /// its first frame.
     // No cost return, and `out` grows through `start` and `send_goaway` (`Vec::new` plus `push`): an application-API
     // entry point, carryover cat-C15-9b4 (9b4).
-     fn shutdown_body(&mut self, out: &mut Vec<Output>)
+    fn shutdown_body(&mut self, out: &mut Vec<Output>)
         requires
             old(self).wf(),
         ensures

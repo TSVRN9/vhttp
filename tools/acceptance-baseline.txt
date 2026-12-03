@@ -1,6 +1,6 @@
 # Error-returning exec fns in verus! blocks that lack an allowed_*err ensures clause (scripts/acceptance.sh).
 # One crate::module::[Type[ as Trait]::]fn per line. The baseline only shrinks: delete a line when its fn gains the clause.
-h3::conn::H3Conn::send_response
+h3::conn::respond::H3Conn::send_response
 h3::frame::parse_frame_payload
 h3::frame::parse_settings
 h3::message::validate_request

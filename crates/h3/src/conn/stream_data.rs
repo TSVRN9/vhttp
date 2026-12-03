@@ -55,7 +55,7 @@ impl H3Conn {
     /// Data on stream `stream_id` (`fin`: the peer's sending part ends after it). Its cost is linear in the bytes given,
     /// logarithmic in the tracked streams of its kind (`ht_of`, avl's `lemma_height`), plus the frame it may complete
     /// from bytes earlier calls buffered (`buffered_of`) and the trailer lines of an entry it removes (`removed_fields`).
-     fn on_stream_data_body(&mut self, stream_id: u64, data: &[u8], fin: bool, out: &mut CapVec<Output>) -> (r: Ghost<nat>)
+    fn on_stream_data_body(&mut self, stream_id: u64, data: &[u8], fin: bool, out: &mut CapVec<Output>) -> (r: Ghost<nat>)
         requires
             old(self).wf(),
             old(out).wf(),
@@ -900,7 +900,7 @@ impl H3Conn {
     /// is handled as H3_NO_ERROR would be. A reset peer control or QPACK stream closes the
     /// connection; any other uni stream is forgotten silently. A request stream is forgotten,
     /// and our sending part, if still open, is reset (`reset_outs`).
-     fn on_stream_reset_body(&mut self, stream_id: u64, _code: u64, out: &mut CapVec<Output>) -> (r: Ghost<nat>)
+    fn on_stream_reset_body(&mut self, stream_id: u64, _code: u64, out: &mut CapVec<Output>) -> (r: Ghost<nat>)
         requires
             old(self).wf(),
             old(out).wf(),
@@ -1164,7 +1164,7 @@ impl H3Conn {
     /// nothing (RFC 9114 §8). On our control stream it is a request to close a critical stream:
     /// H3_CLOSED_CRITICAL_STREAM. On a request stream, the pending response is dropped (the QUIC
     /// layer answers with RESET_STREAM, RFC 9000 §3.5); the request is still received.
-     fn on_stop_sending_body(&mut self, stream_id: u64, _code: u64, out: &mut CapVec<Output>) -> (r: Ghost<nat>)
+    fn on_stop_sending_body(&mut self, stream_id: u64, _code: u64, out: &mut CapVec<Output>) -> (r: Ghost<nat>)
         requires
             old(self).wf(),
             old(out).wf(),

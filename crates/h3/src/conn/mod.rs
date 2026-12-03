@@ -488,7 +488,7 @@ impl H3Conn {
     //# as soon as the transport is ready to send data.
     /// Opens our control stream: its type byte and our SETTINGS frame, on server uni stream 3.
     /// Needs nothing from the peer; a second call writes nothing.
-     fn start_body(&mut self, out: &mut Vec<Output>)
+    fn start_body(&mut self, out: &mut Vec<Output>)
         requires
             old(self).wf(),
         ensures
