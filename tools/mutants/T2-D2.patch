@@ -1,10 +1,9 @@
-diff --git a/crates/quictls/src/server.rs b/crates/quictls/src/server.rs
-index b6ecc4e..af77dc3 100644
---- a/crates/quictls/src/server.rs
-+++ b/crates/quictls/src/server.rs
-@@ -364,7 +364,7 @@ fn report(c: &mut Connection, code: u64, now: u64)
-         final(c).rx_measure() <= old(c).rx_measure(),
- {
+diff --git a/crates/quictls/src/server/mod.rs b/crates/quictls/src/server/mod.rs
+--- a/crates/quictls/src/server/mod.rs
++++ b/crates/quictls/src/server/mod.rs
+@@ -388,7 +388,7 @@
+     reveal(wf_hs);
+     reveal(wf_h3);
      if CRYPTO_ERROR_BASE <= code && code <= CRYPTO_ERROR_BASE + 0xff {
 -        c.on_tls_alert((code - CRYPTO_ERROR_BASE) as u8, now);
 +        let _ = now;

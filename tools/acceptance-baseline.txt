@@ -63,7 +63,7 @@ quic::streams::Streams::write_at
 quic::streams::Streams::write_new
 quic::streams::feed_recv
 quic::tp::parse_transport_params
-quictls::server::QuicServer::send_response
+quictls::server::app::QuicServer::send_response
 tls::client_hello::parse_client_hello
 tls::ext::check_ch_exts
 tls::flight::build_flight

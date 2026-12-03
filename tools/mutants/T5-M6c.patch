@@ -1,11 +1,10 @@
-diff --git a/crates/quictls/src/server.rs b/crates/quictls/src/server.rs
-index b6ecc4e..0389a4b 100644
---- a/crates/quictls/src/server.rs
-+++ b/crates/quictls/src/server.rs
-@@ -2375,7 +2375,7 @@ impl<'a> QuicServer<'a> {
-             forall|p: nat| #[trigger] final(self).init_rx@.crypto_received(PacketKind::Initial, p) ==> p < final(self).init_end,
-             final(self).init_end > 0 ==> final(self).init_rx@.crypto_received(PacketKind::Initial, (final(self).init_end - 1) as nat),
-     {
+diff --git a/crates/quictls/src/server/glue.rs b/crates/quictls/src/server/glue.rs
+--- a/crates/quictls/src/server/glue.rs
++++ b/crates/quictls/src/server/glue.rs
+@@ -790,7 +790,7 @@
+         reveal(wf_log);
+         reveal(wf_hs);
+         reveal(wf_h3);
 -        self.init_end = initial_end(self.h3.conn());
 +        self.init_end = { let e = initial_end(self.h3.conn()); if e > 0 { e - 1 } else { 0 } };
          self.init_rx = Ghost(self.h3.conn_spec());

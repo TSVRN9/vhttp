@@ -499,7 +499,7 @@ cfresh() {
   cp "$root/crates/quic/src/pipeline.rs" "$root/crates/quic/src/streams.rs" "$root/crates/quic/src/recv_stream.rs" "$ccq/"
   cp "$root/crates/quic/src/ack_track.rs" "$ccq/"
   cp "$root/crates/quic/src/ranges.rs" "$root/crates/quic/src/send_stream.rs" "$root/crates/quic/src/ring.rs" "$ccq/"
-  cp "$root"/crates/byteq/src/*.rs "$ccb/"; cp "$root/crates/quictls/src/server.rs" "$cct/"
+  cp "$root"/crates/byteq/src/*.rs "$ccb/"; mkdir -p "$cct/server"; cp "$root"/crates/quictls/src/server/*.rs "$cct/server/"
 }
 cc() { "$root/scripts/cost-charge.sh" "$tmp/cost"; }
 cfresh
@@ -569,17 +569,17 @@ once '^                work = work \+ cj;$' "$ccq/crypto_stream.rs"
 sed -i 's/^                work = work + cj;$/                assert(cj >= 0);/' "$ccq/crypto_stream.rs"
 expect_fail "cost-charge: retire drops join2's cost (crypto_stream.rs, I6)" "CryptoStream::retire drops the cost cj binds from join2" cc
 cfresh
-once '^        let \(_, Ghost\(w\)\) = self\.feed\(Level::OneRtt, now, r, true, max\);$' "$cct/server.rs"
-sed -i 's/^        let (_, Ghost(w)) = self\.feed(Level::OneRtt, now, r, true, max);$/        let _ = self.feed(Level::OneRtt, now, r, true, max);\n        let ghost w: nat = 0;/' "$cct/server.rs"
+once '^        let \(_, Ghost\(w\)\) = self\.feed\(Level::OneRtt, now, r, true, max\);$' "$cct/server/receive.rs"
+sed -i 's/^        let (_, Ghost(w)) = self\.feed(Level::OneRtt, now, r, true, max);$/        let _ = self.feed(Level::OneRtt, now, r, true, max);\n        let ghost w: nat = 0;/' "$cct/server/receive.rs"
 expect_fail "cost-charge: refeed's feed cost dropped behind let _ (I6)" "QuicServer::refeed does not bind the cost feed returns as Ghost(x)" cc
 cfresh
 patch -p1 -s -d "$tmp/cost" < "$root/tools/mutants/T3b-F1.patch" || die "cost-charge demo: T3b-F1.patch does not apply to the copy"
 expect_fail "cost-charge: the T3b-F1 mutant itself (refeed's feed deleted, its cost a literal 0; I6)" "QuicServer::refeed binds the ghost w to a literal" cc
 cfresh
-once '^            assert\(refed ==> !keep\);$' "$cct/server.rs"
-rl=$(($(grep -n '^            assert(refed ==> !keep);$' "$cct/server.rs" | cut -d: -f1) + 2))
-sed -i "${rl}s/^        Ghost(work)$/        Ghost(0)/" "$cct/server.rs"
-expect_fail "cost-charge: receive's cost returned as Ghost(0) (I6)" "crates/quictls/src/server.rs:$rl: QuicServer::receive builds the literal cost Ghost(0)" cc
+once '^            assert\(refed ==> !keep\);$' "$cct/server/receive.rs"
+rl=$(($(grep -n '^            assert(refed ==> !keep);$' "$cct/server/receive.rs" | cut -d: -f1) + 2))
+sed -i "${rl}s/^        Ghost(work)$/        Ghost(0)/" "$cct/server/receive.rs"
+expect_fail "cost-charge: receive's cost returned as Ghost(0) (I6)" "crates/quictls/src/server/receive.rs:$rl: QuicServer::receive builds the literal cost Ghost(0)" cc
 cfresh
 once '^            work = work \+ c1 \+ c2 \+ c3;$' "$ccq/conn/mod.rs"
 sed -i 's/^            work = work + c1 + c2 + c3;$/            work = work + c1 + c2;/' "$ccq/conn/mod.rs"
@@ -597,8 +597,8 @@ once '^    out\.clear\(\);$' "$ccq/pipeline.rs"
 sed -i 's/^    out\.clear();$/    out.truncate(0);/' "$ccq/pipeline.rs"
 expect_fail "cost-charge: a stale not-a-cost exemption (Task 10d)" "not-a-cost exemption for clear in transmit matches no call" cc
 cfresh
-once '^use quic::pipeline::\{accept_datagram, initial_dcid, refeed_one_rtt\};$' "$cct/server.rs"
-sed -i 's/^use quic::pipeline::{accept_datagram, initial_dcid, refeed_one_rtt};$/use quic::pipeline::{accept_datagram, initial_dcid, receive as receive_datagram, refeed_one_rtt};/' "$cct/server.rs"
+once '^use quic::pipeline::\{accept_datagram, initial_dcid, refeed_one_rtt\};$' "$cct/server/mod.rs"
+sed -i 's/^use quic::pipeline::{accept_datagram, initial_dcid, refeed_one_rtt};$/use quic::pipeline::{accept_datagram, initial_dcid, receive as receive_datagram, refeed_one_rtt};/' "$cct/server/mod.rs"
 expect_fail "cost-charge: a cost fn imported under another name (Task 10d: receive as receive_datagram)" "renames the cost fn receive" cc
 cfresh
 once '^            let Ghost\(c\) = s\.on_frame_acked\(f\);$' "$ccq/conn/mod.rs"
@@ -615,11 +615,11 @@ rtl=$(awk '/fn retire\(/ { f = 1 } f && /^        Ghost\(work\)$/ { print NR; ex
 sed -i "${rtl}s/^        Ghost(work)$/        Ghost(1)/" "$ccq/crypto_stream.rs"
 expect_fail "cost-charge: retire returns a literal Ghost(1) (crypto_stream.rs, fix round 2)" "CryptoStream::retire builds the literal cost Ghost(1)" cc
 cfresh
-once '^            assert\(refed ==> !keep\);$' "$cct/server.rs"
-sed -i 's/^            assert(refed ==> !keep);$/&\n            work = 0;/' "$cct/server.rs"
+once '^            assert\(refed ==> !keep\);$' "$cct/server/receive.rs"
+sed -i 's/^            assert(refed ==> !keep);$/&\n            work = 0;/' "$cct/server/receive.rs"
 expect_fail "cost-charge: receive zeroes work in a proof block (per-fn file, fix round 2)" "QuicServer::receive assigns work other than as" cc
 cfresh
-sed -i 's/^            assert(refed ==> !keep);$/&\n        }\n        let ghost mut work: nat = 0;\n        proof {/' "$cct/server.rs"
+sed -i 's/^            assert(refed ==> !keep);$/&\n        }\n        let ghost mut work: nat = 0;\n        proof {/' "$cct/server/receive.rs"
 expect_fail "cost-charge: receive rebinds work after its charges (fix round 2)" "QuicServer::receive binds work again" cc
 cfresh
 once '^        \(mk\(l, k, v, r\), Ghost\(1\)\)$' "$ccb/avl.rs"

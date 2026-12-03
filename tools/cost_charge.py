@@ -20,7 +20,7 @@ tools/acceptance.py's parser):
     returns a cost itself;
   - no `loop`, `for .. in` or `exec_allows_no_decreases_clause` (loops and recursion this gate does not see);
   - no `use .. NAME as ALIAS` of a cost fn's NAME (its calls would go unmatched; 9b2 Task 10d).
-In the per-fn files ROOT/crates/quic/src/conn/mod.rs, ROOT/crates/quictls/src/server.rs (9b2 fix round 1, I6) and
+In the per-fn files ROOT/crates/quic/src/conn/mod.rs, ROOT/crates/quictls/src/server/*.rs (9b2 fix round 1, I6) and
 ROOT/crates/quic/src/pipeline.rs (9b2 Task 10d: the receive pipeline's costs), their exec fns returning a Ghost<nat> are
 callees too, and every fn there is held to the callee-cost rule above, with no public wrappers and no allowed drop
 (9b2 Task 10d charged the last one, validate_hs_path's discard, and removed the allowance); their whiles and loops are
@@ -67,7 +67,9 @@ DIRS = ['crates/byteq/src']
 BUDGET_PARAM = 'Tracked<&mut Budget>'
 # Per-fn files: only their cost-carrying fns (an exec fn returning a Ghost<nat>) and the callers of one are checked, by
 # the callee-cost rules; their whiles and other fns are not this gate's (9b2 fix round 1, I6).
-PERFN = ['crates/quic/src/conn/mod.rs', 'crates/quic/src/pipeline.rs', 'crates/quictls/src/server.rs']
+PERFN = ['crates/quic/src/conn/mod.rs', 'crates/quic/src/pipeline.rs', 'crates/quictls/src/server/mod.rs', 'crates/quictls/src/server/accept.rs',
+         'crates/quictls/src/server/receive.rs', 'crates/quictls/src/server/backlog.rs', 'crates/quictls/src/server/app.rs',
+         'crates/quictls/src/server/glue.rs', 'crates/quictls/src/server/parts.rs', 'crates/quictls/src/server/test_support.rs']
 # Callee-only files (9b2 Task 10d fix round 1): their exec fns returning a Ghost<nat> are cost fns for every gated file
 # (a conn.rs call that drops `Streams::on_frame_acked`'s or `deliver_some`'s cost fails), but their own bodies are not
 # checked: their fns share names with std and cost fns, so the name-matched rules would misfire inside them. The calls
