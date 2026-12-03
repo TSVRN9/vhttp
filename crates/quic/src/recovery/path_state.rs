@@ -153,6 +153,13 @@ impl PathRtt {
         b.saturating_add(b).saturating_add(b)
     }
 
+    pub fn has_sample(&self) -> (r: bool)
+        ensures
+            r == self@.has_sample,
+    {
+        self.has_sample
+    }
+
     pub fn first_sample_time(&self) -> (r: Option<u64>)
         ensures
             r == self@.first_sample_time,

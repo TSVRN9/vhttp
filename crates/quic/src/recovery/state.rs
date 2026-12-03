@@ -530,6 +530,365 @@ impl Recovery {
         }
         d
     }
+
+    /// Slot `i` replaced by `x` (same id): the maps change at that id only.
+    proof fn lemma_set_slot(old: &Recovery, new: &Recovery, i: int, x: PathSlot)
+        requires
+            old.parts_ok(),
+            0 <= i < old.n,
+            x.id == old.slots@[i].id,
+            new.slots@ == old.slots@.update(i, x),
+            new.n == old.n,
+        ensures
+            distinct(new.slots@, new.n as nat),
+            smap(new.slots@, new.n as nat, f_cc()) == smap(old.slots@, old.n as nat, f_cc()).insert(x.id, x.cc@),
+            smap(new.slots@, new.n as nat, f_rtt()) == smap(old.slots@, old.n as nat, f_rtt()).insert(x.id, x.rtt@),
+            x.rtt@ == old.slots@[i].rtt@ ==> smap(new.slots@, new.n as nat, f_rtt()) == smap(
+                old.slots@,
+                old.n as nat,
+                f_rtt(),
+            ),
+            forall|k: int|
+                0 <= k < 3 ==> #[trigger] smap(new.slots@, new.n as nat, f_sb(k)) == if x.touched[k] {
+                    smap(old.slots@, old.n as nat, f_sb(k)).insert(x.id, x.bytes[k])
+                } else {
+                    smap(old.slots@, old.n as nat, f_sb(k)).remove(x.id)
+                },
+            (x.touched == old.slots@[i].touched && x.bytes == old.slots@[i].bytes) ==> forall|k: int|
+                0 <= k < 3 ==> #[trigger] smap(new.slots@, new.n as nat, f_sb(k)) == smap(
+                    old.slots@,
+                    old.n as nat,
+                    f_sb(k),
+                ),
+    {
+        let n = old.n as nat;
+        lemma_smap_update(old.slots@, n, f_cc(), i, x);
+        lemma_smap_update(old.slots@, n, f_rtt(), i, x);
+        assert(distinct(new.slots@, n)) by {
+            assert forall|a: int, c: int| 0 <= a < c < n implies (#[trigger] new.slots@[a]).id != (
+            #[trigger] new.slots@[c]).id by {
+                assert(new.slots@[a].id == old.slots@[a].id && new.slots@[c].id == old.slots@[c].id);
+            }
+        }
+        if x.rtt@ == old.slots@[i].rtt@ {
+            lemma_smap_get(old.slots@, n, f_rtt(), i);
+            assert(smap(old.slots@, n, f_rtt()).insert(x.id, x.rtt@) =~= smap(old.slots@, n, f_rtt()));
+        }
+        assert forall|k: int| 0 <= k < 3 implies #[trigger] smap(new.slots@, n, f_sb(k)) == if x.touched[k] {
+            smap(old.slots@, n, f_sb(k)).insert(x.id, x.bytes[k])
+        } else {
+            smap(old.slots@, n, f_sb(k)).remove(x.id)
+        } by {
+            lemma_smap_update(old.slots@, n, f_sb(k), i, x);
+        }
+        if x.touched == old.slots@[i].touched && x.bytes == old.slots@[i].bytes {
+            assert forall|k: int| 0 <= k < 3 implies #[trigger] smap(new.slots@, n, f_sb(k)) == smap(
+                old.slots@,
+                n,
+                f_sb(k),
+            ) by {
+                lemma_smap_update(old.slots@, n, f_sb(k), i, x);
+                lemma_smap_get(old.slots@, n, f_sb(k), i);
+                if x.touched[k] {
+                    assert(smap(old.slots@, n, f_sb(k)).insert(x.id, x.bytes[k]) =~= smap(old.slots@, n, f_sb(k)));
+                } else {
+                    assert(smap(old.slots@, n, f_sb(k)).remove(x.id) =~= smap(old.slots@, n, f_sb(k)));
+                }
+            }
+        }
+    }
+
+    /// The view's map and sequence fields read only the slots, the ring and the teardown.
+    proof fn lemma_v_frame(old: &Recovery, new: &Recovery)
+        requires
+            new.slots == old.slots,
+            new.n == old.n,
+            new.fifo == old.fifo,
+            new.head == old.head,
+            new.len == old.len,
+            new.td0 == old.td0,
+            new.td1 == old.td1,
+        ensures
+            new.v().rtt == old.v().rtt,
+            new.v().cc == old.v().cc,
+            new.v().space_bytes == old.v().space_bytes,
+            new.v().backlog == old.v().backlog,
+            new.v().teardown == old.v().teardown,
+            new.prefix() == old.prefix(),
+    {
+        assert(new.v().space_bytes =~= old.v().space_bytes);
+        assert(new.backlog_v() =~= old.backlog_v());
+    }
+
+    /// `parts_ok` reads only the slots, the ring, the teardown, the generations and the lost counts.
+    proof fn lemma_parts_frame(old: &Recovery, new: &Recovery)
+        requires
+            old.parts_ok(),
+            new.slots == old.slots,
+            new.n == old.n,
+            new.fifo == old.fifo,
+            new.head == old.head,
+            new.len == old.len,
+            new.td0 == old.td0,
+            new.td1 == old.td1,
+            new.space_gen == old.space_gen,
+            new.lost_n == old.lost_n,
+        ensures
+            new.parts_ok(),
+    {
+        Self::lemma_v_frame(old, new);
+        assert forall|j: int| 0 <= j < new.len implies #[trigger] bwf(new.at(j)) by {
+            assert(new.at(j) == old.at(j));
+        }
+        assert(new.backlog_v() =~= old.backlog_v());
+    }
+
+    /// `parts_ok` after slot `i` is replaced by `x` (same id) whose fold still matches the prefix.
+    proof fn lemma_parts_slot(old: &Recovery, new: &Recovery, i: int, x: PathSlot)
+        requires
+            old.parts_ok(),
+            0 <= i < old.n,
+            x.id == old.slots@[i].id,
+            new.slots@ == old.slots@.update(i, x),
+            new.n == old.n,
+            new.fifo == old.fifo,
+            new.head == old.head,
+            new.len == old.len,
+            new.td0 == old.td0,
+            new.td1 == old.td1,
+            new.space_gen == old.space_gen,
+            new.lost_n == old.lost_n,
+            x.run@ == slot_fold(x, old.prefix()),
+        ensures
+            new.parts_ok(),
+    {
+        Self::lemma_set_slot(old, new, i, x);
+        assert forall|j: int| 0 <= j < new.len implies #[trigger] bwf(new.at(j)) by {
+            assert(new.at(j) == old.at(j));
+        }
+        assert(new.backlog_v() =~= old.backlog_v());
+        assert(new.prefix() == old.prefix());
+        assert forall|j: int| 0 <= j < new.n implies (#[trigger] new.slots@[j]).run@ == slot_fold(
+            new.slots@[j],
+            new.prefix(),
+        ) by {
+            if j != i {
+                assert(new.slots@[j] == old.slots@[j]);
+            }
+        }
+    }
+
+    /// `f == Some(k)` (`PacketKind` has no `PartialEq`).
+    fn first_is(f: Option<PacketKind>, k: PacketKind) -> (r: bool)
+        ensures
+            r == (f == Some(k)),
+    {
+        match f {
+            Some(p) => Self::idx(p) == Self::idx(k),
+            None => false,
+        }
+    }
+
+    fn idx(k: PacketKind) -> (i: usize)
+        ensures
+            i == sp(k),
+            i < 3,
+    {
+        match k {
+            PacketKind::Initial => 0,
+            PacketKind::Handshake => 1,
+            PacketKind::OneRtt => 2,
+        }
+    }
+
+    pub fn on_ack_newly(&mut self, Tracked(b): Tracked<&mut Budget>)
+        requires
+            old(self).wf_r(),
+            old(b).n() >= x_rec(0),
+        ensures
+            final(self).wf_r(),
+            rec_step_newly(old(self).v(), final(self).v()),
+            old(b).n() - final(b).n() <= x_rec(0),
+    {
+        proof {
+            lemma_rec_cost_values();
+        }
+        tick(Tracked(b), 1);
+        self.pto_count = 0;
+        proof {
+            Self::lemma_v_frame(old(self), self);
+            Self::lemma_parts_frame(old(self), self);
+            lemma_pres_small(old(self).v(), self.v(), PacketKind::Initial, 0, None, false, seq![false, false, false]);
+        }
+    }
+
+    pub fn ack_only_clear(&mut self, k: PacketKind, Tracked(b): Tracked<&mut Budget>)
+        requires
+            old(self).wf_r(),
+            old(b).n() >= x_rec(0),
+        ensures
+            final(self).wf_r(),
+            rec_step_ack_only_clear(old(self).v(), final(self).v(), k),
+            old(b).n() - final(b).n() <= x_rec(0),
+    {
+        proof {
+            lemma_rec_cost_values();
+        }
+        tick(Tracked(b), 1);
+        let i = Self::idx(k);
+        self.ack_only_last[i] = None;
+        proof {
+            Self::lemma_v_frame(old(self), self);
+            Self::lemma_parts_frame(old(self), self);
+            assert(self.v().ack_only_last =~= old(self).v().ack_only_last.update(sp(k), None));
+            lemma_pres_small(old(self).v(), self.v(), k, 0, None, false, seq![false, false, false]);
+        }
+    }
+
+    pub fn set_loss_time(&mut self, k: PacketKind, t: Option<u64>, Tracked(b): Tracked<&mut Budget>)
+        requires
+            old(self).wf_r(),
+            old(b).n() >= x_rec(0),
+        ensures
+            final(self).wf_r(),
+            rec_step_loss_time(old(self).v(), final(self).v(), k, t),
+            old(b).n() - final(b).n() <= x_rec(0),
+    {
+        proof {
+            lemma_rec_cost_values();
+        }
+        tick(Tracked(b), 1);
+        let i = Self::idx(k);
+        self.loss_time[i] = t;
+        proof {
+            Self::lemma_v_frame(old(self), self);
+            Self::lemma_parts_frame(old(self), self);
+            assert(self.v().loss_time =~= old(self).v().loss_time.update(sp(k), t));
+            lemma_pres_small(old(self).v(), self.v(), k, 0, t, false, seq![false, false, false]);
+        }
+    }
+
+    pub fn drop_probe(&mut self, k: PacketKind, Tracked(b): Tracked<&mut Budget>)
+        requires
+            old(self).wf_r(),
+            old(b).n() >= x_rec(0),
+        ensures
+            final(self).wf_r(),
+            rec_step_drop_probe(old(self).v(), final(self).v(), k),
+            old(b).n() - final(b).n() <= x_rec(0),
+    {
+        proof {
+            lemma_rec_cost_values();
+        }
+        tick(Tracked(b), 1);
+        let i = Self::idx(k);
+        self.probes_owed[i] = 0;
+        if Self::first_is(self.probe_first, k) {
+            self.probe_first = None;
+        }
+        proof {
+            Self::lemma_v_frame(old(self), self);
+            Self::lemma_parts_frame(old(self), self);
+            assert(self.v().probes_owed =~= old(self).v().probes_owed.update(sp(k), 0));
+            lemma_pres_small(old(self).v(), self.v(), k, 0, None, false, seq![false, false, false]);
+        }
+    }
+
+    pub fn burst_reset(&mut self, Tracked(b): Tracked<&mut Budget>)
+        requires
+            old(self).wf_r(),
+            old(b).n() >= x_rec(0),
+        ensures
+            final(self).wf_r(),
+            rec_step_burst_reset(old(self).v(), final(self).v()),
+            old(b).n() - final(b).n() <= x_rec(0),
+    {
+        proof {
+            lemma_rec_cost_values();
+        }
+        tick(Tracked(b), 1);
+        self.burst_sent = 0;
+        proof {
+            Self::lemma_v_frame(old(self), self);
+            Self::lemma_parts_frame(old(self), self);
+            lemma_pres_small(old(self).v(), self.v(), PacketKind::Initial, 0, None, false, seq![false, false, false]);
+        }
+    }
+
+    pub fn on_pto_fired(&mut self, k: PacketKind, others: [bool; 3], Tracked(b): Tracked<&mut Budget>)
+        requires
+            old(self).wf_r(),
+            old(b).n() >= x_rec(0),
+        ensures
+            final(self).wf_r(),
+            rec_step_pto_fired(old(self).v(), final(self).v(), k, others@),
+            old(b).n() - final(b).n() <= x_rec(0),
+    {
+        proof {
+            lemma_rec_cost_values();
+        }
+        tick(Tracked(b), 1);
+        if self.pto_count < MAX_PTO_SHIFT {
+            self.pto_count = self.pto_count + 1;
+        }
+        let i = Self::idx(k);
+        if i == 0 || others[0] {
+            self.probes_owed[0] = 1;
+        }
+        if i == 1 || others[1] {
+            self.probes_owed[1] = 1;
+        }
+        if i == 2 || others[2] {
+            self.probes_owed[2] = 1;
+        }
+        self.probe_first = Some(k);
+        proof {
+            Self::lemma_v_frame(old(self), self);
+            Self::lemma_parts_frame(old(self), self);
+            let o = old(self).v();
+            assert(self.v().probes_owed =~= Seq::new(
+                3,
+                |j: int|
+                    if j == sp(k) || others@[j] {
+                        1nat
+                    } else {
+                        o.probes_owed[j]
+                    },
+            ));
+            lemma_pres_small(o, self.v(), k, 0, None, false, others@);
+        }
+    }
+
+    pub fn set_app_limited(&mut self, q: PathId, limited: bool, Tracked(b): Tracked<&mut Budget>)
+        requires
+            old(self).wf_r(),
+            old(self).v().cc.contains_key(q),
+            old(b).n() >= x_rec(0),
+        ensures
+            final(self).wf_r(),
+            rec_step_app_limited(old(self).v(), final(self).v(), q, limited),
+            old(b).n() - final(b).n() <= x_rec(0),
+    {
+        proof {
+            lemma_rec_cost_values();
+        }
+        tick(Tracked(b), 1);
+        let i = self.find(q, Tracked(b));
+        let mut x = self.slots[i];
+        x.cc.set_app_limited(limited);
+        self.slots[i] = x;
+        proof {
+            let o = old(self).v();
+            old(self).lemma_slot(i as int);
+            Self::lemma_set_slot(old(self), self, i as int, x);
+            assert(self.v().space_bytes =~= o.space_bytes);
+            assert(self.backlog_v() =~= old(self).backlog_v());
+            assert(self.prefix() == old(self).prefix());
+            assert(self.v() == (SpecRecovery { cc: o.cc.insert(q, SpecPathCc { app_limited: limited, ..o.cc[q] }), ..o }));
+            lemma_pres_small(o, self.v(), PacketKind::Initial, q, None, limited, seq![false, false, false]);
+            Self::lemma_parts_slot(old(self), self, i as int, x);
+        }
+    }
 }
 
 } // verus!
