@@ -4,7 +4,7 @@
 //! struct is neither `Copy` nor `Clone`, so outside this module a budget is only ever lowered by the exec `tick`.
 //!
 //! Minting (ruling 7): `mint` is `#[cfg(feature = "root")]` and no crate enables `root` yet. The pre-D3 wrappers
-//! (`ByteQueue::{push_slice, take_front, drop_front}`) stay ungated and keep minting through `pub(crate)`
+//! (`ByteQueue::{push_slice, take_front}`) stay ungated and keep minting through `pub(crate)`
 //! `mint_transit`, because unconverted quic, tls, h3 and quictls call them in their own no-feature builds; Task 17's
 //! last lane deletes them and `mint_transit` together.
 use vstd::prelude::*;
@@ -49,8 +49,8 @@ pub fn mint(n: Ghost<nat>) -> (r: Tracked<Budget>)
     Tracked(b)
 }
 
-/// The migration's mint (spec §12 B4). Its callers are byteq's three pre-D3 wrappers (`ByteQueue::push_slice`,
-/// `take_front`, `drop_front`), which mint the budget their `_b` twin spends so that unconverted quic, tls, h3 and
+/// The migration's mint (spec §12 B4). Its callers are byteq's two pre-D3 wrappers (`ByteQueue::push_slice`,
+/// `take_front`), which mint the budget their `_b` twin spends so that unconverted quic, tls, h3 and
 /// quictls callers keep their signatures. `pub(crate)`, so the compiler bounds its reach to byteq; Task 17's last lane
 /// deletes it (TRUSTED.md's open row).
 pub(crate) proof fn mint_transit(n: nat) -> (tracked b: Budget)
