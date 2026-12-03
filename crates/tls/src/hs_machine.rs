@@ -258,4 +258,182 @@ pub proof fn theorem_fin_run_concat(s: FinS, a: Seq<u8>, b: Seq<u8>)
     }
 }
 
+// =============================================================================
+// Exec (9b5 Task 14, fill TLS-1): one byte per step, O(1), no loop
+// =============================================================================
+
+/// P1's exec machine: the header token, the body length once the token is whole, the body bytes seen.
+pub struct Framer {
+    tok: [u8; 4],
+    ntok: u8,
+    len: u32,
+    seen: u32,
+}
+
+impl View for Framer {
+    type V = HsS;
+
+    closed spec fn view(&self) -> HsS {
+        HsS { tok: self.tok@.take(self.ntok as int), len: self.len as nat, seen: self.seen as nat }
+    }
+}
+
+impl Framer {
+    pub closed spec fn wf(&self) -> bool {
+        &&& self.ntok <= 4
+        &&& self.ntok < 4 ==> self.len == 0 && self.seen == 0
+        &&& self.ntok == 4 ==> self.len as nat == be(self.tok@.subrange(1, 4), 3)
+        &&& self.seen <= self.len
+    }
+
+    pub fn new() -> (r: Framer)
+        ensures
+            r.wf(),
+            r@ == hs_init(),
+    {
+        let r = Framer { tok: [0u8; 4], ntok: 0, len: 0, seen: 0 };
+        assert(r@.tok =~= Seq::<u8>::empty());
+        r
+    }
+
+    /// `hs_decided`.
+    pub fn decided(&self, expect: u8) -> (r: bool)
+        requires
+            self.wf(),
+        ensures
+            r == hs_decided(self@, expect),
+    {
+        (self.ntok >= 1 && self.tok[0] != expect) || (self.ntok == 4 && (self.len as usize > MAX_HS_BODY
+            || self.seen >= self.len))
+    }
+
+    /// `hs_read` of a decided machine: the alert, or the whole message's length.
+    pub fn read(&self, expect: u8) -> (r: Result<usize, u64>)
+        requires
+            self.wf(),
+            hs_decided(self@, expect),
+        ensures
+            match hs_read(self@, expect) {
+                Ok(Some(n)) => r == Ok::<usize, u64>(n as usize),
+                Err(e) => r == Err::<usize, u64>(e),
+                Ok(None) => false,
+            },
+    {
+        if self.tok[0] != expect {
+            Err(ALERT_UNEXPECTED_MESSAGE)
+        } else if self.len as usize > MAX_HS_BODY {
+            Err(CRYPTO_BUFFER_EXCEEDED)
+        } else {
+            Ok(4 + self.len as usize)
+        }
+    }
+
+    /// Whether `b`, stepped next, is a body byte (the token is whole and the machine undecided).
+    pub fn in_body(&self, expect: u8) -> (r: bool)
+        requires
+            self.wf(),
+        ensures
+            r == (self@.tok.len() >= 4 && !hs_decided(self@, expect)),
+    {
+        self.ntok == 4 && !self.decided(expect)
+    }
+
+    /// `hs_step`.
+    pub fn step(&mut self, b: u8, expect: u8)
+        requires
+            old(self).wf(),
+        ensures
+            final(self).wf(),
+            final(self)@ == hs_step(old(self)@, b, expect),
+    {
+        if self.decided(expect) {
+            return;
+        }
+        if self.ntok < 4 {
+            let ghost t0 = self@.tok;
+            self.tok[self.ntok as usize] = b;
+            self.ntok = self.ntok + 1;
+            assert(self@.tok =~= t0.push(b));
+            if self.ntok == 4 {
+                self.len = self.tok[1] as u32 * 65536 + self.tok[2] as u32 * 256 + self.tok[3] as u32;
+                proof {
+                    let h = self.tok@.subrange(1, 4);
+                    assert(h[0] == self.tok[1] && h[1] == self.tok[2] && h[2] == self.tok[3]);
+                    assert(self@.tok.subrange(1, 4) =~= h);
+                }
+            }
+        } else {
+            self.seen = self.seen + 1;
+        }
+    }
+}
+
+/// P2's exec machine: the first 32 body bytes and the count.
+pub struct FinTok {
+    tok: [u8; 32],
+    n: u32,
+}
+
+impl View for FinTok {
+    type V = FinS;
+
+    closed spec fn view(&self) -> FinS {
+        FinS { tok: self.tok@.take(if self.n < 32 { self.n as int } else { 32 }), n: self.n as nat }
+    }
+}
+
+impl FinTok {
+    pub closed spec fn wf(&self) -> bool {
+        self.n <= 0x1_0000
+    }
+
+    pub fn new() -> (r: FinTok)
+        ensures
+            r.wf(),
+            r@ == fin_init(),
+    {
+        let r = FinTok { tok: [0u8; 32], n: 0 };
+        assert(r@.tok =~= Seq::<u8>::empty());
+        r
+    }
+
+    /// `fin_step`, for a machine that has seen fewer than `MAX_HS_BODY` bytes (a framed body is at most that).
+    pub fn step(&mut self, b: u8)
+        requires
+            old(self).wf(),
+            old(self)@.n < MAX_HS_BODY,
+        ensures
+            final(self).wf(),
+            final(self)@ == fin_step(old(self)@, b),
+    {
+        let ghost s0 = self@;
+        assert(MAX_HS_BODY == 0x1_0000) by (compute);
+        if self.n < 32 {
+            self.tok[self.n as usize] = b;
+            assert(self.tok@.take(self.n + 1) =~= s0.tok.push(b));
+        } else {
+            assert(self.tok@.take(32) =~= s0.tok);
+        }
+        self.n = self.n + 1;
+    }
+
+    /// `fin_result`: the verify_data, or decode_error.
+    pub fn result(&self) -> (r: Result<[u8; 32], u64>)
+        requires
+            self.wf(),
+        ensures
+            match fin_result(self@) {
+                Ok(v) => r matches Ok(a) && a@ == v,
+                Err(e) => r == Err::<[u8; 32], u64>(e),
+            },
+    {
+        if self.n == 32 {
+            assert(self.tok@.take(32) =~= self.tok@);
+            Ok(self.tok)
+        } else {
+            Err(ALERT_DECODE_ERROR)
+        }
+    }
+}
+
 } // verus!
