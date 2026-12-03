@@ -159,6 +159,8 @@ Existing-gate abbreviations: V = `scripts/verify.sh` (verus verify of all crates
 
 - **sc Task 16 lane merge b8ae403, found 2026-12-01** (I): the merge committed an unresolved conflict (git's three marker lines around three rows per side) into TRUSTED.md, so the file stated the CT semantics, Compiler and CPU and Cost model premises twice and in contradiction; carried through f6f31ae and 4bbb3d8. Fix 18b73d8. ESCAPE: TRUSTED.md is prose and its gates read only the row forms they need (removal cells, declassify and escape rows); nothing read the file whole, and quick.sh passed 28/28. docs/rca/2026-12-01-conflict-markers-committed.md. -> C21 [partial]
 
+- **sc Task 19 (SC-3) 0abbbc9/dd3d9fb, found 2026-12-03 by Task 22 and the integrator** (I): named imports of spec fns in the new `api_spec` modules (13 `use` lines, 11 files in h3, quic, quictls, shell) failed E0432 in a plain rustc build, where `verus!` erases spec fns, so `cargo build` of h3 and everything above it, the shipped `server` included, failed while every Verus run passed. Fix: phase-sc-t22, the imports under `#[cfg(verus_keep_ghost)]`. ESCAPE: the development loop ran only Verus (`quick.sh CRATE`, `vcache quick`/`seeds`), which sets `cfg(verus_keep_ghost)`; the plain build ran only in the full quick.sh and verify.sh, left to the integrator. docs/rca/2026-12-03-ghost-only-imports.md. -> C22 [caught]
+
 ### Older phases, from the fix-commit log only (subject lines; severity unknown)
 - **S1** (Phases 1-2, h3/QPACK): d11b4c9 sender MUSTs in serializers; f815b41 message validation hardening; 8ccdb69 `te` connection-specific, CONNECT authority-form; 732f0e1 HEAD + content-length per status; 12d8094 final responses only; f93d666 skip unknown control frames without buffering; db061d4 GOAWAY highest. ESCAPE (shared): ensures/matrix claimed clauses the code did not enforce until a task review. -> C7 [scheduled 9a, 9b, 9c], C5 [partial; scheduled 9a/9b/9c]
 - **S2** (3a-3c, quic): 2e1caf6 spin bit missing in short-header serializer; 24abd35 poll_frames not tied to bytes sent/credit; 72410b3, 691a45a, ef4033d send/reassembly copies O(n) per ack/pop (algorithmic cost). -> C6 [partial: registry built in 9r2 T2 (scripts/mutants.sh); this sweep's mutants were never kept as patches and are not registered], C15 [open]
@@ -276,6 +278,12 @@ Existing-gate abbreviations: V = `scripts/verify.sh` (verus verify of all crates
  STATUS: partial
 
 
+**C22 GHOST-ONLY BUILD** (a source well-formed under Verus's `cfg(verus_keep_ghost)` and not under plain rustc: a named import of an erased spec or proof item, a cfg only Verus sets, an exec item naming an erased one).
+ EXISTING NOW: `scripts/quick.sh`'s Verus step builds the crate plainly (`cargo build --locked -p CRATE`) before Verus, for every CRATE, CRATE/MOD and CRATE/MOD/FN target (so `vcache quick` too); verify.sh's test gate compiles every crate plainly at merge.
+ REMAINING GAP: none that carries a guarantee: a plain build that fails ships nothing, so the scripts only move the failure earlier.
+ STATUS: caught
+---
+
 **C21 MERGE RESIDUE** (a merge commits git's conflict markers into a tracked file that no gate parses whole: docs, TSV and txt pins, fixtures, text a gate reads by pattern).
  EXISTING NOW: `scripts/conflict-markers.sh` in quick.sh and verify.sh: `git grep` over every tracked file fails on a line starting with git's `<<<<<<< `, `||||||| ` or `>>>>>>> ` marker or a line that is `=======` alone (trailing CR too); fail-closed (only "no match" over a non-empty file list passes); no file exempt; demos in gate-demos.sh ("conflict-markers").
  REMAINING GAP: an unproved script, so by rules 3 and 4 it carries no guarantee; a non-default `conflict-marker-size` attribute would change the marker width (none is set).
@@ -307,6 +315,7 @@ Existing-gate abbreviations: V = `scripts/verify.sh` (verus verify of all crates
 | C19 LOAD-SENSITIVE GATE | 2 | 9b4 T7a, sc GT-1; sc FD-8 close (2026-11-23) | ct-check exact step pins + CPU hang guards, lint-scripts.sh + wallclock-allow.txt (unproved scripts) | verified checker (cat-C19); convert the 9b5 sites (load-sensitive-9b5) | M | partial |
 | C20 RFC SCOPE | 1 | sc Task 4 Step 0 re-review (2026-11-23) | scoped model `rfc_dh_zero_abort` at the one site (mutant SC4-V2) | clauses over scoped `rfc_*` models; quote scope metadata (rca-rfc-scope) | I | partial |
 | C21 MERGE RESIDUE | 1 | sc Task 16 lane merge b8ae403 (found 2026-12-01) | scripts/conflict-markers.sh (quick.sh, verify.sh; unproved script) | verified checker (cat-C21) | S | partial |
+| C22 GHOST-ONLY BUILD | 1 | sc Task 19 0abbbc9/dd3d9fb (found 2026-12-03) | quick.sh's plain build before Verus; verify.sh's test gate | none needed (a failed build ships nothing) | S | caught |
 
 Counts are findings (a grouped entry such as "T1a-i I1-I4" counts once per group, preflights once per phase); an entry tagged with two classes is counted in both.
 

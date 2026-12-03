@@ -12,7 +12,7 @@ One file per RCA, `docs/rca/<date>-<slug>.md`, or one bullet in `catalog.md` for
 
 - **Defect**: what was wrong, where, and the fix commit if any.
 - **Escape**: which check should have caught it and why it did not.
-- **Class**: a catalog class (C1..C21), or a new one.
+- **Class**: a catalog class (C1..C22), or a new one.
 - **Catch**: the check that now fails on the whole class, not only on the instance.
 - **Evidence**: proof that the catch fires on the original bug (a gate demo in `scripts/gate-demos.sh`, a mutant that fails, or the failing output).
 
@@ -31,7 +31,7 @@ A catch lower in the list needs a stated reason why a higher one is not possible
 
 ## Files
 
-- `catalog.md`: root causes of every bug found by review so far, the 21 classes with their catches and owners.
+- `catalog.md`: root causes of every bug found by review so far, the 22 classes with their catches and owners.
 - `2026-11-06-empty-crypto.md`: first RCA entry.
 - `2026-11-06-acceptance-parser.md`: RCA of the R4 parser's own bugs; the baseline history walk (closed, 9r2 R5).
 - `2026-11-06-phase-9a-night.md`: RCAs of the bugs Phase 9a found on 2026-11-06, plus the open CRYPTO span item.
@@ -46,6 +46,7 @@ A catch lower in the list needs a stated reason why a higher one is not possible
 - `2026-11-14-cookie-merge.md`: h3's cookie merge copied the accumulated value per cookie line (quadratic in the HEADERS frame, 29.6 MB copied for a 32.7 KB frame), in the call that completes the frame; phase 9b3.
 - `2026-11-16-smt-order-fragility.md`: h3 proofs that verified on one Z3 path only (removing the last `extend_from_slice` reordered vstd declarations and failed `send_response`); the seed gate `scripts/rlimit-seeds.sh` (verify.sh, h3; 9b4 extends it) and h3 restructured to pass 5 seeds; phase 9b3.
 - `2026-12-01-conflict-markers-committed.md`: a lane merge committed unresolved conflict markers into TRUSTED.md and every gate passed; `scripts/conflict-markers.sh` in quick.sh and verify.sh (C21; verified checker cat-C21, owner 12).
+- `2026-12-03-ghost-only-imports.md`: SC-3's spec-only named imports failed the plain build while every Verus run passed; quick.sh's Verus step now builds the crate plainly first (C22).
 - `../roadmap.md`: every phase, its status and order, and where each audit finding went; `../carryovers.tsv`: every carried item with its owner phase and closing evidence (C3), checked by `scripts/carryovers.sh`. Evidence lines cite a demo, a mutant id, a test or a commit, never a path under `.worktrees/`, `.superpowers/` or `/tmp`.
 - Tools: `tools/check_quotes.py`, `tools/citations.py`, `tools/rfc_quantity.py`, `tools/ratchet_walk.py`, `tools/rl.py`, `tools/verus-pin.txt`, `tools/test-floor.txt`, `tools/carryovers.py`, `tools/requirements.py`, `tools/mut.py`, `tools/mutants.py`; gates: `scripts/lint-scripts.sh`, `scripts/clean-tree.sh`, `scripts/check-quotes.sh`, `scripts/escape-gate.sh`, `scripts/acceptance.sh`, `scripts/rfc-quantity.sh`, `scripts/rlimit-gate.sh`, `scripts/rlimit-ceilings.sh`, `scripts/rlimit-seeds.sh` (with `tools/rlseeds.py`), `scripts/declassify-gate.sh`, `scripts/deps-gate.sh` (with `tools/deps-allow.txt`), `scripts/test-gate.sh`, `scripts/test-floor.sh`, `scripts/interop.sh`, `scripts/carryovers.sh`, `scripts/requirements.sh`, `scripts/ct-report.sh`, `scripts/ct-lib.sh`, `scripts/mutants.sh`, `scripts/gate-demos.sh`.
 - Mutant registry (C6): `tools/mutants.tsv` and `tools/mutants/<id>.patch`. A mutation that a review or plan runs by hand is added as a row (id, crate, module, the fn whose verification it must break, tests that must fail, the expected-failure regex, origin) with its `git diff` as the patch, so it is re-run mechanically instead of once. A patch may also touch a path dependency of the row's crate (its Cargo.toml `[dependencies]`): the run then verifies that dependency whole on its own before the row's fn must fail, so a patch that breaks the dependency's own proof is not a kill. A kill is a postcondition, precondition, assertion or loop-invariant failure matching the row's regex, never rlimit.
