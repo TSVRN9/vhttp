@@ -554,12 +554,12 @@ impl Recovery {
                 } else {
                     smap(old.slots@, old.n as nat, f_sb(k)).remove(x.id)
                 },
-            (x.touched == old.slots@[i].touched && x.bytes == old.slots@[i].bytes) ==> forall|k: int|
-                0 <= k < 3 ==> #[trigger] smap(new.slots@, new.n as nat, f_sb(k)) == smap(
-                    old.slots@,
-                    old.n as nat,
+            forall|k: int|
+                0 <= k < 3 && x.touched[k] == old.slots@[i].touched[k] && x.bytes[k] == old.slots@[i].bytes[k] ==> #[trigger] smap(
+                    new.slots@,
+                    new.n as nat,
                     f_sb(k),
-                ),
+                ) == smap(old.slots@, old.n as nat, f_sb(k)),
     {
         let n = old.n as nat;
         lemma_smap_update(old.slots@, n, f_cc(), i, x);
@@ -581,12 +581,13 @@ impl Recovery {
         } by {
             lemma_smap_update(old.slots@, n, f_sb(k), i, x);
         }
-        if x.touched == old.slots@[i].touched && x.bytes == old.slots@[i].bytes {
-            assert forall|k: int| 0 <= k < 3 implies #[trigger] smap(new.slots@, n, f_sb(k)) == smap(
-                old.slots@,
+        {
+            assert forall|k: int|
+                0 <= k < 3 && x.touched[k] == old.slots@[i].touched[k] && x.bytes[k] == old.slots@[i].bytes[k] implies #[trigger] smap(
+                new.slots@,
                 n,
                 f_sb(k),
-            ) by {
+            ) == smap(old.slots@, n, f_sb(k)) by {
                 lemma_smap_update(old.slots@, n, f_sb(k), i, x);
                 lemma_smap_get(old.slots@, n, f_sb(k), i);
                 if x.touched[k] {
@@ -881,12 +882,224 @@ impl Recovery {
             let o = old(self).v();
             old(self).lemma_slot(i as int);
             Self::lemma_set_slot(old(self), self, i as int, x);
-            assert(self.v().space_bytes =~= o.space_bytes);
+            assert(self.v().space_bytes =~= o.space_bytes) by {
+                assert(x.touched@ =~= old(self).slots@[i as int].touched@);
+                assert(x.bytes@ =~= old(self).slots@[i as int].bytes@);
+            }
             assert(self.backlog_v() =~= old(self).backlog_v());
             assert(self.prefix() == old(self).prefix());
             assert(self.v() == (SpecRecovery { cc: o.cc.insert(q, SpecPathCc { app_limited: limited, ..o.cc[q] }), ..o }));
             lemma_pres_small(o, self.v(), PacketKind::Initial, q, None, limited, seq![false, false, false]);
             Self::lemma_parts_slot(old(self), self, i as int, x);
+        }
+    }
+
+    /// `sb` from slot `i`'s bytes.
+    proof fn lemma_sb_slot(&self, i: int, k: int)
+        requires
+            self.parts_ok(),
+            0 <= i < self.n,
+            0 <= k < 3,
+        ensures
+            sb(self.v(), k, self.slots@[i].id) == if self.slots@[i].touched[k] {
+                self.slots@[i].bytes[k]
+            } else {
+                0
+            },
+    {
+        lemma_smap_get(self.slots@, self.n as nat, f_sb(k), i);
+    }
+
+    pub fn on_path_validated(&mut self, q: PathId, Tracked(b): Tracked<&mut Budget>)
+        requires
+            old(self).wf_r(),
+            old(self).v().cc.contains_key(q),
+            old(self).v().cc[q].epoch < u32::MAX,
+            old(b).n() >= x_rec(0),
+        ensures
+            final(self).wf_r(),
+            rec_step_validated(old(self).v(), final(self).v(), q),
+            old(b).n() - final(b).n() <= x_rec(0),
+    {
+        proof {
+            lemma_rec_cost_values();
+        }
+        tick(Tracked(b), 1);
+        let i = self.find(q, Tracked(b));
+        proof {
+            old(self).lemma_slot(i as int);
+        }
+        let mut x = self.slots[i];
+        x.cc.reset_validated();
+        x.rtt = PathRtt::new();
+        x.run = PcRun::new();
+        self.slots[i] = x;
+        proof {
+            let o = old(self).v();
+            Self::lemma_set_slot(old(self), self, i as int, x);
+            assert(self.v().space_bytes =~= o.space_bytes) by {
+                assert(x.touched@ =~= old(self).slots@[i as int].touched@);
+                assert(x.bytes@ =~= old(self).slots@[i as int].bytes@);
+            }
+            assert(self.backlog_v() =~= old(self).backlog_v());
+            assert(rec_step_validated(o, self.v(), q));
+            lemma_pres_validated(o, self.v(), q);
+            let pre = old(self).prefix();
+            lemma_fold_none(pre, x.id, cc_key(x.cc@.epoch), rtt_key(x.rtt@.first_sample_time));
+            Self::lemma_parts_slot(old(self), self, i as int, x);
+        }
+    }
+
+    pub fn on_ack_sample(
+        &mut self,
+        k: PacketKind,
+        q: PathId,
+        latest: u64,
+        ack_delay: u64,
+        mad: u64,
+        now: u64,
+        Tracked(b): Tracked<&mut Budget>,
+    )
+        requires
+            old(self).wf_r(),
+            old(self).v().rtt.contains_key(q),
+            !old(self).v().rtt[q].has_sample ==> sent_by(old(self).v().backlog, q, now),
+            old(b).n() >= x_rec(0),
+        ensures
+            final(self).wf_r(),
+            rec_step_sample(old(self).v(), final(self).v(), k, q, latest, ack_delay, mad, now),
+            old(b).n() - final(b).n() <= x_rec(0),
+    {
+        proof {
+            lemma_rec_cost_values();
+            assert(old(self).v().cc.dom() == old(self).v().rtt.dom());
+        }
+        tick(Tracked(b), 1);
+        let i = self.find(q, Tracked(b));
+        proof {
+            old(self).lemma_slot(i as int);
+        }
+        let d = match k {
+            PacketKind::Initial => 0,
+            PacketKind::Handshake => ack_delay,
+            PacketKind::OneRtt => if ack_delay <= mad {
+                ack_delay
+            } else {
+                mad
+            },
+        };
+        let mut x = self.slots[i];
+        let first = !x.rtt.has_sample();
+        x.rtt.update(latest, d, now);
+        if first {
+            x.run = PcRun::new();
+        }
+        self.slots[i] = x;
+        proof {
+            let o = old(self).v();
+            Self::lemma_set_slot(old(self), self, i as int, x);
+            assert(self.v().space_bytes =~= o.space_bytes) by {
+                assert(x.touched@ =~= old(self).slots@[i as int].touched@);
+                assert(x.bytes@ =~= old(self).slots@[i as int].bytes@);
+            }
+            assert(self.backlog_v() =~= old(self).backlog_v());
+            assert(self.v().cc == o.cc) by {
+                assert(o.cc.insert(q, x.cc@) =~= o.cc);
+            }
+            assert(rec_step_sample(o, self.v(), k, q, latest, ack_delay, mad, now));
+            lemma_pres_sample(o, self.v(), k, q, latest, rtt_ack_delay(k, ack_delay, mad), mad, now);
+            let pre = old(self).prefix();
+            if first {
+                // R4: every record of the front batch on `q` was sent by `now`, so none follows the first sample.
+                assert forall|j: int| 0 <= j < pre.len() implies !pc_eligible(
+                    #[trigger] pre[j],
+                    x.id,
+                    cc_key(x.cc@.epoch),
+                    rtt_key(x.rtt@.first_sample_time),
+                ) by {
+                    assert(old(self).len > 0);
+                    assert(o.backlog[0] == bview(old(self).at(0)));
+                    assert(pre[j] == o.backlog[0].records[j]);
+                }
+                lemma_fold_none(pre, x.id, cc_key(x.cc@.epoch), rtt_key(x.rtt@.first_sample_time));
+            }
+            Self::lemma_parts_slot(old(self), self, i as int, x);
+        }
+    }
+
+    pub fn add_path(&mut self, q: PathId, Tracked(b): Tracked<&mut Budget>)
+        requires
+            old(self).wf_r(),
+            !old(self).v().cc.contains_key(q),
+            old(self).v().cc.dom().len() < MAX_PATHS,
+            old(b).n() >= x_rec(0),
+        ensures
+            final(self).wf_r(),
+            rec_step_add_path(old(self).v(), final(self).v(), q),
+            old(b).n() - final(b).n() <= x_rec(0),
+    {
+        proof {
+            lemma_rec_cost_values();
+            lemma_smap_total(self.slots@, self.n as nat, f_cc(), q);
+        }
+        tick(Tracked(b), 1);
+        let x = PathSlot {
+            id: q,
+            rtt: PathRtt::new(),
+            cc: PathCc::new(0),
+            run: PcRun::new(),
+            bytes: [0, 0, 0],
+            touched: [false, false, false],
+        };
+        let n = self.n;
+        self.slots[n] = x;
+        self.n = n + 1;
+        proof {
+            let o = old(self).v();
+            let s0 = old(self).slots@;
+            let nn = n as nat;
+            assert(self.slots@ == s0.update(n as int, x));
+            lemma_smap_push(s0, nn, f_cc(), x);
+            lemma_smap_push(s0, nn, f_rtt(), x);
+            assert forall|a: int, c: int| 0 <= a < c < self.n implies (#[trigger] self.slots@[a]).id != (
+            #[trigger] self.slots@[c]).id by {
+                if c == n {
+                    assert(s0[a].id != q);
+                }
+            }
+            assert forall|k: int| 0 <= k < 3 implies #[trigger] smap(self.slots@, self.n as nat, f_sb(k)) == smap(
+                s0,
+                nn,
+                f_sb(k),
+            ) by {
+                lemma_smap_push(s0, nn, f_sb(k), x);
+                lemma_smap_dom(s0, nn, f_sb(k), q);
+                assert(smap(s0, nn, f_sb(k)).remove(q) =~= smap(s0, nn, f_sb(k)));
+            }
+            assert(self.v().space_bytes =~= o.space_bytes);
+            assert(self.backlog_v() =~= old(self).backlog_v());
+            assert(rec_step_add_path(o, self.v(), q));
+            lemma_pres_add_path(o, self.v(), q);
+            let pre = old(self).prefix();
+            assert(self.prefix() == pre);
+            assert forall|j: int| 0 <= j < pre.len() implies !pc_eligible(
+                #[trigger] pre[j],
+                q,
+                cc_key(0),
+                rtt_key(None),
+            ) by {}
+            lemma_fold_none(pre, q, cc_key(0), rtt_key(None));
+            assert forall|j: int| 0 <= j < self.len implies #[trigger] bwf(self.at(j)) by {
+                assert(self.at(j) == old(self).at(j));
+            }
+            assert forall|j: int| 0 <= j < self.n implies (#[trigger] self.slots@[j]).run@ == slot_fold(
+                self.slots@[j],
+                self.prefix(),
+            ) by {
+                if j < n {
+                    assert(self.slots@[j] == s0[j]);
+                }
+            }
         }
     }
 }
