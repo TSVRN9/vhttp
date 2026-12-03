@@ -105,6 +105,57 @@ pub proof fn lemma_tree_len<V>(t: Tree<V>)
     }
 }
 
+/// The slot of path `q` among the first `n`.
+fn find_slot(slots: &[PathSlot; 4], n: usize, q: PathId, Tracked(b): Tracked<&mut Budget>) -> (i: usize)
+    requires
+        n <= MAX_PATHS,
+        exists|j: int| 0 <= j < n && (#[trigger] slots@[j]).id == q,
+        old(b).n() >= 5,
+    ensures
+        i < n,
+        slots@[i as int].id == q,
+        old(b).n() - final(b).n() <= 5,
+{
+    let mut i: usize = 0;
+    while i < n
+        invariant
+            i <= n <= MAX_PATHS,
+            forall|j: int| 0 <= j < i ==> (#[trigger] slots@[j]).id != q,
+            exists|j: int| 0 <= j < n && (#[trigger] slots@[j]).id == q,
+            old(b).n() - b.n() <= i,
+            old(b).n() >= 5,
+        decreases n - i,
+    {
+        tick(Tracked(b), 1);
+        if slots[i].id == q {
+            return i;
+        }
+        i = i + 1;
+    }
+    proof {
+        let j = choose|j: int| 0 <= j < n && (#[trigger] slots@[j]).id == q;
+        assert(slots@[j].id != q);
+    }
+    vstd::pervasive::unreached()
+}
+
+/// A tree of at most `N` entries is at most 21 high (wt-6 D14: `2^(h/2) <= N + 1 < 2^11`).
+pub proof fn lemma_height21<V>(t: Tree<V>)
+    requires
+        avl_wf(t),
+        seq(t).len() <= MAX_RECORDS,
+    ensures
+        byteq::avl::ht(t) <= 21,
+{
+    byteq::avl::lemma_height(t);
+    vstd::arithmetic::power2::lemma2_to64();
+    if byteq::avl::ht(t) / 2 >= 11 {
+        if byteq::avl::ht(t) / 2 > 11 {
+            vstd::arithmetic::power2::lemma_pow2_strictly_increases(11, byteq::avl::ht(t) / 2);
+        }
+    }
+}
+
 pub struct Recovery {
     slots: [PathSlot; 4],
     n: usize,
@@ -206,27 +257,7 @@ impl Recovery {
         proof {
             lemma_smap_dom(self.slots@, self.n as nat, f_cc(), q);
         }
-        let mut i: usize = 0;
-        while i < self.n
-            invariant
-                i <= self.n <= MAX_PATHS,
-                forall|j: int| 0 <= j < i ==> (#[trigger] self.slots@[j]).id != q,
-                exists|j: int| 0 <= j < self.n && (#[trigger] self.slots@[j]).id == q,
-                old(b).n() - b.n() <= i,
-                old(b).n() >= 5,
-            decreases self.n - i,
-        {
-            tick(Tracked(b), 1);
-            if self.slots[i].id == q {
-                return i;
-            }
-            i = i + 1;
-        }
-        proof {
-            let j = choose|j: int| 0 <= j < self.n && (#[trigger] self.slots@[j]).id == q;
-            assert(self.slots@[j].id != q);
-        }
-        vstd::pervasive::unreached()
+        find_slot(&self.slots, self.n, q, Tracked(b))
     }
 
     fn blank() -> (r: Batch)
