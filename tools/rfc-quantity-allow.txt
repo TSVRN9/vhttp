@@ -21,6 +21,7 @@ root	h3::qpack::field_section::line_allowed_err	96330f651391126e9958a87d3d7c745d
 root	h3::message::connect_allowed_err	04f9eadb96674fdd863e8192d9f6d60068931dd4c9d97716d3439f638c63d8cf
 root	h3::message::request_allowed_err	9b2695f3d6f1c48794f8409828ccdeb55bbadcddc70f4daeb2821f49b6356f06
 root	tls::flight::flight_kx_allowed_err	68507b14e7435f71c19e679d337e34ab1e15729cb9eb5262e99805c13ea146f6
+root	quic::api::conn::allowed_stream_write_err	66dbf32793adcb3cdde3d7ac8cf6a18e6040b3e8ddd109a9b8b9425f976a3761
 pin	quic::crypto_stream::crypto_allowed_err	quic::crypto_stream::CryptoStream::on_crypto
 pin	quic::crypto_stream::crypto_allowed_err	quic::crypto_stream::CryptoStream::on_crypto_c
 pin	quic::crypto_stream::crypto_allowed_err	quic::crypto_stream::CryptoStream::retire

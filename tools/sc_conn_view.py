@@ -48,12 +48,14 @@ VIEW_ARGS = {
 SKIP = {'wf', 'settled', 'wf_parts', 'wf_streams', 'wf_amp', 'wf_pn', 'wf_log_paths', 'wf_dcids', 'wf_pieces',
         'pieces_with', 'pend_empty'}
 
-SPEC = re.compile(r'^(\s*)(#\[verifier::opaque\]\s*)?(pub(\([a-z]+\))? )?(open(\(self\))? |closed )?spec fn (\w+)')
+SPEC = re.compile(r'^(\s*)(#\[verifier::opaque\]\s*)?(pub(\([a-z]+\))? )?(open(\((?:self|super|crate)\))? |closed )?spec fn (\w+)')
 
 
 def read_src(p):
     if os.path.isdir(p):
-        return '\n'.join(open(os.path.join(p, f)).read() for f in sorted(os.listdir(p)) if f.endswith('.rs'))
+        # mod.rs first: its `use` block is the one header() copies (the children hold only `use super::*`, T10)
+        fs = sorted((f for f in os.listdir(p) if f.endswith('.rs')), key=lambda f: (f != 'mod.rs', f))
+        return '\n'.join(open(os.path.join(p, f)).read() for f in fs)
     return open(p).read()
 
 
@@ -364,8 +366,9 @@ def main():
             if a_ not in j:
                 sys.exit('sc_conn_view: %s no longer has %r' % (n, a_))
             body = j.replace(a_, b_).split('\n')
-        body = [re.sub(r'^(\s*)(pub(\([a-z]+\))? )?(open(\(self\))? |closed )?spec fn',
-                       lambda m: m.group(1) + 'pub ' + (m.group(4) or 'open ').replace('open(self) ', 'open ')
+        body = [re.sub(r'^(\s*)(pub(\([a-z]+\))? )?(open(\((?:self|super|crate)\))? |closed )?spec fn',
+                       # T10 turned conn's `closed` spec fns into `open(super)` (child modules see the body); the view keeps them closed
+                       lambda m: m.group(1) + 'pub ' + (m.group(4) or 'open ').replace('open(self) ', 'open ').replace('open(super) ', 'closed ').replace('open(crate) ', 'open ')
                        + 'spec fn', l) if SPEC.match(l) else l for l in body]
         (methods if method else frees).append(body)
     local = {re.search(r'spec fn (\w+)', '\n'.join(b)).group(1) for b in frees}
