@@ -495,7 +495,7 @@ expect_fail "escape-gate: assume_specification" "unaccounted escape" esc
 # fn named insert in another impl of frags.rs asserting insert_w's cost (keyed by impl path), a byteq file with a fn and
 # no verus! block (byteq's src/ is listed, not named), a new byteq file with an uncharged while, and a byteq fn taking
 # the Budget with the same while (skipped), a
-# `loop` and a `for`, a missing file; 9b2 fix round 1 (I6), each passed by the tool before it, which read neither
+# `loop` and a `for`, a missing file; FD-7's template lane (T17A): a quic fn taking the Budget skipped like byteq's; 9b2 fix round 1 (I6), each passed by the tool before it, which read neither
 # crypto_stream.rs nor the per-fn files conn.rs and quictls's server.rs: crypto_stream.rs's retire dropping join2's cost,
 # refeed's OneRtt feed cost stubbed to 0 behind `let _ =` (the call kept), the T3b-F1 mutant patch itself (the call
 # deleted, its cost a literal ghost 0), receive's returned cost
@@ -582,8 +582,11 @@ cfresh
 sed -i 's/^    let mut v: CapVec<u8> = CapVec::new(n as usize);$/&\n    for _x in 0..1u8 {}/' "$ccq/frags/insert.rs"
 expect_fail "cost-charge: a for" "\`for\` in fill: only \`while\` loops are checked" cc
 cfresh
-rm "$ccb/avl.rs"
-expect_fail "cost-charge: a missing file" "cannot read crates/byteq/src/avl.rs" cc
+rm "$ccq/ring.rs"
+expect_fail "cost-charge: a missing file" "cannot read crates/quic/src/ring.rs" cc
+cfresh
+printf 'use vstd::prelude::*;\nuse byteq::budget::Budget;\n\nverus! {\n\nfn spin_demo(n: u64, Tracked(b): Tracked<&mut Budget>) {\n    let mut i: u64 = 0;\n    while i < n\n        invariant\n            i <= n,\n        decreases n - i,\n    {\n        i = i + 1;\n    }\n}\n\n} // verus!\n' >> "$ccq/ring.rs"
+expect_pass "cost-charge: a quic fn taking the Budget is skipped too (FD-7 T17A)" cc
 cfresh
 once '^                work = work \+ cj;$' "$ccq/crypto_stream.rs"
 sed -i 's/^                work = work + cj;$/                assert(cj >= 0);/' "$ccq/crypto_stream.rs"
