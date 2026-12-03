@@ -158,6 +158,7 @@ Existing-gate abbreviations: V = `scripts/verify.sh` (verus verify of all crates
 - **sc Task 4 Step 0 re-review, 2026-11-23** (I): the TLS server rejected an all-zero P-256 ECDHE secret with illegal_parameter, citing RFC 8446 §7.4.2's MUST, which covers X25519/X448 only; since f416f3e, and codified in `flight_kx_allowed_err` by fix round 1. Fix: fix round 2 (check removed; scoped model `rfc_dh_zero_abort`; mutants SC4-V1, SC4-V2). ESCAPE: the quotes gate and duvet check a quote's text, not its scope; the clause was written from behaviour plus a quote. docs/rca/2026-11-23-rfc-quote-out-of-scope.md. -> C20 [partial]
 
 - **sc Task 16 lane merge b8ae403, found 2026-12-01** (I): the merge committed an unresolved conflict (git's three marker lines around three rows per side) into TRUSTED.md, so the file stated the CT semantics, Compiler and CPU and Cost model premises twice and in contradiction; carried through f6f31ae and 4bbb3d8. Fix 18b73d8. ESCAPE: TRUSTED.md is prose and its gates read only the row forms they need (removal cells, declassify and escape rows); nothing read the file whole, and quick.sh passed 28/28. docs/rca/2026-12-01-conflict-markers-committed.md. -> C21 [partial]
+- **sc Task 20, found 2026-12-03** (I): `shell::theorem::x_turn` allows 4096 units per byte and 2^20 per unit, below the per-byte cost the datagram unit's `Connection::on_datagram` is proved at today (`c_unit() + 4` = 200,004) and so below `ConnApi`'s `c_conn_byte`; the slot's 2 MiB `mem_conn` is shared by the connection, TLS and h3. ESCAPE: the turn's constants were set before the traits it calls, and no lemma composes the callees' bounds into it. docs/rca/2026-12-03-turn-cost-below-callee-costs.md. -> C22 [open]
 
 ### Older phases, from the fix-commit log only (subject lines; severity unknown)
 - **S1** (Phases 1-2, h3/QPACK): d11b4c9 sender MUSTs in serializers; f815b41 message validation hardening; 8ccdb69 `te` connection-specific, CONNECT authority-form; 732f0e1 HEAD + content-length per status; 12d8094 final responses only; f93d666 skip unknown control frames without buffering; db061d4 GOAWAY highest. ESCAPE (shared): ensures/matrix claimed clauses the code did not enforce until a task review. -> C7 [scheduled 9a, 9b, 9c], C5 [partial; scheduled 9a/9b/9c]
@@ -281,6 +282,11 @@ Existing-gate abbreviations: V = `scripts/verify.sh` (verus verify of all crates
  REMAINING GAP: an unproved script, so by rules 3 and 4 it carries no guarantee; a non-default `conflict-marker-size` attribute would change the marker width (none is set).
  PROPOSED: a checker written and proved in Verus, reading the tracked file list and bytes through channels already in the trusted base (cat-C21, owner 12).
  STATUS: partial (new instances caught by an unproved script)
+
+**C22 CONTRACT CONSTANT DOES NOT COMPOSE** (a cost or memory bound set "with headroom" without a proof against the bound of the layer that calls or contains it).
+ EXISTING NOW: none; each trait task states, in its report, the inequality its constants must meet against the layer above.
+ PROPOSED: proof obligations with the summing contract: Task 23's `lemma_turn_cost` (`x_turn` covers the `x_*` of every call a turn makes) and `lemma_mem_sum` (the slot's components within `mem_conn`).
+ STATUS: open (owner Task 23)
 ---
 ## 3. Summary table (ordered by count x severity)
 
