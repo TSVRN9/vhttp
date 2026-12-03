@@ -3,6 +3,7 @@
 use vest_lib::combinators::mapped::spec::FnSpecMapper;
 use vest_lib::combinators::{Bind, Empty, Fixed, Mapped, Refined, Sum, U8};
 use vest_lib::core::{exec::*, proof::*, spec::*};
+use byteq::budget::{tick, Budget};
 use vstd::prelude::*;
 // Used only in ghost code, which a plain `cargo build` erases.
 #[allow(unused_imports)]
@@ -1223,6 +1224,51 @@ pub fn parse_varint_w(b: &[u8]) -> (r: (Option<(usize, u64)>, Ghost<nat>))
     }
     assert(b@.subrange(1, n as int) == b@.subrange(1, i as int));
     (Some((n, v)), Ghost(work))
+}
+
+/// `parse_varint_w` on the Budget API (FD-7): the same decode, its cost taken from the budget instead of returned.
+pub fn parse_varint_w_b(b: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Option<(usize, u64)>)
+    requires
+        old(bud).n() >= c_varint(),
+    ensures
+        match r {
+            Some((n, v)) => rfc_varint_decode(b@) == Some((n as nat, v)) && 1 <= n <= b@.len(),
+            None => rfc_varint_decode(b@) is None,
+        },
+        old(bud).n() - final(bud).n() <= c_varint(),
+{
+    let ghost b0 = bud.n();
+    tick(Tracked(bud), 1);
+    if b.len() == 0 {
+        return None;
+    }
+    let b0b = b[0];
+    let n = exec_len(b0b);
+    if b.len() < n {
+        return None;
+    }
+    let mut v: u64 = (b0b & 0x3f) as u64;
+    let mut i: usize = 1;
+    while i < n
+        invariant
+            1 <= i <= n <= b@.len(),
+            n <= 8,
+            v == rfc_varint_read_remaining((b0b & 0x3f) as u64, b@.subrange(1, i as int)),
+            bud.n() + i == b0,
+            b0 >= c_varint(),
+        decreases n - i,
+    {
+        proof {
+            lemma_read_push((b0b & 0x3f) as u64, b@.subrange(1, i as int), b@[i as int]);
+            bv_shl_or(v, b@[i as int]);
+            assert(b@.subrange(1, i as int).push(b@[i as int]) =~= b@.subrange(1, i as int + 1));
+        }
+        tick(Tracked(bud), 1);
+        v = (v << 8) | (b[i] as u64);
+        i += 1;
+    }
+    assert(b@.subrange(1, n as int) == b@.subrange(1, i as int));
+    Some((n, v))
 }
 
 pub fn parse_varint(b: &[u8]) -> (r: Option<(usize, u64)>)
