@@ -88,7 +88,7 @@ mod accept;
 #[allow(unused_imports)]
 pub use helpers::*;
 #[cfg(verus_keep_ghost)]
-use helpers::covers;
+pub(crate) use helpers::covers;  // crate-visible: api_spec names it (S19), and it shadows a clashing glob
 #[cfg(feature = "test-support")]
 mod test_support;
 
