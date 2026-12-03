@@ -1,0 +1,150 @@
+//! The plain-Rust adapter (design §5.2, §5.5): the syscalls, and no decision the verified shell could make. `OsIo`
+//! implements `shell::io::Io` by forwarding each method to one std call; `start` reads the operator's arguments and
+//! files, binds the socket with the DF request (the one `unsafe` item), and boots the verified `Server`, whose pub fns
+//! have no requires. The `server-sc` binary (`start` then `Server::run`) arrives with `run` (Task 23) and the first
+//! `Units` implementation (fills SH-*); until the cutover the shipped binary is `crates/server`.
+#![deny(unsafe_code)]
+
+use shell::io::{Io, RAND_POOL};
+use shell::server::Server;
+use shell::theorem::{Addr, MAX_RECV};
+use shell::units::Units;
+use std::fs::File;
+use std::io::Read;
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6, UdpSocket};
+use std::os::fd::AsRawFd;
+use std::time::{Duration, Instant};
+
+pub struct OsIo {
+    sock: UdpSocket,
+    start: Instant,
+    urandom: File,
+}
+
+/// `Addr`'s bytes (theorem.rs): family (4 or 6), the address (IPv4 as v4-mapped IPv6), the port big-endian.
+pub fn addr_of(a: SocketAddr) -> Addr {
+    let (fam, ip) = match a {
+        SocketAddr::V4(v) => (4u8, v.ip().to_ipv6_mapped()),
+        SocketAddr::V6(v) => (6u8, *v.ip()),
+    };
+    let mut b = [0u8; 19];
+    b[0] = fam;
+    b[1..17].copy_from_slice(&ip.octets());
+    b[17..19].copy_from_slice(&a.port().to_be_bytes());
+    Addr { b }
+}
+
+pub fn socket_of(a: &Addr) -> SocketAddr {
+    let port = u16::from_be_bytes([a.b[17], a.b[18]]);
+    let mut ip = [0u8; 16];
+    ip.copy_from_slice(&a.b[1..17]);
+    let ip = Ipv6Addr::from(ip);
+    match (a.b[0], ip.to_ipv4_mapped()) {
+        (4, Some(v4)) => SocketAddr::V4(SocketAddrV4::new(v4, port)),
+        _ => SocketAddr::V6(SocketAddrV6::new(ip, port, 0, 0)),
+    }
+}
+
+/// Requests the DF bit (RFC 9000 §14; design §5.5 item 4), the adapter's one `unsafe` item: std has no API for it.
+/// IPv4: `IP_PMTUDISC_PROBE`. IPv6: `IPV6_PMTUDISC_PROBE` and `IPV6_DONTFRAG`, and `IP_PMTUDISC_PROBE` too, which the
+/// kernel applies to a dual-stack socket's v4-mapped peers (quinn-udp sets the same three). Every option is tried;
+/// the result, `true` when all were set, is recorded in the history (`Ev::DfRequested`).
+#[allow(unsafe_code)]
+fn request_df(sock: &UdpSocket, v6: bool) -> bool {
+    let fd = sock.as_raw_fd();
+    let set = |level: libc::c_int, name: libc::c_int, val: libc::c_int| {
+        let p = &val as *const libc::c_int as *const libc::c_void;
+        // SAFETY: `fd` is the open socket `sock` owns; `p` points to a live `c_int` whose size is passed.
+        unsafe { libc::setsockopt(fd, level, name, p, std::mem::size_of::<libc::c_int>() as libc::socklen_t) == 0 }
+    };
+    let v4 = set(libc::IPPROTO_IP, libc::IP_MTU_DISCOVER, libc::IP_PMTUDISC_PROBE);
+    if v6 {
+        set(libc::IPPROTO_IPV6, libc::IPV6_MTU_DISCOVER, libc::IPV6_PMTUDISC_PROBE)
+            & set(libc::IPPROTO_IPV6, libc::IPV6_DONTFRAG, 1)
+            & v4
+    } else {
+        v4
+    }
+}
+
+impl OsIo {
+    /// A UDP socket on `addr` with the DF request made, and the request's result.
+    pub fn bind(addr: SocketAddr) -> std::io::Result<(OsIo, bool)> {
+        let sock = UdpSocket::bind(addr)?;
+        let df = request_df(&sock, addr.is_ipv6());
+        Ok((OsIo { sock, start: Instant::now(), urandom: File::open("/dev/urandom")? }, df))
+    }
+}
+
+impl Io for OsIo {
+    fn recv(&mut self, buf: &mut [u8; MAX_RECV], wait_until: Option<u64>) -> Option<(usize, Addr)> {
+        // a zero timeout is an error for std, so the wait is at least 1 µs
+        let wait = wait_until.map(|t| Duration::from_micros(t.saturating_sub(self.clock()).max(1)));
+        self.sock.set_read_timeout(wait).ok()?;
+        let (n, from) = self.sock.recv_from(buf).ok()?;
+        Some((n, addr_of(from)))
+    }
+
+    fn send(&mut self, d: &[u8], to: Addr) -> bool {
+        matches!(self.sock.send_to(d, socket_of(&to)), Ok(n) if n == d.len())
+    }
+
+    fn clock(&mut self) -> u64 {
+        u64::try_from(self.start.elapsed().as_micros()).unwrap_or(u64::MAX)
+    }
+
+    fn random(&mut self, out: &mut [u8; RAND_POOL]) {
+        // no fallback (today's `fill_random`): without fresh bytes the process stops
+        if self.urandom.read_exact(out).is_err() {
+            std::process::abort();
+        }
+    }
+}
+
+/// The operator's inputs, forwarded as bytes: every argument, and for each one the contents of the regular file it
+/// names (empty when it names none). The verified loader decides what they mean (fills SH-6..8).
+pub fn inputs() -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    let files = args
+        .iter()
+        .map(|a| match std::fs::metadata(a) {
+            Ok(m) if m.is_file() => std::fs::read(a).unwrap_or_default(),
+            _ => Vec::new(),
+        })
+        .collect();
+    (args.into_iter().map(|a| a.into_encoded_bytes()).collect(), files)
+}
+
+/// The listen address: the last argument when it is a socket address, else 127.0.0.1:4433 (`crates/server`'s convention). It
+/// moves into the verified loader with SH-6..8, which then hands it to the adapter.
+pub fn listen_addr(args: &[Vec<u8>]) -> SocketAddr {
+    args.last()
+        .and_then(|a| std::str::from_utf8(a).ok())
+        .and_then(|a| a.parse().ok())
+        .unwrap_or_else(|| SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 4433)))
+}
+
+/// Reads the inputs, binds the socket with the DF request, and boots the verified server with units `U`: what the
+/// `server-sc` binary runs before `Server::run`.
+pub fn start<U: Units>() -> Result<(Server<U>, OsIo), String> {
+    let (args, files) = inputs();
+    let addr = listen_addr(&args);
+    let (io, df) = OsIo::bind(addr).map_err(|e| format!("bind {addr}: {e}"))?;
+    let s = Server::<U>::boot(&args, &files, df).ok_or_else(|| "configuration refused".to_string())?;
+    Ok((s, io))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn addr_round_trips() {
+        for a in ["127.0.0.1:4433", "[::1]:443", "[2001:db8::7]:65535", "0.0.0.0:0"] {
+            let s: SocketAddr = a.parse().unwrap();
+            assert_eq!(socket_of(&addr_of(s)), s);
+        }
+        assert_eq!(addr_of("10.1.2.3:258".parse().unwrap()).b[0], 4);
+        assert_eq!(addr_of("[::1]:1".parse().unwrap()).b[17..19], [0, 1]);
+    }
+}

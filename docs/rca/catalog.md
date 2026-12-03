@@ -161,6 +161,8 @@ Existing-gate abbreviations: V = `scripts/verify.sh` (verus verify of all crates
 
 - **sc Task 19 (SC-3) 0abbbc9/dd3d9fb, found 2026-12-03 by Task 22 and the integrator** (I): named imports of spec fns in the new `api_spec` modules (13 `use` lines, 11 files in h3, quic, quictls, shell) failed E0432 in a plain rustc build, where `verus!` erases spec fns, so `cargo build` of h3 and everything above it, the shipped `server` included, failed while every Verus run passed. Fix: phase-sc-t22, the imports under `#[cfg(verus_keep_ghost)]`. ESCAPE: the development loop ran only Verus (`quick.sh CRATE`, `vcache quick`/`seeds`), which sets `cfg(verus_keep_ghost)`; the plain build ran only in the full quick.sh and verify.sh, left to the integrator. docs/rca/2026-12-03-ghost-only-imports.md. -> C22 [caught]
 
+- **sc Task 19 (SC-3) dd3d9fb, found 2026-12-03 by Task 22** (I): `server_ok` (a run of units explains the history) admitted no `Clock`, `Rand` or `DfRequested` event, since every unit appends only `Recv` or `Sent`; `turn_events_ok` requires a `Clock` event every turn, so §5.3's `turn` ensures (`server_ok` before and after, `turn_events_ok` between) could not hold together, and `boot`'s DF record could not either. Fix: phase-sc-t22, `Unit::Observe` with `observe_ok` (history and clock only). ESCAPE: `lemma_server_ok_boot` showed `server_ok` satisfiable alone, at boot; nothing showed it jointly with `turn_events_ok`, whose first event no unit produces. docs/rca/2026-12-03-turn-unsatisfiable.md. -> C9 [caught for this statement: `lemma_turn_satisfiable`, a proof obligation]
+
 ### Older phases, from the fix-commit log only (subject lines; severity unknown)
 - **S1** (Phases 1-2, h3/QPACK): d11b4c9 sender MUSTs in serializers; f815b41 message validation hardening; 8ccdb69 `te` connection-specific, CONNECT authority-form; 732f0e1 HEAD + content-length per status; 12d8094 final responses only; f93d666 skip unknown control frames without buffering; db061d4 GOAWAY highest. ESCAPE (shared): ensures/matrix claimed clauses the code did not enforce until a task review. -> C7 [scheduled 9a, 9b, 9c], C5 [partial; scheduled 9a/9b/9c]
 - **S2** (3a-3c, quic): 2e1caf6 spin bit missing in short-header serializer; 24abd35 poll_frames not tied to bytes sent/credit; 72410b3, 691a45a, ef4033d send/reassembly copies O(n) per ack/pop (algorithmic cost). -> C6 [partial: registry built in 9r2 T2 (scripts/mutants.sh); this sweep's mutants were never kept as patches and are not registered], C15 [open]
@@ -277,6 +279,12 @@ Existing-gate abbreviations: V = `scripts/verify.sh` (verus verify of all crates
  PROPOSED: every acceptance clause states the RFC rule as a transcribed `rfc_*` model with its scope in the definition (h3/quic practice), and duvet quotes carry the scope they apply to (rca-rfc-scope, owner 9c).
  STATUS: partial
 
+**C21 MERGE RESIDUE** (a merge commits git's conflict markers into a tracked file that no gate parses whole: docs, TSV and txt pins, fixtures, text a gate reads by pattern).
+ EXISTING NOW: `scripts/conflict-markers.sh` in quick.sh and verify.sh: `git grep` over every tracked file fails on a line starting with git's `<<<<<<< `, `||||||| ` or `>>>>>>> ` marker or a line that is `=======` alone (trailing CR too); fail-closed (only "no match" over a non-empty file list passes); no file exempt; demos in gate-demos.sh ("conflict-markers").
+ REMAINING GAP: an unproved script, so by rules 3 and 4 it carries no guarantee; a non-default `conflict-marker-size` attribute would change the marker width (none is set).
+ PROPOSED: a checker written and proved in Verus, reading the tracked file list and bytes through channels already in the trusted base (cat-C21, owner 12).
+ STATUS: partial (new instances caught by an unproved script)
+---
 
 **C22 GHOST-ONLY BUILD** (a source well-formed under Verus's `cfg(verus_keep_ghost)` and not under plain rustc: a named import of an erased spec or proof item, a cfg only Verus sets, an exec item naming an erased one).
  EXISTING NOW: `scripts/quick.sh`'s Verus step builds the crate plainly (`cargo build --locked -p CRATE`) before Verus, for every CRATE, CRATE/MOD and CRATE/MOD/FN target (so `vcache quick` too); verify.sh's test gate compiles every crate plainly at merge.
@@ -284,12 +292,6 @@ Existing-gate abbreviations: V = `scripts/verify.sh` (verus verify of all crates
  STATUS: caught
 ---
 
-**C21 MERGE RESIDUE** (a merge commits git's conflict markers into a tracked file that no gate parses whole: docs, TSV and txt pins, fixtures, text a gate reads by pattern).
- EXISTING NOW: `scripts/conflict-markers.sh` in quick.sh and verify.sh: `git grep` over every tracked file fails on a line starting with git's `<<<<<<< `, `||||||| ` or `>>>>>>> ` marker or a line that is `=======` alone (trailing CR too); fail-closed (only "no match" over a non-empty file list passes); no file exempt; demos in gate-demos.sh ("conflict-markers").
- REMAINING GAP: an unproved script, so by rules 3 and 4 it carries no guarantee; a non-default `conflict-marker-size` attribute would change the marker width (none is set).
- PROPOSED: a checker written and proved in Verus, reading the tracked file list and bytes through channels already in the trusted base (cat-C21, owner 12).
- STATUS: partial (new instances caught by an unproved script)
----
 ## 3. Summary table (ordered by count x severity)
 
 | class | count | entries | existing catch | proposed catch | size | status |

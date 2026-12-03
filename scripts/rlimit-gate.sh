@@ -10,15 +10,15 @@ set -o pipefail
 # -p wire` at the default limit, is the only Verus run that re-checks vstd's and vest_lib's own proofs (TRUSTED.md relies on
 # it); their assumes are counted in TRUSTED.md, so `--no-cheating` cannot apply to it, and no verdict row is read from it.
 # Cargo does not fingerprint verus args, so each crate is cleaned (in focus's verus-partial dir) before its rlimit-4 run
-# (otherwise a cached crate verifies nothing and prints no JSON). `server` is unverified shell code (cargo verus only
-# type-checks it, no rows), so it is the one crate named as ungated; rlimit-ceilings.sh fails if its src has proofs.
+# (otherwise a cached crate verifies nothing and prints no JSON). `server` and `os` are unverified shell and adapter code (cargo
+# verus only type-checks them, no rows), so they are the crates named as ungated; rlimit-ceilings.sh fails if their src has proofs.
 root=${1:-$(cd "$(dirname "$0")/.." && pwd)}
 tools=$(cd "$(dirname "$0")/../tools" && pwd)
 verus_ver=$(sed -n 's/^version //p' "$tools/verus-pin.txt")
 [ -n "$verus_ver" ] || { echo "rlimit-gate: no version line in tools/verus-pin.txt" >&2; exit 1; }
 VERUS_HOME="${VERUS_HOME:-$HOME/.local/opt/verus/$verus_ver/verus-x86-linux}"
 PATH="$VERUS_HOME:$PATH"
-ungated=server
+ungated="server os"
 cap=8000000
 out=${RL_OUT:-$root/target/rlimit}
 mkdir -p "$out"
@@ -28,7 +28,7 @@ cd "$root"
 tdir=$(cargo metadata --no-deps --format-version 1 | python3 -I -c 'import json, sys; print(json.load(sys.stdin)["target_directory"])') || fail "cargo metadata gave no target_directory"
 # Dependency order, so a crate is verified once (its dependencies are already built and cached); a crate dir missing from
 # this list, or a name here with no dir, fails.
-order="wire byteq crypto ctcore ctmir h3 tls quic quictls shell server"
+order="wire byteq crypto ctcore ctmir h3 tls quic quictls shell server os"
 have=$(for d in crates/*/; do [ -d "$d" ] && basename "$d"; done | LC_ALL=C sort | tr '\n' ' ')
 want=$(printf '%s\n' $order | LC_ALL=C sort | tr '\n' ' ')
 [ -n "$have" ] || fail "no crates under crates/"
@@ -40,7 +40,7 @@ best=0 bestfn=
 for c in "$@"; do
     n=$(basename "$c")
     cargo clean -p "$n" --target-dir "$tdir/verus-partial" > /dev/null 2>&1 || fail "cargo clean -p $n failed"
-    if [ "$n" = "$ungated" ]; then
+    if case " $ungated " in *" $n "*) true ;; *) false ;; esac; then
         (cd "$c" && cargo verus focus -- --no-cheating) || fail "$n (ungated, type-check only) failed"
         continue
     fi

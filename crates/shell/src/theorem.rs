@@ -26,6 +26,7 @@ verus! {
 // =====================================================================================================================
 
 /// A peer address: family (1), address (16, v4 mapped), port (2); compared by bytes. Task 22's `Io` uses it.
+#[derive(Clone, Copy)]
 pub struct Addr {
     pub b: [u8; 19],
 }
@@ -87,6 +88,22 @@ pub enum Unit {
     Timer { now: u64, rnd: SpecRand },
     Pump { now: u64, rnd: SpecRand },
     Transmit { slot: ConnId, now: u64 },
+    /// An `Io` observation `turn` or `boot` records (`Clock`, `Rand`, `DfRequested`): only the history and the clock
+    /// move (`observe_ok`).
+    Observe { e: Ev },
+}
+
+/// One recorded `Io` observation (§5.3: every `Io` call appends exactly what it saw; §5.5 item 4 for the DF
+/// request): a clock read moves `last_now` to the monotone `max(last_now, read)`, which is its `now`; a random pool or
+/// the DF request's result changes nothing else. Every other part of the view is unchanged.
+pub open spec fn observe_ok(old: SpecServer, e: Ev, new: SpecServer) -> bool {
+    &&& match e {
+        Ev::Clock { read, now } => now == (if read > old.last_now { read } else { old.last_now }) && new.last_now == now,
+        Ev::Rand { .. } => new.last_now == old.last_now,
+        Ev::DfRequested { .. } => new.last_now == old.last_now,
+        _ => false,
+    }
+    &&& new == SpecServer { hist: old.hist.push(e), last_now: new.last_now, ..old }
 }
 
 /// The frame of a unit touching `slot` (Review Focus 2): every other slot keeps its view, `mem_len`, addresses and
@@ -263,6 +280,7 @@ pub open spec fn unit_step(old: SpecServer, u: Unit, new: SpecServer) -> bool {
             prog,
         ) && units_frame(old, new, Some(c)) && new.hist == old.hist,
         Unit::Transmit { slot, now } => sent_ok(old, slot, now, new),
+        Unit::Observe { e } => observe_ok(old, e, new),
     }
 }
 
@@ -454,6 +472,152 @@ pub proof fn lemma_server_ok_t1_t6(h: Seq<Ev>, cfg: SpecConfig, run: Seq<SpecSer
     }
 }
 
+/// The one-view run of a booted server (no unit) meets T1-T6.
+pub proof fn lemma_boot_run(cfg: SpecConfig, s0: SpecServer)
+    requires
+        s0.hist == seq![Ev::Start { cfg }],
+        s0.cfg == cfg,
+        s0.slots == Map::<ConnId, SpecSlot>::empty(),
+    ensures
+        server_ok_run(s0.hist, cfg, seq![s0], Seq::<Unit>::empty()),
+{
+    reveal(route_ok);
+    reveal(conn_ok);
+    reveal(admission_ok);
+    assert(run_ok(s0.hist, cfg, seq![s0], Seq::<Unit>::empty()));
+}
+
+/// An observed `Io` event (`Unit::Observe`) extends a run meeting T1-T6 to one that still does: it routes nothing
+/// (T1), changes no slot (T2-T5: `conn_moved` by equality) and admits nothing (T6).
+pub proof fn lemma_run_observe(
+    h: Seq<Ev>,
+    cfg: SpecConfig,
+    run: Seq<SpecServer>,
+    units: Seq<Unit>,
+    e: Ev,
+    new: SpecServer,
+)
+    requires
+        server_ok_run(h, cfg, run, units),
+        observe_ok(run.last(), e, new),
+    ensures
+        server_ok_run(new.hist, cfg, run.push(new), units.push(Unit::Observe { e })),
+{
+    let run2 = run.push(new);
+    let units2 = units.push(Unit::Observe { e });
+    let n = units.len() as int;
+    let last = run[n];
+    reveal(route_ok);
+    reveal(conn_ok);
+    reveal(admission_ok);
+    assert(last.slots.dom().len() <= MAX_CONNS) by {
+        if n == 0 {
+            assert(last.slots.dom() =~= Set::<ConnId>::empty());
+        } else {
+            let i = n - 1;
+            assert(admitted_ok(run[i], run[i + 1]));
+        }
+    }
+    assert(new.slots == last.slots);
+    assert(unit_ok(last, Unit::Observe { e }, new));
+    assert forall|i: int| 0 <= i < units2.len() implies unit_ok(run2[i], #[trigger] units2[i], run2[i + 1]) by {
+        if i < n {
+            assert(run2[i] == run[i] && run2[i + 1] == run[i + 1] && units2[i] == units[i]);
+        } else {
+            assert(run2[i] == last && run2[i + 1] == new);
+        }
+    }
+    assert forall|i: int| 0 <= i < units2.len() implies (#[trigger] run2[i + 1]).hist.take(run2[i].hist.len() as int)
+        == run2[i].hist by {
+        if i < n {
+            assert(run2[i] == run[i] && run2[i + 1] == run[i + 1]);
+            assert(run[i + 1].hist.take(run[i].hist.len() as int) == run[i].hist);
+        } else {
+            assert(run2[i] == last && run2[i + 1] == new);
+            assert(new.hist.take(last.hist.len() as int) =~= last.hist);
+        }
+    }
+    assert(run_ok(new.hist, cfg, run2, units2));
+    assert forall|i: int| #![trigger units2[i]] 0 <= i < units2.len() implies (units2[i] matches Unit::Datagram {
+        d,
+        from,
+        now,
+        rnd,
+    } ==> dispatch_ok(run2[i], d, from, now, rnd, run2[i + 1])) by {
+        if i < n {
+            assert(run2[i] == run[i] && run2[i + 1] == run[i + 1] && units2[i] == units[i]);
+            assert(units[i] matches Unit::Datagram { d, from, now, rnd } ==> dispatch_ok(
+                run[i],
+                d,
+                from,
+                now,
+                rnd,
+                run[i + 1],
+            ));
+        }
+    }
+    assert forall|c: ConnId| #[trigger] conn_ok(run2, c) by {
+        assert(conn_ok(run, c));
+        assert forall|i: int|
+            0 <= i < run2.len() - 1 && #[trigger] run2[i].slots.contains_key(c) && run2[i + 1].slots.contains_key(
+                c,
+            ) implies conn_moved(run2[i].slots[c].q, run2[i + 1].slots[c].q) by {
+            if i < n {
+                assert(run2[i] == run[i] && run2[i + 1] == run[i + 1]);
+                assert(run[i].slots.contains_key(c) && run[i + 1].slots.contains_key(c));
+            } else {
+                assert(run2[i] == last && run2[i + 1] == new);
+            }
+        }
+    }
+    assert forall|i: int| 0 <= i < units2.len() implies #[trigger] admitted_ok(run2[i], run2[i + 1]) by {
+        if i < n {
+            assert(run2[i] == run[i] && run2[i + 1] == run[i + 1]);
+            assert(admitted_ok(run[i], run[i + 1]));
+        } else {
+            assert(run2[i] == last && run2[i + 1] == new);
+        }
+    }
+}
+
+/// `server_ok` holds after boot's history and one observation (the DF request's result, a clock read).
+pub proof fn lemma_server_ok_boot_observe(cfg: SpecConfig, s0: SpecServer, e: Ev, s1: SpecServer)
+    requires
+        s0.hist == seq![Ev::Start { cfg }],
+        s0.cfg == cfg,
+        s0.slots == Map::<ConnId, SpecSlot>::empty(),
+        observe_ok(s0, e, s1),
+    ensures
+        server_ok(s1.hist, cfg),
+{
+    lemma_boot_run(cfg, s0);
+    lemma_run_observe(s0.hist, cfg, seq![s0], Seq::<Unit>::empty(), e, s1);
+    assert(server_ok_run(s1.hist, cfg, seq![s0].push(s1), Seq::<Unit>::empty().push(Unit::Observe { e })));
+    reveal(server_ok);
+}
+
+/// Non-vacuity of `turn`'s statement (§5.3): `server_ok` before and after, with `turn_events_ok` between, is
+/// satisfiable: boot's history, then a turn that reads the clock. (Before `Unit::Observe`, no run explained a `Clock`
+/// event, so `server_ok` and `turn_events_ok` could not hold together: docs/rca/2026-12-03-turn-unsatisfiable.md.)
+pub proof fn lemma_turn_satisfiable(cfg: SpecConfig, s0: SpecServer)
+    requires
+        s0.hist == seq![Ev::Start { cfg }],
+        s0.cfg == cfg,
+        s0.slots == Map::<ConnId, SpecSlot>::empty(),
+        s0.last_now == 0,
+    ensures
+        server_ok(seq![Ev::Start { cfg }], cfg),
+        server_ok(seq![Ev::Start { cfg }, Ev::Clock { read: 0, now: 0 }], cfg),
+        turn_events_ok(seq![Ev::Start { cfg }], seq![Ev::Start { cfg }, Ev::Clock { read: 0, now: 0 }], 0),
+{
+    let e = Ev::Clock { read: 0, now: 0 };
+    let s1 = SpecServer { hist: s0.hist.push(e), last_now: 0, ..s0 };
+    lemma_server_ok_boot(cfg, s0);
+    lemma_server_ok_boot_observe(cfg, s0, e, s1);
+    assert(s1.hist =~= seq![Ev::Start { cfg }, e]);
+    assert(s1.hist.take(1) =~= seq![Ev::Start { cfg }]);
+}
+
 // =====================================================================================================================
 // T7 and T8's Verus half
 // =====================================================================================================================
@@ -536,6 +700,132 @@ pub proof fn lemma_x_turn_max(d_in: nat, d_out: nat, n: nat)
         requires
             b * (log2(n) + 1) <= b * (log2(n_max()) + 1),
     ;
+}
+
+// The units' shares of `x_turn` (Task 22): `turn` runs one unit (a datagram, a due timer or a backlog step) and then
+// `transmit` on the slot it touched. A unit's per-call bound is in its own `size()` (rule 7), and a unit may grow the
+// size by `size_step()`, so `transmit` runs at most at `log2(n + size_step()) <= log2(n) + 11`; the shares are set so
+// that both units and `turn`'s own work fit `x_turn` at the turn's starting size (`lemma_units_fit_turn`).
+
+/// The most one unit grows `size()`: an accepted slot with its CIDs, its timer and backlog entries, or a transmit's
+/// newly issued CIDs (2^10, with headroom).
+pub open spec fn size_step() -> nat {
+    0x400
+}
+
+/// A unit's own per-unit and per-level shares: half of `c_turn_unit()` and a quarter of `c_turn_level()`.
+pub closed spec fn c_unit_share() -> nat {
+    0x8_0000
+}
+
+pub closed spec fn c_level_share() -> nat {
+    0x4000
+}
+
+/// One unit's work at size `n`, bytes aside; also `turn`'s own work (clock, deadline, records, dispatch).
+pub open spec fn x_unit(n: nat) -> nat {
+    c_unit_share() + c_level_share() * (log2(n) + 1)
+}
+
+/// `Units::on_datagram` for `d` received bytes (the answer it may send, Version Negotiation or Retry, is one
+/// datagram of bounded size, within the unit term).
+pub open spec fn x_datagram(d: nat, n: nat) -> nat {
+    c_turn_byte() * (d + 1) + x_unit(n)
+}
+
+/// `Units::on_timer`: one due slot.
+pub open spec fn x_timer(n: nat) -> nat {
+    x_unit(n)
+}
+
+/// `Units::pump`: one backlog step.
+pub open spec fn x_pump(n: nat) -> nat {
+    x_unit(n)
+}
+
+/// `Units::transmit` for `d_out` bytes sent in at most `MAX_POLLS` datagrams.
+pub open spec fn x_transmit(d_out: nat, n: nat) -> nat {
+    c_turn_byte() * d_out + MAX_POLLS as nat * x_unit(n)
+}
+
+/// The bytes the `Sent` events of `h` carry (T8's `d_out` over a stretch of the history).
+pub open spec fn sent_bytes(h: Seq<Ev>) -> nat
+    decreases h.len(),
+{
+    if h.len() == 0 {
+        0
+    } else {
+        sent_bytes(h.drop_last()) + match h.last() {
+            Ev::Sent { bytes, .. } => bytes.len(),
+            _ => 0,
+        }
+    }
+}
+
+proof fn lemma_log2_double(n: nat)
+    requires
+        n >= 1,
+    ensures
+        log2(2 * n) == 1 + log2(n),
+{
+    assert(2 * n / 2 == n);
+}
+
+/// A unit's growth adds at most 11 to the trees' height term.
+pub proof fn lemma_log2_step(n: nat)
+    ensures
+        log2(n + size_step()) <= log2(n) + 11,
+{
+    if n >= size_step() {
+        lemma_log2_mono(n + size_step(), 2 * n);
+        lemma_log2_double(n);
+    } else {
+        lemma_log2_mono(n + size_step(), 2047);
+        assert(log2(2047) == 10) by (compute);
+    }
+}
+
+/// One unit at size `n0` (a datagram of `d_in` bytes; a timer or pump unit is `d_in == 0`'s case, since
+/// `x_timer(n) == x_pump(n) <= x_datagram(0, n)`), then `transmit` at the size the unit left (`n1`), then `turn`'s own
+/// work, fit `x_turn(d_in, d_out, n0)`.
+pub proof fn lemma_units_fit_turn(d_in: nat, d_out: nat, n0: nat, n1: nat)
+    requires
+        n1 <= n0 + size_step(),
+    ensures
+        x_datagram(d_in, n0) + x_transmit(d_out, n1) + x_unit(n0) <= x_turn(d_in, d_out, n0),
+        x_timer(n0) <= x_datagram(0, n0),
+        x_pump(n0) <= x_datagram(0, n0),
+{
+    lemma_log2_step(n0);
+    lemma_log2_mono(n1, n0 + size_step());
+    let l0 = log2(n0);
+    let l1 = log2(n1);
+    assert(l1 <= l0 + 11);
+    assert(c_level_share() * (l1 + 1) <= c_level_share() * (l0 + 12)) by (nonlinear_arith)
+        requires
+            l1 <= l0 + 11,
+    ;
+    assert(x_unit(n1) + 0x2_0000 <= c_turn_unit() + c_turn_level() * (l0 + 1)) by (nonlinear_arith)
+        requires
+            x_unit(n1) == 0x8_0000 + 0x4000 * (l1 + 1),
+            0x4000 * (l1 + 1) <= 0x4000 * (l0 + 12),
+            c_turn_unit() == 0x10_0000,
+            c_turn_level() == 0x1_0000,
+    ;
+    assert(x_unit(n0) <= c_turn_unit() + c_turn_level() * (l0 + 1)) by (nonlinear_arith)
+        requires
+            x_unit(n0) == 0x8_0000 + 0x4000 * (l0 + 1),
+            c_turn_unit() == 0x10_0000,
+            c_turn_level() == 0x1_0000,
+    ;
+    let t = c_turn_unit() + c_turn_level() * (l0 + 1);
+    assert(MAX_POLLS as nat * x_unit(n1) <= MAX_POLLS as nat * t) by (nonlinear_arith)
+        requires
+            x_unit(n1) <= t,
+    ;
+    assert(c_turn_byte() * (d_in + 1) + c_turn_byte() * d_out == c_turn_byte() * (d_in + d_out + 1)) by (
+    nonlinear_arith);
+    assert((MAX_POLLS as nat + 2) * t == MAX_POLLS as nat * t + 2 * t) by (nonlinear_arith);
 }
 
 /// T7: the memory reserved per connection at accept (its fixed buffers and tree caps), and the server's own tables;
