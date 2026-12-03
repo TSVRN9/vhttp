@@ -82,6 +82,9 @@ pub use stream_data::*;
 mod respond;
 #[allow(unused_imports)]
 pub use respond::*;
+mod view;
+#[allow(unused_imports)]
+pub use view::*;
 
 verus! {
 
