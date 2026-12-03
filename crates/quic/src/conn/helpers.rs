@@ -530,4 +530,105 @@ pub proof fn lemma_ack_step(b0: nat, u0: nat, u1: nat, n_old: nat, n0: nat, n1: 
 }
 
 
+// ---- The receive twins' budget arithmetic (FD-7 lane conn).
+
+/// Before a call in a `c_unit()`-per-load loop: what is left covers the call's load.
+pub proof fn lemma_unit_room(b0: nat, u: nat, before: nat, step: nat, all: nat, after: nat)
+    requires
+        b0 >= c_unit() * all,
+        b0 - u <= c_unit() * before,
+        after == before + step,
+        after <= all,
+    ensures
+        u >= c_unit() * step,
+{
+    assert(c_unit() * before + c_unit() * step == c_unit() * after) by (nonlinear_arith)
+        requires
+            after == before + step,
+    ;
+    assert(c_unit() * after <= c_unit() * all) by (nonlinear_arith)
+        requires
+            after <= all,
+    ;
+}
+
+/// After a call in a `c_unit()`-per-load loop: the spent budget adds up.
+pub proof fn lemma_unit_step_b(b0: nat, u0: nat, u1: nat, before: nat, step: nat, after: nat)
+    requires
+        b0 - u0 <= c_unit() * before,
+        u0 - u1 <= c_unit() * step,
+        after == before + step,
+    ensures
+        b0 - u1 <= c_unit() * after,
+{
+    assert(c_unit() * before + c_unit() * step == c_unit() * after) by (nonlinear_arith)
+        requires
+            after == before + step,
+    ;
+}
+
+pub proof fn lemma_pdrop_take(ps: Seq<SpecPlain>, i: int)
+    requires
+        0 <= i < ps.len(),
+    ensures
+        c_pdrop(ps.take(i + 1)) == c_pdrop(ps.take(i)) + 4 + 2 * ps[i].frames.len(),
+{
+    assert(ps.take(i + 1).drop_last() =~= ps.take(i));
+}
+
+pub proof fn lemma_pdrop_le(ps: Seq<SpecPlain>, i: int)
+    requires
+        0 <= i <= ps.len(),
+    ensures
+        c_pdrop(ps.take(i)) <= c_pdrop(ps),
+    decreases ps.len() - i,
+{
+    if i == ps.len() {
+        assert(ps.take(i) =~= ps);
+    } else {
+        lemma_pdrop_take(ps, i);
+        lemma_pdrop_le(ps, i + 1);
+    }
+}
+
+/// Ticks what `on_datagram` frees of the packets it is handed (`c_pdrop`, fix round 2: four per packet, two per frame).
+pub fn tick_pdrop(packets: &Vec<PlainPacket>, Tracked(bud): Tracked<&mut Budget>)
+    requires
+        old(bud).n() >= c_pdrop(crate::protect::plains_view(packets@)),
+    ensures
+        old(bud).n() - final(bud).n() == c_pdrop(crate::protect::plains_view(packets@)),
+{
+    let ghost pv = crate::protect::plains_view(packets@);
+    let ghost b0 = bud.n();
+    let mut i: usize = 0;
+    proof {
+        assert(pv.take(0) =~= Seq::<SpecPlain>::empty());
+    }
+    while i < packets.len()
+        invariant
+            i <= packets@.len(),
+            pv == crate::protect::plains_view(packets@),
+            b0 == old(bud).n(),
+            b0 >= c_pdrop(pv),
+            b0 - bud.n() == c_pdrop(pv.take(i as int)),
+        decreases packets@.len() - i,
+    {
+        proof {
+            lemma_pdrop_take(pv, i as int);
+            lemma_pdrop_le(pv, i as int + 1);
+            assert(pv[i as int].frames.len() == packets@[i as int].frames@.len());
+        }
+        tick(Tracked(bud), 4);
+        let n = packets[i].frames.len() as u64;
+        if n > 0 {
+            tick(Tracked(bud), n);
+            tick(Tracked(bud), n);
+        }
+        i += 1;
+    }
+    proof {
+        assert(pv.take(packets@.len() as int) =~= pv);
+    }
+}
+
 } // verus!

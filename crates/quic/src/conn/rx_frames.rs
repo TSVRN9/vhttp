@@ -558,4 +558,130 @@ impl Connection {
     }
 }
 
+// ---- The budget forms (FD-7 lane conn, T17-template): twins of the cost carriers above.
+impl Connection {
+    #[verifier::spinoff_prover]
+    pub(super) fn on_crypto_frame_b(&mut self, k: PacketKind, offset: u64, data: &[u8], now: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: Result<(), u64>)
+        requires
+            old(self).wf(),
+            old(self).phase_spec() is Open,
+            old(self).live(k),
+            offset + data@.len() <= VARINT_MAX,
+            old(bud).n() >= c_crypto(data@.len()),
+        ensures
+            final(self).paths == old(self).paths,
+            final(self).wf(),
+            final(self).frames_kept_g(*old(self), data@.len()),
+            r matches Err(c) ==> c <= VARINT_MAX,
+            r matches Err(c) ==> c == CRYPTO_BUFFER_EXCEEDED && crypto_allowed_err(
+                old(self).crx_spec(k),
+                offset,
+                data@.len(),
+                c,
+            ),
+            crypto_allowed_err(old(self).crx_spec(k), offset, data@.len(), CRYPTO_BUFFER_EXCEEDED) ==> r
+                == Err::<(), u64>(CRYPTO_BUFFER_EXCEEDED),
+            old(self).phase_spec() is Open && crypto_allowed_err(
+                old(self).crx_spec(k),
+                offset,
+                data@.len(),
+                CRYPTO_BUFFER_EXCEEDED,
+            ) ==> final(self).phase_spec() is Closing && final(self).close_spec() == Some(
+                (false, CRYPTO_BUFFER_EXCEEDED, Seq::<u8>::empty()),
+            ),
+            r is Err ==> !(final(self).phase_spec() is Open),
+            // The level's store: its walk and insert (`CryptoStream::on_crypto_c`, 9b2 Task 10d item 1).
+            old(bud).n() - final(bud).n() <= c_crypto(data@.len()),
+    {
+        let pto = self.pto();
+        let r = self.store_crypto_b(k, offset, data, Tracked(bud));
+        if let Err(c) = r {
+            self.close_crypto_err(c, now, pto);
+            return Err(c);
+        }
+        Ok(())
+    }
+
+    pub(super) fn store_crypto_b(&mut self, k: PacketKind, offset: u64, data: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Result<(), u64>)
+        requires
+            old(self).wf(),
+            old(self).phase_spec() is Open,
+            old(self).live(k),
+            offset + data@.len() <= VARINT_MAX,
+            old(bud).n() >= c_crypto(data@.len()),
+        ensures
+            final(self).wf(),
+            *final(self) == (Connection {
+                crx_i: final(self).crx_i,
+                crx_h: final(self).crx_h,
+                crx_1: final(self).crx_1,
+                ..*old(self)
+            }),
+            final(self).frames_kept_g(*old(self), data@.len()),
+            r is Err <==> crypto_allowed_err(old(self).crx_spec(k), offset, data@.len(), CRYPTO_BUFFER_EXCEEDED),
+            r is Err ==> r == Err::<(), u64>(CRYPTO_BUFFER_EXCEEDED) && *final(self) == *old(self),
+            old(bud).n() - final(bud).n() <= c_crypto(data@.len()),
+    {
+        proof { reveal(parts::wf_parts); }
+        proof {
+            reveal(crate::crx::crx_ok);
+        }
+        let r = match k {
+            PacketKind::Initial => self.crx_i.on_crypto_c_b(offset, data, Tracked(bud)),
+            PacketKind::Handshake => self.crx_h.on_crypto_c_b(offset, data, Tracked(bud)),
+            PacketKind::OneRtt => self.crx_1.on_crypto_c_b(offset, data, Tracked(bud)),
+        };
+        proof {
+            lemma_backlog3(old(self).crx_i, old(self).crx_h, old(self).crx_1);
+            lemma_backlog3(self.crx_i, self.crx_h, self.crx_1);
+        }
+        r
+    }
+
+    #[verifier::spinoff_prover]
+    pub(super) fn on_stream_frame_b(&mut self, f: &Frame, now: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: Result<(), u64>)
+        requires
+            old(self).wf(),
+            old(self).phase_spec() is Open,
+            old(self).streams is Some,
+            frame_wf(f@),
+            is_stream_layer_frame(f@),
+            old(bud).n() >= c_srx(f@),
+        ensures
+            final(self).paths == old(self).paths,
+            final(self).wf(),
+            final(self).frames_kept(*old(self)),
+            r matches Err(c) ==> c <= VARINT_MAX,
+            r is Err ==> !(final(self).phase_spec() is Open) && final(self).streams is None,
+            // The frame's stream work (`Streams::on_frame`, 9b2 Task 10d items 4 and 5).
+            old(bud).n() - final(bud).n() <= c_srx(f@),
+    {
+        // Before `Streams::on_frame`: after its `Err`, `wf` no longer holds.
+        proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
+        let pto = self.pto();
+        let ghost s0 = self.streams->0;
+        let r = match &mut self.streams {
+            Some(s) => s.on_frame_b(f, &mut self.events, Tracked(bud)),
+            None => Ok(()),
+        };
+        if let Err(c) = r {
+            proof {
+                lemma_frame_err(s0, f@, r);
+            }
+            let none: Vec<u8> = Vec::new();
+            self.lc.enter_closing(now, pto, false, c, none.as_slice());
+            self.bury_streams();
+            proof {
+                Connection::lemma_streams_conn(*old(self), *self);
+            }
+            return Err(c);
+        }
+        proof {
+            // D10 (b): `post_rest`'s `tx_kept_but`: only reset streams' flights changed, new streams' are empty.
+            Connection::lemma_streams_conn(*old(self), *self);
+        }
+        Ok(())
+    }
+}
+
 } // verus!

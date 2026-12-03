@@ -2294,6 +2294,43 @@ impl Connection {
         // Initial's and Handshake's retires, only in the call that completes. Excluded: `discard`'s own (above),
         // `issue_cids` and a close (`close_internal`): the cost sweep's other sites (9b4).
     }
+    /// `on_datagram_ensures` without its cost conjunct: the budgeted twin states the cost on the budget.
+    pub open spec fn on_datagram_ensures_b(
+        old: Connection,
+        new: Connection,
+        path: PathId,
+        datagram_len: usize,
+        packets: Vec<PlainPacket>,
+        error: Option<(u64, PlainPacket)>,
+        now: u64,
+        rand: &[u8; RAND_LEN],
+    ) -> bool {
+        &&& new.wf()
+        &&& new.settled()
+        &&& new.out_log() == old.out_log()
+        // The pipeline half (9b2 Task 10d): `c_unit()` per unit of the packets' load (`plains_load`, at most the
+        // datagram's bytes): the CRYPTO stores' walks and inserts, the stream-layer frames' work, an ACK's stream
+        // removals, the first Handshake packet's discard. Excluded, each a site of docs/rca/2026-11-12-cost-sweep.md
+        // owned by 9b4: the received packet numbers' ranges (Q15), the ACK's walk of the in-flight records (Q16) and,
+        // per acknowledged frame, its SendStream or CRYPTO context's set update (`on_data_acked`, `on_reset_acked`,
+        // O(log n) each, as many as the records acknowledged; carryover cat-C15-9b4), the CID, path and stream-entry
+        // tables (Q13, Q14, Q17-Q20), the frame path's event pushes (Q21), a close (`close_internal`,
+        // `close_on_error`; Class B). TLS's step is quictls's (D14, 9b5). The packets' and frames' buffers it
+        // frees are charged here (`c_pdrop`, `c_dgfix`, fix round 2); their builders are the opening's (Q22-Q25).
+        // The positions held grow by at most the CRYPTO bytes of the packets, and not at all unless open.
+        &&& new.crypto_kept_g(old, plains_crypto(crate::protect::plains_view(packets@)))
+        &&& !(old.phase_spec() is Open) ==> new.crypto_kept(old)
+        // §8.1: a datagram on a known path is counted, and nothing after undoes the count.
+        &&& old.has_path(path) && !(old.phase_spec() is Draining) && !(old.phase_spec() is Closed) ==> recv_counted(
+            old.amp_trace(path),
+            new.amp_trace(path),
+            datagram_len as nat,
+        )
+        // An error alone: it closes the connection iff its header passes the gate.
+        &&& (packets@.len() == 0 && old.phase_spec() is Open ==> (error matches Some((_, h)) && old.gate_spec(path, datagram_len, &h) && old.has_path(path) ==> new.phase_spec() is Closing))
+        &&& packets@.len() == 0 && old.phase_spec() is Open ==> (!(error matches Some((_, h))
+            && old.gate_spec(path, datagram_len, &h)) ==> new.phase_spec() is Open)
+    }
 }
 
 } // verus!

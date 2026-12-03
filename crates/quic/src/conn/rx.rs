@@ -1201,4 +1201,652 @@ impl Connection {
     }
 }
 
+// ---- The budget forms (FD-7 lane conn, T17-template): twins of the cost carriers above.
+impl Connection {
+    pub fn on_datagram_b(
+        &mut self,
+        path: PathId,
+        datagram_len: usize,
+        packets: Vec<PlainPacket>,
+        error: Option<(u64, PlainPacket)>,
+        now: u64,
+        rand: &[u8; RAND_LEN],
+        Tracked(bud): Tracked<&mut Budget>,
+    )
+        requires
+            old(self).wf(),
+            old(self).settled(),
+            forall|i: int| 0 <= i < packets@.len() ==> plain_wf(#[trigger] packets@[i]@),
+            error matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
+            old(bud).n() >= c_dgram(plains_load(crate::protect::plains_view(packets@))),
+        ensures
+            Self::on_datagram_ensures_b(*old(self), *final(self), path, datagram_len, packets, error, now, rand),
+            old(bud).n() - final(bud).n() <= c_dgram(plains_load(crate::protect::plains_view(packets@))),
+            // Nothing handed over: nothing freed, nothing done.
+            packets@.len() == 0 && error is None ==> old(bud).n() - final(bud).n() <= 0,
+    {
+        self.on_datagram_body_b(path, datagram_len, packets, error, now, rand, Tracked(bud))
+    }
+
+    #[verifier::spinoff_prover]
+    pub(super) fn on_datagram_body_b(
+        &mut self,
+        path: PathId,
+        datagram_len: usize,
+        packets: Vec<PlainPacket>,
+        error: Option<(u64, PlainPacket)>,
+        now: u64,
+        rand: &[u8; RAND_LEN],
+        Tracked(bud): Tracked<&mut Budget>,
+    )
+        requires
+            old(self).wf(),
+            old(self).settled(),
+            forall|i: int| 0 <= i < packets@.len() ==> plain_wf(#[trigger] packets@[i]@),
+            error matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
+            old(bud).n() >= c_dgram(plains_load(crate::protect::plains_view(packets@))),
+        ensures
+            final(self).wf(),
+            final(self).settled(),
+            final(self).out_log() == old(self).out_log(),
+            // The pipeline half (9b2 Task 10d): `c_unit()` per unit of the packets' load (`plains_load`, at most the
+            // datagram's bytes): the CRYPTO stores' walks and inserts, the stream-layer frames' work, an ACK's stream
+            // removals, the first Handshake packet's discard. Excluded, each a site of docs/rca/2026-11-12-cost-sweep.md
+            // owned by 9b4: the received packet numbers' ranges (Q15), the ACK's walk of the in-flight records (Q16) and,
+            // per acknowledged frame, its SendStream or CRYPTO context's set update (`on_data_acked`, `on_reset_acked`,
+            // O(log n) each, as many as the records acknowledged; carryover cat-C15-9b4), the CID, path and stream-entry
+            // tables (Q13, Q14, Q17-Q20), the frame path's event pushes (Q21), a close (`close_internal`,
+            // `close_on_error`; Class B). TLS's step is quictls's (D14, 9b5). The packets' and frames' buffers it
+            // frees are charged here (`c_pdrop`, `c_dgfix`, fix round 2); their builders are the opening's (Q22-Q25).
+            old(bud).n() - final(bud).n() <= c_dgram(plains_load(crate::protect::plains_view(packets@))),
+            // Nothing handed over: nothing freed, nothing done.
+            packets@.len() == 0 && error is None ==> old(bud).n() - final(bud).n() <= 0,
+            // The positions held grow by at most the CRYPTO bytes of the packets, and not at all unless open.
+            final(self).crypto_kept_g(*old(self), plains_crypto(crate::protect::plains_view(packets@))),
+            !(old(self).phase_spec() is Open) ==> final(self).crypto_kept(*old(self)),
+            // §8.1: a datagram on a known path is counted, and nothing after undoes the count.
+            old(self).has_path(path) && !(old(self).phase_spec() is Draining) && !(old(
+                self,
+            ).phase_spec() is Closed) ==> recv_counted(
+                old(self).amp_trace(path),
+                final(self).amp_trace(path),
+                datagram_len as nat,
+            ),
+            // An error alone: it closes the connection iff its header passes the gate.
+            packets@.len() == 0 && old(self).phase_spec() is Open ==> (error matches Some((_, h)) && old(
+                self,
+            ).gate_spec(path, datagram_len, &h) && old(self).has_path(path) ==> final(self).phase_spec() is Closing),
+            packets@.len() == 0 && old(self).phase_spec() is Open ==> (!(error matches Some((_, h))
+                && old(self).gate_spec(path, datagram_len, &h)) ==> final(self).phase_spec() is Open),
+    {
+        let ghost pv = crate::protect::plains_view(packets@);
+        proof {
+            // Everything handed over is freed in this call, on every path: charged once, here.
+            lemma_pdrop(pv);
+        }
+        if packets.len() > 0 || error.is_some() {
+            tick_pdrop(&packets, Tracked(bud));
+            tick(Tracked(bud), 27);
+            proof {
+                assert(c_dgfix() == 27);
+            }
+        }
+        let known = match self.arrive(path, datagram_len, now) {
+            Some(k) => k,
+            None => return,
+        };
+        let ghost sc = *self;
+        let ghost g = plains_crypto(crate::protect::plains_view(packets@));
+        proof {
+            assert(forall|h: PlainPacket| sc.gate_spec(path, datagram_len, &h) == old(self).gate_spec(path, datagram_len, &h));
+        }
+        self.on_counted_b(path, datagram_len, known, packets, error, rand, Tracked(bud));
+        proof {
+            Connection::lemma_dgram_post(*old(self), sc, *self, path, datagram_len as nat, known, g);
+            if pv.len() == 0 {
+                assert(plains_load(pv) == 0);
+                assert(c_unit() * 0 == 0);
+            }
+        }
+    }
+
+    #[verifier::spinoff_prover]
+    pub(super) fn on_counted_b(
+        &mut self,
+        path: PathId,
+        datagram_len: usize,
+        known: bool,
+        packets: Vec<PlainPacket>,
+        error: Option<(u64, PlainPacket)>,
+        rand: &[u8; RAND_LEN],
+        Tracked(bud): Tracked<&mut Budget>,
+    )
+        requires
+            old(self).wf(),
+            old(self).settled(),
+            !(old(self).phase_spec() is Draining) && !(old(self).phase_spec() is Closed),
+            known == old(self).paths.has(path),
+            forall|i: int| 0 <= i < packets@.len() ==> plain_wf(#[trigger] packets@[i]@),
+            error matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
+            old(bud).n() >= c_unit() * plains_load(crate::protect::plains_view(packets@)),
+        ensures
+            final(self).wf(),
+            final(self).settled(),
+            final(self).out_log() == old(self).out_log(),
+            final(self).amp_grew(*old(self)),
+            final(self).crypto_kept_g(*old(self), plains_crypto(crate::protect::plains_view(packets@))),
+            !(old(self).phase_spec() is Open) ==> final(self).crypto_kept(*old(self)),
+            packets@.len() == 0 && old(self).phase_spec() is Open ==> (error matches Some((_, h)) && old(
+                self,
+            ).gate_spec(path, datagram_len, &h) && old(self).paths.has(path) ==> final(self).phase_spec() is Closing),
+            packets@.len() == 0 && old(self).phase_spec() is Open ==> (!(error matches Some((_, h))
+                && old(self).gate_spec(path, datagram_len, &h)) ==> *final(self) == *old(self)),
+            old(bud).n() - final(bud).n() <= c_unit() * plains_load(crate::protect::plains_view(packets@)),
+    {
+        proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
+        let ghost g = plains_crypto(crate::protect::plains_view(packets@));
+        let ghost b0 = bud.n();
+        let mut known = known;
+        proof {
+            self.lemma_grew_same(*self);
+        }
+        if matches!(self.lc.phase(), Phase::Closing) {
+            // §10.2.1: packets are not processed.
+            if known {
+                self.lc.on_recv_closing(datagram_len as u64);
+            }
+            proof {
+                self.lemma_grew_same(*old(self));
+            }
+            return;
+        }
+        let ghost np = packets@.len();
+        // §12.2: the first packet's DCID, even if the gate drops that packet.
+        let first = if packets.len() > 0 {
+            slice_to_vec(packets[0].dcid.as_slice())
+        } else {
+            match &error {
+                Some((_, h)) => slice_to_vec(h.dcid.as_slice()),
+                None => return,
+            }
+        };
+        let ghost s1 = *self;
+        let now = self.now;
+        //= https://www.rfc-editor.org/rfc/rfc9000#section-12.2
+        //# Receivers MUST be able to
+        //# process coalesced packets.
+        //
+        //= https://www.rfc-editor.org/rfc/rfc9000#section-12.2
+        //# The receiver of coalesced QUIC packets MUST
+        //# individually process each QUIC packet and separately acknowledge
+        //# them, as if they were received as the payload of different UDP
+        //# datagrams.
+        if packets.len() > 0 {
+            let ghost ps = packets@;
+            proof {
+                assert(crate::protect::plains_view(ps).take(0) =~= Seq::<SpecPlain>::empty());
+            }
+            for p in it: packets
+                invariant
+                    it.seq() == ps,
+                    g == plains_crypto(crate::protect::plains_view(ps)),
+                    self.wf(),
+                    self.settled(),
+                    self.out_log() == old(self).out_log(),
+                    known == self.paths.has(path),
+                    self.phase_spec() is Open,
+                    self.amp_grew(s1),
+                    self.crypto_kept_g(s1, plains_crypto(crate::protect::plains_view(ps).take(it.index() as int))),
+                    b0 == old(bud).n(),
+                    b0 >= c_unit() * plains_load(crate::protect::plains_view(ps)),
+                    b0 - bud.n() <= c_unit() * plains_load(crate::protect::plains_view(ps).take(it.index() as int)),
+                    s1 == *old(self),
+                    forall|j: int| 0 <= j < it.seq().len() ==> plain_wf(#[trigger] it.seq()[j]@),
+            {
+                let ghost i = it.index() as int;
+                let ghost b = *self;
+                let ghost pv = p@;
+                proof {
+                    assert(it.seq()[it.index()] == p);
+                    assert(plain_wf(it.seq()[it.index()]@));
+                    assert(crate::protect::plains_view(ps)[i] == p@);
+                    lemma_plains_crypto_take(crate::protect::plains_view(ps), i);
+                    lemma_plains_crypto_take(crate::protect::plains_view(ps), i + 1);
+                    lemma_plains_load_take(crate::protect::plains_view(ps), i);
+                    lemma_plains_load_take(crate::protect::plains_view(ps), i + 1);
+                }
+                let ghost u0 = bud.n();
+                proof {
+                    lemma_unit_room(b0, u0, plains_load(crate::protect::plains_view(ps).take(i)), plain_load(pv), plains_load(crate::protect::plains_view(ps)), plains_load(crate::protect::plains_view(ps).take(i + 1)));
+                }
+                let r = self.on_counted_one_b(path, datagram_len, known, first.as_slice(), p, now, rand, Tracked(bud));
+                proof {
+                    self.lemma_grew_trans(b, s1);
+                    Connection::lemma_crypto_kept_g_trans(s1, b, *self, plains_crypto(crate::protect::plains_view(ps).take(i)), frames_crypto(pv.frames));
+                    Connection::lemma_crypto_kept_g_mono(*self, s1, plains_crypto(crate::protect::plains_view(ps).take(i + 1)), g);
+                    lemma_unit_step_b(b0, u0, bud.n(), plains_load(crate::protect::plains_view(ps).take(i)), plain_load(pv), plains_load(crate::protect::plains_view(ps).take(i + 1)));
+                }
+                match r {
+                    Some(kn) => known = kn,
+                    None => return,
+                }
+            }
+            proof {
+                assert(crate::protect::plains_view(ps).take(ps.len() as int) =~= crate::protect::plains_view(ps));
+            }
+        }
+        proof {
+            if np == 0 {
+                Connection::lemma_crypto_kept_g_refl(*self, g);
+            }
+        }
+        if let Some((code, h)) = error {
+            proof {
+                if np == 0 {
+                    assert(*self == s1);
+                }
+            }
+            let ghost b4 = *self;
+            self.close_on_error(path, datagram_len, first.as_slice(), known, code, &h);
+            proof {
+                self.lemma_grew_trans(b4, s1);
+                Connection::lemma_crypto_kept_g_trans(s1, b4, *self, g, 0);
+            }
+        }
+    }
+
+    #[verifier::spinoff_prover]
+    pub(super) fn on_counted_one_b(
+        &mut self,
+        path: PathId,
+        datagram_len: usize,
+        known: bool,
+        first: &[u8],
+        p: PlainPacket,
+        now: u64,
+        rand: &[u8; RAND_LEN],
+        Tracked(bud): Tracked<&mut Budget>,
+    ) -> (r: Option<bool>)
+        requires
+            old(self).wf(),
+            old(self).settled(),
+            old(self).phase_spec() is Open,
+            known == old(self).paths.has(path),
+            plain_wf(p@),
+            old(bud).n() >= c_unit() * plain_load(p@),
+        ensures
+            final(self).wf(),
+            final(self).settled(),
+            final(self).out_log() == old(self).out_log(),
+            final(self).amp_grew(*old(self)),
+            final(self).crypto_kept_g(*old(self), frames_crypto(p@.frames)),
+            r matches Some(kn) ==> final(self).phase_spec() is Open && kn == final(self).paths.has(path),
+            // The packet's (`on_packet`).
+            old(bud).n() - final(bud).n() <= c_unit() * plain_load(p@),
+    {
+        let ghost g = frames_crypto(p@.frames);
+        proof {
+            self.lemma_grew_same(*self);
+        }
+        // §12.2: a packet with another DCID is ignored.
+        if eq_bytes(p.dcid.as_slice(), first) && self.gate_packet(path, datagram_len, &p) {
+            let mut known = known;
+            if !known {
+                let ghost b0 = *self;
+                // §9: at `MAX_PATHS` the datagram is dropped uncounted.
+                let ok = self.ensure_path(path);
+                if !ok {
+                    return None;
+                }
+                let ghost b1 = *self;
+                // §8.1: the whole datagram, including packets the gate already dropped.
+                self.count_recv(path, datagram_len as u64);
+                proof {
+                    self.lemma_grew_trans(b1, b0);
+                    Connection::lemma_crypto_kept_trans(b0, b1, *self);
+                }
+                known = true;
+            }
+            let ghost b2 = *self;
+            //= https://www.rfc-editor.org/rfc/rfc9000#section-5.2
+            //# An
+            //# endpoint MUST generate a connection error if processing the contents
+            //# of these packets prior to discovering an error, or fully revert any
+            //# changes made during that processing.
+            let r = self.on_packet_b(path, p, now, rand, Tracked(bud));
+            proof {
+                self.lemma_grew_trans(b2, *old(self));
+                Connection::lemma_crypto_kept_g_trans(*old(self), b2, *self, 0, g);
+            }
+            if let Err(c) = r {
+                let ghost b3 = *self;
+                self.close_internal(c);
+                proof {
+                    self.lemma_grew_same(b3);
+                    self.lemma_grew_trans(b3, *old(self));
+                    Connection::lemma_crypto_kept_g_trans(*old(self), b3, *self, g, 0);
+                }
+                return None;
+            }
+            // CONNECTION_CLOSE, or a closed connection.
+            if !matches!(self.lc.phase(), Phase::Open) {
+                return None;
+            }
+            return Some(known);
+        }
+        Some(known)
+    }
+
+    #[verifier::spinoff_prover]
+    pub(super) fn validate_hs_path_b(&mut self, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(self).settled(),
+            old(bud).n() >= crate::avl::c_join2() * 127 + 1 + c_sfree(),
+        ensures
+            final(self).amp_grew(*old(self)),
+            final(self).wf(),
+            final(self).settled(),
+            final(self).out_log() == old(self).out_log(),
+            final(self).paths.ids() == old(self).paths.ids(),
+            final(self).peer_used_kept(*old(self)),
+            final(self).crypto_kept(*old(self)),
+            old(bud).n() - final(bud).n() <= crate::avl::c_join2() * 127 + 1 + c_sfree(),
+    {
+        proof { reveal(parts::wf_parts); }
+        let ghost s0 = *self;
+        self.paths.set_validated(self.hs_path);
+        proof {
+            self.lemma_path_event(s0, s0.hs_path, AmpEv::Validated);
+        }
+        self.discard_b(PacketKind::Initial, Tracked(bud));
+    }
+
+    pub(super) fn on_packet_b(
+        &mut self,
+        path: PathId,
+        p: PlainPacket,
+        now: u64,
+        rand: &[u8; RAND_LEN],
+        Tracked(bud): Tracked<&mut Budget>,
+    ) -> (r: Result<(), u64>)
+        requires
+            old(self).wf(),
+            old(self).settled(),
+            old(self).phase_spec() is Open,
+            old(self).paths.has(path),
+            plain_wf(p@),
+            !old(self).recv(p.kind).is_duplicate_spec(p.pn),
+            p.kind is OneRtt ==> old(self).complete,
+            old(self).live(p.kind),
+            old(bud).n() >= c_unit() * plain_load(p@),
+        ensures
+            final(self).amp_grew(*old(self)),
+            final(self).wf(),
+            final(self).settled(),
+            final(self).out_log() == old(self).out_log(),
+            final(self).paths.has(path),
+            r matches Err(c) ==> c <= VARINT_MAX,
+            r is Err ==> final(self).recv(p.kind).seen() == old(self).recv(p.kind).seen(),
+            r is Ok && final(self).phase_spec() is Open ==> final(self).paths.path(path).peer_used
+                == Some(p.dcid@),
+            final(self).crypto_kept_g(*old(self), frames_crypto(p@.frames)),
+            old(bud).n() - final(bud).n() <= c_unit() * plain_load(p@),
+    {
+        let ghost g = frames_crypto(p@.frames);
+        let ghost b0 = bud.n();
+        proof {
+            lemma_packet_cost(c_unit() * frames_load(p@.frames), crate::avl::c_join2() * 127 + 1 + c_sfree(), frames_load(p@.frames), plain_load(p@));
+        }
+        let k = p.kind;
+        let pn = p.pn;
+        let dcid = p.dcid;
+        let frames = p.frames;
+        let eliciting = is_ack_eliciting(frames.as_slice());
+        let non_probing = has_non_probing(frames.as_slice());
+        let f = self.on_frames_b(k, path, dcid.as_slice(), frames, now, rand, Tracked(bud));
+        let ghost s1 = *self;
+        if f.is_err() {
+            return f;
+        }
+        if !matches!(self.lc.phase(), Phase::Open) {
+            return Ok(());
+        }
+        self.after_frames_b(k, path, pn, dcid.as_slice(), eliciting, non_probing, now, rand, Tracked(bud));
+        proof {
+            Connection::lemma_crypto_kept_g_trans(*old(self), s1, *self, g, 0);
+        }
+        Ok(())
+    }
+
+    pub(super) fn after_frames_b(
+        &mut self,
+        k: PacketKind,
+        path: PathId,
+        pn: u64,
+        dcid: &[u8],
+        eliciting: bool,
+        non_probing: bool,
+        now: u64,
+        rand: &[u8; RAND_LEN],
+        Tracked(bud): Tracked<&mut Budget>,
+    )
+        requires
+            old(self).wf(),
+            old(self).settled(),
+            old(self).paths.has(path),
+            !old(self).recv(k).is_duplicate_spec(pn),
+            pn <= PN_MAX,
+            dcid@.len() <= MAX_CID_LEN,
+            old(bud).n() >= crate::avl::c_join2() * 127 + 1 + c_sfree(),
+        ensures
+            final(self).amp_grew(*old(self)),
+            final(self).wf(),
+            final(self).settled(),
+            final(self).out_log() == old(self).out_log(),
+            final(self).paths.has(path),
+            final(self).paths.path(path).peer_used == Some(dcid@),
+            final(self).crypto_kept(*old(self)),
+            old(bud).n() - final(bud).n() <= crate::avl::c_join2() * 127 + 1 + c_sfree(),
+    {
+        proof { reveal(parts::wf_parts); }
+        self.record_packet(k, pn, eliciting, now);
+        let ghost s1 = *self;
+        self.note_peer_used(path, dcid);
+        let ghost s2 = *self;
+        proof {
+            s2.lemma_grew_trans(s1, *old(self));
+            Connection::lemma_crypto_kept_g_trans(*old(self), s1, s2, 0, 0);
+        }
+        match k {
+            PacketKind::Handshake => {
+                if !matches!(self.paths.state(self.hs_path), PathState::Validated) {
+                    self.validate_hs_path_b(Tracked(bud));
+                    proof {
+                        self.lemma_grew_trans(s2, *old(self));
+                        Connection::lemma_crypto_kept_g_trans(*old(self), s2, *self, 0, 0);
+                    }
+                }
+            },
+            PacketKind::OneRtt => {
+                self.after_one_rtt(path, non_probing, pn, now, rand);
+                proof {
+                    self.lemma_grew_trans(s2, *old(self));
+                    Connection::lemma_crypto_kept_g_trans(*old(self), s2, *self, 0, 0);
+                }
+            },
+            PacketKind::Initial => {},
+        }
+    }
+
+    #[verifier::spinoff_prover]
+    pub(super) fn on_frames_b(
+        &mut self,
+        k: PacketKind,
+        path: PathId,
+        dcid: &[u8],
+        frames: Vec<Frame>,
+        now: u64,
+        rand: &[u8; RAND_LEN],
+        Tracked(bud): Tracked<&mut Budget>,
+    ) -> (r: Result<(), u64>)
+        requires
+            old(self).wf(),
+            old(self).settled(),
+            old(self).phase_spec() is Open,
+            old(self).paths.has(path),
+            frames_received(frames_view(frames@), k),
+            dcid@.len() <= MAX_CID_LEN,
+            k is OneRtt ==> old(self).complete,
+            old(self).live(k),
+            old(bud).n() >= c_unit() * frames_load(frames_view(frames@)),
+        ensures
+            final(self).amp_grew(*old(self)),
+            final(self).wf(),
+            final(self).settled(),
+            final(self).frames_kept_g(*old(self), frames_crypto(frames_view(frames@))),
+            r matches Err(c) ==> c <= VARINT_MAX,
+            old(bud).n() - final(bud).n() <= c_unit() * frames_load(frames_view(frames@)),
+    {
+        let ghost fs = frames@;
+        let ghost b0 = bud.n();
+        proof {
+            assert(frames_view(fs).take(0) =~= Seq::<SpecFrame>::empty());
+        }
+        for f in it: frames
+            invariant
+                self.amp_grew(*old(self)),
+                self.wf(),
+                self.settled(),
+                self.frames_kept_g(*old(self), frames_crypto(frames_view(fs).take(it.index() as int))),
+                b0 == old(bud).n(),
+                b0 >= c_unit() * frames_load(frames_view(fs)),
+                b0 - bud.n() <= c_unit() * frames_load(frames_view(fs).take(it.index() as int)),
+                self.phase_spec() is Open,
+                self.paths.has(path),
+                it.seq() == fs,
+                frames_received(frames_view(fs), k),
+                dcid@.len() <= MAX_CID_LEN,
+                k is OneRtt ==> self.complete,
+                self.live(k),
+        {
+            let ghost i = it.index() as int;
+            let ghost s0 = *self;
+            proof {
+                assert(fs[i] == f);
+                assert(frames_view(fs)[i] == f@);
+                lemma_frames_crypto_take(frames_view(fs), i);
+                lemma_frames_crypto_take(frames_view(fs), i + 1);
+                lemma_frames_load_take(frames_view(fs), i);
+                lemma_frames_load_take(frames_view(fs), i + 1);
+            }
+            let ghost u0 = bud.n();
+            proof {
+                lemma_unit_room(b0, u0, frames_load(frames_view(fs).take(i)), frame_load(f@), frames_load(frames_view(fs)), frames_load(frames_view(fs).take(i + 1)));
+            }
+            let r = self.on_frame_b(k, path, dcid, &f, now, rand, Tracked(bud));
+            proof {
+                Connection::lemma_frames_kept_g_trans(*old(self), s0, *self, frames_crypto(frames_view(fs).take(i)), frame_crypto(f@));
+                Connection::lemma_frames_kept_g_mono(*self, *old(self), frames_crypto(frames_view(fs).take(i + 1)), frames_crypto(frames_view(fs)));
+                lemma_unit_step_b(b0, u0, bud.n(), frames_load(frames_view(fs).take(i)), frame_load(f@), frames_load(frames_view(fs).take(i + 1)));
+            }
+            if r.is_err() {
+                return r;
+            }
+            if !matches!(self.lc.phase(), Phase::Open) {
+                return Ok(());
+            }
+        }
+        proof {
+            assert(frames_view(fs).take(fs.len() as int) =~= frames_view(fs));
+        }
+        Ok(())
+    }
+
+    #[verifier::spinoff_prover]
+    pub(super) fn on_frame_b(
+        &mut self,
+        k: PacketKind,
+        path: PathId,
+        dcid: &[u8],
+        f: &Frame,
+        now: u64,
+        rand: &[u8; RAND_LEN],
+        Tracked(bud): Tracked<&mut Budget>,
+    ) -> (r: Result<(), u64>)
+        requires
+            old(self).wf(),
+            old(self).phase_spec() is Open,
+            old(self).paths.has(path),
+            frame_wf(f@),
+            frame_permitted(spec_frame_type(f@), k),
+            !(f@ is HandshakeDone),
+            dcid@.len() <= MAX_CID_LEN,
+            k is OneRtt ==> old(self).complete,
+            old(self).live(k),
+            old(bud).n() >= c_unit() * frame_load(f@),
+        ensures
+            final(self).amp_grew(*old(self)),
+            final(self).wf(),
+            final(self).frames_kept_g(*old(self), frame_crypto(f@)),
+            r matches Err(c) ==> c <= VARINT_MAX,
+            old(bud).n() - final(bud).n() <= c_unit() * frame_load(f@),
+    {
+        // The stream family reaches only 1-RTT, so `wf`'s `complete` clause gives `streams`.
+        proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
+        proof {
+            if is_stream_layer_frame(f@) {
+                if let SpecFrame::Stream { offset, fin, .. } = f@ {
+                    lemma_stream_type_bits(if offset > 0 { 4 } else { 0 }, if fin { 1 } else { 0 });
+                }
+                assert(k is OneRtt);
+            }
+            lemma_frame_unit(f@);
+            self.lemma_n_live();
+        }
+        match f {
+            Frame::Padding | Frame::Ping => Ok(()),
+            // `frames_received` excludes it.
+            Frame::HandshakeDone => {
+                proof {
+                    assert(false);
+                }
+                Ok(())
+            },
+            // The ACK path stays on the old fns until QC-6 moves it onto RecoveryApi (lazy reporting drained by
+            // `backlog_step`, coordinator ruling L-QC-1): its removals' ghost cost (at most `c_ack()`) is not ticked.
+            Frame::Ack(a) => {
+                let (r, Ghost(_c)) = self.on_ack_frame(k, a, now);
+                r
+            },
+            Frame::Crypto { offset, data } => {
+                self.on_crypto_frame_b(k, *offset, data.as_slice(), now, Tracked(bud))
+            },
+            Frame::ConnectionClose { .. } => {
+                let pto = self.pto();
+                self.lc.enter_draining(now, pto);
+                let ghost cs = *self;
+                self.bury_streams();
+                proof {
+                    Connection::lemma_streams_conn(cs, *self);
+                }
+                Ok(())
+            },
+            Frame::ResetStream { .. }
+            | Frame::StopSending { .. }
+            | Frame::Stream { .. }
+            | Frame::MaxData(_)
+            | Frame::MaxStreamData { .. }
+            | Frame::MaxStreams { .. }
+            | Frame::DataBlocked(_)
+            | Frame::StreamDataBlocked { .. }
+            | Frame::StreamsBlocked { .. } => {
+                self.on_stream_frame_b(f, now, Tracked(bud))
+            },
+            Frame::NewConnectionId { .. } | Frame::RetireConnectionId(_) => self.on_cid_frame(dcid, f, rand),
+            Frame::PathChallenge(_) | Frame::PathResponse(_) => self.on_path_frame(path, f, now, rand),
+        }
+    }
+}
+
 } // verus!
