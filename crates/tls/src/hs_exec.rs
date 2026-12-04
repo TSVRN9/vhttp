@@ -211,37 +211,6 @@ proof fn lemma_allowed_step_err_rejects(cfg: Seq<SpecCertChain>, tp: Seq<u8>, s:
 {
 }
 
-/// Rule 5: ClientHello2's negotiation and flight fail only as `ch2_out` (`spec_step`'s HrrSent case) says.
-pub open spec fn allowed_ch2_err(
-    cfg: Seq<SpecCertChain>,
-    tp: Seq<u8>,
-    s: SpecServerHs,
-    ch: SpecClientHello,
-    tr: Seq<u8>,
-    rand: Seq<u8>,
-    e: u64,
-) -> bool {
-    ch2_out(cfg, tp, s, ch, tr, rand) == Err::<(SpecServerHs, Seq<SpecTlsEvent>), u64>(e)
-}
-
-/// `allowed_ch2_err` is not vacuous: without TLS_AES_128_GCM_SHA256 the only error is handshake_failure.
-proof fn lemma_allowed_ch2_err_rejects(
-    cfg: Seq<SpecCertChain>,
-    tp: Seq<u8>,
-    s: SpecServerHs,
-    ch: SpecClientHello,
-    tr: Seq<u8>,
-    rand: Seq<u8>,
-)
-    requires
-        !ch.cipher_suites.contains(TLS_AES_128_GCM_SHA256),
-    ensures
-        !allowed_ch2_err(cfg, tp, s, ch, tr, rand, ALERT_ILLEGAL_PARAMETER),
-        allowed_ch2_err(cfg, tp, s, ch, tr, rand, ALERT_HANDSHAKE_FAILURE),
-{
-    reveal(ch2_out);
-}
-
 /// `spec_step` on ClientHello2 through `ch2_out`.
 pub proof fn lemma_step_ch2(cfg: Seq<SpecCertChain>, tp: Seq<u8>, s: SpecServerHs, m: Seq<u8>, rand: Seq<u8>)
     requires
@@ -1487,8 +1456,8 @@ impl<'a> ServerHandshake<'a> {
             theorem_finished(m.skip(4));
         }
         let vd = match self.fin.result() {
-            Err(e) => return Err(e),
-            Ok(v) => v,
+            None => return Err(ALERT_DECODE_ERROR),
+            Some(v) => v,
         };
         tick(Tracked(b), 40);
         if !ct_eq32(&vd, &self.client_vd) {
@@ -1910,13 +1879,14 @@ impl<'a> ServerHandshake<'a> {
         proof {
             assert(MAX_HS_BODY == 0x1_0000) by (compute);
         }
-        self.ch2_nego_b(Ghost(ch), Ghost(body), &o, rand, evs, Tracked(b))
+        self.ch2_nego_b(Ghost(m), Ghost(ch), Ghost(body), &o, rand, evs, Tracked(b))
     }
 
     /// CH2, the same as CH1 but for its key shares: the negotiation and the flight.
     #[verifier::spinoff_prover]
     fn ch2_nego_b(
         &mut self,
+        Ghost(m): Ghost<Seq<u8>>,
         Ghost(ch): Ghost<SpecClientHello>,
         Ghost(body): Ghost<Seq<u8>>,
         o: &ChOut,
@@ -1928,7 +1898,10 @@ impl<'a> ServerHandshake<'a> {
             old(self).fixed_ok(),
             old(self).phase is HrrSent,
             old(self).hash@.len() <= 0x2_0000,
+            body == m.skip(4),
             rfc_client_hello(body) == Ok::<SpecClientHello, u64>(ch),
+            old(self)@.ch1 matches Some(c1) && spec_same_except_shares(c1, ch),
+            old(self).hash@ == old(self)@.transcript + m,
             old(self).p2@ == ch_run(old(self).tab(), ch_init(Some(ch_kept(old(self).p1@))), body),
             o.ok(old(self).p2@),
             ch_result(old(self).p1@) is Ok,
@@ -1948,7 +1921,7 @@ impl<'a> ServerHandshake<'a> {
             final(self).rd_h == old(self).rd_h,
             final(evs).wf(),
             final(evs).cap() == old(evs).cap(),
-            r matches Err(e) ==> allowed_ch2_err(old(self).cfg@, old(self).local_tp@, old(self)@, ch, old(self).hash@, rand@, e),
+            r matches Err(e) ==> allowed_step_err(old(self).cfg@, old(self).local_tp@, old(self)@, m, rand@, e),
             match ch2_out(old(self).cfg@, old(self).local_tp@, old(self)@, ch, old(self).hash@, rand@) {
                 Err(e) => r == Err::<(), u64>(e) && final(self)@ == old(self)@ && final(evs)@ == old(evs)@,
                 Ok((s2, es)) => r is Ok && final(self)@ == s2 && evs_view(final(evs)@) == evs_view(old(evs)@) + es
@@ -1960,6 +1933,7 @@ impl<'a> ServerHandshake<'a> {
         hide(rfc_client_hello);
         reveal(ch2_out);
         proof {
+            lemma_step_ch2(self.cfg@, self.local_tp@, self@, m, rand@);
             self.lemma_ch_sums(self.p2@, Some(ch_kept(self.p1@)), body, ch, o);
         }
         tick(Tracked(b), 16);
@@ -2803,8 +2777,8 @@ impl<'a> ServerHandshake<'a> {
             theorem_finished(m.skip(4));
         }
         let vd = match self.fin.result() {
-            Err(e) => return Err(e),
-            Ok(v) => v,
+            None => return Err(ALERT_DECODE_ERROR),
+            Some(v) => v,
         };
         if !ct_eq32(&vd, &self.client_vd) {
             return Err(ALERT_DECRYPT_ERROR);
@@ -3207,13 +3181,14 @@ impl<'a> ServerHandshake<'a> {
         proof {
             assert(MAX_HS_BODY == 0x1_0000) by (compute);
         }
-        self.ch2_nego(Ghost(ch), Ghost(body), &o, rand, evs)
+        self.ch2_nego(Ghost(m), Ghost(ch), Ghost(body), &o, rand, evs)
     }
 
     /// CH2, the same as CH1 but for its key shares: the negotiation and the flight.
     #[verifier::spinoff_prover]
     fn ch2_nego(
         &mut self,
+        Ghost(m): Ghost<Seq<u8>>,
         Ghost(ch): Ghost<SpecClientHello>,
         Ghost(body): Ghost<Seq<u8>>,
         o: &ChOut,
@@ -3224,7 +3199,10 @@ impl<'a> ServerHandshake<'a> {
             old(self).fixed_ok(),
             old(self).phase is HrrSent,
             old(self).hash@.len() <= 0x2_0000,
+            body == m.skip(4),
             rfc_client_hello(body) == Ok::<SpecClientHello, u64>(ch),
+            old(self)@.ch1 matches Some(c1) && spec_same_except_shares(c1, ch),
+            old(self).hash@ == old(self)@.transcript + m,
             old(self).p2@ == ch_run(old(self).tab(), ch_init(Some(ch_kept(old(self).p1@))), body),
             o.ok(old(self).p2@),
             ch_result(old(self).p1@) is Ok,
@@ -3243,7 +3221,7 @@ impl<'a> ServerHandshake<'a> {
             final(self).rd_h == old(self).rd_h,
             final(evs).wf(),
             final(evs).cap() == old(evs).cap(),
-            r matches Err(e) ==> allowed_ch2_err(old(self).cfg@, old(self).local_tp@, old(self)@, ch, old(self).hash@, rand@, e),
+            r matches Err(e) ==> allowed_step_err(old(self).cfg@, old(self).local_tp@, old(self)@, m, rand@, e),
             match ch2_out(old(self).cfg@, old(self).local_tp@, old(self)@, ch, old(self).hash@, rand@) {
                 Err(e) => r == Err::<(), u64>(e) && final(self)@ == old(self)@ && final(evs)@ == old(evs)@,
                 Ok((s2, es)) => r is Ok && final(self)@ == s2 && evs_view(final(evs)@) == evs_view(old(evs)@) + es
@@ -3254,6 +3232,7 @@ impl<'a> ServerHandshake<'a> {
         hide(rfc_client_hello);
         reveal(ch2_out);
         proof {
+            lemma_step_ch2(self.cfg@, self.local_tp@, self@, m, rand@);
             self.lemma_ch_sums(self.p2@, Some(ch_kept(self.p1@)), body, ch, o);
         }
         let c = match negotiate_ch(self.cfg, true, o.aes, o.h3, o.p256, o.sa_mask, o.sc_some, o.sc_mask, o.ks_cnt,

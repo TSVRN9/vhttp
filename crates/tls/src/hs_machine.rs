@@ -150,21 +150,6 @@ proof fn lemma_allowed_frame_err_rejects(ty: u8, x: u8, e: u64)
 {
 }
 
-/// Rule 5: a Finished body's error is `rfc_finished`'s (RFC 8446 §4.4.4: verify_data is exactly the hash length,
-/// 32 bytes for SHA-256; any other length is decode_error).
-pub open spec fn allowed_fin_err(body: Seq<u8>, e: u64) -> bool {
-    rfc_finished(body) == Err::<Seq<u8>, u64>(e)
-}
-
-/// `allowed_fin_err` is not vacuous: a 32-byte body is no error.
-proof fn lemma_allowed_fin_err_rejects(body: Seq<u8>, e: u64)
-    requires
-        body.len() == 32,
-    ensures
-        !allowed_fin_err(body, e),
-{
-}
-
 /// P1's unit theorem: the machine's reading is `rfc_next_message`'s on the same bytes, the token holds at most 4
 /// bytes, the count never passes the declared length, and the machine is decided exactly when the reading is.
 pub proof fn theorem_hs_frame(q: Seq<u8>, e: u8)
@@ -497,32 +482,23 @@ impl FinTok {
         self.n = self.n + 1;
     }
 
-    /// `fin_result`: the verify_data, or decode_error.
-    pub fn result(&self) -> (r: Result<[u8; 32], u64>)
+    /// `fin_result`: the verify_data, or None where `rfc_finished` gives decode_error (its only error; the caller
+    /// returns that alert under its own acceptance clause).
+    pub fn result(&self) -> (r: Option<[u8; 32]>)
         requires
             self.wf(),
         ensures
             match fin_result(self@) {
-                Ok(v) => r matches Ok(a) && a@ == v,
-                Err(e) => r == Err::<[u8; 32], u64>(e),
+                Ok(v) => r matches Some(a) && a@ == v,
+                Err(e) => r is None && e == ALERT_DECODE_ERROR,
             },
-            forall|q: Seq<u8>| self@ == fin_run(fin_init(), q) ==> (r matches Err(e) ==> allowed_fin_err(q, e)),
     {
-        let r = if self.n == 32 {
+        if self.n == 32 {
             assert(self.tok@.take(32) =~= self.tok@);
-            Ok(self.tok)
+            Some(self.tok)
         } else {
-            Err(ALERT_DECODE_ERROR)
-        };
-        proof {
-            assert forall|q: Seq<u8>| self@ == fin_run(fin_init(), q) implies (r matches Err(e) ==> allowed_fin_err(
-                q,
-                e,
-            )) by {
-                theorem_finished(q);
-            }
+            None
         }
-        r
     }
 }
 

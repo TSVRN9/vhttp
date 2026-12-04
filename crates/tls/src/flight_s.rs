@@ -289,32 +289,6 @@ pub open spec fn flight_ch_ok(cfg: Seq<SpecCertChain>, ch: SpecClientHello, chai
     &&& ch.legacy_session_id == Seq::<u8>::empty()
 }
 
-/// Rule 5: the key exchange's error (RFC 8446 §4.2.8.2: a client share that is not a valid P-256 point is
-/// illegal_parameter; our own ephemeral key failing is internal_error, §6.2).
-pub open spec fn allowed_kx_err(d: Seq<u8>, peer: Seq<u8>, e: u64) -> bool {
-    ||| spec_p256_public_key(d) is None && e == ALERT_INTERNAL_ERROR
-    ||| spec_p256_public_key(d) is Some && spec_p256_ecdh(d, peer) is None && e == ALERT_ILLEGAL_PARAMETER
-}
-
-/// `allowed_kx_err` is not vacuous: no key exchange fails with decode_error.
-proof fn lemma_allowed_kx_err_rejects(d: Seq<u8>, peer: Seq<u8>)
-    ensures
-        !allowed_kx_err(d, peer, ALERT_DECODE_ERROR),
-{
-}
-
-/// Rule 5: the CertificateVerify signature's error (RFC 8446 §6.2: our own key failing to sign is internal_error).
-pub open spec fn allowed_sig_err(key: SpecSigningKey, th: Seq<u8>, salt: Seq<u8>, e: u64) -> bool {
-    spec_cv_signature(key, th, salt) is None && e == ALERT_INTERNAL_ERROR
-}
-
-/// `allowed_sig_err` is not vacuous: a signature never fails with decode_error.
-proof fn lemma_allowed_sig_err_rejects(key: SpecSigningKey, th: Seq<u8>, salt: Seq<u8>)
-    ensures
-        !allowed_sig_err(key, th, salt, ALERT_DECODE_ERROR),
-{
-}
-
 /// Rule 5: the server flight's error is `spec_flight`'s (its key exchange or its signature, above).
 pub open spec fn allowed_flight_err(
     cfg: Seq<SpecCertChain>,
@@ -658,7 +632,7 @@ fn flight_kx_b(
         ({
             let d = rand@.subrange(32, 64);
             match r {
-                Err(e) => allowed_kx_err(d, rpeer, e),
+                Err(e) => flight_kx_allowed_err(SECP256R1, d, rpeer, e),
                 Ok((sh, z, pk)) => {
                     &&& spec_p256_public_key(d) == Some(pk@)
                     &&& spec_p256_ecdh(d, rpeer) == Some(z@)
@@ -841,16 +815,16 @@ fn concat4_b(a: &[u8], c: &[u8], d: &[u8], e: &[u8], Tracked(b): Tracked<&mut Bu
 }
 
 /// The CertificateVerify signature over `th2` with chain `chain`'s key (salt `rand[64..96]`).
-fn flight_sig_b(cfg: &ServerConfig, chain: usize, th2: &[u8; 32], rand: &[u8; TLS_RAND_LEN], Tracked(b): Tracked<&mut Budget>) -> (r: Result<Vec<u8>, u64>)
+fn flight_sig_b(cfg: &ServerConfig, chain: usize, th2: &[u8; 32], rand: &[u8; TLS_RAND_LEN], Tracked(b): Tracked<&mut Budget>) -> (r: Option<Vec<u8>>)
     requires
         cfg.wf(),
         chain < cfg@.len(),
         old(b).n() >= K_SIGN,
     ensures
         match r {
-            Ok(s) => spec_cv_signature(cfg@[chain as int].key, th2@, rand@.subrange(64, 96)) == Some(s@)
+            Some(s) => spec_cv_signature(cfg@[chain as int].key, th2@, rand@.subrange(64, 96)) == Some(s@)
                 && s@.len() <= 0xffff,
-            Err(e) => allowed_sig_err(cfg@[chain as int].key, th2@, rand@.subrange(64, 96), e),
+            None => spec_cv_signature(cfg@[chain as int].key, th2@, rand@.subrange(64, 96)) is None,
         },
         old(b).n() - final(b).n() <= K_SIGN,
 {
@@ -862,13 +836,16 @@ fn flight_sig_b(cfg: &ServerConfig, chain: usize, th2: &[u8; 32], rand: &[u8; TL
         assert(chain_wf(cfg@[chain as int]));
     }
     tick(Tracked(b), K_SIGN);
-    let r = sign_cv(cfg.key_at(chain), th2, &salt);
-    proof {
-        if r is Ok {
-            lemma_sig_len(cfg@[chain as int].key, th2@, salt@, r->Ok_0@);
-        }
+    // the signing key's failure becomes internal_error at the caller (flight_rest_b, allowed_flight_err)
+    match sign_cv(cfg.key_at(chain), th2, &salt) {
+        Ok(s) => {
+            proof {
+                lemma_sig_len(cfg@[chain as int].key, th2@, salt@, s@);
+            }
+            Some(s)
+        },
+        Err(_) => None,
     }
-    r
 }
 
 /// The flight's five events, in `spec_flight`'s order (9b4 T8: into the caller's exact event buffer).
@@ -1003,12 +980,12 @@ fn flight_rest_b(
     let (hs, ee, th2) = flight_mid_b(cfg, local_tp, hash, &sh, &z, chain, Tracked(b));
     let ghost t2 = hash@;
     let sig = match flight_sig_b(cfg, chain, &th2, rand, Tracked(b)) {
-        Ok(s) => s,
-        Err(e) => {
+        Some(s) => s,
+        None => {
             proof {
                 lemma_flight_sig_err(cfg@, local_tp@, t0, ch, chain as nat, scheme, share as nat, rand@, pk, z@, t2);
             }
-            return Err(e);
+            return Err(ALERT_INTERNAL_ERROR);
         },
     };
     let (data, cfin, c_ap, s_ap) = flight_end_b(cfg, local_tp, hash, Ghost(ch), chain, scheme, share, rand, &sh, z,
@@ -1409,7 +1386,7 @@ fn flight_kx(
         ({
             let d = rand@.subrange(32, 64);
             match r {
-                Err(e) => allowed_kx_err(d, rpeer, e),
+                Err(e) => flight_kx_allowed_err(SECP256R1, d, rpeer, e),
                 Ok((sh, z, pk)) => {
                     &&& spec_p256_public_key(d) == Some(pk@)
                     &&& spec_p256_ecdh(d, rpeer) == Some(z@)
@@ -1577,15 +1554,15 @@ fn concat4(a: &[u8], c: &[u8], d: &[u8], e: &[u8]) -> (r: CapVec<u8>)
 }
 
 /// The CertificateVerify signature over `th2` with chain `chain`'s key (salt `rand[64..96]`).
-fn flight_sig(cfg: &ServerConfig, chain: usize, th2: &[u8; 32], rand: &[u8; TLS_RAND_LEN]) -> (r: Result<Vec<u8>, u64>)
+fn flight_sig(cfg: &ServerConfig, chain: usize, th2: &[u8; 32], rand: &[u8; TLS_RAND_LEN]) -> (r: Option<Vec<u8>>)
     requires
         cfg.wf(),
         chain < cfg@.len(),
     ensures
         match r {
-            Ok(s) => spec_cv_signature(cfg@[chain as int].key, th2@, rand@.subrange(64, 96)) == Some(s@)
+            Some(s) => spec_cv_signature(cfg@[chain as int].key, th2@, rand@.subrange(64, 96)) == Some(s@)
                 && s@.len() <= 0xffff,
-            Err(e) => allowed_sig_err(cfg@[chain as int].key, th2@, rand@.subrange(64, 96), e),
+            None => spec_cv_signature(cfg@[chain as int].key, th2@, rand@.subrange(64, 96)) is None,
         },
 {
     hide(spec_cv_signature);
@@ -1595,13 +1572,16 @@ fn flight_sig(cfg: &ServerConfig, chain: usize, th2: &[u8; 32], rand: &[u8; TLS_
         cfg.lemma_caps();
         assert(chain_wf(cfg@[chain as int]));
     }
-    let r = sign_cv(cfg.key_at(chain), th2, &salt);
-    proof {
-        if r is Ok {
-            lemma_sig_len(cfg@[chain as int].key, th2@, salt@, r->Ok_0@);
-        }
+    // the signing key's failure becomes internal_error at the caller (flight_rest, allowed_flight_err)
+    match sign_cv(cfg.key_at(chain), th2, &salt) {
+        Ok(s) => {
+            proof {
+                lemma_sig_len(cfg@[chain as int].key, th2@, salt@, s@);
+            }
+            Some(s)
+        },
+        Err(_) => None,
     }
-    r
 }
 
 /// The flight's five events, in `spec_flight`'s order (9b4 T8: into the caller's exact event buffer).
@@ -1728,12 +1708,12 @@ fn flight_rest(
     let (hs, ee, th2) = flight_mid(cfg, local_tp, hash, &sh, &z, chain);
     let ghost t2 = hash@;
     let sig = match flight_sig(cfg, chain, &th2, rand) {
-        Ok(s) => s,
-        Err(e) => {
+        Some(s) => s,
+        None => {
             proof {
                 lemma_flight_sig_err(cfg@, local_tp@, t0, ch, chain as nat, scheme, share as nat, rand@, pk, z@, t2);
             }
-            return Err(e);
+            return Err(ALERT_INTERNAL_ERROR);
         },
     };
     let (data, cfin, c_ap, s_ap) = flight_end(cfg, local_tp, hash, Ghost(ch), chain, scheme, share, rand, &sh, z,
