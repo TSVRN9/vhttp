@@ -446,7 +446,7 @@ enum Mode {
 }
 
 /// The stream after `n` more bytes of an unknown payload are skipped.
-spec fn rfc_skip(p: Seq<u8>, n: u64, ph: Phase, acc: Seq<SpecReqEvent>, fin: bool) -> (
+pub open spec fn rfc_skip(p: Seq<u8>, n: u64, ph: Phase, acc: Seq<SpecReqEvent>, fin: bool) -> (
     Seq<SpecReqEvent>,
     Option<ReqError>,
 ) {
@@ -458,7 +458,7 @@ spec fn rfc_skip(p: Seq<u8>, n: u64, ph: Phase, acc: Seq<SpecReqEvent>, fin: boo
 }
 
 /// The stream after `n` more bytes of a DATA payload (`rfc_req`'s DATA case).
-spec fn rfc_data(p: Seq<u8>, n: u64, ph: Phase, acc: Seq<SpecReqEvent>, fin: bool) -> (
+pub open spec fn rfc_data(p: Seq<u8>, n: u64, ph: Phase, acc: Seq<SpecReqEvent>, fin: bool) -> (
     Seq<SpecReqEvent>,
     Option<ReqError>,
 ) {
@@ -577,14 +577,14 @@ proof fn lemma_bodies_trans(a: int, e1: Seq<ReqEvent>, e2: Seq<ReqEvent>)
     }
 }
 
-proof fn lemma_push_all_push(acc: Seq<SpecReqEvent>, s: Seq<SpecReqEvent>, x: SpecReqEvent)
+pub(crate) proof fn lemma_push_all_push(acc: Seq<SpecReqEvent>, s: Seq<SpecReqEvent>, x: SpecReqEvent)
     ensures
         push_all(acc, s.push(x)) == add_event(push_all(acc, s), x),
 {
     assert(s.push(x).drop_last() =~= s);
 }
 
-proof fn lemma_push_all_append(acc: Seq<SpecReqEvent>, s1: Seq<SpecReqEvent>, s2: Seq<SpecReqEvent>)
+pub(crate) proof fn lemma_push_all_append(acc: Seq<SpecReqEvent>, s1: Seq<SpecReqEvent>, s2: Seq<SpecReqEvent>)
     ensures
         push_all(acc, s1 + s2) == push_all(push_all(acc, s1), s2),
     decreases s2.len(),
@@ -598,7 +598,7 @@ proof fn lemma_push_all_append(acc: Seq<SpecReqEvent>, s1: Seq<SpecReqEvent>, s2
     }
 }
 
-proof fn lemma_add_body_assoc(a: Seq<SpecReqEvent>, x: Seq<u8>, y: Seq<u8>)
+pub(crate) proof fn lemma_add_body_assoc(a: Seq<SpecReqEvent>, x: Seq<u8>, y: Seq<u8>)
     ensures
         add_body(add_body(a, x), y) == add_body(a, x + y),
 {
@@ -619,7 +619,7 @@ proof fn lemma_add_body_assoc(a: Seq<SpecReqEvent>, x: Seq<u8>, y: Seq<u8>)
 
 /// One request-stream frame whose header is complete, followed by anything.
 #[verifier::spinoff_prover]
-proof fn lemma_frame_at(
+pub(crate) proof fn lemma_frame_at(
     b: Seq<u8>,
     ph: Phase,
     acc: Seq<SpecReqEvent>,
@@ -662,7 +662,7 @@ proof fn lemma_frame_at(
 }
 
 /// Skipping `d` bytes of a pending unknown payload.
-proof fn lemma_skip_discard(
+pub(crate) proof fn lemma_skip_discard(
     p: Seq<u8>,
     n: u64,
     ph: Phase,
@@ -683,7 +683,7 @@ proof fn lemma_skip_discard(
     }
 }
 
-proof fn lemma_skip_zero(b: Seq<u8>, ph: Phase, acc: Seq<SpecReqEvent>, f: bool)
+pub(crate) proof fn lemma_skip_zero(b: Seq<u8>, ph: Phase, acc: Seq<SpecReqEvent>, f: bool)
     ensures
         rfc_skip(b, 0, ph, acc, f) == rfc_req(b, ph, acc, f),
 {
@@ -691,7 +691,7 @@ proof fn lemma_skip_zero(b: Seq<u8>, ph: Phase, acc: Seq<SpecReqEvent>, f: bool)
 }
 
 /// Passing on `d` bytes of a pending DATA payload that the content-length still allows.
-proof fn lemma_data_discard(
+pub(crate) proof fn lemma_data_discard(
     p: Seq<u8>,
     n: u64,
     ph: Phase,
@@ -742,7 +742,7 @@ proof fn lemma_data_discard(
 }
 
 /// Content past the content-length: an error once it is present, whatever follows.
-proof fn lemma_data_over(p: Seq<u8>, n: u64, ph: Phase, acc: Seq<SpecReqEvent>, t: Seq<u8>, f: bool)
+pub(crate) proof fn lemma_data_over(p: Seq<u8>, n: u64, ph: Phase, acc: Seq<SpecReqEvent>, t: Seq<u8>, f: bool)
     requires
         data_over(ph, min_len(n, p)),
     ensures
@@ -756,7 +756,7 @@ proof fn lemma_data_over(p: Seq<u8>, n: u64, ph: Phase, acc: Seq<SpecReqEvent>, 
     assert((p + t).take(r as int) =~= p.take(r as int));
 }
 
-proof fn lemma_data_zero(b: Seq<u8>, ph: Phase, acc: Seq<SpecReqEvent>, f: bool)
+pub(crate) proof fn lemma_data_zero(b: Seq<u8>, ph: Phase, acc: Seq<SpecReqEvent>, f: bool)
     requires
         ph is Body,
     ensures
@@ -1291,7 +1291,7 @@ proof fn lemma_headers_rest(
     }
 }
 
-fn req_header_error(ph: &Phase, ty: u64, len: u64) -> (r: Option<ReqError>)
+pub(crate) fn req_header_error(ph: &Phase, ty: u64, len: u64) -> (r: Option<ReqError>)
     ensures
         r == rfc_req_header_error(*ph, ty, len),
 {
