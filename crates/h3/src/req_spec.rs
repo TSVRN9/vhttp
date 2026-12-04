@@ -3,10 +3,13 @@
 //! (unknown frame), passed on as content (DATA), or decoded as it arrives (HEADERS: the payload bytes so far `q`, kept
 //! only as ghost; the exec decoder's state is `sec_run` over them). `rest2` is the stream from the next bytes on in
 //! that state, and `split2` states that it is `rfc_request_stream` of everything received, for every future suffix.
+#[allow(unused_imports)]
 use crate::codes::*;
+#[allow(unused_imports)]
 use crate::frame::*;
 #[allow(unused_imports)]
 use crate::limits::*;
+#[allow(unused_imports)]
 use crate::request::*;
 #[allow(unused_imports)]
 use wire::varint::*;

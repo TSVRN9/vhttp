@@ -12,6 +12,7 @@ pub mod message;
 pub mod qpack;
 pub mod req_fold;
 pub mod req_spec;
+pub mod req_steps;
 pub mod req_machine;
 pub mod request;
 pub mod settings_machine;

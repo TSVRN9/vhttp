@@ -1291,7 +1291,7 @@ proof fn lemma_headers_rest(
     }
 }
 
-fn req_header_error(ph: &Phase, ty: u64, len: u64) -> (r: Option<ReqError>)
+pub(crate) fn req_header_error(ph: &Phase, ty: u64, len: u64) -> (r: Option<ReqError>)
     ensures
         r == rfc_req_header_error(*ph, ty, len),
 {
