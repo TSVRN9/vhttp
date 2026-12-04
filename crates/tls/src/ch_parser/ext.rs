@@ -233,6 +233,7 @@ impl XExt {
             r@ == extl_init(),
             r.kk@ is None,
             forall|tag: u8| 1 <= tag <= 12 ==> (#[trigger] r.slot_v(tag)) is None,
+            forall|d: Seq<u16>| r.tab_ok(d),
     {
         let seen = vec![0u64; 1024];
         let r = XExt {
@@ -247,8 +248,31 @@ impl XExt {
             }
             assert(r@.seen =~= Set::<u16>::empty());
             assert(r@.bodies =~= Map::<u16, BodyS>::empty());
+            assert forall|d: Seq<u16>| r.tab_ok(d) by {}
         }
         r
+    }
+
+    /// A fresh list is armed to compare against `k` (no slot is made yet).
+    pub fn set_kk(&mut self, Ghost(k): Ghost<Option<ChKeptView>>)
+        requires
+            old(self).wf(), old(self)@ == extl_init(), forall|t: u8| 1 <= t <= 12 ==> (#[trigger] old(self).slot_v(t)) is None,
+        ensures
+            final(self).wf(), final(self)@ == old(self)@, final(self).kk@ == k, final(self).keeps == old(self).keeps,
+            forall|t: u8| 1 <= t <= 12 ==> (#[trigger] final(self).slot_v(t)) is None,
+            forall|d: Seq<u16>| final(self).tab_ok(d),
+            final(self).kstart == old(self).kstart,
+    {
+        self.kk = Ghost(k);
+        proof {
+            assert forall|t: u8| 1 <= t <= 12 implies #[trigger] self.slot_wf(t) by { assert(old(self).slot_v(t) is None); }
+            assert(old(self).wf_a() && old(self).wf_l() && old(self).wf_b());
+            assert forall|t: u8| #[trigger] self.slot_v(t) == old(self).slot_v(t) by {}
+            assert(self.wf_a());
+            assert(self.wf_l());
+            assert(self.wf_b());
+            assert forall|d: Seq<u16>| self.tab_ok(d) by {}
+        }
     }
 
     pub fn seen_has(&self, ty: u16) -> (r: bool)
@@ -1169,6 +1193,14 @@ impl ExtIn {
 impl XExt {
     /// A finished extension list: every started body is in `bodies`.
     pub open spec fn at_end(&self) -> bool { self.e@.hv.k == 0 }
+
+    pub fn ends(&self) -> (r: bool)
+        requires self.wf(),
+        ensures r == self.at_end(),
+    {
+        proof { assert(self.wf_a()); }
+        self.e.hv.kis(0)
+    }
 
     /// `bodies` holds the slot of `tag`.
     proof fn lemma_slot_body(&self, tag: u8)

@@ -20,6 +20,15 @@ pub struct Env<'a> {
 }
 
 impl<'a> Env<'a> {
+    pub fn new(tab: &'a SchemeTable, ch1: Option<&'a ChKept>, Ghost(g): Ghost<ChEnv>) -> (r: Env<'a>)
+        requires
+            tab.wf(), tab.d() == g.cfg.d,
+            match ch1 { Some(c) => c.wf() && g.k == Some(c.view()), None => g.k is None },
+        ensures r.wf(), r.g@ == g, r.tab == tab, r.ch1 == ch1,
+    {
+        Env { tab, ch1, g: Ghost(g) }
+    }
+
     pub closed spec fn wf(&self) -> bool {
         &&& self.tab.wf()
         &&& self.tab.d() == self.g@.cfg.d

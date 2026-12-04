@@ -4,6 +4,7 @@ use super::env::*;
 use super::ext::*;
 use super::kept::*;
 use super::leaf::*;
+use super::out::*;
 use super::sums::*;
 #[allow(unused_imports)]
 use crate::ch_machine::*;
@@ -88,6 +89,7 @@ impl XChS {
         &&& self.rnd@ == cm_fold(rf_rnd(self.ch1@), tail2(self.pre@))
         &&& self.sidc@ == cm_fold(rf_sid(self.ch1@), if self.ph == 1 { self.raw@ } else if self.ph >= 2 { self.sid@ } else { Seq::empty() })
         &&& self.ph < 4 ==> self.xv@ == vc_init() && self.xl@ == extl_init()
+        &&& self.xv@.k <= 2 ==> self.xl@ == extl_init()
         &&& self.ph < 4 ==> forall|tag: u8| 1 <= tag <= 12 ==> (#[trigger] self.xl.slot_v(tag)) is None
         &&& self.ph == 0 ==> self.v@ == vc_init() && self.raw@ == Seq::<u8>::empty()
     }
@@ -111,9 +113,47 @@ impl XChS {
         }
     }
 
+    pub proof fn lemma_xl(&self)
+        requires self.wf(),
+        ensures
+            self.xl.keeps == self.keeps, self.xl.wf(), self.xl.kk == self.ch1,
+            self.ph < 4 ==> self.xl@ == extl_init() && forall|t: u8| 1 <= t <= 12 ==> (#[trigger] self.xl.slot_v(t)) is None,
+    {}
+
+    /// A fresh parse links to an empty region.
+    pub proof fn lemma_c_init(&self, k: &ChKept)
+        requires
+            self.wf(), self.ph == 0, self.pre@ == Seq::<u8>::empty(), k.wf(), k.blen() == 0,
+            forall|i: int| 0 <= i < 10 ==> !k.on(i), self.keeps ==> k.cap() == KEPT_CAP,
+        ensures self.wf_c(k),
+    {
+        k.lemma_blen();
+        assert(k.region() =~= Seq::<u8>::empty());
+        assert(tail2(self.pre@) =~= Seq::<u8>::empty());
+    }
+
+    /// A fresh non-keeping parse is armed to compare against `k`.
+    pub fn arm(&mut self, Ghost(k): Ghost<ChKeptView>)
+        requires old(self).wf(), old(self).ph == 0, old(self).pre@ == Seq::<u8>::empty(), !old(self).keeps,
+        ensures
+            final(self).wf(), final(self)@ == ch_init(Some(k)), !final(self).keeps, final(self).ph == 0,
+            forall|d: Seq<u16>| final(self).xl.tab_ok(d),
+            forall|kp: &ChKept| final(self).wf_c(kp),
+    {
+        proof { self.lemma_xl(); }
+        self.xl.set_kk(Ghost(Some(k)));
+        self.ch1 = Ghost(Some(k));
+        proof {
+            assert(tail2(self.pre@) =~= Seq::<u8>::empty());
+            assert(self.wf_a());
+            assert(self.wf_b());
+            assert(self@ =~= ch_init(Some(k)));
+        }
+    }
+
     pub fn new(keeps: bool) -> (r: XChS)
         ensures
-            r.wf(), r@ == ch_init(None), r.keeps == keeps, r.ph == 0,
+            r.wf(), r@ == ch_init(None), r.keeps == keeps, r.ph == 0, forall|d: Seq<u16>| r.xl.tab_ok(d),
     {
         let r = XChS {
             ch1: Ghost(None), keeps, ph: 0, pre_n: 0, pre: Ghost(Seq::empty()), pre0: 0, ver: 0, v: XVc::new(), rn: 0, first: 0,
@@ -277,6 +317,7 @@ impl XChS {
             assert(self.rnd@ == cm_fold(rf_rnd(self.ch1@), tail2(self.pre@)));
             assert(self.sidc@ == cm_fold(rf_sid(self.ch1@), if self.ph == 1 { self.raw@ } else if self.ph >= 2 { self.sid@ } else { Seq::empty() }));
             assert(self.ph < 4 ==> self.xv@ == vc_init() && self.xl@ == extl_init());
+            assert(self.xv@.k <= 2 ==> self.xl@ == extl_init());
             assert(self.ph < 4 ==> forall|tag: u8| 1 <= tag <= 12 ==> (#[trigger] self.xl.slot_v(tag)) is None);
             assert(self.ph == 0 ==> self.v@ == vc_init() && self.raw@ == Seq::<u8>::empty());
             assert((1 <= self.ph <= 3 && self.v@.k >= ph_w(self.ph as nat)) ==> ph_len_ok(self.ph as nat, self.v@.n));
@@ -450,6 +491,90 @@ impl XChS {
         } else {
             self.step_ext(b, env, kept);
         }
+    }
+}
+
+
+/// `ch_pick`'s verdict over the codes.
+pub fn pick(x: &ExtIn, ver: u16, comp_ok: bool, sid_n: u32, Ghost(i): Ghost<ChIn>) -> (r: Option<u64>)
+    requires
+        x.of(i), ver == i.ver, comp_ok == (i.comp == seq![0u8]), sid_n as nat == i.sid.len(),
+    ensures
+        r == (match ch_pick(i) { Err(e) => Some(e), Ok(_) => None }),
+{
+    if x.ext_bad { Some(ALERT_ILLEGAL_PARAMETER) }
+    else if x.sn == 2 || x.sg == 2 || x.sa == 2 || x.al == 2 || x.pk == 2 || x.ed == 2 || x.sv == 2 || x.ck == 2
+        || x.pm == 2 || x.sc == 2 || x.ks == 2 { Some(ALERT_DECODE_ERROR) }
+    else if ver <= SSL30 { Some(ALERT_PROTOCOL_VERSION) }
+    else if x.sv == 0 || !x.sv13 { Some(ALERT_PROTOCOL_VERSION) }
+    else if !comp_ok { Some(ALERT_ILLEGAL_PARAMETER) }
+    else if sid_n != 0 { Some(PROTOCOL_VIOLATION) }
+    else if x.ck != 0 { Some(ALERT_ILLEGAL_PARAMETER) }
+    else if x.sa == 0 || (x.pk == 0 && x.sg == 0) || ((x.sg != 0) != (x.ks != 0)) || (x.pk != 0 && x.pm == 0) || !x.tp {
+        Some(ALERT_MISSING_EXTENSION)
+    } else { None }
+}
+
+impl XChS {
+    /// The outcome at the body's end; `ch1` is CH1's kept copy when this parse compares against one.
+    pub fn finish(&self, ch1: Option<&ChKept>) -> (r: ChOut)
+        requires
+            self.wf(),
+            match ch1 { Some(c) => c.wf() && self.ch1@ == Some(c.view()), None => self.ch1@ is None },
+        ensures r.ok(self@),
+    {
+        let fields_ok = !self.bad && self.ph == 4 && (self.xv.kis(0) || (self.xv.done(2) && self.xl.ends()));
+        if !fields_ok {
+            proof { assert(!ch_fields_ok(self@)); }
+            return ChOut {
+                alert: Some(ALERT_DECODE_ERROR), aes: false, h3: false, p256: false, sa_mask: 0, sc_some: false, sc_mask: 0,
+                ks_cnt: 0, ks_sec: None, cmp: false, share: [0u8; 65], share_ok: false,
+            };
+        }
+        proof {
+            assert(ch_fields_ok(self@));
+            assert(self.xv@.k == 0 ==> self.xl@ == extl_init());
+            assert(self.xl.at_end());
+        }
+        let x = self.xl.summary();
+        let ghost i = ch_in_mach(self@);
+        let alert = pick(&x, self.ver, self.comp_ok, self.sid_n, Ghost(i));
+        if alert.is_some() {
+            return ChOut {
+                alert, aes: false, h3: false, p256: false, sa_mask: 0, sc_some: false, sc_mask: 0,
+                ks_cnt: 0, ks_sec: None, cmp: false, share: [0u8; 65], share_ok: false,
+            };
+        }
+        let o = self.xl.outs();
+        let cmp = match ch1 {
+            None => false,
+            Some(c) => self.cmp_flag(c),
+        };
+        proof {
+            assert(ch_result(self@) == ch_pick(i));
+        }
+        ChOut {
+            alert: None, aes: self.csm.hit, h3: o.h3, p256: o.p256, sa_mask: o.sa_mask, sc_some: o.sc_some, sc_mask: o.sc_mask,
+            ks_cnt: o.ks_cnt as usize, ks_sec: match o.ks_sec { Some(i) => Some(i as usize), None => None }, cmp,
+            share: o.share, share_ok: o.share_ok,
+        }
+    }
+
+    /// `cmp_flag` against CH1's kept copy.
+    fn cmp_flag(&self, c: &ChKept) -> (r: bool)
+        requires
+            self.wf(), self.ph == 4, !self.bad, self.xl.at_end(), c.wf(), self.ch1@ == Some(c.view()),
+        ensures r == cmp_flag(self@),
+    {
+        proof { c.lemma_view(); c.lemma_lens(); lemma_cm_ne(c.view().random, tail2(self.pre@)); lemma_cm_ne(c.view().legacy_session_id, self.sid@); }
+        let ghost k = c.view();
+        let rnd = self.rnd.ne::<u8>(Ghost(k.random), c.len8(F_RND));
+        let sid = self.sidc.ne::<u8>(Ghost(k.legacy_session_id), c.len8(F_SID));
+        let cs = self.csm.cm_ne::<u16>(Ghost(k.cipher_suites), c.len8(F_CS) / 2);
+        let l = self.xl.cmp_l16(c);
+        let rest = self.xl.cmp_rest(c);
+        proof { assert(self.pre@.subrange(2, 34) =~= tail2(self.pre@)); }
+        rnd || sid || cs || l || rest
     }
 }
 

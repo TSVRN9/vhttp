@@ -29,6 +29,11 @@ impl XLSum {
         ensures r as nat == if self@.cm.n < u32::MAX as nat { self@.cm.n } else { u32::MAX as nat },
     { self.cm.cnt() }
 
+    pub fn cm_ne<T>(&self, Ghost(r): Ghost<Seq<T>>, rlen: u32) -> (b: bool)
+        requires self.wf(), rlen as nat == r.len(), rlen < u32::MAX,
+        ensures b == cm_ne(r, self@.cm),
+    { self.cm.ne::<T>(Ghost(r), rlen) }
+
     pub fn new() -> (r: XLSum)
         ensures r.wf(), r@ == lsum_init(),
     { XLSum { hit: false, mask: 0, cm: XCm::new() } }
