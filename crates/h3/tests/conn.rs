@@ -1,5 +1,5 @@
 use h3::codes::*;
-use h3::conn::*;
+use h3::legacy_conn::*;
 use h3::frame::{parse_frame_header, parse_frame_payload, serialize_frame_header, Frame, FrameHeader};
 use h3::message::Response;
 use h3::qpack::field_section::{decode_field_section, encode_field_section, FieldLine};
@@ -24,19 +24,19 @@ fn call(out: &mut Vec<Output>, f: impl FnOnce(&mut CapVec<Output>)) {
     out.extend(drain(o));
 }
 
-fn data(c: &mut H3Conn, id: u64, b: &[u8], fin: bool, out: &mut Vec<Output>) {
+fn data(c: &mut LegacyH3Conn, id: u64, b: &[u8], fin: bool, out: &mut Vec<Output>) {
     call(out, |o| {
         c.on_stream_data(id, b, fin, o);
     });
 }
 
-fn reset(c: &mut H3Conn, id: u64, code: u64, out: &mut Vec<Output>) {
+fn reset(c: &mut LegacyH3Conn, id: u64, code: u64, out: &mut Vec<Output>) {
     call(out, |o| {
         c.on_stream_reset(id, code, o);
     });
 }
 
-fn stop_sending(c: &mut H3Conn, id: u64, code: u64, out: &mut Vec<Output>) {
+fn stop_sending(c: &mut LegacyH3Conn, id: u64, code: u64, out: &mut Vec<Output>) {
     call(out, |o| {
         c.on_stop_sending(id, code, o);
     });
@@ -127,8 +127,8 @@ fn is_stop(o: &Output, id: u64, c: u64) -> bool {
 }
 
 /// A started connection whose peer control stream (2) has sent `pairs`.
-fn ready(pairs: &[(u8, u8)]) -> H3Conn {
-    let mut c = H3Conn::new();
+fn ready(pairs: &[(u8, u8)]) -> LegacyH3Conn {
+    let mut c = LegacyH3Conn::new();
     let mut out = Vec::new();
     c.start(&mut out);
     data(&mut c, 2, &client_control(pairs), false, &mut out);
@@ -138,7 +138,7 @@ fn ready(pairs: &[(u8, u8)]) -> H3Conn {
 
 #[test]
 fn start_sends_settings() {
-    let mut c = H3Conn::new();
+    let mut c = LegacyH3Conn::new();
     let mut out = Vec::new();
     c.start(&mut out);
     assert_eq!(out.len(), 1);
@@ -449,7 +449,7 @@ fn goaway() {
 
 #[test]
 fn goaway_before_start_and_without_requests() {
-    let mut c = H3Conn::new();
+    let mut c = LegacyH3Conn::new();
     let mut out = Vec::new();
     c.shutdown(&mut out);
     let w: Vec<u8> = out
@@ -468,7 +468,7 @@ fn goaway_before_start_and_without_requests() {
 
 #[test]
 fn latch() {
-    let mut c = H3Conn::new();
+    let mut c = LegacyH3Conn::new();
     let mut out = Vec::new();
     c.start(&mut out);
     let mut out = Vec::new();
@@ -823,15 +823,17 @@ fn outbound_twins_agree() {
             })
             .collect()
     }
-    let (mut a, mut b) = (H3Conn::new(), H3Conn::new());
+    let (mut a, mut b) = (LegacyH3Conn::new(), h3::conn::H3Conn::new());
     let (mut oa, mut ob) = (Vec::new(), Vec::new());
     a.start(&mut oa);
     ob.extend(drain(b.start_b(Tracked::assume_new())));
     assert_eq!(writes(&oa), writes(&ob));
-    for c in [&mut a, &mut b] {
-        let mut out = Vec::new();
-        data(c, 2, &client_control(&[]), false, &mut out);
-        data(c, 0, &get("/x"), true, &mut out);
+    let mut out = Vec::new();
+    data(&mut a, 2, &client_control(&[]), false, &mut out);
+    data(&mut a, 0, &get("/x"), true, &mut out);
+    for (id, bytes, fin) in [(2, client_control(&[]), false), (0, get("/x"), true)] {
+        let mut o = CapVec::new(MAX_OUTS);
+        b.on_stream_data_b(id, &bytes, fin, &mut o, Tracked::assume_new());
     }
     let r = resp(200, &[("content-type", "text/plain"), ("x-long", &"v".repeat(300))], "hello");
     let (mut oa, mut ob) = (Vec::new(), Vec::new());

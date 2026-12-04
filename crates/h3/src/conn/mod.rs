@@ -50,19 +50,22 @@ use crate::qpack::static_table::*;
 use crate::{request, uni};
 
 
-mod spec_control;
+pub mod spec_control;
 #[allow(unused_imports)]
 pub use spec_control::*;
-mod spec_responses;
+pub mod spec_responses;
 #[allow(unused_imports)]
 pub use spec_responses::*;
-mod spec_requests;
+pub mod spec_requests;
 #[allow(unused_imports)]
 pub use spec_requests::*;
+pub mod spec_outs;
+#[allow(unused_imports)]
+pub use spec_outs::*;
 mod spec_calls;
 #[allow(unused_imports)]
 pub use spec_calls::*;
-mod helpers;
+pub mod helpers;
 #[allow(unused_imports)]
 pub use helpers::*;
 mod req_state;
