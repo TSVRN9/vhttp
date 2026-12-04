@@ -226,6 +226,11 @@ pub open spec fn p256_share(ch: SpecClientHello) -> Option<nat> {
     }
 }
 
+//= https://www.rfc-editor.org/rfc/rfc8446#section-4.1.1
+//# If the server is unable to negotiate a supported set of parameters
+//# (i.e., there is no overlap between the client and server parameters),
+//# it MUST abort the handshake with either a "handshake_failure" or
+//# "insufficient_security" fatal alert (see Section 6).
 /// Rule 5: a negotiation error is `rfc_negotiate`'s (RFC 8446 §4.1.1, §9.1, §4.2.8; RFC 9001 §8.1, each cited at
 /// its branch there).
 pub open spec fn allowed_negotiate_err(ch: SpecClientHello, cfg: Seq<SpecCertChain>, h: bool, e: u64) -> bool {

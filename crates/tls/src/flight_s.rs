@@ -314,6 +314,14 @@ pub open spec fn flight_ch_ok(cfg: Seq<SpecCertChain>, ch: SpecClientHello, chai
     &&& ch.legacy_session_id == Seq::<u8>::empty()
 }
 
+//= https://www.rfc-editor.org/rfc/rfc8446#section-4.2.8.2
+//# For the curves secp256r1, secp384r1, and secp521r1, peers MUST
+//# validate each other's public value Q by ensuring that the point is a
+//# valid point on the elliptic curve.
+//= https://www.rfc-editor.org/rfc/rfc8446#section-6.2
+//# internal_error:  An internal error unrelated to the peer or the
+//# correctness of the protocol (such as a memory allocation failure)
+//# makes it impossible to continue.
 /// Rule 5: the server flight's error is `spec_flight`'s (its key exchange or its signature, above).
 pub open spec fn allowed_flight_err(
     cfg: Seq<SpecCertChain>,

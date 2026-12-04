@@ -189,6 +189,10 @@ pub open spec fn ch2_out(
     }
 }
 
+//= https://www.rfc-editor.org/rfc/rfc8446#section-6.2
+//# Whenever an implementation encounters a fatal error condition, it
+//# SHOULD send an appropriate fatal alert and MUST close the connection
+//# without sending or receiving any additional data.
 /// Rule 5: one message's step fails only as `spec_step` says (each alert cited at its site in server.rs).
 pub open spec fn allowed_step_err(
     cfg: Seq<SpecCertChain>,

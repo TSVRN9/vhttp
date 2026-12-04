@@ -131,6 +131,10 @@ pub proof fn lemma_hs_inv(q: Seq<u8>, e: u8)
     }
 }
 
+//= https://www.rfc-editor.org/rfc/rfc8446#section-4
+//# A peer which receives a
+//# handshake message in an unexpected order MUST abort the handshake
+//# with an "unexpected_message" alert.
 /// Rule 5: a handshake message's framing error is `rfc_next_message`'s (RFC 8446 §4: a message of another type is
 /// unexpected_message; RFC 9000 §7.5 / RFC 9001 §4.1.3: a length over the buffer limit is crypto_buffer_exceeded).
 pub open spec fn allowed_frame_err(q: Seq<u8>, ty: u8, e: u64) -> bool {
