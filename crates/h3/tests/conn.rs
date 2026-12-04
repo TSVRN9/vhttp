@@ -740,3 +740,73 @@ fn table_reverse_updates() {
         assert!(out.is_empty());
     }
 }
+
+/// Every field of an output, for comparing two runs.
+fn desc(o: &Output) -> String {
+    match o {
+        Output::StreamWrite { stream_id, data, fin } => format!("write {stream_id} {data:?} {fin}"),
+        Output::ResetStream { stream_id, code } => format!("reset {stream_id} {code}"),
+        Output::StopSending { stream_id, code } => format!("stop {stream_id} {code}"),
+        Output::CloseConnection { code } => format!("close {code}"),
+        Output::Request { stream_id, head } => format!("req {stream_id} {:?} {:?} {}", head.method, head.path, head.headers.len()),
+        Output::RequestBody { stream_id, data } => format!("body {stream_id} {data:?}"),
+        Output::RequestEnd { stream_id, trailers } => format!("end {stream_id} {}", trailers.len()),
+    }
+}
+
+/// The budgeted input calls (FD-7) output what the ghost-cost ones do. In plain Rust the budget is erased, so the test
+/// passes `Tracked::assume_new()` (tests are sanity checks and carry no claim, rule 10).
+#[test]
+fn budget_twins_agree() {
+    use vstd::prelude::Tracked;
+    enum Call {
+        Data(u64, Vec<u8>, bool),
+        Reset(u64),
+        Stop(u64),
+    }
+    let mut post = headers(&[
+        fl(":method", "POST"),
+        fl(":scheme", "https"),
+        fl(":authority", "example.com"),
+        fl(":path", "/"),
+    ]);
+    post.extend(frame(0x00, b"hi"));
+    post.extend(headers(&[fl("x-t", "1")]));
+    let calls = vec![
+        Call::Data(0, get("/a"), true),
+        Call::Data(4, headers(&[fl(":method", "CONNECT"), fl(":authority", "example.com:443")]), false),
+        Call::Data(4, frame(0x00, b"tunnel"), true),
+        Call::Data(8, post.clone(), false),
+        Call::Reset(8),
+        Call::Data(12, get("/b"), false),
+        Call::Stop(12),
+        Call::Data(16, headers(&[fl(":method", "GET"), fl(":scheme", "ftp"), fl(":authority", "a"), fl(":path", "/")]), true),
+        Call::Data(6, vec![0x21, 0x00], false),
+        Call::Reset(6),
+        Call::Stop(3),
+    ];
+    let mut old = ready(&[(0x06, 0x3f)]);
+    let mut new = ready(&[(0x06, 0x3f)]);
+    for (i, step) in calls.iter().enumerate() {
+        let (mut a, mut b) = (Vec::new(), Vec::new());
+        match step {
+            Call::Data(id, d, fin) => {
+                data(&mut old, *id, d, *fin, &mut a);
+                call(&mut b, |o| new.on_stream_data_b(*id, d, *fin, o, Tracked::assume_new()));
+            }
+            Call::Reset(id) => {
+                reset(&mut old, *id, 0, &mut a);
+                call(&mut b, |o| new.on_stream_reset_b(*id, 0, o, Tracked::assume_new()));
+            }
+            Call::Stop(id) => {
+                stop_sending(&mut old, *id, 0, &mut a);
+                call(&mut b, |o| new.on_stop_sending_b(*id, 0, o, Tracked::assume_new()));
+            }
+        }
+        let (a, b): (Vec<_>, Vec<_>) = (a.iter().map(desc).collect(), b.iter().map(desc).collect());
+        assert_eq!(a, b, "call {i}");
+        if i + 1 == calls.len() {
+            assert_eq!(a, vec![format!("close {H3_CLOSED_CRITICAL_STREAM}")]);
+        }
+    }
+}

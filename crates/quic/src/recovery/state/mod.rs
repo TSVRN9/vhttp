@@ -1,0 +1,697 @@
+//! `Recovery` (wt-6 D1, D7, D9, D11, D13, D18; plan Task 4): the per-path slots, the per-space PTO, loss-time, probe
+//! and accounting state, the backlog of detected batches (a FIFO ring of fixed capacity `N` = `MAX_RECORDS` made once in `new`, §6.6),
+//! and the teardown of discarded stores. Its view is `SpecRecovery`; its `wf` is `rec_inv` and `rec_acct` of the view
+//! plus the representation's own clauses, so every operation's view step is a `RecoveryApi` relation and
+//! `api::recovery_inv` carries the invariants across it.
+#![allow(unused_imports)]
+use vstd::prelude::*;
+
+use super::lost::*;
+use super::path_state::{PathCc, PathRtt};
+use super::pc::*;
+use super::slots::*;
+use crate::api::cost::*;
+use crate::api::recovery::*;
+use crate::api::recovery_inv::*;
+use crate::api_spec::conn_api::*;
+use crate::datagram::{PathId, MAX_DATAGRAM};
+use crate::path::MAX_PATHS;
+use crate::payload::PacketKind;
+use crate::sent::{RecFrame, SentRecord};
+#[cfg(verus_keep_ghost)]
+use crate::recovery::{sat_add, sat_shl};
+use byteq::avl::{Node, Tree};
+#[cfg(verus_keep_ghost)]
+use byteq::avl::{c_pop, seq, wf as avl_wf};
+use byteq::budget::{tick, Budget};
+use byteq::capvec::{CapVec, Slot, SlotType};
+
+mod backlog;
+mod helpers;
+mod mem;
+mod ops;
+mod pump;
+
+pub use helpers::*;
+pub use mem::*;
+
+verus! {
+
+/// T7: the bytes `mem_len` counts per record node, per frame descriptor and per FIFO slot. rustc checks each against
+/// the real layout at compile time (the `const` asserts after this block), so the counts are the allocations' sizes.
+pub open spec fn node_bytes() -> nat {
+    104
+}
+
+pub open spec fn frame_bytes() -> nat {
+    32
+}
+
+pub open spec fn fifo_slot_bytes() -> nat {
+    24
+}
+
+/// The FIFO's capacity: every batch holds a record, so at most `N` = `MAX_RECORDS` (`rec_inv`).
+pub const FIFO_CAP: usize = 1024;
+
+/// One detected batch (D18): its records not yet processed, in packet-number order, with their views.
+pub struct Batch {
+    pub tree: Tree<SentRecord>,
+    pub space: usize,
+    pub gen: u32,
+    pub lost: bool,
+    pub recs: Ghost<Seq<SpecRecord>>,
+    pub next: Ghost<nat>,
+}
+
+impl SlotType for Batch {
+
+}
+
+pub open spec fn bview(b: Batch) -> SpecRecBatch {
+    SpecRecBatch { lost: b.lost, space: b.space as nat, gen: b.gen, records: b.recs@, next: b.next@ }
+}
+
+/// A store or batch tree: a search tree of at most `N` exact records.
+pub open spec fn tree_ok(t: Tree<SentRecord>) -> bool {
+    &&& avl_wf(t)
+    &&& seq(t).len() <= MAX_RECORDS
+    &&& forall|j: int| 0 <= j < seq(t).len() ==> (#[trigger] seq(t)[j]).1.rec_ok()
+}
+
+/// The tree holds exactly the batch's unprocessed records.
+pub open spec fn bwf(b: Batch) -> bool {
+    &&& tree_ok(b.tree)
+    &&& b.next@ < b.recs@.len()
+    &&& seq(b.tree).len() + b.next@ == b.recs@.len()
+    &&& forall|j: int| 0 <= j < seq(b.tree).len() ==> rec_matches(#[trigger] seq(b.tree)[j].1, b.recs@[b.next@ + j])
+}
+
+/// The fold's key: only the epoch and the first sample time decide a candidate (`pc_eligible`).
+pub open spec fn cc_key(e: u32) -> SpecPathCc {
+    cc_init(e)
+}
+
+pub open spec fn rtt_key(f: Option<u64>) -> SpecPathRtt {
+    SpecPathRtt { first_sample_time: f, ..rtt_init() }
+}
+
+pub open spec fn slot_fold(s: PathSlot, pre: Seq<SpecRecord>) -> SpecRun {
+    pc_fold(pre, s.id, cc_key(s.cc@.epoch), rtt_key(s.rtt@.first_sample_time))
+}
+
+pub open spec fn blank_ok(b: Batch) -> bool {
+    b.tree is None
+}
+
+pub struct Recovery {
+    slots: [PathSlot; 4],
+    n: usize,
+    pto_count: u32,
+    loss_time: [Option<u64>; 3],
+    probes_owed: [u8; 3],
+    probe_first: Option<PacketKind>,
+    burst_sent: u64,
+    ack_only_last: [Option<(u64, u64, u64)>; 3],
+    mark_next: [bool; 3],
+    space_count: [u64; 3],
+    space_gen: [u32; 3],
+    records_total: u64,
+    /// D9: per space, its live lost batches in the backlog (`lost_pending` in O(1)).
+    lost_n: [u64; 3],
+    fifo: CapVec<Batch>,
+    head: usize,
+    len: usize,
+    /// The discarded Initial and Handshake stores (D11), freed a node per `pump_step`.
+    td0: Tree<SentRecord>,
+    td1: Tree<SentRecord>,
+}
+
+impl Recovery {
+    /// The ring's `j`-th batch.
+    pub closed spec fn at(&self, j: int) -> Batch {
+        self.fifo@[(self.head + j) % (FIFO_CAP as int)]
+    }
+
+    pub closed spec fn backlog_v(&self) -> Seq<SpecRecBatch> {
+        Seq::new(self.len as nat, |j: int| bview(self.at(j)))
+    }
+
+    pub closed spec fn v(&self) -> SpecRecovery {
+        SpecRecovery {
+            rtt: smap(self.slots@, self.n as nat, f_rtt()),
+            cc: smap(self.slots@, self.n as nat, f_cc()),
+            pto_count: self.pto_count,
+            loss_time: self.loss_time@,
+            probes_owed: self.probes_owed@.map_values(|x: u8| x as nat),
+            probe_first: self.probe_first,
+            burst_sent: self.burst_sent,
+            ack_only_last: self.ack_only_last@,
+            mark_next: self.mark_next@,
+            space_bytes: Seq::new(3, |k: int| smap(self.slots@, self.n as nat, f_sb(k))),
+            space_count: self.space_count@.map_values(|x: u64| x as nat),
+            space_gen: self.space_gen@,
+            records_total: self.records_total as nat,
+            backlog: self.backlog_v(),
+            teardown: seq(self.td0).len() + seq(self.td1).len(),
+        }
+    }
+
+    /// The front batch's processed records: the persistent-congestion folds' input.
+    pub closed spec fn prefix(&self) -> Seq<SpecRecord> {
+        if self.len > 0 {
+            self.at(0).recs@.take(self.at(0).next@ as int)
+        } else {
+            Seq::empty()
+        }
+    }
+
+    pub closed spec fn parts_ok(&self) -> bool {
+        &&& 1 <= self.n <= MAX_PATHS
+        &&& distinct(self.slots@, self.n as nat)
+        &&& self.fifo.wf()
+        &&& self.fifo@.len() == FIFO_CAP
+        &&& self.fifo.cap() == FIFO_CAP
+        &&& self.head < FIFO_CAP
+        &&& self.len <= FIFO_CAP
+        &&& forall|j: int| 0 <= j < self.len ==> #[trigger] bwf(self.at(j))
+        &&& forall|j: int| 1 <= j < self.len ==> (#[trigger] self.at(j)).next@ == 0
+        &&& forall|j: int|
+            0 <= j < FIFO_CAP && (j - self.head + FIFO_CAP) % (FIFO_CAP as int) >= self.len ==> #[trigger] blank_ok(self.fifo@[j])
+        &&& tree_ok(self.td0)
+        &&& tree_ok(self.td1)
+        &&& self.space_gen[0] == 0 ==> self.td0 is None
+        &&& self.space_gen[1] == 0 ==> self.td1 is None
+        &&& forall|i: int| 0 <= i < self.n ==> (#[trigger] self.slots@[i]).run@ == slot_fold(self.slots@[i], self.prefix())
+        &&& forall|i: int| 0 <= i < 3 ==> #[trigger] self.lost_n[i] == lost_cnt(self.backlog_v(), self.space_gen@, i as nat)
+    }
+
+    pub closed spec fn wf_r(&self) -> bool {
+        &&& rec_inv(self.v())
+        &&& rec_acct(self.v())
+        &&& self.parts_ok()
+    }
+
+    /// The slot of path `q`.
+    pub(in crate::recovery::state) fn find(&self, q: PathId, Tracked(b): Tracked<&mut Budget>) -> (i: usize)
+        requires
+            self.wf_r(),
+            self.v().cc.contains_key(q),
+            old(b).n() >= 5,
+        ensures
+            i < self.n,
+            self.slots@[i as int].id == q,
+            old(b).n() - final(b).n() <= 5,
+    {
+        proof {
+            lemma_smap_dom(self.slots@, self.n as nat, f_cc(), q);
+        }
+        find_slot(&self.slots, self.n, q, Tracked(b))
+    }
+
+    pub(in crate::recovery::state) fn blank() -> (r: Batch)
+        ensures
+            blank_ok(r),
+    {
+        Batch { tree: None, space: 0, gen: 0, lost: false, recs: Ghost(Seq::empty()), next: Ghost(0) }
+    }
+
+    pub(in crate::recovery::state) proof fn lemma_view_init(&self, first: PathId)
+        requires
+            self.n == 1,
+            self.slots@[0].id == first,
+            self.slots@[0].rtt@ == rtt_init(),
+            self.slots@[0].cc@ == cc_init(0),
+            self.slots@[0].touched@ == seq![false, false, false],
+            self.pto_count == 0,
+            self.loss_time@ == seq![None::<u64>, None, None],
+            self.probes_owed@ == seq![0u8, 0, 0],
+            self.probe_first is None,
+            self.burst_sent == 0,
+            self.ack_only_last@ == seq![None::<(u64, u64, u64)>, None, None],
+            self.mark_next@ == seq![false, false, false],
+            self.space_count@ == seq![0u64, 0, 0],
+            self.space_gen@ == seq![0u32, 0, 0],
+            self.records_total == 0,
+            self.len == 0,
+            self.td0 is None,
+            self.td1 is None,
+        ensures
+            self.v() == rec_init(first),
+    {
+        reveal_with_fuel(smap, 2);
+        let v = self.v();
+        let r = rec_init(first);
+        assert(v.rtt =~= r.rtt);
+        assert(v.cc =~= r.cc);
+        assert(v.loss_time =~= r.loss_time);
+        assert(v.probes_owed =~= r.probes_owed);
+        assert(v.ack_only_last =~= r.ack_only_last);
+        assert(v.mark_next =~= r.mark_next);
+        assert forall|k: int| 0 <= k < 3 implies #[trigger] smap(self.slots@, 1, f_sb(k)) == Map::<PathId, u64>::empty() by {
+            assert(!self.slots@[0].touched[k]);
+            assert(smap(self.slots@, 1, f_sb(k)) =~= Map::<PathId, u64>::empty());
+        }
+        assert(v.space_bytes =~= r.space_bytes);
+        assert(v.space_count =~= r.space_count);
+        assert(v.space_gen =~= r.space_gen);
+        assert(v.backlog =~= r.backlog);
+        assert(seq::<SentRecord>(None) =~= Seq::empty());
+    }
+
+    pub fn new(first: PathId, Tracked(b): Tracked<&mut Budget>) -> (r: Recovery)
+        requires
+            old(b).n() >= x_rec(0),
+        ensures
+            r.wf_r(),
+            r.v() == rec_init(first),
+            old(b).n() - final(b).n() <= x_rec(0),
+    {
+        proof {
+            lemma_rec_cost_values();
+        }
+        tick(Tracked(b), 1);
+        let s0 = PathSlot {
+            id: first,
+            rtt: PathRtt::new(),
+            cc: PathCc::new(0),
+            run: PcRun::new(),
+            bytes: [0, 0, 0],
+            touched: [false, false, false],
+        };
+        let slots = [s0, s0, s0, s0];
+        // `CapVec::new` writes every slot (R8).
+        tick(Tracked(b), (FIFO_CAP + 1) as u64);
+        let mut fifo: CapVec<Batch> = CapVec::new(FIFO_CAP);
+        let mut i: usize = 0;
+        while i < FIFO_CAP
+            invariant
+                i <= FIFO_CAP,
+                fifo.wf(),
+                fifo@.len() == i,
+                fifo.cap() == FIFO_CAP,
+                forall|j: int| 0 <= j < i ==> #[trigger] blank_ok(fifo@[j]),
+                old(b).n() >= 0x1_0000,
+                old(b).n() - b.n() == FIFO_CAP + 2 + i,
+            decreases FIFO_CAP - i,
+        {
+            tick(Tracked(b), 1);
+            fifo.push(Self::blank());
+            i = i + 1;
+        }
+        let r = Recovery {
+            slots,
+            n: 1,
+            pto_count: 0,
+            loss_time: [None, None, None],
+            probes_owed: [0, 0, 0],
+            probe_first: None,
+            burst_sent: 0,
+            ack_only_last: [None, None, None],
+            mark_next: [false, false, false],
+            space_count: [0, 0, 0],
+            space_gen: [0, 0, 0],
+            records_total: 0,
+            lost_n: [0, 0, 0],
+            fifo,
+            head: 0,
+            len: 0,
+            td0: None,
+            td1: None,
+        };
+        proof {
+            assert(r.loss_time@ =~= seq![None::<u64>, None, None]);
+            assert(r.probes_owed@ =~= seq![0u8, 0, 0]);
+            assert(r.ack_only_last@ =~= seq![None::<(u64, u64, u64)>, None, None]);
+            assert(r.mark_next@ =~= seq![false, false, false]);
+            assert(r.space_count@ =~= seq![0u64, 0, 0]);
+            assert(r.space_gen@ =~= seq![0u32, 0, 0]);
+            assert(r.slots@[0].touched@ =~= seq![false, false, false]);
+            r.lemma_view_init(first);
+            lemma_init_acct(first);
+            assert(r.prefix() =~= Seq::<SpecRecord>::empty());
+            assert(r.backlog_v() =~= Seq::<SpecRecBatch>::empty());
+            assert(seq::<SentRecord>(None) =~= Seq::empty());
+            assert forall|j: int|
+                0 <= j < FIFO_CAP && (j - r.head + FIFO_CAP) % (FIFO_CAP as int) >= r.len implies #[trigger] blank_ok(r.fifo@[j]) by {}
+        }
+        r
+    }
+
+    /// Slot `i`'s view entries.
+    pub(in crate::recovery::state) proof fn lemma_slot(&self, i: int)
+        requires
+            self.parts_ok(),
+            0 <= i < self.n,
+        ensures
+            self.v().cc.contains_key(self.slots@[i].id),
+            self.v().rtt.contains_key(self.slots@[i].id),
+            self.v().cc[self.slots@[i].id] == self.slots@[i].cc@,
+            self.v().rtt[self.slots@[i].id] == self.slots@[i].rtt@,
+    {
+        lemma_smap_get(self.slots@, self.n as nat, f_cc(), i);
+        lemma_smap_get(self.slots@, self.n as nat, f_rtt(), i);
+    }
+
+    /// `lost_pending` from the per-space counts.
+    pub(in crate::recovery::state) proof fn lemma_lost(&self)
+        requires
+            self.wf_r(),
+        ensures
+            lost_pending(self.v()) == (self.lost_n[0] + self.lost_n[1] + self.lost_n[2] > 0),
+    {
+        lemma_lost_pending(self.v());
+    }
+
+    pub fn has_backlog(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf_r(),
+            old(b).n() >= x_rec(0),
+        ensures
+            r == rec_has_backlog(self.v()),
+            old(b).n() - final(b).n() <= x_rec(0),
+    {
+        proof {
+            lemma_rec_cost_values();
+            lemma_tree_len(self.td0);
+            lemma_tree_len(self.td1);
+        }
+        tick(Tracked(b), 1);
+        self.len > 0 || self.td0.is_some() || self.td1.is_some()
+    }
+
+    pub fn send_room(&self, q: PathId, Tracked(b): Tracked<&mut Budget>) -> (r: u64)
+        requires
+            self.wf_r(),
+            self.v().cc.contains_key(q),
+            old(b).n() >= x_rec(0),
+        ensures
+            r == send_room_spec(self.v(), q),
+            old(b).n() - final(b).n() <= x_rec(0),
+    {
+        proof {
+            lemma_rec_cost_values();
+            self.lemma_lost();
+        }
+        tick(Tracked(b), 1);
+        let i = self.find(q, Tracked(b));
+        proof {
+            self.lemma_slot(i as int);
+        }
+        if self.records_total >= N_DATA {
+            return 0;
+        }
+        let c = self.slots[i].cc.cwnd();
+        let bif = self.slots[i].cc.bif();
+        let lp = self.lost_n[0] > 0 || self.lost_n[1] > 0 || self.lost_n[2] > 0;
+        let gate = if lp {
+            let h = if c / 2 >= MIN_CWND {
+                c / 2
+            } else {
+                MIN_CWND
+            };
+            if c <= h {
+                c
+            } else {
+                h
+            }
+        } else {
+            c
+        };
+        let w = if gate >= bif {
+            gate - bif
+        } else {
+            0
+        };
+        let u = if BURST >= self.burst_sent {
+            BURST - self.burst_sent
+        } else {
+            0
+        };
+        if w <= u {
+            w
+        } else {
+            u
+        }
+    }
+
+    pub fn probe_ok(&self, budget: u64, min_len: u64, validated: bool, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf_r(),
+            old(b).n() >= x_rec(0),
+        ensures
+            r == probe_ok_spec(self.v(), budget, min_len, validated),
+            old(b).n() - final(b).n() <= x_rec(0),
+    {
+        proof {
+            lemma_rec_cost_values();
+        }
+        tick(Tracked(b), 1);
+        self.records_total < MAX_RECORDS && (validated || budget >= min_len)
+    }
+
+    pub fn loss_delay(&self, active: PathId, Tracked(b): Tracked<&mut Budget>) -> (r: u64)
+        requires
+            self.wf_r(),
+            self.v().rtt.contains_key(active),
+            old(b).n() >= x_rec(0),
+        ensures
+            r == loss_delay_spec(self.v().rtt[active]),
+            r >= K_GRANULARITY_US,
+            old(b).n() - final(b).n() <= x_rec(0),
+    {
+        proof {
+            lemma_rec_cost_values();
+        }
+        tick(Tracked(b), 1);
+        let i = self.find(active, Tracked(b));
+        proof {
+            self.lemma_slot(i as int);
+        }
+        self.slots[i].rtt.loss_delay()
+    }
+
+    pub fn pto_period(&self, k: PacketKind, active: PathId, mad: u64, Tracked(b): Tracked<&mut Budget>) -> (r: u64)
+        requires
+            self.wf_r(),
+            self.v().rtt.contains_key(active),
+            old(b).n() >= x_rec(0),
+        ensures
+            r == pto_period_spec(self.v(), active, k, mad),
+            r >= K_GRANULARITY_US,
+            old(b).n() - final(b).n() <= x_rec(0),
+    {
+        proof {
+            lemma_rec_cost_values();
+        }
+        tick(Tracked(b), 1);
+        let i = self.find(active, Tracked(b));
+        proof {
+            self.lemma_slot(i as int);
+        }
+        let base = self.slots[i].rtt.base(mad, k);
+        let mut d = base;
+        let mut j: u32 = 0;
+        while j < self.pto_count
+            invariant
+                self.wf_r(),
+                j <= self.pto_count <= MAX_PTO_SHIFT,
+                d == sat_shl(base, j as nat),
+                old(b).n() >= 0x1_0000,
+                old(b).n() - b.n() <= 6 + j,
+            decreases self.pto_count - j,
+        {
+            tick(Tracked(b), 1);
+            d = d.saturating_add(d);
+            j = j + 1;
+        }
+        proof {
+            crate::recovery::lemma_shl_grows(base, 0, self.pto_count as nat);
+        }
+        d
+    }
+
+    /// Slot `i` replaced by `x` (same id): the maps change at that id only.
+    pub(in crate::recovery::state) proof fn lemma_set_slot(old: &Recovery, new: &Recovery, i: int, x: PathSlot)
+        requires
+            old.parts_ok(),
+            0 <= i < old.n,
+            x.id == old.slots@[i].id,
+            new.slots@ == old.slots@.update(i, x),
+            new.n == old.n,
+        ensures
+            distinct(new.slots@, new.n as nat),
+            smap(new.slots@, new.n as nat, f_cc()) == smap(old.slots@, old.n as nat, f_cc()).insert(x.id, x.cc@),
+            smap(new.slots@, new.n as nat, f_rtt()) == smap(old.slots@, old.n as nat, f_rtt()).insert(x.id, x.rtt@),
+            x.rtt@ == old.slots@[i].rtt@ ==> smap(new.slots@, new.n as nat, f_rtt()) == smap(
+                old.slots@,
+                old.n as nat,
+                f_rtt(),
+            ),
+            forall|k: int|
+                0 <= k < 3 ==> #[trigger] smap(new.slots@, new.n as nat, f_sb(k)) == if x.touched[k] {
+                    smap(old.slots@, old.n as nat, f_sb(k)).insert(x.id, x.bytes[k])
+                } else {
+                    smap(old.slots@, old.n as nat, f_sb(k)).remove(x.id)
+                },
+            forall|k: int|
+                0 <= k < 3 && x.touched[k] == old.slots@[i].touched[k] && x.bytes[k] == old.slots@[i].bytes[k] ==> #[trigger] smap(
+                    new.slots@,
+                    new.n as nat,
+                    f_sb(k),
+                ) == smap(old.slots@, old.n as nat, f_sb(k)),
+    {
+        let n = old.n as nat;
+        lemma_smap_update(old.slots@, n, f_cc(), i, x);
+        lemma_smap_update(old.slots@, n, f_rtt(), i, x);
+        assert(distinct(new.slots@, n)) by {
+            assert forall|a: int, c: int| 0 <= a < c < n implies (#[trigger] new.slots@[a]).id != (
+            #[trigger] new.slots@[c]).id by {
+                assert(new.slots@[a].id == old.slots@[a].id && new.slots@[c].id == old.slots@[c].id);
+            }
+        }
+        if x.rtt@ == old.slots@[i].rtt@ {
+            lemma_smap_get(old.slots@, n, f_rtt(), i);
+            assert(smap(old.slots@, n, f_rtt()).insert(x.id, x.rtt@) =~= smap(old.slots@, n, f_rtt()));
+        }
+        assert forall|k: int| 0 <= k < 3 implies #[trigger] smap(new.slots@, n, f_sb(k)) == if x.touched[k] {
+            smap(old.slots@, n, f_sb(k)).insert(x.id, x.bytes[k])
+        } else {
+            smap(old.slots@, n, f_sb(k)).remove(x.id)
+        } by {
+            lemma_smap_update(old.slots@, n, f_sb(k), i, x);
+        }
+        {
+            assert forall|k: int|
+                0 <= k < 3 && x.touched[k] == old.slots@[i].touched[k] && x.bytes[k] == old.slots@[i].bytes[k] implies #[trigger] smap(
+                new.slots@,
+                n,
+                f_sb(k),
+            ) == smap(old.slots@, n, f_sb(k)) by {
+                lemma_smap_update(old.slots@, n, f_sb(k), i, x);
+                lemma_smap_get(old.slots@, n, f_sb(k), i);
+                if x.touched[k] {
+                    assert(smap(old.slots@, n, f_sb(k)).insert(x.id, x.bytes[k]) =~= smap(old.slots@, n, f_sb(k)));
+                } else {
+                    assert(smap(old.slots@, n, f_sb(k)).remove(x.id) =~= smap(old.slots@, n, f_sb(k)));
+                }
+            }
+        }
+    }
+
+    /// The view's map and sequence fields read only the slots, the ring and the teardown.
+    pub(in crate::recovery::state) proof fn lemma_v_frame(old: &Recovery, new: &Recovery)
+        requires
+            new.slots == old.slots,
+            new.n == old.n,
+            new.fifo == old.fifo,
+            new.head == old.head,
+            new.len == old.len,
+            new.td0 == old.td0,
+            new.td1 == old.td1,
+        ensures
+            new.v().rtt == old.v().rtt,
+            new.v().cc == old.v().cc,
+            new.v().space_bytes == old.v().space_bytes,
+            new.v().backlog == old.v().backlog,
+            new.v().teardown == old.v().teardown,
+            new.prefix() == old.prefix(),
+    {
+        assert(new.v().space_bytes =~= old.v().space_bytes);
+        assert(new.backlog_v() =~= old.backlog_v());
+    }
+
+    /// `parts_ok` reads only the slots, the ring, the teardown, the generations and the lost counts.
+    pub(in crate::recovery::state) proof fn lemma_parts_frame(old: &Recovery, new: &Recovery)
+        requires
+            old.parts_ok(),
+            new.slots == old.slots,
+            new.n == old.n,
+            new.fifo == old.fifo,
+            new.head == old.head,
+            new.len == old.len,
+            new.td0 == old.td0,
+            new.td1 == old.td1,
+            new.space_gen == old.space_gen,
+            new.lost_n == old.lost_n,
+        ensures
+            new.parts_ok(),
+    {
+        Self::lemma_v_frame(old, new);
+        assert forall|j: int| 0 <= j < new.len implies #[trigger] bwf(new.at(j)) by {
+            assert(new.at(j) == old.at(j));
+        }
+        assert forall|j: int| 1 <= j < new.len implies (#[trigger] new.at(j)).next@ == 0 by {
+            assert(new.at(j) == old.at(j));
+        }
+        assert(new.backlog_v() =~= old.backlog_v());
+    }
+
+    /// `parts_ok` after slot `i` is replaced by `x` (same id) whose fold still matches the prefix.
+    pub(in crate::recovery::state) proof fn lemma_parts_slot(old: &Recovery, new: &Recovery, i: int, x: PathSlot)
+        requires
+            old.parts_ok(),
+            0 <= i < old.n,
+            x.id == old.slots@[i].id,
+            new.slots@ == old.slots@.update(i, x),
+            new.n == old.n,
+            new.fifo == old.fifo,
+            new.head == old.head,
+            new.len == old.len,
+            new.td0 == old.td0,
+            new.td1 == old.td1,
+            new.space_gen == old.space_gen,
+            new.lost_n == old.lost_n,
+            x.run@ == slot_fold(x, old.prefix()),
+        ensures
+            new.parts_ok(),
+    {
+        Self::lemma_set_slot(old, new, i, x);
+        assert forall|j: int| 0 <= j < new.len implies #[trigger] bwf(new.at(j)) by {
+            assert(new.at(j) == old.at(j));
+        }
+        assert forall|j: int| 1 <= j < new.len implies (#[trigger] new.at(j)).next@ == 0 by {
+            assert(new.at(j) == old.at(j));
+        }
+        assert(new.backlog_v() =~= old.backlog_v());
+        assert(new.prefix() == old.prefix());
+        assert forall|j: int| 0 <= j < new.n implies (#[trigger] new.slots@[j]).run@ == slot_fold(
+            new.slots@[j],
+            new.prefix(),
+        ) by {
+            if j != i {
+                assert(new.slots@[j] == old.slots@[j]);
+            }
+        }
+    }
+
+    /// `f == Some(k)` (`PacketKind` has no `PartialEq`).
+    pub(in crate::recovery::state) fn first_is(f: Option<PacketKind>, k: PacketKind) -> (r: bool)
+        ensures
+            r == (f == Some(k)),
+    {
+        match f {
+            Some(p) => Self::idx(p) == Self::idx(k),
+            None => false,
+        }
+    }
+
+    pub(in crate::recovery::state) fn idx(k: PacketKind) -> (i: usize)
+        ensures
+            i == sp(k),
+            i < 3,
+    {
+        match k {
+            PacketKind::Initial => 0,
+            PacketKind::Handshake => 1,
+            PacketKind::OneRtt => 2,
+        }
+    }
+
+}
+
+} // verus!
+// The sizes `node_bytes`, `frame_bytes` and `fifo_slot_bytes` state (T7), checked by rustc.
+const _: () = assert!(core::mem::size_of::<Node<SentRecord>>() == 104);
+const _: () = assert!(core::mem::size_of::<RecFrame>() == 32);
+const _: () = assert!(core::mem::size_of::<Slot<Batch>>() == 24);
