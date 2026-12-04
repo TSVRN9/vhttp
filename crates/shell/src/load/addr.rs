@@ -590,8 +590,25 @@ pub fn addr(s: &[u8]) -> (r: Option<Addr>)
             Some(x) => spec_addr(s@) == Some(x),
         },
 {
+    if s.len() > 0 && s[0] == 91 {
+        addr6(s)
+    } else {
+        addr4(s)
+    }
+}
+
+/// `spec_addr`'s bracketed IPv6 branch.
+fn addr6(s: &[u8]) -> (r: Option<Addr>)
+    requires
+        s@.len() > 0 && s@[0] == 91,
+    ensures
+        match r {
+            None => spec_addr(s@) is None,
+            Some(x) => spec_addr(s@) == Some(x),
+        },
+{
     let n = s.len();
-    if n > 0 && s[0] == 91 {
+    {
         let Some(k) = find(s, 1, n, 93) else {
             return None;
         };
@@ -629,7 +646,21 @@ pub fn addr(s: &[u8]) -> (r: Option<Addr>)
             lemma_addr_with(b, q);
         }
         Some(Addr { b })
-    } else {
+    }
+}
+
+/// `spec_addr`'s dotted IPv4 branch.
+fn addr4(s: &[u8]) -> (r: Option<Addr>)
+    requires
+        !(s@.len() > 0 && s@[0] == 91),
+    ensures
+        match r {
+            None => spec_addr(s@) is None,
+            Some(x) => spec_addr(s@) == Some(x),
+        },
+{
+    let n = s.len();
+    {
         let Some(p1) = find(s, 0, n, 46) else {
             return None;
         };

@@ -768,6 +768,48 @@ fn scheme_x(s: &SigAlg, pss: bool) -> (r: Option<u16>)
     }
 }
 
+/// Certificate `j`'s issuer octets equal certificate `j + 1`'s subject octets.
+pub open spec fn link(chain: Seq<Vec<u8>>, v: Seq<CertInfo>, j: int) -> bool {
+    chain[j]@.subrange(v[j]@.issuer_s, v[j]@.issuer_e) == chain[j + 1]@.subrange(v[j + 1]@.subject_s, v[j + 1]@.subject_e)
+}
+
+proof fn lemma_link(chain: Seq<Vec<u8>>, v: Seq<CertInfo>, j: int)
+    requires
+        ranges_wf(chain, v),
+        0 <= j < v.len() - 1,
+    ensures
+        link(chain, v, j) == (cinfo(chain, v)[j].issuer == cinfo(chain, v)[j + 1].subject),
+{
+}
+
+proof fn lemma_links_order(chain: Seq<Vec<u8>>, v: Seq<CertInfo>)
+    requires
+        ranges_wf(chain, v),
+        forall|j: int| 0 <= j < v.len() - 1 ==> #[trigger] link(chain, v, j),
+    ensures
+        order_ok(cinfo(chain, v)),
+{
+    reveal(order_ok);
+    assert forall|j: int| 0 <= j < cinfo(chain, v).len() - 1 implies (#[trigger] cinfo(chain, v)[j]).issuer == cinfo(
+        chain,
+        v,
+    )[j + 1].subject by {
+        lemma_link(chain, v, j);
+    }
+}
+
+proof fn lemma_break_order(chain: Seq<Vec<u8>>, v: Seq<CertInfo>, j: int)
+    requires
+        ranges_wf(chain, v),
+        0 <= j < v.len() - 1,
+        !link(chain, v, j),
+    ensures
+        !order_ok(cinfo(chain, v)),
+{
+    reveal(order_ok);
+    lemma_link(chain, v, j);
+}
+
 /// `order_ok` of the parsed chain.
 fn order_x(chain: &Vec<Vec<u8>>, v: &Vec<CertInfo>) -> (r: bool)
     requires
@@ -776,7 +818,6 @@ fn order_x(chain: &Vec<Vec<u8>>, v: &Vec<CertInfo>) -> (r: bool)
     ensures
         r == order_ok(cinfo(chain@, v@)),
 {
-    reveal(order_ok);
     let last = v.len() - 1;
     let mut i: usize = 0;
     while i < last
@@ -784,9 +825,7 @@ fn order_x(chain: &Vec<Vec<u8>>, v: &Vec<CertInfo>) -> (r: bool)
             ranges_wf(chain@, v@),
             last == v@.len() - 1,
             i <= last,
-            forall|j: int|
-                0 <= j < i ==> (#[trigger] chain@[j]@.subrange(v@[j]@.issuer_s, v@[j]@.issuer_e)) == chain@[j
-                    + 1]@.subrange(v@[j + 1]@.subject_s, v@[j + 1]@.subject_e),
+            forall|j: int| 0 <= j < i ==> #[trigger] link(chain@, v@, j),
         decreases last - i,
     {
         let a = &v[i];
@@ -797,23 +836,14 @@ fn order_x(chain: &Vec<Vec<u8>>, v: &Vec<CertInfo>) -> (r: bool)
         }
         if !cross_eq(chain[i].as_slice(), a.issuer_s, a.issuer_e, chain[i + 1].as_slice(), b.subject_s, b.subject_e) {
             proof {
-                reveal(order_ok);
-                let c = cinfo(chain@, v@);
-                assert(c[i as int].issuer == chain@[i as int]@.subrange(v@[i as int]@.issuer_s, v@[i as int]@.issuer_e));
-                assert(c[i + 1].subject == chain@[i + 1]@.subrange(v@[i + 1]@.subject_s, v@[i + 1]@.subject_e));
+                lemma_break_order(chain@, v@, i as int);
             }
             return false;
         }
         i += 1;
     }
     proof {
-        let c = cinfo(chain@, v@);
-        assert forall|j: int| 0 <= j < c.len() - 1 implies (#[trigger] c[j]).issuer == c[j + 1].subject by {
-            assert(chain@[j]@.subrange(v@[j]@.issuer_s, v@[j]@.issuer_e) == chain@[j + 1]@.subrange(
-                v@[j + 1]@.subject_s,
-                v@[j + 1]@.subject_e,
-            ));
-        }
+        lemma_links_order(chain@, v@);
     }
     true
 }
