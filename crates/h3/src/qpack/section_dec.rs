@@ -146,8 +146,8 @@ pub open spec fn va_ok(a: ValAuto, q: Seq<u8>, t: Option<Seq<u8>>) -> bool {
             a.acc as nat
         },
     }
-    &&& a.eq == match t {
-        Some(w) => q.len() <= w.len() && q == w.take(q.len() as int),
+    &&& match t {
+        Some(w) => a.eq == (q.len() <= w.len() && q == w.take(q.len() as int)),
         None => true,
     }
 }
@@ -184,6 +184,33 @@ proof fn lemma_trailing_le(q: Seq<u8>)
 {
     if q.len() > 0 {
         lemma_trailing_le(q.drop_last());
+    }
+}
+
+/// `q.push(c)` is a prefix of `w` exactly when `q` is and `w`'s next byte is `c`.
+proof fn lemma_prefix_push(q: Seq<u8>, c: u8, w: Seq<u8>)
+    ensures
+        (q.push(c).len() <= w.len() && q.push(c) == w.take(q.push(c).len() as int)) == (q.len() <= w.len() && q
+            == w.take(q.len() as int) && q.len() < w.len() && w[q.len() as int] == c),
+{
+    let q2 = q.push(c);
+    if q2.len() <= w.len() && q2 == w.take(q2.len() as int) {
+        assert(q =~= w.take(q.len() as int)) by {
+            assert forall|j: int| 0 <= j < q.len() implies q[j] == w.take(q.len() as int)[j] by {
+                assert(q[j] == q2[j]);
+                assert(q2[j] == w.take(q2.len() as int)[j]);
+            }
+        }
+        assert(q2[q.len() as int] == w.take(q2.len() as int)[q.len() as int]);
+    }
+    if q.len() <= w.len() && q == w.take(q.len() as int) && q.len() < w.len() && w[q.len() as int] == c {
+        assert(q2 =~= w.take(q2.len() as int)) by {
+            assert forall|j: int| 0 <= j < q2.len() implies q2[j] == w.take(q2.len() as int)[j] by {
+                if j < q.len() {
+                    assert(q[j] == w.take(q.len() as int)[j]);
+                }
+            }
+        }
     }
 }
 
@@ -265,45 +292,32 @@ fn va_push(a: &mut ValAuto, c: u8, tb: Option<u8>, Ghost(q): Ghost<Seq<u8>>, Gho
         Some(x) => x == c,
         None => false,
     };
+    let ghost e0 = a.eq;
     proof {
-        if let Some(w) = t {
-            if q.len() < w.len() {
-                assert(tb == Some(w[q.len() as int]));
-                assert(m == (w[q.len() as int] == c));
-                if q2.len() <= w.len() && q2 == w.take(q2.len() as int) {
-                    assert(q =~= w.take(q.len() as int)) by {
-                        assert forall|j: int| 0 <= j < q.len() implies q[j] == w.take(q.len() as int)[j] by {
-                            assert(q[j] == q2[j]);
-                            assert(q2[j] == w.take(q2.len() as int)[j]);
-                        }
-                    }
-                    assert(q2[q.len() as int] == w.take(q2.len() as int)[q.len() as int]);
+        match t {
+            Some(w) => {
+                lemma_prefix_push(q, c, w);
+                assert(e0 == (q.len() <= w.len() && q == w.take(q.len() as int)));
+                if q.len() < w.len() {
+                    assert(tb == Some(w[q.len() as int]));
+                    assert(m == (w[q.len() as int] == c));
+                } else {
+                    assert(tb is None);
+                    assert(!m);
                 }
-                if a.eq && m {
-                    assert(q2 =~= w.take(q2.len() as int)) by {
-                        assert forall|j: int| 0 <= j < q2.len() implies q2[j] == w.take(q2.len() as int)[j] by {
-                            if j < q.len() {
-                                assert(q[j] == w.take(q.len() as int)[j]);
-                            }
-                        }
-                    }
-                }
-            } else {
-                assert(!m);
-            }
+                assert((e0 && m) == (q2.len() <= w.len() && q2 == w.take(q2.len() as int)));
+            },
+            None => {},
         }
     }
     a.eq = a.eq && m;
+    assert(a.eq == (e0 && m));
     a.n = a.n + 1;
     proof {
         assert(value_run(value_init(), q2) == ValueS { n: a.n as nat, ok: a.vok, first: a.first, last: a.last });
         assert(af_run(af_init(), q2) == AfS { n: a.n as nat, d: a.d as nat, pre: a.pre, noat: a.noat });
         assert(cl_run(cl_init(), q2).digits == a.digits);
         assert(cl_run(cl_init(), q2).n == a.n as nat);
-        assert(a.eq == match t {
-            Some(w) => q2.len() <= w.len() && q2 == w.take(q2.len() as int),
-            None => true,
-        });
         assert(cl_run(cl_init(), q2).acc == if a.big {
             cl_cap() as nat
         } else {

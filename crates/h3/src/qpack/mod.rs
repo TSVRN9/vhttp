@@ -7,4 +7,5 @@ pub mod field_section;
 pub mod instructions;
 pub mod section;
 pub mod section_thm;
+pub mod section_dec;
 pub mod static_sum;
