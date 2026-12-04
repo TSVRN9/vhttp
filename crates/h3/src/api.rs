@@ -44,11 +44,13 @@ pub open spec fn h3_close_codes_ok(o: Seq<SpecOutput>) -> bool {
 
 /// Our own limit on a response's size: a field section or body no frame length can carry (RFC 9000 §16: a varint
 /// holds at most 62 bits). The encoded section is at most `fields_size + 2` (a line's prefixes fit its 32-byte
-/// overhead; the section prefix is 2 bytes), so this is where `write_response` cannot encode it.
+/// overhead; the section prefix is 2 bytes), so this is where `write_response` cannot encode it; or a response whose
+/// two frames together cannot be held in memory (`h3_resp_wire_over`: more than `usize::MAX` bytes; ruling G2).
 pub open spec fn h3_resp_too_long(r: SpecResponse) -> bool {
     ||| r.headers.len() >= usize::MAX
     ||| fields_size(resp_fields(r)) + 2 > VARINT_MAX
     ||| r.body.len() > VARINT_MAX
+    ||| h3_resp_wire_over(r)
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9114#section-4.1
