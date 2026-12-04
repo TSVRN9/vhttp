@@ -3,7 +3,7 @@ use vstd::prelude::*;
 
 verus! {
 
-// Bounds the SETTINGS frame and the peer control stream's buffer (`h3::uni::UNI_BUF_CAP`).
+// Bounds the SETTINGS frame (the pair machine's 512 pairs; `h3::uni::UNI_BUF_CAP` is its ghost bound, nothing is buffered).
 /// A larger SETTINGS frame is a connection error H3_EXCESSIVE_LOAD, decided from its header.
 pub const MAX_SETTINGS_FRAME: u64 = 1024;
 

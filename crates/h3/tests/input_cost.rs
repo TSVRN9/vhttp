@@ -4,7 +4,7 @@
 //! bytes, and, for the call that completes a buffered frame of `f` bytes, `fa·f + COST_B` more (`per_call_ok`): `fa` is
 //! `H3_F` for a request stream's frame (QPACK decode expands it), `COST_A` elsewhere.
 //! None is ignored; Task 1 committed them against the pre-9b3 code.
-use h3::conn::{H3Conn, Output, MAX_OUTS};
+use h3::legacy_conn::{LegacyH3Conn, Output, MAX_OUTS};
 use h3::frame::serialize_frame_header;
 use h3::message::RequestHead;
 use h3::qpack::field_section::FieldLine;
@@ -460,7 +460,7 @@ fn feed_uni(b: &[u8], step: usize, tag: &'static str, done: impl Fn(usize, usize
     for (i, ch) in b.chunks(step).enumerate() {
         let mut ev = CapVec::new(0);
         r.call(tag, ch.len(), done(i * step, ch.len()), || {
-            // `H3Conn::uni_data`'s per-call event capacity, allocated in the call.
+            // `LegacyH3Conn::uni_data`'s per-call event capacity, allocated in the call.
             let mut e = CapVec::new(ch.len() / 3 + 1);
             assert_eq!(s.on_data(ch, false, &mut seen, &mut e).0, Ok(()));
             ev = e;
@@ -539,8 +539,8 @@ fn qpack_bytewise() {
 // ------------------------------------------------------------------ the connection
 
 /// The client's control stream (2) with an empty SETTINGS, on a started connection.
-fn ready() -> H3Conn {
-    let mut c = H3Conn::new();
+fn ready() -> LegacyH3Conn {
+    let mut c = LegacyH3Conn::new();
     let mut out = Vec::new();
     c.start(&mut out);
     let mut b = vec![0x00];
@@ -557,7 +557,7 @@ fn stream_table_flat() {
     let mut r = Run::default();
     let fr = headers(&[]);
     let n = 100u64;
-    // `held` is 0: H3Conn exposes no buffered count, and nothing is buffered after a whole frame (the strictest
+    // `held` is 0: LegacyH3Conn exposes no buffered count, and nothing is buffered after a whole frame (the strictest
     // queue allowance).
     for i in 0..n {
         let mut out = CapVec::new(MAX_OUTS);

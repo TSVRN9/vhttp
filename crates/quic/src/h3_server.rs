@@ -1,7 +1,7 @@
-//! The HTTP/3 server connection over QUIC: `Connection`'s stream events go to `H3Conn`, in order and
-//! one call each, and `H3Conn`'s outputs go back to `Connection`'s streams.
+//! The HTTP/3 server connection over QUIC: `Connection`'s stream events go to `LegacyH3Conn`, in order and
+//! one call each, and `LegacyH3Conn`'s outputs go back to `Connection`'s streams.
 //!
-//! `H3Conn` emits whole writes and `stream_write` takes a prefix, so unaccepted bytes wait in a FIFO
+//! `LegacyH3Conn` emits whole writes and `stream_write` takes a prefix, so unaccepted bytes wait in a FIFO
 //! with an offset. `send_response` is refused (`Busy`) while anything waits, so h3 never commits a
 //! response that can't be buffered. h3's own answers (a 501 or 421) queue regardless. By construction,
 //! not proof: h3 answers a stream at most once, and an answer leaves the queue when the stream's
@@ -18,7 +18,7 @@ use wire::varint::VARINT_MAX;
 use h3::codes::*;
 // Glob: the specs here exist only in ghost code, which a plain `cargo build` erases.
 #[allow(unused_imports)]
-use h3::conn::*;
+use h3::legacy_conn::*;
 use h3::limits::MIN_PEER_UNI_STREAMS;
 use h3::message::Response;
 
@@ -83,7 +83,7 @@ proof fn lemma_app_trans(a0: Seq<AppEvent>, a1: Seq<AppEvent>, a2: Seq<AppEvent>
 /// `h0` to `h1` and `o0` to `o1` meet the ensures of this event's h3 method. Where h3's ensures say
 /// nothing more than `step` and `frame` (a Reset on a stream id ending in 1 or 3, or a StopSending on
 /// a stream that already can't be answered), a skipped call would also meet them.
-pub open spec fn one_call(h0: H3Conn, h1: H3Conn, e: SpecStreamEvent, o0: Seq<Output>, o1: Seq<Output>) -> bool {
+pub open spec fn one_call(h0: LegacyH3Conn, h1: LegacyH3Conn, e: SpecStreamEvent, o0: Seq<Output>, o1: Seq<Output>) -> bool {
     match e {
         SpecStreamEvent::Data { id, data, fin } => {
             &&& step(h0, h1, o0, o1)
@@ -114,13 +114,13 @@ pub open spec fn one_call(h0: H3Conn, h1: H3Conn, e: SpecStreamEvent, o0: Seq<Ou
 }
 
 /// `evs`, in order, each meet `one_call`, taking `h0` to `h1`.
-pub open spec fn fed(h0: H3Conn, evs: Seq<SpecStreamEvent>, h1: H3Conn) -> bool
+pub open spec fn fed(h0: LegacyH3Conn, evs: Seq<SpecStreamEvent>, h1: LegacyH3Conn) -> bool
     decreases evs.len(),
 {
     if evs.len() == 0 {
         h1 == h0
     } else {
-        exists|hm: H3Conn, o0: Seq<Output>, o1: Seq<Output>|
+        exists|hm: LegacyH3Conn, o0: Seq<Output>, o1: Seq<Output>|
             #[trigger] one_call(hm, h1, evs.last(), o0, o1) && fed(h0, evs.drop_last(), hm)
     }
 }
@@ -288,7 +288,7 @@ fn kept(v: Vec<Pending>, id: u64) -> (r: Vec<Pending>)
 /// A QUIC connection and the HTTP/3 connection on top of it.
 pub struct H3Server {
     conn: Connection,
-    h3: H3Conn,
+    h3: LegacyH3Conn,
     started: bool,
     pending: Vec<Pending>,
     /// Per stream, every byte of the `StreamWrite`s `apply` was given. `feed` and `send_response`
@@ -329,7 +329,7 @@ impl H3Server {
         self.conn
     }
 
-    pub closed spec fn h3_spec(&self) -> H3Conn {
+    pub closed spec fn h3_spec(&self) -> LegacyH3Conn {
         self.h3
     }
 
@@ -383,7 +383,7 @@ impl H3Server {
             !s.started_spec(),
             s.idle_spec(),
     {
-        let h3 = H3Conn::new();
+        let h3 = LegacyH3Conn::new();
         let s = H3Server {
             conn,
             h3,
@@ -1145,7 +1145,7 @@ impl H3Server {
                 event_views(old(self).conn_spec().events_spec()),
                 final(self).h3_spec(),
             ),
-            !old(self).started_spec() && final(self).started_spec() ==> exists|hs: H3Conn|
+            !old(self).started_spec() && final(self).started_spec() ==> exists|hs: LegacyH3Conn|
                 #[trigger] hs.ctrl_bytes() == ctrl_preamble() && fed(
                     hs,
                     event_views(old(self).conn_spec().events_spec()),
