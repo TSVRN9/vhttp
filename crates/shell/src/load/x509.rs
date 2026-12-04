@@ -1,7 +1,1295 @@
-//! Stub: filled by F-SHL.
-#[allow(unused_imports)]
+//! X.509 certificate reading (RFC 5280 §4.1, DER per X.690): one certificate to the fields the end-entity checks and
+//! `chain_schemes` (RFC 8446 §4.4.2.2) read: the version, the issuer and subject Name octets, the SubjectPublicKeyInfo, the
+//! keyUsage digitalSignature bit and the signature algorithm. Positions are carried as ranges into the certificate; the
+//! specs (`spec_*`) are the grammar, one fn per DER structure, and each exec fn equals its spec. Every octet is read a
+//! bounded number of times (O(d)).
+//! Only a duplicated keyUsage extension is rejected (RFC 5280 §4.2): the loader reads no other extension, and a check
+//! for every extnID would need a nested scan.
+use crate::load::der::*;
 use vstd::prelude::*;
 
 verus! {
 
+pub enum SpecSpki {
+    P256 { point: Seq<u8> },
+    Rsa { n: Seq<u8>, e: Seq<u8> },
+    RsaPss,
+    Other,
+}
+
+#[derive(Clone, Copy)]
+pub enum SigAlg {
+    EcdsaSha1,
+    EcdsaSha256,
+    EcdsaSha384,
+    EcdsaSha512,
+    RsaSha1,
+    RsaSha256,
+    RsaSha384,
+    RsaSha512,
+    PssSha256,
+    PssSha384,
+    PssSha512,
+    Ed25519,
+    Ed448,
+    Other,
+}
+
+pub struct SpecCertInfo {
+    pub v3: bool,
+    pub issuer: Seq<u8>,
+    pub subject: Seq<u8>,
+    pub spki: SpecSpki,
+    pub digital_signature: Option<bool>,
+    pub sig: SigAlg,
+}
+
+/// A SubjectPublicKeyInfo's key as ranges into the certificate.
+pub enum SpkiR {
+    /// The 65 octets `04 X Y` at `b[s..e]`.
+    P256 { s: int, e: int },
+    /// Magnitudes `b[ns..ne]` and `b[es..ee]`.
+    Rsa { ns: int, ne: int, es: int, ee: int },
+    RsaPss,
+    Other,
+}
+
+/// `SpecCertInfo` as ranges into the certificate.
+pub struct CertR {
+    pub v3: bool,
+    pub issuer_s: int,
+    pub issuer_e: int,
+    pub subject_s: int,
+    pub subject_e: int,
+    pub spki: SpkiR,
+    pub ds: Option<bool>,
+    pub sig: SigAlg,
+}
+
+impl SpkiR {
+    pub open spec fn info(self, b: Seq<u8>) -> SpecSpki {
+        match self {
+            SpkiR::P256 { s, e } => SpecSpki::P256 { point: b.subrange(s, e) },
+            SpkiR::Rsa { ns, ne, es, ee } => SpecSpki::Rsa { n: b.subrange(ns, ne), e: b.subrange(es, ee) },
+            SpkiR::RsaPss => SpecSpki::RsaPss,
+            SpkiR::Other => SpecSpki::Other,
+        }
+    }
+}
+
+impl CertR {
+    pub open spec fn info(self, b: Seq<u8>) -> SpecCertInfo {
+        SpecCertInfo {
+            v3: self.v3,
+            issuer: b.subrange(self.issuer_s, self.issuer_e),
+            subject: b.subrange(self.subject_s, self.subject_e),
+            spki: self.spki.info(b),
+            digital_signature: self.ds,
+            sig: self.sig,
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Specs.
+
+/// The object identifiers this module tells apart, by content octets (X.690 §8.19), as a code; 0 is any other.
+/// 1-4 ecdsa-with-SHA1/256/384/512 (RFC 3279 §2.2.3, RFC 5758 §3.2), 5-8 sha1/256/384/512WithRSAEncryption (RFC 8017
+/// App. A.2.4, RFC 4055 §5), 9 id-RSASSA-PSS (RFC 4055 §3.1), 10 Ed25519, 11 Ed448 (RFC 8410 §3), 12 id-ecPublicKey
+/// (RFC 5480 §2.1.1), 13 rsaEncryption (RFC 8017 App. A.1), 14 id-mgf1, 15-17 id-sha256/384/512 (RFC 4055 §2.1,
+/// RFC 5754 §2), 18 id-ce-keyUsage (RFC 5280 §4.2.1.3).
+pub open spec fn oid_code(o: Seq<u8>) -> int {
+    if o == seq![0x2au8, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x01] {
+        1
+    } else if o == seq![0x2au8, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x02] {
+        2
+    } else if o == seq![0x2au8, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x03] {
+        3
+    } else if o == seq![0x2au8, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x04] {
+        4
+    } else if o == seq![0x2au8, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x05] {
+        5
+    } else if o == seq![0x2au8, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0b] {
+        6
+    } else if o == seq![0x2au8, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0c] {
+        7
+    } else if o == seq![0x2au8, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0d] {
+        8
+    } else if o == seq![0x2au8, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0a] {
+        9
+    } else if o == seq![0x2bu8, 0x65, 0x70] {
+        10
+    } else if o == seq![0x2bu8, 0x65, 0x71] {
+        11
+    } else if o == seq![0x2au8, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01] {
+        12
+    } else if o == seq![0x2au8, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01] {
+        13
+    } else if o == seq![0x2au8, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x08] {
+        14
+    } else if o == seq![0x60u8, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01] {
+        15
+    } else if o == seq![0x60u8, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x02] {
+        16
+    } else if o == seq![0x60u8, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x03] {
+        17
+    } else if o == seq![0x55u8, 0x1d, 0x0f] {
+        18
+    } else {
+        0
+    }
+}
+
+/// AlgorithmIdentifier ::= SEQUENCE { algorithm OBJECT IDENTIFIER, parameters ANY DEFINED BY algorithm OPTIONAL }
+/// (RFC 5280 §4.1.1.2) at `b[i..]`: the OID content `b[os..oe]` and the end `ae`; the parameters are `b[oe..ae]`.
+pub open spec fn spec_algid(b: Seq<u8>, i: int) -> Option<(int, int, int)> {
+    match spec_expect(b, i, 0x30) {
+        None => None,
+        Some((s, e)) => match spec_expect(b, s, 0x06) {
+            None => None,
+            Some((os, oe)) => if os < oe && oe <= e {
+                Some((os, oe, e))
+            } else {
+                None
+            },
+        },
+    }
+}
+
+/// A hash AlgorithmIdentifier at `b[i..]` (RFC 4055 §2.1: parameters NULL or absent): the hash's OID code (15-17) and
+/// the end.
+pub open spec fn spec_hashalg(b: Seq<u8>, i: int) -> Option<(int, int)> {
+    match spec_algid(b, i) {
+        None => None,
+        Some((os, oe, ae)) => {
+            let c = oid_code(b.subrange(os, oe));
+            let p = b.subrange(oe, ae);
+            if 15 <= c <= 17 && (p.len() == 0 || p == seq![5u8, 0]) {
+                Some((c, ae))
+            } else {
+                None
+            }
+        },
+    }
+}
+
+/// `[2] saltLength` at `b[m1..e]` (RFC 4055 §3.1): an INTEGER equal to the length of hash `hc`, the last element;
+/// then no `[3] trailerField` (RFC 8446 §4.2.3). The hash's OID code.
+pub open spec fn spec_pss_salt(b: Seq<u8>, m1: int, e: int, hc: int) -> Option<int> {
+    match spec_expect(b, m1, 0xa2) {
+        None => None,
+        Some((l0, l1)) => if l1 != e {
+            None
+        } else {
+            match spec_expect(b, l0, 0x02) {
+                None => None,
+                Some((n0, n1)) => if n1 == l1 && n1 == n0 + 1 && b[n0] == (if hc == 15 {
+                    32u8
+                } else if hc == 16 {
+                    48u8
+                } else {
+                    64u8
+                }) {
+                    Some(hc)
+                } else {
+                    None
+                },
+            }
+        },
+    }
+}
+
+/// `[1] maskGenAlgorithm` at `b[h1..e]` (RFC 4055 §3.1): MGF1 whose parameter is the same hash `hc` (RFC 8446 §4.2.3).
+pub open spec fn spec_pss_mgf(b: Seq<u8>, h1: int, e: int, hc: int) -> Option<int> {
+    match spec_expect(b, h1, 0xa1) {
+        None => None,
+        Some((m0, m1)) => match spec_expect(b, m0, 0x30) {
+            None => None,
+            Some((ms, me)) => if me != m1 {
+                None
+            } else {
+                match spec_expect(b, ms, 0x06) {
+                    None => None,
+                    Some((os, oe)) => if oid_code(b.subrange(os, oe)) != 14 {
+                        None
+                    } else {
+                        match spec_hashalg(b, oe) {
+                            None => None,
+                            Some((hc2, he2)) => if he2 != me || hc2 != hc {
+                                None
+                            } else {
+                                spec_pss_salt(b, m1, e, hc)
+                            },
+                        }
+                    },
+                }
+            },
+        },
+    }
+}
+
+/// RSASSA-PSS-params (RFC 4055 §3.1) in the RFC 8446 §4.2.3 form, at `b[ps..pe]`: `[0]` the hash, `[1]` MGF1 with that
+/// same hash, `[2]` saltLength = the hash length, no `[3]` trailerField. The hash's OID code.
+pub open spec fn spec_pss_hash(b: Seq<u8>, ps: int, pe: int) -> Option<int> {
+    match spec_expect(b, ps, 0x30) {
+        None => None,
+        Some((s, e)) => if e != pe {
+            None
+        } else {
+            match spec_expect(b, s, 0xa0) {
+                None => None,
+                Some((h0, h1)) => match spec_hashalg(b, h0) {
+                    None => None,
+                    Some((hc, he)) => if he != h1 {
+                        None
+                    } else {
+                        spec_pss_mgf(b, h1, e, hc)
+                    },
+                },
+            }
+        },
+    }
+}
+
+/// The signature algorithm named by the AlgorithmIdentifier whose OID is `b[os..oe]` and parameters `b[oe..ae]`
+/// (§4.1.1.2; RFC 3279, RFC 4055, RFC 5758, RFC 8410): ECDSA and EdDSA with absent parameters, RSA PKCS#1 with NULL,
+/// RSASSA-PSS with the RFC 8446 §4.2.3 parameters; else `Other`.
+pub open spec fn spec_sigalg(b: Seq<u8>, os: int, oe: int, ae: int) -> SigAlg {
+    let c = oid_code(b.subrange(os, oe));
+    let p = b.subrange(oe, ae);
+    if p.len() == 0 {
+        if c == 1 {
+            SigAlg::EcdsaSha1
+        } else if c == 2 {
+            SigAlg::EcdsaSha256
+        } else if c == 3 {
+            SigAlg::EcdsaSha384
+        } else if c == 4 {
+            SigAlg::EcdsaSha512
+        } else if c == 10 {
+            SigAlg::Ed25519
+        } else if c == 11 {
+            SigAlg::Ed448
+        } else {
+            SigAlg::Other
+        }
+    } else if p == seq![5u8, 0] {
+        if c == 5 {
+            SigAlg::RsaSha1
+        } else if c == 6 {
+            SigAlg::RsaSha256
+        } else if c == 7 {
+            SigAlg::RsaSha384
+        } else if c == 8 {
+            SigAlg::RsaSha512
+        } else {
+            SigAlg::Other
+        }
+    } else if c == 9 {
+        match spec_pss_hash(b, oe, ae) {
+            Some(h) => if h == 15 {
+                SigAlg::PssSha256
+            } else if h == 16 {
+                SigAlg::PssSha384
+            } else {
+                SigAlg::PssSha512
+            },
+            None => SigAlg::Other,
+        }
+    } else {
+        SigAlg::Other
+    }
+}
+
+/// RSAPublicKey ::= SEQUENCE { modulus INTEGER, publicExponent INTEGER } (RFC 8017 App. A.1.1) at `b[i..k1]`, nothing
+/// after: the magnitude ranges `(ns, ne, es, ee)` of `spec_uint`.
+pub open spec fn spec_rsapub(b: Seq<u8>, i: int, k1: int) -> Option<(int, int, int, int)> {
+    match spec_expect(b, i, 0x30) {
+        None => None,
+        Some((s, e)) => if e != k1 {
+            None
+        } else {
+            match spec_expect(b, s, 0x02) {
+                None => None,
+                Some((ns, ne)) => match spec_uint(b, ns, ne) {
+                    None => None,
+                    Some(nm) => match spec_expect(b, ne, 0x02) {
+                        None => None,
+                        Some((es, ee)) => if ee != e {
+                            None
+                        } else {
+                            match spec_uint(b, es, ee) {
+                                None => None,
+                                Some(em) => Some((nm, ne, em, ee)),
+                            }
+                        },
+                    },
+                },
+            }
+        },
+    }
+}
+
+/// The key of a SubjectPublicKeyInfo with algorithm OID `b[os..oe]`, parameters `b[oe..ae]` and BIT STRING content
+/// `b[k0..k1]` (RFC 5480 §2.1.1 and §2.2 for P-256, RFC 8017 App. A.1 for RSA, RFC 4055 §1.2 for PSS keys).
+pub open spec fn spec_spki_kind(b: Seq<u8>, os: int, oe: int, ae: int, k0: int, k1: int) -> SpkiR {
+    let c = oid_code(b.subrange(os, oe));
+    let p = b.subrange(oe, ae);
+    if c == 12 && p == seq![0x06u8, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07] && k1 - k0 == 66 && b[k0]
+        == 0 && b[k0 + 1] == 4 {
+        SpkiR::P256 { s: k0 + 1, e: k1 }
+    } else if c == 13 && p == seq![5u8, 0] && b[k0] == 0 {
+        match spec_rsapub(b, k0 + 1, k1) {
+            Some((ns, ne, es, ee)) => SpkiR::Rsa { ns, ne, es, ee },
+            None => SpkiR::Other,
+        }
+    } else if c == 9 {
+        SpkiR::RsaPss
+    } else {
+        SpkiR::Other
+    }
+}
+
+/// SubjectPublicKeyInfo ::= SEQUENCE { algorithm AlgorithmIdentifier, subjectPublicKey BIT STRING } (§4.1.2.7) at
+/// `b[i..]`: the key and the end. A well-formed SPKI with an algorithm or key this module does not take is `Other`.
+pub open spec fn spec_spki(b: Seq<u8>, i: int) -> Option<(SpkiR, int)> {
+    match spec_expect(b, i, 0x30) {
+        None => None,
+        Some((s, e)) => match spec_algid(b, s) {
+            None => None,
+            Some((os, oe, ae)) => if ae > e {
+                None
+            } else {
+                match spec_expect(b, ae, 0x03) {
+                    None => None,
+                    Some((k0, k1)) => if k1 != e || k0 >= k1 {
+                        None
+                    } else {
+                        Some((spec_spki_kind(b, os, oe, ae, k0, k1), e))
+                    },
+                }
+            },
+        },
+    }
+}
+
+/// One `Extension ::= SEQUENCE { extnID OBJECT IDENTIFIER, critical BOOLEAN DEFAULT FALSE, extnValue OCTET STRING }`
+/// (§4.1.2.9; X.690 §11.5: a DEFAULT is omitted, TRUE is `ff`) at `b[i..]`: the end, and for keyUsage the
+/// digitalSignature bit (§4.2.1.3: the extnValue holds a BIT STRING with unused-bits octet <= 7 and at least one value
+/// octet; digitalSignature is bit 0, the MSB of the first value octet).
+pub open spec fn spec_ext(b: Seq<u8>, i: int) -> Option<(int, Option<bool>)> {
+    match spec_expect(b, i, 0x30) {
+        None => None,
+        Some((s, e)) => match spec_expect(b, s, 0x06) {
+            None => None,
+            Some((os, oe)) => if os >= oe || oe > e {
+                None
+            } else {
+                let crit: Option<int> = match spec_expect(b, oe, 0x01) {
+                    None => Some(oe),
+                    Some((cs, ce)) => if ce == cs + 1 && b[cs] == 0xff {
+                        Some(ce)
+                    } else {
+                        None
+                    },
+                };
+                match crit {
+                    None => None,
+                    Some(p) => match spec_expect(b, p, 0x04) {
+                        None => None,
+                        Some((v0, v1)) => if v1 != e {
+                            None
+                        } else if oid_code(b.subrange(os, oe)) != 18 {
+                            Some((e, None))
+                        } else {
+                            match spec_expect(b, v0, 0x03) {
+                                None => None,
+                                Some((u0, u1)) => if u1 == v1 && u1 >= u0 + 2 && b[u0] <= 7 {
+                                    Some((e, Some(b[u0 + 1] & 0x80 != 0)))
+                                } else {
+                                    None
+                                },
+                            }
+                        },
+                    },
+                }
+            },
+        },
+    }
+}
+
+/// The extensions `b[i..end]`: the keyUsage digitalSignature bit (`acc` so far); two keyUsage extensions is `None`.
+pub open spec fn spec_exts(b: Seq<u8>, i: int, end: int, acc: Option<bool>) -> Option<Option<bool>>
+    decreases end - i,
+{
+    if i >= end {
+        if i == end {
+            Some(acc)
+        } else {
+            None
+        }
+    } else {
+        match spec_ext(b, i) {
+            None => None,
+            Some((n, k)) => if n <= i || n > end {
+                None
+            } else {
+                match k {
+                    None => spec_exts(b, n, end, acc),
+                    Some(d) => if acc is Some {
+                        None
+                    } else {
+                        spec_exts(b, n, end, Some(d))
+                    },
+                }
+            },
+        }
+    }
+}
+
+/// `[3] EXPLICIT Extensions` (§4.1.2.9) at `b[i..t1]`, or nothing when `i == t1`: the keyUsage bit. Extensions need a v3
+/// certificate (§4.1.2.9) and are a nonempty SEQUENCE (§4.1).
+pub open spec fn spec_exts_field(b: Seq<u8>, i: int, t1: int, v3: bool) -> Option<Option<bool>> {
+    if i == t1 {
+        Some(None)
+    } else {
+        match spec_expect(b, i, 0xa3) {
+            None => None,
+            Some((x0, x1)) => if x1 != t1 || !v3 {
+                None
+            } else {
+                match spec_expect(b, x0, 0x30) {
+                    None => None,
+                    Some((l0, l1)) => if l1 == x1 && l0 < l1 {
+                        spec_exts(b, l0, l1, None)
+                    } else {
+                        None
+                    },
+                }
+            },
+        }
+    }
+}
+
+/// `[0] EXPLICIT version` at `b[i..]` (§4.1.2.1): v3 and the end; absent is v1 (not v3), and 0 and 1 are not v3.
+pub open spec fn spec_version(b: Seq<u8>, i: int) -> Option<(bool, int)> {
+    match spec_tlv(b, i) {
+        Some((0xa0, s, e)) => match spec_expect(b, s, 0x02) {
+            None => None,
+            Some((ns, ne)) => if ne == e && ne - ns == 1 {
+                if b[ns] == 2 {
+                    Some((true, e))
+                } else if b[ns] < 2 {
+                    Some((false, e))
+                } else {
+                    None
+                }
+            } else {
+                None
+            },
+        },
+        _ => Some((false, i)),
+    }
+}
+
+/// The end of the optional element of tag `tag` at `b[i..]`, or `i` when absent.
+pub open spec fn spec_skip_opt(b: Seq<u8>, i: int, tag: u8) -> int {
+    match spec_expect(b, i, tag) {
+        Some((_, e)) => e,
+        None => i,
+    }
+}
+
+/// TBSCertificate after the version (§4.1.2.2-§4.1.2.9) from `b[i..t1]`; the signature field must equal the outer
+/// AlgorithmIdentifier `b[a0..a1]` (§4.1.1.2).
+pub open spec fn spec_tbs_rest(b: Seq<u8>, i: int, t1: int, a0: int, a1: int, v3: bool, sig: SigAlg) -> Option<CertR> {
+    match spec_expect(b, i, 0x02) {
+        None => None,
+        Some((_, p2)) => match spec_algid(b, p2) {
+            None => None,
+            Some((_, _, p3)) => if b.subrange(p2, p3) != b.subrange(a0, a1) {
+                None
+            } else {
+                match spec_expect(b, p3, 0x30) {
+                    None => None,
+                    Some((_, p4)) => match spec_expect(b, p4, 0x30) {
+                        None => None,
+                        Some((_, p5)) => match spec_expect(b, p5, 0x30) {
+                            None => None,
+                            Some((_, p6)) => match spec_spki(b, p6) {
+                                None => None,
+                                Some((k, p7)) => {
+                                    let p9 = spec_skip_opt(b, spec_skip_opt(b, p7, 0x81), 0x82);
+                                    match spec_exts_field(b, p9, t1, v3) {
+                                        None => None,
+                                        Some(ds) => Some(
+                                            CertR {
+                                                v3,
+                                                issuer_s: p3,
+                                                issuer_e: p4,
+                                                subject_s: p5,
+                                                subject_e: p6,
+                                                spki: k,
+                                                ds,
+                                                sig,
+                                            },
+                                        ),
+                                    }
+                                },
+                            },
+                        },
+                    },
+                }
+            },
+        },
+    }
+}
+
+/// Certificate ::= SEQUENCE { tbsCertificate, signatureAlgorithm AlgorithmIdentifier, signatureValue BIT STRING }
+/// (§4.1) filling `b`.
+pub open spec fn spec_cert_r(b: Seq<u8>) -> Option<CertR> {
+    match spec_expect(b, 0, 0x30) {
+        None => None,
+        Some((s, e)) => if e != b.len() {
+            None
+        } else {
+            match spec_expect(b, s, 0x30) {
+                None => None,
+                Some((t0, t1)) => match spec_algid(b, t1) {
+                    None => None,
+                    Some((os, oe, ae)) => match spec_expect(b, ae, 0x03) {
+                        None => None,
+                        Some((k0, k1)) => if k1 != e || k0 >= k1 {
+                            None
+                        } else {
+                            match spec_version(b, t0) {
+                                None => None,
+                                Some((v3, p1)) => spec_tbs_rest(b, p1, t1, t1, ae, v3, spec_sigalg(b, os, oe, ae)),
+                            }
+                        },
+                    },
+                },
+            }
+        },
+    }
+}
+
+/// The certificate `b` (RFC 5280 §4.1), or `None`.
+pub open spec fn spec_cert(b: Seq<u8>) -> Option<SpecCertInfo> {
+    match spec_cert_r(b) {
+        Some(r) => Some(r.info(b)),
+        None => None,
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Exec.
+
+pub enum Spki {
+    P256 { s: usize, e: usize },
+    Rsa { ns: usize, ne: usize, es: usize, ee: usize },
+    RsaPss,
+    Other,
+}
+
+impl View for Spki {
+    type V = SpkiR;
+
+    open spec fn view(&self) -> SpkiR {
+        match *self {
+            Spki::P256 { s, e } => SpkiR::P256 { s: s as int, e: e as int },
+            Spki::Rsa { ns, ne, es, ee } => SpkiR::Rsa { ns: ns as int, ne: ne as int, es: es as int, ee: ee as int },
+            Spki::RsaPss => SpkiR::RsaPss,
+            Spki::Other => SpkiR::Other,
+        }
+    }
+}
+
+/// A certificate's fields as ranges into the certificate octets (`view` and `CertR::info` give the spec value).
+pub struct CertInfo {
+    pub v3: bool,
+    pub issuer_s: usize,
+    pub issuer_e: usize,
+    pub subject_s: usize,
+    pub subject_e: usize,
+    pub spki: Spki,
+    pub ds: Option<bool>,
+    pub sig: SigAlg,
+}
+
+impl View for CertInfo {
+    type V = CertR;
+
+    open spec fn view(&self) -> CertR {
+        CertR {
+            v3: self.v3,
+            issuer_s: self.issuer_s as int,
+            issuer_e: self.issuer_e as int,
+            subject_s: self.subject_s as int,
+            subject_e: self.subject_e as int,
+            spki: self.spki@,
+            ds: self.ds,
+            sig: self.sig,
+        }
+    }
+}
+
+proof fn lemma_expect_bounds(b: Seq<u8>, i: int, tag: u8)
+    ensures
+        match spec_expect(b, i, tag) {
+            Some((s, e)) => i + 2 <= s && s <= e && e <= b.len(),
+            None => true,
+        },
+{
+}
+
+/// `expect`, with the range within `b` and after `i`.
+fn ex(b: &[u8], i: usize, tag: u8) -> (r: Option<(usize, usize)>)
+    ensures
+        match r {
+            None => spec_expect(b@, i as int, tag) is None,
+            Some((s, e)) => spec_expect(b@, i as int, tag) == Some((s as int, e as int)) && i + 2 <= s && s <= e && e
+                <= b@.len(),
+        },
+{
+    proof {
+        lemma_expect_bounds(b@, i as int, tag);
+    }
+    expect(b, i, tag)
+}
+
+/// `b[s1..e1] == b[s2..e2]`.
+fn range_eq(b: &[u8], s1: usize, e1: usize, s2: usize, e2: usize) -> (r: bool)
+    requires
+        s1 <= e1 <= b@.len(),
+        s2 <= e2 <= b@.len(),
+    ensures
+        r == (b@.subrange(s1 as int, e1 as int) == b@.subrange(s2 as int, e2 as int)),
+{
+    if e1 - s1 != e2 - s2 {
+        proof {
+            assert(b@.subrange(s1 as int, e1 as int).len() != b@.subrange(s2 as int, e2 as int).len());
+        }
+        return false;
+    }
+    let n = e1 - s1;
+    let mut k: usize = 0;
+    while k < n
+        invariant
+            k <= n,
+            n == e1 - s1,
+            n == e2 - s2,
+            s1 <= e1 <= b@.len(),
+            s2 <= e2 <= b@.len(),
+            forall|j: int| 0 <= j < k ==> #[trigger] b@[s1 + j] == b@[s2 + j],
+        decreases n - k,
+    {
+        if b[s1 + k] != b[s2 + k] {
+            proof {
+                assert(b@.subrange(s1 as int, e1 as int)[k as int] != b@.subrange(s2 as int, e2 as int)[k as int]);
+            }
+            return false;
+        }
+        k += 1;
+    }
+    proof {
+        assert forall|j: int| 0 <= j < n implies b@.subrange(s1 as int, e1 as int)[j] == b@.subrange(
+            s2 as int,
+            e2 as int,
+        )[j] by {
+            assert(b@.subrange(s1 as int, e1 as int)[j] == b@[s1 + j]);
+            assert(b@.subrange(s2 as int, e2 as int)[j] == b@[s2 + j]);
+        }
+        assert(b@.subrange(s1 as int, e1 as int) =~= b@.subrange(s2 as int, e2 as int));
+    }
+    true
+}
+
+/// `oid_code` of `b[s..e]`, in two halves to keep each proof small.
+fn oid_code_b(b: &[u8], s: usize, e: usize) -> (r: u8)
+    requires
+        s <= e <= b@.len(),
+    ensures
+        r as int == oid_code(b@.subrange(s as int, e as int)),
+{
+    if bytes_eq(b, s, e, &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x01]) {
+        1
+    } else if bytes_eq(b, s, e, &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x02]) {
+        2
+    } else if bytes_eq(b, s, e, &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x03]) {
+        3
+    } else if bytes_eq(b, s, e, &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x04]) {
+        4
+    } else if bytes_eq(b, s, e, &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x05]) {
+        5
+    } else if bytes_eq(b, s, e, &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0b]) {
+        6
+    } else if bytes_eq(b, s, e, &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0c]) {
+        7
+    } else if bytes_eq(b, s, e, &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0d]) {
+        8
+    } else if bytes_eq(b, s, e, &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0a]) {
+        9
+    } else {
+        oid_code_b2(b, s, e)
+    }
+}
+
+/// The later cases of `oid_code`.
+fn oid_code_b2(b: &[u8], s: usize, e: usize) -> (r: u8)
+    requires
+        s <= e <= b@.len(),
+    ensures
+        ({
+            let o = b@.subrange(s as int, e as int);
+            let c = oid_code(o);
+            r as int == if c >= 10 {
+                c
+            } else {
+                0
+            }
+        }),
+{
+    if bytes_eq(b, s, e, &[0x2b, 0x65, 0x70]) {
+        10
+    } else if bytes_eq(b, s, e, &[0x2b, 0x65, 0x71]) {
+        11
+    } else if bytes_eq(b, s, e, &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01]) {
+        12
+    } else if bytes_eq(b, s, e, &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01]) {
+        13
+    } else if bytes_eq(b, s, e, &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x08]) {
+        14
+    } else if bytes_eq(b, s, e, &[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01]) {
+        15
+    } else if bytes_eq(b, s, e, &[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x02]) {
+        16
+    } else if bytes_eq(b, s, e, &[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x03]) {
+        17
+    } else if bytes_eq(b, s, e, &[0x55, 0x1d, 0x0f]) {
+        18
+    } else {
+        0
+    }
+}
+
+
+proof fn lemma_uint_bounds(b: Seq<u8>, s: int, e: int)
+    ensures
+        match spec_uint(b, s, e) {
+            Some(m) => s <= m && m <= e,
+            None => true,
+        },
+{
+}
+
+/// `uint`, with the magnitude's start within `s..=e`.
+fn uint_b(b: &[u8], s: usize, e: usize) -> (r: Option<usize>)
+    requires
+        s <= e <= b@.len(),
+    ensures
+        match r {
+            None => spec_uint(b@, s as int, e as int) is None,
+            Some(m) => spec_uint(b@, s as int, e as int) == Some(m as int) && s <= m && m <= e,
+        },
+{
+    proof {
+        lemma_uint_bounds(b@, s as int, e as int);
+    }
+    uint(b, s, e)
+}
+
+/// `spec_algid`, with `i < os < oe <= ae <= len`.
+fn algid(b: &[u8], i: usize) -> (r: Option<(usize, usize, usize)>)
+    ensures
+        match r {
+            None => spec_algid(b@, i as int) is None,
+            Some((os, oe, ae)) => spec_algid(b@, i as int) == Some((os as int, oe as int, ae as int)) && i < os && os
+                < oe && oe <= ae && ae <= b@.len(),
+        },
+{
+    match ex(b, i, 0x30) {
+        None => None,
+        Some((s, e)) => match ex(b, s, 0x06) {
+            None => None,
+            Some((os, oe)) => if os < oe && oe <= e {
+                Some((os, oe, e))
+            } else {
+                None
+            },
+        },
+    }
+}
+
+/// `spec_hashalg`, with `i < ae <= len`.
+fn hashalg(b: &[u8], i: usize) -> (r: Option<(u8, usize)>)
+    ensures
+        match r {
+            None => spec_hashalg(b@, i as int) is None,
+            Some((c, ae)) => spec_hashalg(b@, i as int) == Some((c as int, ae as int)) && i < ae && ae <= b@.len(),
+        },
+{
+    match algid(b, i) {
+        None => None,
+        Some((os, oe, ae)) => {
+            let c = oid_code_b(b, os, oe);
+            if 15 <= c && c <= 17 && (oe == ae || bytes_eq(b, oe, ae, &[5, 0])) {
+                Some((c, ae))
+            } else {
+                None
+            }
+        },
+    }
+}
+
+/// `spec_pss_salt`.
+fn pss_salt(b: &[u8], m1: usize, e: usize, hc: u8) -> (r: Option<u8>)
+    ensures
+        match r {
+            None => spec_pss_salt(b@, m1 as int, e as int, hc as int) is None,
+            Some(h) => spec_pss_salt(b@, m1 as int, e as int, hc as int) == Some(h as int),
+        },
+{
+    let Some((l0, l1)) = ex(b, m1, 0xa2) else { return None };
+    if l1 != e {
+        return None;
+    }
+    let Some((n0, n1)) = ex(b, l0, 0x02) else { return None };
+    if n1 == l1 && n1 - n0 == 1 && b[n0] == (if hc == 15 {
+        32u8
+    } else if hc == 16 {
+        48u8
+    } else {
+        64u8
+    }) {
+        Some(hc)
+    } else {
+        None
+    }
+}
+
+/// `spec_pss_mgf`.
+fn pss_mgf(b: &[u8], h1: usize, e: usize, hc: u8) -> (r: Option<u8>)
+    ensures
+        match r {
+            None => spec_pss_mgf(b@, h1 as int, e as int, hc as int) is None,
+            Some(h) => spec_pss_mgf(b@, h1 as int, e as int, hc as int) == Some(h as int),
+        },
+{
+    let Some((m0, m1)) = ex(b, h1, 0xa1) else { return None };
+    let Some((ms, me)) = ex(b, m0, 0x30) else { return None };
+    if me != m1 {
+        return None;
+    }
+    let Some((os, oe)) = ex(b, ms, 0x06) else { return None };
+    if oid_code_b(b, os, oe) != 14 {
+        return None;
+    }
+    let Some((hc2, he2)) = hashalg(b, oe) else { return None };
+    if he2 != me || hc2 != hc {
+        return None;
+    }
+    pss_salt(b, m1, e, hc)
+}
+
+/// `spec_pss_hash`.
+fn pss_hash(b: &[u8], ps: usize, pe: usize) -> (r: Option<u8>)
+    ensures
+        match r {
+            None => spec_pss_hash(b@, ps as int, pe as int) is None,
+            Some(h) => spec_pss_hash(b@, ps as int, pe as int) == Some(h as int),
+        },
+{
+    let Some((s, e)) = ex(b, ps, 0x30) else { return None };
+    if e != pe {
+        return None;
+    }
+    let Some((h0, h1)) = ex(b, s, 0xa0) else { return None };
+    let Some((hc, he)) = hashalg(b, h0) else { return None };
+    if he != h1 {
+        return None;
+    }
+    pss_mgf(b, h1, e, hc)
+}
+
+/// `spec_sigalg`.
+fn sigalg(b: &[u8], os: usize, oe: usize, ae: usize) -> (r: SigAlg)
+    requires
+        os <= oe <= ae <= b@.len(),
+    ensures
+        r == spec_sigalg(b@, os as int, oe as int, ae as int),
+{
+    let c = oid_code_b(b, os, oe);
+    if oe == ae {
+        if c == 1 {
+            SigAlg::EcdsaSha1
+        } else if c == 2 {
+            SigAlg::EcdsaSha256
+        } else if c == 3 {
+            SigAlg::EcdsaSha384
+        } else if c == 4 {
+            SigAlg::EcdsaSha512
+        } else if c == 10 {
+            SigAlg::Ed25519
+        } else if c == 11 {
+            SigAlg::Ed448
+        } else {
+            SigAlg::Other
+        }
+    } else if bytes_eq(b, oe, ae, &[5, 0]) {
+        if c == 5 {
+            SigAlg::RsaSha1
+        } else if c == 6 {
+            SigAlg::RsaSha256
+        } else if c == 7 {
+            SigAlg::RsaSha384
+        } else if c == 8 {
+            SigAlg::RsaSha512
+        } else {
+            SigAlg::Other
+        }
+    } else if c == 9 {
+        match pss_hash(b, oe, ae) {
+            Some(h) => if h == 15 {
+                SigAlg::PssSha256
+            } else if h == 16 {
+                SigAlg::PssSha384
+            } else {
+                SigAlg::PssSha512
+            },
+            None => SigAlg::Other,
+        }
+    } else {
+        SigAlg::Other
+    }
+}
+
+/// `spec_rsapub`, magnitudes within `b`.
+fn rsapub(b: &[u8], i: usize, k1: usize) -> (r: Option<(usize, usize, usize, usize)>)
+    ensures
+        match r {
+            None => spec_rsapub(b@, i as int, k1 as int) is None,
+            Some((ns, ne, es, ee)) => spec_rsapub(b@, i as int, k1 as int) == Some(
+                (ns as int, ne as int, es as int, ee as int),
+            ) && ns <= ne && ne <= b@.len() && es <= ee && ee <= b@.len(),
+        },
+{
+    let Some((s, e)) = ex(b, i, 0x30) else { return None };
+    if e != k1 {
+        return None;
+    }
+    let Some((ns, ne)) = ex(b, s, 0x02) else { return None };
+    let Some(nm) = uint_b(b, ns, ne) else { return None };
+    let Some((es, ee)) = ex(b, ne, 0x02) else { return None };
+    if ee != e {
+        return None;
+    }
+    let Some(em) = uint_b(b, es, ee) else { return None };
+    Some((nm, ne, em, ee))
+}
+
+/// A key's ranges lie within `b`.
+pub open spec fn spki_wf(k: SpkiR, len: int) -> bool {
+    match k {
+        SpkiR::P256 { s, e } => 0 <= s <= e <= len,
+        SpkiR::Rsa { ns, ne, es, ee } => 0 <= ns <= ne <= len && 0 <= es <= ee <= len,
+        _ => true,
+    }
+}
+
+/// `spec_spki_kind`.
+fn spki_kind(b: &[u8], os: usize, oe: usize, ae: usize, k0: usize, k1: usize) -> (r: Spki)
+    requires
+        os <= oe <= ae <= k0 < k1 <= b@.len(),
+    ensures
+        r@ == spec_spki_kind(b@, os as int, oe as int, ae as int, k0 as int, k1 as int),
+        spki_wf(r@, b@.len() as int),
+{
+    let c = oid_code_b(b, os, oe);
+    if c == 12 && bytes_eq(b, oe, ae, &[0x06, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07]) && k1 - k0 == 66
+        && b[k0] == 0 && b[k0 + 1] == 4 {
+        Spki::P256 { s: k0 + 1, e: k1 }
+    } else if c == 13 && bytes_eq(b, oe, ae, &[5, 0]) && b[k0] == 0 {
+        match rsapub(b, k0 + 1, k1) {
+            Some((ns, ne, es, ee)) => Spki::Rsa { ns, ne, es, ee },
+            None => Spki::Other,
+        }
+    } else if c == 9 {
+        Spki::RsaPss
+    } else {
+        Spki::Other
+    }
+}
+
+/// `spec_spki`, with `i < e <= len`.
+fn spki(b: &[u8], i: usize) -> (r: Option<(Spki, usize)>)
+    ensures
+        match r {
+            None => spec_spki(b@, i as int) is None,
+            Some((k, e)) => spec_spki(b@, i as int) == Some((k@, e as int)) && spki_wf(k@, b@.len() as int) && i < e
+                && e <= b@.len(),
+        },
+{
+    let Some((s, e)) = ex(b, i, 0x30) else { return None };
+    let Some((os, oe, ae)) = algid(b, s) else { return None };
+    if ae > e {
+        return None;
+    }
+    let Some((k0, k1)) = ex(b, ae, 0x03) else { return None };
+    if k1 != e || k0 >= k1 {
+        return None;
+    }
+    Some((spki_kind(b, os, oe, ae, k0, k1), e))
+}
+
+/// `spec_ext`, with `i < e <= len`.
+fn ext(b: &[u8], i: usize) -> (r: Option<(usize, Option<bool>)>)
+    ensures
+        match r {
+            None => spec_ext(b@, i as int) is None,
+            Some((e, k)) => spec_ext(b@, i as int) == Some((e as int, k)) && i < e && e <= b@.len(),
+        },
+{
+    let Some((s, e)) = ex(b, i, 0x30) else { return None };
+    let Some((os, oe)) = ex(b, s, 0x06) else { return None };
+    if os >= oe || oe > e {
+        return None;
+    }
+    let p = match ex(b, oe, 0x01) {
+        None => oe,
+        Some((cs, ce)) => if ce - cs == 1 && b[cs] == 0xff {
+            ce
+        } else {
+            return None;
+        },
+    };
+    let Some((v0, v1)) = ex(b, p, 0x04) else { return None };
+    if v1 != e {
+        return None;
+    }
+    if oid_code_b(b, os, oe) != 18 {
+        return Some((e, None));
+    }
+    let Some((u0, u1)) = ex(b, v0, 0x03) else { return None };
+    if u1 == v1 && u1 - u0 >= 2 && b[u0] <= 7 {
+        Some((e, Some(b[u0 + 1] & 0x80 != 0)))
+    } else {
+        None
+    }
+}
+
+/// `spec_exts` from `l0`.
+fn exts(b: &[u8], l0: usize, l1: usize) -> (r: Option<Option<bool>>)
+    requires
+        l0 <= l1 <= b@.len(),
+    ensures
+        r == spec_exts(b@, l0 as int, l1 as int, None),
+{
+    let mut i = l0;
+    let mut acc: Option<bool> = None;
+    while i < l1
+        invariant
+            i <= l1 <= b@.len(),
+            spec_exts(b@, l0 as int, l1 as int, None) == spec_exts(b@, i as int, l1 as int, acc),
+        decreases l1 - i,
+    {
+        proof {
+            reveal_with_fuel(spec_exts, 2);
+        }
+        let Some((n, k)) = ext(b, i) else { return None };
+        if n > l1 {
+            return None;
+        }
+        match k {
+            None => {},
+            Some(d) => {
+                if acc.is_some() {
+                    return None;
+                }
+                acc = Some(d);
+            },
+        }
+        i = n;
+    }
+    Some(acc)
+}
+
+/// `spec_exts_field`.
+fn exts_field(b: &[u8], i: usize, t1: usize, v3: bool) -> (r: Option<Option<bool>>)
+    requires
+        t1 <= b@.len(),
+    ensures
+        r == spec_exts_field(b@, i as int, t1 as int, v3),
+{
+    if i == t1 {
+        return Some(None);
+    }
+    let Some((x0, x1)) = ex(b, i, 0xa3) else { return None };
+    if x1 != t1 || !v3 {
+        return None;
+    }
+    let Some((l0, l1)) = ex(b, x0, 0x30) else { return None };
+    if l1 == x1 && l0 < l1 {
+        exts(b, l0, l1)
+    } else {
+        None
+    }
+}
+
+/// `spec_version`.
+fn version(b: &[u8], i: usize) -> (r: Option<(bool, usize)>)
+    ensures
+        match r {
+            None => spec_version(b@, i as int) is None,
+            Some((v3, p)) => spec_version(b@, i as int) == Some((v3, p as int)),
+        },
+{
+    match tlv(b, i) {
+        Some((t, s, e)) => if t == 0xa0 {
+            let Some((ns, ne)) = ex(b, s, 0x02) else { return None };
+            if ne == e && ne - ns == 1 {
+                if b[ns] == 2 {
+                    Some((true, e))
+                } else if b[ns] < 2 {
+                    Some((false, e))
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        } else {
+            Some((false, i))
+        },
+        None => Some((false, i)),
+    }
+}
+
+/// `spec_skip_opt`.
+fn skip_opt(b: &[u8], i: usize, tag: u8) -> (r: usize)
+    ensures
+        r as int == spec_skip_opt(b@, i as int, tag),
+{
+    match ex(b, i, tag) {
+        Some((_, e)) => e,
+        None => i,
+    }
+}
+
+/// A certificate's ranges lie within `b`.
+pub open spec fn cert_wf(c: CertR, len: int) -> bool {
+    0 <= c.issuer_s <= c.issuer_e <= len && 0 <= c.subject_s <= c.subject_e <= len && spki_wf(c.spki, len)
+}
+
+/// `spec_tbs_rest`.
+fn tbs_rest(b: &[u8], i: usize, t1: usize, a0: usize, a1: usize, v3: bool, sig: SigAlg) -> (r: Option<CertInfo>)
+    requires
+        t1 <= b@.len(),
+        a0 <= a1 <= b@.len(),
+    ensures
+        match r {
+            None => spec_tbs_rest(b@, i as int, t1 as int, a0 as int, a1 as int, v3, sig) is None,
+            Some(c) => spec_tbs_rest(b@, i as int, t1 as int, a0 as int, a1 as int, v3, sig) == Some(c@) && cert_wf(
+                c@,
+                b@.len() as int,
+            ),
+        },
+{
+    let Some((_, p2)) = ex(b, i, 0x02) else { return None };
+    let Some((_, _, p3)) = algid(b, p2) else { return None };
+    if !range_eq(b, p2, p3, a0, a1) {
+        return None;
+    }
+    let Some((_, p4)) = ex(b, p3, 0x30) else { return None };
+    let Some((_, p5)) = ex(b, p4, 0x30) else { return None };
+    let Some((_, p6)) = ex(b, p5, 0x30) else { return None };
+    let Some((k, p7)) = spki(b, p6) else { return None };
+    let p8 = skip_opt(b, p7, 0x81);
+    let p9 = skip_opt(b, p8, 0x82);
+    let Some(ds) = exts_field(b, p9, t1, v3) else { return None };
+    Some(
+        CertInfo { v3, issuer_s: p3, issuer_e: p4, subject_s: p5, subject_e: p6, spki: k, ds, sig },
+    )
+}
+
+/// The certificate `b` (RFC 5280 §4.1): its fields as ranges into `b`.
+pub fn cert(b: &[u8]) -> (r: Option<CertInfo>)
+    ensures
+        match r {
+            None => spec_cert_r(b@) is None && spec_cert(b@) is None,
+            Some(c) => spec_cert_r(b@) == Some(c@) && spec_cert(b@) == Some(c@.info(b@)) && cert_wf(c@, b@.len() as int),
+        },
+{
+    let Some((s, e)) = ex(b, 0, 0x30) else { return None };
+    if e != b.len() {
+        return None;
+    }
+    let Some((t0, t1)) = ex(b, s, 0x30) else { return None };
+    let Some((os, oe, ae)) = algid(b, t1) else { return None };
+    let Some((k0, k1)) = ex(b, ae, 0x03) else { return None };
+    if k1 != e || k0 >= k1 {
+        return None;
+    }
+    let Some((v3, p1)) = version(b, t0) else { return None };
+    let sig = sigalg(b, os, oe, ae);
+    tbs_rest(b, p1, t1, t1, ae, v3, sig)
+}
+
 } // verus!
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // crates/server/tests/data/cert.pem as DER (ecdsa-with-SHA256, P-256, v3, no keyUsage)
+    const CERT: [u8; 412] = [
+      0x30, 0x82, 0x01, 0x98, 0x30, 0x82, 0x01, 0x3f, 0xa0, 0x03, 0x02, 0x01,
+      0x02, 0x02, 0x14, 0x09, 0x6e, 0x93, 0x35, 0x15, 0x5c, 0xcd, 0x30, 0x1f,
+      0x02, 0x4f, 0xd5, 0x22, 0xeb, 0x97, 0x48, 0xaa, 0x81, 0x4f, 0xb8, 0x30,
+      0x0a, 0x06, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x02, 0x30,
+      0x14, 0x31, 0x12, 0x30, 0x10, 0x06, 0x03, 0x55, 0x04, 0x03, 0x0c, 0x09,
+      0x6c, 0x6f, 0x63, 0x61, 0x6c, 0x68, 0x6f, 0x73, 0x74, 0x30, 0x1e, 0x17,
+      0x0d, 0x32, 0x36, 0x31, 0x31, 0x30, 0x35, 0x31, 0x35, 0x32, 0x32, 0x32,
+      0x31, 0x5a, 0x17, 0x0d, 0x33, 0x36, 0x31, 0x31, 0x30, 0x32, 0x31, 0x35,
+      0x32, 0x32, 0x32, 0x31, 0x5a, 0x30, 0x14, 0x31, 0x12, 0x30, 0x10, 0x06,
+      0x03, 0x55, 0x04, 0x03, 0x0c, 0x09, 0x6c, 0x6f, 0x63, 0x61, 0x6c, 0x68,
+      0x6f, 0x73, 0x74, 0x30, 0x59, 0x30, 0x13, 0x06, 0x07, 0x2a, 0x86, 0x48,
+      0xce, 0x3d, 0x02, 0x01, 0x06, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03,
+      0x01, 0x07, 0x03, 0x42, 0x00, 0x04, 0xd6, 0xb3, 0x48, 0x8d, 0xf3, 0x98,
+      0x31, 0x0d, 0xb6, 0xf5, 0x33, 0x18, 0xdf, 0x07, 0xf3, 0x1d, 0xab, 0xb0,
+      0xf0, 0xc8, 0xf4, 0x28, 0x37, 0xc4, 0x4d, 0x8d, 0xe6, 0x52, 0x5b, 0x3a,
+      0xff, 0x5f, 0x0b, 0xbd, 0xb0, 0x58, 0x21, 0xeb, 0xdf, 0xf4, 0x40, 0x2d,
+      0x57, 0x2a, 0xa7, 0x5f, 0x97, 0xa5, 0xde, 0xbb, 0x49, 0xe0, 0x9e, 0xd2,
+      0xba, 0xfe, 0x4c, 0x79, 0x2e, 0x51, 0xcd, 0x49, 0x23, 0xc7, 0xa3, 0x6f,
+      0x30, 0x6d, 0x30, 0x1d, 0x06, 0x03, 0x55, 0x1d, 0x0e, 0x04, 0x16, 0x04,
+      0x14, 0x05, 0x1f, 0x46, 0xc0, 0xee, 0x1f, 0x3c, 0x15, 0xfe, 0x7b, 0x96,
+      0x0a, 0x47, 0x6b, 0xd0, 0xac, 0x97, 0xb7, 0x2d, 0x57, 0x30, 0x1f, 0x06,
+      0x03, 0x55, 0x1d, 0x23, 0x04, 0x18, 0x30, 0x16, 0x80, 0x14, 0x05, 0x1f,
+      0x46, 0xc0, 0xee, 0x1f, 0x3c, 0x15, 0xfe, 0x7b, 0x96, 0x0a, 0x47, 0x6b,
+      0xd0, 0xac, 0x97, 0xb7, 0x2d, 0x57, 0x30, 0x0f, 0x06, 0x03, 0x55, 0x1d,
+      0x13, 0x01, 0x01, 0xff, 0x04, 0x05, 0x30, 0x03, 0x01, 0x01, 0xff, 0x30,
+      0x1a, 0x06, 0x03, 0x55, 0x1d, 0x11, 0x04, 0x13, 0x30, 0x11, 0x82, 0x09,
+      0x6c, 0x6f, 0x63, 0x61, 0x6c, 0x68, 0x6f, 0x73, 0x74, 0x87, 0x04, 0x7f,
+      0x00, 0x00, 0x01, 0x30, 0x0a, 0x06, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d,
+      0x04, 0x03, 0x02, 0x03, 0x47, 0x00, 0x30, 0x44, 0x02, 0x20, 0x70, 0x3c,
+      0x5e, 0x58, 0x56, 0xf5, 0xb8, 0x50, 0x52, 0xc3, 0xfd, 0x93, 0x16, 0xd0,
+      0x62, 0x09, 0xaa, 0x39, 0xee, 0xec, 0x71, 0xee, 0x27, 0x95, 0x06, 0x0f,
+      0x8c, 0xb4, 0xf2, 0x6b, 0x07, 0x51, 0x02, 0x20, 0x28, 0x8a, 0x58, 0x75,
+      0x5e, 0xff, 0x26, 0xee, 0x7d, 0x8c, 0xd0, 0x00, 0xf1, 0xe9, 0x4a, 0x31,
+      0x5e, 0x2f, 0x80, 0x3c, 0xf6, 0xb7, 0x8e, 0xfa, 0xc3, 0x54, 0xae, 0xdd,
+      0x75, 0x21, 0x96, 0x7d
+    ];
+
+    #[test]
+    fn test_cert_parses() {
+        let c = cert(&CERT).unwrap();
+        assert!(c.v3);
+        assert!(matches!(c.sig, SigAlg::EcdsaSha256));
+        assert!(matches!(c.spki, Spki::P256 { s, e } if e - s == 65 && CERT[s] == 4));
+        assert_eq!(c.issuer_e - c.issuer_s, c.subject_e - c.subject_s);
+        let mut bad = CERT.to_vec();
+        bad.push(0);
+        assert!(cert(&bad).is_none());
+        assert!(cert(&CERT[..400]).is_none());
+    }
+}
