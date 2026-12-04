@@ -784,6 +784,48 @@ impl XExt {
         }
     }
 
+    /// The type is read: it joins the seen set, the cursor moves on, and the block flag updates.
+    fn type_pre(&mut self, b: u8) -> (r: (u16, u8, bool))
+        requires old(self).wf(), old(self).e@.hv.k == 1,
+        ensures
+            ({ let ty = r.0; let tag = r.1; let seen = r.2;
+                &&& tag == ty_tag(ty) && tag <= 12 && seen == old(self).seen_g@.contains(ty)
+                &&& final(self).e@ == ec_step(old(self).e@, b, 2)
+                &&& final(self).e.wf() && final(self).e@.hv.k == 2 && final(self).e@.hv.n as u16 == ty && final(self).e@.lv == vc_init()
+                &&& final(self).bm_wf() && final(self).seen_g@ == old(self).seen_g@.insert(ty)
+                &&& final(self).bodies == old(self).bodies && final(self).kk == old(self).kk
+                &&& final(self).flag == (old(self).flag || seen || old(self).seen_g@.contains(EXT_PRE_SHARED_KEY) || ty == EXT_OID_FILTERS)
+                &&& final(self).ct == old(self).ct && final(self).kstart == old(self).kstart && final(self).keeps == old(self).keeps
+                &&& final(self).d == old(self).d
+                &&& forall|t: u8| 1 <= t <= 12 ==> final(self).slot_v(t) == old(self).slot_v(t) && final(self).slot_wf(t) == old(self).slot_wf(t)
+                    && final(self).content(t) == old(self).content(t)
+                &&& !(seen || tag == 0) ==> 1 <= tag && old(self).slot_v(tag) is None && tag_ty(tag) == ty
+            }),
+    {
+        proof { lemma_tag_inv(); }
+        let ghost s1 = *self;
+        proof { assert(s1 == *old(self)); }
+        let mut e2 = self.e.dup();
+        e2.step(b, 2);
+        let ty = e2.hv.n as u16;
+        let seen = self.seen_has(ty);
+        let psk = self.seen_has(EXT_PRE_SHARED_KEY);
+        self.flag = self.flag || seen || psk || ty == EXT_OID_FILTERS;
+        let tag = tag_of(ty);
+        self.seen_set(ty);
+        self.e = e2;
+        proof {
+            assert forall|t: u8| 1 <= t <= 12 implies self.slot_v(t) == s1.slot_v(t) && self.slot_wf(t) == s1.slot_wf(t) by {}
+            assert(s1.wf_l());
+            if !(seen || tag == 0) {
+                assert(tag_ty(tag) == ty);
+                assert(1 <= tag <= 12);
+                assert(s1.slot_v(tag) is None);
+            }
+        }
+        (ty, tag, seen)
+    }
+
     /// The second type byte: the type is known, the body starts (or is skipped for a repeated type).
     fn type_byte(&mut self, b: u8, env: &Env, kept: &ChKept)
         requires
@@ -801,26 +843,10 @@ impl XExt {
         proof { env.lemma_tab(); lemma_tag_inv(); }
         let ghost s1 = *self;
         proof { assert(s1 == *old(self)); assert(s1.wf()); }
-        let mut e2 = self.e.dup();
-        e2.step(b, 2);
-        let ty = e2.hv.n as u16;
-        let seen = self.seen_has(ty);
-        let psk = self.seen_has(EXT_PRE_SHARED_KEY);
-        self.flag = self.flag || seen || psk || ty == EXT_OID_FILTERS;
-        let tag = tag_of(ty);
-        self.seen_set(ty);
-        self.e = e2;
+        let (ty, tag, seen) = self.type_pre(b);
         proof {
-            assert forall|t: u8| 1 <= t <= 12 implies self.slot_v(t) == s1.slot_v(t) && self.slot_wf(t) == s1.slot_wf(t) by {}
-            lemma_tag_inv();
             assert(s1.ct == 0);
             assert(self.slot_v(T_SA) == s1.slot_v(T_SA) && self.slot_v(T_SC) == s1.slot_v(T_SC));
-            if !(seen || tag == 0) {
-                assert(tag_ty(tag) == ty);
-                assert(s1.wf_l());
-                assert(1 <= tag <= 12);
-                assert(s1.slot_v(tag) is None);
-            }
         }
         self.type_slot(tag, seen, env, kept);
         proof {
