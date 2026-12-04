@@ -22,6 +22,7 @@ use crate::message::*;
 use crate::req_machine::*;
 use byteq::arena::*;
 use byteq::budget::{tick, Budget};
+#[allow(unused_imports)]
 use byteq::chunks::*;
 #[allow(unused_imports)]
 use vstd::arithmetic::power2::*;
@@ -38,18 +39,19 @@ type Fields = Seq<(Seq<u8>, Seq<u8>)>;
 /// One byte's fixed work, every path (the decode step, a Huffman byte, two decoded bytes' automata, a string's end, a
 /// name's class or a line's summary and record), arena and record pushes aside.
 pub open spec fn c_step() -> nat {
-    0xA0
+    0x80
 }
 
 /// Per byte of a call: the step, its share of chunk openings (`lemma_arena_cost`, `lemma_chunks_cost`: 5 per push, at
 /// most 2 arena pushes and 1 record per byte), and the loop.
 pub open spec fn c_dec_byte() -> nat {
-    0xA0 + 10 + 5 + 1
+    c_step() + 10 + 5 + 1
 }
 
-/// Per call: one arena chunk and its outer list, one record chunk and its outer list.
+/// Per call: one arena chunk and its outer list, one record chunk and its outer list, and room for a record push
+/// (`c_rec`).
 pub open spec fn c_dec_call() -> nat {
-    c_arena_call() + (CHUNK + 1 + MAX_CHUNKS) as nat
+    c_arena_call() + (CHUNK + 1 + MAX_CHUNKS) as nat + c_rec()
 }
 
 /// What a step may take: its fixed part and its pushes.
@@ -1077,7 +1079,7 @@ fn line_tail(
         lemma_find_name(f, lit_content_length());
     }
     let eq = match tgt {
-        Some(k) => va.eq && va.n as usize == tvl,
+        Some(_) => va.eq && va.n as usize == tvl,
         None => true,
     };
     proof {
@@ -1489,6 +1491,660 @@ impl SectionDec {
         proof {
             assert(self.sec@.take(old(self).rlen() as int) =~= old(self).sec@);
         }
+    }
+}
+
+
+/// One raw byte of a Huffman string through the decoder state `d` (decoded `out` so far from raw `raw`).
+fn huf_raw_b(d: &mut HufDec, b: u8, Ghost(out): Ghost<Seq<u8>>, Ghost(raw): Ghost<Seq<u8>>, Tracked(bud): Tracked<
+    &mut Budget,
+>) -> (r: (u8, u8, u8))
+    requires
+        huf_of(*old(d), out) == huf_run(huf_init(), raw),
+        huf_wf(huf_of(*old(d), out)),
+        old(bud).n() >= c_huf_byte(),
+    ensures
+        r.0 <= 2,
+        huf_of(*final(d), out + huf_emitted(r)) == huf_run(huf_init(), raw.push(b)),
+        huf_wf(huf_of(*final(d), out + huf_emitted(r))),
+        old(bud).n() - final(bud).n() <= c_huf_byte(),
+{
+    let r = huf_feed_b(d, b, Ghost(out), Tracked(bud));
+    proof {
+        assert(raw.push(b).drop_last() =~= raw);
+        lemma_huf_init_wf();
+        lemma_huf_wf(huf_init(), raw.push(b));
+    }
+    r
+}
+
+/// `s` with raw byte `b` appended to its current string.
+pub open spec fn sec_raw_push(s: SecS, b: u8) -> SecS {
+    SecS {
+        ph: s.ph,
+        tok: s.tok,
+        huff: s.huff,
+        rem: s.rem,
+        raw: s.raw.push(b),
+        name: s.name,
+        hl: s.hl,
+        cur: s.cur,
+        lines: s.lines,
+        left: s.left,
+        fail: s.fail,
+    }
+}
+
+/// Room for a step at byte `i` of `k` (`step_b`'s loop).
+proof fn lemma_room(k: int, i: int, a0: nat, a1: nat, r0: nat, r1: nat, spent: int)
+    requires
+        0 <= i < k,
+        a0 <= a1 <= a0 + 2 * i,
+        r0 <= r1 <= r0 + i,
+        spent <= (c_step() + 1) * i + arena_cost(a0, a1) + chunks_cost(r0, r1),
+    ensures
+        spent + 1 + c_step() + arena_cost(a1, a1 + 2) + c_rec() <= c_dec_byte() * k + c_dec_call(),
+{
+    lemma_arena_cost_add(a0, a1, a1 + 2);
+    lemma_arena_cost(a0, a1 + 2);
+    lemma_chunks_cost(r0, r1);
+    assert(c_dec_byte() * k == 144 * k);
+    assert((c_step() + 1) * i == 129 * i);
+}
+
+/// A call's whole cost (`step_b`'s end).
+proof fn lemma_total(k: int, a0: nat, a1: nat, r0: nat, r1: nat, spent: int)
+    requires
+        0 <= k,
+        a0 <= a1 <= a0 + 2 * k,
+        r0 <= r1 <= r0 + k,
+        spent <= (c_step() + 1) * k + arena_cost(a0, a1) + chunks_cost(r0, r1),
+    ensures
+        spent <= c_dec_byte() * k + c_dec_call(),
+{
+    lemma_arena_cost(a0, a1);
+    lemma_chunks_cost(r0, r1);
+    assert(c_dec_byte() * k == 144 * k);
+    assert((c_step() + 1) * k == 129 * k);
+}
+
+/// `f`'s lines are `o`'s and at most one more, the earlier lines' summaries kept.
+spec fn kept(o: SectionDec, f: SectionDec) -> bool {
+    &&& o.rlen() <= f.rlen() <= o.rlen() + 1
+    &&& f.sec@.take(o.rlen() as int) == o.sec@
+    &&& forall|j: int| 0 <= j < o.rlen() ==> #[trigger] f.sec.sum_at(j) == o.sec.sum_at(j)
+}
+
+impl SectionDec {
+    /// The current string finished (`sec_str_end` with its raw bytes): a name, or a value completing the line.
+    fn str_end_b(&mut self, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf_sec(),
+            old(self).fail is None,
+            old(self).ph is NameStr || old(self).ph is ValStr,
+            old(self).wf_line(),
+            old(self).wf_raw(),
+            old(bud).n() >= 70 + c_rec(),
+        ensures
+            final(self)@ == sec_str_end(old(self)@, old(self).g_raw@),
+            final(self).wf(),
+            final(self).alen() == old(self).alen(),
+            kept(*old(self), *final(self)),
+            old(bud).n() - final(bud).n() <= 70 + chunks_cost(old(self).rlen(), final(self).rlen()),
+    {
+        tick(Tracked(bud), 2);
+        let ghost raw = self.g_raw@;
+        if self.huff && !huf_is_done(&self.hd) {
+            proof {
+                theorem_huf(raw);
+                assert(huf_of(self.hd, self.g_out@) == huf_run(huf_init(), raw));
+            }
+            self.set_fail(BoundedError::Qpack(QPACK_DECOMPRESSION_FAILED));
+            proof {
+                assert(self.sec@.take(old(self).rlen() as int) =~= old(self).sec@);
+            }
+            return;
+        }
+        proof {
+            if self.huff {
+                assert(huf_of(self.hd, self.g_out@) == huf_run(huf_init(), raw));
+                theorem_huf(raw);
+                let x = choose|x: Seq<u8>| rfc_huffman_decodes(raw, x);
+                lemma_huffman_unique(raw, x, self.g_out@);
+            }
+            assert(str_value(self.huff, raw) == Some(self.g_out@));
+        }
+        if self.ph.is_val_str() {
+            self.val_done_b(Tracked(bud));
+        } else {
+            self.name_done_b(Tracked(bud));
+            proof {
+                assert(self.sec@.take(old(self).rlen() as int) =~= old(self).sec@);
+            }
+        }
+    }
+
+    /// A string of `len` bytes starts after its length token `tokv()`, whose first byte is `t0` (`sec_str_start`).
+    fn str_start_b(&mut self, val: bool, t0: u8, len: u64, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf_sec(),
+            old(self).fail is None,
+            if val {
+                old(self).ph is ValLen
+            } else {
+                old(self).ph is NameLen
+            },
+            old(self).wf_line(),
+            old(self).tokv().len() >= 1,
+            t0 == old(self).tokv()[0],
+            old(bud).n() >= 72 + c_rec(),
+        ensures
+            final(self)@ == sec_str_start(old(self)@, val, old(self).tokv(), len as nat),
+            final(self).wf(),
+            final(self).alen() == old(self).alen(),
+            kept(*old(self), *final(self)),
+            old(bud).n() - final(bud).n() <= 72 + chunks_cost(old(self).rlen(), final(self).rlen()),
+    {
+        tick(Tracked(bud), 2);
+        let huff = if val {
+            (t0 >> 7u8) & 1u8 == 1u8
+        } else {
+            (t0 >> 3u8) & 1u8 == 1u8
+        };
+        self.huff = huff;
+        self.ph = if val {
+            Ph::ValStr
+        } else {
+            Ph::NameStr
+        };
+        self.tlen = 0;
+        self.rem = len;
+        self.hd = huf_new();
+        self.g_raw = Ghost(Seq::empty());
+        self.g_out = Ghost(Seq::empty());
+        if !val {
+            self.na = na_new();
+            if 32 <= self.left {
+                self.size = 32;
+                self.store = true;
+            } else {
+                self.store = false;
+            }
+        }
+        proof {
+            lemma_huf_init_wf();
+            assert(self.tokv() =~= Seq::<u8>::empty());
+            if self.store {
+                assert(self.sec.arena@.subrange(self.at + self.nlen, self.at + self.nlen) =~= Seq::<u8>::empty());
+                assert(self.sec.arena@.subrange(self.at as int, self.at as int) =~= Seq::<u8>::empty());
+            }
+            assert(self.sec@.take(old(self).rlen() as int) =~= old(self).sec@);
+        }
+        if len == 0 {
+            self.str_end_b(Tracked(bud));
+        }
+    }
+
+    /// The current prefix integer complete with value `value` (`sec_tok`'s `Value` branch).
+    #[verifier::spinoff_prover]
+    fn tok_done_b(&mut self, value: u64, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf_sec(),
+            old(self).fail is None,
+            tok_n(old(self).ph) != 0,
+            old(self).wf_line(),
+            old(self).tokv().len() >= 1,
+            old(self).tlen <= 12,
+            rfc_prefix_int(tok_n(old(self).ph), old(self).tokv()) matches PrefixIntSpec::Value { value: v, .. } && v
+                == value,
+            old(bud).n() >= 72 + c_rec(),
+        ensures
+            final(self)@ == sec_tok(old(self)@, old(self).tokv()),
+            final(self).wf(),
+            final(self).alen() == old(self).alen(),
+            kept(*old(self), *final(self)),
+            old(bud).n() - final(bud).n() <= 72 + chunks_cost(old(self).rlen(), final(self).rlen()),
+    {
+        proof {
+            assert(self.sec@.take(old(self).rlen() as int) =~= old(self).sec@);
+            assert(self.tok@[0] == self.tokv()[0]);
+        }
+        match self.ph {
+            Ph::Ric => {
+                if value == 0 {
+                    self.ph = Ph::Base;
+                    self.tlen = 0;
+                    self.huff = false;
+                    self.rem = 0;
+                    self.g_raw = Ghost(Seq::empty());
+                    proof {
+                        assert(self.tokv() =~= Seq::<u8>::empty());
+                    }
+                } else {
+                    self.set_fail(BoundedError::Qpack(QPACK_DECOMPRESSION_FAILED));
+                }
+            },
+            Ph::Base => {
+                if self.tok[0] & 0x80u8 != 0 {
+                    self.set_fail(BoundedError::Qpack(QPACK_DECOMPRESSION_FAILED));
+                } else {
+                    self.ph = Ph::Line;
+                    self.tlen = 0;
+                    self.huff = false;
+                    self.rem = 0;
+                    self.g_raw = Ghost(Seq::empty());
+                    self.g_cur = Ghost(Seq::empty());
+                    proof {
+                        assert(self.tokv() =~= Seq::<u8>::empty());
+                    }
+                }
+            },
+            Ph::Idx => {
+                match static_entry(value) {
+                    Some(_) => self.idx_done_b(value as u8, Tracked(bud)),
+                    None => self.set_fail(BoundedError::Qpack(QPACK_DECOMPRESSION_FAILED)),
+                }
+            },
+            Ph::NameRef => {
+                match static_entry(value) {
+                    Some(_) => self.nameref_done_b(value as u8, Tracked(bud)),
+                    None => self.set_fail(BoundedError::Qpack(QPACK_DECOMPRESSION_FAILED)),
+                }
+            },
+            Ph::NameLen => {
+                let t0 = self.tok[0];
+                self.str_start_b(false, t0, value, Tracked(bud));
+            },
+            Ph::ValLen => {
+                let t0 = self.tok[0];
+                self.str_start_b(true, t0, value, Tracked(bud));
+            },
+            _ => {
+                proof {
+                    assert(false);
+                }
+            },
+        }
+        proof {
+            assert(self.sec@.take(old(self).rlen() as int) =~= old(self).sec@);
+        }
+    }
+
+    /// A byte of the current prefix integer (`sec_tok` with the token so far and `b`).
+    #[verifier::spinoff_prover]
+    fn tok_byte_b(&mut self, b: u8, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf_sec(),
+            old(self).fail is None,
+            tok_n(old(self).ph) != 0,
+            old(self).wf_line(),
+            old(self).wf_tok(),
+            old(bud).n() >= 85 + c_rec(),
+        ensures
+            final(self)@ == sec_tok(old(self)@, old(self).tokv().push(b)),
+            final(self).wf(),
+            final(self).alen() == old(self).alen(),
+            kept(*old(self), *final(self)),
+            old(bud).n() - final(bud).n() <= 85 + chunks_cost(old(self).rlen(), final(self).rlen()),
+    {
+        tick(Tracked(bud), 2);
+        let ghost t = self.tokv().push(b);
+        self.tok[self.tlen] = b;
+        self.tlen = self.tlen + 1;
+        proof {
+            assert(self.tokv() =~= t);
+            assert(self.sec@.take(old(self).rlen() as int) =~= old(self).sec@);
+        }
+        let n = tok_width(&self.ph);
+        let r = parse_prefix_int_w_b(n, vstd::slice::slice_subrange(self.tok.as_slice(), 0, self.tlen), Tracked(bud));
+        proof {
+            assert(self.tok@.subrange(0, self.tlen as int) =~= t);
+        }
+        match r {
+            PrefixInt::Incomplete => {
+                proof {
+                    lemma_prefix_int_incomplete_len(n, t);
+                }
+                self.huff = false;
+                self.rem = 0;
+                self.g_raw = Ghost(Seq::empty());
+            },
+            PrefixInt::TooLarge => {
+                self.set_fail(BoundedError::Qpack(QPACK_DECOMPRESSION_FAILED));
+            },
+            PrefixInt::Value { value, .. } => {
+                self.tok_done_b(value, Tracked(bud));
+            },
+        }
+        proof {
+            assert(self.sec@.take(old(self).rlen() as int) =~= old(self).sec@);
+        }
+    }
+
+    /// A line's first byte: its representation (`sec_line_start`).
+    fn line_start_b(&mut self, b: u8, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf_sec(),
+            old(self).fail is None,
+            old(self).ph is Line,
+            old(self).wf_line(),
+            old(bud).n() >= 87 + c_rec(),
+        ensures
+            final(self)@ == sec_line_start(old(self)@, b),
+            final(self).wf(),
+            final(self).alen() == old(self).alen(),
+            kept(*old(self), *final(self)),
+            old(bud).n() - final(bud).n() <= 87 + chunks_cost(old(self).rlen(), final(self).rlen()),
+    {
+        tick(Tracked(bud), 2);
+        proof {
+            assert(self.sec@.take(old(self).rlen() as int) =~= old(self).sec@);
+        }
+        if b & 0x80u8 != 0 {
+            if b & 0x40u8 == 0 {
+                self.set_fail(BoundedError::Qpack(QPACK_DECOMPRESSION_FAILED));
+                return;
+            }
+            self.ph = Ph::Idx;
+        } else if b & 0x40u8 != 0 {
+            if b & 0x10u8 == 0 {
+                self.set_fail(BoundedError::Qpack(QPACK_DECOMPRESSION_FAILED));
+                return;
+            }
+            self.ph = Ph::NameRef;
+        } else if b & 0x20u8 != 0 {
+            self.ph = Ph::NameLen;
+        } else {
+            self.set_fail(BoundedError::Qpack(QPACK_DECOMPRESSION_FAILED));
+            return;
+        }
+        self.tlen = 0;
+        self.huff = false;
+        self.rem = 0;
+        self.g_raw = Ghost(Seq::empty());
+        proof {
+            assert(self.tokv() =~= Seq::<u8>::empty());
+            assert(Seq::<u8>::empty().push(b) =~= seq![b]);
+        }
+        self.tok_byte_b(b, Tracked(bud));
+    }
+
+    /// `feed_b` on a Huffman string: the byte's bits through the decoder, up to two decoded bytes taken.
+    #[verifier::spinoff_prover]
+    fn feed_huf_b(&mut self, b: u8, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf_sec(),
+            old(self).wf_line(),
+            old(self).wf_raw(),
+            old(self).fail is None,
+            old(self).huff,
+            old(self).ph is NameStr || old(self).ph is ValStr,
+            old(bud).n() >= 36 + arena_cost(old(self).alen(), old(self).alen() + 2),
+        ensures
+            final(self)@ == sec_raw_push(old(self)@, b),
+            final(self).wf_sec(),
+            final(self).wf_line(),
+            final(self).wf_raw(),
+            final(self).tlen == old(self).tlen,
+            final(self).ph == old(self).ph,
+            final(self).fail == old(self).fail,
+            final(self).rem == old(self).rem,
+            final(self).sec@ == old(self).sec@,
+            forall|j: int| 0 <= j < old(self).rlen() ==> #[trigger] final(self).sec.sum_at(j) == old(self).sec.sum_at(j),
+            old(self).alen() <= final(self).alen() <= old(self).alen() + 2,
+            old(bud).n() - final(bud).n() <= 36 + arena_cost(old(self).alen(), final(self).alen()),
+    {
+        hide(SectionDec::wf_line);
+        hide(SectionDec::wf_sec);
+        hide(huf_run);
+        hide(huf_wf);
+        hide(arena_cost);
+        let ghost raw = self.g_raw@.push(b);
+        let ghost a0 = self.alen();
+        let ghost out0 = self.g_out@;
+        proof {
+            lemma_arena_mono(a0, a0 + 1, a0 + 2);
+        }
+        let mut hd = HufDec { acc: self.hd.acc, len: self.hd.len, ones: self.hd.ones, ok: self.hd.ok };
+        let r = huf_raw_b(&mut hd, b, Ghost(out0), Ghost(self.g_raw@), Tracked(bud));
+        if r.0 >= 1 {
+            self.take_b(r.1, Tracked(bud));
+        }
+        let ghost a2 = self.alen();
+        proof {
+            lemma_arena_cost_add(a0, a2, a0 + 2);
+            lemma_arena_mono(a2, a2 + 1, a0 + 2);
+        }
+        if r.0 == 2 {
+            self.take_b(r.2, Tracked(bud));
+        }
+        let ghost pre = *self;
+        self.hd = hd;
+        self.g_raw = Ghost(raw);
+        proof {
+            assert(self.wf_line()) by {
+                reveal(SectionDec::wf_line);
+                assert(pre.wf_line());
+            }
+            assert(self.wf_sec()) by {
+                reveal(SectionDec::wf_sec);
+                assert(pre.wf_sec());
+            }
+            lemma_arena_cost_add(a0, a2, self.alen());
+            assert(self.g_out@ =~= out0 + huf_emitted(r));
+        }
+    }
+
+    /// A raw byte `b` of the current string: decoded (Huffman, or as is) and its decoded bytes taken.
+    #[verifier::spinoff_prover]
+    fn feed_b(&mut self, b: u8, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(self).fail is None,
+            old(self).ph is NameStr || old(self).ph is ValStr,
+            old(bud).n() >= 36 + arena_cost(old(self).alen(), old(self).alen() + 2),
+        ensures
+            final(self)@ == sec_raw_push(old(self)@, b),
+            final(self).wf_sec(),
+            final(self).wf_line(),
+            final(self).wf_raw(),
+            final(self).wf_tok(),
+            final(self).ph == old(self).ph,
+            final(self).fail == old(self).fail,
+            final(self).rem == old(self).rem,
+            final(self).sec@ == old(self).sec@,
+            forall|j: int| 0 <= j < old(self).rlen() ==> #[trigger] final(self).sec.sum_at(j) == old(self).sec.sum_at(j),
+            old(self).alen() <= final(self).alen() <= old(self).alen() + 2,
+            old(bud).n() - final(bud).n() <= 36 + arena_cost(old(self).alen(), final(self).alen()),
+    {
+        let ghost raw0 = self.g_raw@;
+        let ghost raw = raw0.push(b);
+        let ghost a0 = self.alen();
+        proof {
+            assert(raw.drop_last() =~= raw0);
+            lemma_arena_mono(a0, a0 + 1, a0 + 2);
+        }
+        if self.huff {
+            self.feed_huf_b(b, Tracked(bud));
+        } else {
+            self.take_b(b, Tracked(bud));
+            self.g_raw = Ghost(raw);
+        }
+    }
+
+    /// A byte of the current string (`sec_str_byte`): decoded, then the string's end.
+    fn str_byte_b(&mut self, b: u8, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(self).fail is None,
+            old(self).ph is NameStr || old(self).ph is ValStr,
+            old(bud).n() >= 108 + arena_cost(old(self).alen(), old(self).alen() + 2) + c_rec(),
+        ensures
+            final(self)@ == sec_str_byte(old(self)@, b),
+            final(self).wf(),
+            old(self).alen() <= final(self).alen() <= old(self).alen() + 2,
+            kept(*old(self), *final(self)),
+            old(bud).n() - final(bud).n() <= 108 + arena_cost(old(self).alen(), final(self).alen()) + chunks_cost(
+                old(self).rlen(),
+                final(self).rlen(),
+            ),
+    {
+        tick(Tracked(bud), 2);
+        let ghost a0 = self.alen();
+        self.feed_b(b, Tracked(bud));
+        proof {
+            assert(self.sec@.take(old(self).rlen() as int) =~= old(self).sec@);
+            lemma_arena_cost_add(a0, self.alen(), a0 + 2);
+        }
+        if self.rem <= 1 {
+            self.str_end_b(Tracked(bud));
+        } else {
+            self.rem = self.rem - 1;
+        }
+    }
+
+    /// One byte of the section (`sec_step`).
+    fn byte_b(&mut self, b: u8, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(bud).n() >= c_step() + arena_cost(old(self).alen(), old(self).alen() + 2) + c_rec(),
+        ensures
+            final(self)@ == sec_step(old(self)@, b),
+            final(self).wf(),
+            old(self).alen() <= final(self).alen() <= old(self).alen() + 2,
+            kept(*old(self), *final(self)),
+            old(bud).n() - final(bud).n() <= c_step() + arena_cost(old(self).alen(), final(self).alen())
+                + chunks_cost(old(self).rlen(), final(self).rlen()),
+    {
+        tick(Tracked(bud), 2);
+        proof {
+            assert(self.sec@.take(old(self).rlen() as int) =~= old(self).sec@);
+        }
+        if self.fail.is_some() {
+            return;
+        }
+        self.g_cur = Ghost(self.g_cur@.push(b));
+        match self.ph {
+            Ph::Line => self.line_start_b(b, Tracked(bud)),
+            Ph::NameStr => self.str_byte_b(b, Tracked(bud)),
+            Ph::ValStr => self.str_byte_b(b, Tracked(bud)),
+            _ => self.tok_byte_b(b, Tracked(bud)),
+        }
+    }
+}
+
+
+impl SectionDec {
+    /// Feeds `chunk`, the next bytes of the HEADERS payload: the machine moves as `sec_run`, and the completed lines
+    /// before the call keep their summaries.
+    #[verifier::spinoff_prover]
+    pub fn step_b(&mut self, chunk: &[u8], Tracked(b): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(b).n() >= c_dec_byte() * chunk@.len() + c_dec_call(),
+        ensures
+            final(self).wf(),
+            final(self)@ == sec_run(old(self)@, chunk@),
+            old(self)@.lines.len() <= final(self)@.lines.len() <= old(self)@.lines.len() + chunk@.len(),
+            final(self)@.lines.take(old(self)@.lines.len() as int) == old(self)@.lines,
+            forall|i: int| 0 <= i < old(self)@.lines.len() ==> #[trigger] final(self).sum_at(i) == old(self).sum_at(i),
+            old(b).n() - final(b).n() <= c_dec_byte() * chunk@.len() + c_dec_call(),
+    {
+        hide(SectionDec::wf);
+        hide(sec_step);
+        let ghost s0 = self@;
+        let ghost a0 = self.alen();
+        let ghost r0 = self.rlen();
+        let ghost b0 = b.n();
+        let ghost k = chunk@.len();
+        let mut i: usize = 0;
+        proof {
+            assert(chunk@.take(0) =~= Seq::<u8>::empty());
+            assert(self.sec@.take(r0 as int) =~= self.sec@);
+        }
+        while i < chunk.len()
+            invariant
+                i <= chunk@.len(),
+                k == chunk@.len(),
+                self.wf(),
+                self@ == sec_run(s0, chunk@.take(i as int)),
+                s0.lines == old(self).sec@,
+                a0 <= self.alen() <= a0 + 2 * i,
+                r0 == old(self).rlen(),
+                r0 <= self.rlen() <= r0 + i,
+                self.sec@.take(r0 as int) == old(self).sec@,
+                forall|j: int| 0 <= j < r0 ==> #[trigger] self.sec.sum_at(j) == old(self).sec.sum_at(j),
+                b0 == old(b).n(),
+                b0 >= c_dec_byte() * k + c_dec_call(),
+                b0 - b.n() <= (c_step() + 1) * i + arena_cost(a0, self.alen()) + chunks_cost(r0, self.rlen()),
+            decreases chunk@.len() - i,
+        {
+            let ghost a1 = self.alen();
+            let ghost r1 = self.rlen();
+            let ghost f1 = self.sec@;
+            proof {
+                lemma_room(k as int, i as int, a0, a1, r0, r1, b0 - b.n());
+            }
+            tick(Tracked(b), 1);
+            self.byte_b(chunk[i], Tracked(b));
+            proof {
+                lemma_arena_cost_add(a0, a1, self.alen());
+                lemma_chunks_cost_add(r0, r1, self.rlen());
+                assert((c_step() + 1) * (i + 1) == (c_step() + 1) * i + (c_step() + 1)) by (nonlinear_arith);
+                assert(chunk@.take(i + 1).drop_last() =~= chunk@.take(i as int));
+                assert(chunk@.take(i + 1).last() == chunk@[i as int]);
+                assert(self.sec@.take(r0 as int) =~= f1.take(r0 as int)) by {
+                    assert(self.sec@.take(r1 as int) == f1);
+                    assert forall|j: int| 0 <= j < r0 implies self.sec@[j] == f1[j] by {
+                        assert(self.sec@.take(r1 as int)[j] == self.sec@[j]);
+                    }
+                }
+            }
+            i = i + 1;
+        }
+        proof {
+            assert(chunk@.take(k as int) =~= chunk@);
+            lemma_total(k as int, a0, self.alen(), r0, self.rlen(), b0 - b.n());
+        }
+    }
+
+    /// The section at the payload's end (`sec_result`), O(1): a move, or a drop on an error.
+    pub fn finish(self, Tracked(b): Tracked<&mut Budget>) -> (r: Result<Section, BoundedError>)
+        requires
+            self.wf(),
+            old(b).n() >= c_section_drop(),
+        ensures
+            match sec_result(self@) {
+                Ok(f) => r matches Ok(s) && s.wf() && s@ == f && forall|i: int|
+                    0 <= i < f.len() ==> #[trigger] s.sum_at(i) == self.sum_at(i),
+                Err(e) => r == Err::<Section, BoundedError>(e),
+            },
+            old(b).n() - final(b).n() <= c_section_drop(),
+    {
+        let SectionDec { ph, fail, sec, .. } = self;
+        match fail {
+            Some(e) => {
+                sec.discard(Tracked(b));
+                Err(e)
+            },
+            None => match ph {
+                Ph::Line => Ok(sec),
+                _ => {
+                    sec.discard(Tracked(b));
+                    Err(BoundedError::Qpack(QPACK_DECOMPRESSION_FAILED))
+                },
+            },
+        }
+    }
+
+    /// Drops the decoder (a reset, or a FIN inside the payload): `c_section_drop()`.
+    pub fn discard(self, Tracked(b): Tracked<&mut Budget>)
+        requires
+            old(b).n() >= c_section_drop(),
+        ensures
+            old(b).n() - final(b).n() == c_section_drop(),
+    {
+        self.sec.discard(Tracked(b));
     }
 }
 
