@@ -11,7 +11,7 @@ use super::int::*;
 use super::section::*;
 #[allow(unused_imports)]
 use super::section_thm::*;
-use super::static_sum::static_sum;
+use super::static_sum::*;
 use super::static_table::*;
 #[allow(unused_imports)]
 use crate::codes::QPACK_DECOMPRESSION_FAILED;
@@ -526,6 +526,970 @@ fn pack(s: &LineSum) -> (r: u16)
         ;
     }
     f
+}
+
+
+// =============================================================================
+// The decoder: state and invariant
+// =============================================================================
+
+/// The prefix integer's prefix width in phase `ph` (0: no integer in this phase).
+pub open spec fn tok_n(ph: Ph) -> u8 {
+    match ph {
+        Ph::Ric => 8,
+        Ph::Base => 7,
+        Ph::Idx => 6,
+        Ph::NameRef => 4,
+        Ph::NameLen => 3,
+        Ph::ValLen => 7,
+        _ => 0,
+    }
+}
+
+fn tok_width(ph: &Ph) -> (r: u8)
+    ensures
+        r == tok_n(*ph),
+{
+    match ph {
+        Ph::Ric => 8,
+        Ph::Base => 7,
+        Ph::Idx => 6,
+        Ph::NameRef => 4,
+        Ph::NameLen => 3,
+        Ph::ValLen => 7,
+        _ => 0,
+    }
+}
+
+impl Ph {
+    fn is_val_str(&self) -> (r: bool)
+        ensures
+            r == (*self is ValStr),
+    {
+        match self {
+            Ph::ValStr => true,
+            _ => false,
+        }
+    }
+}
+
+pub open spec fn opt_idx(o: Option<usize>) -> Option<int> {
+    match o {
+        Some(k) => Some(k as int),
+        None => None,
+    }
+}
+
+/// The value a line is compared with: line `tgt`'s.
+pub open spec fn tgt_val(f: Fields, tgt: Option<usize>) -> Option<Seq<u8>> {
+    match tgt {
+        Some(k) => Some(f[k as int].1),
+        None => None,
+    }
+}
+
+/// `tgt` is the first line named as class `class`'s target, and `tvl` its value's length.
+pub open spec fn tgt_ok(f: Fields, class: u8, tgt: Option<usize>, tvl: usize) -> bool {
+    &&& opt_idx(tgt) == match class_target(class) {
+        Some(t) => find_name(f, t),
+        None => None,
+    }
+    &&& tgt matches Some(k) ==> k < f.len() && tvl == f[k as int].1.len()
+}
+
+/// The two names with a comparison target are told apart by their class.
+proof fn lemma_class_lits(n: Seq<u8>)
+    ensures
+        (name_class(n) == NC_CONTENT_LENGTH) == (n == lit_content_length()),
+        (name_class(n) == NC_AUTHORITY) == (n == lit_authority()),
+{
+    lemma_lit_lens();
+}
+
+proof fn lemma_huf_init_wf()
+    ensures
+        huf_wf(huf_init()),
+{
+    lemma2_to64();
+}
+
+/// A summary with only its class set (a filler until the line's value is known).
+fn blank_sum(class: u8) -> (r: LineSum)
+    ensures
+        r.class == class,
+{
+    LineSum {
+        class,
+        name_ok: false,
+        pseudo: false,
+        value_ok: false,
+        no_at: false,
+        af: false,
+        trailers: false,
+        connect: false,
+        http: false,
+        https: false,
+        cl: false,
+        eq_prev: true,
+    }
+}
+
+/// Room for a record push (`Chunks::push_w_b` asks for it; it charges `chunks_cost`).
+pub open spec fn c_rec() -> nat {
+    (4 + CHUNK + MAX_CHUNKS) as nat
+}
+
+/// The decoder: the machine's exec state, the section built so far, the current line's storage and automata.
+pub struct SectionDec {
+    ph: Ph,
+    tok: [u8; 12],
+    tlen: usize,
+    huff: bool,
+    rem: u64,
+    hd: HufDec,
+    left: u64,
+    fail: Option<BoundedError>,
+    sec: Section,
+    /// The current line's name is static entry `sidx`.
+    nstatic: bool,
+    sidx: u8,
+    /// Where the current line's bytes start in the arena, and how many of its name and value are stored.
+    at: usize,
+    nlen: usize,
+    vlen: usize,
+    /// The line's decoded size so far (32 + name + value) while it fits `left` (`store`): past that the line can only
+    /// fail, and its bytes are no longer stored.
+    size: u64,
+    store: bool,
+    na: NameAuto,
+    va: ValAuto,
+    /// The name part of the line's summary.
+    ns: LineSum,
+    /// The line whose value this line's is compared with (`eq_prev`), and that value's length.
+    tgt: Option<usize>,
+    tvl: usize,
+    /// The first `content-length` and `:authority` lines.
+    cl_line: Option<usize>,
+    auth_line: Option<usize>,
+    g_raw: Ghost<Seq<u8>>,
+    g_name: Ghost<Seq<u8>>,
+    g_hl: Ghost<nat>,
+    g_cur: Ghost<Seq<u8>>,
+    /// The current string's decoded bytes so far.
+    g_out: Ghost<Seq<u8>>,
+}
+
+impl View for SectionDec {
+    type V = SecS;
+
+    closed spec fn view(&self) -> SecS {
+        SecS {
+            ph: self.ph,
+            tok: self.tok@.take(self.tlen as int),
+            huff: self.huff,
+            rem: self.rem as nat,
+            raw: self.g_raw@,
+            name: self.g_name@,
+            hl: self.g_hl@,
+            cur: self.g_cur@,
+            lines: self.sec@,
+            left: self.left,
+            fail: self.fail,
+        }
+    }
+}
+
+impl SectionDec {
+    spec fn tokv(&self) -> Seq<u8> {
+        self.tok@.take(self.tlen as int)
+    }
+
+    spec fn alen(&self) -> nat {
+        self.sec.arena@.len()
+    }
+
+    spec fn rlen(&self) -> nat {
+        self.sec@.len()
+    }
+
+    /// The current line's decoded bytes so far.
+    spec fn dlen(&self) -> nat {
+        match self.ph {
+            Ph::NameStr => self.g_out@.len(),
+            Ph::ValLen => self.g_name@.len(),
+            Ph::ValStr => self.g_name@.len() + self.g_out@.len(),
+            _ => 0,
+        }
+    }
+
+    spec fn wf_tok(&self) -> bool {
+        &&& self.tlen <= 11
+        &&& self.fail is None && tok_n(self.ph) != 0 ==> rfc_prefix_int(tok_n(self.ph), self.tokv()) is Incomplete
+    }
+
+    /// The current string's decoded bytes are what its raw bytes so far decode to.
+    spec fn wf_raw(&self) -> bool {
+        if self.huff {
+            huf_of(self.hd, self.g_out@) == huf_run(huf_init(), self.g_raw@) && huf_wf(huf_of(self.hd, self.g_out@))
+        } else {
+            self.g_out@ == self.g_raw@
+        }
+    }
+
+    spec fn wf_str(&self) -> bool {
+        self.fail is None && (self.ph is NameStr || self.ph is ValStr) ==> self.rem >= 1 && self.wf_raw()
+    }
+
+    spec fn wf_sec(&self) -> bool {
+        &&& self.sec.wf()
+        &&& self.at <= self.alen()
+        &&& self.at + self.left <= MAX_FIELD_SECTION_SIZE
+        &&& 32 * self.rlen() + self.left <= MAX_FIELD_SECTION_SIZE
+        &&& opt_idx(self.cl_line) == find_name(self.sec@, lit_content_length())
+        &&& opt_idx(self.auth_line) == find_name(self.sec@, lit_authority())
+    }
+
+    /// The line's decoded size and storage.
+    spec fn wf_store(&self) -> bool {
+        &&& self.store ==> self.size == 32 + self.dlen() && self.size <= self.left && self.alen() == self.at
+            + self.nlen + self.vlen
+        &&& !self.store ==> 32 + self.dlen() > self.left
+    }
+
+    /// The name part, once the name is known.
+    spec fn wf_name(&self) -> bool {
+        &&& self.nstatic ==> self.nlen == 0 && (self.sidx as u64) < STATIC_TABLE_LEN && self.g_name@
+            == spec_static_entry(self.sidx as nat)->Some_0.0
+        &&& !self.nstatic && self.store ==> self.nlen == self.g_name@.len() && self.sec.arena@.subrange(
+            self.at as int,
+            self.at + self.nlen,
+        ) == self.g_name@
+        &&& self.store ==> name_sum_ok(self.g_name@, self.ns) && tgt_ok(self.sec@, self.ns.class, self.tgt, self.tvl)
+    }
+
+    /// The current line's storage, size and automata.
+    spec fn wf_line(&self) -> bool {
+        match self.ph {
+            Ph::NameStr => self.wf_store() && !self.nstatic && self.vlen == 0 && (self.store ==> self.nlen
+                == self.g_out@.len() && self.sec.arena@.subrange(self.at as int, self.at + self.nlen) == self.g_out@
+                && na_ok(self.na, self.g_out@)),
+            Ph::ValLen => self.wf_store() && self.vlen == 0 && self.wf_name() && (self.store ==> va_ok(
+                self.va,
+                Seq::empty(),
+                tgt_val(self.sec@, self.tgt),
+            )),
+            Ph::ValStr => self.wf_store() && self.wf_name() && (self.store ==> self.vlen == self.g_out@.len()
+                && self.sec.arena@.subrange(self.at + self.nlen, self.at + self.nlen + self.vlen) == self.g_out@
+                && va_ok(self.va, self.g_out@, tgt_val(self.sec@, self.tgt))),
+            _ => !self.nstatic && self.nlen == 0 && self.vlen == 0 && self.alen() == self.at,
+        }
+    }
+
+    pub closed spec fn wf(&self) -> bool {
+        &&& self.wf_tok()
+        &&& self.wf_str()
+        &&& self.wf_sec()
+        &&& self.fail is None ==> self.wf_line()
+    }
+
+    pub closed spec fn bytes(&self) -> nat {
+        self.sec.bytes()
+    }
+
+    /// Completed line `i`'s summary.
+    pub closed spec fn sum_at(&self, i: int) -> LineSum {
+        self.sec.sum_at(i)
+    }
+
+    pub proof fn lemma_wf(&self)
+        requires
+            self.wf(),
+        ensures
+            self.bytes() <= section_bytes_max(),
+            self@.lines.len() <= MAX_LINES,
+            forall|i: int| 0 <= i < self@.lines.len() ==> line_sum_ok(self@.lines, i, #[trigger] self.sum_at(i)),
+    {
+        self.sec.lemma_wf();
+    }
+
+    /// No allocation.
+    pub fn new() -> (r: SectionDec)
+        ensures
+            r.wf(),
+            r@ == sec_init(),
+            r.bytes() == 0,
+    {
+        let r = SectionDec {
+            ph: Ph::Ric,
+            tok: [0u8; 12],
+            tlen: 0,
+            huff: false,
+            rem: 0,
+            hd: huf_new(),
+            left: 65536,
+            fail: None,
+            sec: Section::empty(),
+            nstatic: false,
+            sidx: 0,
+            at: 0,
+            nlen: 0,
+            vlen: 0,
+            size: 32,
+            store: true,
+            na: na_new(),
+            va: va_new(Ghost(None)),
+            ns: blank_sum(NC_OTHER),
+            tgt: None,
+            tvl: 0,
+            cl_line: None,
+            auth_line: None,
+            g_raw: Ghost(Seq::empty()),
+            g_name: Ghost(Seq::empty()),
+            g_hl: Ghost(0),
+            g_cur: Ghost(Seq::empty()),
+            g_out: Ghost(Seq::empty()),
+        };
+        proof {
+            assert(r.tokv() =~= Seq::<u8>::empty());
+            r.sec.lemma_arena();
+        }
+        r
+    }
+
+    /// Completed lines so far.
+    pub fn lines(&self) -> (r: usize)
+        requires
+            self.wf(),
+        ensures
+            r == self@.lines.len(),
+    {
+        self.sec.len()
+    }
+
+    /// Completed line `i`'s summary, O(1).
+    pub fn sum(&self, i: usize) -> (r: LineSum)
+        requires
+            self.wf(),
+            i < self@.lines.len(),
+        ensures
+            r == self.sum_at(i as int),
+    {
+        self.sec.sum(i)
+    }
+
+    pub fn failed(&self) -> (r: bool)
+        ensures
+            r == (self@.fail is Some),
+    {
+        self.fail.is_some()
+    }
+
+    /// The section's error decided: the machine stops (`sec_failed`).
+    fn set_fail(&mut self, e: BoundedError)
+        requires
+            old(self).wf_sec(),
+        ensures
+            final(self)@ == sec_failed(old(self)@, e),
+            final(self).wf(),
+            final(self).sec == old(self).sec,
+    {
+        self.fail = Some(e);
+        self.ph = Ph::Line;
+        self.tlen = 0;
+        self.huff = false;
+        self.rem = 0;
+        self.g_raw = Ghost(Seq::empty());
+        self.g_name = Ghost(Seq::empty());
+        self.g_hl = Ghost(0);
+        self.g_cur = Ghost(Seq::empty());
+        proof {
+            assert(self.tokv() =~= Seq::<u8>::empty());
+        }
+    }
+
+    /// A decoded byte `c` of the current string: stored while the line's decoded size fits, and fed to the name's or
+    /// the value's automata (cost 6 and the arena push).
+    fn take_b(&mut self, c: u8, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf_sec(),
+            old(self).fail is None,
+            old(self).ph is NameStr || old(self).ph is ValStr,
+            old(self).wf_line(),
+            old(bud).n() >= 6 + arena_cost(old(self).alen(), old(self).alen() + 1),
+        ensures
+            final(self)@ == old(self)@,
+            final(self).g_out@ == old(self).g_out@.push(c),
+            final(self).hd == old(self).hd,
+            final(self).huff == old(self).huff,
+            final(self).ph == old(self).ph,
+            final(self).fail == old(self).fail,
+            final(self).tlen == old(self).tlen,
+            final(self).rem == old(self).rem,
+            final(self).g_raw == old(self).g_raw,
+            final(self).wf_sec(),
+            final(self).wf_line(),
+            old(self).alen() <= final(self).alen() <= old(self).alen() + 1,
+            forall|i: int| 0 <= i < old(self).rlen() ==> #[trigger] final(self).sec.sum_at(i) == old(self).sec.sum_at(i),
+            old(bud).n() - final(bud).n() <= 6 + arena_cost(old(self).alen(), final(self).alen()),
+    {
+        tick(Tracked(bud), 6);
+        let ghost q = self.g_out@;
+        let ghost t = tgt_val(self.sec@, self.tgt);
+        let ghost a0 = self.sec.arena@;
+        self.g_out = Ghost(self.g_out@.push(c));
+        if self.store && self.size < self.left {
+            proof {
+                self.sec.lemma_arena();
+                self.sec.arena.lemma_wf();
+            }
+            self.size = self.size + 1;
+            self.sec.push_byte_b(c, Tracked(bud));
+            if self.ph.is_val_str() {
+                let tb = match self.tgt {
+                    Some(k) => if self.vlen < self.tvl {
+                        Some(self.sec.value_byte(k, self.vlen))
+                    } else {
+                        None
+                    },
+                    None => None,
+                };
+                va_push(&mut self.va, c, tb, Ghost(q), Ghost(t));
+                proof {
+                    assert(self.sec.arena@.subrange(self.at + self.nlen, self.at + self.nlen + self.vlen + 1)
+                        =~= a0.subrange(self.at + self.nlen, self.at + self.nlen + self.vlen).push(c));
+                    assert(self.sec.arena@.subrange(self.at as int, self.at + self.nlen) =~= a0.subrange(
+                        self.at as int,
+                        self.at + self.nlen,
+                    ));
+                }
+                self.vlen = self.vlen + 1;
+            } else {
+                na_push(&mut self.na, c, Ghost(q));
+                proof {
+                    assert(self.sec.arena@.subrange(self.at as int, self.at + self.nlen + 1) =~= a0.subrange(
+                        self.at as int,
+                        self.at + self.nlen,
+                    ).push(c));
+                }
+                self.nlen = self.nlen + 1;
+            }
+        } else {
+            self.store = false;
+        }
+    }
+}
+
+
+// =============================================================================
+// Line completion helpers
+// =============================================================================
+
+/// The name known, the value's length next (`sec_str_end` of a name, `sec_tok` of a static name reference).
+pub open spec fn sec_name_known(s: SecS, name: Seq<u8>) -> SecS {
+    SecS {
+        ph: Ph::ValLen,
+        tok: Seq::empty(),
+        huff: false,
+        rem: 0,
+        raw: Seq::empty(),
+        name,
+        hl: s.cur.len(),
+        cur: s.cur,
+        lines: s.lines,
+        left: s.left,
+        fail: None,
+    }
+}
+
+proof fn lemma_digits_val_nonneg(q: Seq<u8>)
+    ensures
+        digits_val(q) >= 0,
+    decreases q.len(),
+{
+    if q.len() > 0 {
+        lemma_digits_val_nonneg(q.drop_last());
+    }
+}
+
+/// `v`'s equality with the four literals a request reads a value as, by its length: at most one compared.
+fn value_lits(a: &Arena, off: usize, len: usize, Tracked(bud): Tracked<&mut Budget>) -> (r: (bool, bool, bool, bool))
+    requires
+        a.wf(),
+        off + len <= a@.len(),
+        old(bud).n() >= 19,
+    ensures
+        r.0 == (a@.subrange(off as int, off + len) == lit_trailers()),
+        r.1 == (a@.subrange(off as int, off + len) == lit_connect()),
+        r.2 == eq_ci(a@.subrange(off as int, off + len), lit_http()),
+        r.3 == eq_ci(a@.subrange(off as int, off + len), lit_https()),
+        old(bud).n() - final(bud).n() <= 19,
+{
+    proof {
+        lemma_lit_lens();
+    }
+    tick(Tracked(bud), 1);
+    if len == 8 {
+        (arena_eq(a, off, len, &x_trailers(), false, Tracked(bud)), false, false, false)
+    } else if len == 7 {
+        (false, arena_eq(a, off, len, &x_connect(), false, Tracked(bud)), false, false)
+    } else if len == 4 {
+        (false, false, arena_eq(a, off, len, &x_http(), true, Tracked(bud)), false)
+    } else if len == 5 {
+        (false, false, false, arena_eq(a, off, len, &x_https(), true, Tracked(bud)))
+    } else {
+        (false, false, false, false)
+    }
+}
+
+/// Line `x`'s comparison with its class's target (`eq_prev`), and the lines' first content-length once `x` is pushed.
+/// A class with a target has had `va` run over `x`'s value.
+fn line_tail(
+    sec: &Section,
+    cl_line: Option<usize>,
+    class: u8,
+    va: &ValAuto,
+    tgt: Option<usize>,
+    tvl: usize,
+    Ghost(x): Ghost<(Seq<u8>, Seq<u8>)>,
+) -> (r: (bool, Option<u64>))
+    requires
+        sec.wf(),
+        class == name_class(x.0),
+        tgt_ok(sec@, class, tgt, tvl),
+        class_target(class) is Some ==> va_ok(*va, x.1, tgt_val(sec@, tgt)),
+        opt_idx(cl_line) == find_name(sec@, lit_content_length()),
+    ensures
+        r.0 == match class_target(class) {
+            Some(t) => match lookup(sec@, t) {
+                Some(w) => x.1 == w,
+                None => true,
+            },
+            None => true,
+        },
+        r.1 == rfc_content_length(sec@.push(x)),
+{
+    let ghost f = sec@;
+    let ghost v = x.1;
+    proof {
+        lemma_class_lits(x.0);
+        lemma_lit_lens();
+        lemma_find_name_push(f, x, lit_content_length());
+        lemma_find_name(f, lit_content_length());
+    }
+    let eq = match tgt {
+        Some(k) => va.eq && va.n as usize == tvl,
+        None => true,
+    };
+    proof {
+        if let Some(t) = class_target(class) {
+            lemma_find_name(f, t);
+            lemma_value_inv(v);
+            if let Some(k) = tgt {
+                let w = f[k as int].1;
+                assert(lookup(f, t) == Some(w));
+                if va.eq && va.n == tvl {
+                    assert(v =~= w);
+                }
+                if v == w {
+                    assert(w.take(w.len() as int) =~= w);
+                }
+            }
+        }
+    }
+    let cl = if class == NC_CONTENT_LENGTH && cl_line.is_none() {
+        proof {
+            lemma_cl_inv(v);
+            lemma_digits_val_nonneg(v);
+            let g = f.push(x);
+            assert(find_name(g, lit_content_length()) == Some(f.len() as int));
+            assert(lookup(g, lit_content_length()) == Some(v));
+        }
+        if va.n > 0 && va.digits && !va.big {
+            Some(va.acc)
+        } else {
+            None
+        }
+    } else {
+        proof {
+            let g = f.push(x);
+            match find_name(f, lit_content_length()) {
+                Some(k) => {
+                    assert(g[k] == f[k]);
+                },
+                None => {},
+            }
+            assert(lookup(g, lit_content_length()) == lookup(f, lit_content_length()));
+        }
+        sec.content_length()
+    };
+    (eq, cl)
+}
+
+// =============================================================================
+// The decoder: steps
+// =============================================================================
+
+impl SectionDec {
+    /// The comparison target for class `class`: the first `content-length` or `:authority` line.
+    fn target(&self, class: u8) -> (r: (Option<usize>, usize))
+        requires
+            self.wf_sec(),
+        ensures
+            tgt_ok(self.sec@, class, r.0, r.1),
+    {
+        proof {
+            lemma_find_name(self.sec@, lit_content_length());
+            lemma_find_name(self.sec@, lit_authority());
+        }
+        let t = if class == NC_CONTENT_LENGTH {
+            self.cl_line
+        } else if class == NC_HOST {
+            self.auth_line
+        } else {
+            None
+        };
+        let l = match t {
+            Some(k) => self.sec.value_len(k),
+            None => 0,
+        };
+        (t, l)
+    }
+
+    /// Completes the current line as `x` (stored as `rec`, its summary in `rec`'s class and flags; `fls` its
+    /// `field_line_size`, within `left`): `sec_line`'s push.
+    fn push_line_b(
+        &mut self,
+        rec: LineRec,
+        fls: u64,
+        cl: Option<u64>,
+        Ghost(x): Ghost<(Seq<u8>, Seq<u8>)>,
+        Tracked(bud): Tracked<&mut Budget>,
+    )
+        requires
+            old(self).wf_sec(),
+            old(self).fail is None,
+            rec_ok(old(self).alen(), rec),
+            x == (rec_name(old(self).sec.arena@, rec), rec_value(old(self).sec.arena@, rec)),
+            line_sum_ok(old(self).sec@.push(x), old(self).rlen() as int, flags_sum(rec.class, rec.flags)),
+            cl == rfc_content_length(old(self).sec@.push(x)),
+            fls == field_line_size(x),
+            fls <= old(self).left,
+            old(self).alen() <= old(self).at + x.0.len() + x.1.len(),
+            old(bud).n() >= 2 + c_rec(),
+        ensures
+            final(self)@ == sec_line(old(self)@, x),
+            final(self).wf(),
+            final(self).sec@ == old(self).sec@.push(x),
+            final(self).alen() == old(self).alen(),
+            forall|i: int| 0 <= i < old(self).rlen() ==> #[trigger] final(self).sec.sum_at(i) == old(self).sec.sum_at(i),
+            old(bud).n() - final(bud).n() <= 2 + chunks_cost(old(self).rlen(), old(self).rlen() + 1),
+    {
+        tick(Tracked(bud), 2);
+        let ghost f = self.sec@;
+        let r = self.sec.len();
+        proof {
+            lemma_class_lits(x.0);
+            lemma_find_name_push(f, x, lit_content_length());
+            lemma_find_name_push(f, x, lit_authority());
+        }
+        if self.cl_line.is_none() && rec.class == NC_CONTENT_LENGTH {
+            self.cl_line = Some(r);
+        }
+        if self.auth_line.is_none() && rec.class == NC_AUTHORITY {
+            self.auth_line = Some(r);
+        }
+        self.sec.push_line_b(rec, Ghost(x), cl, Tracked(bud));
+        self.left = self.left - fls;
+        self.at = self.sec.arena.len();
+        self.ph = Ph::Line;
+        self.tlen = 0;
+        self.huff = false;
+        self.rem = 0;
+        self.nstatic = false;
+        self.nlen = 0;
+        self.vlen = 0;
+        self.g_raw = Ghost(Seq::empty());
+        self.g_name = Ghost(Seq::empty());
+        self.g_hl = Ghost(0);
+        self.g_cur = Ghost(Seq::empty());
+        proof {
+            assert(self.tokv() =~= Seq::<u8>::empty());
+        }
+    }
+
+    /// Static entry `i` as the next line: its record (summary included) and the first content-length after it.
+    #[verifier::spinoff_prover]
+    fn idx_rec(&self, i: u8) -> (r: (LineRec, Option<u64>))
+        requires
+            self.wf_sec(),
+            (i as u64) < STATIC_TABLE_LEN,
+        ensures
+            rec_ok(self.alen(), r.0),
+            spec_static_entry(i as nat)->Some_0 == (rec_name(self.sec.arena@, r.0), rec_value(self.sec.arena@, r.0)),
+            line_sum_ok(
+                self.sec@.push(spec_static_entry(i as nat)->Some_0),
+                self.rlen() as int,
+                flags_sum(r.0.class, r.0.flags),
+            ),
+            r.1 == rfc_content_length(self.sec@.push(spec_static_entry(i as nat)->Some_0)),
+    {
+        let (_n, v) = static_entry(i as u64).unwrap();
+        let ghost x = spec_static_entry(i as nat)->Some_0;
+        let ss = static_sum(i);
+        let (tgt, tvl) = self.target(ss.class);
+        let ghost t = tgt_val(self.sec@, tgt);
+        let mut va = va_new(Ghost(t));
+        if ss.class == NC_CONTENT_LENGTH || ss.class == NC_HOST {
+            proof {
+                lemma_static_target_short(i as nat);
+            }
+            if v.len() == 1 {
+                let tb = match tgt {
+                    Some(k) => if 0 < tvl {
+                        Some(self.sec.value_byte(k, 0))
+                    } else {
+                        None
+                    },
+                    None => None,
+                };
+                va_push(&mut va, v[0], tb, Ghost(Seq::empty()), Ghost(t));
+                proof {
+                    assert(Seq::<u8>::empty().push(v[0]) =~= v@);
+                }
+            } else {
+                proof {
+                    assert(v@ =~= Seq::<u8>::empty());
+                }
+            }
+        }
+        let tail = line_tail(&self.sec, self.cl_line, ss.class, &va, tgt, tvl, Ghost(x));
+        let sum = LineSum {
+            class: ss.class,
+            name_ok: ss.name_ok,
+            pseudo: ss.pseudo,
+            value_ok: ss.value_ok,
+            no_at: ss.no_at,
+            af: ss.af,
+            trailers: ss.trailers,
+            connect: ss.connect,
+            http: ss.http,
+            https: ss.https,
+            cl: ss.cl,
+            eq_prev: tail.0,
+        };
+        proof {
+            assert(self.sec@.push(x).take(self.rlen() as int) =~= self.sec@);
+        }
+        (LineRec { at: 0, nlen: 0, vlen: 0, sidx: i, kind: 2, class: sum.class, flags: pack(&sum) }, tail.1)
+    }
+
+    /// An Indexed Field Line's static index `i`: the line is the entry (`sec_line`).
+    fn idx_done_b(&mut self, i: u8, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf_sec(),
+            old(self).fail is None,
+            old(self).ph is Idx,
+            old(self).wf_line(),
+            (i as u64) < STATIC_TABLE_LEN,
+            old(bud).n() >= 6 + c_rec(),
+        ensures
+            final(self)@ == sec_line(old(self)@, spec_static_entry(i as nat)->Some_0),
+            final(self).wf(),
+            final(self).alen() == old(self).alen(),
+            final(self).rlen() <= old(self).rlen() + 1,
+            final(self).sec@.take(old(self).rlen() as int) == old(self).sec@,
+            forall|j: int| 0 <= j < old(self).rlen() ==> #[trigger] final(self).sec.sum_at(j) == old(self).sec.sum_at(j),
+            old(bud).n() - final(bud).n() <= 6 + chunks_cost(old(self).rlen(), final(self).rlen()),
+    {
+        tick(Tracked(bud), 4);
+        let (n, v) = static_entry(i as u64).unwrap();
+        let ghost x = (n@, v@);
+        let nl = n.len();
+        let vl = v.len();
+        if nl > 0x10000 || vl > 0x10000 || 32 + nl as u64 + vl as u64 > self.left {
+            self.set_fail(BoundedError::OverBudget);
+            proof {
+                assert(self.sec@.take(old(self).rlen() as int) =~= old(self).sec@);
+            }
+            return;
+        }
+        let (rec, cl) = self.idx_rec(i);
+        self.push_line_b(rec, 32 + nl as u64 + vl as u64, cl, Ghost(x), Tracked(bud));
+        proof {
+            assert(self.sec@.take(old(self).rlen() as int) =~= old(self).sec@);
+        }
+    }
+
+    /// A Literal Field Line with Name Reference's static index `i`: the name is the entry's (`sec_name_known`).
+    fn nameref_done_b(&mut self, i: u8, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf_sec(),
+            old(self).fail is None,
+            old(self).ph is NameRef,
+            old(self).wf_line(),
+            (i as u64) < STATIC_TABLE_LEN,
+            old(bud).n() >= 4,
+        ensures
+            final(self)@ == sec_name_known(old(self)@, spec_static_entry(i as nat)->Some_0.0),
+            final(self).wf(),
+            final(self).sec == old(self).sec,
+            old(bud).n() - final(bud).n() <= 4,
+    {
+        tick(Tracked(bud), 4);
+        let (n, _v) = static_entry(i as u64).unwrap();
+        let ss = static_sum(i);
+        let (tgt, tvl) = self.target(ss.class);
+        self.va = va_new(Ghost(tgt_val(self.sec@, tgt)));
+        self.ns = ss;
+        self.tgt = tgt;
+        self.tvl = tvl;
+        self.nstatic = true;
+        self.sidx = i;
+        if n.len() <= 0x10000 && 32 + n.len() as u64 <= self.left {
+            self.size = 32 + n.len() as u64;
+            self.store = true;
+        } else {
+            self.store = false;
+        }
+        self.ph = Ph::ValLen;
+        self.tlen = 0;
+        self.huff = false;
+        self.rem = 0;
+        self.g_raw = Ghost(Seq::empty());
+        self.g_name = Ghost(n@);
+        self.g_hl = Ghost(self.g_cur@.len());
+        proof {
+            assert(self.tokv() =~= Seq::<u8>::empty());
+        }
+    }
+
+    /// A literal name finished, decoded to `g_out` (`sec_name_known`): its class and name summary.
+    fn name_done_b(&mut self, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf_sec(),
+            old(self).fail is None,
+            old(self).ph is NameStr,
+            old(self).wf_line(),
+            old(bud).n() >= 68,
+        ensures
+            final(self)@ == sec_name_known(old(self)@, old(self).g_out@),
+            final(self).wf(),
+            final(self).sec == old(self).sec,
+            old(bud).n() - final(bud).n() <= 68,
+    {
+        tick(Tracked(bud), 4);
+        let ghost q = self.g_out@;
+        let class = if self.store {
+            proof {
+                self.sec.lemma_arena();
+            }
+            class_of(&self.sec.arena, self.at, self.nlen, Tracked(bud))
+        } else {
+            NC_OTHER
+        };
+        proof {
+            lemma_name_inv(q);
+            theorem_name(q);
+        }
+        let mut ns = blank_sum(class);
+        ns.name_ok = self.na.ok && self.na.n > 0;
+        ns.pseudo = self.na.colon;
+        let (tgt, tvl) = self.target(class);
+        self.va = va_new(Ghost(tgt_val(self.sec@, tgt)));
+        self.ns = ns;
+        self.tgt = tgt;
+        self.tvl = tvl;
+        self.ph = Ph::ValLen;
+        self.tlen = 0;
+        self.huff = false;
+        self.rem = 0;
+        self.g_raw = Ghost(Seq::empty());
+        self.g_name = Ghost(q);
+        self.g_hl = Ghost(self.g_cur@.len());
+        proof {
+            assert(self.tokv() =~= Seq::<u8>::empty());
+        }
+    }
+
+    /// A value string finished, decoded to `g_out`: the line completes, or fails over the budget (`sec_line`).
+    fn val_done_b(&mut self, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf_sec(),
+            old(self).fail is None,
+            old(self).ph is ValStr,
+            old(self).wf_line(),
+            old(bud).n() >= 25 + c_rec(),
+        ensures
+            final(self)@ == sec_line(old(self)@, (old(self).g_name@, old(self).g_out@)),
+            final(self).wf(),
+            final(self).alen() == old(self).alen(),
+            final(self).rlen() <= old(self).rlen() + 1,
+            final(self).sec@.take(old(self).rlen() as int) == old(self).sec@,
+            forall|j: int| 0 <= j < old(self).rlen() ==> #[trigger] final(self).sec.sum_at(j) == old(self).sec.sum_at(j),
+            old(bud).n() - final(bud).n() <= 25 + chunks_cost(old(self).rlen(), final(self).rlen()),
+    {
+        tick(Tracked(bud), 4);
+        let ghost x = (self.g_name@, self.g_out@);
+        let ghost v = self.g_out@;
+        if !self.store {
+            self.set_fail(BoundedError::OverBudget);
+            proof {
+                assert(self.sec@.take(old(self).rlen() as int) =~= old(self).sec@);
+            }
+            return;
+        }
+        proof {
+            self.sec.lemma_arena();
+            self.sec.arena.lemma_wf();
+            lemma_value_inv(v);
+            lemma_af_inv(v);
+            lemma_cl_inv(v);
+            theorem_value(v);
+            theorem_af(v);
+            theorem_cl(v);
+            lemma_trailing_le(v);
+        }
+        let vat = self.at + self.nlen;
+        let lits = value_lits(&self.sec.arena, vat, self.vlen, Tracked(bud));
+        let tail = line_tail(&self.sec, self.cl_line, self.ns.class, &self.va, self.tgt, self.tvl, Ghost(x));
+        let va = &self.va;
+        let sum = LineSum {
+            class: self.ns.class,
+            name_ok: self.ns.name_ok,
+            pseudo: self.ns.pseudo,
+            value_ok: va.n == 0 || (va.first && va.last && va.vok),
+            no_at: va.noat,
+            af: va.noat && va.d > 0 && va.d + 2 <= va.n && va.pre == 58,
+            trailers: lits.0,
+            connect: lits.1,
+            http: lits.2,
+            https: lits.3,
+            cl: va.n > 0 && va.digits && !va.big,
+            eq_prev: tail.0,
+        };
+        let kind: u8 = if self.nstatic {
+            1
+        } else {
+            0
+        };
+        let rec = LineRec {
+            at: self.at as u32,
+            nlen: self.nlen as u32,
+            vlen: self.vlen as u32,
+            sidx: self.sidx,
+            kind,
+            class: sum.class,
+            flags: pack(&sum),
+        };
+        proof {
+            assert(self.sec@.push(x).take(self.rlen() as int) =~= self.sec@);
+            assert(rec_value(self.sec.arena@, rec) == v);
+        }
+        self.push_line_b(rec, self.size, tail.1, Ghost(x), Tracked(bud));
+        proof {
+            assert(self.sec@.take(old(self).rlen() as int) =~= old(self).sec@);
+        }
+    }
 }
 
 } // verus!

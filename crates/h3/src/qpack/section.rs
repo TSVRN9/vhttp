@@ -785,6 +785,17 @@ impl Section {
             r@ == Seq::<(Seq<u8>, Seq<u8>)>::empty(),
             r.bytes() == 0,
     {
+        Section::empty()
+    }
+
+    /// `new`, its arena's length stated (`section_dec`).
+    pub(crate) fn empty() -> (r: Section)
+        ensures
+            r.wf(),
+            r@ == Seq::<(Seq<u8>, Seq<u8>)>::empty(),
+            r.bytes() == 0,
+            r.arena@.len() == 0,
+    {
         let r = Section { arena: Arena::new(), recs: Chunks::new(), cl: None };
         assert(r@ =~= Seq::<(Seq<u8>, Seq<u8>)>::empty());
         r
