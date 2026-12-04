@@ -835,6 +835,31 @@ impl XExt {
     }
 }
 
+/// A non-keeping parser has no link to keep.
+pub proof fn lemma_nokeep_k(x: &XExt, k: &ChKept)
+    requires !x.keeps,
+    ensures x.wf_k(k),
+{}
+
+/// A parser that has not started its extensions links to a region with no extension field.
+pub proof fn lemma_fresh_k(x: &XExt, k: &ChKept)
+    requires
+        x.wf(), x.e@ == ec_init(),
+        forall|t: u8| 1 <= t <= 12 ==> (#[trigger] x.slot_v(t)) is None,
+        forall|i: int| 3 <= i < 10 ==> !k.on(i),
+    ensures x.wf_k(k),
+{
+    assert(x.ct == 0) by { assert(x.wf_a()); }
+    assert forall|tag: u8| is_ktag(tag) implies {
+        &&& k.on(#[trigger] tag_fld(tag)) == x.commits(tag)
+        &&& k.on(tag_fld(tag)) ==> k.bytes(tag_fld(tag)) == x.content(tag)
+        &&& x.ct == tag ==> x.kstart <= k.blen() && k.region().subrange(x.kstart as int, k.blen() as int) == x.content(tag)
+    } by {
+        assert(1 <= tag <= 12);
+        assert(x.slot_v(tag) is None);
+    }
+}
+
 /// The kept link at one tag.
 proof fn lemma_k_at(s: &XExt, k: &ChKept, tag: u8)
     requires s.wf_k(k), s.keeps, is_ktag(tag), k.wf(),

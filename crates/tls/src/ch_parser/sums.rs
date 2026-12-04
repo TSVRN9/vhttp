@@ -21,6 +21,12 @@ impl View for XLSum {
 impl XLSum {
     pub closed spec fn wf(&self) -> bool { self.cm.wf() }
 
+    /// The compare's next index (saturated), for the caller's reference read.
+    pub fn cm_n(&self) -> (r: u32)
+        requires self.wf(),
+        ensures r as nat == if self@.cm.n < u32::MAX as nat { self@.cm.n } else { u32::MAX as nat },
+    { self.cm.cnt() }
+
     pub fn new() -> (r: XLSum)
         ensures r.wf(), r@ == lsum_init(),
     { XLSum { hit: false, mask: 0, cm: XCm::new() } }
