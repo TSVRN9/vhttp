@@ -27,6 +27,7 @@ use vstd::prelude::*;
 
 verus! {
 
+#[allow(dead_code)]
 type Fields = Seq<(Seq<u8>, Seq<u8>)>;
 
 /// The lines decoded so far, then what the rest decodes to.
