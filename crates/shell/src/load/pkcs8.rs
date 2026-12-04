@@ -34,7 +34,6 @@ impl View for KeyDer {
 }
 
 /// The algorithm of an AlgorithmIdentifier.
-#[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Alg {
     Ec,
     Rsa,

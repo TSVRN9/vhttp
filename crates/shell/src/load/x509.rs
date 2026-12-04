@@ -17,7 +17,6 @@ pub enum SpecSpki {
     Other,
 }
 
-#[derive(Clone, Copy)]
 pub enum SigAlg {
     EcdsaSha1,
     EcdsaSha256,
@@ -659,7 +658,7 @@ fn ex(b: &[u8], i: usize, tag: u8) -> (r: Option<(usize, usize)>)
 }
 
 /// `b[s1..e1] == b[s2..e2]`.
-fn range_eq(b: &[u8], s1: usize, e1: usize, s2: usize, e2: usize) -> (r: bool)
+pub fn range_eq(b: &[u8], s1: usize, e1: usize, s2: usize, e2: usize) -> (r: bool)
     requires
         s1 <= e1 <= b@.len(),
         s2 <= e2 <= b@.len(),
