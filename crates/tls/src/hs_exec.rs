@@ -76,6 +76,7 @@ proof fn lemma_body_push(r: Seq<u8>, b: u8)
 }
 
 /// `spec_step` on a ClientHello (phase Start or HrrSent), case by case, so the exec sees it hidden.
+#[verifier::spinoff_prover]
 pub proof fn lemma_step_ch(
     cfg: Seq<SpecCertChain>,
     tp: Seq<u8>,
@@ -147,6 +148,66 @@ pub proof fn lemma_step_ch(
     hide(spec_hello_retry_request_bytes);
 }
 
+/// CH2's step once it parses and matches CH1 (`spec_step`'s HrrSent case): negotiation, then the flight over the
+/// transcript `tr`.
+#[verifier::opaque]
+pub open spec fn ch2_out(
+    cfg: Seq<SpecCertChain>,
+    tp: Seq<u8>,
+    s: SpecServerHs,
+    ch: SpecClientHello,
+    tr: Seq<u8>,
+    rand: Seq<u8>,
+) -> Result<(SpecServerHs, Seq<SpecTlsEvent>), u64> {
+    match rfc_negotiate(ch, cfg, true) {
+        Err(e) => Err(e),
+        Ok(Choice::Retry) => Err(ALERT_ILLEGAL_PARAMETER),
+        Ok(Choice::Proceed { chain, scheme, share }) => match spec_flight(
+            cfg,
+            tp,
+            tr,
+            ch,
+            chain as nat,
+            scheme,
+            share as nat,
+            rand,
+        ) {
+            Err(e) => Err(e),
+            Ok(f) => Ok(
+                (
+                    SpecServerHs {
+                        phase: SpecPhase::WaitFinished,
+                        transcript: seq![],
+                        ch1: None,
+                        client_vd: f.client_vd,
+                        ..s
+                    },
+                    f.events,
+                ),
+            ),
+        },
+    }
+}
+
+/// `spec_step` on ClientHello2 through `ch2_out`.
+pub proof fn lemma_step_ch2(cfg: Seq<SpecCertChain>, tp: Seq<u8>, s: SpecServerHs, m: Seq<u8>, rand: Seq<u8>)
+    requires
+        s.phase is HrrSent,
+    ensures
+        ({
+            let st = spec_step(cfg, tp, s, m, rand);
+            &&& rfc_client_hello(m.skip(4)) matches Err(e) ==> st == Err::<(SpecServerHs, Seq<SpecTlsEvent>), u64>(e)
+            &&& rfc_client_hello(m.skip(4)) matches Ok(ch) ==> if !spec_same_except_shares(s.ch1->Some_0, ch) {
+                st == Err::<(SpecServerHs, Seq<SpecTlsEvent>), u64>(ALERT_ILLEGAL_PARAMETER)
+            } else {
+                st == ch2_out(cfg, tp, s, ch, s.transcript + m, rand)
+            }
+        }),
+{
+    lemma_step_ch(cfg, tp, s, m, rand);
+    reveal(ch2_out);
+}
+
 /// What `on_crypto`'s loop does with the bytes of one message.
 pub enum MsgOut {
     Next(usize),
@@ -184,13 +245,15 @@ proof fn lemma_msg_room(spent: int, i: int, n: int, done: nat)
         spent + (C_STEP + 4) * (n - i) + x_step() + 0x100 <= crate::api::x_tls_on_crypto(n as nat),
 {
     crate::api::lemma_tls_cost_values();
-    assert(spent + (C_STEP + 4) * (n - i) + x_step() + 0x100 <= 0x80 + (C_STEP + 4) * n + 2 * (x_step() + 0x100))
-        by (nonlinear_arith)
+    assert(C_STEP == 16);
+    let x = x_step() + 0x100;
+    assert(x == 0x16_C400);
+    assert(done * x <= x) by (nonlinear_arith)
         requires
-            spent <= 0x80 + (C_STEP + 4) * i + done * (x_step() + 0x100),
-            0 <= i < n,
             done <= 1,
+            x >= 0,
     ;
+    assert(20 * (n - i) + 20 * i == 20 * n);
 }
 
 proof fn lemma_msg_next_cost(spent0: int, spent1: int, i: int, j: int, done: nat)
@@ -217,6 +280,36 @@ proof fn lemma_msg_done_cost(spent0: int, spent1: int, i: int, n: int, done: nat
         spent1 <= crate::api::x_tls_on_crypto(n as nat),
 {
     lemma_msg_room(spent0, i, n, done);
+}
+
+/// What the feed leaves for the message's step.
+proof fn lemma_feed_left(b0: int, b1: int, i: int, j: int, n: int)
+    requires
+        b0 >= (C_STEP + 4) * (n - i) + x_step() + 0x100,
+        b0 - b1 <= (C_STEP + 4) * (j - i) + 64,
+        i < j <= n,
+    ensures
+        b1 >= x_step(),
+        b1 >= 0x100,
+{
+    assert(C_STEP == 16);
+    assert((C_STEP + 4) * (n - i) == 20 * (n - i));
+    assert((C_STEP + 4) * (j - i) == 20 * (j - i));
+}
+
+/// The feed and the message's step together.
+proof fn lemma_feed_total(b0: int, b1: int, b2: int, i: int, j: int, n: int)
+    requires
+        b0 - b1 <= (C_STEP + 4) * (j - i) + 64,
+        b1 - b2 <= x_step(),
+        i < j <= n,
+    ensures
+        b0 - b2 <= (C_STEP + 4) * (j - i) + x_step() + 0x100,
+        b0 - b2 <= (C_STEP + 4) * (n - i) + x_step() + 0x100,
+{
+    assert(C_STEP == 16);
+    assert((C_STEP + 4) * (n - i) == 20 * (n - i));
+    assert((C_STEP + 4) * (j - i) == 20 * (j - i));
 }
 
 /// One more step fits the per-byte budget.
@@ -483,6 +576,7 @@ impl<'a> ServerHandshake<'a> {
     pub closed spec fn new_msg_ok(&self) -> bool {
         &&& self.phase_ok(seq![], seq![], false)
         &&& !(self.phase is Failed)
+        &&& !(self.phase is Start)
     }
 
     pub closed spec fn wf(&self) -> bool {
@@ -504,17 +598,143 @@ impl<'a> ServerHandshake<'a> {
         reveal(mach_f);
     }
 
+    /// What the phase invariant says of the current message's bytes `r` at `level`.
+    proof fn lemma_phase_facts(&self, level: Level, ty: u8, r: Seq<u8>, dec: bool)
+        requires
+            spec_expected(self.phase) == Some((level, ty)),
+            self.phase_ok(
+                if level is Initial { r } else { self.rd_i@ },
+                if level is Handshake { r } else { self.rd_h@ },
+                dec,
+            ),
+        ensures
+            self.fr@ == hs_run(hs_init(), r, ty),
+            dec_ok(r, ty, dec),
+            self@.transcript.len() <= 0x1000,
+            level is Initial ==> self.rd_h@.len() == 0,
+    {
+        reveal(ServerHandshake::phase_ok);
+        reveal(ServerHandshake::hrr_ok);
+        reveal(mach_f);
+    }
+
+    /// The phase invariant reads neither the readers nor their lengths.
+    proof fn lemma_phase_frame(&self, o: &Self, ri: Seq<u8>, rh: Seq<u8>, dec: bool)
+        requires
+            o.phase_ok(ri, rh, dec),
+            self.phase == o.phase,
+            self.cfg == o.cfg,
+            self.fr == o.fr,
+            self.p1 == o.p1,
+            self.p2 == o.p2,
+            self.fin == o.fin,
+            self.hash == o.hash,
+            self.tr == o.tr,
+            self.ch1 == o.ch1,
+            self.b1 == o.b1,
+        ensures
+            self.phase_ok(ri, rh, dec),
+    {
+        reveal(ServerHandshake::phase_ok);
+        reveal(ServerHandshake::hrr_ok);
+    }
+
+    /// The state right after a HelloRetryRequest: CH1 kept, the transcript restarted, CH2 next.
+    proof fn lemma_hrr_new(&self)
+        requires
+            self.phase is HrrSent,
+            self.fr@ == hs_init(),
+            self.tr@.len() == 36 + HRR_LEN,
+            self.hash@ == self.tr@,
+            rfc_client_hello(self.b1@) is Ok,
+            self.ch1@ == Some(rfc_client_hello(self.b1@)->Ok_0),
+            self.p1@ == ch_run(self.tab(), ch_init(None), self.b1@),
+            self.p2@ == ch_init(Some(ch_kept(self.p1@))),
+            self.p2.count() == 0,
+        ensures
+            self.hrr_ok(),
+            self.new_msg_ok(),
+    {
+        reveal(ServerHandshake::hrr_ok);
+        reveal(ServerHandshake::new_msg_ok);
+        reveal(ServerHandshake::phase_ok);
+        reveal(mach_f);
+        assert(body_of(Seq::<u8>::empty()) =~= Seq::<u8>::empty());
+        assert(self.tr@ + Seq::<u8>::empty() =~= self.tr@);
+    }
+
+    /// What CH2's step reads of CH1 (kept by `p1`) and of CH2's parser.
+    proof fn lemma_ch2_facts(&self, m: Seq<u8>)
+        requires
+            self.phase is HrrSent,
+            self.hrr_ok(),
+            self.hash@ == self.tr@ + m,
+            4 <= m.len() <= 4 + MAX_HS_BODY,
+            self.p2@ == ch_run(self.tab(), ch_init(Some(ch_kept(self.p1@))), m.skip(4)),
+        ensures
+            ch_result(self.p2@) == rfc_client_hello(m.skip(4)),
+            rfc_client_hello(self.b1@) is Ok,
+            ch_result(self.p1@) == rfc_client_hello(self.b1@),
+            self@.ch1 == Some(rfc_client_hello(self.b1@)->Ok_0),
+            self.hash@.len() <= 0x2_0000,
+            rfc_client_hello(m.skip(4)) is Ok ==> {
+                let c1 = rfc_client_hello(self.b1@)->Ok_0;
+                let ch = rfc_client_hello(m.skip(4))->Ok_0;
+                &&& cmp_flag(self.p2@) == !spec_same_except_shares(c1, ch)
+                &&& !cmp_flag(self.p2@) ==> ch_kept(self.p1@).transport_params == ch.transport_params
+            },
+    {
+        reveal(ServerHandshake::hrr_ok);
+        let tab = self.tab();
+        let b1 = self.b1@;
+        theorem_ch(tab, b1);
+        theorem_ch_any(tab, Some(ch_kept(self.p1@)), m.skip(4));
+        theorem_ch2(tab, b1, m.skip(4));
+        assert(MAX_HS_BODY == 0x1_0000) by (compute);
+    }
+
+    /// The decided message's bytes `r1`: what the framer reads is `rfc_next_message`'s answer, never "not yet".
+    proof fn lemma_dec_msg(&self, level: Level, ty: u8, r1: Seq<u8>)
+        requires
+            spec_expected(self.phase) == Some((level, ty)),
+            self.phase_ok(
+                if level is Initial { r1 } else { self.rd_i@ },
+                if level is Handshake { r1 } else { self.rd_h@ },
+                true,
+            ),
+        ensures
+            hs_decided(self.fr@, ty),
+            hs_read(self.fr@, ty) == rfc_next_message(r1, ty),
+            rfc_next_message(r1, ty) != Ok::<Option<nat>, u64>(None),
+            rfc_next_message(r1, ty) matches Ok(Some(n)) ==> n == r1.len(),
+            0 < r1.len() <= 5 + MAX_HS_BODY,
+            self@.transcript.len() <= 0x1000,
+            level is Initial ==> self.rd_h@.len() == 0,
+    {
+        self.lemma_phase_facts(level, ty, r1, true);
+        assert(r1.drop_last().push(r1.last()) =~= r1);
+        lemma_fr_open(r1.drop_last(), ty);
+        lemma_fr_close(r1.drop_last(), r1.last(), ty);
+        assert(MAX_HS_BODY == 0x1_0000) by (compute);
+    }
+
     /// After a step, the machines start the next message over empty readers.
     proof fn lemma_new_msg_phase(&self)
         requires
             self.new_msg_ok(),
-            !(self.phase is HrrSent) || self.rd_i@ == Seq::<u8>::empty(),
-            (self.phase is HrrSent || self.phase is WaitFinished) ==> self.rd_h@ == Seq::<u8>::empty(),
+            !(self.phase is HrrSent) || self.rd_i@.len() == 0,
+            (self.phase is HrrSent || self.phase is WaitFinished) ==> self.rd_h@.len() == 0,
         ensures
             self.phase_ok(self.rd_i@, self.rd_h@, false),
     {
         reveal(ServerHandshake::new_msg_ok);
         reveal(ServerHandshake::phase_ok);
+        if self.phase is HrrSent {
+            assert(self.rd_i@ =~= seq![]);
+        }
+        if self.phase is HrrSent || self.phase is WaitFinished {
+            assert(self.rd_h@ =~= seq![]);
+        }
     }
 
     /// `wf` from its parts: the readers' bound comes from `theorem_reader_bound`.
@@ -728,9 +948,189 @@ impl<'a> ServerHandshake<'a> {
             }
         }
     }
+
+    /// After a message's step: the next message at this level from `data[j..]` (already the reader), or the end.
+    #[verifier::spinoff_prover]
+    fn msg_next(
+        &mut self,
+        level: Level,
+        ty: u8,
+        data: &[u8],
+        j: usize,
+        Ghost(rand): Ghost<Seq<u8>>,
+        Ghost(acc): Ghost<Seq<SpecTlsEvent>>,
+        Ghost(nev): Ghost<nat>,
+    ) -> (r: MsgOut)
+        requires
+            old(self).fixed_ok(),
+            old(self).n_i == old(self).rd_i@.len(),
+            old(self).n_h == old(self).rd_h@.len(),
+            old(self).new_msg_ok(),
+            !(level is OneRtt),
+            level is Initial ==> ty == HT_CLIENT_HELLO,
+            level is Handshake ==> ty == HT_FINISHED,
+            j <= data@.len(),
+            spec_reader(old(self)@, level) == data@.skip(j as int),
+            (old(self).phase is HrrSent || old(self).phase is WaitFinished) ==> level is Initial
+                && old(self).rd_h@.len() == 0,
+            old(self).phase is HrrSent ==> nev <= 1,
+        ensures
+            final(self).fixed_ok(),
+            final(self).n_i == final(self).rd_i@.len(),
+            final(self).n_h == final(self).rd_h@.len(),
+            final(self).cfg == old(self).cfg,
+            final(self).local_tp == old(self).local_tp,
+            final(self).mem_len() == old(self).mem_len(),
+            final(self).phase == old(self).phase,
+            ({
+                let d = spec_drain(old(self).cfg@, old(self).local_tp@, old(self)@, level, rand, acc);
+                match r {
+                    MsgOut::Failed(_) => false,
+                    MsgOut::Done => d == (final(self)@, Ok::<Seq<SpecTlsEvent>, u64>(acc))
+                        && final(self).phase_ok(final(self).rd_i@, final(self).rd_h@, false),
+                    MsgOut::Next(k) => {
+                        &&& k == j
+                        &&& j < data@.len()
+                        &&& d == drain_from(
+                            old(self).cfg@,
+                            old(self).local_tp@,
+                            final(self)@,
+                            level,
+                            data@,
+                            j as nat,
+                            rand,
+                            acc,
+                        )
+                        &&& spec_expected(final(self).phase) == Some((level, ty))
+                        &&& final(self).phase_ok(final(self).rd_i@, final(self).rd_h@, false)
+                        &&& evs_room(final(self).phase, nev)
+                    },
+                }
+            }),
+    {
+        let ghost cfg = self.cfg@;
+        let ghost tp = self.local_tp@;
+        let ghost rest = data@.skip(j as int);
+        proof {
+            reveal(ServerHandshake::new_msg_ok);
+            reveal(ServerHandshake::phase_ok);
+            reveal(ServerHandshake::hrr_ok);
+        }
+        let still = match expected(&self.phase) {
+            Some((l, _)) => same_level(l, level),
+            None => false,
+        };
+        if !still {
+            proof {
+                lemma_drain_off(cfg, tp, self@, level, rand, acc);
+                self.lemma_new_msg_phase();
+            }
+            return MsgOut::Done;
+        }
+        self.set_reader(level, Ghost(Seq::empty()), 0);
+        proof {
+            assert(Seq::<u8>::empty() + rest =~= rest);
+            lemma_with_reader2(old(self)@, level, Seq::empty(), rest);
+            lemma_with_reader2(self@, level, Seq::empty(), rest);
+            self.lemma_new_msg_phase();
+        }
+        if j == data.len() {
+            proof {
+                assert(rest =~= Seq::<u8>::empty());
+                lemma_with_reader2(self@, level, Seq::empty(), Seq::empty());
+                reveal(mach_f);
+                theorem_hs_frame(Seq::empty(), ty);
+                lemma_drain_none(cfg, tp, self@, level, ty, rand, acc);
+            }
+            return MsgOut::Done;
+        }
+        MsgOut::Next(j)
+    }
+
+    /// The framer's error on the decided message: the reader keeps every byte, the handshake fails.
+    fn dec_fail(
+        &mut self,
+        level: Level,
+        ty: u8,
+        data: &[u8],
+        i: usize,
+        j: usize,
+        Ghost(r1): Ghost<Seq<u8>>,
+        e: u64,
+        Ghost(rand): Ghost<Seq<u8>>,
+        Ghost(acc): Ghost<Seq<SpecTlsEvent>>,
+    )
+        requires
+            old(self).fixed_ok(),
+            old(self).n_i == old(self).rd_i@.len(),
+            old(self).n_h == old(self).rd_h@.len(),
+            spec_expected(old(self).phase) == Some((level, ty)),
+            r1 == spec_reader(old(self)@, level) + data@.subrange(i as int, j as int),
+            r1.len() <= 5 + MAX_HS_BODY,
+            i < j <= data@.len(),
+            data@.len() <= MAX_TLS_FEED,
+            rfc_next_message(r1, ty) == Err::<Option<nat>, u64>(e),
+        ensures
+            final(self).fixed_ok(),
+            final(self).wf(),
+            final(self).n_i == final(self).rd_i@.len(),
+            final(self).n_h == final(self).rd_h@.len(),
+            final(self).cfg == old(self).cfg,
+            final(self).local_tp == old(self).local_tp,
+            final(self).mem_len() == old(self).mem_len(),
+            drain_from(old(self).cfg@, old(self).local_tp@, old(self)@, level, data@, i as nat, rand, acc) == (
+                final(self)@,
+                Err::<Seq<SpecTlsEvent>, u64>(e),
+            ),
+    {
+        let ghost rest = data@.skip(j as int);
+        let n0 = match level {
+            Level::Initial => self.n_i,
+            _ => self.n_h,
+        };
+        proof {
+            assert(MAX_HS_BODY == 0x1_0000) by (compute);
+            assert(r1 + rest =~= spec_reader(self@, level) + data@.skip(i as int));
+            lemma_drain_err(self.cfg@, self.local_tp@, self@, level, ty, rand, acc, r1, rest, e);
+        }
+        self.set_reader(level, Ghost(r1 + rest), n0 + (data.len() - i));
+        self.fail(e);
+    }
 }
 
 // ---- twin-master begin
+
+/// The HelloRetryRequest and the transcript restarted as message_hash(CH1) + HRR (RFC 8446 §4.4.1).
+fn hrr_msgs_b(hash: &Sha256Stream, Ghost(m): Ghost<Seq<u8>>, Tracked(b): Tracked<&mut Budget>) -> (r: (
+    CapVec<u8>,
+    Sha256Stream,
+))
+    requires
+        hash.wf(),
+        hash@ == m,
+        old(b).n() >= 0x1000,
+    ensures
+        r.0.wf(),
+        r.0@ == spec_hello_retry_request_bytes(seq![], SECP256R1),
+        r.0@.len() == HRR_LEN,
+        r.1.wf(),
+        r.1@ == spec_message_hash(m) + r.0@,
+        spec_message_hash(m).len() == 36,
+        old(b).n() - final(b).n() <= 0x1000,
+{
+    proof {
+        lemma_hrr_bytes_len();
+    }
+    let hrr = ser_hrr_b(Tracked(b));
+    let th = snap_b(hash, Tracked(b));
+    let mh = ser_36_b(HT_MESSAGE_HASH, &th, Tracked(b));
+    assert(mh@ =~= spec_message_hash(m));
+    tick(Tracked(b), 0x100);
+    let mut h2 = Sha256Stream::new();
+    let _ = h2.absorb_b(mh.as_slice(), Tracked(b));
+    let _ = h2.absorb_b(hrr.as_slice(), Tracked(b));
+    (hrr, h2)
+}
 
 impl<'a> ServerHandshake<'a> {
     /// A handshake in phase Start; the parsers' buffers are made here at their final size (the storage rule).
@@ -786,42 +1186,54 @@ impl<'a> ServerHandshake<'a> {
 
     /// One message's bytes from `data[i..]` through the machines, until the framer decides or the data ends; a
     /// ClientHello's bytes then go into the transcript stream. The readers are the caller's to update.
-    fn feed_b(&mut self, level: Level, ty: u8, data: &[u8], i: usize, Tracked(b): Tracked<&mut Budget>) -> (j: usize)
+    /// The bytes from `data[start..]` through the machines until the message is decided or the data ends.
+    #[verifier::spinoff_prover]
+    fn feed_loop_b(
+        &mut self,
+        level: Level,
+        ty: u8,
+        data: &[u8],
+        start: usize,
+        Ghost(r0): Ghost<Seq<u8>>,
+        Tracked(b): Tracked<&mut Budget>,
+    ) -> (j: usize)
         requires
             old(self).fixed_ok(),
             spec_expected(old(self).phase) == Some((level, ty)),
-            old(self).phase_ok(old(self).rd_i@, old(self).rd_h@, false),
-            old(self)@.transcript.len() <= 0x1000,
-            i < data@.len(),
+            r0 == spec_reader(old(self)@, level),
+            old(self).mach_ok(r0),
+            !hs_decided(old(self).fr@, ty),
+            old(self).fr@ == hs_run(hs_init(), r0, ty),
+            old(self).phase is HrrSent ==> old(self).hrr_ok(),
+            start < data@.len(),
             data@.len() <= MAX_TLS_FEED,
-            old(b).n() >= (C_STEP + 4) * (data@.len() - i) + 64,
+            old(b).n() >= (C_STEP + 4) * (data@.len() - start) + 64,
         ensures
             final(self).fixed_ok(),
-            i < j <= data@.len(),
+            start < j <= data@.len(),
             final(self)@ == old(self)@,
+            final(self).phase == old(self).phase,
             final(self).n_i == old(self).n_i,
             final(self).n_h == old(self).n_h,
             final(self).cfg == old(self).cfg,
             final(self).local_tp == old(self).local_tp,
+            final(self).b1 == old(self).b1,
+            final(self).tr == old(self).tr,
+            final(self).hash == old(self).hash,
+            final(self).phase is Start ==> final(self).p2 == old(self).p2,
+            final(self).phase is HrrSent ==> final(self).hrr_ok(),
             final(self).mem_len() == old(self).mem_len(),
-            ({
-                let s2 = spec_with_reader(old(self)@, level, spec_reader(old(self)@, level) + data@.subrange(
-                    i as int,
-                    j as int,
-                ));
-                final(self).phase_ok(s2.initial, s2.handshake, hs_decided(final(self).fr@, ty))
-            }),
-            !hs_decided(final(self).fr@, ty) ==> j == data@.len(),
-            old(b).n() - final(b).n() <= (C_STEP + 4) * (j - i) + 64,
+            final(self).mach_ok(r0 + data@.subrange(start as int, j as int)),
+            hs_decided(final(self).fr@, ty) ==> !hs_decided(
+                hs_run(hs_init(), (r0 + data@.subrange(start as int, j as int)).drop_last(), ty),
+                ty,
+            ),
+            j < data@.len() ==> hs_decided(final(self).fr@, ty),
+            old(b).n() - final(b).n() == C_STEP * (j - start),
     {
-        let ghost r0 = spec_reader(self@, level);
-        let ghost o = *self;
-        let start = i;
-        let mut j = i;
+        let mut j = start;
         proof {
-            reveal(ServerHandshake::phase_ok);
             assert(r0 + data@.subrange(start as int, start as int) =~= r0);
-            self.lemma_mach_fr(r0, level, ty);
         }
         loop
             invariant_except_break
@@ -877,6 +1289,45 @@ impl<'a> ServerHandshake<'a> {
                 break;
             }
         }
+        j
+    }
+
+    fn feed_b(&mut self, level: Level, ty: u8, data: &[u8], i: usize, Tracked(b): Tracked<&mut Budget>) -> (j: usize)
+        requires
+            old(self).fixed_ok(),
+            spec_expected(old(self).phase) == Some((level, ty)),
+            old(self).phase_ok(old(self).rd_i@, old(self).rd_h@, false),
+            old(self)@.transcript.len() <= 0x1000,
+            i < data@.len(),
+            data@.len() <= MAX_TLS_FEED,
+            old(b).n() >= (C_STEP + 4) * (data@.len() - i) + 64,
+        ensures
+            final(self).fixed_ok(),
+            i < j <= data@.len(),
+            final(self)@ == old(self)@,
+            final(self).n_i == old(self).n_i,
+            final(self).n_h == old(self).n_h,
+            final(self).cfg == old(self).cfg,
+            final(self).local_tp == old(self).local_tp,
+            final(self).mem_len() == old(self).mem_len(),
+            ({
+                let s2 = spec_with_reader(old(self)@, level, spec_reader(old(self)@, level) + data@.subrange(
+                    i as int,
+                    j as int,
+                ));
+                final(self).phase_ok(s2.initial, s2.handshake, hs_decided(final(self).fr@, ty))
+            }),
+            !hs_decided(final(self).fr@, ty) ==> j == data@.len(),
+            old(b).n() - final(b).n() <= (C_STEP + 4) * (j - i) + 64,
+    {
+        let ghost r0 = spec_reader(self@, level);
+        let ghost o = *self;
+        let start = i;
+        proof {
+            reveal(ServerHandshake::phase_ok);
+            self.lemma_mach_fr(r0, level, ty);
+        }
+        let j = self.feed_loop_b(level, ty, data, i, Ghost(r0), Tracked(b));
         let seg = slice_subrange(data, start, j);
         let ghost r1 = r0 + data@.subrange(start as int, j as int);
         assert(seg@ =~= data@.subrange(start as int, j as int));
@@ -982,6 +1433,80 @@ impl<'a> ServerHandshake<'a> {
 
 impl<'a> ServerHandshake<'a> {
     /// The flight for `ch` (the ClientHello whose body ends `t0`, the stream's bytes), from the parser's verdict `o`.
+    /// A ClientHello's `Proceed` (`rfc_negotiate`'s choice): the flight.
+    #[verifier::spinoff_prover]
+    fn proceed_ch_b(
+        &mut self,
+        Ghost(ch): Ghost<SpecClientHello>,
+        Ghost(body): Ghost<Seq<u8>>,
+        Ghost(pv): Ghost<ChS>,
+        h: bool,
+        o: &ChOut,
+        chain: usize,
+        scheme: u16,
+        share: usize,
+        rand: &[u8; TLS_RAND_LEN],
+        evs: &mut CapVec<TlsEvent>,
+        Tracked(b): Tracked<&mut Budget>,
+    ) -> (r: Result<(), u64>)
+        requires
+            old(self).fixed_ok(),
+            old(self).phase is Start || old(self).phase is HrrSent,
+            old(self).hash@.len() <= 0x2_0000,
+            rfc_negotiate(ch, old(self).cfg@, h) == Ok::<Choice, u64>(Choice::Proceed { chain, scheme, share }),
+            rfc_client_hello(body) == Ok::<SpecClientHello, u64>(ch),
+            o.ok(pv),
+            ch_result(pv) == Ok::<SpecClientHello, u64>(ch),
+            ch.key_shares matches Some(ks) ==> ch_ks_cnt(pv) == ks.len() && ch_ks_sec(pv) == scan_share(ks, 0),
+            ch.key_shares is None ==> ch_ks_cnt(pv) == 0,
+            ch_result(old(self).p1@) is Ok,
+            ch_kept(old(self).p1@).transport_params == ch.transport_params,
+            old(evs).wf(),
+            old(evs)@.len() + 5 <= old(evs).cap(),
+            old(b).n() >= x_flight(),
+        ensures
+            final(self).fixed_ok(),
+            final(self).cfg == old(self).cfg,
+            final(self).local_tp == old(self).local_tp,
+            final(self).mem_len() == old(self).mem_len(),
+            final(self).n_i == old(self).n_i,
+            final(self).n_h == old(self).n_h,
+            final(self).rd_i == old(self).rd_i,
+            final(self).rd_h == old(self).rd_h,
+            final(evs).wf(),
+            final(evs).cap() == old(evs).cap(),
+            match spec_flight(
+                old(self).cfg@,
+                old(self).local_tp@,
+                old(self).hash@,
+                ch,
+                chain as nat,
+                scheme,
+                share as nat,
+                rand@,
+            ) {
+                Err(e) => r == Err::<(), u64>(e) && final(self)@ == old(self)@ && final(evs)@ == old(evs)@,
+                Ok(f) => r is Ok && final(self)@ == SpecServerHs {
+                    phase: SpecPhase::WaitFinished,
+                    transcript: seq![],
+                    ch1: None,
+                    client_vd: f.client_vd,
+                    ..old(self)@
+                } && evs_view(final(evs)@) == evs_view(old(evs)@) + f.events && final(self).new_msg_ok(),
+            },
+            old(b).n() - final(b).n() <= x_flight(),
+    {
+        proof {
+            self.cfg.lemma_caps();
+            reveal(rfc_negotiate);
+            theorem_proceed_facts(ch, self.cfg@, h);
+            lemma_ch_sid(body);
+            assert(ch.legacy_session_id =~= Seq::<u8>::empty());
+            assert(MAX_HS_BODY == 0x1_0000) by (compute);
+        }
+        self.proceed_b(Ghost(ch), o, chain, scheme, share, rand, evs, Tracked(b))
+    }
+
     fn proceed_b(
         &mut self,
         Ghost(ch): Ghost<SpecClientHello>,
@@ -1139,15 +1664,9 @@ impl<'a> ServerHandshake<'a> {
             assert(ch.legacy_session_id =~= Seq::<u8>::empty());
             theorem_ch(self.tab(), m.skip(4));
         }
-        let hrr = ser_hrr_b(Tracked(b));
-        let th = snap_b(&self.hash, Tracked(b));
-        let mh = ser_36_b(HT_MESSAGE_HASH, &th, Tracked(b));
-        assert(mh@ =~= spec_message_hash(m));
-        tick(Tracked(b), 0x100);
-        self.hash = Sha256Stream::new();
-        let _ = self.hash.absorb_b(mh.as_slice(), Tracked(b));
-        let _ = self.hash.absorb_b(hrr.as_slice(), Tracked(b));
-        self.tr = Ghost(mh@ + hrr@);
+        let (hrr, h2) = hrr_msgs_b(&self.hash, Ghost(m), Tracked(b));
+        self.hash = h2;
+        self.tr = Ghost(spec_message_hash(m) + hrr@);
         self.ch1 = Ghost(Some(ch));
         self.b1 = Ghost(m.skip(4));
         self.phase = SpecPhase::HrrSent;
@@ -1159,13 +1678,7 @@ impl<'a> ServerHandshake<'a> {
         evs.push(e);
         proof {
             lemma_evs_push(v0, eg);
-            lemma_hrr_bytes_len();
-            reveal(ServerHandshake::hrr_ok);
-            reveal(ServerHandshake::new_msg_ok);
-            reveal(ServerHandshake::phase_ok);
-            reveal(mach_f);
-            assert(body_of(Seq::<u8>::empty()) =~= Seq::<u8>::empty());
-            assert(self.tr@ + Seq::<u8>::empty() =~= self.tr@);
+            self.lemma_hrr_new();
         }
         Ok(())
     }
@@ -1229,6 +1742,7 @@ impl<'a> ServerHandshake<'a> {
         let ghost ch = rfc_client_hello(body)->Ok_0;
         proof {
             self.cfg.lemma_caps();
+            assert(MAX_HS_BODY == 0x1_0000) by (compute);
             theorem_ch_masks_any(tab, None, body);
             if ch.key_shares is None {
                 lemma_no_ks(self.p1@);
@@ -1242,16 +1756,19 @@ impl<'a> ServerHandshake<'a> {
         };
         match c {
             Choice::Retry => self.hrr_b(Ghost(m), Ghost(ch), evs, Tracked(b)),
-            Choice::Proceed { chain, scheme, share } => {
-                proof {
-                    reveal(rfc_negotiate);
-                    theorem_proceed_facts(ch, self.cfg@, false);
-                    lemma_ch_sid(body);
-                    assert(ch.legacy_session_id =~= Seq::<u8>::empty());
-                    assert(MAX_HS_BODY == 0x1_0000) by (compute);
-                }
-                self.proceed_b(Ghost(ch), &o, chain, scheme, share, rand, evs, Tracked(b))
-            },
+            Choice::Proceed { chain, scheme, share } => self.proceed_ch_b(
+                Ghost(ch),
+                Ghost(body),
+                Ghost(self.p1@),
+                false,
+                &o,
+                chain,
+                scheme,
+                share,
+                rand,
+                evs,
+                Tracked(b),
+            ),
         }
     }
 
@@ -1302,10 +1819,8 @@ impl<'a> ServerHandshake<'a> {
         let ghost body = m.skip(4);
         let ghost b1 = self.b1@;
         proof {
-            reveal(ServerHandshake::hrr_ok);
-            theorem_ch(tab, b1);
-            theorem_ch_any(tab, Some(ch_kept(self.p1@)), body);
-            lemma_step_ch(self.cfg@, self.local_tp@, self@, m, rand@);
+            self.lemma_ch2_facts(m);
+            lemma_step_ch2(self.cfg@, self.local_tp@, self@, m, rand@);
         }
         let o = self.p2.finish();
         if let Some(e) = o.alert {
@@ -1313,14 +1828,67 @@ impl<'a> ServerHandshake<'a> {
         }
         let ghost ch = rfc_client_hello(body)->Ok_0;
         let ghost c1 = rfc_client_hello(b1)->Ok_0;
-        proof {
-            theorem_ch2(tab, b1, body);
-        }
         if o.cmp {
             return Err(ALERT_ILLEGAL_PARAMETER);
         }
         proof {
+            assert(MAX_HS_BODY == 0x1_0000) by (compute);
+        }
+        self.ch2_nego_b(Ghost(ch), Ghost(body), &o, rand, evs, Tracked(b))
+    }
+
+    /// CH2, the same as CH1 but for its key shares: the negotiation and the flight.
+    #[verifier::spinoff_prover]
+    fn ch2_nego_b(
+        &mut self,
+        Ghost(ch): Ghost<SpecClientHello>,
+        Ghost(body): Ghost<Seq<u8>>,
+        o: &ChOut,
+        rand: &[u8; TLS_RAND_LEN],
+        evs: &mut CapVec<TlsEvent>,
+        Tracked(b): Tracked<&mut Budget>,
+    ) -> (r: Result<(), u64>)
+        requires
+            old(self).fixed_ok(),
+            old(self).phase is HrrSent,
+            old(self).hash@.len() <= 0x2_0000,
+            rfc_client_hello(body) == Ok::<SpecClientHello, u64>(ch),
+            old(self).p2@ == ch_run(old(self).tab(), ch_init(Some(ch_kept(old(self).p1@))), body),
+            o.ok(old(self).p2@),
+            ch_result(old(self).p1@) is Ok,
+            ch_kept(old(self).p1@).transport_params == ch.transport_params,
+            old(evs).wf(),
+            old(evs).cap() == EV_CAP,
+            old(evs)@.len() <= 1,
+            old(b).n() >= x_step(),
+        ensures
+            final(self).fixed_ok(),
+            final(self).cfg == old(self).cfg,
+            final(self).local_tp == old(self).local_tp,
+            final(self).mem_len() == old(self).mem_len(),
+            final(self).n_i == old(self).n_i,
+            final(self).n_h == old(self).n_h,
+            final(self).rd_i == old(self).rd_i,
+            final(self).rd_h == old(self).rd_h,
+            final(evs).wf(),
+            final(evs).cap() == old(evs).cap(),
+            match ch2_out(old(self).cfg@, old(self).local_tp@, old(self)@, ch, old(self).hash@, rand@) {
+                Err(e) => r == Err::<(), u64>(e) && final(self)@ == old(self)@ && final(evs)@ == old(evs)@,
+                Ok((s2, es)) => r is Ok && final(self)@ == s2 && evs_view(final(evs)@) == evs_view(old(evs)@) + es
+                    && final(self).new_msg_ok(),
+            },
+            old(b).n() - final(b).n() <= x_step(),
+    {
+        hide(rfc_negotiate);
+        hide(rfc_client_hello);
+        reveal(ch2_out);
+        let ghost tab = self.tab();
+        proof {
+            theorem_ch_any(tab, Some(ch_kept(self.p1@)), body);
+        }
+        proof {
             self.cfg.lemma_caps();
+            assert(MAX_HS_BODY == 0x1_0000) by (compute);
             theorem_ch_masks_any(tab, Some(ch_kept(self.p1@)), body);
             if ch.key_shares is None {
                 lemma_no_ks(self.p2@);
@@ -1335,20 +1903,24 @@ impl<'a> ServerHandshake<'a> {
         match c {
             // unreachable (negotiate::theorem_no_second_hrr)
             Choice::Retry => Err(ALERT_ILLEGAL_PARAMETER),
-            Choice::Proceed { chain, scheme, share } => {
-                proof {
-                    reveal(rfc_negotiate);
-                    theorem_proceed_facts(ch, self.cfg@, true);
-                    lemma_ch_sid(body);
-                    assert(ch.legacy_session_id =~= Seq::<u8>::empty());
-                    assert(MAX_HS_BODY == 0x1_0000) by (compute);
-                }
-                self.proceed_b(Ghost(ch), &o, chain, scheme, share, rand, evs, Tracked(b))
-            },
+            Choice::Proceed { chain, scheme, share } => self.proceed_ch_b(
+                Ghost(ch),
+                Ghost(body),
+                Ghost(self.p2@),
+                true,
+                o,
+                chain,
+                scheme,
+                share,
+                rand,
+                evs,
+                Tracked(b),
+            ),
         }
     }
 
     /// The message `m` at `level`, decided by its last byte, stepped (`spec_step`).
+    #[verifier::spinoff_prover]
     fn complete_b(
         &mut self,
         level: Level,
@@ -1512,6 +2084,7 @@ impl<'a> ServerHandshake<'a> {
                 cfg == old(self).cfg_view(),
                 tp == old(self).tp_view(),
                 target == spec_on_crypto(cfg, tp, s0, level, data@, rand@),
+                s0 == old(self)@,
                 spec_readers_ok(target.0),
                 i < data@.len(),
                 data@.len() <= MAX_TLS_FEED,
@@ -1560,6 +2133,7 @@ impl<'a> ServerHandshake<'a> {
 
     /// One message, or the data's end: the bytes from `data[i..]` through the machines, then the message's step, or
     /// the leftover bytes into the reader.
+    #[verifier::spinoff_prover]
     fn msg_b(
         &mut self,
         level: Level,
@@ -1628,60 +2202,231 @@ impl<'a> ServerHandshake<'a> {
             r matches MsgOut::Next(j) ==> old(b).n() - final(b).n() <= (C_STEP + 4) * (j - i) + x_step() + 0x100,
             old(b).n() - final(b).n() <= (C_STEP + 4) * (data@.len() - i) + x_step() + 0x100,
     {
+        hide(spec_step);
         let ghost cfg = self.cfg@;
         let ghost tp = self.local_tp@;
         let ghost r0 = spec_reader(self@, level);
         proof {
-            reveal(ServerHandshake::phase_ok);
-            reveal(ServerHandshake::hrr_ok);
-            self.lemma_mach_fr(r0, level, ty);
+            self.lemma_phase_facts(level, ty, r0, false);
             lemma_fr_open(r0, ty);
             assert(MAX_HS_BODY == 0x1_0000) by (compute);
         }
+        let ghost b0: int = b.n() as int;
         let j = self.feed_b(level, ty, data, i, Tracked(b));
         let ghost r1 = r0 + data@.subrange(i as int, j as int);
-        let ghost rest = data@.skip(j as int);
         proof {
-            assert(r1 + rest =~= r0 + data@.skip(i as int));
+            lemma_feed_left(b0, b.n() as int, i as int, j as int, data@.len() as int);
         }
-        let n0 = match level {
-            Level::Initial => self.n_i,
-            _ => self.n_h,
-        };
         if !self.fr.decided(ty) {
+            let n0 = match level {
+                Level::Initial => self.n_i,
+                _ => self.n_h,
+            };
+            let ghost o = *self;
             self.set_reader(level, Ghost(r1), n0 + (j - i));
             proof {
-                assert(rest =~= Seq::<u8>::empty());
-                assert(r1 + rest =~= r1);
-                lemma_with_reader2(self@, level, r1, r1);
-                reveal(mach_f);
+                self.lemma_phase_frame(&o, if level is Initial { r1 } else { o.rd_i@ }, if level is Handshake { r1 } else { o.rd_h@ }, false);
+                self.lemma_phase_facts(level, ty, r1, false);
+                assert(data@.skip(j as int) =~= Seq::<u8>::empty());
+                assert(r1 + data@.skip(j as int) =~= r0 + data@.skip(i as int));
+                lemma_with_reader2(o@, level, r1, r1);
                 theorem_hs_frame(r1, ty);
                 lemma_drain_none(cfg, tp, self@, level, ty, rand@, evs_view(evs@));
             }
             return MsgOut::Done;
         }
+        let ghost b1: int = b.n() as int;
+        let r = self.msg_dec_b(level, ty, data, i, j, Ghost(r1), rand, evs, Tracked(b));
+        proof {
+            lemma_feed_total(b0, b1, b.n() as int, i as int, j as int, data@.len() as int);
+        }
+        r
+    }
+
+    /// The message decided by `data[j - 1]` (its bytes `r1`): the framer's verdict, then its step.
+    #[verifier::spinoff_prover]
+    fn msg_dec_b(
+        &mut self,
+        level: Level,
+        ty: u8,
+        data: &[u8],
+        i: usize,
+        j: usize,
+        Ghost(r1): Ghost<Seq<u8>>,
+        rand: &[u8; TLS_RAND_LEN],
+        evs: &mut CapVec<TlsEvent>,
+        Tracked(b): Tracked<&mut Budget>,
+    ) -> (r: MsgOut)
+        requires
+            old(self).fixed_ok(),
+            old(self).n_i == old(self).rd_i@.len(),
+            old(self).n_h == old(self).rd_h@.len(),
+            spec_expected(old(self).phase) == Some((level, ty)),
+            old(self).phase_ok(
+                if level is Initial { r1 } else { old(self).rd_i@ },
+                if level is Handshake { r1 } else { old(self).rd_h@ },
+                true,
+            ),
+            hs_decided(old(self).fr@, ty),
+            r1 == spec_reader(old(self)@, level) + data@.subrange(i as int, j as int),
+            i < j <= data@.len(),
+            data@.len() <= MAX_TLS_FEED,
+            old(evs).wf(),
+            old(evs).cap() == EV_CAP,
+            evs_room(old(self).phase, old(evs)@.len()),
+            old(b).n() >= x_step(),
+        ensures
+            final(self).fixed_ok(),
+            final(self).n_i == final(self).rd_i@.len(),
+            final(self).n_h == final(self).rd_h@.len(),
+            final(self).cfg == old(self).cfg,
+            final(self).local_tp == old(self).local_tp,
+            final(self).mem_len() == old(self).mem_len(),
+            final(evs).wf(),
+            final(evs).cap() == EV_CAP,
+            ({
+                let d0 = drain_from(
+                    old(self).cfg@,
+                    old(self).local_tp@,
+                    old(self)@,
+                    level,
+                    data@,
+                    i as nat,
+                    rand@,
+                    evs_view(old(evs)@),
+                );
+                match r {
+                    MsgOut::Failed(e) => d0 == (final(self)@, Err::<Seq<SpecTlsEvent>, u64>(e)) && final(self).wf(),
+                    MsgOut::Done => d0 == (final(self)@, Ok::<Seq<SpecTlsEvent>, u64>(evs_view(final(evs)@)))
+                        && final(self).phase_ok(final(self).rd_i@, final(self).rd_h@, false),
+                    MsgOut::Next(k) => {
+                        &&& k == j && j < data@.len()
+                        &&& d0 == drain_from(
+                            old(self).cfg@,
+                            old(self).local_tp@,
+                            final(self)@,
+                            level,
+                            data@,
+                            k as nat,
+                            rand@,
+                            evs_view(final(evs)@),
+                        )
+                        &&& spec_expected(final(self).phase) == Some((level, ty))
+                        &&& final(self).phase_ok(final(self).rd_i@, final(self).rd_h@, false)
+                        &&& evs_room(final(self).phase, final(evs)@.len())
+                        &&& spec_rank(final(self).phase) < spec_rank(old(self).phase)
+                    },
+                }
+            }),
+            old(b).n() - final(b).n() <= x_step(),
+    {
+        proof {
+            self.lemma_dec_msg(level, ty, r1);
+        }
         match self.fr.read(ty) {
             Err(e) => {
-                proof {
-                    reveal(mach_f);
-                    lemma_fr_close(r1.drop_last(), r1.last(), ty);
-                    assert(r1.drop_last().push(r1.last()) =~= r1);
-                    lemma_drain_err(cfg, tp, self@, level, ty, rand@, evs_view(evs@), r1, rest, e);
-                }
-                self.set_reader(level, Ghost(r1 + rest), n0 + (data.len() - i));
-                self.fail(e);
-                return MsgOut::Failed(e);
+                self.dec_fail(level, ty, data, i, j, Ghost(r1), e, Ghost(rand@), Ghost(evs_view(evs@)));
+                MsgOut::Failed(e)
             },
-            Ok(_) => {},
+            Ok(_) => self.step_msg_b(level, ty, data, i, j, Ghost(r1), rand, evs, Tracked(b)),
         }
+    }
+
+    /// The decided message `r1` (`data[i..j]` completes it) stepped; `data[j..]` becomes the reader.
+    #[verifier::spinoff_prover]
+    fn step_msg_b(
+        &mut self,
+        level: Level,
+        ty: u8,
+        data: &[u8],
+        i: usize,
+        j: usize,
+        Ghost(r1): Ghost<Seq<u8>>,
+        rand: &[u8; TLS_RAND_LEN],
+        evs: &mut CapVec<TlsEvent>,
+        Tracked(b): Tracked<&mut Budget>,
+    ) -> (r: MsgOut)
+        requires
+            old(self).fixed_ok(),
+            old(self).n_i == old(self).rd_i@.len(),
+            old(self).n_h == old(self).rd_h@.len(),
+            spec_expected(old(self).phase) == Some((level, ty)),
+            old(self).phase_ok(
+                if level is Initial { r1 } else { old(self).rd_i@ },
+                if level is Handshake { r1 } else { old(self).rd_h@ },
+                true,
+            ),
+            hs_decided(old(self).fr@, ty),
+            rfc_next_message(r1, ty) == Ok::<Option<nat>, u64>(Some(r1.len())),
+            old(self)@.transcript.len() <= 0x1000,
+            level is Initial ==> old(self).rd_h@.len() == 0,
+            r1 == spec_reader(old(self)@, level) + data@.subrange(i as int, j as int),
+            i < j <= data@.len(),
+            data@.len() <= MAX_TLS_FEED,
+            old(evs).wf(),
+            old(evs).cap() == EV_CAP,
+            evs_room(old(self).phase, old(evs)@.len()),
+            old(b).n() >= x_step(),
+        ensures
+            final(self).fixed_ok(),
+            final(self).n_i == final(self).rd_i@.len(),
+            final(self).n_h == final(self).rd_h@.len(),
+            final(self).cfg == old(self).cfg,
+            final(self).local_tp == old(self).local_tp,
+            final(self).mem_len() == old(self).mem_len(),
+            final(evs).wf(),
+            final(evs).cap() == EV_CAP,
+            ({
+                let d0 = drain_from(
+                    old(self).cfg@,
+                    old(self).local_tp@,
+                    old(self)@,
+                    level,
+                    data@,
+                    i as nat,
+                    rand@,
+                    evs_view(old(evs)@),
+                );
+                match r {
+                    MsgOut::Failed(e) => d0 == (final(self)@, Err::<Seq<SpecTlsEvent>, u64>(e)) && final(self).wf(),
+                    MsgOut::Done => d0 == (final(self)@, Ok::<Seq<SpecTlsEvent>, u64>(evs_view(final(evs)@)))
+                        && final(self).phase_ok(final(self).rd_i@, final(self).rd_h@, false),
+                    MsgOut::Next(k) => {
+                        &&& k == j && j < data@.len()
+                        &&& d0 == drain_from(
+                            old(self).cfg@,
+                            old(self).local_tp@,
+                            final(self)@,
+                            level,
+                            data@,
+                            k as nat,
+                            rand@,
+                            evs_view(final(evs)@),
+                        )
+                        &&& spec_expected(final(self).phase) == Some((level, ty))
+                        &&& final(self).phase_ok(final(self).rd_i@, final(self).rd_h@, false)
+                        &&& evs_room(final(self).phase, final(evs)@.len())
+                        &&& spec_rank(final(self).phase) < spec_rank(old(self).phase)
+                    },
+                }
+            }),
+            old(b).n() - final(b).n() <= x_step(),
+    {
+        hide(spec_step);
+        let ghost cfg = self.cfg@;
+        let ghost tp = self.local_tp@;
+        let ghost rest = data@.skip(j as int);
+        let ghost o = *self;
         proof {
-            reveal(mach_f);
-            lemma_fr_close(r1.drop_last(), r1.last(), ty);
-            assert(r1.drop_last().push(r1.last()) =~= r1);
+            assert(r1 + rest =~= spec_reader(self@, level) + data@.skip(i as int));
             lemma_drain_msg(cfg, tp, self@, level, ty, rand@, evs_view(evs@), r1, rest);
-            lemma_step_facts(cfg, tp, spec_with_reader(self@, level, rest), r1, rand@);
         }
         self.set_reader(level, Ghost(rest), data.len() - j);
+        proof {
+            self.lemma_phase_frame(&o, if level is Initial { r1 } else { o.rd_i@ }, if level is Handshake { r1 } else { o.rd_h@ }, true);
+            lemma_with_reader2(o@, level, r1, rest);
+            lemma_step_facts(cfg, tp, self@, r1, rand@);
+        }
         match self.complete_b(level, ty, Ghost(r1), rand, evs, Tracked(b)) {
             Err(e) => {
                 self.fail(e);
@@ -1689,47 +2434,42 @@ impl<'a> ServerHandshake<'a> {
             },
             Ok(()) => {},
         }
-        let still = match expected(&self.phase) {
-            Some((l, _)) => same_level(l, level),
-            None => false,
-        };
-        proof {
-            reveal(ServerHandshake::phase_ok);
-            if !(level is Handshake) {
-                assert(self.rd_h@ =~= Seq::<u8>::empty());
-            }
-        }
-        if !still {
-            proof {
-                assert(rest + data@.skip(data@.len() as int) =~= rest);
-                lemma_with_reader2(self@, level, rest, rest);
-                lemma_drain_off(cfg, tp, self@, level, rand@, evs_view(evs@));
-                self.lemma_new_msg_phase();
-            }
-            return MsgOut::Done;
-        }
-        self.set_reader(level, Ghost(Seq::empty()), 0);
-        proof {
-            assert(Seq::<u8>::empty() + rest =~= rest);
-            lemma_with_reader2(self@, level, Seq::empty(), rest);
-            self.lemma_new_msg_phase();
-        }
-        if j == data.len() {
-            proof {
-                lemma_with_reader2(self@, level, Seq::empty(), Seq::empty());
-                reveal(mach_f);
-                theorem_hs_frame(Seq::empty(), ty);
-                lemma_drain_none(cfg, tp, self@, level, ty, rand@, evs_view(evs@));
-            }
-            return MsgOut::Done;
-        }
-        MsgOut::Next(j)
+        self.msg_next(level, ty, data, j, Ghost(rand@), Ghost(evs_view(evs@)), Ghost(evs@.len()))
     }
 }
 
 // ---- twin-master end
 
 // ---- twin begin (generated by tools/tls_twin.py from the master above; do not edit)
+/// The HelloRetryRequest and the transcript restarted as message_hash(CH1) + HRR (RFC 8446 §4.4.1).
+fn hrr_msgs(hash: &Sha256Stream, Ghost(m): Ghost<Seq<u8>>) -> (r: (
+    CapVec<u8>,
+    Sha256Stream,
+))
+    requires
+        hash.wf(),
+        hash@ == m,
+    ensures
+        r.0.wf(),
+        r.0@ == spec_hello_retry_request_bytes(seq![], SECP256R1),
+        r.0@.len() == HRR_LEN,
+        r.1.wf(),
+        r.1@ == spec_message_hash(m) + r.0@,
+        spec_message_hash(m).len() == 36,
+{
+    proof {
+        lemma_hrr_bytes_len();
+    }
+    let hrr = ser_hrr();
+    let th = snap(hash);
+    let mh = ser_36(HT_MESSAGE_HASH, &th);
+    assert(mh@ =~= spec_message_hash(m));
+    let mut h2 = Sha256Stream::new();
+    let _ = h2.absorb(mh.as_slice());
+    let _ = h2.absorb(hrr.as_slice());
+    (hrr, h2)
+}
+
 impl<'a> ServerHandshake<'a> {
     /// A handshake in phase Start; the parsers' buffers are made here at their final size (the storage rule).
     pub fn new(cfg: &'a ServerConfig, local_tp: Vec<u8>) -> (r: ServerHandshake<'a>)
@@ -1779,40 +2519,51 @@ impl<'a> ServerHandshake<'a> {
 
     /// One message's bytes from `data[i..]` through the machines, until the framer decides or the data ends; a
     /// ClientHello's bytes then go into the transcript stream. The readers are the caller's to update.
-    fn feed(&mut self, level: Level, ty: u8, data: &[u8], i: usize) -> (j: usize)
+    /// The bytes from `data[start..]` through the machines until the message is decided or the data ends.
+    #[verifier::spinoff_prover]
+    fn feed_loop(
+        &mut self,
+        level: Level,
+        ty: u8,
+        data: &[u8],
+        start: usize,
+        Ghost(r0): Ghost<Seq<u8>>,
+    ) -> (j: usize)
         requires
             old(self).fixed_ok(),
             spec_expected(old(self).phase) == Some((level, ty)),
-            old(self).phase_ok(old(self).rd_i@, old(self).rd_h@, false),
-            old(self)@.transcript.len() <= 0x1000,
-            i < data@.len(),
+            r0 == spec_reader(old(self)@, level),
+            old(self).mach_ok(r0),
+            !hs_decided(old(self).fr@, ty),
+            old(self).fr@ == hs_run(hs_init(), r0, ty),
+            old(self).phase is HrrSent ==> old(self).hrr_ok(),
+            start < data@.len(),
             data@.len() <= MAX_TLS_FEED,
         ensures
             final(self).fixed_ok(),
-            i < j <= data@.len(),
+            start < j <= data@.len(),
             final(self)@ == old(self)@,
+            final(self).phase == old(self).phase,
             final(self).n_i == old(self).n_i,
             final(self).n_h == old(self).n_h,
             final(self).cfg == old(self).cfg,
             final(self).local_tp == old(self).local_tp,
+            final(self).b1 == old(self).b1,
+            final(self).tr == old(self).tr,
+            final(self).hash == old(self).hash,
+            final(self).phase is Start ==> final(self).p2 == old(self).p2,
+            final(self).phase is HrrSent ==> final(self).hrr_ok(),
             final(self).mem_len() == old(self).mem_len(),
-            ({
-                let s2 = spec_with_reader(old(self)@, level, spec_reader(old(self)@, level) + data@.subrange(
-                    i as int,
-                    j as int,
-                ));
-                final(self).phase_ok(s2.initial, s2.handshake, hs_decided(final(self).fr@, ty))
-            }),
-            !hs_decided(final(self).fr@, ty) ==> j == data@.len(),
+            final(self).mach_ok(r0 + data@.subrange(start as int, j as int)),
+            hs_decided(final(self).fr@, ty) ==> !hs_decided(
+                hs_run(hs_init(), (r0 + data@.subrange(start as int, j as int)).drop_last(), ty),
+                ty,
+            ),
+            j < data@.len() ==> hs_decided(final(self).fr@, ty),
     {
-        let ghost r0 = spec_reader(self@, level);
-        let ghost o = *self;
-        let start = i;
-        let mut j = i;
+        let mut j = start;
         proof {
-            reveal(ServerHandshake::phase_ok);
             assert(r0 + data@.subrange(start as int, start as int) =~= r0);
-            self.lemma_mach_fr(r0, level, ty);
         }
         loop
             invariant_except_break
@@ -1864,6 +2615,43 @@ impl<'a> ServerHandshake<'a> {
                 break;
             }
         }
+        j
+    }
+
+    fn feed(&mut self, level: Level, ty: u8, data: &[u8], i: usize) -> (j: usize)
+        requires
+            old(self).fixed_ok(),
+            spec_expected(old(self).phase) == Some((level, ty)),
+            old(self).phase_ok(old(self).rd_i@, old(self).rd_h@, false),
+            old(self)@.transcript.len() <= 0x1000,
+            i < data@.len(),
+            data@.len() <= MAX_TLS_FEED,
+        ensures
+            final(self).fixed_ok(),
+            i < j <= data@.len(),
+            final(self)@ == old(self)@,
+            final(self).n_i == old(self).n_i,
+            final(self).n_h == old(self).n_h,
+            final(self).cfg == old(self).cfg,
+            final(self).local_tp == old(self).local_tp,
+            final(self).mem_len() == old(self).mem_len(),
+            ({
+                let s2 = spec_with_reader(old(self)@, level, spec_reader(old(self)@, level) + data@.subrange(
+                    i as int,
+                    j as int,
+                ));
+                final(self).phase_ok(s2.initial, s2.handshake, hs_decided(final(self).fr@, ty))
+            }),
+            !hs_decided(final(self).fr@, ty) ==> j == data@.len(),
+    {
+        let ghost r0 = spec_reader(self@, level);
+        let ghost o = *self;
+        let start = i;
+        proof {
+            reveal(ServerHandshake::phase_ok);
+            self.lemma_mach_fr(r0, level, ty);
+        }
+        let j = self.feed_loop(level, ty, data, i, Ghost(r0));
         let seg = slice_subrange(data, start, j);
         let ghost r1 = r0 + data@.subrange(start as int, j as int);
         assert(seg@ =~= data@.subrange(start as int, j as int));
@@ -1964,6 +2752,77 @@ impl<'a> ServerHandshake<'a> {
 
 impl<'a> ServerHandshake<'a> {
     /// The flight for `ch` (the ClientHello whose body ends `t0`, the stream's bytes), from the parser's verdict `o`.
+    /// A ClientHello's `Proceed` (`rfc_negotiate`'s choice): the flight.
+    #[verifier::spinoff_prover]
+    fn proceed_ch(
+        &mut self,
+        Ghost(ch): Ghost<SpecClientHello>,
+        Ghost(body): Ghost<Seq<u8>>,
+        Ghost(pv): Ghost<ChS>,
+        h: bool,
+        o: &ChOut,
+        chain: usize,
+        scheme: u16,
+        share: usize,
+        rand: &[u8; TLS_RAND_LEN],
+        evs: &mut CapVec<TlsEvent>,
+    ) -> (r: Result<(), u64>)
+        requires
+            old(self).fixed_ok(),
+            old(self).phase is Start || old(self).phase is HrrSent,
+            old(self).hash@.len() <= 0x2_0000,
+            rfc_negotiate(ch, old(self).cfg@, h) == Ok::<Choice, u64>(Choice::Proceed { chain, scheme, share }),
+            rfc_client_hello(body) == Ok::<SpecClientHello, u64>(ch),
+            o.ok(pv),
+            ch_result(pv) == Ok::<SpecClientHello, u64>(ch),
+            ch.key_shares matches Some(ks) ==> ch_ks_cnt(pv) == ks.len() && ch_ks_sec(pv) == scan_share(ks, 0),
+            ch.key_shares is None ==> ch_ks_cnt(pv) == 0,
+            ch_result(old(self).p1@) is Ok,
+            ch_kept(old(self).p1@).transport_params == ch.transport_params,
+            old(evs).wf(),
+            old(evs)@.len() + 5 <= old(evs).cap(),
+        ensures
+            final(self).fixed_ok(),
+            final(self).cfg == old(self).cfg,
+            final(self).local_tp == old(self).local_tp,
+            final(self).mem_len() == old(self).mem_len(),
+            final(self).n_i == old(self).n_i,
+            final(self).n_h == old(self).n_h,
+            final(self).rd_i == old(self).rd_i,
+            final(self).rd_h == old(self).rd_h,
+            final(evs).wf(),
+            final(evs).cap() == old(evs).cap(),
+            match spec_flight(
+                old(self).cfg@,
+                old(self).local_tp@,
+                old(self).hash@,
+                ch,
+                chain as nat,
+                scheme,
+                share as nat,
+                rand@,
+            ) {
+                Err(e) => r == Err::<(), u64>(e) && final(self)@ == old(self)@ && final(evs)@ == old(evs)@,
+                Ok(f) => r is Ok && final(self)@ == SpecServerHs {
+                    phase: SpecPhase::WaitFinished,
+                    transcript: seq![],
+                    ch1: None,
+                    client_vd: f.client_vd,
+                    ..old(self)@
+                } && evs_view(final(evs)@) == evs_view(old(evs)@) + f.events && final(self).new_msg_ok(),
+            },
+    {
+        proof {
+            self.cfg.lemma_caps();
+            reveal(rfc_negotiate);
+            theorem_proceed_facts(ch, self.cfg@, h);
+            lemma_ch_sid(body);
+            assert(ch.legacy_session_id =~= Seq::<u8>::empty());
+            assert(MAX_HS_BODY == 0x1_0000) by (compute);
+        }
+        self.proceed(Ghost(ch), o, chain, scheme, share, rand, evs)
+    }
+
     fn proceed(
         &mut self,
         Ghost(ch): Ghost<SpecClientHello>,
@@ -2114,14 +2973,9 @@ impl<'a> ServerHandshake<'a> {
             assert(ch.legacy_session_id =~= Seq::<u8>::empty());
             theorem_ch(self.tab(), m.skip(4));
         }
-        let hrr = ser_hrr();
-        let th = snap(&self.hash);
-        let mh = ser_36(HT_MESSAGE_HASH, &th);
-        assert(mh@ =~= spec_message_hash(m));
-        self.hash = Sha256Stream::new();
-        let _ = self.hash.absorb(mh.as_slice());
-        let _ = self.hash.absorb(hrr.as_slice());
-        self.tr = Ghost(mh@ + hrr@);
+        let (hrr, h2) = hrr_msgs(&self.hash, Ghost(m));
+        self.hash = h2;
+        self.tr = Ghost(spec_message_hash(m) + hrr@);
         self.ch1 = Ghost(Some(ch));
         self.b1 = Ghost(m.skip(4));
         self.phase = SpecPhase::HrrSent;
@@ -2133,13 +2987,7 @@ impl<'a> ServerHandshake<'a> {
         evs.push(e);
         proof {
             lemma_evs_push(v0, eg);
-            lemma_hrr_bytes_len();
-            reveal(ServerHandshake::hrr_ok);
-            reveal(ServerHandshake::new_msg_ok);
-            reveal(ServerHandshake::phase_ok);
-            reveal(mach_f);
-            assert(body_of(Seq::<u8>::empty()) =~= Seq::<u8>::empty());
-            assert(self.tr@ + Seq::<u8>::empty() =~= self.tr@);
+            self.lemma_hrr_new();
         }
         Ok(())
     }
@@ -2200,6 +3048,7 @@ impl<'a> ServerHandshake<'a> {
         let ghost ch = rfc_client_hello(body)->Ok_0;
         proof {
             self.cfg.lemma_caps();
+            assert(MAX_HS_BODY == 0x1_0000) by (compute);
             theorem_ch_masks_any(tab, None, body);
             if ch.key_shares is None {
                 lemma_no_ks(self.p1@);
@@ -2212,16 +3061,18 @@ impl<'a> ServerHandshake<'a> {
         };
         match c {
             Choice::Retry => self.hrr(Ghost(m), Ghost(ch), evs),
-            Choice::Proceed { chain, scheme, share } => {
-                proof {
-                    reveal(rfc_negotiate);
-                    theorem_proceed_facts(ch, self.cfg@, false);
-                    lemma_ch_sid(body);
-                    assert(ch.legacy_session_id =~= Seq::<u8>::empty());
-                    assert(MAX_HS_BODY == 0x1_0000) by (compute);
-                }
-                self.proceed(Ghost(ch), &o, chain, scheme, share, rand, evs)
-            },
+            Choice::Proceed { chain, scheme, share } => self.proceed_ch(
+                Ghost(ch),
+                Ghost(body),
+                Ghost(self.p1@),
+                false,
+                &o,
+                chain,
+                scheme,
+                share,
+                rand,
+                evs,
+            ),
         }
     }
 
@@ -2269,10 +3120,8 @@ impl<'a> ServerHandshake<'a> {
         let ghost body = m.skip(4);
         let ghost b1 = self.b1@;
         proof {
-            reveal(ServerHandshake::hrr_ok);
-            theorem_ch(tab, b1);
-            theorem_ch_any(tab, Some(ch_kept(self.p1@)), body);
-            lemma_step_ch(self.cfg@, self.local_tp@, self@, m, rand@);
+            self.lemma_ch2_facts(m);
+            lemma_step_ch2(self.cfg@, self.local_tp@, self@, m, rand@);
         }
         let o = self.p2.finish();
         if let Some(e) = o.alert {
@@ -2280,14 +3129,64 @@ impl<'a> ServerHandshake<'a> {
         }
         let ghost ch = rfc_client_hello(body)->Ok_0;
         let ghost c1 = rfc_client_hello(b1)->Ok_0;
-        proof {
-            theorem_ch2(tab, b1, body);
-        }
         if o.cmp {
             return Err(ALERT_ILLEGAL_PARAMETER);
         }
         proof {
+            assert(MAX_HS_BODY == 0x1_0000) by (compute);
+        }
+        self.ch2_nego(Ghost(ch), Ghost(body), &o, rand, evs)
+    }
+
+    /// CH2, the same as CH1 but for its key shares: the negotiation and the flight.
+    #[verifier::spinoff_prover]
+    fn ch2_nego(
+        &mut self,
+        Ghost(ch): Ghost<SpecClientHello>,
+        Ghost(body): Ghost<Seq<u8>>,
+        o: &ChOut,
+        rand: &[u8; TLS_RAND_LEN],
+        evs: &mut CapVec<TlsEvent>,
+    ) -> (r: Result<(), u64>)
+        requires
+            old(self).fixed_ok(),
+            old(self).phase is HrrSent,
+            old(self).hash@.len() <= 0x2_0000,
+            rfc_client_hello(body) == Ok::<SpecClientHello, u64>(ch),
+            old(self).p2@ == ch_run(old(self).tab(), ch_init(Some(ch_kept(old(self).p1@))), body),
+            o.ok(old(self).p2@),
+            ch_result(old(self).p1@) is Ok,
+            ch_kept(old(self).p1@).transport_params == ch.transport_params,
+            old(evs).wf(),
+            old(evs).cap() == EV_CAP,
+            old(evs)@.len() <= 1,
+        ensures
+            final(self).fixed_ok(),
+            final(self).cfg == old(self).cfg,
+            final(self).local_tp == old(self).local_tp,
+            final(self).mem_len() == old(self).mem_len(),
+            final(self).n_i == old(self).n_i,
+            final(self).n_h == old(self).n_h,
+            final(self).rd_i == old(self).rd_i,
+            final(self).rd_h == old(self).rd_h,
+            final(evs).wf(),
+            final(evs).cap() == old(evs).cap(),
+            match ch2_out(old(self).cfg@, old(self).local_tp@, old(self)@, ch, old(self).hash@, rand@) {
+                Err(e) => r == Err::<(), u64>(e) && final(self)@ == old(self)@ && final(evs)@ == old(evs)@,
+                Ok((s2, es)) => r is Ok && final(self)@ == s2 && evs_view(final(evs)@) == evs_view(old(evs)@) + es
+                    && final(self).new_msg_ok(),
+            },
+    {
+        hide(rfc_negotiate);
+        hide(rfc_client_hello);
+        reveal(ch2_out);
+        let ghost tab = self.tab();
+        proof {
+            theorem_ch_any(tab, Some(ch_kept(self.p1@)), body);
+        }
+        proof {
             self.cfg.lemma_caps();
+            assert(MAX_HS_BODY == 0x1_0000) by (compute);
             theorem_ch_masks_any(tab, Some(ch_kept(self.p1@)), body);
             if ch.key_shares is None {
                 lemma_no_ks(self.p2@);
@@ -2301,20 +3200,23 @@ impl<'a> ServerHandshake<'a> {
         match c {
             // unreachable (negotiate::theorem_no_second_hrr)
             Choice::Retry => Err(ALERT_ILLEGAL_PARAMETER),
-            Choice::Proceed { chain, scheme, share } => {
-                proof {
-                    reveal(rfc_negotiate);
-                    theorem_proceed_facts(ch, self.cfg@, true);
-                    lemma_ch_sid(body);
-                    assert(ch.legacy_session_id =~= Seq::<u8>::empty());
-                    assert(MAX_HS_BODY == 0x1_0000) by (compute);
-                }
-                self.proceed(Ghost(ch), &o, chain, scheme, share, rand, evs)
-            },
+            Choice::Proceed { chain, scheme, share } => self.proceed_ch(
+                Ghost(ch),
+                Ghost(body),
+                Ghost(self.p2@),
+                true,
+                o,
+                chain,
+                scheme,
+                share,
+                rand,
+                evs,
+            ),
         }
     }
 
     /// The message `m` at `level`, decided by its last byte, stepped (`spec_step`).
+    #[verifier::spinoff_prover]
     fn complete(
         &mut self,
         level: Level,
@@ -2471,6 +3373,7 @@ impl<'a> ServerHandshake<'a> {
                 cfg == old(self).cfg_view(),
                 tp == old(self).tp_view(),
                 target == spec_on_crypto(cfg, tp, s0, level, data@, rand@),
+                s0 == old(self)@,
                 spec_readers_ok(target.0),
                 i < data@.len(),
                 data@.len() <= MAX_TLS_FEED,
@@ -2512,6 +3415,7 @@ impl<'a> ServerHandshake<'a> {
 
     /// One message, or the data's end: the bytes from `data[i..]` through the machines, then the message's step, or
     /// the leftover bytes into the reader.
+    #[verifier::spinoff_prover]
     fn msg(
         &mut self,
         level: Level,
@@ -2576,60 +3480,221 @@ impl<'a> ServerHandshake<'a> {
                 }
             }),
     {
+        hide(spec_step);
         let ghost cfg = self.cfg@;
         let ghost tp = self.local_tp@;
         let ghost r0 = spec_reader(self@, level);
         proof {
-            reveal(ServerHandshake::phase_ok);
-            reveal(ServerHandshake::hrr_ok);
-            self.lemma_mach_fr(r0, level, ty);
+            self.lemma_phase_facts(level, ty, r0, false);
             lemma_fr_open(r0, ty);
             assert(MAX_HS_BODY == 0x1_0000) by (compute);
         }
         let j = self.feed(level, ty, data, i);
         let ghost r1 = r0 + data@.subrange(i as int, j as int);
-        let ghost rest = data@.skip(j as int);
         proof {
-            assert(r1 + rest =~= r0 + data@.skip(i as int));
         }
-        let n0 = match level {
-            Level::Initial => self.n_i,
-            _ => self.n_h,
-        };
         if !self.fr.decided(ty) {
+            let n0 = match level {
+                Level::Initial => self.n_i,
+                _ => self.n_h,
+            };
+            let ghost o = *self;
             self.set_reader(level, Ghost(r1), n0 + (j - i));
             proof {
-                assert(rest =~= Seq::<u8>::empty());
-                assert(r1 + rest =~= r1);
-                lemma_with_reader2(self@, level, r1, r1);
-                reveal(mach_f);
+                self.lemma_phase_frame(&o, if level is Initial { r1 } else { o.rd_i@ }, if level is Handshake { r1 } else { o.rd_h@ }, false);
+                self.lemma_phase_facts(level, ty, r1, false);
+                assert(data@.skip(j as int) =~= Seq::<u8>::empty());
+                assert(r1 + data@.skip(j as int) =~= r0 + data@.skip(i as int));
+                lemma_with_reader2(o@, level, r1, r1);
                 theorem_hs_frame(r1, ty);
                 lemma_drain_none(cfg, tp, self@, level, ty, rand@, evs_view(evs@));
             }
             return MsgOut::Done;
         }
+        let r = self.msg_dec(level, ty, data, i, j, Ghost(r1), rand, evs);
+        proof {
+        }
+        r
+    }
+
+    /// The message decided by `data[j - 1]` (its bytes `r1`): the framer's verdict, then its step.
+    #[verifier::spinoff_prover]
+    fn msg_dec(
+        &mut self,
+        level: Level,
+        ty: u8,
+        data: &[u8],
+        i: usize,
+        j: usize,
+        Ghost(r1): Ghost<Seq<u8>>,
+        rand: &[u8; TLS_RAND_LEN],
+        evs: &mut CapVec<TlsEvent>,
+    ) -> (r: MsgOut)
+        requires
+            old(self).fixed_ok(),
+            old(self).n_i == old(self).rd_i@.len(),
+            old(self).n_h == old(self).rd_h@.len(),
+            spec_expected(old(self).phase) == Some((level, ty)),
+            old(self).phase_ok(
+                if level is Initial { r1 } else { old(self).rd_i@ },
+                if level is Handshake { r1 } else { old(self).rd_h@ },
+                true,
+            ),
+            hs_decided(old(self).fr@, ty),
+            r1 == spec_reader(old(self)@, level) + data@.subrange(i as int, j as int),
+            i < j <= data@.len(),
+            data@.len() <= MAX_TLS_FEED,
+            old(evs).wf(),
+            old(evs).cap() == EV_CAP,
+            evs_room(old(self).phase, old(evs)@.len()),
+        ensures
+            final(self).fixed_ok(),
+            final(self).n_i == final(self).rd_i@.len(),
+            final(self).n_h == final(self).rd_h@.len(),
+            final(self).cfg == old(self).cfg,
+            final(self).local_tp == old(self).local_tp,
+            final(self).mem_len() == old(self).mem_len(),
+            final(evs).wf(),
+            final(evs).cap() == EV_CAP,
+            ({
+                let d0 = drain_from(
+                    old(self).cfg@,
+                    old(self).local_tp@,
+                    old(self)@,
+                    level,
+                    data@,
+                    i as nat,
+                    rand@,
+                    evs_view(old(evs)@),
+                );
+                match r {
+                    MsgOut::Failed(e) => d0 == (final(self)@, Err::<Seq<SpecTlsEvent>, u64>(e)) && final(self).wf(),
+                    MsgOut::Done => d0 == (final(self)@, Ok::<Seq<SpecTlsEvent>, u64>(evs_view(final(evs)@)))
+                        && final(self).phase_ok(final(self).rd_i@, final(self).rd_h@, false),
+                    MsgOut::Next(k) => {
+                        &&& k == j && j < data@.len()
+                        &&& d0 == drain_from(
+                            old(self).cfg@,
+                            old(self).local_tp@,
+                            final(self)@,
+                            level,
+                            data@,
+                            k as nat,
+                            rand@,
+                            evs_view(final(evs)@),
+                        )
+                        &&& spec_expected(final(self).phase) == Some((level, ty))
+                        &&& final(self).phase_ok(final(self).rd_i@, final(self).rd_h@, false)
+                        &&& evs_room(final(self).phase, final(evs)@.len())
+                        &&& spec_rank(final(self).phase) < spec_rank(old(self).phase)
+                    },
+                }
+            }),
+    {
+        proof {
+            self.lemma_dec_msg(level, ty, r1);
+        }
         match self.fr.read(ty) {
             Err(e) => {
-                proof {
-                    reveal(mach_f);
-                    lemma_fr_close(r1.drop_last(), r1.last(), ty);
-                    assert(r1.drop_last().push(r1.last()) =~= r1);
-                    lemma_drain_err(cfg, tp, self@, level, ty, rand@, evs_view(evs@), r1, rest, e);
-                }
-                self.set_reader(level, Ghost(r1 + rest), n0 + (data.len() - i));
-                self.fail(e);
-                return MsgOut::Failed(e);
+                self.dec_fail(level, ty, data, i, j, Ghost(r1), e, Ghost(rand@), Ghost(evs_view(evs@)));
+                MsgOut::Failed(e)
             },
-            Ok(_) => {},
+            Ok(_) => self.step_msg(level, ty, data, i, j, Ghost(r1), rand, evs),
         }
+    }
+
+    /// The decided message `r1` (`data[i..j]` completes it) stepped; `data[j..]` becomes the reader.
+    #[verifier::spinoff_prover]
+    fn step_msg(
+        &mut self,
+        level: Level,
+        ty: u8,
+        data: &[u8],
+        i: usize,
+        j: usize,
+        Ghost(r1): Ghost<Seq<u8>>,
+        rand: &[u8; TLS_RAND_LEN],
+        evs: &mut CapVec<TlsEvent>,
+    ) -> (r: MsgOut)
+        requires
+            old(self).fixed_ok(),
+            old(self).n_i == old(self).rd_i@.len(),
+            old(self).n_h == old(self).rd_h@.len(),
+            spec_expected(old(self).phase) == Some((level, ty)),
+            old(self).phase_ok(
+                if level is Initial { r1 } else { old(self).rd_i@ },
+                if level is Handshake { r1 } else { old(self).rd_h@ },
+                true,
+            ),
+            hs_decided(old(self).fr@, ty),
+            rfc_next_message(r1, ty) == Ok::<Option<nat>, u64>(Some(r1.len())),
+            old(self)@.transcript.len() <= 0x1000,
+            level is Initial ==> old(self).rd_h@.len() == 0,
+            r1 == spec_reader(old(self)@, level) + data@.subrange(i as int, j as int),
+            i < j <= data@.len(),
+            data@.len() <= MAX_TLS_FEED,
+            old(evs).wf(),
+            old(evs).cap() == EV_CAP,
+            evs_room(old(self).phase, old(evs)@.len()),
+        ensures
+            final(self).fixed_ok(),
+            final(self).n_i == final(self).rd_i@.len(),
+            final(self).n_h == final(self).rd_h@.len(),
+            final(self).cfg == old(self).cfg,
+            final(self).local_tp == old(self).local_tp,
+            final(self).mem_len() == old(self).mem_len(),
+            final(evs).wf(),
+            final(evs).cap() == EV_CAP,
+            ({
+                let d0 = drain_from(
+                    old(self).cfg@,
+                    old(self).local_tp@,
+                    old(self)@,
+                    level,
+                    data@,
+                    i as nat,
+                    rand@,
+                    evs_view(old(evs)@),
+                );
+                match r {
+                    MsgOut::Failed(e) => d0 == (final(self)@, Err::<Seq<SpecTlsEvent>, u64>(e)) && final(self).wf(),
+                    MsgOut::Done => d0 == (final(self)@, Ok::<Seq<SpecTlsEvent>, u64>(evs_view(final(evs)@)))
+                        && final(self).phase_ok(final(self).rd_i@, final(self).rd_h@, false),
+                    MsgOut::Next(k) => {
+                        &&& k == j && j < data@.len()
+                        &&& d0 == drain_from(
+                            old(self).cfg@,
+                            old(self).local_tp@,
+                            final(self)@,
+                            level,
+                            data@,
+                            k as nat,
+                            rand@,
+                            evs_view(final(evs)@),
+                        )
+                        &&& spec_expected(final(self).phase) == Some((level, ty))
+                        &&& final(self).phase_ok(final(self).rd_i@, final(self).rd_h@, false)
+                        &&& evs_room(final(self).phase, final(evs)@.len())
+                        &&& spec_rank(final(self).phase) < spec_rank(old(self).phase)
+                    },
+                }
+            }),
+    {
+        hide(spec_step);
+        let ghost cfg = self.cfg@;
+        let ghost tp = self.local_tp@;
+        let ghost rest = data@.skip(j as int);
+        let ghost o = *self;
         proof {
-            reveal(mach_f);
-            lemma_fr_close(r1.drop_last(), r1.last(), ty);
-            assert(r1.drop_last().push(r1.last()) =~= r1);
+            assert(r1 + rest =~= spec_reader(self@, level) + data@.skip(i as int));
             lemma_drain_msg(cfg, tp, self@, level, ty, rand@, evs_view(evs@), r1, rest);
-            lemma_step_facts(cfg, tp, spec_with_reader(self@, level, rest), r1, rand@);
         }
         self.set_reader(level, Ghost(rest), data.len() - j);
+        proof {
+            self.lemma_phase_frame(&o, if level is Initial { r1 } else { o.rd_i@ }, if level is Handshake { r1 } else { o.rd_h@ }, true);
+            lemma_with_reader2(o@, level, r1, rest);
+            lemma_step_facts(cfg, tp, self@, r1, rand@);
+        }
         match self.complete(level, ty, Ghost(r1), rand, evs) {
             Err(e) => {
                 self.fail(e);
@@ -2637,41 +3702,7 @@ impl<'a> ServerHandshake<'a> {
             },
             Ok(()) => {},
         }
-        let still = match expected(&self.phase) {
-            Some((l, _)) => same_level(l, level),
-            None => false,
-        };
-        proof {
-            reveal(ServerHandshake::phase_ok);
-            if !(level is Handshake) {
-                assert(self.rd_h@ =~= Seq::<u8>::empty());
-            }
-        }
-        if !still {
-            proof {
-                assert(rest + data@.skip(data@.len() as int) =~= rest);
-                lemma_with_reader2(self@, level, rest, rest);
-                lemma_drain_off(cfg, tp, self@, level, rand@, evs_view(evs@));
-                self.lemma_new_msg_phase();
-            }
-            return MsgOut::Done;
-        }
-        self.set_reader(level, Ghost(Seq::empty()), 0);
-        proof {
-            assert(Seq::<u8>::empty() + rest =~= rest);
-            lemma_with_reader2(self@, level, Seq::empty(), rest);
-            self.lemma_new_msg_phase();
-        }
-        if j == data.len() {
-            proof {
-                lemma_with_reader2(self@, level, Seq::empty(), Seq::empty());
-                reveal(mach_f);
-                theorem_hs_frame(Seq::empty(), ty);
-                lemma_drain_none(cfg, tp, self@, level, ty, rand@, evs_view(evs@));
-            }
-            return MsgOut::Done;
-        }
-        MsgOut::Next(j)
+        self.msg_next(level, ty, data, j, Ghost(rand@), Ghost(evs_view(evs@)), Ghost(evs@.len()))
     }
 }
 
