@@ -499,6 +499,28 @@ impl SecRequest {
         }
     }
 
+    /// The method is `HEAD` (its response carries no content, RFC 9110 §9.3.2). O(1).
+    pub fn is_head_method(&self) -> (r: bool)
+        requires
+            self.wf(),
+        ensures
+            r == (self@.method == crate::conn::lit_head_method()),
+    {
+        let m = self.method_line();
+        let ghost v = self@.method;
+        if self.sec.value_len(m) != 4 {
+            return false;
+        }
+        let r = self.sec.value_byte(m, 0) == 72 && self.sec.value_byte(m, 1) == 69 && self.sec.value_byte(m, 2) == 65
+            && self.sec.value_byte(m, 3) == 68;
+        proof {
+            if r {
+                assert(v =~= crate::conn::lit_head_method());
+            }
+        }
+        r
+    }
+
     /// How many headers the merged list holds.
     pub fn header_count(&self) -> (r: usize)
         requires
