@@ -1121,6 +1121,28 @@ fn short_va(sec: &Section, v: &[u8], tgt: Option<usize>, tvl: usize) -> (r: ValA
     va
 }
 
+/// Static entry `i`'s value run through `ValAuto` when its class `class` has a comparison target (such values are at
+/// most one byte, `lemma_static_target_short`), O(1).
+fn static_va(sec: &Section, i: u8, class: u8, v: &[u8], tgt: Option<usize>, tvl: usize) -> (r: ValAuto)
+    requires
+        sec.wf(),
+        (i as u64) < STATIC_TABLE_LEN,
+        v@ == spec_static_entry(i as nat)->Some_0.1,
+        class == name_class(spec_static_entry(i as nat)->Some_0.0),
+        tgt matches Some(k) ==> k < sec@.len() && tvl == sec@[k as int].1.len(),
+    ensures
+        class_target(class) is Some ==> va_ok(r, v@, tgt_val(sec@, tgt)),
+{
+    if class == NC_CONTENT_LENGTH || class == NC_HOST {
+        proof {
+            lemma_static_target_short(i as nat);
+        }
+        short_va(sec, v, tgt, tvl)
+    } else {
+        va_new(Ghost(tgt_val(sec@, tgt)))
+    }
+}
+
 /// Line `x`'s comparison with its class's target (`eq_prev`), and the lines' first content-length once `x` is pushed.
 /// A class with a target has had `va` run over `x`'s value.
 fn line_tail(
@@ -1235,6 +1257,51 @@ impl SectionDec {
         (t, l)
     }
 
+    /// The line `x` appended to the section, the first `content-length` and `:authority` lines kept: nothing else moves.
+    fn add_line_b(&mut self, rec: LineRec, cl: Option<u64>, Ghost(x): Ghost<(Seq<u8>, Seq<u8>)>, Tracked(bud): Tracked<
+        &mut Budget,
+    >)
+        requires
+            old(self).sec.wf(),
+            opt_idx(old(self).cl_line) == find_name(old(self).sec@, lit_content_length()),
+            opt_idx(old(self).auth_line) == find_name(old(self).sec@, lit_authority()),
+            rec_ok(old(self).alen(), rec),
+            x == (rec_name(old(self).sec.arena@, rec), rec_value(old(self).sec.arena@, rec)),
+            line_sum_ok(old(self).sec@.push(x), old(self).rlen() as int, flags_sum(rec.class, rec.flags)),
+            rec.class == name_class(x.0),
+            cl == rfc_content_length(old(self).sec@.push(x)),
+            old(self).rlen() < MAX_LINES,
+            old(bud).n() >= c_rec(),
+        ensures
+            final(self).sec.wf(),
+            final(self).sec@ == old(self).sec@.push(x),
+            final(self).sec.arena@ == old(self).sec.arena@,
+            forall|i: int| 0 <= i < old(self).rlen() ==> #[trigger] final(self).sec.sum_at(i) == old(self).sec.sum_at(i),
+            opt_idx(final(self).cl_line) == find_name(final(self).sec@, lit_content_length()),
+            opt_idx(final(self).auth_line) == find_name(final(self).sec@, lit_authority()),
+            final(self).at == old(self).at,
+            final(self).left == old(self).left,
+            final(self).fail == old(self).fail,
+            final(self).tok == old(self).tok,
+            final(self).g_cur == old(self).g_cur,
+            old(bud).n() - final(bud).n() == chunks_cost(old(self).rlen(), old(self).rlen() + 1),
+    {
+        let ghost f = self.sec@;
+        let r = self.sec.len();
+        proof {
+            lemma_class_lits(x.0);
+            lemma_find_name_push(f, x, lit_content_length());
+            lemma_find_name_push(f, x, lit_authority());
+        }
+        if self.cl_line.is_none() && rec.class == NC_CONTENT_LENGTH {
+            self.cl_line = Some(r);
+        }
+        if self.auth_line.is_none() && rec.class == NC_AUTHORITY {
+            self.auth_line = Some(r);
+        }
+        self.sec.push_line_b(rec, Ghost(x), cl, Tracked(bud));
+    }
+
     /// Completes the current line as `x` (stored as `rec`, its summary in `rec`'s class and flags; `fls` its
     /// `field_line_size`, within `left`): `sec_line`'s push.
     fn push_line_b(
@@ -1251,6 +1318,7 @@ impl SectionDec {
             rec_ok(old(self).alen(), rec),
             x == (rec_name(old(self).sec.arena@, rec), rec_value(old(self).sec.arena@, rec)),
             line_sum_ok(old(self).sec@.push(x), old(self).rlen() as int, flags_sum(rec.class, rec.flags)),
+            rec.class == name_class(x.0),
             cl == rfc_content_length(old(self).sec@.push(x)),
             fls == field_line_size(x),
             fls <= old(self).left,
@@ -1265,20 +1333,15 @@ impl SectionDec {
             old(bud).n() - final(bud).n() <= 2 + chunks_cost(old(self).rlen(), old(self).rlen() + 1),
     {
         tick(Tracked(bud), 2);
+        let ghost a = self.sec.arena@;
         let ghost f = self.sec@;
-        let r = self.sec.len();
         proof {
-            lemma_class_lits(x.0);
-            lemma_find_name_push(f, x, lit_content_length());
-            lemma_find_name_push(f, x, lit_authority());
+            assert(32 * (f.len() + 1) + (self.left - fls) <= MAX_FIELD_SECTION_SIZE);
         }
-        if self.cl_line.is_none() && rec.class == NC_CONTENT_LENGTH {
-            self.cl_line = Some(r);
+        self.add_line_b(rec, cl, Ghost(x), Tracked(bud));
+        proof {
+            assert(self.sec.arena@ == a);
         }
-        if self.auth_line.is_none() && rec.class == NC_AUTHORITY {
-            self.auth_line = Some(r);
-        }
-        self.sec.push_line_b(rec, Ghost(x), cl, Tracked(bud));
         self.left = self.left - fls;
         self.at = self.sec.arena.len();
         self.ph = Ph::Line;
@@ -1312,6 +1375,7 @@ impl SectionDec {
                 flags_sum(r.0.class, r.0.flags),
             ),
             r.1 == rfc_content_length(self.sec@.push(spec_static_entry(i as nat)->Some_0)),
+            r.0.class == name_class(spec_static_entry(i as nat)->Some_0.0),
     {
         hide(spec_static_entry);
         hide(line_sum_ok);
@@ -1324,14 +1388,7 @@ impl SectionDec {
         let ss = static_sum(i);
         let (tgt, tvl) = self.target(ss.class);
         let ghost t = tgt_val(self.sec@, tgt);
-        let va = if ss.class == NC_CONTENT_LENGTH || ss.class == NC_HOST {
-            proof {
-                lemma_static_target_short(i as nat);
-            }
-            short_va(&self.sec, v, tgt, tvl)
-        } else {
-            va_new(Ghost(t))
-        };
+        let va = static_va(&self.sec, i, ss.class, v, tgt, tvl);
         let tail = line_tail(&self.sec, self.cl_line, ss.class, &va, tgt, tvl, Ghost(x));
         let sum = LineSum {
             class: ss.class,
