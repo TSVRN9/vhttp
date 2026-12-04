@@ -684,6 +684,97 @@ proof fn lemma_split_step(a: SpecAck, o: Seq<SentPacket>, k: int)
     assert(o.take(k + 1).last() == o[k]);
 }
 
+// =====================================================================================================================
+// The record type recovery holds (wt-6 D10, D19; F-QREC rulings R1, R5): a record holds frame descriptors, never
+// payload bytes. Today's `SentPacket` stays for the connection's store until QC-6 moves it onto `SentRecord`.
+// =====================================================================================================================
+
+/// D19: the retransmittable frames a record holds at most (the packet builder's cap, `collect_others`).
+pub const MAX_REC_FRAMES: usize = 16;
+
+/// D19: one retransmittable frame, as a descriptor. STREAM and CRYPTO bytes stay in their `SendStream` (RFC 9000
+/// §2.2: a lost piece is resent from the stream's own buffer at its offsets), a NEW_CONNECTION_ID's CID and token in
+/// `LocalCids.active`; the other kinds are a few integers. 32 bytes (pinned by `global layout`).
+#[derive(Clone, Copy)]
+pub enum RecFrame {
+    Stream { id: u64, off: u64, len: u16, fin: bool },
+    Crypto { off: u64, len: u16 },
+    NewConnectionId { seq: u64 },
+    ResetStream { id: u64, code: u64, final_size: u64 },
+    StopSending { id: u64, code: u64 },
+    MaxData(u64),
+    MaxStreamData { id: u64, max: u64 },
+    MaxStreams { bidi: bool, max: u64 },
+    DataBlocked(u64),
+    StreamDataBlocked { id: u64, max: u64 },
+    StreamsBlocked { bidi: bool, max: u64 },
+    RetireConnectionId(u64),
+    HandshakeDone,
+}
+
+/// Its own `CapVec` slot: a `Copy` value owns no allocation, so a record's frames are one buffer of
+/// `MAX_REC_FRAMES` descriptors at most, freed in one deallocation.
+impl byteq::capvec::Elem for RecFrame {
+    type S = RecFrame;
+
+    open spec fn get(s: RecFrame) -> Option<RecFrame> {
+        Some(s)
+    }
+
+    open spec fn vacant(s: RecFrame) -> bool {
+        true
+    }
+
+    fn blank() -> (s: RecFrame) {
+        RecFrame::HandshakeDone
+    }
+
+    proof fn lemma_cloned(a: RecFrame, b: RecFrame) {
+    }
+
+    fn put(x: RecFrame) -> (s: RecFrame) {
+        x
+    }
+
+    fn peek(s: &RecFrame) -> (r: &RecFrame) {
+        s
+    }
+
+    fn take(s: &mut RecFrame) -> (r: RecFrame) {
+        *s
+    }
+}
+
+impl byteq::capvec::Plain for RecFrame {
+    proof fn lemma_get(s: RecFrame) {
+    }
+}
+
+/// One packet in flight as recovery sees it (wt-6 D4, D10, D13, D19): packet number, send time, exact on-wire size,
+/// path, the path slot's epoch at the send, whether it is ack-eliciting or a path datagram (OD6), whether an
+/// acknowledged range lies just below it (D10: it starts a new persistent-congestion run), and its retransmittable
+/// frames as descriptors.
+pub struct SentRecord {
+    pub pn: u64,
+    pub time: u64,
+    pub size: u64,
+    pub path: u64,
+    pub epoch: u32,
+    pub ack_eliciting: bool,
+    pub path_datagram: bool,
+    pub acked_before: bool,
+    pub frames: byteq::capvec::CapVec<RecFrame>,
+}
+
+impl SentRecord {
+    /// D19: the frames are an exact buffer of at most `MAX_REC_FRAMES` descriptors.
+    pub open spec fn rec_ok(&self) -> bool {
+        &&& self.frames.wf()
+        &&& self.frames.cap() == self.frames@.len()
+        &&& self.frames@.len() <= MAX_REC_FRAMES
+    }
+}
+
 } // verus!
 #[cfg(feature = "test-support")]
 impl SentPackets {

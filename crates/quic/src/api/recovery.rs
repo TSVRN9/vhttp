@@ -30,11 +30,11 @@ use crate::path::MAX_PATHS;
 use crate::payload::PacketKind;
 #[cfg(verus_keep_ghost)]
 use crate::recovery::{sat_add, sat_shl};
-use crate::sent::SentPacket;
+use crate::sent::SentRecord;
 use byteq::avl::Tree;
 use byteq::budget::Budget;
 #[cfg(verus_keep_ghost)]
-use byteq::avl::seq;
+use byteq::avl::{seq, wf as avl_wf};
 
 verus! {
 
@@ -766,14 +766,95 @@ pub open spec fn probe_ok_spec(v: SpecRecovery, budget: u64, min_len: u64, valid
     v.records_total < MAX_RECORDS && (validated || budget >= min_len)
 }
 
-/// The view of a record handed over in a batch: its packet number, time, size and ack-eliciting flag are the
-/// `SentPacket`'s (the path, epoch and marks are the record's own fields once D13/D10 add them; the store ties them,
-/// QREC's `wf_rec`).
-pub open spec fn rec_matches(p: SentPacket, r: SpecRecord) -> bool {
+/// The view of a record handed over in a batch: every field of `SpecRecord` is the `SentRecord`'s own (wt-6 D10,
+/// D13; F-QREC ruling R1, coordinator 2026-12-03), so `pump_step` updates the record's own path slot from exec data.
+pub open spec fn rec_matches(p: SentRecord, r: SpecRecord) -> bool {
     &&& p.pn == r.pn
     &&& p.time == r.time
     &&& p.size == r.size
     &&& p.ack_eliciting == r.ack_eliciting
+    &&& p.path == r.path
+    &&& p.epoch == r.epoch
+    &&& p.path_datagram == r.path_datagram
+    &&& p.acked_before == r.acked_before
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The backlog's accounting (F-QREC rulings R2-R4, coordinator 2026-12-03): what `push_batch`, `on_discard` and
+// `on_ack_sample` require of their caller, which the connection proves from its `wf_rec` (QC-6). Without them a batch
+// of records `on_sent` never counted could be pushed and processed, leaving `rec_inv` false (the counterexample in
+// the F-QREC report).
+// ---------------------------------------------------------------------------------------------------------------------
+
+/// The records of batch `b` not yet processed.
+pub open spec fn left_of(b: SpecRecBatch) -> Seq<SpecRecord> {
+    b.records.skip(b.next as int)
+}
+
+/// The bytes of `recs` sent on path `q`.
+pub open spec fn bytes_on(recs: Seq<SpecRecord>, q: PathId) -> nat
+    decreases recs.len(),
+{
+    if recs.len() == 0 {
+        0
+    } else {
+        (if recs[0].path == q {
+            recs[0].size as nat
+        } else {
+            0
+        }) + bytes_on(recs.skip(1), q)
+    }
+}
+
+/// Batch `b` is of space `i` and its space was not discarded since it was pushed.
+pub open spec fn bl_live(b: SpecRecBatch, gens: Seq<u32>, i: nat) -> bool {
+    b.space == i && b.gen == gens[i as int]
+}
+
+pub open spec fn bl_count_s(s: Seq<SpecRecBatch>, gens: Seq<u32>, i: nat) -> nat
+    decreases s.len(),
+{
+    if s.len() == 0 {
+        0
+    } else {
+        (if bl_live(s[0], gens, i) {
+            left_of(s[0]).len()
+        } else {
+            0
+        }) + bl_count_s(s.skip(1), gens, i)
+    }
+}
+
+pub open spec fn bl_bytes_s(s: Seq<SpecRecBatch>, gens: Seq<u32>, i: nat, q: PathId) -> nat
+    decreases s.len(),
+{
+    if s.len() == 0 {
+        0
+    } else {
+        (if bl_live(s[0], gens, i) {
+            bytes_on(left_of(s[0]), q)
+        } else {
+            0
+        }) + bl_bytes_s(s.skip(1), gens, i, q)
+    }
+}
+
+/// The unprocessed records of space `k`'s live batches: counted by `space_count[k]`, not yet in the store.
+pub open spec fn bl_count(v: SpecRecovery, k: PacketKind) -> nat {
+    bl_count_s(v.backlog, v.space_gen, sp(k) as nat)
+}
+
+/// Their bytes on path `q`: part of `space_bytes[k][q]`.
+pub open spec fn bl_bytes(v: SpecRecovery, k: PacketKind, q: PathId) -> nat {
+    bl_bytes_s(v.backlog, v.space_gen, sp(k) as nat, q)
+}
+
+/// Every backlog record on path `q`, processed or not, was sent at or before `now` (R4: a first RTT sample on `q`
+/// then makes none of them a persistent-congestion candidate, §7.6.2's "sent after the first RTT sample").
+pub open spec fn sent_by(backlog: Seq<SpecRecBatch>, q: PathId, now: u64) -> bool {
+    forall|i: int, j: int|
+        0 <= i < backlog.len() && 0 <= j < backlog[i].records.len() && (#[trigger] backlog[i].records[j]).path == q
+            ==> backlog[i].records[j].time <= now
 }
 
 pub trait RecoveryApi: Sized {
@@ -889,6 +970,8 @@ pub trait RecoveryApi: Sized {
         requires
             old(self).wf(),
             old(self).view().rtt.contains_key(q),
+            // R4: the clock does not go back past a record still held.
+            !old(self).view().rtt[q].has_sample ==> sent_by(old(self).view().backlog, q, now),
             old(b).n() >= x_rec(0),
         ensures
             final(self).wf(),
@@ -1007,7 +1090,7 @@ pub trait RecoveryApi: Sized {
         &mut self,
         k: PacketKind,
         lost: bool,
-        tree: Tree<SentPacket>,
+        tree: Tree<SentRecord>,
         recs: Ghost<Seq<SpecRecord>>,
         Tracked(b): Tracked<&mut Budget>,
     )
@@ -1020,6 +1103,22 @@ pub trait RecoveryApi: Sized {
             forall|i: int|
                 0 <= i < recs@.len() ==> old(self).view().cc.contains_key(#[trigger] recs@[i].path) && recs@[i].size
                     <= MAX_DATAGRAM,
+            // R2: a search tree of records with exact frame buffers (D10, D19), each sent in its slot's epoch or an
+            // earlier one (D13).
+            avl_wf(tree),
+            forall|i: int| 0 <= i < seq(tree).len() ==> (#[trigger] seq(tree)[i]).1.rec_ok(),
+            forall|i: int|
+                0 <= i < recs@.len() ==> (#[trigger] recs@[i]).epoch <= old(self).view().cc[recs@[i].path].epoch,
+            // R2: the records were counted by `on_sent` in space `k` and are not already in the backlog (P-acct):
+            // their count and bytes fit what the space holds outside the backlog, and what stays outside averages at
+            // most a datagram per record.
+            bl_count(old(self).view(), k) + recs@.len() <= old(self).view().space_count[sp(k)],
+            forall|q: PathId|
+                bl_bytes(old(self).view(), k, q) + bytes_on(recs@, q) <= #[trigger] sb(old(self).view(), sp(k), q),
+            forall|q: PathId|
+                #[trigger] sb(old(self).view(), sp(k), q) - bl_bytes(old(self).view(), k, q) - bytes_on(recs@, q)
+                    <= MAX_DATAGRAM * (old(self).view().space_count[sp(k)] - bl_count(old(self).view(), k)
+                    - recs@.len()),
             old(b).n() >= x_rec(0),
         ensures
             final(self).wf(),
@@ -1028,11 +1127,17 @@ pub trait RecoveryApi: Sized {
     ;
 
     /// D11: space `k` (Initial or Handshake) discarded; its store moves to the teardown in O(1).
-    fn on_discard(&mut self, k: PacketKind, store: Tree<SentPacket>, Tracked(b): Tracked<&mut Budget>)
+    fn on_discard(&mut self, k: PacketKind, store: Tree<SentRecord>, Tracked(b): Tracked<&mut Budget>)
         requires
             old(self).wf(),
             !(k is OneRtt),
             old(self).view().space_gen[sp(k)] < u32::MAX,
+            // R3: keys are discarded once per space (RFC 9001 §4.9); the store is a search tree of exact records, and
+            // with the space's live backlog it is what `space_count[k]` counts.
+            old(self).view().space_gen[sp(k)] == 0,
+            avl_wf(store),
+            forall|i: int| 0 <= i < seq(store).len() ==> (#[trigger] seq(store)[i]).1.rec_ok(),
+            seq(store).len() + bl_count(old(self).view(), k) <= old(self).view().space_count[sp(k)],
             old(b).n() >= x_rec(0),
         ensures
             final(self).wf(),
@@ -1043,7 +1148,7 @@ pub trait RecoveryApi: Sized {
     /// D18: one step of the backlog at `now` (`mad` for §7.6.1's duration). It returns the record it processed, whose
     /// frames the connection reports acknowledged or lost (D19: at most `MAX_REC_FRAMES` of them); while the backlog
     /// is not empty the measure falls.
-    fn pump_step(&mut self, mad: u64, now: u64, Tracked(b): Tracked<&mut Budget>) -> (r: Option<(bool, SentPacket)>)
+    fn pump_step(&mut self, mad: u64, now: u64, Tracked(b): Tracked<&mut Budget>) -> (r: Option<(bool, SentRecord)>)
         requires
             old(self).wf(),
             old(b).n() >= x_rec(2),
@@ -1052,7 +1157,7 @@ pub trait RecoveryApi: Sized {
             rec_step_pump(old(self).view(), final(self).view(), mad, now),
             match (r, pump_report(old(self).view())) {
                 (None, None) => true,
-                (Some((l, p)), Some((l2, rec))) => l == l2 && rec_matches(p, rec),
+                (Some((l, p)), Some((l2, rec))) => l == l2 && rec_matches(p, rec) && p.rec_ok(),
                 _ => false,
             },
             rec_has_backlog(old(self).view()) ==> rec_measure(final(self).view()) < rec_measure(old(self).view()),
@@ -1119,13 +1224,23 @@ pub open spec fn sat_v3() -> SpecRecovery {
     SpecRecovery { backlog: sat_v2().backlog.skip(1), ..pump_account(sat_v2(), sat_batch(), sat_rec(), 0) }
 }
 
-/// The acknowledged record's `SentPacket`, in a one-node store.
-pub open spec fn sat_tree() -> Tree<SentPacket> {
+/// The acknowledged record's `SentRecord`, in a one-node store.
+pub open spec fn sat_tree() -> Tree<SentRecord> {
     Some(
         Box::new(
             byteq::avl::Node {
                 key: 0,
-                val: SentPacket { pn: 0, time: 0, size: MAX_DATAGRAM as u64, ack_eliciting: true, frames: arbitrary() },
+                val: SentRecord {
+                    pn: 0,
+                    time: 0,
+                    size: MAX_DATAGRAM as u64,
+                    path: 0,
+                    epoch: 0,
+                    ack_eliciting: true,
+                    path_datagram: false,
+                    acked_before: false,
+                    frames: arbitrary(),
+                },
                 h: 1,
                 left: None,
                 right: None,
@@ -1181,7 +1296,7 @@ proof fn lemma_sat_rec_chain()
     assert(v2.backlog =~= seq![sat_batch()]);
     let t = sat_tree();
     assert(seq(t) =~= seq![(0u64, t.unwrap().val)]) by {
-        assert(seq::<SentPacket>(None) =~= Seq::empty());
+        assert(seq::<SentRecord>(None) =~= Seq::empty());
     }
     let v3 = sat_v3();
     assert(v3.backlog =~= Seq::<SpecRecBatch>::empty());
@@ -1189,6 +1304,72 @@ proof fn lemma_sat_rec_chain()
     assert(backlog_left(v3.backlog) == 0);
     assert(v2.backlog.skip(1) =~= Seq::<SpecRecBatch>::empty());
     assert(backlog_left(v2.backlog) == 1);
+}
+
+/// The amended requires (R2-R4) hold of the witness's inputs: the push of `sat_v1`'s one record, the discard of its
+/// space with an empty store, a first RTT sample with an empty backlog.
+proof fn lemma_sat_rec_amended()
+    ensures
+        avl_wf(sat_tree()),
+        sat_rec().epoch <= sat_v1().cc[sat_rec().path].epoch,
+        bl_count(sat_v1(), PacketKind::Initial) + 1 <= sat_v1().space_count[0],
+        forall|q: PathId|
+            bl_bytes(sat_v1(), PacketKind::Initial, q) + bytes_on(seq![sat_rec()], q) <= #[trigger] sb(sat_v1(), 0, q),
+        forall|q: PathId|
+            #[trigger] sb(sat_v1(), 0, q) - bl_bytes(sat_v1(), PacketKind::Initial, q) - bytes_on(seq![sat_rec()], q)
+                <= MAX_DATAGRAM * (sat_v1().space_count[0] - bl_count(sat_v1(), PacketKind::Initial) - 1),
+        avl_wf::<SentRecord>(None),
+        seq::<SentRecord>(None).len() + bl_count(sat_v1(), PacketKind::Initial) <= sat_v1().space_count[0],
+        sat_v1().space_gen[0] == 0,
+        sent_by(rec_init(0).backlog, 0, 0),
+{
+    let v1 = sat_v1();
+    assert(v1.backlog =~= Seq::<SpecRecBatch>::empty());
+    assert(seq::<SentRecord>(None) =~= Seq::empty());
+    assert(avl_wf::<SentRecord>(None));
+    reveal_with_fuel(byteq::avl::wf, 2);
+    assert(byteq::avl::keys_lt::<SentRecord>(None, 0) && byteq::avl::keys_gt::<SentRecord>(None, 0));
+    let r = seq![sat_rec()];
+    assert(r.skip(1) =~= Seq::<SpecRecord>::empty());
+    assert forall|q: PathId| bytes_on(r, q) == if q == 0 { 1200nat } else { 0nat } by {
+        assert(bytes_on(r.skip(1), q) == 0);
+    }
+    assert forall|q: PathId| sb(v1, 0, q) == if q == 0 { 1200u64 } else { 0u64 } by {
+        assert(v1.space_bytes[0] =~= Map::<PathId, u64>::empty().insert(0, 1200));
+    }
+}
+
+/// The record `sat_tree` names exists with an exact, empty frame buffer (`rec_ok`, R5/D19): `CapVec`'s fields are
+/// closed, so its constructor shows it (as T20's `sat_ConnApi`). Never called; the plain build drops it.
+#[cfg(verus_keep_ghost)]
+pub fn sat_rec_tree() -> (t: Tree<SentRecord>)
+    ensures
+        avl_wf(t),
+        seq(t).len() == 1,
+        rec_matches(seq(t)[0].1, sat_rec()),
+        seq(t)[0].1.rec_ok(),
+{
+    let frames = byteq::capvec::CapVec::<crate::sent::RecFrame>::new(0);
+    let p = SentRecord {
+        pn: 0,
+        time: 0,
+        size: MAX_DATAGRAM as u64,
+        path: 0,
+        epoch: 0,
+        ack_eliciting: true,
+        path_datagram: false,
+        acked_before: false,
+        frames,
+    };
+    let t = Some(Box::new(byteq::avl::Node { key: 0, val: p, h: 1, left: None, right: None }));
+    proof {
+        assert(seq::<SentRecord>(None) =~= Seq::empty());
+        assert(seq(t) =~= seq![(0u64, p)]);
+        assert(avl_wf::<SentRecord>(None));
+        reveal_with_fuel(byteq::avl::wf, 2);
+        assert(byteq::avl::keys_lt::<SentRecord>(None, 0) && byteq::avl::keys_gt::<SentRecord>(None, 0));
+    }
+    t
 }
 
 /// The other relations, each from `rec_init(0)` or `sat_v1()`: the result is its relation's expression and meets
@@ -1337,10 +1518,24 @@ pub proof fn sat_RecoveryApi()
         }),
         loss_delay_spec(rec_init(0).rtt[0]) >= K_GRANULARITY_US,
         pto_period_spec(rec_init(0), 0, PacketKind::Initial, 25) >= K_GRANULARITY_US,
+        // R2-R4 (with `sat_rec_tree` for R5's exact frames).
+        avl_wf(sat_tree()),
+        sat_rec().epoch <= sat_v1().cc[sat_rec().path].epoch,
+        bl_count(sat_v1(), PacketKind::Initial) + 1 <= sat_v1().space_count[0],
+        forall|q: PathId|
+            bl_bytes(sat_v1(), PacketKind::Initial, q) + bytes_on(seq![sat_rec()], q) <= #[trigger] sb(sat_v1(), 0, q),
+        forall|q: PathId|
+            #[trigger] sb(sat_v1(), 0, q) - bl_bytes(sat_v1(), PacketKind::Initial, q) - bytes_on(seq![sat_rec()], q)
+                <= MAX_DATAGRAM * (sat_v1().space_count[0] - bl_count(sat_v1(), PacketKind::Initial) - 1),
+        avl_wf::<SentRecord>(None),
+        seq::<SentRecord>(None).len() + bl_count(sat_v1(), PacketKind::Initial) <= sat_v1().space_count[0],
+        sat_v1().space_gen[0] == 0,
+        sent_by(rec_init(0).backlog, 0, 0),
 {
     lemma_sat_rec_v0();
     lemma_sat_rec_chain();
     lemma_sat_rec_steps();
+    lemma_sat_rec_amended();
     let v0 = rec_init(0);
     assert(v0.ack_only_last.update(0, None) =~= v0.ack_only_last);
     assert(v0.probes_owed.update(0, 0) =~= v0.probes_owed);
