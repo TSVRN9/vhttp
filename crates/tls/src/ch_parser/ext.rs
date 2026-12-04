@@ -822,6 +822,15 @@ impl XExt {
                 assert(1 <= tag <= 12);
                 assert(s1.slot_v(tag) is None);
             }
+            assert(tag == ty_tag(ty) && tag <= 12);
+            assert(seen == s1.seen_g@.contains(ty));
+            assert(self.e@ == ec_step(s1.e@, b, 2));
+            assert(self.e.wf() && self.e@.hv.k == 2 && self.e@.hv.n as u16 == ty && self.e@.lv == vc_init());
+            assert(self.bm_wf() && self.seen_g@ == s1.seen_g@.insert(ty));
+            assert(self.bodies == s1.bodies && self.kk == s1.kk);
+            assert(self.flag == (s1.flag || seen || s1.seen_g@.contains(EXT_PRE_SHARED_KEY) || ty == EXT_OID_FILTERS));
+            assert(self.ct == s1.ct && self.kstart == s1.kstart && self.keeps == s1.keeps && self.d == s1.d);
+            assert forall|t: u8| 1 <= t <= 12 implies self.content(t) == s1.content(t) by {}
         }
         (ty, tag, seen)
     }
