@@ -115,6 +115,31 @@ fn c_len(out: &mut CapVec<u8>, ceiling: usize, n: usize)
     assert(final(out)@ =~= old(out)@ + spec_be_bytes(n as nat, len_width(ceiling as nat)));
 }
 
+/// HelloRetryRequest's extensions for secp256r1: key_share's selected_group, then supported_versions (12 bytes).
+fn c_hrr_exts(out: &mut CapVec<u8>)
+    requires
+        room(*old(out), 12),
+    ensures
+        final(out).wf(),
+        final(out).cap() == old(out).cap(),
+        final(out)@ == old(out)@ + spec_ext_bytes(EXT_KEY_SHARE, spec_be_bytes(SECP256R1 as nat, 2))
+            + spec_sh_versions_bytes(),
+{
+    let ghost m1 = out@;
+    c_u16(out, EXT_KEY_SHARE);
+    c_len(out, 0xffff, 2);
+    c_u16(out, SECP256R1);
+    c_u16(out, EXT_SUPPORTED_VERSIONS);
+    c_len(out, 0xffff, 2);
+    c_u16(out, TLS13);
+    proof {
+        assert(spec_be_bytes(SECP256R1 as nat, 2).len() == 2);
+        assert(spec_be_bytes(TLS13 as nat, 2).len() == 2);
+        assert(out@ =~= m1 + spec_ext_bytes(EXT_KEY_SHARE, spec_be_bytes(SECP256R1 as nat, 2))
+            + spec_sh_versions_bytes());
+    }
+}
+
 /// EncryptedExtensions' ALPN extension (`h3`): 9 bytes.
 fn c_alpn(out: &mut CapVec<u8>)
     requires
@@ -498,15 +523,8 @@ pub fn ser_hrr_b(Tracked(b): Tracked<&mut Budget>) -> (r: CapVec<u8>)
     c_u8(&mut out, 0);
     c_len(&mut out, 0xffff, 12);
     let ghost m1 = out@;
-    c_u16(&mut out, EXT_KEY_SHARE);
-    c_len(&mut out, 0xffff, 2);
-    c_u16(&mut out, SECP256R1);
-    c_u16(&mut out, EXT_SUPPORTED_VERSIONS);
-    c_len(&mut out, 0xffff, 2);
-    c_u16(&mut out, TLS13);
+    c_hrr_exts(&mut out);
     proof {
-        assert(spec_be_bytes(SECP256R1 as nat, 2).len() == 2);
-        assert(spec_be_bytes(TLS13 as nat, 2).len() == 2);
         assert(out@ =~= m1 + exts);
         assert(exts.len() == 12) by {
             lemma_hrr_bytes_len();
@@ -1265,15 +1283,8 @@ pub fn ser_hrr() -> (r: CapVec<u8>)
     c_u8(&mut out, 0);
     c_len(&mut out, 0xffff, 12);
     let ghost m1 = out@;
-    c_u16(&mut out, EXT_KEY_SHARE);
-    c_len(&mut out, 0xffff, 2);
-    c_u16(&mut out, SECP256R1);
-    c_u16(&mut out, EXT_SUPPORTED_VERSIONS);
-    c_len(&mut out, 0xffff, 2);
-    c_u16(&mut out, TLS13);
+    c_hrr_exts(&mut out);
     proof {
-        assert(spec_be_bytes(SECP256R1 as nat, 2).len() == 2);
-        assert(spec_be_bytes(TLS13 as nat, 2).len() == 2);
         assert(out@ =~= m1 + exts);
         assert(exts.len() == 12) by {
             lemma_hrr_bytes_len();

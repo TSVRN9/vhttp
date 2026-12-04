@@ -446,6 +446,7 @@ pub(crate) proof fn lemma_flight_sig_err(
 }
 
 /// The flight, from the values build_flight computes (each stated as its callee's ensures states it).
+#[verifier::spinoff_prover]
 pub(crate) proof fn lemma_flight_ok(
     cfg: Seq<SpecCertChain>,
     tp: Seq<u8>,
