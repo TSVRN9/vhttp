@@ -560,6 +560,10 @@ impl Connection {
 
 // ---- The budget forms (FD-7 lane conn, T17-template): twins of the cost carriers above.
 impl Connection {
+    /// `on_crypto_frame` on the Budget API. On `Err` the connection is already Closing with that code.
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-7.5
+    //# If an endpoint does not expand its buffer, it MUST close
+    //# the connection with a CRYPTO_BUFFER_EXCEEDED error code.
     #[verifier::spinoff_prover]
     pub(super) fn on_crypto_frame_b(&mut self, k: PacketKind, offset: u64, data: &[u8], now: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: Result<(), u64>)
         requires

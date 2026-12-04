@@ -1697,6 +1697,12 @@ impl Connection {
         }
     }
 
+    /// `on_handshake_complete_body` on the Budget API.
+    //= https://www.rfc-editor.org/rfc/rfc9001#section-8.1
+    //# When using ALPN, endpoints MUST immediately close a connection (see
+    //# Section 10.2 of [QUIC-TRANSPORT]) with a no_application_protocol TLS
+    //# alert (QUIC error code 0x0178; see Section 4.8) if an application
+    //# protocol is not negotiated.
     #[verifier::spinoff_prover]
     pub(super) fn on_handshake_complete_body_b(&mut self, alpn: &[u8], now: u64, rand: &[u8; RAND_LEN], Tracked(bud): Tracked<&mut Budget>)
         requires
