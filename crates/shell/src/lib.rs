@@ -6,6 +6,7 @@ pub mod compose;
 pub mod cost;
 pub mod handler;
 pub mod io;
+pub mod load;
 pub mod server;
 pub mod theorem;
 pub mod units;
