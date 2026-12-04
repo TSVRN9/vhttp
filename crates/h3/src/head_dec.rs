@@ -7,6 +7,7 @@ use crate::head::*;
 use crate::qpack::field_section::*;
 use crate::qpack::section::*;
 use crate::qpack::section_dec::*;
+use crate::qpack::section_thm::*;
 use crate::req_fold::*;
 use crate::req_spec::*;
 use crate::req_stream::*;
@@ -77,6 +78,7 @@ impl HeadDec for HdrDec {
         let n0 = self.dec.lines();
         proof {
             self.dec.lemma_wf();
+            lemma_feed_cost(c@.len(), 0);
         }
         self.dec.step_b(c, Tracked(bud));
         let n1 = self.dec.lines();

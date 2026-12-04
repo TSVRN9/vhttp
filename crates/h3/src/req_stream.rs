@@ -23,7 +23,7 @@ verus! {
 
 /// A HEADERS payload byte: the section machine's byte, a line's fold and index pushes (at most one line per byte).
 pub open spec fn c_hd_byte() -> nat {
-    0xC0
+    0xA0
 }
 
 /// A decoder call: one chunk opened per store and the index's per-run openings.
