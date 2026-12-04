@@ -106,6 +106,7 @@ pub open spec fn spec_int(b: Seq<u8>, i: int) -> Option<(Seq<u8>, int)> {
 }
 
 /// A Factor at `b[i..]`, and the position after it. The exponent's magnitude is at most two octets.
+#[verifier::opaque]
 pub open spec fn spec_factor(b: Seq<u8>, i: int) -> Option<(SpecFactor, int)> {
     match spec_expect(b, i, 0x30) {
         None => None,
@@ -152,6 +153,7 @@ pub open spec fn spec_factors(b: Seq<u8>, i: int, end: int) -> Option<Seq<SpecFa
 }
 
 /// A Node at `b[i..]`, and the position after it.
+#[verifier::opaque]
 pub open spec fn spec_node(b: Seq<u8>, i: int) -> Option<(SpecNode, int)> {
     match spec_expect(b, i, 0x30) {
         None => None,
@@ -267,6 +269,7 @@ fn factor_at(b: &[u8], i: usize) -> (r: Option<(Factor, usize)>)
             Some((f, j)) => spec_factor(b@, i as int) == Some((f@, j as int)),
         },
 {
+    reveal(spec_factor);
     let (s, e) = match expect(b, i, 0x30) {
         None => return None,
         Some(x) => x,
@@ -381,6 +384,7 @@ fn node_at(b: &[u8], i: usize) -> (r: Option<(Node, usize)>)
             Some((n, j)) => spec_node(b@, i as int) == Some((n@, j as int)),
         },
 {
+    reveal(spec_node);
     let (s, e) = match expect(b, i, 0x30) {
         None => return None,
         Some(x) => x,
@@ -833,9 +837,210 @@ fn prod_eq(fs: &Vec<Factor>, t: &[u8]) -> (r: bool)
     }
     proof {
         lemma_prod_split(fsn, fsn.len());
+        assert(fsn.len() == fs@.len());
         assert(prod_from(fsn, fsn.len()) == 1);
+        lemma_mul_basics(prod_pre(fsn, fsn.len()) as int);
     }
     eqv(&acc, t)
+}
+
+
+proof fn lemma_cof_lt(c: int, r: int, q: int)
+    requires
+        c >= 0,
+        r >= 2,
+        c * r == q - 1,
+    ensures
+        c < q,
+{
+    assert(c <= c * r) by (nonlinear_arith)
+        requires
+            c >= 0,
+            r >= 2,
+    ;
+}
+
+/// `node_ok` of node `i` against the nodes before it.
+fn check_node(ns: &Vec<Node>, i: usize) -> (r: bool)
+    requires
+        i < ns@.len(),
+    ensures
+        r == node_ok(ns@.map_values(|n: Node| n@).take(i as int), ns@[i as int]@),
+{
+    let ghost prev = ns@.map_values(|n: Node| n@).take(i as int);
+    let n = &ns[i];
+    let ghost nv = n@;
+    let q = &n.q;
+    if q.len() < 1 || q.len() > 512 || q[q.len() - 1] % 2 != 1 {
+        return false;
+    }
+    let three: [u8; 1] = [3];
+    proof {
+        assert(three@ =~= seq![3u8]);
+        lemma_os2ip_small(3);
+        lemma_parity(q@);
+    }
+    if lt(q, &three) || n.a.len() > q.len() {
+        return false;
+    }
+    let qm1 = sub1(q);
+    let mut j: usize = 0;
+    while j < n.fs.len()
+        invariant
+            i < ns@.len(),
+            n == &ns[i as int],
+            nv == n@,
+            prev == ns@.map_values(|n: Node| n@).take(i as int),
+            1 <= q@.len() <= 512,
+            q == &n.q,
+            os2ip(q@) > 2,
+            os2ip(qm1@) == os2ip(q@) - 1,
+            qm1@.len() == q@.len(),
+            j <= n.fs@.len(),
+            forall|k: int| 0 <= k < j ==> factor_cheap(q@, prev, #[trigger] nv.fs[k]),
+        decreases n.fs@.len() - j,
+    {
+        if !factor_cheap_x(q, &qm1, ns, i, &n.fs[j]) {
+            proof {
+                assert(nv.fs[j as int] == n.fs@[j as int]@);
+            }
+            return false;
+        }
+        proof {
+            assert(nv.fs[j as int] == n.fs@[j as int]@);
+        }
+        j += 1;
+    }
+    proof {
+        assert forall|k: int| 0 <= k < n.fs@.len() implies os2ip(#[trigger] n.fs@[k].r@) >= 1 && n.fs@[k].r@.len()
+            <= 512 by {
+            assert(nv.fs[k] == n.fs@[k]@);
+            assert(factor_cheap(q@, prev, nv.fs[k]));
+        }
+    }
+    if !prod_eq(&n.fs, &qm1) {
+        return false;
+    }
+    if !modpow_is_one(q, &qm1, &n.a) {
+        return false;
+    }
+    j = 0;
+    while j < n.fs.len()
+        invariant
+            i < ns@.len(),
+            n == &ns[i as int],
+            nv == n@,
+            1 <= q@.len() <= 512,
+            q == &n.q,
+            os2ip(q@) > 2,
+            os2ip(q@) % 2 == 1,
+            n.a@.len() <= q@.len(),
+            j <= n.fs@.len(),
+            forall|k: int| 0 <= k < n.fs@.len() ==> factor_cheap(q@, prev, #[trigger] nv.fs[k]),
+            forall|k: int| 0 <= k < j ==> factor_ok(q@, n.a@, prev, #[trigger] nv.fs[k]),
+        decreases n.fs@.len() - j,
+    {
+        let f = &n.fs[j];
+        proof {
+            assert(nv.fs[j as int] == f@);
+            assert(factor_cheap(q@, prev, f@));
+            lemma_cof_lt(os2ip(f.c@) as int, os2ip(f.r@) as int, os2ip(q@) as int);
+        }
+        if modpow_is_one(q, &f.c, &n.a) {
+            return false;
+        }
+        j += 1;
+    }
+    true
+}
+
+/// `nodes_ok`: every node checks against the ones before it.
+pub fn check_nodes(ns: &Vec<Node>) -> (r: bool)
+    ensures
+        r == nodes_ok(ns@.map_values(|n: Node| n@)),
+{
+    let ghost sv = ns@.map_values(|n: Node| n@);
+    let mut i: usize = 0;
+    while i < ns.len()
+        invariant
+            sv == ns@.map_values(|n: Node| n@),
+            i <= ns@.len(),
+            forall|k: int| 0 <= k < i ==> node_ok(sv.take(k), #[trigger] sv[k]),
+        decreases ns@.len() - i,
+    {
+        if !check_node(ns, i) {
+            proof {
+                assert(sv[i as int] == ns@[i as int]@);
+            }
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// Some node's prime is `x`.
+pub fn prime_listed(ns: &Vec<Node>, x: &[u8]) -> (r: bool)
+    ensures
+        r == listed(ns@.map_values(|n: Node| n@), os2ip(x@)),
+{
+    proof {
+        assert(ns@.map_values(|n: Node| n@).take(ns@.len() as int) =~= ns@.map_values(|n: Node| n@));
+    }
+    listed_in(ns, ns.len(), x)
+}
+
+proof fn lemma_fs_lucas(q: Seq<u8>, a: Seq<u8>, prev: Seq<SpecNode>, fs: Seq<SpecFactor>, i: nat)
+    requires
+        forall|k: int| 0 <= k < fs.len() ==> factor_ok(q, a, prev, #[trigger] fs[k]),
+        os2ip(q) > 2,
+    ensures
+        lucas_fs_ok(os2ip(q), os2ip(a) as int, fs_nat(fs), i),
+    decreases fs.len() - i,
+{
+    if i < fs.len() {
+        lemma_fs_lucas(q, a, prev, fs, i + 1);
+        let f = fs[i as int];
+        assert(factor_ok(q, a, prev, f));
+        let qq = os2ip(q) as int;
+        let r = os2ip(f.r) as int;
+        let c = os2ip(f.c) as int;
+        assert(fs_nat(fs)[i as int] == (os2ip(f.r), f.e));
+        lemma_mul_is_commutative(c, r);
+        lemma_fundamental_div_mod_converse(qq - 1, r, c, 0);
+        lemma_powmod(os2ip(a) as int, c as nat, qq);
+    }
+}
+
+/// A checked node list proves every node's q prime (Lucas, through crypto's `lemma_lucas`).
+pub proof fn lemma_nodes_prime(ns: Seq<SpecNode>, i: int)
+    requires
+        nodes_ok(ns),
+        0 <= i < ns.len(),
+    ensures
+        is_prime(os2ip(ns[i].q)),
+    decreases i,
+{
+    let n = ns[i];
+    let prev = ns.take(i);
+    assert(node_ok(prev, n));
+    let fsn = fs_nat(n.fs);
+    let qq = os2ip(n.q);
+    let aa = os2ip(n.a) as int;
+    assert forall|k: int| 0 <= k < fsn.len() implies is_prime(#[trigger] fsn[k].0) by {
+        let f = n.fs[k];
+        assert(factor_ok(n.q, n.a, prev, f));
+        assert(fsn[k].0 == os2ip(f.r));
+        if os2ip(f.r) != 2 {
+            let j = choose|j: int| 0 <= j < prev.len() && os2ip(#[trigger] prev[j].q) == os2ip(f.r);
+            assert(prev[j] == ns[j]);
+            lemma_nodes_prime(ns, j);
+        }
+    }
+    lemma_fs_lucas(n.q, n.a, prev, n.fs, 0);
+    lemma_powmod(aa, (qq - 1) as nat, qq as int);
+    assert(lucas_ok(qq, aa, fsn));
+    lemma_lucas(qq, aa, fsn);
 }
 
 } // verus!
