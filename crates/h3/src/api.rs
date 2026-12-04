@@ -113,8 +113,10 @@ pub closed spec fn c_h3_byte() -> nat {
     0x100
 }
 
+/// Raised from 0x1000 by the coordinator's ruling of 2026-12-03 (F-H3): a call that opens a request stream pays its
+/// machine's setup and the reservation for the two HEADERS frames one call can touch (`req_stream::c_rq_call`).
 pub closed spec fn c_h3_unit() -> nat {
-    0x1000
+    0x4000
 }
 
 pub closed spec fn c_h3_level() -> nat {
@@ -132,7 +134,7 @@ pub closed spec fn mem_h3() -> nat {
 pub proof fn lemma_h3_cost_values()
     ensures
         c_h3_byte() == 0x100,
-        c_h3_unit() == 0x1000,
+        c_h3_unit() == 0x4000,
         c_h3_level() == 0x100,
         mem_h3() == 0xE0_0000,
 {
