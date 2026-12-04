@@ -991,6 +991,29 @@ impl H3Conn {
             * old.buffered_of(stream_id) + c_free() * removed_fields(old, new, stream_id) + request::c_req_new()
     }
 
+    /// The pre-D3 form, kept until the shell's Budget lane cuts over (`h3_server::feed` calls it): the budget is minted at
+    /// exactly `on_stream_data_b`'s requirement (`byteq::budget::mint_transit`, ruling 7) and the returned cost is what the
+    /// call spent, under the same bound. Deleted with `mint_transit` by Task 17's last lane.
+    pub fn on_stream_data(&mut self, stream_id: u64, data: &[u8], fin: bool, out: &mut CapVec<Output>) -> (r: Ghost<nat>)
+        requires
+            old(self).wf(),
+            old(out).wf(),
+            old(out)@.len() + MAX_OUTS <= old(out).cap(),
+        ensures
+            Self::on_stream_data_ensures(*old(self), *final(self), stream_id, data, fin, *old(out), *final(out), r),
+    {
+        let ghost n = (c_in() * (data@.len() + 1) + c_map() * (ht_of(*old(self), stream_id) + 1) + c_held()
+            * old(self).buffered_of(stream_id) + c_free() * held_fields(*old(self), stream_id) + request::c_req_new()) as nat;
+        let ghost h0 = *self;
+        let ghost o0 = *out;
+        let tracked mut bud = byteq::budget::mint_transit(n);
+        assert(bud.n() == n);
+        self.on_stream_data_b(stream_id, data, fin, out, Tracked(&mut bud));
+        // `on_stream_data_b` does not ensure the budget only fell, so the cost clamps at 0 (the bound is >= 0 as well).
+        let ghost spent = if n >= bud.n() { (n - bud.n()) as nat } else { 0nat };
+        Ghost(spent)
+    }
+
     /// `on_stream_data` on the Budget API. Its requires reads `held_fields` where the ensures reads `removed_fields`.
     pub fn on_stream_data_b(&mut self, stream_id: u64, data: &[u8], fin: bool, out: &mut CapVec<Output>, Tracked(bud): Tracked<&mut Budget>)
         requires
