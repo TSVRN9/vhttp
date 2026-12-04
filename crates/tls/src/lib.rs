@@ -2,6 +2,7 @@
 pub mod ch_ext;
 pub mod bits;
 pub mod ch_machine;
+pub mod ch_parser;
 pub mod client_hello;
 pub mod api;
 pub mod api_spec;
