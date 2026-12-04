@@ -131,6 +131,40 @@ pub proof fn lemma_hs_inv(q: Seq<u8>, e: u8)
     }
 }
 
+/// Rule 5: a handshake message's framing error is `rfc_next_message`'s (RFC 8446 §4: a message of another type is
+/// unexpected_message; RFC 9000 §7.5 / RFC 9001 §4.1.3: a length over the buffer limit is crypto_buffer_exceeded).
+pub open spec fn allowed_frame_err(q: Seq<u8>, ty: u8, e: u64) -> bool {
+    rfc_next_message(q, ty) == Err::<Option<nat>, u64>(e)
+}
+
+/// `allowed_frame_err` is not vacuous: a lone byte of the expected type is no error at all, and a wrong type is
+/// unexpected_message only.
+proof fn lemma_allowed_frame_err_rejects(ty: u8, x: u8, e: u64)
+    requires
+        x != ty,
+        e != ALERT_UNEXPECTED_MESSAGE,
+    ensures
+        !allowed_frame_err(seq![ty], ty, e),
+        !allowed_frame_err(seq![x], ty, e),
+        allowed_frame_err(seq![x], ty, ALERT_UNEXPECTED_MESSAGE),
+{
+}
+
+/// Rule 5: a Finished body's error is `rfc_finished`'s (RFC 8446 §4.4.4: verify_data is exactly the hash length,
+/// 32 bytes for SHA-256; any other length is decode_error).
+pub open spec fn allowed_fin_err(body: Seq<u8>, e: u64) -> bool {
+    rfc_finished(body) == Err::<Seq<u8>, u64>(e)
+}
+
+/// `allowed_fin_err` is not vacuous: a 32-byte body is no error.
+proof fn lemma_allowed_fin_err_rejects(body: Seq<u8>, e: u64)
+    requires
+        body.len() == 32,
+    ensures
+        !allowed_fin_err(body, e),
+{
+}
+
 /// P1's unit theorem: the machine's reading is `rfc_next_message`'s on the same bytes, the token holds at most 4
 /// bytes, the count never passes the declared length, and the machine is decided exactly when the reading is.
 pub proof fn theorem_hs_frame(q: Seq<u8>, e: u8)
@@ -355,14 +389,23 @@ impl Framer {
                 Err(e) => r == Err::<usize, u64>(e),
                 Ok(None) => false,
             },
+            forall|q: Seq<u8>|
+                self@ == hs_run(hs_init(), q, expect) ==> (r matches Err(e) ==> allowed_frame_err(q, expect, e)),
     {
-        if self.tok[0] != expect {
+        let r = if self.tok[0] != expect {
             Err(ALERT_UNEXPECTED_MESSAGE)
         } else if self.len as usize > MAX_HS_BODY {
             Err(CRYPTO_BUFFER_EXCEEDED)
         } else {
             Ok(4 + self.len as usize)
+        };
+        proof {
+            assert forall|q: Seq<u8>| self@ == hs_run(hs_init(), q, expect) implies (r matches Err(e)
+                ==> allowed_frame_err(q, expect, e)) by {
+                theorem_hs_frame(q, expect);
+            }
         }
+        r
     }
 
     /// Whether `b`, stepped next, is a body byte (the token is whole and the machine undecided).
@@ -463,13 +506,23 @@ impl FinTok {
                 Ok(v) => r matches Ok(a) && a@ == v,
                 Err(e) => r == Err::<[u8; 32], u64>(e),
             },
+            forall|q: Seq<u8>| self@ == fin_run(fin_init(), q) ==> (r matches Err(e) ==> allowed_fin_err(q, e)),
     {
-        if self.n == 32 {
+        let r = if self.n == 32 {
             assert(self.tok@.take(32) =~= self.tok@);
             Ok(self.tok)
         } else {
             Err(ALERT_DECODE_ERROR)
+        };
+        proof {
+            assert forall|q: Seq<u8>| self@ == fin_run(fin_init(), q) implies (r matches Err(e) ==> allowed_fin_err(
+                q,
+                e,
+            )) by {
+                theorem_finished(q);
+            }
         }
+        r
     }
 }
 

@@ -226,6 +226,22 @@ pub open spec fn p256_share(ch: SpecClientHello) -> Option<nat> {
     }
 }
 
+/// Rule 5: a negotiation error is `rfc_negotiate`'s (RFC 8446 §4.1.1, §9.1, §4.2.8; RFC 9001 §8.1, each cited at
+/// its branch there).
+pub open spec fn allowed_negotiate_err(ch: SpecClientHello, cfg: Seq<SpecCertChain>, h: bool, e: u64) -> bool {
+    rfc_negotiate(ch, cfg, h) == Err::<Choice, u64>(e)
+}
+
+/// `allowed_negotiate_err` is not vacuous: without TLS_AES_128_GCM_SHA256 the only error is handshake_failure.
+proof fn lemma_allowed_negotiate_err_rejects(ch: SpecClientHello, cfg: Seq<SpecCertChain>, h: bool)
+    requires
+        !ch.cipher_suites.contains(TLS_AES_128_GCM_SHA256),
+    ensures
+        !allowed_negotiate_err(ch, cfg, h, ALERT_ILLEGAL_PARAMETER),
+        allowed_negotiate_err(ch, cfg, h, ALERT_HANDSHAKE_FAILURE),
+{
+}
+
 /// `after_hrr`: `ch` is the ClientHello that answers our HelloRetryRequest.
 pub open spec fn rfc_negotiate(ch: SpecClientHello, cfg: Seq<SpecCertChain>, after_hrr: bool) -> Result<Choice, u64> {
     //= https://www.rfc-editor.org/rfc/rfc8446#section-2.1
@@ -907,6 +923,7 @@ pub fn negotiate_ch(
         sums_ok(ch, cfg.d(), aes, h3, p256, sa, sc_some, sc, cnt, sec),
     ensures
         r == rfc_negotiate(ch, cfg@, after_hrr),
+        r matches Err(e) ==> allowed_negotiate_err(ch, cfg@, after_hrr, e),
 {
     hide(rfc_select_chain);
     hide(scan_share);
@@ -1061,6 +1078,7 @@ pub fn negotiate_ch_b(
         sums_ok(ch, cfg.d(), aes, h3, p256, sa, sc_some, sc, cnt, sec),
     ensures
         r == rfc_negotiate(ch, cfg@, after_hrr),
+        r matches Err(e) ==> allowed_negotiate_err(ch, cfg@, after_hrr, e),
         old(b).n() - final(b).n() <= 3 * MAX_CHAINS,
 {
     hide(rfc_select_chain);

@@ -289,6 +289,67 @@ pub open spec fn flight_ch_ok(cfg: Seq<SpecCertChain>, ch: SpecClientHello, chai
     &&& ch.legacy_session_id == Seq::<u8>::empty()
 }
 
+/// Rule 5: the key exchange's error (RFC 8446 §4.2.8.2: a client share that is not a valid P-256 point is
+/// illegal_parameter; our own ephemeral key failing is internal_error, §6.2).
+pub open spec fn allowed_kx_err(d: Seq<u8>, peer: Seq<u8>, e: u64) -> bool {
+    ||| spec_p256_public_key(d) is None && e == ALERT_INTERNAL_ERROR
+    ||| spec_p256_public_key(d) is Some && spec_p256_ecdh(d, peer) is None && e == ALERT_ILLEGAL_PARAMETER
+}
+
+/// `allowed_kx_err` is not vacuous: no key exchange fails with decode_error.
+proof fn lemma_allowed_kx_err_rejects(d: Seq<u8>, peer: Seq<u8>)
+    ensures
+        !allowed_kx_err(d, peer, ALERT_DECODE_ERROR),
+{
+}
+
+/// Rule 5: the CertificateVerify signature's error (RFC 8446 §6.2: our own key failing to sign is internal_error).
+pub open spec fn allowed_sig_err(key: SpecSigningKey, th: Seq<u8>, salt: Seq<u8>, e: u64) -> bool {
+    spec_cv_signature(key, th, salt) is None && e == ALERT_INTERNAL_ERROR
+}
+
+/// `allowed_sig_err` is not vacuous: a signature never fails with decode_error.
+proof fn lemma_allowed_sig_err_rejects(key: SpecSigningKey, th: Seq<u8>, salt: Seq<u8>)
+    ensures
+        !allowed_sig_err(key, th, salt, ALERT_DECODE_ERROR),
+{
+}
+
+/// Rule 5: the server flight's error is `spec_flight`'s (its key exchange or its signature, above).
+pub open spec fn allowed_flight_err(
+    cfg: Seq<SpecCertChain>,
+    tp: Seq<u8>,
+    t0: Seq<u8>,
+    ch: SpecClientHello,
+    chain: nat,
+    scheme: u16,
+    share: nat,
+    rand: Seq<u8>,
+    e: u64,
+) -> bool {
+    spec_flight(cfg, tp, t0, ch, chain, scheme, share, rand) == Err::<SpecFlight, u64>(e)
+}
+
+/// `allowed_flight_err` is not vacuous: when our ephemeral key fails, the flight's only error is internal_error.
+proof fn lemma_allowed_flight_err_rejects(
+    cfg: Seq<SpecCertChain>,
+    tp: Seq<u8>,
+    t0: Seq<u8>,
+    ch: SpecClientHello,
+    chain: nat,
+    scheme: u16,
+    share: nat,
+    rand: Seq<u8>,
+)
+    requires
+        spec_p256_public_key(rand.subrange(32, 64)) is None,
+    ensures
+        !allowed_flight_err(cfg, tp, t0, ch, chain, scheme, share, rand, ALERT_ILLEGAL_PARAMETER),
+        allowed_flight_err(cfg, tp, t0, ch, chain, scheme, share, rand, ALERT_INTERNAL_ERROR),
+{
+    lemma_flight_kx_err(cfg, tp, t0, ch, chain, scheme, share, rand);
+}
+
 pub open spec fn ch_peer(ch: SpecClientHello, share: nat) -> Seq<u8> {
     ch.key_shares.unwrap()[share as int].key_exchange
 }
@@ -597,8 +658,7 @@ fn flight_kx_b(
         ({
             let d = rand@.subrange(32, 64);
             match r {
-                Err(e) => (spec_p256_public_key(d) is None && e == ALERT_INTERNAL_ERROR) || (spec_p256_public_key(d)
-                    is Some && spec_p256_ecdh(d, rpeer) is None && e == ALERT_ILLEGAL_PARAMETER),
+                Err(e) => allowed_kx_err(d, rpeer, e),
                 Ok((sh, z, pk)) => {
                     &&& spec_p256_public_key(d) == Some(pk@)
                     &&& spec_p256_ecdh(d, rpeer) == Some(z@)
@@ -790,8 +850,7 @@ fn flight_sig_b(cfg: &ServerConfig, chain: usize, th2: &[u8; 32], rand: &[u8; TL
         match r {
             Ok(s) => spec_cv_signature(cfg@[chain as int].key, th2@, rand@.subrange(64, 96)) == Some(s@)
                 && s@.len() <= 0xffff,
-            Err(e) => spec_cv_signature(cfg@[chain as int].key, th2@, rand@.subrange(64, 96)) is None
-                && e == ALERT_INTERNAL_ERROR,
+            Err(e) => allowed_sig_err(cfg@[chain as int].key, th2@, rand@.subrange(64, 96), e),
         },
         old(b).n() - final(b).n() <= K_SIGN,
 {
@@ -917,6 +976,7 @@ fn flight_rest_b(
         final(hash).wf(),
         final(evs).wf(),
         final(evs).cap() == old(evs).cap(),
+        r matches Err(e) ==> allowed_flight_err(cfg@, local_tp@, old(hash)@, ch, chain as nat, scheme, share as nat, rand@, e),
         match spec_flight(cfg@, local_tp@, old(hash)@, ch, chain as nat, scheme, share as nat, rand@) {
             Err(e) => r == Err::<[u8; 32], u64>(e) && final(evs)@ == old(evs)@,
             Ok(f) => r matches Ok(vd) && vd@ == f.client_vd && evs_view(final(evs)@) == evs_view(old(evs)@)
@@ -989,6 +1049,7 @@ pub fn build_flight_s_b(
         final(hash).wf(),
         final(evs).wf(),
         final(evs).cap() == old(evs).cap(),
+        r matches Err(e) ==> allowed_flight_err(cfg@, local_tp@, old(hash)@, ch, chain as nat, scheme, share as nat, rand@, e),
         match spec_flight(cfg@, local_tp@, old(hash)@, ch, chain as nat, scheme, share as nat, rand@) {
             Err(e) => r == Err::<[u8; 32], u64>(e) && final(evs)@ == old(evs)@,
             Ok(f) => r matches Ok(vd) && vd@ == f.client_vd && evs_view(final(evs)@) == evs_view(old(evs)@)
@@ -1348,8 +1409,7 @@ fn flight_kx(
         ({
             let d = rand@.subrange(32, 64);
             match r {
-                Err(e) => (spec_p256_public_key(d) is None && e == ALERT_INTERNAL_ERROR) || (spec_p256_public_key(d)
-                    is Some && spec_p256_ecdh(d, rpeer) is None && e == ALERT_ILLEGAL_PARAMETER),
+                Err(e) => allowed_kx_err(d, rpeer, e),
                 Ok((sh, z, pk)) => {
                     &&& spec_p256_public_key(d) == Some(pk@)
                     &&& spec_p256_ecdh(d, rpeer) == Some(z@)
@@ -1525,8 +1585,7 @@ fn flight_sig(cfg: &ServerConfig, chain: usize, th2: &[u8; 32], rand: &[u8; TLS_
         match r {
             Ok(s) => spec_cv_signature(cfg@[chain as int].key, th2@, rand@.subrange(64, 96)) == Some(s@)
                 && s@.len() <= 0xffff,
-            Err(e) => spec_cv_signature(cfg@[chain as int].key, th2@, rand@.subrange(64, 96)) is None
-                && e == ALERT_INTERNAL_ERROR,
+            Err(e) => allowed_sig_err(cfg@[chain as int].key, th2@, rand@.subrange(64, 96), e),
         },
 {
     hide(spec_cv_signature);
@@ -1643,6 +1702,7 @@ fn flight_rest(
         final(hash).wf(),
         final(evs).wf(),
         final(evs).cap() == old(evs).cap(),
+        r matches Err(e) ==> allowed_flight_err(cfg@, local_tp@, old(hash)@, ch, chain as nat, scheme, share as nat, rand@, e),
         match spec_flight(cfg@, local_tp@, old(hash)@, ch, chain as nat, scheme, share as nat, rand@) {
             Err(e) => r == Err::<[u8; 32], u64>(e) && final(evs)@ == old(evs)@,
             Ok(f) => r matches Ok(vd) && vd@ == f.client_vd && evs_view(final(evs)@) == evs_view(old(evs)@)
@@ -1712,6 +1772,7 @@ pub fn build_flight_s(
         final(hash).wf(),
         final(evs).wf(),
         final(evs).cap() == old(evs).cap(),
+        r matches Err(e) ==> allowed_flight_err(cfg@, local_tp@, old(hash)@, ch, chain as nat, scheme, share as nat, rand@, e),
         match spec_flight(cfg@, local_tp@, old(hash)@, ch, chain as nat, scheme, share as nat, rand@) {
             Err(e) => r == Err::<[u8; 32], u64>(e) && final(evs)@ == old(evs)@,
             Ok(f) => r matches Ok(vd) && vd@ == f.client_vd && evs_view(final(evs)@) == evs_view(old(evs)@)
