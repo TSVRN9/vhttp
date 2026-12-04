@@ -96,7 +96,7 @@ pub trait HeadDec: Sized {
                     (SpecReqEvent, Phase),
                     ReqError,
                 >((SpecReqEvent::Head(h.head()), Phase::Body { cl_left: cl })),
-                Err(e) => rfc_headers(Phase::AwaitHeaders, self.q()) == Err::<(SpecReqEvent, Phase), ReqError>(e),
+                Err(e) => allowed_hdr_err(Phase::AwaitHeaders, self.q(), e),
             },
             old(bud).n() - final(bud).n() <= c_head_done(),
     ;
@@ -112,9 +112,7 @@ pub trait HeadDec: Sized {
                     (SpecReqEvent, Phase),
                     ReqError,
                 >((SpecReqEvent::Trailers(s@), Phase::Trailers { cl_left: cl })),
-                Err(e) => rfc_headers(Phase::Body { cl_left: cl }, self.q()) == Err::<(SpecReqEvent, Phase), ReqError>(
-                    e,
-                ),
+                Err(e) => allowed_hdr_err(Phase::Body { cl_left: cl }, self.q(), e),
             },
             old(bud).n() - final(bud).n() <= c_tr_done(),
     ;
@@ -535,6 +533,7 @@ impl<H: HeadDec> ReqStream<H> {
                 },
                 Err(e) => failed(*final(self), *final(out), acc0, all0, data@, e),
             },
+            r matches Err(e) ==> allowed_req_err(all0 + data@, true, e) && allowed_req_err(all0 + data@, false, e),
             old(bud).n() - final(bud).n() <= c_done(old(self).ph),
     {
         hide(rfc_headers);
@@ -872,6 +871,7 @@ impl<H: HeadDec> ReqStream<H> {
                 r,
                 old(bud).n() - final(bud).n(),
             ),
+            r matches Err(e) ==> allowed_req_err(all0 + data@, true, e) && allowed_req_err(all0 + data@, false, e),
     {
         hide(rfc_headers);
         hide(rfc_req);
@@ -952,6 +952,7 @@ impl<H: HeadDec> ReqStream<H> {
                 r,
                 old(bud).n() - final(bud).n(),
             ),
+            r matches Err(e) ==> allowed_req_err(all0 + data@, true, e) && allowed_req_err(all0 + data@, false, e),
     {
         hide(rfc_headers);
         hide(rfc_req);
@@ -1006,6 +1007,7 @@ impl<H: HeadDec> ReqStream<H> {
                 r,
                 old(bud).n() - final(bud).n(),
             ),
+            r matches Err(e) ==> allowed_req_err(all0 + data@, true, e) && allowed_req_err(all0 + data@, false, e),
     {
         hide(rfc_headers);
         hide(rfc_req);
@@ -1092,6 +1094,7 @@ impl<H: HeadDec> ReqStream<H> {
                 r,
                 old(bud).n() - final(bud).n(),
             ),
+            r matches Err(e) ==> allowed_req_err(all0 + data@, true, e) && allowed_req_err(all0 + data@, false, e),
     {
         hide(rfc_headers);
         hide(rfc_req);
@@ -1180,6 +1183,7 @@ impl<H: HeadDec> ReqStream<H> {
             r.1 == Err::<(), ReqError>(e),
             rfc_request_stream(final(self).all(), true) == (final(self).emitted(), Some(e)),
             rfc_request_stream(final(self).all(), false) == (final(self).emitted(), Some(e)),
+            allowed_req_err(final(self).all(), true, e) && allowed_req_err(final(self).all(), false, e),
             old(bud).n() - final(bud).n() <= c_hd_drop(),
     {
         let mut cur: Option<H> = None;
@@ -1228,6 +1232,7 @@ impl<H: HeadDec> ReqStream<H> {
             final(out).wf(),
             final(self).emitted() == push_all(acc0, final(out).events()),
             rfc_request_stream(final(self).all(), fin) == (final(self).emitted(), err_of(r)),
+            r matches Err(e) ==> allowed_req_err(final(self).all(), fin, e),
             old(bud).n() - final(bud).n() <= c_hd_drop(),
     {
         hide(rfc_headers);
@@ -1313,6 +1318,7 @@ impl<H: HeadDec> ReqStream<H> {
             r.0.wf(),
             final(self).emitted() == push_all(old(self).emitted(), r.0.events()),
             rfc_request_stream(final(self).all(), fin) == (final(self).emitted(), err_of(r.1)),
+            r.1 matches Err(e) ==> allowed_req_err(final(self).all(), fin, e),
             old(bud).n() - final(bud).n() <= c_rq_byte() * data@.len() + c_rq_call(),
     {
         hide(rfc_headers);

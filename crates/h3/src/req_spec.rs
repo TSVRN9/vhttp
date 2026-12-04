@@ -255,4 +255,67 @@ pub proof fn lemma_split_err(
     }
 }
 
+
+// =============================================================================
+// Acceptance clauses (rule 5): each is the error the RFC 9114 transcription reports (§4.1 frame sequence, §4.1.2
+// malformed messages, §7.1 frame layout, §7.2 frame types, §4.2 field validation, RFC 9204 §4.5 decoding, through
+// `rfc_request_stream`, `rest2` and `rfc_headers`), so a stricter refusal fails the proof.
+// =============================================================================
+
+/// `e` is the error the request stream's spec reports for the bytes `all` (and the FIN when `fin`).
+pub open spec fn allowed_req_err(all: Seq<u8>, fin: bool, e: ReqError) -> bool {
+    rfc_request_stream(all, fin).1 == Some(e)
+}
+
+/// `allowed_req_err` is not vacuous: no byte and no FIN is no error.
+proof fn lemma_allowed_req_err_rejects()
+    ensures
+        !allowed_req_err(Seq::empty(), false, ReqError::Stream(H3_MESSAGE_ERROR)),
+{
+    lemma_empty_hdr();
+}
+
+/// `e` is the error every continuation of `b` reports from the state (`m`, `q`, `ph`, `acc`).
+pub open spec fn allowed_rest_err(m: SMode, q: Seq<u8>, ph: Phase, acc: Seq<SpecReqEvent>, b: Seq<u8>, e: ReqError) -> bool {
+    forall|t: Seq<u8>, f: bool| #[trigger] rest2(m, q, ph, acc, b + t, f).1 == Some(e)
+}
+
+/// `allowed_rest_err` is not vacuous: between frames, with nothing received, no continuation is forced to fail.
+proof fn lemma_allowed_rest_err_rejects()
+    ensures
+        !allowed_rest_err(
+            SMode::Frames,
+            Seq::empty(),
+            Phase::AwaitHeaders,
+            Seq::empty(),
+            Seq::empty(),
+            ReqError::Stream(H3_MESSAGE_ERROR),
+        ),
+{
+    lemma_empty_hdr();
+    let e = Seq::<u8>::empty();
+    assert(e + e =~= e);
+    assert(rest2(SMode::Frames, e, Phase::AwaitHeaders, Seq::empty(), e + e, false).1 is None);
+}
+
+/// `e` is the error a complete HEADERS payload `q` is in phase `ph`.
+pub open spec fn allowed_hdr_err(ph: Phase, q: Seq<u8>, e: ReqError) -> bool {
+    rfc_headers(ph, q) == Err::<(SpecReqEvent, Phase), ReqError>(e)
+}
+
+/// `allowed_hdr_err` is not vacuous: a section after the trailers is never a malformed message (it is a
+/// connection error, §4.1), whatever its bytes.
+proof fn lemma_allowed_hdr_err_rejects()
+    ensures
+        !allowed_hdr_err(Phase::Trailers { cl_left: None }, Seq::empty(), ReqError::Stream(H3_MESSAGE_ERROR)),
+{
+}
+
+proof fn lemma_empty_hdr()
+    ensures
+        rfc_frame_header(Seq::empty()) is None,
+{
+    lemma_decode_len_bounds(Seq::empty());
+}
+
 } // verus!

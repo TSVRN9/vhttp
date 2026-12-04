@@ -169,6 +169,7 @@ pub fn tok_step_b(
                     Some(e),
                 ),
         },
+        r matches Err(e) ==> allowed_rest_err(SMode::Frames, q, *ph, acc, old(tok)@.take(*old(tlen) as int).push(x), e),
         old(bud).n() - final(bud).n() <= c_fhdr(),
 {
     let ghost t0 = tok@.take(*tlen as int);
@@ -213,7 +214,16 @@ pub fn tok_step_b(
             let ghost te = tok@.take(0);
             assert(te =~= Seq::<u8>::empty());
             match req_header_error(ph, ty, len) {
-                Some(e) => Err(e),
+                Some(e) => {
+                    proof {
+                        assert forall|t: Seq<u8>, f: bool| #[trigger]
+                            rest2(SMode::Frames, q, *ph, acc, t1 + t, f).1 == Some(e) by {
+                            assert(t0 + (seq![x] + t) =~= t1 + t);
+                            lemma_dispatch(t1, *ph, acc, ty, len, t, f);
+                        }
+                    }
+                    Err(e)
+                },
                 None => {
                     *mode = if ty == FRAME_DATA {
                         if len == 0 {
@@ -329,6 +339,7 @@ pub fn data_step_b(
     ensures
         room(*final(body), 0),
         *old(body) is Some ==> *final(body) is Some,
+        res matches Err(e) ==> allowed_rest_err(*old(mode), q, *old(ph), add_body(acc, pend(*old(body))), r@, e),
         match res {
             Ok(k) => {
                 &&& 0 < k <= r@.len()
