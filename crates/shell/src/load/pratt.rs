@@ -1,4 +1,4 @@
-//! The RSA key certificate (design §9.2, tr-34): the operator's proof that an RSA key meets `rsa_key_wf`, checked here.
+//! The RSA key certificate (design §9.2): the operator's proof that an RSA key meets `rsa_key_wf`, checked here.
 //! Primality is by Pratt certificates (Pratt 1975, on Lucas 1876), the shape 5d used for P-256's primes: each node
 //! gives a prime q, a witness a and the factorization of q - 1, every factor either 2 or the prime of an earlier node.
 //! `lemma_nodes_prime` carries a checked list to `is_prime` through crypto's `lemma_lucas`.

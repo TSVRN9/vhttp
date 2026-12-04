@@ -180,6 +180,12 @@ pub open spec fn spec_key(kd: Seq<u8>, kc: Option<Seq<u8>>) -> Result<(SpecSigni
     }
 }
 
+/// The key file's refusals: each is `spec_key`'s, the reason it names (`LoadErr`).
+//= https://www.rfc-editor.org/rfc/rfc8446#section-4.4.2.2
+//# The server's end-entity certificate's public key (and associated
+//# restrictions) MUST be compatible with the selected authentication
+//# algorithm from the client's "signature_algorithms" extension
+//# (currently RSA, ECDSA, or EdDSA).
 pub open spec fn allowed_key_err(kd: Seq<u8>, kc: Option<Seq<u8>>, e: LoadErr) -> bool {
     spec_key(kd, kc) == Err::<(SpecSigningKey, SpecSpki), LoadErr>(e)
 }
@@ -270,6 +276,13 @@ pub open spec fn spec_chain(chain: Seq<Seq<u8>>, pk: SpecSpki) -> Result<Seq<u16
     }
 }
 
+/// The chain's refusals: each is `spec_chain`'s, the reason it names (`LoadErr`).
+//= https://www.rfc-editor.org/rfc/rfc8446#section-4.4.2.2
+//# The certificate type MUST be X.509v3 [RFC5280], unless explicitly
+//# negotiated otherwise (e.g., [RFC7250]).
+//= https://www.rfc-editor.org/rfc/rfc8446#section-4.4.2.2
+//# the digitalSignature bit MUST be set if the Key Usage extension is
+//# present
 pub open spec fn allowed_chain_err(chain: Seq<Seq<u8>>, pk: SpecSpki, e: LoadErr) -> bool {
     spec_chain(chain, pk) == Err::<Seq<u16>, LoadErr>(e)
 }
@@ -315,6 +328,10 @@ pub open spec fn config_of(args: Seq<Seq<u8>>, files: Seq<Seq<u8>>) -> Option<Sp
     }
 }
 
+/// The loader's refusals: each is `spec_load`'s, the reason it names (`LoadErr`).
+//= https://www.rfc-editor.org/rfc/rfc8446#section-4.4.2
+//# The sender's certificate MUST come in the first
+//# CertificateEntry in the list.
 pub open spec fn allowed_load_err(args: Seq<Seq<u8>>, files: Seq<Seq<u8>>, e: LoadErr) -> bool {
     spec_load(args, files) == Err::<SpecLoad, LoadErr>(e)
 }
@@ -649,7 +666,7 @@ pub fn key_x(kd: &[u8], kc: &Option<Vec<u8>>) -> (r: Result<(SigningKey, PubKey)
             if !check_nodes(&kcert.nodes) || !prime_listed(&kcert.nodes, &p) || !prime_listed(&kcert.nodes, &q) {
                 return Err(LoadErr::RsaPrimality);
             }
-            // d at n's length: pad_be's work in signing depends on d's encoded length (TRUSTED.md, tr-34)
+            // d at n's length: pad_be's work in signing depends on d's encoded length (rsa_key_wf's note in tls)
             let dp = crate::load::big::pad(&d, n.len());
             let pk = PubKey::Rsa(n.clone(), e.clone());
             Ok((SigningKey::Rsa(RsaPrivateKey { n, e, d: dp, p, q }), pk))
@@ -715,7 +732,7 @@ fn holds(b: &[u8], k: &Spki, pk: &PubKey) -> (r: bool)
     requires
         spki_wf(k@, b@.len() as int),
     ensures
-        r == (k@.info(b@) == pk@),
+        r == (k@.spki(b@) == pk@),
 {
     match (k, pk) {
         (Spki::P256 { s, e }, PubKey::P256(q)) => bytes_eq(b, *s, *e, q),

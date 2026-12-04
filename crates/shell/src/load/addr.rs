@@ -82,7 +82,7 @@ pub open spec fn spec_group(s: Seq<u8>, a: int, e: int) -> Option<int> {
 }
 
 /// The first index in `[i, e)` holding `c`.
-pub open spec fn spec_find(s: Seq<u8>, i: int, e: int, c: u8) -> Option<int>
+pub open spec fn spec_find_octet(s: Seq<u8>, i: int, e: int, c: u8) -> Option<int>
     decreases e - i,
 {
     if i < 0 || i >= e || e > s.len() {
@@ -90,7 +90,7 @@ pub open spec fn spec_find(s: Seq<u8>, i: int, e: int, c: u8) -> Option<int>
     } else if s[i] == c {
         Some(i)
     } else {
-        spec_find(s, i + 1, e, c)
+        spec_find_octet(s, i + 1, e, c)
     }
 }
 
@@ -114,7 +114,7 @@ pub open spec fn spec_groups(s: Seq<u8>, i: int, e: int, acc: Seq<int>) -> Optio
     if i < 0 || i > e || e > s.len() {
         None
     } else {
-        let j = match spec_find(s, i, e, 58) {
+        let j = match spec_find_octet(s, i, e, 58) {
             Some(j) => j,
             None => e,
         };
@@ -186,7 +186,7 @@ pub open spec fn spec_gbytes(g: Seq<int>) -> Seq<u8> {
 pub open spec fn spec_addr_bytes(s: Seq<u8>) -> Option<Seq<u8>> {
     let n = s.len() as int;
     if n > 0 && s[0] == 91 {
-        match spec_find(s, 1, n, 93) {
+        match spec_find_octet(s, 1, n, 93) {
             Some(k) => if k + 1 < n && s[k + 1] == 58 {
                 match (spec_v6(s, 1, k), spec_port(s, k + 2, n)) {
                     (Some(g), Some(p)) => Some(seq![6u8] + spec_gbytes(g) + seq![(p / 256) as u8, (p % 256) as u8]),
@@ -198,10 +198,10 @@ pub open spec fn spec_addr_bytes(s: Seq<u8>) -> Option<Seq<u8>> {
             None => None,
         }
     } else {
-        match spec_find(s, 0, n, 46) {
-            Some(p1) => match spec_find(s, p1 + 1, n, 46) {
-                Some(p2) => match spec_find(s, p2 + 1, n, 46) {
-                    Some(p3) => match spec_find(s, p3 + 1, n, 58) {
+        match spec_find_octet(s, 0, n, 46) {
+            Some(p1) => match spec_find_octet(s, p1 + 1, n, 46) {
+                Some(p2) => match spec_find_octet(s, p2 + 1, n, 46) {
+                    Some(p3) => match spec_find_octet(s, p3 + 1, n, 58) {
                         Some(c) => match (
                             spec_oct(s, 0, p1),
                             spec_oct(s, p1 + 1, p2),
@@ -244,14 +244,14 @@ pub open spec fn spec_addr(s: Seq<u8>) -> Option<Addr> {
     }
 }
 
-/// `spec_find` (the exec scan).
+/// `spec_find_octet` (the exec scan).
 fn find(b: &[u8], i: usize, e: usize, c: u8) -> (r: Option<usize>)
     requires
         e <= b@.len(),
     ensures
         match r {
-            None => spec_find(b@, i as int, e as int, c) is None,
-            Some(j) => spec_find(b@, i as int, e as int, c) == Some(j as int) && i <= j < e,
+            None => spec_find_octet(b@, i as int, e as int, c) is None,
+            Some(j) => spec_find_octet(b@, i as int, e as int, c) == Some(j as int) && i <= j < e,
         },
 {
     let mut k = i;
@@ -259,7 +259,7 @@ fn find(b: &[u8], i: usize, e: usize, c: u8) -> (r: Option<usize>)
         invariant
             e <= b@.len(),
             i <= k || i > e,
-            spec_find(b@, i as int, e as int, c) == spec_find(b@, k as int, e as int, c),
+            spec_find_octet(b@, i as int, e as int, c) == spec_find_octet(b@, k as int, e as int, c),
         decreases e - k,
     {
         if b[k] == c {

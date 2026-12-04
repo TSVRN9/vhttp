@@ -66,7 +66,7 @@ pub struct CertR {
 }
 
 impl SpkiR {
-    pub open spec fn info(self, b: Seq<u8>) -> SpecSpki {
+    pub open spec fn spki(self, b: Seq<u8>) -> SpecSpki {
         match self {
             SpkiR::P256 { s, e } => SpecSpki::P256 { point: b.subrange(s, e) },
             SpkiR::Rsa { ns, ne, es, ee } => SpecSpki::Rsa { n: b.subrange(ns, ne), e: b.subrange(es, ee) },
@@ -82,7 +82,7 @@ impl CertR {
             v3: self.v3,
             issuer: b.subrange(self.issuer_s, self.issuer_e),
             subject: b.subrange(self.subject_s, self.subject_e),
-            spki: self.spki.info(b),
+            spki: self.spki.spki(b),
             digital_signature: self.ds,
             sig: self.sig,
         }

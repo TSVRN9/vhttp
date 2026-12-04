@@ -3,6 +3,7 @@
 scripts/gen_p256_group.py	generator of crypto constants; its output is verified by Verus (by compute)
 scripts/gen_tables.py	generator of crypto tables; its output is verified by Verus
 scripts/p256_pratt_factor.py	generator of the P-256 Pratt certificates (scripts/p256_pratt.json), checked in Verus
+scripts/rsa-keygen.py	generator of an RSA key with Pratt-certified primes (PRIVATE KEY plus RSA KEY CERTIFICATE); the verified loader (shell::load) re-checks every clause in Verus-proved code
 scripts/rfcq-shadow.sh	the rfc-quantity VIR shadow, not a gate (TRUSTED.md row, carryover sc-rfcq-resolve)
 tools/rfcq_shadow.py	the rfc-quantity VIR shadow, not a gate (TRUSTED.md row, carryover sc-rfcq-resolve)
 tools/vir.py	the VIR log reader of the rfc-quantity shadow, not a gate (carryover sc-rfcq-resolve)

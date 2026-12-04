@@ -13,6 +13,8 @@ use crate::compose::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::io::rand_of;
 use crate::io::{Io, RAND_POOL};
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use crate::load::config_of;
 #[allow(unused_imports)]
 use crate::theorem::*;
 use crate::units::*;
@@ -92,7 +94,12 @@ impl<U: Units> Server<U> {
                 &&& server_ok(s.hist(), s.cfg_spec())
                 &&& s.mem_len() <= MEM_TOTAL()
                 &&& s.last_used() == 0
+                &&& s.cfg_spec().chains == config_of(
+                    args@.map_values(|v: Vec<u8>| v@),
+                    files@.map_values(|v: Vec<u8>| v@),
+                )->Some_0.chains
             },
+            config_of(args@.map_values(|v: Vec<u8>| v@), files@.map_values(|v: Vec<u8>| v@)) is None ==> r is None,
     {
         let mut pool = [0u8; RAND_POOL];
         io.random(&mut pool);

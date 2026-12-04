@@ -1,4 +1,4 @@
-//! The RSA loader's arithmetic (tr-34, req-10a): every clause of `rsa_key_wf` but primality, checked on the key's
+//! The RSA loader's arithmetic (req-10a): every clause of `rsa_key_wf` but primality, checked on the key's
 //! integers with the quotients the RSA key certificate supplies (`load::pratt`), and `lemma_rsa_wf`, which adds the
 //! certificate's primes to conclude `rsa_key_wf`. RFC 8017 §3.1 (n = p q, 3 <= e < n), §3.2 (0 < d < n, e d = 1 mod
 //! lambda(n), here modulo p - 1 and q - 1), and the 2048-4096-bit moduli crypto signs with.
