@@ -715,13 +715,7 @@ pub open spec fn c_held() -> nat {
 /// stream's buffers: at most 1 per byte of the 16).
 #[verifier::inline]
 pub(super) open spec fn c_ud() -> nat {
-    252
-}
-
-/// `uni_data_b`'s constant: `on_data_b`'s (`uni::c_uni_k()`, 136) and 8 more (the box, the events, the stores).
-#[verifier::inline]
-pub(super) open spec fn c_uk() -> nat {
-    144
+    860
 }
 
 /// Two per trailer line held by request stream `id`'s entry in `c0` if the call from `c0` to `c1` removed that entry,

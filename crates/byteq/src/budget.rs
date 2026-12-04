@@ -51,9 +51,9 @@ pub fn mint(n: Ghost<nat>) -> (r: Tracked<Budget>)
 
 /// The migration's mint (spec §12 B4). Its callers are byteq's two pre-D3 wrappers (`ByteQueue::push_slice`,
 /// `take_front`), which mint the budget their `_b` twin spends so that unconverted quic, tls, h3 and
-/// quictls callers keep their signatures. `pub` for one more caller, h3's pre-D3 `H3Conn::on_stream_data` (quic's `h3_server` calls it until the Budget lane
-/// cuts over); Task 17's last lane deletes it with both wrappers (TRUSTED.md's open row).
-pub proof fn mint_transit(n: nat) -> (tracked b: Budget)
+/// quictls callers keep their signatures. `pub(crate)`, so the compiler bounds its reach to byteq; Task 17's last lane
+/// deletes it (TRUSTED.md's open row).
+pub(crate) proof fn mint_transit(n: nat) -> (tracked b: Budget)
     ensures
         b.n() == n,
 {

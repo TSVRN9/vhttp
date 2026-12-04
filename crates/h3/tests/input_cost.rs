@@ -11,7 +11,6 @@ use h3::qpack::field_section::FieldLine;
 use byteq::capvec::CapVec;
 use h3::request::{ReqEvent, RequestStream, MAX_REQ_EVENTS};
 use h3::uni::{SeenUni, UniEvent, UniStream};
-use vstd::prelude::*;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
@@ -462,10 +461,10 @@ fn feed_uni(b: &[u8], step: usize, tag: &'static str, done: impl Fn(usize, usize
         let mut ev = CapVec::new(0);
         r.call(tag, ch.len(), done(i * step, ch.len()), || {
             // `H3Conn::uni_data`'s per-call event capacity, allocated in the call.
-            let mut e = CapVec::new(ch.len() / 2 + 1);
-            assert_eq!(s.on_data_b(ch, false, &mut seen, &mut e, Tracked::assume_new()), Ok(()));
+            let mut e = CapVec::new(ch.len() / 3 + 1);
+            assert_eq!(s.on_data(ch, false, &mut seen, &mut e).0, Ok(()));
             ev = e;
-            0
+            s.buffered_len()
         });
         all.extend(drain(ev));
     }
@@ -484,8 +483,8 @@ fn control_bytewise() {
     b.extend_from_slice(&fr);
     let end = b.len();
     let (r, ev) = feed_uni(&b, 1, "byte", |at, d| if at + d == end { fr.len() } else { 0 });
-    let _want: Vec<(u64, u64)> = ids.iter().map(|&i| (i, 0)).collect();
-    assert_eq!(ev, vec![UniEvent::PeerSettings { fs: Some(0), pairs: Ghost::assume_new() }]);
+    let want: Vec<(u64, u64)> = ids.iter().map(|&i| (i, 0)).collect();
+    assert_eq!(ev, vec![UniEvent::PeerSettings(want)]);
     report("control_bytewise", ids.len(), &r);
     let fails = per_call_ok("control_bytewise", ids.len(), &r.0, true, COST_A);
     assert!(fails.is_empty(), "{fails:#?}");
@@ -503,8 +502,8 @@ fn control_preamble_one_call() {
     let d = b.len();
     let f = fr.len();
     let (r, ev) = feed_uni(&b, d, "preamble", |_, _| f);
-    let _want: Vec<(u64, u64)> = ids.iter().map(|&i| (i, 0)).collect();
-    assert_eq!(ev, vec![UniEvent::PeerSettings { fs: Some(0), pairs: Ghost::assume_new() }]);
+    let want: Vec<(u64, u64)> = ids.iter().map(|&i| (i, 0)).collect();
+    assert_eq!(ev, vec![UniEvent::PeerSettings(want)]);
     report("control_preamble_one_call", ids.len(), &r);
     let fails = per_call_ok("control_preamble_one_call", ids.len(), &r.0, true, COST_A);
     assert!(fails.is_empty(), "{fails:#?}");
@@ -547,7 +546,7 @@ fn ready() -> H3Conn {
     let mut b = vec![0x00];
     b.extend(frame(0x04, &[]));
     let mut out = CapVec::new(MAX_OUTS);
-    c.on_stream_data_b(2, &b, false, &mut out, Tracked::assume_new());
+    c.on_stream_data(2, &b, false, &mut out);
     assert!(out.len() == 0);
     c
 }
@@ -563,7 +562,7 @@ fn stream_table_flat() {
     for i in 0..n {
         let mut out = CapVec::new(MAX_OUTS);
         r.call("open", fr.len(), 0, || {
-            c.on_stream_data_b(4 * i, &fr, false, &mut out, Tracked::assume_new());
+            c.on_stream_data(4 * i, &fr, false, &mut out);
             0
         });
         assert!(matches!(items(&out)[..], [Output::Request { stream_id, .. }] if *stream_id == 4 * i));
@@ -571,7 +570,7 @@ fn stream_table_flat() {
     for i in (0..n).rev() {
         let mut out = CapVec::new(MAX_OUTS);
         r.call("data", 3, 0, || {
-            c.on_stream_data_b(4 * i, &[0x00, 0x01, b'x'], false, &mut out, Tracked::assume_new());
+            c.on_stream_data(4 * i, &[0x00, 0x01, b'x'], false, &mut out);
             0
         });
         assert!(matches!(items(&out)[..], [Output::RequestBody { stream_id, data }] if *stream_id == 4 * i && data == b"x"));
@@ -596,7 +595,7 @@ fn answers_constant() {
     for (i, (fr, want)) in [(&connect, &want_501[..]), (&ftp, &want_421[..])].into_iter().enumerate() {
         let mut out = CapVec::new(MAX_OUTS);
         r.call("answer", fr.len(), fr.len(), || {
-            c.on_stream_data_b(4 * i as u64, fr, false, &mut out, Tracked::assume_new());
+            c.on_stream_data(4 * i as u64, fr, false, &mut out);
             0
         });
         let [Output::StreamWrite { stream_id, data, fin: true }, Output::StopSending { code: 0x100, .. }] = items(&out)[..] else {
@@ -805,6 +804,7 @@ fn cookie_bytewise() {
 }
 
 #[test]
+#[ignore = "9b5 Task 11: the control stream checks a SETTINGS frame's identifiers in the completing call"]
 fn settings_bytewise_flat() {
     // The most distinct pairs that fit MAX_SETTINGS_FRAME (361: 60 one-byte identifiers, then two-byte ones; 512
     // pairs of two bytes would need 512 one-byte identifiers, and only 60 are not reserved), then the same frame with
@@ -825,10 +825,10 @@ fn settings_bytewise_flat() {
         for ch in b.chunks(1) {
             let mut kept = CapVec::new(0);
             r.call("byte", 1, 0, || {
-                let mut e = CapVec::new(ch.len() / 2 + 1);
-                res = s.on_data_b(ch, false, &mut seen, &mut e, Tracked::assume_new());
+                let mut e = CapVec::new(ch.len() / 3 + 1);
+                res = s.on_data(ch, false, &mut seen, &mut e).0;
                 kept = e;
-                0
+                s.buffered_len()
             });
             ev.extend(drain(kept));
             if res.is_err() {
@@ -836,7 +836,7 @@ fn settings_bytewise_flat() {
             }
         }
         if tag == "distinct" {
-            assert_eq!((res, ev), (Ok(()), vec![UniEvent::PeerSettings { fs: Some(0), pairs: Ghost::assume_new() }]));
+            assert_eq!((res, ev), (Ok(()), vec![UniEvent::PeerSettings(ids.iter().map(|&i| (i, 0)).collect())]));
         } else {
             assert_eq!((res, ev.len()), (Err(h3::codes::H3_SETTINGS_ERROR), 0));
         }

@@ -1,11 +1,6 @@
 use byteq::capvec::CapVec;
 use h3::codes::*;
 use h3::uni::*;
-use vstd::prelude::*;
-
-fn ps(fs: Option<u64>) -> UniEvent {
-    UniEvent::PeerSettings { fs, pairs: Ghost::assume_new() }
-}
 
 /// The filled prefix, in order (a slot-type `CapVec` has no `into_vec`).
 fn drain<T: byteq::capvec::Elem>(mut v: CapVec<T>) -> Vec<T> {
@@ -29,8 +24,8 @@ fn fresh() -> SeenUni {
 
 fn run_with(bytes: &[u8], fin: bool, seen: &mut SeenUni) -> (Result<(), u64>, Vec<UniEvent>) {
     let mut s = UniStream::new();
-    let mut ev = CapVec::new(bytes.len() / 2 + 1);
-    let r = s.on_data_b(bytes, fin, seen, &mut ev, Tracked::assume_new());
+    let mut ev = CapVec::new(bytes.len() / 3 + 1);
+    let r = s.on_data(bytes, fin, seen, &mut ev).0;
     (r, drain(ev))
 }
 
@@ -48,7 +43,7 @@ fn control_rules() {
     let mut seen = fresh();
     assert_eq!(
         run_with(&[0x00, 0x04, 0x00], false, &mut seen),
-        (Ok(()), vec![ps(None)])
+        (Ok(()), vec![UniEvent::PeerSettings(vec![])])
     );
     assert!(seen.control && !seen.encoder && !seen.decoder);
     assert_eq!(run(&[0x00, 0x07, 0x01, 0x00], false).0, Err(H3_MISSING_SETTINGS));
@@ -59,7 +54,7 @@ fn control_rules() {
         run(&[0x00, 0x04, 0x00, 0x0d, 0x01, 0x05, 0x0d, 0x01, 0x03], false),
         (
             Err(H3_ID_ERROR),
-            vec![ps(None), UniEvent::PeerMaxPushId(5)]
+            vec![UniEvent::PeerSettings(vec![]), UniEvent::PeerMaxPushId(5)]
         )
     );
     assert_eq!(run(&[0x00, 0x04, 0x00], true).0, Err(H3_CLOSED_CRITICAL_STREAM));
@@ -77,7 +72,7 @@ fn control_rejects_from_header_alone() {
     // GOAWAY 8 then 9.
     assert_eq!(
         run(&[0x00, 0x04, 0x00, 0x07, 0x01, 0x08, 0x07, 0x01, 0x09], false),
-        (Err(H3_ID_ERROR), vec![ps(None), UniEvent::PeerGoaway(8)])
+        (Err(H3_ID_ERROR), vec![UniEvent::PeerSettings(vec![]), UniEvent::PeerGoaway(8)])
     );
     // SETTINGS announcing 1025 bytes; GOAWAY announcing 9 (a varint is at most 8).
     assert_eq!(run(&[0x00, 0x04, 0x44, 0x01], false).0, Err(H3_EXCESSIVE_LOAD));
@@ -92,8 +87,8 @@ fn stream_types() {
     let mut s = UniStream::new();
     let mut ev = evs();
     let mut seen = fresh();
-    assert_eq!(s.on_data_b(&[0x21, 0xff, 0xff], false, &mut seen, &mut ev, Tracked::assume_new()), Ok(()));
-    assert_eq!(s.on_data_b(&[0x00, 0x07, 0x09], true, &mut seen, &mut ev, Tracked::assume_new()), Ok(()));
+    assert_eq!(s.on_data(&[0x21, 0xff, 0xff], false, &mut seen, &mut ev).0, Ok(()));
+    assert_eq!(s.on_data(&[0x00, 0x07, 0x09], true, &mut seen, &mut ev).0, Ok(()));
     assert!(ev.len() == 0 && !seen.control);
     let mut seen = fresh();
     assert_eq!(run_with(&[0x02, 0x20], false, &mut seen).0, Ok(()));
@@ -102,9 +97,9 @@ fn stream_types() {
     assert_eq!(run(&[0x02, 0x3f, 0xbd, 0x01], false).0, Err(QPACK_ENCODER_STREAM_ERROR));
     let mut s = UniStream::new();
     let mut seen = fresh();
-    assert_eq!(s.on_data_b(&[0x03], false, &mut seen, &mut ev, Tracked::assume_new()), Ok(()));
+    assert_eq!(s.on_data(&[0x03], false, &mut seen, &mut ev).0, Ok(()));
     assert!(seen.decoder);
-    assert_eq!(s.on_data_b(&[], true, &mut seen, &mut ev, Tracked::assume_new()), Err(H3_CLOSED_CRITICAL_STREAM));
+    assert_eq!(s.on_data(&[], true, &mut seen, &mut ev).0, Err(H3_CLOSED_CRITICAL_STREAM));
     // A stream closed before its type arrives is not an error.
     assert_eq!(run(&[], true).0, Ok(()));
     assert_eq!(run(&[0x40], true).0, Ok(()));
@@ -118,21 +113,21 @@ fn chunking() {
         0x21, 0x03, 0xaa, 0xbb, 0xcc, // unknown frame 0x21, 3 bytes
         0x07, 0x01, 0x08, // GOAWAY 8
     ];
-    let want = vec![ps(Some(1)), UniEvent::PeerGoaway(8)];
+    let want = vec![UniEvent::PeerSettings(vec![(6, 1), (0x21, 0)]), UniEvent::PeerGoaway(8)];
     assert_eq!(run(&stream, false), (Ok(()), want));
     let mut s = UniStream::new();
     let mut ev = evs();
     let mut seen = fresh();
     for b in stream.iter() {
-        assert_eq!(s.on_data_b(&[*b], false, &mut seen, &mut ev, Tracked::assume_new()), Ok(()));
+        assert_eq!(s.on_data(&[*b], false, &mut seen, &mut ev).0, Ok(()));
     }
     assert_eq!(items(&ev), run(&stream, false).1.iter().collect::<Vec<_>>());
     // Encoder stream split mid-instruction (0x3f 0xe1 0x1f is capacity 4000 > 0).
     let mut s = UniStream::new();
     let mut seen = fresh();
-    assert_eq!(s.on_data_b(&[0x02, 0x20, 0x3f], false, &mut seen, &mut ev, Tracked::assume_new()), Ok(()));
-    assert_eq!(s.on_data_b(&[0xe1], false, &mut seen, &mut ev, Tracked::assume_new()), Ok(()));
-    assert_eq!(s.on_data_b(&[0x1f], false, &mut seen, &mut ev, Tracked::assume_new()), Err(QPACK_ENCODER_STREAM_ERROR));
+    assert_eq!(s.on_data(&[0x02, 0x20, 0x3f], false, &mut seen, &mut ev).0, Ok(()));
+    assert_eq!(s.on_data(&[0xe1], false, &mut seen, &mut ev).0, Ok(()));
+    assert_eq!(s.on_data(&[0x1f], false, &mut seen, &mut ev).0, Err(QPACK_ENCODER_STREAM_ERROR));
 }
 
 #[test]
@@ -141,14 +136,14 @@ fn large_unknown_frame_skipped() {
     let mut stream = vec![0x00, 0x04, 0x00, 0x21, 0x80, 0x00, 0x40, 0x01];
     stream.extend(std::iter::repeat(0xab).take(16385));
     stream.extend([0x07, 0x01, 0x08]);
-    let want = || vec![ps(None), UniEvent::PeerGoaway(8)];
+    let want = || vec![UniEvent::PeerSettings(vec![]), UniEvent::PeerGoaway(8)];
     assert_eq!(run(&stream, false), (Ok(()), want()));
     for size in [1000, 1, 7] {
         let mut s = UniStream::new();
         let mut ev = evs();
         let mut seen = fresh();
         for c in stream.chunks(size) {
-            assert_eq!(s.on_data_b(c, false, &mut seen, &mut ev, Tracked::assume_new()), Ok(()));
+            assert_eq!(s.on_data(c, false, &mut seen, &mut ev).0, Ok(()));
         }
         assert_eq!(drain(ev), want());
     }
@@ -163,18 +158,23 @@ fn qpack_instruction_split_frees() {
     let mut s = UniStream::new();
     let mut seen = fresh();
     let mut ev = evs();
-    assert_eq!(s.on_data_b(&[0x03, 0x7F], false, &mut seen, &mut ev, Tracked::assume_new()), Ok(()));
-    assert_eq!(s.on_data_b(&[0x80], false, &mut seen, &mut ev, Tracked::assume_new()), Ok(()));
-    assert_eq!(s.on_data_b(&[0x01, 0x7F], false, &mut seen, &mut ev, Tracked::assume_new()), Ok(()));
-    assert_eq!(s.on_data_b(&[0x05], false, &mut seen, &mut ev, Tracked::assume_new()), Ok(()));
+    assert_eq!(s.on_data(&[0x03, 0x7F], false, &mut seen, &mut ev).0, Ok(()));
+    assert_eq!(s.buffered_len(), 1);
+    assert_eq!(s.on_data(&[0x80], false, &mut seen, &mut ev).0, Ok(()));
+    assert_eq!(s.buffered_len(), 2);
+    assert_eq!(s.on_data(&[0x01, 0x7F], false, &mut seen, &mut ev).0, Ok(()));
+    assert_eq!(s.buffered_len(), 1);
+    assert_eq!(s.on_data(&[0x05], false, &mut seen, &mut ev).0, Ok(()));
     // Nothing is held once the instruction completes (the queue keeps its fixed buffer, made at `new`).
+    assert_eq!(s.buffered_len(), 0);
     // The longest incomplete instruction: 0x7F and 10 continuation bytes, one per call, 11 held; an 11th is too large.
     let mut s = UniStream::new();
     let mut seen = fresh();
-    assert_eq!(s.on_data_b(&[0x03, 0x7F], false, &mut seen, &mut ev, Tracked::assume_new()), Ok(()));
-    for _i in 0..10 {
-        assert_eq!(s.on_data_b(&[0x80], false, &mut seen, &mut ev, Tracked::assume_new()), Ok(()));
+    assert_eq!(s.on_data(&[0x03, 0x7F], false, &mut seen, &mut ev).0, Ok(()));
+    for i in 0..10 {
+        assert_eq!(s.on_data(&[0x80], false, &mut seen, &mut ev).0, Ok(()));
+        assert_eq!(s.buffered_len(), i + 2);
     }
-    assert_eq!(s.on_data_b(&[0x00], false, &mut seen, &mut ev, Tracked::assume_new()), Err(QPACK_DECODER_STREAM_ERROR));
+    assert_eq!(s.on_data(&[0x00], false, &mut seen, &mut ev).0, Err(QPACK_DECODER_STREAM_ERROR));
     assert!(ev.len() == 0);
 }

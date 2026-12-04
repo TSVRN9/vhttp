@@ -1,4 +1,3 @@
-use vstd::prelude::*;
 use h3::codes::*;
 use h3::conn::*;
 use h3::frame::{parse_frame_header, parse_frame_payload, serialize_frame_header, Frame, FrameHeader};
@@ -27,7 +26,7 @@ fn call(out: &mut Vec<Output>, f: impl FnOnce(&mut CapVec<Output>)) {
 
 fn data(c: &mut H3Conn, id: u64, b: &[u8], fin: bool, out: &mut Vec<Output>) {
     call(out, |o| {
-        c.on_stream_data_b(id, b, fin, o, Tracked::assume_new());
+        c.on_stream_data(id, b, fin, o);
     });
 }
 
