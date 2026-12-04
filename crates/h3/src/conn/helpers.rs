@@ -913,8 +913,8 @@ fn frame_wire_c(r: &Response, enc: &CapVec<u8>, Tracked(bud): Tracked<&mut Budge
 
 /// `write_response` on the exact buffers: the section into a temporary of its proved bound (`fields_size + 2`),
 /// then HEADERS and DATA into the one buffer of the frames' exact length, which the output keeps. `false`
-/// (nothing written): the section exceeds the peer's limit, a frame cannot carry it (`h3_resp_too_long`), or the
-/// wire cannot fit `usize` (`h3_resp_wire_over`).
+/// (nothing written): the section exceeds the peer's limit, or a frame cannot carry it or the wire cannot fit `usize`
+/// (`h3_resp_too_long`).
 pub(super) fn write_response_b(id: u64, r: &Response, peer: Option<u64>, out: &mut CapVec<Output>, Tracked(bud): Tracked<&mut Budget>) -> (ok: bool)
     requires
         valid_response(r@, false) || valid_response(r@, true),
@@ -931,7 +931,7 @@ pub(super) fn write_response_b(id: u64, r: &Response, peer: Option<u64>, out: &m
             r@,
         ),
         !ok ==> final(out)@ == old(out)@,
-        !ok ==> !fits_peer(peer, fields_size(resp_fields(r@))) || h3_resp_too_long(r@) || h3_resp_wire_over(r@),
+        !ok ==> !fits_peer(peer, fields_size(resp_fields(r@))) || h3_resp_too_long(r@),
         old(bud).n() - final(bud).n() <= c_wr(fields_size(resp_fields(r@)) as nat, r@.body.len()),
 {
     hide(response_wire);

@@ -224,8 +224,18 @@ pub proof fn lemma_view_shutdown(old: H3Conn, new: H3Conn, o1: Seq<Output>)
     lemma_view_outs(old);
 }
 
+/// `send_response`'s refusal clause over `H3Conn` is `allowed_h3_response_err` over the view.
+pub proof fn lemma_view_resp_err(c: H3Conn, id: u64, r: SpecResponse)
+    ensures
+        (c.closed() || !c.req_respondable(id) || !valid_response(r, c.req_state(id)->0.is_head)
+            || !fits_peer(c.peer_max_field_section(), fields_size(resp_fields(r)))
+            || crate::api::h3_resp_too_long(r)) ==> crate::api::allowed_h3_response_err(c.spec_h3(), id, r),
+{
+    lemma_view_acc(c);
+}
+
 /// `send_response`'s ensures are `h3_step_send_response` over the view, and its refusal clause over `H3Conn` is
-/// `allowed_h3_response_err` over the view (with `h3_resp_wire_over`, pending ruling G2).
+/// `allowed_h3_response_err` over the view.
 pub proof fn lemma_view_send_response(
     old: H3Conn,
     new: H3Conn,
