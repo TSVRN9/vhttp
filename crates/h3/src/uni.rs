@@ -411,7 +411,7 @@ pub open spec fn is_buffered_control_frame(ty: u64) -> bool {
 
 /// 1 until the peer's SETTINGS arrives: an empty SETTINGS frame is the one event-bearing control frame shorter than 3
 /// bytes, and only the stream's first frame can be one.
-spec fn tok(st: CtrlState) -> nat {
+pub(crate) open spec fn tok(st: CtrlState) -> nat {
     if st.settings {
         0
     } else {
@@ -429,7 +429,7 @@ spec fn one_frame(b: Seq<u8>) -> bool {
 }
 
 /// After a top-up: at most one frame, so a frame `settle` completes ends the buffer.
-spec fn at_most_one(b: Seq<u8>) -> bool {
+pub(crate) open spec fn at_most_one(b: Seq<u8>) -> bool {
     match rfc_frame_header(b) {
         None => true,
         Some((h, _, len)) => b.len() <= h + len,
@@ -470,7 +470,7 @@ spec fn c_set() -> nat {
 /// `determine`'s cost: its push of at most 8 bytes (16; the 124 a migrating queue's push could take, its new buffer's
 /// zero-fill included, is kept as slack since the byteq fill), the varint parse (8), `drop_front` (now 0) and 1.
 #[verifier::inline]
-spec fn c_det() -> nat {
+pub(crate) open spec fn c_det() -> nat {
     135
 }
 
@@ -591,7 +591,7 @@ pub open spec fn ctrl_split(
 
 /// One control frame whose header is complete: with the header in hand, an error is decided
 /// for every extension; with the payload too, the rest of the stream continues after it.
-proof fn lemma_control_frame(
+pub(crate) proof fn lemma_control_frame(
     b: Seq<u8>,
     st: CtrlState,
     h: nat,
@@ -628,7 +628,7 @@ proof fn lemma_control_frame(
 
 /// An unknown frame whose header is complete: the stream continues after its payload,
 /// wherever that payload ends.
-proof fn lemma_unknown_frame(
+pub(crate) proof fn lemma_unknown_frame(
     b: Seq<u8>,
     st: CtrlState,
     h: nat,
@@ -657,7 +657,7 @@ proof fn lemma_unknown_frame(
 }
 
 /// Discarding `d` bytes of a pending skip.
-proof fn lemma_skip_discard(skip: u64, st: CtrlState, b: Seq<u8>, d: nat, t: Seq<u8>, f: bool)
+pub(crate) proof fn lemma_skip_discard(skip: u64, st: CtrlState, b: Seq<u8>, d: nat, t: Seq<u8>, f: bool)
     requires
         d <= skip,
         d <= b.len(),
@@ -672,7 +672,7 @@ proof fn lemma_skip_discard(skip: u64, st: CtrlState, b: Seq<u8>, d: nat, t: Seq
 
 /// A type varint that decodes from `b` is all in `b.take(n)`, and is longer than any prefix `b.take(bl)` that did not
 /// decode (split out of `determine` for the rlimit).
-proof fn lemma_decode_take(b: Seq<u8>, n: nat, ty: u64, bl: nat)
+pub(crate) proof fn lemma_decode_take(b: Seq<u8>, n: nat, ty: u64, bl: nat)
     requires
         rfc_varint_decode(b) == Some((n, ty)),
         bl <= b.len(),
@@ -698,7 +698,7 @@ proof fn lemma_decode_take(b: Seq<u8>, n: nat, ty: u64, bl: nat)
 
 /// A stream whose type varint decodes from `b`, with `b[n..]` still to feed (split out of
 /// `determine` for the rlimit).
-proof fn lemma_determined(b: Seq<u8>, n: nat, ty: u64, seen0: SeenUni)
+pub(crate) proof fn lemma_determined(b: Seq<u8>, n: nat, ty: u64, seen0: SeenUni)
     requires
         n <= b.len(),
         forall|t: Seq<u8>| #[trigger] rfc_varint_decode(b + t) == Some((n, ty)),
@@ -720,7 +720,7 @@ proof fn lemma_determined(b: Seq<u8>, n: nat, ty: u64, seen0: SeenUni)
     }
 }
 
-proof fn lemma_empty_events(e: Seq<SpecUniEvent>)
+pub(crate) proof fn lemma_empty_events(e: Seq<SpecUniEvent>)
     requires
         e.len() == 0,
     ensures
@@ -729,7 +729,7 @@ proof fn lemma_empty_events(e: Seq<SpecUniEvent>)
     assert(e =~= Seq::<SpecUniEvent>::empty());
 }
 
-proof fn lemma_empty_bytes(e: Seq<u8>)
+pub(crate) proof fn lemma_empty_bytes(e: Seq<u8>)
     requires
         e.len() == 0,
     ensures
@@ -739,7 +739,7 @@ proof fn lemma_empty_bytes(e: Seq<u8>)
 }
 
 /// A push stream or a second critical stream of one type (split out of `determine` for the rlimit).
-proof fn lemma_creation_err(b: Seq<u8>, n: nat, ty: u64, seen0: SeenUni)
+pub(crate) proof fn lemma_creation_err(b: Seq<u8>, n: nat, ty: u64, seen0: SeenUni)
     requires
         rfc_varint_decode(b) == Some((n, ty)),
         ty == STREAM_PUSH || rfc_duplicate(seen0, ty),
@@ -801,7 +801,7 @@ proof fn lemma_determined_live(s: UniStream, q: Seq<u8>, n: nat, ty: u64)
 }
 
 /// No stream type yet: nothing happens (split out of `determine` for the rlimit).
-proof fn lemma_undetermined(b: Seq<u8>, seen0: SeenUni)
+pub(crate) proof fn lemma_undetermined(b: Seq<u8>, seen0: SeenUni)
     requires
         rfc_varint_decode(b) is None,
     ensures
@@ -812,7 +812,7 @@ proof fn lemma_undetermined(b: Seq<u8>, seen0: SeenUni)
 
 /// An ignored stream type with `rest` after `b`: the stream is discarded (split out of
 /// `determine` for the rlimit).
-proof fn lemma_determined_ignored(b: Seq<u8>, n: nat, ty: u64, seen0: SeenUni, rest: Seq<u8>)
+pub(crate) proof fn lemma_determined_ignored(b: Seq<u8>, n: nat, ty: u64, seen0: SeenUni, rest: Seq<u8>)
     requires
         rfc_varint_decode(b) == Some((n, ty)),
         ty != STREAM_PUSH,
@@ -845,7 +845,7 @@ proof fn lemma_determined_ignored(b: Seq<u8>, n: nat, ty: u64, seen0: SeenUni, r
 }
 
 /// Data on an ignored stream changes nothing (split out of `on_data` for the rlimit).
-proof fn lemma_ignored_data(
+pub(crate) proof fn lemma_ignored_data(
     all0: Seq<u8>,
     seen0: SeenUni,
     em0: Seq<SpecUniEvent>,
@@ -884,7 +884,7 @@ proof fn lemma_ignored_data(
     assert(em0 + Seq::<SpecUniEvent>::empty() =~= em0);
 }
 
-proof fn lemma_skipping_zero(st: CtrlState, b: Seq<u8>, f: bool)
+pub(crate) proof fn lemma_skipping_zero(st: CtrlState, b: Seq<u8>, f: bool)
     ensures
         skipping(0, st, b, f) == rfc_control(b, st, f),
 {
@@ -968,7 +968,7 @@ proof fn lemma_pairs_push(s: Seq<UniEvent>, x: UniEvent)
 }
 
 /// Appending `p` to both the received bytes and the buffer preserves `split_ok`.
-proof fn lemma_split_append(
+pub(crate) proof fn lemma_split_append(
     all: Seq<u8>,
     seen0: SeenUni,
     emitted: Seq<SpecUniEvent>,
@@ -1001,7 +1001,7 @@ proof fn lemma_split_append(
 // Executable machine
 // =============================================================================
 
-fn kind_of(ty: u64) -> (k: UniKind)
+pub(crate) fn kind_of(ty: u64) -> (k: UniKind)
     ensures
         k == rfc_kind_of(ty),
 {
@@ -1016,7 +1016,7 @@ fn kind_of(ty: u64) -> (k: UniKind)
     }
 }
 
-fn control_header_error(st: &CtrlState, ty: u64, len: u64) -> (r: Option<u64>)
+pub(crate) fn control_header_error(st: &CtrlState, ty: u64, len: u64) -> (r: Option<u64>)
     ensures
         r == rfc_control_header_error(*st, ty, len),
 {
@@ -1249,7 +1249,7 @@ fn control_frame(b: &[u8], st: &mut CtrlState, events: &mut CapVec<UniEvent>) ->
 
 /// A control buffer that completes no frame: an incomplete header, or a frame that passed its header checks and whose
 /// payload has not all arrived (split out of `control_frame` for the rlimit).
-proof fn lemma_control_incomplete(b: Seq<u8>, st: CtrlState)
+pub(crate) proof fn lemma_control_incomplete(b: Seq<u8>, st: CtrlState)
     requires
         rfc_frame_header(b) matches Some((h, ty, len)) ==> rfc_control_header_error(st, ty, len) is None && b.len()
             < h + len,
@@ -1260,7 +1260,7 @@ proof fn lemma_control_incomplete(b: Seq<u8>, st: CtrlState)
 
 /// The frame types that return an event, and a GOAWAY or MAX_PUSH_ID payload is a varint, so at least one byte (split
 /// out of `control_frame` for the rlimit).
-proof fn lemma_event_frame_len(ty: u64, p: Seq<u8>, fv: SpecFrame)
+pub(crate) proof fn lemma_event_frame_len(ty: u64, p: Seq<u8>, fv: SpecFrame)
     requires
         rfc_frame_payload(ty, p) == Ok::<SpecFrame, u64>(fv),
     ensures
@@ -3080,7 +3080,7 @@ spec fn dead_with(s: UniStream, e: u64) -> bool {
         rfc_uni_stream(s.all@ + t, f, s.seen0@) == (s.emitted@, Some(e))
 }
 
-proof fn lemma_settled_empty(st: CtrlState, skip: u64)
+pub(crate) proof fn lemma_settled_empty(st: CtrlState, skip: u64)
     ensures
         settled(UniKind::Control, st, skip, Seq::empty()),
 {
@@ -3095,7 +3095,7 @@ proof fn lemma_settled_empty(st: CtrlState, skip: u64)
 }
 
 /// Consuming what `control_frames` reports moves `split_ok` past those frames.
-proof fn lemma_settle(
+pub(crate) proof fn lemma_settle(
     all: Seq<u8>,
     seen0: SeenUni,
     e1: Seq<SpecUniEvent>,
@@ -3132,7 +3132,7 @@ proof fn lemma_settle(
     }
 }
 
-proof fn lemma_settle_err(
+pub(crate) proof fn lemma_settle_err(
     all: Seq<u8>,
     seen0: SeenUni,
     e1: Seq<SpecUniEvent>,
@@ -3344,7 +3344,7 @@ proof fn lemma_top_up_shape(b: Seq<u8>, p: Seq<u8>)
 
 /// A QPACK scan of the held bytes `b` that consumed `n`: `split_ok` moves past the complete instructions, and at most
 /// one incomplete one (11 bytes) stays held.
-proof fn lemma_qpack_keep(
+pub(crate) proof fn lemma_qpack_keep(
     all: Seq<u8>,
     seen0: SeenUni,
     em: Seq<SpecUniEvent>,
@@ -3373,7 +3373,7 @@ proof fn lemma_qpack_keep(
 
 /// A QPACK scan of the held bytes `b` that failed: the stream fails with that error whatever follows (split out of
 /// `consume_qpack` for the rlimit).
-proof fn lemma_qpack_dead(
+pub(crate) proof fn lemma_qpack_dead(
     all: Seq<u8>,
     seen0: SeenUni,
     em: Seq<SpecUniEvent>,
@@ -3449,7 +3449,7 @@ proof fn lemma_step_held_err_b(wt: int, ws: int, bl: nat, k: nat)
 }
 
 /// A spend clamped at 0, for the lemmas that take a nat cost.
-spec fn clamp(w: int) -> nat {
+pub(crate) open spec fn clamp(w: int) -> nat {
     if w > 0 {
         w as nat
     } else {
