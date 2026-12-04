@@ -78,6 +78,9 @@ mod emap;
 pub use emap::*;
 mod map;
 mod poll;
+// The poll chain's cost constants (`c_poll_it`, `c_poll`, for conn's transmit budget).
+#[allow(unused_imports)]
+pub use poll::*;
 mod recv;
 mod send;
 mod test_support;
@@ -1089,6 +1092,22 @@ proof fn lemma_sum_insert(s: Seq<Entry>, r: int, e: Entry, q: int)
     lemma_sum_remove(s.insert(r, e), r, q);
 }
 
+/// The sums a sending-part update moves (`apply_send`): `lemma_sum_update` at each.
+proof fn lemma_sums_send(s: Seq<Entry>, i: int, e: Entry)
+    requires
+        0 <= i < s.len(),
+    ensures
+        forall|q: int| q == 0 || q == 1 || q == 4 || q == 6 || q == 8 || q == 9 ==> #[trigger] sum(s.update(i, e), q)
+            == sum(s, q) - val(s[i], q) + val(e, q),
+{
+    lemma_sum_update(s, i, e, 0);
+    lemma_sum_update(s, i, e, 1);
+    lemma_sum_update(s, i, e, 4);
+    lemma_sum_update(s, i, e, 6);
+    lemma_sum_update(s, i, e, 8);
+    lemma_sum_update(s, i, e, 9);
+}
+
 proof fn lemma_sum_update(s: Seq<Entry>, i: int, e: Entry, q: int)
     requires
         0 <= i < s.len(),
@@ -1991,6 +2010,9 @@ pub struct Streams {
     tx_gone: Ghost<nat>,
     /// The streams with bytes or the FIN left to deliver (9b2 D13), each once.
     q: IdQueue,
+    /// Where `poll_frames_b`'s next scans resume: the least stream id not yet visited this lap (0: from the start). No
+    /// spec reads it (`lemma_cursor_post`).
+    cursor: u64,
 }
 
 /// A dead entry's parts: each well formed, the sending part's weighted nodes within what `MAX_SEND_BUFFER` allowed
@@ -2478,6 +2500,7 @@ impl Streams {
             gone: Ghost(0),
             tx_gone: Ghost(0),
             q: IdQueue::new(),
+            cursor: 0,
         };
         proof {
             lemma_qinv_empty();
@@ -4957,6 +4980,39 @@ fn poll_chunk(
             }
             true
         },
+    }
+}
+
+/// `poll_frames_ensures` reads no poll cursor: a state differing only in it keeps the relation (`poll_frames_b`'s
+/// last step).
+proof fn lemma_cursor_post(s0: Streams, s1: Streams, s2: Streams, budget: usize, o0: Seq<Frame>, o1: Seq<Frame>)
+    requires
+        Streams::poll_frames_ensures(s0, s1, budget, o0, o1),
+        s2 == (Streams { cursor: s2.cursor, ..s1 }),
+    ensures
+        Streams::poll_frames_ensures(s0, s2, budget, o0, o1),
+{
+    assert(s2.entries == s1.entries && s2.ids == s1.ids && s2.conn_recv == s1.conn_recv && s2.conn_send
+        == s1.conn_send && s2.conn_counted == s1.conn_counted && s2.rtr == s1.rtr && s2.removed == s1.removed
+        && s2.resets == s1.resets && s2.gone == s1.gone && s2.tx_gone == s1.tx_gone && s2.q == s1.q && s2.failed
+        == s1.failed && s2.rx_bidi == s1.rx_bidi && s2.rx_uni == s1.rx_uni && s2.tx_bidi == s1.tx_bidi && s2.tx_uni
+        == s1.tx_uni && s2.rx_conn == s1.rx_conn);
+    assert(s2.wf());
+    assert(s2.tx_held() == s1.tx_held() && s2.tx_sent() == s1.tx_sent());
+    assert(s2.conn_recv_spec() == s1.conn_recv_spec() && s2.conn_send_spec() == s1.conn_send_spec());
+    assert forall|j: u64| #[trigger] s2.tx_part(j) == s1.tx_part(j) by {}
+    assert forall|j: u64| #[trigger] s2.tx_flight(j) == s1.tx_flight(j) by {}
+    assert forall|j: u64| #[trigger] s2.reset_code(j) == s1.reset_code(j) by {}
+    assert forall|j: u64| #[trigger] s2.send_reset(j) == s1.send_reset(j) by {}
+    assert forall|j: u64| #[trigger] s2.is_removed(j) == s1.is_removed(j) by {}
+    assert forall|j: u64| #[trigger] s2.rx_trace(j) == s1.rx_trace(j) by {}
+    assert forall|j: u64| #[trigger] s2.rx_spec(j) == s1.rx_spec(j) by {
+        assert(s2.rx_window(j) == s1.rx_window(j));
+    }
+    let fresh = frames_view(o1.skip(o0.len() as int));
+    assert(tx_gained(s0, s2, fresh));
+    assert forall|k: int| 0 <= k < o1.skip(o0.len() as int).len() implies tx_ok(s2, (#[trigger] o1.skip(o0.len() as int)[k])@) by {
+        assert(tx_ok(s1, o1.skip(o0.len() as int)[k]@));
     }
 }
 

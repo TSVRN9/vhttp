@@ -326,8 +326,6 @@ fn tree_gt<V>(t: &avl::Tree<V>, k: u64) -> (r: (Option<u64>, Ghost<nat>))
 }
 
 /// `tree_gt` on the Budget API.
-// For the poll chain's budget forms (the transmit budget, L-QC).
-#[allow(dead_code)]
 fn tree_gt_b<V>(t: &avl::Tree<V>, k: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<u64>)
     requires
         avl::wf(*t),
@@ -892,6 +890,36 @@ impl EntryMap {
         lemma_ins_held(m0@, na, e, sum(m0@, 9));
     }
 
+    /// A removal's view: the halves around the removed entry, each entry under its id, the held sum less its
+    /// reservation.
+    proof fn lemma_remove_view(m0: EntryMap, m1: EntryMap, a: Seq<(u64, Entry)>, b: Seq<(u64, Entry)>, x: u64, v: Entry)
+        requires
+            m0.wf(),
+            avl::wf(m1.t),
+            m1.n == m0.n - 1,
+            avl::seq(m0.t) == a + seq![(x, v)] + b,
+            avl::seq(m1.t) == a + b,
+            m1.held as int == m0.held - val(v, 9),
+        ensures
+            m1.wf(),
+            m1@ == m0@.remove(a.len() as int),
+            v == m0@[a.len() as int],
+    {
+        let (s0, s1) = (avl::seq(m0.t), avl::seq(m1.t));
+        let na = a.len() as int;
+        assert(s0[na] == (x, v));
+        assert(s1 =~= s0.remove(na));
+        assert forall|j: int| 0 <= j < s1.len() implies (#[trigger] s1[j]).0 == s1[j].1.id by {
+            if j < na {
+                assert(s1[j] == s0[j]);
+            } else {
+                assert(s1[j] == s0[j + 1]);
+            }
+        }
+        assert(m1@ =~= m0@.remove(na));
+        lemma_rm_held(m0@, na, m0.held as int);
+    }
+
     /// Inserts `e`, whose stream has no entry: `split` at its id, then `join` around it. Returns its rank.
     pub(super) fn em_insert(&mut self, e: Entry) -> (r: (Ghost<usize>, Ghost<nat>))
         requires
@@ -1005,17 +1033,9 @@ impl EntryMap {
         let rv = ent_res(&v);
         self.held = self.held - rv;
         proof {
-            let s1 = avl::seq(self.t);
             assert(avl::seq(b) == seq![(k2, v)] + avl::seq(b2));
-            assert(s1 =~= s0.remove(na));
-            assert forall|j: int| 0 <= j < s1.len() implies (#[trigger] s1[j]).0 == s1[j].1.id by {
-                if j < na {
-                    assert(s1[j] == s0[j]);
-                } else {
-                    assert(s1[j] == s0[j + 1]);
-                }
-            }
-            assert(self@ =~= old(self)@.remove(i as int));
+            assert(s0 =~= avl::seq(a) + seq![(k2, v)] + avl::seq(b2));
+            Self::lemma_remove_view(*old(self), *self, avl::seq(a), avl::seq(b2), k2, v);
             assert(cs + cp + cj <= c_rm()) by (nonlinear_arith)
                 requires
                     cs <= avl::c_split6() * (avl::ht(t0) + 1),
@@ -1170,18 +1190,8 @@ impl EntryMap {
         let rv = ent_res(&v);
         self.held = self.held - rv;
         proof {
-            let nl = avl::seq(l).len() as int;
-            let s1 = avl::seq(self.t);
             assert(s0 == avl::seq(l) + seq![(x, v)] + avl::seq(r));
-            assert(s1 =~= s0.remove(nl));
-            assert forall|j: int| 0 <= j < s1.len() implies (#[trigger] s1[j]).0 == s1[j].1.id by {
-                if j < nl {
-                    assert(s1[j] == s0[j]);
-                } else {
-                    assert(s1[j] == s0[j + 1]);
-                }
-            }
-            assert(self@ =~= old(self)@.remove(nl));
+            Self::lemma_remove_view(*old(self), *self, avl::seq(l), avl::seq(r), x, v);
             assert(cj <= c_rm_root()) by (nonlinear_arith)
                 requires
                     cj <= avl::c_join2() * (vstd::math::max(avl::ht(l) as int, avl::ht(r) as int) + 1),
@@ -1473,23 +1483,13 @@ impl EntryMap {
         let rv = ent_res(&v);
         self.held = self.held - rv;
         proof {
-            let s1 = avl::seq(self.t);
             assert(avl::seq(b) == seq![(k2, v)] + avl::seq(b2));
-            assert(s1 =~= s0.remove(na));
-            assert forall|j: int| 0 <= j < s1.len() implies (#[trigger] s1[j]).0 == s1[j].1.id by {
-                if j < na {
-                    assert(s1[j] == s0[j]);
-                } else {
-                    assert(s1[j] == s0[j + 1]);
-                }
-            }
-            assert(self@ =~= old(self)@.remove(i as int));
+            assert(s0 =~= avl::seq(a) + seq![(k2, v)] + avl::seq(b2));
+            Self::lemma_remove_view(*old(self), *self, avl::seq(a), avl::seq(b2), k2, v);
         }
         v
     }
 
-    // For the poll chain's budget forms (the transmit budget, L-QC).
-    #[allow(dead_code)]
     pub(super) fn em_first_b(&self, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<u64>)
         requires
             self.wf(),
@@ -1513,8 +1513,6 @@ impl EntryMap {
         }
     }
 
-    // For the poll chain's budget forms (the transmit budget, L-QC).
-    #[allow(dead_code)]
     pub(super) fn em_next_b(&self, k: u64, Ghost(i): Ghost<usize>, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<u64>)
         requires
             self.wf(),
@@ -1559,6 +1557,36 @@ impl EntryMap {
             }
         }
         g
+    }
+
+    /// The first entry whose id is at least `c`, and its rank: one descent (the poll cursor's resume point).
+    pub(super) fn em_from_b(&self, c: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: (Option<u64>, Ghost<usize>))
+        requires
+            self.wf(),
+            self@.len() <= max_entries(),
+            old(bud).n() >= c_swap(),
+        ensures
+            r.0 matches Some(k) ==> r.1@ < self@.len() && self@[r.1@ as int].id == k,
+            old(bud).n() - final(bud).n() <= c_swap(),
+    {
+        proof {
+            self.lemma_ht();
+        }
+        if c == 0 {
+            let g = self.em_first_b(Tracked(bud));
+            (g, Ghost(0))
+        } else {
+            let g = tree_gt_b(&self.t, c - 1, Tracked(bud));
+            let ghost mut i: usize = 0;
+            proof {
+                if let Some(key) = g {
+                    let j = choose|j: int| #[trigger] first_gt(avl::seq(self.t), (c - 1) as u64, j, key);
+                    assert(self@[j].id == avl::seq(self.t)[j].0);
+                    i = j as usize;
+                }
+            }
+            (g, Ghost(i))
+        }
     }
 
     pub(super) fn em_remove_root_b(&mut self, Tracked(bud): Tracked<&mut Budget>) -> (r: Entry)
@@ -1607,18 +1635,8 @@ impl EntryMap {
         let rv = ent_res(&v);
         self.held = self.held - rv;
         proof {
-            let nl = avl::seq(l).len() as int;
-            let s1 = avl::seq(self.t);
             assert(s0 == avl::seq(l) + seq![(x, v)] + avl::seq(r));
-            assert(s1 =~= s0.remove(nl));
-            assert forall|j: int| 0 <= j < s1.len() implies (#[trigger] s1[j]).0 == s1[j].1.id by {
-                if j < nl {
-                    assert(s1[j] == s0[j]);
-                } else {
-                    assert(s1[j] == s0[j + 1]);
-                }
-            }
-            assert(self@ =~= old(self)@.remove(nl));
+            Self::lemma_remove_view(*old(self), *self, avl::seq(l), avl::seq(r), x, v);
         }
         v
     }
