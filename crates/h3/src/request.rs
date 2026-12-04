@@ -446,7 +446,7 @@ enum Mode {
 }
 
 /// The stream after `n` more bytes of an unknown payload are skipped.
-pub(crate) open spec fn rfc_skip(p: Seq<u8>, n: u64, ph: Phase, acc: Seq<SpecReqEvent>, fin: bool) -> (
+pub open spec fn rfc_skip(p: Seq<u8>, n: u64, ph: Phase, acc: Seq<SpecReqEvent>, fin: bool) -> (
     Seq<SpecReqEvent>,
     Option<ReqError>,
 ) {
@@ -458,7 +458,7 @@ pub(crate) open spec fn rfc_skip(p: Seq<u8>, n: u64, ph: Phase, acc: Seq<SpecReq
 }
 
 /// The stream after `n` more bytes of a DATA payload (`rfc_req`'s DATA case).
-pub(crate) open spec fn rfc_data(p: Seq<u8>, n: u64, ph: Phase, acc: Seq<SpecReqEvent>, fin: bool) -> (
+pub open spec fn rfc_data(p: Seq<u8>, n: u64, ph: Phase, acc: Seq<SpecReqEvent>, fin: bool) -> (
     Seq<SpecReqEvent>,
     Option<ReqError>,
 ) {
