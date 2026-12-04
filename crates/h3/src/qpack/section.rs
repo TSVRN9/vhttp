@@ -640,6 +640,79 @@ pub open spec fn c_section_drop() -> nat {
     c_arena_drop() + (1 + 2 * MAX_CHUNKS) as nat
 }
 
+/// The lines' view does not see bytes pushed past them.
+proof fn lemma_view_push_arena(a: Seq<u8>, r: Seq<LineRec>, c: u8)
+    requires
+        forall|i: int| 0 <= i < r.len() ==> rec_ok(a.len(), #[trigger] r[i]),
+    ensures
+        recs_view(a.push(c), r) == recs_view(a, r),
+        forall|i: int| 0 <= i < r.len() ==> rec_ok(a.len() + 1, #[trigger] r[i]),
+{
+    assert forall|i: int| 0 <= i < r.len() implies #[trigger] recs_view(a.push(c), r)[i] == recs_view(a, r)[i] by {
+        assert(rec_ok(a.len(), r[i]));
+        assert(a.push(c).subrange(r[i].at as int, r[i].at + r[i].nlen) =~= a.subrange(
+            r[i].at as int,
+            r[i].at + r[i].nlen,
+        ));
+        assert(a.push(c).subrange(r[i].at + r[i].nlen, r[i].at + r[i].nlen + r[i].vlen) =~= a.subrange(
+            r[i].at + r[i].nlen,
+            r[i].at + r[i].nlen + r[i].vlen,
+        ));
+    }
+    assert(recs_view(a.push(c), r) =~= recs_view(a, r));
+}
+
+/// A line pushed leaves the earlier lines' summaries as they were.
+pub proof fn lemma_sum_push(f: Fields, x: (Seq<u8>, Seq<u8>), i: int, s: LineSum)
+    requires
+        0 <= i < f.len(),
+    ensures
+        line_sum_ok(f.push(x), i, s) == line_sum_ok(f, i, s),
+{
+    assert(f.push(x).take(i) =~= f.take(i));
+    assert(f.push(x)[i] == f[i]);
+}
+
+/// A record pushed: the view gains its line, and every record stays valid with its summary.
+proof fn lemma_push_rec(a: Seq<u8>, r0: Seq<LineRec>, rec: LineRec, x: (Seq<u8>, Seq<u8>))
+    requires
+        forall|i: int| 0 <= i < r0.len() ==> rec_ok(a.len(), #[trigger] r0[i]),
+        forall|i: int|
+            0 <= i < r0.len() ==> line_sum_ok(recs_view(a, r0), i, #[trigger] flags_sum(r0[i].class, r0[i].flags)),
+        rec_ok(a.len(), rec),
+        x == (rec_name(a, rec), rec_value(a, rec)),
+        line_sum_ok(recs_view(a, r0).push(x), r0.len() as int, flags_sum(rec.class, rec.flags)),
+    ensures
+        recs_view(a, r0.push(rec)) == recs_view(a, r0).push(x),
+        forall|i: int| 0 <= i < r0.push(rec).len() ==> rec_ok(a.len(), #[trigger] r0.push(rec)[i]),
+        forall|i: int|
+            0 <= i < r0.push(rec).len() ==> line_sum_ok(
+                recs_view(a, r0.push(rec)),
+                i,
+                #[trigger] flags_sum(r0.push(rec)[i].class, r0.push(rec)[i].flags),
+            ),
+{
+    let f0 = recs_view(a, r0);
+    let r1 = r0.push(rec);
+    assert(recs_view(a, r1) =~= f0.push(x));
+    assert forall|i: int| 0 <= i < r1.len() implies rec_ok(a.len(), #[trigger] r1[i]) by {
+        if i < r0.len() {
+            assert(r1[i] == r0[i]);
+        }
+    }
+    assert forall|i: int| 0 <= i < r1.len() implies line_sum_ok(
+        recs_view(a, r1),
+        i,
+        #[trigger] flags_sum(r1[i].class, r1[i].flags),
+    ) by {
+        if i < r0.len() {
+            assert(r1[i] == r0[i]);
+            assert(line_sum_ok(f0, i, flags_sum(r0[i].class, r0[i].flags)));
+            lemma_sum_push(f0, x, i, flags_sum(r0[i].class, r0[i].flags));
+        }
+    }
+}
+
 /// A decoded field section: its bytes in the arena, a record per line, and the first `content-length`'s value.
 pub struct Section {
     pub(crate) arena: Arena,
@@ -711,6 +784,17 @@ impl Section {
             r.wf(),
             r@ == Seq::<(Seq<u8>, Seq<u8>)>::empty(),
             r.bytes() == 0,
+    {
+        Section::empty()
+    }
+
+    /// `new`, its arena's length stated (`section_dec`).
+    pub(crate) fn empty() -> (r: Section)
+        ensures
+            r.wf(),
+            r@ == Seq::<(Seq<u8>, Seq<u8>)>::empty(),
+            r.bytes() == 0,
+            r.arena@.len() == 0,
     {
         let r = Section { arena: Arena::new(), recs: Chunks::new(), cl: None };
         assert(r@ =~= Seq::<(Seq<u8>, Seq<u8>)>::empty());
@@ -888,6 +972,110 @@ impl Section {
             r == rfc_content_length(self@),
     {
         self.cl
+    }
+
+    /// The arena's invariant, for reading it in place (`section_dec`).
+    pub(crate) proof fn lemma_arena(&self)
+        requires
+            self.wf(),
+        ensures
+            self.arena.wf(),
+            self@.len() == self.recs@.len(),
+    {
+    }
+
+    /// Appends a decoded byte to the arena; the lines are unchanged (`section_dec`).
+    pub(crate) fn push_byte_b(&mut self, c: u8, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(self).arena@.len() < ARENA_MAX,
+            old(bud).n() >= arena_cost(old(self).arena@.len(), old(self).arena@.len() + 1),
+        ensures
+            final(self).wf(),
+            final(self)@ == old(self)@,
+            final(self).arena@ == old(self).arena@.push(c),
+            forall|i: int| 0 <= i < old(self)@.len() ==> #[trigger] final(self).sum_at(i) == old(self).sum_at(i),
+            old(bud).n() - final(bud).n() == arena_cost(old(self).arena@.len(), old(self).arena@.len() + 1),
+    {
+        let ghost f0 = self@;
+        proof {
+            lemma_view_push_arena(self.arena@, self.recs@, c);
+        }
+        self.arena.push_b(c, Tracked(bud));
+        proof {
+            assert(self@ == f0);
+            assert forall|i: int| 0 <= i < self.recs@.len() implies line_sum_ok(
+                self@,
+                i,
+                #[trigger] self.sum_at(i),
+            ) by {
+                assert(line_sum_ok(f0, i, old(self).sum_at(i)));
+            }
+        }
+    }
+
+    /// Appends line `x`, stored as `rec` (its bytes already in the arena, or a static entry), with its summary in
+    /// `rec`'s class and flags; `cl` is the new lines' first content-length (`section_dec`).
+    #[verifier::spinoff_prover]
+    pub(crate) fn push_line_b(
+        &mut self,
+        rec: LineRec,
+        Ghost(x): Ghost<(Seq<u8>, Seq<u8>)>,
+        cl: Option<u64>,
+        Tracked(bud): Tracked<&mut Budget>,
+    )
+        requires
+            old(self).wf(),
+            rec_ok(old(self).arena@.len(), rec),
+            x == (rec_name(old(self).arena@, rec), rec_value(old(self).arena@, rec)),
+            line_sum_ok(old(self)@.push(x), old(self)@.len() as int, flags_sum(rec.class, rec.flags)),
+            cl == rfc_content_length(old(self)@.push(x)),
+            old(self)@.len() < MAX_LINES,
+            old(bud).n() >= 4 + CHUNK + MAX_CHUNKS,
+        ensures
+            final(self).wf(),
+            final(self)@ == old(self)@.push(x),
+            final(self).arena@ == old(self).arena@,
+            forall|i: int| 0 <= i < old(self)@.len() ==> #[trigger] final(self).sum_at(i) == old(self).sum_at(i),
+            final(self).sum_at(old(self)@.len() as int) == flags_sum(rec.class, rec.flags),
+            old(bud).n() - final(bud).n() == chunks_cost(old(self)@.len(), old(self)@.len() + 1),
+    {
+        hide(line_sum_ok);
+        hide(rfc_content_length);
+        hide(recs_view);
+        let ghost a = self.arena@;
+        let ghost r0 = self.recs@;
+        proof {
+            assert(self@.len() == r0.len()) by {
+                reveal(recs_view);
+            }
+            assert forall|i: int| 0 <= i < r0.len() implies line_sum_ok(
+                recs_view(a, r0),
+                i,
+                #[trigger] flags_sum(r0[i].class, r0[i].flags),
+            ) by {
+                assert(line_sum_ok(self@, i, self.sum_at(i)));
+            }
+            lemma_push_rec(a, r0, rec, x);
+        }
+        self.recs.push_w_b(rec, Tracked(bud));
+        self.cl = cl;
+        proof {
+            assert forall|i: int| 0 <= i < r0.len() implies #[trigger] self.sum_at(i) == old(self).sum_at(i) by {
+                assert(self.recs@[i] == r0[i]);
+            }
+            assert forall|i: int| 0 <= i < self.recs@.len() implies line_sum_ok(
+                self@,
+                i,
+                #[trigger] self.sum_at(i),
+            ) by {
+                assert(line_sum_ok(
+                    recs_view(a, r0.push(rec)),
+                    i,
+                    flags_sum(r0.push(rec)[i].class, r0.push(rec)[i].flags),
+                ));
+            }
+        }
     }
 
     /// Drops the section, charged: its allocations are a constant number with no drop glue (ruling R2).
