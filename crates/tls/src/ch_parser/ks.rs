@@ -186,6 +186,26 @@ impl XKs {
         ensures r == (ks_result(self@) is Some),
     { self.v.done(2) && self.l.ok() }
 
+    /// The first secp256r1 share's bytes, and whether it is a full 65-byte point.
+    pub fn share_out(&self) -> (r: ([u8; 65], bool))
+        requires self.wf(),
+        ensures
+            self@.l.sec matches Some(i) ==> i < self@.l.list.len() && (r.1 ==> r.0@ == self@.l.list[i as int].key_exchange)
+                && (!r.1 ==> self@.l.list[i as int].key_exchange.len() != 65),
+    {
+        let r = (self.l.share, self.l.sec_len == 65);
+        proof {
+            if let Some(i) = self.l.sec {
+                let ke = self.l.list@[i as int].key_exchange;
+                if r.1 {
+                    assert(ke.len() == 65);
+                    assert(r.0@ =~= ke);
+                }
+            }
+        }
+        r
+    }
+
     pub fn cnt(&self) -> (r: u32)
         ensures r as nat == self@.l.cnt,
     { self.l.cnt }

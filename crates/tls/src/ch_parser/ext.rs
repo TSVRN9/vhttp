@@ -1110,4 +1110,314 @@ proof fn lemma_cont_wf(s1: &XExt, m: &XExt, s2: &XExt, b: u8)
     }
 }
 
+
+/// 0: absent; 1: present and its result is `Some`; 2: present and it is `None`.
+pub open spec fn c_oo<T>(o: Option<Option<T>>) -> u8 {
+    match o { None => 0, Some(None) => 2, Some(Some(_)) => 1 }
+}
+
+/// 0: absent; 1: present and true; 2: present and false.
+pub open spec fn c_ob(o: Option<bool>) -> u8 {
+    match o { None => 0, Some(true) => 1, Some(false) => 2 }
+}
+
+/// What `ch_pick` reads of the extensions, as small codes.
+pub struct ExtIn {
+    pub ext_bad: bool,
+    pub sn: u8,
+    pub sg: u8,
+    pub sa: u8,
+    pub al: u8,
+    pub pk: u8,
+    pub ed: u8,
+    pub sv: u8,
+    pub sv13: bool,
+    pub ck: u8,
+    pub pm: u8,
+    pub sc: u8,
+    pub ks: u8,
+    pub tp: bool,
+}
+
+impl ExtIn {
+    pub open spec fn of(&self, i: ChIn) -> bool {
+        &&& self.ext_bad == i.ext_bad && self.sn == c_oo(i.sn) && self.sg == c_oo(i.sg) && self.sa == c_oo(i.sa)
+        &&& self.al == c_oo(i.al) && self.pk == c_ob(i.pk) && self.ed == c_ob(i.ed) && self.sv == c_oo(i.sv)
+        &&& self.sv13 == i.sv13 && self.ck == c_ob(i.ck) && self.pm == c_oo(i.pm) && self.sc == c_oo(i.sc)
+        &&& self.ks == c_oo(i.ks) && self.tp == (i.tp is Some)
+    }
+
+    /// The codes of the bodies in `m`.
+    pub open spec fn of_slots(&self, m: Map<u16, BodyS>, flag: bool) -> bool {
+        &&& self.ext_bad == flag
+        &&& self.sn == c_oo(sn_of(slot(m, EXT_SERVER_NAME)))
+        &&& self.sg == c_oo(l16_of(EXT_SUPPORTED_GROUPS, slot(m, EXT_SUPPORTED_GROUPS)))
+        &&& self.sa == c_oo(l16_of(EXT_SIGNATURE_ALGORITHMS, slot(m, EXT_SIGNATURE_ALGORITHMS)))
+        &&& self.al == c_oo(alpn_of(slot(m, EXT_ALPN)))
+        &&& self.pk == c_ob(pk_of(slot(m, EXT_PRE_SHARED_KEY)))
+        &&& self.ed == c_ob(ed_of(slot(m, EXT_EARLY_DATA)))
+        &&& self.sv == c_oo(l16_of(EXT_SUPPORTED_VERSIONS, slot(m, EXT_SUPPORTED_VERSIONS)))
+        &&& self.sv13 == has13_of(slot(m, EXT_SUPPORTED_VERSIONS))
+        &&& self.ck == c_ob(ck_of(slot(m, EXT_COOKIE)))
+        &&& self.pm == c_oo(modes_of(slot(m, EXT_PSK_KEY_EXCHANGE_MODES)))
+        &&& self.sc == c_oo(l16_of(EXT_SIGNATURE_ALGORITHMS_CERT, slot(m, EXT_SIGNATURE_ALGORITHMS_CERT)))
+        &&& self.ks == c_oo(ks_of(slot(m, EXT_KEY_SHARE)))
+        &&& self.tp == (tp_of(slot(m, EXT_QUIC_TRANSPORT_PARAMETERS)) is Some)
+    }
+}
+
+impl XExt {
+    /// A finished extension list: every started body is in `bodies`.
+    pub open spec fn at_end(&self) -> bool { self.e@.hv.k == 0 }
+
+    /// `bodies` holds the slot of `tag`.
+    proof fn lemma_slot_body(&self, tag: u8)
+        requires self.wf(), self.at_end(), 1 <= tag <= 12,
+        ensures slot(self.bodies@, tag_ty(tag)) == self.slot_v(tag),
+    {
+        assert(self.wf_a() && self.wf_b());
+        assert(self.ct == 0);
+        lemma_tag_inv();
+    }
+
+    pub fn code_sn(&self) -> (c: u8)
+        requires self.wf(), self.at_end(),
+        ensures c == c_oo(sn_of(slot(self.bodies@, EXT_SERVER_NAME))),
+    {
+        proof { self.lemma_slot_body(T_SN); assert(self.slot_wf(T_SN)); assert(tag_ty(T_SN) == EXT_SERVER_NAME); }
+        match &self.sn { None => 0, Some(x) => if x.res() == 0 { 2 } else { 1 } }
+    }
+
+    pub fn code_sg(&self) -> (c: u8)
+        requires self.wf(), self.at_end(),
+        ensures c == c_oo(l16_of(EXT_SUPPORTED_GROUPS, slot(self.bodies@, EXT_SUPPORTED_GROUPS))),
+    {
+        proof { self.lemma_slot_body(T_SG); assert(self.slot_wf(T_SG)); assert(tag_ty(T_SG) == EXT_SUPPORTED_GROUPS); }
+        match &self.sg { None => 0, Some(x) => if x.ok(2, 0xffff) { 1 } else { 2 } }
+    }
+
+    pub fn code_sa(&self) -> (c: u8)
+        requires self.wf(), self.at_end(),
+        ensures c == c_oo(l16_of(EXT_SIGNATURE_ALGORITHMS, slot(self.bodies@, EXT_SIGNATURE_ALGORITHMS))),
+    {
+        proof { self.lemma_slot_body(T_SA); assert(self.slot_wf(T_SA)); assert(tag_ty(T_SA) == EXT_SIGNATURE_ALGORITHMS); }
+        match &self.sa { None => 0, Some(x) => if x.ok(2, 0xfffe) { 1 } else { 2 } }
+    }
+
+    pub fn code_sc(&self) -> (c: u8)
+        requires self.wf(), self.at_end(),
+        ensures c == c_oo(l16_of(EXT_SIGNATURE_ALGORITHMS_CERT, slot(self.bodies@, EXT_SIGNATURE_ALGORITHMS_CERT))),
+    {
+        proof { self.lemma_slot_body(T_SC); assert(self.slot_wf(T_SC)); assert(tag_ty(T_SC) == EXT_SIGNATURE_ALGORITHMS_CERT); }
+        match &self.sc { None => 0, Some(x) => if x.ok(2, 0xfffe) { 1 } else { 2 } }
+    }
+
+    /// supported_versions: the code, and whether TLS 1.3 is in it.
+    pub fn code_sv(&self) -> (r: (u8, bool))
+        requires self.wf(), self.at_end(),
+        ensures
+            r.0 == c_oo(l16_of(EXT_SUPPORTED_VERSIONS, slot(self.bodies@, EXT_SUPPORTED_VERSIONS))),
+            r.1 == has13_of(slot(self.bodies@, EXT_SUPPORTED_VERSIONS)),
+    {
+        proof { self.lemma_slot_body(T_SV); assert(self.slot_wf(T_SV)); assert(tag_ty(T_SV) == EXT_SUPPORTED_VERSIONS); }
+        match &self.sv {
+            None => (0, false),
+            Some(x) => {
+                let ok = x.ok(1, 254);
+                (if ok { 1 } else { 2 }, ok && x.sm.hit)
+            }
+        }
+    }
+
+    pub fn code_al(&self) -> (c: u8)
+        requires self.wf(), self.at_end(),
+        ensures c == c_oo(alpn_of(slot(self.bodies@, EXT_ALPN))),
+    {
+        proof { self.lemma_slot_body(T_AL); assert(self.slot_wf(T_AL)); assert(tag_ty(T_AL) == EXT_ALPN); }
+        match &self.al { None => 0, Some(x) => if x.result_some() { 1 } else { 2 } }
+    }
+
+    pub fn code_pk(&self) -> (c: u8)
+        requires self.wf(), self.at_end(),
+        ensures c == c_ob(pk_of(slot(self.bodies@, EXT_PRE_SHARED_KEY))),
+    {
+        proof { self.lemma_slot_body(T_PK); assert(self.slot_wf(T_PK)); assert(tag_ty(T_PK) == EXT_PRE_SHARED_KEY); }
+        match &self.pk { None => 0, Some(x) => if x.ok() { 1 } else { 2 } }
+    }
+
+    pub fn code_ed(&self) -> (c: u8)
+        requires self.wf(), self.at_end(),
+        ensures c == c_ob(ed_of(slot(self.bodies@, EXT_EARLY_DATA))),
+    {
+        proof { self.lemma_slot_body(T_ED); assert(tag_ty(T_ED) == EXT_EARLY_DATA); }
+        match &self.ed { None => 0, Some(e) => if *e { 2 } else { 1 } }
+    }
+
+    pub fn code_ck(&self) -> (c: u8)
+        requires self.wf(), self.at_end(),
+        ensures c == c_ob(ck_of(slot(self.bodies@, EXT_COOKIE))),
+    {
+        proof { self.lemma_slot_body(T_CK); assert(self.slot_wf(T_CK)); assert(tag_ty(T_CK) == EXT_COOKIE); }
+        match &self.ck { None => 0, Some(x) => if x.done(2) && 1 <= x.n && x.n <= 0xffff { 1 } else { 2 } }
+    }
+
+    pub fn code_pm(&self) -> (c: u8)
+        requires self.wf(), self.at_end(),
+        ensures c == c_oo(modes_of(slot(self.bodies@, EXT_PSK_KEY_EXCHANGE_MODES))),
+    {
+        proof { self.lemma_slot_body(T_PM); assert(self.slot_wf(T_PM)); assert(tag_ty(T_PM) == EXT_PSK_KEY_EXCHANGE_MODES); }
+        match &self.pm { None => 0, Some(x) => if x.result_some() { 1 } else { 2 } }
+    }
+
+    pub fn code_ks(&self) -> (c: u8)
+        requires self.wf(), self.at_end(),
+        ensures c == c_oo(ks_of(slot(self.bodies@, EXT_KEY_SHARE))),
+    {
+        proof { self.lemma_slot_body(T_KS); assert(self.slot_wf(T_KS)); assert(tag_ty(T_KS) == EXT_KEY_SHARE); }
+        match &self.ks { None => 0, Some(x) => if x.result_some() { 1 } else { 2 } }
+    }
+
+    pub fn has_tp(&self) -> (c: bool)
+        requires self.wf(), self.at_end(),
+        ensures c == (tp_of(slot(self.bodies@, EXT_QUIC_TRANSPORT_PARAMETERS)) is Some),
+    {
+        proof { self.lemma_slot_body(T_TP); assert(tag_ty(T_TP) == EXT_QUIC_TRANSPORT_PARAMETERS); }
+        self.tp.is_some()
+    }
+
+    /// The codes `ch_pick` reads.
+    pub fn summary(&self) -> (r: ExtIn)
+        requires self.wf(), self.at_end(),
+        ensures r.of_slots(self.bodies@, self.flag),
+    {
+        let sv = self.code_sv();
+        ExtIn {
+            ext_bad: self.flag, sn: self.code_sn(), sg: self.code_sg(), sa: self.code_sa(), al: self.code_al(),
+            pk: self.code_pk(), ed: self.code_ed(), sv: sv.0, sv13: sv.1, ck: self.code_ck(), pm: self.code_pm(),
+            sc: self.code_sc(), ks: self.code_ks(), tp: self.has_tp(),
+        }
+    }
+}
+
+
+/// What the bodies tell the caller besides the verdict.
+pub struct ExtOut {
+    pub h3: bool,
+    pub p256: bool,
+    pub sa_mask: u64,
+    pub sc_some: bool,
+    pub sc_mask: u64,
+    pub ks_cnt: u32,
+    pub ks_sec: Option<u32>,
+    pub share: [u8; 65],
+    pub share_ok: bool,
+}
+
+impl ExtOut {
+    pub open spec fn of_slots(&self, m: Map<u16, BodyS>) -> bool {
+        &&& self.h3 == (match al_at(m) { Some(a) => a.l.l.hit, None => false })
+        &&& self.p256 == (match l16_at(m, EXT_SUPPORTED_GROUPS) { Some(u) => u.sm.hit, None => false })
+        &&& self.sa_mask == (match l16_at(m, EXT_SIGNATURE_ALGORITHMS) { Some(u) => u.sm.mask, None => 0 })
+        &&& self.sc_some == (l16_at(m, EXT_SIGNATURE_ALGORITHMS_CERT) is Some)
+        &&& self.sc_mask == (match l16_at(m, EXT_SIGNATURE_ALGORITHMS_CERT) { Some(u) => u.sm.mask, None => 0 })
+        &&& self.ks_cnt as nat == (match ks_at(m) { Some(k) => k.l.cnt, None => 0 })
+        &&& opt_nat(self.ks_sec) == (match ks_at(m) { Some(k) => k.l.sec, None => None })
+        &&& (match ks_at(m) {
+            Some(k) => k.l.sec matches Some(i) ==> i < k.l.list.len() && (self.share_ok ==> self.share@ == k.l.list[i as int].key_exchange)
+                && (!self.share_ok ==> k.l.list[i as int].key_exchange.len() != 65),
+            None => true,
+        })
+    }
+}
+
+impl XExt {
+    pub fn outs(&self) -> (r: ExtOut)
+        requires self.wf(), self.at_end(),
+        ensures r.of_slots(self.bodies@),
+    {
+        proof {
+            self.lemma_slot_body(T_AL); self.lemma_slot_body(T_SG); self.lemma_slot_body(T_SA);
+            self.lemma_slot_body(T_SC); self.lemma_slot_body(T_KS);
+            assert(self.slot_wf(T_AL) && self.slot_wf(T_SG) && self.slot_wf(T_SA) && self.slot_wf(T_SC) && self.slot_wf(T_KS));
+            assert(tag_ty(T_AL) == EXT_ALPN && tag_ty(T_SG) == EXT_SUPPORTED_GROUPS && tag_ty(T_SA) == EXT_SIGNATURE_ALGORITHMS);
+            assert(tag_ty(T_SC) == EXT_SIGNATURE_ALGORITHMS_CERT && tag_ty(T_KS) == EXT_KEY_SHARE);
+        }
+        let h3 = match &self.al { Some(x) => x.hit(), None => false };
+        let p256 = match &self.sg { Some(x) => x.sm.hit, None => false };
+        let sa_mask = match &self.sa { Some(x) => x.sm.mask, None => 0 };
+        let sc_some = self.sc.is_some();
+        let sc_mask = match &self.sc { Some(x) => x.sm.mask, None => 0 };
+        match &self.ks {
+            Some(x) => {
+                let sh = x.share_out();
+                ExtOut { h3, p256, sa_mask, sc_some, sc_mask, ks_cnt: x.cnt(), ks_sec: x.sec(), share: sh.0, share_ok: sh.1 }
+            }
+            None => ExtOut { h3, p256, sa_mask, sc_some, sc_mask, ks_cnt: 0, ks_sec: None, share: [0u8; 65], share_ok: false },
+        }
+    }
+
+    /// `l16_ne` for the four u16 bodies against CH1's kept lists.
+    pub fn cmp_l16(&self, c: &ChKept) -> (r: bool)
+        requires self.wf(), self.at_end(), c.wf(), self.kk@ == Some(c.view()),
+        ensures
+            r == (({ let k = c.view(); let m = self.bodies@;
+                l16_ne(Some(k.versions), l16_at(m, EXT_SUPPORTED_VERSIONS)) || l16_ne(k.groups, l16_at(m, EXT_SUPPORTED_GROUPS))
+                    || l16_ne(Some(k.sig_algs), l16_at(m, EXT_SIGNATURE_ALGORITHMS))
+                    || l16_ne(k.sig_algs_cert, l16_at(m, EXT_SIGNATURE_ALGORITHMS_CERT)) })),
+    {
+        proof {
+            c.lemma_view(); c.lemma_lens();
+            self.lemma_slot_body(T_SV); self.lemma_slot_body(T_SG); self.lemma_slot_body(T_SA); self.lemma_slot_body(T_SC);
+            assert(self.slot_wf(T_SV) && self.slot_wf(T_SG) && self.slot_wf(T_SA) && self.slot_wf(T_SC));
+            assert(tag_ty(T_SV) == EXT_SUPPORTED_VERSIONS && tag_ty(T_SG) == EXT_SUPPORTED_GROUPS);
+            assert(tag_ty(T_SA) == EXT_SIGNATURE_ALGORITHMS && tag_ty(T_SC) == EXT_SIGNATURE_ALGORITHMS_CERT);
+            assert(0 <= F_SV < 10 && 0 <= F_SG < 10 && 0 <= F_SA < 10 && 0 <= F_SC < 10);
+        }
+        let ghost k = c.view();
+        let nv = c.len8(F_SV) / 2;
+        let ng = c.len8(F_SG) / 2;
+        let na = c.len8(F_SA) / 2;
+        let nc = c.len8(F_SC) / 2;
+        let a = l16_cmp(&self.sv, true, Ghost(k.versions), nv);
+        let b = l16_cmp(&self.sg, c.on_fld(F_SG), Ghost(opt_or(k.groups)), ng);
+        let d = l16_cmp(&self.sa, true, Ghost(k.sig_algs), na);
+        let e = l16_cmp(&self.sc, c.on_fld(F_SC), Ghost(opt_or(k.sig_algs_cert)), nc);
+        a || b || d || e
+    }
+
+    /// `al_ne`, `sn_ne` and `tp_ne` against CH1's kept fields.
+    pub fn cmp_rest(&self, c: &ChKept) -> (r: bool)
+        requires self.wf(), self.at_end(), c.wf(), self.kk@ == Some(c.view()),
+        ensures
+            r == (({ let k = c.view(); let m = self.bodies@;
+                al_ne(k.alpn, al_at(m)) || sn_ne(k.server_name, sn_at(m)) || tp_ne(k.transport_params, tp_at(m)) })),
+    {
+        proof {
+            c.lemma_view(); c.lemma_lens();
+            self.lemma_slot_body(T_AL); self.lemma_slot_body(T_SN); self.lemma_slot_body(T_TP);
+            assert(self.slot_wf(T_AL) && self.slot_wf(T_SN) && self.slot_wf(T_TP));
+            assert(tag_ty(T_AL) == EXT_ALPN && tag_ty(T_SN) == EXT_SERVER_NAME && tag_ty(T_TP) == EXT_QUIC_TRANSPORT_PARAMETERS);
+        }
+        let ghost k = c.view();
+        let al_some = c.on_fld(F_AL);
+        let al = match &self.al {
+            Some(x) => if al_some { x.cm_ne(Ghost(kv_al(k)), c.len8(F_AL)) } else { true },
+            None => al_some,
+        };
+        let sn_some = c.on_fld(F_SN);
+        let sn = match &self.sn {
+            Some(y) => {
+                let h = y.has_host();
+                if sn_some { if h { y.hc_ne(Ghost(host_or(k.server_name)), c.len8(F_SN)) } else { true } } else { h }
+            }
+            None => sn_some,
+        };
+        let tp = match &self.tp {
+            Some(x) => x.cm_ne(Ghost(k.transport_params), c.len8(F_TP)),
+            None => true,
+        };
+        al || sn || tp
+    }
+}
+
 } // verus!

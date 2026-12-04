@@ -116,7 +116,7 @@ impl XVl {
             self.bad = true;
         } else if v2.kge(w) && v2.kge(w + v2.n + tr) && !v2.kge(w + v2.n + tr + 1) {
             let tlen = vp_tg_len(kind);
-            let ne = nmc2.ne(Ghost(p.tg), tlen);
+            let ne = nmc2.ne::<u8>(Ghost(p.tg), tlen);
             proof { lemma_cm_ne(p.tg, nm2); }
             self.hit = self.hit || !ne;
             self.list = Ghost(self.list@.push(nm2));
@@ -218,6 +218,12 @@ impl XAl {
     {
         theorem_al(self.rf@, self.raw@);
     }
+
+    /// `cm_ne` of the raw-body compare against `r` (`rlen` elements).
+    pub fn cm_ne(&self, Ghost(r): Ghost<Seq<u8>>, rlen: u32) -> (b: bool)
+        requires self.wf(), rlen as nat == r.len(), rlen < u32::MAX,
+        ensures b == cm_ne(r, self@.cm),
+    { self.cm.ne::<u8>(Ghost(r), rlen) }
 
     pub fn hit(&self) -> (r: bool)
         ensures r == self@.l.l.hit,

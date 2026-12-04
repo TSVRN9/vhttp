@@ -144,6 +144,11 @@ impl XSn {
         ensures r == (self@.l.host is Some),
     { self.l.has_host }
 
+    pub fn hc_ne(&self, Ghost(r): Ghost<Seq<u8>>, rlen: u32) -> (b: bool)
+        requires self.wf(), rlen as nat == r.len(), rlen < u32::MAX,
+        ensures b == cm_ne(r, self@.l.hc),
+    { self.l.hc.ne::<u8>(Ghost(r), rlen) }
+
     pub fn hc_n(&self) -> (r: u32)
         requires self.wf(),
         ensures r as nat == if self@.l.hc.n < u32::MAX as nat { self@.l.hc.n } else { u32::MAX as nat },

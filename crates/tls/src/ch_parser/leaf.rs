@@ -219,7 +219,7 @@ impl XCm {
     { self.n.get() }
 
     /// `cm_ne(r, c)` for a reference of `rlen` elements.
-    pub fn ne(&self, Ghost(r): Ghost<Seq<u8>>, rlen: u32) -> (b: bool)
+    pub fn ne<T>(&self, Ghost(r): Ghost<Seq<T>>, rlen: u32) -> (b: bool)
         requires self.wf(), rlen as nat == r.len(), rlen < u32::MAX,
         ensures b == cm_ne(r, self@),
     { self.mm || !self.n.is(rlen) }
