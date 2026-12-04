@@ -307,6 +307,10 @@ Existing-gate abbreviations: V = `scripts/verify.sh` (verus verify of all crates
  EXISTING NOW: the fill's proof against the frozen trait (§7.5); `mem_len` in lengths (T7).
  REMAINING GAP: traits without a fill yet; each trait task lists the inputs its bounds leave unbounded.
  STATUS: caught (by the fill)
+**C26 SPEC GRAMMAR MISTRANSCRIBED** (a wire-format spec that disagrees with the RFC's grammar while code and spec agree, so the proof passes).
+ EXISTING NOW: tests on artifacts other implementations made (`shell::load`'s tests on OpenSSL-made keys and certificates; RCA 2026-12-03-pkcs8-curve-parameter); every refusal names its reason.
+ REMAINING GAP: none closable below the premise "the specs as the claim's statement" (TRUSTED.md); review and interop are what bear on it.
+ STATUS: partial (tests only; inside the premise)
 **C24 STALE TIME** (a time value carried across a call that can wait: the model's time is any monotone value, so no proof sees it).
  EXISTING NOW: structure: `shell::server::wait` is the only `recv`, called before the clock read (`observe`).
  PROPOSED: a counting fake-`Io` test of `turn` at the cutover (recv before clock each turn); no proof obligation is possible against an ensures-free `Io`.
@@ -343,6 +347,7 @@ Existing-gate abbreviations: V = `scripts/verify.sh` (verus verify of all crates
 | C23 CONTRACT CONSTANT DOES NOT COMPOSE | 2 | sc Task 20 (found 2026-12-03); sc Tasks 20-21 layers (found by Task 23) | proof obligations per layer (Task 23) | the envelopes in the fills' proofs | M | caught |
 | C24 STALE TIME | 1 | sc Task 23 b055058 (found 2026-12-03) | structure (`server::wait` before `observe`) | counting-`Io` test at the cutover | I | open |
 | C25 UNIMPLEMENTABLE CONTRACT | 1 | sc Task 20 `RouteApi` (found 2026-12-03 by F-QR) | the fill's proof against the frozen trait | per-trait list of unbounded inputs | S | caught |
+| C26 SPEC GRAMMAR MISTRANSCRIBED | 1 | sc F-SHL SH-6 pkcs8 (found 2026-12-03, before commit) | tests on OpenSSL-made keys (`shell::load`) | none above the premise (specs as the statement) | S | partial |
 
 Counts are findings (a grouped entry such as "T1a-i I1-I4" counts once per group, preflights once per phase); an entry tagged with two classes is counted in both.
 
