@@ -3,7 +3,7 @@ use super::*;
 use byteq::budget::{tick, Budget};
 // A spec fn: erased from a plain (non-Verus) build, so imported only where ghost code is kept.
 #[cfg(verus_keep_ghost)]
-use crate::api::h3_resp_too_long;
+use crate::api::{allowed_h3_response_err, h3_resp_too_long};
 
 verus! {
 
@@ -155,7 +155,7 @@ impl H3Conn {
 
     /// `send_response` on the Budget API: its outputs by move, in a buffer of one slot. `Err` only where
     /// `allowed_h3_response_err` allows (the connection closed, no request to answer, a malformed response, a section
-    /// over the peer's limit, a response no frame can carry), or the wire cannot fit `usize` (`h3_resp_wire_over`).
+    /// over the peer's limit, a response no frame can carry or whose wire cannot fit `usize`).
     /// The `held_fields` term is the trailer lines `end_send` frees when it removes the entry.
     #[verifier::spinoff_prover]
     pub fn send_response_b(&mut self, stream_id: u64, resp: &Response, Tracked(b): Tracked<&mut Budget>) -> (r: (
@@ -174,7 +174,8 @@ impl H3Conn {
                 resp@,
                 old(self).req_state(stream_id)->0.is_head,
             ) || !fits_peer(old(self).peer_max_field_section(), fields_size(resp_fields(resp@)))
-                || h3_resp_too_long(resp@) || h3_resp_wire_over(resp@),
+                || h3_resp_too_long(resp@),
+            r.0 is Err ==> allowed_h3_response_err(old(self).spec_h3(), stream_id, resp@),
             old(b).n() - final(b).n() <= c_resp() * (fields_size(resp_fields(resp@)) + resp@.body.len() + 1) + c_map() * (ht_of(*old(self), stream_id) + 1)
                 + c_free() * held_fields(*old(self), stream_id) + k_resp(),
     {
@@ -192,6 +193,7 @@ impl H3Conn {
         hide(response_wire);
         let ghost c0 = *self;
         proof {
+            lemma_view_resp_err(c0, stream_id, resp@);
             lemma_resp_fields_size(resp@);
             lemma_ls_nonneg(resp@.headers);
             assert(c_get() == 1);
