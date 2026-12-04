@@ -569,6 +569,58 @@ proof fn lemma_rm_held(v: Seq<Entry>, i: int, h: int)
     }
 }
 
+/// A descent's cost at height `h` within the map's.
+proof fn lemma_hc(c: nat, h: int)
+    requires
+        0 <= h <= map_ht(),
+    ensures
+        c * (h + 1) <= c * emap_ht1(),
+{
+    assert(c * (h + 1) <= c * (map_ht() + 1)) by (nonlinear_arith)
+        requires
+            0 <= h <= map_ht(),
+    ;
+}
+
+/// A join's cost at the taller of two heights within the map's.
+proof fn lemma_hc2(c: nat, ha: int, hb: int)
+    requires
+        0 <= ha <= map_ht(),
+        0 <= hb <= map_ht(),
+    ensures
+        c * (vstd::math::max(ha, hb) + 1) <= c * emap_ht1(),
+{
+    lemma_hc(c, vstd::math::max(ha, hb));
+}
+
+/// `c_rm()` as its three descents.
+proof fn lemma_rm_sum()
+    ensures
+        avl::c_split6() * emap_ht1() + avl::c_pop() * emap_ht1() + avl::c_join2() * emap_ht1() == c_rm(),
+{
+    assert(avl::c_split6() * emap_ht1() + avl::c_pop() * emap_ht1() + avl::c_join2() * emap_ht1() == c_rm())
+        by (compute_only);
+}
+
+/// A removal's `pop_min` of the upper half: the entry, then keys above it, all below `a`'s.
+proof fn lemma_rm_pop(a: avl::Tree<Entry>, b: avl::Tree<Entry>, b2: avl::Tree<Entry>, k2: u64, v: Entry, k: u64)
+    requires
+        avl::keys_lt(a, k),
+        avl::keys_ge(b, k),
+        seq![(k2, v)] + avl::seq(b2) == avl::seq(b),
+    ensures
+        avl::seq(b) == seq![(k2, v)] + avl::seq(b2),
+        avl::seq(b)[0] == (k2, v),
+        forall|x: int, y: int|
+            0 <= x < avl::seq(a).len() && 0 <= y < avl::seq(b2).len() ==> #[trigger] avl::seq(a)[x].0
+                < #[trigger] avl::seq(b2)[y].0,
+{
+    assert forall|j: int| 0 <= j < avl::seq(b2).len() implies #[trigger] avl::seq(b2)[j].0 >= k by {
+        assert(avl::seq(b)[j + 1] == avl::seq(b2)[j]);
+    }
+    avl::lemma_join2_order(a, b2, k);
+}
+
 impl View for EntryMap {
     type V = Seq<Entry>;
 
@@ -1425,69 +1477,62 @@ impl EntryMap {
         }
         let ghost s0 = avl::seq(self.t);
         let ghost t0 = self.t;
-        let ghost b0 = bud.n();
         let t = self.t.take();
         proof {
-            assert(avl::c_split6() * (avl::ht(t0) + 1) <= avl::c_split6() * emap_ht1()) by (nonlinear_arith)
-                requires
-                    avl::ht(t0) <= map_ht(),
-                    emap_ht1() == map_ht() + 1,
-            ;
-            assert(avl::c_split6() * emap_ht1() + avl::c_join() * emap_ht1() == c_ins()) by (compute_only);
-            assert(avl::c_split6() * emap_ht1() + avl::c_pop() * emap_ht1() + avl::c_join2() * emap_ht1() == c_rm())
-                by (compute_only);
+            lemma_hc(avl::c_split6(), avl::ht(t0) as int);
+            lemma_rm_sum();
             assert(t == t0);
         }
         let (a, b) = avl::split_b(t, k, Tracked(bud));
-        let ghost na = avl::seq(a).len() as int;
-        let ghost b1 = bud.n();
         proof {
             avl::lemma_split_cost(t0, a, b, avl::c_join() * (avl::ht(a) + avl::ht(b) + 4 * (avl::ht(t0) + 1)) + avl::c_split() * (avl::ht(t0) + 1));
-            Self::lemma_split_at(s0, a, b, k);
-            assert(s0[i as int].0 == k);
-            assert(na == i) by {
-                if na < i {
-                    assert(s0[na].0 < s0[i as int].0);
-                }
-            }
-            assert(avl::seq(b).len() > 0);
-            assert(avl::c_pop() * (avl::ht(b) + 1) <= avl::c_pop() * emap_ht1()) by (nonlinear_arith)
-                requires
-                    avl::ht(b) <= map_ht(),
-                    emap_ht1() == map_ht() + 1,
-            ;
+            Self::lemma_rm_split(*old(self), a, b, k, i as int);
+            lemma_hc(avl::c_pop(), avl::ht(b) as int);
         }
         let (b2, k2, v) = avl::pop_min_b(b, Tracked(bud));
         proof {
-            assert(avl::seq(b)[0] == (k2, v));
-            assert(s0[na] == avl::seq(b)[0]);
-            assert forall|j: int| 0 <= j < avl::seq(b2).len() implies #[trigger] avl::seq(b2)[j].0 >= k by {
-                assert(avl::seq(b)[j + 1] == avl::seq(b2)[j]);
-            }
-            avl::lemma_join2_order(a, b2, k);
-            assert(avl::c_join2() * (vstd::math::max(avl::ht(a) as int, avl::ht(b2) as int) + 1) <= avl::c_join2()
-                * emap_ht1()) by (nonlinear_arith)
-                requires
-                    avl::ht(a) <= map_ht(),
-                    avl::ht(b2) <= map_ht(),
-                    emap_ht1() == map_ht() + 1,
-            ;
+            lemma_rm_pop(a, b, b2, k2, v, k);
+            lemma_hc2(avl::c_join2(), avl::ht(a) as int, avl::ht(b2) as int);
         }
         let t2 = avl::join2_b(a, b2, Tracked(bud));
         self.t = t2;
         self.n = self.n - 1;
         proof {
-            assert(v == old(self)@[i as int]);
+            assert(s0 =~= avl::seq(a) + seq![(k2, v)] + avl::seq(b2));
             lemma_rm_held(old(self)@, i as int, old(self).held as int);
         }
         let rv = ent_res(&v);
         self.held = self.held - rv;
         proof {
-            assert(avl::seq(b) == seq![(k2, v)] + avl::seq(b2));
-            assert(s0 =~= avl::seq(a) + seq![(k2, v)] + avl::seq(b2));
             Self::lemma_remove_view(*old(self), *self, avl::seq(a), avl::seq(b2), k2, v);
         }
         v
+    }
+
+    /// A removal's `split` at the entry's id: the lower half holds the `i` entries before it, the upper half starts
+    /// with it.
+    proof fn lemma_rm_split(m0: EntryMap, a: avl::Tree<Entry>, b: avl::Tree<Entry>, k: u64, i: int)
+        requires
+            m0.wf(),
+            0 <= i < m0@.len(),
+            m0@[i].id == k,
+            avl::seq(a) + avl::seq(b) == avl::seq(m0.t),
+            avl::keys_lt(a, k),
+            avl::keys_ge(b, k),
+        ensures
+            avl::seq(a).len() == i,
+            avl::seq(b).len() > 0,
+            avl::seq(m0.t)[i] == avl::seq(b)[0],
+    {
+        let s0 = avl::seq(m0.t);
+        avl::lemma_wf_sorted(m0.t);
+        Self::lemma_split_at(s0, a, b, k);
+        let na = avl::seq(a).len() as int;
+        assert(s0[i].0 == k);
+        if na < i {
+            assert(s0[na].0 < s0[i].0);
+        }
+        assert(na == i);
     }
 
     pub(super) fn em_first_b(&self, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<u64>)
