@@ -1812,6 +1812,7 @@ fn encode_exact_line(f: &FieldLine, i: u64, out: &mut Vec<u8>)
     ensures
         final(out)@.len() > old(out)@.len(),
         f.name@.len() < 128 && f.value@.len() < 128 ==> final(out)@.len() <= old(out)@.len() + 260,
+        final(out)@.len() <= old(out)@.len() + field_line_size(f@),
         final(out)@.subrange(0, old(out)@.len() as int) == old(out)@,
         rfc_field_line(final(out)@.skip(old(out)@.len() as int)) == Some(
             (f@, (final(out)@.len() - old(out)@.len()) as nat),
@@ -1826,6 +1827,7 @@ fn encode_exact_line(f: &FieldLine, i: u64, out: &mut Vec<u8>)
     serialize_prefix_int(6, 0xc0, i, out);
     proof {
         lemma_exact_out(o, out@, i, f@);
+        lemma_prefix_int_len(6, 0xc0, i);
     }
 }
 
@@ -1837,6 +1839,7 @@ fn encode_name_line(f: &FieldLine, i: u64, out: &mut Vec<u8>)
     ensures
         final(out)@.len() > old(out)@.len(),
         f.name@.len() < 128 && f.value@.len() < 128 ==> final(out)@.len() <= old(out)@.len() + 260,
+        final(out)@.len() <= old(out)@.len() + field_line_size(f@),
         final(out)@.subrange(0, old(out)@.len() as int) == old(out)@,
         rfc_field_line(final(out)@.skip(old(out)@.len() as int)) == Some(
             (f@, (final(out)@.len() - old(out)@.len()) as nat),
@@ -1852,6 +1855,8 @@ fn encode_name_line(f: &FieldLine, i: u64, out: &mut Vec<u8>)
     encode_string(7, 0x00, f.value.as_slice(), out);
     proof {
         lemma_name_out(o, out@, i, f.name@, f.value@);
+        lemma_prefix_int_len(4, 0x50, i);
+        lemma_prefix_int_len(7, 0x00, f.value@.len() as u64);
     }
 }
 
@@ -1862,6 +1867,7 @@ fn encode_literal_line(f: &FieldLine, out: &mut Vec<u8>)
     ensures
         final(out)@.len() > old(out)@.len(),
         f.name@.len() < 128 && f.value@.len() < 128 ==> final(out)@.len() <= old(out)@.len() + 260,
+        final(out)@.len() <= old(out)@.len() + field_line_size(f@),
         final(out)@.subrange(0, old(out)@.len() as int) == old(out)@,
         rfc_field_line(final(out)@.skip(old(out)@.len() as int)) == Some(
             (f@, (final(out)@.len() - old(out)@.len()) as nat),
@@ -1877,6 +1883,8 @@ fn encode_literal_line(f: &FieldLine, out: &mut Vec<u8>)
     encode_string(7, 0x00, f.value.as_slice(), out);
     proof {
         lemma_literal_out(o, out@, f.name@, f.value@);
+        lemma_prefix_int_len(3, 0x20, f.name@.len() as u64);
+        lemma_prefix_int_len(7, 0x00, f.value@.len() as u64);
     }
 }
 
@@ -1887,6 +1895,7 @@ fn encode_field_line(f: &FieldLine, out: &mut Vec<u8>)
     ensures
         final(out)@.len() > old(out)@.len(),
         f.name@.len() < 128 && f.value@.len() < 128 ==> final(out)@.len() <= old(out)@.len() + 260,
+        final(out)@.len() <= old(out)@.len() + field_line_size(f@),
         final(out)@.subrange(0, old(out)@.len() as int) == old(out)@,
         rfc_field_line(final(out)@.skip(old(out)@.len() as int)) == Some(
             (f@, (final(out)@.len() - old(out)@.len()) as nat),
@@ -1988,6 +1997,7 @@ pub fn encode_field_section(fields: &[FieldLine], out: &mut Vec<u8>)
             0 <= i < fields@.len() ==> #[trigger] fields@[i].name@.len() < 128
                 && fields@[i].value@.len() < 128) ==> final(out)@.len() <= old(out)@.len() + 2
             + 260 * fields@.len(),
+        final(out)@.len() <= old(out)@.len() + 2 + lines_size(fields_view(fields@)),
 {
     hide(rfc_field_line);
     hide(rfc_field_lines);
@@ -1998,6 +2008,7 @@ pub fn encode_field_section(fields: &[FieldLine], out: &mut Vec<u8>)
     proof {
         assert(out@ =~= old(out)@ + seq![0u8, 0u8] + enc);
         assert(fields_view(fields@.take(0)) =~= Seq::empty());
+        assert(lines_size(Seq::<(Seq<u8>, Seq<u8>)>::empty()) == 0);
         lemma_lines_empty();
     }
     let mut i: usize = 0;
@@ -2006,6 +2017,7 @@ pub fn encode_field_section(fields: &[FieldLine], out: &mut Vec<u8>)
             i <= fields@.len(),
             out@ == old(out)@ + seq![0u8, 0u8] + enc,
             rfc_field_lines(enc) == Some(fields_view(fields@.take(i as int))),
+            enc.len() <= lines_size(fields_view(fields@.take(i as int))),
             enc.len() <= 260 * i || !(forall|j: int|
                 0 <= j < fields@.len() ==> #[trigger] fields@[j].name@.len() < 128
                     && fields@[j].value@.len() < 128),
@@ -2022,6 +2034,7 @@ pub fn encode_field_section(fields: &[FieldLine], out: &mut Vec<u8>)
             lemma_section_step(base, enc, out@, fields_view(fields@.take(i as int)), f@);
             enc = enc + out@.skip(before.len() as int);
             assert(fields_view(fields@.take(i + 1)) =~= fields_view(fields@.take(i as int)).push(f@));
+            lemma_ls_snoc(fields_view(fields@.take(i as int)), f@);
         }
         i += 1;
     }

@@ -96,7 +96,7 @@ pub proof fn theorem_ctrl_preamble()
     theorem_settings_roundtrip(our_settings());
 }
 
-pub(super) proof fn lemma_settings_bounds()
+pub(crate) proof fn lemma_settings_bounds()
     ensures
         rfc_settings_valid(our_settings()),
         forall|i: int|
@@ -113,7 +113,7 @@ pub(super) proof fn lemma_settings_bounds()
     lemma_varint_len(s[1].1);
 }
 
-pub(super) proof fn lemma_varint_len(v: u64)
+pub(crate) proof fn lemma_varint_len(v: u64)
     requires
         v <= VARINT_MAX,
     ensures

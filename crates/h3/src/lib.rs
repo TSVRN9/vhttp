@@ -5,6 +5,7 @@ pub mod codes;
 pub mod api;
 pub mod api_spec;
 pub mod conn;
+pub mod legacy_conn;
 pub mod frame;
 pub mod head;
 pub mod head_dec;
