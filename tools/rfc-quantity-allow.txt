@@ -152,3 +152,15 @@ root	tls::allowed_tls_err	62721fee05bdce5bcee122d11733c4b93d8d4cfdf7a5eeaeca38a5
 root	h3::allowed_h3_response_err	c26116339112247648007540541ab4216f66b54b4ad123532f2235729d1d7631
 root	quic::allowed_h3s_send_err	ce7e4cce63a99f68f3d03d1809fed95a97a746a5767ab96d6e25e8505b216fbe
 root	quictls::allowed_qs_send_err	2f05f50b6a50b88cc4c57eb02c2df3e126380192d91c2199fa8c519a87eb55b4
+call	tls::allowed_step_err	tls::allowed_step_err	tls::spec_step	one handshake message's outcome in its phase, the alert RFC 8446 §4 and §6.2 prescribe as the frozen whole-unit spec transcribes it (each alert cited at its site in server.rs; spec_on_crypto applies it per message, RFC 8446 §4)
+name	tls::allowed_step_err	tls::allowed_step_err	e	the alert the message's step fails with, an alert code of RFC 8446 §6.2 (0x100 plus the AlertDescription, as tls::codes encodes alerts)
+call	tls::allowed_flight_err	tls::allowed_flight_err	tls::spec_flight	the server's first flight for the negotiated ClientHello, ServerHello through Finished (RFC 8446 §4.1.3, §4.3.1, §4.4.2-§4.4.4, §7.1), failing only where its key exchange or its CertificateVerify signature fails (internal_error or illegal_parameter, RFC 8446 §4.2.8.2, §6.2)
+name	tls::allowed_flight_err	tls::allowed_flight_err	e	the alert the flight fails with, an alert code of RFC 8446 §6.2 (0x100 plus the AlertDescription, as tls::codes encodes alerts)
+call	tls::allowed_negotiate_err	tls::allowed_negotiate_err	tls::rfc_negotiate	the server's negotiation over the ClientHello and its certificate chains, each alert cited at its branch there (RFC 8446 §4.1.1, §4.2.8, §4.4.3, §9.1; RFC 9001 §8.1)
+name	tls::allowed_negotiate_err	tls::allowed_negotiate_err	e	the alert the negotiation fails with, an alert code of RFC 8446 §6.2 (0x100 plus the AlertDescription, as tls::codes encodes alerts)
+call	tls::allowed_frame_err	tls::allowed_frame_err	tls::rfc_next_message	the next handshake message's framing over the bytes received at the level (RFC 8446 §4: a message of another type is unexpected_message; RFC 9001 §4.1.3 and RFC 9000 §7.5: a length past the buffer limit is crypto_buffer_exceeded)
+name	tls::allowed_frame_err	tls::allowed_frame_err	e	the alert or transport error the framing fails with: an alert code of RFC 8446 §6.2 (0x100 plus the AlertDescription) or CRYPTO_BUFFER_EXCEEDED (RFC 9000 §20.1)
+root	tls::allowed_step_err	8ac37e0d051e8aa6764b711dab9902fbacd1b1711282df8db95edaa6f02c4434
+root	tls::allowed_flight_err	da0e4d86fb1e37c1e430e3a71e08e183e20e8b6bf32445e5b59b5aac90cce051
+root	tls::allowed_negotiate_err	f496ffca52bf32238ab934c6429488ebe7e84a35745f64e7968cc5ae70ec708c
+root	tls::allowed_frame_err	277d59e4eae6f77df381e74a879c673be0d0a9a52c61b292a520a540b45e18d0
