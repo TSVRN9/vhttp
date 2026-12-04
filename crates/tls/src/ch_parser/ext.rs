@@ -8,6 +8,8 @@ use super::sn::*;
 use super::sums::*;
 #[allow(unused_imports)]
 use crate::ch_machine::*;
+#[allow(unused_imports)]
+use crate::ch_ext::*;
 use crate::codes::*;
 use vstd::prelude::*;
 
@@ -1449,6 +1451,66 @@ impl XExt {
             None => true,
         };
         al || sn || tp
+    }
+}
+
+
+/// CH1's kept fields equal the accepted bodies' results (the lists, alpn, host name, transport parameters).
+pub open spec fn ext_kept(m: Map<u16, BodyS>, k: &ChKept) -> bool {
+    &&& (l16_of(EXT_SUPPORTED_VERSIONS, slot(m, EXT_SUPPORTED_VERSIONS)) matches Some(Some(l)) ==> u16s(k.bytes(F_SV as int)) == l)
+    &&& (l16_of(EXT_SIGNATURE_ALGORITHMS, slot(m, EXT_SIGNATURE_ALGORITHMS)) matches Some(Some(l)) ==> u16s(k.bytes(F_SA as int)) == l)
+    &&& (l16_of(EXT_SUPPORTED_GROUPS, slot(m, EXT_SUPPORTED_GROUPS)) matches Some(Some(l)) ==> k.on(F_SG as int) && u16s(k.bytes(F_SG as int)) == l)
+    &&& (slot(m, EXT_SUPPORTED_GROUPS) is None ==> !k.on(F_SG as int))
+    &&& (l16_of(EXT_SIGNATURE_ALGORITHMS_CERT, slot(m, EXT_SIGNATURE_ALGORITHMS_CERT)) matches Some(Some(l)) ==> k.on(F_SC as int) && u16s(k.bytes(F_SC as int)) == l)
+    &&& (slot(m, EXT_SIGNATURE_ALGORITHMS_CERT) is None ==> !k.on(F_SC as int))
+    &&& (alpn_of(slot(m, EXT_ALPN)) matches Some(Some(l)) ==> k.on(F_AL as int) && rfc_alpn(k.bytes(F_AL as int)) == Some(l))
+    &&& (slot(m, EXT_ALPN) is None ==> !k.on(F_AL as int))
+    &&& (sn_of(slot(m, EXT_SERVER_NAME)) matches Some(Some(h)) ==> (h is Some ==> k.on(F_SN as int) && k.bytes(F_SN as int) == h->Some_0)
+        && (h is None ==> !k.on(F_SN as int)))
+    &&& (slot(m, EXT_SERVER_NAME) is None ==> !k.on(F_SN as int))
+    &&& (tp_of(slot(m, EXT_QUIC_TRANSPORT_PARAMETERS)) matches Some(r) ==> k.on(F_TP as int) && k.bytes(F_TP as int) == r)
+}
+
+impl XExt {
+    /// A u16 body's kept bytes spell its list.
+    proof fn lemma_kept_l16(&self, k: &ChKept, tag: u8)
+        requires
+            self.wf(), self.at_end(), self.keeps, self.wf_k(k), k.wf(), tag == T_SV || tag == T_SA || tag == T_SG || tag == T_SC,
+        ensures
+            k.on(tag_fld(tag)) == (self.slot_v(tag) is Some),
+            self.slot_v(tag) matches Some(BodyS::L16(_, u)) ==> (l16_result(2, l16_ce(tag_ty(tag)), u) matches Some(l) ==> k.on(tag_fld(tag)) && u16s(k.bytes(tag_fld(tag))) == l),
+    {
+        assert(self.wf_a());
+        assert(self.ct == 0);
+        lemma_k_at(self, k, tag);
+        assert(self.slot_wf(tag));
+        if let Some(BodyS::L16(_, u)) = self.slot_v(tag) {
+            if tag == T_SV { self.sv->Some_0.lemma_list(); lemma_u16s_run(self.sv->Some_0.cont@); }
+            if tag == T_SA { self.sa->Some_0.lemma_list(); lemma_u16s_run(self.sa->Some_0.cont@); }
+            if tag == T_SG { self.sg->Some_0.lemma_list(); lemma_u16s_run(self.sg->Some_0.cont@); }
+            if tag == T_SC { self.sc->Some_0.lemma_list(); lemma_u16s_run(self.sc->Some_0.cont@); }
+        }
+    }
+
+    pub proof fn lemma_kept_ext(&self, k: &ChKept)
+        requires self.wf(), self.at_end(), self.keeps, self.wf_k(k), k.wf(),
+        ensures ext_kept(self.bodies@, k),
+    {
+        assert(self.wf_a());
+        assert(self.ct == 0);
+        lemma_tag_inv();
+        self.lemma_slot_body(T_SV); self.lemma_slot_body(T_SA); self.lemma_slot_body(T_SG); self.lemma_slot_body(T_SC);
+        self.lemma_slot_body(T_AL); self.lemma_slot_body(T_SN); self.lemma_slot_body(T_TP);
+        self.lemma_kept_l16(k, T_SV); self.lemma_kept_l16(k, T_SA); self.lemma_kept_l16(k, T_SG); self.lemma_kept_l16(k, T_SC);
+        assert(self.slot_wf(T_AL) && self.slot_wf(T_SN) && self.slot_wf(T_TP));
+        lemma_k_at(self, k, T_AL); lemma_k_at(self, k, T_SN); lemma_k_at(self, k, T_TP);
+        if let Some(x) = &self.al { x.lemma_raw(); }
+        if let Some(x) = &self.sn { if snl_ok(x@.l) { x.lemma_kc(); } }
+        assert(tag_ty(T_SV) == EXT_SUPPORTED_VERSIONS && tag_ty(T_SA) == EXT_SIGNATURE_ALGORITHMS);
+        assert(tag_ty(T_SG) == EXT_SUPPORTED_GROUPS && tag_ty(T_SC) == EXT_SIGNATURE_ALGORITHMS_CERT);
+        assert(tag_ty(T_AL) == EXT_ALPN && tag_ty(T_SN) == EXT_SERVER_NAME && tag_ty(T_TP) == EXT_QUIC_TRANSPORT_PARAMETERS);
+        assert(tag_fld(T_SV) == F_SV as int && tag_fld(T_SA) == F_SA as int && tag_fld(T_SG) == F_SG as int && tag_fld(T_SC) == F_SC as int);
+        assert(tag_fld(T_AL) == F_AL as int && tag_fld(T_SN) == F_SN as int && tag_fld(T_TP) == F_TP as int);
     }
 }
 

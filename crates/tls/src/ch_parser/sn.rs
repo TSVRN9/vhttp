@@ -139,6 +139,11 @@ impl XSn {
         ensures r.wf(), r@ == sn_init(rf), r.l.kc@ == Seq::<u8>::empty(),
     { XSn { v: XVc::new(), l: XSnl::new(Ghost(rf)) } }
 
+    pub proof fn lemma_kc(&self)
+        requires self.wf(), snl_ok(self@.l),
+        ensures self.l.kc@ == host_or(self@.l.host),
+    {}
+
     pub fn has_host(&self) -> (r: bool)
         requires self.wf(),
         ensures r == (self@.l.host is Some),

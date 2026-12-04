@@ -135,6 +135,17 @@ impl ChParser {
     {
         self.c.finish(ch1)
     }
+
+    /// A keeping parser's kept fields, once its ClientHello is accepted.
+    pub fn kept(&self) -> (r: &ChKept)
+        requires self.wf(), self.keeps(),
+        ensures r.wf(), ch_result(self.view()) is Ok ==> r.view() == ch_kept(self.view()),
+    {
+        proof {
+            if ch_result(self.c@) is Ok { self.c.lemma_kept(&self.kept); }
+        }
+        &self.kept
+    }
 }
 
 proof fn kept_cap_facts()

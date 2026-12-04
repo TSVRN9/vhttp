@@ -86,6 +86,11 @@ impl XL16 {
         XL16 { p: Ghost(p), tgt, use_tab, v: XVc::new(), u: XU16::new(), sm: XLSum::new(), cont: Ghost(Seq::empty()) }
     }
 
+    pub proof fn lemma_list(&self)
+        requires self.wf(),
+        ensures self@.u == u16_run(u16_init(), self.cont@),
+    {}
+
     /// `l16_result(2, ce, _)` is `Some`, for a body whose length prefix is `w` bytes.
     pub fn ok(&self, w: u32, ce: u32) -> (r: bool)
         requires self.wf(), 1 <= w <= 2, w as nat == len_width(ce as nat),

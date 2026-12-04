@@ -7,6 +7,8 @@ use super::leaf::*;
 use super::out::*;
 use super::sums::*;
 #[allow(unused_imports)]
+use crate::ch_ext::*;
+#[allow(unused_imports)]
 use crate::ch_machine::*;
 use crate::codes::*;
 #[allow(unused_imports)]
@@ -85,6 +87,8 @@ impl XChS {
         &&& (1 <= self.ph <= 3 && self.v@.k >= ph_w(self.ph as nat)) ==> ph_len_ok(self.ph as nat, self.v@.n)
         &&& self.ph < 2 ==> self.cs@ == u16_init() && self.cscont@ == Seq::<u8>::empty()
         &&& self.ph >= 2 ==> self.cs@ == u16_run(u16_init(), self.cscont@)
+        &&& self.ph == 2 ==> self.cscont@.len() == (if self.v@.k >= 2 { mn((self.v@.k - 2) as nat, self.v@.n) } else { 0 })
+        &&& self.ph >= 3 ==> self.cscont@.len() % 2 == 0
         &&& self.csm@ == lsum_fold(cs_lp(self.ch1@), self.cs@.list)
         &&& self.rnd@ == cm_fold(rf_rnd(self.ch1@), tail2(self.pre@))
         &&& self.sidc@ == cm_fold(rf_sid(self.ch1@), if self.ph == 1 { self.raw@ } else if self.ph >= 2 { self.sid@ } else { Seq::empty() })
@@ -313,6 +317,8 @@ impl XChS {
             assert(self.ph == 2 ==> self.v@.n < 0x1_0000);
             assert(self.ph < 2 ==> self.cs@ == u16_init() && self.cscont@ == Seq::<u8>::empty());
             assert(self.ph >= 2 ==> self.cs@ == u16_run(u16_init(), self.cscont@));
+            assert(self.ph == 2 ==> self.cscont@.len() == (if self.v@.k >= 2 { mn((self.v@.k - 2) as nat, self.v@.n) } else { 0 }));
+            assert(self.ph >= 3 ==> self.cscont@.len() % 2 == 0);
             assert(self.csm@ == lsum_fold(cs_lp(self.ch1@), self.cs@.list));
             assert(self.rnd@ == cm_fold(rf_rnd(self.ch1@), tail2(self.pre@)));
             assert(self.sidc@ == cm_fold(rf_sid(self.ch1@), if self.ph == 1 { self.raw@ } else if self.ph >= 2 { self.sid@ } else { Seq::empty() }));
@@ -575,6 +581,43 @@ impl XChS {
         let rest = self.xl.cmp_rest(c);
         proof { assert(self.pre@.subrange(2, 34) =~= tail2(self.pre@)); }
         rnd || sid || cs || l || rest
+    }
+}
+
+
+impl XChS {
+    /// An accepted ClientHello's kept copy is `ch_kept`.
+    pub proof fn lemma_kept(&self, k: &ChKept)
+        requires self.wf(), self.wf_c(k), k.wf(), self.keeps, ch_result(self@) is Ok,
+        ensures k.view() == ch_kept(self@),
+    {
+        let s = self@;
+        assert(ch_fields_ok(s));
+        assert(self.ph == 4 && !self.bad);
+        assert(self.xv@.k == 0 ==> self.xl@ == extl_init());
+        assert(self.xl.at_end());
+        assert(self.xl.wf_k(k));
+        self.xl.lemma_kept_ext(k);
+        k.lemma_view();
+        lemma_u16_inv(self.cscont@);
+        lemma_u16s_run(self.cscont@);
+        assert(self.cs@.list == u16s(self.cscont@));
+        assert(self.pre@.subrange(2, 34) =~= tail2(self.pre@));
+        let i = ch_in_mach(s);
+        assert(ch_result(s) == ch_pick(i));
+        let c = ch_pick(i)->Ok_0;
+        let v = k.view();
+        assert(v.random == c.random);
+        assert(v.legacy_session_id == c.legacy_session_id);
+        assert(v.cipher_suites == c.cipher_suites);
+        assert(v.versions == c.versions);
+        assert(v.groups == c.groups);
+        assert(v.sig_algs == c.sig_algs);
+        assert(v.sig_algs_cert == c.sig_algs_cert);
+        assert(v.alpn == c.alpn);
+        assert(v.server_name == c.server_name);
+        assert(v.transport_params == c.transport_params);
+        assert(k.view() =~= kept_of(c));
     }
 }
 

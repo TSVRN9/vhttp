@@ -49,6 +49,17 @@ pub open spec fn kv_al(k: ChKeptView) -> Seq<u8> {
     match k.alpn { Some(l) => alpn_bytes(l), None => Seq::empty() }
 }
 
+/// A complete u16 byte string parses to exactly `u16s` of it.
+pub proof fn lemma_u16s_run(c: Seq<u8>)
+    ensures !u16_run(u16_init(), c).odd ==> u16_run(u16_init(), c).list == u16s(c),
+{
+    lemma_u16_inv(c);
+    let r = u16_run(u16_init(), c);
+    if !r.odd {
+        assert(r.list =~= u16s(c));
+    }
+}
+
 pub struct ChKept {
     buf: CapVec<u8>,
     f: [Fld; 10],
@@ -276,6 +287,7 @@ impl ChKept {
             (self.view().groups is Some) == self.on(F_SG as int),
             (self.view().sig_algs_cert is Some) == self.on(F_SC as int),
             (self.view().alpn is Some) == self.on(F_AL as int),
+            self.on(F_AL as int) ==> self.view().alpn == rfc_alpn(self.bytes(F_AL as int)),
             (self.view().server_name is Some) == self.on(F_SN as int),
     {
         if self.on(F_AL as int) {
