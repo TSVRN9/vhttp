@@ -642,9 +642,9 @@ pub open spec fn c_section_drop() -> nat {
 
 /// A decoded field section: its bytes in the arena, a record per line, and the first `content-length`'s value.
 pub struct Section {
-    arena: Arena,
-    recs: Chunks<LineRec>,
-    cl: Option<u64>,
+    pub(crate) arena: Arena,
+    pub(crate) recs: Chunks<LineRec>,
+    pub(crate) cl: Option<u64>,
 }
 
 impl View for Section {
@@ -703,6 +703,38 @@ impl Section {
             r == self@.len(),
     {
         self.recs.len()
+    }
+
+    /// No lines, no allocation.
+    pub fn new() -> (r: Section)
+        ensures
+            r.wf(),
+            r@ == Seq::<(Seq<u8>, Seq<u8>)>::empty(),
+            r.bytes() == 0,
+    {
+        let r = Section { arena: Arena::new(), recs: Chunks::new(), cl: None };
+        assert(r@ =~= Seq::<(Seq<u8>, Seq<u8>)>::empty());
+        r
+    }
+
+    /// Byte `j` of line `i`'s value, O(1).
+    pub fn value_byte(&self, i: usize, j: usize) -> (r: u8)
+        requires
+            self.wf(),
+            i < self@.len(),
+            j < self@[i as int].1.len(),
+        ensures
+            r == self@[i as int].1[j as int],
+    {
+        let rec = self.recs.get(i);
+        proof {
+            assert(rec_ok(self.arena@.len(), self.recs@[i as int]));
+        }
+        if rec.kind == 2 {
+            static_entry(rec.sidx as u64).unwrap().1[j]
+        } else {
+            self.arena.get(rec.at as usize + rec.nlen as usize + j)
+        }
     }
 
     /// Line `i`'s summary, O(1).

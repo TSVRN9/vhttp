@@ -360,7 +360,7 @@ pub open spec fn rfc_decode_field_section_bounded(b: Seq<u8>, budget: u64) -> Re
 // Lemmas
 // =============================================================================
 
-proof fn lemma_string_consumed(n: u8, b: Seq<u8>)
+pub(crate) proof fn lemma_string_consumed(n: u8, b: Seq<u8>)
     ensures
         rfc_string(n, b) matches Some((_, c)) ==> 1 <= c <= b.len(),
 {
@@ -384,7 +384,7 @@ pub(crate) proof fn lemma_field_line_consumed(b: Seq<u8>)
     }
 }
 
-proof fn lemma_string_append(n: u8, b: Seq<u8>, t: Seq<u8>)
+pub(crate) proof fn lemma_string_append(n: u8, b: Seq<u8>, t: Seq<u8>)
     requires
         rfc_string(n, b) is Some,
     ensures
@@ -400,7 +400,7 @@ proof fn lemma_string_append(n: u8, b: Seq<u8>, t: Seq<u8>)
     }
 }
 
-proof fn lemma_field_line_append(b: Seq<u8>, t: Seq<u8>)
+pub(crate) proof fn lemma_field_line_append(b: Seq<u8>, t: Seq<u8>)
     requires
         b.len() > 0,
         rfc_field_line(b) is Some,

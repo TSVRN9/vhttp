@@ -1255,4 +1255,556 @@ pub fn huffman_decode(input: &[u8]) -> (r: Option<Vec<u8>>)
     huffman_decode_w(input).0
 }
 
+// =============================================================================
+// The resumable machine (F-H3-H31A): the string's bytes arrive across calls, one bit per step, `acc`/`len` persisted
+// =============================================================================
+
+/// The machine's state: the pending code bits (`acc`, `len`), whether they are all ones, `ok` (false once no byte
+/// string can decode: a 30-bit miss), and the bytes decoded so far.
+pub struct HufS {
+    pub acc: u32,
+    pub len: u32,
+    pub ones: bool,
+    pub ok: bool,
+    pub out: Seq<u8>,
+}
+
+pub open spec fn huf_init() -> HufS {
+    HufS { acc: 0, len: 0, ones: true, ok: true, out: Seq::empty() }
+}
+
+/// The byte whose code is (acc, len), if any.
+pub open spec fn huf_sym(acc: u32, len: nat) -> Option<u8> {
+    if exists|c: u8| spec_huff_code(c as nat) == (acc, len) {
+        Some(choose|c: u8| spec_huff_code(c as nat) == (acc, len))
+    } else {
+        None
+    }
+}
+
+/// One bit, as `feed_bit` does: a stopped machine (`!ok`) stays as it is.
+pub open spec fn huf_bit(h: HufS, bit: bool) -> HufS {
+    if !h.ok {
+        h
+    } else {
+        let acc2 = (2 * h.acc + (if bit { 1u32 } else { 0u32 })) as u32;
+        let len2 = (h.len + 1) as u32;
+        match huf_sym(acc2, len2 as nat) {
+            Some(c) => HufS { acc: 0, len: 0, ones: true, ok: true, out: h.out.push(c) },
+            None => HufS { acc: acc2, len: len2, ones: h.ones && bit, ok: len2 < 30, out: h.out },
+        }
+    }
+}
+
+/// Bit j (0 = most significant) of b.
+pub open spec fn byte_bit(b: u8, j: nat) -> bool {
+    (b >> ((7 - j) as u8)) & 1u8 == 1u8
+}
+
+/// The first `n` bits of `b`, fed in order.
+pub open spec fn huf_bits_n(h: HufS, b: u8, n: nat) -> HufS
+    decreases n,
+{
+    if n == 0 {
+        h
+    } else {
+        huf_bit(huf_bits_n(h, b, (n - 1) as nat), byte_bit(b, (n - 1) as nat))
+    }
+}
+
+/// One byte: its 8 bits, most significant first.
+pub open spec fn huf_byte(h: HufS, b: u8) -> HufS {
+    huf_bits_n(h, b, 8)
+}
+
+/// Bytes `q`, by `drop_last` recursion.
+pub open spec fn huf_run(h: HufS, q: Seq<u8>) -> HufS
+    decreases q.len(),
+{
+    if q.len() == 0 {
+        h
+    } else {
+        huf_byte(huf_run(h, q.drop_last()), q.last())
+    }
+}
+
+/// The string may end here: no stop, at most 7 pending bits, all ones (EOS's prefix).
+pub open spec fn huf_done(h: HufS) -> bool {
+    h.ok && h.len <= 7 && h.ones
+}
+
+/// A bit string fed bit by bit.
+spec fn huf_bits(h: HufS, bs: Seq<bool>) -> HufS
+    decreases bs.len(),
+{
+    if bs.len() == 0 {
+        h
+    } else {
+        huf_bit(huf_bits(h, bs.drop_last()), bs.last())
+    }
+}
+
+spec fn byte_bits(b: u8) -> Seq<bool> {
+    Seq::new(8, |j: int| byte_bit(b, j as nat))
+}
+
+proof fn lemma_fold_n(h: HufS, s: Seq<bool>, b: u8, n: nat)
+    requires
+        n <= 8,
+    ensures
+        huf_bits(h, s + byte_bits(b).take(n as int)) == huf_bits_n(huf_bits(h, s), b, n),
+    decreases n,
+{
+    if n == 0 {
+        assert(s + byte_bits(b).take(0) =~= s);
+    } else {
+        lemma_fold_n(h, s, b, (n - 1) as nat);
+        let t = s + byte_bits(b).take(n as int);
+        assert(t.drop_last() =~= s + byte_bits(b).take(n - 1));
+        assert(t.last() == byte_bit(b, (n - 1) as nat));
+    }
+}
+
+proof fn lemma_bytes_bits_push(q: Seq<u8>)
+    requires
+        q.len() > 0,
+    ensures
+        bytes_to_bits(q) =~= bytes_to_bits(q.drop_last()) + byte_bits(q.last()),
+{
+    let n = q.len() as int;
+    let l = bytes_to_bits(q);
+    let r = bytes_to_bits(q.drop_last()) + byte_bits(q.last());
+    assert(l.len() == 8 * n);
+    assert(r.len() == 8 * n);
+    assert forall|t: int| 0 <= t < 8 * n implies l[t] == r[t] by {
+        if t < 8 * (n - 1) {
+            assert(q.drop_last()[t / 8] == q[t / 8]);
+        } else {
+            assert(t / 8 == n - 1) by (nonlinear_arith)
+                requires 8 * (n - 1) <= t < 8 * n;
+            assert(t % 8 == t - 8 * (n - 1)) by (nonlinear_arith)
+                requires 8 * (n - 1) <= t < 8 * n;
+        }
+    }
+}
+
+proof fn lemma_run_bits(h: HufS, q: Seq<u8>)
+    ensures
+        huf_run(h, q) == huf_bits(h, bytes_to_bits(q)),
+    decreases q.len(),
+{
+    if q.len() == 0 {
+        assert(bytes_to_bits(q) =~= Seq::<bool>::empty());
+    } else {
+        lemma_run_bits(h, q.drop_last());
+        lemma_bytes_bits_push(q);
+        lemma_fold_n(h, bytes_to_bits(q.drop_last()), q.last(), 8);
+        assert(byte_bits(q.last()).take(8) =~= byte_bits(q.last()));
+    }
+}
+
+/// `huf_bit`'s step, as `feed_bit` proves it: the machine tracks `state_ok` against the full bit string.
+proof fn lemma_huf_step(bits: Seq<bool>, t: int, h: HufS)
+    requires
+        0 <= t < bits.len(),
+        h.ok ==> state_ok(bits, t, h.out, h.acc, h.len, h.ones),
+        !h.ok ==> !decodable(Seq::empty(), bits),
+    ensures
+        huf_bit(h, bits[t]).ok ==> ({
+            let h2 = huf_bit(h, bits[t]);
+            state_ok(bits, t + 1, h2.out, h2.acc, h2.len, h2.ones)
+        }),
+        !huf_bit(h, bits[t]).ok ==> !decodable(Seq::empty(), bits),
+{
+    if h.ok {
+        let bit = bits[t];
+        let p = bits_of(h.acc as nat, h.len as nat);
+        let q = p.push(bit);
+        let rem = bits.subrange(t + 1, bits.len() as int);
+        let acc2 = (2 * h.acc + (if bit { 1u32 } else { 0u32 })) as u32;
+        let len2 = (h.len + 1) as u32;
+        assert(bits.subrange(t, bits.len() as int) =~= seq![bit] + rem);
+        assert(bits.subrange(0, t + 1) =~= bits.subrange(0, t).push(bit));
+        assert(encode_bits(h.out) + q =~= (encode_bits(h.out) + p).push(bit));
+        lemma_pow2_unfold(h.len as nat + 1);
+        if h.len < 29 {
+            lemma_pow2_strictly_increases(h.len as nat, 29);
+        }
+        lemma2_to64();
+        lemma_bits_of_len(h.acc as nat, h.len as nat);
+        if p == ones(h.len as nat) && bit {
+            assert(q =~= ones(h.len as nat + 1));
+        }
+        if q == ones(h.len as nat + 1) {
+            assert(p =~= ones(h.len as nat)) by {
+                assert(forall|i: int| 0 <= i < p.len() ==> p[i] == q[i]);
+            }
+            assert(q[p.len() as int] == bit);
+        }
+        let x = acc2 as nat;
+        assert(x / 2 == h.acc as nat && (x % 2 == 1) == bit);
+        assert(bits_of(x, len2 as nat) == q);
+        assert(x < pow2(len2 as nat));
+        match huf_sym(acc2, len2 as nat) {
+            Some(c) => {
+                assert(spec_huff_code(c as nat) == (acc2, len2 as nat));
+                assert(code_bits(c as nat) == q);
+                lemma_encode_push(h.out, c);
+                lemma_no_code_prefix_empty();
+                if decodable(Seq::empty(), bits) {
+                    lemma_step_hit(p, bit, rem, c as nat);
+                }
+                assert(bits_of(0, 0) =~= Seq::<bool>::empty());
+                assert(bits_of(0, 0) =~= ones(0));
+                assert(bits.subrange(0, t + 1) =~= encode_bits(h.out.push(c)) + bits_of(0, 0));
+                assert(Seq::<bool>::empty() == bits_of(0, 0));
+            },
+            None => {
+                assert forall|a: nat| a < 256 implies code_bits(a) != q by {
+                    lemma_sym_ok(a);
+                    lemma_bits_of_len(spec_huff_code(a).0 as nat, spec_huff_code(a).1);
+                    lemma_bits_of_len(x, len2 as nat);
+                    if code_bits(a) == q {
+                        lemma_bits_of_inj(spec_huff_code(a).0 as nat, x, len2 as nat);
+                        assert(spec_huff_code((a as u8) as nat) == (acc2, len2 as nat));
+                    }
+                }
+                lemma_no_code_prefix_push(p, bit);
+                if decodable(Seq::empty(), bits) {
+                    lemma_step_miss(p, bit, rem);
+                }
+            },
+        }
+    }
+}
+
+/// After `t` bits of `bits`: `state_ok` while running, no decoding once stopped.
+proof fn lemma_huf_inv(bits: Seq<bool>, t: int)
+    requires
+        0 <= t <= bits.len(),
+    ensures
+        huf_bits(huf_init(), bits.take(t)).ok ==> ({
+            let h = huf_bits(huf_init(), bits.take(t));
+            state_ok(bits, t, h.out, h.acc, h.len, h.ones)
+        }),
+        !huf_bits(huf_init(), bits.take(t)).ok ==> !decodable(Seq::empty(), bits),
+    decreases t,
+{
+    if t == 0 {
+        lemma2_to64();
+        lemma_no_code_prefix_empty();
+        assert(bits.take(0) =~= Seq::<bool>::empty());
+        assert(bits.subrange(0, 0) =~= encode_bits(Seq::<u8>::empty()) + bits_of(0, 0));
+        assert(bits_of(0, 0) =~= ones(0));
+        assert(bits.subrange(0, bits.len() as int) =~= bits);
+        assert(bits_of(0, 0) + bits =~= bits);
+        assert(bits.subrange(0, 0).len() == 0);
+    } else {
+        lemma_huf_inv(bits, t - 1);
+        let prev = huf_bits(huf_init(), bits.take(t - 1));
+        assert(bits.take(t).drop_last() =~= bits.take(t - 1));
+        assert(bits.take(t).last() == bits[t - 1]);
+        lemma_huf_step(bits, t - 1, prev);
+    }
+}
+
+/// The unit theorem (9b5 D3).
+pub proof fn theorem_huf(raw: Seq<u8>)
+    ensures
+        huf_done(huf_run(huf_init(), raw)) == exists|x: Seq<u8>| rfc_huffman_decodes(raw, x),
+        huf_done(huf_run(huf_init(), raw)) ==> rfc_huffman_decodes(
+            raw,
+            huf_run(huf_init(), raw).out,
+        ),
+{
+    let bits = bytes_to_bits(raw);
+    lemma_run_bits(huf_init(), raw);
+    assert(bits.take(bits.len() as int) =~= bits);
+    lemma_huf_inv(bits, bits.len() as int);
+    let h = huf_run(huf_init(), raw);
+    if h.ok {
+        let p = bits_of(h.acc as nat, h.len as nat);
+        lemma_bits_of_len(h.acc as nat, h.len as nat);
+        assert(bits.subrange(0, bits.len() as int) =~= bits);
+        assert(bits.subrange(bits.len() as int, bits.len() as int) =~= Seq::<bool>::empty());
+        assert(p + Seq::<bool>::empty() =~= p);
+        assert(decodable(Seq::empty(), bits) ==> decodable(p, Seq::<bool>::empty()));
+        if h.len <= 7 && h.ones {
+            assert(bits == encode_bits(h.out) + ones(h.len as nat));
+            assert(rfc_huffman_decodes(raw, h.out));
+        }
+        if exists|x: Seq<u8>| rfc_huffman_decodes(raw, x) {
+            let x = choose|x: Seq<u8>| rfc_huffman_decodes(raw, x);
+            lemma_decodes_imp(raw, x);
+            lemma_final(p);
+            assert(p == ones(p.len()));
+            assert(h.ones == (p == ones(h.len as nat)));
+            assert(h.len <= 7 && h.ones);
+        }
+    } else if exists|x: Seq<u8>| rfc_huffman_decodes(raw, x) {
+        let x = choose|x: Seq<u8>| rfc_huffman_decodes(raw, x);
+        lemma_decodes_imp(raw, x);
+    }
+}
+
+/// What a reachable state satisfies: while running, the pending code is short and `acc` fits it.
+pub open spec fn huf_wf(h: HufS) -> bool {
+    h.ok ==> (h.len < 30 && (h.acc as nat) < pow2(h.len as nat))
+}
+
+proof fn lemma_huf_wf_bit(h: HufS, bit: bool)
+    requires
+        huf_wf(h),
+    ensures
+        huf_wf(huf_bit(h, bit)),
+{
+    if h.ok {
+        let acc2 = (2 * h.acc + (if bit { 1u32 } else { 0u32 })) as u32;
+        let len2 = (h.len + 1) as u32;
+        lemma_pow2_unfold(h.len as nat + 1);
+        if h.len < 29 {
+            lemma_pow2_strictly_increases(h.len as nat, 29);
+        }
+        lemma2_to64();
+        if huf_sym(acc2, len2 as nat) is Some {
+        } else {
+            assert((acc2 as nat) < pow2(len2 as nat));
+        }
+    }
+}
+
+proof fn lemma_huf_wf_n(h: HufS, b: u8, n: nat)
+    requires
+        huf_wf(h),
+    ensures
+        huf_wf(huf_bits_n(h, b, n)),
+    decreases n,
+{
+    if n > 0 {
+        lemma_huf_wf_n(h, b, (n - 1) as nat);
+        lemma_huf_wf_bit(huf_bits_n(h, b, (n - 1) as nat), byte_bit(b, (n - 1) as nat));
+    }
+}
+
+pub proof fn lemma_huf_wf(h: HufS, q: Seq<u8>)
+    requires
+        huf_wf(h),
+    ensures
+        huf_wf(huf_run(h, q)),
+    decreases q.len(),
+{
+    if q.len() > 0 {
+        lemma_huf_wf(h, q.drop_last());
+        lemma_huf_wf_n(huf_run(h, q.drop_last()), q.last(), 8);
+    }
+}
+
+proof fn lemma_huf_wf_init()
+    ensures
+        huf_wf(huf_init()),
+{
+    lemma2_to64();
+}
+
+/// The exec state (its decoded bytes go to the caller).
+pub struct HufDec {
+    pub acc: u32,
+    pub len: u32,
+    pub ones: bool,
+    pub ok: bool,
+}
+
+pub open spec fn huf_of(d: HufDec, out: Seq<u8>) -> HufS {
+    HufS { acc: d.acc, len: d.len, ones: d.ones, ok: d.ok, out }
+}
+
+spec fn opt_seq(o: Option<u8>) -> Seq<u8> {
+    match o {
+        Some(c) => seq![c],
+        None => Seq::empty(),
+    }
+}
+
+pub fn huf_new() -> (r: HufDec)
+    ensures
+        huf_of(r, Seq::empty()) == huf_init(),
+{
+    proof {
+        lemma_huf_wf_init();
+    }
+    HufDec { acc: 0, len: 0, ones: true, ok: true }
+}
+
+/// The per-byte cost: 8 bit steps of 3 units (the step, the lookup, the emit), as `huffman_decode_w_b`'s per-bit charge.
+#[verifier::inline]
+pub open spec fn c_huf_byte() -> nat {
+    24
+}
+
+/// `r.0` decoded bytes, in `r.1`, `r.2`.
+pub open spec fn huf_emitted(r: (u8, u8, u8)) -> Seq<u8> {
+    if r.0 == 0 {
+        Seq::empty()
+    } else if r.0 == 1 {
+        seq![r.1]
+    } else {
+        seq![r.1, r.2]
+    }
+}
+
+/// One bit of the machine: the byte it completed, if any. A completed code has at least 5 bits.
+fn huf_step_bit(d: &mut HufDec, bit: bool, Ghost(out): Ghost<Seq<u8>>) -> (r: Option<u8>)
+    requires
+        huf_wf(huf_of(*old(d), out)),
+    ensures
+        huf_of(*final(d), out + opt_seq(r)) == huf_bit(huf_of(*old(d), out), bit),
+        huf_wf(huf_of(*final(d), out)),
+        r is Some ==> old(d).ok && old(d).len >= 4 && final(d).len == 0,
+        r is None && old(d).ok ==> final(d).len == old(d).len + 1,
+        !old(d).ok ==> *final(d) == *old(d) && r is None,
+{
+    if !d.ok {
+        proof {
+            assert(out + Seq::<u8>::empty() =~= out);
+        }
+        return None;
+    }
+    proof {
+        lemma_pow2_unfold(d.len as nat + 1);
+        if d.len < 29 {
+            lemma_pow2_strictly_increases(d.len as nat, 29);
+        }
+        lemma2_to64();
+        lemma_huf_wf_bit(huf_of(*d, out), bit);
+    }
+    let acc2 = d.acc * 2 + if bit { 1 } else { 0 };
+    let len2 = d.len + 1;
+    let sym = lookup(acc2, len2);
+    proof {
+        let h = huf_of(*d, out);
+        match sym {
+            Some(c) => {
+                assert(spec_huff_code(c as nat) == (acc2, len2 as nat));
+                let c2 = choose|c: u8| spec_huff_code(c as nat) == (acc2, len2 as nat);
+                lemma_sym_ok(c as nat);
+                lemma_sym_ok(c2 as nat);
+                lemma_bits_of_len(acc2 as nat, len2 as nat);
+                assert(code_bits(c as nat) == code_bits(c2 as nat));
+                lemma_code_inj(c as nat, c2 as nat);
+                lemma_code_len_ge5(c);
+                lemma_code_len(c as nat);
+                assert(huf_sym(acc2, len2 as nat) == Some(c));
+            },
+            None => {
+                assert(!exists|c: u8| spec_huff_code(c as nat) == (acc2, len2 as nat)) by {
+                    if exists|c: u8| spec_huff_code(c as nat) == (acc2, len2 as nat) {
+                        let c = choose|c: u8| spec_huff_code(c as nat) == (acc2, len2 as nat);
+                        assert(spec_huff_code(c as nat) == (acc2, len2 as nat));
+                    }
+                }
+            },
+        }
+    }
+    match sym {
+        Some(c) => {
+            *d = HufDec { acc: 0, len: 0, ones: true, ok: true };
+            proof {
+                assert(out + seq![c] =~= out.push(c));
+                lemma_huf_wf_init();
+            }
+            Some(c)
+        },
+        None => {
+            d.acc = acc2;
+            d.len = len2;
+            d.ones = d.ones && bit;
+            d.ok = len2 < 30;
+            proof {
+                assert(out + Seq::<u8>::empty() =~= out);
+            }
+            None
+        },
+    }
+}
+
+/// Feeds one byte: up to two decoded bytes come back (`r.0` of them, in `r.1`, `r.2`), every code being >= 5 bits.
+pub fn huf_feed_b(d: &mut HufDec, b: u8, Ghost(out): Ghost<Seq<u8>>, Tracked(bud): Tracked<&mut Budget>) -> (r: (
+    u8,
+    u8,
+    u8,
+))
+    requires
+        huf_wf(huf_of(*old(d), out)),
+        old(bud).n() >= c_huf_byte(),
+    ensures
+        r.0 <= 2,
+        huf_of(*final(d), out + huf_emitted(r)) == huf_byte(huf_of(*old(d), out), b),
+        old(bud).n() - final(bud).n() <= c_huf_byte(),
+{
+    let ghost h0 = huf_of(*d, out);
+    let ghost b0 = bud.n();
+    let mut n: u8 = 0;
+    let mut c1: u8 = 0;
+    let mut c2: u8 = 0;
+    let mut j: u8 = 0;
+    proof {
+        assert(out + huf_emitted((0u8, c1, c2)) =~= out);
+    }
+    while j < 8
+        invariant
+            j <= 8,
+            n <= 2,
+            huf_wf(huf_of(*d, out)),
+            huf_of(*d, out + huf_emitted((n, c1, c2))) == huf_bits_n(h0, b, j as nat),
+            n >= 1 ==> j + 4 >= d.len + 5 * n,
+            b0 == old(bud).n(),
+            b0 >= c_huf_byte(),
+            b0 - bud.n() <= 3 * j,
+        decreases 8 - j,
+    {
+        tick(Tracked(bud), 3);
+        let bit = (b >> (7 - j)) & 1 == 1;
+        let ghost so_far = out + huf_emitted((n, c1, c2));
+        let ghost len0 = d.len;
+        proof {
+            assert(huf_of(*d, so_far).ok == d.ok);
+        }
+        let s = huf_step_bit(d, bit, Ghost(so_far));
+        proof {
+            assert(huf_wf(huf_of(*d, so_far)));
+            lemma_huf_wf_bit(huf_bits_n(h0, b, j as nat), byte_bit(b, j as nat));
+        }
+        match s {
+            Some(c) => {
+                if n == 0 {
+                    c1 = c;
+                    n = 1;
+                } else if n == 1 {
+                    c2 = c;
+                    n = 2;
+                } else {
+                    proof {
+                        assert(false);
+                    }
+                }
+            },
+            None => {},
+        }
+        proof {
+            assert(huf_of(*d, out + huf_emitted((n, c1, c2))) == huf_bits_n(h0, b, (j + 1) as nat)) by {
+                assert(out + huf_emitted((n, c1, c2)) =~= so_far + opt_seq(s));
+            }
+        }
+        j += 1;
+    }
+    (n, c1, c2)
+}
+
+pub fn huf_is_done(d: &HufDec) -> (r: bool)
+    ensures
+        forall|out: Seq<u8>| r == huf_done(#[trigger] huf_of(*d, out)),
+{
+    d.ok && d.len <= 7 && d.ones
+}
+
 } // verus!
