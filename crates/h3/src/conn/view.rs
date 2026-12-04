@@ -196,4 +196,66 @@ pub proof fn lemma_view_on_stop_sending(
     lemma_view_frame(old, new, Some(id));
 }
 
+/// `start`'s ensures are `h3_step_start` over the view.
+pub proof fn lemma_view_start(old: H3Conn, new: H3Conn, o1: Seq<Output>)
+    requires
+        H3Conn::start_ensures_b(old, new, o1),
+    ensures
+        h3_step_start(old.spec_h3(), new.spec_h3(), Seq::empty(), o1),
+{
+    lemma_view_acc(old);
+    lemma_view_acc(new);
+    lemma_view_step(old, new, Seq::empty(), o1);
+    lemma_view_frame(old, new, None);
+    lemma_view_outs(old);
+}
+
+/// `shutdown`'s ensures are `h3_step_shutdown` over the view.
+pub proof fn lemma_view_shutdown(old: H3Conn, new: H3Conn, o1: Seq<Output>)
+    requires
+        H3Conn::shutdown_ensures_b(old, new, o1),
+    ensures
+        h3_step_shutdown(old.spec_h3(), new.spec_h3(), Seq::empty(), o1),
+{
+    lemma_view_acc(old);
+    lemma_view_acc(new);
+    lemma_view_step(old, new, Seq::empty(), o1);
+    lemma_view_frame(old, new, None);
+    lemma_view_outs(old);
+}
+
+/// `send_response`'s refusal clause over `H3Conn` is `allowed_h3_response_err` over the view.
+pub proof fn lemma_view_resp_err(c: H3Conn, id: u64, r: SpecResponse)
+    ensures
+        (c.closed() || !c.req_respondable(id) || !valid_response(r, c.req_state(id)->0.is_head)
+            || !fits_peer(c.peer_max_field_section(), fields_size(resp_fields(r)))
+            || crate::api::h3_resp_too_long(r)) ==> crate::api::allowed_h3_response_err(c.spec_h3(), id, r),
+{
+    lemma_view_acc(c);
+}
+
+/// `send_response`'s ensures are `h3_step_send_response` over the view, and its refusal clause over `H3Conn` is
+/// `allowed_h3_response_err` over the view.
+pub proof fn lemma_view_send_response(
+    old: H3Conn,
+    new: H3Conn,
+    id: u64,
+    resp: &Response,
+    o1: Seq<Output>,
+    r: Result<(), ()>,
+)
+    requires
+        H3Conn::send_response_ensures_b(old, new, id, resp, o1, r),
+    ensures
+        h3_step_send_response(old.spec_h3(), new.spec_h3(), id, resp@, Seq::empty(), o1, r),
+        (old.closed() || !old.req_respondable(id) || !valid_response(resp@, old.req_state(id)->0.is_head)
+            || !fits_peer(old.peer_max_field_section(), fields_size(resp_fields(resp@)))
+            || crate::api::h3_resp_too_long(resp@)) ==> crate::api::allowed_h3_response_err(old.spec_h3(), id, resp@),
+{
+    lemma_view_acc(old);
+    lemma_view_acc(new);
+    lemma_view_step(old, new, Seq::empty(), o1);
+    lemma_view_frame(old, new, Some(id));
+}
+
 } // verus!

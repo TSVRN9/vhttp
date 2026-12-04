@@ -138,6 +138,9 @@ call	h3::allowed_h3_response_err	h3::h3_resp_too_long	h3::resp_fields	the respon
 name	h3::allowed_h3_response_err	h3::allowed_h3_response_err	id	the request stream the response is sent on, send_response's stream_id at its one call site (RFC 9114 §4.1: a response on the same stream as the request)
 name	h3::allowed_h3_response_err	h3::h3_resp_too_long	r.headers	the response's header fields (RFC 9114 §4.3.2), whose count the exec encoder must index
 name	h3::allowed_h3_response_err	h3::h3_resp_too_long	r.body	the response's content, carried in one DATA frame whose length is a varint (RFC 9114 §7.2.1, RFC 9000 §16)
+call	h3::allowed_h3_response_err	h3::h3_resp_wire_over	h3::fields_size	a field section's size, RFC 9114 §4.2.2 (name, value and 32 per line), bounding the encoded HEADERS frame
+call	h3::allowed_h3_response_err	h3::h3_resp_wire_over	h3::resp_fields	the response's field section, :status first (RFC 9114 §4.3.2)
+name	h3::allowed_h3_response_err	h3::h3_resp_wire_over	r.body	the response's content, carried in one DATA frame (RFC 9114 §7.2.1); with the HEADERS frame it must fit in memory to be sent (RFC 9114 §4.1)
 call	quic::allowed_h3s_send_err	quic::allowed_h3s_send_err	h3::allowed_h3_response_err	h3's acceptance predicate for a refused response, its own root (RFC 9114 §4.1, §4.1.2, §4.2.2, RFC 9000 §10.2.1, §16)
 name	quic::allowed_h3s_send_err	quic::allowed_h3s_send_err	e	the refusal send_response returns, Busy or Rejected (RFC 9000 §4.1 for Busy's flow-controlled backlog)
 name	quic::allowed_h3s_send_err	quic::allowed_h3s_send_err	v.h3	the HTTP/3 connection's view, passed whole to h3's acceptance predicate (RFC 9114 §4.1)
@@ -149,6 +152,6 @@ name	tls::allowed_tls_err	tls::tls_cfg_ecdsa_only	cfg	the server's certificate c
 name	tls::allowed_tls_err	tls::tls_cfg_ecdsa_only	i	an index of the server's certificate chains (RFC 8446 §4.4.2)
 name	tls::allowed_tls_err	tls::tls_cfg_ecdsa_only	cfg[i].key	a chain's signing key, the key RFC 8446 §4.4.3's CertificateVerify is signed with
 root	tls::allowed_tls_err	62721fee05bdce5bcee122d11733c4b93d8d4cfdf7a5eeaeca38a5dc15960834
-root	h3::allowed_h3_response_err	c26116339112247648007540541ab4216f66b54b4ad123532f2235729d1d7631
-root	quic::allowed_h3s_send_err	ce7e4cce63a99f68f3d03d1809fed95a97a746a5767ab96d6e25e8505b216fbe
-root	quictls::allowed_qs_send_err	2f05f50b6a50b88cc4c57eb02c2df3e126380192d91c2199fa8c519a87eb55b4
+root	h3::allowed_h3_response_err	eef4cd3bbf1f013491245d0279ffcfdb0b51c85c5672b810da3f69a25d37b0ba
+root	quic::allowed_h3s_send_err	3780ae0bb62eaa641ff0ed80708f73f90d4393d21e468a546c798116317eb70e
+root	quictls::allowed_qs_send_err	3721b20e00cb123a6be284aef9d15e57ed93b627737793a537c4c87a1281d96f
