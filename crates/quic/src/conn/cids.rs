@@ -1572,7 +1572,7 @@ impl Connection {
             },
             old(self).routing_kept(*final(self), k, f@),
     {
-        proof { reveal(parts::wf_pieces); reveal(parts::wf_streams); reveal(parts::wf_pn); reveal(parts::wf_dcids); reveal(parts::wf_parts); }
+        proof { reveal(parts::wf_pieces); reveal(parts::wf_streams); reveal(parts::wf_dcids); reveal(parts::wf_parts); }
         proof {
             Connection::lemma_report_held(*old(self), k, f@);
         }
@@ -1591,7 +1591,69 @@ impl Connection {
                     s.on_frame_lost(f);
                 }
             },
-            Frame::Crypto { offset, data } => match k {
+            Frame::Crypto { .. } => {
+                self.lost_crypto(k, f);
+                return;
+            },
+            Frame::HandshakeDone => {
+                if !matches!(self.hs_done, HsDone::Acked) {
+                    self.hs_done = HsDone::Pending;
+                }
+            },
+            Frame::NewConnectionId { seq, .. } => self.local_cids.on_frame_lost(*seq),
+            Frame::RetireConnectionId(s) => self.peer_cids.retire_lost(*s),
+            _ => {},
+        }
+        proof {
+            Connection::lemma_report_conn(*old(self), *self, k, f@, np);
+        }
+        self.pend = Ghost(np);
+    }
+
+    /// `on_lost_frame` on a CRYPTO frame (split from it for the rlimit: no `wf_streams`/`wf_dcids` reveal here).
+    #[verifier::spinoff_prover]
+    pub(super) fn lost_crypto(&mut self, k: PacketKind, f: &Frame)
+        requires
+            old(self).wf(),
+            f@ is Crypto,
+            piece_of(f@) matches Some(key) ==> pend_of(old(self).pend@, k).count(key) > 0,
+        ensures
+            final(self).crypto_same(*old(self)),
+            final(self).wf(),
+            final(self).frames_kept_np(*old(self)),
+            final(self).pend@ == pend_with(old(self).pend@, k, pend_of(old(self).pend@, k).sub(ms_of(piece_of(f@)))),
+            final(self).paths == old(self).paths,
+            final(self).lc == old(self).lc,
+            final(self).clocks_kept(*old(self)),
+            final(self).hs_done == (if f@ is HandshakeDone && !(old(self).hs_done is Acked) {
+                HsDone::Pending
+            } else {
+                old(self).hs_done
+            }),
+            !(f@ is RetireConnectionId) ==> final(self).peer_cids == old(self).peer_cids,
+            f@ matches SpecFrame::RetireConnectionId(s) ==> old(self).peer_cids.retire_unacked_spec().contains(
+                s,
+            ) ==> final(self).peer_cids.retire_pending_spec() == old(
+                self,
+            ).peer_cids.retire_pending_spec().push(s),
+            !(f@ is NewConnectionId) ==> final(self).local_cids == old(self).local_cids,
+            f@ matches SpecFrame::NewConnectionId { seq, .. } ==> final(self).local_cids.pending_spec()
+                == if seq != 0 && local_has_seq(old(self).local_cids.active_spec(), seq) && !old(
+                self,
+            ).local_cids.pending_spec().contains(seq) {
+                old(self).local_cids.pending_spec().push(seq)
+            } else {
+                old(self).local_cids.pending_spec()
+            },
+            old(self).routing_kept(*final(self), k, f@),
+    {
+        proof { reveal(parts::wf_pieces); reveal(parts::wf_parts); }
+        proof {
+            Connection::lemma_report_held(*old(self), k, f@);
+        }
+        let ghost np = pend_with(old(self).pend@, k, pend_of(old(self).pend@, k).sub(ms_of(piece_of(f@))));
+        if let Frame::Crypto { offset, data } = f {
+            match k {
                 PacketKind::Initial => {
                     let ghost c = self.ctx_i;
                     proof {
@@ -1624,15 +1686,7 @@ impl Connection {
                     }
                 },
                 PacketKind::OneRtt => {},
-            },
-            Frame::HandshakeDone => {
-                if !matches!(self.hs_done, HsDone::Acked) {
-                    self.hs_done = HsDone::Pending;
-                }
-            },
-            Frame::NewConnectionId { seq, .. } => self.local_cids.on_frame_lost(*seq),
-            Frame::RetireConnectionId(s) => self.peer_cids.retire_lost(*s),
-            _ => {},
+            }
         }
         proof {
             Connection::lemma_report_conn(*old(self), *self, k, f@, np);
@@ -1885,6 +1939,7 @@ fn part_acked_b(p: &mut SendStream, off: u64, len: u64, fin: bool, Tracked(bud):
         final(p).td_nodes() == old(p).td_nodes(),
         final(p).td_window() == old(p).td_window(),
         final(p).wf(),
+        final(p).cap_spec() == old(p).cap_spec(),
         final(p).buffered_spec() <= old(p).buffered_spec(),
         final(p).held_spec() <= old(p).held_spec(),
         send_step_ok(old(p).state(), final(p).state()),

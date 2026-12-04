@@ -244,7 +244,7 @@ pub proof fn lemma_qs_cost_covers()
     lemma_h3s_cost_values();
     tls::api::lemma_tls_cost_values();
     crate::api::lemma_qs_cost_values();
-    assert(h3::api::cost_log2(0x200_0000) == 25) by (compute);
+    assert(h3::api::cost_log2(0x213_4000) == 25) by (compute);
 }
 
 /// T7 bottom-up: the connection's cap holds the glue's (its connection and h3 included), TLS's and its own (the

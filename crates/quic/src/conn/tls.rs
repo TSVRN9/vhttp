@@ -714,6 +714,8 @@ impl Connection {
             c1.ctx_h.wf(),
             c1.ctx_i.flight_spec() == c0.ctx_i.flight_spec(),
             c1.ctx_h.flight_spec() == c0.ctx_h.flight_spec(),
+            c1.ctx_i.cap_spec() == c0.ctx_i.cap_spec(),
+            c1.ctx_h.cap_spec() == c0.ctx_h.cap_spec(),
             c1.dead matches Some(d) ==> d.wf(),
             c1.dead is Some ==> c0.dead is Some,
         ensures
@@ -1817,6 +1819,18 @@ impl Connection {
             PacketKind::Handshake => self.ctx_h.cap_spec(),
             PacketKind::OneRtt => 0,
         }
+    }
+
+    /// A level's CRYPTO send queue capacity is at most `CRYPTO_SEND_CAP` (`wf_parts`'s `ctxs_done` keeps both
+    /// contexts' at it).
+    pub proof fn lemma_crypto_cap_le(&self, level: PacketKind)
+        requires
+            self.wf(),
+        ensures
+            self.crypto_cap_spec(level) <= crate::send_stream::CRYPTO_SEND_CAP,
+    {
+        reveal(parts::wf_parts);
+        lemma_ctx_both(*self);
     }
 
     /// `crypto_write` on the budget: the bytes' copy and the queue's allocation on the first write (`write_b`, R8;

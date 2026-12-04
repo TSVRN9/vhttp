@@ -37,7 +37,11 @@ block may hold no fn) and, since FD-7's template lane (scaffold T17A), in every 
 signature takes `Tracked<&mut Budget>` are skipped (9b4 Task 6a, narrowed by its review I1) but for one rule: such a fn
 calls no cost fn that does not take the Budget itself (its ghost cost would go unticked: call its budgeted `NAME_b`
 twin), unless that fn's ensures pin its cost to `== 0` or the call is UNTICKED_OK's (file, fn, callee): today only
-`on_frame_b`'s ACK branch, until QC-6 (carryover sc-qc6-ack-unticked); an entry no call matches fails. The rule is a sanity check accepted until this script is
+`on_frame_b`'s ACK branch, until QC-6 (carryover sc-qc6-ack-unticked); an entry no call matches fails. Nor does it call
+a fn NAME (cost fn or not) that has a budgeted `NAME_b` twin in a checked file (call the twin; L-QC2, RCA
+docs/rca/2026-12-03-conn-write-map-unticked.md), unless the call is TWIN_OTHER's (file, fn, callee): another type's
+fn of that name without a twin, named per entry (an entry no call matches, or whose target is missing or has a twin,
+fails). The rules are a sanity check accepted until this script is
 retired (coordinator, 2026-12-03); ctmir's cost_rel_mir owns the class (carryover sc-budget-unticked). Verus checks their cost bounds against their own ticks, so a deleted tick or a swapped callee fails there when the
 fn's cost ensures are exact (push_slice_b, take_front_b, drop_front_b), but not a budget-less non-cost callee or loop a
 budgeted fn reaches in general (carryover sc-budget-unticked, owner ctmir's `cost_rel_mir`). Every other byteq fn (the
@@ -80,7 +84,7 @@ PERFN = (['crates/quic/src/conn/%s.rs' % m for m in ('mod', 'accept', 'app', 'ci
 # (a conn.rs call that drops `Streams::on_frame_acked`'s or `deliver_some`'s cost fails), but their own bodies are not
 # checked: their fns share names with std and cost fns, so the name-matched rules would misfire inside them. The calls
 # between their fns are this gate's gap, named here: carryover cat-C15-semantic-cost (9b4, callees resolved by path).
-CALLEE_ONLY = ['crates/quic/src/streams/' + m + '.rs' for m in ('mod', 'map', 'recv', 'send', 'poll', 'acked', 'dead', 'test_support')] + [
+CALLEE_ONLY = ['crates/quic/src/streams/' + m + '.rs' for m in ('mod', 'map', 'emap', 'recv', 'send', 'poll', 'acked', 'dead', 'test_support')] + [
     'crates/quic/src/recv_stream.rs']
 # Cost fns whose match arms return a literal cost after a recursive arm's text (the literal-return rule's only
 # exemption, by (file, fn); an entry that no longer fires fails): their literal arms are cat-C15-semantic-cost's.
@@ -105,6 +109,34 @@ NOT_COSTS = {
 UNTICKED_OK = {
     ('crates/quic/src/conn/rx.rs', 'Connection::on_frame_b', 'on_ack_frame'),
 }
+
+# Calls in a budgeted fn that share the name of a fn with a budgeted `NAME_b` twin but are another type's fn, which has
+# no twin, by (file, fn, callee) -> (file, path) of the fn they are (it must exist and have no `_b` twin in its file).
+# Matched by name only (cat-C15-semantic-cost). An entry no call matches fails.
+TWIN_OTHER = {
+    ('crates/quic/src/conn/tls.rs', 'Connection::crypto_write_body_b', 'flush'): ('crates/quic/src/send_stream.rs', 'SendStream::flush'),
+}
+
+
+def twin_other_targets(root):
+    """Errors for TWIN_OTHER targets that are missing, or whose file holds their `_b` twin (then call the twin)."""
+    errs = []
+    for key, (tf, tp) in sorted(TWIN_OTHER.items()):
+        try:
+            st = acc.strip(open(os.path.join(root, tf), encoding='utf-8').read())
+        except OSError as e:
+            errs.append('%s: twin exemption for %s in %s: cannot read its target file %s: %s' % (key[0], key[2], key[1], tf, e))
+            continue
+        paths = set()
+        for m in re.finditer(r'(?<![A-Za-z0-9_])verus!\s*\{', st):
+            a = m.end() - 1
+            b = acc.match_brace(st, a)
+            paths |= {path[len(tf) + 2:] for path, ret, clauses, ex, k in acc.fns(st, a + 1, b - 1, tf) if ex}
+        if tp not in paths:
+            errs.append('%s: twin exemption for %s in %s: its target %s is not an exec fn of %s' % (key[0], key[2], key[1], tp, tf))
+        elif tp + '_b' in paths:
+            errs.append('%s: twin exemption for %s in %s: its target %s has a budgeted twin: call %s_b' % (key[0], key[2], key[1], tp, tp))
+    return errs
 
 
 def not_cost_targets(root):
@@ -252,7 +284,14 @@ def check(root):
         return bool(m) and re.search(r'(?:^|,)\s*%s@\s*==\s*0\s*(?:,|$)' % re.escape(m.group(1)), clauses, re.M) is not None
     budgeted |= {name for rel, s, fl in files for path, name, ret, clauses, k, end, e2 in fl
                  if cost_idx(ret) is not None and zero_cost(ret, clauses)}
+    # Fns with a budgeted `NAME_b` twin (any checked file): a budgeted caller calls the twin, whether or not NAME returns
+    # its cost (L-QC2: `send_room` and `flush` return none, so the rule above missed `stream_write_b`'s calls).
+    twinned = {name[:-2] for rel, s, fl in files for path, name, ret, clauses, k, end, e2 in fl
+               if name.endswith('_b') and BUDGET_PARAM in s[k:end]} - budgeted
+    tcall = re.compile(r'(?<![\w])(%s)\s*(?:::<[^>]*>\s*)?\(' % '|'.join(map(re.escape, sorted(twinned))))
+    twin_seen = set()
     errs += not_cost_targets(root)
+    errs += twin_other_targets(root)
     for rel, s, fl in files:
         if rel in CALLEE_ONLY: continue
         bq = any(rel.startswith(d + '/') for d in DIRS)
@@ -279,6 +318,13 @@ def check(root):
                         continue
                     errs.append('%s: %s takes the Budget but calls the cost fn %s, whose cost it cannot tick: call its budgeted twin'
                                 % (line(c.start()), path, c.group(1)))
+                for c in tcall.finditer(s, end, e2):
+                    if c.group(1) in costs: continue  # the rule above's
+                    if (rel, path, c.group(1)) in TWIN_OTHER:
+                        twin_seen.add((rel, path, c.group(1)))
+                        continue
+                    errs.append('%s: %s takes the Budget but calls %s, which has a budgeted twin: call %s_b (its work goes unticked)'
+                                % (line(c.start()), path, c.group(1), c.group(1)))
                 continue
             body = s[end:e2]
             for w in ASSIGN.finditer(body):
@@ -346,6 +392,8 @@ def check(root):
         errs.append('%s: not-a-cost exemption for %s in %s matches no call' % (d[0], d[2], d[1]))
     for d in sorted(UNTICKED_OK - unticked_seen):
         errs.append('%s: unticked-call exemption for %s in %s matches no call (QC-6 landed? drop the entry)' % (d[0], d[2], d[1]))
+    for d in sorted(set(TWIN_OTHER) - twin_seen):
+        errs.append('%s: twin exemption for %s in %s matches no call' % (d[0], d[2], d[1]))
     for d in sorted(LITERAL_OK - lits_seen):
         errs.append('%s: literal-return exemption for %s matches no literal cost' % d)
     if errs:

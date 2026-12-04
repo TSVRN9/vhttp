@@ -16,7 +16,9 @@ pub open spec fn ctx_done(c: SendStream, live: bool) -> bool {
 /// Both contexts' `ctx_done`, unfolded.
 pub(super) proof fn lemma_ctx_both(c: Connection)
     ensures
-        ctxs_done(c.ctx_i, c.live_i, c.ctx_h, c.live_h) == (ctx_done(c.ctx_i, c.live_i) && ctx_done(c.ctx_h, c.live_h)),
+        ctxs_done(c.ctx_i, c.live_i, c.ctx_h, c.live_h) == (ctx_done(c.ctx_i, c.live_i) && ctx_done(c.ctx_h, c.live_h)
+            && c.ctx_i.cap_spec() == crate::send_stream::CRYPTO_SEND_CAP
+            && c.ctx_h.cap_spec() == crate::send_stream::CRYPTO_SEND_CAP),
         ctx_done(c.ctx_i, c.live_i) == (!c.live_i ==> (c.ctx_i.state() is ResetRecvd || c.ctx_i.state() is DataRecvd)
             && c.ctx_i.ranges_held() == 0),
         ctx_done(c.ctx_h, c.live_h) == (!c.live_h ==> (c.ctx_h.state() is ResetRecvd || c.ctx_h.state() is DataRecvd)
@@ -26,10 +28,12 @@ pub(super) proof fn lemma_ctx_both(c: Connection)
     reveal(ctxs_done);
 }
 
-/// Both contexts' `ctx_done`, one atom in `wf`.
+/// Both contexts' `ctx_done`, and both queues' capacity at `CRYPTO_SEND_CAP` (every `SendStream` op keeps
+/// `cap_spec`), one atom in `wf`.
 #[verifier::opaque]
 pub open spec fn ctxs_done(ci: SendStream, li: bool, ch: SendStream, lh: bool) -> bool {
-    ctx_done(ci, li) && ctx_done(ch, lh)
+    &&& ctx_done(ci, li) && ctx_done(ch, lh)
+    &&& ci.cap_spec() == crate::send_stream::CRYPTO_SEND_CAP && ch.cap_spec() == crate::send_stream::CRYPTO_SEND_CAP
 }
 
 pub proof fn lemma_ctx_done(c: SendStream, live: bool)
@@ -638,9 +642,9 @@ pub open spec fn c_tx_crypto() -> nat {
     c_poll_it() + MAX_DATAGRAM as nat
 }
 
-/// One 1-RTT packet's stream poll: `Streams::poll_frames_b` within a datagram and `max_entries()` streams.
+/// One 1-RTT packet's stream poll: `Streams::poll_frames_b` within a datagram (input-only: no entry count).
 pub open spec fn c_tx_stream() -> nat {
-    (MAX_DATAGRAM as nat + max_entries()) * (c_poll_it() + MAX_DATAGRAM as nat)
+    c_poll(MAX_DATAGRAM as nat)
 }
 
 /// One packet of space `k`: its stream poll (1-RTT) or its CRYPTO chunk.
@@ -677,40 +681,21 @@ pub proof fn lemma_ctx_room(p: SendStream)
 }
 
 /// A stream poll within a datagram is within `c_tx_stream()`.
-pub proof fn lemma_tx_stream_le(l: nat, n: nat)
+pub proof fn lemma_tx_stream_le(l: nat)
     requires
         l <= MAX_DATAGRAM,
-        n <= max_entries(),
     ensures
-        (l + n) * (c_poll_it() + l) <= c_tx_stream(),
         c_tx_poll(l) <= c_tx_stream(),
 {
-    assert((l + n) * (c_poll_it() + l) <= (MAX_DATAGRAM as nat + max_entries()) * (c_poll_it() + MAX_DATAGRAM as nat)) by (nonlinear_arith)
-        requires
-            l <= MAX_DATAGRAM,
-            n <= max_entries(),
-    ;
-    assert((l + max_entries()) * (c_poll_it() + l) <= (MAX_DATAGRAM as nat + max_entries()) * (c_poll_it() + MAX_DATAGRAM as nat)) by (nonlinear_arith)
+    assert((c_poll_it() + 1) * l <= (c_poll_it() + 1) * MAX_DATAGRAM as nat) by (nonlinear_arith)
         requires
             l <= MAX_DATAGRAM,
     ;
 }
 
-/// `Streams::poll_frames_b`'s bound at room `l` with `max_entries()` streams.
+/// `Streams::poll_frames_b`'s bound at room `l`.
 pub open spec fn c_tx_poll(l: nat) -> nat {
-    (l + max_entries()) * (c_poll_it() + l)
-}
-
-pub proof fn lemma_tx_poll_le(l: nat, n: nat)
-    requires
-        n <= max_entries(),
-    ensures
-        (l + n) * (c_poll_it() + l) <= c_tx_poll(l),
-{
-    assert((l + n) * (c_poll_it() + l) <= (l + max_entries()) * (c_poll_it() + l)) by (nonlinear_arith)
-        requires
-            n <= max_entries(),
-    ;
+    c_poll(l)
 }
 
 /// The transmit budget fits ConnApi's `poll_transmit` cost (`x_conn(MAX_DATAGRAM)`, api/cost.rs).

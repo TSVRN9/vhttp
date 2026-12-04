@@ -939,6 +939,8 @@ impl Connection {
         proof {
             // A discarded space's context is terminal, so `next_off` was `None` and no poll happened.
             lemma_ctx_both(*self);
+            // The chunk's copy is within the room it was polled with (`chunk_ok`).
+            assert(chunk_len(chunk) <= max_len);
         }
         if let Some(c) = chunk {
             let ghost sf0 = frames_view(fs@);
@@ -987,10 +989,6 @@ impl Connection {
         let ghost out0 = fs@;
         match &mut self.streams {
             Some(s) => {
-                proof {
-                    s.lemma_n_entries();
-                    lemma_tx_poll_le(left as nat, s.n_entries());
-                }
                 s.poll_frames_b(left, fs, Tracked(bud));
                 proof {
                     lemma_polled(s0, out0, fs@, base, left as nat, room);
@@ -1053,7 +1051,7 @@ impl Connection {
                 self.control_frames(&mut left, fs, Ghost(base), Ghost(room));
                 let ghost mid = fs@;
                 proof {
-                    lemma_tx_stream_le(left as nat, max_entries());
+                    lemma_tx_stream_le(left as nat);
                 }
                 self.stream_frames_b(left, fs, Ghost(base), Ghost(room), Tracked(bud));
                 proof {

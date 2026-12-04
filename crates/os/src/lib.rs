@@ -129,8 +129,8 @@ pub fn listen_addr(args: &[Vec<u8>]) -> SocketAddr {
 pub fn start<U: Units>() -> Result<(Server<U>, OsIo), String> {
     let (args, files) = inputs();
     let addr = listen_addr(&args);
-    let (io, df) = OsIo::bind(addr).map_err(|e| format!("bind {addr}: {e}"))?;
-    let s = Server::<U>::boot(&args, &files, df).ok_or_else(|| "configuration refused".to_string())?;
+    let (mut io, df) = OsIo::bind(addr).map_err(|e| format!("bind {addr}: {e}"))?;
+    let s = Server::<U>::boot(&args, &files, df, &mut io).ok_or_else(|| "configuration refused".to_string())?;
     Ok((s, io))
 }
 

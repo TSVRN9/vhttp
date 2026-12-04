@@ -45,8 +45,9 @@ pub open spec fn x_conn(d: nat) -> nat {
 /// holds the slot's TLS and h3 state (`quictls::compose::lemma_qs_mem_parts` proves the sum). Raised by Task 23 under the coordinator's rulings (b)/(c) of 2026-12-03 (RCA C23): the
 /// parts `lemma_conn_mem_parts` names (CRYPTO send queues, the send buffers, the receive rings at their windows,
 /// recovery) are 16 MiB.
+/// Raised by F-QREC (ruling R5, 2026-12-03) by recovery's growth to its derived `rec_mem_cap`.
 pub closed spec fn conn_mem_cap() -> nat {
-    0x110_0000
+    0x123_4000
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -96,10 +97,21 @@ pub open spec fn x_rec(k: nat) -> nat {
     c_rec_level() * 22 * k + c_rec_call()
 }
 
-/// The recovery state's memory: at most `N` records of at most `MAX_REC_FRAMES` descriptors (wt-6 D17: 1024 · (16 · 32
-/// + 100) = 626,688 bytes worst case), the FIFO of capacity `N`, the slots; within the connection's `conn_mem_cap`.
+/// The recovery state's memory (F-QREC, coordinator ruling R5, 2026-12-03, derived): at most `3 · N` held records
+/// (the live ones `records_total` counts, plus the two discarded spaces' stores and stale batches, R3), each a
+/// 104-byte node and at most `MAX_REC_FRAMES` 32-byte descriptors, and the FIFO's `N` 24-byte slots:
+/// 3 · 1024 · (104 + 16 · 32) + 1024 · 24 = 1,916,928 bytes. Within the connection's `conn_mem_cap`.
 pub closed spec fn rec_mem_cap() -> nat {
-    0xA_0000
+    0x1D_4000
+}
+
+/// `rec_mem_cap`'s value, for `Recovery::lemma_wf_r`.
+pub proof fn lemma_rec_mem_value()
+    ensures
+        rec_mem_cap() == 0x1D_4000,
+        0x1D_4000nat == 3nat * 1024 * (104 + 16 * 32) + 1024 * 24,
+{
+    assert(0x1D_4000nat == 3nat * 1024 * (104 + 16 * 32) + 1024 * 24) by (compute);
 }
 
 /// The constants' values, for the layers that compose them (Task 23's cost and memory sums).
@@ -107,11 +119,21 @@ pub proof fn lemma_conn_cost_values()
     ensures
         c_conn_byte() == 0x4_0000,
         c_conn_call() == 0x4_0000,
-        conn_mem_cap() == 0x110_0000,
+        conn_mem_cap() == 0x123_4000,
         c_route_level() == 0x400,
         c_route_call() == 0x1_0000,
         route_mem_cap() == 0x10_0000,
-        rec_mem_cap() == 0xA_0000,
+        rec_mem_cap() == 0x1D_4000,
+{
+}
+
+/// `RecoveryApi`'s cost constants, for its implementation's ticks (fill QREC).
+pub proof fn lemma_rec_cost_values()
+    ensures
+        c_rec_level() == 0x1000,
+        c_rec_call() == 0x1_0000,
+        x_rec(0) == 0x1_0000,
+        x_rec(2) == 0x1000 * 44 + 0x1_0000,
 {
 }
 
@@ -133,8 +155,8 @@ pub proof fn lemma_conn_mem_parts()
     assert(crate::streams::MAX_SEND_BUFFER == 0x10_0000) by (compute);
     assert(crate::streams::MAX_LOCAL_STREAMS == 100);
     assert(crate::ring::NP_MAX == 258 && crate::ring::PAGE == 256);
-    assert(3 * 2 * 0x2_0000nat + 0x10_0000nat + 2 * 100nat * (258nat * 256 + 258nat * 8) + 3 * 0x1_0000nat + 0xA_0000nat
-        + 0x10_0000nat <= 0x110_0000nat) by (compute);
+    assert(3 * 2 * 0x2_0000nat + 0x10_0000nat + 2 * 100nat * (258nat * 256 + 258nat * 8) + 3 * 0x1_0000nat + 0x1D_4000nat
+        + 0x10_0000nat <= 0x123_4000nat) by (compute);
 }
 
 /// The shell can rely on the per-connection memory bound covering recovery's (T7's bottom-up sum).

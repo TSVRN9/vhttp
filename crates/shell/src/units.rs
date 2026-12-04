@@ -131,7 +131,8 @@ pub trait Units: Sized + private::Sealed {
     ;
 
     /// Builds the configuration from the operator's bytes (§9.2's `boot`; its loader clause is the fills SH-6..8's).
-    fn boot(args: &[Vec<u8>], files: &[Vec<u8>]) -> (r: Option<Self>)
+    /// `key` is the route table's SipHash key (`RouteApi::new`), drawn by `Server::boot` from `Io::random`.
+    fn boot(args: &[Vec<u8>], files: &[Vec<u8>], key: &[u8; 16]) -> (r: Option<Self>)
         ensures
             r matches Some(u) ==> u.wf() && booted(u.view()),
     ;

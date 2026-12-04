@@ -73,18 +73,20 @@ use wire::varint::*;
 mod acked;
 mod dead;
 mod emap;
+// The map's cost constants, for conn's budgets; spec items, which a plain `cargo build` erases.
+#[allow(unused_imports)]
+pub use emap::*;
 mod map;
 mod poll;
+// The poll chain's cost constants (`c_poll_it`, `c_poll`, for conn's transmit budget).
+#[allow(unused_imports)]
+pub use poll::*;
 mod recv;
 mod send;
 mod test_support;
 
-// The transmit budget's round constant (`c_poll_it`, FD-7 lane conn).
-pub use poll::*;
-
 verus! {
 
-// ponytail: linear scan over open streams, bounded by our advertised stream windows; HashMap if concurrency grows past ~100.
 /// One open stream. A client bidirectional stream has both parts, a client unidirectional
 /// stream only a receiving part, and one of ours only a sending part.
 struct Entry {
@@ -96,8 +98,8 @@ struct Entry {
     queued: bool,
 }
 
-// ponytail: matches the linear-scan bound above; raise both together.
-/// The most peer streams of each type we let the peer have open (our `initial_max_streams_*`).
+/// The most peer streams of each type we let the peer have open (our `initial_max_streams_*`). The map's height bound
+/// (`emap::lemma_map_ht`, through `max_entries()`) fails to verify if this grows past it: raise `map_ht()` with it.
 pub const MAX_LOCAL_STREAMS: u64 = 100;
 
 // ponytail: one 1 MiB send budget per connection; per-stream budgets if one response must not starve others.
@@ -800,13 +802,14 @@ proof fn lemma_swap_flight(s0: Streams, s1: Streams, i: int, ne: Entry)
     }
 }
 
-/// A pushed entry whose part, if any, has nothing in flight: every flight as before.
+/// An inserted entry whose part, if any, has nothing in flight: every flight as before.
 #[verifier::spinoff_prover]
-proof fn lemma_push_flight(s0: Streams, s1: Streams, e: Entry)
+proof fn lemma_push_flight(s0: Streams, s1: Streams, r: int, e: Entry)
     requires
         s0.wf(),
         s1.wf(),
-        s1.entries@ == s0.entries@.push(e),
+        0 <= r <= s0.entries@.len(),
+        s1.entries@ == s0.entries@.insert(r, e),
         e.send matches Some(p) ==> p.flight_spec() == Set::<(u64, u64)>::empty(),
     ensures
         forall|j: u64| #[trigger] s1.tx_flight(j) == s0.tx_flight(j),
@@ -815,25 +818,29 @@ proof fn lemma_push_flight(s0: Streams, s1: Streams, e: Entry)
     reveal(wf_flow);
     reveal(wf_send_buf);
     reveal(wf_entries);
-    let n = s0.entries@.len() as int;
-    lemma_part_at(s1, n);
-    assert(s1.entries@[n] == e);
-    assert(!has_id(s0.entries@, e.id)) by {
-        if has_id(s0.entries@, e.id) {
-            let k = choose|k: int| 0 <= k < s0.entries@.len() && (#[trigger] s0.entries@[k]).id == e.id;
-            assert(s1.entries@[k] == s0.entries@[k]);
+    let a = s0.entries@;
+    lemma_ins_idx(a, r, e);
+    lemma_part_at(s1, r);
+    assert(s1.entries@[r] == e);
+    assert(!has_id(a, e.id)) by {
+        if has_id(a, e.id) {
+            let k = choose|k: int| 0 <= k < a.len() && (#[trigger] a[k]).id == e.id;
+            let kk = if k < r { k } else { k + 1 };
+            assert(s1.entries@[kk] == a[k]);
         }
     }
     assert forall|j: u64| #[trigger] s1.tx_flight(j) == s0.tx_flight(j) by {
         if j != e.id && has_id(s1.entries@, j) {
             let k = choose|k: int| 0 <= k < s1.entries@.len() && (#[trigger] s1.entries@[k]).id == j;
-            assert(k < n);
-            assert(s1.entries@[k] == s0.entries@[k]);
+            let kk = if k < r { k } else { k - 1 };
+            assert(k != r);
+            assert(s1.entries@[k] == a[kk]);
             lemma_part_at(s1, k);
-            lemma_part_at(s0, k);
-        } else if j != e.id && has_id(s0.entries@, j) {
-            let k = choose|k: int| 0 <= k < s0.entries@.len() && (#[trigger] s0.entries@[k]).id == j;
-            assert(s1.entries@[k] == s0.entries@[k]);
+            lemma_part_at(s0, kk);
+        } else if j != e.id && has_id(a, j) {
+            let k = choose|k: int| 0 <= k < a.len() && (#[trigger] a[k]).id == j;
+            let kk = if k < r { k } else { k + 1 };
+            assert(s1.entries@[kk] == a[k]);
         }
     }
 }
@@ -1058,6 +1065,47 @@ proof fn lemma_sum_push(s: Seq<Entry>, e: Entry, q: int)
         sum(s.push(e), q) == sum(s, q) + val(e, q),
 {
     assert(s.push(e).drop_last() =~= s);
+}
+
+/// Where `a.insert(r, e)`'s entries sit: `e` at `r`, those of `a` below `r` in place, the rest one up.
+proof fn lemma_ins_idx(a: Seq<Entry>, r: int, e: Entry)
+    requires
+        0 <= r <= a.len(),
+    ensures
+        a.insert(r, e).len() == a.len() + 1,
+        a.insert(r, e)[r] == e,
+        a.insert(r, e).remove(r) == a,
+        forall|k: int| 0 <= k < r ==> #[trigger] a.insert(r, e)[k] == a[k],
+        forall|k: int| r < k < a.len() + 1 ==> #[trigger] a.insert(r, e)[k] == a[k - 1],
+        forall|k: int| 0 <= k < a.len() ==> a.insert(r, e)[if k < r { k } else { k + 1 }] == #[trigger] a[k],
+{
+    assert(a.insert(r, e).remove(r) =~= a);
+}
+
+proof fn lemma_sum_insert(s: Seq<Entry>, r: int, e: Entry, q: int)
+    requires
+        0 <= r <= s.len(),
+    ensures
+        sum(s.insert(r, e), q) == sum(s, q) + val(e, q),
+{
+    lemma_ins_idx(s, r, e);
+    lemma_sum_remove(s.insert(r, e), r, q);
+}
+
+/// The sums a sending-part update moves (`apply_send`): `lemma_sum_update` at each.
+proof fn lemma_sums_send(s: Seq<Entry>, i: int, e: Entry)
+    requires
+        0 <= i < s.len(),
+    ensures
+        forall|q: int| q == 0 || q == 1 || q == 4 || q == 6 || q == 8 || q == 9 ==> #[trigger] sum(s.update(i, e), q)
+            == sum(s, q) - val(s[i], q) + val(e, q),
+{
+    lemma_sum_update(s, i, e, 0);
+    lemma_sum_update(s, i, e, 1);
+    lemma_sum_update(s, i, e, 4);
+    lemma_sum_update(s, i, e, 6);
+    lemma_sum_update(s, i, e, 8);
+    lemma_sum_update(s, i, e, 9);
 }
 
 proof fn lemma_sum_update(s: Seq<Entry>, i: int, e: Entry, q: int)
@@ -1592,6 +1640,37 @@ proof fn lemma_qinv_push(s: Seq<Entry>, e: Entry, qv: Seq<u64>)
     }
 }
 
+/// An entry inserted unqueued with nothing to deliver.
+proof fn lemma_qinv_insert(s: Seq<Entry>, r: int, e: Entry, qv: Seq<u64>)
+    requires
+        qinv(s, qv),
+        0 <= r <= s.len(),
+        !e.queued,
+        !eready(e),
+        !etd(e),
+    ensures
+        qinv(s.insert(r, e), qv),
+{
+    reveal(qinv);
+    let t = s.insert(r, e);
+    lemma_ins_idx(s, r, e);
+    lemma_qcount_remove(t, r);
+    assert forall|k: int| 0 <= k < qv.len() implies qd(t, #[trigger] qv[k]) by {
+        assert(qd(s, qv[k]));
+        let j = choose|j: int| 0 <= j < s.len() && (#[trigger] s[j]).id == qv[k] && s[j].queued;
+        let jj = if j < r { j } else { j + 1 };
+        assert(t[jj] == s[j]);
+    }
+    assert forall|k: int| 0 <= k < t.len() implies ((#[trigger] t[k]).queued ==> t[k].recv is Some || etd(t[k])) && (
+    eready(t[k]) ==> t[k].queued) && (etd(t[k]) ==> t[k].queued) by {
+        if k < r {
+            assert(t[k] == s[k]);
+        } else if k > r {
+            assert(t[k] == s[k - 1]);
+        }
+    }
+}
+
 /// An empty queue over entries none of which is queued or has anything to deliver.
 proof fn lemma_qinv_empty()
     ensures
@@ -1708,11 +1787,22 @@ proof fn lemma_qm_pos(f: spec_fn(u64) -> nat, qv: Seq<u64>)
     }
 }
 
-/// One entry's removal (`Streams::gc`, 9b2 Task 10d item 5): the removal's shift (at most the entries), the receiving
-/// part's ring (`c_rempty`: terminal, so it holds no page) and the sending part's queue (`c_sfree`; its sets and slot
+/// One entry's removal (`Streams::gc`, 9b2 Task 10d item 5): the map removal (`c_rm`, avl's split, pop_min and join2
+/// at most `map_ht()` high; scaffold QS-1), one unit, the receiving part's ring (`c_rempty`: terminal, so it holds no page) and the sending part's queue (`c_sfree`; its sets and slot
 /// are empty then).
 pub open spec fn c_gc() -> nat {
-    max_entries() + 1 + c_rempty() + c_sfree()
+    c_rm() + 1 + c_rempty() + c_sfree()
+}
+
+/// The most `open_to` charges: an insert (`c_ins`) per stream it opens, at most `max_entries()`, and one spare (its
+/// budget form's room for the last insert).
+pub open spec fn c_open() -> nat {
+    (max_entries() + 1) * c_open1()
+}
+
+/// One implicit open: the map insert and the parts built (`c_pnew`).
+pub open spec fn c_open1() -> nat {
+    c_ins() + c_pnew()
 }
 
 /// What a frame costs its receiving part (`feed_recv`, 9b2 Task 10d item 4): STREAM's insert (`on_data`) and the
@@ -1726,15 +1816,87 @@ pub open spec fn c_feed(f: SpecFrame) -> nat {
     }
 }
 
-/// One stream-layer frame's cost (`Streams::on_frame`, 9b2 Task 10d items 4 and 5): its receiving part's
-/// (`c_feed`), a STOP_SENDING's reset (`c_sfree`) and the entry's removal (`c_gc`). Excluded: the id lookup's scan
-/// and the entries' growth (Q20, docs/rca/2026-11-12-cost-sweep.md, 9b4).
-pub open spec fn c_srx(f: SpecFrame) -> nat {
+/// A stream frame's cost at its entry (`Streams::deliver_at`): its receiving part's (`c_feed`), a STOP_SENDING's reset
+/// (`c_sfree`), the entry's removal (`c_gc`), and the map's two swaps and the removal's read (`c_swap` each).
+pub open spec fn c_srx_at(f: SpecFrame) -> nat {
     c_feed(f) + (if f is StopSending {
         c_sfree()
     } else {
         0
-    }) + c_gc()
+    }) + c_gc() + 3 * c_swap()
+}
+
+/// One stream-layer frame's cost (`Streams::on_frame`, 9b2 Task 10d items 4 and 5): the implicit opens (`c_open`), the
+/// id lookup (`c_find`) and the cost at the entry (`c_srx_at`). The map is on `byteq::avl` (scaffold QS-1), so the
+/// lookup and the opens are charged (Q20 closed).
+pub open spec fn c_srx(f: SpecFrame) -> nat {
+    c_open() + c_find() + c_srx_at(f)
+}
+
+/// `deliver_some`'s map work: the id lookup, the head entry's two swaps and the removal's read, the removal, and two
+/// units (the removal's and the delivery's).
+pub open spec fn c_dmap() -> nat {
+    c_find() + 3 * c_swap() + c_rm() + 2
+}
+
+/// Every sending part has the application streams' queue capacity, so `write_b`'s `write_cap` is a constant.
+pub proof fn lemma_write_cap_le(s: Streams, id: u64)
+    requires
+        s.wf(),
+    ensures
+        write_cap(s, id) <= STREAM_SEND_CAP,
+{
+    s.entries.lemma_wf();
+    if has_id(s.entries@, id) {
+        let k = choose|k: int| 0 <= k < s.entries@.len() && (#[trigger] s.entries@[k]).id == id;
+        assert(ent_ok(s.entries@[k]));
+    }
+}
+
+/// What opening a stream builds besides its map node: the receiving part and, for a bidirectional stream, the sending
+/// part. Neither allocates (`Ring::new` makes no slot vector, `SendStream::new` no queue: both come with the first
+/// bytes, charged there), so each is one unit.
+pub open spec fn c_pnew() -> nat {
+    2
+}
+
+/// The map's cost constants as numbers, for conn's mirrors (`lemma_frame_unit`'s `c_gc` and `c_srx` bounds, `c_dsome`).
+pub proof fn lemma_map_costs()
+    ensures
+        c_find() == 12,
+        c_swap() == 11,
+        c_ins() == 473,
+        c_rm() == 616,
+        c_gc() == 878,
+        c_open() == 96_900,
+        c_open() + c_find() + 3 * c_swap() == 96_945,
+        c_dmap() == 663,
+        c_ack_part() == 50_885,
+{
+    assert(c_find() == 12) by (compute_only);
+    assert(c_swap() == 11) by (compute_only);
+    assert(c_ins() == 473) by (compute_only);
+    assert(c_rm() == 616) by (compute_only);
+    assert(c_gc() == 878) by (compute_only);
+    assert(c_open() == 96_900) by (compute_only);
+    assert(c_dmap() == 663) by (compute_only);
+    assert(c_ack_part() == 50_885) by (compute_only);
+}
+
+/// A STREAM frame's `c_srx` is within `26·d + 103,000` (conn's `lemma_frame_unit` restates it, F-QS1-callsites.patch).
+pub proof fn lemma_srx_stream(f: SpecFrame)
+    requires
+        f is Stream,
+    ensures
+        c_srx(f) <= 26 * f->Stream_data.len() + 103_000,
+{
+    lemma_map_costs();
+    let d = f->Stream_data.len();
+    let q = d / (PAGE as nat);
+    assert(256 * q <= d) by {
+        vstd::arithmetic::div_mod::lemma_fundamental_div_mod(d as int, 256);
+    }
+    assert(c_feed(f) == 9 * (d + 512) + 258 + 16 * (d + q + 2) + 1);
 }
 
 /// The most entries: our peer streams of both directions and our own unidirectional ones.
@@ -1814,7 +1976,8 @@ spec fn wf_entries(
 /// The connection's streams.
 pub struct Streams {
     ids: StreamIds,
-    entries: Vec<Entry>,
+    /// The open streams' entries, on `byteq::avl` keyed by stream id (9b4 OD4, scaffold QS-1).
+    entries: EntryMap,
     /// Our MAX_DATA: `consumed` is Σ retired over every stream, removed ones included.
     conn_recv: RecvCredit,
     /// Σ counted (final size, else high-water mark) over every stream, removed ones included.
@@ -1847,6 +2010,9 @@ pub struct Streams {
     tx_gone: Ghost<nat>,
     /// The streams with bytes or the FIN left to deliver (9b2 D13), each once.
     q: IdQueue,
+    /// Where `poll_frames_b`'s next scans resume: the least stream id not yet visited this lap (0: from the start). No
+    /// spec reads it (`lemma_cursor_post`).
+    cursor: u64,
 }
 
 /// A dead entry's parts: each well formed, the sending part's weighted nodes within what `MAX_SEND_BUFFER` allowed
@@ -1859,7 +2025,7 @@ spec fn dead_ok(e: Entry) -> bool {
 /// A closed connection's streams (D13, D10 (e)): moved here whole when the connection leaves Open, in O(1), and freed
 /// one bounded step per `backlog_step` (`reap`), so neither the close nor any step frees more than a budget.
 pub struct DeadStreams {
-    entries: Vec<Entry>,
+    entries: EntryMap,
 }
 
 /// What dropping an emptied `DeadStreams` frees: its entry vector (the delivery queue is not kept: its slots are inline,
@@ -2051,6 +2217,7 @@ impl Streams {
         &&& wf_entries(self.entries@, self.ids, self.rx_bidi, self.rx_uni, self.rtr@, self.removed@, self.resets@)
         // D13: the delivery queue.
         &&& queue_ok(self.entries@, self.q)
+        &&& self.entries.wf()
     }
 
     /// The per-id term of `rx_backlog`.
@@ -2317,7 +2484,7 @@ impl Streams {
                 local.initial_max_streams_uni,
                 peer.initial_max_streams_uni,
             ),
-            entries: Vec::new(),
+            entries: EntryMap::em_new(),
             conn_recv: RecvCredit::new(local.initial_max_data, VARINT_MAX),
             conn_counted: 0,
             conn_send: SendCredit::new(peer.initial_max_data),
@@ -2333,6 +2500,7 @@ impl Streams {
             gone: Ghost(0),
             tx_gone: Ghost(0),
             q: IdQueue::new(),
+            cursor: 0,
         };
         proof {
             lemma_qinv_empty();
@@ -2377,10 +2545,12 @@ impl Streams {
 
     /// Streams with an entry: not yet terminal in both parts.
     pub fn open_streams(&self) -> (r: usize)
+        requires
+            self.wf(),
         ensures
             r == self.live_streams(),
     {
-        self.entries.len()
+        self.entries.em_len()
     }
 
     /// Everything but the entries and the stream IDs is as in `o`, and so is every receive
@@ -2416,13 +2586,88 @@ impl Streams {
 proof fn lemma_gc_one(c: nat, n0: nat, n1: nat)
     requires
         n1 <= n0 <= n1 + 1,
-        c <= (n0 - n1) * c_gc(),
+        c <= c_swap() + (n0 - n1) * c_gc(),
     ensures
-        c <= c_gc(),
+        c <= c_swap() + c_gc(),
 {
     assert((n0 - n1) * c_gc() <= c_gc()) by (nonlinear_arith)
         requires
             0 <= n0 - n1 <= 1,
+    ;
+}
+
+/// `open_to`'s charge so far, one more insert added.
+proof fn lemma_ins_step(w: nat, c: nat, n0: nat, n1: nat, n2: nat)
+    requires
+        n0 <= n1,
+        w >= c,
+        w - c <= (n1 - n0) * c_open1(),
+        c <= c_open1(),
+        n2 == n1 + 1,
+    ensures
+        w <= (n2 - n0) * c_open1(),
+{
+    assert((n1 - n0) * c_open1() + c_open1() == (n2 - n0) * c_open1()) by (nonlinear_arith)
+        requires
+            n2 == n1 + 1,
+    ;
+}
+
+/// `open_to`'s charge is within `c_open()`: at most `max_entries()` streams opened.
+proof fn lemma_open_le(c: nat, n0: nat, n1: nat)
+    requires
+        n0 <= n1 <= max_entries(),
+        c <= (n1 - n0) * c_open1(),
+    ensures
+        c <= c_open(),
+{
+    assert((n1 - n0) * c_open1() <= c_open()) by (nonlinear_arith)
+        requires
+            n1 - n0 <= max_entries(),
+            c_open() == (max_entries() + 1) * c_open1(),
+    ;
+}
+
+/// `open_to_b`'s charge is within `c_open()`.
+proof fn lemma_open_le_b(b0: nat, b1: nat, n0: nat, n1: nat)
+    requires
+        n0 <= n1 <= max_entries(),
+        b0 - b1 <= (n1 - n0) * c_open1(),
+    ensures
+        b0 - b1 <= c_open(),
+{
+    lemma_open_le(((n1 - n0) * c_open1()) as nat, n0, n1);
+}
+
+/// `open_to_b`'s charge so far, one more insert added.
+proof fn lemma_ins_step_b(b0: nat, b1: nat, b2: nat, n0: nat, n1: nat, n2: nat)
+    requires
+        n0 <= n1,
+        b0 - b1 <= (n1 - n0) * c_open1(),
+        b1 - b2 <= c_open1(),
+        n2 == n1 + 1,
+    ensures
+        b0 - b2 <= (n2 - n0) * c_open1(),
+{
+    assert((n1 - n0) * c_open1() + c_open1() == (n2 - n0) * c_open1()) by (nonlinear_arith)
+        requires
+            n2 == n1 + 1,
+    ;
+}
+
+/// The budget left for one more insert in `open_to_b`: at most `max_entries()` inserts are charged before it.
+proof fn lemma_open_room(b0: nat, b1: nat, n0: nat, n1: nat)
+    requires
+        n0 <= n1 <= max_entries(),
+        b0 >= c_open(),
+        b0 - b1 <= (n1 - n0) * c_open1(),
+    ensures
+        b1 >= c_open1(),
+{
+    assert((n1 - n0) * c_open1() + c_open1() <= c_open()) by (nonlinear_arith)
+        requires
+            n1 - n0 <= max_entries(),
+            c_open() == (max_entries() + 1) * c_open1(),
     ;
 }
 
@@ -3709,12 +3954,13 @@ proof fn lemma_update(
     }
 }
 
-/// Pushing an entry keeps every existing sending part where `tx_part` finds it.
-proof fn lemma_part_push(s0: Streams, s1: Streams, e: Entry)
+/// Inserting an entry keeps every existing sending part where `tx_part` finds it.
+proof fn lemma_part_push(s0: Streams, s1: Streams, r: int, e: Entry)
     requires
         s0.wf(),
         s1.wf(),
-        s1.entries@ == s0.entries@.push(e),
+        0 <= r <= s0.entries@.len(),
+        s1.entries@ == s0.entries@.insert(r, e),
     ensures
         parts_kept(s0, s1),
 {
@@ -3722,20 +3968,23 @@ proof fn lemma_part_push(s0: Streams, s1: Streams, e: Entry)
     reveal(wf_flow);
     reveal(wf_send_buf);
     reveal(wf_entries);
+    lemma_ins_idx(s0.entries@, r, e);
     assert forall|j: u64| #[trigger] s0.tx_part(j) is Some implies s1.tx_part(j) == s0.tx_part(
         j,
     ) by {
         assert(has_id(s0.entries@, j));
         let k = choose|k: int| 0 <= k < s0.entries@.len() && (#[trigger] s0.entries@[k]).id == j;
         lemma_part_at(s0, k);
-        assert(s1.entries@[k] == s0.entries@[k]);
-        lemma_part_at(s1, k);
+        let kk = if k < r { k } else { k + 1 };
+        assert(s1.entries@[kk] == s0.entries@[k]);
+        lemma_part_at(s1, kk);
     }
 }
 
 /// `gc`'s removal preserves the invariant.
 proof fn lemma_gc(s0: Streams, s1: Streams, i: int, e: Entry)
     requires
+        s1.entries.wf(),
         s0.wf(),
         0 <= i < s0.entries@.len(),
         e == s0.entries@[i],
@@ -3857,7 +4106,7 @@ proof fn lemma_gc(s0: Streams, s1: Streams, i: int, e: Entry)
 }
 
 /// `open_one`'s step preserves the invariant.
-proof fn lemma_open_one(s0: Streams, s1: Streams, x: u64, e: Entry)
+proof fn lemma_open_one(s0: Streams, s1: Streams, x: u64, r: int, e: Entry)
     requires
         s0.wf(),
         x % 4 == 0 || x % 4 == 2,
@@ -3873,7 +4122,9 @@ proof fn lemma_open_one(s0: Streams, s1: Streams, x: u64, e: Entry)
         (x % 4 == 0) == (e.send is Some),
         e.send matches Some(p) ==> p.wf() && p.reset_spec() is None && p.sent_end_spec() == 0
             && p.held_spec() == 0 && p.td_nodes() == 0 && p.td_window() == 0,
-        s1.entries@ == s0.entries@.push(e),
+        0 <= r <= s0.entries@.len(),
+        s1.entries@ == s0.entries@.insert(r, e),
+        s1.entries.wf(),
         s1.rtr@ == s0.rtr@.insert(x, Seq::<SpecRecvIn>::empty()),
         s1.q == s0.q,
         !e.queued,
@@ -3904,28 +4155,29 @@ proof fn lemma_open_one(s0: Streams, s1: Streams, x: u64, e: Entry)
     let t = s1.entries@;
     s0.ids.lemma_wf();
     s1.ids.lemma_wf();
-    let r = e.recv->0;
-    r.lemma_wf();
-    lemma_recv_inv(x, r.window_spec(), Seq::empty());
+    let rs = e.recv->0;
+    rs.lemma_wf();
+    lemma_recv_inv(x, rs.window_spec(), Seq::empty());
+    lemma_ins_idx(a, r, e);
     // Nothing to deliver yet: the queue is unchanged.
     let m0 = rfc_received(Seq::<(nat, Seq<u8>)>::empty());
     assert(m0 =~= Map::<nat, u8>::empty());
     lemma_contiguous_is(m0, 0);
     assert(!eready(e));
     lemma_queue_ok(a, s0.q);
-    lemma_qinv_push(a, e, s0.q@);
+    lemma_qinv_insert(a, r, e, s0.q@);
     lemma_queue_ok(t, s1.q);
     // The new entry counts nothing yet.
     assert(val(e, 0) == 0 && val(e, 1) == 0 && val(e, 2) == 0 && val(e, 3) == 0);
     assert(val(e, kq(b)) == 1 && val(e, kq(!b)) == 0 && val(e, 8) == 0 && val(e, 9) == 0);
-    lemma_sum_push(a, e, 9);
-    lemma_sum_push(a, e, 0);
-    lemma_sum_push(a, e, 1);
-    lemma_sum_push(a, e, 2);
-    lemma_sum_push(a, e, 3);
-    lemma_sum_push(a, e, 4);
-    lemma_sum_push(a, e, 6);
-    lemma_sum_push(a, e, 8);
+    lemma_sum_insert(a, r, e, 9);
+    lemma_sum_insert(a, r, e, 0);
+    lemma_sum_insert(a, r, e, 1);
+    lemma_sum_insert(a, r, e, 2);
+    lemma_sum_insert(a, r, e, 3);
+    lemma_sum_insert(a, r, e, 4);
+    lemma_sum_insert(a, r, e, 6);
+    lemma_sum_insert(a, r, e, 8);
     // Created before means a lower ID of this type, or another type.
     assert forall|y: u64| #[trigger] created(s0.ids, y) implies created(s1.ids, y) && y != x by {}
     assert forall|y: u64| #[trigger] s1.ids.peer_created_spec(y) == (s0.ids.peer_created_spec(y) || y == x)
@@ -3938,18 +4190,24 @@ proof fn lemma_open_one(s0: Streams, s1: Streams, x: u64, e: Entry)
     }
     assert forall|k: int| 0 <= k < t.len() implies entry_ok(#[trigger] t[k], s1.rx_bidi, s1.rx_uni)
         by {
-        if k < a.len() {
+        if k < r {
             assert(t[k] == a[k]);
+        } else if k > r {
+            assert(t[k] == a[k - 1]);
         }
     }
     assert forall|j: int, k: int|
         0 <= j < t.len() && 0 <= k < t.len() && j != k implies (#[trigger] t[j]).id != (
         #[trigger] t[k]).id by {
-        if j < a.len() {
+        if j < r {
             assert(t[j] == a[j]);
+        } else if j > r {
+            assert(t[j] == a[j - 1]);
         }
-        if k < a.len() {
+        if k < r {
             assert(t[k] == a[k]);
+        } else if k > r {
+            assert(t[k] == a[k - 1]);
         }
     }
     assert forall|k: int| 0 <= k < t.len() implies {
@@ -3961,17 +4219,20 @@ proof fn lemma_open_one(s0: Streams, s1: Streams, x: u64, e: Entry)
             ==> s1.resets@.contains_key(t[k].id) && s1.resets@[t[k].id] == c.0) && (
         s1.resets@.contains_key(t[k].id) ==> p.reset_spec() is Some))
     } by {
-        if k < a.len() {
+        if k < r {
             assert(t[k] == a[k]);
+        } else if k > r {
+            assert(t[k] == a[k - 1]);
         }
     }
     assert forall|id: u64| #[trigger]
         s1.rtr@.contains_key(id) && !s1.removed@.contains(id) implies has_id(t, id) by {
         if id == x {
-            assert(t[a.len() as int].id == x);
+            assert(t[r].id == x);
         } else {
             let k = choose|k: int| 0 <= k < a.len() && (#[trigger] a[k]).id == id;
-            assert(t[k] == a[k]);
+            let kk = if k < r { k } else { k + 1 };
+            assert(t[kk] == a[k]);
         }
     }
     assert forall|id: u64| #[trigger] s1.removed@.contains(id) implies s1.rtr@.contains_key(id)
@@ -4542,6 +4803,7 @@ fn poll_stream(
         },
         out_ok(s0, pre, budget, old(out)@, *old(room)),
     ensures
+        final(p).cap_spec() == old(p).cap_spec(),
         final(p).td_nodes() == old(p).td_nodes(),
         final(p).td_window() == old(p).td_window(),
         final(p).wf(),
@@ -4570,6 +4832,7 @@ fn poll_stream(
     }
     loop
         invariant
+            p.cap_spec() == p0.cap_spec(),
             p.td_nodes() == p0.td_nodes(),
             p.td_window() == p0.td_window(),
             p.wf(),
@@ -4662,6 +4925,7 @@ fn poll_chunk(
         best <= VARINT_MAX,
         hdr + rfc_varint_min_len(best) + best <= *old(room),
     ensures
+        final(p).cap_spec() == old(p).cap_spec(),
         final(p).td_nodes() == old(p).td_nodes(),
         final(p).td_window() == old(p).td_window(),
         final(p).wf(),
@@ -4716,6 +4980,39 @@ fn poll_chunk(
             }
             true
         },
+    }
+}
+
+/// `poll_frames_ensures` reads no poll cursor: a state differing only in it keeps the relation (`poll_frames_b`'s
+/// last step).
+proof fn lemma_cursor_post(s0: Streams, s1: Streams, s2: Streams, budget: usize, o0: Seq<Frame>, o1: Seq<Frame>)
+    requires
+        Streams::poll_frames_ensures(s0, s1, budget, o0, o1),
+        s2 == (Streams { cursor: s2.cursor, ..s1 }),
+    ensures
+        Streams::poll_frames_ensures(s0, s2, budget, o0, o1),
+{
+    assert(s2.entries == s1.entries && s2.ids == s1.ids && s2.conn_recv == s1.conn_recv && s2.conn_send
+        == s1.conn_send && s2.conn_counted == s1.conn_counted && s2.rtr == s1.rtr && s2.removed == s1.removed
+        && s2.resets == s1.resets && s2.gone == s1.gone && s2.tx_gone == s1.tx_gone && s2.q == s1.q && s2.failed
+        == s1.failed && s2.rx_bidi == s1.rx_bidi && s2.rx_uni == s1.rx_uni && s2.tx_bidi == s1.tx_bidi && s2.tx_uni
+        == s1.tx_uni && s2.rx_conn == s1.rx_conn);
+    assert(s2.wf());
+    assert(s2.tx_held() == s1.tx_held() && s2.tx_sent() == s1.tx_sent());
+    assert(s2.conn_recv_spec() == s1.conn_recv_spec() && s2.conn_send_spec() == s1.conn_send_spec());
+    assert forall|j: u64| #[trigger] s2.tx_part(j) == s1.tx_part(j) by {}
+    assert forall|j: u64| #[trigger] s2.tx_flight(j) == s1.tx_flight(j) by {}
+    assert forall|j: u64| #[trigger] s2.reset_code(j) == s1.reset_code(j) by {}
+    assert forall|j: u64| #[trigger] s2.send_reset(j) == s1.send_reset(j) by {}
+    assert forall|j: u64| #[trigger] s2.is_removed(j) == s1.is_removed(j) by {}
+    assert forall|j: u64| #[trigger] s2.rx_trace(j) == s1.rx_trace(j) by {}
+    assert forall|j: u64| #[trigger] s2.rx_spec(j) == s1.rx_spec(j) by {
+        assert(s2.rx_window(j) == s1.rx_window(j));
+    }
+    let fresh = frames_view(o1.skip(o0.len() as int));
+    assert(tx_gained(s0, s2, fresh));
+    assert forall|k: int| 0 <= k < o1.skip(o0.len() as int).len() implies tx_ok(s2, (#[trigger] o1.skip(o0.len() as int)[k])@) by {
+        assert(tx_ok(s1, o1.skip(o0.len() as int)[k]@));
     }
 }
 
@@ -4842,6 +5139,7 @@ proof fn lemma_ctl(r0: RecvStream, r1: RecvStream, i: SpecRecvIn)
 /// `resets` its sending part, and the bytes sent charged to `conn_send`: `wf` again.
 proof fn lemma_swap(s0: Streams, s1: Streams, i: int, ne: Entry)
     requires
+        s1.entries.wf(),
         s0.wf(),
         0 <= i < s0.entries@.len(),
         ne.id == s0.entries@[i].id,
@@ -4957,6 +5255,7 @@ proof fn lemma_recv_op_post(
             &&& recv_ready(r.rfc()) == recv_ready(r0.rfc())
             &&& ctl_only ==> r.trace() == r0.trace()
         },
+        s2.entries.wf(),
         s2 == (Streams { entries: s2.entries, rtr: s2.rtr, ..s1 }),
     ensures
         out_tx(s2, n, o),
@@ -5189,6 +5488,7 @@ proof fn lemma_held_same(s0: Streams, s1: Streams, i: int)
 /// bytes sent and its reset: no record changes.
 proof fn lemma_swap_same_rx(s0: Streams, s1: Streams, i: int, ne: Entry)
     requires
+        s1.entries.wf(),
         s0.wf(),
         0 <= i < s0.entries@.len(),
         ne.id == s0.entries@[i].id,
@@ -5224,7 +5524,7 @@ proof fn lemma_swap_same_rx(s0: Streams, s1: Streams, i: int, ne: Entry)
 }
 
 /// Opening our next unidirectional stream `e` preserves the invariant.
-proof fn lemma_push_local(s0: Streams, s1: Streams, e: Entry)
+proof fn lemma_push_local(s0: Streams, s1: Streams, r: int, e: Entry)
     requires
         s0.wf(),
         e.id % 4 == 3,
@@ -5242,7 +5542,9 @@ proof fn lemma_push_local(s0: Streams, s1: Streams, e: Entry)
         !e.queued,
         e.send matches Some(p) && p.wf() && p.reset_spec() is None && p.sent_end_spec() == 0 && p.td_nodes() == 0,
         sum(s0.entries@, 9) + val(e, 9) <= MAX_SEND_BUFFER,
-        s1.entries@ == s0.entries@.push(e),
+        0 <= r <= s0.entries@.len(),
+        s1.entries@ == s0.entries@.insert(r, e),
+        s1.entries.wf(),
         s1 == (Streams { entries: s1.entries, ids: s1.ids, ..s0 }),
     ensures
         s1.wf(),
@@ -5254,7 +5556,8 @@ proof fn lemma_push_local(s0: Streams, s1: Streams, e: Entry)
     reveal(wf_flow);
     reveal(wf_send_buf);
     reveal(wf_entries);
-    lemma_sum_push(s0.entries@, e, 11);
+    lemma_sum_insert(s0.entries@, r, e, 11);
+    lemma_ins_idx(s0.entries@, r, e);
     lemma_sum_w_nonneg(s0.entries@);
     if let Some(p) = e.send {
         lemma_wt(p.ranges_held(), p.td_nodes(), 0, 0);
@@ -5262,16 +5565,16 @@ proof fn lemma_push_local(s0: Streams, s1: Streams, e: Entry)
     let a = s0.entries@;
     let t = s1.entries@;
     lemma_queue_ok(a, s0.q);
-    lemma_qinv_push(a, e, s0.q@);
+    lemma_qinv_insert(a, r, e, s0.q@);
     lemma_queue_ok(t, s1.q);
     s0.ids.lemma_wf();
     s1.ids.lemma_wf();
-    lemma_sum_push(a, e, 9);
-    lemma_sum_push(a, e, 0);
-    lemma_sum_push(a, e, 1);
-    lemma_sum_push(a, e, 4);
-    lemma_sum_push(a, e, 6);
-    lemma_sum_push(a, e, 8);
+    lemma_sum_insert(a, r, e, 9);
+    lemma_sum_insert(a, r, e, 0);
+    lemma_sum_insert(a, r, e, 1);
+    lemma_sum_insert(a, r, e, 4);
+    lemma_sum_insert(a, r, e, 6);
+    lemma_sum_insert(a, r, e, 8);
     assert(val(e, 0) == 0 && val(e, 1) == 0 && val(e, 4) == 0 && val(e, 6) == 0 && val(e, 8)
         == 0);
     assert(s1.ids.peer_credit_spec(true) == s0.ids.peer_credit_spec(true));
@@ -5296,8 +5599,10 @@ proof fn lemma_push_local(s0: Streams, s1: Streams, e: Entry)
             ==> s1.resets@.contains_key(t[k].id) && s1.resets@[t[k].id] == c.0) && (
         s1.resets@.contains_key(t[k].id) ==> p.reset_spec() is Some))
     } by {
-        if k < a.len() {
+        if k < r {
             assert(t[k] == a[k]);
+        } else if k > r {
+            assert(t[k] == a[k - 1]);
         } else {
             assert(t[k] == e);
         }
@@ -5305,17 +5610,22 @@ proof fn lemma_push_local(s0: Streams, s1: Streams, e: Entry)
     assert forall|j: int, k: int|
         0 <= j < t.len() && 0 <= k < t.len() && j != k implies (#[trigger] t[j]).id != (
         #[trigger] t[k]).id by {
-        if j < a.len() {
+        if j < r {
             assert(t[j] == a[j]);
+        } else if j > r {
+            assert(t[j] == a[j - 1]);
         }
-        if k < a.len() {
+        if k < r {
             assert(t[k] == a[k]);
+        } else if k > r {
+            assert(t[k] == a[k - 1]);
         }
     }
     assert forall|y: u64| #[trigger]
         s1.rtr@.contains_key(y) && !s1.removed@.contains(y) implies has_id(t, y) by {
         let k = choose|k: int| 0 <= k < a.len() && (#[trigger] a[k]).id == y;
-        assert(t[k] == a[k]);
+        let kk = if k < r { k } else { k + 1 };
+        assert(t[kk] == a[k]);
     }
     assert forall|y: u64| #[trigger] s1.rtr@.contains_key(y) == s1.ids.peer_created_spec(y) by {
         assert(s0.rtr@.contains_key(y) == s0.ids.peer_created_spec(y));
@@ -5532,9 +5842,9 @@ fn feed_entry_b(e: &mut Entry, f: &Frame, room: u64, ev: &mut Vec<StreamEvent>, 
 proof fn lemma_gc_one_b(b0: nat, b1: nat, n0: nat, n1: nat)
     requires
         n1 <= n0 <= n1 + 1,
-        b0 - b1 <= (n0 - n1) * c_gc(),
+        b0 - b1 <= c_swap() + (n0 - n1) * c_gc(),
     ensures
-        b0 - b1 <= c_gc(),
+        b0 - b1 <= c_swap() + c_gc(),
 {
     assert((n0 - n1) * c_gc() <= c_gc()) by (nonlinear_arith)
         requires
@@ -5553,18 +5863,21 @@ spec fn entry_ack_cost(e: Entry) -> nat {
     }
 }
 
+/// `send_op_b`'s cost besides the removal: the lookup, the entry's two swaps and the removal's read (`c_swap` each), and
+/// the worker of an ACK or loss of data (`entry_ack_cost`).
 spec fn send_op_cost(s: Streams, id: u64, op: u8) -> nat {
-    if (op == 0 || op == 2) && has_id(s.entries@, id) {
+    c_find() + 3 * c_swap() + if (op == 0 || op == 2) && has_id(s.entries@, id) {
         entry_ack_cost(s.entries@[choose|k: int| 0 <= k < s.entries@.len() && (#[trigger] s.entries@[k]).id == id])
     } else {
         0
     }
 }
 
-/// `on_frame_acked`'s sending-part cost: a STREAM frame's ACK (op 0).
+/// `on_frame_acked`'s cost besides the removal: a STREAM frame's ACK (op 0), a RESET_STREAM's (op 1).
 pub closed spec fn ack_send_cost(s: Streams, f: SpecFrame) -> nat {
     match f {
         SpecFrame::Stream { stream_id, .. } => send_op_cost(s, stream_id, 0),
+        SpecFrame::ResetStream { stream_id, .. } => send_op_cost(s, stream_id, 1),
         _ => 0,
     }
 }
@@ -5583,7 +5896,7 @@ proof fn lemma_send_op_cost_at(s: Streams, i: int, op: u8)
         s.wf(),
         0 <= i < s.entries@.len(),
     ensures
-        send_op_cost(s, s.entries@[i].id, op) == if op == 0 || op == 2 {
+        send_op_cost(s, s.entries@[i].id, op) == c_find() + 3 * c_swap() + if op == 0 || op == 2 {
             entry_ack_cost(s.entries@[i])
         } else {
             0
@@ -5603,10 +5916,13 @@ proof fn lemma_send_op_cost_at(s: Streams, i: int, op: u8)
 }
 
 
-/// What a loss costs: a STREAM frame's sending-part worker (op 2); the other frames cost nothing.
+/// What a loss costs: a STREAM frame's (op 2) or RESET_STREAM's (op 3) `send_op_b`, a STOP_SENDING's or
+/// MAX_STREAM_DATA's lookup and two swaps (`recv_lost_b`); the other frames cost nothing.
 pub closed spec fn ack_send_cost_lost(s: Streams, f: SpecFrame) -> nat {
     match f {
         SpecFrame::Stream { stream_id, .. } => send_op_cost(s, stream_id, 2),
+        SpecFrame::ResetStream { stream_id, .. } => send_op_cost(s, stream_id, 3),
+        SpecFrame::StopSending { .. } | SpecFrame::MaxStreamData { .. } => c_find() + 2 * c_swap(),
         _ => 0,
     }
 }
@@ -5617,11 +5933,11 @@ pub open spec fn c_find() -> nat {
     crate::avl::c_get() * (emap::map_ht() + 1) + 1
 }
 
-/// The most one ACK or loss of a STREAM or RESET_STREAM frame costs past its removal: the map lookup and the sending
-/// part's worker at height 126 (`SendStream::lemma_ht_le`). Input-only, so conn budgets the ACK/loss twins with it
-/// (`lemma_ack_cost_le`; L-QS concern 2).
+/// The most one ACK or loss of a frame costs past its removal: the map lookup, three descents (two swaps and the
+/// removal's read) and the sending part's worker at height 126 (`SendStream::lemma_ht_le`). Input-only, so conn budgets
+/// the ACK/loss twins with it (`lemma_ack_cost_le`; L-QS concern 2).
 pub open spec fn c_ack_part() -> nat {
-    (c_ss1() * 127 + c_ss2() * crate::ranges::MAX_FLUSH + c_find()) as nat
+    (c_ss1() * 127 + c_ss2() * crate::ranges::MAX_FLUSH + c_find() + 3 * c_swap()) as nat
 }
 
 /// `on_frame_acked_b`'s and `on_frame_lost_b`'s state-reading costs are within `c_ack_part()`.
