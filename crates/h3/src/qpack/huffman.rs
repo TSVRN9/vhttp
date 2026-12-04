@@ -617,6 +617,7 @@ proof fn lemma_unique_head(s1: Seq<u8>, k1: nat, s2: Seq<u8>, k2: nat)
         s1[0] == s2[0],
         encode_bits(s1.drop_first()) + ones(k1) == encode_bits(s2.drop_first()) + ones(k2),
 {
+    hide(code_bits);
     let a1 = s1[0] as nat;
     let a2 = s2[0] as nat;
     let c1 = code_bits(a1);

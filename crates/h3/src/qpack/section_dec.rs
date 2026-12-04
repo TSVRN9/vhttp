@@ -217,6 +217,86 @@ proof fn lemma_prefix_push(q: Seq<u8>, c: u8, w: Seq<u8>)
     }
 }
 
+/// The content-length accumulator after byte `c`, saturating at 2^64 (`big`): `cl_step`'s `acc`.
+fn cl_acc_push(acc: u64, big: bool, c: u8) -> (r: (u64, bool))
+    ensures
+        (if r.1 {
+            cl_cap() as nat
+        } else {
+            r.0 as nat
+        }) == cl_sat(
+            (if big {
+                cl_cap()
+            } else {
+                acc as int
+            }) * 10 + if is_digit(c) {
+                (c - 48) as int
+            } else {
+                0int
+            },
+        ),
+{
+    let dv: u64 = if 48 <= c && c <= 57 {
+        (c - 48) as u64
+    } else {
+        0
+    };
+    if big {
+        proof {
+            assert(cl_cap() * 10 + dv >= cl_cap()) by (nonlinear_arith)
+                requires
+                    dv >= 0,
+            ;
+        }
+        (acc, true)
+    } else if acc <= (0xFFFF_FFFF_FFFF_FFFFu64 - dv) / 10 {
+        proof {
+            assert(acc * 10 + dv <= 0xFFFF_FFFF_FFFF_FFFFu64) by (nonlinear_arith)
+                requires
+                    acc <= (0xFFFF_FFFF_FFFF_FFFFu64 - dv) / 10,
+                    dv <= 9,
+            ;
+        }
+        (acc * 10 + dv, false)
+    } else {
+        proof {
+            assert(acc * 10 + dv >= 0x1_0000_0000_0000_0000) by (nonlinear_arith)
+                requires
+                    acc > (0xFFFF_FFFF_FFFF_FFFFu64 - dv) / 10,
+                    dv <= 9,
+            ;
+        }
+        (acc, true)
+    }
+}
+
+/// Whether `q.push(c)` is still a prefix of the target `t`, from whether `q` is (`e`) and the target's next byte `tb`.
+fn eq_push(e: bool, c: u8, tb: Option<u8>, Ghost(q): Ghost<Seq<u8>>, Ghost(t): Ghost<Option<Seq<u8>>>) -> (r: bool)
+    requires
+        t matches Some(w) ==> e == (q.len() <= w.len() && q == w.take(q.len() as int)),
+        tb == match t {
+            Some(w) => if q.len() < w.len() {
+                Some(w[q.len() as int])
+            } else {
+                None::<u8>
+            },
+            None => None::<u8>,
+        },
+    ensures
+        t matches Some(w) ==> r == (q.push(c).len() <= w.len() && q.push(c) == w.take(q.push(c).len() as int)),
+{
+    let m = match tb {
+        Some(x) => x == c,
+        None => false,
+    };
+    proof {
+        if let Some(w) = t {
+            lemma_prefix_push(q, c, w);
+        }
+    }
+    e && m
+}
+
 /// The next byte `c`; `tb` is the target's byte at this position, if it has one.
 fn va_push(a: &mut ValAuto, c: u8, tb: Option<u8>, Ghost(q): Ghost<Seq<u8>>, Ghost(t): Ghost<Option<Seq<u8>>>)
     requires
@@ -258,63 +338,10 @@ fn va_push(a: &mut ValAuto, c: u8, tb: Option<u8>, Ghost(q): Ghost<Seq<u8>>, Gho
     }
     a.noat = a.noat && c != 64;
     a.digits = a.digits && dig;
-    let dv: u64 = if dig {
-        (c - 48) as u64
-    } else {
-        0
-    };
-    if !a.big {
-        if a.acc <= (0xFFFF_FFFF_FFFF_FFFFu64 - dv) / 10 {
-            proof {
-                assert(a.acc * 10 + dv <= 0xFFFF_FFFF_FFFF_FFFFu64) by (nonlinear_arith)
-                    requires
-                        a.acc <= (0xFFFF_FFFF_FFFF_FFFFu64 - dv) / 10,
-                        dv <= 9,
-                ;
-            }
-            a.acc = a.acc * 10 + dv;
-        } else {
-            proof {
-                assert(a.acc * 10 + dv >= 0x1_0000_0000_0000_0000) by (nonlinear_arith)
-                    requires
-                        a.acc > (0xFFFF_FFFF_FFFF_FFFFu64 - dv) / 10,
-                        dv <= 9,
-                ;
-            }
-            a.big = true;
-        }
-    } else {
-        proof {
-            assert(cl_cap() * 10 + dv >= cl_cap()) by (nonlinear_arith)
-                requires
-                    dv >= 0,
-            ;
-        }
-    }
-    let m = match tb {
-        Some(x) => x == c,
-        None => false,
-    };
-    let ghost e0 = a.eq;
-    proof {
-        match t {
-            Some(w) => {
-                lemma_prefix_push(q, c, w);
-                assert(e0 == (q.len() <= w.len() && q == w.take(q.len() as int)));
-                if q.len() < w.len() {
-                    assert(tb == Some(w[q.len() as int]));
-                    assert(m == (w[q.len() as int] == c));
-                } else {
-                    assert(tb is None);
-                    assert(!m);
-                }
-                assert((e0 && m) == (q2.len() <= w.len() && q2 == w.take(q2.len() as int)));
-            },
-            None => {},
-        }
-    }
-    a.eq = a.eq && m;
-    assert(a.eq == (e0 && m));
+    let (acc, big) = cl_acc_push(a.acc, a.big, c);
+    a.acc = acc;
+    a.big = big;
+    a.eq = eq_push(a.eq, c, tb, Ghost(q), Ghost(t));
     a.n = a.n + 1;
     proof {
         assert(value_run(value_init(), q2) == ValueS { n: a.n as nat, ok: a.vok, first: a.first, last: a.last });
@@ -1044,6 +1071,38 @@ fn value_lits(a: &Arena, off: usize, len: usize, Tracked(bud): Tracked<&mut Budg
     }
 }
 
+/// A value of at most one byte run through `ValAuto` against target line `tgt` (`tvl` its value's length).
+fn short_va(sec: &Section, v: &[u8], tgt: Option<usize>, tvl: usize) -> (r: ValAuto)
+    requires
+        sec.wf(),
+        v@.len() <= 1,
+        tgt matches Some(k) ==> k < sec@.len() && tvl == sec@[k as int].1.len(),
+    ensures
+        va_ok(r, v@, tgt_val(sec@, tgt)),
+{
+    let ghost t = tgt_val(sec@, tgt);
+    let mut va = va_new(Ghost(t));
+    if v.len() == 1 {
+        let tb = match tgt {
+            Some(k) => if 0 < tvl {
+                Some(sec.value_byte(k, 0))
+            } else {
+                None
+            },
+            None => None,
+        };
+        va_push(&mut va, v[0], tb, Ghost(Seq::empty()), Ghost(t));
+        proof {
+            assert(Seq::<u8>::empty().push(v[0]) =~= v@);
+        }
+    } else {
+        proof {
+            assert(v@ =~= Seq::<u8>::empty());
+        }
+    }
+    va
+}
+
 /// Line `x`'s comparison with its class's target (`eq_prev`), and the lines' first content-length once `x` is pushed.
 /// A class with a target has had `va` run over `x`'s value.
 fn line_tail(
@@ -1241,30 +1300,14 @@ impl SectionDec {
         let ss = static_sum(i);
         let (tgt, tvl) = self.target(ss.class);
         let ghost t = tgt_val(self.sec@, tgt);
-        let mut va = va_new(Ghost(t));
-        if ss.class == NC_CONTENT_LENGTH || ss.class == NC_HOST {
+        let va = if ss.class == NC_CONTENT_LENGTH || ss.class == NC_HOST {
             proof {
                 lemma_static_target_short(i as nat);
             }
-            if v.len() == 1 {
-                let tb = match tgt {
-                    Some(k) => if 0 < tvl {
-                        Some(self.sec.value_byte(k, 0))
-                    } else {
-                        None
-                    },
-                    None => None,
-                };
-                va_push(&mut va, v[0], tb, Ghost(Seq::empty()), Ghost(t));
-                proof {
-                    assert(Seq::<u8>::empty().push(v[0]) =~= v@);
-                }
-            } else {
-                proof {
-                    assert(v@ =~= Seq::<u8>::empty());
-                }
-            }
-        }
+            short_va(&self.sec, v, tgt, tvl)
+        } else {
+            va_new(Ghost(t))
+        };
         let tail = line_tail(&self.sec, self.cl_line, ss.class, &va, tgt, tvl, Ghost(x));
         let sum = LineSum {
             class: ss.class,
@@ -1517,6 +1560,35 @@ fn huf_raw_b(d: &mut HufDec, b: u8, Ghost(out): Ghost<Seq<u8>>, Ghost(raw): Ghos
         lemma_huf_wf(huf_init(), raw.push(b));
     }
     r
+}
+
+/// `sec_tok` reads its state's other fields, not its token.
+proof fn lemma_tok_frame(s: SecS, s2: SecS, t: Seq<u8>)
+    requires
+        tok_n(s.ph) != 0,
+        s2.ph == s.ph,
+        s2.huff == s.huff,
+        s2.rem == s.rem,
+        s2.raw == s.raw,
+        s2.name == s.name,
+        s2.hl == s.hl,
+        s2.cur == s.cur,
+        s2.lines == s.lines,
+        s2.left == s.left,
+        s2.fail == s.fail,
+    ensures
+        sec_tok(s2, t) == sec_tok(s, t),
+{
+}
+
+/// `sec_tok` on a token still incomplete, or too large.
+proof fn lemma_tok_pending(s: SecS, t: Seq<u8>)
+    requires
+        tok_n(s.ph) != 0,
+    ensures
+        rfc_prefix_int(tok_n(s.ph), t) is Incomplete ==> sec_tok(s, t) == sec_at(s, s.ph, t, s.cur),
+        rfc_prefix_int(tok_n(s.ph), t) is TooLarge ==> sec_tok(s, t) == sec_failed(s, qerr()),
+{
 }
 
 /// `s` with raw byte `b` appended to its current string.
@@ -1788,8 +1860,14 @@ impl SectionDec {
             kept(*old(self), *final(self)),
             old(bud).n() - final(bud).n() <= 85 + chunks_cost(old(self).rlen(), final(self).rlen()),
     {
+        hide(sec_tok);
+        hide(rfc_prefix_int);
         tick(Tracked(bud), 2);
+        let ghost s0 = self@;
         let ghost t = self.tokv().push(b);
+        proof {
+            lemma_tok_pending(s0, t);
+        }
         self.tok[self.tlen] = b;
         self.tlen = self.tlen + 1;
         proof {
@@ -1814,6 +1892,9 @@ impl SectionDec {
                 self.set_fail(BoundedError::Qpack(QPACK_DECOMPRESSION_FAILED));
             },
             PrefixInt::Value { value, .. } => {
+                proof {
+                    lemma_tok_frame(s0, self@, t);
+                }
                 self.tok_done_b(value, Tracked(bud));
             },
         }
@@ -1870,6 +1951,26 @@ impl SectionDec {
         self.tok_byte_b(b, Tracked(bud));
     }
 
+    /// The Huffman state `hd` and raw byte `b` recorded: the line's invariants are untouched.
+    fn set_hd_raw(&mut self, hd: HufDec, b: u8)
+        ensures
+            final(self)@ == sec_raw_push(old(self)@, b),
+            final(self).hd == hd,
+            final(self).g_raw@ == old(self).g_raw@.push(b),
+            final(self).g_out == old(self).g_out,
+            final(self).huff == old(self).huff,
+            final(self).tlen == old(self).tlen,
+            final(self).ph == old(self).ph,
+            final(self).fail == old(self).fail,
+            final(self).rem == old(self).rem,
+            final(self).sec == old(self).sec,
+            old(self).wf_line() ==> final(self).wf_line(),
+            old(self).wf_sec() ==> final(self).wf_sec(),
+    {
+        self.hd = hd;
+        self.g_raw = Ghost(self.g_raw@.push(b));
+    }
+
     /// `feed_b` on a Huffman string: the byte's bits through the decoder, up to two decoded bytes taken.
     #[verifier::spinoff_prover]
     fn feed_huf_b(&mut self, b: u8, Tracked(bud): Tracked<&mut Budget>)
@@ -1897,6 +1998,7 @@ impl SectionDec {
     {
         hide(SectionDec::wf_line);
         hide(SectionDec::wf_sec);
+        hide(SectionDec::wf_raw);
         hide(huf_run);
         hide(huf_wf);
         hide(arena_cost);
@@ -1907,6 +2009,12 @@ impl SectionDec {
             lemma_arena_mono(a0, a0 + 1, a0 + 2);
         }
         let mut hd = HufDec { acc: self.hd.acc, len: self.hd.len, ones: self.hd.ones, ok: self.hd.ok };
+        proof {
+            assert(hd == self.hd);
+            assert(huf_of(hd, out0) == huf_run(huf_init(), self.g_raw@) && huf_wf(huf_of(hd, out0))) by {
+                reveal(SectionDec::wf_raw);
+            }
+        }
         let r = huf_raw_b(&mut hd, b, Ghost(out0), Ghost(self.g_raw@), Tracked(bud));
         if r.0 >= 1 {
             self.take_b(r.1, Tracked(bud));
@@ -1919,20 +2027,13 @@ impl SectionDec {
         if r.0 == 2 {
             self.take_b(r.2, Tracked(bud));
         }
-        let ghost pre = *self;
-        self.hd = hd;
-        self.g_raw = Ghost(raw);
+        self.set_hd_raw(hd, b);
         proof {
-            assert(self.wf_line()) by {
-                reveal(SectionDec::wf_line);
-                assert(pre.wf_line());
-            }
-            assert(self.wf_sec()) by {
-                reveal(SectionDec::wf_sec);
-                assert(pre.wf_sec());
-            }
             lemma_arena_cost_add(a0, a2, self.alen());
             assert(self.g_out@ =~= out0 + huf_emitted(r));
+            assert(self.wf_raw()) by {
+                reveal(SectionDec::wf_raw);
+            }
         }
     }
 
@@ -2017,6 +2118,9 @@ impl SectionDec {
             old(bud).n() - final(bud).n() <= c_step() + arena_cost(old(self).alen(), final(self).alen())
                 + chunks_cost(old(self).rlen(), final(self).rlen()),
     {
+        hide(sec_line_start);
+        hide(sec_str_byte);
+        hide(sec_tok);
         tick(Tracked(bud), 2);
         proof {
             assert(self.sec@.take(old(self).rlen() as int) =~= old(self).sec@);

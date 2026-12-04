@@ -861,8 +861,14 @@ proof fn lemma_run_inv(u: Seq<u8>, k: nat)
         sec_inv(sec_run(sec_init(), u.take(k as int)), k, u),
     decreases k,
 {
+    hide(sec_step);
+    hide(sec_inv);
     if k == 0 {
         assert(u.take(0) =~= Seq::<u8>::empty());
+        assert(sec_inv(sec_init(), 0, u)) by {
+            reveal(sec_inv);
+            assert(u.take(0) =~= Seq::<u8>::empty());
+        }
     } else {
         lemma_run_inv(u, (k - 1) as nat);
         let q = u.take(k as int);
@@ -945,6 +951,7 @@ pub proof fn theorem_sec_run_concat(s: SecS, a: Seq<u8>, b: Seq<u8>)
         sec_run(s, a + b) == sec_run(sec_run(s, a), b),
     decreases b.len(),
 {
+    hide(sec_step);
     if b.len() == 0 {
         assert(a + b =~= a);
     } else {
