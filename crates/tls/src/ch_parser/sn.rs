@@ -136,8 +136,13 @@ impl XSn {
 
     pub fn new(Ghost(rf): Ghost<Seq<u8>>) -> (r: XSn)
         requires rf.len() < u32::MAX,
-        ensures r.wf(), r@ == sn_init(rf),
+        ensures r.wf(), r@ == sn_init(rf), r.l.kc@ == Seq::<u8>::empty(),
     { XSn { v: XVc::new(), l: XSnl::new(Ghost(rf)) } }
+
+    pub fn has_host(&self) -> (r: bool)
+        requires self.wf(),
+        ensures r == (self@.l.host is Some),
+    { self.l.has_host }
 
     pub fn hc_n(&self) -> (r: u32)
         requires self.wf(),

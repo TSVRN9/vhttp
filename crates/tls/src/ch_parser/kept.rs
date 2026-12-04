@@ -224,6 +224,10 @@ impl ChKept {
         }
     }
 
+    pub proof fn lemma_blen(&self)
+        ensures self.region().len() == self.blen(),
+    {}
+
     pub proof fn lemma_lens(&self)
         requires self.wf(),
         ensures

@@ -2,6 +2,8 @@
 use super::leaf::*;
 #[allow(unused_imports)]
 use crate::ch_machine::*;
+#[allow(unused_imports)]
+use crate::ch_ext::*;
 use crate::codes::H3_ALPN;
 #[allow(unused_imports)]
 use crate::pl::*;
@@ -207,6 +209,14 @@ impl XAl {
         self.cm.add(Ghost(self.rf@), Ghost(b), ne);
         proof { assert(self.raw@.push(b).drop_last() =~= self.raw@); }
         self.raw = Ghost(self.raw@.push(b));
+    }
+
+    /// The raw body bytes are what `rfc_alpn` reads, and the machine's result is its answer.
+    pub proof fn lemma_raw(&self)
+        requires self.wf(),
+        ensures al_result(self@) == rfc_alpn(self.raw@),
+    {
+        theorem_al(self.rf@, self.raw@);
     }
 
     pub fn hit(&self) -> (r: bool)
