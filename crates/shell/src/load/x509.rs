@@ -574,6 +574,7 @@ pub open spec fn spec_cert_r(b: Seq<u8>) -> Option<CertR> {
 }
 
 /// The certificate `b` (RFC 5280 §4.1), or `None`.
+#[verifier::opaque]
 pub open spec fn spec_cert(b: Seq<u8>) -> Option<SpecCertInfo> {
     match spec_cert_r(b) {
         Some(r) => Some(r.info(b)),
@@ -1219,6 +1220,7 @@ pub fn cert(b: &[u8]) -> (r: Option<CertInfo>)
             Some(c) => spec_cert_r(b@) == Some(c@) && spec_cert(b@) == Some(c@.info(b@)) && cert_wf(c@, b@.len() as int),
         },
 {
+    reveal(spec_cert);
     let Some((s, e)) = ex(b, 0, 0x30) else { return None };
     if e != b.len() {
         return None;
