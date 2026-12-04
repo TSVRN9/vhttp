@@ -1071,6 +1071,24 @@ fn value_lits(a: &Arena, off: usize, len: usize, Tracked(bud): Tracked<&mut Budg
     }
 }
 
+/// Line `x`'s summary `s` over the lines `f` it follows: its parts.
+proof fn lemma_line_sum(f: Fields, x: (Seq<u8>, Seq<u8>), s: LineSum)
+    requires
+        name_sum_ok(x.0, s),
+        value_sum_ok(x.1, s),
+        s.eq_prev == match class_target(s.class) {
+            Some(t) => match lookup(f, t) {
+                Some(w) => x.1 == w,
+                None => true,
+            },
+            None => true,
+        },
+    ensures
+        line_sum_ok(f.push(x), f.len() as int, s),
+{
+    assert(f.push(x).take(f.len() as int) =~= f);
+}
+
 /// A value of at most one byte run through `ValAuto` against target line `tgt` (`tvl` its value's length).
 fn short_va(sec: &Section, v: &[u8], tgt: Option<usize>, tvl: usize) -> (r: ValAuto)
     requires
@@ -1295,6 +1313,12 @@ impl SectionDec {
             ),
             r.1 == rfc_content_length(self.sec@.push(spec_static_entry(i as nat)->Some_0)),
     {
+        hide(spec_static_entry);
+        hide(line_sum_ok);
+        hide(lookup);
+        hide(find_name);
+        hide(rfc_content_length);
+        hide(va_ok);
         let (_n, v) = static_entry(i as u64).unwrap();
         let ghost x = spec_static_entry(i as nat)->Some_0;
         let ss = static_sum(i);
@@ -1324,7 +1348,7 @@ impl SectionDec {
             eq_prev: tail.0,
         };
         proof {
-            assert(self.sec@.push(x).take(self.rlen() as int) =~= self.sec@);
+            lemma_line_sum(self.sec@, x, sum);
         }
         (LineRec { at: 0, nlen: 0, vlen: 0, sidx: i, kind: 2, class: sum.class, flags: pack(&sum) }, tail.1)
     }
@@ -1347,6 +1371,7 @@ impl SectionDec {
             forall|j: int| 0 <= j < old(self).rlen() ==> #[trigger] final(self).sec.sum_at(j) == old(self).sec.sum_at(j),
             old(bud).n() - final(bud).n() <= 6 + chunks_cost(old(self).rlen(), final(self).rlen()),
     {
+        hide(spec_static_entry);
         tick(Tracked(bud), 4);
         let (n, v) = static_entry(i as u64).unwrap();
         let ghost x = (n@, v@);
@@ -1641,6 +1666,26 @@ proof fn lemma_total(k: int, a0: nat, a1: nat, r0: nat, r1: nat, spent: int)
     assert((c_step() + 1) * k == 129 * k);
 }
 
+/// The errors `finish` may return at state `s`: the section machine's result (`sec_result`), which for the state
+/// `sec_run(sec_init(), p)` a HEADERS payload `p` leaves is `rfc_decode_field_section_bounded(p, ..)`'s error
+/// (`theorem_section`): QPACK_DECOMPRESSION_FAILED when the field section does not decode (RFC 9204 §4.5, §2.2.3,
+/// cited at `rfc_field_line`), OverBudget when a line exceeds the field section's size limit (RFC 9114 §4.2.2, cited
+/// at `line_allowed_err`).
+pub open spec fn allowed_section_err(s: SecS, e: BoundedError) -> bool {
+    sec_result(s) == Err::<Fields, BoundedError>(e)
+}
+
+/// `allowed_section_err` is not vacuous: a section that ended at a line boundary with no error decided is never
+/// refused, and one whose error was decided is refused with exactly that error.
+proof fn lemma_allowed_section_err_rejects()
+    ensures
+        !allowed_section_err(sec_at(sec_init(), Ph::Line, Seq::empty(), Seq::empty()), qerr()),
+        !allowed_section_err(sec_at(sec_init(), Ph::Line, Seq::empty(), Seq::empty()), BoundedError::OverBudget),
+        allowed_section_err(sec_failed(sec_init(), BoundedError::OverBudget), BoundedError::OverBudget),
+        allowed_section_err(sec_init(), qerr()),
+{
+}
+
 /// `f`'s lines are `o`'s and at most one more, the earlier lines' summaries kept.
 spec fn kept(o: SectionDec, f: SectionDec) -> bool {
     &&& o.rlen() <= f.rlen() <= o.rlen() + 1
@@ -1718,6 +1763,7 @@ impl SectionDec {
             kept(*old(self), *final(self)),
             old(bud).n() - final(bud).n() <= 72 + chunks_cost(old(self).rlen(), final(self).rlen()),
     {
+        hide(sec_str_end);
         tick(Tracked(bud), 2);
         let huff = if val {
             (t0 >> 7u8) & 1u8 == 1u8
@@ -1952,7 +1998,7 @@ impl SectionDec {
     }
 
     /// The Huffman state `hd` and raw byte `b` recorded: the line's invariants are untouched.
-    fn set_hd_raw(&mut self, hd: HufDec, b: u8)
+    fn set_hd_raw(&mut self, hd: HufDec, Ghost(b): Ghost<u8>)
         ensures
             final(self)@ == sec_raw_push(old(self)@, b),
             final(self).hd == hd,
@@ -2027,7 +2073,7 @@ impl SectionDec {
         if r.0 == 2 {
             self.take_b(r.2, Tracked(bud));
         }
-        self.set_hd_raw(hd, b);
+        self.set_hd_raw(hd, Ghost(b));
         proof {
             lemma_arena_cost_add(a0, a2, self.alen());
             assert(self.g_out@ =~= out0 + huf_emitted(r));
@@ -2105,6 +2151,22 @@ impl SectionDec {
         }
     }
 
+    /// Byte `b` recorded in the current line's bytes (`sec_step`'s `cur`): nothing else moves.
+    fn push_cur(&mut self, Ghost(b): Ghost<u8>)
+        ensures
+            final(self)@ == (SecS { cur: old(self)@.cur.push(b), ..old(self)@ }),
+            final(self).sec == old(self).sec,
+            final(self).ph == old(self).ph,
+            final(self).fail == old(self).fail,
+            old(self).wf_line() ==> final(self).wf_line(),
+            old(self).wf_sec() ==> final(self).wf_sec(),
+            old(self).wf_tok() ==> final(self).wf_tok(),
+            old(self).wf_str() ==> final(self).wf_str(),
+            old(self).wf() ==> final(self).wf(),
+    {
+        self.g_cur = Ghost(self.g_cur@.push(b));
+    }
+
     /// One byte of the section (`sec_step`).
     fn byte_b(&mut self, b: u8, Tracked(bud): Tracked<&mut Budget>)
         requires
@@ -2121,6 +2183,11 @@ impl SectionDec {
         hide(sec_line_start);
         hide(sec_str_byte);
         hide(sec_tok);
+        hide(SectionDec::wf_line);
+        hide(SectionDec::wf_sec);
+        hide(SectionDec::wf_tok);
+        hide(SectionDec::wf_str);
+        hide(arena_cost);
         tick(Tracked(bud), 2);
         proof {
             assert(self.sec@.take(old(self).rlen() as int) =~= old(self).sec@);
@@ -2128,7 +2195,7 @@ impl SectionDec {
         if self.fail.is_some() {
             return;
         }
-        self.g_cur = Ghost(self.g_cur@.push(b));
+        self.push_cur(Ghost(b));
         match self.ph {
             Ph::Line => self.line_start_b(b, Tracked(bud)),
             Ph::NameStr => self.str_byte_b(b, Tracked(bud)),
@@ -2224,6 +2291,7 @@ impl SectionDec {
                     0 <= i < f.len() ==> #[trigger] s.sum_at(i) == self.sum_at(i),
                 Err(e) => r == Err::<Section, BoundedError>(e),
             },
+            r matches Err(e) ==> allowed_section_err(self@, e),
             old(b).n() - final(b).n() <= c_section_drop(),
     {
         let ph = self.ph;

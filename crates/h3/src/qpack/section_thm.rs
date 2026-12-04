@@ -7,11 +7,15 @@
 //! the current line's bytes `cur` are a prefix of a representation (`line_inv`). Each phase's step is one lemma; a line
 //! completes exactly where `rfc_field_line` says it ends (`lemma_done`), and fails where every continuation fails
 //! (`lemma_fail`).
+#[allow(unused_imports)]
 use super::field_section::*;
 #[allow(unused_imports)]
 use super::huffman::*;
+#[allow(unused_imports)]
 use super::int::*;
+#[allow(unused_imports)]
 use super::section::*;
+#[allow(unused_imports)]
 use super::static_table::*;
 #[allow(unused_imports)]
 use crate::codes::QPACK_DECOMPRESSION_FAILED;
