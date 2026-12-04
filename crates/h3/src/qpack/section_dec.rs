@@ -30,6 +30,7 @@ use vstd::prelude::*;
 
 verus! {
 
+#[allow(dead_code)]
 type Fields = Seq<(Seq<u8>, Seq<u8>)>;
 
 // =============================================================================
@@ -2121,8 +2122,9 @@ impl SectionDec {
             },
             old(b).n() - final(b).n() <= c_section_drop(),
     {
-        let SectionDec { ph, fail, sec, .. } = self;
-        match fail {
+        let ph = self.ph;
+        let sec = self.sec;
+        match self.fail {
             Some(e) => {
                 sec.discard(Tracked(b));
                 Err(e)
