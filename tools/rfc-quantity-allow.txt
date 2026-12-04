@@ -155,3 +155,26 @@ root	tls::allowed_tls_err	62721fee05bdce5bcee122d11733c4b93d8d4cfdf7a5eeaeca38a5
 root	h3::allowed_h3_response_err	eef4cd3bbf1f013491245d0279ffcfdb0b51c85c5672b810da3f69a25d37b0ba
 root	quic::allowed_h3s_send_err	3780ae0bb62eaa641ff0ed80708f73f90d4393d21e468a546c798116317eb70e
 root	quictls::allowed_qs_send_err	3721b20e00cb123a6be284aef9d15e57ed93b627737793a537c4c87a1281d96f
+call	h3::allowed_req_err	h3::allowed_req_err	h3::rfc_request_stream	the request stream's events and error for its bytes and FIN, RFC 9114 §4.1's frame sequence, §4.1.2's malformed messages, §7.1's frame layout and §7.2's frame types as the request spec transcribes them
+call	h3::allowed_hdr_err	h3::allowed_hdr_err	h3::rfc_headers	a complete HEADERS payload in its phase: the field section decoded (RFC 9204 §4.5), then validated as a request head (RFC 9114 §4.1.2, §4.3.1) or trailers (RFC 9114 §4.1), or refused after the trailers (RFC 9114 §4.1)
+call	h3::allowed_rest_err	h3::rest2	h3::rfc_req	RFC 9114 §4.1's frame sequence from a frame boundary, as the request spec transcribes it
+call	h3::allowed_rest_err	h3::rest2	h3::rfc_skip	the rest of an unknown frame's payload, skipped by its Length (RFC 9114 §7.1, §9)
+call	h3::allowed_rest_err	h3::rest2	h3::rfc_data	the rest of a DATA frame's payload, content counted against content-length (RFC 9114 §7.2.1, §4.1.2)
+call	h3::allowed_rest_err	h3::rfc_hdr	h3::rfc_headers	a complete HEADERS payload in its phase: decoded (RFC 9204 §4.5), then validated (RFC 9114 §4.1.2, §4.3.1)
+call	h3::allowed_rest_err	h3::rfc_hdr	h3::rfc_req	RFC 9114 §4.1's frame sequence from the frame boundary after the HEADERS frame
+call	h3::allowed_rest_err	h3::rfc_hdr	h3::cut	a FIN inside a frame, RFC 9114 §7.1's H3_FRAME_ERROR
+name	h3::allowed_req_err	h3::allowed_req_err	e	the error the caller reports, compared with the one the request stream's spec reports for the same bytes and FIN (RFC 9114 §4.1, §4.1.2, §7.1)
+name	h3::allowed_hdr_err	h3::allowed_hdr_err	e	the error the decoder reports for the complete HEADERS payload, compared with the one the spec reports for it (RFC 9204 §4.5, RFC 9114 §4.1.2)
+name	h3::allowed_rest_err	h3::allowed_rest_err	b	the stream's bytes after the state's position, as received in this call (RFC 9114 §4.1)
+name	h3::allowed_rest_err	h3::allowed_rest_err	t	any continuation of the stream: the error is one every later byte and FIN still report (RFC 9114 §4.1, §7.1)
+name	h3::allowed_rest_err	h3::allowed_rest_err	e	the error the step reports, compared with the one the spec reports from that state (RFC 9114 §4.1, §7.1)
+name	h3::allowed_rest_err	h3::rest2	m	where the next byte falls: at a frame boundary, or n bytes before the end of the current frame's payload by its type and Length (RFC 9114 §7.1)
+name	h3::allowed_rest_err	h3::rfc_hdr	acc	the events the request spec has accumulated before this HEADERS frame (RFC 9114 §4.1)
+name	h3::allowed_rest_err	h3::rfc_hdr	b	the stream's bytes after those of the HEADERS payload already received (RFC 9114 §7.1)
+name	h3::allowed_rest_err	h3::rfc_hdr	n	the HEADERS payload bytes still to come by the frame's Length (RFC 9114 §7.1, §7.2.2)
+name	h3::allowed_rest_err	h3::rfc_hdr	q	the HEADERS payload bytes already received; with the next n bytes they are the whole payload (RFC 9114 §7.2.2)
+name	h3::allowed_rest_err	h3::rfc_hdr	e	the error rfc_headers reports for the whole payload (RFC 9204 §4.5, RFC 9114 §4.1.2)
+name	h3::allowed_rest_err	h3::rfc_hdr	ev	the head or trailers event rfc_headers yields for the whole payload (RFC 9114 §4.1)
+root	h3::allowed_req_err	1ff294b28dc64b1bf8844f95109cd9b7b6bf703c27762cf2da99f8e1db54797e
+root	h3::allowed_rest_err	61b5df730cfa19a567a89fc5b6bd6b8b26bee9c1d730498dcbcb099d99a2a0c4
+root	h3::allowed_hdr_err	c67718bf6d211f3409de280e9bd10b36679cb5d01b31d086cbc9860ec1d1b39b

@@ -11,7 +11,7 @@ verus! {
 // Executable helpers
 // =============================================================================
 
-pub(super) proof fn lemma_added_refl(o: Seq<Output>)
+pub(crate) proof fn lemma_added_refl(o: Seq<Output>)
     ensures
         extends(o, o),
         added(o, o) == Seq::<SpecOutput>::empty(),
@@ -20,7 +20,7 @@ pub(super) proof fn lemma_added_refl(o: Seq<Output>)
     assert(added(o, o) =~= Seq::<SpecOutput>::empty());
 }
 
-pub(super) proof fn lemma_added_push(o0: Seq<Output>, o1: Seq<Output>, x: Output)
+pub(crate) proof fn lemma_added_push(o0: Seq<Output>, o1: Seq<Output>, x: Output)
     requires
         extends(o0, o1),
     ensures
@@ -31,7 +31,7 @@ pub(super) proof fn lemma_added_push(o0: Seq<Output>, o1: Seq<Output>, x: Output
     assert(added(o0, o1.push(x)) =~= added(o0, o1).push(x@));
 }
 
-pub(super) proof fn lemma_added_trans(o0: Seq<Output>, o1: Seq<Output>, o2: Seq<Output>)
+pub(crate) proof fn lemma_added_trans(o0: Seq<Output>, o1: Seq<Output>, o2: Seq<Output>)
     requires
         extends(o0, o1),
         extends(o1, o2),
@@ -47,7 +47,7 @@ pub(super) proof fn lemma_added_trans(o0: Seq<Output>, o1: Seq<Output>, o2: Seq<
     assert(added(o0, o2) =~= added(o0, o1) + added(o1, o2));
 }
 
-pub(super) proof fn lemma_writes_append(a: Seq<SpecOutput>, b: Seq<SpecOutput>, id: u64)
+pub(crate) proof fn lemma_writes_append(a: Seq<SpecOutput>, b: Seq<SpecOutput>, id: u64)
     ensures
         writes_on(a + b, id) == writes_on(a, id) + writes_on(b, id),
     decreases b.len(),
@@ -67,7 +67,7 @@ pub(super) proof fn lemma_writes_append(a: Seq<SpecOutput>, b: Seq<SpecOutput>, 
     }
 }
 
-pub(super) proof fn lemma_writes_none(o: Seq<SpecOutput>, id: u64)
+pub(crate) proof fn lemma_writes_none(o: Seq<SpecOutput>, id: u64)
     requires
         forall|i: int| 0 <= i < o.len() ==> ctrl_free(#[trigger] o[i]),
         id == 3,
@@ -86,7 +86,7 @@ pub(super) proof fn lemma_writes_none(o: Seq<SpecOutput>, id: u64)
     }
 }
 
-pub(super) proof fn lemma_writes_one(x: SpecOutput, id: u64)
+pub(crate) proof fn lemma_writes_one(x: SpecOutput, id: u64)
     ensures
         writes_on(seq![x], id) == match x {
             SpecOutput::StreamWrite { stream_id, data, .. } => if stream_id == id {
@@ -112,7 +112,7 @@ pub(super) proof fn lemma_writes_one(x: SpecOutput, id: u64)
     }
 }
 
-pub(super) fn status_line(status: u16) -> (f: FieldLine)
+pub(crate) fn status_line(status: u16) -> (f: FieldLine)
     requires
         100 <= status <= 599,
     ensures
@@ -138,7 +138,7 @@ pub(super) fn status_line(status: u16) -> (f: FieldLine)
 }
 
 /// Appends copies of `h` into the slots of an exact `out` (design §6.6: no `Vec::push`).
-pub(super) fn copy_fields(h: &[FieldLine], out: &mut CapVec<FieldLine>)
+pub(crate) fn copy_fields(h: &[FieldLine], out: &mut CapVec<FieldLine>)
     requires
         old(out).wf(),
         old(out)@.len() + h@.len() <= old(out).cap(),
@@ -172,7 +172,7 @@ pub(super) fn copy_fields(h: &[FieldLine], out: &mut CapVec<FieldLine>)
     }
 }
 
-pub(super) proof fn lemma_fields_size_prefix(f: Fields, k: int)
+pub(crate) proof fn lemma_fields_size_prefix(f: Fields, k: int)
     requires
         0 <= k <= f.len(),
     ensures
@@ -188,7 +188,7 @@ pub(super) proof fn lemma_fields_size_prefix(f: Fields, k: int)
 }
 
 /// Whether the lines' Σ(name + value + 32) fits the peer's limit; computed without overflow.
-pub(super) fn fits_peer_x(fields: &[FieldLine], peer: Option<u64>) -> (r: bool)
+pub(crate) fn fits_peer_x(fields: &[FieldLine], peer: Option<u64>) -> (r: bool)
     ensures
         r == fits_peer(peer, fields_size(fields_view(fields@))),
 {
@@ -234,7 +234,7 @@ pub(super) fn fits_peer_x(fields: &[FieldLine], peer: Option<u64>) -> (r: bool)
 }
 
 /// `write_response`'s bytes: a HEADERS frame of `enc` then the body frames carry `r`.
-pub(super) proof fn lemma_write_wire(enc: Seq<u8>, data: Seq<u8>, r: SpecResponse)
+pub(crate) proof fn lemma_write_wire(enc: Seq<u8>, data: Seq<u8>, r: SpecResponse)
     requires
         enc.len() <= VARINT_MAX,
         rfc_decode_field_section(enc) == Ok::<Fields, u64>(resp_fields(r)),
@@ -251,7 +251,7 @@ pub(super) proof fn lemma_write_wire(enc: Seq<u8>, data: Seq<u8>, r: SpecRespons
 }
 
 /// `write_response`'s one output.
-pub(super) proof fn lemma_one_write(o0: Seq<Output>, out: Seq<Output>, w: Output, id: u64, r: SpecResponse)
+pub(crate) proof fn lemma_one_write(o0: Seq<Output>, out: Seq<Output>, w: Output, id: u64, r: SpecResponse)
     requires
         out == o0.push(w),
         match w@ {
@@ -270,14 +270,14 @@ pub(super) proof fn lemma_one_write(o0: Seq<Output>, out: Seq<Output>, w: Output
 
 /// The input path's 421 (D10): HEADERS, the section prefix `00 00`, then `:status 421` as an indexed line of static
 /// entry 69 (`FF 06`).
-pub(super) const ANSWER_421: [u8; 6] = [0x01, 0x04, 0x00, 0x00, 0xFF, 0x06];
+pub(crate) const ANSWER_421: [u8; 6] = [0x01, 0x04, 0x00, 0x00, 0xFF, 0x06];
 /// The input path's 501 (D10): HEADERS, `00 00`, then a literal line naming static entry 24 (`:status`, `5F 09`) with
 /// the raw 3-byte value "501".
-pub(super) const ANSWER_501: [u8; 10] = [0x01, 0x08, 0x00, 0x00, 0x5F, 0x09, 0x03, 0x35, 0x30, 0x31];
+pub(crate) const ANSWER_501: [u8; 10] = [0x01, 0x08, 0x00, 0x00, 0x5F, 0x09, 0x03, 0x35, 0x30, 0x31];
 
 /// A zero first byte is the prefix integer 0 in one byte.
 #[verifier::spinoff_prover]
-pub(super) proof fn lemma_zero_prefix(n: u8, b: Seq<u8>)
+pub(crate) proof fn lemma_zero_prefix(n: u8, b: Seq<u8>)
     requires
         7 <= n <= 8,
         b.len() > 0,
@@ -291,7 +291,7 @@ pub(super) proof fn lemma_zero_prefix(n: u8, b: Seq<u8>)
 /// The prefix `00 00` (Required Insert Count 0, Base 0) then one line `l` of `:status` decodes to an empty response's
 /// fields.
 #[verifier::spinoff_prover]
-pub(super) proof fn lemma_one_line_section(l: Seq<u8>, status: u16)
+pub(crate) proof fn lemma_one_line_section(l: Seq<u8>, status: u16)
     requires
         l.len() > 0,
         rfc_field_line(l) == Some(((lit_status(), status_digits(status)), l.len())),
@@ -317,7 +317,7 @@ pub(super) proof fn lemma_one_line_section(l: Seq<u8>, status: u16)
 
 /// An empty response's section, `:status` and its 3 digits, is 7 + 3 + 32 = 42 bytes.
 #[verifier::spinoff_prover]
-pub(super) proof fn lemma_status_size(status: u16)
+pub(crate) proof fn lemma_status_size(status: u16)
     ensures
         fields_size(resp_fields(empty_response(status))) == 42,
 {
@@ -328,18 +328,18 @@ pub(super) proof fn lemma_status_size(status: u16)
 }
 
 /// The indexed line of static entry 69.
-pub(super) open spec fn line_421() -> Seq<u8> {
+pub(crate) open spec fn line_421() -> Seq<u8> {
     seq![0xFFu8, 0x06u8]
 }
 
 /// The literal line naming static entry 24 with the raw value "501".
-pub(super) open spec fn line_501() -> Seq<u8> {
+pub(crate) open spec fn line_501() -> Seq<u8> {
     seq![0x5Fu8, 0x09u8, 0x03u8, 0x35u8, 0x30u8, 0x31u8]
 }
 
 /// `ANSWER_421` and `ANSWER_501` are HEADERS frames (type 1, a one-byte length) of the prefix `00 00` and the line.
 #[verifier::spinoff_prover]
-pub(super) proof fn lemma_answer_bytes()
+pub(crate) proof fn lemma_answer_bytes()
     ensures
         ANSWER_421@ == seq![1u8, 4u8] + (seq![0u8, 0u8] + line_421()),
         ANSWER_501@ == seq![1u8, 8u8] + (seq![0u8, 0u8] + line_501()),
@@ -350,7 +350,7 @@ pub(super) proof fn lemma_answer_bytes()
 
 /// Static entry 69 is `:status 421`.
 #[verifier::spinoff_prover]
-pub(super) proof fn lemma_entry_69()
+pub(crate) proof fn lemma_entry_69()
     ensures
         spec_static_entry(69) == Some((lit_status(), status_digits(421))),
 {
@@ -359,7 +359,7 @@ pub(super) proof fn lemma_entry_69()
 
 /// Static entry 24 is `:status 103`, so a name reference to it names `:status`.
 #[verifier::spinoff_prover]
-pub(super) proof fn lemma_entry_24()
+pub(crate) proof fn lemma_entry_24()
     ensures
         spec_static_entry(24) == Some((lit_status(), seq![49u8, 48u8, 51u8])),
 {
@@ -369,7 +369,7 @@ pub(super) proof fn lemma_entry_24()
 /// The indexed line `FF 06` (static entry 69: 63 in the 6-bit prefix, then the continuation 6) decodes to
 /// `:status 421` (RFC 9204 §4.5.2).
 #[verifier::spinoff_prover]
-pub(super) proof fn lemma_line_421()
+pub(crate) proof fn lemma_line_421()
     ensures
         line_421().len() == 2,
         rfc_field_line(line_421()) == Some(((lit_status(), status_digits(421)), line_421().len())),
@@ -388,7 +388,7 @@ pub(super) proof fn lemma_line_421()
 
 /// The raw string `03 '501'` (length 3 in the 7-bit prefix, no Huffman) decodes to "501" (RFC 9204 §4.1.2).
 #[verifier::spinoff_prover]
-pub(super) proof fn lemma_value_501()
+pub(crate) proof fn lemma_value_501()
     ensures
         spec_prefix_int_bytes(7, 0x00, 3) + status_digits(501) == seq![0x03u8, 0x35u8, 0x30u8, 0x31u8],
         rfc_string(7, seq![0x03u8, 0x35u8, 0x30u8, 0x31u8]) == Some((status_digits(501), 4nat)),
@@ -410,7 +410,7 @@ pub(super) proof fn lemma_value_501()
 /// The literal line `5F 09 03 '501'` (a name reference to static entry 24: 15 in the 4-bit prefix, then the
 /// continuation 9; then the value) decodes to `:status 501` (RFC 9204 §4.5.4).
 #[verifier::spinoff_prover]
-pub(super) proof fn lemma_line_501()
+pub(crate) proof fn lemma_line_501()
     ensures
         line_501().len() == 6,
         rfc_field_line(line_501()) == Some(((lit_status(), status_digits(501)), line_501().len())),
@@ -441,7 +441,7 @@ pub(super) proof fn lemma_line_501()
 /// header parses to `(2, HEADERS, n)`, its section decodes (RFC 9204) to that one line, and it carries the empty
 /// response (`response_wire`).
 #[verifier::spinoff_prover]
-pub(super) proof fn lemma_short_wire(l: Seq<u8>, n: u8, data: Seq<u8>, status: u16)
+pub(crate) proof fn lemma_short_wire(l: Seq<u8>, n: u8, data: Seq<u8>, status: u16)
     requires
         l.len() > 0,
         rfc_field_line(l) == Some(((lit_status(), status_digits(status)), l.len())),
@@ -473,7 +473,7 @@ pub(super) proof fn lemma_short_wire(l: Seq<u8>, n: u8, data: Seq<u8>, status: u
 /// What a peer receives as `ANSWER_421`: a HEADERS frame (header `01 04`) whose 4-byte field section decodes, by the
 /// RFC 9204 model, to exactly `[(":status", "421")]`, and no DATA, so it carries the empty 421 (`response_wire`).
 #[verifier::spinoff_prover]
-pub(super) proof fn lemma_answer_421()
+pub(crate) proof fn lemma_answer_421()
     ensures
         ANSWER_421@.len() == 6,
         rfc_frame_header(ANSWER_421@) == Some((2nat, FRAME_HEADERS, 4u64)),
@@ -496,7 +496,7 @@ pub(super) proof fn lemma_answer_421()
 /// What a peer receives as `ANSWER_501`: a HEADERS frame (header `01 08`) whose 8-byte field section decodes, by the
 /// RFC 9204 model, to exactly `[(":status", "501")]`, and no DATA, so it carries the empty 501 (`response_wire`).
 #[verifier::spinoff_prover]
-pub(super) proof fn lemma_answer_501()
+pub(crate) proof fn lemma_answer_501()
     ensures
         ANSWER_501@.len() == 10,
         rfc_frame_header(ANSWER_501@) == Some((2nat, FRAME_HEADERS, 8u64)),
@@ -519,7 +519,7 @@ pub(super) proof fn lemma_answer_501()
 /// Writes `r` on `id` with FIN, `:status` first. `false` (nothing written): the field section
 /// exceeds the peer's limit, or a frame would be too long to encode.
 #[verifier::spinoff_prover]
-pub(super) fn write_response(id: u64, r: &Response, peer: Option<u64>, out: &mut Vec<Output>) -> (ok: bool)
+pub(crate) fn write_response(id: u64, r: &Response, peer: Option<u64>, out: &mut Vec<Output>) -> (ok: bool)
     requires
         valid_response(r@, false) || valid_response(r@, true),
     ensures
@@ -534,6 +534,7 @@ pub(super) fn write_response(id: u64, r: &Response, peer: Option<u64>, out: &mut
             peer,
             fields_size(resp_fields(r@)),
         ),
+        !ok ==> !fits_peer(peer, fields_size(resp_fields(r@))) || h3_resp_too_long(r@),
 {
     hide(response_wire);
     hide(one_response);
@@ -579,6 +580,7 @@ pub(super) fn write_response(id: u64, r: &Response, peer: Option<u64>, out: &mut
     if enc.len() as u64 > VARINT_MAX || r.body.len() as u64 > VARINT_MAX {
         proof {
             lemma_added_refl(out@);
+            lemma_fs_ls(fields_view(fields@));
             if r@.headers.len() == 0 {
                 assert(fields_view(fields@).len() == 1);
                 assert(fields_view(fields@)[0] == fields@[0]@);
@@ -616,7 +618,7 @@ pub open spec fn c_wr(s: nat, body: nat) -> nat {
     105 * s + 2 * body + 80
 }
 
-pub(super) proof fn lemma_fs_ls(f: Fields)
+pub(crate) proof fn lemma_fs_ls(f: Fields)
     ensures
         fields_size(f) == lines_size(f),
     decreases f.len(),
@@ -626,7 +628,7 @@ pub(super) proof fn lemma_fs_ls(f: Fields)
     }
 }
 
-pub(super) proof fn lemma_ls_cons(x: (Seq<u8>, Seq<u8>), h: Fields)
+pub(crate) proof fn lemma_ls_cons(x: (Seq<u8>, Seq<u8>), h: Fields)
     ensures
         lines_size(seq![x] + h) == field_line_size(x) + lines_size(h),
     decreases h.len(),
@@ -647,7 +649,7 @@ pub(super) proof fn lemma_ls_cons(x: (Seq<u8>, Seq<u8>), h: Fields)
 }
 
 /// The section of `r` is its status line (42) and its headers.
-pub(super) proof fn lemma_resp_fields_size(r: SpecResponse)
+pub(crate) proof fn lemma_resp_fields_size(r: SpecResponse)
     ensures
         fields_size(resp_fields(r)) == 42 + lines_size(r.headers),
         fields_size(resp_fields(r)) >= 42,
@@ -742,7 +744,7 @@ fn resp_size_b(r: &Response, Tracked(bud): Tracked<&mut Budget>) -> (res: Option
 }
 
 /// Our control stream's opening (`ctrl_preamble`: the stream type, then our SETTINGS frame) in an exact buffer.
-pub(super) fn new_preamble_c(Tracked(bud): Tracked<&mut Budget>) -> (r: CapVec<u8>)
+pub(crate) fn new_preamble_c(Tracked(bud): Tracked<&mut Budget>) -> (r: CapVec<u8>)
     requires
         old(bud).n() >= 64,
     ensures
@@ -798,7 +800,7 @@ proof fn lemma_preamble_bytes()
 }
 
 /// GOAWAY(`id`) in an exact buffer.
-pub(super) fn new_goaway_c(id: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: CapVec<u8>)
+pub(crate) fn new_goaway_c(id: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: CapVec<u8>)
     requires
         id <= VARINT_MAX,
         old(bud).n() >= 64,
@@ -915,7 +917,7 @@ fn frame_wire_c(r: &Response, enc: &CapVec<u8>, Tracked(bud): Tracked<&mut Budge
 /// then HEADERS and DATA into the one buffer of the frames' exact length, which the output keeps. `false`
 /// (nothing written): the section exceeds the peer's limit, or a frame cannot carry it or the wire cannot fit `usize`
 /// (`h3_resp_too_long`).
-pub(super) fn write_response_b(id: u64, r: &Response, peer: Option<u64>, out: &mut CapVec<Output>, Tracked(bud): Tracked<&mut Budget>) -> (ok: bool)
+pub(crate) fn write_response_b(id: u64, r: &Response, peer: Option<u64>, out: &mut CapVec<Output>, Tracked(bud): Tracked<&mut Budget>) -> (ok: bool)
     requires
         valid_response(r@, false) || valid_response(r@, true),
         old(out).wf(),

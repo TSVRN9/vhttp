@@ -33,82 +33,6 @@ impl H3Conn {
             ) ==> r is Err
     }
 
-    //= https://www.rfc-editor.org/rfc/rfc9114#section-4.1
-    //# After sending a final
-    //# response, the server MUST close the stream for sending.
-    /// Sends `resp` on request stream `stream_id`: HEADERS (`:status` first), then DATA if the
-    /// body is non-empty, then FIN. `Err` with nothing written if the connection is closed,
-    /// `resp` would be malformed for this request (`check_response`; a HEAD request, tracked per
-    /// stream, takes no content), the stream has no delivered request or
-    /// already has a response, or the field section exceeds the peer's limit.
-    ///
-    /// Caller's obligation (RFC 9110 §8.6 MUST NOT; the transport can't check it): on a response
-    /// to HEAD, or a 304, a `content-length` must be the length a GET would have had (a 200).
-    #[verifier::spinoff_prover]
-    pub fn send_response(&mut self, stream_id: u64, resp: &Response, out: &mut Vec<Output>) -> (r: Result<(), ()>)
-        requires
-            old(self).wf(),
-        ensures
-            Self::send_response_ensures(*old(self), *final(self), stream_id, resp, *old(out), *final(out), r),
-    {
-        hide(one_response);
-        hide(valid_response);
-        hide(fits_peer);
-        hide(resp_fields);
-        hide(ctrl_preamble);
-        hide(goaway_frames);
-        hide(spec_frame_bytes);
-        hide(spec_frame_header_bytes);
-        hide(spec_varint);
-        hide(spec_pairs_bytes);
-        hide(rfc_frame_header);
-        hide(response_wire);
-        let ghost c0 = *self;
-        let ghost o0 = out@;
-        proof {
-            Self::lemma_idle(*self, out@);
-        }
-        if self.closed {
-            return Err(());
-        }
-        proof {
-            lemma_tables_open(c0.reqs, c0.unis, c0.rhist@, c0.uhist@, c0.rstate@, c0.uset@);
-            lemma_req_get(tv(c0.reqs), c0.rhist@, c0.rstate@, stream_id);
-        }
-        // `send_response` is the outbound side, not an input call: its costs (this lookup, `end_send`) are uncharged,
-        // carryover cat-C15-9b4's (sweep H11).
-        let (g, Ghost(_cg)) = tbl_get(&self.reqs, stream_id);
-        let (head, send_open, is_head) = match g {
-            Some(e) => (e.head, e.send_open, e.is_head),
-            None => {
-                return Err(());
-            },
-        };
-        if !(head && send_open) {
-            return Err(());
-        }
-        if !check_response(resp, is_head) {
-            return Err(());
-        }
-        //= https://www.rfc-editor.org/rfc/rfc9114#section-7.2.4.2
-        //# An HTTP implementation MUST NOT send frames or requests that would be
-        //# invalid based on its current understanding of the peer's settings.
-        if !write_response(stream_id, resp, self.peer_max, out) {
-            return Err(());
-        }
-        let Ghost(_ce) = self.end_send(stream_id);
-        proof {
-            reveal(one_response);
-            let a = added(o0, out@);
-            assert(stream_id % 4 == 0);
-            assert(a[0] == a.take(1)[0]);
-            assert(ctrl_free(a[0]));
-            lemma_writes_none(a, 3);
-            assert(c0.ctrl@ + Seq::<u8>::empty() =~= c0.ctrl@);
-            assert(c0.goaways@.take(c0.goaways@.len() as int) =~= c0.goaways@);
-        }
-        Ok(())
-    }
 }
 
 // =============================================================================
@@ -153,6 +77,9 @@ impl H3Conn {
         ) ==> r is Err
     }
 
+    //= https://www.rfc-editor.org/rfc/rfc9114#section-4.1
+    //# After sending a final
+    //# response, the server MUST close the stream for sending.
     /// `send_response` on the Budget API: its outputs by move, in a buffer of one slot. `Err` only where
     /// `allowed_h3_response_err` allows (the connection closed, no request to answer, a malformed response, a section
     /// over the peer's limit, a response no frame can carry or whose wire cannot fit `usize`).

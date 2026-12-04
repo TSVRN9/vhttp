@@ -32,7 +32,7 @@ pub open spec fn rfc_hdr(q: Seq<u8>, n: u64, ph: Phase, acc: Seq<SpecReqEvent>, 
     Option<ReqError>,
 ) {
     if b.len() < n {
-        (acc, cut(f))
+        (acc, crate::request::cut(f))
     } else {
         match rfc_headers(ph, q + b.take(n as int)) {
             Err(e) => (acc, Some(e)),
@@ -78,7 +78,7 @@ pub open spec fn end2(m: SMode, ph: Phase, acc: Seq<SpecReqEvent>, tlen: nat, f:
     if f && m is Frames && tlen == 0 {
         rfc_end(ph, acc)
     } else {
-        (acc, cut(f))
+        (acc, crate::request::cut(f))
     }
 }
 
@@ -277,7 +277,7 @@ proof fn lemma_allowed_req_err_rejects()
 
 /// `e` is the error every continuation of `b` reports from the state (`m`, `q`, `ph`, `acc`).
 pub open spec fn allowed_rest_err(m: SMode, q: Seq<u8>, ph: Phase, acc: Seq<SpecReqEvent>, b: Seq<u8>, e: ReqError) -> bool {
-    forall|t: Seq<u8>, f: bool| #[trigger] rest2(m, q, ph, acc, b + t, f).1 == Some(e)
+    forall|t: Seq<u8>, f: bool| rest2(m, q, ph, acc, b + t, f).1 == Some(e)
 }
 
 /// `allowed_rest_err` is not vacuous: between frames, with nothing received, no continuation is forced to fail.
