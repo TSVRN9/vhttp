@@ -617,6 +617,7 @@ proof fn lemma_unique_head(s1: Seq<u8>, k1: nat, s2: Seq<u8>, k2: nat)
         s1[0] == s2[0],
         encode_bits(s1.drop_first()) + ones(k1) == encode_bits(s2.drop_first()) + ones(k2),
 {
+    hide(code_bits);
     let a1 = s1[0] as nat;
     let a2 = s2[0] as nat;
     let c1 = code_bits(a1);
@@ -1652,6 +1653,39 @@ pub open spec fn huf_emitted(r: (u8, u8, u8)) -> Seq<u8> {
     }
 }
 
+/// The code `(acc, len)` of byte `c` names it (`huf_sym`); every code has at least 5 bits.
+proof fn lemma_sym_some(c: u8, acc: u32, len: u32)
+    requires
+        spec_huff_code(c as nat) == (acc, len as nat),
+    ensures
+        huf_sym(acc, len as nat) == Some(c),
+        len >= 5,
+{
+    let c2 = choose|c: u8| spec_huff_code(c as nat) == (acc, len as nat);
+    lemma_sym_ok(c as nat);
+    lemma_sym_ok(c2 as nat);
+    lemma_bits_of_len(acc as nat, len as nat);
+    assert(code_bits(c as nat) == code_bits(c2 as nat));
+    lemma_code_inj(c as nat, c2 as nat);
+    lemma_code_len_ge5(c);
+    lemma_code_len(c as nat);
+}
+
+/// A pair no byte has as its code names nothing.
+proof fn lemma_sym_none(acc: u32, len: u32)
+    requires
+        forall|a: nat| a < 256 ==> #[trigger] spec_huff_code(a) != (acc, len as nat),
+    ensures
+        huf_sym(acc, len as nat) is None,
+{
+    assert(!exists|c: u8| spec_huff_code(c as nat) == (acc, len as nat)) by {
+        if exists|c: u8| spec_huff_code(c as nat) == (acc, len as nat) {
+            let c = choose|c: u8| spec_huff_code(c as nat) == (acc, len as nat);
+            assert(spec_huff_code(c as nat) == (acc, len as nat));
+        }
+    }
+}
+
 /// One bit of the machine: the byte it completed, if any. A completed code has at least 5 bits.
 fn huf_step_bit(d: &mut HufDec, bit: bool, Ghost(out): Ghost<Seq<u8>>) -> (r: Option<u8>)
     requires
@@ -1663,6 +1697,8 @@ fn huf_step_bit(d: &mut HufDec, bit: bool, Ghost(out): Ghost<Seq<u8>>) -> (r: Op
         r is None && old(d).ok ==> final(d).len == old(d).len + 1,
         !old(d).ok ==> *final(d) == *old(d) && r is None,
 {
+    hide(huf_sym);
+    hide(spec_huff_code);
     if !d.ok {
         proof {
             assert(out + Seq::<u8>::empty() =~= out);
@@ -1681,28 +1717,9 @@ fn huf_step_bit(d: &mut HufDec, bit: bool, Ghost(out): Ghost<Seq<u8>>) -> (r: Op
     let len2 = d.len + 1;
     let sym = lookup(acc2, len2);
     proof {
-        let h = huf_of(*d, out);
         match sym {
-            Some(c) => {
-                assert(spec_huff_code(c as nat) == (acc2, len2 as nat));
-                let c2 = choose|c: u8| spec_huff_code(c as nat) == (acc2, len2 as nat);
-                lemma_sym_ok(c as nat);
-                lemma_sym_ok(c2 as nat);
-                lemma_bits_of_len(acc2 as nat, len2 as nat);
-                assert(code_bits(c as nat) == code_bits(c2 as nat));
-                lemma_code_inj(c as nat, c2 as nat);
-                lemma_code_len_ge5(c);
-                lemma_code_len(c as nat);
-                assert(huf_sym(acc2, len2 as nat) == Some(c));
-            },
-            None => {
-                assert(!exists|c: u8| spec_huff_code(c as nat) == (acc2, len2 as nat)) by {
-                    if exists|c: u8| spec_huff_code(c as nat) == (acc2, len2 as nat) {
-                        let c = choose|c: u8| spec_huff_code(c as nat) == (acc2, len2 as nat);
-                        assert(spec_huff_code(c as nat) == (acc2, len2 as nat));
-                    }
-                }
-            },
+            Some(c) => lemma_sym_some(c, acc2, len2),
+            None => lemma_sym_none(acc2, len2),
         }
     }
     match sym {
@@ -1741,6 +1758,8 @@ pub fn huf_feed_b(d: &mut HufDec, b: u8, Ghost(out): Ghost<Seq<u8>>, Tracked(bud
         huf_of(*final(d), out + huf_emitted(r)) == huf_byte(huf_of(*old(d), out), b),
         old(bud).n() - final(bud).n() <= c_huf_byte(),
 {
+    hide(huf_bit);
+    hide(huf_sym);
     let ghost h0 = huf_of(*d, out);
     let ghost b0 = bud.n();
     let mut n: u8 = 0;
