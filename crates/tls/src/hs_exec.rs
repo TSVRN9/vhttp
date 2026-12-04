@@ -544,6 +544,8 @@ impl<'a> ServerHandshake<'a> {
         &&& !self.p2.keeps()
         &&& self.p1.mem_len() <= 0x1_8000
         &&& self.p2.mem_len() <= 0x1_8000
+        &&& self.p1.tab_ok(self.cfg.d())
+        &&& self.p2.tab_ok(self.cfg.d())
     }
 
     /// The current message's machines over its bytes `r` so far (`mach_f` of exactly the fields it reads).
@@ -1780,7 +1782,10 @@ impl<'a> ServerHandshake<'a> {
             theorem_ch_any(tab, None, body);
             lemma_step_ch(self.cfg@, self.local_tp@, self@, m, rand@);
         }
-        let o = self.p1.finish();
+        proof {
+            lemma_ch_run_ch1(tab, ch_init(None), body);
+        }
+        let o = self.p1.finish(None);
         if let Some(e) = o.alert {
             return Err(e);
         }
@@ -1867,7 +1872,10 @@ impl<'a> ServerHandshake<'a> {
             self.lemma_ch2_facts(m);
             lemma_step_ch2(self.cfg@, self.local_tp@, self@, m, rand@);
         }
-        let o = self.p2.finish();
+        proof {
+            lemma_ch_run_ch1(tab, ch_init(Some(ch_kept(self.p1@))), body);
+        }
+        let o = self.p2.finish(Some(self.p1.kept()));
         if let Some(e) = o.alert {
             return Err(e);
         }
@@ -3087,7 +3095,10 @@ impl<'a> ServerHandshake<'a> {
             theorem_ch_any(tab, None, body);
             lemma_step_ch(self.cfg@, self.local_tp@, self@, m, rand@);
         }
-        let o = self.p1.finish();
+        proof {
+            lemma_ch_run_ch1(tab, ch_init(None), body);
+        }
+        let o = self.p1.finish(None);
         if let Some(e) = o.alert {
             return Err(e);
         }
@@ -3169,7 +3180,10 @@ impl<'a> ServerHandshake<'a> {
             self.lemma_ch2_facts(m);
             lemma_step_ch2(self.cfg@, self.local_tp@, self@, m, rand@);
         }
-        let o = self.p2.finish();
+        proof {
+            lemma_ch_run_ch1(tab, ch_init(Some(ch_kept(self.p1@))), body);
+        }
+        let o = self.p2.finish(Some(self.p1.kept()));
         if let Some(e) = o.alert {
             return Err(e);
         }

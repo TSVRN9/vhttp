@@ -14,6 +14,7 @@ pub mod flight_s;
 pub mod handshake;
 pub mod hs_machine;
 pub mod hkdf_label;
+pub mod hs_exec;
 pub mod negotiate;
 pub mod pl;
 pub mod schedule;
