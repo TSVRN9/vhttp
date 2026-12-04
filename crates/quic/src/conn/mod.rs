@@ -110,7 +110,7 @@ pub const B_PUMP: u64 = 4096;
 /// The receive pipeline's cost per unit of load (9b2 Task 10d; `crypto_count::plains_load`: one per packet and per
 /// frame, plus each CRYPTO or STREAM data byte, at most the datagram's length). The largest cost of one unit is an ACK
 /// frame's removals (`c_ack()` = 94,395); a CRYPTO frame costs at most `13·d + 16,570` (`CryptoStream::on_crypto_c`),
-/// a stream-layer frame `c_srx` (at most `26·d + 6,000`), a packet's `validate_hs_path` one retire (1,654). Loose for
+/// a stream-layer frame `c_srx` (at most `26·d + 103,000`, `streams::lemma_srx_stream`; the implicit opens are most of it), a packet's `validate_hs_path` one retire (1,654). Loose for
 /// every frame kind, the ACK's about 2x since scaffold Task 15 (`c_gc` charges a terminal ring's slots, not pages): a
 /// per-datagram removal bound would tighten it (carryover cost-9b2-loose-unit, 9b4).
 pub open spec fn c_unit() -> nat {
@@ -221,7 +221,7 @@ proof fn lemma_frame_unit(f: SpecFrame)
         requires
             c_unit() == 200_000,
     ;
-    assert(c_gc() == 465) by (compute_only);
+    crate::streams::lemma_map_costs();
     if let SpecFrame::Crypto { data, .. } = f {
         lemma_c_crypto(data.len());
     }
@@ -232,8 +232,7 @@ proof fn lemma_frame_unit(f: SpecFrame)
             vstd::arithmetic::div_mod::lemma_fundamental_div_mod(d as int, 256);
         }
         assert(c_feed(f) == 9 * (d + 512) + 258 + 16 * (d + q + 2) + 1);
-        assert(c_srx(f) == c_feed(f) + c_gc());
-        assert(c_srx(f) <= 26 * d + 6000);
+        crate::streams::lemma_srx_stream(f);
     }
 }
 
@@ -294,7 +293,7 @@ proof fn lemma_unit_step(work: nat, c: nat, before: nat, step: nat, all: nat, af
 /// sending part's teardown slot (its own `B_PUMP`, D10 (e)), the id lookup and the entry's removal, and its buffers
 /// freed.
 pub open spec fn c_dsome() -> nat {
-    c_rd() * (B_PUMP as nat + B_PUMP as nat / (PAGE as nat) + 2) + B_PUMP as nat + 2 * max_entries() + 3 + c_rempty()
+    c_rd() * (B_PUMP as nat + B_PUMP as nat / (PAGE as nat) + 2) + B_PUMP as nat + c_dmap() + c_rempty()
         + c_sfree()
 }
 

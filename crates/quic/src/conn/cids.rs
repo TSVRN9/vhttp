@@ -1572,7 +1572,7 @@ impl Connection {
             },
             old(self).routing_kept(*final(self), k, f@),
     {
-        proof { reveal(parts::wf_pieces); reveal(parts::wf_streams); reveal(parts::wf_pn); reveal(parts::wf_dcids); reveal(parts::wf_parts); }
+        proof { reveal(parts::wf_pieces); reveal(parts::wf_streams); reveal(parts::wf_dcids); reveal(parts::wf_parts); }
         proof {
             Connection::lemma_report_held(*old(self), k, f@);
         }

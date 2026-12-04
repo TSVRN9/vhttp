@@ -79,7 +79,7 @@ PERFN = (['crates/quic/src/conn/%s.rs' % m for m in ('mod', 'accept', 'app', 'ci
 # (a conn.rs call that drops `Streams::on_frame_acked`'s or `deliver_some`'s cost fails), but their own bodies are not
 # checked: their fns share names with std and cost fns, so the name-matched rules would misfire inside them. The calls
 # between their fns are this gate's gap, named here: carryover cat-C15-semantic-cost (9b4, callees resolved by path).
-CALLEE_ONLY = ['crates/quic/src/streams/' + m + '.rs' for m in ('mod', 'map', 'recv', 'send', 'poll', 'acked', 'dead', 'test_support')] + [
+CALLEE_ONLY = ['crates/quic/src/streams/' + m + '.rs' for m in ('mod', 'map', 'emap', 'recv', 'send', 'poll', 'acked', 'dead', 'test_support')] + [
     'crates/quic/src/recv_stream.rs']
 # Cost fns whose match arms return a literal cost after a recursive arm's text (the literal-return rule's only
 # exemption, by (file, fn); an entry that no longer fires fails): their literal arms are cat-C15-semantic-cost's.

@@ -15,18 +15,18 @@ impl Streams {
             },
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
-        match self.find(id) {
-            Some(i) => {
-                proof {
-                    lemma_part_at(*self, i as int);
-                    assert(entry_ok(self.entries@[i as int], self.rx_bidi, self.rx_uni));
-                }
-                match &self.entries[i].send {
-                    Some(p) => Some(p.td_len()),
-                    None => None,
-                }
-            },
-            None => None,
+        let (found, Ghost(i), _) = self.find(id);
+        if found {
+            proof {
+                lemma_part_at(*self, i as int);
+                assert(entry_ok(self.entries@[i as int], self.rx_bidi, self.rx_uni));
+            }
+            match &self.entry(id, Ghost(i)).0.send {
+                Some(p) => Some(p.td_len()),
+                None => None,
+            }
+        } else {
+            None
         }
     }
 }
@@ -38,13 +38,13 @@ impl Streams {
     /// Test support: the send queues' allocated capacity (`SendStream::buf_capacity`), summed.
     #[doc(hidden)]
     pub fn send_capacity(&self) -> usize {
-        self.entries.iter().filter_map(|e| e.send.as_ref()).map(SendStream::buf_capacity).sum()
+        self.entries.entries_vec().into_iter().filter_map(|e| e.send.as_ref()).map(SendStream::buf_capacity).sum()
     }
 
     /// Test support: stream `id`'s sending part's acked, lost and in-flight counts.
     #[doc(hidden)]
     pub fn send_range_counts(&self, id: u64) -> Option<(usize, usize, usize)> {
-        for e in &self.entries {
+        for e in self.entries.entries_vec() {
             if e.id == id {
                 return e.send.as_ref().map(SendStream::range_counts);
             }
@@ -55,7 +55,7 @@ impl Streams {
     /// Test support: stream `id`'s sending part's bytes buffered, the window its range bound is in (D10 (d)).
     #[doc(hidden)]
     pub fn send_buffered(&self, id: u64) -> Option<usize> {
-        for e in &self.entries {
+        for e in self.entries.entries_vec() {
             if e.id == id {
                 return e.send.as_ref().map(SendStream::buffered);
             }

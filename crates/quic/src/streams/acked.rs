@@ -142,12 +142,13 @@ impl Streams {
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;
-        if let Some(i) = self.find(id) {
+        let (found, Ghost(i), _) = self.find(id);
+        if found {
             proof {
                 assert(kept(s0, s0));
                 assert(sends_same(s0, s0));
             }
-            self.recv_op_at(i, op, Ghost(s0), Ghost(0), Ghost(Seq::<Frame>::empty()));
+            self.recv_op_at(id, Ghost(i), op, Ghost(s0), Ghost(0), Ghost(Seq::<Frame>::empty()));
             proof {
                 lemma_flights_same(s0, *self);
             }
@@ -197,11 +198,14 @@ impl Streams {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;
         let ghost mut work: nat = 0;
-        if let Some(i) = self.find(id) {
-            self.send_op_at(i, op, off, len, fin);
+        // The lookup, the swaps and the removal's read are dropped here, as the sending part's worker is (L-QS RCA
+        // 2026-12-03-ack-worker-uncharged): `send_op_b` charges them; this fn goes when conn converts (L-QC).
+        let (found, Ghost(i), _) = self.find(id);
+        if found {
+            self.send_op_at(id, Ghost(i), op, off, len, fin);
             if op < 2 {
                 let ghost s1 = *self;
-                let Ghost(cg) = self.gc(i);
+                let (_, Ghost(cg)) = self.gc(id, Ghost(i));
                 proof {
                     work = work + cg;
                     assert(self.send_reset(id) == s1.send_reset(id));
@@ -220,10 +224,11 @@ impl Streams {
 
     /// `send_op` on entry `i`, before its `gc` (split from it for the rlimit).
     #[verifier::spinoff_prover]
-    pub(super) fn send_op_at(&mut self, i: usize, op: u8, off: u64, len: u64, fin: bool)
+    pub(super) fn send_op_at(&mut self, k: u64, Ghost(i): Ghost<usize>, op: u8, off: u64, len: u64, fin: bool)
         requires
             old(self).wf(),
             i < old(self).entries@.len(),
+            old(self).entries@[i as int].id == k,
             (op == 0 || op == 2) && len > 0 && !old(self).send_reset(old(self).entries@[i as int].id) ==> off + len
                 <= VARINT_MAX && old(self).tx_flight(old(self).entries@[i as int].id).contains(
                 (off, (off + len) as u64),
@@ -259,8 +264,11 @@ impl Streams {
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;
-        let mut e = Entry { id: 0, recv: None, send: None, queued: false };
-        self.entries.set_and_swap(i, &mut e);
+        proof {
+            lemma_entries_bound(*self);
+        }
+        let mut e = Entry { id: k, recv: None, send: None, queued: false };
+        let _ = self.entries.em_swap(k, Ghost(i), &mut e);
         proof {
             assert(entry_ok(e, s0.rx_bidi, s0.rx_uni));
         }
@@ -284,7 +292,7 @@ impl Streams {
             e.send = Some(p);
         }
         let ghost ne = e;
-        self.entries.set_and_swap(i, &mut e);
+        let _ = self.entries.em_swap(k, Ghost(i), &mut e);
         proof {
             assert(self.entries@ == s0.entries@.update(i as int, ne));
             lemma_swap_same_rx(s0, *self, i as int, ne);
@@ -368,8 +376,8 @@ impl Streams {
             Frame::ResetStream { stream_id, .. } => {
                 self.send_op_b(*stream_id, 3, 0, 0, false, Tracked(bud));
             },
-            Frame::StopSending { stream_id, .. } => self.recv_lost(*stream_id, 2),
-            Frame::MaxStreamData { stream_id, .. } => self.recv_lost(*stream_id, 3),
+            Frame::StopSending { stream_id, .. } => self.recv_lost_b(*stream_id, 2, Tracked(bud)),
+            Frame::MaxStreamData { stream_id, .. } => self.recv_lost_b(*stream_id, 3, Tracked(bud)),
             Frame::MaxData(_) => {
                 self.conn_recv.on_lost();
                 proof {
@@ -390,6 +398,39 @@ impl Streams {
                     assert(tx_kept_but(s0, *self, None));
                 }
             },
+        }
+    }
+
+    /// `recv_lost` on the Budget API: the lookup and the entry's two swaps.
+    pub(super) fn recv_lost_b(&mut self, id: u64, op: u8, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            op == 2 || op == 3,
+            old(bud).n() >= c_find() + 2 * c_swap(),
+        ensures
+            final(self).wf(),
+            final(self).failed == old(self).failed,
+            final(self).tx_held() <= old(self).tx_held(),
+            final(self).rx_conn == old(self).rx_conn,
+            forall|j: u64| #[trigger] final(self).reset_code(j) == old(self).reset_code(j),
+            forall|j: u64| #[trigger] final(self).rx_trace(j) == old(self).rx_trace(j),
+            forall|j: u64| #[trigger] final(self).is_removed(j) == old(self).is_removed(j),
+            forall|j: u64| #[trigger] final(self).tx_flight(j) == old(self).tx_flight(j),
+            final(self).resets == old(self).resets,
+            old(bud).n() - final(bud).n() <= c_find() + 2 * c_swap(),
+    {
+        proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
+        let ghost s0 = *self;
+        let (found, Ghost(i)) = self.find_b(id, Tracked(bud));
+        if found {
+            proof {
+                assert(kept(s0, s0));
+                assert(sends_same(s0, s0));
+            }
+            self.recv_op_at_b(id, Ghost(i), op, Ghost(s0), Ghost(0), Ghost(Seq::<Frame>::empty()), Tracked(bud));
+            proof {
+                lemma_flights_same(s0, *self);
+            }
         }
     }
 
@@ -439,14 +480,15 @@ impl Streams {
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;
-        if let Some(i) = self.find(id) {
+        let (found, Ghost(i)) = self.find_b(id, Tracked(bud));
+        if found {
             proof {
                 lemma_send_op_cost_at(s0, i as int, op);
             }
-            self.send_op_at_b(i, op, off, len, fin, Tracked(bud));
+            self.send_op_at_b(id, Ghost(i), op, off, len, fin, Tracked(bud));
             if op < 2 {
                 let ghost s1 = *self;
-                self.gc_b(i, Tracked(bud));
+                self.gc_b(id, Ghost(i), Tracked(bud));
                 proof {
                     assert(self.send_reset(id) == s1.send_reset(id));
                     assert(!self.send_reset(id) ==> self.tx_flight(id) == s1.tx_flight(id));
@@ -462,10 +504,11 @@ impl Streams {
     }
 
     #[verifier::spinoff_prover]
-    pub(super) fn send_op_at_b(&mut self, i: usize, op: u8, off: u64, len: u64, fin: bool, Tracked(bud): Tracked<&mut Budget>)
+    pub(super) fn send_op_at_b(&mut self, k: u64, Ghost(i): Ghost<usize>, op: u8, off: u64, len: u64, fin: bool, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
             i < old(self).entries@.len(),
+            old(self).entries@[i as int].id == k,
             (op == 0 || op == 2) && len > 0 && !old(self).send_reset(old(self).entries@[i as int].id) ==> off + len
                 <= VARINT_MAX && old(self).tx_flight(old(self).entries@[i as int].id).contains(
                 (off, (off + len) as u64),
@@ -474,13 +517,13 @@ impl Streams {
                 entry_ack_cost(old(self).entries@[i as int])
             } else {
                 0
-            }),
+            }) + 2 * c_swap(),
         ensures
             old(bud).n() - final(bud).n() <= (if op == 0 || op == 2 {
                 entry_ack_cost(old(self).entries@[i as int])
             } else {
                 0
-            }),
+            }) + 2 * c_swap(),
             final(self).wf(),
             final(self).entries@.len() == old(self).entries@.len(),
             final(self).entries@[i as int].id == old(self).entries@[i as int].id,
@@ -511,8 +554,11 @@ impl Streams {
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;
-        let mut e = Entry { id: 0, recv: None, send: None, queued: false };
-        self.entries.set_and_swap(i, &mut e);
+        proof {
+            lemma_entries_bound(*self);
+        }
+        let mut e = Entry { id: k, recv: None, send: None, queued: false };
+        self.entries.em_swap_b(k, Ghost(i), &mut e, Tracked(bud));
         proof {
             assert(entry_ok(e, s0.rx_bidi, s0.rx_uni));
         }
@@ -539,7 +585,7 @@ impl Streams {
             e.send = Some(p);
         }
         let ghost ne = e;
-        self.entries.set_and_swap(i, &mut e);
+        self.entries.em_swap_b(k, Ghost(i), &mut e, Tracked(bud));
         proof {
             assert(self.entries@ == s0.entries@.update(i as int, ne));
             lemma_swap_same_rx(s0, *self, i as int, ne);
