@@ -28,7 +28,7 @@ pub open spec fn c_hd_byte() -> nat {
 
 /// A decoder call: one chunk opened per store and the index's per-run openings.
 pub open spec fn c_hd_call() -> nat {
-    0x600
+    0x700
 }
 
 /// A finished request head: the section's move out of the decoder, the fold's decision, and on refusal both drops.
@@ -121,6 +121,7 @@ pub trait HeadDec: Sized {
 
     fn discard(self, Tracked(bud): Tracked<&mut Budget>)
         requires
+            self.wf(),
             old(bud).n() >= c_hd_drop(),
         ensures
             old(bud).n() - final(bud).n() <= c_hd_drop(),
@@ -365,6 +366,7 @@ spec fn failed<H: HeadDec>(
     &&& o.wf()
     &&& !o.end
     &&& !s.done
+    &&& s.tlen <= 16
     &&& (s.hd matches Some(h) ==> h.wf())
     &&& forall|f: bool| #[trigger]
         rfc_request_stream(all0 + data, f) == (push_all(acc0, o.events()), Some(e))
@@ -1168,7 +1170,6 @@ impl<H: HeadDec> ReqStream<H> {
     ) -> (r: (ReqOut, Result<(), ReqError>))
         requires
             failed(*old(self), out, acc0, all0, data, e),
-            old(self).tlen <= 16,
             old(bud).n() >= c_hd_drop(),
         ensures
             final(self).wf(),
@@ -1191,6 +1192,177 @@ impl<H: HeadDec> ReqStream<H> {
         self.all = Ghost(all0 + data);
         self.acc = Ghost(push_all(acc0, out.events()));
         (out, Err(e))
+    }
+}
+
+
+/// The call's charge covers its first need.
+proof fn lemma_need0(ph: Phase, o: ReqOut, d: nat)
+    requires
+        o.body is None,
+    ensures
+        need(ph, o, d, 0) + c_hd_drop() <= c_rq_byte() * d + c_rq_call(),
+{
+    assert(c_rq_byte() * d == c_ub() * d + d) by (nonlinear_arith);
+}
+
+impl<H: HeadDec> ReqStream<H> {
+    /// The call's bytes are all consumed: with a FIN, the end of the message or the error a FIN there is.
+    fn end_b(
+        &mut self,
+        out: &mut ReqOut,
+        fin: bool,
+        Ghost(acc0): Ghost<Seq<SpecReqEvent>>,
+        Ghost(all0): Ghost<Seq<u8>>,
+        Ghost(data): Ghost<Seq<u8>>,
+        Tracked(bud): Tracked<&mut Budget>,
+    ) -> (r: Result<(), ReqError>)
+        requires
+            at(*old(self), *old(out), acc0, all0, data, data.len() as int),
+            settled(old(self).mode),
+            old(bud).n() >= c_hd_drop(),
+        ensures
+            final(self).wf(),
+            final(self).all() == all0 + data,
+            final(self).done() == (r is Err || fin),
+            final(out).wf(),
+            final(self).emitted() == push_all(acc0, final(out).events()),
+            rfc_request_stream(final(self).all(), fin) == (final(self).emitted(), err_of(r)),
+            old(bud).n() - final(bud).n() <= c_hd_drop(),
+    {
+        hide(rfc_headers);
+        hide(rfc_req);
+        hide(rfc_request_stream);
+        hide(push_all);
+        reveal(at);
+        let ghost a = push_all(acc0, out.events());
+        let ghost tk = tokv(self.tok, self.tlen);
+        let ghost q = self.q();
+        let ghost m = self.mode;
+        let ghost ph = self.ph;
+        proof {
+            lemma_finish(all0, data, a, m, q, ph, tk);
+            lemma_end2(m, q, ph, a, tk, fin);
+            assert((all0 + data) + Seq::<u8>::empty() =~= all0 + data);
+            assert(tk.len() == self.tlen);
+        }
+        self.all = Ghost(all0 + data);
+        self.acc = Ghost(a);
+        if !fin {
+            return Ok(());
+        }
+        self.done = true;
+        let at_frame = match self.mode {
+            SMode::Frames => self.tlen == 0,
+            _ => false,
+        };
+        if at_frame {
+            let e: Option<ReqError> = match self.ph {
+                Phase::AwaitHeaders => Some(ReqError::Stream(H3_REQUEST_INCOMPLETE)),
+                Phase::Body { cl_left: Some(c) } => if c != 0 {
+                    Some(ReqError::Stream(H3_MESSAGE_ERROR))
+                } else {
+                    None
+                },
+                Phase::Trailers { cl_left: Some(c) } => if c != 0 {
+                    Some(ReqError::Stream(H3_MESSAGE_ERROR))
+                } else {
+                    None
+                },
+                _ => None,
+            };
+            match e {
+                Some(e) => Err(e),
+                None => {
+                    let ghost o0 = *out;
+                    out.end = true;
+                    proof {
+                        assert(out.events() =~= o0.events().push(SpecReqEvent::End));
+                        lemma_acc_push(acc0, o0, *out, SpecReqEvent::End);
+                    }
+                    self.acc = Ghost(push_all(acc0, out.events()));
+                    Ok(())
+                },
+            }
+        } else {
+            let mut cur: Option<H> = None;
+            core::mem::swap(&mut cur, &mut self.hd);
+            match cur {
+                Some(h) => h.discard(Tracked(bud)),
+                None => {},
+            }
+            Err(ReqError::Connection(H3_FRAME_ERROR))
+        }
+    }
+
+    /// One call: `data` received, then the FIN when `fin`. Returns the call's events and, once the stream fails, the
+    /// error `rfc_request_stream` reports. O(d + 1): `c_rq_byte()` per byte and `c_rq_call()`.
+    pub fn on_data_b(&mut self, data: &[u8], fin: bool, Tracked(bud): Tracked<&mut Budget>) -> (r: (
+        ReqOut,
+        Result<(), ReqError>,
+    ))
+        requires
+            old(self).wf(),
+            !old(self).done(),
+            data@.len() < usize::MAX,
+            old(bud).n() >= c_rq_byte() * data@.len() + c_rq_call(),
+        ensures
+            final(self).wf(),
+            final(self).all() == old(self).all() + data@,
+            final(self).done() == (r.1 is Err || fin),
+            r.0.wf(),
+            final(self).emitted() == push_all(old(self).emitted(), r.0.events()),
+            rfc_request_stream(final(self).all(), fin) == (final(self).emitted(), err_of(r.1)),
+            old(bud).n() - final(bud).n() <= c_rq_byte() * data@.len() + c_rq_call(),
+    {
+        hide(rfc_headers);
+        hide(rfc_req);
+        hide(rfc_request_stream);
+        let ghost acc0 = self.acc@;
+        let ghost all0 = self.all@;
+        let ghost b0 = bud.n();
+        let ghost d = data@.len();
+        let out0 = ReqOut::new();
+        let mut out = out0;
+        let ghost need0 = need(self.ph, out0, d, 0);
+        proof {
+            reveal(at);
+            lemma_start(all0, data@, acc0, self.mode, self.q(), self.ph, tokv(self.tok, self.tlen));
+            assert(push_all(acc0, out.events()) == acc0);
+            lemma_need0(self.ph, out0, d);
+        }
+        let mut j: usize = 0;
+        while j < data.len()
+            invariant
+                at(*self, out, acc0, all0, data@, j as int),
+                settled(self.mode),
+                acc0 == old(self).emitted(),
+                all0 == old(self).all(),
+                b0 == old(bud).n(),
+                d == data@.len(),
+                d < usize::MAX,
+                b0 - bud.n() + need(self.ph, out, d, j as nat) <= need0,
+                b0 >= need0 + c_hd_drop(),
+                need0 + c_hd_drop() <= c_rq_byte() * d + c_rq_call(),
+            decreases d - j,
+        {
+            let res = match self.mode {
+                SMode::Frames => self.st_tok(data, j, &mut out, Ghost(acc0), Ghost(all0), Tracked(bud)),
+                SMode::Unknown(_) => self.st_skip(data, j, &mut out, Ghost(acc0), Ghost(all0), Tracked(bud)),
+                SMode::Data(_) => self.st_data(data, j, &mut out, Ghost(acc0), Ghost(all0), Tracked(bud)),
+                SMode::Headers(_) => self.st_hdr(data, j, &mut out, Ghost(acc0), Ghost(all0), Tracked(bud)),
+            };
+            match res {
+                Ok(j1) => {
+                    j = j1;
+                },
+                Err(e) => {
+                    return self.fail_b(out, e, Ghost(acc0), Ghost(all0), Ghost(data@), Tracked(bud));
+                },
+            }
+        }
+        let r = self.end_b(&mut out, fin, Ghost(acc0), Ghost(all0), Ghost(data@), Tracked(bud));
+        (out, r)
     }
 }
 
