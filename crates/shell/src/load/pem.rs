@@ -415,7 +415,7 @@ fn all_b64(b: &[u8], a: usize, z: usize) -> (r: bool)
 }
 
 /// `b[s..e]` as a vector.
-fn copy(b: &[u8], s: usize, e: usize) -> (r: Vec<u8>)
+pub fn copy(b: &[u8], s: usize, e: usize) -> (r: Vec<u8>)
     requires
         s <= e <= b@.len(),
     ensures
