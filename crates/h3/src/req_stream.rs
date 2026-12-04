@@ -613,4 +613,585 @@ impl<H: HeadDec> ReqStream<H> {
     }
 }
 
+
+/// Composing a token byte's step into the call's split.
+proof fn lemma_compose_tok(
+    all0: Seq<u8>,
+    data: Seq<u8>,
+    j: int,
+    m0: SMode,
+    q0: Seq<u8>,
+    ph: Phase,
+    a: Seq<SpecReqEvent>,
+    t0: Seq<u8>,
+    m1: SMode,
+    t1: Seq<u8>,
+)
+    requires
+        0 <= j < data.len(),
+        m0 is Frames,
+        forall|t: Seq<u8>, f: bool| #[trigger]
+            rfc_request_stream(all0 + data + t, f) == rest2(m0, q0, ph, a, t0 + (data.skip(j) + t), f),
+        forall|t: Seq<u8>, f: bool| #[trigger]
+            rest2(SMode::Frames, q0, ph, a, t0 + (seq![data[j]] + t), f) == rest2(m1, Seq::empty(), ph, a, t1 + t, f),
+    ensures
+        forall|t: Seq<u8>, f: bool| #[trigger]
+            rfc_request_stream(all0 + data + t, f) == rest2(m1, Seq::empty(), ph, a, t1 + (data.skip(j + 1) + t), f),
+{
+    hide(rest2);
+    hide(rfc_request_stream);
+    assert forall|t: Seq<u8>, f: bool| #[trigger]
+        rfc_request_stream(all0 + data + t, f) == rest2(m1, Seq::empty(), ph, a, t1 + (data.skip(j + 1) + t), f) by {
+        let u = data.skip(j + 1) + t;
+        assert(data.skip(j) + t =~= seq![data[j]] + u);
+        assert(rest2(SMode::Frames, q0, ph, a, t0 + (seq![data[j]] + u), f) == rest2(m1, Seq::empty(), ph, a, t1 + u, f));
+    }
+}
+
+/// A token byte's error, whatever follows.
+proof fn lemma_compose_tok_err(
+    all0: Seq<u8>,
+    data: Seq<u8>,
+    j: int,
+    q0: Seq<u8>,
+    ph: Phase,
+    a: Seq<SpecReqEvent>,
+    t0: Seq<u8>,
+    e: ReqError,
+)
+    requires
+        0 <= j < data.len(),
+        forall|t: Seq<u8>, f: bool| #[trigger]
+            rfc_request_stream(all0 + data + t, f) == rest2(SMode::Frames, q0, ph, a, t0 + (data.skip(j) + t), f),
+        forall|t: Seq<u8>, f: bool| #[trigger]
+            rest2(SMode::Frames, q0, ph, a, t0 + (seq![data[j]] + t), f) == (a, Some(e)),
+    ensures
+        forall|f: bool| #[trigger] rfc_request_stream(all0 + data, f) == (a, Some(e)),
+{
+    hide(rest2);
+    hide(rfc_request_stream);
+    assert forall|f: bool| #[trigger] rfc_request_stream(all0 + data, f) == (a, Some(e)) by {
+        let u = data.skip(j + 1);
+        assert(data.skip(j) + Seq::<u8>::empty() =~= seq![data[j]] + u);
+        assert(all0 + data + Seq::<u8>::empty() =~= all0 + data);
+        assert(rest2(SMode::Frames, q0, ph, a, t0 + (seq![data[j]] + u), f) == (a, Some(e)));
+    }
+}
+
+/// Composing a payload step (on the rest of `data`, consuming `k` bytes) into the call's split.
+proof fn lemma_compose_pay(
+    all0: Seq<u8>,
+    data: Seq<u8>,
+    j: int,
+    k: int,
+    m0: SMode,
+    q0: Seq<u8>,
+    ph0: Phase,
+    a0: Seq<SpecReqEvent>,
+    t0: Seq<u8>,
+    m1: SMode,
+    q1: Seq<u8>,
+    ph1: Phase,
+    a1: Seq<SpecReqEvent>,
+    t1: Seq<u8>,
+)
+    requires
+        0 <= j <= j + k <= data.len(),
+        t0.len() == 0,
+        t1.len() == 0,
+        forall|t: Seq<u8>, f: bool| #[trigger]
+            rfc_request_stream(all0 + data + t, f) == rest2(m0, q0, ph0, a0, t0 + (data.skip(j) + t), f),
+        forall|t: Seq<u8>, f: bool| #[trigger]
+            rest2(m0, q0, ph0, a0, data.skip(j) + t, f) == rest2(m1, q1, ph1, a1, data.skip(j).skip(k) + t, f),
+    ensures
+        forall|t: Seq<u8>, f: bool| #[trigger]
+            rfc_request_stream(all0 + data + t, f) == rest2(m1, q1, ph1, a1, t1 + (data.skip(j + k) + t), f),
+{
+    hide(rest2);
+    hide(rfc_request_stream);
+    assert forall|t: Seq<u8>, f: bool| #[trigger]
+        rfc_request_stream(all0 + data + t, f) == rest2(m1, q1, ph1, a1, t1 + (data.skip(j + k) + t), f) by {
+        assert(t0 + (data.skip(j) + t) =~= data.skip(j) + t);
+        assert(t1 + (data.skip(j + k) + t) =~= data.skip(j).skip(k) + t);
+        assert(rest2(m0, q0, ph0, a0, data.skip(j) + t, f) == rest2(m1, q1, ph1, a1, data.skip(j).skip(k) + t, f));
+    }
+}
+
+/// A payload step's error, whatever follows.
+proof fn lemma_compose_pay_err(
+    all0: Seq<u8>,
+    data: Seq<u8>,
+    j: int,
+    m0: SMode,
+    q0: Seq<u8>,
+    ph0: Phase,
+    a0: Seq<SpecReqEvent>,
+    t0: Seq<u8>,
+    a1: Seq<SpecReqEvent>,
+    e: ReqError,
+)
+    requires
+        0 <= j <= data.len(),
+        t0.len() == 0,
+        forall|t: Seq<u8>, f: bool| #[trigger]
+            rfc_request_stream(all0 + data + t, f) == rest2(m0, q0, ph0, a0, t0 + (data.skip(j) + t), f),
+        forall|t: Seq<u8>, f: bool| #[trigger] rest2(m0, q0, ph0, a0, data.skip(j) + t, f) == (a1, Some(e)),
+    ensures
+        forall|f: bool| #[trigger] rfc_request_stream(all0 + data, f) == (a1, Some(e)),
+{
+    hide(rest2);
+    hide(rfc_request_stream);
+    assert forall|f: bool| #[trigger] rfc_request_stream(all0 + data, f) == (a1, Some(e)) by {
+        let t = Seq::<u8>::empty();
+        assert(all0 + data + t =~= all0 + data);
+        assert(t0 + (data.skip(j) + t) =~= data.skip(j) + t);
+        assert(rest2(m0, q0, ph0, a0, data.skip(j) + t, f) == (a1, Some(e)));
+    }
+}
+
+/// HEADERS payload bytes fed: the payload so far grows by them.
+proof fn lemma_hdr_step(data: Seq<u8>, j: int, k: int, n: u64, q: Seq<u8>, ph: Phase, a: Seq<SpecReqEvent>)
+    requires
+        0 <= j <= j + k <= data.len(),
+        k <= n,
+    ensures
+        forall|t: Seq<u8>, f: bool| #[trigger]
+            rest2(SMode::Headers(n), q, ph, a, data.skip(j) + t, f) == rest2(
+                SMode::Headers((n - k) as u64),
+                q + data.subrange(j, j + k),
+                ph,
+                a,
+                data.skip(j).skip(k) + t,
+                f,
+            ),
+{
+    hide(rfc_headers);
+    hide(rfc_req);
+    assert forall|t: Seq<u8>, f: bool| #[trigger]
+        rest2(SMode::Headers(n), q, ph, a, data.skip(j) + t, f) == rest2(
+            SMode::Headers((n - k) as u64),
+            q + data.subrange(j, j + k),
+            ph,
+            a,
+            data.skip(j).skip(k) + t,
+            f,
+        ) by {
+        lemma_skip_split(data, j, k, t);
+        lemma_hdr_feed(q, n, ph, a, data.subrange(j, j + k), data.skip(j + k) + t, f);
+    }
+}
+
+/// The per-byte charge split at `k` of `r` remaining bytes.
+proof fn lemma_ub(r: nat, k: nat)
+    requires
+        k <= r,
+    ensures
+        c_ub() * r == c_ub() * k + c_ub() * (r - k) as nat,
+        c_ub() * k == c_hd_byte() * k + k,
+        c_ub() * r >= r,
+        k >= 1 ==> c_ub() * k >= c_fhdr() + 1 + k,
+{
+    assert(c_ub() * r == c_ub() * k + c_ub() * (r - k) as nat) by (nonlinear_arith)
+        requires
+            k <= r,
+    ;
+    assert(c_ub() * k == c_hd_byte() * k + k) by (nonlinear_arith);
+    assert(c_ub() * r == c_hd_byte() * r + r) by (nonlinear_arith);
+    if k >= 1 {
+        assert(c_ub() * k >= c_fhdr() + 1 + k) by (nonlinear_arith)
+            requires
+                k >= 1,
+        ;
+    }
+}
+
+/// The call's start: the stream's split with all of `data` to come.
+proof fn lemma_start(all0: Seq<u8>, data: Seq<u8>, acc0: Seq<SpecReqEvent>, m: SMode, q: Seq<u8>, ph: Phase, tk: Seq<u8>)
+    requires
+        split2(all0, acc0, m, q, ph, tk),
+    ensures
+        forall|t: Seq<u8>, f: bool| #[trigger]
+            rfc_request_stream(all0 + data + t, f) == rest2(m, q, ph, acc0, tk + (data.skip(0) + t), f),
+{
+    hide(rest2);
+    hide(rfc_request_stream);
+    assert forall|t: Seq<u8>, f: bool| #[trigger]
+        rfc_request_stream(all0 + data + t, f) == rest2(m, q, ph, acc0, tk + (data.skip(0) + t), f) by {
+        assert(all0 + data + t =~= all0 + (data + t));
+        assert(data.skip(0) =~= data);
+        assert(rfc_request_stream(all0 + (data + t), f) == rest2(m, q, ph, acc0, tk + (data + t), f));
+    }
+}
+
+/// The call's end: the split of everything received.
+proof fn lemma_finish(all0: Seq<u8>, data: Seq<u8>, a: Seq<SpecReqEvent>, m: SMode, q: Seq<u8>, ph: Phase, tk: Seq<u8>)
+    requires
+        forall|t: Seq<u8>, f: bool| #[trigger]
+            rfc_request_stream(all0 + data + t, f) == rest2(m, q, ph, a, tk + (data.skip(data.len() as int) + t), f),
+    ensures
+        split2(all0 + data, a, m, q, ph, tk),
+{
+    hide(rest2);
+    hide(rfc_request_stream);
+    assert forall|t: Seq<u8>, f: bool| #[trigger]
+        rfc_request_stream((all0 + data) + t, f) == rest2(m, q, ph, a, tk + t, f) by {
+        assert(data.skip(data.len() as int) + t =~= t);
+        assert(rfc_request_stream(all0 + data + t, f) == rest2(m, q, ph, a, tk + (data.skip(data.len() as int) + t), f));
+    }
+}
+
+impl<H: HeadDec> ReqStream<H> {
+    /// A frame-header byte.
+    fn st_tok(
+        &mut self,
+        data: &[u8],
+        j: usize,
+        out: &mut ReqOut,
+        Ghost(acc0): Ghost<Seq<SpecReqEvent>>,
+        Ghost(all0): Ghost<Seq<u8>>,
+        Tracked(bud): Tracked<&mut Budget>,
+    ) -> (r: Result<usize, ReqError>)
+        requires
+            at(*old(self), *old(out), acc0, all0, data@, j as int),
+            settled(old(self).mode),
+            old(self).mode is Frames,
+            j < data@.len(),
+            old(bud).n() >= need(old(self).ph, *old(out), data@.len(), j as nat),
+        ensures
+            stepped(
+                *old(self),
+                *old(out),
+                *final(self),
+                *final(out),
+                acc0,
+                all0,
+                data@,
+                j as int,
+                r,
+                old(bud).n() - final(bud).n(),
+            ),
+    {
+        hide(rfc_headers);
+        hide(rfc_req);
+        hide(rfc_request_stream);
+        hide(push_all);
+        hide(rest2);
+        reveal(at);
+        let ghost a = push_all(acc0, out.events());
+        let ghost t0 = tokv(self.tok, self.tlen);
+        let ghost q = self.q();
+        proof {
+            lemma_ub((data@.len() - j) as nat, 1);
+        }
+        tick(Tracked(bud), 1);
+        let x = data[j];
+        let r = tok_step_b(
+            &mut self.tok,
+            &mut self.tlen,
+            x,
+            &self.ph,
+            &mut self.mode,
+            Ghost(q),
+            Ghost(a),
+            Tracked(bud),
+        );
+        match r {
+            Err(e) => {
+                proof {
+                    lemma_compose_tok_err(all0, data@, j as int, q, self.ph, a, t0, e);
+                }
+                Err(e)
+            },
+            Ok(()) => {
+                proof {
+                    lemma_compose_tok(all0, data@, j as int, SMode::Frames, q, self.ph, a, t0, self.mode, tokv(self.tok, self.tlen));
+                    lemma_frame_header_bounds(tokv(self.tok, self.tlen));
+                }
+                match self.mode {
+                    SMode::Headers(n) => {
+                        self.hd = Some(H::new());
+                        if n == 0 {
+                            return self.complete_b(data, j + 1, out, Ghost(acc0), Ghost(all0), Tracked(bud));
+                        }
+                        Ok(j + 1)
+                    },
+                    _ => Ok(j + 1),
+                }
+            },
+        }
+    }
+
+    /// Bytes of an unknown payload.
+    fn st_skip(
+        &mut self,
+        data: &[u8],
+        j: usize,
+        out: &mut ReqOut,
+        Ghost(acc0): Ghost<Seq<SpecReqEvent>>,
+        Ghost(all0): Ghost<Seq<u8>>,
+        Tracked(bud): Tracked<&mut Budget>,
+    ) -> (r: Result<usize, ReqError>)
+        requires
+            at(*old(self), *old(out), acc0, all0, data@, j as int),
+            settled(old(self).mode),
+            old(self).mode is Unknown,
+            j < data@.len(),
+            old(bud).n() >= need(old(self).ph, *old(out), data@.len(), j as nat),
+        ensures
+            stepped(
+                *old(self),
+                *old(out),
+                *final(self),
+                *final(out),
+                acc0,
+                all0,
+                data@,
+                j as int,
+                r,
+                old(bud).n() - final(bud).n(),
+            ),
+    {
+        hide(rfc_headers);
+        hide(rfc_req);
+        hide(rfc_request_stream);
+        hide(push_all);
+        reveal(at);
+        let ghost a = push_all(acc0, out.events());
+        let ghost t0 = tokv(self.tok, self.tlen);
+        let ghost q = self.q();
+        let ghost m0 = self.mode;
+        proof {
+            lemma_ub((data@.len() - j) as nat, 1);
+        }
+        tick(Tracked(bud), 1);
+        let r = slice_subrange(data, j, data.len());
+        assert(r@ =~= data@.skip(j as int));
+        assert(t0 =~= Seq::<u8>::empty());
+        let k = skip_step(r, Ghost(self.ph), &mut self.mode, Ghost(q), Ghost(a));
+        proof {
+            lemma_ub((data@.len() - j) as nat, k as nat);
+            lemma_compose_pay(all0, data@, j as int, k as int, m0, q, self.ph, a, t0, self.mode, q, self.ph, a, t0);
+        }
+        Ok(j + k)
+    }
+
+    /// Bytes of a DATA payload.
+    fn st_data(
+        &mut self,
+        data: &[u8],
+        j: usize,
+        out: &mut ReqOut,
+        Ghost(acc0): Ghost<Seq<SpecReqEvent>>,
+        Ghost(all0): Ghost<Seq<u8>>,
+        Tracked(bud): Tracked<&mut Budget>,
+    ) -> (r: Result<usize, ReqError>)
+        requires
+            at(*old(self), *old(out), acc0, all0, data@, j as int),
+            settled(old(self).mode),
+            old(self).mode is Data,
+            j < data@.len() < usize::MAX,
+            old(bud).n() >= need(old(self).ph, *old(out), data@.len(), j as nat),
+        ensures
+            stepped(
+                *old(self),
+                *old(out),
+                *final(self),
+                *final(out),
+                acc0,
+                all0,
+                data@,
+                j as int,
+                r,
+                old(bud).n() - final(bud).n(),
+            ),
+    {
+        hide(rfc_headers);
+        hide(rfc_req);
+        hide(rfc_request_stream);
+        hide(push_all);
+        reveal(at);
+        let ghost a = push_all(acc0, out.events());
+        let ghost ah = acc_head(acc0, *out);
+        let ghost t0 = tokv(self.tok, self.tlen);
+        let ghost q = self.q();
+        let ghost m0 = self.mode;
+        let ghost ph0 = self.ph;
+        proof {
+            lemma_acc_body(acc0, *out);
+            lemma_ub((data@.len() - j) as nat, 1);
+        }
+        tick(Tracked(bud), 1);
+        let r = slice_subrange(data, j, data.len());
+        assert(r@ =~= data@.skip(j as int));
+        assert(t0 =~= Seq::<u8>::empty());
+        let res = data_step_b(r, &mut self.ph, &mut self.mode, &mut out.body, 0, Ghost(q), Ghost(ah), Tracked(bud));
+        proof {
+            lemma_acc_body(acc0, *out);
+            assert(acc_head(acc0, *out) == ah);
+        }
+        match res {
+            Ok(k) => {
+                proof {
+                    lemma_ub((data@.len() - j) as nat, k as nat);
+                    lemma_compose_pay(
+                        all0,
+                        data@,
+                        j as int,
+                        k as int,
+                        m0,
+                        q,
+                        ph0,
+                        a,
+                        t0,
+                        self.mode,
+                        q,
+                        self.ph,
+                        push_all(acc0, out.events()),
+                        t0,
+                    );
+                }
+                Ok(j + k)
+            },
+            Err(e) => {
+                proof {
+                    lemma_compose_pay_err(all0, data@, j as int, m0, q, ph0, a, t0, push_all(acc0, out.events()), e);
+                }
+                Err(e)
+            },
+        }
+    }
+
+    /// Bytes of a HEADERS payload, to the decoder; at the payload's end, the head or the trailers.
+    fn st_hdr(
+        &mut self,
+        data: &[u8],
+        j: usize,
+        out: &mut ReqOut,
+        Ghost(acc0): Ghost<Seq<SpecReqEvent>>,
+        Ghost(all0): Ghost<Seq<u8>>,
+        Tracked(bud): Tracked<&mut Budget>,
+    ) -> (r: Result<usize, ReqError>)
+        requires
+            at(*old(self), *old(out), acc0, all0, data@, j as int),
+            settled(old(self).mode),
+            old(self).mode is Headers,
+            j < data@.len(),
+            old(bud).n() >= need(old(self).ph, *old(out), data@.len(), j as nat),
+        ensures
+            stepped(
+                *old(self),
+                *old(out),
+                *final(self),
+                *final(out),
+                acc0,
+                all0,
+                data@,
+                j as int,
+                r,
+                old(bud).n() - final(bud).n(),
+            ),
+    {
+        hide(rfc_headers);
+        hide(rfc_req);
+        hide(rfc_request_stream);
+        hide(push_all);
+        reveal(at);
+        let ghost a = push_all(acc0, out.events());
+        let ghost t0 = tokv(self.tok, self.tlen);
+        let ghost q = self.q();
+        let ghost m0 = self.mode;
+        tick(Tracked(bud), 1);
+        let n = match self.mode {
+            SMode::Headers(n) => n,
+            _ => 0,
+        };
+        let rem = data.len() - j;
+        let k: usize = if n < rem as u64 {
+            n as usize
+        } else {
+            rem
+        };
+        let c = slice_subrange(data, j, j + k);
+        proof {
+            lemma_ub((data@.len() - j) as nat, k as nat);
+        }
+        let mut cur: Option<H> = None;
+        core::mem::swap(&mut cur, &mut self.hd);
+        let mut h = match cur {
+            Some(h) => h,
+            None => {
+                proof {
+                    assert(false);
+                }
+                return Err(ReqError::Connection(H3_INTERNAL_ERROR));
+            },
+        };
+        h.feed_b(c, Tracked(bud));
+        self.hd = Some(h);
+        self.mode = SMode::Headers(n - k as u64);
+        proof {
+            assert(t0 =~= Seq::<u8>::empty());
+            lemma_hdr_step(data@, j as int, k as int, n, q, self.ph, a);
+            lemma_compose_pay(
+                all0,
+                data@,
+                j as int,
+                k as int,
+                m0,
+                q,
+                self.ph,
+                a,
+                t0,
+                self.mode,
+                q + c@,
+                self.ph,
+                a,
+                t0,
+            );
+        }
+        if n == k as u64 {
+            self.complete_b(data, j + k, out, Ghost(acc0), Ghost(all0), Tracked(bud))
+        } else {
+            Ok(j + k)
+        }
+    }
+
+    /// The call's error: the stream is done, its decoder dropped.
+    fn fail_b(
+        &mut self,
+        out: ReqOut,
+        e: ReqError,
+        Ghost(acc0): Ghost<Seq<SpecReqEvent>>,
+        Ghost(all0): Ghost<Seq<u8>>,
+        Ghost(data): Ghost<Seq<u8>>,
+        Tracked(bud): Tracked<&mut Budget>,
+    ) -> (r: (ReqOut, Result<(), ReqError>))
+        requires
+            failed(*old(self), out, acc0, all0, data, e),
+            old(self).tlen <= 16,
+            old(bud).n() >= c_hd_drop(),
+        ensures
+            final(self).wf(),
+            final(self).done(),
+            final(self).all() == all0 + data,
+            final(self).emitted() == push_all(acc0, out.events()),
+            r.0 == out,
+            r.1 == Err::<(), ReqError>(e),
+            rfc_request_stream(final(self).all(), true) == (final(self).emitted(), Some(e)),
+            rfc_request_stream(final(self).all(), false) == (final(self).emitted(), Some(e)),
+            old(bud).n() - final(bud).n() <= c_hd_drop(),
+    {
+        let mut cur: Option<H> = None;
+        core::mem::swap(&mut cur, &mut self.hd);
+        match cur {
+            Some(h) => h.discard(Tracked(bud)),
+            None => {},
+        }
+        self.done = true;
+        self.all = Ghost(all0 + data);
+        self.acc = Ghost(push_all(acc0, out.events()));
+        (out, Err(e))
+    }
+}
+
 } // verus!
