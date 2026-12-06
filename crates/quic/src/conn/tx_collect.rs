@@ -929,7 +929,46 @@ impl Connection {
             return;
         }
         let max_len = *left - head;
+        let chunk = self.crypto_poll_b(k, max_len, Tracked(bud));
+        if let Some(c) = chunk {
+            self.crypto_push(k, c, head, left, fs, Ghost(base), Ghost(room), Ghost(*old(self)));
+        }
+    }
+
+    /// `crypto_frame_b`'s poll of space `k`'s CRYPTO context for at most `max_len` bytes (split for the rlimit): only
+    /// that context changes, and a chunk's piece is new to its flight. A discarded space's context is terminal, so
+    /// it polls nothing.
+    #[verifier::spinoff_prover]
+    pub(super) fn crypto_poll_b(&mut self, k: PacketKind, max_len: usize, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<Chunk>)
+        requires
+            old(self).wf(),
+            !(k is OneRtt),
+            old(bud).n() >= c_ack_part() + max_len,
+        ensures
+            final(self).wf_core(),
+            *final(self) == (Connection { ctx_i: final(self).ctx_i, ctx_h: final(self).ctx_h, ..*old(self) }),
+            k is Initial ==> final(self).ctx_h == old(self).ctx_h,
+            k is Handshake ==> final(self).ctx_i == old(self).ctx_i,
+            r is None ==> *final(self) == *old(self),
+            r matches Some(c) ==> (if k is Initial { old(self).ctx_i } else { old(self).ctx_h }).next_off_spec() == Some(
+                c.off,
+            ),
+            r matches Some(c) ==> c.off + c.data@.len() <= VARINT_MAX && c.data@.len() <= max_len && ({
+                let f0 = if k is Initial { old(self).ctx_i.flight_spec() } else { old(self).ctx_h.flight_spec() };
+                let f1 = if k is Initial { final(self).ctx_i.flight_spec() } else { final(self).ctx_h.flight_spec() };
+                &&& c.data@.len() == 0 ==> f1 == f0
+                &&& c.data@.len() > 0 ==> f1 == f0.insert((c.off, (c.off + c.data@.len()) as u64)) && !f0.contains(
+                    (c.off, (c.off + c.data@.len()) as u64),
+                )
+            }),
+            old(bud).n() - final(bud).n() <= c_ack_part() + chunk_len(r),
+    {
+        proof { reveal(parts::wf_parts); }
         proof {
+            self.ctx_i.lemma_wf();
+            self.ctx_h.lemma_wf();
+            lemma_ctx_room(self.ctx_i);
+            lemma_ctx_room(self.ctx_h);
             lemma_ctx_both(*self);
         }
         let chunk = match k {
@@ -937,25 +976,72 @@ impl Connection {
             _ => self.ctx_h.poll_data_b(max_len as u64, VARINT_MAX, Tracked(bud)),
         };
         proof {
-            // A discarded space's context is terminal, so `next_off` was `None` and no poll happened.
             lemma_ctx_both(*self);
-            // The chunk's copy is within the room it was polled with (`chunk_ok`).
-            assert(chunk_len(chunk) <= max_len);
         }
-        if let Some(c) = chunk {
-            let ghost sf0 = frames_view(fs@);
-            let ghost g = SpecFrame::Crypto { offset: c.off, data: c.data@ };
-            push_crypto(c.off, c.data, head, left, fs, Ghost(k), Ghost(base), Ghost(room));
-            proof {
-                lemma_tracks_push(sf0, g, pend_of(old(self).pend@, k));
-            }
-            // D10 (b): the piece joins the context's flight and `pend` (fresh: `poll_data`).
-            let ghost np = pend_with(old(self).pend@, k, msum(pend_of(old(self).pend@, k), ms_of(piece_of(g))));
-            proof {
-                Connection::lemma_crypto_poll(*old(self), *self, k, g, np);
-            }
-            self.set_pend(Ghost(np));
+        chunk
+    }
+
+    /// `crypto_frame_b`'s polled chunk `c` as a CRYPTO frame (split for the rlimit): pushed, and its piece joins `pend`
+    /// (D10 (b); fresh: `poll_data`). `c0` is the state before the poll.
+    pub(super) fn crypto_push(
+        &mut self,
+        k: PacketKind,
+        c: Chunk,
+        head: usize,
+        left: &mut usize,
+        fs: &mut Vec<Frame>,
+        Ghost(base): Ghost<int>,
+        Ghost(room): Ghost<nat>,
+        Ghost(c0): Ghost<Connection>,
+    )
+        requires
+            c0.wf(),
+            old(self).wf_core(),
+            !(k is OneRtt),
+            room <= MAX_DATAGRAM,
+            tx_frames(frames_view(old(fs)@), k, base, *old(left) as nat, room),
+            c.off + c.data@.len() <= VARINT_MAX,
+            head == 1 + rfc_varint_min_len(c.off) + 2,
+            head < *old(left),
+            c.data@.len() <= *old(left) - head,
+            old(self).sent_i == c0.sent_i,
+            old(self).sent_h == c0.sent_h,
+            old(self).sent_1 == c0.sent_1,
+            old(self).streams == c0.streams,
+            old(self).peer_tp == c0.peer_tp,
+            k is Initial ==> old(self).ctx_h == c0.ctx_h,
+            k is Handshake ==> old(self).ctx_i == c0.ctx_i,
+            ({
+                let f0 = if k is Initial { c0.ctx_i.flight_spec() } else { c0.ctx_h.flight_spec() };
+                let f1 = if k is Initial { old(self).ctx_i.flight_spec() } else { old(self).ctx_h.flight_spec() };
+                &&& c.data@.len() == 0 ==> f1 == f0
+                &&& c.data@.len() > 0 ==> f1 == f0.insert((c.off, (c.off + c.data@.len()) as u64)) && !f0.contains(
+                    (c.off, (c.off + c.data@.len()) as u64),
+                )
+            }),
+            old(self).pend@ == c0.pend@,
+        ensures
+            final(self).wf(),
+            *final(self) == (Connection { pend: final(self).pend, ..*old(self) }),
+            final(self).pend@ == pend_with(c0.pend@, k, msum(pend_of(c0.pend@, k), ms_of(piece_of(
+                SpecFrame::Crypto { offset: c.off, data: c.data@ },
+            )))),
+            frames_view(final(fs)@) == frames_view(old(fs)@).push(SpecFrame::Crypto { offset: c.off, data: c.data@ }),
+            tx_frames(frames_view(final(fs)@), k, base, *final(left) as nat, room),
+            extends(frames_view(old(fs)@), frames_view(final(fs)@)),
+            tracks(frames_view(old(fs)@), frames_view(final(fs)@), pend_of(c0.pend@, k), pend_of(final(self).pend@, k)),
+    {
+        let ghost sf0 = frames_view(fs@);
+        let ghost g = SpecFrame::Crypto { offset: c.off, data: c.data@ };
+        push_crypto(c.off, c.data, head, left, fs, Ghost(k), Ghost(base), Ghost(room));
+        proof {
+            lemma_tracks_push(sf0, g, pend_of(c0.pend@, k));
         }
+        let ghost np = pend_with(c0.pend@, k, msum(pend_of(c0.pend@, k), ms_of(piece_of(g))));
+        proof {
+            Connection::lemma_crypto_poll(c0, *self, k, g, np);
+        }
+        self.set_pend(Ghost(np));
     }
 
     #[verifier::spinoff_prover]
