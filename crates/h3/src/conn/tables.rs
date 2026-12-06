@@ -223,54 +223,6 @@ pub(super) proof fn lemma_tv_len<V>(t: Tree<V>)
     lemma_mview_len(seq(t));
 }
 
-/// The entry under key `k`, if any: `get_le`, then its key compared.
-pub(super) fn tbl_get<V>(t: &Tree<V>, k: u64) -> (r: (Option<&V>, Ghost<nat>))
-    requires
-        wf(*t),
-    ensures
-        (r.0 is Some) == tv(*t).contains_key(k),
-        r.0 matches Some(v) ==> *v == tv(*t)[k],
-        r.1@ <= c_get() * (ht(*t) + 1) + 1,
-{
-    let ghost mut work: nat = 1;
-    let (g, Ghost(c)) = get_le(t, k);
-    proof {
-        work = work + c;
-        lemma_wf_sorted(*t);
-        lemma_mview_has(seq(*t), k);
-    }
-    match g {
-        Some((key, v)) => {
-            let ghost i = choose|i: int| #[trigger] last_le(seq(*t), k, i, key, *v);
-            if key == k {
-                proof {
-                    lemma_mview_at(seq(*t), i);
-                }
-                (Some(v), Ghost(work))
-            } else {
-                proof {
-                    let s = seq(*t);
-                    assert forall|j: int| 0 <= j < s.len() implies (#[trigger] s[j]).0 != k by {
-                        if j < i {
-                            assert(s[j].0 < s[i].0);
-                        }
-                    }
-                }
-                (None, Ghost(work))
-            }
-        },
-        None => {
-            proof {
-                let s = seq(*t);
-                assert forall|j: int| 0 <= j < s.len() implies (#[trigger] s[j]).0 != k by {
-                    assert(s[j].0 > k);
-                }
-            }
-            (None, Ghost(work))
-        },
-    }
-}
-
 /// `take`'s view: `t`'s first entry `(k, v)` popped from `b` (keys at least `k`), `k` in `t`, splits `t`'s view.
 pub(super) proof fn lemma_take<V>(t: Tree<V>, a: Tree<V>, b: Tree<V>, b2: Tree<V>, k: u64, k2: u64, v: V, r: u64)
     requires
@@ -403,226 +355,6 @@ pub(super) proof fn lemma_take_hit<V>(t: Tree<V>, a: Tree<V>, b: Tree<V>, k: u64
     }
 }
 
-/// Takes request stream `id`'s entry, if any, out of the table: the entries below it, the entry, and the entries above
-/// it (`split`, then `pop_min` of the upper part when its first key is `id`).
-// The popped key `k2` is read only by the proof.
-#[allow(unused_variables)]
-pub(super) fn req_take_w(t: Tree<Box<ReqEntry>>, id: u64) -> (r: (Tree<Box<ReqEntry>>, Option<Box<ReqEntry>>, Tree<Box<ReqEntry>>, Ghost<nat>))
-    requires
-        tbl(t, 0),
-    ensures
-        tbl(r.0, 0),
-        tbl(r.2, 0),
-        keys_lt(r.0, id),
-        keys_gt(r.2, id),
-        ht(r.0) <= ht(t),
-        ht(r.2) <= ht(t),
-        (r.1 is Some) == tv(t).contains_key(id),
-        r.1 matches Some(e) ==> e == tv(t)[id],
-        tv(r.0).union_prefer_right(tv(r.2)) == tv(t).remove(id),
-        r.3@ <= c_take() * (ht(t) + 1),
-{
-    let ghost t0 = t;
-    let ghost mut work: nat = 0;
-    proof {
-        lemma_tbl_len(t0, 0);
-        assert(c_split6() == 37 && c_first() == 1 && c_pop() == 6);
-    }
-    let (a, b, Ghost(c1)) = split(t, id);
-    proof {
-        lemma_split_cost(t0, a, b, c1);
-        lemma_split_tbl(t0, a, b, id, 0);
-        work = work + c1;
-    }
-    let (f, Ghost(c2)) = first(&b);
-    let hit = match f {
-        Some((k, _)) => k == id,
-        None => false,
-    };
-    proof {
-        work = work + c2;
-        lemma_take_hit(t0, a, b, id, 0, hit);
-    }
-    if hit {
-        let ghost b0 = b;
-        let (b2, k2, e, Ghost(c3)) = pop_min(b);
-        proof {
-            lemma_take(t0, a, b0, b2, id, k2, e, 0);
-            work = work + c3;
-        }
-        (a, Some(e), b2, Ghost(work))
-    } else {
-        proof {
-            assert(tv(t0).remove(id) =~= tv(t0));
-            lemma_split_tbl(t0, a, b, id, 0);
-        }
-        (a, None, b, Ghost(work))
-    }
-}
-
-/// Puts request entry `e` back between the tables `lo` and `hi` (`join`), `h` bounding their heights.
-pub(super) fn req_put_w(lo: Tree<Box<ReqEntry>>, e: Box<ReqEntry>, hi: Tree<Box<ReqEntry>>, Ghost(h): Ghost<nat>) -> (r: (
-    Tree<Box<ReqEntry>>,
-    Ghost<nat>,
-))
-    requires
-        tbl(lo, 0),
-        tbl(hi, 0),
-        keys_lt(lo, e.id),
-        keys_gt(hi, e.id),
-        e.id % 4 == 0,
-        ht(lo) <= h,
-        ht(hi) <= h,
-    ensures
-        tbl(r.0, 0),
-        tv(r.0) == tv(lo).union_prefer_right(tv(hi)).insert(e.id, e),
-        r.1@ <= c_join() * (h + 1),
-{
-    let ghost (a, b) = (lo, hi);
-    let k = e.id;
-    proof {
-        lemma_put_len(a, k, e, b, 0);
-    }
-    let ghost ev = e;
-    let (j, Ghost(c)) = join(lo, k, e, hi);
-    proof {
-        reveal(keys_mod);
-        lemma_put(a, k, ev, b, j, 0);
-    }
-    (j, Ghost(c))
-}
-
-/// `uni`'s `req_take_w`.
-// The popped key `k2` is read only by the proof.
-#[allow(unused_variables)]
-pub(super) fn uni_take_w(t: Tree<Box<UniEntry>>, id: u64) -> (r: (Tree<Box<UniEntry>>, Option<Box<UniEntry>>, Tree<Box<UniEntry>>, Ghost<nat>))
-    requires
-        tbl(t, 2),
-    ensures
-        tbl(r.0, 2),
-        tbl(r.2, 2),
-        keys_lt(r.0, id),
-        keys_gt(r.2, id),
-        ht(r.0) <= ht(t),
-        ht(r.2) <= ht(t),
-        (r.1 is Some) == tv(t).contains_key(id),
-        r.1 matches Some(e) ==> e == tv(t)[id],
-        tv(r.0).union_prefer_right(tv(r.2)) == tv(t).remove(id),
-        r.3@ <= c_take() * (ht(t) + 1),
-{
-    let ghost t0 = t;
-    let ghost mut work: nat = 0;
-    proof {
-        lemma_tbl_len(t0, 2);
-        assert(c_split6() == 37 && c_first() == 1 && c_pop() == 6);
-    }
-    let (a, b, Ghost(c1)) = split(t, id);
-    proof {
-        lemma_split_cost(t0, a, b, c1);
-        lemma_split_tbl(t0, a, b, id, 2);
-        work = work + c1;
-    }
-    let (f, Ghost(c2)) = first(&b);
-    let hit = match f {
-        Some((k, _)) => k == id,
-        None => false,
-    };
-    proof {
-        work = work + c2;
-        lemma_take_hit(t0, a, b, id, 2, hit);
-    }
-    if hit {
-        let ghost b0 = b;
-        let (b2, k2, e, Ghost(c3)) = pop_min(b);
-        proof {
-            lemma_take(t0, a, b0, b2, id, k2, e, 2);
-            work = work + c3;
-        }
-        (a, Some(e), b2, Ghost(work))
-    } else {
-        proof {
-            assert(tv(t0).remove(id) =~= tv(t0));
-            lemma_split_tbl(t0, a, b, id, 2);
-        }
-        (a, None, b, Ghost(work))
-    }
-}
-
-/// `uni`'s `req_put_w`.
-pub(super) fn uni_put_w(lo: Tree<Box<UniEntry>>, e: Box<UniEntry>, hi: Tree<Box<UniEntry>>, Ghost(h): Ghost<nat>) -> (r: (
-    Tree<Box<UniEntry>>,
-    Ghost<nat>,
-))
-    requires
-        tbl(lo, 2),
-        tbl(hi, 2),
-        keys_lt(lo, e.id),
-        keys_gt(hi, e.id),
-        e.id % 4 == 2,
-        ht(lo) <= h,
-        ht(hi) <= h,
-    ensures
-        tbl(r.0, 2),
-        tv(r.0) == tv(lo).union_prefer_right(tv(hi)).insert(e.id, e),
-        r.1@ <= c_join() * (h + 1),
-{
-    let ghost (a, b) = (lo, hi);
-    let k = e.id;
-    proof {
-        lemma_put_len(a, k, e, b, 2);
-    }
-    let ghost ev = e;
-    let (j, Ghost(c)) = join(lo, k, e, hi);
-    proof {
-        reveal(keys_mod);
-        lemma_put(a, k, ev, b, j, 2);
-    }
-    (j, Ghost(c))
-}
-
-/// The two tables around a taken entry, joined again without it (`join2`), `h` bounding their heights.
-pub(super) fn tbl_join<V>(lo: Tree<V>, hi: Tree<V>, Ghost(k): Ghost<u64>, Ghost(r): Ghost<u64>, Ghost(h): Ghost<nat>) -> (res: (
-    Tree<V>,
-    Ghost<nat>,
-))
-    requires
-        tbl(lo, r),
-        tbl(hi, r),
-        keys_lt(lo, k),
-        keys_gt(hi, k),
-        k % 4 == r,
-        ht(lo) <= h,
-        ht(hi) <= h,
-    ensures
-        tbl(res.0, r),
-        tv(res.0) == tv(lo).union_prefer_right(tv(hi)),
-        res.1@ <= c_join2() * (h + 1),
-{
-    proof {
-        reveal(keys_mod);
-    }
-    let ghost (a, b) = (lo, hi);
-    proof {
-        lemma_put_len(a, k, arbitrary(), b, r);
-        assert forall|i: int, j: int| 0 <= i < seq(a).len() && 0 <= j < seq(b).len() implies #[trigger] seq(a)[i].0
-            < #[trigger] seq(b)[j].0 by {
-            assert(seq(a)[i].0 < k && seq(b)[j].0 > k);
-        }
-    }
-    let (j, Ghost(c)) = join2(lo, hi);
-    proof {
-        let s = seq(j);
-        assert forall|i: int| 0 <= i < s.len() implies (#[trigger] s[i]).0 % 4 == r by {
-            if i < seq(a).len() {
-                assert(s[i] == seq(a)[i]);
-            } else {
-                assert(s[i] == seq(b)[i - seq(a).len()]);
-            }
-        }
-        lemma_mview_app(seq(a), seq(b));
-    }
-    (j, Ghost(c))
-}
 /// The stream tables' part of `H3Conn::wf`, opaque: revealed only by the fns that read or change a table.
 #[verifier::opaque]
 pub(super) open spec fn tables_ok(
@@ -639,6 +371,14 @@ pub(super) open spec fn tables_ok(
     &&& unis_ok(tv(unis), uhist)
     &&& req_dom(tv(reqs), rstate)
     &&& uni_dom(tv(unis), uset)
+    &&& counts_ok(reqs, unis)
+}
+
+/// Ruling G1: at most `H3_MAX_PEER_STREAMS` streams of each type are tracked (the transport's stream credit; the
+/// entry points require it of a stream the connection does not track yet).
+pub(super) open spec fn counts_ok(reqs: Tree<Box<ReqEntry>>, unis: Tree<Box<UniEntry>>) -> bool {
+    &&& seq(reqs).len() <= H3_MAX_PEER_STREAMS
+    &&& seq(unis).len() <= H3_MAX_PEER_STREAMS
 }
 
 /// `tables_ok`'s parts.
@@ -659,6 +399,7 @@ pub(super) proof fn lemma_tables_open(
         unis_ok(tv(unis), uhist),
         req_dom(tv(reqs), rstate),
         uni_dom(tv(unis), uset),
+        counts_ok(reqs, unis),
 {
     reveal(tables_ok);
 }
@@ -679,19 +420,11 @@ pub(super) proof fn lemma_tables_close(
         unis_ok(tv(unis), uhist),
         req_dom(tv(reqs), rstate),
         uni_dom(tv(unis), uset),
+        counts_ok(reqs, unis),
     ensures
         tables_ok(reqs, unis, rhist, uhist, rstate, uset),
 {
     reveal(tables_ok);
-}
-
-/// The entry points' cost per byte given, and their constant: the request path's, the costliest. `feed_req` and the
-/// frees of the trailer lines it may leave on an entry it drops (2 per line, at most 77 lines per byte) cost
-/// `c_fr() + 154` per byte of `d + 16`, which is at most 16 times `d + 1`; the lookup's comparison, a box and the
-/// dropped entry's other buffers add 5.
-#[verifier::inline]
-pub open spec fn c_in() -> nat {
-    1318389
 }
 
 /// The entry points' cost per level of the stream's table: the lookup (`c_get()`), a take (`c_take()`), and a put
@@ -699,34 +432,6 @@ pub open spec fn c_in() -> nat {
 #[verifier::inline]
 pub open spec fn c_map() -> nat {
     58
-}
-
-/// The entry points' cost per byte the stream held before the call (the frame it may complete from them):
-/// `request::c_frame()` + 308. On a request stream, `feed_req`'s `c_frb()` and the frees of the trailer lines that frame
-/// may leave on an entry the call drops (2 per line, at most 77 lines per byte). A uni stream's (`c_uni_frame() + 1`)
-/// is less.
-#[verifier::inline]
-pub open spec fn c_held() -> nat {
-    41329
-}
-
-/// `uni_data`'s cost per byte of `d + 16`: `on_data`'s `c_uni()`, `apply_settings`' 2 per byte, the frees of the
-/// events (at most one per 3 bytes), and the constant terms (the event buffer, the boxes, the output and the dropped
-/// stream's buffers: at most 1 per byte of the 16).
-#[verifier::inline]
-pub(super) open spec fn c_ud() -> nat {
-    860
-}
-
-/// Two per trailer line held by request stream `id`'s entry in `c0` if the call from `c0` to `c1` removed that entry,
-/// else 0: the buffers the removal frees beyond a constant. Not bounded by the call's input: N6, the teardown class,
-/// owned by carryover `cat-C15-teardown` (9b4).
-pub open(super) spec fn removed_fields(c0: H3Conn, c1: H3Conn, id: u64) -> nat {
-    if id % 4 == 0 && tv(c0.reqs).contains_key(id) && !c1.rstate@.contains_key(id) {
-        2 * tv(c0.reqs)[id].trailers@.len()
-    } else {
-        0
-    }
 }
 
 /// The height of the table stream `id` is looked up in.
@@ -766,32 +471,6 @@ pub proof fn lemma_ht_of(c: H3Conn, id: u64)
     lemma_height(c.reqs);
     lemma_height(c.unis);
     assert(c.rstate@.dom() == tv(c.reqs).dom());
-}
-
-/// The `F` term's cap: a connection holds fewer than REQ_BUF_CAP bytes for a request stream it still receives (one
-/// HEADERS frame at most), fewer than UNI_BUF_CAP for a uni stream (one control frame or QPACK instruction at most), so
-/// `c_held()·buffered_of` is a constant per call. Linear in the completed frame, not in the call's bytes: F's excess over
-/// d is carryover cat-C15-stream-parse (9b5).
-pub proof fn lemma_buffered_of(c: H3Conn, id: u64)
-    requires
-        c.wf(),
-    ensures
-        c.buffered_of(id) < if id % 4 == 2 {
-            uni::UNI_BUF_CAP as nat
-        } else {
-            request::REQ_BUF_CAP as nat
-        },
-{
-    if !c.closed {
-        lemma_tables_open(c.reqs, c.unis, c.rhist@, c.uhist@, c.rstate@, c.uset@);
-        reveal(reqs_ok);
-        reveal(unis_ok);
-        if id % 4 == 0 && tv(c.reqs).contains_key(id) && tv(c.reqs)[id].rx_open {
-            tv(c.reqs)[id].stream.lemma_buffered();
-        } else if id % 4 == 2 && tv(c.unis).contains_key(id) {
-            tv(c.unis)[id].stream.lemma_buffered();
-        }
-    }
 }
 
 /// What `request_data` and its parts ensure, their costs aside.
@@ -877,6 +556,7 @@ pub(super) fn req_take_w_b(t: Tree<Box<ReqEntry>>, id: u64, Tracked(bud): Tracke
         (r.1 is Some) == tv(t).contains_key(id),
         r.1 matches Some(e) ==> e == tv(t)[id],
         tv(r.0).union_prefer_right(tv(r.2)) == tv(t).remove(id),
+        seq(r.0).len() + seq(r.2).len() + (if r.1 is Some { 1int } else { 0int }) == seq(t).len(),
         old(bud).n() - final(bud).n() <= c_take() * (ht(t) + 1),
 {
     let ghost t0 = t;
@@ -904,6 +584,7 @@ pub(super) fn req_take_w_b(t: Tree<Box<ReqEntry>>, id: u64, Tracked(bud): Tracke
         let (b2, k2, e) = pop_min_b(b, Tracked(bud));
         proof {
             lemma_take(t0, a, b0, b2, id, k2, e, 0);
+            assert(seq(b0).len() == 1 + seq(b2).len());
         }
         (a, Some(e), b2)
     } else {
@@ -929,6 +610,7 @@ pub(super) fn req_put_w_b(lo: Tree<Box<ReqEntry>>, e: Box<ReqEntry>, hi: Tree<Bo
     ensures
         tbl(r, 0),
         tv(r) == tv(lo).union_prefer_right(tv(hi)).insert(e.id, e),
+        seq(r).len() == seq(lo).len() + seq(hi).len() + 1,
         old(bud).n() - final(bud).n() <= c_join() * (h + 1),
 {
     let ghost (a, b) = (lo, hi);
@@ -962,6 +644,7 @@ pub(super) fn uni_take_w_b(t: Tree<Box<UniEntry>>, id: u64, Tracked(bud): Tracke
         (r.1 is Some) == tv(t).contains_key(id),
         r.1 matches Some(e) ==> e == tv(t)[id],
         tv(r.0).union_prefer_right(tv(r.2)) == tv(t).remove(id),
+        seq(r.0).len() + seq(r.2).len() + (if r.1 is Some { 1int } else { 0int }) == seq(t).len(),
         old(bud).n() - final(bud).n() <= c_take() * (ht(t) + 1),
 {
     let ghost t0 = t;
@@ -989,6 +672,7 @@ pub(super) fn uni_take_w_b(t: Tree<Box<UniEntry>>, id: u64, Tracked(bud): Tracke
         let (b2, k2, e) = pop_min_b(b, Tracked(bud));
         proof {
             lemma_take(t0, a, b0, b2, id, k2, e, 2);
+            assert(seq(b0).len() == 1 + seq(b2).len());
         }
         (a, Some(e), b2)
     } else {
@@ -1014,6 +698,7 @@ pub(super) fn uni_put_w_b(lo: Tree<Box<UniEntry>>, e: Box<UniEntry>, hi: Tree<Bo
     ensures
         tbl(r, 2),
         tv(r) == tv(lo).union_prefer_right(tv(hi)).insert(e.id, e),
+        seq(r).len() == seq(lo).len() + seq(hi).len() + 1,
         old(bud).n() - final(bud).n() <= c_join() * (h + 1),
 {
     let ghost (a, b) = (lo, hi);
@@ -1044,6 +729,7 @@ pub(super) fn tbl_join_b<V>(lo: Tree<V>, hi: Tree<V>, Ghost(k): Ghost<u64>, Ghos
     ensures
         tbl(res, r),
         tv(res) == tv(lo).union_prefer_right(tv(hi)),
+        seq(res).len() == seq(lo).len() + seq(hi).len(),
         old(bud).n() - final(bud).n() <= c_join2() * (h + 1),
 {
     proof {
@@ -1070,25 +756,6 @@ pub(super) fn tbl_join_b<V>(lo: Tree<V>, hi: Tree<V>, Ghost(k): Ghost<u64>, Ghos
         lemma_mview_app(seq(a), seq(b));
     }
     j
-}
-
-/// Two per trailer line held by request stream `id`'s entry in `c`: `removed_fields` read from the call's pre-state
-/// alone (`lemma_removed_held`), so a budgeted call can require it before the call (T17-template §(b)). Not
-/// `154·buffered_of(id)`: an entry keeps its trailers once their frame has left the buffer (until its FIN), and after a
-/// stream error, when `buffered_of` is 0.
-pub open(super) spec fn held_fields(c: H3Conn, id: u64) -> nat {
-    if id % 4 == 0 && tv(c.reqs).contains_key(id) {
-        2 * tv(c.reqs)[id].trailers@.len()
-    } else {
-        0
-    }
-}
-
-/// The trailer lines an entry's removal frees are those it held before the call.
-pub proof fn lemma_removed_held(c0: H3Conn, c1: H3Conn, id: u64)
-    ensures
-        removed_fields(c0, c1, id) <= held_fields(c0, id),
-{
 }
 
 } // verus!

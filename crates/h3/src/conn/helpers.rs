@@ -11,42 +11,6 @@ verus! {
 // Executable helpers
 // =============================================================================
 
-pub(crate) proof fn lemma_added_refl(o: Seq<Output>)
-    ensures
-        extends(o, o),
-        added(o, o) == Seq::<SpecOutput>::empty(),
-{
-    assert(o.take(o.len() as int) =~= o);
-    assert(added(o, o) =~= Seq::<SpecOutput>::empty());
-}
-
-pub(crate) proof fn lemma_added_push(o0: Seq<Output>, o1: Seq<Output>, x: Output)
-    requires
-        extends(o0, o1),
-    ensures
-        extends(o0, o1.push(x)),
-        added(o0, o1.push(x)) == added(o0, o1).push(x@),
-{
-    assert(o1.push(x).take(o0.len() as int) =~= o1.take(o0.len() as int));
-    assert(added(o0, o1.push(x)) =~= added(o0, o1).push(x@));
-}
-
-pub(crate) proof fn lemma_added_trans(o0: Seq<Output>, o1: Seq<Output>, o2: Seq<Output>)
-    requires
-        extends(o0, o1),
-        extends(o1, o2),
-    ensures
-        extends(o0, o2),
-        added(o0, o2) == added(o0, o1) + added(o1, o2),
-{
-    assert(o2.take(o0.len() as int) =~= o2.take(o1.len() as int).take(o0.len() as int));
-    assert forall|i: int| 0 <= i < o1.len() - o0.len() implies o2.skip(o0.len() as int)[i]
-        == o1.skip(o0.len() as int)[i] by {
-        assert(o2.take(o1.len() as int)[o0.len() + i] == o2[o0.len() + i]);
-    }
-    assert(added(o0, o2) =~= added(o0, o1) + added(o1, o2));
-}
-
 pub(crate) proof fn lemma_writes_append(a: Seq<SpecOutput>, b: Seq<SpecOutput>, id: u64)
     ensures
         writes_on(a + b, id) == writes_on(a, id) + writes_on(b, id),
@@ -248,24 +212,6 @@ pub(crate) proof fn lemma_write_wire(enc: Seq<u8>, data: Seq<u8>, r: SpecRespons
     lemma_frame_bytes_roundtrip(FRAME_HEADERS, enc, b);
     let h = spec_frame_header_bytes(FRAME_HEADERS, enc.len() as u64).len();
     assert(data.skip((h + enc.len()) as int) =~= b);
-}
-
-/// `write_response`'s one output.
-pub(crate) proof fn lemma_one_write(o0: Seq<Output>, out: Seq<Output>, w: Output, id: u64, r: SpecResponse)
-    requires
-        out == o0.push(w),
-        match w@ {
-            SpecOutput::StreamWrite { stream_id, data, fin } => stream_id == id && fin && response_wire(data, r),
-            _ => false,
-        },
-    ensures
-        extends(o0, out),
-        one_response(added(o0, out), id, r),
-{
-    hide(response_wire);
-    lemma_added_refl(o0);
-    lemma_added_push(o0, o0, w);
-    assert(added(o0, out) =~= seq![w@]);
 }
 
 /// The input path's 421 (D10): HEADERS, the section prefix `00 00`, then `:status 421` as an indexed line of static
@@ -514,98 +460,6 @@ pub(crate) proof fn lemma_answer_501()
     lemma_answer_bytes();
     lemma_short_wire(line_501(), 8, ANSWER_501@, 501);
     assert(status_digits(501) =~= seq![0x35u8, 0x30u8, 0x31u8]);
-}
-
-/// Writes `r` on `id` with FIN, `:status` first. `false` (nothing written): the field section
-/// exceeds the peer's limit, or a frame would be too long to encode.
-#[verifier::spinoff_prover]
-pub(crate) fn write_response(id: u64, r: &Response, peer: Option<u64>, out: &mut Vec<Output>) -> (ok: bool)
-    requires
-        valid_response(r@, false) || valid_response(r@, true),
-    ensures
-        extends(old(out)@, final(out)@),
-        ok ==> fits_peer(peer, fields_size(resp_fields(r@))) && one_response(
-            added(old(out)@, final(out)@),
-            id,
-            r@,
-        ),
-        !ok ==> final(out)@ == old(out)@,
-        !ok && r@.headers.len() == 0 && r@.body.len() == 0 ==> !fits_peer(
-            peer,
-            fields_size(resp_fields(r@)),
-        ),
-        !ok ==> !fits_peer(peer, fields_size(resp_fields(r@))) || h3_resp_too_long(r@),
-{
-    hide(response_wire);
-    hide(one_response);
-    hide(rfc_decode_field_section);
-    hide(rfc_frame_header);
-    hide(spec_frame_bytes);
-    hide(spec_varint);
-    // the status line and the headers, in an exact buffer (design §6.6); unreachable guard (no `Vec` of 48-byte lines is
-    // that long) so that `1 + len` needs no overflow proof
-    if r.headers.len() == usize::MAX {
-        proof {
-            lemma_added_refl(out@);
-        }
-        return false;
-    }
-    let mut fields: CapVec<FieldLine> = CapVec::new(1 + r.headers.len());
-    fields.push(status_line(r.status));
-    proof {
-        assert(fields_view(fields@) =~= seq![(lit_status(), status_digits(r.status))]);
-    }
-    copy_fields(r.headers.as_slice(), &mut fields);
-    proof {
-        assert(fields_view(fields@) == resp_fields(r@));
-    }
-    if !fits_peer_x(fields.as_slice(), peer) {
-        proof {
-            lemma_added_refl(out@);
-        }
-        return false;
-    }
-    proof {
-        assert forall|i: int| 0 <= i < fields@.len() implies #[trigger] fields@[i].name@.len()
-            <= PREFIX_INT_MAX && fields@[i].value@.len() <= PREFIX_INT_MAX by {
-            assert(fields_view(fields@)[i] == fields@[i]@);
-            if i > 0 {
-                assert(resp_fields(r@)[i] == r@.headers[i - 1]);
-                assert(resp_header_ok(r@.headers[i - 1]));
-            }
-        }
-    }
-    let mut enc: Vec<u8> = Vec::new();
-    encode_field_section(fields.as_slice(), &mut enc);
-    if enc.len() as u64 > VARINT_MAX || r.body.len() as u64 > VARINT_MAX {
-        proof {
-            lemma_added_refl(out@);
-            lemma_fs_ls(fields_view(fields@));
-            if r@.headers.len() == 0 {
-                assert(fields_view(fields@).len() == 1);
-                assert(fields_view(fields@)[0] == fields@[0]@);
-                assert(enc@.len() <= 262);
-            }
-        }
-        return false;
-    }
-    let mut data: Vec<u8> = Vec::new();
-    put_frame(FRAME_HEADERS, &enc, &mut data);
-    if r.body.len() > 0 {
-        put_frame(FRAME_DATA, &r.body, &mut data);
-    }
-    proof {
-        assert(enc@.skip(0) =~= enc@);
-        assert(data@ =~= spec_frame_bytes(FRAME_HEADERS, enc@) + body_frames(r.body@));
-        lemma_write_wire(enc@, data@, r@);
-    }
-    let ghost o0 = out@;
-    let w = Output::StreamWrite { stream_id: id, data, fin: true };
-    out.push(w);
-    proof {
-        lemma_one_write(o0, out@, w, id, r@);
-    }
-    true
 }
 
 

@@ -3,7 +3,7 @@
 //! `quic`, `tls` and `quictls` function it calls requires at most the receiver's `wf()`, which
 //! Verus does not check at an unverified call site (TRUSTED.md); `QuicServer::accept` requires
 //! `cfg.wf()`, which `load_config` establishes through `build_config` and `p256_signing_key`.
-use h3::conn::Output;
+use h3::legacy_conn::Output;
 use h3::message::Response;
 use h3::qpack::field_section::FieldLine;
 use quic::aead::MAX_UDP_PAYLOAD;

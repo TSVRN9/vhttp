@@ -6,89 +6,7 @@ verus! {
 
 impl H3Conn {
 
-    pub open spec fn shutdown_ensures(old: H3Conn, new: H3Conn, old_out: Vec<Output>, new_out: Vec<Output>) -> bool {
-        &&& step(old, new, old_out@, new_out@)
-        &&& new.closed() == old.closed()
-        &&& frame(old, new, None::<u64>)
-        &&& new.peer_max_field_section() == old.peer_max_field_section()
-        &&& !old.closed() && goaway_id(old.highest_accepted(), old.goaways())
-            <= VARINT_MAX ==> new.goaways() == old.goaways().push(
-            goaway_id(old.highest_accepted(), old.goaways()) as u64,
-        )
-        &&& !old.closed() ==> new.ctrl_bytes().len() > 0
-        &&& added(old_out@, new_out@) == shutdown_outs(old)
-        &&& new.highest_accepted() == old.highest_accepted()
-        &&& new.uni_seen() == old.uni_seen()
-    }
-
-    pub fn shutdown(&mut self, out: &mut Vec<Output>)
-        requires
-            old(self).wf(),
-        ensures
-            Self::shutdown_ensures(*old(self), *final(self), *old(out), *final(out)),
-    {
-        self.shutdown_body(out)
-    }
-
-    //= https://www.rfc-editor.org/rfc/rfc9114#section-5.2
-    //# Endpoints initiate the graceful shutdown of an HTTP/3 connection by
-    //# sending a GOAWAY frame.
-    //= https://www.rfc-editor.org/rfc/rfc9114#section-5.2
-    //# Requests or pushes with the indicated identifier or greater are
-    //# rejected (Section 4.1.1) by the sender of the GOAWAY.  This
-    //# identifier MAY be zero if no requests or pushes were processed.
-    /// Sends GOAWAY with `goaway_id`: one past the highest request accepted (0 if none), never
-    /// more than an earlier GOAWAY. Opens the control stream first if needed, so SETTINGS stays
-    /// its first frame.
-    // No cost return, and `out` grows through `start` and `send_goaway` (`Vec::new` plus `push`): an application-API
-    // entry point, carryover cat-C15-9b4 (9b4).
-    fn shutdown_body(&mut self, out: &mut Vec<Output>)
-        requires
-            old(self).wf(),
-        ensures
-            step(*old(self), *final(self), old(out)@, final(out)@),
-            final(self).closed() == old(self).closed(),
-            frame(*old(self), *final(self), None::<u64>),
-            final(self).peer_max_field_section() == old(self).peer_max_field_section(),
-            !old(self).closed() && goaway_id(old(self).highest_accepted(), old(self).goaways())
-                <= VARINT_MAX ==> final(self).goaways() == old(self).goaways().push(
-                goaway_id(old(self).highest_accepted(), old(self).goaways()) as u64,
-            ),
-            !old(self).closed() ==> final(self).ctrl_bytes().len() > 0,
-            added(old(out)@, final(out)@) == shutdown_outs(*old(self)),
-            final(self).highest_accepted() == old(self).highest_accepted(),
-            final(self).uni_seen() == old(self).uni_seen(),
-    {
-        if self.closed {
-            proof {
-                Self::lemma_shutdown_closed(*self, out@);
-            }
-            return;
-        }
-        let ghost c0 = *self;
-        let ghost o0 = out@;
-        self.start_body(out);
-        let ghost c1 = *self;
-        let ghost o1 = out@;
-        proof {
-            Self::lemma_started(c0, *self, o0, o1);
-        }
-        match self.goaway_target() {
-            Some(id) => {
-                self.send_goaway(id, out);
-                proof {
-                    Self::lemma_shutdown_sent(c0, c1, *self, o0, o1, out@, id);
-                }
-            },
-            None => {
-                proof {
-                    Self::lemma_shutdown_none(c0, c1, o0, o1);
-                }
-            },
-        }
-    }
-
-    /// `shutdown_ensures` over the one fresh output buffer `shutdown_b` returns (its old outputs are empty).
+    /// `shutdown`'s ensures over the one fresh output buffer `shutdown_b` returns.
     pub open spec fn shutdown_ensures_b(old: H3Conn, new: H3Conn, new_out: Seq<Output>) -> bool {
         &&& step(old, new, Seq::<Output>::empty(), new_out)
         &&& new.closed() == old.closed()
@@ -122,7 +40,16 @@ impl H3Conn {
         out
     }
 
-    /// `shutdown_body` on the Budget API, into a buffer with room for its two outputs.
+    //= https://www.rfc-editor.org/rfc/rfc9114#section-5.2
+    //# Endpoints initiate the graceful shutdown of an HTTP/3 connection by
+    //# sending a GOAWAY frame.
+    //= https://www.rfc-editor.org/rfc/rfc9114#section-5.2
+    //# Requests or pushes with the indicated identifier or greater are
+    //# rejected (Section 4.1.1) by the sender of the GOAWAY.  This
+    //# identifier MAY be zero if no requests or pushes were processed.
+    /// Sends GOAWAY with `goaway_id`: one past the highest request accepted (0 if none), never more than an earlier
+    /// GOAWAY. Opens the control stream first if needed, so SETTINGS stays its first frame. Into a buffer with room
+    /// for its two outputs.
     fn shutdown_into_b(&mut self, out: &mut CapVec<Output>, Tracked(b): Tracked<&mut Budget>)
         requires
             old(self).wf(),
@@ -370,64 +297,6 @@ impl H3Conn {
         ensures
             added(o0, o1) == shutdown_outs(c0),
     {
-    }
-
-    /// Writes GOAWAY(`id`) on our (open) control stream.
-    pub(super) fn send_goaway(&mut self, id: u64, out: &mut Vec<Output>)
-        requires
-            old(self).wf(),
-            !old(self).closed,
-            old(self).started,
-            id <= VARINT_MAX,
-            old(self).goaways@.len() > 0 ==> id <= old(self).goaways@.last(),
-            old(self).highest is Some ==> old(self).highest->0 < id,
-            id % 4 == 0,
-        ensures
-            step(*old(self), *final(self), old(out)@, final(out)@),
-            !final(self).closed,
-            final(self).goaways@ == old(self).goaways@.push(id),
-            frame(*old(self), *final(self), None::<u64>),
-            final(self).peer_max == old(self).peer_max,
-            final(self).highest == old(self).highest,
-            final(self).seen == old(self).seen,
-            added(old(out)@, final(out)@) == seq![
-                SpecOutput::StreamWrite {
-                    stream_id: 3,
-                    data: spec_frame_bytes(FRAME_GOAWAY, spec_varint(id)),
-                    fin: false,
-                },
-            ],
-    {
-        let ghost o0 = out@;
-        let mut data: Vec<u8> = Vec::new();
-        serialize_goaway(id, &mut data);
-        proof {
-            assert(data@ =~= spec_frame_bytes(FRAME_GOAWAY, spec_varint(id)));
-        }
-        let w = Output::StreamWrite { stream_id: 3, data, fin: false };
-        out.push(w);
-        proof {
-            lemma_added_refl(o0);
-            lemma_added_push(o0, o0, w);
-            assert(added(o0, out@) =~= seq![w@]);
-            lemma_writes_one(w@, 3);
-            let g0 = self.goaways@;
-            let g1 = g0.push(id);
-            assert(g1.drop_last() =~= g0);
-            assert(goaway_frames(g1) == goaway_frames(g0) + data@);
-            assert(ctrl_preamble() + goaway_frames(g0) + data@ =~= ctrl_preamble() + goaway_frames(g1));
-            assert forall|i: int, j: int| 0 <= i < j < g1.len() implies g1[j] <= g1[i] by {
-                if j < g0.len() {
-                    assert(g0[j] <= g0[i]);
-                } else if i < g0.len() - 1 {
-                    assert(g0[g0.len() - 1] <= g0[i]);
-                }
-            }
-            assert(g1.take(g0.len() as int) =~= g0);
-        }
-        self.goaway = Some(id);
-        self.goaways = Ghost(self.goaways@.push(id));
-        self.ctrl = Ghost(self.ctrl@ + data@);
     }
 
     /// Two calls in a row that leave the connection open compose.

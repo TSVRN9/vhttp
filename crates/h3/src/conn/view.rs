@@ -1,6 +1,7 @@
 //! `H3Conn`'s view as `SpecH3` (H3Api's view, T24-H's first common gap) and the bridges from `H3Conn`'s call specs
 //! to the step relations over the view (`h3_step_*`, generated from the same text with the accessors renamed).
-//! The view's fields are the ghost maps the accessors read, and `buffered_of` over the tables' ids (0 elsewhere).
+//! The view's fields are the ghost maps the accessors read; `buffered` is empty: no machine holds input past a call
+//! beyond its own constant bound (ruling R-e).
 use super::*;
 #[allow(unused_imports)]
 use crate::api_spec::h3_step::*;
@@ -21,7 +22,7 @@ impl H3Conn {
             peer_fs: self.peer_max_field_section(),
             rstate: self.rstate@,
             rhist: self.rhist@,
-            buffered: Map::new(tv(self.reqs).dom() + tv(self.unis).dom(), |id: u64| self.buffered_of(id)),
+            buffered: Map::empty(),
             uset: self.uset@,
             uhist: self.uhist@,
             seen: self.uni_seen(),
@@ -43,8 +44,10 @@ pub proof fn lemma_view_acc(c: H3Conn)
         forall|id: u64| #[trigger] c.spec_h3().v_req_receiving(id) == c.req_receiving(id),
         forall|id: u64| #[trigger] c.spec_h3().v_req_respondable(id) == c.req_respondable(id),
         forall|id: u64| #[trigger] c.spec_h3().v_req_hist(id) == c.req_hist(id),
-        forall|id: u64| #[trigger] c.spec_h3().v_buffered_of(id) == c.buffered_of(id),
+        forall|id: u64| #[trigger] c.spec_h3().v_buffered_of(id) == 0,
         forall|id: u64| #[trigger] c.spec_h3().v_uni_known(id) == c.uni_known(id),
+        c.spec_h3().v_req_count() == c.req_count(),
+        c.spec_h3().v_uni_count() == c.uni_count(),
         forall|id: u64| #[trigger] c.spec_h3().v_uni_hist(id) == c.uni_hist(id),
 {
     assert forall|id: u64| #[trigger] c.spec_h3().v_req_known(id) == c.req_known(id) by {
@@ -55,14 +58,6 @@ pub proof fn lemma_view_acc(c: H3Conn)
     }
     assert forall|id: u64| #[trigger] c.spec_h3().v_req_respondable(id) == c.req_respondable(id) by {
         assert(c.spec_h3().v_req_state(id) == c.req_state(id));
-    }
-    assert forall|id: u64| #[trigger] c.spec_h3().v_buffered_of(id) == c.buffered_of(id) by {
-        let d = tv(c.reqs).dom() + tv(c.unis).dom();
-        if d.contains(id) {
-            assert(c.spec_h3().buffered.contains_key(id));
-        } else {
-            assert(!c.spec_h3().buffered.contains_key(id));
-        }
     }
 }
 

@@ -7,34 +7,6 @@ use crate::api::{allowed_h3_response_err, h3_resp_too_long};
 
 verus! {
 
-impl H3Conn {
-    pub open spec fn send_response_ensures(old: H3Conn, new: H3Conn, stream_id: u64, resp: &Response, old_out: Vec<Output>, new_out: Vec<Output>, r: Result<(), ()>) -> bool {
-            &&& step(old, new, old_out@, new_out@)
-            &&& new.goaways() == old.goaways()
-            &&& new.closed() == old.closed()
-            &&& new.peer_max_field_section() == old.peer_max_field_section()
-            &&& frame(old, new, Some(stream_id))
-            &&& new.req_hist(stream_id) == old.req_hist(stream_id)
-            &&& new.req_receiving(stream_id) == old.req_receiving(stream_id)
-            &&& new.highest_accepted() == old.highest_accepted()
-            &&& new.uni_seen() == old.uni_seen()
-            &&& r is Ok ==> !old.closed() && old.req_respondable(stream_id) && valid_response(
-                resp@,
-                old.req_state(stream_id)->0.is_head,
-            ) && fits_peer(old.peer_max_field_section(), fields_size(resp_fields(resp@)))
-                && one_response(added(old_out@, new_out@), stream_id, resp@) && !new.req_respondable(stream_id)
-                && (new.req_known(stream_id) ==> new.req_state(stream_id) == Some(
-                ReqState { send_open: false, ..old.req_state(stream_id)->0 },
-            ))
-            &&& r is Err ==> new_out@ == old_out@ && new.req_state(stream_id) == old.req_state(stream_id)
-            &&& old.closed() || !old.req_respondable(stream_id) || !valid_response(
-                resp@,
-                old.req_state(stream_id)->0.is_head,
-            ) ==> r is Err
-    }
-
-}
-
 // =============================================================================
 // The budget form (F-H3 H37)
 // =============================================================================
@@ -44,14 +16,14 @@ pub open spec fn c_resp() -> nat {
     0x80
 }
 
-/// `send_response_b`'s fixed cost.
+/// `send_response_b`'s fixed cost: its own and its checks' constants, and the entry dropped once the request has ended
+/// both ways (`c_req_drop`).
 pub open spec fn k_resp() -> nat {
-    0x800
+    0x1000
 }
 
 impl H3Conn {
-    /// `send_response_ensures` over the one fresh output buffer `send_response_b` returns (its old outputs are
-    /// empty).
+    /// `send_response`'s ensures over the one fresh output buffer `send_response_b` returns.
     pub open spec fn send_response_ensures_b(old: H3Conn, new: H3Conn, stream_id: u64, resp: &Response, new_out: Seq<Output>, r: Result<(), ()>) -> bool {
         &&& step(old, new, Seq::<Output>::empty(), new_out)
         &&& new.goaways() == old.goaways()
@@ -83,7 +55,6 @@ impl H3Conn {
     /// `send_response` on the Budget API: its outputs by move, in a buffer of one slot. `Err` only where
     /// `allowed_h3_response_err` allows (the connection closed, no request to answer, a malformed response, a section
     /// over the peer's limit, a response no frame can carry or whose wire cannot fit `usize`).
-    /// The `held_fields` term is the trailer lines `end_send` frees when it removes the entry.
     #[verifier::spinoff_prover]
     pub fn send_response_b(&mut self, stream_id: u64, resp: &Response, Tracked(b): Tracked<&mut Budget>) -> (r: (
         Result<(), ()>,
@@ -92,7 +63,7 @@ impl H3Conn {
         requires
             old(self).wf(),
             old(b).n() >= c_resp() * (fields_size(resp_fields(resp@)) + resp@.body.len() + 1) + c_map() * (ht_of(*old(self), stream_id) + 1)
-                + c_free() * held_fields(*old(self), stream_id) + k_resp(),
+                + k_resp(),
         ensures
             r.1.wf(),
             r.1@.len() <= r.1.cap(),
@@ -104,7 +75,7 @@ impl H3Conn {
                 || h3_resp_too_long(resp@),
             r.0 is Err ==> allowed_h3_response_err(old(self).spec_h3(), stream_id, resp@),
             old(b).n() - final(b).n() <= c_resp() * (fields_size(resp_fields(resp@)) + resp@.body.len() + 1) + c_map() * (ht_of(*old(self), stream_id) + 1)
-                + c_free() * held_fields(*old(self), stream_id) + k_resp(),
+                + k_resp(),
     {
         hide(one_response);
         hide(valid_response);
@@ -123,7 +94,7 @@ impl H3Conn {
             lemma_view_resp_err(c0, stream_id, resp@);
             lemma_resp_fields_size(resp@);
             lemma_ls_nonneg(resp@.headers);
-            assert(c_get() == 1);
+            lemma_in_consts();
         }
         tick(Tracked(b), 1);
         tick(Tracked(b), 1);
@@ -163,7 +134,6 @@ impl H3Conn {
         }
         self.end_send_b(stream_id, Tracked(b));
         proof {
-            lemma_removed_held(c0, *self, stream_id);
             reveal(one_response);
             let a = added(o0, out@);
             assert(stream_id % 4 == 0);

@@ -33,14 +33,26 @@ use crate::frame::*;
 pub use crate::limits::*;
 use crate::message::*;
 use crate::qpack::field_section::*;
-use crate::request::{ReqError, ReqEvent, RequestStream, SpecReqEvent, MAX_REQ_EVENTS};
-use byteq::avl::{first, get_le, join, join2, pop_min, split, Tree};
+use crate::request::{ReqError, SpecReqEvent};
+use byteq::avl::Tree;
 // Its spec fns and lemmas, used only in ghost code, which a plain `cargo build` erases.
 #[allow(unused_imports)]
 use byteq::avl::*;
 use byteq::capvec::CapVec;
 use byteq::budget::{tick, Budget};
-use crate::uni::{SeenUni, SpecUniEvent, UniEvent, UniKind, UniStream};
+use crate::uni::{SeenUni, SpecUniEvent, UniKind};
+use crate::head::SecRequest;
+use crate::head_dec::HdrDec;
+use crate::qpack::section::Section;
+#[cfg(verus_keep_ghost)]
+use crate::qpack::section::{c_section_drop, line_sum_ok, section_bytes_max};
+use crate::req_stream::ReqStream;
+use crate::req_steps::ReqOut;
+#[cfg(verus_keep_ghost)]
+use crate::req_steps::{body_ev, end_ev, head_ev, tr_ev};
+use crate::uni_tok::{UniTok, UniTokEvent};
+#[allow(unused_imports)]
+use crate::{req_stream, uni_tok};
 // Used only in ghost code, which a plain `cargo build` erases.
 #[allow(unused_imports)]
 use crate::qpack::int::*;
@@ -50,6 +62,9 @@ use crate::qpack::static_table::*;
 use crate::{request, uni};
 
 
+mod outs;
+#[allow(unused_imports)]
+pub use outs::*;
 pub mod spec_control;
 #[allow(unused_imports)]
 pub use spec_control::*;
@@ -86,29 +101,17 @@ pub use stream_data::*;
 mod respond;
 #[allow(unused_imports)]
 pub use respond::*;
+mod mem;
+#[allow(unused_imports)]
+pub use mem::*;
 mod view;
+mod api_impl;
 #[allow(unused_imports)]
 pub use view::*;
 
 verus! {
 
 type Fields = Seq<(Seq<u8>, Seq<u8>)>;
-
-/// What the connection asks of the QUIC layer and the application.
-pub enum Output {
-    StreamWrite { stream_id: u64, data: Vec<u8>, fin: bool },
-    ResetStream { stream_id: u64, code: u64 },
-    StopSending { stream_id: u64, code: u64 },
-    CloseConnection { code: u64 },
-    Request { stream_id: u64, head: Request },
-    /// Request content as it arrives; never empty.
-    RequestBody { stream_id: u64, data: Vec<u8> },
-    RequestEnd { stream_id: u64, trailers: Vec<FieldLine> },
-}
-
-impl byteq::capvec::SlotType for Output {
-
-}
 
 pub enum SpecOutput {
     StreamWrite { stream_id: u64, data: Seq<u8>, fin: bool },
@@ -120,56 +123,6 @@ pub enum SpecOutput {
     RequestEnd { stream_id: u64, trailers: Fields },
 }
 
-impl View for Output {
-    type V = SpecOutput;
-
-    open spec fn view(&self) -> SpecOutput {
-        match self {
-            Output::StreamWrite { stream_id, data, fin } => SpecOutput::StreamWrite {
-                stream_id: *stream_id,
-                data: data@,
-                fin: *fin,
-            },
-            Output::ResetStream { stream_id, code } => SpecOutput::ResetStream {
-                stream_id: *stream_id,
-                code: *code,
-            },
-            Output::StopSending { stream_id, code } => SpecOutput::StopSending {
-                stream_id: *stream_id,
-                code: *code,
-            },
-            Output::CloseConnection { code } => SpecOutput::CloseConnection { code: *code },
-            Output::Request { stream_id, head } => SpecOutput::Request {
-                stream_id: *stream_id,
-                head: head@,
-            },
-            Output::RequestBody { stream_id, data } => SpecOutput::RequestBody {
-                stream_id: *stream_id,
-                data: data@,
-            },
-            Output::RequestEnd { stream_id, trailers } => SpecOutput::RequestEnd {
-                stream_id: *stream_id,
-                trailers: fields_view(trailers@),
-            },
-        }
-    }
-}
-
-pub open spec fn outs_view(s: Seq<Output>) -> Seq<SpecOutput> {
-    s.map_values(|o: Output| o@)
-}
-
-/// `o1` is `o0` with outputs appended.
-pub open spec fn extends(o0: Seq<Output>, o1: Seq<Output>) -> bool {
-    o0.len() <= o1.len() && o1.take(o0.len() as int) == o0
-}
-
-/// The outputs appended to `o0`.
-pub open spec fn added(o0: Seq<Output>, o1: Seq<Output>) -> Seq<SpecOutput> {
-    outs_view(o1.skip(o0.len() as int))
-}
-
-
 // =============================================================================
 // The connection
 // =============================================================================
@@ -177,7 +130,7 @@ pub open spec fn added(o0: Seq<Output>, o1: Seq<Output>) -> Seq<SpecOutput> {
 /// A tracked request stream (its entry in `H3Conn::reqs`); kept here so its path stays `h3::conn::ReqEntry`.
 struct ReqEntry {
     id: u64,
-    stream: RequestStream,
+    stream: ReqStream<HdrDec>,
     /// Request bytes are still processed: no FIN, error or internal answer yet.
     rx_open: bool,
     /// The peer's sending part has ended (FIN seen).
@@ -188,14 +141,18 @@ struct ReqEntry {
     is_head: bool,
     /// Our sending part is open: no response, reset, or peer STOP_SENDING yet.
     send_open: bool,
-    /// A trailer section received, held until the request ends.
-    trailers: Vec<FieldLine>,
+    /// A trailer section received, held until the request ends (beside a stream past its trailers, which holds no
+    /// decoder: `ReqStream::in_trailers`).
+    trailers: Option<Section>,
+    /// The events delivered, each call's in its own order (one content chunk per call): `concat_bodies` of them is
+    /// the machine's `emitted`.
+    ev: Ghost<Seq<SpecReqEvent>>,
 }
 
 /// A tracked peer uni stream.
 struct UniEntry {
     id: u64,
-    stream: UniStream,
+    stream: UniTok,
 }
 
 pub struct H3Conn {
@@ -286,24 +243,19 @@ impl H3Conn {
         self.rhist@[id]
     }
 
-    /// The bytes stream `id`'s machine holds from earlier calls, while the connection is open and the stream is still
-    /// received: the frame a call may complete from them is the entry points' `F` term, under REQ_BUF_CAP (UNI_BUF_CAP
-    /// for a uni stream) by `lemma_buffered_of`.
-    pub open(self) spec fn buffered_of(&self, id: u64) -> nat {
-        if self.closed {
-            0
-        } else if id % 4 == 0 && tv(self.reqs).contains_key(id) && tv(self.reqs)[id].rx_open {
-            tv(self.reqs)[id].stream.buffered()
-        } else if id % 4 == 2 && tv(self.unis).contains_key(id) {
-            tv(self.unis)[id].stream.buffered()
-        } else {
-            0
-        }
-    }
-
     /// The connection tracks peer uni stream `id`.
     pub open(self) spec fn uni_known(&self, id: u64) -> bool {
         self.uset@.contains(id)
+    }
+
+    /// The request streams the connection tracks.
+    pub open(self) spec fn req_count(&self) -> nat {
+        self.rstate@.dom().len()
+    }
+
+    /// The peer uni streams the connection tracks.
+    pub open(self) spec fn uni_count(&self) -> nat {
+        self.uset@.len()
     }
 
     pub open(self) spec fn uni_hist(&self, id: u64) -> (Seq<u8>, SeenUni, Seq<SpecUniEvent>) {
@@ -316,9 +268,11 @@ impl H3Conn {
         self.seen
     }
 
+    /// The invariant, kept once closed too: the stream tables (`tables_ok`, at most `H3_MAX_PEER_STREAMS` streams of
+    /// each type) stay until the connection is dropped.
     pub open(self) spec fn wf(&self) -> bool {
         &&& self.ctrl_inv()
-        &&& !self.closed ==> tables_ok(self.reqs, self.unis, self.rhist@, self.uhist@, self.rstate@, self.uset@)
+        &&& tables_ok(self.reqs, self.unis, self.rhist@, self.uhist@, self.rstate@, self.uset@)
     }
 
     /// The control-stream and GOAWAY part of the invariant (kept even once closed).
@@ -374,7 +328,7 @@ impl H3Conn {
         }
     }
 
-    pub fn new() -> (c: Self)
+    pub(super) fn fresh() -> (c: Self)
         ensures
             c.wf(),
             !c.closed(),
@@ -417,6 +371,7 @@ impl H3Conn {
     fn close(&mut self, code: u64, out: &mut CapVec<Output>)
         requires
             old(self).ctrl_inv(),
+            tables_ok(old(self).reqs, old(self).unis, old(self).rhist@, old(self).uhist@, old(self).rstate@, old(self).uset@),
             !old(self).closed,
             old(out).wf(),
             old(out)@.len() + 1 <= old(out).cap(),
@@ -431,6 +386,7 @@ impl H3Conn {
             final(self).seen == old(self).seen,
             final(self).peer_max == old(self).peer_max,
             final(self).reqs == old(self).reqs,
+            final(self).unis == old(self).unis,
             final(self).rhist == old(self).rhist,
             final(self).uhist == old(self).uhist,
             final(self).rstate == old(self).rstate,
@@ -464,29 +420,6 @@ impl H3Conn {
         assert(c.ctrl@ + Seq::<u8>::empty() =~= c.ctrl@);
         assert(c.goaways@.take(c.goaways@.len() as int) =~= c.goaways@);
         assert(writes_on(Seq::<SpecOutput>::empty(), 3) == Seq::<u8>::empty());
-    }
-
-    pub open spec fn start_ensures(old: H3Conn, new: H3Conn, old_out: Vec<Output>, new_out: Vec<Output>) -> bool {
-        &&& step(old, new, old_out@, new_out@)
-        &&& new.closed() == old.closed()
-        &&& new.goaways() == old.goaways()
-        &&& new.highest_accepted() == old.highest_accepted()
-        &&& frame(old, new, None::<u64>)
-        &&& new.peer_max_field_section() == old.peer_max_field_section()
-        &&& !old.closed() ==> new.ctrl_bytes().len() > 0
-        &&& !old.closed() && old.ctrl_bytes().len() == 0 ==> new.ctrl_bytes()
-            == ctrl_preamble()
-        &&& added(old_out@, new_out@) == start_outs(old)
-        &&& new.uni_seen() == old.uni_seen()
-    }
-
-    pub fn start(&mut self, out: &mut Vec<Output>)
-        requires
-            old(self).wf(),
-        ensures
-            Self::start_ensures(*old(self), *final(self), *old(out), *final(out)),
-    {
-        self.start_body(out)
     }
 
     /// `start_ensures` over the one fresh output buffer `start_b` returns (its old outputs are empty).
@@ -575,67 +508,7 @@ impl H3Conn {
         }
     }
 
-    //= https://www.rfc-editor.org/rfc/rfc9114#section-7.2.4.2
-    //# Endpoints MUST NOT require any data to be received from
-    //# the peer prior to sending the SETTINGS frame; settings MUST be sent
-    //# as soon as the transport is ready to send data.
-    /// Opens our control stream: its type byte and our SETTINGS frame, on server uni stream 3.
-    /// Needs nothing from the peer; a second call writes nothing.
-    fn start_body(&mut self, out: &mut Vec<Output>)
-        requires
-            old(self).wf(),
-        ensures
-            step(*old(self), *final(self), old(out)@, final(out)@),
-            final(self).closed() == old(self).closed(),
-            final(self).goaways() == old(self).goaways(),
-            final(self).highest_accepted() == old(self).highest_accepted(),
-            frame(*old(self), *final(self), None::<u64>),
-            final(self).peer_max_field_section() == old(self).peer_max_field_section(),
-            !old(self).closed() ==> final(self).ctrl_bytes().len() > 0,
-            !old(self).closed() && old(self).ctrl_bytes().len() == 0 ==> final(self).ctrl_bytes()
-                == ctrl_preamble(),
-            added(old(out)@, final(out)@) == start_outs(*old(self)),
-            final(self).uni_seen() == old(self).uni_seen(),
-    {
-        if self.closed || self.started {
-            proof {
-                Self::lemma_idle(*self, out@);
-                if self.started {
-                    assert(self.ctrl@.len() >= ctrl_preamble().len());
-                    assert(ctrl_preamble().len() > 0);
-                }
-            }
-            return;
-        }
-        let ghost o0 = out@;
-        let mut data: Vec<u8> = Vec::new();
-        data.push(0u8);
-        let mut pairs: Vec<(u64, u64)> = Vec::new();
-        pairs.push((SETTINGS_MAX_FIELD_SECTION_SIZE, MAX_FIELD_SECTION_SIZE));
-        pairs.push((0x21u64, 0u64));
-        proof {
-            assert(pairs@ =~= our_settings());
-            lemma_settings_bounds();
-        }
-        serialize_settings(pairs.as_slice(), &mut data);
-        proof {
-            assert(data@ =~= ctrl_preamble());
-        }
-        let w = Output::StreamWrite { stream_id: 3, data, fin: false };
-        out.push(w);
-        self.started = true;
-        self.ctrl = Ghost(ctrl_preamble());
-        proof {
-            lemma_added_refl(o0);
-            lemma_added_push(o0, o0, w);
-            assert(added(o0, out@) =~= seq![w@]);
-            lemma_writes_one(w@, 3);
-            assert(goaway_frames(self.goaways@) == Seq::<u8>::empty());
-            assert(ctrl_preamble() + Seq::<u8>::empty() =~= ctrl_preamble());
-            assert(Seq::<u8>::empty() + ctrl_preamble() =~= ctrl_preamble());
-            assert(self.goaways@.take(self.goaways@.len() as int) =~= self.goaways@);
-        }
-    }
 }
 
 } // verus!
+

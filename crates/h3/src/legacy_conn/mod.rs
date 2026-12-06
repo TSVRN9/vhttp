@@ -53,11 +53,15 @@ use crate::qpack::static_table::*;
 use crate::{request, uni};
 
 
-// The outputs, their specs and the per-request state are shared with `H3Conn` (one type each across the crates).
-pub use crate::conn::{Output, SpecOutput, MAX_OUTS, ReqState};
+// The output specs and the per-request state are shared with `H3Conn` (one type each across the crates).
+pub use crate::conn::{SpecOutput, MAX_OUTS, ReqState};
 // Spec fns: erased from a plain (non-Verus) build, so imported only where ghost code is kept.
 #[cfg(verus_keep_ghost)]
-pub use crate::conn::{outs_view, extends, added, req_err};
+pub use crate::conn::req_err;
+// The eager `Output` (F-H3 cutover: `H3Conn`'s now carries the lazy forms).
+mod outs;
+#[allow(unused_imports)]
+pub use outs::*;
 #[allow(unused_imports)]
 pub use crate::conn::spec_control::*;
 #[allow(unused_imports)]
