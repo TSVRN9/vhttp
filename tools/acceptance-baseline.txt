@@ -67,10 +67,7 @@ quictls::QuicServer::send_response
 tls::parse_client_hello
 tls::check_ch_exts
 tls::build_flight
-tls::HsReader::next_message
 tls::negotiate
-tls::ServerHandshake::on_crypto
-tls::ServerHandshake::step
 tls::parse_finished
 tls::sign_cv
 wire::QuicVarInt as Parser::parse

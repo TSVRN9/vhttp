@@ -488,7 +488,7 @@ impl Sha256Stream {
         requires
             old(self).wf(),
             old(self)@.len() + 1 < 0x2000_0000_0000_0000,
-            old(bud).n() >= c_absorb(),
+            old(bud).n() >= (if old(self).n + 1 == 64 { 65nat } else { 1nat }),
         ensures
             final(self).wf(),
             final(self)@ == old(self)@.push(x),
@@ -539,7 +539,7 @@ impl Sha256Stream {
             old(self).n == 0,
             i + 64 <= s@.len(),
             old(self)@.len() + 64 < 0x2000_0000_0000_0000,
-            old(bud).n() >= 64 * c_absorb(),
+            old(bud).n() >= 192,
         ensures
             final(self).wf(),
             final(self)@ == old(self)@ + s@.subrange(i as int, i + 64),
@@ -585,11 +585,12 @@ impl Sha256Stream {
         requires
             old(self).wf(),
             old(self)@.len() + s@.len() < 0x2000_0000_0000_0000,
-            old(bud).n() >= c_absorb() * (s@.len() + 1),
+            old(bud).n() >= 4 * s@.len() + 64,
         ensures
             final(self).wf(),
             final(self)@ == old(self)@ + s@,
             old(bud).n() - final(bud).n() <= c_absorb() * (s@.len() + 1),
+            old(bud).n() - final(bud).n() <= 4 * s@.len() + 64,
     {
         // absorb only threads wf through push_byte/push_block; its body stays out of the loop's queries.
         hide(Sha256Stream::wf);
@@ -607,7 +608,7 @@ impl Sha256Stream {
                 self@ == m0 + s@.take(i as int),
                 m0.len() + s@.len() < 0x2000_0000_0000_0000,
                 self.n < 64,
-                old(bud).n() >= c_absorb() * (s@.len() + 1),
+                old(bud).n() >= 4 * s@.len() + 64,
                 old(bud).n() - bud.n() + self.n <= 4 * i + 64,
             decreases s@.len() - i,
         {

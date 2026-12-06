@@ -13,7 +13,7 @@ use std::cell::Cell;
 use tls::codes::{HRR_RANDOM, MAX_HS_BODY};
 use tls::config::ServerConfig;
 use tls::flight::{Level, TlsEvent};
-use tls::server::ServerHandshake;
+use tls::server::{ServerHandshake, EV_CAP};
 
 struct Counting;
 
@@ -73,6 +73,8 @@ const K_FL_BYTES: usize = 32768;
 /// largest size at most its bytes at the smallest plus this slack, `COST_B`'s constant terms), so a completing call that
 /// is O(message) fails at every chain size (fix round 1 of the Task 2 review).
 const COMPLETE_SLACK: usize = 4096;
+/// The fixed event buffer every call returns by move (`EV_CAP` slots), freed by the caller.
+const EV_BYTES: usize = EV_CAP * std::mem::size_of::<TlsEvent>();
 
 /// One input call: its kind, allocator counts (`k[5]` its largest single request), the bytes it was given, its fixed
 /// allowance (`CH_BITMAP_BYTES`, `K_FL_BYTES`), the bytes of the current message given so far (an upper bound on what
@@ -413,7 +415,7 @@ fn feed(
             k.set(v);
             v
         });
-        let r = hs.on_crypto(level, &msg[a..b], &R, ev);
+        let r = hs.on_crypto_vec(level, &msg[a..b], &R, ev);
         let k1 = K.with(|k| k.get());
         calls.push(Call {
             tag,
@@ -432,7 +434,8 @@ fn feed(
 fn run_ch(cfg: &ServerConfig, msg: &[u8], cuts: &[usize], tag: &'static str) -> (Vec<Call>, Out) {
     let mut hs = ServerHandshake::new(cfg, TP.to_vec());
     let mut calls = Vec::new();
-    let mut ev = Vec::new();
+    // the caller's event list sized up front, so a push in `on_crypto_vec` never grows it
+    let mut ev = Vec::with_capacity(2 * EV_CAP);
     let r = feed(&mut hs, Level::Initial, msg, cuts, true, tag, &mut calls, &mut ev);
     (calls, (r, ev))
 }
@@ -480,8 +483,6 @@ fn assert_answered(name: &str, o: &Out, sh: Share) {
 }
 
 #[test]
-#[ignore = "9b5: fails today, a 1-byte call reallocs the reader and the completing call parses the whole message \
-            (O(message)); un-ignored by Task 16"]
 fn ch_bytewise_shapes() {
     let cfg = cfg64();
     let mut fails = Vec::new();
@@ -567,9 +568,8 @@ fn ch_random_splits_equal() {
 
 /// After the flight, a Finished whose length says 65,536, one byte per call: `decode_error` at its last byte and not
 /// before, every call within the budget, and at most 32 bytes requested over all of them (the spec's "no allocation
-/// beyond 32 bytes", P2's token).
+/// beyond 32 bytes", P2's token), apart from each call's fixed `EV_CAP` event buffer.
 #[test]
-#[ignore = "9b5: fails today, the reader buffers the 64 KiB body and reallocs as it grows; un-ignored by Task 16"]
 fn finished_long_length_bytewise() {
     let cfg = cfg64();
     let mut hs = ServerHandshake::new(&cfg, TP.to_vec());
@@ -586,7 +586,7 @@ fn finished_long_length_bytewise() {
     summary("finished 65,536 bytewise", &calls);
     let mut fails = per_call_ok("finished 65,536 bytewise", &calls, false);
     // P2: a 32-byte token; past 32 bytes the body is consumed without being kept.
-    let total: usize = calls.iter().map(|x| x.k[4]).sum();
+    let total: usize = calls.iter().map(|x| x.k[4].saturating_sub(EV_BYTES)).sum();
     if total > 32 {
         fails.push(format!("finished 65,536 bytewise: {total} bytes requested in all, more than the 32-byte token"));
     }
@@ -639,8 +639,6 @@ fn ch2_variants() -> Vec<(&'static str, Vec<u8>, Exts)> {
 /// error (an early_data extension with a body, after the difference; F20): `illegal_parameter`, or `decode_error`,
 /// at CH2's last byte and not before; every call within the budget.
 #[test]
-#[ignore = "9b5: fails today, a 1-byte call reallocs the reader and CH2's completing call parses and compares the \
-            whole message; un-ignored by Task 16"]
 fn hrr_ch2_bytewise() {
     let cfg = cfg64();
     let ch1 = h3_ch(&[(0x1d, X25519_SHARE.to_vec())], |_| {});

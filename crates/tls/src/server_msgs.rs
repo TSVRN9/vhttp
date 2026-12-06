@@ -537,6 +537,41 @@ pub fn cert_chain_fits(chain: &Vec<Vec<u8>>) -> (r: bool)
     true
 }
 
+/// The encoded certificate entries' length (`chain_capped`'s measure), for a chain that fits.
+pub fn cert_entries_len(chain: &Vec<Vec<u8>>) -> (r: usize)
+    requires
+        cert_chain_ok(chain.deep_view()),
+    ensures
+        r == spec_cert_entries_bytes(chain.deep_view()).len(),
+{
+    let ghost cs = chain.deep_view();
+    let mut total: usize = 0;
+    let mut i: usize = 0;
+    assert(cs.take(0) =~= Seq::<Seq<u8>>::empty());
+    while i < chain.len()
+        invariant
+            i <= chain.len(),
+            cs == chain.deep_view(),
+            cert_chain_ok(cs),
+            total == spec_cert_entries_bytes(cs.take(i as int)).len(),
+        decreases chain.len() - i,
+    {
+        assert(chain.deep_view()[i as int] == chain[i as int]@);
+        proof {
+            let t = cs.take(i as int + 1);
+            assert(t.drop_last() =~= cs.take(i as int));
+            assert(t.last() == cs[i as int]);
+            lemma_vec_len(0xff_ffff, cs[i as int]);
+            lemma_vec_len(0xffff, seq![]);
+            lemma_entries_mono(cs, i as int + 1);
+        }
+        total = total + chain[i].len() + 5;
+        i += 1;
+    }
+    assert(cs.take(i as int) =~= cs);
+    total
+}
+
 pub fn serialize_certificate_verify(scheme: u16, signature: &[u8], out: &mut Vec<u8>)
     requires
         !spec_reserved_scheme(scheme),

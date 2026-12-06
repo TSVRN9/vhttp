@@ -356,7 +356,7 @@ impl<'a> QuicServer<'a> {
         }
         // TLS's step consumes exactly the bytes `crypto_read` handed over, which `fed` counts.
         let ghost step = spec_on_crypto(cfg, tp, h0, l, b@, r.tls@);
-        match self.hs.on_crypto(l, b.as_slice(), &r.tls, &mut ev) {
+        match self.hs.on_crypto_vec(l, b.as_slice(), &r.tls, &mut ev) {
             Err(code) => {
                 proof {
                     assert(step.1 is Err ==> self.hs@ == step.0);

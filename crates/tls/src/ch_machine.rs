@@ -419,7 +419,7 @@ pub open spec fn mask_add(d: Seq<u16>, m: u64, x: u16) -> u64 {
     }
 }
 
-proof fn lemma_idx16(d: Seq<u16>, x: u16)
+pub proof fn lemma_idx16(d: Seq<u16>, x: u16)
     ensures
         idx16(d, x) matches Some(i) ==> i < d.len() && d[i as int] == x,
         idx16(d, x) is None ==> forall|j: int| 0 <= j < d.len() ==> #[trigger] d[j] != x,
@@ -439,7 +439,7 @@ proof fn lemma_idx16(d: Seq<u16>, x: u16)
     }
 }
 
-proof fn lemma_bit_or(m: u64, i: u64, j: u64)
+pub proof fn lemma_bit_or(m: u64, i: u64, j: u64)
     by (bit_vector)
     requires
         i < 64,
@@ -453,14 +453,14 @@ proof fn lemma_bit_or(m: u64, i: u64, j: u64)
 {
 }
 
-proof fn lemma_bit_zero(j: u64)
+pub proof fn lemma_bit_zero(j: u64)
     by (bit_vector)
     ensures
         (0u64 >> j) & 1 == 0,
 {
 }
 
-proof fn lemma_mask_add(d: Seq<u16>, m: u64, x: u16, i: nat)
+pub proof fn lemma_mask_add(d: Seq<u16>, m: u64, x: u16, i: nat)
     requires
         d_ok(d),
         i < d.len(),
