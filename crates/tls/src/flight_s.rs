@@ -812,11 +812,13 @@ fn flight_tail_b(
     let _ = hash.absorb_b(fin.as_slice(), Tracked(b));
     let th4 = snap_b(hash, Tracked(b));
     tick(Tracked(b), 7 * K_KDF);
-    let master = master_secret(&hs.hs);
+    let mut master = master_secret(&hs.hs);
+    let ghost master_v = master@;
     let (c_ap, s_ap) = app_secrets(&master, &th4);
     let cfin = verify_data(&hs.client, &th4);
     let data = concat4_b(ee.as_slice(), cert, cv.as_slice(), fin.as_slice(), Tracked(b));
-    (data, cfin, c_ap, s_ap, Ghost(sfin@), Ghost(master@))
+    wipe32(&mut master);
+    (data, cfin, c_ap, s_ap, Ghost(sfin@), Ghost(master_v))
 }
 
 /// Four byte strings in one exact buffer.
@@ -955,7 +957,7 @@ fn flight_rest_b(
     rand: &[u8; TLS_RAND_LEN],
     evs: &mut CapVec<TlsEvent>,
     sh: CapVec<u8>,
-    z: [u8; 32],
+    mut z: [u8; 32],
     Ghost(pk): Ghost<Seq<u8>>,
     Tracked(b): Tracked<&mut Budget>,
 ) -> (r: Result<[u8; 32], u64>)
@@ -1017,6 +1019,12 @@ fn flight_rest_b(
     let (data, cfin, c_ap, s_ap) = flight_end_b(cfg, local_tp, hash, Ghost(ch), chain, scheme, share, rand, &sh, z,
         Ghost(pk), &hs, ee, sig, Ghost(t0), Tracked(b));
     flight_events_b(peer_tp, sh, &hs, data, c_ap, s_ap, evs, Tracked(b));
+    // The events own copies of the secrets they carry; the schedule's and the key exchange's are forgotten here.
+    let mut hs = hs;
+    wipe32(&mut hs.hs);
+    wipe32(&mut hs.client);
+    wipe32(&mut hs.server);
+    wipe32(&mut z);
     Ok(cfin)
 }
 
@@ -1547,11 +1555,13 @@ fn flight_tail(
     }
     let _ = hash.absorb(fin.as_slice());
     let th4 = snap(hash);
-    let master = master_secret(&hs.hs);
+    let mut master = master_secret(&hs.hs);
+    let ghost master_v = master@;
     let (c_ap, s_ap) = app_secrets(&master, &th4);
     let cfin = verify_data(&hs.client, &th4);
     let data = concat4(ee.as_slice(), cert, cv.as_slice(), fin.as_slice());
-    (data, cfin, c_ap, s_ap, Ghost(sfin@), Ghost(master@))
+    wipe32(&mut master);
+    (data, cfin, c_ap, s_ap, Ghost(sfin@), Ghost(master_v))
 }
 
 /// Four byte strings in one exact buffer.
@@ -1679,7 +1689,7 @@ fn flight_rest(
     rand: &[u8; TLS_RAND_LEN],
     evs: &mut CapVec<TlsEvent>,
     sh: CapVec<u8>,
-    z: [u8; 32],
+    mut z: [u8; 32],
     Ghost(pk): Ghost<Seq<u8>>,
 ) -> (r: Result<[u8; 32], u64>)
     requires
@@ -1738,6 +1748,12 @@ fn flight_rest(
     let (data, cfin, c_ap, s_ap) = flight_end(cfg, local_tp, hash, Ghost(ch), chain, scheme, share, rand, &sh, z,
         Ghost(pk), &hs, ee, sig, Ghost(t0));
     flight_events(peer_tp, sh, &hs, data, c_ap, s_ap, evs);
+    // The events own copies of the secrets they carry; the schedule's and the key exchange's are forgotten here.
+    let mut hs = hs;
+    wipe32(&mut hs.hs);
+    wipe32(&mut hs.client);
+    wipe32(&mut hs.server);
+    wipe32(&mut z);
     Ok(cfin)
 }
 

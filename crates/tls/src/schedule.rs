@@ -151,6 +151,16 @@ fn zeros() -> (r: [u8; 32])
     r
 }
 
+/// RFC 8446 §6's "forget" for a 32-byte secret: every byte overwritten with zero before the buffer is dropped (tr-43).
+/// That the zeros survive the optimiser (a dead store before a drop) is the CPU/compiler premise, not stated here.
+pub fn wipe32(a: &mut [u8; 32])
+    ensures
+        final(a)@ == zeros32(),
+{
+    *a = [0u8; 32];
+    assert(a@ =~= zeros32());
+}
+
 /// `th` is Transcript-Hash(ClientHello...ServerHello).
 pub fn handshake_secrets(ecdhe: &[u8; 32], th: &[u8; 32]) -> (r: HsSecrets)
     ensures
@@ -159,11 +169,13 @@ pub fn handshake_secrets(ecdhe: &[u8; 32], th: &[u8; 32]) -> (r: HsSecrets)
         r.server@ == spec_hkdf_expand_label(r.hs@, LABEL_S_HS@, th@, 32),
 {
     let z = zeros();
-    let early = hkdf_extract(z.as_slice(), z.as_slice());
-    let salt = derived(&early);
+    let mut early = hkdf_extract(z.as_slice(), z.as_slice());
+    let mut salt = derived(&early);
     let hs = hkdf_extract(salt.as_slice(), ecdhe.as_slice());
     let client = derive_secret(&hs, &LABEL_C_HS, th);
     let server = derive_secret(&hs, &LABEL_S_HS, th);
+    wipe32(&mut early);
+    wipe32(&mut salt);
     HsSecrets { hs, client, server }
 }
 
@@ -172,8 +184,10 @@ pub fn master_secret(hs: &[u8; 32]) -> (r: [u8; 32])
         r@ == spec_master_secret(hs@),
 {
     let z = zeros();
-    let salt = derived(hs);
-    hkdf_extract(salt.as_slice(), z.as_slice())
+    let mut salt = derived(hs);
+    let r = hkdf_extract(salt.as_slice(), z.as_slice());
+    wipe32(&mut salt);
+    r
 }
 
 /// `th` is Transcript-Hash(ClientHello...server Finished); returns (client, server).
@@ -199,8 +213,10 @@ pub fn verify_data(base: &[u8; 32], th: &[u8; 32]) -> (r: [u8; 32])
     ensures
         r@ == spec_hmac_sha256(spec_finished_key(base@), th@),
 {
-    let k = finished_key(base);
-    hmac_sha256(k.as_slice(), th.as_slice())
+    let mut k = finished_key(base);
+    let r = hmac_sha256(k.as_slice(), th.as_slice());
+    wipe32(&mut k);
+    r
 }
 
 } // verus!
