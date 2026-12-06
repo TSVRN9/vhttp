@@ -1723,24 +1723,55 @@ proof fn lemma_total(k: int, a0: nat, a1: nat, r0: nat, r1: nat, spent: int)
     assert((c_step() + 1) * k == 129 * k);
 }
 
-/// The errors `finish` may return at state `s`: the section machine's result (`sec_result`), which for the state
-/// `sec_run(sec_init(), p)` a HEADERS payload `p` leaves is `rfc_decode_field_section_bounded(p, ..)`'s error
-/// (`theorem_section`): QPACK_DECOMPRESSION_FAILED when the field section does not decode (RFC 9204 §4.5, §2.2.3,
-/// cited at `rfc_field_line`), OverBudget when a line exceeds the field section's size limit (RFC 9114 §4.2.2, cited
-/// at `line_allowed_err`).
-pub open spec fn allowed_section_err(s: SecS, e: BoundedError) -> bool {
-    sec_result(s) == Err::<Fields, BoundedError>(e)
+//= https://www.rfc-editor.org/rfc/rfc9204#section-4.5
+//# An encoded field section consists of a prefix and a possibly empty
+//# sequence of representations defined in this section.
+//= https://www.rfc-editor.org/rfc/rfc9204#section-2.2.3
+//# If the decoder encounters a reference in a field line representation
+//# to a dynamic table entry that has already been evicted or that has an
+//# absolute index greater than or equal to the declared Required Insert
+//# Count (Section 4.5.1), it MUST treat this as a connection error of
+//# type QPACK_DECOMPRESSION_FAILED.
+//= https://www.rfc-editor.org/rfc/rfc9114#section-4.2.2
+//# An HTTP/3 implementation MAY impose a limit on the maximum size of
+//# the message header it will accept on an individual HTTP message.
+/// The errors `finish` may return for a HEADERS payload `p`: `rfc_decode_field_section_bounded(p, ..)`'s error,
+/// QPACK_DECOMPRESSION_FAILED when the field section does not decode (RFC 9204 §4.5, §2.2.3, cited at
+/// `rfc_field_line`), OverBudget when a line exceeds the field section's size limit (RFC 9114 §4.2.2, cited at
+/// `line_allowed_err`). `finish` states it for every `p` that leaves the machine in its state (`theorem_section`).
+pub open spec fn allowed_section_err(p: Seq<u8>, e: BoundedError) -> bool {
+    rfc_decode_field_section_bounded(p, MAX_FIELD_SECTION_SIZE) == Err::<Fields, BoundedError>(e)
 }
 
-/// `allowed_section_err` is not vacuous: a section that ended at a line boundary with no error decided is never
-/// refused, and one whose error was decided is refused with exactly that error.
+/// `allowed_section_err` is not vacuous: an empty payload (no prefix) is refused as a decompression failure only,
+/// and an empty field section (a zero prefix, no lines) is never refused.
 proof fn lemma_allowed_section_err_rejects()
     ensures
-        !allowed_section_err(sec_at(sec_init(), Ph::Line, Seq::empty(), Seq::empty()), qerr()),
-        !allowed_section_err(sec_at(sec_init(), Ph::Line, Seq::empty(), Seq::empty()), BoundedError::OverBudget),
-        allowed_section_err(sec_failed(sec_init(), BoundedError::OverBudget), BoundedError::OverBudget),
-        allowed_section_err(sec_init(), qerr()),
+        allowed_section_err(Seq::empty(), qerr()),
+        !allowed_section_err(Seq::empty(), BoundedError::OverBudget),
+        !allowed_section_err(seq![0u8, 0u8], qerr()),
+        !allowed_section_err(seq![0u8, 0u8], BoundedError::OverBudget),
 {
+    assert(rfc_prefix_int(8, Seq::<u8>::empty()) == PrefixIntSpec::Incomplete);
+    lemma_empty_section();
+}
+
+/// A zero Required Insert Count, a zero Base and no lines decode to the empty field list (RFC 9204 §4.5.1).
+proof fn lemma_empty_section()
+    ensures
+        rfc_decode_field_section_bounded(seq![0u8, 0u8], MAX_FIELD_SECTION_SIZE) == Ok::<Fields, BoundedError>(
+            Seq::empty(),
+        ),
+{
+    vstd::arithmetic::power2::lemma2_to64();
+    let b = seq![0u8, 0u8];
+    let rest = b.skip(1);
+    assert(rest =~= seq![0u8]);
+    assert(rfc_prefix_int(8, b) == PrefixIntSpec::Value { value: 0, consumed: 1 });
+    assert(rfc_prefix_int(7, rest) == PrefixIntSpec::Value { value: 0, consumed: 1 });
+    assert(0u8 & 0x80u8 == 0u8) by (bit_vector);
+    assert(rfc_section_start(b) == Some(2nat));
+    assert(b.skip(2) =~= Seq::<u8>::empty());
 }
 
 /// `f`'s lines are `o`'s and at most one more, the earlier lines' summaries kept.
@@ -2348,9 +2379,16 @@ impl SectionDec {
                     0 <= i < f.len() ==> #[trigger] s.sum_at(i) == self.sum_at(i),
                 Err(e) => r == Err::<Section, BoundedError>(e),
             },
-            r matches Err(e) ==> allowed_section_err(self@, e),
+            r matches Err(e) ==> forall|p: Seq<u8>|
+                self@ == #[trigger] sec_run(sec_init(), p) ==> allowed_section_err(p, e),
             old(b).n() - final(b).n() <= c_section_drop(),
     {
+        proof {
+            assert forall|p: Seq<u8>| self@ == #[trigger] sec_run(sec_init(), p) implies sec_result(self@)
+                == rfc_decode_field_section_bounded(p, MAX_FIELD_SECTION_SIZE) by {
+                theorem_section(p);
+            }
+        }
         let ph = self.ph;
         let sec = self.sec;
         match self.fail {
