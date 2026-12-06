@@ -160,7 +160,13 @@ call	tls::allowed_negotiate_err	tls::allowed_negotiate_err	tls::rfc_negotiate	th
 name	tls::allowed_negotiate_err	tls::allowed_negotiate_err	e	the alert the negotiation fails with, an alert code of RFC 8446 §6.2 (0x100 plus the AlertDescription, as tls::codes encodes alerts)
 call	tls::allowed_frame_err	tls::allowed_frame_err	tls::rfc_next_message	the next handshake message's framing over the bytes received at the level (RFC 8446 §4: a message of another type is unexpected_message; RFC 9001 §4.1.3 and RFC 9000 §7.5: a length past the buffer limit is crypto_buffer_exceeded)
 name	tls::allowed_frame_err	tls::allowed_frame_err	e	the alert or transport error the framing fails with: an alert code of RFC 8446 §6.2 (0x100 plus the AlertDescription) or CRYPTO_BUFFER_EXCEEDED (RFC 9000 §20.1)
+call	tls::allowed_ch_err	tls::allowed_ch_err	tls::rfc_client_hello	the ClientHello a server accepts, or the alert for the first failing check, each cited at its branch there (RFC 8446 §6, §4.1.2, §4.2.1, §9.2, Appendix D.2; RFC 9001 §8.2, §8.4)
+name	tls::allowed_ch_err	tls::allowed_ch_err	e	the alert the ClientHello is rejected with: an alert code of RFC 8446 §6.2 (0x100 plus the AlertDescription) or PROTOCOL_VIOLATION (RFC 9001 §8.4)
+call	tls::allowed_finished_err	tls::allowed_finished_err	tls::rfc_finished	the Finished message body: verify_data is Hash.length bytes (RFC 8446 §4.4.4), a body that is not is a decode_error (RFC 8446 §6)
+name	tls::allowed_finished_err	tls::allowed_finished_err	e	the alert the Finished is rejected with, an alert code of RFC 8446 §6.2 (0x100 plus the AlertDescription)
 root	tls::allowed_step_err	9c725c87d9d04e95f48e10ba0b41aa213db63696bddf0149daefceac62657868
 root	tls::allowed_flight_err	d389173d30f8f3f8dd506f014372ab3d91d9fb233fd28028d8b860efccaa02c7
 root	tls::allowed_negotiate_err	b5f06ae690a0165520331d6fa3da321851c7df0638307e579d5b86b7587e471b
 root	tls::allowed_frame_err	4210a9679bb4fbbc0f3ad87a23bf90f9940d689caf08458eb7c8e4d935d56eb3
+root	tls::allowed_ch_err	4f34802684c591f6ebfafef17148ed424ef910c93a9d6839ad1fd08a3bb594d9
+root	tls::allowed_finished_err	61f46bb399ffe07491ca78a7e87f41bdb8c32cab149537bbbba59f5b64968dce
