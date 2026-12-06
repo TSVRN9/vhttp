@@ -29,6 +29,10 @@ pub trait Io {
 
     /// Fresh random bytes; any bytes are accepted (§5.5).
     fn random(&mut self, out: &mut [u8; RAND_POOL]);
+
+    /// One log line (§11.2 aud-prod). Output only: it returns nothing and no verified state reads what the OS does with
+    /// it, so it is not an `Ev` and the theorem does not mention it.
+    fn log(&mut self, line: &[u8]);
 }
 
 /// The pool `random` filled, split the way `quictls::server::Rand` is (today's `crates/server` layout): the
