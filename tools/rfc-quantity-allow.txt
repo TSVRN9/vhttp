@@ -24,6 +24,7 @@ root	quictls::key_changes_allowed_err	a15704e55b3fe03f2a3328fe01f10c1956702f13cb
 root	h3::line_allowed_err	df5a4749b8c7912ab2a4e8245bd0a3268f088901764ed3cd7c3d89840d3703b0
 root	h3::connect_allowed_err	2cf29dfd913dc61a480a9d5928a33610bbcd7a5fb3f5ed095b6a938cfe53c8e8
 root	h3::request_allowed_err	a3802f72099c463dcd0eea682f31b406ba137252f60e5254c2bddee4c01b2d96
+root	h3::allowed_uni_err	6c57bfafe414de761fcdc6353bf818028e19d60bd13b152c62035a725de6f57a
 root	tls::flight_kx_allowed_err	c6e3ed16fdcb007f1cb9aa5c622b6cf1bb162764cce92d7d0aa7ac2568669a6c
 root	quic::allowed_stream_write_err	d006f568d681af34270def9fb6e8716bffef346778f41d81772c65c7d2aa001b
 pin	quic::crypto_allowed_err	quic::CryptoStream::on_crypto
@@ -178,3 +179,5 @@ name	h3::allowed_rest_err	h3::rfc_hdr	ev	the head or trailers event rfc_headers 
 root	h3::allowed_req_err	1ff294b28dc64b1bf8844f95109cd9b7b6bf703c27762cf2da99f8e1db54797e
 root	h3::allowed_rest_err	61b5df730cfa19a567a89fc5b6bd6b8b26bee9c1d730498dcbcb099d99a2a0c4
 root	h3::allowed_hdr_err	c67718bf6d211f3409de280e9bd10b36679cb5d01b31d086cbc9860ec1d1b39b
+call	h3::allowed_uni_err	h3::allowed_uni_err	h3::rfc_uni_stream	the peer unidirectional stream's events and connection error for its bytes and FIN, RFC 9114 §6.2's stream types, §6.2.1's control stream and §7.2's frames and RFC 9204 §4.2's encoder and decoder streams as the uni spec transcribes them
+name	h3::allowed_uni_err	h3::allowed_uni_err	e	the error code the caller reports, compared with the one the uni spec reports for the same bytes and FIN (RFC 9114 §6.2.1, §7.2.4, RFC 9204 §4.2)
