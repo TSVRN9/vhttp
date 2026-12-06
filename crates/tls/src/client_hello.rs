@@ -511,15 +511,6 @@ pub open spec fn ch_no_tls13(x: Seq<SpecExt>) -> bool {
     }
 }
 
-//= https://www.rfc-editor.org/rfc/rfc8446#section-6
-//# Peers which receive a message which is syntactically correct but
-//# semantically invalid (e.g., a DHE share of p - 1, or an invalid enum)
-//# MUST terminate the connection with an "illegal_parameter" alert.
-//= https://www.rfc-editor.org/rfc/rfc8446#section-6
-//# Peers which receive a message which
-//# cannot be parsed according to the syntax (e.g., have a length
-//# extending beyond the message boundary or contain an out-of-range
-//# length) MUST terminate the connection with a "decode_error" alert.
 /// P3's rule-level reading of `rfc_client_hello`'s errors: a ClientHello is rejected with the alert of the
 /// rule it breaks, stated on the parsed fields and not by the check order: decode_error for syntax; illegal_parameter
 /// for the extension-block rules, a compression other than null, or a cookie (RFC 8446 §4.1.2, §4.2.2 and our
@@ -541,6 +532,15 @@ pub open spec fn ch_err_rule(body: Seq<u8>, e: u64) -> bool {
     }
 }
 
+//= https://www.rfc-editor.org/rfc/rfc8446#section-6
+//# Peers which receive a message which is syntactically correct but
+//# semantically invalid (e.g., a DHE share of p - 1, or an invalid enum)
+//# MUST terminate the connection with an "illegal_parameter" alert.
+//= https://www.rfc-editor.org/rfc/rfc8446#section-6
+//# Peers which receive a message which
+//# cannot be parsed according to the syntax (e.g., have a length
+//# extending beyond the message boundary or contain an out-of-range
+//# length) MUST terminate the connection with a "decode_error" alert.
 /// Rule 5: a ClientHello's error is `rfc_client_hello`'s (each alert cited at its branch there).
 pub open spec fn allowed_ch_err(body: Seq<u8>, e: u64) -> bool {
     rfc_client_hello(body) == Err::<SpecClientHello, u64>(e)
