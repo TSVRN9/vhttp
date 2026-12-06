@@ -236,6 +236,11 @@ spec fn held(s: UniTok) -> Seq<u8> {
     }
 }
 
+/// Dropping a `UniTok` (`discard`): two buffers and at most 512 set nodes.
+pub open spec fn c_uni_drop() -> nat {
+    2 + 512
+}
+
 /// The most bytes a `UniTok` requests, its set at 512 identifiers: the two queues (`2 * 24 + 2 * 16`) and 40 bytes
 /// per set node. At most 514 allocations (two queues, 512 nodes); the control stream's set is dropped with the
 /// connection (R2), any other stream's state in constant time.
@@ -308,6 +313,47 @@ impl UniTok {
         self.sets.lemma_bytes();
     }
 
+    /// The memory facts every call keeps, an error included (F-H3 cutover: a connection keeps a failed stream until
+    /// its teardown, and drops a finished one).
+    pub closed spec fn mem_ok(&self) -> bool {
+        small(*self)
+    }
+
+    /// A stream's memory is a constant, whatever its state (`uni_bytes_max()`).
+    pub proof fn lemma_mem(&self)
+        requires
+            self.mem_ok(),
+        ensures
+            self.bytes() <= uni_bytes_max(),
+    {
+        self.buf.lemma_wf();
+        self.sets.lemma_bytes();
+    }
+
+    /// A stream taking data keeps the memory facts.
+    pub proof fn lemma_live_mem(&self)
+        requires
+            self.wf(),
+            !self.done(),
+        ensures
+            self.mem_ok(),
+    {
+        lemma_wf_unfold(*self);
+        lemma_live_small(*self);
+    }
+
+    /// Drops the stream, charged (R8: frees where values are dropped): its two token queues' buffers and its set's
+    /// nodes, at most 512 (`lemma_mem`: `2 * 24 + 2 * 16 + 40` per node within `uni_bytes_max()`). A constant.
+    pub fn discard(self, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            self.mem_ok(),
+            old(bud).n() >= c_uni_drop(),
+        ensures
+            old(bud).n() - final(bud).n() == c_uni_drop(),
+    {
+        tick(Tracked(bud), 2 + 512);
+    }
+
     /// Two allocations (the token queues, `2 * 24 + 2 * 16` zero-filled bytes) and `UniTok`'s own fields (cost
     /// `c_uni_new()`, constant, charged by the caller).
     pub fn new() -> (r: Self)
@@ -318,6 +364,7 @@ impl UniTok {
             !r.done(),
             r.buffered() == 0,
             r.bytes() == 2 * UNI_TOK_CAP + 2 * SETS_TOK_CAP,
+            r.mem_ok(),
     {
         assert(UNI_TOK_CAP <= byteq::queue::MAX_QUEUE) by (compute);
         let r = UniTok {
@@ -855,6 +902,37 @@ spec fn ctl_rep(s: UniTok) -> bool {
         &&& s.sets@ == set_run(set_init(), s.pay@)
         &&& s.sets.used() == s.pay@.len()
     }
+}
+
+/// The stream's memory facts, kept whatever happens to it (an error included): its two token queues at their
+/// capacities and a pair machine of at most `MAX_SETTINGS_FRAME` payload bytes, so at most 512 identifiers
+/// (`UniTok::lemma_mem`).
+spec fn small(s: UniTok) -> bool {
+    &&& s.buf.wf()
+    &&& s.buf.cap() == UNI_TOK_CAP
+    &&& s.sets.wf()
+    &&& s.sets.used() <= MAX_SETTINGS_FRAME
+}
+
+proof fn lemma_live_small(s: UniTok)
+    requires
+        wf_live(s),
+    ensures
+        small(s),
+{
+    reveal(wf_live);
+}
+
+/// `s1` keeps `s0`'s memory facts: the same pair machine and a token queue of the same capacity.
+proof fn lemma_small_keep(s0: UniTok, s1: UniTok)
+    requires
+        small(s0),
+        s1.sets == s0.sets,
+        s1.buf.wf(),
+        s1.buf.cap() == s0.buf.cap(),
+    ensures
+        small(s1),
+{
 }
 
 /// The part of `wf` that holds while the stream takes data: a control stream holds at most one incomplete frame
@@ -1713,6 +1791,7 @@ impl UniTok {
             old(events)@.len() + data@.len() / 2 + 1 <= old(events).cap(),
         ensures
             fed(*old(self), *final(self), data@, fin, *old(seen), *final(seen), *old(events), *final(events), r, 0),
+            final(self).mem_ok(),
             old(bud).n() - final(bud).n() <= c_uni() * (data@.len() + 1) + c_uni_k(),
     {
         hide(fed);
@@ -1732,6 +1811,7 @@ impl UniTok {
         let ghost e0 = *events;
         proof {
             lemma_wf_unfold(s0);
+            lemma_live_small(s0);
         }
         if let UniKind::Ignored = self.kind {
             self.all = Ghost(s0.all@ + data@);
@@ -1819,6 +1899,8 @@ impl UniTok {
             wf_live(*old(self)),
         ensures
             determined(*old(self), *final(self), data@, *old(seen), *final(seen), r, 0),
+            final(self).sets == old(self).sets,
+            final(self).buf.cap() == old(self).buf.cap(),
             old(bud).n() - final(bud).n() <= c_det(),
     {
         hide(determined);
@@ -1918,6 +2000,7 @@ impl UniTok {
             consumed(*old(self), *final(self), seg@, old(events)@, final(events)@, fin, r),
             final(events).wf(),
             final(events).cap() == old(events).cap(),
+            small(*final(self)),
             old(bud).n() - final(bud).n() <= c_uni() * (seg@.len() + 1),
     {
         if let UniKind::Control = self.kind {
@@ -1963,6 +2046,7 @@ impl UniTok {
                 err_of(r),
             ),
             r is Ok ==> !fin && wf_live(*final(self)),
+            small(*final(self)),
             old(bud).n() - final(bud).n() <= c_uni() * (seg@.len() + 1),
     {
         let ghost all0 = self.all@;
@@ -1994,6 +2078,10 @@ impl UniTok {
             let piece = slice_subrange(seg, j, j + 1);
             let ghost all1 = self.all@;
             let ghost b0 = self.buf@;
+            let ghost sq = *self;
+            proof {
+                lemma_live_small(sq);
+            }
             // It fits: `buf` plus `piece` is at most one frame (UNI_BUF_CAP); 2 per byte.
             tick(Tracked(bud), 1);
             let Ghost(_wp) = self.buf.push_slice_b(piece, Tracked(bud));
@@ -2023,12 +2111,17 @@ impl UniTok {
                     let ghost t = seg@.skip(j + 1);
                     self.all = Ghost(all0 + seg@);
                     proof {
+                        lemma_small_keep(sq, *self);
                         assert(all1 + piece@ + t =~= all0 + seg@);
                         lemma_qpack_dead(all1 + piece@, self.seen0@, self.emitted@, self.kind, self.ctrl, b, e, t);
                     }
                     return Err(e);
                 },
             }
+        }
+        let ghost sq2 = *self;
+        proof {
+            lemma_live_small(sq2);
         }
         if j < seg.len() {
             // Nothing held: scan the rest in place and keep only its incomplete tail.
@@ -2063,6 +2156,7 @@ impl UniTok {
                 },
                 Err(e) => {
                     proof {
+                        lemma_small_keep(sq2, *self);
                         assert(self.all@ + Seq::<u8>::empty() =~= self.all@);
                         lemma_qpack_dead(self.all@, self.seen0@, self.emitted@, self.kind, self.ctrl, s@, e, Seq::empty());
                     }
@@ -2075,6 +2169,7 @@ impl UniTok {
             }
         }
         proof {
+            lemma_small_keep(sq2, *self);
             lemma_qpack_end(*self, fin);
         }
         if fin {
@@ -2133,6 +2228,8 @@ impl UniTok {
             final(events).cap() == old(events).cap(),
             old(bud).n() - final(bud).n() <= c_uni(),
             r is Ok ==> pot(*final(self)) == 0,
+            final(self).sets == old(self).sets,
+            final(self).buf.cap() == old(self).buf.cap(),
     {
         hide(rfc_control);
         hide(rfc_tail);
@@ -2236,6 +2333,8 @@ impl UniTok {
             final(events).cap() == old(events).cap(),
             old(bud).n() - final(bud).n() <= c_uni() - 22,
             r is Ok ==> pot(*final(self)) == 0,
+            final(self).sets == old(self).sets,
+            final(self).buf.cap() == old(self).buf.cap(),
     {
         hide(rfc_control);
         hide(rfc_tail);
@@ -2314,6 +2413,8 @@ impl UniTok {
             final(events).cap() == old(events).cap(),
             old(bud).n() - final(bud).n() <= c_uni() - 22,
             r is Ok ==> pot(*final(self)) == 0,
+            final(self).sets == old(self).sets,
+            final(self).buf.cap() == old(self).buf.cap(),
     {
         hide(rfc_control);
         hide(rfc_tail);
@@ -2442,6 +2543,7 @@ impl UniTok {
             byte_ok(*old(self), *final(self), c, old(events)@, final(events)@, r),
             final(events).wf(),
             final(events).cap() == old(events).cap(),
+            small(*final(self)),
             old(bud).n() - final(bud).n() + pot(*final(self)) <= pot(*old(self)) + c_uni(),
     {
         hide(wf_live);
@@ -2684,6 +2786,7 @@ impl UniTok {
             consumed(*old(self), *final(self), seg@, old(events)@, final(events)@, fin, r),
             final(events).wf(),
             final(events).cap() == old(events).cap(),
+            small(*final(self)),
             old(bud).n() - final(bud).n() <= c_uni() * (seg@.len() + 1),
     {
         hide(rfc_control);
@@ -2764,6 +2867,9 @@ impl UniTok {
                 j = j2;
             } else {
                 let c = seg[j];
+                proof {
+                    lemma_live_small(sa);
+                }
                 let r = if self.rem > 0 {
                     self.set_byte_b(c, events, Tracked(bud))
                 } else {
@@ -2793,6 +2899,7 @@ impl UniTok {
                             assert(events@.take(old(events)@.len() as int) == old(events)@);
                             assert(self.emitted@ == s0.emitted@ + views(events@.skip(old(events)@.len() as int)));
                             assert(rfc_uni_stream(self.all@, fin, self.seen0@) == (self.emitted@, err_of(Err::<(), u64>(e))));
+                            assert(small(*self));
                         }
                         return Err(e);
                     },
@@ -2817,6 +2924,7 @@ impl UniTok {
             lemma_ctl_ready(*self);
             lemma_qpack_end(*self, fin);
             reveal(consumed);
+            lemma_live_small(*self);
         }
         if fin {
             return Err(H3_CLOSED_CRITICAL_STREAM);

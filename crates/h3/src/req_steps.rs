@@ -333,7 +333,7 @@ pub fn data_step_b(
         mode_ok2(*old(mode), *old(ph), Seq::empty()),
         *old(mode) is Data,
         r@.len() > 0,
-        r@.len() + more < usize::MAX,
+        r@.len() + more <= usize::MAX,
         room(*old(body), (r@.len() + more) as nat),
         old(bud).n() >= r@.len() + credit(*old(body), (r@.len() + more) as nat),
     ensures
@@ -402,7 +402,8 @@ pub fn data_step_b(
             Some(b) => b,
             None => {
                 // the allocation and its zero-fill (ruling R8), paid from `credit`
-                tick(Tracked(bud), (r.len() + more + 1) as u64);
+                tick(Tracked(bud), (r.len() + more) as u64);
+                tick(Tracked(bud), 1);
                 CapVec::new(r.len() + more)
             },
         };

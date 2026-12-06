@@ -214,6 +214,12 @@ impl<H: HeadDec> ReqStream<H> {
         self.done
     }
 
+    /// The stream is past its trailers (or done): no HEADERS payload can be read any more, so it holds no decoder
+    /// (`lemma_wf`). A connection holds a delivered trailer section only beside such a stream.
+    pub closed spec fn in_trailers(&self) -> bool {
+        self.done || self.ph is Trailers
+    }
+
     /// The memory the stream holds beyond its fixed size.
     pub closed spec fn bytes(&self) -> nat {
         match self.hd {
@@ -239,6 +245,7 @@ impl<H: HeadDec> ReqStream<H> {
         ensures
             self.bytes() <= hd_bytes_max(),
             self.done() ==> self.bytes() == 0,
+            self.in_trailers() ==> self.bytes() == 0,
     {
         if let Some(h) = self.hd {
             h.lemma_wf();
@@ -533,6 +540,7 @@ impl<H: HeadDec> ReqStream<H> {
                 },
                 Err(e) => failed(*final(self), *final(out), acc0, all0, data@, e),
             },
+            !(old(self).ph is Trailers),
             r matches Err(e) ==> allowed_req_err(all0 + data@, true, e) && allowed_req_err(all0 + data@, false, e),
             old(bud).n() - final(bud).n() <= c_done(old(self).ph),
     {
@@ -872,6 +880,7 @@ impl<H: HeadDec> ReqStream<H> {
                 old(bud).n() - final(bud).n(),
             ),
             r matches Err(e) ==> allowed_req_err(all0 + data@, true, e) && allowed_req_err(all0 + data@, false, e),
+            old(self).ph is Trailers ==> final(self).ph is Trailers,
     {
         hide(rfc_headers);
         hide(rfc_req);
@@ -953,6 +962,7 @@ impl<H: HeadDec> ReqStream<H> {
                 old(bud).n() - final(bud).n(),
             ),
             r matches Err(e) ==> allowed_req_err(all0 + data@, true, e) && allowed_req_err(all0 + data@, false, e),
+            old(self).ph is Trailers ==> final(self).ph is Trailers,
     {
         hide(rfc_headers);
         hide(rfc_req);
@@ -992,7 +1002,7 @@ impl<H: HeadDec> ReqStream<H> {
             at(*old(self), *old(out), acc0, all0, data@, j as int),
             settled(old(self).mode),
             old(self).mode is Data,
-            j < data@.len() < usize::MAX,
+            j < data@.len(),
             old(bud).n() >= need(old(self).ph, *old(out), data@.len(), j as nat),
         ensures
             stepped(
@@ -1008,6 +1018,7 @@ impl<H: HeadDec> ReqStream<H> {
                 old(bud).n() - final(bud).n(),
             ),
             r matches Err(e) ==> allowed_req_err(all0 + data@, true, e) && allowed_req_err(all0 + data@, false, e),
+            old(self).ph is Trailers ==> final(self).ph is Trailers,
     {
         hide(rfc_headers);
         hide(rfc_req);
@@ -1095,6 +1106,7 @@ impl<H: HeadDec> ReqStream<H> {
                 old(bud).n() - final(bud).n(),
             ),
             r matches Err(e) ==> allowed_req_err(all0 + data@, true, e) && allowed_req_err(all0 + data@, false, e),
+            old(self).ph is Trailers ==> final(self).ph is Trailers,
     {
         hide(rfc_headers);
         hide(rfc_req);
@@ -1233,6 +1245,8 @@ impl<H: HeadDec> ReqStream<H> {
             final(self).emitted() == push_all(acc0, final(out).events()),
             rfc_request_stream(final(self).all(), fin) == (final(self).emitted(), err_of(r)),
             r matches Err(e) ==> allowed_req_err(final(self).all(), fin, e),
+            final(self).ph == old(self).ph,
+            final(out).trailers == old(out).trailers,
             old(bud).n() - final(bud).n() <= c_hd_drop(),
     {
         hide(rfc_headers);
@@ -1309,7 +1323,6 @@ impl<H: HeadDec> ReqStream<H> {
         requires
             old(self).wf(),
             !old(self).done(),
-            data@.len() < usize::MAX,
             old(bud).n() >= c_rq_byte() * data@.len() + c_rq_call(),
         ensures
             final(self).wf(),
@@ -1319,6 +1332,7 @@ impl<H: HeadDec> ReqStream<H> {
             final(self).emitted() == push_all(old(self).emitted(), r.0.events()),
             rfc_request_stream(final(self).all(), fin) == (final(self).emitted(), err_of(r.1)),
             r.1 matches Err(e) ==> allowed_req_err(final(self).all(), fin, e),
+            (old(self).in_trailers() || r.0.trailers is Some) ==> final(self).in_trailers(),
             old(bud).n() - final(bud).n() <= c_rq_byte() * data@.len() + c_rq_call(),
     {
         hide(rfc_headers);
@@ -1346,10 +1360,10 @@ impl<H: HeadDec> ReqStream<H> {
                 all0 == old(self).all(),
                 b0 == old(bud).n(),
                 d == data@.len(),
-                d < usize::MAX,
                 b0 - bud.n() + need(self.ph, out, d, j as nat) <= need0,
                 b0 >= need0 + c_hd_drop(),
                 need0 + c_hd_drop() <= c_rq_byte() * d + c_rq_call(),
+                old(self).ph is Trailers ==> self.ph is Trailers,
             decreases d - j,
         {
             let res = match self.mode {
