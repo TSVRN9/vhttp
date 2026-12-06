@@ -141,18 +141,17 @@ pub open spec fn rfc_finished(body: Seq<u8>) -> Result<Seq<u8>, u64> {
 //# cannot be parsed according to the syntax (e.g., have a length
 //# extending beyond the message boundary or contain an out-of-range
 //# length) MUST terminate the connection with a "decode_error" alert.
-/// P3's acceptance clause for `rfc_finished` (rule 5): only a verify_data that is not `Hash.length` bytes is
-/// rejected, with decode_error.
+/// Rule 5: a Finished body's error is `rfc_finished`'s.
 pub open spec fn allowed_finished_err(body: Seq<u8>, e: u64) -> bool {
-    e == ALERT_DECODE_ERROR && body.len() != 32
+    rfc_finished(body) == Err::<Seq<u8>, u64>(e)
 }
 
-/// The lemma P3 asks for.
-pub proof fn lemma_finished_err_allowed(body: Seq<u8>, e: u64)
+/// The lemma P3 asks for: only a verify_data that is not `Hash.length` bytes is rejected, with decode_error.
+pub proof fn lemma_finished_err_rule(body: Seq<u8>, e: u64)
     requires
-        rfc_finished(body) == Err::<Seq<u8>, u64>(e),
-    ensures
         allowed_finished_err(body, e),
+    ensures
+        e == ALERT_DECODE_ERROR && body.len() != 32,
 {
 }
 
