@@ -245,7 +245,7 @@ pub proof fn lemma_h3s_mem_parts()
 }
 
 /// h3's stream-count requires (`H3Api::on_stream_data`, ruling G1) names the transport's limit: the peer streams of
-/// each type our transport parameters and MAX_STREAMS credit admit (`initial_max_streams_bidi`/`_uni` <=
+/// each type our transport parameters and MAX_STREAMS credit allow (`initial_max_streams_bidi`/`_uni` <=
 /// `MAX_LOCAL_STREAMS`, `local_tp_ok`; RFC 9000 §4.6).
 pub proof fn lemma_h3_peer_streams()
     ensures

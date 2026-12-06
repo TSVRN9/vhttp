@@ -10,3 +10,4 @@ tools/sc_conn_view.py	generator of quic api_spec conn_vocab.rs/conn_step.rs (SC-
 tools/sc_rel.py	generator of the SC-3 step relations; its output is verified by Verus
 tools/sc_vrename.py	the SC-3 generators' renamer (imported by sc_rel.py and sc_conn_view.py)
 tools/mut.py	a hand tool for writing a mutant patch (one exact replacement); the patches it helps write are run by mutants.sh
+scripts/gen_static_sum.py	generator of crates/h3/src/qpack/static_sum.rs (the QPACK static table's per-entry summaries, F-H3 H31B); its output is verified by Verus

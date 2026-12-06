@@ -2268,4 +2268,227 @@ pub fn free_b<V>(t: Tree<V>, Tracked(bud): Tracked<&mut Budget>)
 }
 
 
+/// `k` is a key of the entries `s`.
+pub open spec fn seq_has<V>(s: Seq<(u64, V)>, k: u64) -> bool {
+    exists|i: int| 0 <= i < s.len() && (#[trigger] s[i]).0 == k
+}
+
+/// `k` is a key of `t`.
+pub open spec fn has_key<V>(t: Tree<V>, k: u64) -> bool {
+    seq_has(seq(t), k)
+}
+
+/// The cost constant of `insert_b`: one unit and one `join` of two trees at most two apart (`c_join() * 3`) per level.
+pub open spec fn c_ins() -> nat {
+    19
+}
+
+proof fn lemma_has_cat<V>(a: Seq<(u64, V)>, b: Seq<(u64, V)>, k: u64)
+    ensures
+        seq_has(a + b, k) == (seq_has(a, k) || seq_has(b, k)),
+{
+    if seq_has(a, k) {
+        let i = choose|i: int| 0 <= i < a.len() && (#[trigger] a[i]).0 == k;
+        assert((a + b)[i] == a[i]);
+    }
+    if seq_has(b, k) {
+        let i = choose|i: int| 0 <= i < b.len() && (#[trigger] b[i]).0 == k;
+        assert((a + b)[a.len() + i] == b[i]);
+    }
+    if seq_has(a + b, k) {
+        let i = choose|i: int| 0 <= i < (a + b).len() && (#[trigger] (a + b)[i]).0 == k;
+        if i < a.len() {
+            assert(a[i] == (a + b)[i]);
+        } else {
+            assert(b[i - a.len()] == (a + b)[i]);
+        }
+    }
+}
+
+/// The keys of a node's sequence: the two subtrees' and its own.
+proof fn lemma_has_node<V>(l: Tree<V>, kk: u64, v: V, r: Tree<V>, k: u64)
+    ensures
+        seq_has(seq(l) + seq![(kk, v)] + seq(r), k) == (has_key(l, k) || k == kk || has_key(r, k)),
+{
+    lemma_has_cat(seq(l) + seq![(kk, v)], seq(r), k);
+    lemma_has_cat(seq(l), seq![(kk, v)], k);
+    assert(seq_has(seq![(kk, v)], k) == (k == kk)) by {
+        if k == kk {
+            assert(seq![(kk, v)][0].0 == k);
+        }
+        if seq_has(seq![(kk, v)], k) {
+            let i = choose|i: int| 0 <= i < 1 && (#[trigger] seq![(kk, v)][i]).0 == k;
+        }
+    }
+}
+
+/// `t` with one new entry: `k` must not be a key already. A node and a `join` per level, `c_ins()` each.
+pub fn insert_b<V>(t: Tree<V>, k: u64, v: V, Tracked(bud): Tracked<&mut Budget>) -> (r: Tree<V>)
+    requires
+        wf(t),
+        !has_key(t, k),
+        seq(t).len() + 1 < pow2(63),
+        old(bud).n() >= c_ins() * (ht(t) + 1),
+    ensures
+        wf(r),
+        seq(r).len() == seq(t).len() + 1,
+        forall|x: u64| has_key(r, x) == (has_key(t, x) || x == k),
+        ht(t) <= ht(r) <= ht(t) + 1,
+        old(bud).n() - final(bud).n() <= c_ins() * (ht(t) + 1),
+    decreases t,
+{
+    let ghost t0 = t;
+    tick(Tracked(bud), 1);
+    match t {
+        None => {
+            proof {
+                assert(seq(t0) =~= Seq::<(u64, V)>::empty());
+            }
+            let r = mk(None, k, v, None);
+            proof {
+                assert(seq(r) =~= seq![(k, v)]);
+                assert forall|x: u64| has_key(r, x) == (has_key(t0, x) || x == k) by {
+                    lemma_has_node::<V>(None, k, v, None, x);
+                    assert(seq(r) =~= seq(None::<Box<Node<V>>>) + seq![(k, v)] + seq(None::<Box<Node<V>>>));
+                }
+            }
+            r
+        },
+        Some(n) => {
+            let Node { key: nk, val: nv, h: _, left: l, right: rt } = *n;
+            proof {
+                lemma_seq_node(t0);
+                assert(wf(l) && wf(rt));
+                assert(seq(t0) == seq(l) + seq![(nk, nv)] + seq(rt));
+                lemma_has_node::<V>(l, nk, nv, rt, k);
+                assert(k != nk);
+                assert(c_join() == 6);
+            }
+            if k < nk {
+                proof {
+                    assert(!has_key(l, k));
+                    assert(ht(l) + 1 <= ht(t0));
+                }
+                let l2 = insert_b(l, k, v, Tracked(bud));
+                proof {
+                    assert forall|i: int| 0 <= i < seq(l2).len() implies #[trigger] seq(l2)[i].0 < nk by {
+                        let x = seq(l2)[i].0;
+                        assert(has_key(l2, x));
+                        if has_key(l, x) {
+                            let j = choose|j: int| 0 <= j < seq(l).len() && (#[trigger] seq(l)[j]).0 == x;
+                        }
+                    }
+                    assert(keys_lt(l2, nk));
+                }
+                let r = join_b(l2, nk, nv, rt, Tracked(bud));
+                proof {
+                    assert forall|x: u64| has_key(r, x) == (has_key(t0, x) || x == k) by {
+                        lemma_has_node::<V>(l2, nk, nv, rt, x);
+                        lemma_has_node::<V>(l, nk, nv, rt, x);
+                        assert(seq_has(seq(r), x) == seq_has(seq(l2) + seq![(nk, nv)] + seq(rt), x));
+                    }
+                }
+                r
+            } else {
+                proof {
+                    assert(!has_key(rt, k));
+                }
+                let r2 = insert_b(rt, k, v, Tracked(bud));
+                proof {
+                    assert forall|i: int| 0 <= i < seq(r2).len() implies #[trigger] seq(r2)[i].0 > nk by {
+                        let x = seq(r2)[i].0;
+                        assert(has_key(r2, x));
+                        if has_key(rt, x) {
+                            let j = choose|j: int| 0 <= j < seq(rt).len() && (#[trigger] seq(rt)[j]).0 == x;
+                        }
+                    }
+                    assert(keys_gt(r2, nk));
+                }
+                let r = join_b(l, nk, nv, r2, Tracked(bud));
+                proof {
+                    assert forall|x: u64| has_key(r, x) == (has_key(t0, x) || x == k) by {
+                        lemma_has_node::<V>(l, nk, nv, r2, x);
+                        lemma_has_node::<V>(l, nk, nv, rt, x);
+                        assert(seq_has(seq(r), x) == seq_has(seq(l) + seq![(nk, nv)] + seq(r2), x));
+                    }
+                }
+                r
+            }
+        },
+    }
+}
+
+
+/// Whether `k` is a key of `t`: one unit per level.
+pub fn contains_b<V>(t: &Tree<V>, k: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
+    requires
+        wf(*t),
+        old(bud).n() >= ht(*t) + 1,
+    ensures
+        r == has_key(*t, k),
+        old(bud).n() - final(bud).n() <= ht(*t) + 1,
+    decreases *t,
+{
+    tick(Tracked(bud), 1);
+    match t {
+        None => {
+            proof {
+                assert(seq(*t) =~= Seq::<(u64, V)>::empty());
+            }
+            false
+        },
+        Some(b) => {
+            proof {
+                lemma_seq_node(*t);
+                assert(wf(b.left) && wf(b.right));
+                assert(seq(*t) == seq(b.left) + seq![(b.key, b.val)] + seq(b.right));
+                lemma_has_node::<V>(b.left, b.key, b.val, b.right, k);
+                if k < b.key {
+                    assert(!has_key(b.right, k)) by {
+                        if has_key(b.right, k) {
+                            let j = choose|j: int| 0 <= j < seq(b.right).len() && (#[trigger] seq(b.right)[j]).0 == k;
+                        }
+                    }
+                }
+                if k > b.key {
+                    assert(!has_key(b.left, k)) by {
+                        if has_key(b.left, k) {
+                            let j = choose|j: int| 0 <= j < seq(b.left).len() && (#[trigger] seq(b.left)[j]).0 == k;
+                        }
+                    }
+                }
+            }
+            if k == b.key {
+                true
+            } else if k < b.key {
+                contains_b(&b.left, k, Tracked(bud))
+            } else {
+                contains_b(&b.right, k, Tracked(bud))
+            }
+        },
+    }
+}
+
+
+/// A tree of at most 512 entries is at most 19 high (`lemma_height`: `pow2(h / 2) <= 513 < pow2(10)`).
+pub proof fn lemma_ht_512<V>(t: Tree<V>)
+    requires
+        wf(t),
+        seq(t).len() <= 512,
+    ensures
+        ht(t) <= 19,
+        seq(t).len() + 1 < pow2(63),
+{
+    lemma_height(t);
+    lemma_pow2(10);
+    lemma_pow2_mono(10, 63);
+    if ht(t) / 2 >= 10 {
+        lemma_pow2_mono(10, ht(t) / 2);
+    }
+    assert(pow2(10) == 1024) by {
+        vstd::arithmetic::power2::lemma2_to64();
+    }
+}
+
+
 } // verus!
