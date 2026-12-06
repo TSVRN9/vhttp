@@ -262,6 +262,14 @@ pub proof fn lemma_split_err(
 // `rfc_request_stream`, `rest2` and `rfc_headers`), so a stricter refusal fails the proof.
 // =============================================================================
 
+//= https://www.rfc-editor.org/rfc/rfc9114#section-4.1
+//# Receipt of an invalid sequence of frames MUST be treated as a
+//# connection error of type H3_FRAME_UNEXPECTED.  In particular, a DATA
+//# frame before any HEADERS frame, or a HEADERS or DATA frame after the
+//# trailing HEADERS frame, is considered invalid.
+//= https://www.rfc-editor.org/rfc/rfc9114#section-4.1.2
+//# Malformed requests or responses that are
+//# detected MUST be treated as a stream error of type H3_MESSAGE_ERROR.
 /// `e` is the error the request stream's spec reports for the bytes `all` (and the FIN when `fin`).
 pub open spec fn allowed_req_err(all: Seq<u8>, fin: bool, e: ReqError) -> bool {
     rfc_request_stream(all, fin).1 == Some(e)
@@ -275,6 +283,15 @@ proof fn lemma_allowed_req_err_rejects()
     lemma_empty_hdr();
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9114#section-7.1
+//# When a stream terminates cleanly, if the last frame on the stream was
+//# truncated, this MUST be treated as a connection error of type
+//# H3_FRAME_ERROR.
+//= https://www.rfc-editor.org/rfc/rfc9114#section-4.1
+//# Receipt of an invalid sequence of frames MUST be treated as a
+//# connection error of type H3_FRAME_UNEXPECTED.  In particular, a DATA
+//# frame before any HEADERS frame, or a HEADERS or DATA frame after the
+//# trailing HEADERS frame, is considered invalid.
 /// `e` is the error every continuation of `b` reports from the state (`m`, `q`, `ph`, `acc`).
 pub open spec fn allowed_rest_err(m: SMode, q: Seq<u8>, ph: Phase, acc: Seq<SpecReqEvent>, b: Seq<u8>, e: ReqError) -> bool {
     forall|t: Seq<u8>, f: bool| rest2(m, q, ph, acc, b + t, f).1 == Some(e)
@@ -298,6 +315,9 @@ proof fn lemma_allowed_rest_err_rejects()
     assert(rest2(SMode::Frames, e, Phase::AwaitHeaders, Seq::empty(), e + e, false).1 is None);
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9114#section-4.1.2
+//# Malformed requests or responses that are
+//# detected MUST be treated as a stream error of type H3_MESSAGE_ERROR.
 /// `e` is the error a complete HEADERS payload `q` is in phase `ph`.
 pub open spec fn allowed_hdr_err(ph: Phase, q: Seq<u8>, e: ReqError) -> bool {
     rfc_headers(ph, q) == Err::<(SpecReqEvent, Phase), ReqError>(e)
