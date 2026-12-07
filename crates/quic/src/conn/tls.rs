@@ -5,7 +5,7 @@ use super::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::api::conn::frame_crypto_drop;
 #[cfg(verus_keep_ghost)]
-use crate::api_spec::conn_step::{frame_crypto_read, frame_crypto_write};
+use crate::api_spec::conn_step::{frame_crypto_read, frame_crypto_write, frame_on_peer_params, frame_on_tls_alert};
 
 verus! {
 
@@ -842,6 +842,8 @@ impl Connection {
             old(self).settled(),
             peer_tp_wf(tp@),
         ensures
+            // The frame (G2): every field ConnApi's frame names is unchanged.
+            frame_on_peer_params(old(self).view_spec(), final(self).view_spec()),
             Self::on_peer_params_ensures(*old(self), *final(self), tp, now),
     {
         self.on_peer_params_body(tp, now)
@@ -869,6 +871,8 @@ impl Connection {
             old(self).settled(),
             peer_tp_wf(tp@),
         ensures
+            // The frame (G2): no other field moves.
+            *final(self) == (Connection { now: final(self).now, lc: final(self).lc, streams: final(self).streams, dead: final(self).dead, peer_tp: final(self).peer_tp, ..*old(self) }),
             final(self).rx_measure() <= old(self).rx_measure(),
             final(self).wf(),
             final(self).settled(),
@@ -1047,6 +1051,8 @@ impl Connection {
             old(self).wf(),
             old(self).settled(),
         ensures
+            // The frame (G2): every field ConnApi's frame names is unchanged.
+            frame_on_tls_alert(old(self).view_spec(), final(self).view_spec()),
             Self::on_tls_alert_ensures(*old(self), *final(self), alert, now),
     {
         self.on_tls_alert_body(alert, now)
@@ -1064,6 +1070,8 @@ impl Connection {
             old(self).wf(),
             old(self).settled(),
         ensures
+            // The frame (G2): no other field moves.
+            *final(self) == (Connection { now: final(self).now, lc: final(self).lc, streams: final(self).streams, dead: final(self).dead, ..*old(self) }),
             final(self).rx_measure() <= old(self).rx_measure(),
             final(self).wf(),
             final(self).settled(),

@@ -2,6 +2,9 @@
 
 use super::*;
 
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use crate::api_spec::conn_step::frame_close;
+
 verus! {
 
 broadcast use crate::crx::lemma_crx_ok_closed;
@@ -144,6 +147,8 @@ impl Connection {
             old(self).settled(),
             code <= VARINT_MAX,
         ensures
+            // The frame (G2): no other field moves.
+            *final(self) == (Connection { now: final(self).now, lc: final(self).lc, streams: final(self).streams, dead: final(self).dead, ..*old(self) }),
             final(self).rx_measure() <= old(self).rx_measure(),
             final(self).paths == old(self).paths,
             final(self).wf(),
@@ -167,6 +172,8 @@ impl Connection {
             old(self).settled(),
             code <= VARINT_MAX,
         ensures
+            // The frame (G2): every field ConnApi's frame names is unchanged.
+            frame_close(old(self).view_spec(), final(self).view_spec()),
             Self::close_ensures(*old(self), *final(self), code, app, reason, now),
     {
         self.close_body(code, app, reason, now)
@@ -182,6 +189,8 @@ impl Connection {
             old(self).settled(),
             code <= VARINT_MAX,
         ensures
+            // The frame (G2): no other field moves.
+            *final(self) == (Connection { now: final(self).now, lc: final(self).lc, streams: final(self).streams, dead: final(self).dead, ..*old(self) }),
             final(self).paths_kept(*old(self)),
             final(self).wf(),
             final(self).settled(),
