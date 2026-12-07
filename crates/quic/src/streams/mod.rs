@@ -3537,6 +3537,7 @@ fn deliver_entry(e: &mut Entry, budget: u64, ev: &mut Vec<StreamEvent>) -> (r: (
         budget >= 1,
     ensures
         final(e).id == old(e).id,
+        final(e).released == old(e).released,
         final(e).send == old(e).send,
         final(e).recv is Some,
         ({
@@ -3602,6 +3603,7 @@ fn feed_entry(e: &mut Entry, f: &Frame, room: u64, ev: &mut Vec<StreamEvent>) ->
         eready(*old(e)) ==> old(e).queued,
     ensures
         final(e).id == old(e).id,
+        final(e).released == old(e).released,
         final(e).send == old(e).send,
         final(e).recv is Some,
         fed(old(e).recv->0, final(e).recv->0, f@, room, old(ev)@, final(ev)@, r.0),
@@ -6141,6 +6143,7 @@ fn deliver_entry_b(e: &mut Entry, budget: u64, ev: &mut Vec<StreamEvent>, Tracke
         old(bud).n() >= c_rd() * (budget + budget as nat / (PAGE as nat) + 2) + 1,
     ensures
         final(e).id == old(e).id,
+        final(e).released == old(e).released,
         final(e).send == old(e).send,
         final(e).recv is Some,
         ({
@@ -6202,6 +6205,7 @@ fn feed_entry_b(e: &mut Entry, f: &Frame, room: u64, ev: &mut Vec<StreamEvent>, 
         old(bud).n() >= c_feed(f@),
     ensures
         final(e).id == old(e).id,
+        final(e).released == old(e).released,
         final(e).send == old(e).send,
         final(e).recv is Some,
         fed(old(e).recv->0, final(e).recv->0, f@, room, old(ev)@, final(ev)@, r.0),
