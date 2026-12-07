@@ -606,6 +606,80 @@ impl H3Conn {
             assert(evs@.skip(0) =~= evs@);
             evs.lemma_wf();
         }
+        self.uni_finish_b(e, lo, hi, &evs, r, fin, Ghost(m0), Ghost(c0.uhist@), Ghost(h), out, Tracked(bud));
+        // `evs` is dropped here: its buffer (its events hold none).
+        tick(Tracked(bud), 1);
+        proof {
+            lemma_uni_done(c0, *self, *old(out), *out, id, data@, fin, e_old, e, ev0, evs, r, 0);
+        }
+    }
+
+    /// `uni_data_b` after the machine's call: on its error the stream is dropped and the connection closes; else the
+    /// settings are applied and the stream kept, or dropped at its FIN.
+    pub(super) fn uni_finish_b(
+        &mut self,
+        e: UniEntry,
+        lo: Tree<Box<UniEntry>>,
+        hi: Tree<Box<UniEntry>>,
+        evs: &CapVec<UniTokEvent>,
+        r: Result<(), u64>,
+        fin: bool,
+        Ghost(m0): Ghost<Map<u64, Box<UniEntry>>>,
+        Ghost(h0): Ghost<Map<u64, UHist>>,
+        Ghost(h): Ghost<nat>,
+        out: &mut CapVec<Output>,
+        Tracked(bud): Tracked<&mut Budget>,
+    )
+        requires
+            old(bud).n() >= c_join2() * (h + 1) + uni_tok::c_uni_drop() + 2 + evs@.len(),
+            !old(self).closed,
+            old(self).ctrl_inv(),
+            old(out).wf(),
+            old(out)@.len() + 1 <= old(out).cap(),
+            evs.wf(),
+            uni_tok::ev_fs(evs@),
+            tbl(lo, 2),
+            tbl(hi, 2),
+            keys_lt(lo, e.id),
+            keys_gt(hi, e.id),
+            e.id % 4 == 2,
+            ht(lo) <= h,
+            ht(hi) <= h,
+            seq(lo).len() + seq(hi).len() < H3_MAX_PEER_STREAMS,
+            tv(lo).union_prefer_right(tv(hi)) == m0.remove(e.id),
+            unis_ok(m0, h0),
+            uni_dom(m0, old(self).uset@),
+            old(self).uhist@ == h0.insert(e.id, uni_hist_of(e)),
+            e.stream.mem_ok(),
+            r is Ok && !fin ==> e.stream.wf() && !e.stream.done(),
+            tbl(old(self).reqs, 0),
+            reqs_ok(tv(old(self).reqs), old(self).rhist@),
+            req_dom(tv(old(self).reqs), old(self).rstate@),
+            seq(old(self).reqs).len() <= H3_MAX_PEER_STREAMS,
+        ensures
+            final(out).wf(),
+            final(out).cap() == old(out).cap(),
+            final(self).uhist == old(self).uhist,
+            final(self).seen == old(self).seen,
+            final(self).ctrl == old(self).ctrl,
+            final(self).goaways == old(self).goaways,
+            final(self).highest == old(self).highest,
+            final(self).goaway == old(self).goaway,
+            final(self).started == old(self).started,
+            final(self).rhist == old(self).rhist,
+            final(self).rstate == old(self).rstate,
+            r is Err ==> final(self).closed && final(self).wf() && extends(old(out)@, final(out)@) && added(old(out)@, final(out)@) == seq![
+                SpecOutput::CloseConnection { code: r->Err_0 },
+            ] && final(self).peer_max == old(self).peer_max && final(self).uset@ == old(self).uset@.remove(e.id),
+            r is Ok ==> !final(self).closed && *final(out) == *old(out) && final(self).peer_max == events_fs(uni_tok::views(evs@), old(self).peer_max)
+                && final(self).uset@ == (if fin {
+                old(self).uset@.remove(e.id)
+            } else {
+                old(self).uset@.insert(e.id)
+            }) && tables_ok(final(self).reqs, final(self).unis, final(self).rhist@, final(self).uhist@, final(self).rstate@, final(self).uset@),
+            old(bud).n() - final(bud).n() <= c_join2() * (h + 1) + uni_tok::c_uni_drop() + 2 + evs@.len(),
+    {
+        let ghost id = e.id;
         match r {
             Err(c) => {
                 // The stream is dropped; the connection closes.
@@ -614,7 +688,7 @@ impl H3Conn {
                 self.unis = j;
                 self.uset = Ghost(self.uset@.remove(id));
                 proof {
-                    lemma_uni_del(m0, c0.uhist@, self.uhist@, us0, id);
+                    lemma_uni_del(m0, h0, self.uhist@, us0, id);
                     lemma_tables_close(self.reqs, self.unis, self.rhist@, self.uhist@, self.rstate@, self.uset@);
                 }
                 e.stream.discard(Tracked(bud));
@@ -623,14 +697,9 @@ impl H3Conn {
                 tick(Tracked(bud), 1);
             },
             Ok(()) => {
-                self.apply_settings_b(&evs, Tracked(bud));
-                self.uni_store_b(e, lo, hi, fin, Ghost(m0), Ghost(c0.uhist@), Ghost(h), Tracked(bud));
+                self.apply_settings_b(evs, Tracked(bud));
+                self.uni_store_b(e, lo, hi, fin, Ghost(m0), Ghost(h0), Ghost(h), Tracked(bud));
             },
-        }
-        // `evs` is dropped here: its buffer (its events hold none).
-        tick(Tracked(bud), 1);
-        proof {
-            lemma_uni_done(c0, *self, *old(out), *out, id, data@, fin, e_old, e, ev0, evs, r, 0);
         }
     }
 

@@ -151,7 +151,11 @@ impl H3Api for H3Conn {
     fn send_response(&mut self, stream_id: u64, resp: &Response, Tracked(b): Tracked<&mut Budget>) -> (r: (
         Result<(), ()>,
         CapVec<Output>,
-    )) {
+    ))
+        ensures
+            // The trait's acceptance clause, restated where the refusal is made (rule 5).
+            r.0 is Err ==> allowed_h3_response_err(old(self).view(), stream_id, resp@),
+    {
         proof {
             lemma_level(*self, stream_id);
             lemma_h3_cost_values();

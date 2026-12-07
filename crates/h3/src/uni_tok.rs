@@ -1023,6 +1023,38 @@ proof fn lemma_allowed_uni_err_rejects()
     lemma_undetermined(Seq::empty(), SeenUni { control: false, encoder: false, decoder: false });
 }
 
+/// `consume_control_b`'s error at byte `j` of `seg`: the stream, given the rest of `seg` (`s2`), stays in that error.
+proof fn lemma_ctl_err(
+    s0: UniTok,
+    s1: UniTok,
+    s2: UniTok,
+    seg: Seq<u8>,
+    j: int,
+    fin: bool,
+    e: u64,
+    ev0: Seq<UniTokEvent>,
+    ev1: Seq<UniTokEvent>,
+)
+    requires
+        0 <= j < seg.len(),
+        s1.all@ == s0.all@ + seg.take(j).push(seg[j]),
+        s2 == (UniTok { all: Ghost(s0.all@ + seg), ..s1 }),
+        dead_with(s1, e),
+        grew(s0, s1, ev0, ev1),
+        ev_fs(ev1.skip(ev0.len() as int)),
+        same_id(s0, s1),
+        small(s1),
+    ensures
+        consumed(s0, s2, seg, ev0, ev1, fin, Err(e)),
+        small(s2),
+        allowed_uni_err(s2.all@, fin, s2.seen0@, e),
+{
+    assert(s1.all@ + seg.skip(j + 1) =~= s0.all@ + seg) by {
+        assert(seg.take(j).push(seg[j]) + seg.skip(j + 1) =~= seg);
+    }
+    assert(rfc_uni_stream(s1.all@ + seg.skip(j + 1), fin, s1.seen0@) == (s1.emitted@, Some(e)));
+}
+
 /// Every extension of what `s` received ends in error `e` after `s`'s events.
 spec fn dead_with(s: UniTok, e: u64) -> bool {
     forall|t: Seq<u8>, f: bool| #[trigger]
@@ -2930,25 +2962,11 @@ impl UniTok {
                 }
                 match r {
                     Err(e) => {
-                        let ghost a1 = self.all@;
+                        let ghost s1 = *self;
                         self.all = Ghost(s0.all@ + seg@);
                         proof {
-                            assert(a1 + seg@.skip(j as int + 1) =~= s0.all@ + seg@) by {
-                                assert(seg@.take(j as int).push(c) + seg@.skip(j as int + 1) =~= seg@);
-                                assert(a1 =~= s0.all@ + seg@.take(j as int).push(c));
-                            }
-                            assert(rfc_uni_stream(a1 + seg@.skip(j as int + 1), fin, self.seen0@) == (self.emitted@, Some(e)));
-                            assert(self.all@ == s0.all@ + seg@);
-                            assert(self.buf.wf());
-                            assert(grew(s0, *self, old(events)@, events@));
-                            assert(ev_fs(events@.skip(old(events)@.len() as int)));
-                            assert(same_id(s0, *self));
-                            assert(self.seen0@ == s0.seen0@ && self.kind == s0.kind && self.done == s0.done);
-                            assert(events@.len() >= old(events)@.len());
-                            assert(events@.take(old(events)@.len() as int) == old(events)@);
-                            assert(self.emitted@ == s0.emitted@ + views(events@.skip(old(events)@.len() as int)));
-                            assert(rfc_uni_stream(self.all@, fin, self.seen0@) == (self.emitted@, err_of(Err::<(), u64>(e))));
-                            assert(small(*self));
+                            assert(s1.all@ =~= s0.all@ + seg@.take(j as int).push(c));
+                            lemma_ctl_err(s0, s1, *self, seg@, j as int, fin, e, old(events)@, events@);
                         }
                         return Err(e);
                     },

@@ -220,6 +220,8 @@ pub(super) proof fn lemma_err_outs_shape(id: u64, e: Option<ReqError>, cx: Ctx)
     ensures
         req_only(err_outs(id, e, cx)),
         outs_ok(err_outs(id, e, cx), e matches Some(ReqError::Connection(_))),
+        !has_request(err_outs(id, e, cx)),
+        !head_req(err_outs(id, e, cx)),
 {
     if let Some(ReqError::Stream(c)) = e {
         let a = if cx.send_open {
@@ -228,13 +230,19 @@ pub(super) proof fn lemma_err_outs_shape(id: u64, e: Option<ReqError>, cx: Ctx)
             Seq::<SpecOutput>::empty()
         };
         let b = stop_outs(id, c, cx.fin);
-        assert forall|i: int| 0 <= i < (a + b).len() implies !((#[trigger] (a + b)[i]) is CloseConnection) && ctrl_free((a + b)[i]) && stop_ok((a + b)[i]) && ctrl_open((a + b)[i]) && body_ok((a + b)[i]) by {
+        assert forall|i: int| 0 <= i < (a + b).len() implies !((#[trigger] (a + b)[i]) is CloseConnection) && ctrl_free((a + b)[i]) && stop_ok((a + b)[i]) && ctrl_open((a + b)[i]) && body_ok((a + b)[i]) && !((a + b)[i] is Request) by {
             if i < a.len() {
                 assert((a + b)[i] == a[i]);
             } else {
                 assert((a + b)[i] == b[i - a.len()]);
             }
         }
+    }
+    let o = err_outs(id, e, cx);
+    assert(!has_request(o));
+    if head_req(o) {
+        let i = choose|i: int| 0 <= i < o.len() && is_head_request(#[trigger] o[i]);
+        assert(o[i] is Request);
     }
 }
 
@@ -1253,6 +1261,12 @@ pub(super) fn feed_req_b(
 {
     hide(request::rfc_req);
     hide(request::rfc_request_stream);
+    hide(req_outs);
+    hide(err_outs);
+    hide(has_request);
+    hide(head_req);
+    hide(outs_ok);
+    hide(req_only);
     let ghost id = e.id;
     let ghost o0 = out@;
     let ghost e0 = *e;
@@ -1271,6 +1285,8 @@ pub(super) fn feed_req_b(
     if answered {
         proof {
             lemma_added_refl(out@);
+            reveal(req_only);
+            reveal(outs_ok);
             lemma_req_concat(added(o0, out@), Seq::empty(), false);
             assert(added(o0, out@) + Seq::<SpecOutput>::empty() =~= added(o0, out@));
             reveal(fed_ok);
@@ -1297,16 +1313,6 @@ pub(super) fn feed_req_b(
         lemma_added_trans(o0, o2, out@);
         lemma_err_outs_shape(id, err, cx);
         lemma_req_concat(added(o0, o2), added(o2, out@), closing);
-        assert(!has_request(added(o2, out@))) by {
-            if has_request(added(o2, out@)) {
-                let i = choose|i: int| 0 <= i < added(o2, out@).len() && (#[trigger] added(o2, out@)[i]) is Request;
-                if let Some(ReqError::Stream(c)) = err {
-                    let a = if cx.send_open { seq![SpecOutput::ResetStream { stream_id: id, code: c }] } else { Seq::<SpecOutput>::empty() };
-                    let b = stop_outs(id, c, fin);
-                    if i < a.len() { assert((a + b)[i] == a[i]); } else { assert((a + b)[i] == b[i - a.len()]); }
-                }
-            }
-        }
         lemma_has_request_concat(added(o0, o2), added(o2, out@));
         lemma_head_req_concat(added(o0, o2), added(o2, out@));
         reveal(fed_ok);
