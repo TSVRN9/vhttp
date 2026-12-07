@@ -530,3 +530,18 @@ fn vectors_intact() {
     assert_eq!(RSA_CERT.len(), 821);
     assert_eq!(RSA_N.len(), 256);
 }
+
+/// `on_crypto_cv`'s events appended to `ev` (tests only: the glue reads the `CapVec` in place).
+pub fn on_crypto_vec(
+    hs: &mut tls::server::ServerHandshake<'_>,
+    level: tls::flight::Level,
+    data: &[u8],
+    rand: &[u8; tls::codes::TLS_RAND_LEN],
+    ev: &mut Vec<tls::flight::TlsEvent>,
+) -> Result<(), u64> {
+    let (r, mut evs) = hs.on_crypto_cv(level, data, rand);
+    for i in 0..evs.len() {
+        ev.push(evs.replace(i, tls::flight::TlsEvent::Complete));
+    }
+    r
+}

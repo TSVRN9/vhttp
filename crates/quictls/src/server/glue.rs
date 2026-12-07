@@ -346,8 +346,6 @@ impl<'a> QuicServer<'a> {
             self.lemma_push(TlsCall::Fed { level: l, current: self.level });
         }
         self.log = Ghost(self.log@.push(TlsCall::Fed { level: l, current: self.level }));
-        let mut ev: Vec<TlsEvent> = Vec::new();
-        assert(ev.deep_view() =~= Seq::<SpecTlsEvent>::empty());
         let ghost h0 = self.hs@;
         let ghost cfg = self.hs.cfg_view();
         let ghost tp = self.hs.tp_view();
@@ -356,7 +354,8 @@ impl<'a> QuicServer<'a> {
         }
         // TLS's step consumes exactly the bytes `crypto_read` handed over, which `fed` counts.
         let ghost step = spec_on_crypto(cfg, tp, h0, l, b@, r.tls@);
-        match self.hs.on_crypto_vec(l, b.as_slice(), &r.tls, &mut ev) {
+        let (tr, ev) = self.hs.on_crypto_cv(l, b.as_slice(), &r.tls);
+        match tr {
             Err(code) => {
                 proof {
                     assert(step.1 is Err ==> self.hs@ == step.0);
@@ -393,17 +392,18 @@ impl<'a> QuicServer<'a> {
 
     /// TLS's events, in order. False when the connection is to stop here.
     #[verifier::spinoff_prover]
-    pub(super) fn apply(&mut self, ev: Vec<TlsEvent>, now: u64, r: &Rand) -> (res: (bool, Ghost<nat>))
+    pub(super) fn apply(&mut self, ev: CapVec<TlsEvent>, now: u64, r: &Rand) -> (res: (bool, Ghost<nat>))
         requires
             old(self).wf(),
-            forall|i: int| 0 <= i < ev.deep_view().len() ==> !spec_send_level(#[trigger] ev.deep_view()[i], Level::OneRtt),
+            ev.wf(),
+            forall|i: int| 0 <= i < evs_view(ev@).len() ==> !spec_send_level(#[trigger] evs_view(ev@)[i], Level::OneRtt),
             // `theorem_event_discipline`: one `PeerParams` at most, from a call that left the
             // ClientHello phases, so none were known before it (`core_ok`).
-            forall|i: int| 0 <= i < ev.deep_view().len() && #[trigger] ev.deep_view()[i] is PeerParams
+            forall|i: int| 0 <= i < evs_view(ev@).len() && #[trigger] evs_view(ev@)[i] is PeerParams
                 ==> !old(self).conn_spec().peer_tp_known_spec() && old(self).hs@.phase is WaitFinished,
             forall|i: int, j: int|
-                0 <= i < ev.deep_view().len() && 0 <= j < ev.deep_view().len() && #[trigger] ev.deep_view()[i] is PeerParams
-                    && #[trigger] ev.deep_view()[j] is PeerParams ==> i == j,
+                0 <= i < evs_view(ev@).len() && 0 <= j < evs_view(ev@).len() && #[trigger] evs_view(ev@)[i] is PeerParams
+                    && #[trigger] evs_view(ev@)[j] is PeerParams ==> i == j,
             // `feed` hands TLS bytes only from an open connection.
             old(self).conn_spec().phase_spec() is Open,
         ensures
@@ -431,11 +431,12 @@ impl<'a> QuicServer<'a> {
         while i < ev.len()
             invariant
                 self.wf(),
+                ev.wf(),
                 self.conn_spec().out_log() == old(self).conn_spec().out_log(),
                 self.hs == old(self).hs,
-                forall|j: int| 0 <= j < ev.deep_view().len() ==> !spec_send_level(#[trigger] ev.deep_view()[j], Level::OneRtt),
+                forall|j: int| 0 <= j < evs_view(ev@).len() ==> !spec_send_level(#[trigger] evs_view(ev@)[j], Level::OneRtt),
                 // `key_changes` saw nothing unread at Initial, and nothing is read or received here.
-                (spec_key_events(ev.deep_view()).0 || spec_key_events(ev.deep_view()).1) && self.level is Initial
+                (spec_key_events(evs_view(ev@)).0 || spec_key_events(evs_view(ev@)).1) && self.level is Initial
                     ==> self.conn_spec().crypto_end_spec(
                     PacketKind::Initial,
                 ) <= self.conn_spec().crypto_base_spec(PacketKind::Initial) && self.conn_spec().crypto_end_spec(
@@ -443,17 +444,17 @@ impl<'a> QuicServer<'a> {
                 ) <= self.fed_i,
                 fed_kept(self.conn_spec(), old(self).conn_spec()),
                 work <= c_done(self.conn_spec(), old(self).conn_spec()),
-                i <= ev.deep_view().len(),
-                forall|j: int| i <= j < ev.deep_view().len() && #[trigger] ev.deep_view()[j] is PeerParams
+                i <= evs_view(ev@).len(),
+                forall|j: int| i <= j < evs_view(ev@).len() && #[trigger] evs_view(ev@)[j] is PeerParams
                     ==> !self.conn_spec().peer_tp_known_spec() && self.hs@.phase is WaitFinished,
                 forall|j: int, k: int|
-                    0 <= j < ev.deep_view().len() && 0 <= k < ev.deep_view().len() && #[trigger] ev.deep_view()[j] is PeerParams
-                        && #[trigger] ev.deep_view()[k] is PeerParams ==> j == k,
-            decreases ev.len() - i,
+                    0 <= j < evs_view(ev@).len() && 0 <= k < evs_view(ev@).len() && #[trigger] evs_view(ev@)[j] is PeerParams
+                        && #[trigger] evs_view(ev@)[k] is PeerParams ==> j == k,
+            decreases ev@.len() - i,
         {
             let ghost c0 = self.conn_spec();
-            let ghost dv = ev.deep_view();
-            let ok = match &ev[i] {
+            let ghost dv = evs_view(ev@);
+            let ok = match ev.index(i) {
                 TlsEvent::PeerParams(b) => {
                     proof {
                         assert(dv[i as int] == ev@[i as int].deep_view());
@@ -471,7 +472,7 @@ impl<'a> QuicServer<'a> {
                     ok
                 },
                 TlsEvent::Send { level, data } => {
-                    assert(ev.deep_view()[i as int] == ev@[i as int].deep_view());
+                    assert(evs_view(ev@)[i as int] == ev@[i as int].deep_view());
                     self.on_send(*level, data);
                     proof {
                         Connection::lemma_crypto_kept_elim(self.conn_spec(), c0);
@@ -480,9 +481,9 @@ impl<'a> QuicServer<'a> {
                 },
                 TlsEvent::Secrets { level, client, server } => {
                     proof {
-                        assert(ev.deep_view()[i as int] == ev@[i as int].deep_view());
+                        assert(evs_view(ev@)[i as int] == ev@[i as int].deep_view());
                         if *level is Handshake {
-                            assert(spec_secrets_level(ev.deep_view()[i as int], Level::Handshake));
+                            assert(spec_secrets_level(evs_view(ev@)[i as int], Level::Handshake));
                         }
                     }
                     self.on_secrets(*level, client, server);
@@ -490,8 +491,8 @@ impl<'a> QuicServer<'a> {
                 },
                 TlsEvent::Complete => {
                     proof {
-                        assert(ev.deep_view()[i as int] == ev@[i as int].deep_view());
-                        assert(ev.deep_view()[i as int] is Complete);
+                        assert(evs_view(ev@)[i as int] == ev@[i as int].deep_view());
+                        assert(evs_view(ev@)[i as int] is Complete);
                     }
                     let (ok, Ghost(c)) = self.on_complete(now, r);
                     proof {
@@ -572,9 +573,10 @@ impl<'a> QuicServer<'a> {
     //# be treated as a connection error of type PROTOCOL_VIOLATION.
     /// The pre-checks: none of `ev` is applied if TLS moves past a level with bytes unread there.
     #[verifier::spinoff_prover]
-    pub(super) fn key_changes(&mut self, ev: &Vec<TlsEvent>, now: u64) -> (ok: bool)
+    pub(super) fn key_changes(&mut self, ev: &CapVec<TlsEvent>, now: u64) -> (ok: bool)
         requires
             old(self).wf(),
+            ev.wf(),
         ensures
             final(self).level == old(self).level,
             final(self).fed_i == old(self).fed_i,
@@ -582,7 +584,7 @@ impl<'a> QuicServer<'a> {
             final(self).conn_spec().out_log() == old(self).conn_spec().out_log(),
             final(self).hs == old(self).hs,
             ok ==> final(self).h3 == old(self).h3,
-            ok && (spec_key_events(ev.deep_view()).0 || spec_key_events(ev.deep_view()).1) ==> old(self).unread(
+            ok && (spec_key_events(evs_view(ev@)).0 || spec_key_events(evs_view(ev@)).1) ==> old(self).unread(
                 Level::Initial,
                 PacketKind::Initial,
             ) == 0,
@@ -591,12 +593,12 @@ impl<'a> QuicServer<'a> {
             // Acceptance: keys for a higher level (Handshake at `Secrets { Handshake }`, 1-RTT at
             // `Complete`) with a lower level's data not consumed, and PROTOCOL_VIOLATION.
             !ok && old(self).conn_spec().phase_spec() is Open ==> {
-                &&& key_changes_allowed_err(*old(self), ev.deep_view())
+                &&& key_changes_allowed_err(*old(self), evs_view(ev@))
                 &&& final(self).conn_spec().phase_spec() is Closing
                 &&& final(self).conn_spec().close_spec() == Some((false, PROTOCOL_VIOLATION, Seq::<u8>::empty()))
             },
             // Rule 1b: every such batch closes so.
-            old(self).conn_spec().phase_spec() is Open && key_changes_allowed_err(*old(self), ev.deep_view()) ==> !ok
+            old(self).conn_spec().phase_spec() is Open && key_changes_allowed_err(*old(self), evs_view(ev@)) ==> !ok
                 && final(self).conn_spec().phase_spec() is Closing && final(self).conn_spec().close_spec() == Some(
                 (false, PROTOCOL_VIOLATION, Seq::<u8>::empty()),
             ),
@@ -1003,8 +1005,6 @@ impl<'a> QuicServer<'a> {
             self.lemma_push(TlsCall::Fed { level: l, current: self.level });
         }
         self.log = Ghost(self.log@.push(TlsCall::Fed { level: l, current: self.level }));
-        let mut ev: Vec<TlsEvent> = Vec::new();
-        assert(ev.deep_view() =~= Seq::<SpecTlsEvent>::empty());
         let ghost h0 = self.hs@;
         let ghost cfg = self.hs.cfg_view();
         let ghost tp = self.hs.tp_view();
@@ -1013,7 +1013,8 @@ impl<'a> QuicServer<'a> {
         }
         // TLS's step consumes exactly the bytes `crypto_read` handed over, which `fed` counts.
         let ghost step = spec_on_crypto(cfg, tp, h0, l, b@, r.tls@);
-        match self.hs.on_crypto_vec(l, b.as_slice(), &r.tls, &mut ev) {
+        let (tr, ev) = self.hs.on_crypto_cv(l, b.as_slice(), &r.tls);
+        match tr {
             Err(code) => {
                 proof {
                     assert(step.1 is Err ==> self.hs@ == step.0);
@@ -1047,17 +1048,18 @@ impl<'a> QuicServer<'a> {
         }
     }
 
-    pub(super) fn apply_b(&mut self, ev: Vec<TlsEvent>, now: u64, r: &Rand, Tracked(bud): Tracked<&mut Budget>) -> (res: bool)
+    pub(super) fn apply_b(&mut self, ev: CapVec<TlsEvent>, now: u64, r: &Rand, Tracked(bud): Tracked<&mut Budget>) -> (res: bool)
         requires
             old(self).wf(),
-            forall|i: int| 0 <= i < ev.deep_view().len() ==> !spec_send_level(#[trigger] ev.deep_view()[i], Level::OneRtt),
+            ev.wf(),
+            forall|i: int| 0 <= i < evs_view(ev@).len() ==> !spec_send_level(#[trigger] evs_view(ev@)[i], Level::OneRtt),
             // `theorem_event_discipline`: one `PeerParams` at most, from a call that left the
             // ClientHello phases, so none were known before it (`core_ok`).
-            forall|i: int| 0 <= i < ev.deep_view().len() && #[trigger] ev.deep_view()[i] is PeerParams
+            forall|i: int| 0 <= i < evs_view(ev@).len() && #[trigger] evs_view(ev@)[i] is PeerParams
                 ==> !old(self).conn_spec().peer_tp_known_spec() && old(self).hs@.phase is WaitFinished,
             forall|i: int, j: int|
-                0 <= i < ev.deep_view().len() && 0 <= j < ev.deep_view().len() && #[trigger] ev.deep_view()[i] is PeerParams
-                    && #[trigger] ev.deep_view()[j] is PeerParams ==> i == j,
+                0 <= i < evs_view(ev@).len() && 0 <= j < evs_view(ev@).len() && #[trigger] evs_view(ev@)[i] is PeerParams
+                    && #[trigger] evs_view(ev@)[j] is PeerParams ==> i == j,
             // `feed` hands TLS bytes only from an open connection.
             old(self).conn_spec().phase_spec() is Open,
             old(bud).n() >= c_done_pre(old(self).conn_spec()),
@@ -1086,11 +1088,12 @@ impl<'a> QuicServer<'a> {
         while i < ev.len()
             invariant
                 self.wf(),
+                ev.wf(),
                 self.conn_spec().out_log() == old(self).conn_spec().out_log(),
                 self.hs == old(self).hs,
-                forall|j: int| 0 <= j < ev.deep_view().len() ==> !spec_send_level(#[trigger] ev.deep_view()[j], Level::OneRtt),
+                forall|j: int| 0 <= j < evs_view(ev@).len() ==> !spec_send_level(#[trigger] evs_view(ev@)[j], Level::OneRtt),
                 // `key_changes` saw nothing unread at Initial, and nothing is read or received here.
-                (spec_key_events(ev.deep_view()).0 || spec_key_events(ev.deep_view()).1) && self.level is Initial
+                (spec_key_events(evs_view(ev@)).0 || spec_key_events(evs_view(ev@)).1) && self.level is Initial
                     ==> self.conn_spec().crypto_end_spec(
                     PacketKind::Initial,
                 ) <= self.conn_spec().crypto_base_spec(PacketKind::Initial) && self.conn_spec().crypto_end_spec(
@@ -1100,17 +1103,17 @@ impl<'a> QuicServer<'a> {
                 b0 == old(bud).n(),
                 b0 >= c_done_pre(old(self).conn_spec()),
                 b0 - bud.n() <= c_done(self.conn_spec(), old(self).conn_spec()),
-                i <= ev.deep_view().len(),
-                forall|j: int| i <= j < ev.deep_view().len() && #[trigger] ev.deep_view()[j] is PeerParams
+                i <= evs_view(ev@).len(),
+                forall|j: int| i <= j < evs_view(ev@).len() && #[trigger] evs_view(ev@)[j] is PeerParams
                     ==> !self.conn_spec().peer_tp_known_spec() && self.hs@.phase is WaitFinished,
                 forall|j: int, k: int|
-                    0 <= j < ev.deep_view().len() && 0 <= k < ev.deep_view().len() && #[trigger] ev.deep_view()[j] is PeerParams
-                        && #[trigger] ev.deep_view()[k] is PeerParams ==> j == k,
-            decreases ev.len() - i,
+                    0 <= j < evs_view(ev@).len() && 0 <= k < evs_view(ev@).len() && #[trigger] evs_view(ev@)[j] is PeerParams
+                        && #[trigger] evs_view(ev@)[k] is PeerParams ==> j == k,
+            decreases ev@.len() - i,
         {
             let ghost c0 = self.conn_spec();
-            let ghost dv = ev.deep_view();
-            let ok = match &ev[i] {
+            let ghost dv = evs_view(ev@);
+            let ok = match ev.index(i) {
                 TlsEvent::PeerParams(b) => {
                     proof {
                         assert(dv[i as int] == ev@[i as int].deep_view());
@@ -1128,7 +1131,7 @@ impl<'a> QuicServer<'a> {
                     ok
                 },
                 TlsEvent::Send { level, data } => {
-                    assert(ev.deep_view()[i as int] == ev@[i as int].deep_view());
+                    assert(evs_view(ev@)[i as int] == ev@[i as int].deep_view());
                     self.on_send(*level, data);
                     proof {
                         Connection::lemma_crypto_kept_elim(self.conn_spec(), c0);
@@ -1137,9 +1140,9 @@ impl<'a> QuicServer<'a> {
                 },
                 TlsEvent::Secrets { level, client, server } => {
                     proof {
-                        assert(ev.deep_view()[i as int] == ev@[i as int].deep_view());
+                        assert(evs_view(ev@)[i as int] == ev@[i as int].deep_view());
                         if *level is Handshake {
-                            assert(spec_secrets_level(ev.deep_view()[i as int], Level::Handshake));
+                            assert(spec_secrets_level(evs_view(ev@)[i as int], Level::Handshake));
                         }
                     }
                     self.on_secrets(*level, client, server);
@@ -1147,8 +1150,8 @@ impl<'a> QuicServer<'a> {
                 },
                 TlsEvent::Complete => {
                     proof {
-                        assert(ev.deep_view()[i as int] == ev@[i as int].deep_view());
-                        assert(ev.deep_view()[i as int] is Complete);
+                        assert(evs_view(ev@)[i as int] == ev@[i as int].deep_view());
+                        assert(evs_view(ev@)[i as int] is Complete);
                     }
                     self.on_complete_b(now, r, Tracked(bud))
                 },

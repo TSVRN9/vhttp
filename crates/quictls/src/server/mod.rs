@@ -46,6 +46,8 @@ use quic::tp::*;
 use tls::codes::{CRYPTO_ERROR_BASE, TLS_RAND_LEN};
 use tls::config::*;
 use tls::flight::*;
+#[cfg(verus_keep_ghost)]  // spec fn: erased in a plain build
+use tls::flight_s::evs_view;
 #[allow(unused_imports)]
 use tls::server::*;
 
@@ -468,23 +470,26 @@ proof fn lemma_key_changes_allowed_err_rejects(s: QuicServer, ev: Seq<SpecTlsEve
     lemma_tls_unconsumed_rejects(s, Level::Handshake, PacketKind::Handshake);
 }
 
-fn key_events(ev: &Vec<TlsEvent>) -> (r: (bool, bool))
+fn key_events(ev: &CapVec<TlsEvent>) -> (r: (bool, bool))
+    requires
+        ev.wf(),
     ensures
-        r == spec_key_events(ev.deep_view()),
+        r == spec_key_events(evs_view(ev@)),
 {
     let mut hs = false;
     let mut done = false;
     let mut i: usize = 0;
     while i < ev.len()
         invariant
+            ev.wf(),
             i <= ev@.len(),
-            hs == exists|j: int| 0 <= j < i && #[trigger] spec_secrets_level(ev.deep_view()[j], Level::Handshake),
-            done == exists|j: int| #![trigger ev.deep_view()[j]] 0 <= j < i && ev.deep_view()[j] is Complete,
-        decreases ev.len() - i,
+            hs == exists|j: int| 0 <= j < i && #[trigger] spec_secrets_level(evs_view(ev@)[j], Level::Handshake),
+            done == exists|j: int| #![trigger evs_view(ev@)[j]] 0 <= j < i && evs_view(ev@)[j] is Complete,
+        decreases ev@.len() - i,
     {
-        let ghost dv = ev.deep_view();
+        let ghost dv = evs_view(ev@);
         assert(dv[i as int] == ev@[i as int].deep_view());
-        match &ev[i] {
+        match ev.index(i) {
             TlsEvent::Secrets { level: Level::Handshake, .. } => hs = true,
             TlsEvent::Complete => done = true,
             _ => {},
@@ -501,7 +506,7 @@ fn key_events(ev: &Vec<TlsEvent>) -> (r: (bool, bool))
         }
     }
     proof {
-        assert(i == ev.deep_view().len());
+        assert(i == evs_view(ev@).len());
     }
     (hs, done)
 }
