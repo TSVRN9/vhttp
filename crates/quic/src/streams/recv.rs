@@ -458,6 +458,8 @@ impl Streams {
             }
             // QS-4b: STOP_SENDING and MAX_STREAM_DATA leave the FIN written as it was.
             assert(fin_of(ne) == fin_of(e0));
+            assert(ne.released == a[i as int].released);
+            assert(self.released == s0.released);
             lemma_swap(s0, *self, i as int, ne);
             assert(val(ne, 9) <= val(e0, 9));
             let sp = s0.rx_spec(id);
@@ -1162,6 +1164,8 @@ impl Streams {
             }
             // QS-4b: STOP_SENDING and MAX_STREAM_DATA leave the FIN written as it was.
             assert(fin_of(ne) == fin_of(e0));
+            assert(ne.released == a[i as int].released);
+            assert(self.released == s0.released);
             lemma_swap(s0, *self, i as int, ne);
             assert(val(ne, 9) <= val(e0, 9));
             let sp = s0.rx_spec(id);
