@@ -1658,6 +1658,7 @@ impl Connection {
             now <= final(self).now_spec(),
             final(self).crypto_kept(*old(self)),
             drained_kept(*final(self), *old(self)),
+            // Interim, output-sensitive (carryover sc-lpq-loss-interim).
             old(bud).n() - final(bud).n() <= c_timeout(*old(self)),
     {
         let ghost o = *self;
