@@ -1155,13 +1155,7 @@ fn control_frame(b: &[u8], st: &mut CtrlState, events: &mut CapVec<UniEvent>) ->
         }
         // Unknown frame: drop the payload present and skip the rest as it arrives.
         proof {
-            assert(b@.skip(hdr_len as int).skip(avail as int) =~= Seq::<u8>::empty());
-            assert forall|t: Seq<u8>, f: bool| #[trigger]
-                rfc_control(b@ + t, st1, f) == skipping((len - avail) as u64, st1, t, f) by {
-                lemma_unknown_frame(b@, st1, hdr_len as nat, ty, len, t, f);
-                lemma_skip_discard(len, st1, b@.skip(hdr_len as int), avail as nat, t, f);
-                assert(Seq::<u8>::empty() + t =~= t);
-            }
+            lemma_cf_unknown(b@, st1, hdr_len as nat, ty, len, avail as nat);
         }
         return (Ok((b.len(), len - avail as u64)), Ghost(ch + 1));
     }
@@ -3612,10 +3606,7 @@ fn control_frame_b(b: &[u8], st: &mut CtrlState, events: &mut CapVec<UniEvent>, 
     tick(Tracked(bud), 1);
     if let Some(e) = control_header_error(st, ty, len) {
         proof {
-            assert forall|t: Seq<u8>, f: bool| #[trigger]
-                rfc_control(b@ + t, st1, f) == (Seq::<SpecUniEvent>::empty(), Some(e)) by {
-                lemma_control_frame(b@, st1, hdr_len as nat, ty, len, t, f);
-            }
+            lemma_cf_hdr_err(b@, st1, hdr_len as nat, ty, len, e);
         }
         return Err(e);
     }
@@ -3630,13 +3621,7 @@ fn control_frame_b(b: &[u8], st: &mut CtrlState, events: &mut CapVec<UniEvent>, 
         }
         // Unknown frame: drop the payload present and skip the rest as it arrives.
         proof {
-            assert(b@.skip(hdr_len as int).skip(avail as int) =~= Seq::<u8>::empty());
-            assert forall|t: Seq<u8>, f: bool| #[trigger]
-                rfc_control(b@ + t, st1, f) == skipping((len - avail) as u64, st1, t, f) by {
-                lemma_unknown_frame(b@, st1, hdr_len as nat, ty, len, t, f);
-                lemma_skip_discard(len, st1, b@.skip(hdr_len as int), avail as nat, t, f);
-                assert(Seq::<u8>::empty() + t =~= t);
-            }
+            lemma_cf_unknown(b@, st1, hdr_len as nat, ty, len, avail as nat);
         }
         return Ok((b.len(), len - avail as u64));
     }
@@ -3658,10 +3643,7 @@ fn control_frame_b(b: &[u8], st: &mut CtrlState, events: &mut CapVec<UniEvent>, 
         Ok(f) => f,
         Err(e) => {
             proof {
-                assert forall|t: Seq<u8>, f: bool| #[trigger]
-                    rfc_control(b@ + t, st1, f) == (Seq::<SpecUniEvent>::empty(), Some(e)) by {
-                    lemma_control_frame(b@, st1, hdr_len as nat, ty, len as u64, t, f);
-                }
+                lemma_cf_hdr_err(b@, st1, hdr_len as nat, ty, len as u64, e);
             }
             return Err(e);
         },
@@ -3695,10 +3677,7 @@ fn control_frame_b(b: &[u8], st: &mut CtrlState, events: &mut CapVec<UniEvent>, 
     };
     if id_err {
         proof {
-            assert forall|t: Seq<u8>, f: bool| #[trigger]
-                rfc_control(b@ + t, st1, f) == (Seq::<SpecUniEvent>::empty(), Some(H3_ID_ERROR)) by {
-                lemma_control_frame(b@, st1, hdr_len as nat, ty, len as u64, t, f);
-            }
+            lemma_cf_hdr_err(b@, st1, hdr_len as nat, ty, len as u64, H3_ID_ERROR);
         }
         tick(Tracked(bud), 2);
         return Err(H3_ID_ERROR);
@@ -3719,13 +3698,68 @@ fn control_frame_b(b: &[u8], st: &mut CtrlState, events: &mut CapVec<UniEvent>, 
             assert(events@.skip(ev0.len() as int) =~= Seq::<UniEvent>::empty());
             assert(mine =~= evs);
         }
-        assert forall|t: Seq<u8>, f: bool| #[trigger]
-            rfc_control(b@ + t, st1, f) == prepend(mine, rfc_control(b@.skip(k as int) + t, st2, f)) by {
-            lemma_control_frame(b@, st1, hdr_len as nat, ty, len as u64, t, f);
-        }
+        lemma_cf_prepend(b@, st1, st2, hdr_len as nat, ty, len as u64, k as nat, mine);
     }
     tick(Tracked(bud), 2);
     Ok((k, 0))
+}
+
+/// `control_frame_b`'s error exits (the header's, the payload's, a stale ID's): every extension of `b` ends in `e`.
+proof fn lemma_cf_hdr_err(b: Seq<u8>, st: CtrlState, h: nat, ty: u64, len: u64, e: u64)
+    requires
+        rfc_frame_header(b) == Some((h, ty, len)),
+        rfc_control_header_error(st, ty, len) == Some(e) || (rfc_control_header_error(st, ty, len) is None && h + len
+            <= b.len() && (rfc_frame_payload(ty, b.subrange(h as int, (h + len) as int)) == Err::<SpecFrame, u64>(e)
+            || (exists|fv: SpecFrame| rfc_frame_payload(ty, b.subrange(h as int, (h + len) as int)) == Ok::<SpecFrame, u64>(fv)
+            && rfc_control_frame(st, fv) == Err::<(Seq<SpecUniEvent>, CtrlState), u64>(e)))),
+    ensures
+        forall|t: Seq<u8>, f: bool| #[trigger] rfc_control(b + t, st, f) == (Seq::<SpecUniEvent>::empty(), Some(e)),
+{
+    assert forall|t: Seq<u8>, f: bool| #[trigger] rfc_control(b + t, st, f) == (Seq::<SpecUniEvent>::empty(), Some(e)) by {
+        lemma_control_frame(b, st, h, ty, len, t, f);
+    }
+}
+
+/// An unknown frame whose payload has not all arrived (`avail` of its `len` bytes have): the rest is skipped.
+proof fn lemma_cf_unknown(b: Seq<u8>, st: CtrlState, h: nat, ty: u64, len: u64, avail: nat)
+    requires
+        rfc_frame_header(b) == Some((h, ty, len)),
+        rfc_control_header_error(st, ty, len) is None,
+        avail == b.len() - h,
+        len > avail,
+        !(ty == FRAME_SETTINGS || ty == FRAME_GOAWAY || ty == FRAME_MAX_PUSH_ID),
+    ensures
+        forall|t: Seq<u8>, f: bool| #[trigger] rfc_control(b + t, st, f) == skipping((len - avail) as u64, st, t, f),
+{
+    assert(b.skip(h as int).skip(avail as int) =~= Seq::<u8>::empty());
+    assert forall|t: Seq<u8>, f: bool| #[trigger] rfc_control(b + t, st, f) == skipping((len - avail) as u64, st, t, f) by {
+        lemma_unknown_frame(b, st, h, ty, len, t, f);
+        lemma_skip_discard(len, st, b.skip(h as int), avail, t, f);
+        assert(Seq::<u8>::empty() + t =~= t);
+    }
+}
+
+/// A complete frame the spec accepts as `(mine, st2)`: every extension continues from `st2` after `mine`.
+proof fn lemma_cf_prepend(b: Seq<u8>, st1: CtrlState, st2: CtrlState, h: nat, ty: u64, len: u64, k: nat, mine: Seq<SpecUniEvent>)
+    requires
+        rfc_frame_header(b) == Some((h, ty, len)),
+        rfc_control_header_error(st1, ty, len) is None,
+        k == h + len,
+        k <= b.len(),
+        ({
+            match rfc_frame_payload(ty, b.subrange(h as int, k as int)) {
+                Err(_) => false,
+                Ok(fv) => rfc_control_frame(st1, fv) == Ok::<(Seq<SpecUniEvent>, CtrlState), u64>((mine, st2)),
+            }
+        }),
+    ensures
+        forall|t: Seq<u8>, f: bool| #[trigger]
+            rfc_control(b + t, st1, f) == prepend(mine, rfc_control(b.skip(k as int) + t, st2, f)),
+{
+    assert forall|t: Seq<u8>, f: bool| #[trigger]
+        rfc_control(b + t, st1, f) == prepend(mine, rfc_control(b.skip(k as int) + t, st2, f)) by {
+        lemma_control_frame(b, st1, h, ty, len, t, f);
+    }
 }
 
 /// `control_frames` on the Budget API: consumes the complete frames at the front of `buf`. `Ok((n, s))`: `s` bytes of an unknown

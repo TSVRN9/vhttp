@@ -990,6 +990,39 @@ spec fn grew(s0: UniTok, s1: UniTok, e0: Seq<UniTokEvent>, e1: Seq<UniTokEvent>)
     &&& s1.emitted@ == s0.emitted@ + views(e1.skip(e0.len() as int))
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9114#section-6.2.1
+//# If the first frame of the control stream is any other frame
+//# type, this MUST be treated as a connection error of type
+//# H3_MISSING_SETTINGS.
+//= https://www.rfc-editor.org/rfc/rfc9114#section-6.2.1
+//# If either control
+//# stream is closed at any point, this MUST be treated as a connection
+//# error of type H3_CLOSED_CRITICAL_STREAM.
+//= https://www.rfc-editor.org/rfc/rfc9114#section-7.2.4
+//# If an endpoint receives a second SETTINGS
+//# frame on the control stream, the endpoint MUST respond with a
+//# connection error of type H3_FRAME_UNEXPECTED.
+/// `e` is the connection error the RFC 9114 §6.2 / §7.2 and RFC 9204 §4.2 transcription (`rfc_uni_stream`) reports for
+/// the bytes `all` a peer unidirectional stream has delivered (`fin`: they are all of it), the stream type being
+/// registered against `seen`. A stricter refusal than the RFC's fails the proof.
+pub open spec fn allowed_uni_err(all: Seq<u8>, fin: bool, seen: SeenUni, e: u64) -> bool {
+    rfc_uni_stream(all, fin, seen).1 == Some(e)
+}
+
+/// `allowed_uni_err` is not vacuous: a stream that has received no byte and no FIN is in no error.
+proof fn lemma_allowed_uni_err_rejects()
+    ensures
+        !allowed_uni_err(
+            Seq::empty(),
+            false,
+            SeenUni { control: false, encoder: false, decoder: false },
+            H3_CLOSED_CRITICAL_STREAM,
+        ),
+{
+    assert(rfc_varint_decode(Seq::<u8>::empty()) is None);
+    lemma_undetermined(Seq::empty(), SeenUni { control: false, encoder: false, decoder: false });
+}
+
 /// Every extension of what `s` received ends in error `e` after `s`'s events.
 spec fn dead_with(s: UniTok, e: u64) -> bool {
     forall|t: Seq<u8>, f: bool| #[trigger]
@@ -1209,7 +1242,7 @@ spec fn byte_ok(s0: UniTok, s1: UniTok, c: u8, e0: Seq<UniTokEvent>, e1: Seq<Uni
             &&& held(s1).len() == 0 || held(s1).len() == held(s0).len() + 1
             &&& e1.len() > e0.len() ==> held(s1).len() == 0 && held(s0).len() >= 1
         },
-        Err(e) => dead_with(s1, e),
+        Err(e) => dead_with(s1, e) && forall|f: bool| #[trigger] allowed_uni_err(s1.all@, f, s1.seen0@, e),
     }
 }
 
@@ -1677,6 +1710,9 @@ proof fn lemma_byte_err(s0: UniTok, s1: UniTok, c: u8, e0: Seq<UniTokEvent>, e: 
     lemma_grew_refl(s0, e0);
     assert(s1.emitted@ == s0.emitted@);
     assert(e0.skip(e0.len() as int) =~= Seq::<UniTokEvent>::empty());
+    assert forall|f: bool| #[trigger] allowed_uni_err(s1.all@, f, s1.seen0@, e) by {
+        assert(s1.all@ + Seq::<u8>::empty() =~= s1.all@);
+    }
 }
 
 /// A SETTINGS payload byte that leaves the frame open: the byte is folded and joins `pay`.
@@ -1790,6 +1826,7 @@ impl UniTok {
             old(events).wf(),
             old(events)@.len() + data@.len() / 2 + 1 <= old(events).cap(),
         ensures
+            r matches Err(e) ==> allowed_uni_err(final(self).all(), fin, final(self).seen_before(), e),
             fed(*old(self), *final(self), data@, fin, *old(seen), *final(seen), *old(events), *final(events), r, 0),
             final(self).mem_ok(),
             old(bud).n() - final(bud).n() <= c_uni() * (data@.len() + 1) + c_uni_k(),
@@ -1898,6 +1935,7 @@ impl UniTok {
             old(self).kind == kind_of_bytes(old(self).all@),
             wf_live(*old(self)),
         ensures
+            r matches Err(e) ==> forall|f: bool| #[trigger] allowed_uni_err(final(self).all@, f, final(self).seen0@, e),
             determined(*old(self), *final(self), data@, *old(seen), *final(seen), r, 0),
             final(self).sets == old(self).sets,
             final(self).buf.cap() == old(self).buf.cap(),
@@ -1956,6 +1994,10 @@ impl UniTok {
             proof {
                 lemma_det_err(s0, *self, data@, i as nat, head@, n as nat, ty, seen0, clamp(wp + cv + 1));
                 lemma_determined_free(s0, *self, data@, seen0, *seen, Err(H3_STREAM_CREATION_ERROR), clamp(wp + cv + 1));
+                assert(determined(s0, *self, data@, seen0, *seen, Err(H3_STREAM_CREATION_ERROR), clamp(wp + cv + 1)));
+                assert forall|f: bool| #[trigger] allowed_uni_err(self.all@, f, self.seen0@, H3_STREAM_CREATION_ERROR) by {
+                    reveal(determined);
+                }
             }
             return Err(H3_STREAM_CREATION_ERROR);
         }
@@ -1997,6 +2039,7 @@ impl UniTok {
             old(events).wf(),
             old(events)@.len() + seg@.len() / 2 + 1 <= old(events).cap(),
         ensures
+            r matches Err(e) ==> allowed_uni_err(final(self).all@, fin, final(self).seen0@, e),
             consumed(*old(self), *final(self), seg@, old(events)@, final(events)@, fin, r),
             final(events).wf(),
             final(events).cap() == old(events).cap(),
@@ -2033,6 +2076,7 @@ impl UniTok {
             wf_live(*old(self)),
             old(self).kind is QpackEncoder || old(self).kind is QpackDecoder,
         ensures
+            r matches Err(e) ==> allowed_uni_err(final(self).all@, fin, final(self).seen0@, e),
             final(self).all@ == old(self).all@ + seg@,
             final(self).seen0@ == old(self).seen0@,
             final(self).kind == old(self).kind,
@@ -2223,6 +2267,7 @@ impl UniTok {
             old(events).wf(),
             old(events)@.len() < old(events).cap(),
         ensures
+            r matches Err(e) ==> forall|f: bool| #[trigger] allowed_uni_err(final(self).all@, f, final(self).seen0@, e),
             byte_ok(*old(self), *final(self), c, old(events)@, final(events)@, r),
             final(events).wf(),
             final(events).cap() == old(events).cap(),
@@ -2328,6 +2373,7 @@ impl UniTok {
             old(events).wf(),
             old(events)@.len() < old(events).cap(),
         ensures
+            r matches Err(e) ==> forall|f: bool| #[trigger] allowed_uni_err(final(self).all@, f, final(self).seen0@, e),
             byte_ok(s0, *final(self), c, old(events)@, final(events)@, r),
             final(events).wf(),
             final(events).cap() == old(events).cap(),
@@ -2408,6 +2454,7 @@ impl UniTok {
             old(events).wf(),
             old(events)@.len() < old(events).cap(),
         ensures
+            r matches Err(e) ==> forall|f: bool| #[trigger] allowed_uni_err(final(self).all@, f, final(self).seen0@, e),
             byte_ok(s0, *final(self), c, old(events)@, final(events)@, r),
             final(events).wf(),
             final(events).cap() == old(events).cap(),
@@ -2540,6 +2587,7 @@ impl UniTok {
             old(events).wf(),
             old(events)@.len() < old(events).cap(),
         ensures
+            r matches Err(e) ==> forall|f: bool| #[trigger] allowed_uni_err(final(self).all@, f, final(self).seen0@, e),
             byte_ok(*old(self), *final(self), c, old(events)@, final(events)@, r),
             final(events).wf(),
             final(events).cap() == old(events).cap(),
@@ -2783,6 +2831,7 @@ impl UniTok {
             old(events).wf(),
             old(events)@.len() + seg@.len() / 2 + 1 <= old(events).cap(),
         ensures
+            r matches Err(e) ==> allowed_uni_err(final(self).all@, fin, final(self).seen0@, e),
             consumed(*old(self), *final(self), seg@, old(events)@, final(events)@, fin, r),
             final(events).wf(),
             final(events).cap() == old(events).cap(),
