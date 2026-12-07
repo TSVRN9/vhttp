@@ -2309,4 +2309,15 @@ expect_fail "verus features: no table (fails closed)" "verus-features.txt missin
 vfs; echo "gone root" >> "$tmp/vf/tools/verus-features.txt"
 expect_fail "verus features: a table line for a non-crate" "bad line" "$tmp/vf/scripts/verus-features.sh" byteq
 
+# quic's generated conn view (tools/sc_conn_view.py): an opaque accessor's unfold and bridge reveal it; any other
+# verifier attribute on a vocabulary accessor is refused (docs/rca/2026-12-07-conn-view-opaque.md).
+cvfresh() { rm -rf "${tmp:?}/cv"; mkdir -p "$tmp/cv"; cp -r "$root/crates/quic/src/conn" "$root/crates/quic/src/api_spec" "$tmp/cv/"; }
+cv() { python3 -I "$root/tools/sc_conn_view.py" "$tmp/cv/conn" "$tmp/cv/api_spec"; }
+cvfresh
+expect_pass "conn view: the tree's vocabulary" cv
+grep -A12 'fn lemma_unfold_v_read_same' "$tmp/cv/api_spec/conn_vocab/unfold.rs" | grep -F 'reveal(SpecConn::v_read_same)' > /dev/null \
+    || die "conn view: the opaque v_read_same's unfold does not reveal it"
+cvfresh; sed -i 's/^    #\[verifier::opaque\]$/    #[verifier::opaque]\n    #[verifier::rlimit(8)]/' "$tmp/cv/conn/mod.rs"
+expect_fail "conn view: an unmodelled verifier attribute on an accessor" "which the generated lemmas do not model" cv
+
 echo "gate-demos: $n demos, all fail as expected"

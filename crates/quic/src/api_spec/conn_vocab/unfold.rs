@@ -739,6 +739,7 @@ pub proof fn lemma_unfold_v_read_same(this: SpecConn, o: SpecConn)
             &&& forall|k: PacketKind, p: nat| #[trigger] this.v_crypto_received(k, p) == o.v_crypto_received(k, p)
         }),
 {
+    reveal(SpecConn::v_read_same);
 }
 
 /// `v_recv`'s body.

@@ -883,6 +883,7 @@ pub(super) proof fn lemma_bridge_read_same()
     lemma_bridge_hs_known_same();
     lemma_bridge_crypto_received();
     assert forall|cn: Connection, o: Connection| #![trigger cn.view_spec().v_read_same(o.view_spec())] #![trigger cn.read_same(o)] cn.view_spec().v_read_same(o.view_spec()) == cn.read_same(o) by {
+        reveal(Connection::read_same);
         lemma_unfold_v_read_same(cn.view_spec(), o.view_spec());
     }
 }

@@ -319,6 +319,10 @@ Existing-gate abbreviations: V = `scripts/verify.sh` (verus verify of all crates
  EXISTING NOW: structure: `shell::server::wait` is the only `recv`, called before the clock read (`observe`).
  PROPOSED: a counting fake-`Io` test of `turn` at the cutover (recv before clock each turn); no proof obligation is possible against an ensures-free `Io`.
  STATUS: open (owner: the cutover, SH-*)
+**C27 GENERATED PROOF UNMODELLED CONSTRUCT** (a code generator copies a source construct, such as an attribute, that the proofs it emits do not account for).
+ EXISTING NOW: Verus checks every generated lemma (fail closed); tools/sc_conn_view.py models `#[verifier::opaque]` (reveals in the accessor's own unfold and bridge) and refuses every other `#[verifier..]` attribute on a vocabulary accessor; demos: gate-demos.sh "conn view" cases.
+ REMAINING GAP: other source constructs the generator copies verbatim (a body's shape) are checked only by Verus.
+ STATUS: caught
 ---
 ---
 
@@ -352,6 +356,7 @@ Existing-gate abbreviations: V = `scripts/verify.sh` (verus verify of all crates
 | C24 STALE TIME | 1 | sc Task 23 b055058 (found 2026-12-03) | structure (`server::wait` before `observe`) | counting-`Io` test at the cutover | I | open |
 | C25 UNIMPLEMENTABLE CONTRACT | 4 | sc H3-4 `H3ServerApi` over `ConnApi` (getters without a budget, `free_teardown`, the glue's memory cap; found 2026-12-07, docs/rca/2026-12-07-h3s-contract-gaps.md); sc QS-4 `conn_limits_kept` (a chained `matches` scoped over `==>`, false at views without streams; found 2026-12-07 by QS-4b, docs/rca/2026-12-07-conn-limits-kept-matches-scope.md); sc Task 20 `RouteApi` (found 2026-12-03 by F-QR); sc Task 20 `RecoveryApi` (found 2026-12-03 by F-QREC) | the fill's proof against the frozen trait | per-trait list of unbounded inputs; each trait's witness carries a per-method preservation lemma (`inv(old) && requires && step ==> inv(new)`) | S | caught |
 | C26 SPEC GRAMMAR MISTRANSCRIBED | 1 | sc F-SHL SH-6 pkcs8 (found 2026-12-03, before commit) | tests on OpenSSL-made keys (`shell::load`) | none above the premise (specs as the statement) | S | partial |
+| C27 GENERATED PROOF UNMODELLED CONSTRUCT | 1 | sc QT-2 merge `v_read_same` opaque (found 2026-12-07 by QT-2M, docs/rca/2026-12-07-conn-view-opaque.md) | Verus on the generated lemmas | sc_conn_view refuses an unmodelled verifier attribute (done) | S | caught |
 
 Counts are findings (a grouped entry such as "T1a-i I1-I4" counts once per group, preflights once per phase); an entry tagged with two classes is counted in both.
 
