@@ -112,10 +112,7 @@ def check(base, crate, mod, fn=None):
         bad = [e.get('function') for e in rows if e.get('success') is not True]
         if bad:
             die('%s.json: FAIL rows %s' % (base, ' '.join(map(str, bad))))
-        # an impl's methods are named by their type's path (`quic::conn::Connection::f` for a fn in conn::app), so a
-        # module's rows may carry its top module's prefix instead of its own
-        pre = ('%s::%s::' % (crate, mod), '%s::%s::' % (crate, mod.split('::')[0]))
-        mine = [e for e in rows if (e.get('function') == want if want else str(e.get('function')).startswith(pre))]
+        mine = [e for e in rows if (e.get('function') == want if want else str(e.get('function')).startswith('%s::%s::' % (crate, mod)))]
         if mine and isinstance(v.get('verified'), int) and v['verified'] >= 1:
             hit = v['verified']
     if not hit:
