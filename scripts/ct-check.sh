@@ -107,8 +107,8 @@ unset RUSTFLAGS
 # both in ct-lib.sh. The crypto selftest runs every vector on ctmir::sem through the verified evaluator (p256_ecdsa_sign is
 # 1.5e8 MIR steps), 8.3e8 steps in all. The CPU limits are hang guards only (`hang`, RLIMIT_CPU: waiting is not counted, and
 # the 10x margin below covers load inflating CPU time), each at least 10x the CPU time measured under load 10-20 for its run:
-# the other fronts take at most 1.2 s of CPU (t=300), the crypto selftest 241 s (cg=3000), semconf under 1 s (60), the ctmir
-# eval/interp tests 76 s including a cold build (800) and eval_probe 48 s (600).
+# the other fronts take at most 3 s of CPU (the shell selftest 2.9 s at load 9, SH-CT; t=300), the crypto selftest 241 s
+# (cg=3000), semconf under 1 s (60), the ctmir eval/interp tests 76 s including a cold build (800) and eval_probe 48 s (600).
 t=300
 cg=3000
 
