@@ -254,6 +254,46 @@ impl Connection {
         }
     }
 
+    /// `stream_write` may refuse: no streams, or stream `id` takes no write of the bytes its room allows
+    /// (`Streams::write_ensures`' `Ok <==>`, at `stream_write_len`'s count).
+    pub open(super) spec fn write_refused(&self, id: u64, len: nat) -> bool {
+        match self.streams {
+            None => true,
+            Some(s) => {
+                let room = s.send_room_spec(id);
+                let n: nat = if len > room {
+                    if room >= 0 {
+                        room as nat
+                    } else {
+                        0
+                    }
+                } else {
+                    len
+                };
+                !(match s.tx_part(id) {
+                    Some(p) => write_ok(p, n),
+                    None => s.uni_openable(id) && n <= VARINT_MAX,
+                })
+            },
+        }
+    }
+
+    /// `write_refused` over the view is `ConnApi::stream_write`'s refusal clause.
+    #[verifier::spinoff_prover]
+    pub(super) proof fn lemma_write_refused(o: Connection, id: u64, len: nat)
+        requires
+            o.write_refused(id, len),
+        ensures
+            allowed_stream_write_err(
+                o.view_spec().streams.streams is Some,
+                stream_writable(o.view_spec(), id, stream_write_len(o.view_spec(), id, len)),
+            ),
+    {
+        super::bridge::lemma_bridge_send_room_spec();
+        assert(o.view_spec().v_send_room_spec(id) == o.send_room_spec(id));
+    }
+
+    /// `stream_write_core_b` with its refusal and frame stated over the view (ConnApi's clauses; split for the rlimit).
     #[verifier::spinoff_prover]
     pub fn stream_write_b(&mut self, id: u64, data: &[u8], fin: bool, Tracked(bud): Tracked<&mut Budget>) -> (r: Result<usize, ()>)
         requires
@@ -270,6 +310,29 @@ impl Connection {
                 old(self).view_spec().streams.streams is Some,
                 stream_writable(old(self).view_spec(), id, stream_write_len(old(self).view_spec(), id, data@.len())),
             ),
+            old(bud).n() - final(bud).n() <= 2 * data@.len() + 2 * old(self).write_cap_spec(id) + 1 + c_wmap(),
+    {
+        let ghost o = *self;
+        let r = self.stream_write_core_b(id, data, fin, Tracked(bud));
+        proof {
+            if r is Err {
+                Connection::lemma_write_refused(o, id, data@.len());
+            }
+        }
+        r
+    }
+
+    #[verifier::spinoff_prover]
+    pub(super) fn stream_write_core_b(&mut self, id: u64, data: &[u8], fin: bool, Tracked(bud): Tracked<&mut Budget>) -> (r: Result<usize, ()>)
+        requires
+            old(self).wf(),
+            old(self).settled(),
+            old(bud).n() >= 2 * data@.len() + 2 * old(self).write_cap_spec(id) + 1 + c_wmap(),
+        ensures
+            // The frame (G2): no other field moves.
+            *final(self) == (Connection { streams: final(self).streams, ..*old(self) }),
+            Self::stream_write_ensures(*old(self), *final(self), id, data, fin, r),
+            r is Err ==> old(self).write_refused(id, data@.len()),
             // The bytes' copy and the queue's allocation on the first write (`Streams::write_b`, R8; L-QS-2), and the
             // map work (`c_wmap`).
             old(bud).n() - final(bud).n() <= 2 * data@.len() + 2 * old(self).write_cap_spec(id) + 1 + c_wmap(),
@@ -299,7 +362,7 @@ impl Connection {
         r
     }
 
-    /// `stream_write_b` up to its flush (split for the rlimit): the bytes the room takes (`send_room_b`), written.
+    /// `stream_write_core_b` up to its flush (split for the rlimit): the bytes the room takes (`send_room_b`), written.
     #[verifier::spinoff_prover]
     pub(super) fn stream_write_part_b(&mut self, id: u64, data: &[u8], fin: bool, Tracked(bud): Tracked<&mut Budget>) -> (r: Result<usize, ()>)
         requires
@@ -310,12 +373,8 @@ impl Connection {
             final(self).wf(),
             *final(self) == (Connection { streams: final(self).streams, ..*old(self) }),
             final(self).rx_measure() <= old(self).rx_measure(),
-            // RFC 9000 §4.5, §19.11 (api/conn.rs `allowed_stream_write_err`): a refusal only without streams or for a
-            // stream that takes no write of the bytes the room allows (`Streams::write_ensures`' `Ok <==>`).
-            r is Err ==> allowed_stream_write_err(
-                old(self).view_spec().streams.streams is Some,
-                stream_writable(old(self).view_spec(), id, stream_write_len(old(self).view_spec(), id, data@.len())),
-            ),
+            // A refusal only without streams or for a stream that takes no write of the bytes the room allows.
+            r is Err ==> old(self).write_refused(id, data@.len()),
             r matches Ok(n) ==> n <= data@.len() && (n < data@.len() ==> n == old(self).send_room_spec(id)),
             r matches Ok(n) ==> (n > 0 || data@.len() == 0 && fin) ==> final(self).fin_written(id) == (fin && n
                 == data@.len()),
@@ -347,7 +406,6 @@ impl Connection {
                         // The refusal is `write_ensures`' `Ok <==>` at the `n` bytes the room allows.
                         assert(data@.subrange(0, n as int).len() == n);
                         assert(n as int <= s0.send_room_spec(id));
-                        assert(o.view_spec().streams.streams == Some(s0));
                     }
                     match w {
                         Ok(()) => Ok(n),
@@ -359,8 +417,6 @@ impl Connection {
         };
         proof {
             Connection::lemma_streams_conn(o, *self);
-            super::bridge::lemma_bridge_send_room_spec();
-            assert(o.view_spec().v_send_room_spec(id) == o.send_room_spec(id));
         }
         r
     }

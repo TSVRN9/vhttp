@@ -208,14 +208,11 @@ impl Connection {
         proof {
             Connection::lemma_streams_facts(o);
         }
-        if now > self.now {
-            self.now = now;
-        }
         let pto = self.pto();
         proof {
             self.recovery.lemma_pto_pos(PacketKind::OneRtt, self.peer_mad_spec());
         }
-        self.lc.enter_closing(self.now, pto, app, code, reason);
+        self.close_enter(code, app, reason, now, pto);
         let ghost cs = *self;
         self.bury_streams();
         proof {
@@ -231,6 +228,46 @@ impl Connection {
             assert(self.crypto_same(o));
             assert(self.keeps_later(o));
         }
+    }
+
+    /// `close_body`'s clock and lifecycle step (split for the rlimit): `now` moves forward, then the lifecycle
+    /// enters Closing (`Lifecycle::enter_closing`'s contract at the new `now`); nothing else moves.
+    #[verifier::spinoff_prover]
+    fn close_enter(&mut self, code: u64, app: bool, reason: &[u8], now: u64, pto: u64)
+        requires
+            old(self).lc.wf(),
+            code <= VARINT_MAX,
+        ensures
+            *final(self) == (Connection { now: final(self).now, lc: final(self).lc, ..*old(self) }),
+            final(self).now == if now > old(self).now { now } else { old(self).now },
+            final(self).lc.wf(),
+            crate::lifecycle::phase_le(old(self).lc.phase_spec(), final(self).lc.phase_spec()),
+            old(self).lc.phase_spec() is Open ==> {
+                &&& final(self).lc.phase_spec() == Phase::Closing
+                &&& final(self).lc.deadline_spec() == Some(crate::lifecycle::spec_sat_add(final(self).now, crate::lifecycle::spec_sat3(pto)))
+                &&& final(self).lc.owed_spec()
+                &&& !final(self).lc.first_sent_spec()
+                &&& final(self).lc.close_spec() matches Some((a, c, r)) && a == app && c == code
+                    && r == reason@.take(if reason@.len() > 64 {
+                    64int
+                } else {
+                    reason@.len() as int
+                })
+            },
+            !(old(self).lc.phase_spec() is Open) ==> {
+                &&& final(self).lc.phase_spec() == old(self).lc.phase_spec()
+                &&& final(self).lc.deadline_spec() == old(self).lc.deadline_spec()
+                &&& final(self).lc.close_spec() == old(self).lc.close_spec()
+                &&& final(self).lc.owed_spec() == old(self).lc.owed_spec()
+                &&& final(self).lc.first_sent_spec() == old(self).lc.first_sent_spec()
+                &&& final(self).lc.budget_trace() == old(self).lc.budget_trace()
+            },
+            crate::amp::amp_ok(final(self).lc.budget_trace()),
+    {
+        if now > self.now {
+            self.now = now;
+        }
+        self.lc.enter_closing(self.now, pto, app, code, reason);
     }
 
     /// The peer's max_ack_delay in microseconds; its default until TLS delivers its parameters.
