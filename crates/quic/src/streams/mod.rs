@@ -87,6 +87,9 @@ mod poll;
 pub use poll::*;
 mod recv;
 mod release;
+// `c_release`, for conn's budgets.
+#[allow(unused_imports)]
+pub use release::*;
 mod send;
 mod test_support;
 
