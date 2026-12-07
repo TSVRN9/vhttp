@@ -219,8 +219,13 @@ def scan(base, crate, mod, fn):
     rows = [e for m in objs[0].get('times-ms', {}).get('smt', {}).get('smt-run-module-times', [])
             for e in m.get('function-breakdown', [])]
     ran = sorted({e.get('function') for e in rows if e.get('rlimit', 0) > 0 or e.get('success') is not True})
-    if ran != [fqn]:
+    # Verus names a method by its type's module, a prefix of the module of the impl block that --verify-only-module takes
+    # (conn::tls's `impl Connection` is quic::conn::Connection::..): accept the fn under any non-empty prefix of MOD.
+    parts = mod.split('::')
+    names = ['%s::%s::%s' % (crate, '::'.join(parts[:k]), fn) for k in range(1, len(parts) + 1)]
+    if len(ran) != 1 or ran[0] not in names:
         die('%s.json: Verus checked %s, want exactly %s (wrong or ambiguous fn name)' % (base, ran or 'no fn', fqn))
+    fqn = ran[0]
     text = read(base + '.log')
     if re.search('rlimit', text, re.I):
         die('%s.log: rlimit text (an rlimit failure is not a kill, and the clean run must not hit it)' % base)
