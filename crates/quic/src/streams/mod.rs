@@ -2032,6 +2032,29 @@ proof fn lemma_rel_update(a: Seq<Entry>, i: int, ne: Entry, removed: Set<u64>, r
     }
 }
 
+/// What `apply_send`'s proof reads off `wf` for entry `i` (so the fn itself reveals nothing): the entry's invariant,
+/// the send credit's, its receive trace's record and the reset record's tie to its sending part.
+#[verifier::spinoff_prover]
+proof fn lemma_send_pre(s0: Streams, i: int)
+    requires
+        s0.wf(),
+        0 <= i < s0.entries@.len(),
+    ensures
+        entry_ok(s0.entries@[i], s0.rx_bidi, s0.rx_uni),
+        s0.conn_send.wf(),
+        s0.entries@[i].recv matches Some(r) ==> s0.rtr@.contains_key(s0.entries@[i].id) && s0.rtr@[s0.entries@[i].id]
+            == r.trace(),
+        s0.entries@[i].send matches Some(p) ==> (p.reset_spec() matches Some(c) ==> s0.resets@.contains_key(
+            s0.entries@[i].id,
+        ) && s0.resets@[s0.entries@[i].id] == c.0) && (s0.resets@.contains_key(s0.entries@[i].id)
+            ==> p.reset_spec() is Some),
+{
+    reveal(wf_limits);
+    reveal(wf_flow);
+    reveal(wf_send_buf);
+    reveal(wf_entries);
+}
+
 /// Entry `i` replaced by `ne`, same id and flag: the release record holds.
 #[verifier::spinoff_prover]
 proof fn lemma_rel_same(s0: Streams, i: int, ne: Entry)

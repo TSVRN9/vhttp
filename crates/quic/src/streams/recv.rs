@@ -385,7 +385,6 @@ impl Streams {
                 0
             }) + 2 * c_swap(),
     {
-        proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;
         let ghost mut work: nat = 0;
         let ghost id = self.entries@[i as int].id;
@@ -399,6 +398,7 @@ impl Streams {
         let ghost e0 = e;
         proof {
             assert(e0 == a[i as int]);
+            lemma_send_pre(s0, i as int);
             assert(entry_ok(e0, s0.rx_bidi, s0.rx_uni));
         }
         if let Some(mut p) = e.send.take() {
@@ -1095,7 +1095,6 @@ impl Streams {
                 0
             }) + 2 * c_swap(),
     {
-        proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;
         let ghost id = self.entries@[i as int].id;
         let ghost a = self.entries@;
@@ -1108,6 +1107,7 @@ impl Streams {
         let ghost e0 = e;
         proof {
             assert(e0 == a[i as int]);
+            lemma_send_pre(s0, i as int);
             assert(entry_ok(e0, s0.rx_bidi, s0.rx_uni));
         }
         if let Some(mut p) = e.send.take() {
