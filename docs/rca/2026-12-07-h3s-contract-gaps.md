@@ -57,6 +57,10 @@ impl. The fixes belong to other owners or need a ruling, so each one is a carryo
   - `v_req_fed` takes `v_state_before`, which is `fresh_state()` for an unknown stream;
   - `peer_rx` allows removal once both parts are terminal.
 
+  - The exec path does the transport's half: `Streams::stream_frame_b` opens the peer streams up to the id once the
+    check passes (streams/recv.rs:1222, `open_to_b`), and `deliver_at_b` resets the fresh sending part and pushes
+    `StopSending` (recv.rs:1114-1123).
+
   No machine-checked counterexample is committed. The catch fires once H3-4's impl is written.
 
 ## 2. Eight `H3ServerApi` methods cannot be implemented over `ConnApi` (C25)
