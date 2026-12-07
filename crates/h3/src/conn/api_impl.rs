@@ -155,6 +155,7 @@ impl H3Api for H3Conn {
         proof {
             lemma_level(*self, stream_id);
             lemma_h3_cost_values();
+            lemma_resp_fields_size(resp@);
             assert(c_resp() * (fields_size(resp_fields(resp@)) + resp@.body.len() + 1) <= c_h3_byte() * (
             fields_size(resp_fields(resp@)) as nat + resp@.body.len() + 1)) by (nonlinear_arith)
                 requires

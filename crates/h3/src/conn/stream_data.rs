@@ -33,7 +33,7 @@ pub(super) open spec fn c_rqk() -> nat {
 
 /// A request-stream path on `d` bytes over a table of height `h`, the lookup aside.
 pub(super) open spec fn x_rq(d: nat, h: nat) -> nat {
-    req_stream::c_rq_byte() * d + c_rqk() + (c_take() + c_join2()) * (h + 1)
+    req_stream::c_rq_byte() * d + c_rqk() + c_take() * (h + 1) + c_join2() * (h + 1)
 }
 
 /// A uni-stream path's constant beside the machine's per-byte cost and the take and put or join: the machine's call
@@ -45,7 +45,7 @@ pub(super) open spec fn c_unk() -> nat {
 /// A uni-stream path on `d` bytes over a table of height `h`: the machine's, one more per byte (the event buffer, at
 /// most `d / 2 + 1` slots, and the settings applied per event), and the take and put or join.
 pub(super) open spec fn x_un(d: nat, h: nat) -> nat {
-    uni_tok::c_uni() * (d + 1) + d + c_unk() + (c_take() + c_join2()) * (h + 1)
+    uni_tok::c_uni() * (d + 1) + d + c_unk() + c_take() * (h + 1) + c_join2() * (h + 1)
 }
 
 /// The cost constants' values.
@@ -74,7 +74,19 @@ pub(super) proof fn lemma_rq_in(d: nat, h: nat)
         c_get() * (h + 1) + 1 + x_rq(d, h) <= x_in(d, h),
 {
     lemma_in_consts();
-    assert(0xA2 * d <= 0x100 * d) by (nonlinear_arith);
+    let h1 = h + 1;
+    assert(c_get() * h1 + c_take() * h1 + c_join2() * h1 == c_map() * h1) by (nonlinear_arith)
+        requires
+            c_get() == 1,
+            c_take() == 44,
+            c_join2() == 13,
+            c_map() == 58,
+    ;
+    assert(req_stream::c_rq_byte() * d <= c_in_byte() * d) by (nonlinear_arith)
+        requires
+            req_stream::c_rq_byte() == 0xA2,
+            c_in_byte() == 0x100,
+    ;
 }
 
 /// The uni path fits an input call: `x_un`.
@@ -83,7 +95,18 @@ pub(super) proof fn lemma_un_in(d: nat, h: nat)
         x_un(d, h) <= x_in(d, h),
 {
     lemma_in_consts();
-    assert(250 * (d + 1) + d <= 0x100 * d + 250) by (nonlinear_arith);
+    let h1 = h + 1;
+    assert(c_take() * h1 + c_join2() * h1 <= c_map() * h1) by (nonlinear_arith)
+        requires
+            c_take() == 44,
+            c_join2() == 13,
+            c_map() == 58,
+    ;
+    assert(uni_tok::c_uni() * (d + 1) + d <= c_in_byte() * d + 250) by (nonlinear_arith)
+        requires
+            uni_tok::c_uni() == 250,
+            c_in_byte() == 0x100,
+    ;
 }
 
 impl H3Conn {
@@ -218,7 +241,7 @@ impl H3Conn {
     #[allow(unused_variables)]
     pub(super) fn request_idle_b(&mut self, id: u64, Ghost(data): Ghost<Seq<u8>>, fin: bool, out: &mut CapVec<Output>, Tracked(bud): Tracked<&mut Budget>)
         requires
-            old(bud).n() >= (c_take() + c_join2()) * (ht(old(self).reqs) + 1) + c_req_drop() + 2,
+            old(bud).n() >= c_take() * (ht(old(self).reqs) + 1) + c_join2() * (ht(old(self).reqs) + 1) + c_req_drop() + 2,
             old(self).wf(),
             !old(self).closed,
             id % 4 == 0,
@@ -228,7 +251,7 @@ impl H3Conn {
             old(out)@.len() + MAX_OUTS <= old(out).cap(),
         ensures
             req_done(*old(self), *final(self), *old(out), *final(out), id, data, fin),
-            old(bud).n() - final(bud).n() <= (c_take() + c_join2()) * (ht(old(self).reqs) + 1) + c_req_drop() + 2,
+            old(bud).n() - final(bud).n() <= c_take() * (ht(old(self).reqs) + 1) + c_join2() * (ht(old(self).reqs) + 1) + c_req_drop() + 2,
     {
         let ghost c0 = *self;
         let ghost m0 = tv(self.reqs);
@@ -360,7 +383,7 @@ impl H3Conn {
     /// until the peer's FIN or reset.
     pub(super) fn request_reject_b(&mut self, id: u64, Ghost(data): Ghost<Seq<u8>>, fin: bool, out: &mut CapVec<Output>, Tracked(bud): Tracked<&mut Budget>)
         requires
-            old(bud).n() >= (c_take() + c_join()) * (ht(old(self).reqs) + 1) + 3,
+            old(bud).n() >= c_take() * (ht(old(self).reqs) + 1) + c_join() * (ht(old(self).reqs) + 1) + 3,
             old(self).wf(),
             !old(self).closed,
             id % 4 == 0,
@@ -371,7 +394,7 @@ impl H3Conn {
             old(out)@.len() + MAX_OUTS <= old(out).cap(),
         ensures
             req_done(*old(self), *final(self), *old(out), *final(out), id, data, fin),
-            old(bud).n() - final(bud).n() <= (c_take() + c_join()) * (ht(old(self).reqs) + 1) + 3,
+            old(bud).n() - final(bud).n() <= c_take() * (ht(old(self).reqs) + 1) + c_join() * (ht(old(self).reqs) + 1) + 3,
     {
         let ghost c0 = *self;
         let ghost o0 = out@;
@@ -744,7 +767,7 @@ impl H3Conn {
     /// the peer's has too.
     pub(super) fn end_send_b(&mut self, id: u64, Tracked(bud): Tracked<&mut Budget>)
         requires
-            old(bud).n() >= (c_take() + c_join2()) * (ht(old(self).reqs) + 1) + c_req_drop() + 2,
+            old(bud).n() >= c_take() * (ht(old(self).reqs) + 1) + c_join2() * (ht(old(self).reqs) + 1) + c_req_drop() + 2,
             old(self).wf(),
             !old(self).closed,
             old(self).req_known(id),
@@ -757,7 +780,7 @@ impl H3Conn {
             final(self).req_known(id) ==> final(self).req_state(id) == Some(
                 ReqState { send_open: false, ..old(self).req_state(id)->0 },
             ),
-            old(bud).n() - final(bud).n() <= (c_take() + c_join2()) * (ht(old(self).reqs) + 1) + c_req_drop() + 2,
+            old(bud).n() - final(bud).n() <= c_take() * (ht(old(self).reqs) + 1) + c_join2() * (ht(old(self).reqs) + 1) + c_req_drop() + 2,
     {
         let ghost c0 = *self;
         let ghost m0 = tv(self.reqs);
@@ -916,7 +939,7 @@ impl H3Conn {
     /// Forgets uni stream `id` (not critical), dropping its machine.
     pub(super) fn reset_uni_b(&mut self, id: u64, Tracked(bud): Tracked<&mut Budget>)
         requires
-            old(bud).n() >= (c_take() + c_join2()) * (ht(old(self).unis) + 1) + uni_tok::c_uni_drop() + 1,
+            old(bud).n() >= c_take() * (ht(old(self).unis) + 1) + c_join2() * (ht(old(self).unis) + 1) + uni_tok::c_uni_drop() + 1,
             old(self).wf(),
             !old(self).closed,
             id % 4 == 2,
@@ -925,7 +948,7 @@ impl H3Conn {
             final(self).wf(),
             *final(self) == (H3Conn { unis: final(self).unis, uset: final(self).uset, ..*old(self) }),
             final(self).uset@ == old(self).uset@.remove(id),
-            old(bud).n() - final(bud).n() <= (c_take() + c_join2()) * (ht(old(self).unis) + 1) + uni_tok::c_uni_drop() + 1,
+            old(bud).n() - final(bud).n() <= c_take() * (ht(old(self).unis) + 1) + c_join2() * (ht(old(self).unis) + 1) + uni_tok::c_uni_drop() + 1,
     {
         let ghost c0 = *self;
         let ghost m0 = tv(self.unis);
@@ -957,7 +980,7 @@ impl H3Conn {
     /// Forgets request stream `id`, dropping its entry; our sending part is reset if still open.
     pub(super) fn reset_req_b(&mut self, id: u64, out: &mut CapVec<Output>, Tracked(bud): Tracked<&mut Budget>)
         requires
-            old(bud).n() >= (c_take() + c_join2()) * (ht(old(self).reqs) + 1) + c_req_drop() + 2,
+            old(bud).n() >= c_take() * (ht(old(self).reqs) + 1) + c_join2() * (ht(old(self).reqs) + 1) + c_req_drop() + 2,
             old(self).wf(),
             !old(self).closed,
             id % 4 == 0,
@@ -974,7 +997,7 @@ impl H3Conn {
             added(old(out)@, final(out)@) == reset_outs(id, old(self).req_state(id)),
             outs_ok(added(old(out)@, final(out)@), false),
             writes_on(added(old(out)@, final(out)@), 3) == Seq::<u8>::empty(),
-            old(bud).n() - final(bud).n() <= (c_take() + c_join2()) * (ht(old(self).reqs) + 1) + c_req_drop() + 2,
+            old(bud).n() - final(bud).n() <= c_take() * (ht(old(self).reqs) + 1) + c_join2() * (ht(old(self).reqs) + 1) + c_req_drop() + 2,
     {
         let ghost c0 = *self;
         let ghost o0 = out@;
@@ -1083,12 +1106,29 @@ impl H3Conn {
             self.close(H3_CLOSED_CRITICAL_STREAM, out);
             // The close's output.
             tick(Tracked(bud), 1);
+            proof {
+                let (o, n) = (*old(self), *self);
+                assert(out.wf() && out.cap() == old(out).cap() && out@.len() <= old(out)@.len() + MAX_OUTS);
+                assert(step(o, n, old(out)@, out@));
+                assert(n.goaways() == o.goaways());
+                assert(frame(o, n, Some(stream_id)));
+                assert(n.peer_max_field_section() == o.peer_max_field_section());
+                assert(!n.req_respondable(stream_id));
+                assert(n.req_hist(stream_id) == o.req_hist(stream_id));
+                assert(n.highest_accepted() == o.highest_accepted());
+                assert(n.uni_seen() == o.uni_seen());
+                assert(old(bud).n() - bud.n() <= x_in(0, ht_of(o, stream_id)));
+            }
             return;
         }
         if stream_id % 4 != 0 {
             // No request stream: request keys are 0 mod 4 (`tbl(reqs, 0)`).
             proof {
                 Self::lemma_idle(*self, out@);
+                lemma_added_refl(out@);
+                assert(!c0.req_known(stream_id));
+                assert(c0.ctrl@ + Seq::<u8>::empty() =~= c0.ctrl@);
+                assert(c0.goaways@.take(c0.goaways@.len() as int) =~= c0.goaways@);
             }
             return;
         }
@@ -1101,8 +1141,50 @@ impl H3Conn {
             Self::lemma_idle(*self, out@);
             assert(c0.ctrl@ + Seq::<u8>::empty() =~= c0.ctrl@);
             assert(c0.goaways@.take(c0.goaways@.len() as int) =~= c0.goaways@);
+            lemma_lvl(ht(c0.reqs) + 1);
+            assert(ht_of(c0, stream_id) == ht(c0.reqs));
+            let (o, n) = (*old(self), *self);
+            assert(step(o, n, old(out)@, out@));
+            assert(frame(o, n, Some(stream_id)));
+            assert(!n.req_respondable(stream_id));
+            assert(n.req_hist(stream_id) == o.req_hist(stream_id));
+            assert(old(bud).n() - bud.n() <= x_in(0, ht_of(o, stream_id)));
+            lemma_added_refl(old(out)@);
+            assert(added(old(out)@, out@) == Seq::<SpecOutput>::empty());
+            assert(!n.closed());
+            assert(n.req_receiving(stream_id) == o.req_receiving(stream_id));
+            assert(n.req_known(stream_id) ==> o.req_known(stream_id) && n.req_state(stream_id) == Some(
+                ReqState { send_open: false, ..o.req_state(stream_id)->0 },
+            ));
+            assert(n.goaways() == o.goaways());
+            assert(n.peer_max_field_section() == o.peer_max_field_section());
+            assert(n.highest_accepted() == o.highest_accepted());
+            assert(n.uni_seen() == o.uni_seen());
+            assert(out.wf() && out.cap() == old(out).cap() && out@.len() <= old(out)@.len() + MAX_OUTS);
         }
     }
+}
+
+/// The table charges per level add up to `c_map()`.
+pub(super) proof fn lemma_lvl(h1: nat)
+    ensures
+        c_get() * h1 + c_take() * h1 + c_join2() * h1 == c_map() * h1,
+        c_take() * h1 + c_join() * h1 <= c_map() * h1,
+{
+    lemma_in_consts();
+    assert(c_get() * h1 + c_take() * h1 + c_join2() * h1 == c_map() * h1) by (nonlinear_arith)
+        requires
+            c_get() == 1,
+            c_take() == 44,
+            c_join2() == 13,
+            c_map() == 58,
+    ;
+    assert(c_take() * h1 + c_join() * h1 <= c_map() * h1) by (nonlinear_arith)
+        requires
+            c_take() == 44,
+            c_join() == 6,
+            c_map() == 58,
+    ;
 }
 
 } // verus!

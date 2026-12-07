@@ -96,6 +96,7 @@ impl H3Conn {
             lemma_ls_nonneg(resp@.headers);
             lemma_in_consts();
         }
+        let ghost b0 = b.n();
         tick(Tracked(b), 1);
         tick(Tracked(b), 1);
         let mut out: CapVec<Output> = CapVec::new(1);
@@ -109,6 +110,10 @@ impl H3Conn {
         proof {
             lemma_tables_open(c0.reqs, c0.unis, c0.rhist@, c0.uhist@, c0.rstate@, c0.uset@);
             lemma_req_get(tv(c0.reqs), c0.rhist@, c0.rstate@, stream_id);
+        }
+        if stream_id % 4 != 0 {
+            // No request stream: request keys are 0 mod 4 (`req_entry_ok`).
+            return (Err(()), out);
         }
         let g = tbl_get_b(&self.reqs, stream_id, Tracked(b));
         let (head, send_open, is_head) = match g {
@@ -131,6 +136,21 @@ impl H3Conn {
         //# invalid based on its current understanding of the peer's settings.
         if !write_response_b(stream_id, resp, self.peer_max, &mut out, Tracked(b)) {
             return (Err(()), out);
+        }
+        proof {
+            assert(ht_of(c0, stream_id) == ht(c0.reqs));
+            assert(b0 - b.n() <= 2 + (ht(c0.reqs) + 1) + 1 + 10 * lines_size(fields_view(resp.headers@)) + 2 + c_wr(
+                fields_size(resp_fields(resp@)) as nat,
+                resp@.body.len(),
+            ));
+            let h1 = ht(c0.reqs) + 1;
+            let fs = fields_size(resp_fields(resp@));
+            assert(c_take() * h1 + c_join2() * h1 == 57 * h1);
+            assert(c_map() * h1 == 58 * h1);
+            assert(resp@.headers == fields_view(resp.headers@));
+            assert(fs == 42 + lines_size(fields_view(resp.headers@)));
+            assert(c_resp() * (fs + resp@.body.len() + 1) == 128 * fs + 128 * resp@.body.len() + 128);
+            assert(b.n() >= c_take() * h1 + c_join2() * h1 + c_req_drop() + 2);
         }
         self.end_send_b(stream_id, Tracked(b));
         proof {

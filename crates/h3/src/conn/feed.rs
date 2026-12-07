@@ -899,9 +899,116 @@ pub(super) fn head_status(h: &SecRequest) -> (r: u16)
     }
 }
 
+/// `deliver_b`'s head: delivered as a Request (`false`, `dlv_inv` carried past it to the rest `tail`), or answered by
+/// the connection (`true`: the outputs are complete, and the head dropped).
+fn dlv_head_b(
+    e: &mut ReqEntry,
+    head: Option<SecRequest>,
+    fin: bool,
+    peer: Option<u64>,
+    Ghost(ev): Ghost<Seq<SpecReqEvent>>,
+    Ghost(tail): Ghost<Seq<SpecReqEvent>>,
+    Ghost(err): Ghost<Option<ReqError>>,
+    Ghost(cx): Ghost<Ctx>,
+    out: &mut CapVec<Output>,
+    Tracked(bud): Tracked<&mut Budget>,
+) -> (r: bool)
+    requires
+        old(bud).n() >= c_dlh(),
+        old(out).wf(),
+        old(out)@.len() + 2 <= old(out).cap(),
+        head matches Some(h) ==> h.wf(),
+        ev == head_ev(head) + tail,
+        cx == (Ctx { fin, peer, send_open: old(e).send_open }),
+        old(e).id % 4 == 0,
+        old(e).stream.wf(),
+        old(e).rx_open,
+    ensures
+        final(e).id == old(e).id,
+        final(e).stream == old(e).stream,
+        final(e).ev == old(e).ev,
+        final(e).trailers == old(e).trailers,
+        extends(old(out)@, final(out)@),
+        req_only(added(old(out)@, final(out)@)),
+        no_close(added(old(out)@, final(out)@)),
+        r ==> req_outs(old(e).id, ev, tr_view(old(e).trailers), err, cx, added(old(out)@, final(out)@)),
+        r ==> ev.len() > 0 && internal_head(ev[0]),
+        !r ==> dlv_inv(old(e).id, ev, tail, tr_view(old(e).trailers), tr_view(old(e).trailers), err, cx, old(out)@, final(out)@),
+        !r ==> forall|i: int| 0 <= i < head_ev(head).len() ==> !internal_head(#[trigger] head_ev(head)[i]),
+        final(e).head == (old(e).head || has_request(added(old(out)@, final(out)@))),
+        final(e).is_head == (old(e).is_head || head_req(added(old(out)@, final(out)@))),
+        r ==> !final(e).rx_open && !final(e).send_open && final(e).fin_seen == (old(e).fin_seen || fin),
+        !r ==> final(e).rx_open && final(e).send_open == old(e).send_open && final(e).fin_seen == old(e).fin_seen,
+        final(out).wf(),
+        final(out).cap() == old(out).cap(),
+        final(out)@.len() <= old(out)@.len() + 2,
+        !r ==> final(out)@.len() <= old(out)@.len() + 1,
+        old(bud).n() - final(bud).n() <= c_dlh(),
+{
+    let ghost id = e.id;
+    let ghost o0 = out@;
+    let ghost tr0 = tr_view(e.trailers);
+    let ghost hv = head_ev(head);
+    proof {
+        lemma_added_refl(o0);
+        assert forall|x: Seq<SpecOutput>| #[trigger]
+            req_outs(id, ev, tr0, err, cx, x) implies req_outs(id, ev, tr0, err, cx, added(o0, out@) + x) by {
+            assert(added(o0, out@) + x =~= x);
+        }
+        assert(!has_request(added(o0, out@)));
+        assert(!head_req(added(o0, out@)));
+    }
+    match head {
+        Some(h) => {
+            let status = head_status(&h);
+            proof {
+                assert(ev[0] == SpecReqEvent::Head(h.head()));
+            }
+            if status != 0 {
+                tick(Tracked(bud), 1);
+                answer_b(e, status, fin, peer, out, Tracked(bud));
+                proof {
+                    lemma_rest_answered(id, ev, ev, tr0, tr0, err, cx, status, o0, o0, out@);
+                }
+                h.discard(Tracked(bud));
+                return true;
+            }
+            e.head = true;
+            let is_hm = h.is_head_method();
+            e.is_head = e.is_head || is_hm;
+            let w = Output::Request { stream_id: e.id, head: h };
+            tick(Tracked(bud), 2);
+            proof {
+                lemma_rest_push(id, ev, ev, tr0, tr0, tr0, err, cx, o0, o0, w);
+                lemma_has_request_push(added(o0, o0), w@);
+                lemma_head_req_push(added(o0, o0), w@);
+                lemma_added_kept(added(o0, o0), added(o0, o0.push(w)));
+            }
+            out.push(w);
+            proof {
+                assert(!internal_head(hv[0]));
+                assert(ev.skip(1) =~= tail);
+            }
+        },
+        None => {
+            proof {
+                assert(ev =~= tail);
+            }
+        },
+    }
+    false
+}
+
+/// `dlv_head_b`'s cost: the head's checks, an answer and the head's drop, or the Request's push.
+#[verifier::inline]
+pub(super) open spec fn c_dlh() -> nat {
+    3 + c_ans() + c_section_drop() + crate::head::c_index_drop()
+}
+
 /// Outputs what one call's `ReqOut` means, in order (its events `ro.events()`): the head (or the connection's own
 /// answer to it, `true`, after which everything else of the call is dropped), the content, the trailers (held), the
 /// end (with the held trailers). Otherwise (`false`) the outputs followed by the error's are `req_outs`. O(1).
+#[verifier::spinoff_prover]
 pub(super) fn deliver_b(
     e: &mut ReqEntry,
     ro: ReqOut,
@@ -949,82 +1056,100 @@ pub(super) fn deliver_b(
         final(out)@.len() <= old(out)@.len() + 3,
         old(bud).n() - final(bud).n() <= c_dlv(),
 {
-    let ghost id = e.id;
+    hide(req_outs);
+    hide(err_outs);
+    hide(dlv_inv);
+    hide(req_only);
+    hide(no_close);
+    hide(has_request);
+    hide(head_req);
     let ghost o0 = out@;
-    let ghost b0 = bud.n();
     let ghost tr0 = tr_view(e.trailers);
     let ghost ev = ro.events();
     let ghost hv = head_ev(ro.head);
     let ghost bv = body_ev(ro.body);
     let ghost tv = tr_ev(ro.trailers);
     let ghost nv = end_ev(ro.end);
+    proof {
+        assert(ev =~= hv + (bv + tv + nv));
+        assert(c_dlh() + 2 * c_section_drop() + 3 <= c_dlv()) by (compute_only);
+    }
     let ReqOut { head, body, trailers, end } = ro;
-    let ghost mut rest = ev;
-    let ghost mut trc = tr0;
-    proof {
-        lemma_added_refl(o0);
-        assert forall|x: Seq<SpecOutput>| #[trigger]
-            req_outs(id, rest, tr0, err, cx, x) implies req_outs(id, ev, tr0, err, cx, added(o0, out@) + x) by {
-            assert(added(o0, out@) + x =~= x);
+    let answered = dlv_head_b(e, head, fin, peer, Ghost(ev), Ghost(bv + tv + nv), Ghost(err), Ghost(cx), out, Tracked(bud));
+    if answered {
+        // The call's content and both trailer sections are dropped.
+        if body.is_some() {
+            tick(Tracked(bud), 1);
         }
-        assert(ev =~= hv + bv + tv + nv);
-        assert(!has_request(added(o0, out@)));
-        assert(!head_req(added(o0, out@)));
+        drop_tr_b(trailers, Tracked(bud));
+        let mut held: Option<Section> = None;
+        core::mem::swap(&mut held, &mut e.trailers);
+        drop_tr_b(held, Tracked(bud));
+        proof {
+            assert(!no_internal(ev));
+        }
+        return true;
     }
-    // The head: delivered, or answered by the connection.
-    match head {
-        Some(h) => {
-            let ghost o1 = out@;
-            let status = head_status(&h);
-            proof {
-                assert(rest[0] == SpecReqEvent::Head(h.head()));
-            }
-            if status != 0 {
-                tick(Tracked(bud), 1);
-                answer_b(e, status, fin, peer, out, Tracked(bud));
-                proof {
-                    lemma_rest_answered(id, ev, rest, tr0, tr0, err, cx, status, o0, o1, out@);
-                    assert(ev[0] == rest[0]);
-                }
-                // The head, the call's content and both trailer sections are dropped.
-                h.discard(Tracked(bud));
-                if body.is_some() {
-                    tick(Tracked(bud), 1);
-                }
-                drop_tr_b(trailers, Tracked(bud));
-                let mut held: Option<Section> = None;
-                core::mem::swap(&mut held, &mut e.trailers);
-                drop_tr_b(held, Tracked(bud));
-                return true;
-            }
-            e.head = true;
-            let is_hm = h.is_head_method();
-            e.is_head = e.is_head || is_hm;
-            let w = Output::Request { stream_id: e.id, head: h };
-            tick(Tracked(bud), 2);
-            proof {
-                lemma_rest_push(id, ev, rest, tr0, tr0, tr0, err, cx, o0, o1, w);
-                lemma_has_request_push(added(o0, o1), w@);
-                lemma_head_req_push(added(o0, o1), w@);
-                lemma_added_kept(added(o0, o1), added(o0, o1.push(w)));
-            }
-            out.push(w);
-            proof {
-                assert(!internal_head(hv[0]));
-                rest = rest.skip(1);
-                assert(rest =~= bv + tv + nv);
-            }
-        },
-        None => {
-            proof {
-                assert(rest =~= bv + tv + nv);
-            }
-        },
-    }
+    dlv_tail_b(e, body, trailers, end, Ghost(o0), Ghost(ev), Ghost(tr0), Ghost(err), Ghost(cx), out, Tracked(bud));
     proof {
-        assert(forall|i: int| 0 <= i < hv.len() ==> !internal_head(#[trigger] hv[i]));
+        assert forall|i: int| 0 <= i < ev.len() implies !internal_head(#[trigger] ev[i]) by {
+            if i < hv.len() {
+                assert(ev[i] == hv[i]);
+            } else {
+                assert(ev[i] == (bv + tv + nv)[i - hv.len()]);
+            }
+        }
     }
+    false
+}
+
+/// `deliver_b`'s content, trailers (held) and end (with the held trailers), after the head: `dlv_inv` carried from the
+/// rest `body_ev + tr_ev + end_ev` to the empty rest. Neither output is a Request.
+fn dlv_tail_b(
+    e: &mut ReqEntry,
+    body: Option<CapVec<u8>>,
+    trailers: Option<Section>,
+    end: bool,
+    Ghost(o0): Ghost<Seq<Output>>,
+    Ghost(ev): Ghost<Seq<SpecReqEvent>>,
+    Ghost(tr0): Ghost<Fields>,
+    Ghost(err): Ghost<Option<ReqError>>,
+    Ghost(cx): Ghost<Ctx>,
+    out: &mut CapVec<Output>,
+    Tracked(bud): Tracked<&mut Budget>,
+)
+    requires
+        old(bud).n() >= c_section_drop() + 2,
+        old(out).wf(),
+        old(out)@.len() + 2 <= old(out).cap(),
+        body matches Some(v) ==> v@.len() > 0,
+        trailers matches Some(t) ==> t.wf(),
+        old(e).trailers matches Some(s) ==> s.wf(),
+        extends(o0, old(out)@),
+        req_only(added(o0, old(out)@)),
+        no_close(added(o0, old(out)@)),
+        dlv_inv(old(e).id, ev, body_ev(body) + tr_ev(trailers) + end_ev(end), tr_view(old(e).trailers), tr0, err, cx, o0, old(out)@),
+    ensures
+        *final(e) == (ReqEntry { trailers: final(e).trailers, ..*old(e) }),
+        extends(o0, final(out)@),
+        req_only(added(o0, final(out)@)),
+        no_close(added(o0, final(out)@)),
+        req_outs(old(e).id, ev, tr0, err, cx, added(o0, final(out)@) + err_outs(old(e).id, err, cx)),
+        has_request(added(o0, final(out)@)) == has_request(added(o0, old(out)@)),
+        head_req(added(o0, final(out)@)) == head_req(added(o0, old(out)@)),
+        final(e).trailers matches Some(s) ==> s.wf() && (old(e).trailers is Some || trailers is Some),
+        final(out).wf(),
+        final(out).cap() == old(out).cap(),
+        final(out)@.len() <= old(out)@.len() + 2,
+        old(bud).n() - final(bud).n() <= c_section_drop() + 2,
+{
+    let ghost id = e.id;
+    let ghost bv = body_ev(body);
+    let ghost tv = tr_ev(trailers);
+    let ghost nv = end_ev(end);
     let ghost oh = out@;
+    let ghost mut rest = bv + tv + nv;
+    let ghost mut trc = tr_view(e.trailers);
     // The content.
     match body {
         Some(v) => {
@@ -1034,7 +1159,7 @@ pub(super) fn deliver_b(
             tick(Tracked(bud), 1);
             proof {
                 assert(rest[0] == SpecReqEvent::BodyBytes(vv));
-                lemma_rest_push(id, ev, rest, tr0, tr0, tr0, err, cx, o0, o1, w);
+                lemma_rest_push(id, ev, rest, trc, trc, tr0, err, cx, o0, o1, w);
                 lemma_has_request_push(added(o0, o1), w@);
                 lemma_head_req_push(added(o0, o1), w@);
                 lemma_added_kept(added(o0, o1), added(o0, o1.push(w)));
@@ -1056,7 +1181,7 @@ pub(super) fn deliver_b(
         Some(t) => {
             proof {
                 assert(rest[0] == SpecReqEvent::Trailers(t@));
-                lemma_rest_trailers(id, ev, rest, tr0, tr0, err, cx, o0, out@, t@);
+                lemma_rest_trailers(id, ev, rest, trc, tr0, err, cx, o0, out@, t@);
                 trc = t@;
             }
             let mut held = Some(t);
@@ -1101,15 +1226,7 @@ pub(super) fn deliver_b(
     proof {
         assert(rest =~= Seq::<SpecReqEvent>::empty());
         assert(req_outs(id, rest, trc, err, cx, err_outs(id, err, cx)));
-        assert forall|i: int| 0 <= i < ev.len() implies !internal_head(#[trigger] ev[i]) by {
-            if i < hv.len() {
-                assert(ev[i] == hv[i]);
-            } else {
-                assert(ev[i] == (bv + tv + nv)[i - hv.len()]);
-            }
-        }
     }
-    false
 }
 
 /// Feeds `data` (and the FIN when `fin`) to the request machine of `e` and outputs what its events and error mean.
