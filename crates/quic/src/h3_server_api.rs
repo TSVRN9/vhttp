@@ -962,6 +962,8 @@ pub proof fn sat_h3s_send_response(c: SpecConn, id: u64, resp: SpecResponse, fin
     let p = SpecPending { id, data: Seq::empty(), off: 0, fin: false };
     let r = SpecH3Server { pending: seq![p], ..h3s_around(c) };
     assert(r.pending.drop_last() =~= Seq::<SpecPending>::empty());
+    reveal_with_fuel(h3s_pending_bytes, 2);
+    assert(h3s_pending_bytes(Seq::<SpecPending>::empty()) == 0);
     r
 }
 
@@ -979,6 +981,8 @@ pub proof fn sat_h3s_send_body(c: SpecConn, id: u64, data: Seq<u8>, fin: bool) -
     let p = SpecPending { id, data: Seq::empty(), off: 0, fin: false };
     let r = SpecH3Server { pending: seq![p], ..h3s_around(c) };
     assert(r.pending.drop_last() =~= Seq::<SpecPending>::empty());
+    reveal_with_fuel(h3s_pending_bytes, 2);
+    assert(h3s_pending_bytes(Seq::<SpecPending>::empty()) == 0);
     r
 }
 

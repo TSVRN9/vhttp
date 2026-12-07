@@ -115,6 +115,11 @@ pub open spec fn h3s_step_send_response(
     &&& new.reset_ids == old.reset_ids
 }
 
+/// `a` is the output of the first `n` bytes of `data` as one body piece, FIN with the last.
+pub open spec fn h3s_body_piece(a: Seq<SpecOutput>, id: u64, data: Seq<u8>, fin: bool, n: usize) -> bool {
+    body_piece_outs(a, id, data.take(n as int), fin && n == data.len())
+}
+
 /// `send_body` (ruling H34-R5, as quiche's `send_body` and quinn's `write`): at most `H3S_BODY_CHUNK` bytes of `data`
 /// are taken, and their count returned; h3 is given those bytes, with FIN only if they are all of `data` (`fin`); a
 /// refusal logs nothing. Refused `Busy` (h3 not called) while earlier output waits, as `send_response`. Hand-written:
@@ -138,7 +143,7 @@ pub open spec fn h3s_step_send_body(
     &&& old.v_idle_spec() == !(r is Err && r->Err_0 == SendError::Busy)
     // h3's piece is what was logged: the bytes taken, FIN with the last; a refusal logs nothing.
     &&& r is Ok ==> r->Ok_0 == h3s_body_taken(data.len()) && exists|a: Seq<SpecOutput>|
-        #[trigger] body_piece_outs(a, id, data.take(r->Ok_0 as int), fin && r->Ok_0 == data.len())
+        #[trigger] h3s_body_piece(a, id, data, fin, r->Ok_0)
             && forall|j: u64| #[trigger] new.v_emitted(j) == old.v_emitted(j) + writes_on(a, j)
     &&& r is Err ==> forall|j: u64| #[trigger] new.v_emitted(j) == old.v_emitted(j)
     &&& new.v_conn_spec().v_crypto_kept(old.v_conn_spec())
