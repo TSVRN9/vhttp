@@ -154,6 +154,7 @@ fn zeros() -> (r: [u8; 32])
 
 /// RFC 8446 §6's "forget" for a 32-byte secret: every byte overwritten with zero before the buffer is dropped (tr-43).
 /// That the zeros survive the optimiser (a dead store before a drop) is the CPU/compiler premise, not stated here.
+#[ct::secret(a)]
 pub fn wipe32(a: &mut [u8; 32])
     ensures
         final(a)@ == zeros32(),

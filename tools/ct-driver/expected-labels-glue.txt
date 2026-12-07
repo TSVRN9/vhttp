@@ -28,6 +28,7 @@ tls checked tls::schedule::finished_key secret=base ret=s
 tls checked tls::schedule::handshake_secrets secret=ecdhe ret=s
 tls checked tls::schedule::master_secret secret=hs ret=s
 tls checked tls::schedule::verify_data secret=base ret=s
+tls checked tls::schedule::wipe32 secret=a ret=p
 tls checked tls::schedule::zeros secret= ret=p
 quictls checked crypto::bytes::copy_at secret=dst,src ret=p
 quictls checked crypto::hkdf::copy_t secret=buf,t ret=p
