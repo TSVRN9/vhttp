@@ -41,3 +41,9 @@ types, so no `D` line is left (the gate itself unchanged). ct-binary.sh is in ve
   units define no `crypto::` symbol); the digest diff remains for `--update`. Bisect (each a Recipe build of the
   commit): 36fd209, b63ad33, 9191c98 and bb95a4e `ok (144 fns)`; 7e8b451 and d392b7f fail with the 2 `D` lines and
   nothing else.
+- **Defect 3, a doc overclaim found by the read (C1)**: `crates/shell/src/load/big.rs`'s module doc (F-SHL) said
+  "Each fn's control flow depends only on its inputs' lengths". `is_one` returns at the first nonzero octet, `eqv`
+  short-circuits, and `sub_w`'s borrow is an `if` on the octets; the callers in `load::pratt` branch on values derived
+  from the secret primes (carryover sc-load-ct). Escape: nothing checks a module doc's CT claim, and shell had no CT
+  root. Class: C1, a stated property no gate checks. Fix: the doc states what holds now and cites sc-load-ct. Catch:
+  sc-load-ct's close, load's key checks as ct-check roots (fill SH-CT); the doc claim then rests on that proof.
