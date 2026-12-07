@@ -33,7 +33,7 @@ impl Recovery {
             old(b).n() >= c_pop() * 22 + 1,
         ensures
             final(self).wf_r(),
-            final(self).v() == (SpecRecovery { teardown: (old(self).v().teardown - 1) as nat, ..old(self).v() }),
+            final(self).v() == (SpecRecovery { teardown: (old(self).v().teardown - 1) as nat, ..pump_skip(old(self).v()) }),
             old(b).n() - final(b).n() <= c_pop() * 22 + 1,
     {
         tick(Tracked(b), 1);
@@ -61,12 +61,18 @@ impl Recovery {
             self.td1 = t2;
         }
         proof {
+            lemma_tree_len(old(self).td0);
+            lemma_tree_len(old(self).td1);
+            old(self).lemma_wf_r();
+            assert(old(self).v().teardown > 0);
+        }
+        // R7: the node leaves `records_total`.
+        self.records_total = self.records_total - 1;
+        proof {
             let o = old(self).v();
             assert(self.v().space_bytes =~= o.space_bytes);
             assert(self.backlog_v() =~= old(self).backlog_v());
-            assert(self.v() == (SpecRecovery { teardown: (o.teardown - 1) as nat, ..o }));
-            lemma_tree_len(old(self).td0);
-            lemma_tree_len(old(self).td1);
+            assert(self.v() == (SpecRecovery { teardown: (o.teardown - 1) as nat, ..pump_skip(o) }));
             assert(o.teardown > 0);
             lemma_pres_pump(o, self.v(), 0, 0);
             assert forall|j: int| 0 <= j < self.len implies #[trigger] bwf(self.at(j)) by {
@@ -350,7 +356,7 @@ impl Recovery {
             bv == bview(old.at(0)),
             r == bv.records[bv.next as int],
             live == (bv.gen == old.space_gen[bv.space as int]),
-            Self::front_common(old, new, if live { pump_account(old.v(), bv, r, now) } else { old.v() }),
+            Self::front_common(old, new, if live { pump_account(old.v(), bv, r, now) } else { pump_skip(old.v()) }),
             new.slots@ == s2,
             new.head == old.head,
             new.len == old.len,
@@ -360,7 +366,7 @@ impl Recovery {
             bview(fb2) == (SpecRecBatch { next: bv.next + 1, ..bv }),
             distinct(s2, old.n as nat),
             ({
-                let mid = if live { pump_account(old.v(), bv, r, now) } else { old.v() };
+                let mid = if live { pump_account(old.v(), bv, r, now) } else { pump_skip(old.v()) };
                 &&& smap(s2, old.n as nat, f_cc()) == mid.cc
                 &&& smap(s2, old.n as nat, f_rtt()) == mid.rtt
                 &&& forall|k: int| 0 <= k < 3 ==> #[trigger] smap(s2, old.n as nat, f_sb(k)) == mid.space_bytes[k]
@@ -371,7 +377,7 @@ impl Recovery {
             rec_step_pump(old.v(), new.v(), mad, now),
     {
         let o = old.v();
-        let mid = if live { pump_account(o, bv, r, now) } else { o };
+        let mid = if live { pump_account(o, bv, r, now) } else { pump_skip(o) };
         let b2 = SpecRecBatch { next: bv.next + 1, ..bv };
         Self::lemma_ring_front(old, new, fb2);
         assert(o.backlog[0] == bv);
@@ -432,7 +438,7 @@ impl Recovery {
             r == bv.records[bv.next as int],
             bv.next + 1 == bv.records.len(),
             live == (bv.gen == old.space_gen[bv.space as int]),
-            Self::front_common(old, new, if live { pump_account(old.v(), bv, r, now) } else { old.v() }),
+            Self::front_common(old, new, if live { pump_account(old.v(), bv, r, now) } else { pump_skip(old.v()) }),
             new.head == (old.head + 1) % (FIFO_CAP as int),
             new.len == old.len - 1,
             new.lost_n@ == if live && bv.lost {
@@ -448,7 +454,7 @@ impl Recovery {
             s2.len() == 4,
             s3.len() == 4,
             ({
-                let mid = if live { pump_account(old.v(), bv, r, now) } else { old.v() };
+                let mid = if live { pump_account(old.v(), bv, r, now) } else { pump_skip(old.v()) };
                 &&& smap(s2, old.n as nat, f_cc()) == mid.cc
                 &&& smap(s2, old.n as nat, f_rtt()) == mid.rtt
                 &&& forall|k: int| 0 <= k < 3 ==> #[trigger] smap(s2, old.n as nat, f_sb(k)) == mid.space_bytes[k]
@@ -481,7 +487,7 @@ impl Recovery {
             rec_step_pump(old.v(), new.v(), mad, now),
     {
         let o = old.v();
-        let mid = if live { pump_account(o, bv, r, now) } else { o };
+        let mid = if live { pump_account(o, bv, r, now) } else { pump_skip(o) };
         let n = old.n as nat;
         let done = SpecRecovery { backlog: o.backlog.skip(1), ..mid };
         let x = new.fifo@[old.head as int];
@@ -578,6 +584,12 @@ impl Recovery {
                 lemma_front_live(o);
             }
             self.account(i, &rec, lost, now, Ghost(o), Ghost(bv), Ghost(r), Tracked(b));
+        } else {
+            proof {
+                lemma_front_stale(o);
+            }
+            // R7: the stale record leaves `records_total`.
+            self.records_total = self.records_total - 1;
         }
         let ghost s1 = self.slots@;
         fold_all(
@@ -884,7 +896,7 @@ impl Recovery {
             s2.len() == 4,
         ensures
             ({
-                let mid = if live { pump_account(old.v(), bv, r, now) } else { old.v() };
+                let mid = if live { pump_account(old.v(), bv, r, now) } else { pump_skip(old.v()) };
                 &&& smap(s2, old.n as nat, f_cc()) == mid.cc
                 &&& smap(s2, old.n as nat, f_rtt()) == mid.rtt
                 &&& forall|k: int| 0 <= k < 3 ==> #[trigger] smap(s2, old.n as nat, f_sb(k)) == mid.space_bytes[k]

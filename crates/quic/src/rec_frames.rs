@@ -1,0 +1,200 @@
+//! D19 (QC-6): a sent packet's frames as the record's descriptors (`RecFrame`), the ones `on_acked_frame` and
+//! `on_lost_frame` act on. STREAM and CRYPTO keep only their offsets and length (RFC 9000 §13.3: lost data is resent
+//! from the stream's own buffer); PADDING, PING, ACK, PATH_CHALLENGE, PATH_RESPONSE and CONNECTION_CLOSE carry nothing
+//! to repair (§13.3: ACK and PATH_* are not retransmitted as such; CONNECTION_CLOSE is resent by the close state).
+use vstd::prelude::*;
+
+use crate::frame::*;
+use crate::sent::{RecFrame, MAX_REC_FRAMES};
+use byteq::budget::{tick, Budget};
+use byteq::capvec::CapVec;
+
+verus! {
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-13.3
+//# Instead, the information that might be carried in frames is
+//# sent again in new frames as needed.
+/// A frame's descriptor, if it is one a loss or acknowledgment acts on.
+pub open spec fn desc_spec(f: SpecFrame) -> Option<RecFrame> {
+    match f {
+        SpecFrame::Stream { stream_id, offset, data, fin } => Some(
+            RecFrame::Stream { id: stream_id, off: offset, len: data.len() as u16, fin },
+        ),
+        SpecFrame::Crypto { offset, data } => Some(RecFrame::Crypto { off: offset, len: data.len() as u16 }),
+        SpecFrame::NewConnectionId { seq, .. } => Some(RecFrame::NewConnectionId { seq }),
+        SpecFrame::ResetStream { stream_id, error_code, final_size } => Some(
+            RecFrame::ResetStream { id: stream_id, code: error_code, final_size },
+        ),
+        SpecFrame::StopSending { stream_id, error_code } => Some(RecFrame::StopSending { id: stream_id, code: error_code }),
+        SpecFrame::MaxData(m) => Some(RecFrame::MaxData(m)),
+        SpecFrame::MaxStreamData { stream_id, max } => Some(RecFrame::MaxStreamData { id: stream_id, max }),
+        SpecFrame::MaxStreams { bidi, max } => Some(RecFrame::MaxStreams { bidi, max }),
+        SpecFrame::DataBlocked(m) => Some(RecFrame::DataBlocked(m)),
+        SpecFrame::StreamDataBlocked { stream_id, max } => Some(RecFrame::StreamDataBlocked { id: stream_id, max }),
+        SpecFrame::StreamsBlocked { bidi, max } => Some(RecFrame::StreamsBlocked { bidi, max }),
+        SpecFrame::RetireConnectionId(s) => Some(RecFrame::RetireConnectionId(s)),
+        SpecFrame::HandshakeDone => Some(RecFrame::HandshakeDone),
+        _ => None,
+    }
+}
+
+/// The descriptors of `fs`, in order.
+pub open spec fn descs(fs: Seq<SpecFrame>) -> Seq<RecFrame>
+    decreases fs.len(),
+{
+    if fs.len() == 0 {
+        Seq::empty()
+    } else {
+        let d = descs(fs.drop_last());
+        match desc_spec(fs.last()) {
+            Some(x) => d.push(x),
+            None => d,
+        }
+    }
+}
+
+/// A frame's data fits a descriptor's 16-bit length.
+pub open spec fn frame_fits(f: SpecFrame) -> bool {
+    match f {
+        SpecFrame::Stream { data, .. } => data.len() <= u16::MAX,
+        SpecFrame::Crypto { data, .. } => data.len() <= u16::MAX,
+        _ => true,
+    }
+}
+
+/// The cost of `record_frames_b` on `n` frames: two passes, and the buffer (`CapVec::new`, R8: `c + 1`).
+pub open spec fn c_rec_frames(n: nat) -> nat {
+    (2 * n + MAX_REC_FRAMES + 3) as nat
+}
+
+pub proof fn lemma_descs_len(fs: Seq<SpecFrame>)
+    ensures
+        descs(fs).len() <= fs.len(),
+    decreases fs.len(),
+{
+    if fs.len() > 0 {
+        lemma_descs_len(fs.drop_last());
+    }
+}
+
+fn desc_of(f: &Frame) -> (r: Option<RecFrame>)
+    requires
+        frame_fits(f@),
+    ensures
+        r == desc_spec(f@),
+{
+    match f {
+        Frame::Stream { stream_id, offset, data, fin } => Some(
+            RecFrame::Stream { id: *stream_id, off: *offset, len: data.len() as u16, fin: *fin },
+        ),
+        Frame::Crypto { offset, data } => Some(RecFrame::Crypto { off: *offset, len: data.len() as u16 }),
+        Frame::NewConnectionId { seq, .. } => Some(RecFrame::NewConnectionId { seq: *seq }),
+        Frame::ResetStream { stream_id, error_code, final_size } => Some(
+            RecFrame::ResetStream { id: *stream_id, code: *error_code, final_size: *final_size },
+        ),
+        Frame::StopSending { stream_id, error_code } => Some(RecFrame::StopSending { id: *stream_id, code: *error_code }),
+        Frame::MaxData(m) => Some(RecFrame::MaxData(*m)),
+        Frame::MaxStreamData { stream_id, max } => Some(RecFrame::MaxStreamData { id: *stream_id, max: *max }),
+        Frame::MaxStreams { bidi, max } => Some(RecFrame::MaxStreams { bidi: *bidi, max: *max }),
+        Frame::DataBlocked(m) => Some(RecFrame::DataBlocked(*m)),
+        Frame::StreamDataBlocked { stream_id, max } => Some(RecFrame::StreamDataBlocked { id: *stream_id, max: *max }),
+        Frame::StreamsBlocked { bidi, max } => Some(RecFrame::StreamsBlocked { bidi: *bidi, max: *max }),
+        Frame::RetireConnectionId(s) => Some(RecFrame::RetireConnectionId(*s)),
+        Frame::HandshakeDone => Some(RecFrame::HandshakeDone),
+        _ => None,
+    }
+}
+
+/// D19: a packet's frames as an exact buffer of descriptors (`SentRecord::rec_ok`), in O(frames).
+pub fn record_frames_b(fs: &[Frame], Tracked(b): Tracked<&mut Budget>) -> (r: CapVec<RecFrame>)
+    requires
+        fs@.len() <= 0x1_0000,
+        forall|i: int| 0 <= i < fs@.len() ==> frame_fits(#[trigger] fs@[i]@),
+        descs(fs@.map_values(|f: Frame| f@)).len() <= MAX_REC_FRAMES,
+        old(b).n() >= c_rec_frames(fs@.len()),
+    ensures
+        r.wf(),
+        r@ == descs(fs@.map_values(|f: Frame| f@)),
+        r.cap() == r@.len(),
+        old(b).n() - final(b).n() <= c_rec_frames(fs@.len()),
+{
+    let ghost vs = fs@.map_values(|f: Frame| f@);
+    let ghost n0 = b.n();
+    let mut n: usize = 0;
+    let mut i: usize = 0;
+    while i < fs.len()
+        invariant
+            i <= fs@.len() <= 0x1_0000,
+            vs == fs@.map_values(|f: Frame| f@),
+            forall|x: int| 0 <= x < fs@.len() ==> frame_fits(#[trigger] fs@[x]@),
+            n == descs(vs.take(i as int)).len(),
+            n <= i,
+            n0 - b.n() == i,
+            n0 >= c_rec_frames(fs@.len()),
+        decreases fs@.len() - i,
+    {
+        tick(Tracked(b), 1);
+        proof {
+            assert(vs.take(i + 1).drop_last() =~= vs.take(i as int));
+            assert(vs.take(i + 1).last() == fs@[i as int]@);
+        }
+        if desc_of(&fs[i]).is_some() {
+            n = n + 1;
+        }
+        i = i + 1;
+    }
+    proof {
+        assert(vs.take(fs@.len() as int) =~= vs);
+    }
+    tick(Tracked(b), (MAX_REC_FRAMES + 1) as u64);
+    let mut r = CapVec::new(n);
+    let mut j: usize = 0;
+    while j < fs.len()
+        invariant
+            j <= fs@.len() <= 0x1_0000,
+            vs == fs@.map_values(|f: Frame| f@),
+            forall|x: int| 0 <= x < fs@.len() ==> frame_fits(#[trigger] fs@[x]@),
+            n == descs(vs).len(),
+            n <= MAX_REC_FRAMES,
+            r.wf(),
+            r.cap() == n,
+            r@ == descs(vs.take(j as int)),
+            n0 - b.n() == fs@.len() + MAX_REC_FRAMES + 1 + j,
+            n0 >= c_rec_frames(fs@.len()),
+        decreases fs@.len() - j,
+    {
+        tick(Tracked(b), 1);
+        proof {
+            assert(vs.take(j + 1).drop_last() =~= vs.take(j as int));
+            assert(vs.take(j + 1).last() == fs@[j as int]@);
+            lemma_descs_prefix(vs, j as int + 1);
+        }
+        match desc_of(&fs[j]) {
+            Some(x) => r.push(x),
+            None => {},
+        }
+        j = j + 1;
+    }
+    proof {
+        assert(vs.take(fs@.len() as int) =~= vs);
+    }
+    r
+}
+
+/// A prefix's descriptors are no more than the whole's.
+pub proof fn lemma_descs_prefix(fs: Seq<SpecFrame>, k: int)
+    requires
+        0 <= k <= fs.len(),
+    ensures
+        descs(fs.take(k)).len() <= descs(fs).len(),
+    decreases fs.len(),
+{
+    if k < fs.len() {
+        assert(fs.drop_last().take(k) =~= fs.take(k));
+        lemma_descs_prefix(fs.drop_last(), k);
+    } else {
+        assert(fs.take(k) =~= fs);
+    }
+}
+
+} // verus!

@@ -78,7 +78,6 @@ impl Recovery {
     )
         requires
             old(self).wf_r(),
-            old(self).v().backlog.len() < MAX_RECORDS,
             0 < recs@.len(),
             recs@.len() == seq(tree).len(),
             forall|i: int| 0 <= i < recs@.len() ==> rec_matches(#[trigger] seq(tree)[i].1, recs@[i]),
@@ -106,6 +105,7 @@ impl Recovery {
             lemma_rec_cost_values();
             let o = old(self).v();
             assert(o.space_count[sp(k)] <= o.records_total);
+            lemma_push_room(o, k, recs@.len());
             assert(bwf(Batch { tree, space: sp(k) as usize, gen: o.space_gen[sp(k)], lost, recs, next: Ghost(0) })) by {
                 assert forall|j: int| 0 <= j < seq(tree).len() implies rec_matches(#[trigger] seq(tree)[j].1, recs@[0 + j]) by {}
             }
@@ -331,7 +331,7 @@ impl Recovery {
             self.slots[j] = x;
             j = j + 1;
         }
-        self.records_total = self.records_total - self.space_count[i];
+        // R7: `records_total` keeps the space's records until `pump_step` frees them.
         self.space_count[i] = 0;
         self.space_gen[i] = self.space_gen[i] + 1;
         self.lost_n[i] = 0;
@@ -376,7 +376,7 @@ impl Recovery {
             new.mark_next@ == old.mark_next@.update(sp(k), false),
             new.space_count@ == old.space_count@.update(sp(k), 0),
             new.space_gen@ == old.space_gen@.update(sp(k), (old.space_gen[sp(k)] + 1) as u32),
-            new.records_total == old.records_total - old.space_count[sp(k)],
+            new.records_total == old.records_total,
             new.lost_n@ == old.lost_n@.update(sp(k), 0),
             new.fifo == old.fifo,
             new.head == old.head,

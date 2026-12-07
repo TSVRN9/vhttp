@@ -10,6 +10,7 @@ use crate::conn::later;
 use crate::datagram::PathId;
 use crate::payload::PacketKind;
 use crate::route::{SpecRoute, SpecTable};
+use crate::sent::RecFrame;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::route::rfc_route;
 
@@ -52,7 +53,9 @@ pub struct SpecPathCc {
 
 /// One sent-packet record (wt-6 D4): packet number, send time, path, exact on-wire size, ack-eliciting; the slot epoch
 /// it was sent in (D13), whether it is a path datagram (OD6: its loss is no congestion signal) and whether an
-/// acknowledged range lies just below it (D8, D10: it starts a new persistent-congestion run).
+/// acknowledged range lies just below it (D8, D10: it starts a new persistent-congestion run), and its frame
+/// descriptors (D19; ruling R6, coordinator 2026-12-06: the connection's piece accounting, D10 (b), reads the frames of
+/// the records the backlog holds).
 pub struct SpecRecord {
     pub pn: u64,
     pub time: u64,
@@ -62,6 +65,7 @@ pub struct SpecRecord {
     pub epoch: u32,
     pub path_datagram: bool,
     pub acked_before: bool,
+    pub frames: Seq<RecFrame>,
 }
 
 /// One batch of the recovery backlog (wt-6 D6, D18): records detected acknowledged or lost in an input call, of space
