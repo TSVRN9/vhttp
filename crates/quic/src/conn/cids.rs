@@ -1572,7 +1572,7 @@ impl Connection {
             },
             old(self).routing_kept(*final(self), k, f@),
     {
-        proof { reveal(parts::wf_pieces); reveal(parts::wf_streams); reveal(parts::wf_dcids); reveal(parts::wf_parts); }
+        proof { reveal(parts::wf_pieces); reveal(parts::wf_streams); reveal(parts::wf_parts); }
         proof {
             Connection::lemma_report_held(*old(self), k, f@);
         }
@@ -1601,7 +1601,17 @@ impl Connection {
                 }
             },
             Frame::NewConnectionId { seq, .. } => self.local_cids.on_frame_lost(*seq),
-            Frame::RetireConnectionId(s) => self.peer_cids.retire_lost(*s),
+            Frame::RetireConnectionId(s) => {
+                let ghost c = *self;
+                self.peer_cids.retire_lost(*s);
+                // Split for the rlimit (QC-6a1): `wf_dcids` opened only where `peer_cids` moves.
+                proof {
+                    assert(self.wf_dcids()) by {
+                        reveal(parts::wf_dcids);
+                        assert(c.wf_dcids());
+                    }
+                }
+            },
             _ => {},
         }
         proof {

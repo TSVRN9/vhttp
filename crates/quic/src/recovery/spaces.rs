@@ -15,8 +15,10 @@ use crate::api_spec::conn_api::*;
 use crate::datagram::{PathId, MAX_DATAGRAM};
 use crate::payload::PacketKind;
 use crate::rec_link::*;
-use crate::sent::SentRecord;
+use crate::sent::{RecFrame, SentRecord};
 use crate::sent_store::*;
+use crate::streams::PieceKey;
+use vstd::multiset::Multiset;
 use byteq::avl::Tree;
 #[cfg(verus_keep_ghost)]
 use byteq::avl::{lemma_seq_node, seq, wf as avl_wf};
@@ -171,6 +173,99 @@ pub open spec fn loss_time_of(s: SentStore, delay: u64) -> Option<u64> {
     } else {
         None
     }
+}
+
+// =====================================================================================================================
+// The pieces the records hold (D10 (b), D15, D19): what the connection's `pieces_ok` counts beside its old records
+// =====================================================================================================================
+
+/// A descriptor's piece: CRYPTO and STREAM descriptors with data have one, keyed by their target, as `piece_of` keys
+/// the frame the descriptor was made from (`desc_spec`).
+pub open spec fn desc_piece(d: RecFrame) -> Option<PieceKey> {
+    match d {
+        RecFrame::Crypto { off, len } => if len > 0 {
+            Some((None, crate::streams::span(off, len as nat)))
+        } else {
+            None
+        },
+        RecFrame::Stream { id, off, len, .. } => if len > 0 {
+            Some((Some(id), crate::streams::span(off, len as nat)))
+        } else {
+            None
+        },
+        _ => None,
+    }
+}
+
+pub open spec fn desc_ms(d: RecFrame) -> Multiset<PieceKey> {
+    match desc_piece(d) {
+        Some(k) => Multiset::singleton(k),
+        None => Multiset::empty(),
+    }
+}
+
+/// The pieces of descriptors `ds`, counted.
+#[verifier::opaque]
+pub open spec fn desc_pieces(ds: Seq<RecFrame>) -> Multiset<PieceKey>
+    decreases ds.len(),
+{
+    if ds.len() == 0 {
+        Multiset::empty()
+    } else {
+        desc_pieces(ds.drop_last()).add(desc_ms(ds.last()))
+    }
+}
+
+/// The pieces of records `rs`' descriptors, counted.
+#[verifier::opaque]
+pub open spec fn recs_pieces(rs: Seq<SpecRecord>) -> Multiset<PieceKey>
+    decreases rs.len(),
+{
+    if rs.len() == 0 {
+        Multiset::empty()
+    } else {
+        recs_pieces(rs.drop_last()).add(desc_pieces(rs.last().frames))
+    }
+}
+
+/// The pieces of the unprocessed records of space `i`'s live batches.
+#[verifier::opaque]
+pub open spec fn bl_pieces_s(s: Seq<SpecRecBatch>, gens: Seq<u32>, i: nat) -> Multiset<PieceKey>
+    decreases s.len(),
+{
+    if s.len() == 0 {
+        Multiset::empty()
+    } else {
+        bl_pieces_s(s.drop_last(), gens, i).add(
+            if bl_live(s.last(), gens, i) {
+                recs_pieces(left_of(s.last()))
+            } else {
+                Multiset::empty()
+            },
+        )
+    }
+}
+
+/// A frame's descriptor keys the piece the frame does (`desc_spec`, `piece_of`): the pieces the stores hold are the
+/// pieces of the frames the records were made from.
+pub proof fn lemma_desc_piece(f: crate::frame::SpecFrame)
+    requires
+        crate::rec_frames::frame_fits(f),
+    ensures
+        crate::rec_frames::desc_spec(f) matches Some(d) ==> desc_piece(d) == crate::streams::piece_of(f),
+        crate::rec_frames::desc_spec(f) is None ==> crate::streams::piece_of(f) is None,
+{
+}
+
+proof fn lemma_desc_pieces_empty()
+    ensures
+        desc_pieces(Seq::<RecFrame>::empty()) == Multiset::<PieceKey>::empty(),
+        recs_pieces(Seq::<SpecRecord>::empty()) == Multiset::<PieceKey>::empty(),
+        forall|gens: Seq<u32>, i: nat| bl_pieces_s(Seq::<SpecRecBatch>::empty(), gens, i) == Multiset::<PieceKey>::empty(),
+{
+    reveal(desc_pieces);
+    reveal(recs_pieces);
+    reveal(bl_pieces_s);
 }
 
 // =====================================================================================================================
@@ -738,24 +833,20 @@ impl RecSpaces {
         forall|k2: PacketKind| sp(k2) != sp(k) ==> #[trigger] self.store(k2) == o.store(k2)
     }
 
-    /// RFC 9000 §12.3: space `k`'s next packet number, as `SentStore::take_pn`.
-    pub fn take_pn(&mut self, k: PacketKind) -> (r: Option<u64>)
+    /// RFC 9000 §12.3: packet number `n` of space `k`, which the connection's one allocator just handed out, as the
+    /// store's last taken (`SentStore::take_pn_at`, ruling QC6A1-R1).
+    pub fn take_pn_at(&mut self, k: PacketKind, n: u64)
         requires
             old(self).wf(),
+            old(self).store(k).next_pn_spec() <= n < crate::codes::PN_MAX,
         ensures
             final(self).wf(),
             final(self).view() == old(self).view(),
             final(self).clock() == old(self).clock(),
             final(self).others_same(*old(self), k),
-            (r is Some) == (old(self).store(k).next_pn_spec() < crate::codes::PN_MAX),
-            r matches Some(n) ==> {
-                &&& n == old(self).store(k).next_pn_spec()
-                &&& final(self).store(k).next_pn_spec() == n + 1
-                &&& final(self).store(k).issued() == old(self).store(k).issued().insert(n)
-                &&& forall|i: int| 0 <= i < final(self).store(k).ents().len() ==> (#[trigger] final(self).store(k).ents()[i]).0 < n
-            },
-            r is None ==> final(self).store(k).next_pn_spec() == old(self).store(k).next_pn_spec(),
-            r is None ==> final(self).store(k).issued() == old(self).store(k).issued(),
+            final(self).store(k).next_pn_spec() == n + 1,
+            forall|p: u64| #[trigger] final(self).store(k).issued().contains(p) <==> p <= n,
+            forall|i: int| 0 <= i < final(self).store(k).ents().len() ==> (#[trigger] final(self).store(k).ents()[i]).0 < n,
             final(self).store(k).ents() == old(self).store(k).ents(),
             final(self).store(k).largest_acked_spec() == old(self).store(k).largest_acked_spec(),
             final(self).store(k).mark_next_spec() == old(self).store(k).mark_next_spec(),
@@ -767,11 +858,11 @@ impl RecSpaces {
                 assert(ent_ok(self.store(k).ents()[i], self.store(k).next_pn_spec(), self.store(k).t_last_spec()));
             }
         }
-        let r = match k {
-            PacketKind::Initial => self.st_i.take_pn(),
-            PacketKind::Handshake => self.st_h.take_pn(),
-            PacketKind::OneRtt => self.st_1.take_pn(),
-        };
+        match k {
+            PacketKind::Initial => self.st_i.take_pn_at(n),
+            PacketKind::Handshake => self.st_h.take_pn_at(n),
+            PacketKind::OneRtt => self.st_1.take_pn_at(n),
+        }
         proof {
             match k {
                 PacketKind::Initial => {},
@@ -779,7 +870,6 @@ impl RecSpaces {
                 PacketKind::OneRtt => {},
             }
         }
-        r
     }
 
     /// D4, D10: in-flight packet `p` of space `k` sent (`probe`: on a PTO, §7.5), with its packet number just taken.
@@ -1135,6 +1225,27 @@ impl RecSpaces {
             lemma_acct_kept(v, w, PacketKind::Initial, recs_view(self.st_i.ents()), self.clock@);
             lemma_acct_kept(v, w, PacketKind::Handshake, recs_view(self.st_h.ents()), self.clock@);
             lemma_acct_kept(v, w, PacketKind::OneRtt, recs_view(self.st_1.ents()), self.clock@);
+        }
+    }
+
+    /// Space `k`'s pieces in flight held here: its store's records' and its live batches' unprocessed records'.
+    pub closed spec fn pieces(&self, k: PacketKind) -> Multiset<PieceKey> {
+        recs_pieces(recs_view(self.store(k).ents())).add(bl_pieces_s(self.rec.v().backlog, self.rec.v().space_gen, sp(k) as nat))
+    }
+
+    /// A fresh state (empty stores, empty backlog) holds no piece.
+    pub proof fn lemma_pieces_fresh(&self)
+        requires
+            forall|k: PacketKind| (#[trigger] self.store(k)).ents().len() == 0,
+            self.view().backlog.len() == 0,
+        ensures
+            forall|k: PacketKind| #[trigger] self.pieces(k) == Multiset::<PieceKey>::empty(),
+    {
+        lemma_desc_pieces_empty();
+        assert forall|k: PacketKind| #[trigger] self.pieces(k) == Multiset::<PieceKey>::empty() by {
+            assert(recs_view(self.store(k).ents()) =~= Seq::<SpecRecord>::empty());
+            assert(self.rec.v().backlog =~= Seq::<SpecRecBatch>::empty());
+            assert(Multiset::<PieceKey>::empty().add(Multiset::<PieceKey>::empty()) =~= Multiset::<PieceKey>::empty());
         }
     }
 

@@ -54,6 +54,7 @@ impl Connection {
             r matches Some(c) ==> !c.peer_tp_known_spec(),
             r matches Some(c) ==> c.crypto_base_spec(PacketKind::Initial) == 0 && c.crypto_base_spec(PacketKind::Handshake) == 0,
             r matches Some(c) ==> c.crypto_backlog() == 0,
+            r matches Some(c) ==> c.rs is None,
     {
         proof { reveal(parts::wf_pieces); reveal(parts::wf_streams); reveal(parts::wf_amp); reveal(parts::wf_pn); reveal(parts::wf_log_paths); reveal(parts::wf_dcids); reveal(parts::wf_parts); }
         if datagram_len < MIN_INITIAL_DATAGRAM || !is_local_tp_ok(local_tp) {
@@ -118,10 +119,13 @@ impl Connection {
             chal_used: 0,
             out_log: Ghost(Seq::empty()),
             polled: Ghost(Seq::empty()),
+            rs: None,
             pend: Ghost(pend_empty()),
         };
         proof {
             lemma_pieces_init();
+            lemma_padd(pend_empty(), pend_empty(), PacketKind::Initial, Multiset::empty());
+            reveal(rs_pend_of);
             let ghost e = c.peer_cids.entries();
             assert(e[0].1@ == first.scid@);
             let ghost ids_seq = c.paths.ids();
@@ -166,14 +170,52 @@ impl Connection {
     ) -> (r: Option<Connection>)
         requires
             plain_wf(first@),
-            old(bud).n() >= 2,
+            old(bud).n() >= 2 + crate::api::cost::x_rec(0),
         ensures
             Self::accept_ensures(first, datagram_len, path, now, rand, local_tp, r),
-            old(bud).n() - final(bud).n() <= 2,
+            r matches Some(c) ==> c.budgeted(),
+            old(bud).n() - final(bud).n() <= 2 + crate::api::cost::x_rec(0),
     {
         let r = Self::accept_body(first, datagram_len, path, now, rand, local_tp);
-        if r.is_some() {
-            tick(Tracked(bud), 2);
+        match r {
+            Some(c) => {
+                tick(Tracked(bud), 2);
+                // QC-6a1 (T24C-R1): the budgeted chain's recovery, fresh (RFC 9002 §6.1, A.4).
+                let rs = RecSpaces::new_b(path, Tracked(bud));
+                Some(Self::with_rs(c, rs))
+            },
+            None => None,
+        }
+    }
+
+    /// A connection built by `accept_b`: its recovery is the budgeted chain's (`rs`, ruling QC6A-R2).
+    pub closed spec fn budgeted(&self) -> bool {
+        self.rs is Some
+    }
+
+    /// `c` with a fresh recovery: every view `accept_ensures` reads is `c`'s.
+    fn with_rs(c: Connection, rs: RecSpaces) -> (r: Connection)
+        requires
+            c.wf(),
+            c.settled(),
+            c.rs is None,
+            rs.wf(),
+            forall|k: PacketKind| (#[trigger] rs.store(k)).ents().len() == 0,
+            forall|k: PacketKind| (#[trigger] rs.store(k)).next_pn_spec() == 0,
+            rs.view().backlog.len() == 0,
+        ensures
+            r == (Connection { rs: Some(rs), ..c }),
+            r.wf(),
+    {
+        let r = Connection { rs: Some(rs), ..c };
+        proof {
+            reveal(parts::wf_pn);
+            reveal(parts::wf_pieces);
+            reveal(rs_pend_of);
+            rs.lemma_pieces_fresh();
+            lemma_padd(c.pend@, pend_empty(), PacketKind::Initial, Multiset::empty());
+            assert(r.rs_pend() == pend_empty());
+            assert(c.rs_pend() == pend_empty());
         }
         r
     }

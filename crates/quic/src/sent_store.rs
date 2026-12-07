@@ -436,6 +436,35 @@ impl SentStore {
         }
     }
 
+    /// QC-6a1 (ruling QC6A1-R1): packet number `n`, which the connection's one allocator (`SentPackets::take_pn`,
+    /// RFC 9000 §12.3) just handed out, as this store's last taken; the numbers it skipped were issued by the same
+    /// allocator to the old chain. O(1).
+    pub fn take_pn_at(&mut self, n: u64)
+        requires
+            old(self).wf(),
+            old(self).next_pn_spec() <= n < PN_MAX,
+        ensures
+            final(self).wf(),
+            final(self).next_pn_spec() == n + 1,
+            forall|p: u64| #[trigger] final(self).issued().contains(p) <==> p <= n,
+            forall|p: u64| #[trigger] old(self).issued().contains(p) ==> p < n,
+            final(self).ents() == old(self).ents(),
+            final(self).largest_acked_spec() == old(self).largest_acked_spec(),
+            final(self).mark_next_spec() == old(self).mark_next_spec(),
+            final(self).t_last_spec() == old(self).t_last_spec(),
+    {
+        let ghost n0 = self.next_pn;
+        self.next_pn = n + 1;
+        self.issued = Ghost(Set::<u64>::range(0, (n + 1) as u64));
+        proof {
+            vstd::set_lib::range_set_properties::<u64>(0, (n + 1) as u64);
+            let s = seq(self.t);
+            assert forall|i: int| 0 <= i < s.len() implies ent_ok(#[trigger] s[i], self.next_pn, self.t_last) by {
+                assert(ent_ok(s[i], n0, self.t_last));
+            }
+        }
+    }
+
     /// Records in-flight packet `p`, just sent with the last packet number taken (D4, D10): it joins at the top in
     /// O(log n), marked `acked_before` if an acknowledged range covered the newest record (`mark_next`).
     pub fn on_sent_b(&mut self, p: SentRecord, Tracked(bud): Tracked<&mut Budget>)

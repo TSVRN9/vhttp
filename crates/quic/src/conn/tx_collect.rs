@@ -1020,6 +1020,9 @@ impl Connection {
                 )
             }),
             old(self).pend@ == c0.pend@,
+            old(self).rs == c0.rs,
+            old(self).live_i == c0.live_i,
+            old(self).live_h == c0.live_h,
         ensures
             final(self).wf(),
             *final(self) == (Connection { pend: final(self).pend, ..*old(self) }),

@@ -45,6 +45,7 @@ use crate::path::*;
 use crate::payload::*;
 use crate::pn::*;
 use crate::recovery::*;
+use crate::recovery::spaces::RecSpaces;
 use crate::recv_stream::*;
 use crate::route::*;
 use crate::send_stream::*;
@@ -389,6 +390,10 @@ pub struct Connection {
     /// The frames the latest `poll_transmit` took from `Streams::poll_frames` (P8).
     #[allow(dead_code)]
     polled: Ghost<Seq<SpecFrame>>,
+    /// QC-6a1 (ruling T24C-R1, QC6A-R2): the budgeted chain's recovery, `Some` on a connection `accept_b` built, `None`
+    /// on one `accept` built (the pre-cutover chain keeps the placeholder `recovery` and the `sent_*` lists; QC-6b
+    /// deletes them).
+    rs: Option<RecSpaces>,
     /// D10 (b): per space, the pieces polled and not yet recorded, or taken and not yet reported (`pieces_ok`);
     /// empty at every pub call's start and end (`settled`).
     #[allow(dead_code)]
@@ -1085,7 +1090,13 @@ impl Connection {
     }
 
     closed spec fn wf_pn(&self) -> bool {
-        parts::wf_pn(self.out_log@, self.sent_i, self.sent_h, self.sent_1)
+        parts::wf_pn(self.out_log@, self.sent_i, self.sent_h, self.sent_1, self.rs)
+    }
+
+    /// The pieces `rs` holds, per space, counted beside `pend` (QC6A-R2, D15): a discarded space's count none (its
+    /// context was replaced).
+    closed spec fn rs_pend(&self) -> PendPieces {
+        rs_pend_of(self.rs, self.live_i, self.live_h)
     }
 
     closed spec fn wf_log_paths(&self) -> bool {
@@ -1102,7 +1113,7 @@ impl Connection {
 
     /// `pieces_ok` of this state's views with `pend` replaced by `p`.
     closed spec fn pieces_with(&self, p: PendPieces) -> bool {
-        parts::wf_pieces(self.sent_i, self.sent_h, self.sent_1, self.ctx_i, self.ctx_h, self.streams, self.peer_tp, p)
+        parts::wf_pieces(self.sent_i, self.sent_h, self.sent_1, self.ctx_i, self.ctx_h, self.streams, self.peer_tp, padd(p, self.rs_pend()))
     }
 
     /// `wf` but for `pieces_ok`.
@@ -1149,6 +1160,9 @@ impl Connection {
                     (offset, (offset + data.len()) as u64),
                 )
             }),
+            c1.rs == c0.rs,
+            c1.live_i == c0.live_i,
+            c1.live_h == c0.live_h,
             c1.pend@ == c0.pend@,
             np == pend_with(c0.pend@, k, pend_of(c0.pend@, k).add(ms_of(piece_of(g)))),
         ensures
@@ -1165,11 +1179,18 @@ impl Connection {
                     c0.ctx_h.flight_spec(),
                     tx_view_of(c0.streams),
                     c0.peer_tp is None,
-                    c0.pend@,
+                    padd(c0.pend@, c0.rs_pend()),
                     k,
                     offset,
                     data.len(),
                 );
+                let x = c0.rs_pend();
+                let m = pend_of(c0.pend@, k).add(ms_of(piece_of(g)));
+                lemma_padd(c0.pend@, x, k, m);
+                assert(msum(pend_of(c0.pend@, k), pend_of(x, k)).insert((None, (offset, (offset + data.len()) as u64)))
+                    =~= msum(m, pend_of(x, k))) by {
+                    broadcast use vstd::multiset::group_multiset_axioms;
+                }
                 match k {
                     PacketKind::Initial => {},
                     PacketKind::Handshake => {},
@@ -1202,6 +1223,9 @@ impl Connection {
             c1.ctx_i == c0.ctx_i,
             c1.ctx_h == c0.ctx_h,
             c1.peer_tp == c0.peer_tp,
+            c1.rs == c0.rs,
+            c1.live_i == c0.live_i,
+            c1.live_h == c0.live_h,
             out0.len() <= out1.len(),
             out1.subrange(0, out0.len() as int) == out0,
             tx_gained(c0.streams->0, c1.streams->0, frames_view(out1.skip(out0.len() as int))),
@@ -1227,9 +1251,14 @@ impl Connection {
             c0.streams->0,
             c1.streams->0,
             c0.peer_tp is None,
-            c0.pend@,
+            padd(c0.pend@, c0.rs_pend()),
             new,
         );
+        let x = c0.rs_pend();
+        lemma_padd(c0.pend@, x, PacketKind::OneRtt, c0.pend@.o.add(frame_pieces(new)));
+        assert(msum(c0.pend@.o, x.o).add(frame_pieces(new)) =~= msum(c0.pend@.o.add(frame_pieces(new)), x.o)) by {
+            broadcast use vstd::multiset::group_multiset_axioms;
+        }
     }
 
 /// `commit_record`: space `k`'s record of a packet whose frames' pieces were all of `pend`; nothing pending after.
@@ -1242,6 +1271,9 @@ impl Connection {
             rec@.frames == retained(frames),
             c1.sent(k).inflight_spec() == c0.sent(k).inflight_spec().push(rec),
             forall|j: PacketKind| j != k ==> #[trigger] c1.sent(j) == c0.sent(j),
+            c1.rs == c0.rs,
+            c1.live_i == c0.live_i,
+            c1.live_h == c0.live_h,
             c1.ctx_i == c0.ctx_i,
             c1.ctx_h == c0.ctx_h,
             c1.streams == c0.streams,
@@ -1266,7 +1298,7 @@ impl Connection {
             c0.ctx_h.flight_spec(),
             tx_view_of(c0.streams),
             c0.peer_tp is None,
-            c0.pend@,
+            c0.rs_pend(),
             k,
             rec,
             frames,
@@ -1303,6 +1335,10 @@ impl Connection {
             c0.streams matches Some(a) ==> piece_in_flight(a, f),
     {
         reveal(parts::wf_pieces); reveal(parts::wf_parts);
+        lemma_padd(c0.pend@, c0.rs_pend(), k, Multiset::empty());
+        assert(piece_of(f) matches Some(key) ==> pend_of(padd(c0.pend@, c0.rs_pend()), k).count(key) > 0) by {
+            broadcast use vstd::multiset::group_multiset_axioms;
+        }
         lemma_pieces_held(
             c0.sent_i.inflight_spec(),
             c0.sent_h.inflight_spec(),
@@ -1311,7 +1347,7 @@ impl Connection {
             c0.ctx_h.flight_spec(),
             c0.streams,
             c0.peer_tp is None,
-            c0.pend@,
+            padd(c0.pend@, c0.rs_pend()),
             k,
             f,
         );
@@ -1332,6 +1368,9 @@ impl Connection {
             c1.sent_i == c0.sent_i,
             c1.sent_h == c0.sent_h,
             c1.sent_1 == c0.sent_1,
+            c1.rs == c0.rs,
+            c1.live_i == c0.live_i,
+            c1.live_h == c0.live_h,
             c1.peer_tp == c0.peer_tp,
             k is Initial && crypto_piece_of(f) is Some ==> c1.ctx_i.flight_spec() == c0.ctx_i.flight_spec().remove(
                 crypto_piece_of(f)->0,
@@ -1352,6 +1391,15 @@ impl Connection {
             c1.pieces_with(np),
     {
         reveal(parts::wf_pieces);
+        let x = c0.rs_pend();
+        let pk = pend_of(c0.pend@, k);
+        lemma_padd(c0.pend@, x, k, pk.sub(ms_of(piece_of(f))));
+        assert(piece_of(f) matches Some(key) ==> pend_of(padd(c0.pend@, x), k).count(key) > 0) by {
+            broadcast use vstd::multiset::group_multiset_axioms;
+        }
+        assert(msum(pk, pend_of(x, k)).sub(ms_of(piece_of(f))) =~= msum(pk.sub(ms_of(piece_of(f))), pend_of(x, k))) by {
+            broadcast use vstd::multiset::group_multiset_axioms;
+        }
         lemma_pieces_report(
             c0.sent_i.inflight_spec(),
             c0.sent_h.inflight_spec(),
@@ -1360,7 +1408,7 @@ impl Connection {
             c0.ctx_h.flight_spec(),
             c0.streams,
             c0.peer_tp is None,
-            c0.pend@,
+            padd(c0.pend@, x),
             k,
             f,
             c1.ctx_i.flight_spec(),
@@ -1376,6 +1424,9 @@ impl Connection {
             c0.wf_pieces(),
             rec_pieces(c0.sent(k).inflight_spec()) == rec_pieces(out).add(rec_pieces(c1.sent(k).inflight_spec())),
             forall|j: PacketKind| j != k ==> #[trigger] c1.sent(j).inflight_spec() == c0.sent(j).inflight_spec(),
+            c1.rs == c0.rs,
+            c1.live_i == c0.live_i,
+            c1.live_h == c0.live_h,
             c1.ctx_i == c0.ctx_i,
             c1.ctx_h == c0.ctx_h,
             c1.streams == c0.streams,
@@ -1407,11 +1458,19 @@ impl Connection {
             c0.ctx_h.flight_spec(),
             tx_view_of(c0.streams),
             c0.peer_tp is None,
-            c0.pend@,
+            padd(c0.pend@, c0.rs_pend()),
             k,
             out,
             c1.sent(k).inflight_spec(),
         );
+        let x = c0.rs_pend();
+        lemma_padd(c0.pend@, x, k, pend_of(c0.pend@, k).add(rec_pieces(out)));
+        assert(msum(pend_of(c0.pend@, k), pend_of(x, k)).add(rec_pieces(out)) =~= msum(
+            pend_of(c0.pend@, k).add(rec_pieces(out)),
+            pend_of(x, k),
+        )) by {
+            broadcast use vstd::multiset::group_multiset_axioms;
+        }
     }
 
 /// `discard` of space `k` at a settled point: its records and its context's flight both empty.
@@ -1427,6 +1486,9 @@ impl Connection {
             k is Handshake ==> c1.ctx_h.flight_spec() == Set::<(u64, u64)>::empty() && c1.ctx_i == c0.ctx_i,
             c1.streams == c0.streams,
             c1.peer_tp == c0.peer_tp,
+            c1.rs == c0.rs,
+            k is Initial ==> !c1.live_i && c1.live_h == c0.live_h,
+            k is Handshake ==> !c1.live_h && c1.live_i == c0.live_i,
             c1.pend == c0.pend,
         ensures
             c1.wf_pieces(),
@@ -1440,9 +1502,27 @@ impl Connection {
             c0.ctx_h.flight_spec(),
             tx_view_of(c0.streams),
             c0.peer_tp is None,
-            c0.pend@,
+            padd(c0.pend@, c0.rs_pend()),
             k,
         );
+        reveal(rs_pend_of);
+        let (x0, x1, p) = (c0.rs_pend(), c1.rs_pend(), c0.pend@);
+        let e = Multiset::<PieceKey>::empty();
+        lemma_padd(p, x0, PacketKind::Initial, e);
+        lemma_padd(p, x0, PacketKind::Handshake, e);
+        lemma_padd(p, x0, PacketKind::OneRtt, e);
+        lemma_padd(p, x1, PacketKind::Initial, e);
+        lemma_padd(p, x1, PacketKind::Handshake, e);
+        lemma_padd(p, x1, PacketKind::OneRtt, e);
+        assert(msum(e, e) =~= e);
+        assert(pend_of(x1, k) == e);
+        assert(pend_with(padd(p, x0), k, e) == padd(p, x1)) by {
+            match k {
+                PacketKind::Initial => {},
+                PacketKind::Handshake => {},
+                PacketKind::OneRtt => {},
+            }
+        }
         match k {
             PacketKind::Initial => {
                 assert(c1.sent(PacketKind::Handshake).inflight_spec() == c0.sent(PacketKind::Handshake).inflight_spec());
@@ -1467,6 +1547,9 @@ impl Connection {
             c1.sent_1 == c0.sent_1,
             c1.ctx_i.flight_spec() == c0.ctx_i.flight_spec(),
             c1.ctx_h.flight_spec() == c0.ctx_h.flight_spec(),
+            c1.rs == c0.rs,
+            c1.live_i == c0.live_i,
+            c1.live_h == c0.live_h,
             c1.peer_tp == c0.peer_tp,
             c1.pend == c0.pend,
             c1.streams is None || (c0.streams is Some && c1.streams is Some && tx_kept_but(
@@ -1484,9 +1567,9 @@ impl Connection {
         let fi = c0.ctx_i.flight_spec();
         let fh = c0.ctx_h.flight_spec();
         if c1.streams is None {
-            lemma_pieces_none(ri, rh, r1, fi, fh, tx_view_of(c0.streams), c0.peer_tp is None, c0.pend@);
+            lemma_pieces_none(ri, rh, r1, fi, fh, tx_view_of(c0.streams), c0.peer_tp is None, padd(c0.pend@, c0.rs_pend()));
         } else {
-            lemma_pieces_frame(ri, rh, r1, fi, fh, c0.streams->0, c1.streams->0, c0.peer_tp is None, c0.pend@);
+            lemma_pieces_frame(ri, rh, r1, fi, fh, c0.streams->0, c1.streams->0, c0.peer_tp is None, padd(c0.pend@, c0.rs_pend()));
         }
     }
 
@@ -1504,6 +1587,9 @@ impl Connection {
             c1.sent_1 == c0.sent_1,
             c1.ctx_i.flight_spec() == c0.ctx_i.flight_spec(),
             c1.ctx_h.flight_spec() == c0.ctx_h.flight_spec(),
+            c1.rs == c0.rs,
+            c1.live_i == c0.live_i,
+            c1.live_h == c0.live_h,
             c1.pend == c0.pend,
         ensures
             c1.wf_pieces(),
@@ -1518,7 +1604,7 @@ impl Connection {
             c0.ctx_h.flight_spec(),
             tx_view_of(c0.streams),
             c1.streams->0,
-            c0.pend@,
+            padd(c0.pend@, c0.rs_pend()),
         );
     }
 
@@ -1534,6 +1620,9 @@ impl Connection {
             c1.ctx_h.flight_spec() == c0.ctx_h.flight_spec(),
             c1.streams == c0.streams,
             c1.peer_tp == c0.peer_tp,
+            c1.rs == c0.rs,
+            c1.live_i == c0.live_i,
+            c1.live_h == c0.live_h,
             c1.pend == c0.pend,
         ensures
             c1.wf_pieces(),
