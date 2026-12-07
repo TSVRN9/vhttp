@@ -8,7 +8,8 @@ Reads ROOT/docs/roadmap.md (the table `| id | title | status | order | plan / me
 - no `merged` phase owns an open row, and no TRUSTED.md row names a merged phase (the phase merged without its work);
 - a `merged` phase's plan / merge cell names a commit that is an ancestor of HEAD, and every first-parent merge commit of
   HEAD whose subject is `Merge phase-<id>` or `Merge branch 'phase-<id>'` names a roadmap phase that is `merged`
-  (`phase-<id>-<lane>`, a lane's integration merge, needs only its phase on the roadmap);
+  (`phase-<id>-<lane>`, a lane's integration merge, needs only its phase on the roadmap; git's `.. into <branch>` for a
+  branch other than main, a sync into a lane, is skipped);
 - every TRUSTED.md table row has 4 cells and its last cell is `never (<reason>)` or starts with roadmap ids (every id
   before the first `(`);
 - no tracked `docs/rca/*.md` Evidence bullet (its line and indented continuation lines), TRUSTED.md, docs/requirements.md
@@ -109,8 +110,12 @@ def check(root):
                                       for sha in re.findall(r'\b[0-9a-f]{7,40}\b', merge_cell[pid])):
             raise Fail('docs/roadmap.md: phase %s is merged but its plan / merge cell names no commit that is an ancestor of HEAD' % pid)
     for l in git(root, 'log', '--first-parent', '--merges', '--format=%h %s', 'HEAD').splitlines():
-        m = re.match(r"^(\S+) Merge (?:branch ')?phase-([0-9A-Za-z-]+)", l)
+        m = re.match(r"^(\S+) Merge (?:branch ')?phase-([0-9A-Za-z-]+)'?(?: into (\S+))?", l)
         if not m:
+            continue
+        # git's default subject for a sync into a lane branch (`Merge branch 'phase-sc' into phase-sc-fct`) says nothing
+        # about main
+        if m.group(3) and m.group(3) != 'main':
             continue
         name = m.group(2)
         pid = name if name in phases else max((p for p in phases if name.startswith(p + '-')), key=len, default=None)

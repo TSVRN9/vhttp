@@ -71,6 +71,14 @@ def scope(deps, paths, up=None):
     return crates, extra
 
 
+def is_mine(name, crate, fn=None):
+    """A row of the target: Verus names an impl method by its type's path, not the module its `impl` sits in
+    (quictls::server::QuicServer::pump_backlog_b is written in server/backlog.rs), so rows are matched by crate, and by
+    the fn's own path suffix for one fn. --verify-only-module (and --verify-function) already restrict the crate's rows
+    to the target, and a dependency built in the run prints its own object, whose rows name that crate."""
+    return name.startswith(crate + '::') and (fn is None or name == crate + '::' + fn or name.endswith('::' + fn))
+
+
 def check(base, crate, mod, fn=None):
     try:
         raw, log, pin = open(base + '.json').read(), open(base + '.log').read(), open(PIN).read()
@@ -112,7 +120,7 @@ def check(base, crate, mod, fn=None):
         bad = [e.get('function') for e in rows if e.get('success') is not True]
         if bad:
             die('%s.json: FAIL rows %s' % (base, ' '.join(map(str, bad))))
-        mine = [e for e in rows if (e.get('function') == want if want else str(e.get('function')).startswith('%s::%s::' % (crate, mod)))]
+        mine = [e for e in rows if is_mine(str(e.get('function')), crate, fn)]
         if mine and isinstance(v.get('verified'), int) and v['verified'] >= 1:
             hit = v['verified']
     if not hit:
@@ -152,7 +160,18 @@ def selftest():
         got = scope(deps, paths, *u)
         if got != (want_c, want_x):
             die('selftest: scope %s gave %s, want %s' % (paths, got, (want_c, want_x)))
-    print('quick: scope selftest ok (%d cases)' % (len(cases) + len(dev)))
+    rows = [
+        ('quictls::server::QuicServer::pump_backlog_b', 'quictls', None, True),  # impl method in server/backlog.rs
+        ('quic::conn::Connection::on_timeout_b', 'quic', 'Connection::on_timeout_b', True),  # written in conn/timers.rs
+        ('quic::frags::insert::fill_b', 'quic', None, True),
+        ('byteq::avl::split_b', 'quic', None, False),  # a dependency's row
+        ('quic::conn::Connection::on_timeout', 'quic', 'Connection::on_timeout_b', False),
+        ('quicx::a::f', 'quic', None, False),
+    ]
+    for name, crate, fn, want in rows:
+        if is_mine(name, crate, fn) != want:
+            die('selftest: is_mine(%s, %s, %s) is %s, want %s' % (name, crate, fn, not want, want))
+    print('quick: scope selftest ok (%d cases), row selftest ok (%d)' % (len(cases) + len(dev), len(rows)))
 
 
 a = sys.argv[1:]

@@ -1580,8 +1580,8 @@ vj 1 false
 expect_fail "mutants verdict: the unmutated fn fails" "unmutated acc::demo" python3 -I "$root/tools/mutants.py" clean "$v" demo acc demo
 
 # quick.py check (quick.sh CRATE/MOD[/FN]) on the same canned output: a clean run of the fn, of its module, and with a
-# dependency's own object beside it pass; errors, a FAIL row, nothing verified, a VIR error, rlimit text, another Verus,
-# and only another module's rows fail.
+# dependency's own object beside it pass, as does an impl method's row named by its type's path; errors, a FAIL row,
+# nothing verified, a VIR error, rlimit text, another Verus, and only another crate's rows fail.
 qc() { python3 -I "$root/tools/quick.py" check "$v" demo acc "$@"; }
 vj 0 true; : > "$v.log"
 expect_pass "quick.py check: a clean fn run" qc demo
@@ -1600,8 +1600,11 @@ vj 0 true; printf 'error: Resource limit (rlimit) exceeded\n' > "$v.log"
 expect_fail "quick.py check: rlimit text" "rlimit text" qc demo
 : > "$v.log"; VJ_VERSION=0.2025.01.01.0000000 vj 0 true
 expect_fail "quick.py check: another Verus version" "verus.version is '0.2025.01.01.0000000'" qc demo
-vj 0 true; sed -i 's/demo::acc::demo/demo::other::demo/' "$v.json"
-expect_fail "quick.py check: only another module's rows (listed)" "no results object verified demo::acc::* (want >= 1 verified, with its row); its rows: demo::other::demo" qc
+vj 0 true; sed -i 's/demo::acc::demo/demo::Acc::demo/' "$v.json"
+expect_pass "quick.py check: an impl method's row, named by its type's path (docs/rca/2026-12-06-quick-impl-rows.md)" qc
+expect_pass "quick.py check: the same, one fn" qc Acc::demo
+vj 0 true; sed -i 's/demo::acc::demo/dep::m::f/' "$v.json"
+expect_fail "quick.py check: only another crate's rows (listed)" "no results object verified demo::acc::* (want >= 1 verified, with its row); its rows: dep::m::f" qc
 
 # the main gate (mutants.sh verify at main's tip, merge or not), on m3's real run file.
 mmerge() { gitc "$1" checkout -q main; gitc "$1" reset -q --hard "$mbase"; gitc "$1" merge -q --no-ff feat -m merge; }
@@ -2096,6 +2099,11 @@ corepo co1; gitc co1 checkout -qb phase-zz; gitc co1 commit -q --allow-empty -m 
 expect_fail "carryovers: a merge of a branch that names no phase" "merges phase-zz, which names no phase of docs/roadmap.md" co co1
 corepo co1; gitc co1 checkout -qb phase-2-lane; gitc co1 commit -q --allow-empty -m lane; gitc co1 checkout -q main; gitc co1 merge -q --no-ff -m "Merge phase-2-lane: an integration merge" phase-2-lane
 expect_pass "carryovers: a lane merge (Merge phase-2-lane) while 2 is in progress" co co1
+corepo co1; gitc co1 checkout -qb phase-2; gitc co1 commit -q --allow-empty -m two; gitc co1 checkout -qb phase-2-lane main
+gitc co1 merge -q --no-ff -m "Merge branch 'phase-2' into phase-2-lane" phase-2
+expect_pass "carryovers: a sync of phase-2 into a lane (git's default subject) while 2 is in progress" co co1
+gitc co1 checkout -q main; gitc co1 merge -q --no-ff -m "Merge branch 'phase-2' into main" phase-2
+expect_fail "carryovers: Merge branch 'phase-2' into main while 2 is in progress" "merges phase-2, but docs/roadmap.md says 2 is in progress" co co1
 corepo co1; mkdir -p "$tmp/co1/tools/gate-demos/x"; printf 'fn only_fixture() {}\n' > "$tmp/co1/tools/gate-demos/x/lib.rs"; git -C "$tmp/co1" add -A
 sed -i 's/doc:TRUSTED.md/fn:only_fixture/' "$tmp/co1/$cot"
 expect_fail "carryovers: fn: evidence found only in a gate-demos fixture" 'no `fn only_fixture` in a tracked .rs file under crates/' co co1
