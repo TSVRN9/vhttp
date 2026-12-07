@@ -113,9 +113,23 @@ UNTICKED_OK = {
 # Calls in a budgeted fn that share the name of a fn with a budgeted `NAME_b` twin but are another type's fn, which has
 # no twin, by (file, fn, callee) -> (file, path) of the fn they are (it must exist and have no `_b` twin in its file).
 # Matched by name only (cat-C15-semantic-cost). An entry no call matches fails.
+TWIN_STD = {'push', 'contains'}
+
 TWIN_OTHER = {
     ('crates/quic/src/conn/tls.rs', 'Connection::crypto_write_body_b', 'flush'): ('crates/quic/src/send_stream.rs', 'SendStream::flush'),
 }
+
+
+def ghostless(s, a, b):
+    """s with every `proof { .. }` block in s[a:b] blanked (same length): ghost code runs nothing, so a spec call there
+    (`Seq::push` in an assert) is no unticked exec work for the twin rule."""
+    out = list(s)
+    for m in re.finditer(r'(?<![A-Za-z0-9_])proof\s*\{', s[a:b]):
+        o = a + m.end() - 1
+        c = acc.match_brace(s, o)
+        for i in range(o, min(c + 1, b)):
+            if out[i] != '\n': out[i] = ' '
+    return ''.join(out)
 
 
 def twin_other_targets(root):
@@ -288,6 +302,10 @@ def check(root):
     # its cost (L-QC2: `send_room` and `flush` return none, so the rule above missed `stream_write_b`'s calls).
     twinned = {name[:-2] for rel, s, fl in files for path, name, ret, clauses, k, end, e2 in fl
                if name.endswith('_b') and BUDGET_PARAM in s[k:end]} - budgeted
+    # Names std/vstd collections also define (Vec::push, Seq::push in a Ghost(..)): matched by name only, every such call
+    # would read as the twinned fn's, so the twin rule skips them (a byteq Arena::push called where Arena::push_b is due
+    # goes unseen: carryover cat-C15-semantic-cost, callees resolved by path).
+    twinned -= TWIN_STD
     tcall = re.compile(r'(?<![\w])(%s)\s*(?:::<[^>]*>\s*)?\(' % '|'.join(map(re.escape, sorted(twinned))))
     twin_seen = set()
     errs += not_cost_targets(root)
@@ -318,7 +336,7 @@ def check(root):
                         continue
                     errs.append('%s: %s takes the Budget but calls the cost fn %s, whose cost it cannot tick: call its budgeted twin'
                                 % (line(c.start()), path, c.group(1)))
-                for c in tcall.finditer(s, end, e2):
+                for c in tcall.finditer(ghostless(s, end, e2), end, e2):
                     if c.group(1) in costs: continue  # the rule above's
                     if (rel, path, c.group(1)) in TWIN_OTHER:
                         twin_seen.add((rel, path, c.group(1)))

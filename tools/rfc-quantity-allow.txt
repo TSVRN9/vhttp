@@ -24,6 +24,7 @@ root	quictls::key_changes_allowed_err	be1c2c2a4f91284736a21ea27f9d15566ae42bf78d
 root	h3::line_allowed_err	df5a4749b8c7912ab2a4e8245bd0a3268f088901764ed3cd7c3d89840d3703b0
 root	h3::connect_allowed_err	2cf29dfd913dc61a480a9d5928a33610bbcd7a5fb3f5ed095b6a938cfe53c8e8
 root	h3::request_allowed_err	a3802f72099c463dcd0eea682f31b406ba137252f60e5254c2bddee4c01b2d96
+root	h3::allowed_uni_err	6c57bfafe414de761fcdc6353bf818028e19d60bd13b152c62035a725de6f57a
 root	tls::flight_kx_allowed_err	c6e3ed16fdcb007f1cb9aa5c622b6cf1bb162764cce92d7d0aa7ac2568669a6c
 root	quic::allowed_stream_write_err	d006f568d681af34270def9fb6e8716bffef346778f41d81772c65c7d2aa001b
 pin	quic::crypto_allowed_err	quic::CryptoStream::on_crypto
@@ -138,6 +139,9 @@ call	h3::allowed_h3_response_err	h3::h3_resp_too_long	h3::resp_fields	the respon
 name	h3::allowed_h3_response_err	h3::allowed_h3_response_err	id	the request stream the response is sent on, send_response's stream_id at its one call site (RFC 9114 §4.1: a response on the same stream as the request)
 name	h3::allowed_h3_response_err	h3::h3_resp_too_long	r.headers	the response's header fields (RFC 9114 §4.3.2), whose count the exec encoder must index
 name	h3::allowed_h3_response_err	h3::h3_resp_too_long	r.body	the response's content, carried in one DATA frame whose length is a varint (RFC 9114 §7.2.1, RFC 9000 §16)
+call	h3::allowed_h3_response_err	h3::h3_resp_wire_over	h3::fields_size	a field section's size, RFC 9114 §4.2.2 (name, value and 32 per line), bounding the encoded HEADERS frame
+call	h3::allowed_h3_response_err	h3::h3_resp_wire_over	h3::resp_fields	the response's field section, :status first (RFC 9114 §4.3.2)
+name	h3::allowed_h3_response_err	h3::h3_resp_wire_over	r.body	the response's content, carried in one DATA frame (RFC 9114 §7.2.1); with the HEADERS frame it must fit in memory to be sent (RFC 9114 §4.1)
 call	quic::allowed_h3s_send_err	quic::allowed_h3s_send_err	h3::allowed_h3_response_err	h3's acceptance predicate for a refused response, its own root (RFC 9114 §4.1, §4.1.2, §4.2.2, RFC 9000 §10.2.1, §16)
 name	quic::allowed_h3s_send_err	quic::allowed_h3s_send_err	e	the refusal send_response returns, Busy or Rejected (RFC 9000 §4.1 for Busy's flow-controlled backlog)
 name	quic::allowed_h3s_send_err	quic::allowed_h3s_send_err	v.h3	the HTTP/3 connection's view, passed whole to h3's acceptance predicate (RFC 9114 §4.1)
@@ -149,9 +153,6 @@ name	tls::allowed_tls_err	tls::tls_cfg_ecdsa_only	cfg	the server's certificate c
 name	tls::allowed_tls_err	tls::tls_cfg_ecdsa_only	i	an index of the server's certificate chains (RFC 8446 §4.4.2)
 name	tls::allowed_tls_err	tls::tls_cfg_ecdsa_only	cfg[i].key	a chain's signing key, the key RFC 8446 §4.4.3's CertificateVerify is signed with
 root	tls::allowed_tls_err	62721fee05bdce5bcee122d11733c4b93d8d4cfdf7a5eeaeca38a5dc15960834
-root	h3::allowed_h3_response_err	c26116339112247648007540541ab4216f66b54b4ad123532f2235729d1d7631
-root	quic::allowed_h3s_send_err	ce7e4cce63a99f68f3d03d1809fed95a97a746a5767ab96d6e25e8505b216fbe
-root	quictls::allowed_qs_send_err	2f05f50b6a50b88cc4c57eb02c2df3e126380192d91c2199fa8c519a87eb55b4
 call	tls::allowed_step_err	tls::allowed_step_err	tls::spec_step	one handshake message's outcome in its phase, the alert RFC 8446 §4 and §6.2 prescribe as the frozen whole-unit spec transcribes it (each alert cited at its site in server.rs; spec_on_crypto applies it per message, RFC 8446 §4)
 name	tls::allowed_step_err	tls::allowed_step_err	e	the alert the message's step fails with, an alert code of RFC 8446 §6.2 (0x100 plus the AlertDescription, as tls::codes encodes alerts)
 call	tls::allowed_flight_err	tls::allowed_flight_err	tls::spec_flight	the server's first flight for the negotiated ClientHello, ServerHello through Finished (RFC 8446 §4.1.3, §4.3.1, §4.4.2-§4.4.4, §7.1), failing only where its key exchange or its CertificateVerify signature fails (internal_error or illegal_parameter, RFC 8446 §4.2.8.2, §6.2)
@@ -179,3 +180,34 @@ name	shell::allowed_load_err	shell::allowed_load_err	e	the reason the operator's
 root	shell::allowed_key_err	e49adcbacb0cdc8a90ee1714810e335e5ba5ef45ecae0219ce54547bb117781a
 root	shell::allowed_chain_err	d564e1fe48b7f466a3a931c259453429ffa811cf275801d817e1088110961be9
 root	shell::allowed_load_err	c8a5e0068fb2dc44522ab3da6c1fbe83d5e60eaed628cede451e93482c4a6fdd
+root	h3::allowed_h3_response_err	eef4cd3bbf1f013491245d0279ffcfdb0b51c85c5672b810da3f69a25d37b0ba
+root	quic::allowed_h3s_send_err	3780ae0bb62eaa641ff0ed80708f73f90d4393d21e468a546c798116317eb70e
+root	quictls::allowed_qs_send_err	3721b20e00cb123a6be284aef9d15e57ed93b627737793a537c4c87a1281d96f
+call	h3::allowed_req_err	h3::allowed_req_err	h3::rfc_request_stream	the request stream's events and error for its bytes and FIN, RFC 9114 §4.1's frame sequence, §4.1.2's malformed messages, §7.1's frame layout and §7.2's frame types as the request spec transcribes them
+call	h3::allowed_hdr_err	h3::allowed_hdr_err	h3::rfc_headers	a complete HEADERS payload in its phase: the field section decoded (RFC 9204 §4.5), then validated as a request head (RFC 9114 §4.1.2, §4.3.1) or trailers (RFC 9114 §4.1), or refused after the trailers (RFC 9114 §4.1)
+call	h3::allowed_rest_err	h3::rest2	h3::rfc_req	RFC 9114 §4.1's frame sequence from a frame boundary, as the request spec transcribes it
+call	h3::allowed_rest_err	h3::rest2	h3::rfc_skip	the rest of an unknown frame's payload, skipped by its Length (RFC 9114 §7.1, §9)
+call	h3::allowed_rest_err	h3::rest2	h3::rfc_data	the rest of a DATA frame's payload, content counted against content-length (RFC 9114 §7.2.1, §4.1.2)
+call	h3::allowed_rest_err	h3::rfc_hdr	h3::rfc_headers	a complete HEADERS payload in its phase: decoded (RFC 9204 §4.5), then validated (RFC 9114 §4.1.2, §4.3.1)
+call	h3::allowed_rest_err	h3::rfc_hdr	h3::rfc_req	RFC 9114 §4.1's frame sequence from the frame boundary after the HEADERS frame
+call	h3::allowed_rest_err	h3::rfc_hdr	h3::cut	a FIN inside a frame, RFC 9114 §7.1's H3_FRAME_ERROR
+name	h3::allowed_req_err	h3::allowed_req_err	e	the error the caller reports, compared with the one the request stream's spec reports for the same bytes and FIN (RFC 9114 §4.1, §4.1.2, §7.1)
+name	h3::allowed_hdr_err	h3::allowed_hdr_err	e	the error the decoder reports for the complete HEADERS payload, compared with the one the spec reports for it (RFC 9204 §4.5, RFC 9114 §4.1.2)
+name	h3::allowed_rest_err	h3::allowed_rest_err	b	the stream's bytes after the state's position, as received in this call (RFC 9114 §4.1)
+name	h3::allowed_rest_err	h3::allowed_rest_err	t	any continuation of the stream: the error is one every later byte and FIN still report (RFC 9114 §4.1, §7.1)
+name	h3::allowed_rest_err	h3::allowed_rest_err	e	the error the step reports, compared with the one the spec reports from that state (RFC 9114 §4.1, §7.1)
+name	h3::allowed_rest_err	h3::rest2	m	where the next byte falls: at a frame boundary, or n bytes before the end of the current frame's payload by its type and Length (RFC 9114 §7.1)
+name	h3::allowed_rest_err	h3::rfc_hdr	acc	the events the request spec has accumulated before this HEADERS frame (RFC 9114 §4.1)
+name	h3::allowed_rest_err	h3::rfc_hdr	b	the stream's bytes after those of the HEADERS payload already received (RFC 9114 §7.1)
+name	h3::allowed_rest_err	h3::rfc_hdr	n	the HEADERS payload bytes still to come by the frame's Length (RFC 9114 §7.1, §7.2.2)
+name	h3::allowed_rest_err	h3::rfc_hdr	q	the HEADERS payload bytes already received; with the next n bytes they are the whole payload (RFC 9114 §7.2.2)
+name	h3::allowed_rest_err	h3::rfc_hdr	e	the error rfc_headers reports for the whole payload (RFC 9204 §4.5, RFC 9114 §4.1.2)
+name	h3::allowed_rest_err	h3::rfc_hdr	ev	the head or trailers event rfc_headers yields for the whole payload (RFC 9114 §4.1)
+root	h3::allowed_req_err	fc8789bac6742c4eaddcd5a9ac2738770baefb66b38a120a3e16c3b3e51514fd
+root	h3::allowed_rest_err	51b0580679ecef7f4c071b6fb75a5cbbbc130809db8577e6ed3d9ba67650cbe5
+root	h3::allowed_hdr_err	e084cf420c97505ce174b6dba80ac71fe3f731dcf060b8fcfe5223a0cdcc5a70
+call	h3::allowed_section_err	h3::allowed_section_err	h3::rfc_decode_field_section_bounded	the HEADERS payload's field section decoded under the field section size limit: a prefix and field line representations (RFC 9204 §4.5), a reference beyond the Required Insert Count refused (RFC 9204 §2.2.3), the decoded size bounded (RFC 9114 §4.2.2)
+name	h3::allowed_section_err	h3::allowed_section_err	e	the error the section decoder reports at finish, compared with the one the RFC decode of the same payload reports (RFC 9204 §4.5, RFC 9114 §4.2.2)
+root	h3::allowed_section_err	e93d9cd07514df931e673cb09966b780a4cc3d76a8124d13aa47007ccfc929b5
+call	h3::allowed_uni_err	h3::allowed_uni_err	h3::rfc_uni_stream	the peer unidirectional stream's events and connection error for its bytes and FIN, RFC 9114 §6.2's stream types, §6.2.1's control stream and §7.2's frames and RFC 9204 §4.2's encoder and decoder streams as the uni spec transcribes them
+name	h3::allowed_uni_err	h3::allowed_uni_err	e	the error code the caller reports, compared with the one the uni spec reports for the same bytes and FIN (RFC 9114 §6.2.1, §7.2.4, RFC 9204 §4.2)

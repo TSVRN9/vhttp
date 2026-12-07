@@ -1243,6 +1243,7 @@ proof fn lemma_hist_step(a: CryptoStream, b: CryptoStream, off: u64, d: Seq<u8>)
 
 impl CryptoStream {
     /// `retire` on the budget.
+    #[verifier::spinoff_prover]
     pub fn retire_b(&mut self, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),

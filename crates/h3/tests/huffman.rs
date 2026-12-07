@@ -89,3 +89,22 @@ fn huffman_eos_padding() {
         assert_eq!(huffman_decode(&e), Some(s), "{n} 'a'");
     }
 }
+
+/// The resumable machine, byte by byte, agrees with `huffman_decode` (sanity only).
+#[test]
+fn resumable_machine_matches_whole() {
+    use h3::qpack::huffman::{huf_feed_b, huf_is_done, huf_new};
+    use vstd::prelude::*;
+    for s in [&b"www.example.com"[..], b"no-cache", b"custom-key", b"", b"\x00\xff\x80 ~"] {
+        let enc = encode(s);
+        let mut d = huf_new();
+        let mut got = Vec::new();
+        for &b in &enc {
+            let r = huf_feed_b(&mut d, b, Ghost::assume_new(), Tracked::assume_new());
+            assert!(r.0 <= 2);
+            got.extend_from_slice(&[r.1, r.2][..r.0 as usize]);
+        }
+        assert!(huf_is_done(&d));
+        assert_eq!(Some(got), huffman_decode(&enc));
+    }
+}

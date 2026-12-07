@@ -1,5 +1,5 @@
 use h3::codes::*;
-use h3::conn::*;
+use h3::legacy_conn::*;
 use h3::frame::{parse_frame_header, parse_frame_payload, serialize_frame_header, Frame, FrameHeader};
 use h3::message::Response;
 use h3::qpack::field_section::{decode_field_section, encode_field_section, FieldLine};
@@ -24,19 +24,19 @@ fn call(out: &mut Vec<Output>, f: impl FnOnce(&mut CapVec<Output>)) {
     out.extend(drain(o));
 }
 
-fn data(c: &mut H3Conn, id: u64, b: &[u8], fin: bool, out: &mut Vec<Output>) {
+fn data(c: &mut LegacyH3Conn, id: u64, b: &[u8], fin: bool, out: &mut Vec<Output>) {
     call(out, |o| {
         c.on_stream_data(id, b, fin, o);
     });
 }
 
-fn reset(c: &mut H3Conn, id: u64, code: u64, out: &mut Vec<Output>) {
+fn reset(c: &mut LegacyH3Conn, id: u64, code: u64, out: &mut Vec<Output>) {
     call(out, |o| {
         c.on_stream_reset(id, code, o);
     });
 }
 
-fn stop_sending(c: &mut H3Conn, id: u64, code: u64, out: &mut Vec<Output>) {
+fn stop_sending(c: &mut LegacyH3Conn, id: u64, code: u64, out: &mut Vec<Output>) {
     call(out, |o| {
         c.on_stop_sending(id, code, o);
     });
@@ -127,8 +127,8 @@ fn is_stop(o: &Output, id: u64, c: u64) -> bool {
 }
 
 /// A started connection whose peer control stream (2) has sent `pairs`.
-fn ready(pairs: &[(u8, u8)]) -> H3Conn {
-    let mut c = H3Conn::new();
+fn ready(pairs: &[(u8, u8)]) -> LegacyH3Conn {
+    let mut c = LegacyH3Conn::new();
     let mut out = Vec::new();
     c.start(&mut out);
     data(&mut c, 2, &client_control(pairs), false, &mut out);
@@ -138,7 +138,7 @@ fn ready(pairs: &[(u8, u8)]) -> H3Conn {
 
 #[test]
 fn start_sends_settings() {
-    let mut c = H3Conn::new();
+    let mut c = LegacyH3Conn::new();
     let mut out = Vec::new();
     c.start(&mut out);
     assert_eq!(out.len(), 1);
@@ -449,7 +449,7 @@ fn goaway() {
 
 #[test]
 fn goaway_before_start_and_without_requests() {
-    let mut c = H3Conn::new();
+    let mut c = LegacyH3Conn::new();
     let mut out = Vec::new();
     c.shutdown(&mut out);
     let w: Vec<u8> = out
@@ -468,7 +468,7 @@ fn goaway_before_start_and_without_requests() {
 
 #[test]
 fn latch() {
-    let mut c = H3Conn::new();
+    let mut c = LegacyH3Conn::new();
     let mut out = Vec::new();
     c.start(&mut out);
     let mut out = Vec::new();
@@ -809,4 +809,95 @@ fn budget_twins_agree() {
             assert_eq!(a, vec![format!("close {H3_CLOSED_CRITICAL_STREAM}")]);
         }
     }
+}
+
+/// `H3Api`'s outbound calls on `H3Conn` write the bytes `LegacyH3Conn`'s do.
+#[test]
+fn outbound_twins_agree() {
+    use h3::api::H3Api;
+    use h3::conn::{H3Conn, Output as NewOutput};
+    use vstd::prelude::Tracked;
+    fn writes(o: &[Output]) -> Vec<(u64, Vec<u8>, bool)> {
+        o.iter()
+            .map(|w| match w {
+                Output::StreamWrite { stream_id, data, fin } => (*stream_id, data.clone(), *fin),
+                _ => panic!(),
+            })
+            .collect()
+    }
+    fn writes_new(o: CapVec<NewOutput>) -> Vec<(u64, Vec<u8>, bool)> {
+        drain(o)
+            .into_iter()
+            .map(|w| match w {
+                NewOutput::StreamWrite { stream_id, data, fin } => (stream_id, data, fin),
+                _ => panic!(),
+            })
+            .collect()
+    }
+    let mut a = LegacyH3Conn::new();
+    let mut b = <H3Conn as H3Api>::new(Tracked::assume_new());
+    let mut oa = Vec::new();
+    a.start(&mut oa);
+    assert_eq!(writes(&oa), writes_new(b.start(Tracked::assume_new())));
+    let mut out = Vec::new();
+    data(&mut a, 2, &client_control(&[]), false, &mut out);
+    data(&mut a, 0, &get("/x"), true, &mut out);
+    for (id, bytes, fin) in [(2, client_control(&[]), false), (0, get("/x"), true)] {
+        let o = b.on_stream_data(id, &bytes, fin, Tracked::assume_new());
+        assert!(o.len() <= MAX_OUTS);
+    }
+    let r = resp(200, &[("content-type", "text/plain"), ("x-long", &"v".repeat(300))], "hello");
+    let mut oa = Vec::new();
+    assert_eq!(a.send_response(0, &r, &mut oa), Ok(()));
+    let (res, o) = b.send_response(0, &r, Tracked::assume_new());
+    assert_eq!(res, Ok(()));
+    assert_eq!(writes(&oa), writes_new(o));
+    let (res, o) = b.send_response(0, &r, Tracked::assume_new());
+    assert_eq!(res, Err(()));
+    assert_eq!(o.len(), 0);
+    let mut oa = Vec::new();
+    a.shutdown(&mut oa);
+    assert_eq!(writes(&oa), writes_new(b.shutdown(Tracked::assume_new())));
+}
+
+/// `H3Api` on `H3Conn` (sanity, rule 10): a POST with a body and trailers comes out as its head, its body as it
+/// arrives, then its end with the trailer section; the response is accepted once; a reset forgets the stream.
+#[test]
+fn h3api_request_lifecycle() {
+    use h3::api::H3Api;
+    use h3::conn::{H3Conn, Output as NewOutput};
+    use vstd::prelude::Tracked;
+    fn kinds(o: CapVec<NewOutput>) -> Vec<String> {
+        drain(o)
+            .into_iter()
+            .map(|w| match w {
+                NewOutput::StreamWrite { stream_id, .. } => format!("write {stream_id}"),
+                NewOutput::ResetStream { stream_id, code } => format!("reset {stream_id} {code}"),
+                NewOutput::StopSending { stream_id, code } => format!("stop {stream_id} {code}"),
+                NewOutput::CloseConnection { code } => format!("close {code}"),
+                NewOutput::Request { stream_id, .. } => format!("req {stream_id}"),
+                NewOutput::RequestBody { stream_id, data } => {
+                    format!("body {stream_id} {}", String::from_utf8(drain(data)).unwrap())
+                }
+                NewOutput::RequestEnd { stream_id, .. } => format!("end {stream_id}"),
+            })
+            .collect()
+    }
+    let mut c = <H3Conn as H3Api>::new(Tracked::assume_new());
+    assert_eq!(kinds(c.start(Tracked::assume_new())), vec!["write 3"]);
+    assert!(kinds(c.on_stream_data(2, &client_control(&[]), false, Tracked::assume_new())).is_empty());
+    let head = headers(&[fl(":method", "POST"), fl(":scheme", "https"), fl(":authority", "example.com"), fl(":path", "/")]);
+    assert_eq!(kinds(c.on_stream_data(0, &head, false, Tracked::assume_new())), vec!["req 0"]);
+    let mut rest = frame(0x00, b"hi");
+    rest.extend(headers(&[fl("x-t", "1")]));
+    assert_eq!(kinds(c.on_stream_data(0, &rest, false, Tracked::assume_new())), vec!["body 0 hi"]);
+    assert_eq!(kinds(c.on_stream_data(0, &[], true, Tracked::assume_new())), vec!["end 0"]);
+    let r = resp(200, &[("content-type", "text/plain")], "ok");
+    let (res, o) = c.send_response(0, &r, Tracked::assume_new());
+    assert_eq!((res, kinds(o)), (Ok(()), vec!["write 0".to_string()]));
+    assert_eq!(c.send_response(0, &r, Tracked::assume_new()).0, Err(()));
+    assert_eq!(kinds(c.on_stream_data(4, &get("/a"), false, Tracked::assume_new())), vec!["req 4"]);
+    assert_eq!(kinds(c.on_stream_reset(4, 0, Tracked::assume_new())), vec![format!("reset 4 {H3_REQUEST_INCOMPLETE}")]);
+    assert_eq!(c.send_response(4, &r, Tracked::assume_new()).0, Err(()));
+    assert_eq!(kinds(c.on_stop_sending(3, 0, Tracked::assume_new())), vec![format!("close {H3_CLOSED_CRITICAL_STREAM}")]);
 }

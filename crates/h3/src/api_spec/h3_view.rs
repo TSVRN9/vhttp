@@ -104,6 +104,16 @@ impl SpecH3 {
     pub open spec fn v_uni_seen(&self) -> SeenUni {
         self.seen
     }
+
+    /// The tracked request streams' count (ruling G1: bounded by the transport's stream credit).
+    pub open spec fn v_req_count(&self) -> nat {
+        self.rstate.dom().len()
+    }
+
+    /// The tracked peer uni streams' count (ruling G1).
+    pub open spec fn v_uni_count(&self) -> nat {
+        self.uset.len()
+    }
 }
 
 } // verus!

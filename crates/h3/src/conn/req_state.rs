@@ -11,10 +11,12 @@ pub(super) open spec fn req_entry_ok(e: ReqEntry) -> bool {
     &&& e.id % 4 == 0
     &&& e.stream.wf()
     &&& e.rx_open ==> !e.stream.done() && !e.fin_seen
+    &&& request::concat_bodies(e.ev@) == e.stream.emitted()
+    &&& e.trailers matches Some(s) ==> s.wf() && e.stream.in_trailers()
 }
 
 pub(super) open spec fn req_hist_of(e: ReqEntry) -> (Seq<u8>, Seq<SpecReqEvent>, Fields) {
-    (e.stream.all(), e.stream.emitted(), fields_view(e.trailers@))
+    (e.stream.all(), e.ev@, tr_view(e.trailers))
 }
 
 pub(super) open spec fn uni_hist_of(e: UniEntry) -> (Seq<u8>, SeenUni, Seq<SpecUniEvent>) {
@@ -197,17 +199,6 @@ pub(super) proof fn lemma_uni_del(m: Map<u64, Box<UniEntry>>, h: Map<u64, UHist>
     reveal(unis_ok);
     reveal(uni_dom);
     assert(us.remove(id) =~= m.remove(id).dom());
-}
-
-/// The buffers a dropped request entry frees beside its box: its queue's (at most two), its trailer list and each
-/// trailer line's two.
-pub(super) open spec fn req_frees(e: ReqEntry) -> nat {
-    3 + 2 * e.trailers@.len()
-}
-
-/// The buffers a dropped uni entry frees beside its box: its queue's (at most two).
-pub(super) open spec fn uni_frees() -> nat {
-    2
 }
 
 

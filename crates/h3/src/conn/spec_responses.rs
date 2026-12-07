@@ -73,6 +73,12 @@ pub open spec fn fits_peer(peer: Option<u64>, n: int) -> bool {
     }
 }
 
+/// The HEADERS and DATA frames of `r` can exceed `usize::MAX` bytes: the section is at most `fields_size + 2`, the body
+/// `body.len()`, and each of the two frame headers 16 bytes. (Stated on the bound the writer checks.)
+pub open spec fn h3_resp_wire_over(r: SpecResponse) -> bool {
+    fields_size(resp_fields(r)) + 2 + r.body.len() + 32 > usize::MAX
+}
+
 /// One `StreamWrite` of `r` on `id`, with FIN.
 pub open spec fn one_response(o: Seq<SpecOutput>, id: u64, r: SpecResponse) -> bool {
     o.len() == 1 && match o[0] {

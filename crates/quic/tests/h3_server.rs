@@ -1,7 +1,7 @@
 //! Phase 3d2 Task 4: the HTTP/3 adapter over `Connection`.
 // The helpers are the plan's shared set, copied into every 3d2 test file.
 #![allow(dead_code, non_snake_case)]
-use h3::conn::Output;
+use h3::legacy_conn::Output;
 use h3::frame::{parse_frame_header, serialize_frame_header, FrameHeader};
 use h3::message::Response;
 use h3::qpack::field_section::{decode_field_section, encode_field_section, FieldLine};

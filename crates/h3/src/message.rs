@@ -103,7 +103,7 @@ pub open spec fn lit_method() -> Seq<u8> {
     seq![58u8, 109u8, 101u8, 116u8, 104u8, 111u8, 100u8]
 }
 
-fn x_method() -> (r: [u8; 7])
+pub(crate) fn x_method() -> (r: [u8; 7])
     ensures
         r@ == lit_method(),
 {
@@ -116,7 +116,7 @@ pub open spec fn lit_scheme() -> Seq<u8> {
     seq![58u8, 115u8, 99u8, 104u8, 101u8, 109u8, 101u8]
 }
 
-fn x_scheme() -> (r: [u8; 7])
+pub(crate) fn x_scheme() -> (r: [u8; 7])
     ensures
         r@ == lit_scheme(),
 {
@@ -129,7 +129,7 @@ pub open spec fn lit_authority() -> Seq<u8> {
     seq![58u8, 97u8, 117u8, 116u8, 104u8, 111u8, 114u8, 105u8, 116u8, 121u8]
 }
 
-fn x_authority() -> (r: [u8; 10])
+pub(crate) fn x_authority() -> (r: [u8; 10])
     ensures
         r@ == lit_authority(),
 {
@@ -142,7 +142,7 @@ pub open spec fn lit_path() -> Seq<u8> {
     seq![58u8, 112u8, 97u8, 116u8, 104u8]
 }
 
-fn x_path() -> (r: [u8; 5])
+pub(crate) fn x_path() -> (r: [u8; 5])
     ensures
         r@ == lit_path(),
 {
@@ -155,7 +155,7 @@ pub open spec fn lit_connection() -> Seq<u8> {
     seq![99u8, 111u8, 110u8, 110u8, 101u8, 99u8, 116u8, 105u8, 111u8, 110u8]
 }
 
-fn x_connection() -> (r: [u8; 10])
+pub(crate) fn x_connection() -> (r: [u8; 10])
     ensures
         r@ == lit_connection(),
 {
@@ -168,7 +168,7 @@ pub open spec fn lit_keep_alive() -> Seq<u8> {
     seq![107u8, 101u8, 101u8, 112u8, 45u8, 97u8, 108u8, 105u8, 118u8, 101u8]
 }
 
-fn x_keep_alive() -> (r: [u8; 10])
+pub(crate) fn x_keep_alive() -> (r: [u8; 10])
     ensures
         r@ == lit_keep_alive(),
 {
@@ -181,7 +181,7 @@ pub open spec fn lit_proxy_connection() -> Seq<u8> {
     seq![112u8, 114u8, 111u8, 120u8, 121u8, 45u8, 99u8, 111u8, 110u8, 110u8, 101u8, 99u8, 116u8, 105u8, 111u8, 110u8]
 }
 
-fn x_proxy_connection() -> (r: [u8; 16])
+pub(crate) fn x_proxy_connection() -> (r: [u8; 16])
     ensures
         r@ == lit_proxy_connection(),
 {
@@ -194,7 +194,7 @@ pub open spec fn lit_transfer_encoding() -> Seq<u8> {
     seq![116u8, 114u8, 97u8, 110u8, 115u8, 102u8, 101u8, 114u8, 45u8, 101u8, 110u8, 99u8, 111u8, 100u8, 105u8, 110u8, 103u8]
 }
 
-fn x_transfer_encoding() -> (r: [u8; 17])
+pub(crate) fn x_transfer_encoding() -> (r: [u8; 17])
     ensures
         r@ == lit_transfer_encoding(),
 {
@@ -207,7 +207,7 @@ pub open spec fn lit_upgrade() -> Seq<u8> {
     seq![117u8, 112u8, 103u8, 114u8, 97u8, 100u8, 101u8]
 }
 
-fn x_upgrade() -> (r: [u8; 7])
+pub(crate) fn x_upgrade() -> (r: [u8; 7])
     ensures
         r@ == lit_upgrade(),
 {
@@ -220,7 +220,7 @@ pub open spec fn lit_te() -> Seq<u8> {
     seq![116u8, 101u8]
 }
 
-fn x_te() -> (r: [u8; 2])
+pub(crate) fn x_te() -> (r: [u8; 2])
     ensures
         r@ == lit_te(),
 {
@@ -233,7 +233,7 @@ pub open spec fn lit_trailers() -> Seq<u8> {
     seq![116u8, 114u8, 97u8, 105u8, 108u8, 101u8, 114u8, 115u8]
 }
 
-fn x_trailers() -> (r: [u8; 8])
+pub(crate) fn x_trailers() -> (r: [u8; 8])
     ensures
         r@ == lit_trailers(),
 {
@@ -246,7 +246,7 @@ pub open spec fn lit_cookie() -> Seq<u8> {
     seq![99u8, 111u8, 111u8, 107u8, 105u8, 101u8]
 }
 
-fn x_cookie() -> (r: [u8; 6])
+pub(crate) fn x_cookie() -> (r: [u8; 6])
     ensures
         r@ == lit_cookie(),
 {
@@ -259,7 +259,7 @@ pub open spec fn lit_host() -> Seq<u8> {
     seq![104u8, 111u8, 115u8, 116u8]
 }
 
-fn x_host() -> (r: [u8; 4])
+pub(crate) fn x_host() -> (r: [u8; 4])
     ensures
         r@ == lit_host(),
 {
@@ -272,7 +272,7 @@ pub open spec fn lit_content_length() -> Seq<u8> {
     seq![99u8, 111u8, 110u8, 116u8, 101u8, 110u8, 116u8, 45u8, 108u8, 101u8, 110u8, 103u8, 116u8, 104u8]
 }
 
-fn x_content_length() -> (r: [u8; 14])
+pub(crate) fn x_content_length() -> (r: [u8; 14])
     ensures
         r@ == lit_content_length(),
 {
@@ -285,7 +285,7 @@ pub open spec fn lit_connect() -> Seq<u8> {
     seq![67u8, 79u8, 78u8, 78u8, 69u8, 67u8, 84u8]
 }
 
-fn x_connect() -> (r: [u8; 7])
+pub(crate) fn x_connect() -> (r: [u8; 7])
     ensures
         r@ == lit_connect(),
 {
@@ -298,7 +298,7 @@ pub open spec fn lit_http() -> Seq<u8> {
     seq![104u8, 116u8, 116u8, 112u8]
 }
 
-fn x_http() -> (r: [u8; 4])
+pub(crate) fn x_http() -> (r: [u8; 4])
     ensures
         r@ == lit_http(),
 {
@@ -311,7 +311,7 @@ pub open spec fn lit_https() -> Seq<u8> {
     seq![104u8, 116u8, 116u8, 112u8, 115u8]
 }
 
-fn x_https() -> (r: [u8; 5])
+pub(crate) fn x_https() -> (r: [u8; 5])
     ensures
         r@ == lit_https(),
 {
@@ -576,7 +576,7 @@ pub open spec fn find_name(s: Fields, name: Seq<u8>) -> Option<int>
     }
 }
 
-proof fn lemma_find_name(s: Fields, name: Seq<u8>)
+pub(crate) proof fn lemma_find_name(s: Fields, name: Seq<u8>)
     ensures
         match find_name(s, name) {
             Some(k) => 0 <= k < s.len() && s[k].0 == name,
@@ -1935,7 +1935,7 @@ proof fn lemma_cookie_not_pseudo()
 }
 
 /// The first `name` in `s.push(x)`.
-proof fn lemma_find_name_push(s: Fields, x: (Seq<u8>, Seq<u8>), name: Seq<u8>)
+pub(crate) proof fn lemma_find_name_push(s: Fields, x: (Seq<u8>, Seq<u8>), name: Seq<u8>)
     ensures
         find_name(s.push(x), name) == match find_name(s, name) {
             Some(k) => Some(k),
@@ -3785,6 +3785,120 @@ pub fn content_length_b(fields: &[FieldLine], Tracked(bud): Tracked<&mut Budget>
         },
         None => None,
     }
+}
+
+/// `resp_header_ok_x` on the Budget API: the four checks, always all run.
+fn resp_header_ok_x_b(f: &FieldLine, Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
+    requires
+        old(bud).n() >= f.name@.len() + f.value@.len() + 130,
+    ensures
+        r == resp_header_ok(f@),
+        old(bud).n() - final(bud).n() <= f.name@.len() + f.value@.len() + 130,
+{
+    let nm = field_name_ok_w_b(&f.name, Tracked(bud));
+    let vl = field_value_ok_w_b(&f.value, Tracked(bud));
+    let cs = is_conn_specific_x_w_b(&f.name, Tracked(bud));
+    let te = eq_bytes_w_b(&f.name, &x_te(), Tracked(bud));
+    nm && !is_pseudo_x(&f.name) && vl && !cs && !te && f.name.len() as u64 <= PREFIX_INT_MAX
+        && f.value.len() as u64 <= PREFIX_INT_MAX
+}
+
+/// `resp_cl_ok_x` on the Budget API.
+fn resp_cl_ok_x_b(f: &FieldLine, body_len: usize, status: u16, head: bool, Tracked(bud): Tracked<&mut Budget>) -> (r:
+    bool)
+    requires
+        old(bud).n() >= f.value@.len() + 16,
+    ensures
+        r == resp_cl_ok(f@, body_len as int, status, head),
+        old(bud).n() - final(bud).n() <= f.value@.len() + 16,
+{
+    if !eq_bytes_w_b(&f.name, &x_content_length(), Tracked(bud)) {
+        return true;
+    }
+    if status == 204 {
+        return false;
+    }
+    match parse_cl_w_b(&f.value, Tracked(bud)) {
+        Some(x) => head || status == 304 || x == body_len as u64,
+        None => false,
+    }
+}
+
+/// `check_response` on the Budget API: at most ten ticks per byte of the headers' size (name + value + 32 per line).
+pub fn check_response_b(r: &Response, head: bool, Tracked(bud): Tracked<&mut Budget>) -> (ok: bool)
+    requires
+        old(bud).n() >= 10 * lines_size(fields_view(r.headers@)) + 2,
+    ensures
+        ok == valid_response(r@, head),
+        old(bud).n() - final(bud).n() <= 10 * lines_size(fields_view(r.headers@)) + 2,
+{
+    let ghost b0 = bud.n();
+    let ghost fv = fields_view(r.headers@);
+    proof {
+        lemma_ls_nonneg(fv);
+    }
+    tick(Tracked(bud), 1);
+    if r.status < 200 || r.status > 599 {
+        return false;
+    }
+    if (head || r.status == 204 || r.status == 205 || r.status == 304) && r.body.len() > 0 {
+        return false;
+    }
+    proof {
+        assert(fv.take(0) =~= Fields::empty());
+        assert(lines_size(Fields::empty()) == 0);
+    }
+    let mut i = 0;
+    while i < r.headers.len()
+        invariant
+            i <= r.headers.len(),
+            fv == fields_view(r.headers@),
+            forall|k: int|
+                0 <= k < i ==> resp_header_ok(#[trigger] r.headers@[k]@) && resp_cl_ok(
+                    r.headers@[k]@,
+                    r.body@.len() as int,
+                    r.status,
+                    head,
+                ),
+            b0 == old(bud).n(),
+            b0 >= 10 * lines_size(fv) + 2,
+            b0 - bud.n() <= 1 + 10 * lines_size(fv.take(i as int)),
+        decreases r.headers.len() - i,
+    {
+        let f = &r.headers[i];
+        proof {
+            assert(fv.len() == r.headers@.len());
+            assert(fv[i as int] == f@);
+            assert(fv.take(i as int + 1).drop_last() =~= fv.take(i as int));
+            assert(fv.take(i as int + 1).last() == f@);
+            lemma_ls_take(fv, i as int + 1);
+        }
+        tick(Tracked(bud), 1);
+        let a = resp_header_ok_x_b(f, Tracked(bud));
+        let c = resp_cl_ok_x_b(f, r.body.len(), r.status, head, Tracked(bud));
+        if !a || !c {
+            proof {
+                assert(r@.headers[i as int] == r.headers@[i as int]@);
+                assert(!valid_response(r@, head)) by {
+                    if valid_response(r@, head) {
+                        assert(resp_header_ok(r@.headers[i as int]));
+                        assert(resp_cl_ok(r@.headers[i as int], r@.body.len() as int, r@.status, head));
+                    }
+                }
+            }
+            return false;
+        }
+        i += 1;
+    }
+    proof {
+        assert(fv.len() == r.headers@.len());
+        assert(fv.take(r.headers@.len() as int) =~= fv);
+        assert forall|k: int| 0 <= k < r@.headers.len() implies resp_header_ok(#[trigger] r@.headers[k])
+            && resp_cl_ok(r@.headers[k], r@.body.len() as int, r@.status, head) by {
+            assert(r@.headers[k] == r.headers@[k]@);
+        }
+    }
+    true
 }
 
 } // verus!

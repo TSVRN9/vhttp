@@ -360,7 +360,7 @@ pub open spec fn rfc_decode_field_section_bounded(b: Seq<u8>, budget: u64) -> Re
 // Lemmas
 // =============================================================================
 
-proof fn lemma_string_consumed(n: u8, b: Seq<u8>)
+pub(crate) proof fn lemma_string_consumed(n: u8, b: Seq<u8>)
     ensures
         rfc_string(n, b) matches Some((_, c)) ==> 1 <= c <= b.len(),
 {
@@ -384,7 +384,7 @@ pub(crate) proof fn lemma_field_line_consumed(b: Seq<u8>)
     }
 }
 
-proof fn lemma_string_append(n: u8, b: Seq<u8>, t: Seq<u8>)
+pub(crate) proof fn lemma_string_append(n: u8, b: Seq<u8>, t: Seq<u8>)
     requires
         rfc_string(n, b) is Some,
     ensures
@@ -400,7 +400,7 @@ proof fn lemma_string_append(n: u8, b: Seq<u8>, t: Seq<u8>)
     }
 }
 
-proof fn lemma_field_line_append(b: Seq<u8>, t: Seq<u8>)
+pub(crate) proof fn lemma_field_line_append(b: Seq<u8>, t: Seq<u8>)
     requires
         b.len() > 0,
         rfc_field_line(b) is Some,
@@ -1812,6 +1812,7 @@ fn encode_exact_line(f: &FieldLine, i: u64, out: &mut Vec<u8>)
     ensures
         final(out)@.len() > old(out)@.len(),
         f.name@.len() < 128 && f.value@.len() < 128 ==> final(out)@.len() <= old(out)@.len() + 260,
+        final(out)@.len() <= old(out)@.len() + field_line_size(f@),
         final(out)@.subrange(0, old(out)@.len() as int) == old(out)@,
         rfc_field_line(final(out)@.skip(old(out)@.len() as int)) == Some(
             (f@, (final(out)@.len() - old(out)@.len()) as nat),
@@ -1826,6 +1827,7 @@ fn encode_exact_line(f: &FieldLine, i: u64, out: &mut Vec<u8>)
     serialize_prefix_int(6, 0xc0, i, out);
     proof {
         lemma_exact_out(o, out@, i, f@);
+        lemma_prefix_int_len(6, 0xc0, i);
     }
 }
 
@@ -1837,6 +1839,7 @@ fn encode_name_line(f: &FieldLine, i: u64, out: &mut Vec<u8>)
     ensures
         final(out)@.len() > old(out)@.len(),
         f.name@.len() < 128 && f.value@.len() < 128 ==> final(out)@.len() <= old(out)@.len() + 260,
+        final(out)@.len() <= old(out)@.len() + field_line_size(f@),
         final(out)@.subrange(0, old(out)@.len() as int) == old(out)@,
         rfc_field_line(final(out)@.skip(old(out)@.len() as int)) == Some(
             (f@, (final(out)@.len() - old(out)@.len()) as nat),
@@ -1852,6 +1855,8 @@ fn encode_name_line(f: &FieldLine, i: u64, out: &mut Vec<u8>)
     encode_string(7, 0x00, f.value.as_slice(), out);
     proof {
         lemma_name_out(o, out@, i, f.name@, f.value@);
+        lemma_prefix_int_len(4, 0x50, i);
+        lemma_prefix_int_len(7, 0x00, f.value@.len() as u64);
     }
 }
 
@@ -1862,6 +1867,7 @@ fn encode_literal_line(f: &FieldLine, out: &mut Vec<u8>)
     ensures
         final(out)@.len() > old(out)@.len(),
         f.name@.len() < 128 && f.value@.len() < 128 ==> final(out)@.len() <= old(out)@.len() + 260,
+        final(out)@.len() <= old(out)@.len() + field_line_size(f@),
         final(out)@.subrange(0, old(out)@.len() as int) == old(out)@,
         rfc_field_line(final(out)@.skip(old(out)@.len() as int)) == Some(
             (f@, (final(out)@.len() - old(out)@.len()) as nat),
@@ -1877,6 +1883,8 @@ fn encode_literal_line(f: &FieldLine, out: &mut Vec<u8>)
     encode_string(7, 0x00, f.value.as_slice(), out);
     proof {
         lemma_literal_out(o, out@, f.name@, f.value@);
+        lemma_prefix_int_len(3, 0x20, f.name@.len() as u64);
+        lemma_prefix_int_len(7, 0x00, f.value@.len() as u64);
     }
 }
 
@@ -1887,6 +1895,7 @@ fn encode_field_line(f: &FieldLine, out: &mut Vec<u8>)
     ensures
         final(out)@.len() > old(out)@.len(),
         f.name@.len() < 128 && f.value@.len() < 128 ==> final(out)@.len() <= old(out)@.len() + 260,
+        final(out)@.len() <= old(out)@.len() + field_line_size(f@),
         final(out)@.subrange(0, old(out)@.len() as int) == old(out)@,
         rfc_field_line(final(out)@.skip(old(out)@.len() as int)) == Some(
             (f@, (final(out)@.len() - old(out)@.len()) as nat),
@@ -1988,6 +1997,7 @@ pub fn encode_field_section(fields: &[FieldLine], out: &mut Vec<u8>)
             0 <= i < fields@.len() ==> #[trigger] fields@[i].name@.len() < 128
                 && fields@[i].value@.len() < 128) ==> final(out)@.len() <= old(out)@.len() + 2
             + 260 * fields@.len(),
+        final(out)@.len() <= old(out)@.len() + 2 + lines_size(fields_view(fields@)),
 {
     hide(rfc_field_line);
     hide(rfc_field_lines);
@@ -1998,6 +2008,7 @@ pub fn encode_field_section(fields: &[FieldLine], out: &mut Vec<u8>)
     proof {
         assert(out@ =~= old(out)@ + seq![0u8, 0u8] + enc);
         assert(fields_view(fields@.take(0)) =~= Seq::empty());
+        assert(lines_size(Seq::<(Seq<u8>, Seq<u8>)>::empty()) == 0);
         lemma_lines_empty();
     }
     let mut i: usize = 0;
@@ -2006,6 +2017,7 @@ pub fn encode_field_section(fields: &[FieldLine], out: &mut Vec<u8>)
             i <= fields@.len(),
             out@ == old(out)@ + seq![0u8, 0u8] + enc,
             rfc_field_lines(enc) == Some(fields_view(fields@.take(i as int))),
+            enc.len() <= lines_size(fields_view(fields@.take(i as int))),
             enc.len() <= 260 * i || !(forall|j: int|
                 0 <= j < fields@.len() ==> #[trigger] fields@[j].name@.len() < 128
                     && fields@[j].value@.len() < 128),
@@ -2022,6 +2034,7 @@ pub fn encode_field_section(fields: &[FieldLine], out: &mut Vec<u8>)
             lemma_section_step(base, enc, out@, fields_view(fields@.take(i as int)), f@);
             enc = enc + out@.skip(before.len() as int);
             assert(fields_view(fields@.take(i + 1)) =~= fields_view(fields@.take(i as int)).push(f@));
+            lemma_ls_snoc(fields_view(fields@.take(i as int)), f@);
         }
         i += 1;
     }
@@ -2673,6 +2686,343 @@ pub fn decode_field_section_bounded_b(b: &[u8], budget: u64, Tracked(bud): Track
             }
             decode_lines_bounded_b(lines, budget, Tracked(bud))
         },
+    }
+}
+
+// =============================================================================
+// The encoder on the storage rule (F-H3 H37, design §6.6): lines written into an exact `CapVec<u8>`, a tick per unit.
+// =============================================================================
+
+/// `bytes_eq` on the Budget API: at most `b.len() + 1` ticks (the loop runs only for equal lengths).
+fn bytes_eq_b(a: &[u8], b: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: bool)
+    requires
+        old(bud).n() >= b@.len() + 1,
+    ensures
+        r == (a@ == b@),
+        old(bud).n() - final(bud).n() <= b@.len() + 1,
+{
+    let ghost b0 = bud.n();
+    tick(Tracked(bud), 1);
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut k = 0;
+    while k < a.len()
+        invariant
+            k <= a.len(),
+            a.len() == b.len(),
+            forall|m: int| 0 <= m < k ==> a@[m] == b@[m],
+            b0 == old(bud).n(),
+            b0 >= b@.len() + 1,
+            b0 - bud.n() == k + 1,
+        decreases a.len() - k,
+    {
+        tick(Tracked(bud), 1);
+        if a[k] != b[k] {
+            return false;
+        }
+        k += 1;
+    }
+    assert(a@ =~= b@);
+    true
+}
+
+/// `find_static` on the Budget API: 99 entries, each at most a tick, a name compare and a value compare.
+pub fn find_static_b(name: &[u8], value: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: StaticMatch)
+    requires
+        old(bud).n() >= 99 * (name@.len() + value@.len() + 3),
+    ensures
+        match r {
+            StaticMatch::Exact(i) => {
+                &&& i < STATIC_TABLE_LEN
+                &&& spec_static_entry(i as nat) == Some((name@, value@))
+                &&& forall|j: nat| j < i ==> spec_static_entry(j) != Some((name@, value@))
+            },
+            StaticMatch::Name(i) => {
+                &&& i < STATIC_TABLE_LEN
+                &&& spec_name_is(i as nat, name@)
+                &&& forall|j: nat| j < STATIC_TABLE_LEN ==> spec_static_entry(j) != Some((name@, value@))
+                &&& forall|j: nat| j < i ==> !spec_name_is(j, name@)
+            },
+            StaticMatch::None => forall|j: nat| j < STATIC_TABLE_LEN ==> !spec_name_is(j, name@),
+        },
+        old(bud).n() - final(bud).n() <= 99 * (name@.len() + value@.len() + 3),
+{
+    let ghost b0 = bud.n();
+    let ghost u = name@.len() + value@.len() + 3;
+    let mut first_name: Option<u64> = None;
+    let mut i: u64 = 0;
+    while i < 99
+        invariant
+            i <= 99,
+            u == name@.len() + value@.len() + 3,
+            b0 == old(bud).n(),
+            b0 >= 99 * u,
+            b0 - bud.n() <= i * u,
+            forall|j: nat| j < i ==> spec_static_entry(j) != Some((name@, value@)),
+            match first_name {
+                Some(k) => {
+                    &&& k < i
+                    &&& spec_name_is(k as nat, name@)
+                    &&& forall|j: nat| j < k ==> !spec_name_is(j, name@)
+                },
+                None => forall|j: nat| j < i ==> !spec_name_is(j, name@),
+            },
+        decreases 99 - i,
+    {
+        proof {
+            vstd::arithmetic::mul::lemma_mul_is_distributive_add_other_way(u as int, i as int, 1);
+            vstd::arithmetic::mul::lemma_mul_inequality(i as int + 1, 99, u as int);
+        }
+        tick(Tracked(bud), 1);
+        match static_entry(i) {
+            Some((n, v)) => {
+                if bytes_eq_b(n, name, Tracked(bud)) {
+                    if bytes_eq_b(v, value, Tracked(bud)) {
+                        return StaticMatch::Exact(i);
+                    }
+                    if first_name.is_none() {
+                        first_name = Some(i);
+                    }
+                }
+            },
+            None => {},
+        }
+        i += 1;
+    }
+    match first_name {
+        Some(k) => StaticMatch::Name(k),
+        None => StaticMatch::None,
+    }
+}
+
+/// `encode_string` on the exact buffer: the length prefix, then the bytes; at most `10 + s.len()` ticks.
+fn put_string_c(n: u8, flags: u8, s: &[u8], out: &mut CapVec<u8>, Tracked(bud): Tracked<&mut Budget>)
+    requires
+        1 <= n <= 8,
+        flags as nat % pow2(n as nat) == 0,
+        s@.len() <= PREFIX_INT_MAX,
+        old(out).wf(),
+        old(out)@.len() + spec_prefix_int_bytes(n, flags, s@.len() as u64).len() + s@.len() <= old(out).cap(),
+        old(bud).n() >= 10 + s@.len(),
+    ensures
+        final(out).wf(),
+        final(out).cap() == old(out).cap(),
+        final(out)@ == old(out)@ + spec_prefix_int_bytes(n, flags, s@.len() as u64) + s@,
+        old(bud).n() - final(bud).n() <= 10 + s@.len(),
+{
+    put_prefix_int_c(n, flags, s.len() as u64, out, Tracked(bud));
+    let Ghost(_w) = out.push_slice_b(s, Tracked(bud));
+}
+
+/// A line written costs at most this: the static scan and the bytes.
+pub open spec fn c_put_line(l: nat, v: nat) -> nat {
+    100 * (l + v) + 3000
+}
+
+/// `encode_field_line` on the exact buffer, over the line's two byte strings: at most `name + value + 32` bytes.
+pub fn put_line_c(name: &[u8], value: &[u8], out: &mut CapVec<u8>, Tracked(bud): Tracked<&mut Budget>)
+    requires
+        name@.len() <= PREFIX_INT_MAX,
+        value@.len() <= PREFIX_INT_MAX,
+        old(out).wf(),
+        old(out)@.len() + name@.len() + value@.len() + 32 <= old(out).cap(),
+        old(bud).n() >= c_put_line(name@.len(), value@.len()),
+    ensures
+        final(out).wf(),
+        final(out).cap() == old(out).cap(),
+        final(out)@.len() > old(out)@.len(),
+        final(out)@.len() <= old(out)@.len() + name@.len() + value@.len() + 32,
+        final(out)@.subrange(0, old(out)@.len() as int) == old(out)@,
+        rfc_field_line(final(out)@.skip(old(out)@.len() as int)) == Some(
+            ((name@, value@), (final(out)@.len() - old(out)@.len()) as nat),
+        ),
+        old(bud).n() - final(bud).n() <= c_put_line(name@.len(), value@.len()),
+{
+    hide(rfc_field_line);
+    hide(spec_prefix_int_bytes);
+    let ghost o = out@;
+    proof {
+        lemma_enc_flags();
+    }
+    let m = find_static_b(name, value, Tracked(bud));
+    match m {
+        StaticMatch::Exact(i) => {
+            proof {
+                lemma_prefix_small(6, 0xc0, i);
+            }
+            put_prefix_int_c(6, 0xc0, i, out, Tracked(bud));
+            proof {
+                lemma_exact_out(o, out@, i, (name@, value@));
+            }
+        },
+        StaticMatch::Name(i) => {
+            proof {
+                lemma_prefix_small(4, 0x50, i);
+                lemma_prefix_int_len(7, 0x00, value@.len() as u64);
+            }
+            put_prefix_int_c(4, 0x50, i, out, Tracked(bud));
+            put_string_c(7, 0x00, value, out, Tracked(bud));
+            proof {
+                lemma_name_out(o, out@, i, name@, value@);
+            }
+        },
+        StaticMatch::None => {
+            proof {
+                lemma_prefix_int_len(3, 0x20, name@.len() as u64);
+                lemma_prefix_int_len(7, 0x00, value@.len() as u64);
+            }
+            put_string_c(3, 0x20, name, out, Tracked(bud));
+            put_string_c(7, 0x00, value, out, Tracked(bud));
+            proof {
+                lemma_literal_out(o, out@, name@, value@);
+            }
+        },
+    }
+    proof {
+        lemma_prefix_int_len(7, 0x00, value@.len() as u64);
+        lemma_prefix_int_len(3, 0x20, name@.len() as u64);
+        lemma_prefix_small(4, 0x50, 0);
+        lemma_prefix_small(6, 0xc0, 0);
+    }
+}
+
+pub proof fn lemma_ls_nonneg(s: Lines)
+    ensures
+        lines_size(s) >= 0,
+    decreases s.len(),
+{
+    if s.len() > 0 {
+        lemma_ls_nonneg(s.drop_last());
+    }
+}
+
+pub proof fn lemma_ls_snoc(s: Lines, f: (Seq<u8>, Seq<u8>))
+    ensures
+        lines_size(s.push(f)) == lines_size(s) + field_line_size(f),
+{
+    assert(s.push(f).drop_last() =~= s);
+}
+
+/// A prefix of lines is no larger than all of them.
+pub proof fn lemma_ls_take(s: Lines, k: int)
+    requires
+        0 <= k <= s.len(),
+    ensures
+        lines_size(s.take(k)) <= lines_size(s),
+    decreases s.len(),
+{
+    if k < s.len() {
+        assert(s.drop_last().take(k) =~= s.take(k));
+        lemma_ls_take(s.drop_last(), k);
+    } else {
+        assert(s.take(k) =~= s);
+    }
+}
+
+/// A section's lines `first` then `h`, in an empty exact buffer with room for the two prefix bytes and the lines.
+pub fn put_section_c(sn: &[u8], sv: &[u8], h: &[FieldLine], out: &mut CapVec<u8>, Tracked(bud): Tracked<&mut Budget>)
+    requires
+        old(out).wf(),
+        old(out)@ == Seq::<u8>::empty(),
+        sn@.len() <= PREFIX_INT_MAX,
+        sv@.len() <= PREFIX_INT_MAX,
+        forall|i: int|
+            0 <= i < h@.len() ==> #[trigger] h@[i].name@.len() <= PREFIX_INT_MAX && h@[i].value@.len()
+                <= PREFIX_INT_MAX,
+        old(out).cap() >= 2 + lines_size(seq![(sn@, sv@)] + fields_view(h@)),
+        old(bud).n() >= 100 * lines_size(seq![(sn@, sv@)] + fields_view(h@)) + 2,
+    ensures
+        final(out).wf(),
+        final(out).cap() == old(out).cap(),
+        final(out)@.len() <= 2 + lines_size(seq![(sn@, sv@)] + fields_view(h@)),
+        rfc_decode_field_section(final(out)@) == Ok::<_, u64>(seq![(sn@, sv@)] + fields_view(h@)),
+        old(bud).n() - final(bud).n() <= 100 * lines_size(seq![(sn@, sv@)] + fields_view(h@)) + 2,
+{
+    hide(rfc_field_line);
+    hide(rfc_field_lines);
+    hide(rfc_decode_field_section);
+    let ghost b0 = bud.n();
+    let ghost l0: Lines = seq![(sn@, sv@)];
+    let ghost all: Lines = l0 + fields_view(h@);
+    let ghost total = lines_size(all);
+    proof {
+        lemma_ls_nonneg(all);
+    }
+    tick(Tracked(bud), 2);
+    out.push(0);
+    out.push(0);
+    let ghost base: Seq<u8> = seq![0u8, 0u8];
+    let ghost mut enc: Seq<u8> = Seq::empty();
+    proof {
+        lemma_lines_empty();
+        assert(l0.drop_last() =~= Seq::<(Seq<u8>, Seq<u8>)>::empty());
+        assert(l0.len() == 1);
+        assert(fields_view(h@).len() == h@.len());
+        assert(all.len() == 1 + h@.len());
+        assert(all.take(1) =~= l0);
+        lemma_ls_take(all, 1);
+        lemma_ls_snoc(Seq::empty(), (sn@, sv@));
+        assert(Seq::<(Seq<u8>, Seq<u8>)>::empty().push((sn@, sv@)) =~= l0);
+        assert(lines_size(Seq::<(Seq<u8>, Seq<u8>)>::empty()) == 0);
+        assert(out@ =~= base + enc);
+    }
+    put_line_c(sn, sv, out, Tracked(bud));
+    proof {
+        lemma_section_step(base, enc, out@, Seq::empty(), (sn@, sv@));
+        enc = enc + out@.skip((base + enc).len() as int);
+        assert(Seq::<(Seq<u8>, Seq<u8>)>::empty().push((sn@, sv@)) =~= l0);
+        assert(fields_view(h@).take(0) =~= Seq::<(Seq<u8>, Seq<u8>)>::empty());
+        assert(l0 + fields_view(h@).take(0) =~= l0);
+    }
+    let mut i: usize = 0;
+    while i < h.len()
+        invariant
+            i <= h@.len(),
+            out.wf(),
+            out.cap() == old(out).cap(),
+            out@ == base + enc,
+            rfc_field_lines(enc) == Some(l0 + fields_view(h@).take(i as int)),
+            out@.len() <= 2 + lines_size(l0 + fields_view(h@).take(i as int)),
+            b0 == old(bud).n(),
+            b0 >= 100 * total + 2,
+            b0 - bud.n() <= 2 + 100 * lines_size(l0 + fields_view(h@).take(i as int)),
+            all == l0 + fields_view(h@),
+            l0.len() == 1,
+            total == lines_size(all),
+            out.cap() >= 2 + total,
+            forall|k: int|
+                0 <= k < h@.len() ==> #[trigger] h@[k].name@.len() <= PREFIX_INT_MAX && h@[k].value@.len()
+                    <= PREFIX_INT_MAX,
+        decreases h@.len() - i,
+    {
+        let ghost before = out@;
+        let ghost done = l0 + fields_view(h@).take(i as int);
+        let ghost f = h@[i as int]@;
+        proof {
+            assert(l0.len() == 1);
+            assert(fields_view(h@).len() == h@.len());
+            assert(all.len() == 1 + h@.len());
+            assert(fields_view(h@)[i as int] == f);
+            assert(done.push(f) =~= l0 + fields_view(h@).take(i as int + 1));
+            lemma_ls_snoc(done, f);
+            assert(all.take(1 + i as int + 1) =~= l0 + fields_view(h@).take(i as int + 1));
+            lemma_ls_take(all, 1 + i as int + 1);
+        }
+        tick(Tracked(bud), 1);
+        put_line_c(h[i].name.as_slice(), h[i].value.as_slice(), out, Tracked(bud));
+        proof {
+            lemma_section_step(base, enc, out@, done, f);
+            enc = enc + out@.skip(before.len() as int);
+            assert(fields_view(h@.take(i as int + 1)) =~= fields_view(h@).take(i as int + 1));
+        }
+        i += 1;
+    }
+    proof {
+        assert(fields_view(h@).take(h@.len() as int) =~= fields_view(h@));
+        assert(out@ =~= Seq::<u8>::empty() + seq![0u8, 0u8] + enc);
+        lemma_section_out(Seq::empty(), enc, out@, all);
+        assert(out@.skip(0) =~= out@);
     }
 }
 

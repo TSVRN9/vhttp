@@ -2260,4 +2260,75 @@ pub fn parse_frame_payload_b(ty: u64, payload: &[u8], Tracked(bud): Tracked<&mut
     }
 }
 
+// =============================================================================
+// Writers into exact buffers (F-H3 H37, design §6.6): a `CapVec<u8>` made at its final length, filled by `push`; one
+// tick per byte written.
+// =============================================================================
+
+/// `v` as its minimal varint (`spec_varint`), appended to `out`'s free slots; at most 8 bytes, a tick each.
+pub fn put_varint_c(v: u64, out: &mut CapVec<u8>, Tracked(bud): Tracked<&mut Budget>)
+    requires
+        v <= VARINT_MAX,
+        old(out).wf(),
+        old(out)@.len() + spec_varint(v).len() <= old(out).cap(),
+        old(bud).n() >= 8,
+    ensures
+        final(out).wf(),
+        final(out).cap() == old(out).cap(),
+        final(out)@ == old(out)@ + spec_varint(v),
+        old(bud).n() - final(bud).n() <= 8,
+{
+    proof {
+        lemma_serialize_bytes::<true>(v);
+    }
+    if v <= 63 {
+        tick(Tracked(bud), 1);
+        out.push(v as u8);
+    } else if v <= 16383 {
+        tick(Tracked(bud), 2);
+        out.push((0x40 | (v >> 8)) as u8);
+        out.push(v as u8);
+    } else if v <= 0x3FFF_FFFF {
+        tick(Tracked(bud), 4);
+        out.push((0x80 | (v >> 24)) as u8);
+        out.push((v >> 16) as u8);
+        out.push((v >> 8) as u8);
+        out.push(v as u8);
+    } else {
+        tick(Tracked(bud), 8);
+        out.push((0xC0 | (v >> 56)) as u8);
+        out.push((v >> 48) as u8);
+        out.push((v >> 40) as u8);
+        out.push((v >> 32) as u8);
+        out.push((v >> 24) as u8);
+        out.push((v >> 16) as u8);
+        out.push((v >> 8) as u8);
+        out.push(v as u8);
+    }
+    proof {
+        assert(out@ =~= old(out)@ + spec_varint(v));
+    }
+}
+
+/// A frame header (`spec_frame_header_bytes`) appended to `out`'s free slots: at most 16 bytes, a tick each.
+pub fn put_frame_header_c(ty: u64, len: u64, out: &mut CapVec<u8>, Tracked(bud): Tracked<&mut Budget>)
+    requires
+        ty <= VARINT_MAX,
+        len <= VARINT_MAX,
+        old(out).wf(),
+        old(out)@.len() + spec_frame_header_bytes(ty, len).len() <= old(out).cap(),
+        old(bud).n() >= 16,
+    ensures
+        final(out).wf(),
+        final(out).cap() == old(out).cap(),
+        final(out)@ == old(out)@ + spec_frame_header_bytes(ty, len),
+        old(bud).n() - final(bud).n() <= 16,
+{
+    put_varint_c(ty, out, Tracked(bud));
+    put_varint_c(len, out, Tracked(bud));
+    proof {
+        assert(old(out)@ + spec_varint(ty) + spec_varint(len) =~= old(out)@ + spec_frame_header_bytes(ty, len));
+    }
+}
+
 } // verus!

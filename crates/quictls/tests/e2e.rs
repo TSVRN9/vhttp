@@ -857,7 +857,7 @@ fn closing_with_backlog_frees_slots() {
 /// (`has_backlog`), and `pump_backlog` delivers it until none is left: the whole body reaches h3.
 #[test]
 fn stream_backlog_pumped() {
-    use h3::conn::Output;
+    use h3::legacy_conn::Output;
     use h3::frame::serialize_frame_header;
     use h3::qpack::field_section::{encode_field_section, FieldLine};
     use quic::h3_server::AppEvent;

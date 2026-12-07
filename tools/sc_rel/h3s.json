@@ -6,7 +6,7 @@
    "src": "crates/quic/src/h3_server.rs",
    "copy": "one_call",
    "subst": {
-    "H3Conn": "SpecH3",
+    "LegacyH3Conn": "SpecH3",
     "Connection": "SpecConn"
    },
    "text": [
@@ -24,7 +24,7 @@
    "src": "crates/quic/src/h3_server.rs",
    "copy": "fed",
    "subst": {
-    "H3Conn": "SpecH3",
+    "LegacyH3Conn": "SpecH3",
     "Connection": "SpecConn"
    },
    "text": [
@@ -50,7 +50,7 @@
     ]
    },
    "subst": {
-    "H3Conn": "SpecH3",
+    "LegacyH3Conn": "SpecH3",
     "Connection": "SpecConn"
    },
    "text": [
@@ -80,7 +80,7 @@
     ]
    },
    "subst": {
-    "H3Conn": "SpecH3",
+    "LegacyH3Conn": "SpecH3",
     "Connection": "SpecConn"
    },
    "text": [
@@ -110,7 +110,7 @@
     ]
    },
    "subst": {
-    "H3Conn": "SpecH3",
+    "LegacyH3Conn": "SpecH3",
     "Connection": "SpecConn"
    },
    "text": [
@@ -140,7 +140,7 @@
     ]
    },
    "subst": {
-    "H3Conn": "SpecH3",
+    "LegacyH3Conn": "SpecH3",
     "Connection": "SpecConn"
    },
    "text": [
@@ -170,7 +170,7 @@
     ]
    },
    "subst": {
-    "H3Conn": "SpecH3",
+    "LegacyH3Conn": "SpecH3",
     "Connection": "SpecConn"
    },
    "text": [
