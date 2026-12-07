@@ -434,7 +434,7 @@ for c in tls quictls shell; do
     [ "$p" -eq "$v" ] || fail "selftest glue ($c): $p of $v vectors passed"
 done
 
-# The secret-reach check (carryover sc-ct-taint-reach, crates/ctmir/src/taint_vd.rs): each `source` of tools/ct-driver/taint.txt
+# The secret-reach check (crates/ctmir/src/taint_vd.rs; docs/rca/2026-12-07-ct-scope-unlisted-reach.md): each `source` of tools/ct-driver/taint.txt
 # (the key file's bytes) followed through every shipped dump (calls, drops, assignments, writes through non-free locals);
 # every fn it reaches must be a root of the manifests, reached only at its secret parameters, or an `exclude` entry of
 # taint.txt with its reason, and no entry may be stale. ct-front exits 0 when that holds, 3 when the report holds a failure,

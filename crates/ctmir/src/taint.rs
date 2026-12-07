@@ -1,7 +1,7 @@
-//! The secret-reach check's statement (carryover sc-ct-taint-reach, the catch for RCA
+//! The secret-reach check's statement (docs/rca/2026-12-07-ct-scope-unlisted-reach.md, the catch for RCA
 //! ct-scope-pem-unlisted's class C1): which fns the declared secrets reach through the dump's
 //! calls and data flow, and what a passing report claims about them. The checker is
-//! `taint_run::taint_pipeline`; its ensures is `taint_sound` below.
+//! `taint_vd::taint_pipeline`; its ensures is `taint_sound` below.
 //!
 //! The taint file (`tools/ct-driver/taint.txt`) is read with the manifest's word grammar
 //! (`policy::all_ents`: words up to the first word starting with `#`; a path's words joined by

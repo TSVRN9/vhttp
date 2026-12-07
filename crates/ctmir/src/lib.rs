@@ -49,7 +49,7 @@ pub mod e9_rec;
 pub mod e9_run;
 pub mod e9_view;
 pub mod e9_feat;
-// the secret-reach check (carryover sc-ct-taint-reach), last for the same reason
+// the secret-reach check (docs/rca/2026-12-07-ct-scope-unlisted-reach.md), last for the same reason
 pub mod taint;
 pub mod taint_x;
 pub mod taint_run;
