@@ -25,17 +25,33 @@ impl Connection {
             forall|j: PacketKind| #[trigger] final(self).sent(j).inflight_spec() == old(self).sent(j).inflight_spec(),
             final(self).pend == old(self).pend,
             final(self).budgeted() == old(self).budgeted(),
+            rs_pend_of(final(self).rs) == rs_pend_of(old(self).rs),
     {
         //= https://www.rfc-editor.org/rfc/rfc9000#section-17.2.3
         //# New packet numbers MUST be used for any new packets that are sent; as
         //# described in Section 17.2.5.3, reusing packet numbers could
         //# compromise packet protection.
         proof { reveal(parts::wf_pieces); reveal(parts::wf_pn); reveal(parts::wf_parts); }
+        let n = match k {
+            PacketKind::Initial => self.sent_i.next_pn(),
+            PacketKind::Handshake => self.sent_h.next_pn(),
+            PacketKind::OneRtt => self.sent_1.next_pn(),
+        };
         let _ = match k {
             PacketKind::Initial => self.sent_i.take_pn(),
             PacketKind::Handshake => self.sent_h.take_pn(),
             PacketKind::OneRtt => self.sent_1.take_pn(),
         };
+        // QC6A-R2, QC6A1-R1: the one allocator's number, also the budgeted chain's store's last taken (RFC 9000
+        // §12.3), so an ACK's Largest Acknowledged is checked against every number sent.
+        let ghost r0 = self.rs;
+        if let Some(r) = &mut self.rs {
+            r.take_pn_at(k, n);
+        }
+        proof {
+            reveal(rs_pend_of);
+            assert(rs_pend_of(self.rs) == rs_pend_of(r0));
+        }
     }
 
     /// An ACK frame went in a packet of space `k`.

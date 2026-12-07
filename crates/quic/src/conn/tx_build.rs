@@ -1239,6 +1239,22 @@ impl Connection {
             final(self).sent(k).next_pn_spec() == next,
     {
         proof { reveal(parts::wf_pieces); reveal(parts::wf_pn); reveal(parts::wf_parts); }
+        // The budgeted chain's store skips the same numbers (`wf_pn`'s tie).
+        let ghost r0 = self.rs;
+        let n0 = match k {
+            PacketKind::Initial => self.sent_i.next_pn(),
+            PacketKind::Handshake => self.sent_h.next_pn(),
+            PacketKind::OneRtt => self.sent_1.next_pn(),
+        };
+        if n0 < next {
+            if let Some(r) = &mut self.rs {
+                r.take_pn_at(k, next - 1);
+            }
+        }
+        proof {
+            reveal(rs_pend_of);
+            assert(rs_pend_of(self.rs) == rs_pend_of(r0));
+        }
         match k {
             PacketKind::Initial => self.sent_i = SentPackets::new_at(next),
             PacketKind::Handshake => self.sent_h = SentPackets::new_at(next),

@@ -86,10 +86,18 @@ pub closed spec fn c_rec_level() -> nat {
     0x1000
 }
 
-/// Per call: the slot search over `MAX_PATHS`, the per-space counters, an RTT update, a NewReno step; the largest is
-/// `Recovery::new`'s FIFO (`2 · FIFO_CAP + 2` units). Tightened from `0x1_0000` (QC-6a2, ruling QC6A-R2: a strengthening
-/// of every RecoveryApi cost), so that `on_timeout`'s recovery calls fit `x_conn(0)` (`spaces::lemma_timeout_room`).
+/// Per call: the slot search over `MAX_PATHS`, the per-space counters, an RTT update, a NewReno step, a PTO period's
+/// `MAX_PTO_SHIFT` doublings (`new` has its own, `x_rec_new`). Tightened from `0x1_0000` (QC-6a2, rulings QC6A-R2 and
+/// QC6A2-R6: a strengthening of every RecoveryApi cost), so that `on_timeout`'s recovery calls fit `x_conn(0)`
+/// (`spaces::lemma_timeout_room`) and an ACK frame's fit `c_unit()`.
 pub closed spec fn c_rec_call() -> nat {
+    0x100
+}
+
+/// `RecoveryApi::new`'s bound: its FIFO, `2 · FIFO_CAP + 2` units, the one recovery call above `c_rec_call` (QC-6a2,
+/// ruling QC6A2-R6: a per-range ACK charge `c_st_range() + x_rec(0)` over the 65 ranges `on_ack` reads then fits one
+/// frame's `c_unit()`).
+pub closed spec fn x_rec_new() -> nat {
     0x1000
 }
 
@@ -133,9 +141,10 @@ pub proof fn lemma_conn_cost_values()
 pub proof fn lemma_rec_cost_values()
     ensures
         c_rec_level() == 0x1000,
-        c_rec_call() == 0x1000,
-        x_rec(0) == 0x1000,
-        x_rec(2) == 0x1000 * 44 + 0x1000,
+        c_rec_call() == 0x100,
+        x_rec(0) == 0x100,
+        x_rec(2) == 0x1000 * 44 + 0x100,
+        x_rec_new() == 0x1000,
 {
 }
 

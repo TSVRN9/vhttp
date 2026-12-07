@@ -55,6 +55,7 @@ impl Connection {
             r matches Some(c) ==> c.crypto_base_spec(PacketKind::Initial) == 0 && c.crypto_base_spec(PacketKind::Handshake) == 0,
             r matches Some(c) ==> c.crypto_backlog() == 0,
             r matches Some(c) ==> c.rs is None,
+            r matches Some(c) ==> forall|k: PacketKind| (#[trigger] c.sent(k)).next_pn_spec() == 0,
     {
         proof { reveal(parts::wf_pieces); reveal(parts::wf_streams); reveal(parts::wf_amp); reveal(parts::wf_pn); reveal(parts::wf_log_paths); reveal(parts::wf_dcids); reveal(parts::wf_parts); }
         if datagram_len < MIN_INITIAL_DATAGRAM || !is_local_tp_ok(local_tp) {
@@ -170,11 +171,11 @@ impl Connection {
     ) -> (r: Option<Connection>)
         requires
             plain_wf(first@),
-            old(bud).n() >= 2 + crate::api::cost::x_rec(0),
+            old(bud).n() >= 2 + crate::api::cost::x_rec_new(),
         ensures
             Self::accept_ensures(first, datagram_len, path, now, rand, local_tp, r),
             r matches Some(c) ==> c.budgeted(),
-            old(bud).n() - final(bud).n() <= 2 + crate::api::cost::x_rec(0),
+            old(bud).n() - final(bud).n() <= 2 + crate::api::cost::x_rec_new(),
     {
         let r = Self::accept_body(first, datagram_len, path, now, rand, local_tp);
         match r {
@@ -205,6 +206,7 @@ impl Connection {
             rs.wf(),
             forall|k: PacketKind| (#[trigger] rs.store(k)).ents().len() == 0,
             forall|k: PacketKind| (#[trigger] rs.store(k)).next_pn_spec() == 0,
+            forall|k: PacketKind| (#[trigger] c.sent(k)).next_pn_spec() == 0,
             rs.view().backlog.len() == 0,
             rs.view().space_gen[crate::api::recovery::sp(PacketKind::Initial)] == 0,
             rs.view().space_gen[crate::api::recovery::sp(PacketKind::Handshake)] == 0,
@@ -218,6 +220,9 @@ impl Connection {
             reveal(parts::wf_pieces);
             reveal(rs_pend_of);
             rs.lemma_pieces_fresh();
+            assert(c.sent(PacketKind::Initial).next_pn_spec() == 0 && rs.store(PacketKind::Initial).next_pn_spec() == 0);
+            assert(c.sent(PacketKind::Handshake).next_pn_spec() == 0 && rs.store(PacketKind::Handshake).next_pn_spec() == 0);
+            assert(c.sent(PacketKind::OneRtt).next_pn_spec() == 0 && rs.store(PacketKind::OneRtt).next_pn_spec() == 0);
             lemma_padd(c.pend@, pend_empty(), PacketKind::Initial, Multiset::empty());
             assert(r.rs_pend() == pend_empty());
             assert(c.rs_pend() == pend_empty());

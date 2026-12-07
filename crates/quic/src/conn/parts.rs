@@ -105,9 +105,9 @@ pub(crate) open spec fn wf_pn(
     &&& pns_ok(log_pns(out_log, PacketKind::OneRtt), sent_1.next_pn_spec())
     &&& rs matches Some(r) ==> {
         &&& r.wf()
-        &&& r.store(PacketKind::Initial).next_pn_spec() <= sent_i.next_pn_spec()
-        &&& r.store(PacketKind::Handshake).next_pn_spec() <= sent_h.next_pn_spec()
-        &&& r.store(PacketKind::OneRtt).next_pn_spec() <= sent_1.next_pn_spec()
+        &&& r.store(PacketKind::Initial).next_pn_spec() == sent_i.next_pn_spec()
+        &&& r.store(PacketKind::Handshake).next_pn_spec() == sent_h.next_pn_spec()
+        &&& r.store(PacketKind::OneRtt).next_pn_spec() == sent_1.next_pn_spec()
         &&& live_i ==> r.view().space_gen[crate::api::recovery::sp(PacketKind::Initial)] == 0
         &&& live_h ==> r.view().space_gen[crate::api::recovery::sp(PacketKind::Handshake)] == 0
     }

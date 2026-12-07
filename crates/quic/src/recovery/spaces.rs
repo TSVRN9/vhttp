@@ -809,14 +809,14 @@ impl RecSpaces {
     /// The state of a new connection: one path slot, for the handshake path, and three empty stores.
     pub fn new_b(first: PathId, Tracked(bud): Tracked<&mut Budget>) -> (r: RecSpaces)
         requires
-            old(bud).n() >= x_rec(0),
+            old(bud).n() >= x_rec_new(),
         ensures
             r.wf(),
             r.view() == rec_init(first),
             forall|k: PacketKind| (#[trigger] r.store(k)).ents().len() == 0,
             forall|k: PacketKind| (#[trigger] r.store(k)).next_pn_spec() == 0,
             forall|k: PacketKind| (#[trigger] r.store(k)).largest_acked_spec() is None,
-            old(bud).n() - final(bud).n() <= x_rec(0),
+            old(bud).n() - final(bud).n() <= x_rec_new(),
     {
         let rec = Recovery::new(first, Tracked(bud));
         let r = RecSpaces {
@@ -894,6 +894,7 @@ impl RecSpaces {
             final(self).store(k).ents() == old(self).store(k).ents(),
             final(self).store(k).largest_acked_spec() == old(self).store(k).largest_acked_spec(),
             final(self).store(k).mark_next_spec() == old(self).store(k).mark_next_spec(),
+            forall|k2: PacketKind| #[trigger] final(self).pieces(k2) == old(self).pieces(k2),
     {
         proof {
             self.lemma_wf();
@@ -913,7 +914,75 @@ impl RecSpaces {
                 PacketKind::Handshake => {},
                 PacketKind::OneRtt => {},
             }
+            assert forall|k2: PacketKind| #[trigger] self.pieces(k2) == old(self).pieces(k2) by {
+                assert(self.store(k2).ents() == old(self).store(k2).ents()) by {
+                    match k2 {
+                        PacketKind::Initial => {},
+                        PacketKind::Handshake => {},
+                        PacketKind::OneRtt => {},
+                    }
+                }
+            }
         }
+    }
+
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-13.1
+    //# An endpoint SHOULD treat receipt of an acknowledgment for a packet it
+    //# did not send as a connection error of type PROTOCOL_VIOLATION, if it
+    //# is able to detect the condition.
+    /// An ACK frame's Largest Acknowledged for space `k` (`SentStore::on_ack_largest`): refused with PROTOCOL_VIOLATION
+    /// when never sent, else it raises the store's `largest_acked`. O(1); no record, no piece and no view moves.
+    pub fn on_ack_largest(&mut self, k: PacketKind, largest: u64) -> (r: Result<(), u64>)
+        requires
+            old(self).wf(),
+        ensures
+            final(self).wf(),
+            (r is Err) == (largest >= old(self).store(k).next_pn_spec()),
+            r is Err ==> r == Err::<(), u64>(crate::codes::PROTOCOL_VIOLATION) && *final(self) == *old(self),
+            r is Err ==> allowed_ack_largest_err(largest, old(self).store(k).next_pn_spec()),
+            r is Ok ==> final(self).store(k).largest_acked_spec() == Some(
+                match old(self).store(k).largest_acked_spec() {
+                    Some(l) => if l > largest {
+                        l
+                    } else {
+                        largest
+                    },
+                    None => largest,
+                },
+            ),
+            final(self).view() == old(self).view(),
+            final(self).clock() == old(self).clock(),
+            final(self).others_same(*old(self), k),
+            final(self).store(k).ents() == old(self).store(k).ents(),
+            final(self).store(k).next_pn_spec() == old(self).store(k).next_pn_spec(),
+            final(self).store(k).issued() == old(self).store(k).issued(),
+            final(self).store(k).mark_next_spec() == old(self).store(k).mark_next_spec(),
+            forall|k2: PacketKind| #[trigger] final(self).pieces(k2) == old(self).pieces(k2),
+    {
+        let r = match k {
+            PacketKind::Initial => self.st_i.on_ack_largest(largest),
+            PacketKind::Handshake => self.st_h.on_ack_largest(largest),
+            PacketKind::OneRtt => self.st_1.on_ack_largest(largest),
+        };
+        proof {
+            assert forall|k2: PacketKind| #[trigger] self.store(k2).ents() == old(self).store(k2).ents()
+                && (sp(k2) != sp(k) ==> self.store(k2) == old(self).store(k2)) by {
+                match k2 {
+                    PacketKind::Initial => {},
+                    PacketKind::Handshake => {},
+                    PacketKind::OneRtt => {},
+                }
+            }
+            assert forall|k2: PacketKind| #[trigger] self.pieces(k2) == old(self).pieces(k2) by {
+                assert(self.store(k2).ents() == old(self).store(k2).ents());
+            }
+            match k {
+                PacketKind::Initial => {},
+                PacketKind::Handshake => {},
+                PacketKind::OneRtt => {},
+            }
+        }
+        r
     }
 
     /// D4, D10: in-flight packet `p` of space `k` sent (`probe`: on a PTO, §7.5), with its packet number just taken.
@@ -1109,12 +1178,12 @@ impl RecSpaces {
         }
         // `Recovery::on_discard`'s charge: the call and its pass over at most `MAX_PATHS` slots.
         tick(Tracked(bud), (1 + crate::path::MAX_PATHS) as u64);
-        self.discard(k);
+        self.discard_core(k);
     }
 
     /// `discard_b`'s work, on no budget: for `discard_b`, which charges it, and the pre-cutover chain's discard, which
     /// charges nothing (ruling QC6A2-R2; QC-6b deletes that caller).
-    pub fn discard(&mut self, k: PacketKind)
+    pub fn discard_core(&mut self, k: PacketKind)
         requires
             old(self).wf(),
             !(k is OneRtt),

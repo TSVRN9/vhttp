@@ -229,14 +229,14 @@ impl<'a> QuicServer<'a> {
     ) -> (res: Option<QuicServer<'a>>)
         requires
             cfg.wf(),
-            old(bud).n() >= c_pipe(d.len() as nat) + 2 + quic::api::cost::x_rec(0) + 2 * (19 * d.len() + 5609) + 3 * c_retire() + 2 * c_disc_b(),
+            old(bud).n() >= c_pipe(d.len() as nat) + 2 + quic::api::cost::x_rec_new() + 2 * (19 * d.len() + 5609) + 3 * c_retire() + 2 * c_disc_b(),
         ensures
             Self::accept_ensures_b(old(app)@, final(app)@, d@, res),
             // The pipeline half (`accept_datagram_b`, `c_pipe(d)`, the connection's two send queues and its recovery), then TLS's
             // first step on the datagram's CRYPTO bytes (`accept_run_b`). Excluded: the rest of the connection's
             // construction (`Connection::accept`'s tables, the cost sweep's sites, 9b4), TLS's own step (D14, 9b5),
             // `h3.pump` (9b4).
-            old(bud).n() - final(bud).n() <= c_pipe(d.len() as nat) + 2 + quic::api::cost::x_rec(0) + 2 * (19 * d.len() + 5609) + 3 * c_retire() + 2 * c_disc_b(),
+            old(bud).n() - final(bud).n() <= c_pipe(d.len() as nat) + 2 + quic::api::cost::x_rec_new() + 2 * (19 * d.len() + 5609) + 3 * c_retire() + 2 * c_disc_b(),
     {
         let dcid = match initial_dcid(d) {
             Some(x) => x,

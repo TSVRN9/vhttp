@@ -122,7 +122,7 @@ impl Connection {
         // QC6A2-R2: the pre-cutover chain charges nothing).
         let ghost r0 = self.rs;
         if let Some(r) = &mut self.rs {
-            r.discard(k);
+            r.discard_core(k);
         }
         proof {
             assert(rs_dropped(r0, self.rs, k));
