@@ -2589,6 +2589,7 @@ impl SendStream {
             final(self).reset_spec() == old(self).reset_spec(),
             final(self).pending_reset_spec() is None,
             final(self).flight_spec() == old(self).flight_spec(),
+            final(self).fin_written_spec() == old(self).fin_written_spec(),
     {
         self.reset_pending = false;
     }
@@ -2617,6 +2618,7 @@ impl SendStream {
                 old(self).pending_reset_spec()
             },
             final(self).flight_spec() == old(self).flight_spec(),
+            final(self).fin_written_spec() == old(self).fin_written_spec(),
     {
         if let SendState::ResetSent = self.state {
             self.reset_pending = true;
@@ -2648,6 +2650,7 @@ impl SendStream {
             final(self).pending_reset_spec() is None
                 || final(self).pending_reset_spec() == old(self).pending_reset_spec(),
             final(self).flight_spec() == old(self).flight_spec(),
+            final(self).fin_written_spec() == old(self).fin_written_spec(),
     {
         if let SendState::ResetSent = self.state {
             self.state = SendState::ResetRecvd;

@@ -51,6 +51,7 @@ impl Streams {
             frame_stream_id(f@) == Some(old(self).entries@[i as int].id),
             old(self).entries@[i as int].id % 4 == 0 || old(self).entries@[i as int].id % 4 == 2,
         ensures
+            final(self).fins == old(self).fins,
             final(self).wf(),
             final(self).entries@.len() == old(self).entries@.len(),
             final(self).entries@[i as int].id == old(self).entries@[i as int].id,
@@ -337,6 +338,7 @@ impl Streams {
             frame_stream_id(f@) == Some(old(self).entries@[i as int].id),
             old(self).entries@[i as int].id % 4 == 0 || old(self).entries@[i as int].id % 4 == 3,
         ensures
+            final(self).fins == old(self).fins,
             final(self).wf(),
             final(self).entries@.len() == old(self).entries@.len(),
             final(self).entries@[i as int].id == old(self).entries@[i as int].id,
@@ -449,6 +451,10 @@ impl Streams {
             assert(ne.recv == e0.recv);
             if let Some(r) = ne.recv {
                 assert(s0.rtr@.insert(id, r.trace()) =~= s0.rtr@);
+            }
+            // QS-4b: only a fresh STOP_SENDING changes the sending part's FIN record's support (it resets).
+            if fin_of(ne) && !fin_of(e0) {
+                assert(self.resets@.contains_key(id));
             }
             lemma_update(s0, i as int, ne, s0.rtr@, self.resets@);
             lemma_queue_step(s0, i as int, ne, self.q);
@@ -832,6 +838,7 @@ impl Streams {
             old(self).entries@[i as int].id % 4 == 0 || old(self).entries@[i as int].id % 4 == 2,
             old(bud).n() >= c_feed(f@) + 2 * c_swap(),
         ensures
+            final(self).fins == old(self).fins,
             final(self).wf(),
             final(self).entries@.len() == old(self).entries@.len(),
             final(self).entries@[i as int].id == old(self).entries@[i as int].id,
@@ -1039,6 +1046,7 @@ impl Streams {
                 0
             }) + 2 * c_swap(),
         ensures
+            final(self).fins == old(self).fins,
             final(self).wf(),
             final(self).entries@.len() == old(self).entries@.len(),
             final(self).entries@[i as int].id == old(self).entries@[i as int].id,
@@ -1147,6 +1155,10 @@ impl Streams {
             assert(ne.recv == e0.recv);
             if let Some(r) = ne.recv {
                 assert(s0.rtr@.insert(id, r.trace()) =~= s0.rtr@);
+            }
+            // QS-4b: only a fresh STOP_SENDING changes the sending part's FIN record's support (it resets).
+            if fin_of(ne) && !fin_of(e0) {
+                assert(self.resets@.contains_key(id));
             }
             lemma_update(s0, i as int, ne, s0.rtr@, self.resets@);
             lemma_queue_step(s0, i as int, ne, self.q);

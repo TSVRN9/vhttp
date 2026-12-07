@@ -132,8 +132,15 @@ impl Connection {
             // The frame (G2): every field ConnApi's frame names is unchanged.
             frame_stream_stop_sending(old(self).view_spec(), final(self).view_spec()),
             Self::stream_stop_sending_ensures(*old(self), *final(self), id, code),
+            // QS-4b (G1): the streams take a step (`conn_peer_step`), the peer limits kept.
+            conn_peer_step(old(self).view_spec(), final(self).view_spec()),
+            conn_limits_kept(old(self).view_spec(), final(self).view_spec()),
     {
-        self.stream_stop_sending_body(id, code)
+        let ghost o = *self;
+        self.stream_stop_sending_body(id, code);
+        proof {
+            Connection::lemma_conn_quiet(o, *self);
+        }
     }
 
     #[verifier::spinoff_prover]
@@ -150,6 +157,7 @@ impl Connection {
             final(self).out_log() == old(self).out_log(),
             final(self).events_spec() == old(self).events_spec(),
             final(self).keeps_later(*old(self)),
+            Connection::streams_quiet(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         let ghost o = *self;
@@ -314,6 +322,10 @@ impl Connection {
                 stream_writable(old(self).view_spec(), id, stream_write_len(old(self).view_spec(), id, data@.len())),
             ),
             old(bud).n() - final(bud).n() <= 2 * data@.len() + 2 * old(self).write_cap_spec(id) + 1 + c_wmap(),
+            // QS-4b (G1): the streams take a step that may end `id`'s sending part by our FIN (`conn_peer_step_by`),
+            // the peer limits kept.
+            conn_peer_step_by(old(self).view_spec(), final(self).view_spec(), write_fin(id, data@.len(), fin, r), None),
+            conn_limits_kept(old(self).view_spec(), final(self).view_spec()),
     {
         let ghost o = *self;
         let r = self.stream_write_core_b(id, data, fin, Tracked(bud));
@@ -321,6 +333,7 @@ impl Connection {
             if r is Err {
                 Connection::lemma_write_refused(o, id, data@.len());
             }
+            Connection::lemma_conn_app(o, *self, write_fin(id, data@.len(), fin, r), None);
         }
         r
     }
@@ -339,6 +352,7 @@ impl Connection {
             // The bytes' copy and the queue's allocation on the first write (`Streams::write_b`, R8; L-QS-2), and the
             // map work (`c_wmap`).
             old(bud).n() - final(bud).n() <= 2 * data@.len() + 2 * old(self).write_cap_spec(id) + 1 + c_wmap(),
+            Connection::streams_app(*old(self), *final(self), write_fin(id, data@.len(), fin, r), None),
     {
         let ghost o = *self;
         let r = self.stream_write_part_b(id, data, fin, Tracked(bud));
@@ -361,6 +375,7 @@ impl Connection {
             assert(self.settled());
             assert(self.out_log() == o.out_log());
             assert(self.events_spec() == o.events_spec());
+            Connection::lemma_app_then_quiet(o, cw, *self, write_fin(id, data@.len(), fin, r), None);
         }
         r
     }
@@ -383,6 +398,7 @@ impl Connection {
                 == data@.len()),
             old(bud).n() - final(bud).n() <= 2 * data@.len() + 2 * old(self).write_cap_spec(id) + 1 + 3 * c_find() + 2
                 * c_swap() + c_ins(),
+            Connection::streams_app(*old(self), *final(self), write_fin(id, data@.len(), fin, r), None),
     {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         let ghost o = *self;
@@ -416,6 +432,8 @@ impl Connection {
                 && p.fin_written_spec()) == (fin && n == data@.len()),
             old(bud).n() - final(bud).n() <= 2 * data@.len() + 2 * write_cap(*old(s), id) + 1 + 3 * c_find() + 2
                 * c_swap() + c_ins(),
+            // QS-4b: nothing written, or a write that may end `id`'s sending part by our FIN.
+            *final(s) == *old(s) || peer_app(*old(s), *final(s), write_fin(id, data@.len(), fin, r), None),
     {
         let ghost w = write_cap(*s, id);
         let room = s.send_room_b(id, Tracked(bud));
@@ -457,8 +475,16 @@ impl Connection {
             frame_stream_reset(old(self).view_spec(), final(self).view_spec()),
             Self::stream_reset_ensures(*old(self), *final(self), id, code),
             old(bud).n() - final(bud).n() <= c_sfree() + c_find() + 3 * c_swap(),
+            // QS-4b (G1): the streams take a step that may end `id`'s sending part by our reset (`conn_peer_step_by`),
+            // the peer limits kept.
+            conn_peer_step_by(old(self).view_spec(), final(self).view_spec(), None, Some(id)),
+            conn_limits_kept(old(self).view_spec(), final(self).view_spec()),
     {
-        self.stream_reset_body_b(id, code, Tracked(bud))
+        let ghost o = *self;
+        self.stream_reset_body_b(id, code, Tracked(bud));
+        proof {
+            Connection::lemma_conn_app(o, *self, None, Some(id));
+        }
     }
 
     #[verifier::spinoff_prover]
@@ -477,6 +503,7 @@ impl Connection {
             final(self).events_spec() == old(self).events_spec(),
             final(self).keeps_later(*old(self)),
             old(bud).n() - final(bud).n() <= c_sfree() + c_find() + 3 * c_swap(),
+            Connection::streams_app(*old(self), *final(self), None, Some(id)),
     {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         let ghost o = *self;
