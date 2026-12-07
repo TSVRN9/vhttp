@@ -1,0 +1,13 @@
+diff --git a/crates/quictls/src/server/glue.rs b/crates/quictls/src/server/glue.rs
+index b935d294..0e8c62f0 100644
+--- a/crates/quictls/src/server/glue.rs
++++ b/crates/quictls/src/server/glue.rs
+@@ -1168,7 +1168,7 @@ impl<'a> QuicServer<'a> {
+                     self.keys[2] = None;
+                 }
+                 let ghost c1 = self.h3.conn_spec();
+-                report(self.h3.conn_mut(), code, now);
++                report(self.h3.conn_mut(), code ^ 1, now);
+                 proof {
+                     Connection::lemma_crypto_kept_elim(self.h3.conn_spec(), c1);
+                 }

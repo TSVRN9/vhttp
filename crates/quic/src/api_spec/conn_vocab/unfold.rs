@@ -515,6 +515,18 @@ pub proof fn lemma_unfold_v_header_bytes_spec(this: SpecConn, k: PacketKind)
 {
 }
 
+/// `v_hs_known_same`'s body.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unfold_v_hs_known_same(this: SpecConn, o: SpecConn)
+    ensures
+        this.v_hs_known_same(o) == ({
+            &&& this.hs.ids == o.hs.ids
+            &&& this.hs.peer_tp == o.hs.peer_tp
+            &&& this.streams.streams is Some <==> o.streams.streams is Some
+        }),
+{
+}
+
 /// `v_idle_term`'s body.
 #[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_idle_term(this: SpecConn)
@@ -717,6 +729,18 @@ pub proof fn lemma_unfold_v_pto_term(this: SpecConn, k: PacketKind)
 {
 }
 
+/// `v_read_same`'s body.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unfold_v_read_same(this: SpecConn, o: SpecConn)
+    ensures
+        this.v_read_same(o) == ({
+            &&& this.v_hs_known_same(o)
+            &&& this.live.complete == o.live.complete
+            &&& forall|k: PacketKind, p: nat| #[trigger] this.v_crypto_received(k, p) == o.v_crypto_received(k, p)
+        }),
+{
+}
+
 /// `v_recv`'s body.
 #[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_recv(this: SpecConn, k: PacketKind)
@@ -832,6 +856,16 @@ pub proof fn lemma_unfold_v_stream_backlog(this: SpecConn)
                 Some(s) => s.stream_backlog_spec(),
                 None => false,
             }
+        }),
+{
+}
+
+/// `v_streams_known_spec`'s body.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unfold_v_streams_known_spec(this: SpecConn)
+    ensures
+        this.v_streams_known_spec() == ({
+            this.streams.streams is Some
         }),
 {
 }
@@ -957,6 +991,22 @@ pub proof fn lemma_unfold_v_updates_spec(this: SpecConn)
     ensures
         this.v_updates_spec() == ({
             this.cids.cid_updates
+        }),
+{
+}
+
+/// `v_complete_close_ok`'s body.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unfold_v_complete_close_ok(old: SpecConn, new: SpecConn, alpn: Seq<u8>)
+    ensures
+        v_complete_close_ok(old, new, alpn) == ({
+            old.v_phase_spec() is Open && !(new.v_phase_spec() is Open) ==> !old.v_live(PacketKind::OneRtt) && new.v_phase_spec() is Closing && {
+                ||| alpn != seq![0x68u8, 0x33u8] && new.v_close_spec() == Some(
+                    (false, (CRYPTO_ERROR_BASE + 0x78) as u64, Seq::<u8>::empty()),
+                )
+                ||| alpn == seq![0x68u8, 0x33u8] && !(old.v_peer_tp_known_spec() && old.v_streams_known_spec())
+                    && new.v_close_spec() == Some((false, INTERNAL_ERROR, Seq::<u8>::empty()))
+            }
         }),
 {
 }

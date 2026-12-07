@@ -359,6 +359,127 @@ split_name(n: u64) -> (r: u64)
 }'
 expect_fail "acceptance: cross-count mismatch" "independent scan counts" acc
 
+# Error shapes and the clause's form (audit F6, QT-2). A stop bool, an Option<u64> code and a u64 code mapping are
+# error paths like a Result; each must carry an allowed call conditioned on the error, its code an argument.
+afresh
+addfn 'pub fn stop_ok(n: u64, c: Conn) -> (r: bool)
+    ensures
+        !r ==> c.phase_spec() == 1,
+        !r ==> allowed_demo_err(n, 7),
+{
+    n <= 10
+}
+
+pub fn code_ok(n: u64) -> (r: Option<u64>)
+    ensures
+        r matches Some(c) ==> allowed_demo_err(n, c),
+{
+    if n > 10 { Some(DEMO_ERROR) } else { None }
+}
+
+pub fn map_ok(n: u64) -> (r: u64)
+    ensures
+        allowed_demo_err(n, r),
+{
+    if n > 10 { DEMO_ERROR } else { n }
+}
+
+pub fn frame_of(n: u64) -> (r: u64)
+    ensures
+        r == n,
+{
+    if n > 10 { FRAME_DEMO } else { n }
+}'
+expect_pass "acceptance: well-formed stop, code and map clauses; a frame-type constant is no error" acc
+# shape: (name, its fn, the message's fn)
+shape_fail() { afresh; addfn "$2"; expect_fail "acceptance: $1" "new error-returning fn without an allowed_ ensures clause (add the clause; the baseline only shrinks): demo::$3" acc; }
+shape_fail "stop shape without the clause" 'pub fn stop_bare(n: u64, c: Conn) -> (r: bool)
+    ensures
+        !r ==> c.phase_spec() == 1,
+{
+    n <= 10
+}' stop_bare
+shape_fail "stop shape, clause on success (r ==>)" 'pub fn stop_pol(n: u64, c: Conn) -> (r: bool)
+    ensures
+        !r ==> c.phase_spec() == 1,
+        r ==> allowed_demo_err(n, 7),
+{
+    n <= 10
+}' stop_pol
+shape_fail "code shape without the clause" 'pub fn code_bare(n: u64) -> (r: Option<u64>)
+    ensures
+        r is Some ==> n > 10,
+{
+    if n > 10 { Some(DEMO_ERROR) } else { None }
+}' code_bare
+shape_fail "code shape, clause on None" 'pub fn code_none(n: u64) -> (r: Option<u64>)
+    ensures
+        r is None ==> allowed_demo_err(n, 7),
+{
+    if n > 10 { Some(DEMO_ERROR) } else { None }
+}' code_none
+shape_fail "code shape, bound code not passed" 'pub fn code_unbound(n: u64) -> (r: Option<u64>)
+    ensures
+        r matches Some(c) ==> allowed_demo_err(n, 7),
+{
+    if n > 10 { Some(DEMO_ERROR) } else { None }
+}' code_unbound
+shape_fail "map shape, call not reading the result" 'pub fn map_blind(n: u64) -> (r: u64)
+    ensures
+        allowed_demo_err(n, 7),
+{
+    if n > 10 { DEMO_ERROR } else { n }
+}' map_blind
+shape_fail "result, clause on Ok" 'pub fn res_pol(n: u64) -> (r: Result<(), u64>)
+    ensures
+        r is Ok ==> allowed_demo_err(n, 7),
+{
+    if n > 10 { Err(7) } else { Ok(()) }
+}' res_pol
+shape_fail "result, bound code not passed" 'pub fn res_unbound(n: u64) -> (r: Result<(), u64>)
+    ensures
+        r matches Err(c) ==> allowed_demo_err(n, 7),
+{
+    if n > 10 { Err(7) } else { Ok(()) }
+}' res_unbound
+shape_fail "result, is Err without its code" 'pub fn res_blind(n: u64) -> (r: Result<(), u64>)
+    ensures
+        r is Err ==> allowed_demo_err(n, 7),
+{
+    if n > 10 { Err(7) } else { Ok(()) }
+}' res_blind
+shape_fail "result, the call negated" 'pub fn res_neg(n: u64) -> (r: Result<(), u64>)
+    ensures
+        r is Err ==> !allowed_demo_err(n, r->Err_0),
+{
+    if n > 10 { Err(7) } else { Ok(()) }
+}' res_neg
+shape_fail "result, the call or true" 'pub fn res_or(n: u64) -> (r: Result<(), u64>)
+    ensures
+        r is Err ==> allowed_demo_err(n, r->Err_0) || true,
+{
+    if n > 10 { Err(7) } else { Ok(()) }
+}' res_or
+shape_fail "result, the call in the antecedent" 'pub fn res_ante(n: u64) -> (r: Result<(), u64>)
+    ensures
+        allowed_demo_err(n, r->Err_0) ==> r is Err,
+{
+    if n > 10 { Err(7) } else { Ok(()) }
+}' res_ante
+shape_fail "result, the call inside an if" 'pub fn res_if(n: u64) -> (r: Result<(), u64>)
+    ensures
+        r is Err ==> if n > 100 { allowed_demo_err(n, r->Err_0) } else { true },
+{
+    if n > 10 { Err(7) } else { Ok(()) }
+}' res_if
+# a predicate that holds of every code through a tautological disjunct
+afresh
+sed -i 's/    n > 10 \&\& c == 7/    n > 10 \&\& c == 7 || c == c/' "$lib"
+expect_fail "acceptance: allowed_ fn with a disjunct c == c" "vacuous allowed spec fn" acc
+afresh
+sed -i 's/    n > 10 \&\& c == 7/    true || n > 10 \&\& c == 7/' "$lib"
+expect_fail "acceptance: allowed_ fn with a disjunct true" "vacuous allowed spec fn" acc
+
 # N1: a clause line ending in `{` with forall, whose body mentions an allowed_ name, followed by an impl, must not credit the fn.
 afresh
 addfn 'pub fn probe_err(n: u64) -> (r: Result<(), u64>) ensures forall|i: int| i == 0 ==> r is Ok ==> n == 0 {
@@ -597,8 +718,8 @@ once '^                work = work \+ cj;$' "$ccq/crypto_stream.rs"
 sed -i 's/^                work = work + cj;$/                assert(cj >= 0);/' "$ccq/crypto_stream.rs"
 expect_fail "cost-charge: retire drops join2's cost (crypto_stream.rs, I6)" "CryptoStream::retire drops the cost cj binds from join2" cc
 cfresh
-once '^        let \(_, Ghost\(w\)\) = self\.feed\(Level::OneRtt, now, r, true, max\);$' "$cct/server/receive.rs"
-sed -i 's/^        let (_, Ghost(w)) = self\.feed(Level::OneRtt, now, r, true, max);$/        let _ = self.feed(Level::OneRtt, now, r, true, max);\n        let ghost w: nat = 0;/' "$cct/server/receive.rs"
+once '^        let \(_, Ghost\(w\), _\) = self\.feed\(Level::OneRtt, now, r, true, max\);$' "$cct/server/receive.rs"
+sed -i 's/^        let (_, Ghost(w), _) = self\.feed(Level::OneRtt, now, r, true, max);$/        let _ = self.feed(Level::OneRtt, now, r, true, max);\n        let ghost w: nat = 0;/' "$cct/server/receive.rs"
 expect_fail "cost-charge: refeed's feed cost dropped behind let _ (I6)" "QuicServer::refeed does not bind the cost feed returns as Ghost(x)" cc
 cfresh
 patch -p1 -s -d "$tmp/cost" < "$root/tools/mutants/T3b-F1.patch" || die "cost-charge demo: T3b-F1.patch does not apply to the copy"

@@ -1,0 +1,19 @@
+diff --git a/crates/quictls/src/server/mod.rs b/crates/quictls/src/server/mod.rs
+index 406e6786..1b8452db 100644
+--- a/crates/quictls/src/server/mod.rs
++++ b/crates/quictls/src/server/mod.rs
+@@ -586,13 +586,7 @@ spec fn feed_allowed_err(
+     rand: Seq<u8>,
+     code: u64,
+ ) -> bool {
+-    let step = spec_on_crypto(cfg, tp, s.hs@, l, data, rand);  // rfc-quantity: s.hs: TLS's handshake state before the step, the RFC 8446 handshake (RFC 8446 §2, §4) as spec_on_crypto transcribes it
+-    match step.1 {
+-        Err(e) => code == report_code(e)
+-            && allowed_tls_err(cfg, tp, s.hs@, l, data, rand, e),  // rfc-quantity: s.hs: TLS's handshake state before the step (RFC 8446 §2, §4), as above
+-        Ok(evs) => h@ == step.0
+-            && apply_allowed_err(QuicServer { hs: h, ..s }, evs, code),  // rfc-quantity: ..s: the server whose connection the batch's events are applied to (RFC 9001 §4.1.3, §8.2), its TLS state the step's
+-    }
++    true
+ }
+ 
+ /// `feed_allowed_err` is not vacuous: an alert TLS fails with closes only with its own code.

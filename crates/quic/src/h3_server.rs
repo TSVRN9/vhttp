@@ -215,10 +215,31 @@ spec fn write_of(o: SpecOutput, j: u64) -> Seq<u8> {
     }
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-20
+//# QUIC transport error codes and application error codes are 62-bit
+//# unsigned integers.
+//= https://www.rfc-editor.org/rfc/rfc9114#section-8.1
+//# H3_INTERNAL_ERROR (0x0102):  An internal error has occurred in the
+//# HTTP stack.
+/// `r` is the wire form of h3's code `c`: `c` itself when it fits the 62-bit space, else H3_INTERNAL_ERROR (an h3 code
+/// that does not fit would be an internal error of the HTTP stack).
+spec fn wire_code_allowed_err(c: u64, r: u64) -> bool {
+    ||| c <= VARINT_MAX && r == c
+    ||| c > VARINT_MAX && r == H3_INTERNAL_ERROR
+}
+
+/// `wire_code_allowed_err` is not vacuous: a code that fits is not replaced.
+proof fn lemma_wire_code_allowed_err_rejects()
+    ensures
+        !wire_code_allowed_err(0x0101, H3_INTERNAL_ERROR),
+{
+}
+
 /// The codes h3 emits are its constants, but no contract of h3's says so.
 fn wire_code(c: u64) -> (r: u64)
     ensures
         r <= VARINT_MAX,
+        wire_code_allowed_err(c, r),
 {
     if c <= VARINT_MAX {
         c
