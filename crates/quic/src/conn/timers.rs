@@ -1426,7 +1426,9 @@ proof fn lemma_lost_step(b0: nat, u0: nat, u1: nat, i: nat, cp: nat, fi: nat, j:
 }
 
 impl Connection {
-    /// `fire_pto` on the budget: a unit per lost record and per frame, and each frame's update.
+    /// `fire_pto` on the budget: a unit per lost record and per frame, and each frame's update. It keeps the placeholder's
+    /// PTO, which declares every record in flight lost against RFC 9002 §6.2 (a PTO sends probes and marks nothing lost);
+    /// its replacement on the budgeted chain is `recovery::spaces::RecSpaces::on_pto_fired_b` (QC-6a's switch, open).
     #[verifier::spinoff_prover]
     pub(super) fn fire_pto_b(&mut self, k: PacketKind, now: u64, Tracked(bud): Tracked<&mut Budget>)
         requires

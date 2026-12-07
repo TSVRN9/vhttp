@@ -774,7 +774,7 @@ expect_fail "rlimit-seeds: an empty seed log" "seed 1: 0 verification-results ob
 # fixture (seed 1's perturbed); a non-zero exit under one seed fails the gate after every seed is read.
 rsd=$tmp/rsd
 mkdir -p "$rsd/scripts" "$rsd/tools" "$rsd/crates/h3/src" "$rsd/bin"
-cp "$root/scripts/rlimit-seeds.sh" "$rsd/scripts/"; cp "$root/tools/rlseeds.py" "$root/tools/verus-pin.txt" "$rsd/tools/"
+cp "$root/scripts/rlimit-seeds.sh" "$root/scripts/verus-features.sh" "$rsd/scripts/"; cp "$root/tools/rlseeds.py" "$root/tools/verus-pin.txt" "$rsd/tools/"; printf '# fixture: no features\n' > "$rsd/tools/verus-features.txt"
 : > "$rsd/tools/rlimit-ceilings.txt"
 cp "$tmp/rs-base.json" "$rsd/fixture.json"
 cat > "$rsd/bin/cargo" <<'STUB'
@@ -820,7 +820,7 @@ expect_fail "clean-tree: tree dirtied during the run" "clean-tree: tree dirty (1
 # verify.sh's first steps (before any Verus step): a dirty tree, a Cargo.lock cargo would rewrite, cargo not on PATH.
 vrepo() {  # vrepo <dir>: scripts, the pin and a one-crate workspace with its lock, committed
     rm -rf "${tmp:?}/$1"; mkdir -p "$tmp/$1/tools" "$tmp/$1/src"
-    cp -r "$root/scripts" "$tmp/$1/scripts"; cp "$root/tools/verus-pin.txt" "$tmp/$1/tools/"
+    cp -r "$root/scripts" "$tmp/$1/scripts"; cp "$root/tools/verus-pin.txt" "$tmp/$1/tools/"; printf '# fixture: no features\n' > "$tmp/$1/tools/verus-features.txt"
     printf '[package]\nname = "d"\nversion = "0.1.0"\nedition = "2021"\n' > "$tmp/$1/Cargo.toml"; : > "$tmp/$1/src/lib.rs"
     (cd "$tmp/$1" && cargo metadata --format-version 1 > /dev/null 2>&1) || die "vrepo: cargo metadata failed on the fixture"
     git -C "$tmp/$1" init -q -b main; git -C "$tmp/$1" add -A; gitc "$1" commit -qm base
@@ -838,7 +838,7 @@ expect_fail "verify.sh: cargo not on PATH" "verify.sh: cargo metadata --locked f
 # a listed fn above its value; a raised value and a new line against history; a quic line; a stale line; a missing file; server or os with verus!.
 rcrepo() {  # rcrepo <dir>: scripts, rl.py, the ceilings fixture and server and os src, one commit on main, then branch feat
     rm -rf "${tmp:?}/$1"; mkdir -p "$tmp/$1/tools"
-    cp -r "$root/scripts" "$tmp/$1/scripts"; cp "$root/tools/rl.py" "$root/tools/ratchet_walk.py" "$tmp/$1/tools/"
+    cp -r "$root/scripts" "$tmp/$1/scripts"; cp "$root/tools/rl.py" "$root/tools/ratchet_walk.py" "$tmp/$1/tools/"; printf '# fixture: no features\n' > "$tmp/$1/tools/verus-features.txt"
     cp -r "$fx/rlimit/ceilings/crates" "$fx/rlimit/ceilings/logs" "$tmp/$1/"; cp "$fx/rlimit/ceilings/tools/rlimit-ceilings.txt" "$tmp/$1/tools/"
     git -C "$tmp/$1" init -q -b main
     git -C "$tmp/$1" add -A
@@ -1273,7 +1273,7 @@ pin_v=$(sed -n 's/^version //p' "$root/tools/verus-pin.txt"); pin_c=$(sed -n 's/
 export MUTANTS_TARGET_DIR="${MUTANTS_DEMO_TARGET:-$root/target/mutants-demo}"
 mrepo() {  # mrepo <dir>: scripts, tools/mutants.py and the fixture, one commit on main, then branch feat
     rm -rf "${tmp:?}/$1"; mkdir -p "$tmp/$1/tools"
-    cp -r "$root/scripts" "$tmp/$1/scripts"; cp "$root/tools/mutants.py" "$root/tools/acceptance.py" "$root/tools/verus-pin.txt" "$tmp/$1/tools/"
+    cp -r "$root/scripts" "$tmp/$1/scripts"; cp "$root/tools/mutants.py" "$root/tools/acceptance.py" "$root/tools/verus-pin.txt" "$tmp/$1/tools/"; printf '# fixture: no features\n' > "$tmp/$1/tools/verus-features.txt"
     cp -r "$fx/mutants/Cargo.toml" "$fx/mutants/Cargo.lock" "$fx/mutants/crates" "$root/rust-toolchain.toml" "$tmp/$1/"
     cp -r "$fx/mutants/tools/mutants.tsv" "$fx/mutants/tools/mutants-changes.txt" "$fx/mutants/tools/mutants" "$tmp/$1/tools/"
     cp "$fx/acceptance/crates/demo/src/lib.rs" "$tmp/$1/crates/demo/src/acc.rs"
@@ -1477,7 +1477,7 @@ nc=$tmp/nc
 rm -rf "$nc"; mkdir -p "$nc/tools"
 cp -r "$root/scripts" "$nc/scripts"; cp "$root/tools/quick.py" "$root/tools/rl.py" "$root/tools/rlseeds.py" "$root/tools/ratchet_walk.py" "$root/tools/verus-pin.txt" \
     "$nc/tools/"
-: > "$nc/tools/rlimit-ceilings.txt"
+: > "$nc/tools/rlimit-ceilings.txt"; printf '# fixture: no features\n' > "$nc/tools/verus-features.txt"
 cp "$fx/mutants/Cargo.lock" "$root/rust-toolchain.toml" "$nc/"
 printf '[workspace]\nmembers = ["crates/*"]\nresolver = "2"\n' > "$nc/Cargo.toml"
 for c in wire byteq crypto ctcore ctmir h3 tls quic quictls shell server os; do
@@ -1522,7 +1522,7 @@ nowt mnc "mutants run: assume(false)"
 # invariant kinds are kills; a dependency patch that breaks dep's own proof is refused, though top's fn fails on it too.
 mdrepo() {  # mdrepo <dir>: as mrepo, with the mutants-dep fixture
     rm -rf "${tmp:?}/$1"; mkdir -p "$tmp/$1/tools"
-    cp -r "$root/scripts" "$tmp/$1/scripts"; cp "$root/tools/mutants.py" "$root/tools/acceptance.py" "$root/tools/verus-pin.txt" "$tmp/$1/tools/"
+    cp -r "$root/scripts" "$tmp/$1/scripts"; cp "$root/tools/mutants.py" "$root/tools/acceptance.py" "$root/tools/verus-pin.txt" "$tmp/$1/tools/"; printf '# fixture: no features\n' > "$tmp/$1/tools/verus-features.txt"
     cp -r "$fx/mutants-dep/Cargo.toml" "$fx/mutants-dep/Cargo.lock" "$fx/mutants-dep/crates" "$root/rust-toolchain.toml" "$tmp/$1/"
     cp -r "$fx/mutants-dep/tools/mutants.tsv" "$fx/mutants-dep/tools/mutants-changes.txt" "$fx/mutants-dep/tools/mutants" "$tmp/$1/tools/"
     printf '/.worktrees/\n/target/\n' > "$tmp/$1/.gitignore"
@@ -2161,5 +2161,23 @@ rqrepo rq1; printf '\n## RFC 2\n\nNo table here.\n' >> "$tmp/rq1/$rqm"
 expect_fail "requirements: an RFC section without its table" "'## RFC 2' has 0 tables with the Status header, not 1" rq rq1
 rqrepo rq1; rm -rf "$tmp/rq1/.git"
 expect_fail "requirements: not a git checkout (git did not run)" "git ls-files -z failed" rq rq1
+
+# Verus's feature table (tools/verus-features.txt): byteq's `root` (shipped via crates/shell) must be verified, else
+# budget::mint ships unverified and E9's `Features:` check fails (docs/rca/2026-12-06-byteq-root-unverified.md).
+vf() { "$root/scripts/verus-features.sh" "$@"; }
+[ "$(vf byteq)" = "--features root" ] || die "verus-features: byteq is not verified with root"
+[ "$(vf wire)" = "--features byteq/root" ] || die "verus-features: a direct dependent of byteq does not get byteq/root"
+[ "$(vf server)" = "-p server -p byteq --features root" ] || die "verus-features: server (byteq only through other crates) does not get root"
+[ -z "$(vf ctcore)" ] || die "verus-features: ctcore gets features"
+expect_pass "verus runners all use the feature table" vf --check
+vfs() { rm -rf "${tmp:?}/vf"; mkdir -p "$tmp/vf/scripts" "$tmp/vf/tools" "$tmp/vf/crates/byteq"; cp "$root"/scripts/*.sh "$tmp/vf/scripts/"; cp "$root/tools/verus-features.txt" "$tmp/vf/tools/"; }
+for f in quick rlimit-gate rlimit-seeds mutants rfcq-shadow; do
+    vfs; sed -i 's/cargo verus focus \$vf /cargo verus focus /' "$tmp/vf/scripts/$f.sh"
+    expect_fail "verus features: $f.sh verifies byteq without root" "ignores tools/verus-features.txt" "$tmp/vf/scripts/verus-features.sh" --check "$tmp/vf"
+done
+vfs; rm "$tmp/vf/tools/verus-features.txt"
+expect_fail "verus features: no table (fails closed)" "verus-features.txt missing" "$tmp/vf/scripts/verus-features.sh" byteq
+vfs; echo "gone root" >> "$tmp/vf/tools/verus-features.txt"
+expect_fail "verus features: a table line for a non-crate" "bad line" "$tmp/vf/scripts/verus-features.sh" byteq
 
 echo "gate-demos: $n demos, all fail as expected"

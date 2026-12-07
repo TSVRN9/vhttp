@@ -14,6 +14,7 @@ pub mod pc;
 pub mod slots;
 pub mod state;
 pub mod api_impl;
+pub mod spaces;
 
 verus! {
 
