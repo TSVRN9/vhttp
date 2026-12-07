@@ -454,10 +454,8 @@ impl Streams {
             if let Some(r) = ne.recv {
                 assert(s0.rtr@.insert(id, r.trace()) =~= s0.rtr@);
             }
-            // QS-4b: only a fresh STOP_SENDING changes the sending part's FIN record's support (it resets).
-            if fin_of(ne) && !fin_of(e0) {
-                assert(self.resets@.contains_key(id));
-            }
+            // QS-4b: STOP_SENDING and MAX_STREAM_DATA leave the FIN written as it was.
+            assert(fin_of(ne) == fin_of(e0));
             lemma_update(s0, i as int, ne, s0.rtr@, self.resets@);
             lemma_queue_step(s0, i as int, ne, self.q);
             lemma_sums_send(a, i as int, ne);
@@ -1160,10 +1158,8 @@ impl Streams {
             if let Some(r) = ne.recv {
                 assert(s0.rtr@.insert(id, r.trace()) =~= s0.rtr@);
             }
-            // QS-4b: only a fresh STOP_SENDING changes the sending part's FIN record's support (it resets).
-            if fin_of(ne) && !fin_of(e0) {
-                assert(self.resets@.contains_key(id));
-            }
+            // QS-4b: STOP_SENDING and MAX_STREAM_DATA leave the FIN written as it was.
+            assert(fin_of(ne) == fin_of(e0));
             lemma_update(s0, i as int, ne, s0.rtr@, self.resets@);
             lemma_queue_step(s0, i as int, ne, self.q);
             lemma_sums_send(a, i as int, ne);

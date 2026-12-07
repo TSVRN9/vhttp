@@ -2324,6 +2324,7 @@ impl SendStream {
             old(self).wf(),
             code <= VARINT_MAX,
         ensures
+            final(self).fin_written_spec() == old(self).fin_written_spec(),
             final(self).cap_spec() == old(self).cap_spec(),
             final(self).wf(),
             final(self).buffered_spec() <= old(self).buffered_spec(),
@@ -2496,6 +2497,7 @@ impl SendStream {
             old(self).wf(),
             code <= VARINT_MAX,
         ensures
+            final(self).fin_written_spec() == old(self).fin_written_spec(),
             final(self).cap_spec() == old(self).cap_spec(),
             final(self).wf(),
             final(self).buffered_spec() <= old(self).buffered_spec(),
@@ -3691,6 +3693,7 @@ impl SendStream {
             code <= VARINT_MAX,
             old(bud).n() >= c_sfree(),
         ensures
+            final(self).fin_written_spec() == old(self).fin_written_spec(),
             final(self).cap_spec() == old(self).cap_spec(),
             final(self).wf(),
             final(self).buffered_spec() <= old(self).buffered_spec(),
@@ -3840,6 +3843,7 @@ impl SendStream {
             code <= VARINT_MAX,
             old(bud).n() >= c_sfree(),
         ensures
+            final(self).fin_written_spec() == old(self).fin_written_spec(),
             final(self).cap_spec() == old(self).cap_spec(),
             final(self).wf(),
             final(self).buffered_spec() <= old(self).buffered_spec(),
