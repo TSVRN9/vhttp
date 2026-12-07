@@ -68,10 +68,12 @@ pub open spec fn local_tp_ok(tp: SpecTp) -> bool {
     &&& 2 <= tp.active_connection_id_limit <= PEER_CID_CAP
     &&& tp.disable_active_migration
     &&& tp.max_udp_payload_size >= 1200
-    &&& crate::ring::conn_window_ok(tp.initial_max_data)
-    &&& crate::ring::window_ok(tp.initial_max_stream_data_bidi_local)
-    &&& crate::ring::window_ok(tp.initial_max_stream_data_bidi_remote)
-    &&& crate::ring::window_ok(tp.initial_max_stream_data_uni)
+    &&& crate::ring::local_windows_ok(
+        tp.initial_max_data,
+        tp.initial_max_stream_data_bidi_local,
+        tp.initial_max_stream_data_bidi_remote,
+        tp.initial_max_stream_data_uni,
+    )
 }
 
 /// `local_tp_ok` gives `Streams::new` its `local` preconditions.
@@ -89,10 +91,12 @@ pub proof fn lemma_local_tp_streams(tp: SpecTp)
         tp.initial_max_data <= crate::ring::LOCAL_MAX_DATA,
 {
     lemma_server_tp_stream_ok(local_fill(tp));
-    crate::ring::lemma_conn_window_ok(tp.initial_max_data);
-    crate::ring::lemma_window_ok(tp.initial_max_stream_data_bidi_local);
-    crate::ring::lemma_window_ok(tp.initial_max_stream_data_bidi_remote);
-    crate::ring::lemma_window_ok(tp.initial_max_stream_data_uni);
+    crate::ring::lemma_local_windows_ok(
+        tp.initial_max_data,
+        tp.initial_max_stream_data_bidi_local,
+        tp.initial_max_stream_data_bidi_remote,
+        tp.initial_max_stream_data_uni,
+    );
 }
 
 /// `local_tp_ok`, executable.
@@ -101,10 +105,12 @@ pub fn is_local_tp_ok(tp: &TransportParams) -> (r: bool)
         r == local_tp_ok(tp@),
 {
     proof {
-        crate::ring::lemma_window_ok(tp.initial_max_stream_data_bidi_local);
-        crate::ring::lemma_window_ok(tp.initial_max_stream_data_bidi_remote);
-        crate::ring::lemma_window_ok(tp.initial_max_stream_data_uni);
-        crate::ring::lemma_conn_window_ok(tp.initial_max_data);
+        crate::ring::lemma_local_windows_ok(
+            tp.initial_max_data,
+            tp.initial_max_stream_data_bidi_local,
+            tp.initial_max_stream_data_bidi_remote,
+            tp.initial_max_stream_data_uni,
+        );
     }
     tp.max_idle_timeout <= VARINT_MAX && tp.max_udp_payload_size <= VARINT_MAX
         && tp.initial_max_data <= VARINT_MAX && tp.initial_max_stream_data_bidi_local

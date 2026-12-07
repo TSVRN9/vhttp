@@ -838,10 +838,9 @@ pub fn sat_ConnApi() -> (r: (Ghost<SpecConn>, Ghost<SpecConn>, TransportParams, 
         crx_i.lemma_wf();
         crx_h.lemma_wf();
         crx_1.lemma_wf();
-        crate::ring::lemma_window_ok(0);
+        crate::ring::lemma_local_windows_ok(0, 0, 0, 0);
         assert(1u64 << 14 == 0x4000u64) by (bit_vector);
         assert(1u64 << 60 == 0x1000_0000_0000_0000u64) by (bit_vector);
-        crate::ring::lemma_conn_window_ok(0);
         assert(local_tp_ok(tp@));
         assert(peer_tp_wf(tp_peer@));
         lemma_sat_conn(z, zc, tp, tp_peer);

@@ -28,15 +28,20 @@ pub const MAX_RECV_WINDOW: u64 = 0x1_0000;
 pub const LOCAL_MAX_DATA: u64 = 0x10_0000;
 
 
-/// A connection receive window `local_tp_ok` allows. Closed, like `window_ok`: `Connection::wf` carries one opaque
-/// fact (`lemma_conn_window_ok` opens it).
-pub closed spec fn conn_window_ok(w: u64) -> bool {
-    w <= LOCAL_MAX_DATA
+/// The receive windows `local_tp_ok` allows: the connection's (`initial_max_data` at most `LOCAL_MAX_DATA`) and the
+/// three streams' (`MAX_RECV_WINDOW`). Closed and one conjunct, so `Connection::wf` carries a single opaque fact
+/// (`lemma_local_windows_ok` opens it).
+pub closed spec fn local_windows_ok(data: u64, bidi_local: u64, bidi_remote: u64, uni: u64) -> bool {
+    &&& data <= LOCAL_MAX_DATA
+    &&& window_ok(bidi_local)
+    &&& window_ok(bidi_remote)
+    &&& window_ok(uni)
 }
 
-pub proof fn lemma_conn_window_ok(w: u64)
+pub proof fn lemma_local_windows_ok(data: u64, bidi_local: u64, bidi_remote: u64, uni: u64)
     ensures
-        conn_window_ok(w) == (w <= LOCAL_MAX_DATA),
+        local_windows_ok(data, bidi_local, bidi_remote, uni) == (data <= LOCAL_MAX_DATA && bidi_local
+            <= MAX_RECV_WINDOW && bidi_remote <= MAX_RECV_WINDOW && uni <= MAX_RECV_WINDOW),
 {
 }
 
