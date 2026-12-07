@@ -2032,6 +2032,25 @@ proof fn lemma_rel_update(a: Seq<Entry>, i: int, ne: Entry, removed: Set<u64>, r
     }
 }
 
+/// Entry `i` replaced by `ne`, same id and flag: the release record holds.
+#[verifier::spinoff_prover]
+proof fn lemma_rel_same(s0: Streams, i: int, ne: Entry)
+    requires
+        s0.wf(),
+        0 <= i < s0.entries@.len(),
+        ne.id == s0.entries@[i].id,
+        ne.released == s0.entries@[i].released,
+    ensures
+        wf_rel(s0.entries@.update(i, ne), s0.removed@, s0.released@),
+{
+    reveal(wf_limits);
+    reveal(wf_flow);
+    reveal(wf_send_buf);
+    reveal(wf_entries);
+    lemma_rel_flag(s0.entries@, i, s0.removed@, s0.released@);
+    lemma_rel_update(s0.entries@, i, ne, s0.removed@, s0.released@, s0.released@);
+}
+
 /// An entry's flag is in the set.
 proof fn lemma_rel_flag(a: Seq<Entry>, i: int, removed: Set<u64>, released: Set<u64>)
     requires
