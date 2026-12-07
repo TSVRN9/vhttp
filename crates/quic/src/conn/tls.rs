@@ -1612,22 +1612,67 @@ impl Connection {
             final(self).events == old(self).events,
             final(self).budgeted() == old(self).budgeted(),
     {
-        proof { reveal(parts::wf_parts); }
-        proof {
-            reveal(crate::crx::crx_ok);
-        }
         let ghost c0 = *self;
-        if self.crx_i.has_td() {
-            self.crx_i.free_some_b(Tracked(bud))
-        } else if self.crx_h.has_td() {
-            self.crx_h.free_some_b(Tracked(bud))
-        } else if self.crx_1.has_td() {
-            self.crx_1.free_some_b(Tracked(bud))
+        if self.crx_i.has_td() || self.crx_h.has_td() || self.crx_1.has_td() {
+            self.free_crx_b(Tracked(bud))
         } else {
+            proof {
+                reveal(parts::wf_parts);
+                reveal(crate::crx::crx_ok);
+                lemma_backlog3(old(self).crx_i, old(self).crx_h, old(self).crx_1);
+            }
             self.free_send_td_b(Tracked(bud));
             proof {
                 Connection::lemma_td_frame(c0, *self);
             }
+        }
+    }
+
+    /// `free_teardown_body_b` on a CRYPTO receive level's teardown slot (split for the rlimit).
+    #[verifier::spinoff_prover]
+    fn free_crx_b(&mut self, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(self).settled(),
+            old(bud).n() >= B_PUMP,
+            old(self).crx_i.td_nodes() > 0 || old(self).crx_h.td_nodes() > 0 || old(self).crx_1.td_nodes() > 0,
+        ensures
+            final(self).rx_measure() <= old(self).rx_measure(),
+            old(self).crypto_td_total() == 0 && old(self).td_pending() ==> final(self).rx_measure() < old(
+                self,
+            ).rx_measure(),
+            final(self).wf(),
+            final(self).settled(),
+            old(bud).n() - final(bud).n() <= B_PUMP,
+            old(self).crypto_td_total() > 0 ==> final(self).crypto_backlog() < old(self).crypto_backlog(),
+            old(self).crypto_td_total() > 0 ==> final(self).crypto_td_total() < old(self).crypto_td_total(),
+            final(self).crypto_td_total() <= old(self).crypto_td_total(),
+            final(self).crypto_kept(*old(self)),
+            drained_kept(*final(self), *old(self)),
+            final(self).out_log() == old(self).out_log(),
+            final(self).phase_spec() == old(self).phase_spec(),
+            final(self).close_spec() == old(self).close_spec(),
+            forall|k: PacketKind| #[trigger] final(self).crypto_end_spec(k) == old(self).crypto_end_spec(k),
+            forall|k: PacketKind| #[trigger] final(self).crypto_held(k) == old(self).crypto_held(k),
+            forall|k: PacketKind| #[trigger] final(self).crypto_contiguous_spec(k) == old(self).crypto_contiguous_spec(k),
+            forall|k: PacketKind| #[trigger] final(self).crypto_base_spec(k) == old(self).crypto_base_spec(k),
+            forall|k: PacketKind, p: nat| #[trigger] final(self).crypto_received(k, p) == old(self).crypto_received(k, p),
+            forall|k: PacketKind| #[trigger] final(self).live(k) == old(self).live(k),
+            final(self).peer_tp_known_spec() == old(self).peer_tp_known_spec(),
+            final(self).streams == old(self).streams,
+            final(self).events == old(self).events,
+            final(self).budgeted() == old(self).budgeted(),
+    {
+        proof { reveal(parts::wf_parts); }
+        proof {
+            reveal(crate::crx::crx_ok);
+        }
+        if self.crx_i.has_td() {
+            self.crx_i.free_some_b(Tracked(bud))
+        } else if self.crx_h.has_td() {
+            self.crx_h.free_some_b(Tracked(bud))
+        } else {
+            self.crx_1.free_some_b(Tracked(bud))
         }
         proof {
             lemma_backlog3(old(self).crx_i, old(self).crx_h, old(self).crx_1);
