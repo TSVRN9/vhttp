@@ -1390,6 +1390,7 @@ impl Connection {
             ).peer_cids.retire_pending_spec(),
             final(self).local_cids == old(self).local_cids,
             old(self).routing_kept(*final(self), k, f@),
+            final(self).rx_measure() <= old(self).rx_measure(),
             final(self).n_live() <= old(self).n_live(),
             r@ <= (old(self).n_live() - final(self).n_live()) * c_gc(),
             final(self).budgeted() == old(self).budgeted(),
@@ -1411,6 +1412,9 @@ impl Connection {
             Connection::lemma_report_conn(*old(self), *self, k, f@, np);
         }
         self.pend = Ghost(np);
+        proof {
+            Connection::lemma_rx_measure_le(*old(self), *self);
+        }
         Ghost(work)
     }
 
@@ -1437,6 +1441,7 @@ impl Connection {
             ).peer_cids.retire_pending_spec(),
             final(self).local_cids == old(self).local_cids,
             old(self).routing_kept(*final(self), k, f@),
+            final(self).rx_measure() <= old(self).rx_measure(),
             final(self).n_live() <= old(self).n_live(),
             r@ <= (old(self).n_live() - final(self).n_live()) * c_gc(),
             final(self).budgeted() == old(self).budgeted(),
@@ -1485,6 +1490,7 @@ impl Connection {
             ).peer_cids.retire_pending_spec(),
             final(self).local_cids == old(self).local_cids,
             old(self).routing_kept(*final(self), k, f@),
+            final(self).rx_measure() <= old(self).rx_measure(),
             final(self).streams == old(self).streams,
             final(self).budgeted() == old(self).budgeted(),
     {
@@ -1517,6 +1523,9 @@ impl Connection {
         proof {
             assert(self.rs == old(self).rs);
         }
+        proof {
+            Connection::lemma_rx_measure_le(*old(self), *self);
+        }
     }
 
     /// `on_acked_other` on a CRYPTO frame (split from it for the rlimit, as `acked_crypto_b`: no `wf_dcids` reveal here).
@@ -1543,6 +1552,7 @@ impl Connection {
             ).peer_cids.retire_pending_spec(),
             final(self).local_cids == old(self).local_cids,
             old(self).routing_kept(*final(self), k, f@),
+            final(self).rx_measure() <= old(self).rx_measure(),
             final(self).streams == old(self).streams,
             final(self).budgeted() == old(self).budgeted(),
     {
@@ -1604,6 +1614,9 @@ impl Connection {
         proof {
             assert(self.rs == old(self).rs);
         }
+        proof {
+            Connection::lemma_rx_measure_le(*old(self), *self);
+        }
     }
 
     //= https://www.rfc-editor.org/rfc/rfc9000#section-13.3
@@ -1654,6 +1667,7 @@ impl Connection {
                 old(self).local_cids.pending_spec()
             },
             old(self).routing_kept(*final(self), k, f@),
+            final(self).rx_measure() <= old(self).rx_measure(),
     {
         proof { reveal(parts::wf_pieces); reveal(parts::wf_streams); reveal(parts::wf_parts); }
         proof {
@@ -1701,6 +1715,9 @@ impl Connection {
             Connection::lemma_report_conn(*old(self), *self, k, f@, np);
         }
         self.pend = Ghost(np);
+        proof {
+            Connection::lemma_rx_measure_le(*old(self), *self);
+        }
     }
 
     /// `on_lost_frame` on a CRYPTO frame (split from it for the rlimit: no `wf_streams`/`wf_dcids` reveal here).
@@ -1739,6 +1756,7 @@ impl Connection {
                 old(self).local_cids.pending_spec()
             },
             old(self).routing_kept(*final(self), k, f@),
+            final(self).rx_measure() <= old(self).rx_measure(),
     {
         proof { reveal(parts::wf_pieces); reveal(parts::wf_parts); }
         proof {
@@ -1785,6 +1803,9 @@ impl Connection {
             Connection::lemma_report_conn(*old(self), *self, k, f@, np);
         }
         self.pend = Ghost(np);
+        proof {
+            Connection::lemma_rx_measure_le(*old(self), *self);
+        }
     }
 }
 
@@ -1813,6 +1834,7 @@ impl Connection {
             ).peer_cids.retire_pending_spec(),
             final(self).local_cids == old(self).local_cids,
             old(self).routing_kept(*final(self), k, f@),
+            final(self).rx_measure() <= old(self).rx_measure(),
             final(self).n_live() <= old(self).n_live(),
             old(bud).n() - final(bud).n() <= c_ack_part() + (old(self).n_live() - final(self).n_live()) * c_gc(),
     {
@@ -1832,6 +1854,9 @@ impl Connection {
             Connection::lemma_report_conn(*old(self), *self, k, f@, np);
         }
         self.pend = Ghost(np);
+        proof {
+            Connection::lemma_rx_measure_le(*old(self), *self);
+        }
     }
 
     #[verifier::spinoff_prover]
@@ -1856,6 +1881,7 @@ impl Connection {
             ).peer_cids.retire_pending_spec(),
             final(self).local_cids == old(self).local_cids,
             old(self).routing_kept(*final(self), k, f@),
+            final(self).rx_measure() <= old(self).rx_measure(),
             final(self).n_live() <= old(self).n_live(),
             old(bud).n() - final(bud).n() <= c_ack_part() + (old(self).n_live() - final(self).n_live()) * c_gc(),
     {
@@ -1898,6 +1924,7 @@ impl Connection {
             ).peer_cids.retire_pending_spec(),
             final(self).local_cids == old(self).local_cids,
             old(self).routing_kept(*final(self), k, f@),
+            final(self).rx_measure() <= old(self).rx_measure(),
             final(self).streams == old(self).streams,
             // The CRYPTO context's set update (`on_data_acked_b`), one sending-part worker call (L-QS-1).
             old(bud).n() - final(bud).n() <= c_ack_part(),
@@ -1928,6 +1955,9 @@ impl Connection {
             Connection::lemma_report_conn(*old(self), *self, k, f@, np);
         }
         self.pend = Ghost(np);
+        proof {
+            Connection::lemma_rx_measure_le(*old(self), *self);
+        }
     }
 
     /// `on_acked_other_b` on a CRYPTO frame (split from it for the rlimit: no `wf_dcids` reveal here).
@@ -1955,6 +1985,7 @@ impl Connection {
             ).peer_cids.retire_pending_spec(),
             final(self).local_cids == old(self).local_cids,
             old(self).routing_kept(*final(self), k, f@),
+            final(self).rx_measure() <= old(self).rx_measure(),
             final(self).streams == old(self).streams,
             // The CRYPTO context's set update (`on_data_acked_b`), one sending-part worker call (L-QS-1).
             old(bud).n() - final(bud).n() <= c_ack_part(),
@@ -2005,6 +2036,9 @@ impl Connection {
             Connection::lemma_report_conn(*old(self), *self, k, f@, np);
         }
         self.pend = Ghost(np);
+        proof {
+            Connection::lemma_rx_measure_le(*old(self), *self);
+        }
     }
 }
 
@@ -2102,6 +2136,7 @@ impl Connection {
                 old(self).local_cids.pending_spec()
             },
             old(self).routing_kept(*final(self), k, f@),
+            final(self).rx_measure() <= old(self).rx_measure(),
             // The frame's sending-part update, one worker call (as `on_acked_other_b`'s, L-QS-1).
             old(bud).n() - final(bud).n() <= c_ack_part(),
             final(self).budgeted() == old(self).budgeted(),
@@ -2158,6 +2193,7 @@ impl Connection {
                 old(self).local_cids.pending_spec()
             },
             old(self).routing_kept(*final(self), k, f@),
+            final(self).rx_measure() <= old(self).rx_measure(),
             // The frame's sending-part update, one worker call (as `on_acked_other_b`'s, L-QS-1).
             old(bud).n() - final(bud).n() <= c_ack_part(),
             final(self).budgeted() == old(self).budgeted(),
@@ -2177,6 +2213,9 @@ impl Connection {
             Connection::lemma_report_conn(*old(self), *self, k, f@, np);
         }
         self.pend = Ghost(np);
+        proof {
+            Connection::lemma_rx_measure_le(*old(self), *self);
+        }
     }
 
     /// `on_lost_frame_b` on a connection-level frame but CRYPTO (split for the rlimit, as `on_acked_other_b`).
@@ -2216,6 +2255,7 @@ impl Connection {
                 old(self).local_cids.pending_spec()
             },
             old(self).routing_kept(*final(self), k, f@),
+            final(self).rx_measure() <= old(self).rx_measure(),
             // The frame's sending-part update, one worker call (as `on_acked_other_b`'s, L-QS-1).
             old(bud).n() - final(bud).n() <= c_ack_part(),
             final(self).budgeted() == old(self).budgeted(),
@@ -2239,6 +2279,9 @@ impl Connection {
             Connection::lemma_report_conn(*old(self), *self, k, f@, np);
         }
         self.pend = Ghost(np);
+        proof {
+            Connection::lemma_rx_measure_le(*old(self), *self);
+        }
     }
 
     /// `on_lost_frame_b` on a CRYPTO frame (split as `lost_crypto`).
@@ -2278,6 +2321,7 @@ impl Connection {
                 old(self).local_cids.pending_spec()
             },
             old(self).routing_kept(*final(self), k, f@),
+            final(self).rx_measure() <= old(self).rx_measure(),
             // The frame's sending-part update, one worker call (as `on_acked_other_b`'s, L-QS-1).
             old(bud).n() - final(bud).n() <= c_ack_part(),
             final(self).budgeted() == old(self).budgeted(),
@@ -2327,6 +2371,9 @@ impl Connection {
             Connection::lemma_report_conn(*old(self), *self, k, f@, np);
         }
         self.pend = Ghost(np);
+        proof {
+            Connection::lemma_rx_measure_le(*old(self), *self);
+        }
     }
 }
 
