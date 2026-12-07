@@ -409,6 +409,27 @@ pub struct Connection {
     pend: Ghost<PendPieces>,
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9001#section-8.1
+//# When using ALPN, endpoints MUST immediately close a connection (see
+//# Section 10.2 of [QUIC-TRANSPORT]) with a no_application_protocol TLS
+//# alert (QUIC error code 0x0178; see Section 4.8) if an application
+//# protocol is not negotiated.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-20.1
+//# INTERNAL_ERROR (0x01):  The endpoint encountered an internal error
+//# and cannot continue with the connection.
+/// `on_handshake_complete`'s forward clause (P5): an open, not yet complete connection it closes, it closes with 0x0178
+/// because the ALPN is not `h3`, or (ALPN `h3`) with INTERNAL_ERROR because the peer's transport parameters or
+/// the stream table they install are missing (our own state: TLS completes only after it delivered them).
+pub open spec fn complete_close_ok(old: Connection, new: Connection, alpn: Seq<u8>) -> bool {
+    old.phase_spec() is Open && !(new.phase_spec() is Open) ==> !old.live(PacketKind::OneRtt) && new.phase_spec() is Closing && {
+        ||| alpn != seq![0x68u8, 0x33u8] && new.close_spec() == Some(
+            (false, (CRYPTO_ERROR_BASE + 0x78) as u64, Seq::<u8>::empty()),
+        )
+        ||| alpn == seq![0x68u8, 0x33u8] && !(old.peer_tp_known_spec() && old.streams_known_spec())
+            && new.close_spec() == Some((false, INTERNAL_ERROR, Seq::<u8>::empty()))
+    }
+}
+
 impl Connection {
     /// Every datagram `poll_transmit` has returned, in order.
     pub closed spec fn out_log(&self) -> Seq<SpecOutDatagram> {
@@ -1035,6 +1056,60 @@ impl Connection {
     /// TLS has delivered the client's transport parameters and they were accepted.
     pub closed spec fn peer_tp_known_spec(&self) -> bool {
         self.peer_tp is Some
+    }
+
+    /// The stream table exists (`on_peer_params` installs it with the peer's parameters).
+    pub closed spec fn streams_known_spec(&self) -> bool {
+        self.streams is Some
+    }
+
+    /// The client's Source Connection ID, whether the peer's parameters are known and whether the stream table exists
+    /// are as in `o`.
+    pub closed spec fn hs_known_same(&self, o: Connection) -> bool {
+        &&& self.ids == o.ids
+        &&& self.peer_tp == o.peer_tp
+        &&& self.streams is Some <==> o.streams is Some
+    }
+
+    /// A CRYPTO read's frame: `hs_known_same`, completion, and every level's received positions as in `o`.
+    #[verifier::opaque]
+    pub closed spec fn read_same(&self, o: Connection) -> bool {
+        &&& self.hs_known_same(o)
+        &&& self.complete == o.complete
+        &&& forall|k: PacketKind, p: nat| #[trigger] self.crypto_received(k, p) == o.crypto_received(k, p)
+    }
+
+    /// `read_same`'s consequences.
+    pub proof fn lemma_read_same(c: Connection, o: Connection)
+        requires
+            c.read_same(o),
+        ensures
+            c.hs_known_same(o),
+            c.live(PacketKind::OneRtt) == o.live(PacketKind::OneRtt),
+            forall|k: PacketKind, p: nat| #[trigger] c.crypto_received(k, p) == o.crypto_received(k, p),
+    {
+        reveal(Connection::read_same);
+    }
+
+    /// `hs_known_same`'s consequences.
+    pub proof fn lemma_hs_known_same(c: Connection, o: Connection)
+        requires
+            c.hs_known_same(o),
+        ensures
+            c.client_scid_spec() == o.client_scid_spec(),
+            c.peer_tp_known_spec() == o.peer_tp_known_spec(),
+            c.streams_known_spec() == o.streams_known_spec(),
+    {
+    }
+
+    /// A completed, open connection has the peer's parameters and its stream table (`wf`).
+    pub proof fn lemma_complete_known(c: Connection)
+        requires
+            c.wf(),
+        ensures
+            c.phase_spec() is Open && c.live(PacketKind::OneRtt) ==> c.peer_tp_known_spec() && c.streams_known_spec(),
+    {
+        reveal(parts::wf_parts);
     }
 
     pub closed spec fn events_spec(&self) -> Seq<StreamEvent> {
@@ -2034,6 +2109,7 @@ impl Connection {
         // The read hands over exactly the bytes its offset passes; no other level's moves.
         &&& new.crypto_kept_but(old, Some(level))
         &&& new.peer_tp_known_spec() == old.peer_tp_known_spec()
+        &&& new.read_same(old)
         &&& !(old.phase_spec() is Open) ==> new_out@.len() == 0
         &&& new.phase_spec() == old.phase_spec()
         &&& drained_kept(new, old)
@@ -2054,6 +2130,8 @@ impl Connection {
         &&& new.phase_spec() == old.phase_spec()
         &&& drained_kept(new, old)
         &&& new.crypto_flushed(level)
+        // The handshake identities and the peer's parameters stay (the glue's acceptance reads them, QT-2).
+        &&& new.hs_known_same(old)
     }
 
     /// `on_peer_params`'s postcondition as a relation (design §8.1): its ensures, text unchanged.
@@ -2072,6 +2150,9 @@ impl Connection {
         &&& old.phase_spec() is Open && !old.peer_tp_known_spec() && tp@.initial_source_connection_id is None
             ==> new.phase_spec() is Closing
             && new.close_spec() == Some((false, TRANSPORT_PARAMETER_ERROR, Seq::<u8>::empty()))
+        // Accepted parameters are known, with the stream table they install (the glue's acceptance reads them, QT-2).
+        &&& old.phase_spec() is Open && !old.peer_tp_known_spec() && new.phase_spec() is Open ==> new.peer_tp_known_spec()
+            && new.streams_known_spec()
         &&& !(old.phase_spec() is Open) ==> new.phase_spec() == old.phase_spec()
             && new.close_spec() == old.close_spec()
         &&& new.crypto_kept_base(old)
@@ -2093,6 +2174,7 @@ impl Connection {
         &&& old.phase_spec() is Open && !old.live(PacketKind::OneRtt) && alpn@ != seq![0x68u8, 0x33u8]
             ==> new.phase_spec() is Closing
             && new.close_spec() == Some((false, (CRYPTO_ERROR_BASE + 0x78) as u64, Seq::<u8>::empty()))
+        &&& complete_close_ok(old, new, alpn@)
         &&& new.wf()
         &&& new.settled()
         &&& new.out_log() == old.out_log()
@@ -2348,6 +2430,7 @@ impl Connection {
         // The read hands over exactly the bytes its offset passes; no other level's moves.
         &&& new.crypto_kept_but(old, Some(level))
         &&& new.peer_tp_known_spec() == old.peer_tp_known_spec()
+        &&& new.read_same(old)
         &&& !(old.phase_spec() is Open) ==> new_out@.len() == 0
         &&& new.phase_spec() == old.phase_spec()
         &&& drained_kept(new, old)
@@ -2370,6 +2453,7 @@ impl Connection {
         &&& old.phase_spec() is Open && !old.live(PacketKind::OneRtt) && alpn@ != seq![0x68u8, 0x33u8]
             ==> new.phase_spec() is Closing
             && new.close_spec() == Some((false, (CRYPTO_ERROR_BASE + 0x78) as u64, Seq::<u8>::empty()))
+        &&& complete_close_ok(old, new, alpn@)
         &&& new.wf()
         &&& new.settled()
         &&& new.out_log() == old.out_log()

@@ -366,27 +366,56 @@ impl Connection {
         let ghost o = *self;
         let r = self.stream_write_part_b(id, data, fin, Tracked(bud));
         let ghost cw = *self;
-        proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         // A write taken whole is a flush point (D10 (c)): each complete H3 output goes at the next transmission.
         if let Ok(n) = r {
             if n == data.len() {
+                proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
                 if let Some(s) = &mut self.streams {
                     s.flush_b(id, Tracked(bud));
+                }
+                proof {
+                    Connection::lemma_streams_conn(cw, *self);
                 }
             }
         }
         proof {
-            Connection::lemma_streams_conn(cw, *self);
-            self.lemma_keeps_streams(o);
-            // The relation's clauses one at a time (the folded goal alone costs half again; acceptance's ratchet
-            // keeps this op unsplit).
-            assert(self.wf());
-            assert(self.settled());
-            assert(self.out_log() == o.out_log());
-            assert(self.events_spec() == o.events_spec());
-            Connection::lemma_app_then_quiet(o, cw, *self, write_fin(id, data@.len(), fin, r), None);
+            Connection::lemma_write_core_post(o, cw, *self, id, data, fin, r);
         }
         r
+    }
+
+    /// `stream_write_core_b`'s postcondition from its write (`o` to `cw`) and its flush, if the write was taken whole
+    /// (`cw` to `c`; split for the rlimit).
+    #[verifier::spinoff_prover]
+    proof fn lemma_write_core_post(o: Connection, cw: Connection, c: Connection, id: u64, data: &[u8], fin: bool, r: Result<usize, ()>)
+        requires
+            o.wf(),
+            o.settled(),
+            cw.wf(),
+            cw == (Connection { streams: cw.streams, ..o }),
+            cw.rx_measure() <= o.rx_measure(),
+            r matches Ok(n) ==> n <= data@.len() && (n < data@.len() ==> n == o.send_room_spec(id)),
+            r matches Ok(n) ==> (n > 0 || data@.len() == 0 && fin) ==> cw.fin_written(id) == (fin && n == data@.len()),
+            Connection::streams_app(o, cw, write_fin(id, data@.len(), fin, r), None),
+            !(r matches Ok(n) && n == data@.len()) ==> c == cw,
+            r matches Ok(n) && n == data@.len() ==> {
+                &&& c == (Connection { streams: c.streams, ..cw })
+                &&& c.wf()
+                &&& c.flushed(id)
+                &&& forall|j: u64| #[trigger] c.fin_written(j) == cw.fin_written(j)
+                &&& c.rx_measure() <= cw.rx_measure()
+                &&& Connection::streams_quiet(cw, c)
+            },
+        ensures
+            c == (Connection { streams: c.streams, ..o }),
+            Self::stream_write_ensures(o, c, id, data, fin, r),
+            Connection::streams_app(o, c, write_fin(id, data@.len(), fin, r), None),
+    {
+        c.lemma_keeps_streams(o);
+        assert(c.settled());
+        assert(c.out_log() == o.out_log());
+        assert(c.events_spec() == o.events_spec());
+        Connection::lemma_app_then_quiet(o, cw, c, write_fin(id, data@.len(), fin, r), None);
     }
 
     /// `stream_write_core_b` up to its flush (split for the rlimit): the bytes the room takes (`send_room_b`), written.
