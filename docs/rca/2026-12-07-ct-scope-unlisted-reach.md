@@ -3,7 +3,8 @@
 - **Defect**: the row lists, in prose, what runs on shell's secrets outside the ct-check roots: the DER parse on
   `der_shape`'s output, the PEM/base64 decode (sc-load-pem-ct), `key_x`'s branch on the verdict and `pkcs8`'s branch on
   the version bit. The new secret-reach check (carryover sc-ct-taint-reach), run over every shipped dump from the key file's
-  bytes in `shell::load::keyfile_x`, found 151 reached fns that are neither roots nor in the row. None is a new
+  bytes in `shell::load::keyfile_x`, found 152 reached fn paths (173 instances) outside the roots; the row named 14 of them (the 12
+  PEM/base64 fns of sc-load-pem-ct, `key_x`, `pkcs8`) and not the other 138. None is a new
   constant-time violation; each one's reason is now an entry of tools/ct-driver/taint.txt. They are:
   - shell: `load`, `keyfile_x` (the PEM split), `label_is` and `der::bytes_eq` (the block labels), `pratt::key_cert`,
     `big::pad` (d padded to n's length: the lengths are the public shape);
@@ -25,7 +26,12 @@
   `ctmir::taint_vd::taint_pipeline`, proved in Verus: `Ok((_, true))` implies `taint::taint_sound`, a closed reach over each
   dump's calls, drops, assignments and writes through non-free locals whose every reached fn is allowed. Its fixtures
   (tools/ct-fixtures/taint) and gate demos (scripts/gate-demos.sh "taint: ..." cases) fail on an unlisted fn, a root's
-  public parameter reached, a stale entry, a call through a fn pointer and a write into a static. The other secrets of the
-  server (traffic secrets in tls, quictls and quic) are not yet sources: carryover sc-ct-taint-sources.
-- **Evidence**: before this change, ct-check had no step that read the row; with tools/ct-driver/taint.txt emptied of its
-  `exclude` lines the taint run fails with one `fail unlisted` line per fn above.
+  public parameter reached, a stale entry, a call through a fn pointer and a write into a static. The reach follows data
+  flow only (ruling CTT-R2): a value an excluded fn computes under its own branches on a secret and passes on is covered by
+  that exclusion's reason, not followed (the PEM/base64 entries say outright that they branch on secret characters); a
+  root's branches are ct-check's. Three kinds of reviewed claim remain: the source's placement (CTT-R1: nothing before
+  `keyfile_x` works on the key bytes beyond reading them), the 9 `public` nodes, and each exclusion's reason. The other
+  secrets of the server (traffic secrets in tls, quictls and quic) are not yet sources: carryover sc-ct-taint-sources.
+- **Evidence**: before this change, ct-check had no step that read the row. With every `exclude` line removed from
+  tools/ct-driver/taint.txt, the shipped taint run (11 dumps) exits 3 with 173 `fail unlisted` lines, 152 distinct paths,
+  exactly the 152 `exclude` entries (run 2026-12-07 on 5ba556dc).
