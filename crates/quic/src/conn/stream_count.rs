@@ -35,9 +35,10 @@ pub open spec fn streams_fresh(s: Streams) -> bool {
     &&& forall|x: u64| !#[trigger] s.send_ended(x)
 }
 
-/// What `ConnApi::wf` gives of the view's streams (`conn_inv`'s conjunct): `Connection::wf`'s `wf_streams`, and
-/// `wf_parts`' floor on the peer stream limits (QS4-R3): never below our advertised `initial_max_streams_*`, so the
-/// STREAM_LIMIT_ERROR `rfc_stream_frame_check` raises at `peer_limit` is never stricter than RFC 9000 §4.6 allows.
+/// What `ConnApi::wf` gives of the view's streams (`conn_inv`'s conjunct): `Connection::wf`'s `wf_streams`, which
+/// ties the windows to `local_tp`, so the peer stream limits never fall below our advertised `initial_max_streams_*`
+/// (QS4-R3) and the STREAM_LIMIT_ERROR `rfc_stream_frame_check` raises at `peer_limit` is never stricter than RFC 9000
+/// §4.6 allows.
 pub open spec fn conn_peer_inv(v: SpecConn) -> bool {
     v.streams.streams matches Some(s) ==> {
         &&& s.wf()
