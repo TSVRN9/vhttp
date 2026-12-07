@@ -353,6 +353,7 @@ impl Streams {
                 j,
             ) == old(self).rx_trace(j),
             op != 1 ==> forall|j: u64| #[trigger] final(self).rx_trace(j) == old(self).rx_trace(j),
+            final(self).td_weight() == old(self).td_weight(),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s1 = *self;
@@ -759,6 +760,7 @@ impl Streams {
                 j,
             ) == old(self).rx_trace(j),
             op != 1 ==> forall|j: u64| #[trigger] final(self).rx_trace(j) == old(self).rx_trace(j),
+            final(self).td_weight() == old(self).td_weight(),
             old(bud).n() - final(bud).n() <= 2 * c_swap(),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
