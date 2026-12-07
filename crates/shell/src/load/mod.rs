@@ -10,6 +10,7 @@ pub mod args;
 pub mod b64;
 pub mod big;
 pub mod der;
+pub mod dershape;
 pub mod fixw;
 pub mod pem;
 pub mod pkcs8;
