@@ -353,6 +353,7 @@ impl SentStore {
             r.largest_acked_spec() is None,
             r.ents().len() == 0,
             !r.mark_next_spec(),
+            r.t_last_spec() == 0,
     {
         let r = SentStore { next_pn: 0, largest_acked: None, t: None, mark_next: false, t_last: 0, issued: Ghost(Set::empty()) };
         assert(r.issued@ =~= Set::<u64>::empty());
