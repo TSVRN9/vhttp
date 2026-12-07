@@ -14,9 +14,9 @@ fn n_minus(k: u8) -> [u8; 32] {
 
 #[test]
 fn p256_signing_key_range() {
-    let (_, q) = p256_signing_key(ECDSA_D).unwrap();
+    let (_, q) = p256_signing_key(ECDSA_D).0.unwrap();
     assert!(ECDSA_CERT.windows(65).any(|w| w == q));
-    assert!(p256_signing_key([0; 32]).is_none());
-    assert!(p256_signing_key(n_minus(0)).is_none());
-    assert!(p256_signing_key(n_minus(1)).is_some());
+    assert!(p256_signing_key([0; 32]).0.is_none());
+    assert!(p256_signing_key(n_minus(0)).0.is_none());
+    assert!(p256_signing_key(n_minus(1)).0.is_some());
 }

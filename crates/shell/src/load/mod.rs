@@ -668,7 +668,7 @@ pub fn key_x(kd: &[u8], kc: &Option<Vec<u8>>) -> (r: Result<(SigningKey, PubKey)
             if kc.is_some() {
                 return Err(LoadErr::KeyFile);
             }
-            match p256_signing_key(d) {
+            match p256_signing_key(d).0 {
                 None => Err(LoadErr::KeyRange),
                 Some((k, q)) => Ok((k, PubKey::P256(q))),
             }
@@ -993,7 +993,7 @@ pub fn chain_x(chain: &Vec<Vec<u8>>, pk: &PubKey) -> (r: Result<Vec<u16>, LoadEr
         None => return Err(LoadErr::CertSignature),
         Some(s) => s,
     };
-    if !cert_chain_fits(chain) {
+    if !cert_chain_fits(chain).0 {
         return Err(LoadErr::ChainSize);
     }
     Ok(s)
@@ -1058,7 +1058,7 @@ pub fn load(argv: &[Vec<u8>], files: &[Vec<u8>]) -> (r: Result<Loaded, LoadErr>)
         assert(forall|i: int| 0 <= i < v@.len() ==> key_wf(#[trigger] v@[i].key@));
         assert(forall|i: int| 0 <= i < v@.len() ==> cert_chain_ok(#[trigger] v@[i].der.deep_view()));
     }
-    match build_config(v) {
+    match build_config(v).0 {
         None => {
             proof {
                 assert(v.deep_view() =~= seq![ccv]);

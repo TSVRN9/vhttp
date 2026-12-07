@@ -750,7 +750,7 @@ fn flight_kx(
     let d = take32(rand, 32);
     let salt = take32(rand, 64);
 
-    let pk = match p256_public_key(d.as_slice()) {
+    let pk = match p256_public_key(d.as_slice()).0 {
         Some(pk) => pk,
         None => return Err(ALERT_INTERNAL_ERROR),
     };

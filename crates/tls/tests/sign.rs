@@ -9,7 +9,7 @@ use tls::config::SigningKey;
 use tls::sign::*;
 
 fn ec_verify(content: &[u8], sig: &[u8]) -> bool {
-    let pk = p256_public_key(&ECDSA_D).unwrap();
+    let pk = p256_public_key(&ECDSA_D).0.unwrap();
     UnparsedPublicKey::new(&ECDSA_P256_SHA256_ASN1, pk).verify(content, sig).is_ok()
 }
 

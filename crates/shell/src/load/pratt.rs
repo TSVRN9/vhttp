@@ -1254,7 +1254,7 @@ fn modpow_is_one(q: &[u8], e: &[u8], a: &[u8]) -> (r: bool)
             lemma_pow_increases(256, a@.len(), k as nat);
         }
     }
-    let s = rsasp1(q, e, a, k);
+    let (s, Ghost(_w)) = rsasp1(q, e, a, k);
     proof {
         let v = pow(os2ip(a@) as int, os2ip(e@)) % (os2ip(q@) as int);
         lemma_mod_bound(pow(os2ip(a@) as int, os2ip(e@)), os2ip(q@) as int);

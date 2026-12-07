@@ -1011,16 +1011,19 @@ pub(crate) fn mont_pow(
     mp: u64,
     one: &[u64; 4],
     Ghost(ri): Ghost<int>,
-) -> (r: [u64; 4])
+) -> (res: ([u64; 4], Ghost<nat>))
     requires
         (m[0] as int * mp as int + 1) % 0x1_0000_0000_0000_0000 == 0,
         (0x1_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000 * ri) % v4(*m) == 1,
         v4(*x) < v4(*m),
         v4(*one) == 0x1_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000int % v4(*m),
     ensures
-        v4(r) < v4(*m),
-        mdec(v4(r), v4(*m), ri) == pow(mdec(v4(*x), v4(*m), ri), os2ip(e@)) % v4(*m),
+        v4(res.0) < v4(*m),
+        mdec(v4(res.0), v4(*m), ri) == pow(mdec(v4(*x), v4(*m), ri), os2ip(e@)) % v4(*m),
+        res.1@ == 288,
 {
+    // work (SH-COST): one unit per iteration of the 32 x 8 loop; the multiplies are loop free
+    let ghost mut work: nat = 0;
     let ghost mm = v4(*m);
     let ghost xd = mdec(v4(*x), mm, ri);
     proof {
@@ -1043,6 +1046,7 @@ pub(crate) fn mont_pow(
             xd == mdec(v4(*x), mm, ri),
             v4(r) < mm,
             mdec(v4(r), mm, ri) == pow(xd, os2ip(e@.take(j as int))) % mm,
+            work == 9 * j,
         decreases 32 - j,
     {
         let byte = e[j];
@@ -1065,6 +1069,7 @@ pub(crate) fn mont_pow(
                 v4(r) < mm,
                 ev == hi * pow2(k as nat) + ((byte as u32) >> ((8 - k) as u32)),
                 mdec(v4(r), mm, ri) == pow(xd, ev) % mm,
+                work == 9 * j + k,
             decreases 8 - k,
         {
             let ghost r0 = r;
@@ -1089,6 +1094,7 @@ pub(crate) fn mont_pow(
             }
             proof {
                 ev = 2 * ev + bit as nat;
+                work = work + 1;
             }
             k = k + 1;
         }
@@ -1096,13 +1102,14 @@ pub(crate) fn mont_pow(
             let t = e@.take(j + 1);
             assert(t.drop_last() =~= e@.take(j as int));
             assert(t.last() == byte);
+            work = work + 1;
         }
         j = j + 1;
     }
     proof {
         assert(e@.take(32) =~= e@);
     }
-    r
+    (r, Ghost(work))
 }
 
 // 256^4 and 256^8 as literals.
