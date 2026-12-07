@@ -36,3 +36,9 @@ root quic::route::ct_eq_token
 root shell::load::pratt::check_nodes
 root shell::load::pratt::prime_listed
 root shell::load::rsakey::rsa_arith_ok
+# shell's key-file parse (SH-LOAD): the DER shape pass (`der_shape`: b secret, its output the shape, which the parse on
+# it, pkcs8_lay and key_cert_lay, reads as public) and the copies at the shape's ranges (`pkcs8_fill`, `key_cert_fill`:
+# b secret, the layout public; pkcs8_fill also returns the ECPrivateKey version check, the accept bit).
+root shell::load::dershape::der_shape
+root shell::load::pkcs8::pkcs8_fill
+root shell::load::pratt::key_cert_fill
