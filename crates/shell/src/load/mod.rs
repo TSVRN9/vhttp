@@ -152,6 +152,11 @@ pub open spec fn spec_keyfile(f: Seq<u8>) -> Option<(Seq<u8>, Option<Seq<u8>>)> 
 }
 
 /// The signing key and the public key its certificate must hold.
+//= https://www.rfc-editor.org/rfc/rfc8446#section-4.4.2.2
+//# The server's end-entity certificate's public key (and associated
+//# restrictions) MUST be compatible with the selected authentication
+//# algorithm from the client's "signature_algorithms" extension
+//# (currently RSA, ECDSA, or EdDSA).
 #[verifier::opaque]
 pub open spec fn spec_key(kd: Seq<u8>, kc: Option<Seq<u8>>) -> Result<(SpecSigningKey, SpecSpki), LoadErr> {
     match spec_pkcs8(kd) {
@@ -254,6 +259,15 @@ pub open spec fn schemes(c: Seq<SpecCertInfo>) -> Seq<u16> {
 }
 
 /// The chain's checks against the key's public key `pk`, and its `chain_schemes`.
+//= https://www.rfc-editor.org/rfc/rfc8446#section-4.4.2.2
+//# The certificate type MUST be X.509v3 [RFC5280], unless explicitly
+//# negotiated otherwise (e.g., [RFC7250]).
+//= https://www.rfc-editor.org/rfc/rfc8446#section-4.4.2.2
+//# the digitalSignature bit MUST be set if the Key Usage extension is
+//# present
+//= https://www.rfc-editor.org/rfc/rfc8446#section-4.4.2
+//# with the exception of the end-entity certificate which
+//# MUST be first.
 #[verifier::opaque]
 pub open spec fn spec_chain(chain: Seq<Seq<u8>>, pk: SpecSpki) -> Result<Seq<u16>, LoadErr> {
     let c = infos(chain);
@@ -289,6 +303,9 @@ pub open spec fn allowed_chain_err(chain: Seq<Seq<u8>>, pk: SpecSpki, e: LoadErr
 
 /// The loader's spec: `args` are the arguments after the program name, `files[i]` the contents of the file `args[i]`
 /// names (empty when it names none; `crates/os`'s `inputs`).
+//= https://www.rfc-editor.org/rfc/rfc8446#section-4.4.2
+//# The sender's certificate MUST come in the first
+//# CertificateEntry in the list.
 pub open spec fn spec_load(args: Seq<Seq<u8>>, files: Seq<Seq<u8>>) -> Result<SpecLoad, LoadErr> {
     match spec_args(args) {
         None => Err(LoadErr::Usage),

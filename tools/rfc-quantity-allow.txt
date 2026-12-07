@@ -170,3 +170,12 @@ root	tls::allowed_negotiate_err	b5f06ae690a0165520331d6fa3da321851c7df0638307e57
 root	tls::allowed_frame_err	4210a9679bb4fbbc0f3ad87a23bf90f9940d689caf08458eb7c8e4d935d56eb3
 root	tls::allowed_ch_err	4f34802684c591f6ebfafef17148ed424ef910c93a9d6839ad1fd08a3bb594d9
 root	tls::allowed_finished_err	61f46bb399ffe07491ca78a7e87f41bdb8c32cab149537bbbba59f5b64968dce
+call	shell::allowed_key_err	shell::allowed_key_err	shell::spec_key	the operator's key file read as RFC 5208 §5's PrivateKeyInfo holding RFC 5915 §3's ECPrivateKey on P-256 (RFC 5480 §2.1.1.1) or RFC 8017 A.1.2's RSAPrivateKey, whose clauses RFC 8017 §3.1-3.2 state, primality certified (load::pratt); the key RFC 8446 §4.4.2.2 requires the end-entity certificate to carry, each refusal the clause it misses
+name	shell::allowed_key_err	shell::allowed_key_err	e	the reason the key file is refused, the clause of RFC 5208 §5, RFC 5915 §3 or RFC 8017 §3.1-3.2 its LoadErr variant names
+call	shell::allowed_chain_err	shell::allowed_chain_err	shell::spec_chain	the operator's chain read as RFC 5280 §4.1 Certificates and checked against RFC 8446 §4.4.2 (end-entity first, each following certificate certifying the one before) and §4.4.2.2 (X.509v3, digitalSignature when keyUsage is present, the key's own public key), chain_schemes the RFC 8446 §4.2.3 SignatureScheme of each certificate's signature
+name	shell::allowed_chain_err	shell::allowed_chain_err	e	the reason the chain is refused, the clause of RFC 5280 §4.1 or RFC 8446 §4.4.2-§4.4.2.2 its LoadErr variant names
+call	shell::allowed_load_err	shell::allowed_load_err	shell::spec_load	the operator's arguments and files read as the loader's grammar: RFC 7468 §2 PEM files, the address of RFC 4291 §2.2 or dotted IPv4, the key (spec_key, RFC 5208 §5, RFC 8017 §3.1-3.2) and the chain (spec_chain, RFC 5280 §4.1, RFC 8446 §4.4.2-§4.4.2.2)
+name	shell::allowed_load_err	shell::allowed_load_err	e	the reason the operator's inputs are refused, the clause of RFC 7468 §2, RFC 5208 §5, RFC 8017 §3.1-3.2, RFC 5280 §4.1 or RFC 8446 §4.4.2-§4.4.2.2 its LoadErr variant names
+root	shell::allowed_key_err	e49adcbacb0cdc8a90ee1714810e335e5ba5ef45ecae0219ce54547bb117781a
+root	shell::allowed_chain_err	d564e1fe48b7f466a3a931c259453429ffa811cf275801d817e1088110961be9
+root	shell::allowed_load_err	3f287045e59da6e4272ad71dd871eae097f6bd877fb37974a066115bdec5729d

@@ -8,5 +8,5 @@ quictls: byteq crypto h3 quic tls vstd
 server: h3 libc quic quictls tls
 tls: byteq crypto vstd
 wire: byteq vest_lib vstd
-shell: byteq h3 quic quictls tls vstd
+shell: byteq crypto h3 quic quictls tls vstd
 os: libc shell
