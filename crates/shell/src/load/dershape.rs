@@ -1,4 +1,4 @@
-//! The DER shape of a secret DER string (sc-load-parse-ct): one left-to-right pass, a CT root whose work depends only on
+//! The DER shape of a secret DER string: one left-to-right pass, a CT root whose work depends only on
 //! the input's length (`der_shape`), that keeps what the loader's DER parse branches on and zeroes the rest. The key
 //! file's parse (`pkcs8`) and the RSA key certificate's (`pratt::key_cert`) read the shape, which is declared public, and
 //! touch the secret octets only through their fill roots (copies at the shape's positions).
