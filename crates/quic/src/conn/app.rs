@@ -231,6 +231,24 @@ pub open spec fn c_wmap() -> nat {
     4 * c_find() + 4 * c_swap() + c_ins()
 }
 
+/// `Connection::write_refused` on the streams: stream `id` takes no write of the bytes its room allows.
+pub(crate) open spec fn streams_write_refused(s: Streams, id: u64, len: nat) -> bool {
+    let room = s.send_room_spec(id);
+    let n: nat = if len > room {
+        if room >= 0 {
+            room as nat
+        } else {
+            0
+        }
+    } else {
+        len
+    };
+    !(match s.tx_part(id) {
+        Some(p) => write_ok(p, n),
+        None => s.uni_openable(id) && n <= VARINT_MAX,
+    })
+}
+
 impl Connection {
     /// Stream `id`'s send-queue capacity (`streams::write_cap`), 0 without streams.
     pub closed spec fn write_cap_spec(&self, id: u64) -> nat {
@@ -259,22 +277,7 @@ impl Connection {
     pub open(super) spec fn write_refused(&self, id: u64, len: nat) -> bool {
         match self.streams {
             None => true,
-            Some(s) => {
-                let room = s.send_room_spec(id);
-                let n: nat = if len > room {
-                    if room >= 0 {
-                        room as nat
-                    } else {
-                        0
-                    }
-                } else {
-                    len
-                };
-                !(match s.tx_part(id) {
-                    Some(p) => write_ok(p, n),
-                    None => s.uni_openable(id) && n <= VARINT_MAX,
-                })
-            },
+            Some(s) => streams_write_refused(s, id, len),
         }
     }
 
@@ -383,42 +386,64 @@ impl Connection {
     {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         let ghost o = *self;
-        let ghost w = o.write_cap_spec(id);
         let r = match &mut self.streams {
-            Some(s) => {
-                let room = s.send_room_b(id, Tracked(bud));
-                proof {
-                    // The map costs as atoms of a linear sum: the write's share is what the room's lookup left.
-                    assert(write_cap(*s, id) == w);
-                    assert(old(bud).n() - bud.n() <= c_find() + c_swap());
-                }
-                let n = if data.len() as u64 > room {
-                    room as usize
-                } else {
-                    data.len()
-                };
-                if n == 0 && !(fin && data.len() == 0) {
-                    Ok(0)
-                } else {
-                    let ghost s0 = *s;
-                    let w = s.write_b(id, slice_subrange(data, 0, n), fin && n == data.len(), Tracked(bud));
-                    proof {
-                        // The refusal is `write_ensures`' `Ok <==>` at the `n` bytes the room allows.
-                        assert(data@.subrange(0, n as int).len() == n);
-                        assert(n as int <= s0.send_room_spec(id));
-                    }
-                    match w {
-                        Ok(()) => Ok(n),
-                        Err(()) => Err(()),
-                    }
-                }
-            },
+            Some(s) => Self::write_in_room_b(s, id, data, fin, Tracked(bud)),
             None => Err(()),
         };
         proof {
             Connection::lemma_streams_conn(o, *self);
         }
         r
+    }
+
+    /// `stream_write_part_b`'s write on the streams (split for the rlimit, so no `Connection` invariant is in context
+    /// here): the bytes the room takes (`send_room_b`), written.
+    #[verifier::spinoff_prover]
+    fn write_in_room_b(s: &mut Streams, id: u64, data: &[u8], fin: bool, Tracked(bud): Tracked<&mut Budget>) -> (r: Result<usize, ()>)
+        requires
+            old(s).wf(),
+            !old(s).failed_spec(),
+            old(bud).n() >= 2 * data@.len() + 2 * write_cap(*old(s), id) + 1 + 3 * c_find() + 2 * c_swap() + c_ins(),
+        ensures
+            final(s).wf(),
+            !final(s).failed_spec(),
+            tx_kept_but(*old(s), *final(s), None),
+            final(s).measure() <= old(s).measure(),
+            // §4.5, §19.11: with live streams, a refusal is only for a stream that takes no write of the room's bytes.
+            r is Err ==> allowed_stream_write_err(true, !streams_write_refused(*old(s), id, data@.len())),
+            r matches Ok(n) ==> n <= data@.len() && (n < data@.len() ==> n == old(s).send_room_spec(id)),
+            r matches Ok(n) ==> (n > 0 || data@.len() == 0 && fin) ==> (final(s).tx_part(id) matches Some(p)
+                && p.fin_written_spec()) == (fin && n == data@.len()),
+            old(bud).n() - final(bud).n() <= 2 * data@.len() + 2 * write_cap(*old(s), id) + 1 + 3 * c_find() + 2
+                * c_swap() + c_ins(),
+    {
+        let ghost w = write_cap(*s, id);
+        let room = s.send_room_b(id, Tracked(bud));
+        proof {
+            // The map costs as atoms of a linear sum: the write's share is what the room's lookup left.
+            assert(write_cap(*s, id) == w);
+            assert(old(bud).n() - bud.n() <= c_find() + c_swap());
+        }
+        let n = if data.len() as u64 > room {
+            room as usize
+        } else {
+            data.len()
+        };
+        if n == 0 && !(fin && data.len() == 0) {
+            Ok(0)
+        } else {
+            let ghost s0 = *s;
+            let w = s.write_b(id, slice_subrange(data, 0, n), fin && n == data.len(), Tracked(bud));
+            proof {
+                // The refusal is `write_ensures`' `Ok <==>` at the `n` bytes the room allows.
+                assert(data@.subrange(0, n as int).len() == n);
+                assert(n as int <= s0.send_room_spec(id));
+            }
+            match w {
+                Ok(()) => Ok(n),
+                Err(()) => Err(()),
+            }
+        }
     }
 
     pub fn stream_reset_b(&mut self, id: u64, code: u64, Tracked(bud): Tracked<&mut Budget>)

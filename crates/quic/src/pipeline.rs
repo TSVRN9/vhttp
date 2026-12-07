@@ -490,7 +490,8 @@ fn settled_later(
 // `_b` twins. The old fns stay for `crates/server`, which holds no Budget until the shell cutover.
 
 /// `accept_datagram` on the budget. Its X is the old bound plus `Connection::accept_b`'s 2 (the two CRYPTO send
-/// contexts' queues, ruling L-QC-3), which the old bound excluded as the construction's.
+/// contexts' queues, ruling L-QC-3), which the old bound excluded as the construction's, and its `x_rec(0)` (the
+/// budgeted chain's recovery, `RecSpaces::new_b`, QC-6a1).
 #[verifier::spinoff_prover]
 pub fn accept_datagram_b(
     d: &[u8],
@@ -502,7 +503,7 @@ pub fn accept_datagram_b(
     Tracked(bud): Tracked<&mut Budget>,
 ) -> (r: Option<Connection>)
     requires
-        old(bud).n() >= c_pipe(d.len() as nat) + 2,
+        old(bud).n() >= c_pipe(d.len() as nat) + 2 + crate::api::cost::x_rec(0),
     ensures
         r matches Some(c) ==> c.wf(),
         r matches Some(c) ==> c.settled(),
@@ -513,10 +514,10 @@ pub fn accept_datagram_b(
         // The CRYPTO positions held come from `d`'s packets: at most `d.len()`, and the datagram fits a UDP payload.
         r matches Some(c) ==> d.len() <= MAX_UDP_PAYLOAD && c.crypto_backlog() <= d.len() && (forall|k: PacketKind| #[trigger]
             c.crypto_held(k) <= d.len()) && (forall|k: PacketKind| #[trigger] c.crypto_load(k) <= d.len()),
-        // The pipeline half (`Connection::on_datagram_b`): `c_pipe(d)`, and the connection's two send queues
-        // (`Connection::accept_b`). Excluded: the datagram's opening (Q22-Q25) and the rest of the construction
+        // The pipeline half (`Connection::on_datagram_b`): `c_pipe(d)`, and the connection's two send queues and its
+        // recovery (`Connection::accept_b`). Excluded: the datagram's opening (Q22-Q25) and the rest of the construction
         // (`Connection::accept`'s tables): the cost sweep's sites (docs/rca/2026-11-12-cost-sweep.md, 9b4).
-        old(bud).n() - final(bud).n() <= c_pipe(d.len() as nat) + 2,
+        old(bud).n() - final(bud).n() <= c_pipe(d.len() as nat) + 2 + crate::api::cost::x_rec(0),
 {
     hide(rfc_open_datagram);
     let dcid = match initial_dcid(d) {
