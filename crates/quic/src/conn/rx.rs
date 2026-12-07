@@ -218,6 +218,7 @@ impl Connection {
             final(self).settled(),
             *final(self) == (Connection { now: final(self).now, chal_used: 0, ..*old(self) }),
             final(self).now >= old(self).now,
+            final(self).budgeted() == old(self).budgeted(),
     {
         proof { reveal(parts::wf_parts); }
         if now > self.now {
@@ -247,6 +248,7 @@ impl Connection {
             )),
             r is Some ==> final(self).paths.path(path).responses == old(self).paths.path(path).responses,
             *final(self) == (Connection { now: final(self).now, chal_used: final(self).chal_used, paths: final(self).paths, ..*old(self) }),
+            final(self).budgeted() == old(self).budgeted(),
     {
         proof { reveal(parts::wf_parts); }
         self.stamp(now);
@@ -543,6 +545,7 @@ impl Connection {
             !(h.dcid@ == first@ && old(self).gate_spec(path, len, h)) ==> *final(self) == *old(self),
             h.dcid@ == first@ && old(self).gate_spec(path, len, h) && old(self).paths.has(path)
                 ==> final(self).phase_spec() is Closing,
+            final(self).budgeted() == old(self).budgeted(),
     {
         if !(eq_bytes(h.dcid.as_slice(), first) && self.gate_packet(path, len, h)) {
             return;
@@ -574,6 +577,7 @@ impl Connection {
             final(self).phase_spec() == old(self).phase_spec(),
             final(self).rx_kept(*old(self)),
             ok ==> final(self).paths.has(path),
+            final(self).budgeted() == old(self).budgeted(),
     {
         proof { reveal(parts::wf_amp); reveal(parts::wf_log_paths); reveal(parts::wf_dcids); reveal(parts::wf_parts); }
         if self.paths.index(path).is_some() {
@@ -658,6 +662,7 @@ impl Connection {
             ),
             *final(self) == (Connection { paths: final(self).paths, ..*old(self) }),
             final(self).paths.path(path).responses == old(self).paths.path(path).responses,
+            final(self).budgeted() == old(self).budgeted(),
     {
         proof { reveal(parts::wf_parts); }
         let ghost s0 = *self;
@@ -874,6 +879,7 @@ impl Connection {
             final(self).paths == old(self).paths,
             final(self).out_log() == old(self).out_log(),
             final(self).crypto_kept(*old(self)),
+            final(self).budgeted() == old(self).budgeted(),
     {
         proof { reveal(parts::wf_parts); }
         match k {
@@ -1224,6 +1230,7 @@ impl Connection {
             old(bud).n() - final(bud).n() <= c_dgram(plains_load(crate::protect::plains_view(packets@))),
             // Nothing handed over: nothing freed, nothing done.
             packets@.len() == 0 && error is None ==> old(bud).n() - final(bud).n() <= 0,
+            final(self).budgeted() == old(self).budgeted(),
     {
         self.on_datagram_body_b(path, datagram_len, packets, error, now, rand, Tracked(bud))
     }
@@ -1278,6 +1285,7 @@ impl Connection {
             ).gate_spec(path, datagram_len, &h) && old(self).has_path(path) ==> final(self).phase_spec() is Closing),
             packets@.len() == 0 && old(self).phase_spec() is Open ==> (!(error matches Some((_, h))
                 && old(self).gate_spec(path, datagram_len, &h)) ==> final(self).phase_spec() is Open),
+            final(self).budgeted() == old(self).budgeted(),
     {
         let ghost pv = crate::protect::plains_view(packets@);
         proof {
@@ -1342,6 +1350,7 @@ impl Connection {
             packets@.len() == 0 && old(self).phase_spec() is Open ==> (!(error matches Some((_, h))
                 && old(self).gate_spec(path, datagram_len, &h)) ==> *final(self) == *old(self)),
             old(bud).n() - final(bud).n() <= c_unit() * plains_load(crate::protect::plains_view(packets@)),
+            final(self).budgeted() == old(self).budgeted(),
     {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         let ghost g = plains_crypto(crate::protect::plains_view(packets@));
@@ -1388,6 +1397,7 @@ impl Connection {
             }
             for p in it: packets
                 invariant
+                    self.budgeted() == old(self).budgeted(),
                     it.seq() == ps,
                     g == plains_crypto(crate::protect::plains_view(ps)),
                     self.wf(),
@@ -1483,6 +1493,7 @@ impl Connection {
             r matches Some(kn) ==> final(self).phase_spec() is Open && kn == final(self).paths.has(path),
             // The packet's (`on_packet`).
             old(bud).n() - final(bud).n() <= c_unit() * plain_load(p@),
+            final(self).budgeted() == old(self).budgeted(),
     {
         let ghost g = frames_crypto(p@.frames);
         proof {
@@ -1552,6 +1563,7 @@ impl Connection {
             final(self).peer_used_kept(*old(self)),
             final(self).crypto_kept(*old(self)),
             old(bud).n() - final(bud).n() <= c_disc(),
+            final(self).budgeted() == old(self).budgeted(),
     {
         proof { reveal(parts::wf_parts); }
         let ghost s0 = *self;
@@ -1592,6 +1604,7 @@ impl Connection {
                 == Some(p.dcid@),
             final(self).crypto_kept_g(*old(self), frames_crypto(p@.frames)),
             old(bud).n() - final(bud).n() <= c_unit() * plain_load(p@),
+            final(self).budgeted() == old(self).budgeted(),
     {
         let ghost g = frames_crypto(p@.frames);
         let ghost b0 = bud.n();
@@ -1648,6 +1661,7 @@ impl Connection {
             final(self).paths.path(path).peer_used == Some(dcid@),
             final(self).crypto_kept(*old(self)),
             old(bud).n() - final(bud).n() <= c_disc(),
+            final(self).budgeted() == old(self).budgeted(),
     {
         proof { reveal(parts::wf_parts); }
         self.record_packet(k, pn, eliciting, now);
@@ -1707,6 +1721,7 @@ impl Connection {
             final(self).frames_kept_g(*old(self), frames_crypto(frames_view(frames@))),
             r matches Err(c) ==> c <= VARINT_MAX,
             old(bud).n() - final(bud).n() <= c_unit() * frames_load(frames_view(frames@)),
+            final(self).budgeted() == old(self).budgeted(),
     {
         let ghost fs = frames@;
         let ghost b0 = bud.n();
@@ -1715,6 +1730,7 @@ impl Connection {
         }
         for f in it: frames
             invariant
+                self.budgeted() == old(self).budgeted(),
                 self.amp_grew(*old(self)),
                 self.wf(),
                 self.settled(),
@@ -1791,6 +1807,7 @@ impl Connection {
             final(self).frames_kept_g(*old(self), frame_crypto(f@)),
             r matches Err(c) ==> c <= VARINT_MAX,
             old(bud).n() - final(bud).n() <= c_unit() * frame_load(f@),
+            final(self).budgeted() == old(self).budgeted(),
     {
         // The stream family reaches only 1-RTT, so `wf`'s `complete` clause gives `streams`.
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }

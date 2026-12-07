@@ -186,6 +186,7 @@ impl Connection {
             final(self).built_ok(o, s),
             final(self).polled == old(self).polled,
             final(self).tx_fixed(*old(self)),
+            final(self).budgeted() == old(self).budgeted(),
     {
         let ghost c0 = *self;
         let mut j: usize = 0;
@@ -195,6 +196,7 @@ impl Connection {
         }
         while j < spaces.len()
             invariant
+                self.budgeted() == old(self).budgeted(),
                 c0 == *old(self),
                 o.wf(),
                 c0.tx_kept(o),
@@ -284,6 +286,7 @@ impl Connection {
             final(self).lc.phase_spec() is Closed || (final(self).lc.phase_spec() is Closing
                 && final(self).lc.deadline_spec() == old(self).lc.deadline_spec()),
             final(self).expiries_kept(*old(self)),
+            final(self).budgeted() == old(self).budgeted(),
     {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         proof {

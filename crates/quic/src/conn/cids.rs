@@ -150,6 +150,7 @@ impl Connection {
             }),
             final(self).lc == old(self).lc,
             final(self).clocks_kept(*old(self)),
+            final(self).budgeted() == old(self).budgeted(),
     {
         proof { reveal(parts::wf_parts); }
         let ghost s0 = *self;
@@ -195,6 +196,7 @@ impl Connection {
             final(self).peer_used_kept(*old(self)),
             final(self).lc == old(self).lc,
             final(self).clocks_kept(*old(self)),
+            final(self).budgeted() == old(self).budgeted(),
     {
         let ghost s0 = *self;
         self.put_dcid(q, d);
@@ -307,6 +309,7 @@ impl Connection {
             !r ==> forall|i: int|
                 0 <= i < old(self).peer_cids.entries().len() ==> (
                 #[trigger] old(self).peer_cids.entries()[i]).3,
+            final(self).budgeted() == old(self).budgeted(),
     {
         proof { reveal(parts::wf_parts); }
         let ghost s0 = *self;
@@ -339,6 +342,7 @@ impl Connection {
             final(self).frames_kept(*old(self)),
             final(self).paths.active_spec() == old(self).paths.active_spec(),
             final(self).peer_used_kept(*old(self)),
+            final(self).budgeted() == old(self).budgeted(),
     {
         proof { reveal(parts::wf_parts); }
         if self.paths.dcid(q).is_some() {
@@ -379,12 +383,14 @@ impl Connection {
             final(self).amp_grew(*old(self)),
             final(self).wf(),
             final(self).frames_kept(*old(self)),
+            final(self).budgeted() == old(self).budgeted(),
     {
         proof { reveal(parts::wf_parts); }
         let n = self.paths.len();
         let mut i: usize = 0;
         while i < n
             invariant
+                self.budgeted() == old(self).budgeted(),
                 self.amp_grew(*old(self)),
                 self.wf(),
                 self.frames_kept(*old(self)),
@@ -464,6 +470,7 @@ impl Connection {
             ).paths.path(path).dcid,
             forall|q: PathId| #[trigger]
                 old(self).not_stale(q) && old(self).paths.has(q) ==> final(self).not_stale(q),
+            final(self).budgeted() == old(self).budgeted(),
     {
         proof { reveal(parts::wf_parts); }
         let n = self.paths.len();
@@ -471,6 +478,7 @@ impl Connection {
         let mut i: usize = 0;
         while i < n
             invariant
+                self.budgeted() == old(self).budgeted(),
                 self.amp_grew(*old(self)),
                 n == ids.len(),
                 i <= n,
@@ -544,6 +552,7 @@ impl Connection {
                 old(self).pair_ok(r, path) ==> final(self).pair_ok(r, path),
             forall|r: PathId| #[trigger]
                 old(self).not_stale(r) ==> final(self).not_stale(r),
+            final(self).budgeted() == old(self).budgeted(),
     {
         let ghost s0 = *self;
         let x = if path == self.paths.active() {
@@ -622,6 +631,7 @@ impl Connection {
             final(self).wf(),
             final(self).frames_kept(*old(self)),
             final(self).paths.path(path).peer_used == Some(dcid@),
+            final(self).budgeted() == old(self).budgeted(),
     {
         proof { reveal(parts::wf_parts); }
         let ghost s0 = *self;
@@ -733,6 +743,7 @@ impl Connection {
                 a,
             ),
             !kept(old(self).paths, final(self).paths, a) ==> final(self).phase_spec() is Closed,
+            final(self).budgeted() == old(self).budgeted(),
     {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         proof {
@@ -810,6 +821,7 @@ impl Connection {
                     old(self).peer_cids.entries(),
                     x,
                 ),
+            final(self).budgeted() == old(self).budgeted(),
     {
         proof { reveal(parts::wf_parts); }
         if !self.is_stale(q) {
@@ -841,6 +853,7 @@ impl Connection {
             final(self).amp_grew(*old(self)),
             final(self).wf(),
             final(self).frames_kept(*old(self)),
+            final(self).budgeted() == old(self).budgeted(),
     {
         proof { reveal(parts::wf_parts); }
         proof {
@@ -856,6 +869,7 @@ impl Connection {
         let mut i: usize = 0;
         while i < n
             invariant
+                self.budgeted() == old(self).budgeted(),
                 self.amp_grew(*old(self)),
                 n == ids.len(),
                 i <= n,
@@ -916,6 +930,7 @@ impl Connection {
             final(self).wf(),
             final(self).frames_kept(*old(self)),
             r matches Err(c) ==> c <= VARINT_MAX,
+            final(self).budgeted() == old(self).budgeted(),
     {
         proof { reveal(parts::wf_parts); }
         match f {
@@ -961,6 +976,7 @@ impl Connection {
                 #[trigger] old(self).paths.has(q) && answers(old(self).paths.path(q), data) && !(old(
                     self,
                 ).paths.state_spec(q) is Validated),
+            final(self).budgeted() == old(self).budgeted(),
     {
         proof { reveal(parts::wf_parts); }
         let was = self.validated_paths();
@@ -1050,6 +1066,7 @@ impl Connection {
                     104 + 8 * old(self).chal_used as int,
                 )
             },
+            final(self).budgeted() == old(self).budgeted(),
     {
         proof { reveal(parts::wf_parts); }
         if self.chal_used == 4 {
@@ -1085,6 +1102,7 @@ impl Connection {
             },
             old(self).chal_used < 4 ==> final(self).paths.path(q).owed,
             final(self).chal_used <= old(self).chal_used + 1,
+            final(self).budgeted() == old(self).budgeted(),
     {
         proof { reveal(parts::wf_parts); }
         if let Some(c) = self.next_challenge(rand) {
@@ -1118,6 +1136,7 @@ impl Connection {
             final(self).paths.active_spec() != old(self).paths.active_spec() ==> non_probing
                 && old(self).recv_1.largest_spec() == Some(pn) && final(self).paths.active_spec()
                 == path,
+            final(self).budgeted() == old(self).budgeted(),
     {
         if path == self.paths.active() {
             return;
@@ -1150,6 +1169,7 @@ impl Connection {
                     == final(self).paths.path(path).peer_used,
             final(self).peer_used_kept(*old(self)),
             final(self).paths.active_spec() == old(self).paths.active_spec(),
+            final(self).budgeted() == old(self).budgeted(),
     {
         // The peer is sending from here: probe again, at most one a 3·PTO (§14.2 allows it).
         proof { reveal(parts::wf_dcids); reveal(parts::wf_parts); }
@@ -1256,6 +1276,7 @@ impl Connection {
                     self,
                 ).chal_used < 3 ==> final(self).paths.path(old(self).paths.active_spec()).owed
             },
+            final(self).budgeted() == old(self).budgeted(),
     {
         // §9.5: no fresh CID for a second destination.
         proof { reveal(parts::wf_dcids); reveal(parts::wf_parts); }
@@ -1371,6 +1392,7 @@ impl Connection {
             old(self).routing_kept(*final(self), k, f@),
             final(self).n_live() <= old(self).n_live(),
             r@ <= (old(self).n_live() - final(self).n_live()) * c_gc(),
+            final(self).budgeted() == old(self).budgeted(),
     {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         let _ = k;  // the space, read by the proof only
@@ -1417,6 +1439,7 @@ impl Connection {
             old(self).routing_kept(*final(self), k, f@),
             final(self).n_live() <= old(self).n_live(),
             r@ <= (old(self).n_live() - final(self).n_live()) * c_gc(),
+            final(self).budgeted() == old(self).budgeted(),
     {
         let ghost mut work: nat = 0;
         match f {
@@ -1463,6 +1486,7 @@ impl Connection {
             final(self).local_cids == old(self).local_cids,
             old(self).routing_kept(*final(self), k, f@),
             final(self).streams == old(self).streams,
+            final(self).budgeted() == old(self).budgeted(),
     {
         proof { reveal(parts::wf_dcids); reveal(parts::wf_parts); }
         proof {
@@ -1521,6 +1545,9 @@ impl Connection {
             Connection::lemma_report_conn(*old(self), *self, k, f@, np);
         }
         self.pend = Ghost(np);
+        proof {
+            assert(self.rs == old(self).rs);
+        }
     }
 
     //= https://www.rfc-editor.org/rfc/rfc9000#section-13.3
@@ -2021,6 +2048,7 @@ impl Connection {
             old(self).routing_kept(*final(self), k, f@),
             // The frame's sending-part update, one worker call (as `on_acked_other_b`'s, L-QS-1).
             old(bud).n() - final(bud).n() <= c_ack_part(),
+            final(self).budgeted() == old(self).budgeted(),
     {
         match f {
             Frame::ResetStream { .. }
@@ -2076,6 +2104,7 @@ impl Connection {
             old(self).routing_kept(*final(self), k, f@),
             // The frame's sending-part update, one worker call (as `on_acked_other_b`'s, L-QS-1).
             old(bud).n() - final(bud).n() <= c_ack_part(),
+            final(self).budgeted() == old(self).budgeted(),
     {
         proof { reveal(parts::wf_pieces); reveal(parts::wf_streams); reveal(parts::wf_parts); }
         proof {
@@ -2133,6 +2162,7 @@ impl Connection {
             old(self).routing_kept(*final(self), k, f@),
             // The frame's sending-part update, one worker call (as `on_acked_other_b`'s, L-QS-1).
             old(bud).n() - final(bud).n() <= c_ack_part(),
+            final(self).budgeted() == old(self).budgeted(),
     {
         proof { reveal(parts::wf_pieces); reveal(parts::wf_dcids); reveal(parts::wf_parts); }
         proof {
@@ -2194,6 +2224,7 @@ impl Connection {
             old(self).routing_kept(*final(self), k, f@),
             // The frame's sending-part update, one worker call (as `on_acked_other_b`'s, L-QS-1).
             old(bud).n() - final(bud).n() <= c_ack_part(),
+            final(self).budgeted() == old(self).budgeted(),
     {
         proof { reveal(parts::wf_pieces); reveal(parts::wf_parts); }
         proof {

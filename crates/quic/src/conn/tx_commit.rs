@@ -24,6 +24,7 @@ impl Connection {
             final(self).tx_fixed(*old(self)),
             forall|j: PacketKind| #[trigger] final(self).sent(j).inflight_spec() == old(self).sent(j).inflight_spec(),
             final(self).pend == old(self).pend,
+            final(self).budgeted() == old(self).budgeted(),
     {
         //= https://www.rfc-editor.org/rfc/rfc9000#section-17.2.3
         //# New packet numbers MUST be used for any new packets that are sent; as
@@ -50,6 +51,7 @@ impl Connection {
             final(self).recv(k).unreported() == Set::<u64>::empty(),
             final(self).tx_fixed(*old(self)),
             final(self).pend == old(self).pend,
+            final(self).budgeted() == old(self).budgeted(),
     {
         proof { reveal(parts::wf_parts); }
         match k {
@@ -79,6 +81,7 @@ impl Connection {
             recorded(old(self).sent(k).inflight_spec(), final(self).sent(k).inflight_spec(), p@),
             final(self).tx_timers(*old(self), now),
             final(self).settled(),
+            final(self).budgeted() == old(self).budgeted(),
     {
         proof { reveal(parts::wf_pn); reveal(parts::wf_parts); }
         let size = packet_len(p);
@@ -236,6 +239,7 @@ impl Connection {
             eliciting ==> recorded(old(self).sent(k).inflight_spec(), final(self).sent(k).inflight_spec(), p@),
             !eliciting ==> final(self).sent(k).inflight_spec() == old(self).sent(k).inflight_spec(),
             final(self).tx_timers(*old(self), now),
+            final(self).budgeted() == old(self).budgeted(),
     {
         proof { reveal(parts::wf_parts); }
         let ghost s0 = *self;
@@ -431,6 +435,7 @@ impl Connection {
             final(self).paths_charged(*old(self), q),
             forall|t: u64| #[trigger] final(self).tx_timers(*old(self), t),
             final(self).expiries_kept(*old(self)),
+            final(self).budgeted() == old(self).budgeted(),
     {
         proof { reveal(parts::wf_pn); reveal(parts::wf_parts); }
         let ghost s0 = *self;
@@ -1080,6 +1085,7 @@ impl Connection {
                 &&& forall|j: PacketKind| #[trigger] final(self).recv(j).seen() == old(self).recv(j).seen()
             },
             old(bud).n() - final(bud).n() <= c_tx_pkt(k),
+            final(self).budgeted() == old(self).budgeted(),
     {
         let ghost s0 = *self;
         let (p, eliciting, ack_only) = match self.collect_frames_b(k, room, can_pad, now, Tracked(bud)) {

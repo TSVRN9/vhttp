@@ -492,6 +492,7 @@ impl Connection {
                 &&& frames_view(r@) == path_frames_of(a)
             }),
             final(self).tx_timers(*old(self), now),
+            final(self).budgeted() == old(self).budgeted(),
     {
         // `kept`'s quantifier meets every path term of `wf`: it is opened only for the two `ids`
         // facts below, in `lemma_kept_steps` and in `lemma_path_timers`. The DCID and frame facts are the lemmas'.
@@ -843,6 +844,7 @@ impl Connection {
             // §8.2.3: only a sent challenge's real size can validate the MTU.
             o.paths.path(q).owed ==> final(self).paths.path(q).challenge is Some
                 && final(self).paths.path(q).challenge.unwrap().2 == (out_datagram_len(d@) == 1200),
+            final(self).budgeted() == old(self).budgeted(),
     {
         proof { reveal(parts::wf_parts); }
         let ghost s0 = *self;
@@ -963,6 +965,7 @@ impl Connection {
                     && final(self).paths.path(d@.path).challenge.unwrap().2 == (out_datagram_len(d@) == 1200)
             },
             final(self).tx_timers(*old(self), now),
+            final(self).budgeted() == old(self).budgeted(),
     {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         let ghost s0 = *self;
@@ -1263,6 +1266,7 @@ impl Connection {
         ensures
             Self::poll_transmit_ensures(*old(self), *final(self), now, r),
             old(bud).n() - final(bud).n() <= c_tx(),
+            final(self).budgeted() == old(self).budgeted(),
     {
         self.poll_transmit_body_b(now, Tracked(bud))
     }
@@ -1320,6 +1324,7 @@ impl Connection {
                     == old(self).sent(j).next_pn_spec()
             },
             old(bud).n() - final(bud).n() <= c_tx_pkt(k),
+            final(self).budgeted() == old(self).budgeted(),
     {
         proof { reveal(parts::wf_parts); }
         let ghost s = d@.packets;
@@ -1422,6 +1427,7 @@ impl Connection {
                 &&& final(d)@.packets.len() == 0 ==> final(self).acks_later(now)
             },
             old(bud).n() - final(bud).n() <= c_tx(),
+            final(self).budgeted() == old(self).budgeted(),
     {
         let ghost s00 = *self;
         proof {
@@ -1502,6 +1508,7 @@ impl Connection {
             final(self).tx_timers(*old(self), now),
             r is None ==> final(self).acks_later(now),
             old(bud).n() - final(bud).n() <= c_tx(),
+            final(self).budgeted() == old(self).budgeted(),
     {
         proof { reveal(parts::wf_parts); }
         let ghost s00 = *self;
@@ -1626,6 +1633,7 @@ impl Connection {
             final(self).crypto_kept(o),
             drained_kept(*final(self), o),
             old(bud).n() - final(bud).n() <= c_tx(),
+            final(self).budgeted() == old(self).budgeted(),
     {
         proof {
             reveal(Connection::path_rules);
@@ -1736,6 +1744,7 @@ impl Connection {
             final(self).crypto_kept(*old(self)),
             drained_kept(*final(self), *old(self)),
             old(bud).n() - final(bud).n() <= c_tx(),
+            final(self).budgeted() == old(self).budgeted(),
     {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         let ghost o = *old(self);

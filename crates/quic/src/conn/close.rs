@@ -20,6 +20,7 @@ impl Connection {
             old(self).streams is None ==> final(self).dead == old(self).dead,
             old(self).streams is Some ==> (final(self).dead matches Some(d) && d.wf()),
             final(self).dead_measure() <= old(self).dead_measure() + old(self).streams_measure() + max_entries() + 1,
+            final(self).budgeted() == old(self).budgeted(),
     {
         let ghost o = *self;
         if let Some(s) = self.streams.take() {
@@ -166,6 +167,7 @@ impl Connection {
             !(old(self).phase_spec() is Open) ==> final(self).phase_spec() == old(self).phase_spec()
                 && final(self).close_spec() == old(self).close_spec(),
             final(self).crypto_same(*old(self)),
+            final(self).budgeted() == old(self).budgeted(),
     {
         let now = self.now;
         let none: Vec<u8> = Vec::new();
@@ -209,6 +211,7 @@ impl Connection {
             final(self).events_spec() == old(self).events_spec(),
             final(self).keeps_later(*old(self)),
             final(self).crypto_same(*old(self)),
+            final(self).budgeted() == old(self).budgeted(),
     {
         proof { reveal(parts::wf_parts); }
         let ghost o = *self;
@@ -270,6 +273,7 @@ impl Connection {
                 &&& final(self).lc.budget_trace() == old(self).lc.budget_trace()
             },
             crate::amp::amp_ok(final(self).lc.budget_trace()),
+            final(self).budgeted() == old(self).budgeted(),
     {
         if now > self.now {
             self.now = now;
@@ -352,6 +356,7 @@ impl Connection {
             // state's drop, the CID update's push (Q27): the cost sweep's other sites (docs/rca/2026-11-12-cost-sweep.md,
             // 9b4).
             old(bud).n() - final(bud).n() <= c_disc(),
+            final(self).budgeted() == old(self).budgeted(),
     {
         proof { reveal(parts::wf_pn); reveal(parts::wf_parts); }
         proof {

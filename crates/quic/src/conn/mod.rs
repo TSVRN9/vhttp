@@ -1143,6 +1143,7 @@ impl Connection {
         ensures
             *final(self) == (Connection { pend: Ghost(p), ..*old(self) }),
             final(self).wf(),
+            final(self).budgeted() == old(self).budgeted(),
     {
         self.pend = Ghost(p);
     }

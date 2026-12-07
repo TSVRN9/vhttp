@@ -518,6 +518,7 @@ pub fn accept_datagram_b(
         // recovery (`Connection::accept_b`). Excluded: the datagram's opening (Q22-Q25) and the rest of the construction
         // (`Connection::accept`'s tables): the cost sweep's sites (docs/rca/2026-11-12-cost-sweep.md, 9b4).
         old(bud).n() - final(bud).n() <= c_pipe(d.len() as nat) + 2 + crate::api::cost::x_rec(0),
+        r matches Some(c) ==> c.budgeted(),
 {
     hide(rfc_open_datagram);
     let dcid = match initial_dcid(d) {
@@ -593,6 +594,7 @@ pub fn receive_b(
         // with the drops. Excluded: the datagram's opening (its packets' and frames' builders, Q22-Q25 of
         // docs/rca/2026-11-12-cost-sweep.md, 9b4).
         old(bud).n() - final(bud).n() <= c_pipe(d.len() as nat),
+        final(c).budgeted() == old(c).budgeted(),
 {
     hide(rfc_open_datagram);
     let rx = open_for(c, d, keys);
@@ -667,6 +669,7 @@ pub fn refeed_one_rtt_b(
         // opening (Q22-Q25, 9b4).
         old(bud).n() - final(bud).n() <= c_pipe(d.len() as nat),
         d.len() > MAX_UDP_PAYLOAD ==> old(bud).n() - final(bud).n() <= 0,
+        final(c).budgeted() == old(c).budgeted(),
 {
     hide(rfc_open_datagram);
     proof {
@@ -748,6 +751,7 @@ pub fn transmit_b(c: &mut Connection, now: u64, keys: &[Option<KeyPair>; 3], out
         final(c).crypto_kept(*old(c)),
         drained_kept(*final(c), *old(c)),
         old(bud).n() - final(bud).n() <= c_tx(),
+        final(c).budgeted() == old(c).budgeted(),
 {
     out.clear();  // std's `Vec::clear` (cost-charge's NOT_COSTS), not `RangeSet::clear`
     let d = match c.poll_transmit_b(now, Tracked(bud)) {

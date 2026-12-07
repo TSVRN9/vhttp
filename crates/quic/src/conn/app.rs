@@ -177,6 +177,7 @@ impl Connection {
             // The frame (G2): every field ConnApi's frame names is unchanged.
             frame_on_reset_candidate(old(self).view_spec(), final(self).view_spec()),
             Self::on_reset_candidate_ensures(*old(self), *final(self), tail, now),
+            final(self).budgeted() == old(self).budgeted(),
     {
         self.on_reset_candidate_body(tail, now)
     }
@@ -207,6 +208,7 @@ impl Connection {
             forall|q: PathId| #[trigger] final(self).amp_trace(q) == old(self).amp_trace(q),
             final(self).crypto_kept(*old(self)),
             drained_kept(*final(self), *old(self)),
+            final(self).budgeted() == old(self).budgeted(),
     {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         if now > self.now {
@@ -314,6 +316,7 @@ impl Connection {
                 stream_writable(old(self).view_spec(), id, stream_write_len(old(self).view_spec(), id, data@.len())),
             ),
             old(bud).n() - final(bud).n() <= 2 * data@.len() + 2 * old(self).write_cap_spec(id) + 1 + c_wmap(),
+            final(self).budgeted() == old(self).budgeted(),
     {
         let ghost o = *self;
         let r = self.stream_write_core_b(id, data, fin, Tracked(bud));
@@ -339,6 +342,7 @@ impl Connection {
             // The bytes' copy and the queue's allocation on the first write (`Streams::write_b`, R8; L-QS-2), and the
             // map work (`c_wmap`).
             old(bud).n() - final(bud).n() <= 2 * data@.len() + 2 * old(self).write_cap_spec(id) + 1 + c_wmap(),
+            final(self).budgeted() == old(self).budgeted(),
     {
         let ghost o = *self;
         let r = self.stream_write_part_b(id, data, fin, Tracked(bud));
@@ -383,6 +387,7 @@ impl Connection {
                 == data@.len()),
             old(bud).n() - final(bud).n() <= 2 * data@.len() + 2 * old(self).write_cap_spec(id) + 1 + 3 * c_find() + 2
                 * c_swap() + c_ins(),
+            final(self).budgeted() == old(self).budgeted(),
     {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         let ghost o = *self;
@@ -457,6 +462,7 @@ impl Connection {
             frame_stream_reset(old(self).view_spec(), final(self).view_spec()),
             Self::stream_reset_ensures(*old(self), *final(self), id, code),
             old(bud).n() - final(bud).n() <= c_sfree() + c_find() + 3 * c_swap(),
+            final(self).budgeted() == old(self).budgeted(),
     {
         self.stream_reset_body_b(id, code, Tracked(bud))
     }
@@ -477,6 +483,7 @@ impl Connection {
             final(self).events_spec() == old(self).events_spec(),
             final(self).keeps_later(*old(self)),
             old(bud).n() - final(bud).n() <= c_sfree() + c_find() + 3 * c_swap(),
+            final(self).budgeted() == old(self).budgeted(),
     {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         let ghost o = *self;

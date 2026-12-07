@@ -192,7 +192,7 @@ impl Connection {
     }
 
     /// A connection built by `accept_b`: its recovery is the budgeted chain's (`rs`, ruling QC6A-R2).
-    pub closed spec fn budgeted(&self) -> bool {
+    pub open(super) spec fn budgeted(&self) -> bool {
         self.rs is Some
     }
 

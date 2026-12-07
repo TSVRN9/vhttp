@@ -23,6 +23,7 @@ impl Connection {
             r.0 matches Err(c) ==> c <= VARINT_MAX,
             final(self).n_live() <= old(self).n_live(),
             r.1@ <= (old(self).n_live() - final(self).n_live()) * c_gc(),
+            final(self).budgeted() == old(self).budgeted(),
     {
         proof { reveal(parts::wf_pieces); reveal(parts::wf_pn); reveal(parts::wf_parts); }
         let ghost mut work: nat = 0;
@@ -56,6 +57,7 @@ impl Connection {
         }
         while i < acked.len()
             invariant
+                self.budgeted() == old(self).budgeted(),
                 self.paths == old(self).paths,
                 i <= acked@.len(),
                 self.wf(),
@@ -104,6 +106,7 @@ impl Connection {
             final(self).pend@ == pend_with(old(self).pend@, k, rest),
             final(self).n_live() <= old(self).n_live(),
             r@ <= (old(self).n_live() - final(self).n_live()) * c_gc(),
+            final(self).budgeted() == old(self).budgeted(),
     {
         let ghost fv = frames_view(frames@);
         let ghost mut work: nat = 0;
@@ -114,6 +117,7 @@ impl Connection {
         // D10 (b): `pend` is the pieces of the frames not yet reported, then `rest`.
         while j < frames.len()
             invariant
+                self.budgeted() == old(self).budgeted(),
                 self.paths == old(self).paths,
                 j <= frames@.len(),
                 fv == frames_view(frames@),
@@ -248,6 +252,7 @@ impl Connection {
             final(self).phase_spec() is Closing,
             final(self).close_spec() == Some((false, CRYPTO_BUFFER_EXCEEDED, Seq::<u8>::empty())),
             final(self).dead_measure() <= old(self).dead_measure() + old(self).streams_measure() + max_entries() + 1,
+            final(self).budgeted() == old(self).budgeted(),
     {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         let none: Vec<u8> = Vec::new();
@@ -327,6 +332,7 @@ impl Connection {
             final(self).wf(),
             final(self).frames_kept(*old(self)),
             r matches Err(c) ==> c <= VARINT_MAX,
+            final(self).budgeted() == old(self).budgeted(),
     {
         proof { reveal(parts::wf_parts); }
         match f {
@@ -596,6 +602,7 @@ impl Connection {
             r is Err ==> !(final(self).phase_spec() is Open),
             // The level's store: its walk and insert (`CryptoStream::on_crypto_c`, 9b2 Task 10d item 1).
             old(bud).n() - final(bud).n() <= c_crypto(data@.len()),
+            final(self).budgeted() == old(self).budgeted(),
     {
         let pto = self.pto();
         let r = self.store_crypto_b(k, offset, data, Tracked(bud));
@@ -625,6 +632,7 @@ impl Connection {
             r is Err <==> crypto_allowed_err(old(self).crx_spec(k), offset, data@.len(), CRYPTO_BUFFER_EXCEEDED),
             r is Err ==> r == Err::<(), u64>(CRYPTO_BUFFER_EXCEEDED) && *final(self) == *old(self),
             old(bud).n() - final(bud).n() <= c_crypto(data@.len()),
+            final(self).budgeted() == old(self).budgeted(),
     {
         proof { reveal(parts::wf_parts); }
         proof {
@@ -659,6 +667,7 @@ impl Connection {
             r is Err ==> !(final(self).phase_spec() is Open) && final(self).streams is None,
             // The frame's stream work (`Streams::on_frame`, 9b2 Task 10d items 4 and 5).
             old(bud).n() - final(bud).n() <= c_srx(f@),
+            final(self).budgeted() == old(self).budgeted(),
     {
         // Before `Streams::on_frame`: after its `Err`, `wf` no longer holds.
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
