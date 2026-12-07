@@ -7,7 +7,8 @@ set -o pipefail
 # ct-binary.sh hands them to scripts/ct-inline-lint.sh, so each carries #[inline(never)] and the shape checked is the
 # source's, not the codegen-unit partition's (docs/rca/2026-11-16-ct-binary-codegen-units.md).
 #
-# Rules (RSA exponent rule, owner 2026-11-16 r2: the live exponent loop, not a dead clone, is what is checked):
+# Rules (RSA exponent rule, owner 2026-11-16 r2: the live exponent loop, not a dead clone, is what is checked; since
+# 2026-12-06 the loop is rsasp1's, which the signer calls, and the signer stays one out-of-line fn):
 #   body F OP..        F is one out-of-line function and its opcodes are exactly OP..
 #   out F              F is one out-of-line function
 #   calls F G N eq|ge  F holds exactly / at least N R_X86_64_PLT32 relocations to G
@@ -19,7 +20,7 @@ set -o pipefail
 #                      extraction and the 8 calls are one straight block. No call, or no movzbl before it, fails
 rules='body crypto::bignum::ct_mask mov neg ret
 out crypto::p256::scalar_in_range
-calls crypto::rsa::rsa_pss_sha256_sign crypto::rsa::pow_step_ct 8 eq
+calls crypto::rsa::rsasp1 crypto::rsa::pow_step_ct 8 eq
 calls crypto::rsa::pow_step_ct crypto::bignum::mont_mul_n 2 eq
 calls crypto::rsa::pow_step_ct crypto::bignum::select_n 1 eq
 calls crypto::bignum::select_n crypto::bignum::ct_mask 1 eq
@@ -29,11 +30,12 @@ calls crypto::p256::p256_ecdh crypto::p256::scalar_in_range 1 ge
 calls crypto::ecdsa::p256_ecdsa_sign crypto::p256::scalar_in_range 2 ge
 straight crypto::rsa::pow_step_ct
 straight crypto::bignum::ct_mask
-callers crypto::rsa::pow_step_ct crypto::rsa::rsa_pss_sha256_sign
+callers crypto::rsa::pow_step_ct crypto::rsa::rsasp1
 callers crypto::bignum::select_n crypto::rsa::pow_step_ct
 callers crypto::bignum::ct_mask crypto::bignum::cond_sub crypto::bignum::select_n
 callers crypto::p256::scalar_in_range crypto::ecdsa::p256_ecdsa_sign crypto::p256::p256_ecdh crypto::p256::p256_public_key
-nojcc-between crypto::rsa::rsa_pss_sha256_sign crypto::rsa::pow_step_ct'
+nojcc-between crypto::rsa::rsasp1 crypto::rsa::pow_step_ct
+out crypto::rsa::rsa_pss_sha256_sign'
 usage() { echo "usage: ct-structure.sh DIR | --outline" >&2; exit 1; }
 [ $# -eq 1 ] || usage
 if [ "$1" = --outline ]; then
