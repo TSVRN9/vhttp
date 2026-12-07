@@ -632,12 +632,14 @@ fn verdict_x(m: &MirCrate, pol: &Policy, tp: &TPol, rt: &Vec<(Vec<u8>, Vec<bool>
                     ok = false;
                 },
             }
+            // an exclusion is used only by a reached fn that is no root (one naming a root stays stale, and fails)
+            let nroot = !has_exec(&pol.roots, p.as_slice());
             let mut e: usize = 0;
             while e < tp.excludes.len()
                 invariant e <= tp.excludes@.len(), seen@.len() == tp.excludes@.len(),
                 decreases tp.excludes.len() - e,
             {
-                if bytes_eq(tp.excludes[e].as_slice(), p.as_slice()) { seen.set(e, true); }
+                if nroot && bytes_eq(tp.excludes[e].as_slice(), p.as_slice()) { seen.set(e, true); }
                 e += 1;
             }
         }

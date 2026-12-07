@@ -2322,7 +2322,7 @@ expect_fail "conn view: an unmodelled verifier attribute on an accessor" "which 
 
 # The secret-reach check (ct-front taint=..., crates/ctmir/src/taint_vd.rs) over a canned dump of tools/ct-fixtures/taint: the
 # passing input, then one change each: a reached fn not excluded, a root's public parameter reached, a stale exclusion and
-# public entry, a source that names no node, a call through a fn pointer, a write into a static, an entry without a reason.
+# public entry, an exclusion naming a root, a source that names no node, a call through a fn pointer, a write into a static, an entry without a reason.
 ctf_dir=${CT_TARGET_DIR:-$root/target/ct}/front
 env -u RUSTFLAGS -u CARGO_TARGET_DIR cargo build --release --locked -q --manifest-path "$root/tools/ct-front/Cargo.toml" \
     --target-dir "$ctf_dir" || die "ct-front build failed"
@@ -2341,6 +2341,8 @@ fresh taint; sed -i '/^public /d' "$tmp/taint/taint.txt"
 expect_fail "taint: a root's public parameter reached" "fail root-param locals 1 2 ct_taint ct_taint::check" tf
 fresh taint; echo 'exclude ct_taint::unreached  # demo' >> "$tmp/taint/taint.txt"
 expect_fail "taint: an exclusion nothing reaches" "fail stale-exclude ct_taint::unreached" tf
+fresh taint; echo 'exclude ct_taint::check  # demo' >> "$tmp/taint/taint.txt"
+expect_fail "taint: an exclusion that names a root" "fail stale-exclude ct_taint::check" tf
 fresh taint; echo 'public ct_taint::unreached y  # demo' >> "$tmp/taint/taint.txt"
 expect_fail "taint: a public entry that names no node" "fail stale-public ct_taint::unreached" tf
 fresh taint; echo 'source ct_taint::load nosuch  # demo' >> "$tmp/taint/taint.txt"
