@@ -2675,6 +2675,7 @@ impl<'a> ServerHandshake<'a> {
         j
     }
 
+    #[verifier::spinoff_prover]
     fn feed(&mut self, level: Level, ty: u8, data: &[u8], i: usize) -> (j: usize)
         requires
             old(self).fixed_ok(),

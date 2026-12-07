@@ -1,6 +1,8 @@
 //! Integer arithmetic on big-endian octet strings, valued by OS2IP (RFC 8017 §4.2): what the RSA key checks and the
-//! primality certificates need beyond crypto's modular power (`crypto::rsa::rsasp1`). Each fn's control flow
-//! depends only on its inputs' lengths. Widths are fixed by the caller, so nothing is resized.
+//! primality certificates need beyond crypto's modular power (`crypto::rsa::rsasp1`). Widths are fixed by the caller,
+//! so nothing is resized. Not constant time (carryover sc-load-ct): `is_one` returns at the first nonzero octet, `eqv`
+//! short-circuits on `lt`, and `sub_w`'s borrow is a source-level branch on the octets (the shipped build happens to
+//! compile it branch-free); the other fns branch only on lengths and counters.
 #[allow(unused_imports)]
 use crypto::bytes::*;
 #[allow(unused_imports)]

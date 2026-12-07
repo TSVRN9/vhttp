@@ -15,12 +15,27 @@ verus! {
 
 pub enum SigningKey {
     EcdsaP256([u8; 32]),
-    Rsa(RsaPrivateKey),
+    Rsa(RsaKey),
 }
 
 pub enum SpecSigningKey {
     EcdsaP256(Seq<u8>),
-    Rsa(RsaKeySpec),
+    Rsa(SpecRsaKey),
+}
+
+/// The RSA key behind a tls-local type. `verus!` gives every enum variant field a spec accessor
+/// whose shipped-build stub is `get_variant_field::<Enum, FieldTy>`; with a crypto field type that
+/// stub would be a `crypto::` definition in tls's object code, which ct-binary's D check refuses.
+pub struct RsaKey(pub RsaPrivateKey);
+
+pub struct SpecRsaKey(pub RsaKeySpec);
+
+impl View for RsaKey {
+    type V = SpecRsaKey;
+
+    open spec fn view(&self) -> SpecRsaKey {
+        SpecRsaKey(self.0@)
+    }
 }
 
 impl View for SigningKey {
@@ -156,7 +171,7 @@ impl View for ServerConfig {
 pub open spec fn key_wf(k: SpecSigningKey) -> bool {
     match k {
         SpecSigningKey::EcdsaP256(d) => scalar_valid(d),
-        SpecSigningKey::Rsa(k) => rsa_key_wf(k),
+        SpecSigningKey::Rsa(k) => rsa_key_wf(k.0),
     }
 }
 

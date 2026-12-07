@@ -775,6 +775,7 @@ proof fn lemma_rsq(nl: nat)
 /// RFC 8017 §5.2.1 RSASP1, form (a): m^d mod n as k octets.
 /// nl comes from the public k. n, d and em may be any length, with leading zeros; their lengths are public: pad_be's copy depends on them. The exponent loop runs 8k bits whatever d's length.
 /// Also the shell loader's modular power for its primality certificates (any odd modulus of at most 512 octets).
+#[inline(never)]
 #[verifier::spinoff_prover]
 #[ct::secret(n, d, em)] #[ct::public(k)]
 pub fn rsasp1(n: &[u8], d: &[u8], em: &[u8], k: usize) -> (r: Vec<u8>)

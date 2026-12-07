@@ -153,7 +153,7 @@ name	tls::allowed_tls_err	tls::tls_signing_unavailable	level	the encryption leve
 name	tls::allowed_tls_err	tls::tls_cfg_ecdsa_only	cfg	the server's certificate chains, whose keys sign RFC 8446 §4.4.3's CertificateVerify
 name	tls::allowed_tls_err	tls::tls_cfg_ecdsa_only	i	an index of the server's certificate chains (RFC 8446 §4.4.2)
 name	tls::allowed_tls_err	tls::tls_cfg_ecdsa_only	cfg[i].key	a chain's signing key, the key RFC 8446 §4.4.3's CertificateVerify is signed with
-root	tls::allowed_tls_err	62721fee05bdce5bcee122d11733c4b93d8d4cfdf7a5eeaeca38a5dc15960834
+root	tls::allowed_tls_err	70f0662043372db8b479b44883b6f40b267e0e903db4c9ce09b67e87f397a891
 call	tls::allowed_step_err	tls::allowed_step_err	tls::spec_step	one handshake message's outcome in its phase, the alert RFC 8446 §4 and §6.2 prescribe as the frozen whole-unit spec transcribes it (each alert cited at its site in server.rs; spec_on_crypto applies it per message, RFC 8446 §4)
 name	tls::allowed_step_err	tls::allowed_step_err	e	the alert the message's step fails with, an alert code of RFC 8446 §6.2 (0x100 plus the AlertDescription, as tls::codes encodes alerts)
 call	tls::allowed_flight_err	tls::allowed_flight_err	tls::spec_flight	the server's first flight for the negotiated ClientHello, ServerHello through Finished (RFC 8446 §4.1.3, §4.3.1, §4.4.2-§4.4.4, §7.1), failing only where its key exchange or its CertificateVerify signature fails (internal_error or illegal_parameter, RFC 8446 §4.2.8.2, §6.2)
@@ -166,8 +166,8 @@ call	tls::allowed_ch_err	tls::allowed_ch_err	tls::rfc_client_hello	the ClientHel
 name	tls::allowed_ch_err	tls::allowed_ch_err	e	the alert the ClientHello is rejected with: an alert code of RFC 8446 §6.2 (0x100 plus the AlertDescription) or PROTOCOL_VIOLATION (RFC 9001 §8.4)
 call	tls::allowed_finished_err	tls::allowed_finished_err	tls::rfc_finished	the Finished message body: verify_data is Hash.length bytes (RFC 8446 §4.4.4), a body that is not is a decode_error (RFC 8446 §6)
 name	tls::allowed_finished_err	tls::allowed_finished_err	e	the alert the Finished is rejected with, an alert code of RFC 8446 §6.2 (0x100 plus the AlertDescription)
-root	tls::allowed_step_err	9c725c87d9d04e95f48e10ba0b41aa213db63696bddf0149daefceac62657868
-root	tls::allowed_flight_err	d389173d30f8f3f8dd506f014372ab3d91d9fb233fd28028d8b860efccaa02c7
+root	tls::allowed_step_err	d27c5883bcfd903079f7b8e74b5bcfd1fa1849d3c82b41a7348a82da51203bf0
+root	tls::allowed_flight_err	86360befc1ead54b467b5df3d96e76e2c3696be7a94963c3fbd645070bf7c6c0
 root	tls::allowed_negotiate_err	b5f06ae690a0165520331d6fa3da321851c7df0638307e579d5b86b7587e471b
 root	tls::allowed_frame_err	4210a9679bb4fbbc0f3ad87a23bf90f9940d689caf08458eb7c8e4d935d56eb3
 root	tls::allowed_ch_err	4f34802684c591f6ebfafef17148ed424ef910c93a9d6839ad1fd08a3bb594d9
@@ -178,9 +178,9 @@ call	shell::allowed_chain_err	shell::allowed_chain_err	shell::spec_chain	the ope
 name	shell::allowed_chain_err	shell::allowed_chain_err	e	the reason the chain is refused, the clause of RFC 5280 §4.1 or RFC 8446 §4.4.2-§4.4.2.2 its LoadErr variant names
 call	shell::allowed_load_err	shell::allowed_load_err	shell::spec_load	the operator's arguments and files read as the loader's grammar: RFC 7468 §2 PEM files, the address of RFC 4291 §2.2 or dotted IPv4, the key (spec_key, RFC 5208 §5, RFC 8017 §3.1-3.2) and the chain (spec_chain, RFC 5280 §4.1, RFC 8446 §4.4.2-§4.4.2.2)
 name	shell::allowed_load_err	shell::allowed_load_err	e	the reason the operator's inputs are refused, the clause of RFC 7468 §2, RFC 5208 §5, RFC 8017 §3.1-3.2, RFC 5280 §4.1 or RFC 8446 §4.4.2-§4.4.2.2 its LoadErr variant names
-root	shell::allowed_key_err	e49adcbacb0cdc8a90ee1714810e335e5ba5ef45ecae0219ce54547bb117781a
+root	shell::allowed_key_err	b7af0d03e2412707e31fdb09e6318c607264a8beb2fae2b9c1b712655632a3db
 root	shell::allowed_chain_err	d564e1fe48b7f466a3a931c259453429ffa811cf275801d817e1088110961be9
-root	shell::allowed_load_err	c8a5e0068fb2dc44522ab3da6c1fbe83d5e60eaed628cede451e93482c4a6fdd
+root	shell::allowed_load_err	90508f60ef225f100e0f82037fdd6eb83e90c07642c277f4a7fb907c92b03819
 root	h3::allowed_h3_response_err	eef4cd3bbf1f013491245d0279ffcfdb0b51c85c5672b810da3f69a25d37b0ba
 root	quic::allowed_h3s_send_err	3780ae0bb62eaa641ff0ed80708f73f90d4393d21e468a546c798116317eb70e
 root	quictls::allowed_qs_send_err	3721b20e00cb123a6be284aef9d15e57ed93b627737793a537c4c87a1281d96f

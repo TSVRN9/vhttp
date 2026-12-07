@@ -179,7 +179,7 @@ pub open spec fn spec_key(kd: Seq<u8>, kc: Option<Seq<u8>>) -> Result<(SpecSigni
                 } else if !rsa_primes(k.nodes, p, q) {
                     Err(LoadErr::RsaPrimality)
                 } else {
-                    Ok((SpecSigningKey::Rsa(key_spec(n, e, d, p, q)), SpecSpki::Rsa { n, e }))
+                    Ok((SpecSigningKey::Rsa(SpecRsaKey(key_spec(n, e, d, p, q))), SpecSpki::Rsa { n, e }))
                 },
             },
         },
@@ -689,7 +689,7 @@ pub fn key_x(kd: &[u8], kc: &Option<Vec<u8>>) -> (r: Result<(SigningKey, PubKey)
             // d at n's length: pad_be's work in signing depends on d's encoded length (rsa_key_wf's note in tls)
             let dp = crate::load::big::pad(&d, n.len());
             let pk = PubKey::Rsa(n.clone(), e.clone());
-            Ok((SigningKey::Rsa(RsaPrivateKey { n, e, d: dp, p, q }), pk))
+            Ok((SigningKey::Rsa(RsaKey(RsaPrivateKey { n, e, d: dp, p, q })), pk))
         },
     }
 }
