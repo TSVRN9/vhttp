@@ -546,6 +546,7 @@ impl Connection {
             h.dcid@ == first@ && old(self).gate_spec(path, len, h) && old(self).paths.has(path)
                 ==> final(self).phase_spec() is Closing,
             final(self).budgeted() == old(self).budgeted(),
+            Connection::streams_cut(*old(self), *final(self)),
     {
         if !(eq_bytes(h.dcid.as_slice(), first) && self.gate_packet(path, len, h)) {
             return;
@@ -578,6 +579,8 @@ impl Connection {
             final(self).rx_kept(*old(self)),
             ok ==> final(self).paths.has(path),
             final(self).budgeted() == old(self).budgeted(),
+            final(self).streams == old(self).streams,
+            final(self).events == old(self).events,
     {
         proof { reveal(parts::wf_amp); reveal(parts::wf_log_paths); reveal(parts::wf_dcids); reveal(parts::wf_parts); }
         if self.paths.index(path).is_some() {
@@ -880,6 +883,8 @@ impl Connection {
             final(self).out_log() == old(self).out_log(),
             final(self).crypto_kept(*old(self)),
             final(self).budgeted() == old(self).budgeted(),
+            final(self).streams == old(self).streams,
+            final(self).events == old(self).events,
     {
         proof { reveal(parts::wf_parts); }
         match k {
@@ -1569,6 +1574,8 @@ impl Connection {
             final(self).crypto_kept(*old(self)),
             old(bud).n() - final(bud).n() <= c_disc(),
             final(self).budgeted() == old(self).budgeted(),
+            final(self).streams == old(self).streams,
+            final(self).events == old(self).events,
     {
         proof { reveal(parts::wf_parts); }
         let ghost s0 = *self;
@@ -1817,6 +1824,7 @@ impl Connection {
             r matches Err(c) ==> c <= VARINT_MAX,
             old(bud).n() - final(bud).n() <= c_unit() * frame_load(f@),
             final(self).budgeted() == old(self).budgeted(),
+            Connection::streams_rx(*old(self), *final(self)),
     {
         // The stream family reaches only 1-RTT, so `wf`'s `complete` clause gives `streams`.
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
