@@ -2478,6 +2478,8 @@ impl Streams {
             r.rx_window(2) == local.initial_max_stream_data_uni,
             forall|id: u64| #[trigger] r.rx_trace(id) == Seq::<SpecRecvIn>::empty(),
             forall|id: u64| !#[trigger] r.is_removed(id),
+            // QS-4: no receive history yet (`streams_fresh`, conn/stream_count.rs).
+            forall|id: u64| #[trigger] r.rx_spec(id).events.len() == 0,
             forall|id: u64| !#[trigger] r.send_reset(id),
             forall|id: u64| #[trigger] r.tx_flight(id) == Set::<(u64, u64)>::empty(),
             r.conn_recv_spec().window_spec() == local.initial_max_data,
@@ -2523,6 +2525,9 @@ impl Streams {
             }
             assert forall|id: u64| #[trigger] r.resets@.contains_key(id) implies created(r.ids, id)
                 by {}
+            assert forall|id: u64| #[trigger] r.rx_spec(id).events.len() == 0 by {
+                assert(r.rx_trace(id) == Seq::<SpecRecvIn>::empty());
+            }
         }
         r
     }

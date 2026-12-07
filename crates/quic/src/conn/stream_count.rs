@@ -9,10 +9,15 @@
 //!   after its terminal event (FIN data or Reset, RFC 9000 §3.2) was appended. Every appended receive event names a
 //!   stream under the peer limit at the op's start.
 //!
-//! The glue's pigeonhole, per op, from its start state `s0`: a stream h3 starts tracking is in `s0.peer_room(b)`
-//! (`push_ok`, and its history was empty, so it was not removed); every stream h3 tracks is in it too (opened before,
-//! and not removed at `s0`, or its terminal event, which precedes the removal in `events`, would have untracked it);
-//! `|s0.peer_room(b)| <= MAX_LOCAL_STREAMS`, so h3 tracked fewer than `H3_MAX_PEER_STREAMS` before the new one.
+//! The glue's pigeonhole, per op, from its start state `s0`, per type b:
+//! - a stream h3 starts tracking is in `s0.peer_room(b)` (`push_ok`; its history was empty, so it was not removed);
+//! - |`s0.peer_room(b)`| <= `MAX_LOCAL_STREAMS` = `H3_MAX_PEER_STREAMS`;
+//! - every stream h3 already tracks must also be in `s0.peer_room(b)`, i.e. not transport-removed. For a
+//!   unidirectional stream this follows from (b): its removal follows its terminal event, which h3 untracks on. For a
+//!   bidirectional (request) stream it does NOT follow from (b) alone: h3 keeps a request until its own send side
+//!   closes, after the receive side's terminal event, and the transport may remove the stream once both parts are
+//!   terminal. The missing clause (QS-4-report.md, open): a stream is removed only after its sending part ended
+//!   through an h3-visible cause (h3's own FIN or reset, or a StopSending event appended to `events` first).
 //!
 //! A close moves the streams to `dead` (RFC 9000 §10: the connection's streams end with it): the open set empties with
 //! no terminal events, the events already appended stay in `events`, and no event is appended after (`conn_peer_step`'s
