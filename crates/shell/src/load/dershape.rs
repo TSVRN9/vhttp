@@ -14,6 +14,7 @@
 //! at each end, so a malformed element only hides the rest of its own container. For a key whose algorithm the loader
 //! does not support, the `privateKey` content is tokenized whatever it holds: its octets may show as tags and lengths, on
 //! the KeyAlgorithm reject path only.
+use crate::load::der::*;
 use vstd::prelude::*;
 
 verus! {
@@ -675,6 +676,589 @@ pub fn der_shape(b: &[u8]) -> (sh: Vec<u8>)
         assert(sh@ =~= spec_shape(b@));
     }
     sh
+}
+
+
+// =====================================================================================================================
+// What the parse reads: the pass's state at a well-nested element, and the octets the shape keeps there
+// =====================================================================================================================
+
+pub open spec fn nonincr(s: Seq<nat>) -> bool {
+    forall|a: int, c: int| 0 <= a < c < s.len() ==> s[a] >= s[c]
+}
+
+/// The pass's ends at position `p`: at most `DMAX`, innermost smallest, each past `p` and within the input.
+pub open spec fn twf(st: TSt, p: nat, len: nat) -> bool {
+    &&& st.ends.len() <= DMAX
+    &&& nonincr(st.ends)
+    &&& forall|a: int| 0 <= a < st.ends.len() ==> p < #[trigger] st.ends[a] <= len
+}
+
+/// The pass at a tag with the open ends `s`.
+pub open spec fn at_tag(st: TSt, s: Seq<nat>) -> bool {
+    st.mode == 0 && st.ends == s
+}
+
+/// What is left of the open ends `s` after the ends at `q` close.
+pub open spec fn closed(s: Seq<nat>, q: nat) -> Seq<nat> {
+    s.take(pd(s, q) as int)
+}
+
+proof fn lemma_pd_tail(s: Seq<nat>, t: Seq<nat>, q: nat)
+    requires
+        forall|a: int| 0 <= a < t.len() ==> t[a] == q,
+    ensures
+        pd(s + t, q) == pd(s, q),
+    decreases t.len(),
+{
+    if t.len() > 0 {
+        let t2 = t.drop_last();
+        assert((s + t).drop_last() =~= s + t2);
+        assert((s + t).last() == q);
+        lemma_pd_tail(s, t2, q);
+    } else {
+        assert(s + t =~= s);
+    }
+}
+
+/// `adv` moves the ends at most by a push of an end in `(p, top]`.
+proof fn lemma_adv_ends(st: TSt, x: u8, p: nat, len: nat)
+    requires
+        twf(st, p, len),
+        p < len,
+    ensures
+        adv(st, x, p, len).ends == st.ends || (st.ends.len() < DMAX && exists|v: nat|
+            p < v <= top_end(st.ends, len) && adv(st, x, p, len).ends == st.ends.push(v)),
+        adv(st, x, p, len).mode <= 4 || adv(st, x, p, len).mode == st.mode,
+{
+    let a = adv(st, x, p, len);
+    if a.ends != st.ends {
+        let top = top_end(st.ends, len);
+        let n: nat = if st.mode == 1 {
+            x as nat
+        } else {
+            st.n * 256 + x as nat
+        };
+        let e = p + 1 + n;
+        let v: nat = if e < top {
+            e
+        } else {
+            top
+        };
+        if st.ends.len() > 0 {
+            assert(st.ends[st.ends.len() - 1] > p);
+        }
+        assert(a.ends == st.ends.push(v));
+    }
+}
+
+/// The ends after a step keep `twf` at the next position.
+proof fn lemma_step_twf(st: TSt, x: u8, p: nat, len: nat)
+    requires
+        twf(st, p, len),
+        p < len,
+    ensures
+        twf(tstep(st, x, p, len), p + 1, len),
+{
+    let a = adv(st, x, p, len);
+    lemma_adv_ends(st, x, p, len);
+    assert(nonincr(a.ends) && forall|i: int| 0 <= i < a.ends.len() ==> p < #[trigger] a.ends[i] <= len) by {
+        if a.ends != st.ends {
+            let v = choose|v: nat| p < v <= top_end(st.ends, len) && a.ends == st.ends.push(v);
+            assert forall|i: int, c: int| 0 <= i < c < a.ends.len() implies a.ends[i] >= a.ends[c] by {
+                if c == st.ends.len() {
+                    assert(st.ends[i] >= st.ends[st.ends.len() - 1]);
+                }
+            }
+        }
+    }
+    lemma_pd(a.ends, p + 1);
+    lemma_pops(a, p + 1);
+    let r = pops(a, p + 1);
+    let k = pd(a.ends, p + 1);
+    assert forall|i: int| 0 <= i < r.ends.len() implies p + 1 < #[trigger] r.ends[i] <= len by {
+        assert(r.ends[i] == a.ends[i]);
+        assert(a.ends[i] >= a.ends[k - 1]);
+    }
+}
+
+/// `twf` at every position.
+pub proof fn lemma_twf(b: Seq<u8>, p: nat)
+    requires
+        p <= b.len(),
+    ensures
+        twf(tstate(b, p), p, b.len()),
+    decreases p,
+{
+    if p == 0 {
+        lemma_tstate_zero(b);
+    } else {
+        lemma_twf(b, (p - 1) as nat);
+        lemma_tstate_step(b, (p - 1) as nat);
+        lemma_step_twf(tstate(b, (p - 1) as nat), b[p - 1], (p - 1) as nat, b.len());
+    }
+}
+
+/// An open element `[.., e_)` whose end is `e_`: whatever it holds, the pass is at a tag at `e_`, with the enclosing ends
+/// `s` less those closing at `e_`.
+pub proof fn lemma_gar(b: Seq<u8>, p: nat, s: Seq<nat>, e_: nat)
+    requires
+        p < e_ <= b.len(),
+        tstate(b, p).ends.len() > s.len(),
+        tstate(b, p).ends.take(s.len() + 1 as int) == s.push(e_),
+    ensures
+        at_tag(tstate(b, e_), closed(s, e_)),
+    decreases e_ - p,
+{
+    let len = b.len();
+    let st = tstate(b, p);
+    lemma_twf(b, p);
+    lemma_tstate_step(b, p);
+    let a = adv(st, b[p as int], p, len);
+    lemma_adv_ends(st, b[p as int], p, len);
+    let sl = s.len() as int;
+    assert(st.ends[sl] == e_) by {
+        assert(st.ends.take(sl + 1)[sl] == s.push(e_)[sl]);
+    }
+    assert(a.ends.len() > sl && a.ends.take(sl + 1) == s.push(e_)) by {
+        if a.ends != st.ends {
+            let v = choose|v: nat| p < v <= top_end(st.ends, len) && a.ends == st.ends.push(v);
+            assert(a.ends.take(sl + 1) =~= st.ends.take(sl + 1));
+        }
+    }
+    lemma_pd(a.ends, p + 1);
+    lemma_pops(a, p + 1);
+    let st1 = pops(a, p + 1);
+    if p + 1 < e_ {
+        assert(a.ends[sl] == e_) by {
+            assert(a.ends.take(sl + 1)[sl] == s.push(e_)[sl]);
+        }
+        assert(pd(a.ends, p + 1) > sl);
+        assert(st1.ends.take(sl + 1) =~= a.ends.take(sl + 1));
+        lemma_gar(b, p + 1, s, e_);
+    } else {
+        // every end from slot |s| on is e_: the inner ones lie in (p, e_] and below e_ (nonincreasing)
+        assert forall|i: int| sl <= i < a.ends.len() implies a.ends[i] == e_ by {
+            if i < st.ends.len() {
+                assert(st.ends[sl] >= st.ends[i]);
+                assert(a.ends[i] == st.ends[i]);
+            } else {
+                let v = choose|v: nat| p < v <= top_end(st.ends, len) && a.ends == st.ends.push(v);
+                assert(st.ends[sl] >= st.ends[st.ends.len() - 1]);
+            }
+            if i == sl {
+                assert(a.ends.take(sl + 1)[sl] == s.push(e_)[sl]);
+            }
+        }
+        let tail = a.ends.subrange(sl, a.ends.len() as int);
+        assert(a.ends =~= s + tail) by {
+            assert forall|i: int| 0 <= i < sl implies a.ends[i] == s[i] by {
+                assert(a.ends.take(sl + 1)[i] == s.push(e_)[i]);
+            }
+        }
+        lemma_pd_tail(s, tail, e_);
+        lemma_pd(s, e_);
+        assert(closed(s, e_) =~= a.ends.take(pd(a.ends, e_) as int));
+    }
+}
+
+
+/// No end closes at `q` when the innermost lies past it.
+proof fn lemma_no_pop(st: TSt, q: nat)
+    requires
+        st.ends.len() == 0 || st.ends.last() != q,
+    ensures
+        pops(st, q) == st,
+{
+}
+
+/// The content of a primitive, from offset `j - s` on: the shape keeps `cls`, and the pass is at a tag at its end.
+proof fn lemma_con_run(b: Seq<u8>, j: nat, s: nat, e: nat, t: u8, sk: Seq<nat>)
+    requires
+        s <= j < e <= b.len(),
+        e <= top_end(sk, b.len()),
+        tstate(b, j).mode == 3,
+        tstate(b, j).tag == t,
+        tstate(b, j).n == e - j,
+        tstate(b, j).k == j - s,
+        tstate(b, j).ends == sk,
+        j > s ==> tstate(b, j).h0 == b[s as int],
+    ensures
+        forall|m: int| j <= m < e ==> spec_shape(b)[m] == cls(t, (m - s) as nat, b[s as int], b[m]),
+        at_tag(tstate(b, e), closed(sk, e)),
+    decreases e - j,
+{
+    let len = b.len();
+    let st = tstate(b, j);
+    lemma_twf(b, j);
+    lemma_tstate_step(b, j);
+    let a = adv(st, b[j as int], j, len);
+    if sk.len() > 0 {
+        assert(sk[sk.len() - 1] >= e);
+    }
+    if j + 1 == e {
+        lemma_pops(a, e);
+    } else {
+        lemma_no_pop(a, j + 1);
+        lemma_con_run(b, j + 1, s, e, t, sk);
+    }
+}
+
+/// The header of an element at a tag `i` inside its container: the pass's states at its length octets.
+proof fn lemma_hdr_walk(b: Seq<u8>, i: nat, sk: Seq<nat>)
+    requires
+        at_tag(tstate(b, i), sk),
+        i < top_end(sk, b.len()),
+        i < b.len(),
+        b[i as int] & 0x1f != 0x1f,
+    ensures
+        i + 1 < top_end(sk, b.len()) ==> tstate(b, i + 1) == (TSt { mode: 1, tag: b[i as int], ..tstate(b, i) }),
+        i + 2 < top_end(sk, b.len()) && 0x81 <= b[i as int + 1] <= 0x83 ==> tstate(b, i + 2) == (TSt {
+            mode: 2,
+            tag: b[i as int],
+            k: (b[i as int + 1] - 0x80) as nat,
+            n: 0,
+            ..tstate(b, i)
+        }),
+        i + 3 < top_end(sk, b.len()) && 0x82 <= b[i as int + 1] <= 0x83 ==> tstate(b, i + 3) == (TSt {
+            mode: 2,
+            tag: b[i as int],
+            k: (b[i as int + 1] - 0x81) as nat,
+            n: b[i as int + 2] as nat,
+            ..tstate(b, i)
+        }),
+        i + 4 < top_end(sk, b.len()) && b[i as int + 1] == 0x83 ==> tstate(b, i + 4) == (TSt {
+            mode: 2,
+            tag: b[i as int],
+            k: 1,
+            n: b[i as int + 2] as nat * 256 + b[i as int + 3] as nat,
+            ..tstate(b, i)
+        }),
+{
+    let len = b.len();
+    let top = top_end(sk, len);
+    lemma_twf(b, i);
+    if sk.len() > 0 {
+        assert(sk[0] >= sk[sk.len() - 1]);
+    }
+    if i + 1 < top {
+        lemma_tstate_step(b, i);
+        lemma_no_pop(adv(tstate(b, i), b[i as int], i, len), i + 1);
+        if i + 2 < top {
+            lemma_tstate_step(b, i + 1);
+            if 0x81 <= b[i as int + 1] <= 0x83 {
+                lemma_no_pop(adv(tstate(b, i + 1), b[i as int + 1], i + 1, len), i + 2);
+                if i + 3 < top && 0x82 <= b[i as int + 1] {
+                    lemma_tstate_step(b, i + 2);
+                    lemma_no_pop(adv(tstate(b, i + 2), b[i as int + 2], i + 2, len), i + 3);
+                    if i + 4 < top && b[i as int + 1] == 0x83 {
+                        lemma_tstate_step(b, i + 3);
+                        lemma_no_pop(adv(tstate(b, i + 3), b[i as int + 3], i + 3, len), i + 4);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// After the header of an element whose content `[s, e)` lies in its container.
+proof fn lemma_after(b: Seq<u8>, p: nat, nn: nat, e: nat, sk: Seq<nat>)
+    requires
+        p < b.len(),
+        tstate(b, p).ends == sk,
+        tstate(b, p + 1) == pops(after_hdr(tstate(b, p), nn, p + 1, b.len()), p + 1),
+        p + 1 + nn == e,
+        e <= top_end(sk, b.len()),
+    ensures
+        desc(tstate(b, p).tag, sk.len()) && p + 1 < e ==> at_tag(tstate(b, p + 1), sk.push(e)),
+        !desc(tstate(b, p).tag, sk.len()) ==> forall|m: int|
+            p + 1 <= m < e ==> spec_shape(b)[m] == cls(tstate(b, p).tag, (m - p - 1) as nat, b[p as int + 1], b[m]),
+        at_tag(tstate(b, e), closed(sk, e)),
+{
+    let len = b.len();
+    let s = p + 1;
+    let st = tstate(b, p);
+    let top = top_end(sk, len);
+    let a = after_hdr(st, nn, s, len);
+    lemma_twf(b, p);
+    if sk.len() > 0 {
+        assert(sk[0] >= sk[sk.len() - 1]);
+    }
+    if desc(st.tag, sk.len()) {
+        assert(a.ends == sk.push(e));
+        if s < e {
+            lemma_no_pop(a, s);
+            assert(tstate(b, s).ends.take(sk.len() + 1 as int) =~= sk.push(e));
+            lemma_gar(b, s, sk, e);
+        } else {
+            lemma_pops(a, s);
+            lemma_pd_tail(sk, seq![e], e);
+            assert(sk + seq![e] =~= sk.push(e));
+            lemma_pd(sk, e);
+            assert(pd(sk.push(e), e) == pd(sk, e));
+            assert(closed(sk, e) =~= sk.push(e).take(pd(sk.push(e), e) as int));
+        }
+    } else if nn == 0 {
+        lemma_pops(a, s);
+    } else {
+        lemma_no_pop(a, s);
+        lemma_con_run(b, s, s, e, st.tag, sk);
+    }
+}
+
+/// An element at a tag `i` that lies in its container (`spec_tlv` gives `[s, e)`, `e` at most the container's end): the
+/// shape keeps its header octets; the pass enters it (at a tag with its end pushed) or keeps `cls` of its content; and
+/// it is at a tag at `e`, with the ends closing there closed.
+pub proof fn lemma_elem(b: Seq<u8>, i: nat, sk: Seq<nat>)
+    requires
+        at_tag(tstate(b, i), sk),
+        i < top_end(sk, b.len()),
+        spec_tlv(b, i as int) is Some,
+        spec_tlv(b, i as int)->Some_0.2 <= top_end(sk, b.len()),
+    ensures
+        ({
+            let (t, s, e) = spec_tlv(b, i as int)->Some_0;
+            &&& forall|m: int| i <= m < s ==> spec_shape(b)[m] == b[m]
+            &&& desc(t, sk.len()) && s < e ==> at_tag(tstate(b, s as nat), sk.push(e as nat))
+            &&& !desc(t, sk.len()) ==> forall|m: int|
+                s <= m < e ==> spec_shape(b)[m] == cls(t, (m - s) as nat, b[s], b[m])
+            &&& at_tag(tstate(b, e as nat), closed(sk, e as nat))
+        }),
+{
+    let len = b.len();
+    let (t, s, e) = spec_tlv(b, i as int)->Some_0;
+    lemma_hdr_walk(b, i, sk);
+    let l = b[i as int + 1];
+    let p = (s - 1) as nat;
+    lemma_tstate_step(b, p);
+    if l < 0x80 {
+        lemma_after(b, p, l as nat, e as nat, sk);
+    } else if l == 0x81 {
+        lemma_after(b, p, b[i as int + 2] as nat, e as nat, sk);
+    } else if l == 0x82 {
+        lemma_after(b, p, b[i as int + 2] as nat * 256 + b[i as int + 3] as nat, e as nat, sk);
+    } else {
+        assert(l == 0x83);
+        assert((b[i as int + 2] as nat * 256 + b[i as int + 3] as nat) * 256 + b[i as int + 4] as nat == b[i as int + 2] as int * 65536
+            + b[i as int + 3] as int * 256 + b[i as int + 4] as int);
+        lemma_after(b, p, (b[i as int + 2] as nat * 256 + b[i as int + 3] as nat) * 256 + b[i as int + 4] as nat, e as nat, sk);
+    }
+}
+
+
+/// The innermost open end lies within the input.
+pub proof fn lemma_top_le(b: Seq<u8>, i: nat, sk: Seq<nat>)
+    requires
+        tstate(b, i).ends == sk,
+    ensures
+        top_end(sk, b.len()) <= b.len(),
+{
+    if i <= b.len() {
+        lemma_twf(b, i);
+        if sk.len() > 0 {
+            assert(sk[sk.len() - 1] <= b.len());
+        }
+    } else {
+        reveal_with_fuel(tstate, 1);
+    }
+}
+
+/// The element at a tag `i` in its container reads the same in the shape as in `b` whenever either reading lies in the
+/// container (`fits`).
+pub open spec fn fits(x: Seq<u8>, i: nat, top: nat) -> bool {
+    spec_tlv(x, i as int) is Some && spec_tlv(x, i as int)->Some_0.2 <= top
+}
+
+pub proof fn lemma_tlv_agree(b: Seq<u8>, i: nat, sk: Seq<nat>)
+    requires
+        at_tag(tstate(b, i), sk),
+        i < top_end(sk, b.len()),
+    ensures
+        fits(b, i, top_end(sk, b.len())) == fits(spec_shape(b), i, top_end(sk, b.len())),
+        fits(b, i, top_end(sk, b.len())) ==> spec_tlv(spec_shape(b), i as int) == spec_tlv(b, i as int),
+{
+    let len = b.len();
+    let top = top_end(sk, len);
+    let sh = spec_shape(b);
+    lemma_top_le(b, i, sk);
+    lemma_twf(b, i);
+    if sk.len() > 0 {
+        assert(sk[0] >= sk[sk.len() - 1]);
+    }
+    assert(i < len);
+    let ii = i as int;
+    assert(sh[ii] == b[ii]);
+    if fits(b, i, top) {
+        lemma_elem(b, i, sk);
+        let (t, s, e) = spec_tlv(b, ii)->Some_0;
+        assert(sh[ii + 1] == b[ii + 1]);
+        if s >= ii + 3 {
+            assert(sh[ii + 2] == b[ii + 2]);
+        }
+        if s >= ii + 4 {
+            assert(sh[ii + 3] == b[ii + 3]);
+        }
+        if s >= ii + 5 {
+            assert(sh[ii + 4] == b[ii + 4]);
+        }
+    }
+    if fits(sh, i, top) {
+        let (t, s, e) = spec_tlv(sh, ii)->Some_0;
+        assert(b[ii] & 0x1f != 0x1f);
+        lemma_hdr_walk(b, i, sk);
+        assert(sh[ii + 1] == b[ii + 1]);
+        if s >= ii + 3 {
+            assert(sh[ii + 2] == b[ii + 2]);
+        }
+        if s >= ii + 4 {
+            assert(sh[ii + 3] == b[ii + 3]);
+        }
+        if s >= ii + 5 {
+            assert(sh[ii + 4] == b[ii + 4]);
+        }
+        assert(spec_tlv(b, ii) == spec_tlv(sh, ii));
+    }
+}
+
+/// `closed` keeps every end when none is at `q`.
+pub proof fn lemma_closed_keep(sk: Seq<nat>, q: nat)
+    requires
+        sk.len() == 0 || sk.last() != q,
+    ensures
+        closed(sk, q) == sk,
+{
+    assert(sk.take(sk.len() as int) =~= sk);
+}
+
+/// The element of tag `tag` at a tag `i` inside its container ending at `top`, read from the shape `sh` (only): its
+/// content `[s, e)` when it lies in the container; `None` when `b`'s has another tag, is malformed or overruns `top`.
+pub fn lay_expect(sh: &[u8], i: usize, tag: u8, top: usize, Ghost(b): Ghost<Seq<u8>>, Ghost(sk): Ghost<Seq<nat>>) -> (r:
+    Option<(usize, usize)>)
+    requires
+        sh@ == spec_shape(b),
+        at_tag(tstate(b, i as nat), sk),
+        top as nat == top_end(sk, b.len()),
+        i < top,
+    ensures
+        match r {
+            None => match spec_expect(b, i as int, tag) {
+                None => true,
+                Some((s, e)) => e > top,
+            },
+            Some((s, e)) => {
+                &&& spec_expect(b, i as int, tag) == Some((s as int, e as int))
+                &&& i < s <= e <= top
+                &&& forall|m: int| i <= m < s ==> sh@[m] == b[m]
+                &&& desc(tag, sk.len()) && s < e ==> at_tag(tstate(b, s as nat), sk.push(e as nat))
+                &&& !desc(tag, sk.len()) ==> forall|m: int|
+                    s <= m < e ==> sh@[m] == cls(tag, (m - s) as nat, b[s as int], b[m])
+                &&& at_tag(tstate(b, e as nat), closed(sk, e as nat))
+            },
+        },
+{
+    proof {
+        lemma_tlv_agree(b, i as nat, sk);
+    }
+    match expect(sh, i, tag) {
+        None => None,
+        Some((s, e)) => {
+            if e > top {
+                None
+            } else {
+                proof {
+                    lemma_elem(b, i as nat, sk);
+                }
+                Some((s, e))
+            }
+        },
+    }
+}
+
+/// Any element at a tag `i` inside its container (`lay_expect` without the tag).
+pub fn lay_tlv(sh: &[u8], i: usize, top: usize, Ghost(b): Ghost<Seq<u8>>, Ghost(sk): Ghost<Seq<nat>>) -> (r: Option<
+    (u8, usize, usize),
+>)
+    requires
+        sh@ == spec_shape(b),
+        at_tag(tstate(b, i as nat), sk),
+        top as nat == top_end(sk, b.len()),
+        i < top,
+    ensures
+        match r {
+            None => match spec_tlv(b, i as int) {
+                None => true,
+                Some((t, s, e)) => e > top,
+            },
+            Some((t, s, e)) => {
+                &&& spec_tlv(b, i as int) == Some((t, s as int, e as int))
+                &&& i < s <= e <= top
+                &&& at_tag(tstate(b, e as nat), closed(sk, e as nat))
+            },
+        },
+{
+    proof {
+        lemma_tlv_agree(b, i as nat, sk);
+    }
+    match tlv(sh, i) {
+        None => None,
+        Some((t, s, e)) => {
+            if e > top {
+                None
+            } else {
+                proof {
+                    lemma_elem(b, i as nat, sk);
+                }
+                Some((t, s, e))
+            }
+        },
+    }
+}
+
+/// An INTEGER at a tag `i` inside its container: its magnitude's start and its end (`spec_expect` then `spec_uint`).
+pub fn lay_int(sh: &[u8], i: usize, top: usize, Ghost(b): Ghost<Seq<u8>>, Ghost(sk): Ghost<Seq<nat>>) -> (r: Option<
+    (usize, usize),
+>)
+    requires
+        sh@ == spec_shape(b),
+        at_tag(tstate(b, i as nat), sk),
+        top as nat == top_end(sk, b.len()),
+        i < top,
+    ensures
+        match r {
+            None => match spec_expect(b, i as int, 2) {
+                None => true,
+                Some((s, e)) => e > top || spec_uint(b, s, e) is None,
+            },
+            Some((m, e)) => {
+                &&& spec_expect(b, i as int, 2) matches Some((s, e2)) && e2 == e && spec_uint(b, s, e as int) == Some(
+                    m as int,
+                )
+                &&& i < m <= e <= top
+                &&& at_tag(tstate(b, e as nat), closed(sk, e as nat))
+            },
+        },
+{
+    match lay_expect(sh, i, 2, top, Ghost(b), Ghost(sk)) {
+        None => None,
+        Some((s, e)) => {
+            proof {
+                assert(2u8 & 0x20u8 == 0u8) by (bit_vector);
+                assert(!desc(2, sk.len()));
+                if s < e {
+                    assert(sh@[s as int] == iclass(b[s as int]));
+                    if e - s >= 2 && b[s as int] == 0 {
+                        let y = b[s + 1];
+                        assert(sh@[s + 1] == y & 0x80);
+                        assert((y & 0x80 < 0x80) == (y < 0x80)) by (bit_vector);
+                    }
+                }
+            }
+            match uint(sh, s, e) {
+                None => None,
+                Some(m) => Some((m, e)),
+            }
+        },
+    }
 }
 
 } // verus!
