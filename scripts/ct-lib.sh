@@ -206,7 +206,7 @@ shipped() {
 # makes `verus` cargo's RUSTC_WRAPPER, and it refuses a workspace wrapper), so in each <dir> this runs the cargo command
 # cargo-verus runs there for `cargo verus verify`/`focus` (`cargo check`, as `cargo verus verify -v` prints it) with the
 # same cargo feature flags (<cargo args>,
-# a word list: none for every Verus invocation in scripts/ today), one directory at a time (a multi-package selection
+# a word list, or `@table`: per directory, what tools/verus-features.txt gives its crate), one directory at a time (a multi-package selection
 # unifies features differently), with ct-driver as the workspace wrapper writing each rustc invocation's arguments as a
 # `verus-args` line into a new file of <out> (CT_VARGS). <out> is emptied and the comma-separated <packages> are cleaned
 # in <target dir> first: cargo runs no rustc for a fresh unit, so without the clean a member would leave no record. The
@@ -228,8 +228,11 @@ vrun() {
     : > "$vr_out.log"
     for vr_d in "$@"; do
         # shellcheck disable=SC2086 # $vr_args is a word list
+        vr_a=$vr_args
+        # "@table": the cargo features Verus passes for this crate (tools/verus-features.txt), as every runner in scripts/ does
+        [ "$vr_args" != @table ] || vr_a=$("$root/scripts/verus-features.sh" "$(basename "$vr_d")") || fail "vrun: verus-features.sh failed"
         (cd "$vr_d" && PATH=$vr_dir:$PATH RUSTC_BOOTSTRAP=1 RUSTC_WORKSPACE_WRAPPER=ct-driver CT_VARGS=$vr_out \
-            cargo check --locked -q $vr_args --target-dir "$vr_td") 2>> "$vr_out.log" \
+            cargo check --locked -q $vr_a --target-dir "$vr_td") 2>> "$vr_out.log" \
             || { cat "$vr_out.log" >&2; fail "vrun: cargo check in $vr_d failed"; }
     done
     [ -n "$(ls "$vr_out")" ] || fail "vrun: no record in $vr_out"

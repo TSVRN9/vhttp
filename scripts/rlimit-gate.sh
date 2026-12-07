@@ -40,11 +40,14 @@ best=0 bestfn=
 for c in "$@"; do
     n=$(basename "$c")
     cargo clean -p "$n" --target-dir "$tdir/verus-partial" > /dev/null 2>&1 || fail "cargo clean -p $n failed"
+    vf=$("$root/scripts/verus-features.sh" "$n") || fail "verus-features.sh $n failed"
     if case " $ungated " in *" $n "*) true ;; *) false ;; esac; then
-        (cd "$c" && cargo verus focus -- --no-cheating) || fail "$n (ungated, type-check only) failed"
+        # shellcheck disable=SC2086 # $vf is a word list
+    (cd "$c" && cargo verus focus $vf -- --no-cheating) || fail "$n (ungated, type-check only) failed"
         continue
     fi
-    (cd "$c" && cargo verus focus -- --rlimit 4 --no-cheating --output-json --time-expanded > "$out/$n.json" 2> "$out/$n.err") || { cat "$out/$n.err"; fail "$n failed at rlimit 4 (see $out/$n.json)"; }
+    # shellcheck disable=SC2086
+    (cd "$c" && cargo verus focus $vf -- --rlimit 4 --no-cheating --output-json --time-expanded > "$out/$n.json" 2> "$out/$n.err") || { cat "$out/$n.err"; fail "$n failed at rlimit 4 (see $out/$n.json)"; }
     case $n in quic|quictls|byteq|shell) lim="--max $cap" ;; *) lim= ;; esac
     # shellcheck disable=SC2086
     line=$(python3 -I "$tools/rl.py" --gate "$n" --pin "$root/tools/verus-pin.txt" $lim "$out/$n.json") || exit 1
