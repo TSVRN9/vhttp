@@ -1090,7 +1090,7 @@ impl Connection {
     }
 
     closed spec fn wf_streams(&self) -> bool {
-        parts::wf_streams(self.streams, self.dead, self.lc)
+        parts::wf_streams(self.streams, self.dead, self.lc, self.local_tp)
     }
 
     closed spec fn wf_amp(&self) -> bool {
@@ -1767,6 +1767,7 @@ impl Connection {
             n == (Connection { streams: n.streams, ..o }),
             o.streams is None ==> n.streams is None,
             n.streams matches Some(s) ==> s.wf() && !s.failed_spec(),
+            n.streams matches Some(s1) ==> o.streams is Some && inits_kept(o.streams->0, s1),
         ensures
             n.wf_streams(),
     {

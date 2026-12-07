@@ -141,6 +141,9 @@ pub open spec fn conn_step_backlog_step(old: SpecConn, new: SpecConn) -> bool {
     &&& old.v_crypto_td_total() == 0 && old.v_td_pending() ==> new.v_rx_measure() < old.v_rx_measure()
     // The frame (design §9.10): every field the op never writes.
     &&& frame_backlog_step(old, new)
+    // QS-4b (G1): the streams' step and the peer limits (conn/stream_count.rs).
+    &&& conn_peer_step(old, new)
+    &&& conn_limits_kept(old, new)
 }
 
 /// `close` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).
@@ -178,6 +181,9 @@ pub open spec fn conn_step_close(
     &&& new.v_crypto_same(old)
     // The frame (design §9.10): every field the op never writes.
     &&& frame_close(old, new)
+    // QS-4b (G1): the streams' step and the peer limits (conn/stream_count.rs).
+    &&& conn_peer_step(old, new)
+    &&& conn_limits_kept(old, new)
 }
 
 /// `crypto_read` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).
@@ -476,6 +482,9 @@ pub open spec fn conn_step_on_peer_params(old: SpecConn, new: SpecConn, tp: Tran
     &&& v_drained_kept(new, old)
     // The frame (design §9.10): every field the op never writes.
     &&& frame_on_peer_params(old, new)
+    // QS-4b (G1): the streams' step and the peer limits (conn/stream_count.rs).
+    &&& conn_peer_step(old, new)
+    &&& conn_limits_kept(old, new)
 }
 
 /// `on_reset_candidate` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).
@@ -745,6 +754,9 @@ pub open spec fn conn_step_stream_reset(old: SpecConn, new: SpecConn, id: u64, c
     &&& new.v_keeps_later(old)
     // The frame (design §9.10): every field the op never writes.
     &&& frame_stream_reset(old, new)
+    // QS-4b (G1): the streams' step and the peer limits (conn/stream_count.rs).
+    &&& conn_peer_step_by(old, new, None, Some(id))
+    &&& conn_limits_kept(old, new)
 }
 
 /// `stream_stop_sending` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).
@@ -772,6 +784,9 @@ pub open spec fn conn_step_stream_stop_sending(old: SpecConn, new: SpecConn, id:
     &&& new.v_keeps_later(old)
     // The frame (design §9.10): every field the op never writes.
     &&& frame_stream_stop_sending(old, new)
+    // QS-4b (G1): the streams' step and the peer limits (conn/stream_count.rs).
+    &&& conn_peer_step(old, new)
+    &&& conn_limits_kept(old, new)
 }
 
 /// `stream_write` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).
@@ -810,6 +825,9 @@ pub open spec fn conn_step_stream_write(
     &&& new.v_keeps_later(old)
     // The frame (design §9.10): every field the op never writes.
     &&& frame_stream_write(old, new)
+    // QS-4b (G1): the streams' step and the peer limits (conn/stream_count.rs).
+    &&& conn_peer_step_by(old, new, write_fin(id, data.len(), fin, r), None)
+    &&& conn_limits_kept(old, new)
 }
 
 } // verus!

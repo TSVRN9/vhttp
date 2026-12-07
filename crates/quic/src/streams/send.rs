@@ -114,13 +114,16 @@ impl Streams {
             old(self).wf(),
             !old(self).failed_spec(),
         ensures
+            // QS-4b (QS4-R3): the advertised stream windows unchanged.
+            inits_kept(*old(self), *final(self)),
             Self::write_ensures(*old(self), *final(self), id, data, fin, r),
-            // QS-4: no receive history changes, nothing pushed, the peer limits kept.
-            peer_quiet(*old(self), *final(self)),
+            // QS-4: no receive history changes, nothing pushed, the peer limits kept; QS-4b: the only send side it ends
+            // is `id`'s, by our FIN (RFC 9000 §3.1).
+            peer_app(*old(self), *final(self), if fin && r is Ok { Some(id) } else { None }, None),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         proof {
-            lemma_quiet_step(*self, *self);
+            lemma_app_step(*self, *self, None, None);
         }
         // Before any swap, so a refusal changes nothing.
         if data.len() as u64 > self.send_room(id) {
@@ -138,7 +141,10 @@ impl Streams {
             lemma_backlog_same(s0, *self);
         }
         proof {
-            lemma_quiet_step(s0, *self);
+            assert forall|x: u64| #[trigger] self.resets@.contains_key(x) == s0.resets@.contains_key(x) by {
+                assert(self.reset_code(x) == s0.reset_code(x));
+            }
+            lemma_app_step(s0, *self, if fin && r is Ok { Some(id) } else { None }, None);
         }
         r
     }
@@ -158,7 +164,9 @@ impl Streams {
                 &&& final(self).q == old(self).q
                 &&& final(self).rx_bidi == old(self).rx_bidi
                 &&& final(self).rx_uni == old(self).rx_uni
-                &&& qs4_kept(*old(self), *final(self))
+                &&& qs4_rx_kept(*old(self), *final(self))
+                // QS-4b: the FIN written is recorded.
+                &&& final(self).fins@ == if fin && r is Ok { old(self).fins@.insert(id) } else { old(self).fins@ }
                 &&& r is Ok <==> match old(self).tx_part(id) {
                     Some(p) => write_ok(p, data@.len()),
                     None => old(self).uni_openable(id) && data@.len() <= VARINT_MAX,
@@ -212,6 +220,9 @@ impl Streams {
         }
         let ghost ne = e;
         let _ = self.entries.em_swap(k, Ghost(i), &mut e);
+        if fin {
+            self.fins = Ghost(self.fins@.insert(k));
+        }
         proof {
             assert(self.entries@ == s0.entries@.update(i as int, ne));
             assert(ne.recv == s0.entries@[i as int].recv);
@@ -240,7 +251,9 @@ impl Streams {
             final(self).td_weight() == old(self).td_weight(),
             final(self).failed_spec() == old(self).failed_spec(),
             final(self).rx_conn == old(self).rx_conn,
-            qs4_kept(*old(self), *final(self)),
+            qs4_rx_kept(*old(self), *final(self)),
+            // QS-4b: the FIN written is recorded.
+            final(self).fins@ == if fin && r is Ok { old(self).fins@.insert(id) } else { old(self).fins@ },
             final(self).q == old(self).q,
             final(self).rx_bidi == old(self).rx_bidi,
             final(self).rx_uni == old(self).rx_uni,
@@ -280,6 +293,9 @@ impl Streams {
             lemma_entries_bound(s0);
         }
         let (Ghost(r), _) = self.entries.em_insert(e);
+        if fin {
+            self.fins = Ghost(self.fins@.insert(id));
+        }
         proof {
             lemma_wt(0, 0, 0, 0);
             lemma_push_local(s0, *self, r as int, e);
@@ -341,9 +357,12 @@ impl Streams {
             !old(self).failed_spec(),
             code <= VARINT_MAX,
         ensures
+            // QS-4b (QS4-R3): the advertised stream windows unchanged.
+            inits_kept(*old(self), *final(self)),
             Self::reset_ensures(*old(self), *final(self), id, code),
-            // QS-4: no receive history changes, nothing pushed, the peer limits kept.
-            peer_quiet(*old(self), *final(self)),
+            // QS-4: no receive history changes, nothing pushed, the peer limits kept; QS-4b: the only send side it ends
+            // is `id`'s, by our reset (RFC 9000 §3.1).
+            peer_app(*old(self), *final(self), None, Some(id)),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;
@@ -416,7 +435,7 @@ impl Streams {
             }
         }
         proof {
-            lemma_quiet_step(s0, *self);
+            lemma_app_step(s0, *self, None, Some(id));
         }
     }
 
@@ -449,6 +468,8 @@ impl Streams {
             old(self).wf(),
             !old(self).failed_spec(),
         ensures
+            // QS-4b (QS4-R3): the advertised stream windows unchanged.
+            inits_kept(*old(self), *final(self)),
             Self::flush_ensures(*old(self), *final(self), id),
             // QS-4: no receive history changes, nothing pushed, the peer limits kept.
             peer_quiet(*old(self), *final(self)),
@@ -508,6 +529,8 @@ impl Streams {
             !old(self).failed_spec(),
             old(bud).n() >= c_find() + 2 * c_swap(),
         ensures
+            // QS-4b (QS4-R3): the advertised stream windows unchanged.
+            inits_kept(*old(self), *final(self)),
             Self::flush_ensures(*old(self), *final(self), id),
             // QS-4: no receive history changes, nothing pushed, the peer limits kept.
             peer_quiet(*old(self), *final(self)),
@@ -588,6 +611,8 @@ impl Streams {
             !old(self).failed_spec(),
             code <= VARINT_MAX,
         ensures
+            // QS-4b (QS4-R3): the advertised stream windows unchanged.
+            inits_kept(*old(self), *final(self)),
             Self::stop_sending_ensures(*old(self), *final(self), id, code),
             // QS-4: no receive history changes, nothing pushed, the peer limits kept.
             peer_quiet(*old(self), *final(self)),
@@ -659,14 +684,17 @@ impl Streams {
             !old(self).failed_spec(),
             old(bud).n() >= 2 * data@.len() + 2 * write_cap(*old(self), id) + 1 + c_find() + c_ins() + c_find() + c_swap(),
         ensures
+            // QS-4b (QS4-R3): the advertised stream windows unchanged.
+            inits_kept(*old(self), *final(self)),
             Self::write_ensures(*old(self), *final(self), id, data, fin, r),
-            // QS-4: no receive history changes, nothing pushed, the peer limits kept.
-            peer_quiet(*old(self), *final(self)),
+            // QS-4: no receive history changes, nothing pushed, the peer limits kept; QS-4b: the only send side it ends
+            // is `id`'s, by our FIN (RFC 9000 §3.1).
+            peer_app(*old(self), *final(self), if fin && r is Ok { Some(id) } else { None }, None),
             old(bud).n() - final(bud).n() <= 2 * data@.len() + 2 * write_cap(*old(self), id) + 1 + c_find() + c_ins() + c_find() + c_swap(),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         proof {
-            lemma_quiet_step(*self, *self);
+            lemma_app_step(*self, *self, None, None);
         }
         // Before any swap, so a refusal changes nothing.
         if data.len() as u64 > self.send_room_b(id, Tracked(bud)) {
@@ -687,7 +715,10 @@ impl Streams {
             lemma_backlog_same(s0, *self);
         }
         proof {
-            lemma_quiet_step(s0, *self);
+            assert forall|x: u64| #[trigger] self.resets@.contains_key(x) == s0.resets@.contains_key(x) by {
+                assert(self.reset_code(x) == s0.reset_code(x));
+            }
+            lemma_app_step(s0, *self, if fin && r is Ok { Some(id) } else { None }, None);
         }
         r
     }
@@ -710,7 +741,9 @@ impl Streams {
                 &&& final(self).q == old(self).q
                 &&& final(self).rx_bidi == old(self).rx_bidi
                 &&& final(self).rx_uni == old(self).rx_uni
-                &&& qs4_kept(*old(self), *final(self))
+                &&& qs4_rx_kept(*old(self), *final(self))
+                // QS-4b: the FIN written is recorded.
+                &&& final(self).fins@ == if fin && r is Ok { old(self).fins@.insert(id) } else { old(self).fins@ }
                 &&& r is Ok <==> match old(self).tx_part(id) {
                     Some(p) => write_ok(p, data@.len()),
                     None => old(self).uni_openable(id) && data@.len() <= VARINT_MAX,
@@ -764,6 +797,9 @@ impl Streams {
         }
         let ghost ne = e;
         self.entries.em_swap_b(k, Ghost(i), &mut e, Tracked(bud));
+        if fin {
+            self.fins = Ghost(self.fins@.insert(k));
+        }
         proof {
             assert(self.entries@ == s0.entries@.update(i as int, ne));
             assert(ne.recv == s0.entries@[i as int].recv);
@@ -794,7 +830,9 @@ impl Streams {
             final(self).td_weight() == old(self).td_weight(),
             final(self).failed_spec() == old(self).failed_spec(),
             final(self).rx_conn == old(self).rx_conn,
-            qs4_kept(*old(self), *final(self)),
+            qs4_rx_kept(*old(self), *final(self)),
+            // QS-4b: the FIN written is recorded.
+            final(self).fins@ == if fin && r is Ok { old(self).fins@.insert(id) } else { old(self).fins@ },
             final(self).q == old(self).q,
             final(self).rx_bidi == old(self).rx_bidi,
             final(self).rx_uni == old(self).rx_uni,
@@ -834,6 +872,9 @@ impl Streams {
             lemma_entries_bound(s0);
         }
         let Ghost(r) = self.entries.em_insert_b(e, Tracked(bud));
+        if fin {
+            self.fins = Ghost(self.fins@.insert(id));
+        }
         proof {
             lemma_wt(0, 0, 0, 0);
             lemma_push_local(s0, *self, r as int, e);
@@ -865,9 +906,12 @@ impl Streams {
             code <= VARINT_MAX,
             old(bud).n() >= c_sfree() + c_find() + 3 * c_swap(),
         ensures
+            // QS-4b (QS4-R3): the advertised stream windows unchanged.
+            inits_kept(*old(self), *final(self)),
             Self::reset_ensures(*old(self), *final(self), id, code),
-            // QS-4: no receive history changes, nothing pushed, the peer limits kept.
-            peer_quiet(*old(self), *final(self)),
+            // QS-4: no receive history changes, nothing pushed, the peer limits kept; QS-4b: the only send side it ends
+            // is `id`'s, by our reset (RFC 9000 §3.1).
+            peer_app(*old(self), *final(self), None, Some(id)),
             old(bud).n() - final(bud).n() <= c_sfree() + c_find() + 3 * c_swap(),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
@@ -941,7 +985,7 @@ impl Streams {
             }
         }
         proof {
-            lemma_quiet_step(s0, *self);
+            lemma_app_step(s0, *self, None, Some(id));
         }
     }
 }

@@ -23,6 +23,8 @@ use crate::conn::RAND_LEN;
 use crate::datagram::{OutDatagram, PathId, PlainPacket, SpecOutDatagram, SpecPlain};
 #[cfg(verus_keep_ghost)]
 use crate::datagram::plain_wf;
+#[cfg(verus_keep_ghost)]
+use crate::conn::conn_peer_inv;
 use crate::lifecycle::Phase;
 use crate::path::PathState;
 use crate::payload::PacketKind;
@@ -84,6 +86,9 @@ pub open spec fn conn_inv(v: SpecConn) -> bool {
     &&& server_tp_wf(v.hs.local_tp@)
     &&& local_tp_ok(v.hs.local_tp@)
     &&& v.v_live(PacketKind::OneRtt) && v.v_phase_spec() is Open ==> v.streams.streams is Some
+    // QS-4b (QS4-R3): the view's streams are well formed, so the G1 bound (`lemma_v_peer_open_le_limit`) and the
+    // request-stream lemma (`lemma_request_stream_in_room`) apply to any view `ConnApi::wf` gives.
+    &&& conn_peer_inv(v)
 }
 
 /// D13's backlog at the connection: a stream with bytes or its FIN left to deliver while open, or a non-empty teardown

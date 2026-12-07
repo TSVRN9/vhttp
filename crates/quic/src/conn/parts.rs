@@ -69,9 +69,19 @@ pub(crate) open spec fn wf_parts(
 /// connection only once Closed and `!has_backlog()`, so `dead` is empty by then (crates/server `service`). The
 /// connection's own drop at removal (packet records, paths, CID and ACK tables) is uncharged: cat-C15-semantic-cost
 /// (9b4).
+/// QS-4b (QS4-R3): the streams' MAX_STREAMS windows (`Streams::init_max_streams`, which no op changes) are our
+/// advertised `initial_max_streams_*`, so the limits `on_peer_stream` enforces, never below them
+/// (`Streams::lemma_limit_floor`), are never stricter than what the peer was told (RFC 9000 §4.6).
 #[verifier::opaque]
-pub(crate) open spec fn wf_streams(streams: Option<Streams>, dead: Option<DeadStreams>, lc: Lifecycle) -> bool {
+pub(crate) open spec fn wf_streams(
+    streams: Option<Streams>,
+    dead: Option<DeadStreams>,
+    lc: Lifecycle,
+    local_tp: TransportParams,
+) -> bool {
     &&& streams matches Some(s) ==> s.wf() && !s.failed_spec() && lc.phase_spec() is Open
+        && s.init_max_streams(true) == local_tp@.initial_max_streams_bidi
+        && s.init_max_streams(false) == local_tp@.initial_max_streams_uni
     &&& !(lc.phase_spec() is Open) ==> streams is None
     &&& dead matches Some(d) ==> d.wf() && !(lc.phase_spec() is Open)
 }

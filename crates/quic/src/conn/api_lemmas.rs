@@ -65,6 +65,7 @@ pub proof fn lemma_conn_inv(c: Connection)
     }
     Connection::lemma_parts_facts(c);
     reveal(parts::wf_parts);
+    c.lemma_conn_peer_inv();
 }
 
 } // verus!

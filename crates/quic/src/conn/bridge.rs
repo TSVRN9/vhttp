@@ -1000,6 +1000,8 @@ pub(super) proof fn lemma_step_backlog_step(old: Connection, new: Connection, r:
     requires
         Connection::backlog_step_ensures(old, new, r),
         frame_backlog_step(old.view_spec(), new.view_spec()),
+        conn_peer_step(old.view_spec(), new.view_spec()),
+        conn_limits_kept(old.view_spec(), new.view_spec()),
     ensures
         conn_step_backlog_step(old.view_spec(), new.view_spec()),
 {
@@ -1028,6 +1030,8 @@ pub(super) proof fn lemma_step_close(old: Connection, new: Connection, code: u64
     requires
         Connection::close_ensures(old, new, code, app, reason, now),
         frame_close(old.view_spec(), new.view_spec()),
+        conn_peer_step(old.view_spec(), new.view_spec()),
+        conn_limits_kept(old.view_spec(), new.view_spec()),
     ensures
         conn_step_close(old.view_spec(), new.view_spec(), code, app, reason@, now),
 {
@@ -1173,6 +1177,8 @@ pub(super) proof fn lemma_step_on_peer_params(old: Connection, new: Connection, 
     requires
         Connection::on_peer_params_ensures(old, new, tp, now),
         frame_on_peer_params(old.view_spec(), new.view_spec()),
+        conn_peer_step(old.view_spec(), new.view_spec()),
+        conn_limits_kept(old.view_spec(), new.view_spec()),
     ensures
         conn_step_on_peer_params(old.view_spec(), new.view_spec(), *tp, now),
 {
@@ -1303,6 +1309,8 @@ pub(super) proof fn lemma_step_stream_reset(old: Connection, new: Connection, id
     requires
         Connection::stream_reset_ensures(old, new, id, code),
         frame_stream_reset(old.view_spec(), new.view_spec()),
+        conn_peer_step_by(old.view_spec(), new.view_spec(), None, Some(id)),
+        conn_limits_kept(old.view_spec(), new.view_spec()),
     ensures
         conn_step_stream_reset(old.view_spec(), new.view_spec(), id, code),
 {
@@ -1317,6 +1325,8 @@ pub(super) proof fn lemma_step_stream_stop_sending(old: Connection, new: Connect
     requires
         Connection::stream_stop_sending_ensures(old, new, id, code),
         frame_stream_stop_sending(old.view_spec(), new.view_spec()),
+        conn_peer_step(old.view_spec(), new.view_spec()),
+        conn_limits_kept(old.view_spec(), new.view_spec()),
     ensures
         conn_step_stream_stop_sending(old.view_spec(), new.view_spec(), id, code),
 {
@@ -1331,6 +1341,8 @@ pub(super) proof fn lemma_step_stream_write(old: Connection, new: Connection, id
     requires
         Connection::stream_write_ensures(old, new, id, data, fin, r),
         frame_stream_write(old.view_spec(), new.view_spec()),
+        conn_peer_step_by(old.view_spec(), new.view_spec(), write_fin(id, data@.len(), fin, r), None),
+        conn_limits_kept(old.view_spec(), new.view_spec()),
     ensures
         conn_step_stream_write(old.view_spec(), new.view_spec(), id, data@, fin, r),
 {

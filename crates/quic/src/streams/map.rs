@@ -190,6 +190,7 @@ impl Streams {
             i < old(self).entries@.len(),
             old(self).entries@[i as int].id == id,
         ensures
+            final(self).fins == old(self).fins,
             final(self).n_entries() <= old(self).n_entries() <= final(self).n_entries() + 1,
             r.0@ <= c_swap(),
             r.1@ <= (old(self).n_entries() - final(self).n_entries()) * c_gc(),
@@ -302,6 +303,7 @@ impl Streams {
             old(self).entries@[i as int].id == id,
             old(bud).n() >= c_swap() + c_gc(),
         ensures
+            final(self).fins == old(self).fins,
             final(self).n_entries() <= old(self).n_entries() <= final(self).n_entries() + 1,
             old(bud).n() - final(bud).n() <= c_swap() + (old(self).n_entries() - final(self).n_entries()) * c_gc(),
             final(self).wf(),

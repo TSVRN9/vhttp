@@ -845,8 +845,15 @@ impl Connection {
             // The frame (G2): every field ConnApi's frame names is unchanged.
             frame_on_peer_params(old(self).view_spec(), final(self).view_spec()),
             Self::on_peer_params_ensures(*old(self), *final(self), tp, now),
+            // QS-4b (G1): the streams start fresh, close, or stay (`conn_peer_step`), with no event.
+            conn_peer_step(old(self).view_spec(), final(self).view_spec()),
+            conn_limits_kept(old(self).view_spec(), final(self).view_spec()),
     {
-        self.on_peer_params_body(tp, now)
+        let ghost o = *self;
+        self.on_peer_params_body(tp, now);
+        proof {
+            Connection::lemma_conn_opened(o, *self);
+        }
     }
 
     //= https://www.rfc-editor.org/rfc/rfc9000#section-7.3
@@ -892,6 +899,7 @@ impl Connection {
             final(self).crypto_kept_base(*old(self)),
             final(self).crypto_end_spec(PacketKind::Initial) == old(self).crypto_end_spec(PacketKind::Initial),
             drained_kept(*final(self), *old(self)),
+            Connection::streams_opened(*old(self), *final(self)),
     {
         if now > self.now {
             proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
@@ -1180,8 +1188,15 @@ impl Connection {
         ensures
             Self::backlog_step_ensures_b(*old(self), *final(self)),
             old(bud).n() - final(bud).n() <= B_PUMP + c_dsome(),
+            // QS-4b (G1): the head stream's delivery is a step (`conn_peer_step`), the peer limits kept.
+            conn_peer_step(old(self).view_spec(), final(self).view_spec()),
+            conn_limits_kept(old(self).view_spec(), final(self).view_spec()),
     {
-        self.backlog_step_body_b(Tracked(bud))
+        let ghost o = *self;
+        self.backlog_step_body_b(Tracked(bud));
+        proof {
+            Connection::lemma_conn_delivered(o, *self);
+        }
     }
 
     pub fn free_teardown_b(&mut self, Tracked(bud): Tracked<&mut Budget>)
@@ -1441,6 +1456,7 @@ impl Connection {
                 self,
             ).rx_measure(),
             old(bud).n() - final(bud).n() <= B_PUMP + c_dsome(),
+            Connection::streams_delivered(*old(self), *final(self)),
     {
         let ghost c0 = *self;
         self.deliver_streams_b(Tracked(bud));
@@ -1464,6 +1480,7 @@ impl Connection {
             final(self).rx_measure() <= old(self).rx_measure(),
             old(self).stream_backlog() ==> final(self).rx_measure() < old(self).rx_measure(),
             old(bud).n() - final(bud).n() <= c_dsome(),
+            Connection::streams_delivered(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         let ghost o = *self;
@@ -1506,6 +1523,8 @@ impl Connection {
             forall|k: PacketKind, p: nat| #[trigger] final(self).crypto_received(k, p) == old(self).crypto_received(k, p),
             forall|k: PacketKind| #[trigger] final(self).live(k) == old(self).live(k),
             final(self).peer_tp_known_spec() == old(self).peer_tp_known_spec(),
+            final(self).streams == old(self).streams,
+            final(self).events == old(self).events,
     {
         proof { reveal(parts::wf_parts); }
         proof {

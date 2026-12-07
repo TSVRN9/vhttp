@@ -159,6 +159,8 @@ impl Connection {
             !(old(self).phase_spec() is Open) ==> final(self).phase_spec() == old(self).phase_spec()
                 && final(self).close_spec() == old(self).close_spec(),
             final(self).crypto_same(*old(self)),
+            // QS-4b: the streams are gone (to `dead`).
+            final(self).streams is None,
     {
         let now = self.now;
         let none: Vec<u8> = Vec::new();
@@ -175,8 +177,15 @@ impl Connection {
             // The frame (G2): every field ConnApi's frame names is unchanged.
             frame_close(old(self).view_spec(), final(self).view_spec()),
             Self::close_ensures(*old(self), *final(self), code, app, reason, now),
+            // QS-4b (G1): the streams close with no event (RFC 9000 §10; `conn_peer_step`'s `Some` to `None` arm).
+            conn_peer_step(old(self).view_spec(), final(self).view_spec()),
+            conn_limits_kept(old(self).view_spec(), final(self).view_spec()),
     {
-        self.close_body(code, app, reason, now)
+        let ghost o = *self;
+        self.close_body(code, app, reason, now);
+        proof {
+            Connection::lemma_conn_opened(o, *self);
+        }
     }
 
     //= https://www.rfc-editor.org/rfc/rfc9000#section-10.2.1
@@ -202,6 +211,7 @@ impl Connection {
             final(self).events_spec() == old(self).events_spec(),
             final(self).keeps_later(*old(self)),
             final(self).crypto_same(*old(self)),
+            final(self).streams is None,
     {
         proof { reveal(parts::wf_parts); }
         let ghost o = *self;
