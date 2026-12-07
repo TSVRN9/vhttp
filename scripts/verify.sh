@@ -57,6 +57,9 @@ bin=$(printf '%s\n' "$bin" | sed -n 's/^ct-binary: ok (\([0-9]*\) fns)$/\1/p')
 [ -n "$bin" ] || { echo "verify.sh: no ok line in ct-binary's output" >&2; exit 1; }
 # Quote gate: duvet report exits 0 on a `//#` quote that is not in the RFC text.
 "$root/scripts/check-quotes.sh" || exit 1
+# Generated-view gate (QC-9): quic's conn vocabulary, step relations, unfold and bridge lemmas are what tools/sc_conn_view.py
+# writes from quic::conn today (regenerate and compare), so the bridge Verus checks is the one for the current source.
+python3 -I "$root/tools/sc_conn_view.py" --check "$root/crates/quic/src/conn" "$root/crates/quic/src/api_spec" || exit 1
 # Acceptance ratchet: every error-returning exec fn in verus! carries an allowed_ clause or is in the shrinking baseline.
 "$root/scripts/acceptance.sh" || exit 1
 # Citation gate (C1): every allowed_*err predicate, close-code fn and code-mapping spec fn carries an RFC citation with a quote

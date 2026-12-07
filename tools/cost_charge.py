@@ -117,7 +117,6 @@ UNTICKED_OK = {
 TWIN_STD = {'push', 'contains'}
 
 TWIN_OTHER = {
-    ('crates/quic/src/conn/tls.rs', 'Connection::crypto_write_body_b', 'flush'): ('crates/quic/src/send_stream.rs', 'SendStream::flush'),
     ('crates/quic/src/conn/cids.rs', 'Connection::lost_other_b', 'on_frame_lost'): ('crates/quic/src/cid.rs', 'LocalCids::on_frame_lost'),
 }
 

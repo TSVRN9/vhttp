@@ -19,6 +19,8 @@ use crate::codes::*;
 #[allow(unused_imports)]
 use byteq::capvec::CapVec;
 #[allow(unused_imports)]
+use byteq::budget::{tick, Budget};
+#[allow(unused_imports)]
 use byteq::queue::MAX_QUEUE;
 #[allow(unused_imports)]
 use crate::crypto_stream::*;
@@ -803,3 +805,7 @@ pub mod sat;
 /// The composition lemmas over the closed bodies above (transitivity, `keeps_later` opened; Task 23).
 #[cfg(verus_keep_ghost)]
 pub mod trans;
+
+/// Each closed accessor above equals its body (the vocabulary's half of the bridge; tools/sc_conn_view.py).
+#[cfg(verus_keep_ghost)]
+pub mod unfold;

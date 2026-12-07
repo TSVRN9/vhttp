@@ -1,6 +1,10 @@
 //! Application side.
 
 use super::*;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use crate::api::conn::{allowed_stream_write_err, stream_writable, stream_write_len};
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::conn_step::{frame_on_reset_candidate, frame_stream_reset, frame_stream_stop_sending, frame_stream_write};
 
 verus! {
 
@@ -125,6 +129,8 @@ impl Connection {
             old(self).settled(),
             code <= VARINT_MAX,
         ensures
+            // The frame (G2): every field ConnApi's frame names is unchanged.
+            frame_stream_stop_sending(old(self).view_spec(), final(self).view_spec()),
             Self::stream_stop_sending_ensures(*old(self), *final(self), id, code),
     {
         self.stream_stop_sending_body(id, code)
@@ -137,6 +143,8 @@ impl Connection {
             old(self).settled(),
             code <= VARINT_MAX,
         ensures
+            // The frame (G2): no other field moves.
+            *final(self) == (Connection { streams: final(self).streams, ..*old(self) }),
             final(self).wf(),
             final(self).settled(),
             final(self).out_log() == old(self).out_log(),
@@ -166,6 +174,8 @@ impl Connection {
             old(self).wf(),
             old(self).settled(),
         ensures
+            // The frame (G2): every field ConnApi's frame names is unchanged.
+            frame_on_reset_candidate(old(self).view_spec(), final(self).view_spec()),
             Self::on_reset_candidate_ensures(*old(self), *final(self), tail, now),
     {
         self.on_reset_candidate_body(tail, now)
@@ -186,6 +196,8 @@ impl Connection {
             old(self).wf(),
             old(self).settled(),
         ensures
+            // The frame (G2): no other field moves.
+            *final(self) == (Connection { now: final(self).now, lc: final(self).lc, streams: final(self).streams, dead: final(self).dead, ..*old(self) }),
             final(self).wf(),
             final(self).settled(),
             final(self).out_log() == old(self).out_log(),
@@ -228,6 +240,60 @@ impl Connection {
         }
     }
 
+    /// `stream_write_b`'s queue term is a constant: every sending part has the application streams' queue capacity
+    /// (`streams::lemma_write_cap_le`), so `ConnApi::stream_write`'s cost fits `x_conn(data.len())`.
+    pub proof fn lemma_write_cap_le(&self, id: u64)
+        requires
+            self.wf(),
+        ensures
+            self.write_cap_spec(id) <= STREAM_SEND_CAP,
+    {
+        reveal(parts::wf_streams);
+        if let Some(s) = self.streams {
+            crate::streams::lemma_write_cap_le(s, id);
+        }
+    }
+
+    /// `stream_write` may refuse: no streams, or stream `id` takes no write of the bytes its room allows
+    /// (`Streams::write_ensures`' `Ok <==>`, at `stream_write_len`'s count).
+    pub open(super) spec fn write_refused(&self, id: u64, len: nat) -> bool {
+        match self.streams {
+            None => true,
+            Some(s) => {
+                let room = s.send_room_spec(id);
+                let n: nat = if len > room {
+                    if room >= 0 {
+                        room as nat
+                    } else {
+                        0
+                    }
+                } else {
+                    len
+                };
+                !(match s.tx_part(id) {
+                    Some(p) => write_ok(p, n),
+                    None => s.uni_openable(id) && n <= VARINT_MAX,
+                })
+            },
+        }
+    }
+
+    /// `write_refused` over the view is `ConnApi::stream_write`'s refusal clause.
+    #[verifier::spinoff_prover]
+    pub(super) proof fn lemma_write_refused(o: Connection, id: u64, len: nat)
+        requires
+            o.write_refused(id, len),
+        ensures
+            allowed_stream_write_err(
+                o.view_spec().streams.streams is Some,
+                stream_writable(o.view_spec(), id, stream_write_len(o.view_spec(), id, len)),
+            ),
+    {
+        super::bridge::lemma_bridge_send_room_spec();
+        assert(o.view_spec().v_send_room_spec(id) == o.send_room_spec(id));
+    }
+
+    /// `stream_write_core_b` with its refusal and frame stated over the view (ConnApi's clauses; split for the rlimit).
     #[verifier::spinoff_prover]
     pub fn stream_write_b(&mut self, id: u64, data: &[u8], fin: bool, Tracked(bud): Tracked<&mut Budget>) -> (r: Result<usize, ()>)
         requires
@@ -235,7 +301,38 @@ impl Connection {
             old(self).settled(),
             old(bud).n() >= 2 * data@.len() + 2 * old(self).write_cap_spec(id) + 1 + c_wmap(),
         ensures
+            // The frame (G2): every field ConnApi's frame names is unchanged.
+            frame_stream_write(old(self).view_spec(), final(self).view_spec()),
             Self::stream_write_ensures(*old(self), *final(self), id, data, fin, r),
+            // RFC 9000 §4.5, §19.11 (api/conn.rs `allowed_stream_write_err`): a refusal only without streams or for a
+            // stream that takes no write of the bytes the room allows (`Streams::write_ensures`' `Ok <==>`).
+            r is Err ==> allowed_stream_write_err(
+                old(self).view_spec().streams.streams is Some,
+                stream_writable(old(self).view_spec(), id, stream_write_len(old(self).view_spec(), id, data@.len())),
+            ),
+            old(bud).n() - final(bud).n() <= 2 * data@.len() + 2 * old(self).write_cap_spec(id) + 1 + c_wmap(),
+    {
+        let ghost o = *self;
+        let r = self.stream_write_core_b(id, data, fin, Tracked(bud));
+        proof {
+            if r is Err {
+                Connection::lemma_write_refused(o, id, data@.len());
+            }
+        }
+        r
+    }
+
+    #[verifier::spinoff_prover]
+    pub(super) fn stream_write_core_b(&mut self, id: u64, data: &[u8], fin: bool, Tracked(bud): Tracked<&mut Budget>) -> (r: Result<usize, ()>)
+        requires
+            old(self).wf(),
+            old(self).settled(),
+            old(bud).n() >= 2 * data@.len() + 2 * old(self).write_cap_spec(id) + 1 + c_wmap(),
+        ensures
+            // The frame (G2): no other field moves.
+            *final(self) == (Connection { streams: final(self).streams, ..*old(self) }),
+            Self::stream_write_ensures(*old(self), *final(self), id, data, fin, r),
+            r is Err ==> old(self).write_refused(id, data@.len()),
             // The bytes' copy and the queue's allocation on the first write (`Streams::write_b`, R8; L-QS-2), and the
             // map work (`c_wmap`).
             old(bud).n() - final(bud).n() <= 2 * data@.len() + 2 * old(self).write_cap_spec(id) + 1 + c_wmap(),
@@ -265,7 +362,7 @@ impl Connection {
         r
     }
 
-    /// `stream_write_b` up to its flush (split for the rlimit): the bytes the room takes (`send_room_b`), written.
+    /// `stream_write_core_b` up to its flush (split for the rlimit): the bytes the room takes (`send_room_b`), written.
     #[verifier::spinoff_prover]
     pub(super) fn stream_write_part_b(&mut self, id: u64, data: &[u8], fin: bool, Tracked(bud): Tracked<&mut Budget>) -> (r: Result<usize, ()>)
         requires
@@ -276,6 +373,8 @@ impl Connection {
             final(self).wf(),
             *final(self) == (Connection { streams: final(self).streams, ..*old(self) }),
             final(self).rx_measure() <= old(self).rx_measure(),
+            // A refusal only without streams or for a stream that takes no write of the bytes the room allows.
+            r is Err ==> old(self).write_refused(id, data@.len()),
             r matches Ok(n) ==> n <= data@.len() && (n < data@.len() ==> n == old(self).send_room_spec(id)),
             r matches Ok(n) ==> (n > 0 || data@.len() == 0 && fin) ==> final(self).fin_written(id) == (fin && n
                 == data@.len()),
@@ -301,7 +400,14 @@ impl Connection {
                 if n == 0 && !(fin && data.len() == 0) {
                     Ok(0)
                 } else {
-                    match s.write_b(id, slice_subrange(data, 0, n), fin && n == data.len(), Tracked(bud)) {
+                    let ghost s0 = *s;
+                    let w = s.write_b(id, slice_subrange(data, 0, n), fin && n == data.len(), Tracked(bud));
+                    proof {
+                        // The refusal is `write_ensures`' `Ok <==>` at the `n` bytes the room allows.
+                        assert(data@.subrange(0, n as int).len() == n);
+                        assert(n as int <= s0.send_room_spec(id));
+                    }
+                    match w {
                         Ok(()) => Ok(n),
                         Err(()) => Err(()),
                     }
@@ -322,6 +428,8 @@ impl Connection {
             code <= VARINT_MAX,
             old(bud).n() >= c_sfree() + c_find() + 3 * c_swap(),
         ensures
+            // The frame (G2): every field ConnApi's frame names is unchanged.
+            frame_stream_reset(old(self).view_spec(), final(self).view_spec()),
             Self::stream_reset_ensures(*old(self), *final(self), id, code),
             old(bud).n() - final(bud).n() <= c_sfree() + c_find() + 3 * c_swap(),
     {
@@ -336,6 +444,8 @@ impl Connection {
             code <= VARINT_MAX,
             old(bud).n() >= c_sfree() + c_find() + 3 * c_swap(),
         ensures
+            // The frame (G2): no other field moves.
+            *final(self) == (Connection { streams: final(self).streams, ..*old(self) }),
             final(self).wf(),
             final(self).settled(),
             final(self).out_log() == old(self).out_log(),
