@@ -5,9 +5,8 @@
 //! cost in the budget (T8's Verus half, with the shares of `x_turn` in `theorem`).
 //!
 //! The trait is sealed: only `shell` implements it, so the unverified adapter cannot instantiate `Server` with units
-//! of its own. Not stated here, by the plan's split:
-//! - `boot`'s loader clause (`config_of(args, files) is None ==> r is None`: the verified PEM, PKCS#8, argument and
-//!   address loader, fills SH-6, SH-7 and SH-8);
+//! of its own. `boot`'s loader clause is `load::config_of` (fills SH-6, SH-7 and SH-8): `None` from it gives no
+//! server, and a server runs with exactly its chains. Not stated here, by the plan's split:
 //! - nothing more of T7 than `lemma_wf`'s sum: `mem_len()` is the slots' `mem` plus the server's own tables
 //!   (`slots_mem`, `tables_mem`), and `compose::lemma_mem_sum` bounds that sum by `MEM_TOTAL()`.
 use vstd::prelude::*;
@@ -15,6 +14,8 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::io::rand_of;
 use crate::io::{Io, RAND_POOL};
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use crate::load::config_of;
 #[allow(unused_imports)]
 use crate::theorem::*;
 use byteq::budget::Budget;
@@ -130,11 +131,17 @@ pub trait Units: Sized + private::Sealed {
             self.tables_mem() <= mem_tables(),
     ;
 
-    /// Builds the configuration from the operator's bytes (§9.2's `boot`; its loader clause is the fills SH-6..8's).
-    /// `key` is the route table's SipHash key (`RouteApi::new`), drawn by `Server::boot` from `Io::random`.
+    /// Builds the configuration from the operator's bytes (§9.2's `boot`; the loader clause is `load::config_of`'s,
+    /// fills SH-6..8). `key` is the route table's SipHash key (`RouteApi::new`), drawn by `Server::boot` from
+    /// `Io::random`.
     fn boot(args: &[Vec<u8>], files: &[Vec<u8>], key: &[u8; 16]) -> (r: Option<Self>)
         ensures
             r matches Some(u) ==> u.wf() && booted(u.view()),
+            config_of(args@.map_values(|v: Vec<u8>| v@), files@.map_values(|v: Vec<u8>| v@)) is None ==> r is None,
+            r matches Some(u) ==> u.view().cfg.chains == config_of(
+                args@.map_values(|v: Vec<u8>| v@),
+                files@.map_values(|v: Vec<u8>| v@),
+            )->Some_0.chains,
     ;
 
     /// Records an `Io` observation (§5.3; §5.5 item 4): only the history and the clock move.

@@ -11,7 +11,7 @@ use shell::theorem::{Addr, MAX_RECV};
 use shell::units::Units;
 use std::fs::File;
 use std::io::Read;
-use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6, UdpSocket};
+use std::net::{Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6, UdpSocket};
 use std::os::fd::AsRawFd;
 use std::time::{Duration, Instant};
 
@@ -121,20 +121,12 @@ pub fn inputs() -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
     (args.into_iter().map(|a| a.into_encoded_bytes()).collect(), files)
 }
 
-/// The listen address: the last argument when it is a socket address, else 127.0.0.1:4433 (`crates/server`'s convention). It
-/// moves into the verified loader with SH-6..8, which then hands it to the adapter.
-pub fn listen_addr(args: &[Vec<u8>]) -> SocketAddr {
-    args.last()
-        .and_then(|a| std::str::from_utf8(a).ok())
-        .and_then(|a| a.parse().ok())
-        .unwrap_or_else(|| SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 4433)))
-}
-
 /// Reads the inputs, binds the socket with the DF request, and boots the verified server with units `U`: what the
 /// `server-sc` binary runs before `Server::run`.
 pub fn start<U: Units>() -> Result<(Server<U>, OsIo), String> {
     let (args, files) = inputs();
-    let addr = listen_addr(&args);
+    // the verified loader's address (`shell::load::listen`); `boot` refuses the same arguments when this is None
+    let addr = socket_of(&shell::load::listen(&args).ok_or("usage: --cert FILE --key FILE [ADDRESS]")?);
     let (mut io, df) = OsIo::bind(addr).map_err(|e| format!("bind {addr}: {e}"))?;
     let s = Server::<U>::boot(&args, &files, df, &mut io).ok_or_else(|| "configuration refused".to_string())?;
     Ok((s, io))

@@ -10,6 +10,7 @@ byteq = { path = "../byteq", features = ["root"] }
 quic = { path = "../quic" }
 quictls = { path = "../quictls" }
 tls = { path = "../tls" }
+crypto = { path = "../crypto" }
 h3 = { path = "../h3" }
 
 [package.metadata.verus]
