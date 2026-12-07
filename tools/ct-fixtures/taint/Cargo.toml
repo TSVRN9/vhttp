@@ -1,0 +1,5 @@
+# The secret-reach check's fixtures (crates/ctmir/src/taint.rs), their own workspace so ct_fixtures' dump does not move.
+# Built only by scripts/ct-check.sh's taint run, under ct-driver.
+[workspace]
+members = ["ct_taint"]
+resolver = "2"

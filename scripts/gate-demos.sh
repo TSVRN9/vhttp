@@ -2188,4 +2188,38 @@ expect_fail "verus features: no table (fails closed)" "verus-features.txt missin
 vfs; echo "gone root" >> "$tmp/vf/tools/verus-features.txt"
 expect_fail "verus features: a table line for a non-crate" "bad line" "$tmp/vf/scripts/verus-features.sh" byteq
 
+# The secret-reach check (ct-front taint=..., crates/ctmir/src/taint_vd.rs) over a canned dump of tools/ct-fixtures/taint: the
+# passing input, then one change each: a reached fn not excluded, a root's public parameter reached, a stale exclusion and
+# public entry, a source that names no node, a call through a fn pointer, a write into a static, an entry without a reason.
+ctf_dir=${CT_TARGET_DIR:-$root/target/ct}/front
+env -u RUSTFLAGS -u CARGO_TARGET_DIR cargo build --release --locked -q --manifest-path "$root/tools/ct-front/Cargo.toml" \
+    --target-dir "$ctf_dir" || die "ct-front build failed"
+tf() {
+    tf_rc=0
+    rm -f "$tmp/taint/out.txt"
+    "$ctf_dir/release/ct-front" "taint=$tmp/taint/taint.txt,$tmp/taint/manifest.txt" "$tmp/taint/mir-ct_taint.json" "$tmp/taint/out.txt" || tf_rc=$?
+    [ ! -f "$tmp/taint/out.txt" ] || cat "$tmp/taint/out.txt"
+    return $tf_rc
+}
+fresh taint
+expect_pass "taint" tf
+sed -i '/^exclude ct_taint::decode /d' "$tmp/taint/taint.txt"
+expect_fail "taint: a reached fn neither a root nor excluded" "fail unlisted ct_taint ct_taint::decode" tf
+fresh taint; sed -i '/^public /d' "$tmp/taint/taint.txt"
+expect_fail "taint: a root's public parameter reached" "fail root-param locals 1 2 ct_taint ct_taint::check" tf
+fresh taint; echo 'exclude ct_taint::unreached  # demo' >> "$tmp/taint/taint.txt"
+expect_fail "taint: an exclusion nothing reaches" "fail stale-exclude ct_taint::unreached" tf
+fresh taint; echo 'public ct_taint::unreached y  # demo' >> "$tmp/taint/taint.txt"
+expect_fail "taint: a public entry that names no node" "fail stale-public ct_taint::unreached" tf
+fresh taint; echo 'source ct_taint::load nosuch  # demo' >> "$tmp/taint/taint.txt"
+expect_fail "taint: a source that names no node" "fail source-not-found ct_taint::load" tf
+fresh taint; printf 'source ct_taint::via_ptr x  # demo\nexclude ct_taint::via_ptr  # demo\n' >> "$tmp/taint/taint.txt"
+expect_fail "taint: a secret passed to a call through a fn pointer" "fail site-unresolved-call bb0 ct_taint ct_taint::via_ptr" tf
+fresh taint; printf 'source ct_taint::leak_static x  # demo\nexclude ct_taint::leak_static  # demo\n' >> "$tmp/taint/taint.txt"
+expect_fail "taint: a secret written into a static" "fail site-static-arg bb0 ct_taint ct_taint::leak_static" tf
+fresh taint; sed -i 's/^\(exclude ct_taint::decode\) .*/\1/' "$tmp/taint/taint.txt"
+expect_fail "taint: an entry without a reason" "an entry without a # reason" tf
+fresh taint; echo 'secret ct_taint::load f  # demo' >> "$tmp/taint/taint.txt"
+expect_fail "taint: an unknown kind" "unknown kind" tf
+
 echo "gate-demos: $n demos, all fail as expected"

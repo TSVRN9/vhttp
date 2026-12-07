@@ -49,3 +49,8 @@ pub mod e9_rec;
 pub mod e9_run;
 pub mod e9_view;
 pub mod e9_feat;
+// the secret-reach check (carryover sc-ct-taint-reach), last for the same reason
+pub mod taint;
+pub mod taint_x;
+pub mod taint_run;
+pub mod taint_vd;

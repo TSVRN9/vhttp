@@ -434,6 +434,39 @@ for c in tls quictls shell; do
     [ "$p" -eq "$v" ] || fail "selftest glue ($c): $p of $v vectors passed"
 done
 
+# The secret-reach check (carryover sc-ct-taint-reach, crates/ctmir/src/taint_vd.rs): each `source` of tools/ct-driver/taint.txt
+# (the key file's bytes) followed through every shipped dump (calls, drops, assignments, writes through non-free locals);
+# every fn it reaches must be a root of the manifests, reached only at its secret parameters, or an `exclude` entry of
+# taint.txt with its reason, and no entry may be stale. ct-front exits 0 when that holds, 3 when the report holds a failure,
+# 1 when there is no report. First the fixtures (tools/ct-fixtures/taint): the passing input exits 0, and with one exclusion
+# dropped it must exit 3 naming that fn (the live negative control; scripts/gate-demos.sh demos the other failures).
+tx=$fx/taint
+dump taintfx ct_taint --manifest-path "$tx/Cargo.toml"
+# taintrun <out> <taint file> <manifests, comma-separated> <dump>..: ct-front's taint mode under the hang guard; sets $trc.
+taintrun() {
+    tr_o=$1 tr_f=$2 tr_m=$3
+    shift 3
+    tr_d=$1
+    shift
+    rm -f "$tr_o"
+    trc=0
+    hang $t "$front_bin" "taint=$tr_f,$tr_m" "$tr_d" "$tr_o" "$@" || trc=$?
+    [ -f "$tr_o" ] || fail "taint: ct-front exited $trc and wrote no $tr_o"
+}
+taintrun "$CT_OUT/taintfx/taint-ok.txt" "$tx/taint-ok.txt" "$tx/manifest.txt" "$CT_OUT/taintfx/mir-ct_taint.json"
+[ "$trc" -eq 0 ] || { cat "$CT_OUT/taintfx/taint-ok.txt" >&2; fail "taint fixtures: the passing input exited $trc (above)"; }
+sed '/^exclude ct_taint::decode /d' "$tx/taint-ok.txt" > "$CT_OUT/taintfx/taint-unlisted-in.txt"
+taintrun "$CT_OUT/taintfx/taint-unlisted.txt" "$CT_OUT/taintfx/taint-unlisted-in.txt" "$tx/manifest.txt" "$CT_OUT/taintfx/mir-ct_taint.json"
+[ "$trc" -eq 3 ] || fail "taint fixtures: an unlisted reached fn exited $trc (3 expected)"
+grep_hits '^fail unlisted ct_taint ct_taint::decode$' "$CT_OUT/taintfx/taint-unlisted.txt" > /dev/null \
+    || fail "taint fixtures: an unlisted reached fn was not reported"
+# The shipped dumps, all of them: a source in any crate, and a secret reaching any crate, are followed.
+tdumps=$(find "$shp" -maxdepth 1 -name 'mir-*.json' ! -name 'mir-shell.json' | LC_ALL=C sort)
+# shellcheck disable=SC2086 # $tdumps is the list of dump paths (no spaces)
+taintrun "$CT_OUT/taint.txt" "$ct/taint.txt" "$cm,$pm" "$shp/mir-shell.json" $tdumps
+[ "$trc" -eq 0 ] || { grep_hits -v '^reach ' "$CT_OUT/taint.txt" >&2; fail "taint: the secret reaches fns that are neither roots nor excluded, or taint.txt is stale (above)"; }
+echo "ct-check: taint ok ($(tail -n 1 "$CT_OUT/taint.txt" | sed 's/^taint: //'))"
+
 # Coverage (8d): every crypto `root .. ok` and every parser `bounded` root has a `pass <path> steps=<n>`
 # line, i.e. (report_sound's pass_ok) a vector on which mir_run reaches Done. The join is on the path,
 # awk `$2`, so a premise is checked first and the run fails closed if it breaks: no root, bounded or
