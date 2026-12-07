@@ -64,7 +64,7 @@ pub struct Node {
     pub a: Vec<u8>,
 }
 
-/// The certificate, its factors in one list beside the nodes: the key checks are CT roots (carryover sc-load-ct), and
+/// The certificate, its factors in one list beside the nodes: the key checks are CT roots (SH-CT), and
 /// the checker's std model indexes no `Vec` of structs, so they take the nodes and factors as slices, and each node's
 /// factor range from `nf`, which is the certificate's shape (public).
 pub struct KeyCert {

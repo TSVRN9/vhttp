@@ -165,7 +165,7 @@ tls::schedule::verify_data b3eddb126e067f35a780b3abf45e2d8f3b1a950738f52e9600746
 # ct_eq32 test in crates/tls/src/hs_exec.rs
 tls::hs_exec::ct_eq32 00112233445566778899aabbccddeeff0f0e0d0c0b0a09080706050403020100 00112233445566778899aabbccddeeff0f0e0d0c0b0a09080706050403020100 => true
 tls::hs_exec::ct_eq32 00112233445566778899aabbccddeeff0f0e0d0c0b0a09080706050403020100 00112233445566778899aabbccddeeff0f0e0d0c0b0a09080706050403020101 => false
-# ---- shell: the RSA key checks of load (CT roots, carryover sc-load-ct); all by ct_root_vectors in
+# ---- shell: the RSA key checks of load (CT roots since SH-CT); all by ct_root_vectors in
 # crates/shell/src/load/mod.rs. The Pratt certificate of 3 and 7 (3 - 1 = 2, witness 2; 7 - 1 = 2 * 3, witness 3), as
 # nodes, factors (r, e, c) and the factor ranges; witness 2 for 7 fails its factor 2 (2^3 = 1 mod 7)
 shell::load::pratt::check_nodes [#0(03,02),#0(07,03)] [#0(02,0x1u16,01),#0(02,0x1u16,03),#0(03,0x1u16,02)] [(0x0u64,0x1u64),(0x1u64,0x3u64)] => true

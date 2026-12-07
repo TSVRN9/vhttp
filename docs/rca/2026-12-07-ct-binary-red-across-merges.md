@@ -47,3 +47,10 @@ types, so no `D` line is left (the gate itself unchanged). ct-binary.sh is in ve
   from the secret primes (carryover sc-load-ct). Escape: nothing checks a module doc's CT claim, and shell had no CT
   root. Class: C1, a stated property no gate checks. Fix: the doc states what holds now and cites sc-load-ct. Catch:
   sc-load-ct's close, load's key checks as ct-check roots (fill SH-CT); the doc claim then rests on that proof.
+  In place since SH-CT (2026-12-07): `rsa_arith_ok`, `check_nodes` and `prime_listed` are roots of ct-check's shell
+  run, and the module doc states what that run proves. Making them pass found more instances of the class than the
+  read listed, each now a reject the roots would raise: `prod_eq`'s inner loop ran once per unit of each factor's
+  exponent and `strip` scanned to the first nonzero octet (then left early once the product passed q - 1);
+  `add_w` and `mul_small` divided secret sums by 256 (a `DivOps` leak in the MIR model; LLVM emits shifts);
+  `check_node`, `factor_cheap_x` and `rsa_arith_ok` short-circuited `||`/`&&` chains on secret clauses, and `q`'s
+  parity was a `%`; `check_nodes` returned at the first failing node.

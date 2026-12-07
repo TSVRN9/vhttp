@@ -30,7 +30,7 @@ root quic::pkt_ct::open_ct
 root quic::pn::pn_len_sel
 root quic::cid::reset_scan
 root quic::route::ct_eq_token
-# shell's RSA key checks (SH-CT, carryover sc-load-ct): the Pratt certificate's nodes and factors and p, q, d, kp, kq
+# shell's RSA key checks (SH-CT): the Pratt certificate's nodes and factors and p, q, d, kp, kq
 # secret, the certificate's shape (node count, octet lengths, each node's factor range) public. shell is the dumped
 # crate of its run; it calls crypto::rsa::rsasp1 (crypto's labels, ct-lib.sh ct_labels).
 root shell::load::pratt::check_nodes

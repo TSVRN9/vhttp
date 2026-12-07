@@ -1,7 +1,8 @@
 //! Products and powers in a fixed width w with an overflow bit, for the Pratt check's q - 1 = prod r^e
 //! (`pratt::prod_eq`): every value is w octets, and the bit records that the exact result reached 256^w, after which
-//! the octets are not it. Constant time in the octets and the exponent (carryover sc-load-ct): the work depends only on
-//! the lengths, and an exponent is read bit by bit over all 16 bits, each step masked.
+//! the octets are not it. Constant time in the octets and the exponent, proved by ct-check (`pratt::check_nodes`, a
+//! CT root, reaches it): the work depends only on the lengths, and an exponent is read bit by bit over all 16 bits,
+//! each step masked.
 use crate::load::big::*;
 #[allow(unused_imports)]
 use crypto::bytes::*;
