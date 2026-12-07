@@ -6,6 +6,26 @@ verus! {
 
 broadcast use crate::crx::lemma_crx_ok_closed;
 
+/// QC6A2-R6 (RFC 9000 §19.3; RFC 9002 A.7): an ACK frame's recovery work on the budgeted chain fits one frame's
+/// `c_unit()` (its `frame_load` is 1 whatever its ranges): the Largest Acknowledged check (one unit), the First ACK
+/// Range and the next `MAX_ACK_RANGES_IN` (`RecSpaces::on_ack_range_b` each), the RTT sample (a `get_le` lookup and
+/// `on_sample_b`), and the loss pass (`on_lost_b`, `loss_time_b`, a `loss_delay`). The acknowledged frames' own work is
+/// the backlog's, drained by `backlog_step_b` (ruling L-QC-1).
+pub proof fn lemma_ack_frame_room()
+    ensures
+        1 + (crate::sent::MAX_ACK_RANGES_IN + 1) * (crate::sent_store::c_st_range() + crate::api::cost::x_rec(0))
+            + (byteq::avl::c_get() * (crate::sent_store::h_st() + 1) + crate::api::cost::x_rec(0))
+            + (crate::sent_store::c_st_lost() + crate::api::cost::x_rec(0))
+            + (crate::sent_store::c_st_first() + crate::api::cost::x_rec(0)) + crate::api::cost::x_rec(0) <= c_unit(),
+{
+    crate::sent_store::lemma_st_costs();
+    crate::api::cost::lemma_rec_cost_values();
+    assert(byteq::avl::c_get() * (crate::sent_store::h_st() + 1) <= 0x1000) by (compute);
+    let r = crate::sent_store::c_st_range() + crate::api::cost::x_rec(0);
+    assert(r == 2434);
+    assert((crate::sent::MAX_ACK_RANGES_IN + 1) * r == 65 * 2434);
+}
+
 impl Connection {
     /// An ACK frame: drops the records it acknowledges and routes their frames (§13.3). Returns the cost of the
     /// stream removals the acknowledged frames make, charged per entry removed (9b2 Task 10d item 5); the records'

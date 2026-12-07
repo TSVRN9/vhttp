@@ -1489,6 +1489,64 @@ impl Connection {
             final(self).budgeted() == old(self).budgeted(),
     {
         proof { reveal(parts::wf_dcids); reveal(parts::wf_parts); }
+        if let Frame::Crypto { .. } = f {
+            return self.acked_crypto(k, f);
+        }
+        proof {
+            Connection::lemma_report_held(*old(self), k, f@);
+        }
+        let ghost np = pend_with(old(self).pend@, k, pend_of(old(self).pend@, k).sub(ms_of(piece_of(f@))));
+        match f {
+            Frame::ResetStream { .. }
+            | Frame::StopSending { .. }
+            | Frame::Stream { .. }
+            | Frame::MaxData(_)
+            | Frame::MaxStreamData { .. }
+            | Frame::MaxStreams { .. }
+            | Frame::DataBlocked(_)
+            | Frame::StreamDataBlocked { .. }
+            | Frame::StreamsBlocked { .. } => {},
+            Frame::HandshakeDone => self.hs_done = HsDone::Acked,
+            Frame::RetireConnectionId(s) => self.peer_cids.retire_acked(*s),
+            _ => {},
+        }
+        proof {
+            Connection::lemma_report_conn(*old(self), *self, k, f@, np);
+        }
+        self.pend = Ghost(np);
+        proof {
+            assert(self.rs == old(self).rs);
+        }
+    }
+
+    /// `on_acked_other` on a CRYPTO frame (split from it for the rlimit, as `acked_crypto_b`: no `wf_dcids` reveal here).
+    #[verifier::spinoff_prover]
+    pub(super) fn acked_crypto(&mut self, k: PacketKind, f: &Frame)
+        requires
+            old(self).wf(),
+            !is_stream_layer_frame(f@),
+            f@ is Crypto,
+            piece_of(f@) matches Some(key) ==> pend_of(old(self).pend@, k).count(key) > 0,
+        ensures
+            final(self).paths == old(self).paths,
+            final(self).wf(),
+            final(self).frames_kept_np(*old(self)),
+            final(self).pend@ == pend_with(old(self).pend@, k, pend_of(old(self).pend@, k).sub(ms_of(piece_of(f@)))),
+            final(self).hs_done == (if f@ is HandshakeDone {
+                HsDone::Acked
+            } else {
+                old(self).hs_done
+            }),
+            !(f@ is RetireConnectionId) ==> final(self).peer_cids == old(self).peer_cids,
+            f@ is RetireConnectionId ==> final(self).peer_cids.retire_pending_spec() == old(
+                self,
+            ).peer_cids.retire_pending_spec(),
+            final(self).local_cids == old(self).local_cids,
+            old(self).routing_kept(*final(self), k, f@),
+            final(self).streams == old(self).streams,
+            final(self).budgeted() == old(self).budgeted(),
+    {
+        proof { reveal(parts::wf_parts); }
         proof {
             Connection::lemma_report_held(*old(self), k, f@);
         }
@@ -1537,8 +1595,6 @@ impl Connection {
                 },
                 PacketKind::OneRtt => {},
             },
-            Frame::HandshakeDone => self.hs_done = HsDone::Acked,
-            Frame::RetireConnectionId(s) => self.peer_cids.retire_acked(*s),
             _ => {},
         }
         proof {
@@ -2164,7 +2220,7 @@ impl Connection {
             old(bud).n() - final(bud).n() <= c_ack_part(),
             final(self).budgeted() == old(self).budgeted(),
     {
-        proof { reveal(parts::wf_pieces); reveal(parts::wf_dcids); reveal(parts::wf_parts); }
+        proof { reveal(parts::wf_dcids); reveal(parts::wf_parts); }
         proof {
             Connection::lemma_report_held(*old(self), k, f@);
         }
