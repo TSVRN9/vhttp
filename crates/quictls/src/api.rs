@@ -120,6 +120,12 @@ proof fn lemma_allowed_qs_send_err_rejects(v: SpecQuicServer, id: u64, r: SpecRe
 {
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-4.1
+//# Senders MUST NOT send data in excess of either limit.
+//= https://www.rfc-editor.org/rfc/rfc9114#section-4.1
+//# A server
+//# sends zero or more interim HTTP responses on the same stream as the
+//# request, followed by a single final HTTP response, as detailed below.
 /// When `send_body` may refuse (rule 5): where the glue may (`allowed_h3s_body_err`).
 pub open spec fn allowed_qs_body_err(v: SpecQuicServer, id: u64, d: Seq<u8>, e: SendError) -> bool {
     allowed_h3s_body_err(v.h3s, id, d, e)

@@ -208,6 +208,12 @@ pub proof fn lemma_allowed_h3s_send_err_rejected_rejects(v: SpecH3Server, id: u6
     assert(resp_fields(r).len() == 1);
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-4.1
+//# Senders MUST NOT send data in excess of either limit.
+//= https://www.rfc-editor.org/rfc/rfc9114#section-4.1
+//# A server
+//# sends zero or more interim HTTP responses on the same stream as the
+//# request, followed by a single final HTTP response, as detailed below.
 /// When the glue's `send_body` may refuse (rule 5): `Busy` as `allowed_h3s_send_err`; `Rejected` only where h3 may
 /// refuse the piece it takes (`allowed_h3_body_err` on the first `h3s_body_taken` bytes of `d`).
 pub open spec fn allowed_h3s_body_err(v: SpecH3Server, id: u64, d: Seq<u8>, e: SendError) -> bool {
