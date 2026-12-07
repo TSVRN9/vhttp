@@ -109,6 +109,7 @@ impl Connection {
         requires
             self.wf(),
         ensures
+            *r == self.view_spec().hs.local_tp,
             server_tp_wf(r@),
             local_tp_ok(r@),
     {
@@ -121,6 +122,10 @@ impl Connection {
         requires
             self.wf(),
         ensures
+            r == match self.view_spec().streams.streams {
+                Some(s) => Some(s.ids_spec().local_uni_limit_spec()),
+                None => None,
+            },
             self.wf() && self.live(PacketKind::OneRtt) && self.phase_spec() is Open ==> r is Some,
     {
         proof { reveal(parts::wf_parts); }
@@ -169,6 +174,12 @@ impl Connection {
     pub fn path_state(&self, q: PathId) -> (r: Option<PathState>)
         requires
             self.wf(),
+        ensures
+            r == if self.has_path(q) {
+                Some(self.view_spec().paths.paths.state_spec(q))
+            } else {
+                None
+            },
     {
         proof { reveal(parts::wf_parts); }
         match self.paths.index(q) {

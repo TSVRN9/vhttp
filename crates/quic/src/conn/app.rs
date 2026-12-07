@@ -1,6 +1,8 @@
 //! Application side.
 
 use super::*;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use crate::api::conn::{allowed_stream_write_err, stream_writable, stream_write_len};
 
 verus! {
 
@@ -228,6 +230,20 @@ impl Connection {
         }
     }
 
+    /// `stream_write_b`'s queue term is a constant: every sending part has the application streams' queue capacity
+    /// (`streams::lemma_write_cap_le`), so `ConnApi::stream_write`'s cost fits `x_conn(data.len())`.
+    pub proof fn lemma_write_cap_le(&self, id: u64)
+        requires
+            self.wf(),
+        ensures
+            self.write_cap_spec(id) <= STREAM_SEND_CAP,
+    {
+        reveal(parts::wf_streams);
+        if let Some(s) = self.streams {
+            crate::streams::lemma_write_cap_le(s, id);
+        }
+    }
+
     #[verifier::spinoff_prover]
     pub fn stream_write_b(&mut self, id: u64, data: &[u8], fin: bool, Tracked(bud): Tracked<&mut Budget>) -> (r: Result<usize, ()>)
         requires
@@ -236,6 +252,12 @@ impl Connection {
             old(bud).n() >= 2 * data@.len() + 2 * old(self).write_cap_spec(id) + 1 + c_wmap(),
         ensures
             Self::stream_write_ensures(*old(self), *final(self), id, data, fin, r),
+            // RFC 9000 §4.5, §19.11 (api/conn.rs `allowed_stream_write_err`): a refusal only without streams or for a
+            // stream that takes no write of the bytes the room allows (`Streams::write_ensures`' `Ok <==>`).
+            r is Err ==> allowed_stream_write_err(
+                old(self).view_spec().streams.streams is Some,
+                stream_writable(old(self).view_spec(), id, stream_write_len(old(self).view_spec(), id, data@.len())),
+            ),
             // The bytes' copy and the queue's allocation on the first write (`Streams::write_b`, R8; L-QS-2), and the
             // map work (`c_wmap`).
             old(bud).n() - final(bud).n() <= 2 * data@.len() + 2 * old(self).write_cap_spec(id) + 1 + c_wmap(),
@@ -276,6 +298,12 @@ impl Connection {
             final(self).wf(),
             *final(self) == (Connection { streams: final(self).streams, ..*old(self) }),
             final(self).rx_measure() <= old(self).rx_measure(),
+            // RFC 9000 §4.5, §19.11 (api/conn.rs `allowed_stream_write_err`): a refusal only without streams or for a
+            // stream that takes no write of the bytes the room allows (`Streams::write_ensures`' `Ok <==>`).
+            r is Err ==> allowed_stream_write_err(
+                old(self).view_spec().streams.streams is Some,
+                stream_writable(old(self).view_spec(), id, stream_write_len(old(self).view_spec(), id, data@.len())),
+            ),
             r matches Ok(n) ==> n <= data@.len() && (n < data@.len() ==> n == old(self).send_room_spec(id)),
             r matches Ok(n) ==> (n > 0 || data@.len() == 0 && fin) ==> final(self).fin_written(id) == (fin && n
                 == data@.len()),
@@ -301,7 +329,15 @@ impl Connection {
                 if n == 0 && !(fin && data.len() == 0) {
                     Ok(0)
                 } else {
-                    match s.write_b(id, slice_subrange(data, 0, n), fin && n == data.len(), Tracked(bud)) {
+                    let ghost s0 = *s;
+                    let w = s.write_b(id, slice_subrange(data, 0, n), fin && n == data.len(), Tracked(bud));
+                    proof {
+                        // The refusal is `write_ensures`' `Ok <==>` at the `n` bytes the room allows.
+                        assert(data@.subrange(0, n as int).len() == n);
+                        assert(n as int <= s0.send_room_spec(id));
+                        assert(o.view_spec().streams.streams == Some(s0));
+                    }
+                    match w {
                         Ok(()) => Ok(n),
                         Err(()) => Err(()),
                     }
@@ -311,6 +347,8 @@ impl Connection {
         };
         proof {
             Connection::lemma_streams_conn(o, *self);
+            super::bridge::lemma_bridge_send_room_spec();
+            assert(o.view_spec().v_send_room_spec(id) == o.send_room_spec(id));
         }
         r
     }
