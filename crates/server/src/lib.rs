@@ -102,13 +102,13 @@ pub fn bind(addr: SocketAddr) -> io::Result<UdpSocket> {
     Ok(s)
 }
 
-/// Our transport parameters (the interop values: 64 KiB in total, 16 KiB per request stream, 4 KiB per uni stream), at most about 1 MiB per connection and MAX_CONNS = 102 connections.
+/// Our transport parameters: the receive windows `local_tp_ok` pins (`LOCAL_MAX_DATA` in total, `MAX_RECV_WINDOW` per stream).
 pub fn local_params() -> TransportParams {
     let mut t = default_transport_params();
     t.max_idle_timeout = 30000;
-    t.initial_max_data = 65536;
-    t.initial_max_stream_data_bidi_remote = 16384;
-    t.initial_max_stream_data_uni = 4096;
+    t.initial_max_data = quic::ring::LOCAL_MAX_DATA;
+    t.initial_max_stream_data_bidi_remote = quic::ring::MAX_RECV_WINDOW;
+    t.initial_max_stream_data_uni = quic::ring::MAX_RECV_WINDOW;
     t.initial_max_streams_bidi = 100;
     t.initial_max_streams_uni = 8;
     t.active_connection_id_limit = 2;
