@@ -10,6 +10,7 @@ impl Streams {
             frame_stream_id(f@) == Some(id),
         ensures
             r == rfc_stream_frame_check(self.ids, f@),
+            r matches Some(c) ==> stream_check_allowed_err(self.ids, f@, c),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let senders = match f {
@@ -51,6 +52,7 @@ impl Streams {
             frame_stream_id(f@) == Some(old(self).entries@[i as int].id),
             old(self).entries@[i as int].id % 4 == 0 || old(self).entries@[i as int].id % 4 == 2,
         ensures
+            final(self).fins == old(self).fins,
             final(self).wf(),
             final(self).entries@.len() == old(self).entries@.len(),
             final(self).entries@[i as int].id == old(self).entries@[i as int].id,
@@ -174,6 +176,8 @@ impl Streams {
             !old(self).failed_spec(),
             crate::avl::c_pop() * 127 + 2 <= budget,
         ensures
+            // QS-4b (QS4-R3): the advertised stream windows unchanged.
+            inits_kept(*old(self), *final(self)),
             Self::deliver_some_ensures(*old(self), *final(self), budget, old(ev)@, final(ev)@, r),
             // QS-4: the events delivered extend the head stream's receive history (RFC 9000 §3.2); a removal follows
             // its terminal event.
@@ -337,6 +341,7 @@ impl Streams {
             frame_stream_id(f@) == Some(old(self).entries@[i as int].id),
             old(self).entries@[i as int].id % 4 == 0 || old(self).entries@[i as int].id % 4 == 3,
         ensures
+            final(self).fins == old(self).fins,
             final(self).wf(),
             final(self).entries@.len() == old(self).entries@.len(),
             final(self).entries@[i as int].id == old(self).entries@[i as int].id,
@@ -450,6 +455,8 @@ impl Streams {
             if let Some(r) = ne.recv {
                 assert(s0.rtr@.insert(id, r.trace()) =~= s0.rtr@);
             }
+            // QS-4b: STOP_SENDING and MAX_STREAM_DATA leave the FIN written as it was.
+            assert(fin_of(ne) == fin_of(e0));
             lemma_update(s0, i as int, ne, s0.rtr@, self.resets@);
             lemma_queue_step(s0, i as int, ne, self.q);
             lemma_sums_send(a, i as int, ne);
@@ -739,6 +746,8 @@ impl Streams {
             frame_wf(f@),
             is_stream_layer_frame(f@),
         ensures
+            // QS-4b (QS4-R3): the advertised stream windows unchanged.
+            inits_kept(*old(self), *final(self)),
             Self::on_frame_ensures(*old(self), *final(self), f, old(ev)@, final(ev)@, r),
             // QS-4: the frame's events extend its stream's receive history (RFC 9000 §3.2, §4.6).
             peer_step(*old(self), *final(self), ev_pushed(old(ev)@, final(ev)@)),
@@ -832,6 +841,7 @@ impl Streams {
             old(self).entries@[i as int].id % 4 == 0 || old(self).entries@[i as int].id % 4 == 2,
             old(bud).n() >= c_feed(f@) + 2 * c_swap(),
         ensures
+            final(self).fins == old(self).fins,
             final(self).wf(),
             final(self).entries@.len() == old(self).entries@.len(),
             final(self).entries@[i as int].id == old(self).entries@[i as int].id,
@@ -1039,6 +1049,7 @@ impl Streams {
                 0
             }) + 2 * c_swap(),
         ensures
+            final(self).fins == old(self).fins,
             final(self).wf(),
             final(self).entries@.len() == old(self).entries@.len(),
             final(self).entries@[i as int].id == old(self).entries@[i as int].id,
@@ -1148,6 +1159,8 @@ impl Streams {
             if let Some(r) = ne.recv {
                 assert(s0.rtr@.insert(id, r.trace()) =~= s0.rtr@);
             }
+            // QS-4b: STOP_SENDING and MAX_STREAM_DATA leave the FIN written as it was.
+            assert(fin_of(ne) == fin_of(e0));
             lemma_update(s0, i as int, ne, s0.rtr@, self.resets@);
             lemma_queue_step(s0, i as int, ne, self.q);
             lemma_sums_send(a, i as int, ne);
@@ -1396,6 +1409,8 @@ impl Streams {
             old(bud).n() >= c_rd() * (budget + budget as nat / (PAGE as nat) + 2) + budget + c_dmap()
                 + c_rempty() + c_sfree(),
         ensures
+            // QS-4b (QS4-R3): the advertised stream windows unchanged.
+            inits_kept(*old(self), *final(self)),
             Self::deliver_some_ensures_b(*old(self), *final(self), budget, old(ev)@, final(ev)@),
             old(bud).n() - final(bud).n() <= c_rd() * (budget + budget as nat / (PAGE as nat) + 2) + budget
                 + c_dmap() + c_rempty() + c_sfree(),
@@ -1454,6 +1469,8 @@ impl Streams {
             is_stream_layer_frame(f@),
             old(bud).n() >= c_srx(f@),
         ensures
+            // QS-4b (QS4-R3): the advertised stream windows unchanged.
+            inits_kept(*old(self), *final(self)),
             Self::on_frame_ensures_b(*old(self), *final(self), f, old(ev)@, final(ev)@, r),
             old(bud).n() - final(bud).n() <= c_srx(f@),
             // QS-4: as `on_frame`.

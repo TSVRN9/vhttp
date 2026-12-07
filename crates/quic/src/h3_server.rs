@@ -215,10 +215,31 @@ spec fn write_of(o: SpecOutput, j: u64) -> Seq<u8> {
     }
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-20
+//# QUIC transport error codes and application error codes are 62-bit
+//# unsigned integers.
+//= https://www.rfc-editor.org/rfc/rfc9114#section-8.1
+//# H3_INTERNAL_ERROR (0x0102):  An internal error has occurred in the
+//# HTTP stack.
+/// `r` is the wire form of h3's code `c`: `c` itself when it fits the 62-bit space, else H3_INTERNAL_ERROR (an h3 code
+/// that does not fit would be an internal error of the HTTP stack).
+spec fn wire_code_allowed_err(c: u64, r: u64) -> bool {
+    ||| c <= VARINT_MAX && r == c
+    ||| c > VARINT_MAX && r == H3_INTERNAL_ERROR
+}
+
+/// `wire_code_allowed_err` is not vacuous: a code that fits is not replaced.
+proof fn lemma_wire_code_allowed_err_rejects()
+    ensures
+        !wire_code_allowed_err(0x0101, H3_INTERNAL_ERROR),
+{
+}
+
 /// The codes h3 emits are its constants, but no contract of h3's says so.
 fn wire_code(c: u64) -> (r: u64)
     ensures
         r <= VARINT_MAX,
+        wire_code_allowed_err(c, r),
 {
     if c <= VARINT_MAX {
         c
@@ -456,6 +477,7 @@ impl H3Server {
             offs_ok(old(self).pending@),
             old(self).log_ok(),
         ensures
+            final(self).conn_spec().budgeted() == old(self).conn_spec().budgeted(),
             offs_ok(final(self).pending@),
             final(self).log_ok(),
             final(self).pending@.len() <= old(self).pending@.len(),
@@ -496,6 +518,7 @@ impl H3Server {
             old(self).log_ok(),
             old(self).pending@.len() > 0,
         ensures
+            final(self).conn_spec().budgeted() == old(self).conn_spec().budgeted(),
             final(self).conn.wf(),
 
             final(self).conn.settled(),
@@ -674,6 +697,7 @@ impl H3Server {
             offs_ok(old(self).pending@),
             old(self).log_ok(),
         ensures
+            final(self).conn_spec().budgeted() == old(self).conn_spec().budgeted(),
             final(self).conn.wf(),
 
             final(self).conn.settled(),
@@ -694,6 +718,7 @@ impl H3Server {
         // (`MAX_LOCAL_STREAMS`) plus one response and control writes; a `VecDeque` if that cap rises.
         while self.pending.len() > 0
             invariant
+                self.conn_spec().budgeted() == old(self).conn_spec().budgeted(),
                 self.conn.wf(),
 
                 self.conn.settled(),
@@ -728,6 +753,7 @@ impl H3Server {
             offs_ok(old(self).pending@),
             old(self).log_ok(),
         ensures
+            final(self).conn_spec().budgeted() == old(self).conn_spec().budgeted(),
             final(self).conn.wf(),
 
             final(self).conn.settled(),
@@ -853,6 +879,7 @@ impl H3Server {
             offs_ok(old(self).pending@),
             old(self).log_ok(),
         ensures
+            final(self).conn_spec().budgeted() == old(self).conn_spec().budgeted(),
             final(self).conn.wf(),
 
             final(self).conn.settled(),
@@ -878,6 +905,7 @@ impl H3Server {
         }
         for o in it: outs
             invariant
+                self.conn_spec().budgeted() == old(self).conn_spec().budgeted(),
                 it.seq() == s,
                 self.conn.wf(),
 
@@ -925,6 +953,7 @@ impl H3Server {
             offs_ok(old(self).pending@),
             old(self).log_ok(),
         ensures
+            final(self).conn_spec().budgeted() == old(self).conn_spec().budgeted(),
             final(self).conn.wf(),
 
             final(self).conn.settled(),
@@ -952,6 +981,7 @@ impl H3Server {
         let mut k: usize = 0;
         while k < outs.len()
             invariant
+                self.conn_spec().budgeted() == old(self).conn_spec().budgeted(),
                 outs.wf(),
                 outs@.len() == s.len(),
                 k <= s.len(),
@@ -1004,6 +1034,7 @@ impl H3Server {
             old(self).history_ok(),
             old(self).started,
         ensures
+            final(self).conn_spec().budgeted() == old(self).conn_spec().budgeted(),
             final(self).wf(),
             final(self).history_ok(),
             final(self).started,
@@ -1069,6 +1100,7 @@ impl H3Server {
             old(self).history_ok(),
             old(self).started,
         ensures
+            final(self).conn_spec().budgeted() == old(self).conn_spec().budgeted(),
             final(self).wf(),
             final(self).history_ok(),
             final(self).started,
@@ -1087,6 +1119,7 @@ impl H3Server {
         }
         for e in it: evs
             invariant
+                self.conn_spec().budgeted() == old(self).conn_spec().budgeted(),
                 it.seq() == s,
                 self.wf(),
                 self.history_ok(),
@@ -1127,6 +1160,7 @@ impl H3Server {
             old(self).wf(),
             old(self).history_ok(),
         ensures
+            final(self).conn_spec().budgeted() == old(self).conn_spec().budgeted(),
             final(self).wf(),
             final(self).history_ok(),
             final(self).conn_spec().out_log() == old(self).conn_spec().out_log(),

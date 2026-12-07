@@ -46,6 +46,10 @@ use quic::tp::*;
 use tls::codes::{CRYPTO_ERROR_BASE, TLS_RAND_LEN};
 use tls::config::*;
 use tls::flight::*;
+#[cfg(verus_keep_ghost)]  // spec fn: erased in a plain build
+use tls::flight_s::evs_view;
+#[cfg(verus_keep_ghost)]  // spec fn: erased in a plain build
+use tls::api::allowed_tls_err;
 #[allow(unused_imports)]
 use tls::server::*;
 
@@ -104,6 +108,30 @@ spec fn c_done(c: Connection, o: Connection) -> nat {
 spec fn c_done_pre(o: Connection) -> nat {
     if !o.live(PacketKind::OneRtt) {
         2 * c_retire()
+    } else {
+        0
+    }
+}
+
+/// One space's budgeted discard (`Connection::discard_b`): `c_retire` and the recovery state's discard
+/// (`RecSpaces::discard_b`, RFC 9002 §6.4; QC-6a2).
+pub open spec fn c_disc_b() -> nat {
+    quic::conn::c_disc()
+}
+
+/// `c_done` on the budgeted chain: the two discards of the call that completes the handshake, else none.
+spec fn c_done_b(c: Connection, o: Connection) -> nat {
+    if !o.live(PacketKind::OneRtt) && c.live(PacketKind::OneRtt) {
+        2 * c_disc_b()
+    } else {
+        0
+    }
+}
+
+/// `c_done_b`'s input-only bound (T17-template (b)).
+spec fn c_done_pre_b(o: Connection) -> nat {
+    if !o.live(PacketKind::OneRtt) {
+        2 * c_disc_b()
     } else {
         0
     }
@@ -294,7 +322,7 @@ fn kind(l: Level) -> (k: PacketKind)
 //# and cannot continue with the connection.
 /// The close code `report` passes to the connection.
 spec fn report_code(code: u64) -> u64 {
-    if code <= 0x3fff_ffff_ffff_ffff { code } else { INTERNAL_ERROR }
+    if code <= 0x3fff_ffff_ffff_ffff { code } else { INTERNAL_ERROR }  // rfc-quantity: code: the error code of the close, a 62-bit QUIC error code (RFC 9000 §20) or an alert's (RFC 9001 §4.8)
 }
 
 /// `close` with no reason.
@@ -305,6 +333,7 @@ fn shut(c: &mut Connection, code: u64, now: u64)
         old(c).settled(),
         code <= 0x3fff_ffff_ffff_ffff,
     ensures
+        final(c).budgeted() == old(c).budgeted(),
         final(c).wf(),
         final(c).settled(),
         final(c).out_log() == old(c).out_log(),
@@ -381,6 +410,7 @@ fn report(c: &mut Connection, code: u64, now: u64)
         old(c).wf(),
         old(c).settled(),
     ensures
+        final(c).budgeted() == old(c).budgeted(),
         final(c).wf(),
         final(c).settled(),
         final(c).out_log() == old(c).out_log(),
@@ -468,23 +498,167 @@ proof fn lemma_key_changes_allowed_err_rejects(s: QuicServer, ev: Seq<SpecTlsEve
     lemma_tls_unconsumed_rejects(s, Level::Handshake, PacketKind::Handshake);
 }
 
-fn key_events(ev: &Vec<TlsEvent>) -> (r: (bool, bool))
+//= https://www.rfc-editor.org/rfc/rfc9000#section-20.1
+//# INTERNAL_ERROR (0x01):  The endpoint encountered an internal error
+//# and cannot continue with the connection.
+/// `on_complete`'s refusal, `quic::conn::complete_close_ok`'s INTERNAL_ERROR branch (the glue passes ALPN `h3`, so
+/// its 0x0178 branch is never taken): TLS completed a connection that is not complete yet and lacks the client's
+/// transport parameters or the stream table they install. That is our own state, not the peer's input: TLS delivers
+/// `PeerParams` in the call that leaves its ClientHello phases, before any `Complete` (ruling QT2-R1).
+spec fn complete_allowed_err(c: Connection) -> bool {
+    &&& !c.live(PacketKind::OneRtt)  // rfc-quantity: c.live(PacketKind::OneRtt): whether the handshake is complete (RFC 9001 §4.1.1): Connection::live(OneRtt) is its `complete` flag, set only by on_handshake_complete
+    &&& !(c.peer_tp_known_spec()  // rfc-quantity: c.peer_tp_known_spec(): whether the client's transport parameters (RFC 9000 §7.4, carried by TLS's quic_transport_parameters extension, RFC 9001 §8.2) were accepted
+        && c.streams_known_spec())  // rfc-quantity: c.streams_known_spec(): whether the stream table those parameters' limits configure (RFC 9000 §4.6, §7.4.1) exists
+}
+
+/// `complete_allowed_err` is not vacuous: with the client's parameters and the stream table, no refusal.
+proof fn lemma_complete_allowed_err_rejects(c: Connection)
+    requires
+        c.peer_tp_known_spec(),
+        c.streams_known_spec(),
     ensures
-        r == spec_key_events(ev.deep_view()),
+        !complete_allowed_err(c),
+{
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9001#section-4.1.3
+//# When TLS
+//# provides keys for a higher encryption level, if there is data from
+//# a previous encryption level that TLS has not consumed, this MUST
+//# be treated as a connection error of type PROTOCOL_VIOLATION.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-7.4
+//# An endpoint MUST treat receipt of a transport parameter with an
+//# invalid value as a connection error of type
+//# TRANSPORT_PARAMETER_ERROR.
+/// `apply`'s refusals with their codes (the 9c lift): TLS's batch `ev`, applied to `s`, may close only with
+/// PROTOCOL_VIOLATION for a key change over unconsumed data (`key_changes_allowed_err`), with TRANSPORT_PARAMETER_ERROR
+/// for the client's refusable transport parameters (`tp_allowed_err`, on the connection `s` had: the batch keeps its
+/// client Source Connection ID), or with INTERNAL_ERROR for a `Complete` no `PeerParams` precedes while `s` lacks
+/// the parameters (`complete_allowed_err`).
+spec fn apply_allowed_err(s: QuicServer, ev: Seq<SpecTlsEvent>, code: u64) -> bool {
+    ||| code == PROTOCOL_VIOLATION && key_changes_allowed_err(s, ev)
+    ||| code == TRANSPORT_PARAMETER_ERROR && exists|i: int|
+        0 <= i < ev.len() && ev[i] is PeerParams
+            && tp_allowed_err(s.conn_spec(), ev[i]->PeerParams_0)  // rfc-quantity: s.conn_spec(): the server's QUIC connection when TLS's batch arrived (QuicServer::conn_spec is h3.conn_spec()), whose client Source Connection ID tp_allowed_err compares (RFC 9000 §7.3)
+    ||| code == INTERNAL_ERROR && exists|i: int|
+        0 <= i < ev.len() && ev[i] is Complete && (forall|j: int| 0 <= j < i ==> !(ev[j] is PeerParams))
+            && complete_allowed_err(s.conn_spec())  // rfc-quantity: s.conn_spec(): the server's QUIC connection when TLS's batch arrived, whose completion and transport parameters complete_allowed_err reads (RFC 9001 §4.1.1, RFC 9000 §7.4)
+}
+
+/// `apply`'s loop over a non-`PeerParams` event: whether a `PeerParams` came before is as before it.
+proof fn lemma_pp_prefix(dv: Seq<SpecTlsEvent>, i: int)
+    requires
+        0 <= i < dv.len(),
+        !(dv[i] is PeerParams),
+    ensures
+        (forall|j: int| 0 <= j < i + 1 ==> !(#[trigger] dv[j] is PeerParams)) == (forall|j: int| 0 <= j < i ==> !(#[trigger] dv[j] is PeerParams)),
+        (exists|j: int| 0 <= j < i + 1 && #[trigger] dv[j] is PeerParams) == (exists|j: int| 0 <= j < i && #[trigger] dv[j] is PeerParams),
+{
+    if exists|j: int| 0 <= j < i + 1 && #[trigger] dv[j] is PeerParams {
+        let j = choose|j: int| 0 <= j < i + 1 && #[trigger] dv[j] is PeerParams;
+        assert(0 <= j < i);
+    }
+}
+
+/// `apply`'s loop over a `PeerParams` event: one came before the next.
+proof fn lemma_pp_at(dv: Seq<SpecTlsEvent>, i: int)
+    requires
+        0 <= i < dv.len(),
+        dv[i] is PeerParams,
+    ensures
+        exists|j: int| 0 <= j < i + 1 && #[trigger] dv[j] is PeerParams,
+        !(forall|j: int| 0 <= j < i + 1 ==> !(#[trigger] dv[j] is PeerParams)),
+{
+    assert(0 <= i < i + 1 && dv[i] is PeerParams);
+}
+
+/// `apply_allowed_err` reads only the handshake, the connection and the fed counts of the server.
+proof fn lemma_apply_allowed_err_same(s: QuicServer, t: QuicServer, ev: Seq<SpecTlsEvent>)
+    requires
+        s.hs == t.hs,
+        s.h3 == t.h3,
+        s.fed_i == t.fed_i,
+        s.fed_h == t.fed_h,
+    ensures
+        forall|code: u64| #[trigger] apply_allowed_err(s, ev, code) == apply_allowed_err(t, ev, code),
+{
+}
+
+/// `apply_allowed_err` is not vacuous: an empty batch refuses nothing.
+proof fn lemma_apply_allowed_err_rejects(s: QuicServer, code: u64)
+    ensures
+        !apply_allowed_err(s, Seq::empty(), code),
+{
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9001#section-4.8
+//# A TLS alert is converted into a QUIC connection error.  The
+//# AlertDescription value is added to 0x0100 to produce a QUIC error
+//# code from the range reserved for CRYPTO_ERROR; see Section 20.1 of
+//# [QUIC-TRANSPORT].  The resulting value is sent in a QUIC
+//# CONNECTION_CLOSE frame of type 0x1c.
+/// `feed_tls`'s refusals with their codes (P7 at the glue): TLS's step on `data` at level `l` from
+/// `s`'s handshake, with the server's certificate chains `cfg` and transport parameters `tp`, either fails with an alert `allowed_tls_err` allows (RFC 8446's alert for this input, or
+/// internal_error where our key cannot sign), closed with `report_code` of it (the alert as 0x0100 + alert,
+/// RFC 9001 §4.8; a transport code as it is); or it succeeds into `h` and its events' application may refuse
+/// (`apply_allowed_err`, on `s` with TLS's new state).
+spec fn feed_allowed_err(
+    s: QuicServer,
+    h: ServerHandshake,
+    cfg: Seq<SpecCertChain>,
+    tp: Seq<u8>,
+    l: Level,
+    data: Seq<u8>,
+    rand: Seq<u8>,
+    code: u64,
+) -> bool {
+    let step = spec_on_crypto(cfg, tp, s.hs@, l, data, rand);  // rfc-quantity: s.hs: TLS's handshake state before the step, the RFC 8446 handshake (RFC 8446 §2, §4) as spec_on_crypto transcribes it
+    match step.1 {
+        Err(e) => code == report_code(e)
+            && allowed_tls_err(cfg, tp, s.hs@, l, data, rand, e),  // rfc-quantity: s.hs: TLS's handshake state before the step (RFC 8446 §2, §4), as above
+        Ok(evs) => h@ == step.0
+            && apply_allowed_err(QuicServer { hs: h, ..s }, evs, code),  // rfc-quantity: ..s: the server whose connection the batch's events are applied to (RFC 9001 §4.1.3, §8.2), its TLS state the step's
+    }
+}
+
+/// `feed_allowed_err` is not vacuous: an alert TLS fails with closes only with its own code.
+proof fn lemma_feed_allowed_err_rejects(
+    s: QuicServer,
+    h: ServerHandshake,
+    cfg: Seq<SpecCertChain>,
+    tp: Seq<u8>,
+    l: Level,
+    data: Seq<u8>,
+    rand: Seq<u8>,
+    e: u64,
+)
+    requires
+        spec_on_crypto(cfg, tp, s.hs@, l, data, rand).1 == Err::<Seq<SpecTlsEvent>, u64>(e),
+    ensures
+        !feed_allowed_err(s, h, cfg, tp, l, data, rand, (report_code(e) + 1) as u64),
+{
+}
+
+fn key_events(ev: &CapVec<TlsEvent>) -> (r: (bool, bool))
+    requires
+        ev.wf(),
+    ensures
+        r == spec_key_events(evs_view(ev@)),
 {
     let mut hs = false;
     let mut done = false;
     let mut i: usize = 0;
     while i < ev.len()
         invariant
+            ev.wf(),
             i <= ev@.len(),
-            hs == exists|j: int| 0 <= j < i && #[trigger] spec_secrets_level(ev.deep_view()[j], Level::Handshake),
-            done == exists|j: int| #![trigger ev.deep_view()[j]] 0 <= j < i && ev.deep_view()[j] is Complete,
-        decreases ev.len() - i,
+            hs == exists|j: int| 0 <= j < i && #[trigger] spec_secrets_level(evs_view(ev@)[j], Level::Handshake),
+            done == exists|j: int| #![trigger evs_view(ev@)[j]] 0 <= j < i && evs_view(ev@)[j] is Complete,
+        decreases ev@.len() - i,
     {
-        let ghost dv = ev.deep_view();
+        let ghost dv = evs_view(ev@);
         assert(dv[i as int] == ev@[i as int].deep_view());
-        match &ev[i] {
+        match ev.index(i) {
             TlsEvent::Secrets { level: Level::Handshake, .. } => hs = true,
             TlsEvent::Complete => done = true,
             _ => {},
@@ -501,7 +675,7 @@ fn key_events(ev: &Vec<TlsEvent>) -> (r: (bool, bool))
         }
     }
     proof {
-        assert(i == ev.deep_view().len());
+        assert(i == evs_view(ev@).len());
     }
     (hs, done)
 }
@@ -591,6 +765,7 @@ impl<'a> QuicServer<'a> {
         requires
             old(self).core_ok(),
         ensures
+            final(self).conn_spec().budgeted() == old(self).conn_spec().budgeted(),
             final(self).stash == old(self).stash,
             final(self).core_ok(),
             final(self).one_rtt_forgotten(),
@@ -860,6 +1035,7 @@ impl<'a> QuicServer<'a> {
         requires
             old(self).core_ok(),
         ensures
+            final(self).conn_spec().budgeted() == old(self).conn_spec().budgeted(),
             final(self).stash == old(self).stash,
             final(self).wf(),
             final(self).h3 == old(self).h3,
@@ -1256,3 +1432,7 @@ proof fn lemma_one_rtt_rand_free(
 //# carried over the underlying transport after the TLS connection is
 //# closed, the TLS implementation MUST receive a "close_notify" alert
 //# before indicating end-of-data to the application layer.
+
+// The glue passes `h3` to `on_handshake_complete` as a literal (Verus does not read a byte-string constant): it is
+// tls's `H3_ALPN`, checked by rustc.
+const _: () = assert!(H3_ALPN.len() == 2 && H3_ALPN[0] == 0x68 && H3_ALPN[1] == 0x33);

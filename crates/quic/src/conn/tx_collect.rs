@@ -370,6 +370,7 @@ impl Connection {
             } else {
                 0int
             }),
+            final(self).budgeted() == old(self).budgeted(),
     {
         let ghost n0 = fs@.len();
         let ghost s0 = *self;
@@ -428,6 +429,7 @@ impl Connection {
             final(fs)@.len() <= old(fs)@.len() + 1,
             final(self).local_cids == old(self).local_cids,
             final(self).peer_cids == old(self).peer_cids,
+            final(self).budgeted() == old(self).budgeted(),
     {
         //= https://www.rfc-editor.org/rfc/rfc9000#section-19.20
         //# Servers MUST
@@ -467,6 +469,7 @@ impl Connection {
             final(self).local_cids.pending_spec().len() + final(fs)@.len() == old(self).local_cids.pending_spec().len()
                 + old(fs)@.len(),
             final(self).peer_cids == old(self).peer_cids,
+            final(self).budgeted() == old(self).budgeted(),
     {
         proof { reveal(parts::wf_parts); }
         let ghost s0 = *self;
@@ -529,6 +532,7 @@ impl Connection {
                 self,
             ).peer_cids.retire_pending_spec().len() + old(fs)@.len(),
             final(self).local_cids == old(self).local_cids,
+            final(self).budgeted() == old(self).budgeted(),
     {
         proof { reveal(parts::wf_dcids); reveal(parts::wf_parts); }
         let ghost s0 = *self;
@@ -908,6 +912,7 @@ impl Connection {
             pend_kept_but(old(self).pend@, final(self).pend@, k),
             tracks(frames_view(old(fs)@), frames_view(final(fs)@), pend_of(old(self).pend@, k), pend_of(final(self).pend@, k)),
             old(bud).n() - final(bud).n() <= c_tx_crypto(),
+            final(self).budgeted() == old(self).budgeted(),
     {
         proof { reveal(parts::wf_parts); }
         proof {
@@ -962,6 +967,7 @@ impl Connection {
                 )
             }),
             old(bud).n() - final(bud).n() <= c_ack_part() + chunk_len(r),
+            final(self).budgeted() == old(self).budgeted(),
     {
         proof { reveal(parts::wf_parts); }
         proof {
@@ -1021,8 +1027,6 @@ impl Connection {
             }),
             old(self).pend@ == c0.pend@,
             old(self).rs == c0.rs,
-            old(self).live_i == c0.live_i,
-            old(self).live_h == c0.live_h,
         ensures
             final(self).wf(),
             *final(self) == (Connection { pend: final(self).pend, ..*old(self) }),
@@ -1033,6 +1037,7 @@ impl Connection {
             tx_frames(frames_view(final(fs)@), k, base, *final(left) as nat, room),
             extends(frames_view(old(fs)@), frames_view(final(fs)@)),
             tracks(frames_view(old(fs)@), frames_view(final(fs)@), pend_of(c0.pend@, k), pend_of(final(self).pend@, k)),
+            final(self).budgeted() == old(self).budgeted(),
     {
         let ghost sf0 = frames_view(fs@);
         let ghost g = SpecFrame::Crypto { offset: c.off, data: c.data@ };
@@ -1072,6 +1077,7 @@ impl Connection {
             pend_kept_but(old(self).pend@, final(self).pend@, PacketKind::OneRtt),
             tracks(frames_view(old(fs)@), frames_view(final(fs)@), old(self).pend@.o, final(self).pend@.o),
             old(bud).n() - final(bud).n() <= c_tx_poll(left as nat),
+            final(self).budgeted() == old(self).budgeted(),
     {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         let ghost s0 = self.streams->0;
@@ -1130,6 +1136,7 @@ impl Connection {
             pend_kept_but(old(self).pend@, final(self).pend@, k),
             tracks(frames_view(old(fs)@), frames_view(final(fs)@), pend_of(old(self).pend@, k), pend_of(final(self).pend@, k)),
             old(bud).n() - final(bud).n() <= c_tx_pkt(k),
+            final(self).budgeted() == old(self).budgeted(),
     {
         let n = fs.len();
         let ghost base = n as int;
@@ -1218,6 +1225,7 @@ impl Connection {
             r matches Some((p, eliciting, _)) ==> pend_of(final(self).pend@, k) == frame_pieces(p@.frames)
                 && pend_kept_but(pend_empty(), final(self).pend@, k) && (!eliciting ==> final(self).settled()),
             old(bud).n() - final(bud).n() <= c_tx_pkt(k),
+            final(self).budgeted() == old(self).budgeted(),
     {
         proof {
             Connection::lemma_parts_facts(*old(self));

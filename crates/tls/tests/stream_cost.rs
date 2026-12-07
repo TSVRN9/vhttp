@@ -415,7 +415,7 @@ fn feed(
             k.set(v);
             v
         });
-        let r = hs.on_crypto_vec(level, &msg[a..b], &R, ev);
+        let r = on_crypto_vec(hs, level, &msg[a..b], &R, ev);
         let k1 = K.with(|k| k.get());
         calls.push(Call {
             tag,
@@ -434,7 +434,7 @@ fn feed(
 fn run_ch(cfg: &ServerConfig, msg: &[u8], cuts: &[usize], tag: &'static str) -> (Vec<Call>, Out) {
     let mut hs = ServerHandshake::new(cfg, TP.to_vec());
     let mut calls = Vec::new();
-    // the caller's event list sized up front, so a push in `on_crypto_vec` never grows it
+    // the test's event list sized up front, so a push in the test helper `on_crypto_vec` never grows it
     let mut ev = Vec::with_capacity(2 * EV_CAP);
     let r = feed(&mut hs, Level::Initial, msg, cuts, true, tag, &mut calls, &mut ev);
     (calls, (r, ev))

@@ -84,6 +84,9 @@ impl StreamIds {
         &&& self.peer_uni.cap_spec() == MAX_STREAMS_LIMIT
         &&& self.peer_bidi.consumed_spec() <= self.peer_bidi_next <= self.peer_bidi.limit_spec()
         &&& self.peer_uni.consumed_spec() <= self.peer_uni_next <= self.peer_uni.limit_spec()
+        // QS-4b (QS4-R3): the limit never falls below the window, our advertised `initial_max_streams_*`.
+        &&& self.peer_bidi.window_spec() <= self.peer_bidi.limit_spec()
+        &&& self.peer_uni.window_spec() <= self.peer_uni.limit_spec()
         &&& self.local_uni.max_spec() <= MAX_STREAMS_LIMIT
         &&& self.local_uni.used_spec() <= MAX_OWN_UNI
     }
@@ -96,6 +99,7 @@ impl StreamIds {
         &&& c.consumed_spec() <= self.peer_opened_spec(b) <= self.peer_limit_spec(b)
         &&& self.peer_limit_spec(b) == c.limit_spec()
         &&& self.peer_limit_spec(b) <= c.consumed_spec() + c.window_spec()
+        &&& c.window_spec() <= self.peer_limit_spec(b)
         &&& self.pending_max_streams_spec(b) == c.pending_spec()
         &&& self.peer_limit_spec(b) <= MAX_STREAMS_LIMIT
         &&& self.pending_max_streams_spec(b) matches Some(v) ==> self.peer_limit_spec(b) <= v
@@ -228,6 +232,9 @@ impl StreamIds {
             id <= VARINT_MAX,
             spec_stream_kind(id) is ClientBidi || spec_stream_kind(id) is ClientUni,
         ensures
+            // QS-4b: the windows (our advertised `initial_max_streams_*`) never change.
+            final(self).peer_credit_spec(true).window_spec() == old(self).peer_credit_spec(true).window_spec(),
+            final(self).peer_credit_spec(false).window_spec() == old(self).peer_credit_spec(false).window_spec(),
             final(self).wf(),
             r is Err <==> !peer_id_allowed(id, old(self).peer_limit_spec(id % 4 == 0)),
             r matches Err(e) ==> e == STREAM_LIMIT_ERROR && *final(self) == *old(self),
@@ -318,6 +325,9 @@ impl StreamIds {
             old(self).wf(),
             old(self).peer_credit_spec(bidi).consumed_spec() < old(self).peer_opened_spec(bidi),
         ensures
+            // QS-4b: the windows (our advertised `initial_max_streams_*`) never change.
+            final(self).peer_credit_spec(true).window_spec() == old(self).peer_credit_spec(true).window_spec(),
+            final(self).peer_credit_spec(false).window_spec() == old(self).peer_credit_spec(false).window_spec(),
             final(self).wf(),
             forall|b: bool| #[trigger]
                 final(self).peer_opened_spec(b) == old(self).peer_opened_spec(b),
@@ -371,6 +381,9 @@ impl StreamIds {
             old(self).wf(),
             old(self).pending_max_streams_spec(bidi) is Some,
         ensures
+            // QS-4b: the windows (our advertised `initial_max_streams_*`) never change.
+            final(self).peer_credit_spec(true).window_spec() == old(self).peer_credit_spec(true).window_spec(),
+            final(self).peer_credit_spec(false).window_spec() == old(self).peer_credit_spec(false).window_spec(),
             final(self).wf(),
             final(self).peer_limit_spec(bidi) == old(self).pending_max_streams_spec(bidi)->0,
             final(self).pending_max_streams_spec(bidi) is None,
@@ -402,6 +415,9 @@ impl StreamIds {
         requires
             old(self).wf(),
         ensures
+            // QS-4b: the windows (our advertised `initial_max_streams_*`) never change.
+            final(self).peer_credit_spec(true).window_spec() == old(self).peer_credit_spec(true).window_spec(),
+            final(self).peer_credit_spec(false).window_spec() == old(self).peer_credit_spec(false).window_spec(),
             final(self).wf(),
             final(self).pending_max_streams_spec(bidi) == Some(
                 credit_resend(old(self).pending_max_streams_spec(bidi), old(self).peer_limit_spec(bidi)),
@@ -443,6 +459,9 @@ impl StreamIds {
         requires
             old(self).wf(),
         ensures
+            // QS-4b: the windows (our advertised `initial_max_streams_*`) never change.
+            final(self).peer_credit_spec(true).window_spec() == old(self).peer_credit_spec(true).window_spec(),
+            final(self).peer_credit_spec(false).window_spec() == old(self).peer_credit_spec(false).window_spec(),
             final(self).wf(),
             // QS-4: the peer limits (MAX_STREAMS sent, RFC 9000 §4.6) change only in `commit_max_streams`.
             forall|b: bool| #[trigger] final(self).peer_limit_spec(b) == old(self).peer_limit_spec(b),
@@ -492,6 +511,9 @@ impl StreamIds {
             old(self).wf(),
             !bidi ==> max <= MAX_STREAMS_LIMIT,
         ensures
+            // QS-4b: the windows (our advertised `initial_max_streams_*`) never change.
+            final(self).peer_credit_spec(true).window_spec() == old(self).peer_credit_spec(true).window_spec(),
+            final(self).peer_credit_spec(false).window_spec() == old(self).peer_credit_spec(false).window_spec(),
             final(self).wf(),
             bidi ==> *final(self) == *old(self),
             !bidi ==> final(self).local_uni_limit_spec() == if max > old(self).local_uni_limit_spec() {

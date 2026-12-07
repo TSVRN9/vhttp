@@ -67,18 +67,31 @@ pub proof fn lemma_padd(p: PendPieces, x: PendPieces, k: PacketKind, m: Multiset
     assert(msum(p.o, Multiset::empty()) =~= p.o);
 }
 
-/// The pieces the budgeted chain's recovery holds, per space (QC-6a1, D15): its stores' and its live batches'; a
-/// discarded space's none, its context replaced. Opaque: the connection's fns that leave `rs` and the spaces' liveness
-/// alone carry it by congruence.
+/// The pieces the budgeted chain's recovery holds, per space (QC-6a1, D15): its stores' and its live batches'. Not
+/// gated by the spaces' liveness (QC-6a2, ruling QC6A1-R3 (a)): a discard replaces the space's context, whose empty
+/// flight `pieces_ok` then matches only if the discard emptied the space here too (`RecSpaces::discard_b`), so a
+/// forgotten one fails the proof. Opaque: the connection's fns that leave `rs` alone carry it by congruence.
 #[verifier::opaque]
-pub open spec fn rs_pend_of(rs: Option<RecSpaces>, live_i: bool, live_h: bool) -> PendPieces {
+pub open spec fn rs_pend_of(rs: Option<RecSpaces>) -> PendPieces {
     match rs {
         None => pend_empty(),
         Some(r) => PendPieces {
-            i: if live_i { r.pieces(PacketKind::Initial) } else { Multiset::empty() },
-            h: if live_h { r.pieces(PacketKind::Handshake) } else { Multiset::empty() },
+            i: r.pieces(PacketKind::Initial),
+            h: r.pieces(PacketKind::Handshake),
             o: r.pieces(PacketKind::OneRtt),
         },
+    }
+}
+
+/// `r1` is `r0` with space `k` discarded (`RecSpaces::discard_b`): space `k` holds no piece, the others' as before.
+pub open spec fn rs_dropped(r0: Option<RecSpaces>, r1: Option<RecSpaces>, k: PacketKind) -> bool {
+    match (r0, r1) {
+        (None, None) => true,
+        (Some(a), Some(b)) => {
+            &&& b.pieces(k) == Multiset::<PieceKey>::empty()
+            &&& forall|k2: PacketKind| crate::api::recovery::sp(k2) != crate::api::recovery::sp(k) ==> #[trigger] b.pieces(k2) == a.pieces(k2)
+        },
+        _ => false,
     }
 }
 

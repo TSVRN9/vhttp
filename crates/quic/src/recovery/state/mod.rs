@@ -261,11 +261,11 @@ impl Recovery {
 
     pub fn new(first: PathId, Tracked(b): Tracked<&mut Budget>) -> (r: Recovery)
         requires
-            old(b).n() >= x_rec(0),
+            old(b).n() >= x_rec_new(),
         ensures
             r.wf_r(),
             r.v() == rec_init(first),
-            old(b).n() - final(b).n() <= x_rec(0),
+            old(b).n() - final(b).n() <= x_rec_new(),
     {
         proof {
             lemma_rec_cost_values();
@@ -291,7 +291,7 @@ impl Recovery {
                 fifo@.len() == i,
                 fifo.cap() == FIFO_CAP,
                 forall|j: int| 0 <= j < i ==> #[trigger] blank_ok(fifo@[j]),
-                old(b).n() >= 0x1_0000,
+                old(b).n() >= 0x1000,
                 old(b).n() - b.n() == FIFO_CAP + 2 + i,
             decreases FIFO_CAP - i,
         {
@@ -497,7 +497,7 @@ impl Recovery {
                 self.wf_r(),
                 j <= self.pto_count <= MAX_PTO_SHIFT,
                 d == sat_shl(base, j as nat),
-                old(b).n() >= 0x1_0000,
+                old(b).n() >= 0x100,
                 old(b).n() - b.n() <= 6 + j,
             decreases self.pto_count - j,
         {

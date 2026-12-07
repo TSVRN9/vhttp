@@ -245,6 +245,32 @@ pub open spec fn rfc_stream_frame_check(ids: StreamIds, f: SpecFrame) -> Option<
     }
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-19.8
+//# An endpoint MUST terminate the connection with error
+//# STREAM_STATE_ERROR if it receives a STREAM frame for a locally
+//# initiated stream that has not yet been created, or for a send-only
+//# stream.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-4.6
+//# Endpoints MUST NOT exceed the limit set by their peer.  An endpoint
+//# that receives a frame with a stream ID exceeding the limit it has
+//# sent MUST treat this as a connection error of type
+//# STREAM_LIMIT_ERROR; see Section 11 for details on error handling.
+/// `c` is the code the direction, creation and limit table above (`rfc_stream_frame_check`, each row cited there)
+/// gives the stream frame `f`, under the stream IDs `ids` (what we opened, the limits we sent). A stricter refusal
+/// than the table's fails `Streams::check`'s proof.
+pub open spec fn stream_check_allowed_err(ids: StreamIds, f: SpecFrame, c: u64) -> bool {
+    rfc_stream_frame_check(ids, f) == Some(c)  // rfc-quantity: c: the connection error code Streams::check returns, compared with the code the table gives (STREAM_STATE_ERROR, RFC 9000 §19.4-§19.13; STREAM_LIMIT_ERROR, RFC 9000 §4.6)
+}
+
+/// `stream_check_allowed_err` is not vacuous: no code is allowed for a frame on no stream.
+proof fn lemma_stream_check_allowed_err_rejects(ids: StreamIds, f: SpecFrame, c: u64)
+    requires
+        frame_stream_id(f) is None,
+    ensures
+        !stream_check_allowed_err(ids, f, c),
+{
+}
+
 //= https://www.rfc-editor.org/rfc/rfc9000#section-4.1
 //# A receiver MUST close the connection with an error of type
 //# FLOW_CONTROL_ERROR if the sender violates the advertised connection
@@ -1977,6 +2003,26 @@ spec fn wf_entries(
     &&& records_ok(entries, ids, rx_bidi, rx_uni, rtr, removed, resets)
 }
 
+/// Stream `id`'s sending part was ended by one of the causes h3 sees (QS-4b): our FIN written, or a reset (ours, or
+/// the peer's STOP_SENDING, whose `StopSending` event went to the caller).
+spec fn ended_rec(fins: Set<u64>, resets: Map<u64, u64>, id: u64) -> bool {
+    fins.contains(id) || resets.contains_key(id)
+}
+
+/// The entry's sending part has its FIN written.
+spec fn fin_of(e: Entry) -> bool {
+    e.send matches Some(p) && p.fin_written_spec()
+}
+
+/// `Streams::wf`'s send-side history (QS-4b): a FIN written is recorded, and a removed peer bidirectional stream's
+/// sending part ended through a recorded cause (its FIN written or a reset), RFC 9000 §3.1: a sending part reaches a
+/// terminal state ("Data Recvd", "Reset Recvd") only after the FIN or a RESET_STREAM.
+#[verifier::opaque]
+spec fn wf_fins(entries: Seq<Entry>, resets: Map<u64, u64>, removed: Set<u64>, fins: Set<u64>) -> bool {
+    &&& forall|k: int| 0 <= k < entries.len() && fin_of(#[trigger] entries[k]) ==> ended_rec(fins, resets, entries[k].id)
+    &&& forall|x: u64| #[trigger] removed.contains(x) && x % 4 == 0 ==> ended_rec(fins, resets, x)
+}
+
 /// The connection's streams.
 pub struct Streams {
     ids: StreamIds,
@@ -2008,6 +2054,9 @@ pub struct Streams {
     /// The code each sending part was reset with: by the peer's STOP_SENDING (§3.5) or by
     /// `reset` (§11.2), the only two writers.
     resets: Ghost<Map<u64, u64>>,
+    /// QS-4b: the streams whose FIN the application wrote (`write` with `fin`), removed streams included. With
+    /// `resets`, the send side's history: a sending part ends only after one of them (`wf_fins`).
+    fins: Ghost<Set<u64>>,
     /// Σ counted (which equals Σ retired) over the removed streams.
     gone: Ghost<nat>,
     /// Σ bytes sent (`sent_end`) over the removed entries.
@@ -2102,6 +2151,17 @@ impl Streams {
         } else {
             None
         }
+    }
+
+    /// QS-4b: the application wrote stream `id`'s FIN (`write` with `fin`); kept after removal.
+    pub closed spec fn fin_sent(&self, id: u64) -> bool {
+        self.fins@.contains(id)
+    }
+
+    /// QS-4b: stream `id`'s send side ended through a cause h3 sees: our FIN, our reset, or the peer's STOP_SENDING
+    /// (whose `StopSending` event was pushed). Kept after removal.
+    pub open spec fn send_ended(&self, id: u64) -> bool {
+        self.fin_sent(id) || self.send_reset(id)
     }
 
     /// The sending part of stream `id`, while it has an entry.
@@ -2219,6 +2279,7 @@ impl Streams {
         )
         &&& wf_send_buf(self.entries@)
         &&& wf_entries(self.entries@, self.ids, self.rx_bidi, self.rx_uni, self.rtr@, self.removed@, self.resets@)
+        &&& wf_fins(self.entries@, self.resets@, self.removed@, self.fins@)
         // D13: the delivery queue.
         &&& queue_ok(self.entries@, self.q)
         &&& self.entries.wf()
@@ -2448,6 +2509,22 @@ impl Streams {
         lemma_entries_bound(*self);
     }
 
+    /// QS-4b: a removed peer bidirectional stream's send side ended through a recorded cause: our FIN or a reset (RFC
+    /// 9000 §3.1: its sending part reached "Data Recvd" or "Reset Recvd" before `gc` removed it).
+    pub proof fn lemma_tx_history(&self)
+        requires
+            self.wf(),
+        ensures
+            forall|x: u64| #[trigger] self.is_removed(x) ==> (x % 4 == 0 ==> self.send_ended(x)),
+    {
+        reveal(wf_fins);
+        assert forall|x: u64| #[trigger] self.is_removed(x) implies (x % 4 == 0 ==> self.send_ended(x)) by {
+            if x % 4 == 0 {
+                assert(ended_rec(self.fins@, self.resets@, x));
+            }
+        }
+    }
+
     //= https://www.rfc-editor.org/rfc/rfc9114#section-6.2
     //# Therefore, the transport parameters sent by both clients
     //# and servers MUST allow the peer to create at least three
@@ -2481,12 +2558,14 @@ impl Streams {
             // QS-4: no receive history yet (`streams_fresh`, conn/stream_count.rs).
             forall|id: u64| #[trigger] r.rx_spec(id).events.len() == 0,
             forall|id: u64| !#[trigger] r.send_reset(id),
+            // QS-4b: no send-side history yet.
+            forall|id: u64| !#[trigger] r.fin_sent(id),
             forall|id: u64| #[trigger] r.tx_flight(id) == Set::<(u64, u64)>::empty(),
             r.conn_recv_spec().window_spec() == local.initial_max_data,
             r.tx_held() == 0,
             r.measure() == 0,
     {
-        proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
+        proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); reveal(wf_fins); }
         let r = Streams {
             ids: StreamIds::new(
                 local.initial_max_streams_bidi,
@@ -2506,6 +2585,7 @@ impl Streams {
             rtr: Ghost(Map::empty()),
             removed: Ghost(Set::empty()),
             resets: Ghost(Map::empty()),
+            fins: Ghost(Set::empty()),
             gone: Ghost(0),
             tx_gone: Ghost(0),
             q: IdQueue::new(),
@@ -2579,6 +2659,7 @@ impl Streams {
         &&& self.failed == o.failed
         &&& self.removed == o.removed
         &&& self.resets == o.resets
+        &&& self.fins == o.fins
         &&& self.gone == o.gone
         &&& self.tx_gone == o.tx_gone
         &&& self.q == o.q
@@ -2900,6 +2981,7 @@ proof fn lemma_head_ok(s0: Streams, i: int, e1: Entry, ne: Entry)
             &&& etd(a[i]) ==> val(ne, 11) < val(a[i], 11)
             &&& sum(t, 11) == sum(a, 11) - val(a[i], 11) + val(ne, 11)
             &&& sflight(ne) == sflight(a[i])
+            &&& wf_fins(t, s0.resets@, s0.removed@, s0.fins@)
         }),
 {
     reveal(wf_limits);
@@ -2907,6 +2989,10 @@ proof fn lemma_head_ok(s0: Streams, i: int, e1: Entry, ne: Entry)
     reveal(wf_send_buf);
     reveal(wf_entries);
     let a = s0.entries@;
+    if let Some(p) = ne.send {
+        p.lemma_same_but_td(e1.send->0);
+    }
+    lemma_fins_update(a, i, ne, s0.resets@, s0.resets@, s0.removed@, s0.fins@, s0.fins@);
     let t1 = a.update(i, e1);
     assert(entry_ok(a[i], s0.rx_bidi, s0.rx_uni));
     if a[i].recv is Some {
@@ -3508,6 +3594,7 @@ proof fn lemma_recv_ok(s0: Streams, i: int, ne: Entry, n: u64)
             let rtr = s0.rtr@.insert(ne.id, r.trace());
             &&& entries_ok(t, s0.ids, s0.rx_bidi, s0.rx_uni, rtr, s0.removed@, s0.resets@)
             &&& records_ok(t, s0.ids, s0.rx_bidi, s0.rx_uni, rtr, s0.removed@, s0.resets@)
+            &&& wf_fins(t, s0.resets@, s0.removed@, s0.fins@)
             &&& s0.conn_counted + n == s0.gone@ + sum(t, 0)
             &&& sum(t, 1) == sum(s0.entries@, 1) - val(s0.entries@[i], 1) + val(ne, 1)
             &&& sum(t, 1) <= sum(t, 0)
@@ -3822,6 +3909,9 @@ proof fn lemma_max_streams_kept(
             &&& c1.consumed_spec() == c0.consumed_spec()
             &&& c1.window_spec() == c0.window_spec()
         }),
+        // QS-4b: MAX_STREAMS only raises the limit (RFC 9000 §4.6).
+        s1.ids.pending_max_streams_spec(bidi) is Some,
+        s2.ids.peer_limit_spec(bidi) == s1.ids.pending_max_streams_spec(bidi)->0,
         s2 == (Streams { ids: s2.ids, ..s1 }),
     ensures
         kept(s0, s2),
@@ -3846,8 +3936,117 @@ proof fn lemma_max_streams_kept(
             assert(b == !bidi);
         }
     }
+    s1.ids.lemma_wf();
+    s2.ids.lemma_wf();
+    assert forall|b: bool| #[trigger] s0.ids.peer_limit_spec(b) <= s2.ids.peer_limit_spec(b) by {
+        assert(s0.ids.peer_limit_spec(b) <= s1.ids.peer_limit_spec(b));
+        if b != bidi {
+            assert(b == !bidi);
+        }
+    }
     lemma_ids_frame(s1, s2);
     assert(forall|j: u64| #[trigger] s2.rx_spec(j) == s1.rx_spec(j));
+}
+
+/// QS-4b: entry `i` replaced by `ne` (same id), the reset and FIN records only grown: `wf_fins` holds if `ne`'s FIN,
+/// if written, was written before or is recorded.
+proof fn lemma_fins_update(
+    a: Seq<Entry>,
+    i: int,
+    ne: Entry,
+    r0: Map<u64, u64>,
+    r1: Map<u64, u64>,
+    removed: Set<u64>,
+    f0: Set<u64>,
+    f1: Set<u64>,
+)
+    requires
+        wf_fins(a, r0, removed, f0),
+        0 <= i < a.len(),
+        ne.id == a[i].id,
+        forall|x: u64| #[trigger] r0.contains_key(x) ==> r1.contains_key(x),
+        f0.subset_of(f1),
+        fin_of(ne) ==> fin_of(a[i]) || ended_rec(f1, r1, ne.id),
+    ensures
+        wf_fins(a.update(i, ne), r1, removed, f1),
+{
+    reveal(wf_fins);
+    let t = a.update(i, ne);
+    assert forall|k: int| 0 <= k < t.len() && fin_of(#[trigger] t[k]) implies ended_rec(f1, r1, t[k].id) by {
+        if k != i {
+            assert(t[k] == a[k]);
+            assert(ended_rec(f0, r0, a[k].id));
+        } else if fin_of(a[i]) {
+            assert(ended_rec(f0, r0, a[i].id));
+        }
+    }
+    assert forall|x: u64| #[trigger] removed.contains(x) && x % 4 == 0 implies ended_rec(f1, r1, x) by {
+        assert(ended_rec(f0, r0, x));
+    }
+}
+
+/// QS-4b: an entry inserted whose FIN, if written, is recorded: `wf_fins` holds.
+proof fn lemma_fins_insert(a: Seq<Entry>, r: int, e: Entry, resets: Map<u64, u64>, removed: Set<u64>, f: Set<u64>)
+    requires
+        wf_fins(a, resets, removed, f),
+        0 <= r <= a.len(),
+        fin_of(e) ==> ended_rec(f, resets, e.id),
+    ensures
+        wf_fins(a.insert(r, e), resets, removed, f),
+{
+    reveal(wf_fins);
+    let t = a.insert(r, e);
+    assert forall|k: int| 0 <= k < t.len() && fin_of(#[trigger] t[k]) implies ended_rec(f, resets, t[k].id) by {
+        if k < r {
+            assert(t[k] == a[k]);
+        } else if k > r {
+            assert(t[k] == a[k - 1]);
+        }
+    }
+}
+
+/// QS-4b: entry `i` removed, its id joining `removed` only if its sending part ended through a recorded cause
+/// (RFC 9000 §3.1: "Data Recvd" follows the FIN, "Reset Recvd" a reset).
+proof fn lemma_fins_remove(a: Seq<Entry>, i: int, resets: Map<u64, u64>, m0: Set<u64>, m1: Set<u64>, f: Set<u64>)
+    requires
+        wf_fins(a, resets, m0, f),
+        0 <= i < a.len(),
+        m1 == m0 || (m1 == m0.insert(a[i].id) && (a[i].id % 4 == 0 ==> fin_of(a[i]) || resets.contains_key(a[i].id))),
+    ensures
+        wf_fins(a.remove(i), resets, m1, f),
+{
+    reveal(wf_fins);
+    let t = a.remove(i);
+    assert forall|k: int| 0 <= k < t.len() && fin_of(#[trigger] t[k]) implies ended_rec(f, resets, t[k].id) by {
+        let kk = if k < i { k } else { k + 1 };
+        assert(t[k] == a[kk]);
+    }
+    assert forall|x: u64| #[trigger] m1.contains(x) && x % 4 == 0 implies ended_rec(f, resets, x) by {
+        if !m0.contains(x) {
+            assert(x == a[i].id);
+            if fin_of(a[i]) {
+                assert(ended_rec(f, resets, a[i].id));
+            }
+        }
+    }
+}
+
+/// QS-4b: more records keep `wf_fins`.
+proof fn lemma_fins_grow(a: Seq<Entry>, r0: Map<u64, u64>, r1: Map<u64, u64>, removed: Set<u64>, f0: Set<u64>, f1: Set<u64>)
+    requires
+        wf_fins(a, r0, removed, f0),
+        forall|x: u64| #[trigger] r0.contains_key(x) ==> r1.contains_key(x),
+        f0.subset_of(f1),
+    ensures
+        wf_fins(a, r1, removed, f1),
+{
+    reveal(wf_fins);
+    assert forall|k: int| 0 <= k < a.len() && fin_of(#[trigger] a[k]) implies ended_rec(f1, r1, a[k].id) by {
+        assert(ended_rec(f0, r0, a[k].id));
+    }
+    assert forall|x: u64| #[trigger] removed.contains(x) && x % 4 == 0 implies ended_rec(f1, r1, x) by {
+        assert(ended_rec(f0, r0, x));
+    }
 }
 
 /// Entry `i` replaced by `ne`, with the same ID, the trace record following its receiving part
@@ -3876,6 +4075,13 @@ proof fn lemma_update(
             && resets[ne.id] == c.0) && (resets.contains_key(ne.id) ==> p.reset_spec() is Some),
         ne.recv matches Some(r) ==> s0.removed@.contains(ne.id) ==> removed_ok(r.rfc()),
     ensures
+        // QS-4b: if a FIN written was written before, or the sending part is reset.
+        (fin_of(ne) ==> fin_of(s0.entries@[i]) || resets.contains_key(ne.id)) ==> wf_fins(
+            s0.entries@.update(i, ne),
+            resets,
+            s0.removed@,
+            s0.fins@,
+        ),
         qkeep(s0.entries@[i], ne) ==> queue_ok(s0.entries@.update(i, ne), s0.q),
         entries_ok(
             s0.entries@.update(i, ne),
@@ -3903,6 +4109,9 @@ proof fn lemma_update(
     let a = s0.entries@;
     let t = a.update(i, ne);
     let id = ne.id;
+    if fin_of(ne) ==> fin_of(a[i]) || resets.contains_key(ne.id) {
+        lemma_fins_update(a, i, ne, s0.resets@, resets, s0.removed@, s0.fins@, s0.fins@);
+    }
     assert(entry_ok(a[i], s0.rx_bidi, s0.rx_uni));
     assert(!s0.removed@.contains(id));
     if qkeep(a[i], ne) {
@@ -4019,6 +4228,9 @@ proof fn lemma_gc(s0: Streams, s1: Streams, i: int, e: Entry)
         s1.failed == s0.failed,
         s1.rtr == s0.rtr,
         s1.resets == s0.resets,
+        s1.fins == s0.fins,
+        // QS-4b: `gc`'s condition: the sending part is terminal (RFC 9000 §3.1).
+        e.send matches Some(p) ==> p.state() is DataRecvd || p.state() is ResetRecvd,
         e.id % 4 == 3 ==> s1.ids == s0.ids && s1.removed == s0.removed && s1.gone == s0.gone,
         e.id % 4 != 3 ==> {
             let b = e.id % 4 == 0;
@@ -4118,6 +4330,10 @@ proof fn lemma_gc(s0: Streams, s1: Streams, i: int, e: Entry)
     assert forall|y: u64| #[trigger] s1.resets@.contains_key(y) implies created(s1.ids, y) by {
         assert(created(s0.ids, y));
     }
+    if let Some(p) = e.send {
+        p.lemma_wf();
+    }
+    lemma_fins_remove(a, i, s0.resets@, s0.removed@, s1.removed@, s0.fins@);
 }
 
 /// `open_one`'s step preserves the invariant.
@@ -4136,7 +4352,7 @@ proof fn lemma_open_one(s0: Streams, s1: Streams, x: u64, r: int, e: Entry)
             && r.trace() == Seq::<SpecRecvIn>::empty(),
         (x % 4 == 0) == (e.send is Some),
         e.send matches Some(p) ==> p.wf() && p.reset_spec() is None && p.sent_end_spec() == 0
-            && p.held_spec() == 0 && p.td_nodes() == 0 && p.td_window() == 0,
+            && p.held_spec() == 0 && p.td_nodes() == 0 && p.td_window() == 0 && !p.fin_written_spec(),
         0 <= r <= s0.entries@.len(),
         s1.entries@ == s0.entries@.insert(r, e),
         s1.entries.wf(),
@@ -4155,12 +4371,14 @@ proof fn lemma_open_one(s0: Streams, s1: Streams, x: u64, r: int, e: Entry)
         s1.failed == s0.failed,
         s1.removed == s0.removed,
         s1.resets == s0.resets,
+        s1.fins == s0.fins,
         s1.gone == s0.gone,
     ensures
         s1.wf(),
         s1.same_rest(s0),
         s1.tx_held() == s0.tx_held(),
 {
+    lemma_fins_insert(s0.entries@, r, e, s0.resets@, s0.removed@, s0.fins@);
     reveal(wf_limits);
     reveal(wf_flow);
     reveal(wf_send_buf);
@@ -4824,6 +5042,7 @@ fn poll_stream(
         final(p).wf(),
         final(cs).wf(),
         final(p).reset_spec() == old(p).reset_spec(),
+        final(p).fin_written_spec() == old(p).fin_written_spec(),
         final(cs).max_spec() == old(cs).max_spec(),
         final(p).sent_end_spec() - old(p).sent_end_spec() == final(cs).used_spec() - old(cs).used_spec(),
         final(p).sent_end_spec() >= old(p).sent_end_spec(),
@@ -4859,6 +5078,7 @@ fn poll_stream(
             },
             out_ok(s0, pre, budget, out@, *room),
             p.reset_spec() == p0.reset_spec(),
+            p.fin_written_spec() == p0.fin_written_spec(),
             cs.max_spec() == c0.max_spec(),
             p.sent_end_spec() - p0.sent_end_spec() == cs.used_spec() - c0.used_spec(),
             p.sent_end_spec() >= p0.sent_end_spec(),
@@ -4946,6 +5166,7 @@ fn poll_chunk(
         final(p).wf(),
         final(cs).wf(),
         final(p).reset_spec() == old(p).reset_spec(),
+        final(p).fin_written_spec() == old(p).fin_written_spec(),
         final(cs).max_spec() == old(cs).max_spec(),
         final(p).sent_end_spec() - old(p).sent_end_spec() == final(cs).used_spec() - old(cs).used_spec(),
         final(p).sent_end_spec() >= old(p).sent_end_spec(),
@@ -5047,6 +5268,9 @@ spec fn kept(s0: Streams, s: Streams) -> bool {
     &&& s.failed == s0.failed
     &&& s.removed == s0.removed
     &&& s.resets == s0.resets
+    &&& s.fins == s0.fins
+    &&& forall|b: bool| #[trigger] s0.ids.peer_limit_spec(b) <= s.ids.peer_limit_spec(b)
+    &&& inits_kept(s0, s)
     &&& s.rx_bidi == s0.rx_bidi
     &&& s.rx_uni == s0.rx_uni
     &&& s.rx_conn == s0.rx_conn
@@ -5180,6 +5404,9 @@ proof fn lemma_swap(s0: Streams, s1: Streams, i: int, ne: Entry)
             ne.id,
         ) && s1.resets@[ne.id] == c.0) && (s1.resets@.contains_key(ne.id) ==> p.reset_spec()
             is Some),
+        // QS-4b: the FIN records only grow, and a FIN written here is recorded.
+        s0.fins@.subset_of(s1.fins@),
+        fin_of(ne) ==> fin_of(s0.entries@[i]) || ended_rec(s1.fins@, s1.resets@, ne.id),
         s1.ids == s0.ids,
         s1.conn_recv == s0.conn_recv,
         s1.conn_counted == s0.conn_counted,
@@ -5217,6 +5444,7 @@ proof fn lemma_swap(s0: Streams, s1: Streams, i: int, ne: Entry)
     assert(entry_ok(a[i], s0.rx_bidi, s0.rx_uni));
     assert(!s0.removed@.contains(ne.id));
     lemma_update(s0, i, ne, s1.rtr@, s1.resets@);
+    lemma_fins_update(a, i, ne, s0.resets@, s1.resets@, s0.removed@, s0.fins@, s1.fins@);
     lemma_sum_update(a, i, ne, 0);
     lemma_sum_update(a, i, ne, 1);
     lemma_sum_update(a, i, ne, 4);
@@ -5305,6 +5533,7 @@ proof fn lemma_swap_kept(s0: Streams, s1: Streams, s2: Streams, i: int, ne: Entr
         0 <= i < s1.entries@.len(),
         ne.id == s1.entries@[i].id,
         s2.resets == s1.resets,
+        s2.fins == s1.fins,
         s2.q == s1.q,
         s2.wf(),
         forall|j: u64| j != ne.id ==> #[trigger] s2.rx_trace(j) == s1.rx_trace(j),
@@ -5513,7 +5742,8 @@ proof fn lemma_swap_same_rx(s0: Streams, s1: Streams, i: int, ne: Entry)
         ne.send matches Some(p) ==> p.wf() && p.sent_end_spec() == s0.entries@[i].send->0.sent_end_spec()
             && p.reset_spec() == s0.entries@[i].send->0.reset_spec() && p.held_spec()
             <= s0.entries@[i].send->0.held_spec() && p.td_nodes() == s0.entries@[i].send->0.td_nodes()
-            && p.td_window() == s0.entries@[i].send->0.td_window(),
+            && p.td_window() == s0.entries@[i].send->0.td_window()
+            && p.fin_written_spec() == s0.entries@[i].send->0.fin_written_spec(),
         s1.entries@ == s0.entries@.update(i, ne),
         s1 == (Streams { entries: s1.entries, ..s0 }),
     ensures
@@ -5557,17 +5787,22 @@ proof fn lemma_push_local(s0: Streams, s1: Streams, r: int, e: Entry)
         e.recv is None,
         !e.queued,
         e.send matches Some(p) && p.wf() && p.reset_spec() is None && p.sent_end_spec() == 0 && p.td_nodes() == 0,
+        // QS-4b: a FIN written is recorded.
+        s0.fins@.subset_of(s1.fins@),
+        fin_of(e) ==> s1.fins@.contains(e.id),
         sum(s0.entries@, 9) + val(e, 9) <= MAX_SEND_BUFFER,
         0 <= r <= s0.entries@.len(),
         s1.entries@ == s0.entries@.insert(r, e),
         s1.entries.wf(),
-        s1 == (Streams { entries: s1.entries, ids: s1.ids, ..s0 }),
+        s1 == (Streams { entries: s1.entries, ids: s1.ids, fins: s1.fins, ..s0 }),
     ensures
         s1.wf(),
         forall|j: u64| #[trigger] s1.rx_trace(j) == s0.rx_trace(j),
         s1.tx_held() == s0.tx_held() + val(e, 9),
         s1.td_weight() == s0.td_weight() + val(e, 11),
 {
+    lemma_fins_grow(s0.entries@, s0.resets@, s0.resets@, s0.removed@, s0.fins@, s1.fins@);
+    lemma_fins_insert(s0.entries@, r, e, s0.resets@, s0.removed@, s1.fins@);
     reveal(wf_limits);
     reveal(wf_flow);
     reveal(wf_send_buf);

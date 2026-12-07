@@ -2324,6 +2324,7 @@ impl SendStream {
             old(self).wf(),
             code <= VARINT_MAX,
         ensures
+            final(self).fin_written_spec() == old(self).fin_written_spec(),
             final(self).cap_spec() == old(self).cap_spec(),
             final(self).wf(),
             final(self).buffered_spec() <= old(self).buffered_spec(),
@@ -2496,6 +2497,7 @@ impl SendStream {
             old(self).wf(),
             code <= VARINT_MAX,
         ensures
+            final(self).fin_written_spec() == old(self).fin_written_spec(),
             final(self).cap_spec() == old(self).cap_spec(),
             final(self).wf(),
             final(self).buffered_spec() <= old(self).buffered_spec(),
@@ -2589,6 +2591,7 @@ impl SendStream {
             final(self).reset_spec() == old(self).reset_spec(),
             final(self).pending_reset_spec() is None,
             final(self).flight_spec() == old(self).flight_spec(),
+            final(self).fin_written_spec() == old(self).fin_written_spec(),
     {
         self.reset_pending = false;
     }
@@ -2617,6 +2620,7 @@ impl SendStream {
                 old(self).pending_reset_spec()
             },
             final(self).flight_spec() == old(self).flight_spec(),
+            final(self).fin_written_spec() == old(self).fin_written_spec(),
     {
         if let SendState::ResetSent = self.state {
             self.reset_pending = true;
@@ -2648,6 +2652,7 @@ impl SendStream {
             final(self).pending_reset_spec() is None
                 || final(self).pending_reset_spec() == old(self).pending_reset_spec(),
             final(self).flight_spec() == old(self).flight_spec(),
+            final(self).fin_written_spec() == old(self).fin_written_spec(),
     {
         if let SendState::ResetSent = self.state {
             self.state = SendState::ResetRecvd;
@@ -3688,6 +3693,7 @@ impl SendStream {
             code <= VARINT_MAX,
             old(bud).n() >= c_sfree(),
         ensures
+            final(self).fin_written_spec() == old(self).fin_written_spec(),
             final(self).cap_spec() == old(self).cap_spec(),
             final(self).wf(),
             final(self).buffered_spec() <= old(self).buffered_spec(),
@@ -3837,6 +3843,7 @@ impl SendStream {
             code <= VARINT_MAX,
             old(bud).n() >= c_sfree(),
         ensures
+            final(self).fin_written_spec() == old(self).fin_written_spec(),
             final(self).cap_spec() == old(self).cap_spec(),
             final(self).wf(),
             final(self).buffered_spec() <= old(self).buffered_spec(),

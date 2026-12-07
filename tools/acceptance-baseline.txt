@@ -24,7 +24,6 @@ h3::UniStream::determine
 h3::UniStream::on_data
 h3::UniStream::parse_direct
 h3::UniStream::settle
-h3::UniStream::step
 h3::control_frame
 h3::control_frames
 quic::parse_ack
@@ -71,7 +70,6 @@ tls::parse_finished
 tls::sign_cv
 wire::QuicVarInt as Parser::parse
 wire::QuicVarInt as Prepare::prepare
-h3::UniStream::step_held split-of h3::UniStream::step
 quic::RecvStream::on_reset_b split-of quic::RecvStream::on_reset
 quic::SendStream::write_b split-of quic::SendStream::write
 h3::RequestStream::on_data_b split-of h3::RequestStream::on_data
@@ -93,8 +91,6 @@ h3::validate_request_b split-of h3::validate_request
 h3::RequestStream::advance_b split-of h3::RequestStream::advance
 h3::UniStream::parse_direct_b split-of h3::UniStream::parse_direct
 h3::UniStream::settle_b split-of h3::UniStream::settle
-h3::UniStream::step_b split-of h3::UniStream::step
-h3::UniStream::step_held_b split-of h3::UniStream::step_held
 h3::control_frame_b split-of h3::control_frame
 h3::decode_field_line_bounded_b split-of h3::decode_field_line_bounded
 h3::run_b split-of h3::run

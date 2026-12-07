@@ -254,13 +254,14 @@ proof fn lemma_frame_unit(f: SpecFrame)
 proof fn lemma_packet_cost(cf: nat, cd: nat, fl: nat, pl: nat)
     requires
         cf <= c_unit() * fl,
-        cd <= crate::avl::c_join2() * 127 + 1 + c_sfree(),
+        cd <= c_disc(),
         pl == 1 + fl,
     ensures
         cf <= c_unit() * pl,
         cf + cd <= c_unit() * pl,
 {
     lemma_frame_unit(SpecFrame::Padding);
+    crate::api::cost::lemma_rec_cost_values();
     assert(c_unit() * pl == c_unit() + c_unit() * fl) by (nonlinear_arith)
         requires
             pl == 1 + fl,
@@ -406,6 +407,27 @@ pub struct Connection {
     /// empty at every pub call's start and end (`settled`).
     #[allow(dead_code)]
     pend: Ghost<PendPieces>,
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9001#section-8.1
+//# When using ALPN, endpoints MUST immediately close a connection (see
+//# Section 10.2 of [QUIC-TRANSPORT]) with a no_application_protocol TLS
+//# alert (QUIC error code 0x0178; see Section 4.8) if an application
+//# protocol is not negotiated.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-20.1
+//# INTERNAL_ERROR (0x01):  The endpoint encountered an internal error
+//# and cannot continue with the connection.
+/// `on_handshake_complete`'s forward clause (P5): an open, not yet complete connection it closes, it closes with 0x0178
+/// because the ALPN is not `h3`, or (ALPN `h3`) with INTERNAL_ERROR because the peer's transport parameters or
+/// the stream table they install are missing (our own state: TLS completes only after it delivered them).
+pub open spec fn complete_close_ok(old: Connection, new: Connection, alpn: Seq<u8>) -> bool {
+    old.phase_spec() is Open && !(new.phase_spec() is Open) ==> !old.live(PacketKind::OneRtt) && new.phase_spec() is Closing && {
+        ||| alpn != seq![0x68u8, 0x33u8] && new.close_spec() == Some(
+            (false, (CRYPTO_ERROR_BASE + 0x78) as u64, Seq::<u8>::empty()),
+        )
+        ||| alpn == seq![0x68u8, 0x33u8] && !(old.peer_tp_known_spec() && old.streams_known_spec())
+            && new.close_spec() == Some((false, INTERNAL_ERROR, Seq::<u8>::empty()))
+    }
 }
 
 impl Connection {
@@ -1036,6 +1058,60 @@ impl Connection {
         self.peer_tp is Some
     }
 
+    /// The stream table exists (`on_peer_params` installs it with the peer's parameters).
+    pub closed spec fn streams_known_spec(&self) -> bool {
+        self.streams is Some
+    }
+
+    /// The client's Source Connection ID, whether the peer's parameters are known and whether the stream table exists
+    /// are as in `o`.
+    pub closed spec fn hs_known_same(&self, o: Connection) -> bool {
+        &&& self.ids == o.ids
+        &&& self.peer_tp == o.peer_tp
+        &&& self.streams is Some <==> o.streams is Some
+    }
+
+    /// A CRYPTO read's frame: `hs_known_same`, completion, and every level's received positions as in `o`.
+    #[verifier::opaque]
+    pub closed spec fn read_same(&self, o: Connection) -> bool {
+        &&& self.hs_known_same(o)
+        &&& self.complete == o.complete
+        &&& forall|k: PacketKind, p: nat| #[trigger] self.crypto_received(k, p) == o.crypto_received(k, p)
+    }
+
+    /// `read_same`'s consequences.
+    pub proof fn lemma_read_same(c: Connection, o: Connection)
+        requires
+            c.read_same(o),
+        ensures
+            c.hs_known_same(o),
+            c.live(PacketKind::OneRtt) == o.live(PacketKind::OneRtt),
+            forall|k: PacketKind, p: nat| #[trigger] c.crypto_received(k, p) == o.crypto_received(k, p),
+    {
+        reveal(Connection::read_same);
+    }
+
+    /// `hs_known_same`'s consequences.
+    pub proof fn lemma_hs_known_same(c: Connection, o: Connection)
+        requires
+            c.hs_known_same(o),
+        ensures
+            c.client_scid_spec() == o.client_scid_spec(),
+            c.peer_tp_known_spec() == o.peer_tp_known_spec(),
+            c.streams_known_spec() == o.streams_known_spec(),
+    {
+    }
+
+    /// A completed, open connection has the peer's parameters and its stream table (`wf`).
+    pub proof fn lemma_complete_known(c: Connection)
+        requires
+            c.wf(),
+        ensures
+            c.phase_spec() is Open && c.live(PacketKind::OneRtt) ==> c.peer_tp_known_spec() && c.streams_known_spec(),
+    {
+        reveal(parts::wf_parts);
+    }
+
     pub closed spec fn events_spec(&self) -> Seq<StreamEvent> {
         self.events@
     }
@@ -1090,7 +1166,7 @@ impl Connection {
     }
 
     closed spec fn wf_streams(&self) -> bool {
-        parts::wf_streams(self.streams, self.dead, self.lc)
+        parts::wf_streams(self.streams, self.dead, self.lc, self.local_tp)
     }
 
     closed spec fn wf_amp(&self) -> bool {
@@ -1098,13 +1174,12 @@ impl Connection {
     }
 
     closed spec fn wf_pn(&self) -> bool {
-        parts::wf_pn(self.out_log@, self.sent_i, self.sent_h, self.sent_1, self.rs)
+        parts::wf_pn(self.out_log@, self.sent_i, self.sent_h, self.sent_1, self.rs, self.live_i, self.live_h)
     }
 
-    /// The pieces `rs` holds, per space, counted beside `pend` (QC6A-R2, D15): a discarded space's count none (its
-    /// context was replaced).
+    /// The pieces `rs` holds, per space, counted beside `pend` (QC6A-R2, D15).
     closed spec fn rs_pend(&self) -> PendPieces {
-        rs_pend_of(self.rs, self.live_i, self.live_h)
+        rs_pend_of(self.rs)
     }
 
     closed spec fn wf_log_paths(&self) -> bool {
@@ -1143,6 +1218,7 @@ impl Connection {
         ensures
             *final(self) == (Connection { pend: Ghost(p), ..*old(self) }),
             final(self).wf(),
+            final(self).budgeted() == old(self).budgeted(),
     {
         self.pend = Ghost(p);
     }
@@ -1169,8 +1245,6 @@ impl Connection {
                 )
             }),
             c1.rs == c0.rs,
-            c1.live_i == c0.live_i,
-            c1.live_h == c0.live_h,
             c1.pend@ == c0.pend@,
             np == pend_with(c0.pend@, k, pend_of(c0.pend@, k).add(ms_of(piece_of(g)))),
         ensures
@@ -1232,8 +1306,6 @@ impl Connection {
             c1.ctx_h == c0.ctx_h,
             c1.peer_tp == c0.peer_tp,
             c1.rs == c0.rs,
-            c1.live_i == c0.live_i,
-            c1.live_h == c0.live_h,
             out0.len() <= out1.len(),
             out1.subrange(0, out0.len() as int) == out0,
             tx_gained(c0.streams->0, c1.streams->0, frames_view(out1.skip(out0.len() as int))),
@@ -1280,8 +1352,6 @@ impl Connection {
             c1.sent(k).inflight_spec() == c0.sent(k).inflight_spec().push(rec),
             forall|j: PacketKind| j != k ==> #[trigger] c1.sent(j) == c0.sent(j),
             c1.rs == c0.rs,
-            c1.live_i == c0.live_i,
-            c1.live_h == c0.live_h,
             c1.ctx_i == c0.ctx_i,
             c1.ctx_h == c0.ctx_h,
             c1.streams == c0.streams,
@@ -1377,8 +1447,6 @@ impl Connection {
             c1.sent_h == c0.sent_h,
             c1.sent_1 == c0.sent_1,
             c1.rs == c0.rs,
-            c1.live_i == c0.live_i,
-            c1.live_h == c0.live_h,
             c1.peer_tp == c0.peer_tp,
             k is Initial && crypto_piece_of(f) is Some ==> c1.ctx_i.flight_spec() == c0.ctx_i.flight_spec().remove(
                 crypto_piece_of(f)->0,
@@ -1433,8 +1501,6 @@ impl Connection {
             rec_pieces(c0.sent(k).inflight_spec()) == rec_pieces(out).add(rec_pieces(c1.sent(k).inflight_spec())),
             forall|j: PacketKind| j != k ==> #[trigger] c1.sent(j).inflight_spec() == c0.sent(j).inflight_spec(),
             c1.rs == c0.rs,
-            c1.live_i == c0.live_i,
-            c1.live_h == c0.live_h,
             c1.ctx_i == c0.ctx_i,
             c1.ctx_h == c0.ctx_h,
             c1.streams == c0.streams,
@@ -1494,9 +1560,7 @@ impl Connection {
             k is Handshake ==> c1.ctx_h.flight_spec() == Set::<(u64, u64)>::empty() && c1.ctx_i == c0.ctx_i,
             c1.streams == c0.streams,
             c1.peer_tp == c0.peer_tp,
-            c1.rs == c0.rs,
-            k is Initial ==> !c1.live_i && c1.live_h == c0.live_h,
-            k is Handshake ==> !c1.live_h && c1.live_i == c0.live_i,
+            rs_dropped(c0.rs, c1.rs, k),
             c1.pend == c0.pend,
         ensures
             c1.wf_pieces(),
@@ -1523,6 +1587,13 @@ impl Connection {
         lemma_padd(p, x1, PacketKind::Handshake, e);
         lemma_padd(p, x1, PacketKind::OneRtt, e);
         assert(msum(e, e) =~= e);
+        if let Some(a) = c0.rs {
+            let b = c1.rs->0;
+            assert(crate::api::recovery::sp(PacketKind::Initial) != crate::api::recovery::sp(PacketKind::Handshake));
+            assert(crate::api::recovery::sp(PacketKind::Initial) != crate::api::recovery::sp(PacketKind::OneRtt));
+            assert(crate::api::recovery::sp(PacketKind::Handshake) != crate::api::recovery::sp(PacketKind::OneRtt));
+            assert(b.pieces(PacketKind::OneRtt) == a.pieces(PacketKind::OneRtt));
+        }
         assert(pend_of(x1, k) == e);
         assert(pend_with(padd(p, x0), k, e) == padd(p, x1)) by {
             match k {
@@ -1556,8 +1627,6 @@ impl Connection {
             c1.ctx_i.flight_spec() == c0.ctx_i.flight_spec(),
             c1.ctx_h.flight_spec() == c0.ctx_h.flight_spec(),
             c1.rs == c0.rs,
-            c1.live_i == c0.live_i,
-            c1.live_h == c0.live_h,
             c1.peer_tp == c0.peer_tp,
             c1.pend == c0.pend,
             c1.streams is None || (c0.streams is Some && c1.streams is Some && tx_kept_but(
@@ -1596,8 +1665,6 @@ impl Connection {
             c1.ctx_i.flight_spec() == c0.ctx_i.flight_spec(),
             c1.ctx_h.flight_spec() == c0.ctx_h.flight_spec(),
             c1.rs == c0.rs,
-            c1.live_i == c0.live_i,
-            c1.live_h == c0.live_h,
             c1.pend == c0.pend,
         ensures
             c1.wf_pieces(),
@@ -1629,8 +1696,6 @@ impl Connection {
             c1.streams == c0.streams,
             c1.peer_tp == c0.peer_tp,
             c1.rs == c0.rs,
-            c1.live_i == c0.live_i,
-            c1.live_h == c0.live_h,
             c1.pend == c0.pend,
         ensures
             c1.wf_pieces(),
@@ -1767,6 +1832,7 @@ impl Connection {
             n == (Connection { streams: n.streams, ..o }),
             o.streams is None ==> n.streams is None,
             n.streams matches Some(s) ==> s.wf() && !s.failed_spec(),
+            n.streams matches Some(s1) ==> o.streams is Some && inits_kept(o.streams->0, s1),
         ensures
             n.wf_streams(),
     {
@@ -2043,6 +2109,7 @@ impl Connection {
         // The read hands over exactly the bytes its offset passes; no other level's moves.
         &&& new.crypto_kept_but(old, Some(level))
         &&& new.peer_tp_known_spec() == old.peer_tp_known_spec()
+        &&& new.read_same(old)
         &&& !(old.phase_spec() is Open) ==> new_out@.len() == 0
         &&& new.phase_spec() == old.phase_spec()
         &&& drained_kept(new, old)
@@ -2063,6 +2130,8 @@ impl Connection {
         &&& new.phase_spec() == old.phase_spec()
         &&& drained_kept(new, old)
         &&& new.crypto_flushed(level)
+        // The handshake identities and the peer's parameters stay (the glue's acceptance reads them, QT-2).
+        &&& new.hs_known_same(old)
     }
 
     /// `on_peer_params`'s postcondition as a relation (design §8.1): its ensures, text unchanged.
@@ -2081,6 +2150,9 @@ impl Connection {
         &&& old.phase_spec() is Open && !old.peer_tp_known_spec() && tp@.initial_source_connection_id is None
             ==> new.phase_spec() is Closing
             && new.close_spec() == Some((false, TRANSPORT_PARAMETER_ERROR, Seq::<u8>::empty()))
+        // Accepted parameters are known, with the stream table they install (the glue's acceptance reads them, QT-2).
+        &&& old.phase_spec() is Open && !old.peer_tp_known_spec() && new.phase_spec() is Open ==> new.peer_tp_known_spec()
+            && new.streams_known_spec()
         &&& !(old.phase_spec() is Open) ==> new.phase_spec() == old.phase_spec()
             && new.close_spec() == old.close_spec()
         &&& new.crypto_kept_base(old)
@@ -2102,6 +2174,7 @@ impl Connection {
         &&& old.phase_spec() is Open && !old.live(PacketKind::OneRtt) && alpn@ != seq![0x68u8, 0x33u8]
             ==> new.phase_spec() is Closing
             && new.close_spec() == Some((false, (CRYPTO_ERROR_BASE + 0x78) as u64, Seq::<u8>::empty()))
+        &&& complete_close_ok(old, new, alpn@)
         &&& new.wf()
         &&& new.settled()
         &&& new.out_log() == old.out_log()
@@ -2357,6 +2430,7 @@ impl Connection {
         // The read hands over exactly the bytes its offset passes; no other level's moves.
         &&& new.crypto_kept_but(old, Some(level))
         &&& new.peer_tp_known_spec() == old.peer_tp_known_spec()
+        &&& new.read_same(old)
         &&& !(old.phase_spec() is Open) ==> new_out@.len() == 0
         &&& new.phase_spec() == old.phase_spec()
         &&& drained_kept(new, old)
@@ -2379,6 +2453,7 @@ impl Connection {
         &&& old.phase_spec() is Open && !old.live(PacketKind::OneRtt) && alpn@ != seq![0x68u8, 0x33u8]
             ==> new.phase_spec() is Closing
             && new.close_spec() == Some((false, (CRYPTO_ERROR_BASE + 0x78) as u64, Seq::<u8>::empty()))
+        &&& complete_close_ok(old, new, alpn@)
         &&& new.wf()
         &&& new.settled()
         &&& new.out_log() == old.out_log()

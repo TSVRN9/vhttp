@@ -47,6 +47,7 @@ DOMAIN = {
 VIEW_EXPR = {'rec': 'self.recovery'}
 # Connection's fields (read from its struct by main): one a vocabulary body reads must have a DOMAIN entry.
 FIELDS_ALL = set()
+OPAQUE = set()  # vocabulary accessors marked #[verifier::opaque]: their unfold and bridge reveal them
 VIEWED = {'events', 'cid_updates', 'tokens_registered', 'out_log', 'polled'}  # Vec / Ghost: the view holds `@`
 # Arguments taken by their views: a packet as `SpecPlain` (its frames as `Seq<SpecFrame>`), as the relations get them.
 VIEW_ARGS = {
@@ -198,6 +199,17 @@ DROP = [re.compile(x) for x in (r'^new\.wf\(\)$', r'^new\.settled\(\)$', r'^new_
                                 r'^new_out\.cap\(\) == old_out\.cap\(\)$', r'\br@', r'^r matches Some\(c\) ==> c\.settled\(\)$')]
 
 
+# QS-4b (G1, conn/stream_count.rs): per op, the stream-count relations ConnApi's step adds, over the relation's
+# parameters. The op's pub fn ensures each over the views (as it does its frame) and `lemma_step_<op>` requires it so.
+# on_datagram, poll_transmit and on_timeout carry theirs separately (QC-6a2/6a3).
+STREAMS_STEP = {
+    'stream_write': ['conn_peer_step_by(old, new, write_fin(id, data.len(), fin, r), None)', 'conn_limits_kept(old, new)'],
+    'stream_reset': ['conn_peer_step_by(old, new, None, Some(id))', 'conn_limits_kept(old, new)'],
+}
+for _op in ('stream_stop_sending', 'close', 'on_peer_params', 'backlog_step'):
+    STREAMS_STEP[_op] = ['conn_peer_step(old, new)', 'conn_limits_kept(old, new)']
+
+
 def conjuncts(body):
     """The `&&&` conjuncts of a relation body (lines between the signature and the closing brace), each with the
     comment lines above it."""
@@ -250,6 +262,9 @@ def step_of(name, text, frames):
     fr = frames.get(op)
     if fr is not None:
         kept.append('    // The frame (design §9.10): every field the op never writes.\n    &&& frame_%s(old, new)' % op)
+    if op in STREAMS_STEP:
+        kept.append('    // QS-4b (G1): the streams\' step and the peer limits (conn/stream_count.rs).\n' +
+                    '\n'.join('    &&& ' + c for c in STREAMS_STEP[op]))
     doc = '/// `Connection::%s`\'s postcondition over the view (text unchanged but for the arguments\' views), less `wf`,\n' \
           '/// `settled` and the cost, which `ConnApi` states apart; plus the op\'s frame.' % op
     return doc + '\n' + sig.rstrip() + ' {\n' + '\n'.join(kept) + '\n}\n'
@@ -443,7 +458,10 @@ def unfold_file(vdefs):
         call = ('this.v_%s(%s)' if method else 'v_%s(%s)') % (n, args)
         b = [code_sub(l, r'\bself\b', 'this') for l in body]
         o += ['/// `v_%s`\'s body.' % n, '#[verifier::spinoff_prover]', 'pub proof fn lemma_unfold_v_%s(%s)' % (n, sig),
-              '    ensures', '        %s == ({' % call] + ['            ' + l for l in b] + ['        }),', '{', '}', '']
+              '    ensures', '        %s == ({' % call] + ['            ' + l for l in b] + ['        }),', '{']
+        if n in OPAQUE:
+            o.append('    reveal(%sv_%s);' % ('SpecConn::' if method else '', n))
+        o += ['}', '']
     o.append('} // verus!')
     return '\n'.join(o) + '\n'
 
@@ -549,8 +567,11 @@ def bridge_file(vdefs, cdefs, paths, steps=()):
             continue
         o.append('{')
         o += ['    lemma_bridge_%s();' % c for c in callees(body, set(vdefs), n)]
-        o += ['    assert forall|%s| %s %s == %s by {' % (', '.join(qs), trig, lhs, rhs), '        %s;' % unf, '    }',
-              '}', '']
+        o.append('    assert forall|%s| %s %s == %s by {' % (', '.join(qs), trig, lhs, rhs))
+        if n in OPAQUE:
+            # an opaque accessor (a caller's rlimit, QT2-R7): its conn body is revealed only here
+            o.append('        reveal(%s);' % (('Connection::%s' if method else paths[n] + '%s') % n))
+        o += ['        %s;' % unf, '    }', '}', '']
     o += list(steps)
     o.append('} // verus!')
     return '\n'.join(o) + '\n'
@@ -591,6 +612,9 @@ def step_lemmas(d, step_text, frames, names):
         req = ['        Connection::%s(%s),' % (n, ', '.join(p for p, _ in cps))]
         if op in frames:
             req.append('        frame_%s(old.view_spec(), new.view_spec()),' % op)
+        sub = {vn: a for (vn, _), a in zip(vps, args)}
+        for c in STREAMS_STEP.get(op, []):
+            req.append('        %s,' % re.sub(r'\b(%s)\b' % '|'.join(map(re.escape, sub)), lambda m: sub[m.group(1)], c))
         o += ['/// `%s`\'s ensures over the views is `conn_step_%s`.' % (n, op), '#[verifier::spinoff_prover]',
               'pub(super) proof fn lemma_step_%s(%s)' % (op, ', '.join('%s: %s' % p for p in cps)), '    requires'] + req + \
              ['    ensures', '        conn_step_%s(%s),' % (op, ', '.join(args)), '{']
@@ -606,6 +630,14 @@ def vocab_defs(text):
     for n, (method, tx, _) in defs_of(lines).items():
         if not n.startswith('v_'):
             continue
+        for l in tx:
+            a_ = l.strip()
+            if a_ == '#[verifier::opaque]':
+                OPAQUE.add(n[2:])
+            elif a_.startswith('#[verifier') or a_.startswith('#![verifier'):
+                # an attribute the unfold and bridge lemmas do not model: refuse it rather than emit unprovable lemmas
+                # (docs/rca/2026-12-07-conn-view-opaque.md)
+                sys.exit('sc_conn_view: %s carries %s, which the generated lemmas do not model' % (n, a_))
         name, m, params, dec, body = sig_parts(tx)
         out[n[2:]] = (m, params, dec, body)
     return out
@@ -672,6 +704,9 @@ def main():
     # the step relations and their frames
     fns = exec_fns(lines)
     ops = sorted(n[:-len('_ensures')] for n in d if n.endswith('_ensures'))
+    for op in STREAMS_STEP:
+        if op not in ops:
+            sys.exit('sc_conn_view: STREAMS_STEP names %s, which has no Connection::%s_ensures' % (op, op))
     # `accept` builds a connection: no old view to frame against.
     frames = {op: frame_of(op, writes(fns, op, set())) for op in ops if op in fns and op != 'accept'}
     free_names = sorted(re.search(r'spec fn (\w+)', '\n'.join(b)).group(1) for b in frees)

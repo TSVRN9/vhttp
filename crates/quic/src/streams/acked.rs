@@ -36,6 +36,8 @@ impl Streams {
             // D10 (b): a STREAM frame's piece is in flight unless its part was reset (conn's `pieces_ok`).
             piece_in_flight(*old(self), f@),
         ensures
+            // QS-4b (QS4-R3): the advertised stream windows unchanged.
+            inits_kept(*old(self), *final(self)),
             Self::on_frame_acked_ensures(*old(self), *final(self), f, r),
             // QS-4: no receive history changes, nothing pushed, the peer limits kept.
             peer_quiet(*old(self), *final(self)),
@@ -92,6 +94,8 @@ impl Streams {
             // D10 (b): a STREAM frame's piece is in flight unless its part was reset (conn's `pieces_ok`).
             piece_in_flight(*old(self), f@),
         ensures
+            // QS-4b (QS4-R3): the advertised stream windows unchanged.
+            inits_kept(*old(self), *final(self)),
             Self::on_frame_lost_ensures(*old(self), *final(self), f),
             // QS-4: no receive history changes, nothing pushed, the peer limits kept.
             peer_quiet(*old(self), *final(self)),
@@ -347,6 +351,8 @@ impl Streams {
             piece_in_flight(*old(self), f@),
             old(bud).n() >= ack_send_cost(*old(self), f@) + ack_gc_room(f@),
         ensures
+            // QS-4b (QS4-R3): the advertised stream windows unchanged.
+            inits_kept(*old(self), *final(self)),
             Self::on_frame_acked_ensures_b(*old(self), *final(self), f),
             // QS-4: no receive history changes, nothing pushed, the peer limits kept.
             peer_quiet(*old(self), *final(self)),
@@ -381,6 +387,8 @@ impl Streams {
             piece_in_flight(*old(self), f@),
             old(bud).n() >= ack_send_cost_lost(*old(self), f@),
         ensures
+            // QS-4b (QS4-R3): the advertised stream windows unchanged.
+            inits_kept(*old(self), *final(self)),
             Self::on_frame_lost_ensures(*old(self), *final(self), f),
             // QS-4: no receive history changes, nothing pushed, the peer limits kept.
             peer_quiet(*old(self), *final(self)),

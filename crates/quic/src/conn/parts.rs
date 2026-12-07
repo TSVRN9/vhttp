@@ -69,9 +69,19 @@ pub(crate) open spec fn wf_parts(
 /// connection only once Closed and `!has_backlog()`, so `dead` is empty by then (crates/server `service`). The
 /// connection's own drop at removal (packet records, paths, CID and ACK tables) is uncharged: cat-C15-semantic-cost
 /// (9b4).
+/// QS-4b (QS4-R3): the streams' MAX_STREAMS windows (`Streams::init_max_streams`, which no op changes) are our
+/// advertised `initial_max_streams_*`, so the limits `on_peer_stream` enforces, never below them
+/// (`Streams::lemma_limit_floor`), are never stricter than what the peer was told (RFC 9000 §4.6).
 #[verifier::opaque]
-pub(crate) open spec fn wf_streams(streams: Option<Streams>, dead: Option<DeadStreams>, lc: Lifecycle) -> bool {
+pub(crate) open spec fn wf_streams(
+    streams: Option<Streams>,
+    dead: Option<DeadStreams>,
+    lc: Lifecycle,
+    local_tp: TransportParams,
+) -> bool {
     &&& streams matches Some(s) ==> s.wf() && !s.failed_spec() && lc.phase_spec() is Open
+        && s.init_max_streams(true) == local_tp@.initial_max_streams_bidi
+        && s.init_max_streams(false) == local_tp@.initial_max_streams_uni
     &&& !(lc.phase_spec() is Open) ==> streams is None
     &&& dead matches Some(d) ==> d.wf() && !(lc.phase_spec() is Open)
 }
@@ -88,7 +98,8 @@ pub(crate) open spec fn wf_amp(paths: Paths, out_log: Seq<SpecOutDatagram>) -> b
 
 /// §12.3: `sent(k)` is drained on discard, never replaced, so `next_pn` never goes back. It is the one packet number
 /// allocator of both chains (QC-6a1, ruling QC6A1-R1): the budgeted chain's recovery (`rs`, well formed) records only
-/// numbers it handed out (`RecSpaces::take_pn_at`), so each store's next number is at most its space's.
+/// numbers it handed out (`RecSpaces::take_pn_at`), so each store's next number is at most its space's. A live space's
+/// recovery state was never discarded (RFC 9002 §6.4: discarded once, with the keys; what `discard_b` requires).
 #[verifier::opaque]
 pub(crate) open spec fn wf_pn(
     out_log: Seq<SpecOutDatagram>,
@@ -96,15 +107,19 @@ pub(crate) open spec fn wf_pn(
     sent_h: SentPackets,
     sent_1: SentPackets,
     rs: Option<RecSpaces>,
+    live_i: bool,
+    live_h: bool,
 ) -> bool {
     &&& pns_ok(log_pns(out_log, PacketKind::Initial), sent_i.next_pn_spec())
     &&& pns_ok(log_pns(out_log, PacketKind::Handshake), sent_h.next_pn_spec())
     &&& pns_ok(log_pns(out_log, PacketKind::OneRtt), sent_1.next_pn_spec())
     &&& rs matches Some(r) ==> {
         &&& r.wf()
-        &&& r.store(PacketKind::Initial).next_pn_spec() <= sent_i.next_pn_spec()
-        &&& r.store(PacketKind::Handshake).next_pn_spec() <= sent_h.next_pn_spec()
-        &&& r.store(PacketKind::OneRtt).next_pn_spec() <= sent_1.next_pn_spec()
+        &&& r.store(PacketKind::Initial).next_pn_spec() == sent_i.next_pn_spec()
+        &&& r.store(PacketKind::Handshake).next_pn_spec() == sent_h.next_pn_spec()
+        &&& r.store(PacketKind::OneRtt).next_pn_spec() == sent_1.next_pn_spec()
+        &&& live_i ==> r.view().space_gen[crate::api::recovery::sp(PacketKind::Initial)] == 0
+        &&& live_h ==> r.view().space_gen[crate::api::recovery::sp(PacketKind::Handshake)] == 0
     }
 }
 

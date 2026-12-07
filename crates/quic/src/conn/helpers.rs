@@ -647,6 +647,12 @@ pub open spec fn c_tx_stream() -> nat {
     c_poll(MAX_DATAGRAM as nat)
 }
 
+/// One level's budgeted discard (`discard_b`): the CRYPTO store's retire (a join onto the slot, heights at most 126),
+/// the send context's (`c_sfree()`) and the recovery's (`RecSpaces::discard_b`, RFC 9002 §6.4; QC-6a2).
+pub open spec fn c_disc() -> nat {
+    crate::avl::c_join2() * 127 + 1 + c_sfree() + crate::api::cost::x_rec(0)
+}
+
 /// One packet of space `k`: its stream poll (1-RTT) or its CRYPTO chunk.
 pub open spec fn c_tx_pkt(k: PacketKind) -> nat {
     if k is OneRtt {

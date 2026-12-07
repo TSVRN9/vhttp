@@ -9,6 +9,8 @@ use crate::api_spec::*;
 use crate::codes::{ALERT_ILLEGAL_PARAMETER, ALERT_INTERNAL_ERROR, ALERT_UNEXPECTED_MESSAGE, TLS_RAND_LEN};
 use crate::config::{ServerConfig, SpecCertChain, SpecSigningKey};
 use crate::flight::{Level, SpecTlsEvent, TlsEvent};
+#[allow(unused_imports)] // spec-only under plain cargo
+use crate::hs_exec::EV_CAP;
 #[allow(unused_imports)]
 use crate::server::*;
 use byteq::budget::Budget;
@@ -166,7 +168,8 @@ pub trait TlsApi<'a>: Sized {
             old(b).n() - final(b).n() <= x_tls_new(local_tp@.len() as nat),
     ;
 
-    /// The CRYPTO bytes `data` at `level`; the result and the events, by move.
+    /// The CRYPTO bytes `data` at `level`; the result and the events, by move: at most `EV_CAP` of them
+    /// (`theorem_events_bound`), in slots made at that length.
     fn on_crypto(
         &mut self,
         level: Level,
@@ -181,6 +184,7 @@ pub trait TlsApi<'a>: Sized {
         ensures
             final(self).wf(),
             r.1.wf(),
+            r.1@.len() <= EV_CAP,
             tls_step(
                 old(self).view(),
                 level,
@@ -227,7 +231,9 @@ pub proof fn sat_TlsApi(
         tls_start(r.0, cfg, tp),
         tls_step(old, level, data, rand, r.1, Seq::empty(), r.3, r.2),
         r.2 matches Err(e) ==> allowed_tls_err(old.cfg, old.tp, old.hs, level, data, rand, e),
+        r.3.len() <= EV_CAP,
 {
+    theorem_events_bound(old.cfg, old.tp, old.hs, level, data, rand);
     let s0 = SpecServerHs {
         phase: crate::server::SpecPhase::Start,
         initial: Seq::empty(),

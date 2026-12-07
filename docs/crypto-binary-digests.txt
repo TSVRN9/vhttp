@@ -175,6 +175,7 @@ f08deb147573720367bd67554c441b6f48232ad1f7c3dedb18d69a47013ce9a2 crypto::siphash
 ae4558860c28791d09043017f5942a1f973bedfb986a7c35819a18ce4af18312 crypto::siphash::token_key
 9a73748eeb61acf5db382d744102f67c619673a617a58172748867a43e1e9396 crypto::siphash::token_key_spec
 U quic crypto::aes::aes128_encrypt_block
+U quic crypto::bytes::copy_at
 U quic crypto::gcm::aes128_gcm_open
 U quic crypto::gcm::aes128_gcm_seal
 U quic crypto::gcm_sel::aes128_gcm_open_sel

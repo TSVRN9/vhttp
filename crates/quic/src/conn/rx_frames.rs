@@ -6,6 +6,26 @@ verus! {
 
 broadcast use crate::crx::lemma_crx_ok_closed;
 
+/// QC6A2-R6 (RFC 9000 §19.3; RFC 9002 A.7): an ACK frame's recovery work on the budgeted chain fits one frame's
+/// `c_unit()` (its `frame_load` is 1 whatever its ranges): the Largest Acknowledged check (one unit), the First ACK
+/// Range and the next `MAX_ACK_RANGES_IN` (`RecSpaces::on_ack_range_b` each), the RTT sample (a `get_le` lookup and
+/// `on_sample_b`), and the loss pass (`on_lost_b`, `loss_time_b`, a `loss_delay`). The acknowledged frames' own work is
+/// the backlog's, drained by `backlog_step_b` (ruling L-QC-1).
+pub proof fn lemma_ack_frame_room()
+    ensures
+        1 + (crate::sent::MAX_ACK_RANGES_IN + 1) * (crate::sent_store::c_st_range() + crate::api::cost::x_rec(0))
+            + (byteq::avl::c_get() * (crate::sent_store::h_st() + 1) + crate::api::cost::x_rec(0))
+            + (crate::sent_store::c_st_lost() + crate::api::cost::x_rec(0))
+            + (crate::sent_store::c_st_first() + crate::api::cost::x_rec(0)) + crate::api::cost::x_rec(0) <= c_unit(),
+{
+    crate::sent_store::lemma_st_costs();
+    crate::api::cost::lemma_rec_cost_values();
+    assert(byteq::avl::c_get() * (crate::sent_store::h_st() + 1) <= 0x1000) by (compute);
+    let r = crate::sent_store::c_st_range() + crate::api::cost::x_rec(0);
+    assert(r == 2434);
+    assert((crate::sent::MAX_ACK_RANGES_IN + 1) * r == 65 * 2434);
+}
+
 impl Connection {
     /// An ACK frame: drops the records it acknowledges and routes their frames (§13.3). Returns the cost of the
     /// stream removals the acknowledged frames make, charged per entry removed (9b2 Task 10d item 5); the records'
@@ -23,6 +43,7 @@ impl Connection {
             r.0 matches Err(c) ==> c <= VARINT_MAX,
             final(self).n_live() <= old(self).n_live(),
             r.1@ <= (old(self).n_live() - final(self).n_live()) * c_gc(),
+            final(self).budgeted() == old(self).budgeted(),
     {
         proof { reveal(parts::wf_pieces); reveal(parts::wf_pn); reveal(parts::wf_parts); }
         let ghost mut work: nat = 0;
@@ -56,6 +77,7 @@ impl Connection {
         }
         while i < acked.len()
             invariant
+                self.budgeted() == old(self).budgeted(),
                 self.paths == old(self).paths,
                 i <= acked@.len(),
                 self.wf(),
@@ -104,6 +126,7 @@ impl Connection {
             final(self).pend@ == pend_with(old(self).pend@, k, rest),
             final(self).n_live() <= old(self).n_live(),
             r@ <= (old(self).n_live() - final(self).n_live()) * c_gc(),
+            final(self).budgeted() == old(self).budgeted(),
     {
         let ghost fv = frames_view(frames@);
         let ghost mut work: nat = 0;
@@ -114,6 +137,7 @@ impl Connection {
         // D10 (b): `pend` is the pieces of the frames not yet reported, then `rest`.
         while j < frames.len()
             invariant
+                self.budgeted() == old(self).budgeted(),
                 self.paths == old(self).paths,
                 j <= frames@.len(),
                 fv == frames_view(frames@),
@@ -248,6 +272,7 @@ impl Connection {
             final(self).phase_spec() is Closing,
             final(self).close_spec() == Some((false, CRYPTO_BUFFER_EXCEEDED, Seq::<u8>::empty())),
             final(self).dead_measure() <= old(self).dead_measure() + old(self).streams_measure() + max_entries() + 1,
+            final(self).budgeted() == old(self).budgeted(),
     {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         let none: Vec<u8> = Vec::new();
@@ -327,6 +352,7 @@ impl Connection {
             final(self).wf(),
             final(self).frames_kept(*old(self)),
             r matches Err(c) ==> c <= VARINT_MAX,
+            final(self).budgeted() == old(self).budgeted(),
     {
         proof { reveal(parts::wf_parts); }
         match f {
@@ -596,6 +622,7 @@ impl Connection {
             r is Err ==> !(final(self).phase_spec() is Open),
             // The level's store: its walk and insert (`CryptoStream::on_crypto_c`, 9b2 Task 10d item 1).
             old(bud).n() - final(bud).n() <= c_crypto(data@.len()),
+            final(self).budgeted() == old(self).budgeted(),
     {
         let pto = self.pto();
         let r = self.store_crypto_b(k, offset, data, Tracked(bud));
@@ -625,6 +652,7 @@ impl Connection {
             r is Err <==> crypto_allowed_err(old(self).crx_spec(k), offset, data@.len(), CRYPTO_BUFFER_EXCEEDED),
             r is Err ==> r == Err::<(), u64>(CRYPTO_BUFFER_EXCEEDED) && *final(self) == *old(self),
             old(bud).n() - final(bud).n() <= c_crypto(data@.len()),
+            final(self).budgeted() == old(self).budgeted(),
     {
         proof { reveal(parts::wf_parts); }
         proof {
@@ -659,6 +687,7 @@ impl Connection {
             r is Err ==> !(final(self).phase_spec() is Open) && final(self).streams is None,
             // The frame's stream work (`Streams::on_frame`, 9b2 Task 10d items 4 and 5).
             old(bud).n() - final(bud).n() <= c_srx(f@),
+            final(self).budgeted() == old(self).budgeted(),
     {
         // Before `Streams::on_frame`: after its `Err`, `wf` no longer holds.
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }

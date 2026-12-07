@@ -2377,6 +2377,9 @@ impl Ring {
             let q = pos / PAGE;
             proof {
                 lemma_dm(pos as nat);
+                // QS-4b: stated here so `nb` and `lemma_walk` do not depend on the solver unfolding `PAGE` (C11,
+                // docs/rca/2026-11-16-smt-order-fragility.md: this failed after edits outside ring.rs).
+                assert(PAGE == 256 && q == pos as nat / 256 && (q + 1) * 256 <= pos + 256);
             }
             let nb = (q + 1) * PAGE;
             let nxt = if nb < end {
