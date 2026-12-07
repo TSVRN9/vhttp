@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/conn/mod.rs b/crates/quic/src/conn/mod.rs
-index 02f41eb9..c0a30bce 100644
+index 02f41eb9..3f53a9cb 100644
 --- a/crates/quic/src/conn/mod.rs
 +++ b/crates/quic/src/conn/mod.rs
-@@ -2355,7 +2355,6 @@ impl Connection {
+@@ -2041,7 +2041,6 @@ impl Connection {
          ) ==> crypto_drained(new, level)
          &&& old.crypto_end_spec(level) <= old.crypto_base_spec(level) ==> new_out@.len() == 0
          // The read hands over exactly the bytes its offset passes; no other level's moves.
