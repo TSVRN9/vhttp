@@ -21,7 +21,7 @@ use quic::api_spec::conn_api::route_spec;
 #[allow(unused_imports)]
 use quic::datagram::{PathId, MAX_DATAGRAM};
 #[allow(unused_imports)]
-use quic::h3_server::AppEvent;
+use quic::h3s_event::AppEvent;
 #[allow(unused_imports)]
 use quic::route::{ConnId, SpecRoute, MAX_CONNS};
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build

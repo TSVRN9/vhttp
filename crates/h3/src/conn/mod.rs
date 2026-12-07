@@ -141,6 +141,9 @@ struct ReqEntry {
     is_head: bool,
     /// Our sending part is open: no response, reset, or peer STOP_SENDING yet.
     send_open: bool,
+    /// Our response head was sent with the body still to follow (`send_response` with `fin` false): the sending part
+    /// stays open for `send_body`. Sticky: only a response ever sets it.
+    resp_open: bool,
     /// A trailer section received, held until the request ends (beside a stream past its trailers, which holds no
     /// decoder: `ReqStream::in_trailers`).
     trailers: Option<Section>,
@@ -235,6 +238,22 @@ impl H3Conn {
     pub open spec fn req_respondable(&self, id: u64) -> bool {
         match self.req_state(id) {
             Some(s) => s.head && s.send_open,
+            None => false,
+        }
+    }
+
+    /// Request stream `id` may still be given its one final response: respondable, and no response head sent yet.
+    pub open spec fn req_answerable(&self, id: u64) -> bool {
+        match self.req_state(id) {
+            Some(s) => s.head && s.send_open && !s.resp_open,
+            None => false,
+        }
+    }
+
+    /// Request stream `id`'s response head was sent and its body is still open (`send_body` may continue it).
+    pub open spec fn req_body_open(&self, id: u64) -> bool {
+        match self.req_state(id) {
+            Some(s) => s.send_open && s.resp_open,
             None => false,
         }
     }

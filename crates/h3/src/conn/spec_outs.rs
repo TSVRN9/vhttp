@@ -70,7 +70,7 @@ pub open spec fn req_only(o: Seq<SpecOutput>) -> bool {
 
 /// The state a request stream starts in.
 pub open spec fn fresh_state() -> ReqState {
-    ReqState { receiving: true, head: false, send_open: true, fin_seen: false, is_head: false }
+    ReqState { receiving: true, head: false, send_open: true, resp_open: false, fin_seen: false, is_head: false }
 }
 
 

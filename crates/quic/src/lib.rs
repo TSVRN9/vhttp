@@ -36,6 +36,7 @@ pub mod frame;
 pub mod h3_server;
 pub mod h3_server_api;
 pub mod h3_server_compose;
+pub mod h3s_event;
 pub mod handshake;
 pub mod header;
 pub mod hp;

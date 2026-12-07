@@ -30,7 +30,8 @@ use quic::api_spec::h3s_view::SpecH3Server;
 use quic::codes::MAX_CID_LEN;
 use quic::conn::{B_PUMP, RAND_LEN};
 use quic::datagram::{PathId, MAX_DATAGRAM};
-use quic::h3_server::{AppEvent, SendError};
+use quic::h3_server::SendError;
+use quic::h3s_event::AppEvent;
 use quic::h3_server_api::*;
 use quic::payload::PacketKind;
 use quic::route::CidUpdate;
@@ -105,17 +106,31 @@ pub open spec fn qs_retire_step(old: SpecQuicServer, new: SpecQuicServer) -> boo
 //# sends zero or more interim HTTP responses on the same stream as the
 //# request, followed by a single final HTTP response, as detailed below.
 /// When `send_response` may refuse (rule 5): where the glue may (`allowed_h3s_send_err`: `Busy` while earlier output
-/// waits for send room, `Rejected` where h3 may refuse).
-pub open spec fn allowed_qs_send_err(v: SpecQuicServer, id: u64, r: SpecResponse, e: SendError) -> bool {
-    allowed_h3s_send_err(v.h3s, id, r, e)
+/// waits for send room, `Rejected` where h3 may refuse or the response is over what the glue holds at once).
+pub open spec fn allowed_qs_send_err(v: SpecQuicServer, id: u64, r: SpecResponse, fin: bool, e: SendError) -> bool {
+    allowed_h3s_send_err(v.h3s, id, r, fin, e)
 }
 
 /// `allowed_qs_send_err` is not vacuous: with nothing waiting, `Busy` is refused.
-proof fn lemma_allowed_qs_send_err_rejects(v: SpecQuicServer, id: u64, r: SpecResponse)
+proof fn lemma_allowed_qs_send_err_rejects(v: SpecQuicServer, id: u64, r: SpecResponse, fin: bool)
     requires
         v.h3s.pending.len() == 0,
     ensures
-        !allowed_qs_send_err(v, id, r, SendError::Busy),
+        !allowed_qs_send_err(v, id, r, fin, SendError::Busy),
+{
+}
+
+/// When `send_body` may refuse (rule 5): where the glue may (`allowed_h3s_body_err`).
+pub open spec fn allowed_qs_body_err(v: SpecQuicServer, id: u64, d: Seq<u8>, e: SendError) -> bool {
+    allowed_h3s_body_err(v.h3s, id, d, e)
+}
+
+/// `allowed_qs_body_err` is not vacuous: with nothing waiting, `Busy` is refused.
+proof fn lemma_allowed_qs_body_err_rejects(v: SpecQuicServer, id: u64, d: Seq<u8>)
+    requires
+        v.h3s.pending.len() == 0,
+    ensures
+        !allowed_qs_body_err(v, id, d, SendError::Busy),
 {
 }
 
@@ -177,6 +192,11 @@ pub open spec fn x_qs_pump(v: SpecQuicServer, n: nat) -> nat {
 
 pub open spec fn x_qs_respond(r: SpecResponse, n: nat) -> nat {
     x_qs_bytes(fields_size(resp_fields(r)) as nat + r.body.len() + B_PUMP as nat, n)
+}
+
+/// `send_body`: the piece taken (at most `H3S_BODY_CHUNK` bytes) and a flush.
+pub open spec fn x_qs_body(d: nat, n: nat) -> nat {
+    x_qs_bytes(quic::h3_server_api::h3s_body_taken(d) + B_PUMP as nat, n)
 }
 
 pub trait QuicServerApi<'a>: Sized {
@@ -278,7 +298,8 @@ pub trait QuicServerApi<'a>: Sized {
             old(b).n() - final(b).n() <= x_qs_pump(old(self).view(), old(self).mem_len()),
     ;
 
-    fn send_response(&mut self, id: u64, resp: &Response, Tracked(b): Tracked<&mut Budget>) -> (res: (
+    /// The response head and its first body piece (`H3ServerApi::send_response`); `fin` ends it.
+    fn send_response(&mut self, id: u64, resp: &Response, fin: bool, Tracked(b): Tracked<&mut Budget>) -> (res: (
         Result<(), SendError>,
         CapVec<AppEvent>,
     ))
@@ -288,9 +309,25 @@ pub trait QuicServerApi<'a>: Sized {
         ensures
             final(self).wf(),
             res.1.wf(),
-            respond_step(old(self).view(), id, resp@, final(self).view(), res.1@, res.0),
-            res.0 matches Err(e) ==> allowed_qs_send_err(old(self).view(), id, resp@, e),
+            respond_step(old(self).view(), id, resp@, fin, final(self).view(), res.1@, res.0),
+            res.0 matches Err(e) ==> allowed_qs_send_err(old(self).view(), id, resp@, fin, e),
             old(b).n() - final(b).n() <= x_qs_respond(resp@, old(self).mem_len()),
+    ;
+
+    /// More of a response's body (`H3ServerApi::send_body`): returns how many bytes were taken.
+    fn send_body(&mut self, id: u64, data: &[u8], fin: bool, Tracked(b): Tracked<&mut Budget>) -> (res: (
+        Result<usize, SendError>,
+        CapVec<AppEvent>,
+    ))
+        requires
+            old(self).wf(),
+            old(b).n() >= x_qs_body(data@.len() as nat, old(self).mem_len()),
+        ensures
+            final(self).wf(),
+            res.1.wf(),
+            send_body_step(old(self).view(), id, data@, fin, final(self).view(), res.1@, res.0),
+            res.0 matches Err(e) ==> allowed_qs_body_err(old(self).view(), id, data@, e),
+            old(b).n() - final(b).n() <= x_qs_body(data@.len() as nat, old(self).mem_len()),
     ;
 
     /// The routing updates (RFC 9000 §5.1), by move.
@@ -448,19 +485,36 @@ pub proof fn sat_qs_on_timeout(c: SpecConn, c1: SpecConn, t: SpecTls, now: u64, 
 }
 
 /// `send_response` while earlier output waits: refused `Busy`, nothing moves.
-pub proof fn sat_qs_send_response(c: SpecConn, t: SpecTls, id: u64, resp: SpecResponse) -> (r: SpecQuicServer)
+pub proof fn sat_qs_send_response(c: SpecConn, t: SpecTls, id: u64, resp: SpecResponse, fin: bool) -> (r: SpecQuicServer)
     requires
         h3s_conn_refl(c),
         v_crypto_held_ok(c),
     ensures
         qs_inv(r),
-        respond_step(r, id, resp, r, Seq::empty(), Err(SendError::Busy)),
-        allowed_qs_send_err(r, id, resp, SendError::Busy),
+        respond_step(r, id, resp, fin, r, Seq::empty(), Err(SendError::Busy)),
+        allowed_qs_send_err(r, id, resp, fin, SendError::Busy),
 {
-    let h = sat_h3s_send_response(c, id, resp);
+    let h = sat_h3s_send_response(c, id, resp, fin);
     sat_qs_inv(c, t);
     let q = SpecQuicServer { h3s: h, ..qs_around(h3s_around(c), t) };
     reveal(respond_step);
+    q
+}
+
+/// `send_body` while earlier output waits: refused `Busy`, nothing moves.
+pub proof fn sat_qs_send_body(c: SpecConn, t: SpecTls, id: u64, data: Seq<u8>, fin: bool) -> (r: SpecQuicServer)
+    requires
+        h3s_conn_refl(c),
+        v_crypto_held_ok(c),
+    ensures
+        qs_inv(r),
+        send_body_step(r, id, data, fin, r, Seq::empty(), Err(SendError::Busy)),
+        allowed_qs_body_err(r, id, data, SendError::Busy),
+{
+    let h = sat_h3s_send_body(c, id, data, fin);
+    sat_qs_inv(c, t);
+    let q = SpecQuicServer { h3s: h, ..qs_around(h3s_around(c), t) };
+    reveal(send_body_step);
     q
 }
 

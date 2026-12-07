@@ -10,7 +10,17 @@ use super::h3s_view::SpecH3Server;
 use super::pipe_step::*;
 use crate::aead::SpecKeyPair;
 use crate::datagram::{PathId, SpecOutDatagram, SpecPlain};
-use crate::h3_server::{AppEvent, SendError};
+use crate::h3_server::SendError;
+use crate::h3s_event::AppEvent;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use crate::h3_server_api::h3s_body_taken;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use crate::h3s_event::app_grew;
+#[allow(unused_imports)]
+use super::conn_vocab::*;
+use h3::conn::SpecOutput;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use h3::conn::{body_piece_outs, writes_on};
 use h3::message::SpecResponse;
 
 verus! {
@@ -96,11 +106,43 @@ pub open spec fn h3s_step_send_response(
     new: SpecH3Server,
     id: u64,
     resp: SpecResponse,
+    fin: bool,
     a0: Seq<AppEvent>,
     a1: Seq<AppEvent>,
     r: Result<(), SendError>,
 ) -> bool {
-    &&& h3s_ensures_send_response(old, new, id, resp, a0, a1, r)
+    &&& h3s_ensures_send_response(old, new, id, resp, fin, a0, a1, r)
+    &&& new.reset_ids == old.reset_ids
+}
+
+/// `send_body` (ruling H34-R5, as quiche's `send_body` and quinn's `write`): at most `H3S_BODY_CHUNK` bytes of `data`
+/// are taken, and their count returned; h3 is given those bytes, with FIN only if they are all of `data` (`fin`); a
+/// refusal logs nothing. Refused `Busy` (h3 not called) while earlier output waits, as `send_response`. Hand-written:
+/// the old `H3Server` has no `send_body`, so no generated stand-in exists.
+#[verifier::opaque]
+pub open spec fn h3s_step_send_body(
+    old: SpecH3Server,
+    new: SpecH3Server,
+    id: u64,
+    data: Seq<u8>,
+    fin: bool,
+    a0: Seq<AppEvent>,
+    a1: Seq<AppEvent>,
+    r: Result<usize, SendError>,
+) -> bool {
+    &&& new.v_conn_spec().v_out_log() == old.v_conn_spec().v_out_log()
+    &&& new.v_started_spec() == old.v_started_spec()
+    &&& app_grew(a0, a1)
+    &&& r is Err && r->Err_0 == SendError::Busy ==> new.v_h3_spec() == old.v_h3_spec()
+        && new.v_conn_spec() == old.v_conn_spec() && !old.v_idle_spec()
+    &&& old.v_idle_spec() == !(r is Err && r->Err_0 == SendError::Busy)
+    // h3's piece is what was logged: the bytes taken, FIN with the last; a refusal logs nothing.
+    &&& r is Ok ==> r->Ok_0 == h3s_body_taken(data.len()) && exists|a: Seq<SpecOutput>|
+        #[trigger] body_piece_outs(a, id, data.take(r->Ok_0 as int), fin && r->Ok_0 == data.len())
+            && forall|j: u64| #[trigger] new.v_emitted(j) == old.v_emitted(j) + writes_on(a, j)
+    &&& r is Err ==> forall|j: u64| #[trigger] new.v_emitted(j) == old.v_emitted(j)
+    &&& new.v_conn_spec().v_crypto_kept(old.v_conn_spec())
+    &&& v_drained_kept(new.v_conn_spec(), old.v_conn_spec())
     &&& new.reset_ids == old.reset_ids
 }
 

@@ -79,14 +79,29 @@ pub open spec fn h3_resp_wire_over(r: SpecResponse) -> bool {
     fields_size(resp_fields(r)) + 2 + r.body.len() + 32 > usize::MAX
 }
 
-/// One `StreamWrite` of `r` on `id`, with FIN.
-pub open spec fn one_response(o: Seq<SpecOutput>, id: u64, r: SpecResponse) -> bool {
+/// One `StreamWrite` of `r` on `id`, with FIN if `fin` (the head and the body as the first piece; R5).
+pub open spec fn one_response_f(o: Seq<SpecOutput>, id: u64, r: SpecResponse, fin: bool) -> bool {
     o.len() == 1 && match o[0] {
-        SpecOutput::StreamWrite { stream_id, data, fin } => stream_id == id && fin && response_wire(
+        SpecOutput::StreamWrite { stream_id, data, fin: f } => stream_id == id && f == fin && response_wire(
             data,
             r,
         ),
         _ => false,
+    }
+}
+
+/// One `StreamWrite` of `r` on `id`, with FIN.
+pub open spec fn one_response(o: Seq<SpecOutput>, id: u64, r: SpecResponse) -> bool {
+    one_response_f(o, id, r, true)
+}
+
+/// The outputs of a body piece `data` on `id`: one `StreamWrite` of its DATA frame (none if empty), with FIN if `fin`;
+/// nothing for an empty piece without FIN (R5).
+pub open spec fn body_piece_outs(o: Seq<SpecOutput>, id: u64, data: Seq<u8>, fin: bool) -> bool {
+    if data.len() == 0 && !fin {
+        o == Seq::<SpecOutput>::empty()
+    } else {
+        o == seq![SpecOutput::StreamWrite { stream_id: id, data: body_frames(data), fin }]
     }
 }
 

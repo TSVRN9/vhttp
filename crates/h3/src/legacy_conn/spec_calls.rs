@@ -89,6 +89,7 @@ pub open spec fn req_fed(c0: LegacyH3Conn, c1: LegacyH3Conn, id: u64, data: Seq<
             receiving: err is None && !fin && no_internal(ne),
             head: s0.head || has_request(o),
             send_open: s0.send_open && err is None && no_internal(ne),
+            resp_open: false,
             fin_seen: fin,
             is_head: s0.is_head || head_req(o),
         },
@@ -140,7 +141,7 @@ pub open spec fn req_call(c0: LegacyH3Conn, c1: LegacyH3Conn, id: u64, data: Seq
         !c1.req_known(id)
     } else {
         c1.req_state(id) == Some(
-            ReqState { receiving: false, head: false, send_open: false, fin_seen: false, is_head: false },
+            ReqState { receiving: false, head: false, send_open: false, resp_open: false, fin_seen: false, is_head: false },
         )
     })
     &&& c0.req_known(id) && !c0.req_receiving(id) ==> o == Seq::<SpecOutput>::empty() && !c1.closed()

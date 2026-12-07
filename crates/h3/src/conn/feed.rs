@@ -487,8 +487,7 @@ pub(super) proof fn lemma_feed_done(
             rstate: c1.rstate,
             ..c0
         }),
-        closing ==> c1.rstate@ == c0.rstate@.insert(id, state_of(e)),
-        !closing ==> c1.rstate@ == if e.fin_seen && !e.send_open {
+        c1.rstate@ == if e.fin_seen && !e.send_open {
             c0.rstate@.remove(id)
         } else {
             c0.rstate@.insert(id, state_of(e))
@@ -533,6 +532,7 @@ pub(super) proof fn lemma_new_done(
             head: false,
             is_head: false,
             send_open: true,
+            resp_open: false,
             trailers: None,
             ev: e0.ev,
         }),
@@ -657,7 +657,7 @@ pub(super) fn answer_b(
             let w = Output::StreamWrite { stream_id: e.id, data, fin: true };
             out.push(w);
             proof {
-                lemma_one_write(o0, out@, w, e.id, empty_response(status));
+                lemma_one_write(o0, out@, w, e.id, empty_response(status), true);
             }
             let ghost o1 = out@;
             stop(e.id, H3_NO_ERROR, fin, out);

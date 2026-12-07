@@ -18,6 +18,17 @@ pub struct SpecPending {
     pub fin: bool,
 }
 
+/// The bytes the pending queue holds (each entry's data, whole: an entry's memory is held until it is removed).
+pub open spec fn h3s_pending_bytes(p: Seq<SpecPending>) -> nat
+    decreases p.len(),
+{
+    if p.len() == 0 {
+        0
+    } else {
+        h3s_pending_bytes(p.drop_last()) + p.last().data.len()
+    }
+}
+
 pub struct SpecH3Server {
     pub conn: SpecConn,
     pub h3: SpecH3,

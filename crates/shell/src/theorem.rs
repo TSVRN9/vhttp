@@ -12,7 +12,8 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::api_spec::conn_api::route_spec;
 use quic::datagram::{PathId, MAX_DATAGRAM};
-use quic::h3_server::{AppEvent, SendError};
+use quic::h3_server::SendError;
+use quic::h3s_event::AppEvent;
 use quic::payload::PacketKind;
 use quic::route::{ConnId, SpecRoute, SpecTable, MAX_CONNS};
 use quictls::api_spec::qs_step::*;
@@ -346,8 +347,10 @@ pub open spec fn conn_moved(a: SpecQuicServer, b: SpecQuicServer) -> bool {
     ||| exists|now: u64, r: Option<PathId>, out: Seq<u8>| #[trigger] transmit_step(a, now, b, r, out)
     ||| exists|now: u64, rand: Seq<u8>, ev: Seq<AppEvent>| #[trigger] timeout_step(a, now, rand, b, ev)
     ||| exists|now: u64, r: SpecRand, ev: Seq<AppEvent>, p: (nat, nat, nat)| #[trigger] pump_step(a, now, r, b, ev, p)
-    ||| exists|id: u64, resp: h3::message::SpecResponse, ev: Seq<AppEvent>, r: Result<(), SendError>| #[trigger]
-        respond_step(a, id, resp, b, ev, r)
+    ||| exists|id: u64, resp: h3::message::SpecResponse, fin: bool, ev: Seq<AppEvent>, r: Result<(), SendError>|
+        #[trigger] respond_step(a, id, resp, fin, b, ev, r)
+    ||| exists|id: u64, data: Seq<u8>, fin: bool, ev: Seq<AppEvent>, r: Result<usize, SendError>| #[trigger]
+        send_body_step(a, id, data, fin, b, ev, r)
     ||| exists|tail: Seq<u8>, now: u64, ev: Seq<AppEvent>| #[trigger]
         quictls::api_spec::qs_ensures::qs_ensures_on_reset_candidate(a, b, tail, now, Seq::empty(), ev)
 }
