@@ -985,6 +985,34 @@ impl RecSpaces {
         r
     }
 
+    /// The send time of space `k`'s record `pn`, if it is held (`SentStore::sent_time_b`; the RTT sample's lookup,
+    /// RFC 9002 §5.1). O(log n).
+    pub fn sent_time_b(&self, k: PacketKind, pn: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<u64>)
+        requires
+            self.wf(),
+            old(bud).n() >= byteq::avl::c_get() * (crate::sent_store::h_st() + 1),
+        ensures
+            r matches Some(time) ==> exists|i: int|
+                0 <= i < self.store(k).ents().len() && #[trigger] self.store(k).ents()[i].0 == pn && self.store(
+                    k,
+                ).ents()[i].1.time == time,
+            r is None ==> forall|i: int| 0 <= i < self.store(k).ents().len() ==> #[trigger] self.store(k).ents()[i].0 != pn,
+            old(bud).n() - final(bud).n() <= byteq::avl::c_get() * (crate::sent_store::h_st() + 1),
+    {
+        proof {
+            self.lemma_wf();
+        }
+        let st = match k {
+            PacketKind::Initial => &self.st_i,
+            PacketKind::Handshake => &self.st_h,
+            PacketKind::OneRtt => &self.st_1,
+        };
+        proof {
+            assert(*st == self.store(k));
+        }
+        st.sent_time_b(pn, Tracked(bud))
+    }
+
     /// D4, D10: in-flight packet `p` of space `k` sent (`probe`: on a PTO, §7.5), with its packet number just taken.
     pub fn on_sent_b(&mut self, k: PacketKind, p: SentRecord, probe: bool, Tracked(bud): Tracked<&mut Budget>)
         requires
