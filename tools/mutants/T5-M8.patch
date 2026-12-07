@@ -1,8 +1,8 @@
 diff --git a/crates/quictls/src/server/glue.rs b/crates/quictls/src/server/glue.rs
-index d558c40f..dbc829ba 100644
+index f908681e..727e0f05 100644
 --- a/crates/quictls/src/server/glue.rs
 +++ b/crates/quictls/src/server/glue.rs
-@@ -695,7 +695,7 @@ impl<'a> QuicServer<'a> {
+@@ -796,7 +796,7 @@ impl<'a> QuicServer<'a> {
          proof {
              lemma_tp_err_allowed(b@);
          }
@@ -12,10 +12,10 @@ index d558c40f..dbc829ba 100644
                  shut(self.h3.conn_mut(), TRANSPORT_PARAMETER_ERROR, now);
                  proof {
 diff --git a/crates/quictls/src/server/mod.rs b/crates/quictls/src/server/mod.rs
-index c3d0daad..4112c8b1 100644
+index c3c0b0ad..619c9d8f 100644
 --- a/crates/quictls/src/server/mod.rs
 +++ b/crates/quictls/src/server/mod.rs
-@@ -215,7 +215,7 @@ proof fn lemma_superseded_allowed_err_rejects(s: QuicServer)
+@@ -243,7 +243,7 @@ proof fn lemma_superseded_allowed_err_rejects(s: QuicServer)
  /// ID is at most 20 bytes, so `allowed_tp_err`'s over-20 disjunct is a §7.3 mismatch
  /// (`lemma_long_cid_mismatch`).
  spec fn tp_allowed_err(c: Connection, b: Seq<u8>) -> bool {

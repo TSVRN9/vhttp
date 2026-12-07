@@ -1,8 +1,8 @@
 diff --git a/crates/quictls/src/server/mod.rs b/crates/quictls/src/server/mod.rs
-index c3d0daad..708067bd 100644
+index c3c0b0ad..1f5b76b5 100644
 --- a/crates/quictls/src/server/mod.rs
 +++ b/crates/quictls/src/server/mod.rs
-@@ -227,11 +227,12 @@ fn initial_end(c: &Connection) -> (r: u64)
+@@ -255,11 +255,12 @@ fn initial_end(c: &Connection) -> (r: u64)
      requires
          c.wf(),
      ensures

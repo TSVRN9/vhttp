@@ -1,16 +1,16 @@
 diff --git a/crates/quic/src/conn/rx_frames.rs b/crates/quic/src/conn/rx_frames.rs
-index 55b91bd2..f4e83314 100644
+index 0e8c4a46..a86bbcb7 100644
 --- a/crates/quic/src/conn/rx_frames.rs
 +++ b/crates/quic/src/conn/rx_frames.rs
-@@ -101,7 +101,6 @@ impl Connection {
+@@ -123,7 +123,6 @@ impl Connection {
              final(self).paths == old(self).paths,
              final(self).wf(),
              final(self).frames_kept_np(*old(self)),
 -            final(self).pend@ == pend_with(old(self).pend@, k, rest),
              final(self).n_live() <= old(self).n_live(),
              r@ <= (old(self).n_live() - final(self).n_live()) * c_gc(),
-     {
-@@ -112,7 +111,8 @@ impl Connection {
+             final(self).budgeted() == old(self).budgeted(),
+@@ -135,7 +134,8 @@ impl Connection {
              assert(fv.subrange(0, fv.len() as int) =~= fv);
          }
          // D10 (b): `pend` is the pieces of the frames not yet reported, then `rest`.
@@ -18,9 +18,9 @@ index 55b91bd2..f4e83314 100644
 +        // Mutant 9b2-M21: the record's last frame is never reported.
 +        while j < frames.len() && j + 1 < frames.len()
              invariant
+                 self.budgeted() == old(self).budgeted(),
                  self.paths == old(self).paths,
-                 j <= frames@.len(),
-@@ -137,10 +137,6 @@ impl Connection {
+@@ -161,10 +161,6 @@ impl Connection {
              }
              j += 1;
          }

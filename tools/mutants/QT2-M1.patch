@@ -1,8 +1,8 @@
 diff --git a/crates/quictls/src/server/mod.rs b/crates/quictls/src/server/mod.rs
-index 406e6786..60152537 100644
+index c3c0b0ad..62380f09 100644
 --- a/crates/quictls/src/server/mod.rs
 +++ b/crates/quictls/src/server/mod.rs
-@@ -181,7 +181,7 @@ spec fn past_received(c: Connection, k: PacketKind, end: nat) -> bool {
+@@ -205,7 +205,7 @@ spec fn past_received(c: Connection, k: PacketKind, end: nat) -> bool {
  /// `superseded`'s refusal: TLS has left Initial, and Initial CRYPTO data arrived at or past
  /// `init_end`, the end of the Initial data received before the key change.
  spec fn superseded_allowed_err(s: QuicServer) -> bool {
