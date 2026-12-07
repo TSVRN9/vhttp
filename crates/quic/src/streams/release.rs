@@ -99,6 +99,7 @@ impl Streams {
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;
+        let ghost b0 = bud.n();
         if !(id % 4 == 0 || id % 4 == 2) {
             proof {
                 lemma_release_noop(s0, id);
@@ -148,6 +149,12 @@ impl Streams {
         let _ = self.gc_b(id, Ghost(i), Tracked(bud));
         proof {
             assert(s0.rx_live(id));
+            let d = (s1.n_entries() - self.n_entries()) as nat;
+            assert(d * c_gc() <= c_gc()) by (nonlinear_arith)
+                requires
+                    d <= 1,
+            ;
+            assert(b0 - bud.n() <= c_release());
             assert forall|j: u64| #[trigger] self.rx_trace(j) == s0.rx_trace(j) by {
                 assert(s1.rx_trace(j) == s0.rx_trace(j));
             }
