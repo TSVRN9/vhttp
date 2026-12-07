@@ -829,9 +829,18 @@ proof fn lemma_break_order(chain: Seq<Vec<u8>>, v: Seq<CertInfo>, j: int)
     lemma_link(chain, v, j);
     let c = cinfo(chain, v);
     if order_ok(c) {
-        reveal(order_ok);
-        assert(c[j].issuer == c[j + 1].subject);
+        lemma_order_at(c, j);
     }
+}
+
+proof fn lemma_order_at(c: Seq<SpecCertInfo>, j: int)
+    requires
+        order_ok(c),
+        0 <= j < c.len() - 1,
+    ensures
+        c[j].issuer == c[j + 1].subject,
+{
+    reveal(order_ok);
 }
 
 /// `order_ok` of the parsed chain.
