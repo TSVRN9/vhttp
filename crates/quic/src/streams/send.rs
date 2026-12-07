@@ -115,8 +115,14 @@ impl Streams {
             !old(self).failed_spec(),
         ensures
             Self::write_ensures(*old(self), *final(self), id, data, fin, r),
+            // QS-4: no receive history changes, nothing pushed, the peer limits kept.
+            peer_step(*old(self), *final(self), Seq::<SpecStreamEvent>::empty()),
+            peer_limits_kept(*old(self), *final(self)),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
+        proof {
+            lemma_quiet_step(*self, *self);
+        }
         // Before any swap, so a refusal changes nothing.
         if data.len() as u64 > self.send_room(id) {
             return Err(());
@@ -131,6 +137,9 @@ impl Streams {
         proof {
             lemma_kept_of_flights(s0, *self);
             lemma_backlog_same(s0, *self);
+        }
+        proof {
+            lemma_quiet_step(s0, *self);
         }
         r
     }
@@ -150,6 +159,7 @@ impl Streams {
                 &&& final(self).q == old(self).q
                 &&& final(self).rx_bidi == old(self).rx_bidi
                 &&& final(self).rx_uni == old(self).rx_uni
+                &&& qs4_kept(*old(self), *final(self))
                 &&& r is Ok <==> match old(self).tx_part(id) {
                     Some(p) => write_ok(p, data@.len()),
                     None => old(self).uni_openable(id) && data@.len() <= VARINT_MAX,
@@ -231,6 +241,7 @@ impl Streams {
             final(self).td_weight() == old(self).td_weight(),
             final(self).failed_spec() == old(self).failed_spec(),
             final(self).rx_conn == old(self).rx_conn,
+            qs4_kept(*old(self), *final(self)),
             final(self).q == old(self).q,
             final(self).rx_bidi == old(self).rx_bidi,
             final(self).rx_uni == old(self).rx_uni,
@@ -332,6 +343,9 @@ impl Streams {
             code <= VARINT_MAX,
         ensures
             Self::reset_ensures(*old(self), *final(self), id, code),
+            // QS-4: no receive history changes, nothing pushed, the peer limits kept.
+            peer_step(*old(self), *final(self), Seq::<SpecStreamEvent>::empty()),
+            peer_limits_kept(*old(self), *final(self)),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;
@@ -403,6 +417,9 @@ impl Streams {
                 }
             }
         }
+        proof {
+            lemma_quiet_step(s0, *self);
+        }
     }
 
     /// `flush`'s postcondition as a relation (design §8.1): its ensures, text unchanged.
@@ -435,6 +452,9 @@ impl Streams {
             !old(self).failed_spec(),
         ensures
             Self::flush_ensures(*old(self), *final(self), id),
+            // QS-4: no receive history changes, nothing pushed, the peer limits kept.
+            peer_step(*old(self), *final(self), Seq::<SpecStreamEvent>::empty()),
+            peer_limits_kept(*old(self), *final(self)),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;
@@ -479,6 +499,9 @@ impl Streams {
             lemma_kept_of_flights(s0, *self);
             lemma_backlog_same(s0, *self);
         }
+        proof {
+            lemma_quiet_step(s0, *self);
+        }
     }
 
     /// `flush` on the Budget API: the lookup and the entry's two swaps.
@@ -489,6 +512,9 @@ impl Streams {
             old(bud).n() >= c_find() + 2 * c_swap(),
         ensures
             Self::flush_ensures(*old(self), *final(self), id),
+            // QS-4: no receive history changes, nothing pushed, the peer limits kept.
+            peer_step(*old(self), *final(self), Seq::<SpecStreamEvent>::empty()),
+            peer_limits_kept(*old(self), *final(self)),
             old(bud).n() - final(bud).n() <= c_find() + 2 * c_swap(),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
@@ -534,6 +560,9 @@ impl Streams {
             lemma_kept_of_flights(s0, *self);
             lemma_backlog_same(s0, *self);
         }
+        proof {
+            lemma_quiet_step(s0, *self);
+        }
     }
 
     /// `stop_sending`'s postcondition as a relation (design §8.1): its ensures, text unchanged.
@@ -564,6 +593,9 @@ impl Streams {
             code <= VARINT_MAX,
         ensures
             Self::stop_sending_ensures(*old(self), *final(self), id, code),
+            // QS-4: no receive history changes, nothing pushed, the peer limits kept.
+            peer_step(*old(self), *final(self), Seq::<SpecStreamEvent>::empty()),
+            peer_limits_kept(*old(self), *final(self)),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;
@@ -617,6 +649,9 @@ impl Streams {
         proof {
             lemma_kept_of_flights(s0, *self);
         }
+        proof {
+            lemma_stop_step(s0, *self, id);
+        }
     }
 }
 
@@ -630,9 +665,15 @@ impl Streams {
             old(bud).n() >= 2 * data@.len() + 2 * write_cap(*old(self), id) + 1 + c_find() + c_ins() + c_find() + c_swap(),
         ensures
             Self::write_ensures(*old(self), *final(self), id, data, fin, r),
+            // QS-4: no receive history changes, nothing pushed, the peer limits kept.
+            peer_step(*old(self), *final(self), Seq::<SpecStreamEvent>::empty()),
+            peer_limits_kept(*old(self), *final(self)),
             old(bud).n() - final(bud).n() <= 2 * data@.len() + 2 * write_cap(*old(self), id) + 1 + c_find() + c_ins() + c_find() + c_swap(),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
+        proof {
+            lemma_quiet_step(*self, *self);
+        }
         // Before any swap, so a refusal changes nothing.
         if data.len() as u64 > self.send_room_b(id, Tracked(bud)) {
             return Err(());
@@ -650,6 +691,9 @@ impl Streams {
         proof {
             lemma_kept_of_flights(s0, *self);
             lemma_backlog_same(s0, *self);
+        }
+        proof {
+            lemma_quiet_step(s0, *self);
         }
         r
     }
@@ -672,6 +716,7 @@ impl Streams {
                 &&& final(self).q == old(self).q
                 &&& final(self).rx_bidi == old(self).rx_bidi
                 &&& final(self).rx_uni == old(self).rx_uni
+                &&& qs4_kept(*old(self), *final(self))
                 &&& r is Ok <==> match old(self).tx_part(id) {
                     Some(p) => write_ok(p, data@.len()),
                     None => old(self).uni_openable(id) && data@.len() <= VARINT_MAX,
@@ -755,6 +800,7 @@ impl Streams {
             final(self).td_weight() == old(self).td_weight(),
             final(self).failed_spec() == old(self).failed_spec(),
             final(self).rx_conn == old(self).rx_conn,
+            qs4_kept(*old(self), *final(self)),
             final(self).q == old(self).q,
             final(self).rx_bidi == old(self).rx_bidi,
             final(self).rx_uni == old(self).rx_uni,
@@ -826,6 +872,9 @@ impl Streams {
             old(bud).n() >= c_sfree() + c_find() + 3 * c_swap(),
         ensures
             Self::reset_ensures(*old(self), *final(self), id, code),
+            // QS-4: no receive history changes, nothing pushed, the peer limits kept.
+            peer_step(*old(self), *final(self), Seq::<SpecStreamEvent>::empty()),
+            peer_limits_kept(*old(self), *final(self)),
             old(bud).n() - final(bud).n() <= c_sfree() + c_find() + 3 * c_swap(),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
@@ -897,6 +946,9 @@ impl Streams {
                     lemma_reset_measure(s0, *self, i as int, ne, enq);
                 }
             }
+        }
+        proof {
+            lemma_quiet_step(s0, *self);
         }
     }
 }

@@ -41,6 +41,8 @@ impl Streams {
             !old(self).failed_spec(),
         ensures
             Self::poll_frames_ensures(*old(self), *final(self), budget, old(out)@, final(out)@),
+            // QS-4: no receive history changes and nothing pushed (a MAX_STREAMS commit may raise the peer limits).
+            peer_step(*old(self), *final(self), Seq::<SpecStreamEvent>::empty()),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;
@@ -69,6 +71,9 @@ impl Streams {
             assert forall|j: u64| #[trigger] self.send_reset(j) == s0.send_reset(j) by {
                 assert(self.reset_code(j) == s0.reset_code(j));
             }
+        }
+        proof {
+            lemma_peer_step_quiet(s0, *self, Seq::<SpecStreamEvent>::empty());
         }
     }
 
@@ -1196,6 +1201,8 @@ impl Streams {
             old(bud).n() >= c_poll(budget as nat),
         ensures
             Self::poll_frames_ensures(*old(self), *final(self), budget, old(out)@, final(out)@),
+            // QS-4: no receive history changes and nothing pushed (a MAX_STREAMS commit may raise the peer limits).
+            peer_step(*old(self), *final(self), Seq::<SpecStreamEvent>::empty()),
             old(bud).n() - final(bud).n() <= c_poll(budget as nat),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
@@ -1243,6 +1250,9 @@ impl Streams {
         self.cursor = nc;
         proof {
             lemma_cursor_post(s0, sf, *self, budget, pre, out@);
+        }
+        proof {
+            lemma_peer_step_quiet(s0, *self, Seq::<SpecStreamEvent>::empty());
         }
     }
 

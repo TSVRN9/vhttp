@@ -37,6 +37,9 @@ impl Streams {
             piece_in_flight(*old(self), f@),
         ensures
             Self::on_frame_acked_ensures(*old(self), *final(self), f, r),
+            // QS-4: no receive history changes, nothing pushed, the peer limits kept.
+            peer_step(*old(self), *final(self), Seq::<SpecStreamEvent>::empty()),
+            peer_limits_kept(*old(self), *final(self)),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;
@@ -59,6 +62,9 @@ impl Streams {
                     assert(tx_kept_but(s0, *self, None));
                 }
             },
+        }
+        proof {
+            lemma_quiet_step(s0, *self);
         }
         Ghost(work)
     }
@@ -88,6 +94,9 @@ impl Streams {
             piece_in_flight(*old(self), f@),
         ensures
             Self::on_frame_lost_ensures(*old(self), *final(self), f),
+            // QS-4: no receive history changes, nothing pushed, the peer limits kept.
+            peer_step(*old(self), *final(self), Seq::<SpecStreamEvent>::empty()),
+            peer_limits_kept(*old(self), *final(self)),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;
@@ -122,6 +131,9 @@ impl Streams {
                 }
             },
         }
+        proof {
+            lemma_quiet_step(s0, *self);
+        }
     }
 
     /// `recv_op_at` on stream `id`'s entry, if it has one with a receiving part.
@@ -134,6 +146,7 @@ impl Streams {
             final(self).failed == old(self).failed,
             final(self).tx_held() <= old(self).tx_held(),
             final(self).rx_conn == old(self).rx_conn,
+            qs4_kept(*old(self), *final(self)),
             forall|j: u64| #[trigger] final(self).reset_code(j) == old(self).reset_code(j),
             forall|j: u64| #[trigger] final(self).rx_trace(j) == old(self).rx_trace(j),
             forall|j: u64| #[trigger] final(self).is_removed(j) == old(self).is_removed(j),
@@ -168,6 +181,7 @@ impl Streams {
             final(self).failed == old(self).failed,
             final(self).tx_held() <= old(self).tx_held(),
             final(self).rx_conn == old(self).rx_conn,
+            qs4_kept(*old(self), *final(self)),
             forall|j: u64| #[trigger] final(self).reset_code(j) == old(self).reset_code(j),
             forall|j: u64| #[trigger] final(self).rx_trace(j) == old(self).rx_trace(j),
             forall|j: u64| #[trigger] old(self).is_removed(j) ==> final(self).is_removed(j),
@@ -240,6 +254,7 @@ impl Streams {
             final(self).failed == old(self).failed,
             final(self).tx_held() <= old(self).tx_held(),
             final(self).rx_conn == old(self).rx_conn,
+            qs4_kept(*old(self), *final(self)),
             final(self).ids == old(self).ids,
             final(self).removed == old(self).removed,
             final(self).resets == old(self).resets,
@@ -335,6 +350,9 @@ impl Streams {
             old(bud).n() >= ack_send_cost(*old(self), f@) + ack_gc_room(f@),
         ensures
             Self::on_frame_acked_ensures_b(*old(self), *final(self), f),
+            // QS-4: no receive history changes, nothing pushed, the peer limits kept.
+            peer_step(*old(self), *final(self), Seq::<SpecStreamEvent>::empty()),
+            peer_limits_kept(*old(self), *final(self)),
             old(bud).n() - final(bud).n() <= ack_send_cost(*old(self), f@) + (old(self).n_entries() - final(self).n_entries())
                 * c_gc(),
     {
@@ -353,6 +371,9 @@ impl Streams {
                 }
             },
         }
+        proof {
+            lemma_quiet_step(s0, *self);
+        }
     }
 
     pub fn on_frame_lost_b(&mut self, f: &Frame, Tracked(bud): Tracked<&mut Budget>)
@@ -364,6 +385,9 @@ impl Streams {
             old(bud).n() >= ack_send_cost_lost(*old(self), f@),
         ensures
             Self::on_frame_lost_ensures(*old(self), *final(self), f),
+            // QS-4: no receive history changes, nothing pushed, the peer limits kept.
+            peer_step(*old(self), *final(self), Seq::<SpecStreamEvent>::empty()),
+            peer_limits_kept(*old(self), *final(self)),
             old(bud).n() - final(bud).n() <= ack_send_cost_lost(*old(self), f@),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
@@ -399,6 +423,9 @@ impl Streams {
                 }
             },
         }
+        proof {
+            lemma_quiet_step(s0, *self);
+        }
     }
 
     /// `recv_lost` on the Budget API: the lookup and the entry's two swaps.
@@ -412,6 +439,7 @@ impl Streams {
             final(self).failed == old(self).failed,
             final(self).tx_held() <= old(self).tx_held(),
             final(self).rx_conn == old(self).rx_conn,
+            qs4_kept(*old(self), *final(self)),
             forall|j: u64| #[trigger] final(self).reset_code(j) == old(self).reset_code(j),
             forall|j: u64| #[trigger] final(self).rx_trace(j) == old(self).rx_trace(j),
             forall|j: u64| #[trigger] final(self).is_removed(j) == old(self).is_removed(j),
@@ -450,6 +478,7 @@ impl Streams {
             final(self).failed == old(self).failed,
             final(self).tx_held() <= old(self).tx_held(),
             final(self).rx_conn == old(self).rx_conn,
+            qs4_kept(*old(self), *final(self)),
             forall|j: u64| #[trigger] final(self).reset_code(j) == old(self).reset_code(j),
             forall|j: u64| #[trigger] final(self).rx_trace(j) == old(self).rx_trace(j),
             forall|j: u64| #[trigger] old(self).is_removed(j) ==> final(self).is_removed(j),
@@ -530,6 +559,7 @@ impl Streams {
             final(self).failed == old(self).failed,
             final(self).tx_held() <= old(self).tx_held(),
             final(self).rx_conn == old(self).rx_conn,
+            qs4_kept(*old(self), *final(self)),
             final(self).ids == old(self).ids,
             final(self).removed == old(self).removed,
             final(self).resets == old(self).resets,

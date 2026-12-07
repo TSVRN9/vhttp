@@ -84,6 +84,10 @@ mod close;
 mod tls;
 mod app;
 mod poll;
+// QS-4: the connection's half of h3's stream-count fact (ruling L-H3S-R3).
+mod stream_count;
+#[allow(unused_imports)]
+pub use stream_count::*;
 mod timers;
 mod accept;
 #[allow(unused_imports)]
