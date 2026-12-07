@@ -1006,11 +1006,11 @@ impl Connection {
             conn_limits_kept(old(self).view_spec(), final(self).view_spec()),
     {
         let ghost o = *self;
-        let r = self.on_handshake_complete_body(alpn, now, rand);
+        let Ghost(c) = self.on_handshake_complete_body(alpn, now, rand);
         proof {
             Connection::lemma_conn_opened(o, *self);
         }
-        r
+        Ghost(c)
     }
 
     //= https://www.rfc-editor.org/rfc/rfc9001#section-8.1
