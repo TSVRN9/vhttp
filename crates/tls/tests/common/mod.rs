@@ -445,7 +445,7 @@ pub fn ecdsa() -> tls::config::SigningKey {
 
 pub fn rsa() -> tls::config::SigningKey {
     let b = || vec![1u8];
-    tls::config::SigningKey::Rsa(crypto::rsa::RsaPrivateKey { n: b(), e: b(), d: b(), p: b(), q: b() })
+    tls::config::SigningKey::Rsa(tls::config::RsaKey(crypto::rsa::RsaPrivateKey { n: b(), e: b(), d: b(), p: b(), q: b() }))
 }
 
 /// One chain per `(key, chain_schemes)`, each a placeholder 2-byte DER (not `key_wf`).
@@ -483,7 +483,7 @@ pub fn rsa_cfg() -> tls::config::ServerConfig {
     tls::config::build_config(vec![tls::config::CertChain {
         der: vec![RSA_CERT.to_vec()],
         chain_schemes: vec![],
-        key: tls::config::SigningKey::Rsa(rsa_key()),
+        key: tls::config::SigningKey::Rsa(tls::config::RsaKey(rsa_key())),
     }])
     .unwrap()
 }

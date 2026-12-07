@@ -66,6 +66,7 @@ root ct_fixtures::fx::neg_drop_user_impl
 root ct_fixtures::fx::pos_const_direct_tag
 root ct_fixtures::fx::pos_const_niche
 root ct_fixtures::fx::pos_const_ref_zst
+root ct_fixtures::fx::pos_root_beside_impl_closure
 root ct_fixtures::fx::neg_const_ref_non_zst
 root ct_fixtures::fx::pos_vec_new_pair
 root ct_fixtures::fx::pos_vec_push_pair

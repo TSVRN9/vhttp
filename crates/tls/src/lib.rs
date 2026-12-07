@@ -1,4 +1,8 @@
 //! TLS 1.3 (RFC 8446) as used by QUIC (RFC 9001): codepoints and message codecs.
+// The `ct::` tool attributes (labels read by ctmir) are in every build. Verus and the shipped config (.cargo/shipped.toml)
+// enable `register_tool` themselves (both set `verus_keep_ghost`); a plain build enables it here.
+#![cfg_attr(not(verus_keep_ghost), feature(register_tool))]
+#![register_tool(ct)]
 pub mod ch_ext;
 pub mod bits;
 pub mod ch_machine;

@@ -75,6 +75,44 @@ no_missing() {
     [ -z "$missing" ] || fail "roots with no verdict: $missing"
 }
 
+# roots_for <crate> <manifest>: the manifest with only <crate>'s `root` lines (ct-front checks only the analysed crate's
+# roots; this keeps no_missing and the root counts to them too). Fails if <crate> has none.
+roots_for() {
+    awk -v c="$1::" '$1 != "root" || index($2, c) == 1' "$2"
+    awk -v c="$1::" '$1 == "root" && index($2, c) == 1 { n++ } END { exit !n }' "$2" || fail "roots_for: no $1 root in $2"
+}
+
+# ct_labels <dump>..: a manifest `label` line per fn of the dumps whose own ct:: attributes label it (`label <path>
+# secret(..) public(..)`), for a run of a crate that calls those fns: a foreign fn has no items entry in the caller's dump,
+# so its attributes reach the caller's run only so. Not a policy premise: the caller's run translates each such body and
+# checks it under these labels (an ArgLabel or a leak in the body rejects), so a wrong line can only fail the run.
+ct_labels() {
+    python3 -I - "$@" <<'PY' || fail "ct_labels: failed on $* (above)"
+import json, re, sys
+out = []
+for f in sys.argv[1:]:
+    for it in json.load(open(f))['items']:
+        sec = pub = None
+        for a in it.get('attrs', []):
+            m = re.fullmatch(r'#\[ct::(secret|public)\(([A-Za-z0-9_, ]*)\)\]\s*', a)
+            if not m:
+                if a.lstrip().startswith('#[ct::'):
+                    sys.exit('ct_labels: %s: unexpected attribute %r' % (it['name'], a))
+                continue
+            names = ','.join(n.strip() for n in m.group(2).split(',') if n.strip())
+            if m.group(1) == 'secret':
+                sec = names
+            else:
+                pub = names
+        if sec is None and pub is None:
+            continue
+        parts = ['label', it['name']] + (['secret(%s)' % sec] if sec is not None else []) + (['public(%s)' % pub] if pub is not None else [])
+        out.append(' '.join(parts))
+for l in sorted(set(out)):
+    print(l)
+PY
+}
+
 # cost_verdicts <report> [atoms]: its lines without coefficients, a first error's text or a
 # `CalleeNone` or `Validator` index (the closure's own numbering), sorted. With a second argument a
 # `bounded` line keeps its non-constant monomials' atoms (`bounded p deg=1 len(b)`), so a bound that
@@ -103,8 +141,8 @@ cost_no_missing() {
 # The shipped build (design §6.9): Verus's Erase-mode compile with -Zinline-mir=no, its flags in .cargo/shipped.toml (named
 # with --config only, since profile rustflags need nightly cargo), under tools/ct-driver as the workspace wrapper, so one
 # rustc invocation per crate writes both the object code and the MIR dump. ct-check, ct-binary and interop build with it.
-# The workspace crates of `-p server`, each dumped:
-shipped_crates=byteq,crypto,h3,quic,quictls,server,tls,wire
+# The workspace crates of `-p server -p shell -p os` (shell and os ship after the cutover; their byteq `root` is in the shipped build), each dumped:
+shipped_crates=byteq,crypto,h3,os,quic,quictls,server,shell,tls,wire
 
 # ct_driver <target-dir>: builds tools/ct-driver (linked against the pinned toolchain's rustc_private) into <target-dir> and
 # prints the directory that holds the `ct-driver` binary. Needs $root.
@@ -168,7 +206,7 @@ shipped() {
 # makes `verus` cargo's RUSTC_WRAPPER, and it refuses a workspace wrapper), so in each <dir> this runs the cargo command
 # cargo-verus runs there for `cargo verus verify`/`focus` (`cargo check`, as `cargo verus verify -v` prints it) with the
 # same cargo feature flags (<cargo args>,
-# a word list: none for every Verus invocation in scripts/ today), one directory at a time (a multi-package selection
+# a word list, or `@table`: per directory, what tools/verus-features.txt gives its crate), one directory at a time (a multi-package selection
 # unifies features differently), with ct-driver as the workspace wrapper writing each rustc invocation's arguments as a
 # `verus-args` line into a new file of <out> (CT_VARGS). <out> is emptied and the comma-separated <packages> are cleaned
 # in <target dir> first: cargo runs no rustc for a fresh unit, so without the clean a member would leave no record. The
@@ -190,8 +228,11 @@ vrun() {
     : > "$vr_out.log"
     for vr_d in "$@"; do
         # shellcheck disable=SC2086 # $vr_args is a word list
+        vr_a=$vr_args
+        # "@table": the cargo features Verus passes for this crate (tools/verus-features.txt), as every runner in scripts/ does
+        [ "$vr_args" != @table ] || vr_a=$("$root/scripts/verus-features.sh" "$(basename "$vr_d")") || fail "vrun: verus-features.sh failed"
         (cd "$vr_d" && PATH=$vr_dir:$PATH RUSTC_BOOTSTRAP=1 RUSTC_WORKSPACE_WRAPPER=ct-driver CT_VARGS=$vr_out \
-            cargo check --locked -q $vr_args --target-dir "$vr_td") 2>> "$vr_out.log" \
+            cargo check --locked -q $vr_a --target-dir "$vr_td") 2>> "$vr_out.log" \
             || { cat "$vr_out.log" >&2; fail "vrun: cargo check in $vr_d failed"; }
     done
     [ -n "$(ls "$vr_out")" ] || fail "vrun: no record in $vr_out"

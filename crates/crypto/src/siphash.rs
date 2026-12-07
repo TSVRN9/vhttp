@@ -85,7 +85,7 @@ fn add64_exec(a: u64, b: u64) -> (r: u64)
     a.wrapping_add(b)
 }
 
-#[ct::secret(s)]
+#[ct::secret(s)] #[ct::public(o)]
 fn le64_exec(s: &[u8; 16], o: usize) -> (r: u64)
     requires
         o == 0 || o == 8,

@@ -960,13 +960,18 @@ proof fn call_not_std(m: MirCrate, g: GenericArgs)
     assert(b"std::array::<impl [u8; 32]>::as_slice"@.len() > 0);
     assert(b"std::array::<impl [u8; 64]>::as_slice"@.len() > 0);
     assert(b"std::array::<impl [u8; 128]>::as_slice"@.len() > 0);
+    assert(b"std::array::<impl [u8; 4]>::as_slice"@.len() > 0);
+    assert(b"std::array::<impl [u8; 5]>::as_slice"@.len() > 0);
+    assert(b"std::array::<impl [u8; 12]>::as_slice"@.len() > 0);
     assert(b"std::vec::Vec::len"@.len() > 0);
     assert(b"<std::vec::Vec<u8> as vstd::pervasive::VecAdditionalExecFns<u8>>::set"@.len() > 0);
+    assert(b"<std::vec::Vec<u8> as vest_lib::prelude::VecAdditionalExecFns<u8>>::set"@.len() > 0);
     assert(b"<std::vec::Vec<(u64, u64)> as std::ops::Index<usize>>::index"@.len() > 0);
     assert(b"vstd::slice::slice_subrange"@.len() > 0);
     assert(b"vstd::slice::slice_to_vec"@.len() > 0);
     assert(b"core::num::<impl u32>::wrapping_add"@.len() > 0);
     assert(b"core::num::<impl u64>::wrapping_sub"@.len() > 0);
+    assert(b"core::num::<impl u64>::wrapping_add"@.len() > 0);
 }
 
 /// `()` (ty 10) is unit-like, with the canonical value `Unit`; `u8` and `&mut u8` are not.
@@ -1861,6 +1866,7 @@ pub proof fn fact_ghost(m: MirCrate, pol: CallPolicy, a: Seq<Val>, i: u128, x: u
     hide(leaf_call);
     hide(is_leaf);
     hide(body_call);
+    hide(std_model);
     let b = m.insts@[0].body->Some_0;
     let t = b.blocks@[1].terminator.kind;
     let fr = order_fr(a, i, x, g);

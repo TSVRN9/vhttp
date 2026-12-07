@@ -1,0 +1,1152 @@
+//! QC-6a (ruling T24C-R1): the budgeted chain's recovery, `state::Recovery` with the three per-space sent stores
+//! (wt-6 D1, D6, D10, D11, D18), held together by `rec_link`'s tie: every live space's records are in its store or in
+//! the backlog's live batches, and `space_count`/`space_bytes` count exactly those. Each op here keeps that tie and
+//! costs a constant number of tree operations (wt-6 D14): an ACK range, the loss prefix and a discard each move a whole
+//! subtree in O(log n), and the per-record and per-frame work goes to `pump_step` (D18), so no op here has a term per
+//! record in flight (carryover sc-lpq-loss-interim's class).
+#![allow(unused_imports)]
+use vstd::prelude::*;
+
+use super::state::Recovery;
+use crate::api::cost::*;
+use crate::api::recovery::*;
+use crate::api::recovery_inv::*;
+use crate::api_spec::conn_api::*;
+use crate::datagram::{PathId, MAX_DATAGRAM};
+use crate::payload::PacketKind;
+use crate::rec_link::*;
+use crate::sent::SentRecord;
+use crate::sent_store::*;
+use byteq::avl::Tree;
+#[cfg(verus_keep_ghost)]
+use byteq::avl::{lemma_seq_node, seq, wf as avl_wf};
+use byteq::budget::Budget;
+
+verus! {
+
+/// Space `k`'s store `s` is tied to the recovery view `v` (`store_link`), and its records were sent by `clock`.
+pub open spec fn space_ok(v: SpecRecovery, s: SentStore, k: PacketKind, clock: u64) -> bool {
+    &&& s.wf()
+    &&& store_link(v, k, recs_view(s.ents()))
+    &&& s.t_last_spec() <= clock
+}
+
+/// The fields of the view `store_link` and `backlog_by` read are those of `v`, and the slots only gained: what an op
+/// that touches neither the counters nor the backlog keeps.
+pub open spec fn acct_kept(v: SpecRecovery, w: SpecRecovery) -> bool {
+    &&& w.space_count == v.space_count
+    &&& w.space_bytes == v.space_bytes
+    &&& w.space_gen == v.space_gen
+    &&& w.backlog == v.backlog
+    &&& forall|q: PathId| #[trigger] v.cc.contains_key(q) ==> w.cc.contains_key(q) && v.cc[q].epoch <= w.cc[q].epoch
+}
+
+pub proof fn lemma_acct_kept(v: SpecRecovery, w: SpecRecovery, k: PacketKind, r: Seq<SpecRecord>, t: u64)
+    requires
+        acct_kept(v, w),
+    ensures
+        store_link(v, k, r) ==> store_link(w, k, r),
+        backlog_by(v, t) ==> backlog_by(w, t),
+{
+    if store_link(v, k, r) {
+        assert forall|q: PathId| #[trigger] sb(w, sp(k), q) == bytes_on(r, q) + bl_bytes(w, k, q) by {
+            assert(sb(v, sp(k), q) == bytes_on(r, q) + bl_bytes(v, k, q));
+        }
+        assert forall|j: int| 0 <= j < r.len() implies {
+            &&& w.cc.contains_key(#[trigger] r[j].path)
+            &&& r[j].size <= MAX_DATAGRAM
+            &&& r[j].epoch <= w.cc[r[j].path].epoch
+        } by {
+            assert(v.cc.contains_key(r[j].path));
+        }
+    }
+}
+
+/// The tie carries over records that count alike (a D10 mark changes no count).
+pub proof fn lemma_link_same(v: SpecRecovery, k: PacketKind, r: Seq<SpecRecord>, r2: Seq<SpecRecord>)
+    requires
+        store_link(v, k, r),
+        same_acct(r, r2),
+    ensures
+        store_link(v, k, r2),
+{
+    assert forall|q: PathId| #[trigger] sb(v, sp(k), q) == bytes_on(r2, q) + bl_bytes(v, k, q) by {
+        lemma_bytes_on_same(r, r2, q);
+    }
+    assert forall|j: int| 0 <= j < r2.len() implies {
+        &&& v.cc.contains_key(#[trigger] r2[j].path)
+        &&& r2[j].size <= MAX_DATAGRAM
+        &&& r2[j].epoch <= v.cc[r2[j].path].epoch
+    } by {
+        assert(v.cc.contains_key(r[j].path));
+    }
+}
+
+pub proof fn lemma_backlog_by_mono(v: SpecRecovery, t: u64, t2: u64)
+    requires
+        backlog_by(v, t),
+        t <= t2,
+    ensures
+        backlog_by(v, t2),
+{
+}
+
+/// `recs_view` distributes over concatenation and push.
+pub proof fn lemma_recs_view_app(a: Seq<(u64, SentRecord)>, b: Seq<(u64, SentRecord)>)
+    ensures
+        recs_view(a + b) == recs_view(a) + recs_view(b),
+{
+    assert(recs_view(a + b) =~= recs_view(a) + recs_view(b));
+}
+
+/// Every record matches its own view (what `push_batch` requires of a batch).
+pub proof fn lemma_recs_match(s: Seq<(u64, SentRecord)>)
+    ensures
+        recs_view(s).len() == s.len(),
+        forall|i: int| 0 <= i < s.len() ==> rec_matches(#[trigger] s[i].1, recs_view(s)[i]),
+{
+}
+
+/// A store's records were all sent by its last send time.
+pub proof fn lemma_times_by(s: SentStore, t: u64)
+    requires
+        s.wf(),
+        s.t_last_spec() <= t,
+    ensures
+        forall|j: int| 0 <= j < recs_view(s.ents()).len() ==> (#[trigger] recs_view(s.ents())[j]).time <= t,
+{
+    s.lemma_wf();
+    assert forall|j: int| 0 <= j < recs_view(s.ents()).len() implies (#[trigger] recs_view(s.ents())[j]).time <= t by {
+        assert(ent_ok(s.ents()[j], s.next_pn_spec(), s.t_last_spec()));
+    }
+}
+
+/// The records in space `k`'s store are within `records_total`, so one more fits the store's cap.
+pub proof fn lemma_store_room(v: SpecRecovery, k: PacketKind, s: SentStore)
+    requires
+        rec_inv(v),
+        store_link(v, k, recs_view(s.ents())),
+    ensures
+        s.ents().len() <= v.records_total,
+{
+    assert(recs_view(s.ents()).len() == s.ents().len());
+    match k {
+        PacketKind::Initial => {},
+        PacketKind::Handshake => {},
+        PacketKind::OneRtt => {},
+    }
+}
+
+/// The marked tail counts as the unmarked one.
+pub proof fn lemma_mark_same(c: Seq<(u64, SentRecord)>)
+    ensures
+        same_acct(recs_view(c), recs_view(mark_first(c))),
+{
+    if c.len() > 0 {
+        assert forall|j: int| 0 <= j < recs_view(c).len() implies {
+            &&& (#[trigger] recs_view(c)[j]).path == recs_view(mark_first(c))[j].path
+            &&& recs_view(c)[j].size == recs_view(mark_first(c))[j].size
+            &&& recs_view(c)[j].epoch == recs_view(mark_first(c))[j].epoch
+        } by {
+            if j == 0 {
+                assert(mark_first(c)[0] == marked(c[0]));
+            } else {
+                assert(mark_first(c)[j] == c[j]);
+            }
+        }
+    }
+}
+
+pub proof fn lemma_same_refl(a: Seq<SpecRecord>)
+    ensures
+        same_acct(a, a),
+{
+}
+
+/// D6: space `k`'s loss time: its oldest record's send time plus the time threshold `delay`, when that record is
+/// below the largest acknowledged (it is not yet lost, so this is when it would be, RFC 9002 §6.1.2), else none.
+pub open spec fn loss_time_of(s: SentStore, delay: u64) -> Option<u64> {
+    if s.ents().len() > 0 && s.largest_acked_spec() is Some && s.ents()[0].0 < s.largest_acked_spec()->0 {
+        Some(crate::recovery::sat_add(s.ents()[0].1.time, delay))
+    } else {
+        None
+    }
+}
+
+// =====================================================================================================================
+// The per-space workers: one store and the recovery state, borrowed apart
+// =====================================================================================================================
+
+/// What a worker on space `k` keeps of the other spaces' ties.
+pub open spec fn others_kept(v: SpecRecovery, w: SpecRecovery, k: PacketKind) -> bool {
+    forall|k2: PacketKind, r2: Seq<SpecRecord>|
+        sp(k2) != sp(k) && store_link(v, k2, r2) ==> #[trigger] store_link(w, k2, r2)
+}
+
+/// D4, D10: in-flight packet `p` of space `k` sent (a probe when `probe`): it joins the store and the accounting.
+fn sent_w(
+    rec: &mut Recovery,
+    st: &mut SentStore,
+    k: PacketKind,
+    p: SentRecord,
+    probe: bool,
+    Ghost(clock): Ghost<u64>,
+    Tracked(bud): Tracked<&mut Budget>,
+)
+    requires
+        old(rec).wf_r(),
+        space_ok(old(rec).v(), *old(st), k, clock),
+        backlog_by(old(rec).v(), clock),
+        clock <= p.time,
+        p.pn + 1 == old(st).next_pn_spec(),
+        forall|i: int| 0 <= i < old(st).ents().len() ==> (#[trigger] old(st).ents()[i]).0 < p.pn,
+        p.rec_ok(),
+        p.size <= MAX_DATAGRAM,
+        old(rec).v().cc.contains_key(p.path),
+        p.epoch <= old(rec).v().cc[p.path].epoch,
+        old(rec).v().records_total < MAX_RECORDS,
+        !probe ==> p.size <= send_room_spec(old(rec).v(), p.path),
+        old(bud).n() >= c_st_sent() + x_rec(0),
+    ensures
+        final(rec).wf_r(),
+        space_ok(final(rec).v(), *final(st), k, p.time),
+        backlog_by(final(rec).v(), p.time),
+        others_kept(old(rec).v(), final(rec).v(), k),
+        rec_step_sent(old(rec).v(), final(rec).v(), k, p.pn, p.time, p.path, p.size, true, probe),
+        final(st).ents() == old(st).ents().push((p.pn, SentRecord { acked_before: old(st).mark_next_spec(), ..p })),
+        final(st).next_pn_spec() == old(st).next_pn_spec(),
+        final(st).issued() == old(st).issued(),
+        final(st).largest_acked_spec() == old(st).largest_acked_spec(),
+        old(bud).n() - final(bud).n() <= c_st_sent() + x_rec(0),
+{
+    let ghost v = rec.v();
+    let ghost e0 = st.ents();
+    let ghost q2 = SentRecord { acked_before: st.mark_next_spec(), ..p };
+    proof {
+        rec.lemma_wf_r();
+        lemma_store_room(v, k, *st);
+        lemma_st_costs();
+        assert(sb(v, sp(k), p.path) <= v.cc[p.path].bytes_in_flight);
+    }
+    let (pn, time, path, size) = (p.pn, p.time, p.path, p.size);
+    st.on_sent_b(p, Tracked(bud));
+    rec.on_sent(k, pn, time, path, size, true, probe, Tracked(bud));
+    proof {
+        let w = rec.v();
+        assert(recs_view(st.ents()) =~= recs_view(e0).push(rec_view(q2)));
+        lemma_sent_link(v, w, k, p.pn, p.time, p.path, p.size, probe, recs_view(e0), rec_view(q2));
+        lemma_backlog_by_mono(v, clock, p.time);
+    }
+}
+
+/// D6, D10: the records ACK range `[lo, hi]` of space `k` acknowledges move from the store to the backlog as one batch
+/// in O(log n); the first record above the range is marked.
+#[verifier::spinoff_prover]
+fn range_w(
+    rec: &mut Recovery,
+    st: &mut SentStore,
+    k: PacketKind,
+    lo: u64,
+    hi: u64,
+    Ghost(clock): Ghost<u64>,
+    Tracked(bud): Tracked<&mut Budget>,
+)
+    requires
+        old(rec).wf_r(),
+        space_ok(old(rec).v(), *old(st), k, clock),
+        backlog_by(old(rec).v(), clock),
+        lo <= hi,
+        hi < old(st).next_pn_spec(),
+        old(bud).n() >= c_st_range() + x_rec(0),
+    ensures
+        final(rec).wf_r(),
+        space_ok(final(rec).v(), *final(st), k, clock),
+        backlog_by(final(rec).v(), clock),
+        others_kept(old(rec).v(), final(rec).v(), k),
+        final(st).next_pn_spec() == old(st).next_pn_spec(),
+        final(st).issued() == old(st).issued(),
+        final(st).largest_acked_spec() == old(st).largest_acked_spec(),
+        exists|i: int, j: int|
+            {
+                &&& range_cut(old(st).ents(), lo, hi, i, j)
+                &&& final(st).ents() == old(st).ents().subrange(0, i) + mark_first(
+                    old(st).ents().subrange(j, old(st).ents().len() as int),
+                )
+                &&& if i < j {
+                    rec_step_push(old(rec).v(), final(rec).v(), k, false, recs_view(old(st).ents().subrange(i, j)))
+                } else {
+                    final(rec).v() == old(rec).v()
+                }
+            },
+        old(bud).n() - final(bud).n() <= c_st_range() + x_rec(0),
+{
+    let ghost v = rec.v();
+    let ghost e0 = st.ents();
+    proof {
+        rec.lemma_wf_r();
+        lemma_times_by(*st, clock);
+    }
+    let m = st.take_range_b(lo, hi, Tracked(bud));
+    let ghost (i, j) = choose|i: int, j: int|
+        {
+            &&& #[trigger] range_cut(e0, lo, hi, i, j)
+            &&& seq(m) == e0.subrange(i, j)
+            &&& st.ents() == e0.subrange(0, i) + mark_first(e0.subrange(j, e0.len() as int))
+            &&& st.mark_next_spec() == (old(st).mark_next_spec() || j == e0.len())
+        };
+    proof {
+        st.lemma_wf();
+        lemma_range_req(v, k, e0, i, j, clock);
+    }
+    if m.is_some() {
+        proof {
+            lemma_seq_node(m);
+            lemma_recs_match(e0.subrange(i, j));
+        }
+        rec.push_batch(k, false, m, Ghost(recs_view(e0.subrange(i, j))), Tracked(bud));
+    } else {
+        proof {
+            assert(e0.subrange(i, j) =~= Seq::<(u64, SentRecord)>::empty());
+        }
+    }
+    proof {
+        lemma_range_link(v, rec.v(), k, e0, i, j, clock);
+    }
+}
+
+/// `range_w`'s cut `[i, j)` of `e0` meets `push_batch`'s requires (when not empty), and its records were sent by
+/// `clock`.
+proof fn lemma_range_req(v: SpecRecovery, k: PacketKind, e0: Seq<(u64, SentRecord)>, i: int, j: int, clock: u64)
+    requires
+        rec_inv(v),
+        store_link(v, k, recs_view(e0)),
+        0 <= i <= j <= e0.len(),
+        forall|x: int| 0 <= x < recs_view(e0).len() ==> (#[trigger] recs_view(e0)[x]).time <= clock,
+    ensures
+        ({
+            let m = recs_view(e0.subrange(i, j));
+            &&& i < j ==> recs_fit(v, m)
+            &&& i < j ==> bl_count(v, k) + m.len() <= v.space_count[sp(k)]
+            &&& i < j ==> forall|q: PathId| bl_bytes(v, k, q) + bytes_on(m, q) <= #[trigger] sb(v, sp(k), q)
+            &&& i < j ==> forall|q: PathId|
+                #[trigger] sb(v, sp(k), q) - bl_bytes(v, k, q) - bytes_on(m, q) <= MAX_DATAGRAM * (v.space_count[sp(k)]
+                    - bl_count(v, k) - m.len())
+            &&& forall|x: int| 0 <= x < m.len() ==> (#[trigger] m[x]).time <= clock
+        }),
+{
+    let ea = e0.subrange(0, i);
+    let em = e0.subrange(i, j);
+    let ec = e0.subrange(j, e0.len() as int);
+    assert(e0 =~= ea + em + ec);
+    lemma_recs_view_app(ea + em, ec);
+    lemma_recs_view_app(ea, em);
+    if i < j {
+        lemma_push_req(v, k, recs_view(ea), recs_view(em), recs_view(ec));
+    }
+    assert forall|x: int| 0 <= x < recs_view(em).len() implies (#[trigger] recs_view(em)[x]).time <= clock by {
+        assert(recs_view(em)[x] == recs_view(e0)[i + x]);
+    }
+}
+
+/// After `range_w`'s push (or none, for an empty cut), the store `ea + mark_first(ec)` is tied, the other spaces'
+/// ties and the clock bound kept.
+proof fn lemma_range_link(v: SpecRecovery, w: SpecRecovery, k: PacketKind, e0: Seq<(u64, SentRecord)>, i: int, j: int, clock: u64)
+    requires
+        rec_inv(v),
+        store_link(v, k, recs_view(e0)),
+        backlog_by(v, clock),
+        0 <= i <= j <= e0.len(),
+        forall|x: int| 0 <= x < recs_view(e0.subrange(i, j)).len() ==> (#[trigger] recs_view(e0.subrange(i, j))[x]).time <= clock,
+        i < j ==> rec_step_push(v, w, k, false, recs_view(e0.subrange(i, j))),
+        i == j ==> w == v,
+    ensures
+        store_link(w, k, recs_view(e0.subrange(0, i) + mark_first(e0.subrange(j, e0.len() as int)))),
+        others_kept(v, w, k),
+        backlog_by(w, clock),
+{
+    let ea = e0.subrange(0, i);
+    let em = e0.subrange(i, j);
+    let ec = e0.subrange(j, e0.len() as int);
+    assert(e0 =~= ea + em + ec);
+    lemma_recs_view_app(ea + em, ec);
+    lemma_recs_view_app(ea, em);
+    lemma_recs_view_app(ea, mark_first(ec));
+    lemma_mark_same(ec);
+    if i < j {
+        lemma_push_link(v, w, k, false, recs_view(ea), recs_view(em), recs_view(ec), recs_view(mark_first(ec)));
+    } else {
+        assert(em =~= Seq::<(u64, SentRecord)>::empty());
+        assert(recs_view(ea) + recs_view(em) =~= recs_view(ea));
+        lemma_bytes_on_same_app(recs_view(ea), recs_view(ec), recs_view(mark_first(ec)));
+        lemma_link_same(v, k, recs_view(ea) + recs_view(ec), recs_view(ea) + recs_view(mark_first(ec)));
+    }
+}
+
+/// `same_acct` is kept by a common prefix.
+pub proof fn lemma_bytes_on_same_app(a: Seq<SpecRecord>, c: Seq<SpecRecord>, c2: Seq<SpecRecord>)
+    requires
+        same_acct(c, c2),
+    ensures
+        same_acct(a + c, a + c2),
+{
+    assert forall|j: int| 0 <= j < (a + c).len() implies {
+        &&& (#[trigger] (a + c)[j]).path == (a + c2)[j].path
+        &&& (a + c)[j].size == (a + c2)[j].size
+        &&& (a + c)[j].epoch == (a + c2)[j].epoch
+    } by {
+        if j >= a.len() {
+            assert((a + c)[j] == c[j - a.len()]);
+            assert((a + c2)[j] == c2[j - a.len()]);
+        }
+    }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9002#section-6.1
+//# A packet is declared lost if it meets all of the following
+//# conditions:
+/// D6: the records of space `k` lost at `now` (RFC 9002 §6.1, time threshold `delay`) move from the store to the
+/// backlog as one batch in O(log n). They are declared lost, and their frames reported, when `pump_step` reaches them
+/// (D18), not here: this call has no term per lost record.
+#[verifier::spinoff_prover]
+fn lost_w(
+    rec: &mut Recovery,
+    st: &mut SentStore,
+    k: PacketKind,
+    now: u64,
+    delay: u64,
+    Ghost(clock): Ghost<u64>,
+    Tracked(bud): Tracked<&mut Budget>,
+)
+    requires
+        old(rec).wf_r(),
+        space_ok(old(rec).v(), *old(st), k, clock),
+        backlog_by(old(rec).v(), clock),
+        old(st).largest_acked_spec() is Some,
+        old(bud).n() >= c_st_lost() + x_rec(0),
+    ensures
+        final(rec).wf_r(),
+        space_ok(final(rec).v(), *final(st), k, clock),
+        backlog_by(final(rec).v(), clock),
+        others_kept(old(rec).v(), final(rec).v(), k),
+        final(st).next_pn_spec() == old(st).next_pn_spec(),
+        final(st).issued() == old(st).issued(),
+        final(st).largest_acked_spec() == old(st).largest_acked_spec(),
+        final(st).mark_next_spec() == old(st).mark_next_spec(),
+        exists|n: int|
+            {
+                &&& #[trigger] lost_cut(old(st).ents(), old(st).largest_acked_spec()->0, now, delay, n)
+                &&& final(st).ents() == old(st).ents().skip(n)
+                &&& if n > 0 {
+                    rec_step_push(old(rec).v(), final(rec).v(), k, true, recs_view(old(st).ents().take(n)))
+                } else {
+                    final(rec).v() == old(rec).v()
+                }
+            },
+        old(bud).n() - final(bud).n() <= c_st_lost() + x_rec(0),
+{
+    let ghost v = rec.v();
+    let ghost e0 = st.ents();
+    let ghost la = st.largest_acked_spec()->0;
+    proof {
+        rec.lemma_wf_r();
+        lemma_times_by(*st, clock);
+    }
+    let lost = st.split_lost_b(now, delay, Tracked(bud));
+    let ghost n = choose|n: int|
+        {
+            &&& #[trigger] lost_cut(e0, la, now, delay, n)
+            &&& seq(lost) == e0.take(n)
+            &&& st.ents() == e0.skip(n)
+        };
+    let ghost em = e0.take(n);
+    let ghost ec = e0.skip(n);
+    proof {
+        assert(e0 =~= em + ec);
+        assert(Seq::<(u64, SentRecord)>::empty() + em + ec =~= e0);
+        lemma_recs_view_app(em, ec);
+        assert(recs_view(Seq::<(u64, SentRecord)>::empty()) =~= Seq::<SpecRecord>::empty());
+        assert(Seq::<SpecRecord>::empty() + recs_view(em) + recs_view(ec) =~= recs_view(e0));
+        assert(Seq::<SpecRecord>::empty() + recs_view(ec) =~= recs_view(ec));
+        st.lemma_wf();
+    }
+    if lost.is_some() {
+        proof {
+            lemma_seq_node(lost);
+            lemma_push_req(v, k, Seq::<SpecRecord>::empty(), recs_view(em), recs_view(ec));
+            lemma_recs_match(em);
+        }
+        rec.push_batch(k, true, lost, Ghost(recs_view(em)), Tracked(bud));
+        proof {
+            let w = rec.v();
+            assert forall|x: int| 0 <= x < recs_view(em).len() implies (#[trigger] recs_view(em)[x]).time <= clock by {
+                assert(recs_view(em)[x] == recs_view(e0)[x]);
+            }
+            lemma_same_refl(recs_view(ec));
+            lemma_push_link(v, w, k, true, Seq::<SpecRecord>::empty(), recs_view(em), recs_view(ec), recs_view(ec));
+        }
+    } else {
+        proof {
+            assert(em =~= Seq::<(u64, SentRecord)>::empty());
+            assert(ec =~= e0);
+        }
+    }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9002#section-6.4
+//# The sender MUST discard all recovery state
+//# associated with those packets and MUST remove them from the count of
+//# bytes in flight.
+/// D11: space `k` discarded: its store moves whole to the recovery's teardown in O(1) (freed a node per `pump_step`,
+/// D18), and its bytes leave flight at once. T24-C's R3: the old chain's `drain_inflight` copy and drop have no
+/// counterpart here.
+fn discard_w(rec: &mut Recovery, st: &mut SentStore, k: PacketKind, Ghost(clock): Ghost<u64>, Tracked(bud): Tracked<&mut Budget>)
+    requires
+        old(rec).wf_r(),
+        space_ok(old(rec).v(), *old(st), k, clock),
+        backlog_by(old(rec).v(), clock),
+        !(k is OneRtt),
+        old(rec).v().space_gen[sp(k)] == 0,
+        old(bud).n() >= x_rec(0),
+    ensures
+        final(rec).wf_r(),
+        space_ok(final(rec).v(), *final(st), k, clock),
+        backlog_by(final(rec).v(), clock),
+        others_kept(old(rec).v(), final(rec).v(), k),
+        rec_step_discard(old(rec).v(), final(rec).v(), k, old(st).ents().len()),
+        final(st).ents().len() == 0,
+        final(st).next_pn_spec() == old(st).next_pn_spec(),
+        final(st).issued() == old(st).issued(),
+        final(st).largest_acked_spec() == old(st).largest_acked_spec(),
+        old(bud).n() - final(bud).n() <= x_rec(0),
+{
+    let ghost v = rec.v();
+    let ghost e0 = st.ents();
+    proof {
+        rec.lemma_wf_r();
+        lemma_discard_req(v, k, recs_view(e0));
+        assert(recs_view(e0).len() == e0.len());
+    }
+    let t = st.take_all();
+    rec.on_discard(k, t, Tracked(bud));
+    proof {
+        let w = rec.v();
+        let i = sp(k);
+        lemma_discard_link(v, w, k, e0.len());
+        assert forall|j: int| 0 <= j < v.backlog.len() implies (#[trigger] v.backlog[j]).space < v.space_gen.len()
+            && v.backlog[j].gen <= v.space_gen[v.backlog[j].space as int] by {}
+        lemma_sums_discard(v.backlog, v.space_gen, i, i as nat, 0);
+        assert(w.space_gen == v.space_gen.update(i, (v.space_gen[i] + 1) as u32));
+        assert(recs_view(st.ents()) =~= Seq::<SpecRecord>::empty());
+        assert forall|q: PathId| #[trigger] sb(w, i, q) == bytes_on(recs_view(st.ents()), q) + bl_bytes(w, k, q) by {
+            lemma_sums_discard(v.backlog, v.space_gen, i, i as nat, q);
+        }
+        st.lemma_wf();
+        lemma_wf_le(*st, clock, *old(st));
+    }
+}
+
+/// `take_all` keeps the last send time.
+proof fn lemma_wf_le(s: SentStore, clock: u64, o: SentStore)
+    requires
+        s.t_last_spec() == o.t_last_spec(),
+        o.t_last_spec() <= clock,
+    ensures
+        s.t_last_spec() <= clock,
+{
+}
+
+/// A new state ties three empty stores.
+proof fn lemma_init_link(first: PathId, k: PacketKind)
+    ensures
+        store_link(rec_init(first), k, Seq::<SpecRecord>::empty()),
+        backlog_by(rec_init(first), 0),
+{
+    let v = rec_init(first);
+    assert(bl_count(v, k) == 0);
+    assert(v.space_count[sp(k)] == 0) by {
+        match k {
+            PacketKind::Initial => {},
+            PacketKind::Handshake => {},
+            PacketKind::OneRtt => {},
+        }
+    }
+    assert forall|q: PathId| #[trigger] sb(v, sp(k), q) == bytes_on(Seq::<SpecRecord>::empty(), q) + bl_bytes(v, k, q) by {
+        assert(v.space_bytes[sp(k)] == Map::<PathId, u64>::empty()) by {
+            match k {
+                PacketKind::Initial => {},
+                PacketKind::Handshake => {},
+                PacketKind::OneRtt => {},
+            }
+        }
+    }
+}
+
+/// A worker on space `k` keeps space `k2`'s tie.
+proof fn lemma_other_ok(v: SpecRecovery, w: SpecRecovery, k: PacketKind, k2: PacketKind, s: SentStore, c: u64)
+    requires
+        others_kept(v, w, k),
+        sp(k2) != sp(k),
+        space_ok(v, s, k2, c),
+    ensures
+        space_ok(w, s, k2, c),
+{
+    assert(store_link(w, k2, recs_view(s.ents())));
+}
+
+// =====================================================================================================================
+// The bundle
+// =====================================================================================================================
+
+/// The budgeted chain's recovery: the state and the three stores, tied (`space_ok`), with the clock of the latest
+/// send (every record held was sent by it: `on_ack_sample`'s R4).
+pub struct RecSpaces {
+    rec: Recovery,
+    st_i: SentStore,
+    st_h: SentStore,
+    st_1: SentStore,
+    clock: Ghost<u64>,
+}
+
+impl RecSpaces {
+    pub closed spec fn view(&self) -> SpecRecovery {
+        self.rec.v()
+    }
+
+    /// Space `k`'s store.
+    pub closed spec fn store(&self, k: PacketKind) -> SentStore {
+        match k {
+            PacketKind::Initial => self.st_i,
+            PacketKind::Handshake => self.st_h,
+            PacketKind::OneRtt => self.st_1,
+        }
+    }
+
+    pub closed spec fn clock(&self) -> u64 {
+        self.clock@
+    }
+
+    pub closed spec fn wf(&self) -> bool {
+        &&& self.rec.wf_r()
+        &&& space_ok(self.rec.v(), self.st_i, PacketKind::Initial, self.clock@)
+        &&& space_ok(self.rec.v(), self.st_h, PacketKind::Handshake, self.clock@)
+        &&& space_ok(self.rec.v(), self.st_1, PacketKind::OneRtt, self.clock@)
+        &&& backlog_by(self.rec.v(), self.clock@)
+    }
+
+    pub proof fn lemma_wf(&self)
+        requires
+            self.wf(),
+        ensures
+            rec_inv(self.view()),
+            forall|k: PacketKind| #[trigger] self.store(k).wf(),
+            forall|k: PacketKind| store_link(self.view(), k, recs_view(#[trigger] self.store(k).ents())),
+            forall|k: PacketKind| (#[trigger] self.store(k)).t_last_spec() <= self.clock(),
+            backlog_by(self.view(), self.clock()),
+    {
+        self.rec.lemma_wf_r();
+        assert forall|k: PacketKind| #[trigger] self.store(k).wf() by {
+            match k {
+                PacketKind::Initial => {},
+                PacketKind::Handshake => {},
+                PacketKind::OneRtt => {},
+            }
+        }
+        assert forall|k: PacketKind| store_link(self.view(), k, recs_view(#[trigger] self.store(k).ents())) by {
+            match k {
+                PacketKind::Initial => {},
+                PacketKind::Handshake => {},
+                PacketKind::OneRtt => {},
+            }
+        }
+        assert forall|k: PacketKind| (#[trigger] self.store(k)).t_last_spec() <= self.clock() by {
+            match k {
+                PacketKind::Initial => {},
+                PacketKind::Handshake => {},
+                PacketKind::OneRtt => {},
+            }
+        }
+    }
+
+    /// The state of a new connection: one path slot, for the handshake path, and three empty stores.
+    pub fn new_b(first: PathId, Tracked(bud): Tracked<&mut Budget>) -> (r: RecSpaces)
+        requires
+            old(bud).n() >= x_rec(0),
+        ensures
+            r.wf(),
+            r.view() == rec_init(first),
+            forall|k: PacketKind| (#[trigger] r.store(k)).ents().len() == 0,
+            forall|k: PacketKind| (#[trigger] r.store(k)).next_pn_spec() == 0,
+            forall|k: PacketKind| (#[trigger] r.store(k)).largest_acked_spec() is None,
+            old(bud).n() - final(bud).n() <= x_rec(0),
+    {
+        let rec = Recovery::new(first, Tracked(bud));
+        let r = RecSpaces {
+            rec,
+            st_i: SentStore::new(),
+            st_h: SentStore::new(),
+            st_1: SentStore::new(),
+            clock: Ghost(0),
+        };
+        proof {
+            let v = r.rec.v();
+            assert(recs_view(Seq::<(u64, SentRecord)>::empty()) =~= Seq::<SpecRecord>::empty());
+            assert(r.st_i.ents() =~= Seq::<(u64, SentRecord)>::empty());
+            assert(r.st_h.ents() =~= Seq::<(u64, SentRecord)>::empty());
+            assert(r.st_1.ents() =~= Seq::<(u64, SentRecord)>::empty());
+            assert forall|k: PacketKind| #[trigger] bl_count(v, k) == 0 by {}
+            assert forall|k: PacketKind, q: PathId| #[trigger] bl_bytes(v, k, q) == 0 by {}
+            assert forall|k: PacketKind, q: PathId| #[trigger] sb(v, sp(k), q) == 0 by {
+                match k {
+                    PacketKind::Initial => {},
+                    PacketKind::Handshake => {},
+                    PacketKind::OneRtt => {},
+                }
+            }
+            r.st_i.lemma_wf();
+            r.st_h.lemma_wf();
+            r.st_1.lemma_wf();
+            assert forall|k: PacketKind| (#[trigger] r.store(k)).ents().len() == 0 by {
+                match k {
+                    PacketKind::Initial => {},
+                    PacketKind::Handshake => {},
+                    PacketKind::OneRtt => {},
+                }
+            }
+            assert forall|k: PacketKind| (#[trigger] r.store(k)).next_pn_spec() == 0 by {
+                match k {
+                    PacketKind::Initial => {},
+                    PacketKind::Handshake => {},
+                    PacketKind::OneRtt => {},
+                }
+            }
+            assert forall|k: PacketKind| (#[trigger] r.store(k)).largest_acked_spec() is None by {
+                match k {
+                    PacketKind::Initial => {},
+                    PacketKind::Handshake => {},
+                    PacketKind::OneRtt => {},
+                }
+            }
+            lemma_init_link(first, PacketKind::Initial);
+            lemma_init_link(first, PacketKind::Handshake);
+            lemma_init_link(first, PacketKind::OneRtt);
+        }
+        r
+    }
+
+    /// The stores other than `k` are those of `o`.
+    pub open spec fn others_same(&self, o: RecSpaces, k: PacketKind) -> bool {
+        forall|k2: PacketKind| sp(k2) != sp(k) ==> #[trigger] self.store(k2) == o.store(k2)
+    }
+
+    /// RFC 9000 §12.3: space `k`'s next packet number, as `SentStore::take_pn`.
+    pub fn take_pn(&mut self, k: PacketKind) -> (r: Option<u64>)
+        requires
+            old(self).wf(),
+        ensures
+            final(self).wf(),
+            final(self).view() == old(self).view(),
+            final(self).clock() == old(self).clock(),
+            final(self).others_same(*old(self), k),
+            (r is Some) == (old(self).store(k).next_pn_spec() < crate::codes::PN_MAX),
+            r matches Some(n) ==> {
+                &&& n == old(self).store(k).next_pn_spec()
+                &&& final(self).store(k).next_pn_spec() == n + 1
+                &&& final(self).store(k).issued() == old(self).store(k).issued().insert(n)
+                &&& forall|i: int| 0 <= i < final(self).store(k).ents().len() ==> (#[trigger] final(self).store(k).ents()[i]).0 < n
+            },
+            r is None ==> final(self).store(k).next_pn_spec() == old(self).store(k).next_pn_spec(),
+            r is None ==> final(self).store(k).issued() == old(self).store(k).issued(),
+            final(self).store(k).ents() == old(self).store(k).ents(),
+            final(self).store(k).largest_acked_spec() == old(self).store(k).largest_acked_spec(),
+            final(self).store(k).mark_next_spec() == old(self).store(k).mark_next_spec(),
+    {
+        proof {
+            self.lemma_wf();
+            self.store(k).lemma_wf();
+            assert forall|i: int| 0 <= i < self.store(k).ents().len() implies (#[trigger] self.store(k).ents()[i]).0 < self.store(k).next_pn_spec() by {
+                assert(ent_ok(self.store(k).ents()[i], self.store(k).next_pn_spec(), self.store(k).t_last_spec()));
+            }
+        }
+        let r = match k {
+            PacketKind::Initial => self.st_i.take_pn(),
+            PacketKind::Handshake => self.st_h.take_pn(),
+            PacketKind::OneRtt => self.st_1.take_pn(),
+        };
+        proof {
+            match k {
+                PacketKind::Initial => {},
+                PacketKind::Handshake => {},
+                PacketKind::OneRtt => {},
+            }
+        }
+        r
+    }
+
+    /// D4, D10: in-flight packet `p` of space `k` sent (`probe`: on a PTO, §7.5), with its packet number just taken.
+    pub fn on_sent_b(&mut self, k: PacketKind, p: SentRecord, probe: bool, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(self).clock() <= p.time,
+            p.pn + 1 == old(self).store(k).next_pn_spec(),
+            forall|i: int| 0 <= i < old(self).store(k).ents().len() ==> (#[trigger] old(self).store(k).ents()[i]).0 < p.pn,
+            p.rec_ok(),
+            p.size <= MAX_DATAGRAM,
+            old(self).view().cc.contains_key(p.path),
+            p.epoch <= old(self).view().cc[p.path].epoch,
+            old(self).view().records_total < MAX_RECORDS,
+            !probe ==> p.size <= send_room_spec(old(self).view(), p.path),
+            old(bud).n() >= c_st_sent() + x_rec(0),
+        ensures
+            final(self).wf(),
+            final(self).clock() == p.time,
+            final(self).others_same(*old(self), k),
+            rec_step_sent(old(self).view(), final(self).view(), k, p.pn, p.time, p.path, p.size, true, probe),
+            final(self).store(k).ents() == old(self).store(k).ents().push(
+                (p.pn, SentRecord { acked_before: old(self).store(k).mark_next_spec(), ..p }),
+            ),
+            final(self).store(k).next_pn_spec() == old(self).store(k).next_pn_spec(),
+            final(self).store(k).largest_acked_spec() == old(self).store(k).largest_acked_spec(),
+            old(bud).n() - final(bud).n() <= c_st_sent() + x_rec(0),
+    {
+        let ghost o = *self;
+        let ghost c = self.clock@;
+        let ghost t = p.time;
+        match k {
+            PacketKind::Initial => sent_w(&mut self.rec, &mut self.st_i, k, p, probe, Ghost(c), Tracked(bud)),
+            PacketKind::Handshake => sent_w(&mut self.rec, &mut self.st_h, k, p, probe, Ghost(c), Tracked(bud)),
+            PacketKind::OneRtt => sent_w(&mut self.rec, &mut self.st_1, k, p, probe, Ghost(c), Tracked(bud)),
+        }
+        self.clock = Ghost(t);
+        proof {
+            self.lemma_after(o, k, c, t);
+        }
+    }
+
+    /// The bundle's tie after a worker on space `k`: the others' ties carry over (their stores are untouched, the
+    /// clock only grew).
+    proof fn lemma_after(&self, o: RecSpaces, k: PacketKind, c: u64, t: u64)
+        requires
+            o.wf(),
+            o.clock@ == c,
+            c <= t,
+            self.clock@ == t,
+            self.rec.wf_r(),
+            space_ok(self.rec.v(), self.store(k), k, t),
+            backlog_by(self.rec.v(), t),
+            others_kept(o.rec.v(), self.rec.v(), k),
+            forall|k2: PacketKind| sp(k2) != sp(k) ==> #[trigger] self.store(k2) == o.store(k2),
+        ensures
+            self.wf(),
+            self.others_same(o, k),
+    {
+        assert forall|k2: PacketKind| sp(k2) != sp(k) implies space_ok(self.rec.v(), #[trigger] self.store(k2), k2, t) by {
+            assert(space_ok(o.rec.v(), o.store(k2), k2, c)) by {
+                match k2 {
+                    PacketKind::Initial => {},
+                    PacketKind::Handshake => {},
+                    PacketKind::OneRtt => {},
+                }
+            }
+            lemma_other_ok(o.rec.v(), self.rec.v(), k, k2, o.store(k2), c);
+        }
+        assert(space_ok(self.rec.v(), self.st_i, PacketKind::Initial, t)) by {
+            assert(self.store(PacketKind::Initial) == self.st_i);
+        }
+        assert(space_ok(self.rec.v(), self.st_h, PacketKind::Handshake, t)) by {
+            assert(self.store(PacketKind::Handshake) == self.st_h);
+        }
+        assert(space_ok(self.rec.v(), self.st_1, PacketKind::OneRtt, t)) by {
+            assert(self.store(PacketKind::OneRtt) == self.st_1);
+        }
+    }
+
+    /// D6, D10: an ACK range `[lo, hi]` of space `k` (below its next packet number): the records it acknowledges move
+    /// to the backlog as one batch in O(log n), processed by `pump_b`.
+    pub fn on_ack_range_b(&mut self, k: PacketKind, lo: u64, hi: u64, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            lo <= hi,
+            hi < old(self).store(k).next_pn_spec(),
+            old(bud).n() >= c_st_range() + x_rec(0),
+        ensures
+            final(self).wf(),
+            final(self).clock() == old(self).clock(),
+            final(self).others_same(*old(self), k),
+            final(self).store(k).next_pn_spec() == old(self).store(k).next_pn_spec(),
+            final(self).store(k).issued() == old(self).store(k).issued(),
+            final(self).store(k).largest_acked_spec() == old(self).store(k).largest_acked_spec(),
+            exists|i: int, j: int|
+                {
+                    &&& range_cut(old(self).store(k).ents(), lo, hi, i, j)
+                    &&& final(self).store(k).ents() == old(self).store(k).ents().subrange(0, i) + mark_first(
+                        old(self).store(k).ents().subrange(j, old(self).store(k).ents().len() as int),
+                    )
+                    &&& if i < j {
+                        rec_step_push(old(self).view(), final(self).view(), k, false, recs_view(old(self).store(k).ents().subrange(i, j)))
+                    } else {
+                        final(self).view() == old(self).view()
+                    }
+                },
+            old(bud).n() - final(bud).n() <= c_st_range() + x_rec(0),
+    {
+        let ghost o = *self;
+        let ghost c = self.clock@;
+        proof {
+            self.lemma_wf();
+        }
+        match k {
+            PacketKind::Initial => range_w(&mut self.rec, &mut self.st_i, k, lo, hi, Ghost(c), Tracked(bud)),
+            PacketKind::Handshake => range_w(&mut self.rec, &mut self.st_h, k, lo, hi, Ghost(c), Tracked(bud)),
+            PacketKind::OneRtt => range_w(&mut self.rec, &mut self.st_1, k, lo, hi, Ghost(c), Tracked(bud)),
+        }
+        proof {
+            self.lemma_after(o, k, c, c);
+        }
+    }
+
+    //= https://www.rfc-editor.org/rfc/rfc9002#section-6.1
+    //# A packet is declared lost if it meets all of the following
+    //# conditions:
+    /// D6: the loss pass of space `k` at `now` with time threshold `delay` (its largest acknowledged known): the lost
+    /// prefix moves to the backlog as one batch in O(log n), declared lost when `pump_b` reaches it (D18).
+    pub fn on_lost_b(&mut self, k: PacketKind, now: u64, delay: u64, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(self).store(k).largest_acked_spec() is Some,
+            old(bud).n() >= c_st_lost() + x_rec(0),
+        ensures
+            final(self).wf(),
+            final(self).clock() == old(self).clock(),
+            final(self).others_same(*old(self), k),
+            final(self).store(k).next_pn_spec() == old(self).store(k).next_pn_spec(),
+            final(self).store(k).issued() == old(self).store(k).issued(),
+            final(self).store(k).largest_acked_spec() == old(self).store(k).largest_acked_spec(),
+            final(self).store(k).mark_next_spec() == old(self).store(k).mark_next_spec(),
+            exists|n: int|
+                {
+                    &&& #[trigger] lost_cut(old(self).store(k).ents(), old(self).store(k).largest_acked_spec()->0, now, delay, n)
+                    &&& final(self).store(k).ents() == old(self).store(k).ents().skip(n)
+                    &&& if n > 0 {
+                        rec_step_push(old(self).view(), final(self).view(), k, true, recs_view(old(self).store(k).ents().take(n)))
+                    } else {
+                        final(self).view() == old(self).view()
+                    }
+                },
+            old(bud).n() - final(bud).n() <= c_st_lost() + x_rec(0),
+    {
+        let ghost o = *self;
+        let ghost c = self.clock@;
+        proof {
+            self.lemma_wf();
+        }
+        match k {
+            PacketKind::Initial => lost_w(&mut self.rec, &mut self.st_i, k, now, delay, Ghost(c), Tracked(bud)),
+            PacketKind::Handshake => lost_w(&mut self.rec, &mut self.st_h, k, now, delay, Ghost(c), Tracked(bud)),
+            PacketKind::OneRtt => lost_w(&mut self.rec, &mut self.st_1, k, now, delay, Ghost(c), Tracked(bud)),
+        }
+        proof {
+            self.lemma_after(o, k, c, c);
+        }
+    }
+
+    /// D11 (RFC 9002 §6.4): space `k`'s keys discarded, once: its store moves to the teardown in O(1).
+    pub fn discard_b(&mut self, k: PacketKind, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            !(k is OneRtt),
+            old(self).view().space_gen[sp(k)] == 0,
+            old(bud).n() >= x_rec(0),
+        ensures
+            final(self).wf(),
+            final(self).clock() == old(self).clock(),
+            final(self).others_same(*old(self), k),
+            rec_step_discard(old(self).view(), final(self).view(), k, old(self).store(k).ents().len()),
+            final(self).store(k).ents().len() == 0,
+            final(self).store(k).next_pn_spec() == old(self).store(k).next_pn_spec(),
+            final(self).store(k).issued() == old(self).store(k).issued(),
+            final(self).store(k).largest_acked_spec() == old(self).store(k).largest_acked_spec(),
+            old(bud).n() - final(bud).n() <= x_rec(0),
+    {
+        let ghost o = *self;
+        let ghost c = self.clock@;
+        proof {
+            self.lemma_wf();
+        }
+        match k {
+            PacketKind::Initial => discard_w(&mut self.rec, &mut self.st_i, k, Ghost(c), Tracked(bud)),
+            PacketKind::Handshake => discard_w(&mut self.rec, &mut self.st_h, k, Ghost(c), Tracked(bud)),
+            PacketKind::OneRtt => {
+                proof {
+                    assert(false);
+                }
+            },
+        }
+        proof {
+            self.lemma_after(o, k, c, c);
+        }
+    }
+
+    /// D18: one step of the backlog at `now`: the record it processed (acknowledged `false`, lost `true`), whose frames
+    /// the connection reports. Every store's tie holds after.
+    pub fn pump_b(&mut self, mad: u64, now: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<(bool, SentRecord)>)
+        requires
+            old(self).wf(),
+            old(bud).n() >= x_rec(2),
+        ensures
+            final(self).wf(),
+            final(self).clock() == old(self).clock(),
+            forall|k: PacketKind| #[trigger] final(self).store(k) == old(self).store(k),
+            rec_step_pump(old(self).view(), final(self).view(), mad, now),
+            match (r, pump_report(old(self).view())) {
+                (None, None) => true,
+                (Some((l, p)), Some((l2, rec))) => l == l2 && rec_matches(p, rec) && p.rec_ok(),
+                _ => false,
+            },
+            rec_has_backlog(old(self).view()) ==> rec_measure(final(self).view()) < rec_measure(old(self).view()),
+            old(bud).n() - final(bud).n() <= x_rec(2),
+    {
+        let ghost v = self.rec.v();
+        proof {
+            self.lemma_wf();
+        }
+        let r = self.rec.pump_step(mad, now, Tracked(bud));
+        proof {
+            lemma_pump_link(v, self.rec.v(), mad, now);
+            assert(store_link(self.rec.v(), PacketKind::Initial, recs_view(self.st_i.ents())));
+            assert(store_link(self.rec.v(), PacketKind::Handshake, recs_view(self.st_h.ents())));
+            assert(store_link(self.rec.v(), PacketKind::OneRtt, recs_view(self.st_1.ents())));
+        }
+        r
+    }
+
+    /// D5: an RTT sample of space `k` on path `q` at `now` (no earlier than every send).
+    pub fn on_sample_b(
+        &mut self,
+        k: PacketKind,
+        q: PathId,
+        latest: u64,
+        ack_delay: u64,
+        mad: u64,
+        now: u64,
+        Tracked(bud): Tracked<&mut Budget>,
+    )
+        requires
+            old(self).wf(),
+            old(self).view().rtt.contains_key(q),
+            old(self).clock() <= now,
+            old(bud).n() >= x_rec(0),
+        ensures
+            final(self).wf(),
+            final(self).clock() == old(self).clock(),
+            forall|k2: PacketKind| #[trigger] final(self).store(k2) == old(self).store(k2),
+            rec_step_sample(old(self).view(), final(self).view(), k, q, latest, ack_delay, mad, now),
+            old(bud).n() - final(bud).n() <= x_rec(0),
+    {
+        let ghost v = self.rec.v();
+        proof {
+            self.lemma_wf();
+            lemma_sample_req(v, q, self.clock@, now);
+        }
+        self.rec.on_ack_sample(k, q, latest, ack_delay, mad, now, Tracked(bud));
+        proof {
+            let w = self.rec.v();
+            assert(acct_kept(v, w));
+            lemma_acct_kept(v, w, PacketKind::Initial, recs_view(self.st_i.ents()), self.clock@);
+            lemma_acct_kept(v, w, PacketKind::Handshake, recs_view(self.st_h.ents()), self.clock@);
+            lemma_acct_kept(v, w, PacketKind::OneRtt, recs_view(self.st_1.ents()), self.clock@);
+        }
+    }
+
+    //= https://www.rfc-editor.org/rfc/rfc9002#section-6.2
+    //# A PTO timer expiration event does not indicate packet loss and MUST
+    //# NOT cause prior unacknowledged packets to be marked as lost.
+    /// D7: space `k`'s PTO fired (`others[j]`: space `j` owes a probe too): the backoff doubles and probes are owed
+    /// (§6.2.1, §6.2.4); no record changes, so the call has no term per record in flight.
+    pub fn on_pto_fired_b(&mut self, k: PacketKind, others: [bool; 3], Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(bud).n() >= x_rec(0),
+        ensures
+            final(self).wf(),
+            final(self).clock() == old(self).clock(),
+            forall|k2: PacketKind| #[trigger] final(self).store(k2) == old(self).store(k2),
+            rec_step_pto_fired(old(self).view(), final(self).view(), k, others@),
+            old(bud).n() - final(bud).n() <= x_rec(0),
+    {
+        let ghost v = self.rec.v();
+        proof {
+            self.lemma_wf();
+        }
+        self.rec.on_pto_fired(k, others, Tracked(bud));
+        proof {
+            let w = self.rec.v();
+            assert(acct_kept(v, w));
+            lemma_acct_kept(v, w, PacketKind::Initial, recs_view(self.st_i.ents()), self.clock@);
+            lemma_acct_kept(v, w, PacketKind::Handshake, recs_view(self.st_h.ents()), self.clock@);
+            lemma_acct_kept(v, w, PacketKind::OneRtt, recs_view(self.st_1.ents()), self.clock@);
+        }
+    }
+
+    //= https://www.rfc-editor.org/rfc/rfc9002#section-6.1.2
+    //# If packets sent prior to the largest acknowledged packet cannot yet
+    //# be declared lost, then a timer SHOULD be set for the remaining time.
+    /// D6: space `k`'s loss time set from its store (after `on_lost_b`), in O(log n).
+    pub fn loss_time_b(&mut self, k: PacketKind, delay: u64, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(bud).n() >= c_st_first() + x_rec(0),
+        ensures
+            final(self).wf(),
+            final(self).clock() == old(self).clock(),
+            forall|k2: PacketKind| #[trigger] final(self).store(k2) == old(self).store(k2),
+            rec_step_loss_time(old(self).view(), final(self).view(), k, loss_time_of(old(self).store(k), delay)),
+            old(bud).n() - final(bud).n() <= c_st_first() + x_rec(0),
+    {
+        let ghost v = self.rec.v();
+        proof {
+            self.lemma_wf();
+        }
+        let (f, la) = match k {
+            PacketKind::Initial => (self.st_i.first_b(Tracked(bud)), self.st_i.largest_acked()),
+            PacketKind::Handshake => (self.st_h.first_b(Tracked(bud)), self.st_h.largest_acked()),
+            PacketKind::OneRtt => (self.st_1.first_b(Tracked(bud)), self.st_1.largest_acked()),
+        };
+        let t = match (f, la) {
+            (Some((pn, time)), Some(l)) => if pn < l {
+                Some(if time > u64::MAX - delay { u64::MAX } else { time + delay })
+            } else {
+                None
+            },
+            _ => None,
+        };
+        proof {
+            assert(t == loss_time_of(self.store(k), delay)) by {
+                match k {
+                    PacketKind::Initial => {},
+                    PacketKind::Handshake => {},
+                    PacketKind::OneRtt => {},
+                }
+            }
+        }
+        self.rec.set_loss_time(k, t, Tracked(bud));
+        proof {
+            let w = self.rec.v();
+            assert(acct_kept(v, w));
+            lemma_acct_kept(v, w, PacketKind::Initial, recs_view(self.st_i.ents()), self.clock@);
+            lemma_acct_kept(v, w, PacketKind::Handshake, recs_view(self.st_h.ents()), self.clock@);
+            lemma_acct_kept(v, w, PacketKind::OneRtt, recs_view(self.st_1.ents()), self.clock@);
+        }
+    }
+
+    /// The recovery state, for its `&self` queries (`send_room`, `probe_ok`, `loss_delay`, `pto_period`,
+    /// `has_backlog`).
+    pub fn rec(&self) -> (r: &Recovery)
+        ensures
+            r.v() == self.view(),
+            self.wf() ==> r.wf_r(),
+    {
+        &self.rec
+    }
+}
+
+} // verus!

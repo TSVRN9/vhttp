@@ -729,8 +729,9 @@ pub open spec fn conn_sat(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_pee
 
 /// `ConnApi`'s satisfiability witness (§7.3). An exec fn, because the view's components (`Lifecycle`, `Paths`,
 /// `CryptoStream`, ...) are built by their own constructors, whose ensures are the only way to know their values; it is
-/// never called, and it is compiled only under Verus (`verus_keep_ghost`), so no build ships it. Every constructor it
-/// calls is total and terminating, so its ensures is reached: the view it returns exists.
+/// never called; it is compiled only with `verus_keep_ghost` (Verus, and the shipped build, which dumps its MIR). Every constructor it
+/// calls is total and terminating, so its ensures is reached: the view it returns exists. It holds no
+/// `[T; 0]` local (scripts/ct-zarr.py reads the shipped dump).
 #[cfg(verus_keep_ghost)]
 pub fn sat_ConnApi() -> (r: (Ghost<SpecConn>, Ghost<SpecConn>, TransportParams, TransportParams))
     ensures
@@ -738,8 +739,8 @@ pub fn sat_ConnApi() -> (r: (Ghost<SpecConn>, Ghost<SpecConn>, TransportParams, 
 {
     let paths = Paths::new(0);
     let mut lc = Lifecycle::new();
-    let reason: [u8; 0] = [];
-    lc.enter_closing(0, 1, false, 0, &reason);
+    let reason: Vec<u8> = Vec::new();
+    lc.enter_closing(0, 1, false, 0, reason.as_slice());
     let mut lc_closed = Lifecycle::new();
     lc_closed.close_silently();
     let idle = IdleTimer::new(0);
@@ -756,10 +757,11 @@ pub fn sat_ConnApi() -> (r: (Ghost<SpecConn>, Ghost<SpecConn>, TransportParams, 
     let ctx_i = SendStream::new(0);
     let ctx_h = SendStream::new(0);
     let local_cids = LocalCids::new([0u8; 8], [0u8; 16]);
-    let scid: [u8; 0] = [];
-    let peer_cids = PeerCids::new(&scid);
+    let scid_v: Vec<u8> = Vec::new();
+    let scid = scid_v.as_slice();
+    let peer_cids = PeerCids::new(scid);
     let dcid = [0u8; 8];
-    let ids = match from_first(PacketKind::Initial, &dcid, &scid, [0u8; 8]) {
+    let ids = match from_first(PacketKind::Initial, &dcid, scid, [0u8; 8]) {
         Some(h) => h,
         None => vstd::pervasive::unreached(),
     };

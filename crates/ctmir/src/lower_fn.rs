@@ -962,6 +962,12 @@ pub fn closure_order(m: &MirCrate, pol: &Policy, j0: usize) -> (r: Vec<usize>)
     order
 }
 
+fn x_ends_brace(s: &[u8]) -> (r: bool)
+    ensures r == ends_brace(s@),
+{
+    s.len() > 0 && s[s.len() - 1] == b'}'
+}
+
 fn x_has_lt(s: &Vec<u8>) -> (r: bool)
     ensures r == has_lt(s@),
 {
@@ -1014,7 +1020,7 @@ fn may_be(m: &MirCrate, k: usize, root: &[u8]) -> (r: (bool, Option<usize>))
             },
             None => (false, None),
         },
-        None => (bytes_eq(it.name.as_slice(), root) || x_has_lt(&it.name), None),
+        None => (bytes_eq(it.name.as_slice(), root) || (x_has_lt(&it.name) && !(x_ends_brace(it.name.as_slice()) && !x_ends_brace(root))), None),
     }
 }
 

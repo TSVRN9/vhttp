@@ -422,6 +422,7 @@ fn ghash_padded(
 }
 
 // SP 800-38D §6.5, §7.1 step 2: the counter block nonce || [c]_32.
+#[ct::secret(nonce)] #[ct::public(c)]
 fn ctr_block(nonce: &[u8], c: u32) -> (r: [u8; 16])
     requires
         nonce@.len() == 12,
@@ -487,7 +488,7 @@ proof fn lemma_inc32(nonce: Seq<u8>, c: u32)
 
 // SP 800-38D §7.1 step 2: J0 = nonce || [1]_32, and the first payload counter block is
 // nonce || [2]_32.
-proof fn lemma_j0(nonce: Seq<u8>)
+pub(crate) proof fn lemma_j0(nonce: Seq<u8>)
     requires
         nonce.len() == 12,
     ensures
@@ -570,8 +571,8 @@ proof fn lemma_gctr_write_step(
 }
 
 // SP 800-38D §6.5 GCTR from counter block nonce || [c0]_32, written over out[0..x.len()].
-#[ct::secret(rk, x, out)] #[ct::public(nonce, c0)]
-fn gctr_write(
+#[ct::secret(rk, nonce, x, out)] #[ct::public(c0)]
+pub(crate) fn gctr_write(
     rk: &[u8; 176],
     Ghost(key): Ghost<Seq<u8>>,
     nonce: &[u8],
@@ -757,8 +758,8 @@ proof fn lemma_tag_gctr(key: Seq<u8>, nonce: Seq<u8>, y: u128, yb: Seq<u8>, ks: 
 }
 
 // SP 800-38D §7.1 steps 1, 2, 5, 6: the tag GCTR_K(J0, GHASH_H(A || 0^v || C || 0^u || lengths)).
-#[ct::secret(rk, c)] #[ct::public(nonce, aad)]
-fn gcm_tag_exec(
+#[ct::secret(rk, nonce, aad, c)]
+pub(crate) fn gcm_tag_exec(
     rk: &[u8; 176],
     Ghost(key): Ghost<Seq<u8>>,
     nonce: &[u8],
@@ -859,6 +860,46 @@ proof fn bv_ctacc(acc: u8, a: u8, b: u8) by (bit_vector)
 {
 }
 
+/// SP 800-38D §7.2 step 8: whether the 16 bytes of `ct` at `n` differ from the tag `t`, all 16 compared, no early
+/// exit. The one tag compare of every GCM open in this crate.
+#[ct::secret(t, ct)] #[ct::public(n)]
+pub(crate) fn tag_ne(t: &[u8; 16], ct: &[u8], n: usize) -> (r: bool)
+    requires
+        n + 16 <= ct@.len(),
+    ensures
+        r == (ct@.subrange(n as int, n + 16) != t@),
+{
+    let mut diff: u8 = 0;
+    let mut i: usize = 0;
+    while i < 16
+        invariant
+            n + 16 <= ct.len(),
+            i <= 16,
+            (diff == 0) == (ct@.subrange(n as int, n + i) =~= t@.take(i as int)),
+        decreases 16 - i,
+    {
+        proof {
+            bv_ctacc(diff, ct@[n + i], t@[i as int]);
+            let s0 = ct@.subrange(n as int, n + i);
+            let t0 = t@.take(i as int);
+            let s1 = ct@.subrange(n as int, n + i + 1);
+            let t1 = t@.take(i + 1);
+            assert(s1 =~= s0.push(ct@[n + i]));
+            assert(t1 =~= t0.push(t@[i as int]));
+            if s1 =~= t1 {
+                assert(s1.drop_last() =~= t1.drop_last());
+                assert(s1[i as int] == t1[i as int]);
+            }
+        }
+        diff = diff | (ct[n + i] ^ t[i]);
+        i += 1;
+    }
+    assert(t@.take(16) =~= t@);
+    // ponytail: the only branch on tag bytes; it reveals only accept/reject, which the caller
+    // learns anyway
+    crate::ct::declassify(diff != 0)
+}
+
 // aes128_gcm_seal's buffer: C written over its first |C| octets, then T at |C|, makes exactly C || T.
 proof fn lemma_seal_layout(c: Seq<u8>, z: Seq<u8>, o1: Seq<u8>, t: Seq<u8>, o2: Seq<u8>)
     requires
@@ -941,37 +982,8 @@ pub fn aes128_gcm_open(key: &[u8], nonce: &[u8], aad: &[u8], ct: &[u8]) -> (r: O
     // SP 800-38D §7.2 steps 2, 3, 5-7: T' over A and C.
     let t = gcm_tag_exec(&rk, Ghost(key@), nonce, aad, c);
     assert(t@ == gcm_tag(key@, nonce@, aad@, ct@.subrange(0, ct.len() - 16)));
-    // SP 800-38D §7.2 step 8: compare T with T', all 16 bytes, no early exit.
-    let mut diff: u8 = 0;
-    let mut i: usize = 0;
-    while i < 16
-        invariant
-            n + 16 == ct.len(),
-            i <= 16,
-            (diff == 0) == (ct@.subrange(n as int, n + i) =~= t@.take(i as int)),
-        decreases 16 - i,
-    {
-        proof {
-            bv_ctacc(diff, ct@[n + i], t@[i as int]);
-            let s0 = ct@.subrange(n as int, n + i);
-            let t0 = t@.take(i as int);
-            let s1 = ct@.subrange(n as int, n + i + 1);
-            let t1 = t@.take(i + 1);
-            assert(s1 =~= s0.push(ct@[n + i]));
-            assert(t1 =~= t0.push(t@[i as int]));
-            if s1 =~= t1 {
-                assert(s1.drop_last() =~= t1.drop_last());
-                assert(s1[i as int] == t1[i as int]);
-            }
-        }
-        diff = diff | (ct[n + i] ^ t[i]);
-        i += 1;
-    }
-    assert(t@.take(16) =~= t@);
-    assert((diff == 0) == (ct@.subrange(ct.len() - 16, ct.len() as int) == t@));
-    // ponytail: the only branch on tag bytes; it reveals only accept/reject, which the caller
-    // learns anyway
-    if crate::ct::declassify(diff != 0) {
+    // SP 800-38D §7.2 step 8: compare T with T'.
+    if tag_ne(&t, ct, n) {
         return None;
     }
     // SP 800-38D §7.2 step 4: P = GCTR_K(inc32(J0), C), only after the tag matched.

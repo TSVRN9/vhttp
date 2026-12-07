@@ -522,6 +522,26 @@ pub mod fx {
         }
     }
 
+    // A closure in an inherent impl's fn, the impl in another module than its type (as quic's conn/ submodules are):
+    // the closure's item has no instance (the fn's own instance calls it), its name holds `::<impl ..>` and ends in its
+    // `{closure#0}` segment. It cannot be a root whose key does not end in `}` (rel.rs `item_may_be`), so every root
+    // keeps its one candidate (before, every root of such a crate was ambiguous: docs/rca/).
+    pub struct Cl(pub u8);
+
+    mod cl_impl {
+        impl super::Cl {
+            pub fn get(&self) -> u8 {
+                let f = |y: u8| y ^ 1;
+                f(self.0)
+            }
+        }
+    }
+
+    #[ct::public(x)]
+    pub fn pos_root_beside_impl_closure(x: u8) -> u8 {
+        x ^ 1
+    }
+
     pub struct Zst;
 
     impl Zst {

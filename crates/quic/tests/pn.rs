@@ -5,6 +5,11 @@ use quic::pn::*;
 fn a2_encode() {
     assert_eq!(pn_encode_len(0xac5c02, Some(0xabe8b3)), Some(2));
     assert_eq!(pn_encode_len(0xace8fe, Some(0xabe8b3)), Some(3));
+    // pn_len_sel's selftest vectors (tools/ct-driver/selftest.txt)
+    assert_eq!(pn_len_sel(0xac5c02, Some(0xabe8b3)), 2);
+    assert_eq!(pn_len_sel(0xace8fe, Some(0xabe8b3)), 3);
+    assert_eq!(pn_len_sel(1 << 31, Some(0)), 0);
+    assert_eq!(pn_len_sel(256, None), 2);
 }
 
 #[test]

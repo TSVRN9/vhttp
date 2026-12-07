@@ -1,5 +1,5 @@
-# Parser-only lines (8b), loaded after manifest.txt by the parser runs of scripts/ct-check.sh
-# only, so crypto's runs never see them.
+# Lines loaded after manifest.txt by the parser runs (8b) and the glue runs (9t3) of scripts/ct-check.sh only, so
+# crypto's runs never see them.
 # Parser crates (8b cost targets: wire, h3, quic). Their bodies reach wire's and vest_lib's;
 # the shipped build compiles wire with -Zalways-encode-mir (.cargo/shipped.toml) so its bodies are dumped, and
 # vest_lib's come from rustc's cross-crate encoding.
@@ -9,3 +9,24 @@ translate-crate byteq
 translate-crate vest_lib
 # vest_lib's Ghost fallback returns a ghost value: a call that returns () and does nothing.
 ghost vest_lib::prelude::Ghost::assume_new_fallback
+# CT roots outside crypto (9t3): tls's Finished compare and key-schedule glue, quictls's packet keys, quic's packet
+# protection (RFC 9001 §9.5) and reset-token compares (RFC 9000 §10.3.1). scripts/ct-check.sh checks each crate's
+# roots in a run of its own (ct-lib.sh roots_for), with the label lines of the crates it calls (ct-lib.sh ct_labels);
+# crypto and tls are built with -Zalways-encode-mir (.cargo/shipped.toml) so their bodies are dumped.
+translate-crate crypto
+translate-crate tls
+root tls::hs_exec::ct_eq32
+root tls::hkdf_label::hkdf_expand_label
+root tls::hkdf_label::derive_secret
+root tls::schedule::handshake_secrets
+root tls::schedule::master_secret
+root tls::schedule::app_secrets
+root tls::schedule::finished_key
+root tls::schedule::verify_data
+root quictls::keys::packet_keys
+root quictls::keys::initial_keys
+root quic::pkt_ct::seal_ct
+root quic::pkt_ct::open_ct
+root quic::pn::pn_len_sel
+root quic::cid::reset_scan
+root quic::route::ct_eq_token

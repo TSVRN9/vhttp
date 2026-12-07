@@ -774,7 +774,7 @@ expect_fail "rlimit-seeds: an empty seed log" "seed 1: 0 verification-results ob
 # fixture (seed 1's perturbed); a non-zero exit under one seed fails the gate after every seed is read.
 rsd=$tmp/rsd
 mkdir -p "$rsd/scripts" "$rsd/tools" "$rsd/crates/h3/src" "$rsd/bin"
-cp "$root/scripts/rlimit-seeds.sh" "$rsd/scripts/"; cp "$root/tools/rlseeds.py" "$root/tools/verus-pin.txt" "$rsd/tools/"
+cp "$root/scripts/rlimit-seeds.sh" "$root/scripts/verus-features.sh" "$rsd/scripts/"; cp "$root/tools/rlseeds.py" "$root/tools/verus-pin.txt" "$rsd/tools/"; printf '# fixture: no features\n' > "$rsd/tools/verus-features.txt"
 : > "$rsd/tools/rlimit-ceilings.txt"
 cp "$tmp/rs-base.json" "$rsd/fixture.json"
 cat > "$rsd/bin/cargo" <<'STUB'
@@ -820,7 +820,7 @@ expect_fail "clean-tree: tree dirtied during the run" "clean-tree: tree dirty (1
 # verify.sh's first steps (before any Verus step): a dirty tree, a Cargo.lock cargo would rewrite, cargo not on PATH.
 vrepo() {  # vrepo <dir>: scripts, the pin and a one-crate workspace with its lock, committed
     rm -rf "${tmp:?}/$1"; mkdir -p "$tmp/$1/tools" "$tmp/$1/src"
-    cp -r "$root/scripts" "$tmp/$1/scripts"; cp "$root/tools/verus-pin.txt" "$tmp/$1/tools/"
+    cp -r "$root/scripts" "$tmp/$1/scripts"; cp "$root/tools/verus-pin.txt" "$tmp/$1/tools/"; printf '# fixture: no features\n' > "$tmp/$1/tools/verus-features.txt"
     printf '[package]\nname = "d"\nversion = "0.1.0"\nedition = "2021"\n' > "$tmp/$1/Cargo.toml"; : > "$tmp/$1/src/lib.rs"
     (cd "$tmp/$1" && cargo metadata --format-version 1 > /dev/null 2>&1) || die "vrepo: cargo metadata failed on the fixture"
     git -C "$tmp/$1" init -q -b main; git -C "$tmp/$1" add -A; gitc "$1" commit -qm base
@@ -838,7 +838,7 @@ expect_fail "verify.sh: cargo not on PATH" "verify.sh: cargo metadata --locked f
 # a listed fn above its value; a raised value and a new line against history; a quic line; a stale line; a missing file; server or os with verus!.
 rcrepo() {  # rcrepo <dir>: scripts, rl.py, the ceilings fixture and server and os src, one commit on main, then branch feat
     rm -rf "${tmp:?}/$1"; mkdir -p "$tmp/$1/tools"
-    cp -r "$root/scripts" "$tmp/$1/scripts"; cp "$root/tools/rl.py" "$root/tools/ratchet_walk.py" "$tmp/$1/tools/"
+    cp -r "$root/scripts" "$tmp/$1/scripts"; cp "$root/tools/rl.py" "$root/tools/ratchet_walk.py" "$tmp/$1/tools/"; printf '# fixture: no features\n' > "$tmp/$1/tools/verus-features.txt"
     cp -r "$fx/rlimit/ceilings/crates" "$fx/rlimit/ceilings/logs" "$tmp/$1/"; cp "$fx/rlimit/ceilings/tools/rlimit-ceilings.txt" "$tmp/$1/tools/"
     git -C "$tmp/$1" init -q -b main
     git -C "$tmp/$1" add -A
@@ -1273,7 +1273,7 @@ pin_v=$(sed -n 's/^version //p' "$root/tools/verus-pin.txt"); pin_c=$(sed -n 's/
 export MUTANTS_TARGET_DIR="${MUTANTS_DEMO_TARGET:-$root/target/mutants-demo}"
 mrepo() {  # mrepo <dir>: scripts, tools/mutants.py and the fixture, one commit on main, then branch feat
     rm -rf "${tmp:?}/$1"; mkdir -p "$tmp/$1/tools"
-    cp -r "$root/scripts" "$tmp/$1/scripts"; cp "$root/tools/mutants.py" "$root/tools/acceptance.py" "$root/tools/verus-pin.txt" "$tmp/$1/tools/"
+    cp -r "$root/scripts" "$tmp/$1/scripts"; cp "$root/tools/mutants.py" "$root/tools/acceptance.py" "$root/tools/verus-pin.txt" "$tmp/$1/tools/"; printf '# fixture: no features\n' > "$tmp/$1/tools/verus-features.txt"
     cp -r "$fx/mutants/Cargo.toml" "$fx/mutants/Cargo.lock" "$fx/mutants/crates" "$root/rust-toolchain.toml" "$tmp/$1/"
     cp -r "$fx/mutants/tools/mutants.tsv" "$fx/mutants/tools/mutants-changes.txt" "$fx/mutants/tools/mutants" "$tmp/$1/tools/"
     cp "$fx/acceptance/crates/demo/src/lib.rs" "$tmp/$1/crates/demo/src/acc.rs"
@@ -1477,7 +1477,7 @@ nc=$tmp/nc
 rm -rf "$nc"; mkdir -p "$nc/tools"
 cp -r "$root/scripts" "$nc/scripts"; cp "$root/tools/quick.py" "$root/tools/rl.py" "$root/tools/rlseeds.py" "$root/tools/ratchet_walk.py" "$root/tools/verus-pin.txt" \
     "$nc/tools/"
-: > "$nc/tools/rlimit-ceilings.txt"
+: > "$nc/tools/rlimit-ceilings.txt"; printf '# fixture: no features\n' > "$nc/tools/verus-features.txt"
 cp "$fx/mutants/Cargo.lock" "$root/rust-toolchain.toml" "$nc/"
 printf '[workspace]\nmembers = ["crates/*"]\nresolver = "2"\n' > "$nc/Cargo.toml"
 for c in wire byteq crypto ctcore ctmir h3 tls quic quictls shell server os; do
@@ -1522,7 +1522,7 @@ nowt mnc "mutants run: assume(false)"
 # invariant kinds are kills; a dependency patch that breaks dep's own proof is refused, though top's fn fails on it too.
 mdrepo() {  # mdrepo <dir>: as mrepo, with the mutants-dep fixture
     rm -rf "${tmp:?}/$1"; mkdir -p "$tmp/$1/tools"
-    cp -r "$root/scripts" "$tmp/$1/scripts"; cp "$root/tools/mutants.py" "$root/tools/acceptance.py" "$root/tools/verus-pin.txt" "$tmp/$1/tools/"
+    cp -r "$root/scripts" "$tmp/$1/scripts"; cp "$root/tools/mutants.py" "$root/tools/acceptance.py" "$root/tools/verus-pin.txt" "$tmp/$1/tools/"; printf '# fixture: no features\n' > "$tmp/$1/tools/verus-features.txt"
     cp -r "$fx/mutants-dep/Cargo.toml" "$fx/mutants-dep/Cargo.lock" "$fx/mutants-dep/crates" "$root/rust-toolchain.toml" "$tmp/$1/"
     cp -r "$fx/mutants-dep/tools/mutants.tsv" "$fx/mutants-dep/tools/mutants-changes.txt" "$fx/mutants-dep/tools/mutants" "$tmp/$1/tools/"
     printf '/.worktrees/\n/target/\n' > "$tmp/$1/.gitignore"
@@ -1816,8 +1816,8 @@ expect_fail "ct-binary: --digests without a file" "usage: ct-binary.sh" "$root/s
 # ct-structure (scripts/ct-structure.sh DIR: ct-binary's structural rules), each on a fresh copy of the real build's split
 # dump that the cb pass above left in target/ct-binary/ct-binary: a planted branch, cmov, setcc, loop and indirect jmp in
 # pow_step_ct (straight); select_n inlined into pow_step_ct (calls, callers); a second select_n caller and a second
-# pow_step_ct caller (callers); a dead clone's ninth pow_step_ct call in the signer (calls eq); scalar_in_range inlined
-# into p256_ecdh (calls ge); a jcc between the signer's pow_step_ct calls, one between the byte load and the first call,
+# pow_step_ct caller (callers); a dead clone's ninth pow_step_ct call in rsasp1, the exponent loop's fn (calls eq); scalar_in_range inlined
+# into p256_ecdh (calls ge); a jcc between rsasp1's pow_step_ct calls, one between the byte load and the first call,
 # no byte load, and no such call at all (nojcc-between); ct_mask's body changed (body); scalar_in_range defined twice
 # (out); an unknown rule kind; no dump dir.
 cs() { "$root/scripts/ct-structure.sh" "$tmp/cs"; }
@@ -1843,40 +1843,41 @@ expect_fail "ct-structure: select_n inlined into pow_step_ct" "crypto::rsa::pow_
 expect_fail "ct-structure: select_n inlined into pow_step_ct (callers)" "the fns calling crypto::bignum::select_n are { }" cs
 csfresh; grep '_6crypto6bignum8select_n-0x4$' "$(csfn crypto::rsa::pow_step_ct)" >> "$(csfn crypto::bignum::cond_sub)"
 expect_fail "ct-structure: a second select_n caller" "the fns calling crypto::bignum::select_n are { crypto::bignum::cond_sub crypto::rsa::pow_step_ct }" cs
-csfresh; grep -m1 '_6crypto3rsa11pow_step_ct-0x4$' "$(csfn crypto::rsa::rsa_pss_sha256_sign)" >> "$(csfn crypto::bignum::cond_sub)"
-expect_fail "ct-structure: a second pow_step_ct caller" "the fns calling crypto::rsa::pow_step_ct are { crypto::bignum::cond_sub crypto::rsa::rsa_pss_sha256_sign }" cs
+csfresh; grep -m1 '_6crypto3rsa11pow_step_ct-0x4$' "$(csfn crypto::rsa::rsasp1)" >> "$(csfn crypto::bignum::cond_sub)"
+expect_fail "ct-structure: a second pow_step_ct caller" "the fns calling crypto::rsa::pow_step_ct are { crypto::bignum::cond_sub crypto::rsa::rsasp1 }" cs
 csfresh; sed -i '/_6crypto4p25615scalar_in_range-0x4$/d' "$(csfn crypto::p256::p256_ecdh)"
 expect_fail "ct-structure: scalar_in_range inlined into p256_ecdh" "crypto::p256::p256_ecdh has 0 PLT32 calls to crypto::p256::scalar_in_range, the audit read 1 (ge)" cs
 csfresh; sed -i 's/^neg /not /' "$(csfn crypto::bignum::ct_mask)"
 expect_fail "ct-structure: ct_mask's body changed" "crypto::bignum::ct_mask's body is not mov neg ret" cs
 csfresh; grep -P '\tcrypto::p256::scalar_in_range$' "$tmp/cs/syms" | sed 's/^[0-9]*/999/' >> "$tmp/cs/syms"
 expect_fail "ct-structure: scalar_in_range defined twice" "crypto::p256::scalar_in_range is not one out-of-line function" cs
-csfresh; f=$(csfn crypto::rsa::rsa_pss_sha256_sign)
+csfresh; f=$(csfn crypto::rsa::rsasp1)
 grep -m1 '_6crypto3rsa11pow_step_ct-0x4$' "$f" >> "$f"
-expect_fail "ct-structure: a ninth pow_step_ct call in the signer" "crypto::rsa::rsa_pss_sha256_sign has 9 PLT32 calls to crypto::rsa::pow_step_ct, the audit read 8 (eq)" cs
-csfresh; f=$(csfn crypto::rsa::rsa_pss_sha256_sign)
+expect_fail "ct-structure: a ninth pow_step_ct call in rsasp1" "crypto::rsa::rsasp1 has 9 PLT32 calls to crypto::rsa::pow_step_ct, the audit read 8 (eq)" cs
+csfresh; f=$(csfn crypto::rsa::rsasp1)
 l=$(grep -n -m1 '_6crypto3rsa11pow_step_ct-0x4$' "$f" | cut -d: -f1)
-sed -i "${l}a test %rcx,%rcx\nje 100 <crypto::rsa::rsa_pss_sha256_sign+0x100>" "$f"
-expect_fail "ct-structure: a jcc between the signer's pow_step_ct calls" "crypto::rsa::rsa_pss_sha256_sign has a branch between its byte load and its last call to crypto::rsa::pow_step_ct (first: je" cs
-csfresh; f=$(csfn crypto::rsa::rsa_pss_sha256_sign)
+sed -i "${l}a test %rcx,%rcx\nje 100 <crypto::rsa::rsasp1+0x100>" "$f"
+expect_fail "ct-structure: a jcc between rsasp1's pow_step_ct calls" "crypto::rsa::rsasp1 has a branch between its byte load and its last call to crypto::rsa::pow_step_ct (first: je" cs
+csfresh; f=$(csfn crypto::rsa::rsasp1)
 l=$(grep -n -m1 '_6crypto3rsa11pow_step_ct-0x4$' "$f" | cut -d: -f1)
 l=$(awk -v l="$l" 'NR < l && $1 == "movzbl" { k = NR } END { print k }' "$f")
-sed -i "${l}a test \$0x80,%ecx\njne 100 <crypto::rsa::rsa_pss_sha256_sign+0x100>" "$f"
-expect_fail "ct-structure: a branch on the byte before the first pow_step_ct call" "crypto::rsa::rsa_pss_sha256_sign has a branch between its byte load and its last call to crypto::rsa::pow_step_ct (first: jne" cs
-csfresh; f=$(csfn crypto::rsa::rsa_pss_sha256_sign)
+sed -i "${l}a test \$0x80,%ecx\njne 100 <crypto::rsa::rsasp1+0x100>" "$f"
+expect_fail "ct-structure: a branch on the byte before the first pow_step_ct call" "crypto::rsa::rsasp1 has a branch between its byte load and its last call to crypto::rsa::pow_step_ct (first: jne" cs
+csfresh; f=$(csfn crypto::rsa::rsasp1)
 l=$(grep -n -m1 '_6crypto3rsa11pow_step_ct-0x4$' "$f" | cut -d: -f1)
 sed -i "1,${l}{/^movzbl /d}" "$f"
-expect_fail "ct-structure: no byte load before the signer's first pow_step_ct call" "(first: no byte load (movzbl) before the first call)" cs
-csfresh; f=$(csfn crypto::rsa::rsa_pss_sha256_sign)
+expect_fail "ct-structure: no byte load before rsasp1's first pow_step_ct call" "(first: no byte load (movzbl) before the first call)" cs
+csfresh; f=$(csfn crypto::rsa::rsasp1)
 sed -i '/_6crypto3rsa11pow_step_ct-0x4$/d' "$f"
-expect_fail "ct-structure: no pow_step_ct call in the signer" "(first: no call at all)" cs
+expect_fail "ct-structure: no pow_step_ct call in rsasp1" "(first: no call at all)" cs
 csfresh; sed 's/^nojcc-between /bogus-kind /' "$root/scripts/ct-structure.sh" > "$tmp/cs-unknown.sh"
 expect_fail "ct-structure: an unknown rule kind" "ct-structure: unknown rule bogus-kind" sh "$tmp/cs-unknown.sh" "$tmp/cs"
 expect_fail "ct-structure: no dump dir" "ct-structure: no $tmp/nosuch/syms" "$root/scripts/ct-structure.sh" "$tmp/nosuch"
 
 # ct-inline-lint (scripts/ct-inline-lint.sh SRCDIR PATH..), on a copy of crates/crypto/src with ct-binary's list
 # (ct-structure.sh --outline): select_n loses its #[inline(never)] (the 2026-11-16 codegen-unit escape); pow_step_ct loses
-# it (the exponent loop's step, owner 2026-11-16 r2); a named fn that does not exist; no PATH.
+# it (the exponent loop's step, owner 2026-11-16 r2); rsasp1 loses it (the fn holding the exponent loop since F-SHL); a
+# named fn that does not exist; no PATH.
 # shellcheck disable=SC2046 # the outline is a word list
 il() { "$root/scripts/ct-inline-lint.sh" "$tmp/il" $("$root/scripts/ct-structure.sh" --outline); }
 rm -rf "$tmp/il"; cp -r "$root/crates/crypto/src" "$tmp/il"
@@ -1890,6 +1891,11 @@ l=$(grep -n '^fn pow_step_ct(' "$tmp/il/rsa.rs" | cut -d: -f1)
 l=$(awk -v l="$l" 'NR < l && /^#\[inline\(never\)\]$/ { k = NR } END { print k }' "$tmp/il/rsa.rs")
 sed -i "${l}d" "$tmp/il/rsa.rs"
 expect_fail "ct-inline-lint: pow_step_ct without #[inline(never)]" "crypto::rsa::pow_step_ct has no #[inline(never)]" il
+rm -rf "$tmp/il"; cp -r "$root/crates/crypto/src" "$tmp/il"
+l=$(grep -n '^pub fn rsasp1(' "$tmp/il/rsa.rs" | cut -d: -f1)
+l=$(awk -v l="$l" 'NR < l && /^#\[inline\(never\)\]$/ { k = NR } END { print k }' "$tmp/il/rsa.rs")
+sed -i "${l}d" "$tmp/il/rsa.rs"
+expect_fail "ct-inline-lint: rsasp1 (the exponent loop's fn) without #[inline(never)]" "crypto::rsa::rsasp1 has no #[inline(never)]" il
 expect_fail "ct-inline-lint: a named fn that does not exist" "crypto::bignum::nosuch is defined 0 times" "$root/scripts/ct-inline-lint.sh" "$tmp/il" crypto::bignum::nosuch
 expect_fail "ct-inline-lint: no PATH" "usage: ct-inline-lint.sh" "$root/scripts/ct-inline-lint.sh" "$tmp/il"
 
@@ -2163,5 +2169,23 @@ rqrepo rq1; printf '\n## RFC 2\n\nNo table here.\n' >> "$tmp/rq1/$rqm"
 expect_fail "requirements: an RFC section without its table" "'## RFC 2' has 0 tables with the Status header, not 1" rq rq1
 rqrepo rq1; rm -rf "$tmp/rq1/.git"
 expect_fail "requirements: not a git checkout (git did not run)" "git ls-files -z failed" rq rq1
+
+# Verus's feature table (tools/verus-features.txt): byteq's `root` (shipped via crates/shell) must be verified, else
+# budget::mint ships unverified and E9's `Features:` check fails (docs/rca/2026-12-06-byteq-root-unverified.md).
+vf() { "$root/scripts/verus-features.sh" "$@"; }
+[ "$(vf byteq)" = "--features root" ] || die "verus-features: byteq is not verified with root"
+[ "$(vf wire)" = "--features byteq/root" ] || die "verus-features: a direct dependent of byteq does not get byteq/root"
+[ "$(vf server)" = "-p server -p byteq --features root" ] || die "verus-features: server (byteq only through other crates) does not get root"
+[ -z "$(vf ctcore)" ] || die "verus-features: ctcore gets features"
+expect_pass "verus runners all use the feature table" vf --check
+vfs() { rm -rf "${tmp:?}/vf"; mkdir -p "$tmp/vf/scripts" "$tmp/vf/tools" "$tmp/vf/crates/byteq"; cp "$root"/scripts/*.sh "$tmp/vf/scripts/"; cp "$root/tools/verus-features.txt" "$tmp/vf/tools/"; }
+for f in quick rlimit-gate rlimit-seeds mutants rfcq-shadow; do
+    vfs; sed -i 's/cargo verus focus \$vf /cargo verus focus /' "$tmp/vf/scripts/$f.sh"
+    expect_fail "verus features: $f.sh verifies byteq without root" "ignores tools/verus-features.txt" "$tmp/vf/scripts/verus-features.sh" --check "$tmp/vf"
+done
+vfs; rm "$tmp/vf/tools/verus-features.txt"
+expect_fail "verus features: no table (fails closed)" "verus-features.txt missing" "$tmp/vf/scripts/verus-features.sh" byteq
+vfs; echo "gone root" >> "$tmp/vf/tools/verus-features.txt"
+expect_fail "verus features: a table line for a non-crate" "bad line" "$tmp/vf/scripts/verus-features.sh" byteq
 
 echo "gate-demos: $n demos, all fail as expected"

@@ -181,30 +181,9 @@ pub proof fn theorem_pn_len_decodes(
 // Executable code
 // =============================================================================
 
-fn pow2_bytes(n: u8) -> (r: u64)
-    requires
-        1 <= n <= 4,
-    ensures
-        r == pow2(8 * n as nat),
-        r % 2 == 0,
-        256 <= r <= 0x1_0000_0000,
-{
-    proof {
-        lemma2_to64();
-    }
-    if n == 1 {
-        0x100
-    } else if n == 2 {
-        0x1_0000
-    } else if n == 3 {
-        0x100_0000
-    } else {
-        0x1_0000_0000
-    }
-}
-
 /// Smallest acceptable length in bytes; `None` when even 4 bytes cannot cover the range
-/// (more than 2^31 packets unacknowledged, an internal limit for the caller).
+/// (more than 2^31 packets unacknowledged, an internal limit for the caller). The choice is `pn_len_sel`, a CT root;
+/// only whether a length fits is branched on here.
 pub fn pn_encode_len(full: u64, largest_acked: Option<u64>) -> (r: Option<u8>)
     requires
         full <= PN_MAX,
@@ -215,36 +194,47 @@ pub fn pn_encode_len(full: u64, largest_acked: Option<u64>) -> (r: Option<u8>)
         r is None ==> !pn_len_ok(full, largest_acked, 4),
         r is None ==> forall|m: nat| 1 <= m <= 4 ==> !pn_len_ok(full, largest_acked, m),
 {
-    let mut n: u8 = 1;
-    while n <= 4
-        invariant
-            1 <= n <= 5,
-            full <= PN_MAX,
-            largest_acked is Some ==> largest_acked->0 < full,
-            forall|m: nat| 1 <= m < n ==> !pn_len_ok(full, largest_acked, m),
-        decreases 5 - n,
-    {
-        let limit = pow2_bytes(n);
-        let ok = match largest_acked {
-            None => limit > full,
-            Some(a) => {
-                assert(a < full);
-                limit / 2 > full - a
-            },
-        };
-        proof {
-            assert(ok == pn_len_ok(full, largest_acked, n as nat));
-        }
-        if ok {
-            return Some(n);
-        }
-        proof {
-            assert forall|m: nat| 1 <= m < n + 1 implies !pn_len_ok(full, largest_acked, m) by {
-            }
-        }
-        n += 1;
+    let n = pn_len_sel(full, largest_acked);
+    if n == 0 {
+        None
+    } else {
+        Some(n)
     }
-    None
+}
+
+/// `pn_encode_len`'s choice, 0 when no length fits (RFC 9001 §9.5: sending must not reveal the packet number or its
+/// encoded size; a CT root, tools/ct-driver/manifest-parsers.txt): every candidate length is tested and, as fitting is
+/// monotone in the length, the shortest one counted out, with no branch, loop or index on the packet number.
+#[ct::secret(full, largest_acked)]
+pub fn pn_len_sel(full: u64, largest_acked: Option<u64>) -> (r: u8)
+    requires
+        full <= PN_MAX,
+        largest_acked is Some ==> largest_acked->0 < full,
+    ensures
+        r <= 4,
+        r != 0 ==> pn_len_ok(full, largest_acked, r as nat) && forall|m: nat|
+            1 <= m < r ==> !pn_len_ok(full, largest_acked, m),
+        r == 0 ==> forall|m: nat| 1 <= m <= 4 ==> !pn_len_ok(full, largest_acked, m),
+{
+    proof {
+        lemma2_to64();
+    }
+    // the quantity each candidate's 2^(8n) must exceed
+    let d = match largest_acked {
+        None => full,
+        Some(a) => 2 * (full - a),
+    };
+    let c1 = lt_bit(d, 0x100);
+    let c2 = lt_bit(d, 0x1_0000);
+    let c3 = lt_bit(d, 0x100_0000);
+    let c4 = lt_bit(d, 0x1_0000_0000);
+    let r = ((5 - (c1 + c2 + c3 + c4)) * c4) as u8;
+    proof {
+        assert forall|m: nat| 1 <= m <= 4 implies #[trigger] pn_len_ok(full, largest_acked, m) == (pow2(8 * m) > d) by {
+            assert(m == 1 || m == 2 || m == 3 || m == 4);
+        }
+    }
+    r
 }
 
 proof fn bv_lt_bit(a: u64, b: u64)
@@ -275,6 +265,7 @@ proof fn bv_bits(x: u64, y: u64, w: u64)
 }
 
 /// 1 when `a < b`, else 0, without a branch: the borrow out of `a - b`.
+#[ct::secret(a, b)]
 fn lt_bit(a: u64, b: u64) -> (r: u64)
     requires
         a < 0x8000_0000_0000_0000u64,
@@ -287,6 +278,55 @@ fn lt_bit(a: u64, b: u64) -> (r: u64)
         bv_lt_bit(a, b);
     }
     a.wrapping_sub(b) >> 63
+}
+
+/// All ones when `x == k`, else 0, without a branch (two borrow bits).
+#[ct::secret(x, k)]
+fn eq_mask(x: u64, k: u64) -> (r: u64)
+    requires
+        x < 0x8000_0000_0000_0000u64,
+        k < 0x8000_0000_0000_0000u64,
+    ensures
+        r == if x == k { u64::MAX } else { 0u64 },
+{
+    let a = lt_bit(x, k);
+    let b = lt_bit(k, x);
+    proof {
+        bv_bits((1 - a) as u64, (1 - b) as u64, 0);
+    }
+    let e = (1 - a) & (1 - b);
+    assert(0u64.wrapping_sub(1) == u64::MAX && 0u64.wrapping_sub(0) == 0u64) by (bit_vector);
+    0u64.wrapping_sub(e)
+}
+
+/// `[a, b, c, d][n - 1]`, selected under masks: no branch, index or shift on the secret `n`.
+#[ct::secret(n, a, b, c, d)]
+pub(crate) fn pick4(n: u8, a: u64, b: u64, c: u64, d: u64) -> (r: u64)
+    requires
+        1 <= n <= 4,
+    ensures
+        r == if n == 1 { a } else if n == 2 { b } else if n == 3 { c } else { d },
+{
+    let x = n as u64;
+    let m1 = eq_mask(x, 1);
+    let m2 = eq_mask(x, 2);
+    let m3 = eq_mask(x, 3);
+    let m4 = eq_mask(x, 4);
+    let r = (a & m1) | (b & m2) | (c & m3) | (d & m4);
+    proof {
+        bv_pick4(a, b, c, d);
+    }
+    r
+}
+
+proof fn bv_pick4(a: u64, b: u64, c: u64, d: u64)
+    by (bit_vector)
+    ensures
+        (a & 0xffff_ffff_ffff_ffffu64) | (b & 0u64) | (c & 0u64) | (d & 0u64) == a,
+        (a & 0u64) | (b & 0xffff_ffff_ffff_ffffu64) | (c & 0u64) | (d & 0u64) == b,
+        (a & 0u64) | (b & 0u64) | (c & 0xffff_ffff_ffff_ffffu64) | (d & 0u64) == c,
+        (a & 0u64) | (b & 0u64) | (c & 0u64) | (d & 0xffff_ffff_ffff_ffffu64) == d,
+{
 }
 
 /// The window `1 << 8n` for `n` packet number bytes, its half, and its low-bits mask.
@@ -324,8 +364,9 @@ proof fn lemma_win(n: u8, e: u64)
 //# DecodePacketNumber(largest_pn, truncated_pn, pn_nbits):
 /// The `u64` arithmetic never overflows: `expected <= 2^62 - 1` and `candidate <= 2^62 - 1`
 /// (`lemma_decode_pn_bound`). No branch on the packet number or its length (RFC 9001 §9.5):
-/// the window is a shift, `expected % win` a mask, and Figure 47's two adjustments are added
+/// the window is selected under masks, `expected % win` a mask, and Figure 47's two adjustments are added
 /// under masks from borrow bits (every operand is below 2^63), at most one of them nonzero.
+#[ct::secret(truncated, pn_len)] #[ct::public(largest)]
 pub fn decode_pn(largest: Option<u64>, truncated: u64, pn_len: u8) -> (r: u64)
     requires
         1 <= pn_len <= 4,
@@ -345,7 +386,11 @@ pub fn decode_pn(largest: Option<u64>, truncated: u64, pn_len: u8) -> (r: u64)
         lemma_decode_pn_bound(largest, truncated, pn_len);
         lemma_win(pn_len, expected);
     }
-    let win = 1u64 << (8 * pn_len as u64);
+    let win = pick4(pn_len, 0x100, 0x1_0000, 0x100_0000, 0x1_0000_0000);
+    assert(win == 1u64 << (8 * pn_len) as u64) by {
+        assert(1u64 << 8u64 == 0x100u64 && 1u64 << 16u64 == 0x1_0000u64 && 1u64 << 24u64 == 0x100_0000u64
+            && 1u64 << 32u64 == 0x1_0000_0000u64) by (bit_vector);
+    }
     let hwin = win >> 1;
     let low = expected & (win - 1);
     assert(low <= expected) by (nonlinear_arith)
@@ -373,7 +418,8 @@ pub fn decode_pn(largest: Option<u64>, truncated: u64, pn_len: u8) -> (r: u64)
 
 /// The big-endian value of the first `pn_len` of the 4 bytes `b`, reading all 4: the packet
 /// number field and the 3 bytes after it (RFC 9001 §9.5; the header protection sample follows
-/// them, so they exist). The shift is `32 - 8 * pn_len`, with no branch or loop on `pn_len`.
+/// them, so they exist). The four candidate values are selected under masks, with no branch, loop or shift on `pn_len`.
+#[ct::secret(b, pn_len)]
 pub fn read_pn_masked(b: &[u8], pn_len: u8) -> (r: u64)
     requires
         b.len() == 4,
@@ -384,7 +430,7 @@ pub fn read_pn_masked(b: &[u8], pn_len: u8) -> (r: u64)
 {
     let v = ((b[0] as u64) << 24u64) | ((b[1] as u64) << 16u64) | ((b[2] as u64) << 8u64) | (
     b[3] as u64);
-    let r = v >> (32 - 8 * pn_len as u64);
+    let r = pick4(pn_len, v >> 24u64, v >> 16u64, v >> 8u64, v);
     proof {
         let (x0, x1, x2, x3) = (b[0], b[1], b[2], b[3]);
         let s = b@.take(pn_len as int);
@@ -419,7 +465,7 @@ pub fn read_pn_masked(b: &[u8], pn_len: u8) -> (r: u64)
                 requires
                 v == ((x0 as u64) << 24u64) | ((x1 as u64) << 16u64) | ((x2 as u64) << 8u64)
                     | (x3 as u64),
-                    r == v >> 0u64,
+                    r == v,
             ;
             assert(s.drop_last().drop_last().drop_last().drop_last() =~= Seq::<u8>::empty());
         }
@@ -600,6 +646,7 @@ pub proof fn lemma_pn_roundtrip(full: u64, n: nat)
 /// Appends the low `pn_len` bytes of `full`, big-endian: all 4 low bytes are computed, and the
 /// last `pn_len` of them are copied. No branch on `pn_len` or `full`; the copy length is
 /// `pn_len` (residual, RFC 9001 §9.5).
+#[ct::secret(full, pn_len, out)]
 pub fn put_pn(full: u64, pn_len: u8, out: &mut Vec<u8>)
     requires
         1 <= pn_len <= 4,
