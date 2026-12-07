@@ -772,6 +772,7 @@ pub proof fn lemma_peer_step_quiet(s0: Streams, s1: Streams, n: Seq<SpecStreamEv
         forall|x: u64| #[trigger] s0.is_removed(x) ==> s1.is_removed(x),
         forall|k: int| 0 <= k < n.len() ==> rx_event_id(#[trigger] n[k]) is None,
         send_kept(s0, s1, n),
+        s1.released == s0.released,
     ensures
         peer_step(s0, s1, n),
 {
@@ -806,6 +807,7 @@ pub proof fn lemma_peer_step_one(s0: Streams, s1: Streams, x: u64, n: Seq<SpecSt
         s1.rx_spec(x).events == s0.rx_spec(x).events + n,
         forall|j: u64| #[trigger] s0.is_removed(j) ==> s1.is_removed(j),
         send_kept(s0, s1, n),
+        s1.released == s0.released,
     ensures
         peer_step(s0, s1, n),
 {
@@ -1123,6 +1125,7 @@ pub(super) proof fn lemma_app_step(s0: Streams, s1: Streams, fin: Option<u64>, r
         forall|x: u64| #[trigger] s1.fins@.contains(x) ==> s0.fins@.contains(x) || fin == Some(x),
         forall|x: u64| #[trigger] s0.resets@.contains_key(x) ==> s1.resets@.contains_key(x),
         forall|x: u64| #[trigger] s1.resets@.contains_key(x) ==> s0.resets@.contains_key(x) || rst == Some(x),
+        s1.released == s0.released,
     ensures
         peer_app(s0, s1, fin, rst),
 {
