@@ -355,10 +355,8 @@ impl Connection {
             conn_peer_inv(self.view_spec()),
     {
         reveal(parts::wf_streams);
-        reveal(parts::wf_inits);
         assert(self.wf_streams());
         if let Some(s) = self.streams {
-            assert(self.wf_inits());
             s.lemma_limit_floor();
         }
     }
