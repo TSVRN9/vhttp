@@ -1716,6 +1716,7 @@ impl Connection {
         }
         self.pend = Ghost(np);
         proof {
+            assert(self.ctx_i == old(self).ctx_i && self.ctx_h == old(self).ctx_h && self.dead == old(self).dead);
             Connection::lemma_rx_measure_le(*old(self), *self);
         }
     }
@@ -2090,6 +2091,7 @@ fn part_acked_b(p: &mut SendStream, off: u64, len: u64, fin: bool, Tracked(bud):
             && final(p).ranges_held() == old(p).ranges_held() && final(p).state() == old(p).state()
             && final(p).acked_base_spec() == old(p).acked_base_spec(),
         len == 0 ==> final(p).flight_spec() == old(p).flight_spec(),
+        final(p).ranges_held() <= old(p).ranges_held(),
         old(bud).n() - final(bud).n() <= c_ack_part(),
 {
     proof {
@@ -2407,6 +2409,7 @@ fn part_lost_b(p: &mut SendStream, off: u64, len: u64, fin: bool, Tracked(bud): 
             && final(p).ranges_held() == old(p).ranges_held() && final(p).state() == old(p).state()
             && final(p).acked_base_spec() == old(p).acked_base_spec(),
         len == 0 ==> final(p).flight_spec() == old(p).flight_spec(),
+        final(p).ranges_held() <= old(p).ranges_held(),
         old(bud).n() - final(bud).n() <= c_ack_part(),
 {
     proof {
