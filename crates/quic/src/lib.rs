@@ -11,6 +11,10 @@
 //! (RFC 9001 §5.4) over the verified AES, AEAD packet protection (§5.3) over the verified
 //! GCM, packet and datagram protection on both sides, and the receive and send pipelines
 //! between them and the connection (3e).
+// The `ct::` tool attributes (labels read by ctmir) are in every build. Verus and the shipped config (.cargo/shipped.toml)
+// enable `register_tool` themselves (both set `verus_keep_ghost`); a plain build enables it here.
+#![cfg_attr(not(verus_keep_ghost), feature(register_tool))]
+#![register_tool(ct)]
 pub mod ack;
 pub mod ack_track;
 pub mod aead;
@@ -40,6 +44,7 @@ pub mod lifecycle;
 pub mod path;
 pub mod payload;
 pub mod pipeline;
+pub mod pkt_ct;
 pub mod pn;
 pub mod protect;
 pub mod ranges;

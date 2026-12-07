@@ -690,7 +690,8 @@ proof fn lemma_len_bound(s: Seq<(Seq<u8>, ConnId)>, conns: Seq<ConnId>)
 // =============================================================================
 
 /// Constant-time style comparison of a stored token with 16 bytes of a datagram: every byte
-/// is read, no early exit (TRUSTED.md: the timing is unproven).
+/// is read, no early exit (a CT root, tools/ct-driver/manifest-parsers.txt).
+#[ct::secret(a, b)]
 fn ct_eq_token(a: &[u8; 16], b: &[u8]) -> (r: bool)
     requires
         b@.len() == 16,
@@ -1267,5 +1268,18 @@ impl CidTable {
     #[doc(hidden)]
     pub fn capacities(&self) -> (usize, usize, usize) {
         (self.cids.capacity(), self.tokens.capacity(), self.conns.capacity())
+    }
+}
+
+// The selftest vectors of ct_eq_token, a CT root (tools/ct-driver/selftest.txt), against the compiled fn.
+#[cfg(test)]
+mod ct_eq_token_test {
+    #[test]
+    fn ct_eq_token() {
+        let a: [u8; 16] = core::array::from_fn(|i| (i * 0x11) as u8);
+        let mut b = a;
+        assert!(super::ct_eq_token(&a, &b));
+        b[15] ^= 1;
+        assert!(!super::ct_eq_token(&a, &b));
     }
 }

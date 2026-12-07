@@ -180,7 +180,7 @@ pub(crate) proof fn lemma_os2ip_tail(s: Seq<u8>, k: nat)
 /// dst[at..at + src.len()] := src, the rest unchanged: the in-place write into crypto's buffers, each made by
 /// `vec![0u8; n]` at its final length (ruling 12), at a public offset.
 #[ct::secret(dst, src)] #[ct::public(at)]
-pub(crate) fn copy_at(dst: &mut Vec<u8>, at: usize, src: &[u8])
+pub fn copy_at(dst: &mut Vec<u8>, at: usize, src: &[u8])
     requires
         at + src@.len() <= old(dst)@.len() <= usize::MAX,
     ensures

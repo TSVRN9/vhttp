@@ -75,6 +75,44 @@ no_missing() {
     [ -z "$missing" ] || fail "roots with no verdict: $missing"
 }
 
+# roots_for <crate> <manifest>: the manifest with only <crate>'s `root` lines (ct-front checks only the analysed crate's
+# roots; this keeps no_missing and the root counts to them too). Fails if <crate> has none.
+roots_for() {
+    awk -v c="$1::" '$1 != "root" || index($2, c) == 1' "$2"
+    awk -v c="$1::" '$1 == "root" && index($2, c) == 1 { n++ } END { exit !n }' "$2" || fail "roots_for: no $1 root in $2"
+}
+
+# ct_labels <dump>..: a manifest `label` line per fn of the dumps whose own ct:: attributes label it (`label <path>
+# secret(..) public(..)`), for a run of a crate that calls those fns: a foreign fn has no items entry in the caller's dump,
+# so its attributes reach the caller's run only so. Not a policy premise: the caller's run translates each such body and
+# checks it under these labels (an ArgLabel or a leak in the body rejects), so a wrong line can only fail the run.
+ct_labels() {
+    python3 -I - "$@" <<'PY' || fail "ct_labels: failed on $* (above)"
+import json, re, sys
+out = []
+for f in sys.argv[1:]:
+    for it in json.load(open(f))['items']:
+        sec = pub = None
+        for a in it.get('attrs', []):
+            m = re.fullmatch(r'#\[ct::(secret|public)\(([A-Za-z0-9_, ]*)\)\]\s*', a)
+            if not m:
+                if a.lstrip().startswith('#[ct::'):
+                    sys.exit('ct_labels: %s: unexpected attribute %r' % (it['name'], a))
+                continue
+            names = ','.join(n.strip() for n in m.group(2).split(',') if n.strip())
+            if m.group(1) == 'secret':
+                sec = names
+            else:
+                pub = names
+        if sec is None and pub is None:
+            continue
+        parts = ['label', it['name']] + (['secret(%s)' % sec] if sec is not None else []) + (['public(%s)' % pub] if pub is not None else [])
+        out.append(' '.join(parts))
+for l in sorted(set(out)):
+    print(l)
+PY
+}
+
 # cost_verdicts <report> [atoms]: its lines without coefficients, a first error's text or a
 # `CalleeNone` or `Validator` index (the closure's own numbering), sorted. With a second argument a
 # `bounded` line keeps its non-constant monomials' atoms (`bounded p deg=1 len(b)`), so a bound that

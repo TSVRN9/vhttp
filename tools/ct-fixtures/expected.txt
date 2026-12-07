@@ -14,6 +14,7 @@ ok ct_fixtures::fx::pos_len_of_secret_slice
 ok ct_fixtures::fx::pos_masked_select
 ok ct_fixtures::fx::pos_mut_param_update
 ok ct_fixtures::fx::pos_public_loop_over_secret_array
+ok ct_fixtures::fx::pos_root_beside_impl_closure
 ok ct_fixtures::fx::pos_str_unit
 ok ct_fixtures::fx::pos_u128_mul_mask
 ok ct_fixtures::fx::pos_vec_elem_pair

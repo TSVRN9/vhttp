@@ -64,12 +64,13 @@ pub open spec fn lowers_ty(m: MirCrate, t: Ty, ct: c::Ty, fuel: nat) -> bool
     }
 }
 
-/// `vstd`'s `Ghost`/`Tracked` are `Unit`, `Vec<E>` is `Vec`, a struct or enum its variants' fields.
+/// `vstd`'s `Ghost`/`Tracked` (also printed through vest_lib 0.2.2's `pub use vstd::prelude::*`, src/prelude.rs:14,
+/// in a crate that depends on vest_lib) are `Unit`, `Vec<E>` is `Vec`, a struct or enum its variants' fields.
 pub open spec fn lowers_adt_ty(m: MirCrate, t: Ty, ct: c::Ty, f: nat) -> bool
     decreases f, 2nat,
 {
     match adt_row(m, t) {
-        Some(a) => if a.name@ == b"vstd::prelude::Ghost"@ || a.name@ == b"vstd::prelude::Tracked"@ { ct is Unit }
+        Some(a) => if ghost_adt(a.name@) { ct is Unit }
             else if vec_elem(m, t) is Some { ct is Vec && lowers_ty(m, vec_elem(m, t)->Some_0, *ct->Vec_0, f) }
             else {
                 !a.is_box && (a.kind is Struct || a.kind is Enum) && ct is Adt && ct->Adt_0@.len() == a.variants@.len()
@@ -566,14 +567,25 @@ pub open spec fn item_ghost(m: MirCrate, k: int) -> bool {
     exists|q: int| 0 <= q < m.items@[k].attrs@.len() && #[trigger] ghost_attr(m.items@[k].attrs@[q]@)
 }
 
+/// vstd's `Ghost` or `Tracked`, by its vstd path or the vest_lib 0.2.2 re-export path rustc prints in a crate that
+/// depends on vest_lib (src/prelude.rs:14 `pub use vstd::prelude::*`).
+pub open spec fn ghost_adt(name: Seq<u8>) -> bool {
+    name == b"vstd::prelude::Ghost"@ || name == b"vstd::prelude::Tracked"@
+        || name == b"vest_lib::prelude::Ghost"@ || name == b"vest_lib::prelude::Tracked"@
+}
+
 /// Item `k` may be root `root`: not a ghost item, and its instance's key is `root`, or it is generic and its name is
-/// `root` (or holds `::<`, so its key could be anything).
+/// `root` (or holds `::<`, so its key could be anything but this: a closure's name and every key of its instances end
+/// in its `{closure#N}` segment, a `}`, so a generic closure is never a root whose key does not end in `}`).
 pub open spec fn item_may_be(m: MirCrate, k: int, root: Seq<u8>) -> bool {
     !item_ghost(m, k) && match m.items@[k].inst {
         Some(id) => inst_idx(m, id) matches Some(j) && m.insts@[j as int].key@ == root,
-        None => m.items@[k].name@ == root || has_lt(m.items@[k].name@),
+        None => m.items@[k].name@ == root || (has_lt(m.items@[k].name@) && !(ends_brace(m.items@[k].name@) && !ends_brace(root))),
     }
 }
+
+/// `s` ends in `}` (a closure's `{closure#N}` segment).
+pub open spec fn ends_brace(s: Seq<u8>) -> bool { s.len() > 0 && s.last() == 125u8 }
 
 pub open spec fn has_lt(s: Seq<u8>) -> bool { exists|i: int| 0 <= i && i + 2 < s.len() && #[trigger] s[i] == 58u8 && s[i + 1] == 58u8 && s[i + 2] == 60u8 }
 

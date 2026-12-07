@@ -4,7 +4,7 @@
 # Each fn's translated closure runs on ctmir::sem through the verified evaluator (ctmir::eval); the
 # return value and the final pointee of every `mut:` (&mut) param must equal these exactly. Every expected
 # value is checked against the compiled Rust by its crate's own tests (named per line), or derived by hand from them where the line says so. ct-check.sh counts
-# the crypto:: lines and the parser (wire::, h3::, quic::) lines separately.
+# the crypto:: lines, the parser (wire::, h3::, quic::) lines, and the tls:: and quictls:: (glue, 9t3) lines separately.
 
 # FIPS 197 Appendix C.1 (crates/crypto/tests/aes_gcm.rs)
 crypto::aes::aes128_encrypt_block 000102030405060708090a0b0c0d0e0f 00112233445566778899aabbccddeeff => 69c4e0d86a7b0430d8cdb78070b4c55a
@@ -23,6 +23,10 @@ crypto::sha256::sha256 0726456483a2c1e0ff1e3d5c7b9ab9d8f71635547392b1d0ef0e2d4c6
 crypto::sha256::sha256_block mut:[0x6a09e667u32,0xbb67ae85u32,0x3c6ef372u32,0xa54ff53au32,0x510e527fu32,0x9b05688cu32,0x1f83d9abu32,0x5be0cd19u32] 61626380000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000018 => () [0xba7816bfu32,0x8f01cfeau32,0x414140deu32,0x5dae2223u32,0xb00361a3u32,0x96177a9cu32,0xb410ff61u32,0xf20015adu32]
 # RFC 4231 test case 1: key 0x0b x 20, "Hi There" (crates/crypto/tests/hmac_hkdf.rs)
 crypto::hmac::hmac_sha256 0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b 4869205468657265 => b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7
+# SipHash-2-4, key and message 00..0f: the reference implementation's vectors.h entry 16 (reference_vector_16 in
+# crates/crypto/tests/siphash.rs), and token_key on the same key and token (token_key_vector there)
+crypto::siphash::siphash24_16 000102030405060708090a0b0c0d0e0f 000102030405060708090a0b0c0d0e0f => 0x3f2acc7f57c29bdbu64
+crypto::siphash::token_key 000102030405060708090a0b0c0d0e0f 000102030405060708090a0b0c0d0e0f => (0x3f2acc7f57c29bdbu64,0xa140134e4eea6c7cu64,0x42055035d5872d44u64)
 # GCM spec test case 2: K = 0^128, IV = 0^96, A empty, P = 0^128; C || T (crates/crypto/tests/aes_gcm.rs)
 crypto::gcm::aes128_gcm_seal 00000000000000000000000000000000 000000000000000000000000 - 00000000000000000000000000000000 => 0388dace60b6a392f328c2b971b2fe78ab6e47d42cec13bdf53a67b21257bddf
 # GCM test case 2: C . H in GF(2^128), from an SP 800-38D Algorithm 1 script that reproduces the
@@ -122,3 +126,41 @@ quic::frame::parse_one_varint 0x10u64 05 => Some((#7(0x5u64),0x1usize))
 quic::frame::parse_close 0x1cu64 0a06026869 => Some((#17(false,0xau64,0x6u64,6869),0x5usize))
 # frame_type_encoding in crates/quic/tests/frame.rs: parse_frame_type([01]) == Ok((1, 1))
 quic::frame::parse_frame_type 01 => #0((0x1u64,0x1usize))
+# The CT roots outside crypto (9t3, manifest-parsers.txt), each with a vector so coverage holds for them.
+# quic packet protection: a short header (40 aa), pn 2 in 2 bytes, one PING frame, 22 bytes total under RFC 9001 A.1's
+# client Initial keys; open_ct undoes it (pn 2, first byte 0x41, the PING, one padding byte, one zero for pn_len - 1), and
+# a flipped tag byte fails AEAD (seal_open_ct_vectors in crates/quic/tests/pkt_ct.rs)
+quic::pkt_ct::seal_ct #0(1f369613dd76d5467730efcbe3b1a22d,fa044b2f42a3fd3b46fb255c,9f50449e04a0e810283a1e9933adedd2) 0x2u64 0x2u8 40aa 01 0x16usize => 47aa29a9d6b15579df8a2bf1561cac87ed0d5585ea2d
+quic::pkt_ct::open_ct 47aa29a9d6b15579df8a2bf1561cac87ed0d5585ea2d 0x2usize #0(1f369613dd76d5467730efcbe3b1a22d,fa044b2f42a3fd3b46fb255c,9f50449e04a0e810283a1e9933adedd2) Some(0x1u64) => Some((0x2u64,0x41u8,010000))
+quic::pkt_ct::open_ct 47aa29a9d6b15579df8a2bf1561cac87ed0d5585ea2c 0x2usize #0(1f369613dd76d5467730efcbe3b1a22d,fa044b2f42a3fd3b46fb255c,9f50449e04a0e810283a1e9933adedd2) Some(0x1u64) => None
+# the packet number length on send: RFC 9000 A.2's two examples, no length for 2^31 unacknowledged, and 256 with nothing
+# acknowledged (a2_encode in crates/quic/tests/pn.rs)
+quic::pn::pn_len_sel 0xac5c02u64 Some(0xabe8b3u64) => 0x2u8
+quic::pn::pn_len_sel 0xace8feu64 Some(0xabe8b3u64) => 0x3u8
+quic::pn::pn_len_sel 0x80000000u64 Some(0x0u64) => 0x0u8
+quic::pn::pn_len_sel 0x100u64 None => 0x2u8
+# reset-token scan: two entries, only the second live (reset_scan_vectors in crates/quic/tests/pkt_ct.rs)
+quic::cid::reset_scan 00112233445566778899aabbccddeeff0f0e0d0c0b0a09080706050403020100 0001 0f0e0d0c0b0a09080706050403020100 => true
+quic::cid::reset_scan 00112233445566778899aabbccddeeff0f0e0d0c0b0a09080706050403020100 0001 00112233445566778899aabbccddeeff => false
+# ct_eq_token (private): equal and one-bit-different 16-byte tokens, by hand from its ensures r == (a@ == b@), and the
+# ct_eq_token test in crates/quic/src/route/mod.rs
+quic::route::ct_eq_token 00112233445566778899aabbccddeeff 00112233445566778899aabbccddeeff => true
+quic::route::ct_eq_token 00112233445566778899aabbccddeeff 00112233445566778899aabbccddeefe => false
+# RFC 9001 A.1: the client Initial secret's packet keys, and the Initial keys for DCID 8394c8f03e515708 (rx the client's,
+# tx the server's) (crates/quictls/tests/keys.rs a1_keys, a1_packet_keys)
+quictls::keys::packet_keys c00cf151ca5be075ed0ebfb5c80323c42d6b7db67881289af4008f1f6c357aea => #0(1f369613dd76d5467730efcbe3b1a22d,fa044b2f42a3fd3b46fb255c,9f50449e04a0e810283a1e9933adedd2)
+quictls::keys::initial_keys 8394c8f03e515708 => #0(#0(1f369613dd76d5467730efcbe3b1a22d,fa044b2f42a3fd3b46fb255c,9f50449e04a0e810283a1e9933adedd2),#0(cf3a5331653c364c88f0f379b6067e37,0ac1493ca1905853b0bba03e,c206b8d9b9f0f37644430b490eeaa314))
+# RFC 8448 §3 and §5 (crates/tls/tests/schedule.rs rfc8448_s3, early_secret_constant; crates/tls/tests/hkdf_label.rs
+# expand_label_rfc8448_s5, derive_secret_derived)
+tls::hkdf_label::hkdf_expand_label 3403e781e2af7b6508da28574f6e95a1abf162de83a97927c37672a4a0cef8a1 6b6579 - 0x10usize => 4646bfac1712c426cd78d8a24a8a6f6b
+tls::hkdf_label::derive_secret 33ad0a1c607ec03b09e6cd9893680ce210adf300aa1f2660e1b22e10f170f92a 64657269766564 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 => 6f2615a108c702c5678f54fc9dbab69716c076189c48250cebeac3576c3611ba
+tls::schedule::handshake_secrets 8bd4054fb55b9d63fdfbacf9f04b9f0d35e6d63f537563efd46272900f89492d 860c06edc07858ee8e78f0e7428c58edd6b43f2ca3e6e95f02ed063cf0e1cad8 => #0(1dc826e93606aa6fdc0aadc12f741b01046aa6b99f691ed221a9f0ca043fbeac,b3eddb126e067f35a780b3abf45e2d8f3b1a950738f52e9600746a0e27a55a21,b67b7d690cc16c4e75e54213cb2d37b4e9c912bcded9105d42befd59d391ad38)
+tls::schedule::master_secret 1dc826e93606aa6fdc0aadc12f741b01046aa6b99f691ed221a9f0ca043fbeac => 18df06843d13a08bf2a449844c5f8a478001bc4d4c627984d5a41da8d0402919
+tls::schedule::app_secrets 18df06843d13a08bf2a449844c5f8a478001bc4d4c627984d5a41da8d0402919 9608102a0f1ccc6db6250b7b7e417b1a000eaada3daae4777a7686c9ff83df13 => (9e40646ce79a7f9dc05af8889bce6552875afa0b06df0087f792ebb7c17504a5,a11af9f05531f856ad47116b45a950328204b4f44bfb6b3a4b4f1f3fcb631643)
+tls::schedule::finished_key b67b7d690cc16c4e75e54213cb2d37b4e9c912bcded9105d42befd59d391ad38 => 008d3b66f816ea559f96b537e885c31fc068bf492c652f01f288a1d8cdc19fc8
+# the client Finished: verify_data(client hs secret, transcript through the server Finished) is RFC 8448 §3's
+tls::schedule::verify_data b3eddb126e067f35a780b3abf45e2d8f3b1a950738f52e9600746a0e27a55a21 9608102a0f1ccc6db6250b7b7e417b1a000eaada3daae4777a7686c9ff83df13 => a8ec436d677634ae525ac1fcebe11a039ec17694fac6e98527b642f2edd5ce61
+# ct_eq32 (private): equal and last-byte-different 32-byte values, by hand from its ensures r == (a@ == b@), and the
+# ct_eq32 test in crates/tls/src/hs_exec.rs
+tls::hs_exec::ct_eq32 00112233445566778899aabbccddeeff0f0e0d0c0b0a09080706050403020100 00112233445566778899aabbccddeeff0f0e0d0c0b0a09080706050403020100 => true
+tls::hs_exec::ct_eq32 00112233445566778899aabbccddeeff0f0e0d0c0b0a09080706050403020100 00112233445566778899aabbccddeeff0f0e0d0c0b0a09080706050403020101 => false

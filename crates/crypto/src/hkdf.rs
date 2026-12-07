@@ -126,7 +126,7 @@ proof fn lemma_buf_init(z: Seq<u8>, b1: Seq<u8>, b2: Seq<u8>, info: Seq<u8>)
 }
 
 /// RFC 5869 §2.2; verified against spec_hkdf_extract.
-#[ct::secret(ikm)] #[ct::public(salt)]
+#[ct::secret(salt, ikm)]
 pub fn hkdf_extract(salt: &[u8], ikm: &[u8]) -> (r: [u8; 32])
     requires
         salt@.len() <= MAX_INPUT_LEN,
@@ -139,7 +139,7 @@ pub fn hkdf_extract(salt: &[u8], ikm: &[u8]) -> (r: [u8; 32])
 
 /// RFC 5869 §2.3; verified against spec_hkdf_expand. 8160 = 255 * HashLen is the output bound.
 #[verifier::spinoff_prover]
-#[ct::secret(prk)] #[ct::public(info, len)]
+#[ct::secret(prk, info)] #[ct::public(len)]
 pub fn hkdf_expand(prk: &[u8], info: &[u8], len: usize) -> (r: Vec<u8>)
     requires
         prk@.len() == 32,

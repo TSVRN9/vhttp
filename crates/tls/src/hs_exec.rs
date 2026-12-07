@@ -456,7 +456,8 @@ proof fn lemma_or_xor(acc: u8, x: u8, y: u8)
 //# Recipients of Finished messages MUST verify that the contents are
 //# correct and if incorrect MUST terminate the connection with a
 //# "decrypt_error" alert.
-/// Constant-time style: every byte is read, no early exit (TRUSTED.md: the timing is unproven).
+/// Every byte is read, no early exit (a CT root, tools/ct-driver/manifest-parsers.txt).
+#[ct::secret(a, b)]
 fn ct_eq32(a: &[u8; 32], b: &[u8; 32]) -> (r: bool)
     ensures
         r == (a@ == b@),
@@ -3906,3 +3907,16 @@ impl<'a> crate::api::TlsApi<'a> for ServerHandshake<'a> {
 }
 
 } // verus!
+
+// The selftest vectors of ct_eq32, a CT root (tools/ct-driver/selftest.txt), against the compiled fn.
+#[cfg(test)]
+mod ct_eq32_test {
+    #[test]
+    fn ct_eq32() {
+        let a: [u8; 32] = core::array::from_fn(|i| if i < 16 { (i * 0x11) as u8 } else { (31 - i) as u8 });
+        let mut b = a;
+        assert!(super::ct_eq32(&a, &b));
+        b[31] ^= 1;
+        assert!(!super::ct_eq32(&a, &b));
+    }
+}
