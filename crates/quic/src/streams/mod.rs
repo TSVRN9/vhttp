@@ -71,6 +71,10 @@ use crate::tp::*;
 use wire::varint::*;
 
 mod acked;
+mod count;
+// QS-4's stream-count relation and lemmas (`peer_step`, `lemma_peer_room`), for conn and the h3 glue.
+#[allow(unused_imports)]
+pub use count::*;
 mod dead;
 mod emap;
 // The map's cost constants, for conn's budgets; spec items, which a plain `cargo build` erases.
@@ -2465,12 +2469,17 @@ impl Streams {
             !r.failed_spec(),
             r.init_max_streams(true) == local.initial_max_streams_bidi,
             r.init_max_streams(false) == local.initial_max_streams_uni,
+            // QS-4: the limit `StreamIds::on_peer_stream` enforces starts at what our transport parameters advertise.
+            r.peer_limit(true) == local.initial_max_streams_bidi,
+            r.peer_limit(false) == local.initial_max_streams_uni,
             r.conn_recv_spec().limit_spec() == local.initial_max_data,
             r.conn_send_spec().max_spec() == peer.initial_max_data,
             r.rx_window(0) == local.initial_max_stream_data_bidi_remote,
             r.rx_window(2) == local.initial_max_stream_data_uni,
             forall|id: u64| #[trigger] r.rx_trace(id) == Seq::<SpecRecvIn>::empty(),
             forall|id: u64| !#[trigger] r.is_removed(id),
+            // QS-4: no receive history yet (`streams_fresh`, conn/stream_count.rs).
+            forall|id: u64| #[trigger] r.rx_spec(id).events.len() == 0,
             forall|id: u64| !#[trigger] r.send_reset(id),
             forall|id: u64| #[trigger] r.tx_flight(id) == Set::<(u64, u64)>::empty(),
             r.conn_recv_spec().window_spec() == local.initial_max_data,
@@ -2516,6 +2525,9 @@ impl Streams {
             }
             assert forall|id: u64| #[trigger] r.resets@.contains_key(id) implies created(r.ids, id)
                 by {}
+            assert forall|id: u64| #[trigger] r.rx_spec(id).events.len() == 0 by {
+                assert(r.rx_trace(id) == Seq::<SpecRecvIn>::empty());
+            }
         }
         r
     }
@@ -3361,6 +3373,9 @@ fn deliver_entry(e: &mut Entry, budget: u64, ev: &mut Vec<StreamEvent>) -> (r: (
             &&& r1.id_spec() == r0.id_spec()
             &&& r1.window_spec() == r0.window_spec()
             &&& r1.trace() == r0.trace().push(SpecRecvIn::Deliver { max: budget as nat })
+            // QS-4: the events delivered are the part's new history.
+            &&& event_views(final(ev)@) == event_views(old(ev)@) + r1.rfc().events.skip(r0.rfc().events.len() as int)
+            &&& r0.rfc().events.is_prefix_of(r1.rfc().events)
             &&& counted(r1.rfc()) == counted(r0.rfc())
             &&& retired(r0.rfc()) + r.0 == retired(r1.rfc())
             &&& r.2 ==> recv_pending(r1.rfc()) < recv_pending(r0.rfc())
@@ -5732,6 +5747,9 @@ fn deliver_entry_b(e: &mut Entry, budget: u64, ev: &mut Vec<StreamEvent>, Tracke
             &&& r1.id_spec() == r0.id_spec()
             &&& r1.window_spec() == r0.window_spec()
             &&& r1.trace() == r0.trace().push(SpecRecvIn::Deliver { max: budget as nat })
+            // QS-4: the events delivered are the part's new history.
+            &&& event_views(final(ev)@) == event_views(old(ev)@) + r1.rfc().events.skip(r0.rfc().events.len() as int)
+            &&& r0.rfc().events.is_prefix_of(r1.rfc().events)
             &&& counted(r1.rfc()) == counted(r0.rfc())
             &&& retired(r0.rfc()) + r.0 == retired(r1.rfc())
             &&& r.1 ==> recv_pending(r1.rfc()) < recv_pending(r0.rfc())

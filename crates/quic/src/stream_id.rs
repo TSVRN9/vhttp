@@ -323,6 +323,8 @@ impl StreamIds {
                 final(self).peer_opened_spec(b) == old(self).peer_opened_spec(b),
             final(self).peer_credit_spec(!bidi) == old(self).peer_credit_spec(!bidi),
             final(self).local_uni_spec() == old(self).local_uni_spec(),
+            // QS-4: the peer limits (MAX_STREAMS sent, RFC 9000 §4.6) change only in `commit_max_streams`.
+            forall|b: bool| #[trigger] final(self).peer_limit_spec(b) == old(self).peer_limit_spec(b),
             ({
                 let c0 = old(self).peer_credit_spec(bidi);
                 let c1 = final(self).peer_credit_spec(bidi);
@@ -408,6 +410,8 @@ impl StreamIds {
                 final(self).peer_opened_spec(b) == old(self).peer_opened_spec(b),
             final(self).peer_credit_spec(!bidi) == old(self).peer_credit_spec(!bidi),
             final(self).local_uni_spec() == old(self).local_uni_spec(),
+            // QS-4: the peer limits (MAX_STREAMS sent, RFC 9000 §4.6) change only in `commit_max_streams`.
+            forall|b: bool| #[trigger] final(self).peer_limit_spec(b) == old(self).peer_limit_spec(b),
             ({
                 let c0 = old(self).peer_credit_spec(bidi);
                 let c1 = final(self).peer_credit_spec(bidi);
@@ -440,6 +444,8 @@ impl StreamIds {
             old(self).wf(),
         ensures
             final(self).wf(),
+            // QS-4: the peer limits (MAX_STREAMS sent, RFC 9000 §4.6) change only in `commit_max_streams`.
+            forall|b: bool| #[trigger] final(self).peer_limit_spec(b) == old(self).peer_limit_spec(b),
             ok == (id == 4 * old(self).local_uni_spec().used_spec() + 3
                 && old(self).local_uni_spec().available_spec() > 0 && id / 4 < MAX_OWN_UNI),
             ok ==> final(self).local_uni_spec().used_spec() == old(self).local_uni_spec().used_spec()

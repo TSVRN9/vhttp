@@ -202,6 +202,7 @@ impl Streams {
             final(self).tx_held() <= old(self).tx_held(),
             final(self).td_weight() == old(self).td_weight(),
             final(self).rx_conn == old(self).rx_conn,
+            qs4_kept(*old(self), *final(self)),
             ({
                 let id = old(self).entries@[i as int].id;
                 &&& forall|j: u64| #[trigger]
@@ -312,6 +313,7 @@ impl Streams {
             final(self).tx_held() <= old(self).tx_held(),
             final(self).td_weight() == old(self).td_weight(),
             final(self).rx_conn == old(self).rx_conn,
+            qs4_kept(*old(self), *final(self)),
             ({
                 let id = old(self).entries@[i as int].id;
                 &&& forall|j: u64| #[trigger]

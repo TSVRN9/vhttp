@@ -15,3 +15,6 @@
   gate demos `quick.py check: an impl method's row, named by its type's path` (module and fn runs pass) and `only
   another crate's rows` (fails), run by `scripts/gate-demos.sh`.
 - **Evidence**: before the fix, the new demos fail with `no results object verified demo::acc::*`; after it they pass.
+- **Refinement (not applied)**: QS-4 (2026-12-07) proposed matching on the JSON's `smt-run-module-times[].module` field,
+  which would tie rows to the module verified rather than the crate; the crate match is sound under
+  `--verify-only-module`, so this stays a possible tightening.

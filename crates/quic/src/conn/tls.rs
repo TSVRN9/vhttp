@@ -893,8 +893,8 @@ impl Connection {
             final(self).crypto_end_spec(PacketKind::Initial) == old(self).crypto_end_spec(PacketKind::Initial),
             drained_kept(*final(self), *old(self)),
     {
-        proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         if now > self.now {
+            proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
             self.now = now;
         }
         if !matches!(self.lc.phase(), Phase::Open) || self.peer_tp.is_some() {
@@ -905,6 +905,9 @@ impl Connection {
             return;
         }
         proof {
+            // only the install path needs the parts unfolded (rlimit: 7.76M with them at the top)
+            reveal(parts::wf_streams);
+            reveal(parts::wf_parts);
             lemma_local_tp_streams(self.local_tp@);
             lemma_peer_tp_stream_ok(tp@);
         }

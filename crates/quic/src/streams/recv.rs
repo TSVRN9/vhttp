@@ -60,6 +60,7 @@ impl Streams {
             final(self).failed == old(self).failed,
             final(self).tx_held() == old(self).tx_held(),
             final(self).rx_conn == old(self).rx_conn,
+            qs4_kept(*old(self), *final(self)),
             r.0 == rx_outcome(*old(self), f@),
             r.0 is Err ==> final(ev)@ == old(ev)@,
             r.0 is Ok ==> event_views(final(ev)@) == event_views(old(ev)@) + frame_events(
@@ -174,9 +175,18 @@ impl Streams {
             crate::avl::c_pop() * 127 + 2 <= budget,
         ensures
             Self::deliver_some_ensures(*old(self), *final(self), budget, old(ev)@, final(ev)@, r),
+            // QS-4: the events delivered extend the head stream's receive history (RFC 9000 §3.2); a removal follows
+            // its terminal event.
+            peer_step(*old(self), *final(self), ev_pushed(old(ev)@, final(ev)@)),
+            ev_appended(old(ev)@, final(ev)@),
+            peer_limits_kept(*old(self), *final(self)),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;
+        let ghost ev0 = ev@;
+        proof {
+            lemma_deliver_none(s0, ev0);
+        }
         proof {
             lemma_queue_ok(self.entries@, self.q);
             lemma_qinv_facts(self.entries@, self.q@);
@@ -209,6 +219,7 @@ impl Streams {
         proof {
             lemma_backlog_same(s2, *self);
             lemma_gc_one(cg, s2.n_entries(), self.n_entries());
+            lemma_deliver_step(s0, s2, *self, x, ev0, ev@);
         }
         // The lookup, then the entry's removal and its buffers (`gc`).
         Ghost(c + cf + cg)
@@ -235,14 +246,17 @@ impl Streams {
             final(self).removed == old(self).removed,
             final(self).resets == old(self).resets,
             final(self).rx_conn == old(self).rx_conn,
+            qs4_kept(*old(self), *final(self)),
             final(self).conn_recv_spec().window_spec() == old(self).conn_recv_spec().window_spec(),
             final(self).tx_held() <= old(self).tx_held(),
             tx_kept_but(*old(self), *final(self), None),
             final(self).measure() < old(self).measure(),
+            head_step(*old(self), *final(self), old(self).entries@[i as int].id, old(ev)@, final(ev)@),
             r@ <= c_rd() * (budget + budget as nat / (PAGE as nat) + 2) + 1 + budget + 2 * c_swap(),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;
+        let ghost ev0 = ev@;
         let ghost a = self.entries@;
         let ghost x = a[i as int].id;
         proof {
@@ -304,6 +318,9 @@ impl Streams {
             }
             lemma_head_measure(s0, *self, i as int, ne);
             lemma_swap_flight(s0, *self, i as int, ne);
+        }
+        proof {
+            lemma_head_step(s0, *self, x, e0.recv->0, ne.recv->0, ev0, ev@, has_recv);
         }
         Ghost(c + c2 + cw1 + cw2)
     }
@@ -462,6 +479,7 @@ impl Streams {
             r.0 is Ok ==> final(self).failed_spec() == old(self).failed_spec(),
             final(self).tx_held() <= old(self).tx_held(),
             final(self).rx_conn == old(self).rx_conn,
+            qs4_kept(*old(self), *final(self)),
             rfc_stream_frame_check(old(self).ids_spec(), f@) is Some ==> *final(self) == old(
                 self,
             ).latched(),
@@ -535,6 +553,7 @@ impl Streams {
             final(self).failed == old(self).failed,
             final(self).tx_held() <= old(self).tx_held(),
             final(self).rx_conn == old(self).rx_conn,
+            qs4_kept(*old(self), *final(self)),
             r.0 == rx_outcome(*old(self), f@),
             post_rest(
                 *old(self),
@@ -589,6 +608,7 @@ impl Streams {
             final(self).failed == old(self).failed,
             final(self).tx_held() <= old(self).tx_held(),
             final(self).rx_conn == old(self).rx_conn,
+            qs4_kept(*old(self), *final(self)),
             r.0 == rx_outcome(*old(self), f@),
             post_rest(
                 *old(self),
@@ -676,6 +696,7 @@ impl Streams {
             final(self).failed == old(self).failed,
             final(self).tx_held() <= old(self).tx_held(),
             final(self).rx_conn == old(self).rx_conn,
+            qs4_kept(*old(self), *final(self)),
             post_rest(s0, *final(self), f, ev0, ev1, r),
             c@ <= c_swap() + c_gc(),
     {
@@ -719,10 +740,16 @@ impl Streams {
             is_stream_layer_frame(f@),
         ensures
             Self::on_frame_ensures(*old(self), *final(self), f, old(ev)@, final(ev)@, r),
+            // QS-4: the frame's events extend its stream's receive history (RFC 9000 §3.2, §4.6).
+            peer_step(*old(self), *final(self), ev_pushed(old(ev)@, final(ev)@)),
+            ev_appended(old(ev)@, final(ev)@),
+            peer_limits_kept(*old(self), *final(self)),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
+        let ghost q0 = *self;
+        let ghost e0 = ev@;
         let ghost mut work: nat = 0;
-        match frame_id(f) {
+        let r = match frame_id(f) {
             Some(id) => {
                 let (r, Ghost(c)) = self.stream_frame(f, id, ev);
                 proof {
@@ -746,13 +773,19 @@ impl Streams {
                     _ => {},
                 }
                 proof {
+                    s0.ids.lemma_wf();
+                    self.ids.lemma_wf();
                     assert(forall|j: u64| #[trigger] self.rx_trace(j) == s0.rx_trace(j));
                     assert(forall|b: bool| #[trigger] self.peer_closed(b) == s0.peer_closed(b));
                     assert(event_views(ev@) + Seq::<SpecStreamEvent>::empty() =~= event_views(ev@));
                 }
                 (Ok(()), Ghost(work))
             },
+        };
+        proof {
+            lemma_frame_step(q0, *self, f@, e0, ev@, r.0);
         }
+        r
     }
 }
 
@@ -808,6 +841,7 @@ impl Streams {
             final(self).failed == old(self).failed,
             final(self).tx_held() == old(self).tx_held(),
             final(self).rx_conn == old(self).rx_conn,
+            qs4_kept(*old(self), *final(self)),
             r == rx_outcome(*old(self), f@),
             r is Err ==> final(ev)@ == old(ev)@,
             r is Ok ==> event_views(final(ev)@) == event_views(old(ev)@) + frame_events(
@@ -913,14 +947,17 @@ impl Streams {
             final(self).removed == old(self).removed,
             final(self).resets == old(self).resets,
             final(self).rx_conn == old(self).rx_conn,
+            qs4_kept(*old(self), *final(self)),
             final(self).conn_recv_spec().window_spec() == old(self).conn_recv_spec().window_spec(),
             final(self).tx_held() <= old(self).tx_held(),
             tx_kept_but(*old(self), *final(self), None),
             final(self).measure() < old(self).measure(),
+            head_step(*old(self), *final(self), old(self).entries@[i as int].id, old(ev)@, final(ev)@),
             old(bud).n() - final(bud).n() <= c_rd() * (budget + budget as nat / (PAGE as nat) + 2) + 1 + budget + 2 * c_swap(),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;
+        let ghost ev0 = ev@;
         let ghost a = self.entries@;
         let ghost x = a[i as int].id;
         proof {
@@ -980,6 +1017,9 @@ impl Streams {
             }
             lemma_head_measure(s0, *self, i as int, ne);
             lemma_swap_flight(s0, *self, i as int, ne);
+        }
+        proof {
+            lemma_head_step(s0, *self, x, e0.recv->0, ne.recv->0, ev0, ev@, has_recv);
         }
     }
 
@@ -1136,6 +1176,7 @@ impl Streams {
             r is Ok ==> final(self).failed_spec() == old(self).failed_spec(),
             final(self).tx_held() <= old(self).tx_held(),
             final(self).rx_conn == old(self).rx_conn,
+            qs4_kept(*old(self), *final(self)),
             rfc_stream_frame_check(old(self).ids_spec(), f@) is Some ==> *final(self) == old(
                 self,
             ).latched(),
@@ -1206,6 +1247,7 @@ impl Streams {
             final(self).failed == old(self).failed,
             final(self).tx_held() <= old(self).tx_held(),
             final(self).rx_conn == old(self).rx_conn,
+            qs4_kept(*old(self), *final(self)),
             r == rx_outcome(*old(self), f@),
             post_rest(
                 *old(self),
@@ -1252,6 +1294,7 @@ impl Streams {
             final(self).failed == old(self).failed,
             final(self).tx_held() <= old(self).tx_held(),
             final(self).rx_conn == old(self).rx_conn,
+            qs4_kept(*old(self), *final(self)),
             r == rx_outcome(*old(self), f@),
             post_rest(
                 *old(self),
@@ -1330,6 +1373,7 @@ impl Streams {
             final(self).failed == old(self).failed,
             final(self).tx_held() <= old(self).tx_held(),
             final(self).rx_conn == old(self).rx_conn,
+            qs4_kept(*old(self), *final(self)),
             post_rest(s0, *final(self), f, ev0, ev1, r),
             old(bud).n() - final(bud).n() <= c_swap() + c_gc(),
     {
@@ -1355,9 +1399,17 @@ impl Streams {
             Self::deliver_some_ensures_b(*old(self), *final(self), budget, old(ev)@, final(ev)@),
             old(bud).n() - final(bud).n() <= c_rd() * (budget + budget as nat / (PAGE as nat) + 2) + budget
                 + c_dmap() + c_rempty() + c_sfree(),
+            // QS-4: as `deliver_some`.
+            peer_step(*old(self), *final(self), ev_pushed(old(ev)@, final(ev)@)),
+            ev_appended(old(ev)@, final(ev)@),
+            peer_limits_kept(*old(self), *final(self)),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;
+        let ghost ev0 = ev@;
+        proof {
+            lemma_deliver_none(s0, ev0);
+        }
         proof {
             lemma_queue_ok(self.entries@, self.q);
             lemma_qinv_facts(self.entries@, self.q@);
@@ -1390,6 +1442,7 @@ impl Streams {
         proof {
             lemma_backlog_same(s2, *self);
             lemma_gc_one_b(b2, bud.n(), s2.n_entries(), self.n_entries());
+            lemma_deliver_step(s0, s2, *self, x, ev0, ev@);
         }
     }
 
@@ -1403,9 +1456,15 @@ impl Streams {
         ensures
             Self::on_frame_ensures_b(*old(self), *final(self), f, old(ev)@, final(ev)@, r),
             old(bud).n() - final(bud).n() <= c_srx(f@),
+            // QS-4: as `on_frame`.
+            peer_step(*old(self), *final(self), ev_pushed(old(ev)@, final(ev)@)),
+            ev_appended(old(ev)@, final(ev)@),
+            peer_limits_kept(*old(self), *final(self)),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
-        match frame_id(f) {
+        let ghost q0 = *self;
+        let ghost e0 = ev@;
+        let r = match frame_id(f) {
             Some(id) => {
                 self.stream_frame_b(f, id, ev, Tracked(bud))
             },
@@ -1425,13 +1484,19 @@ impl Streams {
                     _ => {},
                 }
                 proof {
+                    s0.ids.lemma_wf();
+                    self.ids.lemma_wf();
                     assert(forall|j: u64| #[trigger] self.rx_trace(j) == s0.rx_trace(j));
                     assert(forall|b: bool| #[trigger] self.peer_closed(b) == s0.peer_closed(b));
                     assert(event_views(ev@) + Seq::<SpecStreamEvent>::empty() =~= event_views(ev@));
                 }
                 Ok(())
             },
+        };
+        proof {
+            lemma_frame_step(q0, *self, f@, e0, ev@, r);
         }
+        r
     }
 }
 
