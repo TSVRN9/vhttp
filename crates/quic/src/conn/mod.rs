@@ -2167,6 +2167,15 @@ impl Connection {
         &&& new.keeps_later(old)
     }
 
+    /// `stream_release`'s postcondition as a relation (design §8.1).
+    pub open spec fn stream_release_ensures(old: Connection, new: Connection, id: u64) -> bool {
+        &&& new.wf()
+        &&& new.settled()
+        &&& new.out_log() == old.out_log()
+        &&& new.events_spec() == old.events_spec()
+        &&& new.keeps_later(old)
+    }
+
     /// `on_reset_candidate`'s postcondition as a relation (design §8.1): its ensures, text unchanged.
     pub open spec fn on_reset_candidate_ensures(old: Connection, new: Connection, tail: &[u8; 16], now: u64) -> bool {
         &&& new.wf()

@@ -175,6 +175,54 @@ impl Connection {
         }
     }
 
+    /// The application let go of peer stream `id` (H34-R1): its stream credit returns once both its parts are terminal.
+    pub fn stream_release(&mut self, id: u64)
+        requires
+            old(self).wf(),
+            old(self).settled(),
+        ensures
+            final(self).budgeted() == old(self).budgeted(),
+            Self::stream_release_ensures(*old(self), *final(self), id),
+            // H34-R1: the streams take a `release_step`; the peer limits and the measures do not move.
+            conn_release_step(old(self).view_spec(), final(self).view_spec(), id),
+            conn_limits_kept(old(self).view_spec(), final(self).view_spec()),
+            final(self).rx_measure() <= old(self).rx_measure(),
+    {
+        let ghost o = *self;
+        self.stream_release_body(id);
+        proof {
+            Connection::lemma_conn_released(o, *self, id);
+        }
+    }
+
+    #[verifier::spinoff_prover]
+    pub(super) fn stream_release_body(&mut self, id: u64)
+        requires
+            old(self).wf(),
+            old(self).settled(),
+        ensures
+            final(self).budgeted() == old(self).budgeted(),
+            // The frame (G2): no other field moves.
+            *final(self) == (Connection { streams: final(self).streams, ..*old(self) }),
+            final(self).wf(),
+            final(self).settled(),
+            final(self).out_log() == old(self).out_log(),
+            final(self).events_spec() == old(self).events_spec(),
+            final(self).keeps_later(*old(self)),
+            final(self).rx_measure() <= old(self).rx_measure(),
+            Connection::streams_released(*old(self), *final(self), id),
+    {
+        proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
+        let ghost o = *self;
+        if let Some(s) = &mut self.streams {
+            s.release(id);
+        }
+        proof {
+            Connection::lemma_streams_conn(o, *self);
+            self.lemma_keeps_streams(o);
+        }
+    }
+
     /// `tail` is the reset token of an active CID we have used.
     pub open(super) spec fn reset_matches(&self, tail: Seq<u8>) -> bool {
         reset_match(self.peer_cids.entries(), tail)
@@ -560,6 +608,56 @@ impl Connection {
         let ghost o = *self;
         if let Some(s) = &mut self.streams {
             s.reset_b(id, code, Tracked(bud));
+        }
+        proof {
+            Connection::lemma_streams_conn(o, *self);
+            self.lemma_keeps_streams(o);
+        }
+    }
+
+    /// `stream_release` on the Budget API: within `c_release()`.
+    pub fn stream_release_b(&mut self, id: u64, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(self).settled(),
+            old(bud).n() >= c_release(),
+        ensures
+            Self::stream_release_ensures(*old(self), *final(self), id),
+            old(bud).n() - final(bud).n() <= c_release(),
+            conn_release_step(old(self).view_spec(), final(self).view_spec(), id),
+            conn_limits_kept(old(self).view_spec(), final(self).view_spec()),
+            final(self).rx_measure() <= old(self).rx_measure(),
+            final(self).budgeted() == old(self).budgeted(),
+    {
+        let ghost o = *self;
+        self.stream_release_body_b(id, Tracked(bud));
+        proof {
+            Connection::lemma_conn_released(o, *self, id);
+        }
+    }
+
+    #[verifier::spinoff_prover]
+    pub(super) fn stream_release_body_b(&mut self, id: u64, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(self).settled(),
+            old(bud).n() >= c_release(),
+        ensures
+            *final(self) == (Connection { streams: final(self).streams, ..*old(self) }),
+            final(self).wf(),
+            final(self).settled(),
+            final(self).out_log() == old(self).out_log(),
+            final(self).events_spec() == old(self).events_spec(),
+            final(self).keeps_later(*old(self)),
+            final(self).rx_measure() <= old(self).rx_measure(),
+            old(bud).n() - final(bud).n() <= c_release(),
+            Connection::streams_released(*old(self), *final(self), id),
+            final(self).budgeted() == old(self).budgeted(),
+    {
+        proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
+        let ghost o = *self;
+        if let Some(s) = &mut self.streams {
+            s.release_b(id, Tracked(bud));
         }
         proof {
             Connection::lemma_streams_conn(o, *self);
