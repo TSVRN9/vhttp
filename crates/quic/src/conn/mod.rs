@@ -526,6 +526,24 @@ impl Connection {
         2 * self.ctx_i.ranges_held() + self.ctx_i.td_nodes() + 2 * self.ctx_h.ranges_held() + self.ctx_h.td_nodes()
     }
 
+    /// CIFM-R1: what an acknowledged or lost frame's handler may change of `rx_measure`: the streams (their measure not
+    /// rising), the CRYPTO send contexts (their set nodes not rising, the teardown nodes kept); the dead streams and the
+    /// phase are as they were. So no handler raises `rx_measure` (K = 1 for a record's frames).
+    proof fn lemma_rx_measure_le(o: Connection, n: Connection)
+        requires
+            n.dead == o.dead,
+            n.lc == o.lc,
+            n.streams == o.streams || (o.streams is Some && n.streams is Some && n.streams->0.measure()
+                <= o.streams->0.measure()),
+            n.ctx_i == o.ctx_i || (n.ctx_i.ranges_held() <= o.ctx_i.ranges_held() && n.ctx_i.td_nodes()
+                == o.ctx_i.td_nodes()),
+            n.ctx_h == o.ctx_h || (n.ctx_h.ranges_held() <= o.ctx_h.ranges_held() && n.ctx_h.td_nodes()
+                == o.ctx_h.td_nodes()),
+        ensures
+            n.rx_measure() <= o.rx_measure(),
+    {
+    }
+
     /// What could hold a stream, store or tree outside a teardown slot is empty: no streams, no CRYPTO byte held at any
     /// level, both Initial and Handshake spaces discarded and so their send contexts' sets moved to their slots
     /// (`ctx_done`). With `!td_pending()`, the connection then holds none of them at all (9b2 Task 10b, D13).

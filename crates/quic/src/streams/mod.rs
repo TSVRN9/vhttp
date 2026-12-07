@@ -3090,6 +3090,60 @@ proof fn lemma_backlog_same(s0: Streams, s1: Streams)
     lemma_qm_ext(s1.qterm(), s0.qterm(), qv);
 }
 
+/// Same queue, receiving parts and teardown weight: same `measure` (CIFM-R1: the frame handlers' no-rise facts).
+proof fn lemma_measure_td(s0: Streams, s1: Streams)
+    requires
+        s1.q@ == s0.q@,
+        s1.rx_bidi == s0.rx_bidi,
+        s1.rx_uni == s0.rx_uni,
+        forall|j: u64| #[trigger] s1.rx_trace(j) == s0.rx_trace(j),
+        s1.td_weight() == s0.td_weight(),
+    ensures
+        s1.measure() == s0.measure(),
+{
+    lemma_backlog_same(s0, s1);
+}
+
+/// The same entries (so the same sending parts) under the same queue and receiving parts: same `measure`.
+proof fn lemma_measure_ent(s0: Streams, s1: Streams)
+    requires
+        s1.entries@ == s0.entries@,
+        s1.q@ == s0.q@,
+        s1.rx_bidi == s0.rx_bidi,
+        s1.rx_uni == s0.rx_uni,
+        forall|j: u64| #[trigger] s1.rx_trace(j) == s0.rx_trace(j),
+    ensures
+        s1.measure() == s0.measure(),
+{
+    lemma_measure_td(s0, s1);
+}
+
+/// A sending part's ack or loss (entry `i` becomes `ne`) holds no more set nodes and as many teardown nodes: the
+/// measure does not rise (its weight `wt` is monotone in `2 * ranges_held + td_nodes`; the queue and receiving parts
+/// are as they were).
+proof fn lemma_send_swap_measure(s0: Streams, s1: Streams, i: int, ne: Entry)
+    requires
+        0 <= i < s0.entries@.len(),
+        s1.entries@ == s0.entries@.update(i, ne),
+        s1.q@ == s0.q@,
+        s1.rx_bidi == s0.rx_bidi,
+        s1.rx_uni == s0.rx_uni,
+        forall|j: u64| #[trigger] s1.rx_trace(j) == s0.rx_trace(j),
+        s0.entries@[i].send matches Some(p0) ==> ne.send matches Some(p1) && p1.ranges_held() <= p0.ranges_held()
+            && p1.td_nodes() == p0.td_nodes(),
+        s0.entries@[i].send is None ==> ne.send is None,
+    ensures
+        s1.measure() <= s0.measure(),
+{
+    lemma_backlog_same(s0, s1);
+    lemma_sum_update(s0.entries@, i, ne, 11);
+    lemma_sum_w_nonneg(s1.entries@);
+    if let Some(p0) = s0.entries@[i].send {
+        let p1 = ne.send->0;
+        lemma_wt(p1.ranges_held(), p1.td_nodes(), p0.ranges_held(), p0.td_nodes());
+    }
+}
+
 /// Same queue, the same bytes past delivery on every receiving part: same `rx_backlog`.
 proof fn lemma_backlog_pending(s0: Streams, s1: Streams)
     requires
@@ -5480,6 +5534,7 @@ proof fn lemma_recv_op_post(
         sends_same(s0, s1) ==> sends_same(s0, s2),
         forall|j: u64| j != e0.id ==> #[trigger] s2.rx_trace(j) == s1.rx_trace(j),
         ctl_only ==> forall|j: u64| #[trigger] s2.rx_trace(j) == s1.rx_trace(j),
+        s2.td_weight() == s1.td_weight(),
 {
     reveal(wf_limits);
     reveal(wf_flow);
@@ -5487,6 +5542,7 @@ proof fn lemma_recv_op_post(
     reveal(wf_entries);
     let id = e0.id;
     assert(entry_ok(e0, s1.rx_bidi, s1.rx_uni));
+    lemma_sum_update(s1.entries@, i, ne, 11);
     lemma_swap(s1, s2, i, ne);
     lemma_swap_kept(s0, s1, s2, i, ne);
     lemma_tx_grows(s1, s2, i, n, o);

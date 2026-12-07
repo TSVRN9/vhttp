@@ -202,6 +202,7 @@ impl Streams {
             final(self).conn_counted == old(self).conn_counted,
             final(self).tx_held() <= old(self).tx_held(),
             final(self).td_weight() == old(self).td_weight(),
+            final(self).measure() == old(self).measure(),
             final(self).rx_conn == old(self).rx_conn,
             qs4_kept(*old(self), *final(self)),
             ({
@@ -289,6 +290,9 @@ impl Streams {
                 ;
             }
         }
+        proof {
+            lemma_measure_td(s0, *self);
+        }
         (cr, Ghost(work))
     }
 }
@@ -314,6 +318,7 @@ impl Streams {
             final(self).conn_counted == old(self).conn_counted,
             final(self).tx_held() <= old(self).tx_held(),
             final(self).td_weight() == old(self).td_weight(),
+            final(self).measure() == old(self).measure(),
             final(self).rx_conn == old(self).rx_conn,
             qs4_kept(*old(self), *final(self)),
             ({
@@ -398,6 +403,9 @@ impl Streams {
                         b0 - bud.n() <= c_swap() + c_gc(),
                 ;
             }
+        }
+        proof {
+            lemma_measure_td(s0, *self);
         }
     }
 
