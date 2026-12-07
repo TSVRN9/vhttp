@@ -1367,4 +1367,333 @@ impl Connection {
     }
 }
 
+// ---- The budget forms (FD-7 lanes pipeline/quictls, L-PQ): twins of the timeout chain above.
+/// The PTO's loss of the records `s`: a unit per record and per frame, and a frame's sending-part update
+/// (`on_lost_frame_b`). Interim and output-sensitive (carryover sc-lpq-loss-interim): QC-6's lazy loss removes it.
+pub open spec fn c_lost(s: Seq<SentPacket>) -> nat {
+    s.len() + (1 + c_ack_part()) * rec_frames(s)
+}
+
+/// `on_timeout_b`'s bound: every space's records in flight lost (interim, carryover sc-lpq-loss-interim).
+pub open spec fn c_timeout(c: Connection) -> nat {
+    c_lost(c.sent(PacketKind::Initial).inflight_spec()) + c_lost(c.sent(PacketKind::Handshake).inflight_spec()) + c_lost(
+        c.sent(PacketKind::OneRtt).inflight_spec(),
+    )
+}
+
+/// Room for record `i`'s frame `j` in `fire_pto_b`: its unit, then its update.
+proof fn lemma_lost_room(b0: nat, u: nat, n: nat, i: nat, cp: nat, tot: nat, fi: nat, j: nat, fl: nat)
+    requires
+        b0 >= n + (1 + cp) * tot,
+        b0 - u <= i + 1 + (1 + cp) * (fi + j),
+        i < n,
+        j < fl,
+        fi + fl <= tot,
+    ensures
+        u >= 1 + cp,
+{
+    assert((1 + cp) * tot >= (1 + cp) * (fi + j) + (1 + cp)) by (nonlinear_arith)
+        requires
+            fi + j + 1 <= tot,
+    ;
+}
+
+/// Room for record `i`'s unit in `fire_pto_b`.
+proof fn lemma_lost_rec_room(b0: nat, u: nat, n: nat, i: nat, cp: nat, tot: nat, fi: nat)
+    requires
+        b0 >= n + (1 + cp) * tot,
+        b0 - u <= i + (1 + cp) * fi,
+        i < n,
+        fi <= tot,
+    ensures
+        u >= 1,
+{
+    assert((1 + cp) * fi <= (1 + cp) * tot) by (nonlinear_arith)
+        requires
+            fi <= tot,
+    ;
+}
+
+/// The count after record `i`'s frame `j`.
+proof fn lemma_lost_step(b0: nat, u0: nat, u1: nat, i: nat, cp: nat, fi: nat, j: nat)
+    requires
+        b0 - u0 <= i + 1 + (1 + cp) * (fi + j),
+        u0 - u1 <= 1 + cp,
+    ensures
+        b0 - u1 <= i + 1 + (1 + cp) * (fi + j + 1),
+{
+    assert((1 + cp) * (fi + j + 1) == (1 + cp) * (fi + j) + (1 + cp)) by (nonlinear_arith);
+}
+
+impl Connection {
+    /// `fire_pto` on the budget: a unit per lost record and per frame, and each frame's update.
+    #[verifier::spinoff_prover]
+    pub(super) fn fire_pto_b(&mut self, k: PacketKind, now: u64, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(bud).n() >= c_lost(old(self).sent(k).inflight_spec()),
+        ensures
+            final(self).crypto_same(*old(self)),
+            final(self).wf(),
+            final(self).frames_kept(*old(self)),
+            final(self).paths == old(self).paths,
+            final(self).lc == old(self).lc,
+            final(self).idle == old(self).idle,
+            final(self).local_tp == old(self).local_tp,
+            final(self).peer_tp == old(self).peer_tp,
+            final(self).hs_path == old(self).hs_path,
+            final(self).sent(k).inflight_spec().len() == 0,
+            forall|j: PacketKind| j != k ==> #[trigger] final(self).sent(j) == old(self).sent(j),
+            old(self).recovery.pto_count_spec() <= final(self).recovery.pto_count_spec(),
+            final(self).now == old(self).now,
+            // Interim, output-sensitive (carryover sc-lpq-loss-interim).
+            old(bud).n() - final(bud).n() <= c_lost(old(self).sent(k).inflight_spec()),
+    {
+        proof { reveal(parts::wf_pn); reveal(parts::wf_parts); }
+        let ghost b0 = bud.n();
+        let mut lost: Vec<SentPacket> = Vec::new();
+        match k {
+            PacketKind::Initial => self.sent_i.drain_inflight(&mut lost),
+            PacketKind::Handshake => self.sent_h.drain_inflight(&mut lost),
+            PacketKind::OneRtt => self.sent_1.drain_inflight(&mut lost),
+        }
+        // D10 (b): the drained records' pieces join `pend`, to leave it frame by frame below.
+        let ghost base = pend_of(old(self).pend@, k);
+        let ghost np = pend_with(old(self).pend@, k, msum(base, rec_pieces(lost@)));
+        proof {
+            assert(lost@ =~= old(self).sent(k).inflight_spec());
+            assert(self.sent(k).inflight_spec() =~= Seq::<SentPacket>::empty());
+            lemma_pend_end(Seq::<SpecFrame>::empty(), lost@, base);
+            Connection::lemma_take_conn(*old(self), *self, k, lost@, np);
+        }
+        self.pend = Ghost(np);
+        self.recovery.on_packets_lost(k, lost.len(), now);
+        let ghost s0 = *old(self);
+        let ghost s1 = *self;
+        let ghost cp = c_ack_part();
+        let mut i: usize = 0;
+        proof {
+            assert(lost@.subrange(0, lost@.len() as int) =~= lost@);
+            assert(lost@.take(0) =~= Seq::<SentPacket>::empty());
+        }
+        while i < lost.len()
+            invariant
+                i <= lost@.len(),
+                self.wf(),
+                self.frames_kept_np(s0),
+                self.crypto_same(s0),
+                self.paths == s0.paths,
+                self.lc == s0.lc,
+                self.clocks_kept(s1),
+                pend_of(self.pend@, k) == msum(base, rec_pieces(lost@.subrange(i as int, lost@.len() as int))),
+                pend_kept_but(s0.pend@, self.pend@, k),
+                lost@ == old(self).sent(k).inflight_spec(),
+                cp == c_ack_part(),
+                b0 == old(bud).n(),
+                b0 >= c_lost(lost@),
+                b0 - bud.n() <= i + (1 + cp) * rec_frames(lost@.take(i as int)),
+            decreases lost@.len() - i,
+        {
+            proof { reveal(parts::wf_pn); reveal(parts::wf_parts); }
+            proof {
+                lemma_rec_frames_le(lost@, i as int);
+                lemma_lost_rec_room(b0, bud.n(), lost@.len() as nat, i as nat, cp, rec_frames(lost@),
+                    rec_frames(lost@.take(i as int)));
+            }
+            tick(Tracked(bud), 1);
+            let frames = lost[i].frames.as_slice();
+            let ghost fv = frames_view(frames@);
+            let ghost rest = msum(base, rec_pieces(lost@.subrange(i as int + 1, lost@.len() as int)));
+            let ghost fi = rec_frames(lost@.take(i as int));
+            proof {
+                lemma_pend_rec_step(lost@, i as int, base);
+                assert(fv.subrange(0, fv.len() as int) =~= fv);
+                lemma_rec_frames_take(lost@, i as int);
+                lemma_rec_frames_le(lost@, i as int + 1);
+            }
+            let mut j: usize = 0;
+            while j < frames.len()
+                invariant
+                    j <= frames@.len(),
+                    fv == frames_view(frames@),
+                    self.wf(),
+                    self.frames_kept_np(s0),
+                    self.crypto_same(s0),
+                    self.paths == s0.paths,
+                    self.lc == s0.lc,
+                    self.clocks_kept(s1),
+                    pend_of(self.pend@, k) == msum(frame_pieces(fv.subrange(j as int, fv.len() as int)), rest),
+                    pend_kept_but(s0.pend@, self.pend@, k),
+                    i < lost@.len(),
+                    cp == c_ack_part(),
+                    b0 >= lost@.len() + (1 + cp) * rec_frames(lost@),
+                    fi + frames@.len() <= rec_frames(lost@),
+                    b0 - bud.n() <= i + 1 + (1 + cp) * (fi + j),
+                decreases frames@.len() - j,
+            {
+                proof { reveal(parts::wf_pn); reveal(parts::wf_parts); }
+                proof {
+                    lemma_pend_step(fv, j as int, rest);
+                    assert(fv[j as int] == frames@[j as int]@);
+                    lemma_lost_room(b0, bud.n(), lost@.len() as nat, i as nat, cp, rec_frames(lost@), fi, j as nat,
+                        frames@.len() as nat);
+                }
+                let ghost u0 = bud.n();
+                tick(Tracked(bud), 1);
+                self.on_lost_frame_b(k, &frames[j], Tracked(bud));
+                proof {
+                    lemma_lost_step(b0, u0, bud.n(), i as nat, cp, fi, j as nat);
+                }
+                j += 1;
+            }
+            proof {
+                lemma_pend_end(fv, Seq::<SentPacket>::empty(), rest);
+            }
+            i += 1;
+        }
+        proof {
+            lemma_pend_end(Seq::<SpecFrame>::empty(), lost@, base);
+            lemma_pend_kept(s0.pend@, self.pend@, k);
+            assert(lost@.take(lost@.len() as int) =~= lost@);
+        }
+        proof {
+            self.recovery.lemma_wf();
+        }
+        self.recovery.on_pto_fired();
+        match k {
+            PacketKind::Initial => self.probe_i = true,
+            PacketKind::Handshake => self.probe_h = true,
+            PacketKind::OneRtt => self.probe_1 = true,
+        }
+    }
+
+    /// `fire_ptos` on the budget (interim, carryover sc-lpq-loss-interim).
+    #[verifier::spinoff_prover]
+    pub(super) fn fire_ptos_b(&mut self, t: u64, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(bud).n() >= c_timeout(*old(self)),
+        ensures
+            final(self).wf(),
+            final(self).frames_kept(*old(self)),
+            final(self).crypto_same(*old(self)),
+            final(self).paths == old(self).paths,
+            final(self).lc == old(self).lc,
+            final(self).idle == old(self).idle,
+            final(self).local_tp == old(self).local_tp,
+            final(self).peer_tp == old(self).peer_tp,
+            final(self).hs_path == old(self).hs_path,
+            old(self).recovery.pto_count_spec() <= final(self).recovery.pto_count_spec(),
+            forall|k: PacketKind| later(#[trigger] final(self).pto_term(k), t),
+            final(self).now == old(self).now,
+            old(bud).n() - final(bud).n() <= c_timeout(*old(self)),
+    {
+        let ghost s0 = *self;
+        let ghost b0 = bud.n();
+        let i = PacketKind::Initial;
+        let h = PacketKind::Handshake;
+        let o = PacketKind::OneRtt;
+        if self.pto_passed(i, t) {
+            self.fire_pto_b(i, t, Tracked(bud));
+        }
+        let ghost s1 = *self;
+        proof {
+            assert(later(s1.pto_term(i), t));
+            assert(b0 - bud.n() <= c_lost(s0.sent(i).inflight_spec()));
+            assert(s1.sent(h) == s0.sent(h));
+            assert(s1.sent(o) == s0.sent(o));
+        }
+        if self.pto_passed(h, t) {
+            self.fire_pto_b(h, t, Tracked(bud));
+        }
+        let ghost s2 = *self;
+        proof {
+            assert(later(s2.pto_term(h), t));
+            self.lemma_pto_later(s1, i, t);
+            assert(b0 - bud.n() <= c_lost(s0.sent(i).inflight_spec()) + c_lost(s0.sent(h).inflight_spec()));
+            assert(s2.sent(o) == s0.sent(o));
+        }
+        if self.pto_passed(o, t) {
+            self.fire_pto_b(o, t, Tracked(bud));
+        }
+        proof {
+            assert(later(self.pto_term(o), t));
+            self.lemma_pto_later(s2, i, t);
+            self.lemma_pto_later(s2, h, t);
+            assert forall|k: PacketKind| later(#[trigger] self.pto_term(k), t) by {
+                match k {
+                    PacketKind::Initial => {},
+                    PacketKind::Handshake => {},
+                    PacketKind::OneRtt => {},
+                }
+            }
+        }
+    }
+
+    /// `on_timeout` on the budget: the PTOs' losses (interim and output-sensitive, carryover sc-lpq-loss-interim).
+    pub fn on_timeout_b(&mut self, now: u64, rand: &[u8; RAND_LEN], Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(self).settled(),
+            old(bud).n() >= c_timeout(*old(self)),
+        ensures
+            Self::on_timeout_ensures(*old(self), *final(self), now, rand),
+            old(bud).n() - final(bud).n() <= c_timeout(*old(self)),
+    {
+        self.on_timeout_body_b(now, rand, Tracked(bud))
+    }
+
+    #[verifier::spinoff_prover]
+    pub(super) fn on_timeout_body_b(&mut self, now: u64, rand: &[u8; RAND_LEN], Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(self).settled(),
+            old(bud).n() >= c_timeout(*old(self)),
+        ensures
+            final(self).wf(),
+            final(self).settled(),
+            final(self).out_log() == old(self).out_log(),
+            final(self).timed_out(*old(self), now),
+            final(self).timers_later(now),
+            now <= final(self).now_spec(),
+            final(self).crypto_kept(*old(self)),
+            drained_kept(*final(self), *old(self)),
+            old(bud).n() - final(bud).n() <= c_timeout(*old(self)),
+    {
+        let ghost o = *self;
+        if now > self.now {
+            self.now = now;
+        }
+        let t = self.now;
+        let pto0 = self.pto();
+        self.timeout_phase(t);
+        let ghost s2 = *self;
+        // Steps 4 and 5, as `on_timeout_body`.
+        if !matches!(self.lc.phase(), Phase::Closed) {
+            self.fail_paths(t, pto0);
+        }
+        let ghost s5 = *self;
+        proof {
+            assert(c_timeout(s5) == c_timeout(o));
+        }
+        // Step 3: every live space whose PTO passed.
+        if matches!(self.lc.phase(), Phase::Open) {
+            self.fire_ptos_b(t, Tracked(bud));
+            let ghost s3 = *self;
+            // Step 6.
+            self.issue_cids(rand);
+            proof {
+                self.lemma_after_timeout(s3, s2, s5, t, pto0);
+            }
+        }
+        proof {
+            if self.lc.phase_spec() is Closing || self.lc.phase_spec() is Draining {
+                assert(self.pto_spec() == pto0);
+                assert(s2.lc == self.lc);
+            }
+            self.lemma_timers_weaken(t, now);
+        }
+    }
+}
+
 } // verus!

@@ -1971,4 +1971,305 @@ fn part_acked_b(p: &mut SendStream, off: u64, len: u64, fin: bool, Tracked(bud):
     p.on_data_acked_b(off, len, fin, Tracked(bud));
 }
 
+
+// ---- The budget forms (FD-7 lanes pipeline/quictls, L-PQ): twins of the loss chain above, for `fire_pto_b`.
+impl Connection {
+    #[verifier::spinoff_prover]
+    pub(super) fn on_lost_frame_b(&mut self, k: PacketKind, f: &Frame, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            piece_of(f@) matches Some(key) ==> pend_of(old(self).pend@, k).count(key) > 0,
+            old(bud).n() >= c_ack_part(),
+        ensures
+            final(self).crypto_same(*old(self)),
+            final(self).wf(),
+            final(self).frames_kept_np(*old(self)),
+            final(self).pend@ == pend_with(old(self).pend@, k, pend_of(old(self).pend@, k).sub(ms_of(piece_of(f@)))),
+            final(self).paths == old(self).paths,
+            final(self).lc == old(self).lc,
+            final(self).clocks_kept(*old(self)),
+            final(self).hs_done == (if f@ is HandshakeDone && !(old(self).hs_done is Acked) {
+                HsDone::Pending
+            } else {
+                old(self).hs_done
+            }),
+            !(f@ is RetireConnectionId) ==> final(self).peer_cids == old(self).peer_cids,
+            f@ matches SpecFrame::RetireConnectionId(s) ==> old(self).peer_cids.retire_unacked_spec().contains(
+                s,
+            ) ==> final(self).peer_cids.retire_pending_spec() == old(
+                self,
+            ).peer_cids.retire_pending_spec().push(s),
+            !(f@ is NewConnectionId) ==> final(self).local_cids == old(self).local_cids,
+            f@ matches SpecFrame::NewConnectionId { seq, .. } ==> final(self).local_cids.pending_spec()
+                == if seq != 0 && local_has_seq(old(self).local_cids.active_spec(), seq) && !old(
+                self,
+            ).local_cids.pending_spec().contains(seq) {
+                old(self).local_cids.pending_spec().push(seq)
+            } else {
+                old(self).local_cids.pending_spec()
+            },
+            old(self).routing_kept(*final(self), k, f@),
+            // The frame's sending-part update, one worker call (as `on_acked_other_b`'s, L-QS-1).
+            old(bud).n() - final(bud).n() <= c_ack_part(),
+    {
+        match f {
+            Frame::ResetStream { .. }
+            | Frame::StopSending { .. }
+            | Frame::Stream { .. }
+            | Frame::MaxData(_)
+            | Frame::MaxStreamData { .. }
+            | Frame::MaxStreams { .. }
+            | Frame::DataBlocked(_)
+            | Frame::StreamDataBlocked { .. }
+            | Frame::StreamsBlocked { .. } => self.lost_stream_b(k, f, Tracked(bud)),
+            Frame::Crypto { .. } => self.lost_crypto_b(k, f, Tracked(bud)),
+            _ => self.lost_other_b(k, f, Tracked(bud)),
+        }
+    }
+
+    /// `on_lost_frame_b` on a stream-layer frame (split for the rlimit, as `on_acked_stream_b`).
+    #[verifier::spinoff_prover]
+    pub(super) fn lost_stream_b(&mut self, k: PacketKind, f: &Frame, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            piece_of(f@) matches Some(key) ==> pend_of(old(self).pend@, k).count(key) > 0,
+            is_stream_layer_frame(f@),
+            old(bud).n() >= c_ack_part(),
+        ensures
+            final(self).crypto_same(*old(self)),
+            final(self).wf(),
+            final(self).frames_kept_np(*old(self)),
+            final(self).pend@ == pend_with(old(self).pend@, k, pend_of(old(self).pend@, k).sub(ms_of(piece_of(f@)))),
+            final(self).paths == old(self).paths,
+            final(self).lc == old(self).lc,
+            final(self).clocks_kept(*old(self)),
+            final(self).hs_done == (if f@ is HandshakeDone && !(old(self).hs_done is Acked) {
+                HsDone::Pending
+            } else {
+                old(self).hs_done
+            }),
+            !(f@ is RetireConnectionId) ==> final(self).peer_cids == old(self).peer_cids,
+            f@ matches SpecFrame::RetireConnectionId(s) ==> old(self).peer_cids.retire_unacked_spec().contains(
+                s,
+            ) ==> final(self).peer_cids.retire_pending_spec() == old(
+                self,
+            ).peer_cids.retire_pending_spec().push(s),
+            !(f@ is NewConnectionId) ==> final(self).local_cids == old(self).local_cids,
+            f@ matches SpecFrame::NewConnectionId { seq, .. } ==> final(self).local_cids.pending_spec()
+                == if seq != 0 && local_has_seq(old(self).local_cids.active_spec(), seq) && !old(
+                self,
+            ).local_cids.pending_spec().contains(seq) {
+                old(self).local_cids.pending_spec().push(seq)
+            } else {
+                old(self).local_cids.pending_spec()
+            },
+            old(self).routing_kept(*final(self), k, f@),
+            // The frame's sending-part update, one worker call (as `on_acked_other_b`'s, L-QS-1).
+            old(bud).n() - final(bud).n() <= c_ack_part(),
+    {
+        proof { reveal(parts::wf_pieces); reveal(parts::wf_streams); reveal(parts::wf_parts); }
+        proof {
+            Connection::lemma_report_held(*old(self), k, f@);
+        }
+        let ghost np = pend_with(old(self).pend@, k, pend_of(old(self).pend@, k).sub(ms_of(piece_of(f@))));
+        if let Some(s) = &mut self.streams {
+            proof {
+                lemma_ack_cost_le(*s, f@);
+            }
+            s.on_frame_lost_b(f, Tracked(bud));
+        }
+        proof {
+            Connection::lemma_report_conn(*old(self), *self, k, f@, np);
+        }
+        self.pend = Ghost(np);
+    }
+
+    /// `on_lost_frame_b` on a connection-level frame but CRYPTO (split for the rlimit, as `on_acked_other_b`).
+    #[verifier::spinoff_prover]
+    pub(super) fn lost_other_b(&mut self, k: PacketKind, f: &Frame, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            piece_of(f@) matches Some(key) ==> pend_of(old(self).pend@, k).count(key) > 0,
+            !is_stream_layer_frame(f@) && !(f@ is Crypto),
+            old(bud).n() >= c_ack_part(),
+        ensures
+            final(self).crypto_same(*old(self)),
+            final(self).wf(),
+            final(self).frames_kept_np(*old(self)),
+            final(self).pend@ == pend_with(old(self).pend@, k, pend_of(old(self).pend@, k).sub(ms_of(piece_of(f@)))),
+            final(self).paths == old(self).paths,
+            final(self).lc == old(self).lc,
+            final(self).clocks_kept(*old(self)),
+            final(self).hs_done == (if f@ is HandshakeDone && !(old(self).hs_done is Acked) {
+                HsDone::Pending
+            } else {
+                old(self).hs_done
+            }),
+            !(f@ is RetireConnectionId) ==> final(self).peer_cids == old(self).peer_cids,
+            f@ matches SpecFrame::RetireConnectionId(s) ==> old(self).peer_cids.retire_unacked_spec().contains(
+                s,
+            ) ==> final(self).peer_cids.retire_pending_spec() == old(
+                self,
+            ).peer_cids.retire_pending_spec().push(s),
+            !(f@ is NewConnectionId) ==> final(self).local_cids == old(self).local_cids,
+            f@ matches SpecFrame::NewConnectionId { seq, .. } ==> final(self).local_cids.pending_spec()
+                == if seq != 0 && local_has_seq(old(self).local_cids.active_spec(), seq) && !old(
+                self,
+            ).local_cids.pending_spec().contains(seq) {
+                old(self).local_cids.pending_spec().push(seq)
+            } else {
+                old(self).local_cids.pending_spec()
+            },
+            old(self).routing_kept(*final(self), k, f@),
+            // The frame's sending-part update, one worker call (as `on_acked_other_b`'s, L-QS-1).
+            old(bud).n() - final(bud).n() <= c_ack_part(),
+    {
+        proof { reveal(parts::wf_pieces); reveal(parts::wf_dcids); reveal(parts::wf_parts); }
+        proof {
+            Connection::lemma_report_held(*old(self), k, f@);
+        }
+        let ghost np = pend_with(old(self).pend@, k, pend_of(old(self).pend@, k).sub(ms_of(piece_of(f@))));
+        match f {
+            Frame::HandshakeDone => {
+                if !matches!(self.hs_done, HsDone::Acked) {
+                    self.hs_done = HsDone::Pending;
+                }
+            },
+            Frame::NewConnectionId { seq, .. } => self.local_cids.on_frame_lost(*seq),
+            Frame::RetireConnectionId(s) => self.peer_cids.retire_lost(*s),
+            _ => {},
+        }
+        proof {
+            Connection::lemma_report_conn(*old(self), *self, k, f@, np);
+        }
+        self.pend = Ghost(np);
+    }
+
+    /// `on_lost_frame_b` on a CRYPTO frame (split as `lost_crypto`).
+    #[verifier::spinoff_prover]
+    pub(super) fn lost_crypto_b(&mut self, k: PacketKind, f: &Frame, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            f@ is Crypto,
+            piece_of(f@) matches Some(key) ==> pend_of(old(self).pend@, k).count(key) > 0,
+            old(bud).n() >= c_ack_part(),
+        ensures
+            final(self).crypto_same(*old(self)),
+            final(self).wf(),
+            final(self).frames_kept_np(*old(self)),
+            final(self).pend@ == pend_with(old(self).pend@, k, pend_of(old(self).pend@, k).sub(ms_of(piece_of(f@)))),
+            final(self).paths == old(self).paths,
+            final(self).lc == old(self).lc,
+            final(self).clocks_kept(*old(self)),
+            final(self).hs_done == (if f@ is HandshakeDone && !(old(self).hs_done is Acked) {
+                HsDone::Pending
+            } else {
+                old(self).hs_done
+            }),
+            !(f@ is RetireConnectionId) ==> final(self).peer_cids == old(self).peer_cids,
+            f@ matches SpecFrame::RetireConnectionId(s) ==> old(self).peer_cids.retire_unacked_spec().contains(
+                s,
+            ) ==> final(self).peer_cids.retire_pending_spec() == old(
+                self,
+            ).peer_cids.retire_pending_spec().push(s),
+            !(f@ is NewConnectionId) ==> final(self).local_cids == old(self).local_cids,
+            f@ matches SpecFrame::NewConnectionId { seq, .. } ==> final(self).local_cids.pending_spec()
+                == if seq != 0 && local_has_seq(old(self).local_cids.active_spec(), seq) && !old(
+                self,
+            ).local_cids.pending_spec().contains(seq) {
+                old(self).local_cids.pending_spec().push(seq)
+            } else {
+                old(self).local_cids.pending_spec()
+            },
+            old(self).routing_kept(*final(self), k, f@),
+            // The frame's sending-part update, one worker call (as `on_acked_other_b`'s, L-QS-1).
+            old(bud).n() - final(bud).n() <= c_ack_part(),
+    {
+        proof { reveal(parts::wf_pieces); reveal(parts::wf_parts); }
+        proof {
+            Connection::lemma_report_held(*old(self), k, f@);
+        }
+        let ghost np = pend_with(old(self).pend@, k, pend_of(old(self).pend@, k).sub(ms_of(piece_of(f@))));
+        if let Frame::Crypto { offset, data } = f {
+            match k {
+                PacketKind::Initial => {
+                    let ghost c = self.ctx_i;
+                    proof {
+                        lemma_ctx_both(*old(self));
+                        lemma_ctx_done(c, self.live_i);
+                    }
+                    part_lost_b(&mut self.ctx_i, *offset, data.len() as u64, false, Tracked(bud));
+                    proof {
+                        // A discarded space's context is terminal: the loss leaves it as it was.
+                        if !self.live_i {
+                            assert(self.ctx_i == c);
+                        }
+                        lemma_ctx_done(self.ctx_i, self.live_i);
+                        lemma_ctx_both(*self);
+                    }
+                },
+                PacketKind::Handshake => {
+                    let ghost c = self.ctx_h;
+                    proof {
+                        lemma_ctx_both(*old(self));
+                        lemma_ctx_done(c, self.live_h);
+                    }
+                    part_lost_b(&mut self.ctx_h, *offset, data.len() as u64, false, Tracked(bud));
+                    proof {
+                        if !self.live_h {
+                            assert(self.ctx_h == c);
+                        }
+                        lemma_ctx_done(self.ctx_h, self.live_h);
+                        lemma_ctx_both(*self);
+                    }
+                },
+                PacketKind::OneRtt => {},
+            }
+        }
+        proof {
+            Connection::lemma_report_conn(*old(self), *self, k, f@, np);
+        }
+        self.pend = Ghost(np);
+    }
+}
+
+/// `SendStream::on_data_lost_b` within `c_ack_part()` (its height bound applied apart, as `part_acked_b`).
+fn part_lost_b(p: &mut SendStream, off: u64, len: u64, fin: bool, Tracked(bud): Tracked<&mut Budget>)
+    requires
+        old(p).wf(),
+        !is_reset(old(p).state()) && len > 0 ==> old(p).in_flight(off, len),
+        old(bud).n() >= c_ack_part(),
+    ensures
+        final(p).cap_spec() == old(p).cap_spec(),
+        final(p).td_nodes() == old(p).td_nodes(),
+        final(p).td_window() == old(p).td_window(),
+        final(p).wf(),
+        final(p).buffered_spec() <= old(p).buffered_spec(),
+        final(p).held_spec() <= old(p).held_spec(),
+        final(p).state() == old(p).state(),
+        final(p).all_written() == old(p).all_written(),
+        final(p).fin_written_spec() == old(p).fin_written_spec(),
+        final(p).sent_end_spec() == old(p).sent_end_spec(),
+        final(p).max_spec() == old(p).max_spec(),
+        final(p).reset_spec() == old(p).reset_spec(),
+        final(p).pending_reset_spec() == old(p).pending_reset_spec(),
+        final(p).acked_base_spec() == old(p).acked_base_spec(),
+        (no_data(old(p).state()) || old(p).state() is Ready)
+            ==> *final(p) == *old(p),
+        final(p).flush_point() == old(p).flush_point(),
+        len > 0 && (old(p).state() is Send || old(p).state() is DataSent) && old(p).in_flight(off, len)
+            ==> final(p).flight_spec() == old(p).flight_spec().remove((off, (off + len) as u64)),
+        len > 0 && !old(p).in_flight(off, len) ==> final(p).flight_spec() == old(p).flight_spec()
+            && final(p).ranges_held() == old(p).ranges_held() && final(p).state() == old(p).state()
+            && final(p).acked_base_spec() == old(p).acked_base_spec(),
+        len == 0 ==> final(p).flight_spec() == old(p).flight_spec(),
+        old(bud).n() - final(bud).n() <= c_ack_part(),
+{
+    proof {
+        lemma_part_op_le(*p);
+    }
+    p.on_data_lost_b(off, len, fin, Tracked(bud));
+}
+
+
 } // verus!

@@ -88,6 +88,8 @@ mod timers;
 mod accept;
 #[allow(unused_imports)]
 pub use helpers::*;
+#[allow(unused_imports)]
+pub use timers::*;
 #[cfg(verus_keep_ghost)]
 pub(crate) use helpers::covers;  // crate-visible: api_spec names it (S19), and it shadows a clashing glob
 #[cfg(feature = "test-support")]

@@ -884,4 +884,472 @@ impl<'a> QuicServer<'a> {
     }
 }
 
+
+// ---- The budget forms (FD-7 lane quictls, L-PQ, T17-template): twins of the TLS glue above, on conn's `_b` twins.
+// TLS's own step (D14) stays budget-less: `on_send`'s `crypto_write` is the TLS fill's (Task 24).
+impl<'a> QuicServer<'a> {
+    pub(super) fn feed_read_b(&mut self, l: Level, max: usize, Tracked(bud): Tracked<&mut Budget>) -> (res: CapVec<u8>)
+        requires
+            old(self).wf(),
+            level_rank(l) >= level_rank(old(self).level),
+            max <= MAX_FEED,
+            old(bud).n() >= 18 * max + 5608 + max + 1,
+        ensures
+            final(self).wf(),
+            final(self).hs == old(self).hs,
+            final(self).level == old(self).level,
+            final(self).keys@[2] == old(self).keys@[2],
+            final(self).conn_spec().out_log() == old(self).conn_spec().out_log(),
+            fed_kept(final(self).conn_spec(), old(self).conn_spec()),
+            res.wf(),
+            res@.len() <= max,
+            res@.len() > 0 ==> final(self).conn_spec().phase_spec() is Open,
+            final(self).conn_spec().phase_spec() is Open && old(self).conn_spec().crypto_contiguous_spec(level_kind(l))
+                <= old(self).conn_spec().crypto_base_spec(level_kind(l)) + max
+                ==> crypto_drained(final(self).conn_spec(), level_kind(l)),
+            old(self).conn_spec().phase_spec() is Open ==> final(self).conn_spec().crypto_backlog() + crypto_read_len(
+                old(self).conn_spec(),
+                level_kind(l),
+                max as u64,
+            ) <= old(self).conn_spec().crypto_backlog(),
+            final(self).conn_spec().phase_spec() is Open && old(self).conn_spec().crypto_held(level_kind(l))
+                <= MAX_CRYPTO_BUFFER + max ==> final(self).conn_spec().crypto_held(level_kind(l)) <= MAX_CRYPTO_BUFFER,
+            // The read's cost, linear in `max` (`Connection::crypto_read`), and the buffer: its allocation and its
+            // `n <= max` zero-filled bytes (`CapVec::new(n)` is `vec![0; n]`, ruling R8; `1 + n`, as `receive`'s
+            // stash). Excluded: the buffer's free (cat-C15-semantic-cost, 9b4).
+            old(bud).n() - final(bud).n() <= 18 * max + 5608 + max + 1,
+    {
+        reveal(wf_phase);
+        reveal(wf_fed);
+        reveal(wf_init);
+        reveal(wf_h3);
+        let lk = kind(l);
+        let u = self.h3.conn().crypto_unread(lk);
+        let m = max as u64;
+        let n = if m < u {
+            m
+        } else {
+            u
+        };
+        // The buffer: its allocation and its `n` zero-filled bytes (ruling R8).
+        tick(Tracked(bud), 1 + n);
+        let mut b: CapVec<u8> = CapVec::new(n as usize);
+        let ghost c0 = self.h3.conn_spec();
+        proof {
+            self.h3.lemma_conn_wf();
+            Connection::lemma_dead_drained(c0);
+            Connection::lemma_held_facts(c0);
+        }
+        self.h3.conn_mut().crypto_read_b(lk, m, &mut b, Tracked(bud));
+        proof {
+            let c1 = self.h3.conn_spec();
+            self.h3.lemma_conn_wf();
+            Connection::lemma_held_facts(c1);
+        }
+        // Bounds the count: what TLS has been handed is the stream up to the read offset.
+        let _ = self.h3.conn().crypto_end(lk);
+        proof {
+            Connection::lemma_crypto_kept_but_elim(self.h3.conn_spec(), c0, Some(level_kind(l)));
+        }
+        proof {
+            if b@.len() > 0 {
+                assert(c0.phase_spec() is Open);
+                if !c0.live(level_kind(l)) {
+                    assert(crypto_drained(c0, level_kind(l)));
+                }
+            }
+        }
+        if b.len() > 0 {
+            match l {
+                Level::Initial => self.fed_i = self.fed_i + b.len() as u64,
+                Level::Handshake => self.fed_h = self.fed_h + b.len() as u64,
+                Level::OneRtt => {},
+            }
+        }
+        self.sync_keys();
+        b
+    }
+
+    pub(super) fn feed_tls_b(&mut self, l: Level, b: &CapVec<u8>, now: u64, r: &Rand, was: bool, Tracked(bud): Tracked<&mut Budget>) -> (res: bool)
+        requires
+            b.wf(),
+            old(self).wf(),
+            level_rank(l) >= level_rank(old(self).level),
+            was ==> l is OneRtt,
+            0 < b@.len() <= MAX_FEED,
+            old(self).conn_spec().phase_spec() is Open,
+            old(bud).n() >= c_done_pre(old(self).conn_spec()),
+        ensures
+            final(self).wf(),
+            final(self).conn_spec().out_log() == old(self).conn_spec().out_log(),
+            res && !(old(self).hs@.phase is Failed) ==> !(final(self).hs@.phase is Failed),
+            final(self).hs@.phase is Failed && !(old(self).hs@.phase is Failed) && !was
+                ==> final(self).keys@[2] is None,
+            was ==> final(self).keys@[2] == old(self).keys@[2],
+            !res ==> !(final(self).conn_spec().phase_spec() is Open),
+            fed_kept(final(self).conn_spec(), old(self).conn_spec()),
+            // The retires of the call that completes (`apply`).
+            old(bud).n() - final(bud).n() <= c_done(final(self).conn_spec(), old(self).conn_spec()),
+    {
+        hide(spec_on_crypto);
+        reveal(wf_h3);
+        reveal(wf_hs);
+        reveal(wf_log);
+        reveal(wf_init);
+        reveal(wf_fed);
+        reveal(wf_phase);
+        reveal(wf_stash);
+        proof {
+            self.lemma_push(TlsCall::Fed { level: l, current: self.level });
+        }
+        self.log = Ghost(self.log@.push(TlsCall::Fed { level: l, current: self.level }));
+        let mut ev: Vec<TlsEvent> = Vec::new();
+        assert(ev.deep_view() =~= Seq::<SpecTlsEvent>::empty());
+        let ghost h0 = self.hs@;
+        let ghost cfg = self.hs.cfg_view();
+        let ghost tp = self.hs.tp_view();
+        proof {
+            lemma_fed(cfg, tp, h0, l, b@, r.tls@);
+        }
+        // TLS's step consumes exactly the bytes `crypto_read` handed over, which `fed` counts.
+        let ghost step = spec_on_crypto(cfg, tp, h0, l, b@, r.tls@);
+        match self.hs.on_crypto_vec(l, b.as_slice(), &r.tls, &mut ev) {
+            Err(code) => {
+                proof {
+                    assert(step.1 is Err ==> self.hs@ == step.0);
+                }
+                //= https://www.rfc-editor.org/rfc/rfc8446#section-6
+                //# Servers and
+                //# clients MUST forget the secret values and keys established in failed
+                //# connections, with the exception of the PSKs associated with session
+                //# tickets, which SHOULD be discarded if possible.
+                // TLS dropped its secrets (4b); the glue holds no traffic secret, only packet keys.
+                // The 1-RTT keys go unless the handshake had completed, when the CONNECTION_CLOSE
+                // needs them; Initial and Handshake keys stay until their space is discarded, for
+                // the same reason (TRUSTED: secret lifetime). No PSK exists.
+                if !was {
+                    self.keys[2] = None;
+                }
+                let ghost c1 = self.h3.conn_spec();
+                report(self.h3.conn_mut(), code, now);
+                proof {
+                    Connection::lemma_crypto_kept_elim(self.h3.conn_spec(), c1);
+                }
+                self.sync_keys();
+                false
+            },
+            Ok(()) => {
+                proof {
+                    assert(self.hs@ == step.0);
+                }
+                self.apply_b(ev, now, r, Tracked(bud))
+            },
+        }
+    }
+
+    pub(super) fn apply_b(&mut self, ev: Vec<TlsEvent>, now: u64, r: &Rand, Tracked(bud): Tracked<&mut Budget>) -> (res: bool)
+        requires
+            old(self).wf(),
+            forall|i: int| 0 <= i < ev.deep_view().len() ==> !spec_send_level(#[trigger] ev.deep_view()[i], Level::OneRtt),
+            // `theorem_event_discipline`: one `PeerParams` at most, from a call that left the
+            // ClientHello phases, so none were known before it (`core_ok`).
+            forall|i: int| 0 <= i < ev.deep_view().len() && #[trigger] ev.deep_view()[i] is PeerParams
+                ==> !old(self).conn_spec().peer_tp_known_spec() && old(self).hs@.phase is WaitFinished,
+            forall|i: int, j: int|
+                0 <= i < ev.deep_view().len() && 0 <= j < ev.deep_view().len() && #[trigger] ev.deep_view()[i] is PeerParams
+                    && #[trigger] ev.deep_view()[j] is PeerParams ==> i == j,
+            // `feed` hands TLS bytes only from an open connection.
+            old(self).conn_spec().phase_spec() is Open,
+            old(bud).n() >= c_done_pre(old(self).conn_spec()),
+        ensures
+            final(self).wf(),
+            final(self).conn_spec().out_log() == old(self).conn_spec().out_log(),
+            final(self).hs == old(self).hs,
+            !res ==> !(final(self).conn_spec().phase_spec() is Open),
+            fed_kept(final(self).conn_spec(), old(self).conn_spec()),
+            // The retires of the call that completes (`on_complete`).
+            old(bud).n() - final(bud).n() <= c_done(final(self).conn_spec(), old(self).conn_spec()),
+    {
+        reveal(wf_fed);
+        reveal(wf_h3);
+        let ghost b0 = bud.n();
+        if !self.key_changes(&ev, now) {
+            self.sync_keys();
+            return false;
+        }
+        proof {
+            // The Initial offset is what TLS was handed (live), or the end (discarded).
+            self.h3.lemma_conn_wf();
+            Connection::lemma_dead_drained(self.conn_spec());
+        }
+        let mut i: usize = 0;
+        while i < ev.len()
+            invariant
+                self.wf(),
+                self.conn_spec().out_log() == old(self).conn_spec().out_log(),
+                self.hs == old(self).hs,
+                forall|j: int| 0 <= j < ev.deep_view().len() ==> !spec_send_level(#[trigger] ev.deep_view()[j], Level::OneRtt),
+                // `key_changes` saw nothing unread at Initial, and nothing is read or received here.
+                (spec_key_events(ev.deep_view()).0 || spec_key_events(ev.deep_view()).1) && self.level is Initial
+                    ==> self.conn_spec().crypto_end_spec(
+                    PacketKind::Initial,
+                ) <= self.conn_spec().crypto_base_spec(PacketKind::Initial) && self.conn_spec().crypto_end_spec(
+                    PacketKind::Initial,
+                ) <= self.fed_i,
+                fed_kept(self.conn_spec(), old(self).conn_spec()),
+                b0 == old(bud).n(),
+                b0 >= c_done_pre(old(self).conn_spec()),
+                b0 - bud.n() <= c_done(self.conn_spec(), old(self).conn_spec()),
+                i <= ev.deep_view().len(),
+                forall|j: int| i <= j < ev.deep_view().len() && #[trigger] ev.deep_view()[j] is PeerParams
+                    ==> !self.conn_spec().peer_tp_known_spec() && self.hs@.phase is WaitFinished,
+                forall|j: int, k: int|
+                    0 <= j < ev.deep_view().len() && 0 <= k < ev.deep_view().len() && #[trigger] ev.deep_view()[j] is PeerParams
+                        && #[trigger] ev.deep_view()[k] is PeerParams ==> j == k,
+            decreases ev.len() - i,
+        {
+            let ghost c0 = self.conn_spec();
+            let ghost dv = ev.deep_view();
+            let ok = match &ev[i] {
+                TlsEvent::PeerParams(b) => {
+                    proof {
+                        assert(dv[i as int] == ev@[i as int].deep_view());
+                        assert(dv[i as int] is PeerParams);
+                    }
+                    let ok = self.on_params(b, now);
+                    proof {
+                        Connection::lemma_crypto_kept_base_elim(self.conn_spec(), c0);
+                        assert forall|j: int| i < j < dv.len() implies !(#[trigger] dv[j] is PeerParams) by {
+                            if dv[j] is PeerParams {
+                                assert(dv[i as int] is PeerParams);
+                            }
+                        }
+                    }
+                    ok
+                },
+                TlsEvent::Send { level, data } => {
+                    assert(ev.deep_view()[i as int] == ev@[i as int].deep_view());
+                    self.on_send(*level, data);
+                    proof {
+                        Connection::lemma_crypto_kept_elim(self.conn_spec(), c0);
+                    }
+                    true
+                },
+                TlsEvent::Secrets { level, client, server } => {
+                    proof {
+                        assert(ev.deep_view()[i as int] == ev@[i as int].deep_view());
+                        if *level is Handshake {
+                            assert(spec_secrets_level(ev.deep_view()[i as int], Level::Handshake));
+                        }
+                    }
+                    self.on_secrets(*level, client, server);
+                    true
+                },
+                TlsEvent::Complete => {
+                    proof {
+                        assert(ev.deep_view()[i as int] == ev@[i as int].deep_view());
+                        assert(ev.deep_view()[i as int] is Complete);
+                    }
+                    self.on_complete_b(now, r, Tracked(bud))
+                },
+            };
+            if !ok {
+                self.sync_keys();
+                return false;
+            }
+            i += 1;
+        }
+        self.sync_keys();
+        true
+    }
+
+    pub(super) fn on_complete_b(&mut self, now: u64, r: &Rand, Tracked(bud): Tracked<&mut Budget>) -> (res: bool)
+        requires
+            old(self).wf(),
+            old(self).level is Initial ==> old(self).conn_spec().crypto_end_spec(PacketKind::Initial)
+                <= old(self).conn_spec().crypto_base_spec(PacketKind::Initial) && old(self).conn_spec().crypto_end_spec(
+                PacketKind::Initial,
+            ) <= old(self).fed_i,
+            old(bud).n() >= c_done_pre(old(self).conn_spec()),
+        ensures
+            final(self).fed_i == old(self).fed_i,
+            final(self).wf(),
+            final(self).conn_spec().out_log() == old(self).conn_spec().out_log(),
+            final(self).hs == old(self).hs,
+            res ==> final(self).level is OneRtt,
+            !res ==> final(self).level == old(self).level,
+            !res ==> !(final(self).conn_spec().phase_spec() is Open),
+            fed_kept(final(self).conn_spec(), old(self).conn_spec()),
+            final(self).conn_spec().peer_tp_known_spec() ==> old(self).conn_spec().peer_tp_known_spec(),
+            // Initial's and Handshake's retires, in the call that completes.
+            old(bud).n() - final(bud).n() <= c_done(final(self).conn_spec(), old(self).conn_spec()),
+    {
+        reveal(wf_phase);
+        reveal(wf_fed);
+        reveal(wf_init);
+        reveal(wf_h3);
+        let alpn: &[u8] = &H3_ALPN;
+        // `on_handshake_complete` sets HANDSHAKE_DONE owed in the call that completes, so the next
+        // `transmit` sends it (`rustls_quic_handshake` sees it in the next datagram).
+        //= https://www.rfc-editor.org/rfc/rfc9001#section-4.1.2
+        //# The server MUST send a
+        //# HANDSHAKE_DONE frame as soon as the handshake is complete.
+        let ghost c0 = self.h3.conn_spec();
+        self.h3.conn_mut().on_handshake_complete_b(alpn, now, &r.complete, Tracked(bud));
+        proof {
+            Connection::lemma_crypto_kept_elim(self.h3.conn_spec(), c0);
+        }
+        if !matches!(self.h3.conn().phase(), Phase::Open) {
+            self.sync_keys();
+            return false;
+        }
+        if matches!(self.level, Level::Initial) {
+            // TLS leaves Initial here (no `Secrets { Handshake }` before it): as `on_secrets` does.
+            self.leave_initial();
+        }
+        // Only a completed connection: `core_ok` ties OneRtt to completion.
+        self.level = Level::OneRtt;
+        self.sync_keys();
+        true
+    }
+
+    pub(super) fn feed_b(&mut self, l: Level, now: u64, r: &Rand, was: bool, max: usize, Tracked(bud): Tracked<&mut Budget>) -> (res: bool)
+        requires
+            old(self).wf(),
+            level_rank(l) >= level_rank(old(self).level),
+            was ==> l is OneRtt,
+            max <= MAX_FEED,
+            old(bud).n() >= 18 * max + 5608 + max + 1 + c_done_pre(old(self).conn_spec()),
+        ensures
+            final(self).wf(),
+            final(self).conn_spec().out_log() == old(self).conn_spec().out_log(),
+            res && !(old(self).hs@.phase is Failed) ==> !(final(self).hs@.phase is Failed),
+            final(self).hs@.phase is Failed && !(old(self).hs@.phase is Failed) && !was
+                ==> final(self).keys@[2] is None,
+            was ==> final(self).keys@[2] == old(self).keys@[2],
+            !res ==> !(final(self).conn_spec().phase_spec() is Open),
+            fed_kept(final(self).conn_spec(), old(self).conn_spec()),
+            // A level whose unread bytes fit `max` is drained; else `max` of them went.
+            final(self).conn_spec().phase_spec() is Open && old(self).conn_spec().crypto_contiguous_spec(level_kind(l))
+                <= old(self).conn_spec().crypto_base_spec(level_kind(l)) + max
+                ==> crypto_drained(final(self).conn_spec(), level_kind(l)),
+            old(self).conn_spec().phase_spec() is Open ==> final(self).conn_spec().crypto_backlog() + crypto_read_len(
+                old(self).conn_spec(),
+                level_kind(l),
+                max as u64,
+            ) <= old(self).conn_spec().crypto_backlog(),
+            // D6's induction step: a level holding at most `max` more than `crypto_held_ok` allows is back within it.
+            final(self).conn_spec().phase_spec() is Open && old(self).conn_spec().crypto_held(level_kind(l))
+                <= MAX_CRYPTO_BUFFER + max ==> final(self).conn_spec().crypto_held(level_kind(l)) <= MAX_CRYPTO_BUFFER,
+            // The read and its buffer (`feed_read`), and the retires of the call that completes (`feed_tls`).
+            // Excluded: TLS's own step (D14, 9b5), and the buffer's free (cat-C15-semantic-cost, 9b4).
+            old(bud).n() - final(bud).n() <= 18 * max + 5608 + max + 1 + c_done(final(self).conn_spec(), old(self).conn_spec()),
+    {
+        let b = self.feed_read_b(l, max, Tracked(bud));
+        if b.len() == 0 {
+            return true;
+        }
+        let ghost c1 = self.h3.conn_spec();
+        let cont = self.feed_tls_b(l, &b, now, r, was, Tracked(bud));
+        proof {
+            assert(fed_kept(self.h3.conn_spec(), c1));
+        }
+        cont
+    }
+
+    pub(super) fn tls_step_b(&mut self, now: u64, r: &Rand, max: usize, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            max <= MAX_FEED,
+            held_ok_plus(old(self).conn_spec(), max as nat),
+            loads_ok(old(self).conn_spec()),
+            old(bud).n() >= 2 * (19 * max + 5609) + c_done_pre(old(self).conn_spec()),
+        ensures
+            final(self).wf(),
+            final(self).conn_spec().out_log() == old(self).conn_spec().out_log(),
+            fed_kept(final(self).conn_spec(), old(self).conn_spec()),
+            loads_ok(final(self).conn_spec()),
+            // No 1-RTT key survives a handshake that failed before completion (RFC 8446 §6).
+            final(self).hs@.phase is Failed && !(old(self).hs@.phase is Failed) && !old(self).conn_spec().live(PacketKind::OneRtt) ==> final(self).keys_spec()[2] is None,
+            // After completion the 1-RTT keys stay, so a CONNECTION_CLOSE for a TLS failure goes
+            // out under them (Initial and Handshake are discarded by then).
+            old(self).conn_spec().live(PacketKind::OneRtt) ==> final(self).keys_spec()[2] == old(self).keys_spec()[2],
+            // §4.1.3: Initial data past what TLS had when it left Initial.
+            !(old(self).level_spec() is Initial) && old(self).conn_spec().crypto_end_spec(PacketKind::Initial)
+                > old(self).init_end && old(self).conn_spec().phase_spec() is Open ==> !(final(self).conn_spec().phase_spec() is Open),
+            // D6's induction: what the datagram added is read, or the level is drained (levels not live are
+            // drained by `Connection::wf`), so every level is back within `MAX_CRYPTO_BUFFER`.
+            final(self).conn_spec().phase_spec() is Open ==> crypto_held_ok(final(self).conn_spec()),
+            // The CRYPTO reads, at most two levels each linear in `max`, and the retires of the call that completes
+            // (`feed`). Excluded: TLS's own step (D14, 9b5).
+            old(bud).n() - final(bud).n() <= 2 * (19 * max + 5609) + c_done(final(self).conn_spec(), old(self).conn_spec()),
+    {
+        reveal(wf_init);
+        reveal(wf_h3);
+        let ghost c0 = self.h3.conn_spec();
+        proof {
+            self.h3.lemma_conn_wf();
+            Connection::lemma_dead_drained(c0);
+            Connection::lemma_held_facts(c0);
+        }
+        let was = self.h3.conn().handshake_complete();
+        if !self.superseded(now) {
+            self.sync_keys();
+            return;
+        }
+        if was {
+            // Initial and Handshake are discarded (`lemma_dead_drained`); OneRtt is read here.
+            let ok = self.feed_b(Level::OneRtt, now, r, was, max, Tracked(bud));
+            if !ok {
+                self.sync_keys();
+                return;
+            }
+            proof {
+                let c = self.h3.conn_spec();
+                self.h3.lemma_conn_wf();
+                Connection::lemma_dead_drained(c);
+                Connection::lemma_held_facts(c);
+                if c.phase_spec() is Open {
+                    assert(crypto_drained(c, PacketKind::Initial));
+                    assert(crypto_drained(c, PacketKind::Handshake));
+                }
+            }
+        } else {
+            // OneRtt is not live yet, so drained (`lemma_dead_drained`).
+            let ghost l0 = self.level;
+            proof {
+                assert(crypto_drained(c0, PacketKind::OneRtt));
+            }
+            if rank(self.level) == 0 {
+                let ok = self.feed_b(Level::Initial, now, r, was, max, Tracked(bud));
+                if !ok {
+                    self.sync_keys();
+                    return;
+                }
+            }
+            let ghost c1 = self.h3.conn_spec();
+            proof {
+                // TLS past Initial: `superseded` found nothing unread there.
+                if c1.phase_spec() is Open && !(l0 is Initial) {
+                    assert(crypto_drained(c1, PacketKind::Initial));
+                }
+            }
+            if rank(self.level) <= 1 {
+                let ok = self.feed_b(Level::Handshake, now, r, was, max, Tracked(bud));
+                if !ok {
+                    self.sync_keys();
+                    return;
+                }
+            }
+            proof {
+                let c = self.h3.conn_spec();
+                self.h3.lemma_conn_wf();
+                Connection::lemma_dead_drained(c);
+                Connection::lemma_held_facts(c);
+            }
+        }
+        self.sync_keys();
+    }
+}
+
 } // verus!

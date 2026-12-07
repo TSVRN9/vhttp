@@ -911,3 +911,44 @@ fn stream_backlog_pumped() {
     assert!(req && end, "request {req}, end {end}");
     assert_eq!(got, body.len());
 }
+
+/// The budgeted twins (FD-7 T17, L-PQ) complete the handshake as the old chain does. In plain Rust the budget is
+/// erased, so the test passes `Tracked::assume_new()` (tests are sanity checks and carry no claim, rule 10).
+#[test]
+fn budgeted_twins_complete_the_handshake() {
+    use vstd::prelude::Tracked;
+    fn pull_b(s: &mut QuicServer, c: &mut Client, log: &mut Vec<(bool, Pkts)>) {
+        for _ in 0..32 {
+            let complete = s.conn().handshake_complete();
+            let mut out = Vec::new();
+            match s.transmit_b(NOW, &mut out, Tracked::assume_new()) {
+                Some(_) => log.push((complete, c.absorb(&out))),
+                None => return,
+            }
+        }
+        panic!("transmit_b never returned None");
+    }
+    let mut c = Client::new();
+    let ds = c.datagrams(None);
+    let mut app = Vec::new();
+    let mut s = QuicServer::accept_b(cfg(), &ds[0], 0, 0, &R(1), &qc::ltp(), &mut app, Tracked::assume_new())
+        .expect("accepted");
+    let mut log = Vec::new();
+    pull_b(&mut s, &mut c, &mut log);
+    for round in 0..6 {
+        if !c.tls.is_handshaking() && s.conn().handshake_complete() {
+            break;
+        }
+        for (j, d) in c.datagrams(None).into_iter().enumerate() {
+            s.receive_b(&d, 0, NOW, &R(2 + (round * 4 + j) as u8), &mut app, Tracked::assume_new());
+        }
+        while s.has_backlog() {
+            s.pump_backlog_b(NOW, &R(40), &mut app, Tracked::assume_new());
+        }
+        s.on_timeout_b(NOW, &[0u8; quic::conn::RAND_LEN], &mut app, Tracked::assume_new());
+        pull_b(&mut s, &mut c, &mut log);
+    }
+    assert!(!c.tls.is_handshaking() && s.conn().handshake_complete());
+    assert!(done(&log), "no HANDSHAKE_DONE");
+    s.retire_closed_b(Tracked::assume_new());
+}

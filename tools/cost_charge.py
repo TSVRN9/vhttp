@@ -100,6 +100,7 @@ LITERAL_OK = {
 NOT_COSTS = {
     ('crates/quic/src/pipeline.rs', 'accept_datagram', 'accept'): ('crates/quic/src/conn/accept.rs', 'Connection::accept'),
     ('crates/quic/src/pipeline.rs', 'transmit', 'clear'): ('std', 'Vec::clear'),
+    ('crates/quic/src/pipeline.rs', 'transmit_b', 'clear'): ('std', 'Vec::clear'),
     ('crates/quic/src/conn/rx.rs', 'Connection::record_packet', 'on_packet'): ('crates/quic/src/ack_track.rs', 'RecvPns::on_packet'),
 }
 
@@ -115,6 +116,7 @@ UNTICKED_OK = {
 # Matched by name only (cat-C15-semantic-cost). An entry no call matches fails.
 TWIN_OTHER = {
     ('crates/quic/src/conn/tls.rs', 'Connection::crypto_write_body_b', 'flush'): ('crates/quic/src/send_stream.rs', 'SendStream::flush'),
+    ('crates/quic/src/conn/cids.rs', 'Connection::lost_other_b', 'on_frame_lost'): ('crates/quic/src/cid.rs', 'LocalCids::on_frame_lost'),
 }
 
 
