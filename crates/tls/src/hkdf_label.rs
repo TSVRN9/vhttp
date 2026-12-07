@@ -37,6 +37,36 @@ pub open spec fn label_ok(label: Seq<u8>) -> bool {
     1 <= label.len() <= 249
 }
 
+/// One `copy_at` step: the written prefix grows by `src`.
+proof fn lemma_copy_step(d0: Seq<u8>, d1: Seq<u8>, at: int, src: Seq<u8>, p: Seq<u8>)
+    requires
+        0 <= at,
+        at + src.len() <= d0.len(),
+        d0.take(at) == p,
+        d1 == d0.take(at) + src + d0.skip(at + src.len()),
+    ensures
+        d1.len() == d0.len(),
+        d1.take(at + src.len()) == p + src,
+{
+    assert(d1.take(at + src.len()) =~= p + src);
+}
+
+/// The written bytes are the §7.1 HkdfLabel.
+proof fn lemma_label_bytes(label: Seq<u8>, context: Seq<u8>, len: u16, b0: u8, b1: u8, b2: u8, b3: u8)
+    requires
+        label_ok(label),
+        context.len() <= 255,
+        b0 == (len / 256) as u8,
+        b1 == (len % 256) as u8,
+        b2 == (6 + label.len()) as u8,
+        b3 == context.len() as u8,
+    ensures
+        seq![b0, b1, b2] + LABEL_PREFIX@ + label + seq![b3] + context == spec_hkdf_label(label, context, len as nat),
+{
+    assert(len_width(255) == 1);
+    assert(seq![b0, b1, b2] + LABEL_PREFIX@ + label + seq![b3] + context =~= spec_hkdf_label(label, context, len as nat));
+}
+
 #[ct::secret(context)] #[ct::public(label, len)]
 pub fn hkdf_label(label: &[u8], context: &[u8], len: u16) -> (r: Vec<u8>)
     requires
@@ -57,15 +87,31 @@ pub fn hkdf_label(label: &[u8], context: &[u8], len: u16) -> (r: Vec<u8>)
     let hd = [b0, b1, b2];
     let cl = [b3];
     let ll = label.len();
+    let ghost d0 = out@;
     copy_at(&mut out, 0, &hd);
+    proof { assert(d0.take(0) =~= Seq::<u8>::empty()); lemma_copy_step(d0, out@, 0, hd@, Seq::empty()); }
+    let ghost p1 = Seq::<u8>::empty() + hd@;
+    let ghost d1 = out@;
     copy_at(&mut out, 3, &LABEL_PREFIX);
+    proof { lemma_copy_step(d1, out@, 3, LABEL_PREFIX@, p1); }
+    let ghost p2 = p1 + LABEL_PREFIX@;
+    let ghost d2 = out@;
     copy_at(&mut out, 9, label);
+    proof { lemma_copy_step(d2, out@, 9, label@, p2); }
+    let ghost p3 = p2 + label@;
+    let ghost d3 = out@;
     copy_at(&mut out, 9 + ll, &cl);
+    proof { lemma_copy_step(d3, out@, 9 + ll, cl@, p3); }
+    let ghost p4 = p3 + cl@;
+    let ghost d4 = out@;
     copy_at(&mut out, 10 + ll, context);
     proof {
-        assert(len_width(255) == 1);
-        assert(out@ =~= seq![b0, b1, b2] + LABEL_PREFIX@ + label@ + seq![b3] + context@);
-        assert(out@ =~= spec_hkdf_label(label@, context@, len as nat));
+        lemma_copy_step(d4, out@, 10 + ll, context@, p4);
+        assert(out@ =~= out@.take(n as int));
+        assert(hd@ =~= seq![b0, b1, b2]);
+        assert(cl@ =~= seq![b3]);
+        assert(Seq::<u8>::empty() + hd@ =~= hd@);
+        lemma_label_bytes(label@, context@, len, b0, b1, b2, b3);
     }
     out
 }
