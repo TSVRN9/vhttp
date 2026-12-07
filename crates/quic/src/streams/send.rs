@@ -167,6 +167,7 @@ impl Streams {
                 &&& qs4_rx_kept(*old(self), *final(self))
                 // QS-4b: the FIN written is recorded.
                 &&& final(self).fins@ == if fin && r is Ok { old(self).fins@.insert(id) } else { old(self).fins@ }
+                &&& final(self).released == old(self).released
                 &&& r is Ok <==> match old(self).tx_part(id) {
                     Some(p) => write_ok(p, data@.len()),
                     None => old(self).uni_openable(id) && data@.len() <= VARINT_MAX,
@@ -254,6 +255,7 @@ impl Streams {
             qs4_rx_kept(*old(self), *final(self)),
             // QS-4b: the FIN written is recorded.
             final(self).fins@ == if fin && r is Ok { old(self).fins@.insert(id) } else { old(self).fins@ },
+            final(self).released == old(self).released,
             final(self).q == old(self).q,
             final(self).rx_bidi == old(self).rx_bidi,
             final(self).rx_uni == old(self).rx_uni,
@@ -744,6 +746,7 @@ impl Streams {
                 &&& qs4_rx_kept(*old(self), *final(self))
                 // QS-4b: the FIN written is recorded.
                 &&& final(self).fins@ == if fin && r is Ok { old(self).fins@.insert(id) } else { old(self).fins@ }
+                &&& final(self).released == old(self).released
                 &&& r is Ok <==> match old(self).tx_part(id) {
                     Some(p) => write_ok(p, data@.len()),
                     None => old(self).uni_openable(id) && data@.len() <= VARINT_MAX,
@@ -833,6 +836,7 @@ impl Streams {
             qs4_rx_kept(*old(self), *final(self)),
             // QS-4b: the FIN written is recorded.
             final(self).fins@ == if fin && r is Ok { old(self).fins@.insert(id) } else { old(self).fins@ },
+            final(self).released == old(self).released,
             final(self).q == old(self).q,
             final(self).rx_bidi == old(self).rx_bidi,
             final(self).rx_uni == old(self).rx_uni,
