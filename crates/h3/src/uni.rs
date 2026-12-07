@@ -22,6 +22,7 @@ use crate::codes::*;
 use crate::frame::*;
 use crate::limits::*;
 use crate::qpack::instructions::*;
+use crate::uni_tok::*;
 
 verus! {
 
@@ -1942,6 +1943,8 @@ impl UniStream {
                 Err(e) => {
                     &&& final(self).all@ == old(self).all@ + seg@.skip(j as int)
                     &&& dead_with(*final(self), e)
+                    // RFC 9114 §6.2.1 / §7.2.4, RFC 9204 §4.2: `e` is the code the RFC reports for these bytes
+                    &&& forall|f: bool| #[trigger] allowed_uni_err(final(self).all@, f, final(self).seen0@, e)
                     &&& r.1@ <= c_uni_frame() * old(self).buf@.len() + c_stp() * (seg@.len() - j)
                     &&& 2 * ev_pairs(views(final(events)@.skip(old(events)@.len() as int))) <= old(self).buf@.len() + (seg@.len() - j)
                 },
@@ -1966,7 +1969,10 @@ impl UniStream {
             }
             match r {
                 Ok(()) => (Ok(seg.len()), Ghost(w)),
-                Err(e) => (Err(e), Ghost(w)),
+                Err(e) => {
+                    proof { lemma_dead_allowed(*self, e); }
+                    (Err(e), Ghost(w))
+                },
             }
         } else {
             self.step_held(seg, j, events)
@@ -2015,6 +2021,8 @@ impl UniStream {
                 Err(e) => {
                     &&& final(self).all@ == old(self).all@ + seg@.skip(j as int)
                     &&& dead_with(*final(self), e)
+                    // RFC 9114 §6.2.1 / §7.2.4, RFC 9204 §4.2: `e` is the code the RFC reports for these bytes
+                    &&& forall|f: bool| #[trigger] allowed_uni_err(final(self).all@, f, final(self).seen0@, e)
                     &&& r.1@ <= c_uni_frame() * old(self).buf@.len() + c_stp() * (seg@.len() - j)
                     &&& 2 * ev_pairs(views(final(events)@.skip(old(events)@.len() as int))) <= old(self).buf@.len() + (seg@.len() - j)
                 },
@@ -2063,6 +2071,7 @@ impl UniStream {
                         assert(rfc_uni_stream(all2 + (t + u), f, self.seen0@) == (self.emitted@, Some(e)));
                     }
                 }
+                proof { lemma_dead_allowed(*self, e); }
                 (Err(e), Ghost(wt + ws))
             },
         }
@@ -3072,6 +3081,19 @@ spec fn grew(s0: UniStream, s1: UniStream, e0: Seq<UniEvent>, e1: Seq<UniEvent>)
 spec fn dead_with(s: UniStream, e: u64) -> bool {
     forall|t: Seq<u8>, f: bool| #[trigger]
         rfc_uni_stream(s.all@ + t, f, s.seen0@) == (s.emitted@, Some(e))
+}
+
+/// A dead stream's error is the one the RFC transcription reports, whether or not the stream has finished.
+proof fn lemma_dead_allowed(s: UniStream, e: u64)
+    requires
+        dead_with(s, e),
+    ensures
+        forall|f: bool| #[trigger] allowed_uni_err(s.all@, f, s.seen0@, e),
+{
+    assert forall|f: bool| #[trigger] allowed_uni_err(s.all@, f, s.seen0@, e) by {
+        assert(s.all@ + Seq::<u8>::empty() =~= s.all@);
+        assert(rfc_uni_stream(s.all@ + Seq::empty(), f, s.seen0@) == (s.emitted@, Some(e)));
+    }
 }
 
 pub(crate) proof fn lemma_settled_empty(st: CtrlState, skip: u64)
@@ -4337,6 +4359,7 @@ impl UniStream {
                 Err(e) => {
                     &&& final(self).all@ == old(self).all@ + seg@.skip(j as int)
                     &&& dead_with(*final(self), e)
+                    &&& forall|f: bool| #[trigger] allowed_uni_err(final(self).all@, f, final(self).seen0@, e)
                     &&& old(bud).n() - final(bud).n() <= c_uni_frame() * old(self).buf@.len() + c_stp() * (seg@.len() - j)
                     &&& 2 * ev_pairs(views(final(events)@.skip(old(events)@.len() as int))) <= old(self).buf@.len() + (seg@.len() - j)
                 },
@@ -4361,7 +4384,10 @@ impl UniStream {
             }
             match r {
                 Ok(()) => Ok(seg.len()),
-                Err(e) => Err(e),
+                Err(e) => {
+                    proof { lemma_dead_allowed(*self, e); }
+                    Err(e)
+                },
             }
         } else {
             self.step_held_b(seg, j, events, Tracked(bud))
@@ -4411,6 +4437,7 @@ impl UniStream {
                 Err(e) => {
                     &&& final(self).all@ == old(self).all@ + seg@.skip(j as int)
                     &&& dead_with(*final(self), e)
+                    &&& forall|f: bool| #[trigger] allowed_uni_err(final(self).all@, f, final(self).seen0@, e)
                     &&& old(bud).n() - final(bud).n() <= c_uni_frame() * old(self).buf@.len() + c_stp() * (seg@.len() - j)
                     &&& 2 * ev_pairs(views(final(events)@.skip(old(events)@.len() as int))) <= old(self).buf@.len() + (seg@.len() - j)
                 },
@@ -4462,6 +4489,7 @@ impl UniStream {
                         assert(all2 + (t + u) =~= self.all@ + u);
                         assert(rfc_uni_stream(all2 + (t + u), f, self.seen0@) == (self.emitted@, Some(e)));
                     }
+                    lemma_dead_allowed(*self, e);
                 }
                 Err(e)
             },
