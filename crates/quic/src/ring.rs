@@ -22,6 +22,24 @@ broadcast use vstd::set_lib::range_set_properties;
 /// `initial_max_stream_data_*` by it, so a ring has at most `NP_MAX` slots.
 pub const MAX_RECV_WINDOW: u64 = 0x1_0000;
 
+/// The connection receive window our transport parameters advertise at most (`initial_max_data`): 1 MiB, ngtcp2's
+/// server-example default (quinn leaves it unbounded and quiche leaves it to the embedder; a ring's per-stream window
+/// is capped by `MAX_RECV_WINDOW`, so 16 full streams fill it). `lemma_conn_mem_parts` bounds the receive rings by it.
+pub const LOCAL_MAX_DATA: u64 = 0x10_0000;
+
+
+/// A connection receive window `local_tp_ok` allows. Closed, like `window_ok`: `Connection::wf` carries one opaque
+/// fact (`lemma_conn_window_ok` opens it).
+pub closed spec fn conn_window_ok(w: u64) -> bool {
+    w <= LOCAL_MAX_DATA
+}
+
+pub proof fn lemma_conn_window_ok(w: u64)
+    ensures
+        conn_window_ok(w) == (w <= LOCAL_MAX_DATA),
+{
+}
+
 /// Positions per page.
 pub const PAGE: u64 = 256;
 

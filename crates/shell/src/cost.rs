@@ -126,7 +126,7 @@ pub proof fn lemma_turn_cost(d: nat, d_out: nat, n: nat)
     quictls::api::lemma_qs_cost_values();
     quic::api::cost::lemma_conn_cost_values();
     lemma_turn_values();
-    assert(h3::api::cost_log2(0x233_4000) == 25) by (compute);
+    assert(h3::api::cost_log2(0x180_0000) == 24) by (compute);
     assert(h3::api::cost_log2(0) == 0);
     assert(quic::api::cost::log2(0x1_0000) == 16) by (compute);
     let a = quictls::api::c_qs_byte();
@@ -134,7 +134,7 @@ pub proof fn lemma_turn_cost(d: nat, d_out: nat, n: nat)
     let lq = quictls::api::x_qs_call(quictls::api::mem_qs());
     let l0 = quictls::api::x_qs_call(0);
     let r = quic::api::cost::x_route_op(ROUTE_N as nat);
-    assert(lq == 0x800_0000 + 0x1_0000 * 26);
+    assert(lq == 0x800_0000 + 0x1_0000 * 25);
     assert(l0 == 0x800_0000 + 0x1_0000);
     assert(r == 0x400 * 20 * 34 + 0x1_0000);
     let one = a * 1201 + lq;
@@ -145,16 +145,16 @@ pub proof fn lemma_turn_cost(d: nat, d_out: nat, n: nat)
     assert(u >= 0x400_0000_0000);
     // the datagram unit: two calls on the datagram's bytes at `a` each fit `t` per byte
     assert(x_qs_one(d + MAX_DATAGRAM as nat) == a * (d + 1201) + lq);
-    assert(quictls::api::x_qs_accept(d) == a * (d + 1) + l0 + 0x233_4000);
+    assert(quictls::api::x_qs_accept(d) == a * (d + 1) + l0 + 0x180_0000);
     assert(a * (d + 1) + a * (d + 1201) <= t * (d + 1) + a * 1200) by (nonlinear_arith)
         requires
             a == 0x200_0000,
             t == 0x800_0000,
     ;
-    assert(l0 + 0x233_4000 + a * 1200 + lq + ex <= 0x400_0000_0000) by (nonlinear_arith)
+    assert(l0 + 0x180_0000 + a * 1200 + lq + ex <= 0x400_0000_0000) by (nonlinear_arith)
         requires
             a == 0x200_0000,
-            lq == 0x800_0000 + 0x1_0000 * 26,
+            lq == 0x800_0000 + 0x1_0000 * 25,
             l0 == 0x800_0000 + 0x1_0000,
             r == 0x400 * 20 * 34 + 0x1_0000,
             one == a * 1201 + lq,
@@ -165,7 +165,7 @@ pub proof fn lemma_turn_cost(d: nat, d_out: nat, n: nat)
     assert(a * 79024 + lq + ex <= 0x400_0000_0000) by (nonlinear_arith)
         requires
             a == 0x200_0000,
-            lq == 0x800_0000 + 0x1_0000 * 26,
+            lq == 0x800_0000 + 0x1_0000 * 25,
             r == 0x400 * 20 * 34 + 0x1_0000,
             one == a * 1201 + lq,
             ex == 8 * (one + r),

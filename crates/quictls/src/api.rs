@@ -139,7 +139,7 @@ pub closed spec fn c_qs_level() -> nat {
 /// Raised by Task 23 under the coordinator's rulings (b)/(c) of 2026-12-03 (RCA C23): the glue's, TLS's and its own (`compose::lemma_qs_mem_parts`).
 /// Raised with `mem_h3s` by F-QREC (ruling R5, 2026-12-03: recovery's derived `rec_mem_cap`).
 pub closed spec fn mem_qs() -> nat {
-    0x233_4000
+    0x180_0000
 }
 
 /// The constants' values, for the layers that compose them (Task 23's cost and memory sums).
@@ -148,7 +148,7 @@ pub proof fn lemma_qs_cost_values()
         c_qs_byte() == 0x200_0000,
         c_qs_unit() == 0x800_0000,
         c_qs_level() == 0x1_0000,
-        mem_qs() == 0x233_4000,
+        mem_qs() == 0x180_0000,
 {
 }
 

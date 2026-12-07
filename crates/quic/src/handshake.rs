@@ -60,7 +60,7 @@ pub open spec fn local_fill(tp: SpecTp) -> SpecTp {
 /// once filled, at least 3 and at most `MAX_LOCAL_STREAMS` peer uni streams, at most
 /// `MAX_LOCAL_STREAMS` peer bidi streams, an `active_connection_id_limit` that `PeerCids`
 /// holds, no migration, and stream receive windows of at most `MAX_RECV_WINDOW`, which a `quic::ring`
-/// holds (9b2 D11).
+/// holds (9b2 D11), and an `initial_max_data` of at most `LOCAL_MAX_DATA`.
 pub open spec fn local_tp_ok(tp: SpecTp) -> bool {
     &&& server_tp_wf(local_fill(tp))
     &&& 3 <= tp.initial_max_streams_uni <= MAX_LOCAL_STREAMS
@@ -68,6 +68,7 @@ pub open spec fn local_tp_ok(tp: SpecTp) -> bool {
     &&& 2 <= tp.active_connection_id_limit <= PEER_CID_CAP
     &&& tp.disable_active_migration
     &&& tp.max_udp_payload_size >= 1200
+    &&& crate::ring::conn_window_ok(tp.initial_max_data)
     &&& crate::ring::window_ok(tp.initial_max_stream_data_bidi_local)
     &&& crate::ring::window_ok(tp.initial_max_stream_data_bidi_remote)
     &&& crate::ring::window_ok(tp.initial_max_stream_data_uni)
@@ -85,8 +86,10 @@ pub proof fn lemma_local_tp_streams(tp: SpecTp)
         tp.initial_max_stream_data_bidi_local <= MAX_RECV_WINDOW,
         tp.initial_max_stream_data_bidi_remote <= MAX_RECV_WINDOW,
         tp.initial_max_stream_data_uni <= MAX_RECV_WINDOW,
+        tp.initial_max_data <= crate::ring::LOCAL_MAX_DATA,
 {
     lemma_server_tp_stream_ok(local_fill(tp));
+    crate::ring::lemma_conn_window_ok(tp.initial_max_data);
     crate::ring::lemma_window_ok(tp.initial_max_stream_data_bidi_local);
     crate::ring::lemma_window_ok(tp.initial_max_stream_data_bidi_remote);
     crate::ring::lemma_window_ok(tp.initial_max_stream_data_uni);
@@ -101,6 +104,7 @@ pub fn is_local_tp_ok(tp: &TransportParams) -> (r: bool)
         crate::ring::lemma_window_ok(tp.initial_max_stream_data_bidi_local);
         crate::ring::lemma_window_ok(tp.initial_max_stream_data_bidi_remote);
         crate::ring::lemma_window_ok(tp.initial_max_stream_data_uni);
+        crate::ring::lemma_conn_window_ok(tp.initial_max_data);
     }
     tp.max_idle_timeout <= VARINT_MAX && tp.max_udp_payload_size <= VARINT_MAX
         && tp.initial_max_data <= VARINT_MAX && tp.initial_max_stream_data_bidi_local
@@ -116,7 +120,7 @@ pub fn is_local_tp_ok(tp: &TransportParams) -> (r: bool)
         && tp.active_connection_id_limit <= PEER_CID_CAP && tp.disable_active_migration
         && tp.initial_max_stream_data_bidi_local <= MAX_RECV_WINDOW
         && tp.initial_max_stream_data_bidi_remote <= MAX_RECV_WINDOW
-        && tp.initial_max_stream_data_uni <= MAX_RECV_WINDOW
+        && tp.initial_max_stream_data_uni <= MAX_RECV_WINDOW && tp.initial_max_data <= crate::ring::LOCAL_MAX_DATA
 }
 
 // =============================================================================
