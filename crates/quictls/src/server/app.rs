@@ -181,6 +181,7 @@ impl<'a> QuicServer<'a> {
             crypto_held_ok(old(self).conn_spec()),
             old(bud).n() >= c_tx(),
         ensures
+            final(self).conn_spec().budgeted() == old(self).conn_spec().budgeted(),
             Self::transmit_ensures(*old(self), *final(self), now, final(out)@, r),
             // One `poll_transmit_b` (`c_tx()`).
             old(bud).n() - final(bud).n() <= c_tx(),
@@ -209,6 +210,7 @@ impl<'a> QuicServer<'a> {
             crypto_held_ok(old(self).conn_spec()),
             old(bud).n() >= c_timeout(old(self).conn_spec()),
         ensures
+            final(self).conn_spec().budgeted() == old(self).conn_spec().budgeted(),
             Self::on_timeout_ensures(*old(self), *final(self), now, old(app)@, final(app)@),
             old(bud).n() - final(bud).n() <= c_timeout(old(self).conn_spec()),
     {

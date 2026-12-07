@@ -254,13 +254,14 @@ proof fn lemma_frame_unit(f: SpecFrame)
 proof fn lemma_packet_cost(cf: nat, cd: nat, fl: nat, pl: nat)
     requires
         cf <= c_unit() * fl,
-        cd <= crate::avl::c_join2() * 127 + 1 + c_sfree(),
+        cd <= c_disc(),
         pl == 1 + fl,
     ensures
         cf <= c_unit() * pl,
         cf + cd <= c_unit() * pl,
 {
     lemma_frame_unit(SpecFrame::Padding);
+    crate::api::cost::lemma_rec_cost_values();
     assert(c_unit() * pl == c_unit() + c_unit() * fl) by (nonlinear_arith)
         requires
             pl == 1 + fl,
@@ -1098,13 +1099,12 @@ impl Connection {
     }
 
     closed spec fn wf_pn(&self) -> bool {
-        parts::wf_pn(self.out_log@, self.sent_i, self.sent_h, self.sent_1, self.rs)
+        parts::wf_pn(self.out_log@, self.sent_i, self.sent_h, self.sent_1, self.rs, self.live_i, self.live_h)
     }
 
-    /// The pieces `rs` holds, per space, counted beside `pend` (QC6A-R2, D15): a discarded space's count none (its
-    /// context was replaced).
+    /// The pieces `rs` holds, per space, counted beside `pend` (QC6A-R2, D15).
     closed spec fn rs_pend(&self) -> PendPieces {
-        rs_pend_of(self.rs, self.live_i, self.live_h)
+        rs_pend_of(self.rs)
     }
 
     closed spec fn wf_log_paths(&self) -> bool {
@@ -1143,6 +1143,7 @@ impl Connection {
         ensures
             *final(self) == (Connection { pend: Ghost(p), ..*old(self) }),
             final(self).wf(),
+            final(self).budgeted() == old(self).budgeted(),
     {
         self.pend = Ghost(p);
     }
@@ -1169,8 +1170,6 @@ impl Connection {
                 )
             }),
             c1.rs == c0.rs,
-            c1.live_i == c0.live_i,
-            c1.live_h == c0.live_h,
             c1.pend@ == c0.pend@,
             np == pend_with(c0.pend@, k, pend_of(c0.pend@, k).add(ms_of(piece_of(g)))),
         ensures
@@ -1232,8 +1231,6 @@ impl Connection {
             c1.ctx_h == c0.ctx_h,
             c1.peer_tp == c0.peer_tp,
             c1.rs == c0.rs,
-            c1.live_i == c0.live_i,
-            c1.live_h == c0.live_h,
             out0.len() <= out1.len(),
             out1.subrange(0, out0.len() as int) == out0,
             tx_gained(c0.streams->0, c1.streams->0, frames_view(out1.skip(out0.len() as int))),
@@ -1280,8 +1277,6 @@ impl Connection {
             c1.sent(k).inflight_spec() == c0.sent(k).inflight_spec().push(rec),
             forall|j: PacketKind| j != k ==> #[trigger] c1.sent(j) == c0.sent(j),
             c1.rs == c0.rs,
-            c1.live_i == c0.live_i,
-            c1.live_h == c0.live_h,
             c1.ctx_i == c0.ctx_i,
             c1.ctx_h == c0.ctx_h,
             c1.streams == c0.streams,
@@ -1377,8 +1372,6 @@ impl Connection {
             c1.sent_h == c0.sent_h,
             c1.sent_1 == c0.sent_1,
             c1.rs == c0.rs,
-            c1.live_i == c0.live_i,
-            c1.live_h == c0.live_h,
             c1.peer_tp == c0.peer_tp,
             k is Initial && crypto_piece_of(f) is Some ==> c1.ctx_i.flight_spec() == c0.ctx_i.flight_spec().remove(
                 crypto_piece_of(f)->0,
@@ -1433,8 +1426,6 @@ impl Connection {
             rec_pieces(c0.sent(k).inflight_spec()) == rec_pieces(out).add(rec_pieces(c1.sent(k).inflight_spec())),
             forall|j: PacketKind| j != k ==> #[trigger] c1.sent(j).inflight_spec() == c0.sent(j).inflight_spec(),
             c1.rs == c0.rs,
-            c1.live_i == c0.live_i,
-            c1.live_h == c0.live_h,
             c1.ctx_i == c0.ctx_i,
             c1.ctx_h == c0.ctx_h,
             c1.streams == c0.streams,
@@ -1494,9 +1485,7 @@ impl Connection {
             k is Handshake ==> c1.ctx_h.flight_spec() == Set::<(u64, u64)>::empty() && c1.ctx_i == c0.ctx_i,
             c1.streams == c0.streams,
             c1.peer_tp == c0.peer_tp,
-            c1.rs == c0.rs,
-            k is Initial ==> !c1.live_i && c1.live_h == c0.live_h,
-            k is Handshake ==> !c1.live_h && c1.live_i == c0.live_i,
+            rs_dropped(c0.rs, c1.rs, k),
             c1.pend == c0.pend,
         ensures
             c1.wf_pieces(),
@@ -1523,6 +1512,13 @@ impl Connection {
         lemma_padd(p, x1, PacketKind::Handshake, e);
         lemma_padd(p, x1, PacketKind::OneRtt, e);
         assert(msum(e, e) =~= e);
+        if let Some(a) = c0.rs {
+            let b = c1.rs->0;
+            assert(crate::api::recovery::sp(PacketKind::Initial) != crate::api::recovery::sp(PacketKind::Handshake));
+            assert(crate::api::recovery::sp(PacketKind::Initial) != crate::api::recovery::sp(PacketKind::OneRtt));
+            assert(crate::api::recovery::sp(PacketKind::Handshake) != crate::api::recovery::sp(PacketKind::OneRtt));
+            assert(b.pieces(PacketKind::OneRtt) == a.pieces(PacketKind::OneRtt));
+        }
         assert(pend_of(x1, k) == e);
         assert(pend_with(padd(p, x0), k, e) == padd(p, x1)) by {
             match k {
@@ -1556,8 +1552,6 @@ impl Connection {
             c1.ctx_i.flight_spec() == c0.ctx_i.flight_spec(),
             c1.ctx_h.flight_spec() == c0.ctx_h.flight_spec(),
             c1.rs == c0.rs,
-            c1.live_i == c0.live_i,
-            c1.live_h == c0.live_h,
             c1.peer_tp == c0.peer_tp,
             c1.pend == c0.pend,
             c1.streams is None || (c0.streams is Some && c1.streams is Some && tx_kept_but(
@@ -1596,8 +1590,6 @@ impl Connection {
             c1.ctx_i.flight_spec() == c0.ctx_i.flight_spec(),
             c1.ctx_h.flight_spec() == c0.ctx_h.flight_spec(),
             c1.rs == c0.rs,
-            c1.live_i == c0.live_i,
-            c1.live_h == c0.live_h,
             c1.pend == c0.pend,
         ensures
             c1.wf_pieces(),
@@ -1629,8 +1621,6 @@ impl Connection {
             c1.streams == c0.streams,
             c1.peer_tp == c0.peer_tp,
             c1.rs == c0.rs,
-            c1.live_i == c0.live_i,
-            c1.live_h == c0.live_h,
             c1.pend == c0.pend,
         ensures
             c1.wf_pieces(),

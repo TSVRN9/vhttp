@@ -907,11 +907,11 @@ pub trait RecoveryApi: Sized {
     /// The state of a new connection: one slot, for the handshake path (D13).
     fn new(first: PathId, Tracked(b): Tracked<&mut Budget>) -> (r: Self)
         requires
-            old(b).n() >= x_rec(0),
+            old(b).n() >= x_rec_new(),
         ensures
             r.wf(),
             r.view() == rec_init(first),
-            old(b).n() - final(b).n() <= x_rec(0),
+            old(b).n() - final(b).n() <= x_rec_new(),
     ;
 
     /// A path slot for `q` with initial values, when `Paths` adds it (D13; paths never evict, so a slot is never

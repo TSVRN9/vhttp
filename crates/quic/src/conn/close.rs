@@ -20,6 +20,7 @@ impl Connection {
             old(self).streams is None ==> final(self).dead == old(self).dead,
             old(self).streams is Some ==> (final(self).dead matches Some(d) && d.wf()),
             final(self).dead_measure() <= old(self).dead_measure() + old(self).streams_measure() + max_entries() + 1,
+            final(self).budgeted() == old(self).budgeted(),
     {
         let ghost o = *self;
         if let Some(s) = self.streams.take() {
@@ -117,7 +118,14 @@ impl Connection {
             PacketKind::OneRtt => {},
         }
         self.recovery.on_space_discarded(k);
+        // RFC 9002 §6.4 on a connection `accept_b` built: the budgeted chain's recovery state too (QC-6a2, ruling
+        // QC6A2-R2: the pre-cutover chain charges nothing).
+        let ghost r0 = self.rs;
+        if let Some(r) = &mut self.rs {
+            r.discard_core(k);
+        }
         proof {
+            assert(rs_dropped(r0, self.rs, k));
             // D10 (b): the space's records dropped unreported and its context replaced, at a settled point.
             assert(self.sent(k).inflight_spec() =~= Seq::<SentPacket>::empty());
             Connection::lemma_drop_conn(*old(self), *self, k);
@@ -161,6 +169,7 @@ impl Connection {
             final(self).crypto_same(*old(self)),
             // QS-4b: the streams are gone (to `dead`).
             final(self).streams is None,
+            final(self).budgeted() == old(self).budgeted(),
     {
         let now = self.now;
         let none: Vec<u8> = Vec::new();
@@ -174,6 +183,7 @@ impl Connection {
             old(self).settled(),
             code <= VARINT_MAX,
         ensures
+            final(self).budgeted() == old(self).budgeted(),
             // The frame (G2): every field ConnApi's frame names is unchanged.
             frame_close(old(self).view_spec(), final(self).view_spec()),
             Self::close_ensures(*old(self), *final(self), code, app, reason, now),
@@ -212,6 +222,7 @@ impl Connection {
             final(self).keeps_later(*old(self)),
             final(self).crypto_same(*old(self)),
             final(self).streams is None,
+            final(self).budgeted() == old(self).budgeted(),
     {
         proof { reveal(parts::wf_parts); }
         let ghost o = *self;
@@ -273,6 +284,7 @@ impl Connection {
                 &&& final(self).lc.budget_trace() == old(self).lc.budget_trace()
             },
             crate::amp::amp_ok(final(self).lc.budget_trace()),
+            final(self).budgeted() == old(self).budgeted(),
     {
         if now > self.now {
             self.now = now;
@@ -327,7 +339,7 @@ impl Connection {
             old(self).wf(),
             !(k is OneRtt),
             old(self).settled(),
-            old(bud).n() >= crate::avl::c_join2() * 127 + 1 + c_sfree(),
+            old(bud).n() >= c_disc(),
         ensures
             final(self).rx_measure() <= old(self).rx_measure(),
             final(self).paths == old(self).paths,
@@ -354,7 +366,8 @@ impl Connection {
             // space's in-flight drain and recovery reset (`drain_inflight`, `on_space_discarded`), the old receive
             // state's drop, the CID update's push (Q27): the cost sweep's other sites (docs/rca/2026-11-12-cost-sweep.md,
             // 9b4).
-            old(bud).n() - final(bud).n() <= crate::avl::c_join2() * 127 + 1 + c_sfree(),
+            old(bud).n() - final(bud).n() <= c_disc(),
+            final(self).budgeted() == old(self).budgeted(),
     {
         proof { reveal(parts::wf_pn); reveal(parts::wf_parts); }
         proof {
@@ -389,7 +402,16 @@ impl Connection {
             PacketKind::OneRtt => {},
         }
         self.recovery.on_space_discarded(k);
+        //= https://www.rfc-editor.org/rfc/rfc9002#section-6.4
+        //# The sender MUST discard all recovery state
+        //# associated with those packets and MUST remove them from the count of
+        //# bytes in flight.
+        let ghost r0 = self.rs;
+        if let Some(r) = &mut self.rs {
+            r.discard_b(k, Tracked(bud));
+        }
         proof {
+            assert(rs_dropped(r0, self.rs, k));
             // D10 (b): the space's records dropped unreported and its context replaced, at a settled point.
             assert(self.sent(k).inflight_spec() =~= Seq::<SentPacket>::empty());
             Connection::lemma_drop_conn(*old(self), *self, k);
