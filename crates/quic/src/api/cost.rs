@@ -44,7 +44,7 @@ pub open spec fn x_conn(d: nat) -> nat {
 /// under their caps (§6.6, T7). A share of the shell's per-slot reservation (`shell::theorem::mem_conn`), which also
 /// holds the slot's TLS and h3 state (`quictls::compose::lemma_qs_mem_parts` proves the sum). Raised by Task 23 under the coordinator's rulings (b)/(c) of 2026-12-03 (RCA C23): the
 /// parts `lemma_conn_mem_parts` names (CRYPTO send queues, the send buffers, the receive rings at their windows,
-/// recovery) are 16 MiB. Lowered by CONF-WIN (carryover sc-conn-window-config) from 0x123_4000 (18.2 MiB) to 7 MiB: `local_tp_ok`
+/// recovery) are 16 MiB. Lowered by CONF-WIN (2026-12-07) from 0x123_4000 (18.2 MiB) to 7 MiB: `local_tp_ok`
 /// pins `initial_max_data` to at most `LOCAL_MAX_DATA` (1 MiB), which bounds the receive rings' pages.
 /// Raised by F-QREC (ruling R5, 2026-12-03) by recovery's growth to its derived `rec_mem_cap`.
 pub closed spec fn conn_mem_cap() -> nat {
