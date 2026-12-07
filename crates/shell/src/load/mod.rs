@@ -682,12 +682,15 @@ pub fn key_x(kd: &[u8], kc: &Option<Vec<u8>>) -> (r: Result<(SigningKey, PubKey)
                 None => return Err(LoadErr::RsaPrimality),
                 Some(x) => x,
             };
-            if !rsa_arith_ok(&n, &e, &d, &p, &q, &kcert.kp, &kcert.kq) {
+            let (arith, Ghost(_c_arith)) = rsa_arith_ok(&n, &e, &d, &p, &q, &kcert.kp, &kcert.kq);
+            if !arith {
                 return Err(LoadErr::RsaKey);
             }
             // the key checks are CT roots: each runs whole, and only the combined verdict is branched on
-            let primes = check_nodes(kcert.nodes.as_slice(), kcert.fs.as_slice(), kcert.nf.as_slice())
-                & prime_listed(kcert.nodes.as_slice(), p.as_slice()) & prime_listed(kcert.nodes.as_slice(), q.as_slice());
+            let (nodes, Ghost(_c_nodes)) = check_nodes(kcert.nodes.as_slice(), kcert.fs.as_slice(), kcert.nf.as_slice());
+            let (p_in, Ghost(_c_p_in)) = prime_listed(kcert.nodes.as_slice(), p.as_slice());
+            let (q_in, Ghost(_c_q_in)) = prime_listed(kcert.nodes.as_slice(), q.as_slice());
+            let primes = nodes & p_in & q_in;
             proof {
                 lemma_listed_view(kcert.nodes@, kcert.fs@, kcert.nf@, os2ip(p@));
                 lemma_listed_view(kcert.nodes@, kcert.fs@, kcert.nf@, os2ip(q@));
@@ -696,7 +699,7 @@ pub fn key_x(kd: &[u8], kc: &Option<Vec<u8>>) -> (r: Result<(SigningKey, PubKey)
                 return Err(LoadErr::RsaPrimality);
             }
             // d at n's length: pad_be's work in signing depends on d's encoded length (rsa_key_wf's note in tls)
-            let dp = crate::load::big::pad(&d, n.len());
+            let (dp, Ghost(_c_dp)) = crate::load::big::pad(&d, n.len());
             let pk = PubKey::Rsa(n.clone(), e.clone());
             Ok((SigningKey::Rsa(RsaKey(RsaPrivateKey { n, e, d: dp, p, q })), pk))
         },
@@ -1151,24 +1154,24 @@ mod tests {
         let ns = [Node { q: vec![3], a: vec![2] }, Node { q: vec![7], a: vec![3] }];
         let fs = [f(2, 1, 1), f(2, 1, 3), f(3, 1, 2)];
         let nf = [(0u64, 1u64), (1, 3)];
-        assert!(check_nodes(&ns, &fs, &nf));
+        assert!(check_nodes(&ns, &fs, &nf).0);
         // witness 2 for 7: 2^3 = 1 mod 7, so the factor 2's Lucas clause fails
         let ns_bad = [Node { q: vec![3], a: vec![2] }, Node { q: vec![7], a: vec![2] }];
-        assert!(!check_nodes(&ns_bad, &fs, &nf));
-        assert!(prime_listed(&ns, &[7]));
-        assert!(!prime_listed(&ns, &[5]));
+        assert!(!check_nodes(&ns_bad, &fs, &nf).0);
+        assert!(prime_listed(&ns, &[7]).0);
+        assert!(!prime_listed(&ns, &[5]).0);
         // RSA_KEY's integers are the loader's
         let (kd, kc) = keyfile_x(RSA_KEY).unwrap();
         let kcert = key_cert(kc.as_ref().unwrap()).unwrap();
         let Some(KeyDer::Rsa { n, e, d, p, q }) = pkcs8(&kd) else { panic!("not an RSA key") };
         assert_eq!((n.clone(), e.clone(), d.clone(), p.clone(), q.clone()), (unhex(RSA_N), unhex(RSA_E), unhex(RSA_D), unhex(RSA_P), unhex(RSA_Q)));
         assert_eq!((kcert.kp.clone(), kcert.kq.clone()), (unhex(RSA_KP), unhex(RSA_KQ)));
-        assert!(rsa_arith_ok(&n, &e, &d, &p, &q, &kcert.kp, &kcert.kq));
+        assert!(rsa_arith_ok(&n, &e, &d, &p, &q, &kcert.kp, &kcert.kq).0);
         // d's last octet changed: e d - 1 is no longer kp (p - 1)
         let mut d2 = d.clone();
         let last = d2.len() - 1;
         d2[last] ^= 1;
-        assert!(!rsa_arith_ok(&n, &e, &d2, &p, &q, &kcert.kp, &kcert.kq));
+        assert!(!rsa_arith_ok(&n, &e, &d2, &p, &q, &kcert.kp, &kcert.kq).0);
         // the shape pass (SH-LOAD): an INTEGER 00 85 keeps 00's class and 85's top bit; a toy certificate (kp 5, kq 6,
         // the node 3 with witness 2 and the factor 2^1, cofactor 1) keeps its headers and each content octet's class
         assert_eq!(der_shape(&unhex("300402020085")), unhex("300402020080"));

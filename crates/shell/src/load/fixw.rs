@@ -16,9 +16,46 @@ use vstd::prelude::*;
 
 verus! {
 
+/// `mul_w(x, y)` at w = |x|: the product, the zero test of its top |y| octets, the copy of its low w.
+pub open spec fn c_mul_w(w: nat, ly: nat) -> nat {
+    c_mul(w, ly) + ly + w
+}
+
+/// One exponent bit of `pow_w`: a square, a multiply by r, a select.
+pub open spec fn c_pow_bit(lr: nat, w: nat) -> nat {
+    1 + c_mul_w(w, w) + c_mul_w(w, lr) + c_sel(w)
+}
+
+/// `pow_w(r, e, w)`: 1 padded to w octets, then 16 bits (`lemma_c_pow_w`: O(16 w (w + |r|))).
+pub open spec fn c_pow_w(lr: nat, w: nat) -> nat {
+    c_pad(1, w) + 16 * c_pow_bit(lr, w)
+}
+
+/// `pow_w`'s shape: 16 steps, each quadratic in w and |r|.
+pub proof fn lemma_c_pow_w(lr: nat, w: nat)
+    ensures
+        c_pow_w(lr, w) <= 576 * ((w + lr + 1) * (w + lr + 1)) + w + 1,
+{
+    let s = w + lr + 1;
+    let ss = s * s;
+    lemma_c_mul(w, w);
+    lemma_c_mul(w, lr);
+    lemma_mul_le2(w + w + 1, w + 1, 2 * s, s);
+    lemma_mul_le2(s, lr + 1, s, s);
+    lemma_mul_le2(1, s, s, s);
+    assert((2 * s) * s == 2 * ss) by (nonlinear_arith)
+        requires
+            ss == s * s,
+    ;
+    lemma_mul_is_associative(8, (w + w + 1) as int, (w + 1) as int);
+    lemma_mul_is_associative(8, s as int, (lr + 1) as int);
+    // the step: c_mul(w, w) <= 16 ss, c_mul(w, lr) <= 8 ss, the rest 1 + 5 w + lr <= 12 ss
+    assert(c_pow_bit(lr, w) <= 36 * ss);
+}
+
 /// `x * y` in `x.len()` octets, and whether it reached 256^w (then the octets are not the product).
 #[ct::secret(x, y)]
-pub fn mul_w(x: &[u8], y: &[u8]) -> (r: (Vec<u8>, bool))
+pub fn mul_w(x: &[u8], y: &[u8]) -> (r: (Vec<u8>, bool, Ghost<nat>))
     requires
         1 <= x@.len() <= 512,
         y@.len() <= 512,
@@ -26,13 +63,15 @@ pub fn mul_w(x: &[u8], y: &[u8]) -> (r: (Vec<u8>, bool))
         r.0@.len() == x@.len(),
         r.1 == (os2ip(x@) * os2ip(y@) >= p256(x@.len())),
         !r.1 ==> os2ip(r.0@) == os2ip(x@) * os2ip(y@),
+        r.2@ == c_mul_w(x@.len(), y@.len()),
 {
     let w = x.len();
     let ly = y.len();
-    let m = crate::load::big::mul(x, y);
+    let (m, Ghost(w1)) = crate::load::big::mul(x, y);
     let hi = vstd::slice::slice_subrange(m.as_slice(), 0, ly);
     let lo = vstd::slice::slice_subrange(m.as_slice(), ly, ly + w);
-    let hz = is_zero(hi);
+    let (hz, Ghost(w2)) = is_zero(hi);
+    // a copy of w octets: w units
     let out = vstd::slice::slice_to_vec(lo);
     proof {
         assert(m@ =~= hi@ + lo@);
@@ -51,7 +90,7 @@ pub fn mul_w(x: &[u8], y: &[u8]) -> (r: (Vec<u8>, bool))
             assert(h * p == 0);
         }
     }
-    (out, !hz)
+    (out, !hz, Ghost(w1 + w2 + w as nat))
 }
 
 /// npow(0, e) is 0 or 1.
@@ -194,7 +233,7 @@ proof fn lemma_shr16(v: u32)
 /// r^e in `w` octets, and whether it reached 256^w (then the octets are not it): square-and-multiply over all 16
 /// exponent bits, the multiply kept or dropped by a mask.
 #[ct::secret(r, e)] #[ct::public(w)]
-pub fn pow_w(r: &[u8], e: u16, w: usize) -> (o: (Vec<u8>, bool))
+pub fn pow_w(r: &[u8], e: u16, w: usize) -> (o: (Vec<u8>, bool, Ghost<nat>))
     requires
         1 <= w <= 512,
         r@.len() <= 512,
@@ -202,7 +241,10 @@ pub fn pow_w(r: &[u8], e: u16, w: usize) -> (o: (Vec<u8>, bool))
         o.0@.len() == w,
         o.1 ==> npow(os2ip(r@), e as nat) >= p256(w as nat),
         !o.1 ==> os2ip(o.0@) == npow(os2ip(r@), e as nat),
+        o.2@ == c_pow_w(r@.len(), w as nat),
 {
+    let ghost mut work: nat = 0;
+    let ghost kb = c_pow_bit(r@.len(), w as nat);
     let ghost rv = os2ip(r@);
     let ghost p = p256(w as nat);
     let one: [u8; 1] = [1];
@@ -216,11 +258,14 @@ pub fn pow_w(r: &[u8], e: u16, w: usize) -> (o: (Vec<u8>, bool))
         }
         assert(p >= 256);
     }
-    let mut acc = pad(&one, w);
+    let (acc0, Ghost(w0)) = pad(&one, w);
+    let mut acc = acc0;
+    proof { work = work + w0; }
     let mut ov = false;
     let ev: u32 = e as u32;
     let mut b: u32 = 16;
     proof {
+        assert((16 - b) * kb == 0);
         lemma_shr16(ev);
         assert(npow(rv, 0) == 1);
     }
@@ -234,13 +279,15 @@ pub fn pow_w(r: &[u8], e: u16, w: usize) -> (o: (Vec<u8>, bool))
             ev == e as u32,
             b <= 16,
             acc@.len() == w,
+            kb == c_pow_bit(r@.len(), w as nat),
+            work == c_pad(1, w as nat) + (16 - b) * kb,
             ov ==> npow(rv, (ev >> b) as nat) >= p,
             !ov ==> os2ip(acc@) == npow(rv, (ev >> b) as nat),
         decreases b,
     {
         b = b - 1;
-        let (sq, o1) = mul_w(acc.as_slice(), acc.as_slice());
-        let (m, o2) = mul_w(sq.as_slice(), r);
+        let (sq, o1, Ghost(w1)) = mul_w(acc.as_slice(), acc.as_slice());
+        let (m, o2, Ghost(w2)) = mul_w(sq.as_slice(), r);
         let bit = ((ev >> b) & 1) == 1;
         proof {
             lemma_shr_step(ev, b);
@@ -259,13 +306,18 @@ pub fn pow_w(r: &[u8], e: u16, w: usize) -> (o: (Vec<u8>, bool))
             );
             assert((ev >> b) as nat == 2 * ((ev >> ((b + 1) as u32)) as nat) + (if bit { 1nat } else { 0nat }));
         }
-        acc = sel(bit, m.as_slice(), sq.as_slice());
+        let (acc2, Ghost(w3)) = sel(bit, m.as_slice(), sq.as_slice());
+        acc = acc2;
         ov = ov | o1 | (bit & o2);
+        proof {
+            lemma_cost_step((15 - b) as nat, kb);
+            work = work + 1 + w1 + w2 + w3;
+        }
     }
     proof {
         assert((ev >> 0u32) == ev) by (bit_vector);
     }
-    (acc, ov)
+    (acc, ov, Ghost(work))
 }
 
 } // verus!
