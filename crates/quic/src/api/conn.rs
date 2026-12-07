@@ -428,6 +428,18 @@ pub trait ConnApi: Sized {
             old(b).n() - final(b).n() <= x_conn(0),
     ;
 
+    /// H34-R1: the application is done with peer stream `id`; only now may the transport remove it and credit its
+    /// slot (MAX_STREAMS, RFC 9000 §4.6). A no-op unless `id` is an open, unreleased peer stream (O(log n)).
+    fn stream_release(&mut self, id: u64, Tracked(b): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(b).n() >= x_conn(0),
+        ensures
+            final(self).wf(),
+            conn_step_stream_release(old(self).view(), final(self).view(), id),
+            old(b).n() - final(b).n() <= x_conn(0),
+    ;
+
     fn stream_stop_sending(&mut self, id: u64, code: u64, Tracked(b): Tracked<&mut Budget>)
         requires
             old(self).wf(),
@@ -725,6 +737,7 @@ pub open spec fn conn_sat(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_pee
     &&& conn_step_stream_write(z, z, 0, Seq::empty(), false, Err(()))
     &&& conn_step_stream_reset(z, z, 0, 0)
     &&& conn_step_stream_stop_sending(z, z, 0, 0)
+    &&& conn_step_stream_release(z, z, 0)
     &&& conn_step_poll_stream_events(z, z, Seq::empty(), Seq::empty())
     &&& cid_poll_bound(z) >= 0
     &&& conn_step_poll_cid_updates(z, z, Seq::empty(), Seq::empty())

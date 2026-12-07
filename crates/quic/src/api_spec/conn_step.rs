@@ -776,6 +776,9 @@ pub open spec fn conn_step_stream_release(old: SpecConn, new: SpecConn, id: u64)
     &&& new.v_keeps_later(old)
     // The frame (design §9.10): every field the op never writes.
     &&& frame_stream_release(old, new)
+    // QS-4b (G1): the streams' step and the peer limits (conn/stream_count.rs).
+    &&& conn_release_step(old, new, id)
+    &&& conn_limits_kept(old, new)
 }
 
 /// `stream_reset` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).

@@ -1373,6 +1373,8 @@ pub(super) proof fn lemma_step_stream_release(old: Connection, new: Connection, 
     requires
         Connection::stream_release_ensures(old, new, id),
         frame_stream_release(old.view_spec(), new.view_spec()),
+        conn_release_step(old.view_spec(), new.view_spec(), id),
+        conn_limits_kept(old.view_spec(), new.view_spec()),
     ensures
         conn_step_stream_release(old.view_spec(), new.view_spec(), id),
 {
