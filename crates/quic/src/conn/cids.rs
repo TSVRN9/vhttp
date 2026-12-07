@@ -2205,6 +2205,49 @@ fn part_acked_b(p: &mut SendStream, off: u64, len: u64, fin: bool, Tracked(bud):
 
 // ---- The budget forms (FD-7 lanes pipeline/quictls, L-PQ): twins of the loss chain above, for `fire_pto_b`.
 impl Connection {
+    /// `on_lost_frame_b` less its `rx_measure` fact (CIFM-R2: keeps `fire_pto_b`'s context as it was, for the rlimit).
+    #[verifier::spinoff_prover]
+    pub(super) fn on_lost_frame_nm_b(&mut self, k: PacketKind, f: &Frame, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            piece_of(f@) matches Some(key) ==> pend_of(old(self).pend@, k).count(key) > 0,
+            old(bud).n() >= c_ack_part(),
+        ensures
+            final(self).crypto_same(*old(self)),
+            final(self).wf(),
+            final(self).frames_kept_np(*old(self)),
+            final(self).pend@ == pend_with(old(self).pend@, k, pend_of(old(self).pend@, k).sub(ms_of(piece_of(f@)))),
+            final(self).paths == old(self).paths,
+            final(self).lc == old(self).lc,
+            final(self).clocks_kept(*old(self)),
+            final(self).hs_done == (if f@ is HandshakeDone && !(old(self).hs_done is Acked) {
+                HsDone::Pending
+            } else {
+                old(self).hs_done
+            }),
+            !(f@ is RetireConnectionId) ==> final(self).peer_cids == old(self).peer_cids,
+            f@ matches SpecFrame::RetireConnectionId(s) ==> old(self).peer_cids.retire_unacked_spec().contains(
+                s,
+            ) ==> final(self).peer_cids.retire_pending_spec() == old(
+                self,
+            ).peer_cids.retire_pending_spec().push(s),
+            !(f@ is NewConnectionId) ==> final(self).local_cids == old(self).local_cids,
+            f@ matches SpecFrame::NewConnectionId { seq, .. } ==> final(self).local_cids.pending_spec()
+                == if seq != 0 && local_has_seq(old(self).local_cids.active_spec(), seq) && !old(
+                self,
+            ).local_cids.pending_spec().contains(seq) {
+                old(self).local_cids.pending_spec().push(seq)
+            } else {
+                old(self).local_cids.pending_spec()
+            },
+            old(self).routing_kept(*final(self), k, f@),
+            // The frame's sending-part update, one worker call (as `on_acked_other_b`'s, L-QS-1).
+            old(bud).n() - final(bud).n() <= c_ack_part(),
+            final(self).budgeted() == old(self).budgeted(),
+    {
+        self.on_lost_frame_b(k, f, Tracked(bud));
+    }
+
     #[verifier::spinoff_prover]
     pub(super) fn on_lost_frame_b(&mut self, k: PacketKind, f: &Frame, Tracked(bud): Tracked<&mut Budget>)
         requires
