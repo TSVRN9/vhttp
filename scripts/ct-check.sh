@@ -90,9 +90,9 @@ cargo clean --release -q -p e9cattr --manifest-path "$fx/e9/Cargo.toml" --target
 shipped "$driver" "$CT_OUT/e9cattr" e9cattr rustc --release --locked -q -p e9cattr --manifest-path "$fx/e9/Cargo.toml" \
     --target-dir "$CT_TARGET_DIR/e9cattr" -- '-Zcrate-attr=cfg_attr(debug_assertions,allow(unused))' || fail "e9cattr: dump build failed"
 [ -f "$CT_OUT/e9cattr/mir-e9cattr.json" ] || fail "e9cattr: no dump"
-# The shipped build: crypto's, the parsers' and E9's real-tree dumps (every workspace crate of -p server) come from it.
+# The shipped build: crypto's, the parsers' and E9's real-tree dumps (every workspace crate of -p server -p shell -p os) come from it.
 zarr=crypto,wire,byteq,h3,quic
-dump shipped "$shipped_crates" -p server
+dump shipped "$shipped_crates" -p server -p shell -p os
 unset zarr
 shp=$CT_OUT/shipped
 rm -rf "${CT_OUT:?}/crypto" "${CT_OUT:?}/parsers"
