@@ -452,6 +452,9 @@ pub open spec fn conn_step_on_handshake_complete(
         && v_crypto_drained(new, PacketKind::Handshake)
     // The frame (design §9.10): every field the op never writes.
     &&& frame_on_handshake_complete(old, new)
+    // QS-4b (G1): the streams' step and the peer limits (conn/stream_count.rs).
+    &&& conn_peer_step(old, new)
+    &&& conn_limits_kept(old, new)
 }
 
 /// `on_peer_params` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).

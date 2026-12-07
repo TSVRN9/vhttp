@@ -1001,8 +1001,16 @@ impl Connection {
             old(self).settled(),
         ensures
             Self::on_handshake_complete_ensures(*old(self), *final(self), alpn, now, rand, r),
+            // CONN-IF (G1): the streams kept, or closed with no event (`conn_peer_step`'s `Some` to `None` arm).
+            conn_peer_step(old(self).view_spec(), final(self).view_spec()),
+            conn_limits_kept(old(self).view_spec(), final(self).view_spec()),
     {
-        self.on_handshake_complete_body(alpn, now, rand)
+        let ghost o = *self;
+        let r = self.on_handshake_complete_body(alpn, now, rand);
+        proof {
+            Connection::lemma_conn_opened(o, *self);
+        }
+        r
     }
 
     //= https://www.rfc-editor.org/rfc/rfc9001#section-8.1
@@ -1016,6 +1024,8 @@ impl Connection {
             old(self).wf(),
             old(self).settled(),
         ensures
+            // CONN-IF (G1): the streams kept, or closed with no event (a close).
+            Connection::streams_opened(*old(self), *final(self)),
             final(self).rx_measure() <= old(self).rx_measure(),
             // §8.1: an open, not yet complete connection whose ALPN is not `h3` closes with 0x0178.
             old(self).phase_spec() is Open && !old(self).live(PacketKind::OneRtt) && alpn@ != seq![0x68u8, 0x33u8]
@@ -1085,6 +1095,9 @@ impl Connection {
             old(self).peer_tp is Some,
             old(self).streams is Some,
         ensures
+            // CONN-IF (G1): no stream state moves.
+            final(self).streams == old(self).streams,
+            final(self).events == old(self).events,
             final(self).rx_measure() <= old(self).rx_measure(),
             final(self).wf(),
             final(self).settled(),
@@ -1183,6 +1196,9 @@ impl Connection {
         requires
             old(self).wf(),
         ensures
+            // CONN-IF (G1): no stream state moves.
+            final(self).streams == old(self).streams,
+            final(self).events == old(self).events,
             final(self).rx_measure() <= old(self).rx_measure(),
             final(self).paths == old(self).paths,
             final(self).wf(),
@@ -1315,8 +1331,15 @@ impl Connection {
                 0
             }),
             final(self).budgeted() == old(self).budgeted(),
+            // CONN-IF (G1): the streams kept, or closed with no event (`conn_peer_step`'s `Some` to `None` arm).
+            conn_peer_step(old(self).view_spec(), final(self).view_spec()),
+            conn_limits_kept(old(self).view_spec(), final(self).view_spec()),
     {
-        self.on_handshake_complete_body_b(alpn, now, rand, Tracked(bud))
+        let ghost o = *self;
+        self.on_handshake_complete_body_b(alpn, now, rand, Tracked(bud));
+        proof {
+            Connection::lemma_conn_opened(o, *self);
+        }
     }
 
     #[verifier::spinoff_prover]
@@ -1905,6 +1928,8 @@ impl Connection {
                 0
             }),
         ensures
+            // CONN-IF (G1): the streams kept, or closed with no event (a close).
+            Connection::streams_opened(*old(self), *final(self)),
             final(self).rx_measure() <= old(self).rx_measure(),
             // §8.1: an open, not yet complete connection whose ALPN is not `h3` closes with 0x0178.
             old(self).phase_spec() is Open && !old(self).live(PacketKind::OneRtt) && alpn@ != seq![0x68u8, 0x33u8]
@@ -1973,6 +1998,9 @@ impl Connection {
             old(self).streams is Some,
             old(bud).n() >= 2 * c_disc(),
         ensures
+            // CONN-IF (G1): no stream state moves.
+            final(self).streams == old(self).streams,
+            final(self).events == old(self).events,
             final(self).rx_measure() <= old(self).rx_measure(),
             final(self).wf(),
             final(self).settled(),

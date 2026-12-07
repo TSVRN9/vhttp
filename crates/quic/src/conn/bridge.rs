@@ -1213,6 +1213,8 @@ pub(super) proof fn lemma_step_on_handshake_complete(old: Connection, new: Conne
     requires
         Connection::on_handshake_complete_ensures(old, new, alpn, now, rand, r),
         frame_on_handshake_complete(old.view_spec(), new.view_spec()),
+        conn_peer_step(old.view_spec(), new.view_spec()),
+        conn_limits_kept(old.view_spec(), new.view_spec()),
     ensures
         conn_step_on_handshake_complete(old.view_spec(), new.view_spec(), alpn@, now, rand@),
 {

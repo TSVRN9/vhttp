@@ -45,6 +45,9 @@ impl Connection {
             !(k is OneRtt),
             old(self).settled(),
         ensures
+            // CONN-IF (G1): no stream state moves.
+            final(self).streams == old(self).streams,
+            final(self).events == old(self).events,
             final(self).rx_measure() <= old(self).rx_measure(),
             final(self).paths == old(self).paths,
             final(self).wf(),
@@ -345,6 +348,9 @@ impl Connection {
             old(self).settled(),
             old(bud).n() >= c_disc(),
         ensures
+            // CONN-IF (G1): no stream state moves.
+            final(self).streams == old(self).streams,
+            final(self).events == old(self).events,
             final(self).rx_measure() <= old(self).rx_measure(),
             final(self).paths == old(self).paths,
             final(self).wf(),
