@@ -24,6 +24,8 @@ use crate::codes::*;
 #[allow(unused_imports)]
 use byteq::capvec::CapVec;
 #[allow(unused_imports)]
+use byteq::budget::{tick, Budget};
+#[allow(unused_imports)]
 use byteq::queue::MAX_QUEUE;
 #[allow(unused_imports)]
 use crate::crypto_stream::*;
