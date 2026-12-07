@@ -230,10 +230,6 @@ impl H3Conn {
             old(b).n() - final(b).n() <= c_wb(data@.len()) + c_map() * (ht_of(*old(self), stream_id) + 1) + k_resp(),
     {
         hide(body_piece_outs);
-        hide(spec_frame_bytes);
-        hide(spec_frame_header_bytes);
-        hide(spec_varint);
-        hide(rfc_frame_header);
         let ghost c0 = *self;
         proof {
             lemma_view_body_err(c0, stream_id, data@);
