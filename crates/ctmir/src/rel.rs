@@ -574,20 +574,138 @@ pub open spec fn ghost_adt(name: Seq<u8>) -> bool {
         || name == b"vest_lib::prelude::Ghost"@ || name == b"vest_lib::prelude::Tracked"@
 }
 
-/// Item `k` may be root `root`: not a ghost item, and its instance's key is `root`, or it is generic and its name is
-/// `root` (or holds `::<`, so its key could be anything but this: a closure's name and every key of its instances end
-/// in its `{closure#N}` segment, a `}`, so a generic closure is never a root whose key does not end in `}`).
+/// Item `k` may be root `root`: not a ghost item, and its instance's key is `root`, or it has no instance and its name
+/// is `root`, or the name holds a `<` and `root` is a key an instance of it can have (`frames`, the decidable form of
+/// `may_key`: `lemma_may_be_complete`, `lemma_may_be_exact`). F-CT's closure rule stays explicit: a closure's name and
+/// every key of its instances end in its `{closure#N}` segment, a `}`.
 pub open spec fn item_may_be(m: MirCrate, k: int, root: Seq<u8>) -> bool {
     !item_ghost(m, k) && match m.items@[k].inst {
         Some(id) => inst_idx(m, id) matches Some(j) && m.insts@[j as int].key@ == root,
-        None => m.items@[k].name@ == root || (has_lt(m.items@[k].name@) && !(ends_brace(m.items@[k].name@) && !ends_brace(root))),
+        None => m.items@[k].name@ == root
+            || (angle(m.items@[k].name@) && !(ends_brace(m.items@[k].name@) && !ends_brace(root)) && frames(m.items@[k].name@, root)),
     }
 }
 
 /// `s` ends in `}` (a closure's `{closure#N}` segment).
 pub open spec fn ends_brace(s: Seq<u8>) -> bool { s.len() > 0 && s.last() == 125u8 }
 
-pub open spec fn has_lt(s: Seq<u8>) -> bool { exists|i: int| 0 <= i && i + 2 < s.len() && #[trigger] s[i] == 58u8 && s[i + 1] == 58u8 && s[i + 2] == 60u8 }
+/// The index of the first `<` of `s` at or after `i`, or `s.len()`.
+pub open spec fn lt_from(s: Seq<u8>, i: nat) -> nat
+    decreases s.len() - i,
+{
+    if i >= s.len() { s.len() } else if s[i as int] == 60u8 { i } else { lt_from(s, i + 1) }
+}
+
+/// The index just past the last `>` of `s` before `j`, or 0.
+pub open spec fn gt_to(s: Seq<u8>, j: nat) -> nat
+    decreases j,
+{
+    if j == 0 || j > s.len() { 0 } else if s[j - 1] == 62u8 { j } else { gt_to(s, (j - 1) as nat) }
+}
+
+/// `s` holds a `<`.
+pub open spec fn angle(s: Seq<u8>) -> bool { lt_from(s, 0) < s.len() }
+
+/// The length of `s`'s head: its text before its first `<`, less a `::` just before that `<` (a `::<..>` list's, which
+/// the key's list removal takes with the list).
+pub open spec fn head_len(s: Seq<u8>) -> nat {
+    let h = lt_from(s, 0);
+    if h >= 2 && s[h - 2] == 58u8 && s[h - 1] == 58u8 { (h - 2) as nat } else { h }
+}
+
+/// Where `s`'s tail starts: just past its last `>` if that follows its first `<`, else at its end.
+pub open spec fn tail_at(s: Seq<u8>) -> nat {
+    let t = gt_to(s, s.len());
+    if t > lt_from(s, 0) { t } else { s.len() }
+}
+
+pub open spec fn head(s: Seq<u8>) -> Seq<u8> { s.subrange(0, head_len(s) as int) }
+
+pub open spec fn tail(s: Seq<u8>) -> Seq<u8> { s.subrange(tail_at(s) as int, s.len() as int) }
+
+/// `name`'s head, then `x`, then `name`'s tail.
+pub open spec fn keyed(name: Seq<u8>, x: Seq<u8>) -> Seq<u8> { head(name) + x + tail(name) }
+
+/// The keys an instance of an item named `name` with no instance of its own can have: the naming fact of the MIR
+/// channel this rule has always rested on, made exact. rustc prints an item's generic parameters, and an instance's
+/// arguments for them, only between angle brackets (`ReqStream::<H>`, `<impl Foo<T>>`, `<Foo<T> as Tr>`), and an
+/// instance's arguments for the fn's own parameters as `::<..>` lists, which the key (the dumper's `ct_key`) removes
+/// with every other `::<..>` list, keeping `::<impl ..>` segments. So a key is the name itself when the name has no
+/// `<`, and otherwise the name's head, any text, then its tail; a closure's key ends in `}` as its name does.
+pub open spec fn may_key(name: Seq<u8>, key: Seq<u8>) -> bool {
+    if angle(name) {
+        (exists|x: Seq<u8>| key == #[trigger] keyed(name, x)) && (ends_brace(name) ==> ends_brace(key))
+    } else {
+        key == name
+    }
+}
+
+/// `root` starts with `name`'s head and ends with its tail, the two apart.
+pub open spec fn frames(name: Seq<u8>, root: Seq<u8>) -> bool {
+    &&& root.len() >= head(name).len() + tail(name).len()
+    &&& root.subrange(0, head(name).len() as int) == head(name)
+    &&& root.subrange(root.len() - tail(name).len(), root.len() as int) == tail(name)
+}
+
+pub proof fn lemma_lt_from(s: Seq<u8>, i: nat)
+    ensures lt_from(s, i) <= s.len(), i <= s.len() ==> i <= lt_from(s, i),
+    decreases s.len() - i,
+{
+    if i < s.len() && s[i as int] != 60u8 { lemma_lt_from(s, i + 1); }
+}
+
+pub proof fn lemma_gt_to(s: Seq<u8>, j: nat)
+    ensures gt_to(s, j) <= j,
+    decreases j,
+{
+    if j > 0 && j <= s.len() && s[j - 1] != 62u8 { lemma_gt_to(s, (j - 1) as nat); }
+}
+
+/// The head ends before the tail starts.
+pub proof fn lemma_head_tail(s: Seq<u8>)
+    ensures head_len(s) <= lt_from(s, 0) <= tail_at(s) <= s.len(), head(s).len() == head_len(s),
+        tail(s).len() == s.len() - tail_at(s),
+{
+    lemma_lt_from(s, 0);
+    lemma_gt_to(s, s.len());
+}
+
+/// Every key an instance-less item can have makes it a possible root: the rule excludes no item that could be the root,
+/// so `root_of`'s uniqueness (the ambiguity check) stays sound.
+pub proof fn lemma_may_be_complete(m: MirCrate, k: int, root: Seq<u8>)
+    requires 0 <= k < m.items@.len(), !item_ghost(m, k), m.items@[k].inst is None, may_key(m.items@[k].name@, root),
+    ensures item_may_be(m, k, root),
+{
+    let name = m.items@[k].name@;
+    if angle(name) {
+        lemma_head_tail(name);
+        let x = choose|x: Seq<u8>| root == #[trigger] keyed(name, x);
+        let (h, t) = (head(name), tail(name));
+        assert(root == h + x + t);
+        assert(root.subrange(0, h.len() as int) =~= h);
+        assert(root.subrange(root.len() - t.len(), root.len() as int) =~= t);
+    }
+}
+
+/// And only those: an instance-less item that may be `root` has `root` among its possible keys.
+pub proof fn lemma_may_be_exact(m: MirCrate, k: int, root: Seq<u8>)
+    requires 0 <= k < m.items@.len(), m.items@[k].inst is None, item_may_be(m, k, root),
+    ensures may_key(m.items@[k].name@, root),
+{
+    let name = m.items@[k].name@;
+    if angle(name) {
+        lemma_head_tail(name);
+        let (h, t) = (head(name), tail(name));
+        assert(frames(name, root)) by {
+            if name == root {
+                assert(name.subrange(0, h.len() as int) =~= h);
+                assert(name.subrange(name.len() - t.len(), name.len() as int) =~= t);
+            }
+        }
+        let x = root.subrange(h.len() as int, root.len() - t.len());
+        assert(root =~= keyed(name, x));
+    }
+}
 
 /// The `insts` index of item `k`'s instance.
 pub open spec fn item_inst(m: MirCrate, k: int) -> Option<nat> {

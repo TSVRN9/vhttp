@@ -542,6 +542,53 @@ pub mod fx {
         x ^ 1
     }
 
+    // Generic impls with no instance of their own items (as h3's `ReqStream::<H>`): such an item may be a root only if
+    // the root keeps its name's text before its first `<` and after its last `>` (rel.rs `item_may_be`, `may_key`).
+    // `Gen::<T>::get` frames no other root, so pos_root_beside_generic_impl keeps its one candidate (before, every root
+    // of the crate was ambiguous: docs/rca/2026-12-07-ct-generic-item-ambiguity.md). `gen_impl`'s impl sits in another
+    // module than its type, so rustc prints its item `..gen_impl::<impl ct_fixtures::fx::Gen<T>>::twice` and its
+    // instance with the argument substituted inside the kept `<impl ..>` segment. `Amb::<[u8; N]>::run`'s possible key
+    // `ct_fixtures::fx::Amb::run` is also `Amb::<u8>::run`'s, so the root `Amb::run` stays ambiguous.
+    pub struct Gen<T>(pub T);
+
+    impl<T> Gen<T> {
+        pub fn get(&self) -> &T {
+            &self.0
+        }
+    }
+
+    mod gen_impl {
+        impl<T: Copy> super::Gen<T> {
+            pub fn twice(&self) -> (T, T) {
+                (self.0, self.0)
+            }
+        }
+    }
+
+    pub fn helper_gen_twice(x: u8) -> (u8, u8) {
+        Gen(x).twice()
+    }
+
+    #[ct::public(x)]
+    pub fn pos_root_beside_generic_impl(x: u8) -> u8 {
+        x ^ 1
+    }
+
+    pub struct Amb<T>(pub T);
+
+    impl Amb<u8> {
+        #[ct::public(x)]
+        pub fn run(x: u8) -> u8 {
+            x ^ 1
+        }
+    }
+
+    impl<const N: usize> Amb<[u8; N]> {
+        pub fn run(x: u8) -> u8 {
+            x ^ 2
+        }
+    }
+
     pub struct Zst;
 
     impl Zst {
