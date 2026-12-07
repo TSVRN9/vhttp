@@ -50,7 +50,7 @@ pub open spec fn body_of(r: Seq<u8>) -> Seq<u8> {
     }
 }
 
-/// The events one call returns at most: a HelloRetryRequest and a five-event flight (`spec_call_shape`).
+/// The events one call returns at most: a HelloRetryRequest and a five-event flight (`theorem_events_bound`).
 pub const EV_CAP: usize = 6;
 
 /// One byte's machine steps (the framer, the parser or the Finished token, and the loop's bookkeeping).
@@ -2055,6 +2055,7 @@ impl<'a> ServerHandshake<'a> {
         ensures
             final(self).wf(),
             r.1.wf(),
+            r.1@.len() <= EV_CAP,
             final(self).cfg_view() == old(self).cfg_view(),
             final(self).tp_view() == old(self).tp_view(),
             final(self).mem_len() == old(self).mem_len(),
@@ -2173,6 +2174,7 @@ impl<'a> ServerHandshake<'a> {
                 MsgOut::Done => {
                     proof {
                         self.lemma_wf_back();
+                        theorem_events_bound(cfg, tp, s0, level, data@, rand@);
                         lemma_msg_done_cost(spent0, old(b).n() - b.n(), i as int, data@.len() as int, done);
                     }
                     return (Ok(()), evs);
@@ -2675,7 +2677,6 @@ impl<'a> ServerHandshake<'a> {
         j
     }
 
-    #[verifier::spinoff_prover]
     fn feed(&mut self, level: Level, ty: u8, data: &[u8], i: usize) -> (j: usize)
         requires
             old(self).fixed_ok(),
@@ -3354,6 +3355,7 @@ impl<'a> ServerHandshake<'a> {
         ensures
             final(self).wf(),
             r.1.wf(),
+            r.1@.len() <= EV_CAP,
             final(self).cfg_view() == old(self).cfg_view(),
             final(self).tp_view() == old(self).tp_view(),
             final(self).mem_len() == old(self).mem_len(),
@@ -3465,6 +3467,7 @@ impl<'a> ServerHandshake<'a> {
                 MsgOut::Done => {
                     proof {
                         self.lemma_wf_back();
+                        theorem_events_bound(cfg, tp, s0, level, data@, rand@);
                     }
                     return (Ok(()), evs);
                 },
@@ -3772,84 +3775,6 @@ impl<'a> ServerHandshake<'a> {
 }
 
 // ---- twin end
-
-impl<'a> ServerHandshake<'a> {
-    /// Feeds CRYPTO data received at `level` (quictls's budget-less glue, until it converts): `on_crypto_cv`'s events
-    /// appended to `ev` when the call succeeds; a failure is final (`Failed` returns its first error from then on).
-    pub fn on_crypto_vec(
-        &mut self,
-        level: Level,
-        data: &[u8],
-        rand: &[u8; TLS_RAND_LEN],
-        ev: &mut Vec<TlsEvent>,
-    ) -> (r: Result<(), u64>)
-        requires
-            old(self).wf(),
-            data@.len() <= MAX_TLS_FEED,
-        ensures
-            final(self).wf(),
-            final(self).cfg_view() == old(self).cfg_view(),
-            final(self).tp_view() == old(self).tp_view(),
-            ({
-                let (s2, res) = spec_on_crypto(
-                    old(self).cfg_view(),
-                    old(self).tp_view(),
-                    old(self)@,
-                    level,
-                    data@,
-                    rand@,
-                );
-                &&& res matches Err(e) ==> r == Err::<(), u64>(e) && final(self)@ == s2 && final(ev)@
-                    == old(ev)@
-                &&& res matches Ok(evs) ==> (r is Ok && final(self)@ == s2 && final(ev).deep_view()
-                    == old(ev).deep_view() + evs) || (r == Err::<(), u64>(ALERT_INTERNAL_ERROR)
-                    && final(self)@ == spec_failed(s2, ALERT_INTERNAL_ERROR) && final(ev)@ == old(ev)@)
-            }),
-            r matches Err(e) ==> crate::api::allowed_tls_err(
-                old(self).cfg_view(),
-                old(self).tp_view(),
-                old(self)@,
-                level,
-                data@,
-                rand@,
-                e,
-            ),
-    {
-        let (r, mut evs) = self.on_crypto_cv(level, data, rand);
-        if r.is_err() {
-            return r;
-        }
-        let ghost v0 = evs@;
-        let ghost e0 = ev.deep_view();
-        let n = evs.len();
-        let mut k: usize = 0;
-        while k < n
-            invariant
-                k <= n,
-                n == v0.len(),
-                evs.wf(),
-                evs@.len() == n,
-                forall|q: int| k <= q < n ==> evs@[q] == v0[q],
-                ev.deep_view() == e0 + evs_view(v0.take(k as int)),
-                ev@.len() == old(ev)@.len() + k,
-            decreases n - k,
-        {
-            let e = evs.replace(k, TlsEvent::Complete);
-            let ghost eg = e;
-            let ghost dv0 = ev.deep_view();
-            ev.push(e);
-            proof {
-                assert(ev.deep_view() =~= dv0.push(eg.deep_view()));
-                assert(v0.take(k + 1) =~= v0.take(k as int).push(eg));
-                lemma_evs_push(v0.take(k as int), eg);
-                assert(ev.deep_view() =~= e0 + evs_view(v0.take(k + 1)));
-            }
-            k += 1;
-        }
-        assert(v0.take(n as int) =~= v0);
-        r
-    }
-}
 
 impl<'a> crate::api::TlsApi<'a> for ServerHandshake<'a> {
     open spec fn view(&self) -> crate::api_spec::SpecTls {

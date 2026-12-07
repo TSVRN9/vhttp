@@ -601,6 +601,31 @@ proof fn lemma_drain_events(
     }
 }
 
+/// The per-call event bound: a successful call returns at most six events, a HelloRetryRequest and then a
+/// five-event flight (`spec_call_shape`, through the drain's message loop). `on_crypto` returns them in
+/// `EV_CAP` (six) slots made once, at that length (design §6.6).
+pub proof fn theorem_events_bound(
+    cfg: Seq<SpecCertChain>,
+    tp: Seq<u8>,
+    s: SpecServerHs,
+    level: Level,
+    data: Seq<u8>,
+    rand: Seq<u8>,
+)
+    ensures
+        spec_on_crypto(cfg, tp, s, level, data, rand).1 matches Ok(evs) ==> evs.len() <= 6,
+{
+    hide(spec_step);
+    if !(s.phase is Failed) && !(data.len() > 0 && !(spec_expected(s.phase) matches Some((l, _))
+        && l == level)) {
+        let s0 = spec_with_reader(s, level, spec_reader(s, level) + data);
+        lemma_drain_events(cfg, tp, s0, level, rand, seq![]);
+        if let (_, Ok(evs)) = spec_drain(cfg, tp, s0, level, rand, seq![]) {
+            assert(evs.subrange(0, evs.len() as int) =~= evs);
+        }
+    }
+}
+
 /// A call that succeeds leaves the handshake not `Failed` (4c: the glue's 1-RTT key slot).
 pub proof fn lemma_ok_not_failed(
     cfg: Seq<SpecCertChain>,
