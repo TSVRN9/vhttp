@@ -122,6 +122,10 @@ shell checked crypto::mont::sbb secret=a,b,bin ret=s
 shell checked crypto::rsa::mod_pow_ct secret=x,e,m,mp,one ret=s
 shell checked crypto::rsa::pow_step_ct secret=r,x,bit,m,mp ret=s
 shell checked crypto::rsa::rsasp1 secret=n,d,em ret=s
+shell checked shell::load::b64::b64_dec secret=s ret=s
+shell checked shell::load::b64::b64_pads secret=s ret=s
+shell checked shell::load::b64::quad secret=c0,c1,c2,c3 ret=s
+shell checked shell::load::b64::val_ct secret=c ret=s
 shell checked shell::load::big::add secret=x,y ret=s
 shell checked shell::load::big::add_w secret=x,y ret=s
 shell checked shell::load::big::eqv secret=a,b ret=s
@@ -147,6 +151,10 @@ shell checked shell::load::dershape::tok_push secret=t,push,v ret=p
 shell checked shell::load::dershape::tok_top secret=t ret=s
 shell checked shell::load::fixw::mul_w secret=x,y ret=s
 shell checked shell::load::fixw::pow_w secret=r,e ret=s
+shell checked shell::load::pem::pem_text secret=b ret=s
+shell checked shell::load::pem::push_range secret=v,b ret=p
+shell checked shell::load::pemshape::pem_oct secret=st,c ret=s
+shell checked shell::load::pemshape::pem_shape secret=b ret=s
 shell checked shell::load::pkcs8::copy_at secret=b ret=s
 shell checked shell::load::pkcs8::pkcs8_fill secret=b ret=s
 shell checked shell::load::pratt::basic_q secret=q ret=s
@@ -158,6 +166,7 @@ shell checked shell::load::pratt::key_cert_fill secret=b,ns,fs ret=s
 shell checked shell::load::pratt::lens_ok secret=fs ret=p
 shell checked shell::load::pratt::listed_in secret=ns,x ret=s
 shell checked shell::load::pratt::lucas_factors secret=qs,qm1,a,ns,fs ret=s
+shell checked shell::load::pratt::lucas_one secret=qs,qm1,a,ns,fs ret=s
 shell checked shell::load::pratt::modpow_is_one secret=q,e,a ret=s
 shell checked shell::load::pratt::prime_listed secret=ns,x ret=s
 shell checked shell::load::pratt::prod_eq secret=fs,t ret=s
