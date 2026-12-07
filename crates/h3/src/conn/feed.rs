@@ -1269,6 +1269,7 @@ pub(super) fn feed_req_b(
     hide(req_only);
     let ghost id = e.id;
     let ghost o0 = out@;
+    let ghost oc0 = *out;
     let ghost e0 = *e;
     let ghost ev0 = e.ev@;
     let (ro, res) = e.stream.on_data_b(data, fin, Tracked(bud));
@@ -1284,17 +1285,74 @@ pub(super) fn feed_req_b(
     let answered = deliver_b(e, ro, fin, peer, Ghost(err), Ghost(cx), out, Tracked(bud));
     if answered {
         proof {
-            lemma_added_refl(out@);
-            reveal(req_only);
-            reveal(outs_ok);
-            lemma_req_concat(added(o0, out@), Seq::empty(), false);
-            assert(added(o0, out@) + Seq::<SpecOutput>::empty() =~= added(o0, out@));
-            reveal(fed_ok);
+            lemma_fed_answered(e0, *e, *old(out), *out, data@, fin, peer, evs, err, cx);
         }
         return false;
     }
+    fed_tail_b(e, &res, fin, Ghost(e0), Ghost(oc0), Ghost(data@), Ghost(peer), Ghost(evs), Ghost(err), Ghost(cx), out, Tracked(bud))
+}
+
+/// `feed_req_b` past a delivery the connection did not answer: outputs the error (`push_err`), updates the entry's
+/// flags and proves `fed_ok` (split out to keep `feed_req_b` under the rlimit).
+fn fed_tail_b(
+    e: &mut ReqEntry,
+    res: &Result<(), ReqError>,
+    fin: bool,
+    Ghost(e0): Ghost<ReqEntry>,
+    Ghost(oc0): Ghost<CapVec<Output>>,
+    Ghost(data): Ghost<Seq<u8>>,
+    Ghost(peer): Ghost<Option<u64>>,
+    Ghost(evs): Ghost<Seq<SpecReqEvent>>,
+    Ghost(err): Ghost<Option<ReqError>>,
+    Ghost(cx): Ghost<Ctx>,
+    out: &mut CapVec<Output>,
+    Tracked(bud): Tracked<&mut Budget>,
+) -> (closing: bool)
+    requires
+        old(bud).n() >= 2,
+        e0.id % 4 == 0,
+        old(e).id == e0.id,
+        old(e).stream.wf(),
+        old(e).stream.done() == (*res is Err || fin),
+        request::concat_bodies(old(e).ev@) == old(e).stream.emitted(),
+        old(e).trailers matches Some(s) ==> s.wf() && old(e).stream.in_trailers(),
+        old(e).rx_open,
+        old(e).send_open == e0.send_open,
+        old(out).wf(),
+        old(out).cap() == oc0.cap(),
+        old(out)@.len() + 2 <= old(out).cap(),
+        old(out)@.len() + 2 <= oc0@.len() + MAX_OUTS,
+        extends(oc0@, old(out)@),
+        old(e).stream.all() == e0.stream.all() + data,
+        old(e).ev@.len() >= e0.ev@.len(),
+        old(e).ev@.take(e0.ev@.len() as int) == e0.ev@,
+        old(e).ev@.skip(e0.ev@.len() as int) == evs,
+        request::concat_bodies(old(e).ev@) == request::rfc_request_stream(old(e).stream.all(), fin).0,
+        err == req_err(old(e).stream.all(), fin),
+        err == request::err_of(*res),
+        cx == (Ctx { fin, peer, send_open: e0.send_open }),
+        req_outs(e0.id, evs, tr_view(e0.trailers), err, cx, added(oc0@, old(out)@) + err_outs(e0.id, err, cx)),
+        req_only(added(oc0@, old(out)@)),
+        no_close(added(oc0@, old(out)@)),
+        no_internal(evs),
+        old(e).head == (e0.head || has_request(added(oc0@, old(out)@))),
+        old(e).is_head == (e0.is_head || head_req(added(oc0@, old(out)@))),
+    ensures
+        fed_ok(e0, *final(e), oc0, *final(out), data, fin, peer, closing),
+        final(e).id == e0.id,
+        req_entry_ok(*final(e)),
+        old(bud).n() - final(bud).n() <= 2,
+{
+    hide(request::rfc_req);
+    hide(request::rfc_request_stream);
+    hide(req_outs);
+    hide(err_outs);
+    hide(has_request);
+    hide(head_req);
+    hide(outs_ok);
+    hide(req_only);
     let ghost o2 = out@;
-    let closing = push_err(e.id, &res, e.send_open, fin, Ghost(cx), out);
+    let closing = push_err(e.id, res, e.send_open, fin, Ghost(cx), out);
     // `push_err`'s outputs, at most 2.
     tick(Tracked(bud), 2);
     match res {
@@ -1310,14 +1368,105 @@ pub(super) fn feed_req_b(
     }
     e.fin_seen = fin;
     proof {
-        lemma_added_trans(o0, o2, out@);
-        lemma_err_outs_shape(id, err, cx);
-        lemma_req_concat(added(o0, o2), added(o2, out@), closing);
-        lemma_has_request_concat(added(o0, o2), added(o2, out@));
-        lemma_head_req_concat(added(o0, o2), added(o2, out@));
-        reveal(fed_ok);
+        lemma_fed_err(e0, *e, oc0, *out, o2, data, fin, peer, closing, evs, err, cx);
     }
     closing
+}
+
+/// `feed_req_b` when the connection answered the head itself: the delivered outputs are complete, and make `fed_ok`.
+proof fn lemma_fed_answered(
+    e0: ReqEntry,
+    e1: ReqEntry,
+    oc0: CapVec<Output>,
+    oc1: CapVec<Output>,
+    data: Seq<u8>,
+    fin: bool,
+    peer: Option<u64>,
+    evs: Seq<SpecReqEvent>,
+    err: Option<ReqError>,
+    cx: Ctx,
+)
+    requires
+        oc1.wf(),
+        oc1.cap() == oc0.cap(),
+        oc1@.len() <= oc0@.len() + MAX_OUTS,
+        extends(oc0@, oc1@),
+        e1.stream.all() == e0.stream.all() + data,
+        e1.ev@.len() >= e0.ev@.len(),
+        e1.ev@.take(e0.ev@.len() as int) == e0.ev@,
+        e1.ev@.skip(e0.ev@.len() as int) == evs,
+        request::concat_bodies(e1.ev@) == request::rfc_request_stream(e1.stream.all(), fin).0,
+        err == req_err(e1.stream.all(), fin),
+        cx == (Ctx { fin, peer, send_open: e0.send_open }),
+        req_outs(e0.id, evs, tr_view(e0.trailers), err, cx, added(oc0@, oc1@)),
+        req_only(added(oc0@, oc1@)),
+        no_close(added(oc0@, oc1@)),
+        !no_internal(evs),
+        e1.fin_seen == (e0.fin_seen || fin),
+        !e0.fin_seen,
+        !e1.rx_open,
+        !e1.send_open,
+        e1.head == (e0.head || has_request(added(oc0@, oc1@))),
+        e1.is_head == (e0.is_head || head_req(added(oc0@, oc1@))),
+    ensures
+        fed_ok(e0, e1, oc0, oc1, data, fin, peer, false),
+{
+    lemma_req_concat(added(oc0@, oc1@), Seq::empty(), false);
+    assert(added(oc0@, oc1@) + Seq::<SpecOutput>::empty() =~= added(oc0@, oc1@));
+    reveal(fed_ok);
+}
+
+/// `feed_req_b` past a delivery the connection did not answer: the error's outputs (`push_err`) after the delivered
+/// ones make `fed_ok`.
+proof fn lemma_fed_err(
+    e0: ReqEntry,
+    e1: ReqEntry,
+    oc0: CapVec<Output>,
+    oc1: CapVec<Output>,
+    o2: Seq<Output>,
+    data: Seq<u8>,
+    fin: bool,
+    peer: Option<u64>,
+    closing: bool,
+    evs: Seq<SpecReqEvent>,
+    err: Option<ReqError>,
+    cx: Ctx,
+)
+    requires
+        e0.id % 4 == 0,
+        e1.id == e0.id,
+        oc1.wf(),
+        oc1.cap() == oc0.cap(),
+        oc1@.len() <= oc0@.len() + MAX_OUTS,
+        extends(oc0@, o2),
+        extends(o2, oc1@),
+        e1.stream.all() == e0.stream.all() + data,
+        e1.ev@.len() >= e0.ev@.len(),
+        e1.ev@.take(e0.ev@.len() as int) == e0.ev@,
+        e1.ev@.skip(e0.ev@.len() as int) == evs,
+        request::concat_bodies(e1.ev@) == request::rfc_request_stream(e1.stream.all(), fin).0,
+        err == req_err(e1.stream.all(), fin),
+        cx == (Ctx { fin, peer, send_open: e0.send_open }),
+        req_outs(e0.id, evs, tr_view(e0.trailers), err, cx, added(oc0@, o2) + err_outs(e0.id, err, cx)),
+        req_only(added(oc0@, o2)),
+        no_close(added(oc0@, o2)),
+        no_internal(evs),
+        added(o2, oc1@) == err_outs(e0.id, err, cx),
+        closing == (err matches Some(ReqError::Connection(_))),
+        e1.fin_seen == fin,
+        e1.rx_open == (err is None && !fin),
+        !closing ==> e1.send_open == (e0.send_open && err is None),
+        e1.head == (e0.head || has_request(added(oc0@, o2))),
+        e1.is_head == (e0.is_head || head_req(added(oc0@, o2))),
+    ensures
+        fed_ok(e0, e1, oc0, oc1, data, fin, peer, closing),
+{
+    lemma_added_trans(oc0@, o2, oc1@);
+    lemma_err_outs_shape(e0.id, err, cx);
+    lemma_req_concat(added(oc0@, o2), added(o2, oc1@), closing);
+    lemma_has_request_concat(added(oc0@, o2), added(o2, oc1@));
+    lemma_head_req_concat(added(oc0@, o2), added(o2, oc1@));
+    reveal(fed_ok);
 }
 
 /// `feed_req_b`'s cost: the machine's (`c_rq_byte` per byte, `c_rq_call`), `deliver_b`'s and the error's 2 outputs.
