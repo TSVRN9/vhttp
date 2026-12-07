@@ -3030,6 +3030,7 @@ proof fn lemma_head_ok(s0: Streams, i: int, e1: Entry, ne: Entry)
         s0.entries@[i].recv is None ==> e1 == s0.entries@[i],
         s0.entries@[i].recv is Some ==> {
             &&& e1.id == s0.entries@[i].id
+            &&& e1.released == s0.entries@[i].released
             &&& e1.send == s0.entries@[i].send
             &&& e1.recv is Some
             &&& e1.recv->0.wf()
@@ -5643,6 +5644,7 @@ proof fn lemma_swap_kept(s0: Streams, s1: Streams, s2: Streams, i: int, ne: Entr
         ne.id == s1.entries@[i].id,
         s2.resets == s1.resets,
         s2.fins == s1.fins,
+        s2.released == s1.released,
         s2.q == s1.q,
         s2.wf(),
         forall|j: u64| j != ne.id ==> #[trigger] s2.rx_trace(j) == s1.rx_trace(j),
