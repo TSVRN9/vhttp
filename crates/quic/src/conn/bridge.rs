@@ -8,6 +8,7 @@ use vstd::prelude::*;
 use super::*;
 use crate::api_spec::conn_view::*;
 use crate::api_spec::conn_vocab::*;
+use crate::api_spec::conn_step::*;
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::conn_vocab::unfold::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
@@ -975,6 +976,370 @@ pub(super) proof fn lemma_bridge_updates_spec()
     assert forall|cn: Connection| #![trigger cn.view_spec().v_updates_spec()] #![trigger cn.updates_spec()] cn.view_spec().v_updates_spec() == cn.updates_spec() by {
         lemma_unfold_v_updates_spec(cn.view_spec());
     }
+}
+
+/// `accept_ensures`'s ensures over the views is `conn_step_accept`.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_step_accept(first: &PlainPacket, datagram_len: usize, path: PathId, now: u64, rand: &[u8; RAND_LEN], local_tp: &TransportParams, r: Option<Connection>)
+    requires
+        Connection::accept_ensures(first, datagram_len, path, now, rand, local_tp, r),
+    ensures
+        conn_step_accept(first@, datagram_len, path, now, rand@, *local_tp, match r { Some(c) => Some(c.view_spec()), None => None }),
+{
+    lemma_bridge_out_log();
+    lemma_bridge_odcid_spec();
+    lemma_bridge_client_scid_spec();
+    lemma_bridge_peer_tp_known_spec();
+    lemma_bridge_crypto_base_spec();
+    lemma_bridge_crypto_backlog();
+}
+
+/// `backlog_step_ensures`'s ensures over the views is `conn_step_backlog_step`.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_step_backlog_step(old: Connection, new: Connection, r: Ghost<nat>)
+    requires
+        Connection::backlog_step_ensures(old, new, r),
+        frame_backlog_step(old.view_spec(), new.view_spec()),
+    ensures
+        conn_step_backlog_step(old.view_spec(), new.view_spec()),
+{
+    lemma_bridge_crypto_td_total();
+    lemma_bridge_crypto_backlog();
+    lemma_bridge_crypto_kept();
+    lemma_bridge_drained_kept();
+    lemma_bridge_out_log();
+    lemma_bridge_phase_spec();
+    lemma_bridge_close_spec();
+    lemma_bridge_crypto_end_spec();
+    lemma_bridge_crypto_held();
+    lemma_bridge_crypto_contiguous_spec();
+    lemma_bridge_crypto_base_spec();
+    lemma_bridge_crypto_received();
+    lemma_bridge_live();
+    lemma_bridge_peer_tp_known_spec();
+    lemma_bridge_rx_measure();
+    lemma_bridge_stream_backlog();
+    lemma_bridge_td_pending();
+}
+
+/// `close_ensures`'s ensures over the views is `conn_step_close`.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_step_close(old: Connection, new: Connection, code: u64, app: bool, reason: &[u8], now: u64)
+    requires
+        Connection::close_ensures(old, new, code, app, reason, now),
+        frame_close(old.view_spec(), new.view_spec()),
+    ensures
+        conn_step_close(old.view_spec(), new.view_spec(), code, app, reason@, now),
+{
+    lemma_bridge_paths_kept();
+    lemma_bridge_out_log();
+    lemma_bridge_phase_spec();
+    lemma_bridge_close_spec();
+    lemma_bridge_events_spec();
+    lemma_bridge_keeps_later();
+    lemma_bridge_crypto_same();
+}
+
+/// `crypto_read_ensures`'s ensures over the views is `conn_step_crypto_read`.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_step_crypto_read(old: Connection, new: Connection, level: PacketKind, max: u64, old_out: CapVec<u8>, new_out: CapVec<u8>, r: Ghost<nat>)
+    requires
+        Connection::crypto_read_ensures(old, new, level, max, old_out, new_out, r),
+        frame_crypto_read(old.view_spec(), new.view_spec()),
+    ensures
+        conn_step_crypto_read(old.view_spec(), new.view_spec(), level, max, old_out@, new_out@),
+{
+    lemma_bridge_rx_measure();
+    lemma_bridge_out_log();
+    lemma_bridge_crypto_end_spec();
+    lemma_bridge_crypto_base_spec();
+    lemma_bridge_phase_spec();
+    lemma_bridge_crypto_read_len();
+    lemma_bridge_crypto_contiguous_spec();
+    lemma_bridge_crypto_drained();
+    lemma_bridge_crypto_kept_but();
+    lemma_bridge_peer_tp_known_spec();
+    lemma_bridge_drained_kept();
+    lemma_bridge_crypto_held();
+    lemma_bridge_crypto_backlog();
+}
+
+/// `crypto_write_ensures`'s ensures over the views is `conn_step_crypto_write`.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_step_crypto_write(old: Connection, new: Connection, level: PacketKind, data: &[u8])
+    requires
+        Connection::crypto_write_ensures(old, new, level, data),
+        frame_crypto_write(old.view_spec(), new.view_spec()),
+    ensures
+        conn_step_crypto_write(old.view_spec(), new.view_spec(), level, data@),
+{
+    lemma_bridge_rx_measure();
+    lemma_bridge_out_log();
+    lemma_bridge_crypto_kept();
+    lemma_bridge_crypto_end_spec();
+    lemma_bridge_phase_spec();
+    lemma_bridge_drained_kept();
+    lemma_bridge_crypto_flushed();
+}
+
+/// `discard_closed_ensures`'s ensures over the views is `conn_step_discard_closed`.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_step_discard_closed(old: Connection, new: Connection, r: Ghost<nat>)
+    requires
+        Connection::discard_closed_ensures(old, new, r),
+        frame_discard_closed(old.view_spec(), new.view_spec()),
+    ensures
+        conn_step_discard_closed(old.view_spec(), new.view_spec()),
+{
+    lemma_bridge_rx_measure();
+    lemma_bridge_out_log();
+    lemma_bridge_phase_spec();
+    lemma_bridge_close_spec();
+    lemma_bridge_crypto_kept();
+    lemma_bridge_drained_kept();
+    lemma_bridge_live();
+    lemma_bridge_crypto_held();
+    lemma_bridge_closed_retired();
+}
+
+/// `free_teardown_ensures`'s ensures over the views is `conn_step_free_teardown`.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_step_free_teardown(old: Connection, new: Connection, r: Ghost<nat>)
+    requires
+        Connection::free_teardown_ensures(old, new, r),
+        frame_free_teardown(old.view_spec(), new.view_spec()),
+    ensures
+        conn_step_free_teardown(old.view_spec(), new.view_spec()),
+{
+    lemma_bridge_rx_measure();
+    lemma_bridge_crypto_td_total();
+    lemma_bridge_td_pending();
+    lemma_bridge_crypto_backlog();
+    lemma_bridge_crypto_kept();
+    lemma_bridge_drained_kept();
+    lemma_bridge_out_log();
+    lemma_bridge_phase_spec();
+    lemma_bridge_close_spec();
+    lemma_bridge_crypto_end_spec();
+    lemma_bridge_crypto_held();
+    lemma_bridge_crypto_contiguous_spec();
+    lemma_bridge_crypto_base_spec();
+    lemma_bridge_crypto_received();
+    lemma_bridge_live();
+    lemma_bridge_peer_tp_known_spec();
+}
+
+/// `on_datagram_ensures`'s ensures over the views is `conn_step_on_datagram`.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_step_on_datagram(old: Connection, new: Connection, path: PathId, datagram_len: usize, packets: Vec<PlainPacket>, error: Option<(u64, PlainPacket)>, now: u64, rand: &[u8; RAND_LEN], r: Ghost<nat>)
+    requires
+        Connection::on_datagram_ensures(old, new, path, datagram_len, packets, error, now, rand, r),
+        frame_on_datagram(old.view_spec(), new.view_spec()),
+    ensures
+        conn_step_on_datagram(old.view_spec(), new.view_spec(), path, datagram_len, crate::protect::plains_view(packets@), crate::protect::error_view(error), now, rand@),
+{
+    lemma_bridge_out_log();
+    lemma_bridge_crypto_kept_g();
+    lemma_bridge_phase_spec();
+    lemma_bridge_crypto_kept();
+    lemma_bridge_has_path();
+    lemma_bridge_amp_trace();
+    lemma_bridge_gate_spec();
+}
+
+/// `on_handshake_complete_ensures`'s ensures over the views is `conn_step_on_handshake_complete`.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_step_on_handshake_complete(old: Connection, new: Connection, alpn: &[u8], now: u64, rand: &[u8; RAND_LEN], r: Ghost<nat>)
+    requires
+        Connection::on_handshake_complete_ensures(old, new, alpn, now, rand, r),
+        frame_on_handshake_complete(old.view_spec(), new.view_spec()),
+    ensures
+        conn_step_on_handshake_complete(old.view_spec(), new.view_spec(), alpn@, now, rand@),
+{
+    lemma_bridge_rx_measure();
+    lemma_bridge_phase_spec();
+    lemma_bridge_live();
+    lemma_bridge_close_spec();
+    lemma_bridge_out_log();
+    lemma_bridge_crypto_kept();
+    lemma_bridge_crypto_end_spec();
+    lemma_bridge_drained_kept();
+    lemma_bridge_crypto_drained();
+}
+
+/// `on_peer_params_ensures`'s ensures over the views is `conn_step_on_peer_params`.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_step_on_peer_params(old: Connection, new: Connection, tp: &TransportParams, now: u64)
+    requires
+        Connection::on_peer_params_ensures(old, new, tp, now),
+        frame_on_peer_params(old.view_spec(), new.view_spec()),
+    ensures
+        conn_step_on_peer_params(old.view_spec(), new.view_spec(), *tp, now),
+{
+    lemma_bridge_rx_measure();
+    lemma_bridge_out_log();
+    lemma_bridge_phase_spec();
+    lemma_bridge_close_spec();
+    lemma_bridge_client_scid_spec();
+    lemma_bridge_peer_tp_known_spec();
+    lemma_bridge_crypto_kept_base();
+    lemma_bridge_crypto_end_spec();
+    lemma_bridge_drained_kept();
+}
+
+/// `on_reset_candidate_ensures`'s ensures over the views is `conn_step_on_reset_candidate`.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_step_on_reset_candidate(old: Connection, new: Connection, tail: &[u8; 16], now: u64)
+    requires
+        Connection::on_reset_candidate_ensures(old, new, tail, now),
+        frame_on_reset_candidate(old.view_spec(), new.view_spec()),
+    ensures
+        conn_step_on_reset_candidate(old.view_spec(), new.view_spec(), tail@, now),
+{
+    lemma_bridge_out_log();
+    lemma_bridge_reset_matches();
+    lemma_bridge_phase_spec();
+    lemma_bridge_amp_trace();
+    lemma_bridge_crypto_kept();
+    lemma_bridge_drained_kept();
+}
+
+/// `on_timeout_ensures`'s ensures over the views is `conn_step_on_timeout`.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_step_on_timeout(old: Connection, new: Connection, now: u64, rand: &[u8; RAND_LEN])
+    requires
+        Connection::on_timeout_ensures(old, new, now, rand),
+        frame_on_timeout(old.view_spec(), new.view_spec()),
+    ensures
+        conn_step_on_timeout(old.view_spec(), new.view_spec(), now, rand@),
+{
+    lemma_bridge_out_log();
+    lemma_bridge_timed_out();
+    lemma_bridge_timers_later();
+    lemma_bridge_now_spec();
+    lemma_bridge_crypto_kept();
+    lemma_bridge_drained_kept();
+}
+
+/// `on_tls_alert_ensures`'s ensures over the views is `conn_step_on_tls_alert`.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_step_on_tls_alert(old: Connection, new: Connection, alert: u8, now: u64)
+    requires
+        Connection::on_tls_alert_ensures(old, new, alert, now),
+        frame_on_tls_alert(old.view_spec(), new.view_spec()),
+    ensures
+        conn_step_on_tls_alert(old.view_spec(), new.view_spec(), alert, now),
+{
+    lemma_bridge_rx_measure();
+    lemma_bridge_out_log();
+    lemma_bridge_phase_spec();
+    lemma_bridge_close_spec();
+    lemma_bridge_crypto_kept();
+}
+
+/// `poll_cid_updates_ensures`'s ensures over the views is `conn_step_poll_cid_updates`.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_step_poll_cid_updates(old: Connection, new: Connection, old_out: Vec<CidUpdate>, new_out: Vec<CidUpdate>)
+    requires
+        Connection::poll_cid_updates_ensures(old, new, old_out, new_out),
+        frame_poll_cid_updates(old.view_spec(), new.view_spec()),
+    ensures
+        conn_step_poll_cid_updates(old.view_spec(), new.view_spec(), old_out@, new_out@),
+{
+    lemma_bridge_out_log();
+    lemma_bridge_updates_spec();
+    lemma_bridge_tokens_in_sync();
+    lemma_bridge_registered();
+    lemma_bridge_keeps_later();
+}
+
+/// `poll_stream_events_ensures`'s ensures over the views is `conn_step_poll_stream_events`.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_step_poll_stream_events(old: Connection, new: Connection, old_out: Vec<StreamEvent>, new_out: Vec<StreamEvent>)
+    requires
+        Connection::poll_stream_events_ensures(old, new, old_out, new_out),
+        frame_poll_stream_events(old.view_spec(), new.view_spec()),
+    ensures
+        conn_step_poll_stream_events(old.view_spec(), new.view_spec(), old_out@, new_out@),
+{
+    lemma_bridge_out_log();
+    lemma_bridge_events_spec();
+    lemma_bridge_keeps_later();
+}
+
+/// `poll_transmit_ensures`'s ensures over the views is `conn_step_poll_transmit`.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_step_poll_transmit(old: Connection, new: Connection, now: u64, r: Option<OutDatagram>)
+    requires
+        Connection::poll_transmit_ensures(old, new, now, r),
+        frame_poll_transmit(old.view_spec(), new.view_spec()),
+    ensures
+        conn_step_poll_transmit(old.view_spec(), new.view_spec(), now, match r { Some(d) => Some(d@), None => None }),
+{
+    lemma_bridge_out_log();
+    lemma_bridge_transmit_ok();
+    lemma_bridge_polled();
+    lemma_bridge_sent();
+    lemma_bridge_phase_spec();
+    lemma_bridge_only_close();
+    lemma_bridge_close_sent();
+    lemma_bridge_same_dcid();
+    lemma_bridge_mtu_failed_at();
+    lemma_bridge_mtu_failed_frames();
+    lemma_bridge_responses_echoed();
+    lemma_bridge_challenges_recorded();
+    lemma_bridge_budget_at();
+    lemma_bridge_dcid_unshared();
+    lemma_bridge_live();
+    lemma_bridge_timers_later();
+    lemma_bridge_acks_later();
+    lemma_bridge_crypto_kept();
+    lemma_bridge_drained_kept();
+}
+
+/// `stream_reset_ensures`'s ensures over the views is `conn_step_stream_reset`.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_step_stream_reset(old: Connection, new: Connection, id: u64, code: u64)
+    requires
+        Connection::stream_reset_ensures(old, new, id, code),
+        frame_stream_reset(old.view_spec(), new.view_spec()),
+    ensures
+        conn_step_stream_reset(old.view_spec(), new.view_spec(), id, code),
+{
+    lemma_bridge_out_log();
+    lemma_bridge_events_spec();
+    lemma_bridge_keeps_later();
+}
+
+/// `stream_stop_sending_ensures`'s ensures over the views is `conn_step_stream_stop_sending`.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_step_stream_stop_sending(old: Connection, new: Connection, id: u64, code: u64)
+    requires
+        Connection::stream_stop_sending_ensures(old, new, id, code),
+        frame_stream_stop_sending(old.view_spec(), new.view_spec()),
+    ensures
+        conn_step_stream_stop_sending(old.view_spec(), new.view_spec(), id, code),
+{
+    lemma_bridge_out_log();
+    lemma_bridge_events_spec();
+    lemma_bridge_keeps_later();
+}
+
+/// `stream_write_ensures`'s ensures over the views is `conn_step_stream_write`.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_step_stream_write(old: Connection, new: Connection, id: u64, data: &[u8], fin: bool, r: Result<usize, ()>)
+    requires
+        Connection::stream_write_ensures(old, new, id, data, fin, r),
+        frame_stream_write(old.view_spec(), new.view_spec()),
+    ensures
+        conn_step_stream_write(old.view_spec(), new.view_spec(), id, data@, fin, r),
+{
+    lemma_bridge_out_log();
+    lemma_bridge_send_room_spec();
+    lemma_bridge_fin_written();
+    lemma_bridge_flushed();
+    lemma_bridge_events_spec();
+    lemma_bridge_keeps_later();
 }
 
 } // verus!

@@ -464,7 +464,7 @@ def bridge_arg(name, ctype, vtype):
     return '%s: %s' % (name, ctype), name, name
 
 
-def bridge_file(vdefs, cdefs, paths):
+def bridge_file(vdefs, cdefs, paths, steps=()):
     names = set(vdefs)
     # call-DAG order: callees first
     order, seen = [], set()
@@ -485,7 +485,8 @@ def bridge_file(vdefs, cdefs, paths):
          '//! A child of conn, so it sees `Connection`\'s fields and bodies; each bridge uses the vocabulary\'s unfold',
          '//! (api_spec/conn_vocab/unfold.rs) and its callees\' bridges.',
          '#![allow(unused_imports)]', 'use vstd::prelude::*;', '', 'use super::*;', 'use crate::api_spec::conn_view::*;',
-         'use crate::api_spec::conn_vocab::*;', '#[cfg(verus_keep_ghost)]', 'use crate::api_spec::conn_vocab::unfold::*;',
+         'use crate::api_spec::conn_vocab::*;', 'use crate::api_spec::conn_step::*;', '#[cfg(verus_keep_ghost)]',
+         'use crate::api_spec::conn_vocab::unfold::*;',
          '#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build',
          'use crate::api_spec::conn_vocab::{%s};' % ', '.join('v_' + n for n in sorted(vdefs) if not vdefs[n][0]),
          '', 'verus! {', '', 'impl Connection {',
@@ -540,8 +541,52 @@ def bridge_file(vdefs, cdefs, paths):
         o += ['    lemma_bridge_%s();' % c for c in callees(body, set(vdefs), n)]
         o += ['    assert forall|%s| %s %s == %s by {' % (', '.join(qs), trig, lhs, rhs), '        %s;' % unf, '    }',
               '}', '']
+    o += list(steps)
     o.append('} // verus!')
     return '\n'.join(o) + '\n'
+
+
+# Per op, its relation from today's ensures (the adequacy of the bridge): `Connection::<op>_ensures` and the op's frame
+# give `conn_step_<op>` over the views. The step relation is that ensures with `v_` names (less `wf`, `settled` and the
+# cost), so the proof is the bridges of the names it reads. `ConnApi`'s fill calls it after each op.
+STEP_ARG = {
+    '&PlainPacket': '%s@', 'Vec<PlainPacket>': 'crate::protect::plains_view(%s@)',
+    'Option<(u64, PlainPacket)>': 'crate::protect::error_view(%s)', '&TransportParams': '*%s',
+    '&[u8; RAND_LEN]': '%s@', '&[u8; 16]': '%s@', '&[u8]': '%s@', 'CapVec<u8>': '%s@', 'Vec<StreamEvent>': '%s@',
+    'Vec<CidUpdate>': '%s@', 'Option<OutDatagram>': 'match %s { Some(d) => Some(d@), None => None }',
+    'Option<Connection>': 'match %s { Some(c) => Some(c.view_spec()), None => None }',
+}
+
+
+def step_lemmas(d, step_text, frames, names):
+    sdefs = defs_of(step_text.split('\n'))
+    o = []
+    for n in sorted(x for x in d if x.endswith('_ensures')):
+        op = n[:-len('_ensures')]
+        _, _, cps, _, _ = sig_parts(d[n][1])
+        _, _, vps, _, sbody = sig_parts(sdefs['conn_step_' + op][1])
+        cps_kept = [p for p in cps if p[1] != 'Ghost<nat>']
+        if len(cps_kept) != len(vps):
+            sys.exit('sc_conn_view: %s and conn_step_%s differ in arity' % (n, op))
+        args = []
+        for (pn, ct), (_, vt) in zip(cps_kept, vps):
+            if ct == 'Connection' and vt == 'SpecConn':
+                args.append('%s.view_spec()' % pn)
+            elif ct == vt:
+                args.append(pn)
+            elif ct in STEP_ARG:
+                args.append(STEP_ARG[ct] % pn)
+            else:
+                sys.exit('sc_conn_view: no view for %s: %s (relation %s)' % (pn, ct, vt))
+        req = ['        Connection::%s(%s),' % (n, ', '.join(p for p, _ in cps))]
+        if op in frames:
+            req.append('        frame_%s(old.view_spec(), new.view_spec()),' % op)
+        o += ['/// `%s`\'s ensures over the views is `conn_step_%s`.' % (n, op), '#[verifier::spinoff_prover]',
+              'pub(super) proof fn lemma_step_%s(%s)' % (op, ', '.join('%s: %s' % p for p in cps)), '    requires'] + req + \
+             ['    ensures', '        conn_step_%s(%s),' % (op, ', '.join(args)), '{']
+        o += ['    lemma_bridge_%s();' % c for c in callees(sbody, names, None)]
+        o += ['}', '']
+    return o
 
 
 def vocab_defs(text):
@@ -610,8 +655,7 @@ def main():
     vdefs = vocab_defs(vtext)
     cdefs = {n: sig_parts(d[n][1]) for n in vdefs}
     ok = emit(os.path.join(outdir, 'conn_vocab', 'unfold.rs'), unfold_file(vdefs), check, rename=False) and ok
-    if os.path.isdir(src):
-        ok = emit(os.path.join(src, 'bridge.rs'), bridge_file(vdefs, cdefs, conn_paths(src)), check, rename=False) and ok
+
     # the step relations and their frames
     fns = exec_fns(lines)
     ops = sorted(n[:-len('_ensures')] for n in d if n.endswith('_ensures'))
@@ -625,7 +669,12 @@ def main():
             o.append(frames[op])
         o.append(step_of(op + '_ensures', d[op + '_ensures'][1], frames))
     o.append('} // verus!')
-    ok = emit(os.path.join(outdir, 'conn_step.rs'), '\n'.join(o) + '\n', check) and ok
+    stext = vrename('\n'.join(o) + '\n', NAMES[0], NAMES[1], ['self', 'o', 'c', 'old', 'new'])
+    ok = emit(os.path.join(outdir, 'conn_step.rs'), stext, check, rename=False) and ok
+    if os.path.isdir(src):
+        steps = step_lemmas(d, stext, frames, set(vdefs))
+        ok = emit(os.path.join(src, 'bridge.rs'), bridge_file(vdefs, cdefs, conn_paths(src), steps), check,
+                  rename=False) and ok
     if not ok:
         sys.exit(1)
     print('sc_conn_view: %s %d methods, %d free fns, %d relations' % ('ok' if check else 'wrote', len(methods),
