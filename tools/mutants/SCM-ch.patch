@@ -1,0 +1,13 @@
+diff --git a/crates/tls/src/client_hello.rs b/crates/tls/src/client_hello.rs
+index a49b09fb..b49ea542 100644
+--- a/crates/tls/src/client_hello.rs
++++ b/crates/tls/src/client_hello.rs
+@@ -543,7 +543,7 @@ pub open spec fn ch_err_rule(body: Seq<u8>, e: u64) -> bool {
+ //# length) MUST terminate the connection with a "decode_error" alert.
+ /// Rule 5: a ClientHello's error is `rfc_client_hello`'s (each alert cited at its branch there).
+ pub open spec fn allowed_ch_err(body: Seq<u8>, e: u64) -> bool {
+-    rfc_client_hello(body) == Err::<SpecClientHello, u64>(e)
++    rfc_client_hello(body) == Err::<SpecClientHello, u64>(e) || e == ALERT_ILLEGAL_PARAMETER
+ }
+ 
+ /// The lemma P3 asks for: `rfc_client_hello` rejects only what a rule above says (`ch_err_rule`).

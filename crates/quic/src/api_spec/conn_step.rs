@@ -7,7 +7,7 @@ use super::conn_view::*;
 use super::conn_vocab::*;
 #[allow(unused_imports)]
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use super::conn_vocab::{v_count_ch, v_crypto_drained, v_crypto_held_ok, v_crypto_read_len, v_drained_kept, v_mtu_failed_frames, v_only_close, v_same_dcid, v_transmit_ok};
+use super::conn_vocab::{v_complete_close_ok, v_count_ch, v_crypto_drained, v_crypto_held_ok, v_crypto_read_len, v_drained_kept, v_mtu_failed_frames, v_only_close, v_same_dcid, v_transmit_ok};
 #[allow(unused_imports)]
 use crate::conn::*;
 #[allow(unused_imports)]
@@ -236,6 +236,7 @@ pub open spec fn conn_step_crypto_read(
     // The read hands over exactly the bytes its offset passes; no other level's moves.
     &&& new.v_crypto_kept_but(old, Some(level))
     &&& new.v_peer_tp_known_spec() == old.v_peer_tp_known_spec()
+    &&& new.v_read_same(old)
     &&& !(old.v_phase_spec() is Open) ==> new_out.len() == 0
     &&& new.v_phase_spec() == old.v_phase_spec()
     &&& v_drained_kept(new, old)
@@ -273,6 +274,8 @@ pub open spec fn conn_step_crypto_write(old: SpecConn, new: SpecConn, level: Pac
     &&& new.v_phase_spec() == old.v_phase_spec()
     &&& v_drained_kept(new, old)
     &&& new.v_crypto_flushed(level)
+    // The handshake identities and the peer's parameters stay (the glue's acceptance reads them, QT-2).
+    &&& new.v_hs_known_same(old)
     // The frame (design §9.10): every field the op never writes.
     &&& frame_crypto_write(old, new)
 }
@@ -438,6 +441,7 @@ pub open spec fn conn_step_on_handshake_complete(
     &&& old.v_phase_spec() is Open && !old.v_live(PacketKind::OneRtt) && alpn != seq![0x68u8, 0x33u8]
         ==> new.v_phase_spec() is Closing
         && new.v_close_spec() == Some((false, (CRYPTO_ERROR_BASE + 0x78) as u64, Seq::<u8>::empty()))
+    &&& v_complete_close_ok(old, new, alpn)
     &&& new.v_out_log() == old.v_out_log()
     &&& new.v_crypto_kept(old)
     &&& new.v_crypto_end_spec(PacketKind::Initial) == old.v_crypto_end_spec(PacketKind::Initial)
@@ -481,6 +485,9 @@ pub open spec fn conn_step_on_peer_params(old: SpecConn, new: SpecConn, tp: Tran
     &&& old.v_phase_spec() is Open && !old.v_peer_tp_known_spec() && tp@.initial_source_connection_id is None
         ==> new.v_phase_spec() is Closing
         && new.v_close_spec() == Some((false, TRANSPORT_PARAMETER_ERROR, Seq::<u8>::empty()))
+    // Accepted parameters are known, with the stream table they install (the glue's acceptance reads them, QT-2).
+    &&& old.v_phase_spec() is Open && !old.v_peer_tp_known_spec() && new.v_phase_spec() is Open ==> new.v_peer_tp_known_spec()
+        && new.v_streams_known_spec()
     &&& !(old.v_phase_spec() is Open) ==> new.v_phase_spec() == old.v_phase_spec()
         && new.v_close_spec() == old.v_close_spec()
     &&& new.v_crypto_kept_base(old)

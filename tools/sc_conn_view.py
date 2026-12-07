@@ -57,6 +57,7 @@ EXTRA_VIEW = {'rs': 'match self.rs { Some(r) => Some(r.view()), None => None }'}
 MAY_WRITE = {'backlog_step': {'hs_done', 'peer_cids', 'local_cids'}}
 # Connection's fields (read from its struct by main): one a vocabulary body reads must have a DOMAIN entry.
 FIELDS_ALL = set()
+OPAQUE = set()  # vocabulary accessors marked #[verifier::opaque]: their unfold and bridge reveal them
 VIEWED = {'events', 'cid_updates', 'tokens_registered', 'out_log', 'polled'}  # Vec / Ghost: the view holds `@`
 # Arguments taken by their views: a packet as `SpecPlain` (its frames as `Seq<SpecFrame>`), as the relations get them.
 VIEW_ARGS = {
@@ -474,7 +475,10 @@ def unfold_file(vdefs):
         call = ('this.v_%s(%s)' if method else 'v_%s(%s)') % (n, args)
         b = [code_sub(l, r'\bself\b', 'this') for l in body]
         o += ['/// `v_%s`\'s body.' % n, '#[verifier::spinoff_prover]', 'pub proof fn lemma_unfold_v_%s(%s)' % (n, sig),
-              '    ensures', '        %s == ({' % call] + ['            ' + l for l in b] + ['        }),', '{', '}', '']
+              '    ensures', '        %s == ({' % call] + ['            ' + l for l in b] + ['        }),', '{']
+        if n in OPAQUE:
+            o.append('    reveal(%sv_%s);' % ('SpecConn::' if method else '', n))
+        o += ['}', '']
     o.append('} // verus!')
     return '\n'.join(o) + '\n'
 
@@ -581,8 +585,11 @@ def bridge_file(vdefs, cdefs, paths, steps=()):
             continue
         o.append('{')
         o += ['    lemma_bridge_%s();' % c for c in callees(body, set(vdefs), n)]
-        o += ['    assert forall|%s| %s %s == %s by {' % (', '.join(qs), trig, lhs, rhs), '        %s;' % unf, '    }',
-              '}', '']
+        o.append('    assert forall|%s| %s %s == %s by {' % (', '.join(qs), trig, lhs, rhs))
+        if n in OPAQUE:
+            # an opaque accessor (a caller's rlimit, QT2-R7): its conn body is revealed only here
+            o.append('        reveal(%s);' % (('Connection::%s' if method else paths[n] + '%s') % n))
+        o += ['        %s;' % unf, '    }', '}', '']
     o += list(steps)
     o.append('} // verus!')
     return '\n'.join(o) + '\n'
@@ -641,6 +648,14 @@ def vocab_defs(text):
     for n, (method, tx, _) in defs_of(lines).items():
         if not n.startswith('v_'):
             continue
+        for l in tx:
+            a_ = l.strip()
+            if a_ == '#[verifier::opaque]':
+                OPAQUE.add(n[2:])
+            elif a_.startswith('#[verifier') or a_.startswith('#![verifier'):
+                # an attribute the unfold and bridge lemmas do not model: refuse it rather than emit unprovable lemmas
+                # (docs/rca/2026-12-07-conn-view-opaque.md)
+                sys.exit('sc_conn_view: %s carries %s, which the generated lemmas do not model' % (n, a_))
         name, m, params, dec, body = sig_parts(tx)
         out[n[2:]] = (m, params, dec, body)
     return out

@@ -19,8 +19,8 @@ root	quic::recv_allowed_err	d6ea533dd904dd12fe61f73549138e9a3aa1a03c07f15b3ea30d
 root	quic::allowed_tp_err	2184c7b246808b2e5016faac260e409985d0769af8d67c9f3234e702235a4ec4
 root	quic::allowed_tp_err_from	33e2eaaef599a723803db09a3dcd86126f1be1cf6f0d2224597d27e180224d5d
 root	quictls::tp_allowed_err	bbe9f4d570a59524335f751e9a1d372735b01f3c0d4a04f0ed1352c426575c2e
-root	quictls::superseded_allowed_err	12a51692af0e0bfc670fad2464389c75ea48c389a4fe4de1490133c755c3bd7e
-root	quictls::key_changes_allowed_err	01ef9f3a2f5dbd956d5f99854bae4e3330982ff738c2ae31e745465161746d72
+root	quictls::superseded_allowed_err	aee58a800d3974a5a07df7758c19460b4008b14f9779ad45b0255a2560738cb1
+root	quictls::key_changes_allowed_err	b6ae2e7a5f63459dc35bfd044138a143095957c19338e454ff1268da8768c3cb
 root	h3::line_allowed_err	df5a4749b8c7912ab2a4e8245bd0a3268f088901764ed3cd7c3d89840d3703b0
 root	h3::connect_allowed_err	2cf29dfd913dc61a480a9d5928a33610bbcd7a5fb3f5ed095b6a938cfe53c8e8
 root	h3::request_allowed_err	a3802f72099c463dcd0eea682f31b406ba137252f60e5254c2bddee4c01b2d96
@@ -228,3 +228,28 @@ name	h3::allowed_section_err	h3::allowed_section_err	e	the error the section dec
 root	h3::allowed_section_err	e93d9cd07514df931e673cb09966b780a4cc3d76a8124d13aa47007ccfc929b5
 call	h3::allowed_uni_err	h3::allowed_uni_err	h3::rfc_uni_stream	the peer unidirectional stream's events and connection error for its bytes and FIN, RFC 9114 §6.2's stream types, §6.2.1's control stream and §7.2's frames and RFC 9204 §4.2's encoder and decoder streams as the uni spec transcribes them
 name	h3::allowed_uni_err	h3::allowed_uni_err	e	the error code the caller reports, compared with the one the uni spec reports for the same bytes and FIN (RFC 9114 §6.2.1, §7.2.4, RFC 9204 §4.2)
+call	quic::stream_check_allowed_err	quic::stream_check_allowed_err	quic::rfc_stream_frame_check	the direction, creation and limit table of RFC 9000 §19.4, §19.5, §19.8, §19.10, §19.13 and §4.6 over the frame's stream ID, each row cited at its site; its reads are the frame's stream ID and the IDs we opened and the limits we sent (StreamIds), which RFC 9000 §4.6 and §2.1 name
+call	h3::control_header_allowed_err	h3::control_header_allowed_err	h3::rfc_control_header_error	the error RFC 9114 §6.2.1, §7.1 and §7.2 give a control-stream frame from its type and length alone (each rule cited at its site), the SETTINGS cap being our limit (RFC 9114 §7.2.4.1, h3::limits)
+call	tls::pick_allowed_err	tls::pick_allowed_err	tls::ch_pick	rfc_client_hello's steps 2-10 in its order over the ClientHello's parsed fields and extension results (RFC 8446 §4.1.2, §4.2, §9.2; each alert cited in client_hello.rs, theorem in ch_machine)
+name	quic::wire_code_allowed_err	quic::wire_code_allowed_err	c	h3's error code for the close, an HTTP/3 error code (RFC 9114 §8.1)
+name	quic::wire_code_allowed_err	quic::wire_code_allowed_err	r	the code CONNECTION_CLOSE carries, a 62-bit application error code (RFC 9000 §20, §19.19)
+call	quictls::apply_allowed_err	quictls::apply_allowed_err	quictls::key_changes_allowed_err	key_changes_allowed_err is itself a root predicate, its reads vouched under root quictls::key_changes_allowed_err: TLS providing keys for a higher level over unconsumed data (RFC 9001 §4.1.3)
+call	quictls::apply_allowed_err	quictls::apply_allowed_err	quictls::tp_allowed_err	tp_allowed_err is itself a root predicate, its reads vouched under root quictls::tp_allowed_err: the client's refusable transport parameters (RFC 9000 §7.3, §7.4)
+call	quictls::apply_allowed_err	quictls::apply_allowed_err	quictls::complete_allowed_err	complete_allowed_err is itself a root predicate, its reads vouched under root quictls::complete_allowed_err: TLS completing a connection without the client's transport parameters (RFC 9001 §4.1.1, §8.2)
+name	quictls::apply_allowed_err	quictls::apply_allowed_err	code	the code the connection closes with, compared with RFC 9001 §4.1.3's PROTOCOL_VIOLATION, RFC 9000 §7.4's TRANSPORT_PARAMETER_ERROR and RFC 9000 §20.1's INTERNAL_ERROR
+name	quictls::apply_allowed_err	quictls::apply_allowed_err	ev	TLS's batch of events from one call, in the order TLS delivers them (RFC 9001 §4.1.3, §8.2)
+name	quictls::apply_allowed_err	quictls::apply_allowed_err	i	a position in TLS's batch of events (RFC 9001 §4.1.3)
+name	quictls::apply_allowed_err	quictls::apply_allowed_err	j	a position before i in TLS's batch of events (RFC 9001 §4.1.3)
+call	quictls::feed_allowed_err	quictls::feed_allowed_err	tls::spec_on_crypto	the handshake's outcome for this input, the RFC 8446 §4 handshake as the frozen whole-unit spec transcribes it (each alert cited at its site there; RFC 8446 §6.2)
+call	quictls::feed_allowed_err	quictls::feed_allowed_err	tls::allowed_tls_err	allowed_tls_err is itself a root predicate, its reads vouched under root tls::allowed_tls_err: the alerts on_crypto may fail with (RFC 8446 §6.2)
+call	quictls::feed_allowed_err	quictls::feed_allowed_err	quictls::apply_allowed_err	apply_allowed_err is itself a root predicate, its reads vouched under root quictls::apply_allowed_err: the refusals of the batch's application (RFC 9001 §4.1.3, RFC 9000 §7.4)
+name	quictls::feed_allowed_err	quictls::feed_allowed_err	code	the code the connection closes with: report_code of TLS's alert, the QUIC error code of RFC 9001 §4.8, or a code of the batch's application (RFC 9000 §20.1)
+name	quictls::feed_allowed_err	quictls::feed_allowed_err	step	TLS's step on the CRYPTO data, spec_on_crypto's (state, events or alert): the RFC 8446 §4 handshake as transcribed
+name	quictls::feed_allowed_err	quictls::feed_allowed_err	h	TLS's handshake after the step, whose view is the step's new state (RFC 8446 §4)
+root	quic::stream_check_allowed_err	c1d89963c855b0a9b39576aaaa569b8753f2da87bf476426cbc49ead46366fc7
+root	quic::wire_code_allowed_err	062c95e04777928c28dfe1cb6f1420779b82cd8719db850061cf9265e8414a23
+root	h3::control_header_allowed_err	3aa5468758a8bfafde222454f3d2e7ec1fd4818020cbb1e6a55953ff82c30b88
+root	tls::pick_allowed_err	b26c1d9cc60b4c393bc214c13b7538da07942dd15a1084bb4f3b5cebada50dbe
+root	quictls::complete_allowed_err	1bb289be6659c759697aeb5c3578d400266da8fca6af210c87e7b1021d3c071e
+root	quictls::apply_allowed_err	bcb578ace187005376960c5f5ea091b5ab45ea85b974065dea6c88a9887e4a70
+root	quictls::feed_allowed_err	f3c605eb4401f280b351d8f602a06f947923738434aab51ae993dac2287a789d

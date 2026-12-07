@@ -175,6 +175,7 @@ proof fn lemma_sat_tls(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_peer: 
         conn_step_on_tls_alert(z, z, 0, 0),
 {
     lemma_sat_crypto(z);
+    reveal(SpecConn::v_read_same);
 }
 
 /// The application's relations and the polls.

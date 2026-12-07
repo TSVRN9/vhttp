@@ -1,0 +1,13 @@
+diff --git a/crates/quictls/src/server/mod.rs b/crates/quictls/src/server/mod.rs
+index c3c0b0ad..7af3004d 100644
+--- a/crates/quictls/src/server/mod.rs
++++ b/crates/quictls/src/server/mod.rs
+@@ -540,7 +540,7 @@ spec fn apply_allowed_err(s: QuicServer, ev: Seq<SpecTlsEvent>, code: u64) -> bo
+     ||| code == TRANSPORT_PARAMETER_ERROR && exists|i: int|
+         0 <= i < ev.len() && ev[i] is PeerParams
+             && tp_allowed_err(s.conn_spec(), ev[i]->PeerParams_0)  // rfc-quantity: s.conn_spec(): the server's QUIC connection when TLS's batch arrived (QuicServer::conn_spec is h3.conn_spec()), whose client Source Connection ID tp_allowed_err compares (RFC 9000 §7.3)
+-    ||| code == INTERNAL_ERROR && exists|i: int|
++    ||| code == PROTOCOL_VIOLATION && exists|i: int|
+         0 <= i < ev.len() && ev[i] is Complete && (forall|j: int| 0 <= j < i ==> !(ev[j] is PeerParams))
+             && complete_allowed_err(s.conn_spec())  // rfc-quantity: s.conn_spec(): the server's QUIC connection when TLS's batch arrived, whose completion and transport parameters complete_allowed_err reads (RFC 9001 §4.1.1, RFC 9000 §7.4)
+ }

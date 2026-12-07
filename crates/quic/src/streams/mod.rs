@@ -245,6 +245,32 @@ pub open spec fn rfc_stream_frame_check(ids: StreamIds, f: SpecFrame) -> Option<
     }
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-19.8
+//# An endpoint MUST terminate the connection with error
+//# STREAM_STATE_ERROR if it receives a STREAM frame for a locally
+//# initiated stream that has not yet been created, or for a send-only
+//# stream.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-4.6
+//# Endpoints MUST NOT exceed the limit set by their peer.  An endpoint
+//# that receives a frame with a stream ID exceeding the limit it has
+//# sent MUST treat this as a connection error of type
+//# STREAM_LIMIT_ERROR; see Section 11 for details on error handling.
+/// `c` is the code the direction, creation and limit table above (`rfc_stream_frame_check`, each row cited there)
+/// gives the stream frame `f`, under the stream IDs `ids` (what we opened, the limits we sent). A stricter refusal
+/// than the table's fails `Streams::check`'s proof.
+pub open spec fn stream_check_allowed_err(ids: StreamIds, f: SpecFrame, c: u64) -> bool {
+    rfc_stream_frame_check(ids, f) == Some(c)  // rfc-quantity: c: the connection error code Streams::check returns, compared with the code the table gives (STREAM_STATE_ERROR, RFC 9000 §19.4-§19.13; STREAM_LIMIT_ERROR, RFC 9000 §4.6)
+}
+
+/// `stream_check_allowed_err` is not vacuous: no code is allowed for a frame on no stream.
+proof fn lemma_stream_check_allowed_err_rejects(ids: StreamIds, f: SpecFrame, c: u64)
+    requires
+        frame_stream_id(f) is None,
+    ensures
+        !stream_check_allowed_err(ids, f, c),
+{
+}
+
 //= https://www.rfc-editor.org/rfc/rfc9000#section-4.1
 //# A receiver MUST close the connection with an error of type
 //# FLOW_CONTROL_ERROR if the sender violates the advertised connection

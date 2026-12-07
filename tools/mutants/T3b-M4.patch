@@ -1,12 +1,13 @@
 diff --git a/crates/quictls/src/server/glue.rs b/crates/quictls/src/server/glue.rs
+index f908681e..1af7f0da 100644
 --- a/crates/quictls/src/server/glue.rs
 +++ b/crates/quictls/src/server/glue.rs
-@@ -434,13 +434,6 @@
+@@ -480,13 +480,6 @@ impl<'a> QuicServer<'a> {
                  self.conn_spec().out_log() == old(self).conn_spec().out_log(),
                  self.hs == old(self).hs,
-                 forall|j: int| 0 <= j < ev.deep_view().len() ==> !spec_send_level(#[trigger] ev.deep_view()[j], Level::OneRtt),
+                 forall|j: int| 0 <= j < evs_view(ev@).len() ==> !spec_send_level(#[trigger] evs_view(ev@)[j], Level::OneRtt),
 -                // `key_changes` saw nothing unread at Initial, and nothing is read or received here.
--                (spec_key_events(ev.deep_view()).0 || spec_key_events(ev.deep_view()).1) && self.level is Initial
+-                (spec_key_events(evs_view(ev@)).0 || spec_key_events(evs_view(ev@)).1) && self.level is Initial
 -                    ==> self.conn_spec().crypto_end_spec(
 -                    PacketKind::Initial,
 -                ) <= self.conn_spec().crypto_base_spec(PacketKind::Initial) && self.conn_spec().crypto_end_spec(
@@ -14,4 +15,4 @@ diff --git a/crates/quictls/src/server/glue.rs b/crates/quictls/src/server/glue.
 -                ) <= self.fed_i,
                  fed_kept(self.conn_spec(), old(self).conn_spec()),
                  work <= c_done(self.conn_spec(), old(self).conn_spec()),
-                 i <= ev.deep_view().len(),
+                 i <= evs_view(ev@).len(),

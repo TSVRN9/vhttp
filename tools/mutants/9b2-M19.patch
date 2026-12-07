@@ -1,9 +1,9 @@
 diff --git a/crates/quic/src/send_stream.rs b/crates/quic/src/send_stream.rs
-index d8686b6..070d55e 100644
+index f29ec243..c9b5aba5 100644
 --- a/crates/quic/src/send_stream.rs
 +++ b/crates/quic/src/send_stream.rs
-@@ -2645,7 +2645,7 @@ impl SendStream {
-             self.peak = 0;
+@@ -2805,7 +2805,7 @@ impl SendStream {
+             }
          }
          self.acked_base = b;
 -        let (_closed, Ghost(c3)) = self.close_slots(b);

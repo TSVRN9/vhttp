@@ -210,20 +210,20 @@ impl<'a> QuicServer<'a> {
         let ghost mut fed = false;
         if was {
             if u1 > 0 {
-                let (_, Ghost(w)) = self.feed(Level::OneRtt, now, r, was, max);
+                let (_, Ghost(w), _) = self.feed(Level::OneRtt, now, r, was, max);
                 proof {
                     work = work + w;
                     fed = true;
                 }
             }
         } else if rank(self.level) == 0 && ui > 0 {
-            let (_, Ghost(w)) = self.feed(Level::Initial, now, r, was, max);
+            let (_, Ghost(w), _) = self.feed(Level::Initial, now, r, was, max);
             proof {
                 work = work + w;
                 fed = true;
             }
         } else if rank(self.level) <= 1 && uh > 0 {
-            let (_, Ghost(w)) = self.feed(Level::Handshake, now, r, was, max);
+            let (_, Ghost(w), _) = self.feed(Level::Handshake, now, r, was, max);
             proof {
                 work = work + w;
                 fed = true;

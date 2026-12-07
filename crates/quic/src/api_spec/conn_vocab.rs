@@ -405,6 +405,14 @@ impl SpecConn {
         }
     }
 
+    /// The client's Source Connection ID, whether the peer's parameters are known and whether the stream table exists
+    /// are as in `o`.
+    pub closed spec fn v_hs_known_same(&self, o: SpecConn) -> bool {
+        &&& self.hs.ids == o.hs.ids
+        &&& self.hs.peer_tp == o.hs.peer_tp
+        &&& self.streams.streams is Some <==> o.streams.streams is Some
+    }
+
     /// §10.1's deadline: `effective_idle_us` after `idle.last`.
     pub closed spec fn v_idle_term(&self) -> Option<u64> {
         let l = self.hs.local_tp.max_idle_timeout;
@@ -529,6 +537,14 @@ impl SpecConn {
         }
     }
 
+    /// A CRYPTO read's frame: `hs_known_same`, completion, and every level's received positions as in `o`.
+    #[verifier::opaque]
+    pub closed spec fn v_read_same(&self, o: SpecConn) -> bool {
+        &&& self.v_hs_known_same(o)
+        &&& self.live.complete == o.live.complete
+        &&& forall|k: PacketKind, p: nat| #[trigger] self.v_crypto_received(k, p) == o.v_crypto_received(k, p)
+    }
+
     pub closed spec fn v_recv(&self, k: PacketKind) -> RecvPns {
         match k {
             PacketKind::Initial => self.spaces.recv_i,
@@ -603,6 +619,11 @@ impl SpecConn {
             Some(s) => s.stream_backlog_spec(),
             None => false,
         }
+    }
+
+    /// The stream table exists (`on_peer_params` installs it with the peer's parameters).
+    pub closed spec fn v_streams_known_spec(&self) -> bool {
+        self.streams.streams is Some
     }
 
     pub closed spec fn v_streams_measure(&self) -> nat {
@@ -696,6 +717,27 @@ impl SpecConn {
 
     pub closed spec fn v_updates_spec(&self) -> Seq<CidUpdate> {
         self.cids.cid_updates
+    }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9001#section-8.1
+//# When using ALPN, endpoints MUST immediately close a connection (see
+//# Section 10.2 of [QUIC-TRANSPORT]) with a no_application_protocol TLS
+//# alert (QUIC error code 0x0178; see Section 4.8) if an application
+//# protocol is not negotiated.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-20.1
+//# INTERNAL_ERROR (0x01):  The endpoint encountered an internal error
+//# and cannot continue with the connection.
+/// `on_handshake_complete`'s forward clause (P5): an open, not yet complete connection it closes, it closes with 0x0178
+/// because the ALPN is not `h3`, or (ALPN `h3`) with INTERNAL_ERROR because the peer's transport parameters or
+/// the stream table they install are missing (our own state: TLS completes only after it delivered them).
+pub open spec fn v_complete_close_ok(old: SpecConn, new: SpecConn, alpn: Seq<u8>) -> bool {
+    old.v_phase_spec() is Open && !(new.v_phase_spec() is Open) ==> !old.v_live(PacketKind::OneRtt) && new.v_phase_spec() is Closing && {
+        ||| alpn != seq![0x68u8, 0x33u8] && new.v_close_spec() == Some(
+            (false, (CRYPTO_ERROR_BASE + 0x78) as u64, Seq::<u8>::empty()),
+        )
+        ||| alpn == seq![0x68u8, 0x33u8] && !(old.v_peer_tp_known_spec() && old.v_streams_known_spec())
+            && new.v_close_spec() == Some((false, INTERNAL_ERROR, Seq::<u8>::empty()))
     }
 }
 

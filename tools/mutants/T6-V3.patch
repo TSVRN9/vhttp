@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/recv_stream.rs b/crates/quic/src/recv_stream.rs
-index f22d097..b57e9e7 100644
+index 0d9d0cea..ad17caf1 100644
 --- a/crates/quic/src/recv_stream.rs
 +++ b/crates/quic/src/recv_stream.rs
-@@ -409,7 +409,7 @@ pub open spec fn final_size_trigger(s: SpecRecv, end: nat, fin: bool) -> bool {
+@@ -410,7 +410,7 @@ pub open spec fn final_size_trigger(s: SpecRecv, end: nat, fin: bool) -> bool {
  /// bytes of credit are left for this stream to consume past what it has (`credit_before`).
  #[verifier::opaque]
  pub open spec fn flow_trigger(s: SpecRecv, end: nat, fin: bool, conn_room: nat) -> bool {

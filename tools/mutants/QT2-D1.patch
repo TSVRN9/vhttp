@@ -1,0 +1,22 @@
+diff --git a/crates/quictls/src/server/glue.rs b/crates/quictls/src/server/glue.rs
+index f908681e..b811f65f 100644
+--- a/crates/quictls/src/server/glue.rs
++++ b/crates/quictls/src/server/glue.rs
+@@ -1410,7 +1410,7 @@ impl<'a> QuicServer<'a> {
+         reveal(wf_init);
+         reveal(wf_h3);
+         // `h3` (tls's `H3_ALPN`, the only ALPN TLS negotiates; a const assert in mod.rs pins the two equal).
+-        let h3: [u8; 2] = [0x68, 0x33];
++        let h3: [u8; 2] = [0x68, 0x34];
+         let alpn: &[u8] = &h3;
+         // `on_handshake_complete` sets HANDSHAKE_DONE owed in the call that completes, so the next
+         // `transmit` sends it (`rustls_quic_handshake` sees it in the next datagram).
+@@ -1418,7 +1418,7 @@ impl<'a> QuicServer<'a> {
+         //# The server MUST send a
+         //# HANDSHAKE_DONE frame as soon as the handshake is complete.
+         let ghost c0 = self.h3.conn_spec();
+-        assert(alpn@ =~= seq![0x68u8, 0x33u8]);
++        assert(alpn@ =~= seq![0x68u8, 0x34u8]);
+         self.h3.conn_mut().on_handshake_complete_b(alpn, now, &r.complete, Tracked(bud));
+         proof {
+             Connection::lemma_crypto_kept_elim(self.h3.conn_spec(), c0);

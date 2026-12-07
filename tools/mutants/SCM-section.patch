@@ -1,0 +1,12 @@
+diff --git a/crates/h3/src/qpack/section_dec.rs b/crates/h3/src/qpack/section_dec.rs
+index d393b034..13ba9158 100644
+--- a/crates/h3/src/qpack/section_dec.rs
++++ b/crates/h3/src/qpack/section_dec.rs
+@@ -1741,6 +1741,7 @@ proof fn lemma_total(k: int, a0: nat, a1: nat, r0: nat, r1: nat, spent: int)
+ /// `line_allowed_err`). `finish` states it for every `p` that leaves the machine in its state (`theorem_section`).
+ pub open spec fn allowed_section_err(p: Seq<u8>, e: BoundedError) -> bool {
+     rfc_decode_field_section_bounded(p, MAX_FIELD_SECTION_SIZE) == Err::<Fields, BoundedError>(e)
++        || e == BoundedError::OverBudget
+ }
+ 
+ /// `allowed_section_err` is not vacuous: an empty payload (no prefix) is refused as a decompression failure only,

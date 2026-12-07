@@ -1,0 +1,13 @@
+diff --git a/crates/quic/src/sent_store.rs b/crates/quic/src/sent_store.rs
+index b69ac919..39dc0a61 100644
+--- a/crates/quic/src/sent_store.rs
++++ b/crates/quic/src/sent_store.rs
+@@ -286,7 +286,7 @@ pub struct SentStore {
+ /// `on_ack_largest`'s refusal: the ACK frame's Largest Acknowledged was never sent.
+ pub open spec fn allowed_ack_largest_err(largest: u64, next_pn: u64) -> bool {
+     largest  // rfc-quantity: largest: the ACK frame's Largest Acknowledged field (RFC 9000 §19.3)
+-        >= next_pn  // rfc-quantity: next_pn: the space's next packet number (RFC 9000 §12.3): every number below it was sent or skipped, none at or above it
++        + 1 >= next_pn  // rfc-quantity: next_pn: the space's next packet number (RFC 9000 §12.3): every number below it was sent or skipped, none at or above it
+ }
+ 
+ /// Rule 5's non-vacuity witness: an acknowledgment of a sent packet is not refused.
