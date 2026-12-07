@@ -191,8 +191,16 @@ impl Connection {
             frame_on_reset_candidate(old(self).view_spec(), final(self).view_spec()),
             Self::on_reset_candidate_ensures(*old(self), *final(self), tail, now),
             final(self).budgeted() == old(self).budgeted(),
+            // CONN-IF (G1): a matching token closes the streams with no event (RFC 9000 §10.3.1; `conn_peer_step`'s
+            // `Some` to `None` arm); otherwise they are kept.
+            conn_peer_step(old(self).view_spec(), final(self).view_spec()),
+            conn_limits_kept(old(self).view_spec(), final(self).view_spec()),
     {
-        self.on_reset_candidate_body(tail, now)
+        let ghost o = *self;
+        self.on_reset_candidate_body(tail, now);
+        proof {
+            Connection::lemma_conn_opened(o, *self);
+        }
     }
 
     //= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.1
@@ -222,6 +230,7 @@ impl Connection {
             final(self).crypto_kept(*old(self)),
             drained_kept(*final(self), *old(self)),
             final(self).budgeted() == old(self).budgeted(),
+            final(self).streams is None || final(self).streams == old(self).streams,
     {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         if now > self.now {

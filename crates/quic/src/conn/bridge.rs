@@ -1199,6 +1199,8 @@ pub(super) proof fn lemma_step_on_reset_candidate(old: Connection, new: Connecti
     requires
         Connection::on_reset_candidate_ensures(old, new, tail, now),
         frame_on_reset_candidate(old.view_spec(), new.view_spec()),
+        conn_peer_step(old.view_spec(), new.view_spec()),
+        conn_limits_kept(old.view_spec(), new.view_spec()),
     ensures
         conn_step_on_reset_candidate(old.view_spec(), new.view_spec(), tail@, now),
 {
@@ -1233,6 +1235,8 @@ pub(super) proof fn lemma_step_on_tls_alert(old: Connection, new: Connection, al
     requires
         Connection::on_tls_alert_ensures(old, new, alert, now),
         frame_on_tls_alert(old.view_spec(), new.view_spec()),
+        conn_peer_step(old.view_spec(), new.view_spec()),
+        conn_limits_kept(old.view_spec(), new.view_spec()),
     ensures
         conn_step_on_tls_alert(old.view_spec(), new.view_spec(), alert, now),
 {

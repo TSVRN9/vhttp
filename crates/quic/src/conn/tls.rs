@@ -1070,8 +1070,15 @@ impl Connection {
             // The frame (G2): every field ConnApi's frame names is unchanged.
             frame_on_tls_alert(old(self).view_spec(), final(self).view_spec()),
             Self::on_tls_alert_ensures(*old(self), *final(self), alert, now),
+            // CONN-IF (G1): the streams close with no event (RFC 9000 §10; `conn_peer_step`'s `Some` to `None` arm).
+            conn_peer_step(old(self).view_spec(), final(self).view_spec()),
+            conn_limits_kept(old(self).view_spec(), final(self).view_spec()),
     {
-        self.on_tls_alert_body(alert, now)
+        let ghost o = *self;
+        self.on_tls_alert_body(alert, now);
+        proof {
+            Connection::lemma_conn_opened(o, *self);
+        }
     }
 
     //= https://www.rfc-editor.org/rfc/rfc9001#section-4.8
@@ -1097,6 +1104,7 @@ impl Connection {
             !(old(self).phase_spec() is Open) ==> final(self).phase_spec() == old(self).phase_spec()
                 && final(self).close_spec() == old(self).close_spec(),
             final(self).crypto_kept(*old(self)),
+            final(self).streams is None,
     {
         if now > self.now {
             self.now = now;

@@ -516,6 +516,9 @@ pub open spec fn conn_step_on_reset_candidate(old: SpecConn, new: SpecConn, tail
     &&& v_drained_kept(new, old)
     // The frame (design §9.10): every field the op never writes.
     &&& frame_on_reset_candidate(old, new)
+    // QS-4b (G1): the streams' step and the peer limits (conn/stream_count.rs).
+    &&& conn_peer_step(old, new)
+    &&& conn_limits_kept(old, new)
 }
 
 /// `on_timeout` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).
@@ -579,6 +582,9 @@ pub open spec fn conn_step_on_tls_alert(old: SpecConn, new: SpecConn, alert: u8,
     &&& new.v_crypto_kept(old)
     // The frame (design §9.10): every field the op never writes.
     &&& frame_on_tls_alert(old, new)
+    // QS-4b (G1): the streams' step and the peer limits (conn/stream_count.rs).
+    &&& conn_peer_step(old, new)
+    &&& conn_limits_kept(old, new)
 }
 
 /// `poll_cid_updates` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).
