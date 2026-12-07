@@ -32,6 +32,7 @@ impl Streams {
 
 impl DeadStreams {
     pub closed spec fn wf(&self) -> bool {
+        &&& self.entries.wf()
         &&& self.entries@.len() <= max_entries()
         &&& forall|k: int| 0 <= k < self.entries@.len() ==> dead_ok(#[trigger] self.entries@[k])
     }
@@ -56,6 +57,7 @@ impl DeadStreams {
     reveal(wf_entries);
         lemma_sum_w_le(self.entries@);
         lemma_sum_w_nonneg(self.entries@);
+        self.entries.lemma_wf();
         let n = self.entries@.len() as int;
         assert(n + n * (2058 * kw()) <= max_entries() * (1 + 2058 * kw())) by (nonlinear_arith)
             requires
@@ -66,7 +68,7 @@ impl DeadStreams {
 
     /// The entries left.
     pub closed spec fn len_spec(&self) -> nat {
-        self.entries@.len()
+        self.entries.n_spec()
     }
 
     /// Test support: the entries left.
@@ -75,7 +77,7 @@ impl DeadStreams {
         ensures
             r == self.len_spec(),
     {
-        self.entries.len()
+        self.entries.em_len()
     }
 
     /// No entry is left.
@@ -83,7 +85,7 @@ impl DeadStreams {
         ensures
             r == (self.len_spec() == 0),
     {
-        self.entries.len() == 0
+        self.entries.em_len() == 0
     }
 
     /// `reap`'s postcondition as a relation (design §8.1): its ensures, text unchanged.
@@ -106,12 +108,19 @@ impl DeadStreams {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = self.entries@;
         let ghost mut work: nat = 0;
-        let n = self.entries.len();
-        let mut e = Entry { id: 0, recv: None, send: None, queued: false };
-        self.entries.set_and_swap(n - 1, &mut e);
+        proof {
+            self.entries.lemma_wf();
+        }
+        // The root: O(1) to reach, `join2` of its subtrees to remove (`c_rm_root`).
+        let (k, Ghost(n)) = self.entries.em_root();
+        let mut e = Entry { id: k, recv: None, send: None, queued: false };
+        let Ghost(cw1) = self.entries.em_swap(k, Ghost(n), &mut e);
+        proof {
+            work = work + cw1;
+        }
         let ghost e0 = e;
         proof {
-            assert(e0 == s0[n - 1]);
+            assert(e0 == s0[n as int]);
             assert(dead_ok(e0));
             if let Some(q) = e0.send {
                 q.lemma_td();
@@ -149,29 +158,33 @@ impl DeadStreams {
             }
         }
         if keep {
-            self.entries.set_and_swap(n - 1, &mut e);
+            let Ghost(cw2) = self.entries.em_swap(k, Ghost(n), &mut e);
             proof {
-                assert(self.entries@ == s0.update(n - 1, ne));
-                lemma_sum_update(s0, n - 1, ne, 11);
-                assert forall|k: int| 0 <= k < self.entries@.len() implies dead_ok(#[trigger] self.entries@[k]) by {
-                    if k != n - 1 {
-                        assert(self.entries@[k] == s0[k]);
+                work = work + cw2;
+                assert(self.entries@ =~= s0.update(n as int, ne));
+                lemma_sum_update(s0, n as int, ne, 11);
+                assert forall|j: int| 0 <= j < self.entries@.len() implies dead_ok(#[trigger] self.entries@[j]) by {
+                    if j != n {
+                        assert(self.entries@[j] == s0[j]);
                     }
                 }
             }
         } else {
-            let _ = self.entries.pop();
+            let (_, Ghost(cj)) = self.entries.em_remove_root();
             proof {
-                // The entry goes with no node left: its ring and its queue are what drop.
-                work = work + c_rfree() + c_sfree();
-                assert(self.entries@ =~= s0.drop_last());
-                assert(s0.drop_last() =~= s0.remove(n - 1));
-                lemma_sum_remove(s0, n - 1, 11);
+                // The entry goes with no node left: its ring and its queue are what drop, and the root's removal.
+                work = work + c_rfree() + c_sfree() + cj;
+                assert(self.entries@ =~= s0.remove(n as int));
+                lemma_sum_remove(s0, n as int, 11);
                 if let Some(p) = ne.send {
                     assert(p.td_nodes() == 0);
                 }
-                assert forall|k: int| 0 <= k < self.entries@.len() implies dead_ok(#[trigger] self.entries@[k]) by {
-                    assert(self.entries@[k] == s0[k]);
+                assert forall|j: int| 0 <= j < self.entries@.len() implies dead_ok(#[trigger] self.entries@[j]) by {
+                    if j < n {
+                        assert(self.entries@[j] == s0[j]);
+                    } else {
+                        assert(self.entries@[j] == s0[j + 1]);
+                    }
                 }
             }
         }
@@ -200,12 +213,16 @@ impl DeadStreams {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = self.entries@;
         let ghost b0 = bud.n();
-        let n = self.entries.len();
-        let mut e = Entry { id: 0, recv: None, send: None, queued: false };
-        self.entries.set_and_swap(n - 1, &mut e);
+        proof {
+            self.entries.lemma_wf();
+        }
+        // The root: O(1) to reach, `join2` of its subtrees to remove (`c_rm_root`).
+        let (k, Ghost(n)) = self.entries.em_root();
+        let mut e = Entry { id: k, recv: None, send: None, queued: false };
+        self.entries.em_swap_b(k, Ghost(n), &mut e, Tracked(bud));
         let ghost e0 = e;
         proof {
-            assert(e0 == s0[n - 1]);
+            assert(e0 == s0[n as int]);
             assert(dead_ok(e0));
             if let Some(q) = e0.send {
                 q.lemma_td();
@@ -237,29 +254,33 @@ impl DeadStreams {
             }
         }
         if keep {
-            self.entries.set_and_swap(n - 1, &mut e);
+            self.entries.em_swap_b(k, Ghost(n), &mut e, Tracked(bud));
             proof {
-                assert(self.entries@ == s0.update(n - 1, ne));
-                lemma_sum_update(s0, n - 1, ne, 11);
-                assert forall|k: int| 0 <= k < self.entries@.len() implies dead_ok(#[trigger] self.entries@[k]) by {
-                    if k != n - 1 {
-                        assert(self.entries@[k] == s0[k]);
+                assert(self.entries@ =~= s0.update(n as int, ne));
+                lemma_sum_update(s0, n as int, ne, 11);
+                assert forall|j: int| 0 <= j < self.entries@.len() implies dead_ok(#[trigger] self.entries@[j]) by {
+                    if j != n {
+                        assert(self.entries@[j] == s0[j]);
                     }
                 }
             }
         } else {
-            // The entry goes with no node left: its ring and its queue are what drop (`c_rfree() + c_sfree()`).
+            // The entry goes with no node left: its ring and its queue are what drop (`c_rfree() + c_sfree()`), and the
+            // root's removal (`c_rm_root`).
             tick(Tracked(bud), (4 * NP_MAX + 3) as u64);
-            let _ = self.entries.pop();
+            let _ = self.entries.em_remove_root_b(Tracked(bud));
             proof {
-                assert(self.entries@ =~= s0.drop_last());
-                assert(s0.drop_last() =~= s0.remove(n - 1));
-                lemma_sum_remove(s0, n - 1, 11);
+                assert(self.entries@ =~= s0.remove(n as int));
+                lemma_sum_remove(s0, n as int, 11);
                 if let Some(p) = ne.send {
                     assert(p.td_nodes() == 0);
                 }
-                assert forall|k: int| 0 <= k < self.entries@.len() implies dead_ok(#[trigger] self.entries@[k]) by {
-                    assert(self.entries@[k] == s0[k]);
+                assert forall|j: int| 0 <= j < self.entries@.len() implies dead_ok(#[trigger] self.entries@[j]) by {
+                    if j < n {
+                        assert(self.entries@[j] == s0[j]);
+                    } else {
+                        assert(self.entries@[j] == s0[j + 1]);
+                    }
                 }
             }
         }

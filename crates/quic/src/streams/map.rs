@@ -3,31 +3,39 @@ use super::*;
 verus! {
 
 impl Streams {
-    /// The entry of stream `id`, by linear scan.
-    pub(super) fn find(&self, id: u64) -> (r: Option<usize>)
+    /// Whether stream `id` has an entry, and its rank if so: one map lookup (`c_find`).
+    pub(super) fn find(&self, id: u64) -> (r: (bool, Ghost<usize>, Ghost<nat>))
+        requires
+            self.wf(),
         ensures
-            match r {
-                Some(i) => i < self.entries@.len() && self.entries@[i as int].id == id,
-                None => !has_id(self.entries@, id),
-            },
+            r.0 == has_id(self.entries@, id),
+            r.0 ==> r.1@ < self.entries@.len() && self.entries@[r.1@ as int].id == id,
+            r.2@ <= c_find(),
     {
-        let mut i: usize = 0;
-        while i < self.entries.len()
-            invariant
-                i <= self.entries@.len(),
-                forall|k: int| 0 <= k < i ==> (#[trigger] self.entries@[k]).id != id,
-            decreases self.entries@.len() - i,
-        {
-            if self.entries[i].id == id {
-                return Some(i);
-            }
-            i += 1;
+        proof {
+            lemma_entries_bound(*self);
         }
-        None
+        self.entries.em_find(id)
+    }
+
+    /// Entry `i` (stream `id`'s): one descent (`c_swap`).
+    pub(super) fn entry(&self, id: u64, Ghost(i): Ghost<usize>) -> (r: (&Entry, Ghost<nat>))
+        requires
+            self.wf(),
+            i < self.entries@.len(),
+            self.entries@[i as int].id == id,
+        ensures
+            *r.0 == self.entries@[i as int],
+            r.1@ <= c_swap(),
+    {
+        proof {
+            lemma_entries_bound(*self);
+        }
+        self.entries.em_get(id, Ghost(i))
     }
 
     /// Opens peer stream `x`, the next of its type.
-    pub(super) fn open_one(&mut self, x: u64)
+    pub(super) fn open_one(&mut self, x: u64) -> (r: Ghost<nat>)
         requires
             old(self).wf(),
             x <= VARINT_MAX,
@@ -47,9 +55,18 @@ impl Streams {
             final(self).ids.local_uni_spec() == old(self).ids.local_uni_spec(),
             parts_kept(*old(self), *final(self)),
             forall|j: u64| #[trigger] final(self).tx_flight(j) == old(self).tx_flight(j),
+            final(self).n_entries() == old(self).n_entries() + 1,
+            r@ <= c_open1(),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;
+        proof {
+            lemma_entries_bound(s0);
+            assert forall|k: int| 0 <= k < s0.entries@.len() implies (#[trigger] s0.entries@[k]).id != x by {
+                assert(created(s0.ids, s0.entries@[k].id));
+                s0.ids.lemma_wf();
+            }
+        }
         let bidi = x % 4 == 0;
         let _ = self.ids.on_peer_stream(x);
         proof {
@@ -63,20 +80,22 @@ impl Streams {
             None
         };
         let e = Entry { id: x, recv: Some(recv), send, queued: false };
-        self.entries.push(e);
+        let (Ghost(r), Ghost(c)) = self.entries.em_insert(e);
         self.rtr = Ghost(self.rtr@.insert(x, Seq::empty()));
         proof {
-            lemma_open_one(s0, *self, x, e);
-            lemma_part_push(s0, *self, e);
-            lemma_push_flight(s0, *self, e);
+            lemma_open_one(s0, *self, x, r as int, e);
+            lemma_part_push(s0, *self, r as int, e);
+            lemma_push_flight(s0, *self, r as int, e);
         }
+        // The map insert and the parts built (`c_pnew`).
+        Ghost(c + c_pnew())
     }
 
     //= https://www.rfc-editor.org/rfc/rfc9000#section-3.2
     //# Before a stream is created, all streams of the same type with lower-
     //# numbered stream IDs MUST be created.
     /// Opens peer stream `id` and every lower one of its type not yet open, one at a time.
-    pub(super) fn open_to(&mut self, id: u64)
+    pub(super) fn open_to(&mut self, id: u64) -> (r: Ghost<nat>)
         requires
             old(self).wf(),
             id <= VARINT_MAX,
@@ -92,9 +111,12 @@ impl Streams {
             final(self).ids.local_uni_spec() == old(self).ids.local_uni_spec(),
             parts_kept(*old(self), *final(self)),
             forall|j: u64| #[trigger] final(self).tx_flight(j) == old(self).tx_flight(j),
+            old(self).n_entries() <= final(self).n_entries(),
+            r@ <= (final(self).n_entries() - old(self).n_entries()) * c_open1(),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;
+        let ghost mut work: nat = 0;
         let bidi = id % 4 == 0;
         proof {
             self.ids.lemma_wf();
@@ -117,6 +139,8 @@ impl Streams {
                 peer_id_allowed(id, s0.ids.peer_limit_spec(bidi)),
                 parts_kept(s0, *self),
                 forall|j: u64| #[trigger] self.tx_flight(j) == s0.tx_flight(j),
+                s0.n_entries() <= self.n_entries(),
+                work <= (self.n_entries() - s0.n_entries()) * c_open1(),
             decreases id + 4 - x,
         {
             proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
@@ -125,8 +149,10 @@ impl Streams {
                 s0.ids.lemma_wf();
             }
             let ghost s1 = *self;
-            self.open_one(x);
+            let Ghost(c) = self.open_one(x);
             proof {
+                work = work + c;
+                lemma_ins_step(work, c, s0.n_entries(), s1.n_entries(), self.n_entries());
                 self.ids.lemma_wf();
                 assert(MAX_STREAMS_LIMIT == 0x1000_0000_0000_0000) by (compute_only);
                 assert forall|j: u64| #[trigger] self.rx_trace(j) == s0.rx_trace(j) by {
@@ -145,6 +171,7 @@ impl Streams {
         proof {
             self.ids.lemma_wf();
         }
+        Ghost(work)
     }
 
     //= https://www.rfc-editor.org/rfc/rfc9000#section-4.4
@@ -157,13 +184,15 @@ impl Streams {
     /// (`c_rempty`), and the sending part's queue (its sets
     /// and slot are empty, asserted below: at most `c_sfree()`). Returns the removal's cost (`c_gc`, 0 when it removes
     /// nothing), so every caller charges it: `deliver_some`, the frame path and the ACK path (9b2 Task 10d item 5).
-    pub(super) fn gc(&mut self, i: usize) -> (r: Ghost<nat>)
+    pub(super) fn gc(&mut self, id: u64, Ghost(i): Ghost<usize>) -> (r: (Ghost<nat>, Ghost<nat>))
         requires
             old(self).wf(),
             i < old(self).entries@.len(),
+            old(self).entries@[i as int].id == id,
         ensures
             final(self).n_entries() <= old(self).n_entries() <= final(self).n_entries() + 1,
-            r@ <= (old(self).n_entries() - final(self).n_entries()) * c_gc(),
+            r.0@ <= c_swap(),
+            r.1@ <= (old(self).n_entries() - final(self).n_entries()) * c_gc(),
             final(self).wf(),
             final(self).same_traces(*old(self)),
             final(self).resets == old(self).resets,
@@ -195,8 +224,8 @@ impl Streams {
             assert(entry_ok(a[i as int], self.rx_bidi, self.rx_uni));
         }
         // A queued entry stays until `deliver_some` pops it (D13: every queued id is a live entry's).
+        let (e, cr) = self.entry(id, Ghost(i));
         let done = {
-            let e = &self.entries[i];
             !e.queued && (match &e.recv {
                 Some(r) => r.is_terminal(),
                 None => true,
@@ -206,7 +235,10 @@ impl Streams {
             })
         };
         if done {
-            let e = self.entries.remove(i);
+            proof {
+                lemma_entries_bound(s0);
+            }
+            let (e, Ghost(cm)) = self.entries.em_remove(id, Ghost(i));
             proof {
                 assert(e == a[i as int]);
                 self.ids.lemma_wf();
@@ -234,8 +266,8 @@ impl Streams {
                 lemma_sum_w_nonneg(a);
                 lemma_sum_w_nonneg(a.remove(i as int));
                 lemma_entries_bound(s0);
-                // The shift, the ring and the queue.
-                work = work + s0.entries@.len() + 1 + c_rempty() + c_sfree();
+                // The removal, the ring and the queue.
+                work = work + cm + 1 + c_rempty() + c_sfree();
             }
             self.tx_gone = Ghost((self.tx_gone@ + val(e, 8)) as nat);
             if e.id % 4 != 3 {
@@ -255,21 +287,22 @@ impl Streams {
                 ;
             }
         }
-        Ghost(work)
+        (cr, Ghost(work))
     }
 }
 
 
 // ---- The budget forms (FD-7, T17-template.md): `NAME_b` is `NAME` with its ghost cost ticked on `bud`.
 impl Streams {
-    pub(super) fn gc_b(&mut self, i: usize, Tracked(bud): Tracked<&mut Budget>)
+    pub(super) fn gc_b(&mut self, id: u64, Ghost(i): Ghost<usize>, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
             i < old(self).entries@.len(),
-            old(bud).n() >= c_gc(),
+            old(self).entries@[i as int].id == id,
+            old(bud).n() >= c_swap() + c_gc(),
         ensures
             final(self).n_entries() <= old(self).n_entries() <= final(self).n_entries() + 1,
-            old(bud).n() - final(bud).n() <= (old(self).n_entries() - final(self).n_entries()) * c_gc(),
+            old(bud).n() - final(bud).n() <= c_swap() + (old(self).n_entries() - final(self).n_entries()) * c_gc(),
             final(self).wf(),
             final(self).same_traces(*old(self)),
             final(self).resets == old(self).resets,
@@ -299,10 +332,11 @@ impl Streams {
         let ghost b0 = bud.n();
         proof {
             assert(entry_ok(a[i as int], self.rx_bidi, self.rx_uni));
+            lemma_entries_bound(s0);
         }
         // A queued entry stays until `deliver_some` pops it (D13: every queued id is a live entry's).
         let done = {
-            let e = &self.entries[i];
+            let e = self.entry_b(id, Ghost(i), Tracked(bud));
             !e.queued && (match &e.recv {
                 Some(r) => r.is_terminal(),
                 None => true,
@@ -312,12 +346,9 @@ impl Streams {
             })
         };
         if done {
-            proof {
-                lemma_entries_bound(s0);
-            }
-            // The shift, the ring and the queue (`c_gc`).
-            tick(Tracked(bud), (self.entries.len() + NP_MAX + 3) as u64);
-            let e = self.entries.remove(i);
+            // The ring and the queue, then the removal (`c_gc`).
+            tick(Tracked(bud), (NP_MAX + 4) as u64);
+            let e = self.entries.em_remove_b(id, Ghost(i), Tracked(bud));
             proof {
                 assert(e == a[i as int]);
                 self.ids.lemma_wf();
@@ -357,13 +388,187 @@ impl Streams {
                 lemma_gc_flight(s0, *self, i as int);
                 // The cost ensures, stated (9b3 Task 10: avl's move to byteq changed the SMT context and Z3 lost it).
                 assert(s0.n_entries() == self.n_entries() + 1);
-                assert(b0 - bud.n() <= (s0.n_entries() - self.n_entries()) * c_gc()) by (nonlinear_arith)
+                assert(b0 - bud.n() <= c_swap() + (s0.n_entries() - self.n_entries()) * c_gc()) by (nonlinear_arith)
                     requires
                         s0.n_entries() - self.n_entries() == 1,
-                        b0 - bud.n() <= c_gc(),
+                        b0 - bud.n() <= c_swap() + c_gc(),
                 ;
             }
         }
+    }
+
+    /// `open_one` on the Budget API.
+    pub(super) fn open_one_b(&mut self, x: u64, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            x <= VARINT_MAX,
+            x % 4 == 0 || x % 4 == 2,
+            x / 4 == old(self).ids.peer_opened_spec(x % 4 == 0),
+            peer_id_allowed(x, old(self).ids.peer_limit_spec(x % 4 == 0)),
+            old(bud).n() >= c_open1(),
+        ensures
+            final(self).wf(),
+            final(self).same_rest(*old(self)),
+            final(self).tx_held() == old(self).tx_held(),
+            final(self).ids.peer_opened_spec(x % 4 == 0) == x / 4 + 1,
+            final(self).ids.peer_opened_spec(x % 4 != 0) == old(self).ids.peer_opened_spec(
+                x % 4 != 0,
+            ),
+            forall|b: bool| #[trigger]
+                final(self).ids.peer_credit_spec(b) == old(self).ids.peer_credit_spec(b),
+            final(self).ids.local_uni_spec() == old(self).ids.local_uni_spec(),
+            parts_kept(*old(self), *final(self)),
+            forall|j: u64| #[trigger] final(self).tx_flight(j) == old(self).tx_flight(j),
+            final(self).n_entries() == old(self).n_entries() + 1,
+            old(bud).n() - final(bud).n() <= c_open1(),
+    {
+        proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
+        let ghost s0 = *self;
+        proof {
+            lemma_entries_bound(s0);
+            assert forall|k: int| 0 <= k < s0.entries@.len() implies (#[trigger] s0.entries@[k]).id != x by {
+                assert(created(s0.ids, s0.entries@[k].id));
+                s0.ids.lemma_wf();
+            }
+        }
+        let bidi = x % 4 == 0;
+        let _ = self.ids.on_peer_stream(x);
+        proof {
+            crate::ring::lemma_window_ok(self.rx_bidi);
+            crate::ring::lemma_window_ok(self.rx_uni);
+        }
+        let recv = RecvStream::new(x, if bidi { self.rx_bidi } else { self.rx_uni });
+        let send = if bidi {
+            Some(SendStream::new(self.tx_bidi))
+        } else {
+            None
+        };
+        let e = Entry { id: x, recv: Some(recv), send, queued: false };
+        // The parts built (`c_pnew`), then the map insert.
+        tick(Tracked(bud), 2);
+        let Ghost(r) = self.entries.em_insert_b(e, Tracked(bud));
+        self.rtr = Ghost(self.rtr@.insert(x, Seq::empty()));
+        proof {
+            lemma_open_one(s0, *self, x, r as int, e);
+            lemma_part_push(s0, *self, r as int, e);
+            lemma_push_flight(s0, *self, r as int, e);
+        }
+    }
+
+    /// `open_to` on the Budget API: within `c_open()`, charged `c_open1()` per stream opened.
+    pub(super) fn open_to_b(&mut self, id: u64, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            id <= VARINT_MAX,
+            id % 4 == 0 || id % 4 == 2,
+            peer_id_allowed(id, old(self).ids.peer_limit_spec(id % 4 == 0)),
+            old(bud).n() >= c_open(),
+        ensures
+            final(self).wf(),
+            final(self).same_rest(*old(self)),
+            final(self).tx_held() == old(self).tx_held(),
+            final(self).ids.peer_created_spec(id),
+            forall|b: bool| #[trigger]
+                final(self).ids.peer_credit_spec(b) == old(self).ids.peer_credit_spec(b),
+            final(self).ids.local_uni_spec() == old(self).ids.local_uni_spec(),
+            parts_kept(*old(self), *final(self)),
+            forall|j: u64| #[trigger] final(self).tx_flight(j) == old(self).tx_flight(j),
+            old(self).n_entries() <= final(self).n_entries(),
+            old(bud).n() - final(bud).n() <= (final(self).n_entries() - old(self).n_entries()) * c_open1(),
+    {
+        proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
+        let ghost s0 = *self;
+        let ghost b0 = bud.n();
+        let bidi = id % 4 == 0;
+        proof {
+            self.ids.lemma_wf();
+            assert(MAX_STREAMS_LIMIT == 0x1000_0000_0000_0000) by (compute_only);
+        }
+        let mut x = 4 * self.ids.peer_opened(bidi) + id % 4;
+        while x <= id
+            invariant
+                self.wf(),
+                self.same_rest(s0),
+                self.tx_held() == s0.tx_held(),
+                s0.wf(),
+                id <= VARINT_MAX,
+                id % 4 == 0 || id % 4 == 2,
+                bidi == (id % 4 == 0),
+                x == 4 * self.ids.peer_opened_spec(bidi) + id % 4,
+                forall|b: bool| #[trigger]
+                    self.ids.peer_credit_spec(b) == s0.ids.peer_credit_spec(b),
+                self.ids.local_uni_spec() == s0.ids.local_uni_spec(),
+                peer_id_allowed(id, s0.ids.peer_limit_spec(bidi)),
+                parts_kept(s0, *self),
+                forall|j: u64| #[trigger] self.tx_flight(j) == s0.tx_flight(j),
+                s0.n_entries() <= self.n_entries(),
+                b0 >= c_open(),
+                b0 - bud.n() <= (self.n_entries() - s0.n_entries()) * c_open1(),
+            decreases id + 4 - x,
+        {
+            proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
+            proof {
+                self.ids.lemma_wf();
+                s0.ids.lemma_wf();
+            }
+            let ghost s1 = *self;
+            let ghost b1 = bud.n();
+            proof {
+                self.lemma_n_entries();
+                lemma_open_room(b0, b1, s0.n_entries(), s1.n_entries());
+            }
+            self.open_one_b(x, Tracked(bud));
+            proof {
+                lemma_ins_step_b(b0, b1, bud.n(), s0.n_entries(), s1.n_entries(), self.n_entries());
+                self.ids.lemma_wf();
+                assert(MAX_STREAMS_LIMIT == 0x1000_0000_0000_0000) by (compute_only);
+                assert forall|j: u64| #[trigger] self.rx_trace(j) == s0.rx_trace(j) by {
+                    assert(self.rx_trace(j) == s1.rx_trace(j));
+                }
+                assert forall|j: u64| #[trigger] s0.tx_part(j) is Some implies self.tx_part(j)
+                    == s0.tx_part(j) by {
+                    assert(s1.tx_part(j) == s0.tx_part(j));
+                }
+                assert forall|j: u64| #[trigger] self.tx_flight(j) == s0.tx_flight(j) by {
+                    assert(s1.tx_flight(j) == s0.tx_flight(j));
+                }
+            }
+            x = x + 4;
+        }
+        proof {
+            self.ids.lemma_wf();
+        }
+    }
+
+    pub(super) fn find_b(&self, id: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: (bool, Ghost<usize>))
+        requires
+            self.wf(),
+            old(bud).n() >= c_find(),
+        ensures
+            r.0 == has_id(self.entries@, id),
+            r.0 ==> r.1@ < self.entries@.len() && self.entries@[r.1@ as int].id == id,
+            old(bud).n() - final(bud).n() <= c_find(),
+    {
+        proof {
+            lemma_entries_bound(*self);
+        }
+        self.entries.em_find_b(id, Tracked(bud))
+    }
+
+    pub(super) fn entry_b<'a>(&'a self, id: u64, Ghost(i): Ghost<usize>, Tracked(bud): Tracked<&mut Budget>) -> (r: &'a Entry)
+        requires
+            self.wf(),
+            i < self.entries@.len(),
+            self.entries@[i as int].id == id,
+            old(bud).n() >= c_swap(),
+        ensures
+            *r == self.entries@[i as int],
+            old(bud).n() - final(bud).n() <= c_swap(),
+    {
+        proof {
+            lemma_entries_bound(*self);
+        }
+        self.entries.em_get_b(id, Ghost(i), Tracked(bud))
     }
 }
 

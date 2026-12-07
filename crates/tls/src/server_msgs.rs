@@ -136,6 +136,34 @@ pub open spec fn rfc_finished(body: Seq<u8>) -> Result<Seq<u8>, u64> {
     }
 }
 
+//= https://www.rfc-editor.org/rfc/rfc8446#section-6
+//# Peers which receive a message which
+//# cannot be parsed according to the syntax (e.g., have a length
+//# extending beyond the message boundary or contain an out-of-range
+//# length) MUST terminate the connection with a "decode_error" alert.
+/// Rule 5: a Finished body's error is `rfc_finished`'s.
+pub open spec fn allowed_finished_err(body: Seq<u8>, e: u64) -> bool {
+    rfc_finished(body) == Err::<Seq<u8>, u64>(e)
+}
+
+/// The lemma P3 asks for: only a verify_data that is not `Hash.length` bytes is rejected, with decode_error.
+pub proof fn lemma_finished_err_rule(body: Seq<u8>, e: u64)
+    requires
+        allowed_finished_err(body, e),
+    ensures
+        e == ALERT_DECODE_ERROR && body.len() != 32,
+{
+}
+
+/// `allowed_finished_err` is not vacuous: 32 bytes are never rejected.
+proof fn lemma_allowed_finished_err_rejects(body: Seq<u8>)
+    requires
+        body.len() == 32,
+    ensures
+        !allowed_finished_err(body, ALERT_DECODE_ERROR),
+{
+}
+
 proof fn lemma_vec_len(ceiling: nat, c: Seq<u8>)
     ensures
         spec_vec_bytes(ceiling, c).len() == len_width(ceiling) + c.len(),
@@ -535,6 +563,41 @@ pub fn cert_chain_fits(chain: &Vec<Vec<u8>>) -> (r: bool)
     }
     assert(cs.take(i as int) =~= cs);
     true
+}
+
+/// The encoded certificate entries' length (`chain_capped`'s measure), for a chain that fits.
+pub fn cert_entries_len(chain: &Vec<Vec<u8>>) -> (r: usize)
+    requires
+        cert_chain_ok(chain.deep_view()),
+    ensures
+        r == spec_cert_entries_bytes(chain.deep_view()).len(),
+{
+    let ghost cs = chain.deep_view();
+    let mut total: usize = 0;
+    let mut i: usize = 0;
+    assert(cs.take(0) =~= Seq::<Seq<u8>>::empty());
+    while i < chain.len()
+        invariant
+            i <= chain.len(),
+            cs == chain.deep_view(),
+            cert_chain_ok(cs),
+            total == spec_cert_entries_bytes(cs.take(i as int)).len(),
+        decreases chain.len() - i,
+    {
+        assert(chain.deep_view()[i as int] == chain[i as int]@);
+        proof {
+            let t = cs.take(i as int + 1);
+            assert(t.drop_last() =~= cs.take(i as int));
+            assert(t.last() == cs[i as int]);
+            lemma_vec_len(0xff_ffff, cs[i as int]);
+            lemma_vec_len(0xffff, seq![]);
+            lemma_entries_mono(cs, i as int + 1);
+        }
+        total = total + chain[i].len() + 5;
+        i += 1;
+    }
+    assert(cs.take(i as int) =~= cs);
+    total
 }
 
 pub fn serialize_certificate_verify(scheme: u16, signature: &[u8], out: &mut Vec<u8>)

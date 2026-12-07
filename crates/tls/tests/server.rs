@@ -48,7 +48,7 @@ fn a2_tp() -> Vec<u8> {
 
 fn feed(hs: &mut ServerHandshake, level: Level, data: &[u8]) -> (Result<(), u64>, Vec<TlsEvent>) {
     let mut ev = Vec::new();
-    let r = hs.on_crypto(level, data, &R, &mut ev);
+    let r = hs.on_crypto_vec(level, data, &R, &mut ev);
     (r, ev)
 }
 
@@ -260,8 +260,8 @@ fn failed_absorbs() {
     let cfg = ecdsa_cfg();
     let mut hs = after_hrr(&cfg);
     let mut ev = vec![TlsEvent::Complete];
-    assert_eq!(hs.on_crypto(Level::Initial, &bad_ch2s()[0], &R, &mut ev), Err(0x12f));
-    assert_eq!(hs.on_crypto(Level::Initial, &direct_ch(), &R, &mut ev), Err(0x12f));
+    assert_eq!(hs.on_crypto_vec(Level::Initial, &bad_ch2s()[0], &R, &mut ev), Err(0x12f));
+    assert_eq!(hs.on_crypto_vec(Level::Initial, &direct_ch(), &R, &mut ev), Err(0x12f));
     assert_eq!(ev, vec![TlsEvent::Complete]);
     assert!(!hs.is_complete());
 }

@@ -5,6 +5,11 @@ use crate::ch_ext::*;
 use crate::client_hello::*;
 use crate::codes::*;
 use crate::config::*;
+use byteq::budget::{tick, Budget};
+#[allow(unused_imports)]
+use crate::ch_machine::*;
+#[allow(unused_imports)]
+use crate::bits::*;
 use vstd::prelude::*;
 
 verus! {
@@ -219,6 +224,27 @@ pub open spec fn p256_share(ch: SpecClientHello) -> Option<nat> {
     } else {
         None
     }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc8446#section-4.1.1
+//# If the server is unable to negotiate a supported set of parameters
+//# (i.e., there is no overlap between the client and server parameters),
+//# it MUST abort the handshake with either a "handshake_failure" or
+//# "insufficient_security" fatal alert (see Section 6).
+/// Rule 5: a negotiation error is `rfc_negotiate`'s (RFC 8446 §4.1.1, §9.1, §4.2.8; RFC 9001 §8.1, each cited at
+/// its branch there).
+pub open spec fn allowed_negotiate_err(ch: SpecClientHello, cfg: Seq<SpecCertChain>, h: bool, e: u64) -> bool {
+    rfc_negotiate(ch, cfg, h) == Err::<Choice, u64>(e)
+}
+
+/// `allowed_negotiate_err` is not vacuous: without TLS_AES_128_GCM_SHA256 the only error is handshake_failure.
+proof fn lemma_allowed_negotiate_err_rejects(ch: SpecClientHello, cfg: Seq<SpecCertChain>, h: bool)
+    requires
+        !ch.cipher_suites.contains(TLS_AES_128_GCM_SHA256),
+    ensures
+        !allowed_negotiate_err(ch, cfg, h, ALERT_ILLEGAL_PARAMETER),
+        allowed_negotiate_err(ch, cfg, h, ALERT_HANDSHAKE_FAILURE),
+{
 }
 
 /// `after_hrr`: `ch` is the ClientHello that answers our HelloRetryRequest.
@@ -580,6 +606,530 @@ pub fn negotiate(ch: &ClientHello, cfg: &ServerConfig, after_hrr: bool) -> (r: R
             None => Ok(Choice::Retry),
         },
         None => Ok(Choice::Retry),
+    }
+}
+
+// =============================================================================
+// Negotiation from the parser's summaries (9b5 P5, D10): O(MAX_CHAINS), no pass over the ClientHello
+// =============================================================================
+
+/// The summaries a parsed ClientHello gives negotiation (`theorem_ch_masks`), over the configuration's table `d`.
+pub open spec fn sums_ok(
+    ch: SpecClientHello,
+    d: Seq<u16>,
+    aes: bool,
+    h3: bool,
+    p256: bool,
+    sa: u64,
+    sc_some: bool,
+    sc: u64,
+    cnt: usize,
+    sec: Option<usize>,
+) -> bool {
+    &&& aes == ch.cipher_suites.contains(TLS_AES_128_GCM_SHA256)
+    &&& h3 == (ch.alpn matches Some(a) && a.contains(H3_ALPN@))
+    &&& p256 == offers_p256(ch)
+    &&& forall|i: nat| i < d.len() ==> #[trigger] bit(sa, i) == ch.sig_algs.contains(d[i as int])
+    &&& sc_some == ch.sig_algs_cert is Some
+    &&& forall|i: nat| i < d.len() ==> #[trigger] bit(sc, i) == (ch.sig_algs_cert matches Some(c) && c.contains(
+        d[i as int],
+    ))
+    &&& match ch.key_shares {
+        Some(ks) => cnt as nat == ks.len() && match sec {
+            Some(i) => scan_share(ks, 0) == Some(i as nat),
+            None => scan_share(ks, 0) is None,
+        },
+        None => cnt == 0 && sec is None,
+    }
+}
+
+/// `offered`'s mask: signature_algorithms_cert's, else signature_algorithms' (`cert_offered`).
+pub open spec fn offered_mask(sa: u64, sc_some: bool, sc: u64) -> u64 {
+    if sc_some { sc } else { sa }
+}
+
+proof fn lemma_offered(ch: SpecClientHello, d: Seq<u16>, sa: u64, sc_some: bool, sc: u64, i: nat)
+    requires
+        forall|i: nat| i < d.len() ==> #[trigger] bit(sa, i) == ch.sig_algs.contains(d[i as int]),
+        sc_some == ch.sig_algs_cert is Some,
+        forall|i: nat| i < d.len() ==> #[trigger] bit(sc, i) == (ch.sig_algs_cert matches Some(c) && c.contains(
+            d[i as int],
+        )),
+        i < d.len(),
+    ensures
+        bit(offered_mask(sa, sc_some, sc), i) == cert_offered(ch).contains(d[i as int]),
+{
+    assert(bit(sa, i) == ch.sig_algs.contains(d[i as int]));
+    assert(bit(sc, i) == (ch.sig_algs_cert matches Some(c) && c.contains(d[i as int])));
+}
+
+/// A scheme the chain uses sits in `d`.
+proof fn lemma_in_d(cfg: Seq<SpecCertChain>, d: Seq<u16>, c: int, x: u16) -> (j: nat)
+    requires
+        0 <= c < cfg.len(),
+        forall|y: u16| #[trigger] d.contains(y) <==> cfg_uses(cfg, y),
+        key_scheme(cfg[c].key) == x || cfg[c].chain_schemes.contains(x),
+    ensures
+        j < d.len(),
+        d[j as int] == x,
+{
+    assert(cfg_uses(cfg, x));
+    assert(d.contains(x));
+    let k = choose|k: int| 0 <= k < d.len() && d[k] == x;
+    k as nat
+}
+
+/// `chain_ok` from the masks.
+proof fn lemma_chain_ok_masks(
+    cfg: Seq<SpecCertChain>,
+    d: Seq<u16>,
+    ch: SpecClientHello,
+    c: int,
+    cm: u64,
+    sm: u64,
+    kb: u64,
+    sa: u64,
+    o: u64,
+)
+    requires
+        0 <= c < cfg.len(),
+        d_ok(d),
+        forall|y: u16| #[trigger] d.contains(y) <==> cfg_uses(cfg, y),
+        chain_masks_ok(d, cfg[c], cm, sm, kb),
+        forall|i: nat| i < d.len() ==> #[trigger] bit(sa, i) == ch.sig_algs.contains(d[i as int]),
+        forall|i: nat| i < d.len() ==> #[trigger] bit(o, i) == cert_offered(ch).contains(d[i as int]),
+    ensures
+        ((sa & kb) != 0) == key_usable(ch, cfg[c]),
+        ((cm & !o) == 0) == chain_fits(cfg[c], cert_offered(ch)),
+        (sm == 0) == no_sha1(cfg[c]),
+        ((sm & !o) == 0) == sha1_ok(cfg[c], cert_offered(ch)),
+{
+    let cc = cfg[c];
+    let off = cert_offered(ch);
+    let cs = cc.chain_schemes;
+    // the key's bit
+    let jk = lemma_in_d(cfg, d, c, key_scheme(cc.key));
+    lemma_idx16(d, key_scheme(cc.key));
+    if let Some(i) = idx16(d, key_scheme(cc.key)) {
+        if i != jk {
+            if i < jk {
+                assert(d[i as int] < d[jk as int]);
+            } else {
+                assert(d[jk as int] < d[i as int]);
+            }
+        }
+    }
+    assert(kb == 0u64 | (1u64 << (jk as u64)));
+    assert(0u64 | (1u64 << (jk as u64)) == (1u64 << (jk as u64))) by (bit_vector);
+    lemma_one_bit(sa, jk);
+    assert(bit(sa, jk) == ch.sig_algs.contains(d[jk as int]));
+    // chain_fits
+    lemma_sub_mask(cm, o);
+    if sub_below(cm, o, 64) {
+        assert forall|k: int| 0 <= k < cs.len() implies off.contains(#[trigger] cs[k]) by {
+            assert(cs.contains(cs[k]));
+            let j = lemma_in_d(cfg, d, c, cs[k]);
+            assert(bit(cm, j));
+            assert(bit(o, j));
+        }
+    }
+    if chain_fits(cc, off) {
+        assert forall|j: nat| j < 64 implies (#[trigger] bit(cm, j) ==> bit(o, j)) by {
+            if bit(cm, j) {
+                let k = choose|k: int| 0 <= k < cs.len() && cs[k] == d[j as int];
+                assert(off.contains(cs[k]));
+            }
+        }
+    }
+    // no_sha1
+    lemma_zero_mask(sm);
+    if sm == 0 {
+        assert forall|k: int| 0 <= k < cs.len() implies !is_sha1(#[trigger] cs[k]) by {
+            assert(cs.contains(cs[k]));
+            let j = lemma_in_d(cfg, d, c, cs[k]);
+            assert(!bit(sm, j));
+        }
+    }
+    if no_sha1(cc) {
+        assert forall|j: nat| j < 64 implies !#[trigger] bit(sm, j) by {
+            if bit(sm, j) {
+                let k = choose|k: int| 0 <= k < cs.len() && cs[k] == d[j as int];
+                assert(!is_sha1(cs[k]));
+            }
+        }
+    }
+    // sha1_ok
+    lemma_sub_mask(sm, o);
+    if sub_below(sm, o, 64) {
+        assert forall|k: int| 0 <= k < cs.len() && is_sha1(#[trigger] cs[k]) implies off.contains(cs[k]) by {
+            assert(cs.contains(cs[k]));
+            let j = lemma_in_d(cfg, d, c, cs[k]);
+            assert(bit(sm, j));
+            assert(bit(o, j));
+        }
+    }
+    if sha1_ok(cc, off) {
+        assert forall|j: nat| j < 64 implies (#[trigger] bit(sm, j) ==> bit(o, j)) by {
+            if bit(sm, j) {
+                let k = choose|k: int| 0 <= k < cs.len() && cs[k] == d[j as int];
+                assert(is_sha1(cs[k]));
+            }
+        }
+    }
+}
+
+/// `chain_ok(ch, cfg[i], pass)` in O(1).
+fn chain_ok_x(cfg: &ServerConfig, i: usize, pass: u8, sa: u64, o: u64, Ghost(ch): Ghost<SpecClientHello>) -> (r: bool)
+    requires
+        cfg.wf(),
+        i < cfg@.len(),
+        forall|k: nat| k < cfg.d().len() ==> #[trigger] bit(sa, k) == ch.sig_algs.contains(cfg.d()[k as int]),
+        forall|k: nat| k < cfg.d().len() ==> #[trigger] bit(o, k) == cert_offered(ch).contains(cfg.d()[k as int]),
+    ensures
+        r == chain_ok(ch, cfg@[i as int], pass),
+{
+    let (cm, sm, kb) = cfg.chain_masks(i);
+    proof {
+        cfg.lemma_caps();
+        lemma_chain_ok_masks(cfg@, cfg.d(), ch, i as int, cm, sm, kb, sa, o);
+    }
+    if sa & kb == 0 {
+        return false;
+    }
+    if pass == 0 {
+        cm & !o == 0 && sm == 0
+    } else if pass == 1 {
+        cm & !o == 0
+    } else {
+        sm & !o == 0
+    }
+}
+
+/// One pass of `rfc_select_chain` over the masks: at most `MAX_CHAINS` chains.
+fn scan_m(cfg: &ServerConfig, pass: u8, sa: u64, o: u64, Ghost(ch): Ghost<SpecClientHello>) -> (r: Option<usize>)
+    requires
+        cfg.wf(),
+        forall|k: nat| k < cfg.d().len() ==> #[trigger] bit(sa, k) == ch.sig_algs.contains(cfg.d()[k as int]),
+        forall|k: nat| k < cfg.d().len() ==> #[trigger] bit(o, k) == cert_offered(ch).contains(cfg.d()[k as int]),
+    ensures
+        match r {
+            Some(x) => scan_chain(cfg@, ch, pass, 0) == Some(x as nat),
+            None => scan_chain(cfg@, ch, pass, 0) is None,
+        },
+{
+    hide(chain_ok);
+    let n = cfg.len();
+    let mut i: usize = 0;
+    while i < n
+        invariant
+            i <= n,
+            n == cfg@.len(),
+            cfg.wf(),
+            forall|k: nat| k < cfg.d().len() ==> #[trigger] bit(sa, k) == ch.sig_algs.contains(cfg.d()[k as int]),
+            forall|k: nat| k < cfg.d().len() ==> #[trigger] bit(o, k) == cert_offered(ch).contains(cfg.d()[k as int]),
+            scan_chain(cfg@, ch, pass, 0) == scan_chain(cfg@, ch, pass, i as nat),
+        decreases n - i,
+    {
+        if chain_ok_x(cfg, i, pass, sa, o, Ghost(ch)) {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+/// `rfc_select_chain` over the masks: three passes.
+fn select_chain_m(cfg: &ServerConfig, sa: u64, o: u64, Ghost(ch): Ghost<SpecClientHello>) -> (r: Option<usize>)
+    requires
+        cfg.wf(),
+        forall|k: nat| k < cfg.d().len() ==> #[trigger] bit(sa, k) == ch.sig_algs.contains(cfg.d()[k as int]),
+        forall|k: nat| k < cfg.d().len() ==> #[trigger] bit(o, k) == cert_offered(ch).contains(cfg.d()[k as int]),
+    ensures
+        match r {
+            Some(x) => rfc_select_chain(cfg@, ch) == Some(x as nat) && x < cfg@.len(),
+            None => rfc_select_chain(cfg@, ch) is None,
+        },
+{
+    proof {
+        lemma_scan_chain(cfg@, ch, 0, 0);
+        lemma_scan_chain(cfg@, ch, 1, 0);
+        lemma_scan_chain(cfg@, ch, 2, 0);
+    }
+    match scan_m(cfg, 0, sa, o, Ghost(ch)) {
+        Some(i) => Some(i),
+        None => match scan_m(cfg, 1, sa, o, Ghost(ch)) {
+            Some(i) => Some(i),
+            None => scan_m(cfg, 2, sa, o, Ghost(ch)),
+        },
+    }
+}
+
+proof fn lemma_offered_all(ch: SpecClientHello, d: Seq<u16>, sa: u64, sc_some: bool, sc: u64)
+    requires
+        forall|i: nat| i < d.len() ==> #[trigger] bit(sa, i) == ch.sig_algs.contains(d[i as int]),
+        sc_some == ch.sig_algs_cert is Some,
+        forall|i: nat| i < d.len() ==> #[trigger] bit(sc, i) == (ch.sig_algs_cert matches Some(c) && c.contains(
+            d[i as int],
+        )),
+    ensures
+        forall|k: nat| k < d.len() ==> #[trigger] bit(offered_mask(sa, sc_some, sc), k) == cert_offered(ch).contains(
+            d[k as int],
+        ),
+{
+    assert forall|k: nat| k < d.len() implies #[trigger] bit(offered_mask(sa, sc_some, sc), k)
+        == cert_offered(ch).contains(d[k as int]) by {
+        lemma_offered(ch, d, sa, sc_some, sc, k);
+    }
+}
+
+/// The key-share half of `rfc_negotiate` once a chain is chosen, from the summaries.
+proof fn lemma_share_sums(ch: SpecClientHello, cnt: usize, sec: Option<usize>)
+    requires
+        match ch.key_shares {
+            Some(ks) => cnt as nat == ks.len() && match sec {
+                Some(i) => scan_share(ks, 0) == Some(i as nat),
+                None => scan_share(ks, 0) is None,
+            },
+            None => cnt == 0 && sec is None,
+        },
+    ensures
+        (ch.key_shares matches Some(ks) && ks.len() == 1 && ks[0].group == SECP256R1) == (cnt == 1 && sec == Some(
+            0usize,
+        )),
+        match ch.key_shares {
+            Some(ks) => scan_share(ks, 0) == (match sec { Some(i) => Some(i as nat), None => None }),
+            None => sec is None,
+        },
+{
+    if let Some(ks) = ch.key_shares {
+        lemma_scan_share(ks, 0);
+        if ks.len() >= 1 {
+            lemma_scan_share(ks, 1);
+        }
+    }
+}
+
+/// `rfc_negotiate` from the parser's summaries.
+pub fn negotiate_ch(
+    cfg: &ServerConfig,
+    after_hrr: bool,
+    aes: bool,
+    h3: bool,
+    p256: bool,
+    sa: u64,
+    sc_some: bool,
+    sc: u64,
+    cnt: usize,
+    sec: Option<usize>,
+    Ghost(ch): Ghost<SpecClientHello>,
+) -> (r: Result<Choice, u64>)
+    requires
+        cfg.wf(),
+        sums_ok(ch, cfg.d(), aes, h3, p256, sa, sc_some, sc, cnt, sec),
+    ensures
+        r == rfc_negotiate(ch, cfg@, after_hrr),
+        r matches Err(e) ==> allowed_negotiate_err(ch, cfg@, after_hrr, e),
+{
+    hide(rfc_select_chain);
+    hide(scan_share);
+    hide(cert_offered);
+    if !aes {
+        return Err(ALERT_HANDSHAKE_FAILURE);
+    }
+    if !h3 {
+        return Err(ALERT_NO_APPLICATION_PROTOCOL);
+    }
+    let o = if sc_some { sc } else { sa };
+    proof {
+        lemma_offered_all(ch, cfg.d(), sa, sc_some, sc);
+        lemma_share_sums(ch, cnt, sec);
+        assert(o == offered_mask(sa, sc_some, sc));
+    }
+    let i = match select_chain_m(cfg, sa, o, Ghost(ch)) {
+        Some(i) => i,
+        None => return Err(ALERT_HANDSHAKE_FAILURE),
+    };
+    let scheme = cfg.key_scheme_at(i);
+    assert(rfc_select_chain(cfg@, ch) == Some(i as nat));
+    assert(ch.cipher_suites.contains(TLS_AES_128_GCM_SHA256));
+    assert(ch.alpn matches Some(a) && a.contains(H3_ALPN@));
+    if after_hrr {
+        if p256 && cnt == 1 && sec == Some(0usize) {
+            assert(offers_p256(ch));
+            assert(ch.key_shares matches Some(ks) && ks.len() == 1 && ks[0].group == SECP256R1);
+            return Ok(Choice::Proceed { chain: i, scheme, share: 0 });
+        }
+        return Err(ALERT_ILLEGAL_PARAMETER);
+    }
+    match sec {
+        Some(j) => {
+            if !p256 {
+                return Err(ALERT_HANDSHAKE_FAILURE);
+            }
+            Ok(Choice::Proceed { chain: i, scheme, share: j })
+        },
+        None => {
+            if !p256 {
+                return Err(ALERT_HANDSHAKE_FAILURE);
+            }
+            Ok(Choice::Retry)
+        },
+    }
+}
+
+// ---- The budget forms (T17 template): twins of the negotiation loops, one unit per chain tried.
+
+/// `scan_m` on the budget: one unit per chain tried.: at most `MAX_CHAINS` chains.
+fn scan_m_b(
+    cfg: &ServerConfig,
+    pass: u8,
+    sa: u64,
+    o: u64,
+    Ghost(ch): Ghost<SpecClientHello>,
+    Tracked(b): Tracked<&mut Budget>,
+) -> (r: Option<usize>)
+    requires
+        cfg.wf(),
+        old(b).n() >= MAX_CHAINS,
+        forall|k: nat| k < cfg.d().len() ==> #[trigger] bit(sa, k) == ch.sig_algs.contains(cfg.d()[k as int]),
+        forall|k: nat| k < cfg.d().len() ==> #[trigger] bit(o, k) == cert_offered(ch).contains(cfg.d()[k as int]),
+    ensures
+        match r {
+            Some(x) => scan_chain(cfg@, ch, pass, 0) == Some(x as nat),
+            None => scan_chain(cfg@, ch, pass, 0) is None,
+        },
+        old(b).n() - final(b).n() <= MAX_CHAINS,
+{
+    hide(chain_ok);
+    proof {
+        cfg.lemma_caps();
+    }
+    let n = cfg.len();
+    let mut i: usize = 0;
+    while i < n
+        invariant
+            i <= n,
+            n == cfg@.len(),
+            cfg.wf(),
+            forall|k: nat| k < cfg.d().len() ==> #[trigger] bit(sa, k) == ch.sig_algs.contains(cfg.d()[k as int]),
+            forall|k: nat| k < cfg.d().len() ==> #[trigger] bit(o, k) == cert_offered(ch).contains(cfg.d()[k as int]),
+            scan_chain(cfg@, ch, pass, 0) == scan_chain(cfg@, ch, pass, i as nat),
+            n <= MAX_CHAINS,
+            old(b).n() >= MAX_CHAINS,
+            old(b).n() - b.n() == i,
+        decreases n - i,
+    {
+        tick(Tracked(b), 1);
+        if chain_ok_x(cfg, i, pass, sa, o, Ghost(ch)) {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+/// `select_chain_m` on the budget.
+fn select_chain_m_b(
+    cfg: &ServerConfig,
+    sa: u64,
+    o: u64,
+    Ghost(ch): Ghost<SpecClientHello>,
+    Tracked(b): Tracked<&mut Budget>,
+) -> (r: Option<usize>)
+    requires
+        cfg.wf(),
+        old(b).n() >= 3 * MAX_CHAINS,
+        forall|k: nat| k < cfg.d().len() ==> #[trigger] bit(sa, k) == ch.sig_algs.contains(cfg.d()[k as int]),
+        forall|k: nat| k < cfg.d().len() ==> #[trigger] bit(o, k) == cert_offered(ch).contains(cfg.d()[k as int]),
+    ensures
+        match r {
+            Some(x) => rfc_select_chain(cfg@, ch) == Some(x as nat) && x < cfg@.len(),
+            None => rfc_select_chain(cfg@, ch) is None,
+        },
+        old(b).n() - final(b).n() <= 3 * MAX_CHAINS,
+{
+    proof {
+        lemma_scan_chain(cfg@, ch, 0, 0);
+        lemma_scan_chain(cfg@, ch, 1, 0);
+        lemma_scan_chain(cfg@, ch, 2, 0);
+    }
+    match scan_m_b(cfg, 0, sa, o, Ghost(ch), Tracked(b)) {
+        Some(i) => Some(i),
+        None => match scan_m_b(cfg, 1, sa, o, Ghost(ch), Tracked(b)) {
+            Some(i) => Some(i),
+            None => scan_m_b(cfg, 2, sa, o, Ghost(ch), Tracked(b)),
+        },
+    }
+}
+
+/// `negotiate_ch` on the budget: `3 · MAX_CHAINS` units at most (9b5's `c·(MAX_CHAINS + 1)`).
+pub fn negotiate_ch_b(
+    cfg: &ServerConfig,
+    after_hrr: bool,
+    aes: bool,
+    h3: bool,
+    p256: bool,
+    sa: u64,
+    sc_some: bool,
+    sc: u64,
+    cnt: usize,
+    sec: Option<usize>,
+    Ghost(ch): Ghost<SpecClientHello>,
+    Tracked(b): Tracked<&mut Budget>,
+) -> (r: Result<Choice, u64>)
+    requires
+        cfg.wf(),
+        old(b).n() >= 3 * MAX_CHAINS,
+        sums_ok(ch, cfg.d(), aes, h3, p256, sa, sc_some, sc, cnt, sec),
+    ensures
+        r == rfc_negotiate(ch, cfg@, after_hrr),
+        r matches Err(e) ==> allowed_negotiate_err(ch, cfg@, after_hrr, e),
+        old(b).n() - final(b).n() <= 3 * MAX_CHAINS,
+{
+    hide(rfc_select_chain);
+    hide(scan_share);
+    hide(cert_offered);
+    if !aes {
+        return Err(ALERT_HANDSHAKE_FAILURE);
+    }
+    if !h3 {
+        return Err(ALERT_NO_APPLICATION_PROTOCOL);
+    }
+    let o = if sc_some { sc } else { sa };
+    proof {
+        lemma_offered_all(ch, cfg.d(), sa, sc_some, sc);
+        lemma_share_sums(ch, cnt, sec);
+        assert(o == offered_mask(sa, sc_some, sc));
+    }
+    let i = match select_chain_m_b(cfg, sa, o, Ghost(ch), Tracked(b)) {
+        Some(i) => i,
+        None => return Err(ALERT_HANDSHAKE_FAILURE),
+    };
+    let scheme = cfg.key_scheme_at(i);
+    assert(rfc_select_chain(cfg@, ch) == Some(i as nat));
+    assert(ch.cipher_suites.contains(TLS_AES_128_GCM_SHA256));
+    assert(ch.alpn matches Some(a) && a.contains(H3_ALPN@));
+    if after_hrr {
+        if p256 && cnt == 1 && sec == Some(0usize) {
+            assert(offers_p256(ch));
+            assert(ch.key_shares matches Some(ks) && ks.len() == 1 && ks[0].group == SECP256R1);
+            return Ok(Choice::Proceed { chain: i, scheme, share: 0 });
+        }
+        return Err(ALERT_ILLEGAL_PARAMETER);
+    }
+    match sec {
+        Some(j) => {
+            if !p256 {
+                return Err(ALERT_HANDSHAKE_FAILURE);
+            }
+            Ok(Choice::Proceed { chain: i, scheme, share: j })
+        },
+        None => {
+            if !p256 {
+                return Err(ALERT_HANDSHAKE_FAILURE);
+            }
+            Ok(Choice::Retry)
+        },
     }
 }
 

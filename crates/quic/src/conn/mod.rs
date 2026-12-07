@@ -32,6 +32,7 @@ use crate::ack_track::*;
 use crate::cid::*;
 use crate::codes::*;
 use byteq::capvec::CapVec;
+use byteq::budget::{tick, Budget};
 use byteq::queue::MAX_QUEUE;
 use crate::crypto_stream::*;
 #[allow(unused_imports)]
@@ -110,7 +111,7 @@ pub const B_PUMP: u64 = 4096;
 /// The receive pipeline's cost per unit of load (9b2 Task 10d; `crypto_count::plains_load`: one per packet and per
 /// frame, plus each CRYPTO or STREAM data byte, at most the datagram's length). The largest cost of one unit is an ACK
 /// frame's removals (`c_ack()` = 94,395); a CRYPTO frame costs at most `13·d + 16,570` (`CryptoStream::on_crypto_c`),
-/// a stream-layer frame `c_srx` (at most `26·d + 6,000`), a packet's `validate_hs_path` one retire (1,654). Loose for
+/// a stream-layer frame `c_srx` (at most `26·d + 103,000`, `streams::lemma_srx_stream`; the implicit opens are most of it), a packet's `validate_hs_path` one retire (1,654). Loose for
 /// every frame kind, the ACK's about 2x since scaffold Task 15 (`c_gc` charges a terminal ring's slots, not pages): a
 /// per-datagram removal bound would tighten it (carryover cost-9b2-loose-unit, 9b4).
 pub open spec fn c_unit() -> nat {
@@ -221,7 +222,7 @@ proof fn lemma_frame_unit(f: SpecFrame)
         requires
             c_unit() == 200_000,
     ;
-    assert(c_gc() == 465) by (compute_only);
+    crate::streams::lemma_map_costs();
     if let SpecFrame::Crypto { data, .. } = f {
         lemma_c_crypto(data.len());
     }
@@ -232,8 +233,7 @@ proof fn lemma_frame_unit(f: SpecFrame)
             vstd::arithmetic::div_mod::lemma_fundamental_div_mod(d as int, 256);
         }
         assert(c_feed(f) == 9 * (d + 512) + 258 + 16 * (d + q + 2) + 1);
-        assert(c_srx(f) == c_feed(f) + c_gc());
-        assert(c_srx(f) <= 26 * d + 6000);
+        crate::streams::lemma_srx_stream(f);
     }
 }
 
@@ -294,7 +294,7 @@ proof fn lemma_unit_step(work: nat, c: nat, before: nat, step: nat, all: nat, af
 /// sending part's teardown slot (its own `B_PUMP`, D10 (e)), the id lookup and the entry's removal, and its buffers
 /// freed.
 pub open spec fn c_dsome() -> nat {
-    c_rd() * (B_PUMP as nat + B_PUMP as nat / (PAGE as nat) + 2) + B_PUMP as nat + 2 * max_entries() + 3 + c_rempty()
+    c_rd() * (B_PUMP as nat + B_PUMP as nat / (PAGE as nat) + 2) + B_PUMP as nat + c_dmap() + c_rempty()
         + c_sfree()
 }
 
@@ -2154,6 +2154,182 @@ impl Connection {
         }
     }
 
+}
+
+// ---- The budget forms (FD-7 lane conn, T17-template): twins of the cost carriers above.
+impl Connection {
+    /// `discard_closed_ensures` without its cost conjunct: the budgeted twin states the cost on the budget.
+    pub open spec fn discard_closed_ensures_b(old: Connection, new: Connection) -> bool {
+        &&& new.rx_measure() <= old.rx_measure()
+        &&& new.wf()
+        &&& new.settled()
+        &&& new.out_log() == old.out_log()
+        &&& new.phase_spec() == old.phase_spec()
+        &&& new.close_spec() == old.close_spec()
+        &&& new.crypto_kept(old)
+        &&& drained_kept(new, old)
+        &&& new.live(PacketKind::OneRtt) == old.live(PacketKind::OneRtt)
+        &&& !(old.phase_spec() is Closed) ==> new == old
+        &&& old.phase_spec() is Closed ==> !new.live(PacketKind::Initial) && !new.live(
+            PacketKind::Handshake,
+        )
+        &&& old.phase_spec() is Closed && (forall|k: PacketKind| #[trigger] old.crypto_held(k) == 0)
+            ==> new.closed_retired()
+    }
+
+
+    /// `backlog_step_ensures` without its cost conjunct: the budgeted twin states the cost on the budget.
+    pub open spec fn backlog_step_ensures_b(old: Connection, new: Connection) -> bool {
+        &&& new.wf()
+        &&& new.settled()
+        &&& old.crypto_td_total() > 0 ==> new.crypto_backlog() < old.crypto_backlog()
+        &&& old.crypto_td_total() > 0 ==> new.crypto_td_total() < old.crypto_td_total()
+        &&& new.crypto_td_total() <= old.crypto_td_total()
+        &&& new.crypto_kept(old)
+        &&& drained_kept(new, old)
+        &&& new.out_log() == old.out_log()
+        &&& new.phase_spec() == old.phase_spec()
+        &&& new.close_spec() == old.close_spec()
+        &&& forall|k: PacketKind| #[trigger] new.crypto_end_spec(k) == old.crypto_end_spec(k)
+        &&& forall|k: PacketKind| #[trigger] new.crypto_held(k) == old.crypto_held(k)
+        &&& forall|k: PacketKind| #[trigger] new.crypto_contiguous_spec(k) == old.crypto_contiguous_spec(k)
+        &&& forall|k: PacketKind| #[trigger] new.crypto_base_spec(k) == old.crypto_base_spec(k)
+        &&& forall|k: PacketKind, p: nat| #[trigger] new.crypto_received(k, p) == old.crypto_received(k, p)
+        &&& forall|k: PacketKind| #[trigger] new.live(k) == old.live(k)
+        &&& new.peer_tp_known_spec() == old.peer_tp_known_spec()
+        &&& new.rx_measure() <= old.rx_measure()
+        &&& old.stream_backlog() ==> new.rx_measure() < old.rx_measure()
+        // The send side's teardown (D10 (e)): a CRYPTO send context's slot or a closed connection's streams.
+        &&& old.crypto_td_total() == 0 && old.td_pending() ==> new.rx_measure() < old.rx_measure()
+    }
+
+
+    /// `free_teardown_ensures` without its cost conjunct: the budgeted twin states the cost on the budget.
+    pub open spec fn free_teardown_ensures_b(old: Connection, new: Connection) -> bool {
+        &&& new.rx_measure() <= old.rx_measure()
+        &&& old.crypto_td_total() == 0 && old.td_pending() ==> new.rx_measure() < old.rx_measure()
+        &&& new.wf()
+        &&& new.settled()
+        &&& old.crypto_td_total() > 0 ==> new.crypto_backlog() < old.crypto_backlog()
+        &&& old.crypto_td_total() > 0 ==> new.crypto_td_total() < old.crypto_td_total()
+        &&& new.crypto_td_total() <= old.crypto_td_total()
+        &&& new.crypto_kept(old)
+        &&& drained_kept(new, old)
+        &&& new.out_log() == old.out_log()
+        &&& new.phase_spec() == old.phase_spec()
+        &&& new.close_spec() == old.close_spec()
+        &&& forall|k: PacketKind| #[trigger] new.crypto_end_spec(k) == old.crypto_end_spec(k)
+        &&& forall|k: PacketKind| #[trigger] new.crypto_held(k) == old.crypto_held(k)
+        &&& forall|k: PacketKind| #[trigger] new.crypto_contiguous_spec(k) == old.crypto_contiguous_spec(k)
+        &&& forall|k: PacketKind| #[trigger] new.crypto_base_spec(k) == old.crypto_base_spec(k)
+        &&& forall|k: PacketKind, p: nat| #[trigger] new.crypto_received(k, p) == old.crypto_received(k, p)
+        &&& forall|k: PacketKind| #[trigger] new.live(k) == old.live(k)
+        &&& new.peer_tp_known_spec() == old.peer_tp_known_spec()
+    }
+
+
+    /// `crypto_read_ensures` without its cost conjunct: the budgeted twin states the cost on the budget.
+    pub open spec fn crypto_read_ensures_b(
+        old: Connection,
+        new: Connection,
+        level: PacketKind,
+        max: u64,
+        old_out: CapVec<u8>,
+        new_out: CapVec<u8>,
+    ) -> bool {
+        &&& new.rx_measure() <= old.rx_measure()
+        &&& new.wf()
+        &&& new.settled()
+        &&& new_out.wf()
+        &&& new_out.cap() == old_out.cap()
+        &&& new.out_log() == old.out_log()
+        &&& new_out@.len() <= old.crypto_end_spec(level) - old.crypto_base_spec(level)
+        &&& old.phase_spec() is Open ==> new_out@.len() == crypto_read_len(old, level, max)
+        &&& old.phase_spec() is Open ==> new.crypto_base_spec(level) == old.crypto_base_spec(level)
+            + new_out@.len()
+        // A read of at least the unread bytes drains the level.
+        &&& old.phase_spec() is Open && max >= old.crypto_contiguous_spec(level) - old.crypto_base_spec(
+            level,
+        ) ==> new.crypto_base_spec(level) == old.crypto_contiguous_spec(level)
+        &&& old.phase_spec() is Open && max >= old.crypto_contiguous_spec(level) - old.crypto_base_spec(
+            level,
+        ) ==> crypto_drained(new, level)
+        &&& old.crypto_end_spec(level) <= old.crypto_base_spec(level) ==> new_out@.len() == 0
+        // The read hands over exactly the bytes its offset passes; no other level's moves.
+        &&& new.crypto_kept_but(old, Some(level))
+        &&& new.peer_tp_known_spec() == old.peer_tp_known_spec()
+        &&& !(old.phase_spec() is Open) ==> new_out@.len() == 0
+        &&& new.phase_spec() == old.phase_spec()
+        &&& drained_kept(new, old)
+        &&& new.crypto_held(level) + new_out@.len() == old.crypto_held(level)
+        &&& new.crypto_backlog() + new_out@.len() == old.crypto_backlog()
+        // The cost: linear in the bytes it may take (`CryptoStream::read`).
+    }
+
+
+    /// `on_handshake_complete_ensures` without its cost conjunct: the budgeted twin states the cost on the budget.
+    pub open spec fn on_handshake_complete_ensures_b(
+        old: Connection,
+        new: Connection,
+        alpn: &[u8],
+        now: u64,
+        rand: &[u8; RAND_LEN],
+    ) -> bool {
+        &&& new.rx_measure() <= old.rx_measure()
+        // §8.1: an open, not yet complete connection whose ALPN is not `h3` closes with 0x0178.
+        &&& old.phase_spec() is Open && !old.live(PacketKind::OneRtt) && alpn@ != seq![0x68u8, 0x33u8]
+            ==> new.phase_spec() is Closing
+            && new.close_spec() == Some((false, (CRYPTO_ERROR_BASE + 0x78) as u64, Seq::<u8>::empty()))
+        &&& new.wf()
+        &&& new.settled()
+        &&& new.out_log() == old.out_log()
+        &&& new.crypto_kept(old)
+        &&& new.crypto_end_spec(PacketKind::Initial) == old.crypto_end_spec(PacketKind::Initial)
+        &&& new.phase_spec() is Open ==> old.phase_spec() is Open
+        &&& drained_kept(new, old)
+        &&& new.phase_spec() is Open ==> new.live(PacketKind::OneRtt)
+        &&& new.live(PacketKind::OneRtt) ==> crypto_drained(new, PacketKind::Initial)
+            && crypto_drained(new, PacketKind::Handshake)
+        // Initial's and Handshake's retires, only in the call that completes. Excluded: `discard`'s own (above),
+        // `issue_cids` and a close (`close_internal`): the cost sweep's other sites (9b4).
+    }
+    /// `on_datagram_ensures` without its cost conjunct: the budgeted twin states the cost on the budget.
+    pub open spec fn on_datagram_ensures_b(
+        old: Connection,
+        new: Connection,
+        path: PathId,
+        datagram_len: usize,
+        packets: Vec<PlainPacket>,
+        error: Option<(u64, PlainPacket)>,
+        now: u64,
+        rand: &[u8; RAND_LEN],
+    ) -> bool {
+        &&& new.wf()
+        &&& new.settled()
+        &&& new.out_log() == old.out_log()
+        // The pipeline half (9b2 Task 10d): `c_unit()` per unit of the packets' load (`plains_load`, at most the
+        // datagram's bytes): the CRYPTO stores' walks and inserts, the stream-layer frames' work, an ACK's stream
+        // removals, the first Handshake packet's discard. Excluded, each a site of docs/rca/2026-11-12-cost-sweep.md
+        // owned by 9b4: the received packet numbers' ranges (Q15), the ACK's walk of the in-flight records (Q16) and,
+        // per acknowledged frame, its SendStream or CRYPTO context's set update (`on_data_acked`, `on_reset_acked`,
+        // O(log n) each, as many as the records acknowledged; carryover cat-C15-9b4), the CID, path and stream-entry
+        // tables (Q13, Q14, Q17-Q20), the frame path's event pushes (Q21), a close (`close_internal`,
+        // `close_on_error`; Class B). TLS's step is quictls's (D14, 9b5). The packets' and frames' buffers it
+        // frees are charged here (`c_pdrop`, `c_dgfix`, fix round 2); their builders are the opening's (Q22-Q25).
+        // The positions held grow by at most the CRYPTO bytes of the packets, and not at all unless open.
+        &&& new.crypto_kept_g(old, plains_crypto(crate::protect::plains_view(packets@)))
+        &&& !(old.phase_spec() is Open) ==> new.crypto_kept(old)
+        // §8.1: a datagram on a known path is counted, and nothing after undoes the count.
+        &&& old.has_path(path) && !(old.phase_spec() is Draining) && !(old.phase_spec() is Closed) ==> recv_counted(
+            old.amp_trace(path),
+            new.amp_trace(path),
+            datagram_len as nat,
+        )
+        // An error alone: it closes the connection iff its header passes the gate.
+        &&& (packets@.len() == 0 && old.phase_spec() is Open ==> (error matches Some((_, h)) && old.gate_spec(path, datagram_len, &h) && old.has_path(path) ==> new.phase_spec() is Closing))
+        &&& packets@.len() == 0 && old.phase_spec() is Open ==> (!(error matches Some((_, h))
+            && old.gate_spec(path, datagram_len, &h)) ==> new.phase_spec() is Open)
+    }
 }
 
 } // verus!

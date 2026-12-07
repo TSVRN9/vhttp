@@ -173,7 +173,7 @@ fn run(
                 t(l, &mut data);
             }
             let mut ev = Vec::new();
-            if let Err(e) = hs.on_crypto(l, &data, &RAND, &mut ev) {
+            if let Err(e) = hs.on_crypto_vec(l, &data, &RAND, &mut ev) {
                 assert!(ev.is_empty());
                 return Err(Fail::Server(e));
             }
@@ -319,7 +319,7 @@ fn rustls_doomed() {
         let mut ch = Vec::new();
         assert!(c.write_hs(&mut ch).is_none());
         let mut ev = Vec::new();
-        assert_eq!(hs.on_crypto(Level::Initial, &ch, &RAND, &mut ev), Err(want), "case {i}");
+        assert_eq!(hs.on_crypto_vec(Level::Initial, &ch, &RAND, &mut ev), Err(want), "case {i}");
         assert!(ev.is_empty(), "case {i}");
     }
 }

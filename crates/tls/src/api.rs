@@ -36,16 +36,18 @@ pub closed spec fn c_tls_ch() -> nat {
     0x2_0000
 }
 
+/// Raised by F-TLS (ruling R6, coordinator-accepted 2026-12-03): one flight hashes and sends a chain of up to
+/// `MAX_CERT_CHAIN` bytes and signs once (`flight_s::x_flight`); `new` zero-fills the two parsers' buffers.
 pub closed spec fn c_tls_flight() -> nat {
-    0x1_0000
+    0x18_0000
 }
 
 pub closed spec fn c_tls_new() -> nat {
-    0x1000
+    0x3_1000
 }
 
-/// The memory one handshake holds at most (its readers, transcript, kept ClientHello; T7). Raised by Task 23 under the coordinator's rulings (b)/(c) of 2026-12-03 (RCA C23): the two
-/// `HsReader`s alone are `2 · 2 · HS_READER_CAP` (512 KiB, BQF's mirrored queues; `lemma_mem_tls_readers`).
+/// The memory one handshake holds at most (T7): its two ClientHello parsers' buffers (CH1's kept fields, the
+/// extension bitmaps), our transport parameters and a constant for the fixed-size machines.
 pub closed spec fn mem_tls() -> nat {
     0x10_0000
 }
@@ -55,17 +57,16 @@ pub proof fn lemma_tls_cost_values()
     ensures
         c_tls_byte() == 0x200,
         c_tls_ch() == 0x2_0000,
-        c_tls_flight() == 0x1_0000,
-        c_tls_new() == 0x1000,
+        c_tls_flight() == 0x18_0000,
+        c_tls_new() == 0x3_1000,
         mem_tls() == 0x10_0000,
 {
 }
 
-/// The handshake's fixed buffers fit its cap: two readers of `HS_READER_CAP` on mirrored queues, with half the cap
-/// left for the transcript, the kept ClientHello and the flight under construction (the TLS fill proves the rest).
-pub proof fn lemma_mem_tls_readers()
+/// The handshake's buffers fit its cap (`ServerHandshake::lemma_wf`'s bound).
+pub proof fn lemma_mem_tls_parts()
     ensures
-        2 * 2 * (crate::handshake::HS_READER_CAP as nat) + 0x7_0000 <= mem_tls(),
+        0x3_1400 <= mem_tls(),
 {
 }
 

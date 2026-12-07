@@ -338,7 +338,7 @@ proof fn lemma_fin_len(vd: Seq<u8>)
     lemma_hs_len(HT_FINISHED, vd);
 }
 
-proof fn lemma_sig_len(key: SpecSigningKey, th: Seq<u8>, salt: Seq<u8>, sig: Seq<u8>)
+pub(crate) proof fn lemma_sig_len(key: SpecSigningKey, th: Seq<u8>, salt: Seq<u8>, sig: Seq<u8>)
     requires
         spec_cv_signature(key, th, salt) == Some(sig),
     ensures
@@ -366,7 +366,7 @@ proof fn lemma_cv_len(scheme: u16, sig: Seq<u8>)
 // =============================================================================
 
 /// The key-exchange errors.
-proof fn lemma_flight_kx_err(
+pub(crate) proof fn lemma_flight_kx_err(
     cfg: Seq<SpecCertChain>,
     tp: Seq<u8>,
     t0: Seq<u8>,
@@ -406,7 +406,7 @@ proof fn lemma_flight_kx_err(
 }
 
 /// The CertificateVerify signature fails.
-proof fn lemma_flight_sig_err(
+pub(crate) proof fn lemma_flight_sig_err(
     cfg: Seq<SpecCertChain>,
     tp: Seq<u8>,
     t0: Seq<u8>,
@@ -446,7 +446,8 @@ proof fn lemma_flight_sig_err(
 }
 
 /// The flight, from the values build_flight computes (each stated as its callee's ensures states it).
-proof fn lemma_flight_ok(
+#[verifier::spinoff_prover]
+pub(crate) proof fn lemma_flight_ok(
     cfg: Seq<SpecCertChain>,
     tp: Seq<u8>,
     t0: Seq<u8>,

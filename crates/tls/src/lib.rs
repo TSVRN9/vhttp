@@ -1,6 +1,8 @@
 //! TLS 1.3 (RFC 8446) as used by QUIC (RFC 9001): codepoints and message codecs.
 pub mod ch_ext;
+pub mod bits;
 pub mod ch_machine;
+pub mod ch_parser;
 pub mod client_hello;
 pub mod api;
 pub mod api_spec;
@@ -8,9 +10,11 @@ pub mod codes;
 pub mod config;
 pub mod ext;
 pub mod flight;
+pub mod flight_s;
 pub mod handshake;
 pub mod hs_machine;
 pub mod hkdf_label;
+pub mod hs_exec;
 pub mod negotiate;
 pub mod pl;
 pub mod schedule;
