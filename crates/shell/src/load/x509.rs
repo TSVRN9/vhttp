@@ -659,18 +659,21 @@ fn ex(b: &[u8], i: usize, tag: u8) -> (r: Option<(usize, usize)>)
 }
 
 /// `b[s1..e1] == b[s2..e2]`.
-pub fn range_eq(b: &[u8], s1: usize, e1: usize, s2: usize, e2: usize) -> (r: bool)
+pub fn range_eq(b: &[u8], s1: usize, e1: usize, s2: usize, e2: usize) -> (r: (bool, Ghost<nat>))
     requires
         s1 <= e1 <= b@.len(),
         s2 <= e2 <= b@.len(),
     ensures
-        r == (b@.subrange(s1 as int, e1 as int) == b@.subrange(s2 as int, e2 as int)),
+        r.0 == (b@.subrange(s1 as int, e1 as int) == b@.subrange(s2 as int, e2 as int)),
+        r.1@ <= e1 - s1,
+        r.0 ==> r.1@ == e1 - s1,
 {
+    let ghost mut work: nat = 0;
     if e1 - s1 != e2 - s2 {
         proof {
             assert(b@.subrange(s1 as int, e1 as int).len() != b@.subrange(s2 as int, e2 as int).len());
         }
-        return false;
+        return (false, Ghost(work));
     }
     let n = e1 - s1;
     let mut k: usize = 0;
@@ -682,13 +685,17 @@ pub fn range_eq(b: &[u8], s1: usize, e1: usize, s2: usize, e2: usize) -> (r: boo
             s1 <= e1 <= b@.len(),
             s2 <= e2 <= b@.len(),
             forall|j: int| 0 <= j < k ==> #[trigger] b@[s1 + j] == b@[s2 + j],
+            work == k,
         decreases n - k,
     {
+        proof {
+            work = work + 1;
+        }
         if b[s1 + k] != b[s2 + k] {
             proof {
                 assert(b@.subrange(s1 as int, e1 as int)[k as int] != b@.subrange(s2 as int, e2 as int)[k as int]);
             }
-            return false;
+            return (false, Ghost(work));
         }
         k += 1;
     }
@@ -702,75 +709,169 @@ pub fn range_eq(b: &[u8], s1: usize, e1: usize, s2: usize, e2: usize) -> (r: boo
         }
         assert(b@.subrange(s1 as int, e1 as int) =~= b@.subrange(s2 as int, e2 as int));
     }
-    true
+    (true, Ghost(work))
 }
 
 /// `oid_code` of `b[s..e]`, in two halves to keep each proof small.
-fn oid_code_b(b: &[u8], s: usize, e: usize) -> (r: u8)
+fn oid_code_b(b: &[u8], s: usize, e: usize) -> (r: (u8, Ghost<nat>))
     requires
         s <= e <= b@.len(),
     ensures
-        r as int == oid_code(b@.subrange(s as int, e as int)),
+        r.1@ <= 137,
+        r.0 as int == oid_code(b@.subrange(s as int, e as int)),
 {
-    if bytes_eq(b, s, e, &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x01]) {
-        1
-    } else if bytes_eq(b, s, e, &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x02]) {
-        2
-    } else if bytes_eq(b, s, e, &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x03]) {
-        3
-    } else if bytes_eq(b, s, e, &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x04]) {
-        4
-    } else if bytes_eq(b, s, e, &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x05]) {
-        5
-    } else if bytes_eq(b, s, e, &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0b]) {
-        6
-    } else if bytes_eq(b, s, e, &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0c]) {
-        7
-    } else if bytes_eq(b, s, e, &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0d]) {
-        8
-    } else if bytes_eq(b, s, e, &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0a]) {
-        9
-    } else {
-        oid_code_b2(b, s, e)
+    let ghost mut work: nat = 0;
+    let (m0, Ghost(w0)) = bytes_eq(b, s, e, &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x01]);
+    proof {
+        work = work + w0;
     }
+    if m0 {
+        return (1, Ghost(work));
+    }
+    let (m1, Ghost(w1)) = bytes_eq(b, s, e, &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x02]);
+    proof {
+        work = work + w1;
+    }
+    if m1 {
+        return (2, Ghost(work));
+    }
+    let (m2, Ghost(w2)) = bytes_eq(b, s, e, &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x03]);
+    proof {
+        work = work + w2;
+    }
+    if m2 {
+        return (3, Ghost(work));
+    }
+    let (m3, Ghost(w3)) = bytes_eq(b, s, e, &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x04]);
+    proof {
+        work = work + w3;
+    }
+    if m3 {
+        return (4, Ghost(work));
+    }
+    let (m4, Ghost(w4)) = bytes_eq(b, s, e, &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x05]);
+    proof {
+        work = work + w4;
+    }
+    if m4 {
+        return (5, Ghost(work));
+    }
+    let (m5, Ghost(w5)) = bytes_eq(b, s, e, &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0b]);
+    proof {
+        work = work + w5;
+    }
+    if m5 {
+        return (6, Ghost(work));
+    }
+    let (m6, Ghost(w6)) = bytes_eq(b, s, e, &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0c]);
+    proof {
+        work = work + w6;
+    }
+    if m6 {
+        return (7, Ghost(work));
+    }
+    let (m7, Ghost(w7)) = bytes_eq(b, s, e, &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0d]);
+    proof {
+        work = work + w7;
+    }
+    if m7 {
+        return (8, Ghost(work));
+    }
+    let (m8, Ghost(w8)) = bytes_eq(b, s, e, &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0a]);
+    proof {
+        work = work + w8;
+    }
+    if m8 {
+        return (9, Ghost(work));
+    }
+    let (c, Ghost(w)) = oid_code_b2(b, s, e);
+    proof {
+        work = work + w;
+    }
+    (c, Ghost(work))
 }
 
 /// The later cases of `oid_code`.
-fn oid_code_b2(b: &[u8], s: usize, e: usize) -> (r: u8)
+fn oid_code_b2(b: &[u8], s: usize, e: usize) -> (r: (u8, Ghost<nat>))
     requires
         s <= e <= b@.len(),
     ensures
+        r.1@ <= 61,
         ({
             let o = b@.subrange(s as int, e as int);
             let c = oid_code(o);
-            r as int == if c >= 10 {
+            r.0 as int == if c >= 10 {
                 c
             } else {
                 0
             }
         }),
 {
-    if bytes_eq(b, s, e, &[0x2b, 0x65, 0x70]) {
-        10
-    } else if bytes_eq(b, s, e, &[0x2b, 0x65, 0x71]) {
-        11
-    } else if bytes_eq(b, s, e, &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01]) {
-        12
-    } else if bytes_eq(b, s, e, &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01]) {
-        13
-    } else if bytes_eq(b, s, e, &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x08]) {
-        14
-    } else if bytes_eq(b, s, e, &[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01]) {
-        15
-    } else if bytes_eq(b, s, e, &[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x02]) {
-        16
-    } else if bytes_eq(b, s, e, &[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x03]) {
-        17
-    } else if bytes_eq(b, s, e, &[0x55, 0x1d, 0x0f]) {
-        18
-    } else {
-        0
+    let ghost mut work: nat = 0;
+    let (m0, Ghost(w0)) = bytes_eq(b, s, e, &[0x2b, 0x65, 0x70]);
+    proof {
+        work = work + w0;
     }
+    if m0 {
+        return (10, Ghost(work));
+    }
+    let (m1, Ghost(w1)) = bytes_eq(b, s, e, &[0x2b, 0x65, 0x71]);
+    proof {
+        work = work + w1;
+    }
+    if m1 {
+        return (11, Ghost(work));
+    }
+    let (m2, Ghost(w2)) = bytes_eq(b, s, e, &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01]);
+    proof {
+        work = work + w2;
+    }
+    if m2 {
+        return (12, Ghost(work));
+    }
+    let (m3, Ghost(w3)) = bytes_eq(b, s, e, &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01]);
+    proof {
+        work = work + w3;
+    }
+    if m3 {
+        return (13, Ghost(work));
+    }
+    let (m4, Ghost(w4)) = bytes_eq(b, s, e, &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x08]);
+    proof {
+        work = work + w4;
+    }
+    if m4 {
+        return (14, Ghost(work));
+    }
+    let (m5, Ghost(w5)) = bytes_eq(b, s, e, &[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x01]);
+    proof {
+        work = work + w5;
+    }
+    if m5 {
+        return (15, Ghost(work));
+    }
+    let (m6, Ghost(w6)) = bytes_eq(b, s, e, &[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x02]);
+    proof {
+        work = work + w6;
+    }
+    if m6 {
+        return (16, Ghost(work));
+    }
+    let (m7, Ghost(w7)) = bytes_eq(b, s, e, &[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x03]);
+    proof {
+        work = work + w7;
+    }
+    if m7 {
+        return (17, Ghost(work));
+    }
+    let (m8, Ghost(w8)) = bytes_eq(b, s, e, &[0x55, 0x1d, 0x0f]);
+    proof {
+        work = work + w8;
+    }
+    if m8 {
+        return (18, Ghost(work));
+    }
+    (0, Ghost(work))
 }
 
 
@@ -822,22 +923,37 @@ fn algid(b: &[u8], i: usize) -> (r: Option<(usize, usize, usize)>)
 }
 
 /// `spec_hashalg`, with `i < ae <= len`.
-fn hashalg(b: &[u8], i: usize) -> (r: Option<(u8, usize)>)
+fn hashalg(b: &[u8], i: usize) -> (r: (Option<(u8, usize)>, Ghost<nat>))
     ensures
-        match r {
+        r.1@ <= 139,
+        match r.0 {
             None => spec_hashalg(b@, i as int) is None,
             Some((c, ae)) => spec_hashalg(b@, i as int) == Some((c as int, ae as int)) && i < ae && ae <= b@.len(),
         },
 {
+    let ghost mut work: nat = 0;
     match algid(b, i) {
-        None => None,
+        None => (None, Ghost(work)),
         Some((os, oe, ae)) => {
-            let c = oid_code_b(b, os, oe);
-            if 15 <= c && c <= 17 && (oe == ae || bytes_eq(b, oe, ae, &[5, 0])) {
-                Some((c, ae))
-            } else {
-                None
+            let (c, Ghost(w0)) = oid_code_b(b, os, oe);
+            proof {
+                work = work + w0;
             }
+            if 15 <= c && c <= 17 {
+                let null_ok = if oe == ae {
+                    true
+                } else {
+                    let (x, Ghost(w1)) = bytes_eq(b, oe, ae, &[5, 0]);
+                    proof {
+                        work = work + w1;
+                    }
+                    x
+                };
+                if null_ok {
+                    return (Some((c, ae)), Ghost(work));
+                }
+            }
+            (None, Ghost(work))
         },
     }
 }
@@ -869,58 +985,101 @@ fn pss_salt(b: &[u8], m1: usize, e: usize, hc: u8) -> (r: Option<u8>)
 }
 
 /// `spec_pss_mgf`.
-fn pss_mgf(b: &[u8], h1: usize, e: usize, hc: u8) -> (r: Option<u8>)
+fn pss_mgf(b: &[u8], h1: usize, e: usize, hc: u8) -> (r: (Option<u8>, Ghost<nat>))
     ensures
-        match r {
+        r.1@ <= 276,
+        match r.0 {
             None => spec_pss_mgf(b@, h1 as int, e as int, hc as int) is None,
             Some(h) => spec_pss_mgf(b@, h1 as int, e as int, hc as int) == Some(h as int),
         },
 {
-    let Some((m0, m1)) = ex(b, h1, 0xa1) else { return None };
-    let Some((ms, me)) = ex(b, m0, 0x30) else { return None };
+    let ghost mut work: nat = 0;
+    let Some((m0, m1)) = ex(b, h1, 0xa1) else { return (None, Ghost(work)) };
+    let Some((ms, me)) = ex(b, m0, 0x30) else { return (None, Ghost(work)) };
     if me != m1 {
-        return None;
+        return (None, Ghost(work));
     }
-    let Some((os, oe)) = ex(b, ms, 0x06) else { return None };
-    if oid_code_b(b, os, oe) != 14 {
-        return None;
+    let Some((os, oe)) = ex(b, ms, 0x06) else { return (None, Ghost(work)) };
+    let (c, Ghost(w0)) = oid_code_b(b, os, oe);
+    proof {
+        work = work + w0;
     }
-    let Some((hc2, he2)) = hashalg(b, oe) else { return None };
+    if c != 14 {
+        return (None, Ghost(work));
+    }
+    let (h, Ghost(w1)) = hashalg(b, oe);
+    proof {
+        work = work + w1;
+    }
+    let Some((hc2, he2)) = h else { return (None, Ghost(work)) };
     if he2 != me || hc2 != hc {
-        return None;
+        return (None, Ghost(work));
     }
-    pss_salt(b, m1, e, hc)
+    (pss_salt(b, m1, e, hc), Ghost(work))
 }
 
 /// `spec_pss_hash`.
-fn pss_hash(b: &[u8], ps: usize, pe: usize) -> (r: Option<u8>)
+fn pss_hash(b: &[u8], ps: usize, pe: usize) -> (r: (Option<u8>, Ghost<nat>))
     ensures
-        match r {
+        r.1@ <= 415,
+        match r.0 {
             None => spec_pss_hash(b@, ps as int, pe as int) is None,
             Some(h) => spec_pss_hash(b@, ps as int, pe as int) == Some(h as int),
         },
 {
-    let Some((s, e)) = ex(b, ps, 0x30) else { return None };
+    let ghost mut work: nat = 0;
+    let Some((s, e)) = ex(b, ps, 0x30) else { return (None, Ghost(work)) };
     if e != pe {
-        return None;
+        return (None, Ghost(work));
     }
-    let Some((h0, h1)) = ex(b, s, 0xa0) else { return None };
-    let Some((hc, he)) = hashalg(b, h0) else { return None };
+    let Some((h0, h1)) = ex(b, s, 0xa0) else { return (None, Ghost(work)) };
+    let (h, Ghost(w0)) = hashalg(b, h0);
+    proof {
+        work = work + w0;
+    }
+    let Some((hc, he)) = h else { return (None, Ghost(work)) };
     if he != h1 {
-        return None;
+        return (None, Ghost(work));
     }
-    pss_mgf(b, h1, e, hc)
+    let (m, Ghost(w1)) = pss_mgf(b, h1, e, hc);
+    proof {
+        work = work + w1;
+    }
+    (m, Ghost(work))
 }
 
 /// `spec_sigalg`.
-fn sigalg(b: &[u8], os: usize, oe: usize, ae: usize) -> (r: SigAlg)
+fn sigalg(b: &[u8], os: usize, oe: usize, ae: usize) -> (r: (SigAlg, Ghost<nat>))
     requires
         os <= oe <= ae <= b@.len(),
     ensures
-        r == spec_sigalg(b@, os as int, oe as int, ae as int),
+        r.1@ <= 554,
+        r.0 == spec_sigalg(b@, os as int, oe as int, ae as int),
 {
-    let c = oid_code_b(b, os, oe);
-    if oe == ae {
+    let ghost mut work: nat = 0;
+    let (c, Ghost(w0)) = oid_code_b(b, os, oe);
+    proof {
+        work = work + w0;
+    }
+    let null = if oe == ae {
+        false
+    } else {
+        let (x, Ghost(w1)) = bytes_eq(b, oe, ae, &[5, 0]);
+        proof {
+            work = work + w1;
+        }
+        x
+    };
+    let pss = if oe != ae && !null && c == 9 {
+        let (x, Ghost(w2)) = pss_hash(b, oe, ae);
+        proof {
+            work = work + w2;
+        }
+        x
+    } else {
+        None
+    };
+    let a = if oe == ae {
         if c == 1 {
             SigAlg::EcdsaSha1
         } else if c == 2 {
@@ -936,7 +1095,7 @@ fn sigalg(b: &[u8], os: usize, oe: usize, ae: usize) -> (r: SigAlg)
         } else {
             SigAlg::Other
         }
-    } else if bytes_eq(b, oe, ae, &[5, 0]) {
+    } else if null {
         if c == 5 {
             SigAlg::RsaSha1
         } else if c == 6 {
@@ -949,7 +1108,7 @@ fn sigalg(b: &[u8], os: usize, oe: usize, ae: usize) -> (r: SigAlg)
             SigAlg::Other
         }
     } else if c == 9 {
-        match pss_hash(b, oe, ae) {
+        match pss {
             Some(h) => if h == 15 {
                 SigAlg::PssSha256
             } else if h == 16 {
@@ -961,7 +1120,8 @@ fn sigalg(b: &[u8], os: usize, oe: usize, ae: usize) -> (r: SigAlg)
         }
     } else {
         SigAlg::Other
-    }
+    };
+    (a, Ghost(work))
 }
 
 /// `spec_rsapub`, magnitudes within `b`.
@@ -998,18 +1158,40 @@ pub open spec fn spki_wf(k: SpkiR, len: int) -> bool {
 }
 
 /// `spec_spki_kind`.
-fn spki_kind(b: &[u8], os: usize, oe: usize, ae: usize, k0: usize, k1: usize) -> (r: Spki)
+fn spki_kind(b: &[u8], os: usize, oe: usize, ae: usize, k0: usize, k1: usize) -> (r: (Spki, Ghost<nat>))
     requires
         os <= oe <= ae <= k0 < k1 <= b@.len(),
     ensures
-        r@ == spec_spki_kind(b@, os as int, oe as int, ae as int, k0 as int, k1 as int),
-        spki_wf(r@, b@.len() as int),
+        r.1@ <= 149,
+        r.0@ == spec_spki_kind(b@, os as int, oe as int, ae as int, k0 as int, k1 as int),
+        spki_wf(r.0@, b@.len() as int),
 {
-    let c = oid_code_b(b, os, oe);
-    if c == 12 && bytes_eq(b, oe, ae, &[0x06, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07]) && k1 - k0 == 66
-        && b[k0] == 0 && b[k0 + 1] == 4 {
+    let ghost mut work: nat = 0;
+    let (c, Ghost(w0)) = oid_code_b(b, os, oe);
+    proof {
+        work = work + w0;
+    }
+    let p256 = if c == 12 {
+        let (x, Ghost(w1)) = bytes_eq(b, oe, ae, &[0x06, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07]);
+        proof {
+            work = work + w1;
+        }
+        x
+    } else {
+        false
+    };
+    let null = if c == 13 {
+        let (x, Ghost(w2)) = bytes_eq(b, oe, ae, &[5, 0]);
+        proof {
+            work = work + w2;
+        }
+        x
+    } else {
+        false
+    };
+    let k = if p256 && k1 - k0 == 66 && b[k0] == 0 && b[k0 + 1] == 4 {
         Spki::P256 { s: k0 + 1, e: k1 }
-    } else if c == 13 && bytes_eq(b, oe, ae, &[5, 0]) && b[k0] == 0 {
+    } else if c == 13 && null && b[k0] == 0 {
         match rsapub(b, k0 + 1, k1) {
             Some((ns, ne, es, ee)) => Spki::Rsa { ns, ne, es, ee },
             None => Spki::Other,
@@ -1018,121 +1200,135 @@ fn spki_kind(b: &[u8], os: usize, oe: usize, ae: usize, k0: usize, k1: usize) ->
         Spki::RsaPss
     } else {
         Spki::Other
-    }
+    };
+    (k, Ghost(work))
 }
 
 /// `spec_spki`, with `i < e <= len`.
-fn spki(b: &[u8], i: usize) -> (r: Option<(Spki, usize)>)
+fn spki(b: &[u8], i: usize) -> (r: (Option<(Spki, usize)>, Ghost<nat>))
     ensures
-        match r {
+        r.1@ <= 149,
+        match r.0 {
             None => spec_spki(b@, i as int) is None,
             Some((k, e)) => spec_spki(b@, i as int) == Some((k@, e as int)) && spki_wf(k@, b@.len() as int) && i < e
                 && e <= b@.len(),
         },
 {
-    let Some((s, e)) = ex(b, i, 0x30) else { return None };
-    let Some((os, oe, ae)) = algid(b, s) else { return None };
+    let Some((s, e)) = ex(b, i, 0x30) else { return (None, Ghost(0)) };
+    let Some((os, oe, ae)) = algid(b, s) else { return (None, Ghost(0)) };
     if ae > e {
-        return None;
+        return (None, Ghost(0));
     }
-    let Some((k0, k1)) = ex(b, ae, 0x03) else { return None };
+    let Some((k0, k1)) = ex(b, ae, 0x03) else { return (None, Ghost(0)) };
     if k1 != e || k0 >= k1 {
-        return None;
+        return (None, Ghost(0));
     }
-    Some((spki_kind(b, os, oe, ae, k0, k1), e))
+    let (k, Ghost(w)) = spki_kind(b, os, oe, ae, k0, k1);
+    (Some((k, e)), Ghost(w))
 }
 
 /// `spec_ext`, with `i < e <= len`.
-fn ext(b: &[u8], i: usize) -> (r: Option<(usize, Option<bool>)>)
+fn ext(b: &[u8], i: usize) -> (r: (Option<(usize, Option<bool>)>, Ghost<nat>))
     ensures
-        match r {
+        r.1@ <= 137,
+        match r.0 {
             None => spec_ext(b@, i as int) is None,
             Some((e, k)) => spec_ext(b@, i as int) == Some((e as int, k)) && i < e && e <= b@.len(),
         },
 {
-    let Some((s, e)) = ex(b, i, 0x30) else { return None };
-    let Some((os, oe)) = ex(b, s, 0x06) else { return None };
+    let Some((s, e)) = ex(b, i, 0x30) else { return (None, Ghost(0)) };
+    let Some((os, oe)) = ex(b, s, 0x06) else { return (None, Ghost(0)) };
     if os >= oe || oe > e {
-        return None;
+        return (None, Ghost(0));
     }
     let p = match ex(b, oe, 0x01) {
         None => oe,
         Some((cs, ce)) => if ce - cs == 1 && b[cs] == 0xff {
             ce
         } else {
-            return None;
+            return (None, Ghost(0));
         },
     };
-    let Some((v0, v1)) = ex(b, p, 0x04) else { return None };
+    let Some((v0, v1)) = ex(b, p, 0x04) else { return (None, Ghost(0)) };
     if v1 != e {
-        return None;
+        return (None, Ghost(0));
     }
-    if oid_code_b(b, os, oe) != 18 {
-        return Some((e, None));
+    let (c, Ghost(w)) = oid_code_b(b, os, oe);
+    if c != 18 {
+        return (Some((e, None)), Ghost(w));
     }
-    let Some((u0, u1)) = ex(b, v0, 0x03) else { return None };
+    let Some((u0, u1)) = ex(b, v0, 0x03) else { return (None, Ghost(w)) };
     if u1 == v1 && u1 - u0 >= 2 && b[u0] <= 7 {
-        Some((e, Some(b[u0 + 1] & 0x80 != 0)))
+        (Some((e, Some(b[u0 + 1] & 0x80 != 0))), Ghost(w))
     } else {
-        None
+        (None, Ghost(w))
     }
 }
 
 /// `spec_exts` from `l0`.
-fn exts(b: &[u8], l0: usize, l1: usize) -> (r: Option<Option<bool>>)
+fn exts(b: &[u8], l0: usize, l1: usize) -> (r: (Option<Option<bool>>, Ghost<nat>))
     requires
         l0 <= l1 <= b@.len(),
     ensures
-        r == spec_exts(b@, l0 as int, l1 as int, None),
+        r.1@ <= 138 * (l1 - l0),
+        r.0 == spec_exts(b@, l0 as int, l1 as int, None),
 {
+    let ghost mut work: nat = 0;
     let mut i = l0;
     let mut acc: Option<bool> = None;
     while i < l1
         invariant
             i <= l1 <= b@.len(),
+            l0 <= i,
+            work <= 138 * (i - l0),
             spec_exts(b@, l0 as int, l1 as int, None) == spec_exts(b@, i as int, l1 as int, acc),
         decreases l1 - i,
     {
         proof {
             reveal_with_fuel(spec_exts, 2);
         }
-        let Some((n, k)) = ext(b, i) else { return None };
+        let (x, Ghost(w)) = ext(b, i);
+        proof {
+            work = work + 1 + w;
+        }
+        let Some((n, k)) = x else { return (None, Ghost(work)) };
         if n > l1 {
-            return None;
+            return (None, Ghost(work));
         }
         match k {
             None => {},
             Some(d) => {
                 if acc.is_some() {
-                    return None;
+                    return (None, Ghost(work));
                 }
                 acc = Some(d);
             },
         }
         i = n;
     }
-    Some(acc)
+    (Some(acc), Ghost(work))
 }
 
 /// `spec_exts_field`.
-fn exts_field(b: &[u8], i: usize, t1: usize, v3: bool) -> (r: Option<Option<bool>>)
+fn exts_field(b: &[u8], i: usize, t1: usize, v3: bool) -> (r: (Option<Option<bool>>, Ghost<nat>))
     requires
         t1 <= b@.len(),
     ensures
-        r == spec_exts_field(b@, i as int, t1 as int, v3),
+        r.1@ <= 138 * b@.len(),
+        r.0 == spec_exts_field(b@, i as int, t1 as int, v3),
 {
     if i == t1 {
-        return Some(None);
+        return (Some(None), Ghost(0));
     }
-    let Some((x0, x1)) = ex(b, i, 0xa3) else { return None };
+    let Some((x0, x1)) = ex(b, i, 0xa3) else { return (None, Ghost(0)) };
     if x1 != t1 || !v3 {
-        return None;
+        return (None, Ghost(0));
     }
-    let Some((l0, l1)) = ex(b, x0, 0x30) else { return None };
+    let Some((l0, l1)) = ex(b, x0, 0x30) else { return (None, Ghost(0)) };
     if l1 == x1 && l0 < l1 {
         exts(b, l0, l1)
     } else {
-        None
+        (None, Ghost(0))
     }
 }
 
@@ -1182,12 +1378,16 @@ pub open spec fn cert_wf(c: CertR, len: int) -> bool {
 }
 
 /// `spec_tbs_rest`.
-fn tbs_rest(b: &[u8], i: usize, t1: usize, a0: usize, a1: usize, v3: bool, sig: SigAlg) -> (r: Option<CertInfo>)
+fn tbs_rest(b: &[u8], i: usize, t1: usize, a0: usize, a1: usize, v3: bool, sig: SigAlg) -> (r: (
+    Option<CertInfo>,
+    Ghost<nat>,
+))
     requires
         t1 <= b@.len(),
         a0 <= a1 <= b@.len(),
     ensures
-        match r {
+        r.1@ <= 139 * b@.len() + 149,
+        match r.0 {
             None => spec_tbs_rest(b@, i as int, t1 as int, a0 as int, a1 as int, v3, sig) is None,
             Some(c) => spec_tbs_rest(b@, i as int, t1 as int, a0 as int, a1 as int, v3, sig) == Some(c@) && cert_wf(
                 c@,
@@ -1195,45 +1395,61 @@ fn tbs_rest(b: &[u8], i: usize, t1: usize, a0: usize, a1: usize, v3: bool, sig: 
             ),
         },
 {
-    let Some((_, p2)) = ex(b, i, 0x02) else { return None };
-    let Some((_, _, p3)) = algid(b, p2) else { return None };
-    if !range_eq(b, p2, p3, a0, a1) {
-        return None;
+    let ghost mut work: nat = 0;
+    let Some((_, p2)) = ex(b, i, 0x02) else { return (None, Ghost(work)) };
+    let Some((_, _, p3)) = algid(b, p2) else { return (None, Ghost(work)) };
+    let (same, Ghost(w0)) = range_eq(b, p2, p3, a0, a1);
+    proof {
+        work = work + w0;
     }
-    let Some((_, p4)) = ex(b, p3, 0x30) else { return None };
-    let Some((_, p5)) = ex(b, p4, 0x30) else { return None };
-    let Some((_, p6)) = ex(b, p5, 0x30) else { return None };
-    let Some((k, p7)) = spki(b, p6) else { return None };
+    if !same {
+        return (None, Ghost(work));
+    }
+    let Some((_, p4)) = ex(b, p3, 0x30) else { return (None, Ghost(work)) };
+    let Some((_, p5)) = ex(b, p4, 0x30) else { return (None, Ghost(work)) };
+    let Some((_, p6)) = ex(b, p5, 0x30) else { return (None, Ghost(work)) };
+    let (sk, Ghost(w1)) = spki(b, p6);
+    proof {
+        work = work + w1;
+    }
+    let Some((k, p7)) = sk else { return (None, Ghost(work)) };
     let p8 = skip_opt(b, p7, 0x81);
     let p9 = skip_opt(b, p8, 0x82);
-    let Some(ds) = exts_field(b, p9, t1, v3) else { return None };
-    Some(
-        CertInfo { v3, issuer_s: p3, issuer_e: p4, subject_s: p5, subject_e: p6, spki: k, ds, sig },
+    let (x, Ghost(w2)) = exts_field(b, p9, t1, v3);
+    proof {
+        work = work + w2;
+    }
+    let Some(ds) = x else { return (None, Ghost(work)) };
+    (
+        Some(CertInfo { v3, issuer_s: p3, issuer_e: p4, subject_s: p5, subject_e: p6, spki: k, ds, sig }),
+        Ghost(work),
     )
 }
 
-/// The certificate `b` (RFC 5280 §4.1): its fields as ranges into `b`.
-pub fn cert(b: &[u8]) -> (r: Option<CertInfo>)
+/// The certificate `b` (RFC 5280 §4.1): its fields as ranges into `b`, and the work, linear in `b`'s length.
+pub fn cert(b: &[u8]) -> (r: (Option<CertInfo>, Ghost<nat>))
     ensures
-        match r {
+        r.1@ <= 139 * b@.len() + 703,
+        match r.0 {
             None => spec_cert_r(b@) is None && spec_cert(b@) is None,
             Some(c) => spec_cert_r(b@) == Some(c@) && spec_cert(b@) == Some(c@.info(b@)) && cert_wf(c@, b@.len() as int),
         },
 {
     reveal(spec_cert);
-    let Some((s, e)) = ex(b, 0, 0x30) else { return None };
+    let Some((s, e)) = ex(b, 0, 0x30) else { return (None, Ghost(0)) };
     if e != b.len() {
-        return None;
+        return (None, Ghost(0));
     }
-    let Some((t0, t1)) = ex(b, s, 0x30) else { return None };
-    let Some((os, oe, ae)) = algid(b, t1) else { return None };
-    let Some((k0, k1)) = ex(b, ae, 0x03) else { return None };
+    let Some((t0, t1)) = ex(b, s, 0x30) else { return (None, Ghost(0)) };
+    let Some((os, oe, ae)) = algid(b, t1) else { return (None, Ghost(0)) };
+    let Some((k0, k1)) = ex(b, ae, 0x03) else { return (None, Ghost(0)) };
     if k1 != e || k0 >= k1 {
-        return None;
+        return (None, Ghost(0));
     }
-    let Some((v3, p1)) = version(b, t0) else { return None };
-    let sig = sigalg(b, os, oe, ae);
-    tbs_rest(b, p1, t1, t1, ae, v3, sig)
+    let Some((v3, p1)) = version(b, t0) else { return (None, Ghost(0)) };
+    let (sig, Ghost(w0)) = sigalg(b, os, oe, ae);
+    let (c, Ghost(w1)) = tbs_rest(b, p1, t1, t1, ae, v3, sig);
+    (c, Ghost(w0 + w1))
 }
 
 } // verus!
@@ -1283,14 +1499,14 @@ mod tests {
 
     #[test]
     fn test_cert_parses() {
-        let c = cert(&CERT).unwrap();
+        let c = cert(&CERT).0.unwrap();
         assert!(c.v3);
         assert!(matches!(c.sig, SigAlg::EcdsaSha256));
         assert!(matches!(c.spki, Spki::P256 { s, e } if e - s == 65 && CERT[s] == 4));
         assert_eq!(c.issuer_e - c.issuer_s, c.subject_e - c.subject_s);
         let mut bad = CERT.to_vec();
         bad.push(0);
-        assert!(cert(&bad).is_none());
-        assert!(cert(&CERT[..400]).is_none());
+        assert!(cert(&bad).0.is_none());
+        assert!(cert(&CERT[..400]).0.is_none());
     }
 }

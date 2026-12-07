@@ -489,7 +489,7 @@ fn label_is(b: &Vec<u8>, l: &[u8]) -> (r: bool)
     ensures
         r == (b@ == l@),
 {
-    let r = bytes_eq(b.as_slice(), 0, b.len(), l);
+    let r = bytes_eq(b.as_slice(), 0, b.len(), l).0;
     proof {
         assert(b@.subrange(0, b@.len() as int) =~= b@);
     }
@@ -540,7 +540,7 @@ pub fn listen(argv: &[Vec<u8>]) -> (r: Option<Addr>)
             Some(a) => spec_listen(argv@.map_values(|v: Vec<u8>| v@), a),
         },
 {
-    match args(argv) {
+    match args(argv).0 {
         None => None,
         Some(a) => listen_x(argv, &a),
     }
@@ -557,7 +557,7 @@ fn listen_x(argv: &[Vec<u8>], a: &Args) -> (r: Option<Addr>)
             proof {
                 assert(argv@.map_values(|v: Vec<u8>| v@)[i as int] == argv@[i as int]@);
             }
-            addr(argv[i].as_slice())
+            addr(argv[i].as_slice()).0
         } else {
             None
         },
@@ -661,7 +661,7 @@ pub fn key_x(kd: &[u8], kc: &Option<Vec<u8>>) -> (r: Result<(SigningKey, PubKey)
         },
 {
     reveal(spec_key);
-    match pkcs8(kd) {
+    match pkcs8(kd).0 {
         None => Err(LoadErr::KeyFormat),
         Some(KeyDer::Other) => Err(LoadErr::KeyAlgorithm),
         Some(KeyDer::P256 { d }) => {
@@ -678,7 +678,7 @@ pub fn key_x(kd: &[u8], kc: &Option<Vec<u8>>) -> (r: Result<(SigningKey, PubKey)
                 None => return Err(LoadErr::KeyFile),
                 Some(c) => c,
             };
-            let kcert = match key_cert(c.as_slice()) {
+            let kcert = match key_cert(c.as_slice()).0 {
                 None => return Err(LoadErr::RsaPrimality),
                 Some(x) => x,
             };
@@ -733,7 +733,7 @@ fn parse_all(chain: &Vec<Vec<u8>>) -> (r: Option<Vec<CertInfo>>)
         proof {
             assert(cd[i as int] == chain@[i as int]@);
         }
-        match cert(chain[i].as_slice()) {
+        match cert(chain[i].as_slice()).0 {
             None => {
                 proof {
                     reveal(all_parse);
@@ -764,13 +764,13 @@ fn holds(b: &[u8], k: &Spki, pk: &PubKey) -> (r: bool)
         r == (k@.spki(b@) == pk@),
 {
     match (k, pk) {
-        (Spki::P256 { s, e }, PubKey::P256(q)) => bytes_eq(b, *s, *e, q),
-        (Spki::Rsa { ns, ne, es, ee }, PubKey::Rsa(n, x)) => bytes_eq(b, *ns, *ne, n.as_slice()) && bytes_eq(
+        (Spki::P256 { s, e }, PubKey::P256(q)) => bytes_eq(b, *s, *e, q).0,
+        (Spki::Rsa { ns, ne, es, ee }, PubKey::Rsa(n, x)) => bytes_eq(b, *ns, *ne, n.as_slice()).0 && bytes_eq(
             b,
             *es,
             *ee,
             x.as_slice(),
-        ),
+        ).0,
         _ => false,
     }
 }
@@ -910,7 +910,7 @@ fn schemes_x(chain: &Vec<Vec<u8>>, v: &Vec<CertInfo>) -> (r: Option<Vec<u16>>)
         assert(cert_wf(v@[last as int]@, chain@[last as int]@.len() as int));
         assert(c.last() == c[last as int]);
     }
-    let m = if range_eq(chain[last].as_slice(), l.issuer_s, l.issuer_e, l.subject_s, l.subject_e) {
+    let m = if range_eq(chain[last].as_slice(), l.issuer_s, l.issuer_e, l.subject_s, l.subject_e).0 {
         last
     } else {
         v.len()
@@ -1015,7 +1015,7 @@ pub fn load(argv: &[Vec<u8>], files: &[Vec<u8>]) -> (r: Result<Loaded, LoadErr>)
 {
     let ghost sa = argv@.map_values(|v: Vec<u8>| v@);
     let ghost sf = files@.map_values(|v: Vec<u8>| v@);
-    let a = match args(argv) {
+    let a = match args(argv).0 {
         None => return Err(LoadErr::Usage),
         Some(a) => a,
     };
@@ -1159,8 +1159,8 @@ mod tests {
         assert!(!prime_listed(&ns, &[5]));
         // RSA_KEY's integers are the loader's
         let (kd, kc) = keyfile_x(RSA_KEY).unwrap();
-        let kcert = key_cert(kc.as_ref().unwrap()).unwrap();
-        let Some(KeyDer::Rsa { n, e, d, p, q }) = pkcs8(&kd) else { panic!("not an RSA key") };
+        let kcert = key_cert(kc.as_ref().unwrap()).0.unwrap();
+        let Some(KeyDer::Rsa { n, e, d, p, q }) = pkcs8(&kd).0 else { panic!("not an RSA key") };
         assert_eq!((n.clone(), e.clone(), d.clone(), p.clone(), q.clone()), (unhex(RSA_N), unhex(RSA_E), unhex(RSA_D), unhex(RSA_P), unhex(RSA_Q)));
         assert_eq!((kcert.kp.clone(), kcert.kq.clone()), (unhex(RSA_KP), unhex(RSA_KQ)));
         assert!(rsa_arith_ok(&n, &e, &d, &p, &q, &kcert.kp, &kcert.kq));
@@ -1171,18 +1171,18 @@ mod tests {
         assert!(!rsa_arith_ok(&n, &e, &d2, &p, &q, &kcert.kp, &kcert.kq));
         // the shape pass (SH-LOAD): an INTEGER 00 85 keeps 00's class and 85's top bit; a toy certificate (kp 5, kq 6,
         // the node 3 with witness 2 and the factor 2^1, cofactor 1) keeps its headers and each content octet's class
-        assert_eq!(der_shape(&unhex("300402020085")), unhex("300402020080"));
+        assert_eq!(der_shape(&unhex("300402020085")).0, unhex("300402020080"));
         let kc_der = unhex("301d02010502010630153013020103020102300b3009020102020101020101");
-        assert_eq!(der_shape(&kc_der), unhex("301d02010102010130153013020101020101300b3009020101020101020101"));
+        assert_eq!(der_shape(&kc_der).0, unhex("301d02010102010130153013020101020101300b3009020101020101020101"));
         // the fills: copies at the layout's ranges, the ECPrivateKey's version bit
-        assert!(matches!(pkcs8_fill(&Lay8::Other, &[0]), (true, KeyDer::Other)));
+        assert!(matches!(pkcs8_fill(&Lay8::Other, &[0]), (true, KeyDer::Other, _)));
         let mut ec: Vec<u8> = [vec![1u8], (0u8..32).collect()].concat();
-        let (ok, k) = pkcs8_fill(&Lay8::P256 { v: 0, d: 1 }, &ec);
+        let (ok, k, _) = pkcs8_fill(&Lay8::P256 { v: 0, d: 1 }, &ec);
         assert!(ok && matches!(k, KeyDer::P256 { d } if d.to_vec() == (0u8..32).collect::<Vec<u8>>()));
         ec[0] = 2;
         assert!(!pkcs8_fill(&Lay8::P256 { v: 0, d: 1 }, &ec).0);
         let r = [(0, 1), (1, 2), (2, 3), (3, 4), (4, 5)];
-        let (ok, k) = pkcs8_fill(&Lay8::Rsa { r }, &[1, 2, 3, 4, 5]);
+        let (ok, k, _) = pkcs8_fill(&Lay8::Rsa { r }, &[1, 2, 3, 4, 5]);
         assert!(ok && matches!(&k, KeyDer::Rsa { n, e, d, p, q } if [n, e, d, p, q] == [&vec![1], &vec![2], &vec![3], &vec![4], &vec![5]]));
         let l = KcLay {
             kp: (4, 5),
@@ -1196,7 +1196,7 @@ mod tests {
         };
         let mut kn = [Node { q: vec![], a: vec![] }];
         let mut kf = [Factor { r: vec![], e: 0, c: vec![] }];
-        let (kp, kq) = key_cert_fill(&l, &kc_der, &mut kn, &mut kf);
+        let (kp, kq, _) = key_cert_fill(&l, &kc_der, &mut kn, &mut kf);
         assert_eq!((kp, kq), (vec![5], vec![6]));
         assert_eq!((kn[0].q.clone(), kn[0].a.clone()), (vec![3], vec![2]));
         assert_eq!((kf[0].r.clone(), kf[0].e, kf[0].c.clone()), (vec![2], 1, vec![1]));

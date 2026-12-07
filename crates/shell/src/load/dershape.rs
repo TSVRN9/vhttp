@@ -282,17 +282,20 @@ pub fn sel64(c: bool, a: u64, b: u64) -> (r: u64)
 /// The innermost open end, or `len` (a masked read of every slot).
 #[ct::secret(t)]
 #[ct::public(len)]
-fn tok_top(t: &Tok, len: u64) -> (r: u64)
+fn tok_top(t: &Tok, len: u64) -> (r: (u64, Ghost<nat>))
     requires
         t.depth <= 8,
     ensures
-        r as nat == top_end(t.st().ends, len as nat),
+        r.0 as nat == top_end(t.st().ends, len as nat),
+        r.1@ == 8,
 {
+    let ghost mut work: nat = 0;
     let mut acc: u64 = 0;
     let mut j: usize = 0;
     while j < 8
         invariant
             j <= 8,
+            work == j,
             t.depth <= 8,
             acc == (if 1 <= t.depth <= j {
                 t.ends[t.depth - 1]
@@ -301,6 +304,9 @@ fn tok_top(t: &Tok, len: u64) -> (r: u64)
             }),
         decreases 8 - j,
     {
+        proof {
+            work = work + 1;
+        }
         let hit = (j as u64) + 1 == t.depth;
         let m = mask64(hit);
         let x = t.ends[j];
@@ -313,7 +319,7 @@ fn tok_top(t: &Tok, len: u64) -> (r: u64)
         acc = acc | (x & m);
         j += 1;
     }
-    sel64(t.depth == 0, len, acc)
+    (sel64(t.depth == 0, len, acc), Ghost(work))
 }
 
 /// `iclass` and `cls` on the octet `x < 256` as a u64.
@@ -367,11 +373,12 @@ fn tok_out(t: &Tok, x: u64) -> (r: u64)
 
 /// Pushes `v` if `push`.
 #[ct::secret(t, push, v)]
-fn tok_push(t: &mut Tok, push: bool, v: u64)
+fn tok_push(t: &mut Tok, push: bool, v: u64) -> (w: Ghost<nat>)
     requires
         old(t).depth <= 8,
         push ==> old(t).depth < 8,
     ensures
+        w@ == 8,
         final(t).mode == old(t).mode && final(t).tag == old(t).tag && final(t).n == old(t).n && final(t).k == old(
             t,
         ).k && final(t).h0 == old(t).h0,
@@ -388,12 +395,14 @@ fn tok_push(t: &mut Tok, push: bool, v: u64)
         forall|j: int| 0 <= j < old(t).depth ==> final(t).ends[j] == old(t).ends[j],
         push ==> final(t).ends[old(t).depth as int] == v,
 {
+    let ghost mut work: nat = 0;
     let d = t.depth;
     let ghost e0 = t.ends;
     let mut j: usize = 0;
     while j < 8
         invariant
             j <= 8,
+            work == j,
             d == old(t).depth,
             d <= 8,
             push ==> d < 8,
@@ -407,6 +416,9 @@ fn tok_push(t: &mut Tok, push: bool, v: u64)
             }),
         decreases 8 - j,
     {
+        proof {
+            work = work + 1;
+        }
         let hit = push & ((j as u64) == d);
         let y = sel64(hit, v, t.ends[j]);
         t.ends[j] = y;
@@ -420,6 +432,7 @@ fn tok_push(t: &mut Tok, push: bool, v: u64)
             assert(t.st().ends =~= old(t).st().ends);
         }
     }
+    Ghost(work)
 }
 
 /// How many ends `pops` keeps.
@@ -482,10 +495,11 @@ pub proof fn lemma_pops(st: TSt, q: nat)
 /// Closes every open element ending at `q` (`pops`), scanning the slots from the top.
 #[ct::secret(t)]
 #[ct::public(q)]
-fn tok_pop(t: &mut Tok, q: u64)
+fn tok_pop(t: &mut Tok, q: u64) -> (w: Ghost<nat>)
     requires
         old(t).depth <= 8,
     ensures
+        w@ == 8,
         final(t).st() == pops(old(t).st(), q as nat),
         final(t).depth <= old(t).depth,
         final(t).ends == old(t).ends,
@@ -499,10 +513,12 @@ fn tok_pop(t: &mut Tok, q: u64)
         lemma_pd(s0, q as nat);
         lemma_pops(old(t).st(), q as nat);
     }
+    let ghost mut work: nat = 0;
     let mut j: usize = 8;
     while j > 0
         invariant
             j <= 8,
+            work == 8 - j,
             d0 == old(t).depth <= 8,
             s0 == old(t).st().ends,
             p0 == pd(s0, q as nat),
@@ -525,6 +541,9 @@ fn tok_pop(t: &mut Tok, q: u64)
             t.tag == old(t).tag && t.n == old(t).n && t.k == old(t).k && t.h0 == old(t).h0,
         decreases j,
     {
+        proof {
+            work = work + 1;
+        }
         j -= 1;
         let hit = ((j as u64) + 1 == t.depth) & (t.ends[j] == q);
         let ghost dj = t.depth as nat;
@@ -553,19 +572,21 @@ fn tok_pop(t: &mut Tok, q: u64)
     proof {
         assert(t.st().ends =~= s0.take(p0 as int));
     }
+    Ghost(work)
 }
 
 
 /// The state after the octet `x` at `p` (`adv`): every candidate computed, the mode's selected by masks.
 #[ct::secret(t, x)]
 #[ct::public(p, len)]
-fn tok_adv(t: &mut Tok, x: u64, p: u64, len: u64)
+fn tok_adv(t: &mut Tok, x: u64, p: u64, len: u64) -> (w: Ghost<nat>)
     requires
         old(t).inv(len as nat),
         x < 256,
         p < len,
         len <= MAX_DER,
     ensures
+        w@ == 16,
         final(t).inv(len as nat),
         final(t).st() == adv(old(t).st(), x as u8, p as nat, len as nat),
 {
@@ -588,7 +609,7 @@ fn tok_adv(t: &mut Tok, x: u64, p: u64, len: u64)
     let dep = t.depth;
     let dsc = (((t.tag & 0x20) != 0) | ((t.tag == 4) & (dep == 1))) & (dep < 8);
     let e = p + 1 + nn;
-    let top = tok_top(t, len);
+    let (top, Ghost(w0)) = tok_top(t, len);
     let ec = sel64(e < top, e, top);
     let push = ah & dsc;
     let con = ah & !dsc & (nn != 0);
@@ -617,7 +638,7 @@ fn tok_adv(t: &mut Tok, x: u64, p: u64, len: u64)
         lemma_bits(t.tag);
         assert(desc(st0.tag, st0.ends.len()) == dsc);
     }
-    tok_push(t, push, ec);
+    let Ghost(w1) = tok_push(t, push, ec);
     t.mode = nm;
     t.n = nnew;
     t.k = knew;
@@ -632,17 +653,21 @@ fn tok_adv(t: &mut Tok, x: u64, p: u64, len: u64)
         assert(t.st().ends == adv(st0, sx, p as nat, len as nat).ends);
         assert(t.st() == adv(st0, sx, p as nat, len as nat));
     }
+    Ghost(w0 + w1)
 }
 
 
-/// The shape of `b` (`spec_shape`): a CT root (secret `b`), one pass of fixed work per octet.
+/// The shape of `b` (`spec_shape`): a CT root (secret `b`), one pass of fixed work per octet: 25 units (the octet,
+/// `tok_adv`'s 16 and `tok_pop`'s 8).
 #[ct::secret(b)]
-pub fn der_shape(b: &[u8]) -> (sh: Vec<u8>)
+pub fn der_shape(b: &[u8]) -> (r: (Vec<u8>, Ghost<nat>))
     requires
         b@.len() <= MAX_DER,
     ensures
-        sh@ == spec_shape(b@),
+        r.0@ == spec_shape(b@),
+        r.1@ == 25 * b@.len(),
 {
+    let ghost mut work: nat = 0;
     let len = b.len() as u64;
     let mut t = Tok { mode: 0, tag: 0, n: 0, k: 0, h0: 0, depth: 0, ends: [0u64; 8] };
     let mut sh: Vec<u8> = Vec::with_capacity(b.len());
@@ -659,13 +684,17 @@ pub fn der_shape(b: &[u8]) -> (sh: Vec<u8>)
             t.inv(len as nat),
             t.st() == tstate(b@, i as nat),
             sh@ == spec_shape(b@).take(i as int),
+            work == 25 * i,
         decreases b@.len() - i,
     {
         let x = b[i] as u64;
         let o = tok_out(&t, x);
         sh.push(o as u8);
-        tok_adv(&mut t, x, i as u64, len);
-        tok_pop(&mut t, i as u64 + 1);
+        let Ghost(w0) = tok_adv(&mut t, x, i as u64, len);
+        let Ghost(w1) = tok_pop(&mut t, i as u64 + 1);
+        proof {
+            work = work + 1 + w0 + w1;
+        }
         proof {
             lemma_tstate_step(b@, i as nat);
             assert(sh@ =~= spec_shape(b@).take(i + 1));
@@ -675,7 +704,7 @@ pub fn der_shape(b: &[u8]) -> (sh: Vec<u8>)
     proof {
         assert(sh@ =~= spec_shape(b@));
     }
-    sh
+    (sh, Ghost(work))
 }
 
 

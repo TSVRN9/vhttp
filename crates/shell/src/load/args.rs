@@ -90,10 +90,11 @@ pub open spec fn spec_args(a: Seq<Seq<u8>>) -> Option<SpecArgs> {
     spec_args_from(a, 0, None, None, None)
 }
 
-/// `spec_args`.
-pub fn args(a: &[Vec<u8>]) -> (r: Option<Args>)
+/// `spec_args`, and the work: at most 12 units per argument (one per argument read, and each flag compare's octets).
+pub fn args(a: &[Vec<u8>]) -> (r: (Option<Args>, Ghost<nat>))
     ensures
-        match r {
+        r.1@ <= 12 * a@.len(),
+        match r.0 {
             None => spec_args(a@.map_values(|v: Vec<u8>| v@)) is None,
             Some(x) => spec_args(a@.map_values(|v: Vec<u8>| v@)) == Some(x@),
         },
@@ -104,9 +105,11 @@ pub fn args(a: &[Vec<u8>]) -> (r: Option<Args>)
     let mut key: Option<usize> = None;
     let mut addr: Option<usize> = None;
     let mut i: usize = 0;
+    let ghost mut work: nat = 0;
     while i < n
         invariant
             n == a@.len(),
+            work <= 12 * i,
             i <= n,
             sa == a@.map_values(|v: Vec<u8>| v@),
             spec_args_from(
@@ -127,30 +130,40 @@ pub fn args(a: &[Vec<u8>]) -> (r: Option<Args>)
             assert(kf@ =~= flag_key());
             assert(x@.subrange(0, x@.len() as int) =~= x@);
         }
-        if bytes_eq(x.as_slice(), 0, x.len(), &cf) {
+        let (is_cert, Ghost(w1)) = bytes_eq(x.as_slice(), 0, x.len(), &cf);
+        proof {
+            work = work + 1 + w1;
+        }
+        if is_cert {
             if cert.is_some() || i + 1 >= n {
-                return None;
+                return (None, Ghost(work));
             }
             cert = Some(i + 1);
             i += 2;
-        } else if bytes_eq(x.as_slice(), 0, x.len(), &kf) {
-            if key.is_some() || i + 1 >= n {
-                return None;
-            }
-            key = Some(i + 1);
-            i += 2;
-        } else if x.len() >= 2 && x[0] == 45 && x[1] == 45 {
-            return None;
-        } else if addr.is_some() {
-            return None;
         } else {
-            addr = Some(i);
-            i += 1;
+            let (is_key, Ghost(w2)) = bytes_eq(x.as_slice(), 0, x.len(), &kf);
+            proof {
+                work = work + w2;
+            }
+            if is_key {
+                if key.is_some() || i + 1 >= n {
+                    return (None, Ghost(work));
+                }
+                key = Some(i + 1);
+                i += 2;
+            } else if x.len() >= 2 && x[0] == 45 && x[1] == 45 {
+                return (None, Ghost(work));
+            } else if addr.is_some() {
+                return (None, Ghost(work));
+            } else {
+                addr = Some(i);
+                i += 1;
+            }
         }
     }
     match (cert, key) {
-        (Some(c), Some(k)) => Some(Args { cert: c, key: k, addr }),
-        _ => None,
+        (Some(c), Some(k)) => (Some(Args { cert: c, key: k, addr }), Ghost(work)),
+        _ => (None, Ghost(work)),
     }
 }
 
