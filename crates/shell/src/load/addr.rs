@@ -597,6 +597,41 @@ pub fn addr(s: &[u8]) -> (r: Option<Addr>)
     }
 }
 
+/// The IPv6 address `g` with port `p`, as `spec_addr_bytes` lays it out.
+fn v6_addr(g: &[u16; 8], p: u16) -> (r: Addr)
+    ensures
+        r == addr_with(seq![6u8] + spec_gbytes(gseq(*g, 8int)) + seq![(p / 256) as u8, (p % 256) as u8]),
+{
+    let (hi, lo) = ((p / 256) as u8, (p % 256) as u8);
+    let b: [u8; 19] = [
+        6,
+        (g[0] / 256) as u8,
+        (g[0] % 256) as u8,
+        (g[1] / 256) as u8,
+        (g[1] % 256) as u8,
+        (g[2] / 256) as u8,
+        (g[2] % 256) as u8,
+        (g[3] / 256) as u8,
+        (g[3] % 256) as u8,
+        (g[4] / 256) as u8,
+        (g[4] % 256) as u8,
+        (g[5] / 256) as u8,
+        (g[5] % 256) as u8,
+        (g[6] / 256) as u8,
+        (g[6] % 256) as u8,
+        (g[7] / 256) as u8,
+        (g[7] % 256) as u8,
+        hi,
+        lo,
+    ];
+    proof {
+        let q = seq![6u8] + spec_gbytes(gseq(*g, 8int)) + seq![(p / 256) as u8, (p % 256) as u8];
+        assert(b@ =~= q);
+        lemma_addr_with(b, q);
+    }
+    Addr { b }
+}
+
 /// `spec_addr`'s bracketed IPv6 branch.
 fn addr6(s: &[u8]) -> (r: Option<Addr>)
     requires
@@ -618,34 +653,7 @@ fn addr6(s: &[u8]) -> (r: Option<Addr>)
         let (Some(g), Some(p)) = (v6(s, 1, k), port(s, k + 2, n)) else {
             return None;
         };
-        let (hi, lo) = ((p / 256) as u8, (p % 256) as u8);
-        let b: [u8; 19] = [
-            6,
-            (g[0] / 256) as u8,
-            (g[0] % 256) as u8,
-            (g[1] / 256) as u8,
-            (g[1] % 256) as u8,
-            (g[2] / 256) as u8,
-            (g[2] % 256) as u8,
-            (g[3] / 256) as u8,
-            (g[3] % 256) as u8,
-            (g[4] / 256) as u8,
-            (g[4] % 256) as u8,
-            (g[5] / 256) as u8,
-            (g[5] % 256) as u8,
-            (g[6] / 256) as u8,
-            (g[6] % 256) as u8,
-            (g[7] / 256) as u8,
-            (g[7] % 256) as u8,
-            hi,
-            lo,
-        ];
-        proof {
-            let q = seq![6u8] + spec_gbytes(gseq(g, 8int)) + seq![(p / 256) as u8, (p % 256) as u8];
-            assert(b@ =~= q);
-            lemma_addr_with(b, q);
-        }
-        Some(Addr { b })
+        Some(v6_addr(&g, p))
     }
 }
 

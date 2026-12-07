@@ -78,7 +78,8 @@ pub enum LoadErr {
     /// A non-anchor certificate's signature algorithm has no TLS 1.3 SignatureScheme (RFC 8446 §4.2.3,
     /// §4.4.2.2), so `chain_schemes` could not name it.
     CertSignature,
-    /// The chain does not fit a Certificate message (RFC 8446 §4.4.2: entries of at most 2^24 - 1 octets).
+    /// The chain does not fit a Certificate message (RFC 8446 §4.4.2: entries of at most 2^24 - 1 octets), or exceeds
+    /// the server's configuration limits (`tls::config`: `MAX_CERT_CHAIN` octets of entries, `MAX_SCHEMES` schemes).
     ChainSize,
 }
 
@@ -322,12 +323,14 @@ pub open spec fn spec_load(args: Seq<Seq<u8>>, files: Seq<Seq<u8>>) -> Result<Sp
                             Err(e) => Err(e),
                             Ok((key, pk)) => match spec_chain(chain, pk) {
                                 Err(e) => Err(e),
-                                Ok(cs) => Ok(
-                                    SpecLoad {
-                                        chains: seq![SpecCertChain { der: chain, chain_schemes: cs, key }],
-                                        listen,
-                                    },
-                                ),
+                                Ok(cs) => {
+                                    let cfg = seq![SpecCertChain { der: chain, chain_schemes: cs, key }];
+                                    if !chain_capped(chain) || n_schemes(cfg) > MAX_SCHEMES {
+                                        Err(LoadErr::ChainSize)
+                                    } else {
+                                        Ok(SpecLoad { chains: cfg, listen })
+                                    }
+                                },
                             },
                         },
                     },
@@ -823,8 +826,12 @@ proof fn lemma_break_order(chain: Seq<Vec<u8>>, v: Seq<CertInfo>, j: int)
     ensures
         !order_ok(cinfo(chain, v)),
 {
-    reveal(order_ok);
     lemma_link(chain, v, j);
+    let c = cinfo(chain, v);
+    if order_ok(c) {
+        reveal(order_ok);
+        assert(c[j].issuer == c[j + 1].subject);
+    }
 }
 
 /// `order_ok` of the parsed chain.
@@ -1036,7 +1043,7 @@ pub fn load(argv: &[Vec<u8>], files: &[Vec<u8>]) -> (r: Result<Loaded, LoadErr>)
     match build_config(v) {
         None => {
             proof {
-                assert(false);
+                assert(v.deep_view() =~= seq![ccv]);
             }
             Err(LoadErr::ChainSize)
         },
