@@ -1057,7 +1057,11 @@ impl RecSpaces {
         }
     }
 
-    /// D7: space `k`'s PTO fired (`others[j]`: space `j` owes a probe too). RFC 9002 §6.2: no record changes.
+    //= https://www.rfc-editor.org/rfc/rfc9002#section-6.2
+    //# A PTO timer expiration event does not indicate packet loss and MUST
+    //# NOT cause prior unacknowledged packets to be marked as lost.
+    /// D7: space `k`'s PTO fired (`others[j]`: space `j` owes a probe too): the backoff doubles and probes are owed
+    /// (§6.2.1, §6.2.4); no record changes, so the call has no term per record in flight.
     pub fn on_pto_fired_b(&mut self, k: PacketKind, others: [bool; 3], Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
