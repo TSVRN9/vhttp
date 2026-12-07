@@ -13,6 +13,7 @@ pub mod der;
 pub mod dershape;
 pub mod fixw;
 pub mod pem;
+pub mod pemshape;
 pub mod pkcs8;
 pub mod pratt;
 pub mod rsakey;
@@ -572,7 +573,8 @@ fn certs_x(f: &[u8]) -> (r: Option<Vec<Vec<u8>>>)
         },
 {
     reveal(spec_certs);
-    let bs = match pem(f) {
+    let (bs, Ghost(_c)) = pem(f);
+    let bs = match bs {
         None => return None,
         Some(bs) => bs,
     };
@@ -624,7 +626,8 @@ fn keyfile_x(f: &[u8]) -> (r: Option<(Vec<u8>, Option<Vec<u8>>)>)
         },
 {
     reveal(spec_keyfile);
-    let bs = match pem(f) {
+    let (bs, Ghost(_c)) = pem(f);
+    let bs = match bs {
         None => return None,
         Some(bs) => bs,
     };
@@ -1114,7 +1117,9 @@ pub proof fn lemma_allowed_chain_err_rejects()
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::load::b64::{b64_dec, b64_pads};
     use crate::load::dershape::der_shape;
+    use crate::load::pemshape::pem_shape;
 
     const CERT: &[u8] = include_bytes!("../../../server/tests/data/cert.pem");
     const KEY: &[u8] = include_bytes!("../../../server/tests/data/key.pem");
@@ -1203,6 +1208,18 @@ mod tests {
         assert_eq!((kp, kq), (vec![5], vec![6]));
         assert_eq!((kn[0].q.clone(), kn[0].a.clone()), (vec![3], vec![2]));
         assert_eq!((kf[0].r.clone(), kf[0].e, kf[0].c.clone()), (vec![2], 1, vec![1]));
+        // the PEM decode (SH-COST-PEM): the shape of a BEGIN line (CRLF), a text line and a dash line after a tab; the
+        // text at two ranges; the pad counts; the decode of QQ== and QR== (a nonzero pad bit) and QUJD
+        let (sh, _) = pem_shape(b"-----BEGIN K-----\r\n Qx+/=-\n\t-x\n");
+        assert_eq!(sh, b"-----BEGIN K-----\r\n AAAA=\0\n\t-x\n".to_vec());
+        assert_eq!(pem_text(b"ABCDEFGH", &[(1, 3), (5, 8)]).0, b"BCFGH".to_vec());
+        assert_eq!((b64_pads(b"QQ=="), b64_pads(b"QUI="), b64_pads(b"QUJD")), (2, 1, 0));
+        let (ok, d, _) = b64_dec(b"QQ==", 2);
+        assert!(ok && d == vec![0x41]);
+        let (ok, d, _) = b64_dec(b"QR==", 2);
+        assert!(!ok && d == vec![0x41]);
+        let (ok, d, _) = b64_dec(b"QUJD", 0);
+        assert!(ok && d == b"ABC".to_vec());
     }
 
     #[test]

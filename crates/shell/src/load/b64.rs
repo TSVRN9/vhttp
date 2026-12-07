@@ -1,6 +1,7 @@
 //! RFC 4648 §4 base64, strict: the standard alphabet; a length that is a multiple of 4 (§4: the data is padded to a
 //! multiple of four characters); `=` only at the end of the last group, one or two of them (§3.2); the pad bits of the
 //! last group zero (§3.5, the canonical form). The empty input decodes to the empty string. Total and O(d).
+use crate::load::dershape::sel64;
 use vstd::prelude::*;
 
 verus! {
@@ -101,108 +102,391 @@ pub fn val(c: u8) -> (r: Option<u8>)
     }
 }
 
-/// `spec_full` of the groups' values.
-fn full(v0: u8, v1: u8, v2: u8, v3: u8) -> (r: (u8, u8, u8))
+/// `spec_val`, or 0 for a character outside the alphabet (`=` among them).
+pub open spec fn spec_vz(c: u8) -> int {
+    match spec_val(c) {
+        Some(v) => v,
+        None => 0,
+    }
+}
+
+/// The `=` count the last group of `s` declares (§3.2, §4): 2 for `xx==`, 1 for `xxx=`, else 0.
+pub open spec fn spec_np(s: Seq<u8>) -> nat {
+    if s.len() < 4 || s[s.len() - 1] != 61 {
+        0
+    } else if s[s.len() - 2] == 61 {
+        2
+    } else {
+        1
+    }
+}
+
+/// A group `c0 c1 c2 c3` with `np` pads is well formed: the alphabet before the pads, `=` at them, and the bits the
+/// final quantum does not use zero (§3.5).
+pub open spec fn spec_qok(c0: u8, c1: u8, c2: u8, c3: u8, np: nat) -> bool {
+    &&& spec_val(c0) is Some
+    &&& spec_val(c1) is Some
+    &&& if np >= 2 {
+        c2 == 61
+    } else {
+        spec_val(c2) is Some
+    }
+    &&& if np >= 1 {
+        c3 == 61
+    } else {
+        spec_val(c3) is Some
+    }
+    &&& np == 1 ==> spec_vz(c2) % 4 == 0
+    &&& np == 2 ==> spec_vz(c1) % 16 == 0
+}
+
+/// The pads of group `g`: `np` for the last group, none before it.
+pub open spec fn spec_gnp(s: Seq<u8>, g: int, np: nat) -> nat {
+    if 4 * g + 4 == s.len() {
+        np
+    } else {
+        0
+    }
+}
+
+/// Groups `0..n` of `s` are well formed, the last with `np` pads.
+pub open spec fn spec_ok_upto(s: Seq<u8>, n: int, np: nat) -> bool {
+    forall|g: int|
+        0 <= g < n ==> #[trigger] spec_qok(s[4 * g], s[4 * g + 1], s[4 * g + 2], s[4 * g + 3], spec_gnp(s, g, np))
+}
+
+/// The octets of groups `0..g`, three a group, each character's value or 0 (`spec_vz`).
+pub open spec fn spec_dec(s: Seq<u8>, g: int) -> Seq<u8>
+    decreases g,
+{
+    if g <= 0 {
+        Seq::empty()
+    } else {
+        spec_dec(s, (g - 1) as int) + spec_full(
+            spec_vz(s[4 * g - 4]),
+            spec_vz(s[4 * g - 3]),
+            spec_vz(s[4 * g - 2]),
+            spec_vz(s[4 * g - 1]),
+        )
+    }
+}
+
+proof fn lemma_dec_len(s: Seq<u8>, g: int)
     requires
-        v0 < 64 && v1 < 64 && v2 < 64 && v3 < 64,
+        g >= 0,
     ensures
-        spec_full(v0 as int, v1 as int, v2 as int, v3 as int) == seq![r.0, r.1, r.2],
+        spec_dec(s, g).len() == 3 * g,
+    decreases g,
 {
-    (v0 * 4 + v1 / 16, v1 % 16 * 16 + v2 / 4, v2 % 4 * 64 + v3)
+    if g > 0 {
+        lemma_dec_len(s, (g - 1) as int);
+    }
 }
 
-/// `spec_last`: the octets and how many are used.
-fn last(c0: u8, c1: u8, c2: u8, c3: u8) -> (r: Option<(u8, u8, u8, usize)>)
+/// `spec_b64_from` at a group boundary `i` after the octets of the groups before it.
+proof fn lemma_from(s: Seq<u8>, i: int)
+    requires
+        s.len() % 4 == 0,
+        0 <= i < s.len(),
+        i % 4 == 0,
     ensures
-        match r {
-            None => spec_last(c0, c1, c2, c3) is None,
-            Some((x, y, z, n)) => 1 <= n <= 3 && spec_last(c0, c1, c2, c3) == Some(seq![x, y, z].take(n as int)),
-        },
+        spec_b64_from(s, i, spec_dec(s, (i / 4) as int)) == (if spec_ok_upto(s, (s.len() / 4) as int, spec_np(s)) {
+            Some(spec_dec(s, (s.len() / 4) as int).take(s.len() / 4 * 3 - spec_np(s)))
+        } else {
+            None::<Seq<u8>>
+        }) || !spec_ok_upto(s, (i / 4) as int, spec_np(s)),
+    decreases s.len() - i,
 {
-    let (Some(v0), Some(v1)) = (val(c0), val(c1)) else {
-        return None;
-    };
-    if c2 == 61 {
-        if c3 != 61 || v1 % 16 != 0 {
-            return None;
-        }
-        let (x, y, z) = full(v0, v1, 0, 0);
-        return Some((x, y, z, 1));
+    let n: int = (s.len() / 4) as int;
+    let np = spec_np(s);
+    let g: int = i / 4;
+    let ok = spec_ok_upto(s, (n) as int, np);
+    if !spec_ok_upto(s, g, np) {
+        return;
     }
-    let Some(v2) = val(c2) else {
-        return None;
-    };
-    if c3 == 61 {
-        if v2 % 4 != 0 {
-            return None;
+    assert(spec_gnp(s, g, np) == if i + 4 == s.len() { np } else { 0 });
+    if i + 4 < s.len() {
+        let q = spec_qok(s[4 * g], s[4 * g + 1], s[4 * g + 2], s[4 * g + 3], spec_gnp(s, g, np));
+        assert(4 * g == i && 4 * (g + 1) == i + 4);
+        assert(spec_dec(s, (g + 1) as int) == spec_dec(s, g) + spec_full(
+            spec_vz(s[i]),
+            spec_vz(s[i + 1]),
+            spec_vz(s[i + 2]),
+            spec_vz(s[i + 3]),
+        ));
+        if q {
+            assert(spec_ok_upto(s, (g + 1) as int, np)) by {
+                assert forall|h: int| 0 <= h < g + 1 implies #[trigger] spec_qok(
+                    s[4 * h],
+                    s[4 * h + 1],
+                    s[4 * h + 2],
+                    s[4 * h + 3],
+                    spec_gnp(s, h, np),
+                ) by {
+                    if h < g {
+                    }
+                }
+            }
+            lemma_from(s, i + 4);
+            assert((i + 4) / 4 == g + 1);
+        } else {
+            assert(!ok);
         }
-        let (x, y, z) = full(v0, v1, v2, 0);
-        return Some((x, y, z, 2));
+    } else {
+        assert(g == n - 1);
+        lemma_dec_len(s, g);
+        let (c0, c1, c2, c3) = (s[i], s[i + 1], s[i + 2], s[i + 3]);
+        assert(spec_dec(s, (n) as int) == spec_dec(s, g) + spec_full(spec_vz(c0), spec_vz(c1), spec_vz(c2), spec_vz(c3)));
+        let f = spec_full(spec_vz(c0), spec_vz(c1), spec_vz(c2), spec_vz(c3));
+        assert(spec_dec(s, (n) as int).take(n * 3 - np) =~= spec_dec(s, g) + f.take(3 - np));
+        assert(ok == spec_qok(c0, c1, c2, c3, np)) by {
+            if spec_qok(c0, c1, c2, c3, np) {
+                assert forall|h: int| 0 <= h < n implies #[trigger] spec_qok(
+                    s[4 * h],
+                    s[4 * h + 1],
+                    s[4 * h + 2],
+                    s[4 * h + 3],
+                    spec_gnp(s, h, np),
+                ) by {
+                    if h < g {
+                    }
+                }
+            }
+        }
+        if spec_val(c3) is Some {
+            assert(np == 0);
+        } else if spec_val(c2) is Some {
+            if c3 == 61 {
+                assert(np == 1);
+                assert(spec_full(spec_vz(c0), spec_vz(c1), spec_vz(c2), 0) == f);
+            }
+        } else if c2 == 61 && c3 == 61 {
+            assert(np == 2);
+            assert(spec_full(spec_vz(c0), spec_vz(c1), 0, 0) == f);
+        }
     }
-    let Some(v3) = val(c3) else {
-        return None;
-    };
-    let (x, y, z) = full(v0, v1, v2, v3);
-    Some((x, y, z, 3))
 }
 
-/// `spec_b64`.
-pub fn b64(s: &[u8]) -> (r: Option<Vec<u8>>)
+/// `spec_b64` as the fixed-length decode and the groups' check (what `b64_dec` computes).
+pub proof fn lemma_b64_ok(s: Seq<u8>)
+    requires
+        s.len() % 4 == 0,
     ensures
-        match r {
-            None => spec_b64(s@) is None,
-            Some(v) => spec_b64(s@) == Some(v@),
-        },
+        spec_b64(s) == (if spec_ok_upto(s, (s.len() / 4) as int, spec_np(s)) {
+            Some(spec_dec(s, (s.len() / 4) as int).take(s.len() / 4 * 3 - spec_np(s)))
+        } else {
+            None::<Seq<u8>>
+        }),
 {
+    if s.len() == 0 {
+        assert(spec_dec(s, (0) as int).take(0) =~= Seq::<u8>::empty());
+    } else {
+        lemma_from(s, 0);
+        assert(spec_dec(s, (0) as int) =~= Seq::<u8>::empty());
+    }
+}
+
+/// The 6-bit value of `c` (0 outside the alphabet) and whether it is in the alphabet: masked range checks, no branch on
+/// `c` (BoringSSL's constant-time base64 decoder, `constant_time_in_range` per range).
+#[ct::secret(c)]
+pub fn val_ct(c: u64) -> (r: (u64, bool))
+    requires
+        c < 256,
+    ensures
+        r.1 == (spec_val(c as u8) is Some),
+        r.0 as int == spec_vz(c as u8),
+        r.0 < 64,
+{
+    let up = (c >= 65) & (c <= 90);
+    let lo = (c >= 97) & (c <= 122);
+    let dg = (c >= 48) & (c <= 57);
+    let pl = c == 43;
+    let sl = c == 47;
+    let v = sel64(up, c.wrapping_sub(65), sel64(lo, c.wrapping_sub(71), sel64(dg, c + 4, sel64(pl, 62, sel64(sl, 63, 0)))));
+    (v, up | lo | dg | pl | sl)
+}
+
+/// One group: its three octets (`spec_full` of the values) and `spec_qok` with `np` pads (public).
+#[ct::secret(c0, c1, c2, c3)]
+#[ct::public(np)]
+fn quad(c0: u64, c1: u64, c2: u64, c3: u64, np: u64) -> (r: (u8, u8, u8, bool))
+    requires
+        c0 < 256 && c1 < 256 && c2 < 256 && c3 < 256,
+        np <= 2,
+    ensures
+        seq![r.0, r.1, r.2] == spec_full(spec_vz(c0 as u8), spec_vz(c1 as u8), spec_vz(c2 as u8), spec_vz(c3 as u8)),
+        r.3 == spec_qok(c0 as u8, c1 as u8, c2 as u8, c3 as u8, np as nat),
+{
+    let (v0, k0) = val_ct(c0);
+    let (v1, k1) = val_ct(c1);
+    let (v2, k2) = val_ct(c2);
+    let (v3, k3) = val_ct(c3);
+    let x = (v0 << 2u64) | (v1 >> 4u64);
+    let y = ((v1 & 15) << 4u64) | (v2 >> 2u64);
+    let z = ((v2 & 3) << 6u64) | v3;
+    proof {
+        assert(x == v0 * 4 + v1 / 16 && x < 256) by (bit_vector)
+            requires
+                v0 < 64 && v1 < 64 && x == (v0 << 2u64) | (v1 >> 4u64),
+        ;
+        assert(y == v1 % 16 * 16 + v2 / 4 && y < 256) by (bit_vector)
+            requires
+                v1 < 64 && v2 < 64 && y == ((v1 & 15) << 4u64) | (v2 >> 2u64),
+        ;
+        assert(z == v2 % 4 * 64 + v3 && z < 256) by (bit_vector)
+            requires
+                v2 < 64 && v3 < 64 && z == ((v2 & 3) << 6u64) | v3,
+        ;
+        assert((v2 & 3 == 0) == (v2 % 4 == 0)) by (bit_vector);
+        assert((v1 & 15 == 0) == (v1 % 16 == 0)) by (bit_vector);
+    }
+    let ok = if np == 0 {
+        k0 & k1 & k2 & k3
+    } else if np == 1 {
+        k0 & k1 & k2 & (c3 == 61) & ((v2 & 3) == 0)
+    } else {
+        k0 & k1 & (c2 == 61) & (c3 == 61) & ((v1 & 15) == 0)
+    };
+    (x as u8, y as u8, z as u8, ok)
+}
+
+/// The `=` count of `s`'s last group (`spec_np`): a CT root (`s` secret); its result is declared public (§3.2: the
+/// decoded length mod 3).
+#[ct::secret(s)]
+pub fn b64_pads(s: &[u8]) -> (r: u64)
+    ensures
+        r as nat == spec_np(s@),
+{
+    let n = s.len();
+    if n < 4 {
+        return 0;
+    }
+    let e3 = s[n - 1] == 61;
+    let e2 = s[n - 2] == 61;
+    (e3 as u64) + ((e3 & e2) as u64)
+}
+
+/// The decode of `s` with `np` pads (public): the octets of every group, the last group's pads dropped, and whether
+/// every group is well formed (`spec_ok_upto`). A CT root (`s` secret): fixed work per group, the checks masked and
+/// accumulated in the returned bit.
+#[ct::secret(s)]
+#[ct::public(np)]
+pub fn b64_dec(s: &[u8], np: u64) -> (r: (bool, Vec<u8>, Ghost<nat>))
+    requires
+        s@.len() % 4 == 0,
+        np <= 2,
+        s@.len() == 0 ==> np == 0,
+    ensures
+        r.0 == spec_ok_upto(s@, (s@.len() / 4) as int, np as nat),
+        r.1@ == spec_dec(s@, (s@.len() / 4) as int).take(s@.len() / 4 * 3 - np),
+        r.2@ == s@.len() / 4,
+{
+    let ghost mut work: nat = 0;
     let len = s.len();
-    if len % 4 != 0 {
-        return None;
-    }
     let mut out: Vec<u8> = Vec::with_capacity(len / 4 * 3);
+    let mut ok = true;
     let mut i: usize = 0;
-    while len - i >= 4
+    proof {
+        assert(spec_dec(s@, (0) as int) =~= Seq::<u8>::empty());
+    }
+    while i < len
         invariant
             len == s@.len(),
             len % 4 == 0,
             i % 4 == 0,
             i <= len,
-            out@.len() * 4 == i * 3,
-            spec_b64_from(s@, i as int, out@) == spec_b64(s@),
+            np <= 2,
+            len == 0 ==> np == 0,
+            i < len ==> out@ == spec_dec(s@, (i / 4) as int),
+            i == len ==> out@ == spec_dec(s@, (len / 4) as int).take(len / 4 * 3 - np),
+            ok == spec_ok_upto(s@, (i / 4) as int, np as nat),
+            work == i / 4,
         decreases len - i,
     {
-        if len - i > 4 {
-            let (Some(v0), Some(v1), Some(v2), Some(v3)) = (val(s[i]), val(s[i + 1]), val(s[i + 2]), val(s[i + 3]))
-            else {
-                return None;
-            };
-            let (x, y, z) = full(v0, v1, v2, v3);
-            let ghost old_out = out@;
-            out.push(x);
-            out.push(y);
-            out.push(z);
-            proof {
-                assert(out@ =~= old_out + seq![x, y, z]);
-            }
-            i += 4;
+        let last = i + 4 == len;
+        let npg = if last {
+            np
         } else {
-            let Some((x, y, z, n)) = last(s[i], s[i + 1], s[i + 2], s[i + 3]) else {
-                return None;
-            };
-            let ghost old_out = out@;
-            out.push(x);
-            if n >= 2 {
-                out.push(y);
+            0
+        };
+        let (x, y, z, q) = quad(s[i] as u64, s[i + 1] as u64, s[i + 2] as u64, s[i + 3] as u64, npg);
+        let ghost g: int = (i / 4) as int;
+        let ghost old_out = out@;
+        out.push(x);
+        if !last || np < 2 {
+            out.push(y);
+        }
+        if !last || np < 1 {
+            out.push(z);
+        }
+        proof {
+            assert(4 * g == i);
+            assert(npg as nat == spec_gnp(s@, g, np as nat));
+            assert(spec_ok_upto(s@, (g + 1) as int, np as nat) == (spec_ok_upto(s@, g, np as nat) && q)) by {
+                if spec_ok_upto(s@, g, np as nat) && q {
+                    assert forall|h: int| 0 <= h < g + 1 implies #[trigger] spec_qok(
+                        s@[4 * h],
+                        s@[4 * h + 1],
+                        s@[4 * h + 2],
+                        s@[4 * h + 3],
+                        spec_gnp(s@, h, np as nat),
+                    ) by {
+                        if h < g {
+                        }
+                    }
+                }
             }
-            if n == 3 {
-                out.push(z);
+            let f = spec_full(spec_vz(s@[i as int]), spec_vz(s@[i + 1]), spec_vz(s@[i + 2]), spec_vz(s@[i + 3]));
+            assert(spec_dec(s@, (g + 1) as int) == old_out + f);
+            lemma_dec_len(s@, g);
+            if last {
+                assert(out@ =~= spec_dec(s@, (g + 1) as int).take(len / 4 * 3 - np));
+            } else {
+                assert(out@ =~= spec_dec(s@, (g + 1) as int));
             }
-            proof {
-                assert(out@ =~= old_out + seq![x, y, z].take(n as int));
-            }
-            return Some(out);
+            work = work + 1;
+        }
+        ok = ok & q;
+        i += 4;
+    }
+    proof {
+        if len == 0 {
+            assert(out@ =~= spec_dec(s@, (0) as int).take(0));
         }
     }
-    Some(out)
+    (ok, out, Ghost(work))
+}
+
+/// `spec_b64` (RFC 4648 §4), of cost at most one unit per input octet. Its two CT roots read the characters, which may
+/// be secret: `b64_pads` (the pad count, declared public) and `b64_dec`; the branch on `b64_dec`'s bit is the accept bit.
+pub fn b64(s: &[u8]) -> (r: (Option<Vec<u8>>, Ghost<nat>))
+    ensures
+        match r.0 {
+            None => spec_b64(s@) is None,
+            Some(v) => spec_b64(s@) == Some(v@),
+        },
+        match r.0 {
+            None => true,
+            Some(v) => v@.len() <= s@.len(),
+        },
+        r.1@ <= s@.len(),
+{
+    let ghost mut work: nat = 0;
+    if s.len() % 4 != 0 {
+        return (None, Ghost(work));
+    }
+    let np = b64_pads(s);
+    let (ok, out, Ghost(c)) = b64_dec(s, np);
+    proof {
+        lemma_b64_ok(s@);
+        lemma_dec_len(s@, (s@.len() / 4) as int);
+        work = work + c;
+    }
+    if ok {
+        (Some(out), Ghost(work))
+    } else {
+        (None, Ghost(work))
+    }
 }
 
 } // verus!
