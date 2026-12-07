@@ -99,6 +99,12 @@ impl Io for OsIo {
             std::process::abort();
         }
     }
+
+    fn log(&mut self, line: &[u8]) {
+        use std::io::Write;
+        let mut e = std::io::stderr().lock();
+        let _ = e.write_all(line).and_then(|_| e.write_all(b"\n"));
+    }
 }
 
 /// The operator's inputs, forwarded as bytes: every argument, and for each one the contents of the regular file it

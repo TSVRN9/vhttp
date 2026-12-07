@@ -212,4 +212,147 @@ impl Connection {
     }
 }
 
+// ---- The budget forms (FD-7 lane conn, T17-template): twins of the cost carriers above.
+/// `stream_write_b`'s map work: its room lookup (`send_room_b`), `Streams::write_b`'s (two lookups, an insert and
+/// a descent) and the flush's (`flush_b`: a lookup and two swaps).
+pub open spec fn c_wmap() -> nat {
+    4 * c_find() + 4 * c_swap() + c_ins()
+}
+
+impl Connection {
+    /// Stream `id`'s send-queue capacity (`streams::write_cap`), 0 without streams.
+    pub closed spec fn write_cap_spec(&self, id: u64) -> nat {
+        match self.streams {
+            Some(s) => write_cap(s, id),
+            None => 0,
+        }
+    }
+
+    #[verifier::spinoff_prover]
+    pub fn stream_write_b(&mut self, id: u64, data: &[u8], fin: bool, Tracked(bud): Tracked<&mut Budget>) -> (r: Result<usize, ()>)
+        requires
+            old(self).wf(),
+            old(self).settled(),
+            old(bud).n() >= 2 * data@.len() + 2 * old(self).write_cap_spec(id) + 1 + c_wmap(),
+        ensures
+            Self::stream_write_ensures(*old(self), *final(self), id, data, fin, r),
+            // The bytes' copy and the queue's allocation on the first write (`Streams::write_b`, R8; L-QS-2), and the
+            // map work (`c_wmap`).
+            old(bud).n() - final(bud).n() <= 2 * data@.len() + 2 * old(self).write_cap_spec(id) + 1 + c_wmap(),
+    {
+        let ghost o = *self;
+        let r = self.stream_write_part_b(id, data, fin, Tracked(bud));
+        let ghost cw = *self;
+        proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
+        // A write taken whole is a flush point (D10 (c)): each complete H3 output goes at the next transmission.
+        if let Ok(n) = r {
+            if n == data.len() {
+                if let Some(s) = &mut self.streams {
+                    s.flush_b(id, Tracked(bud));
+                }
+            }
+        }
+        proof {
+            Connection::lemma_streams_conn(cw, *self);
+            self.lemma_keeps_streams(o);
+            // The relation's clauses one at a time (the folded goal alone costs half again; acceptance's ratchet
+            // keeps this op unsplit).
+            assert(self.wf());
+            assert(self.settled());
+            assert(self.out_log() == o.out_log());
+            assert(self.events_spec() == o.events_spec());
+        }
+        r
+    }
+
+    /// `stream_write_b` up to its flush (split for the rlimit): the bytes the room takes (`send_room_b`), written.
+    #[verifier::spinoff_prover]
+    pub(super) fn stream_write_part_b(&mut self, id: u64, data: &[u8], fin: bool, Tracked(bud): Tracked<&mut Budget>) -> (r: Result<usize, ()>)
+        requires
+            old(self).wf(),
+            old(self).settled(),
+            old(bud).n() >= 2 * data@.len() + 2 * old(self).write_cap_spec(id) + 1 + 3 * c_find() + 2 * c_swap() + c_ins(),
+        ensures
+            final(self).wf(),
+            *final(self) == (Connection { streams: final(self).streams, ..*old(self) }),
+            final(self).rx_measure() <= old(self).rx_measure(),
+            r matches Ok(n) ==> n <= data@.len() && (n < data@.len() ==> n == old(self).send_room_spec(id)),
+            r matches Ok(n) ==> (n > 0 || data@.len() == 0 && fin) ==> final(self).fin_written(id) == (fin && n
+                == data@.len()),
+            old(bud).n() - final(bud).n() <= 2 * data@.len() + 2 * old(self).write_cap_spec(id) + 1 + 3 * c_find() + 2
+                * c_swap() + c_ins(),
+    {
+        proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
+        let ghost o = *self;
+        let ghost w = o.write_cap_spec(id);
+        let r = match &mut self.streams {
+            Some(s) => {
+                let room = s.send_room_b(id, Tracked(bud));
+                proof {
+                    // The map costs as atoms of a linear sum: the write's share is what the room's lookup left.
+                    assert(write_cap(*s, id) == w);
+                    assert(old(bud).n() - bud.n() <= c_find() + c_swap());
+                }
+                let n = if data.len() as u64 > room {
+                    room as usize
+                } else {
+                    data.len()
+                };
+                if n == 0 && !(fin && data.len() == 0) {
+                    Ok(0)
+                } else {
+                    match s.write_b(id, slice_subrange(data, 0, n), fin && n == data.len(), Tracked(bud)) {
+                        Ok(()) => Ok(n),
+                        Err(()) => Err(()),
+                    }
+                }
+            },
+            None => Err(()),
+        };
+        proof {
+            Connection::lemma_streams_conn(o, *self);
+        }
+        r
+    }
+
+    pub fn stream_reset_b(&mut self, id: u64, code: u64, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(self).settled(),
+            code <= VARINT_MAX,
+            old(bud).n() >= c_sfree() + c_find() + 3 * c_swap(),
+        ensures
+            Self::stream_reset_ensures(*old(self), *final(self), id, code),
+            old(bud).n() - final(bud).n() <= c_sfree() + c_find() + 3 * c_swap(),
+    {
+        self.stream_reset_body_b(id, code, Tracked(bud))
+    }
+
+    #[verifier::spinoff_prover]
+    pub(super) fn stream_reset_body_b(&mut self, id: u64, code: u64, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(self).settled(),
+            code <= VARINT_MAX,
+            old(bud).n() >= c_sfree() + c_find() + 3 * c_swap(),
+        ensures
+            final(self).wf(),
+            final(self).settled(),
+            final(self).out_log() == old(self).out_log(),
+            final(self).events_spec() == old(self).events_spec(),
+            final(self).keeps_later(*old(self)),
+            old(bud).n() - final(bud).n() <= c_sfree() + c_find() + 3 * c_swap(),
+    {
+        proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
+        let ghost o = *self;
+        if let Some(s) = &mut self.streams {
+            s.reset_b(id, code, Tracked(bud));
+        }
+        proof {
+            Connection::lemma_streams_conn(o, *self);
+            self.lemma_keeps_streams(o);
+        }
+    }
+}
+
 } // verus!

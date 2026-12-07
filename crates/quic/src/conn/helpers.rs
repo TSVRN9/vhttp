@@ -16,7 +16,9 @@ pub open spec fn ctx_done(c: SendStream, live: bool) -> bool {
 /// Both contexts' `ctx_done`, unfolded.
 pub(super) proof fn lemma_ctx_both(c: Connection)
     ensures
-        ctxs_done(c.ctx_i, c.live_i, c.ctx_h, c.live_h) == (ctx_done(c.ctx_i, c.live_i) && ctx_done(c.ctx_h, c.live_h)),
+        ctxs_done(c.ctx_i, c.live_i, c.ctx_h, c.live_h) == (ctx_done(c.ctx_i, c.live_i) && ctx_done(c.ctx_h, c.live_h)
+            && c.ctx_i.cap_spec() == crate::send_stream::CRYPTO_SEND_CAP
+            && c.ctx_h.cap_spec() == crate::send_stream::CRYPTO_SEND_CAP),
         ctx_done(c.ctx_i, c.live_i) == (!c.live_i ==> (c.ctx_i.state() is ResetRecvd || c.ctx_i.state() is DataRecvd)
             && c.ctx_i.ranges_held() == 0),
         ctx_done(c.ctx_h, c.live_h) == (!c.live_h ==> (c.ctx_h.state() is ResetRecvd || c.ctx_h.state() is DataRecvd)
@@ -26,10 +28,12 @@ pub(super) proof fn lemma_ctx_both(c: Connection)
     reveal(ctxs_done);
 }
 
-/// Both contexts' `ctx_done`, one atom in `wf`.
+/// Both contexts' `ctx_done`, and both queues' capacity at `CRYPTO_SEND_CAP` (every `SendStream` op keeps
+/// `cap_spec`), one atom in `wf`.
 #[verifier::opaque]
 pub open spec fn ctxs_done(ci: SendStream, li: bool, ch: SendStream, lh: bool) -> bool {
-    ctx_done(ci, li) && ctx_done(ch, lh)
+    &&& ctx_done(ci, li) && ctx_done(ch, lh)
+    &&& ci.cap_spec() == crate::send_stream::CRYPTO_SEND_CAP && ch.cap_spec() == crate::send_stream::CRYPTO_SEND_CAP
 }
 
 pub proof fn lemma_ctx_done(c: SendStream, live: bool)
@@ -452,6 +456,255 @@ pub(super) fn push_adds(reg: &Vec<[u8; 16]>, used: &Vec<[u8; 16]>, out: &mut Vec
         }
         i += 1;
     }
+}
+
+// ---- The ACK twins' budget arithmetic (FD-7 lane conn).
+
+/// The frames the records `s` hold, summed: an ACK's sending-part worker calls are at most these (L-QC-1).
+pub open spec fn rec_frames(s: Seq<SentPacket>) -> nat
+    decreases s.len(),
+{
+    if s.len() == 0 {
+        0
+    } else {
+        rec_frames(s.drop_last()) + s.last().frames@.len()
+    }
+}
+
+pub proof fn lemma_rec_frames_take(s: Seq<SentPacket>, i: int)
+    requires
+        0 <= i < s.len(),
+    ensures
+        rec_frames(s.take(i + 1)) == rec_frames(s.take(i)) + s[i].frames@.len(),
+{
+    assert(s.take(i + 1).drop_last() =~= s.take(i));
+}
+
+pub proof fn lemma_rec_frames_le(s: Seq<SentPacket>, i: int)
+    requires
+        0 <= i <= s.len(),
+    ensures
+        rec_frames(s.take(i)) <= rec_frames(s),
+    decreases s.len() - i,
+{
+    if i == s.len() {
+        assert(s.take(i) =~= s);
+    } else {
+        lemma_rec_frames_take(s, i);
+        lemma_rec_frames_le(s, i + 1);
+    }
+}
+
+/// Before a call in an ACK loop: what is left covers its `f` worker calls and its removal room.
+pub proof fn lemma_ack_room(b0: nat, u0: nat, n_old: nat, n0: nat, cg: nat, cp: nat, tot: nat, p: nat, f: nat)
+    requires
+        b0 >= (n_old + 1) * cg + cp * tot,
+        b0 - u0 <= (n_old - n0) * cg + cp * p,
+        p + f <= tot,
+        n0 <= n_old,
+    ensures
+        u0 >= (n0 + 1) * cg + cp * f,
+        u0 >= cp * f + cg,
+{
+    assert(u0 >= (n0 + 1) * cg + cp * f) by (nonlinear_arith)
+        requires
+            b0 >= (n_old + 1) * cg + cp * tot,
+            b0 - u0 <= (n_old - n0) * cg + cp * p,
+            p + f <= tot,
+            n0 <= n_old,
+    ;
+    assert((n0 + 1) * cg >= cg) by (nonlinear_arith);
+}
+
+/// After a call in an ACK loop: the spent budget adds up.
+pub proof fn lemma_ack_step(b0: nat, u0: nat, u1: nat, n_old: nat, n0: nat, n1: nat, cg: nat, cp: nat, p: nat, f: nat)
+    requires
+        b0 - u0 <= (n_old - n0) * cg + cp * p,
+        u0 - u1 <= cp * f + (n0 - n1) * cg,
+        n1 <= n0 <= n_old,
+    ensures
+        b0 - u1 <= (n_old - n1) * cg + cp * (p + f),
+{
+    assert(b0 - u1 <= (n_old - n1) * cg + cp * (p + f)) by (nonlinear_arith)
+        requires
+            b0 - u0 <= (n_old - n0) * cg + cp * p,
+            u0 - u1 <= cp * f + (n0 - n1) * cg,
+            n1 <= n0 <= n_old,
+    ;
+}
+
+
+// ---- The receive twins' budget arithmetic (FD-7 lane conn).
+
+/// Before a call in a `c_unit()`-per-load loop: what is left covers the call's load.
+pub proof fn lemma_unit_room(b0: nat, u: nat, before: nat, step: nat, all: nat, after: nat)
+    requires
+        b0 >= c_unit() * all,
+        b0 - u <= c_unit() * before,
+        after == before + step,
+        after <= all,
+    ensures
+        u >= c_unit() * step,
+{
+    assert(c_unit() * before + c_unit() * step == c_unit() * after) by (nonlinear_arith)
+        requires
+            after == before + step,
+    ;
+    assert(c_unit() * after <= c_unit() * all) by (nonlinear_arith)
+        requires
+            after <= all,
+    ;
+}
+
+/// After a call in a `c_unit()`-per-load loop: the spent budget adds up.
+pub proof fn lemma_unit_step_b(b0: nat, u0: nat, u1: nat, before: nat, step: nat, after: nat)
+    requires
+        b0 - u0 <= c_unit() * before,
+        u0 - u1 <= c_unit() * step,
+        after == before + step,
+    ensures
+        b0 - u1 <= c_unit() * after,
+{
+    assert(c_unit() * before + c_unit() * step == c_unit() * after) by (nonlinear_arith)
+        requires
+            after == before + step,
+    ;
+}
+
+pub proof fn lemma_pdrop_take(ps: Seq<SpecPlain>, i: int)
+    requires
+        0 <= i < ps.len(),
+    ensures
+        c_pdrop(ps.take(i + 1)) == c_pdrop(ps.take(i)) + 4 + 2 * ps[i].frames.len(),
+{
+    assert(ps.take(i + 1).drop_last() =~= ps.take(i));
+}
+
+pub proof fn lemma_pdrop_le(ps: Seq<SpecPlain>, i: int)
+    requires
+        0 <= i <= ps.len(),
+    ensures
+        c_pdrop(ps.take(i)) <= c_pdrop(ps),
+    decreases ps.len() - i,
+{
+    if i == ps.len() {
+        assert(ps.take(i) =~= ps);
+    } else {
+        lemma_pdrop_take(ps, i);
+        lemma_pdrop_le(ps, i + 1);
+    }
+}
+
+/// Ticks what `on_datagram` frees of the packets it is handed (`c_pdrop`, fix round 2: four per packet, two per frame).
+pub fn tick_pdrop(packets: &Vec<PlainPacket>, Tracked(bud): Tracked<&mut Budget>)
+    requires
+        old(bud).n() >= c_pdrop(crate::protect::plains_view(packets@)),
+    ensures
+        old(bud).n() - final(bud).n() == c_pdrop(crate::protect::plains_view(packets@)),
+{
+    let ghost pv = crate::protect::plains_view(packets@);
+    let ghost b0 = bud.n();
+    let mut i: usize = 0;
+    proof {
+        assert(pv.take(0) =~= Seq::<SpecPlain>::empty());
+    }
+    while i < packets.len()
+        invariant
+            i <= packets@.len(),
+            pv == crate::protect::plains_view(packets@),
+            b0 == old(bud).n(),
+            b0 >= c_pdrop(pv),
+            b0 - bud.n() == c_pdrop(pv.take(i as int)),
+        decreases packets@.len() - i,
+    {
+        proof {
+            lemma_pdrop_take(pv, i as int);
+            lemma_pdrop_le(pv, i as int + 1);
+            assert(pv[i as int].frames.len() == packets@[i as int].frames@.len());
+        }
+        tick(Tracked(bud), 4);
+        let n = packets[i].frames.len() as u64;
+        if n > 0 {
+            tick(Tracked(bud), n);
+            tick(Tracked(bud), n);
+        }
+        i += 1;
+    }
+    proof {
+        assert(pv.take(packets@.len() as int) =~= pv);
+    }
+}
+
+// ---- The transmit twins' budget (FD-7 lane conn).
+
+/// One CRYPTO chunk's poll: `next_off_b` and `poll_data_b` at height at most 126, its copy within a datagram.
+pub open spec fn c_tx_crypto() -> nat {
+    c_poll_it() + MAX_DATAGRAM as nat
+}
+
+/// One 1-RTT packet's stream poll: `Streams::poll_frames_b` within a datagram (input-only: no entry count).
+pub open spec fn c_tx_stream() -> nat {
+    c_poll(MAX_DATAGRAM as nat)
+}
+
+/// One packet of space `k`: its stream poll (1-RTT) or its CRYPTO chunk.
+pub open spec fn c_tx_pkt(k: PacketKind) -> nat {
+    if k is OneRtt {
+        c_tx_stream()
+    } else {
+        c_tx_crypto()
+    }
+}
+
+/// One datagram (`poll_transmit`): an Initial, a Handshake and a 1-RTT packet at most.
+pub open spec fn c_tx() -> nat {
+    c_tx_stream() + 2 * c_tx_crypto()
+}
+
+/// A send context's per-call height terms within the transmit constants (heights at most 126).
+pub proof fn lemma_ctx_room(p: SendStream)
+    requires
+        p.wf(),
+    ensures
+        crate::ranges::c_rs() * (p.ht() + 1) <= crate::ranges::c_rs() * 127,
+        c_ss1() * (p.ht() + 1) + c_ss2() * crate::ranges::MAX_FLUSH <= c_ack_part(),
+{
+    p.lemma_ht_le();
+    assert(crate::ranges::c_rs() * (p.ht() + 1) <= crate::ranges::c_rs() * 127) by (nonlinear_arith)
+        requires
+            p.ht() <= 126,
+    ;
+    assert(c_ss1() * (p.ht() + 1) <= c_ss1() * 127) by (nonlinear_arith)
+        requires
+            p.ht() <= 126,
+    ;
+}
+
+/// A stream poll within a datagram is within `c_tx_stream()`.
+pub proof fn lemma_tx_stream_le(l: nat)
+    requires
+        l <= MAX_DATAGRAM,
+    ensures
+        c_tx_poll(l) <= c_tx_stream(),
+{
+    assert((c_poll_it() + 1) * l <= (c_poll_it() + 1) * MAX_DATAGRAM as nat) by (nonlinear_arith)
+        requires
+            l <= MAX_DATAGRAM,
+    ;
+}
+
+/// `Streams::poll_frames_b`'s bound at room `l`.
+pub open spec fn c_tx_poll(l: nat) -> nat {
+    c_poll(l)
+}
+
+/// The transmit budget fits ConnApi's `poll_transmit` cost (`x_conn(MAX_DATAGRAM)`, api/cost.rs).
+pub proof fn lemma_tx_fits()
+    ensures
+        c_tx() <= crate::api::cost::x_conn(MAX_DATAGRAM as nat),
+{
+    crate::api::cost::lemma_conn_cost_values();
+    assert(c_tx() <= 0x4_0000 * 1200 + 0x4_0000) by (compute);
 }
 
 } // verus!

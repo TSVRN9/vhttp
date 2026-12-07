@@ -5524,6 +5524,7 @@ proof fn lemma_swap_same_rx(s0: Streams, s1: Streams, i: int, ne: Entry)
 }
 
 /// Opening our next unidirectional stream `e` preserves the invariant.
+#[verifier::spinoff_prover]
 proof fn lemma_push_local(s0: Streams, s1: Streams, r: int, e: Entry)
     requires
         s0.wf(),

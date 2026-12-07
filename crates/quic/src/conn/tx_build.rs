@@ -1251,4 +1251,557 @@ impl Connection {
     }
 }
 
+// ---- The budget forms (FD-7 lane conn, T17-template): twins of the cost carriers above.
+impl Connection {
+    /// `poll_transmit` on the budget (the transmit budget, FD-7 lane conn): an Initial and a Handshake CRYPTO chunk and
+    /// a 1-RTT stream poll at most (`c_tx()`).
+    pub fn poll_transmit_b(&mut self, now: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<OutDatagram>)
+        requires
+            old(self).wf(),
+            old(self).settled(),
+            old(bud).n() >= c_tx(),
+        ensures
+            Self::poll_transmit_ensures(*old(self), *final(self), now, r),
+            old(bud).n() - final(bud).n() <= c_tx(),
+    {
+        self.poll_transmit_body_b(now, Tracked(bud))
+    }
+
+    #[verifier::spinoff_prover]
+    pub(super) fn add_space_packet_b(
+        &mut self,
+        k: PacketKind,
+        budget: usize,
+        can_pad: bool,
+        now: u64,
+        d: &mut OutDatagram,
+        pad: &mut bool,
+        Ghost(o): Ghost<Connection>,
+        Tracked(bud): Tracked<&mut Budget>,
+    )
+        requires
+            o.wf(),
+            old(self).wf(),
+            old(self).settled(),
+            old(self).phase_spec() is Open,
+            old(self).polled@.len() == 0,
+            old(self).live(k) ==> old(self).sent(k).next_pn_spec() < PN_MAX,
+            old(d)@.packets.len() == 0 ==> now == old(self).now,
+            old(self).built_ok(o, old(d)@.packets),
+            old(d)@.packets.len() <= 2,
+            out_datagram_sized(old(d)@),
+            budget <= MAX_DATAGRAM,
+            out_datagram_len(old(d)@) <= budget,
+            *old(pad) == has_eliciting_initial(old(d)@.packets),
+            *old(pad) ==> can_pad,
+            old(bud).n() >= c_tx_pkt(k),
+        ensures
+            final(self).wf(),
+            final(self).settled(),
+            final(self).out_log() == old(self).out_log(),
+            !(k is OneRtt) ==> final(self).polled@.len() == 0,
+            !(final(self).phase_spec() is Open) ==> final(self).polled@.len() == 0,
+            final(d)@.path == old(d)@.path,
+            final(d)@.packets.len() == old(d)@.packets.len() ==> final(self).now == old(self).now,
+            final(self).tx_timers(*old(self), now),
+            final(self).phase_spec() is Open && old(d)@.packets.len() == 0 && final(d)@.packets.len() == 0
+                && budget == old(self).left_for_ack() ==> later(final(self).ack_term(k), now),
+            final(self).phase_spec() is Open && final(d)@.packets.len() == old(d)@.packets.len() ==> final(self).tx_kept(*old(self)),
+            final(self).phase_spec() is Open ==> final(d)@.packets.len() >= old(d)@.packets.len(),
+            final(self).phase_spec() is Open ==> {
+                &&& final(self).built_ok(o, final(d)@.packets)
+                &&& final(d)@.packets.len() <= old(d)@.packets.len() + 1
+                &&& out_datagram_sized(final(d)@)
+                &&& out_datagram_len(final(d)@) <= budget
+                &&& *final(pad) == has_eliciting_initial(final(d)@.packets)
+                &&& *final(pad) ==> can_pad
+                &&& polled_placed(final(self).polled@, final(d)@)
+                &&& forall|j: PacketKind| j != k ==> #[trigger] final(self).sent(j).next_pn_spec()
+                    == old(self).sent(j).next_pn_spec()
+            },
+            old(bud).n() - final(bud).n() <= c_tx_pkt(k),
+    {
+        proof { reveal(parts::wf_parts); }
+        let ghost s = d@.packets;
+        proof {
+            assert(polled_placed(self.polled@, d@));
+            self.lemma_tx_same(*old(self), now);
+            assert(self.tx_kept(*old(self)));
+        }
+        if !self.is_live(k) {
+            return;
+        }
+        let left = budget - datagram_len(d);
+        let room = match self.room_for(k, left) {
+            Some(r) => r,
+            None => return,
+        };
+        let (p, eliciting, _) = match self.build_space_packet_b(k, room, can_pad, now, Tracked(bud)) {
+            Some(x) => x,
+            None => {
+                proof {
+                    if self.phase_spec() is Open {
+                        (*old(self)).recv(k).lemma_owed_has_new();
+                        self.lemma_ack_term_kept(*old(self), k);
+                        if s.len() == 0 {
+                            assert(out_datagram_len(d@) == 0);
+                            assert(left == budget);
+                            if budget == (*old(self)).left_for_ack() && (*old(self)).ack_fits(k) && (*old(self)).recv(k).eliciting_since_ack() > 0 {
+                                assert((*old(self)).recv(k).full_ack_fits(now, (*old(self)).local_tp.ack_delay_exponent, room as int));
+                                assert(!ack_is_due((*old(self)).recv(k), spec_ms_to_us((*old(self)).local_tp.max_ack_delay), now));
+                            }
+                        }
+                        self.lemma_built_kept(*old(self), o, s);
+                        self.lemma_tx_kept(*old(self));
+                        assert(polled_placed(self.polled@, d@));
+                    }
+                }
+                return;
+            },
+        };
+        let ghost v = p@;
+        d.packets.push(p);
+        if matches!(k, PacketKind::Initial) && eliciting {
+            *pad = true;
+        }
+        proof {
+            let s2 = s.push(v);
+            assert(d@.packets =~= s2);
+            assert((*old(self)).packet_ok(v, k, room as nat));
+            self.lemma_built_push(*old(self), o, s, v);
+            assert(s2.drop_last() =~= s);
+            assert(s2.last() == v);
+            // `room_for`'s reservation, at the length `collect_frames` chose.
+            assert(min_pn_len((*old(self)).sent(k).next_pn_spec(), (*old(self)).sent(k).largest_acked_spec(), v.pn_len as nat));
+            assert(in_tail(self.polled@, v.frames, 0));
+            lemma_space_pushed(s, v, d@, self.polled@, *old(pad), *pad, k, eliciting);
+        }
+    }
+
+    #[verifier::spinoff_prover]
+    pub(super) fn add_spaces_b(
+        &mut self,
+        budget: usize,
+        can_pad: bool,
+        now: u64,
+        d: &mut OutDatagram,
+        pad: &mut bool,
+        Ghost(o): Ghost<Connection>,
+        Tracked(bud): Tracked<&mut Budget>,
+    )
+        requires
+            now == old(self).now,
+            o.wf(),
+            old(self).wf(),
+            old(self).settled(),
+            old(self).phase_spec() is Open,
+            old(self).polled@.len() == 0,
+            forall|k: PacketKind| #[trigger] old(self).live(k) ==> old(self).sent(k).next_pn_spec() < PN_MAX,
+            old(self).built_ok(o, old(d)@.packets),
+            old(d)@.packets.len() == 0,
+            out_datagram_sized(old(d)@),
+            budget <= MAX_DATAGRAM,
+            budget == old(self).left_for_ack(),
+            !*old(pad),
+            old(bud).n() >= c_tx(),
+        ensures
+            final(self).wf(),
+            final(self).settled(),
+            final(self).out_log() == old(self).out_log(),
+            !(final(self).phase_spec() is Open) ==> final(self).polled@.len() == 0,
+            final(d)@.path == old(d)@.path,
+            final(self).tx_timers(*old(self), now),
+            final(self).phase_spec() is Open ==> {
+                &&& final(self).built_ok(o, final(d)@.packets)
+                &&& final(d)@.packets.len() <= 3
+                &&& out_datagram_sized(final(d)@)
+                &&& out_datagram_len(final(d)@) <= budget
+                &&& *final(pad) == has_eliciting_initial(final(d)@.packets)
+                &&& *final(pad) ==> can_pad
+                &&& polled_placed(final(self).polled@, final(d)@)
+                &&& final(d)@.packets.len() == 0 ==> final(self).acks_later(now)
+            },
+            old(bud).n() - final(bud).n() <= c_tx(),
+    {
+        let ghost s00 = *self;
+        proof {
+            self.lemma_tx_same(s00, now);
+            assert(has_eliciting_initial(d@.packets) == *pad);
+            assert(out_datagram_len(d@) == 0);
+            assert(self.live(PacketKind::Initial) ==> self.sent(PacketKind::Initial).next_pn_spec() < PN_MAX);
+            assert(self.live(PacketKind::Handshake) ==> self.sent(PacketKind::Handshake).next_pn_spec() < PN_MAX);
+            assert(self.live(PacketKind::OneRtt) ==> self.sent(PacketKind::OneRtt).next_pn_spec() < PN_MAX);
+        }
+        // A packet number that cannot be encoded closes silently (`collect_frames`). An earlier space's
+        // packet is then recorded and unsent, harmless once Closed; OneRtt runs last, so no polled
+        // frame is at risk.
+        self.add_space_packet_b(PacketKind::Initial, budget, can_pad, now, d, pad, Ghost(o), Tracked(bud));
+        if !matches!(self.lc.phase(), Phase::Open) {
+            return;
+        }
+        let ghost s01 = *self;
+        let ghost l0 = d@.packets.len();
+        self.add_space_packet_b(PacketKind::Handshake, budget, can_pad, now, d, pad, Ghost(o), Tracked(bud));
+        if !matches!(self.lc.phase(), Phase::Open) {
+            proof {
+                self.lemma_tx_trans(s01, s00, now);
+            }
+            return;
+        }
+        proof {
+            self.lemma_tx_trans(s01, s00, now);
+        }
+        let ghost s02 = *self;
+        let ghost l1 = d@.packets.len();
+        self.add_space_packet_b(PacketKind::OneRtt, budget, can_pad, now, d, pad, Ghost(o), Tracked(bud));
+        if !matches!(self.lc.phase(), Phase::Open) {
+            proof {
+                self.lemma_tx_trans(s02, s00, now);
+            }
+            return;
+        }
+        proof {
+            self.lemma_tx_trans(s02, s00, now);
+        }
+        proof {
+            if d@.packets.len() == 0 {
+                assert(l0 == 0 && l1 == 0);
+                self.lemma_no_packet_acks(s01, s02, now);
+            }
+        }
+    }
+
+    #[verifier::spinoff_prover]
+    pub(super) fn data_datagram_b(&mut self, now: u64, Ghost(o): Ghost<Connection>, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<OutDatagram>)
+        requires
+            now == old(self).now,
+            o.wf(),
+            old(self).wf(),
+            old(self).settled(),
+            old(self).phase_spec() is Open,
+            old(self).polled@.len() == 0,
+            old(self).tx_kept(o),
+            forall|k: PacketKind| #[trigger] old(self).live(k) ==> old(self).sent(k).next_pn_spec() < PN_MAX,
+            old(bud).n() >= c_tx(),
+        ensures
+            final(self).wf(),
+            final(self).settled(),
+            final(self).out_log() == match r {
+                Some(d) => old(self).out_log().push(d@),
+                None => old(self).out_log(),
+            },
+            final(self).polled().len() > 0 ==> r is Some,
+            r matches Some(d) ==> {
+                &&& transmit_ok(o, *final(self), d@)
+                &&& polled_placed(final(self).polled(), d@)
+                &&& initial_padded(d@)
+                &&& same_dcid(d@)
+                &&& !o.mtu_failed_at(d@.path)
+                &&& final(self).path_rules(o, d@)
+            },
+            final(self).tx_timers(*old(self), now),
+            r is None ==> final(self).acks_later(now),
+            old(bud).n() - final(bud).n() <= c_tx(),
+    {
+        proof { reveal(parts::wf_parts); }
+        let ghost s00 = *self;
+        proof {
+            self.lemma_tx_same(s00, now);
+        }
+        // ponytail: one datagram per call (the shell loops), one CRYPTO frame per space per packet.
+        let q = self.paths.active();
+        proof {
+            self.paths.lemma_wf();
+        }
+        //= https://www.rfc-editor.org/rfc/rfc9000#section-14.2
+        //# If a QUIC endpoint determines that the PMTU between any pair of local
+        //# and remote IP addresses cannot support the smallest allowed maximum
+        //# datagram size of 1200 bytes, it MUST immediately cease sending QUIC
+        //# packets, except for those in PMTU probes or those containing
+        //# CONNECTION_CLOSE frames, on the affected path.
+        // P17: the send gate, local to this body.
+        if self.paths.mtu_failed(q) {
+            proof {
+                assert forall|k: PacketKind| later(#[trigger] self.ack_term(k), now) by {
+                    assert(!self.ack_fits(k));
+                }
+            }
+            return None;
+        }
+        //= https://www.rfc-editor.org/rfc/rfc9000#section-14.1
+        //# The server MUST also limit the number of bytes it sends before
+        //# validating the address of the client; see Section 8.
+        let b = self.paths.budget(q);
+        let budget = if b > MAX_DATAGRAM as u64 {
+            MAX_DATAGRAM
+        } else {
+            b as usize
+        };
+        let can_pad = budget >= MIN_INITIAL_DATAGRAM;
+        let mut d = OutDatagram { path: q, packets: Vec::new() };
+        let mut pad = false;
+        proof {
+            self.lemma_built_empty(o);
+            assert(d@.packets =~= Seq::<SpecOutPacket>::empty());
+            assert(self.live(PacketKind::Initial) ==> self.sent(PacketKind::Initial).next_pn_spec() < PN_MAX);
+            assert(self.live(PacketKind::Handshake) ==> self.sent(PacketKind::Handshake).next_pn_spec() < PN_MAX);
+            assert(self.live(PacketKind::OneRtt) ==> self.sent(PacketKind::OneRtt).next_pn_spec() < PN_MAX);
+        }
+        self.add_spaces_b(budget, can_pad, now, &mut d, &mut pad, Ghost(o), Tracked(bud));
+        if !matches!(self.lc.phase(), Phase::Open) {
+            return None;
+        }
+        if d.packets.len() == 0 {
+            proof {
+                if self.polled@.len() > 0 {
+                    assert(frame_in_datagram(d@, self.polled@[0]));
+                }
+            }
+            return None;
+        }
+        //= https://www.rfc-editor.org/rfc/rfc9000#section-14.1
+        //# Similarly, a server MUST expand the payload of all UDP
+        //# datagrams carrying ack-eliciting Initial packets to at least the
+        //# smallest allowed maximum datagram size of 1200 bytes.
+        //
+        //= https://www.rfc-editor.org/rfc/rfc9000#section-14.1
+        //= type=exception
+        //= reason=client-only
+        //# A client MUST expand the payload of all UDP datagrams carrying
+        //# Initial packets to at least the smallest allowed maximum datagram
+        //# size of 1200 bytes by adding PADDING frames to the Initial packet or
+        //# by coalescing the Initial packet; see Section 12.2.
+        if pad {
+            self.pad_built(&mut d, Ghost(o));
+        }
+        proof {
+            self.lemma_built_fresh(o, d@.packets);
+            assert(self.paths == o.paths);
+        }
+        let ghost c = *self;
+        self.commit_datagram(q, &d);
+        proof {
+            self.lemma_only_logged(c);
+            self.lemma_built_sent(c, o, d@);
+            assert(self.tx_timers(c, now));
+            self.lemma_tx_trans(c, s00, now);
+        }
+        Some(d)
+    }
+
+    #[verifier::spinoff_prover]
+    pub(super) fn poll_open_b(&mut self, Ghost(n0): Ghost<u64>, Ghost(o): Ghost<Connection>, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<OutDatagram>)
+        requires
+            o.wf(),
+            old(self).wf(),
+            old(self).settled(),
+            old(self).phase_spec() is Open,
+            old(self).polled@.len() == 0,
+            old(self).tx_kept(o),
+            o.now <= old(self).now,
+            n0 <= old(self).now,
+            forall|k: PacketKind| #[trigger] o.live(k) ==> o.sent(k).next_pn_spec() < PN_MAX,
+            old(bud).n() >= c_tx(),
+        ensures
+            final(self).wf(),
+            final(self).settled(),
+            final(self).out_log() == match r {
+                Some(d) => o.out_log().push(d@),
+                None => o.out_log(),
+            },
+            r matches Some(d) ==> transmit_ok(o, *final(self), d@),
+            final(self).polled().len() > 0 ==> r is Some,
+            r matches Some(d) ==> polled_placed(final(self).polled(), d@),
+            r matches Some(d) ==> initial_padded(d@),
+            r matches Some(d) ==> same_dcid(d@),
+            r matches Some(d) ==> (o.mtu_failed_at(d@.path) ==> mtu_failed_frames(d@)),
+            r matches Some(d) ==> final(self).responses_echoed(o, d@),
+            r matches Some(d) ==> o.challenges_recorded(d@),
+            r matches Some(d) ==> path_expanded(d@, o.budget_at(d@.path)),
+            r matches Some(d) ==> final(self).dcid_unshared(d@),
+            n0 < u64::MAX && o.timers_later(n0) ==> final(self).timers_later(n0),
+            r is None ==> final(self).acks_later(n0),
+            r matches Some(d) ==> forall|i: int|
+                0 <= i < d@.packets.len() ==> (#[trigger] d@.packets[i]).pn < PN_MAX,
+            final(self).crypto_kept(o),
+            drained_kept(*final(self), o),
+            old(bud).n() - final(bud).n() <= c_tx(),
+    {
+        proof {
+            reveal(Connection::path_rules);
+        }
+        let now = self.now;
+        let ghost s0 = *self;
+        proof {
+            s0.lemma_tx_kept_timers(o, now);
+        }
+        if let Some(d) = self.build_path_datagram(now, Ghost(o)) {
+            proof {
+                self.lemma_tx_trans(s0, o, now);
+                self.lemma_tx_crypto(o, now);
+                if n0 < u64::MAX && o.timers_later(n0) {
+                    self.lemma_tx_later(o, now, n0);
+                }
+                lemma_transmit_pn_max(o, *self, d@);
+            }
+            return Some(d);
+        }
+        if !matches!(self.lc.phase(), Phase::Open) {
+            proof {
+                self.lemma_tx_phase(s0, now);
+                self.lemma_tx_trans(s0, o, now);
+                self.lemma_tx_crypto(o, now);
+            }
+            return None;
+        }
+        let ghost s1 = *self;
+        proof {
+            self.lemma_tx_kept_timers(o, now);
+            self.lemma_tx_kept(o);
+            assert forall|k: PacketKind| #[trigger] self.live(k) implies self.sent(k).next_pn_spec() < PN_MAX by {
+                assert(o.live(k));
+                assert(self.sent(k) == o.sent(k));
+            }
+        }
+        let r = self.data_datagram_b(now, Ghost(o), Tracked(bud));
+        proof {
+            self.lemma_tx_trans(s1, o, now);
+            self.lemma_tx_crypto(o, now);
+            if n0 < u64::MAX && o.timers_later(n0) {
+                self.lemma_tx_later(o, now, n0);
+            }
+            if r is None && self.lc.phase_spec() is Open {
+                assert forall|k: PacketKind| later(#[trigger] self.ack_term(k), n0) by {
+                    assert(later(self.ack_term(k), now));
+                }
+            }
+            if r is Some {
+                lemma_transmit_pn_max(o, *self, r->0@);
+            }
+        }
+        r
+    }
+
+    #[verifier::spinoff_prover]
+    pub(super) fn poll_transmit_body_b(&mut self, now: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<OutDatagram>)
+        requires
+            old(self).wf(),
+            old(self).settled(),
+            old(bud).n() >= c_tx(),
+        ensures
+            final(self).wf(),
+            final(self).settled(),
+            final(self).out_log() == match r {
+                Some(d) => old(self).out_log().push(d@),
+                None => old(self).out_log(),
+            },
+            r matches Some(d) ==> transmit_ok(*old(self), *final(self), d@),
+            final(self).polled().len() > 0 ==> r is Some,
+            r matches Some(d) ==> polled_placed(final(self).polled(), d@),
+            final(self).sent(PacketKind::Initial).inflight_spec().len() + final(self).sent(
+                PacketKind::Handshake,
+            ).inflight_spec().len() + final(self).sent(PacketKind::OneRtt).inflight_spec().len()
+                <= MAX_INFLIGHT,
+            // P2.
+            r matches Some(d) ==> initial_padded(d@),
+            // P3.
+            old(self).phase_spec() is Draining || old(self).phase_spec() is Closed ==> r is None,
+            r matches Some(d) ==> (old(self).phase_spec() is Closing ==> only_close(d@) && final(self).close_sent(
+                *old(self),
+                out_datagram_len(d@),
+            )),
+            // P6.
+            r matches Some(d) ==> same_dcid(d@),
+            // P17.
+            r matches Some(d) ==> (old(self).mtu_failed_at(d@.path) ==> mtu_failed_frames(d@)),
+            // P12.
+            r matches Some(d) ==> final(self).responses_echoed(*old(self), d@),
+            // §8.2.1: challenge data is what was drawn for the path.
+            r matches Some(d) ==> old(self).challenges_recorded(d@),
+            // P13.
+            r matches Some(d) ==> path_expanded(d@, old(self).budget_at(d@.path)),
+            // P14.
+            r matches Some(d) ==> final(self).dcid_unshared(d@),
+            // §12.3.
+            old(self).phase_spec() is Open ==> forall|k: PacketKind|
+                #[trigger] old(self).live(k) && old(self).sent(k).next_pn_spec() == PN_MAX ==> r is None
+                    && final(self).phase_spec() is Closed,
+            // A send moves no timer to `now` or before.
+            now < u64::MAX && old(self).timers_later(now) ==> final(self).timers_later(now),
+            // §13.2.1: nothing more to send, so no ACK that could go is due.
+            r is None ==> final(self).acks_later(now),
+            // The nonce's domain (3e `protect_ok`): every packet number is below 2^62 - 1.
+            r matches Some(d) ==> forall|i: int|
+                0 <= i < d@.packets.len() ==> (#[trigger] d@.packets[i]).pn < PN_MAX,
+            final(self).crypto_kept(*old(self)),
+            drained_kept(*final(self), *old(self)),
+            old(bud).n() - final(bud).n() <= c_tx(),
+    {
+        proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
+        let ghost o = *old(self);
+        let ghost n0 = now;
+        proof {
+            reveal(Connection::path_rules);
+        }
+        if now > self.now {
+            self.now = now;
+        }
+        self.polled = Ghost(Seq::empty());
+        match self.lc.phase() {
+            //= https://www.rfc-editor.org/rfc/rfc9000#section-10.2.2
+            //# While otherwise identical to the closing state, an
+            //# endpoint in the draining state MUST NOT send any packets.
+            Phase::Draining | Phase::Closed => return None,
+            Phase::Closing => {
+                let r = self.build_close(Ghost(o));
+                proof {
+                    if r is Some {
+                        lemma_only_close(r->0@);
+                        lemma_transmit_pn_max(o, *self, r->0@);
+                    }
+                    if n0 < u64::MAX && o.timers_later(n0) && !(self.lc.phase_spec() is Closed) {
+                        assert(self.pto_spec() == o.pto_spec());
+                        assert forall|q: PathId| #[trigger] self.paths.has(q) && timed(self.paths.path(q)) implies n0 < expiry(self.paths.path(q), self.pto_spec()) by {
+                            assert(self.paths.path(q).challenge == o.paths.path(q).challenge);
+                            assert(o.paths.has(q) && timed(o.paths.path(q)));
+                        }
+                    }
+                }
+                return r;
+            },
+            Phase::Open => {},
+        }
+        //= https://www.rfc-editor.org/rfc/rfc9000#section-12.3
+        //# If the packet number for sending
+        //# reaches 2^62-1, the sender MUST close the connection without sending
+        //# a CONNECTION_CLOSE frame or any further packets; an endpoint MAY send
+        //# a Stateless Reset (Section 10.3) in response to further packets that
+        //# it receives.
+        // Checked for every live space before anything is polled.
+        if (self.live_i && self.sent_i.next_pn() >= PN_MAX) || (self.live_h && self.sent_h.next_pn() >= PN_MAX) || (
+        self.complete && self.sent_1.next_pn() >= PN_MAX) {
+            self.lc.close_silently();
+            let ghost cs = *self;
+            self.bury_streams();
+            proof {
+                Connection::lemma_streams_conn(cs, *self);
+            }
+            return None;
+        }
+        proof {
+            assert forall|k: PacketKind| #[trigger] o.live(k) implies o.sent(k).next_pn_spec() < PN_MAX by {
+                match k {
+                    PacketKind::Initial => {},
+                    PacketKind::Handshake => {},
+                    PacketKind::OneRtt => {},
+                }
+            }
+        }
+        proof {
+            assert(self.tx_kept(o));
+        }
+        self.poll_open_b(Ghost(n0), Ghost(o), Tracked(bud))
+    }
+}
+
 } // verus!

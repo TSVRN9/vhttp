@@ -481,6 +481,61 @@ impl Streams {
         }
     }
 
+    /// `flush` on the Budget API: the lookup and the entry's two swaps.
+    pub fn flush_b(&mut self, id: u64, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            !old(self).failed_spec(),
+            old(bud).n() >= c_find() + 2 * c_swap(),
+        ensures
+            Self::flush_ensures(*old(self), *final(self), id),
+            old(bud).n() - final(bud).n() <= c_find() + 2 * c_swap(),
+    {
+        proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
+        let ghost s0 = *self;
+        let (found, Ghost(i)) = self.find_b(id, Tracked(bud));
+        if found {
+            proof {
+                lemma_part_at(s0, i as int);
+                assert(entry_ok(s0.entries@[i as int], s0.rx_bidi, s0.rx_uni));
+                lemma_entries_bound(s0);
+            }
+            let mut e = Entry { id: id, recv: None, send: None, queued: false };
+            self.entries.em_swap_b(id, Ghost(i), &mut e, Tracked(bud));
+            if let Some(mut p) = e.send.take() {
+                p.flush();
+                e.send = Some(p);
+            }
+            let ghost ne = e;
+            self.entries.em_swap_b(id, Ghost(i), &mut e, Tracked(bud));
+            proof {
+                assert(self.entries@ == s0.entries@.update(i as int, ne));
+                lemma_swap_same_rx(s0, *self, i as int, ne);
+                lemma_part_at(*self, i as int);
+                assert forall|j: u64| j != id implies #[trigger] self.tx_part(j) == s0.tx_part(j) by {
+                    lemma_part_other(s0, *self, i as int, j);
+                }
+                assert(self.tx_held() == s0.tx_held()) by {
+                    lemma_held_same(s0, *self, i as int);
+                }
+                assert forall|j: u64| #[trigger] self.send_room_spec(j) == s0.send_room_spec(j) by {
+                    if j != id {
+                        lemma_part_other(s0, *self, i as int, j);
+                    }
+                }
+                assert forall|j: u64| #[trigger] self.tx_flight(j) == s0.tx_flight(j) by {
+                    if j != id {
+                        lemma_part_other(s0, *self, i as int, j);
+                    }
+                }
+            }
+        }
+        proof {
+            lemma_kept_of_flights(s0, *self);
+            lemma_backlog_same(s0, *self);
+        }
+    }
+
     /// `stop_sending`'s postcondition as a relation (design §8.1): its ensures, text unchanged.
     pub open spec fn stop_sending_ensures(old: Streams, new: Streams, id: u64, code: u64) -> bool {
         &&& new.wf()

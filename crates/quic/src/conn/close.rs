@@ -263,4 +263,87 @@ impl Connection {
     }
 }
 
+// ---- The budget forms (FD-7 lane conn, T17-template): twins of the cost carriers above.
+impl Connection {
+    #[verifier::spinoff_prover]
+    pub(super) fn discard_b(&mut self, k: PacketKind, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            !(k is OneRtt),
+            old(self).settled(),
+            old(bud).n() >= crate::avl::c_join2() * 127 + 1 + c_sfree(),
+        ensures
+            final(self).rx_measure() <= old(self).rx_measure(),
+            final(self).paths == old(self).paths,
+            final(self).wf(),
+            final(self).settled(),
+            !final(self).live(k),
+            k is Initial ==> final(self).live(PacketKind::Handshake) == old(self).live(
+                PacketKind::Handshake,
+            ),
+            k is Handshake ==> final(self).live(PacketKind::Initial) == old(self).live(
+                PacketKind::Initial,
+            ),
+            final(self).out_log() == old(self).out_log(),
+            final(self).paths == old(self).paths,
+            final(self).lc == old(self).lc,
+            final(self).complete == old(self).complete,
+            final(self).peer_tp == old(self).peer_tp,
+            final(self).streams == old(self).streams,
+            final(self).crypto_end_spec(PacketKind::Initial) == old(self).crypto_end_spec(PacketKind::Initial),
+            final(self).crypto_kept(*old(self)),
+            drained_kept(*final(self), *old(self)),
+            crypto_drained(*final(self), k),
+            // The store's retire (`CryptoStream::retire`) and the send context's (`SendStream::retire`). Excluded: the
+            // space's in-flight drain and recovery reset (`drain_inflight`, `on_space_discarded`), the old receive
+            // state's drop, the CID update's push (Q27): the cost sweep's other sites (docs/rca/2026-11-12-cost-sweep.md,
+            // 9b4).
+            old(bud).n() - final(bud).n() <= crate::avl::c_join2() * 127 + 1 + c_sfree(),
+    {
+        proof { reveal(parts::wf_pn); reveal(parts::wf_parts); }
+        proof {
+            reveal(crate::crx::crx_ok);
+        }
+        let mut lost: Vec<SentPacket> = Vec::new();
+        match k {
+            PacketKind::Initial => {
+                if !self.live_i {
+                    return;
+                }
+                self.live_i = false;
+                self.sent_i.drain_inflight(&mut lost);
+                // Retired at its end, which the glue still checks (RFC 9001 §4.1.3); the store goes to
+                // the teardown slot, freed by `free_teardown`.
+                self.crx_i.retire_b(Tracked(bud));
+                // Its three trees move to its teardown slot in O(1), freed by `free_teardown` (D10 (e)).
+                self.ctx_i.retire_b(Tracked(bud));
+                self.recv_i = RecvPns::new(k);
+                self.cid_updates.push(CidUpdate::Remove(slice_to_vec(self.ids.odcid())));
+            },
+            PacketKind::Handshake => {
+                if !self.live_h {
+                    return;
+                }
+                self.live_h = false;
+                self.sent_h.drain_inflight(&mut lost);
+                self.crx_h.retire_b(Tracked(bud));
+                self.ctx_h.retire_b(Tracked(bud));
+                self.recv_h = RecvPns::new(k);
+            },
+            PacketKind::OneRtt => {},
+        }
+        self.recovery.on_space_discarded(k);
+        proof {
+            // D10 (b): the space's records dropped unreported and its context replaced, at a settled point.
+            assert(self.sent(k).inflight_spec() =~= Seq::<SentPacket>::empty());
+            Connection::lemma_drop_conn(*old(self), *self, k);
+            lemma_ctx_both(*old(self));
+            lemma_ctx_both(*self);
+            assert(cids_only(self.cid_updates@));
+            lemma_backlog3(old(self).crx_i, old(self).crx_h, old(self).crx_1);
+            lemma_backlog3(self.crx_i, self.crx_h, self.crx_1);
+        }
+    }
+}
+
 } // verus!
