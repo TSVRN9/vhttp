@@ -965,8 +965,10 @@ pub open spec fn is_u64_pair(m: MirCrate, r: Option<RigidTy>) -> bool {
 ///   elements, each `cloned` from `elem`: for `u8`, equal), `truncate` vec.rs:300, `push` vec.rs:141,
 ///   `extend_from_slice` vec.rs:163, `as_slice` vec.rs:236, `len` vec.rs:93, `Index::index`
 ///   vec.rs:184 (and `vec_index`, vec.rs:53, `requires i < len`);
-/// - `<[T; N]>::as_slice` array.rs:123;
-/// - `VecAdditionalExecFns::set` pervasive.rs:390 (`requires i < len`);
+/// - `<[T; N]>::as_slice` array.rs:123 (u8 arrays of the lengths the checked crates slice: 4, 5, 12, 16, 32, 64, 128);
+/// - `VecAdditionalExecFns::set` pervasive.rs:390 (`requires i < len`), keyed by its vstd path, and by the vest_lib path
+///   rustc prints for the same fn in a crate that also depends on vest_lib 0.2.2, whose prelude is `pub use
+///   vstd::prelude::*` (vest_lib src/prelude.rs:14), so a crypto body dumped from quic's or quictls's compile resolves;
 /// - `slice_subrange` slice.rs:108 (`requires i <= j <= len`), `slice_to_vec` slice.rs:100;
 /// - `wrapping_add`/`wrapping_sub` std_specs/num.rs:98/112;
 /// `from_elem` and `truncate` are rows only because their bodies leave the subset (raw pointers, `Transmute`, body-less
@@ -984,14 +986,18 @@ pub open spec fn std_model(m: MirCrate, key: Seq<u8>, gargs: GenericArgs) -> Opt
     else if key == b"std::vec::Vec::extend_from_slice"@ && is_u8(e) { Some(StdFn::VecExtendFromSlice) }
     else if key == b"std::vec::Vec::as_slice"@ && is_u8(e) { Some(StdFn::VecAsSlice) }
     else if key == b"std::array::<impl [u8; 16]>::as_slice"@ || key == b"std::array::<impl [u8; 32]>::as_slice"@
-        || key == b"std::array::<impl [u8; 64]>::as_slice"@ || key == b"std::array::<impl [u8; 128]>::as_slice"@ { Some(StdFn::ArrayAsSlice) }
+        || key == b"std::array::<impl [u8; 64]>::as_slice"@ || key == b"std::array::<impl [u8; 128]>::as_slice"@
+        || key == b"std::array::<impl [u8; 4]>::as_slice"@ || key == b"std::array::<impl [u8; 5]>::as_slice"@
+        || key == b"std::array::<impl [u8; 12]>::as_slice"@ { Some(StdFn::ArrayAsSlice) }
     else if key == b"std::vec::Vec::len"@ && u8_or_pair { Some(StdFn::VecLen) }
-    else if key == b"<std::vec::Vec<u8> as vstd::pervasive::VecAdditionalExecFns<u8>>::set"@ { Some(StdFn::VecSet) }
+    else if key == b"<std::vec::Vec<u8> as vstd::pervasive::VecAdditionalExecFns<u8>>::set"@
+        || key == b"<std::vec::Vec<u8> as vest_lib::prelude::VecAdditionalExecFns<u8>>::set"@ { Some(StdFn::VecSet) }
     else if key == b"<std::vec::Vec<(u64, u64)> as std::ops::Index<usize>>::index"@ { Some(StdFn::VecIndex) }
     else if key == b"vstd::slice::slice_subrange"@ && is_u8(e) { Some(StdFn::SliceSubrange) }
     else if key == b"vstd::slice::slice_to_vec"@ && is_u8(e) { Some(StdFn::SliceToVec) }
     else if key == b"core::num::<impl u32>::wrapping_add"@ { Some(StdFn::Wrapping(COp::Add, CTy::U32)) }
     else if key == b"core::num::<impl u64>::wrapping_sub"@ { Some(StdFn::Wrapping(COp::Sub, CTy::U64)) }
+    else if key == b"core::num::<impl u64>::wrapping_add"@ { Some(StdFn::Wrapping(COp::Add, CTy::U64)) }
     else { None }
 }
 

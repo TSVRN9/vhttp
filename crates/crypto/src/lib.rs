@@ -14,6 +14,7 @@ pub(crate) mod ct;
 pub mod ct_negative;
 pub mod ecdsa;
 pub mod gcm;
+pub mod gcm_sel;
 pub mod hkdf;
 pub mod hmac;
 mod mont;

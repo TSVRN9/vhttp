@@ -220,6 +220,7 @@ pub proof fn lemma_gcm_open_seal(key: Seq<u8>, nonce: Seq<u8>, aad: Seq<u8>, pt:
 
 /// The §5.3 nonce: `iv[4 + i] ^= (pn >> (56 - 8i)) as u8` for the 8 low bytes; the high 4 bytes
 /// of the padded packet number are zero.
+#[ct::secret(iv, pn)]
 pub fn nonce(iv: &[u8; 12], pn: u64) -> (n: [u8; 12])
     requires
         pn <= PN_MAX,
@@ -284,6 +285,7 @@ pub fn nonce(iv: &[u8; 12], pn: u64) -> (n: [u8; 12])
 /// AEAD_AES_128_GCM over `payload` with the unprotected `header` as associated data. The
 /// AEAD function is applied prior to applying header protection: callers apply `apply_hp` to
 /// `header ++ c` afterwards.
+#[ct::secret(k, pn, header, payload)]
 pub fn seal_packet(k: &PacketKeys, pn: u64, header: &[u8], payload: &[u8]) -> (c: Vec<u8>)
     requires
         pn <= PN_MAX,
@@ -306,6 +308,7 @@ pub fn seal_packet(k: &PacketKeys, pn: u64, header: &[u8], payload: &[u8]) -> (c
 
 /// AEAD_AES_128_GCM decryption with the unprotected `header` as associated data; `None` when
 /// the tag does not match.
+#[ct::secret(k, pn, header)] #[ct::public(ct)]
 pub fn open_packet(k: &PacketKeys, pn: u64, header: &[u8], ct: &[u8]) -> (r: Option<Vec<u8>>)
     requires
         pn <= PN_MAX,

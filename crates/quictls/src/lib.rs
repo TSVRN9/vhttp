@@ -1,5 +1,9 @@
 //! QUIC-TLS glue (RFC 9001): the Initial secrets and packet keys, and the server glue between
 //! `ServerHandshake` and `Connection` (4c).
+// The `ct::` tool attributes (labels read by ctmir) are in every build. Verus and the shipped config (.cargo/shipped.toml)
+// enable `register_tool` themselves (both set `verus_keep_ghost`); a plain build enables it here.
+#![cfg_attr(not(verus_keep_ghost), feature(register_tool))]
+#![register_tool(ct)]
 pub mod api;
 pub mod api_spec;
 pub mod compose;

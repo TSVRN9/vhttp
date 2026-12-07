@@ -5,23 +5,12 @@
 //! the payload; `open_datagram` does so for each coalesced packet. `theorem_unprotect_protect`
 //! proves that the receive side undoes the send side.
 //!
-//! Timing (RFC 9001 §9.5), constant time in style: no branch on the packet number or its length
-//! in this module, `put_pn`, `nonce` or `apply_hp`. The header's packet number bytes come from
-//! `put_pn`, which copies the last `pn_len` of 4 computed bytes. The other branches are on
-//! public values: the packet type, the key phase and spin bits, the Length varint (sent in
-//! clear) and which spaces have keys. Not met, a known gap: the packet layout depends on
-//! `pn_len`, namely `put_pn`'s copy length, the offset of everything after the packet number,
-//! the padding count (a datagram padded to a fixed size pads by a count that falls as `pn_len`
-//! grows, and the padding loop runs that many times) and the GCM work over a payload of the
-//! packet length minus `pn_len`; and nothing checks quic at the MIR or binary level.
-//!
-//! On receipt, HP removal, packet number recovery and AEAD run together in `open_one`, with no
-//! branch or loop count on the packet number or its length: `remove_hp` and `read_pn_masked`
-//! touch all 4 candidate packet number bytes, `decode_pn` selects by masks, and no packet is
-//! discarded as a duplicate before AEAD. The branches before HP removal are on public values
-//! (the header, which spaces have keys, the largest packet number processed); the reserved bits
-//! are judged only after AEAD succeeds. Not met, the same gap: the AEAD's associated data and
-//! ciphertext split at `pn_offset + pn_len`, so the GCM work shows `pn_len`.
+//! Timing (RFC 9001 §9.5): the packet number and its length are handled only inside the CT roots of `pkt_ct`
+//! (`seal_ct`, `open_ct`), checked by scripts/ct-check.sh. On send, `protect` serializes the frames and the header up to
+//! the Packet Number field (for a 1-byte packet number 0, with the Length the real length gives) and passes them with
+//! the packet's total length to `seal_ct`; its own work depends on the packet number length only through that public
+//! total. On receipt, `open_one` calls `open_ct` and, once AEAD has accepted the packet, cuts the plaintext's
+//! `pn_len - 1` trailing zeros, judges the reserved bits and parses the payload.
 #[allow(unused_imports)]
 use crypto::aes::*;
 #[allow(unused_imports)]
@@ -45,6 +34,9 @@ use crate::frame::*;
 use crate::header::*;
 use crate::hp::*;
 use crate::payload::*;
+use crate::pkt_ct::*;
+#[allow(unused_imports)]
+use crypto::gcm_sel::*;
 #[allow(unused_imports)]
 use crate::pn::*;
 
@@ -210,6 +202,8 @@ proof fn lemma_keyed_len(ps: Seq<SpecOutPacket>, keys: Seq<Option<SpecKeyPair>>)
 {
     hide(rfc_protect);
     hide(has_eliciting_initial);
+    hide(protect_ok);
+    hide(out_packet_len);
     if ps.len() > 0 {
         let q = ps.drop_last();
         assert forall|i: int| 0 <= i < q.len() implies protect_ok(#[trigger] q[i]) by {
@@ -248,84 +242,134 @@ fn sidx(k: PacketKind) -> (r: usize)
     }
 }
 
-/// The padded plaintext: the frames, then `padding` zero bytes.
-fn plaintext(p: &OutPacket) -> (pt: Vec<u8>)
+proof fn bv_first_bytes(t: u8, kp: bool, spin: bool, n: u8)
+    by (bit_vector)
     requires
-        out_packet_sized(p@),
+        t <= 3,
+        1 <= n <= 4,
     ensures
-        pt@ == spec_plaintext(p@),
-        pt@.len() == plaintext_len(p@) < 16384,
+        (0xc0u8 | (t << 4u8) | 0u8) & 3u8 == 0,
+        (0xc0u8 | (t << 4u8) | ((n - 1) as u8)) == ((0xc0u8 | (t << 4u8) | 0u8) | ((n - 1) as u8)),
+        (0x40u8 | (if spin { 0x20u8 } else { 0u8 }) | (if kp { 4u8 } else { 0u8 }) | 0u8) & 3u8 == 0,
+        (0x40u8 | (if spin { 0x20u8 } else { 0u8 }) | (if kp { 4u8 } else { 0u8 }) | ((n - 1) as u8)) == ((0x40u8
+            | (if spin { 0x20u8 } else { 0u8 }) | (if kp { 4u8 } else { 0u8 }) | 0u8) | ((n - 1) as u8)),
 {
-    let ghost pv = p@;
-    let mut pt: Vec<u8> = Vec::new();
-    serialize_payload(p.frames.as_slice(), p.kind, &mut pt);
-    assert(pt@ =~= spec_frames_bytes(pv.frames) + Seq::new(0nat, |j: int| 0u8));
-    let mut i: usize = 0;
-    while i < p.padding
-        invariant
-            i <= p.padding,
-            pv == p@,
-            pt@ == spec_frames_bytes(pv.frames) + Seq::new(i as nat, |j: int| 0u8),
-        decreases p.padding - i,
-    {
-        pt.push(0u8);
-        i += 1;
-        assert(pt@ =~= spec_frames_bytes(pv.frames) + Seq::new(i as nat, |j: int| 0u8));
-    }
-    assert(pt@ =~= spec_plaintext(pv));
-    pt
 }
 
-/// The unprotected header for a plaintext of `pt_len` bytes, and the packet number offset.
-fn header(p: &OutPacket, pt_len: usize) -> (r: (Vec<u8>, usize))
+/// A long header serialized for a 1-byte packet number 0 and the Length an `n`-byte one gives, its last byte
+/// dropped and its packet number length bits set, then the `n`-byte packet number: the header itself.
+proof fn lemma_long_prefix(ty: LongType, dcid: Seq<u8>, scid: Seq<u8>, pn: u64, n: u8, pl: nat)
+    requires
+        ty != LongType::ZeroRtt,
+        1 <= n <= 4,
+    ensures
+        spec_long_header_bytes(ty, dcid, scid, 0, 1, (pl + n - 1) as nat).drop_last()[0] & 3 == 0,
+        hdr_pn_len(spec_long_header_bytes(ty, dcid, scid, 0, 1, (pl + n - 1) as nat).drop_last(), n as nat) + pn_be(
+            pn,
+            n as nat,
+        ) == spec_long_header_bytes(ty, dcid, scid, pn, n, pl),
+{
+    reveal_with_fuel(pn_be, 2);
+    let h1 = spec_long_header_bytes(ty, dcid, scid, 0, 1, (pl + n - 1) as nat);
+    let tail = spec_token_field(ty) + spec_varint((n + pl) as u64);
+    assert((1 + (pl + n - 1)) as u64 == (n + pl) as u64);
+    assert(h1.drop_last() =~= spec_long_head(ty, dcid, scid, 1) + tail);
+    bv_first_bytes(long_type_code(ty), false, false, n);
+    assert(hdr_pn_len(h1.drop_last(), n as nat) =~= spec_long_head(ty, dcid, scid, n) + tail);
+}
+
+/// `lemma_long_prefix` for a short header.
+proof fn lemma_short_prefix(dcid: Seq<u8>, spin: bool, pn: u64, n: u8)
+    requires
+        1 <= n <= 4,
+    ensures
+        spec_short_header_bytes(dcid, false, spin, 0, 1).drop_last()[0] & 3 == 0,
+        hdr_pn_len(spec_short_header_bytes(dcid, false, spin, 0, 1).drop_last(), n as nat) + pn_be(pn, n as nat)
+            == spec_short_header_bytes(dcid, false, spin, pn, n),
+{
+    reveal_with_fuel(pn_be, 2);
+    let h1 = spec_short_header_bytes(dcid, false, spin, 0, 1);
+    assert(h1.drop_last() =~= seq![spec_short_first_byte(false, spin, 1)] + dcid);
+    bv_first_bytes(0, false, spin, n);
+    assert(hdr_pn_len(h1.drop_last(), n as nat) =~= seq![spec_short_first_byte(false, spin, n)] + dcid);
+}
+
+/// The unprotected header of `p` through the byte before its Packet Number field, with the packet number length
+/// bits 0: serialized for a 1-byte packet number 0 (with the Length a `pn_len`-byte one gives), whose byte is then
+/// dropped. With those bits set and the packet number appended it is the header (`pkt_ct::hdr_pn_len`).
+#[verifier::spinoff_prover]
+fn header_prefix(p: &OutPacket, pt_len: usize) -> (r: Vec<u8>)
     requires
         out_packet_sized(p@),
         pt_len == plaintext_len(p@),
     ensures
-        r.0@ == spec_header_bytes(p@),
-        r.1 + p@.pn_len == r.0@.len(),
-        r.1 >= 1,
-        r.0@.len() <= 64,
+        hdr_pn_len(r@, p@.pn_len as nat) + pn_be(p@.pn, p@.pn_len as nat) == spec_header_bytes(p@),
+        1 <= r@.len(),
+        r@[0] & 3 == 0,
 {
+    let ghost pv = p@;
     proof {
-        lemma_header_len(p@);
+        lemma_header_len(pv);
     }
     let mut h: Vec<u8> = Vec::new();
-    let o = match p.kind {
-        PacketKind::OneRtt => serialize_short_header(
-            p.dcid.as_slice(),
-            false,
-            p.spin,
-            p.pn,
-            p.pn_len,
-            &mut h,
-        ),
-        PacketKind::Initial => serialize_long_header(
-            LongType::Initial,
-            p.dcid.as_slice(),
-            p.scid.as_slice(),
-            p.pn,
-            p.pn_len,
-            pt_len + AEAD_TAG_LEN,
-            &mut h,
-        ),
-        PacketKind::Handshake => serialize_long_header(
-            LongType::Handshake,
-            p.dcid.as_slice(),
-            p.scid.as_slice(),
-            p.pn,
-            p.pn_len,
-            pt_len + AEAD_TAG_LEN,
-            &mut h,
-        ),
-    };
-    assert(h@ =~= spec_header_bytes(p@));
-    (h, o)
+    match p.kind {
+        PacketKind::OneRtt => {
+            serialize_short_header(p.dcid.as_slice(), false, p.spin, 0, 1, &mut h);
+            proof {
+                assert(h@ =~= spec_short_header_bytes(pv.dcid, false, pv.spin, 0, 1));
+                lemma_short_prefix(pv.dcid, pv.spin, pv.pn, p.pn_len);
+            }
+        },
+        PacketKind::Initial => {
+            serialize_long_header(
+                LongType::Initial,
+                p.dcid.as_slice(),
+                p.scid.as_slice(),
+                0,
+                1,
+                pt_len + AEAD_TAG_LEN + (p.pn_len as usize - 1),
+                &mut h,
+            );
+            proof {
+                let pl = (pt_len + AEAD_TAG_LEN) as nat;
+                assert(h@ =~= spec_long_header_bytes(LongType::Initial, pv.dcid, pv.scid, 0, 1, (pl + p.pn_len - 1) as nat));
+                lemma_long_prefix(LongType::Initial, pv.dcid, pv.scid, pv.pn, p.pn_len, pl);
+            }
+        },
+        PacketKind::Handshake => {
+            serialize_long_header(
+                LongType::Handshake,
+                p.dcid.as_slice(),
+                p.scid.as_slice(),
+                0,
+                1,
+                pt_len + AEAD_TAG_LEN + (p.pn_len as usize - 1),
+                &mut h,
+            );
+            proof {
+                let pl = (pt_len + AEAD_TAG_LEN) as nat;
+                assert(h@ =~= spec_long_header_bytes(LongType::Handshake, pv.dcid, pv.scid, 0, 1, (pl + p.pn_len - 1) as nat));
+                lemma_long_prefix(
+                    LongType::Handshake,
+                    pv.dcid,
+                    pv.scid,
+                    pv.pn,
+                    p.pn_len,
+                    (pt_len + AEAD_TAG_LEN) as nat,
+                );
+            }
+        },
+    }
+    let ghost h1 = h@;
+    let len = h.len();
+    h.truncate(len - 1);
+    assert(h@ =~= h1.drop_last());
+    h
 }
 
-/// Appends `rfc_protect(p, k)`: the header and the padded payload in scratch buffers, the AEAD
-/// over the payload with the header as AAD, header then ciphertext onto `out`, then header
-/// protection in place.
+/// Appends `rfc_protect(p, k)`: the frames serialized, the header prefix (`header_prefix`), then the CT root
+/// `pkt_ct::seal_ct` builds the packet number field and the padding, seals and applies header protection. Only the
+/// packet's total length, its header and its frames' length shape the work outside the root.
 #[verifier::spinoff_prover]
 pub fn protect(p: &OutPacket, k: &PacketKeys, out: &mut Vec<u8>)
     requires
@@ -339,23 +383,31 @@ pub fn protect(p: &OutPacket, k: &PacketKeys, out: &mut Vec<u8>)
     hide(ghash);
     hide(spec_gcm_seal);
     hide(spec_header_bytes);
-    hide(spec_plaintext);
     hide(rfc_hp_apply);
-    let pt = plaintext(p);
-    let (h, o) = header(p, pt.len());
-    let c = seal_packet(k, p.pn, h.as_slice(), pt.as_slice());
-    let ghost before = out@;
-    let start = out.len();
-    out.extend_from_slice(h.as_slice());
-    out.extend_from_slice(c.as_slice());
-    let ghost w = h@ + c@;
-    assert(out@ =~= before + w);
-    assert(out@.take(start as int) =~= before);
-    assert(out@.skip(start as int) =~= w);
-    apply_hp(out, start, o, &k.hp);
+    let ghost pv = p@;
+    let mut f: Vec<u8> = Vec::new();
+    serialize_payload(p.frames.as_slice(), p.kind, &mut f);
+    assert(f@ =~= spec_frames_bytes(pv.frames));
     proof {
-        lemma_rfc_protect_len(p@, k@);
+        lemma_header_len(pv);
+        lemma_rfc_protect_len(pv, k@);
     }
+    let pt_len = f.len() + p.padding;
+    let hdr = header_prefix(p, pt_len);
+    let t = hdr.len() + p.pn_len as usize + pt_len + AEAD_TAG_LEN;
+    proof {
+        reveal(spec_header_bytes);
+        assert(spec_header_bytes(pv).len() == hdr@.len() + pv.pn_len) by {
+            lemma_pn_roundtrip(pv.pn, pv.pn_len as nat);
+        }
+    }
+    let r = seal_ct(k, p.pn, p.pn_len, hdr.as_slice(), f.as_slice(), t);
+    proof {
+        let n = pv.pn_len as nat;
+        assert(f@ + zeros((t - 16 - hdr@.len() - n - f@.len()) as nat) =~= spec_plaintext(pv));
+        assert(rfc_seal_ct(k@, pv.pn, n, hdr@, f@, t as nat) == rfc_protect(pv, k@));
+    }
+    out.extend_from_slice(r.as_slice());
 }
 
 /// Pass 1 of `protect_datagram`: whether every packet is keyed, and whether an ack-eliciting
@@ -1298,9 +1350,8 @@ pub proof fn theorem_unprotect_protect(
 // Receive side: exec
 // =============================================================================
 
-/// HP removal, packet number recovery and AEAD, in that order, on the packet `pkt` (RFC 9001
-/// §9.5: constant time in style, no branch or loop count on the packet number or its length;
-/// `remove_hp` and `read_pn_masked` touch all 4 candidate bytes, `decode_pn` is masked).
+/// HP removal, packet number recovery and AEAD on the packet `pkt`: the CT root `pkt_ct::open_ct` (RFC 9001
+/// §9.5), then, once AEAD has accepted the packet, the plaintext's own length, the reserved bits and the payload.
 #[verifier::spinoff_prover]
 fn open_one(pkt: &[u8], kind: PacketKind, o: usize, k: &PacketKeys, largest: Option<u64>) -> (r:
     Option<(u64, Result<Vec<Frame>, u64>)>)
@@ -1315,22 +1366,17 @@ fn open_one(pkt: &[u8], kind: PacketKind, o: usize, k: &PacketKeys, largest: Opt
     hide(spec_gcm_open);
     hide(rfc_payload);
     hide(rfc_decode_pn);
-    let u = remove_hp(pkt, o, &k.hp);
-    let ghost uv = u@;
-    assert(uv.len() == pkt@.len());
-    let n = first_byte_pn_len(u[0]);
-    let t = read_pn_masked(slice_subrange(u.as_slice(), o, o + 4), n);
-    assert(u@.subrange(o as int, o + 4).take(n as int) =~= u@.subrange(o as int, o + n));
-    let pn = decode_pn(largest, t, n);
-    let aad = slice_subrange(u.as_slice(), 0, o + n as usize);
-    let ct = slice_subrange(u.as_slice(), o + n as usize, u.len());
-    assert(aad@ =~= uv.take(o + n));
-    assert(ct@ =~= uv.subrange(o + n, pkt@.len() as int));
-    match open_packet(k, pn, aad, ct) {
+    match open_ct(pkt, o, k, largest) {
         // A packet that fails AEAD is discarded (RFC 9001 §5.5); 3e has one key per space, so
         // the key-update cases of §5.5 are Phase 4's.
         None => None,
-        Some(pt) => {
+        Some((pn, b0, v)) => {
+            let n = first_byte_pn_len(b0);
+            let pt = slice_subrange(v.as_slice(), 0, v.len() - (n as usize - 1));
+            proof {
+                let ghost w = rfc_open_ct(pkt@, o as nat, k@, largest)->Some_0.2;
+                assert(pt@ =~= w);
+            }
             let long = match kind {
                 PacketKind::OneRtt => false,
                 _ => true,
@@ -1346,10 +1392,10 @@ fn open_one(pkt: &[u8], kind: PacketKind, o: usize, k: &PacketKeys, largest: Opt
             //# packet that has a non-zero value for these bits, after removing
             //# both packet and header protection, as a connection error of type
             //# PROTOCOL_VIOLATION.
-            if !reserved_bits_zero(u[0], long) {
+            if !reserved_bits_zero(b0, long) {
                 Some((pn, Err(PROTOCOL_VIOLATION)))
             } else {
-                Some((pn, parse_payload(pt.as_slice(), kind)))
+                Some((pn, parse_payload(pt, kind)))
             }
         },
     }

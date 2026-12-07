@@ -578,14 +578,18 @@ pub fn x_std_model(m: &MirCrate, key: &[u8], g: &GenericArgs) -> (r: Option<StdF
     else if bytes_eq(key, b"std::vec::Vec::extend_from_slice") && u8_ { Some(StdFn::VecExtendFromSlice) }
     else if bytes_eq(key, b"std::vec::Vec::as_slice") && u8_ { Some(StdFn::VecAsSlice) }
     else if bytes_eq(key, b"std::array::<impl [u8; 16]>::as_slice") || bytes_eq(key, b"std::array::<impl [u8; 32]>::as_slice")
-        || bytes_eq(key, b"std::array::<impl [u8; 64]>::as_slice") || bytes_eq(key, b"std::array::<impl [u8; 128]>::as_slice") { Some(StdFn::ArrayAsSlice) }
+        || bytes_eq(key, b"std::array::<impl [u8; 64]>::as_slice") || bytes_eq(key, b"std::array::<impl [u8; 128]>::as_slice")
+        || bytes_eq(key, b"std::array::<impl [u8; 4]>::as_slice") || bytes_eq(key, b"std::array::<impl [u8; 5]>::as_slice")
+        || bytes_eq(key, b"std::array::<impl [u8; 12]>::as_slice") { Some(StdFn::ArrayAsSlice) }
     else if bytes_eq(key, b"std::vec::Vec::len") && u8_or_pair { Some(StdFn::VecLen) }
-    else if bytes_eq(key, b"<std::vec::Vec<u8> as vstd::pervasive::VecAdditionalExecFns<u8>>::set") { Some(StdFn::VecSet) }
+    else if bytes_eq(key, b"<std::vec::Vec<u8> as vstd::pervasive::VecAdditionalExecFns<u8>>::set")
+        || bytes_eq(key, b"<std::vec::Vec<u8> as vest_lib::prelude::VecAdditionalExecFns<u8>>::set") { Some(StdFn::VecSet) }
     else if bytes_eq(key, b"<std::vec::Vec<(u64, u64)> as std::ops::Index<usize>>::index") { Some(StdFn::VecIndex) }
     else if bytes_eq(key, b"vstd::slice::slice_subrange") && u8_ { Some(StdFn::SliceSubrange) }
     else if bytes_eq(key, b"vstd::slice::slice_to_vec") && u8_ { Some(StdFn::SliceToVec) }
     else if bytes_eq(key, b"core::num::<impl u32>::wrapping_add") { Some(StdFn::Wrapping(COp::Add, CTy::U32)) }
     else if bytes_eq(key, b"core::num::<impl u64>::wrapping_sub") { Some(StdFn::Wrapping(COp::Sub, CTy::U64)) }
+    else if bytes_eq(key, b"core::num::<impl u64>::wrapping_add") { Some(StdFn::Wrapping(COp::Add, CTy::U64)) }
     else { None }
 }
 

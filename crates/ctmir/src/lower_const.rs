@@ -97,7 +97,8 @@ pub fn lower_adt_ty(m: &MirCrate, t: Ty, f: usize) -> (r: Result<c::Ty, Vec<u8>>
     decreases f, 2nat,
 {
     let a = match x_adt_row(m, t) { Some(a) => a, None => return Err(msg(b"type with no adts row")) };
-    if bytes_eq(a.name.as_slice(), b"vstd::prelude::Ghost") || bytes_eq(a.name.as_slice(), b"vstd::prelude::Tracked") {
+    if bytes_eq(a.name.as_slice(), b"vstd::prelude::Ghost") || bytes_eq(a.name.as_slice(), b"vstd::prelude::Tracked")
+        || bytes_eq(a.name.as_slice(), b"vest_lib::prelude::Ghost") || bytes_eq(a.name.as_slice(), b"vest_lib::prelude::Tracked") {
         return Ok(c::Ty::Unit);
     }
     if let Some(e) = x_vec_elem(m, t) { return Ok(c::Ty::Vec(Box::new(lower_ty(m, e, f)?))); }

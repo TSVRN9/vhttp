@@ -133,7 +133,7 @@ pub open spec fn unit_ty(m: MirCrate, t: Ty) -> bool {
         Some(RigidTy::Str) => true,
         Some(RigidTy::Ref(_, q, _)) => rigid(m, q) matches Some(RigidTy::Str),
         Some(RigidTy::FnDef(_, _)) | Some(RigidTy::Closure(_, _)) | Some(RigidTy::FnPtr(_)) => true,
-        Some(RigidTy::Adt(_, _)) => adt_row(m, t) matches Some(a) && (a.name@ == b"vstd::prelude::Ghost"@ || a.name@ == b"vstd::prelude::Tracked"@),
+        Some(RigidTy::Adt(_, _)) => adt_row(m, t) matches Some(a) && ghost_adt(a.name@),
         _ => false,
     }
 }

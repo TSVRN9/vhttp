@@ -2135,8 +2135,8 @@ impl PeerCids {
     //# MUST perform the comparison without leaking information about the
     //# value of the token.
     /// Whether `tail` (a datagram's last 16 bytes) is the reset token of an active CID we
-    /// have used. Constant-time style: all 16 bytes of every candidate are XOR-accumulated
-    /// with no early exit (the timing itself is unverified; TRUSTED.md).
+    /// have used. The tokens are gathered into one flat buffer (copies, branching only on whether
+    /// an entry has a token), and the comparison is `reset_scan`, a CT root.
     pub fn matches_reset(&self, tail: &[u8; 16]) -> (r: bool)
         requires
             self.wf(),
@@ -2144,22 +2144,66 @@ impl PeerCids {
             r == reset_match(self.entries(), tail@),
     {
         let ghost e = self.active@;
-        let mut hit = false;
+        let n = self.active.len();
+        assert(n <= PEER_CID_CAP);
+        let mut toks: Vec<u8> = Vec::with_capacity(16 * n);
+        let mut live: Vec<u8> = Vec::with_capacity(n);
+        let z = [0u8; 16];
         let mut i: usize = 0;
-        while i < self.active.len()
+        while i < n
             invariant
                 e == self.active@,
-                i <= e.len(),
-                hit == exists|j: int| 0 <= j < i && (#[trigger] e[j]).3 && tok_is(e[j].2, tail@),
-            decreases e.len() - i,
+                n == e.len() <= PEER_CID_CAP,
+                i <= n,
+                z@ == Seq::new(16, |k: int| 0u8),
+                toks@.len() == 16 * i,
+                live@.len() == i,
+                forall|j: int|
+                    0 <= j < i ==> #[trigger] live@[j] == (if e[j].3 && e[j].2 is Some { 1u8 } else { 0u8 }),
+                forall|j: int|
+                    0 <= j < i && (#[trigger] e[j]).2 is Some ==> toks@.subrange(16 * j, 16 * j + 16)
+                        == e[j].2->0@,
+            decreases n - i,
         {
-            if let Some(t) = self.active[i].2 {
-                let eq = ct_eq16(&t, tail);
-                hit = hit | (eq & self.active[i].3);
+            let ghost t0 = toks@;
+            match &self.active[i].2 {
+                Some(t) => {
+                    toks.extend_from_slice(t.as_slice());
+                    live.push(if self.active[i].3 { 1u8 } else { 0u8 });
+                },
+                None => {
+                    toks.extend_from_slice(z.as_slice());
+                    live.push(0u8);
+                },
             }
-            i = i + 1;
+            proof {
+                assert forall|j: int| 0 <= j < i + 1 && (#[trigger] e[j]).2 is Some implies toks@.subrange(
+                    16 * j,
+                    16 * j + 16,
+                ) == e[j].2->0@ by {
+                    if j < i {
+                        assert(toks@.subrange(16 * j, 16 * j + 16) =~= t0.subrange(16 * j, 16 * j + 16));
+                    } else {
+                        assert(toks@.subrange(16 * j, 16 * j + 16) =~= e[j].2->0@);
+                    }
+                }
+            }
+            i += 1;
         }
-        hit
+        let r = reset_scan(toks.as_slice(), live.as_slice(), tail);
+        proof {
+            if r {
+                let j = choose|j: int|
+                    0 <= j < live@.len() && live@[j] != 0 && #[trigger] toks@.subrange(16 * j, 16 * j + 16)
+                        == tail@;
+                assert(e[j].3 && tok_is(e[j].2, tail@));
+            }
+            if reset_match(e, tail@) {
+                let j = choose|j: int| 0 <= j < e.len() && (#[trigger] e[j]).3 && tok_is(e[j].2, tail@);
+                assert(live@[j] != 0 && toks@.subrange(16 * j, 16 * j + 16) == tail@);
+            }
+        }
+        r
     }
 
     /// The reset tokens of every active CID we have used (registered with the shell).
@@ -2807,32 +2851,78 @@ pub(crate) proof fn lemma_or_xor(acc: u8, x: u8, y: u8)
     assert(((acc | (x ^ y)) == 0) <==> (acc == 0 && x == y)) by (bit_vector);
 }
 
-/// Constant-time style: every byte is read, no early exit (TRUSTED.md: the timing is unproven).
-fn ct_eq16(a: &[u8; 16], b: &[u8; 16]) -> (r: bool)
+/// RFC 9000 §10.3.1: whether `tail` is one of the live tokens: entry `i` is `toks[16i..16i + 16]`, live
+/// when `live[i] != 0`. Every byte of every entry is compared, live or not, and each verdict is
+/// accumulated without a branch or an early exit (a CT root, tools/ct-driver/manifest-parsers.txt).
+#[ct::secret(toks, live, tail)]
+pub fn reset_scan(toks: &[u8], live: &[u8], tail: &[u8; 16]) -> (r: bool)
+    requires
+        toks@.len() == 16 * live@.len(),
     ensures
-        r == (a@ == b@),
+        r == exists|j: int|
+            0 <= j < live@.len() && live@[j] != 0 && #[trigger] toks@.subrange(16 * j, 16 * j + 16) == tail@,
+{
+    let n = live.len();
+    let tl = toks.len();
+    let mut hit = false;
+    let mut i: usize = 0;
+    while i < n
+        invariant
+            toks@.len() == 16 * n,
+            tl == toks@.len(),
+            n == live@.len(),
+            i <= n,
+            hit == exists|j: int|
+                0 <= j < i && live@[j] != 0 && #[trigger] toks@.subrange(16 * j, 16 * j + 16) == tail@,
+        decreases n - i,
+    {
+        assert(16 * i + 16 <= 16 * n) by (nonlinear_arith)
+            requires
+                i < n,
+        ;
+        assert(16 * i + 16 <= tl);
+        let eq = ct_eq16_at(toks, 16 * i, tail);
+        let ghost h0 = hit;
+        hit = hit | (eq & (live[i] != 0));
+        proof {
+            if hit && !h0 {
+                assert(live@[i as int] != 0 && toks@.subrange(16 * i, 16 * i + 16) == tail@);
+            }
+        }
+        i += 1;
+    }
+    hit
+}
+
+/// `a[off..off + 16] == b`: every byte is read, no early exit.
+#[ct::secret(a, b)] #[ct::public(off)]
+fn ct_eq16_at(a: &[u8], off: usize, b: &[u8; 16]) -> (r: bool)
+    requires
+        off + 16 <= a@.len(),
+    ensures
+        r == (a@.subrange(off as int, off + 16) == b@),
 {
     let mut acc: u8 = 0;
     let mut i: usize = 0;
     while i < 16
         invariant
             i <= 16,
-            a@.len() == 16,
+            off + 16 <= a@.len(),
             b@.len() == 16,
-            (acc == 0) <==> (forall|j: int| 0 <= j < i ==> a@[j] == b@[j]),
+            (acc == 0) <==> (forall|j: int| 0 <= j < i ==> a@[off + j] == b@[j]),
         decreases 16 - i,
     {
         proof {
-            lemma_or_xor(acc, a@[i as int], b@[i as int]);
+            lemma_or_xor(acc, a@[off + i], b@[i as int]);
         }
-        acc = acc | (a[i] ^ b[i]);
+        acc = acc | (a[off + i] ^ b[i]);
         i += 1;
     }
     if acc == 0 {
-        assert(a@ =~= b@);
+        assert(a@.subrange(off as int, off + 16) =~= b@);
     } else {
-        let ghost j = choose|j: int| 0 <= j < 16 && a@[j] != b@[j];
-        assert(a@[j] != b@[j]);
+        let ghost j = choose|j: int| 0 <= j < 16 && a@[off + j] != b@[j];
+        assert(a@.subrange(off as int, off + 16)[j] != b@[j]);
     }
     acc == 0
 }

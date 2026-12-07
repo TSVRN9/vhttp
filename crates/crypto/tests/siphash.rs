@@ -17,3 +17,10 @@ fn key_matters() {
     let m = [7u8; 16];
     assert_ne!(siphash24_16(&[0u8; 16], &m), siphash24_16(&[1u8; 16], &m));
 }
+
+#[test]
+fn token_key_vector() {
+    let k: [u8; 16] = core::array::from_fn(|i| i as u8);
+    // the selftest vector of tools/ct-driver/selftest.txt; the first word is reference_vector_16's
+    assert_eq!(crypto::siphash::token_key(&k, &k), (0x3f2acc7f57c29bdb, 0xa140134e4eea6c7c, 0x42055035d5872d44));
+}

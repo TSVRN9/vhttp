@@ -47,6 +47,7 @@ pub open spec fn rfc_initial_keys(dcid: Seq<u8>) -> SpecKeyPair {
     }
 }
 
+#[ct::secret(secret)] #[ct::public(label)]
 fn expand_16(secret: &[u8; 32], label: &[u8]) -> (r: [u8; 16])
     requires
         label_ok(label@),
@@ -54,22 +55,25 @@ fn expand_16(secret: &[u8; 32], label: &[u8]) -> (r: [u8; 16])
         r@ == spec_hkdf_expand_label(secret@, label@, seq![], 16),
 {
     let v = hkdf_expand_label(secret, label, &[], 16);
+    let vs = v.as_slice();
     let mut r = [0u8; 16];
     let mut i: usize = 0;
     while i < 16
         invariant
             i <= 16,
             v@.len() == 16,
+            vs@ == v@,
             forall|j: int| 0 <= j < i ==> r@[j] == v@[j],
         decreases 16 - i,
     {
-        r[i] = v[i];
+        r[i] = vs[i];
         i += 1;
     }
     assert(r@ =~= v@);
     r
 }
 
+#[ct::secret(secret)] #[ct::public(label)]
 fn expand_12(secret: &[u8; 32], label: &[u8]) -> (r: [u8; 12])
     requires
         label_ok(label@),
@@ -77,22 +81,25 @@ fn expand_12(secret: &[u8; 32], label: &[u8]) -> (r: [u8; 12])
         r@ == spec_hkdf_expand_label(secret@, label@, seq![], 12),
 {
     let v = hkdf_expand_label(secret, label, &[], 12);
+    let vs = v.as_slice();
     let mut r = [0u8; 12];
     let mut i: usize = 0;
     while i < 12
         invariant
             i <= 12,
             v@.len() == 12,
+            vs@ == v@,
             forall|j: int| 0 <= j < i ==> r@[j] == v@[j],
         decreases 12 - i,
     {
-        r[i] = v[i];
+        r[i] = vs[i];
         i += 1;
     }
     assert(r@ =~= v@);
     r
 }
 
+#[ct::secret(secret)]
 pub fn packet_keys(secret: &[u8; 32]) -> (r: PacketKeys)
     ensures
         r@ == rfc_packet_keys(secret@),
@@ -104,6 +111,7 @@ pub fn packet_keys(secret: &[u8; 32]) -> (r: PacketKeys)
     PacketKeys { key, iv, hp }
 }
 
+#[ct::secret(dcid)]
 pub fn initial_keys(dcid: &[u8]) -> (r: KeyPair)
     requires
         dcid@.len() <= quic::codes::MAX_CID_LEN,
@@ -112,10 +120,10 @@ pub fn initial_keys(dcid: &[u8]) -> (r: KeyPair)
 {
     hide(spec_hkdf_expand_label);
     let init = hkdf_extract(&INITIAL_SALT, dcid);
-    let e: [u8; 0] = [];
+    let e: Vec<u8> = Vec::new();
     assert(e@ =~= Seq::<u8>::empty());
-    let c = hkdf_expand_label_32(&init, &LABEL_CLIENT_IN, &e);
-    let s = hkdf_expand_label_32(&init, &LABEL_SERVER_IN, &e);
+    let c = hkdf_expand_label_32(&init, &LABEL_CLIENT_IN, e.as_slice());
+    let s = hkdf_expand_label_32(&init, &LABEL_SERVER_IN, e.as_slice());
     KeyPair { rx: packet_keys(&c), tx: packet_keys(&s) }
 }
 

@@ -10,7 +10,9 @@
 # fixtures' and the parser targets' step bounds against their expected-cost.txt; the relative-cost fixtures
 # (tools/ct-fixtures/rel) against expected-cost-rel.txt; crypto's roots
 # (all must be ok) with every `checked` line pinned by tools/ct-driver/expected-labels.txt; the
-# negative control (--cfg ct_negative; exactly its one reject); and the semconf conformance check:
+# negative control (--cfg ct_negative; exactly its one reject); the glue roots of tls, quictls and quic (9t3), each
+# crate's in its own run, all ok, their `checked` lines pinned by tools/ct-driver/expected-labels-glue.txt, each with a
+# vector; and the semconf conformance check:
 # its native vectors (tools/ct-fixtures/semconf) are regenerated and diffed against vectors.txt,
 # and every vector must pass ct-front's verified selftest (which runs ctmir::sem through the
 # verified evaluator) within a MIR step budget; finally every dump
@@ -37,8 +39,10 @@ front_bin=$CT_TARGET_DIR/front/release/ct-front
 # dump <run> <crates> <cargo args..>: a fresh dump build (ct-lib.sh `shipped`) of each of the
 # comma-separated <crates> (cargo skips fresh crates, and CT_* are not cargo inputs, so clean them first); empties
 # $CT_OUT/<run>, fails unless each crate's mir-<crate>.json exists and passes ct-zarr.py. With $zarr set (a
-# comma-separated list), only those crates' dumps get the ct-zarr diagnostic: the shipped run's tls, quictls and server
-# dumps are read by E9 alone, which lowers no body (ct-zarr guards the translator's inputs).
+# comma-separated list), only those crates' dumps get the ct-zarr diagnostic: the shipped run's server dump is read by
+# E9 alone, which lowers no body, and the glue runs (tls, quictls) lower only their roots' bodies, where the translator's
+# own `ul_arr` rejects apply (ct-zarr is a diagnostic over every body; tls's ServerHandshake::proceed holds a `[T; 0]`
+# local that no root reaches).
 dump() {
     run=$1 crates=$2
     shift 2
@@ -390,6 +394,45 @@ r=$(grep -c '^root ' "$cm")
 d=$(grep -c '^declassify ' "$report" || true)
 echo "ct-check: crypto ok ($f fns, $r roots, $d declassify)"
 
+# Glue (9t3): the CT roots of tls, quictls and quic (manifest-parsers.txt), each crate's in a run of its own over its
+# shipped dump (roots_for keeps that crate's roots, which are the only ones ct-front checks there), with the label lines
+# of the crates it calls (ct_labels: a foreign fn has no items entry in the caller's dump, so its ct:: attributes reach
+# the run only so; the run translates each such body and checks it under them). Every root ok, no reject, the checked
+# lines pinned per run (tools/ct-driver/expected-labels-glue.txt, `<run> checked ..`), and every declassify site one of
+# crypto's (crypto::ct::declassify is crate-private, so no other crate adds a site).
+g=$CT_OUT/glue
+rm -rf "${g:?}"
+mkdir -p "$g"
+ct_labels "$shp/mir-crypto.json" > "$g/labels-crypto.txt"
+ct_labels "$shp/mir-crypto.json" "$shp/mir-tls.json" > "$g/labels-crypto-tls.txt"
+awk '$1 == "declassify" { print $NF }' "$report" | LC_ALL=C sort -u > "$g/declassify-crypto.txt"
+gr=0
+for c in tls quictls quic; do
+    case $c in quictls) l=$g/labels-crypto-tls.txt ;; *) l=$g/labels-crypto.txt ;; esac
+    roots_for "$c" "$pm" > "$g/manifest-$c.txt"
+    front $t check "$shp/mir-$c.json" "$g/report-$c.txt" "$cm" "$g/manifest-$c.txt" "$l"
+    awk -v r="$c" '$1 == r { sub(/^[^ ]+ /, ""); print }' "$ct/expected-labels-glue.txt" > "$g/expected-labels-$c.txt"
+    CT_OUT=$CT_OUT "$root/scripts/ct-report.sh" "$g/report-$c.txt" "$g/manifest-$c.txt" "$g/expected-labels-$c.txt" "$g/$c" "glue $c" || exit 1
+    awk '$1 == "declassify" { print $NF }' "$g/report-$c.txt" | LC_ALL=C sort -u > "$g/declassify-$c.txt"
+    extra=$(LC_ALL=C comm -23 "$g/declassify-$c.txt" "$g/declassify-crypto.txt")
+    [ -z "$extra" ] || fail "glue $c: declassify sites crypto's report does not hold: $extra"
+    awk '$1 == "root" && $3 == "ok" { print $2 }' "$g/report-$c.txt" >> "$g/ok-roots.txt"
+    gr=$((gr + $(grep -c '^root ' "$g/manifest-$c.txt")))
+done
+echo "ct-check: glue ok ($gr roots: tls, quictls, quic)"
+
+# The glue selftests: tls's and quictls's vectors on their dumps (quic's run with the parsers' above), pinned like the
+# others.
+for c in tls quictls; do
+    front $t "selftest=$st" "$shp/mir-$c.json" "$g/selftest-$c.txt" "$cm" "$pm"
+    grep_hits -v '^pass ' "$g/selftest-$c.txt" >&2 && fail "selftest glue ($c): vectors failed (above)"
+    budget $c "$ct/step-budget.txt" "$g/selftest-$c.txt"
+    steps_diff $c "$ct/expected-steps.txt" "$g/selftest-$c.txt"
+    v=$(grep -c "^$c::" "$st")
+    p=$(grep -c "^pass " "$g/selftest-$c.txt" || true)
+    [ "$p" -eq "$v" ] || fail "selftest glue ($c): $p of $v vectors passed"
+done
+
 # Coverage (8d): every crypto `root .. ok` and every parser `bounded` root has a `pass <path> steps=<n>`
 # line, i.e. (report_sound's pass_ok) a vector on which mir_run reaches Done. The join is on the path,
 # awk `$2`, so a premise is checked first and the run fails closed if it breaks: no root, bounded or
@@ -417,9 +460,11 @@ R=$(wc -l < "$CT_OUT/crypto/ok-roots.txt" | tr -d ' ')
 B=$(wc -l < "$CT_OUT/parsers/bounded-roots.txt" | tr -d ' ')
 a=$(cover "coverage crypto" "$CT_OUT/crypto/ok-roots.txt" "$CT_OUT/crypto/selftest-crypto.txt") || exit 1
 b=$(cover "coverage parsers" "$CT_OUT/parsers/bounded-roots.txt" "$CT_OUT/parsers/selftest.txt") || exit 1
-[ "$R" -gt 0 ] && [ "$B" -gt 0 ] || fail "coverage: no root or bounded lines in the reports"
-[ "$a" -eq "$R" ] && [ "$b" -eq "$B" ] || fail "coverage: $a of $R ok roots, $b of $B bounded roots have a vector"
-echo "ct-check: done roots $a/$R, bounded $b/$B"
+G=$(wc -l < "$g/ok-roots.txt" | tr -d ' ')
+gc=$(cover "coverage glue" "$g/ok-roots.txt" "$g/selftest-tls.txt" "$g/selftest-quictls.txt" "$CT_OUT/parsers/selftest-quic.txt") || exit 1
+[ "$R" -gt 0 ] && [ "$B" -gt 0 ] && [ "$G" -gt 0 ] || fail "coverage: no root or bounded lines in the reports"
+[ "$a" -eq "$R" ] && [ "$b" -eq "$B" ] && [ "$gc" -eq "$G" ] || fail "coverage: $a of $R ok roots, $b of $B bounded roots, $gc of $G glue roots have a vector"
+echo "ct-check: done roots $a/$R, bounded $b/$B, glue $gc/$G"
 
 # Negative control: crypto::ct_negative::secret_branch (compiled only with --cfg ct_negative) is
 # the one reject, as SecretSwitch; every manifest.txt root stays ok.
