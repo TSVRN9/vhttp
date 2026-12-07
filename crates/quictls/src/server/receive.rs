@@ -410,7 +410,7 @@ impl<'a> QuicServer<'a> {
         requires
             old(self).wf(),
             crypto_held_ok(old(self).conn_spec()),
-            old(bud).n() >= 2 * c_pipe(d.len() as nat) + 3 * (19 * d.len() + 5609) + 5 * c_retire(),
+            old(bud).n() >= 2 * c_pipe(d.len() as nat) + 3 * (19 * d.len() + 5609) + 3 * c_retire() + 2 * c_disc_b(),
         ensures
             Self::receive_ensures_b(*old(self), *final(self), old(app)@, final(app)@),
             // The pipeline half (`pipeline::receive_b`, then `refeed_one_rtt_b` once TLS completes on this datagram;
@@ -418,7 +418,7 @@ impl<'a> QuicServer<'a> {
             // each linear in `d`), the stash copy (`2d + 1`, only when there was no refeed), and the retires of
             // completion and of a close. Excluded: TLS's own step (D14, 9b5), `h3.pump` (9b4), and the free of the
             // stash this one replaces (one `CapVec<u8>` buffer, uncharged: cat-C15-semantic-cost, 9b4).
-            old(bud).n() - final(bud).n() <= 2 * c_pipe(d.len() as nat) + 3 * (19 * d.len() + 5609) + 5 * c_retire(),
+            old(bud).n() - final(bud).n() <= 2 * c_pipe(d.len() as nat) + 3 * (19 * d.len() + 5609) + 3 * c_retire() + 2 * c_disc_b(),
     {
         hide(spec_on_crypto);
         reveal(wf_stash);
@@ -455,7 +455,7 @@ impl<'a> QuicServer<'a> {
         let ghost c1 = self.h3.conn_spec();
         self.tls_step_b(now, r, max, Tracked(bud));
         proof {
-            assert(b0 - bud.n() <= c_pipe(d.len() as nat) + 2 * (19 * d.len() + 5609) + c_done(self.h3.conn_spec(), c1));
+            assert(b0 - bud.n() <= c_pipe(d.len() as nat) + 2 * (19 * d.len() + 5609) + c_done_b(self.h3.conn_spec(), c1));
         }
         let ghost mut refed = false;
         if !was && self.h3.conn().handshake_complete() {
@@ -463,7 +463,7 @@ impl<'a> QuicServer<'a> {
             proof {
                 refed = true;
                 lemma_pipe_mono(max as nat, d.len() as nat);
-                assert(b0 - bud.n() <= 2 * c_pipe(d.len() as nat) + 3 * (19 * d.len() + 5609) + 2 * c_retire());
+                assert(b0 - bud.n() <= 2 * c_pipe(d.len() as nat) + 3 * (19 * d.len() + 5609) + 2 * c_disc_b());
             }
         }
         // D13's stash: CRYPTO backlog left while the handshake is incomplete keeps this datagram, whose 1-RTT

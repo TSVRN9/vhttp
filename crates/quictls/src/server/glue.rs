@@ -978,7 +978,7 @@ impl<'a> QuicServer<'a> {
             was ==> l is OneRtt,
             0 < b@.len() <= MAX_FEED,
             old(self).conn_spec().phase_spec() is Open,
-            old(bud).n() >= c_done_pre(old(self).conn_spec()),
+            old(bud).n() >= c_done_pre_b(old(self).conn_spec()),
         ensures
             final(self).wf(),
             final(self).conn_spec().out_log() == old(self).conn_spec().out_log(),
@@ -989,7 +989,7 @@ impl<'a> QuicServer<'a> {
             !res ==> !(final(self).conn_spec().phase_spec() is Open),
             fed_kept(final(self).conn_spec(), old(self).conn_spec()),
             // The retires of the call that completes (`apply`).
-            old(bud).n() - final(bud).n() <= c_done(final(self).conn_spec(), old(self).conn_spec()),
+            old(bud).n() - final(bud).n() <= c_done_b(final(self).conn_spec(), old(self).conn_spec()),
     {
         hide(spec_on_crypto);
         reveal(wf_h3);
@@ -1060,7 +1060,7 @@ impl<'a> QuicServer<'a> {
                     && #[trigger] ev.deep_view()[j] is PeerParams ==> i == j,
             // `feed` hands TLS bytes only from an open connection.
             old(self).conn_spec().phase_spec() is Open,
-            old(bud).n() >= c_done_pre(old(self).conn_spec()),
+            old(bud).n() >= c_done_pre_b(old(self).conn_spec()),
         ensures
             final(self).wf(),
             final(self).conn_spec().out_log() == old(self).conn_spec().out_log(),
@@ -1068,7 +1068,7 @@ impl<'a> QuicServer<'a> {
             !res ==> !(final(self).conn_spec().phase_spec() is Open),
             fed_kept(final(self).conn_spec(), old(self).conn_spec()),
             // The retires of the call that completes (`on_complete`).
-            old(bud).n() - final(bud).n() <= c_done(final(self).conn_spec(), old(self).conn_spec()),
+            old(bud).n() - final(bud).n() <= c_done_b(final(self).conn_spec(), old(self).conn_spec()),
     {
         reveal(wf_fed);
         reveal(wf_h3);
@@ -1098,8 +1098,8 @@ impl<'a> QuicServer<'a> {
                 ) <= self.fed_i,
                 fed_kept(self.conn_spec(), old(self).conn_spec()),
                 b0 == old(bud).n(),
-                b0 >= c_done_pre(old(self).conn_spec()),
-                b0 - bud.n() <= c_done(self.conn_spec(), old(self).conn_spec()),
+                b0 >= c_done_pre_b(old(self).conn_spec()),
+                b0 - bud.n() <= c_done_b(self.conn_spec(), old(self).conn_spec()),
                 i <= ev.deep_view().len(),
                 forall|j: int| i <= j < ev.deep_view().len() && #[trigger] ev.deep_view()[j] is PeerParams
                     ==> !self.conn_spec().peer_tp_known_spec() && self.hs@.phase is WaitFinished,
@@ -1170,7 +1170,7 @@ impl<'a> QuicServer<'a> {
                 <= old(self).conn_spec().crypto_base_spec(PacketKind::Initial) && old(self).conn_spec().crypto_end_spec(
                 PacketKind::Initial,
             ) <= old(self).fed_i,
-            old(bud).n() >= c_done_pre(old(self).conn_spec()),
+            old(bud).n() >= c_done_pre_b(old(self).conn_spec()),
         ensures
             final(self).fed_i == old(self).fed_i,
             final(self).wf(),
@@ -1182,7 +1182,7 @@ impl<'a> QuicServer<'a> {
             fed_kept(final(self).conn_spec(), old(self).conn_spec()),
             final(self).conn_spec().peer_tp_known_spec() ==> old(self).conn_spec().peer_tp_known_spec(),
             // Initial's and Handshake's retires, in the call that completes.
-            old(bud).n() - final(bud).n() <= c_done(final(self).conn_spec(), old(self).conn_spec()),
+            old(bud).n() - final(bud).n() <= c_done_b(final(self).conn_spec(), old(self).conn_spec()),
     {
         reveal(wf_phase);
         reveal(wf_fed);
@@ -1219,7 +1219,7 @@ impl<'a> QuicServer<'a> {
             level_rank(l) >= level_rank(old(self).level),
             was ==> l is OneRtt,
             max <= MAX_FEED,
-            old(bud).n() >= 18 * max + 5608 + max + 1 + c_done_pre(old(self).conn_spec()),
+            old(bud).n() >= 18 * max + 5608 + max + 1 + c_done_pre_b(old(self).conn_spec()),
         ensures
             final(self).wf(),
             final(self).conn_spec().out_log() == old(self).conn_spec().out_log(),
@@ -1243,7 +1243,7 @@ impl<'a> QuicServer<'a> {
                 <= MAX_CRYPTO_BUFFER + max ==> final(self).conn_spec().crypto_held(level_kind(l)) <= MAX_CRYPTO_BUFFER,
             // The read and its buffer (`feed_read`), and the retires of the call that completes (`feed_tls`).
             // Excluded: TLS's own step (D14, 9b5), and the buffer's free (cat-C15-semantic-cost, 9b4).
-            old(bud).n() - final(bud).n() <= 18 * max + 5608 + max + 1 + c_done(final(self).conn_spec(), old(self).conn_spec()),
+            old(bud).n() - final(bud).n() <= 18 * max + 5608 + max + 1 + c_done_b(final(self).conn_spec(), old(self).conn_spec()),
     {
         let b = self.feed_read_b(l, max, Tracked(bud));
         if b.len() == 0 {
@@ -1263,7 +1263,7 @@ impl<'a> QuicServer<'a> {
             max <= MAX_FEED,
             held_ok_plus(old(self).conn_spec(), max as nat),
             loads_ok(old(self).conn_spec()),
-            old(bud).n() >= 2 * (19 * max + 5609) + c_done_pre(old(self).conn_spec()),
+            old(bud).n() >= 2 * (19 * max + 5609) + c_done_pre_b(old(self).conn_spec()),
         ensures
             final(self).wf(),
             final(self).conn_spec().out_log() == old(self).conn_spec().out_log(),
@@ -1282,7 +1282,7 @@ impl<'a> QuicServer<'a> {
             final(self).conn_spec().phase_spec() is Open ==> crypto_held_ok(final(self).conn_spec()),
             // The CRYPTO reads, at most two levels each linear in `max`, and the retires of the call that completes
             // (`feed`). Excluded: TLS's own step (D14, 9b5).
-            old(bud).n() - final(bud).n() <= 2 * (19 * max + 5609) + c_done(final(self).conn_spec(), old(self).conn_spec()),
+            old(bud).n() - final(bud).n() <= 2 * (19 * max + 5609) + c_done_b(final(self).conn_spec(), old(self).conn_spec()),
     {
         reveal(wf_init);
         reveal(wf_h3);

@@ -182,6 +182,9 @@ impl Connection {
                 tick(Tracked(bud), 2);
                 // QC-6a1 (T24C-R1): the budgeted chain's recovery, fresh (RFC 9002 §6.1, A.4).
                 let rs = RecSpaces::new_b(path, Tracked(bud));
+                proof {
+                    assert(rs.view().space_gen == seq![0u32, 0, 0]);
+                }
                 Some(Self::with_rs(c, rs))
             },
             None => None,
@@ -203,6 +206,8 @@ impl Connection {
             forall|k: PacketKind| (#[trigger] rs.store(k)).ents().len() == 0,
             forall|k: PacketKind| (#[trigger] rs.store(k)).next_pn_spec() == 0,
             rs.view().backlog.len() == 0,
+            rs.view().space_gen[crate::api::recovery::sp(PacketKind::Initial)] == 0,
+            rs.view().space_gen[crate::api::recovery::sp(PacketKind::Handshake)] == 0,
         ensures
             r == (Connection { rs: Some(rs), ..c }),
             r.wf(),

@@ -109,6 +109,30 @@ spec fn c_done_pre(o: Connection) -> nat {
     }
 }
 
+/// One space's budgeted discard (`Connection::discard_b`): `c_retire` and the recovery state's discard
+/// (`RecSpaces::discard_b`, RFC 9002 §6.4; QC-6a2).
+pub open spec fn c_disc_b() -> nat {
+    quic::conn::c_disc()
+}
+
+/// `c_done` on the budgeted chain: the two discards of the call that completes the handshake, else none.
+spec fn c_done_b(c: Connection, o: Connection) -> nat {
+    if !o.live(PacketKind::OneRtt) && c.live(PacketKind::OneRtt) {
+        2 * c_disc_b()
+    } else {
+        0
+    }
+}
+
+/// `c_done_b`'s input-only bound (T17-template (b)).
+spec fn c_done_pre_b(o: Connection) -> nat {
+    if !o.live(PacketKind::OneRtt) {
+        2 * c_disc_b()
+    } else {
+        0
+    }
+}
+
 /// A refeed of the stash (at most a UDP payload) costs at most its pipeline half and its 1-RTT read at that size.
 proof fn lemma_refeed_cost(c: nat, n: nat)
     requires

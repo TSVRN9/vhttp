@@ -88,7 +88,8 @@ pub(crate) open spec fn wf_amp(paths: Paths, out_log: Seq<SpecOutDatagram>) -> b
 
 /// §12.3: `sent(k)` is drained on discard, never replaced, so `next_pn` never goes back. It is the one packet number
 /// allocator of both chains (QC-6a1, ruling QC6A1-R1): the budgeted chain's recovery (`rs`, well formed) records only
-/// numbers it handed out (`RecSpaces::take_pn_at`), so each store's next number is at most its space's.
+/// numbers it handed out (`RecSpaces::take_pn_at`), so each store's next number is at most its space's. A live space's
+/// recovery state was never discarded (RFC 9002 §6.4: discarded once, with the keys; what `discard_b` requires).
 #[verifier::opaque]
 pub(crate) open spec fn wf_pn(
     out_log: Seq<SpecOutDatagram>,
@@ -96,6 +97,8 @@ pub(crate) open spec fn wf_pn(
     sent_h: SentPackets,
     sent_1: SentPackets,
     rs: Option<RecSpaces>,
+    live_i: bool,
+    live_h: bool,
 ) -> bool {
     &&& pns_ok(log_pns(out_log, PacketKind::Initial), sent_i.next_pn_spec())
     &&& pns_ok(log_pns(out_log, PacketKind::Handshake), sent_h.next_pn_spec())
@@ -105,6 +108,8 @@ pub(crate) open spec fn wf_pn(
         &&& r.store(PacketKind::Initial).next_pn_spec() <= sent_i.next_pn_spec()
         &&& r.store(PacketKind::Handshake).next_pn_spec() <= sent_h.next_pn_spec()
         &&& r.store(PacketKind::OneRtt).next_pn_spec() <= sent_1.next_pn_spec()
+        &&& live_i ==> r.view().space_gen[crate::api::recovery::sp(PacketKind::Initial)] == 0
+        &&& live_h ==> r.view().space_gen[crate::api::recovery::sp(PacketKind::Handshake)] == 0
     }
 }
 

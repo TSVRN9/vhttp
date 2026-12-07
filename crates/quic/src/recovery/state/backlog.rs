@@ -280,10 +280,31 @@ impl Recovery {
     {
         proof {
             lemma_rec_cost_values();
+        }
+        // The call and its slot pass over at most `MAX_PATHS` slots, charged up front.
+        tick(Tracked(b), (1 + MAX_PATHS) as u64);
+        self.discard_core(k, store);
+    }
+
+    /// `on_discard`'s work, on no budget: its caller charges it (`on_discard`), or is the pre-cutover chain, which
+    /// charges nothing (QC-6a2, ruling QC6A2-R2; QC-6b deletes that caller).
+    pub fn discard_core(&mut self, k: PacketKind, store: Tree<SentRecord>)
+        requires
+            old(self).wf_r(),
+            !(k is OneRtt),
+            old(self).v().space_gen[sp(k)] < u32::MAX,
+            old(self).v().space_gen[sp(k)] == 0,
+            avl_wf(store),
+            forall|i: int| 0 <= i < seq(store).len() ==> (#[trigger] seq(store)[i]).1.rec_ok(),
+            seq(store).len() + bl_count(old(self).v(), k) <= old(self).v().space_count[sp(k)],
+        ensures
+            final(self).wf_r(),
+            rec_step_discard(old(self).v(), final(self).v(), k, seq(store).len()),
+    {
+        proof {
             let o = old(self).v();
             assert(o.space_count[sp(k)] <= o.records_total);
         }
-        tick(Tracked(b), 1);
         let i = Self::idx(k);
         let mut j: usize = 0;
         while j < self.n
@@ -310,11 +331,8 @@ impl Recovery {
                 self.len == old(self).len,
                 self.td0 == old(self).td0,
                 self.td1 == old(self).td1,
-                old(b).n() >= 0x1_0000,
-                old(b).n() - b.n() <= 1 + j,
             decreases self.n - j,
         {
-            tick(Tracked(b), 1);
             let mut x = self.slots[j];
             let v = if x.touched[i] {
                 x.bytes[i]

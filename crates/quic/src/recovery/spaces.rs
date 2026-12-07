@@ -22,7 +22,7 @@ use vstd::multiset::Multiset;
 use byteq::avl::Tree;
 #[cfg(verus_keep_ghost)]
 use byteq::avl::{lemma_seq_node, seq, wf as avl_wf};
-use byteq::budget::Budget;
+use byteq::budget::{tick, Budget};
 
 verus! {
 
@@ -255,6 +255,38 @@ pub proof fn lemma_desc_piece(f: crate::frame::SpecFrame)
         crate::rec_frames::desc_spec(f) matches Some(d) ==> desc_piece(d) == crate::streams::piece_of(f),
         crate::rec_frames::desc_spec(f) is None ==> crate::streams::piece_of(f) is None,
 {
+}
+
+/// Space `i`'s generation moved past every batch's (`rec_inv`: a batch's is at most its space's): none of its batches
+/// is live, and every other space's live batches are those they were.
+proof fn lemma_bl_pieces_gen(s: Seq<SpecRecBatch>, gens: Seq<u32>, i: int)
+    requires
+        0 <= i < gens.len(),
+        gens[i] == 0,
+        forall|j: int| 0 <= j < s.len() ==> (#[trigger] s[j]).space < gens.len() && s[j].gen <= gens[s[j].space as int],
+    ensures
+        bl_pieces_s(s, gens.update(i, 1), i as nat) == Multiset::<PieceKey>::empty(),
+        forall|i2: nat| i2 != i && i2 < gens.len() ==> #[trigger] bl_pieces_s(s, gens.update(i, 1), i2) == bl_pieces_s(s, gens, i2),
+    decreases s.len(),
+{
+    reveal(bl_pieces_s);
+    let g2 = gens.update(i, 1);
+    if s.len() > 0 {
+        let t = s.drop_last();
+        assert forall|j: int| 0 <= j < t.len() implies (#[trigger] t[j]).space < gens.len() && t[j].gen <= gens[t[j].space as int] by {
+            assert(t[j] == s[j]);
+        }
+        lemma_bl_pieces_gen(t, gens, i);
+        let b = s.last();
+        assert(b == s[s.len() - 1]);
+        assert(!bl_live(b, g2, i as nat));
+        assert(Multiset::<PieceKey>::empty().add(Multiset::<PieceKey>::empty()) =~= Multiset::<PieceKey>::empty());
+        assert forall|i2: nat| i2 != i && i2 < gens.len() implies #[trigger] bl_pieces_s(s, g2, i2) == bl_pieces_s(s, gens, i2) by {
+            assert(bl_live(b, g2, i2) == bl_live(b, gens, i2));
+            assert(bl_pieces_s(t, g2, i2) == bl_pieces_s(t, gens, i2));
+        }
+        assert(bl_pieces_s(t, g2, i as nat) == Multiset::<PieceKey>::empty());
+    }
 }
 
 proof fn lemma_desc_pieces_empty()
@@ -594,14 +626,13 @@ fn lost_w(
 /// D11: space `k` discarded: its store moves whole to the recovery's teardown in O(1) (freed a node per `pump_step`,
 /// D18), and its bytes leave flight at once. T24-C's R3: the old chain's `drain_inflight` copy and drop have no
 /// counterpart here.
-fn discard_w(rec: &mut Recovery, st: &mut SentStore, k: PacketKind, Ghost(clock): Ghost<u64>, Tracked(bud): Tracked<&mut Budget>)
+fn discard_w(rec: &mut Recovery, st: &mut SentStore, k: PacketKind, Ghost(clock): Ghost<u64>)
     requires
         old(rec).wf_r(),
         space_ok(old(rec).v(), *old(st), k, clock),
         backlog_by(old(rec).v(), clock),
         !(k is OneRtt),
         old(rec).v().space_gen[sp(k)] == 0,
-        old(bud).n() >= x_rec(0),
     ensures
         final(rec).wf_r(),
         space_ok(final(rec).v(), *final(st), k, clock),
@@ -612,7 +643,6 @@ fn discard_w(rec: &mut Recovery, st: &mut SentStore, k: PacketKind, Ghost(clock)
         final(st).next_pn_spec() == old(st).next_pn_spec(),
         final(st).issued() == old(st).issued(),
         final(st).largest_acked_spec() == old(st).largest_acked_spec(),
-        old(bud).n() - final(bud).n() <= x_rec(0),
 {
     let ghost v = rec.v();
     let ghost e0 = st.ents();
@@ -622,7 +652,7 @@ fn discard_w(rec: &mut Recovery, st: &mut SentStore, k: PacketKind, Ghost(clock)
         assert(recs_view(e0).len() == e0.len());
     }
     let t = st.take_all();
-    rec.on_discard(k, t, Tracked(bud));
+    rec.discard_core(k, t);
     proof {
         let w = rec.v();
         let i = sp(k);
@@ -1039,7 +1069,8 @@ impl RecSpaces {
         }
     }
 
-    /// D11 (RFC 9002 §6.4): space `k`'s keys discarded, once: its store moves to the teardown in O(1).
+    /// D11 (RFC 9002 §6.4): space `k`'s keys discarded, once: its store moves to the teardown in O(1), and the space
+    /// holds no piece after (`pieces`: its store is empty and its batches are stale), the others the same.
     pub fn discard_b(&mut self, k: PacketKind, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
@@ -1055,7 +1086,36 @@ impl RecSpaces {
             final(self).store(k).next_pn_spec() == old(self).store(k).next_pn_spec(),
             final(self).store(k).issued() == old(self).store(k).issued(),
             final(self).store(k).largest_acked_spec() == old(self).store(k).largest_acked_spec(),
+            final(self).pieces(k) == Multiset::<PieceKey>::empty(),
+            forall|k2: PacketKind| sp(k2) != sp(k) ==> #[trigger] final(self).pieces(k2) == old(self).pieces(k2),
             old(bud).n() - final(bud).n() <= x_rec(0),
+    {
+        proof {
+            lemma_rec_cost_values();
+        }
+        // `Recovery::on_discard`'s charge: the call and its pass over at most `MAX_PATHS` slots.
+        tick(Tracked(bud), (1 + crate::path::MAX_PATHS) as u64);
+        self.discard(k);
+    }
+
+    /// `discard_b`'s work, on no budget: for `discard_b`, which charges it, and the pre-cutover chain's discard, which
+    /// charges nothing (ruling QC6A2-R2; QC-6b deletes that caller).
+    pub fn discard(&mut self, k: PacketKind)
+        requires
+            old(self).wf(),
+            !(k is OneRtt),
+            old(self).view().space_gen[sp(k)] == 0,
+        ensures
+            final(self).wf(),
+            final(self).clock() == old(self).clock(),
+            final(self).others_same(*old(self), k),
+            rec_step_discard(old(self).view(), final(self).view(), k, old(self).store(k).ents().len()),
+            final(self).store(k).ents().len() == 0,
+            final(self).store(k).next_pn_spec() == old(self).store(k).next_pn_spec(),
+            final(self).store(k).issued() == old(self).store(k).issued(),
+            final(self).store(k).largest_acked_spec() == old(self).store(k).largest_acked_spec(),
+            final(self).pieces(k) == Multiset::<PieceKey>::empty(),
+            forall|k2: PacketKind| sp(k2) != sp(k) ==> #[trigger] final(self).pieces(k2) == old(self).pieces(k2),
     {
         let ghost o = *self;
         let ghost c = self.clock@;
@@ -1063,8 +1123,8 @@ impl RecSpaces {
             self.lemma_wf();
         }
         match k {
-            PacketKind::Initial => discard_w(&mut self.rec, &mut self.st_i, k, Ghost(c), Tracked(bud)),
-            PacketKind::Handshake => discard_w(&mut self.rec, &mut self.st_h, k, Ghost(c), Tracked(bud)),
+            PacketKind::Initial => discard_w(&mut self.rec, &mut self.st_i, k, Ghost(c)),
+            PacketKind::Handshake => discard_w(&mut self.rec, &mut self.st_h, k, Ghost(c)),
             PacketKind::OneRtt => {
                 proof {
                     assert(false);
@@ -1073,6 +1133,35 @@ impl RecSpaces {
         }
         proof {
             self.lemma_after(o, k, c, c);
+            self.lemma_discard_pieces(o, k);
+        }
+    }
+
+    /// After a discard of space `k`: its pieces none, the other spaces' as before.
+    proof fn lemma_discard_pieces(&self, o: RecSpaces, k: PacketKind)
+        requires
+            o.wf(),
+            !(k is OneRtt),
+            o.view().space_gen[sp(k)] == 0,
+            rec_step_discard(o.view(), self.view(), k, o.store(k).ents().len()),
+            self.store(k).ents().len() == 0,
+            self.others_same(o, k),
+        ensures
+            self.pieces(k) == Multiset::<PieceKey>::empty(),
+            forall|k2: PacketKind| sp(k2) != sp(k) ==> #[trigger] self.pieces(k2) == o.pieces(k2),
+    {
+        let v = o.view();
+        let w = self.view();
+        let i = sp(k);
+        o.lemma_wf();
+        lemma_desc_pieces_empty();
+        assert(w.backlog == v.backlog);
+        assert(w.space_gen == v.space_gen.update(i, 1));
+        lemma_bl_pieces_gen(v.backlog, v.space_gen, i);
+        assert(recs_view(self.store(k).ents()) =~= Seq::<SpecRecord>::empty());
+        assert(Multiset::<PieceKey>::empty().add(Multiset::<PieceKey>::empty()) =~= Multiset::<PieceKey>::empty());
+        assert forall|k2: PacketKind| sp(k2) != sp(k) implies #[trigger] self.pieces(k2) == o.pieces(k2) by {
+            assert(self.store(k2) == o.store(k2));
         }
     }
 

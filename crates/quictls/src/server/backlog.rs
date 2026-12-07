@@ -379,13 +379,13 @@ impl<'a> QuicServer<'a> {
         requires
             old(self).wf(),
             crypto_held_ok(old(self).conn_spec()),
-            old(bud).n() >= 5 * c_retire(),
+            old(bud).n() >= 3 * c_retire() + 2 * c_disc_b(),
         ensures
             Self::retire_closed_ensures_b(*old(self), *final(self)),
             // The three stores' retires and the two spaces' discards. Excluded, as `Connection::discard` names them:
             // each space's in-flight drain (`drain_inflight`) and recovery reset (`on_space_discarded`), the old receive
             // state's drop and the CID update's push (Q27), the cost sweep's other sites (owner 9b4).
-            old(bud).n() - final(bud).n() <= 5 * c_retire(),
+            old(bud).n() - final(bud).n() <= 3 * c_retire() + 2 * c_disc_b(),
     {
         reveal(wf_phase);
         reveal(wf_fed);
@@ -419,7 +419,7 @@ impl<'a> QuicServer<'a> {
             old(self).conn_spec().phase_spec() is Open,
             was == old(self).conn_spec().live(PacketKind::OneRtt),
             crypto_held_ok(old(self).conn_spec()),
-            old(bud).n() >= 19 * B_PUMP + 5609 + 2 * c_retire(),
+            old(bud).n() >= 19 * B_PUMP + 5609 + 2 * c_disc_b(),
         ensures
             final(self).wf(),
             final(self).conn_spec().out_log() == old(self).conn_spec().out_log(),
@@ -438,7 +438,7 @@ impl<'a> QuicServer<'a> {
             }) <= old(self).conn_spec().crypto_backlog(),
             // One level's read within `B_PUMP` bytes, and the completing call's retires (`feed`). Excluded: TLS's own
             // step (D14, 9b5).
-            old(bud).n() - final(bud).n() <= 19 * B_PUMP + 5609 + 2 * c_retire(),
+            old(bud).n() - final(bud).n() <= 19 * B_PUMP + 5609 + 2 * c_disc_b(),
     {
         reveal(wf_stash);
         reveal(wf_h3);
@@ -505,7 +505,7 @@ impl<'a> QuicServer<'a> {
         requires
             old(self).wf(),
             crypto_held_ok(old(self).conn_spec()),
-            old(bud).n() >= (B_PUMP + c_dsome()) + (19 * B_PUMP + 5609 + 2 * c_retire()) + (c_pipe(MAX_UDP_PAYLOAD as nat)
+            old(bud).n() >= (B_PUMP + c_dsome()) + (19 * B_PUMP + 5609 + 2 * c_disc_b()) + (c_pipe(MAX_UDP_PAYLOAD as nat)
                 + 19 * MAX_UDP_PAYLOAD + 5609) + 3 * c_retire(),
         ensures
             Self::pump_backlog_ensures_b(*old(self), *final(self), old(app)@, final(app)@, res),
@@ -515,7 +515,7 @@ impl<'a> QuicServer<'a> {
             // (`refeed_one_rtt_b`, `c_pipe`) and 1-RTT read, a close's retires. Excluded: TLS's own step (D14,
             // 9b5), `h3.pump` (9b4), and the drop of the refed stash (one `CapVec<u8>` buffer, uncharged:
             // cat-C15-semantic-cost, 9b4).
-            old(bud).n() - final(bud).n() <= (B_PUMP + c_dsome()) + (19 * B_PUMP + 5609 + 2 * c_retire()) + (c_pipe(MAX_UDP_PAYLOAD as nat)
+            old(bud).n() - final(bud).n() <= (B_PUMP + c_dsome()) + (19 * B_PUMP + 5609 + 2 * c_disc_b()) + (c_pipe(MAX_UDP_PAYLOAD as nat)
                 + 19 * MAX_UDP_PAYLOAD + 5609) + 3 * c_retire(),
     {
         hide(Connection::backlog_step_ensures_b);

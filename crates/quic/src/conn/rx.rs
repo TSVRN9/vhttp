@@ -1542,7 +1542,7 @@ impl Connection {
         requires
             old(self).wf(),
             old(self).settled(),
-            old(bud).n() >= crate::avl::c_join2() * 127 + 1 + c_sfree(),
+            old(bud).n() >= c_disc(),
         ensures
             final(self).amp_grew(*old(self)),
             final(self).wf(),
@@ -1551,7 +1551,7 @@ impl Connection {
             final(self).paths.ids() == old(self).paths.ids(),
             final(self).peer_used_kept(*old(self)),
             final(self).crypto_kept(*old(self)),
-            old(bud).n() - final(bud).n() <= crate::avl::c_join2() * 127 + 1 + c_sfree(),
+            old(bud).n() - final(bud).n() <= c_disc(),
     {
         proof { reveal(parts::wf_parts); }
         let ghost s0 = *self;
@@ -1596,7 +1596,7 @@ impl Connection {
         let ghost g = frames_crypto(p@.frames);
         let ghost b0 = bud.n();
         proof {
-            lemma_packet_cost(c_unit() * frames_load(p@.frames), crate::avl::c_join2() * 127 + 1 + c_sfree(), frames_load(p@.frames), plain_load(p@));
+            lemma_packet_cost(c_unit() * frames_load(p@.frames), c_disc(), frames_load(p@.frames), plain_load(p@));
         }
         let k = p.kind;
         let pn = p.pn;
@@ -1638,7 +1638,7 @@ impl Connection {
             !old(self).recv(k).is_duplicate_spec(pn),
             pn <= PN_MAX,
             dcid@.len() <= MAX_CID_LEN,
-            old(bud).n() >= crate::avl::c_join2() * 127 + 1 + c_sfree(),
+            old(bud).n() >= c_disc(),
         ensures
             final(self).amp_grew(*old(self)),
             final(self).wf(),
@@ -1647,7 +1647,7 @@ impl Connection {
             final(self).paths.has(path),
             final(self).paths.path(path).peer_used == Some(dcid@),
             final(self).crypto_kept(*old(self)),
-            old(bud).n() - final(bud).n() <= crate::avl::c_join2() * 127 + 1 + c_sfree(),
+            old(bud).n() - final(bud).n() <= c_disc(),
     {
         proof { reveal(parts::wf_parts); }
         self.record_packet(k, pn, eliciting, now);

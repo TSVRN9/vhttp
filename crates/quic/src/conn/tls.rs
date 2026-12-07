@@ -1147,10 +1147,10 @@ impl Connection {
         requires
             old(self).wf(),
             old(self).settled(),
-            old(bud).n() >= 2 * (crate::avl::c_join2() * 127 + 1 + c_sfree()),
+            old(bud).n() >= 2 * c_disc(),
         ensures
             Self::discard_closed_ensures_b(*old(self), *final(self)),
-            old(bud).n() - final(bud).n() <= 2 * (crate::avl::c_join2() * 127 + 1 + c_sfree()),
+            old(bud).n() - final(bud).n() <= 2 * c_disc(),
     {
         self.discard_closed_body_b(Tracked(bud))
     }
@@ -1202,14 +1202,14 @@ impl Connection {
             old(self).wf(),
             old(self).settled(),
             old(bud).n() >= (if !old(self).live(PacketKind::OneRtt) {
-                2 * (crate::avl::c_join2() * 127 + 1 + c_sfree())
+                2 * c_disc()
             } else {
                 0
             }),
         ensures
             Self::on_handshake_complete_ensures_b(*old(self), *final(self), alpn, now, rand),
             old(bud).n() - final(bud).n() <= (if !old(self).live(PacketKind::OneRtt) && final(self).live(PacketKind::OneRtt) {
-                2 * (crate::avl::c_join2() * 127 + 1 + c_sfree())
+                2 * c_disc()
             } else {
                 0
             }),
@@ -1222,7 +1222,7 @@ impl Connection {
         requires
             old(self).wf(),
             old(self).settled(),
-            old(bud).n() >= 2 * (crate::avl::c_join2() * 127 + 1 + c_sfree()),
+            old(bud).n() >= 2 * c_disc(),
         ensures
             final(self).rx_measure() <= old(self).rx_measure(),
             final(self).wf(),
@@ -1239,7 +1239,7 @@ impl Connection {
             ),
             old(self).phase_spec() is Closed && (forall|k: PacketKind| #[trigger] old(self).crypto_held(k) == 0)
                 ==> final(self).closed_retired(),
-            old(bud).n() - final(bud).n() <= 2 * (crate::avl::c_join2() * 127 + 1 + c_sfree()),
+            old(bud).n() - final(bud).n() <= 2 * c_disc(),
     {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         if !matches!(self.lc.phase(), Phase::Closed) {
@@ -1733,7 +1733,7 @@ impl Connection {
             old(self).wf(),
             old(self).settled(),
             old(bud).n() >= (if !old(self).live(PacketKind::OneRtt) {
-                2 * (crate::avl::c_join2() * 127 + 1 + c_sfree())
+                2 * c_disc()
             } else {
                 0
             }),
@@ -1756,7 +1756,7 @@ impl Connection {
             // Initial's and Handshake's retires, only in the call that completes. Excluded: `discard`'s own (above),
             // `issue_cids` and a close (`close_internal`): the cost sweep's other sites (9b4).
             old(bud).n() - final(bud).n() <= (if !old(self).live(PacketKind::OneRtt) && final(self).live(PacketKind::OneRtt) {
-                2 * (crate::avl::c_join2() * 127 + 1 + c_sfree())
+                2 * c_disc()
             } else {
                 0
             }),
@@ -1802,7 +1802,7 @@ impl Connection {
             !old(self).live(PacketKind::OneRtt),
             old(self).peer_tp is Some,
             old(self).streams is Some,
-            old(bud).n() >= 2 * (crate::avl::c_join2() * 127 + 1 + c_sfree()),
+            old(bud).n() >= 2 * c_disc(),
         ensures
             final(self).rx_measure() <= old(self).rx_measure(),
             final(self).wf(),
@@ -1814,7 +1814,7 @@ impl Connection {
             drained_kept(*final(self), *old(self)),
             final(self).live(PacketKind::OneRtt),
             crypto_drained(*final(self), PacketKind::Initial) && crypto_drained(*final(self), PacketKind::Handshake),
-            old(bud).n() - final(bud).n() <= 2 * (crate::avl::c_join2() * 127 + 1 + c_sfree()),
+            old(bud).n() - final(bud).n() <= 2 * c_disc(),
     {
         proof { reveal(parts::wf_parts); }
         let ghost s0 = *self;
