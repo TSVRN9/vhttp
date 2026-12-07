@@ -52,6 +52,7 @@ impl Streams {
             old(self).entries@[i as int].id % 4 == 0 || old(self).entries@[i as int].id % 4 == 2,
         ensures
             final(self).fins == old(self).fins,
+            final(self).released == old(self).released,
             final(self).wf(),
             final(self).entries@.len() == old(self).entries@.len(),
             final(self).entries@[i as int].id == old(self).entries@[i as int].id,
@@ -341,6 +342,7 @@ impl Streams {
             old(self).entries@[i as int].id % 4 == 0 || old(self).entries@[i as int].id % 4 == 3,
         ensures
             final(self).fins == old(self).fins,
+            final(self).released == old(self).released,
             final(self).wf(),
             final(self).entries@.len() == old(self).entries@.len(),
             final(self).entries@[i as int].id == old(self).entries@[i as int].id,
@@ -841,6 +843,7 @@ impl Streams {
             old(bud).n() >= c_feed(f@) + 2 * c_swap(),
         ensures
             final(self).fins == old(self).fins,
+            final(self).released == old(self).released,
             final(self).wf(),
             final(self).entries@.len() == old(self).entries@.len(),
             final(self).entries@[i as int].id == old(self).entries@[i as int].id,
@@ -1049,6 +1052,7 @@ impl Streams {
             }) + 2 * c_swap(),
         ensures
             final(self).fins == old(self).fins,
+            final(self).released == old(self).released,
             final(self).wf(),
             final(self).entries@.len() == old(self).entries@.len(),
             final(self).entries@[i as int].id == old(self).entries@[i as int].id,
