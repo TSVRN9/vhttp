@@ -16,8 +16,9 @@
 //!   unidirectional stream this follows from (b): its removal follows its terminal event, which h3 untracks on. For a
 //!   bidirectional (request) stream it does NOT follow from (b) alone: h3 keeps a request until its own send side
 //!   closes, after the receive side's terminal event, and the transport may remove the stream once both parts are
-//!   terminal. The missing clause (QS-4-report.md, open): a stream is removed only after its sending part ended
-//!   through an h3-visible cause (h3's own FIN or reset, or a StopSending event appended to `events` first).
+//!   terminal. That clause is not h3-visible (a STOP_SENDING can open a stream h3 does not know yet, RCA
+//!   h3s-contract-gaps §1). H34-R1 replaces it: a peer stream is removed only after the application released it
+//!   (`stream_release`, `conn_release_step`; `conn_peer_inv`: removed ==> released), and no other op releases one.
 //!
 //! A close moves the streams to `dead` (RFC 9000 §10: the connection's streams end with it): the open set empties with
 //! no terminal events, the events already appended stay in `events`, and no event is appended after (`conn_peer_step`'s
@@ -331,10 +332,11 @@ pub proof fn lemma_conn_peer_step_some(old: SpecConn, new: SpecConn, fin: Option
 
 /// QS-4b, for H3-4 (G1 for request streams): a peer bidirectional stream in the room before an op that keeps the
 /// streams, whose sending part had not ended and that this op does not end (no FIN or reset of ours on it, no
-/// `StopSending` event for it appended), is still in the room after, its sending part still not ended. h3 keeps a
-/// request stream only until its send side ends (its own FIN or reset, or the peer's STOP_SENDING, which it sees as
-/// the event), so every request stream h3 tracks stays in the room, which `lemma_v_peer_open_le_limit` bounds by
-/// `H3_MAX_PEER_STREAMS` (RFC 9000 §4.6; RFC 9114 §6.2).
+/// `StopSending` event for it appended), is still in the room after, its sending part still not ended. This alone does
+/// not bound h3's table: a STOP_SENDING can end the send side of a stream h3 does not know yet (RCA h3s-contract-gaps
+/// §1). The glue's bound is H34-R1's: h3 tracks only unreleased streams, and an unreleased stream is never removed
+/// (`conn_peer_inv`), so it stays in the room `lemma_v_peer_open_le_limit` bounds by `H3_MAX_PEER_STREAMS` (RFC 9000
+/// §4.6; RFC 9114 §6.2).
 pub proof fn lemma_request_stream_in_room(old: SpecConn, new: SpecConn, fin: Option<u64>, rst: Option<u64>, x: u64)
     requires
         conn_peer_step_by(old, new, fin, rst),

@@ -2009,8 +2009,8 @@ spec fn wf_entries(
     &&& records_ok(entries, ids, rx_bidi, rx_uni, rtr, removed, resets)
 }
 
-/// Stream `id`'s sending part was ended by one of the causes h3 sees (QS-4b): our FIN written, or a reset (ours, or
-/// the peer's STOP_SENDING, whose `StopSending` event went to the caller).
+/// Stream `id`'s sending part has an end recorded (QS-4b): our FIN written, or a reset (ours, or the peer's
+/// STOP_SENDING, whose `StopSending` event went to the caller, which need not know the stream yet).
 spec fn ended_rec(fins: Set<u64>, resets: Map<u64, u64>, id: u64) -> bool {
     fins.contains(id) || resets.contains_key(id)
 }
@@ -2306,8 +2306,8 @@ impl Streams {
         self.fins@.contains(id)
     }
 
-    /// QS-4b: stream `id`'s send side ended through a cause h3 sees: our FIN, our reset, or the peer's STOP_SENDING
-    /// (whose `StopSending` event was pushed). Kept after removal.
+    /// QS-4b: stream `id`'s send side has an end recorded: our FIN, our reset, or the peer's STOP_SENDING (whose
+    /// `StopSending` event was pushed; h3 may not know the stream yet). Kept after removal.
     pub open spec fn send_ended(&self, id: u64) -> bool {
         self.fin_sent(id) || self.send_reset(id)
     }

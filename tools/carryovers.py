@@ -110,7 +110,8 @@ def check(root):
                                       for sha in re.findall(r'\b[0-9a-f]{7,40}\b', merge_cell[pid])):
             raise Fail('docs/roadmap.md: phase %s is merged but its plan / merge cell names no commit that is an ancestor of HEAD' % pid)
     for l in git(root, 'log', '--first-parent', '--merges', '--format=%h %s', 'HEAD').splitlines():
-        m = re.match(r"^(\S+) Merge (?:branch ')?phase-([0-9A-Za-z-]+)'?(?: into (\S+))?", l)
+        # a parenthetical (`Merge phase-sc (65e471bb) into phase-sc-x`) may stand between the branch and `into`
+        m = re.match(r"^(\S+) Merge (?:branch ')?phase-([0-9A-Za-z-]+)'?(?: \([^)]*\))?(?: into (\S+))?", l)
         if not m:
             continue
         # git's default subject for a sync into a lane branch (`Merge branch 'phase-sc' into phase-sc-fct`) says nothing

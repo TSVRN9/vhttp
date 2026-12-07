@@ -90,8 +90,9 @@ pub open spec fn peer_rx(s0: Streams, s1: Streams, n: Seq<SpecStreamEvent>) -> b
 /// - a reset (`send_reset`): only the op's own reset, `rst` (`reset`), or the peer's STOP_SENDING, whose `StopSending`
 ///   event is in `n` (RFC 9000 §3.5);
 /// - both records are permanent, and a removed peer bidirectional stream's send side ended through one of them (RFC
-///   9000 §3.1: "Data Recvd" and "Reset Recvd" follow the FIN or a reset), so it leaves the open set only after a cause
-///   h3 sees.
+///   9000 §3.1: "Data Recvd" and "Reset Recvd" follow the FIN or a reset). The cause is recorded in the transport; h3
+///   may not see it (a STOP_SENDING can open a stream h3 does not know yet, RCA h3s-contract-gaps §1). What bounds h3's
+///   table is H34-R1: a peer stream leaves the open set only after the application releases it (`release_step`).
 pub open spec fn send_step(s0: Streams, s1: Streams, n: Seq<SpecStreamEvent>, fin: Option<u64>, rst: Option<u64>) -> bool {
     &&& forall|x: u64| #[trigger] s0.fin_sent(x) ==> s1.fin_sent(x)
     &&& forall|x: u64| #[trigger] s1.fin_sent(x) ==> s0.fin_sent(x) || fin == Some(x)
