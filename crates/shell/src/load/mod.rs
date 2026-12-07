@@ -1490,8 +1490,71 @@ pub fn chain_x(chain: &Vec<Vec<u8>>, pk: &PubKey) -> (r: (Result<Vec<u16>, LoadE
     (Ok(s), Ghost(work))
 }
 
+/// `load`'s parts add up to `c_load`: `args` and `listen_x`, `certs_x`, `keyfile_x`, `key_x`, `chain_x`, `build_config`.
+proof fn lemma_c_load(
+    sa: Seq<Seq<u8>>,
+    sf: Seq<Seq<u8>>,
+    fc: nat,
+    fk: nat,
+    n: nat,
+    t: nat,
+    w0: nat,
+    w1: nat,
+    w2: nat,
+    w3: nat,
+    w4: nat,
+    w5: nat,
+    w6: nat,
+)
+    requires
+        w0 + w1 <= 12 * sa.len() + 4 * tot(sa) + 4,
+        w2 <= 23 * fc,
+        w3 <= 13 * fk + 30,
+        w4 <= c_key(2 * tot(sf)),
+        w5 <= 710 * n + 145 * t,
+        w6 <= c_build_config(cfg_cand(sa, sf)),
+        fc <= tot(sf),
+        fk <= tot(sf),
+        n <= tot(sf),
+        t <= tot(sf),
+    ensures
+        w0 + w1 + w2 + w3 + w4 + w5 + w6 <= c_load(sa, sf),
+{
+}
+
+/// `load`'s first part: the arguments, their count against the files', the listen address.
+fn load_front(argv: &[Vec<u8>], files: &[Vec<u8>]) -> (r: (Result<(Args, Addr), LoadErr>, Ghost<nat>))
+    ensures
+        match r.0 {
+            Ok((a, listen)) => {
+                &&& spec_args(argv@.map_values(|v: Vec<u8>| v@)) == Some(a@)
+                &&& files@.len() == argv@.len()
+                &&& a.cert < files@.len()
+                &&& a.key < files@.len()
+                &&& spec_listen(argv@.map_values(|v: Vec<u8>| v@), a@) == Some(listen)
+            },
+            Err(e) => allowed_load_err(argv@.map_values(|v: Vec<u8>| v@), files@.map_values(|v: Vec<u8>| v@), e),
+        },
+        r.1@ <= 12 * argv@.len() + 4 * tot(argv@.map_values(|v: Vec<u8>| v@)) + 4,
+{
+    let (ar, Ghost(w0)) = args(argv);
+    let a = match ar {
+        None => return (Err(LoadErr::Usage), Ghost(w0)),
+        Some(a) => a,
+    };
+    if files.len() != argv.len() || a.cert >= files.len() || a.key >= files.len() {
+        return (Err(LoadErr::Usage), Ghost(w0));
+    }
+    let (lr, Ghost(w1)) = listen_x(argv, &a);
+    match lr {
+        None => (Err(LoadErr::Address), Ghost(w0 + w1)),
+        Some(x) => (Ok((a, x)), Ghost(w0 + w1)),
+    }
+}
+
 /// The loader (`spec_load`): the server's configuration and listen address from the operator's arguments and files.
 /// Its work is `c_load`: linear in the octets, the RSA key's checks, and `build_config`'s.
+#[verifier::spinoff_prover]
 pub fn load(argv: &[Vec<u8>], files: &[Vec<u8>]) -> (r: (Result<Loaded, LoadErr>, Ghost<nat>))
     ensures
         match r.0 {
@@ -1509,26 +1572,15 @@ pub fn load(argv: &[Vec<u8>], files: &[Vec<u8>]) -> (r: (Result<Loaded, LoadErr>
     let ghost sa = argv@.map_values(|v: Vec<u8>| v@);
     let ghost sf = files@.map_values(|v: Vec<u8>| v@);
     let ghost mut work: nat = 0;
-    let (ar, Ghost(w0)) = args(argv);
+    let (fr, Ghost(w0)) = load_front(argv, files);
+    let (a, listen) = match fr {
+        Err(e) => return (Err(e), Ghost(w0)),
+        Ok(x) => x,
+    };
+    let ghost w1: nat = 0;
     proof {
         work = work + w0;
-    }
-    let a = match ar {
-        None => return (Err(LoadErr::Usage), Ghost(work)),
-        Some(a) => a,
-    };
-    if files.len() != argv.len() || a.cert >= files.len() || a.key >= files.len() {
-        return (Err(LoadErr::Usage), Ghost(work));
-    }
-    let (lr, Ghost(w1)) = listen_x(argv, &a);
-    proof {
-        work = work + w1;
-    }
-    let listen = match lr {
-        None => return (Err(LoadErr::Address), Ghost(work)),
-        Some(x) => x,
-    };
-    proof {
+        lemma_c_load(sa, sf, 0, 0, 0, 0, w0, 0, 0, 0, 0, 0, 0);
         assert(sf[a.cert as int] == files@[a.cert as int]@);
         assert(sf[a.key as int] == files@[a.key as int]@);
         lemma_tot_ge(sf, a.cert as int);
@@ -1537,14 +1589,20 @@ pub fn load(argv: &[Vec<u8>], files: &[Vec<u8>]) -> (r: (Result<Loaded, LoadErr>
     let (cr, Ghost(w2)) = certs_x(files[a.cert].as_slice());
     proof {
         work = work + w2;
+        lemma_c_load(sa, sf, files@[a.cert as int]@.len(), 0, 0, 0, w0, w1, w2, 0, 0, 0, 0);
     }
     let chain = match cr {
         None => return (Err(LoadErr::CertFile), Ghost(work)),
         Some(c) => c,
     };
+    let ghost fc = files@[a.cert as int]@.len();
+    let ghost cn = chain@.len();
+    let ghost ct = tot(chain.deep_view());
     let (kr, Ghost(w3)) = keyfile_x(files[a.key].as_slice());
+    let ghost fk = files@[a.key as int]@.len();
     proof {
         work = work + w3;
+        lemma_c_load(sa, sf, fc, fk, 0, 0, w0, w1, w2, w3, 0, 0, 0);
     }
     let (kd, kc) = match kr {
         None => return (Err(LoadErr::KeyFile), Ghost(work)),
@@ -1554,6 +1612,7 @@ pub fn load(argv: &[Vec<u8>], files: &[Vec<u8>]) -> (r: (Result<Loaded, LoadErr>
     proof {
         work = work + w4;
         lemma_c_key_mono(kd@.len() + opt_len(opt_view(kc)), 2 * tot(sf));
+        lemma_c_load(sa, sf, fc, fk, 0, 0, w0, w1, w2, w3, w4, 0, 0);
     }
     let (key, pk) = match ky {
         Err(e) => return (Err(e), Ghost(work)),
@@ -1562,6 +1621,7 @@ pub fn load(argv: &[Vec<u8>], files: &[Vec<u8>]) -> (r: (Result<Loaded, LoadErr>
     let (cs_r, Ghost(w5)) = chain_x(&chain, &pk);
     proof {
         work = work + w5;
+        lemma_c_load(sa, sf, fc, fk, cn, ct, w0, w1, w2, w3, w4, w5, 0);
     }
     let cs = match cs_r {
         Err(e) => return (Err(e), Ghost(work)),
@@ -1585,6 +1645,7 @@ pub fn load(argv: &[Vec<u8>], files: &[Vec<u8>]) -> (r: (Result<Loaded, LoadErr>
         work = work + w6;
         assert(vd =~= seq![ccv]);
         assert(cfg_cand(sa, sf) == seq![ccv]);
+        lemma_c_load(sa, sf, fc, fk, cn, ct, w0, w1, w2, w3, w4, w5, w6);
     }
     match bc {
         None => (Err(LoadErr::ChainSize), Ghost(work)),

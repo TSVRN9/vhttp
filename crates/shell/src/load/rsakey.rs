@@ -202,6 +202,7 @@ proof fn lemma_c_congruent(lx: nat, ly: nat, lk: nat, lm: nat)
 }
 
 /// The comparisons are linear: at most 25 L + 15.
+#[verifier::spinoff_prover]
 proof fn lemma_c_rsa_cmp(ln: nat, le: nat, ld: nat, lp: nat, lq: nat)
     ensures
         c_rsa_cmp(ln, le, ld, lp, lq) <= 25 * (ln + le + ld + lp + lq) + 15,

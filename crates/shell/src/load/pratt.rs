@@ -2020,6 +2020,17 @@ fn basic_q(q: &[u8]) -> (r: (bool, Vec<u8>, Ghost<nat>))
     (basic, qs, Ghost(w1 + w2 + w3))
 }
 
+/// One more factor's verdict: the ANDed range.
+proof fn lemma_factors_ok_step(q: Seq<u8>, a: Seq<u8>, prev: Seq<SpecNode>, fv: Seq<SpecFactor>, f0: int, k: int, ok: bool, one: bool)
+    requires
+        0 <= f0 <= k < fv.len(),
+        ok == (forall|j: int| f0 <= j < k ==> factor_ok(q, a, prev, #[trigger] fv[j])),
+        one == factor_ok(q, a, prev, fv[k]),
+    ensures
+        (ok && one) == (forall|j: int| f0 <= j < k + 1 ==> factor_ok(q, a, prev, #[trigger] fv[j])),
+{
+}
+
 /// One factor of `lucas_factors`: its verdict and work.
 #[ct::secret(qs, qm1, a, ns, fs)] #[ct::public(i, k)]
 #[verifier::spinoff_prover]
@@ -2124,9 +2135,7 @@ fn lucas_factors(
     {
         let (one, Ghost(w)) = lucas_one(qs, qm1, a, ns, fs, i, k, Ghost(nf));
         proof {
-            if ok && one {
-                assert forall|j: int| f0 <= j < k + 1 implies factor_ok(qs@, a@, prev, #[trigger] fview(fs@)[j]) by {}
-            }
+            lemma_factors_ok_step(qs@, a@, prev, fview(fs@), f0 as int, k as int, ok, one);
         }
         ok = ok & one;
         proof {
@@ -2177,6 +2186,28 @@ fn lens_ok(ql: usize, fs: &[Factor], f0: usize, f1: usize) -> (r: (bool, Ghost<n
     (ok, Ghost(work))
 }
 
+/// The factors' verdict over the node's own factor list.
+proof fn lemma_lu_view(nv: SpecNode, prev: Seq<SpecNode>, q: Seq<u8>, a: Seq<u8>, fv: Seq<SpecFactor>, f0: int, f1: int, lu: bool)
+    requires
+        0 <= f0 <= f1 <= fv.len(),
+        nv.fs == fv.subrange(f0, f1),
+        nv.q == q,
+        nv.a == a,
+        lu == (forall|k: int| f0 <= k < f1 ==> factor_ok(q, a, prev, #[trigger] fv[k])),
+    ensures
+        lu == (forall|j: int| 0 <= j < nv.fs.len() ==> factor_ok(nv.q, nv.a, prev, #[trigger] nv.fs[j])),
+{
+    if lu {
+        assert forall|j: int| 0 <= j < nv.fs.len() implies factor_ok(nv.q, nv.a, prev, #[trigger] nv.fs[j]) by {
+            assert(nv.fs[j] == fv[f0 + j]);
+        }
+    } else {
+        let k = choose|k: int| f0 <= k < f1 && !factor_ok(q, a, prev, #[trigger] fv[k]);
+        assert(nv.fs[k - f0] == fv[k]);
+    }
+}
+
+#[verifier::spinoff_prover]
 /// `node_ok` of node `i` against the nodes before it. It returns early only on lengths (shape: public).
 #[ct::secret(ns, fs)] #[ct::public(nf, i)]
 fn check_node(ns: &[Node], fs: &[Factor], nf: &[(u64, u64)], i: usize) -> (r: (bool, Ghost<nat>))
@@ -2222,21 +2253,38 @@ fn check_node(ns: &[Node], fs: &[Factor], nf: &[(u64, u64)], i: usize) -> (r: (b
     proof {
         if basic {
             assert(qs@ == q@);
-            assert(lu == (forall|j: int| 0 <= j < nv.fs.len() ==> factor_ok(nv.q, nv.a, prev, #[trigger] nv.fs[j]))) by {
-                if lu {
-                    assert forall|j: int| 0 <= j < nv.fs.len() implies factor_ok(nv.q, nv.a, prev, #[trigger] nv.fs[j]) by {
-                        assert(nv.fs[j] == fview(fs@)[f0 + j]);
-                    }
-                } else {
-                    let k = choose|k: int| f0 <= k < f1 && !factor_ok(qs@, a@, prev, #[trigger] fview(fs@)[k]);
-                    assert(nv.fs[k - f0] == fview(fs@)[k]);
-                }
-            }
+            lemma_lu_view(nv, prev, qs@, a@, fview(fs@), f0 as int, f1 as int, lu);
             assert(fs_nat(nv.fs) == fs_nat(fview(fs@).subrange(f0 as int, f1 as int)));
         }
         assert(sh == shape(ns@, fs@, nf@));
     }
     (basic & lu & pe & fermat, Ghost(w0 + w1 + w2 + w3 + w4 + w5))
+}
+
+/// The first `i` nodes check.
+#[verifier::opaque]
+pub open spec fn ok_upto(sv: Seq<SpecNode>, i: int) -> bool {
+    forall|k: int| 0 <= k < i ==> node_ok(sv.take(k), #[trigger] sv[k])
+}
+
+/// One more node's verdict: the ANDed prefix.
+proof fn lemma_nodes_ok_step(sv: Seq<SpecNode>, i: int, ok: bool, c: bool)
+    requires
+        0 <= i < sv.len(),
+        ok == ok_upto(sv, i),
+        c == node_ok(sv.take(i), sv[i]),
+    ensures
+        (ok && c) == ok_upto(sv, i + 1),
+{
+    reveal(ok_upto);
+}
+
+proof fn lemma_ok_upto_ends(sv: Seq<SpecNode>)
+    ensures
+        ok_upto(sv, 0),
+        ok_upto(sv, sv.len() as int) == nodes_ok(sv),
+{
+    reveal(ok_upto);
 }
 
 /// `nodes_ok`: every node checks against the ones before it. Constant time in the nodes' and factors' octets and
@@ -2256,21 +2304,22 @@ pub fn check_nodes(ns: &[Node], fs: &[Factor], nf: &[(u64, u64)]) -> (r: (bool, 
     let ghost sv = nodes_view(ns@, fs@, nf@);
     let mut ok = true;
     let mut i: usize = 0;
+    proof {
+        lemma_ok_upto_ends(sv);
+    }
     while i < ns.len()
         invariant
             layout_wf(ns@, fs@, nf@),
             sv == nodes_view(ns@, fs@, nf@),
             i <= ns@.len(),
-            ok == (forall|k: int| 0 <= k < i ==> node_ok(sv.take(k), #[trigger] sv[k])),
+            ok == ok_upto(sv, i as int),
             sh == shape(ns@, fs@, nf@),
             work == c_check_nodes_upto(sh, i as nat),
         decreases ns@.len() - i,
     {
         let (c, Ghost(w)) = check_node(ns, fs, nf, i);
         proof {
-            if ok && c {
-                assert forall|k: int| 0 <= k < i + 1 implies node_ok(sv.take(k), #[trigger] sv[k]) by {}
-            }
+            lemma_nodes_ok_step(sv, i as int, ok, c);
         }
         ok = ok & c;
         proof {
@@ -2279,7 +2328,11 @@ pub fn check_nodes(ns: &[Node], fs: &[Factor], nf: &[(u64, u64)]) -> (r: (bool, 
         }
         i += 1;
     }
-    proof { assert(sh.q.len() == ns@.len()); }
+    proof {
+        assert(sh.q.len() == ns@.len());
+        assert(sv.len() == ns@.len());
+        lemma_ok_upto_ends(sv);
+    }
     (ok, Ghost(work))
 }
 
@@ -2999,6 +3052,9 @@ pub proof fn lemma_c_listed_der(ns: Seq<Node>, fs: Seq<Factor>, nf: Seq<(u64, u6
     lemma_shape_sz_mono(s, ns.len(), ns.len());
     lemma_c_listed_in(q_lens(ns), ns.len(), lx, lx);
     lemma_mul_le2(ns.len(), lx, b.len(), lx);
+    assert(10 * b.len() * lx == 10 * (b.len() * lx)) by (nonlinear_arith);
+    assert(10 * (ns.len() * lx) == 10 * ns.len() * lx) by (nonlinear_arith);
+    assert(shape_sz(s, ns.len()) <= b.len());
 }
 
 } // verus!
