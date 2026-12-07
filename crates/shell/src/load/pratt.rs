@@ -1662,8 +1662,13 @@ fn modpow_is_one(q: &[u8], e: &[u8], a: &[u8]) -> (r: (bool, Ghost<nat>))
         let v = pow(os2ip(a@) as int, os2ip(e@)) % (os2ip(q@) as int);
         lemma_mod_bound(pow(os2ip(a@) as int, os2ip(e@)), os2ip(q@) as int);
         lemma_os2ip_i2osp(v as nat, k as nat);
+        lemma_i2osp_len(v as nat, k as nat);
+        assert(s@.len() == k);
     }
     let (o, Ghost(w2)) = is_one(s.as_slice());
+    proof {
+        assert(w1 + w2 == c_modpow_is_one(q@.len(), e@.len(), a@.len()));
+    }
     (o, Ghost(w1 + w2))
 }
 
@@ -1986,9 +1991,62 @@ fn basic_q(q: &[u8]) -> (r: (bool, Vec<u8>, Ghost<nat>))
     (basic, qs, Ghost(w1 + w2 + w3))
 }
 
+/// One factor of `lucas_factors`: its verdict and work.
+#[ct::secret(qs, qm1, a, ns, fs)] #[ct::public(i, k)]
+#[verifier::spinoff_prover]
+fn lucas_one(
+    qs: &[u8],
+    qm1: &[u8],
+    a: &[u8],
+    ns: &[Node],
+    fs: &[Factor],
+    i: usize,
+    k: usize,
+    Ghost(nf): Ghost<Seq<(u64, u64)>>,
+) -> (r: (bool, Ghost<nat>))
+    requires
+        1 <= qs@.len() <= 512,
+        os2ip(qs@) > 2,
+        os2ip(qs@) % 2 == 1,
+        os2ip(qm1@) == os2ip(qs@) - 1,
+        a@.len() <= qs@.len(),
+        i <= ns@.len(),
+        nf.len() == ns@.len(),
+        k < fs@.len(),
+    ensures
+        r.0 == factor_ok(qs@, a@, nodes_view(ns@, fs@, nf).take(i as int), fview(fs@)[k as int]),
+        r.1@ == c_lucas_step(shape(ns@, fs@, nf), i as nat, k as int, qs@.len(), qm1@.len(), a@.len()),
+{
+    let ghost sh = shape(ns@, fs@, nf);
+    let ghost prev = nodes_view(ns@, fs@, nf).take(i as int);
+    let f = &fs[k];
+    let (cheap, Ghost(w1)) = factor_cheap_x(qs, qm1, ns, i, f, Ghost(fs@), Ghost(nf));
+    let z: Vec<u8> = vec![0u8; f.c.len()];
+    let (cs, Ghost(w2)) = sel(cheap, f.c.as_slice(), z.as_slice());
+    proof {
+        assert(fview(fs@)[k as int] == f@);
+        if cheap {
+            lemma_cof_lt(os2ip(f.c@) as int, os2ip(f.r@) as int, os2ip(qs@) as int);
+        } else {
+            lemma_os2ip_zero(z@);
+        }
+    }
+    let (one, Ghost(w3)) = modpow_is_one(qs, cs.as_slice(), a);
+    proof {
+        assert(sh.r[k as int] == f.r@.len() && sh.c[k as int] == f.c@.len());
+        // the zeroed cofactor: |c| units
+        assert(1 + w1 + f.c@.len() + w2 + w3 == c_lucas_step(sh, i as nat, k as int, qs@.len(), qm1@.len(), a@.len()));
+        if !(cheap && !one) {
+            assert(!factor_ok(qs@, a@, prev, fview(fs@)[k as int]));
+        }
+    }
+    (cheap & !one, Ghost(1 + w1 + f.c.len() as nat + w2 + w3))
+}
+
 /// Every factor of `fs[f0..f1]` meets `factor_ok` against the first `i` nodes, each computed (its Lucas power on a
 /// zero exponent when its cheap clauses fail, which keeps modpow's exponent below q), the verdicts ANDed.
 #[ct::secret(qs, qm1, a, ns, fs)] #[ct::public(i, f0, f1)]
+#[verifier::spinoff_prover]
 fn lucas_factors(
     qs: &[u8],
     qm1: &[u8],
@@ -2035,38 +2093,17 @@ fn lucas_factors(
             work == c_lucas_factors(sh, i as nat, qs@.len(), qm1@.len(), a@.len(), f0 as nat, k as nat),
         decreases f1 - k,
     {
-        let f = &fs[k];
-        let (cheap, Ghost(w1)) = factor_cheap_x(qs, qm1, ns, i, f, Ghost(fs@), Ghost(nf));
-        let z: Vec<u8> = vec![0u8; f.c.len()];
-        let (cs, Ghost(w2)) = sel(cheap, f.c.as_slice(), z.as_slice());
+        let (one, Ghost(w)) = lucas_one(qs, qm1, a, ns, fs, i, k, Ghost(nf));
         proof {
-            assert(fview(fs@)[k as int] == f@);
-            if cheap {
-                lemma_cof_lt(os2ip(f.c@) as int, os2ip(f.r@) as int, os2ip(qs@) as int);
-            } else {
-                lemma_os2ip_zero(z@);
+            if ok && one {
+                assert forall|j: int| f0 <= j < k + 1 implies factor_ok(qs@, a@, prev, #[trigger] fview(fs@)[j]) by {}
             }
         }
-        let (one, Ghost(w3)) = modpow_is_one(qs, cs.as_slice(), a);
+        ok = ok & one;
         proof {
-            if !(cheap && !one) {
-                assert(!factor_ok(qs@, a@, prev, fview(fs@)[k as int]));
-            }
-            if ok && cheap && !one {
-                assert forall|j: int| f0 <= j < k + 1 implies factor_ok(qs@, a@, prev, #[trigger] fview(fs@)[j]) by {
-                    if j == k {
-                        assert(fview(fs@)[j] == f@);
-                    }
-                }
-            }
-        }
-        ok = ok & cheap & !one;
-        proof {
-            assert(sh.r[k as int] == f.r@.len() && sh.c[k as int] == f.c@.len());
             assert(c_lucas_factors(sh, i as nat, qs@.len(), qm1@.len(), a@.len(), f0 as nat, (k + 1) as nat)
                 == work + c_lucas_step(sh, i as nat, k as int, qs@.len(), qm1@.len(), a@.len()));
-            // the zeroed cofactor: |c| units
-            work = work + 1 + w1 + f.c@.len() + w2 + w3;
+            work = work + w;
         }
         k += 1;
     }
@@ -2177,6 +2214,7 @@ fn check_node(ns: &[Node], fs: &[Factor], nf: &[(u64, u64)], i: usize) -> (r: (b
 /// exponents (a CT root, tools/ct-driver/manifest-parsers.txt): it branches only on the shape, the node count, each
 /// node's factor range `nf` and the octet lengths, and every node is checked, the verdicts ANDed.
 #[ct::secret(ns, fs)] #[ct::public(nf)]
+#[verifier::spinoff_prover]
 pub fn check_nodes(ns: &[Node], fs: &[Factor], nf: &[(u64, u64)]) -> (r: (bool, Ghost<nat>))
     requires
         layout_wf(ns@, fs@, nf@),
@@ -2784,12 +2822,18 @@ proof fn lemma_spec_factors_len(b: Seq<u8>, i: int, end: int)
     decreases end - i,
 {
     if i < end {
+        assert(spec_factor(b, i) is Some);
         let (f, j) = spec_factor(b, i).unwrap();
+        assert(i < j <= end && spec_factors(b, j, end) is Some);
         lemma_spec_factor_len(b, i);
         lemma_spec_factors_len(b, j, end);
         let rest = spec_factors(b, j, end).unwrap();
+        assert(spec_factors(b, i, end) == Some(seq![f] + rest));
         lemma_vf_sz_add(seq![f], rest);
         assert(seq![f].drop_last() =~= Seq::<SpecFactor>::empty());
+        assert(seq![f].last() == f);
+        assert(vf_sz(Seq::<SpecFactor>::empty()) == 0);
+        assert(vf_sz(seq![f]) == 1 + f.r.len() + f.c.len());
     }
 }
 
@@ -2821,12 +2865,18 @@ proof fn lemma_spec_nodes_len(b: Seq<u8>, i: int, end: int)
     decreases end - i,
 {
     if i < end {
+        assert(spec_node(b, i) is Some);
         let (n, j) = spec_node(b, i).unwrap();
+        assert(i < j <= end && spec_nodes(b, j, end) is Some);
         lemma_spec_node_len(b, i);
         lemma_spec_nodes_len(b, j, end);
         let rest = spec_nodes(b, j, end).unwrap();
+        assert(spec_nodes(b, i, end) == Some(seq![n] + rest));
         lemma_vn_sz_add(seq![n], rest);
         assert(seq![n].drop_last() =~= Seq::<SpecNode>::empty());
+        assert(seq![n].last() == n);
+        assert(vn_sz(Seq::<SpecNode>::empty()) == 0);
+        assert(vn_sz(seq![n]) == 1 + n.q.len() + n.a.len() + vf_sz(n.fs));
     }
 }
 
