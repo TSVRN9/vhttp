@@ -3666,6 +3666,7 @@ proof fn lemma_recv_ok(s0: Streams, i: int, ne: Entry, n: u64)
         s0.wf(),
         0 <= i < s0.entries@.len(),
         ne.id == s0.entries@[i].id,
+        ne.released == s0.entries@[i].released,
         ne.send == s0.entries@[i].send,
         ne.recv is Some,
         s0.entries@[i].recv is Some,
@@ -3682,6 +3683,7 @@ proof fn lemma_recv_ok(s0: Streams, i: int, ne: Entry, n: u64)
             &&& entries_ok(t, s0.ids, s0.rx_bidi, s0.rx_uni, rtr, s0.removed@, s0.resets@)
             &&& records_ok(t, s0.ids, s0.rx_bidi, s0.rx_uni, rtr, s0.removed@, s0.resets@)
             &&& wf_fins(t, s0.resets@, s0.removed@, s0.fins@)
+            &&& wf_rel(t, s0.removed@, s0.released@)
             &&& s0.conn_counted + n == s0.gone@ + sum(t, 0)
             &&& sum(t, 1) == sum(s0.entries@, 1) - val(s0.entries@[i], 1) + val(ne, 1)
             &&& sum(t, 1) <= sum(t, 0)
@@ -3704,6 +3706,8 @@ proof fn lemma_recv_ok(s0: Streams, i: int, ne: Entry, n: u64)
     lemma_sum_update(a, i, ne, 4);
     lemma_sum_update(a, i, ne, 6);
     lemma_sum_update(a, i, ne, 8);
+    lemma_rel_flag(a, i, s0.removed@, s0.released@);
+    lemma_rel_update(a, i, ne, s0.removed@, s0.released@, s0.released@);
     lemma_sum_update(a, i, ne, 9);
     lemma_update(s0, i, ne, s0.rtr@.insert(ne.id, ne.recv->0.trace()), s0.resets@);
     assert forall|k: int| 0 <= k < t.len() implies terms_ok(#[trigger] t[k]) by {
