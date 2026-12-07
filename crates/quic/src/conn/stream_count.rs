@@ -44,6 +44,8 @@ pub open spec fn conn_peer_inv(v: SpecConn) -> bool {
         &&& s.wf()
         &&& s.peer_limit(true) >= v.hs.local_tp@.initial_max_streams_bidi
         &&& s.peer_limit(false) >= v.hs.local_tp@.initial_max_streams_uni
+        // H34-R1: a peer stream's credit returned only after the application released it.
+        &&& forall|x: u64| #[trigger] s.is_removed(x) ==> s.is_released(x)
     }
 }
 
@@ -122,6 +124,16 @@ pub open spec fn conn_limits_kept(old: SpecConn, new: SpecConn) -> bool {
     match (old.streams.streams, new.streams.streams) {
         (Some(s0), Some(s1)) => peer_limits_kept(s0, s1),
         _ => true,
+    }
+}
+
+/// H34-R1's relation for `stream_release`: no streams stay none, else a `release_step` (the events and every other
+/// field are the frame's).
+pub open spec fn conn_release_step(old: SpecConn, new: SpecConn, id: u64) -> bool {
+    match (old.streams.streams, new.streams.streams) {
+        (None, None) => true,
+        (Some(s0), Some(s1)) => release_step(s0, s1, id),
+        _ => false,
     }
 }
 
@@ -359,6 +371,7 @@ impl Connection {
         assert(self.wf_streams());
         if let Some(s) = self.streams {
             s.lemma_limit_floor();
+            s.lemma_removed_released();
         }
     }
 
@@ -373,6 +386,22 @@ impl Connection {
     pub open(super) spec fn streams_quiet(o: Connection, c: Connection) -> bool {
         &&& o.streams is None ==> c.streams is None
         &&& o.streams matches Some(s0) ==> (c.streams matches Some(s1) && (s1 == s0 || peer_quiet(s0, s1)))
+    }
+
+    /// H34-R1: `stream_release`'s streams: none stay none, else a `release_step`.
+    pub open(super) spec fn streams_released(o: Connection, c: Connection, id: u64) -> bool {
+        &&& o.streams is None ==> c.streams is None
+        &&& o.streams matches Some(s0) ==> (c.streams matches Some(s1) && release_step(s0, s1, id))
+    }
+
+    /// `streams_released` over the view.
+    pub(super) proof fn lemma_conn_released(o: Connection, c: Connection, id: u64)
+        requires
+            Connection::streams_released(o, c, id),
+        ensures
+            conn_release_step(o.view_spec(), c.view_spec(), id),
+            conn_limits_kept(o.view_spec(), c.view_spec()),
+    {
     }
 
     /// QS-4b: `backlog_step`'s streams: a `deliver_some` step that appended its events, or none and nothing appended.

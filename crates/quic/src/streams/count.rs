@@ -78,6 +78,7 @@ pub open spec fn stop_in(n: Seq<SpecStreamEvent>, x: u64) -> bool {
 ///   under it.
 pub open spec fn peer_rx(s0: Streams, s1: Streams, n: Seq<SpecStreamEvent>) -> bool {
     &&& forall|x: u64| #[trigger] s1.rx_spec(x).events == s0.rx_spec(x).events + rx_of(n, x)
+    &&& forall|x: u64| #[trigger] s1.is_released(x) == s0.is_released(x)
     &&& forall|x: u64| #[trigger] s0.is_removed(x) ==> s1.is_removed(x)
     &&& forall|x: u64| #[trigger] s1.is_removed(x) ==> s1.rx_ended(x)
     &&& forall|k: int| 0 <= k < n.len() ==> #[trigger] push_ok(s0, n[k])
@@ -112,6 +113,67 @@ pub open spec fn peer_step_by(s0: Streams, s1: Streams, n: Seq<SpecStreamEvent>,
     peer_rx(s0, s1, n) && send_step(s0, s1, n, fin, rst)
 }
 
+/// H34-R1's step (`Streams::release`): the application let go of peer stream `id`. Nothing is pushed and no receive
+/// history changes; no peer limit moves; only `id` joins the released set, and only while it is an open peer stream; a
+/// removal is permanent and only `id` can be newly removed (its credit returns once both parts are terminal), after
+/// the receiving part's terminal event; no sending part ends, and the delivery and sending measures do not rise.
+pub open spec fn release_step(s0: Streams, s1: Streams, id: u64) -> bool {
+    &&& forall|x: u64| #[trigger] s1.rx_spec(x).events == s0.rx_spec(x).events
+    &&& forall|x: u64| #[trigger] s0.is_removed(x) ==> s1.is_removed(x)
+    &&& forall|x: u64| #[trigger] s1.is_removed(x) ==> s1.rx_ended(x)
+    &&& forall|x: u64| #[trigger] s1.is_removed(x) ==> s0.is_removed(x) || x == id
+    &&& forall|x: u64| #[trigger] s1.is_released(x) == (s0.is_released(x) || (x == id && (id % 4 == 0 || id % 4 == 2)
+        && s0.rx_live(id)))
+    &&& send_step(s0, s1, Seq::<SpecStreamEvent>::empty(), None, None)
+    &&& peer_limits_kept(s0, s1)
+    &&& inits_kept(s0, s1)
+    &&& tx_kept_but(s0, s1, None)
+    &&& s1.failed_spec() == s0.failed_spec()
+    &&& s1.measure() <= s0.measure()
+}
+
+/// `release`'s whole step from its pieces: the flag step and `gc`, composed (`release.rs`).
+pub(super) proof fn lemma_release_post(s0: Streams, s2: Streams, id: u64)
+    requires
+        s0.wf(),
+        s2.wf(),
+        qs4_rx_kept(s0, s2),
+        s2.fins == s0.fins,
+        s2.resets == s0.resets,
+        s2.failed == s0.failed,
+        s2.q == s0.q,
+        s2.td_weight() == s0.td_weight(),
+        forall|j: u64| #[trigger] s2.rx_trace(j) == s0.rx_trace(j),
+        tx_kept_but(s0, s2, None),
+        forall|j: u64| #[trigger] s2.is_removed(j) == (s0.is_removed(j) || (j == id && s2.is_removed(id))),
+        forall|x: u64| #[trigger] s2.is_released(x) == (s0.is_released(x) || (x == id && (id % 4 == 0 || id % 4
+            == 2) && s0.rx_live(id))),
+    ensures
+        release_step(s0, s2, id),
+{
+    lemma_rx_same(s0, s2);
+    s2.lemma_rx_history();
+    s2.lemma_tx_history();
+    assert forall|x: u64| #[trigger] s2.rx_spec(x).events == s0.rx_spec(x).events by {}
+    assert forall|j: u64| #[trigger] recv_pending(s2.rx_spec(j)) == recv_pending(s0.rx_spec(j)) by {}
+    lemma_backlog_pending(s0, s2);
+    assert(s2.measure() == s0.measure());
+    assert forall|x: u64| #[trigger] s0.fin_sent(x) implies s2.fin_sent(x) by {}
+    assert forall|x: u64| #[trigger] s0.send_reset(x) implies s2.send_reset(x) by {}
+}
+
+/// `release` that finds nothing to release: no change, a step.
+pub(super) proof fn lemma_release_noop(s: Streams, id: u64)
+    requires
+        s.wf(),
+        (id % 4 == 0 || id % 4 == 2) && s.rx_live(id) ==> s.is_released(id),
+    ensures
+        release_step(s, s, id),
+{
+    s.lemma_rx_history();
+    s.lemma_tx_history();
+}
+
 /// Both peer limits as in `s0` (every op but `poll_frames`, which commits a MAX_STREAMS).
 pub open spec fn peer_limits_kept(s0: Streams, s1: Streams) -> bool {
     &&& s1.peer_limit(true) == s0.peer_limit(true)
@@ -123,6 +185,7 @@ pub open spec fn peer_limits_kept(s0: Streams, s1: Streams) -> bool {
 pub(super) open spec fn qs4_kept(s0: Streams, s1: Streams) -> bool {
     &&& qs4_rx_kept(s0, s1)
     &&& s1.fins == s0.fins
+    &&& s1.released == s0.released
 }
 
 /// QS-4b (QS4-R3): our advertised `initial_max_streams_*` (the MAX_STREAMS windows) unchanged. Every op keeps them;
@@ -709,6 +772,7 @@ pub proof fn lemma_peer_step_quiet(s0: Streams, s1: Streams, n: Seq<SpecStreamEv
         forall|x: u64| #[trigger] s0.is_removed(x) ==> s1.is_removed(x),
         forall|k: int| 0 <= k < n.len() ==> rx_event_id(#[trigger] n[k]) is None,
         send_kept(s0, s1, n),
+        forall|x: u64| #[trigger] s1.is_released(x) == s0.is_released(x),
     ensures
         peer_step(s0, s1, n),
 {
@@ -743,6 +807,7 @@ pub proof fn lemma_peer_step_one(s0: Streams, s1: Streams, x: u64, n: Seq<SpecSt
         s1.rx_spec(x).events == s0.rx_spec(x).events + n,
         forall|j: u64| #[trigger] s0.is_removed(j) ==> s1.is_removed(j),
         send_kept(s0, s1, n),
+        forall|x: u64| #[trigger] s1.is_released(x) == s0.is_released(x),
     ensures
         peer_step(s0, s1, n),
 {
@@ -1060,6 +1125,7 @@ pub(super) proof fn lemma_app_step(s0: Streams, s1: Streams, fin: Option<u64>, r
         forall|x: u64| #[trigger] s1.fins@.contains(x) ==> s0.fins@.contains(x) || fin == Some(x),
         forall|x: u64| #[trigger] s0.resets@.contains_key(x) ==> s1.resets@.contains_key(x),
         forall|x: u64| #[trigger] s1.resets@.contains_key(x) ==> s0.resets@.contains_key(x) || rst == Some(x),
+        s1.released == s0.released,
     ensures
         peer_app(s0, s1, fin, rst),
 {

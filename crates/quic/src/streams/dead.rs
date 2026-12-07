@@ -113,7 +113,7 @@ impl DeadStreams {
         }
         // The root: O(1) to reach, `join2` of its subtrees to remove (`c_rm_root`).
         let (k, Ghost(n)) = self.entries.em_root();
-        let mut e = Entry { id: k, recv: None, send: None, queued: false };
+        let mut e = Entry { id: k, recv: None, send: None, queued: false, released: false };
         let Ghost(cw1) = self.entries.em_swap(k, Ghost(n), &mut e);
         proof {
             work = work + cw1;
@@ -218,7 +218,7 @@ impl DeadStreams {
         }
         // The root: O(1) to reach, `join2` of its subtrees to remove (`c_rm_root`).
         let (k, Ghost(n)) = self.entries.em_root();
-        let mut e = Entry { id: k, recv: None, send: None, queued: false };
+        let mut e = Entry { id: k, recv: None, send: None, queued: false, released: false };
         self.entries.em_swap_b(k, Ghost(n), &mut e, Tracked(bud));
         let ghost e0 = e;
         proof {

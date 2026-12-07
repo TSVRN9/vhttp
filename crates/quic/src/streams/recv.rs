@@ -53,6 +53,7 @@ impl Streams {
             old(self).entries@[i as int].id % 4 == 0 || old(self).entries@[i as int].id % 4 == 2,
         ensures
             final(self).fins == old(self).fins,
+            final(self).released == old(self).released,
             final(self).wf(),
             final(self).entries@.len() == old(self).entries@.len(),
             final(self).entries@[i as int].id == old(self).entries@[i as int].id,
@@ -79,7 +80,7 @@ impl Streams {
         let ghost s0 = *self;
         let ghost id = self.entries@[i as int].id;
         let ghost a = self.entries@;
-        let mut e = Entry { id: k, recv: None, send: None, queued: false };
+        let mut e = Entry { id: k, recv: None, send: None, queued: false, released: false };
         proof {
             lemma_entries_bound(s0);
         }
@@ -275,7 +276,7 @@ impl Streams {
             self.q.lemma_len();
         }
         let _ = self.q.pop();
-        let mut e = Entry { id: k, recv: None, send: None, queued: false };
+        let mut e = Entry { id: k, recv: None, send: None, queued: false, released: false };
         proof {
             lemma_entries_bound(s0);
         }
@@ -342,6 +343,7 @@ impl Streams {
             old(self).entries@[i as int].id % 4 == 0 || old(self).entries@[i as int].id % 4 == 3,
         ensures
             final(self).fins == old(self).fins,
+            final(self).released == old(self).released,
             final(self).wf(),
             final(self).entries@.len() == old(self).entries@.len(),
             final(self).entries@[i as int].id == old(self).entries@[i as int].id,
@@ -384,13 +386,12 @@ impl Streams {
                 0
             }) + 2 * c_swap(),
     {
-        proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;
         let ghost mut work: nat = 0;
         let ghost id = self.entries@[i as int].id;
         let ghost a = self.entries@;
         let ghost ev0 = ev@;
-        let mut e = Entry { id: k, recv: None, send: None, queued: false };
+        let mut e = Entry { id: k, recv: None, send: None, queued: false, released: false };
         proof {
             lemma_entries_bound(s0);
         }
@@ -398,6 +399,7 @@ impl Streams {
         let ghost e0 = e;
         proof {
             assert(e0 == a[i as int]);
+            lemma_send_pre(s0, i as int);
             assert(entry_ok(e0, s0.rx_bidi, s0.rx_uni));
         }
         if let Some(mut p) = e.send.take() {
@@ -457,9 +459,9 @@ impl Streams {
             }
             // QS-4b: STOP_SENDING and MAX_STREAM_DATA leave the FIN written as it was.
             assert(fin_of(ne) == fin_of(e0));
-            lemma_update(s0, i as int, ne, s0.rtr@, self.resets@);
-            lemma_queue_step(s0, i as int, ne, self.q);
-            lemma_sums_send(a, i as int, ne);
+            assert(ne.released == a[i as int].released);
+            assert(self.released == s0.released);
+            lemma_swap(s0, *self, i as int, ne);
             assert(val(ne, 9) <= val(e0, 9));
             let sp = s0.rx_spec(id);
             assert(sp.events.skip(sp.events.len() as int) =~= Seq::<SpecStreamEvent>::empty());
@@ -842,6 +844,7 @@ impl Streams {
             old(bud).n() >= c_feed(f@) + 2 * c_swap(),
         ensures
             final(self).fins == old(self).fins,
+            final(self).released == old(self).released,
             final(self).wf(),
             final(self).entries@.len() == old(self).entries@.len(),
             final(self).entries@[i as int].id == old(self).entries@[i as int].id,
@@ -868,7 +871,7 @@ impl Streams {
         let ghost s0 = *self;
         let ghost id = self.entries@[i as int].id;
         let ghost a = self.entries@;
-        let mut e = Entry { id: k, recv: None, send: None, queued: false };
+        let mut e = Entry { id: k, recv: None, send: None, queued: false, released: false };
         proof {
             lemma_entries_bound(s0);
         }
@@ -982,7 +985,7 @@ impl Streams {
             self.q.lemma_len();
         }
         let _ = self.q.pop();
-        let mut e = Entry { id: k, recv: None, send: None, queued: false };
+        let mut e = Entry { id: k, recv: None, send: None, queued: false, released: false };
         proof {
             lemma_entries_bound(s0);
         }
@@ -1050,6 +1053,7 @@ impl Streams {
             }) + 2 * c_swap(),
         ensures
             final(self).fins == old(self).fins,
+            final(self).released == old(self).released,
             final(self).wf(),
             final(self).entries@.len() == old(self).entries@.len(),
             final(self).entries@[i as int].id == old(self).entries@[i as int].id,
@@ -1092,12 +1096,11 @@ impl Streams {
                 0
             }) + 2 * c_swap(),
     {
-        proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;
         let ghost id = self.entries@[i as int].id;
         let ghost a = self.entries@;
         let ghost ev0 = ev@;
-        let mut e = Entry { id: k, recv: None, send: None, queued: false };
+        let mut e = Entry { id: k, recv: None, send: None, queued: false, released: false };
         proof {
             lemma_entries_bound(s0);
         }
@@ -1105,6 +1108,7 @@ impl Streams {
         let ghost e0 = e;
         proof {
             assert(e0 == a[i as int]);
+            lemma_send_pre(s0, i as int);
             assert(entry_ok(e0, s0.rx_bidi, s0.rx_uni));
         }
         if let Some(mut p) = e.send.take() {
@@ -1161,9 +1165,9 @@ impl Streams {
             }
             // QS-4b: STOP_SENDING and MAX_STREAM_DATA leave the FIN written as it was.
             assert(fin_of(ne) == fin_of(e0));
-            lemma_update(s0, i as int, ne, s0.rtr@, self.resets@);
-            lemma_queue_step(s0, i as int, ne, self.q);
-            lemma_sums_send(a, i as int, ne);
+            assert(ne.released == a[i as int].released);
+            assert(self.released == s0.released);
+            lemma_swap(s0, *self, i as int, ne);
             assert(val(ne, 9) <= val(e0, 9));
             let sp = s0.rx_spec(id);
             assert(sp.events.skip(sp.events.len() as int) =~= Seq::<SpecStreamEvent>::empty());

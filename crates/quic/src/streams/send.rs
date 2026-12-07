@@ -167,6 +167,7 @@ impl Streams {
                 &&& qs4_rx_kept(*old(self), *final(self))
                 // QS-4b: the FIN written is recorded.
                 &&& final(self).fins@ == if fin && r is Ok { old(self).fins@.insert(id) } else { old(self).fins@ }
+                &&& final(self).released == old(self).released
                 &&& r is Ok <==> match old(self).tx_part(id) {
                     Some(p) => write_ok(p, data@.len()),
                     None => old(self).uni_openable(id) && data@.len() <= VARINT_MAX,
@@ -212,7 +213,7 @@ impl Streams {
             p0.lemma_room((MAX_SEND_BUFFER - s0.tx_held() + p0.held_spec()) as nat, data@.len() as nat);
             p0.lemma_held();
         }
-        let mut e = Entry { id: k, recv: None, send: None, queued: false };
+        let mut e = Entry { id: k, recv: None, send: None, queued: false, released: false };
         let _ = self.entries.em_swap(k, Ghost(i), &mut e);
         if let Some(mut p) = e.send.take() {
             let _ = p.write(data, fin);
@@ -254,6 +255,7 @@ impl Streams {
             qs4_rx_kept(*old(self), *final(self)),
             // QS-4b: the FIN written is recorded.
             final(self).fins@ == if fin && r is Ok { old(self).fins@.insert(id) } else { old(self).fins@ },
+            final(self).released == old(self).released,
             final(self).q == old(self).q,
             final(self).rx_bidi == old(self).rx_bidi,
             final(self).rx_uni == old(self).rx_uni,
@@ -288,7 +290,7 @@ impl Streams {
             p.lemma_room((MAX_SEND_BUFFER - s0.tx_held()) as nat, data@.len() as nat);
         }
         let _ = p.write(data, fin);
-        let e = Entry { id, recv: None, send: Some(p), queued: false };
+        let e = Entry { id, recv: None, send: Some(p), queued: false, released: false };
         proof {
             lemma_entries_bound(s0);
         }
@@ -381,7 +383,7 @@ impl Streams {
                 None => false,
             };
             if fresh {
-                let mut e = Entry { id: id, recv: None, send: None, queued: false };
+                let mut e = Entry { id: id, recv: None, send: None, queued: false, released: false };
                 let _ = self.entries.em_swap(id, Ghost(i), &mut e);
                 let ghost e0 = e;
                 if let Some(mut p) = e.send.take() {
@@ -483,7 +485,7 @@ impl Streams {
                 assert(entry_ok(s0.entries@[i as int], s0.rx_bidi, s0.rx_uni));
                 lemma_entries_bound(s0);
             }
-            let mut e = Entry { id: id, recv: None, send: None, queued: false };
+            let mut e = Entry { id: id, recv: None, send: None, queued: false, released: false };
             let _ = self.entries.em_swap(id, Ghost(i), &mut e);
             if let Some(mut p) = e.send.take() {
                 p.flush();
@@ -545,7 +547,7 @@ impl Streams {
                 assert(entry_ok(s0.entries@[i as int], s0.rx_bidi, s0.rx_uni));
                 lemma_entries_bound(s0);
             }
-            let mut e = Entry { id: id, recv: None, send: None, queued: false };
+            let mut e = Entry { id: id, recv: None, send: None, queued: false, released: false };
             self.entries.em_swap_b(id, Ghost(i), &mut e, Tracked(bud));
             if let Some(mut p) = e.send.take() {
                 p.flush();
@@ -632,7 +634,7 @@ impl Streams {
                 lemma_entries_bound(s0);
             }
             if self.entry(id, Ghost(i)).0.recv.is_some() {
-                let mut e = Entry { id: id, recv: None, send: None, queued: false };
+                let mut e = Entry { id: id, recv: None, send: None, queued: false, released: false };
                 let _ = self.entries.em_swap(id, Ghost(i), &mut e);
                 let ghost e0 = e;
                 if let Some(mut r) = e.recv.take() {
@@ -744,6 +746,7 @@ impl Streams {
                 &&& qs4_rx_kept(*old(self), *final(self))
                 // QS-4b: the FIN written is recorded.
                 &&& final(self).fins@ == if fin && r is Ok { old(self).fins@.insert(id) } else { old(self).fins@ }
+                &&& final(self).released == old(self).released
                 &&& r is Ok <==> match old(self).tx_part(id) {
                     Some(p) => write_ok(p, data@.len()),
                     None => old(self).uni_openable(id) && data@.len() <= VARINT_MAX,
@@ -789,7 +792,7 @@ impl Streams {
             p0.lemma_room((MAX_SEND_BUFFER - s0.tx_held() + p0.held_spec()) as nat, data@.len() as nat);
             p0.lemma_held();
         }
-        let mut e = Entry { id: k, recv: None, send: None, queued: false };
+        let mut e = Entry { id: k, recv: None, send: None, queued: false, released: false };
         self.entries.em_swap_b(k, Ghost(i), &mut e, Tracked(bud));
         if let Some(mut p) = e.send.take() {
             let _ = p.write_b(data, fin, Tracked(bud));
@@ -833,6 +836,7 @@ impl Streams {
             qs4_rx_kept(*old(self), *final(self)),
             // QS-4b: the FIN written is recorded.
             final(self).fins@ == if fin && r is Ok { old(self).fins@.insert(id) } else { old(self).fins@ },
+            final(self).released == old(self).released,
             final(self).q == old(self).q,
             final(self).rx_bidi == old(self).rx_bidi,
             final(self).rx_uni == old(self).rx_uni,
@@ -867,7 +871,7 @@ impl Streams {
             p.lemma_room((MAX_SEND_BUFFER - s0.tx_held()) as nat, data@.len() as nat);
         }
         let _ = p.write_b(data, fin, Tracked(bud));
-        let e = Entry { id, recv: None, send: Some(p), queued: false };
+        let e = Entry { id, recv: None, send: Some(p), queued: false, released: false };
         proof {
             lemma_entries_bound(s0);
         }
@@ -931,7 +935,7 @@ impl Streams {
                 None => false,
             };
             if fresh {
-                let mut e = Entry { id: id, recv: None, send: None, queued: false };
+                let mut e = Entry { id: id, recv: None, send: None, queued: false, released: false };
                 self.entries.em_swap_b(id, Ghost(i), &mut e, Tracked(bud));
                 let ghost e0 = e;
                 if let Some(mut p) = e.send.take() {

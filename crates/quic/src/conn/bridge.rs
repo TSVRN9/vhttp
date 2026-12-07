@@ -1367,6 +1367,20 @@ pub(super) proof fn lemma_step_poll_transmit(old: Connection, new: Connection, n
     lemma_bridge_drained_kept();
 }
 
+/// `stream_release_ensures`'s ensures over the views is `conn_step_stream_release`.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_step_stream_release(old: Connection, new: Connection, id: u64)
+    requires
+        Connection::stream_release_ensures(old, new, id),
+        frame_stream_release(old.view_spec(), new.view_spec()),
+    ensures
+        conn_step_stream_release(old.view_spec(), new.view_spec(), id),
+{
+    lemma_bridge_out_log();
+    lemma_bridge_events_spec();
+    lemma_bridge_keeps_later();
+}
+
 /// `stream_reset_ensures`'s ensures over the views is `conn_step_stream_reset`.
 #[verifier::spinoff_prover]
 pub(super) proof fn lemma_step_stream_reset(old: Connection, new: Connection, id: u64, code: u64)

@@ -86,6 +86,10 @@ mod poll;
 #[allow(unused_imports)]
 pub use poll::*;
 mod recv;
+mod release;
+// `c_release`, for conn's budgets.
+#[allow(unused_imports)]
+pub use release::*;
 mod send;
 mod test_support;
 
@@ -100,6 +104,8 @@ struct Entry {
     /// The id is in `Streams::q` (9b2 D13): set when bytes or the FIN are left to deliver, cleared
     /// only by `deliver_some` as it pops the id.
     queued: bool,
+    /// H34-R1: the application released this peer stream (`Streams::release`); `gc` removes a peer stream only then.
+    released: bool,
 }
 
 /// The most peer streams of each type we let the peer have open (our `initial_max_streams_*`). The map's height bound
@@ -2023,6 +2029,130 @@ spec fn wf_fins(entries: Seq<Entry>, resets: Map<u64, u64>, removed: Set<u64>, f
     &&& forall|x: u64| #[trigger] removed.contains(x) && x % 4 == 0 ==> ended_rec(fins, resets, x)
 }
 
+/// `Streams::wf`'s release record (H34-R1): an entry whose flag is set has its id in `released`, and every removed
+/// stream was released (`gc` removes a peer stream only once its flag is set).
+#[verifier::opaque]
+spec fn wf_rel(entries: Seq<Entry>, removed: Set<u64>, released: Set<u64>) -> bool {
+    &&& forall|k: int| 0 <= k < entries.len() && (#[trigger] entries[k]).released ==> released.contains(entries[k].id)
+    &&& removed.subset_of(released)
+}
+
+/// Entry `i` replaced by `ne` with the same id and flag: `wf_rel` holds.
+proof fn lemma_rel_update(a: Seq<Entry>, i: int, ne: Entry, removed: Set<u64>, r0: Set<u64>, r1: Set<u64>)
+    requires
+        wf_rel(a, removed, r0),
+        0 <= i < a.len(),
+        ne.id == a[i].id,
+        r0.subset_of(r1),
+        ne.released ==> r1.contains(ne.id),
+    ensures
+        wf_rel(a.update(i, ne), removed, r1),
+{
+    reveal(wf_rel);
+    let t = a.update(i, ne);
+    assert forall|k: int| 0 <= k < t.len() && (#[trigger] t[k]).released implies r1.contains(t[k].id) by {
+        if k != i {
+            assert(t[k] == a[k]);
+            assert(r0.contains(a[k].id));
+        }
+    }
+}
+
+/// What `apply_send`'s proof reads off `wf` for entry `i` (so the fn itself reveals nothing): the entry's invariant,
+/// the send credit's, its receive trace's record and the reset record's tie to its sending part.
+#[verifier::spinoff_prover]
+proof fn lemma_send_pre(s0: Streams, i: int)
+    requires
+        s0.wf(),
+        0 <= i < s0.entries@.len(),
+    ensures
+        entry_ok(s0.entries@[i], s0.rx_bidi, s0.rx_uni),
+        s0.conn_send.wf(),
+        s0.entries@[i].recv matches Some(r) ==> s0.rtr@.contains_key(s0.entries@[i].id) && s0.rtr@[s0.entries@[i].id]
+            == r.trace(),
+        s0.entries@[i].send matches Some(p) ==> (p.reset_spec() matches Some(c) ==> s0.resets@.contains_key(
+            s0.entries@[i].id,
+        ) && s0.resets@[s0.entries@[i].id] == c.0) && (s0.resets@.contains_key(s0.entries@[i].id)
+            ==> p.reset_spec() is Some),
+{
+    reveal(wf_limits);
+    reveal(wf_flow);
+    reveal(wf_send_buf);
+    reveal(wf_entries);
+}
+
+/// Entry `i` replaced by `ne`, same id and flag: the release record holds.
+#[verifier::spinoff_prover]
+proof fn lemma_rel_same(s0: Streams, i: int, ne: Entry)
+    requires
+        s0.wf(),
+        0 <= i < s0.entries@.len(),
+        ne.id == s0.entries@[i].id,
+        ne.released == s0.entries@[i].released,
+    ensures
+        wf_rel(s0.entries@.update(i, ne), s0.removed@, s0.released@),
+{
+    reveal(wf_limits);
+    reveal(wf_flow);
+    reveal(wf_send_buf);
+    reveal(wf_entries);
+    lemma_rel_flag(s0.entries@, i, s0.removed@, s0.released@);
+    lemma_rel_update(s0.entries@, i, ne, s0.removed@, s0.released@, s0.released@);
+}
+
+/// An entry's flag is in the set.
+proof fn lemma_rel_flag(a: Seq<Entry>, i: int, removed: Set<u64>, released: Set<u64>)
+    requires
+        wf_rel(a, removed, released),
+        0 <= i < a.len(),
+    ensures
+        a[i].released ==> released.contains(a[i].id),
+{
+    reveal(wf_rel);
+}
+
+/// An entry inserted with its flag clear: `wf_rel` holds.
+proof fn lemma_rel_insert(a: Seq<Entry>, r: int, e: Entry, removed: Set<u64>, released: Set<u64>)
+    requires
+        wf_rel(a, removed, released),
+        0 <= r <= a.len(),
+        !e.released,
+    ensures
+        wf_rel(a.insert(r, e), removed, released),
+{
+    reveal(wf_rel);
+    let t = a.insert(r, e);
+    assert forall|k: int| 0 <= k < t.len() && (#[trigger] t[k]).released implies released.contains(t[k].id) by {
+        if k < r {
+            assert(t[k] == a[k]);
+        } else if k > r {
+            assert(t[k] == a[k - 1]);
+        }
+    }
+}
+
+/// Entry `i` removed, its id joining `removed` only if its flag is set (a peer stream's), or not at all.
+proof fn lemma_rel_remove(a: Seq<Entry>, i: int, m0: Set<u64>, m1: Set<u64>, released: Set<u64>)
+    requires
+        wf_rel(a, m0, released),
+        0 <= i < a.len(),
+        m1 == m0 || (m1 == m0.insert(a[i].id) && a[i].released),
+    ensures
+        wf_rel(a.remove(i), m1, released),
+{
+    reveal(wf_rel);
+    let t = a.remove(i);
+    assert forall|k: int| 0 <= k < t.len() && (#[trigger] t[k]).released implies released.contains(t[k].id) by {
+        let kk = if k < i { k } else { k + 1 };
+        assert(t[k] == a[kk]);
+    }
+    assert(m1.subset_of(released)) by {
+        if m1 != m0 {
+            assert(released.contains(a[i].id));
+        }
+    }
+}
+
 /// The connection's streams.
 pub struct Streams {
     ids: StreamIds,
@@ -2057,6 +2187,9 @@ pub struct Streams {
     /// QS-4b: the streams whose FIN the application wrote (`write` with `fin`), removed streams included. With
     /// `resets`, the send side's history: a sending part ends only after one of them (`wf_fins`).
     fins: Ghost<Set<u64>>,
+    /// H34-R1: the peer streams the application released (`release`): their credit may return once both parts are
+    /// terminal. Only `release` grows it; `wf_rel` ties it to the entries' flags and `removed`.
+    released: Ghost<Set<u64>>,
     /// Σ counted (which equals Σ retired) over the removed streams.
     gone: Ghost<nat>,
     /// Σ bytes sent (`sent_end`) over the removed entries.
@@ -2132,6 +2265,21 @@ impl Streams {
     /// Stream `id`'s receiving part, as specified.
     pub open spec fn rx_spec(&self, id: u64) -> SpecRecv {
         rfc_recv(id, self.rx_window(id), self.rx_trace(id))
+    }
+
+    /// The application released peer stream `id` (H34-R1).
+    pub closed spec fn is_released(&self, id: u64) -> bool {
+        self.released@.contains(id)
+    }
+
+    /// Every removed stream was released: a peer stream's credit returns only after the application let go.
+    pub proof fn lemma_removed_released(&self)
+        requires
+            self.wf(),
+        ensures
+            forall|x: u64| #[trigger] self.is_removed(x) ==> self.is_released(x),
+    {
+        reveal(wf_rel);
     }
 
     /// Peer stream `id` was removed: both its parts reached a terminal state.
@@ -2280,6 +2428,7 @@ impl Streams {
         &&& wf_send_buf(self.entries@)
         &&& wf_entries(self.entries@, self.ids, self.rx_bidi, self.rx_uni, self.rtr@, self.removed@, self.resets@)
         &&& wf_fins(self.entries@, self.resets@, self.removed@, self.fins@)
+        &&& wf_rel(self.entries@, self.removed@, self.released@)
         // D13: the delivery queue.
         &&& queue_ok(self.entries@, self.q)
         &&& self.entries.wf()
@@ -2565,7 +2714,7 @@ impl Streams {
             r.tx_held() == 0,
             r.measure() == 0,
     {
-        proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); reveal(wf_fins); }
+        proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); reveal(wf_fins); reveal(wf_rel); }
         let r = Streams {
             ids: StreamIds::new(
                 local.initial_max_streams_bidi,
@@ -2586,6 +2735,7 @@ impl Streams {
             removed: Ghost(Set::empty()),
             resets: Ghost(Map::empty()),
             fins: Ghost(Set::empty()),
+            released: Ghost(Set::empty()),
             gone: Ghost(0),
             tx_gone: Ghost(0),
             q: IdQueue::new(),
@@ -2660,6 +2810,7 @@ impl Streams {
         &&& self.removed == o.removed
         &&& self.resets == o.resets
         &&& self.fins == o.fins
+        &&& self.released == o.released
         &&& self.gone == o.gone
         &&& self.tx_gone == o.tx_gone
         &&& self.q == o.q
@@ -2947,6 +3098,7 @@ proof fn lemma_head_ok(s0: Streams, i: int, e1: Entry, ne: Entry)
         s0.entries@[i].recv is None ==> e1 == s0.entries@[i],
         s0.entries@[i].recv is Some ==> {
             &&& e1.id == s0.entries@[i].id
+            &&& e1.released == s0.entries@[i].released
             &&& e1.send == s0.entries@[i].send
             &&& e1.recv is Some
             &&& e1.recv->0.wf()
@@ -2955,6 +3107,7 @@ proof fn lemma_head_ok(s0: Streams, i: int, e1: Entry, ne: Entry)
             &&& counted(e1.recv->0.rfc()) == counted(s0.entries@[i].recv->0.rfc())
         },
         ne.id == e1.id,
+        ne.released == s0.entries@[i].released,
         ne.recv == e1.recv,
         ne.send is Some == e1.send is Some,
         ne.send matches Some(p) ==> p.wf() && p.same_but_td(e1.send->0) && p.td_window() <= e1.send->0.td_window()
@@ -2982,6 +3135,7 @@ proof fn lemma_head_ok(s0: Streams, i: int, e1: Entry, ne: Entry)
             &&& sum(t, 11) == sum(a, 11) - val(a[i], 11) + val(ne, 11)
             &&& sflight(ne) == sflight(a[i])
             &&& wf_fins(t, s0.resets@, s0.removed@, s0.fins@)
+            &&& wf_rel(t, s0.removed@, s0.released@)
         }),
 {
     reveal(wf_limits);
@@ -2993,6 +3147,8 @@ proof fn lemma_head_ok(s0: Streams, i: int, e1: Entry, ne: Entry)
         p.lemma_same_but_td(e1.send->0);
     }
     lemma_fins_update(a, i, ne, s0.resets@, s0.resets@, s0.removed@, s0.fins@, s0.fins@);
+    lemma_rel_flag(a, i, s0.removed@, s0.released@);
+    lemma_rel_update(a, i, ne, s0.removed@, s0.released@, s0.released@);
     let t1 = a.update(i, e1);
     assert(entry_ok(a[i], s0.rx_bidi, s0.rx_uni));
     if a[i].recv is Some {
@@ -3504,6 +3660,7 @@ fn deliver_entry(e: &mut Entry, budget: u64, ev: &mut Vec<StreamEvent>) -> (r: (
         budget >= 1,
     ensures
         final(e).id == old(e).id,
+        final(e).released == old(e).released,
         final(e).send == old(e).send,
         final(e).recv is Some,
         ({
@@ -3569,6 +3726,7 @@ fn feed_entry(e: &mut Entry, f: &Frame, room: u64, ev: &mut Vec<StreamEvent>) ->
         eready(*old(e)) ==> old(e).queued,
     ensures
         final(e).id == old(e).id,
+        final(e).released == old(e).released,
         final(e).send == old(e).send,
         final(e).recv is Some,
         fed(old(e).recv->0, final(e).recv->0, f@, room, old(ev)@, final(ev)@, r.0),
@@ -3633,6 +3791,7 @@ proof fn lemma_recv_ok(s0: Streams, i: int, ne: Entry, n: u64)
         s0.wf(),
         0 <= i < s0.entries@.len(),
         ne.id == s0.entries@[i].id,
+        ne.released == s0.entries@[i].released,
         ne.send == s0.entries@[i].send,
         ne.recv is Some,
         s0.entries@[i].recv is Some,
@@ -3649,6 +3808,7 @@ proof fn lemma_recv_ok(s0: Streams, i: int, ne: Entry, n: u64)
             &&& entries_ok(t, s0.ids, s0.rx_bidi, s0.rx_uni, rtr, s0.removed@, s0.resets@)
             &&& records_ok(t, s0.ids, s0.rx_bidi, s0.rx_uni, rtr, s0.removed@, s0.resets@)
             &&& wf_fins(t, s0.resets@, s0.removed@, s0.fins@)
+            &&& wf_rel(t, s0.removed@, s0.released@)
             &&& s0.conn_counted + n == s0.gone@ + sum(t, 0)
             &&& sum(t, 1) == sum(s0.entries@, 1) - val(s0.entries@[i], 1) + val(ne, 1)
             &&& sum(t, 1) <= sum(t, 0)
@@ -3671,6 +3831,8 @@ proof fn lemma_recv_ok(s0: Streams, i: int, ne: Entry, n: u64)
     lemma_sum_update(a, i, ne, 4);
     lemma_sum_update(a, i, ne, 6);
     lemma_sum_update(a, i, ne, 8);
+    lemma_rel_flag(a, i, s0.removed@, s0.released@);
+    lemma_rel_update(a, i, ne, s0.removed@, s0.released@, s0.released@);
     lemma_sum_update(a, i, ne, 9);
     lemma_update(s0, i, ne, s0.rtr@.insert(ne.id, ne.recv->0.trace()), s0.resets@);
     assert forall|k: int| 0 <= k < t.len() implies terms_ok(#[trigger] t[k]) by {
@@ -4283,6 +4445,9 @@ proof fn lemma_gc(s0: Streams, s1: Streams, i: int, e: Entry)
         s1.rtr == s0.rtr,
         s1.resets == s0.resets,
         s1.fins == s0.fins,
+        s1.released == s0.released,
+        // H34-R1: a peer stream is removed only once released.
+        e.id % 4 != 3 ==> e.released,
         // QS-4b: `gc`'s condition: the sending part is terminal (RFC 9000 §3.1).
         e.send matches Some(p) ==> p.state() is DataRecvd || p.state() is ResetRecvd,
         e.id % 4 == 3 ==> s1.ids == s0.ids && s1.removed == s0.removed && s1.gone == s0.gone,
@@ -4388,6 +4553,7 @@ proof fn lemma_gc(s0: Streams, s1: Streams, i: int, e: Entry)
         p.lemma_wf();
     }
     lemma_fins_remove(a, i, s0.resets@, s0.removed@, s1.removed@, s0.fins@);
+    lemma_rel_remove(a, i, s0.removed@, s1.removed@, s0.released@);
 }
 
 /// `open_one`'s step preserves the invariant.
@@ -4413,6 +4579,8 @@ proof fn lemma_open_one(s0: Streams, s1: Streams, x: u64, r: int, e: Entry)
         s1.rtr@ == s0.rtr@.insert(x, Seq::<SpecRecvIn>::empty()),
         s1.q == s0.q,
         !e.queued,
+        !e.released,
+        s1.released == s0.released,
         s1.conn_recv == s0.conn_recv,
         s1.conn_counted == s0.conn_counted,
         s1.conn_send == s0.conn_send,
@@ -4433,6 +4601,7 @@ proof fn lemma_open_one(s0: Streams, s1: Streams, x: u64, r: int, e: Entry)
         s1.tx_held() == s0.tx_held(),
 {
     lemma_fins_insert(s0.entries@, r, e, s0.resets@, s0.removed@, s0.fins@);
+    lemma_rel_insert(s0.entries@, r, e, s0.removed@, s0.released@);
     reveal(wf_limits);
     reveal(wf_flow);
     reveal(wf_send_buf);
@@ -5323,6 +5492,7 @@ spec fn kept(s0: Streams, s: Streams) -> bool {
     &&& s.removed == s0.removed
     &&& s.resets == s0.resets
     &&& s.fins == s0.fins
+    &&& s.released == s0.released
     &&& forall|b: bool| #[trigger] s0.ids.peer_limit_spec(b) <= s.ids.peer_limit_spec(b)
     &&& inits_kept(s0, s)
     &&& s.rx_bidi == s0.rx_bidi
@@ -5436,6 +5606,11 @@ proof fn lemma_swap(s0: Streams, s1: Streams, i: int, ne: Entry)
         s0.wf(),
         0 <= i < s0.entries@.len(),
         ne.id == s0.entries@[i].id,
+        // H34-R1: the flag as it was, or `release` setting it and the id joining `released`.
+        ({
+            ||| ne.released == s0.entries@[i].released && s1.released == s0.released
+            ||| ne.released && s1.released@ == s0.released@.insert(ne.id)
+        }),
         entry_ok(ne, s0.rx_bidi, s0.rx_uni),
         s1.entries@ == s0.entries@.update(i, ne),
         s1.rtr@ == match ne.recv {
@@ -5499,6 +5674,8 @@ proof fn lemma_swap(s0: Streams, s1: Streams, i: int, ne: Entry)
     assert(!s0.removed@.contains(ne.id));
     lemma_update(s0, i, ne, s1.rtr@, s1.resets@);
     lemma_fins_update(a, i, ne, s0.resets@, s1.resets@, s0.removed@, s0.fins@, s1.fins@);
+    lemma_rel_flag(a, i, s0.removed@, s0.released@);
+    lemma_rel_update(a, i, ne, s0.removed@, s0.released@, s1.released@);
     lemma_sum_update(a, i, ne, 0);
     lemma_sum_update(a, i, ne, 1);
     lemma_sum_update(a, i, ne, 4);
@@ -5534,6 +5711,7 @@ proof fn lemma_recv_op_post(
         e0 == s1.entries@[i],
         s2.entries@ == s1.entries@.update(i, ne),
         ne.id == e0.id,
+        ne.released == e0.released,
         ne.send == e0.send,
         ne.queued == e0.queued,
         ne.recv is Some == e0.recv is Some,
@@ -5590,6 +5768,7 @@ proof fn lemma_swap_kept(s0: Streams, s1: Streams, s2: Streams, i: int, ne: Entr
         ne.id == s1.entries@[i].id,
         s2.resets == s1.resets,
         s2.fins == s1.fins,
+        s2.released == s1.released,
         s2.q == s1.q,
         s2.wf(),
         forall|j: u64| j != ne.id ==> #[trigger] s2.rx_trace(j) == s1.rx_trace(j),
@@ -5794,6 +5973,7 @@ proof fn lemma_swap_same_rx(s0: Streams, s1: Streams, i: int, ne: Entry)
         ne.id == s0.entries@[i].id,
         ne.recv == s0.entries@[i].recv,
         ne.queued == s0.entries@[i].queued,
+        ne.released == s0.entries@[i].released,
         ne.send is Some == s0.entries@[i].send is Some,
         ne.send matches Some(p) ==> p.wf() && p.sent_end_spec() == s0.entries@[i].send->0.sent_end_spec()
             && p.reset_spec() == s0.entries@[i].send->0.reset_spec() && p.held_spec()
@@ -5824,6 +6004,65 @@ proof fn lemma_swap_same_rx(s0: Streams, s1: Streams, i: int, ne: Entry)
     lemma_swap(s0, s1, i, ne);
 }
 
+/// A peer stream is open exactly when it has an entry; an entry's flag is in `released`.
+proof fn lemma_live_entry(s: Streams, id: u64)
+    requires
+        s.wf(),
+        id % 4 == 0 || id % 4 == 2,
+    ensures
+        s.rx_live(id) == has_id(s.entries@, id),
+        has_id(s.entries@, id) ==> forall|k: int|
+            0 <= k < s.entries@.len() && (#[trigger] s.entries@[k]).id == id && s.entries@[k].released ==> s.is_released(id),
+{
+    reveal(wf_limits);
+    reveal(wf_flow);
+    reveal(wf_send_buf);
+    reveal(wf_entries);
+    s.ids.lemma_wf();
+    if s.rx_live(id) {
+        assert(s.rtr@.contains_key(id));
+    }
+    if has_id(s.entries@, id) {
+        let k = choose|k: int| 0 <= k < s.entries@.len() && (#[trigger] s.entries@[k]).id == id;
+        assert(created(s.ids, id));
+        assert(!s.removed@.contains(id));
+    }
+    assert forall|k: int| 0 <= k < s.entries@.len() && (#[trigger] s.entries@[k]).id == id && s.entries@[k].released
+        implies s.is_released(id) by {
+        lemma_rel_flag(s.entries@, k, s.removed@, s.released@);
+    }
+}
+
+/// `release`'s flag step: entry `i` replaced by its twin with the flag set, its id joining `released`; nothing else moves.
+#[verifier::spinoff_prover]
+proof fn lemma_release(s0: Streams, s1: Streams, i: int, ne: Entry)
+    requires
+        s1.entries.wf(),
+        s0.wf(),
+        0 <= i < s0.entries@.len(),
+        ne == (Entry { released: true, ..s0.entries@[i] }),
+        s1.entries@ == s0.entries@.update(i, ne),
+        s1 == (Streams { entries: s1.entries, released: Ghost(s0.released@.insert(ne.id)), ..s0 }),
+    ensures
+        s1.wf(),
+        s1.tx_held() == s0.tx_held(),
+        s1.td_weight() == s0.td_weight(),
+        forall|j: u64| #[trigger] s1.rx_trace(j) == s0.rx_trace(j),
+        forall|k: int|
+            0 <= k < s1.entries@.len() && k != i ==> #[trigger] s1.entries@[k] == s0.entries@[k],
+{
+    reveal(wf_limits);
+    reveal(wf_flow);
+    reveal(wf_send_buf);
+    reveal(wf_entries);
+    assert(entry_ok(s0.entries@[i], s0.rx_bidi, s0.rx_uni));
+    if let Some(r) = ne.recv {
+        assert(s0.rtr@.insert(ne.id, r.trace()) =~= s0.rtr@);
+    }
+    assert(ne.recv == s0.entries@[i].recv && ne.send == s0.entries@[i].send && ne.queued == s0.entries@[i].queued);
+    lemma_swap(s0, s1, i, ne);
+}
+
 /// Opening our next unidirectional stream `e` preserves the invariant.
 #[verifier::spinoff_prover]
 proof fn lemma_push_local(s0: Streams, s1: Streams, r: int, e: Entry)
@@ -5842,6 +6081,7 @@ proof fn lemma_push_local(s0: Streams, s1: Streams, r: int, e: Entry)
             },
         e.recv is None,
         !e.queued,
+        !e.released,
         e.send matches Some(p) && p.wf() && p.reset_spec() is None && p.sent_end_spec() == 0 && p.td_nodes() == 0,
         // QS-4b: a FIN written is recorded.
         s0.fins@.subset_of(s1.fins@),
@@ -5859,6 +6099,7 @@ proof fn lemma_push_local(s0: Streams, s1: Streams, r: int, e: Entry)
 {
     lemma_fins_grow(s0.entries@, s0.resets@, s0.resets@, s0.removed@, s0.fins@, s1.fins@);
     lemma_fins_insert(s0.entries@, r, e, s0.resets@, s0.removed@, s1.fins@);
+    lemma_rel_insert(s0.entries@, r, e, s0.removed@, s0.released@);
     reveal(wf_limits);
     reveal(wf_flow);
     reveal(wf_send_buf);
@@ -6029,6 +6270,7 @@ fn deliver_entry_b(e: &mut Entry, budget: u64, ev: &mut Vec<StreamEvent>, Tracke
         old(bud).n() >= c_rd() * (budget + budget as nat / (PAGE as nat) + 2) + 1,
     ensures
         final(e).id == old(e).id,
+        final(e).released == old(e).released,
         final(e).send == old(e).send,
         final(e).recv is Some,
         ({
@@ -6090,6 +6332,7 @@ fn feed_entry_b(e: &mut Entry, f: &Frame, room: u64, ev: &mut Vec<StreamEvent>, 
         old(bud).n() >= c_feed(f@),
     ensures
         final(e).id == old(e).id,
+        final(e).released == old(e).released,
         final(e).send == old(e).send,
         final(e).recv is Some,
         fed(old(e).recv->0, final(e).recv->0, f@, room, old(ev)@, final(ev)@, r.0),

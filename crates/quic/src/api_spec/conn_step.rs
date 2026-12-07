@@ -751,6 +751,33 @@ pub open spec fn conn_step_poll_transmit(old: SpecConn, new: SpecConn, now: u64,
     &&& frame_poll_transmit(old, new)
 }
 
+/// `stream_release` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).
+pub open spec fn frame_stream_release(old: SpecConn, new: SpecConn) -> bool {
+    &&& new.now == old.now
+    &&& new.hs == old.hs
+    &&& new.paths == old.paths
+    &&& new.lc == old.lc
+    &&& new.rec == old.rec
+    &&& new.spaces == old.spaces
+    &&& new.live == old.live
+    &&& new.crypto == old.crypto
+    &&& new.streams.dead == old.streams.dead
+    &&& new.streams.events == old.streams.events
+    &&& new.cids == old.cids
+    &&& new.out_log == old.out_log
+    &&& new.polled == old.polled
+}
+
+/// `Connection::stream_release`'s postcondition over the view (text unchanged but for the arguments' views), less `wf`,
+/// `settled` and the cost, which `ConnApi` states apart; plus the op's frame.
+pub open spec fn conn_step_stream_release(old: SpecConn, new: SpecConn, id: u64) -> bool {
+    &&& new.v_out_log() == old.v_out_log()
+    &&& new.v_events_spec() == old.v_events_spec()
+    &&& new.v_keeps_later(old)
+    // The frame (design §9.10): every field the op never writes.
+    &&& frame_stream_release(old, new)
+}
+
 /// `stream_reset` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).
 pub open spec fn frame_stream_reset(old: SpecConn, new: SpecConn) -> bool {
     &&& new.now == old.now

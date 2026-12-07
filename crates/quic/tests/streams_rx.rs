@@ -69,15 +69,17 @@ fn out_of_order_frames() {
 }
 
 /// Review Focus 1: all 100 bytes delivered, then a 0-byte FIN frame: the stream reaches "Data
-/// Read" and is removed in that call.
+/// Read"; it is removed once the application releases it (H34-R1).
 #[test]
 fn fin_only_frame_removes_in_that_call() {
     let mut s = fresh();
     assert_eq!(feed(&mut s, S(2, 0, &[1; 100], false)), (Ok(()), vec![D(2, &[1; 100], false)]));
     assert_eq!(s.open_streams(), 1);
     assert_eq!(feed(&mut s, S(2, 100, b"", true)), (Ok(()), vec![D(2, b"", true)]));
-    assert_eq!(s.open_streams(), 0);
+    assert_eq!(s.open_streams(), 1);
     assert!(!s.stream_backlog());
+    s.release(2);
+    assert_eq!(s.open_streams(), 0);
 }
 
 /// Review Focus 4: a stream in "Size Known" queued with bytes left, then RESET_STREAM with its
@@ -96,8 +98,10 @@ fn reset_after_queued_dropped_on_pop() {
     let mut ev = Vec::new();
     let _ = s.deliver_some(4096, &mut ev);
     assert_eq!(ev, vec![]);
-    assert_eq!(s.open_streams(), 0);
+    assert_eq!(s.open_streams(), 1);
     assert!(!s.stream_backlog());
+    s.release(2);
+    assert_eq!(s.open_streams(), 0);
 }
 
 #[test]
@@ -148,6 +152,8 @@ fn implicit_open() {
 fn closed_stream_ignored() {
     let mut s = fresh();
     assert_eq!(feed(&mut s, S(2, 0, b"a", true)), (Ok(()), vec![D(2, b"a", true)]));
+    assert_eq!(s.open_streams(), 1);
+    s.release(2);
     assert_eq!(s.open_streams(), 0);
     assert_eq!(feed(&mut s, S(2, 0, b"a", true)), (Ok(()), vec![]));
     assert_eq!(feed(&mut s, S(2, 0, b"ab", true)), (Ok(()), vec![]));

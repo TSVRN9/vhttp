@@ -79,7 +79,7 @@ impl Streams {
         } else {
             None
         };
-        let e = Entry { id: x, recv: Some(recv), send, queued: false };
+        let e = Entry { id: x, recv: Some(recv), send, queued: false, released: false };
         let (Ghost(r), Ghost(c)) = self.entries.em_insert(e);
         self.rtr = Ghost(self.rtr@.insert(x, Seq::empty()));
         proof {
@@ -178,7 +178,7 @@ impl Streams {
     //# Both endpoints MUST maintain flow control state
     //# for the stream in the unterminated direction until that direction
     //# enters a terminal state.
-    /// Removes entry `i` once all its parts are terminal and it is not queued (so its sending part's teardown slot is
+    /// Removes entry `i` once all its parts are terminal, it is not queued and (a peer stream) the application released it (H34-R1) (so its sending part's teardown slot is
     /// empty, `qinv`); a removed peer stream is re-credited (MAX_STREAMS), and its buffers are dropped: a terminal
     /// receiving part's ring, which holds no page (asserted below), so its slots visited and its vector freed
     /// (`c_rempty`), and the sending part's queue (its sets
@@ -200,6 +200,7 @@ impl Streams {
             final(self).failed == old(self).failed,
             final(self).conn_recv == old(self).conn_recv,
             final(self).conn_counted == old(self).conn_counted,
+            final(self).q == old(self).q,
             final(self).tx_held() <= old(self).tx_held(),
             final(self).td_weight() == old(self).td_weight(),
             final(self).measure() == old(self).measure(),
@@ -229,7 +230,7 @@ impl Streams {
         // A queued entry stays until `deliver_some` pops it (D13: every queued id is a live entry's).
         let (e, cr) = self.entry(id, Ghost(i));
         let done = {
-            !e.queued && (match &e.recv {
+            !e.queued && (e.released || e.id % 4 == 3) && (match &e.recv {
                 Some(r) => r.is_terminal(),
                 None => true,
             }) && (match &e.send {
@@ -316,6 +317,7 @@ impl Streams {
             final(self).failed == old(self).failed,
             final(self).conn_recv == old(self).conn_recv,
             final(self).conn_counted == old(self).conn_counted,
+            final(self).q == old(self).q,
             final(self).tx_held() <= old(self).tx_held(),
             final(self).td_weight() == old(self).td_weight(),
             final(self).measure() == old(self).measure(),
@@ -346,7 +348,7 @@ impl Streams {
         // A queued entry stays until `deliver_some` pops it (D13: every queued id is a live entry's).
         let done = {
             let e = self.entry_b(id, Ghost(i), Tracked(bud));
-            !e.queued && (match &e.recv {
+            !e.queued && (e.released || e.id % 4 == 3) && (match &e.recv {
                 Some(r) => r.is_terminal(),
                 None => true,
             }) && (match &e.send {
@@ -455,7 +457,7 @@ impl Streams {
         } else {
             None
         };
-        let e = Entry { id: x, recv: Some(recv), send, queued: false };
+        let e = Entry { id: x, recv: Some(recv), send, queued: false, released: false };
         // The parts built (`c_pnew`), then the map insert.
         tick(Tracked(bud), 2);
         let Ghost(r) = self.entries.em_insert_b(e, Tracked(bud));
