@@ -518,7 +518,7 @@ cfresh() {
   mkdir -p "$ccq/conn"; cp "$root"/crates/quic/src/conn/*.rs "$ccq/conn/"
   cp "$root/crates/quic/src/pipeline.rs" "$root/crates/quic/src/recv_stream.rs" "$ccq/"
   mkdir -p "$ccq/streams"; cp "$root"/crates/quic/src/streams/*.rs "$ccq/streams/"
-  cp "$root/crates/quic/src/ack_track.rs" "$ccq/"
+  cp "$root/crates/quic/src/ack_track.rs" "$root/crates/quic/src/cid.rs" "$ccq/"
   cp "$root/crates/quic/src/ranges.rs" "$root/crates/quic/src/send_stream.rs" "$root/crates/quic/src/ring.rs" "$ccq/"
   cp "$root"/crates/byteq/src/*.rs "$ccb/"; mkdir -p "$cct/server"; cp "$root"/crates/quictls/src/server/*.rs "$cct/server/"
 }

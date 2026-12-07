@@ -172,4 +172,70 @@ impl<'a> QuicServer<'a> {
     }
 }
 
+
+// ---- The budget forms (FD-7 lane quictls, L-PQ, T17-template): twins of the shell's transmit and wake calls.
+impl<'a> QuicServer<'a> {
+    pub fn transmit_b(&mut self, now: u64, out: &mut Vec<u8>, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<PathId>)
+        requires
+            old(self).wf(),
+            crypto_held_ok(old(self).conn_spec()),
+            old(bud).n() >= c_tx(),
+        ensures
+            Self::transmit_ensures(*old(self), *final(self), now, final(out)@, r),
+            // One `poll_transmit_b` (`c_tx()`).
+            old(bud).n() - final(bud).n() <= c_tx(),
+    {
+        reveal(wf_phase);
+        reveal(wf_fed);
+        reveal(wf_init);
+        reveal(wf_h3);
+        let ghost c0 = self.h3.conn_spec();
+        let r = quic::pipeline::transmit_b(self.h3.conn_mut(), now, &self.keys, out, Tracked(bud));
+        proof {
+            Connection::lemma_crypto_kept_elim(self.h3.conn_spec(), c0);
+            self.h3.lemma_conn_wf();
+            lemma_held_ok_kept(self.h3.conn_spec(), c0);
+        }
+        self.forget_failed();
+        self.sync_keys();
+        r
+    }
+
+    /// `on_timeout` on the budget: `Connection::on_timeout_b`, then `h3.pump`, as `H3Server::on_timeout` does (ruling
+    /// L-PQ-3: h3_server.rs is H3-C's lane). Interim, output-sensitive cost (carryover sc-lpq-loss-interim).
+    pub fn on_timeout_b(&mut self, now: u64, rand: &[u8; RAND_LEN], app: &mut Vec<AppEvent>, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            crypto_held_ok(old(self).conn_spec()),
+            old(bud).n() >= c_timeout(old(self).conn_spec()),
+        ensures
+            Self::on_timeout_ensures(*old(self), *final(self), now, old(app)@, final(app)@),
+            old(bud).n() - final(bud).n() <= c_timeout(old(self).conn_spec()),
+    {
+        reveal(wf_phase);
+        reveal(wf_fed);
+        reveal(wf_init);
+        reveal(wf_h3);
+        let ghost c0 = self.h3.conn_spec();
+        self.h3.conn_mut().on_timeout_b(now, rand, Tracked(bud));
+        let ghost c1 = self.h3.conn_spec();
+        proof {
+            self.h3.lemma_conn_wf();
+        }
+        self.h3.pump(app);
+        proof {
+            Connection::lemma_crypto_kept_trans(c0, c1, self.h3.conn_spec());
+            self.h3.conn_spec().lemma_keeps_now(c1);
+            if now < u64::MAX {
+                self.h3.conn_spec().lemma_keeps_elim(c1, now);
+            }
+            Connection::lemma_crypto_kept_elim(self.h3.conn_spec(), c0);
+            self.h3.lemma_conn_wf();
+            lemma_held_ok_kept(self.h3.conn_spec(), c0);
+        }
+        self.forget_failed();
+        self.sync_keys();
+    }
+}
+
 } // verus!

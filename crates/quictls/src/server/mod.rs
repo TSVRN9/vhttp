@@ -37,6 +37,8 @@ use quic::ring::MAX_RECV_WINDOW;
 use quic::lifecycle::Phase;
 use quic::payload::PacketKind;
 use quic::pipeline::{accept_datagram, initial_dcid, refeed_one_rtt};
+use quic::pipeline::{accept_datagram_b, refeed_one_rtt_b};
+use byteq::budget::{tick, Budget};
 #[allow(unused_imports)]
 use quic::protect::*;
 use quic::route::CidUpdate;
@@ -92,6 +94,15 @@ pub open spec fn c_retire() -> nat {
 /// The two retires of the call that completes the handshake (Initial's and Handshake's discard), else none.
 spec fn c_done(c: Connection, o: Connection) -> nat {
     if !o.live(PacketKind::OneRtt) && c.live(PacketKind::OneRtt) {
+        2 * c_retire()
+    } else {
+        0
+    }
+}
+
+/// `c_done`'s input-only bound (T17-template (b)): the retires a call from `o` may still owe.
+spec fn c_done_pre(o: Connection) -> nat {
+    if !o.live(PacketKind::OneRtt) {
         2 * c_retire()
     } else {
         0
@@ -664,6 +675,53 @@ impl<'a> QuicServer<'a> {
         // each space's in-flight drain (`drain_inflight`) and recovery reset (`on_space_discarded`), the old receive
         // state's drop and the CID update's push (Q27), the cost sweep's other sites (owner 9b4).
         &&& cost@ <= 5 * c_retire()
+    }
+
+    // The budgeted twins' relations (FD-7 lane quictls, L-PQ): each the parent's without its cost conjunct, which the
+    // twin states on the budget.
+    pub open spec fn accept_ensures_b(app0: Seq<AppEvent>, app1: Seq<AppEvent>, d: Seq<u8>, res: Option<QuicServer<'a>>) -> bool {
+        &&& (res matches Some(q) ==> q.wf() && q.one_rtt_forgotten())
+        &&& app_grew(app0, app1)
+        &&& (res matches Some(q) ==> crypto_held_ok(q.conn_spec()))
+    }
+
+    pub open spec fn receive_ensures_b(old: QuicServer<'a>, new: QuicServer<'a>, app0: Seq<AppEvent>, app1: Seq<AppEvent>) -> bool {
+        &&& new.wf()
+        &&& new.one_rtt_forgotten()
+        &&& app_grew(app0, app1)
+        // The memory bound after the datagram (D6): TLS was handed at least what it added at each level it
+        // reads, or the level is drained, or the connection closed and dropped its CRYPTO bytes; a slot holds
+        // one retired store.
+        &&& crypto_held_ok(new.conn_spec())
+    }
+
+    pub open spec fn pump_backlog_ensures_b(old: QuicServer<'a>, new: QuicServer<'a>, app0: Seq<AppEvent>, app1: Seq<AppEvent>, res: Ghost<(nat, nat, nat)>) -> bool {
+        &&& new.wf()
+        &&& new.one_rtt_forgotten()
+        &&& app_grew(app0, app1)
+        &&& crypto_held_ok(new.conn_spec())
+        // Progress (D13, as built): it frees a teardown node, delivers from the stream queue's head (its STREAM
+        // measure falls), takes at least one and at least `min(B_PUMP, pending_unread)` CRYPTO positions off the
+        // backlog (the unread bytes at the one level it feeds: the lowest at or above TLS's with any), or the
+        // connection leaves Open; the measure falls, so the shell's loop ends.
+        &&& old.has_backlog_spec() ==> res@.1 >= 1 || res@.2 >= 1 || (res@.0 >= 1 && res@.0 >= (if old.pending_unread() < B_PUMP {
+                old.pending_unread()
+            } else {
+                B_PUMP as nat
+            })) || (old.conn_spec().phase_spec() is Open && !(new.conn_spec().phase_spec() is Open))
+        &&& old.conn_spec().stream_backlog() ==> res@.2 >= 1
+        &&& old.has_backlog_spec() ==> new.backlog_measure() < old.backlog_measure()
+    }
+
+    pub open spec fn retire_closed_ensures_b(old: QuicServer<'a>, new: QuicServer<'a>) -> bool {
+        &&& new.wf()
+        &&& crypto_held_ok(new.conn_spec())
+        &&& new.one_rtt_forgotten()
+        // The shell calls it before each pump of a Closed connection: it never raises the measure, so the pumps
+        // still end (D13), and a Closed connection holds no stream, store or tree outside its teardown slots.
+        &&& new.backlog_measure() <= old.backlog_measure()
+        &&& new.conn_spec().phase_spec() == old.conn_spec().phase_spec()
+        &&& new.conn_spec().phase_spec() is Closed ==> new.conn_spec().closed_retired()
     }
 
     pub open spec fn transmit_ensures(old: QuicServer<'a>, new: QuicServer<'a>, now: u64, out1: Seq<u8>, r: Option<PathId>) -> bool {
