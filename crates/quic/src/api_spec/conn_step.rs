@@ -106,13 +106,17 @@ pub open spec fn conn_step_accept(
 /// `backlog_step` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).
 pub open spec fn frame_backlog_step(old: SpecConn, new: SpecConn) -> bool {
     &&& new.now == old.now
-    &&& new.hs == old.hs
+    &&& new.hs.hs_path == old.hs.hs_path
+    &&& new.hs.ids == old.hs.ids
+    &&& new.hs.local_tp == old.hs.local_tp
+    &&& new.hs.peer_tp == old.hs.peer_tp
     &&& new.paths == old.paths
     &&& new.lc == old.lc
     &&& new.rec == old.rec
     &&& new.spaces == old.spaces
     &&& new.live == old.live
-    &&& new.cids == old.cids
+    &&& new.cids.cid_updates == old.cids.cid_updates
+    &&& new.cids.tokens_registered == old.cids.tokens_registered
     &&& new.out_log == old.out_log
     &&& new.polled == old.polled
 }
@@ -144,6 +148,8 @@ pub open spec fn conn_step_backlog_step(old: SpecConn, new: SpecConn) -> bool {
     // QS-4b (G1): the streams' step and the peer limits (conn/stream_count.rs).
     &&& conn_peer_step(old, new)
     &&& conn_limits_kept(old, new)
+    // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
+    &&& conn_rec_step(old, new)
 }
 
 /// `close` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).

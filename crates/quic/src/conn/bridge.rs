@@ -33,6 +33,7 @@ impl Connection {
             cids: SpecCids { local_cids: self.local_cids, peer_cids: self.peer_cids, cid_updates: self.cid_updates@, tokens_registered: self.tokens_registered@ },
             out_log: self.out_log@,
             polled: self.polled@,
+            rs: match self.rs { Some(r) => Some(r.view()), None => None },
         }
     }
 }
@@ -1002,6 +1003,7 @@ pub(super) proof fn lemma_step_backlog_step(old: Connection, new: Connection, r:
         frame_backlog_step(old.view_spec(), new.view_spec()),
         conn_peer_step(old.view_spec(), new.view_spec()),
         conn_limits_kept(old.view_spec(), new.view_spec()),
+        conn_rec_step(old.view_spec(), new.view_spec()),
     ensures
         conn_step_backlog_step(old.view_spec(), new.view_spec()),
 {

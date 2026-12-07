@@ -24,7 +24,7 @@ use crate::datagram::{OutDatagram, PathId, PlainPacket, SpecOutDatagram, SpecPla
 #[cfg(verus_keep_ghost)]
 use crate::datagram::plain_wf;
 #[cfg(verus_keep_ghost)]
-use crate::conn::conn_peer_inv;
+use crate::conn::{conn_peer_inv, v_rec_backlog};
 use crate::lifecycle::Phase;
 use crate::path::PathState;
 use crate::payload::PacketKind;
@@ -91,12 +91,15 @@ pub open spec fn conn_inv(v: SpecConn) -> bool {
     &&& conn_peer_inv(v)
 }
 
-/// D13's backlog at the connection: a stream with bytes or its FIN left to deliver while open, or a non-empty teardown
-/// slot. `backlog_step` lowers the progress measure while it holds (`conn_step_backlog_step`). A free fn over the view,
-/// so callers' relations can name it without the trait (S8 finding 2).
+/// D13's backlog at the connection: a stream with bytes or its FIN left to deliver while open, a non-empty teardown
+/// slot, or (D18, CONN-IF ruling QC6A2-R10) acknowledged or lost records or teardown nodes the recovery pump has left.
+/// `backlog_step` lowers the progress measure `v_rx_measure() + v_rec_measure()` while it holds
+/// (`conn_step_backlog_step`). A free fn over the view, so callers' relations can name it without the trait (S8
+/// finding 2).
 pub open spec fn conn_has_backlog(v: SpecConn) -> bool {
     ||| v.v_phase_spec() is Open && v.v_stream_backlog()
     ||| v.v_td_pending()
+    ||| v_rec_backlog(v)
 }
 
 /// A connection whose drop frees nothing larger than a constant (rule 7: frees are charged where values are dropped):
@@ -832,6 +835,7 @@ pub fn sat_ConnApi() -> (r: (Ghost<SpecConn>, Ghost<SpecConn>, TransportParams, 
         },
         out_log: Seq::empty(),
         polled: Seq::empty(),
+        rs: None,
     };
     let ghost zc = SpecConn { lc: SpecLifecycle { lc: lc_closed, idle }, ..z };
     proof {

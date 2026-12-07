@@ -70,6 +70,8 @@ pub open spec fn sat_base(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_pee
     &&& z.cids.peer_cids.entries()[0].2 is None
     &&& z.out_log.len() == 0
     &&& z.polled.len() == 0
+    // CONN-IF: no budgeted-chain recovery (`conn_rec_step`, `conn_has_backlog`'s recovery term).
+    &&& z.rs is None
     &&& zc == SpecConn { lc: SpecLifecycle { lc: zc.lc.lc, ..z.lc }, ..z }
     &&& zc.lc.lc.phase_spec() is Closed
     &&& server_tp_wf(tp@)

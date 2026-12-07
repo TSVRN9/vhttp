@@ -127,6 +127,7 @@ impl Connection {
             lemma_pieces_init();
             lemma_padd(pend_empty(), pend_empty(), PacketKind::Initial, Multiset::empty());
             reveal(rs_pend_of);
+            reveal(super::rec_view::rs_idle);
             let ghost e = c.peer_cids.entries();
             assert(e[0].1@ == first.scid@);
             let ghost ids_seq = c.paths.ids();
@@ -208,6 +209,7 @@ impl Connection {
             forall|k: PacketKind| (#[trigger] rs.store(k)).next_pn_spec() == 0,
             forall|k: PacketKind| (#[trigger] c.sent(k)).next_pn_spec() == 0,
             rs.view().backlog.len() == 0,
+            rs.view().teardown == 0,
             rs.view().space_gen[crate::api::recovery::sp(PacketKind::Initial)] == 0,
             rs.view().space_gen[crate::api::recovery::sp(PacketKind::Handshake)] == 0,
         ensures
@@ -226,6 +228,7 @@ impl Connection {
             lemma_padd(c.pend@, pend_empty(), PacketKind::Initial, Multiset::empty());
             assert(r.rs_pend() == pend_empty());
             assert(c.rs_pend() == pend_empty());
+            reveal(super::rec_view::rs_idle);
         }
         r
     }

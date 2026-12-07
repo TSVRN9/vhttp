@@ -1207,12 +1207,15 @@ impl Connection {
             // QS-4b (G1): the head stream's delivery is a step (`conn_peer_step`), the peer limits kept.
             conn_peer_step(old(self).view_spec(), final(self).view_spec()),
             conn_limits_kept(old(self).view_spec(), final(self).view_spec()),
+            // CONN-IF (QC6A2-R10): the recovery pump's progress (until the cutover pumps, `rs` holds no backlog).
+            conn_rec_step(old(self).view_spec(), final(self).view_spec()),
             final(self).budgeted() == old(self).budgeted(),
     {
         let ghost o = *self;
         self.backlog_step_body_b(Tracked(bud));
         proof {
             Connection::lemma_conn_delivered(o, *self);
+            Connection::lemma_rec_step(o, *self);
         }
     }
 

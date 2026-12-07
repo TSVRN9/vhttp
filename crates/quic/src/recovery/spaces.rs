@@ -764,6 +764,16 @@ impl RecSpaces {
         self.clock@
     }
 
+    /// D18: the pump has work (`rec_has_backlog`), on no budget (CONN-IF: the connection's budget-free getter).
+    pub fn has_backlog_core(&self) -> (r: bool)
+        requires
+            self.wf(),
+        ensures
+            r == rec_has_backlog(self.view()),
+    {
+        self.rec.has_backlog_core()
+    }
+
     pub closed spec fn wf(&self) -> bool {
         &&& self.rec.wf_r()
         &&& space_ok(self.rec.v(), self.st_i, PacketKind::Initial, self.clock@)
