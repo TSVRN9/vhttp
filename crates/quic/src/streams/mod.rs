@@ -4149,7 +4149,6 @@ proof fn lemma_update(
         s0.wf(),
         0 <= i < s0.entries@.len(),
         ne.id == s0.entries@[i].id,
-        ne.released == s0.entries@[i].released,
         entry_ok(ne, s0.rx_bidi, s0.rx_uni),
         rtr == match ne.recv {
             Some(r) => s0.rtr@.insert(ne.id, r.trace()),
@@ -4170,7 +4169,6 @@ proof fn lemma_update(
             s0.removed@,
             s0.fins@,
         ),
-        wf_rel(s0.entries@.update(i, ne), s0.removed@, s0.released@),
         qkeep(s0.entries@[i], ne) ==> queue_ok(s0.entries@.update(i, ne), s0.q),
         entries_ok(
             s0.entries@.update(i, ne),
@@ -4198,8 +4196,6 @@ proof fn lemma_update(
     let a = s0.entries@;
     let t = a.update(i, ne);
     let id = ne.id;
-    lemma_rel_flag(a, i, s0.removed@, s0.released@);
-    lemma_rel_update(a, i, ne, s0.removed@, s0.released@, s0.released@);
     if fin_of(ne) ==> fin_of(a[i]) || resets.contains_key(ne.id) {
         lemma_fins_update(a, i, ne, s0.resets@, resets, s0.removed@, s0.fins@, s0.fins@);
     }
@@ -5585,6 +5581,7 @@ proof fn lemma_recv_op_post(
         e0 == s1.entries@[i],
         s2.entries@ == s1.entries@.update(i, ne),
         ne.id == e0.id,
+        ne.released == e0.released,
         ne.send == e0.send,
         ne.queued == e0.queued,
         ne.recv is Some == e0.recv is Some,
