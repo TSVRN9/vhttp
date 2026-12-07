@@ -813,7 +813,7 @@ pub open spec fn pem_out_size(bs: Seq<SpecPemBlock>) -> nat
     }
 }
 
-proof fn lemma_out_size_push(bs: Seq<SpecPemBlock>, x: SpecPemBlock)
+pub proof fn lemma_out_size_push(bs: Seq<SpecPemBlock>, x: SpecPemBlock)
     ensures
         pem_out_size(bs.push(x)) == pem_out_size(bs) + 1 + x.label.len() + x.der.len(),
 {

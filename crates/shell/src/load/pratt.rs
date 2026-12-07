@@ -1265,6 +1265,35 @@ pub open spec fn kc_size(c: KeyCert) -> int {
     nodes_size(c.nodes@) + factors_size(c.fs@) + c.kp@.len() + c.kq@.len()
 }
 
+proof fn lemma_nodes_size_nonneg(ns: Seq<Node>)
+    ensures
+        nodes_size(ns) >= 0,
+    decreases ns.len(),
+{
+    if ns.len() > 0 {
+        lemma_nodes_size_nonneg(ns.drop_last());
+    }
+}
+
+proof fn lemma_factors_size_nonneg(fs: Seq<Factor>)
+    ensures
+        factors_size(fs) >= 0,
+    decreases fs.len(),
+{
+    if fs.len() > 0 {
+        lemma_factors_size_nonneg(fs.drop_last());
+    }
+}
+
+/// kp and kq are within the certificate's size.
+pub proof fn lemma_kc_pq_le(c: &KeyCert)
+    ensures
+        c.kp@.len() + c.kq@.len() <= kc_size(*c),
+{
+    lemma_nodes_size_nonneg(c.nodes@);
+    lemma_factors_size_nonneg(c.fs@);
+}
+
 proof fn lemma_nodes_size(ns: Seq<Node>, nq: Seq<(u64, u64)>, na: Seq<(u64, u64)>)
     requires
         ns.len() == nq.len() && na.len() == nq.len(),
@@ -2950,6 +2979,26 @@ pub proof fn lemma_c_check_nodes_der(ns: Seq<Node>, fs: Seq<Factor>, nf: Seq<(u6
     assert(nodes_view(ns, fs, nf).take(ns.len() as int) =~= nodes_view(ns, fs, nf));
     lemma_shape_wf(ns, fs, nf);
     lemma_c_check_nodes_closed(shape(ns, fs, nf), b.len());
+}
+
+/// `prime_listed`'s work against the certificate's DER `b`, whose nodes these are: at most 11 |b| + 10 |b| |x| (the
+/// node count and the q octets are within |b|).
+pub proof fn lemma_c_listed_der(ns: Seq<Node>, fs: Seq<Factor>, nf: Seq<(u64, u64)>, b: Seq<u8>, lx: nat)
+    requires
+        layout_wf(ns, fs, nf),
+        spec_key_cert(b) is Some,
+        spec_key_cert(b).unwrap().nodes == nodes_view(ns, fs, nf),
+    ensures
+        c_listed_in(q_lens(ns), ns.len(), lx) <= 11 * b.len() + 10 * b.len() * lx,
+{
+    lemma_key_cert_sz(b);
+    lemma_shape_sz_view(ns, fs, nf, ns.len());
+    assert(nodes_view(ns, fs, nf).take(ns.len() as int) =~= nodes_view(ns, fs, nf));
+    let s = shape(ns, fs, nf);
+    assert(s.q == q_lens(ns));
+    lemma_shape_sz_mono(s, ns.len(), ns.len());
+    lemma_c_listed_in(q_lens(ns), ns.len(), lx, lx);
+    lemma_mul_le2(ns.len(), lx, b.len(), lx);
 }
 
 } // verus!
