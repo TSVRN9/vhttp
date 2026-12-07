@@ -175,6 +175,8 @@ impl Streams {
             !old(self).failed_spec(),
             crate::avl::c_pop() * 127 + 2 <= budget,
         ensures
+            // QS-4b (QS4-R3): the advertised stream windows unchanged.
+            inits_kept(*old(self), *final(self)),
             Self::deliver_some_ensures(*old(self), *final(self), budget, old(ev)@, final(ev)@, r),
             // QS-4: the events delivered extend the head stream's receive history (RFC 9000 §3.2); a removal follows
             // its terminal event.
@@ -745,6 +747,8 @@ impl Streams {
             frame_wf(f@),
             is_stream_layer_frame(f@),
         ensures
+            // QS-4b (QS4-R3): the advertised stream windows unchanged.
+            inits_kept(*old(self), *final(self)),
             Self::on_frame_ensures(*old(self), *final(self), f, old(ev)@, final(ev)@, r),
             // QS-4: the frame's events extend its stream's receive history (RFC 9000 §3.2, §4.6).
             peer_step(*old(self), *final(self), ev_pushed(old(ev)@, final(ev)@)),
@@ -1408,6 +1412,8 @@ impl Streams {
             old(bud).n() >= c_rd() * (budget + budget as nat / (PAGE as nat) + 2) + budget + c_dmap()
                 + c_rempty() + c_sfree(),
         ensures
+            // QS-4b (QS4-R3): the advertised stream windows unchanged.
+            inits_kept(*old(self), *final(self)),
             Self::deliver_some_ensures_b(*old(self), *final(self), budget, old(ev)@, final(ev)@),
             old(bud).n() - final(bud).n() <= c_rd() * (budget + budget as nat / (PAGE as nat) + 2) + budget
                 + c_dmap() + c_rempty() + c_sfree(),
@@ -1466,6 +1472,8 @@ impl Streams {
             is_stream_layer_frame(f@),
             old(bud).n() >= c_srx(f@),
         ensures
+            // QS-4b (QS4-R3): the advertised stream windows unchanged.
+            inits_kept(*old(self), *final(self)),
             Self::on_frame_ensures_b(*old(self), *final(self), f, old(ev)@, final(ev)@, r),
             old(bud).n() - final(bud).n() <= c_srx(f@),
             // QS-4: as `on_frame`.

@@ -114,6 +114,8 @@ impl Streams {
             old(self).wf(),
             !old(self).failed_spec(),
         ensures
+            // QS-4b (QS4-R3): the advertised stream windows unchanged.
+            inits_kept(*old(self), *final(self)),
             Self::write_ensures(*old(self), *final(self), id, data, fin, r),
             // QS-4: no receive history changes, nothing pushed, the peer limits kept; QS-4b: the only send side it ends
             // is `id`'s, by our FIN (RFC 9000 §3.1).
@@ -355,6 +357,8 @@ impl Streams {
             !old(self).failed_spec(),
             code <= VARINT_MAX,
         ensures
+            // QS-4b (QS4-R3): the advertised stream windows unchanged.
+            inits_kept(*old(self), *final(self)),
             Self::reset_ensures(*old(self), *final(self), id, code),
             // QS-4: no receive history changes, nothing pushed, the peer limits kept; QS-4b: the only send side it ends
             // is `id`'s, by our reset (RFC 9000 §3.1).
@@ -464,6 +468,8 @@ impl Streams {
             old(self).wf(),
             !old(self).failed_spec(),
         ensures
+            // QS-4b (QS4-R3): the advertised stream windows unchanged.
+            inits_kept(*old(self), *final(self)),
             Self::flush_ensures(*old(self), *final(self), id),
             // QS-4: no receive history changes, nothing pushed, the peer limits kept.
             peer_quiet(*old(self), *final(self)),
@@ -523,6 +529,8 @@ impl Streams {
             !old(self).failed_spec(),
             old(bud).n() >= c_find() + 2 * c_swap(),
         ensures
+            // QS-4b (QS4-R3): the advertised stream windows unchanged.
+            inits_kept(*old(self), *final(self)),
             Self::flush_ensures(*old(self), *final(self), id),
             // QS-4: no receive history changes, nothing pushed, the peer limits kept.
             peer_quiet(*old(self), *final(self)),
@@ -603,6 +611,8 @@ impl Streams {
             !old(self).failed_spec(),
             code <= VARINT_MAX,
         ensures
+            // QS-4b (QS4-R3): the advertised stream windows unchanged.
+            inits_kept(*old(self), *final(self)),
             Self::stop_sending_ensures(*old(self), *final(self), id, code),
             // QS-4: no receive history changes, nothing pushed, the peer limits kept.
             peer_quiet(*old(self), *final(self)),
@@ -674,6 +684,8 @@ impl Streams {
             !old(self).failed_spec(),
             old(bud).n() >= 2 * data@.len() + 2 * write_cap(*old(self), id) + 1 + c_find() + c_ins() + c_find() + c_swap(),
         ensures
+            // QS-4b (QS4-R3): the advertised stream windows unchanged.
+            inits_kept(*old(self), *final(self)),
             Self::write_ensures(*old(self), *final(self), id, data, fin, r),
             // QS-4: no receive history changes, nothing pushed, the peer limits kept; QS-4b: the only send side it ends
             // is `id`'s, by our FIN (RFC 9000 §3.1).
@@ -894,6 +906,8 @@ impl Streams {
             code <= VARINT_MAX,
             old(bud).n() >= c_sfree() + c_find() + 3 * c_swap(),
         ensures
+            // QS-4b (QS4-R3): the advertised stream windows unchanged.
+            inits_kept(*old(self), *final(self)),
             Self::reset_ensures(*old(self), *final(self), id, code),
             // QS-4: no receive history changes, nothing pushed, the peer limits kept; QS-4b: the only send side it ends
             // is `id`'s, by our reset (RFC 9000 §3.1).

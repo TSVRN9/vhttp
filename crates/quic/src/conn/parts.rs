@@ -64,6 +64,21 @@ pub(crate) open spec fn wf_parts(
     &&& cids_only(cid_updates)
 }
 
+/// QS-4b (QS4-R3): the streams' MAX_STREAMS windows (`Streams::init_max_streams`, which no op changes) are our
+/// advertised `initial_max_streams_*`, so the limits `on_peer_stream` enforces, never below them
+/// (`Streams::lemma_limit_floor`), are never stricter than what the peer was told (RFC 9000 §4.6). Over the windows'
+/// pair, so an op that keeps them keeps this part by argument equality.
+#[verifier::opaque]
+pub(crate) open spec fn wf_inits(local_tp: TransportParams, inits: (u64, u64)) -> bool {
+    &&& inits.0 == local_tp@.initial_max_streams_bidi
+    &&& inits.1 == local_tp@.initial_max_streams_uni
+}
+
+/// The streams' MAX_STREAMS windows, bidirectional then unidirectional.
+pub(crate) open spec fn inits_of(s: Streams) -> (u64, u64) {
+    (s.init_max_streams(true), s.init_max_streams(false))
+}
+
 /// `Streams` is never called after an `Err`. Closing moves it whole to `dead` in O(1) (`bury_streams`), whose
 /// rings, queues and trees `backlog_step` frees a bounded step at a time (D13; 9b2 Task 10b); the shell drops the
 /// connection only once Closed and `!has_backlog()`, so `dead` is empty by then (crates/server `service`). The

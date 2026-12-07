@@ -379,6 +379,7 @@ impl Connection {
             self.wf_streams(),
             self.wf_pn(),
             self.wf_pieces(),
+            self.wf_inits(),
         ensures
             self.wf_rest(),
             self.dcids_weak(),

@@ -434,6 +434,7 @@ impl Connection {
                 * c_swap() + c_ins(),
             // QS-4b: nothing written, or a write that may end `id`'s sending part by our FIN.
             *final(s) == *old(s) || peer_app(*old(s), *final(s), write_fin(id, data@.len(), fin, r), None),
+            inits_kept(*old(s), *final(s)),
     {
         let ghost w = write_cap(*s, id);
         let room = s.send_room_b(id, Tracked(bud));

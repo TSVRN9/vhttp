@@ -5244,6 +5244,7 @@ spec fn kept(s0: Streams, s: Streams) -> bool {
     &&& s.resets == s0.resets
     &&& s.fins == s0.fins
     &&& forall|b: bool| #[trigger] s0.ids.peer_limit_spec(b) <= s.ids.peer_limit_spec(b)
+    &&& inits_kept(s0, s)
     &&& s.rx_bidi == s0.rx_bidi
     &&& s.rx_uni == s0.rx_uni
     &&& s.rx_conn == s0.rx_conn

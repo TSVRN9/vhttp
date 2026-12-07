@@ -918,6 +918,7 @@ impl Connection {
             reveal(parts::wf_parts);
             lemma_local_tp_streams(self.local_tp@);
             lemma_peer_tp_stream_ok(tp@);
+            reveal(parts::wf_inits);
         }
         self.streams = Some(Streams::new(&self.local_tp, tp));
         self.peer_tp = Some(copy_tp(tp));

@@ -35,10 +35,15 @@ pub open spec fn streams_fresh(s: Streams) -> bool {
     &&& forall|x: u64| !#[trigger] s.send_ended(x)
 }
 
-/// What `ConnApi::wf` gives of the view's streams (proposed `conn_inv` conjunct, QC-9): `Connection::wf`'s
-/// `wf_streams`.
+/// What `ConnApi::wf` gives of the view's streams (`conn_inv`'s conjunct): `Connection::wf`'s `wf_streams`, and
+/// `wf_parts`' floor on the peer stream limits (QS4-R3): never below our advertised `initial_max_streams_*`, so the
+/// STREAM_LIMIT_ERROR `rfc_stream_frame_check` raises at `peer_limit` is never stricter than RFC 9000 §4.6 allows.
 pub open spec fn conn_peer_inv(v: SpecConn) -> bool {
-    v.streams.streams matches Some(s) ==> s.wf()
+    v.streams.streams matches Some(s) ==> {
+        &&& s.wf()
+        &&& s.peer_limit(true) >= v.hs.local_tp@.initial_max_streams_bidi
+        &&& s.peer_limit(false) >= v.hs.local_tp@.initial_max_streams_uni
+    }
 }
 
 /// The view's open peer streams of type `b` (none once the connection has left Open).
@@ -350,7 +355,12 @@ impl Connection {
             conn_peer_inv(self.view_spec()),
     {
         reveal(parts::wf_streams);
+        reveal(parts::wf_inits);
         assert(self.wf_streams());
+        if let Some(s) = self.streams {
+            assert(self.wf_inits());
+            s.lemma_limit_floor();
+        }
     }
 
     /// QS-4b: an application op's streams (`stream_write`, `stream_reset`): kept, or a `peer_app` step that may end

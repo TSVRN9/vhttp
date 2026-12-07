@@ -1124,10 +1124,16 @@ impl Connection {
         parts::wf_pieces(self.sent_i, self.sent_h, self.sent_1, self.ctx_i, self.ctx_h, self.streams, self.peer_tp, padd(p, self.rs_pend()))
     }
 
+    /// QS4-R3: the streams' windows are our advertised `initial_max_streams_*` (`parts::wf_inits`).
+    closed spec fn wf_inits(&self) -> bool {
+        self.streams matches Some(s) ==> parts::wf_inits(self.local_tp, parts::inits_of(s))
+    }
+
     /// `wf` but for `pieces_ok`.
     closed spec fn wf_core(&self) -> bool {
         &&& self.wf_parts()
         &&& self.wf_streams()
+        &&& self.wf_inits()
         &&& self.wf_amp()
         &&& self.wf_pn()
         &&& self.wf_log_paths()
@@ -1648,6 +1654,7 @@ impl Connection {
         &&& self.wf_log_paths()
         &&& self.wf_dcids()
         &&& self.wf_pieces()
+        &&& self.wf_inits()
     }
 
     /// No piece pending: every poll recorded, every taken record's frames reported (D10 (b)). Not in `wf`, which

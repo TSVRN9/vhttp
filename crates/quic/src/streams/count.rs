@@ -125,8 +125,16 @@ pub(super) open spec fn qs4_kept(s0: Streams, s1: Streams) -> bool {
     &&& s1.fins == s0.fins
 }
 
+/// QS-4b (QS4-R3): our advertised `initial_max_streams_*` (the MAX_STREAMS windows) unchanged. Every op keeps them;
+/// the connection's `wf` ties them to its transport parameters.
+pub open spec fn inits_kept(s0: Streams, s1: Streams) -> bool {
+    &&& s1.init_max_streams(true) == s0.init_max_streams(true)
+    &&& s1.init_max_streams(false) == s0.init_max_streams(false)
+}
+
 /// `qs4_kept` but the FIN records.
 pub(super) open spec fn qs4_rx_kept(s0: Streams, s1: Streams) -> bool {
+    &&& inits_kept(s0, s1)
     &&& s1.rx_bidi == s0.rx_bidi
     &&& s1.rx_uni == s0.rx_uni
     &&& s1.ids.peer_limit_spec(true) == s0.ids.peer_limit_spec(true)
@@ -163,6 +171,18 @@ impl Streams {
     /// The open peer streams of this type: opened, not removed (`rx_live`).
     pub closed spec fn peer_open(&self, b: bool) -> Set<u64> {
         kset(peer_bits(b), self.ids.peer_opened_spec(b) as nat).difference(self.removed@)
+    }
+
+    /// QS-4b (QS4-R3): the limits `on_peer_stream` enforces are never below the windows, our advertised
+    /// `initial_max_streams_*` (RFC 9000 §4.6: a MAX_STREAMS only raises them).
+    pub proof fn lemma_limit_floor(&self)
+        requires
+            self.wf(),
+        ensures
+            forall|b: bool| #[trigger] self.peer_limit(b) >= self.init_max_streams(b),
+    {
+        reveal(wf_limits);
+        self.ids.lemma_wf();
     }
 
     /// (a): the open peer streams of each type are within the room, and the room within our `initial_max_streams_*`

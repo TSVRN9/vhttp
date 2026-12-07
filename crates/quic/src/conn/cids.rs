@@ -15,6 +15,7 @@ impl Connection {
         &&& self.wf_pn()
         &&& self.wf_log_paths()
         &&& self.wf_pieces()
+        &&& self.wf_inits()
     }
 
     /// No path holds an unused peer CID, so `use_next()` gives a path a CID of its own. It holds
@@ -1589,6 +1590,10 @@ impl Connection {
             | Frame::StreamsBlocked { .. } => {
                 if let Some(s) = &mut self.streams {
                     s.on_frame_lost(f);
+                }
+                // QS-4b: the streams' windows kept (`inits_kept`), here, so the merged end does not redo it.
+                proof {
+                    assert(self.wf_inits());
                 }
             },
             Frame::Crypto { .. } => {

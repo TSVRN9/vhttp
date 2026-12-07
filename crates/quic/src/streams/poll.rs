@@ -40,6 +40,8 @@ impl Streams {
             old(self).wf(),
             !old(self).failed_spec(),
         ensures
+            // QS-4b (QS4-R3): the advertised stream windows unchanged.
+            inits_kept(*old(self), *final(self)),
             Self::poll_frames_ensures(*old(self), *final(self), budget, old(out)@, final(out)@),
             // QS-4: no receive history changes and nothing pushed (a MAX_STREAMS commit may raise the peer limits).
             peer_step(*old(self), *final(self), Seq::<SpecStreamEvent>::empty()),
@@ -1203,6 +1205,8 @@ impl Streams {
             !old(self).failed_spec(),
             old(bud).n() >= c_poll(budget as nat),
         ensures
+            // QS-4b (QS4-R3): the advertised stream windows unchanged.
+            inits_kept(*old(self), *final(self)),
             Self::poll_frames_ensures(*old(self), *final(self), budget, old(out)@, final(out)@),
             // QS-4: no receive history changes and nothing pushed (a MAX_STREAMS commit may raise the peer limits).
             peer_step(*old(self), *final(self), Seq::<SpecStreamEvent>::empty()),
