@@ -400,6 +400,22 @@ proof fn lemma_adv(b: Seq<u8>, i: int)
     reveal(spec_node);
 }
 
+/// `lemma_adv` at every position: an INTEGER or an element ends past its header.
+proof fn lemma_adv_all(b: Seq<u8>)
+    ensures
+        forall|i: int| #[trigger] spec_int(b, i) is Some ==> i + 2 <= spec_int(b, i)->Some_0.1 <= b.len(),
+        forall|i: int, t: u8| #[trigger] spec_expect(b, i, t) is Some ==> i + 2 <= spec_expect(b, i, t)->Some_0.0
+            <= spec_expect(b, i, t)->Some_0.1 <= b.len(),
+{
+    assert forall|i: int| #[trigger] spec_int(b, i) is Some implies i + 2 <= spec_int(b, i)->Some_0.1 <= b.len() by {
+        lemma_adv(b, i);
+    }
+    assert forall|i: int, t: u8| #[trigger] spec_expect(b, i, t) is Some implies i + 2 <= spec_expect(b, i, t)->Some_0.0
+        <= spec_expect(b, i, t)->Some_0.1 <= b.len() by {
+        lemma_adv(b, i);
+    }
+}
+
 /// The INTEGER at `i` from the shape, as `spec_int`: its magnitude's range.
 fn lay_pint(sh: &[u8], i: usize, top: usize, Ghost(b): Ghost<Seq<u8>>, Ghost(sk): Ghost<Seq<nat>>) -> (r: Option<
     (usize, usize),
@@ -453,6 +469,13 @@ fn lay_factor(sh: &[u8], i: usize, top: usize, Ghost(b): Ghost<Seq<u8>>, Ghost(s
             },
         },
 {
+    hide(spec_tlv);
+    hide(spec_expect);
+    hide(spec_uint);
+    hide(spec_int);
+    proof {
+        lemma_adv_all(b);
+    }
     reveal(spec_factor);
     proof {
         lemma_desc_tags();
@@ -684,6 +707,14 @@ fn lay_node(
             },
         },
 {
+    hide(spec_tlv);
+    hide(spec_expect);
+    hide(spec_uint);
+    hide(spec_int);
+    hide(spec_factors);
+    proof {
+        lemma_adv_all(b);
+    }
     reveal(spec_node);
     proof {
         lemma_desc_tags();

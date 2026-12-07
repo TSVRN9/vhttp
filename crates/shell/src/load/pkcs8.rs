@@ -918,6 +918,7 @@ fn pkcs8_frame(sh: &[u8], Ghost(b): Ghost<Seq<u8>>) -> (r: Option<(usize, usize,
             },
         },
 {
+    hide(spec_tlv);
     let len = sh.len();
     proof {
         lemma_desc_tags();
@@ -1002,6 +1003,13 @@ pub fn pkcs8_lay(sh: &[u8], Ghost(b): Ghost<Seq<u8>>) -> (r: Option<Lay8>)
             Some(l) => spec_pkcs8(b) == lay8_key(l, b) && lay8_in(l, b.len()),
         },
 {
+    hide(spec_tlv);
+    hide(spec_expect);
+    hide(spec_pkcs8);
+    hide(spec_frame);
+    hide(spec_rsa);
+    hide(spec_ec);
+    hide(spec_alg);
     proof {
         lemma_frame(b);
     }
