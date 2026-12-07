@@ -188,6 +188,29 @@ pub open spec fn rfc_control_header_error(st: CtrlState, ty: u64, len: u64) -> O
     }
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9114#section-6.2.1
+//# If the first frame of the control stream is any other frame
+//# type, this MUST be treated as a connection error of type
+//# H3_MISSING_SETTINGS.
+//= https://www.rfc-editor.org/rfc/rfc9114#section-7.2.4
+//# If an endpoint receives a second SETTINGS
+//# frame on the control stream, the endpoint MUST respond with a
+//# connection error of type H3_FRAME_UNEXPECTED.
+/// `e` is the error `rfc_control_header_error` (each of its rows cited there) gives a control-stream frame of type
+/// `ty` and length `len` in state `st`. A stricter refusal than its fails `control_header_error`'s proof.
+pub open spec fn control_header_allowed_err(st: CtrlState, ty: u64, len: u64, e: u64) -> bool {
+    rfc_control_header_error(st, ty, len) == Some(e)  // rfc-quantity: e: the connection error code control_header_error returns, compared with the HTTP/3 error code RFC 9114 §6.2.1, §7.1 and §7.2 name for the frame
+}
+
+/// `control_header_allowed_err` is not vacuous: an unknown frame type after SETTINGS earns no error.
+proof fn lemma_control_header_allowed_err_rejects(st: CtrlState, e: u64)
+    requires
+        st.settings,
+    ensures
+        !control_header_allowed_err(st, 0x21, 0, e),
+{
+}
+
 //= https://www.rfc-editor.org/rfc/rfc9114#section-7.2.7
 //# A MAX_PUSH_ID frame cannot reduce the maximum push
 //# ID; receipt of a MAX_PUSH_ID frame that contains a smaller value than
@@ -1020,6 +1043,7 @@ pub(crate) fn kind_of(ty: u64) -> (k: UniKind)
 pub(crate) fn control_header_error(st: &CtrlState, ty: u64, len: u64) -> (r: Option<u64>)
     ensures
         r == rfc_control_header_error(*st, ty, len),
+        r matches Some(e) ==> control_header_allowed_err(*st, ty, len, e),
 {
     if !st.settings && ty != FRAME_SETTINGS {
         Some(H3_MISSING_SETTINGS)

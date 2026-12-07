@@ -10,6 +10,7 @@ use super::sums::*;
 use crate::ch_ext::*;
 #[allow(unused_imports)]
 use crate::ch_machine::*;
+use crate::client_hello::SpecClientHello;
 use crate::codes::*;
 #[allow(unused_imports)]
 use crate::pl::*;
@@ -501,12 +502,37 @@ impl XChS {
 }
 
 
+//= https://www.rfc-editor.org/rfc/rfc8446#section-4.1.2
+//# If a
+//# TLS 1.3 ClientHello is received with any other value in this
+//# field, the server MUST abort the handshake with an
+//# "illegal_parameter" alert.
+//= https://www.rfc-editor.org/rfc/rfc8446#section-6
+//# Peers which receive a message which is syntactically correct but
+//# semantically invalid (e.g., a DHE share of p - 1, or an invalid enum)
+//# MUST terminate the connection with an "illegal_parameter" alert.
+/// `e` is the alert `ch_pick`, `rfc_client_hello`'s steps 2-10 (each cited in client_hello.rs), gives the ClientHello
+/// inputs `i`. A stricter refusal than its fails `pick`'s proof.
+pub open spec fn pick_allowed_err(i: ChIn, e: u64) -> bool {
+    ch_pick(i) == Err::<SpecClientHello, u64>(e)  // rfc-quantity: e: the alert pick returns, compared with the alert RFC 8446 §4.1.2, §4.2 and §6.2 prescribe for the ClientHello
+}
+
+/// `pick_allowed_err` is not vacuous: a ClientHello breaking the extension-block rules gets only illegal_parameter.
+proof fn lemma_pick_allowed_err_rejects(i: ChIn)
+    requires
+        i.ext_bad,
+    ensures
+        !pick_allowed_err(i, ALERT_DECODE_ERROR),
+{
+}
+
 /// `ch_pick`'s verdict over the codes.
 pub fn pick(x: &ExtIn, ver: u16, comp_ok: bool, sid_n: u32, Ghost(i): Ghost<ChIn>) -> (r: Option<u64>)
     requires
         x.of(i), ver == i.ver, comp_ok == (i.comp == seq![0u8]), sid_n as nat == i.sid.len(),
     ensures
         r == (match ch_pick(i) { Err(e) => Some(e), Ok(_) => None }),
+        r matches Some(e) ==> pick_allowed_err(i, e),
 {
     if x.ext_bad { Some(ALERT_ILLEGAL_PARAMETER) }
     else if x.sn == 2 || x.sg == 2 || x.sa == 2 || x.al == 2 || x.pk == 2 || x.ed == 2 || x.sv == 2 || x.ck == 2

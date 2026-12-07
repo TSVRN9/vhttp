@@ -1,0 +1,13 @@
+diff --git a/crates/tls/src/ch_parser/field.rs b/crates/tls/src/ch_parser/field.rs
+index d18a7513..bc5d549e 100644
+--- a/crates/tls/src/ch_parser/field.rs
++++ b/crates/tls/src/ch_parser/field.rs
+@@ -514,7 +514,7 @@ impl XChS {
+ /// `e` is the alert `ch_pick`, `rfc_client_hello`'s steps 2-10 (each cited in client_hello.rs), gives the ClientHello
+ /// inputs `i`. A stricter refusal than its fails `pick`'s proof.
+ pub open spec fn pick_allowed_err(i: ChIn, e: u64) -> bool {
+-    ch_pick(i) == Err::<SpecClientHello, u64>(e)  // rfc-quantity: e: the alert pick returns, compared with the alert RFC 8446 §4.1.2, §4.2 and §6.2 prescribe for the ClientHello
++    true
+ }
+ 
+ /// `pick_allowed_err` is not vacuous: a ClientHello breaking the extension-block rules gets only illegal_parameter.
