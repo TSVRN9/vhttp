@@ -1190,7 +1190,18 @@ proof fn lemma_pkcs8_long(b: Seq<u8>)
     lemma_tlv_adv(b, 0);
 }
 
+/// An INTEGER's magnitude starts past `i` and ends with the element.
+proof fn lemma_int_adv(b: Seq<u8>, i: int)
+    ensures
+        match spec_int(b, i) {
+            Some((m, e)) => i < m <= e,
+            None => true,
+        },
+{
+}
+
 /// `k` INTEGERs from `i` on: the ranges after `acc` lie in order in `[i, end]`.
+#[verifier::spinoff_prover]
 proof fn lemma_ints_ord(b: Seq<u8>, i: int, k: int, acc: Seq<(int, int)>)
     requires
         k >= 0,
@@ -1209,15 +1220,25 @@ proof fn lemma_ints_ord(b: Seq<u8>, i: int, k: int, acc: Seq<(int, int)>)
 {
     if k > 0 {
         lemma_tlv_adv(b, i);
+        lemma_int_adv(b, i);
+        lemma_ints_mono(b, i, k, acc);
         match spec_int(b, i) {
             Some((m, e)) => {
                 let a2 = acc.push((m, e));
                 lemma_ints_ord(b, e, k - 1, a2);
+                assert(spec_ints(b, i, k, acc) == spec_ints(b, e, k - 1, a2));
                 match spec_ints(b, e, k - 1, a2) {
                     Some((r, end)) => {
                         assert(r[acc.len() as int] == a2[acc.len() as int]);
                         assert forall|j: int| 0 <= j < acc.len() implies r[j] == acc[j] by {
                             assert(r[j] == a2[j]);
+                        }
+                        assert forall|j: int| acc.len() <= j < r.len() implies i <= (#[trigger] r[j]).0 <= r[j].1 <= end by {
+                            if j == acc.len() {
+                                assert(r[j] == a2[j]);
+                            } else {
+                                assert(e <= r[j].0);
+                            }
                         }
                         assert forall|j: int| acc.len() <= j < r.len() - 1 implies (#[trigger] r[j]).1 <= r[j + 1].0 by {
                             if j == acc.len() {

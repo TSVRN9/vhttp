@@ -1017,7 +1017,22 @@ pub fn key_cert_lay(sh: &[u8], Ghost(b): Ghost<Seq<u8>>) -> (r: (Option<KcLay>, 
     let Some((nq, na, nf, fr, fx, fc)) = nl else {
         return (None, Ghost(w));
     };
-    (Some(KcLay { kp: (m1 as u64, p1 as u64), kq: (m2 as u64, p2 as u64), nq, na, nf, fr, fx, fc }), Ghost(w))
+    let l = KcLay { kp: (m1 as u64, p1 as u64), kq: (m2 as u64, p2 as u64), nq, na, nf, fr, fx, fc };
+    proof {
+        // kp, kq and the nodes occupy disjoint stretches of b: the fill's work is at most len
+        assert(nsz(l.nq@, l.na@) + fsz(l.fr@, l.fc@) <= ne - ns);
+        assert(m1 > s && m2 > p1 && ns > p2 && ne <= e && e == len);
+        assert(l.kp.0 == m1 && l.kp.1 == p1 && l.kq.0 == m2 && l.kq.1 == p2);
+        assert((l.kp.1 - l.kp.0) + (l.kq.1 - l.kq.0) <= ns - s);
+        assert(len == b.len());
+        lemma_rsum_nonneg(l.nq@, b.len());
+        lemma_rsum_nonneg(l.na@, b.len());
+        lemma_rsum_nonneg(l.fr@, b.len());
+        lemma_rsum_nonneg(l.fc@, b.len());
+        assert(c_key_cert_fill(l) == nsz(l.nq@, l.na@) + fsz(l.fr@, l.fc@) + (l.kp.1 - l.kp.0) + (l.kq.1 - l.kq.0));
+        assert(c_key_cert_fill(l) <= b.len());
+    }
+    (Some(l), Ghost(w))
 }
 
 /// Appends `b[s..e]` to `v` (CT: the octets are only moved).
