@@ -8,8 +8,8 @@ Status: fixed on phase-sc-qt2-merge (this commit).
     regenerated the conn view. It copied the attribute onto the vocabulary twin `SpecConn::v_read_same`.
   - The generator emits each accessor's unfold lemma (`v_f(..) == body`) and bridge lemma
     (`c.view_spec().v_f(..) == c.f(..)`) with no proof body. It did not model `opaque`: neither lemma revealed the
-    accessor, so `lemma_unfold_v_read_same` could not be proved (postcondition not satisfied on every seed, not an
-    rlimit failure). The satisfiability witness `sat::lemma_sat_tls` failed for the same reason: it now has to meet
+    accessor, so `lemma_unfold_v_read_same` could not be proved: "postcondition not satisfied" in quick.sh's run, and
+    the coordinator saw it fail on seed 2. The cause is the missing reveal, not rlimit. The satisfiability witness `sat::lemma_sat_tls` failed for the same reason: it now has to meet
     `v_read_same(z, z)` and never revealed it.
   - It failed closed: Verus refused the generated lemma, so nothing unproved was accepted.
 - **Escape**: QT-2 never ran the generator (the conn-view check crashed earlier on its branch), so the opaque accessor
