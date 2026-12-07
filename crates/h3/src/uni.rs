@@ -22,6 +22,7 @@ use crate::codes::*;
 use crate::frame::*;
 use crate::limits::*;
 use crate::qpack::instructions::*;
+use crate::uni_tok::*;
 
 verus! {
 
@@ -185,6 +186,29 @@ pub open spec fn rfc_control_header_error(st: CtrlState, ty: u64, len: u64) -> O
     } else {
         None
     }
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9114#section-6.2.1
+//# If the first frame of the control stream is any other frame
+//# type, this MUST be treated as a connection error of type
+//# H3_MISSING_SETTINGS.
+//= https://www.rfc-editor.org/rfc/rfc9114#section-7.2.4
+//# If an endpoint receives a second SETTINGS
+//# frame on the control stream, the endpoint MUST respond with a
+//# connection error of type H3_FRAME_UNEXPECTED.
+/// `e` is the error `rfc_control_header_error` (each of its rows cited there) gives a control-stream frame of type
+/// `ty` and length `len` in state `st`. A stricter refusal than its fails `control_header_error`'s proof.
+pub open spec fn control_header_allowed_err(st: CtrlState, ty: u64, len: u64, e: u64) -> bool {
+    rfc_control_header_error(st, ty, len) == Some(e)  // rfc-quantity: e: the connection error code control_header_error returns, compared with the HTTP/3 error code RFC 9114 §6.2.1, §7.1 and §7.2 name for the frame
+}
+
+/// `control_header_allowed_err` is not vacuous: an unknown frame type after SETTINGS earns no error.
+proof fn lemma_control_header_allowed_err_rejects(st: CtrlState, e: u64)
+    requires
+        st.settings,
+    ensures
+        !control_header_allowed_err(st, 0x21, 0, e),
+{
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9114#section-7.2.7
@@ -1019,6 +1043,7 @@ pub(crate) fn kind_of(ty: u64) -> (k: UniKind)
 pub(crate) fn control_header_error(st: &CtrlState, ty: u64, len: u64) -> (r: Option<u64>)
     ensures
         r == rfc_control_header_error(*st, ty, len),
+        r matches Some(e) ==> control_header_allowed_err(*st, ty, len, e),
 {
     if !st.settings && ty != FRAME_SETTINGS {
         Some(H3_MISSING_SETTINGS)
@@ -1942,6 +1967,8 @@ impl UniStream {
                 Err(e) => {
                     &&& final(self).all@ == old(self).all@ + seg@.skip(j as int)
                     &&& dead_with(*final(self), e)
+                    // RFC 9114 §6.2.1 / §7.2.4, RFC 9204 §4.2: `e` is the code the RFC reports for these bytes
+                    &&& forall|f: bool| #[trigger] allowed_uni_err(final(self).all@, f, final(self).seen0@, e)
                     &&& r.1@ <= c_uni_frame() * old(self).buf@.len() + c_stp() * (seg@.len() - j)
                     &&& 2 * ev_pairs(views(final(events)@.skip(old(events)@.len() as int))) <= old(self).buf@.len() + (seg@.len() - j)
                 },
@@ -1966,7 +1993,10 @@ impl UniStream {
             }
             match r {
                 Ok(()) => (Ok(seg.len()), Ghost(w)),
-                Err(e) => (Err(e), Ghost(w)),
+                Err(e) => {
+                    proof { lemma_dead_allowed(*self, e); }
+                    (Err(e), Ghost(w))
+                },
             }
         } else {
             self.step_held(seg, j, events)
@@ -2015,6 +2045,8 @@ impl UniStream {
                 Err(e) => {
                     &&& final(self).all@ == old(self).all@ + seg@.skip(j as int)
                     &&& dead_with(*final(self), e)
+                    // RFC 9114 §6.2.1 / §7.2.4, RFC 9204 §4.2: `e` is the code the RFC reports for these bytes
+                    &&& forall|f: bool| #[trigger] allowed_uni_err(final(self).all@, f, final(self).seen0@, e)
                     &&& r.1@ <= c_uni_frame() * old(self).buf@.len() + c_stp() * (seg@.len() - j)
                     &&& 2 * ev_pairs(views(final(events)@.skip(old(events)@.len() as int))) <= old(self).buf@.len() + (seg@.len() - j)
                 },
@@ -2063,6 +2095,7 @@ impl UniStream {
                         assert(rfc_uni_stream(all2 + (t + u), f, self.seen0@) == (self.emitted@, Some(e)));
                     }
                 }
+                proof { lemma_dead_allowed(*self, e); }
                 (Err(e), Ghost(wt + ws))
             },
         }
@@ -3074,6 +3107,19 @@ spec fn dead_with(s: UniStream, e: u64) -> bool {
         rfc_uni_stream(s.all@ + t, f, s.seen0@) == (s.emitted@, Some(e))
 }
 
+/// A dead stream's error is the one the RFC transcription reports, whether or not the stream has finished.
+proof fn lemma_dead_allowed(s: UniStream, e: u64)
+    requires
+        dead_with(s, e),
+    ensures
+        forall|f: bool| #[trigger] allowed_uni_err(s.all@, f, s.seen0@, e),
+{
+    assert forall|f: bool| #[trigger] allowed_uni_err(s.all@, f, s.seen0@, e) by {
+        assert(s.all@ + Seq::<u8>::empty() =~= s.all@);
+        assert(rfc_uni_stream(s.all@ + Seq::empty(), f, s.seen0@) == (s.emitted@, Some(e)));
+    }
+}
+
 pub(crate) proof fn lemma_settled_empty(st: CtrlState, skip: u64)
     ensures
         settled(UniKind::Control, st, skip, Seq::empty()),
@@ -3476,6 +3522,137 @@ proof fn lemma_fed_free(
     ensures
         fed(s0, s1, data, fin, seen0, seen1, e0, e1, r, 0),
 {
+}
+
+proof fn lemma_fed_ignored_free(s0: UniStream, s1: UniStream, data: Seq<u8>, fin: bool, seen0: SeenUni, e0: CapVec<UniEvent>)
+    requires
+        s0.wf(),
+        !s0.done,
+        s0.kind is Ignored,
+        s1 == (UniStream { all: Ghost(s0.all@ + data), done: fin, ..s0 }),
+        e0.wf(),
+    ensures
+        fed(s0, s1, data, fin, seen0, seen0, e0, e0, Ok(()), 0),
+{
+    lemma_fed_ignored(s0, s1, data, fin, seen0, e0);
+    lemma_fed_free(s0, s1, data, fin, seen0, seen0, e0, e0, Ok(()), 1);
+}
+
+proof fn lemma_fed_det_err_free(
+    s0: UniStream,
+    s1: UniStream,
+    data: Seq<u8>,
+    fin: bool,
+    seen0: SeenUni,
+    seen1: SeenUni,
+    e0: CapVec<UniEvent>,
+    e: u64,
+    w: nat,
+)
+    requires
+        s0.wf(),
+        !s0.done,
+        s0.kind is Undetermined,
+        s1.done,
+        s1.buf.wf(),
+        s1.seen0@ == seen0,
+        seen1 == seen_after(seen0, s0.all@ + data),
+        s1.emitted@ == s0.emitted@,
+        s1.kind == kind_of_bytes(s0.all@ + data),
+        s1.all@ == s0.all@ + data,
+        forall|f: bool| #[trigger] rfc_uni_stream(s1.all@, f, s1.seen0@) == (s1.emitted@, Some(e)),
+        w <= c_det(),
+        e0.wf(),
+    ensures
+        fed(s0, s1, data, fin, seen0, seen1, e0, e0, Err(e), 0),
+{
+    lemma_fed_det_err(s0, s1, data, fin, seen0, seen1, e0, e, w);
+    lemma_fed_free(s0, s1, data, fin, seen0, seen1, e0, e0, Err(e), w + 1);
+}
+
+proof fn lemma_fed_det_none_free(
+    s0: UniStream,
+    s1: UniStream,
+    s2: UniStream,
+    data: Seq<u8>,
+    fin: bool,
+    seen0: SeenUni,
+    seen1: SeenUni,
+    e0: CapVec<UniEvent>,
+    w: nat,
+)
+    requires
+        s0.wf(),
+        !s0.done,
+        s0.kind is Undetermined,
+        s1.buf.wf(),
+        s1.seen0@ == seen0,
+        seen1 == seen_after(seen0, s0.all@ + data),
+        s1.emitted@ == s0.emitted@,
+        s1.kind == kind_of_bytes(s0.all@ + data),
+        s1.all@ == s0.all@ + data,
+        s1.buf@.len() < 8,
+        wf_live(s1),
+        forall|f: bool| #[trigger] rfc_uni_stream(s1.all@, f, s1.seen0@) == (s1.emitted@, None::<u64>),
+        s2 == (UniStream { done: fin, ..s1 }),
+        w <= c_det(),
+        e0.wf(),
+    ensures
+        fed(s0, s2, data, fin, seen0, seen1, e0, e0, Ok(()), 0),
+{
+    lemma_fed_det_none(s0, s1, s2, data, fin, seen0, seen1, e0, w);
+    lemma_fed_free(s0, s2, data, fin, seen0, seen1, e0, e0, Ok(()), w + 1);
+}
+
+proof fn lemma_fed_consume_free(
+    s0: UniStream,
+    sm: UniStream,
+    sc: UniStream,
+    s1: UniStream,
+    data: Seq<u8>,
+    i: nat,
+    rest: Seq<u8>,
+    fin: bool,
+    seen0: SeenUni,
+    seen1: SeenUni,
+    e0: CapVec<UniEvent>,
+    e1: CapVec<UniEvent>,
+    r: Result<(), u64>,
+    wd: nat,
+    wc: nat,
+)
+    requires
+        s0.wf(),
+        !s0.done,
+        !(s0.kind is Ignored),
+        i <= data.len(),
+        sm.all@ == s0.all@ + data.take(i as int),
+        s0.kind is Undetermined ==> {
+            &&& sm.seen0@ == seen0
+            &&& seen1 == seen_after(seen0, s0.all@ + data)
+            &&& sm.emitted@ == s0.emitted@
+            &&& sm.kind == kind_of_bytes(s0.all@ + data)
+            &&& sm.buf@.len() == 0
+            &&& wd <= c_det()
+        },
+        !(s0.kind is Undetermined) ==> sm == (UniStream { done: true, ..s0 }) && i == 0 && seen1 == seen0 && wd == 0,
+        rest == data.subrange(i as int, data.len() as int),
+        consumed(sm, sc, rest, e0@, e1@, fin, r),
+        wc <= c_uni_frame() * sm.buf@.len() + c_csm() * ((data.len() - i) as nat + 1),
+        2 * ev_pairs(views(e1@.skip(e0@.len() as int))) <= sm.buf@.len() + (data.len() - i),
+        e1.wf(),
+        e1.cap() == e0.cap(),
+        sm.done,
+        s1 == (if r is Ok {
+            UniStream { done: false, ..sc }
+        } else {
+            sc
+        }),
+    ensures
+        fed(s0, s1, data, fin, seen0, seen1, e0, e1, r, 0),
+{
+    lemma_fed_consume(s0, sm, sc, s1, data, i, rest, fin, seen0, seen1, e0, e1, r, wd, wc);
+    lemma_fed_free(s0, s1, data, fin, seen0, seen1, e0, e1, r, wd + wc + 1);
 }
 
 proof fn lemma_payload_cost_b(ty: u64, len: nat, wp: int)
@@ -3991,12 +4168,9 @@ impl UniStream {
             self.all = Ghost(s0.all@ + data@);
             self.done = fin;
             proof {
-                lemma_fed_ignored(s0, *self, data@, fin, seen0, e0);
+                lemma_fed_ignored_free(s0, *self, data@, fin, seen0, e0);
             }
             tick(Tracked(bud), 1);
-            proof {
-                lemma_fed_free(s0, *self, data@, fin, seen0, seen0, e0, *events, Ok(()), 1);
-            }
             return Ok(());
         }
         self.done = true;
@@ -4013,8 +4187,7 @@ impl UniStream {
                 Err(e) => {
                     tick(Tracked(bud), 1);
                     proof {
-                        lemma_fed_det_err(s0, *self, data@, fin, seen0, *seen, e0, e, clamp(w));
-                        lemma_fed_free(s0, *self, data@, fin, seen0, *seen, e0, *events, Err(e), (clamp(w) + 1) as nat);
+                        lemma_fed_det_err_free(s0, *self, data@, fin, seen0, *seen, e0, e, clamp(w));
                     }
                     return Err(e);
                 },
@@ -4023,8 +4196,7 @@ impl UniStream {
                     self.done = fin;
                     tick(Tracked(bud), 1);
                     proof {
-                        lemma_fed_det_none(s0, s1, *self, data@, fin, seen0, *seen, e0, clamp(w));
-                        lemma_fed_free(s0, *self, data@, fin, seen0, *seen, e0, *events, Ok(()), (clamp(w) + 1) as nat);
+                        lemma_fed_det_none_free(s0, s1, *self, data@, fin, seen0, *seen, e0, clamp(w));
                     }
                     return Ok(());
                 },
@@ -4052,8 +4224,7 @@ impl UniStream {
             self.done = false;
         }
         proof {
-            lemma_fed_consume(s0, sm, sc, *self, data@, i as nat, rest@, fin, seen0, seen1, e0, *events, r, clamp(wd), clamp(wc));
-            lemma_fed_free(s0, *self, data@, fin, seen0, seen1, e0, *events, r, (clamp(wd) + clamp(wc) + 1) as nat);
+            lemma_fed_consume_free(s0, sm, sc, *self, data@, i as nat, rest@, fin, seen0, seen1, e0, *events, r, clamp(wd), clamp(wc));
         }
         tick(Tracked(bud), 1);
         r
@@ -4337,6 +4508,7 @@ impl UniStream {
                 Err(e) => {
                     &&& final(self).all@ == old(self).all@ + seg@.skip(j as int)
                     &&& dead_with(*final(self), e)
+                    &&& forall|f: bool| #[trigger] allowed_uni_err(final(self).all@, f, final(self).seen0@, e)
                     &&& old(bud).n() - final(bud).n() <= c_uni_frame() * old(self).buf@.len() + c_stp() * (seg@.len() - j)
                     &&& 2 * ev_pairs(views(final(events)@.skip(old(events)@.len() as int))) <= old(self).buf@.len() + (seg@.len() - j)
                 },
@@ -4361,7 +4533,10 @@ impl UniStream {
             }
             match r {
                 Ok(()) => Ok(seg.len()),
-                Err(e) => Err(e),
+                Err(e) => {
+                    proof { lemma_dead_allowed(*self, e); }
+                    Err(e)
+                },
             }
         } else {
             self.step_held_b(seg, j, events, Tracked(bud))
@@ -4411,6 +4586,7 @@ impl UniStream {
                 Err(e) => {
                     &&& final(self).all@ == old(self).all@ + seg@.skip(j as int)
                     &&& dead_with(*final(self), e)
+                    &&& forall|f: bool| #[trigger] allowed_uni_err(final(self).all@, f, final(self).seen0@, e)
                     &&& old(bud).n() - final(bud).n() <= c_uni_frame() * old(self).buf@.len() + c_stp() * (seg@.len() - j)
                     &&& 2 * ev_pairs(views(final(events)@.skip(old(events)@.len() as int))) <= old(self).buf@.len() + (seg@.len() - j)
                 },
@@ -4462,6 +4638,7 @@ impl UniStream {
                         assert(all2 + (t + u) =~= self.all@ + u);
                         assert(rfc_uni_stream(all2 + (t + u), f, self.seen0@) == (self.emitted@, Some(e)));
                     }
+                    lemma_dead_allowed(*self, e);
                 }
                 Err(e)
             },

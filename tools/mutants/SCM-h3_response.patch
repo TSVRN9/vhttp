@@ -1,0 +1,12 @@
+diff --git a/crates/h3/src/api.rs b/crates/h3/src/api.rs
+index 9d57fb96..016049d9 100644
+--- a/crates/h3/src/api.rs
++++ b/crates/h3/src/api.rs
+@@ -89,6 +89,7 @@ pub open spec fn allowed_h3_response_err(v: SpecH3, id: u64, r: SpecResponse) ->
+         fields_size(resp_fields(r)),
+     )
+     ||| h3_resp_too_long(r)
++    ||| true
+ }
+ 
+ /// `allowed_h3_response_err` is not vacuous: an empty 200 on a stream whose request was delivered, on an open

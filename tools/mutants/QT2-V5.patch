@@ -1,0 +1,15 @@
+diff --git a/crates/quictls/src/server/mod.rs b/crates/quictls/src/server/mod.rs
+index c3c0b0ad..9ee0f0a9 100644
+--- a/crates/quictls/src/server/mod.rs
++++ b/crates/quictls/src/server/mod.rs
+@@ -506,9 +506,7 @@ proof fn lemma_key_changes_allowed_err_rejects(s: QuicServer, ev: Seq<SpecTlsEve
+ /// transport parameters or the stream table they install. That is our own state, not the peer's input: TLS delivers
+ /// `PeerParams` in the call that leaves its ClientHello phases, before any `Complete` (ruling QT2-R1).
+ spec fn complete_allowed_err(c: Connection) -> bool {
+-    &&& !c.live(PacketKind::OneRtt)  // rfc-quantity: c.live(PacketKind::OneRtt): whether the handshake is complete (RFC 9001 §4.1.1): Connection::live(OneRtt) is its `complete` flag, set only by on_handshake_complete
+-    &&& !(c.peer_tp_known_spec()  // rfc-quantity: c.peer_tp_known_spec(): whether the client's transport parameters (RFC 9000 §7.4, carried by TLS's quic_transport_parameters extension, RFC 9001 §8.2) were accepted
+-        && c.streams_known_spec())  // rfc-quantity: c.streams_known_spec(): whether the stream table those parameters' limits configure (RFC 9000 §4.6, §7.4.1) exists
++    true
+ }
+ 
+ /// `complete_allowed_err` is not vacuous: with the client's parameters and the stream table, no refusal.

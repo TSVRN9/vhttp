@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/crypto_stream.rs b/crates/quic/src/crypto_stream.rs
-index 0504af2..d8f7f47 100644
+index a1b7eb5d..efa9c2c9 100644
 --- a/crates/quic/src/crypto_stream.rs
 +++ b/crates/quic/src/crypto_stream.rs
-@@ -26,7 +26,7 @@ broadcast use vstd::set_lib::range_set_properties;
+@@ -27,7 +27,7 @@ broadcast use vstd::set_lib::range_set_properties;
  pub const MAX_CRYPTO_BUFFER: u64 = 16384;
  
  /// Our own limit: the out-of-order bytes held form at most this many runs, one fragment each.

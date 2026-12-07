@@ -166,7 +166,7 @@ impl<'a> QuicServer<'a> {
             }
         }
         let ghost c2 = self.h3.conn_spec();
-        let (_, Ghost(w)) = self.feed(Level::OneRtt, now, r, true, max);
+        let (_, Ghost(w), _) = self.feed(Level::OneRtt, now, r, true, max);
         proof {
             work = work + w;
         }

@@ -1,9 +1,10 @@
 diff --git a/crates/quictls/src/server/glue.rs b/crates/quictls/src/server/glue.rs
+index f908681e..00d70686 100644
 --- a/crates/quictls/src/server/glue.rs
 +++ b/crates/quictls/src/server/glue.rs
-@@ -459,6 +459,7 @@
-                         assert(dv[i as int] == ev@[i as int].deep_view());
-                         assert(dv[i as int] is PeerParams);
+@@ -527,6 +527,7 @@ impl<'a> QuicServer<'a> {
+                             }
+                         }
                      }
 +                    let _ = self.on_params(b, now);
                      let ok = self.on_params(b, now);

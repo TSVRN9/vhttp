@@ -359,6 +359,127 @@ split_name(n: u64) -> (r: u64)
 }'
 expect_fail "acceptance: cross-count mismatch" "independent scan counts" acc
 
+# Error shapes and the clause's form (audit F6, QT-2). A stop bool, an Option<u64> code and a u64 code mapping are
+# error paths like a Result; each must carry an allowed call conditioned on the error, its code an argument.
+afresh
+addfn 'pub fn stop_ok(n: u64, c: Conn) -> (r: bool)
+    ensures
+        !r ==> c.phase_spec() == 1,
+        !r ==> allowed_demo_err(n, 7),
+{
+    n <= 10
+}
+
+pub fn code_ok(n: u64) -> (r: Option<u64>)
+    ensures
+        r matches Some(c) ==> allowed_demo_err(n, c),
+{
+    if n > 10 { Some(DEMO_ERROR) } else { None }
+}
+
+pub fn map_ok(n: u64) -> (r: u64)
+    ensures
+        allowed_demo_err(n, r),
+{
+    if n > 10 { DEMO_ERROR } else { n }
+}
+
+pub fn frame_of(n: u64) -> (r: u64)
+    ensures
+        r == n,
+{
+    if n > 10 { FRAME_DEMO } else { n }
+}'
+expect_pass "acceptance: well-formed stop, code and map clauses; a frame-type constant is no error" acc
+# shape: (name, its fn, the message's fn)
+shape_fail() { afresh; addfn "$2"; expect_fail "acceptance: $1" "new error-returning fn without an allowed_ ensures clause (add the clause; the baseline only shrinks): demo::$3" acc; }
+shape_fail "stop shape without the clause" 'pub fn stop_bare(n: u64, c: Conn) -> (r: bool)
+    ensures
+        !r ==> c.phase_spec() == 1,
+{
+    n <= 10
+}' stop_bare
+shape_fail "stop shape, clause on success (r ==>)" 'pub fn stop_pol(n: u64, c: Conn) -> (r: bool)
+    ensures
+        !r ==> c.phase_spec() == 1,
+        r ==> allowed_demo_err(n, 7),
+{
+    n <= 10
+}' stop_pol
+shape_fail "code shape without the clause" 'pub fn code_bare(n: u64) -> (r: Option<u64>)
+    ensures
+        r is Some ==> n > 10,
+{
+    if n > 10 { Some(DEMO_ERROR) } else { None }
+}' code_bare
+shape_fail "code shape, clause on None" 'pub fn code_none(n: u64) -> (r: Option<u64>)
+    ensures
+        r is None ==> allowed_demo_err(n, 7),
+{
+    if n > 10 { Some(DEMO_ERROR) } else { None }
+}' code_none
+shape_fail "code shape, bound code not passed" 'pub fn code_unbound(n: u64) -> (r: Option<u64>)
+    ensures
+        r matches Some(c) ==> allowed_demo_err(n, 7),
+{
+    if n > 10 { Some(DEMO_ERROR) } else { None }
+}' code_unbound
+shape_fail "map shape, call not reading the result" 'pub fn map_blind(n: u64) -> (r: u64)
+    ensures
+        allowed_demo_err(n, 7),
+{
+    if n > 10 { DEMO_ERROR } else { n }
+}' map_blind
+shape_fail "result, clause on Ok" 'pub fn res_pol(n: u64) -> (r: Result<(), u64>)
+    ensures
+        r is Ok ==> allowed_demo_err(n, 7),
+{
+    if n > 10 { Err(7) } else { Ok(()) }
+}' res_pol
+shape_fail "result, bound code not passed" 'pub fn res_unbound(n: u64) -> (r: Result<(), u64>)
+    ensures
+        r matches Err(c) ==> allowed_demo_err(n, 7),
+{
+    if n > 10 { Err(7) } else { Ok(()) }
+}' res_unbound
+shape_fail "result, is Err without its code" 'pub fn res_blind(n: u64) -> (r: Result<(), u64>)
+    ensures
+        r is Err ==> allowed_demo_err(n, 7),
+{
+    if n > 10 { Err(7) } else { Ok(()) }
+}' res_blind
+shape_fail "result, the call negated" 'pub fn res_neg(n: u64) -> (r: Result<(), u64>)
+    ensures
+        r is Err ==> !allowed_demo_err(n, r->Err_0),
+{
+    if n > 10 { Err(7) } else { Ok(()) }
+}' res_neg
+shape_fail "result, the call or true" 'pub fn res_or(n: u64) -> (r: Result<(), u64>)
+    ensures
+        r is Err ==> allowed_demo_err(n, r->Err_0) || true,
+{
+    if n > 10 { Err(7) } else { Ok(()) }
+}' res_or
+shape_fail "result, the call in the antecedent" 'pub fn res_ante(n: u64) -> (r: Result<(), u64>)
+    ensures
+        allowed_demo_err(n, r->Err_0) ==> r is Err,
+{
+    if n > 10 { Err(7) } else { Ok(()) }
+}' res_ante
+shape_fail "result, the call inside an if" 'pub fn res_if(n: u64) -> (r: Result<(), u64>)
+    ensures
+        r is Err ==> if n > 100 { allowed_demo_err(n, r->Err_0) } else { true },
+{
+    if n > 10 { Err(7) } else { Ok(()) }
+}' res_if
+# a predicate that holds of every code through a tautological disjunct
+afresh
+sed -i 's/    n > 10 \&\& c == 7/    n > 10 \&\& c == 7 || c == c/' "$lib"
+expect_fail "acceptance: allowed_ fn with a disjunct c == c" "vacuous allowed spec fn" acc
+afresh
+sed -i 's/    n > 10 \&\& c == 7/    true || n > 10 \&\& c == 7/' "$lib"
+expect_fail "acceptance: allowed_ fn with a disjunct true" "vacuous allowed spec fn" acc
+
 # N1: a clause line ending in `{` with forall, whose body mentions an allowed_ name, followed by an impl, must not credit the fn.
 afresh
 addfn 'pub fn probe_err(n: u64) -> (r: Result<(), u64>) ensures forall|i: int| i == 0 ==> r is Ok ==> n == 0 {
@@ -597,8 +718,8 @@ once '^                work = work \+ cj;$' "$ccq/crypto_stream.rs"
 sed -i 's/^                work = work + cj;$/                assert(cj >= 0);/' "$ccq/crypto_stream.rs"
 expect_fail "cost-charge: retire drops join2's cost (crypto_stream.rs, I6)" "CryptoStream::retire drops the cost cj binds from join2" cc
 cfresh
-once '^        let \(_, Ghost\(w\)\) = self\.feed\(Level::OneRtt, now, r, true, max\);$' "$cct/server/receive.rs"
-sed -i 's/^        let (_, Ghost(w)) = self\.feed(Level::OneRtt, now, r, true, max);$/        let _ = self.feed(Level::OneRtt, now, r, true, max);\n        let ghost w: nat = 0;/' "$cct/server/receive.rs"
+once '^        let \(_, Ghost\(w\), _\) = self\.feed\(Level::OneRtt, now, r, true, max\);$' "$cct/server/receive.rs"
+sed -i 's/^        let (_, Ghost(w), _) = self\.feed(Level::OneRtt, now, r, true, max);$/        let _ = self.feed(Level::OneRtt, now, r, true, max);\n        let ghost w: nat = 0;/' "$cct/server/receive.rs"
 expect_fail "cost-charge: refeed's feed cost dropped behind let _ (I6)" "QuicServer::refeed does not bind the cost feed returns as Ghost(x)" cc
 cfresh
 patch -p1 -s -d "$tmp/cost" < "$root/tools/mutants/T3b-F1.patch" || die "cost-charge demo: T3b-F1.patch does not apply to the copy"
@@ -2187,5 +2308,52 @@ vfs; rm "$tmp/vf/tools/verus-features.txt"
 expect_fail "verus features: no table (fails closed)" "verus-features.txt missing" "$tmp/vf/scripts/verus-features.sh" byteq
 vfs; echo "gone root" >> "$tmp/vf/tools/verus-features.txt"
 expect_fail "verus features: a table line for a non-crate" "bad line" "$tmp/vf/scripts/verus-features.sh" byteq
+
+# quic's generated conn view (tools/sc_conn_view.py): an opaque accessor's unfold and bridge reveal it; any other
+# verifier attribute on a vocabulary accessor is refused (docs/rca/2026-12-07-conn-view-opaque.md).
+cvfresh() { rm -rf "${tmp:?}/cv"; mkdir -p "$tmp/cv"; cp -r "$root/crates/quic/src/conn" "$root/crates/quic/src/api_spec" "$tmp/cv/"; }
+cv() { python3 -I "$root/tools/sc_conn_view.py" "$tmp/cv/conn" "$tmp/cv/api_spec"; }
+cvfresh
+expect_pass "conn view: the tree's vocabulary" cv
+grep -A12 'fn lemma_unfold_v_read_same' "$tmp/cv/api_spec/conn_vocab/unfold.rs" | grep -F 'reveal(SpecConn::v_read_same)' > /dev/null \
+    || die "conn view: the opaque v_read_same's unfold does not reveal it"
+cvfresh; sed -i 's/^    #\[verifier::opaque\]$/    #[verifier::opaque]\n    #[verifier::rlimit(8)]/' "$tmp/cv/conn/mod.rs"
+expect_fail "conn view: an unmodelled verifier attribute on an accessor" "which the generated lemmas do not model" cv
+
+# The secret-reach check (ct-front taint=..., crates/ctmir/src/taint_vd.rs) over a canned dump of tools/ct-fixtures/taint: the
+# passing input, then one change each: a reached fn not excluded, a root's public parameter reached, a stale exclusion and
+# public entry, an exclusion naming a root, a source that names no node, a call through a fn pointer, a write into a static, an entry without a reason.
+ctf_dir=${CT_TARGET_DIR:-$root/target/ct}/front
+env -u RUSTFLAGS -u CARGO_TARGET_DIR cargo build --release --locked -q --manifest-path "$root/tools/ct-front/Cargo.toml" \
+    --target-dir "$ctf_dir" || die "ct-front build failed"
+tf() {
+    tf_rc=0
+    rm -f "$tmp/taint/out.txt"
+    "$ctf_dir/release/ct-front" "taint=$tmp/taint/taint.txt,$tmp/taint/manifest.txt" "$tmp/taint/mir-ct_taint.json" "$tmp/taint/out.txt" || tf_rc=$?
+    [ ! -f "$tmp/taint/out.txt" ] || cat "$tmp/taint/out.txt"
+    return $tf_rc
+}
+fresh taint
+expect_pass "taint" tf
+sed -i '/^exclude ct_taint::decode /d' "$tmp/taint/taint.txt"
+expect_fail "taint: a reached fn neither a root nor excluded" "fail unlisted ct_taint ct_taint::decode" tf
+fresh taint; sed -i '/^public /d' "$tmp/taint/taint.txt"
+expect_fail "taint: a root's public parameter reached" "fail root-param locals 1 2 ct_taint ct_taint::check" tf
+fresh taint; echo 'exclude ct_taint::unreached  # demo' >> "$tmp/taint/taint.txt"
+expect_fail "taint: an exclusion nothing reaches" "fail stale-exclude ct_taint::unreached" tf
+fresh taint; echo 'exclude ct_taint::check  # demo' >> "$tmp/taint/taint.txt"
+expect_fail "taint: an exclusion that names a root" "fail stale-exclude ct_taint::check" tf
+fresh taint; echo 'public ct_taint::unreached y  # demo' >> "$tmp/taint/taint.txt"
+expect_fail "taint: a public entry that names no node" "fail stale-public ct_taint::unreached" tf
+fresh taint; echo 'source ct_taint::load nosuch  # demo' >> "$tmp/taint/taint.txt"
+expect_fail "taint: a source that names no node" "fail source-not-found ct_taint::load" tf
+fresh taint; printf 'source ct_taint::via_ptr x  # demo\nexclude ct_taint::via_ptr  # demo\n' >> "$tmp/taint/taint.txt"
+expect_fail "taint: a secret passed to a call through a fn pointer" "fail site-unresolved-call bb0 ct_taint ct_taint::via_ptr" tf
+fresh taint; printf 'source ct_taint::leak_static x  # demo\nexclude ct_taint::leak_static  # demo\n' >> "$tmp/taint/taint.txt"
+expect_fail "taint: a secret written into a static" "fail site-static-arg bb0 ct_taint ct_taint::leak_static" tf
+fresh taint; sed -i 's/^\(exclude ct_taint::decode\) .*/\1/' "$tmp/taint/taint.txt"
+expect_fail "taint: an entry without a reason" "an entry without a # reason" tf
+fresh taint; echo 'secret ct_taint::load f  # demo' >> "$tmp/taint/taint.txt"
+expect_fail "taint: an unknown kind" "unknown kind" tf
 
 echo "gate-demos: $n demos, all fail as expected"

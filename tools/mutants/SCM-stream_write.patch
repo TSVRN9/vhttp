@@ -1,0 +1,13 @@
+diff --git a/crates/quic/src/api/conn.rs b/crates/quic/src/api/conn.rs
+index 6b8250c5..33034737 100644
+--- a/crates/quic/src/api/conn.rs
++++ b/crates/quic/src/api/conn.rs
+@@ -180,7 +180,7 @@ pub open spec fn stream_writable(v: SpecConn, id: u64, n: nat) -> bool {
+ /// write, finished (§4.5), or a new one beyond the peer's limit (§19.11).
+ pub open spec fn allowed_stream_write_err(streams_live: bool, writable: bool) -> bool {
+     ||| !streams_live  // rfc-quantity: streams_live: whether the connection has streams: none before the handshake completes (RFC 9001 §4.1.1: application data only in 1-RTT) or once closed (RFC 9000 §10.2), ConnApi::stream_write passes `streams is Some`
+-    ||| !writable  // rfc-quantity: writable: Streams::write's success condition (stream_writable): an open sending part below its final size (RFC 9000 §4.5) or our next unidirectional stream within the peer's limit (RFC 9000 §4.6, §19.11)
++    ||| writable  // rfc-quantity: writable: Streams::write's success condition (stream_writable): an open sending part below its final size (RFC 9000 §4.5) or our next unidirectional stream within the peer's limit (RFC 9000 §4.6, §19.11)
+ }
+ 
+ /// Rule 5's non-vacuity witness: a live connection whose stream takes the write may not refuse it.

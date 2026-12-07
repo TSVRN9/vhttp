@@ -660,7 +660,7 @@ fn is_ct_attr(t: &Vec<u8>) -> (r: bool)
 }
 
 /// The `#[ct::..]` attributes of the item of `def`, trimmed.
-fn attrs_of(m: &MirCrate, def: DefId) -> (r: Vec<Vec<u8>>)
+pub fn attrs_of(m: &MirCrate, def: DefId) -> (r: Vec<Vec<u8>>)
     ensures views(r@) == item_attrs(*m, def),
 {
     let mut out: Vec<Vec<u8>> = Vec::new();
@@ -719,7 +719,7 @@ fn param_name(b: &Body, j: usize) -> (r: Vec<u8>)
     Vec::new()
 }
 
-fn param_names(b: &Body) -> (r: Vec<Vec<u8>>)
+pub fn param_names(b: &Body) -> (r: Vec<Vec<u8>>)
     ensures views(r@) == pnames(*b),
 {
     let mut out: Vec<Vec<u8>> = Vec::new();

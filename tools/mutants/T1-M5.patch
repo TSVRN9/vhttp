@@ -1,12 +1,12 @@
-diff --git a/crates/quic/src/conn/mod.rs b/crates/quic/src/conn/mod.rs
-index 1fa6a88..aceb643 100644
---- a/crates/quic/src/conn/mod.rs
-+++ b/crates/quic/src/conn/mod.rs
-@@ -6700,7 +6700,6 @@ impl Connection {
-         proof {
-             self.recovery.lemma_pto_pos(PacketKind::OneRtt, self.peer_mad_spec());
+diff --git a/crates/quic/src/conn/close.rs b/crates/quic/src/conn/close.rs
+index b9ec6702..092c452a 100644
+--- a/crates/quic/src/conn/close.rs
++++ b/crates/quic/src/conn/close.rs
+@@ -289,7 +289,6 @@ impl Connection {
+         if now > self.now {
+             self.now = now;
          }
 -        self.lc.enter_closing(self.now, pto, app, code, reason);
-         let ghost cs = *self;
-         self.bury_streams();
-         proof {
+     }
+ 
+     /// The peer's max_ack_delay in microseconds; its default until TLS delivers its parameters.

@@ -861,7 +861,7 @@ pub fn remap(gs: &Vec<(Vec<u8>, Vec<u8>, Vec<u8>)>, e: &Reject) -> Reject {
 }
 
 /// The labels source of fn `info`: its attributes, or its `label` line rendered as attributes.
-fn attrs_for(pol: &Policy, info: &FnInfo) -> (r: Result<Vec<Vec<u8>>, Vec<u8>>)
+pub fn attrs_for(pol: &Policy, info: &FnInfo) -> (r: Result<Vec<Vec<u8>>, Vec<u8>>)
     ensures r matches Ok(a) ==> attrs_src(pol.labels@.map_values(|l: (Vec<u8>, Vec<Vec<u8>>, Vec<Vec<u8>>)| label_view(l)), info.path@, views(info.attrs@)) == Some(views(a@)),
 {
     let ghost lv = pol.labels@.map_values(|l: (Vec<u8>, Vec<Vec<u8>>, Vec<Vec<u8>>)| label_view(l));

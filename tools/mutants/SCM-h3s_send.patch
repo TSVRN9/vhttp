@@ -1,0 +1,13 @@
+diff --git a/crates/quic/src/h3_server_api.rs b/crates/quic/src/h3_server_api.rs
+index 45aaccd8..898cea10 100644
+--- a/crates/quic/src/h3_server_api.rs
++++ b/crates/quic/src/h3_server_api.rs
+@@ -133,7 +133,7 @@ pub open spec fn h3s_pending_events(v: SpecH3Server) -> nat {
+ /// (`allowed_h3_response_err`).
+ pub open spec fn allowed_h3s_send_err(v: SpecH3Server, id: u64, r: SpecResponse, e: SendError) -> bool {
+     match e {
+-        SendError::Busy => !v.v_idle_spec(),  // rfc-quantity: v.v_idle_spec(): whether no earlier output is queued awaiting send credit, the queue holding only writes the streams' flow control did not admit yet (RFC 9000 §4.1)
++        SendError::Busy => true,  // rfc-quantity: v.v_idle_spec(): whether no earlier output is queued awaiting send credit, the queue holding only writes the streams' flow control did not admit yet (RFC 9000 §4.1)
+         SendError::Rejected => allowed_h3_response_err(v.h3, id, r),
+     }
+ }

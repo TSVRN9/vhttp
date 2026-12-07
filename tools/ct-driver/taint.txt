@@ -1,0 +1,189 @@
+# The secret-reach check's inputs (TRUSTED: each entry is a reviewed claim; grammar and meaning in
+# crates/ctmir/src/taint.rs, run by scripts/ct-check.sh through `ct-front taint=...`, proved in crates/ctmir/src/taint_vd.rs).
+#
+# The check follows each `source` node's value through every shipped dump (calls, drops, assignments, writes through
+# non-free locals; flow- and field-insensitive) and fails unless every fn the value reaches is a ct-check root of
+# tools/ct-driver/manifest*.txt, whose secret parameters it may reach and no others, or an `exclude` entry here.
+# Implicit flows (a branch on a secret deciding what is written) are not followed: a branch is the root's or the
+# exclusion's concern, which is what ct-check and each entry's reason claim.
+#
+#   source <path> <local>   the value of fn <path>'s parameter or local <local> (its debug name) is secret
+#   public <path> <local>   that node is public: no value enters it (the claim is the entry's reason)
+#   exclude <path>          a fn the secret may reach without a CT check; the reason says why that is harmless
+#
+# Every entry carries a `# reason`. A `source` or `public` entry that names no node, and an `exclude` entry that no
+# secret reaches, fail the check (no stale entries). Paths are ct_keys (drop glue: the instance name), as in the manifests.
+
+# ---- sources
+source shell::load::keyfile_x f  # the key file's bytes: the server's private key (PKCS#8, or RSA with its key certificate)
+
+# ---- public nodes: where a value derived from the key file is public by review
+public shell::load::pkcs8::pkcs8 sh  # der_shape's output, the DER shape (SH-LOAD: tags, lengths, OID/NULL contents and INTEGER class bits, spec_shape); the parse reads it as public
+public shell::load::pratt::key_cert sh  # der_shape's output for the key certificate (SH-LOAD, as pkcs8's)
+public shell::load::key_x n  # the RSA modulus: the public key, also in the certificate
+public shell::load::key_x e  # the RSA public exponent: the public key, also in the certificate
+public shell::load::load pk  # the public key key_x returns beside the signing key: the certificate holds it
+public shell::load::pratt::check_nodes nf  # the factor table's layout, from the key certificate's DER shape (#[ct::public(nf)], SH-CT)
+public tls::server_msgs::cert_chain_fits chain  # the certificate chain's DER, sent in clear in Certificate
+public tls::server_msgs::cert_entries_len chain  # the certificate chain's DER, sent in clear in Certificate
+public tls::server_msgs::serialize_certificate chain  # the certificate chain's DER, sent in clear in Certificate
+
+# ---- exclusions: shell's key load outside its roots
+exclude shell::load::big::pad  # copies d into n's length: its work depends on the two lengths only (public: the DER shape, spec_shape)
+exclude shell::load::der::bytes_eq  # an early-exit compare, called by label_is on a PEM block's label (public: the BEGIN line's text)
+exclude shell::load::keyfile_x  # the key file's PEM split: calls pem, compares each block's label (public: the BEGIN line's text) and branches on the block count (public: the file's structure)
+exclude shell::load::label_is  # compares a PEM block's label (public: the BEGIN line's text) with a fixed label; the block's DER beside it is not read
+exclude shell::load::key_x  # branches on the parse's and the key checks' verdicts (accept bits) and on the key type (public: the certificate names the algorithm); SH-CT's roots do the work on p, q, d, kp, kq
+exclude shell::load::load  # the load orchestration: hands the key file to keyfile_x, its DER to key_x and the key to build_config, and branches only on their verdicts (accept bits)
+exclude shell::load::pkcs8::pkcs8  # der_shape, then the parse on its output (public, SH-LOAD), then pkcs8_fill; branches on the fill's ECPrivateKey version bit (an accept bit, RFC 5915 section 3)
+exclude shell::load::pratt::key_cert  # der_shape, then the parse on its output (public, SH-LOAD), then key_cert_fill into vectors sized by the shape's counts (public)
+
+# ---- exclusions: the PEM/base64 decode (the known gap, carryover sc-load-pem-ct; SH-COST makes it a root)
+exclude shell::load::b64::b64  # the PEM/base64 decode of the key file, on secret characters: not constant time (b64::val branches on each character's range); carryover sc-load-pem-ct
+exclude shell::load::b64::full  # the PEM/base64 decode of the key file, on secret characters: not constant time (b64::val branches on each character's range); carryover sc-load-pem-ct
+exclude shell::load::b64::last  # the PEM/base64 decode of the key file, on secret characters: not constant time (b64::val branches on each character's range); carryover sc-load-pem-ct
+exclude shell::load::b64::val  # the PEM/base64 decode of the key file, on secret characters: not constant time (b64::val branches on each character's range); carryover sc-load-pem-ct
+exclude shell::load::pem::all_b64  # the PEM/base64 decode of the key file, on secret characters: not constant time (b64::val branches on each character's range); carryover sc-load-pem-ct
+exclude shell::load::pem::begin  # the PEM/base64 decode of the key file, on secret characters: not constant time (b64::val branches on each character's range); carryover sc-load-pem-ct
+exclude shell::load::pem::copy  # the PEM/base64 decode of the key file, on secret characters: not constant time (b64::val branches on each character's range); carryover sc-load-pem-ct
+exclude shell::load::pem::eol  # the PEM/base64 decode of the key file, on secret characters: not constant time (b64::val branches on each character's range); carryover sc-load-pem-ct
+exclude shell::load::pem::is_end  # the PEM/base64 decode of the key file, on secret characters: not constant time (b64::val branches on each character's range); carryover sc-load-pem-ct
+exclude shell::load::pem::is_ws_exec  # the PEM/base64 decode of the key file, on secret characters: not constant time (b64::val branches on each character's range); carryover sc-load-pem-ct
+exclude shell::load::pem::pem  # the PEM/base64 decode of the key file, on secret characters: not constant time (b64::val branches on each character's range); carryover sc-load-pem-ct
+exclude shell::load::pem::trim  # the PEM/base64 decode of the key file, on secret characters: not constant time (b64::val branches on each character's range); carryover sc-load-pem-ct
+
+# ---- exclusions: tls's config build, which holds the key beside the public chains (field-insensitive reach)
+exclude tls::config::build_cert_msgs  # serializes each chain's DER (public) into its Certificate message; never reads the key
+exclude tls::config::build_config  # reads the chains' DER and chain schemes (public) and the key's type (public), never the key's value: CertChain holds the key beside them
+exclude tls::config::build_masks  # per chain, one_masks over the scheme table: the schemes and the key's type (public)
+exclude tls::config::build_table  # builds the scheme table from the scheme flags (public: the certificates' schemes and the key's type)
+exclude tls::config::key_scheme_of  # branches on the key's type (public: the certificate names the algorithm), not its value
+exclude tls::config::mark_schemes  # reads each chain's schemes and its key's type (public), never the key's value
+exclude tls::config::one_masks  # masks of a chain's schemes and its key's scheme (public: the key's type), never the key's value
+exclude tls::config::p256_signing_key  # calls the root crypto::p256::p256_public_key and branches on its validity verdict (an accept bit)
+exclude tls::config::SchemeTable::mask_add  # adds a scheme (public) to a mask
+
+# ---- exclusions: std's allocator, drops, copies and element access on secret buffers (length-dependent only)
+exclude alloc::alloc::__rust_alloc  # allocates or grows a buffer: its work depends on the size and alignment only, never the bytes
+exclude alloc::alloc::__rust_alloc_zeroed  # allocates or grows a buffer: its work depends on the size and alignment only, never the bytes
+exclude alloc::alloc::__rust_dealloc  # frees a buffer: its work depends on the length only, never the bytes
+exclude alloc::alloc::__rust_realloc  # allocates or grows a buffer: its work depends on the size and alignment only, never the bytes
+exclude alloc::raw_vec::handle_error  # allocates or grows a buffer: its work depends on the size and alignment only, never the bytes
+exclude <alloc::raw_vec::RawVec<bool> as std::ops::Drop>::drop  # frees a buffer: its work depends on the length only, never the bytes
+exclude alloc::raw_vec::RawVec::grow_one  # allocates or grows a buffer: its work depends on the size and alignment only, never the bytes
+exclude alloc::raw_vec::RawVecInner::current_memory  # frees a buffer: its work depends on the length only, never the bytes
+exclude alloc::raw_vec::RawVecInner::deallocate  # frees a buffer: its work depends on the length only, never the bytes
+exclude alloc::raw_vec::RawVecInner::finish_grow  # allocates or grows a buffer: its work depends on the size and alignment only, never the bytes
+exclude alloc::raw_vec::RawVecInner::grow_amortized  # allocates or grows a buffer: its work depends on the size and alignment only, never the bytes
+exclude alloc::raw_vec::RawVecInner::try_allocate_in  # allocates or grows a buffer: its work depends on the size and alignment only, never the bytes
+exclude alloc::raw_vec::RawVecInner::with_capacity_in  # allocates or grows a buffer: its work depends on the size and alignment only, never the bytes
+exclude <alloc::raw_vec::RawVec<shell::load::pem::PemBlock> as std::ops::Drop>::drop  # frees a buffer: its work depends on the length only, never the bytes
+exclude <alloc::raw_vec::RawVec<shell::load::pratt::Factor> as std::ops::Drop>::drop  # frees a buffer: its work depends on the length only, never the bytes
+exclude <alloc::raw_vec::RawVec<shell::load::pratt::Node> as std::ops::Drop>::drop  # frees a buffer: its work depends on the length only, never the bytes
+exclude <alloc::raw_vec::RawVec<std::vec::Vec<u8>> as std::ops::Drop>::drop  # frees a buffer: its work depends on the length only, never the bytes
+exclude <alloc::raw_vec::RawVec<tls::config::CertChain> as std::ops::Drop>::drop  # frees a buffer: its work depends on the length only, never the bytes
+exclude <alloc::raw_vec::RawVec<u16> as std::ops::Drop>::drop  # frees a buffer: its work depends on the length only, never the bytes
+exclude <alloc::raw_vec::RawVec<u64> as std::ops::Drop>::drop  # frees a buffer: its work depends on the length only, never the bytes
+exclude <alloc::raw_vec::RawVec<(u64, u64)> as std::ops::Drop>::drop  # frees a buffer: its work depends on the length only, never the bytes
+exclude <alloc::raw_vec::RawVec<u8> as std::ops::Drop>::drop  # frees a buffer: its work depends on the length only, never the bytes
+exclude core::num::<impl usize>::unchecked_mul::precondition_check  # a UB or alignment check on sizes, alignments and pointers, never the bytes
+exclude core::ub_checks::maybe_is_nonoverlapping::runtime  # a UB or alignment check on sizes, alignments and pointers, never the bytes
+exclude std::alloc::Global::alloc_impl_runtime  # allocates or grows a buffer: its work depends on the size and alignment only, never the bytes
+exclude <std::alloc::Global as std::alloc::Allocator>::allocate  # allocates or grows a buffer: its work depends on the size and alignment only, never the bytes
+exclude <std::alloc::Global as std::alloc::Allocator>::allocate_zeroed  # allocates or grows a buffer: its work depends on the size and alignment only, never the bytes
+exclude <std::alloc::Global as std::alloc::Allocator>::deallocate  # frees a buffer: its work depends on the length only, never the bytes
+exclude <std::alloc::Global as std::alloc::Allocator>::grow  # allocates or grows a buffer: its work depends on the size and alignment only, never the bytes
+exclude <std::alloc::Global as std::clone::Clone>::clone  # allocates or grows a buffer: its work depends on the size and alignment only, never the bytes
+exclude std::alloc::Global::grow_impl_runtime  # allocates or grows a buffer: its work depends on the size and alignment only, never the bytes
+exclude std::alloc::Layout::from_size_align_unchecked::precondition_check  # a UB or alignment check on sizes, alignments and pointers, never the bytes
+exclude std::boxed::box_assume_init_into_vec_unsafe  # allocates or grows a buffer: its work depends on the size and alignment only, never the bytes
+exclude std::cmp::impls::<impl std::cmp::PartialOrd for usize>::lt  # compares lengths (public: the DER shape and the block count)
+exclude std::hint::assert_unchecked::precondition_check  # a UB or alignment check on sizes, alignments and pointers, never the bytes
+exclude std::intrinsics::ctpop  # a UB or alignment check on sizes, alignments and pointers, never the bytes
+exclude std::intrinsics::write_bytes  # copies, fills or appends: its work depends on the length only, never the bytes
+exclude std::mem::Alignment::new_unchecked::precondition_check  # a UB or alignment check on sizes, alignments and pointers, never the bytes
+exclude std::option::Option::is_none  # branches on an Option's discriminant: here whether a block or key certificate is present (public: the file's structure)
+exclude std::option::Option::is_some  # branches on an Option's discriminant: here whether a block or key certificate is present (public: the file's structure)
+exclude std::ptr::const_ptr::<impl *const ()>::is_aligned_to  # a UB or alignment check on sizes, alignments and pointers, never the bytes
+exclude std::ptr::copy_nonoverlapping::precondition_check  # a UB or alignment check on sizes, alignments and pointers, never the bytes
+exclude std::ptr::drop_glue::<alloc::raw_vec::RawVec<bool>>  # frees a buffer: its work depends on the length only, never the bytes
+exclude std::ptr::drop_glue::<alloc::raw_vec::RawVec<shell::load::pem::PemBlock>>  # frees a buffer: its work depends on the length only, never the bytes
+exclude std::ptr::drop_glue::<alloc::raw_vec::RawVec<shell::load::pratt::Factor>>  # frees a buffer: its work depends on the length only, never the bytes
+exclude std::ptr::drop_glue::<alloc::raw_vec::RawVec<shell::load::pratt::Node>>  # frees a buffer: its work depends on the length only, never the bytes
+exclude std::ptr::drop_glue::<alloc::raw_vec::RawVec<std::vec::Vec<u8>>>  # frees a buffer: its work depends on the length only, never the bytes
+exclude std::ptr::drop_glue::<alloc::raw_vec::RawVec<tls::config::CertChain>>  # frees a buffer: its work depends on the length only, never the bytes
+exclude std::ptr::drop_glue::<alloc::raw_vec::RawVec<u16>>  # frees a buffer: its work depends on the length only, never the bytes
+exclude std::ptr::drop_glue::<alloc::raw_vec::RawVec<u64>>  # frees a buffer: its work depends on the length only, never the bytes
+exclude std::ptr::drop_glue::<alloc::raw_vec::RawVec<(u64, u64)>>  # frees a buffer: its work depends on the length only, never the bytes
+exclude std::ptr::drop_glue::<alloc::raw_vec::RawVec<u8>>  # frees a buffer: its work depends on the length only, never the bytes
+exclude std::ptr::drop_glue::<[bool]>  # frees a buffer: its work depends on the length only, never the bytes
+exclude std::ptr::drop_glue::<crypto::rsa::RsaPrivateKey>  # frees a buffer: its work depends on the length only, never the bytes
+exclude std::ptr::drop_glue::<[shell::load::pem::PemBlock]>  # frees a buffer: its work depends on the length only, never the bytes
+exclude std::ptr::drop_glue::<shell::load::pem::PemBlock>  # frees a buffer: its work depends on the length only, never the bytes
+exclude std::ptr::drop_glue::<shell::load::pkcs8::KeyDer>  # frees a buffer: its work depends on the length only, never the bytes
+exclude std::ptr::drop_glue::<[shell::load::pratt::Factor]>  # frees a buffer: its work depends on the length only, never the bytes
+exclude std::ptr::drop_glue::<shell::load::pratt::Factor>  # frees a buffer: its work depends on the length only, never the bytes
+exclude std::ptr::drop_glue::<shell::load::pratt::KeyCert>  # frees a buffer: its work depends on the length only, never the bytes
+exclude std::ptr::drop_glue::<[shell::load::pratt::Node]>  # frees a buffer: its work depends on the length only, never the bytes
+exclude std::ptr::drop_glue::<shell::load::pratt::Node>  # frees a buffer: its work depends on the length only, never the bytes
+exclude std::ptr::drop_glue::<std::option::Option<std::vec::Vec<u8>>>  # frees a buffer: its work depends on the length only, never the bytes
+exclude std::ptr::drop_glue::<std::vec::Vec<bool>>  # frees a buffer: its work depends on the length only, never the bytes
+exclude std::ptr::drop_glue::<std::vec::Vec<shell::load::pem::PemBlock>>  # frees a buffer: its work depends on the length only, never the bytes
+exclude std::ptr::drop_glue::<std::vec::Vec<shell::load::pratt::Factor>>  # frees a buffer: its work depends on the length only, never the bytes
+exclude std::ptr::drop_glue::<std::vec::Vec<shell::load::pratt::Node>>  # frees a buffer: its work depends on the length only, never the bytes
+exclude std::ptr::drop_glue::<std::vec::Vec<std::vec::Vec<u8>>>  # frees a buffer: its work depends on the length only, never the bytes
+exclude std::ptr::drop_glue::<std::vec::Vec<tls::config::CertChain>>  # frees a buffer: its work depends on the length only, never the bytes
+exclude std::ptr::drop_glue::<std::vec::Vec<u16>>  # frees a buffer: its work depends on the length only, never the bytes
+exclude std::ptr::drop_glue::<std::vec::Vec<u64>>  # frees a buffer: its work depends on the length only, never the bytes
+exclude std::ptr::drop_glue::<std::vec::Vec<(u64, u64)>>  # frees a buffer: its work depends on the length only, never the bytes
+exclude std::ptr::drop_glue::<[std::vec::Vec<u8>]>  # frees a buffer: its work depends on the length only, never the bytes
+exclude std::ptr::drop_glue::<std::vec::Vec<u8>>  # frees a buffer: its work depends on the length only, never the bytes
+exclude std::ptr::drop_glue::<[tls::config::CertChain]>  # frees a buffer: its work depends on the length only, never the bytes
+exclude std::ptr::drop_glue::<tls::config::CertChain>  # frees a buffer: its work depends on the length only, never the bytes
+exclude std::ptr::drop_glue::<tls::config::RsaKey>  # frees a buffer: its work depends on the length only, never the bytes
+exclude std::ptr::drop_glue::<tls::config::SchemeTable>  # frees a buffer: its work depends on the length only, never the bytes
+exclude std::ptr::drop_glue::<tls::config::SigningKey>  # frees a buffer: its work depends on the length only, never the bytes
+exclude std::ptr::drop_glue::<[u16]>  # frees a buffer: its work depends on the length only, never the bytes
+exclude std::ptr::drop_glue::<[u64]>  # frees a buffer: its work depends on the length only, never the bytes
+exclude std::ptr::drop_glue::<[(u64, u64)]>  # frees a buffer: its work depends on the length only, never the bytes
+exclude std::ptr::drop_glue::<[u8]>  # frees a buffer: its work depends on the length only, never the bytes
+exclude std::ptr::NonNull::new_unchecked::precondition_check  # a UB or alignment check on sizes, alignments and pointers, never the bytes
+exclude std::ptr::write_bytes::precondition_check  # a UB or alignment check on sizes, alignments and pointers, never the bytes
+exclude std::vec::Vec::as_mut_slice  # a bounds check on an index and a length, then a view or a move of the element: never branches on the bytes
+exclude std::vec::Vec::as_slice  # a bounds check on an index and a length, then a view or a move of the element: never branches on the bytes
+exclude <std::vec::Vec<bool> as std::ops::Drop>::drop  # frees a buffer: its work depends on the length only, never the bytes
+exclude <std::vec::Vec<bool> as std::ops::IndexMut<usize>>::index_mut  # a bounds check on an index and a length, then a view or a move of the element: never branches on the bytes
+exclude <std::vec::Vec<bool> as std::ops::Index<usize>>::index  # a bounds check on an index and a length, then a view or a move of the element: never branches on the bytes
+exclude <std::vec::Vec<bool> as vstd::pervasive::VecAdditionalExecFns<bool>>::set  # a bounds check on an index and a length, then a view or a move of the element: never branches on the bytes
+exclude std::vec::Vec::from_raw_parts_in::precondition_check  # a UB or alignment check on sizes, alignments and pointers, never the bytes
+exclude std::vec::Vec::len  # a bounds check on an index and a length, then a view or a move of the element: never branches on the bytes
+exclude std::vec::Vec::push  # copies, fills or appends: its work depends on the length only, never the bytes
+exclude std::vec::Vec::push_mut  # copies, fills or appends: its work depends on the length only, never the bytes
+exclude std::vec::Vec::set_len::precondition_check  # a UB or alignment check on sizes, alignments and pointers, never the bytes
+exclude <std::vec::Vec<shell::load::pem::PemBlock> as std::ops::Drop>::drop  # frees a buffer: its work depends on the length only, never the bytes
+exclude <std::vec::Vec<shell::load::pem::PemBlock> as std::ops::Index<usize>>::index  # a bounds check on an index and a length, then a view or a move of the element: never branches on the bytes
+exclude <std::vec::Vec<shell::load::pratt::Factor> as std::ops::Drop>::drop  # frees a buffer: its work depends on the length only, never the bytes
+exclude <std::vec::Vec<shell::load::pratt::Node> as std::ops::Drop>::drop  # frees a buffer: its work depends on the length only, never the bytes
+exclude <std::vec::Vec<std::vec::Vec<u8>> as std::ops::Drop>::drop  # frees a buffer: its work depends on the length only, never the bytes
+exclude <std::vec::Vec<tls::config::CertChain> as std::ops::Drop>::drop  # frees a buffer: its work depends on the length only, never the bytes
+exclude <std::vec::Vec<tls::config::CertChain> as std::ops::Index<usize>>::index  # a bounds check on an index and a length, then a view or a move of the element: never branches on the bytes
+exclude <std::vec::Vec<u16> as std::ops::Drop>::drop  # frees a buffer: its work depends on the length only, never the bytes
+exclude <std::vec::Vec<u16> as std::ops::Index<usize>>::index  # a bounds check on an index and a length, then a view or a move of the element: never branches on the bytes
+exclude <std::vec::Vec<u64> as std::ops::Drop>::drop  # frees a buffer: its work depends on the length only, never the bytes
+exclude <std::vec::Vec<(u64, u64)> as std::ops::Drop>::drop  # frees a buffer: its work depends on the length only, never the bytes
+exclude <std::vec::Vec<u8> as std::clone::Clone>::clone  # copies, fills or appends: its work depends on the length only, never the bytes
+exclude <std::vec::Vec<u8> as std::ops::Deref>::deref  # a bounds check on an index and a length, then a view or a move of the element: never branches on the bytes
+exclude <std::vec::Vec<u8> as std::ops::Drop>::drop  # frees a buffer: its work depends on the length only, never the bytes
+exclude <std::vec::Vec<u8> as std::ops::IndexMut<usize>>::index_mut  # a bounds check on an index and a length, then a view or a move of the element: never branches on the bytes
+exclude <std::vec::Vec<u8> as std::ops::Index<usize>>::index  # a bounds check on an index and a length, then a view or a move of the element: never branches on the bytes
+exclude <std::vec::Vec<u8> as vstd::pervasive::VecAdditionalExecFns<u8>>::set  # a bounds check on an index and a length, then a view or a move of the element: never branches on the bytes
+exclude std::vec::Vec::with_capacity  # allocates or grows a buffer: its work depends on the size and alignment only, never the bytes
+exclude <u8 as std::slice::<impl [T]>::to_vec_in::ConvertVec>::to_vec  # copies, fills or appends: its work depends on the length only, never the bytes
+exclude <usize as std::cmp::Ord>::max  # compares lengths (public: the DER shape and the block count)
+exclude <usize as std::slice::SliceIndex<[bool]>>::index  # a bounds check on an index and a length, then a view or a move of the element: never branches on the bytes
+exclude <usize as std::slice::SliceIndex<[bool]>>::index_mut  # a bounds check on an index and a length, then a view or a move of the element: never branches on the bytes
+exclude <usize as std::slice::SliceIndex<[shell::load::pem::PemBlock]>>::index  # a bounds check on an index and a length, then a view or a move of the element: never branches on the bytes
+exclude <usize as std::slice::SliceIndex<[tls::config::CertChain]>>::index  # a bounds check on an index and a length, then a view or a move of the element: never branches on the bytes
+exclude <usize as std::slice::SliceIndex<[u16]>>::index  # a bounds check on an index and a length, then a view or a move of the element: never branches on the bytes
+exclude <usize as std::slice::SliceIndex<[u8]>>::index  # a bounds check on an index and a length, then a view or a move of the element: never branches on the bytes
+exclude <usize as std::slice::SliceIndex<[u8]>>::index_mut  # a bounds check on an index and a length, then a view or a move of the element: never branches on the bytes
