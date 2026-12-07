@@ -279,6 +279,23 @@ pub struct SentStore {
     issued: Ghost<Set<u64>>,
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-13.1
+//# An endpoint SHOULD treat receipt of an acknowledgment for a packet it
+//# did not send as a connection error of type PROTOCOL_VIOLATION, if it
+//# is able to detect the condition.
+/// `on_ack_largest`'s refusal: the ACK frame's Largest Acknowledged was never sent.
+pub open spec fn allowed_ack_largest_err(largest: u64, next_pn: u64) -> bool {
+    largest  // rfc-quantity: largest: the ACK frame's Largest Acknowledged field (RFC 9000 §19.3)
+        >= next_pn  // rfc-quantity: next_pn: the space's next packet number (RFC 9000 §12.3): every number below it was sent or skipped, none at or above it
+}
+
+/// Rule 5's non-vacuity witness: an acknowledgment of a sent packet is not refused.
+pub proof fn lemma_allowed_ack_largest_err_rejects()
+    ensures
+        !allowed_ack_largest_err(0, 1),
+{
+}
+
 impl SentStore {
     pub closed spec fn wf(&self) -> bool {
         &&& self.next_pn <= PN_MAX
@@ -501,6 +518,7 @@ impl SentStore {
             final(self).wf(),
             (r is Err) == (largest >= old(self).next_pn_spec()),
             r is Err ==> r == Err::<(), u64>(PROTOCOL_VIOLATION) && *final(self) == *old(self),
+            r is Err ==> allowed_ack_largest_err(largest, old(self).next_pn_spec()),
             r is Ok ==> final(self).largest_acked_spec() == Some(
                 match old(self).largest_acked_spec() {
                     Some(l) => if l > largest {

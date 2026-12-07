@@ -2,9 +2,9 @@
 
 Status: fixed on phase-sc-qc6 under coordinator ruling R7 (2026-12-06). `records_total` now counts a discarded
 space's records until `pump_step` frees them: the stale backlog records and the teardown's nodes. The bound
-`backlog.len() < MAX_RECORDS` that `push_batch` requires then follows from what the connection holds. The catch is
-the connection-side push lemma `quic::rec_link::lemma_push_req`, which proves the requires from the connection's
-tie to the view.
+`backlog.len() < MAX_RECORDS` then follows from `push_batch`'s own count requires, so it is no longer a requires: the
+impl proves it (`quic::api::recovery_inv::lemma_push_room`). The connection-side lemma `quic::rec_link::lemma_push_req`
+proves every remaining requires from the connection's tie to the view.
 
 - **Defect.** `push_batch` requires `view().backlog.len() < MAX_RECORDS`. The connection has no exec query for the
   backlog's length, so it can only discharge that requires from the view's invariants, and they did not imply it:
@@ -33,10 +33,11 @@ tie to the view.
     records, so a send can be refused while they wait. Each `pump_step` frees one, so the wait is bounded by
     `rec_measure`. The relation's doc comment says so.
 - **Catch.**
-  - For this instance: `quic::rec_link::lemma_push_req` derives `push_batch`'s full requires (the FIFO bound included)
-    from the connection-side tie `store_link` over the view. Every live batch has an unprocessed record, `backlog_left`
-    is the live counts plus `stale_left`, and both are within `records_total <= N`. A requires the connection cannot
-    reach fails that lemma.
+  - For this instance: the FIFO bound is proved inside `push_batch` by `lemma_push_room`. Every live batch has an
+    unprocessed record, `backlog_left` is the live counts plus `stale_left`, the pushed space's live count is below
+    its `space_count`, and the total is within `records_total <= N`. If R7's accounting regresses, that proof fails.
+    `quic::rec_link::lemma_push_req` derives `push_batch`'s other requires from the connection-side tie `store_link`.
+    A requires the connection cannot reach fails that lemma.
   - For the class: next to each trait method's preservation lemma (F-QREC's catch), every requires that a caller
     discharges from its own state gets a caller-side lemma that derives it from that caller's invariant, written when
     the caller is filled. A requires that no caller-side lemma proves is the C25 signal.

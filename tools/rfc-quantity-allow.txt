@@ -26,6 +26,7 @@ root	h3::connect_allowed_err	2cf29dfd913dc61a480a9d5928a33610bbcd7a5fb3f5ed095b6
 root	h3::request_allowed_err	a3802f72099c463dcd0eea682f31b406ba137252f60e5254c2bddee4c01b2d96
 root	tls::flight_kx_allowed_err	c6e3ed16fdcb007f1cb9aa5c622b6cf1bb162764cce92d7d0aa7ac2568669a6c
 root	quic::allowed_stream_write_err	d006f568d681af34270def9fb6e8716bffef346778f41d81772c65c7d2aa001b
+root	quic::allowed_ack_largest_err	24e79bd2c4f3faced647a5e203730096fe7d763b022f591cc0262405e83dc881
 pin	quic::crypto_allowed_err	quic::CryptoStream::on_crypto
 pin	quic::crypto_allowed_err	quic::CryptoStream::on_crypto_c
 pin	quic::crypto_allowed_err	quic::CryptoStream::retire

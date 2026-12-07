@@ -12,8 +12,8 @@ use byteq::capvec::CapVec;
 verus! {
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-13.3
-//# Instead, the information
-//# that is carried in frames is sent again in new frames as needed.
+//# Instead, the information that might be carried in frames is
+//# sent again in new frames as needed.
 /// A frame's descriptor, if it is one a loss or acknowledgment acts on.
 pub open spec fn desc_spec(f: SpecFrame) -> Option<RecFrame> {
     match f {
