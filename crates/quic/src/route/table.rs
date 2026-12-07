@@ -42,7 +42,8 @@ pub struct RouteTable {
 }
 
 /// The fixed charge for a Version Negotiation answer: `parse_long_header`'s two CID copies (at most 255 bytes each)
-/// and the reply (at most 521 bytes; carryover `sc-vn-builder`).
+/// and the reply built at its final length (at most 521 bytes: a zero fill, two copies, four stores). The sum is at
+/// most 510 + 521 + 510 + 8 < 2048, so the charge stays (VNB-R1).
 pub open spec fn c_vn() -> nat {
     2048
 }
