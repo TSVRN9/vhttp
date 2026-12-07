@@ -19,25 +19,6 @@ verus! {
 // The accounting invariant
 // =====================================================================================================================
 
-/// The unprocessed records of batches whose space was discarded since they were pushed.
-pub open spec fn stale_left_s(s: Seq<SpecRecBatch>, gens: Seq<u32>) -> nat
-    decreases s.len(),
-{
-    if s.len() == 0 {
-        0
-    } else {
-        (if s[0].gen != gens[s[0].space as int] {
-            left_of(s[0]).len()
-        } else {
-            0
-        }) + stale_left_s(s.skip(1), gens)
-    }
-}
-
-pub open spec fn stale_left(v: SpecRecovery) -> nat {
-    stale_left_s(v.backlog, v.space_gen)
-}
-
 /// The spaces discarded so far (Initial and Handshake, once each, R3).
 pub open spec fn disc(v: SpecRecovery) -> nat {
     (if v.space_gen[0] > 0 {
@@ -632,6 +613,44 @@ pub proof fn lemma_pres_discard(old: SpecRecovery, new: SpecRecovery, k: PacketK
     }
 }
 
+/// R7: each batch holds an unprocessed record, so the backlog is no longer than `backlog_left`.
+pub proof fn lemma_len_left(s: Seq<SpecRecBatch>)
+    requires
+        forall|j: int| 0 <= j < s.len() ==> (#[trigger] s[j]).next < s[j].records.len(),
+    ensures
+        s.len() <= backlog_left(s),
+    decreases s.len(),
+{
+    if s.len() > 0 {
+        assert forall|j: int| 0 <= j < s.skip(1).len() implies (#[trigger] s.skip(1)[j]).next < s.skip(1)[j].records.len() by {
+            assert(s.skip(1)[j] == s[j + 1]);
+        }
+        lemma_len_left(s.skip(1));
+    }
+}
+
+/// R7: a push of `n > 0` counted records finds room in the FIFO: the backlog is at most its unprocessed records, the
+/// live ones fewer than the spaces' counts (`n` of space `k`'s are outside it), and with the stale ones within
+/// `records_total <= N`.
+pub proof fn lemma_push_room(v: SpecRecovery, k: PacketKind, n: nat)
+    requires
+        rec_inv(v),
+        rec_acct(v),
+        0 < n,
+        bl_count(v, k) + n <= v.space_count[sp(k)],
+    ensures
+        v.backlog.len() < MAX_RECORDS,
+{
+    lemma_len_left(v.backlog);
+    lemma_left_split(v.backlog, v.space_gen);
+    assert(bl_count(v, PacketKind::Initial) <= v.space_count[0]);
+    assert(bl_count(v, PacketKind::Handshake) <= v.space_count[1]);
+    assert(bl_count(v, PacketKind::OneRtt) <= v.space_count[2]);
+    assert(bl_count(v, PacketKind::Initial) == bl_count_s(v.backlog, v.space_gen, 0));
+    assert(bl_count(v, PacketKind::Handshake) == bl_count_s(v.backlog, v.space_gen, 1));
+    assert(bl_count(v, PacketKind::OneRtt) == bl_count_s(v.backlog, v.space_gen, 2));
+}
+
 /// D6, D18: a batch of counted records joins the backlog (R2's requires).
 #[verifier::spinoff_prover]
 pub proof fn lemma_pres_push(old: SpecRecovery, new: SpecRecovery, k: PacketKind, lost: bool, recs: Seq<SpecRecord>)
@@ -826,7 +845,7 @@ pub proof fn lemma_pres_pump(old: SpecRecovery, new: SpecRecovery, mad: u64, now
     let mid = if live {
         pump_account(old, b, b.records[b.next as int], now)
     } else {
-        old
+        pump_skip(old)
     };
     let done = SpecRecovery { backlog: nb, ..mid };
     lemma_pump_done(old, b2, nb, mid, done, now);
@@ -840,7 +859,7 @@ proof fn lemma_teardown_step(old: SpecRecovery, new: SpecRecovery)
         rec_inv(old),
         rec_acct(old),
         old.teardown > 0,
-        new == (SpecRecovery { teardown: (old.teardown - 1) as nat, ..old }),
+        new == (SpecRecovery { teardown: (old.teardown - 1) as nat, ..pump_skip(old) }),
     ensures
         rec_inv(new),
         rec_acct(new),
@@ -865,7 +884,7 @@ pub open spec fn pump_shape(old: SpecRecovery, b2: SpecRecBatch, nb: Seq<SpecRec
     &&& mid == if old.backlog[0].gen == old.space_gen[old.backlog[0].space as int] {
         pump_account(old, old.backlog[0], old.backlog[0].records[old.backlog[0].next as int], now)
     } else {
-        old
+        pump_skip(old)
     }
     &&& done == (SpecRecovery { backlog: nb, ..mid })
 }
@@ -974,11 +993,7 @@ proof fn lemma_pump_sb(old: SpecRecovery, b2: SpecRecBatch, nb: Seq<SpecRecBatch
             } else {
                 old.space_count
             }
-            &&& done.records_total == if live {
-                old.records_total - 1
-            } else {
-                old.records_total as int
-            }
+            &&& done.records_total == old.records_total - 1
             &&& forall|q: PathId| #[trigger] done.cc.contains_key(q) ==> {
                 &&& MIN_CWND <= done.cc[q].cwnd <= MAX_CWND
                 &&& done.cc[q].ca_acked < done.cc[q].cwnd
@@ -999,6 +1014,11 @@ proof fn lemma_pump_sb(old: SpecRecovery, b2: SpecRecBatch, nb: Seq<SpecRecBatch
     assert(sp(ki) == i);
     assert(old.cc.contains_key(r.path) && r.size <= MAX_DATAGRAM);
     assert(done.cc.dom() =~= old.cc.dom());
+    if !live {
+        // R7: the stale record is held, so counted.
+        lemma_pump_sums(old, b2, nb, 0, 0);
+        assert(stale_left(old) >= 1);
+    }
     if live {
         lemma_pump_sums(old, b2, nb, i as nat, r.path);
         let c = old.cc[r.path];
@@ -1156,7 +1176,7 @@ proof fn lemma_pump_done(
         mid == if old.backlog[0].gen == old.space_gen[old.backlog[0].space as int] {
             pump_account(old, old.backlog[0], old.backlog[0].records[old.backlog[0].next as int], now)
         } else {
-            old
+            pump_skip(old)
         },
         done == (SpecRecovery { backlog: nb, ..mid }),
     ensures
@@ -1170,6 +1190,20 @@ proof fn lemma_pump_done(
 }
 
 /// The front batch's next record, when its space is live, is counted: its space and the totals hold at least it.
+/// R7: a stale front record is held, so `records_total` counts it.
+pub proof fn lemma_front_stale(v: SpecRecovery)
+    requires
+        rec_inv(v),
+        v.backlog.len() > 0,
+        v.backlog[0].gen != v.space_gen[v.backlog[0].space as int],
+    ensures
+        v.records_total >= 1,
+{
+    let b = v.backlog[0];
+    lemma_sums_front(v.backlog, b, v.space_gen, 0, 0);
+    assert(left_of(b).len() >= 1);
+}
+
 pub proof fn lemma_front_live(v: SpecRecovery)
     requires
         rec_inv(v),

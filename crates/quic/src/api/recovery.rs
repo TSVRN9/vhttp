@@ -160,6 +160,25 @@ pub open spec fn rec_init(first: PathId) -> SpecRecovery {
     }
 }
 
+/// The unprocessed records of batches whose space was discarded since they were pushed.
+pub open spec fn stale_left_s(s: Seq<SpecRecBatch>, gens: Seq<u32>) -> nat
+    decreases s.len(),
+{
+    if s.len() == 0 {
+        0
+    } else {
+        (if s[0].gen != gens[s[0].space as int] {
+            left_of(s[0]).len()
+        } else {
+            0
+        }) + stale_left_s(s.skip(1), gens)
+    }
+}
+
+pub open spec fn stale_left(v: SpecRecovery) -> nat {
+    stale_left_s(v.backlog, v.space_gen)
+}
+
 /// What `wf` implies of the view (§9.1 `lemma_wf`).
 pub open spec fn rec_inv(v: SpecRecovery) -> bool {
     &&& v.pto_count <= MAX_PTO_SHIFT
@@ -181,7 +200,10 @@ pub open spec fn rec_inv(v: SpecRecovery) -> bool {
         // P-acct, the half the view states: a path's bytes in flight are its spaces' bytes.
         &&& v.cc[q].bytes_in_flight == sb(v, 0, q) + sb(v, 1, q) + sb(v, 2, q)
     }
-    &&& v.records_total == v.space_count[0] + v.space_count[1] + v.space_count[2]
+    // R7 (coordinator 2026-12-06): `records_total` counts every record held, the spaces' (stores and live backlog),
+    // a discarded space's still in the backlog (stale) and its store's nodes in the teardown, until `pump_step` frees
+    // them; a discard may leave records never handed over counted too (its requires allow fewer), so `>=`.
+    &&& v.records_total >= v.space_count[0] + v.space_count[1] + v.space_count[2] + stale_left(v) + v.teardown
     &&& v.records_total <= MAX_RECORDS
     &&& v.probe_first matches Some(k) ==> v.probes_owed[sp(k)] > 0
     &&& v.backlog.len() <= MAX_RECORDS
@@ -347,7 +369,9 @@ pub open spec fn cwnd_gate(v: SpecRecovery, q: PathId) -> u64 {
 //= https://www.rfc-editor.org/rfc/rfc9002#section-7.7
 //# Senders MUST either use pacing or limit such bursts.
 /// P-cc and OD3: the bytes a non-probe in-flight packet on `q` may take: the gated window's room and the burst
-/// limit's, and none once `N_DATA` records are out (the probe reserve, D9).
+/// limit's, and none once `N_DATA` records are held (the probe reserve, D9). R7: a discarded space's records not yet
+/// freed by `pump_step` still count, so this gate may refuse a send while they wait; each `pump_step` frees one, so
+/// the refusal lasts at most as many steps as the backlog and teardown hold (`rec_measure`).
 pub open spec fn send_room_spec(v: SpecRecovery, q: PathId) -> u64 {
     if v.records_total >= N_DATA {
         0
@@ -580,7 +604,8 @@ pub open spec fn rec_step_pto_fired(old: SpecRecovery, new: SpecRecovery, k: Pac
 /// D11: space `k`'s keys discarded: its bytes leave every path's flight at once with no congestion response, its
 /// records' count goes, its loss time, owed probe, ACK-only slot and mark are cleared, the backoff resets
 /// (Appendix B.9), its generation advances (its backlog entries are then freed unprocessed), and its store's `nodes`
-/// join the teardown.
+/// join the teardown. R7: `records_total` keeps counting the space's records until `pump_step` frees each (a stale
+/// backlog record or a teardown node), so the backlog stays within `records_total`.
 pub open spec fn rec_step_discard(old: SpecRecovery, new: SpecRecovery, k: PacketKind, nodes: nat) -> bool {
     let i = sp(k);
     new == SpecRecovery {
@@ -599,7 +624,6 @@ pub open spec fn rec_step_discard(old: SpecRecovery, new: SpecRecovery, k: Packe
         mark_next: old.mark_next.update(i, false),
         pto_count: 0,
         space_bytes: old.space_bytes.update(i, Map::empty()),
-        records_total: (old.records_total - old.space_count[i]) as nat,
         space_count: old.space_count.update(i, 0),
         space_gen: old.space_gen.update(i, (old.space_gen[i] + 1) as u32),
         teardown: old.teardown + nodes,
@@ -622,6 +646,11 @@ pub open spec fn rec_step_push(
         ),
         ..old
     }
+}
+
+/// R7: a stale record (or teardown node) freed: it leaves `records_total`.
+pub open spec fn pump_skip(v: SpecRecovery) -> SpecRecovery {
+    SpecRecovery { records_total: (v.records_total - 1) as nat, ..v }
 }
 
 /// The record `pump_step` processes next and reports (acknowledged `false`, lost `true`): the front batch's next one,
@@ -663,11 +692,12 @@ pub open spec fn pump_account(v: SpecRecovery, b: SpecRecBatch, r: SpecRecord, n
 //# Endpoints MUST NOT ignore the loss of packets that were sent after
 //# the earliest acknowledged packet in a given packet number space.
 /// D18: one step of the backlog: a teardown node freed, else the front batch's next record processed (a discarded
-/// space's record only skipped, D11); a batch done leaves the FIFO, and a lost one of a live space then applies §7.6's
-/// persistent congestion. Every detected record of a live space reaches `cc_on_lost` or `cc_on_acked`.
+/// space's record only skipped, D11; either leaves `records_total`, R7); a batch done leaves the FIFO, and a lost one
+/// of a live space then applies §7.6's persistent congestion. Every detected record of a live space reaches
+/// `cc_on_lost` or `cc_on_acked`.
 pub open spec fn rec_step_pump(old: SpecRecovery, new: SpecRecovery, mad: u64, now: u64) -> bool {
     if old.teardown > 0 {
-        new == SpecRecovery { teardown: (old.teardown - 1) as nat, ..old }
+        new == SpecRecovery { teardown: (old.teardown - 1) as nat, ..pump_skip(old) }
     } else if old.backlog.len() == 0 {
         new == old
     } else {
@@ -677,7 +707,7 @@ pub open spec fn rec_step_pump(old: SpecRecovery, new: SpecRecovery, mad: u64, n
         let mid = if live {
             pump_account(old, b, r, now)
         } else {
-            old
+            pump_skip(old)
         };
         if b.next + 1 >= b.records.len() {
             let done = SpecRecovery { backlog: old.backlog.skip(1), ..mid };
@@ -767,7 +797,8 @@ pub open spec fn probe_ok_spec(v: SpecRecovery, budget: u64, min_len: u64, valid
 }
 
 /// The view of a record handed over in a batch: every field of `SpecRecord` is the `SentRecord`'s own (wt-6 D10,
-/// D13; F-QREC ruling R1, coordinator 2026-12-03), so `pump_step` updates the record's own path slot from exec data.
+/// D13; F-QREC ruling R1, coordinator 2026-12-03), so `pump_step` updates the record's own path slot from exec data,
+/// and the frames `pump_step` returns are the ones pushed (R6, coordinator 2026-12-06).
 pub open spec fn rec_matches(p: SentRecord, r: SpecRecord) -> bool {
     &&& p.pn == r.pn
     &&& p.time == r.time
@@ -777,6 +808,7 @@ pub open spec fn rec_matches(p: SentRecord, r: SpecRecord) -> bool {
     &&& p.epoch == r.epoch
     &&& p.path_datagram == r.path_datagram
     &&& p.acked_before == r.acked_before
+    &&& p.frames@ == r.frames
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -1096,7 +1128,7 @@ pub trait RecoveryApi: Sized {
     )
         requires
             old(self).wf(),
-            old(self).view().backlog.len() < MAX_RECORDS,
+            // R7: the FIFO's room is not the caller's to show; it follows from the counts below (`lemma_push_room`).
             0 < recs@.len(),
             recs@.len() == seq(tree).len(),
             forall|i: int| 0 <= i < recs@.len() ==> rec_matches(#[trigger] seq(tree)[i].1, recs@[i]),
@@ -1189,6 +1221,7 @@ pub open spec fn sat_rec() -> SpecRecord {
         epoch: 0,
         path_datagram: false,
         acked_before: false,
+        frames: seq![],
     }
 }
 
@@ -1224,8 +1257,8 @@ pub open spec fn sat_v3() -> SpecRecovery {
     SpecRecovery { backlog: sat_v2().backlog.skip(1), ..pump_account(sat_v2(), sat_batch(), sat_rec(), 0) }
 }
 
-/// The acknowledged record's `SentRecord`, in a one-node store.
-pub open spec fn sat_tree() -> Tree<SentRecord> {
+/// The acknowledged record's `SentRecord` with frame buffer `f`, in a one-node store.
+pub open spec fn sat_tree_of(f: byteq::capvec::CapVec<crate::sent::RecFrame>) -> Tree<SentRecord> {
     Some(
         Box::new(
             byteq::avl::Node {
@@ -1239,7 +1272,7 @@ pub open spec fn sat_tree() -> Tree<SentRecord> {
                     ack_eliciting: true,
                     path_datagram: false,
                     acked_before: false,
-                    frames: arbitrary(),
+                    frames: f,
                 },
                 h: 1,
                 left: None,
@@ -1247,6 +1280,10 @@ pub open spec fn sat_tree() -> Tree<SentRecord> {
             },
         ),
     )
+}
+
+pub open spec fn sat_tree() -> Tree<SentRecord> {
+    sat_tree_of(arbitrary())
 }
 
 proof fn lemma_sat_rec_v0()
@@ -1280,7 +1317,9 @@ proof fn lemma_sat_rec_chain()
         rec_step_push(sat_v1(), sat_v2(), PacketKind::Initial, false, seq![sat_rec()]),
         rec_inv(sat_v2()),
         seq(sat_tree()).len() == 1,
-        rec_matches(seq(sat_tree())[0].1, sat_rec()),
+        // R6: the record's frames are its buffer's; an empty one (`sat_rec_tree` builds it) matches `sat_rec`.
+        forall|f: byteq::capvec::CapVec<crate::sent::RecFrame>|
+            f@ == Seq::<crate::sent::RecFrame>::empty() ==> rec_matches(#[trigger] seq(sat_tree_of(f))[0].1, sat_rec()),
         rec_step_pump(sat_v2(), sat_v3(), 0, 0),
         pump_report(sat_v2()) == Some((false, sat_rec())),
         rec_measure(sat_v3()) < rec_measure(sat_v2()),
@@ -1297,6 +1336,16 @@ proof fn lemma_sat_rec_chain()
     let t = sat_tree();
     assert(seq(t) =~= seq![(0u64, t.unwrap().val)]) by {
         assert(seq::<SentRecord>(None) =~= Seq::empty());
+    }
+    assert forall|f: byteq::capvec::CapVec<crate::sent::RecFrame>|
+        f@ == Seq::<crate::sent::RecFrame>::empty() implies rec_matches(
+        #[trigger] seq(sat_tree_of(f))[0].1,
+        sat_rec(),
+    ) by {
+        let tf = sat_tree_of(f);
+        assert(seq(tf) =~= seq![(0u64, tf.unwrap().val)]) by {
+            assert(seq::<SentRecord>(None) =~= Seq::empty());
+        }
     }
     let v3 = sat_v3();
     assert(v3.backlog =~= Seq::<SpecRecBatch>::empty());
@@ -1348,6 +1397,7 @@ pub fn sat_rec_tree() -> (t: Tree<SentRecord>)
         seq(t).len() == 1,
         rec_matches(seq(t)[0].1, sat_rec()),
         seq(t)[0].1.rec_ok(),
+        t == sat_tree_of(seq(t)[0].1.frames),
 {
     let frames = byteq::capvec::CapVec::<crate::sent::RecFrame>::new(0);
     let p = SentRecord {
@@ -1365,6 +1415,7 @@ pub fn sat_rec_tree() -> (t: Tree<SentRecord>)
     proof {
         assert(seq::<SentRecord>(None) =~= Seq::empty());
         assert(seq(t) =~= seq![(0u64, p)]);
+        assert(frames@ =~= seq![]);
         assert(avl_wf::<SentRecord>(None));
         reveal_with_fuel(byteq::avl::wf, 2);
         assert(byteq::avl::keys_lt::<SentRecord>(None, 0) && byteq::avl::keys_gt::<SentRecord>(None, 0));
@@ -1430,7 +1481,6 @@ proof fn lemma_sat_rec_steps()
                 mark_next: old.mark_next.update(i, false),
                 pto_count: 0,
                 space_bytes: old.space_bytes.update(i, Map::empty()),
-                records_total: (old.records_total - old.space_count[i]) as nat,
                 space_count: old.space_count.update(i, 0),
                 space_gen: old.space_gen.update(i, (old.space_gen[i] + 1) as u32),
                 teardown: old.teardown + 0,
@@ -1472,7 +1522,6 @@ proof fn lemma_sat_rec_steps()
         mark_next: old.mark_next.update(0, false),
         pto_count: 0,
         space_bytes: old.space_bytes.update(0, Map::empty()),
-        records_total: (old.records_total - old.space_count[0]) as nat,
         space_count: old.space_count.update(0, 0),
         space_gen: old.space_gen.update(0, (old.space_gen[0] + 1) as u32),
         teardown: old.teardown + 0,
@@ -1501,7 +1550,9 @@ pub proof fn sat_RecoveryApi()
         rec_inv(sat_v1()),
         rec_step_push(sat_v1(), sat_v2(), PacketKind::Initial, false, seq![sat_rec()]),
         seq(sat_tree()).len() == 1,
-        rec_matches(seq(sat_tree())[0].1, sat_rec()),
+        // R6: the record's frames are its buffer's; an empty one (`sat_rec_tree` builds it) matches `sat_rec`.
+        forall|f: byteq::capvec::CapVec<crate::sent::RecFrame>|
+            f@ == Seq::<crate::sent::RecFrame>::empty() ==> rec_matches(#[trigger] seq(sat_tree_of(f))[0].1, sat_rec()),
         rec_inv(sat_v2()),
         rec_step_pump(sat_v2(), sat_v3(), 0, 0),
         pump_report(sat_v2()) == Some((false, sat_rec())),
