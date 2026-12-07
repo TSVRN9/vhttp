@@ -58,8 +58,10 @@ one() {
     # no-op that verifies nothing: clean it first (tools/mutants.py also fails a log without a results line).
     (cd "$wt" && cargo clean -q -p "$2" --target-dir "${CARGO_TARGET_DIR:-$wt/target}/verus-partial") < /dev/null > "$1.clean-cargo.log" 2>&1 || { : > "$1.json"; echo "cargo clean -p $2 failed" > "$1.log"; return 0; }
     vf=$("$root/scripts/verus-features.sh" "$2") || { echo "verus-features.sh $2 failed" > "$1.log"; : > "$1.json"; return 0; }
+    # a method (Type::m) matches by its end, so a budgeted twin Type::m_b is no second match; a free fn is a unique substring
+    case $4 in *::*) vfn="*$4" ;; *) vfn=$4 ;; esac
     # shellcheck disable=SC2086
-    (cd "$wt/crates/$2" && cargo verus focus $vf -- --no-cheating --verify-only-module "$3" --verify-function "$4" --output-json --time-expanded) \
+    (cd "$wt/crates/$2" && cargo verus focus $vf -- --no-cheating --verify-only-module "$3" --verify-function "$vfn" --output-json --time-expanded) \
         < /dev/null > "$1.json" 2> "$1.log" || true
 }
 

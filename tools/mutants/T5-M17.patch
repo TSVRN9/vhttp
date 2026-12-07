@@ -1,7 +1,8 @@
 diff --git a/crates/quictls/src/server/glue.rs b/crates/quictls/src/server/glue.rs
+index f908681e..6c1a36ce 100644
 --- a/crates/quictls/src/server/glue.rs
 +++ b/crates/quictls/src/server/glue.rs
-@@ -171,7 +171,7 @@
+@@ -172,7 +172,7 @@ impl<'a> QuicServer<'a> {
              proof {
                  assert(c0.crypto_received(PacketKind::Initial, (e - 1) as nat));
              }

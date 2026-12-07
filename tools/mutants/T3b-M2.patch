@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/crypto_stream.rs b/crates/quic/src/crypto_stream.rs
-index 0504af2..9a4484d 100644
+index a1b7eb5d..e43b9e21 100644
 --- a/crates/quic/src/crypto_stream.rs
 +++ b/crates/quic/src/crypto_stream.rs
-@@ -422,7 +422,7 @@ impl CryptoStream {
+@@ -423,7 +423,7 @@ impl CryptoStream {
              }
              self.td = j;
          }

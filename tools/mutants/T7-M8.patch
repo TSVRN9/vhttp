@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/crypto_stream.rs b/crates/quic/src/crypto_stream.rs
-index 0504af2..152e92a 100644
+index a1b7eb5d..9fc88e28 100644
 --- a/crates/quic/src/crypto_stream.rs
 +++ b/crates/quic/src/crypto_stream.rs
-@@ -67,7 +67,13 @@ pub open spec fn ooo_held(s: CryptoStream, off: u64, d: Seq<u8>) -> nat {
+@@ -68,7 +68,13 @@ pub open spec fn ooo_held(s: CryptoStream, off: u64, d: Seq<u8>) -> nat {
  
  /// The number of maximal runs they form.
  pub open spec fn ooo_runs(s: CryptoStream, off: u64, d: Seq<u8>) -> nat {
@@ -17,7 +17,7 @@ index 0504af2..152e92a 100644
  }
  
  /// The errors `on_crypto` may return: CRYPTO_BUFFER_EXCEEDED when a non-empty frame would take
-@@ -195,6 +201,7 @@ pub struct CryptoStream {
+@@ -196,6 +202,7 @@ pub struct CryptoStream {
      /// The teardown slot: retired stores (`retire`), freed a bounded piece per call (`free_some`). Its keys are
      /// all below `base`, so a store retired onto a full slot joins it in O(log n).
      td: Tree<CapVec<u8>>,
@@ -25,7 +25,7 @@ index 0504af2..152e92a 100644
      /// Every insertion since the last `retire`, which records the bytes below its base (read,
      /// but not data received anew) as zeros.
      ins: Ghost<Seq<(nat, Seq<u8>)>>,
-@@ -346,6 +353,7 @@ impl CryptoStream {
+@@ -347,6 +354,7 @@ impl CryptoStream {
              hi: 0,
              st: Frags::new(),
              td: None,
@@ -33,7 +33,7 @@ index 0504af2..152e92a 100644
              ins: Ghost(Seq::empty()),
              hist: Ghost(Seq::empty()),
          };
-@@ -599,7 +607,7 @@ impl CryptoStream {
+@@ -600,7 +608,7 @@ impl CryptoStream {
          } else {
              0
          };
@@ -42,7 +42,7 @@ index 0504af2..152e92a 100644
              //= https://www.rfc-editor.org/rfc/rfc9000#section-7.5
              //# If an endpoint does not expand its buffer, it MUST close
              //# the connection with a CRYPTO_BUFFER_EXCEEDED error code.
-@@ -609,6 +617,9 @@ impl CryptoStream {
+@@ -610,6 +618,9 @@ impl CryptoStream {
          proof {
              work = work + ci;
          }

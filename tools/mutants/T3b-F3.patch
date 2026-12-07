@@ -1,8 +1,8 @@
-diff --git a/crates/quic/src/conn/mod.rs b/crates/quic/src/conn/mod.rs
-index 1fa6a88..8cd1f9b 100644
---- a/crates/quic/src/conn/mod.rs
-+++ b/crates/quic/src/conn/mod.rs
-@@ -6595,10 +6595,6 @@ impl Connection {
+diff --git a/crates/quic/src/conn/close.rs b/crates/quic/src/conn/close.rs
+index b9ec6702..659185f5 100644
+--- a/crates/quic/src/conn/close.rs
++++ b/crates/quic/src/conn/close.rs
+@@ -105,10 +105,6 @@ impl Connection {
                  }
                  self.live_h = false;
                  self.sent_h.drain_inflight(&mut lost);

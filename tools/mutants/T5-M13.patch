@@ -1,19 +1,8 @@
-diff --git a/crates/quictls/src/server/mod.rs b/crates/quictls/src/server/mod.rs
---- a/crates/quictls/src/server/mod.rs
-+++ b/crates/quictls/src/server/mod.rs
-@@ -526,6 +526,8 @@
-     /// The connection when `level` left Initial: `init_end` is the end of what it had received.
-     #[allow(dead_code)]
-     init_rx: Ghost<Connection>,
-+    pre_end: u64,
-+    pre_rx: Ghost<Connection>,
-     /// D13: the last datagram `receive` left CRYPTO backlog after while the handshake was incomplete, and its path;
-     /// `pump_backlog` refeeds its 1-RTT packets once the handshake completes there.
-     stash: Option<(CapVec<u8>, PathId)>,
 diff --git a/crates/quictls/src/server/accept.rs b/crates/quictls/src/server/accept.rs
+index 69f427d6..0aa33aec 100644
 --- a/crates/quictls/src/server/accept.rs
 +++ b/crates/quictls/src/server/accept.rs
-@@ -82,6 +82,8 @@
+@@ -82,6 +82,8 @@ impl<'a> QuicServer<'a> {
              init_end: 0,
              fed_i: 0,
              fed_h: 0,
@@ -22,22 +11,11 @@ diff --git a/crates/quictls/src/server/accept.rs b/crates/quictls/src/server/acc
              init_rx: Ghost(cs),
              stash: None,
              log: Ghost(Seq::empty()),
-diff --git a/crates/quictls/src/server/receive.rs b/crates/quictls/src/server/receive.rs
---- a/crates/quictls/src/server/receive.rs
-+++ b/crates/quictls/src/server/receive.rs
-@@ -22,6 +22,8 @@
-         reveal(wf_h3);
-         let ghost mut work: nat = 0;
-         let was = self.h3.conn().handshake_complete();
-+        self.pre_end = initial_end(self.h3.conn());
-+        self.pre_rx = Ghost(self.h3.conn_spec());
-         let ghost c0 = self.h3.conn_spec();
-         let Ghost(cp) = quic::pipeline::receive(self.h3.conn_mut(), d, path, now, &r.conn, &self.keys);
-         proof {
 diff --git a/crates/quictls/src/server/glue.rs b/crates/quictls/src/server/glue.rs
+index f908681e..dafc97d7 100644
 --- a/crates/quictls/src/server/glue.rs
 +++ b/crates/quictls/src/server/glue.rs
-@@ -777,8 +777,8 @@
+@@ -885,8 +885,8 @@ impl<'a> QuicServer<'a> {
          ensures
              *final(self) == (QuicServer { init_end: final(self).init_end, init_rx: final(self).init_rx, ..*old(self) }),
              final(self).init_end == old(self).fed_i,
@@ -48,7 +26,7 @@ diff --git a/crates/quictls/src/server/glue.rs b/crates/quictls/src/server/glue.
              final(self).init_end <= old(self).h3.conn_spec().crypto_base_spec(PacketKind::Initial),
              forall|p: nat| #[trigger] final(self).init_rx@.crypto_received(PacketKind::Initial, p) ==> p < final(self).init_end,
              final(self).init_end > 0 ==> final(self).init_rx@.crypto_received(PacketKind::Initial, (final(self).init_end - 1) as nat),
-@@ -790,8 +790,8 @@
+@@ -898,8 +898,8 @@ impl<'a> QuicServer<'a> {
          reveal(wf_log);
          reveal(wf_hs);
          reveal(wf_h3);
@@ -59,3 +37,29 @@ diff --git a/crates/quictls/src/server/glue.rs b/crates/quictls/src/server/glue.
      }
  
      /// `Secrets`: the packet keys of level `l`; at Handshake, TLS now receives there.
+diff --git a/crates/quictls/src/server/mod.rs b/crates/quictls/src/server/mod.rs
+index c3c0b0ad..65741b72 100644
+--- a/crates/quictls/src/server/mod.rs
++++ b/crates/quictls/src/server/mod.rs
+@@ -711,6 +711,8 @@ pub struct QuicServer<'a> {
+     /// The connection when `level` left Initial: `init_end` is the end of what it had received.
+     #[allow(dead_code)]
+     init_rx: Ghost<Connection>,
++    pre_end: u64,
++    pre_rx: Ghost<Connection>,
+     /// D13: the last datagram `receive` left CRYPTO backlog after while the handshake was incomplete, and its path;
+     /// `pump_backlog` refeeds its 1-RTT packets once the handshake completes there.
+     stash: Option<(CapVec<u8>, PathId)>,
+diff --git a/crates/quictls/src/server/receive.rs b/crates/quictls/src/server/receive.rs
+index 2b903cf5..ed600594 100644
+--- a/crates/quictls/src/server/receive.rs
++++ b/crates/quictls/src/server/receive.rs
+@@ -22,6 +22,8 @@ impl<'a> QuicServer<'a> {
+         reveal(wf_h3);
+         let ghost mut work: nat = 0;
+         let was = self.h3.conn().handshake_complete();
++        self.pre_end = initial_end(self.h3.conn());
++        self.pre_rx = Ghost(self.h3.conn_spec());
+         let ghost c0 = self.h3.conn_spec();
+         let Ghost(cp) = quic::pipeline::receive(self.h3.conn_mut(), d, path, now, &r.conn, &self.keys);
+         proof {

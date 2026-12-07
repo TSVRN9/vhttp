@@ -1,7 +1,8 @@
 diff --git a/crates/quictls/src/server/glue.rs b/crates/quictls/src/server/glue.rs
+index f908681e..0a4ae3a6 100644
 --- a/crates/quictls/src/server/glue.rs
 +++ b/crates/quictls/src/server/glue.rs
-@@ -352,11 +352,11 @@
+@@ -385,11 +385,11 @@ impl<'a> QuicServer<'a> {
          let ghost cfg = self.hs.cfg_view();
          let ghost tp = self.hs.tp_view();
          proof {
@@ -10,8 +11,8 @@ diff --git a/crates/quictls/src/server/glue.rs b/crates/quictls/src/server/glue.
          }
          // TLS's step consumes exactly the bytes `crypto_read` handed over, which `fed` counts.
          let ghost step = spec_on_crypto(cfg, tp, h0, l, b@, r.tls@);
--        match self.hs.on_crypto(l, b.as_slice(), &r.tls, &mut ev) {
-+        match self.hs.on_crypto(l, vstd::slice::slice_subrange(b.as_slice(), 1, b.len()), &r.tls, &mut ev) {
+-        let (tr, ev) = self.hs.on_crypto_cv(l, b.as_slice(), &r.tls);
++        let (tr, ev) = self.hs.on_crypto_cv(l, vstd::slice::slice_subrange(b.as_slice(), 1, b.len()), &r.tls);
+         match tr {
              Err(code) => {
                  proof {
-                     assert(step.1 is Err ==> self.hs@ == step.0);

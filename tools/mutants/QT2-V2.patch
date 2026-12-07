@@ -1,8 +1,8 @@
 diff --git a/crates/h3/src/uni.rs b/crates/h3/src/uni.rs
-index 740786d3..20435978 100644
+index fa558895..67e8d6f6 100644
 --- a/crates/h3/src/uni.rs
 +++ b/crates/h3/src/uni.rs
-@@ -198,7 +198,7 @@ pub open spec fn rfc_control_header_error(st: CtrlState, ty: u64, len: u64) -> O
+@@ -199,7 +199,7 @@ pub open spec fn rfc_control_header_error(st: CtrlState, ty: u64, len: u64) -> O
  /// `e` is the error `rfc_control_header_error` (each of its rows cited there) gives a control-stream frame of type
  /// `ty` and length `len` in state `st`. A stricter refusal than its fails `control_header_error`'s proof.
  pub open spec fn control_header_allowed_err(st: CtrlState, ty: u64, len: u64, e: u64) -> bool {

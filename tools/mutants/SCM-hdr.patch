@@ -1,0 +1,13 @@
+diff --git a/crates/h3/src/req_spec.rs b/crates/h3/src/req_spec.rs
+index 5a285427..3bd8f108 100644
+--- a/crates/h3/src/req_spec.rs
++++ b/crates/h3/src/req_spec.rs
+@@ -320,7 +320,7 @@ proof fn lemma_allowed_rest_err_rejects()
+ //# detected MUST be treated as a stream error of type H3_MESSAGE_ERROR.
+ /// `e` is the error a complete HEADERS payload `q` is in phase `ph`.
+ pub open spec fn allowed_hdr_err(ph: Phase, q: Seq<u8>, e: ReqError) -> bool {
+-    rfc_headers(ph, q) == Err::<(SpecReqEvent, Phase), ReqError>(e)
++    rfc_headers(ph, q) == Err::<(SpecReqEvent, Phase), ReqError>(e) || e == ReqError::Stream(H3_MESSAGE_ERROR)
+ }
+ 
+ /// `allowed_hdr_err` is not vacuous: a section after the trailers is never a malformed message (it is a

@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/send_stream.rs b/crates/quic/src/send_stream.rs
-index d8686b6..78ee1c9 100644
+index bebb974d..8c62a158 100644
 --- a/crates/quic/src/send_stream.rs
 +++ b/crates/quic/src/send_stream.rs
-@@ -735,16 +735,11 @@ fn resend_len(r: u64, m: u64) -> (k: Option<u64>)
+@@ -736,16 +736,11 @@ fn resend_len(r: u64, m: u64) -> (k: Option<u64>)
          k is None ==> r > m && (r < 2 * FLOOR || m < FLOOR),
          k matches Some(k) ==> 0 < k <= r || r == 0,
          k matches Some(k) ==> k <= m,

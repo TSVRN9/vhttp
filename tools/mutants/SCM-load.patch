@@ -1,0 +1,13 @@
+diff --git a/crates/shell/src/load/mod.rs b/crates/shell/src/load/mod.rs
+index bb54be26..c81bd4a4 100644
+--- a/crates/shell/src/load/mod.rs
++++ b/crates/shell/src/load/mod.rs
+@@ -355,7 +355,7 @@ pub open spec fn config_of(args: Seq<Seq<u8>>, files: Seq<Seq<u8>>) -> Option<Sp
+ //# The sender's certificate MUST come in the first
+ //# CertificateEntry in the list.
+ pub open spec fn allowed_load_err(args: Seq<Seq<u8>>, files: Seq<Seq<u8>>, e: LoadErr) -> bool {
+-    spec_load(args, files) == Err::<SpecLoad, LoadErr>(e)
++    spec_load(args, files) == Err::<SpecLoad, LoadErr>(e) || e == LoadErr::Address
+ }
+ 
+ /// Every configuration `config_of` gives is one `build_config` accepts, so `ServerConfig::wf` holds of it.
