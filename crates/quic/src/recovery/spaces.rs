@@ -163,6 +163,16 @@ pub proof fn lemma_same_refl(a: Seq<SpecRecord>)
 {
 }
 
+/// D6: space `k`'s loss time: its oldest record's send time plus the time threshold `delay`, when that record is
+/// below the largest acknowledged (it is not yet lost, so this is when it would be, RFC 9002 §6.1.2), else none.
+pub open spec fn loss_time_of(s: SentStore, delay: u64) -> Option<u64> {
+    if s.ents().len() > 0 && s.largest_acked_spec() is Some && s.ents()[0].0 < s.largest_acked_spec()->0 {
+        Some(crate::recovery::sat_add(s.ents()[0].1.time, delay))
+    } else {
+        None
+    }
+}
+
 // =====================================================================================================================
 // The per-space workers: one store and the recovery state, borrowed apart
 // =====================================================================================================================
@@ -1064,6 +1074,57 @@ impl RecSpaces {
             self.lemma_wf();
         }
         self.rec.on_pto_fired(k, others, Tracked(bud));
+        proof {
+            let w = self.rec.v();
+            assert(acct_kept(v, w));
+            lemma_acct_kept(v, w, PacketKind::Initial, recs_view(self.st_i.ents()), self.clock@);
+            lemma_acct_kept(v, w, PacketKind::Handshake, recs_view(self.st_h.ents()), self.clock@);
+            lemma_acct_kept(v, w, PacketKind::OneRtt, recs_view(self.st_1.ents()), self.clock@);
+        }
+    }
+
+    //= https://www.rfc-editor.org/rfc/rfc9002#section-6.1.2
+    //# If packets sent prior to the largest acknowledged packet cannot yet
+    //# be declared lost, then a timer SHOULD be set for the remaining time.
+    /// D6: space `k`'s loss time set from its store (after `on_lost_b`), in O(log n).
+    pub fn loss_time_b(&mut self, k: PacketKind, delay: u64, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(bud).n() >= c_st_first() + x_rec(0),
+        ensures
+            final(self).wf(),
+            final(self).clock() == old(self).clock(),
+            forall|k2: PacketKind| #[trigger] final(self).store(k2) == old(self).store(k2),
+            rec_step_loss_time(old(self).view(), final(self).view(), k, loss_time_of(old(self).store(k), delay)),
+            old(bud).n() - final(bud).n() <= c_st_first() + x_rec(0),
+    {
+        let ghost v = self.rec.v();
+        proof {
+            self.lemma_wf();
+        }
+        let (f, la) = match k {
+            PacketKind::Initial => (self.st_i.first_b(Tracked(bud)), self.st_i.largest_acked()),
+            PacketKind::Handshake => (self.st_h.first_b(Tracked(bud)), self.st_h.largest_acked()),
+            PacketKind::OneRtt => (self.st_1.first_b(Tracked(bud)), self.st_1.largest_acked()),
+        };
+        let t = match (f, la) {
+            (Some((pn, time)), Some(l)) => if pn < l {
+                Some(if time > u64::MAX - delay { u64::MAX } else { time + delay })
+            } else {
+                None
+            },
+            _ => None,
+        };
+        proof {
+            assert(t == loss_time_of(self.store(k), delay)) by {
+                match k {
+                    PacketKind::Initial => {},
+                    PacketKind::Handshake => {},
+                    PacketKind::OneRtt => {},
+                }
+            }
+        }
+        self.rec.set_loss_time(k, t, Tracked(bud));
         proof {
             let w = self.rec.v();
             assert(acct_kept(v, w));
