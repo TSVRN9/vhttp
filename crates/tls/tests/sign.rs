@@ -34,7 +34,7 @@ fn ecdsa_verifies() {
 
 #[test]
 fn rsa_verifies() {
-    let key = SigningKey::Rsa(rsa_key());
+    let key = SigningKey::Rsa(tls::config::RsaKey(rsa_key()));
     let content = cv_content(&[0x5a; 32]);
     let pk = RsaPublicKeyComponents { n: &RSA_N[..], e: &RSA_E[..] };
     let sig = sign_cv(&key, &[0x5a; 32], &[0x33; 32]).unwrap();

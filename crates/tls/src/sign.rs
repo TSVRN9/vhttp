@@ -28,7 +28,7 @@ pub open spec fn spec_cv_raw(key: SpecSigningKey, m: Seq<u8>, salt: Seq<u8>) -> 
             Some(rs) => Some(spec_ecdsa_der(rs)),
             None => None,
         },
-        SpecSigningKey::Rsa(k) => Some(spec_rsassa_pss_sign(k, m, salt)),
+        SpecSigningKey::Rsa(k) => Some(spec_rsassa_pss_sign(k.0, m, salt)),
     }
 }
 
@@ -121,7 +121,7 @@ pub fn sign_cv(key: &SigningKey, th: &[u8; 32], salt: &[u8; 32]) -> (r: Result<V
                 None => return Err(ALERT_INTERNAL_ERROR),
             }
         },
-        SigningKey::Rsa(k) => rsa_pss_sha256_sign(k, &content, salt),
+        SigningKey::Rsa(k) => rsa_pss_sha256_sign(&k.0, &content, salt),
     };
     //= https://www.rfc-editor.org/rfc/rfc8446#section-4.4.3
     //# Servers MUST send this message when authenticating
