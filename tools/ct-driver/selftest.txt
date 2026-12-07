@@ -186,3 +186,15 @@ shell::load::pkcs8::pkcs8_fill #1(0x0usize,0x1usize) 01000102030405060708090a0b0
 shell::load::pkcs8::pkcs8_fill #1(0x0usize,0x1usize) 02000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f => (false,#0(000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f))
 shell::load::pkcs8::pkcs8_fill #0([(0x0usize,0x1usize),(0x1usize,0x2usize),(0x2usize,0x3usize),(0x3usize,0x4usize),(0x4usize,0x5usize)]) 0102030405 => (true,#1(01,02,03,04,05))
 shell::load::pratt::key_cert_fill #0((0x4u64,0x5u64),(0x7u64,0x8u64),[(0xeu64,0xfu64)],[(0x11u64,0x12u64)],[(0x0u64,0x1u64)],[(0x18u64,0x19u64)],[(0x1bu64,0x1cu64)],[(0x1eu64,0x1fu64)]) 301d02010502010630153013020103020102300b3009020102020101020101 mut:[#0(-,-)] mut:[#0(-,0x0u16,-)] => (05,06) [#0(03,02)] [#0(02,0x1u16,01)]
+# the PEM decode (SH-COST-PEM), all by ct_root_vectors: the shape of a BEGIN line ending CRLF (kept), a text line
+# (SP, `=` and LF kept, the alphabet as `A`, `-` as 0) and a dash line after a tab (kept); the text at two ranges; the pad
+# count of `QQ==`, `QUI=` and `QUJD`; the decode of `QQ==` and of `QR==` (the same value, a nonzero pad bit, RFC 4648
+# §3.5) and of `QUJD`
+shell::load::pemshape::pem_shape 2d2d2d2d2d424547494e204b2d2d2d2d2d0d0a2051782b2f3d2d0a092d780a => (2d2d2d2d2d424547494e204b2d2d2d2d2d0d0a20414141413d000a092d780a,())
+shell::load::pem::pem_text 4142434445464748 [(0x1usize,0x3usize),(0x5usize,0x8usize)] => (4243464748,())
+shell::load::b64::b64_pads 51513d3d => 0x2u64
+shell::load::b64::b64_pads 5155493d => 0x1u64
+shell::load::b64::b64_pads 51554a44 => 0x0u64
+shell::load::b64::b64_dec 51513d3d 0x2u64 => (true,41,())
+shell::load::b64::b64_dec 51523d3d 0x2u64 => (false,41,())
+shell::load::b64::b64_dec 51554a44 0x0u64 => (true,414243,())
