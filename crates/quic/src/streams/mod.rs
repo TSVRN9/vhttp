@@ -100,6 +100,8 @@ struct Entry {
     /// The id is in `Streams::q` (9b2 D13): set when bytes or the FIN are left to deliver, cleared
     /// only by `deliver_some` as it pops the id.
     queued: bool,
+    /// H34-R1: the application released this peer stream (`Streams::release`); `gc` removes a peer stream only then.
+    released: bool,
 }
 
 /// The most peer streams of each type we let the peer have open (our `initial_max_streams_*`). The map's height bound
@@ -1997,6 +1999,75 @@ spec fn wf_fins(entries: Seq<Entry>, resets: Map<u64, u64>, removed: Set<u64>, f
     &&& forall|x: u64| #[trigger] removed.contains(x) && x % 4 == 0 ==> ended_rec(fins, resets, x)
 }
 
+/// `Streams::wf`'s release record (H34-R1): an entry whose flag is set has its id in `released`, and every removed
+/// stream was released (`gc` removes a peer stream only once its flag is set).
+#[verifier::opaque]
+spec fn wf_rel(entries: Seq<Entry>, removed: Set<u64>, released: Set<u64>) -> bool {
+    &&& forall|k: int| 0 <= k < entries.len() && (#[trigger] entries[k]).released ==> released.contains(entries[k].id)
+    &&& removed.subset_of(released)
+}
+
+/// Entry `i` replaced by `ne` with the same id and flag: `wf_rel` holds.
+proof fn lemma_rel_update(a: Seq<Entry>, i: int, ne: Entry, removed: Set<u64>, released: Set<u64>)
+    requires
+        wf_rel(a, removed, released),
+        0 <= i < a.len(),
+        ne.id == a[i].id,
+        ne.released == a[i].released,
+    ensures
+        wf_rel(a.update(i, ne), removed, released),
+{
+    reveal(wf_rel);
+    let t = a.update(i, ne);
+    assert forall|k: int| 0 <= k < t.len() && (#[trigger] t[k]).released implies released.contains(t[k].id) by {
+        if k != i {
+            assert(t[k] == a[k]);
+        }
+    }
+}
+
+/// An entry inserted with its flag clear: `wf_rel` holds.
+proof fn lemma_rel_insert(a: Seq<Entry>, r: int, e: Entry, removed: Set<u64>, released: Set<u64>)
+    requires
+        wf_rel(a, removed, released),
+        0 <= r <= a.len(),
+        !e.released,
+    ensures
+        wf_rel(a.insert(r, e), removed, released),
+{
+    reveal(wf_rel);
+    let t = a.insert(r, e);
+    assert forall|k: int| 0 <= k < t.len() && (#[trigger] t[k]).released implies released.contains(t[k].id) by {
+        if k < r {
+            assert(t[k] == a[k]);
+        } else if k > r {
+            assert(t[k] == a[k - 1]);
+        }
+    }
+}
+
+/// Entry `i` removed, its id joining `removed` only if its flag is set (a peer stream's), or not at all.
+proof fn lemma_rel_remove(a: Seq<Entry>, i: int, m0: Set<u64>, m1: Set<u64>, released: Set<u64>)
+    requires
+        wf_rel(a, m0, released),
+        0 <= i < a.len(),
+        m1 == m0 || (m1 == m0.insert(a[i].id) && a[i].released),
+    ensures
+        wf_rel(a.remove(i), m1, released),
+{
+    reveal(wf_rel);
+    let t = a.remove(i);
+    assert forall|k: int| 0 <= k < t.len() && (#[trigger] t[k]).released implies released.contains(t[k].id) by {
+        let kk = if k < i { k } else { k + 1 };
+        assert(t[k] == a[kk]);
+    }
+    assert(m1.subset_of(released)) by {
+        if m1 != m0 {
+            assert(released.contains(a[i].id));
+        }
+    }
+}
+
 /// The connection's streams.
 pub struct Streams {
     ids: StreamIds,
@@ -2031,6 +2102,9 @@ pub struct Streams {
     /// QS-4b: the streams whose FIN the application wrote (`write` with `fin`), removed streams included. With
     /// `resets`, the send side's history: a sending part ends only after one of them (`wf_fins`).
     fins: Ghost<Set<u64>>,
+    /// H34-R1: the peer streams the application released (`release`): their credit may return once both parts are
+    /// terminal. Only `release` grows it; `wf_rel` ties it to the entries' flags and `removed`.
+    released: Ghost<Set<u64>>,
     /// Σ counted (which equals Σ retired) over the removed streams.
     gone: Ghost<nat>,
     /// Σ bytes sent (`sent_end`) over the removed entries.
@@ -2106,6 +2180,21 @@ impl Streams {
     /// Stream `id`'s receiving part, as specified.
     pub open spec fn rx_spec(&self, id: u64) -> SpecRecv {
         rfc_recv(id, self.rx_window(id), self.rx_trace(id))
+    }
+
+    /// The application released peer stream `id` (H34-R1).
+    pub closed spec fn is_released(&self, id: u64) -> bool {
+        self.released@.contains(id)
+    }
+
+    /// Every removed stream was released: a peer stream's credit returns only after the application let go.
+    pub proof fn lemma_removed_released(&self)
+        requires
+            self.wf(),
+        ensures
+            forall|x: u64| #[trigger] self.is_removed(x) ==> self.is_released(x),
+    {
+        reveal(wf_rel);
     }
 
     /// Peer stream `id` was removed: both its parts reached a terminal state.
@@ -2254,6 +2343,7 @@ impl Streams {
         &&& wf_send_buf(self.entries@)
         &&& wf_entries(self.entries@, self.ids, self.rx_bidi, self.rx_uni, self.rtr@, self.removed@, self.resets@)
         &&& wf_fins(self.entries@, self.resets@, self.removed@, self.fins@)
+        &&& wf_rel(self.entries@, self.removed@, self.released@)
         // D13: the delivery queue.
         &&& queue_ok(self.entries@, self.q)
         &&& self.entries.wf()
@@ -2539,7 +2629,7 @@ impl Streams {
             r.tx_held() == 0,
             r.measure() == 0,
     {
-        proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); reveal(wf_fins); }
+        proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); reveal(wf_fins); reveal(wf_rel); }
         let r = Streams {
             ids: StreamIds::new(
                 local.initial_max_streams_bidi,
@@ -2560,6 +2650,7 @@ impl Streams {
             removed: Ghost(Set::empty()),
             resets: Ghost(Map::empty()),
             fins: Ghost(Set::empty()),
+            released: Ghost(Set::empty()),
             gone: Ghost(0),
             tx_gone: Ghost(0),
             q: IdQueue::new(),
@@ -2634,6 +2725,7 @@ impl Streams {
         &&& self.removed == o.removed
         &&& self.resets == o.resets
         &&& self.fins == o.fins
+        &&& self.released == o.released
         &&& self.gone == o.gone
         &&& self.tx_gone == o.tx_gone
         &&& self.q == o.q

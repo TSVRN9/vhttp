@@ -284,7 +284,7 @@ impl Streams {
         proof {
             lemma_entries_bound(*self);
         }
-        let mut e = Entry { id: k, recv: None, send: None, queued: false };
+        let mut e = Entry { id: k, recv: None, send: None, queued: false, released: false };
         let _ = self.entries.em_swap(k, Ghost(i), &mut e);
         proof {
             assert(entry_ok(e, s0.rx_bidi, s0.rx_uni));
@@ -591,7 +591,7 @@ impl Streams {
         proof {
             lemma_entries_bound(*self);
         }
-        let mut e = Entry { id: k, recv: None, send: None, queued: false };
+        let mut e = Entry { id: k, recv: None, send: None, queued: false, released: false };
         self.entries.em_swap_b(k, Ghost(i), &mut e, Tracked(bud));
         proof {
             assert(entry_ok(e, s0.rx_bidi, s0.rx_uni));

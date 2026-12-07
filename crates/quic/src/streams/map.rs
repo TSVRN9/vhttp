@@ -79,7 +79,7 @@ impl Streams {
         } else {
             None
         };
-        let e = Entry { id: x, recv: Some(recv), send, queued: false };
+        let e = Entry { id: x, recv: Some(recv), send, queued: false, released: false };
         let (Ghost(r), Ghost(c)) = self.entries.em_insert(e);
         self.rtr = Ghost(self.rtr@.insert(x, Seq::empty()));
         proof {
@@ -447,7 +447,7 @@ impl Streams {
         } else {
             None
         };
-        let e = Entry { id: x, recv: Some(recv), send, queued: false };
+        let e = Entry { id: x, recv: Some(recv), send, queued: false, released: false };
         // The parts built (`c_pnew`), then the map insert.
         tick(Tracked(bud), 2);
         let Ghost(r) = self.entries.em_insert_b(e, Tracked(bud));

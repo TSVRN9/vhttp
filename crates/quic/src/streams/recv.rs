@@ -78,7 +78,7 @@ impl Streams {
         let ghost s0 = *self;
         let ghost id = self.entries@[i as int].id;
         let ghost a = self.entries@;
-        let mut e = Entry { id: k, recv: None, send: None, queued: false };
+        let mut e = Entry { id: k, recv: None, send: None, queued: false, released: false };
         proof {
             lemma_entries_bound(s0);
         }
@@ -274,7 +274,7 @@ impl Streams {
             self.q.lemma_len();
         }
         let _ = self.q.pop();
-        let mut e = Entry { id: k, recv: None, send: None, queued: false };
+        let mut e = Entry { id: k, recv: None, send: None, queued: false, released: false };
         proof {
             lemma_entries_bound(s0);
         }
@@ -389,7 +389,7 @@ impl Streams {
         let ghost id = self.entries@[i as int].id;
         let ghost a = self.entries@;
         let ghost ev0 = ev@;
-        let mut e = Entry { id: k, recv: None, send: None, queued: false };
+        let mut e = Entry { id: k, recv: None, send: None, queued: false, released: false };
         proof {
             lemma_entries_bound(s0);
         }
@@ -867,7 +867,7 @@ impl Streams {
         let ghost s0 = *self;
         let ghost id = self.entries@[i as int].id;
         let ghost a = self.entries@;
-        let mut e = Entry { id: k, recv: None, send: None, queued: false };
+        let mut e = Entry { id: k, recv: None, send: None, queued: false, released: false };
         proof {
             lemma_entries_bound(s0);
         }
@@ -981,7 +981,7 @@ impl Streams {
             self.q.lemma_len();
         }
         let _ = self.q.pop();
-        let mut e = Entry { id: k, recv: None, send: None, queued: false };
+        let mut e = Entry { id: k, recv: None, send: None, queued: false, released: false };
         proof {
             lemma_entries_bound(s0);
         }
@@ -1096,7 +1096,7 @@ impl Streams {
         let ghost id = self.entries@[i as int].id;
         let ghost a = self.entries@;
         let ghost ev0 = ev@;
-        let mut e = Entry { id: k, recv: None, send: None, queued: false };
+        let mut e = Entry { id: k, recv: None, send: None, queued: false, released: false };
         proof {
             lemma_entries_bound(s0);
         }
