@@ -692,9 +692,9 @@ pub(super) proof fn lemma_quiet_step(s0: Streams, s1: Streams)
         forall|j: u64| #[trigger] s1.rx_trace(j) == s0.rx_trace(j),
         forall|j: u64| #[trigger] s0.is_removed(j) ==> s1.is_removed(j),
     ensures
-        peer_step(s0, s1, Seq::<SpecStreamEvent>::empty()),
-        peer_limits_kept(s0, s1),
+        peer_quiet(s0, s1),
 {
+    reveal(peer_quiet);
     lemma_rx_same(s0, s1);
     lemma_peer_step_quiet(s0, s1, Seq::<SpecStreamEvent>::empty());
 }
@@ -709,14 +709,31 @@ pub(super) proof fn lemma_stop_step(s0: Streams, s1: Streams, id: u64)
         s1.rx_trace(id) == s0.rx_trace(id) || s1.rx_trace(id) == s0.rx_trace(id).push(SpecRecvIn::Stop),
         forall|j: u64| #[trigger] s0.is_removed(j) ==> s1.is_removed(j),
     ensures
-        peer_step(s0, s1, Seq::<SpecStreamEvent>::empty()),
-        peer_limits_kept(s0, s1),
+        peer_quiet(s0, s1),
 {
+    reveal(peer_quiet);
     lemma_recv_push(id, s0.rx_window(id), s0.rx_trace(id), SpecRecvIn::Stop);
     assert forall|j: u64| #[trigger] s1.rx_spec(j).events == s0.rx_spec(j).events by {
         assert(s1.rx_window(j) == s0.rx_window(j));
     }
     lemma_peer_step_quiet(s0, s1, Seq::<SpecStreamEvent>::empty());
+}
+
+/// A step that appends nothing and keeps the peer limits (the ACK, loss and application ops), as one opaque fact so
+/// callers' contexts stay small; `lemma_peer_quiet` opens it.
+#[verifier::opaque]
+pub open spec fn peer_quiet(s0: Streams, s1: Streams) -> bool {
+    peer_step(s0, s1, Seq::<SpecStreamEvent>::empty()) && peer_limits_kept(s0, s1)
+}
+
+pub proof fn lemma_peer_quiet(s0: Streams, s1: Streams)
+    requires
+        peer_quiet(s0, s1),
+    ensures
+        peer_step(s0, s1, Seq::<SpecStreamEvent>::empty()),
+        peer_limits_kept(s0, s1),
+{
+    reveal(peer_quiet);
 }
 
 } // verus!

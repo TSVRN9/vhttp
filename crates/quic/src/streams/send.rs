@@ -116,8 +116,7 @@ impl Streams {
         ensures
             Self::write_ensures(*old(self), *final(self), id, data, fin, r),
             // QS-4: no receive history changes, nothing pushed, the peer limits kept.
-            peer_step(*old(self), *final(self), Seq::<SpecStreamEvent>::empty()),
-            peer_limits_kept(*old(self), *final(self)),
+            peer_quiet(*old(self), *final(self)),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         proof {
@@ -344,8 +343,7 @@ impl Streams {
         ensures
             Self::reset_ensures(*old(self), *final(self), id, code),
             // QS-4: no receive history changes, nothing pushed, the peer limits kept.
-            peer_step(*old(self), *final(self), Seq::<SpecStreamEvent>::empty()),
-            peer_limits_kept(*old(self), *final(self)),
+            peer_quiet(*old(self), *final(self)),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;
@@ -453,8 +451,7 @@ impl Streams {
         ensures
             Self::flush_ensures(*old(self), *final(self), id),
             // QS-4: no receive history changes, nothing pushed, the peer limits kept.
-            peer_step(*old(self), *final(self), Seq::<SpecStreamEvent>::empty()),
-            peer_limits_kept(*old(self), *final(self)),
+            peer_quiet(*old(self), *final(self)),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;
@@ -513,8 +510,7 @@ impl Streams {
         ensures
             Self::flush_ensures(*old(self), *final(self), id),
             // QS-4: no receive history changes, nothing pushed, the peer limits kept.
-            peer_step(*old(self), *final(self), Seq::<SpecStreamEvent>::empty()),
-            peer_limits_kept(*old(self), *final(self)),
+            peer_quiet(*old(self), *final(self)),
             old(bud).n() - final(bud).n() <= c_find() + 2 * c_swap(),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
@@ -594,8 +590,7 @@ impl Streams {
         ensures
             Self::stop_sending_ensures(*old(self), *final(self), id, code),
             // QS-4: no receive history changes, nothing pushed, the peer limits kept.
-            peer_step(*old(self), *final(self), Seq::<SpecStreamEvent>::empty()),
-            peer_limits_kept(*old(self), *final(self)),
+            peer_quiet(*old(self), *final(self)),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;
@@ -666,8 +661,7 @@ impl Streams {
         ensures
             Self::write_ensures(*old(self), *final(self), id, data, fin, r),
             // QS-4: no receive history changes, nothing pushed, the peer limits kept.
-            peer_step(*old(self), *final(self), Seq::<SpecStreamEvent>::empty()),
-            peer_limits_kept(*old(self), *final(self)),
+            peer_quiet(*old(self), *final(self)),
             old(bud).n() - final(bud).n() <= 2 * data@.len() + 2 * write_cap(*old(self), id) + 1 + c_find() + c_ins() + c_find() + c_swap(),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
@@ -873,8 +867,7 @@ impl Streams {
         ensures
             Self::reset_ensures(*old(self), *final(self), id, code),
             // QS-4: no receive history changes, nothing pushed, the peer limits kept.
-            peer_step(*old(self), *final(self), Seq::<SpecStreamEvent>::empty()),
-            peer_limits_kept(*old(self), *final(self)),
+            peer_quiet(*old(self), *final(self)),
             old(bud).n() - final(bud).n() <= c_sfree() + c_find() + 3 * c_swap(),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }

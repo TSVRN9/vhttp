@@ -38,8 +38,7 @@ impl Streams {
         ensures
             Self::on_frame_acked_ensures(*old(self), *final(self), f, r),
             // QS-4: no receive history changes, nothing pushed, the peer limits kept.
-            peer_step(*old(self), *final(self), Seq::<SpecStreamEvent>::empty()),
-            peer_limits_kept(*old(self), *final(self)),
+            peer_quiet(*old(self), *final(self)),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;
@@ -95,8 +94,7 @@ impl Streams {
         ensures
             Self::on_frame_lost_ensures(*old(self), *final(self), f),
             // QS-4: no receive history changes, nothing pushed, the peer limits kept.
-            peer_step(*old(self), *final(self), Seq::<SpecStreamEvent>::empty()),
-            peer_limits_kept(*old(self), *final(self)),
+            peer_quiet(*old(self), *final(self)),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;
@@ -351,8 +349,7 @@ impl Streams {
         ensures
             Self::on_frame_acked_ensures_b(*old(self), *final(self), f),
             // QS-4: no receive history changes, nothing pushed, the peer limits kept.
-            peer_step(*old(self), *final(self), Seq::<SpecStreamEvent>::empty()),
-            peer_limits_kept(*old(self), *final(self)),
+            peer_quiet(*old(self), *final(self)),
             old(bud).n() - final(bud).n() <= ack_send_cost(*old(self), f@) + (old(self).n_entries() - final(self).n_entries())
                 * c_gc(),
     {
@@ -386,8 +383,7 @@ impl Streams {
         ensures
             Self::on_frame_lost_ensures(*old(self), *final(self), f),
             // QS-4: no receive history changes, nothing pushed, the peer limits kept.
-            peer_step(*old(self), *final(self), Seq::<SpecStreamEvent>::empty()),
-            peer_limits_kept(*old(self), *final(self)),
+            peer_quiet(*old(self), *final(self)),
             old(bud).n() - final(bud).n() <= ack_send_cost_lost(*old(self), f@),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
