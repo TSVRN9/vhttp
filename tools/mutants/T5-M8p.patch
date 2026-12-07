@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/handshake.rs b/crates/quic/src/handshake.rs
-index 3764615..3a4d441 100644
+index 9f58d712..d92f5ad2 100644
 --- a/crates/quic/src/handshake.rs
 +++ b/crates/quic/src/handshake.rs
-@@ -249,7 +249,7 @@ pub fn from_first(kind: PacketKind, dcid: &[u8], scid: &[u8], local_scid: [u8; 8
+@@ -259,7 +259,7 @@ pub fn from_first(kind: PacketKind, dcid: &[u8], scid: &[u8], local_scid: [u8; 8
              || scid@.len() > MAX_CID_LEN),
          r matches Some(h) ==> h.wf() && h@ == (SpecHandshakeIds {
              odcid: dcid@,
@@ -11,7 +11,7 @@ index 3764615..3a4d441 100644
              local_scid: local_scid@,
          }),
  {
-@@ -262,7 +262,7 @@ pub fn from_first(kind: PacketKind, dcid: &[u8], scid: &[u8], local_scid: [u8; 8
+@@ -272,7 +272,7 @@ pub fn from_first(kind: PacketKind, dcid: &[u8], scid: &[u8], local_scid: [u8; 8
      if dcid.len() < 8 || dcid.len() > MAX_CID_LEN || scid.len() > MAX_CID_LEN {
          return None;
      }

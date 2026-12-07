@@ -44,10 +44,11 @@ pub open spec fn x_conn(d: nat) -> nat {
 /// under their caps (§6.6, T7). A share of the shell's per-slot reservation (`shell::theorem::mem_conn`), which also
 /// holds the slot's TLS and h3 state (`quictls::compose::lemma_qs_mem_parts` proves the sum). Raised by Task 23 under the coordinator's rulings (b)/(c) of 2026-12-03 (RCA C23): the
 /// parts `lemma_conn_mem_parts` names (CRYPTO send queues, the send buffers, the receive rings at their windows,
-/// recovery) are 16 MiB.
+/// recovery) are 16 MiB. Lowered by CONF-WIN (carryover sc-conn-window-config) from 0x123_4000 (18.2 MiB) to 7 MiB: `local_tp_ok`
+/// pins `initial_max_data` to at most `LOCAL_MAX_DATA` (1 MiB), which bounds the receive rings' pages.
 /// Raised by F-QREC (ruling R5, 2026-12-03) by recovery's growth to its derived `rec_mem_cap`.
 pub closed spec fn conn_mem_cap() -> nat {
-    0x123_4000
+    0x70_0000
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -129,7 +130,7 @@ pub proof fn lemma_conn_cost_values()
     ensures
         c_conn_byte() == 0x4_0000,
         c_conn_call() == 0x4_0000,
-        conn_mem_cap() == 0x123_4000,
+        conn_mem_cap() == 0x70_0000,
         c_route_level() == 0x400,
         c_route_call() == 0x1_0000,
         route_mem_cap() == 0x10_0000,
@@ -151,23 +152,31 @@ pub proof fn lemma_rec_cost_values()
 /// The connection's fixed buffers and capped stores within its cap (T7, bottom-up; the QC fills prove each part):
 /// - the three CRYPTO send queues at `CRYPTO_SEND_CAP`, mirrored (`2 · cap` each);
 /// - the stream send buffers, whose reservations `Streams::wf` bounds by `MAX_SEND_BUFFER`;
-/// - the receive rings: at most `MAX_LOCAL_STREAMS` peer streams of each type, each ring at most `NP_MAX` pages of
-///   `PAGE` bytes and its slot vector (`local_tp_ok` bounds each window by `MAX_RECV_WINDOW`; the connection's own
-///   window is not bounded below that, so the per-stream bound is the one that holds);
+/// - the receive rings: at most `MAX_LOCAL_STREAMS` peer streams of each type, each ring's slot vector of `NP_MAX`
+///   slots, and its pages: at most the smaller of every ring's `NP_MAX` pages of `PAGE` bytes (each window is at most
+///   `MAX_RECV_WINDOW`) and the connection window `LOCAL_MAX_DATA` (`local_tp_ok`) plus two pages per stream
+///   (`Streams::lemma_wf`: `rx_buffered_phys <= limit + 2 * PAGE * live_streams`);
 /// - the CRYPTO receive streams (`MAX_CRYPTO_BUFFER` plus a datagram's worth each), recovery's records
 ///   (`rec_mem_cap`), and 1 MiB for the CID, path, ACK and stream tables.
 pub proof fn lemma_conn_mem_parts()
     ensures
         3 * 2 * (crate::send_stream::CRYPTO_SEND_CAP as nat) + (crate::streams::MAX_SEND_BUFFER as nat) + 2 * (
-        crate::streams::MAX_LOCAL_STREAMS as nat) * ((crate::ring::NP_MAX as nat) * (crate::ring::PAGE as nat) + (
-        crate::ring::NP_MAX as nat) * 8) + 3 * 0x1_0000 + rec_mem_cap() + 0x10_0000 <= conn_mem_cap(),
+        crate::streams::MAX_LOCAL_STREAMS as nat) * ((crate::ring::NP_MAX as nat) * 8) + vstd::math::min(
+            (2 * (crate::streams::MAX_LOCAL_STREAMS as nat) * ((crate::ring::NP_MAX as nat) * (
+            crate::ring::PAGE as nat))) as int,
+            ((crate::ring::LOCAL_MAX_DATA as nat) + 2 * (crate::ring::PAGE as nat) * 2 * (
+            crate::streams::MAX_LOCAL_STREAMS as nat)) as int,
+        ) + 3 * 0x1_0000 + rec_mem_cap() + 0x10_0000 <= conn_mem_cap(),
 {
     assert(crate::send_stream::CRYPTO_SEND_CAP == 0x2_0000);
     assert(crate::streams::MAX_SEND_BUFFER == 0x10_0000) by (compute);
     assert(crate::streams::MAX_LOCAL_STREAMS == 100);
     assert(crate::ring::NP_MAX == 258 && crate::ring::PAGE == 256);
-    assert(3 * 2 * 0x2_0000nat + 0x10_0000nat + 2 * 100nat * (258nat * 256 + 258nat * 8) + 3 * 0x1_0000nat + 0x1D_4000nat
-        + 0x10_0000nat <= 0x123_4000nat) by (compute);
+    assert(crate::ring::LOCAL_MAX_DATA == 0x10_0000);
+    assert(3 * 2 * 0x2_0000nat + 0x10_0000nat + 2 * 100nat * (258nat * 8) + 0x10_0000nat + 2 * 256nat * 2 * 100
+        + 3 * 0x1_0000nat + 0x1D_4000nat + 0x10_0000nat <= 0x70_0000nat) by (compute);
+    assert(vstd::math::min((2 * 100nat * (258nat * 256)) as int, (0x10_0000nat + 2 * 256nat * 2 * 100) as int)
+        <= 0x10_0000nat + 2 * 256nat * 2 * 100);
 }
 
 /// The shell can rely on the per-connection memory bound covering recovery's (T7's bottom-up sum).

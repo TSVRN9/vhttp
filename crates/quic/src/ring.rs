@@ -22,6 +22,29 @@ broadcast use vstd::set_lib::range_set_properties;
 /// `initial_max_stream_data_*` by it, so a ring has at most `NP_MAX` slots.
 pub const MAX_RECV_WINDOW: u64 = 0x1_0000;
 
+/// The connection receive window our transport parameters advertise at most (`initial_max_data`): 1 MiB, ngtcp2's
+/// server-example default (quinn leaves it unbounded and quiche leaves it to the embedder; a ring's per-stream window
+/// is capped by `MAX_RECV_WINDOW`, so 16 full streams fill it). `lemma_conn_mem_parts` bounds the receive rings by it.
+pub const LOCAL_MAX_DATA: u64 = 0x10_0000;
+
+
+/// The receive windows `local_tp_ok` allows: the connection's (`initial_max_data` at most `LOCAL_MAX_DATA`) and the
+/// three streams' (`MAX_RECV_WINDOW`). Closed and one conjunct, so `Connection::wf` carries a single opaque fact
+/// (`lemma_local_windows_ok` opens it).
+pub closed spec fn local_windows_ok(data: u64, bidi_local: u64, bidi_remote: u64, uni: u64) -> bool {
+    &&& data <= LOCAL_MAX_DATA
+    &&& window_ok(bidi_local)
+    &&& window_ok(bidi_remote)
+    &&& window_ok(uni)
+}
+
+pub proof fn lemma_local_windows_ok(data: u64, bidi_local: u64, bidi_remote: u64, uni: u64)
+    ensures
+        local_windows_ok(data, bidi_local, bidi_remote, uni) == (data <= LOCAL_MAX_DATA && bidi_local
+            <= MAX_RECV_WINDOW && bidi_remote <= MAX_RECV_WINDOW && uni <= MAX_RECV_WINDOW),
+{
+}
+
 /// Positions per page.
 pub const PAGE: u64 = 256;
 
