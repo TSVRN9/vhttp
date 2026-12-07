@@ -42,6 +42,11 @@ DOMAIN = {
     'local_cids': 'cids', 'peer_cids': 'cids', 'cid_updates': 'cids', 'tokens_registered': 'cids',
     'out_log': None, 'polled': None,
 }
+# A view domain whose value is not one field read as is: the switch (QC-6a, ruling QC6A-R3) maps `rec` from the new
+# record stores here, with SpecConn's type, and reruns the tool.
+VIEW_EXPR = {'rec': 'self.recovery'}
+# Connection's fields (read from its struct by main): one a vocabulary body reads must have a DOMAIN entry.
+FIELDS_ALL = set()
 VIEWED = {'events', 'cid_updates', 'tokens_registered', 'out_log', 'polled'}  # Vec / Ghost: the view holds `@`
 # Arguments taken by their views: a packet as `SpecPlain` (its frames as `Seq<SpecFrame>`), as the relations get them.
 VIEW_ARGS = {
@@ -128,6 +133,11 @@ def rewrite(name, method, text):
         recv.add(m.group(1))
     out = []
     for ln in text:
+        for r in recv:
+            for m in re.finditer(r'\b%s\.(\w+)\b(?!\s*\()' % re.escape(r), ln.split('//')[0]):
+                if m.group(1) in FIELDS_ALL and m.group(1) not in DOMAIN and m.group(1) != 'pend':
+                    sys.exit('sc_conn_view: %s reads Connection.%s, which has no SpecConn domain (add it to DOMAIN and '
+                             'SpecConn, or to VIEW_EXPR)' % (name, m.group(1)))
         for r in recv:
             def sub(m):
                 f = m.group(1)
@@ -501,7 +511,7 @@ def bridge_file(vdefs, cdefs, paths, steps=()):
         if dm in STRUCT:
             o.append('            %s: %s { %s },' % (dm, STRUCT[dm], ', '.join('%s: %s' % (f, val(f)) for f in fs)))
         elif dm == 'rec':
-            o.append('            rec: self.recovery,')
+            o.append('            rec: %s,' % VIEW_EXPR['rec'])
         else:
             o.append('            %s: %s,' % (dm, val(fs[0])))
     o += ['        }', '    }', '}', '']
@@ -606,6 +616,9 @@ def main():
     a = [x for x in sys.argv[1:] if x != '--check']
     src, outdir = a
     lines = read_src(src).split('\n')
+    st = '\n'.join(lines)
+    i = st.index('pub struct Connection {')
+    FIELDS_ALL.update(re.findall(r'^    (\w+):', st[i:st.index('\n}', i)], re.M))
     d = defs_of(lines)
     closure_all = closure(d)
     keep = sorted(n for n in closure_all if not n.endswith('_ensures'))
