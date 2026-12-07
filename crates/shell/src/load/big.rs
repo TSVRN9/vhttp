@@ -855,7 +855,8 @@ pub fn is_one(s: &[u8]) -> (r: (bool, Ghost<nat>))
             assert(s@ =~= Seq::<u8>::empty());
             lemma_os2ip_small(0);
         }
-        return (false, Ghost(0));
+        // not `false`: a constant tuple is not a CT-front constant; n == 0 here
+        return (n != 0, Ghost(0));
     }
     let (hi, Ghost(w)) = or_upto(s, n - 1);
     let lo = s[n - 1];

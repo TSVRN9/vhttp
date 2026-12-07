@@ -1789,7 +1789,8 @@ fn factor_cheap_x(
         lemma_q_listed(ns@, fsg, nfg, i as int, os2ip(f.r@));
     }
     if f.r.len() > q.len() || f.c.len() > q.len() {
-        return (false, Ghost(0));
+        // not `false`: a constant tuple is not a CT-front constant
+        return (f.r.len() <= q.len() && f.c.len() <= q.len(), Ghost(0));
     }
     let two: [u8; 1] = [2];
     proof {
@@ -2234,7 +2235,8 @@ fn check_node(ns: &[Node], fs: &[Factor], nf: &[(u64, u64)], i: usize) -> (r: (b
         assert(sh.q[i as int] == q@.len() && sh.a[i as int] == a@.len() && sh.nf == nf@);
     }
     if q.len() < 1 || q.len() > 512 || a.len() > q.len() {
-        return (false, Ghost(0));
+        // not `false`: a constant tuple is not a CT-front constant
+        return (q.len() >= 1 && q.len() <= 512 && a.len() <= q.len(), Ghost(0));
     }
     let (lo, Ghost(w0)) = lens_ok(q.len(), fs, f0, f1);
     if !lo {
@@ -2243,7 +2245,7 @@ fn check_node(ns: &[Node], fs: &[Factor], nf: &[(u64, u64)], i: usize) -> (r: (b
             assert(nv.fs[k - f0] == fs@[k]@);
             assert(!factor_ok(nv.q, nv.a, prev, nv.fs[k - f0]));
         }
-        return (false, Ghost(w0));
+        return (lo, Ghost(w0));
     }
     let (basic, qs, Ghost(w1)) = basic_q(q);
     let (qm1, Ghost(w2)) = sub1(qs.as_slice());

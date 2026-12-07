@@ -313,11 +313,12 @@ pub fn rsa_arith_ok(n: &[u8], e: &[u8], d: &[u8], p: &[u8], q: &[u8], kp: &[u8],
     hide(c_lt);
     hide(c_congruent);
     let l = n.len();
+    // not `false` below: a constant tuple is not a CT-front constant
     if l < 256 || l > 512 {
-        return (false, Ghost(0));
+        return (l >= 256 && l <= 512, Ghost(0));
     }
     if e.len() > l || d.len() > l || p.len() > l || q.len() > l || kp.len() > 1024 || kq.len() > 1024 {
-        return (false, Ghost(0));
+        return (!(e.len() > l || d.len() > l || p.len() > l || q.len() > l || kp.len() > 1024 || kq.len() > 1024), Ghost(0));
     }
     // n's top octet: nonzero, and at least 0x80 at 256 octets (n is public; the verdict joins the others)
     let top = (n[0] != 0) & ((l != 256) | (n[0] >= 0x80));

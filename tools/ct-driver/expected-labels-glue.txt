@@ -30,6 +30,7 @@ tls checked tls::schedule::master_secret secret=hs ret=s
 tls checked tls::schedule::verify_data secret=base ret=s
 tls checked tls::schedule::wipe32 secret=a ret=p
 tls checked tls::schedule::zeros secret= ret=p
+tls checked vstd::prelude::Ghost::assume_new_fallback secret= ret=p
 quictls checked crypto::bytes::copy_at secret=dst,src ret=p
 quictls checked crypto::hkdf::copy_t secret=buf,t ret=p
 quictls checked crypto::hkdf::hkdf_expand secret=prk,info ret=s
@@ -55,6 +56,7 @@ quictls checked quictls::keys::packet_keys secret=secret ret=s
 quictls checked tls::hkdf_label::hkdf_expand_label secret=secret,context ret=s
 quictls checked tls::hkdf_label::hkdf_expand_label_32 secret=secret,context ret=s
 quictls checked tls::hkdf_label::hkdf_label secret=context ret=s
+quictls checked vstd::prelude::Ghost::assume_new_fallback secret= ret=p
 quic checked crypto::aes::add_round_key_exec secret=s,rk ret=s
 quic checked crypto::aes::aes128_encrypt_block secret=key,block ret=s
 quic checked crypto::aes::encrypt_rk secret=rk,block ret=s
