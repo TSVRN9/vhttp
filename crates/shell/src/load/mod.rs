@@ -10,6 +10,7 @@ pub mod args;
 pub mod b64;
 pub mod big;
 pub mod der;
+pub mod dershape;
 pub mod fixw;
 pub mod pem;
 pub mod pkcs8;
@@ -1110,6 +1111,7 @@ pub proof fn lemma_allowed_chain_err_rejects()
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::load::dershape::der_shape;
 
     const CERT: &[u8] = include_bytes!("../../../server/tests/data/cert.pem");
     const KEY: &[u8] = include_bytes!("../../../server/tests/data/key.pem");
@@ -1167,6 +1169,37 @@ mod tests {
         let last = d2.len() - 1;
         d2[last] ^= 1;
         assert!(!rsa_arith_ok(&n, &e, &d2, &p, &q, &kcert.kp, &kcert.kq));
+        // the shape pass (SH-LOAD): an INTEGER 00 85 keeps 00's class and 85's top bit; a toy certificate (kp 5, kq 6,
+        // the node 3 with witness 2 and the factor 2^1, cofactor 1) keeps its headers and each content octet's class
+        assert_eq!(der_shape(&unhex("300402020085")), unhex("300402020080"));
+        let kc_der = unhex("301d02010502010630153013020103020102300b3009020102020101020101");
+        assert_eq!(der_shape(&kc_der), unhex("301d02010102010130153013020101020101300b3009020101020101020101"));
+        // the fills: copies at the layout's ranges, the ECPrivateKey's version bit
+        assert!(matches!(pkcs8_fill(&Lay8::Other, &[0]), (true, KeyDer::Other)));
+        let mut ec: Vec<u8> = [vec![1u8], (0u8..32).collect()].concat();
+        let (ok, k) = pkcs8_fill(&Lay8::P256 { v: 0, d: 1 }, &ec);
+        assert!(ok && matches!(k, KeyDer::P256 { d } if d.to_vec() == (0u8..32).collect::<Vec<u8>>()));
+        ec[0] = 2;
+        assert!(!pkcs8_fill(&Lay8::P256 { v: 0, d: 1 }, &ec).0);
+        let r = [(0, 1), (1, 2), (2, 3), (3, 4), (4, 5)];
+        let (ok, k) = pkcs8_fill(&Lay8::Rsa { r }, &[1, 2, 3, 4, 5]);
+        assert!(ok && matches!(&k, KeyDer::Rsa { n, e, d, p, q } if [n, e, d, p, q] == [&vec![1], &vec![2], &vec![3], &vec![4], &vec![5]]));
+        let l = KcLay {
+            kp: (4, 5),
+            kq: (7, 8),
+            nq: vec![(14, 15)],
+            na: vec![(17, 18)],
+            nf: vec![(0, 1)],
+            fr: vec![(24, 25)],
+            fx: vec![(27, 28)],
+            fc: vec![(30, 31)],
+        };
+        let mut kn = [Node { q: vec![], a: vec![] }];
+        let mut kf = [Factor { r: vec![], e: 0, c: vec![] }];
+        let (kp, kq) = key_cert_fill(&l, &kc_der, &mut kn, &mut kf);
+        assert_eq!((kp, kq), (vec![5], vec![6]));
+        assert_eq!((kn[0].q.clone(), kn[0].a.clone()), (vec![3], vec![2]));
+        assert_eq!((kf[0].r.clone(), kf[0].e, kf[0].c.clone()), (vec![2], 1, vec![1]));
     }
 
     #[test]
