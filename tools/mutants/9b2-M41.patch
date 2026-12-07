@@ -1,14 +1,14 @@
-diff --git a/crates/quic/src/streams.rs b/crates/quic/src/streams.rs
-index 4fa1efc..0b42a2b 100644
---- a/crates/quic/src/streams.rs
-+++ b/crates/quic/src/streams.rs
-@@ -7332,7 +7332,8 @@ impl Streams {
-         let ghost mut work: nat = 0;
-         if let Some(i) = self.find(id) {
-             self.send_op_at(i, op, off, len, fin);
+diff --git a/crates/quic/src/streams/acked.rs b/crates/quic/src/streams/acked.rs
+index 3337e776..71c7ef9b 100644
+--- a/crates/quic/src/streams/acked.rs
++++ b/crates/quic/src/streams/acked.rs
+@@ -215,7 +215,8 @@ impl Streams {
+         let (found, Ghost(i), _) = self.find(id);
+         if found {
+             self.send_op_at(id, Ghost(i), op, off, len, fin);
 -            if op < 2 {
 +            // Mutant 9b2-M41: a loss runs gc too.
 +            if op < 4 {
                  let ghost s1 = *self;
-                 let Ghost(cg) = self.gc(i);
+                 let (_, Ghost(cg)) = self.gc(id, Ghost(i));
                  proof {

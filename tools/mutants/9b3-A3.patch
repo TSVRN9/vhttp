@@ -1,8 +1,8 @@
 diff --git a/crates/h3/src/message.rs b/crates/h3/src/message.rs
-index 28b2a7f..8179184 100644
+index a8238d67..40cebf17 100644
 --- a/crates/h3/src/message.rs
 +++ b/crates/h3/src/message.rs
-@@ -2363,7 +2363,7 @@ spec fn request_allowed_err(
+@@ -2364,7 +2364,7 @@ spec fn request_allowed_err(
      h: Option<Seq<u8>>,
      c: u64,
  ) -> bool {
