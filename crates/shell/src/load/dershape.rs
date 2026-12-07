@@ -1261,4 +1261,82 @@ pub fn lay_int(sh: &[u8], i: usize, top: usize, Ghost(b): Ghost<Seq<u8>>, Ghost(
     }
 }
 
+
+/// `lay_expect` at a position `i` up to the container's end `top` (at `top`, none fits): on `Some`, the next sibling's
+/// position `e` is again at a tag in the container when `e < top`.
+pub fn lay_expect_at(sh: &[u8], i: usize, tag: u8, top: usize, Ghost(b): Ghost<Seq<u8>>, Ghost(sk): Ghost<Seq<nat>>) -> (r:
+    Option<(usize, usize)>)
+    requires
+        sh@ == spec_shape(b),
+        i <= top,
+        top as nat == top_end(sk, b.len()),
+        top as nat <= b.len(),
+        i < top ==> at_tag(tstate(b, i as nat), sk),
+    ensures
+        match r {
+            None => match spec_expect(b, i as int, tag) {
+                None => true,
+                Some((s, e)) => e > top,
+            },
+            Some((s, e)) => {
+                &&& spec_expect(b, i as int, tag) == Some((s as int, e as int))
+                &&& i < s <= e <= top
+                &&& desc(tag, sk.len()) && s < e ==> at_tag(tstate(b, s as nat), sk.push(e as nat))
+                &&& e < top ==> at_tag(tstate(b, e as nat), sk)
+            },
+        },
+{
+    if i >= top {
+        return None;
+    }
+    let r = lay_expect(sh, i, tag, top, Ghost(b), Ghost(sk));
+    proof {
+        if let Some((s, e)) = r {
+            if e < top {
+                lemma_closed_keep(sk, e as nat);
+            }
+        }
+    }
+    r
+}
+
+/// `lay_int` at a position `i` up to the container's end `top`, as `lay_expect_at`.
+pub fn lay_int_at(sh: &[u8], i: usize, top: usize, Ghost(b): Ghost<Seq<u8>>, Ghost(sk): Ghost<Seq<nat>>) -> (r: Option<
+    (usize, usize),
+>)
+    requires
+        sh@ == spec_shape(b),
+        i <= top,
+        top as nat == top_end(sk, b.len()),
+        top as nat <= b.len(),
+        i < top ==> at_tag(tstate(b, i as nat), sk),
+    ensures
+        match r {
+            None => match spec_expect(b, i as int, 2) {
+                None => true,
+                Some((s, e)) => e > top || spec_uint(b, s, e) is None,
+            },
+            Some((m, e)) => {
+                &&& spec_expect(b, i as int, 2) matches Some((s, e2)) && e2 == e && spec_uint(b, s, e as int) == Some(
+                    m as int,
+                )
+                &&& i < m <= e <= top
+                &&& e < top ==> at_tag(tstate(b, e as nat), sk)
+            },
+        },
+{
+    if i >= top {
+        return None;
+    }
+    let r = lay_int(sh, i, top, Ghost(b), Ghost(sk));
+    proof {
+        if let Some((m, e)) = r {
+            if e < top {
+                lemma_closed_keep(sk, e as nat);
+            }
+        }
+    }
+    r
+}
+
 } // verus!

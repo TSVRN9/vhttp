@@ -13,7 +13,9 @@
 //! ```
 //! DER (X.690), in the key file as a PEM block labelled `RSA KEY CERTIFICATE` (tools/rsa-keygen.py writes it).
 use crate::load::big::*;
+#[allow(unused_imports)]  // spec fns only since SH-LOAD (the parse reads the shape)
 use crate::load::der::*;
+use crate::load::dershape::*;
 #[allow(unused_imports)]
 use crypto::bytes::*;
 #[cfg(verus_keep_ghost)]  // spec fns and lemmas: erased in a plain build
@@ -254,87 +256,6 @@ pub open spec fn spec_key_cert(b: Seq<u8>) -> Option<SpecKeyCert> {
     }
 }
 
-fn int_at(b: &[u8], i: usize) -> (r: Option<(Vec<u8>, usize)>)
-    ensures
-        match r {
-            None => spec_int(b@, i as int) is None,
-            Some((m, j)) => spec_int(b@, i as int) == Some((m@, j as int)),
-        },
-{
-    match expect(b, i, 0x02) {
-        None => None,
-        Some((s, e)) => match uint(b, s, e) {
-            None => None,
-            Some(m) => {
-                let mut v: Vec<u8> = Vec::with_capacity(e - m);
-                let mut k = m;
-                while k < e
-                    invariant
-                        m <= k <= e <= b@.len(),
-                        v@ == b@.subrange(m as int, k as int),
-                    decreases e - k,
-                {
-                    v.push(b[k]);
-                    proof {
-                        assert(v@ =~= b@.subrange(m as int, k + 1));
-                    }
-                    k += 1;
-                }
-                Some((v, e))
-            },
-        },
-    }
-}
-
-fn factor_at(b: &[u8], i: usize) -> (r: Option<(Factor, usize)>)
-    ensures
-        match r {
-            None => spec_factor(b@, i as int) is None,
-            Some((f, j)) => spec_factor(b@, i as int) == Some((f@, j as int)),
-        },
-{
-    reveal(spec_factor);
-    let (s, e) = match expect(b, i, 0x30) {
-        None => return None,
-        Some(x) => x,
-    };
-    let (r, p1) = match int_at(b, s) {
-        None => return None,
-        Some(x) => x,
-    };
-    let (x, p2) = match int_at(b, p1) {
-        None => return None,
-        Some(x) => x,
-    };
-    let (c, p3) = match int_at(b, p2) {
-        None => return None,
-        Some(x) => x,
-    };
-    if p3 != e || x.len() > 2 {
-        return None;
-    }
-    let ev: u16 = if x.len() == 0 {
-        0
-    } else if x.len() == 1 {
-        x[0] as u16
-    } else {
-        x[0] as u16 * 256 + x[1] as u16
-    };
-    proof {
-        lemma_os2ip_small(0);
-        if x@.len() == 1 {
-            assert(x@ =~= seq![x@[0]]);
-            lemma_os2ip_small(x@[0]);
-        } else if x@.len() == 2 {
-            assert(x@.drop_last() =~= seq![x@[0]]);
-            lemma_os2ip_small(x@[0]);
-        } else {
-            assert(x@ =~= Seq::<u8>::empty());
-        }
-    }
-    Some((Factor { r, e: ev, c }, e))
-}
-
 proof fn lemma_factors_step(b: Seq<u8>, i: int, k: int, j: int, end: int, v0: Seq<SpecFactor>, x: SpecFactor)
     requires
         spec_factors(b, i, end) == match spec_factors(b, k, end) {
@@ -355,122 +276,6 @@ proof fn lemma_factors_step(b: Seq<u8>, i: int, k: int, j: int, end: int, v0: Se
             assert(v0 + (seq![x] + rest) =~= v0.push(x) + rest);
         },
     }
-}
-
-fn factors_at(b: &[u8], i: usize, end: usize) -> (r: Option<Vec<Factor>>)
-    requires
-        i <= end <= b@.len(),
-    ensures
-        match r {
-            None => spec_factors(b@, i as int, end as int) is None,
-            Some(v) => spec_factors(b@, i as int, end as int) == Some(v@.map_values(|f: Factor| f@)),
-        },
-{
-    let mut v: Vec<Factor> = Vec::with_capacity((end - i) / 2);
-    let mut k = i;
-    while k < end
-        invariant
-            i <= k <= end <= b@.len(),
-            spec_factors(b@, i as int, end as int) == match spec_factors(b@, k as int, end as int) {
-                None => None,
-                Some(rest) => Some(v@.map_values(|f: Factor| f@) + rest),
-            },
-        decreases end - k,
-    {
-        match factor_at(b, k) {
-            None => return None,
-            Some((f, j)) => {
-                if j <= k || j > end {
-                    return None;
-                }
-                let ghost v0 = v@;
-                proof {
-                    lemma_factors_step(b@, i as int, k as int, j as int, end as int, v0.map_values(|f: Factor| f@), f@);
-                }
-                v.push(f);
-                proof {
-                    assert(v@.map_values(|f: Factor| f@) =~= v0.map_values(|f: Factor| f@).push(f@));
-                }
-                k = j;
-            },
-        }
-    }
-    proof {
-        assert(v@.map_values(|f: Factor| f@) + Seq::<SpecFactor>::empty() =~= v@.map_values(|f: Factor| f@));
-    }
-    Some(v)
-}
-
-fn node_at(b: &[u8], i: usize) -> (r: Option<(Node, Vec<Factor>, usize)>)
-    ensures
-        match r {
-            None => spec_node(b@, i as int) is None,
-            Some((n, f, j)) => spec_node(b@, i as int) == Some((SpecNode { q: n.q@, a: n.a@, fs: fview(f@) }, j as int)),
-        },
-{
-    reveal(spec_node);
-    let (s, e) = match expect(b, i, 0x30) {
-        None => return None,
-        Some(x) => x,
-    };
-    let (q, p1) = match int_at(b, s) {
-        None => return None,
-        Some(x) => x,
-    };
-    let (a, p2) = match int_at(b, p1) {
-        None => return None,
-        Some(x) => x,
-    };
-    let (fs_s, fs_e) = match expect(b, p2, 0x30) {
-        None => return None,
-        Some(x) => x,
-    };
-    if fs_e != e {
-        return None;
-    }
-    match factors_at(b, fs_s, fs_e) {
-        None => None,
-        Some(fs) => Some((Node { q, a }, fs, e)),
-    }
-}
-
-/// A node appended with its factors at the end of `fs` keeps the earlier nodes' views.
-proof fn lemma_view_push(ns: Seq<Node>, fs: Seq<Factor>, nf: Seq<(u64, u64)>, n: Node, f: Seq<Factor>)
-    requires
-        layout_wf(ns, fs, nf),
-        fs.len() + f.len() <= u64::MAX,
-    ensures
-        ({
-            let fs2 = fs + f;
-            let nf2 = nf.push((fs.len() as u64, (fs.len() + f.len()) as u64));
-            &&& layout_wf(ns.push(n), fs2, nf2)
-            &&& nodes_view(ns.push(n), fs2, nf2) == nodes_view(ns, fs, nf).push(
-                SpecNode { q: n.q@, a: n.a@, fs: fview(f) },
-            )
-        }),
-{
-    let fs2 = fs + f;
-    let nf2 = nf.push((fs.len() as u64, (fs.len() + f.len()) as u64));
-    assert(fview(fs2) =~= fview(fs) + fview(f));
-    assert forall|i: int| 0 <= i < nf2.len() implies (#[trigger] nf2[i]).0 <= nf2[i].1 && nf2[i].1 <= fs2.len() by {
-        if i < nf.len() {
-            assert(nf2[i] == nf[i]);
-        }
-    }
-    let l = nodes_view(ns.push(n), fs2, nf2);
-    let r = nodes_view(ns, fs, nf).push(SpecNode { q: n.q@, a: n.a@, fs: fview(f) });
-    assert forall|i: int| 0 <= i < l.len() implies l[i] == r[i] by {
-        if i < ns.len() {
-            assert(nf2[i] == nf[i]);
-            assert(fview(fs2).subrange(nf[i].0 as int, nf[i].1 as int) =~= fview(fs).subrange(
-                nf[i].0 as int,
-                nf[i].1 as int,
-            ));
-        } else {
-            assert(fview(fs2).subrange(fs.len() as int, fs2.len() as int) =~= fview(f));
-        }
-    }
-    assert(l =~= r);
 }
 
 proof fn lemma_nodes_step(b: Seq<u8>, i: int, k: int, j: int, end: int, v0: Seq<SpecNode>, x: SpecNode)
@@ -495,24 +300,500 @@ proof fn lemma_nodes_step(b: Seq<u8>, i: int, k: int, j: int, end: int, v0: Seq<
     }
 }
 
-fn nodes_at(b: &[u8], i: usize, end: usize) -> (r: Option<(Vec<Node>, Vec<Factor>, Vec<(u64, u64)>)>)
-    requires
-        i <= end <= b@.len(),
+// ---------------------------------------------------------------------------------------------------------------------
+// The parse (SH-LOAD): the shape pass (`der_shape`, a CT root), the parse on the shape (`key_cert_lay`, public: it
+// gives the certificate's octet ranges), the copies (`key_cert_fill`, a CT root). The certificate's DER has no content
+// check beyond its shape, so nothing secret is branched on.
+// ---------------------------------------------------------------------------------------------------------------------
+
+/// `b`'s octets in the range `p`.
+pub open spec fn rng(b: Seq<u8>, p: (u64, u64)) -> Seq<u8> {
+    b.subrange(p.0 as int, p.1 as int)
+}
+
+/// Every range lies in `[0, len]`.
+pub open spec fn rs_ok(v: Seq<(u64, u64)>, len: nat) -> bool {
+    forall|j: int| 0 <= j < v.len() ==> (#[trigger] v[j]).0 <= v[j].1 && v[j].1 <= len
+}
+
+/// Every range is at most two octets (a factor's exponent).
+pub open spec fn rs_short(v: Seq<(u64, u64)>) -> bool {
+    forall|j: int| 0 <= j < v.len() ==> (#[trigger] v[j]).1 - v[j].0 <= 2
+}
+
+/// The factors at ranges `fr`, `fx`, `fc` of `b`.
+pub open spec fn fl_view(b: Seq<u8>, fr: Seq<(u64, u64)>, fx: Seq<(u64, u64)>, fc: Seq<(u64, u64)>) -> Seq<SpecFactor> {
+    Seq::new(fr.len(), |j: int| SpecFactor { r: rng(b, fr[j]), e: os2ip(rng(b, fx[j])), c: rng(b, fc[j]) })
+}
+
+/// The nodes at ranges `nq`, `na` of `b`, node `i`'s factors `fsv[nf[i]]`.
+pub open spec fn nl_view(b: Seq<u8>, nq: Seq<(u64, u64)>, na: Seq<(u64, u64)>, nf: Seq<(u64, u64)>, fsv: Seq<SpecFactor>) -> Seq<
+    SpecNode,
+> {
+    Seq::new(
+        nq.len(),
+        |i: int| SpecNode { q: rng(b, nq[i]), a: rng(b, na[i]), fs: fsv.subrange(nf[i].0 as int, nf[i].1 as int) },
+    )
+}
+
+/// The factor lists' ranges agree in length, lie in `[0, len]`, and the exponents are short.
+pub open spec fn fl_wf(fr: Seq<(u64, u64)>, fx: Seq<(u64, u64)>, fc: Seq<(u64, u64)>, len: nat) -> bool {
+    &&& fx.len() == fr.len() && fc.len() == fr.len()
+    &&& rs_ok(fr, len) && rs_ok(fx, len) && rs_ok(fc, len) && rs_short(fx)
+}
+
+/// The node lists' ranges agree in length and lie in `[0, len]`, each factor range within `nfs` factors.
+pub open spec fn nl_wf(nq: Seq<(u64, u64)>, na: Seq<(u64, u64)>, nf: Seq<(u64, u64)>, len: nat, nfs: nat) -> bool {
+    &&& na.len() == nq.len() && nf.len() == nq.len()
+    &&& rs_ok(nq, len) && rs_ok(na, len) && rs_ok(nf, nfs)
+}
+
+/// Where the certificate's octets lie in its DER (`key_cert_lay`, read from the shape): kp, kq, each node's prime and
+/// witness, each factor's prime, exponent and cofactor, each node's factor range (`KeyCert::nf`).
+pub struct KcLay {
+    pub kp: (u64, u64),
+    pub kq: (u64, u64),
+    pub nq: Vec<(u64, u64)>,
+    pub na: Vec<(u64, u64)>,
+    pub nf: Vec<(u64, u64)>,
+    pub fr: Vec<(u64, u64)>,
+    pub fx: Vec<(u64, u64)>,
+    pub fc: Vec<(u64, u64)>,
+}
+
+pub open spec fn kc_lay_wf(l: KcLay, len: nat) -> bool {
+    &&& l.kp.0 <= l.kp.1 <= len && l.kq.0 <= l.kq.1 <= len
+    &&& fl_wf(l.fr@, l.fx@, l.fc@, len)
+    &&& nl_wf(l.nq@, l.na@, l.nf@, len, l.fr@.len())
+}
+
+/// The certificate a layout gives over `b`.
+pub open spec fn kc_lay_view(l: KcLay, b: Seq<u8>) -> SpecKeyCert {
+    SpecKeyCert {
+        kp: rng(b, l.kp),
+        kq: rng(b, l.kq),
+        nodes: nl_view(b, l.nq@, l.na@, l.nf@, fl_view(b, l.fr@, l.fx@, l.fc@)),
+    }
+}
+
+/// An element starts past its header and ends within the input.
+proof fn lemma_adv(b: Seq<u8>, i: int)
     ensures
-        match r {
-            None => spec_nodes(b@, i as int, end as int) is None,
-            Some((v, fs, nf)) => layout_wf(v@, fs@, nf@) && spec_nodes(b@, i as int, end as int) == Some(
-                nodes_view(v@, fs@, nf@),
-            ),
+        match spec_tlv(b, i) {
+            Some((t, s, e)) => i + 2 <= s <= e <= b.len(),
+            None => true,
+        },
+        match spec_int(b, i) {
+            Some((m, e)) => i + 2 <= e <= b.len(),
+            None => true,
+        },
+        match spec_factor(b, i) {
+            Some((f, e)) => i + 2 <= e <= b.len(),
+            None => true,
+        },
+        match spec_node(b, i) {
+            Some((n, e)) => i + 2 <= e <= b.len(),
+            None => true,
         },
 {
-    let mut v: Vec<Node> = Vec::with_capacity((end - i) / 2);
-    let mut fs: Vec<Factor> = Vec::new();
-    let mut nf: Vec<(u64, u64)> = Vec::new();
+    reveal(spec_factor);
+    reveal(spec_node);
+}
+
+/// The INTEGER at `i` from the shape, as `spec_int`: its magnitude's range.
+fn lay_pint(sh: &[u8], i: usize, top: usize, Ghost(b): Ghost<Seq<u8>>, Ghost(sk): Ghost<Seq<nat>>) -> (r: Option<
+    (usize, usize),
+>)
+    requires
+        sh@ == spec_shape(b),
+        i <= top,
+        top as nat == top_end(sk, b.len()),
+        top as nat <= b.len(),
+        i < top ==> at_tag(tstate(b, i as nat), sk),
+    ensures
+        match r {
+            None => match spec_int(b, i as int) {
+                None => true,
+                Some((x, e)) => e > top,
+            },
+            Some((m, e)) => {
+                &&& spec_int(b, i as int) == Some((b.subrange(m as int, e as int), e as int))
+                &&& i < m <= e <= top
+                &&& e < top ==> at_tag(tstate(b, e as nat), sk)
+            },
+        },
+{
+    lay_int_at(sh, i, top, Ghost(b), Ghost(sk))
+}
+
+/// A Factor at a tag `i` inside its container (depth 4), from the shape: its ranges and end.
+fn lay_factor(sh: &[u8], i: usize, top: usize, Ghost(b): Ghost<Seq<u8>>, Ghost(sk): Ghost<Seq<nat>>) -> (r: Option<
+    ((u64, u64), (u64, u64), (u64, u64), usize),
+>)
+    requires
+        sh@ == spec_shape(b),
+        i < top,
+        top as nat == top_end(sk, b.len()),
+        top as nat <= b.len(),
+        at_tag(tstate(b, i as nat), sk),
+        sk.len() == 4,
+    ensures
+        match r {
+            None => match spec_factor(b, i as int) {
+                None => true,
+                Some((f, j)) => j > top,
+            },
+            Some((rr, x, c, j)) => {
+                &&& spec_factor(b, i as int) == Some(
+                    (SpecFactor { r: rng(b, rr), e: os2ip(rng(b, x)), c: rng(b, c) }, j as int),
+                )
+                &&& i < j <= top
+                &&& j < top ==> at_tag(tstate(b, j as nat), sk)
+                &&& rr.0 <= rr.1 <= b.len() && x.0 <= x.1 <= b.len() && c.0 <= c.1 <= b.len() && x.1 - x.0 <= 2
+            },
+        },
+{
+    reveal(spec_factor);
+    proof {
+        lemma_desc_tags();
+    }
+    let Some((s, e)) = lay_expect_at(sh, i, 0x30, top, Ghost(b), Ghost(sk)) else {
+        return None;
+    };
+    let ghost s5 = sk.push(e as nat);
+    proof {
+        lemma_adv(b, s as int);
+    }
+    let Some((m1, p1)) = lay_pint(sh, s, e, Ghost(b), Ghost(s5)) else {
+        return None;
+    };
+    proof {
+        lemma_adv(b, p1 as int);
+    }
+    let Some((m2, p2)) = lay_pint(sh, p1, e, Ghost(b), Ghost(s5)) else {
+        return None;
+    };
+    proof {
+        lemma_adv(b, p2 as int);
+    }
+    let Some((m3, p3)) = lay_pint(sh, p2, e, Ghost(b), Ghost(s5)) else {
+        return None;
+    };
+    if p3 != e || p2 - m2 > 2 {
+        return None;
+    }
+    Some(((m1 as u64, p1 as u64), (m2 as u64, p2 as u64), (m3 as u64, p3 as u64), e))
+}
+
+/// The tags the shape pass enters at the certificate's depths.
+proof fn lemma_desc_tags()
+    ensures
+        forall|d: nat| d < DMAX ==> desc(0x30, d),
+{
+    assert(0x30u8 & 0x20u8 != 0u8) by (bit_vector);
+}
+
+/// The factor ranges with one more pushed keep the earlier factors' views.
+proof fn lemma_fl_push(
+    b: Seq<u8>,
+    fr: Seq<(u64, u64)>,
+    fx: Seq<(u64, u64)>,
+    fc: Seq<(u64, u64)>,
+    r: (u64, u64),
+    x: (u64, u64),
+    c: (u64, u64),
+)
+    requires
+        fx.len() == fr.len() && fc.len() == fr.len(),
+    ensures
+        fl_view(b, fr.push(r), fx.push(x), fc.push(c)) == fl_view(b, fr, fx, fc).push(
+            SpecFactor { r: rng(b, r), e: os2ip(rng(b, x)), c: rng(b, c) },
+        ),
+{
+    assert(fl_view(b, fr.push(r), fx.push(x), fc.push(c)) =~= fl_view(b, fr, fx, fc).push(
+        SpecFactor { r: rng(b, r), e: os2ip(rng(b, x)), c: rng(b, c) },
+    ));
+}
+
+/// The Factors filling `[i, end)` (depth 4), from the shape, their ranges appended to `fr`, `fx`, `fc`.
+fn lay_factors(
+    sh: &[u8],
+    i: usize,
+    end: usize,
+    Ghost(b): Ghost<Seq<u8>>,
+    Ghost(sk): Ghost<Seq<nat>>,
+    fr: &mut Vec<(u64, u64)>,
+    fx: &mut Vec<(u64, u64)>,
+    fc: &mut Vec<(u64, u64)>,
+) -> (ok: bool)
+    requires
+        sh@ == spec_shape(b),
+        i <= end,
+        end as nat == top_end(sk, b.len()),
+        end as nat <= b.len(),
+        i < end ==> at_tag(tstate(b, i as nat), sk),
+        sk.len() == 4,
+        fl_wf(old(fr)@, old(fx)@, old(fc)@, b.len()),
+    ensures
+        fl_wf(final(fr)@, final(fx)@, final(fc)@, b.len()),
+        final(fr)@.len() >= old(fr)@.len(),
+        final(fr)@.subrange(0, old(fr)@.len() as int) == old(fr)@,
+        final(fx)@.subrange(0, old(fr)@.len() as int) == old(fx)@,
+        final(fc)@.subrange(0, old(fr)@.len() as int) == old(fc)@,
+        ok ==> spec_factors(b, i as int, end as int) == Some(
+            fl_view(b, final(fr)@, final(fx)@, final(fc)@).subrange(old(fr)@.len() as int, final(fr)@.len() as int),
+        ),
+        !ok ==> spec_factors(b, i as int, end as int) is None,
+{
+    let ghost (fr0, fx0, fc0) = (fr@, fx@, fc@);
+    let ghost l0 = fr@.len() as int;
     let mut k = i;
     proof {
-        assert(nodes_view(v@, fs@, nf@) =~= Seq::<SpecNode>::empty());
-        match spec_nodes(b@, k as int, end as int) {
+        assert(fl_view(b, fr@, fx@, fc@).subrange(l0, l0) =~= Seq::<SpecFactor>::empty());
+        match spec_factors(b, k as int, end as int) {
+            None => {},
+            Some(rest) => {
+                assert(Seq::<SpecFactor>::empty() + rest =~= rest);
+            },
+        }
+        assert(fr@.subrange(0, l0) =~= fr0);
+        assert(fx@.subrange(0, l0) =~= fx0);
+        assert(fc@.subrange(0, l0) =~= fc0);
+    }
+    while k < end
+        invariant
+            sh@ == spec_shape(b),
+            i <= k <= end,
+            end as nat == top_end(sk, b.len()),
+            end as nat <= b.len(),
+            k < end ==> at_tag(tstate(b, k as nat), sk),
+            sk.len() == 4,
+            fl_wf(fr@, fx@, fc@, b.len()),
+            fr@.len() >= l0,
+            l0 == fr0.len(),
+            fr0 == old(fr)@ && fx0 == old(fx)@ && fc0 == old(fc)@,
+            fr@.subrange(0, l0) == fr0,
+            fx@.subrange(0, l0) == fx0,
+            fc@.subrange(0, l0) == fc0,
+            spec_factors(b, i as int, end as int) == match spec_factors(b, k as int, end as int) {
+                None => None,
+                Some(rest) => Some(fl_view(b, fr@, fx@, fc@).subrange(l0, fr@.len() as int) + rest),
+            },
+        decreases end - k,
+    {
+        let Some((r, x, c, j)) = lay_factor(sh, k, end, Ghost(b), Ghost(sk)) else {
+            return false;
+        };
+        let ghost (fr1, fx1, fc1) = (fr@, fx@, fc@);
+        let ghost v0 = fl_view(b, fr1, fx1, fc1).subrange(l0, fr1.len() as int);
+        let ghost f = SpecFactor { r: rng(b, r), e: os2ip(rng(b, x)), c: rng(b, c) };
+        proof {
+            lemma_factors_step(b, i as int, k as int, j as int, end as int, v0, f);
+        }
+        fr.push(r);
+        fx.push(x);
+        fc.push(c);
+        proof {
+            lemma_fl_push(b, fr1, fx1, fc1, r, x, c);
+            assert(fl_view(b, fr@, fx@, fc@).subrange(l0, fr@.len() as int) =~= v0.push(f));
+            assert(fr@.subrange(0, l0) =~= fr1.subrange(0, l0));
+            assert(fx@.subrange(0, l0) =~= fx1.subrange(0, l0));
+            assert(fc@.subrange(0, l0) =~= fc1.subrange(0, l0));
+            assert forall|q: int| 0 <= q < fr@.len() implies (#[trigger] fr@[q]).0 <= fr@[q].1 && fr@[q].1 <= b.len() by {
+                if q < fr1.len() {
+                    assert(fr@[q] == fr1[q]);
+                }
+            }
+            assert forall|q: int| 0 <= q < fx@.len() implies (#[trigger] fx@[q]).0 <= fx@[q].1 && fx@[q].1 <= b.len() by {
+                if q < fx1.len() {
+                    assert(fx@[q] == fx1[q]);
+                }
+            }
+            assert forall|q: int| 0 <= q < fx@.len() implies (#[trigger] fx@[q]).1 - fx@[q].0 <= 2 by {
+                if q < fx1.len() {
+                    assert(fx@[q] == fx1[q]);
+                }
+            }
+            assert forall|q: int| 0 <= q < fc@.len() implies (#[trigger] fc@[q]).0 <= fc@[q].1 && fc@[q].1 <= b.len() by {
+                if q < fc1.len() {
+                    assert(fc@[q] == fc1[q]);
+                }
+            }
+        }
+        k = j;
+    }
+    proof {
+        assert(fl_view(b, fr@, fx@, fc@).subrange(l0, fr@.len() as int) + Seq::<SpecFactor>::empty() =~= fl_view(
+            b,
+            fr@,
+            fx@,
+            fc@,
+        ).subrange(l0, fr@.len() as int));
+    }
+    true
+}
+
+/// A Node at a tag `i` inside its container (depth 2), from the shape: its prime's and witness's ranges and end, its
+/// factors' ranges appended to `fr`, `fx`, `fc`.
+fn lay_node(
+    sh: &[u8],
+    i: usize,
+    top: usize,
+    Ghost(b): Ghost<Seq<u8>>,
+    Ghost(sk): Ghost<Seq<nat>>,
+    fr: &mut Vec<(u64, u64)>,
+    fx: &mut Vec<(u64, u64)>,
+    fc: &mut Vec<(u64, u64)>,
+) -> (r: Option<((u64, u64), (u64, u64), usize)>)
+    requires
+        sh@ == spec_shape(b),
+        i < top,
+        top as nat == top_end(sk, b.len()),
+        top as nat <= b.len(),
+        at_tag(tstate(b, i as nat), sk),
+        sk.len() == 2,
+        fl_wf(old(fr)@, old(fx)@, old(fc)@, b.len()),
+    ensures
+        fl_wf(final(fr)@, final(fx)@, final(fc)@, b.len()),
+        final(fr)@.len() >= old(fr)@.len(),
+        final(fr)@.subrange(0, old(fr)@.len() as int) == old(fr)@,
+        final(fx)@.subrange(0, old(fr)@.len() as int) == old(fx)@,
+        final(fc)@.subrange(0, old(fr)@.len() as int) == old(fc)@,
+        match r {
+            None => match spec_node(b, i as int) {
+                None => true,
+                Some((n, j)) => j > top,
+            },
+            Some((q, a, j)) => {
+                &&& spec_node(b, i as int) == Some(
+                    (
+                        SpecNode {
+                            q: rng(b, q),
+                            a: rng(b, a),
+                            fs: fl_view(b, final(fr)@, final(fx)@, final(fc)@).subrange(
+                                old(fr)@.len() as int,
+                                final(fr)@.len() as int,
+                            ),
+                        },
+                        j as int,
+                    ),
+                )
+                &&& i < j <= top
+                &&& j < top ==> at_tag(tstate(b, j as nat), sk)
+                &&& q.0 <= q.1 <= b.len() && a.0 <= a.1 <= b.len()
+            },
+        },
+{
+    reveal(spec_node);
+    proof {
+        lemma_desc_tags();
+        assert(fr@.subrange(0, fr@.len() as int) =~= fr@);
+        assert(fx@.subrange(0, fr@.len() as int) =~= fx@);
+        assert(fc@.subrange(0, fr@.len() as int) =~= fc@);
+    }
+    let Some((s, e)) = lay_expect_at(sh, i, 0x30, top, Ghost(b), Ghost(sk)) else {
+        return None;
+    };
+    let ghost s3 = sk.push(e as nat);
+    proof {
+        lemma_adv(b, s as int);
+    }
+    let Some((m1, p1)) = lay_pint(sh, s, e, Ghost(b), Ghost(s3)) else {
+        return None;
+    };
+    proof {
+        lemma_adv(b, p1 as int);
+    }
+    let Some((m2, p2)) = lay_pint(sh, p1, e, Ghost(b), Ghost(s3)) else {
+        return None;
+    };
+    proof {
+        lemma_adv(b, p2 as int);
+    }
+    let Some((fs_s, fs_e)) = lay_expect_at(sh, p2, 0x30, e, Ghost(b), Ghost(s3)) else {
+        return None;
+    };
+    if fs_e != e {
+        return None;
+    }
+    if !lay_factors(sh, fs_s, fs_e, Ghost(b), Ghost(s3.push(fs_e as nat)), fr, fx, fc) {
+        return None;
+    }
+    Some(((m1 as u64, p1 as u64), (m2 as u64, p2 as u64), e))
+}
+
+/// Nodes appended after their factors keep the earlier nodes' views.
+proof fn lemma_nl_push(
+    b: Seq<u8>,
+    nq: Seq<(u64, u64)>,
+    na: Seq<(u64, u64)>,
+    nf: Seq<(u64, u64)>,
+    fsv: Seq<SpecFactor>,
+    fsv2: Seq<SpecFactor>,
+    q: (u64, u64),
+    a: (u64, u64),
+)
+    requires
+        na.len() == nq.len() && nf.len() == nq.len(),
+        rs_ok(nf, fsv.len()),
+        fsv2.len() >= fsv.len(),
+        fsv2.len() <= u64::MAX,
+        fsv2.subrange(0, fsv.len() as int) == fsv,
+    ensures
+        nl_view(b, nq.push(q), na.push(a), nf.push((fsv.len() as u64, fsv2.len() as u64)), fsv2) == nl_view(
+            b,
+            nq,
+            na,
+            nf,
+            fsv,
+        ).push(SpecNode { q: rng(b, q), a: rng(b, a), fs: fsv2.subrange(fsv.len() as int, fsv2.len() as int) }),
+{
+    let nf2 = nf.push((fsv.len() as u64, fsv2.len() as u64));
+    let l = nl_view(b, nq.push(q), na.push(a), nf2, fsv2);
+    let r = nl_view(b, nq, na, nf, fsv).push(
+        SpecNode { q: rng(b, q), a: rng(b, a), fs: fsv2.subrange(fsv.len() as int, fsv2.len() as int) },
+    );
+    assert forall|i: int| 0 <= i < l.len() implies l[i] == r[i] by {
+        if i < nq.len() {
+            assert(nf2[i] == nf[i]);
+            assert(nf[i].0 <= nf[i].1 && nf[i].1 <= fsv.len());
+            assert(fsv2.subrange(nf[i].0 as int, nf[i].1 as int) =~= fsv.subrange(nf[i].0 as int, nf[i].1 as int));
+        }
+    }
+    assert(l =~= r);
+}
+
+/// The Nodes filling `[i, end)` (depth 2), from the shape: their layout.
+fn lay_nodes(sh: &[u8], i: usize, end: usize, Ghost(b): Ghost<Seq<u8>>, Ghost(sk): Ghost<Seq<nat>>) -> (r: Option<
+    (Vec<(u64, u64)>, Vec<(u64, u64)>, Vec<(u64, u64)>, Vec<(u64, u64)>, Vec<(u64, u64)>, Vec<(u64, u64)>),
+>)
+    requires
+        sh@ == spec_shape(b),
+        i <= end,
+        end as nat == top_end(sk, b.len()),
+        end as nat <= b.len(),
+        i < end ==> at_tag(tstate(b, i as nat), sk),
+        sk.len() == 2,
+    ensures
+        match r {
+            None => spec_nodes(b, i as int, end as int) is None,
+            Some((nq, na, nf, fr, fx, fc)) => {
+                &&& fl_wf(fr@, fx@, fc@, b.len())
+                &&& nl_wf(nq@, na@, nf@, b.len(), fr@.len())
+                &&& spec_nodes(b, i as int, end as int) == Some(nl_view(b, nq@, na@, nf@, fl_view(b, fr@, fx@, fc@)))
+            },
+        },
+{
+    let mut nq: Vec<(u64, u64)> = Vec::new();
+    let mut na: Vec<(u64, u64)> = Vec::new();
+    let mut nf: Vec<(u64, u64)> = Vec::new();
+    let mut fr: Vec<(u64, u64)> = Vec::new();
+    let mut fx: Vec<(u64, u64)> = Vec::new();
+    let mut fc: Vec<(u64, u64)> = Vec::new();
+    let mut k = i;
+    proof {
+        assert(nl_view(b, nq@, na@, nf@, fl_view(b, fr@, fx@, fc@)) =~= Seq::<SpecNode>::empty());
+        match spec_nodes(b, k as int, end as int) {
             None => {},
             Some(rest) => {
                 assert(Seq::<SpecNode>::empty() + rest =~= rest);
@@ -521,51 +802,280 @@ fn nodes_at(b: &[u8], i: usize, end: usize) -> (r: Option<(Vec<Node>, Vec<Factor
     }
     while k < end
         invariant
-            i <= k <= end <= b@.len(),
-            layout_wf(v@, fs@, nf@),
-            spec_nodes(b@, i as int, end as int) == match spec_nodes(b@, k as int, end as int) {
+            sh@ == spec_shape(b),
+            i <= k <= end,
+            end as nat == top_end(sk, b.len()),
+            end as nat <= b.len(),
+            k < end ==> at_tag(tstate(b, k as nat), sk),
+            sk.len() == 2,
+            fl_wf(fr@, fx@, fc@, b.len()),
+            nl_wf(nq@, na@, nf@, b.len(), fr@.len()),
+            spec_nodes(b, i as int, end as int) == match spec_nodes(b, k as int, end as int) {
                 None => None,
-                Some(rest) => Some(nodes_view(v@, fs@, nf@) + rest),
+                Some(rest) => Some(nl_view(b, nq@, na@, nf@, fl_view(b, fr@, fx@, fc@)) + rest),
             },
         decreases end - k,
     {
-        match node_at(b, k) {
-            None => return None,
-            Some((n, f, j)) => {
-                if j <= k || j > end {
-                    return None;
+        let ghost (nq1, na1, nf1, fr1, fx1, fc1) = (nq@, na@, nf@, fr@, fx@, fc@);
+        let ghost fsv = fl_view(b, fr1, fx1, fc1);
+        let s0 = fr.len();
+        let Some((q, a, j)) = lay_node(sh, k, end, Ghost(b), Ghost(sk), &mut fr, &mut fx, &mut fc) else {
+            return None;
+        };
+        let s1 = fr.len();
+        let ghost fsv2 = fl_view(b, fr@, fx@, fc@);
+        let ghost x = SpecNode { q: rng(b, q), a: rng(b, a), fs: fsv2.subrange(s0 as int, s1 as int) };
+        let ghost v0 = nl_view(b, nq1, na1, nf1, fsv);
+        proof {
+            lemma_nodes_step(b, i as int, k as int, j as int, end as int, v0, x);
+            assert(fsv2.subrange(0, fsv.len() as int) =~= fsv) by {
+                assert forall|q2: int| 0 <= q2 < fsv.len() implies fsv2[q2] == fsv[q2] by {
+                    assert(fr@.subrange(0, fr1.len() as int)[q2] == fr@[q2]);
+                    assert(fx@.subrange(0, fr1.len() as int)[q2] == fx@[q2]);
+                    assert(fc@.subrange(0, fr1.len() as int)[q2] == fc@[q2]);
                 }
-                let mut f = f;
-                let ghost x = SpecNode { q: n.q@, a: n.a@, fs: fview(f@) };
-                let ghost v0 = nodes_view(v@, fs@, nf@);
-                let ghost (vs, fss, nfs, fv) = (v@, fs@, nf@, f@);
-                proof {
-                    lemma_nodes_step(b@, i as int, k as int, j as int, end as int, v0, x);
-                }
-                let s0 = fs.len();
-                fs.append(&mut f);
-                let s1 = fs.len();
-                proof {
-                    assert(fs@ == fss + fv);
-                    lemma_view_push(vs, fss, nfs, n, fv);
-                }
-                nf.push((s0 as u64, s1 as u64));
-                v.push(n);
-                proof {
-                    assert(v@ == vs.push(n));
-                    assert(nf@ == nfs.push((fss.len() as u64, (fss.len() + fv.len()) as u64)));
-                }
-                k = j;
-            },
+            }
+            lemma_nl_push(b, nq1, na1, nf1, fsv, fsv2, q, a);
         }
+        nq.push(q);
+        na.push(a);
+        nf.push((s0 as u64, s1 as u64));
+        proof {
+            assert forall|q2: int| 0 <= q2 < nq@.len() implies (#[trigger] nq@[q2]).0 <= nq@[q2].1 && nq@[q2].1 <= b.len() by {
+                if q2 < nq1.len() {
+                    assert(nq@[q2] == nq1[q2]);
+                }
+            }
+            assert forall|q2: int| 0 <= q2 < na@.len() implies (#[trigger] na@[q2]).0 <= na@[q2].1 && na@[q2].1 <= b.len() by {
+                if q2 < na1.len() {
+                    assert(na@[q2] == na1[q2]);
+                }
+            }
+            assert forall|q2: int| 0 <= q2 < nf@.len() implies (#[trigger] nf@[q2]).0 <= nf@[q2].1 && nf@[q2].1 <= fr@.len() by {
+                if q2 < nf1.len() {
+                    assert(nf@[q2] == nf1[q2]);
+                }
+            }
+        }
+        k = j;
     }
     proof {
-        assert(nodes_view(v@, fs@, nf@) + Seq::<SpecNode>::empty() =~= nodes_view(v@, fs@, nf@));
+        let v = nl_view(b, nq@, na@, nf@, fl_view(b, fr@, fx@, fc@));
+        assert(v + Seq::<SpecNode>::empty() =~= v);
     }
-    Some((v, fs, nf))
+    Some((nq, na, nf, fr, fx, fc))
 }
 
-/// The RsaKeyCertificate that is all of `b` (`spec_key_cert`).
+/// The RsaKeyCertificate that is all of `b`, read from its shape `sh` (the parse branches on `sh` only): its layout.
+pub fn key_cert_lay(sh: &[u8], Ghost(b): Ghost<Seq<u8>>) -> (r: Option<KcLay>)
+    requires
+        sh@ == spec_shape(b),
+    ensures
+        match r {
+            None => spec_key_cert(b) is None,
+            Some(l) => kc_lay_wf(l, b.len()) && spec_key_cert(b) == Some(kc_lay_view(l, b)),
+        },
+{
+    let len = sh.len();
+    proof {
+        lemma_desc_tags();
+        lemma_tstate_zero(b);
+        lemma_adv(b, 0);
+    }
+    let ghost s0k = Seq::<nat>::empty();
+    let Some((s, e)) = lay_expect_at(sh, 0, 0x30, len, Ghost(b), Ghost(s0k)) else {
+        return None;
+    };
+    if e != len {
+        return None;
+    }
+    let ghost s1 = s0k.push(e as nat);
+    proof {
+        lemma_adv(b, s as int);
+    }
+    let Some((m1, p1)) = lay_pint(sh, s, e, Ghost(b), Ghost(s1)) else {
+        return None;
+    };
+    proof {
+        lemma_adv(b, p1 as int);
+    }
+    let Some((m2, p2)) = lay_pint(sh, p1, e, Ghost(b), Ghost(s1)) else {
+        return None;
+    };
+    proof {
+        lemma_adv(b, p2 as int);
+    }
+    let Some((ns, ne)) = lay_expect_at(sh, p2, 0x30, e, Ghost(b), Ghost(s1)) else {
+        return None;
+    };
+    if ne != e {
+        return None;
+    }
+    let Some((nq, na, nf, fr, fx, fc)) = lay_nodes(sh, ns, ne, Ghost(b), Ghost(s1.push(ne as nat))) else {
+        return None;
+    };
+    Some(KcLay { kp: (m1 as u64, p1 as u64), kq: (m2 as u64, p2 as u64), nq, na, nf, fr, fx, fc })
+}
+
+/// Appends `b[s..e]` to `v` (CT: the octets are only moved).
+#[ct::secret(b, v)]
+#[ct::public(s, e)]
+fn push_at(v: &mut Vec<u8>, b: &[u8], s: u64, e: u64)
+    requires
+        s <= e <= b@.len(),
+    ensures
+        final(v)@ == old(v)@ + b@.subrange(s as int, e as int),
+{
+    let mut k = s;
+    while k < e
+        invariant
+            s <= k <= e <= b@.len(),
+            v@ == old(v)@ + b@.subrange(s as int, k as int),
+        decreases e - k,
+    {
+        v.push(b[k as usize]);
+        proof {
+            assert(old(v)@ + b@.subrange(s as int, k + 1) =~= old(v)@ + b@.subrange(s as int, k as int) + seq![b@[k as int]]);
+        }
+        k += 1;
+    }
+}
+
+/// The exponent at `b[s..e]`, at most two octets.
+#[ct::secret(b)]
+#[ct::public(s, e)]
+fn exp_at(b: &[u8], s: u64, e: u64) -> (r: u16)
+    requires
+        s <= e <= b@.len(),
+        e - s <= 2,
+    ensures
+        r as nat == os2ip(b@.subrange(s as int, e as int)),
+{
+    let ghost x = b@.subrange(s as int, e as int);
+    proof {
+        lemma_os2ip_small(0);
+    }
+    if e == s {
+        proof {
+            assert(x =~= Seq::<u8>::empty());
+        }
+        0
+    } else if e - s == 1 {
+        proof {
+            assert(x =~= seq![b@[s as int]]);
+            lemma_os2ip_small(b@[s as int]);
+        }
+        b[s as usize] as u16
+    } else {
+        proof {
+            assert(x.drop_last() =~= seq![b@[s as int]]);
+            lemma_os2ip_small(b@[s as int]);
+        }
+        b[s as usize] as u16 * 256 + b[s as usize + 1] as u16
+    }
+}
+
+/// The certificate's octets at the layout's positions (a CT root: `b` secret, the layout public), appended to the
+/// nodes' and factors' empty fields; kp and kq returned.
+#[ct::secret(b, ns, fs)]
+#[ct::public(l)]
+pub fn key_cert_fill(l: &KcLay, b: &[u8], ns: &mut [Node], fs: &mut [Factor]) -> (r: (Vec<u8>, Vec<u8>))
+    requires
+        kc_lay_wf(*l, b@.len()),
+        old(ns)@.len() == l.nq@.len(),
+        old(fs)@.len() == l.fr@.len(),
+        forall|i: int| 0 <= i < old(ns)@.len() ==> (#[trigger] old(ns)@[i]).q@.len() == 0 && old(ns)@[i].a@.len() == 0,
+        forall|j: int| 0 <= j < old(fs)@.len() ==> (#[trigger] old(fs)@[j]).r@.len() == 0 && old(fs)@[j].c@.len() == 0,
+    ensures
+        final(ns)@.len() == l.nq@.len(),
+        final(fs)@.len() == l.fr@.len(),
+        forall|i: int| 0 <= i < l.nq@.len() ==> (#[trigger] final(ns)@[i]).q@ == rng(b@, l.nq@[i]) && final(ns)@[i].a@ == rng(b@, l.na@[i]),
+        fview(final(fs)@) == fl_view(b@, l.fr@, l.fx@, l.fc@),
+        r.0@ == rng(b@, l.kp),
+        r.1@ == rng(b@, l.kq),
+{
+    let n = l.nq.len();
+    let mut i: usize = 0;
+    while i < n
+        invariant
+            kc_lay_wf(*l, b@.len()),
+            n == l.nq@.len(),
+            i <= n,
+            ns@.len() == n,
+            forall|i2: int| 0 <= i2 < i ==> (#[trigger] ns@[i2]).q@ == rng(b@, l.nq@[i2]) && ns@[i2].a@ == rng(b@, l.na@[i2]),
+            forall|i2: int| i <= i2 < n ==> (#[trigger] ns@[i2]).q@.len() == 0 && ns@[i2].a@.len() == 0,
+        decreases n - i,
+    {
+        let (qs, qe) = l.nq[i];
+        let (as_, ae) = l.na[i];
+        proof {
+            assert(l.nq@[i as int].0 <= l.nq@[i as int].1 <= b@.len());
+            assert(l.na@[i as int].0 <= l.na@[i as int].1 <= b@.len());
+        }
+        push_at(&mut ns[i].q, b, qs, qe);
+        push_at(&mut ns[i].a, b, as_, ae);
+        proof {
+            assert(Seq::<u8>::empty() + b@.subrange(qs as int, qe as int) =~= rng(b@, l.nq@[i as int]));
+            assert(Seq::<u8>::empty() + b@.subrange(as_ as int, ae as int) =~= rng(b@, l.na@[i as int]));
+        }
+        i += 1;
+    }
+    let m = l.fr.len();
+    let mut j: usize = 0;
+    while j < m
+        invariant
+            kc_lay_wf(*l, b@.len()),
+            m == l.fr@.len(),
+            j <= m,
+            fs@.len() == m,
+            forall|j2: int| 0 <= j2 < j ==> (#[trigger] fs@[j2])@ == fl_view(b@, l.fr@, l.fx@, l.fc@)[j2],
+            forall|j2: int| j <= j2 < m ==> (#[trigger] fs@[j2]).r@.len() == 0 && fs@[j2].c@.len() == 0,
+        decreases m - j,
+    {
+        let (rs, re) = l.fr[j];
+        let (xs, xe) = l.fx[j];
+        let (cs, ce) = l.fc[j];
+        proof {
+            assert(l.fr@[j as int].0 <= l.fr@[j as int].1 <= b@.len());
+            assert(l.fx@[j as int].0 <= l.fx@[j as int].1 <= b@.len());
+            assert(l.fx@[j as int].1 - l.fx@[j as int].0 <= 2);
+            assert(l.fc@[j as int].0 <= l.fc@[j as int].1 <= b@.len());
+        }
+        push_at(&mut fs[j].r, b, rs, re);
+        push_at(&mut fs[j].c, b, cs, ce);
+        fs[j].e = exp_at(b, xs, xe);
+        proof {
+            assert(Seq::<u8>::empty() + b@.subrange(rs as int, re as int) =~= rng(b@, l.fr@[j as int]));
+            assert(Seq::<u8>::empty() + b@.subrange(cs as int, ce as int) =~= rng(b@, l.fc@[j as int]));
+        }
+        j += 1;
+    }
+    proof {
+        assert(fview(fs@) =~= fl_view(b@, l.fr@, l.fx@, l.fc@));
+    }
+    let mut kp: Vec<u8> = Vec::new();
+    let mut kq: Vec<u8> = Vec::new();
+    push_at(&mut kp, b, l.kp.0, l.kp.1);
+    push_at(&mut kq, b, l.kq.0, l.kq.1);
+    proof {
+        assert(Seq::<u8>::empty() + rng(b@, l.kp) =~= rng(b@, l.kp));
+        assert(Seq::<u8>::empty() + rng(b@, l.kq) =~= rng(b@, l.kq));
+    }
+    (kp, kq)
+}
+
+/// A DER string longer than `MAX_DER` is no RsaKeyCertificate (its one element is at most that long).
+proof fn lemma_key_cert_long(b: Seq<u8>)
+    requires
+        b.len() > MAX_DER,
+    ensures
+        spec_key_cert(b) is None,
+{
+}
+
+/// The RsaKeyCertificate that is all of `b` (`spec_key_cert`): the shape pass (`der_shape`, a CT root), the parse on
+/// the shape (`key_cert_lay`, public), the copies into nodes and factors allocated from the layout's counts
+/// (`key_cert_fill`, a CT root).
 pub fn key_cert(b: &[u8]) -> (r: Option<KeyCert>)
     ensures
         match r {
@@ -573,32 +1083,43 @@ pub fn key_cert(b: &[u8]) -> (r: Option<KeyCert>)
             Some(c) => spec_key_cert(b@) == Some(c@) && c.wf(),
         },
 {
-    let (s, e) = match expect(b, 0, 0x30) {
-        None => return None,
-        Some(x) => x,
-    };
-    if e != b.len() {
+    if b.len() as u64 > MAX_DER {
+        proof {
+            lemma_key_cert_long(b@);
+        }
         return None;
     }
-    let (kp, p1) = match int_at(b, s) {
-        None => return None,
-        Some(x) => x,
-    };
-    let (kq, p2) = match int_at(b, p1) {
-        None => return None,
-        Some(x) => x,
-    };
-    let (ns, ne) = match expect(b, p2, 0x30) {
-        None => return None,
-        Some(x) => x,
-    };
-    if ne != e {
+    let sh = der_shape(b);
+    let Some(l) = key_cert_lay(sh.as_slice(), Ghost(b@)) else {
         return None;
+    };
+    let n = l.nq.len();
+    let m = l.fr.len();
+    let mut ns: Vec<Node> = Vec::with_capacity(n);
+    while ns.len() < n
+        invariant
+            ns@.len() <= n,
+            forall|i: int| 0 <= i < ns@.len() ==> (#[trigger] ns@[i]).q@.len() == 0 && ns@[i].a@.len() == 0,
+        decreases n - ns@.len(),
+    {
+        ns.push(Node { q: Vec::new(), a: Vec::new() });
     }
-    match nodes_at(b, ns, ne) {
-        None => None,
-        Some((nodes, fs, nf)) => Some(KeyCert { kp, kq, nodes, fs, nf }),
+    let mut fs: Vec<Factor> = Vec::with_capacity(m);
+    while fs.len() < m
+        invariant
+            fs@.len() <= m,
+            forall|j: int| 0 <= j < fs@.len() ==> (#[trigger] fs@[j]).r@.len() == 0 && fs@[j].c@.len() == 0,
+        decreases m - fs@.len(),
+    {
+        fs.push(Factor { r: Vec::new(), e: 0, c: Vec::new() });
     }
+    let (kp, kq) = key_cert_fill(&l, b, ns.as_mut_slice(), fs.as_mut_slice());
+    let ghost lv = kc_lay_view(l, b@);
+    let c = KeyCert { kp, kq, nodes: ns, fs, nf: l.nf };
+    proof {
+        assert(c@.nodes =~= lv.nodes);
+    }
+    Some(c)
 }
 
 

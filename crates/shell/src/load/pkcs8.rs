@@ -1076,14 +1076,14 @@ pub fn pkcs8_fill(l: &Lay8, b: &[u8]) -> (r: (bool, KeyDer))
         Lay8::P256 { v, d } => {
             let ok = b[*v] == 1;
             let dd = *d;
-            let bl = b.len();
+            let _bl = b.len();
             let mut x: [u8; 32] = [0; 32];
             let mut k: usize = 0;
             while k < 32
                 invariant
                     k <= 32,
-                    bl == b@.len(),
-                    dd + 32 <= bl,
+                    _bl == b@.len(),
+                    dd + 32 <= _bl,
                     forall|m: int| 0 <= m < k ==> x@[m] == b@[dd + m],
                 decreases 32 - k,
             {
