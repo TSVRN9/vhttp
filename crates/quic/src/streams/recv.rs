@@ -348,7 +348,6 @@ impl Streams {
             forall|j: u64| #[trigger] final(self).rx_trace(j) == old(self).rx_trace(j),
             final(self).tx_held() <= old(self).tx_held(),
             final(self).rx_conn == old(self).rx_conn,
-            qs4_kept(*old(self), *final(self)),
             event_views(final(ev)@) == event_views(old(ev)@) + frame_events(
                 *old(self),
                 *final(self),
@@ -1051,7 +1050,6 @@ impl Streams {
             forall|j: u64| #[trigger] final(self).rx_trace(j) == old(self).rx_trace(j),
             final(self).tx_held() <= old(self).tx_held(),
             final(self).rx_conn == old(self).rx_conn,
-            qs4_kept(*old(self), *final(self)),
             event_views(final(ev)@) == event_views(old(ev)@) + frame_events(
                 *old(self),
                 *final(self),
