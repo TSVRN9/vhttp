@@ -157,26 +157,39 @@ pub proof fn lemma_rsa_wf(
     lemma_n_bits(n);
 }
 
-/// `os2ip(x) * os2ip(y) == 1 + os2ip(k) * (os2ip(m) - 1)`, for x y >= 1 and m >= 1.
+/// `os2ip(x) * os2ip(y) == 1 + os2ip(k) * (os2ip(m) - 1)`, as x y + k = k m + 1 (no subtraction, so no value
+/// precondition: the caller runs it on unchecked secrets).
+#[ct::secret(x, y, k, m)]
 fn congruent(x: &[u8], y: &[u8], k: &[u8], m: &[u8]) -> (r: bool)
     requires
         x@.len() <= 512,
         y@.len() <= 512,
         k@.len() <= 1024,
         m@.len() <= 512,
-        os2ip(x@) * os2ip(y@) >= 1,
-        os2ip(m@) >= 1,
     ensures
         r == (os2ip(x@) * os2ip(y@) == 1 + os2ip(k@) * (os2ip(m@) - 1)),
 {
+    let one: [u8; 1] = [1];
+    proof {
+        assert(one@ =~= seq![1u8]);
+        lemma_os2ip_small(1);
+    }
     let xy = crate::load::big::mul(x, y);
-    let xy1 = sub1(&xy);
-    let m1 = sub1(m);
-    let rhs = crate::load::big::mul(k, &m1);
-    eqv(&xy1, &rhs)
+    let km = crate::load::big::mul(k, m);
+    let lhs = crate::load::big::add(xy.as_slice(), k);
+    let rhs = crate::load::big::add(km.as_slice(), &one);
+    proof {
+        let kk = os2ip(k@) as int;
+        let mm = os2ip(m@) as int;
+        assert(kk * (mm - 1) == kk * mm - kk) by (nonlinear_arith);
+    }
+    eqv(lhs.as_slice(), rhs.as_slice())
 }
 
-/// `rsa_arith`, exactly.
+/// `rsa_arith`, exactly. Constant time in d, p, q, kp and kq (a CT root, tools/ct-driver/manifest-parsers.txt): it
+/// branches only on n, e and the lengths, and every clause on the secrets is computed and the verdicts combined with
+/// `&`.
+#[ct::secret(d, p, q, kp, kq)] #[ct::public(n, e)]
 pub fn rsa_arith_ok(n: &[u8], e: &[u8], d: &[u8], p: &[u8], q: &[u8], kp: &[u8], kq: &[u8]) -> (r: bool)
     ensures
         r == rsa_arith(n@, e@, d@, p@, q@, kp@, kq@),
@@ -189,29 +202,15 @@ pub fn rsa_arith_ok(n: &[u8], e: &[u8], d: &[u8], p: &[u8], q: &[u8], kp: &[u8],
         return false;
     }
     let pq = crate::load::big::mul(p, q);
-    if !eqv(n, &pq) || eqv(p, q) {
-        return false;
-    }
     let three: [u8; 1] = [3];
-    let none: [u8; 0] = [];
     proof {
         assert(three@ =~= seq![3u8]);
-        assert(none@ =~= Seq::<u8>::empty());
         lemma_os2ip_small(3);
     }
-    if lt(e, &three) || !lt(e, n) || !lt(&none, d) || !lt(d, n) || lt(p, &three) || lt(q, &three) {
-        return false;
-    }
-    proof {
-        let ee = os2ip(e@) as int;
-        let dd = os2ip(d@) as int;
-        assert(ee * dd >= 1) by (nonlinear_arith)
-            requires
-                ee >= 3,
-                dd >= 1,
-        ;
-    }
-    congruent(e, d, kp, p) && congruent(e, d, kq, q)
+    let shape = eqv(n, pq.as_slice()) & !eqv(p, q);
+    let range = !lt(e, &three) & lt(e, n) & !is_zero(d) & lt(d, n) & !lt(p, &three) & !lt(q, &three);
+    let cong = congruent(e, d, kp, p) & congruent(e, d, kq, q);
+    shape & range & cong
 }
 
 } // verus!

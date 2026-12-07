@@ -1,8 +1,11 @@
 //! Integer arithmetic on big-endian octet strings, valued by OS2IP (RFC 8017 §4.2): what the RSA key checks and the
 //! primality certificates need beyond crypto's modular power (`crypto::rsa::rsasp1`). Widths are fixed by the caller,
-//! so nothing is resized. Not constant time (carryover sc-load-ct): `is_one` returns at the first nonzero octet, `eqv`
-//! short-circuits on `lt`, and `sub_w`'s borrow is a source-level branch on the octets (the shipped build happens to
-//! compile it branch-free); the other fns branch only on lengths and counters.
+//! so nothing is resized. Constant time in the octets, proved by ct-check (scripts/ct-check.sh's shell run): every fn
+//! the RSA key checks reach (`rsakey::rsa_arith_ok`, `pratt::check_nodes`, `pratt::prime_listed`, CT roots in
+//! tools/ct-driver/manifest-parsers.txt) is checked under its `#[ct::secret]` labels, so its control flow, memory indices,
+//! divisions and shift amounts depend only on the lengths: carries and borrows are masks and shifts, comparisons and
+//! zero tests read every octet and combine with `&` and `|`, and `sel` chooses by a mask. MIR level only: shell's
+//! object code is not digested (scripts/ct-binary.sh covers crypto's).
 #[allow(unused_imports)]
 use crypto::bytes::*;
 #[allow(unused_imports)]
@@ -145,6 +148,7 @@ pub proof fn lemma_parity(s: Seq<u8>)
 }
 
 /// `w - s.len()` zero octets, then `s`.
+#[ct::secret(s)] #[ct::public(w)]
 pub fn pad(s: &[u8], w: usize) -> (r: Vec<u8>)
     requires
         s@.len() <= w,
@@ -174,45 +178,6 @@ pub fn pad(s: &[u8], w: usize) -> (r: Vec<u8>)
         assert(t =~= s@);
         assert(r@ =~= z + t);
         lemma_zeros_prefix(z, t);
-    }
-    r
-}
-
-/// The magnitude of `s`: its octets from the first nonzero one.
-pub fn strip(s: &[u8]) -> (r: Vec<u8>)
-    ensures
-        mag(r@),
-        os2ip(r@) == os2ip(s@),
-        r@.len() <= s@.len(),
-{
-    let mut i: usize = 0;
-    while i < s.len() && s[i] == 0
-        invariant
-            i <= s@.len(),
-            forall|j: int| 0 <= j < i ==> s@[j] == 0,
-        decreases s@.len() - i,
-    {
-        i += 1;
-    }
-    let n = s.len() - i;
-    let mut r: Vec<u8> = vec![0u8; n];
-    let mut j: usize = i;
-    while j < s.len()
-        invariant
-            i <= j <= s@.len(),
-            i + n == s@.len(),
-            r@.len() == n,
-            forall|q: int| 0 <= q < j - i ==> r@[q] == s@[i + q],
-        decreases s@.len() - j,
-    {
-        r.set(j - i, s[j]);
-        j += 1;
-    }
-    proof {
-        let z = s@.subrange(0, i as int);
-        assert(r@ =~= s@.subrange(i as int, s@.len() as int));
-        assert(s@ =~= z + r@);
-        lemma_zeros_prefix(z, r@);
     }
     r
 }
@@ -255,6 +220,7 @@ proof fn lemma_sub_step(t: int, v: int, nb: int, xi: int, yi: int, b: int, p: in
 }
 
 /// `x + y` in `x.len()` octets; the sum must fit.
+#[ct::secret(x, y)]
 pub fn add_w(x: &[u8], y: &[u8]) -> (r: Vec<u8>)
     requires
         x@.len() == y@.len(),
@@ -287,7 +253,10 @@ pub fn add_w(x: &[u8], y: &[u8]) -> (r: Vec<u8>)
         let i = w - 1 - k;
         let t: u16 = x[i] as u16 + y[i] as u16 + c;
         let ghost o0 = out@;
-        out.set(i, (t % 256) as u8);
+        proof {
+            lemma_lo_hi16(t);
+        }
+        out.set(i, (t & 0xff) as u8);
         proof {
             assert(out@.subrange(i + 1, w as int) =~= o0.subrange(i + 1, w as int));
             assert(w - k == i + 1);
@@ -305,7 +274,7 @@ pub fn add_w(x: &[u8], y: &[u8]) -> (r: Vec<u8>)
             lemma_add_step(tt, x@[i as int] as int, y@[i as int] as int, c as int, p, o, xs, ys);
             assert(w - (k + 1) == i);
         }
-        c = t / 256;
+        c = t >> 8;
         k += 1;
     }
     proof {
@@ -318,6 +287,7 @@ pub fn add_w(x: &[u8], y: &[u8]) -> (r: Vec<u8>)
 }
 
 /// `x - y` in `x.len()` octets, and whether it borrowed (`x < y`; then the octets are `x - y + 256^w`).
+#[ct::secret(x, y)]
 pub fn sub_w(x: &[u8], y: &[u8]) -> (r: (Vec<u8>, bool))
     requires
         x@.len() == y@.len(),
@@ -328,7 +298,7 @@ pub fn sub_w(x: &[u8], y: &[u8]) -> (r: (Vec<u8>, bool))
 {
     let w = x.len();
     let mut out: Vec<u8> = vec![0u8; w];
-    let mut b: i16 = 0;
+    let mut b: u16 = 0;
     let mut k: usize = 0;
     proof {
         lemma_os2ip_small(0);
@@ -348,13 +318,15 @@ pub fn sub_w(x: &[u8], y: &[u8]) -> (r: (Vec<u8>, bool))
         decreases w - k,
     {
         let i = w - 1 - k;
-        let t: i16 = x[i] as i16 - y[i] as i16 - b;
+        // 256 + x - y - b in [0, 511]: its high bit is the complement of the borrow, its low octet the digit
+        let u: u16 = 256 + x[i] as u16 - y[i] as u16 - b;
+        let ghost t = x@[i as int] as int - y@[i as int] as int - b as int;
         let ghost o0 = out@;
-        let (v, nb): (u8, i16) = if t < 0 {
-            ((t + 256) as u8, 1)
-        } else {
-            (t as u8, 0)
-        };
+        proof {
+            lemma_lo_hi16(u);
+        }
+        let v: u8 = (u & 0xff) as u8;
+        let nb: u16 = 1 - (u >> 8);
         out.set(i, v);
         proof {
             assert(out@.subrange(i + 1, w as int) =~= o0.subrange(i + 1, w as int));
@@ -369,7 +341,7 @@ pub fn sub_w(x: &[u8], y: &[u8]) -> (r: (Vec<u8>, bool))
             let o = os2ip(o0.subrange(i + 1, w as int)) as int;
             let xs = os2ip(x@.subrange(i + 1, w as int)) as int;
             let ys = os2ip(y@.subrange(i + 1, w as int)) as int;
-            lemma_sub_step(t as int, v as int, nb as int, x@[i as int] as int, y@[i as int] as int, b as int, p, o, xs, ys);
+            lemma_sub_step(t, v as int, nb as int, x@[i as int] as int, y@[i as int] as int, b as int, p, o, xs, ys);
             assert(w - (k + 1) == i);
         }
         b = nb;
@@ -408,6 +380,7 @@ proof fn lemma_mul_step(t: int, ai: int, m: int, c: int, p: int, o: int, s1: int
 }
 
 /// `a * m` in `a.len() + 1` octets.
+#[ct::secret(a, m)]
 pub fn mul_small(a: &[u8], m: u8) -> (r: Vec<u8>)
     requires
         a@.len() < usize::MAX,
@@ -449,7 +422,10 @@ pub fn mul_small(a: &[u8], m: u8) -> (r: Vec<u8>)
         }
         let t: u32 = a[i] as u32 * m as u32 + c;
         let ghost o0 = out@;
-        out.set(i + 1, (t % 256) as u8);
+        proof {
+            lemma_lo_hi32(t);
+        }
+        out.set(i + 1, (t & 0xff) as u8);
         proof {
             assert(out@.subrange(i + 2, la + 1) =~= o0.subrange(i + 2, la + 1));
             lemma_suf(out@, i + 1);
@@ -470,7 +446,7 @@ pub fn mul_small(a: &[u8], m: u8) -> (r: Vec<u8>)
             assert(la + 1 - (k + 1) == i + 1);
             assert(la - (k + 1) == i);
         }
-        c = t / 256;
+        c = t >> 8;
         k += 1;
     }
     let ghost o1 = out@;
@@ -487,6 +463,7 @@ pub fn mul_small(a: &[u8], m: u8) -> (r: Vec<u8>)
 }
 
 /// `x` then one zero octet: `x * 256`.
+#[ct::secret(x)]
 pub fn shl8(x: &[u8]) -> (r: Vec<u8>)
     requires
         x@.len() < usize::MAX,
@@ -536,6 +513,7 @@ proof fn lemma_mul_lt(a: int, b: int, x: int, y: int)
 }
 
 /// `a * b` in `a.len() + b.len()` octets (Horner over b's octets).
+#[ct::secret(a, b)]
 pub fn mul(a: &[u8], b: &[u8]) -> (r: Vec<u8>)
     requires
         a@.len() + b@.len() <= usize::MAX,
@@ -561,9 +539,9 @@ pub fn mul(a: &[u8], b: &[u8]) -> (r: Vec<u8>)
             os2ip(acc@) == os2ip(a@) * os2ip(b@.subrange(0, j as int)),
         decreases b@.len() - j,
     {
-        let s = shl8(&acc);
+        let s = shl8(acc.as_slice());
         let t = mul_small(a, b[j]);
-        let tp = pad(&t, la + j + 1);
+        let tp = pad(t.as_slice(), la + j + 1);
         proof {
             let bj = b@.subrange(0, j + 1);
             assert(bj.drop_last() =~= b@.subrange(0, j as int));
@@ -577,7 +555,7 @@ pub fn mul(a: &[u8], b: &[u8]) -> (r: Vec<u8>)
             lemma_mul_lt(aa, os2ip(bj) as int, p256(la as nat), p256((j + 1) as nat));
             lemma_pow_adds(256, la as nat, (j + 1) as nat);
         }
-        acc = add_w(&s, &tp);
+        acc = add_w(s.as_slice(), tp.as_slice());
         j += 1;
     }
     proof {
@@ -587,6 +565,7 @@ pub fn mul(a: &[u8], b: &[u8]) -> (r: Vec<u8>)
 }
 
 /// `os2ip(a) < os2ip(b)`.
+#[ct::secret(a, b)]
 pub fn lt(a: &[u8], b: &[u8]) -> (r: bool)
     ensures
         r == (os2ip(a@) < os2ip(b@)),
@@ -598,57 +577,129 @@ pub fn lt(a: &[u8], b: &[u8]) -> (r: bool)
     };
     let x = pad(a, w);
     let y = pad(b, w);
-    let (_, bo) = sub_w(&x, &y);
+    // the difference bound by name: a `_` pattern would drop the whole (Vec, bool) through its glue
+    let (_d, bo) = sub_w(x.as_slice(), y.as_slice());
     bo
 }
 
 /// `os2ip(a) == os2ip(b)`.
+#[ct::secret(a, b)]
 pub fn eqv(a: &[u8], b: &[u8]) -> (r: bool)
     ensures
         r == (os2ip(a@) == os2ip(b@)),
 {
-    !lt(a, b) && !lt(b, a)
+    !(lt(a, b) | lt(b, a))
 }
 
-/// `os2ip(s) == 1`.
+/// `(acc | x) == 0` exactly when both are 0.
+pub proof fn lemma_or0(acc: u8, x: u8)
+    ensures
+        ((acc | x) == 0) <==> (acc == 0 && x == 0),
+{
+    assert(((acc | x) == 0) <==> (acc == 0 && x == 0)) by (bit_vector);
+}
+
+/// The low octet and the high part of a 16-bit value, by masking and shifting.
+pub proof fn lemma_lo_hi16(t: u16)
+    ensures
+        (t & 0xff) == t % 256,
+        (t >> 8) == t / 256,
+{
+    assert((t & 0xff) == t % 256 && (t >> 8) == t / 256) by (bit_vector);
+}
+
+/// The low octet and the high part of a 32-bit value, by masking and shifting.
+pub proof fn lemma_lo_hi32(t: u32)
+    ensures
+        (t & 0xff) == t % 256,
+        (t >> 8) == t / 256,
+{
+    assert((t & 0xff) == t % 256 && (t >> 8) == t / 256) by (bit_vector);
+}
+
+/// The OR of `s[..k]`'s octets: 0 exactly when they all are. Every octet is read.
+#[ct::secret(s)] #[ct::public(k)]
+fn or_upto(s: &[u8], k: usize) -> (r: u8)
+    requires
+        k <= s@.len(),
+    ensures
+        (r == 0) <==> (forall|j: int| 0 <= j < k ==> s@[j] == 0),
+{
+    let mut acc: u8 = 0;
+    let mut i: usize = 0;
+    while i < k
+        invariant
+            k <= s@.len(),
+            i <= k,
+            (acc == 0) <==> (forall|j: int| 0 <= j < i ==> s@[j] == 0),
+        decreases k - i,
+    {
+        proof {
+            lemma_or0(acc, s@[i as int]);
+        }
+        acc = acc | s[i];
+        i += 1;
+    }
+    acc
+}
+
+/// `os2ip(s) == 0`. Every octet is read.
+#[ct::secret(s)]
+pub fn is_zero(s: &[u8]) -> (r: bool)
+    ensures
+        r == (os2ip(s@) == 0),
+{
+    proof {
+        lemma_os2ip_zero(s@);
+    }
+    or_upto(s, s.len()) == 0
+}
+
+/// `os2ip(s) == 1`. Every octet is read.
+#[ct::secret(s)]
 pub fn is_one(s: &[u8]) -> (r: bool)
     ensures
         r == (os2ip(s@) == 1),
 {
     let n = s.len();
     if n == 0 {
+        proof {
+            assert(s@ =~= Seq::<u8>::empty());
+            lemma_os2ip_small(0);
+        }
         return false;
     }
-    let mut k: usize = 0;
-    while k + 1 < n
-        invariant
-            n == s@.len(),
-            n >= 1,
-            k < n,
-            forall|j: int| 0 <= j < k ==> s@[j] == 0,
-        decreases n - k,
-    {
-        if s[k] != 0 {
-            proof {
-                lemma_os2ip_zero(s@.drop_last());
-                assert(s@.drop_last()[k as int] != 0);
-                assert(os2ip(s@) == os2ip(s@.drop_last()) * 256 + s@.last() as nat);
-            }
-            return false;
-        }
-        k += 1;
-    }
+    let hi = or_upto(s, n - 1);
+    let lo = s[n - 1];
     proof {
-        lemma_os2ip_zero(s@.drop_last());
-        assert forall|j: int| 0 <= j < s@.drop_last().len() implies s@.drop_last()[j] == 0 by {
-            assert(s@.drop_last()[j] == s@[j]);
+        let h = s@.drop_last();
+        lemma_os2ip_zero(h);
+        assert(h.len() == n - 1);
+        assert forall|j: int| 0 <= j < h.len() implies #[trigger] h[j] == s@[j] by {}
+        if hi == 0 {
+            assert forall|j: int| 0 <= j < h.len() implies h[j] == 0 by {
+                assert(h[j] == s@[j]);
+            }
         }
-        assert(os2ip(s@) == os2ip(s@.drop_last()) * 256 + s@.last() as nat);
+        if forall|j: int| 0 <= j < h.len() ==> h[j] == 0 {
+            assert forall|j: int| 0 <= j < n - 1 implies s@[j] == 0 by {
+                assert(h[j] == s@[j]);
+            }
+        }
+        assert(s@.last() == lo);
+        assert(os2ip(s@) == os2ip(h) * 256 + lo as nat);
+        if os2ip(h) != 0 {
+            assert(os2ip(h) * 256 >= 256) by (nonlinear_arith)
+                requires
+                    os2ip(h) >= 1,
+            ;
+        }
     }
-    s[n - 1] == 1
+    (hi == 0) & (lo == 1)
 }
 
 /// `os2ip(s) - 1` in `s.len()` octets; `s` must not be zero.
+#[ct::secret(s)]
 pub fn sub1(s: &[u8]) -> (r: Vec<u8>)
     requires
         os2ip(s@) >= 1,
@@ -668,7 +719,95 @@ pub fn sub1(s: &[u8]) -> (r: Vec<u8>)
         }
     }
     let o = pad(&one, s.len());
-    let (r, _) = sub_w(s, &o);
+    let (r, _) = sub_w(s, o.as_slice());
+    r
+}
+
+/// `x + y`, in one octet more than the longer of the two.
+#[ct::secret(x, y)]
+pub fn add(x: &[u8], y: &[u8]) -> (r: Vec<u8>)
+    requires
+        x@.len() <= 0x1_0000,
+        y@.len() <= 0x1_0000,
+    ensures
+        os2ip(r@) == os2ip(x@) + os2ip(y@),
+        r@.len() == (if x@.len() < y@.len() { y@.len() } else { x@.len() }) + 1,
+{
+    let w = if x.len() < y.len() {
+        y.len()
+    } else {
+        x.len()
+    } + 1;
+    let xp = pad(x, w);
+    let yp = pad(y, w);
+    proof {
+        lemma_os2ip_bound(x@);
+        lemma_os2ip_bound(y@);
+        lemma_pow_increases(256, x@.len(), (w - 1) as nat);
+        lemma_pow_increases(256, y@.len(), (w - 1) as nat);
+        lemma_p256((w - 1) as nat);
+        assert(((w - 1) as nat + 1) == w as nat);
+    }
+    add_w(xp.as_slice(), yp.as_slice())
+}
+
+/// All ones for true, zero for false. Not inlined, as crypto's `ct_mask`: a mask seen as `sext(i1)` in a loop can
+/// become a branch on the bit in release builds.
+#[inline(never)]
+#[ct::secret(c)]
+pub fn mask8(c: bool) -> (r: u8)
+    ensures
+        r == (if c { 0xffu8 } else { 0u8 }),
+{
+    (c as u8) * 0xff
+}
+
+proof fn lemma_sel8(x: u8, y: u8, m: u8)
+    requires
+        m == 0xff || m == 0,
+    ensures
+        m == 0xff ==> ((x & m) | (y & !m)) == x,
+        m == 0 ==> ((x & m) | (y & !m)) == y,
+{
+    assert(m == 0xff ==> ((x & m) | (y & !m)) == x) by (bit_vector);
+    assert(m == 0 ==> ((x & m) | (y & !m)) == y) by (bit_vector);
+}
+
+/// `a` if `c`, else `b` (of `a`'s length), by masks: every octet of both is read.
+#[ct::secret(c, a, b)]
+pub fn sel(c: bool, a: &[u8], b: &[u8]) -> (r: Vec<u8>)
+    requires
+        a@.len() == b@.len(),
+    ensures
+        r@ == (if c { a@ } else { b@ }),
+{
+    let m = mask8(c);
+    let n = a.len();
+    let mut r: Vec<u8> = vec![0u8; n];
+    let mut k: usize = 0;
+    while k < n
+        invariant
+            n == a@.len(),
+            n == b@.len(),
+            r@.len() == n,
+            k <= n,
+            m == (if c { 0xffu8 } else { 0u8 }),
+            forall|j: int| 0 <= j < k ==> r@[j] == (if c { a@[j] } else { b@[j] }),
+        decreases n - k,
+    {
+        proof {
+            lemma_sel8(a@[k as int], b@[k as int], m);
+        }
+        r.set(k, (a[k] & m) | (b[k] & !m));
+        k += 1;
+    }
+    proof {
+        if c {
+            assert(r@ =~= a@);
+        } else {
+            assert(r@ =~= b@);
+        }
+    }
     r
 }
 

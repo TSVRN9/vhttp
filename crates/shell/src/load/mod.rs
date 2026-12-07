@@ -10,6 +10,7 @@ pub mod args;
 pub mod b64;
 pub mod big;
 pub mod der;
+pub mod fixw;
 pub mod pem;
 pub mod pkcs8;
 pub mod pratt;
@@ -683,7 +684,14 @@ pub fn key_x(kd: &[u8], kc: &Option<Vec<u8>>) -> (r: Result<(SigningKey, PubKey)
             if !rsa_arith_ok(&n, &e, &d, &p, &q, &kcert.kp, &kcert.kq) {
                 return Err(LoadErr::RsaKey);
             }
-            if !check_nodes(&kcert.nodes) || !prime_listed(&kcert.nodes, &p) || !prime_listed(&kcert.nodes, &q) {
+            // the key checks are CT roots: each runs whole, and only the combined verdict is branched on
+            let primes = check_nodes(kcert.nodes.as_slice(), kcert.fs.as_slice(), kcert.nf.as_slice())
+                & prime_listed(kcert.nodes.as_slice(), p.as_slice()) & prime_listed(kcert.nodes.as_slice(), q.as_slice());
+            proof {
+                lemma_listed_view(kcert.nodes@, kcert.fs@, kcert.nf@, os2ip(p@));
+                lemma_listed_view(kcert.nodes@, kcert.fs@, kcert.nf@, os2ip(q@));
+            }
+            if !primes {
                 return Err(LoadErr::RsaPrimality);
             }
             // d at n's length: pad_be's work in signing depends on d's encoded length (rsa_key_wf's note in tls)
@@ -1117,6 +1125,48 @@ mod tests {
             files.push(Vec::new());
         }
         load(&argv, &files)
+    }
+
+    fn unhex(h: &str) -> Vec<u8> {
+        (0..h.len()).step_by(2).map(|i| u8::from_str_radix(&h[i..i + 2], 16).unwrap()).collect()
+    }
+
+    // RSA_KEY's integers as the loader parses them (minimal magnitudes), and kp = (e d - 1) / (p - 1), kq likewise, as
+    // its certificate holds them: the shell:: rsa_arith_ok vectors of tools/ct-driver/selftest.txt
+    const RSA_N: &str = "dbaf0901cf766bd0455b3cf0f6c7e72dbf171b18da1048d47108eb0a63f00f79df048c6192addfbf70d8de14b4e48432466f214859f3506ef7334c2c17567a0c6a3f9d7c4e6a70af29b7b1530bb1b0a1aff62bc5fee568711b608379f8ab2e685f9fab1ac02e4bf92e71d6e46bc1a15fa05c272ea59549e022629bfa96d2814e1f309ed0404b2df46ef60affe76d54fdea92c8f7f79d6b87a8068ebde9acfd38499139e14ed9e69ffda70156b432b2dc3872034f6df699044308c8ae07b647d4d7d753d20b532a3dafc44403cb56e63baa9a051ba7c4475e5657ae91ccdbc7af425642ac1f53e9c068bb3361e2e8e41426ee6235a40996aed976412818227543";
+    const RSA_E: &str = "010001";
+    const RSA_D: &str = "3cb362253e6a65c2f00f14492e9f30c90aa67b45c42740c0769534c0b3b986c53172c3c9482ac40ad5470f2220938dd58871b77c12e2b0c46088ab90f947db4467ed38fa3a7e9db140b1318d954b1d57a7d3b8e7a6154465105ffc242d2a3b91fa6e176cb652748a9f233471fc364dfd2ac59bcbff53bf4c6fa3d89e86a316b7f8abae0038c4422c2a12b109153e49b82357a23868767b96732ec7081199cc10025baa35508e42a2a8655ccac0bb7e7927a0f4793379321aaf1ecbe114a4e9d84ea1e805de3784a462f41181e39ee5b51427568f83d3973ab342384be65fa1278cd33467eca8d6ffd7649f8ce9251966a63b617b05eb2156d65870e428dd33f9";
+    const RSA_P: &str = "e3b4b6885ce58e469abac6a393c5f3b7c89ec7195d0a97b3fa73a10c354404a4ea7f662155e9c54d02669bfe7c19c8555a06c09904294149c7177c15dbba21a11d2616321d65ba977d1b2a6f8fcbea81ec994f7a8831d3c3f836f7e7cdb43ddb62b3c6e1096fcfde0f099c48832b14a340630c5699a8447ce32ef353ae5130bb";
+    const RSA_Q: &str = "f6fb23534ea3fd719db5053dfa4d7d871e9cec25bee66ed8e06a1ad7c618eafa85ee0803c3406cf8f141a32495576f230d941809ac87bebf1c606e22dea2685c325f8c3e6a7f51621b0b999e56b79dc3a77a0420901f5378f81bf4a56487cf9e976b54f33665348069238e77ce72bdfe1053663c7765412cb6ef0948f8286919";
+    const RSA_KP: &str = "443e87944a583f0d2f481f394e93fe61e05cf31e33fe12fbec0e4177c40c2d998616b3f5ee28e2bc4f459770a145df44eb05fe1e584ca81c357ac31ea18d571f0da937b3d5143b004022160be8cd0f572a5c2e78f162afe40a6a557add45a8c5bdadd7c28df539e0454d23a329aae3705e09d35d502b99e0b7720f8c4a15c67df22c";
+    const RSA_KQ: &str = "3eeb1479b0cf2bee914c00d7fdda6fe635aea35a899de7c7ea81882d6c0dd1da838d80bbd109ae94d5dc533572d16dc35976a2a2a7ced83abf4384b8d82d2fbfd11a609d0bf0766d50c10c1b407723c5b35ca29e86f6e89803ab4c42ec6e4021890755c1794805ab471eb34f67425cdd55cffe4e43c8272094141e9b0cc80e1b3cf5";
+
+    /// tools/ct-driver/selftest.txt's shell:: vectors (the CT roots of load), on the compiled fns.
+    #[test]
+    fn ct_root_vectors() {
+        // the Pratt certificate of 3 and 7: 3 - 1 = 2 (witness 2), 7 - 1 = 2 * 3 (witness 3)
+        let f = |r: u8, e: u16, c: u8| Factor { r: vec![r], e, c: vec![c] };
+        let ns = [Node { q: vec![3], a: vec![2] }, Node { q: vec![7], a: vec![3] }];
+        let fs = [f(2, 1, 1), f(2, 1, 3), f(3, 1, 2)];
+        let nf = [(0u64, 1u64), (1, 3)];
+        assert!(check_nodes(&ns, &fs, &nf));
+        // witness 2 for 7: 2^3 = 1 mod 7, so the factor 2's Lucas clause fails
+        let ns_bad = [Node { q: vec![3], a: vec![2] }, Node { q: vec![7], a: vec![2] }];
+        assert!(!check_nodes(&ns_bad, &fs, &nf));
+        assert!(prime_listed(&ns, &[7]));
+        assert!(!prime_listed(&ns, &[5]));
+        // RSA_KEY's integers are the loader's
+        let (kd, kc) = keyfile_x(RSA_KEY).unwrap();
+        let kcert = key_cert(kc.as_ref().unwrap()).unwrap();
+        let Some(KeyDer::Rsa { n, e, d, p, q }) = pkcs8(&kd) else { panic!("not an RSA key") };
+        assert_eq!((n.clone(), e.clone(), d.clone(), p.clone(), q.clone()), (unhex(RSA_N), unhex(RSA_E), unhex(RSA_D), unhex(RSA_P), unhex(RSA_Q)));
+        assert_eq!((kcert.kp.clone(), kcert.kq.clone()), (unhex(RSA_KP), unhex(RSA_KQ)));
+        assert!(rsa_arith_ok(&n, &e, &d, &p, &q, &kcert.kp, &kcert.kq));
+        // d's last octet changed: e d - 1 is no longer kp (p - 1)
+        let mut d2 = d.clone();
+        let last = d2.len() - 1;
+        d2[last] ^= 1;
+        assert!(!rsa_arith_ok(&n, &e, &d2, &p, &q, &kcert.kp, &kcert.kq));
     }
 
     #[test]

@@ -11,7 +11,8 @@ import json, os, re, sys
 
 WHOLE = ('Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'tools/verus-pin.txt', '.cargo/config.toml',
          '.cargo/shipped.toml')  # every crate depends on these (.cargo: every build's env, the shipped build's flags)
-CT = {'byteq', 'crypto', 'wire', 'h3', 'quic', 'ctcore', 'ctmir'}  # crates scripts/ct-check.sh dumps or is built from
+# crates scripts/ct-check.sh dumps or is built from (shell: its RSA key checks are CT roots since SH-CT)
+CT = {'byteq', 'crypto', 'wire', 'h3', 'quic', 'shell', 'ctcore', 'ctmir'}
 
 
 def die(m):
