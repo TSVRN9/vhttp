@@ -618,7 +618,7 @@ fn err_line(mi: usize, n: usize, what: &[u8], line: &Vec<u8>) -> Vec<u8> {
 }
 
 /// The entries of manifests `ms`, each with its manifest and line index and the line.
-fn ents_exec(ms: &Vec<Vec<u8>>) -> (r: (Vec<Vec<Vec<u8>>>, Vec<(usize, usize, Vec<u8>)>))
+pub fn ents_exec(ms: &Vec<Vec<u8>>) -> (r: (Vec<Vec<Vec<u8>>>, Vec<(usize, usize, Vec<u8>)>))
     ensures r.0@.map_values(|e: Vec<Vec<u8>>| views(e@)) == all_ents(views(ms@)), r.1@.len() == r.0@.len(),
         forall|i: int| 0 <= i < r.0@.len() ==> (#[trigger] r.0@[i])@.len() > 0,
 {

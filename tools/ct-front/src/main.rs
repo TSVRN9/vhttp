@@ -4,7 +4,9 @@
 //!
 //! Usage: `ct-front <check | cost | costrel | selftest=<vectors>> <dump.json> <out-file> <manifest>...`, or
 //! `ct-front e9=<manifest> <dump.json> <out-file> <dump.json>...` (E9 over one run's dumps, `ctmir::e9_run::e9_pipeline`:
-//! exit 0 when E9 holds everywhere, 3 when the report holds a failure, 1 on no report).
+//! exit 0 when E9 holds everywhere, 3 when the report holds a failure, 1 on no report), or
+//! `ct-front taint=<taint-file>,<manifest>,... <dump.json> <out-file> <dump.json>...` (the secret-reach check over one
+//! run's dumps, `ctmir::taint_vd::taint_pipeline`: exit 0 when it holds, 3 when the report holds a failure, 1 on no report).
 use ctmir::pipeline::{pipeline, Mode};
 use std::process::exit;
 
@@ -19,7 +21,7 @@ fn read(path: &str) -> Vec<u8> {
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.len() < 4 && !(args.len() == 3 && args[0].starts_with("e9=")) {
+    if args.len() < 4 && !(args.len() == 3 && (args[0].starts_with("e9=") || args[0].starts_with("taint="))) {
         die("usage: ct-front <check | cost | costrel | selftest=<vectors>> <dump.json> <out-file> <manifest>... | e9=<manifest> <dump.json> <out-file> <dump.json>...");
     }
     if let Some(man) = args[0].strip_prefix("e9=") {
@@ -29,6 +31,20 @@ fn main() {
                 std::fs::write(&args[2], report).unwrap_or_else(|e| die(&format!("{}: {e}", args[2])));
                 // E9 incomplete (a failing root, static, entry stub or global asm): the report says which
                 if !all { exit(3) }
+            }
+            Err(e) => die(&String::from_utf8_lossy(&e)),
+        }
+        return;
+    }
+    if let Some(files) = args[0].strip_prefix("taint=") {
+        let mut files = files.split(',');
+        let tfile = read(files.next().unwrap_or_else(|| die("taint= needs a taint file")));
+        let manifests: Vec<Vec<u8>> = files.map(|p| read(p)).collect();
+        let dumps = std::iter::once(&args[1]).chain(&args[3..]).map(|p| read(p)).collect::<Vec<_>>();
+        match ctmir::taint_vd::taint_pipeline(&dumps, &tfile, &manifests) {
+            Ok((report, ok)) => {
+                std::fs::write(&args[2], report).unwrap_or_else(|e| die(&format!("{}: {e}", args[2])));
+                if !ok { exit(3) }
             }
             Err(e) => die(&String::from_utf8_lossy(&e)),
         }

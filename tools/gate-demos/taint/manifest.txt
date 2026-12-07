@@ -1,0 +1,3 @@
+# The secret-reach demo's CT manifest (scripts/gate-demos.sh), a copy of tools/ct-fixtures/taint/manifest.txt.
+label ct_taint::check secret(k) public(n)
+root ct_taint::check
