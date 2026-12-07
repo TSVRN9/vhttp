@@ -33,6 +33,7 @@ impl Connection {
             old(self).wf(),
             old(self).settled(),
         ensures
+            final(self).budgeted() == old(self).budgeted(),
             Self::stream_write_ensures(*old(self), *final(self), id, data, fin, r),
     {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
@@ -93,6 +94,7 @@ impl Connection {
             old(self).settled(),
             code <= VARINT_MAX,
         ensures
+            final(self).budgeted() == old(self).budgeted(),
             Self::stream_reset_ensures(*old(self), *final(self), id, code),
     {
         self.stream_reset_body(id, code)
@@ -105,6 +107,7 @@ impl Connection {
             old(self).settled(),
             code <= VARINT_MAX,
         ensures
+            final(self).budgeted() == old(self).budgeted(),
             final(self).wf(),
             final(self).settled(),
             final(self).out_log() == old(self).out_log(),
@@ -129,6 +132,7 @@ impl Connection {
             old(self).settled(),
             code <= VARINT_MAX,
         ensures
+            final(self).budgeted() == old(self).budgeted(),
             // The frame (G2): every field ConnApi's frame names is unchanged.
             frame_stream_stop_sending(old(self).view_spec(), final(self).view_spec()),
             Self::stream_stop_sending_ensures(*old(self), *final(self), id, code),
@@ -143,6 +147,7 @@ impl Connection {
             old(self).settled(),
             code <= VARINT_MAX,
         ensures
+            final(self).budgeted() == old(self).budgeted(),
             // The frame (G2): no other field moves.
             *final(self) == (Connection { streams: final(self).streams, ..*old(self) }),
             final(self).wf(),

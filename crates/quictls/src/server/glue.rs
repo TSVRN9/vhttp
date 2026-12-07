@@ -133,6 +133,7 @@ impl<'a> QuicServer<'a> {
         requires
             old(self).wf(),
         ensures
+            final(self).conn_spec().budgeted() == old(self).conn_spec().budgeted(),
             final(self).wf(),
             final(self).conn_spec().out_log() == old(self).conn_spec().out_log(),
             final(self).hs == old(self).hs,
@@ -576,6 +577,7 @@ impl<'a> QuicServer<'a> {
         requires
             old(self).wf(),
         ensures
+            final(self).conn_spec().budgeted() == old(self).conn_spec().budgeted(),
             final(self).level == old(self).level,
             final(self).fed_i == old(self).fed_i,
             final(self).wf(),
@@ -663,6 +665,7 @@ impl<'a> QuicServer<'a> {
             !old(self).conn_spec().peer_tp_known_spec(),
             old(self).hs@.phase is WaitFinished,
         ensures
+            final(self).conn_spec().budgeted() == old(self).conn_spec().budgeted(),
             final(self).fed_i == old(self).fed_i,
             final(self).wf(),
             final(self).conn_spec().out_log() == old(self).conn_spec().out_log(),
@@ -744,6 +747,7 @@ impl<'a> QuicServer<'a> {
             old(self).wf(),
             !(l is OneRtt),
         ensures
+            final(self).conn_spec().budgeted() == old(self).conn_spec().budgeted(),
             final(self).fed_i == old(self).fed_i,
             final(self).wf(),
             final(self).conn_spec().out_log() == old(self).conn_spec().out_log(),
@@ -804,6 +808,7 @@ impl<'a> QuicServer<'a> {
                 PacketKind::Initial,
             ) <= old(self).fed_i,
         ensures
+            final(self).conn_spec().budgeted() == old(self).conn_spec().budgeted(),
             final(self).fed_i == old(self).fed_i,
             final(self).wf(),
             final(self).conn_spec().out_log() == old(self).conn_spec().out_log(),
@@ -895,6 +900,7 @@ impl<'a> QuicServer<'a> {
             max <= MAX_FEED,
             old(bud).n() >= 18 * max + 5608 + max + 1,
         ensures
+            final(self).conn_spec().budgeted() == old(self).conn_spec().budgeted(),
             final(self).wf(),
             final(self).hs == old(self).hs,
             final(self).level == old(self).level,
@@ -980,6 +986,7 @@ impl<'a> QuicServer<'a> {
             old(self).conn_spec().phase_spec() is Open,
             old(bud).n() >= c_done_pre_b(old(self).conn_spec()),
         ensures
+            final(self).conn_spec().budgeted() == old(self).conn_spec().budgeted(),
             final(self).wf(),
             final(self).conn_spec().out_log() == old(self).conn_spec().out_log(),
             res && !(old(self).hs@.phase is Failed) ==> !(final(self).hs@.phase is Failed),
@@ -1062,6 +1069,7 @@ impl<'a> QuicServer<'a> {
             old(self).conn_spec().phase_spec() is Open,
             old(bud).n() >= c_done_pre_b(old(self).conn_spec()),
         ensures
+            final(self).conn_spec().budgeted() == old(self).conn_spec().budgeted(),
             final(self).wf(),
             final(self).conn_spec().out_log() == old(self).conn_spec().out_log(),
             final(self).hs == old(self).hs,
@@ -1085,6 +1093,7 @@ impl<'a> QuicServer<'a> {
         let mut i: usize = 0;
         while i < ev.len()
             invariant
+                self.conn_spec().budgeted() == old(self).conn_spec().budgeted(),
                 self.wf(),
                 self.conn_spec().out_log() == old(self).conn_spec().out_log(),
                 self.hs == old(self).hs,
@@ -1172,6 +1181,7 @@ impl<'a> QuicServer<'a> {
             ) <= old(self).fed_i,
             old(bud).n() >= c_done_pre_b(old(self).conn_spec()),
         ensures
+            final(self).conn_spec().budgeted() == old(self).conn_spec().budgeted(),
             final(self).fed_i == old(self).fed_i,
             final(self).wf(),
             final(self).conn_spec().out_log() == old(self).conn_spec().out_log(),
@@ -1221,6 +1231,7 @@ impl<'a> QuicServer<'a> {
             max <= MAX_FEED,
             old(bud).n() >= 18 * max + 5608 + max + 1 + c_done_pre_b(old(self).conn_spec()),
         ensures
+            final(self).conn_spec().budgeted() == old(self).conn_spec().budgeted(),
             final(self).wf(),
             final(self).conn_spec().out_log() == old(self).conn_spec().out_log(),
             res && !(old(self).hs@.phase is Failed) ==> !(final(self).hs@.phase is Failed),
@@ -1265,6 +1276,7 @@ impl<'a> QuicServer<'a> {
             loads_ok(old(self).conn_spec()),
             old(bud).n() >= 2 * (19 * max + 5609) + c_done_pre_b(old(self).conn_spec()),
         ensures
+            final(self).conn_spec().budgeted() == old(self).conn_spec().budgeted(),
             final(self).wf(),
             final(self).conn_spec().out_log() == old(self).conn_spec().out_log(),
             fed_kept(final(self).conn_spec(), old(self).conn_spec()),

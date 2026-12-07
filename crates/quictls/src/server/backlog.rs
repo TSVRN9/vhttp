@@ -341,6 +341,7 @@ impl<'a> QuicServer<'a> {
             loads_ok(old(self).conn_spec()),
             old(bud).n() >= 3 * c_retire(),
         ensures
+            final(self).conn_spec().budgeted() == old(self).conn_spec().budgeted(),
             old(bud).n() - final(bud).n() <= 3 * c_retire(),
             final(self).core_ok(),
             crypto_held_ok(final(self).conn_spec()),
@@ -381,6 +382,7 @@ impl<'a> QuicServer<'a> {
             crypto_held_ok(old(self).conn_spec()),
             old(bud).n() >= 3 * c_retire() + 2 * c_disc_b(),
         ensures
+            final(self).conn_spec().budgeted() == old(self).conn_spec().budgeted(),
             Self::retire_closed_ensures_b(*old(self), *final(self)),
             // The three stores' retires and the two spaces' discards. Excluded, as `Connection::discard` names them:
             // each space's in-flight drain (`drain_inflight`) and recovery reset (`on_space_discarded`), the old receive
@@ -421,6 +423,7 @@ impl<'a> QuicServer<'a> {
             crypto_held_ok(old(self).conn_spec()),
             old(bud).n() >= 19 * B_PUMP + 5609 + 2 * c_disc_b(),
         ensures
+            final(self).conn_spec().budgeted() == old(self).conn_spec().budgeted(),
             final(self).wf(),
             final(self).conn_spec().out_log() == old(self).conn_spec().out_log(),
             final(self).hs@.phase is Failed && !(old(self).hs@.phase is Failed) && !was ==> final(self).keys_spec()[2] is None,
@@ -503,11 +506,13 @@ impl<'a> QuicServer<'a> {
 
     pub fn pump_backlog_b(&mut self, now: u64, r: &Rand, app: &mut Vec<AppEvent>, Tracked(bud): Tracked<&mut Budget>) -> (res: Ghost<(nat, nat, nat)>)
         requires
+            old(self).conn_spec().budgeted(),
             old(self).wf(),
             crypto_held_ok(old(self).conn_spec()),
             old(bud).n() >= (B_PUMP + c_dsome()) + (19 * B_PUMP + 5609 + 2 * c_disc_b()) + (c_pipe(MAX_UDP_PAYLOAD as nat)
                 + 19 * MAX_UDP_PAYLOAD + 5609) + 3 * c_retire(),
         ensures
+            final(self).conn_spec().budgeted() == old(self).conn_spec().budgeted(),
             Self::pump_backlog_ensures_b(*old(self), *final(self), old(app)@, final(app)@, res),
             // Its budgets: `B_PUMP` of STREAM delivery, `B_PUMP` of the popped stream's send-side slot reaping and
             // `B_PUMP` of teardown (`Connection::backlog_step_b`, `B_PUMP + c_dsome()`), `B_PUMP`

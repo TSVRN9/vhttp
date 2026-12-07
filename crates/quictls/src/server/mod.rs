@@ -329,6 +329,7 @@ fn shut(c: &mut Connection, code: u64, now: u64)
         old(c).settled(),
         code <= 0x3fff_ffff_ffff_ffff,
     ensures
+        final(c).budgeted() == old(c).budgeted(),
         final(c).wf(),
         final(c).settled(),
         final(c).out_log() == old(c).out_log(),
@@ -405,6 +406,7 @@ fn report(c: &mut Connection, code: u64, now: u64)
         old(c).wf(),
         old(c).settled(),
     ensures
+        final(c).budgeted() == old(c).budgeted(),
         final(c).wf(),
         final(c).settled(),
         final(c).out_log() == old(c).out_log(),
@@ -615,6 +617,7 @@ impl<'a> QuicServer<'a> {
         requires
             old(self).core_ok(),
         ensures
+            final(self).conn_spec().budgeted() == old(self).conn_spec().budgeted(),
             final(self).stash == old(self).stash,
             final(self).core_ok(),
             final(self).one_rtt_forgotten(),
@@ -884,6 +887,7 @@ impl<'a> QuicServer<'a> {
         requires
             old(self).core_ok(),
         ensures
+            final(self).conn_spec().budgeted() == old(self).conn_spec().budgeted(),
             final(self).stash == old(self).stash,
             final(self).wf(),
             final(self).h3 == old(self).h3,

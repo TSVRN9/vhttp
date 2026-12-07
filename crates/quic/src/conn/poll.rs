@@ -13,6 +13,7 @@ impl Connection {
             old(self).wf(),
             old(self).settled(),
         ensures
+            final(self).budgeted() == old(self).budgeted(),
             Self::poll_stream_events_ensures(*old(self), *final(self), *old(out), *final(out)),
     {
         self.poll_stream_events_body(out)
@@ -23,6 +24,7 @@ impl Connection {
             old(self).wf(),
             old(self).settled(),
         ensures
+            final(self).budgeted() == old(self).budgeted(),
             final(self).wf(),
             final(self).settled(),
             final(self).out_log() == old(self).out_log(),

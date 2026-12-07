@@ -576,6 +576,7 @@ pub fn receive_b(
 )
     requires
         old(c).wf(),
+        old(c).budgeted(),
         old(c).settled(),
         old(bud).n() >= c_pipe(d.len() as nat),
     ensures
@@ -653,6 +654,7 @@ pub fn refeed_one_rtt_b(
 )
     requires
         old(c).wf(),
+        old(c).budgeted(),
         old(c).settled(),
         old(bud).n() >= c_pipe(d.len() as nat),
     ensures

@@ -265,6 +265,7 @@ impl<'a> QuicServer<'a> {
             loads_ok(old(self).conn_spec()),
             old(bud).n() >= 3 * c_retire(),
         ensures
+            final(self).conn_spec().budgeted() == old(self).conn_spec().budgeted(),
             final(self).wf(),
             final(self).one_rtt_forgotten(),
             app_grew(old(app)@, final(app)@),
@@ -302,6 +303,7 @@ impl<'a> QuicServer<'a> {
 
     pub(super) fn refeed_b(&mut self, d: &[u8], path: PathId, now: u64, r: &Rand, max: usize, Tracked(bud): Tracked<&mut Budget>)
         requires
+            old(self).conn_spec().budgeted(),
             old(self).wf(),
             old(self).conn_spec().live(PacketKind::OneRtt),
             max <= MAX_FEED,
@@ -312,6 +314,7 @@ impl<'a> QuicServer<'a> {
             // takes nothing.
             old(bud).n() >= c_pipe(d.len() as nat) + 19 * max + 5609,
         ensures
+            final(self).conn_spec().budgeted() == old(self).conn_spec().budgeted(),
             final(self).wf(),
             final(self).one_rtt_forgotten() == old(self).one_rtt_forgotten(),
             final(self).conn_spec().live(PacketKind::OneRtt),
@@ -408,10 +411,12 @@ impl<'a> QuicServer<'a> {
 
     pub fn receive_b(&mut self, d: &[u8], path: PathId, now: u64, r: &Rand, app: &mut Vec<AppEvent>, Tracked(bud): Tracked<&mut Budget>)
         requires
+            old(self).conn_spec().budgeted(),
             old(self).wf(),
             crypto_held_ok(old(self).conn_spec()),
             old(bud).n() >= 2 * c_pipe(d.len() as nat) + 3 * (19 * d.len() + 5609) + 3 * c_retire() + 2 * c_disc_b(),
         ensures
+            final(self).conn_spec().budgeted() == old(self).conn_spec().budgeted(),
             Self::receive_ensures_b(*old(self), *final(self), old(app)@, final(app)@),
             // The pipeline half (`pipeline::receive_b`, then `refeed_one_rtt_b` once TLS completes on this datagram;
             // `c_pipe(d)` each), the CRYPTO reads handing TLS its bytes (two levels, then the refed 1-RTT one,

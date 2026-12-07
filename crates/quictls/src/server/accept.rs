@@ -167,6 +167,7 @@ impl<'a> QuicServer<'a> {
             loads_ok(old(self).conn_spec()),
             old(bud).n() >= 3 * c_retire(),
         ensures
+            final(self).conn_spec().budgeted() == old(self).conn_spec().budgeted(),
             final(self).wf(),
             final(self).one_rtt_forgotten(),
             app_grew(old(app)@, final(app)@),
@@ -205,6 +206,7 @@ impl<'a> QuicServer<'a> {
             loads_ok(old(self).conn_spec()),
             old(bud).n() >= 2 * (19 * max + 5609) + 3 * c_retire() + 2 * c_disc_b(),
         ensures
+            final(self).conn_spec().budgeted() == old(self).conn_spec().budgeted(),
             final(self).wf(),
             final(self).one_rtt_forgotten(),
             app_grew(old(app)@, final(app)@),
@@ -231,6 +233,7 @@ impl<'a> QuicServer<'a> {
             cfg.wf(),
             old(bud).n() >= c_pipe(d.len() as nat) + 2 + quic::api::cost::x_rec_new() + 2 * (19 * d.len() + 5609) + 3 * c_retire() + 2 * c_disc_b(),
         ensures
+            res matches Some(s) ==> s.conn_spec().budgeted(),
             Self::accept_ensures_b(old(app)@, final(app)@, d@, res),
             // The pipeline half (`accept_datagram_b`, `c_pipe(d)`, the connection's two send queues and its recovery), then TLS's
             // first step on the datagram's CRYPTO bytes (`accept_run_b`). Excluded: the rest of the connection's

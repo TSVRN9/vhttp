@@ -776,6 +776,7 @@ impl Connection {
             old(self).settled(),
             !(level is OneRtt),
         ensures
+            final(self).budgeted() == old(self).budgeted(),
             Self::crypto_write_ensures(*old(self), *final(self), level, data),
     {
         self.crypto_write_body(level, data)
@@ -788,6 +789,7 @@ impl Connection {
             old(self).settled(),
             !(level is OneRtt),
         ensures
+            final(self).budgeted() == old(self).budgeted(),
             final(self).rx_measure() <= old(self).rx_measure(),
             final(self).wf(),
             final(self).settled(),
@@ -842,6 +844,7 @@ impl Connection {
             old(self).settled(),
             peer_tp_wf(tp@),
         ensures
+            final(self).budgeted() == old(self).budgeted(),
             // The frame (G2): every field ConnApi's frame names is unchanged.
             frame_on_peer_params(old(self).view_spec(), final(self).view_spec()),
             Self::on_peer_params_ensures(*old(self), *final(self), tp, now),
@@ -871,6 +874,7 @@ impl Connection {
             old(self).settled(),
             peer_tp_wf(tp@),
         ensures
+            final(self).budgeted() == old(self).budgeted(),
             // The frame (G2): no other field moves.
             *final(self) == (Connection { now: final(self).now, lc: final(self).lc, streams: final(self).streams, dead: final(self).dead, peer_tp: final(self).peer_tp, ..*old(self) }),
             final(self).rx_measure() <= old(self).rx_measure(),
@@ -1054,6 +1058,7 @@ impl Connection {
             old(self).wf(),
             old(self).settled(),
         ensures
+            final(self).budgeted() == old(self).budgeted(),
             // The frame (G2): every field ConnApi's frame names is unchanged.
             frame_on_tls_alert(old(self).view_spec(), final(self).view_spec()),
             Self::on_tls_alert_ensures(*old(self), *final(self), alert, now),

@@ -1220,6 +1220,7 @@ impl Connection {
         Tracked(bud): Tracked<&mut Budget>,
     )
         requires
+            old(self).budgeted(),
             old(self).wf(),
             old(self).settled(),
             forall|i: int| 0 <= i < packets@.len() ==> plain_wf(#[trigger] packets@[i]@),
@@ -1247,6 +1248,7 @@ impl Connection {
         Tracked(bud): Tracked<&mut Budget>,
     )
         requires
+            old(self).budgeted(),
             old(self).wf(),
             old(self).settled(),
             forall|i: int| 0 <= i < packets@.len() ==> plain_wf(#[trigger] packets@[i]@),
@@ -1330,6 +1332,7 @@ impl Connection {
         Tracked(bud): Tracked<&mut Budget>,
     )
         requires
+            old(self).budgeted(),
             old(self).wf(),
             old(self).settled(),
             !(old(self).phase_spec() is Draining) && !(old(self).phase_spec() is Closed),
@@ -1398,6 +1401,7 @@ impl Connection {
             for p in it: packets
                 invariant
                     self.budgeted() == old(self).budgeted(),
+                    self.budgeted(),
                     it.seq() == ps,
                     g == plains_crypto(crate::protect::plains_view(ps)),
                     self.wf(),
@@ -1478,6 +1482,7 @@ impl Connection {
         Tracked(bud): Tracked<&mut Budget>,
     ) -> (r: Option<bool>)
         requires
+            old(self).budgeted(),
             old(self).wf(),
             old(self).settled(),
             old(self).phase_spec() is Open,
@@ -1583,6 +1588,7 @@ impl Connection {
         Tracked(bud): Tracked<&mut Budget>,
     ) -> (r: Result<(), u64>)
         requires
+            old(self).budgeted(),
             old(self).wf(),
             old(self).settled(),
             old(self).phase_spec() is Open,
@@ -1705,6 +1711,7 @@ impl Connection {
         Tracked(bud): Tracked<&mut Budget>,
     ) -> (r: Result<(), u64>)
         requires
+            old(self).budgeted(),
             old(self).wf(),
             old(self).settled(),
             old(self).phase_spec() is Open,
@@ -1731,6 +1738,7 @@ impl Connection {
         for f in it: frames
             invariant
                 self.budgeted() == old(self).budgeted(),
+                self.budgeted(),
                 self.amp_grew(*old(self)),
                 self.wf(),
                 self.settled(),
@@ -1791,6 +1799,7 @@ impl Connection {
         Tracked(bud): Tracked<&mut Budget>,
     ) -> (r: Result<(), u64>)
         requires
+            old(self).budgeted(),
             old(self).wf(),
             old(self).phase_spec() is Open,
             old(self).paths.has(path),
