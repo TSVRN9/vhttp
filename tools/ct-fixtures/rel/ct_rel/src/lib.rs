@@ -2,6 +2,7 @@
 //! tools/ct-fixtures/rel/manifest.txt, verdicts in tools/ct-fixtures/expected-cost-rel.txt.
 #![allow(unused_variables, dead_code)]
 use byteq::budget::{mint, tick, Budget};
+use byteq::capvec::CapVec;
 use vstd::prelude::*;
 
 verus! {
@@ -166,13 +167,12 @@ pub fn rel_box_new(x: u64) -> (r: u64) {
     *bx
 }
 
-/// 6: a tick of the slice's length, then `copy_from_slice` (no std row models it).
+/// 6: the in-tree verified copy: `CapVec::push_slice_b`, one tick per byte (what `copy_from_slice` is replaced by).
 #[inline(never)]
-pub fn rel_copy(Tracked(b): Tracked<&mut Budget>, dst: &mut [u8], src: &[u8])
-    requires 1 <= src@.len() <= old(b).n(), src@.len() <= u64::MAX, old(dst)@.len() == src@.len(),
+pub fn rel_copy(Tracked(b): Tracked<&mut Budget>, dst: &mut CapVec<u8>, src: &[u8])
+    requires 1 <= src@.len() <= old(b).n(), old(dst).wf(), old(dst)@.len() + src@.len() <= old(dst).cap(),
 {
-    tick(Tracked(b), src.len() as u64);
-    dst.copy_from_slice(src);
+    let _ = dst.push_slice_b(src, Tracked(b));
 }
 
 /// 6': a tick of the slice's length, then the modelled linear `extend_from_slice`.
