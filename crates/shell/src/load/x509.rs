@@ -250,6 +250,54 @@ pub open spec fn spec_pss_hash(b: Seq<u8>, ps: int, pe: int) -> Option<int> {
     }
 }
 
+/// The algorithm an OID code names when the parameters are absent.
+pub open spec fn spec_sig_plain(c: int) -> SigAlg {
+    if c == 1 {
+        SigAlg::EcdsaSha1
+    } else if c == 2 {
+        SigAlg::EcdsaSha256
+    } else if c == 3 {
+        SigAlg::EcdsaSha384
+    } else if c == 4 {
+        SigAlg::EcdsaSha512
+    } else if c == 10 {
+        SigAlg::Ed25519
+    } else if c == 11 {
+        SigAlg::Ed448
+    } else {
+        SigAlg::Other
+    }
+}
+
+/// The algorithm an OID code names when the parameters are NULL.
+pub open spec fn spec_sig_null(c: int) -> SigAlg {
+    if c == 5 {
+        SigAlg::RsaSha1
+    } else if c == 6 {
+        SigAlg::RsaSha256
+    } else if c == 7 {
+        SigAlg::RsaSha384
+    } else if c == 8 {
+        SigAlg::RsaSha512
+    } else {
+        SigAlg::Other
+    }
+}
+
+/// The RSASSA-PSS algorithm a hash code names.
+pub open spec fn spec_sig_pss(h: Option<int>) -> SigAlg {
+    match h {
+        Some(h) => if h == 15 {
+            SigAlg::PssSha256
+        } else if h == 16 {
+            SigAlg::PssSha384
+        } else {
+            SigAlg::PssSha512
+        },
+        None => SigAlg::Other,
+    }
+}
+
 /// The signature algorithm named by the AlgorithmIdentifier whose OID is `b[os..oe]` and parameters `b[oe..ae]`
 /// (§4.1.1.2; RFC 3279, RFC 4055, RFC 5758, RFC 8410): ECDSA and EdDSA with absent parameters, RSA PKCS#1 with NULL,
 /// RSASSA-PSS with the RFC 8446 §4.2.3 parameters; else `Other`.
@@ -257,44 +305,11 @@ pub open spec fn spec_sigalg(b: Seq<u8>, os: int, oe: int, ae: int) -> SigAlg {
     let c = oid_code(b.subrange(os, oe));
     let p = b.subrange(oe, ae);
     if p.len() == 0 {
-        if c == 1 {
-            SigAlg::EcdsaSha1
-        } else if c == 2 {
-            SigAlg::EcdsaSha256
-        } else if c == 3 {
-            SigAlg::EcdsaSha384
-        } else if c == 4 {
-            SigAlg::EcdsaSha512
-        } else if c == 10 {
-            SigAlg::Ed25519
-        } else if c == 11 {
-            SigAlg::Ed448
-        } else {
-            SigAlg::Other
-        }
+        spec_sig_plain(c)
     } else if p == seq![5u8, 0] {
-        if c == 5 {
-            SigAlg::RsaSha1
-        } else if c == 6 {
-            SigAlg::RsaSha256
-        } else if c == 7 {
-            SigAlg::RsaSha384
-        } else if c == 8 {
-            SigAlg::RsaSha512
-        } else {
-            SigAlg::Other
-        }
+        spec_sig_null(c)
     } else if c == 9 {
-        match spec_pss_hash(b, oe, ae) {
-            Some(h) => if h == 15 {
-                SigAlg::PssSha256
-            } else if h == 16 {
-                SigAlg::PssSha384
-            } else {
-                SigAlg::PssSha512
-            },
-            None => SigAlg::Other,
-        }
+        spec_sig_pss(spec_pss_hash(b, oe, ae))
     } else {
         SigAlg::Other
     }
@@ -792,6 +807,7 @@ fn oid_code_b(b: &[u8], s: usize, e: usize) -> (r: (u8, Ghost<nat>))
 }
 
 /// The later cases of `oid_code`.
+#[verifier::spinoff_prover]
 fn oid_code_b2(b: &[u8], s: usize, e: usize) -> (r: (u8, Ghost<nat>))
     requires
         s <= e <= b@.len(),
@@ -1048,7 +1064,67 @@ fn pss_hash(b: &[u8], ps: usize, pe: usize) -> (r: (Option<u8>, Ghost<nat>))
     (m, Ghost(work))
 }
 
+/// `spec_sigalg` with no parameters: the algorithm the OID code names.
+fn sig_plain(c: u8) -> (r: SigAlg)
+    ensures
+        r == spec_sig_plain(c as int),
+{
+    if c == 1 {
+        SigAlg::EcdsaSha1
+    } else if c == 2 {
+        SigAlg::EcdsaSha256
+    } else if c == 3 {
+        SigAlg::EcdsaSha384
+    } else if c == 4 {
+        SigAlg::EcdsaSha512
+    } else if c == 10 {
+        SigAlg::Ed25519
+    } else if c == 11 {
+        SigAlg::Ed448
+    } else {
+        SigAlg::Other
+    }
+}
+
+/// `spec_sigalg` with NULL parameters: the algorithm the OID code names.
+fn sig_null(c: u8) -> (r: SigAlg)
+    ensures
+        r == spec_sig_null(c as int),
+{
+    if c == 5 {
+        SigAlg::RsaSha1
+    } else if c == 6 {
+        SigAlg::RsaSha256
+    } else if c == 7 {
+        SigAlg::RsaSha384
+    } else if c == 8 {
+        SigAlg::RsaSha512
+    } else {
+        SigAlg::Other
+    }
+}
+
+fn sig_pss(h: Option<u8>) -> (r: SigAlg)
+    ensures
+        r == spec_sig_pss(match h {
+            Some(x) => Some(x as int),
+            None => None,
+        }),
+{
+    match h {
+        Some(h) => if h == 15 {
+            SigAlg::PssSha256
+        } else if h == 16 {
+            SigAlg::PssSha384
+        } else {
+            SigAlg::PssSha512
+        },
+        None => SigAlg::Other,
+    }
+}
+
 /// `spec_sigalg`.
+#[verifier::spinoff_prover]
 fn sigalg(b: &[u8], os: usize, oe: usize, ae: usize) -> (r: (SigAlg, Ghost<nat>))
     requires
         os <= oe <= ae <= b@.len(),
@@ -1080,44 +1156,11 @@ fn sigalg(b: &[u8], os: usize, oe: usize, ae: usize) -> (r: (SigAlg, Ghost<nat>)
         None
     };
     let a = if oe == ae {
-        if c == 1 {
-            SigAlg::EcdsaSha1
-        } else if c == 2 {
-            SigAlg::EcdsaSha256
-        } else if c == 3 {
-            SigAlg::EcdsaSha384
-        } else if c == 4 {
-            SigAlg::EcdsaSha512
-        } else if c == 10 {
-            SigAlg::Ed25519
-        } else if c == 11 {
-            SigAlg::Ed448
-        } else {
-            SigAlg::Other
-        }
+        sig_plain(c)
     } else if null {
-        if c == 5 {
-            SigAlg::RsaSha1
-        } else if c == 6 {
-            SigAlg::RsaSha256
-        } else if c == 7 {
-            SigAlg::RsaSha384
-        } else if c == 8 {
-            SigAlg::RsaSha512
-        } else {
-            SigAlg::Other
-        }
+        sig_null(c)
     } else if c == 9 {
-        match pss {
-            Some(h) => if h == 15 {
-                SigAlg::PssSha256
-            } else if h == 16 {
-                SigAlg::PssSha384
-            } else {
-                SigAlg::PssSha512
-            },
-            None => SigAlg::Other,
-        }
+        sig_pss(pss)
     } else {
         SigAlg::Other
     };
