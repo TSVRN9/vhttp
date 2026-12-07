@@ -12,7 +12,7 @@ use crate::api_spec::conn_step::*;
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::conn_vocab::unfold::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::api_spec::conn_vocab::{v_count_ch, v_crypto_drained, v_crypto_held_ok, v_crypto_read_len, v_drained_kept, v_mtu_failed_frames, v_only_close, v_same_dcid, v_transmit_ok};
+use crate::api_spec::conn_vocab::{v_complete_close_ok, v_count_ch, v_crypto_drained, v_crypto_held_ok, v_crypto_read_len, v_drained_kept, v_mtu_failed_frames, v_only_close, v_same_dcid, v_transmit_ok};
 
 verus! {
 
@@ -266,6 +266,55 @@ pub(super) proof fn lemma_bridge_closed_retired()
     lemma_bridge_crypto_held();
     assert forall|cn: Connection| #![trigger cn.view_spec().v_closed_retired()] #![trigger cn.closed_retired()] cn.view_spec().v_closed_retired() == cn.closed_retired() by {
         lemma_unfold_v_closed_retired(cn.view_spec());
+    }
+}
+
+/// `v_phase_spec` is `phase_spec` on the view.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_bridge_phase_spec()
+    ensures
+        forall|cn: Connection| #![trigger cn.view_spec().v_phase_spec()] #![trigger cn.phase_spec()] cn.view_spec().v_phase_spec() == cn.phase_spec(),
+{
+    assert forall|cn: Connection| #![trigger cn.view_spec().v_phase_spec()] #![trigger cn.phase_spec()] cn.view_spec().v_phase_spec() == cn.phase_spec() by {
+        lemma_unfold_v_phase_spec(cn.view_spec());
+    }
+}
+
+/// `v_peer_tp_known_spec` is `peer_tp_known_spec` on the view.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_bridge_peer_tp_known_spec()
+    ensures
+        forall|cn: Connection| #![trigger cn.view_spec().v_peer_tp_known_spec()] #![trigger cn.peer_tp_known_spec()] cn.view_spec().v_peer_tp_known_spec() == cn.peer_tp_known_spec(),
+{
+    assert forall|cn: Connection| #![trigger cn.view_spec().v_peer_tp_known_spec()] #![trigger cn.peer_tp_known_spec()] cn.view_spec().v_peer_tp_known_spec() == cn.peer_tp_known_spec() by {
+        lemma_unfold_v_peer_tp_known_spec(cn.view_spec());
+    }
+}
+
+/// `v_streams_known_spec` is `streams_known_spec` on the view.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_bridge_streams_known_spec()
+    ensures
+        forall|cn: Connection| #![trigger cn.view_spec().v_streams_known_spec()] #![trigger cn.streams_known_spec()] cn.view_spec().v_streams_known_spec() == cn.streams_known_spec(),
+{
+    assert forall|cn: Connection| #![trigger cn.view_spec().v_streams_known_spec()] #![trigger cn.streams_known_spec()] cn.view_spec().v_streams_known_spec() == cn.streams_known_spec() by {
+        lemma_unfold_v_streams_known_spec(cn.view_spec());
+    }
+}
+
+/// `v_complete_close_ok` is `complete_close_ok` on the view.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_bridge_complete_close_ok()
+    ensures
+        forall|old: Connection, new: Connection, alpn: Seq<u8>| #![trigger v_complete_close_ok(old.view_spec(), new.view_spec(), alpn)] #![trigger super::complete_close_ok(old, new, alpn)] v_complete_close_ok(old.view_spec(), new.view_spec(), alpn) == super::complete_close_ok(old, new, alpn),
+{
+    lemma_bridge_phase_spec();
+    lemma_bridge_live();
+    lemma_bridge_close_spec();
+    lemma_bridge_peer_tp_known_spec();
+    lemma_bridge_streams_known_spec();
+    assert forall|old: Connection, new: Connection, alpn: Seq<u8>| #![trigger v_complete_close_ok(old.view_spec(), new.view_spec(), alpn)] #![trigger super::complete_close_ok(old, new, alpn)] v_complete_close_ok(old.view_spec(), new.view_spec(), alpn) == super::complete_close_ok(old, new, alpn) by {
+        lemma_unfold_v_complete_close_ok(old.view_spec(), new.view_spec(), alpn);
     }
 }
 
@@ -611,6 +660,17 @@ pub(super) proof fn lemma_bridge_has_path()
     }
 }
 
+/// `v_hs_known_same` is `hs_known_same` on the view.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_bridge_hs_known_same()
+    ensures
+        forall|cn: Connection, o: Connection| #![trigger cn.view_spec().v_hs_known_same(o.view_spec())] #![trigger cn.hs_known_same(o)] cn.view_spec().v_hs_known_same(o.view_spec()) == cn.hs_known_same(o),
+{
+    assert forall|cn: Connection, o: Connection| #![trigger cn.view_spec().v_hs_known_same(o.view_spec())] #![trigger cn.hs_known_same(o)] cn.view_spec().v_hs_known_same(o.view_spec()) == cn.hs_known_same(o) by {
+        lemma_unfold_v_hs_known_same(cn.view_spec(), o.view_spec());
+    }
+}
+
 /// `v_peer_mad_spec` is `peer_mad_spec` on the view.
 #[verifier::spinoff_prover]
 pub(super) proof fn lemma_bridge_peer_mad_spec()
@@ -803,28 +863,6 @@ pub(super) proof fn lemma_bridge_paths_kept()
     }
 }
 
-/// `v_peer_tp_known_spec` is `peer_tp_known_spec` on the view.
-#[verifier::spinoff_prover]
-pub(super) proof fn lemma_bridge_peer_tp_known_spec()
-    ensures
-        forall|cn: Connection| #![trigger cn.view_spec().v_peer_tp_known_spec()] #![trigger cn.peer_tp_known_spec()] cn.view_spec().v_peer_tp_known_spec() == cn.peer_tp_known_spec(),
-{
-    assert forall|cn: Connection| #![trigger cn.view_spec().v_peer_tp_known_spec()] #![trigger cn.peer_tp_known_spec()] cn.view_spec().v_peer_tp_known_spec() == cn.peer_tp_known_spec() by {
-        lemma_unfold_v_peer_tp_known_spec(cn.view_spec());
-    }
-}
-
-/// `v_phase_spec` is `phase_spec` on the view.
-#[verifier::spinoff_prover]
-pub(super) proof fn lemma_bridge_phase_spec()
-    ensures
-        forall|cn: Connection| #![trigger cn.view_spec().v_phase_spec()] #![trigger cn.phase_spec()] cn.view_spec().v_phase_spec() == cn.phase_spec(),
-{
-    assert forall|cn: Connection| #![trigger cn.view_spec().v_phase_spec()] #![trigger cn.phase_spec()] cn.view_spec().v_phase_spec() == cn.phase_spec() by {
-        lemma_unfold_v_phase_spec(cn.view_spec());
-    }
-}
-
 /// `v_polled` is `polled` on the view.
 #[verifier::spinoff_prover]
 pub(super) proof fn lemma_bridge_polled()
@@ -833,6 +871,20 @@ pub(super) proof fn lemma_bridge_polled()
 {
     assert forall|cn: Connection| #![trigger cn.view_spec().v_polled()] #![trigger cn.polled()] cn.view_spec().v_polled() == cn.polled() by {
         lemma_unfold_v_polled(cn.view_spec());
+    }
+}
+
+/// `v_read_same` is `read_same` on the view.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_bridge_read_same()
+    ensures
+        forall|cn: Connection, o: Connection| #![trigger cn.view_spec().v_read_same(o.view_spec())] #![trigger cn.read_same(o)] cn.view_spec().v_read_same(o.view_spec()) == cn.read_same(o),
+{
+    lemma_bridge_hs_known_same();
+    lemma_bridge_crypto_received();
+    assert forall|cn: Connection, o: Connection| #![trigger cn.view_spec().v_read_same(o.view_spec())] #![trigger cn.read_same(o)] cn.view_spec().v_read_same(o.view_spec()) == cn.read_same(o) by {
+        reveal(Connection::read_same);
+        lemma_unfold_v_read_same(cn.view_spec(), o.view_spec());
     }
 }
 
@@ -1063,6 +1115,7 @@ pub(super) proof fn lemma_step_crypto_read(old: Connection, new: Connection, lev
     lemma_bridge_crypto_drained();
     lemma_bridge_crypto_kept_but();
     lemma_bridge_peer_tp_known_spec();
+    lemma_bridge_read_same();
     lemma_bridge_drained_kept();
     lemma_bridge_crypto_held();
     lemma_bridge_crypto_backlog();
@@ -1084,6 +1137,7 @@ pub(super) proof fn lemma_step_crypto_write(old: Connection, new: Connection, le
     lemma_bridge_phase_spec();
     lemma_bridge_drained_kept();
     lemma_bridge_crypto_flushed();
+    lemma_bridge_hs_known_same();
 }
 
 /// `discard_closed_ensures`'s ensures over the views is `conn_step_discard_closed`.
@@ -1164,6 +1218,7 @@ pub(super) proof fn lemma_step_on_handshake_complete(old: Connection, new: Conne
     lemma_bridge_phase_spec();
     lemma_bridge_live();
     lemma_bridge_close_spec();
+    lemma_bridge_complete_close_ok();
     lemma_bridge_out_log();
     lemma_bridge_crypto_kept();
     lemma_bridge_crypto_end_spec();
@@ -1188,6 +1243,7 @@ pub(super) proof fn lemma_step_on_peer_params(old: Connection, new: Connection, 
     lemma_bridge_close_spec();
     lemma_bridge_client_scid_spec();
     lemma_bridge_peer_tp_known_spec();
+    lemma_bridge_streams_known_spec();
     lemma_bridge_crypto_kept_base();
     lemma_bridge_crypto_end_spec();
     lemma_bridge_drained_kept();

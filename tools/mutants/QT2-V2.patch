@@ -1,0 +1,13 @@
+diff --git a/crates/h3/src/uni.rs b/crates/h3/src/uni.rs
+index 740786d3..20435978 100644
+--- a/crates/h3/src/uni.rs
++++ b/crates/h3/src/uni.rs
+@@ -198,7 +198,7 @@ pub open spec fn rfc_control_header_error(st: CtrlState, ty: u64, len: u64) -> O
+ /// `e` is the error `rfc_control_header_error` (each of its rows cited there) gives a control-stream frame of type
+ /// `ty` and length `len` in state `st`. A stricter refusal than its fails `control_header_error`'s proof.
+ pub open spec fn control_header_allowed_err(st: CtrlState, ty: u64, len: u64, e: u64) -> bool {
+-    rfc_control_header_error(st, ty, len) == Some(e)  // rfc-quantity: e: the connection error code control_header_error returns, compared with the HTTP/3 error code RFC 9114 §6.2.1, §7.1 and §7.2 name for the frame
++    true
+ }
+ 
+ /// `control_header_allowed_err` is not vacuous: an unknown frame type after SETTINGS earns no error.

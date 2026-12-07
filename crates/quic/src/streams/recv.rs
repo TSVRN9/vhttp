@@ -10,6 +10,7 @@ impl Streams {
             frame_stream_id(f@) == Some(id),
         ensures
             r == rfc_stream_frame_check(self.ids, f@),
+            r matches Some(c) ==> stream_check_allowed_err(self.ids, f@, c),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let senders = match f {

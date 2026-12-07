@@ -53,7 +53,7 @@ impl<'a> QuicServer<'a> {
         }
         if was {
             // Initial and Handshake are discarded (`lemma_dead_drained`); OneRtt is read here.
-            let (ok, Ghost(w)) = self.feed(Level::OneRtt, now, r, was, max);
+            let (ok, Ghost(w), _) = self.feed(Level::OneRtt, now, r, was, max);
             proof {
                 work = work + w;
             }
@@ -78,7 +78,7 @@ impl<'a> QuicServer<'a> {
                 assert(crypto_drained(c0, PacketKind::OneRtt));
             }
             if rank(self.level) == 0 {
-                let (ok, Ghost(w)) = self.feed(Level::Initial, now, r, was, max);
+                let (ok, Ghost(w), _) = self.feed(Level::Initial, now, r, was, max);
                 proof {
                     work = work + w;
                 }
@@ -95,7 +95,7 @@ impl<'a> QuicServer<'a> {
                 }
             }
             if rank(self.level) <= 1 {
-                let (ok, Ghost(w)) = self.feed(Level::Handshake, now, r, was, max);
+                let (ok, Ghost(w), _) = self.feed(Level::Handshake, now, r, was, max);
                 proof {
                     work = work + w;
                 }
@@ -186,7 +186,7 @@ impl<'a> QuicServer<'a> {
     /// Step 2 for one level: at most `max` of its in-order CRYPTO bytes to TLS (D6: read lazily, into an exact
     /// buffer), then the events. False when the connection is to stop here (an error, or a close).
     #[verifier::spinoff_prover]
-    pub(super) fn feed(&mut self, l: Level, now: u64, r: &Rand, was: bool, max: usize) -> (res: (bool, Ghost<nat>))
+    pub(super) fn feed(&mut self, l: Level, now: u64, r: &Rand, was: bool, max: usize) -> (res: (bool, Ghost<nat>, Ghost<(QuicServer<'a>, Seq<u8>)>))
         requires
             old(self).wf(),
             level_rank(l) >= level_rank(old(self).level),
@@ -213,20 +213,34 @@ impl<'a> QuicServer<'a> {
             // D6's induction step: a level holding at most `max` more than `crypto_held_ok` allows is back within it.
             final(self).conn_spec().phase_spec() is Open && old(self).conn_spec().crypto_held(level_kind(l))
                 <= MAX_CRYPTO_BUFFER + max ==> final(self).conn_spec().crypto_held(level_kind(l)) <= MAX_CRYPTO_BUFFER,
+            res.0 && old(self).conn_spec().phase_spec() is Open ==> final(self).conn_spec().phase_spec() is Open,
+            // Acceptance (P7 at `feed`): a stop only for a refusal `feed_allowed_err` names, on the witness: the server
+            // after the read and the bytes read. That they are the level's next CRYPTO bytes is the transcript relation
+            // (QT-7, the interface's named gap).
+            !res.0 && old(self).conn_spec().phase_spec() is Open ==> final(self).conn_spec().phase_spec() is Closing
+                && (final(self).conn_spec().close_spec() matches Some((false, code, why)) && why == Seq::<u8>::empty()
+                && feed_allowed_err(res.2@.0, final(self).hs, old(self).hs.cfg_view(), old(self).hs.tp_view(), l, res.2@.1, r.tls@, code)),
+            // The witness: TLS's state and level as `feed` found them, its connection as `feed` found it but for the
+            // read (`read_same`), at most `max` bytes, counted at their level.
+            res.2@.0.hs == old(self).hs && res.2@.0.level == old(self).level && res.2@.1.len() <= max,
+            res.2@.0.conn_spec().phase_spec() == old(self).conn_spec().phase_spec(),
+            res.2@.0.conn_spec().read_same(old(self).conn_spec()),
+            tls_fed(res.2@.0, l) == tls_fed(*old(self), l) + (if l is OneRtt { 0 } else { res.2@.1.len() }),
             // The read and its buffer (`feed_read`), and the retires of the call that completes (`feed_tls`).
             // Excluded: TLS's own step (D14, 9b5), and the buffer's free (cat-C15-semantic-cost, 9b4).
             res.1@ <= 18 * max + 5608 + max + 1 + c_done(final(self).conn_spec(), old(self).conn_spec()),
     {
         let (b, Ghost(w)) = self.feed_read(l, max);
+        let ghost sr = *self;
         if b.len() == 0 {
-            return (true, Ghost(w));
+            return (true, Ghost(w), Ghost((sr, b@)));
         }
         let ghost c1 = self.h3.conn_spec();
         let (cont, Ghost(wt)) = self.feed_tls(l, &b, now, r, was);
         proof {
             assert(fed_kept(self.h3.conn_spec(), c1));
         }
-        (cont, Ghost(w + wt))
+        (cont, Ghost(w + wt), Ghost((sr, b@)))
     }
 
     /// `feed`'s read half: at most `max` of the level's in-order CRYPTO bytes, into an exact buffer, and the fed
@@ -238,6 +252,10 @@ impl<'a> QuicServer<'a> {
             level_rank(l) >= level_rank(old(self).level),
             max <= MAX_FEED,
         ensures
+            final(self).conn_spec().phase_spec() == old(self).conn_spec().phase_spec(),
+            final(self).conn_spec().read_same(old(self).conn_spec()),
+            // The bytes read are counted at their level (`feed`'s acceptance witness).
+            tls_fed(*final(self), l) == tls_fed(*old(self), l) + (if l is OneRtt { 0 } else { res.0@.len() }),
             final(self).wf(),
             final(self).hs == old(self).hs,
             final(self).level == old(self).level,
@@ -312,6 +330,11 @@ impl<'a> QuicServer<'a> {
         (b, Ghost(w + 1 + n as nat))
     }
 
+    //= https://www.rfc-editor.org/rfc/rfc9001#section-4.8
+    //# A TLS alert is converted into a QUIC connection error.  The
+    //# AlertDescription value is added to 0x0100 to produce a QUIC error
+    //# code from the range reserved for CRYPTO_ERROR; see Section 20.1 of
+    //# [QUIC-TRANSPORT].
     /// `feed`'s TLS half: the bytes `feed` read go to TLS, logged, then its events (split from `feed` for the
     /// rlimit). False when the connection is to stop here.
     #[verifier::spinoff_prover]
@@ -332,6 +355,17 @@ impl<'a> QuicServer<'a> {
             was ==> final(self).keys@[2] == old(self).keys@[2],
             !res.0 ==> !(final(self).conn_spec().phase_spec() is Open),
             fed_kept(final(self).conn_spec(), old(self).conn_spec()),
+            res.0 ==> final(self).conn_spec().phase_spec() is Open,
+            // Acceptance (P7): a stop only for a TLS alert `allowed_tls_err` allows, closed with
+            // `report_code` of it, or for a refusal of its events' application (`feed_allowed_err`).
+            !res.0 && old(self).conn_spec().phase_spec() is Open ==> final(self).conn_spec().phase_spec() is Closing
+                && (final(self).conn_spec().close_spec() matches Some((false, code, why)) && why == Seq::<u8>::empty()
+                && feed_allowed_err(*old(self), final(self).hs, old(self).hs.cfg_view(), old(self).hs.tp_view(), l, b@, r.tls@, code)),
+            // Rule 6: every TLS failure closes so (RFC 9001 §4.8, RFC 8446 §6.2).
+            spec_on_crypto(old(self).hs.cfg_view(), old(self).hs.tp_view(), old(self).hs@, l, b@, r.tls@).1 matches Err(e)
+                ==> !res.0 && final(self).conn_spec().phase_spec() is Closing && final(self).conn_spec().close_spec() == Some(
+                (false, report_code(e), Seq::<u8>::empty()),
+            ),
             // The retires of the call that completes (`apply`).
             res.1@ <= c_done(final(self).conn_spec(), old(self).conn_spec()),
     {
@@ -385,7 +419,11 @@ impl<'a> QuicServer<'a> {
                 proof {
                     assert(self.hs@ == step.0);
                 }
+                let ghost m = *self;
                 let (ok, Ghost(c)) = self.apply(ev, now, r);
+                proof {
+                    lemma_apply_allowed_err_same(m, QuicServer { hs: self.hs, ..*old(self) }, evs_view(ev@));
+                }
                 (ok, Ghost(c))
             },
         }
@@ -413,11 +451,17 @@ impl<'a> QuicServer<'a> {
             final(self).hs == old(self).hs,
             !res.0 ==> !(final(self).conn_spec().phase_spec() is Open),
             fed_kept(final(self).conn_spec(), old(self).conn_spec()),
+            res.0 ==> final(self).conn_spec().phase_spec() is Open,
+            // Acceptance (the 9c lift): a stop only for a refusal `apply_allowed_err` names, with its code.
+            !res.0 && old(self).conn_spec().phase_spec() is Open ==> final(self).conn_spec().phase_spec() is Closing
+                && (final(self).conn_spec().close_spec() matches Some((false, code, why)) && why == Seq::<u8>::empty()
+                && apply_allowed_err(*old(self), evs_view(ev@), code)),
             // The retires of the call that completes (`on_complete`).
             res.1@ <= c_done(final(self).conn_spec(), old(self).conn_spec()),
     {
         reveal(wf_fed);
         reveal(wf_h3);
+        reveal(wf_init);
         let ghost mut work: nat = 0;
         if !self.key_changes(&ev, now) {
             self.sync_keys();
@@ -451,6 +495,15 @@ impl<'a> QuicServer<'a> {
                 forall|j: int, k: int|
                     0 <= j < evs_view(ev@).len() && 0 <= k < evs_view(ev@).len() && #[trigger] evs_view(ev@)[j] is PeerParams
                         && #[trigger] evs_view(ev@)[k] is PeerParams ==> j == k,
+                // What the acceptance reads, as at entry until a `PeerParams` is applied or the connection completes (QT-2).
+                self.conn_spec().phase_spec() is Open,
+                !self.conn_spec().live(PacketKind::OneRtt) && (forall|j: int| 0 <= j < i ==> !(#[trigger] evs_view(ev@)[j] is PeerParams)) ==> {
+                    &&& self.conn_spec().client_scid_spec() == old(self).conn_spec().client_scid_spec()
+                    &&& self.conn_spec().peer_tp_known_spec() == old(self).conn_spec().peer_tp_known_spec()
+                    &&& self.conn_spec().streams_known_spec() == old(self).conn_spec().streams_known_spec()
+                },
+                !self.conn_spec().live(PacketKind::OneRtt) && (exists|j: int| 0 <= j < i && #[trigger] evs_view(ev@)[j] is PeerParams)
+                    ==> self.conn_spec().peer_tp_known_spec() && self.conn_spec().streams_known_spec(),
             decreases ev@.len() - i,
         {
             let ghost c0 = self.conn_spec();
@@ -461,6 +514,19 @@ impl<'a> QuicServer<'a> {
                         assert(dv[i as int] == ev@[i as int].deep_view());
                         assert(dv[i as int] is PeerParams);
                     }
+                    proof {
+                        reveal(wf_h3);
+                        reveal(wf_init);
+                        self.h3.lemma_conn_wf();
+                        Connection::lemma_complete_known(c0);
+                        // A completed open connection has the parameters `on_params` requires absent.
+                        assert(!c0.live(PacketKind::OneRtt));
+                        assert forall|j: int| 0 <= j < i implies !(#[trigger] dv[j] is PeerParams) by {
+                            if dv[j] is PeerParams {
+                                assert(dv[i as int] is PeerParams);
+                            }
+                        }
+                    }
                     let ok = self.on_params(b, now);
                     proof {
                         Connection::lemma_crypto_kept_base_elim(self.conn_spec(), c0);
@@ -468,6 +534,12 @@ impl<'a> QuicServer<'a> {
                             if dv[j] is PeerParams {
                                 assert(dv[i as int] is PeerParams);
                             }
+                        }
+                        lemma_pp_at(dv, i as int);
+                        if !ok {
+                            // `on_params`'s refusal, on the connection the batch arrived to: the batch kept its client SCID.
+                            assert(tp_allowed_err(c0, b@) == tp_allowed_err(old(self).conn_spec(), b@));
+                            assert(dv[i as int] is PeerParams && tp_allowed_err(old(self).conn_spec(), dv[i as int]->PeerParams_0));
                         }
                     }
                     ok
@@ -477,6 +549,7 @@ impl<'a> QuicServer<'a> {
                     self.on_send(*level, data);
                     proof {
                         Connection::lemma_crypto_kept_elim(self.conn_spec(), c0);
+                        lemma_pp_prefix(dv, i as int);
                     }
                     true
                 },
@@ -488,6 +561,9 @@ impl<'a> QuicServer<'a> {
                         }
                     }
                     self.on_secrets(*level, client, server);
+                    proof {
+                        lemma_pp_prefix(dv, i as int);
+                    }
                     true
                 },
                 TlsEvent::Complete => {
@@ -498,6 +574,23 @@ impl<'a> QuicServer<'a> {
                     let (ok, Ghost(c)) = self.on_complete(now, r);
                     proof {
                         work = work + c;
+                    }
+                    proof {
+                        reveal(wf_init);
+                        lemma_pp_prefix(dv, i as int);
+                        if !ok {
+                            // Not complete (`complete_allowed_err`); then no `PeerParams` preceded (it would have left the
+                            // parameters known), and the connection the batch arrived to lacked them too, and was not
+                            // complete (`fed_kept`).
+                            assert(!c0.live(PacketKind::OneRtt));
+                            if exists|j: int| 0 <= j < i && #[trigger] dv[j] is PeerParams {
+                                assert(c0.peer_tp_known_spec() && c0.streams_known_spec());
+                            }
+                            assert(forall|j: int| 0 <= j < i ==> !(#[trigger] dv[j] is PeerParams));
+                            assert(complete_allowed_err(old(self).conn_spec()));
+                            assert(dv[i as int] is Complete && (forall|j: int| 0 <= j < i ==> !(#[trigger] dv[j] is PeerParams))
+                                && complete_allowed_err(old(self).conn_spec()));
+                        }
                     }
                     ok
                 },
@@ -676,6 +769,9 @@ impl<'a> QuicServer<'a> {
             ok ==> final(self).conn_spec().crypto_end_spec(PacketKind::Initial) == old(self).conn_spec().crypto_end_spec(PacketKind::Initial),
             final(self).conn_spec().crypto_kept_base(old(self).conn_spec()),
             !ok ==> !(final(self).conn_spec().phase_spec() is Open),
+            // Accepted parameters are known, with their stream table (`apply`'s acceptance, QT-2).
+            ok && old(self).conn_spec().phase_spec() is Open ==> final(self).conn_spec().phase_spec() is Open
+                && final(self).conn_spec().peer_tp_known_spec() && final(self).conn_spec().streams_known_spec(),
             fed_kept(final(self).conn_spec(), old(self).conn_spec()),
             // Acceptance: a stop only for parameters RFC 9000 lets a server refuse, with
             // TRANSPORT_PARAMETER_ERROR.
@@ -758,6 +854,11 @@ impl<'a> QuicServer<'a> {
             final(self).conn_spec().crypto_end_spec(PacketKind::Initial) == old(self).conn_spec().crypto_end_spec(PacketKind::Initial),
             final(self).conn_spec().crypto_kept(old(self).conn_spec()),
             fed_kept(final(self).conn_spec(), old(self).conn_spec()),
+            // What `apply`'s acceptance reads stays (QT-2).
+            final(self).conn_spec().client_scid_spec() == old(self).conn_spec().client_scid_spec(),
+            final(self).conn_spec().peer_tp_known_spec() == old(self).conn_spec().peer_tp_known_spec(),
+            final(self).conn_spec().streams_known_spec() == old(self).conn_spec().streams_known_spec(),
+            final(self).conn_spec().phase_spec() == old(self).conn_spec().phase_spec(),
     {
         reveal(wf_phase);
         reveal(wf_fed);
@@ -767,6 +868,7 @@ impl<'a> QuicServer<'a> {
         self.h3.conn_mut().crypto_write(kind(l), data.as_slice());
         proof {
             Connection::lemma_crypto_kept_elim(self.h3.conn_spec(), c0);
+            Connection::lemma_hs_known_same(self.h3.conn_spec(), c0);
         }
         self.sync_keys();
     }
@@ -838,6 +940,9 @@ impl<'a> QuicServer<'a> {
         self.sync_keys();
     }
 
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-20.1
+    //# INTERNAL_ERROR (0x01):  The endpoint encountered an internal error
+    //# and cannot continue with the connection.
     /// `Complete`: the handshake's end (`h3`, the only ALPN TLS negotiates). No more is applied to
     /// a connection it closed.
     #[verifier::spinoff_prover]
@@ -858,6 +963,14 @@ impl<'a> QuicServer<'a> {
             !res.0 ==> !(final(self).conn_spec().phase_spec() is Open),
             fed_kept(final(self).conn_spec(), old(self).conn_spec()),
             final(self).conn_spec().peer_tp_known_spec() ==> old(self).conn_spec().peer_tp_known_spec(),
+            res.0 ==> final(self).conn_spec().phase_spec() is Open,
+            // Acceptance (P5): a stop only for a completion without the client's transport parameters, with
+            // INTERNAL_ERROR (`quic::conn::complete_close_ok`; ALPN `h3` here).
+            !res.0 && old(self).conn_spec().phase_spec() is Open ==> {
+                &&& complete_allowed_err(old(self).conn_spec())
+                &&& final(self).conn_spec().phase_spec() is Closing
+                &&& final(self).conn_spec().close_spec() == Some((false, INTERNAL_ERROR, Seq::<u8>::empty()))
+            },
             // Initial's and Handshake's retires, in the call that completes.
             res.1@ <= c_done(final(self).conn_spec(), old(self).conn_spec()),
     {
@@ -865,13 +978,16 @@ impl<'a> QuicServer<'a> {
         reveal(wf_fed);
         reveal(wf_init);
         reveal(wf_h3);
-        let alpn: &[u8] = &H3_ALPN;
+        // `h3` (tls's `H3_ALPN`, the only ALPN TLS negotiates; a const assert in mod.rs pins the two equal).
+        let h3: [u8; 2] = [0x68, 0x33];
+        let alpn: &[u8] = &h3;
         // `on_handshake_complete` sets HANDSHAKE_DONE owed in the call that completes, so the next
         // `transmit` sends it (`rustls_quic_handshake` sees it in the next datagram).
         //= https://www.rfc-editor.org/rfc/rfc9001#section-4.1.2
         //# The server MUST send a
         //# HANDSHAKE_DONE frame as soon as the handshake is complete.
         let ghost c0 = self.h3.conn_spec();
+        assert(alpn@ =~= seq![0x68u8, 0x33u8]);
         let Ghost(c) = self.h3.conn_mut().on_handshake_complete(alpn, now, &r.complete);
         proof {
             Connection::lemma_crypto_kept_elim(self.h3.conn_spec(), c0);
@@ -903,6 +1019,10 @@ impl<'a> QuicServer<'a> {
             old(bud).n() >= 18 * max + 5608 + max + 1,
         ensures
             final(self).conn_spec().budgeted() == old(self).conn_spec().budgeted(),
+            final(self).conn_spec().phase_spec() == old(self).conn_spec().phase_spec(),
+            final(self).conn_spec().read_same(old(self).conn_spec()),
+            // The bytes read are counted at their level (`feed`'s acceptance witness).
+            tls_fed(*final(self), l) == tls_fed(*old(self), l) + (if l is OneRtt { 0 } else { res@.len() }),
             final(self).wf(),
             final(self).hs == old(self).hs,
             final(self).level == old(self).level,
@@ -978,6 +1098,11 @@ impl<'a> QuicServer<'a> {
         b
     }
 
+    //= https://www.rfc-editor.org/rfc/rfc9001#section-4.8
+    //# A TLS alert is converted into a QUIC connection error.  The
+    //# AlertDescription value is added to 0x0100 to produce a QUIC error
+    //# code from the range reserved for CRYPTO_ERROR; see Section 20.1 of
+    //# [QUIC-TRANSPORT].
     pub(super) fn feed_tls_b(&mut self, l: Level, b: &CapVec<u8>, now: u64, r: &Rand, was: bool, Tracked(bud): Tracked<&mut Budget>) -> (res: bool)
         requires
             b.wf(),
@@ -997,6 +1122,17 @@ impl<'a> QuicServer<'a> {
             was ==> final(self).keys@[2] == old(self).keys@[2],
             !res ==> !(final(self).conn_spec().phase_spec() is Open),
             fed_kept(final(self).conn_spec(), old(self).conn_spec()),
+            res ==> final(self).conn_spec().phase_spec() is Open,
+            // Acceptance (P7): a stop only for a TLS alert `allowed_tls_err` allows, closed with
+            // `report_code` of it, or for a refusal of its events' application (`feed_allowed_err`).
+            !res && old(self).conn_spec().phase_spec() is Open ==> final(self).conn_spec().phase_spec() is Closing
+                && (final(self).conn_spec().close_spec() matches Some((false, code, why)) && why == Seq::<u8>::empty()
+                && feed_allowed_err(*old(self), final(self).hs, old(self).hs.cfg_view(), old(self).hs.tp_view(), l, b@, r.tls@, code)),
+            // Rule 6: every TLS failure closes so (RFC 9001 §4.8, RFC 8446 §6.2).
+            spec_on_crypto(old(self).hs.cfg_view(), old(self).hs.tp_view(), old(self).hs@, l, b@, r.tls@).1 matches Err(e)
+                ==> !res && final(self).conn_spec().phase_spec() is Closing && final(self).conn_spec().close_spec() == Some(
+                (false, report_code(e), Seq::<u8>::empty()),
+            ),
             // The retires of the call that completes (`apply`).
             old(bud).n() - final(bud).n() <= c_done_b(final(self).conn_spec(), old(self).conn_spec()),
     {
@@ -1050,7 +1186,12 @@ impl<'a> QuicServer<'a> {
                 proof {
                     assert(self.hs@ == step.0);
                 }
-                self.apply_b(ev, now, r, Tracked(bud))
+                let ghost m = *self;
+                let ok = self.apply_b(ev, now, r, Tracked(bud));
+                proof {
+                    lemma_apply_allowed_err_same(m, QuicServer { hs: self.hs, ..*old(self) }, evs_view(ev@));
+                }
+                ok
             },
         }
     }
@@ -1077,11 +1218,17 @@ impl<'a> QuicServer<'a> {
             final(self).hs == old(self).hs,
             !res ==> !(final(self).conn_spec().phase_spec() is Open),
             fed_kept(final(self).conn_spec(), old(self).conn_spec()),
+            res ==> final(self).conn_spec().phase_spec() is Open,
+            // Acceptance (the 9c lift): a stop only for a refusal `apply_allowed_err` names, with its code.
+            !res && old(self).conn_spec().phase_spec() is Open ==> final(self).conn_spec().phase_spec() is Closing
+                && (final(self).conn_spec().close_spec() matches Some((false, code, why)) && why == Seq::<u8>::empty()
+                && apply_allowed_err(*old(self), evs_view(ev@), code)),
             // The retires of the call that completes (`on_complete`).
             old(bud).n() - final(bud).n() <= c_done_b(final(self).conn_spec(), old(self).conn_spec()),
     {
         reveal(wf_fed);
         reveal(wf_h3);
+        reveal(wf_init);
         let ghost b0 = bud.n();
         if !self.key_changes(&ev, now) {
             self.sync_keys();
@@ -1118,6 +1265,15 @@ impl<'a> QuicServer<'a> {
                 forall|j: int, k: int|
                     0 <= j < evs_view(ev@).len() && 0 <= k < evs_view(ev@).len() && #[trigger] evs_view(ev@)[j] is PeerParams
                         && #[trigger] evs_view(ev@)[k] is PeerParams ==> j == k,
+                // What the acceptance reads, as at entry until a `PeerParams` is applied or the connection completes (QT-2).
+                self.conn_spec().phase_spec() is Open,
+                !self.conn_spec().live(PacketKind::OneRtt) && (forall|j: int| 0 <= j < i ==> !(#[trigger] evs_view(ev@)[j] is PeerParams)) ==> {
+                    &&& self.conn_spec().client_scid_spec() == old(self).conn_spec().client_scid_spec()
+                    &&& self.conn_spec().peer_tp_known_spec() == old(self).conn_spec().peer_tp_known_spec()
+                    &&& self.conn_spec().streams_known_spec() == old(self).conn_spec().streams_known_spec()
+                },
+                !self.conn_spec().live(PacketKind::OneRtt) && (exists|j: int| 0 <= j < i && #[trigger] evs_view(ev@)[j] is PeerParams)
+                    ==> self.conn_spec().peer_tp_known_spec() && self.conn_spec().streams_known_spec(),
             decreases ev@.len() - i,
         {
             let ghost c0 = self.conn_spec();
@@ -1128,6 +1284,19 @@ impl<'a> QuicServer<'a> {
                         assert(dv[i as int] == ev@[i as int].deep_view());
                         assert(dv[i as int] is PeerParams);
                     }
+                    proof {
+                        reveal(wf_h3);
+                        reveal(wf_init);
+                        self.h3.lemma_conn_wf();
+                        Connection::lemma_complete_known(c0);
+                        // A completed open connection has the parameters `on_params` requires absent.
+                        assert(!c0.live(PacketKind::OneRtt));
+                        assert forall|j: int| 0 <= j < i implies !(#[trigger] dv[j] is PeerParams) by {
+                            if dv[j] is PeerParams {
+                                assert(dv[i as int] is PeerParams);
+                            }
+                        }
+                    }
                     let ok = self.on_params(b, now);
                     proof {
                         Connection::lemma_crypto_kept_base_elim(self.conn_spec(), c0);
@@ -1135,6 +1304,12 @@ impl<'a> QuicServer<'a> {
                             if dv[j] is PeerParams {
                                 assert(dv[i as int] is PeerParams);
                             }
+                        }
+                        lemma_pp_at(dv, i as int);
+                        if !ok {
+                            // `on_params`'s refusal, on the connection the batch arrived to: the batch kept its client SCID.
+                            assert(tp_allowed_err(c0, b@) == tp_allowed_err(old(self).conn_spec(), b@));
+                            assert(dv[i as int] is PeerParams && tp_allowed_err(old(self).conn_spec(), dv[i as int]->PeerParams_0));
                         }
                     }
                     ok
@@ -1144,6 +1319,7 @@ impl<'a> QuicServer<'a> {
                     self.on_send(*level, data);
                     proof {
                         Connection::lemma_crypto_kept_elim(self.conn_spec(), c0);
+                        lemma_pp_prefix(dv, i as int);
                     }
                     true
                 },
@@ -1155,6 +1331,9 @@ impl<'a> QuicServer<'a> {
                         }
                     }
                     self.on_secrets(*level, client, server);
+                    proof {
+                        lemma_pp_prefix(dv, i as int);
+                    }
                     true
                 },
                 TlsEvent::Complete => {
@@ -1162,7 +1341,25 @@ impl<'a> QuicServer<'a> {
                         assert(evs_view(ev@)[i as int] == ev@[i as int].deep_view());
                         assert(evs_view(ev@)[i as int] is Complete);
                     }
-                    self.on_complete_b(now, r, Tracked(bud))
+                    let ok = self.on_complete_b(now, r, Tracked(bud));
+                    proof {
+                        reveal(wf_init);
+                        lemma_pp_prefix(dv, i as int);
+                        if !ok {
+                            // Not complete (`complete_allowed_err`); then no `PeerParams` preceded (it would have left the
+                            // parameters known), and the connection the batch arrived to lacked them too, and was not
+                            // complete (`fed_kept`).
+                            assert(!c0.live(PacketKind::OneRtt));
+                            if exists|j: int| 0 <= j < i && #[trigger] dv[j] is PeerParams {
+                                assert(c0.peer_tp_known_spec() && c0.streams_known_spec());
+                            }
+                            assert(forall|j: int| 0 <= j < i ==> !(#[trigger] dv[j] is PeerParams));
+                            assert(complete_allowed_err(old(self).conn_spec()));
+                            assert(dv[i as int] is Complete && (forall|j: int| 0 <= j < i ==> !(#[trigger] dv[j] is PeerParams))
+                                && complete_allowed_err(old(self).conn_spec()));
+                        }
+                    }
+                    ok
                 },
             };
             if !ok {
@@ -1175,6 +1372,9 @@ impl<'a> QuicServer<'a> {
         true
     }
 
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-20.1
+    //# INTERNAL_ERROR (0x01):  The endpoint encountered an internal error
+    //# and cannot continue with the connection.
     pub(super) fn on_complete_b(&mut self, now: u64, r: &Rand, Tracked(bud): Tracked<&mut Budget>) -> (res: bool)
         requires
             old(self).wf(),
@@ -1194,6 +1394,14 @@ impl<'a> QuicServer<'a> {
             !res ==> !(final(self).conn_spec().phase_spec() is Open),
             fed_kept(final(self).conn_spec(), old(self).conn_spec()),
             final(self).conn_spec().peer_tp_known_spec() ==> old(self).conn_spec().peer_tp_known_spec(),
+            res ==> final(self).conn_spec().phase_spec() is Open,
+            // Acceptance (P5): a stop only for a completion without the client's transport parameters, with
+            // INTERNAL_ERROR (`quic::conn::complete_close_ok`; ALPN `h3` here).
+            !res && old(self).conn_spec().phase_spec() is Open ==> {
+                &&& complete_allowed_err(old(self).conn_spec())
+                &&& final(self).conn_spec().phase_spec() is Closing
+                &&& final(self).conn_spec().close_spec() == Some((false, INTERNAL_ERROR, Seq::<u8>::empty()))
+            },
             // Initial's and Handshake's retires, in the call that completes.
             old(bud).n() - final(bud).n() <= c_done_b(final(self).conn_spec(), old(self).conn_spec()),
     {
@@ -1201,13 +1409,16 @@ impl<'a> QuicServer<'a> {
         reveal(wf_fed);
         reveal(wf_init);
         reveal(wf_h3);
-        let alpn: &[u8] = &H3_ALPN;
+        // `h3` (tls's `H3_ALPN`, the only ALPN TLS negotiates; a const assert in mod.rs pins the two equal).
+        let h3: [u8; 2] = [0x68, 0x33];
+        let alpn: &[u8] = &h3;
         // `on_handshake_complete` sets HANDSHAKE_DONE owed in the call that completes, so the next
         // `transmit` sends it (`rustls_quic_handshake` sees it in the next datagram).
         //= https://www.rfc-editor.org/rfc/rfc9001#section-4.1.2
         //# The server MUST send a
         //# HANDSHAKE_DONE frame as soon as the handshake is complete.
         let ghost c0 = self.h3.conn_spec();
+        assert(alpn@ =~= seq![0x68u8, 0x33u8]);
         self.h3.conn_mut().on_handshake_complete_b(alpn, now, &r.complete, Tracked(bud));
         proof {
             Connection::lemma_crypto_kept_elim(self.h3.conn_spec(), c0);
@@ -1226,7 +1437,7 @@ impl<'a> QuicServer<'a> {
         true
     }
 
-    pub(super) fn feed_b(&mut self, l: Level, now: u64, r: &Rand, was: bool, max: usize, Tracked(bud): Tracked<&mut Budget>) -> (res: bool)
+    pub(super) fn feed_b(&mut self, l: Level, now: u64, r: &Rand, was: bool, max: usize, Tracked(bud): Tracked<&mut Budget>) -> (res: (bool, Ghost<(QuicServer<'a>, Seq<u8>)>))
         requires
             old(self).wf(),
             level_rank(l) >= level_rank(old(self).level),
@@ -1237,11 +1448,11 @@ impl<'a> QuicServer<'a> {
             final(self).conn_spec().budgeted() == old(self).conn_spec().budgeted(),
             final(self).wf(),
             final(self).conn_spec().out_log() == old(self).conn_spec().out_log(),
-            res && !(old(self).hs@.phase is Failed) ==> !(final(self).hs@.phase is Failed),
+            res.0 && !(old(self).hs@.phase is Failed) ==> !(final(self).hs@.phase is Failed),
             final(self).hs@.phase is Failed && !(old(self).hs@.phase is Failed) && !was
                 ==> final(self).keys@[2] is None,
             was ==> final(self).keys@[2] == old(self).keys@[2],
-            !res ==> !(final(self).conn_spec().phase_spec() is Open),
+            !res.0 ==> !(final(self).conn_spec().phase_spec() is Open),
             fed_kept(final(self).conn_spec(), old(self).conn_spec()),
             // A level whose unread bytes fit `max` is drained; else `max` of them went.
             final(self).conn_spec().phase_spec() is Open && old(self).conn_spec().crypto_contiguous_spec(level_kind(l))
@@ -1255,20 +1466,34 @@ impl<'a> QuicServer<'a> {
             // D6's induction step: a level holding at most `max` more than `crypto_held_ok` allows is back within it.
             final(self).conn_spec().phase_spec() is Open && old(self).conn_spec().crypto_held(level_kind(l))
                 <= MAX_CRYPTO_BUFFER + max ==> final(self).conn_spec().crypto_held(level_kind(l)) <= MAX_CRYPTO_BUFFER,
+            res.0 && old(self).conn_spec().phase_spec() is Open ==> final(self).conn_spec().phase_spec() is Open,
+            // Acceptance (P7 at `feed`): a stop only for a refusal `feed_allowed_err` names, on the witness: the server
+            // after the read and the bytes read. That they are the level's next CRYPTO bytes is the transcript relation
+            // (QT-7, the interface's named gap).
+            !res.0 && old(self).conn_spec().phase_spec() is Open ==> final(self).conn_spec().phase_spec() is Closing
+                && (final(self).conn_spec().close_spec() matches Some((false, code, why)) && why == Seq::<u8>::empty()
+                && feed_allowed_err(res.1@.0, final(self).hs, old(self).hs.cfg_view(), old(self).hs.tp_view(), l, res.1@.1, r.tls@, code)),
+            // The witness: TLS's state and level as `feed` found them, its connection as `feed` found it but for the
+            // read (`read_same`), at most `max` bytes, counted at their level.
+            res.1@.0.hs == old(self).hs && res.1@.0.level == old(self).level && res.1@.1.len() <= max,
+            res.1@.0.conn_spec().phase_spec() == old(self).conn_spec().phase_spec(),
+            res.1@.0.conn_spec().read_same(old(self).conn_spec()),
+            tls_fed(res.1@.0, l) == tls_fed(*old(self), l) + (if l is OneRtt { 0 } else { res.1@.1.len() }),
             // The read and its buffer (`feed_read`), and the retires of the call that completes (`feed_tls`).
             // Excluded: TLS's own step (D14, 9b5), and the buffer's free (cat-C15-semantic-cost, 9b4).
             old(bud).n() - final(bud).n() <= 18 * max + 5608 + max + 1 + c_done_b(final(self).conn_spec(), old(self).conn_spec()),
     {
         let b = self.feed_read_b(l, max, Tracked(bud));
+        let ghost sr = *self;
         if b.len() == 0 {
-            return true;
+            return (true, Ghost((sr, b@)));
         }
         let ghost c1 = self.h3.conn_spec();
         let cont = self.feed_tls_b(l, &b, now, r, was, Tracked(bud));
         proof {
             assert(fed_kept(self.h3.conn_spec(), c1));
         }
-        cont
+        (cont, Ghost((sr, b@)))
     }
 
     pub(super) fn tls_step_b(&mut self, now: u64, r: &Rand, max: usize, Tracked(bud): Tracked<&mut Budget>)
@@ -1314,7 +1539,7 @@ impl<'a> QuicServer<'a> {
         }
         if was {
             // Initial and Handshake are discarded (`lemma_dead_drained`); OneRtt is read here.
-            let ok = self.feed_b(Level::OneRtt, now, r, was, max, Tracked(bud));
+            let (ok, _) = self.feed_b(Level::OneRtt, now, r, was, max, Tracked(bud));
             if !ok {
                 self.sync_keys();
                 return;
@@ -1336,7 +1561,7 @@ impl<'a> QuicServer<'a> {
                 assert(crypto_drained(c0, PacketKind::OneRtt));
             }
             if rank(self.level) == 0 {
-                let ok = self.feed_b(Level::Initial, now, r, was, max, Tracked(bud));
+                let (ok, _) = self.feed_b(Level::Initial, now, r, was, max, Tracked(bud));
                 if !ok {
                     self.sync_keys();
                     return;
@@ -1350,7 +1575,7 @@ impl<'a> QuicServer<'a> {
                 }
             }
             if rank(self.level) <= 1 {
-                let ok = self.feed_b(Level::Handshake, now, r, was, max, Tracked(bud));
+                let (ok, _) = self.feed_b(Level::Handshake, now, r, was, max, Tracked(bud));
                 if !ok {
                     self.sync_keys();
                     return;
