@@ -348,4 +348,84 @@ pub proof fn lemma_sample_req(v: SpecRecovery, q: PathId, t: u64, now: u64)
         implies v.backlog[i].records[j].time <= now by {}
 }
 
+/// One `pump_step`: the store is untouched, and a processed live record of space `k` leaves `space_count[k]`,
+/// `space_bytes[k]` and the live backlog together, so every space's link holds.
+pub proof fn lemma_pump_link(v: SpecRecovery, w: SpecRecovery, mad: u64, now: u64)
+    requires
+        rec_inv(v),
+        rec_step_pump(v, w, mad, now),
+    ensures
+        forall|k: PacketKind, r: Seq<SpecRecord>| store_link(v, k, r) ==> #[trigger] store_link(w, k, r),
+        forall|t: u64| backlog_by(v, t) ==> #[trigger] backlog_by(w, t),
+{
+    if v.teardown > 0 || v.backlog.len() == 0 {
+        assert forall|k: PacketKind, r: Seq<SpecRecord>| store_link(v, k, r) implies #[trigger] store_link(w, k, r) by {
+            assert forall|q: PathId| #[trigger] sb(w, sp(k), q) == bytes_on(r, q) + bl_bytes(w, k, q) by {
+                assert(sb(v, sp(k), q) == bytes_on(r, q) + bl_bytes(v, k, q));
+            }
+            assert forall|j: int| 0 <= j < r.len() implies {
+                &&& w.cc.contains_key(#[trigger] r[j].path)
+                &&& r[j].size <= MAX_DATAGRAM
+                &&& r[j].epoch <= w.cc[r[j].path].epoch
+            } by {
+                assert(v.cc.contains_key(r[j].path));
+            }
+        }
+        return;
+    }
+    let b = v.backlog[0];
+    let rec = b.records[b.next as int];
+    let i = b.space as int;
+    let live = b.gen == v.space_gen[i];
+    let b2 = SpecRecBatch { next: b.next + 1, ..b };
+    let nb = if b.next + 1 >= b.records.len() {
+        v.backlog.skip(1)
+    } else {
+        v.backlog.update(0, b2)
+    };
+    assert(w.backlog == nb);
+    assert(w.space_gen == v.space_gen);
+    assert(w.cc.dom() =~= v.cc.dom());
+    assert(v.cc.contains_key(rec.path));
+    assert forall|q: PathId| #[trigger] w.cc.contains_key(q) implies w.cc[q].epoch == v.cc[q].epoch by {}
+    assert forall|k: PacketKind, r: Seq<SpecRecord>| store_link(v, k, r) implies #[trigger] store_link(w, k, r) by {
+        let i2 = sp(k);
+        let hit = live && i2 == i;
+        lemma_pump_sums(v, b2, nb, i2 as nat, 0);
+        assert(bl_live(b, v.space_gen, i2 as nat) == hit);
+        assert(w.space_count[i2] == if hit { v.space_count[i2] - 1 } else { v.space_count[i2] as int });
+        assert forall|q: PathId| #[trigger] sb(w, i2, q) == bytes_on(r, q) + bl_bytes(w, k, q) by {
+            lemma_pump_sums(v, b2, nb, i2 as nat, q);
+            assert(sb(v, i2, q) == bytes_on(r, q) + bl_bytes(v, k, q));
+            if hit && q == rec.path {
+                assert(w.space_bytes[i2] == v.space_bytes[i2].insert(rec.path, sub0(sb(v, i2, rec.path), rec.size)));
+            } else {
+                assert(w.space_bytes[i2] == v.space_bytes[i2] || (hit && w.space_bytes[i2] == v.space_bytes[i2].insert(
+                    rec.path,
+                    sub0(sb(v, i2, rec.path), rec.size),
+                )));
+            }
+        }
+        assert forall|j: int| 0 <= j < r.len() implies {
+            &&& w.cc.contains_key(#[trigger] r[j].path)
+            &&& r[j].size <= MAX_DATAGRAM
+            &&& r[j].epoch <= w.cc[r[j].path].epoch
+        } by {
+            assert(v.cc.contains_key(r[j].path));
+        }
+    }
+    assert forall|t: u64| backlog_by(v, t) implies #[trigger] backlog_by(w, t) by {
+        assert forall|i3: int, j: int| 0 <= i3 < w.backlog.len() && 0 <= j < w.backlog[i3].records.len()
+            implies (#[trigger] w.backlog[i3].records[j]).time <= t by {
+            if b.next + 1 >= b.records.len() {
+                assert(w.backlog[i3] == v.backlog[i3 + 1]);
+            } else if i3 > 0 {
+                assert(w.backlog[i3] == v.backlog[i3]);
+            } else {
+                assert(w.backlog[0].records == v.backlog[0].records);
+            }
+        }
+    }
+}
+
 } // verus!

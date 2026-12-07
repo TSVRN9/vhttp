@@ -890,7 +890,7 @@ pub open spec fn pump_shape(old: SpecRecovery, b2: SpecRecBatch, nb: Seq<SpecRec
 }
 
 /// The sums over the new backlog: the front record leaves its space's live sums (or the stale sum).
-proof fn lemma_pump_sums(old: SpecRecovery, b2: SpecRecBatch, nb: Seq<SpecRecBatch>, i2: nat, q: PathId)
+pub proof fn lemma_pump_sums(old: SpecRecovery, b2: SpecRecBatch, nb: Seq<SpecRecBatch>, i2: nat, q: PathId)
     requires
         rec_inv(old),
         old.backlog.len() > 0,
