@@ -27,8 +27,9 @@ twin in `lower_fn.rs`). The catch is a fixture of the verified checker's run, `t
   - The fixture `pos_root_beside_impl_closure` sits beside `cl_impl::<impl ct_fixtures::fx::Cl>::get::{closure#0}`, an
     instance-less closure item whose name holds `::<impl ..>`. ct-check.sh diffs the fixtures' verdicts against
     expected.txt. Under the old rule every fixture root's verdict turns into `reject .. Root`, so the diff fails.
-  - Not closed: a non-closure generic item with no instance (a generic impl's fn) still matches every root. That
-    rule stays conservative; it is sound, and no checked crate has such an item today.
+  - Not closed here: a non-closure generic item with no instance (a generic impl's fn) still matched every root. h3's
+    `ReqStream::<H>` hit it at the H3-HC merge. Closed by `docs/rca/2026-12-07-ct-generic-item-ambiguity.md` (F-CTA):
+    the rule is now exact for every instance-less name with a `<`.
 - **Evidence**: before the fix, the first probe of the F-CT roots (quic, tls, quictls dumps of the shipped build)
   rejected every root with `Root .. root is ambiguous: several fns of the crate share its key`. With the
   fixture added and the old rule restored in ct-front's build, the fixtures' verdicts differ from expected.txt in 60

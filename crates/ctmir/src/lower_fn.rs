@@ -968,19 +968,70 @@ fn x_ends_brace(s: &[u8]) -> (r: bool)
     s.len() > 0 && s[s.len() - 1] == b'}'
 }
 
-fn x_has_lt(s: &Vec<u8>) -> (r: bool)
-    ensures r == has_lt(s@),
+fn x_lt(s: &[u8]) -> (r: usize)
+    ensures r == lt_from(s@, 0),
 {
-    if s.len() < 3 { return false; }
     let mut i: usize = 0;
-    while i + 2 < s.len()
-        invariant i + 2 <= s@.len(), forall|k: int| 0 <= k < i ==> !(#[trigger] s@[k] == 58u8 && s@[k + 1] == 58u8 && s@[k + 2] == 60u8),
+    while i < s.len()
+        invariant i <= s@.len(), lt_from(s@, 0) == lt_from(s@, i as nat),
         decreases s.len() - i,
     {
-        if s[i] == b':' && s[i + 1] == b':' && s[i + 2] == b'<' { return true; }
+        if s[i] == b'<' { return i; }
         i += 1;
     }
-    false
+    i
+}
+
+fn x_gt(s: &[u8]) -> (r: usize)
+    ensures r == gt_to(s@, s@.len()),
+{
+    let mut j = s.len();
+    while j > 0
+        invariant j <= s@.len(), gt_to(s@, s@.len()) == gt_to(s@, j as nat),
+        decreases j,
+    {
+        if s[j - 1] == b'>' { return j; }
+        j -= 1;
+    }
+    0
+}
+
+/// `a[ai..ai + n] == b[bi..bi + n]`.
+fn x_eq_at(a: &[u8], ai: usize, b: &[u8], bi: usize, n: usize) -> (r: bool)
+    requires ai + n <= a.len(), bi + n <= b.len(),
+    ensures r == (a@.subrange(ai as int, ai + n) == b@.subrange(bi as int, bi + n)),
+{
+    let mut i: usize = 0;
+    while i < n
+        invariant i <= n, ai + n <= a.len(), bi + n <= b.len(), a@.subrange(ai as int, ai + i) == b@.subrange(bi as int, bi + i),
+        decreases n - i,
+    {
+        if a[ai + i] != b[bi + i] {
+            proof { assert(a@.subrange(ai as int, ai + n)[i as int] != b@.subrange(bi as int, bi + n)[i as int]); }
+            return false;
+        }
+        proof {
+            assert(a@.subrange(ai as int, ai + i + 1) =~= a@.subrange(ai as int, ai + i).push(a@[ai + i]));
+            assert(b@.subrange(bi as int, bi + i + 1) =~= b@.subrange(bi as int, bi + i).push(b@[bi + i]));
+        }
+        i += 1;
+    }
+    true
+}
+
+/// `angle(name@)` and `frames(name@, root@)`.
+fn x_angle_frames(name: &[u8], root: &[u8]) -> (r: bool)
+    ensures r == (angle(name@) && frames(name@, root@)),
+{
+    let lt = x_lt(name);
+    if lt >= name.len() { return false; }
+    let gt = x_gt(name);
+    proof { lemma_head_tail(name@); }
+    let h = if lt >= 2 && name[lt - 2] == b':' && name[lt - 1] == b':' { lt - 2 } else { lt };
+    let t = if gt > lt { gt } else { name.len() };
+    let tl = name.len() - t;
+    if root.len() < h + tl { return false; }
+    x_eq_at(root, 0, name, 0, h) && x_eq_at(root, root.len() - tl, name, t, tl)
 }
 
 fn x_item_ghost(m: &MirCrate, k: usize) -> (r: bool)
@@ -1020,7 +1071,8 @@ fn may_be(m: &MirCrate, k: usize, root: &[u8]) -> (r: (bool, Option<usize>))
             },
             None => (false, None),
         },
-        None => (bytes_eq(it.name.as_slice(), root) || (x_has_lt(&it.name) && !(x_ends_brace(it.name.as_slice()) && !x_ends_brace(root))), None),
+        None => (bytes_eq(it.name.as_slice(), root)
+            || (!(x_ends_brace(it.name.as_slice()) && !x_ends_brace(root)) && x_angle_frames(it.name.as_slice(), root)), None),
     }
 }
 
