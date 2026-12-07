@@ -290,8 +290,8 @@ fn begin(b: &[u8], a: usize, z: usize) -> (r: Option<(usize, usize)>)
     }
     let pre: [u8; 11] = [45, 45, 45, 45, 45, 66, 69, 71, 73, 78, 32];
     let ds: [u8; 5] = [45, 45, 45, 45, 45];
-    let c1 = bytes_eq(b, a, a + 11, &pre);
-    let c2 = bytes_eq(b, z - 5, z, &ds);
+    let c1 = bytes_eq(b, a, a + 11, &pre).0;
+    let c2 = bytes_eq(b, z - 5, z, &ds).0;
     proof {
         let line = b@.subrange(a as int, z as int);
         assert(pre@ =~= begin_pre());
@@ -347,9 +347,9 @@ fn is_end(b: &[u8], a: usize, z: usize, label: &[u8]) -> (r: bool)
     }
     let pre: [u8; 9] = [45, 45, 45, 45, 45, 69, 78, 68, 32];
     let ds: [u8; 5] = [45, 45, 45, 45, 45];
-    let c1 = bytes_eq(b, a, a + 9, &pre);
-    let c2 = bytes_eq(b, a + 9, z - 5, label);
-    let c3 = bytes_eq(b, z - 5, z, &ds);
+    let c1 = bytes_eq(b, a, a + 9, &pre).0;
+    let c2 = bytes_eq(b, a + 9, z - 5, label).0;
+    let c3 = bytes_eq(b, z - 5, z, &ds).0;
     proof {
         let line = b@.subrange(a as int, z as int);
         let e = end_line(label@);
