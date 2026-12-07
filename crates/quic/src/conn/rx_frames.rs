@@ -405,4 +405,287 @@ impl Connection {
     }
 }
 
+// ---- The budget forms (FD-7 lane conn, T17-template): twins of the cost carriers above.
+impl Connection {
+    #[verifier::spinoff_prover]
+    pub(super) fn on_ack_frame_b(&mut self, k: PacketKind, a: &AckFrame, now: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: Result<(), u64>)
+        requires
+            old(self).wf(),
+            rfc_ack_ranges_valid(a.largest, a.first_range, a.ranges@),
+            old(bud).n() >= (old(self).n_live() + 1) * c_gc() + c_ack_part() * rec_frames(acked_of(a@, old(self).sent(k).inflight_spec())),
+        ensures
+            final(self).paths == old(self).paths,
+            final(self).wf(),
+            final(self).frames_kept(*old(self)),
+            r matches Err(c) ==> c <= VARINT_MAX,
+            final(self).n_live() <= old(self).n_live(),
+            // The acknowledged frames' sending-part updates, one worker call each (L-QS-1; Q16, cat-C15-9b4).
+            old(bud).n() - final(bud).n() <= (old(self).n_live() - final(self).n_live()) * c_gc() + c_ack_part() * rec_frames(acked_of(a@, old(self).sent(k).inflight_spec())),
+    {
+        proof { reveal(parts::wf_pieces); reveal(parts::wf_pn); reveal(parts::wf_parts); }
+        let ghost b0 = bud.n();
+        let mut acked: Vec<SentPacket> = Vec::new();
+        proof {
+            lemma_unacked_len(a@, self.sent_i.inflight_spec());
+            lemma_unacked_len(a@, self.sent_h.inflight_spec());
+            lemma_unacked_len(a@, self.sent_1.inflight_spec());
+        }
+        let r = match k {
+            PacketKind::Initial => self.sent_i.on_ack(a, &mut acked),
+            PacketKind::Handshake => self.sent_h.on_ack(a, &mut acked),
+            PacketKind::OneRtt => self.sent_1.on_ack(a, &mut acked),
+        };
+        if r.is_err() {
+            return r;
+        }
+        // D10 (b): the acknowledged records' pieces join `pend`, to leave it frame by frame below.
+        let ghost base = pend_of(old(self).pend@, k);
+        let ghost np = pend_with(old(self).pend@, k, msum(base, rec_pieces(acked@)));
+        proof {
+            assert(acked@ =~= acked_of(a@, old(self).sent(k).inflight_spec()));
+            lemma_rec_pieces_split(a@, old(self).sent(k).inflight_spec());
+            Connection::lemma_take_conn(*old(self), *self, k, acked@, np);
+        }
+        self.pend = Ghost(np);
+        self.recovery.on_ack_received(k, acked.len(), a.delay, now);
+        let mut i: usize = 0;
+        proof {
+            assert(acked@.subrange(0, acked@.len() as int) =~= acked@);
+            assert(acked@.take(0) =~= Seq::<SentPacket>::empty());
+        }
+        while i < acked.len()
+            invariant
+                self.paths == old(self).paths,
+                i <= acked@.len(),
+                self.wf(),
+                self.frames_kept_np(*old(self)),
+                pend_of(self.pend@, k) == msum(base, rec_pieces(acked@.subrange(i as int, acked@.len() as int))),
+                pend_kept_but(old(self).pend@, self.pend@, k),
+                self.n_live() <= old(self).n_live(),
+                acked@ == acked_of(a@, old(self).sent(k).inflight_spec()),
+                b0 == old(bud).n(),
+                b0 >= (old(self).n_live() + 1) * c_gc() + c_ack_part() * rec_frames(acked@),
+                b0 - bud.n() <= (old(self).n_live() - self.n_live()) * c_gc() + c_ack_part() * rec_frames(acked@.take(i as int)),
+            decreases acked@.len() - i,
+        {
+            proof { reveal(parts::wf_pieces); reveal(parts::wf_pn); reveal(parts::wf_parts); }
+            proof {
+                lemma_pend_rec_step(acked@, i as int, base);
+            }
+            let ghost n0 = self.n_live();
+            let ghost u0 = bud.n();
+            proof {
+                lemma_rec_frames_take(acked@, i as int);
+                lemma_rec_frames_le(acked@, i as int + 1);
+                lemma_ack_room(b0, u0, old(self).n_live(), n0, c_gc(), c_ack_part(), rec_frames(acked@),
+                    rec_frames(acked@.take(i as int)), acked@[i as int].frames@.len());
+            }
+            self.on_acked_record_b(
+                k,
+                acked[i].frames.as_slice(),
+                Ghost(msum(base, rec_pieces(acked@.subrange(i as int + 1, acked@.len() as int)))),
+                Tracked(bud),
+            );
+            proof {
+                lemma_ack_step(b0, u0, bud.n(), old(self).n_live(), n0, self.n_live(), c_gc(), c_ack_part(),
+                    rec_frames(acked@.take(i as int)), acked@[i as int].frames@.len());
+            }
+            i += 1;
+        }
+        proof {
+            assert(acked@.take(acked@.len() as int) =~= acked@);
+            lemma_pend_end(Seq::<SpecFrame>::empty(), acked@, base);
+            lemma_pend_kept(old(self).pend@, self.pend@, k);
+        }
+        Ok(())
+    }
+
+    #[verifier::spinoff_prover]
+    pub(super) fn on_acked_record_b(&mut self, k: PacketKind, frames: &[Frame], Ghost(rest): Ghost<Multiset<PieceKey>>, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            pend_of(old(self).pend@, k) == frame_pieces(frames_view(frames@)).add(rest),
+            old(bud).n() >= (old(self).n_live() + 1) * c_gc() + c_ack_part() * frames@.len(),
+        ensures
+            final(self).paths == old(self).paths,
+            final(self).wf(),
+            final(self).frames_kept_np(*old(self)),
+            final(self).pend@ == pend_with(old(self).pend@, k, rest),
+            final(self).n_live() <= old(self).n_live(),
+            old(bud).n() - final(bud).n() <= (old(self).n_live() - final(self).n_live()) * c_gc() + c_ack_part() * frames@.len(),
+    {
+        let ghost b0 = bud.n();
+        let ghost fv = frames_view(frames@);
+        let mut j: usize = 0;
+        proof {
+            assert(fv.subrange(0, fv.len() as int) =~= fv);
+        }
+        // D10 (b): `pend` is the pieces of the frames not yet reported, then `rest`.
+        while j < frames.len()
+            invariant
+                self.paths == old(self).paths,
+                j <= frames@.len(),
+                fv == frames_view(frames@),
+                self.wf(),
+                self.frames_kept_np(*old(self)),
+                pend_of(self.pend@, k) == msum(frame_pieces(fv.subrange(j as int, fv.len() as int)), rest),
+                pend_kept_but(old(self).pend@, self.pend@, k),
+                self.n_live() <= old(self).n_live(),
+                b0 == old(bud).n(),
+                b0 >= (old(self).n_live() + 1) * c_gc() + c_ack_part() * frames@.len(),
+                b0 - bud.n() <= (old(self).n_live() - self.n_live()) * c_gc() + c_ack_part() * j,
+            decreases frames@.len() - j,
+        {
+            proof {
+                lemma_pend_step(fv, j as int, rest);
+                assert(fv[j as int] == frames@[j as int]@);
+            }
+            let ghost n0 = self.n_live();
+            let ghost u0 = bud.n();
+            proof {
+                lemma_ack_room(b0, u0, old(self).n_live(), n0, c_gc(), c_ack_part(), frames@.len() as nat, j as nat, 1);
+            }
+            self.on_acked_frame_b(k, &frames[j], Tracked(bud));
+            proof {
+                lemma_ack_step(b0, u0, bud.n(), old(self).n_live(), n0, self.n_live(), c_gc(), c_ack_part(), j as nat, 1);
+            }
+            j += 1;
+        }
+        proof {
+            lemma_pend_end(fv, Seq::<SentPacket>::empty(), rest);
+            lemma_pend_kept(old(self).pend@, self.pend@, k);
+        }
+    }
+}
+
+// ---- The budget forms (FD-7 lane conn, T17-template): twins of the cost carriers above.
+impl Connection {
+    /// `on_crypto_frame` on the Budget API. On `Err` the connection is already Closing with that code.
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-7.5
+    //# If an endpoint does not expand its buffer, it MUST close
+    //# the connection with a CRYPTO_BUFFER_EXCEEDED error code.
+    #[verifier::spinoff_prover]
+    pub(super) fn on_crypto_frame_b(&mut self, k: PacketKind, offset: u64, data: &[u8], now: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: Result<(), u64>)
+        requires
+            old(self).wf(),
+            old(self).phase_spec() is Open,
+            old(self).live(k),
+            offset + data@.len() <= VARINT_MAX,
+            old(bud).n() >= c_crypto(data@.len()),
+        ensures
+            final(self).paths == old(self).paths,
+            final(self).wf(),
+            final(self).frames_kept_g(*old(self), data@.len()),
+            r matches Err(c) ==> c <= VARINT_MAX,
+            r matches Err(c) ==> c == CRYPTO_BUFFER_EXCEEDED && crypto_allowed_err(
+                old(self).crx_spec(k),
+                offset,
+                data@.len(),
+                c,
+            ),
+            crypto_allowed_err(old(self).crx_spec(k), offset, data@.len(), CRYPTO_BUFFER_EXCEEDED) ==> r
+                == Err::<(), u64>(CRYPTO_BUFFER_EXCEEDED),
+            old(self).phase_spec() is Open && crypto_allowed_err(
+                old(self).crx_spec(k),
+                offset,
+                data@.len(),
+                CRYPTO_BUFFER_EXCEEDED,
+            ) ==> final(self).phase_spec() is Closing && final(self).close_spec() == Some(
+                (false, CRYPTO_BUFFER_EXCEEDED, Seq::<u8>::empty()),
+            ),
+            r is Err ==> !(final(self).phase_spec() is Open),
+            // The level's store: its walk and insert (`CryptoStream::on_crypto_c`, 9b2 Task 10d item 1).
+            old(bud).n() - final(bud).n() <= c_crypto(data@.len()),
+    {
+        let pto = self.pto();
+        let r = self.store_crypto_b(k, offset, data, Tracked(bud));
+        if let Err(c) = r {
+            self.close_crypto_err(c, now, pto);
+            return Err(c);
+        }
+        Ok(())
+    }
+
+    pub(super) fn store_crypto_b(&mut self, k: PacketKind, offset: u64, data: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Result<(), u64>)
+        requires
+            old(self).wf(),
+            old(self).phase_spec() is Open,
+            old(self).live(k),
+            offset + data@.len() <= VARINT_MAX,
+            old(bud).n() >= c_crypto(data@.len()),
+        ensures
+            final(self).wf(),
+            *final(self) == (Connection {
+                crx_i: final(self).crx_i,
+                crx_h: final(self).crx_h,
+                crx_1: final(self).crx_1,
+                ..*old(self)
+            }),
+            final(self).frames_kept_g(*old(self), data@.len()),
+            r is Err <==> crypto_allowed_err(old(self).crx_spec(k), offset, data@.len(), CRYPTO_BUFFER_EXCEEDED),
+            r is Err ==> r == Err::<(), u64>(CRYPTO_BUFFER_EXCEEDED) && *final(self) == *old(self),
+            old(bud).n() - final(bud).n() <= c_crypto(data@.len()),
+    {
+        proof { reveal(parts::wf_parts); }
+        proof {
+            reveal(crate::crx::crx_ok);
+        }
+        let r = match k {
+            PacketKind::Initial => self.crx_i.on_crypto_c_b(offset, data, Tracked(bud)),
+            PacketKind::Handshake => self.crx_h.on_crypto_c_b(offset, data, Tracked(bud)),
+            PacketKind::OneRtt => self.crx_1.on_crypto_c_b(offset, data, Tracked(bud)),
+        };
+        proof {
+            lemma_backlog3(old(self).crx_i, old(self).crx_h, old(self).crx_1);
+            lemma_backlog3(self.crx_i, self.crx_h, self.crx_1);
+        }
+        r
+    }
+
+    #[verifier::spinoff_prover]
+    pub(super) fn on_stream_frame_b(&mut self, f: &Frame, now: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: Result<(), u64>)
+        requires
+            old(self).wf(),
+            old(self).phase_spec() is Open,
+            old(self).streams is Some,
+            frame_wf(f@),
+            is_stream_layer_frame(f@),
+            old(bud).n() >= c_srx(f@),
+        ensures
+            final(self).paths == old(self).paths,
+            final(self).wf(),
+            final(self).frames_kept(*old(self)),
+            r matches Err(c) ==> c <= VARINT_MAX,
+            r is Err ==> !(final(self).phase_spec() is Open) && final(self).streams is None,
+            // The frame's stream work (`Streams::on_frame`, 9b2 Task 10d items 4 and 5).
+            old(bud).n() - final(bud).n() <= c_srx(f@),
+    {
+        // Before `Streams::on_frame`: after its `Err`, `wf` no longer holds.
+        proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
+        let pto = self.pto();
+        let ghost s0 = self.streams->0;
+        let r = match &mut self.streams {
+            Some(s) => s.on_frame_b(f, &mut self.events, Tracked(bud)),
+            None => Ok(()),
+        };
+        if let Err(c) = r {
+            proof {
+                lemma_frame_err(s0, f@, r);
+            }
+            let none: Vec<u8> = Vec::new();
+            self.lc.enter_closing(now, pto, false, c, none.as_slice());
+            self.bury_streams();
+            proof {
+                Connection::lemma_streams_conn(*old(self), *self);
+            }
+            return Err(c);
+        }
+        proof {
+            // D10 (b): `post_rest`'s `tx_kept_but`: only reset streams' flights changed, new streams' are empty.
+            Connection::lemma_streams_conn(*old(self), *self);
+        }
+        Ok(())
+    }
+}
+
 } // verus!

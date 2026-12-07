@@ -714,6 +714,8 @@ impl Connection {
             c1.ctx_h.wf(),
             c1.ctx_i.flight_spec() == c0.ctx_i.flight_spec(),
             c1.ctx_h.flight_spec() == c0.ctx_h.flight_spec(),
+            c1.ctx_i.cap_spec() == c0.ctx_i.cap_spec(),
+            c1.ctx_h.cap_spec() == c0.ctx_h.cap_spec(),
             c1.dead matches Some(d) ==> d.wf(),
             c1.dead is Some ==> c0.dead is Some,
         ensures
@@ -1119,6 +1121,784 @@ impl Connection {
                 }
             }
             i += 1;
+        }
+    }
+}
+
+// ---- The budget forms (FD-7 lane conn, T17-template): twins of the cost carriers above.
+impl Connection {
+    pub fn discard_closed_b(&mut self, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(self).settled(),
+            old(bud).n() >= 2 * (crate::avl::c_join2() * 127 + 1 + c_sfree()),
+        ensures
+            Self::discard_closed_ensures_b(*old(self), *final(self)),
+            old(bud).n() - final(bud).n() <= 2 * (crate::avl::c_join2() * 127 + 1 + c_sfree()),
+    {
+        self.discard_closed_body_b(Tracked(bud))
+    }
+
+    pub fn crypto_read_b(&mut self, level: PacketKind, max: u64, out: &mut CapVec<u8>, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(self).settled(),
+            old(out).wf(),
+            old(out)@.len() == 0,
+            old(out).cap() >= crypto_read_len(*old(self), level, max),
+            old(bud).n() >= 18 * crypto_read_len(*old(self), level, max) + 5608,
+        ensures
+            Self::crypto_read_ensures_b(*old(self), *final(self), level, max, *old(out), *final(out)),
+            old(bud).n() - final(bud).n() <= 18 * crypto_read_len(*old(self), level, max) + 5608,
+    {
+        self.crypto_read_body_b(level, max, out, Tracked(bud))
+    }
+
+    pub fn backlog_step_b(&mut self, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(self).settled(),
+            old(bud).n() >= B_PUMP + c_dsome(),
+        ensures
+            Self::backlog_step_ensures_b(*old(self), *final(self)),
+            old(bud).n() - final(bud).n() <= B_PUMP + c_dsome(),
+    {
+        self.backlog_step_body_b(Tracked(bud))
+    }
+
+    pub fn free_teardown_b(&mut self, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(self).settled(),
+            old(bud).n() >= B_PUMP,
+        ensures
+            Self::free_teardown_ensures_b(*old(self), *final(self)),
+            old(bud).n() - final(bud).n() <= B_PUMP,
+    {
+        self.free_teardown_body_b(Tracked(bud))
+    }
+
+    /// The requires is the input-only bound (T17-template (b)): the ensures' output-reading bound is at most it.
+    pub fn on_handshake_complete_b(&mut self, alpn: &[u8], now: u64, rand: &[u8; RAND_LEN], Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(self).settled(),
+            old(bud).n() >= (if !old(self).live(PacketKind::OneRtt) {
+                2 * (crate::avl::c_join2() * 127 + 1 + c_sfree())
+            } else {
+                0
+            }),
+        ensures
+            Self::on_handshake_complete_ensures_b(*old(self), *final(self), alpn, now, rand),
+            old(bud).n() - final(bud).n() <= (if !old(self).live(PacketKind::OneRtt) && final(self).live(PacketKind::OneRtt) {
+                2 * (crate::avl::c_join2() * 127 + 1 + c_sfree())
+            } else {
+                0
+            }),
+    {
+        self.on_handshake_complete_body_b(alpn, now, rand, Tracked(bud))
+    }
+
+    #[verifier::spinoff_prover]
+    pub(super) fn discard_closed_body_b(&mut self, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(self).settled(),
+            old(bud).n() >= 2 * (crate::avl::c_join2() * 127 + 1 + c_sfree()),
+        ensures
+            final(self).rx_measure() <= old(self).rx_measure(),
+            final(self).wf(),
+            final(self).settled(),
+            final(self).out_log() == old(self).out_log(),
+            final(self).phase_spec() == old(self).phase_spec(),
+            final(self).close_spec() == old(self).close_spec(),
+            final(self).crypto_kept(*old(self)),
+            drained_kept(*final(self), *old(self)),
+            final(self).live(PacketKind::OneRtt) == old(self).live(PacketKind::OneRtt),
+            !(old(self).phase_spec() is Closed) ==> *final(self) == *old(self),
+            old(self).phase_spec() is Closed ==> !final(self).live(PacketKind::Initial) && !final(self).live(
+                PacketKind::Handshake,
+            ),
+            old(self).phase_spec() is Closed && (forall|k: PacketKind| #[trigger] old(self).crypto_held(k) == 0)
+                ==> final(self).closed_retired(),
+            old(bud).n() - final(bud).n() <= 2 * (crate::avl::c_join2() * 127 + 1 + c_sfree()),
+    {
+        proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
+        if !matches!(self.lc.phase(), Phase::Closed) {
+            return;
+        }
+        let ghost s0 = *self;
+        self.discard_b(PacketKind::Initial, Tracked(bud));
+        let ghost s1 = *self;
+        self.discard_b(PacketKind::Handshake, Tracked(bud));
+        proof {
+            Connection::lemma_crypto_kept_trans(s0, s1, *self);
+            assert forall|k: PacketKind| #[trigger] crypto_drained(s0, k) implies crypto_drained(*self, k) by {
+                assert(crypto_drained(s1, k));
+            }
+            Connection::lemma_crypto_kept_elim(*self, s0);
+            lemma_ctx_both(*self);
+        }
+    }
+
+    #[verifier::spinoff_prover]
+    pub fn crypto_drop_b(&mut self, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(self).settled(),
+            !(old(self).phase_spec() is Open),
+            old(bud).n() >= 3 * (crate::avl::c_join2() * 127 + 1),
+        ensures
+            final(self).rx_measure() <= old(self).rx_measure(),
+            final(self).wf(),
+            final(self).settled(),
+            final(self).out_log() == old(self).out_log(),
+            final(self).phase_spec() == old(self).phase_spec(),
+            final(self).close_spec() == old(self).close_spec(),
+            forall|k: PacketKind| #[trigger] final(self).live(k) == old(self).live(k),
+            forall|k: PacketKind| #[trigger] final(self).crypto_end_spec(k) == old(self).crypto_end_spec(k),
+            forall|k: PacketKind, p: nat| #[trigger] final(self).crypto_received(k, p) == old(self).crypto_received(k, p),
+            final(self).crypto_kept(*old(self)),
+            crypto_all_drained(*final(self)),
+            forall|k: PacketKind| #[trigger] final(self).crypto_held(k) == 0,
+            // Three retires.
+            old(bud).n() - final(bud).n() <= 3 * (crate::avl::c_join2() * 127 + 1),
+    {
+        hide(crate::reassembly::rfc_received);
+        hide(crate::reassembly::rfc_contiguous);
+        proof { reveal(parts::wf_parts); }
+        proof {
+            reveal(crate::crx::crx_ok);
+            self.crx_i.lemma_wf();
+            self.crx_h.lemma_wf();
+            self.crx_1.lemma_wf();
+        }
+        // Each store moves to its teardown slot, no byte copied or freed here (`free_teardown`).
+        self.crx_i.retire_b(Tracked(bud));
+        self.crx_h.retire_b(Tracked(bud));
+        self.crx_1.retire_b(Tracked(bud));
+        proof {
+            lemma_backlog3(old(self).crx_i, old(self).crx_h, old(self).crx_1);
+            lemma_backlog3(self.crx_i, self.crx_h, self.crx_1);
+            assert forall|k: PacketKind| #[trigger] crypto_drained(*self, k) by {
+                match k {
+                    PacketKind::Initial => {},
+                    PacketKind::Handshake => {},
+                    PacketKind::OneRtt => {},
+                }
+            }
+        }
+    }
+
+    #[verifier::spinoff_prover]
+    pub(super) fn crypto_read_body_b(&mut self, level: PacketKind, max: u64, out: &mut CapVec<u8>, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(self).settled(),
+            old(out).wf(),
+            old(out)@.len() == 0,
+            old(out).cap() >= crypto_read_len(*old(self), level, max),
+            old(bud).n() >= 18 * crypto_read_len(*old(self), level, max) + 5608,
+        ensures
+            final(self).rx_measure() <= old(self).rx_measure(),
+            final(self).wf(),
+            final(self).settled(),
+            final(out).wf(),
+            final(out).cap() == old(out).cap(),
+            final(self).out_log() == old(self).out_log(),
+            final(out)@.len() <= old(self).crypto_end_spec(level) - old(self).crypto_base_spec(level),
+            old(self).phase_spec() is Open ==> final(out)@.len() == crypto_read_len(*old(self), level, max),
+            old(self).phase_spec() is Open ==> final(self).crypto_base_spec(level) == old(self).crypto_base_spec(level)
+                + final(out)@.len(),
+            // A read of at least the unread bytes drains the level.
+            old(self).phase_spec() is Open && max >= old(self).crypto_contiguous_spec(level) - old(self).crypto_base_spec(
+                level,
+            ) ==> final(self).crypto_base_spec(level) == old(self).crypto_contiguous_spec(level),
+            old(self).phase_spec() is Open && max >= old(self).crypto_contiguous_spec(level) - old(self).crypto_base_spec(
+                level,
+            ) ==> crypto_drained(*final(self), level),
+            old(self).crypto_end_spec(level) <= old(self).crypto_base_spec(level) ==> final(out)@.len() == 0,
+            // The read hands over exactly the bytes its offset passes; no other level's moves.
+            final(self).crypto_kept_but(*old(self), Some(level)),
+            final(self).peer_tp_known_spec() == old(self).peer_tp_known_spec(),
+            !(old(self).phase_spec() is Open) ==> final(out)@.len() == 0,
+            final(self).phase_spec() == old(self).phase_spec(),
+            drained_kept(*final(self), *old(self)),
+            final(self).crypto_held(level) + final(out)@.len() == old(self).crypto_held(level),
+            final(self).crypto_backlog() + final(out)@.len() == old(self).crypto_backlog(),
+            // The cost: linear in the bytes it may take (`CryptoStream::read`).
+            old(bud).n() - final(bud).n() <= 18 * crypto_read_len(*old(self), level, max) + 5608,
+    {
+        // The bound needs only `lemma_wf`; unfolded, these make a missing fact an rlimit failure.
+        hide(crate::reassembly::rfc_received);
+        hide(crate::reassembly::rfc_contiguous);
+        if !matches!(self.lc.phase(), Phase::Open) {
+            return;
+        }
+        let ghost c0 = *self;
+        self.read_open_b(level, max, out, Tracked(bud));
+        proof {
+            reveal(Connection::same_streams);
+        }
+    }
+
+    #[verifier::spinoff_prover]
+    pub(super) fn read_open_b(&mut self, level: PacketKind, max: u64, out: &mut CapVec<u8>, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(self).phase_spec() is Open,
+            old(out).wf(),
+            old(out)@.len() == 0,
+            old(out).cap() >= crypto_read_len(*old(self), level, max),
+            old(bud).n() >= 18 * crypto_read_len(*old(self), level, max) + 5608,
+        ensures
+            final(self).wf(),
+            final(self).pend == old(self).pend,
+            final(out).wf(),
+            final(out).cap() == old(out).cap(),
+            final(self).out_log() == old(self).out_log(),
+            final(out)@.len() == crypto_read_len(*old(self), level, max),
+            final(out)@.len() <= old(self).crypto_end_spec(level) - old(self).crypto_base_spec(level),
+            final(self).crypto_base_spec(level) == old(self).crypto_base_spec(level) + final(out)@.len(),
+            max >= old(self).crypto_contiguous_spec(level) - old(self).crypto_base_spec(level)
+                ==> final(self).crypto_base_spec(level) == old(self).crypto_contiguous_spec(level),
+            max >= old(self).crypto_contiguous_spec(level) - old(self).crypto_base_spec(level)
+                ==> crypto_drained(*final(self), level),
+            final(self).crypto_kept_but(*old(self), Some(level)),
+            final(self).peer_tp_known_spec() == old(self).peer_tp_known_spec(),
+            final(self).phase_spec() == old(self).phase_spec(),
+            drained_kept(*final(self), *old(self)),
+            final(self).crypto_held(level) + final(out)@.len() == old(self).crypto_held(level),
+            final(self).crypto_backlog() + final(out)@.len() == old(self).crypto_backlog(),
+            old(bud).n() - final(bud).n() <= 18 * crypto_read_len(*old(self), level, max) + 5608,
+            final(self).same_streams(*old(self)),
+    {
+        proof {
+            Connection::lemma_read_pre(*self, level, max);
+        }
+        match level {
+            PacketKind::Initial => self.crx_i.read_b(max, out, Tracked(bud)),
+            PacketKind::Handshake => self.crx_h.read_b(max, out, Tracked(bud)),
+            PacketKind::OneRtt => self.crx_1.read_b(max, out, Tracked(bud)),
+        }
+        proof {
+            Connection::lemma_read_done(*old(self), *self, level, max, out@.len());
+            reveal(Connection::same_streams);
+        }
+    }
+
+    pub(super) fn backlog_step_body_b(&mut self, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(self).settled(),
+            old(bud).n() >= B_PUMP + c_dsome(),
+        ensures
+            final(self).wf(),
+            final(self).settled(),
+            old(self).crypto_td_total() > 0 ==> final(self).crypto_backlog() < old(self).crypto_backlog(),
+            old(self).crypto_td_total() > 0 ==> final(self).crypto_td_total() < old(self).crypto_td_total(),
+            final(self).crypto_td_total() <= old(self).crypto_td_total(),
+            final(self).crypto_kept(*old(self)),
+            drained_kept(*final(self), *old(self)),
+            final(self).out_log() == old(self).out_log(),
+            final(self).phase_spec() == old(self).phase_spec(),
+            final(self).close_spec() == old(self).close_spec(),
+            forall|k: PacketKind| #[trigger] final(self).crypto_end_spec(k) == old(self).crypto_end_spec(k),
+            forall|k: PacketKind| #[trigger] final(self).crypto_held(k) == old(self).crypto_held(k),
+            forall|k: PacketKind| #[trigger] final(self).crypto_contiguous_spec(k) == old(self).crypto_contiguous_spec(k),
+            forall|k: PacketKind| #[trigger] final(self).crypto_base_spec(k) == old(self).crypto_base_spec(k),
+            forall|k: PacketKind, p: nat| #[trigger] final(self).crypto_received(k, p) == old(self).crypto_received(k, p),
+            forall|k: PacketKind| #[trigger] final(self).live(k) == old(self).live(k),
+            final(self).peer_tp_known_spec() == old(self).peer_tp_known_spec(),
+            final(self).rx_measure() <= old(self).rx_measure(),
+            old(self).stream_backlog() ==> final(self).rx_measure() < old(self).rx_measure(),
+            // The send side's teardown (D10 (e)): a CRYPTO send context's slot or a closed connection's streams.
+            old(self).crypto_td_total() == 0 && old(self).td_pending() ==> final(self).rx_measure() < old(
+                self,
+            ).rx_measure(),
+            old(bud).n() - final(bud).n() <= B_PUMP + c_dsome(),
+    {
+        let ghost c0 = *self;
+        self.deliver_streams_b(Tracked(bud));
+        let ghost c1 = *self;
+        self.free_teardown_body_b(Tracked(bud));
+        proof {
+            Connection::lemma_pump_frame(c0, c1);
+        }
+    }
+
+    #[verifier::spinoff_prover]
+    pub(super) fn deliver_streams_b(&mut self, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(self).settled(),
+            old(bud).n() >= c_dsome(),
+        ensures
+            final(self).wf(),
+            final(self).settled(),
+            *final(self) == (Connection { streams: final(self).streams, events: final(self).events, ..*old(self) }),
+            final(self).rx_measure() <= old(self).rx_measure(),
+            old(self).stream_backlog() ==> final(self).rx_measure() < old(self).rx_measure(),
+            old(bud).n() - final(bud).n() <= c_dsome(),
+    {
+        proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
+        let ghost o = *self;
+        // No streams: nothing is delivered or reaped, so nothing is ticked.
+        match &mut self.streams {
+            Some(s) => s.deliver_some_b(B_PUMP, &mut self.events, Tracked(bud)),
+            None => {},
+        }
+        proof {
+            Connection::lemma_streams_conn(o, *self);
+        }
+    }
+
+    #[verifier::spinoff_prover]
+    pub(super) fn free_teardown_body_b(&mut self, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(self).settled(),
+            old(bud).n() >= B_PUMP,
+        ensures
+            final(self).rx_measure() <= old(self).rx_measure(),
+            old(self).crypto_td_total() == 0 && old(self).td_pending() ==> final(self).rx_measure() < old(
+                self,
+            ).rx_measure(),
+            final(self).wf(),
+            final(self).settled(),
+            old(bud).n() - final(bud).n() <= B_PUMP,
+            old(self).crypto_td_total() > 0 ==> final(self).crypto_backlog() < old(self).crypto_backlog(),
+            old(self).crypto_td_total() > 0 ==> final(self).crypto_td_total() < old(self).crypto_td_total(),
+            final(self).crypto_td_total() <= old(self).crypto_td_total(),
+            final(self).crypto_kept(*old(self)),
+            drained_kept(*final(self), *old(self)),
+            final(self).out_log() == old(self).out_log(),
+            final(self).phase_spec() == old(self).phase_spec(),
+            final(self).close_spec() == old(self).close_spec(),
+            forall|k: PacketKind| #[trigger] final(self).crypto_end_spec(k) == old(self).crypto_end_spec(k),
+            forall|k: PacketKind| #[trigger] final(self).crypto_held(k) == old(self).crypto_held(k),
+            forall|k: PacketKind| #[trigger] final(self).crypto_contiguous_spec(k) == old(self).crypto_contiguous_spec(k),
+            forall|k: PacketKind| #[trigger] final(self).crypto_base_spec(k) == old(self).crypto_base_spec(k),
+            forall|k: PacketKind, p: nat| #[trigger] final(self).crypto_received(k, p) == old(self).crypto_received(k, p),
+            forall|k: PacketKind| #[trigger] final(self).live(k) == old(self).live(k),
+            final(self).peer_tp_known_spec() == old(self).peer_tp_known_spec(),
+    {
+        proof { reveal(parts::wf_parts); }
+        proof {
+            reveal(crate::crx::crx_ok);
+        }
+        let ghost c0 = *self;
+        if self.crx_i.has_td() {
+            self.crx_i.free_some_b(Tracked(bud))
+        } else if self.crx_h.has_td() {
+            self.crx_h.free_some_b(Tracked(bud))
+        } else if self.crx_1.has_td() {
+            self.crx_1.free_some_b(Tracked(bud))
+        } else {
+            self.free_send_td_b(Tracked(bud));
+            proof {
+                Connection::lemma_td_frame(c0, *self);
+            }
+        }
+        proof {
+            lemma_backlog3(old(self).crx_i, old(self).crx_h, old(self).crx_1);
+            lemma_backlog3(self.crx_i, self.crx_h, self.crx_1);
+        }
+    }
+
+    pub(super) fn free_send_td_b(&mut self, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(self).settled(),
+            old(bud).n() >= B_PUMP,
+        ensures
+            final(self).wf(),
+            final(self).settled(),
+            *final(self) == (Connection { ctx_i: final(self).ctx_i, ctx_h: final(self).ctx_h, dead: final(self).dead, ..*old(self) }),
+            final(self).ctx_i.flight_spec() == old(self).ctx_i.flight_spec(),
+            final(self).ctx_h.flight_spec() == old(self).ctx_h.flight_spec(),
+            final(self).rx_measure() <= old(self).rx_measure(),
+            old(self).td_pending() && old(self).crypto_td_total() == 0 ==> final(self).rx_measure() < old(
+                self,
+            ).rx_measure(),
+            old(bud).n() - final(bud).n() <= B_PUMP,
+    {
+        proof { reveal(parts::wf_parts); }
+        if self.ctx_i.has_td() {
+            self.reap_ctx_i_b(Tracked(bud))
+        } else if self.ctx_h.has_td() {
+            self.reap_ctx_h_b(Tracked(bud))
+        } else {
+            self.reap_dead_b(Tracked(bud))
+        }
+    }
+
+    #[verifier::spinoff_prover]
+    pub(super) fn reap_ctx_i_b(&mut self, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(self).settled(),
+            old(self).ctx_i.td_nodes() > 0,
+            old(bud).n() >= B_PUMP,
+        ensures
+            final(self).wf(),
+            final(self).settled(),
+            *final(self) == (Connection { ctx_i: final(self).ctx_i, ctx_h: final(self).ctx_h, dead: final(self).dead, ..*old(self) }),
+            final(self).ctx_i.flight_spec() == old(self).ctx_i.flight_spec(),
+            final(self).ctx_h.flight_spec() == old(self).ctx_h.flight_spec(),
+            final(self).rx_measure() <= old(self).rx_measure(),
+            old(self).td_pending() && old(self).crypto_td_total() == 0 ==> final(self).rx_measure() < old(
+                self,
+            ).rx_measure(),
+            old(bud).n() - final(bud).n() <= B_PUMP,
+    {
+        proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
+        proof {
+            assert(crate::avl::c_pop() * 127 + 2 <= B_PUMP);
+        }
+        let ghost c0 = *self;
+        self.ctx_i.reap_b(B_PUMP, Tracked(bud));
+        proof {
+            self.ctx_i.lemma_same_but_td(c0.ctx_i);
+            Connection::lemma_ctx_frame(c0, *self);
+            Connection::lemma_ctx_measure(c0, *self);
+        }
+    }
+
+    #[verifier::spinoff_prover]
+    pub(super) fn reap_ctx_h_b(&mut self, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(self).settled(),
+            old(self).ctx_h.td_nodes() > 0,
+            old(bud).n() >= B_PUMP,
+        ensures
+            final(self).wf(),
+            final(self).settled(),
+            *final(self) == (Connection { ctx_i: final(self).ctx_i, ctx_h: final(self).ctx_h, dead: final(self).dead, ..*old(self) }),
+            final(self).ctx_i.flight_spec() == old(self).ctx_i.flight_spec(),
+            final(self).ctx_h.flight_spec() == old(self).ctx_h.flight_spec(),
+            final(self).rx_measure() <= old(self).rx_measure(),
+            old(self).td_pending() && old(self).crypto_td_total() == 0 ==> final(self).rx_measure() < old(
+                self,
+            ).rx_measure(),
+            old(bud).n() - final(bud).n() <= B_PUMP,
+    {
+        proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
+        proof {
+            assert(crate::avl::c_pop() * 127 + 2 <= B_PUMP);
+        }
+        let ghost c0 = *self;
+        self.ctx_h.reap_b(B_PUMP, Tracked(bud));
+        proof {
+            self.ctx_h.lemma_same_but_td(c0.ctx_h);
+            Connection::lemma_ctx_frame(c0, *self);
+            Connection::lemma_ctx_measure(c0, *self);
+        }
+    }
+
+    pub(super) fn reap_dead_b(&mut self, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(self).settled(),
+            old(self).ctx_i.td_nodes() == 0,
+            old(self).ctx_h.td_nodes() == 0,
+            old(bud).n() >= B_PUMP,
+        ensures
+            final(self).wf(),
+            final(self).settled(),
+            *final(self) == (Connection { ctx_i: final(self).ctx_i, ctx_h: final(self).ctx_h, dead: final(self).dead, ..*old(self) }),
+            final(self).ctx_i.flight_spec() == old(self).ctx_i.flight_spec(),
+            final(self).ctx_h.flight_spec() == old(self).ctx_h.flight_spec(),
+            final(self).rx_measure() <= old(self).rx_measure(),
+            old(self).td_pending() && old(self).crypto_td_total() == 0 ==> final(self).rx_measure() < old(
+                self,
+            ).rx_measure(),
+            old(bud).n() - final(bud).n() <= B_PUMP,
+    {
+        let empty = match &self.dead {
+            Some(d) => d.is_empty(),
+            None => false,
+        };
+        if empty {
+            self.drop_dead_b(Tracked(bud))
+        } else {
+            self.step_dead_b(Tracked(bud))
+        }
+    }
+
+    #[verifier::spinoff_prover]
+    pub(super) fn drop_dead_b(&mut self, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(self).settled(),
+            old(self).dead matches Some(d) && d.len_spec() == 0,
+            old(bud).n() >= B_PUMP,
+        ensures
+            final(self).wf(),
+            final(self).settled(),
+            *final(self) == (Connection { ctx_i: final(self).ctx_i, ctx_h: final(self).ctx_h, dead: final(self).dead, ..*old(self) }),
+            final(self).ctx_i.flight_spec() == old(self).ctx_i.flight_spec(),
+            final(self).ctx_h.flight_spec() == old(self).ctx_h.flight_spec(),
+            final(self).rx_measure() <= old(self).rx_measure(),
+            old(self).td_pending() && old(self).crypto_td_total() == 0 ==> final(self).rx_measure() < old(
+                self,
+            ).rx_measure(),
+            old(bud).n() - final(bud).n() <= B_PUMP,
+    {
+        proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
+        let ghost c0 = *self;
+        proof {
+            self.dead->0.lemma_measure();
+        }
+        // The emptied entry vector's free (`c_dfree() == 1`).
+        tick(Tracked(bud), 1);
+        self.dead = None;
+        proof {
+            Connection::lemma_ctx_frame(c0, *self);
+            Connection::lemma_ctx_measure(c0, *self);
+        }
+    }
+
+    #[verifier::spinoff_prover]
+    pub(super) fn step_dead_b(&mut self, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(self).settled(),
+            old(self).ctx_i.td_nodes() == 0,
+            old(self).ctx_h.td_nodes() == 0,
+            !(old(self).dead matches Some(d) && d.len_spec() == 0),
+            old(bud).n() >= B_PUMP,
+        ensures
+            final(self).wf(),
+            final(self).settled(),
+            *final(self) == (Connection { ctx_i: final(self).ctx_i, ctx_h: final(self).ctx_h, dead: final(self).dead, ..*old(self) }),
+            final(self).ctx_i.flight_spec() == old(self).ctx_i.flight_spec(),
+            final(self).ctx_h.flight_spec() == old(self).ctx_h.flight_spec(),
+            final(self).rx_measure() <= old(self).rx_measure(),
+            old(self).td_pending() && old(self).crypto_td_total() == 0 ==> final(self).rx_measure() < old(
+                self,
+            ).rx_measure(),
+            old(bud).n() - final(bud).n() <= B_PUMP,
+    {
+        proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
+        proof {
+            assert(C_DSTEP == c_dstep()) by (compute_only);
+            assert(crate::avl::c_pop() * 127 + 2 + c_dstep() <= B_PUMP);
+        }
+        let ghost c0 = *self;
+        if let Some(d) = &mut self.dead {
+            // The reaping within `B_PUMP - C_DSTEP` and the step's frees (`DeadStreams::reap`'s cost).
+            d.reap_b(B_PUMP - C_DSTEP, Tracked(bud));
+        }
+        proof {
+            Connection::lemma_ctx_frame(c0, *self);
+            Connection::lemma_ctx_measure(c0, *self);
+        }
+    }
+
+    /// `on_handshake_complete_body` on the Budget API.
+    //= https://www.rfc-editor.org/rfc/rfc9001#section-8.1
+    //# When using ALPN, endpoints MUST immediately close a connection (see
+    //# Section 10.2 of [QUIC-TRANSPORT]) with a no_application_protocol TLS
+    //# alert (QUIC error code 0x0178; see Section 4.8) if an application
+    //# protocol is not negotiated.
+    #[verifier::spinoff_prover]
+    pub(super) fn on_handshake_complete_body_b(&mut self, alpn: &[u8], now: u64, rand: &[u8; RAND_LEN], Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(self).settled(),
+            old(bud).n() >= (if !old(self).live(PacketKind::OneRtt) {
+                2 * (crate::avl::c_join2() * 127 + 1 + c_sfree())
+            } else {
+                0
+            }),
+        ensures
+            final(self).rx_measure() <= old(self).rx_measure(),
+            // §8.1: an open, not yet complete connection whose ALPN is not `h3` closes with 0x0178.
+            old(self).phase_spec() is Open && !old(self).live(PacketKind::OneRtt) && alpn@ != seq![0x68u8, 0x33u8]
+                ==> final(self).phase_spec() is Closing
+                && final(self).close_spec() == Some((false, (CRYPTO_ERROR_BASE + 0x78) as u64, Seq::<u8>::empty())),
+            final(self).wf(),
+            final(self).settled(),
+            final(self).out_log() == old(self).out_log(),
+            final(self).crypto_kept(*old(self)),
+            final(self).crypto_end_spec(PacketKind::Initial) == old(self).crypto_end_spec(PacketKind::Initial),
+            final(self).phase_spec() is Open ==> old(self).phase_spec() is Open,
+            drained_kept(*final(self), *old(self)),
+            final(self).phase_spec() is Open ==> final(self).live(PacketKind::OneRtt),
+            final(self).live(PacketKind::OneRtt) ==> crypto_drained(*final(self), PacketKind::Initial)
+                && crypto_drained(*final(self), PacketKind::Handshake),
+            // Initial's and Handshake's retires, only in the call that completes. Excluded: `discard`'s own (above),
+            // `issue_cids` and a close (`close_internal`): the cost sweep's other sites (9b4).
+            old(bud).n() - final(bud).n() <= (if !old(self).live(PacketKind::OneRtt) && final(self).live(PacketKind::OneRtt) {
+                2 * (crate::avl::c_join2() * 127 + 1 + c_sfree())
+            } else {
+                0
+            }),
+    {
+        proof { reveal(parts::wf_parts); }
+        if now > self.now {
+            self.now = now;
+        }
+        self.chal_used = 0;
+        if !matches!(self.lc.phase(), Phase::Open) || self.complete {
+            proof {
+                reveal(crate::crx::crx_ok);
+            }
+            return;
+        }
+        // ALPN first: §8.1's close is owed whatever else is wrong.
+        if let Err(c) = check_alpn(alpn) {
+            self.close_internal(c);
+            return;
+        }
+        // `streams.is_none()` is unreachable (`on_peer_params` sets both); `wf`'s `complete` clause
+        // needs it, and it costs less than one more conjunct.
+        if self.peer_tp.is_none() || self.streams.is_none() {
+            self.close_internal(INTERNAL_ERROR);
+            return;
+        }
+        let ghost sm = *self;
+        self.complete_open_b(rand, Tracked(bud));
+        proof {
+            reveal(crate::crx::crx_ok);
+            assert forall|k: PacketKind| #[trigger] crypto_drained(*old(self), k) implies crypto_drained(*self, k) by {
+                assert(crypto_drained(sm, k));
+            }
+        }
+    }
+
+    #[verifier::spinoff_prover]
+    pub(super) fn complete_open_b(&mut self, rand: &[u8; RAND_LEN], Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(self).settled(),
+            old(self).phase_spec() is Open,
+            !old(self).live(PacketKind::OneRtt),
+            old(self).peer_tp is Some,
+            old(self).streams is Some,
+            old(bud).n() >= 2 * (crate::avl::c_join2() * 127 + 1 + c_sfree()),
+        ensures
+            final(self).rx_measure() <= old(self).rx_measure(),
+            final(self).wf(),
+            final(self).settled(),
+            final(self).out_log() == old(self).out_log(),
+            final(self).crypto_kept(*old(self)),
+            final(self).crypto_end_spec(PacketKind::Initial) == old(self).crypto_end_spec(PacketKind::Initial),
+            final(self).phase_spec() == old(self).phase_spec(),
+            drained_kept(*final(self), *old(self)),
+            final(self).live(PacketKind::OneRtt),
+            crypto_drained(*final(self), PacketKind::Initial) && crypto_drained(*final(self), PacketKind::Handshake),
+            old(bud).n() - final(bud).n() <= 2 * (crate::avl::c_join2() * 127 + 1 + c_sfree()),
+    {
+        proof { reveal(parts::wf_parts); }
+        let ghost s0 = *self;
+        self.discard_b(PacketKind::Initial, Tracked(bud));
+        let ghost s1 = *self;
+        self.discard_b(PacketKind::Handshake, Tracked(bud));
+        let ghost s2 = *self;
+        proof {
+            reveal(crate::crx::crx_ok);
+        }
+        self.complete = true;
+        self.hs_done = HsDone::Pending;
+        self.spin = rand[128] & 1 == 1;
+        self.issue_cids(rand);
+        proof {
+            reveal(crate::crx::crx_ok);
+            assert forall|k: PacketKind| #[trigger] crypto_drained(*old(self), k) implies crypto_drained(*self, k) by {
+                assert(crypto_drained(s0, k));
+                assert(crypto_drained(s1, k));
+                assert(crypto_drained(s2, k));
+            }
+        }
+    }
+}
+
+// ---- The budget forms (FD-7 lane conn, T17-template): twins of the cost carriers above.
+impl Connection {
+    /// Level `level`'s CRYPTO send queue capacity (0 for 1-RTT, which has none).
+    pub closed spec fn crypto_cap_spec(&self, level: PacketKind) -> nat {
+        match level {
+            PacketKind::Initial => self.ctx_i.cap_spec(),
+            PacketKind::Handshake => self.ctx_h.cap_spec(),
+            PacketKind::OneRtt => 0,
+        }
+    }
+
+    /// A level's CRYPTO send queue capacity is at most `CRYPTO_SEND_CAP` (`wf_parts`'s `ctxs_done` keeps both
+    /// contexts' at it).
+    pub proof fn lemma_crypto_cap_le(&self, level: PacketKind)
+        requires
+            self.wf(),
+        ensures
+            self.crypto_cap_spec(level) <= crate::send_stream::CRYPTO_SEND_CAP,
+    {
+        reveal(parts::wf_parts);
+        lemma_ctx_both(*self);
+    }
+
+    /// `crypto_write` on the budget: the bytes' copy and the queue's allocation on the first write (`write_b`, R8;
+    /// L-QA-1's entry-twin precedent).
+    pub fn crypto_write_b(&mut self, level: PacketKind, data: &[u8], Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(self).settled(),
+            !(level is OneRtt),
+            old(bud).n() >= (if data@.len() == 0 { 0 } else { 2 * data@.len() + 2 * old(self).crypto_cap_spec(level) + 1 }),
+        ensures
+            Self::crypto_write_ensures(*old(self), *final(self), level, data),
+            old(bud).n() - final(bud).n() <= (if data@.len() == 0 { 0 } else { 2 * data@.len() + 2 * old(self).crypto_cap_spec(level) + 1 }),
+    {
+        self.crypto_write_body_b(level, data, Tracked(bud))
+    }
+
+    #[verifier::spinoff_prover]
+    pub(super) fn crypto_write_body_b(&mut self, level: PacketKind, data: &[u8], Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(self).settled(),
+            !(level is OneRtt),
+            old(bud).n() >= (if data@.len() == 0 { 0 } else { 2 * data@.len() + 2 * old(self).crypto_cap_spec(level) + 1 }),
+        ensures
+            final(self).rx_measure() <= old(self).rx_measure(),
+            final(self).wf(),
+            final(self).settled(),
+            final(self).out_log() == old(self).out_log(),
+            final(self).crypto_kept(*old(self)),
+            final(self).crypto_end_spec(PacketKind::Initial) == old(self).crypto_end_spec(PacketKind::Initial),
+            final(self).phase_spec() == old(self).phase_spec(),
+            drained_kept(*final(self), *old(self)),
+            final(self).crypto_flushed(level),
+            old(bud).n() - final(bud).n() <= (if data@.len() == 0 { 0 } else { 2 * data@.len() + 2 * old(self).crypto_cap_spec(level) + 1 }),
+    {
+        // The queue holds at most `CRYPTO_SEND_CAP` bytes (`SendStream::write`'s requires, checked by `fits`); nothing
+        // proves a bound on the bytes TLS writes per level yet, so a write past it is dropped, as one past `VARINT_MAX`
+        // is (carryover cat-C15-crypto-write).
+        proof { reveal(parts::wf_pieces); reveal(parts::wf_parts); }
+        // An empty write queues nothing: skipped, so it takes no unit (ConnApi's `x_conn(0)`).
+        if matches!(self.lc.phase(), Phase::Open) && data.len() > 0 && data.len() <= MAX_QUEUE {
+            match level {
+                PacketKind::Initial => if self.live_i && self.ctx_i.fits(data.len()) {
+                    let _ = self.ctx_i.write_b(data, false, Tracked(bud));
+                },
+                PacketKind::Handshake => if self.live_h && self.ctx_h.fits(data.len()) {
+                    let _ = self.ctx_h.write_b(data, false, Tracked(bud));
+                },
+                PacketKind::OneRtt => {},
+            }
+        }
+        // Every write is a flush point: a TLS message goes at the next transmission (D10 (c)).
+        match level {
+            PacketKind::Initial => self.ctx_i.flush(),
+            PacketKind::Handshake => self.ctx_h.flush(),
+            PacketKind::OneRtt => {},
+        }
+        proof {
+            // Writes only reach a live space's context; a flush keeps the state and the sets.
+            lemma_ctx_both(*old(self));
+            lemma_ctx_both(*self);
         }
     }
 }

@@ -1020,4 +1020,105 @@ impl Connection {
     }
 }
 
+// ---- The budget forms (FD-7 lane conn, T17-template): twins of the cost carriers above.
+impl Connection {
+    #[verifier::spinoff_prover]
+    pub(super) fn build_space_packet_b(
+        &mut self,
+        k: PacketKind,
+        room: usize,
+        can_pad: bool,
+        now: u64,
+        Tracked(bud): Tracked<&mut Budget>,
+    ) -> (r: Option<(OutPacket, bool, bool)>)
+        requires
+            old(self).wf(),
+            old(self).phase_spec() is Open,
+            old(self).live(k),
+            old(self).polled@.len() == 0,
+            old(self).sent(k).next_pn_spec() < PN_MAX,
+            room <= MAX_DATAGRAM,
+            old(self).settled(),
+            old(bud).n() >= c_tx_pkt(k),
+        ensures
+            final(self).settled(),
+            final(self).wf(),
+            final(self).out_log() == old(self).out_log(),
+            r is None ==> final(self).polled@.len() == 0,
+            r is None && final(self).phase_spec() is Open ==> final(self).tx_kept(*old(self)),
+            r is None ==> final(self).now == old(self).now,
+            final(self).tx_timers(*old(self), now),
+            !(k is OneRtt) ==> final(self).polled == old(self).polled,
+            r is None && final(self).phase_spec() is Open && old(self).recv(k).has_new_spec() && old(self).recv(k).full_ack_fits(
+                now,
+                old(self).local_tp.ack_delay_exponent,
+                room as int,
+            ) ==> !ack_is_due(
+                old(self).recv(k),
+                spec_ms_to_us(old(self).local_tp.max_ack_delay),
+                now,
+            ),
+            r matches Some((p, eliciting, _)) ==> {
+                &&& old(self).packet_ok(p@, k, room as nat)
+                &&& polled_in_packet(final(self).polled@, p@)
+                &&& k is Initial && eliciting ==> can_pad
+                &&& eliciting == exists|i: int|
+                    0 <= i < p@.frames.len() && ack_eliciting(spec_frame_type(#[trigger] p@.frames[i]))
+                &&& eliciting ==> recorded(old(self).sent(k).inflight_spec(), final(self).sent(k).inflight_spec(), p@)
+                &&& !eliciting ==> final(self).sent(k).inflight_spec() == old(self).sent(k).inflight_spec()
+                &&& final(self).sent(k).next_pn_spec() == p@.pn + 1
+                &&& final(self).paths == old(self).paths
+                &&& final(self).ids == old(self).ids
+                &&& final(self).lc == old(self).lc
+                &&& final(self).complete == old(self).complete
+                &&& final(self).live_i == old(self).live_i
+                &&& final(self).live_h == old(self).live_h
+                &&& forall|j: PacketKind| j != k ==> #[trigger] final(self).sent(j).next_pn_spec()
+                    == old(self).sent(j).next_pn_spec()
+                &&& forall|j: PacketKind| #[trigger] final(self).sent(j).largest_acked_spec()
+                    == old(self).sent(j).largest_acked_spec()
+                &&& forall|j: PacketKind| #[trigger] final(self).recv(j).seen() == old(self).recv(j).seen()
+            },
+            old(bud).n() - final(bud).n() <= c_tx_pkt(k),
+    {
+        let ghost s0 = *self;
+        let (p, eliciting, ack_only) = match self.collect_frames_b(k, room, can_pad, now, Tracked(bud)) {
+            Some(x) => x,
+            None => {
+                proof {
+                    if self.phase_spec() is Open {
+                        self.lemma_tx_kept_timers(s0, now);
+                    } else {
+                        self.lemma_tx_closed(s0, now);
+                    }
+                }
+                return None;
+            },
+        };
+        proof {
+            self.lemma_tx_kept_timers(s0, now);
+            assert(self.recv(k) == s0.recv(k));
+            assert(self.sent(k) == s0.sent(k));
+            assert(self.inflight_total() == s0.inflight_total());
+        }
+        let ghost s1 = *self;
+        self.commit_space_packet(k, &p, eliciting, ack_only, now);
+        proof {
+            self.lemma_tx_trans(s1, s0, now);
+            self.lemma_sent_kept(s1, k);
+            assert(self.seen_kept(s0));
+            self.lemma_seen_kept(s0);
+            assert(s1.sent_i == s0.sent_i && s1.sent_h == s0.sent_h && s1.sent_1 == s0.sent_1);
+            assert forall|j: PacketKind| #[trigger] s1.sent(j) == s0.sent(j) by {
+                match j {
+                    PacketKind::Initial => {},
+                    PacketKind::Handshake => {},
+                    PacketKind::OneRtt => {},
+                }
+            }
+        }
+        Some((p, eliciting, ack_only))
+    }
+}
+
 } // verus!

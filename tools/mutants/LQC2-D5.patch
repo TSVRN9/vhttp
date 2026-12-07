@@ -1,0 +1,11 @@
+diff --git a/crates/quic/src/conn/tls.rs b/crates/quic/src/conn/tls.rs
+--- a/crates/quic/src/conn/tls.rs
++++ b/crates/quic/src/conn/tls.rs
+@@ -1750,7 +1750,6 @@
+         }
+         // ALPN first: §8.1's close is owed whatever else is wrong.
+         if let Err(c) = check_alpn(alpn) {
+-            self.close_internal(c);
+             return;
+         }
+         // `streams.is_none()` is unreachable (`on_peer_params` sets both); `wf`'s `complete` clause

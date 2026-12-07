@@ -1,0 +1,11 @@
+diff --git a/crates/quic/src/conn/rx_frames.rs b/crates/quic/src/conn/rx_frames.rs
+--- a/crates/quic/src/conn/rx_frames.rs
++++ b/crates/quic/src/conn/rx_frames.rs
+@@ -600,7 +600,6 @@
+         let pto = self.pto();
+         let r = self.store_crypto_b(k, offset, data, Tracked(bud));
+         if let Err(c) = r {
+-            self.close_crypto_err(c, now, pto);
+             return Err(c);
+         }
+         Ok(())
