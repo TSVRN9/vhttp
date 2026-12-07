@@ -56,4 +56,5 @@ C13, compounded by masking (the class of `docs/rca/2026-12-07-ct-binary-red-acro
   - With the fix they match expected.txt.
   - Replaying the new rule over the shipped dumps (crypto, wire, h3, quic, tls, quictls), every manifest, parser,
     selftest and cost root has exactly one candidate.
-  - The real `scripts/ct-check.sh` passes the parsers selftest block (F-CTA-report.md).
+  - The real `scripts/ct-check.sh` on f06c034 runs to the end with exit 0: `selftest parsers 39/39`, `fixtures 64/64`,
+    `e9 real tree 6142 roots ok`, `glue ok (15 roots: tls, quictls, quic)`, `dumps 56/56`.
