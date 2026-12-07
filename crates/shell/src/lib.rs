@@ -2,6 +2,11 @@
 //! Task 19); `io` the `Io` boundary the adapter implements, `handler` the request handler, `units` the units `turn`
 //! dispatches, `server` the requires-free `Server` the adapter holds with its `turn` and `run` (Tasks 22, 23), and
 //! `compose` the composition lemmas `turn`'s proof rests on, with `cost` T7's and T8's sums (SC-4, Task 23).
+// The `ct::` tool attributes (labels read by ctmir; the RSA key checks of `load`) are in every build. Verus and the
+// shipped config (.cargo/shipped.toml) enable `register_tool` themselves (both set `verus_keep_ghost`); a plain build
+// enables it here.
+#![cfg_attr(not(verus_keep_ghost), feature(register_tool))]
+#![register_tool(ct)]
 pub mod backlog;
 pub mod compose;
 pub mod cost;

@@ -1,0 +1,270 @@
+//! Products and powers in a fixed width w with an overflow bit, for the Pratt check's q - 1 = prod r^e
+//! (`pratt::prod_eq`): every value is w octets, and the bit records that the exact result reached 256^w, after which
+//! the octets are not it. Constant time in the octets and the exponent (carryover sc-load-ct): the work depends only on
+//! the lengths, and an exponent is read bit by bit over all 16 bits, each step masked.
+use crate::load::big::*;
+#[allow(unused_imports)]
+use crypto::bytes::*;
+#[cfg(verus_keep_ghost)]  // spec fns and lemmas: erased in a plain build
+use crypto::p256_group::nt::*;
+#[allow(unused_imports)]
+use vstd::arithmetic::mul::*;
+#[allow(unused_imports)]
+use vstd::arithmetic::power::*;
+use vstd::prelude::*;
+
+verus! {
+
+/// `x * y` in `x.len()` octets, and whether it reached 256^w (then the octets are not the product).
+#[ct::secret(x, y)]
+pub fn mul_w(x: &[u8], y: &[u8]) -> (r: (Vec<u8>, bool))
+    requires
+        1 <= x@.len() <= 512,
+        y@.len() <= 512,
+    ensures
+        r.0@.len() == x@.len(),
+        r.1 == (os2ip(x@) * os2ip(y@) >= p256(x@.len())),
+        !r.1 ==> os2ip(r.0@) == os2ip(x@) * os2ip(y@),
+{
+    let w = x.len();
+    let ly = y.len();
+    let m = crate::load::big::mul(x, y);
+    let hi = vstd::slice::slice_subrange(m.as_slice(), 0, ly);
+    let lo = vstd::slice::slice_subrange(m.as_slice(), ly, ly + w);
+    let hz = is_zero(hi);
+    let out = vstd::slice::slice_to_vec(lo);
+    proof {
+        assert(m@ =~= hi@ + lo@);
+        lemma_os2ip_append(hi@, lo@);
+        lemma_os2ip_bound(lo@);
+        lemma_p256(w as nat);
+        let h = os2ip(hi@) as int;
+        let p = p256(w as nat);
+        if h >= 1 {
+            assert(h * p >= p) by (nonlinear_arith)
+                requires
+                    h >= 1,
+                    p > 0,
+            ;
+        } else {
+            assert(h * p == 0);
+        }
+    }
+    (out, !hz)
+}
+
+/// npow(0, e) is 0 or 1.
+proof fn lemma_npow0(e: nat)
+    ensures
+        npow(0, e) <= 1,
+{
+    if e > 0 {
+        assert(npow(0, e) == 0 * npow(0, (e - 1) as nat));
+    }
+}
+
+/// npow(r, a + b) = npow(r, a) npow(r, b).
+pub proof fn lemma_npow_add2(r: nat, a: nat, b: nat)
+    ensures
+        npow(r, a + b) == npow(r, a) * npow(r, b),
+    decreases a,
+{
+    if a > 0 {
+        lemma_npow_add2(r, (a - 1) as nat, b);
+        assert((a + b - 1) as nat == (a - 1) as nat + b);
+        assert(npow(r, a + b) == r * npow(r, (a + b - 1) as nat));
+        assert(npow(r, a) == r * npow(r, (a - 1) as nat));
+        lemma_mul_is_associative(r as int, npow(r, (a - 1) as nat) as int, npow(r, b) as int);
+    } else {
+        lemma_mul_basics(npow(r, b) as int);
+    }
+}
+
+/// r >= 1 gives npow(r, e) >= 1.
+pub proof fn lemma_npow_ge1(r: nat, e: nat)
+    requires
+        r >= 1,
+    ensures
+        npow(r, e) >= 1,
+    decreases e,
+{
+    if e > 0 {
+        lemma_npow_ge1(r, (e - 1) as nat);
+        lemma_mul_increases(npow(r, (e - 1) as nat) as int, r as int);
+        lemma_mul_is_commutative(npow(r, (e - 1) as nat) as int, r as int);
+    }
+}
+
+/// One square-and-multiply step: from A = r^E (or A >= P, flagged) to r^(2E + bit) (or flagged).
+proof fn lemma_pow_step(
+    rv: nat,
+    ee: nat,
+    bit: bool,
+    p: int,
+    ov: bool,
+    o1: bool,
+    o2: bool,
+    accv: int,
+    sqv: int,
+    mv: int,
+)
+    requires
+        p >= 2,
+        ov ==> npow(rv, ee) >= p,
+        !ov ==> accv == npow(rv, ee),
+        o1 == (accv * accv >= p),
+        !o1 ==> sqv == accv * accv,
+        o2 == (sqv * rv >= p),
+        !o2 ==> mv == sqv * rv,
+    ensures
+        ({
+            let e2 = 2 * ee + (if bit { 1nat } else { 0nat });
+            let ov2 = ov || o1 || (bit && o2);
+            let acc2 = if bit { mv } else { sqv };
+            &&& ov2 ==> npow(rv, e2) >= p
+            &&& !ov2 ==> acc2 == npow(rv, e2)
+        }),
+{
+    let a = npow(rv, ee) as int;
+    lemma_npow_add2(rv, ee, ee);
+    assert(ee + ee == 2 * ee);
+    let a2 = npow(rv, 2 * ee) as int;
+    assert(a2 == a * a);
+    assert(npow(rv, 2 * ee + 1) == rv * npow(rv, 2 * ee));
+    if rv == 0 {
+        lemma_npow0(ee);
+        assert(a * a <= 1) by (nonlinear_arith)
+            requires
+                0 <= a <= 1,
+        ;
+        lemma_npow0(2 * ee);
+        lemma_npow0(2 * ee + 1);
+    } else {
+        lemma_npow_ge1(rv, ee);
+        assert(a2 >= a) by (nonlinear_arith)
+            requires
+                a >= 1,
+                a2 == a * a,
+        ;
+        assert(rv * a2 >= a2) by (nonlinear_arith)
+            requires
+                rv >= 1,
+                a2 >= 0,
+        ;
+    }
+    if !ov && !o1 && bit && o2 {
+        assert(sqv == a2);
+        assert(sqv * rv == rv * a2) by (nonlinear_arith)
+            requires
+                sqv == a2,
+        ;
+    }
+    if !ov && !o1 && bit && !o2 {
+        assert(mv == a2 * rv);
+        assert(a2 * rv == rv * a2) by (nonlinear_arith);
+    }
+}
+
+/// `(v >> b)` is twice `(v >> (b + 1))` plus its low bit; nothing is left above bit 15 of a 16-bit value.
+proof fn lemma_shr_step(v: u32, b: u32)
+    requires
+        b < 16,
+    ensures
+        (v >> b) == 2 * (v >> ((b + 1) as u32)) + ((v >> b) & 1),
+{
+    assert((v >> b) == 2 * (v >> ((b + 1) as u32)) + ((v >> b) & 1)) by (bit_vector)
+        requires
+            b < 16,
+    ;
+}
+
+proof fn lemma_shr16(v: u32)
+    requires
+        v < 0x1_0000,
+    ensures
+        (v >> 16u32) == 0,
+{
+    assert((v >> 16u32) == 0) by (bit_vector)
+        requires
+            v < 0x1_0000,
+    ;
+}
+
+/// r^e in `w` octets, and whether it reached 256^w (then the octets are not it): square-and-multiply over all 16
+/// exponent bits, the multiply kept or dropped by a mask.
+#[ct::secret(r, e)] #[ct::public(w)]
+pub fn pow_w(r: &[u8], e: u16, w: usize) -> (o: (Vec<u8>, bool))
+    requires
+        1 <= w <= 512,
+        r@.len() <= 512,
+    ensures
+        o.0@.len() == w,
+        o.1 ==> npow(os2ip(r@), e as nat) >= p256(w as nat),
+        !o.1 ==> os2ip(o.0@) == npow(os2ip(r@), e as nat),
+{
+    let ghost rv = os2ip(r@);
+    let ghost p = p256(w as nat);
+    let one: [u8; 1] = [1];
+    proof {
+        assert(one@ =~= seq![1u8]);
+        lemma_os2ip_small(1);
+        lemma_p256(0);
+        lemma_p256(1);
+        if w > 1 {
+            lemma_pow_increases(256, 1, w as nat);
+        }
+        assert(p >= 256);
+    }
+    let mut acc = pad(&one, w);
+    let mut ov = false;
+    let ev: u32 = e as u32;
+    let mut b: u32 = 16;
+    proof {
+        lemma_shr16(ev);
+        assert(npow(rv, 0) == 1);
+    }
+    while b > 0
+        invariant
+            1 <= w <= 512,
+            r@.len() <= 512,
+            rv == os2ip(r@),
+            p == p256(w as nat),
+            p >= 256,
+            ev == e as u32,
+            b <= 16,
+            acc@.len() == w,
+            ov ==> npow(rv, (ev >> b) as nat) >= p,
+            !ov ==> os2ip(acc@) == npow(rv, (ev >> b) as nat),
+        decreases b,
+    {
+        b = b - 1;
+        let (sq, o1) = mul_w(acc.as_slice(), acc.as_slice());
+        let (m, o2) = mul_w(sq.as_slice(), r);
+        let bit = ((ev >> b) & 1) == 1;
+        proof {
+            lemma_shr_step(ev, b);
+            assert(((ev >> b) & 1) <= 1) by (bit_vector);
+            lemma_pow_step(
+                rv,
+                (ev >> ((b + 1) as u32)) as nat,
+                bit,
+                p,
+                ov,
+                o1,
+                o2,
+                os2ip(acc@) as int,
+                os2ip(sq@) as int,
+                os2ip(m@) as int,
+            );
+            assert((ev >> b) as nat == 2 * ((ev >> ((b + 1) as u32)) as nat) + (if bit { 1nat } else { 0nat }));
+        }
+        acc = sel(bit, m.as_slice(), sq.as_slice());
+        ov = ov | o1 | (bit & o2);
+    }
+    proof {
+        assert((ev >> 0u32) == ev) by (bit_vector);
+    }
+    (acc, ov)
+}
+
+} // verus!
