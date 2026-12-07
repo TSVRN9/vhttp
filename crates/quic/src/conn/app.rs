@@ -3,6 +3,8 @@
 use super::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::api::conn::{allowed_stream_write_err, stream_writable, stream_write_len};
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::conn_step::{frame_stream_reset, frame_stream_stop_sending, frame_stream_write};
 
 verus! {
 
@@ -127,6 +129,8 @@ impl Connection {
             old(self).settled(),
             code <= VARINT_MAX,
         ensures
+            // The frame (G2): every field ConnApi's frame names is unchanged.
+            frame_stream_stop_sending(old(self).view_spec(), final(self).view_spec()),
             Self::stream_stop_sending_ensures(*old(self), *final(self), id, code),
     {
         self.stream_stop_sending_body(id, code)
@@ -139,6 +143,8 @@ impl Connection {
             old(self).settled(),
             code <= VARINT_MAX,
         ensures
+            // The frame (G2): no other field moves.
+            *final(self) == (Connection { streams: final(self).streams, ..*old(self) }),
             final(self).wf(),
             final(self).settled(),
             final(self).out_log() == old(self).out_log(),
@@ -251,6 +257,8 @@ impl Connection {
             old(self).settled(),
             old(bud).n() >= 2 * data@.len() + 2 * old(self).write_cap_spec(id) + 1 + c_wmap(),
         ensures
+            // The frame (G2): every field ConnApi's frame names is unchanged.
+            frame_stream_write(old(self).view_spec(), final(self).view_spec()),
             Self::stream_write_ensures(*old(self), *final(self), id, data, fin, r),
             // RFC 9000 §4.5, §19.11 (api/conn.rs `allowed_stream_write_err`): a refusal only without streams or for a
             // stream that takes no write of the bytes the room allows (`Streams::write_ensures`' `Ok <==>`).
@@ -360,6 +368,8 @@ impl Connection {
             code <= VARINT_MAX,
             old(bud).n() >= c_sfree() + c_find() + 3 * c_swap(),
         ensures
+            // The frame (G2): every field ConnApi's frame names is unchanged.
+            frame_stream_reset(old(self).view_spec(), final(self).view_spec()),
             Self::stream_reset_ensures(*old(self), *final(self), id, code),
             old(bud).n() - final(bud).n() <= c_sfree() + c_find() + 3 * c_swap(),
     {
@@ -374,6 +384,8 @@ impl Connection {
             code <= VARINT_MAX,
             old(bud).n() >= c_sfree() + c_find() + 3 * c_swap(),
         ensures
+            // The frame (G2): no other field moves.
+            *final(self) == (Connection { streams: final(self).streams, ..*old(self) }),
             final(self).wf(),
             final(self).settled(),
             final(self).out_log() == old(self).out_log(),

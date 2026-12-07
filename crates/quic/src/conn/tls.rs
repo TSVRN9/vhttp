@@ -2,6 +2,11 @@
 
 use super::*;
 
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use crate::api::conn::frame_crypto_drop;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::conn_step::{frame_crypto_read, frame_crypto_write};
+
 verus! {
 
 broadcast use crate::crx::lemma_crx_ok_closed;
@@ -1148,6 +1153,8 @@ impl Connection {
             old(out).cap() >= crypto_read_len(*old(self), level, max),
             old(bud).n() >= 18 * crypto_read_len(*old(self), level, max) + 5608,
         ensures
+            // The frame (G2): every field ConnApi's frame names is unchanged.
+            frame_crypto_read(old(self).view_spec(), final(self).view_spec()),
             Self::crypto_read_ensures_b(*old(self), *final(self), level, max, *old(out), *final(out)),
             old(bud).n() - final(bud).n() <= 18 * crypto_read_len(*old(self), level, max) + 5608,
     {
@@ -1249,6 +1256,8 @@ impl Connection {
             !(old(self).phase_spec() is Open),
             old(bud).n() >= 3 * (crate::avl::c_join2() * 127 + 1),
         ensures
+            // The frame (G2): every field ConnApi's frame names is unchanged.
+            frame_crypto_drop(old(self).view_spec(), final(self).view_spec()),
             final(self).rx_measure() <= old(self).rx_measure(),
             final(self).wf(),
             final(self).settled(),
@@ -1300,6 +1309,8 @@ impl Connection {
             old(out).cap() >= crypto_read_len(*old(self), level, max),
             old(bud).n() >= 18 * crypto_read_len(*old(self), level, max) + 5608,
         ensures
+            // The frame (G2): no other field moves.
+            *final(self) == (Connection { crx_i: final(self).crx_i, crx_h: final(self).crx_h, crx_1: final(self).crx_1, ..*old(self) }),
             final(self).rx_measure() <= old(self).rx_measure(),
             final(self).wf(),
             final(self).settled(),
@@ -1352,6 +1363,8 @@ impl Connection {
             old(out).cap() >= crypto_read_len(*old(self), level, max),
             old(bud).n() >= 18 * crypto_read_len(*old(self), level, max) + 5608,
         ensures
+            // The frame (G2): no other field moves.
+            *final(self) == (Connection { crx_i: final(self).crx_i, crx_h: final(self).crx_h, crx_1: final(self).crx_1, ..*old(self) }),
             final(self).wf(),
             final(self).pend == old(self).pend,
             final(out).wf(),
@@ -1848,6 +1861,8 @@ impl Connection {
             !(level is OneRtt),
             old(bud).n() >= (if data@.len() == 0 { 0 } else { 2 * data@.len() + 2 * old(self).crypto_cap_spec(level) + 1 }),
         ensures
+            // The frame (G2): every field ConnApi's frame names is unchanged.
+            frame_crypto_write(old(self).view_spec(), final(self).view_spec()),
             Self::crypto_write_ensures(*old(self), *final(self), level, data),
             old(bud).n() - final(bud).n() <= (if data@.len() == 0 { 0 } else { 2 * data@.len() + 2 * old(self).crypto_cap_spec(level) + 1 }),
     {
@@ -1862,6 +1877,8 @@ impl Connection {
             !(level is OneRtt),
             old(bud).n() >= (if data@.len() == 0 { 0 } else { 2 * data@.len() + 2 * old(self).crypto_cap_spec(level) + 1 }),
         ensures
+            // The frame (G2): no other field moves.
+            *final(self) == (Connection { ctx_i: final(self).ctx_i, ctx_h: final(self).ctx_h, ..*old(self) }),
             final(self).rx_measure() <= old(self).rx_measure(),
             final(self).wf(),
             final(self).settled(),
