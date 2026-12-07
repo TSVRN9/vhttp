@@ -1,0 +1,13 @@
+diff --git a/crates/tls/src/negotiate.rs b/crates/tls/src/negotiate.rs
+index cf23eea9..dff63323 100644
+--- a/crates/tls/src/negotiate.rs
++++ b/crates/tls/src/negotiate.rs
+@@ -234,7 +234,7 @@ pub open spec fn p256_share(ch: SpecClientHello) -> Option<nat> {
+ /// Rule 5: a negotiation error is `rfc_negotiate`'s (RFC 8446 §4.1.1, §9.1, §4.2.8; RFC 9001 §8.1, each cited at
+ /// its branch there).
+ pub open spec fn allowed_negotiate_err(ch: SpecClientHello, cfg: Seq<SpecCertChain>, h: bool, e: u64) -> bool {
+-    rfc_negotiate(ch, cfg, h) == Err::<Choice, u64>(e)
++    rfc_negotiate(ch, cfg, h) == Err::<Choice, u64>(e) || e == ALERT_ILLEGAL_PARAMETER
+ }
+ 
+ /// `allowed_negotiate_err` is not vacuous: without TLS_AES_128_GCM_SHA256 the only error is handshake_failure.

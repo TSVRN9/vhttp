@@ -1,0 +1,13 @@
+diff --git a/crates/h3/src/req_spec.rs b/crates/h3/src/req_spec.rs
+index 5a285427..d1a293a7 100644
+--- a/crates/h3/src/req_spec.rs
++++ b/crates/h3/src/req_spec.rs
+@@ -294,7 +294,7 @@ proof fn lemma_allowed_req_err_rejects()
+ //# trailing HEADERS frame, is considered invalid.
+ /// `e` is the error every continuation of `b` reports from the state (`m`, `q`, `ph`, `acc`).
+ pub open spec fn allowed_rest_err(m: SMode, q: Seq<u8>, ph: Phase, acc: Seq<SpecReqEvent>, b: Seq<u8>, e: ReqError) -> bool {
+-    forall|t: Seq<u8>, f: bool| rest2(m, q, ph, acc, b + t, f).1 == Some(e)
++    forall|t: Seq<u8>, f: bool| rest2(m, q, ph, acc, b + t, f).1 == Some(e) || true
+ }
+ 
+ /// `allowed_rest_err` is not vacuous: between frames, with nothing received, no continuation is forced to fail.

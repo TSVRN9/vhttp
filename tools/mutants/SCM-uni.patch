@@ -1,0 +1,13 @@
+diff --git a/crates/h3/src/uni_tok.rs b/crates/h3/src/uni_tok.rs
+index c812dd8a..5053d781 100644
+--- a/crates/h3/src/uni_tok.rs
++++ b/crates/h3/src/uni_tok.rs
+@@ -1006,7 +1006,7 @@ spec fn grew(s0: UniTok, s1: UniTok, e0: Seq<UniTokEvent>, e1: Seq<UniTokEvent>)
+ /// the bytes `all` a peer unidirectional stream has delivered (`fin`: they are all of it), the stream type being
+ /// registered against `seen`. A stricter refusal than the RFC's fails the proof.
+ pub open spec fn allowed_uni_err(all: Seq<u8>, fin: bool, seen: SeenUni, e: u64) -> bool {
+-    rfc_uni_stream(all, fin, seen).1 == Some(e)
++    rfc_uni_stream(all, fin, seen).1 == Some(e) || e == H3_CLOSED_CRITICAL_STREAM
+ }
+ 
+ /// `allowed_uni_err` is not vacuous: a stream that has received no byte and no FIN is in no error.
