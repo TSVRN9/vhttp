@@ -55,7 +55,7 @@ stamp=$(printf '%s\n' "$sums" | sha256sum)
 [ "$(cat "$T/ct-binary.stamp" 2>/dev/null || true)" = "$stamp" ] || rm -rf "$T"
 drv=$(ct_driver "$T/driver") || exit 1
 rm -rf "$T/mir" # the dumper never overwrites a dump: a crate cargo recompiles writes a fresh one
-shipped "$drv" "$T/mir" "$shipped_crates" build --release --locked -q -p server --target-dir "$T" \
+shipped "$drv" "$T/mir" "$shipped_crates" build --release --locked -q -p server -p shell -p os --target-dir "$T" \
     || die "the shipped build failed"
 printf '%s\n' "$stamp" > "$T/ct-binary.stamp"
 # rlib_of CRATE: the one rlib the build wrote for workspace crate CRATE (-p server leaves them in deps/; the stamp wipes

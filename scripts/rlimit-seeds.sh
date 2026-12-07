@@ -25,6 +25,7 @@ mkdir -p "$out"
 rm -f "$out"/seed-*.json "$out"/seed-*.err
 cd "$root"
 tdir=$(cargo metadata --no-deps --format-version 1 | python3 -I -c 'import json, sys; print(json.load(sys.stdin)["target_directory"])') || fail "cargo metadata gave no target_directory"
+vf=$("$root/scripts/verus-features.sh" "$crate") || fail "verus-features.sh $crate failed"
 set --
 bad=
 i=0
@@ -32,7 +33,8 @@ while [ "$i" -lt "$n" ]; do
     # cargo does not fingerprint verus args: clean the crate, else a cached build verifies nothing.
     cargo clean -q -p "$crate" --target-dir "$tdir/verus-partial" || fail "cargo clean -p $crate failed"
     # A failing seed still writes its JSON (FAIL rows); rlseeds.py reads every seed before it judges.
-    (cd "crates/$crate" && cargo verus focus -- --rlimit 4 --no-cheating --smt-option smt.random_seed="$i" --output-json --time-expanded) \
+    # shellcheck disable=SC2086 # $vf is a word list
+    (cd "crates/$crate" && cargo verus focus $vf -- --rlimit 4 --no-cheating --smt-option smt.random_seed="$i" --output-json --time-expanded) \
         > "$out/seed-$i.json" 2> "$out/seed-$i.err" || bad="$bad $i"
     set -- "$@" "$out/seed-$i.json"
     i=$((i + 1))

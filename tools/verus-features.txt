@@ -1,0 +1,4 @@
+# crate features: the cargo features every Verus invocation in scripts/ (and E9's Verus-configuration record) passes when
+# that crate is the one verified. Must match what the shipped build enables (crates/shell/Cargo.toml: byteq `root`
+# gates budget::mint), else shipped code goes unverified (docs/rca/2026-12-06-byteq-root-unverified.md).
+byteq root

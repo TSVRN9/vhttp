@@ -90,9 +90,9 @@ cargo clean --release -q -p e9cattr --manifest-path "$fx/e9/Cargo.toml" --target
 shipped "$driver" "$CT_OUT/e9cattr" e9cattr rustc --release --locked -q -p e9cattr --manifest-path "$fx/e9/Cargo.toml" \
     --target-dir "$CT_TARGET_DIR/e9cattr" -- '-Zcrate-attr=cfg_attr(debug_assertions,allow(unused))' || fail "e9cattr: dump build failed"
 [ -f "$CT_OUT/e9cattr/mir-e9cattr.json" ] || fail "e9cattr: no dump"
-# The shipped build: crypto's, the parsers' and E9's real-tree dumps (every workspace crate of -p server) come from it.
+# The shipped build: crypto's, the parsers' and E9's real-tree dumps (every workspace crate of -p server -p shell -p os) come from it.
 zarr=crypto,wire,byteq,h3,quic
-dump shipped "$shipped_crates" -p server
+dump shipped "$shipped_crates" -p server -p shell -p os
 unset zarr
 shp=$CT_OUT/shipped
 rm -rf "${CT_OUT:?}/crypto" "${CT_OUT:?}/parsers"
@@ -257,11 +257,11 @@ echo "ct-check: e9 feature witnesses 10/10"
 # tools/ct-driver/expected-e9.txt, and every verified workspace crate has at least one `ok` root (E9 ran over each dump;
 # server, outside verus! until the cutover, has its lines and its e9-entry line).
 # Its run manifest is tools/ct-driver/e9-crates.txt plus the Verus-configuration record (ctmir::e9_feat; ct-lib.sh `vrun`):
-# every crate directory scripts/rlimit-gate.sh verifies, with no cargo feature flag, as every Verus invocation in
-# scripts/ runs (FD-5's byteq `root` must change both together). Records come only from vrun: the checked-in manifest
+# every crate directory scripts/rlimit-gate.sh verifies, with the cargo features of tools/verus-features.txt, as every Verus
+# invocation in scripts/ passes (scripts/verus-features.sh; FD-5's byteq `root` must change both together). Records come only from vrun: the checked-in manifest
 # holds none.
 grep_hits '^verus-args' "$ct/e9-crates.txt" > /dev/null && fail "tools/ct-driver/e9-crates.txt holds a verus-args line"
-vrun "$driver" "$CT_OUT/vrun" "$CT_TARGET_DIR/vrun" "$(for d in crates/*/; do printf '%s,' "$(basename "$d")"; done)" "" crates/*/
+vrun "$driver" "$CT_OUT/vrun" "$CT_TARGET_DIR/vrun" "$(for d in crates/*/; do printf '%s,' "$(basename "$d")"; done)" @table crates/*/
 cat "$ct/e9-crates.txt" "$CT_OUT/vrun"/*.txt > "$CT_OUT/shipped/e9-run.txt"
 r=$CT_OUT/shipped/e9.txt
 rm -f "$r"

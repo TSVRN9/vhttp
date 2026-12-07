@@ -40,7 +40,9 @@ verus() {
         *) a="--verify-only-module $2 --verify-function $3" ;;
     esac
     # shellcheck disable=SC2086 # $a is a word list
-    (cd "crates/$1" && cargo verus focus -- --rlimit 4 --no-cheating $a --output-json --time-expanded) > "$b.json" 2> "$b.log" || { cat "$b.log" >&2; return 1; }
+    vf=$("$root/scripts/verus-features.sh" "$1") || { echo "quick: verus-features.sh $1 failed" >&2; return 1; }
+    # shellcheck disable=SC2086
+    (cd "crates/$1" && cargo verus focus $vf -- --rlimit 4 --no-cheating $a --output-json --time-expanded) > "$b.json" 2> "$b.log" || { cat "$b.log" >&2; return 1; }
     if [ $# -eq 1 ]; then
         case $1 in quic|quictls|byteq|shell) lim="--max 8000000" ;; *) lim= ;; esac
         # shellcheck disable=SC2086
