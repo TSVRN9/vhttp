@@ -300,6 +300,20 @@ proof fn lemma_desc_pieces_empty()
     reveal(bl_pieces_s);
 }
 
+/// QC6A-R2, R5 (RFC 9002 A.10: one space per `on_timeout` call): one space's loss pass (`on_lost_b`, `loss_time_b` and
+/// a `loss_delay`) and a PTO (`pto_period`, `probe_ok`, `on_pto_fired_b`, a `loss_delay`) cost at most `0x8000`, an
+/// eighth of `x_conn(0)`, which leaves the rest of the call its timers and paths.
+pub proof fn lemma_timeout_room()
+    ensures
+        (c_st_lost() + x_rec(0)) + (c_st_first() + x_rec(0)) + x_rec(0) + 4 * x_rec(0) <= 0x8000,
+        x_conn(0) == 0x4_0000,
+{
+    lemma_rec_cost_values();
+    lemma_conn_cost_values();
+    assert(c_st_lost() == 1408) by (compute);
+    assert(c_st_first() == 22) by (compute);
+}
+
 // =====================================================================================================================
 // The per-space workers: one store and the recovery state, borrowed apart
 // =====================================================================================================================

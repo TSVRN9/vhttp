@@ -86,9 +86,11 @@ pub closed spec fn c_rec_level() -> nat {
     0x1000
 }
 
-/// Per call: the slot search over `MAX_PATHS`, the per-space counters, an RTT update, a NewReno step.
+/// Per call: the slot search over `MAX_PATHS`, the per-space counters, an RTT update, a NewReno step; the largest is
+/// `Recovery::new`'s FIFO (`2 · FIFO_CAP + 2` units). Tightened from `0x1_0000` (QC-6a2, ruling QC6A-R2: a strengthening
+/// of every RecoveryApi cost), so that `on_timeout`'s recovery calls fit `x_conn(0)` (`spaces::lemma_timeout_room`).
 pub closed spec fn c_rec_call() -> nat {
-    0x1_0000
+    0x1000
 }
 
 /// A recovery call of `k` tree operations on a store of at most `N` records: `k · c · (h + 1)` with `h + 1 <= 22`
@@ -131,9 +133,9 @@ pub proof fn lemma_conn_cost_values()
 pub proof fn lemma_rec_cost_values()
     ensures
         c_rec_level() == 0x1000,
-        c_rec_call() == 0x1_0000,
-        x_rec(0) == 0x1_0000,
-        x_rec(2) == 0x1000 * 44 + 0x1_0000,
+        c_rec_call() == 0x1000,
+        x_rec(0) == 0x1000,
+        x_rec(2) == 0x1000 * 44 + 0x1000,
 {
 }
 
