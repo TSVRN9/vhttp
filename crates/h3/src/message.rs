@@ -1003,7 +1003,14 @@ pub open spec fn resp_header_ok(h: (Seq<u8>, Seq<u8>)) -> bool {
 /// A `content-length` header, if that is what `h` is: none on a 204; a valid value always;
 /// equal to `body_len` except on a HEAD response or a 304.
 pub open spec fn resp_cl_ok(h: (Seq<u8>, Seq<u8>), body_len: int, status: u16, head: bool) -> bool {
-    h.0 == lit_content_length() ==> status != 204 && cl_valid(h.1) && (head || status == 304
+    resp_cl_ok_f(h, body_len, status, head, true)
+}
+
+/// `resp_cl_ok` for a response whose body is sent in pieces (`fin` false: the body is the first piece, the rest follows
+/// in `send_body` calls, so the content-length is not compared with it; ruling CIFH-R1, as quiche's `send_response`
+/// and quinn's `send_response` do not compare it either).
+pub open spec fn resp_cl_ok_f(h: (Seq<u8>, Seq<u8>), body_len: int, status: u16, head: bool, fin: bool) -> bool {
+    h.0 == lit_content_length() ==> status != 204 && cl_valid(h.1) && (head || status == 304 || !fin
         || digits_val(h.1) == body_len)
 }
 
@@ -1016,13 +1023,19 @@ pub open spec fn resp_cl_ok(h: (Seq<u8>, Seq<u8>), body_len: int, status: u16, h
 /// content-length as `resp_cl_ok` allows, and no content for HEAD, 204, 205 or 304 (RFC 9110
 /// §9.3.2, §15.3.5, §15.3.6, §15.4.5).
 pub open spec fn valid_response(r: SpecResponse, head: bool) -> bool {
+    valid_response_f(r, head, true)
+}
+
+/// `valid_response` for a response sent in pieces when `fin` is false (`resp_cl_ok_f`).
+pub open spec fn valid_response_f(r: SpecResponse, head: bool, fin: bool) -> bool {
     &&& 200 <= r.status <= 599
     &&& forall|i: int|
-        0 <= i < r.headers.len() ==> resp_header_ok(#[trigger] r.headers[i]) && resp_cl_ok(
+        0 <= i < r.headers.len() ==> resp_header_ok(#[trigger] r.headers[i]) && resp_cl_ok_f(
             r.headers[i],
             r.body.len() as int,
             r.status,
             head,
+            fin,
         )
     &&& (head || r.status == 204 || r.status == 205 || r.status == 304) ==> r.body.len() == 0
 }
@@ -3804,12 +3817,12 @@ fn resp_header_ok_x_b(f: &FieldLine, Tracked(bud): Tracked<&mut Budget>) -> (r: 
 }
 
 /// `resp_cl_ok_x` on the Budget API.
-fn resp_cl_ok_x_b(f: &FieldLine, body_len: usize, status: u16, head: bool, Tracked(bud): Tracked<&mut Budget>) -> (r:
+fn resp_cl_ok_x_b(f: &FieldLine, body_len: usize, status: u16, head: bool, fin: bool, Tracked(bud): Tracked<&mut Budget>) -> (r:
     bool)
     requires
         old(bud).n() >= f.value@.len() + 16,
     ensures
-        r == resp_cl_ok(f@, body_len as int, status, head),
+        r == resp_cl_ok_f(f@, body_len as int, status, head, fin),
         old(bud).n() - final(bud).n() <= f.value@.len() + 16,
 {
     if !eq_bytes_w_b(&f.name, &x_content_length(), Tracked(bud)) {
@@ -3819,17 +3832,17 @@ fn resp_cl_ok_x_b(f: &FieldLine, body_len: usize, status: u16, head: bool, Track
         return false;
     }
     match parse_cl_w_b(&f.value, Tracked(bud)) {
-        Some(x) => head || status == 304 || x == body_len as u64,
+        Some(x) => head || status == 304 || !fin || x == body_len as u64,
         None => false,
     }
 }
 
 /// `check_response` on the Budget API: at most ten ticks per byte of the headers' size (name + value + 32 per line).
-pub fn check_response_b(r: &Response, head: bool, Tracked(bud): Tracked<&mut Budget>) -> (ok: bool)
+pub fn check_response_b(r: &Response, head: bool, fin: bool, Tracked(bud): Tracked<&mut Budget>) -> (ok: bool)
     requires
         old(bud).n() >= 10 * lines_size(fields_view(r.headers@)) + 2,
     ensures
-        ok == valid_response(r@, head),
+        ok == valid_response_f(r@, head, fin),
         old(bud).n() - final(bud).n() <= 10 * lines_size(fields_view(r.headers@)) + 2,
 {
     let ghost b0 = bud.n();
@@ -3854,11 +3867,12 @@ pub fn check_response_b(r: &Response, head: bool, Tracked(bud): Tracked<&mut Bud
             i <= r.headers.len(),
             fv == fields_view(r.headers@),
             forall|k: int|
-                0 <= k < i ==> resp_header_ok(#[trigger] r.headers@[k]@) && resp_cl_ok(
+                0 <= k < i ==> resp_header_ok(#[trigger] r.headers@[k]@) && resp_cl_ok_f(
                     r.headers@[k]@,
                     r.body@.len() as int,
                     r.status,
                     head,
+                    fin,
                 ),
             b0 == old(bud).n(),
             b0 >= 10 * lines_size(fv) + 2,
@@ -3875,14 +3889,14 @@ pub fn check_response_b(r: &Response, head: bool, Tracked(bud): Tracked<&mut Bud
         }
         tick(Tracked(bud), 1);
         let a = resp_header_ok_x_b(f, Tracked(bud));
-        let c = resp_cl_ok_x_b(f, r.body.len(), r.status, head, Tracked(bud));
+        let c = resp_cl_ok_x_b(f, r.body.len(), r.status, head, fin, Tracked(bud));
         if !a || !c {
             proof {
                 assert(r@.headers[i as int] == r.headers@[i as int]@);
-                assert(!valid_response(r@, head)) by {
-                    if valid_response(r@, head) {
+                assert(!valid_response_f(r@, head, fin)) by {
+                    if valid_response_f(r@, head, fin) {
                         assert(resp_header_ok(r@.headers[i as int]));
-                        assert(resp_cl_ok(r@.headers[i as int], r@.body.len() as int, r@.status, head));
+                        assert(resp_cl_ok_f(r@.headers[i as int], r@.body.len() as int, r@.status, head, fin));
                     }
                 }
             }
@@ -3894,7 +3908,7 @@ pub fn check_response_b(r: &Response, head: bool, Tracked(bud): Tracked<&mut Bud
         assert(fv.len() == r.headers@.len());
         assert(fv.take(r.headers@.len() as int) =~= fv);
         assert forall|k: int| 0 <= k < r@.headers.len() implies resp_header_ok(#[trigger] r@.headers[k])
-            && resp_cl_ok(r@.headers[k], r@.body.len() as int, r@.status, head) by {
+            && resp_cl_ok_f(r@.headers[k], r@.body.len() as int, r@.status, head, fin) by {
             assert(r@.headers[k] == r.headers@[k]@);
         }
     }

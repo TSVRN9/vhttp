@@ -31,6 +31,9 @@ pub struct ReqState {
     pub head: bool,
     /// Our sending part is open.
     pub send_open: bool,
+    /// Our response head was sent and its body is still to follow (`send_response` with `fin` false): with
+    /// `send_open`, `send_body` may continue it.
+    pub resp_open: bool,
     /// The peer's sending part has ended (FIN seen).
     pub fin_seen: bool,
     /// The delivered request's method is HEAD.
@@ -42,6 +45,7 @@ pub(super) open spec fn state_of(e: ReqEntry) -> ReqState {
         receiving: e.rx_open,
         head: e.head,
         send_open: e.send_open,
+        resp_open: e.resp_open,
         fin_seen: e.fin_seen,
         is_head: e.is_head,
     }
@@ -55,8 +59,8 @@ pub(super) type UHist = (Seq<u8>, SeenUni, Seq<SpecUniEvent>);
 #[verifier::opaque]
 pub(super) open spec fn reqs_ok(m: Map<u64, Box<ReqEntry>>, h: Map<u64, RHist>) -> bool {
     forall|id: u64|
-        #[trigger] m.contains_key(id) ==> m[id].id == id && req_entry_ok(*m[id]) && h.contains_key(id) && h[id]
-            == req_hist_of(*m[id])
+        #[trigger] m.contains_key(id) ==> m[id].id == id && req_entry_ok(*m[id]) && !(m[id].fin_seen
+            && !m[id].send_open) && h.contains_key(id) && h[id] == req_hist_of(*m[id])
 }
 
 /// The uni table's view: each entry under its own ID (a client uni stream), live, with its history in `h`.
@@ -105,8 +109,8 @@ pub(super) proof fn lemma_req_get(m: Map<u64, Box<ReqEntry>>, h: Map<u64, RHist>
         req_dom(m, st),
     ensures
         st.contains_key(id) == m.contains_key(id),
-        m.contains_key(id) ==> m[id].id == id && req_entry_ok(*m[id]) && h.contains_key(id) && h[id]
-            == req_hist_of(*m[id]) && st[id] == state_of(*m[id]),
+        m.contains_key(id) ==> m[id].id == id && req_entry_ok(*m[id]) && !(m[id].fin_seen && !m[id].send_open)
+            && h.contains_key(id) && h[id] == req_hist_of(*m[id]) && st[id] == state_of(*m[id]),
 {
     reveal(reqs_ok);
     reveal(req_dom);
@@ -119,6 +123,7 @@ pub(super) proof fn lemma_req_set(m: Map<u64, Box<ReqEntry>>, h: Map<u64, RHist>
         reqs_ok(m, h),
         req_dom(m, st),
         req_entry_ok(*e),
+        !(e.fin_seen && !e.send_open),
     ensures
         reqs_ok(m.insert(e.id, e), h.insert(e.id, req_hist_of(*e))),
         req_dom(m.insert(e.id, e), st.insert(e.id, state_of(*e))),

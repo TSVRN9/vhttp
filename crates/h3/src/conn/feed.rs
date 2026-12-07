@@ -487,8 +487,7 @@ pub(super) proof fn lemma_feed_done(
             rstate: c1.rstate,
             ..c0
         }),
-        closing ==> c1.rstate@ == c0.rstate@.insert(id, state_of(e)),
-        !closing ==> c1.rstate@ == if e.fin_seen && !e.send_open {
+        c1.rstate@ == if e.fin_seen && !e.send_open {
             c0.rstate@.remove(id)
         } else {
             c0.rstate@.insert(id, state_of(e))
@@ -533,6 +532,7 @@ pub(super) proof fn lemma_new_done(
             head: false,
             is_head: false,
             send_open: true,
+            resp_open: false,
             trailers: None,
             ev: e0.ev,
         }),
@@ -625,6 +625,7 @@ pub(super) fn answer_b(
             added(old(out)@, final(out)@),
         ),
         final(e).id == old(e).id,
+        final(e).resp_open == old(e).resp_open,
         final(e).stream == old(e).stream,
         final(e).ev == old(e).ev,
         final(e).trailers == old(e).trailers,
@@ -657,7 +658,7 @@ pub(super) fn answer_b(
             let w = Output::StreamWrite { stream_id: e.id, data, fin: true };
             out.push(w);
             proof {
-                lemma_one_write(o0, out@, w, e.id, empty_response(status));
+                lemma_one_write(o0, out@, w, e.id, empty_response(status), true);
             }
             let ghost o1 = out@;
             stop(e.id, H3_NO_ERROR, fin, out);
@@ -933,6 +934,7 @@ fn dlv_head_b(
         old(e).rx_open,
     ensures
         final(e).id == old(e).id,
+        final(e).resp_open == old(e).resp_open,
         final(e).stream == old(e).stream,
         final(e).ev == old(e).ev,
         final(e).trailers == old(e).trailers,
@@ -1039,6 +1041,7 @@ pub(super) fn deliver_b(
         old(e).trailers matches Some(s) ==> s.wf(),
     ensures
         final(e).id == old(e).id,
+        final(e).resp_open == old(e).resp_open,
         final(e).stream == old(e).stream,
         final(e).ev == old(e).ev,
         extends(old(out)@, final(out)@),
@@ -1318,6 +1321,7 @@ fn fed_tail_b(
         old(e).trailers matches Some(s) ==> s.wf() && old(e).stream.in_trailers(),
         old(e).rx_open,
         old(e).send_open == e0.send_open,
+        old(e).resp_open == e0.resp_open,
         old(out).wf(),
         old(out).cap() == oc0.cap(),
         old(out)@.len() + 2 <= old(out).cap(),
@@ -1402,6 +1406,7 @@ proof fn lemma_fed_answered(
         req_only(added(oc0@, oc1@)),
         no_close(added(oc0@, oc1@)),
         !no_internal(evs),
+        e1.resp_open == e0.resp_open,
         e1.fin_seen == (e0.fin_seen || fin),
         !e0.fin_seen,
         !e1.rx_open,
@@ -1453,6 +1458,7 @@ proof fn lemma_fed_err(
         no_internal(evs),
         added(o2, oc1@) == err_outs(e0.id, err, cx),
         closing == (err matches Some(ReqError::Connection(_))),
+        e1.resp_open == e0.resp_open,
         e1.fin_seen == fin,
         e1.rx_open == (err is None && !fin),
         !closing ==> e1.send_open == (e0.send_open && err is None),
@@ -1500,6 +1506,7 @@ pub(super) open spec fn fed_ok(
     &&& req_outs(e0.id, ne, tr_view(e0.trailers), err, Ctx { fin, peer, send_open: e0.send_open }, added(o0@, o1@))
     &&& outs_ok(added(o0@, o1@), closing)
     &&& req_only(added(o0@, o1@))
+    &&& e1.resp_open == e0.resp_open
     &&& e1.fin_seen == fin
     &&& e1.rx_open == (err is None && !fin && no_internal(ne))
     &&& !closing ==> e1.send_open == (e0.send_open && err is None && no_internal(ne))

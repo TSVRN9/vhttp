@@ -113,16 +113,16 @@ pub(crate) proof fn lemma_added_trans(o0: Seq<Output>, o1: Seq<Output>, o2: Seq<
 }
 
 /// `write_response`'s one output.
-pub(crate) proof fn lemma_one_write(o0: Seq<Output>, out: Seq<Output>, w: Output, id: u64, r: SpecResponse)
+pub(crate) proof fn lemma_one_write(o0: Seq<Output>, out: Seq<Output>, w: Output, id: u64, r: SpecResponse, fin0: bool)
     requires
         out == o0.push(w),
         match w@ {
-            SpecOutput::StreamWrite { stream_id, data, fin } => stream_id == id && fin && response_wire(data, r),
+            SpecOutput::StreamWrite { stream_id, data, fin } => stream_id == id && fin == fin0 && response_wire(data, r),
             _ => false,
         },
     ensures
         extends(o0, out),
-        one_response(added(o0, out), id, r),
+        one_response_f(added(o0, out), id, r, fin0),
 {
     hide(response_wire);
     lemma_added_refl(o0);

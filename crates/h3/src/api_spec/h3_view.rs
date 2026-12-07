@@ -80,6 +80,22 @@ impl SpecH3 {
         }
     }
 
+    /// Request stream `id` may still be given its one final response (`H3Conn::req_answerable`).
+    pub open spec fn v_req_answerable(&self, id: u64) -> bool {
+        match self.v_req_state(id) {
+            Some(s) => s.head && s.send_open && !s.resp_open,
+            None => false,
+        }
+    }
+
+    /// Request stream `id`'s response head was sent and its body is still open (`H3Conn::req_body_open`).
+    pub open spec fn v_req_body_open(&self, id: u64) -> bool {
+        match self.v_req_state(id) {
+            Some(s) => s.send_open && s.resp_open,
+            None => false,
+        }
+    }
+
     pub open spec fn v_req_hist(&self, id: u64) -> (Seq<u8>, Seq<SpecReqEvent>, Seq<(Seq<u8>, Seq<u8>)>) {
         self.rhist[id]
     }

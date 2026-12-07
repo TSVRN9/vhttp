@@ -3,7 +3,7 @@ use super::*;
 use byteq::budget::{tick, Budget};
 // A spec fn: erased from a plain (non-Verus) build, so imported only where ghost code is kept.
 #[cfg(verus_keep_ghost)]
-use crate::api::{allowed_h3_response_err, h3_resp_too_long};
+use crate::api::{allowed_h3_body_err, allowed_h3_response_err, h3_body_too_long, h3_resp_too_long};
 
 verus! {
 
@@ -24,7 +24,7 @@ pub open spec fn k_resp() -> nat {
 
 impl H3Conn {
     /// `send_response`'s ensures over the one fresh output buffer `send_response_b` returns.
-    pub open spec fn send_response_ensures_b(old: H3Conn, new: H3Conn, stream_id: u64, resp: &Response, new_out: Seq<Output>, r: Result<(), ()>) -> bool {
+    pub open spec fn send_response_ensures_b(old: H3Conn, new: H3Conn, stream_id: u64, resp: &Response, fin: bool, new_out: Seq<Output>, r: Result<(), ()>) -> bool {
         &&& step(old, new, Seq::<Output>::empty(), new_out)
         &&& new.goaways() == old.goaways()
         &&& new.closed() == old.closed()
@@ -34,29 +34,64 @@ impl H3Conn {
         &&& new.req_receiving(stream_id) == old.req_receiving(stream_id)
         &&& new.highest_accepted() == old.highest_accepted()
         &&& new.uni_seen() == old.uni_seen()
-        &&& r is Ok ==> !old.closed() && old.req_respondable(stream_id) && valid_response(
+        &&& r is Ok ==> !old.closed() && old.req_answerable(stream_id) && valid_response_f(
             resp@,
             old.req_state(stream_id)->0.is_head,
+            fin,
         ) && fits_peer(old.peer_max_field_section(), fields_size(resp_fields(resp@)))
-            && one_response(added(Seq::<Output>::empty(), new_out), stream_id, resp@) && !new.req_respondable(stream_id)
-            && (new.req_known(stream_id) ==> new.req_state(stream_id) == Some(
+            && one_response_f(added(Seq::<Output>::empty(), new_out), stream_id, resp@, fin)
+            && !new.req_answerable(stream_id) && (fin ==> !new.req_respondable(stream_id) && (new.req_known(
+            stream_id,
+        ) ==> new.req_state(stream_id) == Some(
             ReqState { send_open: false, ..old.req_state(stream_id)->0 },
+        ))) && (!fin ==> new.req_state(stream_id) == Some(
+            ReqState { resp_open: true, ..old.req_state(stream_id)->0 },
         ))
         &&& r is Err ==> new_out == Seq::<Output>::empty() && new.req_state(stream_id) == old.req_state(stream_id)
-        &&& old.closed() || !old.req_respondable(stream_id) || !valid_response(
+        &&& old.closed() || !old.req_answerable(stream_id) || !valid_response_f(
             resp@,
             old.req_state(stream_id)->0.is_head,
+            fin,
         ) ==> r is Err
+    }
+
+    /// `send_body`'s ensures over the one fresh output buffer `send_body_b` returns.
+    pub open spec fn send_body_ensures_b(old: H3Conn, new: H3Conn, stream_id: u64, data: Seq<u8>, fin: bool, new_out: Seq<Output>, r: Result<(), ()>) -> bool {
+        &&& step(old, new, Seq::<Output>::empty(), new_out)
+        &&& new.goaways() == old.goaways()
+        &&& new.closed() == old.closed()
+        &&& new.peer_max_field_section() == old.peer_max_field_section()
+        &&& frame(old, new, Some(stream_id))
+        &&& new.req_hist(stream_id) == old.req_hist(stream_id)
+        &&& new.req_receiving(stream_id) == old.req_receiving(stream_id)
+        &&& new.highest_accepted() == old.highest_accepted()
+        &&& new.uni_seen() == old.uni_seen()
+        &&& r is Ok ==> !old.closed() && old.req_body_open(stream_id) && !(old.req_state(stream_id)->0.is_head
+            && data.len() > 0) && !h3_body_too_long(data) && body_piece_outs(
+            added(Seq::<Output>::empty(), new_out),
+            stream_id,
+            data,
+            fin,
+        ) && (fin ==> !new.req_body_open(stream_id) && !new.req_respondable(stream_id) && (new.req_known(
+            stream_id,
+        ) ==> new.req_state(stream_id) == Some(
+            ReqState { send_open: false, ..old.req_state(stream_id)->0 },
+        ))) && (!fin ==> new.req_state(stream_id) == old.req_state(stream_id))
+        &&& r is Err ==> new_out == Seq::<Output>::empty() && new.req_state(stream_id) == old.req_state(stream_id)
+        &&& old.closed() || !old.req_body_open(stream_id) || (old.req_state(stream_id)->0.is_head && data.len() > 0)
+            ==> r is Err
     }
 
     //= https://www.rfc-editor.org/rfc/rfc9114#section-4.1
     //# After sending a final
     //# response, the server MUST close the stream for sending.
-    /// `send_response` on the Budget API: its outputs by move, in a buffer of one slot. `Err` only where
-    /// `allowed_h3_response_err` allows (the connection closed, no request to answer, a malformed response, a section
-    /// over the peer's limit, a response no frame can carry or whose wire cannot fit `usize`).
+    /// `send_response` on the Budget API: its outputs by move, in a buffer of one slot. The head and `resp.body` as the
+    /// first piece go out as one write, with FIN if `fin`; without it the sending part stays open for `send_body`.
+    /// `Err` only where `allowed_h3_response_err` allows (the connection closed, no request to answer or its one
+    /// response already begun, a malformed response, a section over the peer's limit, a response no frame can carry
+    /// or whose wire cannot fit `usize`).
     #[verifier::spinoff_prover]
-    pub fn send_response_b(&mut self, stream_id: u64, resp: &Response, Tracked(b): Tracked<&mut Budget>) -> (r: (
+    pub fn send_response_b(&mut self, stream_id: u64, resp: &Response, fin: bool, Tracked(b): Tracked<&mut Budget>) -> (r: (
         Result<(), ()>,
         CapVec<Output>,
     ))
@@ -67,18 +102,19 @@ impl H3Conn {
         ensures
             r.1.wf(),
             r.1@.len() <= r.1.cap(),
-            Self::send_response_ensures_b(*old(self), *final(self), stream_id, resp, r.1@, r.0),
-            r.0 is Err ==> old(self).closed() || !old(self).req_respondable(stream_id) || !valid_response(
+            Self::send_response_ensures_b(*old(self), *final(self), stream_id, resp, fin, r.1@, r.0),
+            r.0 is Err ==> old(self).closed() || !old(self).req_answerable(stream_id) || !valid_response_f(
                 resp@,
                 old(self).req_state(stream_id)->0.is_head,
+                fin,
             ) || !fits_peer(old(self).peer_max_field_section(), fields_size(resp_fields(resp@)))
                 || h3_resp_too_long(resp@),
-            r.0 is Err ==> allowed_h3_response_err(old(self).spec_h3(), stream_id, resp@),
+            r.0 is Err ==> allowed_h3_response_err(old(self).spec_h3(), stream_id, resp@, fin),
             old(b).n() - final(b).n() <= c_resp() * (fields_size(resp_fields(resp@)) + resp@.body.len() + 1) + c_map() * (ht_of(*old(self), stream_id) + 1)
                 + k_resp(),
     {
-        hide(one_response);
-        hide(valid_response);
+        hide(one_response_f);
+        hide(valid_response_f);
         hide(fits_peer);
         hide(resp_fields);
         hide(ctrl_preamble);
@@ -91,7 +127,7 @@ impl H3Conn {
         hide(response_wire);
         let ghost c0 = *self;
         proof {
-            lemma_view_resp_err(c0, stream_id, resp@);
+            lemma_view_resp_err(c0, stream_id, resp@, fin);
             lemma_resp_fields_size(resp@);
             lemma_ls_nonneg(resp@.headers);
             lemma_in_consts();
@@ -116,25 +152,25 @@ impl H3Conn {
             return (Err(()), out);
         }
         let g = tbl_get_b(&self.reqs, stream_id, Tracked(b));
-        let (head, send_open, is_head) = match g {
-            Some(e) => (e.head, e.send_open, e.is_head),
+        let (head, send_open, resp_open, is_head) = match g {
+            Some(e) => (e.head, e.send_open, e.resp_open, e.is_head),
             None => {
                 return (Err(()), out);
             },
         };
-        if !(head && send_open) {
+        if !(head && send_open && !resp_open) {
             return (Err(()), out);
         }
         proof {
             assert(c0.req_state(stream_id)->0.is_head == is_head);
         }
-        if !check_response_b(resp, is_head, Tracked(b)) {
+        if !check_response_b(resp, is_head, fin, Tracked(b)) {
             return (Err(()), out);
         }
         //= https://www.rfc-editor.org/rfc/rfc9114#section-7.2.4.2
         //# An HTTP implementation MUST NOT send frames or requests that would be
         //# invalid based on its current understanding of the peer's settings.
-        if !write_response_b(stream_id, resp, self.peer_max, &mut out, Tracked(b)) {
+        if !write_response_b(stream_id, resp, self.peer_max, fin, &mut out, Tracked(b)) {
             return (Err(()), out);
         }
         proof {
@@ -152,14 +188,107 @@ impl H3Conn {
             assert(c_resp() * (fs + resp@.body.len() + 1) == 128 * fs + 128 * resp@.body.len() + 128);
             assert(b.n() >= c_take() * h1 + c_join2() * h1 + c_req_drop() + 2);
         }
-        self.end_send_b(stream_id, Tracked(b));
+        if fin {
+            self.end_send_b(stream_id, Tracked(b));
+        } else {
+            self.resp_head_sent_b(stream_id, Tracked(b));
+        }
         proof {
-            reveal(one_response);
+            reveal(one_response_f);
             let a = added(o0, out@);
             assert(stream_id % 4 == 0);
             assert(a[0] == a.take(1)[0]);
             assert(ctrl_free(a[0]));
             lemma_writes_none(a, 3);
+            assert(c0.ctrl@ + Seq::<u8>::empty() =~= c0.ctrl@);
+            assert(c0.goaways@.take(c0.goaways@.len() as int) =~= c0.goaways@);
+        }
+        (Ok(()), out)
+    }
+
+    //= https://www.rfc-editor.org/rfc/rfc9114#section-4.1
+    //# A server
+    //# sends zero or more interim HTTP responses on the same stream as the
+    //# request, followed by a single final HTTP response, as detailed below.
+    /// `send_body` on the Budget API: one piece of the response body, as one DATA frame (none if empty) in one write,
+    /// with FIN if `fin` (which ends our sending part). `Err` only where `allowed_h3_body_err` allows.
+    #[verifier::spinoff_prover]
+    pub fn send_body_b(&mut self, stream_id: u64, data: &[u8], fin: bool, Tracked(b): Tracked<&mut Budget>) -> (r: (
+        Result<(), ()>,
+        CapVec<Output>,
+    ))
+        requires
+            old(self).wf(),
+            old(b).n() >= c_wb(data@.len()) + c_map() * (ht_of(*old(self), stream_id) + 1) + k_resp(),
+        ensures
+            r.1.wf(),
+            r.1@.len() <= r.1.cap(),
+            Self::send_body_ensures_b(*old(self), *final(self), stream_id, data@, fin, r.1@, r.0),
+            r.0 is Err ==> old(self).closed() || !old(self).req_body_open(stream_id) || (old(self).req_state(stream_id)->0.is_head
+                && data@.len() > 0) || h3_body_too_long(data@),
+            r.0 is Err ==> allowed_h3_body_err(old(self).spec_h3(), stream_id, data@),
+            old(b).n() - final(b).n() <= c_wb(data@.len()) + c_map() * (ht_of(*old(self), stream_id) + 1) + k_resp(),
+    {
+        hide(body_piece_outs);
+        let ghost c0 = *self;
+        proof {
+            lemma_view_body_err(c0, stream_id, data@);
+            lemma_in_consts();
+        }
+        tick(Tracked(b), 1);
+        tick(Tracked(b), 1);
+        let mut out: CapVec<Output> = CapVec::new(1);
+        let ghost o0 = out@;
+        proof {
+            Self::lemma_idle(*self, out@);
+        }
+        if self.closed {
+            return (Err(()), out);
+        }
+        proof {
+            lemma_tables_open(c0.reqs, c0.unis, c0.rhist@, c0.uhist@, c0.rstate@, c0.uset@);
+            lemma_req_get(tv(c0.reqs), c0.rhist@, c0.rstate@, stream_id);
+        }
+        if stream_id % 4 != 0 {
+            return (Err(()), out);
+        }
+        let g = tbl_get_b(&self.reqs, stream_id, Tracked(b));
+        let (send_open, resp_open, is_head) = match g {
+            Some(e) => (e.send_open, e.resp_open, e.is_head),
+            None => {
+                return (Err(()), out);
+            },
+        };
+        if !(send_open && resp_open) {
+            return (Err(()), out);
+        }
+        // A HEAD response carries no content (RFC 9110 §9.3.2; `valid_response`'s rule for HEAD).
+        if is_head && data.len() > 0 {
+            return (Err(()), out);
+        }
+        if !write_body_b(stream_id, data, fin, &mut out, Tracked(b)) {
+            return (Err(()), out);
+        }
+        proof {
+            assert(ht_of(c0, stream_id) == ht(c0.reqs));
+            let h1 = ht(c0.reqs) + 1;
+            assert(c_take() * h1 + c_join2() * h1 == 57 * h1);
+            assert(c_map() * h1 == 58 * h1);
+            assert(b.n() >= c_take() * h1 + c_join2() * h1 + c_req_drop() + 2);
+        }
+        if fin {
+            self.end_send_b(stream_id, Tracked(b));
+        }
+        proof {
+            let a = added(o0, out@);
+            reveal(body_piece_outs);
+            if a.len() > 0 {
+                assert(a[0] == a.take(1)[0]);
+                assert(ctrl_free(a[0]));
+                lemma_writes_none(a, 3);
+            } else {
+                assert(writes_on(a, 3) == Seq::<u8>::empty());
+            }
             assert(c0.ctrl@ + Seq::<u8>::empty() =~= c0.ctrl@);
             assert(c0.goaways@.take(c0.goaways@.len() as int) =~= c0.goaways@);
         }

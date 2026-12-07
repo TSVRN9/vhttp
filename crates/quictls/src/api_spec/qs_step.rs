@@ -16,7 +16,8 @@ use quic::api_spec::h3s_compose::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::api_spec::pipe_step::accept_datagram_step;
 use quic::datagram::{PathId, SpecOutDatagram};
-use quic::h3_server::{AppEvent, SendError};
+use quic::h3_server::SendError;
+use quic::h3s_event::AppEvent;
 use quic::payload::PacketKind;
 use quic::tp::TransportParams;
 use tls::flight::Level;
@@ -202,13 +203,30 @@ pub open spec fn respond_step(
     old: SpecQuicServer,
     id: u64,
     resp: SpecResponse,
+    fin: bool,
     new: SpecQuicServer,
     ev: Seq<AppEvent>,
     r: Result<(), SendError>,
 ) -> bool {
-    &&& qs_ensures_send_response(old, new, id, resp, Seq::empty(), ev, r)
+    &&& qs_ensures_send_response(old, new, id, resp, fin, Seq::empty(), ev, r)
     &&& qs_h3s_only(old, new)
-    &&& h3s_step_send_response(old.h3s, new.h3s, id, resp, Seq::empty(), ev, r)
+    &&& h3s_step_send_response(old.h3s, new.h3s, id, resp, fin, Seq::empty(), ev, r)
+}
+
+/// `send_body(id, data, fin) -> (r, ev)`: through `H3ServerApi::send_body`, the key slots synced.
+#[verifier::opaque]
+pub open spec fn send_body_step(
+    old: SpecQuicServer,
+    id: u64,
+    data: Seq<u8>,
+    fin: bool,
+    new: SpecQuicServer,
+    ev: Seq<AppEvent>,
+    r: Result<usize, SendError>,
+) -> bool {
+    &&& qs_ensures_send_body(old, new, id, data, fin, Seq::empty(), ev, r)
+    &&& qs_h3s_only(old, new)
+    &&& h3s_step_send_body(old.h3s, new.h3s, id, data, fin, Seq::empty(), ev, r)
 }
 
 

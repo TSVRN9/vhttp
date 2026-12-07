@@ -97,6 +97,7 @@ pub open spec fn v_req_fed(c0: SpecH3, c1: SpecH3, id: u64, data: Seq<u8>, fin: 
             receiving: err is None && !fin && no_internal(ne),
             head: s0.head || has_request(o),
             send_open: s0.send_open && err is None && no_internal(ne),
+            resp_open: s0.resp_open,
             fin_seen: fin,
             is_head: s0.is_head || head_req(o),
         },
@@ -144,7 +145,7 @@ pub open spec fn v_req_call(c0: SpecH3, c1: SpecH3, id: u64, data: Seq<u8>, fin:
         !c1.v_req_known(id)
     } else {
         c1.v_req_state(id) == Some(
-            ReqState { receiving: false, head: false, send_open: false, fin_seen: false, is_head: false },
+            ReqState { receiving: false, head: false, send_open: false, resp_open: false, fin_seen: false, is_head: false },
         )
     })
     &&& c0.v_req_known(id) && !c0.v_req_receiving(id) ==> o == Seq::<SpecOutput>::empty() && !c1.v_closed()

@@ -349,8 +349,8 @@ impl H3Conn {
         let pm = self.peer_max;
         let closing = feed_req_b(&mut e, data, fin, pm, out, Tracked(bud));
         self.rhist = Ghost(self.rhist@.insert(id, req_hist_of(e)));
-        if closing || !(e.fin_seen && !e.send_open) {
-            // Kept (on a close too, so the table's two halves are not dropped here).
+        if !(e.fin_seen && !e.send_open) {
+            // Kept (on a close too); an entry ended both ways is dropped, closing or not (`reqs_ok`).
             let b = Box::new(e);
             proof {
                 lemma_req_set(m0, c0.rhist@, c0.rstate@, b);
@@ -368,6 +368,7 @@ impl H3Conn {
             let j = tbl_join_b(lo, hi, Ghost(id), Ghost(0), Ghost(h), Tracked(bud));
             self.reqs = j;
             self.rstate = Ghost(self.rstate@.remove(id));
+            self.closed = closing;
             proof {
                 lemma_req_del(m0, c0.rhist@, self.rhist@, c0.rstate@, id);
             }
@@ -425,6 +426,7 @@ impl H3Conn {
                 head: false,
                 is_head: false,
                 send_open: false,
+                resp_open: false,
                 trailers: None,
                 ev: Ghost(Seq::empty()),
             };
@@ -501,6 +503,7 @@ impl H3Conn {
             head: false,
             is_head: false,
             send_open: true,
+            resp_open: false,
             trailers: None,
             ev: Ghost(Seq::empty()),
         };
@@ -889,6 +892,50 @@ impl H3Conn {
             drop_req_b(e, Tracked(bud));
         }
         proof {
+            lemma_tables_close(self.reqs, self.unis, self.rhist@, self.uhist@, self.rstate@, self.uset@);
+        }
+    }
+
+    /// Our response head was sent with the body to follow: request stream `id` keeps its sending part open and records
+    /// it (`resp_open`), for `send_body`. The entry is kept (its sending part is open).
+    pub(super) fn resp_head_sent_b(&mut self, id: u64, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(bud).n() >= c_take() * (ht(old(self).reqs) + 1) + c_join2() * (ht(old(self).reqs) + 1) + c_req_drop() + 2,
+            old(self).wf(),
+            !old(self).closed,
+            old(self).req_known(id),
+        ensures
+            final(self).wf(),
+            *final(self) == (H3Conn { reqs: final(self).reqs, rstate: final(self).rstate, ..*old(self) }),
+            frame(*old(self), *final(self), Some(id)),
+            final(self).req_state(id) == Some(ReqState { resp_open: true, ..old(self).req_state(id)->0 }),
+            old(bud).n() - final(bud).n() <= c_take() * (ht(old(self).reqs) + 1) + c_join2() * (ht(old(self).reqs) + 1) + c_req_drop() + 2,
+    {
+        let ghost c0 = *self;
+        let ghost m0 = tv(self.reqs);
+        let ghost h = ht(self.reqs);
+        proof {
+            lemma_tables_open(c0.reqs, c0.unis, c0.rhist@, c0.uhist@, c0.rstate@, c0.uset@);
+            lemma_req_get(m0, c0.rhist@, c0.rstate@, id);
+            lemma_in_consts();
+        }
+        let t = self.reqs.take();
+        let (lo, got, hi) = req_take_w_b(t, id, Tracked(bud));
+        let mut e = *got.unwrap();
+        tick(Tracked(bud), 1);
+        e.resp_open = true;
+        let b = Box::new(e);
+        proof {
+            lemma_req_set(m0, c0.rhist@, c0.rstate@, b);
+            assert(c0.rhist@.insert(id, req_hist_of(e)) =~= c0.rhist@);
+        }
+        let j = req_put_w_b(lo, b, hi, Ghost(h), Tracked(bud));
+        // The new box.
+        tick(Tracked(bud), 1);
+        self.reqs = j;
+        self.rstate = Ghost(self.rstate@.insert(id, state_of(e)));
+        proof {
+            lemma_map_put(m0, id, b);
             lemma_tables_close(self.reqs, self.unis, self.rhist@, self.uhist@, self.rstate@, self.uset@);
         }
     }

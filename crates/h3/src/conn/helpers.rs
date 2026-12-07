@@ -3,7 +3,7 @@ use super::*;
 use byteq::budget::{tick, Budget};
 // A spec fn: erased from a plain (non-Verus) build, so imported only where ghost code is kept.
 #[cfg(verus_keep_ghost)]
-use crate::api::h3_resp_too_long;
+use crate::api::{h3_body_too_long, h3_resp_too_long};
 
 verus! {
 
@@ -539,7 +539,7 @@ fn x_status_value(status: u16) -> (r: [u8; 3])
 /// (`fields_size + 2 <= VARINT_MAX`); a tick for the call and one per header line.
 fn resp_size_b(r: &Response, Tracked(bud): Tracked<&mut Budget>) -> (res: Option<u64>)
     requires
-        valid_response(r@, false) || valid_response(r@, true),
+        valid_response_f(r@, false, false) || valid_response_f(r@, true, false),
         old(bud).n() >= lines_size(r@.headers) + 1,
     ensures
         res matches Some(x) ==> x as int == fields_size(resp_fields(r@)) && x + 2 <= VARINT_MAX,
@@ -562,7 +562,7 @@ fn resp_size_b(r: &Response, Tracked(bud): Tracked<&mut Budget>) -> (res: Option
             i <= r.headers.len(),
             fv == r@.headers,
             fv.len() == r.headers@.len(),
-            valid_response(r@, false) || valid_response(r@, true),
+            valid_response_f(r@, false, false) || valid_response_f(r@, true, false),
             acc as int == 42 + lines_size(fv.take(i as int)),
             acc + 2 <= VARINT_MAX,
             i <= lines_size(fv.take(i as int)),
@@ -689,7 +689,7 @@ pub(crate) fn new_goaway_c(id: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: C
 /// The section of `r` into a temporary of its proved bound (`fs + 2`, `fs` its size).
 fn encode_section_c(r: &Response, fs: u64, Tracked(bud): Tracked<&mut Budget>) -> (enc: CapVec<u8>)
     requires
-        valid_response(r@, false) || valid_response(r@, true),
+        valid_response_f(r@, false, false) || valid_response_f(r@, true, false),
         fs as int == fields_size(resp_fields(r@)),
         fs + 2 <= VARINT_MAX,
         old(bud).n() >= 101 * fs + 5,
@@ -771,9 +771,9 @@ fn frame_wire_c(r: &Response, enc: &CapVec<u8>, Tracked(bud): Tracked<&mut Budge
 /// then HEADERS and DATA into the one buffer of the frames' exact length, which the output keeps. `false`
 /// (nothing written): the section exceeds the peer's limit, or a frame cannot carry it or the wire cannot fit `usize`
 /// (`h3_resp_too_long`).
-pub(crate) fn write_response_b(id: u64, r: &Response, peer: Option<u64>, out: &mut CapVec<Output>, Tracked(bud): Tracked<&mut Budget>) -> (ok: bool)
+pub(crate) fn write_response_b(id: u64, r: &Response, peer: Option<u64>, fin: bool, out: &mut CapVec<Output>, Tracked(bud): Tracked<&mut Budget>) -> (ok: bool)
     requires
-        valid_response(r@, false) || valid_response(r@, true),
+        valid_response_f(r@, false, fin) || valid_response_f(r@, true, fin),
         old(out).wf(),
         old(out)@.len() + 1 <= old(out).cap(),
         old(bud).n() >= c_wr(fields_size(resp_fields(r@)) as nat, r@.body.len()),
@@ -781,17 +781,18 @@ pub(crate) fn write_response_b(id: u64, r: &Response, peer: Option<u64>, out: &m
         final(out).wf(),
         final(out).cap() == old(out).cap(),
         extends(old(out)@, final(out)@),
-        ok ==> fits_peer(peer, fields_size(resp_fields(r@))) && one_response(
+        ok ==> fits_peer(peer, fields_size(resp_fields(r@))) && one_response_f(
             added(old(out)@, final(out)@),
             id,
             r@,
+            fin,
         ),
         !ok ==> final(out)@ == old(out)@,
         !ok ==> !fits_peer(peer, fields_size(resp_fields(r@))) || h3_resp_too_long(r@),
         old(bud).n() - final(bud).n() <= c_wr(fields_size(resp_fields(r@)) as nat, r@.body.len()),
 {
     hide(response_wire);
-    hide(one_response);
+    hide(one_response_f);
     hide(rfc_decode_field_section);
     hide(rfc_frame_header);
     let ghost o0 = out@;
@@ -828,11 +829,83 @@ pub(crate) fn write_response_b(id: u64, r: &Response, peer: Option<u64>, out: &m
         lemma_write_wire(enc@, data@, r@);
     }
     tick(Tracked(bud), 1);
-    let w = Output::StreamWrite { stream_id: id, data: data.into_vec(), fin: true };
+    let w = Output::StreamWrite { stream_id: id, data: data.into_vec(), fin };
     out.push(w);
     tick(Tracked(bud), 1);
     proof {
-        lemma_one_write(o0, out@, w, id, r@);
+        lemma_one_write(o0, out@, w, id, r@, fin);
+    }
+    true
+}
+
+
+/// `write_body_b`'s cost: the piece's bytes and the call's constants.
+pub open spec fn c_wb(body: nat) -> nat {
+    2 * body + 80
+}
+
+/// One body piece `body` of request stream `id`'s response: its DATA frame (none if empty) in one write, with FIN if
+/// `fin`; nothing for an empty piece without FIN. `false` (nothing written): no frame can carry the piece or the
+/// frame cannot fit `usize` (`h3_body_too_long`).
+pub(crate) fn write_body_b(id: u64, body: &[u8], fin: bool, out: &mut CapVec<Output>, Tracked(bud): Tracked<&mut Budget>) -> (ok: bool)
+    requires
+        old(out).wf(),
+        old(out)@.len() + 1 <= old(out).cap(),
+        old(bud).n() >= c_wb(body@.len()),
+    ensures
+        final(out).wf(),
+        final(out).cap() == old(out).cap(),
+        extends(old(out)@, final(out)@),
+        ok ==> !h3_body_too_long(body@) && body_piece_outs(added(old(out)@, final(out)@), id, body@, fin),
+        !ok ==> final(out)@ == old(out)@,
+        !ok ==> h3_body_too_long(body@),
+        old(bud).n() - final(bud).n() <= c_wb(body@.len()),
+{
+    hide(body_piece_outs);
+    let ghost o0 = out@;
+    proof {
+        lemma_added_refl(o0);
+    }
+    if body.len() as u64 > VARINT_MAX || body.len() as u64 + 16 > usize::MAX as u64 {
+        return false;
+    }
+    if body.len() == 0 && !fin {
+        proof {
+            reveal(body_piece_outs);
+        }
+        return true;
+    }
+    let body_len = body.len();
+    proof {
+        theorem_serialize_matches_rfc(FRAME_DATA);
+        theorem_serialize_matches_rfc(body_len as u64);
+    }
+    let hd = if body_len > 0 {
+        varint_len(FRAME_DATA) + varint_len(body_len as u64)
+    } else {
+        0
+    };
+    let total: u64 = hd as u64 + body_len as u64;
+    tick(Tracked(bud), 1);
+    if total > 0 {
+        tick(Tracked(bud), total);
+    }
+    let mut data: CapVec<u8> = CapVec::new(total as usize);
+    if body_len > 0 {
+        put_frame_header_c(FRAME_DATA, body_len as u64, &mut data, Tracked(bud));
+        let Ghost(_c) = data.push_slice_b(body, Tracked(bud));
+    }
+    proof {
+        assert(data@ =~= body_frames(body@));
+    }
+    tick(Tracked(bud), 1);
+    let w = Output::StreamWrite { stream_id: id, data: data.into_vec(), fin };
+    out.push(w);
+    tick(Tracked(bud), 1);
+    proof {
+        lemma_added_push(o0, o0, w);
+        assert(added(o0, out@) =~= seq![w@]);
+        reveal(body_piece_outs);
     }
     true
 }

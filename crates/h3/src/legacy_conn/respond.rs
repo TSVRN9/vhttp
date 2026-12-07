@@ -50,7 +50,7 @@ impl LegacyH3Conn {
             old(self).wf(),
         ensures
             Self::send_response_ensures(*old(self), *final(self), stream_id, resp, *old(out), *final(out), r),
-            r is Err ==> allowed_h3_response_err(old(self).spec_h3(), stream_id, resp@),
+            r is Err ==> allowed_h3_response_err(old(self).spec_h3(), stream_id, resp@, true),
     {
         hide(one_response);
         hide(valid_response);
