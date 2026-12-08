@@ -160,3 +160,72 @@ pub fn leak_ext(x: u8) {
 pub fn unreached(x: u64) -> u64 {
     x.rotate_left(3)
 }
+
+/// Wraps a secret in an `Option`: the tag is `Some`, public; only the payload is secret.
+#[inline(never)]
+fn wrap(x: u64) -> Option<u64> {
+    Some(x)
+}
+
+/// A branch on the tag of an enum whose payload alone is secret (a demo's source): clean, so followed.
+#[inline(never)]
+pub fn tag_ok(x: u64) -> u64 {
+    match wrap(x) {
+        Some(v) => v ^ 1,
+        None => 0,
+    }
+}
+
+/// A branch on the secret payload of the same enum (a demo's source): not clean.
+#[inline(never)]
+pub fn payload_branch(x: u64) -> u64 {
+    match wrap(x) {
+        Some(v) if v > 5 => 1,
+        _ => 0,
+    }
+}
+
+/// A secret punned into an enum by a transmute, then a branch on its tag (a demo's source): the tag is secret.
+#[inline(never)]
+pub fn pun_tag(x: u64) -> u64 {
+    let o: Option<std::num::NonZeroU64> = unsafe { std::mem::transmute(x) };
+    match o {
+        Some(_) => 1,
+        None => 0,
+    }
+}
+
+/// Writes `x` through `p`.
+#[inline(never)]
+fn put(p: &mut u64, x: u64) {
+    *p = x
+}
+
+/// A secret written through a borrow into this fn's own local, then a branch on it (a demo's source): not clean.
+#[inline(never)]
+pub fn via_borrow(x: u64) -> u64 {
+    let mut y = 0u64;
+    put(&mut y, x);
+    if y > 5 { 1 } else { 0 }
+}
+
+/// A secret's bytes copied by `copy_nonoverlapping` into an enum's storage, then a branch on its tag (a demo's source):
+/// the copy puns the secret into the tag.
+#[inline(never)]
+pub fn cno_tag(x: u64) -> u64 {
+    let mut o: Option<std::num::NonZeroU64> = None;
+    unsafe { std::ptr::copy_nonoverlapping(&x as *const u64 as *const u8, &mut o as *mut _ as *mut u8, 8) };
+    match o {
+        Some(_) => 1,
+        None => 0,
+    }
+}
+
+/// A secret copied by `copy_nonoverlapping` into a plain local (a demo's source): the copy's UB checks read the pointers'
+/// addresses, which are public, so every fn it reaches is clean.
+#[inline(never)]
+pub fn cno_plain(x: u64) -> u64 {
+    let mut y = 0u64;
+    unsafe { std::ptr::copy_nonoverlapping(&x, &mut y, 1) };
+    y ^ 1
+}
