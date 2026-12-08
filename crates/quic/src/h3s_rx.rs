@@ -1,0 +1,372 @@
+//! `H3ServerG`'s pipeline calls (`receive`, `refeed`) and `transmit`: each is `ConnApi` calls under the datagram's
+//! opening (`pipeline::receive_b`, `refeed_one_rtt_b` over any `ConnApi`), with G1 carried by `lemma_g1_step` and the
+//! ghost closed flag (ruling H34F-R1). The datagram's opening is not charged (Q22-Q25, as `pipeline::receive_b`).
+#![allow(unused_imports)]
+use vstd::prelude::*;
+
+use crate::aead::KeyPair;
+use crate::api::conn::ConnApi;
+use crate::api::cost::*;
+use crate::api_spec::conn_step::*;
+#[allow(unused_imports)]
+use crate::api_spec::conn_vocab::*;
+use crate::api_spec::h3s_compose::*;
+use crate::cid::{eq_bytes, LOCAL_CID_LEN};
+use crate::aead::SpecKeyPair;
+use crate::api_spec::conn_view::SpecConn;
+use crate::api_spec::h3s_view::SpecH3Server;
+use crate::header::SpecHeader;
+use crate::datagram::{OutDatagram, PathId, MAX_DATAGRAM};
+#[cfg(verus_keep_ghost)]
+use crate::datagram::plain_wf;
+use wire::varint::VARINT_MAX;
+use crate::h3_server_api::*;
+use crate::h3s_g1::*;
+use crate::h3s_glue::*;
+use crate::header::*;
+use crate::lifecycle::Phase;
+use crate::payload::PacketKind;
+use crate::pipeline::gate_keys;
+use crate::protect::*;
+use crate::conn::RAND_LEN;
+use byteq::budget::Budget;
+use h3::api::H3Api;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::pipe_step::*;
+#[cfg(verus_keep_ghost)]
+use crate::crypto_count::*;
+#[cfg(verus_keep_ghost)]
+use crate::pipeline::rx_keys;
+
+verus! {
+
+/// Whether every packet of `rx`, and its error's header, has Destination Connection ID `dcid`.
+fn all_to_g(rx: &Rx, dcid: &[u8]) -> (r: bool)
+    ensures
+        r == all_to_spec(rx@, dcid@),
+{
+    let mut i: usize = 0;
+    while i < rx.packets.len()
+        invariant
+            i <= rx.packets.len(),
+            forall|j: int| 0 <= j < i ==> (#[trigger] rx.packets@[j]).dcid@ == dcid@,
+        decreases rx.packets.len() - i,
+    {
+        if !eq_bytes(rx.packets[i].dcid.as_slice(), dcid) {
+            proof {
+                assert(rx@.packets[i as int].dcid == rx.packets@[i as int].dcid@);
+            }
+            return false;
+        }
+        i += 1;
+    }
+    let r = match &rx.error {
+        Some((_, h)) => eq_bytes(h.dcid.as_slice(), dcid),
+        None => true,
+    };
+    proof {
+        assert forall|j: int| 0 <= j < rx@.packets.len() implies (#[trigger] rx@.packets[j]).dcid == dcid@ by {
+            assert(rx@.packets[j].dcid == rx.packets@[j].dcid@);
+        }
+    }
+    r
+}
+
+/// The refeed that does nothing: the connection is not complete or not open, or the datagram has no header, or a
+/// packet belongs to another connection ID.
+proof fn lemma_refeed_skip(c: SpecConn, keys: Seq<Option<SpecKeyPair>>, d: Seq<u8>, path: PathId, now: u64, rand: Seq<u8>)
+    requires
+        !c.v_live(PacketKind::OneRtt) || !(c.v_phase_spec() is Open) || rfc_header(d, LOCAL_CID_LEN as nat) is None
+            || (rfc_header(d, LOCAL_CID_LEN as nat) matches Some(h) && !all_to_spec(
+                rx_of(c, seq![None, None, keys[2]], d),
+                header_dcid(h),
+            )),
+    ensures
+        refeed_step(c, keys, d, path, now, rand, c),
+{
+    reveal(refeed_step);
+}
+
+/// The refeed that runs: `c` to `n` by `on_datagram` on the 1-RTT packets.
+proof fn lemma_refeed_run(
+    c: SpecConn,
+    n: SpecConn,
+    keys: Seq<Option<SpecKeyPair>>,
+    d: Seq<u8>,
+    path: PathId,
+    now: u64,
+    rand: Seq<u8>,
+    h: SpecHeader,
+)
+    requires
+        c.v_live(PacketKind::OneRtt),
+        c.v_phase_spec() is Open,
+        rfc_header(d, LOCAL_CID_LEN as nat) == Some(h),
+        all_to_spec(rx_of(c, seq![None, None, keys[2]], d), header_dcid(h)),
+        conn_step_on_datagram(
+            c,
+            n,
+            path,
+            0,
+            rx_of(c, seq![None, None, keys[2]], d).packets,
+            rx_of(c, seq![None, None, keys[2]], d).error,
+            now,
+            rand,
+        ),
+    ensures
+        refeed_step(c, keys, d, path, now, rand, n),
+{
+    reveal(refeed_step);
+}
+
+proof fn lemma_h3s_refeed(
+    v0: SpecH3Server,
+    v1: SpecH3Server,
+    keys: Seq<Option<SpecKeyPair>>,
+    d: Seq<u8>,
+    path: PathId,
+    now: u64,
+    rand: Seq<u8>,
+)
+    requires
+        refeed_step(v0.conn, keys, d, path, now, rand, v1.conn),
+        h3s_conn_only(v0, v1),
+    ensures
+        h3s_step_refeed(v0, keys, d, path, now, rand, v1),
+{
+    reveal(h3s_step_refeed);
+}
+
+impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
+    /// `refeed_one_rtt`'s gate: a header only for a complete, open connection and a datagram that has one.
+    fn refeed_gate(&self, d: &[u8], Tracked(b): Tracked<&mut Budget>) -> (r: Option<Header>)
+        requires
+            self.wf(),
+            old(b).n() >= 2 * x_conn(0),
+        ensures
+            match r {
+                Some(h) => self.view().conn.v_live(PacketKind::OneRtt) && self.view().conn.v_phase_spec() is Open
+                    && rfc_header(d@, LOCAL_CID_LEN as nat) == Some(h@),
+                None => !self.view().conn.v_live(PacketKind::OneRtt) || !(self.view().conn.v_phase_spec() is Open)
+                    || rfc_header(d@, LOCAL_CID_LEN as nat) is None,
+            },
+            old(b).n() - final(b).n() <= 2 * x_conn(0),
+    {
+        if !self.conn.handshake_complete(Tracked(b)) {
+            return None;
+        }
+        let ph = self.conn.phase(Tracked(b));
+        if !matches!(ph, Phase::Open) {
+            return None;
+        }
+        parse_header(d, LOCAL_CID_LEN)
+    }
+
+    /// The datagram opened for a refeed: only the 1-RTT key (`refeed_one_rtt`'s `k1`).
+    #[verifier::spinoff_prover]
+    fn open_one_rtt(&self, d: &[u8], keys: &[Option<KeyPair>; 3], Tracked(b): Tracked<&mut Budget>) -> (rx: Rx)
+        requires
+            self.wf(),
+            old(b).n() >= 4 * x_conn(0),
+        ensures
+            rx@ == rx_of(self.view().conn, seq![None, None, keys.deep_view()[2]], d@),
+            forall|i: int| 0 <= i < rx.packets.len() ==> plain_wf(#[trigger] rx.packets@[i]@),
+            rx.error matches Some((e, h)) ==> e <= VARINT_MAX && plain_wf(h@),
+            old(b).n() - final(b).n() <= 4 * x_conn(0),
+    {
+        let k1 = [None, None, keys[2]];
+        let rx = self.open_gen(d, &k1, Tracked(b));
+        proof {
+            assert(k1.deep_view() =~= seq![None, None, keys.deep_view()[2]]);
+        }
+        rx
+    }
+
+    /// `pipeline::open_for` over `ConnApi`: the datagram opened for the connection, its 1-RTT keys gated on `gate`.
+    fn open_gen(&self, d: &[u8], keys: &[Option<KeyPair>; 3], Tracked(b): Tracked<&mut Budget>) -> (rx: Rx)
+        requires
+            self.wf(),
+            old(b).n() >= 4 * x_conn(0),
+        ensures
+            rx@ == rx_of(self.view().conn, keys.deep_view(), d@),
+            forall|i: int| 0 <= i < rx.packets.len() ==> plain_wf(#[trigger] rx.packets@[i]@),
+            rx.error matches Some((e, h)) ==> e <= VARINT_MAX && plain_wf(h@),
+            old(b).n() - final(b).n() <= 4 * x_conn(0),
+    {
+        hide(rfc_open_datagram);
+        let largest = [
+            self.conn.largest_pn(PacketKind::Initial, Tracked(b)),
+            self.conn.largest_pn(PacketKind::Handshake, Tracked(b)),
+            self.conn.largest_pn(PacketKind::OneRtt, Tracked(b)),
+        ];
+        let complete = self.conn.handshake_complete(Tracked(b));
+        let gk = gate_keys(keys, complete);
+        let rx = open_datagram(d, &gk, &largest);
+        proof {
+            assert(largest@ =~= largest3(self.view().conn));
+        }
+        rx
+    }
+}
+
+impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
+    pub fn receive(
+        &mut self,
+        d: &[u8],
+        path: PathId,
+        now: u64,
+        rand: &[u8; RAND_LEN],
+        keys: &[Option<KeyPair>; 3],
+        Tracked(b): Tracked<&mut Budget>,
+    )
+        requires
+            old(self).wf(),
+            old(b).n() >= x_h3s_bytes(d@.len() as nat, old(self).mem_len()),
+        ensures
+            final(self).wf(),
+            h3s_step_receive(old(self).view(), keys.deep_view(), d@, path, now, rand@, final(self).view()),
+            old(b).n() - final(b).n() <= x_h3s_bytes(d@.len() as nat, old(self).mem_len()),
+    {
+        proof {
+            lemma_conn_cost_values();
+            lemma_h3s_cost_values();
+        }
+        let rx = self.open_gen(d, keys, Tracked(b));
+        let ghost c0 = self.conn.view();
+        let ghost rxv = rx@;
+        proof {
+            lemma_open_datagram_load(d@, rx_keys(keys.deep_view(), c0.v_live(PacketKind::OneRtt)), largest3(c0));
+            reveal(rx_of);
+            assert(plains_load(rxv.packets) <= d@.len());
+        }
+        let Rx { packets, error, reset_tail } = rx;
+        proof {
+            assert(plains_view(packets@) == rxv.packets);
+            assert(x_conn(plains_load(plains_view(packets@))) <= x_conn(d@.len() as nat)) by (nonlinear_arith)
+                requires
+                    plains_load(plains_view(packets@)) <= d@.len(),
+                    x_conn(plains_load(plains_view(packets@))) == 0x4_0000 * plains_load(plains_view(packets@))
+                        + 0x4_0000,
+                    x_conn(d@.len() as nat) == 0x4_0000 * d@.len() + 0x4_0000;
+        }
+        self.conn.on_datagram(path, d.len(), packets, error, now, rand, Tracked(b));
+        let ghost c1 = self.conn.view();
+        proof {
+            lemma_g1_step(c0, c1, self.h3.view(), self.closed@);
+        }
+        self.closed = Ghost(h3s_closed_after(c0, c1, self.closed@));
+        if let Some(tail) = reset_tail {
+            self.conn.on_reset_candidate(&tail, now, Tracked(b));
+            proof {
+                lemma_g1_step(c1, self.conn.view(), self.h3.view(), self.closed@);
+            }
+            self.closed = Ghost(h3s_closed_after(c1, self.conn.view(), self.closed@));
+        }
+        proof {
+            reveal(h3s_step_receive);
+            reveal(pipe_receive_step);
+            let c2 = self.conn.view();
+            assert(pipe_mid(c0, rx_of(c0, keys.deep_view(), d@), d@, path, now, rand@, c1, c2));
+        }
+    }
+
+    pub fn transmit(&mut self, now: u64, Tracked(b): Tracked<&mut Budget>) -> (r: Option<OutDatagram>)
+        requires
+            old(self).wf(),
+            old(b).n() >= x_h3s_bytes(MAX_DATAGRAM as nat, old(self).mem_len()),
+        ensures
+            final(self).wf(),
+            h3s_step_transmit(old(self).view(), final(self).view(), now, h3s_out_view(r)),
+            old(b).n() - final(b).n() <= x_h3s_bytes(MAX_DATAGRAM as nat, old(self).mem_len()),
+    {
+        proof {
+            lemma_conn_le_glue(MAX_DATAGRAM as nat, old(self).mem_len());
+        }
+        let ghost c0 = self.conn.view();
+        let r = self.conn.poll_transmit(now, Tracked(b));
+        proof {
+            lemma_g1_step(c0, self.conn.view(), self.h3.view(), self.closed@);
+            reveal(h3s_step_transmit);
+        }
+        self.closed = Ghost(h3s_closed_after(c0, self.conn.view(), self.closed@));
+        r
+    }
+
+    #[verifier::spinoff_prover]
+    pub fn refeed(
+        &mut self,
+        d: &[u8],
+        path: PathId,
+        now: u64,
+        rand: &[u8; RAND_LEN],
+        keys: &[Option<KeyPair>; 3],
+        Tracked(b): Tracked<&mut Budget>,
+    )
+        requires
+            old(self).wf(),
+            old(b).n() >= x_h3s_bytes(d@.len() as nat, old(self).mem_len()),
+        ensures
+            final(self).wf(),
+            h3s_step_refeed(old(self).view(), keys.deep_view(), d@, path, now, rand@, final(self).view()),
+            old(b).n() - final(b).n() <= x_h3s_bytes(d@.len() as nat, old(self).mem_len()),
+    {
+        proof {
+            lemma_conn_cost_values();
+            lemma_h3s_cost_values();
+        }
+        let ghost v0 = self.view();
+        let hdr = match self.refeed_gate(d, Tracked(b)) {
+            Some(h) => h,
+            None => {
+                proof {
+                    lemma_refeed_skip(v0.conn, keys.deep_view(), d@, path, now, rand@);
+                lemma_h3s_refeed(v0, self.view(), keys.deep_view(), d@, path, now, rand@);
+                }
+                return;
+            },
+        };
+        let first = match &hdr {
+            Header::Long { dcid, .. } => dcid,
+            Header::Short { dcid, .. } => dcid,
+            Header::UnsupportedVersion { dcid, .. } => dcid,
+        };
+        let ghost h = hdr@;
+        proof {
+            assert(first@ == header_dcid(h));
+        }
+        let rx = self.open_one_rtt(d, keys, Tracked(b));
+        let ghost c0 = self.conn.view();
+        let ghost rxv = rx@;
+        proof {
+            lemma_open_datagram_load(d@, rx_keys(seq![None, None, keys.deep_view()[2]], c0.v_live(PacketKind::OneRtt)), largest3(c0));
+            reveal(rx_of);
+            assert(plains_load(rxv.packets) <= d@.len());
+        }
+        if all_to_g(&rx, first.as_slice()) {
+            let Rx { packets, error, reset_tail } = rx;
+            proof {
+                assert(plains_view(packets@) == rxv.packets);
+                assert(x_conn(plains_load(plains_view(packets@))) <= x_conn(d@.len() as nat)) by (nonlinear_arith)
+                    requires
+                        plains_load(plains_view(packets@)) <= d@.len(),
+                        x_conn(plains_load(plains_view(packets@))) == 0x4_0000 * plains_load(plains_view(packets@))
+                            + 0x4_0000,
+                        x_conn(d@.len() as nat) == 0x4_0000 * d@.len() + 0x4_0000;
+            }
+            self.conn.on_datagram(path, 0, packets, error, now, rand, Tracked(b));
+            proof {
+                lemma_g1_step(c0, self.conn.view(), self.h3.view(), self.closed@);
+                lemma_refeed_run(c0, self.conn.view(), keys.deep_view(), d@, path, now, rand@, h);
+                lemma_h3s_refeed(v0, SpecH3Server { conn: self.conn.view(), ..v0 }, keys.deep_view(), d@, path, now, rand@);
+            }
+            self.closed = Ghost(h3s_closed_after(c0, self.conn.view(), self.closed@));
+        } else {
+            proof {
+                lemma_refeed_skip(v0.conn, keys.deep_view(), d@, path, now, rand@);
+                lemma_h3s_refeed(v0, self.view(), keys.deep_view(), d@, path, now, rand@);
+            }
+        }
+    }
+}
+
+} // verus!
