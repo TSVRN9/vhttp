@@ -68,7 +68,8 @@
     ]
    ],
    "drop": [
-    "history_ok\\(\\)"
+    "history_ok\\(\\)",
+    "Connection::rs_kept"
    ],
    "doc": "`H3Server::pump`'s postcondition over the view, text unchanged but for the arguments' views, less `wf`, `history_ok`\n(H3ServerApi::wf) and the cost. Stand-in for the H3-4 fill's `pump_ensures`; `h3s_step_pump` (h3s_compose.rs) composes it."
   },
