@@ -12,6 +12,7 @@ mod backlog;
 mod glue;
 mod parts;
 mod receive;
+mod refusal_eq;
 mod test_support;
 
 use parts::*;
