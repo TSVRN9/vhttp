@@ -14,7 +14,7 @@ use super::h3_view::SpecH3;
 #[allow(unused_imports)]
 use super::h3_vocab::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::api::{h3_has_head, h3_kept, h3_quiet, h3_writes_new, h3_writes_only, h3_written};
+use crate::api::{h3_fed_kept, h3_has_head, h3_inv, h3_kept, h3_quiet, h3_writes_new, h3_writes_only, h3_written};
 #[allow(unused_imports)]
 use crate::codes::*;
 #[allow(unused_imports)]
@@ -656,6 +656,38 @@ pub proof fn lemma_open_kept_reset(old: SpecH3, new: SpecH3, id: u64, code: u64,
 {
     assert(new.v_req_state(y) == old.v_req_state(y));
     assert(new.v_req_hist(y) == old.v_req_hist(y));
+}
+
+/// After h3 wrote request stream `id` on a call without FIN (its own answer), it tracks the stream as `h3_quiet_open`
+/// (no longer received, no FIN seen), or it closed.
+pub proof fn lemma_open_after_write(old: SpecH3, new: SpecH3, id: u64, data: Seq<u8>, fin: bool, o1: Seq<Output>)
+    requires
+        h3_inv(old),
+        id % 4 == 0,
+        !fin,
+        h3_step_on_stream_data(old, new, id, data, fin, Seq::empty(), o1),
+        h3_writes_new(old, new, outs_view(o1)),
+        h3_fed_kept(old, new, id, fin),
+        h3_written(outs_view(o1), id),
+    ensures
+        h3_quiet_open(new, id) || new.v_closed(),
+{
+    lemma_added_empty(o1);
+    let a = outs_view(o1);
+    let i = choose|i: int| 0 <= i < a.len() && (#[trigger] a[i]) is StreamWrite && a[i]->StreamWrite_stream_id == id;
+    assert(!h3_quiet(old, id));
+    if !new.v_closed() {
+        assert(!old.v_closed());
+        assert(old.v_req_receiving(id) ==> !old.v_req_state(id)->0.fin_seen);
+        assert(new.v_req_known(id));
+        assert(h3_quiet(new, id));
+        if !old.v_req_known(id) && v_rejected_id(old, id) {
+            lemma_rejected_no_w(id, fin);
+            assert(!(a[i] is StreamWrite));
+        }
+        assert(!(old.v_req_known(id) && !old.v_req_receiving(id)));
+        assert(new.v_req_state(id)->0.fin_seen == fin);
+    }
 }
 
 } // verus!

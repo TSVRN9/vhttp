@@ -56,13 +56,15 @@ pub proof fn lemma_h3_inv(c: H3Conn)
     lemma_tables_open(c.reqs, c.unis, c.rhist@, c.uhist@, c.rstate@, c.uset@);
     assert forall|x: u64|
         (c.spec_h3().v_req_known(x) ==> x % 4 == 0 && !(c.spec_h3().v_req_state(x)->0.fin_seen
-            && !c.spec_h3().v_req_state(x)->0.send_open)) && (c.spec_h3().v_uni_known(x) ==> x % 4 == 2) by {
+            && !c.spec_h3().v_req_state(x)->0.send_open)) && (c.spec_h3().v_req_receiving(x)
+            ==> !c.spec_h3().v_req_state(x)->0.fin_seen) && (c.spec_h3().v_uni_known(x) ==> x % 4 == 2) by {
         lemma_req_get(tv(c.reqs), c.rhist@, c.rstate@, x);
         lemma_uni_get(tv(c.unis), c.uhist@, c.uset@, x);
         if c.spec_h3().v_req_known(x) {
             assert(c.req_known(x));
             assert(c.spec_h3().v_req_state(x) == c.req_state(x));
         }
+        assert(c.spec_h3().v_req_state(x) == c.req_state(x));
     }
 }
 
@@ -73,6 +75,7 @@ proof fn lemma_kept_data(old: H3Conn, new: H3Conn, id: u64, data: &[u8], fin: bo
         H3Conn::on_stream_data_ensures_b(old, new, id, data, fin, o0, o1, 0),
     ensures
         h3_kept(old.spec_h3(), new.spec_h3(), id, fin),
+        h3_fed_kept(old.spec_h3(), new.spec_h3(), id, fin),
 {
     lemma_view_acc(old);
     lemma_view_acc(new);

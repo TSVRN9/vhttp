@@ -103,6 +103,13 @@ pub open spec fn h3_kept(old: SpecH3, new: SpecH3, id: u64, fin: bool) -> bool {
             || old.v_req_state(y)->0.fin_seen)
 }
 
+/// Ruling H34F-R16: after `on_stream_data` on request stream `id`, h3 tracks it unless the call or an earlier one saw
+/// its FIN (a stream fed without FIN stays tracked, even a new one h3 answered itself), or the call closed.
+pub open spec fn h3_fed_kept(old: SpecH3, new: SpecH3, id: u64, fin: bool) -> bool {
+    id % 4 == 0 && !new.v_req_known(id) && !new.v_closed() ==> fin || (old.v_req_known(id)
+        && old.v_req_state(id)->0.fin_seen)
+}
+
 /// The most bytes `send_response`'s one write of `r` carries: the encoded field section (at most `fields_size + 2`,
 /// `response_wire`), the body as its first piece, and the HEADERS and DATA frame headers (at most 16 bytes each). The
 /// glue's `h3s_resp_over` is this expression over its piece cap.
@@ -235,11 +242,11 @@ pub proof fn lemma_allowed_h3_body_err_rejects(v: SpecH3, id: u64)
 
 /// The stream tables' invariant, which `H3Api::lemma_wf` states: request streams are client bidirectional streams
 /// (keys 0 mod 4), peer uni streams are 2 mod 4, and a request whose FIN was seen and whose sending part is closed is
-/// forgotten (so a request the transport has finished is no longer tracked).
+/// forgotten (so a request the transport has finished is no longer tracked); a request still received has seen no FIN.
 pub open spec fn h3_inv(v: SpecH3) -> bool {
     forall|x: u64|
         (v.v_req_known(x) ==> x % 4 == 0 && !(v.v_req_state(x)->0.fin_seen && !v.v_req_state(x)->0.send_open))
-            && (v.v_uni_known(x) ==> x % 4 == 2)
+            && (v.v_req_receiving(x) ==> !v.v_req_state(x)->0.fin_seen) && (v.v_uni_known(x) ==> x % 4 == 2)
 }
 /// Cost constants (§7.5: set with headroom; a fill may lower one, never raise it without a ruling): per byte, per
 /// call, per tree level (9b5's `L(n) + avl h`).
@@ -381,6 +388,7 @@ pub trait H3Api: Sized {
             h3_writes_new(old(self).view(), final(self).view(), outs_view(r@)),
             h3_writes_only(outs_view(r@), stream_id),
             h3_kept(old(self).view(), final(self).view(), stream_id, fin),
+            h3_fed_kept(old(self).view(), final(self).view(), stream_id, fin),
             old(b).n() - final(b).n() <= x_h3_stream_data(data@.len() as nat, old(self).mem_len()),
     ;
 
@@ -511,6 +519,7 @@ pub proof fn sat_H3Api(stream_id: u64, data: Seq<u8>, fin: bool, code: u64, resp
         h3_writes_new(r.1, r.1, outs_view(Seq::empty())),
         h3_writes_only(outs_view(Seq::empty()), stream_id),
         h3_kept(r.1, r.1, stream_id, fin),
+        h3_fed_kept(r.1, r.1, stream_id, fin),
 {
     let c = h3_closed_view();
     let f = SpecH3 { closed: false, ..c };
