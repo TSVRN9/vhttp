@@ -241,6 +241,33 @@ pub proof fn lemma_within_swapped(p: Seq<SpecPending>, q: Seq<SpecPending>, i: i
     }
 }
 
+/// `pop_front` keeps the entries within.
+pub proof fn lemma_within_skip1(p: Seq<SpecPending>)
+    requires
+        p.len() > 0,
+    ensures
+        pq_within(p, p.skip(1)),
+{
+    assert forall|j: int| 0 <= j < p.skip(1).len() implies pq_in(p, #[trigger] p.skip(1)[j]) by {
+        assert(p.skip(1)[j] == p[j + 1]);
+        assert(p[j + 1].id == p.skip(1)[j].id && p[j + 1].data == p.skip(1)[j].data);
+    }
+}
+
+/// `rotate` keeps the entries within.
+pub proof fn lemma_within_rotated(p: Seq<SpecPending>, off: nat)
+    requires
+        p.len() > 0,
+    ensures
+        pq_within(p, pq_rotated(p, off)),
+{
+    let q = pq_rotated(p, off);
+    assert forall|j: int| 0 <= j < q.len() implies pq_in(p, #[trigger] q[j]) by {
+        let k = if j == q.len() - 1 { 0 } else { j + 1 };
+        assert(p[k].id == q[j].id && p[k].data == q[j].data);
+    }
+}
+
 /// A queue is within itself.
 pub proof fn lemma_within_refl(p: Seq<SpecPending>)
     ensures

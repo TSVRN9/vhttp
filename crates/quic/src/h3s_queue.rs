@@ -232,7 +232,7 @@ impl PendQ {
     /// The slot of the `k`th entry.
     pub fn ix(&self, k: usize) -> (r: usize)
         requires
-            self.wf(),
+            self.head < H3S_PENDING_CAP,
             k <= H3S_PENDING_CAP,
         ensures
             r == pq_ix(self.head as int, k as int),
@@ -481,7 +481,7 @@ impl PendQ {
             assert forall|k: int| 0 <= k < n implies pq_ix(self.head as int, k) == pq_ix(h, k + 1) by {
                 lemma_ix(h, k, 0);
             }
-            assert forall|k: int| 0 <= k < n - 1 implies pq_ix(h, k + 1) != t && pq_ix(h, k + 1) != h by {
+            assert forall|k: int| 0 <= k < n - 1 implies #[trigger] pq_ix(h, k + 1) != t && pq_ix(h, k + 1) != h by {
                 lemma_ix(h, k + 1, n);
                 lemma_ix(h, k + 1, 0);
             }

@@ -25,6 +25,7 @@ use crate::h3s_glue::*;
 use crate::h3s_g1::*;
 use crate::h3s_pend::*;
 use crate::h3s_queue::*;
+use crate::h3s_rr::*;
 use crate::h3_server_api::*;
 use crate::api_spec::h3s_view::{SpecH3Server, SpecPending};
 #[cfg(verus_keep_ghost)]
@@ -245,7 +246,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
     /// and `F_CALLS` calls. FIN goes with the slice that reaches an entry's end; an entry the connection refuses is
     /// dropped (H34-R2); a fully handed-over entry is removed. A request stream whose entry left is released in the
     /// same call unless h3 still tracks it (H34F-R17), so each call frees the slot of every dead entry it tries.
-    pub fn flush(&mut self, Tracked(b): Tracked<&mut Budget>)
+    pub fn flush(&mut self, Tracked(b): Tracked<&mut Budget>) -> (att: Ghost<Seq<u64>>)
         requires
             old(self).wf(),
             old(b).n() >= x_flush(),
@@ -255,18 +256,24 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             final(self).conn.view().v_events_spec() == old(self).conn.view().v_events_spec(),
             final(self).h3.view() == old(self).h3.view(),
             final(self).started == old(self).started,
+            // Rulings H34F-R18, H34F-R19: round robin (`crate::h3s_rr`); `att` are the streams written, in order.
+            pq_rr_flush(old(self).pend.view(), final(self).pend.view(), att@),
             old(b).n() - final(b).n() <= x_flush(),
     {
         let ghost c_init = self.conn.view();
         let ghost n0 = b.n();
+        let ghost v_init = self.pend.view();
+        let ghost mut att: Seq<u64> = Seq::empty();
+        let ghost mut nd: Seq<SpecPending> = Seq::empty();
         let mut left: usize = B_PUMP as usize;
         let mut tries: usize = 0;
         proof {
             lemma_pump_kept_refl(c_init);
             lemma_conn_cost_values();
             assert(x_fstep() == 0x5_0070);
+            assert(v_init.skip(0) + nd =~= v_init);
         }
-        while tries < F_CALLS && left > 0 && self.pend.entries.len() > 0
+        while tries < F_CALLS && left > 0 && self.pend.len > 0
             invariant
                 self.wf(),
                 pump_kept(self.conn.view(), c_init),
@@ -279,17 +286,24 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                 b.n() >= 0x4_0000 * (left as nat + (F_CALLS - tries) as nat) + (F_CALLS - tries) as nat * x_fstep(),
                 n0 + 0x4_0000 * (left as nat + (F_CALLS - tries) as nat) + (F_CALLS - tries) as nat * x_fstep()
                     <= b.n() + x_flush(),
+                att.len() == tries,
+                forall|j: int| 0 <= j < tries && j < v_init.len() ==> #[trigger] att[j] == v_init[j].id,
+                tries <= v_init.len() ==> self.pend.view() == v_init.skip(tries as int) + nd,
+                left + 76 * tries >= B_PUMP,
             decreases F_CALLS - tries,
         {
-            let n = self.pend.entries.len();
-            let i = self.pend.cur % n;
+            let ghost v0 = self.pend.view();
             let (id, off, dlen, fin) = {
-                let e = self.pend.entries.index(i);
+                let e = self.pend.at(0);
                 (e.id, e.off, e.data.len(), e.fin)
             };
             proof {
-                self.pend.entries.lemma_wf();
-                assert(self.pend.entries@[i as int].off <= self.pend.entries@[i as int].data@.len());
+                assert(v0[0].off <= v0[0].data.len());
+                assert(h3s_entry_ok(self.conn.view(), self.h3.view(), self.es@, v0[0].id, v0[0].data.len()));
+                assert(dlen <= 76);
+                if tries < v_init.len() {
+                    assert(v0[0] == v_init[tries as int]);
+                }
             }
             let rest = dlen - off;
             let given = if rest < left { rest } else { left };
@@ -308,7 +322,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                 assert(x_conn(given as nat) == 0x4_0000 * (given as nat + 1));
             }
             let r = {
-                let e = self.pend.entries.index(i);
+                let e = self.pend.at(0);
                 let sl = slice_subrange(e.data.as_slice(), off, off + given);
                 self.conn.stream_write(id, sl, fin_now, Tracked(b))
             };
@@ -316,7 +330,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                 self.conn.lemma_wf();
                 lemma_rx_step_of_by(c0, self.conn.view(), write_fin(id, given as nat, fin_now, r), None);
                 lemma_g_step(c0, self.conn.view(), self.h3.view(), self.es@, self.pend.view());
-                lemma_pump_kept_write(c0, self.conn.view(), id, self.pend.view()[i as int].data.subrange(off as int, (off + given) as int), fin_now, r);
+                lemma_pump_kept_write(c0, self.conn.view(), id, v0[0].data.subrange(off as int, (off + given) as int), fin_now, r);
                 lemma_pump_kept_trans(self.conn.view(), c0, c_init);
             }
             self.es = Ghost(h3s_es_next(c0, self.conn.view(), self.es@));
@@ -324,21 +338,24 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                 Ok(w) => given == rest && w == given,
                 Err(_) => true,
             };
-            let ghost v0 = self.pend.view();
             let ghost c1 = self.conn.view();
             let ghost bw = b.n();
             proof {
-                assert(h3s_entry_ok(c1, self.h3.view(), self.es@, v0[i as int].id, v0[i as int].data.len()));
+                assert(h3s_entry_ok(c1, self.h3.view(), self.es@, v0[0].id, v0[0].data.len()));
                 assert(bb - bw <= x_conn(given as nat));
             }
             if done {
-                self.pend.remove_id(id);
+                self.pend.pop_front();
                 proof {
-                    assert(pq_has(v0, id));
-                    let k = choose|k: int|
-                        0 <= k < v0.len() && v0[k].id == id && pq_swapped(v0, self.pend.view(), k);
-                    lemma_within_swapped(v0, self.pend.view(), k);
+                    lemma_within_skip1(v0);
                     lemma_pend_within(c1, self.h3.view(), self.es@, v0, self.pend.view(), Seq::empty());
+                    assert forall|j: int| 0 <= j < v0.skip(1).len() implies (#[trigger] v0.skip(1)[j]).id != id by {
+                        assert(v0.skip(1)[j] == v0[j + 1]);
+                        assert(!pq_same(v0, 0, j + 1));
+                    }
+                    if tries < v_init.len() {
+                        assert(v0.skip(1) =~= v_init.skip(tries as int + 1) + nd);
+                    }
                     assert((F_CALLS - tries) as nat * x_fstep() >= x_fstep()) by (nonlinear_arith)
                         requires F_CALLS - tries >= 1;
                 }
@@ -353,16 +370,19 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                     Ok(w) => w,
                     Err(_) => 0,
                 };
-                self.pend.set_off(i, off + w);
-                self.pend.cur = i + 1;
+                self.pend.rotate(off + w);
                 proof {
-                    lemma_within_update(v0, i as int, (off + w) as nat);
+                    lemma_within_rotated(v0, (off + w) as nat);
                     lemma_pend_within(c1, self.h3.view(), self.es@, v0, self.pend.view(), Seq::empty());
-                    let v1 = self.pend.view();
-                    assert forall|a: int, bb2: int| 0 <= a < v1.len() && 0 <= bb2 < v1.len() && #[trigger] pq_same(v1, a, bb2) implies a == bb2 by {
-                        assert(pq_same(v0, a, bb2));
+                    let x = SpecPending { off: (off + w) as nat, ..v0[0] };
+                    if tries < v_init.len() {
+                        assert(pq_rotated(v0, (off + w) as nat) =~= v_init.skip(tries as int + 1) + nd.push(x));
                     }
+                    nd = nd.push(x);
                 }
+            }
+            proof {
+                att = att.push(id);
             }
             proof {
                 assert(bw - b.n() <= x_rel());
@@ -372,6 +392,18 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             left = left - given;
             tries = tries + 1;
         }
+        proof {
+            assert(B_PUMP == 4096);
+            if tries < F_CALLS {
+                assert(self.pend.view().len() == 0);
+            }
+            assert forall|k: int| F_CALLS <= k < v_init.len() implies k - F_CALLS < self.pend.view().len()
+                && #[trigger] self.pend.view()[k - F_CALLS] == v_init[k] by {
+                assert(tries == F_CALLS);
+                assert(self.pend.view() == v_init.skip(F_CALLS as int) + nd);
+            }
+        }
+        Ghost(att)
     }
 }
 
@@ -516,8 +548,12 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             final(self).started == old(self).started,
             final(self).h3_closed == old(self).h3_closed,
             r == (o is CloseConnection),
+            pq_kept_order(old(self).pend.view(), final(self).pend.view()),
             old(b).n() - final(b).n() <= x_apply(),
     {
+        proof {
+            lemma_order_refl(self.pend.view());
+        }
         proof {
             lemma_conn_cost_values();
             lemma_pump_kept_refl(self.conn.view());
@@ -530,7 +566,12 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                 proof {
                     lemma_write_push(c0, self.h3.view(), self.es@, self.pend.view(), tail, ov);
                 }
+                let ghost v0 = self.pend.view();
                 self.pend.push_new(PEntry { id: stream_id, data, off: 0, fin });
+                proof {
+                    lemma_order_push(v0, self.pend.view().last());
+                    assert(v0.push(self.pend.view().last()) =~= self.pend.view());
+                }
             },
             Output::ResetStream { stream_id, code } => {
                 let ghost v0 = self.pend.view();
@@ -541,6 +582,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                         let k = choose|k: int|
                             0 <= k < v0.len() && v0[k].id == stream_id && pq_swapped(v0, v1, k);
                         lemma_within_swapped(v0, v1, k);
+                        lemma_order_swapped(v0, v1, k);
                     } else {
                         lemma_within_refl(v0);
                     }
@@ -626,9 +668,11 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             final(self).h3_closed == old(self).h3_closed,
             closed == exists|i: int| 0 <= i < outs@.len() && #[trigger] outs@[i] is CloseConnection,
             outs@.len() == 0 ==> final(self).conn.view() == old(self).conn.view() && final(self).es@ == old(self).es@,
+            exists|path: Seq<Seq<SpecPending>>| #[trigger] pq_path(old(self).pend.view(), final(self).pend.view(), path),
             old(b).n() - final(b).n() <= outs@.len() * x_apply(),
     {
         let ghost s = outs@;
+        let ghost mut path = seq![self.pend.view()];
         let ghost sv = outs_view(s);
         let ghost a0 = app@;
         let mut outs = outs;
@@ -664,6 +708,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                 self.h3_closed == old(self).h3_closed,
                 closed == exists|i: int| 0 <= i < k && #[trigger] s[i] is CloseConnection,
                 n == 0 ==> self.conn.view() == old(self).conn.view() && self.es@ == old(self).es@,
+                pq_path(old(self).pend.view(), self.pend.view(), path),
                 n <= MAX_OUTS,
                 b.n() >= (n - k) * 0x8_0200,
                 old(b).n() - b.n() <= k * 0x8_0200,
@@ -687,11 +732,17 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                 lemma_outs_next(c0, self.h3.view(), es0, p0, self.conn.view(), self.es@, self.pend.view(), tail, sv, k as int);
                 lemma_pump_kept_trans(self.conn.view(), c0, old(self).conn.view());
                 lemma_app_trans(a0, a1, app@);
+                lemma_path_one(p0, self.pend.view());
+                lemma_path_cat(old(self).pend.view(), p0, self.pend.view(), path, seq![p0, self.pend.view()]);
+                path = path + seq![p0, self.pend.view()].skip(1);
             }
             if r {
                 closed = true;
             }
             k = k + 1;
+        }
+        proof {
+            assert(pq_path(old(self).pend.view(), self.pend.view(), path));
         }
         closed
     }
@@ -883,12 +934,16 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                 o0,
                 o1,
             ),
+            exists|path: Seq<Seq<SpecPending>>| #[trigger] pq_path(old(self).pend.view(), final(self).pend.view(), path),
             old(b).n() - final(b).n() <= x_feed(ev_load(e@)),
     {
         let ghost h0 = self.h3.view();
         let ghost es0 = self.es@;
         let ghost cf = self.conn.view();
         let ghost pf = self.pend.view();
+        proof {
+            lemma_path_refl(pf);
+        }
         let ghost ev = e@;
         let ghost a0 = app@;
         let ghost b0 = b.n();
@@ -1126,9 +1181,12 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             app_grew(old(app)@, final(app)@),
             pump_kept(final(self).conn.view(), old(self).conn.view()),
             v_fed(old(self).h3.view(), rest, final(self).h3.view()),
+            // Rulings H34F-R18, H34F-R19: the queue changes only by order-keeping operations (`crate::h3s_rr`).
+            exists|path: Seq<Seq<SpecPending>>| #[trigger] pq_path(old(self).pend.view(), final(self).pend.view(), path),
             old(b).n() - final(b).n() <= x_feedall(rest),
     {
         let ghost h_start = self.h3.view();
+        let ghost mut path = seq![self.pend.view()];
         let ghost a0 = app@;
         let ghost n0 = b.n();
         let m = evs.len();
@@ -1160,6 +1218,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                 app_grew(a0, app@),
                 pump_kept(self.conn.view(), old(self).conn.view()),
                 v_fed(h_start, rest.take(k as int), self.h3.view()),
+                pq_path(old(self).pend.view(), self.pend.view(), path),
                 b.n() + 0x1_0000 * h3s_events_load(rest.take(k as int)) + 0x45_0000 * k >= n0,
                 n0 >= x_feedall(rest),
                 b.n() >= x_feedall(rest) - (0x1_0000 * h3s_events_load(rest.take(k as int)) + 0x45_0000 * k),
@@ -1170,6 +1229,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             let ghost a1 = app@;
             let ghost c0 = self.conn.view();
             let ghost h_cur = self.h3.view();
+            let ghost p_cur = self.pend.view();
             let ghost bk = b.n();
             let e = evs.replace(k, StreamEvent::Reset { id: 0, code: 0 });
             let (id_t, term, stop) = match &e {
@@ -1223,6 +1283,11 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                 assert(bt - bq <= x_feed(ev_load(e@)));
                 assert(bk >= x_feedall(rest) - (0x1_0000 * h3s_events_load(rest.take(k as int)) + 0x45_0000 * k));
                 assert(bq >= 0x4_A600);
+            }
+            proof {
+                let pe = choose|pe: Seq<Seq<SpecPending>>| #[trigger] pq_path(p_cur, self.pend.view(), pe);
+                lemma_path_cat(old(self).pend.view(), p_cur, self.pend.view(), path, pe);
+                path = path + pe.skip(1);
             }
             let ghost c_mid = self.conn.view();
             self.release_fed(id_t, term, tr0, Ghost(rk), Ghost(h_cur), Tracked(b));

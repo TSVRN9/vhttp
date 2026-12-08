@@ -1,6 +1,6 @@
-//! Ruling H34F-R18: `flush` serves the pending queue round robin, so every queued entry is written in turn. An entry
-//! never moves back in the queue between flushes (`pq_kept_order`: a push goes to the back, a removal moves the back
-//! entry into the hole), and each flush writes the first `F_CALLS` entries and moves the rest `F_CALLS` places forward
+//! Rulings H34F-R18, H34F-R19: `flush` serves the pending queue round robin, so every queued entry is written in turn. An entry
+//! never moves back in the queue between flushes while it stays queued (`pq_path`: a push goes to the back, a removal
+//! moves the back entry into the hole), and each flush writes the first `F_CALLS` entries and moves the rest `F_CALLS` places forward
 //! (`pq_rr_flush`). So an entry `r` places from the front is written within `r / F_CALLS + 1` flushes: within
 //! `ceil(H3S_PENDING_CAP / F_CALLS) = 7` (`lemma_rr_live`, `lemma_rr_bound`).
 #![allow(unused_imports)]
@@ -30,17 +30,35 @@ pub open spec fn pq_kept_order(v0: Seq<SpecPending>, v1: Seq<SpecPending>) -> bo
     forall|k: int, j: int, id: u64| #[trigger] pq_at(v0, k, id) && #[trigger] pq_at(v1, j, id) ==> j <= k
 }
 
-/// A change of the queue between two states of a trace: a flush with the streams it wrote, or another change.
+/// `path` runs from `v0` to `v1` by single queue operations, each keeping the order (a glue call may remove an entry
+/// and push one of the same stream later, so two states alone do not say the entry stayed).
+pub open spec fn pq_path(v0: Seq<SpecPending>, v1: Seq<SpecPending>, path: Seq<Seq<SpecPending>>) -> bool {
+    &&& path.len() >= 1
+    &&& path[0] == v0
+    &&& path.last() == v1
+    &&& forall|i: int| 0 <= i < path.len() - 1 ==> pq_kept_order(#[trigger] path[i], path[i + 1])
+}
+
+/// A change of the queue between two states of a trace: a flush with the streams it wrote, or other operations.
 pub enum RrStep {
     Flush(Seq<u64>),
-    Other,
+    Other(Seq<Seq<SpecPending>>),
 }
 
 pub open spec fn rr_ok(v0: Seq<SpecPending>, v1: Seq<SpecPending>, s: RrStep) -> bool {
     match s {
         RrStep::Flush(att) => pq_rr_flush(v0, v1, att),
-        RrStep::Other => pq_kept_order(v0, v1),
+        RrStep::Other(path) => pq_path(v0, v1, path),
     }
+}
+
+/// Stream `id` is queued in every state the steps pass through.
+pub open spec fn rr_stays(st: Seq<RrStep>, id: u64) -> bool {
+    forall|i: int, m: int|
+        0 <= i < st.len() && #[trigger] st[i] is Other && 0 <= m < st[i]->Other_0.len() ==> pq_has(
+            #[trigger] st[i]->Other_0[m],
+            id,
+        )
 }
 
 /// The flushes among the steps.
@@ -69,7 +87,100 @@ pub open spec fn rr_unwritten(st: Seq<RrStep>, id: u64) -> bool {
 pub open spec fn rr_trace(qs: Seq<Seq<SpecPending>>, st: Seq<RrStep>, id: u64) -> bool {
     &&& qs.len() == st.len() + 1
     &&& forall|i: int| 0 <= i < st.len() ==> rr_ok(#[trigger] qs[i], qs[i + 1], st[i])
-    &&& forall|i: int| 0 <= i < qs.len() ==> pq_ids_distinct(#[trigger] qs[i]) && pq_has(qs[i], id)
+    &&& forall|i: int| 0 <= i < qs.len() ==> pq_has(#[trigger] qs[i], id)
+    &&& rr_stays(st, id)
+}
+
+/// Along a path where stream `id` stays queued, its entry moves no further from the front.
+pub proof fn lemma_path_order(path: Seq<Seq<SpecPending>>, id: u64, k: int)
+    requires
+        path.len() >= 1,
+        forall|i: int| 0 <= i < path.len() - 1 ==> pq_kept_order(#[trigger] path[i], path[i + 1]),
+        forall|m: int| 0 <= m < path.len() ==> pq_has(#[trigger] path[m], id),
+        pq_at(path[0], k, id),
+    ensures
+        exists|j: int| j <= k && pq_at(path.last(), j, id),
+    decreases path.len(),
+{
+    if path.len() == 1 {
+        assert(pq_at(path.last(), k, id));
+    } else {
+        let p0 = path.drop_last();
+        assert forall|i: int| 0 <= i < p0.len() - 1 implies pq_kept_order(#[trigger] p0[i], p0[i + 1]) by {
+            assert(pq_kept_order(path[i], path[i + 1]));
+        }
+        assert forall|m: int| 0 <= m < p0.len() implies pq_has(#[trigger] p0[m], id) by {
+            assert(pq_has(path[m], id));
+        }
+        lemma_path_order(p0, id, k);
+        let j = choose|j: int| j <= k && pq_at(p0.last(), j, id);
+        let n = path.len() - 1;
+        assert(p0.last() == path[n - 1]);
+        assert(pq_kept_order(path[n - 1], path[n]));
+        assert(pq_has(path[n], id));
+        let q = choose|q: int| 0 <= q < path[n].len() && (#[trigger] path[n][q]).id == id;
+        assert(pq_at(path[n - 1], j, id) && pq_at(path[n], q, id));
+        assert(pq_at(path.last(), q, id));
+    }
+}
+
+/// One order-keeping operation is a path.
+pub proof fn lemma_path_one(v0: Seq<SpecPending>, v1: Seq<SpecPending>)
+    requires
+        pq_kept_order(v0, v1),
+    ensures
+        pq_path(v0, v1, seq![v0, v1]),
+{
+    let p = seq![v0, v1];
+    assert forall|i: int| 0 <= i < p.len() - 1 implies pq_kept_order(#[trigger] p[i], p[i + 1]) by {
+        assert(i == 0);
+    }
+}
+
+/// No operation is a path.
+pub proof fn lemma_path_refl(v: Seq<SpecPending>)
+    ensures
+        pq_path(v, v, seq![v]),
+{
+}
+
+/// Paths compose.
+pub proof fn lemma_path_cat(
+    a: Seq<SpecPending>,
+    b: Seq<SpecPending>,
+    c: Seq<SpecPending>,
+    p1: Seq<Seq<SpecPending>>,
+    p2: Seq<Seq<SpecPending>>,
+)
+    requires
+        pq_path(a, b, p1),
+        pq_path(b, c, p2),
+    ensures
+        pq_path(a, c, p1 + p2.skip(1)),
+{
+    let p = p1 + p2.skip(1);
+    let n1 = p1.len();
+    assert forall|i: int| 0 <= i < p.len() - 1 implies pq_kept_order(#[trigger] p[i], p[i + 1]) by {
+        if i < n1 - 1 {
+            assert(p[i] == p1[i] && p[i + 1] == p1[i + 1]);
+        } else {
+            let m = i - n1 + 1;
+            assert(p[i] == p2[m]) by {
+                if i == n1 - 1 {
+                    assert(p[i] == p1.last());
+                } else {
+                    assert(p[i] == p2.skip(1)[i - n1]);
+                }
+            }
+            assert(p[i + 1] == p2.skip(1)[i + 1 - n1]);
+            assert(pq_kept_order(p2[m], p2[m + 1]));
+        }
+    }
+    if p2.len() == 1 {
+        assert(p =~= p1);
+    } else {
+        assert(p.last() == p2.skip(1).last());
+    }
 }
 
 /// The round-robin lemma: an entry `r` places from the front that stays queued and is never written has seen at most
@@ -92,8 +203,15 @@ pub proof fn lemma_rr_live(qs: Seq<Seq<SpecPending>>, st: Seq<RrStep>, id: u64, 
         assert forall|i: int| 0 <= i < st0.len() implies rr_ok(#[trigger] qs0[i], qs0[i + 1], st0[i]) by {
             assert(rr_ok(qs[i], qs[i + 1], st[i]));
         }
-        assert forall|i: int| 0 <= i < qs0.len() implies pq_ids_distinct(#[trigger] qs0[i]) && pq_has(qs0[i], id) by {
-            assert(pq_ids_distinct(qs[i]) && pq_has(qs[i], id));
+        assert forall|i: int| 0 <= i < qs0.len() implies pq_has(#[trigger] qs0[i], id) by {
+            assert(pq_has(qs[i], id));
+        }
+        assert forall|i: int, m: int|
+            0 <= i < st0.len() && #[trigger] st0[i] is Other && 0 <= m < st0[i]->Other_0.len() implies pq_has(
+            #[trigger] st0[i]->Other_0[m],
+            id,
+        ) by {
+            assert(st[i] == st0[i]);
         }
         assert forall|i: int, j: int|
             0 <= i < st0.len() && #[trigger] st0[i] is Flush && 0 <= j < st0[i]->Flush_0.len() implies #[trigger] st0[i]->Flush_0[j]
@@ -107,8 +225,6 @@ pub proof fn lemma_rr_live(qs: Seq<Seq<SpecPending>>, st: Seq<RrStep>, id: u64, 
         assert(qs0.last() == v0);
         assert(qs.last() == v1);
         assert(rr_ok(v0, v1, st[n]));
-        assert(pq_has(v1, id));
-        let q = choose|q: int| 0 <= q < v1.len() && (#[trigger] v1[q]).id == id;
         match st[n] {
             RrStep::Flush(att) => {
                 if p < F_CALLS {
@@ -122,11 +238,14 @@ pub proof fn lemma_rr_live(qs: Seq<Seq<SpecPending>>, st: Seq<RrStep>, id: u64, 
                 assert(F_CALLS * rr_flushes(st) == F_CALLS * rr_flushes(st0) + F_CALLS) by (nonlinear_arith)
                     requires rr_flushes(st) == rr_flushes(st0) + 1;
             },
-            RrStep::Other => {
-                assert(pq_at(v0, p, id) && pq_at(v1, q, id));
-                assert(q <= p);
+            RrStep::Other(path) => {
+                assert forall|m: int| 0 <= m < path.len() implies pq_has(#[trigger] path[m], id) by {
+                    assert(st[n] is Other && st[n]->Other_0[m] == path[m]);
+                }
+                lemma_path_order(path, id, p);
+                let j = choose|j: int| j <= p && pq_at(path.last(), j, id);
                 assert(rr_flushes(st) == rr_flushes(st0));
-                assert(pq_at(qs.last(), q, id));
+                assert(pq_at(qs.last(), j, id));
             },
         }
     }
