@@ -2021,15 +2021,21 @@ fn basic_q(q: &[u8]) -> (r: (bool, Vec<u8>, Ghost<nat>))
     (basic, qs, Ghost(w1 + w2 + w3))
 }
 
-/// One more factor's verdict: the ANDed range.
+/// Every factor of `fv[f0..k]` meets `factor_ok` (opaque: lucas_factors' loop carries it as one atom).
+#[verifier::opaque]
+pub open spec fn factors_ok_to(q: Seq<u8>, a: Seq<u8>, prev: Seq<SpecNode>, fv: Seq<SpecFactor>, f0: int, k: int) -> bool {
+    forall|j: int| f0 <= j < k ==> factor_ok(q, a, prev, #[trigger] fv[j])
+}
+
 proof fn lemma_factors_ok_step(q: Seq<u8>, a: Seq<u8>, prev: Seq<SpecNode>, fv: Seq<SpecFactor>, f0: int, k: int, ok: bool, one: bool)
     requires
         0 <= f0 <= k < fv.len(),
-        ok == (forall|j: int| f0 <= j < k ==> factor_ok(q, a, prev, #[trigger] fv[j])),
+        ok == factors_ok_to(q, a, prev, fv, f0, k),
         one == factor_ok(q, a, prev, fv[k]),
     ensures
-        (ok && one) == (forall|j: int| f0 <= j < k + 1 ==> factor_ok(q, a, prev, #[trigger] fv[j])),
+        (ok && one) == factors_ok_to(q, a, prev, fv, f0, k + 1),
 {
+    reveal(factors_ok_to);
 }
 
 /// One factor of `lucas_factors`: its verdict and work.
@@ -2118,6 +2124,9 @@ fn lucas_factors(
     let ghost prev = nodes_view(ns@, fs@, nf).take(i as int);
     let mut ok = true;
     let mut k = f0;
+    proof {
+        reveal(factors_ok_to);
+    }
     while k < f1
         invariant
             1 <= qs@.len() <= 512,
@@ -2129,7 +2138,7 @@ fn lucas_factors(
             nf.len() == ns@.len(),
             f0 <= k <= f1 <= fs@.len(),
             prev == nodes_view(ns@, fs@, nf).take(i as int),
-            ok == (forall|j: int| f0 <= j < k ==> factor_ok(qs@, a@, prev, #[trigger] fview(fs@)[j])),
+            ok == factors_ok_to(qs@, a@, prev, fview(fs@), f0 as int, k as int),
             sh == shape(ns@, fs@, nf),
             work == c_lucas_factors(sh, i as nat, qs@.len(), qm1@.len(), a@.len(), f0 as nat, k as nat),
         decreases f1 - k,
@@ -2145,6 +2154,9 @@ fn lucas_factors(
             work = work + w;
         }
         k += 1;
+    }
+    proof {
+        reveal(factors_ok_to);
     }
     (ok, Ghost(work))
 }

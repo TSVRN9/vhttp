@@ -1245,19 +1245,29 @@ proof fn lemma_link(chain: Seq<Vec<u8>>, v: Seq<CertInfo>, j: int)
 {
 }
 
+proof fn lemma_link_issuer(chain: Seq<Vec<u8>>, v: Seq<CertInfo>, j: int)
+    requires
+        0 <= j < v.len() - 1,
+        v.len() == chain.len(),
+        link(chain, v, j),
+    ensures
+        cinfo(chain, v)[j].issuer == cinfo(chain, v)[j + 1].subject,
+{
+}
+
+#[verifier::spinoff_prover]
 proof fn lemma_links_order(chain: Seq<Vec<u8>>, v: Seq<CertInfo>)
     requires
-        ranges_wf(chain, v),
+        v.len() == chain.len(),
         forall|j: int| 0 <= j < v.len() - 1 ==> #[trigger] link(chain, v, j),
     ensures
         order_ok(cinfo(chain, v)),
 {
-    reveal(order_ok);
     let c = cinfo(chain, v);
     assert forall|j: int| 0 <= j < c.len() - 1 implies (#[trigger] c[j]).issuer == c[j + 1].subject by {
-        assert(link(chain, v, j));
-        lemma_link(chain, v, j);
+        lemma_link_issuer(chain, v, j);
     }
+    reveal(order_ok);
 }
 
 proof fn lemma_break_order(chain: Seq<Vec<u8>>, v: Seq<CertInfo>, j: int)
@@ -1553,7 +1563,6 @@ fn load_front(argv: &[Vec<u8>], files: &[Vec<u8>]) -> (r: (Result<(Args, Addr), 
 
 /// The loader (`spec_load`): the server's configuration and listen address from the operator's arguments and files.
 /// Its work is `c_load`: linear in the octets, the RSA key's checks, and `build_config`'s.
-#[verifier::spinoff_prover]
 pub fn load(argv: &[Vec<u8>], files: &[Vec<u8>]) -> (r: (Result<Loaded, LoadErr>, Ghost<nat>))
     ensures
         match r.0 {
@@ -1579,6 +1588,7 @@ pub fn load(argv: &[Vec<u8>], files: &[Vec<u8>]) -> (r: (Result<Loaded, LoadErr>
     let ghost w1: nat = 0;
     proof {
         work = work + w0;
+        lemma_c_load(sa, sf, 0, 0, 0, 0, w0, 0, 0, 0, 0, 0, 0);
         assert(sf[a.cert as int] == files@[a.cert as int]@);
         assert(sf[a.key as int] == files@[a.key as int]@);
         lemma_tot_ge(sf, a.cert as int);
@@ -1593,6 +1603,49 @@ pub fn load(argv: &[Vec<u8>], files: &[Vec<u8>]) -> (r: (Result<Loaded, LoadErr>
         None => return (Err(LoadErr::CertFile), Ghost(work)),
         Some(c) => c,
     };
+    load_back(argv, files, a, listen, chain, Ghost(w0), Ghost(w2))
+}
+
+/// `load`'s second part, from the parsed certificate chain on: the key file, the key, the chain's checks, the
+/// configuration. `w0` and `w2` are the work of the arguments and the certificate file, already spent.
+#[verifier::spinoff_prover]
+fn load_back(argv: &[Vec<u8>], files: &[Vec<u8>], a: Args, listen: Addr, chain: Vec<Vec<u8>>, Ghost(w0): Ghost<nat>, Ghost(w2): Ghost<nat>) -> (r: (Result<Loaded, LoadErr>, Ghost<nat>))
+    requires
+        spec_args(argv@.map_values(|v: Vec<u8>| v@)) == Some(a@),
+        files@.len() == argv@.len(),
+        a.cert < files@.len(),
+        a.key < files@.len(),
+        spec_listen(argv@.map_values(|v: Vec<u8>| v@), a@) == Some(listen),
+        spec_certs(files@[a.cert as int]@) == Some(chain.deep_view()),
+        chain@.len() >= 1,
+        chain@.len() <= files@[a.cert as int]@.len(),
+        tot(chain.deep_view()) <= files@[a.cert as int]@.len(),
+        w0 <= 12 * argv@.len() + 4 * tot(argv@.map_values(|v: Vec<u8>| v@)) + 4,
+        w2 <= 23 * files@[a.cert as int]@.len(),
+    ensures
+        match r.0 {
+            Ok(l) => spec_load(argv@.map_values(|v: Vec<u8>| v@), files@.map_values(|v: Vec<u8>| v@)) == Ok::<
+                SpecLoad,
+                LoadErr,
+            >(SpecLoad { chains: l.cfg@, listen: l.listen }) && l.cfg@ == config_of(
+                argv@.map_values(|v: Vec<u8>| v@),
+                files@.map_values(|v: Vec<u8>| v@),
+            )->Some_0.chains,
+            Err(e) => allowed_load_err(argv@.map_values(|v: Vec<u8>| v@), files@.map_values(|v: Vec<u8>| v@), e),
+        },
+        r.1@ <= c_load(argv@.map_values(|v: Vec<u8>| v@), files@.map_values(|v: Vec<u8>| v@)),
+{
+    let ghost sa = argv@.map_values(|v: Vec<u8>| v@);
+    let ghost sf = files@.map_values(|v: Vec<u8>| v@);
+    let ghost mut work: nat = w0 + w2;
+    let ghost w1: nat = 0;
+    proof {
+        assert(sf[a.cert as int] == files@[a.cert as int]@);
+        assert(sf[a.key as int] == files@[a.key as int]@);
+        lemma_tot_ge(sf, a.cert as int);
+        lemma_tot_ge(sf, a.key as int);
+        lemma_c_load(sa, sf, files@[a.cert as int]@.len(), 0, 0, 0, w0, w1, w2, 0, 0, 0, 0);
+    }
     let ghost fc = files@[a.cert as int]@.len();
     let ghost cn = chain@.len();
     let ghost ct = tot(chain.deep_view());
