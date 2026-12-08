@@ -215,6 +215,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             final(self).h3.view() == old(self).h3.view(),
             final(self).started == old(self).started,
             final(self).pend.view() == old(self).pend.view(),
+            final(self).emitted@ == old(self).emitted@,
+            final(self).goaways == old(self).goaways,
             old(b).n() - final(b).n() <= x_rel(),
     {
         proof {
@@ -262,6 +264,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             final(self).started == old(self).started,
             // Rulings H34F-R18, H34F-R19: round robin (`crate::h3s_rr`); `att` are the streams written, in order.
             pq_rr_flush(old(self).pend.view(), final(self).pend.view(), att@),
+            final(self).emitted@ == old(self).emitted@,
+            final(self).goaways == old(self).goaways,
             old(b).n() - final(b).n() <= x_flush(),
     {
         let ghost c_init = self.conn.view();
@@ -284,6 +288,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                 self.conn.view().v_events_spec() == c_init.v_events_spec(),
                 self.h3.view() == old(self).h3.view(),
                 self.started == old(self).started,
+                self.emitted@ == old(self).emitted@,
+                self.goaways == old(self).goaways,
                 left <= B_PUMP,
                 tries <= F_CALLS,
                 x_fstep() == 0x5_0070,

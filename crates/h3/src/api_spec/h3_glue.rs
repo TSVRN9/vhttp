@@ -452,6 +452,8 @@ pub proof fn lemma_hh_frame(old: SpecH3, new: SpecH3)
 pub open spec fn h3_send_step(old: SpecH3, new: SpecH3, id: u64) -> bool {
     &&& v_frame(old, new, Some(id))
     &&& new.v_closed() == old.v_closed()
+    &&& new.v_req_known(id) ==> old.v_req_known(id)
+    &&& new.v_ctrl_bytes() == old.v_ctrl_bytes()
     &&& new.v_req_hist(id) == old.v_req_hist(id)
     &&& new.v_req_receiving(id) == old.v_req_receiving(id)
     &&& new.v_req_known(id) ==> {
@@ -463,20 +465,54 @@ pub open spec fn h3_send_step(old: SpecH3, new: SpecH3, id: u64) -> bool {
     }
 }
 
+/// Outputs that are at most one write, on a stream other than 3, add nothing to our control stream.
+proof fn lemma_ctrl_same(old: SpecH3, new: SpecH3, o1: Seq<Output>, id: u64)
+    requires
+        v_step(old, new, Seq::empty(), o1),
+        id != 3,
+        added(Seq::empty(), o1).len() <= 1,
+        added(Seq::empty(), o1).len() == 1 ==> added(Seq::empty(), o1)[0] is StreamWrite
+            && added(Seq::empty(), o1)[0]->StreamWrite_stream_id == id,
+    ensures
+        new.v_ctrl_bytes() == old.v_ctrl_bytes(),
+{
+    let a = added(Seq::empty(), o1);
+    if a.len() == 1 {
+        assert(a.drop_last() =~= Seq::<SpecOutput>::empty());
+        assert(writes_on(a.drop_last(), 3) == Seq::<u8>::empty());
+    }
+    assert(writes_on(a, 3) =~= Seq::<u8>::empty());
+    assert(old.v_ctrl_bytes() + Seq::<u8>::empty() =~= old.v_ctrl_bytes());
+}
+
 pub proof fn lemma_send_step_response(old: SpecH3, new: SpecH3, id: u64, resp: SpecResponse, fin: bool, o1: Seq<Output>, r: Result<(), ()>)
     requires
         h3_step_send_response(old, new, id, resp, fin, Seq::empty(), o1, r),
+        id % 4 == 0,
     ensures
         h3_send_step(old, new, id),
 {
+    lemma_added_empty(o1);
+    if r is Err {
+        assert(outs_view(o1) =~= Seq::<SpecOutput>::empty());
+    } else {
+        reveal(one_response_f);
+    }
+    lemma_ctrl_same(old, new, o1, id);
 }
 
 pub proof fn lemma_send_step_body(old: SpecH3, new: SpecH3, id: u64, data: Seq<u8>, fin: bool, o1: Seq<Output>, r: Result<(), ()>)
     requires
         h3_step_send_body(old, new, id, data, fin, Seq::empty(), o1, r),
+        id % 4 == 0,
     ensures
         h3_send_step(old, new, id),
 {
+    lemma_added_empty(o1);
+    if r is Err {
+        assert(outs_view(o1) =~= Seq::<SpecOutput>::empty());
+    }
+    lemma_ctrl_same(old, new, o1, id);
 }
 
 /// A send keeps `h3_head_ok`.
@@ -549,6 +585,14 @@ pub proof fn lemma_send_kept(old: SpecH3, new: SpecH3, id: u64, y: u64)
     if y != id {
         assert(new.v_req_state(y) == old.v_req_state(y));
     }
+}
+
+/// `send_response`'s write bound: the encoded section and body with their frame headers.
+pub proof fn lemma_resp_size(r: SpecResponse)
+    ensures
+        fields_size(resp_fields(r)) == 42 + crate::qpack::field_section::lines_size(r.headers),
+{
+    lemma_resp_fields_size(r);
 }
 
 } // verus!
