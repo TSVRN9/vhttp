@@ -1,5 +1,6 @@
 #!/bin/sh
 set -eu
+set -o pipefail
 # taint-ratchet.sh ROOT: the counts of `exclude` and `public` lines in tools/ct-driver/taint.txt (reviewed claims the
 # secret-reach check trusts) equal the pins in tools/ct-driver/taint-ratchet.txt. A count above its pin fails (a new
 # claim is no review away: replace it with a check); a count below fails until the pin is lowered with it, so a fallen

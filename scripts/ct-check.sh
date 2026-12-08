@@ -408,6 +408,10 @@ ct_labels "$shp/mir-crypto.json" > "$g/labels-crypto.txt"
 ct_labels "$shp/mir-crypto.json" "$shp/mir-tls.json" > "$g/labels-crypto-tls.txt"
 awk '$1 == "declassify" { print $NF }' "$report" | LC_ALL=C sort -u > "$g/declassify-crypto.txt"
 gr=0
+# every `root` of manifest-parsers.txt is one of these runs' (else no run would check it; the taint run's `verdict`
+# entries and its unentered roots rest on every manifest root being CT-checked)
+glue_un=$(awk '$1 == "root" { split($2, a, "::"); if (a[1] != "tls" && a[1] != "quictls" && a[1] != "quic" && a[1] != "shell") print $2 }' "$pm")
+[ -z "$glue_un" ] || fail "glue: manifest-parsers.txt roots no glue run checks: $glue_un"
 for c in tls quictls quic shell; do
     case $c in quictls) l=$g/labels-crypto-tls.txt ;; *) l=$g/labels-crypto.txt ;; esac
     roots_for "$c" "$pm" > "$g/manifest-$c.txt"

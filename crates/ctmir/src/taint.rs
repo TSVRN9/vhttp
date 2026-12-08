@@ -356,7 +356,7 @@ pub open spec fn call_orig(m: MirCrate, o: Seq<bool>, func: Operand) -> bool {
 /// reached one must pass `flow_ok`, so no secret decides its control flow, and its return local
 /// holds whatever taint its result carries).
 pub open spec fn follows(m: MirCrate, pol: Policy, tp: TPol, j: nat) -> bool {
-    analysed(m, pol, j) && !has(tp.excludes@, fn_path(m, j))
+    analysed(m, pol, j) && !(has(tp.excludes@, fn_path(m, j)))
 }
 
 /// A ghost wrapper (`vstd`'s or `vest_lib`'s `Ghost`/`Tracked`): no run-time value.
@@ -574,8 +574,10 @@ pub open spec fn ptrish(m: MirCrate, t: Ty, fuel: nat) -> bool
         Some(RigidTy::RawPtr(_, _)) => true,
         Some(RigidTy::Ref(_, _, _)) => true,
         Some(RigidTy::Pat(base, _)) => fuel > 0 && ptrish(m, base, (fuel - 1) as nat),
-        Some(RigidTy::Adt(_, _)) => fuel > 0 && adt_row(m, t) matches Some(a) && a.variants@.len() == 1
-            && a.variants@[0].fields@.len() >= 1 && ptrish(m, a.variants@[0].fields@[0], (fuel - 1) as nat),
+        Some(RigidTy::Adt(_, _)) => fuel > 0 && match adt_row(m, t) {
+            Some(a) => a.variants@.len() == 1 && a.variants@[0].fields@.len() >= 1 && ptrish(m, a.variants@[0].fields@[0], (fuel - 1) as nat),
+            None => false,
+        },
         _ => false,
     }
 }

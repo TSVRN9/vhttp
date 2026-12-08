@@ -127,7 +127,7 @@ pub fn parse_taint(t: &[u8]) -> (r: Result<TPol, Vec<u8>>)
         let (ks, kp, kx) = (bytes_eq(e[0].as_slice(), b"source"), bytes_eq(e[0].as_slice(), b"public"), bytes_eq(e[0].as_slice(), b"exclude"));
         let kv = bytes_eq(e[0].as_slice(), b"verdict");
         if kx || kv {
-            if e.len() < 2 { return Err(terr(at[k].1, b"malformed exclude or verdict line", line)); }
+            if e.len() < 2 || kx == kv { return Err(terr(at[k].1, b"malformed exclude or verdict line", line)); }
             let mut rest: Vec<Vec<u8>> = Vec::new();
             let mut q: usize = 1;
             while q < e.len()
@@ -148,7 +148,6 @@ pub fn parse_taint(t: &[u8]) -> (r: Result<TPol, Vec<u8>>)
                 proof {
                     lemma_views_push(o, tp.excludes@.last()); assert(tp.excludes@ == o.push(tp.excludes@.last()));
                     assert(ev[k as int][0] == b"exclude"@);
-                    assert(b"exclude"@ != b"verdict"@) by { assert(b"exclude"@[0] != b"verdict"@[0]); }
                 }
             } else {
                 let ghost o = tp.verdicts@;
@@ -156,7 +155,6 @@ pub fn parse_taint(t: &[u8]) -> (r: Result<TPol, Vec<u8>>)
                 proof {
                     lemma_views_push(o, tp.verdicts@.last()); assert(tp.verdicts@ == o.push(tp.verdicts@.last()));
                     assert(ev[k as int][0] == b"verdict"@);
-                    assert(b"exclude"@ != b"verdict"@) by { assert(b"exclude"@[0] != b"verdict"@[0]); }
                 }
             }
         } else if ks != kp {
@@ -748,6 +746,25 @@ fn build_tabs(m: &MirCrate, pol: &Policy, tp: &TPol) -> (r: Result<(Vec<FnTab>, 
 
 // ------------------------------------------------------------------ the pipeline
 
+/// Whether some dump holds fn `v` as a `verdict` root (its table's `vr`): hygiene beyond the claim.
+fn verdict_found(ms: &Vec<MirCrate>, tbs: &Vec<Vec<FnTab>>, v: &Vec<u8>) -> bool {
+    let mut y: usize = 0;
+    while y < ms.len() && y < tbs.len()
+        decreases ms.len() - y,
+    {
+        let (m, tb) = (&ms[y], &tbs[y]);
+        let mut i: usize = 0;
+        while i < tb.len() && i < m.insts.len()
+            decreases tb.len() - i,
+        {
+            if tb[i].vr && bytes_eq(x_fn_path(m, i).as_slice(), v.as_slice()) { return true; }
+            i += 1;
+        }
+        y += 1;
+    }
+    false
+}
+
 /// Whether source entry `e` names a node of some dump.
 fn src_found_x(ms: &Vec<MirCrate>, e: &(Vec<u8>, Vec<u8>)) -> (r: bool)
     ensures r ==> src_found(ms@, (e.0@, e.1@)),
@@ -909,25 +926,12 @@ pub fn taint_pipeline(dumps: &Vec<Vec<u8>>, tfile: &[u8], manifests: &Vec<Vec<u8
     // (verdicts: each names a root that some dump holds with a body returning a verdict type)
     let mut e: usize = 0;
     while e < tp.verdicts.len()
-        invariant ok ==> ok_core, tbs@.len() == ms@.len(),
+        invariant ok ==> ok_core,
         decreases tp.verdicts.len() - e,
     {
-        let mut found = false;
-        let mut y: usize = 0;
-        while y < ms.len()
-            invariant tbs@.len() == ms@.len(),
-            decreases ms.len() - y,
-        {
-            let mut i: usize = 0;
-            while i < tbs[y].len() && i < ms[y].insts.len()
-                decreases tbs[y].len() - i,
-            {
-                if tbs[y][i].vr && bytes_eq(x_fn_path(&ms[y], i).as_slice(), tp.verdicts[e].as_slice()) { found = true; }
-                i += 1;
-            }
-            y += 1;
+        if !verdict_found(&ms, &tbs, &tp.verdicts[e]) {
+            put(&mut out, b"fail stale-verdict "); put_clean(&mut out, tp.verdicts[e].as_slice()); put(&mut out, b"\n"); ok = false;
         }
-        if !found { put(&mut out, b"fail stale-verdict "); put_clean(&mut out, tp.verdicts[e].as_slice()); put(&mut out, b"\n"); ok = false; }
         e += 1;
     }
     put(&mut out, b"taint: ");

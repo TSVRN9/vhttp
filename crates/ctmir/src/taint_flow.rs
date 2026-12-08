@@ -58,7 +58,7 @@ fn op_t(t: &Vec<bool>, off: &Vec<usize>, i: usize, o: &Operand) -> (r: bool)
 
 fn rv_iok_x(t: &Vec<bool>, off: &Vec<usize>, i: usize, rv: &Rvalue) -> (r: bool)
     requires row_ok(t@, off@, i),
-    ensures r == rv_iok(tview(t@, off@), i as nat, *rv),
+    ensures r ==> rv_iok(tview(t@, off@), i as nat, *rv),
 {
     match rv {
         Rvalue::AddressOf(_, p) | Rvalue::CopyForDeref(p) | Rvalue::Discriminant(p) | Rvalue::Len(p)
@@ -141,7 +141,7 @@ fn rv_vt_x(m: &MirCrate, b: &Body, t: &Vec<bool>, off: &Vec<usize>, i: usize, rv
 
 fn stmt_flow_x(m: &MirCrate, b: &Body, t: &Vec<bool>, off: &Vec<usize>, i: usize, s: &Statement) -> (r: bool)
     requires row_ok(t@, off@, i),
-    ensures r == stmt_flow_ok(*m, *b, tview(t@, off@), i as nat, *s),
+    ensures r ==> stmt_flow_ok(*m, *b, tview(t@, off@), i as nat, *s),
 {
     match &s.kind {
         StatementKind::Assign(p, rv) => idx_ok_x(t, off, i, &p.projection) && rv_iok_x(t, off, i, rv) && rv_vt_x(m, b, t, off, i, rv),
@@ -152,7 +152,7 @@ fn stmt_flow_x(m: &MirCrate, b: &Body, t: &Vec<bool>, off: &Vec<usize>, i: usize
 
 fn term_flow_x(t: &Vec<bool>, off: &Vec<usize>, i: usize, tk: &TerminatorKind) -> (r: bool)
     requires row_ok(t@, off@, i),
-    ensures r == term_flow_ok(tview(t@, off@), i as nat, *tk),
+    ensures r ==> term_flow_ok(tview(t@, off@), i as nat, *tk),
 {
     match tk {
         TerminatorKind::SwitchInt { discr, targets: _ } => !op_t(t, off, i, discr),
