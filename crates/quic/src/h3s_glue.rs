@@ -16,6 +16,20 @@ use crate::api_spec::conn_vocab::*;
 use crate::api_spec::h3s_compose::*;
 use crate::api_spec::h3s_view::{SpecH3Server, SpecPending};
 use crate::codes::MAX_CID_LEN;
+use crate::aead::KeyPair;
+use crate::cid::eq_bytes;
+use crate::datagram::PathId;
+use crate::pipeline::{initial_dcid, open_first};
+#[cfg(verus_keep_ghost)]
+use crate::pipeline::rx_keys;
+use crate::protect::*;
+use crate::header::*;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::pipe_step::*;
+#[cfg(verus_keep_ghost)]
+use crate::crypto_count::*;
+#[cfg(verus_keep_ghost)]
+use h3::api::lemma_h3_cost_values;
 use crate::route::CidUpdate;
 use byteq::budget::tick;
 use crate::conn::{B_PUMP, RAND_LEN};
@@ -544,6 +558,129 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             lemma_g1_same(c0, self.conn.view(), self.h3.view(), self.closed@);
         }
         out
+    }
+}
+
+/// `pipeline::accept_datagram_b` over `ConnApi`: the connection a client Initial makes, after its datagram (the pure
+/// half of `accept`).
+#[verifier::spinoff_prover]
+pub fn accept_conn<C: ConnApi>(
+    d: &[u8],
+    path: PathId,
+    now: u64,
+    rand: &[u8; RAND_LEN],
+    tp: &TransportParams,
+    keys: &[Option<KeyPair>; 3],
+    Tracked(b): Tracked<&mut Budget>,
+) -> (r: Option<C>)
+    requires
+        old(b).n() >= 2 * x_conn(d@.len() as nat),
+    ensures
+        r matches Some(c) ==> c.wf() && accept_datagram_step(d@, path, now, rand@, *tp, keys.deep_view(), Some(c.view())),
+        old(b).n() - final(b).n() <= 2 * x_conn(d@.len() as nat),
+{
+    hide(rfc_open_datagram);
+    let dcid = match initial_dcid(d) {
+        Some(x) => x,
+        None => return None,
+    };
+    let rx = open_first(d, keys);
+    let p = if rx.packets.len() > 0 {
+        &rx.packets[0]
+    } else {
+        match &rx.error {
+            Some((_, h)) => h,
+            None => return None,
+        }
+    };
+    if !eq_bytes(p.dcid.as_slice(), dcid.as_slice()) {
+        return None;
+    }
+    proof {
+        lemma_open_datagram_load(d@, rx_keys(keys.deep_view(), false), seq![None, None, None]);
+        assert(plains_load(plains_view(rx.packets@)) <= d@.len());
+    }
+    let conn0 = match C::accept(p, d.len(), path, now, rand, tp, Tracked(b)) {
+        Some(c) => c,
+        None => return None,
+    };
+    let ghost c0v = conn0.view();
+    let mut conn = conn0;
+    let ghost rxv = rx@;
+    let Rx { packets, error, reset_tail } = rx;
+    proof {
+        lemma_conn_cost_values();
+        assert(plains_view(packets@) == rxv.packets);
+        assert(x_conn(plains_load(plains_view(packets@))) <= x_conn(d@.len() as nat)) by (nonlinear_arith)
+            requires
+                plains_load(plains_view(packets@)) <= d@.len(),
+                x_conn(plains_load(plains_view(packets@))) == 0x4_0000 * plains_load(plains_view(packets@)) + 0x4_0000,
+                x_conn(d@.len() as nat) == 0x4_0000 * d@.len() + 0x4_0000;
+    }
+    conn.on_datagram(path, d.len(), packets, error, now, rand, Tracked(b));
+    proof {
+        assert(accept_mid(d@, path, now, rand@, *tp, keys.deep_view(), c0v, conn.view()));
+        reveal(accept_datagram_step);
+    }
+    Some(conn)
+}
+
+impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
+    pub fn accept(
+        d: &[u8],
+        path: PathId,
+        now: u64,
+        rand: &[u8; RAND_LEN],
+        tp: &TransportParams,
+        keys: &[Option<KeyPair>; 3],
+        Tracked(b): Tracked<&mut Budget>,
+    ) -> (r: Option<Self>)
+        requires
+            old(b).n() >= x_h3s_accept(d@.len() as nat),
+        ensures
+            r matches Some(s) ==> s.wf() && h3s_fresh(s.view()) && accept_datagram_step(
+                d@,
+                path,
+                now,
+                rand@,
+                *tp,
+                keys.deep_view(),
+                Some(s.view().conn),
+            ),
+            old(b).n() - final(b).n() <= x_h3s_accept(d@.len() as nat),
+    {
+        proof {
+            lemma_conn_cost_values();
+            lemma_h3s_cost_values();
+            lemma_h3_cost_values();
+            assert(2 * x_conn(d@.len() as nat) <= x_h3s_bytes(d@.len() as nat, 0)) by (nonlinear_arith)
+                requires
+                    x_conn(d@.len() as nat) == 0x4_0000 * d@.len() + 0x4_0000,
+                    x_h3s_bytes(d@.len() as nat, 0) == 0x10_0000 * (d@.len() + 1) + x_h3s_call(0),
+                    x_h3s_call(0) >= 0;
+        }
+        let conn = match accept_conn::<C>(d, path, now, rand, tp, keys, Tracked(b)) {
+            Some(c) => c,
+            None => return None,
+        };
+        let h3 = H::new(Tracked(b));
+        tick(Tracked(b), 1);
+        tick(Tracked(b), H3S_PENDING_CAP);
+        let entries: CapVec<PEntry> = CapVec::new(H3S_PENDING_CAP as usize);
+        let s = H3ServerG {
+            conn,
+            h3,
+            started: false,
+            pend: PendQ { entries },
+            closed: Ghost(false),
+            emitted: Ghost(|j: u64| Seq::<u8>::empty()),
+            written: Ghost(|j: u64| Seq::<u8>::empty()),
+            dropped: Ghost(Set::empty()),
+        };
+        proof {
+            assert(s.pend.view() =~= Seq::<SpecPending>::empty());
+        }
+        Some(s)
     }
 }
 

@@ -38,7 +38,7 @@ pub open spec fn rx_keys(keys: Seq<Option<SpecKeyPair>>, complete: bool) -> Seq<
 //# Endpoints in either role MUST NOT decrypt 1-RTT packets from
 //# their peer prior to completing the handshake.
 /// `keys` with the 1-RTT slot emptied unless `complete`, whatever keys the caller holds.
-fn gate_keys(keys: &[Option<KeyPair>; 3], complete: bool) -> (r: [Option<KeyPair>; 3])
+pub(crate) fn gate_keys(keys: &[Option<KeyPair>; 3], complete: bool) -> (r: [Option<KeyPair>; 3])
     ensures
         r.deep_view() == rx_keys(keys.deep_view(), complete),
 {
@@ -87,7 +87,7 @@ fn open_for(c: &Connection, d: &[u8], keys: &[Option<KeyPair>; 3]) -> (rx: Rx)
 /// The datagram that may create a connection, opened with no 1-RTT keys and no largest packet
 /// number in any space.
 #[verifier::spinoff_prover]
-fn open_first(d: &[u8], keys: &[Option<KeyPair>; 3]) -> (rx: Rx)
+pub(crate) fn open_first(d: &[u8], keys: &[Option<KeyPair>; 3]) -> (rx: Rx)
     ensures
         rx@ == rfc_open_datagram(d@, rx_keys(keys.deep_view(), false), seq![None, None, None]),
         forall|i: int| 0 <= i < rx.packets.len() ==> plain_wf(#[trigger] rx.packets@[i]@),
