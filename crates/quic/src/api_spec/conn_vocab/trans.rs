@@ -28,4 +28,25 @@ pub proof fn lemma_keeps_later_timers(c: SpecConn, o: SpecConn, t: u64)
 {
 }
 
+/// `keeps_later` composes: the clock, the timers `o` had later, the CRYPTO state, the phase and the backlog measure carry
+/// across two steps that each keep them.
+pub proof fn lemma_keeps_later_trans(c: SpecConn, b: SpecConn, a: SpecConn)
+    requires
+        c.v_keeps_later(b),
+        b.v_keeps_later(a),
+    ensures
+        c.v_keeps_later(a),
+{
+}
+
+/// A step that keeps `keeps_later` keeps the CRYPTO state in `crypto_kept`'s sense (its own doc: the CRYPTO streams and
+/// completion are unchanged, no reopening).
+pub proof fn lemma_keeps_later_crypto_kept(c: SpecConn, o: SpecConn)
+    requires
+        c.v_keeps_later(o),
+    ensures
+        c.v_crypto_kept(o),
+{
+}
+
 } // verus!
