@@ -82,7 +82,7 @@ pub enum TerminatorKind {
 pub struct Statement { pub kind: StatementKind, pub span: Span }
 
 /// mir/body.rs:475. Raw: `FakeReadCause` (body.rs:432), `UserTypeProjection` (body.rs:841),
-/// `Variance` (body.rs:448), `Coverage`, `NonDivergingIntrinsic` (body.rs:463).
+/// `Variance` (body.rs:448), `Coverage`.
 #[derive(Debug, PartialEq, Eq)]
 pub enum StatementKind {
     Assign(Place, Rvalue),
@@ -93,11 +93,23 @@ pub enum StatementKind {
     PlaceMention(Place),
     AscribeUserType { place: Place, projections: Json, variance: Json },
     Coverage(Json),
-    Intrinsic(Json),
+    Intrinsic(NonDivergingIntrinsic),
     ConstEvalCounter,
     Nop,
     Unknown(Json),
 }
+
+/// mir/body.rs:463
+#[derive(Debug, PartialEq, Eq)]
+pub enum NonDivergingIntrinsic {
+    Assume(Operand),
+    CopyNonOverlapping(CopyNonOverlapping),
+    Unknown(Json),
+}
+
+/// mir/body.rs:456
+#[derive(Debug, PartialEq, Eq)]
+pub struct CopyNonOverlapping { pub src: Operand, pub dst: Operand, pub count: Operand }
 
 /// mir/body.rs:490. Raw: `RawPtrKind` (body.rs:935), `Region` (ty.rs:223), `CrateItem`,
 /// `WithRetag` (body.rs:442).

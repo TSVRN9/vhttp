@@ -108,7 +108,7 @@ pub fn parse_taint(t: &[u8]) -> (r: Result<TPol, Vec<u8>>)
     proof { assert(views(ms@) =~= seq![t@]); }
     let (es, at) = ents_exec(&ms);
     let ghost ev = es@.map_values(|e: Vec<Vec<u8>>| views(e@));
-    let mut tp = TPol { sources: Vec::new(), publics: Vec::new(), excludes: Vec::new(), verdicts: Vec::new() };
+    let mut tp = TPol { sources: Vec::new(), publics: Vec::new(), excludes: Vec::new(), verdicts: Vec::new(), lengths: Vec::new() };
     let mut k: usize = 0;
     while k < es.len()
         invariant k <= es@.len(), at@.len() == es@.len(), ev == es@.map_values(|e: Vec<Vec<u8>>| views(e@)), ev == all_ents(seq![t@]),
@@ -118,6 +118,7 @@ pub fn parse_taint(t: &[u8]) -> (r: Result<TPol, Vec<u8>>)
             pv(tp.publics@) == named_of(ev.subrange(0, k as int), b"public"@),
             views(tp.excludes@) == paths_of(ev.subrange(0, k as int), b"exclude"@),
             views(tp.verdicts@) == paths_of(ev.subrange(0, k as int), b"verdict"@),
+            pv(tp.lengths@) == named_of(ev.subrange(0, k as int), b"length"@),
         decreases es.len() - k,
     {
         let e = &es[k];
@@ -126,6 +127,8 @@ pub fn parse_taint(t: &[u8]) -> (r: Result<TPol, Vec<u8>>)
         if !has_hash(line) { return Err(terr(at[k].1, b"an entry without a # reason", line)); }
         let (ks, kp, kx) = (bytes_eq(e[0].as_slice(), b"source"), bytes_eq(e[0].as_slice(), b"public"), bytes_eq(e[0].as_slice(), b"exclude"));
         let kv = bytes_eq(e[0].as_slice(), b"verdict");
+        let kl = bytes_eq(e[0].as_slice(), b"length");
+        proof { assert(b"exclude"@.len() == 7 && b"verdict"@.len() == 7 && b"source"@.len() == 6 && b"public"@.len() == 6 && b"length"@.len() == 6); }
         if kx || kv {
             if e.len() < 2 || kx == kv { return Err(terr(at[k].1, b"malformed exclude or verdict line", line)); }
             let mut rest: Vec<Vec<u8>> = Vec::new();
@@ -141,7 +144,6 @@ pub fn parse_taint(t: &[u8]) -> (r: Result<TPol, Vec<u8>>)
             }
             let p = join_exec(&rest, b" ");
             proof { assert(views(e@).subrange(1, e@.len() as int) =~= views(e@).drop_first()); assert(p@ == path_of(ev[k as int])); }
-            proof { assert(b"exclude"@.len() == 7 && b"verdict"@.len() == 7 && b"source"@.len() == 6 && b"public"@.len() == 6); }
             if kx {
                 let ghost o = tp.excludes@;
                 tp.excludes.push(p);
@@ -157,22 +159,24 @@ pub fn parse_taint(t: &[u8]) -> (r: Result<TPol, Vec<u8>>)
                     assert(ev[k as int][0] == b"verdict"@);
                 }
             }
-        } else if ks != kp {
-            if e.len() < 3 { return Err(terr(at[k].1, b"malformed source or public line", line)); }
+        } else if (ks || kp || kl) && !(ks && kp) && !(ks && kl) && !(kp && kl) {
+            if e.len() < 3 { return Err(terr(at[k].1, b"malformed source, public or length line", line)); }
             let (p, n) = named_x(e);
             if ks {
                 let ghost o = tp.sources@;
                 tp.sources.push((p, n));
-                proof { assert(pv(tp.sources@) =~= pv(o).push(named_entry(ev[k as int])));
-                    assert(ev[k as int][0] == b"source"@ && ev[k as int][0] != b"public"@ && b"exclude"@.len() == 7 && b"verdict"@.len() == 7); }
-            } else {
+                proof { assert(pv(tp.sources@) =~= pv(o).push(named_entry(ev[k as int]))); assert(ev[k as int][0] == b"source"@); }
+            } else if kp {
                 let ghost o = tp.publics@;
                 tp.publics.push((p, n));
-                proof { assert(pv(tp.publics@) =~= pv(o).push(named_entry(ev[k as int])));
-                    assert(ev[k as int][0] == b"public"@ && ev[k as int][0] != b"source"@ && b"exclude"@.len() == 7 && b"verdict"@.len() == 7); }
+                proof { assert(pv(tp.publics@) =~= pv(o).push(named_entry(ev[k as int]))); assert(ev[k as int][0] == b"public"@); }
+            } else {
+                let ghost o = tp.lengths@;
+                tp.lengths.push((p, n));
+                proof { assert(pv(tp.lengths@) =~= pv(o).push(named_entry(ev[k as int]))); assert(ev[k as int][0] == b"length"@); }
             }
         } else {
-            return Err(terr(at[k].1, b"unknown kind (source, public, exclude or verdict)", line));
+            return Err(terr(at[k].1, b"unknown kind (source, public, exclude, verdict or length)", line));
         }
         k += 1;
     }
@@ -513,23 +517,24 @@ fn term_ok_x(m: &MirCrate, Ghost(pol): Ghost<Policy>, Ghost(tp): Ghost<TPol>, ta
     }
 }
 
-/// The clause of `sites_ok` for one statement (only implied).
+/// The clause of `sites_ok` for one statement (only implied): `0` when it holds, else `2` (a tainted pointer from a
+/// static) or `6` (a pointer made from an exposed address).
 #[allow(unused_variables)]
 fn stmt_ok_x(m: &MirCrate, Ghost(pol): Ghost<Policy>, Ghost(tp): Ghost<TPol>, tabs: &Vec<FnTab>, off: &Vec<usize>, t: &Vec<bool>,
-    i: usize, b: &Body, s: &Statement, fuel: usize, memo: &mut Vec<u8>) -> (r: bool)
+    i: usize, b: &Body, s: &Statement, fuel: usize, memo: &mut Vec<u8>) -> (r: u8)
     requires tabs_ok(*m, pol, tp, tabs@, off@, t@.len()), i < tabs@.len(), tabs@[i as int].analysed, inst_body(*m, i as nat) == Some(*b),
         fuel as nat == tfuel(*m), memo_ok(*m, old(memo)@),
     ensures memo_ok(*m, final(memo)@), final(memo)@.len() == old(memo)@.len(),
-        r ==> match s.kind {
-            StatementKind::Assign(p, rv) => glob_rv(*m, rv) && !lfree(*m, *b, p.local as nat) ==> !in_t(tview(t@, off@), i as int, p.local as int),
-            _ => true,
-        },
+        r == 0 ==> stmt_site_ok(*m, tview(t@, off@), i as nat, *b, *s),
 {
     let tab = &tabs[i];
     proof { assert(tab_ok(*m, pol, tp, i as nat, *tab)); }
     match &s.kind {
-        StatementKind::Assign(p, rv) => !(x_glob_rv(m, fuel, memo, rv) && !bit(&tab.fr, p.local) && get(t, off, i, p.local)),
-        _ => true,
+        StatementKind::Assign(p, rv) => {
+            if matches!(rv, Rvalue::Cast(CastKind::PointerWithExposedProvenance, _, _)) { return 6; }
+            if x_glob_rv(m, fuel, memo, rv) && !bit(&tab.fr, p.local) && get(t, off, i, p.local) { 2 } else { 0 }
+        },
+        _ => 0,
     }
 }
 
@@ -556,10 +561,8 @@ fn sites_x(m: &MirCrate, Ghost(pol): Ghost<Policy>, Ghost(tp): Ghost<TPol>, tabs
                 TerminatorKind::Drop { place, .. } => any_t(tview(t@, off@), i as nat, place_locals(place)) ==> drop_target(*m, *b, place) is Some,
                 _ => true,
             },
-            forall|x: int, k: int| 0 <= x < bb && 0 <= k < b.blocks@[x].statements@.len() ==> match (#[trigger] b.blocks@[x].statements@[k]).kind {
-                StatementKind::Assign(p, rv) => glob_rv(*m, rv) && !lfree(*m, *b, p.local as nat) ==> !in_t(tview(t@, off@), i as int, p.local as int),
-                _ => true,
-            },
+            forall|x: int, k: int| 0 <= x < bb && 0 <= k < b.blocks@[x].statements@.len()
+                ==> stmt_site_ok(*m, tview(t@, off@), i as nat, *b, #[trigger] b.blocks@[x].statements@[k]),
         decreases b.blocks.len() - bb,
     {
         let ss = &b.blocks[bb].statements;
@@ -568,13 +571,11 @@ fn sites_x(m: &MirCrate, Ghost(pol): Ghost<Policy>, Ghost(tp): Ghost<TPol>, tabs
             invariant k <= ss@.len(), bb < b.blocks@.len(), *ss == b.blocks@[bb as int].statements,
                 tabs_ok(*m, pol, tp, tabs@, off@, t@.len()), i < tabs@.len(), tabs@[i as int].analysed,
                 inst_body(*m, i as nat) == Some(*b), fuel as nat == tfuel(*m), memo_ok(*m, memo@), memo@.len() == old(memo)@.len(),
-                forall|q: int| 0 <= q < k ==> match (#[trigger] ss@[q]).kind {
-                    StatementKind::Assign(p, rv) => glob_rv(*m, rv) && !lfree(*m, *b, p.local as nat) ==> !in_t(tview(t@, off@), i as int, p.local as int),
-                    _ => true,
-                },
+                forall|q: int| 0 <= q < k ==> stmt_site_ok(*m, tview(t@, off@), i as nat, *b, #[trigger] ss@[q]),
             decreases ss.len() - k,
         {
-            if !stmt_ok_x(m, Ghost(pol), Ghost(tp), tabs, off, t, i, b, &ss[k], fuel, memo) { return (2, bb); }
+            let c = stmt_ok_x(m, Ghost(pol), Ghost(tp), tabs, off, t, i, b, &ss[k], fuel, memo);
+            if c != 0 { return (c, bb); }
             k += 1;
         }
         let c = term_ok_x(m, Ghost(pol), Ghost(tp), tabs, off, t, o, i, b, bb, fuel, memo);
@@ -687,7 +688,7 @@ fn verdict_x(m: &MirCrate, pol: &Policy, tp: &TPol, rt: &Vec<(Vec<u8>, Vec<bool>
             if c != 0 {
                 if c == 1 { put(out, b"fail site-opaque-body"); } else if c == 2 { put(out, b"fail site-static-read"); }
                 else if c == 3 { put(out, b"fail site-unresolved-call"); } else if c == 4 { put(out, b"fail site-static-arg"); }
-                else { put(out, b"fail site-unresolved-drop"); }
+                else if c == 6 { put(out, b"fail site-exposed-pointer"); } else { put(out, b"fail site-unresolved-drop"); }
                 put(out, b" bb");
                 put(out, crate::text::dec(bb as u64).as_slice());
                 line(out, b"", &m.crate_name, x_fn_path(m, i));
@@ -931,6 +932,39 @@ pub fn taint_pipeline(dumps: &Vec<Vec<u8>>, tfile: &[u8], manifests: &Vec<Vec<u8
     {
         if !verdict_found(&ms, &tbs, &tp.verdicts[e]) {
             put(&mut out, b"fail stale-verdict "); put_clean(&mut out, tp.verdicts[e].as_slice()); put(&mut out, b"\n"); ok = false;
+        }
+        e += 1;
+    }
+    // (lengths: each names a struct field of a length's type in some dump, and some reached read relies on it)
+    let mut found: Vec<bool> = Vec::new();
+    let mut used: Vec<bool> = Vec::new();
+    let mut e: usize = 0;
+    while e < tp.lengths.len()
+        invariant e <= tp.lengths@.len(), found@.len() == e, used@.len() == e,
+        decreases tp.lengths.len() - e,
+    {
+        found.push(false);
+        used.push(false);
+        e += 1;
+    }
+    let mut y: usize = 0;
+    while y < ms.len() && y < tbs.len() && y < offs.len() && y < ts.len()
+        invariant found@.len() == tp.lengths@.len(), used@.len() == tp.lengths@.len(),
+        decreases ms.len() - y,
+    {
+        crate::taint_len::lengths_found(&ms[y], &tp, &mut found);
+        crate::taint_len::lengths_used(&ms[y], &tp, &tbs[y], &offs[y], &ts[y], &mut used);
+        y += 1;
+    }
+    let mut e: usize = 0;
+    while e < tp.lengths.len()
+        invariant e <= tp.lengths@.len(), found@.len() == tp.lengths@.len(), used@.len() == tp.lengths@.len(), ok ==> ok_core,
+        decreases tp.lengths.len() - e,
+    {
+        let what: &[u8] = if !found[e] { b"fail stale-length " } else if !used[e] { b"fail needless-length " } else { b"" };
+        if what.len() > 0 {
+            put(&mut out, what); put_clean(&mut out, tp.lengths[e].0.as_slice()); put(&mut out, b" ");
+            put_clean(&mut out, tp.lengths[e].1.as_slice()); put(&mut out, b"\n"); ok = false;
         }
         e += 1;
     }

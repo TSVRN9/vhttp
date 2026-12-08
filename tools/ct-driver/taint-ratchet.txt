@@ -1,3 +1,4 @@
-# Pins for scripts/taint-ratchet.sh: the counts of `exclude` and `public` lines in taint.txt, which may only fall.
-exclude 70
+# Pins for scripts/taint-ratchet.sh: the counts of `exclude`, `public` and `length` lines in taint.txt, which may only fall.
+exclude 45
 public 11
+length 2

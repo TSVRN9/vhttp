@@ -191,10 +191,21 @@ pub open spec fn decode_statement_kind(j: Json, x: StatementKind) -> bool {
         && key(p, 1) == b"projections"@ && projections == fld(p, 1)
         && key(p, 2) == b"variance"@ && variance == fld(p, 2)
     } else if n == b"Coverage"@ { x matches StatementKind::Coverage(c) && !unit(j) && c == p
-    } else if n == b"Intrinsic"@ { x matches StatementKind::Intrinsic(i) && !unit(j) && i == p
+    } else if n == b"Intrinsic"@ { x matches StatementKind::Intrinsic(i) && !unit(j) && decode_intrinsic(p, i)
     } else if n == b"ConstEvalCounter"@ { unit(j) && x == StatementKind::ConstEvalCounter
     } else if n == b"Nop"@ { unit(j) && x == StatementKind::Nop
     } else { x == StatementKind::Unknown(j) }
+}
+
+pub open spec fn decode_intrinsic(j: Json, x: NonDivergingIntrinsic) -> bool {
+    let (n, p) = (tag(j), fld(j, 0));
+    is_enum(j) && if n == b"Assume"@ { x matches NonDivergingIntrinsic::Assume(o) && !unit(j) && decode_operand(p, o)
+    } else if n == b"CopyNonOverlapping"@ {
+        x matches NonDivergingIntrinsic::CopyNonOverlapping(c) && !unit(j) && obj(p, 3)
+        && key(p, 0) == b"src"@ && decode_operand(fld(p, 0), c.src)
+        && key(p, 1) == b"dst"@ && decode_operand(fld(p, 1), c.dst)
+        && key(p, 2) == b"count"@ && decode_operand(fld(p, 2), c.count)
+    } else { x == NonDivergingIntrinsic::Unknown(j) }
 }
 
 pub open spec fn decode_rvalue(j: Json, x: Rvalue) -> bool {
@@ -1237,7 +1248,7 @@ pub fn dec_statement_kind(j: Json) -> (r: Option<StatementKind>)
         Some(StatementKind::Coverage(payload(j)))
     } else if bytes_eq(t, b"Intrinsic") {
         if u { return None; }
-        Some(StatementKind::Intrinsic(payload(j)))
+        Some(StatementKind::Intrinsic(dec_intrinsic(payload(j))?))
     } else if bytes_eq(t, b"ConstEvalCounter") {
         if u { Some(StatementKind::ConstEvalCounter) } else { None }
     } else if bytes_eq(t, b"Nop") {
@@ -1427,6 +1438,29 @@ fn dec_aggregate_kind(j: Json) -> (r: Option<AggregateKind>)
         Some(AggregateKind::RawPtr(ty, m))
     } else {
         Some(AggregateKind::Unknown(j))
+    }
+}
+
+pub fn dec_intrinsic(j: Json) -> (r: Option<NonDivergingIntrinsic>)
+    ensures match r { Some(x) => decode_intrinsic(j, x), None => forall|x: NonDivergingIntrinsic| !decode_intrinsic(j, x) },
+{
+    if !is_enum_x(&j) { return None; }
+    let u = is_str(&j);
+    let t = tag_x(&j);
+    if bytes_eq(t, b"Assume") {
+        if u { return None; }
+        Some(NonDivergingIntrinsic::Assume(dec_operand(payload(j))?))
+    } else if bytes_eq(t, b"CopyNonOverlapping") {
+        if u { return None; }
+        let p = payload(j);
+        if !(is_obj(&p, 3) && key_is(&p, 0, b"src") && key_is(&p, 1, b"dst") && key_is(&p, 2, b"count")) { return None; }
+        let mut f = into_members(p);
+        let src = dec_operand(take_fld(&mut f, 0))?;
+        let dst = dec_operand(take_fld(&mut f, 1))?;
+        let count = dec_operand(take_fld(&mut f, 2))?;
+        Some(NonDivergingIntrinsic::CopyNonOverlapping(CopyNonOverlapping { src, dst, count }))
+    } else {
+        Some(NonDivergingIntrinsic::Unknown(j))
     }
 }
 

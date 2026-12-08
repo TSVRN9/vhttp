@@ -1,13 +1,14 @@
 # The secret-reach check's inputs (TRUSTED: each `public` and `exclude` entry is a reviewed claim; grammar and meaning in
 # crates/ctmir/src/taint.rs, run by scripts/ct-check.sh through `ct-front taint=...`, proved in crates/ctmir/src/taint_vd.rs).
 #
-# The check follows each `source` node's value through every shipped dump (calls, drops, assignments, writes through
-# non-free locals; flow- and field-insensitive; a buffer's length public, spec D7; an enum's variant carries the value's
-# taint, since an excluded fn may compute it from a secret) and fails unless every fn the value reaches is a ct-check root of tools/ct-driver/manifest*.txt,
+# The check follows each `source` node's value through every shipped dump (calls, drops, assignments, `copy_nonoverlapping`,
+# writes through non-free locals; flow- and field-insensitive; a buffer's length public, spec D7: `Len`, `PtrMetadata` and
+# the struct fields the `length` entries name; an enum's variant carries the value's taint, since an excluded fn may compute
+# it from a secret) and fails unless every fn the value reaches is a ct-check root of tools/ct-driver/manifest*.txt,
 # whose secret parameters it may reach and no others; a fn with a body whose flows are clean (no tainted value decides a
-# branch or an assert, indexes a place, feeds a division, a shift amount, a pointer offset, or a cast that makes a pointer
-# or a float, and no opaque statement: such a fn is followed, its callers taking its return local's taint); or an
-# `exclude` entry here. Implicit flows (a branch on a secret deciding what is written) arise only in roots (ct-check
+# branch or an assert, indexes a place, feeds a division, a shift amount, a pointer offset, a `copy_nonoverlapping` count,
+# or a cast that makes a pointer or a float, and no opaque statement; an `assume` is none: it only reads its operand;
+# such a fn is followed, its callers taking its return local's taint); or an `exclude` entry here. Implicit flows (a branch on a secret deciding what is written) arise only in roots (ct-check
 # rejects them) and in excluded fns, whose call results are taken as tainted whenever a secret enters the call.
 #
 #   source  <path> <local>  the value of fn <path>'s parameter or local <local> (its debug name) is secret
@@ -15,11 +16,16 @@
 #   exclude <path>          a fn the secret may reach without a CT check; the reason says why that is harmless
 #   verdict <path>          the root's return value is public: checked to be a manifest root whose return type is a
 #                           bool, alone or beside ghost values (an accept bit ct-check computed in constant time)
+#   length  <path> <f>      field <f> (its index, in decimal) of struct <path> is a buffer's length or capacity (spec D7):
+#                           a copy of it carries no taint; the rule applies only where the field's type is `usize` or a
+#                           one-field wrapper of one (no pointer), checked at each read
 #
 # Every entry carries a `# reason`. A `source` or `public` entry that names no node, an `exclude` entry that no secret
-# reaches or whose every reached instance is clean (needless), and a `verdict` entry naming no such root fail the check
-# (no stale entries). Paths are ct_keys (drop glue: the instance name), as in the manifests. The counts of `exclude` and
-# `public` lines may only fall: tools/ct-driver/taint-ratchet.txt pins them (scripts/taint-ratchet.sh, in ct-check.sh).
+# reaches or whose every reached instance is clean (needless), a `verdict` entry naming no such root, and a `length` entry
+# naming no struct field of a length's type in any dump (stale) or that no read of a tainted value relies on (needless)
+# fail the check (no stale entries). Paths are ct_keys (drop glue: the instance name), as in the manifests. The counts of
+# `exclude`, `public` and `length` lines may only fall: tools/ct-driver/taint-ratchet.txt pins them
+# (scripts/taint-ratchet.sh, in ct-check.sh).
 
 # ---- sources
 source shell::load::keyfile_x f  # the key file's bytes: the server's private key (PKCS#8, or RSA with its key certificate)
@@ -38,6 +44,10 @@ public tls::server_msgs::serialize_certificate chain  # the certificate chain's 
 public shell::load::pem::pem sh  # pem_shape's output, the PEM shape (SH-COST-PEM: BEGIN/END lines, line breaks and the text lines' structure kept, the base64 characters as one class); the line scan reads it as public
 public shell::load::b64::b64 np  # b64_pads's result, the count of `=` pad characters (0 to 2): it fixes the decoded length, which is public (every buffer's size already is)
 
+# ---- lengths: struct fields that hold a buffer's length or capacity (spec D7: public)
+length std::vec::Vec 1  # Vec's `len`: the count of initialised elements, a buffer's length (D7)
+length alloc::raw_vec::RawVecInner 1  # RawVecInner's `cap` (`UsizeNoHighBit`): the allocation's capacity in elements, a buffer's capacity (D7: allocation sizes are public)
+
 # ---- verdicts: roots whose bool results the load branches on
 verdict shell::load::rsakey::rsa_arith_ok  # the RSA key's arithmetic checks (SH-CT root): one accept bit beside the ghost work, branched on by rsa_front
 verdict shell::load::pratt::check_nodes  # the Pratt certificates' check (SH-CT root): one accept bit beside the ghost work, ANDed by rsa_primes_x
@@ -47,7 +57,6 @@ verdict shell::load::pratt::prime_listed  # p or q among the certified primes (S
 exclude shell::load::der::bytes_eq  # an early-exit compare, called by label_is on a PEM block's label (public: the BEGIN line's text)
 exclude shell::load::keyfile_x  # the key file's PEM split: calls pem, compares each block's label (public: the BEGIN line's text) and branches on the block count (public: the file's structure)
 exclude shell::load::pkcs8::pkcs8  # der_shape, then the parse on its output (public, SH-LOAD), then pkcs8_fill; branches on the fill's ECPrivateKey version bit (an accept bit, RFC 5915 section 3)
-exclude shell::load::pratt::key_cert  # der_shape, then the parse on its output (public, SH-LOAD), then key_cert_fill into vectors sized by the shape's counts (public)
 
 exclude shell::load::load_back  # the load orchestration's second part: hands the key file to keyfile_x, its DER to key_x and the key on to load_end, and branches on their results' variants (Ok/Err: accept bits) beside the secret key
 exclude shell::load::load_end  # the load orchestration's last part: hands the checked key to build_config and the public key with the chain to chain_x, and branches on their results' variants (Ok/Err: accept bits) beside the secret key
@@ -62,17 +71,39 @@ exclude tls::config::key_scheme_of  # branches on the key enum's variant, its ty
 exclude shell::load::b64::b64  # calls the roots b64_pads and b64_dec and branches on b64_dec's accept bit, which it returns beside the decoded bytes (secret): the field-insensitive reach cannot part them
 
 # ---- exclusions: tls's config build, which holds the key beside the public chains (field-insensitive reach)
-exclude tls::config::build_cert_msgs  # serializes each chain's DER (public) into its Certificate message; never reads the key
 exclude tls::config::build_config  # reads the chains' DER and chain schemes (public) and the key's type (public), never the key's value: CertChain holds the key beside them
-exclude tls::config::build_masks  # per chain, one_masks over the scheme table: the schemes and the key's type (public)
 exclude tls::config::build_table  # builds the scheme table from the scheme flags (public: the certificates' schemes and the key's type)
-exclude tls::config::mark_schemes  # reads each chain's schemes and its key's type (public), never the key's value
 exclude tls::config::one_masks  # masks of a chain's schemes and its key's scheme (public: the key's type), never the key's value
 exclude tls::config::SchemeTable::mask_add  # adds a scheme (public) to a mask
 
-# ---- exclusions: std's allocator, drops, copies and element access on secret buffers (length-dependent only)
-exclude alloc::raw_vec::RawVec::grow_one  # grows a buffer: branches on the allocator's Result variant (whether it allocated), which depends on the size only, never the bytes
-exclude alloc::raw_vec::RawVecInner::deallocate  # frees a buffer: branches on whether it holds an allocation (its capacity), never the bytes
+# ---- exclusions: std's allocator, its UB checks and element access, where the field-insensitive reach cannot part a
+# public length, layout, address or index from the secret bytes beside it. Assume, copy_nonoverlapping, the `length`
+# fields and the alias rule's base locals (CT-PROVE2) let the reach follow the rest of std's buffer code; each fn here
+# fails flow_ok only on a value of one of these classes.
+# (a) the buffer's pointer and its Layout or a Result/Option variant share one value (current_memory's
+#     Option<(NonNull<u8>, Layout)>, the allocator's Result<NonNull<[u8]>, _>), so the layout's sizes, the alignment
+#     compare and the variant (did it allocate, is there an allocation) carry the bytes' taint
+exclude alloc::raw_vec::RawVec::grow_one  # grows a buffer: branches on grow_amortized's Result variant (whether it allocated: the sizes only), which shares one value with the new buffer's pointer
+exclude alloc::raw_vec::RawVecInner::grow_amortized  # grows a buffer: branches on finish_grow's Result variant (whether it allocated: the sizes only), which shares one value with the new buffer's pointer
+exclude alloc::raw_vec::RawVecInner::finish_grow  # grows a buffer: branches on current_memory's Option variant (capacity non-zero) and on the allocator's Result variant (sizes only), each beside the buffer's pointer
+exclude alloc::raw_vec::RawVecInner::deallocate  # frees a buffer: branches on current_memory's Option variant (capacity non-zero: D7), which shares one value with the buffer's pointer
+exclude <std::alloc::Global as std::alloc::Allocator>::deallocate  # frees a buffer: branches on the layout's size (D7), read out of current_memory's (pointer, layout) pair
+exclude std::alloc::Global::grow_impl_runtime  # grows a buffer: branches on the old and new layouts' sizes and alignments (D7) and on the reallocation's null check; the old layout comes out of current_memory's (pointer, layout) pair
+exclude std::hint::assert_unchecked::precondition_check  # a UB check (behind RuntimeChecks(UbChecks)) on finish_grow's and grow_impl_runtime's compare of the old and new alignments (D7), read beside the buffer's pointer
+exclude alloc::alloc::__rust_dealloc  # bodiless (the allocator): frees the block; its size and alignment (D7) come out of current_memory's (pointer, layout) pair
+exclude alloc::alloc::__rust_realloc  # bodiless (the allocator): moves the block's bytes to a block of the new size; its work depends on the sizes and alignment (D7), which come out of current_memory's (pointer, layout) pair
+exclude alloc::raw_vec::handle_error  # bodiless: reports a failed allocation and diverges; its argument is the failed request's layout (sizes, D7), read beside the buffer's pointer
+exclude std::intrinsics::write_bytes  # bodiless (an intrinsic): zero-fills the grown tail of a buffer; its count is the new layout's size less the old one's (D7), read beside the buffer's pointer
+# (b) a pointer's taint is its pointee's, so a UB check on the address of a pointer to secret bytes (null, alignment,
+#     overlap) reads as a check on the secret
+exclude std::ptr::NonNull::new_unchecked::precondition_check  # a UB check (behind RuntimeChecks(UbChecks)): whether the pointer to the buffer is null, its address, never the bytes
+exclude std::ptr::write_bytes::precondition_check  # a UB check (behind RuntimeChecks(UbChecks)): the destination pointer's alignment and nullness, its address, never the bytes
+exclude std::ptr::copy_nonoverlapping::precondition_check  # a UB check (behind RuntimeChecks(UbChecks)): the source's and destination's alignment and nullness and whether their ranges overlap, addresses and the count, never the bytes
+exclude core::ub_checks::maybe_is_nonoverlapping::runtime  # copy_nonoverlapping's overlap check: compares the two pointers' addresses and the byte count, never the bytes
+# (c) element access whose index is public but tainted by a field-insensitive caller
+exclude <usize as std::slice::SliceIndex<[u8]>>::index  # a bounds check on an index and a length, then a view of the element: the index is a scheme from tls::config's SchemeTable::mask_add (public: the certificates' schemes), tainted beside the key
+exclude <usize as std::slice::SliceIndex<[bool]>>::index_mut  # a bounds check on an index and a length, then a view of the element: the index is a scheme code from tls::config::mark_schemes's CertChain (public: the certificates' schemes), tainted beside the key
+# (d) enum drop glue: branches on the dropped value's variant, which an excluded load step computed (an accept bit or the key's type) and the field-insensitive reach cannot part from the secret payload beside it
 exclude std::ptr::drop_glue::<shell::load::pkcs8::KeyDer>  # frees the buffers it holds after a branch on the value's variant, which the field-insensitive reach cannot part from the secret payload beside it (which variant a load step returned: an accept bit, or the key's type)
 exclude std::ptr::drop_glue::<shell::load::PubKey>  # frees the buffers it holds after a branch on the value's variant, which the field-insensitive reach cannot part from the secret payload beside it (which variant a load step returned: an accept bit, or the key's type)
 exclude std::ptr::drop_glue::<tls::config::SigningKey>  # frees the buffers it holds after a branch on the value's variant, which the field-insensitive reach cannot part from the secret payload beside it (which variant a load step returned: an accept bit, or the key's type)
@@ -85,39 +116,3 @@ exclude std::ptr::drop_glue::<std::option::Option<tls::config::ServerConfig>>  #
 exclude std::ptr::drop_glue::<std::result::Result<shell::load::Loaded, shell::load::LoadErr>>  # frees the buffers it holds after a branch on the value's variant, which the field-insensitive reach cannot part from the secret payload beside it (which variant a load step returned: an accept bit, or the key's type)
 exclude std::ptr::drop_glue::<std::result::Result<shell::load::pratt::KeyCert, shell::load::LoadErr>>  # frees the buffers it holds after a branch on the value's variant, which the field-insensitive reach cannot part from the secret payload beside it (which variant a load step returned: an accept bit, or the key's type)
 exclude std::ptr::drop_glue::<std::result::Result<(tls::config::SigningKey, shell::load::PubKey), shell::load::LoadErr>>  # frees the buffers it holds after a branch on the value's variant, which the field-insensitive reach cannot part from the secret payload beside it (which variant a load step returned: an accept bit, or the key's type)
-exclude alloc::alloc::__rust_alloc  # allocates or grows a buffer: its work depends on the size and alignment only, never the bytes
-exclude alloc::alloc::__rust_alloc_zeroed  # allocates or grows a buffer: its work depends on the size and alignment only, never the bytes
-exclude alloc::alloc::__rust_dealloc  # frees a buffer: its work depends on the length only, never the bytes
-exclude alloc::alloc::__rust_realloc  # allocates or grows a buffer: its work depends on the size and alignment only, never the bytes
-exclude alloc::raw_vec::handle_error  # allocates or grows a buffer: its work depends on the size and alignment only, never the bytes
-exclude alloc::raw_vec::RawVecInner::current_memory  # frees a buffer: its work depends on the length only, never the bytes
-exclude alloc::raw_vec::RawVecInner::finish_grow  # allocates or grows a buffer: its work depends on the size and alignment only, never the bytes
-exclude alloc::raw_vec::RawVecInner::grow_amortized  # allocates or grows a buffer: its work depends on the size and alignment only, never the bytes
-exclude alloc::raw_vec::RawVecInner::try_allocate_in  # allocates or grows a buffer: its work depends on the size and alignment only, never the bytes
-exclude alloc::raw_vec::RawVecInner::with_capacity_in  # allocates or grows a buffer: its work depends on the size and alignment only, never the bytes
-exclude core::num::<impl usize>::unchecked_mul::precondition_check  # a UB or alignment check on sizes, alignments and pointers, never the bytes
-exclude core::ub_checks::maybe_is_nonoverlapping::runtime  # a UB or alignment check on sizes, alignments and pointers, never the bytes
-exclude std::alloc::Global::alloc_impl_runtime  # allocates or grows a buffer: its work depends on the size and alignment only, never the bytes
-exclude <std::alloc::Global as std::alloc::Allocator>::deallocate  # frees a buffer: its work depends on the length only, never the bytes
-exclude std::alloc::Global::grow_impl_runtime  # allocates or grows a buffer: its work depends on the size and alignment only, never the bytes
-exclude std::alloc::Layout::from_size_align_unchecked::precondition_check  # a UB or alignment check on sizes, alignments and pointers, never the bytes
-exclude std::hint::assert_unchecked::precondition_check  # a UB or alignment check on sizes, alignments and pointers, never the bytes
-exclude std::intrinsics::ctpop  # a UB or alignment check on sizes, alignments and pointers, never the bytes
-exclude std::intrinsics::write_bytes  # copies, fills or appends: its work depends on the length only, never the bytes
-exclude std::mem::Alignment::new_unchecked::precondition_check  # a UB or alignment check on sizes, alignments and pointers, never the bytes
-exclude std::ptr::copy_nonoverlapping::precondition_check  # a UB or alignment check on sizes, alignments and pointers, never the bytes
-exclude std::ptr::drop_glue::<[shell::load::pem::PemBlock]>  # frees a buffer: its work depends on the length only, never the bytes
-exclude std::ptr::drop_glue::<[shell::load::pratt::Factor]>  # frees a buffer: its work depends on the length only, never the bytes
-exclude std::ptr::drop_glue::<[shell::load::pratt::Node]>  # frees a buffer: its work depends on the length only, never the bytes
-exclude std::ptr::drop_glue::<[std::vec::Vec<u8>]>  # frees a buffer: its work depends on the length only, never the bytes
-exclude std::ptr::drop_glue::<[tls::config::CertChain]>  # frees a buffer: its work depends on the length only, never the bytes
-exclude std::ptr::NonNull::new_unchecked::precondition_check  # a UB or alignment check on sizes, alignments and pointers, never the bytes
-exclude std::ptr::write_bytes::precondition_check  # a UB or alignment check on sizes, alignments and pointers, never the bytes
-exclude std::vec::Vec::len  # a bounds check on an index and a length, then a view or a move of the element: never branches on the bytes
-exclude std::vec::Vec::push_mut  # copies, fills or appends: its work depends on the length only, never the bytes
-exclude std::vec::Vec::set_len::precondition_check  # a UB or alignment check on sizes, alignments and pointers, never the bytes
-exclude <u8 as std::slice::<impl [T]>::to_vec_in::ConvertVec>::to_vec  # copies, fills or appends: its work depends on the length only, never the bytes
-exclude <usize as std::cmp::Ord>::max  # compares lengths (public: the DER shape and the block count)
-exclude <usize as std::slice::SliceIndex<[bool]>>::index_mut  # a bounds check on an index and a length, then a view or a move of the element: never branches on the bytes
-exclude <usize as std::slice::SliceIndex<[u8]>>::index  # a bounds check on an index and a length, then a view or a move of the element: never branches on the bytes
-exclude <usize as std::slice::SliceIndex<[u8]>>::index_mut  # a bounds check on an index and a length, then a view or a move of the element: never branches on the bytes
