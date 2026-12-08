@@ -2,8 +2,8 @@
 # crates/ctmir/src/taint.rs, run by scripts/ct-check.sh through `ct-front taint=...`, proved in crates/ctmir/src/taint_vd.rs).
 #
 # The check follows each `source` node's value through every shipped dump (calls, drops, assignments, writes through
-# non-free locals; flow- and field-insensitive; a value's shape, its lengths and enum variants, public as in ct-check's
-# leakage model, spec D7) and fails unless every fn the value reaches is a ct-check root of tools/ct-driver/manifest*.txt,
+# non-free locals; flow- and field-insensitive; a buffer's length public, spec D7; an enum's variant carries the value's
+# taint, since an excluded fn may compute it from a secret) and fails unless every fn the value reaches is a ct-check root of tools/ct-driver/manifest*.txt,
 # whose secret parameters it may reach and no others; a fn with a body whose flows are clean (no tainted value decides a
 # branch or an assert, indexes a place, feeds a division, a shift amount, a pointer offset, or a cast that makes a pointer
 # or a float, and no opaque statement: such a fn is followed, its callers taking its return local's taint); or an
@@ -49,6 +49,15 @@ exclude shell::load::keyfile_x  # the key file's PEM split: calls pem, compares 
 exclude shell::load::pkcs8::pkcs8  # der_shape, then the parse on its output (public, SH-LOAD), then pkcs8_fill; branches on the fill's ECPrivateKey version bit (an accept bit, RFC 5915 section 3)
 exclude shell::load::pratt::key_cert  # der_shape, then the parse on its output (public, SH-LOAD), then key_cert_fill into vectors sized by the shape's counts (public)
 
+exclude shell::load::load_back  # the load orchestration's second part: hands the key file to keyfile_x, its DER to key_x and the key on to load_end, and branches on their results' variants (Ok/Err: accept bits) beside the secret key
+exclude shell::load::load_end  # the load orchestration's last part: hands the checked key to build_config and the public key with the chain to chain_x, and branches on their results' variants (Ok/Err: accept bits) beside the secret key
+exclude shell::load::key_x  # branches on the parse's and the key checks' results' variants (accept bits) and on the key type (public: the certificate names the algorithm); SH-CT's roots do the work on p, q, d, kp, kq
+exclude shell::load::key_rsa  # hands the RSA key to rsa_front, rsa_primes_x and rsa_make and branches on their results' variants (accept bits); key_x's role
+exclude shell::load::rsa_front  # calls the roots key_cert and rsa_arith_ok and branches on key_cert's result variant (Ok/Err: an accept bit) beside the secret certificate
+exclude shell::load::pem::pem  # branches on b64's Option variant, which carries b64_dec's accept bit (the base64 text was valid) beside the secret bytes
+exclude tls::config::p256_signing_key  # calls the root crypto::p256::p256_public_key and branches on its Option variant (the scalar's validity, an accept bit) beside the public key
+exclude tls::config::key_scheme_of  # branches on the key enum's variant, its type (public: the certificate names the algorithm), not its value
+
 # ---- exclusions: the base64 decode's front
 exclude shell::load::b64::b64  # calls the roots b64_pads and b64_dec and branches on b64_dec's accept bit, which it returns beside the decoded bytes (secret): the field-insensitive reach cannot part them
 
@@ -62,6 +71,20 @@ exclude tls::config::one_masks  # masks of a chain's schemes and its key's schem
 exclude tls::config::SchemeTable::mask_add  # adds a scheme (public) to a mask
 
 # ---- exclusions: std's allocator, drops, copies and element access on secret buffers (length-dependent only)
+exclude alloc::raw_vec::RawVec::grow_one  # grows a buffer: branches on the allocator's Result variant (whether it allocated), which depends on the size only, never the bytes
+exclude alloc::raw_vec::RawVecInner::deallocate  # frees a buffer: branches on whether it holds an allocation (its capacity), never the bytes
+exclude std::ptr::drop_glue::<shell::load::pkcs8::KeyDer>  # frees the buffers it holds after a branch on the value's variant, which the field-insensitive reach cannot part from the secret payload beside it (which variant a load step returned: an accept bit, or the key's type)
+exclude std::ptr::drop_glue::<shell::load::PubKey>  # frees the buffers it holds after a branch on the value's variant, which the field-insensitive reach cannot part from the secret payload beside it (which variant a load step returned: an accept bit, or the key's type)
+exclude std::ptr::drop_glue::<tls::config::SigningKey>  # frees the buffers it holds after a branch on the value's variant, which the field-insensitive reach cannot part from the secret payload beside it (which variant a load step returned: an accept bit, or the key's type)
+exclude std::ptr::drop_glue::<std::option::Option<shell::load::pkcs8::KeyDer>>  # frees the buffers it holds after a branch on the value's variant, which the field-insensitive reach cannot part from the secret payload beside it (which variant a load step returned: an accept bit, or the key's type)
+exclude std::ptr::drop_glue::<std::option::Option<shell::load::pratt::KeyCert>>  # frees the buffers it holds after a branch on the value's variant, which the field-insensitive reach cannot part from the secret payload beside it (which variant a load step returned: an accept bit, or the key's type)
+exclude std::ptr::drop_glue::<std::option::Option<std::vec::Vec<shell::load::pem::PemBlock>>>  # frees the buffers it holds after a branch on the value's variant, which the field-insensitive reach cannot part from the secret payload beside it (which variant a load step returned: an accept bit, or the key's type)
+exclude std::ptr::drop_glue::<std::option::Option<(std::vec::Vec<u8>, std::option::Option<std::vec::Vec<u8>>)>>  # frees the buffers it holds after a branch on the value's variant, which the field-insensitive reach cannot part from the secret payload beside it (which variant a load step returned: an accept bit, or the key's type)
+exclude std::ptr::drop_glue::<std::option::Option<std::vec::Vec<u8>>>  # frees the buffers it holds after a branch on the value's variant, which the field-insensitive reach cannot part from the secret payload beside it (which variant a load step returned: an accept bit, or the key's type)
+exclude std::ptr::drop_glue::<std::option::Option<tls::config::ServerConfig>>  # frees the buffers it holds after a branch on the value's variant, which the field-insensitive reach cannot part from the secret payload beside it (which variant a load step returned: an accept bit, or the key's type)
+exclude std::ptr::drop_glue::<std::result::Result<shell::load::Loaded, shell::load::LoadErr>>  # frees the buffers it holds after a branch on the value's variant, which the field-insensitive reach cannot part from the secret payload beside it (which variant a load step returned: an accept bit, or the key's type)
+exclude std::ptr::drop_glue::<std::result::Result<shell::load::pratt::KeyCert, shell::load::LoadErr>>  # frees the buffers it holds after a branch on the value's variant, which the field-insensitive reach cannot part from the secret payload beside it (which variant a load step returned: an accept bit, or the key's type)
+exclude std::ptr::drop_glue::<std::result::Result<(tls::config::SigningKey, shell::load::PubKey), shell::load::LoadErr>>  # frees the buffers it holds after a branch on the value's variant, which the field-insensitive reach cannot part from the secret payload beside it (which variant a load step returned: an accept bit, or the key's type)
 exclude alloc::alloc::__rust_alloc  # allocates or grows a buffer: its work depends on the size and alignment only, never the bytes
 exclude alloc::alloc::__rust_alloc_zeroed  # allocates or grows a buffer: its work depends on the size and alignment only, never the bytes
 exclude alloc::alloc::__rust_dealloc  # frees a buffer: its work depends on the length only, never the bytes

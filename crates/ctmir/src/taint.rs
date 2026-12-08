@@ -19,8 +19,8 @@
 //! - it is a declared source;
 //! - in an analysed fn (one with a body whose path is not a manifest root), an `Assign`'s
 //!   place local, when a local its rvalue carries (`rv_flows`: what it reads, except that a
-//!   `Discriminant`, `Len` or `PtrMetadata` carries only its place's index locals: shapes, that
-//!   is lengths and enum variants, are public, spec D7, as ct-check's leakage model has them) or
+//!   `Len` or `PtrMetadata` carries only its place's index locals: a buffer's length is public,
+//!   spec D7; an enum's variant is not, since a computed variant can hold a secret bit) or
 //!   its place indexes by is tainted; and,
 //!   when the place local's type is not `ty_free` (it can carry a `&mut`, a raw pointer, a `Box`
 //!   or an `UnsafeCell`, so a write through it may land in what it points to), each local the
@@ -186,12 +186,11 @@ pub open spec fn rv_reads(rv: Rvalue) -> Seq<nat> {
     }
 }
 
-/// The locals whose values an rvalue's result carries: `rv_reads`, except that a `Discriminant`,
-/// `Len` or `PtrMetadata` carries only the index locals of its place (spec D7: a value's shape,
-/// its lengths and enum variants, is public).
+/// The locals whose values an rvalue's result carries: `rv_reads`, except that a `Len` or
+/// `PtrMetadata` carries only the index locals of its place (spec D7: a buffer's length is public;
+/// a `Discriminant` carries its place, since a variant an excluded fn computes can hold a secret bit).
 pub open spec fn rv_flows(rv: Rvalue) -> Seq<nat> {
     match rv {
-        Rvalue::Discriminant(p) => idx_locals(p.projection@),
         Rvalue::Len(p) => idx_locals(p.projection@),
         Rvalue::UnaryOp(UnOp::PtrMetadata, o) => op_idx(o),
         _ => rv_reads(rv),

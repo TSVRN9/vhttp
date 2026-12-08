@@ -127,7 +127,7 @@ pub fn x_rv_flows(rv: &Rvalue, out: &mut Vec<usize>)
     ensures nv(final(out)@) == nv(old(out)@) + rv_flows(*rv),
 {
     match rv {
-        Rvalue::Discriminant(p) | Rvalue::Len(p) => x_idx_locals(&p.projection, out),
+        Rvalue::Len(p) => x_idx_locals(&p.projection, out),
         Rvalue::UnaryOp(UnOp::PtrMetadata, x) => x_op_idx(x, out),
         _ => x_rv_reads(rv, out),
     }

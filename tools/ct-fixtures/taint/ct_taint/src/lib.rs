@@ -23,18 +23,30 @@ fn decode(f: &[u8; 8]) -> [u64; 2] {
     [t[(f[1] & 3) as usize] | (f[2] as u64) << 8, f[3] as u64 ^ f[4] as u64]
 }
 
-/// Followed (no entry): it branches on `is_empty`'s result (a length, public), on the verdict of the
-/// root `valid` (`taint-ok.txt`'s `verdict` entry) and on an `Option`'s variant (a shape, public).
+/// Followed (no entry): it branches on `is_empty`'s result (a length, public) and on the verdict of
+/// the root `valid` (`taint-ok.txt`'s `verdict` entry); a demo's source adds a branch on `pick`'s variant.
 #[inline(never)]
 fn gate(k: &[u64; 2], n: u64) -> u64 {
     if is_empty(k) {
         return n;
     }
-    let o = if valid(k) { Some(check(k, n)) } else { None };
-    match o {
+    if valid(k) { check(k, n) } else { n }
+}
+
+/// A branch on the variant an excluded fn computes from a secret (a demo's source, with `pick`
+/// excluded): the variant is secret, so this fn is not clean.
+#[inline(never)]
+pub fn on_pick(f: &[u8; 8]) -> u64 {
+    match pick(f) {
         Some(x) => x,
-        None => n,
+        None => 0,
     }
+}
+
+/// A secret's variant: `None` when a secret byte is zero (excluded in the demo).
+#[inline(never)]
+fn pick(f: &[u8; 8]) -> Option<u64> {
+    if f[1] == 0 { None } else { Some(f[2] as u64) }
 }
 
 /// Followed: its result is a length (public), so a caller's branch on it is clean.

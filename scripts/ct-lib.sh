@@ -75,6 +75,15 @@ no_missing() {
     [ -z "$missing" ] || fail "roots with no verdict: $missing"
 }
 
+# glue_covered <manifest> <crate>..: every `root` line's crate is one of <crate>.. (ct-check.sh's glue runs), so no root goes
+# unchecked; the taint run's `verdict` entries take a root's bool result as public on that ground.
+glue_covered() {
+    gc_m=$1
+    shift
+    gc_un=$(awk -v cs=" $* " '$1 == "root" { split($2, a, "::"); if (index(cs, " " a[1] " ") == 0) print $2 }' "$gc_m")
+    [ -z "$gc_un" ] || fail "glue: roots no glue run checks: $gc_un"
+}
+
 # roots_for <crate> <manifest>: the manifest with only <crate>'s `root` lines (ct-front checks only the analysed crate's
 # roots; this keeps no_missing and the root counts to them too). Fails if <crate> has none.
 roots_for() {

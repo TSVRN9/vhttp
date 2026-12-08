@@ -2398,8 +2398,8 @@ expect_fail "sc_rel: a source ensures relation changed" "differs from" sr
 # reached, a stale exclusion and public entry, an exclusion naming a root, a source that names no node, a call through a
 # fn pointer, a write into a static, an entry without a reason; a needless exclusion (its fn's flows are clean), a branch
 # on a root's result with no `verdict` entry, a `verdict` naming a root whose result is no bool and one naming no root, an
-# excluded callee whose result a branch then reads (an excluded call's result is tainted), a division and a shift of a
-# secret. Then the ratchet (scripts/taint-ratchet.sh): an exclude or public count above its pin, and one below it.
+# excluded callee whose result a branch then reads (an excluded call's result is tainted), a branch on the variant of an
+# excluded callee's enum result (a variant is no public shape), a division and a shift of a secret. Then the ratchet (scripts/taint-ratchet.sh): an exclude or public count above its pin, and one below it.
 ctf_dir=${CT_TARGET_DIR:-$root/target/ct}/front
 env -u RUSTFLAGS -u CARGO_TARGET_DIR cargo build --release --locked -q --manifest-path "$root/tools/ct-front/Cargo.toml" \
     --target-dir "$ctf_dir" || die "ct-front build failed"
@@ -2442,10 +2442,17 @@ fresh taint; echo 'verdict ct_taint::is_empty  # demo' >> "$tmp/taint/taint.txt"
 expect_fail "taint: a verdict naming no root" "fail stale-verdict ct_taint::is_empty" tf
 fresh taint; echo 'exclude ct_taint::is_empty  # demo' >> "$tmp/taint/taint.txt"
 expect_fail "taint: a branch on an excluded callee's result" "fail unlisted ct_taint ct_taint::gate" tf
+fresh taint; printf 'source ct_taint::on_pick f  # demo\nexclude ct_taint::pick  # demo\n' >> "$tmp/taint/taint.txt"
+expect_fail "taint: a branch on the variant an excluded callee computes" "fail unlisted ct_taint ct_taint::on_pick" tf
 fresh taint; echo 'source ct_taint::div_by x  # demo' >> "$tmp/taint/taint.txt"
 expect_fail "taint: a division of a secret" "fail unlisted ct_taint ct_taint::div_by" tf
 fresh taint; echo 'source ct_taint::shift_by x  # demo' >> "$tmp/taint/taint.txt"
 expect_fail "taint: a shift by a secret amount" "fail unlisted ct_taint ct_taint::shift_by" tf
+# ct-lib.sh's glue_covered: a manifest-parsers.txt root in a crate no glue run checks fails (the verdict rule's premise)
+gcv() { sh -c 'set -eu; fail() { echo "ct-check: $*" >&2; exit 1; }; . "$1"; shift; glue_covered "$@"' sh "$root/scripts/ct-lib.sh" "$@"; }
+expect_pass "glue_covered" gcv "$root/tools/ct-driver/manifest-parsers.txt" tls quictls quic shell
+cp "$root/tools/ct-driver/manifest-parsers.txt" "$tmp/mp.txt"; echo 'root h3::demo::f' >> "$tmp/mp.txt"
+expect_fail "glue_covered: a root no glue run checks" "roots no glue run checks: h3::demo::f" gcv "$tmp/mp.txt" tls quictls quic shell
 # taint-ratchet.sh over a copy of the tree's taint file and pins
 tr_fresh() { rm -rf "$tmp/ratchet"; mkdir -p "$tmp/ratchet/tools/ct-driver"; cp "$root/tools/ct-driver/taint.txt" "$root/tools/ct-driver/taint-ratchet.txt" "$tmp/ratchet/tools/ct-driver/"; }
 trr() { "$root/scripts/taint-ratchet.sh" "$tmp/ratchet"; }
