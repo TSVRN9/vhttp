@@ -787,7 +787,9 @@ pub proof fn lemma_unfold_v_rec_due(this: SpecConn, k: PacketKind)
             &&& this.lc.lc.phase_spec() is Open
             &&& this.rs matches Some(v) && {
                 &&& v.space_count[crate::api::recovery::sp(k)] > crate::api::recovery::bl_count(v, k)
-                &&& v.probes_owed[crate::api::recovery::sp(k)] == 0
+                &&& v.probes_owed[crate::api::recovery::sp(k)] == 0 || (v.loss_time[crate::api::recovery::sp(k)] matches Some(
+                    t,
+                ) && t < u64::MAX)
             }
             &&& this.v_live(k)
             &&& !this.v_amp_blocked_spec()

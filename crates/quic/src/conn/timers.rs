@@ -396,6 +396,69 @@ impl Connection {
         }
     }
 
+    /// QC6-CUT5: a send recorded on `rs` at `t >= now` (`commit_record_b`) moved no timer to `now` or before: space
+    /// `k`'s deadline is its loss time, which a record already held (`lt_ok`), or the PTO period after `t`.
+    pub(super) proof fn lemma_sent_timers(
+        &self,
+        o: Connection,
+        k: PacketKind,
+        now: u64,
+        pn: u64,
+        t: u64,
+        q: PathId,
+        size: u64,
+        probe: bool,
+    )
+        requires
+            o.wf(),
+            o.rs is Some,
+            self.rs is Some,
+            *self == (Connection { rs: self.rs, pend: self.pend, idle: self.idle, ..o }),
+            self.idle.last == o.idle.last || now <= self.idle.last,
+            now <= t,
+            crate::api::recovery::rec_step_sent(o.rs_view()->0, self.rs_view()->0, k, pn, t, q, size, true, probe),
+        ensures
+            self.tx_timers(o, now),
+    {
+        reveal(Connection::tx_timers);
+        reveal(parts::wf_pn);
+        assert(o.wf_pn());
+        let (v0, v1) = (o.rs_view()->0, self.rs_view()->0);
+        o.rs->0.lemma_wf();
+        assert(lt_ok(o.rs->0));
+        assert forall|j: PacketKind|
+            #[trigger] self.rs_term(j) == o.rs_term(j) || self.rs_term(j) is None || now < self.rs_term(j)->0
+                || self.rs_term(j) == Some(u64::MAX) by {
+            let x = crate::api::recovery::sp(j);
+            if crate::api::recovery::sp(j) != crate::api::recovery::sp(k) {
+                assert(v1.space_count[x] == v0.space_count[x]);
+                assert(v1.probes_owed[x] == v0.probes_owed[x]);
+                assert(v1.last_sent[x] == v0.last_sent[x]);
+            } else if self.rec_due(j) {
+                assert(j == k) by {
+                    match j { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
+                    match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
+                }
+                match v1.loss_time[x] {
+                    Some(lt) => {
+                        if lt < u64::MAX {
+                            // A loss time is a held record's: `o`'s timer ran to it already.
+                            assert(o.rs->0.store(k).ents().len() > 0);
+                            assert(crate::rec_link::store_link(v0, k, crate::sent_store::recs_view(o.rs->0.store(k).ents())));
+                            assert(crate::sent_store::recs_view(o.rs->0.store(k).ents()).len() == o.rs->0.store(k).ents().len());
+                            assert(o.rec_due(k));
+                        }
+                    },
+                    None => {
+                        let a = self.paths.active_spec();
+                        let mad = self.peer_mad_spec();
+                        lemma_pto_pos(v1, a, k, mad);
+                    },
+                }
+            }
+        }
+    }
+
     /// Collecting frames moved no timer.
     pub(super) proof fn lemma_tx_kept_timers(&self, o: Connection, t: u64)
         requires
@@ -1554,6 +1617,7 @@ impl Connection {
         let mut i: usize = 0;
         while i < cap
             invariant
+                !self.budgeted(),
                 self.wf(),
                 self.settled(),
                 now < u64::MAX,
@@ -1571,22 +1635,22 @@ impl Connection {
 
 // ---- The budget forms (FD-7 lanes pipeline/quictls, L-PQ): twins of the timeout chain above.
 /// The PTO's loss of the records `s`: a unit per record and per frame, and a frame's sending-part update
-/// (`on_lost_frame_b`). Interim and output-sensitive (carryover sc-lpq-loss-interim): QC-6's lazy loss removes it.
+/// (`on_lost_frame_b`). Output-sensitive, reached only without `rs` (the pre-cutover chain, which QC-6b deletes).
 pub open spec fn c_lost(s: Seq<SentPacket>) -> nat {
     s.len() + (1 + c_ack_part()) * rec_frames(s)
 }
 
-/// `fire_ptos_b`'s bound: every space's records in flight lost (interim, carryover sc-lpq-loss-interim).
+/// `fire_ptos_b`'s bound: every space's records in flight lost (none on the budgeted chain, `lemma_ptos_none`).
 pub open spec fn c_ptos(c: Connection) -> nat {
     c_lost(c.sent(PacketKind::Initial).inflight_spec()) + c_lost(c.sent(PacketKind::Handshake).inflight_spec()) + c_lost(
         c.sent(PacketKind::OneRtt).inflight_spec(),
     )
 }
 
-/// `on_timeout_b`'s bound: the old records' PTO losses (interim, carryover sc-lpq-loss-interim) and the timer's work on
-/// `rs`.
-pub open spec fn c_timeout(c: Connection) -> nat {
-    c_ptos(c) + c_rs_timeout()
+/// `on_timeout_b`'s bound: the timer's work on `rs`, a constant (rule 7). QC6-CUT5: the mirrors hold no record on the
+/// budgeted chain (QC6CUT4-R5), so the old PTO path loses none (`lemma_ptos_none`).
+pub open spec fn c_timeout() -> nat {
+    c_rs_timeout()
 }
 
 /// Room for record `i`'s frame `j` in `fire_pto_b`: its unit, then its update.
@@ -1647,6 +1711,26 @@ pub open spec fn c_rs_loss() -> nat {
 //= https://www.rfc-editor.org/rfc/rfc9002#section-6.1.2
 //# If packets sent prior to the largest acknowledged packet cannot yet
 //# be declared lost, then a timer SHOULD be set for the remaining time.
+/// A PTO period is at least `kGranularity` (RFC 9002 §6.2.1), so a deadline after a send is later than it.
+pub proof fn lemma_pto_pos(v: crate::api_spec::conn_api::SpecRecovery, a: PathId, k: PacketKind, mad: u64)
+    ensures
+        crate::api::recovery::pto_period_spec(v, a, k, mad) >= crate::api::recovery::K_GRANULARITY_US,
+{
+    let b = crate::api::recovery::rtt_base(v.rtt[a], mad, k);
+    assert(b >= crate::api::recovery::K_GRANULARITY_US);
+    lemma_sat_shl_ge(b, v.pto_count as nat);
+}
+
+proof fn lemma_sat_shl_ge(b: u64, n: nat)
+    ensures
+        crate::recovery::sat_shl(b, n) >= b,
+    decreases n,
+{
+    if n > 0 {
+        lemma_sat_shl_ge(b, (n - 1) as nat);
+    }
+}
+
 /// QC6-CUT5 (wf_pn's tie): no loss time without a record of its space in the store (RFC 9002 A.8: the loss time is
 /// that of a record still in flight), so a send into an empty space never meets a stale loss time.
 pub open spec fn lt_ok(r: RecSpaces) -> bool {
@@ -1993,7 +2077,7 @@ impl Connection {
             forall|j: PacketKind| j != k ==> #[trigger] final(self).sent(j) == old(self).sent(j),
             old(self).recovery.pto_count_spec() <= final(self).recovery.pto_count_spec(),
             final(self).now == old(self).now,
-            // Interim, output-sensitive (carryover sc-lpq-loss-interim).
+            // Output-sensitive: none on the budgeted chain (`lemma_ptos_none`).
             old(bud).n() - final(bud).n() <= c_lost(old(self).sent(k).inflight_spec()),
             final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
@@ -2120,7 +2204,22 @@ impl Connection {
         }
     }
 
-    /// `fire_ptos` on the budget (interim, carryover sc-lpq-loss-interim).
+    /// QC6-CUT5: on the budgeted chain the mirrors hold no record (QC6CUT4-R5), so the old PTO path loses none.
+    pub(super) proof fn lemma_ptos_none(&self)
+        requires
+            self.wf(),
+            self.budgeted(),
+        ensures
+            c_ptos(*self) == 0,
+    {
+        reveal(parts::wf_pn);
+        assert(self.wf_pn());
+        assert(self.sent(PacketKind::Initial).inflight_spec() =~= Seq::<SentPacket>::empty());
+        assert(self.sent(PacketKind::Handshake).inflight_spec() =~= Seq::<SentPacket>::empty());
+        assert(self.sent(PacketKind::OneRtt).inflight_spec() =~= Seq::<SentPacket>::empty());
+    }
+
+    /// `fire_ptos` on the budget: a no-op on the budgeted chain, whose mirrors hold no record (`lemma_ptos_none`).
     #[verifier::spinoff_prover]
     pub(super) fn fire_ptos_b(&mut self, t: u64, Tracked(bud): Tracked<&mut Budget>)
         requires
@@ -2185,15 +2284,17 @@ impl Connection {
         }
     }
 
-    /// `on_timeout` on the budget: the PTOs' losses (interim and output-sensitive, carryover sc-lpq-loss-interim).
+    /// `on_timeout` on the budget: the timers on `rs` at a constant cost (QC6-CUT5).
     pub fn on_timeout_b(&mut self, now: u64, rand: &[u8; RAND_LEN], Tracked(bud): Tracked<&mut Budget>)
         requires
+            // QC6-CUT5: the budgeted chain's timer (the pre-cutover chain's is `on_timeout`).
+            old(self).budgeted(),
             old(self).wf(),
             old(self).settled(),
-            old(bud).n() >= c_timeout(*old(self)),
+            old(bud).n() >= c_timeout(),
         ensures
             Self::on_timeout_ensures(*old(self), *final(self), now, rand),
-            old(bud).n() - final(bud).n() <= c_timeout(*old(self)),
+            old(bud).n() - final(bud).n() <= c_timeout(),
             final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
             conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
@@ -2211,9 +2312,10 @@ impl Connection {
     #[verifier::spinoff_prover]
     fn ptos_rs_b(&mut self, t: u64, Tracked(bud): Tracked<&mut Budget>)
         requires
+            old(self).budgeted(),
             old(self).wf(),
             old(self).lc.phase_spec() is Open,
-            old(bud).n() >= c_timeout(*old(self)),
+            old(bud).n() >= c_timeout(),
         ensures
             final(self).wf(),
             final(self).frames_kept(*old(self)),
@@ -2228,11 +2330,14 @@ impl Connection {
             forall|k: PacketKind| later(#[trigger] final(self).pto_term(k), t),
             forall|k: PacketKind| later(#[trigger] final(self).rs_term(k), t),
             final(self).now == old(self).now,
-            old(bud).n() - final(bud).n() <= c_timeout(*old(self)),
+            old(bud).n() - final(bud).n() <= c_timeout(),
             final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
     {
         let ghost o = *self;
+        proof {
+            self.lemma_ptos_none();
+        }
         self.fire_ptos_b(t, Tracked(bud));
         let ghost s4 = *self;
         self.rs_timeout_b(t, Tracked(bud));
@@ -2247,9 +2352,11 @@ impl Connection {
     #[verifier::spinoff_prover]
     pub(super) fn on_timeout_body_b(&mut self, now: u64, rand: &[u8; RAND_LEN], Tracked(bud): Tracked<&mut Budget>)
         requires
+            // QC6-CUT5: the budgeted chain's timer (the pre-cutover chain's is `on_timeout`).
+            old(self).budgeted(),
             old(self).wf(),
             old(self).settled(),
-            old(bud).n() >= c_timeout(*old(self)),
+            old(bud).n() >= c_timeout(),
         ensures
             final(self).wf(),
             final(self).settled(),
@@ -2259,8 +2366,8 @@ impl Connection {
             now <= final(self).now_spec(),
             final(self).crypto_kept(*old(self)),
             drained_kept(*final(self), *old(self)),
-            // Interim, output-sensitive (carryover sc-lpq-loss-interim).
-            old(bud).n() - final(bud).n() <= c_timeout(*old(self)),
+            // A constant (QC6-CUT5).
+            old(bud).n() - final(bud).n() <= c_timeout(),
             Connection::rs_kept(*old(self), *final(self)),
     {
         let ghost o = *self;
@@ -2276,9 +2383,6 @@ impl Connection {
             self.fail_paths(t, pto0);
         }
         let ghost s5 = *self;
-        proof {
-            assert(c_timeout(s5) == c_timeout(o));
-        }
         // Step 3: every live space whose PTO passed.
         if matches!(self.lc.phase(), Phase::Open) {
             self.ptos_rs_b(t, Tracked(bud));

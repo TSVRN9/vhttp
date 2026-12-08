@@ -31,6 +31,8 @@ impl Connection {
         Ghost(o): Ghost<Connection>,
     )
         requires
+            // QC6-CUT5 (QC6CUT4-R2): the pre-cutover chain runs only on a connection without `rs`; it writes the mirrors.
+            !old(self).budgeted(),
             o.wf(),
             old(self).wf(),
             old(self).settled(),
@@ -46,6 +48,7 @@ impl Connection {
             *old(pad) == has_eliciting_initial(old(d)@.packets),
             *old(pad) ==> can_pad,
         ensures
+            final(self).budgeted() == old(self).budgeted(),
             final(self).wf(),
             final(self).settled(),
             final(self).out_log() == old(self).out_log(),
@@ -176,6 +179,8 @@ impl Connection {
         Ghost(o): Ghost<Connection>,
     )
         requires
+            // QC6-CUT5 (QC6CUT4-R2): the pre-cutover chain runs only on a connection without `rs`; it writes the mirrors.
+            !old(self).budgeted(),
             now == old(self).now,
             o.wf(),
             old(self).wf(),
@@ -190,6 +195,7 @@ impl Connection {
             budget == old(self).left_for_ack(),
             !*old(pad),
         ensures
+            final(self).budgeted() == old(self).budgeted(),
             final(self).wf(),
             final(self).settled(),
             final(self).out_log() == old(self).out_log(),
@@ -259,6 +265,8 @@ impl Connection {
     #[verifier::spinoff_prover]
     pub(super) fn data_datagram(&mut self, now: u64, Ghost(o): Ghost<Connection>) -> (r: Option<OutDatagram>)
         requires
+            // QC6-CUT5 (QC6CUT4-R2): the pre-cutover chain runs only on a connection without `rs`; it writes the mirrors.
+            !old(self).budgeted(),
             now == old(self).now,
             o.wf(),
             old(self).wf(),
@@ -268,6 +276,7 @@ impl Connection {
             old(self).tx_kept(o),
             forall|k: PacketKind| #[trigger] old(self).live(k) ==> old(self).sent(k).next_pn_spec() < PN_MAX,
         ensures
+            final(self).budgeted() == old(self).budgeted(),
             final(self).wf(),
             final(self).settled(),
             final(self).out_log() == match r {
@@ -1002,9 +1011,12 @@ impl Connection {
     /// counts the padded datagram, so `wf_amp` bounds 3e's written bytes (`out_packet_len`), per path.
     pub fn poll_transmit(&mut self, now: u64) -> (r: Option<OutDatagram>)
         requires
+            // QC6-CUT5 (QC6CUT4-R2): the pre-cutover chain runs only on a connection without `rs`; it writes the mirrors.
+            !old(self).budgeted(),
             old(self).wf(),
             old(self).settled(),
         ensures
+            final(self).budgeted() == old(self).budgeted(),
             Self::poll_transmit_ensures(*old(self), *final(self), now, r),
     {
         self.poll_transmit_body(now)
@@ -1018,9 +1030,12 @@ impl Connection {
     #[verifier::spinoff_prover]
     pub(super) fn poll_transmit_body(&mut self, now: u64) -> (r: Option<OutDatagram>)
         requires
+            // QC6-CUT5 (QC6CUT4-R2): the pre-cutover chain runs only on a connection without `rs`; it writes the mirrors.
+            !old(self).budgeted(),
             old(self).wf(),
             old(self).settled(),
         ensures
+            final(self).budgeted() == old(self).budgeted(),
             final(self).wf(),
             final(self).settled(),
             final(self).out_log() == match r {
@@ -1139,6 +1154,8 @@ impl Connection {
     #[verifier::spinoff_prover]
     pub(super) fn poll_open(&mut self, Ghost(n0): Ghost<u64>, Ghost(o): Ghost<Connection>) -> (r: Option<OutDatagram>)
         requires
+            // QC6-CUT5 (QC6CUT4-R2): the pre-cutover chain runs only on a connection without `rs`; it writes the mirrors.
+            !old(self).budgeted(),
             o.wf(),
             old(self).wf(),
             old(self).settled(),
@@ -1149,6 +1166,7 @@ impl Connection {
             n0 <= old(self).now,
             forall|k: PacketKind| #[trigger] o.live(k) ==> o.sent(k).next_pn_spec() < PN_MAX,
         ensures
+            final(self).budgeted() == old(self).budgeted(),
             final(self).wf(),
             final(self).settled(),
             final(self).out_log() == match r {
@@ -1259,12 +1277,27 @@ impl Connection {
             reveal(rs_pend_of);
             assert(rs_pend_of(self.rs) == rs_pend_of(r0));
         }
+        let la = self.sent_ref(k).largest_acked();
         match k {
             PacketKind::Initial => self.sent_i = SentPackets::new_at(next),
             PacketKind::Handshake => self.sent_h = SentPackets::new_at(next),
             PacketKind::OneRtt => self.sent_1 = SentPackets::new_at(next),
         }
+        // QC6CUT4-R5: the mirror keeps the store's largest acknowledged.
+        if let Some(a) = la {
+            proof {
+                old(self).sent(k).lemma_wf();
+            }
+            match k {
+                PacketKind::Initial => self.sent_i.raise_largest_acked(a),
+                PacketKind::Handshake => self.sent_h.raise_largest_acked(a),
+                PacketKind::OneRtt => self.sent_1.raise_largest_acked(a),
+            }
+        }
         proof {
+            assert forall|j: PacketKind| #[trigger] self.sent(j).largest_acked_spec() == old(self).sent(j).largest_acked_spec() by {
+                match j { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
+            }
             // D10 (b): no record before or after, so `pieces_ok`'s views are unchanged.
             assert(self.sent(k).inflight_spec() =~= old(self).sent(k).inflight_spec());
             assert(self.sent_i.inflight_spec() == old(self).sent_i.inflight_spec());
@@ -1280,6 +1313,8 @@ impl Connection {
     /// a 1-RTT stream poll at most (`c_tx()`).
     pub fn poll_transmit_b(&mut self, now: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<OutDatagram>)
         requires
+            // QC6-CUT5: the budgeted chain records on `rs` (the pre-cutover chain is `poll_transmit`).
+            old(self).budgeted(),
             old(self).wf(),
             old(self).settled(),
             old(bud).n() >= c_tx(),
@@ -1308,6 +1343,8 @@ impl Connection {
         Tracked(bud): Tracked<&mut Budget>,
     )
         requires
+            // QC6-CUT5: the budgeted chain records on `rs` (the pre-cutover chain is `poll_transmit`).
+            old(self).budgeted(),
             o.wf(),
             old(self).wf(),
             old(self).settled(),
@@ -1424,6 +1461,8 @@ impl Connection {
         Tracked(bud): Tracked<&mut Budget>,
     )
         requires
+            // QC6-CUT5: the budgeted chain records on `rs` (the pre-cutover chain is `poll_transmit`).
+            old(self).budgeted(),
             now == old(self).now,
             o.wf(),
             old(self).wf(),
@@ -1512,6 +1551,8 @@ impl Connection {
     #[verifier::spinoff_prover]
     pub(super) fn data_datagram_b(&mut self, now: u64, Ghost(o): Ghost<Connection>, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<OutDatagram>)
         requires
+            // QC6-CUT5: the budgeted chain records on `rs` (the pre-cutover chain is `poll_transmit`).
+            old(self).budgeted(),
             now == old(self).now,
             o.wf(),
             old(self).wf(),
@@ -1635,6 +1676,8 @@ impl Connection {
     #[verifier::spinoff_prover]
     pub(super) fn poll_open_b(&mut self, Ghost(n0): Ghost<u64>, Ghost(o): Ghost<Connection>, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<OutDatagram>)
         requires
+            // QC6-CUT5: the budgeted chain records on `rs` (the pre-cutover chain is `poll_transmit`).
+            old(self).budgeted(),
             o.wf(),
             old(self).wf(),
             old(self).settled(),
@@ -1734,6 +1777,8 @@ impl Connection {
     #[verifier::spinoff_prover]
     pub(super) fn poll_transmit_body_b(&mut self, now: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<OutDatagram>)
         requires
+            // QC6-CUT5: the budgeted chain records on `rs` (the pre-cutover chain is `poll_transmit`).
+            old(self).budgeted(),
             old(self).wf(),
             old(self).settled(),
             old(bud).n() >= c_tx(),

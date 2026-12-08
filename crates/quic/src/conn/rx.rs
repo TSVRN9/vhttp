@@ -116,6 +116,8 @@ impl Connection {
         rand: &[u8; RAND_LEN],
     ) -> (r: Ghost<nat>)
         requires
+            // QC6-CUT5 (QC6CUT4-R2): the pre-cutover chain runs only on a connection without `rs`; it writes the mirrors.
+            !old(self).budgeted(),
             old(self).wf(),
             old(self).settled(),
             forall|i: int| 0 <= i < packets@.len() ==> plain_wf(#[trigger] packets@[i]@),
@@ -143,6 +145,8 @@ impl Connection {
         rand: &[u8; RAND_LEN],
     ) -> (r: Ghost<nat>)
         requires
+            // QC6-CUT5 (QC6CUT4-R2): the pre-cutover chain runs only on a connection without `rs`; it writes the mirrors.
+            !old(self).budgeted(),
             old(self).wf(),
             old(self).settled(),
             forall|i: int| 0 <= i < packets@.len() ==> plain_wf(#[trigger] packets@[i]@),
@@ -311,6 +315,8 @@ impl Connection {
         rand: &[u8; RAND_LEN],
     ) -> (r: Ghost<nat>)
         requires
+            // QC6-CUT5 (QC6CUT4-R2): the pre-cutover chain runs only on a connection without `rs`; it writes the mirrors.
+            !old(self).budgeted(),
             old(self).wf(),
             old(self).settled(),
             !(old(self).phase_spec() is Draining) && !(old(self).phase_spec() is Closed),
@@ -456,6 +462,8 @@ impl Connection {
         rand: &[u8; RAND_LEN],
     ) -> (r: (Option<bool>, Ghost<nat>))
         requires
+            // QC6-CUT5 (QC6CUT4-R2): the pre-cutover chain runs only on a connection without `rs`; it writes the mirrors.
+            !old(self).budgeted(),
             old(self).wf(),
             old(self).settled(),
             old(self).phase_spec() is Open,
@@ -995,6 +1003,8 @@ impl Connection {
         rand: &[u8; RAND_LEN],
     ) -> (r: (Result<(), u64>, Ghost<nat>))
         requires
+            // QC6-CUT5 (QC6CUT4-R2): the pre-cutover chain runs only on a connection without `rs`; it writes the mirrors.
+            !old(self).budgeted(),
             old(self).wf(),
             old(self).settled(),
             old(self).phase_spec() is Open,
@@ -1124,6 +1134,8 @@ impl Connection {
         rand: &[u8; RAND_LEN],
     ) -> (r: (Result<(), u64>, Ghost<nat>))
         requires
+            // QC6-CUT5 (QC6CUT4-R2): the pre-cutover chain runs only on a connection without `rs`; it writes the mirrors.
+            !old(self).budgeted(),
             old(self).wf(),
             old(self).settled(),
             old(self).phase_spec() is Open,
@@ -1206,6 +1218,8 @@ impl Connection {
         rand: &[u8; RAND_LEN],
     ) -> (r: (Result<(), u64>, Ghost<nat>))
         requires
+            // QC6-CUT5 (QC6CUT4-R2): the pre-cutover chain runs only on a connection without `rs`; it writes the mirrors.
+            !old(self).budgeted(),
             old(self).wf(),
             old(self).phase_spec() is Open,
             old(self).paths.has(path),
@@ -2005,12 +2019,12 @@ impl Connection {
                 }
                 Ok(())
             },
-            // The ACK path stays on the old fns until QC-6 moves it onto RecoveryApi (lazy reporting drained by
-            // `backlog_step`, coordinator ruling L-QC-1): its removals' ghost cost (at most `c_ack()`) is not ticked
-            // (carryover sc-qc6-ack-unticked; cost-charge's UNTICKED_OK).
+            // QC6-CUT5: the ACK runs on `rs` (RFC 9002 A.7; lazy reporting drained by `backlog_step`, ruling L-QC-1).
             Frame::Ack(a) => {
-                let (r, Ghost(_c)) = self.on_ack_frame(k, a, now);
-                r
+                proof {
+                    super::rec_ack::lemma_rs_ack_room();
+                }
+                self.on_ack_frame_rs(k, a, now, Tracked(bud))
             },
             Frame::Crypto { offset, data } => {
                 self.on_crypto_frame_b(k, *offset, data.as_slice(), now, Tracked(bud))

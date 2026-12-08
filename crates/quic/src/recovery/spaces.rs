@@ -3,7 +3,7 @@
 //! the backlog's live batches, and `space_count`/`space_bytes` count exactly those. Each op here keeps that tie and
 //! costs a constant number of tree operations (wt-6 D14): an ACK range, the loss prefix and a discard each move a whole
 //! subtree in O(log n), and the per-record and per-frame work goes to `pump_step` (D18), so no op here has a term per
-//! record in flight (carryover sc-lpq-loss-interim's class).
+//! record in flight (rule 7).
 #![allow(unused_imports)]
 use vstd::prelude::*;
 

@@ -1359,6 +1359,8 @@ impl H3Server {
         app: &mut Vec<AppEvent>,
     ) -> (r: Ghost<nat>)
         requires
+            // QC6-CUT5 (QC6CUT4-R2): the pre-cutover chain runs only on a connection without `rs`; it writes the mirrors.
+            !old(self).conn_spec().budgeted(),
             old(self).wf(),
             old(self).history_ok(),
             forall|i: int| 0 <= i < packets@.len() ==> plain_wf(#[trigger] packets@[i]@),
@@ -1429,6 +1431,7 @@ impl H3Server {
         let mut i: usize = 0;
         while i < cap
             invariant
+                !self.conn_spec().budgeted(),
                 self.wf(),
                 now < u64::MAX,
                 self.conn_spec().timers_later(now),

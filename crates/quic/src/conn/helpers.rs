@@ -653,8 +653,8 @@ pub open spec fn c_disc() -> nat {
     crate::avl::c_join2() * 127 + 1 + c_sfree() + crate::api::cost::x_rec(0)
 }
 
-/// One packet of space `k`: its stream poll (1-RTT) or its CRYPTO chunk.
-pub open spec fn c_tx_pkt(k: PacketKind) -> nat {
+/// One packet of space `k`'s frames: its stream poll (1-RTT) or its CRYPTO chunk.
+pub open spec fn c_tx_fr(k: PacketKind) -> nat {
     if k is OneRtt {
         c_tx_stream()
     } else {
@@ -662,9 +662,36 @@ pub open spec fn c_tx_pkt(k: PacketKind) -> nat {
     }
 }
 
+/// QC6-CUT5: collecting a packet of space `k`: its frames and the send-room query on `rs` (RFC 9002 §7).
+pub open spec fn c_tx_col(k: PacketKind) -> nat {
+    c_tx_fr(k) + crate::api::cost::x_rec(0)
+}
+
+/// QC6-CUT5: an ack-eliciting packet's record on `rs` (RFC 9002 A.5 `OnPacketSent`): its descriptors (D19) and the
+/// store's insert.
+pub open spec fn c_tx_com() -> nat {
+    crate::rec_frames::c_rec_frames(crate::sent::MAX_REC_FRAMES as nat) + crate::sent_store::c_st_sent()
+        + crate::api::cost::x_rec(0)
+}
+
+/// One packet of space `k`: collected, then recorded.
+pub open spec fn c_tx_pkt(k: PacketKind) -> nat {
+    c_tx_col(k) + c_tx_com()
+}
+
 /// One datagram (`poll_transmit`): an Initial, a Handshake and a 1-RTT packet at most.
 pub open spec fn c_tx() -> nat {
-    c_tx_stream() + 2 * c_tx_crypto()
+    c_tx_pkt(PacketKind::Initial) + c_tx_pkt(PacketKind::Handshake) + c_tx_pkt(PacketKind::OneRtt)
+}
+
+/// The record's part as a number.
+pub proof fn lemma_tx_com()
+    ensures
+        c_tx_com() + crate::api::cost::x_rec(0) <= 0x1000,
+{
+    crate::api::cost::lemma_rec_cost_values();
+    crate::sent_store::lemma_st_costs();
+    assert(crate::rec_frames::c_rec_frames(crate::sent::MAX_REC_FRAMES as nat) == 2 * 16 + 16 + 3);
 }
 
 /// A send context's per-call height terms within the transmit constants (heights at most 126).
@@ -710,7 +737,8 @@ pub proof fn lemma_tx_fits()
         c_tx() <= crate::api::cost::x_conn(MAX_DATAGRAM as nat),
 {
     crate::api::cost::lemma_conn_cost_values();
-    assert(c_tx() <= 0x4_0000 * 1200 + 0x4_0000) by (compute);
+    lemma_tx_com();
+    assert(c_tx_stream() + 2 * c_tx_crypto() + 3 * 0x1000 <= 0x4_0000 * 1200 + 0x4_0000) by (compute);
 }
 
 } // verus!

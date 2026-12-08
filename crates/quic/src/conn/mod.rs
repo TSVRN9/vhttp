@@ -1283,7 +1283,7 @@ impl Connection {
             forall|k: PacketKind| #[trigger] c1.rs->0.pieces(k) == c0.rs->0.pieces(k),
             c1.rs->0.view().space_gen == c0.rs->0.view().space_gen,
             c1.rs->0.view().cc.dom() == c0.rs->0.view().cc.dom(),
-            super::timers::lt_ok(c1.rs->0),
+            timers::lt_ok(c1.rs->0),
             forall|k: PacketKind| #[trigger] c1.sent(k).wf(),
             forall|k: PacketKind| #[trigger] c1.sent(k).next_pn_spec() == c0.sent(k).next_pn_spec(),
             forall|k: PacketKind| #[trigger] c1.sent(k).inflight_spec() == c0.sent(k).inflight_spec(),
@@ -1323,6 +1323,72 @@ impl Connection {
         }
         assert(c1.rs_pend() == c0.rs_pend());
         assert(c0.pieces_with(c0.pend@));
+    }
+
+    /// QC6-CUT5: a send recorded on `rs` (`commit_record_b`): a record of space `k` joins its store (next numbers,
+    /// largest acknowledged, generations, path slots and loss times kept) and `pend`'s pieces move to `rs`: `wf` holds
+    /// after, with `pend` empty.
+    #[verifier::spinoff_prover]
+    proof fn lemma_sent_conn(c0: Connection, c1: Connection, k: PacketKind)
+        requires
+            c0.wf(),
+            c1 == (Connection { rs: c1.rs, pend: c1.pend, idle: c1.idle, ..c0 }),
+            c1.pend@ == pend_empty(),
+            c0.rs is Some,
+            c1.rs is Some,
+            c1.rs->0.wf(),
+            forall|j: PacketKind| #[trigger] c1.rs->0.store(j).next_pn_spec() == c0.rs->0.store(j).next_pn_spec(),
+            forall|j: PacketKind| #[trigger] c1.rs->0.store(j).largest_acked_spec() == c0.rs->0.store(j).largest_acked_spec(),
+            forall|j: PacketKind| crate::api::recovery::sp(j) != crate::api::recovery::sp(k) ==> #[trigger] c1.rs->0.store(j)
+                == c0.rs->0.store(j),
+            c1.rs->0.store(k).ents().len() > 0,
+            c1.rs->0.view().space_gen == c0.rs->0.view().space_gen,
+            c1.rs->0.view().cc.dom() == c0.rs->0.view().cc.dom(),
+            c1.rs->0.view().loss_time == c0.rs->0.view().loss_time,
+            pend_kept_but(pend_empty(), c0.pend@, k),
+            c1.rs->0.pieces(k) == msum(c0.rs->0.pieces(k), pend_of(c0.pend@, k)),
+            forall|j: PacketKind| crate::api::recovery::sp(j) != crate::api::recovery::sp(k) ==> #[trigger] c1.rs->0.pieces(j)
+                == c0.rs->0.pieces(j),
+        ensures
+            c1.wf(),
+    {
+        reveal(parts::wf_pn);
+        reveal(parts::wf_pieces);
+        reveal(parts::wf_parts);
+        assert(c0.wf_pn());
+        assert(c0.wf_parts());
+        let (r0, r1) = (c0.rs->0, c1.rs->0);
+        lemma_sent_pend(r0, r1, c0.pend@, k);
+        assert(c1.rs_pend() == rs_pend_of(Some(r1)));
+        assert(c0.rs_pend() == rs_pend_of(Some(r0)));
+        let (i, h, o) = (PacketKind::Initial, PacketKind::Handshake, PacketKind::OneRtt);
+        assert(r1.store(i).next_pn_spec() == r0.store(i).next_pn_spec());
+        assert(r1.store(h).next_pn_spec() == r0.store(h).next_pn_spec());
+        assert(r1.store(o).next_pn_spec() == r0.store(o).next_pn_spec());
+        assert(r1.store(i).largest_acked_spec() == r0.store(i).largest_acked_spec());
+        assert(r1.store(h).largest_acked_spec() == r0.store(h).largest_acked_spec());
+        assert(r1.store(o).largest_acked_spec() == r0.store(o).largest_acked_spec());
+        assert(timers::lt_ok(r1)) by {
+            assert forall|j: PacketKind| #[trigger] r1.store(j).ents().len() == 0 implies r1.view().loss_time[
+                crate::api::recovery::sp(j)] is None by {
+                if crate::api::recovery::sp(j) != crate::api::recovery::sp(k) {
+                    assert(r1.store(j) == r0.store(j));
+                } else {
+                    assert(j == k) by {
+                        match j { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
+                        match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
+                    }
+                }
+            }
+        }
+        assert(c1.wf_pn()) by {
+            assert forall|q: PathId| #[trigger] c1.paths.ids().contains(q) <==> r1.view().cc.contains_key(q) by {
+                assert(r0.view().cc.contains_key(q) == r1.view().cc.contains_key(q));
+            }
+            assert(r1.view().cc.dom().len() == r0.view().cc.dom().len());
+        }
+        assert(c0.pieces_with(c0.pend@));
+        assert(c1.pieces_with(c1.pend@));
     }
 
     /// Sets `pend`, a step of a window: nothing else changes (split for the rlimit).

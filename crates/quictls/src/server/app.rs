@@ -10,6 +10,8 @@ impl<'a> QuicServer<'a> {
     #[verifier::spinoff_prover]
     pub fn transmit(&mut self, now: u64, out: &mut Vec<u8>) -> (r: Option<PathId>)
         requires
+            // QC6-CUT5 (QC6CUT4-R2): the pre-cutover chain runs only on a connection without `rs`; it writes the mirrors.
+            !old(self).conn_spec().budgeted(),
             old(self).wf(),
             crypto_held_ok(old(self).conn_spec()),
         ensures
@@ -161,6 +163,7 @@ impl<'a> QuicServer<'a> {
         let mut i: usize = 0;
         while i < cap
             invariant
+                !self.conn_spec().budgeted(),
                 self.wf(),
                 crypto_held_ok(self.conn_spec()),
                 now < u64::MAX,
@@ -181,6 +184,8 @@ impl<'a> QuicServer<'a> {
 impl<'a> QuicServer<'a> {
     pub fn transmit_b(&mut self, now: u64, out: &mut Vec<u8>, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<PathId>)
         requires
+            // QC6-CUT5: the budgeted chain records on `rs` (the pre-cutover chain is `poll_transmit`).
+            old(self).conn_spec().budgeted(),
             old(self).wf(),
             crypto_held_ok(old(self).conn_spec()),
             old(bud).n() >= c_tx(),
@@ -207,16 +212,18 @@ impl<'a> QuicServer<'a> {
     }
 
     /// `on_timeout` on the budget: `Connection::on_timeout_b`, then `h3.pump`, as `H3Server::on_timeout` does (ruling
-    /// L-PQ-3: h3_server.rs is H3-C's lane). Interim, output-sensitive cost (carryover sc-lpq-loss-interim).
+    /// L-PQ-3: h3_server.rs is H3-C's lane), at a constant cost (QC6-CUT5).
     pub fn on_timeout_b(&mut self, now: u64, rand: &[u8; RAND_LEN], app: &mut Vec<AppEvent>, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
             crypto_held_ok(old(self).conn_spec()),
-            old(bud).n() >= c_timeout(old(self).conn_spec()),
+            // QC6-CUT5: the budgeted chain's timer, at a constant cost.
+            old(self).conn_spec().budgeted(),
+            old(bud).n() >= c_timeout(),
         ensures
             final(self).conn_spec().budgeted() == old(self).conn_spec().budgeted(),
             Self::on_timeout_ensures(*old(self), *final(self), now, old(app)@, final(app)@),
-            old(bud).n() - final(bud).n() <= c_timeout(old(self).conn_spec()),
+            old(bud).n() - final(bud).n() <= c_timeout(),
     {
         reveal(wf_phase);
         reveal(wf_fed);

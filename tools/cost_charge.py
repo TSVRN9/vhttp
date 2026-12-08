@@ -36,8 +36,8 @@ their own bodies are not checked. In every ROOT/crates/byteq/src/*.rs (found by 
 block may hold no fn) and, since FD-7's template lane (scaffold T17A), in every checked file, the bodies of fns whose
 signature takes `Tracked<&mut Budget>` are skipped (9b4 Task 6a, narrowed by its review I1) but for one rule: such a fn
 calls no cost fn that does not take the Budget itself (its ghost cost would go unticked: call its budgeted `NAME_b`
-twin), unless that fn's ensures pin its cost to `== 0` or the call is UNTICKED_OK's (file, fn, callee): today only
-`on_frame_b`'s ACK branch, until QC-6 (carryover sc-qc6-ack-unticked); an entry no call matches fails. Nor does it call
+twin), unless that fn's ensures pin its cost to `== 0` or the call is UNTICKED_OK's (file, fn, callee): empty since QC6-CUT5
+moved `on_frame_b`'s ACK branch onto `rs` (`on_ack_frame_rs`); an entry no call matches fails. Nor does it call
 a fn NAME (cost fn or not) that has a budgeted `NAME_b` twin in a checked file (call the twin; L-QC2, RCA
 docs/rca/2026-12-03-conn-write-map-unticked.md), unless the call is TWIN_OTHER's (file, fn, callee): another type's
 fn of that name without a twin, named per entry (an entry no call matches, or whose target is missing or has a twin,
@@ -105,11 +105,9 @@ NOT_COSTS = {
 }
 
 # Budgeted fns that still call an unbudgeted cost fn, by (file, fn, callee): the P1 rule's only exemption (coordinator
-# ruling L-QC-1, 2026-12-03). `on_frame_b`'s ACK branch stays on the old `on_ack_frame` until QC-6 moves the ACK path
-# onto RecoveryApi (its removals' cost unticked: carryover sc-qc6-ack-unticked). An entry no call matches fails.
-UNTICKED_OK = {
-    ('crates/quic/src/conn/rx.rs', 'Connection::on_frame_b', 'on_ack_frame'),
-}
+# ruling L-QC-1, 2026-12-03). Empty since QC6-CUT5 moved `on_frame_b`'s ACK branch onto `rs`. An entry no call matches
+# fails.
+UNTICKED_OK: set = set()
 
 # Calls in a budgeted fn that share the name of a fn with a budgeted `NAME_b` twin but are another type's fn, which has
 # no twin, by (file, fn, callee) -> (file, path) of the fn they are (it must exist and have no `_b` twin in its file).
@@ -119,6 +117,7 @@ TWIN_STD = {'push', 'contains'}
 TWIN_OTHER = {
     ('crates/quic/src/conn/cids.rs', 'Connection::lost_other_b', 'on_frame_lost'): ('crates/quic/src/cid.rs', 'LocalCids::on_frame_lost'),
     ('crates/quic/src/conn/cids.rs', 'Connection::lost_other_rec_b', 'on_frame_lost'): ('crates/quic/src/cid.rs', 'LocalCids::on_frame_lost'),
+    ('crates/quic/src/conn/tx_collect.rs', 'Connection::rec_room', 'send_room'): ('crates/quic/src/recovery/state/mod.rs', 'Recovery::send_room'),
 }
 
 
