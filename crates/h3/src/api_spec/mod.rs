@@ -2,6 +2,7 @@
 //! over it, and the step relations `H3Api` (Task 21) ensures. Spec only: no exec fn lives here.
 pub mod h3_codes;
 pub mod h3_wlen;
+pub mod h3_wtgt;
 pub mod h3_height;
 pub mod h3_step;
 pub mod h3_view;

@@ -141,6 +141,9 @@ impl H3Conn {
         )
         &&& old.closed() || stream_id % 4 != 0 ==> new.highest_accepted() == old.highest_accepted()
         &&& old.closed() || stream_id % 4 != 2 ==> new.uni_seen() == old.uni_seen()
+        // Ruling H34F-R16: a request stream is dropped only once its FIN was seen (now or before).
+        &&& !old.closed() && stream_id % 4 == 0 && !new.req_known(stream_id) && !new.closed()
+            ==> fin || (old.req_known(stream_id) && old.req_state(stream_id)->0.fin_seen)
         &&& spent <= x_in(data@.len() as nat, ht_of(old, stream_id))
     }
 
@@ -852,6 +855,7 @@ impl H3Conn {
             final(self).req_known(id) ==> final(self).req_state(id) == Some(
                 ReqState { send_open: false, ..old(self).req_state(id)->0 },
             ),
+            !final(self).req_known(id) ==> old(self).req_state(id)->0.fin_seen,
             old(bud).n() - final(bud).n() <= c_take() * (ht(old(self).reqs) + 1) + c_join2() * (ht(old(self).reqs) + 1) + c_req_drop() + 2,
     {
         let ghost c0 = *self;
@@ -1187,6 +1191,8 @@ impl H3Conn {
         &&& new.req_hist(stream_id) == old.req_hist(stream_id)
         &&& new.highest_accepted() == old.highest_accepted()
         &&& new.uni_seen() == old.uni_seen()
+        // Ruling H34F-R16: a request stream is dropped only once its FIN was seen.
+        &&& !old.closed() && old.req_known(stream_id) && !new.req_known(stream_id) ==> old.req_state(stream_id)->0.fin_seen
         &&& spent <= x_in(0, ht_of(old, stream_id))
     }
 
