@@ -60,5 +60,7 @@ pub mod taint_lw;
 pub mod taint_org;
 pub mod taint_kind;
 pub mod taint_kx;
+pub mod taint_acc;
+pub mod taint_ax;
 pub mod taint_heap;
 pub mod taint_vd;

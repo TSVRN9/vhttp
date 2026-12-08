@@ -14,7 +14,9 @@
 //!
 //! The rules, in every analysed fn (one with a body that is no manifest root):
 //! - an assignment writes its rvalue's bits (`krv`) into its place (`kwrite`): into the place local's own bits when the
-//!   place has no `Deref`, into its tag bit always, and every bit when the place's location depends on a secret; a cast,
+//!   place has no `Deref`, into its tag bit always, and every bit when the place's location depends on a secret or when
+//!   the write is a pun (`wpun`: the place lies inside a union, a type not known, or under a `Downcast`, so its bytes
+//!   may be read back under another type) and any bit is set (`wv`; docs/rca/2026-12-08-taint-pun-write.md); a cast,
 //!   a unary or binary op mixes its operands' own bytes into both own bits (`kbin`); a cast that may make or read an enum
 //!   from other bytes (`pun`), a raw-pointer aggregate and an aggregate of a union take their operands' `t` as tags; a
 //!   borrow's own bits are its place's location (`kld`), its tag bit its place local's; a `Discriminant` is secret when
@@ -25,7 +27,10 @@
 //! - a `copy_nonoverlapping` gives its destination's base the tag bit when any of its locals is tainted, and, as the alias
 //!   rule, its source's base the destination's tag bit;
 //! - a call writes into its destination, when taint reaches the result (`ret_in`), the callee's return local's bits when
-//!   the reach follows the callee (`follows`), else every bit; gives the callee's parameter `k + 1` argument `k`'s bits;
+//!   the reach follows the callee (`follows`); for a manifest root (`root_fn`), both own bits and the tag bit only when
+//!   an argument's tag bit is set (ct-check's theorem, `ct_out`, gives two runs whose secret arguments have one shape
+//!   (`shape_eq`: the same variants, the same lengths) outputs of one shape, so a root's result tags depend only on its
+//!   arguments' tags); else every bit; gives the callee's parameter `k + 1` argument `k`'s bits;
 //!   and gives argument `k`'s base local, when it is not free or is read through a part, the callee's parameter's tag bit
 //!   (followed), or else the tag bit when the call may write through it (`kcond`) and its type reaches an enum;
 //! - a drop gives its glue's parameter (a pointer to the place) the place's location as own bits and its local's tag bit;
@@ -33,7 +38,8 @@
 //!
 //! A local whose `t` is unset needs no bit (`km`). The refined flow test `kflow_ok` asks what `flow_ok` asks of `t`, of
 //! the own bits of the value a decision reads (`kown`): a branch, an assert, a division, a shift amount, a pointer offset,
-//! a `cast_vt` cast and a copy's count; an index is still checked on `t`. `lemma_flow_kflow` shows every fn `flow_ok`
+//! a `cast_vt` cast and a copy's count; a branch or an assert on a bool asks only of its bool byte, the accept table's
+//! bit (`taint_acc::aown`); an index is still checked on `t`. `lemma_flow_kflow` shows every fn `flow_ok`
 //! passes `kflow_ok`.
 #[allow(unused_imports)]
 use crate::look::*;
@@ -51,6 +57,10 @@ use crate::taint_run::*;
 use crate::taint_x::*;
 #[cfg(verus_keep_ghost)]
 use crate::taint_org::{ptr_free, pfuel};
+#[cfg(verus_keep_ghost)]
+use crate::taint_acc::aown;
+#[cfg(verus_keep_ghost)]
+use crate::rel::fn_path;
 use vstd::prelude::*;
 
 verus! {
@@ -284,8 +294,45 @@ pub open spec fn krv(m: MirCrate, tp: TPol, b: Body, t: Seq<Seq<bool>>, kt: KTab
 
 // ------------------------------------------------------------------ the rules
 
-/// A write of bits `v` into place `p` of fn `i`.
-pub open spec fn kwrite(t: Seq<Seq<bool>>, kt: KTabs, i: nat, p: Place, v: KV) -> bool {
+/// A type whose bytes other types may view: an ADT that is no struct or enum (a union), or one the mirror does not know.
+pub open spec fn pun_ty(m: MirCrate, u: Ty) -> bool {
+    match rigid(m, u) {
+        Some(RigidTy::Adt(_, _)) => !(adt_row(m, u) matches Some(a) && (a.kind is Struct || a.kind is Enum)),
+        Some(_) => false,
+        None => true,
+    }
+}
+
+/// Among the first `n` steps of `ps` from type `t`, one is a `Downcast` or starts from a `pun_ty` or from no type.
+pub open spec fn wpun_along(m: MirCrate, t: Ty, ps: Seq<ProjectionElem>, n: nat) -> bool
+    decreases n,
+{
+    if n == 0 { false } else {
+        wpun_along(m, t, ps, (n - 1) as nat) || ps[n - 1] is Downcast
+            || match ttys_along(m, t, ps, (n - 1) as nat) { Some(u) => pun_ty(m, u), None => true }
+    }
+}
+
+/// **A write into place `p` is a pun**: the place lies inside a union (or a value of a type not known), or under a
+/// `Downcast` (the model keeps the fields of whichever variant is stored, `ctcore::sem`'s `PE::Variant`, so a field
+/// written under one variant may be read under another's field type); the bytes it writes may be read back under any
+/// other type.
+pub open spec fn wpun(m: MirCrate, b: Body, p: Place) -> bool {
+    if p.local < b.locals@.len() { wpun_along(m, b.locals@[p.local as int].ty, p.projection@, p.projection@.len()) } else { true }
+}
+
+/// Some bit of `v`.
+pub open spec fn kany(v: KV) -> bool { v.0 || v.1 || v.2 }
+
+/// The bits a write of `v` into `p` leaves: all of them, when any is set and the write is a pun.
+pub open spec fn wv(m: MirCrate, b: Body, p: Place, v: KV) -> KV {
+    if wpun(m, b, p) { (kany(v), kany(v), kany(v)) } else { v }
+}
+
+/// A write of bits `v0` into place `p` of fn `i` (body `b`): every write goes through here, so a pun is never typed by
+/// its value alone (`lemma_kwrite_pun`).
+pub open spec fn kwrite(m: MirCrate, b: Body, t: Seq<Seq<bool>>, kt: KTabs, i: nat, p: Place, v0: KV) -> bool {
+    let v = wv(m, b, p, v0);
     let z = p.local as nat;
     let l = kld(t, kt, i, p);
     let o0 = nd(p.projection@) == 0;
@@ -329,22 +376,30 @@ pub open spec fn k_cno(m: MirCrate, b: Body, t: Seq<Seq<bool>>, kt: KTabs, i: na
 pub open spec fn k_stmt(m: MirCrate, tp: TPol, t: Seq<Seq<bool>>, kt: KTabs, i: nat, b: Body, s: Statement) -> bool {
     match s.kind {
         StatementKind::Assign(p, rv) => {
-            &&& kwrite(t, kt, i, p, krv(m, tp, b, t, kt, i, rv, p))
+            &&& kwrite(m, b, t, kt, i, p, krv(m, tp, b, t, kt, i, rv, p))
             &&& kback(m, b, t, kt, i, p.local as nat, rv, p)
             &&& kown_back(m, b, t, kt, i, p.local as nat, rv)
         },
-        StatementKind::SetDiscriminant { place, variant_index: _ } => kwrite(t, kt, i, place, (false, false, false)),
+        StatementKind::SetDiscriminant { place, variant_index: _ } => kwrite(m, b, t, kt, i, place, (false, false, false)),
         StatementKind::Intrinsic(NonDivergingIntrinsic::CopyNonOverlapping(c)) => k_cno(m, b, t, kt, i, c),
         _ => true,
     }
 }
 
+/// Fn `j` is a manifest root with a body: ct-check runs it, and its CT theorem (`pipeline::ct_out`) gives two runs on
+/// arguments of equal shape (`ctcore::ct::shape_eq`: the same enum variants, at every depth, and the same lengths) results
+/// of equal shape, so a root's result reveals no tag its arguments do not.
+pub open spec fn root_fn(m: MirCrate, pol: Policy, j: nat) -> bool { inst_body(m, j) is Some && root_path(pol, fn_path(m, j)) }
+
 /// What a call yields into its destination: nothing unless taint reaches the result (`ret_in`); then the callee's return
-/// local's bits when the reach follows it, else every bit.
-pub open spec fn kret(m: MirCrate, pol: Policy, tp: TPol, t: Seq<Seq<bool>>, o: Seq<bool>, kt: KTabs, i: nat, func: Operand, args: Seq<Operand>) -> KV {
+/// local's bits when the reach follows it; a root's own bytes, and its tags only when an argument's may be secret (a
+/// buffer's length is public, spec D7, so equal tags are equal shapes: `root_fn`); else every bit.
+pub open spec fn kret(m: MirCrate, pol: Policy, tp: TPol, t: Seq<Seq<bool>>, o: Seq<bool>, kt: KTabs, i: nat, b: Body, func: Operand, args: Seq<Operand>) -> KV {
     let rc = ret_in(m, pol, tp, t, o, i, func, args);
     match call_target(m, func, args.len()) {
-        Some(j) => if follows(m, pol, tp, j) { (rc && kb(t, kt.o, j, 0), rc && kb(t, kt.p, j, 0), rc && kb(t, kt.k, j, 0)) } else { (rc, rc, rc) },
+        Some(j) => if follows(m, pol, tp, j) { (rc && kb(t, kt.o, j, 0), rc && kb(t, kt.p, j, 0), rc && kb(t, kt.k, j, 0)) }
+            else if root_fn(m, pol, j) { (rc, rc, rc && kops(m, tp, b, t, kt, i, args).2) }
+            else { (rc, rc, rc) },
         None => (rc, rc, rc),
     }
 }
@@ -373,7 +428,7 @@ pub open spec fn kback_in(m: MirCrate, pol: Policy, tp: TPol, t: Seq<Seq<bool>>,
 pub open spec fn k_call(m: MirCrate, pol: Policy, tp: TPol, t: Seq<Seq<bool>>, o: Seq<bool>, kt: KTabs, i: nat, b: Body,
     func: Operand, args: Seq<Operand>, dest: Place) -> bool
 {
-    &&& kwrite(t, kt, i, dest, kret(m, pol, tp, t, o, kt, i, func, args))
+    &&& kwrite(m, b, t, kt, i, dest, kret(m, pol, tp, t, o, kt, i, b, func, args))
     &&& match call_target(m, func, args.len()) {
         Some(j) => inst_body(m, j) is Some ==> forall|k: int| 0 <= k < args.len() ==> {
             let x = #[trigger] kop(m, tp, b, t, kt, i, args[k]);
@@ -449,21 +504,22 @@ pub open spec fn kstmt_flow_ok(m: MirCrate, tp: TPol, b: Body, t: Seq<Seq<bool>>
     }
 }
 
-pub open spec fn kterm_flow_ok(m: MirCrate, tp: TPol, b: Body, t: Seq<Seq<bool>>, kt: KTabs, i: nat, tk: TerminatorKind) -> bool {
+pub open spec fn kterm_flow_ok(m: MirCrate, tp: TPol, b: Body, t: Seq<Seq<bool>>, kt: KTabs, at: Seq<Seq<bool>>, i: nat, tk: TerminatorKind) -> bool {
     match tk {
-        TerminatorKind::SwitchInt { discr, targets: _ } => !kown(m, tp, b, t, kt, i, discr),
-        TerminatorKind::Assert { cond, .. } => !kown(m, tp, b, t, kt, i, cond),
+        TerminatorKind::SwitchInt { discr, targets: _ } => !aown(m, tp, b, t, kt, at, i, discr),
+        TerminatorKind::Assert { cond, .. } => !aown(m, tp, b, t, kt, at, i, cond),
         _ => term_flow_ok(t, i, tk),
     }
 }
 
 /// **Fn `i`'s flows are clean, by kind**: no opaque statement, and no value whose own bytes may be secret decides a
-/// branch or an assert, or feeds a `kbin_ok` or `cast_vt` operand or a copy's count; and no tainted local indexes a place.
-pub open spec fn kflow_ok(m: MirCrate, tp: TPol, t: Seq<Seq<bool>>, kt: KTabs, i: nat, b: Body) -> bool {
+/// branch or an assert (a bool's: its bool byte, `taint_acc::aown` over the accept table `at`), or feeds a `kbin_ok` or
+/// `cast_vt` operand or a copy's count; and no tainted local indexes a place.
+pub open spec fn kflow_ok(m: MirCrate, tp: TPol, t: Seq<Seq<bool>>, kt: KTabs, at: Seq<Seq<bool>>, i: nat, b: Body) -> bool {
     &&& !body_opq(b)
     &&& forall|bb: int, k: int| 0 <= bb < b.blocks@.len() && 0 <= k < b.blocks@[bb].statements@.len()
         ==> kstmt_flow_ok(m, tp, b, t, kt, i, #[trigger] b.blocks@[bb].statements@[k])
-    &&& forall|bb: int| 0 <= bb < b.blocks@.len() ==> kterm_flow_ok(m, tp, b, t, kt, i, #[trigger] b.blocks@[bb].terminator.kind)
+    &&& forall|bb: int| 0 <= bb < b.blocks@.len() ==> kterm_flow_ok(m, tp, b, t, kt, at, i, #[trigger] b.blocks@[bb].terminator.kind)
 }
 
 // ------------------------------------------------------------------ every bit is tainted
@@ -492,9 +548,9 @@ pub proof fn lemma_kop_t(m: MirCrate, tp: TPol, b: Body, t: Seq<Seq<bool>>, kt: 
 }
 
 /// **The refined test is a relaxation**: a fn whose flows are clean on `t` is clean by kind.
-pub proof fn lemma_flow_kflow(m: MirCrate, tp: TPol, t: Seq<Seq<bool>>, kt: KTabs, i: nat, b: Body)
+pub proof fn lemma_flow_kflow(m: MirCrate, tp: TPol, t: Seq<Seq<bool>>, kt: KTabs, at: Seq<Seq<bool>>, i: nat, b: Body)
     requires flow_ok(m, t, i, b),
-    ensures kflow_ok(m, tp, t, kt, i, b),
+    ensures kflow_ok(m, tp, t, kt, at, i, b),
 {
     assert forall|bb: int, k: int| 0 <= bb < b.blocks@.len() && 0 <= k < b.blocks@[bb].statements@.len()
         implies kstmt_flow_ok(m, tp, b, t, kt, i, #[trigger] b.blocks@[bb].statements@[k]) by {
@@ -511,12 +567,12 @@ pub proof fn lemma_flow_kflow(m: MirCrate, tp: TPol, t: Seq<Seq<bool>>, kt: KTab
             _ => {},
         }
     }
-    assert forall|bb: int| 0 <= bb < b.blocks@.len() implies kterm_flow_ok(m, tp, b, t, kt, i, #[trigger] b.blocks@[bb].terminator.kind) by {
+    assert forall|bb: int| 0 <= bb < b.blocks@.len() implies kterm_flow_ok(m, tp, b, t, kt, at, i, #[trigger] b.blocks@[bb].terminator.kind) by {
         let tk = b.blocks@[bb].terminator.kind;
         assert(term_flow_ok(t, i, tk));
         match tk {
-            TerminatorKind::SwitchInt { discr, .. } => lemma_kop_t(m, tp, b, t, kt, i, discr),
-            TerminatorKind::Assert { cond, .. } => lemma_kop_t(m, tp, b, t, kt, i, cond),
+            TerminatorKind::SwitchInt { discr, .. } => crate::taint_acc::lemma_aown_t(m, tp, b, t, kt, at, i, discr),
+            TerminatorKind::Assert { cond, .. } => crate::taint_acc::lemma_aown_t(m, tp, b, t, kt, at, i, cond),
             _ => {},
         }
     }

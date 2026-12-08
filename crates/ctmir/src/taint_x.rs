@@ -371,6 +371,7 @@ pub struct FnTab {
     pub analysed: bool,
     pub fo: bool,
     pub vr: bool,
+    pub va: bool,
     pub fv: bool,
     pub nloc: usize,
     pub fr: Vec<bool>,
@@ -395,6 +396,7 @@ pub open spec fn tab_ok(m: MirCrate, pol: Policy, tp: TPol, i: nat, x: FnTab) ->
     &&& x.analysed == analysed(m, pol, i)
     &&& x.fo == follows(m, pol, tp, i)
     &&& x.vr == vroot(m, pol, tp, i)
+    &&& x.va ==> crate::taint_acc::vacc(m, pol, tp, i)
     &&& x.fv == crate::taint_org::vouched(m, tp, i)
     &&& x.hm == hmod(m, i)
     &&& x.hx == (hmod(m, i) is Some && !(has(tp.excludes@, fn_path(m, i))))
@@ -612,13 +614,14 @@ pub fn fn_tab(m: &MirCrate, pol: &Policy, tp: &TPol, i: usize, fuel: usize, memo
             let hm = crate::sem_heap::x_heap_fn(x_fn_path(m, i).as_slice());
             let fv = hm.is_some() || has_exec(&tp.freshes, x_fn_path(m, i).as_slice());
             let hx = hm.is_some() && !has_exec(&tp.excludes, x_fn_path(m, i).as_slice());
-            return Some(FnTab { has_body: false, analysed: false, fo: false, vr: false, fv, nloc: 0, fr: Vec::new(), tg: Vec::new(), pb: Vec::new(), sn: Vec::new(), opq: false, lr: Vec::new(), hm, hx });
+            return Some(FnTab { has_body: false, analysed: false, fo: false, vr: false, va: false, fv, nloc: 0, fr: Vec::new(), tg: Vec::new(), pb: Vec::new(), sn: Vec::new(), opq: false, lr: Vec::new(), hm, hx });
         },
     };
     let path = x_fn_path(m, i);
     let analysed = !has_exec(&pol.roots, path.as_slice());
     let fo = analysed && !has_exec(&tp.excludes, path.as_slice());
     let vr = !analysed && has_exec(&tp.verdicts, path.as_slice()) && b.locals.len() > 0 && x_verdict_ty(m, b.locals[0].ty);
+    let va = !analysed && has_exec(&tp.verdicts, path.as_slice()) && b.locals.len() > 0 && crate::taint_ax::x_acc_ty(m, b.locals[0].ty);
     let pb = match entry_nodes(m, i, b, &tp.publics) { Some(v) => v, None => return None };
     let sn = match entry_nodes(m, i, b, &tp.sources) { Some(v) => v, None => return None };
     proof {
@@ -678,7 +681,7 @@ pub fn fn_tab(m: &MirCrate, pol: &Policy, tp: &TPol, i: usize, fuel: usize, memo
     }
     let opq = x_body_opq(b);
     let lr = if analysed { crate::taint_len::lr_table(m, tp, b) } else { Vec::new() };
-    Some(FnTab { has_body: true, analysed, fo, vr, fv: false, nloc: b.locals.len(), fr, tg, pb, sn, opq, lr, hm: None, hx: false })
+    Some(FnTab { has_body: true, analysed, fo, vr, va, fv: false, nloc: b.locals.len(), fr, tg, pb, sn, opq, lr, hm: None, hx: false })
 }
 
 } // verus!

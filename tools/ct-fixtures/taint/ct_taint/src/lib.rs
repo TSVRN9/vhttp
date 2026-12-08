@@ -328,3 +328,72 @@ pub fn back_tag(x: u64) -> u64 {
     }
     y
 }
+
+/// Two views of one byte.
+pub union UB {
+    a: u8,
+    b: bool,
+}
+
+/// A secret byte written into a union's byte field and read back as its bool, then a branch on it (a demo's source): the
+/// write is a pun, so the union's bool byte is secret (docs/rca/2026-12-08-taint-pun-write.md).
+#[inline(never)]
+pub fn union_bool(x: u8, mut u: UB) -> u64 {
+    u.a = x;
+    let o = unsafe { u.b };
+    let mut y = 0u64;
+    if o {
+        put(&mut y, 1);
+    }
+    y
+}
+
+/// A root (`manifest.txt`) returning an accept bit beside a secret payload: `k` secret.
+#[inline(never)]
+pub fn split(k: &[u64; 2]) -> (bool, [u64; 2]) {
+    ((k[0] ^ k[1]) != 0, [k[0] ^ 1, k[1]])
+}
+
+/// A branch on a root's accept bit beside its secret payload (a demo's source): clean when `split` is a `verdict`, whose
+/// result's bool field is then public while the array beside it stays secret.
+#[inline(never)]
+pub fn acc_gate(x: u64) -> u64 {
+    let (ok, v) = split(&[x, 1]);
+    if ok { v[0] } else { 0 }
+}
+
+/// A root (`manifest.txt`) whose result's variant is fixed: `k` secret.
+#[inline(never)]
+pub fn seal(k: &[u64; 2]) -> Option<u64> {
+    Some(k[0] ^ k[1])
+}
+
+/// A branch on the variant of a root's result, the root's arguments holding no secret tag (a demo's source): ct-check's
+/// theorem keeps a secret's shape, so the tag is public and this fn is clean.
+#[inline(never)]
+pub fn root_tag(x: u64) -> u64 {
+    match seal(&[x, 1]) {
+        Some(v) => v,
+        None => 0,
+    }
+}
+
+/// A root (`manifest.txt`) passing its argument's variant on: `o` secret (its shape public to ct-check).
+#[inline(never)]
+pub fn rewrap(o: &Option<u64>) -> Option<u64> {
+    match o {
+        Some(v) => Some(v ^ 1),
+        None => None,
+    }
+}
+
+/// A branch on the variant of a root's result whose argument's variant is secret (a demo's source, with `pick`
+/// excluded): the root passes the tag on, so this fn is not clean.
+#[inline(never)]
+pub fn root_tag_in(f: &[u8; 8]) -> u64 {
+    let o = pick(f);
+    match rewrap(&o) {
+        Some(v) => v,
+        None => 0,
+    }
+}

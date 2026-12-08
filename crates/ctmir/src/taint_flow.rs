@@ -10,9 +10,11 @@ use crate::taint_run::*;
 use crate::taint_x::*;
 #[allow(unused_imports)]
 use crate::taint_kind::*;
-use crate::taint_kx::{x_kop, KX, TyM};
+use crate::taint_kx::{x_kop, x_kld, x_nd, kbx, KX, TyM};
 #[cfg(verus_keep_ghost)]
 use crate::taint_kx::{kview, rpre, tym_ok};
+#[allow(unused_imports)]
+use crate::taint_acc::*;
 use vstd::prelude::*;
 
 verus! {
@@ -186,33 +188,54 @@ fn kstmt_flow_x(m: &MirCrate, tp: &TPol, b: &Body, t: &Vec<bool>, kx: &KX, off: 
     }
 }
 
-fn kterm_flow_x(m: &MirCrate, tp: &TPol, b: &Body, t: &Vec<bool>, kx: &KX, off: &Vec<usize>, i: usize, tk: &TerminatorKind, tm: &mut TyM) -> (r: bool)
-    requires rpre(t@, off@, *kx, i), tym_ok(*m, *old(tm)),
-    ensures tym_ok(*m, *final(tm)), r ==> kterm_flow_ok(*m, *tp, *b, tview(t@, off@), kview(*kx, off@), i as nat, *tk),
+/// What a decision on operand `o` reads of its own bytes (`taint_acc::aown`, only implied): a bool's bool byte, else `kown`.
+fn x_aown(m: &MirCrate, tp: &TPol, b: &Body, t: &Vec<bool>, kx: &KX, ax: &Vec<bool>, off: &Vec<usize>, i: usize, o: &Operand, tm: &mut TyM)
+    -> (r: bool)
+    requires rpre(t@, off@, *kx, i), ax@.len() == t@.len(), tym_ok(*m, *old(tm)),
+    ensures tym_ok(*m, *final(tm)), aown(*m, *tp, *b, tview(t@, off@), kview(*kx, off@), tview(ax@, off@), i as nat, *o) ==> r,
+{
+    match o {
+        Operand::Copy(p) | Operand::Move(p) => {
+            if let Some(u) = x_tplace_ty(m, b, p) {
+                if matches!(x_rigid(m, u), Some(RigidTy::Bool)) {
+                    proof { reveal_with_fuel(bool_free, 2); assert(!bool_free(*m, u, bfuel())); }
+                    return (if x_nd(&p.projection) == 0 { kbx(t, ax, off, i, p.local) } else { get(t, off, i, p.local) }) || x_kld(t, kx, off, i, p);
+                }
+            }
+            x_kown(m, tp, b, t, kx, off, i, o, tm)
+        },
+        _ => x_kown(m, tp, b, t, kx, off, i, o, tm),
+    }
+}
+
+fn kterm_flow_x(m: &MirCrate, tp: &TPol, b: &Body, t: &Vec<bool>, kx: &KX, ax: &Vec<bool>, off: &Vec<usize>, i: usize, tk: &TerminatorKind, tm: &mut TyM) -> (r: bool)
+    requires rpre(t@, off@, *kx, i), ax@.len() == t@.len(), tym_ok(*m, *old(tm)),
+    ensures tym_ok(*m, *final(tm)), r ==> kterm_flow_ok(*m, *tp, *b, tview(t@, off@), kview(*kx, off@), tview(ax@, off@), i as nat, *tk),
 {
     match tk {
-        TerminatorKind::SwitchInt { discr, targets: _ } => !x_kown(m, tp, b, t, kx, off, i, discr, tm),
-        TerminatorKind::Assert { cond, .. } => !x_kown(m, tp, b, t, kx, off, i, cond, tm),
+        TerminatorKind::SwitchInt { discr, targets: _ } => !x_aown(m, tp, b, t, kx, ax, off, i, discr, tm),
+        TerminatorKind::Assert { cond, .. } => !x_aown(m, tp, b, t, kx, ax, off, i, cond, tm),
         _ => term_flow_x(t, off, i, tk),
     }
 }
 
 /// `kflow_ok` of fn `i` (body `b`, `opq` its `body_opq`): `(true, _)` when it holds, else `(false, bb)` with the first
 /// block that breaks it.
-pub fn kflow_x(m: &MirCrate, tp: &TPol, t: &Vec<bool>, kx: &KX, off: &Vec<usize>, i: usize, b: &Body, opq: bool, tm: &mut TyM)
+pub fn kflow_x(m: &MirCrate, tp: &TPol, t: &Vec<bool>, kx: &KX, ax: &Vec<bool>, off: &Vec<usize>, i: usize, b: &Body, opq: bool, tm: &mut TyM)
     -> (r: (bool, usize))
-    requires rpre(t@, off@, *kx, i), opq == body_opq(*b), tym_ok(*m, *old(tm)),
-    ensures tym_ok(*m, *final(tm)), r.0 ==> kflow_ok(*m, *tp, tview(t@, off@), kview(*kx, off@), i as nat, *b),
+    requires rpre(t@, off@, *kx, i), ax@.len() == t@.len(), opq == body_opq(*b), tym_ok(*m, *old(tm)),
+    ensures tym_ok(*m, *final(tm)), r.0 ==> kflow_ok(*m, *tp, tview(t@, off@), kview(*kx, off@), tview(ax@, off@), i as nat, *b),
 {
     if opq { return (false, 0); }
     let ghost tv = tview(t@, off@);
     let ghost kv = kview(*kx, off@);
+    let ghost av = tview(ax@, off@);
     let mut bb: usize = 0;
     while bb < b.blocks.len()
-        invariant bb <= b.blocks@.len(), rpre(t@, off@, *kx, i), tym_ok(*m, *tm), tv == tview(t@, off@), kv == kview(*kx, off@),
+        invariant bb <= b.blocks@.len(), rpre(t@, off@, *kx, i), ax@.len() == t@.len(), tym_ok(*m, *tm), tv == tview(t@, off@), kv == kview(*kx, off@), av == tview(ax@, off@),
             forall|x: int, k: int| 0 <= x < bb && 0 <= k < b.blocks@[x].statements@.len()
                 ==> kstmt_flow_ok(*m, *tp, *b, tv, kv, i as nat, #[trigger] b.blocks@[x].statements@[k]),
-            forall|x: int| 0 <= x < bb ==> kterm_flow_ok(*m, *tp, *b, tv, kv, i as nat, #[trigger] b.blocks@[x].terminator.kind),
+            forall|x: int| 0 <= x < bb ==> kterm_flow_ok(*m, *tp, *b, tv, kv, av, i as nat, #[trigger] b.blocks@[x].terminator.kind),
         decreases b.blocks.len() - bb,
     {
         let ss = &b.blocks[bb].statements;
@@ -226,7 +249,7 @@ pub fn kflow_x(m: &MirCrate, tp: &TPol, t: &Vec<bool>, kx: &KX, off: &Vec<usize>
             if !kstmt_flow_x(m, tp, b, t, kx, off, i, &ss[k], tm) { return (false, bb); }
             k += 1;
         }
-        if !kterm_flow_x(m, tp, b, t, kx, off, i, &b.blocks[bb].terminator.kind, tm) { return (false, bb); }
+        if !kterm_flow_x(m, tp, b, t, kx, ax, off, i, &b.blocks[bb].terminator.kind, tm) { return (false, bb); }
         bb += 1;
     }
     (true, 0)
