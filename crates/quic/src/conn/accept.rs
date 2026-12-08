@@ -130,7 +130,6 @@ impl Connection {
             lemma_pieces_init();
             lemma_padd(pend_empty(), pend_empty(), PacketKind::Initial, Multiset::empty());
             reveal(rs_pend_of);
-            reveal(super::rec_view::rs_idle);
             let ghost e = c.peer_cids.entries();
             assert(e[0].1@ == first.scid@);
             let ghost ids_seq = c.paths.ids();
@@ -235,7 +234,6 @@ impl Connection {
             lemma_padd(c.pend@, pend_empty(), PacketKind::Initial, Multiset::empty());
             assert(r.rs_pend() == pend_empty());
             assert(c.rs_pend() == pend_empty());
-            reveal(super::rec_view::rs_idle);
             assert(rs.view().cc.dom() =~= set![first]);
             assert forall|q: PathId| #[trigger] c.paths.ids().contains(q) <==> rs.view().cc.contains_key(q) by {
                 assert(c.paths.ids()[0] == first);

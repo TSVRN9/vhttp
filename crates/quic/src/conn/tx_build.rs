@@ -1250,11 +1250,7 @@ impl Connection {
         };
         if n0 < next {
             if let Some(r) = &mut self.rs {
-                let ghost rr = *r;
                 r.take_pn_at(k, next - 1);
-                proof {
-                    lemma_rs_idle_take(rr, *r, k);
-                }
             }
         }
         proof {

@@ -512,6 +512,47 @@ impl Connection {
         }
     }
 
+    /// `streams_quiet` composes.
+    pub(super) proof fn lemma_quiet_trans(a: Connection, b: Connection, c: Connection)
+        requires
+            Connection::streams_quiet(a, b),
+            Connection::streams_quiet(b, c),
+        ensures
+            Connection::streams_quiet(a, c),
+    {
+        if let Some(s0) = a.streams {
+            let s1 = b.streams->0;
+            let s2 = c.streams->0;
+            if s0 != s1 && s1 != s2 {
+                let e = Seq::<SpecStreamEvent>::empty();
+                lemma_peer_quiet(s0, s1);
+                lemma_peer_quiet(s1, s2);
+                lemma_peer_step_trans(s0, s1, s2, e, e);
+                assert(e + e =~= e);
+                reveal(peer_quiet);
+            }
+        }
+    }
+
+    /// A delivery, then a quiet step with the events as they were, is a delivery.
+    pub(super) proof fn lemma_delivered_quiet(o: Connection, c1: Connection, c2: Connection)
+        requires
+            Connection::streams_delivered(o, c1),
+            Connection::streams_quiet(c1, c2),
+            c2.events == c1.events,
+        ensures
+            Connection::streams_delivered(o, c2),
+    {
+        if let Some(s0) = o.streams {
+            let s1 = c1.streams->0;
+            let s2 = c2.streams->0;
+            if s1 != s2 {
+                lemma_peer_quiet(s1, s2);
+                lemma_peer_step_trans_empty(s0, s1, s2, ev_pushed(o.events@, c1.events@));
+            }
+        }
+    }
+
     /// `streams_quiet` with nothing appended is `streams_rx`.
     pub(super) proof fn lemma_rx_quiet(o: Connection, c: Connection)
         requires

@@ -126,8 +126,6 @@ pub(crate) open spec fn wf_pn(
         &&& (forall|q: PathId| #[trigger] path_ids.contains(q) <==> r.view().cc.contains_key(q))
         &&& r.view().cc.dom().len() == path_ids.len()
     }
-    // CONN-IF (QC6A2-R10): until the cutover sends on `rs` and pumps it, `rs` records nothing (`rs_idle`).
-    &&& super::rec_view::rs_idle(rs)
 }
 
 

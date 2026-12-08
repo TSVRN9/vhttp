@@ -635,7 +635,6 @@ impl Connection {
                 }
                 assert(rs_pend_of(Some(*r)) == rs_pend_of(Some(r0)));
                 assert(r.view().backlog == r0.view().backlog && r.view().teardown == r0.view().teardown);
-                super::rec_view::lemma_rs_idle_path(r0, *r);
             }
         }
         proof {

@@ -2629,6 +2629,17 @@ impl Connection {
         reveal(Connection::rec_kept);
     }
 
+    /// `rec_kept` composes.
+    pub(super) proof fn lemma_rec_kept_trans(a: Connection, b: Connection, c: Connection)
+        requires
+            Connection::rec_kept(a, b),
+            Connection::rec_kept(b, c),
+        ensures
+            Connection::rec_kept(a, c),
+    {
+        reveal(Connection::rec_kept);
+    }
+
     #[verifier::spinoff_prover]
     pub(super) fn on_acked_stream_rec_b(&mut self, k: PacketKind, d: &RecFrame, Tracked(bud): Tracked<&mut Budget>)
         requires

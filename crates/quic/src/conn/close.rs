@@ -126,11 +126,7 @@ impl Connection {
         // QC6A2-R2: the pre-cutover chain charges nothing).
         let ghost r0 = self.rs;
         if let Some(r) = &mut self.rs {
-            let ghost rr = *r;
             r.discard_core(k);
-            proof {
-                lemma_rs_idle_discard(rr, *r, k);
-            }
         }
         proof {
             assert(rs_dropped(r0, self.rs, k));
@@ -431,11 +427,7 @@ impl Connection {
         //# bytes in flight.
         let ghost r0 = self.rs;
         if let Some(r) = &mut self.rs {
-            let ghost rr = *r;
             r.discard_b(k, Tracked(bud));
-            proof {
-                lemma_rs_idle_discard(rr, *r, k);
-            }
         }
         proof {
             assert(rs_dropped(r0, self.rs, k));

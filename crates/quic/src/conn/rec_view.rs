@@ -44,17 +44,6 @@ pub open spec fn conn_rec_kept(old: SpecConn, new: SpecConn) -> bool {
     v_rec_measure(new) <= v_rec_measure(old)
 }
 
-/// `rs` records nothing yet (`wf_pn`'s tie, QC6A2-R10): no record in any store, no batch, no teardown node. The
-/// cutover that sends on `rs` and pumps it replaces this tie. Opaque: `reveal(wf_pn)` sites never unfold it.
-#[verifier::opaque]
-pub open spec fn rs_idle(rs: Option<RecSpaces>) -> bool {
-    rs matches Some(r) ==> {
-        &&& r.view().backlog.len() == 0
-        &&& r.view().teardown == 0
-        &&& forall|k: PacketKind| #[trigger] r.store(k).ents().len() == 0
-    }
-}
-
 /// `rs_kept` is `conn_rec_kept` over the views. Broadcast inside conn only (the modules that ensure it), so the
 /// relation stays opaque to quictls.
 pub proof fn lemma_rs_kept_view(o: Connection, c: Connection)
@@ -141,112 +130,36 @@ impl Connection {
         }
     }
 
-    /// `lemma_rec_idle` for specs outside conn: no recovery backlog, a zero measure (the tie, until the cutover).
-    pub proof fn lemma_rec_idle_c(&self)
+    /// The pump's progress over the views (`conn_rec_step`): the weight no higher, and lower while there is a backlog.
+    pub(super) proof fn lemma_rec_step_w(o: Connection, c: Connection)
         requires
-            self.wf(),
+            c.rec_w() <= o.rec_w(),
+            o.rec_backlog_spec() ==> c.rec_w() < o.rec_w(),
+        ensures
+            conn_rec_step(o.view_spec(), c.view_spec()),
+    {
+        o.lemma_rec_view();
+        c.lemma_rec_view();
+    }
+
+    /// `rec_backlog_spec` is `rec_has_backlog` of the recovery's view.
+    pub(super) proof fn lemma_rec_backlog_rs(&self)
+        ensures
+            self.rs matches Some(r) ==> self.rec_backlog_spec() == rec_has_backlog(r.view()),
+            self.rs is None ==> !self.rec_backlog_spec(),
+    {
+    }
+
+    /// A connection without the budgeted chain's recovery has no recovery backlog and a zero measure (QC6CUT2-R4: the
+    /// pre-cutover `pump_backlog` and `retire_closed` run on those only).
+    pub proof fn lemma_rec_none_c(&self)
+        requires
+            !self.budgeted(),
         ensures
             !self.rec_backlog_spec(),
             self.rec_measure_spec() == 0,
     {
-        self.lemma_rec_idle();
         self.lemma_rec_view();
-    }
-
-    /// A well-formed connection's recovery has no backlog and a zero measure (the tie, until the cutover).
-    pub proof fn lemma_rec_idle(&self)
-        requires
-            self.wf(),
-        ensures
-            !v_rec_backlog(self.view_spec()),
-            v_rec_measure(self.view_spec()) == 0,
-    {
-        reveal(parts::wf_pn);
-        reveal(parts::wf_parts);
-        if let Some(r) = self.rs {
-            assert(self.view_spec().rs == Some(r.view()));
-            assert(rs_idle(self.rs));
-            reveal(rs_idle);
-            assert(r.view().backlog =~= Seq::empty());
-            r.lemma_wf();
-            let v = r.view();
-            assert forall|k: PacketKind| #[trigger] r.store(k).ents().len() == 0 by {}
-            assert(v.space_count[0] == 0 && v.space_count[1] == 0 && v.space_count[2] == 0) by {
-                assert(store_link(v, PacketKind::Initial, recs_view(r.store(PacketKind::Initial).ents())));
-                assert(store_link(v, PacketKind::Handshake, recs_view(r.store(PacketKind::Handshake).ents())));
-                assert(store_link(v, PacketKind::OneRtt, recs_view(r.store(PacketKind::OneRtt).ents())));
-                assert(recs_view(r.store(PacketKind::Initial).ents()).len() == 0);
-                assert(recs_view(r.store(PacketKind::Handshake).ents()).len() == 0);
-                assert(recs_view(r.store(PacketKind::OneRtt).ents()).len() == 0);
-            }
-            assert(stale_left(v) == 0);
-        }
-    }
-
-    /// Any op between well-formed connections takes `conn_rec_step` (both measures are 0 under the tie).
-    pub proof fn lemma_rec_step(o: Connection, c: Connection)
-        requires
-            o.wf(),
-            c.wf(),
-        ensures
-            conn_rec_step(o.view_spec(), c.view_spec()),
-    {
-        o.lemma_rec_idle();
-        c.lemma_rec_idle();
-    }
-}
-
-/// `take_pn_at` keeps the tie: it changes no view and no store's records.
-pub proof fn lemma_rs_idle_take(r0: RecSpaces, r1: RecSpaces, k: PacketKind)
-    requires
-        rs_idle(Some(r0)),
-        r1.view() == r0.view(),
-        r1.others_same(r0, k),
-        r1.store(k).ents() == r0.store(k).ents(),
-    ensures
-        rs_idle(Some(r1)),
-{
-    reveal(rs_idle);
-    assert forall|k2: PacketKind| #[trigger] r1.store(k2).ents().len() == 0 by {
-        if crate::api::recovery::sp(k2) != crate::api::recovery::sp(k) {
-            assert(r1.store(k2) == r0.store(k2));
-        } else {
-            assert(k2 == k);
-        }
-    }
-}
-
-/// `add_path_core` keeps the tie: the stores and the backlog are as they were.
-pub proof fn lemma_rs_idle_path(r0: RecSpaces, r1: RecSpaces)
-    requires
-        rs_idle(Some(r0)),
-        r1.view().backlog == r0.view().backlog,
-        r1.view().teardown == r0.view().teardown,
-        forall|k: PacketKind| #[trigger] r1.store(k) == r0.store(k),
-    ensures
-        rs_idle(Some(r1)),
-{
-    reveal(rs_idle);
-}
-
-/// A discard keeps the tie: the space's store had no record, so no teardown node is added, and no batch.
-pub proof fn lemma_rs_idle_discard(r0: RecSpaces, r1: RecSpaces, k: PacketKind)
-    requires
-        rs_idle(Some(r0)),
-        crate::api::recovery::rec_step_discard(r0.view(), r1.view(), k, r0.store(k).ents().len()),
-        r1.others_same(r0, k),
-        r1.store(k).ents().len() == 0,
-    ensures
-        rs_idle(Some(r1)),
-{
-    reveal(rs_idle);
-    assert(r0.store(k).ents().len() == 0);
-    assert forall|k2: PacketKind| #[trigger] r1.store(k2).ents().len() == 0 by {
-        if crate::api::recovery::sp(k2) != crate::api::recovery::sp(k) {
-            assert(r1.store(k2) == r0.store(k2));
-        } else {
-            assert(k2 == k);
-        }
     }
 }
 

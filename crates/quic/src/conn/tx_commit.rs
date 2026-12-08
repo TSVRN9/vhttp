@@ -46,11 +46,7 @@ impl Connection {
         // §12.3), so an ACK's Largest Acknowledged is checked against every number sent.
         let ghost r0 = self.rs;
         if let Some(r) = &mut self.rs {
-            let ghost rr = *r;
             r.take_pn_at(k, n);
-            proof {
-                lemma_rs_idle_take(rr, *r, k);
-            }
         }
         proof {
             reveal(rs_pend_of);
