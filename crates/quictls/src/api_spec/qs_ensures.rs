@@ -257,6 +257,7 @@ pub open spec fn qs_ensures_tls_step(old: SpecQuicServer, new: SpecQuicServer, n
     // D6's induction: what the datagram added is read, or the level is drained (levels not live are
     // drained by `Connection::wf`), so every level is back within `MAX_CRYPTO_BUFFER`.
     &&& new.v_conn_spec().v_phase_spec() is Open ==> v_crypto_held_ok(new.v_conn_spec())
+    &&& new.v_conn_spec().budgeted() == old.v_conn_spec().budgeted()
 }
 
 /// `QuicServer::refeed`'s postcondition over the view, text unchanged but for the arguments' views, less `wf` and the
@@ -273,6 +274,7 @@ pub open spec fn qs_ensures_refeed(old: SpecQuicServer, new: SpecQuicServer, d: 
         } else {
             0nat
         })
+    &&& new.v_conn_spec().budgeted() == old.v_conn_spec().budgeted()
 }
 
 /// `QuicServer::feed`'s postcondition over the view, text unchanged but for the arguments' views, less `wf` and the
@@ -311,6 +313,7 @@ pub open spec fn qs_ensures_feed(old: SpecQuicServer, new: SpecQuicServer, l: Le
     &&& w.v_conn_spec().v_phase_spec() == old.v_conn_spec().v_phase_spec()
     &&& w.v_conn_spec().v_read_same(old.v_conn_spec())
     &&& w.v_fed_spec(l) == old.v_fed_spec(l) + (if l is OneRtt { 0 } else { wb.len() })
+    &&& new.v_conn_spec().budgeted() == old.v_conn_spec().budgeted()
 }
 
 /// `QuicServer::settle`'s postcondition over the view, text unchanged but for the arguments' views, less `wf` and the
@@ -323,6 +326,7 @@ pub open spec fn qs_ensures_settle(old: SpecQuicServer, new: SpecQuicServer, a0:
     &&& new.v_conn_spec().v_rx_measure() <= old.v_conn_spec().v_rx_measure()
     &&& new.v_conn_spec().v_phase_spec() is Open ==> old.v_conn_spec().v_phase_spec() is Open
     &&& new.stash == old.stash
+    &&& new.v_conn_spec().budgeted() == old.v_conn_spec().budgeted()
 }
 
 /// `QuicServer::pump_backlog`'s postcondition over the view, text unchanged but for the arguments' views, less `wf` and the

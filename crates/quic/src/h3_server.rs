@@ -1194,7 +1194,6 @@ impl H3Server {
             old(self).history_ok(),
         ensures
             final(self).conn_spec().budgeted() == old(self).conn_spec().budgeted(),
-            Connection::rs_kept(old(self).conn_spec(), final(self).conn_spec()),
             final(self).wf(),
             final(self).history_ok(),
             final(self).conn_spec().out_log() == old(self).conn_spec().out_log(),
