@@ -53,10 +53,14 @@
 //! **The verdict** (`verdict`): every reached fn (a tainted node or `hit`) is a manifest root
 //! whose tainted parameters its `ct::secret` labels (or `label` line) declare secret, resolved
 //! in some dump of the run (`roots_ok`), or an `exclude` entry, or a fn with a body whose flows
-//! the check followed and found clean (`flow_ok`: no opaque statement, and no tainted value
-//! decides a branch or an assert, indexes a place, is a division's operand, a shift amount or
-//! a pointer offset, or a `copy_nonoverlapping`'s count, or is cast to a pointer, a float or by
-//! transmute; an `assume` only reads its operand, which no tainted local indexes; so no secret decides its
+//! the check followed and found clean (`taint_kind::kflow_ok`: no opaque statement, no tainted
+//! local indexes a place, and no secret, by kind, decides a branch or an assert, is a division's
+//! operand, a shift amount or a pointer offset, or a `copy_nonoverlapping`'s count, or is cast to
+//! a pointer, a float or by transmute; the kind tables `k_closed` (a tainted value's own bytes,
+//! its addresses and its reachable enum tags, apart) say which of a tainted local's bytes are
+//! secret, so a branch on a public tag beside a secret payload, or on a pointer to a secret, is
+//! clean; `lemma_flow_kflow`: `flow_ok`, the same asked of every tainted local, implies it; an
+//! `assume` only reads its operand, which no tainted local indexes; so no secret decides its
 //! control flow or its addresses, and it has no implicit flow, which is why its callers may take
 //! its return local's taint as the call's, `ret_in`); no reached analysed fn holds a
 //! terminator the mirror does not know; no tainted call or drop has an unresolved target; no
@@ -622,7 +626,7 @@ pub open spec fn call_orig(m: MirCrate, o: Seq<bool>, func: Operand) -> bool {
 }
 
 /// The reach follows fn `j`'s flows to its callers: it is analysed and no `exclude` names it (a
-/// reached one must pass `flow_ok`, so no secret decides its control flow, and its return local
+/// reached one must pass `kflow_ok`, so no secret decides its control flow, and its return local
 /// holds whatever taint its result carries).
 pub open spec fn follows(m: MirCrate, pol: Policy, tp: TPol, j: nat) -> bool {
     analysed(m, pol, j) && !(has(tp.excludes@, fn_path(m, j)))
