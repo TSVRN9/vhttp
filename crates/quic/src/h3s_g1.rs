@@ -728,6 +728,31 @@ pub proof fn lemma_es_release(c0: SpecConn, c1: SpecConn, h: SpecH3, es: Option<
     }
 }
 
+/// `poll_stream_events` hands the held events over: the streams are as they were and none is held, so the invariant
+/// holds, and the events taken are a batch.
+pub proof fn lemma_es_poll(c0: SpecConn, c1: SpecConn, h: SpecH3, es: Option<Streams>)
+    requires
+        h3s_es_inv(c0, h, es),
+        c1.streams.streams == c0.streams.streams,
+        c1.streams.events.len() == 0,
+        conn_ended(c0) ==> conn_ended(c1),
+    ensures
+        h3s_es_inv(c1, h, es),
+        h3s_batch_ok(es, event_views(c0.streams.events)),
+{
+    if let Some(s) = es {
+        let v1 = event_views(c1.streams.events);
+        assert(v1.len() == 0);
+        assert forall|x: u64| #[trigger] h3s_suf_one(s, v1, x) by {
+            assert(rx_of(v1, x) =~= Seq::<SpecStreamEvent>::empty());
+            let hh = s.rx_spec(x).events;
+            assert(hh.subrange(hh.len() as int, hh.len() as int) =~= Seq::<SpecStreamEvent>::empty());
+        }
+        assert(h3s_held(s, v1));
+    }
+}
+
 } // verus!
+
 
 

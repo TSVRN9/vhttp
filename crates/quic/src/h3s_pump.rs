@@ -574,7 +574,7 @@ pub open spec fn ev_load(e: SpecStreamEvent) -> nat {
 /// `feed_event`'s bound: h3's call and the application of at most `MAX_OUTS` outputs, a byte of the event at most
 /// `c_h3s_byte`.
 pub open spec fn x_feed(l: nat) -> nat {
-    0x10_0000 * l + 0x40_0000
+    0x1_0000 * l + 0x40_0000
 }
 
 pub open spec fn outs_have_close(o: Seq<Output>) -> bool {
@@ -810,5 +810,47 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
     }
 }
 
+/// The load of a prefix grows by the next event's.
+pub proof fn lemma_load_take_step(r: Seq<SpecStreamEvent>, k: int)
+    requires
+        0 <= k < r.len(),
+    ensures
+        h3s_events_load(r.take(k + 1)) == h3s_events_load(r.take(k)) + ev_load(r[k]),
+{
+    assert(r.take(k + 1).drop_last() =~= r.take(k));
+    assert(r.take(k + 1).last() == r[k]);
+}
+
+/// A longer prefix has at least the load.
+pub proof fn lemma_load_take_mono(r: Seq<SpecStreamEvent>, k: int, j: int)
+    requires
+        0 <= k <= j <= r.len(),
+    ensures
+        h3s_events_load(r.take(k)) <= h3s_events_load(r.take(j)),
+    decreases j - k,
+{
+    if k < j {
+        lemma_load_take_mono(r, k, j - 1);
+        lemma_load_take_step(r, j - 1);
+    }
+}
+
+/// Every event weighs at least one.
+pub proof fn lemma_load_ge_len(r: Seq<SpecStreamEvent>)
+    ensures
+        r.len() <= h3s_events_load(r),
+    decreases r.len(),
+{
+    if r.len() > 0 {
+        lemma_load_ge_len(r.drop_last());
+    }
+}
+
+/// `feed_all`'s bound: per event its bytes and a fixed charge (h3's call, its outputs, the stream's release).
+pub open spec fn x_feedall(r: Seq<SpecStreamEvent>) -> nat {
+    0x1_0000 * h3s_events_load(r) + 0x45_0000 * r.len()
+}
+
 } // verus!
+
 
