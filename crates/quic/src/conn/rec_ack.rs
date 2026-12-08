@@ -271,6 +271,43 @@ fn rs_range_step(r: &mut RecSpaces, k: PacketKind, lo: u64, hi: u64, Tracked(bud
 }
 
 impl Connection {
+    /// The mirror `sent(k)`'s largest acknowledged raised to `a` (QC6CUT4-R5; split from `on_ack_frame_rs` for the
+    /// rlimit). No other field moves.
+    fn raise_mirror(&mut self, k: PacketKind, a: u64)
+        requires
+            forall|j: PacketKind| #[trigger] old(self).sent(j).wf(),
+            a < old(self).sent(k).next_pn_spec(),
+        ensures
+            forall|j: PacketKind| #[trigger] final(self).sent(j).wf(),
+            *final(self) == (Connection { sent_i: final(self).sent_i, sent_h: final(self).sent_h, sent_1: final(self).sent_1, ..*old(self) }),
+            final(self).sent(k).wf(),
+            final(self).sent(k).largest_acked_spec() == raised(old(self).sent(k).largest_acked_spec(), a),
+            forall|j: PacketKind| j != k ==> #[trigger] final(self).sent(j) == old(self).sent(j),
+            !(k is Initial) ==> final(self).sent_i == old(self).sent_i,
+            !(k is Handshake) ==> final(self).sent_h == old(self).sent_h,
+            !(k is OneRtt) ==> final(self).sent_1 == old(self).sent_1,
+            forall|j: PacketKind| #[trigger] final(self).sent(j).next_pn_spec() == old(self).sent(j).next_pn_spec()
+                && final(self).sent(j).inflight_spec() == old(self).sent(j).inflight_spec(),
+    {
+        match k {
+            PacketKind::Initial => self.sent_i.raise_largest_acked(a),
+            PacketKind::Handshake => self.sent_h.raise_largest_acked(a),
+            PacketKind::OneRtt => self.sent_1.raise_largest_acked(a),
+        }
+        proof {
+            assert forall|j: PacketKind| #[trigger] self.sent(j).next_pn_spec() == old(self).sent(j).next_pn_spec()
+                && self.sent(j).inflight_spec() == old(self).sent(j).inflight_spec() by {
+                match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
+                match j { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
+            }
+            assert forall|j: PacketKind| #[trigger] self.sent(j).wf() by {
+                assert(old(self).sent(j).wf());
+                match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
+                match j { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
+            }
+        }
+    }
+
     /// An ACK frame of space `k` on the budgeted chain (QC6-CUT5 O1; RFC 9002 A.7): `rs_on_ack` on `rs` with the clock
     /// clamped to the latest send (ruling QC6A2-R4), the active path's estimator and the peer's `max_ack_delay`; on Ok
     /// the mirror `sent(k).largest_acked` is raised with the store's (QC6CUT4-R5), which `pn_encode_len` reads. The
@@ -325,24 +362,44 @@ impl Connection {
         }
         let c = rs.clock_val();
         let t = if now > c { now } else { c };
+        let ghost r0 = rs;
         let res = rs_on_ack(&mut rs, k, a, t, a_path, mad, Tracked(bud));
+        let ghost m = *self;
+        proof {
+            assert(c0.wf_pn());
+            Connection::lemma_parts_facts(c0);
+            assert forall|j: PacketKind| #[trigger] m.sent(j) == c0.sent(j) && m.sent(j).wf()
+                && c0.sent(j).largest_acked_spec() == r0.store(j).largest_acked_spec() by {
+                match j { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
+            }
+        }
         if res.is_ok() {
             proof {
                 assert(a.largest < c0.sent(k).next_pn_spec());
             }
-            match k {
-                PacketKind::Initial => self.sent_i.raise_largest_acked(a.largest),
-                PacketKind::Handshake => self.sent_h.raise_largest_acked(a.largest),
-                PacketKind::OneRtt => self.sent_1.raise_largest_acked(a.largest),
-            }
+            self.raise_mirror(k, a.largest);
         }
         self.rs = Some(rs);
         proof {
             assert forall|j: PacketKind| #[trigger] self.sent(j).largest_acked_spec() == self.rs->0.store(j).largest_acked_spec()
                 && self.sent(j).wf() && self.sent(j).next_pn_spec() == c0.sent(j).next_pn_spec()
                 && self.sent(j).inflight_spec() == c0.sent(j).inflight_spec() by {
+                assert(m.sent(j) == c0.sent(j));
                 match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
                 match j { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
+                if j != k {
+                    assert(self.rs->0.store(j).largest_acked_spec() == r0.store(j).largest_acked_spec());
+                    assert(self.sent(j) == m.sent(j));
+                } else if res is Ok {
+                    assert(self.sent(k).largest_acked_spec() == raised(m.sent(k).largest_acked_spec(), a.largest));
+                    assert(self.rs->0.store(k).largest_acked_spec() == raised(r0.store(k).largest_acked_spec(), a.largest));
+                } else {
+                    assert(self.sent(k) == m.sent(k));
+                    assert(self.rs->0 == r0);
+                }
+                assert(self.sent(j).largest_acked_spec() == self.rs->0.store(j).largest_acked_spec());
+                assert(self.sent(j).wf());
+                assert(self.sent(j).next_pn_spec() == c0.sent(j).next_pn_spec());
             }
             Connection::lemma_rs_conn(c0, *self);
         }

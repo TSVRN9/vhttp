@@ -1388,6 +1388,8 @@ impl Connection {
             final(self).budgeted() == old(self).budgeted(),
             Connection::streams_tx(*old(self), *final(self)),
     {
+        // The streams' relation passes through unopened (rlimit).
+        hide(Connection::streams_tx);
         proof { reveal(parts::wf_parts); }
         let ghost s = d@.packets;
         proof {

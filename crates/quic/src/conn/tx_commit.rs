@@ -1062,6 +1062,90 @@ impl Connection {
     }
 }
 
+/// `commit_record_b`'s work on `rs` alone (split for the rlimit): packet `p` of space `k` recorded as sent on `q` at
+/// `max(now, clock)`, which it returns, with its descriptors (D19); an owed probe of `k` is consumed (A.9).
+fn rs_record_b(rs: &mut RecSpaces, k: PacketKind, p: &OutPacket, now: u64, q: PathId, Tracked(bud): Tracked<&mut Budget>) -> (t: u64)
+    requires
+        old(rs).wf(),
+        old(rs).view().cc.contains_key(q),
+        out_packet_sized(p@),
+        out_packet_len(p@) <= MAX_DATAGRAM,
+        p@.frames.len() <= MAX_REC_FRAMES,
+        p@.pn + 1 == old(rs).store(k).next_pn_spec(),
+        forall|i: int| 0 <= i < old(rs).store(k).ents().len() ==> (#[trigger] old(rs).store(k).ents()[i]).0 < p@.pn,
+        old(rs).view().records_total < crate::api::recovery::MAX_RECORDS,
+        old(rs).view().probes_owed[crate::api::recovery::sp(k)] > 0 || crate::api::recovery::send_room_spec(old(rs).view(), q)
+            >= MAX_DATAGRAM,
+        old(bud).n() >= c_tx_com(),
+    ensures
+        final(rs).wf(),
+        t == if now > old(rs).clock() { now } else { old(rs).clock() },
+        crate::api::recovery::rec_step_sent(old(rs).view(), final(rs).view(), k, p@.pn, t, q, out_packet_len(p@) as u64, true,
+            old(rs).view().probes_owed[crate::api::recovery::sp(k)] > 0),
+        final(rs).store(k).ents().len() > 0,
+        final(rs).view().cc.dom() == old(rs).view().cc.dom(),
+        final(rs).view().space_gen == old(rs).view().space_gen,
+        final(rs).view().loss_time == old(rs).view().loss_time,
+        forall|j: PacketKind| #[trigger] final(rs).store(j).next_pn_spec() == old(rs).store(j).next_pn_spec(),
+        forall|j: PacketKind| #[trigger] final(rs).store(j).largest_acked_spec() == old(rs).store(j).largest_acked_spec(),
+        forall|j: PacketKind| crate::api::recovery::sp(j) != crate::api::recovery::sp(k) ==> #[trigger] final(rs).store(j)
+            == old(rs).store(j),
+        final(rs).pieces(k) == old(rs).pieces(k).add(frame_pieces(p@.frames)),
+        forall|j: PacketKind| crate::api::recovery::sp(j) != crate::api::recovery::sp(k) ==> #[trigger] final(rs).pieces(j)
+            == old(rs).pieces(j),
+        old(bud).n() - final(bud).n() <= c_tx_com(),
+{
+    proof {
+        crate::rec_frames::lemma_frames_fit(p@.frames);
+        crate::rec_frames::lemma_descs_len(p@.frames);
+        crate::api::cost::lemma_rec_cost_values();
+        crate::sent_store::lemma_st_costs();
+        rs.lemma_wf();
+        assert(p.frames@.map_values(|f: Frame| f@) =~= p@.frames);
+        assert forall|i: int| 0 <= i < p.frames@.len() implies crate::rec_frames::frame_fits(#[trigger] p.frames@[i]@) by {
+            assert(p@.frames[i] == p.frames@[i]@);
+        }
+    }
+    let size = packet_len(p);
+    let c = rs.clock_val();
+    let t = if now > c { now } else { c };
+    let epoch = rs.epoch_core(q);
+    let (owed, _) = rs.probe_state_core(k);
+    let frames = crate::rec_frames::record_frames_b(p.frames.as_slice(), Tracked(bud));
+    let rec = SentRecord {
+        pn: p.pn,
+        time: t,
+        size: size as u64,
+        path: q,
+        epoch,
+        ack_eliciting: true,
+        path_datagram: false,
+        acked_before: false,
+        frames,
+    };
+    let ghost r0 = *rs;
+    proof {
+        crate::recovery::spaces::lemma_descs_pieces(p@.frames);
+    }
+    rs.on_sent_b(k, rec, owed, Tracked(bud));
+    proof {
+        assert(rs.store(k).ents().len() > 0);
+        assert(rs.view().cc.dom() =~= r0.view().cc.dom());
+        assert forall|j: PacketKind| #[trigger] rs.store(j).next_pn_spec() == r0.store(j).next_pn_spec()
+            && rs.store(j).largest_acked_spec() == r0.store(j).largest_acked_spec() by {
+            if crate::api::recovery::sp(j) != crate::api::recovery::sp(k) {
+                assert(rs.store(j) == r0.store(j));
+            } else {
+                assert(j == k) by {
+                    match j { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
+                    match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
+                }
+            }
+        }
+    }
+    t
+}
+
 // ---- The budget forms (FD-7 lane conn, T17-template): twins of the cost carriers above.
 impl Connection {
     /// QC6-CUT5: records ack-eliciting packet `p` of space `k` on `rs` (RFC 9002 A.5 `OnPacketSent`): its descriptors
@@ -1103,13 +1187,8 @@ impl Connection {
             reveal(parts::wf_pn);
             reveal(parts::wf_parts);
             self.paths.lemma_wf();
-            crate::rec_frames::lemma_frames_fit(p@.frames);
-            crate::rec_frames::lemma_descs_len(p@.frames);
-            crate::api::cost::lemma_rec_cost_values();
-            crate::sent_store::lemma_st_costs();
         }
         let ghost c0 = *self;
-        let size = packet_len(p);
         let q = self.paths.active();
         let mut tmp: Option<RecSpaces> = None;
         core::mem::swap(&mut self.rs, &mut tmp);
@@ -1126,53 +1205,15 @@ impl Connection {
         proof {
             rs.lemma_wf();
             assert(rs.view().cc.contains_key(q));
-            assert(p.frames@.map_values(|f: Frame| f@) =~= p@.frames);
-            assert forall|i: int| 0 <= i < p.frames@.len() implies crate::rec_frames::frame_fits(#[trigger] p.frames@[i]@) by {
-                assert(p@.frames[i] == p.frames@[i]@);
-            }
-        }
-        let c = rs.clock_val();
-        let t = if now > c { now } else { c };
-        let epoch = rs.epoch_core(q);
-        let (owed, _) = rs.probe_state_core(k);
-        let frames = crate::rec_frames::record_frames_b(p.frames.as_slice(), Tracked(bud));
-        let rec = SentRecord {
-            pn: p.pn,
-            time: t,
-            size: size as u64,
-            path: q,
-            epoch,
-            ack_eliciting: true,
-            path_datagram: false,
-            acked_before: false,
-            frames,
-        };
-        proof {
             assert(rs.store(k).next_pn_spec() == c0.sent(k).next_pn_spec());
-            crate::recovery::spaces::lemma_descs_pieces(p@.frames);
         }
-        rs.on_sent_b(k, rec, owed, Tracked(bud));
-        proof {
-            assert(rs.store(k).ents().len() > 0);
-            assert(rs.view().cc.dom() =~= r0.view().cc.dom());
-            assert forall|j: PacketKind| #[trigger] rs.store(j).next_pn_spec() == r0.store(j).next_pn_spec()
-                && rs.store(j).largest_acked_spec() == r0.store(j).largest_acked_spec() by {
-                if crate::api::recovery::sp(j) != crate::api::recovery::sp(k) {
-                    assert(rs.store(j) == r0.store(j));
-                } else {
-                    assert(j == k) by {
-                        match j { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
-                        match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
-                    }
-                }
-            }
-        }
+        let t = rs_record_b(&mut rs, k, p, now, q, Tracked(bud));
         self.rs = Some(rs);
         self.pend = Ghost(pend_empty());
         self.idle.on_eliciting_sent(now);
         proof {
             Connection::lemma_sent_conn(c0, *self, k);
-            self.lemma_sent_timers(c0, k, now, p@.pn, t, q, size as u64, owed);
+            self.lemma_sent_timers(c0, k, now, p@.pn, t, q, out_packet_len(p@) as u64, r0.view().probes_owed[crate::api::recovery::sp(k)] > 0);
         }
     }
 
