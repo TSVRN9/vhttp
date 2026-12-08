@@ -338,8 +338,7 @@ pub union UB {
 /// A secret byte written into a union's byte field and read back as its bool, then a branch on it (a demo's source): the
 /// write is a pun, so the union's bool byte is secret (docs/rca/2026-12-08-taint-pun-write.md).
 #[inline(never)]
-pub fn union_bool(x: u8) -> u64 {
-    let mut u = UB { b: false };
+pub fn union_bool(x: u8, mut u: UB) -> u64 {
     u.a = x;
     let o = unsafe { u.b };
     let mut y = 0u64;
@@ -365,7 +364,7 @@ pub fn acc_gate(x: u64) -> u64 {
 
 /// A root (`manifest.txt`) whose result's variant is fixed: `k` secret.
 #[inline(never)]
-pub fn wrap(k: &[u64; 2]) -> Option<u64> {
+pub fn seal(k: &[u64; 2]) -> Option<u64> {
     Some(k[0] ^ k[1])
 }
 
@@ -373,7 +372,7 @@ pub fn wrap(k: &[u64; 2]) -> Option<u64> {
 /// theorem keeps a secret's shape, so the tag is public and this fn is clean.
 #[inline(never)]
 pub fn root_tag(x: u64) -> u64 {
-    match wrap(&[x, 1]) {
+    match seal(&[x, 1]) {
         Some(v) => v,
         None => 0,
     }
