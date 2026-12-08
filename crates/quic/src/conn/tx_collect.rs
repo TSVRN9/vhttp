@@ -67,6 +67,7 @@ impl Connection {
         &&& self.cid_updates == o.cid_updates
         &&& self.chal_used == o.chal_used
         &&& self.out_log@ == o.out_log@
+        &&& self.rs_view() == o.rs_view()
     }
 
     /// A packet of space `k` that fits `room`, from `collect_frames` on state `self`.

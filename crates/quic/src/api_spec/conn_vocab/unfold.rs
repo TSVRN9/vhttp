@@ -752,6 +752,49 @@ pub proof fn lemma_unfold_v_read_same(this: SpecConn, o: SpecConn)
     reveal(SpecConn::v_read_same);
 }
 
+/// `v_rec_armed`'s body.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unfold_v_rec_armed(this: SpecConn, r: Option<u64>)
+    ensures
+        this.v_rec_armed(r) == ({
+            forall|k: PacketKind| #[trigger] this.v_rec_due(k) ==> r is Some && r->0 <= this.v_rec_deadline(k)
+        }),
+{
+}
+
+/// `v_rec_deadline`'s body.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unfold_v_rec_deadline(this: SpecConn, k: PacketKind)
+    ensures
+        this.v_rec_deadline(k) == ({
+            let v = this.rs->0;
+            match v.loss_time[crate::api::recovery::sp(k)] {
+                Some(t) => t,
+                None => crate::recovery::sat_add(
+                    v.last_sent[crate::api::recovery::sp(k)],
+                    crate::api::recovery::pto_period_spec(v, this.paths.paths.active_spec(), k, this.v_peer_mad_spec()),
+                ),
+            }
+        }),
+{
+}
+
+/// `v_rec_due`'s body.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unfold_v_rec_due(this: SpecConn, k: PacketKind)
+    ensures
+        this.v_rec_due(k) == ({
+            &&& this.lc.lc.phase_spec() is Open
+            &&& this.rs matches Some(v) && {
+                &&& v.space_count[crate::api::recovery::sp(k)] > crate::api::recovery::bl_count(v, k)
+                &&& v.probes_owed[crate::api::recovery::sp(k)] == 0
+            }
+            &&& this.v_live(k)
+            &&& !this.v_amp_blocked_spec()
+        }),
+{
+}
+
 /// `v_recv`'s body.
 #[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_recv(this: SpecConn, k: PacketKind)
@@ -817,6 +860,20 @@ pub proof fn lemma_unfold_v_room_spec(this: SpecConn, k: PacketKind, left: nat)
             let n: nat = if pn_len_ok(pn, la, 1) { 1 } else if pn_len_ok(pn, la, 2) { 2 } else if pn_len_ok(pn, la, 3) { 3 } else { 4 };
             let need = this.v_header_bytes_spec(k) + n + AEAD_TAG_LEN + 3;
             if left < need { None } else { Some((left - need) as nat) }
+        }),
+{
+}
+
+/// `v_rs_term`'s body.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unfold_v_rs_term(this: SpecConn, k: PacketKind)
+    ensures
+        this.v_rs_term(k) == ({
+            if this.v_rec_due(k) {
+                Some(this.v_rec_deadline(k))
+            } else {
+                None
+            }
         }),
 {
 }
@@ -943,6 +1000,7 @@ pub proof fn lemma_unfold_v_timers_cover(this: SpecConn, r: Option<u64>)
                     &&& covers(r, this.v_idle_term())
                     &&& forall|k: PacketKind| covers(r, #[trigger] this.v_ack_term(k))
                     &&& forall|k: PacketKind| covers(r, #[trigger] this.v_pto_term(k))
+                    &&& forall|k: PacketKind| covers(r, #[trigger] this.v_rs_term(k))
                     &&& forall|q: PathId|
                         #[trigger] this.paths.paths.has(q) && timed(this.paths.paths.path(q)) ==> covers(
                             r,
@@ -972,6 +1030,7 @@ pub proof fn lemma_unfold_v_timers_later(this: SpecConn, now: u64)
                 Phase::Open => {
                     &&& later(this.v_idle_term(), now)
                     &&& forall|k: PacketKind| later(#[trigger] this.v_pto_term(k), now)
+                    &&& forall|k: PacketKind| later(#[trigger] this.v_rs_term(k), now)
                     &&& forall|q: PathId|
                         #[trigger] this.paths.paths.has(q) && timed(this.paths.paths.path(q)) ==> now < expiry(
                             this.paths.paths.path(q),

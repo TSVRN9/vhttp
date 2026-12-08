@@ -1266,6 +1266,44 @@ impl Connection {
         assert(c0.pieces_with(c0.pend@));
     }
 
+    /// QC6-CUT4: a step of `rs` alone that keeps its pieces, its stores' next numbers, its space generations and its
+    /// path slots (a loss pass, a loss time, a PTO): `wf` holds after.
+    #[verifier::spinoff_prover]
+    proof fn lemma_rs_conn(c0: Connection, c1: Connection)
+        requires
+            c0.wf(),
+            c1 == (Connection { rs: c1.rs, ..c0 }),
+            c0.rs is Some,
+            c1.rs is Some,
+            c1.rs->0.wf(),
+            forall|k: PacketKind| #[trigger] c1.rs->0.store(k).next_pn_spec() == c0.rs->0.store(k).next_pn_spec(),
+            forall|k: PacketKind| #[trigger] c1.rs->0.pieces(k) == c0.rs->0.pieces(k),
+            c1.rs->0.view().space_gen == c0.rs->0.view().space_gen,
+            c1.rs->0.view().cc.dom() == c0.rs->0.view().cc.dom(),
+        ensures
+            c1.wf(),
+    {
+        reveal(parts::wf_pn);
+        reveal(parts::wf_pieces);
+        reveal(rs_pend_of);
+        assert(c0.wf_pn());
+        let (r0, r1) = (c0.rs->0, c1.rs->0);
+        assert(r1.store(PacketKind::Initial).next_pn_spec() == r0.store(PacketKind::Initial).next_pn_spec());
+        assert(r1.store(PacketKind::Handshake).next_pn_spec() == r0.store(PacketKind::Handshake).next_pn_spec());
+        assert(r1.store(PacketKind::OneRtt).next_pn_spec() == r0.store(PacketKind::OneRtt).next_pn_spec());
+        assert(r1.pieces(PacketKind::Initial) == r0.pieces(PacketKind::Initial));
+        assert(r1.pieces(PacketKind::Handshake) == r0.pieces(PacketKind::Handshake));
+        assert(r1.pieces(PacketKind::OneRtt) == r0.pieces(PacketKind::OneRtt));
+        assert(c1.wf_pn()) by {
+            assert forall|q: PathId| #[trigger] c1.paths.ids().contains(q) <==> r1.view().cc.contains_key(q) by {
+                assert(r0.view().cc.contains_key(q) == r1.view().cc.contains_key(q));
+            }
+            assert(r1.view().cc.dom().len() == r0.view().cc.dom().len());
+        }
+        assert(c1.rs_pend() == c0.rs_pend());
+        assert(c0.pieces_with(c0.pend@));
+    }
+
     /// Sets `pend`, a step of a window: nothing else changes (split for the rlimit).
     #[verifier::spinoff_prover]
     fn set_pend(&mut self, Ghost(p): Ghost<PendPieces>)

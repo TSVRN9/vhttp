@@ -550,6 +550,56 @@ impl SpecConn {
         &&& forall|k: PacketKind, p: nat| #[trigger] self.v_crypto_received(k, p) == o.v_crypto_received(k, p)
     }
 
+    //= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.1
+    //# A sender SHOULD restart its PTO timer every time an ack-eliciting
+    //# packet is sent or acknowledged, or when Initial or Handshake keys are
+    //# discarded (Section 4.9 of [QUIC-TLS]).
+    /// QC6-CUT4 liveness (class C7): `r` is armed, no later than space `k`'s deadline, whenever `rs` has a record of `k`
+    /// in flight and none of `rec_due`'s RFC exceptions holds.
+    pub open spec fn v_rec_armed(&self, r: Option<u64>) -> bool {
+        forall|k: PacketKind| #[trigger] self.v_rec_due(k) ==> r is Some && r->0 <= self.v_rec_deadline(k)
+    }
+
+    //= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.1
+    //# The PTO period is the amount of time that a sender ought to wait for
+    //# an acknowledgment of a sent packet.
+    /// The deadline of space `k` on `rs` (A.8): its loss time if set, else the PTO period after its last in-flight
+    /// send (`last_sent`, A.3's `time_of_last_ack_eliciting_packet`), on the active path's estimator.
+    pub closed spec fn v_rec_deadline(&self, k: PacketKind) -> u64 {
+        let v = self.rs->0;
+        match v.loss_time[crate::api::recovery::sp(k)] {
+            Some(t) => t,
+            None => crate::recovery::sat_add(
+                v.last_sent[crate::api::recovery::sp(k)],
+                crate::api::recovery::pto_period_spec(v, self.paths.paths.active_spec(), k, self.v_peer_mad_spec()),
+            ),
+        }
+    }
+
+    //= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.1
+    //# When an ack-eliciting packet is transmitted, the sender schedules a
+    //# timer for the PTO period as follows:
+    //
+    //= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.2.1
+    //# If
+    //# no additional data can be sent, the server's PTO timer MUST NOT be
+    //# armed until datagrams have been received from the client because
+    //# packets sent on PTO count against the anti-amplification limit.
+    /// Space `k`'s loss detection timer must run on `rs` (RFC 9002 A.8 `SetLossDetectionTimer`): Open, the space live
+    /// (§6.4: keys not discarded; §6.2.1: 1-RTT only once the handshake is confirmed, `complete` at a server) and a
+    /// record of it in flight in its store (`space_count` less the backlog's unprocessed records, which acknowledged or
+    /// lost are out of flight), unless §8.1 blocks sending (§6.2.2.1) or the PTO already fired and its probe is owed
+    /// (A.9: the probe goes out at the next `poll_transmit`; carryover sc-qc6-probe-progress).
+    pub closed spec fn v_rec_due(&self, k: PacketKind) -> bool {
+        &&& self.lc.lc.phase_spec() is Open
+        &&& self.rs matches Some(v) && {
+            &&& v.space_count[crate::api::recovery::sp(k)] > crate::api::recovery::bl_count(v, k)
+            &&& v.probes_owed[crate::api::recovery::sp(k)] == 0
+        }
+        &&& self.v_live(k)
+        &&& !self.v_amp_blocked_spec()
+    }
+
     pub closed spec fn v_recv(&self, k: PacketKind) -> RecvPns {
         match k {
             PacketKind::Initial => self.spaces.recv_i,
@@ -592,6 +642,15 @@ impl SpecConn {
         let n: nat = if pn_len_ok(pn, la, 1) { 1 } else if pn_len_ok(pn, la, 2) { 2 } else if pn_len_ok(pn, la, 3) { 3 } else { 4 };
         let need = self.v_header_bytes_spec(k) + n + AEAD_TAG_LEN + 3;
         if left < need { None } else { Some((left - need) as nat) }
+    }
+
+    /// Space `k`'s timer on `rs`, when it must run.
+    pub closed spec fn v_rs_term(&self, k: PacketKind) -> Option<u64> {
+        if self.v_rec_due(k) {
+            Some(self.v_rec_deadline(k))
+        } else {
+            None
+        }
     }
 
     /// D13's measure off the CRYPTO receive levels: the streams' (`Streams::measure`: the delivery backlog and the
@@ -674,6 +733,7 @@ impl SpecConn {
                 &&& covers(r, self.v_idle_term())
                 &&& forall|k: PacketKind| covers(r, #[trigger] self.v_ack_term(k))
                 &&& forall|k: PacketKind| covers(r, #[trigger] self.v_pto_term(k))
+                &&& forall|k: PacketKind| covers(r, #[trigger] self.v_rs_term(k))
                 &&& forall|q: PathId|
                     #[trigger] self.paths.paths.has(q) && timed(self.paths.paths.path(q)) ==> covers(
                         r,
@@ -698,6 +758,7 @@ impl SpecConn {
             Phase::Open => {
                 &&& later(self.v_idle_term(), now)
                 &&& forall|k: PacketKind| later(#[trigger] self.v_pto_term(k), now)
+                &&& forall|k: PacketKind| later(#[trigger] self.v_rs_term(k), now)
                 &&& forall|q: PathId|
                     #[trigger] self.paths.paths.has(q) && timed(self.paths.paths.path(q)) ==> now < expiry(
                         self.paths.paths.path(q),

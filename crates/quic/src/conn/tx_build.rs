@@ -734,6 +734,7 @@ impl Connection {
                     == s0.paths.path(r).challenge && timed(s0.paths.path(r)) || now <= self.paths.path(r).challenge.unwrap().1) by {
                 assert(c2.paths.has(r) && timed(c2.paths.path(r)));
             }
+            assert forall|k: PacketKind| #[trigger] self.rs_term(k) == c2.rs_term(k) by {}
         }
     }
 

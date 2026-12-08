@@ -1811,6 +1811,7 @@ impl RecSpaces {
             final(self).clock() == old(self).clock(),
             forall|k2: PacketKind| #[trigger] final(self).store(k2) == old(self).store(k2),
             rec_step_sample(old(self).view(), final(self).view(), k, q, latest, ack_delay, mad, now),
+            forall|k2: PacketKind| #[trigger] final(self).pieces(k2) == old(self).pieces(k2),
             old(bud).n() - final(bud).n() <= x_rec(0),
     {
         let ghost v = self.rec.v();
@@ -1876,6 +1877,7 @@ impl RecSpaces {
             final(self).clock() == old(self).clock(),
             forall|k2: PacketKind| #[trigger] final(self).store(k2) == old(self).store(k2),
             rec_step_pto_fired(old(self).view(), final(self).view(), k, others@),
+            forall|k2: PacketKind| #[trigger] final(self).pieces(k2) == old(self).pieces(k2),
             old(bud).n() - final(bud).n() <= x_rec(0),
     {
         let ghost v = self.rec.v();
@@ -1906,6 +1908,7 @@ impl RecSpaces {
             final(self).clock() == old(self).clock(),
             forall|k2: PacketKind| #[trigger] final(self).store(k2) == old(self).store(k2),
             rec_step_loss_time(old(self).view(), final(self).view(), k, loss_time_of(old(self).store(k), delay)),
+            forall|k2: PacketKind| #[trigger] final(self).pieces(k2) == old(self).pieces(k2),
             old(bud).n() - final(bud).n() <= c_st_first() + x_rec(0),
     {
         let ghost v = self.rec.v();
@@ -1962,6 +1965,59 @@ impl RecSpaces {
             assert(recs_view(self.store(k).ents()) =~= Seq::<SpecRecord>::empty());
             assert(self.rec.v().backlog =~= Seq::<SpecRecBatch>::empty());
             assert(Multiset::<PieceKey>::empty().add(Multiset::<PieceKey>::empty()) =~= Multiset::<PieceKey>::empty());
+        }
+    }
+
+    /// Space `k`'s store's largest acknowledged packet number (O(1)).
+    pub fn largest_acked_core(&self, k: PacketKind) -> (r: Option<u64>)
+        ensures
+            r == self.store(k).largest_acked_spec(),
+    {
+        match k {
+            PacketKind::Initial => self.st_i.largest_acked(),
+            PacketKind::Handshake => self.st_h.largest_acked(),
+            PacketKind::OneRtt => self.st_1.largest_acked(),
+        }
+    }
+
+    /// Space `k`'s loss detection timer (RFC 9002 A.8) on `active`, on no budget: None with no record of `k` in its
+    /// store (the backlog's are out of flight) or a probe of `k` owed, else its loss time if set, else the PTO period
+    /// after its last in-flight send. O(1) (`Recovery::timer_core`).
+    pub fn timer_core(&self, k: PacketKind, active: PathId, mad: u64) -> (r: Option<u64>)
+        requires
+            self.wf(),
+            self.view().rtt.contains_key(active),
+        ensures
+            r == (if self.view().space_count[sp(k)] > bl_count(self.view(), k) && self.view().probes_owed[sp(k)] == 0 {
+                Some(match self.view().loss_time[sp(k)] {
+                    Some(t) => t,
+                    None => crate::recovery::sat_add(self.view().last_sent[sp(k)], pto_period_spec(self.view(), active, k, mad)),
+                })
+            } else {
+                None
+            }),
+    {
+        proof {
+            self.lemma_wf();
+            assert(store_link(self.view(), k, recs_view(self.store(k).ents())));
+        }
+        let empty = match k {
+            PacketKind::Initial => self.st_i.is_empty(),
+            PacketKind::Handshake => self.st_h.is_empty(),
+            PacketKind::OneRtt => self.st_1.is_empty(),
+        };
+        proof {
+            assert(empty == (self.store(k).ents().len() == 0));
+            assert(recs_view(self.store(k).ents()).len() == self.store(k).ents().len());
+        }
+        let (lt, ls, owed, p) = self.rec.timer_core(k, active, mad);
+        if empty || owed {
+            None
+        } else {
+            Some(match lt {
+                Some(t) => t,
+                None => ls.saturating_add(p),
+            })
         }
     }
 
