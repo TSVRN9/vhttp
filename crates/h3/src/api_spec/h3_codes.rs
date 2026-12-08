@@ -232,7 +232,7 @@ proof fn lemma_codes_from(o: Seq<SpecOutput>)
 }
 
 /// `added` from nothing is the whole output's view.
-proof fn lemma_added_empty(o1: Seq<Output>)
+pub proof fn lemma_added_empty(o1: Seq<Output>)
     ensures
         added(Seq::empty(), o1) == outs_view(o1),
 {
