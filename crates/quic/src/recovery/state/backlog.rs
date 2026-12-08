@@ -163,6 +163,7 @@ impl Recovery {
             new.n == old.n,
             new.pto_count == old.pto_count,
             new.loss_time == old.loss_time,
+            new.last_sent == old.last_sent,
             new.probes_owed == old.probes_owed,
             new.probe_first == old.probe_first,
             new.burst_sent == old.burst_sent,
@@ -354,6 +355,7 @@ impl Recovery {
         self.space_gen[i] = self.space_gen[i] + 1;
         self.lost_n[i] = 0;
         self.loss_time[i] = None;
+        self.last_sent[i] = 0;
         self.probes_owed[i] = 0;
         if Self::first_is(self.probe_first, k) {
             self.probe_first = None;
@@ -383,6 +385,7 @@ impl Recovery {
             forall|m: int| 0 <= m < old.n ==> Self::disc_slot(#[trigger] new.slots@[m], old.slots@[m], sp(k)),
             new.pto_count == 0,
             new.loss_time@ == old.loss_time@.update(sp(k), None),
+            new.last_sent@ == old.last_sent@.update(sp(k), 0),
             new.probes_owed@ == old.probes_owed@.update(sp(k), 0),
             new.probe_first == if old.probe_first == Some(k) {
                 None
@@ -470,6 +473,7 @@ impl Recovery {
         }
         assert(v.space_bytes =~= o.space_bytes.update(i, Map::empty()));
         assert(v.loss_time =~= o.loss_time.update(i, None));
+        assert(v.last_sent =~= o.last_sent.update(i, 0));
         assert(v.probes_owed =~= o.probes_owed.update(i, 0));
         assert(v.ack_only_last =~= o.ack_only_last.update(i, None));
         assert(v.mark_next =~= o.mark_next.update(i, false));
