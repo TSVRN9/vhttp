@@ -1355,6 +1355,37 @@ impl Connection {
             self.reprobe_failed(path, now, rand);
             return;
         }
+        self.migrate_to(path, now, rand);
+    }
+
+    /// `migrate` to a path that holds a DCID and has not failed its MTU check: made active, with the challenges §9.3
+    /// asks for (split from `migrate` for the rlimit).
+    #[verifier::spinoff_prover]
+    fn migrate_to(&mut self, path: PathId, now: u64, rand: &[u8; RAND_LEN])
+        requires
+            old(self).wf(),
+            old(self).paths.has(path),
+            old(self).paths.path(path).dcid is Some,
+            !old(self).paths.path(path).mtu_failed,
+        ensures
+            final(self).amp_grew(*old(self)),
+            final(self).wf(),
+            final(self).frames_kept(*old(self)),
+            final(self).paths.path(path).dcid is Some ==> forall|q: PathId|
+                #[trigger] final(self).paths.has(q) && q != path && final(self).paths.path(q).dcid
+                    == final(self).paths.path(path).dcid ==> final(self).paths.path(q).peer_used
+                    == final(self).paths.path(path).peer_used,
+            final(self).peer_used_kept(*old(self)),
+            final(self).paths.active_spec() == path,
+            old(self).paths.path(path).state is Unvalidated && old(self).chal_used < 4 ==> final(self).paths.path(path).owed,
+            old(self).paths.path(old(self).paths.active_spec()).state is Validated && old(self).chal_used < 3
+                ==> final(self).paths.path(old(self).paths.active_spec()).owed,
+            final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
+            final(self).streams == old(self).streams,
+            final(self).events == old(self).events,
+    {
+        proof { reveal(parts::wf_dcids); reveal(parts::wf_parts); }
         let old_path = self.paths.active();
         let ghost s0 = *self;
         self.paths.set_active(path);
