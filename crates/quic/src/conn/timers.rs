@@ -1145,8 +1145,6 @@ impl Connection {
             final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
     {
-        // `fresh_dcid`'s `peer_used_kept` is never read here; unopened, its quantifier stays out.
-        hide(Connection::peer_used_kept);
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         proof {
             self.paths.lemma_wf();
@@ -1163,6 +1161,33 @@ impl Connection {
                 return;
             },
         };
+        self.fall_back_to(v);
+    }
+
+    /// `fall_back`'s second half (split from it for the rlimit): the validated path `v` becomes the active one.
+    #[verifier::spinoff_prover]
+    pub(super) fn fall_back_to(&mut self, v: PathId)
+        requires
+            old(self).wf(),
+            old(self).paths.last_validated_spec() == Some(v),
+        ensures
+            final(self).crypto_same(*old(self)),
+            final(self).wf(),
+            final(self).out_log() == old(self).out_log(),
+            final(self).frames_kept(*old(self)),
+            final(self).lc == old(self).lc || final(self).lc.phase_spec() is Closed,
+            usable(final(self).paths.path(final(self).paths.active_spec())) || final(self).lc.phase_spec() is Closed,
+            final(self).clocks_kept(*old(self)),
+            forall|q: PathId| #[trigger] final(self).paths.has(q) && timed(final(self).paths.path(q)) ==> timed(old(self).paths.path(q)) && final(self).paths.path(q).challenge == old(self).paths.path(q).challenge,
+            final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
+    {
+        // `fresh_dcid`'s `peer_used_kept` is never read here; unopened, its quantifier stays out.
+        hide(Connection::peer_used_kept);
+        proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
+        proof {
+            self.paths.lemma_wf();
+        }
         if self.paths.dcid(v).is_none() {
             proof {
                 self.lemma_weak_of_wf();
