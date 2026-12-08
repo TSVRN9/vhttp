@@ -1025,6 +1025,7 @@ impl Connection {
                     //# estimator for the new path to initial values (see Appendices A.3 and
                     //# B.3 of [QUIC-RECOVERY]) unless the only change in the peer's address
                     //# is its port number.
+                    // sc-qc6-path-validated: `rs` is not reset yet.
                     self.recovery.on_path_validated();
                     proof {
                         assert(s0.paths.ids()[i as int] == q);
