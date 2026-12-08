@@ -7,6 +7,9 @@ pub mod conn_api;
 /// Proof only (RCA 2026-12-07-h3s-contract-gaps §4).
 #[cfg(verus_keep_ghost)]
 pub mod conn_ended;
+/// Proof only (ruling H34F-R14).
+#[cfg(verus_keep_ghost)]
+pub mod conn_events;
 pub mod conn_step;
 pub mod conn_view;
 pub mod conn_vocab;

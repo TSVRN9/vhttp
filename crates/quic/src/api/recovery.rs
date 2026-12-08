@@ -146,6 +146,7 @@ pub open spec fn rec_init(first: PathId) -> SpecRecovery {
         cc: Map::empty().insert(first, cc_init(0)),
         pto_count: 0,
         loss_time: seq![None, None, None],
+        last_sent: seq![0, 0, 0],
         probes_owed: seq![0, 0, 0],
         probe_first: None,
         burst_sent: 0,
@@ -183,6 +184,7 @@ pub open spec fn stale_left(v: SpecRecovery) -> nat {
 pub open spec fn rec_inv(v: SpecRecovery) -> bool {
     &&& v.pto_count <= MAX_PTO_SHIFT
     &&& v.loss_time.len() == 3
+    &&& v.last_sent.len() == 3
     &&& v.probes_owed.len() == 3
     &&& v.ack_only_last.len() == 3
     &&& v.mark_next.len() == 3
@@ -560,6 +562,7 @@ pub open spec fn rec_step_sent(
             space_count: old.space_count.update(i, old.space_count[i] + 1),
             records_total: old.records_total + 1,
             mark_next: old.mark_next.update(i, false),
+            last_sent: old.last_sent.update(i, time),
             burst_sent: if probe {
                 old.burst_sent
             } else {
@@ -626,6 +629,7 @@ pub open spec fn rec_step_discard(old: SpecRecovery, new: SpecRecovery, k: Packe
             |q: PathId| SpecPathCc { bytes_in_flight: sub0(old.cc[q].bytes_in_flight, sb(old, i, q)), ..old.cc[q] },
         ),
         loss_time: old.loss_time.update(i, None),
+        last_sent: old.last_sent.update(i, 0),
         probes_owed: old.probes_owed.update(i, 0),
         probe_first: if old.probe_first == Some(k) {
             None
@@ -1250,6 +1254,7 @@ pub open spec fn sat_v1() -> SpecRecovery {
         space_count: old.space_count.update(i, old.space_count[i] + 1),
         records_total: old.records_total + 1,
         mark_next: old.mark_next.update(i, false),
+        last_sent: old.last_sent.update(i, 0),
         burst_sent: sat_add(old.burst_sent, size),
         probes_owed: old.probes_owed,
         probe_first: old.probe_first,
@@ -1498,6 +1503,7 @@ proof fn lemma_sat_rec_steps()
                     |q: PathId| SpecPathCc { bytes_in_flight: sub0(old.cc[q].bytes_in_flight, sb(old, i, q)), ..old.cc[q] },
                 ),
                 loss_time: old.loss_time.update(i, None),
+                last_sent: old.last_sent.update(i, 0),
                 probes_owed: old.probes_owed.update(i, 0),
                 probe_first: old.probe_first,
                 ack_only_last: old.ack_only_last.update(i, None),
@@ -1539,6 +1545,7 @@ proof fn lemma_sat_rec_steps()
             |q: PathId| SpecPathCc { bytes_in_flight: sub0(old.cc[q].bytes_in_flight, sb(old, 0, q)), ..old.cc[q] },
         ),
         loss_time: old.loss_time.update(0, None),
+        last_sent: old.last_sent.update(0, 0),
         probes_owed: old.probes_owed.update(0, 0),
         probe_first: old.probe_first,
         ack_only_last: old.ack_only_last.update(0, None),

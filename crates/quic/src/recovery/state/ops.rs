@@ -504,6 +504,7 @@ impl Recovery {
         self.space_count[i] = self.space_count[i] + 1;
         self.records_total = self.records_total + 1;
         self.mark_next[i] = false;
+        self.last_sent[i] = time;
         if probe {
             self.probes_owed[i] = 0;
             if Self::first_is(self.probe_first, k) {
@@ -524,6 +525,7 @@ impl Recovery {
             assert(v.space_bytes =~= o.space_bytes.update(i as int, o.space_bytes[i as int].insert(q, (sb(o, i as int, q) + size) as u64)));
             assert(v.space_count =~= o.space_count.update(i as int, o.space_count[i as int] + 1));
             assert(v.mark_next =~= o.mark_next.update(i as int, false));
+            assert(v.last_sent =~= o.last_sent.update(i as int, time));
             if probe {
                 assert(v.probes_owed =~= o.probes_owed.update(i as int, 0));
             } else {

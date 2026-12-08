@@ -486,6 +486,11 @@ impl Connection {
         }
     }
 
+    /// H34F-R14: the load of the events `c` appended to `o`'s (`h3s_events_load`, what h3 is fed at the next pump).
+    pub open(super) spec fn ev_load(o: Connection, c: Connection) -> nat {
+        h3s_events_load(ev_pushed(o.events@, c.events@))
+    }
+
     /// QS4-R2: an op that leaves the streams alone or closes them (to `dead`), appending nothing.
     pub open(super) spec fn streams_cut(o: Connection, c: Connection) -> bool {
         &&& c.events == o.events
@@ -500,10 +505,12 @@ impl Connection {
             Connection::streams_cut(o, c),
         ensures
             Connection::streams_rx(o, c),
+            Connection::ev_load(o, c) == 0,
     {
         reveal(parts::wf_streams);
         assert(o.wf_streams());
         let e = o.events@;
+        lemma_ev_load_none(e);
         assert(ev_pushed(e, e) =~= Seq::<SpecStreamEvent>::empty());
         assert(event_views(e) + ev_pushed(e, e) =~= event_views(e));
         if let Some(s0) = o.streams {
@@ -562,10 +569,12 @@ impl Connection {
             Connection::no_revival(o, c),
         ensures
             Connection::streams_rx(o, c),
+            Connection::ev_load(o, c) == 0,
     {
         reveal(parts::wf_streams);
         assert(o.wf_streams());
         let e = o.events@;
+        lemma_ev_load_none(e);
         assert(ev_pushed(e, e) =~= Seq::<SpecStreamEvent>::empty());
         assert(event_views(e) + ev_pushed(e, e) =~= event_views(e));
         if let Some(s0) = o.streams {
@@ -586,6 +595,7 @@ impl Connection {
             Connection::streams_rx(b, c),
         ensures
             Connection::streams_rx(a, c),
+            Connection::ev_load(a, c) == Connection::ev_load(a, b) + Connection::ev_load(b, c),
     {
         reveal(parts::wf_streams);
         assert(b.wf_streams());
@@ -598,6 +608,7 @@ impl Connection {
         assert(event_views(eb).len() == eb.len());
         assert(event_views(ec) =~= event_views(ea) + (n1 + n2));
         assert(ev_pushed(ea, ec) =~= n1 + n2);
+        lemma_events_load_cat(n1, n2);
         if let Some(s0) = a.streams {
             if let Some(s1) = b.streams {
                 if let Some(s2) = c.streams {

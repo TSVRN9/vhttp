@@ -3563,6 +3563,158 @@ spec fn fed(
     }
 }
 
+/// H34F-R14: a STREAM or RESET_STREAM frame's inputs push events of at most the frame's load (`frame_load`): a STREAM
+/// frame's `Data` input pushes none and its `Deliver { max: data.len() }` one `Data` event of at most `data.len()` bytes
+/// (a gap it fills releases no more than its own length; the rest waits for `deliver_some`, D13); a RESET_STREAM pushes
+/// at most one `Reset`.
+pub proof fn lemma_ins_load(id: u64, w: u64, t: Seq<SpecRecvIn>, f: SpecFrame)
+    requires
+        frame_recv_in(f) is Some,
+    ensures
+        rfc_recv(id, w, t).events.is_prefix_of(rfc_recv(id, w, t + frame_recv_ins(f)).events),
+        h3s_events_load(
+            rfc_recv(id, w, t + frame_recv_ins(f)).events.skip(rfc_recv(id, w, t).events.len() as int),
+        ) <= crate::crypto_count::frame_load(f),
+{
+    match f {
+        SpecFrame::Stream { offset, data, fin, .. } => lemma_stream_ins_load(id, w, t, offset as nat, data, fin, f),
+        SpecFrame::ResetStream { error_code, final_size, .. } => lemma_reset_ins_load(id, w, t, error_code, final_size as nat, f),
+        _ => {},
+    }
+}
+
+/// One event's load: its bytes (a `Data` event's) and one.
+proof fn lemma_load_one(x: SpecStreamEvent)
+    ensures
+        h3s_events_load(seq![x]) == match x {
+            SpecStreamEvent::Data { data, .. } => data.len() + 1,
+            _ => 1nat,
+        },
+{
+    assert(seq![x].drop_last() =~= Seq::<SpecStreamEvent>::empty());
+    assert(h3s_events_load(Seq::<SpecStreamEvent>::empty()) == 0);
+}
+
+proof fn lemma_stream_ins_load(id: u64, w: u64, t: Seq<SpecRecvIn>, off: nat, data: Seq<u8>, fin: bool, f: SpecFrame)
+    requires
+        frame_recv_ins(f) == seq![SpecRecvIn::Data { off, data, fin }, SpecRecvIn::Deliver { max: data.len() }],
+        crate::crypto_count::frame_load(f) == 1 + data.len(),
+    ensures
+        rfc_recv(id, w, t).events.is_prefix_of(rfc_recv(id, w, t + frame_recv_ins(f)).events),
+        h3s_events_load(
+            rfc_recv(id, w, t + frame_recv_ins(f)).events.skip(rfc_recv(id, w, t).events.len() as int),
+        ) <= crate::crypto_count::frame_load(f),
+{
+    let s = rfc_recv(id, w, t);
+    let i1 = SpecRecvIn::Data { off, data, fin };
+    let i2 = SpecRecvIn::Deliver { max: data.len() };
+    lemma_recv_push(id, w, t, i1);
+    lemma_recv_push(id, w, t.push(i1), i2);
+    assert(t + frame_recv_ins(f) =~= t.push(i1).push(i2));
+    let s2 = rfc_recv(id, w, t.push(i1));
+    let s3 = rfc_recv(id, w, t.push(i1).push(i2));
+    assert(s2.events == s.events);
+    lemma_recv_inv(id, w, t.push(i1));
+    let e = s3.events.skip(s.events.len() as int);
+    if s3.events == s2.events {
+        assert(e =~= Seq::<SpecStreamEvent>::empty());
+    } else {
+        assert(s2.err is None);
+        lemma_deliver_fields(id, s2, data.len());
+        assert(!terminal(s2.state));
+        let m = rfc_received(s2.ins);
+        let n = rfc_contiguous(m);
+        let k = if data.len() < recv_avail(s2) { data.len() } else { recv_avail(s2) };
+        assert(s2.delivered <= n);
+        let x = SpecStreamEvent::Data {
+            id,
+            data: rfc_prefix(m, n).subrange(s2.delivered as int, (s2.delivered + k) as int),
+            fin: s2.state is DataRecvd && s2.final_size == Some((s2.delivered + k) as nat),
+        };
+        assert(s3.events == s2.events.push(x));
+        assert(e =~= seq![x]);
+        lemma_load_one(x);
+    }
+}
+
+proof fn lemma_reset_ins_load(id: u64, w: u64, t: Seq<SpecRecvIn>, code: u64, fs: nat, f: SpecFrame)
+    requires
+        frame_recv_ins(f) == seq![SpecRecvIn::Reset { code, final_size: fs }],
+        crate::crypto_count::frame_load(f) == 1,
+    ensures
+        rfc_recv(id, w, t).events.is_prefix_of(rfc_recv(id, w, t + frame_recv_ins(f)).events),
+        h3s_events_load(
+            rfc_recv(id, w, t + frame_recv_ins(f)).events.skip(rfc_recv(id, w, t).events.len() as int),
+        ) <= crate::crypto_count::frame_load(f),
+{
+    let s = rfc_recv(id, w, t);
+    let i1 = SpecRecvIn::Reset { code, final_size: fs };
+    lemma_recv_push(id, w, t, i1);
+    assert(t + frame_recv_ins(f) =~= t.push(i1));
+    let s2 = rfc_recv(id, w, t.push(i1));
+    let e = s2.events.skip(s.events.len() as int);
+    if s2.events == s.events {
+        assert(e =~= Seq::<SpecStreamEvent>::empty());
+    } else {
+        assert(s.err is None);
+        assert(s2 == recv_reset(id, s, code, fs));
+        let x = SpecStreamEvent::Reset { id, code };
+        assert(s2.events == s.events.push(x));
+        assert(e =~= seq![x]);
+        lemma_load_one(x);
+    }
+}
+
+/// H34F-R14: one frame's events (`frame_post`) weigh at most its load: its stream's new receive events
+/// (`lemma_ins_load`), or one StopSending; a frame that feeds no receive input leaves its stream's history alone.
+proof fn lemma_frame_load(s0: Streams, s1: Streams, f: SpecFrame, ev0: Seq<StreamEvent>, ev1: Seq<StreamEvent>, r: Result<(), u64>)
+    requires
+        frame_post(s0, s1, f, event_views(ev0), event_views(ev1), r),
+        s1.rx_bidi == s0.rx_bidi,
+        s1.rx_uni == s0.rx_uni,
+    ensures
+        h3s_events_load(ev_pushed(ev0, ev1)) <= crate::crypto_count::frame_load(f),
+{
+    let n = ev_pushed(ev0, ev1);
+    assert(event_views(ev0).len() == ev0.len());
+    if r is Err {
+        assert(n =~= Seq::<SpecStreamEvent>::empty());
+        return;
+    }
+    assert(n =~= frame_events(s0, s1, f));
+    if let SpecFrame::StopSending { stream_id, error_code } = f {
+        if n.len() > 0 {
+            let x = SpecStreamEvent::StopSending { id: stream_id, code: error_code };
+            assert(n =~= seq![x]);
+            lemma_load_one(x);
+        } else {
+            assert(n =~= Seq::<SpecStreamEvent>::empty());
+        }
+        return;
+    }
+    if let Some(id) = frame_stream_id(f) {
+        assert(s1.rx_window(id) == s0.rx_window(id));
+        assert(s1.rx_trace(id) == rx_trace_after(s0, f, r, id));
+        if frame_recv_in(f) is Some && !s0.is_removed(id) {
+            lemma_ins_load(id, s0.rx_window(id), s0.rx_trace(id), f);
+        } else {
+            assert(n =~= Seq::<SpecStreamEvent>::empty());
+        }
+    } else {
+        assert(n =~= Seq::<SpecStreamEvent>::empty());
+    }
+}
+
+/// Nothing appended weighs nothing.
+pub proof fn lemma_ev_load_none(e: Seq<StreamEvent>)
+    ensures
+        h3s_events_load(ev_pushed(e, e)) == 0,
+        ev_appended(e, e),
+{
+    assert(ev_pushed(e, e) =~= Seq::<SpecStreamEvent>::empty());
+    assert(event_views(e) + ev_pushed(e, e) =~= event_views(e));
+}
+
 /// STREAM or RESET_STREAM `f` to `rs`, with its cost (`c_feed`): `on_data` and `deliver`'s, or `on_reset`'s, charged
 /// up through `Streams::on_frame` and `Connection::on_datagram` (9b2 Task 10d item 4).
 fn feed_recv(rs: &mut RecvStream, f: &Frame, room: u64, ev: &mut Vec<StreamEvent>) -> (r: (Result<u64, u64>, Ghost<nat>))
@@ -6383,6 +6535,8 @@ fn feed_entry_b(e: &mut Entry, f: &Frame, room: u64, ev: &mut Vec<StreamEvent>, 
                 assert(rs.trace() =~= t2);
             }
         }
+    }
+    proof {
     }
     let t1 = rs.retired_exec();
     let ready = rs.has_ready();

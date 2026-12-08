@@ -1331,6 +1331,9 @@ impl Connection {
             // QS4-R2: the streams take a step (`conn_peer_step`), the peer limits kept.
             conn_peer_step(old(self).view_spec(), final(self).view_spec()),
             conn_limits_kept(old(self).view_spec(), final(self).view_spec()),
+            // H34F-R14: the events appended weigh at most the packets' load.
+            h3s_events_load(ev_pushed(old(self).view_spec().streams.events, final(self).view_spec().streams.events))
+                <= plains_load(crate::protect::plains_view(packets@)),
     {
         let ghost o_rk = *self;
         let r_rk = {
@@ -1395,6 +1398,8 @@ impl Connection {
             final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
             Connection::streams_rx(*old(self), *final(self)),
+            // H34F-R14.
+            Connection::ev_load(*old(self), *final(self)) <= plains_load(crate::protect::plains_view(packets@)),
     {
         let ghost pv = crate::protect::plains_view(packets@);
         proof {
@@ -1468,6 +1473,8 @@ impl Connection {
             final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
             Connection::streams_rx(*old(self), *final(self)),
+            // H34F-R14.
+            Connection::ev_load(*old(self), *final(self)) <= plains_load(crate::protect::plains_view(packets@)),
     {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         let ghost g = plains_crypto(crate::protect::plains_view(packets@));
@@ -1520,6 +1527,7 @@ impl Connection {
             for p in it: packets
                 invariant
                     Connection::streams_rx(s1, *self),
+                    Connection::ev_load(s1, *self) <= plains_load(crate::protect::plains_view(ps).take(it.index() as int)),
                     self.budgeted() == old(self).budgeted(),
                     Connection::rs_kept(*old(self), *self),
                     self.budgeted(),
@@ -1625,6 +1633,8 @@ impl Connection {
             final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
             Connection::streams_rx(*old(self), *final(self)),
+            // H34F-R14.
+            Connection::ev_load(*old(self), *final(self)) <= plain_load(p@),
     {
         let ghost g = frames_crypto(p@.frames);
         proof {
@@ -1748,6 +1758,8 @@ impl Connection {
             final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
             Connection::streams_rx(*old(self), *final(self)),
+            // H34F-R14.
+            Connection::ev_load(*old(self), *final(self)) <= plain_load(p@),
     {
         let ghost g = frames_crypto(p@.frames);
         let ghost b0 = bud.n();
@@ -1872,6 +1884,8 @@ impl Connection {
             final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
             Connection::streams_rx(*old(self), *final(self)),
+            // H34F-R14.
+            Connection::ev_load(*old(self), *final(self)) <= frames_load(frames_view(frames@)),
     {
         let ghost fs = frames@;
         let ghost b0 = bud.n();
@@ -1882,6 +1896,7 @@ impl Connection {
         for f in it: frames
             invariant
                 Connection::streams_rx(*old(self), *self),
+                Connection::ev_load(*old(self), *self) <= frames_load(frames_view(fs).take(it.index() as int)),
                 self.budgeted() == old(self).budgeted(),
                 Connection::rs_kept(*old(self), *self),
                 self.budgeted(),
@@ -1966,6 +1981,8 @@ impl Connection {
             final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
             Connection::streams_rx(*old(self), *final(self)),
+            // H34F-R14: the events appended weigh at most the frame's load.
+            Connection::ev_load(*old(self), *final(self)) <= frame_load(f@),
     {
         // The stream family reaches only 1-RTT, so `wf`'s `complete` clause gives `streams`.
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
@@ -2026,6 +2043,9 @@ impl Connection {
             // Only ACK and the stream-layer frames touch the streams or the events; every other arm cuts at most.
             if !(f@ is Ack) && !is_stream_layer_frame(f@) {
                 Connection::lemma_rx_cut(*old(self), *self);
+            }
+            if f@ is Ack {
+                lemma_ev_load_none(self.events@);
             }
         }
         r
