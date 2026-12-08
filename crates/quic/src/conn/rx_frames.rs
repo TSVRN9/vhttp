@@ -730,6 +730,7 @@ impl Connection {
             self.bury_streams();
             proof {
                 Connection::lemma_streams_conn(*old(self), *self);
+                assert(Connection::no_revival(*old(self), *self));
             }
             return Err(c);
         }

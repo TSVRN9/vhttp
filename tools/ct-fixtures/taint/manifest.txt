@@ -1,3 +1,5 @@
 # CT manifest for the secret-reach fixtures (TRUSTED grammar: crates/ctmir/src/policy.rs), used only by scripts/ct-check.sh.
 label ct_taint::check secret(k) public(n)
 root ct_taint::check
+label ct_taint::valid secret(k)
+root ct_taint::valid

@@ -222,6 +222,11 @@ for _op in ('stream_stop_sending', 'close', 'on_peer_params', 'backlog_step', 'o
     STREAMS_STEP[_op] = ['conn_peer_step(old, new)', 'conn_limits_kept(old, new)']
 # CONN-IF (H34-R1): stream_release's step: only `id`'s release, its removal and the slot's credit (conn/stream_count.rs).
 STREAMS_STEP['stream_release'] = ['conn_release_step(old, new, id)', 'conn_limits_kept(old, new)']
+# Ruling H34F-R3 (SAT-OPEN): the receive, timer and transmit paths step the streams too (G1 across them for H3ServerG).
+# on_datagram also keeps the peer limits; poll_transmit does not (its MAX_STREAMS commits raise them), nor on_timeout.
+STREAMS_STEP['on_datagram'] = ['conn_peer_step(old, new)', 'conn_limits_kept(old, new)']
+STREAMS_STEP['on_timeout'] = ['conn_peer_step(old, new)']
+STREAMS_STEP['poll_transmit'] = ['conn_peer_step(old, new)']
 # CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs), ensured by the op's pub fns like STREAMS_STEP.
 REC_STEP = {'backlog_step': ['conn_rec_step(old, new)']}
 # CONN-IF (QC6CUT2-R3): every other op that does not send leaves the recovery's weight no higher (a pump step, an ACK's
@@ -671,6 +676,50 @@ def vocab_defs(text):
     return out
 
 
+# SAT-OPEN (ruling SATO-R3): the requires that exclude an Open connection. A method with one is witnessed only by
+# `conn_sat` (its Closing view); every other method's relations need a witness from an Open view too.
+EXCLUDES_OPEN = ('!(old(self).view().v_phase_spec() is Open)', 'conn_droppable(self.view())')
+
+
+def spec_body(text, name):
+    """The text of spec fn `name` in `text`, up to its closing brace at column 0."""
+    i = text.find('pub open spec fn %s(' % name)
+    if i < 0:
+        sys.exit('sc_conn_view: api/conn.rs has no `pub open spec fn %s`' % name)
+    return text[i:text.index('\n}\n', i)]
+
+
+def sat_cover(outdir):
+    """Every relation `ConnApi`'s methods name (`conn_step_<op>`, `next_timeout_ok`, `conn_droppable`) is witnessed by
+    `conn_sat` (a Closing view) and, unless the method's requires excludes Open, by the `conn_sat_open*` family (an
+    Open view), so no Open-state clause holds only vacuously in `sat` (docs/rca/2026-12-07-sat-open-vacuous.md)."""
+    p = os.path.join(outdir, '..', 'api', 'conn.rs')
+    try:
+        t = open(p).read()
+    except OSError as e:
+        sys.exit('sc_conn_view: cannot read %s for the sat coverage check: %s' % (p, e))
+    code = re.sub(r'//[^\n]*', '', t)
+    i = code.index('pub trait ConnApi')
+    trait = code[i:code.index('\n}\n', i)]
+    closing = spec_body(code, 'conn_sat')
+    opens = [m.group(1) for m in re.finditer(r'pub open spec fn (conn_sat_open\w*)\(', code)]
+    if 'conn_sat_open' not in opens:
+        sys.exit('sc_conn_view: api/conn.rs has no `conn_sat_open` (the Open witness)')
+    open_text = '\n'.join(spec_body(code, n) for n in opens)
+    bad = []
+    for m in re.finditer(r'\n    fn (\w+)\((.*?)(?=\n    fn |\Z)', trait, re.S):
+        name, body = m.group(1), m.group(2)
+        req = body.split('ensures')[0]
+        rels = sorted(set(re.findall(r'\b(conn_step_\w+|next_timeout_ok|conn_droppable)\(', body)))
+        for r in rels:
+            if not re.search(r'\b%s\(' % r, closing):
+                bad.append('%s: %s has no witness in conn_sat' % (name, r))
+            if not any(x in req for x in EXCLUDES_OPEN) and not re.search(r'\b%s\(' % r, open_text):
+                bad.append('%s: %s has no Open-state witness in %s' % (name, r, '/'.join(opens)))
+    if bad:
+        sys.exit('sc_conn_view: ConnApi relations without a sat witness:\n  ' + '\n  '.join(bad))
+
+
 def main():
     check = '--check' in sys.argv
     a = [x for x in sys.argv[1:] if x != '--check']
@@ -751,6 +800,7 @@ def main():
         steps = step_lemmas(d, stext, frames, set(vdefs))
         ok = emit(os.path.join(src, 'bridge.rs'), bridge_file(vdefs, cdefs, conn_paths(src), steps), check,
                   rename=False) and ok
+    sat_cover(outdir)
     if not ok:
         sys.exit(1)
     print('sc_conn_view: %s %d methods, %d free fns, %d relations' % ('ok' if check else 'wrote', len(methods),

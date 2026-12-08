@@ -1,8 +1,8 @@
 diff --git a/crates/quictls/src/server/mod.rs b/crates/quictls/src/server/mod.rs
-index c3c0b0ad..31e914ed 100644
+index 883b9d55..7facb8e1 100644
 --- a/crates/quictls/src/server/mod.rs
 +++ b/crates/quictls/src/server/mod.rs
-@@ -352,7 +352,7 @@ fn shut(c: &mut Connection, code: u64, now: u64)
+@@ -353,7 +353,7 @@ fn shut(c: &mut Connection, code: u64, now: u64)
      reveal(wf_hs);
      reveal(wf_h3);
      let none: Vec<u8> = Vec::new();

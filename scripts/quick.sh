@@ -97,6 +97,7 @@ step conflict-markers "$root/scripts/conflict-markers.sh" "$root"
 step gates-wired "$root/scripts/gates-wired.sh" "$root"
 step acceptance "$root/scripts/acceptance.sh"
 step conn-view python3 -I "$tools/sc_conn_view.py" --check "$root/crates/quic/src/conn" "$root/crates/quic/src/api_spec"
+step sc-rel python3 -I "$tools/sc_rel.py" --check
 step citations python3 -I "$tools/citations.py" cite "$root"
 step closes python3 -I "$tools/citations.py" closes "$root" "$tools/mutants.tsv"
 step rfc-quantity "$root/scripts/rfc-quantity.sh"

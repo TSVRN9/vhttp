@@ -364,6 +364,8 @@ impl Streams {
                 self.rx_spec(x).events.len() > 0 ==> self.ids_spec().peer_created_spec(x) && (x % 4 == 0 || x % 4
                     == 2) && x / 4 < self.peer_limit(x % 4 == 0),
             forall|x: u64| #[trigger] self.is_removed(x) ==> self.rx_ended(x),
+            // SAT-OPEN: a stream that took any receive input is one the peer opened.
+            forall|x: u64| #[trigger] self.rx_trace(x).len() > 0 ==> self.ids_spec().peer_created_spec(x),
     {
         reveal(wf_limits);
         reveal(wf_flow);
@@ -383,6 +385,9 @@ impl Streams {
                 assert(self.rx_spec(x) == recv_init(self.rx_window(x)));
             }
             assert(self.ids.peer_side_ok(x % 4 == 0));
+        }
+        assert forall|x: u64| #[trigger] self.rx_trace(x).len() > 0 implies self.ids_spec().peer_created_spec(x) by {
+            assert(self.rtr@.contains_key(x));
         }
     }
 }

@@ -316,7 +316,7 @@ fn std_from_elem(m: &MirCrate, dty: Option<Ty>, vs: Vec<CVal>, fr: &CFrame) -> (
     let x = match int_arg_x(&a) { Some(x) => x, None => return Err(Halt::Panic) };
     let n = match int_arg_x(&b) { Some(n) => n, None => return Err(Halt::Panic) };
     if n > 0xffff_ffff_ffff_ffff { return Err(Halt::Panic); }
-    // shortcut: the evaluator materializes the n elements and gives up past 2^24 (no vector comes near); upgrade if one does.
+    // The evaluator materializes the n elements and gives up (Halt::GaveUp) past 2^24; no vector comes near.
     if n > 0x100_0000 { return Err(Halt::GaveUp); }
     let mut out: Vec<CVal> = Vec::new();
     let mut i: u128 = 0;

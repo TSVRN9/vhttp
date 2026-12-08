@@ -1,8 +1,8 @@
 diff --git a/crates/shell/src/load/mod.rs b/crates/shell/src/load/mod.rs
-index bb54be26..bbeecee2 100644
+index 3af64699..0e6416e1 100644
 --- a/crates/shell/src/load/mod.rs
 +++ b/crates/shell/src/load/mod.rs
-@@ -301,7 +301,7 @@ pub open spec fn spec_chain(chain: Seq<Seq<u8>>, pk: SpecSpki) -> Result<Seq<u16
+@@ -304,7 +304,7 @@ pub open spec fn spec_chain(chain: Seq<Seq<u8>>, pk: SpecSpki) -> Result<Seq<u16
  //# the digitalSignature bit MUST be set if the Key Usage extension is
  //# present
  pub open spec fn allowed_chain_err(chain: Seq<Seq<u8>>, pk: SpecSpki, e: LoadErr) -> bool {

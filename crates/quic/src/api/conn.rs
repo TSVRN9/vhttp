@@ -63,6 +63,12 @@ use crate::send_stream::SendStream;
 use crate::sent::SentPackets;
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::conn_vocab::sat::*;
+#[cfg(verus_keep_ghost)]
+use crate::api::recovery::{rec_init, sat_v1, sat_v2, sat_v3};
+#[cfg(verus_keep_ghost)]
+use crate::frame::Frame;
+#[cfg(verus_keep_ghost)]
+use crate::streams::{ev_pushed, Streams};
 
 verus! {
 
@@ -104,11 +110,18 @@ pub open spec fn conn_has_backlog(v: SpecConn) -> bool {
 
 /// A connection whose drop frees nothing larger than a constant (rule 7: frees are charged where values are dropped):
 /// Closed, retired (`retire`, `crypto_drop`: no stream, store or send context holds anything), and every teardown slot
-/// empty (`backlog_step`).
+/// empty (`backlog_step`), and what the connection's other collections hold is empty too (T24C-R3: the unpolled stream
+/// events, CID updates and registered reset tokens, the 1-RTT sent records and the 1-RTT receive ranges), so the drop
+/// frees nothing that grows with the connection's history.
 pub open spec fn conn_droppable(v: SpecConn) -> bool {
     &&& v.v_phase_spec() is Closed
     &&& v.v_closed_retired()
     &&& !v.v_td_pending()
+    &&& v.v_events_spec().len() == 0
+    &&& v.v_updates_spec().len() == 0
+    &&& v.v_registered().len() == 0
+    &&& v.v_sent(PacketKind::OneRtt).inflight_spec().len() == 0
+    &&& v.v_recv(PacketKind::OneRtt).range_count() == 0
 }
 
 /// `crypto_drop` writes none of these (from its body: `crx_i`, `crx_h`, `crx_1` each `retire`d, nothing else).
@@ -863,6 +876,343 @@ pub fn sat_ConnApi() -> (r: (Ghost<SpecConn>, Ghost<SpecConn>, TransportParams, 
         lemma_sat_conn(z, zc, tp, tp_peer);
     }
     (Ghost(z), Ghost(zc), tp, tp_peer)
+}
+
+
+/// The ALPN `on_handshake_complete` accepts (RFC 9114 §3.1: `h3`), and one it refuses (`h2`).
+pub open spec fn sat_h3() -> Seq<u8> {
+    seq![0x68u8, 0x33u8]
+}
+
+pub open spec fn sat_h2() -> Seq<u8> {
+    seq![0x68u8, 0x32u8]
+}
+
+/// SAT-OPEN: the views of `sat_ConnApi_open`'s trace, each the one before it after one `ConnApi` op:
+/// - `zp`, the connection `accept` builds (Open, no parameters, no streams);
+/// - `zq`, `on_peer_params` accepted the client's parameters, which install the stream table;
+/// - `zo`, `on_handshake_complete` with ALPN `h3` (complete, 1-RTT live); `zx`, `zq` closed for a non-h3 ALPN;
+/// - `zy`, `zo` with the recovery holding one sent record (`poll_transmit` without a datagram: a send may raise the
+///   recovery's weight, no other op may);
+/// - `zs`, a datagram `pkt` on path 0 whose STREAM frame opened peer stream 0, its ACK leaving an acknowledged record
+///   to the recovery pump;
+/// - `zr`, stream 0 released; `ze`, its events polled; `zb`, one backlog step (the pump's record, the stream's
+///   delivery if any); `zw`, an empty write on stream 0 (flushed); `zt`, stream 0 reset; `zu`, STOP_SENDING on it;
+/// - from `zu`, the application's close `zc` and a TLS alert's close `za`.
+pub struct SatOpen {
+    pub zp: SpecConn,
+    pub zq: SpecConn,
+    pub zo: SpecConn,
+    pub zy: SpecConn,
+    pub zx: SpecConn,
+    pub zs: SpecConn,
+    pub zr: SpecConn,
+    pub ze: SpecConn,
+    pub zb: SpecConn,
+    pub zw: SpecConn,
+    pub zt: SpecConn,
+    pub zu: SpecConn,
+    pub zc: SpecConn,
+    pub za: SpecConn,
+    pub tp: TransportParams,
+    pub tp_peer: TransportParams,
+    pub pkt: SpecPlain,
+}
+
+/// The trace's states are the ones each clause below needs (SAT-OPEN: an Open-state witness must not be vacuous
+/// there): the steps before completion run Open and incomplete, the steps after it Open with the 1-RTT space live, the
+/// closes reach Closing, stream 0 is an open peer stream not yet released before `stream_release` and released after,
+/// and the recovery has a backlog for `backlog_step`.
+pub open spec fn conn_sat_open_evidence(w: SatOpen) -> bool {
+    &&& w.zp.v_phase_spec() is Open && !w.zp.v_live(PacketKind::OneRtt) && !w.zp.v_peer_tp_known_spec()
+    &&& w.zq.v_phase_spec() is Open && !w.zq.v_live(PacketKind::OneRtt) && w.zq.v_peer_tp_known_spec()
+        && w.zq.v_streams_known_spec()
+    &&& w.zo.v_phase_spec() is Open && w.zo.v_live(PacketKind::OneRtt)
+    &&& w.zs.v_phase_spec() is Open && w.zs.v_live(PacketKind::OneRtt)
+    &&& w.zr.v_phase_spec() is Open && w.ze.v_phase_spec() is Open && w.zb.v_phase_spec() is Open
+    &&& w.zw.v_phase_spec() is Open && w.zt.v_phase_spec() is Open
+    &&& w.zu.v_phase_spec() is Open && w.zu.v_live(PacketKind::OneRtt)
+    &&& w.zx.v_phase_spec() is Closing && w.zc.v_phase_spec() is Closing && w.za.v_phase_spec() is Closing
+    &&& w.zs.streams.streams matches Some(s) && s.rx_live(0) && !s.is_released(0)
+    &&& w.zr.streams.streams matches Some(s) && s.is_released(0)
+    &&& conn_has_backlog(w.ze) && v_rec_backlog(w.ze)
+}
+
+/// Every view of the trace meets `conn_inv` (each op's ensures has `wf`).
+pub open spec fn conn_sat_open_inv(w: SatOpen) -> bool {
+    &&& conn_inv(w.zp)
+    &&& conn_inv(w.zq)
+    &&& conn_inv(w.zo)
+    &&& conn_inv(w.zy)
+    &&& conn_inv(w.zx)
+    &&& conn_inv(w.zs)
+    &&& conn_inv(w.zr)
+    &&& conn_inv(w.ze)
+    &&& conn_inv(w.zb)
+    &&& conn_inv(w.zw)
+    &&& conn_inv(w.zt)
+    &&& conn_inv(w.zu)
+    &&& conn_inv(w.zc)
+    &&& conn_inv(w.za)
+}
+
+/// The trace's steps, each under its op's requires: the ops that change an Open connection, on their Ok paths and
+/// their closes.
+pub open spec fn conn_sat_open_trace(w: SatOpen) -> bool {
+    &&& plain_wf(sat_first(w.zp.v_odcid_spec()))
+    &&& conn_step_accept(sat_first(w.zp.v_odcid_spec()), 1200, 0, 0, sat_rand(), w.tp, Some(w.zp))
+    &&& peer_tp_wf(w.tp_peer@)
+    &&& conn_step_on_peer_params(w.zp, w.zq, w.tp_peer, 0)
+    &&& conn_step_on_handshake_complete(w.zq, w.zo, sat_h3(), 0, sat_rand())
+    &&& conn_step_on_handshake_complete(w.zq, w.zx, sat_h2(), 0, sat_rand())
+    &&& plain_wf(w.pkt)
+    &&& conn_step_poll_transmit(w.zo, w.zy, 0, None)
+    &&& conn_step_on_datagram(w.zy, w.zs, 0, 1200, seq![w.pkt], None, 0, sat_rand())
+    &&& conn_step_stream_release(w.zs, w.zr, 0)
+    &&& conn_step_poll_stream_events(w.zr, w.ze, Seq::empty(), w.zr.v_events_spec())
+    &&& conn_step_backlog_step(w.ze, w.zb)
+    &&& conn_step_stream_write(w.zb, w.zw, 0, Seq::empty(), false, Ok(0))
+    &&& conn_step_stream_reset(w.zw, w.zt, 0, 0)
+    &&& conn_step_stream_stop_sending(w.zt, w.zu, 0, 0)
+    &&& conn_step_close(w.zu, w.zc, 0x100, true, Seq::empty(), 0)
+    &&& conn_step_on_tls_alert(w.zu, w.za, 0x28, 0)
+}
+
+/// The ops whose witness at an Open, complete connection `z` leaves it as it is, under their requires.
+pub open spec fn conn_sat_open_at(z: SpecConn, tp_peer: TransportParams) -> bool {
+    &&& conn_step_on_datagram(z, z, 1, 0, Seq::empty(), None, 0, sat_rand())
+    &&& conn_step_poll_transmit(z, z, 0, None)
+    &&& next_timeout_ok(z, None)
+    &&& conn_step_on_timeout(z, z, 0, sat_rand())
+    &&& 0 >= v_crypto_read_len(z, PacketKind::Initial, 0)
+    &&& conn_step_crypto_read(z, z, PacketKind::Initial, 0, Seq::empty(), Seq::empty())
+    &&& conn_step_crypto_write(z, z, PacketKind::Initial, Seq::empty())
+    &&& conn_step_on_peer_params(z, z, tp_peer, 0)
+    &&& conn_step_on_handshake_complete(z, z, sat_h3(), 0, sat_rand())
+    &&& conn_step_poll_cid_updates(z, z, Seq::empty(), Seq::empty())
+    &&& conn_step_on_reset_candidate(z, z, Seq::new(16, |_i: int| 0u8), 0)
+    &&& conn_step_discard_closed(z, z)
+}
+
+/// What `sat_ConnApi_open`'s trace meets: every `ConnApi` op's relation from an Open state (SAT-OPEN; `conn_sat` has
+/// them at a Closing one, where every Open-state clause is vacuous). Exempt: `crypto_drop` (its requires excludes
+/// Open) and `drop_empty` (its requires, `conn_droppable`, is Closed); `conn_sat` witnesses both. The getters,
+/// `has_backlog` and `next_timeout` return their spec values, and each call may tick nothing, as in `conn_sat`.
+pub open spec fn conn_sat_open(w: SatOpen) -> bool {
+    &&& conn_sat_open_evidence(w)
+    &&& conn_sat_open_inv(w)
+    &&& conn_sat_open_trace(w)
+    &&& conn_sat_open_at(w.zu, w.tp_peer)
+}
+
+/// `ConnApi`'s Open witness (SAT-OPEN; §7.3, as `sat_ConnApi`): the trace `SatOpen` names, built by the components'
+/// own constructors and ops, whose ensures are the only way to know their values. Never called; compiled only with
+/// `verus_keep_ghost`. Every call in it is total and terminating, so its ensures is reached. It holds no `[T; 0]`
+/// local (scripts/ct-zarr.py).
+#[cfg(verus_keep_ghost)]
+pub fn sat_ConnApi_open() -> (r: Ghost<SatOpen>)
+    ensures
+        conn_sat_open(r@),
+{
+    let mut paths = Paths::new(0);
+    let ghost pa = paths;
+    proof {
+        assert(paths.ids()[0] == 0u64);
+    }
+    paths.on_recv(0, 1200);
+    let lc = Lifecycle::new();
+    let reason: Vec<u8> = Vec::new();
+    let mut lx = Lifecycle::new();
+    lx.enter_closing(0, 1, false, 0x178, reason.as_slice());
+    let mut lcl = Lifecycle::new();
+    lcl.enter_closing(0, 1, true, 0x100, reason.as_slice());
+    let mut la = Lifecycle::new();
+    la.enter_closing(0, 1, false, 0x128, reason.as_slice());
+    let idle = IdleTimer::new(0);
+    let rec = Recovery::new();
+    let recv_i = RecvPns::new(PacketKind::Initial);
+    let recv_h = RecvPns::new(PacketKind::Handshake);
+    let recv_1 = RecvPns::new(PacketKind::OneRtt);
+    let sent_i = SentPackets::new();
+    let sent_h = SentPackets::new();
+    let sent_1 = SentPackets::new();
+    let crx_i = CryptoStream::new();
+    let crx_h = CryptoStream::new();
+    let crx_1 = CryptoStream::new();
+    let ctx_i = SendStream::new(0);
+    let ctx_h = SendStream::new(0);
+    let local_cids = LocalCids::new([0u8; 8], [0u8; 16]);
+    let scid_v: Vec<u8> = Vec::new();
+    let scid = scid_v.as_slice();
+    let peer_cids = PeerCids::new(scid);
+    let dcid = [0u8; 8];
+    let ids = match from_first(PacketKind::Initial, &dcid, scid, [0u8; 8]) {
+        Some(h) => h,
+        None => vstd::pervasive::unreached(),
+    };
+    let tp = TransportParams {
+        original_destination_connection_id: Some(Vec::new()),
+        max_idle_timeout: 0,
+        stateless_reset_token: Some([0u8; 16]),
+        max_udp_payload_size: 1200,
+        initial_max_data: 1024,
+        initial_max_stream_data_bidi_local: 0,
+        initial_max_stream_data_bidi_remote: 1024,
+        initial_max_stream_data_uni: 0,
+        initial_max_streams_bidi: 1,
+        initial_max_streams_uni: 3,
+        ack_delay_exponent: 3,
+        max_ack_delay: 25,
+        disable_active_migration: true,
+        active_connection_id_limit: 2,
+        initial_source_connection_id: Some(Vec::new()),
+    };
+    let tp_peer = TransportParams {
+        original_destination_connection_id: None,
+        max_idle_timeout: 0,
+        stateless_reset_token: None,
+        max_udp_payload_size: 1200,
+        initial_max_data: 0,
+        initial_max_stream_data_bidi_local: 0,
+        initial_max_stream_data_bidi_remote: 0,
+        initial_max_stream_data_uni: 0,
+        initial_max_streams_bidi: 0,
+        initial_max_streams_uni: 3,
+        ack_delay_exponent: 3,
+        max_ack_delay: 25,
+        disable_active_migration: true,
+        active_connection_id_limit: 2,
+        initial_source_connection_id: Some(Vec::new()),
+    };
+    proof {
+        crate::ring::lemma_local_windows_ok(1024, 0, 1024, 0);
+        assert(1u64 << 14 == 0x4000u64) by (bit_vector);
+        assert(1u64 << 60 == 0x1000_0000_0000_0000u64) by (bit_vector);
+        assert(local_tp_ok(tp@));
+        crate::handshake::lemma_local_tp_streams(tp@);
+        assert(peer_tp_wf(tp_peer@));
+    }
+    // The streams `on_peer_params` installs, then the trace's stream ops.
+    let mut s = Streams::new(&tp, &tp_peer);
+    let ghost s0 = s;
+    let mut data: Vec<u8> = Vec::new();
+    data.push(7u8);
+    proof {
+        assert(data@ =~= seq![7u8]);
+    }
+    let f = Frame::Stream { stream_id: 0, offset: 0, data, fin: false };
+    let mut ev: Vec<StreamEvent> = Vec::new();
+    let ghost ev0 = ev@;
+    let (fr, Ghost(_cf)) = s.on_frame(&f, &mut ev);
+    let ghost s1 = s;
+    proof {
+        lemma_sat_open_frame(s0, s1, f@, ev0, ev@, fr);
+    }
+    s.release(0);
+    let ghost s2 = s;
+    let mut evb: Vec<StreamEvent> = Vec::new();
+    let ghost evb0 = evb@;
+    if s.stream_backlog() {
+        let Ghost(_cd) = s.deliver_some(crate::conn::B_PUMP, &mut evb);
+    } else {
+        proof {
+            assert(ev_pushed(evb0, evb@) =~= Seq::<crate::recv_stream::SpecStreamEvent>::empty());
+            assert(crate::recv_stream::event_views(evb0) + ev_pushed(evb0, evb@) =~= crate::recv_stream::event_views(
+                evb@,
+            ));
+            crate::streams::lemma_peer_step_refl(s, ev_pushed(evb0, evb@));
+        }
+    }
+    let ghost s3 = s;
+    s.flush(0);
+    let ghost s4 = s;
+    s.reset(0, 0);
+    let ghost s5 = s;
+    s.stop_sending(0, 0);
+    let ghost s6 = s;
+    let ghost p = SatOpenParts { s0, s1, s2, s3, s4, s5, s6, ev1: ev@, evb: evb@ };
+    let ghost zp = SpecConn {
+        now: 0,
+        hs: SpecHs { hs_path: 0, ids, local_tp: tp, peer_tp: None, hs_done: HsDone::No },
+        paths: SpecPaths { paths: pa, chal_used: 0, spin: false },
+        lc: SpecLifecycle { lc, idle },
+        rec,
+        spaces: SpecSpaces {
+            recv_i,
+            recv_h,
+            recv_1,
+            sent_i,
+            sent_h,
+            sent_1,
+            probe_i: false,
+            probe_h: false,
+            probe_1: false,
+        },
+        live: SpecLive { live_i: true, live_h: false, complete: false },
+        crypto: SpecCrypto { crx_i, crx_h, crx_1, ctx_i, ctx_h },
+        streams: SpecStreams { streams: None, dead: None, events: Seq::empty() },
+        cids: SpecCids {
+            local_cids,
+            peer_cids,
+            cid_updates: Seq::empty(),
+            tokens_registered: Seq::empty(),
+        },
+        out_log: Seq::empty(),
+        polled: Seq::empty(),
+        rs: Some(rec_init(0)),
+    };
+    let ghost zq = SpecConn {
+        hs: SpecHs { peer_tp: Some(tp_peer), ..zp.hs },
+        streams: SpecStreams { streams: Some(s0), ..zp.streams },
+        ..zp
+    };
+    let ghost zx = SpecConn { lc: SpecLifecycle { lc: lx, ..zq.lc }, ..zq };
+    let ghost zo = SpecConn { live: SpecLive { live_i: false, live_h: false, complete: true }, ..zq };
+    let ghost zy = SpecConn { rs: Some(sat_v1()), ..zo };
+    let ghost zs = SpecConn {
+        paths: SpecPaths { paths, ..zy.paths },
+        streams: SpecStreams { streams: Some(s1), dead: None, events: ev@ },
+        rs: Some(sat_v2()),
+        ..zy
+    };
+    let ghost zr = SpecConn { streams: SpecStreams { streams: Some(s2), ..zs.streams }, ..zs };
+    let ghost ze = SpecConn { streams: SpecStreams { events: Seq::empty(), ..zr.streams }, ..zr };
+    let ghost zb = SpecConn {
+        streams: SpecStreams { streams: Some(s3), events: evb@, ..ze.streams },
+        rs: Some(sat_v3()),
+        ..ze
+    };
+    let ghost zw = SpecConn { streams: SpecStreams { streams: Some(s4), ..zb.streams }, ..zb };
+    let ghost zt = SpecConn { streams: SpecStreams { streams: Some(s5), ..zw.streams }, ..zw };
+    let ghost zu = SpecConn { streams: SpecStreams { streams: Some(s6), ..zt.streams }, ..zt };
+    let ghost zc = SpecConn { lc: SpecLifecycle { lc: lcl, ..zu.lc }, ..zu };
+    let ghost za = SpecConn { lc: SpecLifecycle { lc: la, ..zu.lc }, ..zu };
+    let ghost pkt = SpecPlain {
+        kind: PacketKind::OneRtt,
+        dcid: Seq::empty(),
+        scid: Seq::empty(),
+        token: Seq::empty(),
+        pn: 0,
+        frames: seq![f@],
+    };
+    let ghost w = SatOpen { zp, zq, zo, zy, zx, zs, zr, ze, zb, zw, zt, zu, zc, za, tp, tp_peer, pkt };
+    proof {
+        crx_i.lemma_wf();
+        crx_h.lemma_wf();
+        crx_1.lemma_wf();
+        crate::api::recovery::sat_RecoveryApi();
+        assert(reason@.take(0) =~= Seq::<u8>::empty());
+        assert(Seq::<crate::amp::AmpEv>::empty().push(crate::amp::AmpEv::Recv(1200)) =~= seq![
+            crate::amp::AmpEv::Recv(1200),
+        ]);
+        assert(sat_open_zp(w));
+        assert(sat_open_views(w, p));
+        assert(sat_open_streams(w, p));
+        assert(sat_open_lcs(w));
+        assert(sat_open_base(w, p));
+        lemma_sat_open(w, p);
+    }
+    Ghost(w)
 }
 
 } // verus!

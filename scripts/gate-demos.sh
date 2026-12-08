@@ -2173,6 +2173,9 @@ corepo co1; corows; printf '// fixed under cat-C9.\n' >> "$tmp/co1/crates/a/src/
 expect_fail "carryovers: a crates comment citing a closed carryover id" "crates/a/src/lib.rs:5 cites carryover cat-C9, a closed row" co co1
 corepo co1; corows; printf '/// see carryover `x-gone`\n' >> "$tmp/co1/crates/a/src/lib.rs"
 expect_fail "carryovers: a prose prefix cited after carryover" "crates/a/src/lib.rs:5 cites carryover x-gone, which docs/carryovers.tsv does not have" co co1
+# a CT driver list's `# reason` citing a closed row (docs/rca/2026-12-08-taint-reason-stale.md)
+corepo co1; corows; mkdir -p "$tmp/co1/tools/ct-driver"; printf 'exclude a::b  # the known gap, carryover cat-C9\n' > "$tmp/co1/tools/ct-driver/taint.txt"; git -C "$tmp/co1" add tools
+expect_fail "carryovers: a CT driver reason citing a closed carryover id" "tools/ct-driver/taint.txt:1 cites carryover cat-C9, a closed row" co co1
 # fix round 1 (review I3, M3): the plural cue, a list's later id, a known closed x- id with no cue, a block comment.
 corepo co1; corows; printf '// carryovers: x-gone and cat-C9-open\n' >> "$tmp/co1/crates/a/src/lib.rs"
 expect_fail "carryovers: the plural cue with a colon" "crates/a/src/lib.rs:5 cites carryover x-gone, which docs/carryovers.tsv does not have" co co1
@@ -2198,6 +2201,53 @@ corepo co1; sed -i '/^| [12] /d' "$tmp/co1/docs/roadmap.md"
 expect_fail "carryovers: a roadmap table with no rows" "the phase table has no rows" co co1
 corepo co1; rm "$tmp/co1/TRUSTED.md"
 expect_fail "carryovers: a missing TRUSTED.md" "cannot read TRUSTED.md" co co1
+# tools/comment_gate.py (COMMENT-FIX, docs/rca/2026-12-08-comment-deferral-template.md), run by carryovers.sh: the deferral
+# template with no open row, a closed row as the reason, a stale exception reason, a front shift, "not proved" with no
+# TRUSTED.md, and "accepted" about a file TRUSTED.md calls open work. Each is appended to the fixture; the unchanged
+# fixture passes first.
+cglib=crates/a/src/lib.rs
+cgnew() {  # cgnew <dir> <path> <text>: a new tracked file
+    mkdir -p "$(dirname "$tmp/$1/$2")"; printf '%s\n' "$3" > "$tmp/$1/$2"; git -C "$tmp/$1" add "$2"
+}
+corepo co1; corows; printf '// ponytail: a limit; carryover cat-C9-open owns the fix\n' >> "$tmp/co1/$cglib"
+expect_pass "comment gate: a deferral comment citing an open row" co co1
+for ph in 'ponytail: a limit' 'shortcut: a limit' 'raise if reordering is deep' 'if profiling shows it' 'accepted until retired' 'a sanity check accepted'; do
+    corepo co1; corows; printf '// %s\n' "$ph" >> "$tmp/co1/$cglib"
+    expect_fail "comment gate: '$ph' with no row" "with no open \`carryover <id>\` in the comment" co co1
+done
+corepo co1; corows; cgnew co1 tools/x.py '# shortcut: a limit; carryover cat-C9 (closed)'
+expect_fail "comment gate: a closed row as the reason" "it cites only the closed row(s) cat-C9" co co1
+corepo co1; corows; cgnew co1 tools/x.py 'def f():
+    """A sanity check accepted until this script is retired."""'
+expect_fail "comment gate: a docstring in tools" "tools/x.py:2: \`sanity check accepted\` with no open" co co1
+corepo co1; corows; printf '//= type=exception\n//= reason=Phase 6 closes it.\n' >> "$tmp/co1/$cglib"
+expect_fail "comment gate: an exception reason naming a phase with no row" "names Phase/TRUSTED/until/kernel but cites no open" co co1
+corepo co1; corows; printf '//= type=exception\n//= reason=Phase 6 closes it (carryover cat-C9-open).\n' >> "$tmp/co1/$cglib"
+expect_pass "comment gate: an exception reason citing an open row" co co1
+corepo co1; corows; printf '//= type=exception\n//= reason=The kernel does it, TRUSTED.md "no such row".\n' >> "$tmp/co1/$cglib"
+expect_fail "comment gate: an exception reason citing TRUSTED.md text that is absent" "names Phase/TRUSTED/until/kernel but cites no open" co co1
+corepo co1; corows; printf '//= type=exception\n//= reason=The kernel does it, TRUSTED.md "Trusted items".\n' >> "$tmp/co1/$cglib"
+expect_pass "comment gate: an exception reason citing TRUSTED.md text that exists" co co1
+corepo co1; corows; cgnew co1 crates/quic/src/q.rs '    let x = self.q.remove(0);'
+expect_fail "comment gate: a front shift in quic" "crates/quic/src/q.rs:1: \`remove(0)\` on exec code" co co1
+corepo co1; corows; cgnew co1 crates/quic/src/q.rs '    let x = self.q.remove(0);'; mkdir -p "$tmp/co1/tools"; printf 'shift\tcrates/quic/src/q.rs\tself.q.remove(0)\tcat-C9-open\n' > "$tmp/co1/tools/comment-allow.txt"; git -C "$tmp/co1" add tools
+expect_pass "comment gate: a front shift allowlisted against an open row" co co1
+printf 'shift\tcrates/quic/src/q.rs\tself.q.remove(0)\tcat-C9\n' > "$tmp/co1/tools/comment-allow.txt"
+expect_fail "comment gate: an allowlist line naming a closed row" "cat-C9 is not an open carryover row" co co1
+printf 'shift\tcrates/quic/src/q.rs\tself.q.pop()\tcat-C9-open\n' > "$tmp/co1/tools/comment-allow.txt"
+expect_fail "comment gate: an allowlist line matching nothing" "stale entry" co co1
+corepo co1; corows; cgnew co1 crates/quic/src/q.rs '    let (a, b) = self.q.split_off(3);
+    self.q.drain(..k);
+    self.q.insert(0, x);'
+expect_fail "comment gate: split_off, a bounded drain and insert(0) in quic" "crates/quic/src/q.rs:3: \`insert(0,\` on exec code" co co1
+corepo co1; corows; cgnew co1 crates/quic/src/q.rs '    assert(s.remove(0) =~= t);'
+expect_pass "comment gate: remove(0) in an assert is spec code" co co1
+corepo co1; corows; printf '/// equal to the zeros (not proved; checked by a test)\n' >> "$tmp/co1/$cglib"
+expect_fail "comment gate: not proved, checked by test, with no TRUSTED.md" "\`not proved\` with neither TRUSTED.md nor an open" co co1
+corepo co1; corows; printf '/// equal to the zeros (not proved; TRUSTED.md, the zeros row)\n' >> "$tmp/co1/$cglib"
+expect_pass "comment gate: not proved paired with TRUSTED.md" co co1
+corepo co1; corows; printf '| the foo-gate | tools/foo_gate.py | Open work, not accepted | 2 (the open phase) |\n' >> "$tmp/co1/TRUSTED.md"; cgnew co1 tools/foo_gate.py '# This check is accepted as it is (carryover cat-C9-open).'
+expect_fail "comment gate: a tool header saying accepted about open work" "says \`accepted\` about foo-gate, which TRUSTED.md lists as Open work" co co1
 corepo co1; rm -rf "$tmp/co1/.git"
 expect_fail "carryovers: not a git checkout" "is not a git checkout" co co1
 corepo co1; git -C "$tmp/co1" branch -qm main trunk
@@ -2311,7 +2361,7 @@ expect_fail "verus features: a table line for a non-crate" "bad line" "$tmp/vf/s
 
 # quic's generated conn view (tools/sc_conn_view.py): an opaque accessor's unfold and bridge reveal it; any other
 # verifier attribute on a vocabulary accessor is refused (docs/rca/2026-12-07-conn-view-opaque.md).
-cvfresh() { rm -rf "${tmp:?}/cv"; mkdir -p "$tmp/cv"; cp -r "$root/crates/quic/src/conn" "$root/crates/quic/src/api_spec" "$tmp/cv/"; }
+cvfresh() { rm -rf "${tmp:?}/cv"; mkdir -p "$tmp/cv"; cp -r "$root/crates/quic/src/conn" "$root/crates/quic/src/api_spec" "$root/crates/quic/src/api" "$tmp/cv/"; }
 cv() { python3 -I "$root/tools/sc_conn_view.py" "$tmp/cv/conn" "$tmp/cv/api_spec"; }
 cvfresh
 expect_pass "conn view: the tree's vocabulary" cv
@@ -2319,10 +2369,42 @@ grep -A12 'fn lemma_unfold_v_read_same' "$tmp/cv/api_spec/conn_vocab/unfold.rs" 
     || die "conn view: the opaque v_read_same's unfold does not reveal it"
 cvfresh; sed -i 's/^    #\[verifier::opaque\]$/    #[verifier::opaque]\n    #[verifier::rlimit(8)]/' "$tmp/cv/conn/mod.rs"
 expect_fail "conn view: an unmodelled verifier attribute on an accessor" "which the generated lemmas do not model" cv
+# SAT-OPEN: every ConnApi relation has a sat witness from a Closing view and, unless its requires excludes Open, from an
+# Open one (docs/rca/2026-12-07-sat-open-vacuous.md).
+cvfresh; sed -i '/conn_step_stream_release(w.zs, w.zr, 0)/d' "$tmp/cv/api/conn.rs"
+expect_fail "conn view: a ConnApi relation with no Open-state sat witness" "conn_step_stream_release has no Open-state witness" cv
+cvfresh; sed -i '/&&& conn_step_stream_release(z, z, 0)/d' "$tmp/cv/api/conn.rs"
+expect_fail "conn view: a ConnApi relation with no Closing sat witness" "conn_step_stream_release has no witness in conn_sat" cv
+cvfresh; sed -i 's/!(old(self).view().v_phase_spec() is Open),/true,/' "$tmp/cv/api/conn.rs"
+expect_fail "conn view: an op whose requires allows Open needs an Open witness" "conn_step_crypto_drop has no Open-state witness" cv
+
+# The generated step relations (tools/sc_rel.py --check; docs/rca/2026-12-07-sc-rel-stale.md): the tree's four files are what the
+# generator writes, and a hand edit of one, or of a source ensures relation it reads, fails.
+srfresh() {
+    rm -rf "${tmp:?}/sr"; mkdir -p "$tmp/sr/tools" "$tmp/sr/crates"
+    cp -r "$root/tools/sc_rel" "$root/tools/sc_rel.py" "$root/tools/sc_vrename.py" "$tmp/sr/tools/"
+    for c in h3 quic quictls; do mkdir -p "$tmp/sr/crates/$c"; cp -r "$root/crates/$c/src" "$tmp/sr/crates/$c/"; done
+}
+sr() { python3 -I "$tmp/sr/tools/sc_rel.py" --check; }
+srfresh
+expect_pass "sc_rel: the tree's generated relations" sr
+echo '    &&& true' >> "$tmp/sr/crates/quictls/src/api_spec/qs_ensures.rs"
+expect_fail "sc_rel: a hand-edited generated file" "differs from" sr
+srfresh; sed -i 's/app_grew(app0, app1)/app_grew(app1, app0)/' "$tmp/sr/crates/quictls/src/server/mod.rs"
+expect_fail "sc_rel: a source ensures relation changed" "differs from" sr
+# ... and every output-returning H3Api fn states its write-length bound in its ensures (docs/rca/2026-12-07-h3-write-len-comment.md)
+srfresh; sed -i '/h3_writes_le(outs_view(r.1@), h3_body_write_max/d' "$tmp/sr/crates/h3/src/api.rs"
+expect_fail "sc_rel: an output-returning H3Api fn without a write-length ensures" "H3Api::send_body returns CapVec<Output> but its ensures state no" sr
+srfresh; sed -i 's|^\( *\)h3_writes_le(outs_view(r@), h3_answer_write_max()),|\1// h3_writes_le(outs_view(r@), h3_answer_write_max()),|' "$tmp/sr/crates/h3/src/api.rs"
+expect_fail "sc_rel: a write-length bound only in a comment" "H3Api::on_stream_data returns CapVec<Output> but its ensures state no" sr
 
 # The secret-reach check (ct-front taint=..., crates/ctmir/src/taint_vd.rs) over a canned dump of tools/ct-fixtures/taint: the
-# passing input, then one change each: a reached fn not excluded, a root's public parameter reached, a stale exclusion and
-# public entry, an exclusion naming a root, a source that names no node, a call through a fn pointer, a write into a static, an entry without a reason.
+# passing input, then one change each: a reached fn not excluded that indexes by a secret, a root's public parameter
+# reached, a stale exclusion and public entry, an exclusion naming a root, a source that names no node, a call through a
+# fn pointer, a write into a static, an entry without a reason; a needless exclusion (its fn's flows are clean), a branch
+# on a root's result with no `verdict` entry, a `verdict` naming a root whose result is no bool and one naming no root, an
+# excluded callee whose result a branch then reads (an excluded call's result is tainted), a branch on the variant of an
+# excluded callee's enum result (a variant is no public shape), a division and a shift of a secret. Then the ratchet (scripts/taint-ratchet.sh): an exclude or public count above its pin, and one below it.
 ctf_dir=${CT_TARGET_DIR:-$root/target/ct}/front
 env -u RUSTFLAGS -u CARGO_TARGET_DIR cargo build --release --locked -q --manifest-path "$root/tools/ct-front/Cargo.toml" \
     --target-dir "$ctf_dir" || die "ct-front build failed"
@@ -2347,13 +2429,45 @@ fresh taint; echo 'public ct_taint::unreached y  # demo' >> "$tmp/taint/taint.tx
 expect_fail "taint: a public entry that names no node" "fail stale-public ct_taint::unreached" tf
 fresh taint; echo 'source ct_taint::load nosuch  # demo' >> "$tmp/taint/taint.txt"
 expect_fail "taint: a source that names no node" "fail source-not-found ct_taint::load" tf
-fresh taint; printf 'source ct_taint::via_ptr x  # demo\nexclude ct_taint::via_ptr  # demo\n' >> "$tmp/taint/taint.txt"
+fresh taint; echo 'source ct_taint::via_ptr x  # demo' >> "$tmp/taint/taint.txt"
 expect_fail "taint: a secret passed to a call through a fn pointer" "fail site-unresolved-call bb0 ct_taint ct_taint::via_ptr" tf
-fresh taint; printf 'source ct_taint::leak_static x  # demo\nexclude ct_taint::leak_static  # demo\n' >> "$tmp/taint/taint.txt"
+fresh taint; echo 'source ct_taint::leak_static x  # demo' >> "$tmp/taint/taint.txt"
 expect_fail "taint: a secret written into a static" "fail site-static-arg bb0 ct_taint ct_taint::leak_static" tf
 fresh taint; sed -i 's/^\(exclude ct_taint::decode\) .*/\1/' "$tmp/taint/taint.txt"
 expect_fail "taint: an entry without a reason" "an entry without a # reason" tf
 fresh taint; echo 'secret ct_taint::load f  # demo' >> "$tmp/taint/taint.txt"
 expect_fail "taint: an unknown kind" "unknown kind" tf
+fresh taint; echo 'exclude ct_taint::gate  # demo' >> "$tmp/taint/taint.txt"
+expect_fail "taint: an exclusion whose fn's flows are clean" "fail needless-exclude ct_taint::gate" tf
+fresh taint; sed -i '/^verdict /d' "$tmp/taint/taint.txt"
+expect_fail "taint: a branch on a root's result with no verdict entry" "fail unlisted ct_taint ct_taint::gate" tf
+fresh taint; echo 'verdict ct_taint::check  # demo' >> "$tmp/taint/taint.txt"
+expect_fail "taint: a verdict naming a root whose result is no bool" "fail stale-verdict ct_taint::check" tf
+fresh taint; echo 'verdict ct_taint::is_empty  # demo' >> "$tmp/taint/taint.txt"
+expect_fail "taint: a verdict naming no root" "fail stale-verdict ct_taint::is_empty" tf
+fresh taint; echo 'exclude ct_taint::is_empty  # demo' >> "$tmp/taint/taint.txt"
+expect_fail "taint: a branch on an excluded callee's result" "fail unlisted ct_taint ct_taint::gate" tf
+fresh taint; printf 'source ct_taint::on_pick f  # demo\nexclude ct_taint::pick  # demo\n' >> "$tmp/taint/taint.txt"
+expect_fail "taint: a branch on the variant an excluded callee computes" "fail unlisted ct_taint ct_taint::on_pick" tf
+fresh taint; echo 'source ct_taint::div_by x  # demo' >> "$tmp/taint/taint.txt"
+expect_fail "taint: a division of a secret" "fail unlisted ct_taint ct_taint::div_by" tf
+fresh taint; echo 'source ct_taint::shift_by x  # demo' >> "$tmp/taint/taint.txt"
+expect_fail "taint: a shift by a secret amount" "fail unlisted ct_taint ct_taint::shift_by" tf
+# ct-lib.sh's glue_covered: a manifest-parsers.txt root in a crate no glue run checks fails (the verdict rule's premise)
+gcv() { sh -c 'set -eu; fail() { echo "ct-check: $*" >&2; exit 1; }; . "$1"; shift; glue_covered "$@"' sh "$root/scripts/ct-lib.sh" "$@"; }
+expect_pass "glue_covered" gcv "$root/tools/ct-driver/manifest-parsers.txt" tls quictls quic shell
+cp "$root/tools/ct-driver/manifest-parsers.txt" "$tmp/mp.txt"; echo 'root h3::demo::f' >> "$tmp/mp.txt"
+expect_fail "glue_covered: a root no glue run checks" "roots no glue run checks: h3::demo::f" gcv "$tmp/mp.txt" tls quictls quic shell
+# taint-ratchet.sh over a copy of the tree's taint file and pins
+tr_fresh() { rm -rf "$tmp/ratchet"; mkdir -p "$tmp/ratchet/tools/ct-driver"; cp "$root/tools/ct-driver/taint.txt" "$root/tools/ct-driver/taint-ratchet.txt" "$tmp/ratchet/tools/ct-driver/"; }
+trr() { "$root/scripts/taint-ratchet.sh" "$tmp/ratchet"; }
+tr_fresh
+expect_pass "taint-ratchet" trr
+echo 'exclude demo::new_claim  # demo' >> "$tmp/ratchet/tools/ct-driver/taint.txt"
+expect_fail "taint-ratchet: an exclude line added" "above the pin" trr
+tr_fresh; echo 'public demo::f x  # demo' >> "$tmp/ratchet/tools/ct-driver/taint.txt"
+expect_fail "taint-ratchet: a public line added" "above the pin" trr
+tr_fresh; sed -i '0,/^exclude /{/^exclude /d}' "$tmp/ratchet/tools/ct-driver/taint.txt"
+expect_fail "taint-ratchet: an exclude line dropped, its pin not lowered" "lower the pin to" trr
 
 echo "gate-demos: $n demos, all fail as expected"

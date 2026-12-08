@@ -592,6 +592,17 @@ pub(super) proof fn lemma_bridge_dead_measure()
     }
 }
 
+/// `v_dead_view` is `dead_view` on the view.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_bridge_dead_view()
+    ensures
+        forall|cn: Connection| #![trigger cn.view_spec().v_dead_view()] #![trigger cn.dead_view()] cn.view_spec().v_dead_view() == cn.dead_view(),
+{
+    assert forall|cn: Connection| #![trigger cn.view_spec().v_dead_view()] #![trigger cn.dead_view()] cn.view_spec().v_dead_view() == cn.dead_view() by {
+        lemma_unfold_v_dead_view(cn.view_spec());
+    }
+}
+
 /// `v_drained_kept` is `drained_kept` on the view.
 #[verifier::spinoff_prover]
 pub(super) proof fn lemma_bridge_drained_kept()
@@ -955,6 +966,17 @@ pub(super) proof fn lemma_bridge_stream_backlog()
     }
 }
 
+/// `v_streams_view` is `streams_view` on the view.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_bridge_streams_view()
+    ensures
+        forall|cn: Connection| #![trigger cn.view_spec().v_streams_view()] #![trigger cn.streams_view()] cn.view_spec().v_streams_view() == cn.streams_view(),
+{
+    assert forall|cn: Connection| #![trigger cn.view_spec().v_streams_view()] #![trigger cn.streams_view()] cn.view_spec().v_streams_view() == cn.streams_view() by {
+        lemma_unfold_v_streams_view(cn.view_spec());
+    }
+}
+
 /// `v_td_pending` is `td_pending` on the view.
 #[verifier::spinoff_prover]
 pub(super) proof fn lemma_bridge_td_pending()
@@ -1045,6 +1067,9 @@ pub(super) proof fn lemma_step_accept(first: &PlainPacket, datagram_len: usize, 
     lemma_bridge_peer_tp_known_spec();
     lemma_bridge_crypto_base_spec();
     lemma_bridge_crypto_backlog();
+    lemma_bridge_streams_view();
+    lemma_bridge_dead_view();
+    lemma_bridge_events_spec();
 }
 
 /// `backlog_step_ensures`'s ensures over the views is `conn_step_backlog_step`.
@@ -1200,6 +1225,8 @@ pub(super) proof fn lemma_step_on_datagram(old: Connection, new: Connection, pat
     requires
         Connection::on_datagram_ensures(old, new, path, datagram_len, packets, error, now, rand, r),
         frame_on_datagram(old.view_spec(), new.view_spec()),
+        conn_peer_step(old.view_spec(), new.view_spec()),
+        conn_limits_kept(old.view_spec(), new.view_spec()),
         conn_rec_kept(old.view_spec(), new.view_spec()),
     ensures
         conn_step_on_datagram(old.view_spec(), new.view_spec(), path, datagram_len, crate::protect::plains_view(packets@), crate::protect::error_view(error), now, rand@),
@@ -1287,6 +1314,7 @@ pub(super) proof fn lemma_step_on_timeout(old: Connection, new: Connection, now:
     requires
         Connection::on_timeout_ensures(old, new, now, rand),
         frame_on_timeout(old.view_spec(), new.view_spec()),
+        conn_peer_step(old.view_spec(), new.view_spec()),
         conn_rec_kept(old.view_spec(), new.view_spec()),
     ensures
         conn_step_on_timeout(old.view_spec(), new.view_spec(), now, rand@),
@@ -1356,6 +1384,7 @@ pub(super) proof fn lemma_step_poll_transmit(old: Connection, new: Connection, n
     requires
         Connection::poll_transmit_ensures(old, new, now, r),
         frame_poll_transmit(old.view_spec(), new.view_spec()),
+        conn_peer_step(old.view_spec(), new.view_spec()),
     ensures
         conn_step_poll_transmit(old.view_spec(), new.view_spec(), now, match r { Some(d) => Some(d@), None => None }),
 {

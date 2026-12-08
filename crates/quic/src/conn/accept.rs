@@ -55,6 +55,8 @@ impl Connection {
             r matches Some(c) ==> !c.peer_tp_known_spec(),
             r matches Some(c) ==> c.crypto_base_spec(PacketKind::Initial) == 0 && c.crypto_base_spec(PacketKind::Handshake) == 0,
             r matches Some(c) ==> c.crypto_backlog() == 0,
+            // H34F-R8: no streams yet, none closed, no stream event.
+            r matches Some(c) ==> c.streams_view() is None && c.dead_view() is None && c.events_spec().len() == 0,
             r matches Some(c) ==> c.rs is None,
             r matches Some(c) ==> forall|k: PacketKind| (#[trigger] c.sent(k)).next_pn_spec() == 0,
     {

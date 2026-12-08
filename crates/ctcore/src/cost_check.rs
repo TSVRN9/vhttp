@@ -1854,7 +1854,7 @@ fn pull_mono2(rels: &Vec<Rel>, facts: &Vec<Fact>, m: &Mono) -> (r: Option<(Mono,
     }
 }
 
-// ponytail: degree at most 2; higher degree needs a multiset-product lemma.
+// Degree at most 2; a higher degree is rejected, since it needs a multiset-product lemma.
 fn pull_mono(rels: &Vec<Rel>, facts: &Vec<Fact>, m: &Mono) -> (r: Option<(Mono, Option<Mono>)>)
     ensures r matches Some((up, cr)) ==> mono_up(rels@, facts@, *m, up, cr),
 {

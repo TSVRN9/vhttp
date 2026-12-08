@@ -74,6 +74,16 @@ pub proof fn lemma_rec_kept_refl(z: SpecConn)
     reveal(conn_rec_kept);
 }
 
+/// Views with the same recovery are `conn_rec_kept` (every op of the satisfiability trace but the send and the pump).
+pub proof fn lemma_rec_kept_same(a: SpecConn, b: SpecConn)
+    requires
+        a.rs == b.rs,
+    ensures
+        conn_rec_kept(a, b),
+{
+    reveal(conn_rec_kept);
+}
+
 impl Connection {
     /// What an op that does not send leaves of the budgeted chain's recovery (QC6CUT2-R3): its presence, and its
     /// weight no higher. `conn_rec_kept` over the views.

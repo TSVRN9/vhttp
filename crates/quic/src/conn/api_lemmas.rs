@@ -68,4 +68,27 @@ pub proof fn lemma_conn_inv(c: Connection)
     c.lemma_conn_peer_inv();
 }
 
+/// The connection's view (`view_spec`, which only conn sees), for callers outside conn.
+pub closed spec fn view_of(c: Connection) -> SpecConn {
+    c.view_spec()
+}
+
+/// The reads of quictls's refusal predicates (`tp_allowed_err`, `complete_allowed_err`, `tls_unconsumed`), over the
+/// view as over the connection: the view copies there are proved equal to the originals through this.
+#[verifier::spinoff_prover]
+pub proof fn lemma_view_refusal_reads(c: Connection)
+    ensures
+        view_of(c).v_client_scid_spec() == c.client_scid_spec(),
+        view_of(c).v_peer_tp_known_spec() == c.peer_tp_known_spec(),
+        view_of(c).v_streams_known_spec() == c.streams_known_spec(),
+        forall|k: PacketKind| #[trigger] view_of(c).v_live(k) == c.live(k),
+        forall|k: PacketKind, p: nat| #[trigger] view_of(c).v_crypto_received(k, p) == c.crypto_received(k, p),
+{
+    lemma_bridge_client_scid_spec();
+    lemma_bridge_peer_tp_known_spec();
+    lemma_bridge_streams_known_spec();
+    lemma_bridge_live();
+    lemma_bridge_crypto_received();
+}
+
 } // verus!

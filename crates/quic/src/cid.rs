@@ -48,7 +48,7 @@ pub const LOCAL_CID_LEN: usize = 8;
 /// At most this many of our CIDs are active at once, whatever the peer's limit.
 pub const ISSUE_CAP_ACTIVE: u64 = 4;
 
-// ponytail: lifetime cap (§5.1.1 MAY); raise if long-lived peers rotate CIDs often.
+// Lifetime cap on CIDs issued (§5.1.1 MAY).
 pub const ISSUE_CAP_LIFETIME: usize = 16;
 
 /// The highest local `active_connection_id_limit` that `local_tp_ok` allows.

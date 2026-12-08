@@ -180,16 +180,19 @@ pub(crate) proof fn lemma_os2ip_tail(s: Seq<u8>, k: nat)
 /// dst[at..at + src.len()] := src, the rest unchanged: the in-place write into crypto's buffers, each made by
 /// `vec![0u8; n]` at its final length (ruling 12), at a public offset.
 #[ct::secret(dst, src)] #[ct::public(at)]
-pub fn copy_at(dst: &mut Vec<u8>, at: usize, src: &[u8])
+pub fn copy_at(dst: &mut Vec<u8>, at: usize, src: &[u8]) -> (w: Ghost<nat>)
     requires
         at + src@.len() <= old(dst)@.len() <= usize::MAX,
     ensures
         final(dst)@ == old(dst)@.take(at as int) + src@ + old(dst)@.skip(at + src@.len()),
+        w@ == src@.len(),
 {
+    let ghost mut work: nat = 0;
     let mut j: usize = 0;
     while j < src.len()
         invariant
             j <= src@.len(),
+            work == j,
             at + src@.len() <= old(dst)@.len() <= usize::MAX,
             dst@.len() == old(dst)@.len(),
             forall|x: int| 0 <= x < j ==> #[trigger] dst@[at + x] == src@[x],
@@ -198,6 +201,7 @@ pub fn copy_at(dst: &mut Vec<u8>, at: usize, src: &[u8])
     {
         dst.set(at + j, src[j]);
         j += 1;
+        proof { work = work + 1; }
     }
     let ghost want = old(dst)@.take(at as int) + src@ + old(dst)@.skip(at + src@.len());
     assert forall|x: int| 0 <= x < dst@.len() implies #[trigger] dst@[x] == want[x] by {
@@ -206,6 +210,7 @@ pub fn copy_at(dst: &mut Vec<u8>, at: usize, src: &[u8])
         }
     }
     assert(dst@ =~= want);
+    Ghost(work)
 }
 
 /// A left-to-right fill: when dst's first pos octets are pre, copying t's first k octets in at pos makes its first

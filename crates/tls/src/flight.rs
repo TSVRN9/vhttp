@@ -94,7 +94,7 @@ pub open spec fn spec_flight(
     let d = rand.subrange(32, 64);
     let peer = ch.key_shares.unwrap()[share as int].key_exchange;
     match spec_p256_public_key(d) {
-        // ponytail: an out-of-range scalar has probability ≈ 2^-32; internal_error, not a resample
+        // An out-of-range scalar has probability about 2^-32; the answer is internal_error, not a resample (carryover sc-cf-rng-prob).
         None => Err(ALERT_INTERNAL_ERROR),
         Some(pk) => match spec_p256_ecdh(d, peer) {
             None => Err(ALERT_ILLEGAL_PARAMETER),
@@ -344,6 +344,20 @@ pub(crate) proof fn lemma_sig_len(key: SpecSigningKey, th: Seq<u8>, salt: Seq<u8
     ensures
         sig.len() <= 0xffff,
 {
+}
+
+// The signature's length bound and the two schemes build_flight signs with are not reserved (split out for the rlimit).
+proof fn lemma_sig_facts(key: SpecSigningKey, th: Seq<u8>, salt: Seq<u8>, sig: Seq<u8>)
+    requires
+        spec_cv_signature(key, th, salt) == Some(sig),
+    ensures
+        sig.len() <= 0xffff,
+        !spec_reserved_scheme(ECDSA_SECP256R1_SHA256),
+        !spec_reserved_scheme(RSA_PSS_RSAE_SHA256),
+{
+    lemma_sig_len(key, th, salt, sig);
+    assert(!spec_reserved_scheme(ECDSA_SECP256R1_SHA256)) by (compute);
+    assert(!spec_reserved_scheme(RSA_PSS_RSAE_SHA256)) by (compute);
 }
 
 proof fn lemma_cv_len(scheme: u16, sig: Seq<u8>)
@@ -750,7 +764,7 @@ fn flight_kx(
     let d = take32(rand, 32);
     let salt = take32(rand, 64);
 
-    let pk = match p256_public_key(d.as_slice()) {
+    let pk = match p256_public_key(d.as_slice()).0 {
         Some(pk) => pk,
         None => return Err(ALERT_INTERNAL_ERROR),
     };
@@ -928,7 +942,7 @@ pub fn build_flight(
             Ok(f) => (r matches Ok((evs, vd)) ==> evs.deep_view() == f.events && vd@ == f.client_vd)
                 && (r matches Err(e) ==> e == ALERT_INTERNAL_ERROR),
         },
-        // sign_cv is exact for both kinds; this iff stays ECDSA-only. ponytail: dropping the guard exceeds --rlimit 4 on build_flight; do it when a caller needs it.
+        // sign_cv is exact for both kinds; this iff is ECDSA-only because dropping the guard exceeds --rlimit 4 on build_flight (carryover sc-cf-flight-rsa-iff).
         cfg@[chain as int].key is EcdsaP256 ==> (r is Ok <==> spec_flight(
             cfg@,
             local_tp@,
@@ -995,12 +1009,7 @@ pub fn build_flight(
         },
     };
     proof {
-        lemma_sig_len(c.key@, th2@, salt@, sig@);
-        if c.key@ is EcdsaP256 {
-            assert(!spec_reserved_scheme(ECDSA_SECP256R1_SHA256)) by (compute);
-        } else {
-            assert(!spec_reserved_scheme(RSA_PSS_RSAE_SHA256)) by (compute);
-        }
+        lemma_sig_facts(c.key@, th2@, salt@, sig@);
     }
     let (data, cfin, c_ap, s_ap, Ghost(sfin), Ghost(master)) = flight_tail(t, &ee, &cert, scheme, &sig, &hs);
     proof {

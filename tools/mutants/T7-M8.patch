@@ -1,5 +1,5 @@
 diff --git a/crates/quic/src/crypto_stream.rs b/crates/quic/src/crypto_stream.rs
-index a1b7eb5d..9fc88e28 100644
+index fc2e0500..e40368bb 100644
 --- a/crates/quic/src/crypto_stream.rs
 +++ b/crates/quic/src/crypto_stream.rs
 @@ -68,7 +68,13 @@ pub open spec fn ooo_held(s: CryptoStream, off: u64, d: Seq<u8>) -> nat {
@@ -33,7 +33,7 @@ index a1b7eb5d..9fc88e28 100644
              ins: Ghost(Seq::empty()),
              hist: Ghost(Seq::empty()),
          };
-@@ -600,7 +608,7 @@ impl CryptoStream {
+@@ -602,7 +610,7 @@ impl CryptoStream {
          } else {
              0
          };
@@ -42,7 +42,7 @@ index a1b7eb5d..9fc88e28 100644
              //= https://www.rfc-editor.org/rfc/rfc9000#section-7.5
              //# If an endpoint does not expand its buffer, it MUST close
              //# the connection with a CRYPTO_BUFFER_EXCEEDED error code.
-@@ -610,6 +618,9 @@ impl CryptoStream {
+@@ -612,6 +620,9 @@ impl CryptoStream {
          proof {
              work = work + ci;
          }

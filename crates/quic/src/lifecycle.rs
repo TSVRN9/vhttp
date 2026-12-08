@@ -438,7 +438,7 @@ impl Lifecycle {
             amp_ok(final(self).budget_trace()),
     {
         if let Phase::Open = self.phase {
-            // ponytail: 64-byte reason cap.
+            // Reason phrases are cut to 64 bytes.
             let k = if reason.len() > 64 {
                 64
             } else {
@@ -490,7 +490,7 @@ impl Lifecycle {
         self.phase = Phase::Closed;
     }
 
-    // ponytail: byte cap only, one reply per datagram; a doubling reply threshold if closing floods matter.
+    // Byte cap only, one reply per datagram (no doubling reply threshold).
     /// A datagram of `n` bytes arrived while closing: it counts toward the budget and a
     /// close is owed in reply.
     pub fn on_recv_closing(&mut self, n: u64)

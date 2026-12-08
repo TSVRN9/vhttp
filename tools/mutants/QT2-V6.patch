@@ -1,8 +1,8 @@
 diff --git a/crates/quictls/src/server/mod.rs b/crates/quictls/src/server/mod.rs
-index c3c0b0ad..71f7c299 100644
+index 883b9d55..deb6f411 100644
 --- a/crates/quictls/src/server/mod.rs
 +++ b/crates/quictls/src/server/mod.rs
-@@ -536,13 +536,7 @@ proof fn lemma_complete_allowed_err_rejects(c: Connection)
+@@ -537,13 +537,7 @@ proof fn lemma_complete_allowed_err_rejects(c: Connection)
  /// client Source Connection ID), or with INTERNAL_ERROR for a `Complete` no `PeerParams` precedes while `s` lacks
  /// the parameters (`complete_allowed_err`).
  spec fn apply_allowed_err(s: QuicServer, ev: Seq<SpecTlsEvent>, code: u64) -> bool {

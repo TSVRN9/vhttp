@@ -227,6 +227,21 @@ def check(root):
                         if t not in status_of and m.group(2) in PROSE and not CUE.search(com[:m.start()]):
                             continue
                         check_cited(f, i, t, status_of)
+        # the reasons of the CT driver's pinned lists (taint.txt's `# reason`s and the manifests' comments): a reason
+        # citing a closed row says a gap is open that is not (docs/rca/2026-12-08-taint-reason-stale.md)
+        for f in sorted(tracked):
+            if not (f.startswith('tools/ct-driver/') and f.endswith('.txt')):
+                continue
+            for i, l in enumerate(read(root, f).splitlines(), 1):
+                h = l.find('#')
+                if h < 0:
+                    continue
+                com = l[h:]
+                for m in cite.finditer(com):
+                    t = m.group(1)
+                    if t not in status_of and m.group(2) in PROSE and not CUE.search(com[:m.start()]):
+                        continue
+                    check_cited(f, i, t, status_of)
     print('carryovers: %d rows (%d open), roadmap %d phases, ok' % (len(ids), n_open, len(phases)))
 
 

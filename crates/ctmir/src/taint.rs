@@ -11,20 +11,26 @@
 //! source  <fn path> <local>   # why   the local (a parameter or a let, by its debug name) holds a secret
 //! public  <fn path> <local>   # why   the local is declared public: no flow enters it
 //! exclude <fn path>           # why   the fn may run on secrets without being a ct-check root
+//! verdict <fn path>           # why   the root's return value (a bool, alone or beside ghost values) is public
 //! ```
 //!
 //! **The reach** (`closed`), over one dump, per (fn instance, MIR local) node, flow- and
 //! field-insensitive. A node is tainted (`in_t`) when:
 //! - it is a declared source;
 //! - in an analysed fn (one with a body whose path is not a manifest root), an `Assign`'s
-//!   place local, when a local its rvalue reads or its place indexes by is tainted; and,
+//!   place local, when a local its rvalue carries (`rv_flows`: what it reads, except that a
+//!   `Len` or `PtrMetadata` carries only its place's index locals: a buffer's length is public,
+//!   spec D7; an enum's variant is not, since a computed variant can hold a secret bit) or
+//!   its place indexes by is tainted; and,
 //!   when the place local's type is not `ty_free` (it can carry a `&mut`, a raw pointer, a `Box`
 //!   or an `UnsafeCell`, so a write through it may land in what it points to), each local the
 //!   rvalue reads, when the place local is tainted (the alias rule);
 //! - every local of an analysed fn holding an opaque statement (an intrinsic, or a construct the
 //!   MIR mirror does not know), once any of its locals is;
-//! - at a call in an analysed fn: the destination local, when an argument carries taint into
-//!   the callee or the callee may originate taint (`orig`); each argument local whose type is
+//! - at a call in an analysed fn: the destination local (`ret_in`), when an argument carries taint
+//!   into the callee or the callee may originate taint (`orig`), unless the callee is a `verdict`
+//!   root, or is followed (`follows`: analysed and not excluded) and its return local is
+//!   untainted; each argument local whose type is
 //!   not `ty_free`, likewise, or when the destination is tainted and not `ty_free`; and the
 //!   callee's parameter `k + 1`, when argument `k` is tainted (the callee is then `hit`);
 //! - at a `Drop` of a tainted place in an analysed fn: its drop glue's parameter (`hit`).
@@ -35,7 +41,12 @@
 //!
 //! **The verdict** (`verdict`): every reached fn (a tainted node or `hit`) is a manifest root
 //! whose tainted parameters its `ct::secret` labels (or `label` line) declare secret, resolved
-//! in some dump of the run (`roots_ok`), or an `exclude` entry; no reached analysed fn holds a
+//! in some dump of the run (`roots_ok`), or an `exclude` entry, or a fn with a body whose flows
+//! the check followed and found clean (`flow_ok`: no opaque statement, and no tainted value
+//! decides a branch or an assert, indexes a place, is a division's operand, a shift amount or
+//! a pointer offset, or is cast to a pointer, a float or by transmute; so no secret decides its
+//! control flow or its addresses, and it has no implicit flow, which is why its callers may take
+//! its return local's taint as the call's, `ret_in`); no reached analysed fn holds a
 //! terminator the mirror does not know; no tainted call or drop has an unresolved target; no
 //! tainted pointer comes from a constant or a thread-local (a static the reach cannot follow);
 //! and every `source` entry names a node in some dump (`sources_found`).
@@ -52,7 +63,7 @@ use crate::pipeline::{declared, ghost_params};
 #[allow(unused_imports)]
 use crate::policy::*;
 #[cfg(verus_keep_ghost)]
-use crate::rel::{fn_path, root_of, views};
+use crate::rel::{fn_path, ghost_adt, root_of, views};
 #[cfg(verus_keep_ghost)]
 use crate::schema::decode_crate;
 #[cfg(verus_keep_ghost)]
@@ -68,6 +79,7 @@ pub struct TPol {
     pub sources: Vec<(Vec<u8>, Vec<u8>)>,
     pub publics: Vec<(Vec<u8>, Vec<u8>)>,
     pub excludes: Vec<Vec<u8>>,
+    pub verdicts: Vec<Vec<u8>>,
 }
 
 pub open spec fn pv(v: Seq<(Vec<u8>, Vec<u8>)>) -> Seq<(Seq<u8>, Seq<u8>)> { v.map_values(|p: (Vec<u8>, Vec<u8>)| (p.0@, p.1@)) }
@@ -84,7 +96,7 @@ pub open spec fn named_of(es: Seq<Seq<Seq<u8>>>, kind: Seq<u8>) -> Seq<(Seq<u8>,
 }
 
 pub open spec fn tkind_ok(e: Seq<Seq<u8>>) -> bool {
-    (e.len() >= 2 && e[0] == b"exclude"@) || (e.len() >= 3 && (e[0] == b"source"@ || e[0] == b"public"@))
+    (e.len() >= 2 && (e[0] == b"exclude"@ || e[0] == b"verdict"@)) || (e.len() >= 3 && (e[0] == b"source"@ || e[0] == b"public"@))
 }
 
 /// **The taint file's grammar**: `tp` is what file `t` says.
@@ -94,6 +106,7 @@ pub open spec fn tpol_of(t: Seq<u8>, tp: TPol) -> bool {
     &&& pv(tp.sources@) == named_of(es, b"source"@)
     &&& pv(tp.publics@) == named_of(es, b"public"@)
     &&& views(tp.excludes@) == paths_of(es, b"exclude"@)
+    &&& views(tp.verdicts@) == paths_of(es, b"verdict"@)
 }
 
 // ------------------------------------------------------------------ nodes
@@ -171,6 +184,22 @@ pub open spec fn rv_reads(rv: Rvalue) -> Seq<nat> {
         Rvalue::Use(o, _) => op_locals(o),
         _ => seq![],
     }
+}
+
+/// The locals whose values an rvalue's result carries: `rv_reads`, except that a `Len` or
+/// `PtrMetadata` carries only the index locals of its place (spec D7: a buffer's length is public;
+/// a `Discriminant` carries its place, since a variant an excluded fn computes can hold a secret bit).
+pub open spec fn rv_flows(rv: Rvalue) -> Seq<nat> {
+    match rv {
+        Rvalue::Len(p) => idx_locals(p.projection@),
+        Rvalue::UnaryOp(UnOp::PtrMetadata, o) => op_idx(o),
+        _ => rv_reads(rv),
+    }
+}
+
+/// An operand's index locals.
+pub open spec fn op_idx(o: Operand) -> Seq<nat> {
+    match o { Operand::Copy(p) => idx_locals(p.projection@), Operand::Move(p) => idx_locals(p.projection@), _ => seq![] }
 }
 
 // ------------------------------------------------------------------ constructs the mirror does not know
@@ -277,8 +306,8 @@ pub open spec fn glob_rv(m: MirCrate, rv: Rvalue) -> bool {
 pub open spec fn stmt_closed(m: MirCrate, tp: TPol, t: Seq<Seq<bool>>, i: nat, b: Body, s: Statement) -> bool {
     match s.kind {
         StatementKind::Assign(p, rv) => {
-            &&& forall|k: int| 0 <= k < rv_reads(rv).len() + idx_locals(p.projection@).len()
-                && in_t(t, i as int, #[trigger] (rv_reads(rv) + idx_locals(p.projection@))[k] as int) && !pub_node(m, tp, i, p.local as nat)
+            &&& forall|k: int| 0 <= k < rv_flows(rv).len() + idx_locals(p.projection@).len()
+                && in_t(t, i as int, #[trigger] (rv_flows(rv) + idx_locals(p.projection@))[k] as int) && !pub_node(m, tp, i, p.local as nat)
                 ==> in_t(t, i as int, p.local as int)
             &&& !lfree(m, b, p.local as nat) && in_t(t, i as int, p.local as int)
                 ==> forall|k: int| 0 <= k < rv_reads(rv).len() && !pub_node(m, tp, i, #[trigger] rv_reads(rv)[k])
@@ -322,14 +351,54 @@ pub open spec fn call_orig(m: MirCrate, o: Seq<bool>, func: Operand) -> bool {
     callee_of(m, func) matches Some((j, _)) && j < o.len() && o[j as int]
 }
 
+/// The reach follows fn `j`'s flows to its callers: it is analysed and no `exclude` names it (a
+/// reached one must pass `flow_ok`, so no secret decides its control flow, and its return local
+/// holds whatever taint its result carries).
+pub open spec fn follows(m: MirCrate, pol: Policy, tp: TPol, j: nat) -> bool {
+    analysed(m, pol, j) && !(has(tp.excludes@, fn_path(m, j)))
+}
+
+/// A ghost wrapper (`vstd`'s or `vest_lib`'s `Ghost`/`Tracked`): no run-time value.
+pub open spec fn ghost_ty(m: MirCrate, t: Ty) -> bool {
+    rigid(m, t) matches Some(RigidTy::Adt(_, _)) && adt_row(m, t) matches Some(a) && ghost_adt(a.name@)
+}
+
+/// A verdict's type: `bool`, or a tuple of `bool`s and ghost values with at least one `bool`.
+pub open spec fn verdict_ty(m: MirCrate, t: Ty) -> bool {
+    match rigid(m, t) {
+        Some(RigidTy::Bool) => true,
+        Some(RigidTy::Tuple(ts)) => (exists|k: int| 0 <= k < ts@.len() && rigid(m, #[trigger] ts@[k]) == Some(RigidTy::Bool))
+            && forall|k: int| 0 <= k < ts@.len() ==> rigid(m, #[trigger] ts@[k]) == Some(RigidTy::Bool) || ghost_ty(m, ts@[k]),
+        _ => false,
+    }
+}
+
+/// Fn `j` is a `verdict` root: a manifest root a `verdict` entry names, whose return local's type is
+/// `verdict_ty` (ct-check runs its body; what it returns is accept bits, declared public).
+pub open spec fn vroot(m: MirCrate, pol: Policy, tp: TPol, j: nat) -> bool {
+    &&& root_path(pol, fn_path(m, j)) && has(tp.verdicts@, fn_path(m, j))
+    &&& inst_body(m, j) matches Some(b) && b.locals@.len() > 0 && verdict_ty(m, b.locals@[0].ty)
+}
+
+/// Taint reaches the call's result: it enters the call or the callee may originate it, and the callee
+/// is no `verdict` root, and, when it is followed, its return local is tainted (each of the two
+/// over-approximates the result's taint: the first per call site, the second over all of them).
+pub open spec fn ret_in(m: MirCrate, pol: Policy, tp: TPol, t: Seq<Seq<bool>>, o: Seq<bool>, i: nat, func: Operand, args: Seq<Operand>) -> bool {
+    &&& call_in(m, tp, t, i, func, args) || call_orig(m, o, func)
+    &&& match call_target(m, func, args.len()) {
+        Some(j) => !vroot(m, pol, tp, j) && (follows(m, pol, tp, j) ==> in_t(t, j as int, 0)),
+        None => true,
+    }
+}
+
 /// The call's argument locals that may be written through: the ones not `ty_free`.
-pub open spec fn call_closed(m: MirCrate, tp: TPol, t: Seq<Seq<bool>>, o: Seq<bool>, h: Seq<bool>, i: nat, b: Body,
+pub open spec fn call_closed(m: MirCrate, pol: Policy, tp: TPol, t: Seq<Seq<bool>>, o: Seq<bool>, h: Seq<bool>, i: nat, b: Body,
     func: Operand, args: Seq<Operand>, dest: Place) -> bool
 {
     let tin = call_in(m, tp, t, i, func, args);
     let org = call_orig(m, o, func);
     let d = dest.local as nat;
-    &&& (tin || org) && !pub_node(m, tp, i, d) ==> in_t(t, i as int, d as int)
+    &&& ret_in(m, pol, tp, t, o, i, func, args) && !pub_node(m, tp, i, d) ==> in_t(t, i as int, d as int)
     &&& (tin || org || (in_t(t, i as int, d as int) && !lfree(m, b, d))) ==>
         forall|k: int, q: int| 0 <= k < args.len() && 0 <= q < op_locals(args[k]).len()
             && !lfree(m, b, #[trigger] op_locals(args[k])[q]) && !pub_node(m, tp, i, op_locals(args[k])[q])
@@ -389,19 +458,19 @@ pub open spec fn drop_closed(m: MirCrate, tp: TPol, t: Seq<Seq<bool>>, h: Seq<bo
     }
 }
 
-pub open spec fn term_closed(m: MirCrate, tp: TPol, t: Seq<Seq<bool>>, o: Seq<bool>, h: Seq<bool>, i: nat, b: Body, tk: TerminatorKind) -> bool {
+pub open spec fn term_closed(m: MirCrate, pol: Policy, tp: TPol, t: Seq<Seq<bool>>, o: Seq<bool>, h: Seq<bool>, i: nat, b: Body, tk: TerminatorKind) -> bool {
     match tk {
-        TerminatorKind::Call { func, args, destination, target: _, unwind: _ } => call_closed(m, tp, t, o, h, i, b, func, args@, destination),
+        TerminatorKind::Call { func, args, destination, target: _, unwind: _ } => call_closed(m, pol, tp, t, o, h, i, b, func, args@, destination),
         TerminatorKind::Drop { place, target: _, unwind: _ } => drop_closed(m, tp, t, h, i, b, place),
         _ => true,
     }
 }
 
 /// Analysed fn `i` (body `b`) is closed.
-pub open spec fn fn_closed(m: MirCrate, tp: TPol, t: Seq<Seq<bool>>, o: Seq<bool>, h: Seq<bool>, i: nat, b: Body) -> bool {
+pub open spec fn fn_closed(m: MirCrate, pol: Policy, tp: TPol, t: Seq<Seq<bool>>, o: Seq<bool>, h: Seq<bool>, i: nat, b: Body) -> bool {
     &&& forall|bb: int, k: int| 0 <= bb < b.blocks@.len() && 0 <= k < b.blocks@[bb].statements@.len()
         ==> stmt_closed(m, tp, t, i, b, #[trigger] b.blocks@[bb].statements@[k])
-    &&& forall|bb: int| 0 <= bb < b.blocks@.len() ==> term_closed(m, tp, t, o, h, i, b, #[trigger] b.blocks@[bb].terminator.kind)
+    &&& forall|bb: int| 0 <= bb < b.blocks@.len() ==> term_closed(m, pol, tp, t, o, h, i, b, #[trigger] b.blocks@[bb].terminator.kind)
     &&& body_opq(b) && (exists|l: int| in_t(t, i as int, l)) ==>
         forall|l: int| 0 <= l < b.locals@.len() && !pub_node(m, tp, i, l as nat) ==> in_t(t, i as int, l)
 }
@@ -428,7 +497,7 @@ pub open spec fn t_closed(m: MirCrate, pol: Policy, tp: TPol, t: Seq<Seq<bool>>,
     &&& t.len() == m.insts@.len() && h.len() == m.insts@.len()
     &&& orig_closed(m, tp, o)
     &&& forall|i: nat, l: nat| #[trigger] src_node(m, tp, i, l) ==> in_t(t, i as int, l as int)
-    &&& forall|i: nat| i < m.insts@.len() && #[trigger] analysed(m, pol, i) ==> fn_closed(m, tp, t, o, h, i, inst_body(m, i)->Some_0)
+    &&& forall|i: nat| i < m.insts@.len() && #[trigger] analysed(m, pol, i) ==> fn_closed(m, pol, tp, t, o, h, i, inst_body(m, i)->Some_0)
 }
 
 // ------------------------------------------------------------------ the verdict
@@ -457,15 +526,120 @@ pub open spec fn root_entry(ms: Seq<MirCrate>, pol: Policy, r: (Seq<u8>, Seq<boo
         && forall|k: int| 0 <= k < r.1.len() && #[trigger] r.1[k] ==> ok_params(ms[y], pol, j)[k]
 }
 
+// ------------------------------------------------------------------ followed fns: no secret decides control flow or addresses
+
+/// No index local of `ps` is tainted in fn `i`.
+pub open spec fn idx_ok(t: Seq<Seq<bool>>, i: nat, ps: Seq<ProjectionElem>) -> bool {
+    forall|k: int| 0 <= k < ps.len() && (#[trigger] ps[k]) is Index ==> !in_t(t, i as int, ps[k]->Index_0 as int)
+}
+
+pub open spec fn op_iok(t: Seq<Seq<bool>>, i: nat, o: Operand) -> bool {
+    match o { Operand::Copy(p) => idx_ok(t, i, p.projection@), Operand::Move(p) => idx_ok(t, i, p.projection@), _ => true }
+}
+
+/// No place the rvalue reads is indexed by a tainted local.
+pub open spec fn rv_iok(t: Seq<Seq<bool>>, i: nat, rv: Rvalue) -> bool {
+    match rv {
+        Rvalue::AddressOf(_, p) => idx_ok(t, i, p.projection@),
+        Rvalue::CopyForDeref(p) => idx_ok(t, i, p.projection@),
+        Rvalue::Discriminant(p) => idx_ok(t, i, p.projection@),
+        Rvalue::Len(p) => idx_ok(t, i, p.projection@),
+        Rvalue::Ref(_, _, p) => idx_ok(t, i, p.projection@),
+        Rvalue::Reborrow(_, _, p) => idx_ok(t, i, p.projection@),
+        Rvalue::Aggregate(_, os) => forall|k: int| 0 <= k < os@.len() ==> op_iok(t, i, #[trigger] os@[k]),
+        Rvalue::BinaryOp(_, a, b) => op_iok(t, i, a) && op_iok(t, i, b),
+        Rvalue::CheckedBinaryOp(_, a, b) => op_iok(t, i, a) && op_iok(t, i, b),
+        Rvalue::Cast(_, o, _) => op_iok(t, i, o),
+        Rvalue::Repeat(o, _) => op_iok(t, i, o),
+        Rvalue::UnaryOp(_, o) => op_iok(t, i, o),
+        Rvalue::Use(o, _) => op_iok(t, i, o),
+        _ => true,
+    }
+}
+
+/// A binary op whose time or address depends on its operands: a division's (both), a shift's or an
+/// offset's (the right one); an op the mirror does not know, both.
+pub open spec fn bin_vt_ok(t: Seq<Seq<bool>>, i: nat, op: BinOp, a: Operand, b: Operand) -> bool {
+    &&& (op is Div || op is Rem || op is Unknown) ==> !any_t(t, i, op_locals(a)) && !any_t(t, i, op_locals(b))
+    &&& (op is Shl || op is ShlUnchecked || op is Shr || op is ShrUnchecked || op is Offset) ==> !any_t(t, i, op_locals(b))
+}
+
+/// A pointer: a raw pointer or a reference, a pattern type over one, or a struct whose first field is
+/// one (`NonNull`, `Unique`, `Box`), within `fuel` levels.
+pub open spec fn ptrish(m: MirCrate, t: Ty, fuel: nat) -> bool
+    decreases fuel,
+{
+    match rigid(m, t) {
+        Some(RigidTy::RawPtr(_, _)) => true,
+        Some(RigidTy::Ref(_, _, _)) => true,
+        Some(RigidTy::Pat(base, _)) => fuel > 0 && ptrish(m, base, (fuel - 1) as nat),
+        Some(RigidTy::Adt(_, _)) => fuel > 0 && match adt_row(m, t) {
+            Some(a) => a.variants@.len() == 1 && a.variants@[0].fields@.len() >= 1 && ptrish(m, a.variants@[0].fields@[0], (fuel - 1) as nat),
+            None => false,
+        },
+        _ => false,
+    }
+}
+
+/// An operand's type in body `b`.
+pub open spec fn op_ty(m: MirCrate, b: Body, o: Operand) -> Option<Ty> {
+    match o { Operand::Copy(p) => tplace_ty(m, b, p), Operand::Move(p) => tplace_ty(m, b, p), Operand::Constant(c) => Some(c.const_.ty), _ => None }
+}
+
+/// A cast whose result's address or time may depend on its operand: one that makes a pointer from
+/// an integer, a transmute that makes a pointer from what is no pointer, a float cast, or one the
+/// mirror does not know.
+pub open spec fn cast_vt(m: MirCrate, b: Body, k: CastKind, o: Operand, ty: Ty) -> bool {
+    ||| k is PointerWithExposedProvenance || k is FloatToInt || k is FloatToFloat || k is IntToFloat || k is Unknown
+    ||| k is Transmute && ptrish(m, ty, 6) && !(op_ty(m, b, o) matches Some(s) && ptrish(m, s, 6))
+}
+
+pub open spec fn rv_vt_ok(m: MirCrate, b: Body, t: Seq<Seq<bool>>, i: nat, rv: Rvalue) -> bool {
+    match rv {
+        Rvalue::BinaryOp(op, x, y) => bin_vt_ok(t, i, op, x, y),
+        Rvalue::CheckedBinaryOp(op, x, y) => bin_vt_ok(t, i, op, x, y),
+        Rvalue::Cast(k, o, ty) => cast_vt(m, b, k, o, ty) ==> !any_t(t, i, op_locals(o)),
+        _ => true,
+    }
+}
+
+pub open spec fn stmt_flow_ok(m: MirCrate, b: Body, t: Seq<Seq<bool>>, i: nat, s: Statement) -> bool {
+    match s.kind {
+        StatementKind::Assign(p, rv) => idx_ok(t, i, p.projection@) && rv_iok(t, i, rv) && rv_vt_ok(m, b, t, i, rv),
+        StatementKind::SetDiscriminant { place, variant_index: _ } => idx_ok(t, i, place.projection@),
+        _ => true,
+    }
+}
+
+pub open spec fn term_flow_ok(t: Seq<Seq<bool>>, i: nat, tk: TerminatorKind) -> bool {
+    match tk {
+        TerminatorKind::SwitchInt { discr, targets: _ } => !any_t(t, i, op_locals(discr)),
+        TerminatorKind::Assert { cond, .. } => !any_t(t, i, op_locals(cond)),
+        TerminatorKind::Call { func, args, destination, .. } =>
+            op_iok(t, i, func) && idx_ok(t, i, destination.projection@) && forall|k: int| 0 <= k < args@.len() ==> op_iok(t, i, #[trigger] args@[k]),
+        TerminatorKind::Drop { place, .. } => idx_ok(t, i, place.projection@),
+        _ => true,
+    }
+}
+
+/// **Fn `i`'s flows are clean**: no opaque statement, and no tainted value decides a branch or an
+/// assert, indexes a place, or feeds a `bin_vt_ok` or `cast_vt` operand.
+pub open spec fn flow_ok(m: MirCrate, t: Seq<Seq<bool>>, i: nat, b: Body) -> bool {
+    &&& !body_opq(b)
+    &&& forall|bb: int, k: int| 0 <= bb < b.blocks@.len() && 0 <= k < b.blocks@[bb].statements@.len()
+        ==> stmt_flow_ok(m, b, t, i, #[trigger] b.blocks@[bb].statements@[k])
+    &&& forall|bb: int| 0 <= bb < b.blocks@.len() ==> term_flow_ok(t, i, #[trigger] b.blocks@[bb].terminator.kind)
+}
+
 /// A reached fn is allowed: a root, in a plain (not generic) instance, whose tainted nodes are parameters its table
-/// entry allows; or an exclusion.
+/// entry allows; an exclusion; or a fn with a body whose flows are clean.
 pub open spec fn allowed(m: MirCrate, pol: Policy, tp: TPol, rt: Seq<(Seq<u8>, Seq<bool>)>, t: Seq<Seq<bool>>, i: nat) -> bool {
     let p = fn_path(m, i);
     if root_path(pol, p) {
         inst_body(m, i) is Some && m.insts@[i as int].name@ == p && exists|r: int| 0 <= r < rt.len() && (#[trigger] rt[r]).0 == p
             && forall|l: int| #[trigger] in_t(t, i as int, l) ==> 1 <= l <= rt[r].1.len() && rt[r].1[l - 1]
     } else {
-        has(tp.excludes@, p)
+        has(tp.excludes@, p) || (inst_body(m, i) matches Some(b) && flow_ok(m, t, i, b))
     }
 }
 

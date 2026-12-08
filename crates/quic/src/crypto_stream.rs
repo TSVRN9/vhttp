@@ -22,7 +22,7 @@ broadcast use vstd::set_lib::range_set_properties;
 //= https://www.rfc-editor.org/rfc/rfc9000#section-7.5
 //# Implementations MUST support buffering at least 4096 bytes of data
 //# received in out-of-order CRYPTO frames.
-// shortcut: a fixed 16 KiB of out-of-order bytes held (§7.5's floor is 4096); grow during the handshake only if real ClientHellos need it.
+// A fixed 16 KiB of out-of-order bytes held (§7.5's floor is 4096), chosen from observed ClientHellos; carryover sc-cf-clienthello-size replaces it with a bound that holds every legal ClientHello.
 /// Out-of-order bytes held (positions received past `crypto_contiguous`) are at most this.
 pub const MAX_CRYPTO_BUFFER: u64 = 16384;
 
@@ -365,6 +365,8 @@ impl CryptoStream {
     /// discard leaves, for the end check of RFC 9001 §4.1.3, and what a closed connection leaves
     /// (TLS reads no more). The store moves to the teardown slot, no byte copied; onto a full slot
     /// (never met: a level retires once while open, D6) it joins in O(log n), the slot's keys being below the store's.
+    // Own SMT context: under seed 1 the join bound failed once SAT-OPEN's streams ensures joined the module's context (C11).
+    #[verifier::spinoff_prover]
     pub fn retire(&mut self) -> (r: Ghost<nat>)
         requires
             old(self).wf(),

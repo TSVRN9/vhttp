@@ -15,7 +15,7 @@ const GR: &str = "04 d12dfb5289c8d4f81208b70270398c342296970a0bccb74c736fc755449
 fn rfc6979_a25_public_key() {
     let d = h("c9afa9d845ba75166b5c215767b1d6934e50c3db36e89b127b8a622b120f6721");
     assert_eq!(
-        p256_public_key(&d).unwrap().to_vec(),
+        p256_public_key(&d).0.unwrap().to_vec(),
         h("04 60fed4ba255a9d31c961eb74c6356d68c049b8923b61fa6ce669622e60f29fb6 7903fe1008b8bc99a41ae9e95628bc64f2f1b20c2d7e9f5177a3c294d4462299")
     );
 }
@@ -23,8 +23,8 @@ fn rfc6979_a25_public_key() {
 #[test]
 fn rfc5903_ecdh() {
     let (i, r, gi, gr) = (h(I), h(R), h(GI), h(GR));
-    assert_eq!(p256_public_key(&i).unwrap().to_vec(), gi);
-    assert_eq!(p256_public_key(&r).unwrap().to_vec(), gr);
+    assert_eq!(p256_public_key(&i).0.unwrap().to_vec(), gi);
+    assert_eq!(p256_public_key(&r).0.unwrap().to_vec(), gr);
     let z = h("d6840f6b42f6edafd13116e0e12565202fef8e9ece7dce03812464d04b9442de");
     assert_eq!(p256_ecdh(&i, &gr).unwrap().to_vec(), z);
     assert_eq!(p256_ecdh(&r, &gi).unwrap().to_vec(), z);
@@ -62,10 +62,10 @@ fn ecdh_rejects_invalid() {
 
 #[test]
 fn scalar_range() {
-    assert!(p256_public_key(&[0u8; 32]).is_none());
-    assert!(p256_public_key(&h("ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551")).is_none());
-    assert!(p256_public_key(&[0xff; 32]).is_none());
-    assert!(p256_public_key(&h("ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632550")).is_some());
+    assert!(p256_public_key(&[0u8; 32]).0.is_none());
+    assert!(p256_public_key(&h("ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551")).0.is_none());
+    assert!(p256_public_key(&[0xff; 32]).0.is_none());
+    assert!(p256_public_key(&h("ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632550")).0.is_some());
 }
 
 #[test]
@@ -81,7 +81,7 @@ fn p256_constants_match_rustcrypto() {
     let mut one = [0u8; 32];
     one[31] = 1;
     let g = [&[0x04u8][..], &P256_GX, &P256_GY].concat();
-    assert_eq!(p256_public_key(&one).unwrap().to_vec(), g);
+    assert_eq!(p256_public_key(&one).0.unwrap().to_vec(), g);
 }
 
 // RustCrypto reference, called directly.
@@ -135,7 +135,7 @@ fn public_key_matches_rustcrypto() {
     for d in &ds {
         let want = rc_public_key(d);
         assert!(want.is_some(), "{d:02x?}");
-        assert_eq!(p256_public_key(d).map(|q| q.to_vec()), want, "{d:02x?}");
+        assert_eq!(p256_public_key(d).0.map(|q| q.to_vec()), want, "{d:02x?}");
     }
 }
 

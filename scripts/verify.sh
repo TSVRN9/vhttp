@@ -60,6 +60,9 @@ bin=$(printf '%s\n' "$bin" | sed -n 's/^ct-binary: ok (\([0-9]*\) fns)$/\1/p')
 # Generated-view gate (QC-9): quic's conn vocabulary, step relations, unfold and bridge lemmas are what tools/sc_conn_view.py
 # writes from quic::conn today (regenerate and compare), so the bridge Verus checks is the one for the current source.
 python3 -I "$root/tools/sc_conn_view.py" --check "$root/crates/quic/src/conn" "$root/crates/quic/src/api_spec" || exit 1
+# Generated step relations (docs/rca/2026-12-07-sc-rel-stale.md): the four api_spec files tools/sc_rel.py writes from the ensures
+# relations today (regenerate and compare), so a hand edit or a drifted source fails here instead of replacing the generator.
+python3 -I "$root/tools/sc_rel.py" --check || exit 1
 # Acceptance ratchet: every error-returning exec fn in verus! carries an allowed_ clause or is in the shrinking baseline.
 "$root/scripts/acceptance.sh" || exit 1
 # Citation gate (C1): every allowed_*err predicate, close-code fn and code-mapping spec fn carries an RFC citation with a quote

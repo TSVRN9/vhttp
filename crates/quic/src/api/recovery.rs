@@ -1321,8 +1321,10 @@ proof fn lemma_sat_rec_v0()
     }
 }
 
-proof fn lemma_sat_rec_chain()
+pub proof fn lemma_sat_rec_chain()
     ensures
+        rec_weight(sat_v1()) == rec_weight(sat_v2()),
+        rec_weight(sat_v3()) < rec_weight(sat_v2()),
         rec_step_sent(rec_init(0), sat_v1(), PacketKind::Initial, 0, 0, 0, MAX_DATAGRAM as u64, true, false),
         MAX_DATAGRAM <= send_room_spec(rec_init(0), 0),
         rec_inv(sat_v1()),
@@ -1360,7 +1362,16 @@ proof fn lemma_sat_rec_chain()
         }
     }
     let v3 = sat_v3();
+    // `rec_weight`: v1 and v2 count the record twice (its space's count); the pump drops it.
+    assert(stale_left(v1) == 0);
+    assert(stale_left(v2) == 0) by {
+        reveal_with_fuel(stale_left_s, 2);
+        assert(v2.backlog.skip(1) =~= Seq::<SpecRecBatch>::empty());
+    }
     assert(v3.backlog =~= Seq::<SpecRecBatch>::empty());
+    assert(stale_left(v3) == 0);
+    assert(v3.teardown == v1.teardown && v2.teardown == v1.teardown);
+    assert(v3.space_count == v1.space_count.update(0, 0));
     assert(v3.cc.dom() =~= v0.cc.dom());
     assert(backlog_left(v3.backlog) == 0);
     assert(v2.backlog.skip(1) =~= Seq::<SpecRecBatch>::empty());

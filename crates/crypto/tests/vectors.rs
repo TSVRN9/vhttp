@@ -224,7 +224,7 @@ fn cavp_ecdh() {
         let d = hex(&r["dIUT"]);
         let z = p256_ecdh(&d, &pt65(&r["QCAVSx"], &r["QCAVSy"]));
         assert_eq!(z.map(|z| hx(&z)), Some(r["ZIUT"].clone()), "COUNT {}", r["COUNT"]);
-        assert_eq!(p256_public_key(&d).map(|p| p.to_vec()), Some(pt65(&r["QIUTx"], &r["QIUTy"])), "COUNT {}", r["COUNT"]);
+        assert_eq!(p256_public_key(&d).0.map(|p| p.to_vec()), Some(pt65(&r["QIUTx"], &r["QIUTy"])), "COUNT {}", r["COUNT"]);
         n += 1;
     }
     assert_eq!(n, 25);

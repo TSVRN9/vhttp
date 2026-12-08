@@ -330,7 +330,8 @@ impl Connection {
             drained_kept(*final(self), *old(self)),
             final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
-            final(self).streams is None || final(self).streams == old(self).streams,
+            // H34F-R7: the streams go only with a matching token, which leaves Open.
+            final(self).streams is None && old(self).reset_matches(tail@) || final(self).streams == old(self).streams,
     {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         if now > self.now {

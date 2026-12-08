@@ -7,13 +7,8 @@ verus! {
 // Specs: what every call guarantees
 // =============================================================================
 
-
-
-
-
-
-
-
+/// What every call guarantees: the invariant, outputs only appended, nothing at all once
+/// closed, a CloseConnection only as the closing call's last output, our control-stream bytes
 /// extended by exactly what this call wrote on stream 3, and GOAWAYs only appended.
 pub open spec fn step(c0: H3Conn, c1: H3Conn, o0: Seq<Output>, o1: Seq<Output>) -> bool {
     &&& c1.wf()

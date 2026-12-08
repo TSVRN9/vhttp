@@ -11,7 +11,7 @@ use crate::payload::*;
 
 verus! {
 
-// ponytail: ranges we *generate*; older ranges are forgotten and their PNs refused (§13.2.3); raise if reordering is deep.
+// Ranges we *generate*; older ranges are forgotten and their PNs refused (§13.2.3; carryover sc-cf-ack-process).
 pub const MAX_ACK_RANGES: usize = 32;
 
 /// The longest ACK frame `build_ack` can produce: type, Largest Acknowledged, ACK Delay and
@@ -345,6 +345,7 @@ impl RecvPns {
             r.eliciting_rcvd() == 0,
             r.ack_only_sent() == 0,
             r.unreported() == Set::<u64>::empty(),
+            r.range_count() == 0,
     {
         RecvPns {
             kind,
@@ -431,7 +432,7 @@ impl RecvPns {
         self.largest
     }
 
-    // ponytail: O(ranges) insert; ranges <= 32.
+    // O(ranges) insert, with ranges <= 32 (MAX_ACK_RANGES).
     /// Records `pn`, processed at `now`.
     pub fn on_packet(&mut self, pn: u64, ack_eliciting: bool, now: u64)
         requires
@@ -730,26 +731,26 @@ impl RecvPns {
         // §13.4 exceptions: see below.
         //= https://www.rfc-editor.org/rfc/rfc9000#section-13.4.1
         //= type=exception
-        //= reason=ECN is not accessible (no IP_RECVTOS) and no ECT is set; every ACK has ecn: None.
+        //= reason=ECN is not accessible (no IP_RECVTOS) and no ECT is set; every ACK has ecn: None (carryover sc-cf-shell-exceptions).
         //# Even if an endpoint does not set an ECT field in packets it sends,
         //# the endpoint MUST provide feedback about ECN markings it receives, if
         //# these are accessible.
         //
         //= https://www.rfc-editor.org/rfc/rfc9000#section-13.4.2.1
         //= type=exception
-        //= reason=ECN is not accessible (no IP_RECVTOS) and no ECT is set; every ACK has ecn: None.
+        //= reason=ECN is not accessible (no IP_RECVTOS) and no ECT is set; every ACK has ecn: None (carryover sc-cf-shell-exceptions).
         //# An endpoint MUST NOT fail ECN validation as a result of
         //# processing an ACK frame that does not increase the largest
         //# acknowledged packet number.
         //
         //= https://www.rfc-editor.org/rfc/rfc9000#section-13.4.2.2
         //= type=exception
-        //= reason=ECN is not accessible (no IP_RECVTOS) and no ECT is set; every ACK has ecn: None.
+        //= reason=ECN is not accessible (no IP_RECVTOS) and no ECT is set; every ACK has ecn: None (carryover sc-cf-shell-exceptions).
         //# If validation fails, then the endpoint MUST disable ECN.
         //
         //= https://www.rfc-editor.org/rfc/rfc9000#section-13.4.2.2
         //= type=exception
-        //= reason=ECN is not accessible (no IP_RECVTOS) and no ECT is set; every ACK has ecn: None.
+        //= reason=ECN is not accessible (no IP_RECVTOS) and no ECT is set; every ACK has ecn: None (carryover sc-cf-shell-exceptions).
         //# Network routing and path elements can
         //# change mid-connection; an endpoint MUST disable ECN if validation
         //# later fails.

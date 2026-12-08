@@ -1,5 +1,5 @@
 # The secret-reach demo's passing input (scripts/gate-demos.sh), a copy of tools/ct-fixtures/taint/taint-ok.txt over the canned dump.
 source ct_taint::load f  # the fixture's secret
 public ct_taint::load n  # the header byte, public by the fixture's claim
-exclude ct_taint::load  # the source's own fn: hands f to decode and the root
-exclude ct_taint::decode  # the fixture's helper
+exclude ct_taint::decode  # the fixture's helper, which indexes by a secret
+verdict ct_taint::valid  # the fixture's accept bit

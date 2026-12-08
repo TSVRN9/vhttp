@@ -235,7 +235,7 @@ pub open spec fn mut_local(b: Body, x: int) -> bool {
     0 <= x < b.locals@.len() && b.locals@[x] is Mut
 }
 
-// ponytail: a writer loses every local, counters across any `&mut` call included; a frame invariant limiting targets to `RefMut` roots is the upgrade.
+// A writer loses every local, counters across any `&mut` call included; a frame invariant limiting targets to `RefMut` roots would keep them.
 pub open spec fn all_unknown(n: nat) -> Seq<Rel> {
     Seq::new(n, |i: int| Rel::Unknown)
 }
@@ -252,7 +252,7 @@ pub open spec fn write_root(b: Body, rels: Seq<Rel>, r: usize, rnew: Rel) -> Seq
 /// `c` holds `op` of `a` and `b`, atoms over the frame at hand.
 pub struct Cmp { pub c: usize, pub op: BinOp, pub a: Atom, pub b: Atom }
 
-// ponytail: remembers the last comparison only, enough for MIR's compare-then-switch; a per-local record is the upgrade.
+// Remembers the last comparison only, enough for MIR's compare-then-switch; a per-local record would keep more.
 pub struct SymSt { pub rels: Seq<Rel>, pub cmp: Option<Cmp> }
 
 pub open spec fn is_cmp(op: BinOp) -> bool { op is Lt || op is Le || op is Gt || op is Ge }

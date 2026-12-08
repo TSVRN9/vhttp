@@ -34,6 +34,8 @@ pub open spec fn streams_fresh(s: Streams) -> bool {
     &&& s.wf()
     &&& forall|x: u64| #[trigger] s.rx_spec(x).events.len() == 0 && !s.is_removed(x)
     &&& forall|x: u64| !#[trigger] s.send_ended(x)
+    // H34F-R9: nothing released yet (`Streams::new`), so `rel_ok` (released ==> receive side ended) holds of them.
+    &&& forall|x: u64| !#[trigger] s.is_released(x)
 }
 
 /// What `ConnApi::wf` gives of the view's streams (`conn_inv`'s conjunct): `Connection::wf`'s `wf_streams`, which
@@ -66,6 +68,16 @@ pub open spec fn v_peer_room(v: SpecConn, b: bool) -> Set<u64> {
     }
 }
 
+/// H34F-R7 (no revival, RFC 9000 §10: a closed connection's streams end with it): the phase never returns to Open,
+/// streams that go away leave the phase out of Open (a close), and streams appear only while Open. The phase is the
+/// marker, not `dead`: the teardown reaps `dead` to `None` (`drop_dead`, from `backlog_step` and `free_teardown`), so
+/// `dead` does not stay `Some` after a close (ruling H34F-R10).
+pub open spec fn conn_no_revival(old: SpecConn, new: SpecConn) -> bool {
+    &&& new.v_phase_spec() is Open ==> old.v_phase_spec() is Open
+    &&& old.streams.streams is Some && new.streams.streams is None ==> !(new.v_phase_spec() is Open)
+    &&& old.streams.streams is None && new.streams.streams is Some ==> old.v_phase_spec() is Open
+}
+
 /// QS-4's relation for one connection op from `old` to `new` (every op but `poll_stream_events`, whose own relation
 /// moves `events` out with the streams unchanged): `events` grows by appending, and the streams take a `peer_step`
 /// with what was appended. Streams first created (`on_peer_params`) start fresh with nothing appended; streams closed
@@ -73,6 +85,7 @@ pub open spec fn v_peer_room(v: SpecConn, b: bool) -> Set<u64> {
 pub open spec fn conn_peer_step(old: SpecConn, new: SpecConn) -> bool {
     let n = ev_pushed(old.streams.events, new.streams.events);
     &&& ev_appended(old.streams.events, new.streams.events)
+    &&& conn_no_revival(old, new)
     &&& match old.streams.streams {
         Some(s0) => match new.streams.streams {
             Some(s1) => peer_step(s0, s1, n),
@@ -91,6 +104,7 @@ pub open spec fn conn_peer_step(old: SpecConn, new: SpecConn) -> bool {
 pub open spec fn conn_peer_step_by(old: SpecConn, new: SpecConn, fin: Option<u64>, rst: Option<u64>) -> bool {
     let n = ev_pushed(old.streams.events, new.streams.events);
     &&& ev_appended(old.streams.events, new.streams.events)
+    &&& conn_no_revival(old, new)
     &&& match old.streams.streams {
         Some(s0) => match new.streams.streams {
             Some(s1) => peer_step_by(s0, s1, n, fin, rst),
@@ -170,15 +184,15 @@ pub proof fn lemma_v_peer_open_le_limit(v: SpecConn)
 }
 
 /// Two ops in a row are one. The peer limits are kept across the first while it has streams, and across the
-/// second when the first created them; streams never come back after a close (RFC 9000 §10), and streams the first
-/// creates are not closed by the second (the `None` to `None` arm appends nothing, and the first may have).
+/// second when the first created them; streams the first creates are not closed by the second (the `None` to `None`
+/// arm appends nothing, and the first may have). Streams never come back after a close (RFC 9000 §10):
+/// `conn_no_revival` gives it.
 pub proof fn lemma_conn_peer_step_trans(a: SpecConn, b: SpecConn, c: SpecConn)
     requires
         conn_peer_step(a, b),
         conn_peer_step(b, c),
         conn_limits_kept(a, b),
         a.streams.streams is None ==> conn_limits_kept(b, c),
-        a.streams.streams is Some && b.streams.streams is None ==> c.streams.streams is None,
         a.streams.streams is None && b.streams.streams is Some ==> c.streams.streams is Some,
     ensures
         conn_peer_step(a, c),
@@ -239,6 +253,7 @@ pub proof fn lemma_conn_peer_step_trans(a: SpecConn, b: SpecConn, c: SpecConn)
 /// `on_peer_params`' streams, fresh, with nothing appended: the `None` to `Some` arm.
 pub proof fn lemma_conn_peer_step_open(old: SpecConn, new: SpecConn)
     requires
+        conn_no_revival(old, new),
         old.streams.streams is None,
         new.streams.streams matches Some(s1) && streams_fresh(s1),
         new.streams.events == old.streams.events,
@@ -280,6 +295,7 @@ pub proof fn lemma_conn_peer_step_by(old: SpecConn, new: SpecConn, fin: Option<u
 /// Streams unchanged and nothing appended is a step (an op that leaves the streams alone).
 pub proof fn lemma_conn_peer_step_same(old: SpecConn, new: SpecConn)
     requires
+        conn_no_revival(old, new),
         conn_peer_inv(old),
         new.streams.streams == old.streams.streams,
         new.streams.events == old.streams.events,
@@ -298,6 +314,7 @@ pub proof fn lemma_conn_peer_step_same(old: SpecConn, new: SpecConn)
 /// Streams that took a step (`peer_step`, nothing appended) and then were closed (moved to `dead`, RFC 9000 §10).
 pub proof fn lemma_conn_peer_step_close(old: SpecConn, new: SpecConn)
     requires
+        conn_no_revival(old, new),
         conn_peer_inv(old),
         new.streams.streams is None,
         new.streams.events == old.streams.events,
@@ -317,6 +334,7 @@ pub proof fn lemma_conn_peer_step_close(old: SpecConn, new: SpecConn)
 /// A Streams step with its events appended to `events`: the `Some` to `Some` arm.
 pub proof fn lemma_conn_peer_step_some(old: SpecConn, new: SpecConn, fin: Option<u64>, rst: Option<u64>)
     requires
+        conn_no_revival(old, new),
         old.streams.streams matches Some(s0) && new.streams.streams matches Some(s1) && peer_step_by(
             s0,
             s1,
@@ -358,8 +376,33 @@ pub proof fn lemma_request_stream_in_room(old: SpecConn, new: SpecConn, fin: Opt
 
 impl Connection {
     /// The connection's streams while Open (moved to `dead` by a close).
-    pub closed spec fn streams_view(&self) -> Option<Streams> {
+    pub open(super) spec fn streams_view(&self) -> Option<Streams> {
         self.streams
+    }
+
+    /// A closed connection's streams, until the teardown reaps them (`drop_dead`).
+    pub open(super) spec fn dead_view(&self) -> Option<DeadStreams> {
+        self.dead
+    }
+
+    /// H34F-R7 at the connection (`conn_no_revival` over the view): the phase never returns to Open, and streams that
+    /// go away leave the phase out of Open (a close, RFC 9000 §10).
+    pub open(super) spec fn no_revival(o: Connection, c: Connection) -> bool {
+        &&& c.phase_spec() is Open ==> o.phase_spec() is Open
+        &&& o.streams is Some && c.streams is None ==> !(c.phase_spec() is Open)
+    }
+
+    /// `no_revival` is `conn_no_revival` over the view: streams appear only while Open (`wf_streams`).
+    pub(super) proof fn lemma_no_revival(o: Connection, c: Connection)
+        requires
+            c.wf(),
+            Connection::no_revival(o, c),
+        ensures
+            conn_no_revival(o.view_spec(), c.view_spec()),
+    {
+        reveal(parts::wf_streams);
+        assert(c.wf_streams());
+        super::bridge::lemma_bridge_phase_spec();
     }
 
     /// `ConnApi`'s `conn_peer_inv` from `wf` (`wf_streams`).
@@ -420,6 +463,7 @@ impl Connection {
     /// appended.
     pub open(super) spec fn streams_opened(o: Connection, c: Connection) -> bool {
         &&& c.events@ == o.events@
+        &&& Connection::no_revival(o, c)
         &&& {
             ||| c.streams == o.streams
             ||| c.streams is None
@@ -432,6 +476,7 @@ impl Connection {
     pub open(super) spec fn streams_rx(o: Connection, c: Connection) -> bool {
         let n = ev_pushed(o.events@, c.events@);
         &&& ev_appended(o.events@, c.events@)
+        &&& Connection::no_revival(o, c)
         &&& match o.streams {
             Some(s0) => match c.streams {
                 Some(s1) => peer_step(s0, s1, n) && peer_limits_kept(s0, s1),
@@ -444,6 +489,7 @@ impl Connection {
     /// QS4-R2: an op that leaves the streams alone or closes them (to `dead`), appending nothing.
     pub open(super) spec fn streams_cut(o: Connection, c: Connection) -> bool {
         &&& c.events == o.events
+        &&& Connection::no_revival(o, c)
         &&& (c.streams == o.streams || c.streams is None)
     }
 
@@ -472,6 +518,7 @@ impl Connection {
             o.wf(),
             Connection::streams_quiet(o, c),
             c.events == o.events,
+            Connection::no_revival(o, c),
         ensures
             Connection::streams_rx(o, c),
     {
@@ -532,17 +579,27 @@ impl Connection {
     /// `streams_rx` is `conn_peer_step` and `conn_limits_kept` over the view.
     pub(super) proof fn lemma_conn_rx(o: Connection, c: Connection)
         requires
+            c.wf(),
             Connection::streams_rx(o, c),
         ensures
             conn_peer_step(o.view_spec(), c.view_spec()),
             conn_limits_kept(o.view_spec(), c.view_spec()),
     {
+        Connection::lemma_no_revival(o, c);
+        let n = ev_pushed(o.events@, c.events@);
+        if let Some(s0) = o.streams {
+            if c.streams is None {
+                let s1 = choose|s1: Streams| s1.wf() && #[trigger] peer_step(s0, s1, n);
+                assert(s1.wf() && peer_step(s0, s1, n));
+            }
+        }
     }
 
     /// QS4-R2: the transmit chain's streams (`poll_transmit_b`): nothing appended, the streams kept, stepped without a
     /// receive event (`poll_frames` may raise the peer limits) or closed (to `dead`); none created.
     pub open(super) spec fn streams_tx(o: Connection, c: Connection) -> bool {
         &&& c.events == o.events
+        &&& Connection::no_revival(o, c)
         &&& match o.streams {
             Some(s0) => match c.streams {
                 Some(s1) => peer_step(s0, s1, Seq::<SpecStreamEvent>::empty()),
@@ -591,10 +648,12 @@ impl Connection {
     /// `streams_tx` is `conn_peer_step` over the view.
     pub(super) proof fn lemma_conn_tx(o: Connection, c: Connection)
         requires
+            c.wf(),
             Connection::streams_tx(o, c),
         ensures
             conn_peer_step(o.view_spec(), c.view_spec()),
     {
+        Connection::lemma_no_revival(o, c);
         let ev = o.events@;
         assert(ev_pushed(ev, ev) =~= Seq::<SpecStreamEvent>::empty());
         assert(event_views(ev) + ev_pushed(ev, ev) =~= event_views(ev));
@@ -623,12 +682,15 @@ impl Connection {
     pub(super) proof fn lemma_conn_app(o: Connection, c: Connection, fin: Option<u64>, rst: Option<u64>)
         requires
             o.wf(),
+            c.wf(),
             Connection::streams_app(o, c, fin, rst),
             c.events@ == o.events@,
+            Connection::no_revival(o, c),
         ensures
             conn_peer_step_by(o.view_spec(), c.view_spec(), fin, rst),
             conn_limits_kept(o.view_spec(), c.view_spec()),
     {
+        Connection::lemma_no_revival(o, c);
         o.lemma_conn_peer_inv();
         let e = o.events@;
         assert(ev_pushed(e, e) =~= Seq::<SpecStreamEvent>::empty());
@@ -648,12 +710,15 @@ impl Connection {
     pub(super) proof fn lemma_conn_quiet(o: Connection, c: Connection)
         requires
             o.wf(),
+            c.wf(),
             Connection::streams_quiet(o, c),
             c.events@ == o.events@,
+            Connection::no_revival(o, c),
         ensures
             conn_peer_step(o.view_spec(), c.view_spec()),
             conn_limits_kept(o.view_spec(), c.view_spec()),
     {
+        Connection::lemma_no_revival(o, c);
         o.lemma_conn_peer_inv();
         let e = o.events@;
         assert(ev_pushed(e, e) =~= Seq::<SpecStreamEvent>::empty());
@@ -671,11 +736,14 @@ impl Connection {
     /// `streams_delivered` is `conn_peer_step` over the view.
     pub(super) proof fn lemma_conn_delivered(o: Connection, c: Connection)
         requires
+            c.wf(),
             Connection::streams_delivered(o, c),
+            Connection::no_revival(o, c),
         ensures
             conn_peer_step(o.view_spec(), c.view_spec()),
             conn_limits_kept(o.view_spec(), c.view_spec()),
     {
+        Connection::lemma_no_revival(o, c);
         if o.streams is None {
             let e = o.events@;
             assert(ev_pushed(e, e) =~= Seq::<SpecStreamEvent>::empty());
@@ -688,11 +756,13 @@ impl Connection {
     pub(super) proof fn lemma_conn_opened(o: Connection, c: Connection)
         requires
             o.wf(),
+            c.wf(),
             Connection::streams_opened(o, c),
         ensures
             conn_peer_step(o.view_spec(), c.view_spec()),
             conn_limits_kept(o.view_spec(), c.view_spec()),
     {
+        Connection::lemma_no_revival(o, c);
         o.lemma_conn_peer_inv();
         if c.streams == o.streams {
             lemma_conn_peer_step_same(o.view_spec(), c.view_spec());

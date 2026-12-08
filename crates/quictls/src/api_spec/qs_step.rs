@@ -78,7 +78,7 @@ pub open spec fn receive_mid(
         &&& h3s_step_refeed(s2.h3s, s2.keys, d, path, now, r.refeed, s2b.h3s)
         &&& s2b == (SpecQuicServer { h3s: s2b.h3s, ..s2 })
         // then the 1-RTT CRYPTO bytes that packet added, to TLS (`sync_keys`, `feed(OneRtt)`)
-        &&& exists|ok: bool| #[trigger] qs_ensures_feed(s2b, s3, Level::OneRtt, now, r, true, feed_max(d), ok)
+        &&& exists|ok: bool, w: SpecQuicServer, wb: Seq<u8>| #[trigger] qs_ensures_feed(s2b, s3, Level::OneRtt, now, r, true, feed_max(d), ok, w, wb)
         &&& s3.stash == s2.stash
     } else {
         s2b == s2 && s3 == s2

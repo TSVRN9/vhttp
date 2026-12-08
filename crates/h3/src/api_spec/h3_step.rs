@@ -195,9 +195,8 @@ pub open spec fn h3_step_send_body(old: SpecH3, new: SpecH3, stream_id: u64, dat
     &&& new.v_req_receiving(stream_id) == old.v_req_receiving(stream_id)
     &&& new.v_highest_accepted() == old.v_highest_accepted()
     &&& new.v_uni_seen() == old.v_uni_seen()
-    &&& r is Ok ==> !old.v_closed() && old.v_req_body_open(stream_id) && !(old.v_req_state(
-            stream_id,
-        )->0.is_head && data.len() > 0) && !h3_body_too_long(data) && body_piece_outs(
+    &&& r is Ok ==> !old.v_closed() && old.v_req_body_open(stream_id) && !(old.v_req_state(stream_id)->0.is_head
+            && data.len() > 0) && !h3_body_too_long(data) && body_piece_outs(
             added(o0, o1),
             stream_id,
             data,

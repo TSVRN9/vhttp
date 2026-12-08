@@ -228,7 +228,7 @@ fn p256_ecdsa_sign_d() {
 #[test]
 #[ignore]
 fn p256_ecdh_d() {
-    let peer = p256_public_key(&[0x42; 32]).unwrap();
+    let peer = p256_public_key(&[0x42; 32]).0.unwrap();
     check("p256_ecdh (d)", 1_000_000, D, |r| r.bytes(), |d| {
         black_box(p256_ecdh(d, &peer));
     });

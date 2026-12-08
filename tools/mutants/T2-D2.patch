@@ -1,8 +1,8 @@
 diff --git a/crates/quictls/src/server/mod.rs b/crates/quictls/src/server/mod.rs
-index c3c0b0ad..67662799 100644
+index 883b9d55..817f4f38 100644
 --- a/crates/quictls/src/server/mod.rs
 +++ b/crates/quictls/src/server/mod.rs
-@@ -429,7 +429,7 @@ fn report(c: &mut Connection, code: u64, now: u64)
+@@ -430,7 +430,7 @@ fn report(c: &mut Connection, code: u64, now: u64)
      reveal(wf_hs);
      reveal(wf_h3);
      if CRYPTO_ERROR_BASE <= code && code <= CRYPTO_ERROR_BASE + 0xff {

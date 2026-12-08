@@ -1553,8 +1553,7 @@ fn reset_candidate(d: &[u8], first_dropped: bool) -> (t: Option<[u8; 16]>)
 
 /// Opens a received datagram: `unprotect` from offset 0, advancing by the bytes each packet
 /// consumes, keeping the packets in order, stopping at the first error.
-// ponytail: one largest per space for the whole datagram; coalesced same-space packets
-// decode against it.
+// One largest per space for the whole datagram; coalesced same-space packets decode against it.
 #[verifier::spinoff_prover]
 pub fn open_datagram(d: &[u8], keys: &[Option<KeyPair>; 3], largest: &[Option<u64>; 3]) -> (r: Rx)
     ensures

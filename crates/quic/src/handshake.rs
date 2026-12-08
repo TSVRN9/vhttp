@@ -473,7 +473,7 @@ pub fn token_validates(_token: &[u8]) -> (r: bool)
 //
 //= https://www.rfc-editor.org/rfc/rfc9000#section-7
 //= type=exception
-//= reason=Handshake properties are provided by TLS 1.3 (Phase 4).
+//= reason=Handshake properties are provided by TLS 1.3, which crates/tls implements.
 //# The cryptographic handshake MUST
 //# provide the following properties:
 /// The ALPN protocol TLS negotiated must be "h3"; anything else is CRYPTO_ERROR with TLS

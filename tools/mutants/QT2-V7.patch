@@ -1,8 +1,8 @@
 diff --git a/crates/quictls/src/server/mod.rs b/crates/quictls/src/server/mod.rs
-index c3c0b0ad..f929757e 100644
+index 883b9d55..e496e092 100644
 --- a/crates/quictls/src/server/mod.rs
 +++ b/crates/quictls/src/server/mod.rs
-@@ -612,13 +612,7 @@ spec fn feed_allowed_err(
+@@ -613,13 +613,7 @@ spec fn feed_allowed_err(
      rand: Seq<u8>,
      code: u64,
  ) -> bool {
