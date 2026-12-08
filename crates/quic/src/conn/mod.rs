@@ -8,7 +8,7 @@
 //!   `H3Server::pump` discharges this; 3e drives `Connection` before any stream exists.
 //! - After `on_timeout(now)`, poll `poll_transmit` to None before sleeping until `next_timeout`:
 //!   `settled_later` proves that timer is then later than `now`, so the sleep cannot spin. That the
-//!   poll loop ends is not proved, so cap the polls per wake, as the tests' `drain` does at 1024.
+//!   poll loop ends is not proved (carryover sc-cf-poll-termination), so cap the polls per wake, as the tests' `drain` does at 1024.
 //! - Apply each `poll_cid_updates` output to the `CidTable`, in order, before routing the next
 //!   datagram. Then the table holds only tokens of CIDs we have used and never those of retired
 //!   CIDs (§10.3.1), each connection registers at most `PEER_CID_CAP` tokens, and

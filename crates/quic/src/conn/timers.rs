@@ -1125,7 +1125,8 @@ impl Connection {
     //# state.
     // Both in every phase but Closed (`on_timeout`); `next_timeout` wakes for them in Closing and
     // Draining too.
-    // ponytail: only two validated paths are remembered, so after 0→1→2 with both 1 and 2 failing we close although 0 might still work (liveness only); a longer validated history if migration chains matter.
+    // Only two validated paths are remembered, so after 0→1→2 with both 1 and 2 failing the connection closes although 0
+    // might still work (liveness only): carryover sc-cf-validated-history.
     /// The active path is no longer usable: back to the last validated one, which `Paths::wf` makes
     /// usable. It takes an unused CID if it has lost its own, so `wf_dcids` holds; with none left,
     /// or no such path, the connection closes silently.

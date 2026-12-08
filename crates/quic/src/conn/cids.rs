@@ -337,7 +337,8 @@ impl Connection {
         }
     }
 
-    // ponytail: one spin bit per connection, so a redraw for a new path's CID also flips the active path's bit (§17.4 is RECOMMENDED); per-path spin if spin-bit observers ever matter.
+    // One spin bit per connection, so a redraw for a new path's CID also flips the active path's bit (§17.4 is
+    // RECOMMENDED); per-path spin values are carryover sc-cf-spin-path.
     //= https://www.rfc-editor.org/rfc/rfc9000#section-9.5
     //# Similarly, an endpoint MUST NOT reuse a connection ID when sending to
     //# more than one destination address.
@@ -1049,7 +1050,9 @@ impl Connection {
                     }
                 }
             }
-            // ponytail: every PATH_RESPONSE may start a probe from the datagram's 4 challenge slices, so one packet answering three sub-1200 validations leaves `migrate`'s §9.3.3 old-path challenge none later in the same packet (only the peer can build it, and that challenge has no retry); start probes only while `chal_used < 2`, or reserve two slices for `after_one_rtt`, if that matters.
+            // Every PATH_RESPONSE may start a probe from the datagram's 4 challenge slices, so one packet answering three
+            // sub-1200 validations leaves `migrate`'s §9.3.3 old-path challenge none later in the same packet (only the
+            // peer can build it, and that challenge has no retry): carryover sc-cf-probe-slices.
             if self.paths.needs_mtu_probe(q) {
                 self.challenge_path(q, now, rand);
             }
