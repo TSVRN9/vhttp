@@ -19,7 +19,7 @@ use crate::limits::H3_MAX_PEER_STREAMS;
 use wire::varint::VARINT_MAX;
 // A spec fn: erased from a plain (non-Verus) build, so imported only where ghost code is kept.
 #[cfg(verus_keep_ghost)]
-use crate::message::valid_response;
+use crate::message::valid_response_f;
 
 verus! {
 
@@ -76,13 +76,16 @@ pub open spec fn h3_resp_too_long(r: SpecResponse) -> bool {
 /// When `send_response` may refuse (rule 5): the connection closed (§10.2.1: nothing but CONNECTION_CLOSE); no
 /// request to answer on the stream, or its one final response already sent or cancelled (§4.1); a malformed
 /// response (§4.1.2, `valid_response`); a field section over the peer's SETTINGS_MAX_FIELD_SECTION_SIZE (§4.2.2's
-/// SHOULD NOT, chosen); or a response no frame can carry (`h3_resp_too_long`).
-pub open spec fn allowed_h3_response_err(v: SpecH3, id: u64, r: SpecResponse) -> bool {
+/// SHOULD NOT, chosen); or a response no frame can carry (`h3_resp_too_long`). A response whose head was already sent
+/// with the body to follow has had its one final response (§4.1), so it is refused like a finished one. `fin` false
+/// (the body follows in `send_body` calls) does not compare content-length with the first piece (`valid_response_f`).
+pub open spec fn allowed_h3_response_err(v: SpecH3, id: u64, r: SpecResponse, fin: bool) -> bool {
     ||| v.v_closed()  // rfc-quantity: v.v_closed(): whether the connection was closed (h3 emitted CloseConnection, its last output): the closing state, in which only CONNECTION_CLOSE is sent (RFC 9000 §10.2.1)
-    ||| !v.v_req_respondable(id)  // rfc-quantity: v.v_req_respondable(id): whether stream id carries a delivered request with our sending part open and no final response yet, RFC 9114 §4.1's one final response per request on its stream (H3Conn's ReqState: head delivered; send_open cleared by a response, STOP_SENDING or a reset)
-    ||| !valid_response(
+    ||| !v.v_req_answerable(id)  // rfc-quantity: v.v_req_answerable(id): whether stream id carries a delivered request with our sending part open and no response head sent yet, RFC 9114 §4.1's one final response per request on its stream (H3Conn's ReqState: head delivered; send_open cleared by a finished response, STOP_SENDING or a reset; resp_open set by a response head sent with its body to follow)
+    ||| !valid_response_f(
         r,
         v.v_req_state(id)->0.is_head,  // rfc-quantity: v.v_req_state(id): the request's state, read only for is_head, whether its method was HEAD, which forbids response content (RFC 9114 §4.1 with RFC 9110 §9.3.2)
+        fin,
     )
     ||| !fits_peer(
         v.v_peer_max_field_section(),  // rfc-quantity: v.v_peer_max_field_section(): the peer's SETTINGS_MAX_FIELD_SECTION_SIZE, the last its SETTINGS carried, None before (RFC 9114 §4.2.2, §7.2.4.1)
@@ -93,20 +96,65 @@ pub open spec fn allowed_h3_response_err(v: SpecH3, id: u64, r: SpecResponse) ->
 
 /// `allowed_h3_response_err` is not vacuous: an empty 200 on a stream whose request was delivered, on an open
 /// connection with no peer limit, may not be refused.
-proof fn lemma_allowed_h3_response_err_rejects(v: SpecH3, id: u64)
+pub proof fn lemma_allowed_h3_response_err_rejects(v: SpecH3, id: u64, fin: bool)
     requires
         !v.v_closed(),
-        v.v_req_respondable(id),
+        v.v_req_answerable(id),
         !v.v_req_state(id)->0.is_head,
         v.v_peer_max_field_section() is None,
     ensures
-        !allowed_h3_response_err(v, id, SpecResponse { status: 200, headers: Seq::empty(), body: Seq::empty() }),
+        !allowed_h3_response_err(v, id, SpecResponse { status: 200, headers: Seq::empty(), body: Seq::empty() }, fin),
 {
     let r = SpecResponse { status: 200, headers: Seq::empty(), body: Seq::empty() };
     reveal_with_fuel(fields_size, 2);
     assert(resp_fields(r).drop_last() =~= Seq::<(Seq<u8>, Seq<u8>)>::empty());
 }
 
+/// A body piece no frame can carry: more than a varint holds (RFC 9000 §16), or a DATA frame (its header at most 16
+/// bytes) the memory cannot hold.
+pub open spec fn h3_body_too_long(d: Seq<u8>) -> bool {
+    ||| d.len() > VARINT_MAX
+    ||| d.len() + 16 > usize::MAX
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9114#section-4.1
+//# A server
+//# sends zero or more interim HTTP responses on the same stream as the
+//# request, followed by a single final HTTP response, as detailed below.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-10.2.1
+//# In the closing state, an endpoint retains only enough information to
+//# generate a packet containing a CONNECTION_CLOSE frame and to identify
+//# packets as belonging to the connection.
+/// When `send_body` may refuse (rule 5): the connection closed (RFC 9000 §10.2.1: nothing but CONNECTION_CLOSE); no
+/// response head sent on the stream, or its sending part already finished, reset or stopped (RFC 9114 §4.1: DATA
+/// follows the one HEADERS of the response, on an open stream); content for a HEAD response (RFC 9110 §9.3.2); or a
+/// piece no frame can carry (`h3_body_too_long`).
+pub open spec fn allowed_h3_body_err(v: SpecH3, id: u64, d: Seq<u8>) -> bool {
+    ||| v.v_closed()  // rfc-quantity: v.v_closed(): whether the connection was closed (h3 emitted CloseConnection, its last output): the closing state, in which only CONNECTION_CLOSE is sent (RFC 9000 §10.2.1)
+    ||| !v.v_req_body_open(id)  // rfc-quantity: v.v_req_body_open(id): whether stream id carries a response whose head was sent with its body to follow and whose sending part is still open, RFC 9114 §4.1's DATA after the one HEADERS of the response (H3Conn's ReqState: resp_open set by send_response without fin; send_open cleared by a finished response, STOP_SENDING or a reset)
+    ||| (v.v_req_state(id)->0.is_head && d.len() > 0)  // rfc-quantity: v.v_req_state(id): the request's state, read only for is_head, whether its method was HEAD, which forbids response content (RFC 9114 §4.1 with RFC 9110 §9.3.2)
+    ||| h3_body_too_long(d)
+}
+
+/// `allowed_h3_body_err` is not vacuous: an empty piece on a stream whose response head was sent, on an open
+/// connection, may not be refused.
+pub proof fn lemma_allowed_h3_body_err_rejects(v: SpecH3, id: u64)
+    requires
+        !v.v_closed(),
+        v.v_req_body_open(id),
+    ensures
+        !allowed_h3_body_err(v, id, Seq::empty()),
+{
+}
+
+/// The stream tables' invariant, which `H3Api::lemma_wf` states: request streams are client bidirectional streams
+/// (keys 0 mod 4), peer uni streams are 2 mod 4, and a request whose FIN was seen and whose sending part is closed is
+/// forgotten (so a request the transport has finished is no longer tracked).
+pub open spec fn h3_inv(v: SpecH3) -> bool {
+    forall|x: u64|
+        (v.v_req_known(x) ==> x % 4 == 0 && !(v.v_req_state(x)->0.fin_seen && !v.v_req_state(x)->0.send_open))
+            && (v.v_uni_known(x) ==> x % 4 == 2)
+}
 /// Cost constants (§7.5: set with headroom; a fill may lower one, never raise it without a ruling): per byte, per
 /// call, per tree level (9b5's `L(n) + avl h`).
 pub closed spec fn c_h3_byte() -> nat {
@@ -155,6 +203,11 @@ pub open spec fn x_h3_send_response(r: SpecResponse, n: nat) -> nat {
     c_h3_byte() * (fields_size(resp_fields(r)) as nat + r.body.len() + 1) + x_h3_call(n)
 }
 
+/// `send_body`: the piece is the call's bytes.
+pub open spec fn x_h3_send_body(d: nat, n: nat) -> nat {
+    c_h3_byte() * (d + 1) + x_h3_call(n)
+}
+
 /// The view `new` starts from (`H3Conn::new`'s ensures).
 pub open spec fn h3_fresh(v: SpecH3) -> bool {
     &&& !v.v_closed()
@@ -179,6 +232,7 @@ pub trait H3Api: Sized {
             self.wf(),
         ensures
             self.mem_len() <= mem_h3(),
+            h3_inv(self.view()),
     ;
 
     fn new(Tracked(b): Tracked<&mut Budget>) -> (r: Self)
@@ -262,8 +316,22 @@ pub trait H3Api: Sized {
             old(b).n() - final(b).n() <= x_h3_call(old(self).mem_len()),
     ;
 
-    /// The response to request stream `stream_id` (one HEADERS and one DATA frame, with FIN: `one_response`).
-    fn send_response(&mut self, stream_id: u64, resp: &Response, Tracked(b): Tracked<&mut Budget>) -> (r: (
+    /// Whether the connection tracks stream `stream_id` (a request or a peer uni stream), the h3 side of the glue's
+    /// stream release (ruling H34-R1). O(log n).
+    fn tracked(&self, stream_id: u64, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf(),
+            old(b).n() >= x_h3_call(self.mem_len()),
+        ensures
+            r == (self.view().v_req_known(stream_id) || self.view().v_uni_known(stream_id)),
+            old(b).n() - final(b).n() <= x_h3_call(self.mem_len()),
+    ;
+
+    /// The response head to request stream `stream_id`, with `resp.body` as the first piece of its body (one HEADERS
+    /// frame, and a DATA frame if the body is not empty, in one write; ruling H34-R5, as quiche's `send_response`
+    /// and quinn's `send_response`). With `fin` the response is complete (`one_response_f`); without it the sending
+    /// part stays open for `send_body`.
+    fn send_response(&mut self, stream_id: u64, resp: &Response, fin: bool, Tracked(b): Tracked<&mut Budget>) -> (r: (
         Result<(), ()>,
         CapVec<Output>,
     ))
@@ -273,10 +341,28 @@ pub trait H3Api: Sized {
         ensures
             final(self).wf(),
             r.1.wf(),
-            h3_step_send_response(old(self).view(), final(self).view(), stream_id, resp@, Seq::empty(), r.1@, r.0),
-            r.0 is Err ==> allowed_h3_response_err(old(self).view(), stream_id, resp@),
+            h3_step_send_response(old(self).view(), final(self).view(), stream_id, resp@, fin, Seq::empty(), r.1@, r.0),
+            r.0 is Err ==> allowed_h3_response_err(old(self).view(), stream_id, resp@, fin),
             h3_close_codes_ok(outs_view(r.1@)),
             old(b).n() - final(b).n() <= x_h3_send_response(resp@, old(self).mem_len()),
+    ;
+
+    /// One more piece of the body of request stream `stream_id`'s response, as one DATA frame (none if empty) in one
+    /// write, with FIN if `fin` (ruling H34-R5, as quiche's `send_body` and quinn's `send_data`).
+    fn send_body(&mut self, stream_id: u64, data: &[u8], fin: bool, Tracked(b): Tracked<&mut Budget>) -> (r: (
+        Result<(), ()>,
+        CapVec<Output>,
+    ))
+        requires
+            old(self).wf(),
+            old(b).n() >= x_h3_send_body(data@.len() as nat, old(self).mem_len()),
+        ensures
+            final(self).wf(),
+            r.1.wf(),
+            h3_step_send_body(old(self).view(), final(self).view(), stream_id, data@, fin, Seq::empty(), r.1@, r.0),
+            r.0 is Err ==> allowed_h3_body_err(old(self).view(), stream_id, data@),
+            h3_close_codes_ok(outs_view(r.1@)),
+            old(b).n() - final(b).n() <= x_h3_send_body(data@.len() as nat, old(self).mem_len()),
     ;
 }
 
@@ -311,8 +397,12 @@ pub proof fn sat_H3Api(stream_id: u64, data: Seq<u8>, fin: bool, code: u64, resp
         h3_step_on_stream_data(r.1, r.1, stream_id, data, fin, Seq::empty(), Seq::empty()),
         h3_step_on_stream_reset(r.1, r.1, stream_id, code, Seq::empty(), Seq::empty()),
         h3_step_on_stop_sending(r.1, r.1, stream_id, code, Seq::empty(), Seq::empty()),
-        h3_step_send_response(r.1, r.1, stream_id, resp, Seq::empty(), Seq::empty(), Err(())),
-        allowed_h3_response_err(r.1, stream_id, resp),
+        h3_step_send_response(r.1, r.1, stream_id, resp, fin, Seq::empty(), Seq::empty(), Err(())),
+        allowed_h3_response_err(r.1, stream_id, resp, fin),
+        h3_step_send_body(r.1, r.1, stream_id, data, fin, Seq::empty(), Seq::empty(), Err(())),
+        allowed_h3_body_err(r.1, stream_id, data),
+        h3_inv(r.0),
+        h3_inv(r.1),
         h3_close_codes_ok(outs_view(Seq::empty())),
 {
     let c = h3_closed_view();

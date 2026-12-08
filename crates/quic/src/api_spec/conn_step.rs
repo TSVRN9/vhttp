@@ -106,13 +106,17 @@ pub open spec fn conn_step_accept(
 /// `backlog_step` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).
 pub open spec fn frame_backlog_step(old: SpecConn, new: SpecConn) -> bool {
     &&& new.now == old.now
-    &&& new.hs == old.hs
+    &&& new.hs.hs_path == old.hs.hs_path
+    &&& new.hs.ids == old.hs.ids
+    &&& new.hs.local_tp == old.hs.local_tp
+    &&& new.hs.peer_tp == old.hs.peer_tp
     &&& new.paths == old.paths
     &&& new.lc == old.lc
     &&& new.rec == old.rec
     &&& new.spaces == old.spaces
     &&& new.live == old.live
-    &&& new.cids == old.cids
+    &&& new.cids.cid_updates == old.cids.cid_updates
+    &&& new.cids.tokens_registered == old.cids.tokens_registered
     &&& new.out_log == old.out_log
     &&& new.polled == old.polled
 }
@@ -144,6 +148,8 @@ pub open spec fn conn_step_backlog_step(old: SpecConn, new: SpecConn) -> bool {
     // QS-4b (G1): the streams' step and the peer limits (conn/stream_count.rs).
     &&& conn_peer_step(old, new)
     &&& conn_limits_kept(old, new)
+    // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
+    &&& conn_rec_step(old, new)
 }
 
 /// `close` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).
@@ -446,6 +452,9 @@ pub open spec fn conn_step_on_handshake_complete(
         && v_crypto_drained(new, PacketKind::Handshake)
     // The frame (design §9.10): every field the op never writes.
     &&& frame_on_handshake_complete(old, new)
+    // QS-4b (G1): the streams' step and the peer limits (conn/stream_count.rs).
+    &&& conn_peer_step(old, new)
+    &&& conn_limits_kept(old, new)
 }
 
 /// `on_peer_params` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).
@@ -523,6 +532,9 @@ pub open spec fn conn_step_on_reset_candidate(old: SpecConn, new: SpecConn, tail
     &&& v_drained_kept(new, old)
     // The frame (design §9.10): every field the op never writes.
     &&& frame_on_reset_candidate(old, new)
+    // QS-4b (G1): the streams' step and the peer limits (conn/stream_count.rs).
+    &&& conn_peer_step(old, new)
+    &&& conn_limits_kept(old, new)
 }
 
 /// `on_timeout` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).
@@ -586,6 +598,9 @@ pub open spec fn conn_step_on_tls_alert(old: SpecConn, new: SpecConn, alert: u8,
     &&& new.v_crypto_kept(old)
     // The frame (design §9.10): every field the op never writes.
     &&& frame_on_tls_alert(old, new)
+    // QS-4b (G1): the streams' step and the peer limits (conn/stream_count.rs).
+    &&& conn_peer_step(old, new)
+    &&& conn_limits_kept(old, new)
 }
 
 /// `poll_cid_updates` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).
@@ -734,6 +749,36 @@ pub open spec fn conn_step_poll_transmit(old: SpecConn, new: SpecConn, now: u64,
     &&& v_drained_kept(new, old)
     // The frame (design §9.10): every field the op never writes.
     &&& frame_poll_transmit(old, new)
+}
+
+/// `stream_release` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).
+pub open spec fn frame_stream_release(old: SpecConn, new: SpecConn) -> bool {
+    &&& new.now == old.now
+    &&& new.hs == old.hs
+    &&& new.paths == old.paths
+    &&& new.lc == old.lc
+    &&& new.rec == old.rec
+    &&& new.spaces == old.spaces
+    &&& new.live == old.live
+    &&& new.crypto == old.crypto
+    &&& new.streams.dead == old.streams.dead
+    &&& new.streams.events == old.streams.events
+    &&& new.cids == old.cids
+    &&& new.out_log == old.out_log
+    &&& new.polled == old.polled
+}
+
+/// `Connection::stream_release`'s postcondition over the view (text unchanged but for the arguments' views), less `wf`,
+/// `settled` and the cost, which `ConnApi` states apart; plus the op's frame.
+pub open spec fn conn_step_stream_release(old: SpecConn, new: SpecConn, id: u64) -> bool {
+    &&& new.v_out_log() == old.v_out_log()
+    &&& new.v_events_spec() == old.v_events_spec()
+    &&& new.v_keeps_later(old)
+    // The frame (design §9.10): every field the op never writes.
+    &&& frame_stream_release(old, new)
+    // QS-4b (G1): the streams' step and the peer limits (conn/stream_count.rs).
+    &&& conn_release_step(old, new, id)
+    &&& conn_limits_kept(old, new)
 }
 
 /// `stream_reset` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).

@@ -33,6 +33,7 @@ impl Connection {
             cids: SpecCids { local_cids: self.local_cids, peer_cids: self.peer_cids, cid_updates: self.cid_updates@, tokens_registered: self.tokens_registered@ },
             out_log: self.out_log@,
             polled: self.polled@,
+            rs: match self.rs { Some(r) => Some(r.view()), None => None },
         }
     }
 }
@@ -1054,6 +1055,7 @@ pub(super) proof fn lemma_step_backlog_step(old: Connection, new: Connection, r:
         frame_backlog_step(old.view_spec(), new.view_spec()),
         conn_peer_step(old.view_spec(), new.view_spec()),
         conn_limits_kept(old.view_spec(), new.view_spec()),
+        conn_rec_step(old.view_spec(), new.view_spec()),
     ensures
         conn_step_backlog_step(old.view_spec(), new.view_spec()),
 {
@@ -1211,6 +1213,8 @@ pub(super) proof fn lemma_step_on_handshake_complete(old: Connection, new: Conne
     requires
         Connection::on_handshake_complete_ensures(old, new, alpn, now, rand, r),
         frame_on_handshake_complete(old.view_spec(), new.view_spec()),
+        conn_peer_step(old.view_spec(), new.view_spec()),
+        conn_limits_kept(old.view_spec(), new.view_spec()),
     ensures
         conn_step_on_handshake_complete(old.view_spec(), new.view_spec(), alpn@, now, rand@),
 {
@@ -1255,6 +1259,8 @@ pub(super) proof fn lemma_step_on_reset_candidate(old: Connection, new: Connecti
     requires
         Connection::on_reset_candidate_ensures(old, new, tail, now),
         frame_on_reset_candidate(old.view_spec(), new.view_spec()),
+        conn_peer_step(old.view_spec(), new.view_spec()),
+        conn_limits_kept(old.view_spec(), new.view_spec()),
     ensures
         conn_step_on_reset_candidate(old.view_spec(), new.view_spec(), tail@, now),
 {
@@ -1289,6 +1295,8 @@ pub(super) proof fn lemma_step_on_tls_alert(old: Connection, new: Connection, al
     requires
         Connection::on_tls_alert_ensures(old, new, alert, now),
         frame_on_tls_alert(old.view_spec(), new.view_spec()),
+        conn_peer_step(old.view_spec(), new.view_spec()),
+        conn_limits_kept(old.view_spec(), new.view_spec()),
     ensures
         conn_step_on_tls_alert(old.view_spec(), new.view_spec(), alert, now),
 {
@@ -1357,6 +1365,22 @@ pub(super) proof fn lemma_step_poll_transmit(old: Connection, new: Connection, n
     lemma_bridge_acks_later();
     lemma_bridge_crypto_kept();
     lemma_bridge_drained_kept();
+}
+
+/// `stream_release_ensures`'s ensures over the views is `conn_step_stream_release`.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_step_stream_release(old: Connection, new: Connection, id: u64)
+    requires
+        Connection::stream_release_ensures(old, new, id),
+        frame_stream_release(old.view_spec(), new.view_spec()),
+        conn_release_step(old.view_spec(), new.view_spec(), id),
+        conn_limits_kept(old.view_spec(), new.view_spec()),
+    ensures
+        conn_step_stream_release(old.view_spec(), new.view_spec(), id),
+{
+    lemma_bridge_out_log();
+    lemma_bridge_events_spec();
+    lemma_bridge_keeps_later();
 }
 
 /// `stream_reset_ensures`'s ensures over the views is `conn_step_stream_reset`.

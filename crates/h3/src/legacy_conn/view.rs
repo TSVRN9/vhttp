@@ -68,7 +68,7 @@ pub proof fn lemma_view_resp_err(c: LegacyH3Conn, id: u64, r: SpecResponse)
     ensures
         (c.closed() || !c.req_respondable(id) || !valid_response(r, c.req_state(id)->0.is_head)
             || !fits_peer(c.peer_max_field_section(), fields_size(resp_fields(r)))
-            || crate::api::h3_resp_too_long(r)) ==> crate::api::allowed_h3_response_err(c.spec_h3(), id, r),
+            || crate::api::h3_resp_too_long(r)) ==> crate::api::allowed_h3_response_err(c.spec_h3(), id, r, true),
 {
     lemma_view_acc(c);
 }

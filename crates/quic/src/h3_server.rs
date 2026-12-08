@@ -1137,8 +1137,18 @@ impl H3Server {
             proof {
                 assert(s[i] == e);
             }
+            let id = match &e {
+                StreamEvent::Data { id, .. } => *id,
+                StreamEvent::Reset { id, .. } => *id,
+                StreamEvent::StopSending { id, .. } => *id,
+            };
             self.feed(e, app);
+            // H34-R1: this glue keeps no stream past its events, so it releases each fed event's stream (a no-op unless
+            // it is an open peer stream): the transport credits the slot once the stream is also terminal, as before.
+            let ghost c1 = self.conn;
+            self.conn.stream_release(id);
             proof {
+                self.conn.lemma_keeps_trans(c1, c0);
                 self.conn.lemma_keeps_trans(c0, old(self).conn);
                 lemma_app_trans(a0, a1, app@);
                 let v = event_views(s.take(i + 1));

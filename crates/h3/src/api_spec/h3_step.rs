@@ -27,6 +27,10 @@ use wire::varint::*;
 #[allow(unused_imports)]
 use super::h3_vocab::{v_frame, v_rejected_id, v_req_call, v_req_fed, v_shutdown_outs, v_start_outs, v_state_before, v_step, v_uni_fed};
 
+#[cfg(verus_keep_ghost)]
+#[allow(unused_imports)]
+use crate::api::h3_body_too_long;
+
 verus! {
 
 /// `H3Conn::start`'s postcondition over the view (text unchanged but for the arguments' views), less `wf` and the cost,
@@ -149,7 +153,7 @@ pub open spec fn h3_step_on_stop_sending(old: SpecH3, new: SpecH3, stream_id: u6
 
 /// `H3Conn::send_response`'s postcondition over the view (text unchanged but for the arguments' views), less `wf` and the cost,
 /// which `H3Api` states apart. `frame` (stream-level) and `step` are its frame.
-pub open spec fn h3_step_send_response(old: SpecH3, new: SpecH3, stream_id: u64, resp: SpecResponse, o0: Seq<Output>, o1: Seq<Output>, r: Result<(), ()>) -> bool {
+pub open spec fn h3_step_send_response(old: SpecH3, new: SpecH3, stream_id: u64, resp: SpecResponse, fin: bool, o0: Seq<Output>, o1: Seq<Output>, r: Result<(), ()>) -> bool {
     &&& v_step(old, new, o0, o1)
     &&& new.v_goaways() == old.v_goaways()
     &&& new.v_closed() == old.v_closed()
@@ -159,19 +163,53 @@ pub open spec fn h3_step_send_response(old: SpecH3, new: SpecH3, stream_id: u64,
     &&& new.v_req_receiving(stream_id) == old.v_req_receiving(stream_id)
     &&& new.v_highest_accepted() == old.v_highest_accepted()
     &&& new.v_uni_seen() == old.v_uni_seen()
-    &&& r is Ok ==> !old.v_closed() && old.v_req_respondable(stream_id) && valid_response(
+    &&& r is Ok ==> !old.v_closed() && old.v_req_answerable(stream_id) && valid_response_f(
             resp,
             old.v_req_state(stream_id)->0.is_head,
+            fin,
         ) && fits_peer(old.v_peer_max_field_section(), fields_size(resp_fields(resp)))
-            && one_response(added(o0, o1), stream_id, resp) && !new.v_req_respondable(stream_id)
-            && (new.v_req_known(stream_id) ==> new.v_req_state(stream_id) == Some(
+            && one_response_f(added(o0, o1), stream_id, resp, fin)
+            && !new.v_req_answerable(stream_id) && (fin ==> !new.v_req_respondable(stream_id) && (new.v_req_known(
+            stream_id,
+        ) ==> new.v_req_state(stream_id) == Some(
             ReqState { send_open: false, ..old.v_req_state(stream_id)->0 },
+        ))) && (!fin ==> new.v_req_state(stream_id) == Some(
+            ReqState { resp_open: true, ..old.v_req_state(stream_id)->0 },
         ))
     &&& r is Err ==> o1 == o0 && new.v_req_state(stream_id) == old.v_req_state(stream_id)
-    &&& old.v_closed() || !old.v_req_respondable(stream_id) || !valid_response(
+    &&& old.v_closed() || !old.v_req_answerable(stream_id) || !valid_response_f(
             resp,
             old.v_req_state(stream_id)->0.is_head,
+            fin,
         ) ==> r is Err
+}
+
+/// `H3Conn::send_body`'s postcondition over the view, less `wf` and the cost, which `H3Api` states apart.
+pub open spec fn h3_step_send_body(old: SpecH3, new: SpecH3, stream_id: u64, data: Seq<u8>, fin: bool, o0: Seq<Output>, o1: Seq<Output>, r: Result<(), ()>) -> bool {
+    &&& v_step(old, new, o0, o1)
+    &&& new.v_goaways() == old.v_goaways()
+    &&& new.v_closed() == old.v_closed()
+    &&& new.v_peer_max_field_section() == old.v_peer_max_field_section()
+    &&& v_frame(old, new, Some(stream_id))
+    &&& new.v_req_hist(stream_id) == old.v_req_hist(stream_id)
+    &&& new.v_req_receiving(stream_id) == old.v_req_receiving(stream_id)
+    &&& new.v_highest_accepted() == old.v_highest_accepted()
+    &&& new.v_uni_seen() == old.v_uni_seen()
+    &&& r is Ok ==> !old.v_closed() && old.v_req_body_open(stream_id) && !(old.v_req_state(
+            stream_id,
+        )->0.is_head && data.len() > 0) && !h3_body_too_long(data) && body_piece_outs(
+            added(o0, o1),
+            stream_id,
+            data,
+            fin,
+        ) && (fin ==> !new.v_req_body_open(stream_id) && !new.v_req_respondable(stream_id) && (new.v_req_known(
+            stream_id,
+        ) ==> new.v_req_state(stream_id) == Some(
+            ReqState { send_open: false, ..old.v_req_state(stream_id)->0 },
+        ))) && (!fin ==> new.v_req_state(stream_id) == old.v_req_state(stream_id))
+    &&& r is Err ==> o1 == o0 && new.v_req_state(stream_id) == old.v_req_state(stream_id)
+    &&& old.v_closed() || !old.v_req_body_open(stream_id) || (old.v_req_state(stream_id)->0.is_head && data.len() > 0)
+            ==> r is Err
 }
 
 } // verus!

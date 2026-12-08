@@ -25,10 +25,11 @@ use quic::aead::MAX_UDP_PAYLOAD;
 #[allow(unused_imports)]
 use quic::crypto_stream::MAX_CRYPTO_BUFFER;
 #[allow(unused_imports)]
-use quic::h3_server::{AppEvent, SendError};
+use quic::h3_server::SendError;
+use quic::h3s_event::AppEvent;
 #[allow(unused_imports)]
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use quic::h3_server::app_grew;
+use quic::h3s_event::app_grew;
 #[allow(unused_imports)]
 use quic::payload::PacketKind;
 #[allow(unused_imports)]
@@ -218,7 +219,16 @@ pub open spec fn qs_ensures_on_reset_candidate(old: SpecQuicServer, new: SpecQui
 
 /// `QuicServer::send_response`'s postcondition over the view, text unchanged but for the arguments' views, less `wf` and the
 /// cost. Stand-in for T12's `send_response_ensures` (the split's f_ensures replaces it with no change of meaning).
-pub open spec fn qs_ensures_send_response(old: SpecQuicServer, new: SpecQuicServer, id: u64, resp: SpecResponse, a0: Seq<AppEvent>, a1: Seq<AppEvent>, r: Result<(), SendError>) -> bool {
+pub open spec fn qs_ensures_send_response(old: SpecQuicServer, new: SpecQuicServer, id: u64, resp: SpecResponse, fin: bool, a0: Seq<AppEvent>, a1: Seq<AppEvent>, r: Result<(), SendError>) -> bool {
+    &&& v_crypto_held_ok(new.v_conn_spec())
+    &&& new.v_one_rtt_forgotten()
+    &&& app_grew(a0, a1)
+    &&& v_drained_kept(new.v_conn_spec(), old.v_conn_spec())
+}
+
+/// `QuicServer::send_body`'s postcondition over the view, the same claims as `qs_ensures_send_response` (hand-written: the
+/// old `QuicServer` has no `send_body`; ruling H34-R5).
+pub open spec fn qs_ensures_send_body(old: SpecQuicServer, new: SpecQuicServer, id: u64, data: Seq<u8>, fin: bool, a0: Seq<AppEvent>, a1: Seq<AppEvent>, r: Result<usize, SendError>) -> bool {
     &&& v_crypto_held_ok(new.v_conn_spec())
     &&& new.v_one_rtt_forgotten()
     &&& app_grew(a0, a1)

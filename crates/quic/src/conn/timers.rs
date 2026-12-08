@@ -1549,7 +1549,7 @@ impl Connection {
                 }
                 let ghost u0 = bud.n();
                 tick(Tracked(bud), 1);
-                self.on_lost_frame_b(k, &frames[j], Tracked(bud));
+                self.on_lost_frame_nm_b(k, &frames[j], Tracked(bud));
                 proof {
                     lemma_lost_step(b0, u0, bud.n(), i as nat, cp, fi, j as nat);
                 }

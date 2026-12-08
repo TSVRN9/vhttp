@@ -15,6 +15,7 @@ impl<'a> QuicServer<'a> {
         reveal(wf_h3);
         let c = self.h3.conn();
         self.crypto_pending() || (matches!(c.phase(), Phase::Open) && c.has_stream_backlog()) || c.teardown_pending()
+            || c.has_rec_backlog()
     }
 
     /// D13: one bounded step of backlog. Open or not, at most `B_PUMP` of teardown freed (key discard fills slots on
@@ -132,6 +133,11 @@ impl<'a> QuicServer<'a> {
                 assert(c3.crypto_backlog() <= c2.crypto_backlog());
                 assert(c3.rx_measure() <= c0.rx_measure());
             }
+            // CONN-IF: the recovery pump's backlog and measure, nil on both (QC6A2-R10's tie, until the cutover).
+            old(self).h3.lemma_conn_wf();
+            self.h3.lemma_conn_wf();
+            old(self).h3.conn_spec().lemma_rec_idle_c();
+            cfin.lemma_rec_idle_c();
         }
         (Ghost(work), Ghost((delivered, freed, popped)))
     }
@@ -326,6 +332,11 @@ impl<'a> QuicServer<'a> {
         self.sync_keys();
         proof {
             assert(self.h3 == q0.h3 || q0.h3.conn_spec().phase_spec() is Closed);
+            // CONN-IF: the recovery pump's backlog and measure, nil on both (QC6A2-R10's tie, until the cutover).
+            old(self).h3.lemma_conn_wf();
+            self.h3.lemma_conn_wf();
+            old(self).h3.conn_spec().lemma_rec_idle_c();
+            self.h3.conn_spec().lemma_rec_idle_c();
         }
         Ghost(work)
     }
@@ -412,6 +423,11 @@ impl<'a> QuicServer<'a> {
         self.sync_keys();
         proof {
             assert(self.h3 == q0.h3 || q0.h3.conn_spec().phase_spec() is Closed);
+            // CONN-IF: the recovery pump's backlog and measure, nil on both (QC6A2-R10's tie, until the cutover).
+            old(self).h3.lemma_conn_wf();
+            self.h3.lemma_conn_wf();
+            old(self).h3.conn_spec().lemma_rec_idle_c();
+            self.h3.conn_spec().lemma_rec_idle_c();
         }
     }
 
@@ -618,6 +634,11 @@ impl<'a> QuicServer<'a> {
                 assert(c3.crypto_backlog() <= c2.crypto_backlog());
                 assert(c3.rx_measure() <= c0.rx_measure());
             }
+            // CONN-IF: the recovery pump's backlog and measure, nil on both (QC6A2-R10's tie, until the cutover).
+            old(self).h3.lemma_conn_wf();
+            self.h3.lemma_conn_wf();
+            old(self).h3.conn_spec().lemma_rec_idle_c();
+            cfin.lemma_rec_idle_c();
         }
         Ghost((delivered, freed, popped))
     }

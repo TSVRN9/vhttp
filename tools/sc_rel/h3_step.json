@@ -136,7 +136,7 @@
    "src": "crates/h3/src/conn.rs",
    "fn": "H3Conn::send_response",
    "name": "h3_step_send_response",
-   "sig": "old: SpecH3, new: SpecH3, stream_id: u64, resp: SpecResponse, o0: Seq<Output>, o1: Seq<Output>, r: Result<(), ()>",
+   "sig": "old: SpecH3, new: SpecH3, stream_id: u64, resp: SpecResponse, fin: bool, o0: Seq<Output>, o1: Seq<Output>, r: Result<(), ()>",
    "outs": {
     "out": [
      "o0",
@@ -157,6 +157,32 @@
     ]
    ],
    "doc": "`H3Conn::send_response`'s postcondition over the view (text unchanged but for the arguments' views), less `wf` and the cost,\nwhich `H3Api` states apart. `frame` (stream-level) and `step` are its frame."
+  },
+  {
+   "src": "crates/h3/src/conn.rs",
+   "fn": "H3Conn::send_body",
+   "name": "h3_step_send_body",
+   "sig": "old: SpecH3, new: SpecH3, stream_id: u64, data: Seq<u8>, fin: bool, o0: Seq<Output>, o1: Seq<Output>, r: Result<(), ()>",
+   "outs": {
+    "out": [
+     "o0",
+     "o1"
+    ]
+   },
+   "subst": {
+    "H3Conn": "SpecH3"
+   },
+   "text": [
+    [
+     "data@",
+     "data"
+    ],
+    [
+     "resp@",
+     "resp"
+    ]
+   ],
+   "doc": "`H3Conn::send_body`'s postcondition over the view, less `wf` and the cost, which `H3Api` states apart."
   }
  ]
 }

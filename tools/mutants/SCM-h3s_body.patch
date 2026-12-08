@@ -1,0 +1,13 @@
+diff --git a/crates/quic/src/h3_server_api.rs b/crates/quic/src/h3_server_api.rs
+index 0ecd1244..0301188a 100644
+--- a/crates/quic/src/h3_server_api.rs
++++ b/crates/quic/src/h3_server_api.rs
+@@ -218,7 +218,7 @@ pub proof fn lemma_allowed_h3s_send_err_rejected_rejects(v: SpecH3Server, id: u6
+ /// refuse the piece it takes (`allowed_h3_body_err` on the first `h3s_body_taken` bytes of `d`).
+ pub open spec fn allowed_h3s_body_err(v: SpecH3Server, id: u64, d: Seq<u8>, e: SendError) -> bool {
+     match e {
+-        SendError::Busy => !v.v_idle_spec(),  // rfc-quantity: v.v_idle_spec(): whether no earlier output is queued awaiting send credit, the queue holding only writes the streams' flow control did not admit yet (RFC 9000 §4.1)
++        SendError::Busy => !v.v_idle_spec() || d.len() == 0,  // rfc-quantity: v.v_idle_spec(): whether no earlier output is queued awaiting send credit, the queue holding only writes the streams' flow control did not admit yet (RFC 9000 §4.1)
+         SendError::Rejected => allowed_h3_body_err(v.h3, id, d.take(h3s_body_taken(d.len()) as int)),
+     }
+ }

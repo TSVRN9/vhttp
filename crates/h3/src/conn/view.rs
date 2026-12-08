@@ -43,6 +43,8 @@ pub proof fn lemma_view_acc(c: H3Conn)
         forall|id: u64| #[trigger] c.spec_h3().v_req_known(id) == c.req_known(id),
         forall|id: u64| #[trigger] c.spec_h3().v_req_receiving(id) == c.req_receiving(id),
         forall|id: u64| #[trigger] c.spec_h3().v_req_respondable(id) == c.req_respondable(id),
+        forall|id: u64| #[trigger] c.spec_h3().v_req_answerable(id) == c.req_answerable(id),
+        forall|id: u64| #[trigger] c.spec_h3().v_req_body_open(id) == c.req_body_open(id),
         forall|id: u64| #[trigger] c.spec_h3().v_req_hist(id) == c.req_hist(id),
         forall|id: u64| #[trigger] c.spec_h3().v_buffered_of(id) == 0,
         forall|id: u64| #[trigger] c.spec_h3().v_uni_known(id) == c.uni_known(id),
@@ -57,6 +59,12 @@ pub proof fn lemma_view_acc(c: H3Conn)
         assert(c.spec_h3().v_req_state(id) == c.req_state(id));
     }
     assert forall|id: u64| #[trigger] c.spec_h3().v_req_respondable(id) == c.req_respondable(id) by {
+        assert(c.spec_h3().v_req_state(id) == c.req_state(id));
+    }
+    assert forall|id: u64| #[trigger] c.spec_h3().v_req_answerable(id) == c.req_answerable(id) by {
+        assert(c.spec_h3().v_req_state(id) == c.req_state(id));
+    }
+    assert forall|id: u64| #[trigger] c.spec_h3().v_req_body_open(id) == c.req_body_open(id) by {
         assert(c.spec_h3().v_req_state(id) == c.req_state(id));
     }
 }
@@ -220,11 +228,11 @@ pub proof fn lemma_view_shutdown(old: H3Conn, new: H3Conn, o1: Seq<Output>)
 }
 
 /// `send_response`'s refusal clause over `H3Conn` is `allowed_h3_response_err` over the view.
-pub proof fn lemma_view_resp_err(c: H3Conn, id: u64, r: SpecResponse)
+pub proof fn lemma_view_resp_err(c: H3Conn, id: u64, r: SpecResponse, fin: bool)
     ensures
-        (c.closed() || !c.req_respondable(id) || !valid_response(r, c.req_state(id)->0.is_head)
+        (c.closed() || !c.req_answerable(id) || !valid_response_f(r, c.req_state(id)->0.is_head, fin)
             || !fits_peer(c.peer_max_field_section(), fields_size(resp_fields(r)))
-            || crate::api::h3_resp_too_long(r)) ==> crate::api::allowed_h3_response_err(c.spec_h3(), id, r),
+            || crate::api::h3_resp_too_long(r)) ==> crate::api::allowed_h3_response_err(c.spec_h3(), id, r, fin),
 {
     lemma_view_acc(c);
 }
@@ -236,21 +244,57 @@ pub proof fn lemma_view_send_response(
     new: H3Conn,
     id: u64,
     resp: &Response,
+    fin: bool,
     o1: Seq<Output>,
     r: Result<(), ()>,
 )
     requires
-        H3Conn::send_response_ensures_b(old, new, id, resp, o1, r),
+        H3Conn::send_response_ensures_b(old, new, id, resp, fin, o1, r),
     ensures
-        h3_step_send_response(old.spec_h3(), new.spec_h3(), id, resp@, Seq::empty(), o1, r),
-        (old.closed() || !old.req_respondable(id) || !valid_response(resp@, old.req_state(id)->0.is_head)
+        h3_step_send_response(old.spec_h3(), new.spec_h3(), id, resp@, fin, Seq::empty(), o1, r),
+        (old.closed() || !old.req_answerable(id) || !valid_response_f(resp@, old.req_state(id)->0.is_head, fin)
             || !fits_peer(old.peer_max_field_section(), fields_size(resp_fields(resp@)))
-            || crate::api::h3_resp_too_long(resp@)) ==> crate::api::allowed_h3_response_err(old.spec_h3(), id, resp@),
+            || crate::api::h3_resp_too_long(resp@)) ==> crate::api::allowed_h3_response_err(
+            old.spec_h3(),
+            id,
+            resp@,
+            fin,
+        ),
 {
     lemma_view_acc(old);
     lemma_view_acc(new);
     lemma_view_step(old, new, Seq::empty(), o1);
     lemma_view_frame(old, new, Some(id));
+}
+
+/// `send_body`'s ensures are `h3_step_send_body` over the view.
+pub proof fn lemma_view_send_body(
+    old: H3Conn,
+    new: H3Conn,
+    id: u64,
+    data: Seq<u8>,
+    fin: bool,
+    o1: Seq<Output>,
+    r: Result<(), ()>,
+)
+    requires
+        H3Conn::send_body_ensures_b(old, new, id, data, fin, o1, r),
+    ensures
+        h3_step_send_body(old.spec_h3(), new.spec_h3(), id, data, fin, Seq::empty(), o1, r),
+{
+    lemma_view_acc(old);
+    lemma_view_acc(new);
+    lemma_view_step(old, new, Seq::empty(), o1);
+    lemma_view_frame(old, new, Some(id));
+}
+
+/// `send_body`'s refusal clause over `H3Conn` is `allowed_h3_body_err` over the view.
+pub proof fn lemma_view_body_err(c: H3Conn, id: u64, d: Seq<u8>)
+    ensures
+        (c.closed() || !c.req_body_open(id) || (c.req_state(id)->0.is_head && d.len() > 0)
+            || crate::api::h3_body_too_long(d)) ==> crate::api::allowed_h3_body_err(c.spec_h3(), id, d),
+{
+    lemma_view_acc(c);
 }
 
 } // verus!

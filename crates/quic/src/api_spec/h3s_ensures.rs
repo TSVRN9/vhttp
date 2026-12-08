@@ -8,10 +8,12 @@ use super::conn_vocab::*;
 use super::h3s_view::SpecH3Server;
 use crate::datagram::{PathId, SpecPlain};
 #[allow(unused_imports)]
-use crate::h3_server::{AppEvent, SendError};
+use crate::h3_server::SendError;
+#[allow(unused_imports)]
+use crate::h3s_event::AppEvent;
 #[allow(unused_imports)]
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::h3_server::app_grew;
+use crate::h3s_event::app_grew;
 #[allow(unused_imports)]
 use crate::payload::PacketKind;
 #[allow(unused_imports)]
@@ -30,9 +32,12 @@ use h3::codes::*;
 use h3::conn::{Output, SpecOutput};
 #[allow(unused_imports)]
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use h3::conn::{added, critical, ctrl_preamble, one_response, reset_outs, writes_on};
+use h3::conn::{added, critical, ctrl_preamble, one_response_f, reset_outs, writes_on};
 #[allow(unused_imports)]
 use h3::message::SpecResponse;
+#[allow(unused_imports)]
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use crate::h3_server_api::h3s_resp_over;
 
 verus! {
 
@@ -137,7 +142,7 @@ pub open spec fn h3s_ensures_on_timeout(old: SpecH3Server, new: SpecH3Server, no
 
 /// `H3Server::send_response`'s postcondition over the view, text unchanged but for the arguments' views, less `wf`, `history_ok`
 /// (H3ServerApi::wf) and the cost. Stand-in for the H3-4 fill's `send_response_ensures`; `h3s_step_send_response` (h3s_compose.rs) composes it.
-pub open spec fn h3s_ensures_send_response(old: SpecH3Server, new: SpecH3Server, id: u64, resp: SpecResponse, a0: Seq<AppEvent>, a1: Seq<AppEvent>, r: Result<(), SendError>) -> bool {
+pub open spec fn h3s_ensures_send_response(old: SpecH3Server, new: SpecH3Server, id: u64, resp: SpecResponse, fin: bool, a0: Seq<AppEvent>, a1: Seq<AppEvent>, r: Result<(), SendError>) -> bool {
     &&& new.v_conn_spec().v_out_log() == old.v_conn_spec().v_out_log()
     &&& new.v_started_spec() == old.v_started_spec()
     &&& app_grew(a0, a1)
@@ -145,7 +150,9 @@ pub open spec fn h3s_ensures_send_response(old: SpecH3Server, new: SpecH3Server,
             && new.v_conn_spec() == old.v_conn_spec() && !old.v_idle_spec()
     &&& old.v_idle_spec() == !(r is Err && r->Err_0 == SendError::Busy)
     // h3's response is what was logged; a refusal logs nothing.
-    &&& r is Ok ==> exists|a: Seq<SpecOutput>| #[trigger] one_response(a, id, resp)
+    // The first piece is held whole (the glue's memory, `H3S_PIECE_CAP`), so a response over it is refused.
+    &&& r is Ok ==> !h3s_resp_over(resp)
+    &&& r is Ok ==> exists|a: Seq<SpecOutput>| #[trigger] one_response_f(a, id, resp, fin)
             && forall|j: u64| #[trigger] new.v_emitted(j) == old.v_emitted(j) + writes_on(a, j)
     &&& r is Err ==> forall|j: u64| #[trigger] new.v_emitted(j) == old.v_emitted(j)
     &&& new.v_conn_spec().v_crypto_kept(old.v_conn_spec())

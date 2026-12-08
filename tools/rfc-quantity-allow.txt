@@ -18,7 +18,7 @@ root	quic::crypto_allowed_err	883f5fe31fcf6026b20675b57a66defcc610d83fbf2c8bb8eb
 root	quic::recv_allowed_err	d6ea533dd904dd12fe61f73549138e9a3aa1a03c07f15b3ea30db405ccfa2e92
 root	quic::allowed_tp_err	2184c7b246808b2e5016faac260e409985d0769af8d67c9f3234e702235a4ec4
 root	quic::allowed_tp_err_from	33e2eaaef599a723803db09a3dcd86126f1be1cf6f0d2224597d27e180224d5d
-root	quictls::tp_allowed_err	66409216c916f2032f0d56d434c3dde8091d50d7f65dce802162196686eae02f
+root	quictls::tp_allowed_err	c85e0011b6c6b411f961e61203516d5dd9546b4a3809afa1de2e12d16a921335
 root	quictls::superseded_allowed_err	aee58a800d3974a5a07df7758c19460b4008b14f9779ad45b0255a2560738cb1
 root	quictls::key_changes_allowed_err	b6ae2e7a5f63459dc35bfd044138a143095957c19338e454ff1268da8768c3cb
 root	h3::line_allowed_err	df5a4749b8c7912ab2a4e8245bd0a3268f088901764ed3cd7c3d89840d3703b0
@@ -131,7 +131,7 @@ name	tls::flight_kx_allowed_err	tls::rfc_dh_zero_abort	group	the NamedGroup of t
 name	tls::flight_kx_allowed_err	tls::rfc_dh_zero_abort	z	the (EC)DHE shared secret of RFC 8446 §7.4.2, checked for the all-zero value
 name	tls::flight_kx_allowed_err	tls::rfc_dh_zero_abort	i	an octet position in the shared secret z (RFC 8446 §7.4.2, "the all-zero value")
 call	tls::allowed_tls_err	tls::allowed_tls_err	tls::spec_on_crypto	the handshake's outcome for this input, the alert RFC 8446 §4 and §6.2 prescribe as the frozen whole-unit spec transcribes it (each alert cited at its site there; a failed handshake repeats its alert, RFC 8446 §6.2)
-call	h3::allowed_h3_response_err	h3::allowed_h3_response_err	h3::valid_response	a well-formed response, RFC 9114 §4.1.2's malformed conditions and §4.3.2's :status, as the message spec transcribes them
+call	h3::allowed_h3_response_err	h3::allowed_h3_response_err	h3::valid_response_f	a well-formed response, RFC 9114 §4.1.2's malformed conditions and §4.3.2's :status, as the message spec transcribes them
 call	h3::allowed_h3_response_err	h3::allowed_h3_response_err	h3::fits_peer	the peer's SETTINGS_MAX_FIELD_SECTION_SIZE rule, RFC 9114 §4.2.2
 call	h3::allowed_h3_response_err	h3::allowed_h3_response_err	h3::fields_size	a field section's size, RFC 9114 §4.2.2 (name, value and 32 per line)
 call	h3::allowed_h3_response_err	h3::allowed_h3_response_err	h3::resp_fields	the response's field section, :status first (RFC 9114 §4.3.2)
@@ -178,12 +178,28 @@ call	shell::allowed_chain_err	shell::allowed_chain_err	shell::spec_chain	the ope
 name	shell::allowed_chain_err	shell::allowed_chain_err	e	the reason the chain is refused, the clause of RFC 5280 §4.1 or RFC 8446 §4.4.2-§4.4.2.2 its LoadErr variant names
 call	shell::allowed_load_err	shell::allowed_load_err	shell::spec_load	the operator's arguments and files read as the loader's grammar: RFC 7468 §2 PEM files, the address of RFC 4291 §2.2 or dotted IPv4, the key (spec_key, RFC 5208 §5, RFC 8017 §3.1-3.2) and the chain (spec_chain, RFC 5280 §4.1, RFC 8446 §4.4.2-§4.4.2.2)
 name	shell::allowed_load_err	shell::allowed_load_err	e	the reason the operator's inputs are refused, the clause of RFC 7468 §2, RFC 5208 §5, RFC 8017 §3.1-3.2, RFC 5280 §4.1 or RFC 8446 §4.4.2-§4.4.2.2 its LoadErr variant names
+name	h3::allowed_h3_body_err	h3::allowed_h3_body_err	id	the request stream the body is sent on, send_body's stream_id (RFC 9114 §4.1: DATA on the stream of the response's HEADERS)
+name	h3::allowed_h3_body_err	h3::allowed_h3_body_err	d	the body piece sent, whose emptiness decides whether a HEAD response carries content (RFC 9110 §9.3.2)
+name	h3::allowed_h3_body_err	h3::h3_body_too_long	d	the body piece, carried in one DATA frame whose length is a varint (RFC 9114 §7.2.1, RFC 9000 §16); with its frame header it must fit in memory to be sent
+call	quic::allowed_h3s_body_err	quic::allowed_h3s_body_err	h3::allowed_h3_body_err	h3's acceptance predicate for a refused body piece, its own root (RFC 9114 §4.1, RFC 9000 §10.2.1, §16)
+name	quic::allowed_h3s_body_err	quic::allowed_h3s_body_err	e	the refusal send_body returns, Busy or Rejected (RFC 9000 §4.1 for Busy's flow-controlled backlog)
+name	quic::allowed_h3s_body_err	quic::allowed_h3s_body_err	v.h3	the HTTP/3 connection's view, passed whole to h3's acceptance predicate (RFC 9114 §4.1)
+name	quic::allowed_h3s_body_err	quic::allowed_h3s_body_err	d	the body piece offered, of which the glue takes a chunk and h3 judges that part (RFC 9000 §4.1: the rest waits with the application until flow control admits it)
+name	quic::allowed_h3s_body_err	quic::h3s_body_taken	d	the piece's length, of which the glue takes at most one chunk (RFC 9000 §4.1: the rest waits with the application)
+call	quictls::allowed_qs_body_err	quictls::allowed_qs_body_err	quic::allowed_h3s_body_err	the glue's acceptance predicate for a refused body piece, its own root (RFC 9000 §4.1, RFC 9114 §4.1)
+name	quictls::allowed_qs_body_err	quictls::allowed_qs_body_err	v.h3s	the h3-over-QUIC glue's view, passed whole to its acceptance predicate (RFC 9114 §4.1)
+call	quic::allowed_h3s_send_err	quic::h3s_resp_over	h3::fields_size	a field section's size, RFC 9114 §4.2.2 (name, value and 32 per line), bounding the encoded HEADERS frame the glue holds
+call	quic::allowed_h3s_send_err	quic::h3s_resp_over	h3::resp_fields	the response's field section, :status first (RFC 9114 §4.3.2)
+name	quic::allowed_h3s_send_err	quic::h3s_resp_over	r.body	the response's content, carried in one DATA frame (RFC 9114 §7.2.1); the glue holds it unsent until flow control admits it (RFC 9000 §4.1)
 root	shell::allowed_key_err	b7af0d03e2412707e31fdb09e6318c607264a8beb2fae2b9c1b712655632a3db
 root	shell::allowed_chain_err	d564e1fe48b7f466a3a931c259453429ffa811cf275801d817e1088110961be9
 root	shell::allowed_load_err	90508f60ef225f100e0f82037fdd6eb83e90c07642c277f4a7fb907c92b03819
-root	h3::allowed_h3_response_err	eef4cd3bbf1f013491245d0279ffcfdb0b51c85c5672b810da3f69a25d37b0ba
-root	quic::allowed_h3s_send_err	3780ae0bb62eaa641ff0ed80708f73f90d4393d21e468a546c798116317eb70e
-root	quictls::allowed_qs_send_err	3721b20e00cb123a6be284aef9d15e57ed93b627737793a537c4c87a1281d96f
+root	h3::allowed_h3_response_err	0e2934337d33c00e1a81eded5b9001f8a74e8a2c10835e87fbaed3b2f0ad1957
+root	quic::allowed_h3s_send_err	f60db7ee4fb93723a6a31ab88377aecb917860129b525e8b3e05ef2903d9f952
+root	quictls::allowed_qs_send_err	62bf923a251fb3b7bb385d5470ea3d5a696de48ceab41a346ca290e1a3c59564
+root	h3::allowed_h3_body_err	ac077dc950feb443372feff2df6070e8770eea91d353333c50a89d0a5ecc59dd
+root	quic::allowed_h3s_body_err	74be2c26df2edfaf9aee7c54f1ec8edd79e50f3d680c8cc15c2f9569dc4f0ea2
+root	quictls::allowed_qs_body_err	0cd5642e70bc2772d5d219dcd4e42d5bc3658f8099f741bfd97482b87955adbc
 call	h3::allowed_req_err	h3::allowed_req_err	h3::rfc_request_stream	the request stream's events and error for its bytes and FIN, RFC 9114 §4.1's frame sequence, §4.1.2's malformed messages, §7.1's frame layout and §7.2's frame types as the request spec transcribes them
 call	h3::allowed_hdr_err	h3::allowed_hdr_err	h3::rfc_headers	a complete HEADERS payload in its phase: the field section decoded (RFC 9204 §4.5), then validated as a request head (RFC 9114 §4.1.2, §4.3.1) or trailers (RFC 9114 §4.1), or refused after the trailers (RFC 9114 §4.1)
 call	h3::allowed_rest_err	h3::rest2	h3::rfc_req	RFC 9114 §4.1's frame sequence from a frame boundary, as the request spec transcribes it

@@ -27,6 +27,7 @@ pub(super) open spec fn state_of(e: ReqEntry) -> ReqState {
         receiving: e.rx_open,
         head: e.head,
         send_open: e.send_open,
+        resp_open: false,
         fin_seen: e.fin_seen,
         is_head: e.is_head,
     }

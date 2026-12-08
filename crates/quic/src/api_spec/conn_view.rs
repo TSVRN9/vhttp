@@ -13,6 +13,7 @@ use crate::handshake::HandshakeIds;
 use crate::lifecycle::{IdleTimer, Lifecycle};
 use crate::path::Paths;
 use crate::ack_track::RecvPns;
+use super::conn_api::SpecRecovery;
 use crate::recovery::Recovery;
 use crate::recv_stream::StreamEvent;
 use crate::route::CidUpdate;
@@ -108,6 +109,9 @@ pub struct SpecConn {
     pub out_log: Seq<SpecOutDatagram>,
     /// The frames polled for the datagram being built (`polled_placed`).
     pub polled: Seq<SpecFrame>,
+    /// The budgeted chain's recovery by its D18 view (`RecSpaces::view`), on a connection `accept_b` built (CONN-IF,
+    /// ruling QC6A2-R10: `conn_has_backlog` and `backlog_step`'s progress read its backlog). No frame names it.
+    pub rs: Option<SpecRecovery>,
 }
 
 } // verus!

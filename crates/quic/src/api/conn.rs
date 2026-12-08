@@ -24,7 +24,7 @@ use crate::datagram::{OutDatagram, PathId, PlainPacket, SpecOutDatagram, SpecPla
 #[cfg(verus_keep_ghost)]
 use crate::datagram::plain_wf;
 #[cfg(verus_keep_ghost)]
-use crate::conn::conn_peer_inv;
+use crate::conn::{conn_peer_inv, v_rec_backlog};
 use crate::lifecycle::Phase;
 use crate::path::PathState;
 use crate::payload::PacketKind;
@@ -91,12 +91,15 @@ pub open spec fn conn_inv(v: SpecConn) -> bool {
     &&& conn_peer_inv(v)
 }
 
-/// D13's backlog at the connection: a stream with bytes or its FIN left to deliver while open, or a non-empty teardown
-/// slot. `backlog_step` lowers the progress measure while it holds (`conn_step_backlog_step`). A free fn over the view,
-/// so callers' relations can name it without the trait (S8 finding 2).
+/// D13's backlog at the connection: a stream with bytes or its FIN left to deliver while open, a non-empty teardown
+/// slot, or (D18, CONN-IF ruling QC6A2-R10) acknowledged or lost records or teardown nodes the recovery pump has left.
+/// `backlog_step` lowers the progress measure `v_rx_measure() + v_rec_measure()` while it holds
+/// (`conn_step_backlog_step`). A free fn over the view, so callers' relations can name it without the trait (S8
+/// finding 2).
 pub open spec fn conn_has_backlog(v: SpecConn) -> bool {
     ||| v.v_phase_spec() is Open && v.v_stream_backlog()
     ||| v.v_td_pending()
+    ||| v_rec_backlog(v)
 }
 
 /// A connection whose drop frees nothing larger than a constant (rule 7: frees are charged where values are dropped):
@@ -425,6 +428,18 @@ pub trait ConnApi: Sized {
             old(b).n() - final(b).n() <= x_conn(0),
     ;
 
+    /// H34-R1: the application is done with peer stream `id`; only now may the transport remove it and credit its
+    /// slot (MAX_STREAMS, RFC 9000 §4.6). A no-op unless `id` is an open, unreleased peer stream (O(log n)).
+    fn stream_release(&mut self, id: u64, Tracked(b): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(b).n() >= x_conn(0),
+        ensures
+            final(self).wf(),
+            conn_step_stream_release(old(self).view(), final(self).view(), id),
+            old(b).n() - final(b).n() <= x_conn(0),
+    ;
+
     fn stream_stop_sending(&mut self, id: u64, code: u64, Tracked(b): Tracked<&mut Budget>)
         requires
             old(self).wf(),
@@ -722,6 +737,7 @@ pub open spec fn conn_sat(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_pee
     &&& conn_step_stream_write(z, z, 0, Seq::empty(), false, Err(()))
     &&& conn_step_stream_reset(z, z, 0, 0)
     &&& conn_step_stream_stop_sending(z, z, 0, 0)
+    &&& conn_step_stream_release(z, z, 0)
     &&& conn_step_poll_stream_events(z, z, Seq::empty(), Seq::empty())
     &&& cid_poll_bound(z) >= 0
     &&& conn_step_poll_cid_updates(z, z, Seq::empty(), Seq::empty())
@@ -832,6 +848,7 @@ pub fn sat_ConnApi() -> (r: (Ghost<SpecConn>, Ghost<SpecConn>, TransportParams, 
         },
         out_log: Seq::empty(),
         polled: Seq::empty(),
+        rs: None,
     };
     let ghost zc = SpecConn { lc: SpecLifecycle { lc: lc_closed, idle }, ..z };
     proof {

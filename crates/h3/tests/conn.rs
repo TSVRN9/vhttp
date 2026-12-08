@@ -849,10 +849,10 @@ fn outbound_twins_agree() {
     let r = resp(200, &[("content-type", "text/plain"), ("x-long", &"v".repeat(300))], "hello");
     let mut oa = Vec::new();
     assert_eq!(a.send_response(0, &r, &mut oa), Ok(()));
-    let (res, o) = b.send_response(0, &r, Tracked::assume_new());
+    let (res, o) = b.send_response(0, &r, true, Tracked::assume_new());
     assert_eq!(res, Ok(()));
     assert_eq!(writes(&oa), writes_new(o));
-    let (res, o) = b.send_response(0, &r, Tracked::assume_new());
+    let (res, o) = b.send_response(0, &r, true, Tracked::assume_new());
     assert_eq!(res, Err(()));
     assert_eq!(o.len(), 0);
     let mut oa = Vec::new();
@@ -893,11 +893,11 @@ fn h3api_request_lifecycle() {
     assert_eq!(kinds(c.on_stream_data(0, &rest, false, Tracked::assume_new())), vec!["body 0 hi"]);
     assert_eq!(kinds(c.on_stream_data(0, &[], true, Tracked::assume_new())), vec!["end 0"]);
     let r = resp(200, &[("content-type", "text/plain")], "ok");
-    let (res, o) = c.send_response(0, &r, Tracked::assume_new());
+    let (res, o) = c.send_response(0, &r, true, Tracked::assume_new());
     assert_eq!((res, kinds(o)), (Ok(()), vec!["write 0".to_string()]));
-    assert_eq!(c.send_response(0, &r, Tracked::assume_new()).0, Err(()));
+    assert_eq!(c.send_response(0, &r, true, Tracked::assume_new()).0, Err(()));
     assert_eq!(kinds(c.on_stream_data(4, &get("/a"), false, Tracked::assume_new())), vec!["req 4"]);
     assert_eq!(kinds(c.on_stream_reset(4, 0, Tracked::assume_new())), vec![format!("reset 4 {H3_REQUEST_INCOMPLETE}")]);
-    assert_eq!(c.send_response(4, &r, Tracked::assume_new()).0, Err(()));
+    assert_eq!(c.send_response(4, &r, true, Tracked::assume_new()).0, Err(()));
     assert_eq!(kinds(c.on_stop_sending(3, 0, Tracked::assume_new())), vec![format!("close {H3_CLOSED_CRITICAL_STREAM}")]);
 }
