@@ -49,4 +49,28 @@ pub proof fn lemma_keeps_later_crypto_kept(c: SpecConn, o: SpecConn)
 {
 }
 
+/// A step that keeps `keeps_later` leaves the 1-RTT liveness alone and every drained CRYPTO level drained (its CRYPTO
+/// streams are unchanged).
+pub proof fn lemma_keeps_later_live_drained(c: SpecConn, o: SpecConn)
+    requires
+        c.v_keeps_later(o),
+    ensures
+        c.v_live(PacketKind::OneRtt) == o.v_live(PacketKind::OneRtt),
+        v_drained_kept(c, o),
+        c.v_phase_spec() is Open ==> o.v_phase_spec() is Open,
+{
+    assert forall|k: PacketKind| #[trigger] v_crypto_drained(o, k) implies v_crypto_drained(c, k) by {
+        assert(c.v_crypto_base_spec(k) == o.v_crypto_base_spec(k));
+        assert(c.v_crypto_contiguous_spec(k) == o.v_crypto_contiguous_spec(k));
+    }
+}
+
+/// `keeps_later` is reflexive.
+pub proof fn lemma_keeps_later_refl(c: SpecConn)
+    ensures
+        c.v_keeps_later(c),
+{
+    assert forall|t: u64| t < u64::MAX && t <= c.now && #[trigger] c.v_timers_later(t) implies c.v_timers_later(t) by {}
+}
+
 } // verus!
