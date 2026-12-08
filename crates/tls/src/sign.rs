@@ -48,6 +48,7 @@ pub open spec fn spec_cv_signature(key: SpecSigningKey, th: Seq<u8>, salt: Seq<u
 pub fn cv_content(th: &[u8; 32]) -> (res: (Vec<u8>, Ghost<nat>))
     ensures
         res.0@ == spec_cv_content(th@),
+        res.0@.len() == 130,
         res.1@ == c_cv_content(),
 {
     // One exact buffer (9b4 T11): 64 spaces, the context string, the separator, the hash.
@@ -106,6 +107,21 @@ fn sign_ecdsa(d: &[u8; 32], content: &Vec<u8>) -> (r: (Option<Vec<u8>>, Ghost<na
     }
 }
 
+fn sign_rsa(k: &RsaKey, content: &Vec<u8>, salt: &[u8; 32]) -> (r: (Vec<u8>, Ghost<nat>))
+    requires
+        key_wf(SpecSigningKey::Rsa(k@)),
+        content@.len() == 130,
+    ensures
+        r.0@ == spec_rsassa_pss_sign(k@.0, content@, salt@),
+        r.1@ <= c_rsa_sign_max(),
+{
+    let (s, Ghost(w)) = rsa_pss_sha256_sign(&k.0, content, salt);
+    proof {
+        lemma_c_rsa_sign_max(k.0.n@.len(), k.0.d@.len(), bitlen(k.0@.n), 130);
+    }
+    (s, Ghost(w))
+}
+
 //= https://www.rfc-editor.org/rfc/rfc8446#section-4.4.3
 //# In addition, the signature algorithm MUST be compatible with the key
 //# in the sender's end-entity certificate.  RSA signatures MUST use an
@@ -136,10 +152,7 @@ pub fn sign_cv(key: &SigningKey, th: &[u8; 32], salt: &[u8; 32]) -> (res: (Resul
             }
         },
         SigningKey::Rsa(k) => {
-            let (s, Ghost(w)) = rsa_pss_sha256_sign(&k.0, &content, salt);
-            proof {
-                lemma_c_rsa_sign_max(k.0.n@.len(), k.0.d@.len(), bitlen(k.0@.n), 130);
-            }
+            let (s, Ghost(w)) = sign_rsa(k, &content, salt);
             (s, Ghost(wc + w))
         },
     };
