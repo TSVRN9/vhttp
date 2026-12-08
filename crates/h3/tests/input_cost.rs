@@ -341,7 +341,7 @@ fn completing_ok(name: &str, m: usize, r: &Run, fr: usize) -> Vec<String> {
 #[test]
 fn cookie_lines_linear() {
     let (v, mut fails, mut whole, mut bytewise) = (34, Vec::new(), Vec::new(), Vec::new());
-    for m in [226, 452, 904] {
+    for m in [113, 226, 452] {
         let fr = headers(&cookie_lines(m, v));
         if m == 226 {
             assert_eq!(fr.len(), 8147, "the RCA's frame bytes at n = 226");
@@ -365,7 +365,7 @@ fn cookie_lines_linear() {
 #[test]
 fn cookie_rescans_linear() {
     let (mut fails, mut rows) = (Vec::new(), Vec::new());
-    for m in [215, 430, 860] {
+    for m in [53, 107, 215] {
         let mut lines = accept_lines(m);
         lines.extend(cookie_lines(m, 0));
         let fr = headers(&lines);
@@ -411,13 +411,13 @@ fn huffman_max_expansion() {
 
 #[test]
 fn headers_bytewise() {
-    let fr = headers(&date_lines(413, 120));
-    assert_eq!(fr.len(), 50399, "the RCA's frame bytes");
+    let fr = headers(&date_lines(206, 120));
+    assert_eq!(fr.len(), 25145, "the RCA's frame bytes");
     let (r, ev) = feed_request(&fr, 1, "byte");
-    assert_eq!(head_fields(&ev).len(), 413);
-    report("headers_bytewise", 413, &r);
+    assert_eq!(head_fields(&ev).len(), 206);
+    report("headers_bytewise", 206, &r);
     let l = r.0.len() - 1;
-    let fails = per_call_ok("headers_bytewise", 413, &r.0[..l], true, H3_F);
+    let fails = per_call_ok("headers_bytewise", 206, &r.0[..l], true, H3_F);
     assert!(fails.is_empty(), "{fails:#?}");
 }
 
@@ -731,13 +731,13 @@ const PSEUDO_SIZE: usize = (7 + 3 + 32) + (7 + 5 + 32) + (5 + 1 + 32) + (10 + 1 
 #[test]
 #[ignore = "9b5 Task 10: the request stream decodes the whole HEADERS frame in the completing call"]
 fn headers_bytewise_flat() {
-    let fr = headers(&date_lines(413, 120));
-    assert_eq!(fr.len(), 50399, "9b3's frame bytes");
+    let fr = headers(&date_lines(206, 120));
+    assert_eq!(fr.len(), 25145, "9b3's frame bytes");
     let (r, res, ev) = feed_flat(&fr, 1, "byte");
     assert_eq!(res, Ok(()));
-    assert_eq!(head_fields(&ev).len(), 413);
-    report("headers_bytewise_flat", 413, &r);
-    let fails = per_call_ok("headers_bytewise_flat", 413, &r.0, true, H3_F);
+    assert_eq!(head_fields(&ev).len(), 206);
+    report("headers_bytewise_flat", 206, &r);
+    let fails = per_call_ok("headers_bytewise_flat", 206, &r.0, true, H3_F);
     assert!(fails.is_empty(), "{fails:#?}");
 }
 

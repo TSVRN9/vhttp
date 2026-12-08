@@ -219,9 +219,9 @@ fn decoded_budget() {
     assert_eq!(run(&frame(0x01, &p), false).0, Err(ReqError::Stream(H3_EXCESSIVE_LOAD)));
     // A HEADERS frame announcing more than MAX_FIELD_SECTION_SIZE: rejected from its header.
     let mut h = Vec::new();
-    serialize_frame_header(0x01, 65537, &mut h);
+    serialize_frame_header(0x01, 32769, &mut h);
     assert_eq!(run(&h, false).0, Err(ReqError::Stream(H3_EXCESSIVE_LOAD)));
-    // Exact boundary: a valid request whose Σ(name + value + 32) is exactly 65536 is accepted;
+    // Exact boundary: a valid request whose Σ(name + value + 32) is exactly 32768 is accepted;
     // one more line is over the budget.
     let mut f = vec![
         fl(":method", "GET"),
@@ -230,9 +230,9 @@ fn decoded_budget() {
         fl(":path", "/"),
     ];
     let size = |f: &[FieldLine]| f.iter().map(|l| l.name.len() + l.value.len() + 32).sum::<usize>();
-    let pad = 65536 - size(&f) - ("x-pad".len() + 32);
+    let pad = 32768 - size(&f) - ("x-pad".len() + 32);
     f.push(fl("x-pad", &"a".repeat(pad)));
-    assert_eq!(size(&f), 65536);
+    assert_eq!(size(&f), 32768);
     assert_eq!(run(&headers(&f), true), (Ok(()), get_events()));
     f.push(fl("x", ""));
     assert_eq!(run(&headers(&f), true).0, Err(ReqError::Stream(H3_EXCESSIVE_LOAD)));

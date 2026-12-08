@@ -312,7 +312,7 @@ fn min_uni_literal() {
 fn control_stream_opened() {
     let mut s = est();
     let v = poll_all(&mut s, 20);
-    let want = stream(3, 0, &[0x00, 0x04, 0x07, 0x06, 0x80, 0x01, 0x00, 0x00, 0x21, 0x00], false);
+    let want = stream(3, 0, &[0x00, 0x04, 0x07, 0x06, 0x80, 0x00, 0x80, 0x00, 0x21, 0x00], false);
     assert!(any_frame(&v, &want));
 }
 
@@ -448,7 +448,7 @@ fn shutdown_before_started_keeps_settings() {
     s.conn_mut().on_peer_params(&ptp(), 10);
     s.conn_mut().on_handshake_complete(b"h3", 10, &rnd(2));
     s.pump(&mut app);
-    let want = stream(3, 0, &[0x00, 0x04, 0x07, 0x06, 0x80, 0x01, 0x00, 0x00, 0x21, 0x00], false);
+    let want = stream(3, 0, &[0x00, 0x04, 0x07, 0x06, 0x80, 0x00, 0x80, 0x00, 0x21, 0x00], false);
     assert!(any_frame(&poll_all(&mut s, 20), &want));
 }
 
