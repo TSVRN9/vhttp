@@ -1,0 +1,467 @@
+//! `H3ServerG<C, H>` (fill H3-4, `impl H3ServerApi`): the h3-over-QUIC glue over any `ConnApi` and `H3Api`. The fields
+//! hold the connection, h3, the per-stream pending response queue (ruling H34-R3) and the ghost write history; the
+//! view is `SpecH3Server`. `wf` carries the connection's and h3's, the queue's capacity, and G1's invariant
+//! (`h3s_g1`, h3s_g1.rs, with the glue's ghost `closed` flag: ruling H34F-R1).
+//!
+//! The methods are inherent while the fill is partial (the trait needs every method at once); each has the trait's
+//! signature and ensures, so the trait impl is these moved.
+#![allow(unused_imports)]
+use vstd::prelude::*;
+
+use crate::api::conn::ConnApi;
+use crate::api::cost::*;
+use crate::api_spec::conn_step::*;
+#[allow(unused_imports)]
+use crate::api_spec::conn_vocab::*;
+use crate::api_spec::h3s_compose::*;
+use crate::api_spec::h3s_view::{SpecH3Server, SpecPending};
+use crate::codes::MAX_CID_LEN;
+use crate::conn::{B_PUMP, RAND_LEN};
+use crate::h3_server_api::*;
+use crate::h3s_g1::*;
+use crate::lifecycle::Phase;
+use crate::payload::PacketKind;
+use crate::tp::TransportParams;
+use byteq::budget::Budget;
+use byteq::capvec::{CapVec, SlotType};
+use h3::api::H3Api;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::h3s_view::h3s_pending_bytes;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::conn_api::next_timeout_ok;
+#[cfg(verus_keep_ghost)]
+use crate::h3_server_compose::lemma_h3s_mem_parts;
+#[cfg(verus_keep_ghost)]
+use crate::tp::peer_tp_wf;
+#[cfg(verus_keep_ghost)]
+use h3::api::cost_log2;
+use wire::varint::VARINT_MAX;
+
+verus! {
+
+/// One stream's queued response bytes: the data, how far written, and whether FIN follows.
+pub struct PEntry {
+    pub id: u64,
+    pub data: Vec<u8>,
+    pub off: usize,
+    pub fin: bool,
+}
+
+impl SlotType for PEntry {
+
+}
+
+/// The pending queue: at most one entry per stream (H34-R3), in a fixed-capacity buffer.
+pub struct PendQ {
+    pub entries: CapVec<PEntry>,
+}
+
+impl PendQ {
+    pub open spec fn view(&self) -> Seq<SpecPending> {
+        self.entries@.map_values(
+            |e: PEntry| SpecPending { id: e.id, data: e.data@, off: e.off as nat, fin: e.fin },
+        )
+    }
+
+    /// Within capacity and bytes (`h3s_inv`), every entry's offset inside its data.
+    pub open spec fn wf(&self) -> bool {
+        &&& self.entries.wf()
+        &&& self.entries@.len() <= H3S_PENDING_CAP
+        &&& h3s_pending_bytes(self.view()) <= H3S_PENDING_BYTES
+        &&& forall|i: int| 0 <= i < self.entries@.len() ==> (#[trigger] self.entries@[i]).off <= self.entries@[i].data@.len()
+    }
+}
+
+pub struct H3ServerG<C: ConnApi, H: H3Api> {
+    pub conn: C,
+    pub h3: H,
+    pub started: bool,
+    pub pend: PendQ,
+    /// The connection's streams ended (G1's flag: after it the glue feeds h3 nothing).
+    pub closed: Ghost<bool>,
+    pub emitted: Ghost<spec_fn(u64) -> Seq<u8>>,
+    pub written: Ghost<spec_fn(u64) -> Seq<u8>>,
+    pub dropped: Ghost<Set<u64>>,
+}
+
+impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
+    pub open spec fn view(&self) -> SpecH3Server {
+        SpecH3Server {
+            conn: self.conn.view(),
+            h3: self.h3.view(),
+            started: self.started,
+            pending: self.pend.view(),
+            reset_ids: Set::empty(),
+            emitted: self.emitted@,
+            written: self.written@,
+            dropped: self.dropped@,
+        }
+    }
+
+    pub open spec fn wf(&self) -> bool {
+        &&& self.conn.wf()
+        &&& self.h3.wf()
+        &&& self.pend.wf()
+        &&& h3s_g1(self.conn.view(), self.h3.view(), self.closed@)
+    }
+
+    /// The connection's, h3's and the queue's bytes.
+    pub open spec fn mem_len(&self) -> nat {
+        self.conn.mem_len() + self.h3.mem_len() + h3s_pending_bytes(self.pend.view())
+    }
+
+    pub proof fn lemma_wf(&self)
+        requires
+            self.wf(),
+        ensures
+            h3s_inv(self.view()),
+            self.mem_len() <= mem_h3s(),
+    {
+        self.conn.lemma_wf();
+        self.h3.lemma_wf();
+        lemma_h3s_mem_parts();
+    }
+}
+
+/// A connection call's bound fits the glue's: `x_conn(d)` at most `x_h3s_bytes(d, n)` (and `x_conn(0)` at most
+/// `x_h3s_call(n)`).
+pub proof fn lemma_conn_le_glue(d: nat, n: nat)
+    ensures
+        x_conn(d) <= x_h3s_bytes(d, n),
+        x_conn(0) <= x_h3s_call(n),
+        x_h3s_call(n) <= x_h3s_bytes(d, n),
+{
+    lemma_conn_cost_values();
+    lemma_h3s_cost_values();
+    assert(0x4_0000 * d + 0x4_0000 <= 0x10_0000 * (d + 1)) by (nonlinear_arith);
+}
+
+impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
+    pub fn crypto_write(&mut self, level: PacketKind, data: &[u8], Tracked(b): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            !(level is OneRtt),
+            old(b).n() >= x_h3s_bytes(data@.len() as nat, old(self).mem_len()),
+        ensures
+            final(self).wf(),
+            conn_step_crypto_write(old(self).view().conn, final(self).view().conn, level, data@),
+            h3s_conn_only(old(self).view(), final(self).view()),
+            old(b).n() - final(b).n() <= x_h3s_bytes(data@.len() as nat, old(self).mem_len()),
+    {
+        proof {
+            lemma_conn_le_glue(data@.len() as nat, old(self).mem_len());
+        }
+        let ghost c0 = self.conn.view();
+        self.conn.crypto_write(level, data, Tracked(b));
+        proof {
+            lemma_g1_same(c0, self.conn.view(), self.h3.view(), self.closed@);
+        }
+    }
+}
+
+impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
+    pub fn on_peer_params(&mut self, tp: &TransportParams, now: u64, Tracked(b): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            peer_tp_wf(tp@),
+            old(b).n() >= x_h3s_call(old(self).mem_len()),
+        ensures
+            final(self).wf(),
+            conn_step_on_peer_params(old(self).view().conn, final(self).view().conn, *tp, now),
+            h3s_conn_only(old(self).view(), final(self).view()),
+            old(b).n() - final(b).n() <= x_h3s_call(old(self).mem_len()),
+    {
+        proof {
+            lemma_conn_le_glue(0, old(self).mem_len());
+        }
+        let ghost c0 = self.conn.view();
+        self.conn.on_peer_params(tp, now, Tracked(b));
+        proof {
+            lemma_g1_step(c0, self.conn.view(), self.h3.view(), self.closed@);
+        }
+        self.closed = Ghost(h3s_closed_after(c0, self.conn.view(), self.closed@));
+    }
+
+    pub fn on_handshake_complete(
+        &mut self,
+        alpn: &[u8],
+        now: u64,
+        rand: &[u8; RAND_LEN],
+        Tracked(b): Tracked<&mut Budget>,
+    )
+        requires
+            old(self).wf(),
+            old(b).n() >= x_h3s_bytes(alpn@.len() as nat, old(self).mem_len()),
+        ensures
+            final(self).wf(),
+            conn_step_on_handshake_complete(old(self).view().conn, final(self).view().conn, alpn@, now, rand@),
+            h3s_conn_only(old(self).view(), final(self).view()),
+            old(b).n() - final(b).n() <= x_h3s_bytes(alpn@.len() as nat, old(self).mem_len()),
+    {
+        proof {
+            lemma_conn_le_glue(alpn@.len() as nat, old(self).mem_len());
+        }
+        let ghost c0 = self.conn.view();
+        self.conn.on_handshake_complete(alpn, now, rand, Tracked(b));
+        proof {
+            lemma_g1_step(c0, self.conn.view(), self.h3.view(), self.closed@);
+        }
+        self.closed = Ghost(h3s_closed_after(c0, self.conn.view(), self.closed@));
+    }
+
+    pub fn on_tls_alert(&mut self, alert: u8, now: u64, Tracked(b): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(b).n() >= x_h3s_call(old(self).mem_len()),
+        ensures
+            final(self).wf(),
+            conn_step_on_tls_alert(old(self).view().conn, final(self).view().conn, alert, now),
+            h3s_conn_only(old(self).view(), final(self).view()),
+            old(b).n() - final(b).n() <= x_h3s_call(old(self).mem_len()),
+    {
+        proof {
+            lemma_conn_le_glue(0, old(self).mem_len());
+        }
+        let ghost c0 = self.conn.view();
+        self.conn.on_tls_alert(alert, now, Tracked(b));
+        proof {
+            lemma_g1_step(c0, self.conn.view(), self.h3.view(), self.closed@);
+        }
+        self.closed = Ghost(h3s_closed_after(c0, self.conn.view(), self.closed@));
+    }
+
+    pub fn on_reset_candidate(&mut self, tail: &[u8; 16], now: u64, Tracked(b): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(b).n() >= x_h3s_call(old(self).mem_len()),
+        ensures
+            final(self).wf(),
+            conn_step_on_reset_candidate(old(self).view().conn, final(self).view().conn, tail@, now),
+            h3s_conn_only(old(self).view(), final(self).view()),
+            old(b).n() - final(b).n() <= x_h3s_call(old(self).mem_len()),
+    {
+        proof {
+            lemma_conn_le_glue(0, old(self).mem_len());
+        }
+        let ghost c0 = self.conn.view();
+        self.conn.on_reset_candidate(tail, now, Tracked(b));
+        proof {
+            lemma_g1_step(c0, self.conn.view(), self.h3.view(), self.closed@);
+        }
+        self.closed = Ghost(h3s_closed_after(c0, self.conn.view(), self.closed@));
+    }
+
+    pub fn close(&mut self, code: u64, app: bool, reason: &[u8], now: u64, Tracked(b): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            code <= VARINT_MAX,
+            old(b).n() >= x_h3s_bytes(reason@.len() as nat, old(self).mem_len()),
+        ensures
+            final(self).wf(),
+            conn_step_close(old(self).view().conn, final(self).view().conn, code, app, reason@, now),
+            h3s_conn_only(old(self).view(), final(self).view()),
+            old(b).n() - final(b).n() <= x_h3s_bytes(reason@.len() as nat, old(self).mem_len()),
+    {
+        proof {
+            lemma_conn_le_glue(reason@.len() as nat, old(self).mem_len());
+        }
+        let ghost c0 = self.conn.view();
+        self.conn.close(code, app, reason, now, Tracked(b));
+        proof {
+            lemma_g1_step(c0, self.conn.view(), self.h3.view(), self.closed@);
+        }
+        self.closed = Ghost(h3s_closed_after(c0, self.conn.view(), self.closed@));
+    }
+
+    pub fn backlog_step(&mut self, Tracked(b): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(b).n() >= x_h3s_bytes(B_PUMP as nat, old(self).mem_len()),
+        ensures
+            final(self).wf(),
+            conn_step_backlog_step(old(self).view().conn, final(self).view().conn),
+            h3s_conn_only(old(self).view(), final(self).view()),
+            old(b).n() - final(b).n() <= x_h3s_bytes(B_PUMP as nat, old(self).mem_len()),
+    {
+        proof {
+            lemma_conn_le_glue(B_PUMP as nat, old(self).mem_len());
+        }
+        let ghost c0 = self.conn.view();
+        self.conn.backlog_step(Tracked(b));
+        proof {
+            lemma_g1_step(c0, self.conn.view(), self.h3.view(), self.closed@);
+        }
+        self.closed = Ghost(h3s_closed_after(c0, self.conn.view(), self.closed@));
+    }
+
+    pub fn discard_closed(&mut self, Tracked(b): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(b).n() >= x_h3s_bytes(B_PUMP as nat, old(self).mem_len()),
+        ensures
+            final(self).wf(),
+            conn_step_discard_closed(old(self).view().conn, final(self).view().conn),
+            h3s_conn_only(old(self).view(), final(self).view()),
+            old(b).n() - final(b).n() <= x_h3s_bytes(B_PUMP as nat, old(self).mem_len()),
+    {
+        proof {
+            lemma_conn_le_glue(B_PUMP as nat, old(self).mem_len());
+        }
+        let ghost c0 = self.conn.view();
+        self.conn.retire(Tracked(b));
+        proof {
+            lemma_g1_same(c0, self.conn.view(), self.h3.view(), self.closed@);
+        }
+    }
+
+    pub fn crypto_drop(&mut self, Tracked(b): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            !(old(self).view().conn.v_phase_spec() is Open),
+            old(b).n() >= x_h3s_bytes(B_PUMP as nat, old(self).mem_len()),
+        ensures
+            final(self).wf(),
+            h3s_crypto_drop_ok(old(self).view().conn, final(self).view().conn),
+            h3s_conn_only(old(self).view(), final(self).view()),
+            old(b).n() - final(b).n() <= x_h3s_bytes(B_PUMP as nat, old(self).mem_len()),
+    {
+        proof {
+            lemma_conn_le_glue(B_PUMP as nat, old(self).mem_len());
+        }
+        let ghost c0 = self.conn.view();
+        self.conn.crypto_drop(Tracked(b));
+        proof {
+            lemma_g1_same(c0, self.conn.view(), self.h3.view(), self.closed@);
+        }
+    }
+
+    pub fn phase(&self, Tracked(b): Tracked<&mut Budget>) -> (r: Phase)
+        requires
+            self.wf(),
+            old(b).n() >= x_h3s_call(self.mem_len()),
+        ensures
+            old(b).n() - final(b).n() <= x_h3s_call(self.mem_len()),
+            r == self.view().conn.v_phase_spec(),
+    {
+        proof {
+            lemma_conn_le_glue(0, self.mem_len());
+        }
+        self.conn.phase(Tracked(b))
+    }
+
+    pub fn is_live(&self, k: PacketKind, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf(),
+            old(b).n() >= x_h3s_call(self.mem_len()),
+        ensures
+            old(b).n() - final(b).n() <= x_h3s_call(self.mem_len()),
+            r == self.view().conn.v_live(k),
+    {
+        proof {
+            lemma_conn_le_glue(0, self.mem_len());
+        }
+        self.conn.is_live(k, Tracked(b))
+    }
+
+    pub fn crypto_unread(&self, level: PacketKind, Tracked(b): Tracked<&mut Budget>) -> (r: u64)
+        requires
+            self.wf(),
+            old(b).n() >= x_h3s_call(self.mem_len()),
+        ensures
+            old(b).n() - final(b).n() <= x_h3s_call(self.mem_len()),
+            r == self.view().conn.v_crypto_contiguous_spec(level) - self.view().conn.v_crypto_base_spec(level),
+    {
+        proof {
+            lemma_conn_le_glue(0, self.mem_len());
+        }
+        self.conn.crypto_unread(level, Tracked(b))
+    }
+
+    pub fn crypto_end(&self, k: PacketKind, Tracked(b): Tracked<&mut Budget>) -> (r: u64)
+        requires
+            self.wf(),
+            old(b).n() >= x_h3s_call(self.mem_len()),
+        ensures
+            old(b).n() - final(b).n() <= x_h3s_call(self.mem_len()),
+            r == self.view().conn.v_crypto_end_spec(k),
+            self.view().conn.v_crypto_base_spec(k) <= r,
+            r > 0 ==> self.view().conn.v_crypto_received(k, (r - 1) as nat),
+            self.view().conn.v_crypto_base_spec(k) <= self.view().conn.v_crypto_contiguous_spec(k) <= r,
+            forall|p: nat| #[trigger] self.view().conn.v_crypto_received(k, p) ==> p < r,
+    {
+        proof {
+            lemma_conn_le_glue(0, self.mem_len());
+            self.conn.lemma_wf();
+        }
+        self.conn.crypto_end(k, Tracked(b))
+    }
+
+    pub fn client_scid_len(&self, Tracked(b): Tracked<&mut Budget>) -> (r: usize)
+        requires
+            self.wf(),
+            old(b).n() >= x_h3s_call(self.mem_len()),
+        ensures
+            old(b).n() - final(b).n() <= x_h3s_call(self.mem_len()),
+            r == self.view().conn.v_client_scid_spec().len(),
+            r <= MAX_CID_LEN,
+    {
+        proof {
+            lemma_conn_le_glue(0, self.mem_len());
+            self.conn.lemma_wf();
+        }
+        self.conn.client_scid_len(Tracked(b))
+    }
+
+    pub fn has_stream_backlog(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf(),
+            old(b).n() >= x_h3s_call(self.mem_len()),
+        ensures
+            old(b).n() - final(b).n() <= x_h3s_call(self.mem_len()),
+            r == self.view().conn.v_stream_backlog(),
+    {
+        proof {
+            lemma_conn_le_glue(0, self.mem_len());
+        }
+        self.conn.has_stream_backlog(Tracked(b))
+    }
+
+    pub fn teardown_pending(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf(),
+            old(b).n() >= x_h3s_call(self.mem_len()),
+        ensures
+            old(b).n() - final(b).n() <= x_h3s_call(self.mem_len()),
+            r == self.view().conn.v_td_pending(),
+    {
+        proof {
+            lemma_conn_le_glue(0, self.mem_len());
+        }
+        self.conn.teardown_pending(Tracked(b))
+    }
+
+    pub fn can_send(&self) -> (r: bool)
+        requires
+            self.wf(),
+        ensures
+            r == self.view().v_idle_spec(),
+    {
+        self.pend.entries.len() == 0
+    }
+
+    pub fn next_timeout(&self, Tracked(b): Tracked<&mut Budget>) -> (r: Option<u64>)
+        requires
+            self.wf(),
+            old(b).n() >= x_h3s_call(self.mem_len()),
+        ensures
+            next_timeout_ok(self.view().conn, r),
+            old(b).n() - final(b).n() <= x_h3s_call(self.mem_len()),
+    {
+        proof {
+            lemma_conn_le_glue(0, self.mem_len());
+        }
+        self.conn.next_timeout(Tracked(b))
+    }
+}
+
+} // verus!

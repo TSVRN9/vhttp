@@ -162,4 +162,16 @@ pub proof fn lemma_g1_room(c: SpecConn, h: SpecH3, closed: bool)
     }
 }
 
+/// An op that leaves the streams alone (`new.streams == old.streams`: `crypto_read`, `crypto_write`, `poll_cid_updates`,
+/// `discard_closed`, `crypto_drop`) keeps the invariant, with the flag as it was.
+pub proof fn lemma_g1_same(old: SpecConn, new: SpecConn, h: SpecH3, closed: bool)
+    requires
+        h3s_g1(old, h, closed),
+        new.streams == old.streams,
+    ensures
+        h3s_g1(new, h, closed),
+        h3s_closed_after(old, new, closed) == closed,
+{
+}
+
 } // verus!
