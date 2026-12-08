@@ -159,3 +159,31 @@ CONN-IF2 (rulings H34F-R7..R10).
     `free_teardown_body` and `pump_backlog` (`backlog_step`).
   - Accept: api_spec/conn_step.rs `conn_step_accept` at 9e441af4.
   - `streams_fresh` at conn/stream_count.rs:33, against `Streams::new`'s ensures (streams/mod.rs).
+
+## 5. H3Api's send calls did not say when h3 may forget the stream (C9/C25, ruling H34F-R20)
+
+- **Defect**:
+  - `H3Api::send_response` and `send_body` stated each call's outputs and the stream's new `ReqState` while h3 kept
+    it. They did not state when h3 may drop it: `new.v_req_known(id) ==> ..` left `!new.v_req_known(id)` open on
+    every `Ok`.
+  - The glue queues the call's write and keeps it as an entry only while h3 will not write the stream again and the
+    stream is unreleased (`h3s_req_entry`: h3 tracks it with no FIN seen, or it is drained). A stream h3 dropped
+    before the peer's FIN is neither. Its entry could not be proved valid, and the release invariant (H3W-R18a)
+    could not tell a dropped stream from a drained one.
+  - `H3Conn` only drops a request in `end_send_b`, once both the request's FIN and our response's FIN are seen. That
+    fact was proved there but not carried to the interface.
+- **How it escaped**: the send calls' frame was written per output, from the h3 side. `on_stop_sending` had gained
+  the "dropped only after its FIN" clause (H34F-R16) when its client needed it. No client of the send calls existed
+  until H34F5, so nothing asked for theirs.
+- **Class**: C9/C25 (a frame missing on an op the client needs). This is the same shape as H34F-R16 and
+  H34F-R13/R14: a fact the implementation keeps, absent from the relation the client reads.
+- **Fix**: `h3_kept(old, new, id, false)` added to both ensures (crates/h3/src/api.rs). It is proved through
+  `send_response_b` and `send_body_b` (conn/respond.rs, from `end_send_b`'s ensures) and `lemma_kept_send`
+  (conn/api_impl.rs). `sat_H3Api` discharges it.
+- **Catch**: an H3Api-only lemma (H34F-R12 practice) that fails without the clause:
+  - `lemma_send_entry` (crates/quic/src/h3s_send.rs): after a send, the stream's entry holds from `H3Api` alone;
+  - the h3_glue lemmas behind it (crates/h3/src/api_spec/h3_glue.rs): `h3_send_step`, `lemma_send_quiet`,
+    `lemma_hh_send`, and the head link `h3_head_ok`.
+- The same pass added the frame the release invariant needs from the peer-event calls: `h3_resets_only(outs, id)` on
+  `on_stream_data`, `on_stream_reset` and `on_stop_sending` (ruling H3W-R18a). h3 resets or stops only the stream it
+  was fed. `apply_outs` consumes it in crates/quic/src/h3s_relall.rs's `wf_at`.

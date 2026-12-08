@@ -110,6 +110,8 @@ impl H3Conn {
             ) || !fits_peer(old(self).peer_max_field_section(), fields_size(resp_fields(resp@)))
                 || h3_resp_too_long(resp@),
             r.0 is Err ==> allowed_h3_response_err(old(self).spec_h3(), stream_id, resp@, fin),
+            // Ruling H34F-R20: the stream is forgotten only once its FIN was seen (`end_send_b`).
+            old(self).req_known(stream_id) && !final(self).req_known(stream_id) ==> old(self).req_state(stream_id)->0.fin_seen,
             old(b).n() - final(b).n() <= c_resp() * (fields_size(resp_fields(resp@)) + resp@.body.len() + 1) + c_map() * (ht_of(*old(self), stream_id) + 1)
                 + k_resp(),
     {
@@ -227,6 +229,8 @@ impl H3Conn {
             r.0 is Err ==> old(self).closed() || !old(self).req_body_open(stream_id) || (old(self).req_state(stream_id)->0.is_head
                 && data@.len() > 0) || h3_body_too_long(data@),
             r.0 is Err ==> allowed_h3_body_err(old(self).spec_h3(), stream_id, data@),
+            // Ruling H34F-R20: the stream is forgotten only once its FIN was seen (`end_send_b`).
+            old(self).req_known(stream_id) && !final(self).req_known(stream_id) ==> old(self).req_state(stream_id)->0.fin_seen,
             old(b).n() - final(b).n() <= c_wb(data@.len()) + c_map() * (ht_of(*old(self), stream_id) + 1) + k_resp(),
     {
         hide(body_piece_outs);
