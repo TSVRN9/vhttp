@@ -485,6 +485,8 @@ pub(super) open spec fn req_done(c0: H3Conn, c1: H3Conn, o0: CapVec<Output>, o1:
     &&& frame(c0, c1, Some(id))
     &&& req_call(c0, c1, id, data, fin, added(o0@, o1@))
     &&& c1.seen == c0.seen
+    // Ruling H34F-R16: a tracked stream is dropped only once its FIN was seen (now or before).
+    &&& c0.req_known(id) && !c1.req_known(id) && !c1.closed ==> fin || c0.req_state(id)->0.fin_seen
 }
 
 // =============================================================================

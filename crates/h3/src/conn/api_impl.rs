@@ -9,6 +9,8 @@ use crate::api_spec::h3_codes::*;
 #[allow(unused_imports)]
 use crate::api_spec::h3_wlen::*;
 #[allow(unused_imports)]
+use crate::api_spec::h3_wtgt::*;
+#[allow(unused_imports)]
 use crate::api_spec::h3_height::*;
 use crate::api_spec::h3_view::SpecH3;
 use byteq::budget::{tick, Budget};
@@ -64,6 +66,44 @@ pub proof fn lemma_h3_inv(c: H3Conn)
     }
 }
 
+/// `h3_kept` for `on_stream_data`, from `H3Conn`'s own ensures (ruling H34F-R16).
+proof fn lemma_kept_data(old: H3Conn, new: H3Conn, id: u64, data: &[u8], fin: bool, o0: CapVec<Output>, o1: CapVec<Output>)
+    requires
+        old.wf(),
+        H3Conn::on_stream_data_ensures_b(old, new, id, data, fin, o0, o1, 0),
+    ensures
+        h3_kept(old.spec_h3(), new.spec_h3(), id, fin),
+{
+    lemma_view_acc(old);
+    lemma_view_acc(new);
+    lemma_h3_inv(old);
+    assert forall|y: u64|
+        old.spec_h3().v_req_known(y) && !(#[trigger] new.spec_h3().v_req_known(y)) && !new.spec_h3().v_closed()
+            implies y == id && (fin || old.spec_h3().v_req_state(y)->0.fin_seen) by {
+        if y != id {
+            assert(new.req_state(y) == old.req_state(y));
+        }
+    }
+}
+
+/// `h3_kept` for `on_stop_sending`, from `H3Conn`'s own ensures (ruling H34F-R16).
+proof fn lemma_kept_stop(old: H3Conn, new: H3Conn, id: u64, code: u64, o0: CapVec<Output>, o1: CapVec<Output>)
+    requires
+        H3Conn::on_stop_sending_ensures_b(old, new, id, code, o0, o1, 0),
+    ensures
+        h3_kept(old.spec_h3(), new.spec_h3(), id, false),
+{
+    lemma_view_acc(old);
+    lemma_view_acc(new);
+    assert forall|y: u64|
+        old.spec_h3().v_req_known(y) && !(#[trigger] new.spec_h3().v_req_known(y)) && !new.spec_h3().v_closed()
+            implies y == id && old.spec_h3().v_req_state(y)->0.fin_seen by {
+        if y != id {
+            assert(new.req_state(y) == old.req_state(y));
+        }
+    }
+}
+
 impl H3Api for H3Conn {
     open spec fn view(&self) -> SpecH3 {
         self.spec_h3()
@@ -104,6 +144,7 @@ impl H3Api for H3Conn {
             lemma_view_start(*old(self), *self, r@);
             lemma_p6_start(old(self).spec_h3(), self.spec_h3(), r@);
             lemma_wlen_start(old(self).spec_h3(), self.spec_h3(), r@);
+            lemma_wnew_start(old(self).spec_h3(), self.spec_h3(), r@);
         }
         r
     }
@@ -137,6 +178,8 @@ impl H3Api for H3Conn {
             lemma_view_on_stream_data(*old(self), *self, stream_id, data, fin, o0, out, 0);
             lemma_p6_on_stream_data(old(self).spec_h3(), self.spec_h3(), stream_id, data@, fin, out@);
             lemma_wlen_on_stream_data(old(self).spec_h3(), self.spec_h3(), stream_id, data@, fin, out@);
+            lemma_wnew_on_stream_data(old(self).spec_h3(), self.spec_h3(), stream_id, data@, fin, out@);
+            lemma_kept_data(*old(self), *self, stream_id, data, fin, o0, out);
         }
         out
     }
@@ -155,6 +198,7 @@ impl H3Api for H3Conn {
             lemma_view_on_stream_reset(*old(self), *self, stream_id, code, o0, out, 0);
             lemma_p6_on_stream_reset(old(self).spec_h3(), self.spec_h3(), stream_id, code, out@);
             lemma_wlen_on_stream_reset(old(self).spec_h3(), self.spec_h3(), stream_id, code, out@);
+            lemma_wnew_on_stream_reset(old(self).spec_h3(), self.spec_h3(), stream_id, code, out@);
         }
         out
     }
@@ -173,6 +217,8 @@ impl H3Api for H3Conn {
             lemma_view_on_stop_sending(*old(self), *self, stream_id, code, o0, out, 0);
             lemma_p6_on_stop_sending(old(self).spec_h3(), self.spec_h3(), stream_id, code, out@);
             lemma_wlen_on_stop_sending(old(self).spec_h3(), self.spec_h3(), stream_id, code, out@);
+            lemma_wnew_on_stop_sending(old(self).spec_h3(), self.spec_h3(), stream_id, code, out@);
+            lemma_kept_stop(*old(self), *self, stream_id, code, o0, out);
         }
         out
     }
