@@ -1253,10 +1253,9 @@ proof fn lemma_links_order(chain: Seq<Vec<u8>>, v: Seq<CertInfo>)
         order_ok(cinfo(chain, v)),
 {
     reveal(order_ok);
-    assert forall|j: int| 0 <= j < cinfo(chain, v).len() - 1 implies (#[trigger] cinfo(chain, v)[j]).issuer == cinfo(
-        chain,
-        v,
-    )[j + 1].subject by {
+    let c = cinfo(chain, v);
+    assert forall|j: int| 0 <= j < c.len() - 1 implies (#[trigger] c[j]).issuer == c[j + 1].subject by {
+        assert(link(chain, v, j));
         lemma_link(chain, v, j);
     }
 }
@@ -1580,7 +1579,6 @@ pub fn load(argv: &[Vec<u8>], files: &[Vec<u8>]) -> (r: (Result<Loaded, LoadErr>
     let ghost w1: nat = 0;
     proof {
         work = work + w0;
-        lemma_c_load(sa, sf, 0, 0, 0, 0, w0, 0, 0, 0, 0, 0, 0);
         assert(sf[a.cert as int] == files@[a.cert as int]@);
         assert(sf[a.key as int] == files@[a.key as int]@);
         lemma_tot_ge(sf, a.cert as int);

@@ -346,6 +346,20 @@ pub(crate) proof fn lemma_sig_len(key: SpecSigningKey, th: Seq<u8>, salt: Seq<u8
 {
 }
 
+// The signature's length bound and the two schemes build_flight signs with are not reserved (split out for the rlimit).
+proof fn lemma_sig_facts(key: SpecSigningKey, th: Seq<u8>, salt: Seq<u8>, sig: Seq<u8>)
+    requires
+        spec_cv_signature(key, th, salt) == Some(sig),
+    ensures
+        sig.len() <= 0xffff,
+        !spec_reserved_scheme(ECDSA_SECP256R1_SHA256),
+        !spec_reserved_scheme(RSA_PSS_RSAE_SHA256),
+{
+    lemma_sig_len(key, th, salt, sig);
+    assert(!spec_reserved_scheme(ECDSA_SECP256R1_SHA256)) by (compute);
+    assert(!spec_reserved_scheme(RSA_PSS_RSAE_SHA256)) by (compute);
+}
+
 proof fn lemma_cv_len(scheme: u16, sig: Seq<u8>)
     requires
         sig.len() <= 0xffff,
@@ -995,12 +1009,7 @@ pub fn build_flight(
         },
     };
     proof {
-        lemma_sig_len(c.key@, th2@, salt@, sig@);
-        if c.key@ is EcdsaP256 {
-            assert(!spec_reserved_scheme(ECDSA_SECP256R1_SHA256)) by (compute);
-        } else {
-            assert(!spec_reserved_scheme(RSA_PSS_RSAE_SHA256)) by (compute);
-        }
+        lemma_sig_facts(c.key@, th2@, salt@, sig@);
     }
     let (data, cfin, c_ap, s_ap, Ghost(sfin), Ghost(master)) = flight_tail(t, &ee, &cert, scheme, &sig, &hs);
     proof {
