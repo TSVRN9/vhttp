@@ -15,10 +15,10 @@
 # Each reason cites `RFC N §x`. A ratchet: ALLOW_DIGEST in tools/rfc_quantity.py pins these lines (--print-digest
 # allowlist), so any change needs that constant changed in the same diff. Stale lines (vouching for nothing) fail.
 root	quic::crypto_allowed_err	7ba2fbd58be5b972b95504cd065dc63c802c07208286757b9e1f2a5da496e951
-root	quic::recv_allowed_err	d6ea533dd904dd12fe61f73549138e9a3aa1a03c07f15b3ea30db405ccfa2e92
+root	quic::recv_allowed_err	4b589af141296f101a12c4848b28f1645099d296b67e91ed096751c69cf7bfb5
 root	quic::allowed_tp_err	8205f4c72717fec103d35dd5ed8659186cb43640ec8c8b008bf4b68fb047f139
 root	quic::allowed_tp_err_from	7cb09b40820ad55544e6fab96977be739745dde28c5989f80a57190ebc7a7f62
-root	quictls::tp_allowed_err	cbfdbdbaacc65ea06adc380c1ef20152067fce575a351921dfacd30e67899a8d
+root	quictls::tp_allowed_err	0c5b98dbcc3512e67666bd7850f557257a6c5c33a7d8c7e4576e288704f4a4a8
 root	quictls::superseded_allowed_err	4c7273fd847d2708c0b771582d50d8a448eb784267ac2c809b3a923666a6bff2
 root	quictls::key_changes_allowed_err	60f035dcac62bc2599a56b71e1c83fa31290560498cda710edae7d224ea7442e
 root	h3::line_allowed_err	df5a4749b8c7912ab2a4e8245bd0a3268f088901764ed3cd7c3d89840d3703b0
