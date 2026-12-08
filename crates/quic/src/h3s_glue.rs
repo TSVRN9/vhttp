@@ -16,6 +16,8 @@ use crate::api_spec::conn_vocab::*;
 use crate::api_spec::h3s_compose::*;
 use crate::api_spec::h3s_view::{SpecH3Server, SpecPending};
 use crate::codes::MAX_CID_LEN;
+use crate::route::CidUpdate;
+use byteq::budget::tick;
 use crate::conn::{B_PUMP, RAND_LEN};
 use crate::h3_server_api::*;
 use crate::h3s_g1::*;
@@ -461,6 +463,87 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             lemma_conn_le_glue(0, self.mem_len());
         }
         self.conn.next_timeout(Tracked(b))
+    }
+}
+
+/// `poll_cid_updates`'s connection bound fits the glue's (the report's H3-4 cost check: even at no updates).
+pub proof fn lemma_cid_poll_le_glue(u: nat, n: nat)
+    ensures
+        x_conn(u + 2 * crate::cid::PEER_CID_CAP as nat) <= x_h3s_bytes(u * (MAX_CID_LEN as nat + 16), n),
+{
+    lemma_conn_cost_values();
+    lemma_h3s_cost_values();
+    assert(crate::cid::PEER_CID_CAP == 8);
+    assert(MAX_CID_LEN == 20);
+    assert(0x1000 * (cost_log2(n) + 1) >= 0) by (nonlinear_arith);
+    assert(x_h3s_call(n) >= 0x80_0000);
+    assert(0x4_0000 * (u + 16) + 0x4_0000 <= 0x10_0000 * (u * 36 + 1) + 0x80_0000) by (nonlinear_arith);
+}
+
+impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
+    pub fn poll_cid_updates(&mut self, Tracked(b): Tracked<&mut Budget>) -> (r: CapVec<CidUpdate>)
+        requires
+            old(self).wf(),
+            old(b).n() >= x_h3s_bytes(
+                old(self).view().conn.v_updates_spec().len() * (MAX_CID_LEN as nat + 16),
+                old(self).mem_len(),
+            ),
+        ensures
+            final(self).wf(),
+            r.wf(),
+            conn_step_poll_cid_updates(old(self).view().conn, final(self).view().conn, Seq::empty(), r@),
+            h3s_conn_only(old(self).view(), final(self).view()),
+            old(b).n() - final(b).n() <= x_h3s_bytes(
+                old(self).view().conn.v_updates_spec().len() * (MAX_CID_LEN as nat + 16),
+                old(self).mem_len(),
+            ),
+    {
+        proof {
+            lemma_cid_poll_le_glue(old(self).view().conn.v_updates_spec().len(), old(self).mem_len());
+            lemma_conn_le_glue(0, old(self).mem_len());
+        }
+        let ghost c0 = self.conn.view();
+        let r = self.conn.poll_cid_updates(Tracked(b));
+        proof {
+            lemma_g1_same(c0, self.conn.view(), self.h3.view(), self.closed@);
+        }
+        r
+    }
+
+    pub fn crypto_read(&mut self, level: PacketKind, max: u64, Tracked(b): Tracked<&mut Budget>) -> (r: CapVec<u8>)
+        requires
+            old(self).wf(),
+            old(b).n() >= x_h3s_bytes(v_crypto_read_len(old(self).view().conn, level, max), old(self).mem_len()),
+        ensures
+            final(self).wf(),
+            r.wf(),
+            conn_step_crypto_read(old(self).view().conn, final(self).view().conn, level, max, Seq::empty(), r@),
+            h3s_conn_only(old(self).view(), final(self).view()),
+            old(b).n() - final(b).n() <= x_h3s_bytes(
+                v_crypto_read_len(old(self).view().conn, level, max),
+                old(self).mem_len(),
+            ),
+    {
+        let ghost d = v_crypto_read_len(old(self).view().conn, level, max);
+        proof {
+            lemma_conn_le_glue(d, old(self).mem_len());
+            lemma_conn_cost_values();
+            lemma_h3s_cost_values();
+            assert(0x4_0000 * d + 0x4_0000 + 0x4_0000 + 0x4_0000 * 0 + (d + 1) <= 0x10_0000 * (d + 1) + 0x80_0000) by (nonlinear_arith);
+        }
+        let unread = self.conn.crypto_unread(level, Tracked(b));
+        let cap: u64 = if max <= unread { max } else { unread };
+        tick(Tracked(b), 1);
+        if cap > 0 {
+            tick(Tracked(b), cap);
+        }
+        let mut out: CapVec<u8> = CapVec::new(cap as usize);
+        let ghost c0 = self.conn.view();
+        self.conn.crypto_read(level, max, &mut out, Tracked(b));
+        proof {
+            lemma_g1_same(c0, self.conn.view(), self.h3.view(), self.closed@);
+        }
+        out
     }
 }
 
