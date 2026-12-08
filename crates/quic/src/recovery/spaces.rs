@@ -1190,6 +1190,61 @@ fn lost_w(
     }
 }
 
+/// QC6CUT6-R2: space `k`'s oldest record in flight evicted to the backlog as a lost batch of one (a full table frees
+/// a slot for an owed probe: ngtcp2's bounded table and `reclaim_on_pto`).
+fn evict_w(rec: &mut Recovery, st: &mut SentStore, k: PacketKind, Ghost(clock): Ghost<u64>, Tracked(bud): Tracked<&mut Budget>)
+    requires
+        old(rec).wf_r(),
+        space_ok(old(rec).v(), *old(st), k, clock),
+        backlog_by(old(rec).v(), clock),
+        old(st).ents().len() > 0,
+        old(bud).n() >= c_st_pop() + x_rec(0),
+    ensures
+        final(rec).wf_r(),
+        space_ok(final(rec).v(), *final(st), k, clock),
+        backlog_by(final(rec).v(), clock),
+        others_kept(old(rec).v(), final(rec).v(), k),
+        final(st).next_pn_spec() == old(st).next_pn_spec(),
+        final(st).issued() == old(st).issued(),
+        final(st).largest_acked_spec() == old(st).largest_acked_spec(),
+        final(st).mark_next_spec() == old(st).mark_next_spec(),
+        final(st).ents() == old(st).ents().skip(1),
+        rec_step_push(old(rec).v(), final(rec).v(), k, true, recs_view(old(st).ents().take(1))),
+        old(bud).n() - final(bud).n() <= c_st_pop() + x_rec(0),
+{
+    let ghost v = rec.v();
+    let ghost e0 = st.ents();
+    proof {
+        rec.lemma_wf_r();
+        lemma_times_by(*st, clock);
+    }
+    let lost = st.pop_front_b(Tracked(bud));
+    let ghost em = e0.take(1);
+    let ghost ec = e0.skip(1);
+    proof {
+        assert(e0 =~= em + ec);
+        assert(Seq::<(u64, SentRecord)>::empty() + em + ec =~= e0);
+        lemma_recs_view_app(em, ec);
+        assert(recs_view(Seq::<(u64, SentRecord)>::empty()) =~= Seq::<SpecRecord>::empty());
+        assert(Seq::<SpecRecord>::empty() + recs_view(em) + recs_view(ec) =~= recs_view(e0));
+        assert(Seq::<SpecRecord>::empty() + recs_view(ec) =~= recs_view(ec));
+        st.lemma_wf();
+        assert(seq(lost).len() == 1);
+        lemma_seq_node(lost);
+        lemma_push_req(v, k, Seq::<SpecRecord>::empty(), recs_view(em), recs_view(ec));
+        lemma_recs_match(em);
+    }
+    rec.push_batch(k, true, lost, Ghost(recs_view(em)), Tracked(bud));
+    proof {
+        let w = rec.v();
+        assert forall|x: int| 0 <= x < recs_view(em).len() implies (#[trigger] recs_view(em)[x]).time <= clock by {
+            assert(recs_view(em)[x] == recs_view(e0)[x]);
+        }
+        lemma_same_refl(recs_view(ec));
+        lemma_push_link(v, w, k, true, Seq::<SpecRecord>::empty(), recs_view(em), recs_view(ec), recs_view(ec));
+    }
+}
+
 //= https://www.rfc-editor.org/rfc/rfc9002#section-6.4
 //# The sender MUST discard all recovery state
 //# associated with those packets and MUST remove them from the count of
@@ -1827,6 +1882,51 @@ impl RecSpaces {
                 lemma_weight_push(o.view(), self.view(), k, true, recs_view(o.store(k).ents().take(n)));
             }
             lemma_cut_pieces(*self, o, k, recs_view(self.store(k).ents()), recs_view(o.store(k).ents().take(n)), true);
+        }
+    }
+
+    /// QC6CUT6-R2: space `k`'s oldest record evicted to the backlog as a lost batch of one (`evict_w`), in O(log n):
+    /// a full table's way to free a slot for an owed probe, `pump_b` declaring it lost.
+    pub fn evict_b(&mut self, k: PacketKind, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(self).store(k).ents().len() > 0,
+            old(bud).n() >= c_st_pop() + x_rec(0),
+        ensures
+            rec_weight(final(self).view()) <= rec_weight(old(self).view()),
+            final(self).wf(),
+            final(self).clock() == old(self).clock(),
+            final(self).others_same(*old(self), k),
+            final(self).store(k).next_pn_spec() == old(self).store(k).next_pn_spec(),
+            final(self).store(k).issued() == old(self).store(k).issued(),
+            final(self).store(k).largest_acked_spec() == old(self).store(k).largest_acked_spec(),
+            final(self).store(k).mark_next_spec() == old(self).store(k).mark_next_spec(),
+            final(self).store(k).ents() == old(self).store(k).ents().skip(1),
+            rec_step_push(old(self).view(), final(self).view(), k, true, recs_view(old(self).store(k).ents().take(1))),
+            rec_has_backlog(final(self).view()),
+            final(self).view().records_total == old(self).view().records_total,
+            forall|k2: PacketKind| #[trigger] final(self).pieces(k2) == old(self).pieces(k2),
+            old(bud).n() - final(bud).n() <= c_st_pop() + x_rec(0),
+    {
+        let ghost o = *self;
+        let ghost c = self.clock;
+        proof {
+            self.lemma_wf();
+        }
+        match k {
+            PacketKind::Initial => evict_w(&mut self.rec, &mut self.st_i, k, Ghost(c), Tracked(bud)),
+            PacketKind::Handshake => evict_w(&mut self.rec, &mut self.st_h, k, Ghost(c), Tracked(bud)),
+            PacketKind::OneRtt => evict_w(&mut self.rec, &mut self.st_1, k, Ghost(c), Tracked(bud)),
+        }
+        proof {
+            let one = recs_view(o.store(k).ents().take(1));
+            o.lemma_wf();
+            lemma_cnt_push(o.view(), self.view(), k, true, one);
+            self.lemma_after(o, k, c, c);
+            lemma_lost_pieces(o.store(k).ents(), 1);
+            lemma_weight_push(o.view(), self.view(), k, true, one);
+            lemma_cut_pieces(*self, o, k, recs_view(self.store(k).ents()), one, true);
+            assert(self.view().backlog.len() > 0);
         }
     }
 
