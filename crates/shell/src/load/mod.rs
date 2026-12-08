@@ -941,6 +941,27 @@ fn keyfile_x(f: &[u8]) -> (r: (Option<(Vec<u8>, Option<Vec<u8>>)>, Ghost<nat>))
     )
 }
 
+proof fn lemma_rsa_err_prim(kd: Seq<u8>, n: Seq<u8>, e: Seq<u8>, d: Seq<u8>, p: Seq<u8>, q: Seq<u8>, c: Seq<u8>)
+    requires
+        spec_pkcs8(kd) == Some(SpecKeyDer::Rsa { n, e, d, p, q }),
+        spec_key_cert(c) is None,
+    ensures
+        allowed_key_err(kd, Some(c), LoadErr::RsaPrimality),
+{
+    reveal(spec_key);
+}
+
+proof fn lemma_rsa_err_arith(kd: Seq<u8>, n: Seq<u8>, e: Seq<u8>, d: Seq<u8>, p: Seq<u8>, q: Seq<u8>, c: Seq<u8>, k: SpecKeyCert)
+    requires
+        spec_pkcs8(kd) == Some(SpecKeyDer::Rsa { n, e, d, p, q }),
+        spec_key_cert(c) == Some(k),
+        !rsa_arith(n, e, d, p, q, k.kp, k.kq),
+    ensures
+        allowed_key_err(kd, Some(c), LoadErr::RsaKey),
+{
+    reveal(spec_key);
+}
+
 /// `key_x`'s RSA key: `key_cert`, the arithmetic, the Pratt certificates, the copies. `w0` is `pkcs8`'s work.
 /// `key_rsa`'s first part: the RSA KEY CERTIFICATE and the arithmetic clauses (`spec_key`'s first two refusals).
 fn rsa_front(n: &Vec<u8>, e: &Vec<u8>, d: &Vec<u8>, p: &Vec<u8>, q: &Vec<u8>, c: &Vec<u8>, Ghost(kd): Ghost<Seq<u8>>) -> (r: (
@@ -965,10 +986,14 @@ fn rsa_front(n: &Vec<u8>, e: &Vec<u8>, d: &Vec<u8>, p: &Vec<u8>, q: &Vec<u8>, c:
         },
         r.1@ <= 29 * c@.len() + 64 * (kd.len() + c@.len()) * (kd.len() + c@.len()),
 {
-    reveal(spec_key);
     let (kcr, Ghost(w1)) = key_cert(c.as_slice());
     let kcert = match kcr {
-        None => return (Err(LoadErr::RsaPrimality), Ghost(w1)),
+        None => {
+            proof {
+                lemma_rsa_err_prim(kd, n@, e@, d@, p@, q@, c@);
+            }
+            return (Err(LoadErr::RsaPrimality), Ghost(w1));
+        },
         Some(x) => x,
     };
     let (arith, Ghost(w2)) = rsa_arith_ok(n, e, d, p, q, &kcert.kp, &kcert.kq);
@@ -976,6 +1001,9 @@ fn rsa_front(n: &Vec<u8>, e: &Vec<u8>, d: &Vec<u8>, p: &Vec<u8>, q: &Vec<u8>, c:
         lemma_rsa_arith_bound(n@, e@, d@, p@, q@, &kcert, kd.len(), c@.len());
     }
     if !arith {
+        proof {
+            lemma_rsa_err_arith(kd, n@, e@, d@, p@, q@, c@, kcert@);
+        }
         return (Err(LoadErr::RsaKey), Ghost(w1 + w2));
     }
     (Ok(kcert), Ghost(w1 + w2))
