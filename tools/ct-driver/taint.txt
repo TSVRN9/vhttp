@@ -11,14 +11,20 @@
 # entry here. What a decision reads is secret by kind (crates/ctmir/src/taint_kind.rs): a tainted value's own bytes, its
 # addresses and its enum tags are tracked apart, so a branch on a pointer to a secret, or on the tag of an enum whose
 # payload alone is secret, is clean; a tag turns secret where a secret is punned into it (a cast, a transmute, a raw
-# pointer, a union, `copy_nonoverlapping`) and in the result of a root or an excluded fn. Implicit flows (a branch on a secret deciding what is written) arise only in roots (ct-check
-# rejects them) and in excluded fns, whose call results are taken as tainted whenever a secret enters the call.
+# pointer, a union, `copy_nonoverlapping`, a write inside a union or under a `Downcast`) and in the result of an excluded
+# fn; a root's result tag is secret only when an argument's tag is (ct-check's theorem keeps a secret's shape). A branch
+# on a bool reads one bool byte, tracked apart from the other own bytes (crates/ctmir/src/taint_acc.rs): a `verdict`
+# root's accept bit stays public beside its secret payload. Implicit flows (a branch on a secret deciding what is
+# written) arise only in roots (ct-check rejects them) and in excluded fns, whose call results are taken as tainted
+# whenever a secret enters the call.
 #
 #   source  <path> <local>  the value of fn <path>'s parameter or local <local> (its debug name) is secret
 #   public  <path> <local>  that node is public: no value enters it (the claim is the entry's reason)
 #   exclude <path>          a fn the secret may reach without a CT check; the reason says why that is harmless
-#   verdict <path>          the root's return value is public: checked to be a manifest root whose return type is a
-#                           bool, alone or beside ghost values (an accept bit ct-check computed in constant time)
+#   verdict <path>          the root's accept bit is public: checked to be a manifest root whose return type is a bool,
+#                           alone or beside ghost values (the whole result is public), or a tuple of bools and values
+#                           whose own storage holds no bool (only its bool fields are public: an accept bit ct-check
+#                           computed in constant time, beside a secret payload; crates/ctmir/src/taint_acc.rs)
 #   length  <path> <f>      field <f> (its index, in decimal) of struct <path> is a buffer's length or capacity (spec D7):
 #                           a copy of it, or a pointer to it, carries no taint; the rule applies only where the field's
 #                           type is `usize` or a one-field wrapper of one (no pointer), checked at each read; every write
@@ -69,21 +75,17 @@ length alloc::raw_vec::RawVecInner 1  # RawVecInner's `cap` (`UsizeNoHighBit`): 
 verdict shell::load::rsakey::rsa_arith_ok  # the RSA key's arithmetic checks (SH-CT root): one accept bit beside the ghost work, branched on by rsa_front
 verdict shell::load::pratt::check_nodes  # the Pratt certificates' check (SH-CT root): one accept bit beside the ghost work, ANDed by rsa_primes_x
 verdict shell::load::pratt::prime_listed  # p or q among the certified primes (SH-CT root): one accept bit beside the ghost work, ANDed by rsa_primes_x
+verdict shell::load::b64::b64_dec  # the base64 decode (SH-CT root): its accept bit (every group well formed, spec_ok_upto) beside the decoded bytes (secret) and the ghost work; b64 branches on the bit, and a PEM block that is not base64 fails the load
+verdict shell::load::pkcs8::pkcs8_fill  # the PKCS#8 key's fill (SH-CT root): its accept bit (the ECPrivateKey's version octet is 1, RFC 5915 §3) beside the key's octets (secret) and the ghost work; pkcs8 branches on the bit, and a key whose version is not 1 fails the load
 
 # ---- exclusions: shell's key load outside its roots
 exclude shell::load::der::bytes_eq  # an early-exit compare, called by label_is on a PEM block's label (public: the BEGIN line's text)
 exclude shell::load::keyfile_x  # the key file's PEM split: calls pem, compares each block's label (public: the BEGIN line's text) and branches on the block count (public: the file's structure)
-exclude shell::load::pkcs8::pkcs8  # der_shape, then the parse on its output (public, SH-LOAD), then pkcs8_fill; branches on the fill's ECPrivateKey version bit (an accept bit, RFC 5915 section 3)
 
 exclude shell::load::load_back  # the load orchestration's second part: hands the key file to keyfile_x, its DER to key_x and the key on to load_end, and branches on their results' variants (Ok/Err: accept bits) beside the secret key
 exclude shell::load::load_end  # the load orchestration's last part: hands the checked key to build_config and the public key with the chain to chain_x, and branches on their results' variants (Ok/Err: accept bits) beside the secret key
 exclude shell::load::key_x  # branches on the parse's and the key checks' results' variants (accept bits) and on the key type (public: the certificate names the algorithm); SH-CT's roots do the work on p, q, d, kp, kq
-exclude shell::load::pem::pem  # branches on b64's Option variant, which carries b64_dec's accept bit (the base64 text was valid) beside the secret bytes
-exclude tls::config::p256_signing_key  # calls the root crypto::p256::p256_public_key and branches on its Option variant (the scalar's validity, an accept bit) beside the public key
 exclude tls::config::key_scheme_of  # branches on the key enum's variant, its type (public: the certificate names the algorithm), not its value
-
-# ---- exclusions: the base64 decode's front
-exclude shell::load::b64::b64  # calls the roots b64_pads and b64_dec and branches on b64_dec's accept bit, which it returns beside the decoded bytes (secret): the field-insensitive reach cannot part them
 
 # ---- exclusions: tls's config build, which holds the key beside the public chains (field-insensitive reach)
 exclude tls::config::build_config  # reads the chains' DER and chain schemes (public) and the key's type (public), never the key's value: CertChain holds the key beside them
@@ -115,11 +117,8 @@ exclude core::ub_checks::maybe_is_nonoverlapping::runtime  # copy_nonoverlapping
 # (c) element access whose index is public but tainted by a field-insensitive caller
 exclude <usize as std::slice::SliceIndex<[u8]>>::index  # a bounds check on an index and a length, then a view of the element: the index is a scheme from tls::config's SchemeTable::mask_add (public: the certificates' schemes), tainted beside the key
 exclude <usize as std::slice::SliceIndex<[bool]>>::index_mut  # a bounds check on an index and a length, then a view of the element: the index is a scheme code from tls::config::mark_schemes's CertChain (public: the certificates' schemes), tainted beside the key
-# (d) enum drop glue: branches on the dropped value's variant, which an excluded load step computed (an accept bit or the key's type) and the field-insensitive reach cannot part from the secret payload beside it
-exclude std::ptr::drop_glue::<shell::load::pkcs8::KeyDer>  # frees the buffers it holds after a branch on the value's variant, whose tag the reach takes as secret (a root or an excluded fn built the value, and such a result carries every kind: crates/ctmir/src/taint_kind.rs) beside the secret payload (which variant a load step returned: an accept bit, or the key's type)
-exclude std::ptr::drop_glue::<shell::load::PubKey>  # frees the buffers it holds after a branch on the value's variant, whose tag the reach takes as secret (a root or an excluded fn built the value, and such a result carries every kind: crates/ctmir/src/taint_kind.rs) beside the secret payload (which variant a load step returned: an accept bit, or the key's type)
-exclude std::ptr::drop_glue::<tls::config::SigningKey>  # frees the buffers it holds after a branch on the value's variant, whose tag the reach takes as secret (a root or an excluded fn built the value, and such a result carries every kind: crates/ctmir/src/taint_kind.rs) beside the secret payload (which variant a load step returned: an accept bit, or the key's type)
-exclude std::ptr::drop_glue::<std::option::Option<shell::load::pkcs8::KeyDer>>  # frees the buffers it holds after a branch on the value's variant, whose tag the reach takes as secret (a root or an excluded fn built the value, and such a result carries every kind: crates/ctmir/src/taint_kind.rs) beside the secret payload (which variant a load step returned: an accept bit, or the key's type)
-exclude std::ptr::drop_glue::<std::option::Option<std::vec::Vec<u8>>>  # frees the buffers it holds after a branch on the value's variant, whose tag the reach takes as secret (a root or an excluded fn built the value, and such a result carries every kind: crates/ctmir/src/taint_kind.rs) beside the secret payload (which variant a load step returned: an accept bit, or the key's type)
-exclude std::ptr::drop_glue::<std::result::Result<shell::load::Loaded, shell::load::LoadErr>>  # frees the buffers it holds after a branch on the value's variant, whose tag the reach takes as secret (a root or an excluded fn built the value, and such a result carries every kind: crates/ctmir/src/taint_kind.rs) beside the secret payload (which variant a load step returned: an accept bit, or the key's type)
-exclude std::ptr::drop_glue::<std::result::Result<(tls::config::SigningKey, shell::load::PubKey), shell::load::LoadErr>>  # frees the buffers it holds after a branch on the value's variant, whose tag the reach takes as secret (a root or an excluded fn built the value, and such a result carries every kind: crates/ctmir/src/taint_kind.rs) beside the secret payload (which variant a load step returned: an accept bit, or the key's type)
+# (d) enum drop glue: branches on the dropped value's variant, which an excluded load step computed (an accept bit or the key's type) and the reach cannot part from the secret payload beside it (glue whose value only roots and analysed fns build is followed: a root's result tag is public when its arguments' tags are)
+exclude std::ptr::drop_glue::<shell::load::PubKey>  # frees the buffers it holds after a branch on the value's variant, whose tag the reach takes as secret (an excluded load step, key_x, keyfile_x, load_back or load_end, built or passed on the value, and an excluded fn's result carries every kind: crates/ctmir/src/taint_kind.rs) beside the secret payload (which variant a load step returned: an accept bit, or the key's type)
+exclude std::ptr::drop_glue::<tls::config::SigningKey>  # frees the buffers it holds after a branch on the value's variant, whose tag the reach takes as secret (an excluded load step, key_x, keyfile_x, load_back or load_end, built or passed on the value, and an excluded fn's result carries every kind: crates/ctmir/src/taint_kind.rs) beside the secret payload (which variant a load step returned: an accept bit, or the key's type)
+exclude std::ptr::drop_glue::<std::option::Option<std::vec::Vec<u8>>>  # frees the buffers it holds after a branch on the value's variant, whose tag the reach takes as secret (an excluded load step, key_x, keyfile_x, load_back or load_end, built or passed on the value, and an excluded fn's result carries every kind: crates/ctmir/src/taint_kind.rs) beside the secret payload (which variant a load step returned: an accept bit, or the key's type)
+exclude std::ptr::drop_glue::<std::result::Result<shell::load::Loaded, shell::load::LoadErr>>  # frees the buffers it holds after a branch on the value's variant, whose tag the reach takes as secret (an excluded load step, key_x, keyfile_x, load_back or load_end, built or passed on the value, and an excluded fn's result carries every kind: crates/ctmir/src/taint_kind.rs) beside the secret payload (which variant a load step returned: an accept bit, or the key's type)

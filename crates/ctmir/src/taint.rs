@@ -11,7 +11,9 @@
 //! source  <fn path> <local>   # why   the local (a parameter or a let, by its debug name) holds a secret
 //! public  <fn path> <local>   # why   the local is declared public: no flow enters it
 //! exclude <fn path>           # why   the fn may run on secrets without being a ct-check root
-//! verdict <fn path>           # why   the root's return value (a bool, alone or beside ghost values) is public
+//! verdict <fn path>           # why   the root's return value (a bool, alone or beside ghost values) is public; or,
+//!                                     for an accept tuple (`taint_acc::acc_ty`: bools beside values that hold no
+//!                                     bool), its bool fields (`taint_acc::vacc`)
 //! length  <struct path> <f>   # why   field <f> (decimal) of the struct is a buffer's length or capacity (spec D7)
 //! fresh   <fn path>           # why   a fn with no body whose pointer result, and what it writes through its arguments,
 //!                                     point only into its arguments' memory or a fresh allocation (`taint_org`; the
@@ -920,7 +922,8 @@ pub open spec fn hmod(m: MirCrate, j: nat) -> Option<crate::sem_heap::HeapFn> {
 /// A reached fn is allowed: a root, in a plain (not generic) instance, whose tainted nodes are parameters its table
 /// entry allows; an exclusion; a fn with no body the heap model has a row for (its calls are checked by
 /// `taint_heap::hsites_ok`, a conjunct of `verdict`); or a fn with a body whose flows are clean by kind (`taint_kind::kflow_ok`: `flow_ok` asked
-/// of what a decision reads by its own bytes, over the kind tables `kt`; `lemma_flow_kflow`).
+/// of what a decision reads by its own bytes, over the kind tables `kt` and, for a decision on a bool, the accept table
+/// `at` (`taint_acc`); `lemma_flow_kflow`).
 pub open spec fn allowed(m: MirCrate, pol: Policy, tp: TPol, rt: Seq<(Seq<u8>, Seq<bool>)>, t: Seq<Seq<bool>>, kt: KTabs, at: Seq<Seq<bool>>, i: nat) -> bool {
     let p = fn_path(m, i);
     if root_path(pol, p) {

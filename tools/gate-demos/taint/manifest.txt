@@ -3,3 +3,9 @@ label ct_taint::check secret(k) public(n)
 root ct_taint::check
 label ct_taint::valid secret(k)
 root ct_taint::valid
+label ct_taint::split secret(k)
+root ct_taint::split
+label ct_taint::wrap secret(k)
+root ct_taint::wrap
+label ct_taint::rewrap secret(o)
+root ct_taint::rewrap

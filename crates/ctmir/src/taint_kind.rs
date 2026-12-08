@@ -14,7 +14,9 @@
 //!
 //! The rules, in every analysed fn (one with a body that is no manifest root):
 //! - an assignment writes its rvalue's bits (`krv`) into its place (`kwrite`): into the place local's own bits when the
-//!   place has no `Deref`, into its tag bit always, and every bit when the place's location depends on a secret; a cast,
+//!   place has no `Deref`, into its tag bit always, and every bit when the place's location depends on a secret or when
+//!   the write is a pun (`wpun`: the place lies inside a union, a type not known, or under a `Downcast`, so its bytes
+//!   may be read back under another type) and any bit is set (`wv`; docs/rca/2026-12-08-taint-pun-write.md); a cast,
 //!   a unary or binary op mixes its operands' own bytes into both own bits (`kbin`); a cast that may make or read an enum
 //!   from other bytes (`pun`), a raw-pointer aggregate and an aggregate of a union take their operands' `t` as tags; a
 //!   borrow's own bits are its place's location (`kld`), its tag bit its place local's; a `Discriminant` is secret when
@@ -25,7 +27,10 @@
 //! - a `copy_nonoverlapping` gives its destination's base the tag bit when any of its locals is tainted, and, as the alias
 //!   rule, its source's base the destination's tag bit;
 //! - a call writes into its destination, when taint reaches the result (`ret_in`), the callee's return local's bits when
-//!   the reach follows the callee (`follows`), else every bit; gives the callee's parameter `k + 1` argument `k`'s bits;
+//!   the reach follows the callee (`follows`); for a manifest root (`root_fn`), both own bits and the tag bit only when
+//!   an argument's tag bit is set (ct-check's theorem, `ct_out`, gives two runs whose secret arguments have one shape
+//!   (`shape_eq`: the same variants, the same lengths) outputs of one shape, so a root's result tags depend only on its
+//!   arguments' tags); else every bit; gives the callee's parameter `k + 1` argument `k`'s bits;
 //!   and gives argument `k`'s base local, when it is not free or is read through a part, the callee's parameter's tag bit
 //!   (followed), or else the tag bit when the call may write through it (`kcond`) and its type reaches an enum;
 //! - a drop gives its glue's parameter (a pointer to the place) the place's location as own bits and its local's tag bit;
@@ -33,7 +38,8 @@
 //!
 //! A local whose `t` is unset needs no bit (`km`). The refined flow test `kflow_ok` asks what `flow_ok` asks of `t`, of
 //! the own bits of the value a decision reads (`kown`): a branch, an assert, a division, a shift amount, a pointer offset,
-//! a `cast_vt` cast and a copy's count; an index is still checked on `t`. `lemma_flow_kflow` shows every fn `flow_ok`
+//! a `cast_vt` cast and a copy's count; a branch or an assert on a bool asks only of its bool byte, the accept table's
+//! bit (`taint_acc::aown`); an index is still checked on `t`. `lemma_flow_kflow` shows every fn `flow_ok`
 //! passes `kflow_ok`.
 #[allow(unused_imports)]
 use crate::look::*;
