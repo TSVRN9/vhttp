@@ -234,6 +234,18 @@ pub open spec fn rec_measure(v: SpecRecovery) -> nat {
     backlog_left(v.backlog) + v.teardown
 }
 
+/// QC6CUT2-R2: the connection's progress weight of the recovery (`v_rec_measure`): the teardown's nodes, the stale
+/// backlog records (a discarded space's, still to be freed), and TWICE `space_count` per space. `space_count[k]`
+/// counts the records of space `k` the recovery holds: those in its store and its live backlog's unprocessed ones
+/// (`bl_count`), from `rec_step_sent` until `pump_step` processes them or a discard zeroes it. Weighing them twice
+/// makes every non-send step non-rising (as `rx_measure` weighs a send context's nodes twice): a discard moves the
+/// store's records to the teardown (one each) and the live backlog's to the stale ones (one each), batching an ACK's or
+/// loss's records moves none, a pump step drops a record's two (`recovery_inv::lemma_weight_pump`). `rec_measure` stays
+/// D18's own measure (the memory term, `mem_r`).
+pub open spec fn rec_weight(v: SpecRecovery) -> nat {
+    v.teardown + stale_left(v) + 2 * (v.space_count[0] + v.space_count[1] + v.space_count[2])
+}
+
 /// D18: `pump_step` has work.
 pub open spec fn rec_has_backlog(v: SpecRecovery) -> bool {
     v.backlog.len() > 0 || v.teardown > 0

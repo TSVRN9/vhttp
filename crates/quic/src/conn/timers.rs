@@ -1030,6 +1030,7 @@ impl Connection {
                     pto0,
                 ),
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_parts); }
         let ghost s = *self;
@@ -1142,6 +1143,7 @@ impl Connection {
             final(self).clocks_kept(*old(self)),
             forall|q: PathId| #[trigger] final(self).paths.has(q) && timed(final(self).paths.path(q)) ==> timed(old(self).paths.path(q)) && final(self).paths.path(q).challenge == old(self).paths.path(q).challenge,
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
     {
         // `fresh_dcid`'s `peer_used_kept` is never read here; unopened, its quantifier stays out.
         hide(Connection::peer_used_kept);
@@ -1204,6 +1206,7 @@ impl Connection {
             (old(self).lc.phase_spec() is Closing || old(self).lc.phase_spec() is Draining) && (old(self).lc.deadline_spec() matches Some(d) && t >= d) ==> final(self).lc.phase_spec() is Closed,
             old(self).lc.phase_spec() is Open && old(self).idle_term() is Some && t >= old(self).idle_term()->0 ==> !(final(self).lc.phase_spec() is Open),
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
     {
         // Step 1: the closing and draining deadlines.
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
@@ -1257,6 +1260,7 @@ impl Connection {
                     pto0,
                 ),
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_parts); }
         let active_failed = self.expire_paths(t, pto0);
@@ -1455,6 +1459,7 @@ impl Connection {
             // Interim, output-sensitive (carryover sc-lpq-loss-interim).
             old(bud).n() - final(bud).n() <= c_lost(old(self).sent(k).inflight_spec()),
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_pn); reveal(parts::wf_parts); }
         let ghost b0 = bud.n();
@@ -1486,6 +1491,7 @@ impl Connection {
         while i < lost.len()
             invariant
                 self.budgeted() == old(self).budgeted(),
+                Connection::rs_kept(*old(self), *self),
                 i <= lost@.len(),
                 self.wf(),
                 self.frames_kept_np(s0),
@@ -1523,6 +1529,7 @@ impl Connection {
             while j < frames.len()
                 invariant
                     self.budgeted() == old(self).budgeted(),
+                    Connection::rs_kept(*old(self), *self),
                     j <= frames@.len(),
                     fv == frames_view(frames@),
                     self.wf(),
@@ -1597,6 +1604,7 @@ impl Connection {
             final(self).now == old(self).now,
             old(bud).n() - final(bud).n() <= c_timeout(*old(self)),
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
     {
         let ghost s0 = *self;
         let ghost b0 = bud.n();
@@ -1650,6 +1658,7 @@ impl Connection {
             Self::on_timeout_ensures(*old(self), *final(self), now, rand),
             old(bud).n() - final(bud).n() <= c_timeout(*old(self)),
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
     {
         self.on_timeout_body_b(now, rand, Tracked(bud))
     }
@@ -1671,7 +1680,7 @@ impl Connection {
             drained_kept(*final(self), *old(self)),
             // Interim, output-sensitive (carryover sc-lpq-loss-interim).
             old(bud).n() - final(bud).n() <= c_timeout(*old(self)),
-            final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
     {
         let ghost o = *self;
         if now > self.now {

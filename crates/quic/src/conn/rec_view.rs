@@ -6,7 +6,9 @@ use super::*;
 #[allow(unused_imports)]
 use crate::api_spec::conn_view::SpecConn;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::api::recovery::{rec_has_backlog, rec_measure};
+use crate::api::recovery::{rec_has_backlog, rec_weight, stale_left};
+#[cfg(verus_keep_ghost)]
+use crate::{rec_link::store_link, sent_store::recs_view};
 
 verus! {
 
@@ -23,7 +25,7 @@ pub open spec fn v_rec_backlog(v: SpecConn) -> bool {
 /// nodes); 0 without the budgeted chain's recovery.
 pub open spec fn v_rec_measure(v: SpecConn) -> nat {
     match v.rs {
-        Some(r) => rec_measure(r),
+        Some(r) => rec_weight(r),
         None => 0,
     }
 }
@@ -33,6 +35,12 @@ pub open spec fn v_rec_measure(v: SpecConn) -> nat {
 pub open spec fn conn_rec_step(old: SpecConn, new: SpecConn) -> bool {
     &&& v_rec_measure(new) <= v_rec_measure(old)
     &&& v_rec_backlog(old) ==> v_rec_measure(new) < v_rec_measure(old)
+}
+
+/// An op that does not send leaves the recovery's weight no higher (QC6CUT2-R3): batching, a pump step, a discard
+/// (`api::recovery::rec_weight`).
+pub open spec fn conn_rec_kept(old: SpecConn, new: SpecConn) -> bool {
+    v_rec_measure(new) <= v_rec_measure(old)
 }
 
 /// `rs` records nothing yet (`wf_pn`'s tie, QC6A2-R10): no record in any store, no batch, no teardown node. The
@@ -47,6 +55,21 @@ pub open spec fn rs_idle(rs: Option<RecSpaces>) -> bool {
 }
 
 impl Connection {
+    /// What an op that does not send leaves of the budgeted chain's recovery (QC6CUT2-R3): its presence, and its
+    /// weight no higher. `conn_rec_kept` over the views.
+    pub open(super) spec fn rs_kept(o: Connection, c: Connection) -> bool {
+        &&& c.budgeted() == o.budgeted()
+        &&& c.rec_w() <= o.rec_w()
+    }
+
+    /// `rec_measure_spec`, readable in conn.
+    pub open(super) spec fn rec_w(&self) -> nat {
+        match self.rs {
+            Some(r) => rec_weight(r.view()),
+            None => 0,
+        }
+    }
+
     /// `v_rec_backlog` of the view, for specs outside conn (quictls's `has_backlog_spec`).
     pub closed spec fn rec_backlog_spec(&self) -> bool {
         match self.rs {
@@ -58,7 +81,7 @@ impl Connection {
     /// `v_rec_measure` of the view, for specs outside conn (quictls's `backlog_measure`).
     pub closed spec fn rec_measure_spec(&self) -> nat {
         match self.rs {
-            Some(r) => rec_measure(r.view()),
+            Some(r) => rec_weight(r.view()),
             None => 0,
         }
     }
@@ -115,6 +138,18 @@ impl Connection {
             assert(rs_idle(self.rs));
             reveal(rs_idle);
             assert(r.view().backlog =~= Seq::empty());
+            r.lemma_wf();
+            let v = r.view();
+            assert forall|k: PacketKind| #[trigger] r.store(k).ents().len() == 0 by {}
+            assert(v.space_count[0] == 0 && v.space_count[1] == 0 && v.space_count[2] == 0) by {
+                assert(store_link(v, PacketKind::Initial, recs_view(r.store(PacketKind::Initial).ents())));
+                assert(store_link(v, PacketKind::Handshake, recs_view(r.store(PacketKind::Handshake).ents())));
+                assert(store_link(v, PacketKind::OneRtt, recs_view(r.store(PacketKind::OneRtt).ents())));
+                assert(recs_view(r.store(PacketKind::Initial).ents()).len() == 0);
+                assert(recs_view(r.store(PacketKind::Handshake).ents()).len() == 0);
+                assert(recs_view(r.store(PacketKind::OneRtt).ents()).len() == 0);
+            }
+            assert(stale_left(v) == 0);
         }
     }
 

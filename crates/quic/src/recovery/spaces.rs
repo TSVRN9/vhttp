@@ -1167,6 +1167,7 @@ impl RecSpaces {
             self.wf(),
         ensures
             rec_inv(self.view()),
+            rec_acct(self.view()),
             forall|k: PacketKind| #[trigger] self.store(k).wf(),
             forall|k: PacketKind| store_link(self.view(), k, recs_view(#[trigger] self.store(k).ents())),
             forall|k: PacketKind| (#[trigger] self.store(k)).t_last_spec() <= self.clock(),
@@ -1275,6 +1276,7 @@ impl RecSpaces {
             old(self).wf(),
             old(self).store(k).next_pn_spec() <= n < crate::codes::PN_MAX,
         ensures
+            rec_weight(final(self).view()) <= rec_weight(old(self).view()),
             final(self).wf(),
             final(self).view() == old(self).view(),
             final(self).clock() == old(self).clock(),
@@ -1495,6 +1497,7 @@ impl RecSpaces {
             hi < old(self).store(k).next_pn_spec(),
             old(bud).n() >= c_st_range() + x_rec(0),
         ensures
+            rec_weight(final(self).view()) <= rec_weight(old(self).view()),
             final(self).wf(),
             final(self).clock() == old(self).clock(),
             final(self).others_same(*old(self), k),
@@ -1542,6 +1545,9 @@ impl RecSpaces {
                 };
             lemma_range_pieces(o.store(k).ents(), i, j);
             o.lemma_wf();
+            if i < j {
+                lemma_weight_push(o.view(), self.view(), k, false, recs_view(o.store(k).ents().subrange(i, j)));
+            }
             let cut = recs_view(o.store(k).ents().subrange(i, j));
             lemma_cut_pieces(
                 *self,
@@ -1565,6 +1571,7 @@ impl RecSpaces {
             old(self).store(k).largest_acked_spec() is Some,
             old(bud).n() >= c_st_lost() + x_rec(0),
         ensures
+            rec_weight(final(self).view()) <= rec_weight(old(self).view()),
             final(self).wf(),
             final(self).clock() == old(self).clock(),
             final(self).others_same(*old(self), k),
@@ -1610,6 +1617,9 @@ impl RecSpaces {
             assert(0 <= n <= o.store(k).ents().len());
             lemma_lost_pieces(o.store(k).ents(), n);
             o.lemma_wf();
+            if n > 0 {
+                lemma_weight_push(o.view(), self.view(), k, true, recs_view(o.store(k).ents().take(n)));
+            }
             lemma_cut_pieces(*self, o, k, recs_view(self.store(k).ents()), recs_view(o.store(k).ents().take(n)), true);
         }
     }
@@ -1623,6 +1633,7 @@ impl RecSpaces {
             old(self).view().space_gen[sp(k)] == 0,
             old(bud).n() >= x_rec(0),
         ensures
+            rec_weight(final(self).view()) <= rec_weight(old(self).view()),
             final(self).wf(),
             final(self).clock() == old(self).clock(),
             final(self).others_same(*old(self), k),
@@ -1651,6 +1662,7 @@ impl RecSpaces {
             !(k is OneRtt),
             old(self).view().space_gen[sp(k)] == 0,
         ensures
+            rec_weight(final(self).view()) <= rec_weight(old(self).view()),
             final(self).wf(),
             final(self).clock() == old(self).clock(),
             final(self).others_same(*old(self), k),
@@ -1679,6 +1691,8 @@ impl RecSpaces {
         proof {
             self.lemma_after(o, k, c, c);
             self.lemma_discard_pieces(o, k);
+            o.lemma_wf();
+            lemma_weight_discard(o.view(), self.view(), k, o.store(k).ents().len());
         }
     }
 
@@ -1737,6 +1751,8 @@ impl RecSpaces {
             },
             final(self).view().space_gen == old(self).view().space_gen,
             final(self).view().cc.dom() == old(self).view().cc.dom(),
+            rec_weight(final(self).view()) <= rec_weight(old(self).view()),
+            rec_has_backlog(old(self).view()) ==> rec_weight(final(self).view()) < rec_weight(old(self).view()),
             old(bud).n() - final(bud).n() <= x_rec(2),
     {
         let ghost v = self.rec.v();
@@ -1752,6 +1768,11 @@ impl RecSpaces {
             assert(store_link(self.rec.v(), PacketKind::OneRtt, recs_view(self.st_1.ents())));
             lemma_pump_pieces(o, *self, mad, now);
             lemma_pump_dom(o.view(), self.view(), mad, now);
+            if rec_has_backlog(o.view()) {
+                lemma_weight_pump(o.view(), self.view(), mad, now);
+            } else {
+                assert(self.view() == o.view());
+            }
         }
         match r {
             Some((l, i, p)) => {
@@ -1785,6 +1806,7 @@ impl RecSpaces {
             old(self).clock() <= now,
             old(bud).n() >= x_rec(0),
         ensures
+            rec_weight(final(self).view()) <= rec_weight(old(self).view()),
             final(self).wf(),
             final(self).clock() == old(self).clock(),
             forall|k2: PacketKind| #[trigger] final(self).store(k2) == old(self).store(k2),
@@ -1814,6 +1836,7 @@ impl RecSpaces {
             !old(self).view().cc.contains_key(q),
             old(self).view().cc.dom().len() < crate::path::MAX_PATHS,
         ensures
+            rec_weight(final(self).view()) <= rec_weight(old(self).view()),
             final(self).wf(),
             final(self).clock() == old(self).clock(),
             forall|k2: PacketKind| #[trigger] final(self).store(k2) == old(self).store(k2),
@@ -1848,6 +1871,7 @@ impl RecSpaces {
             old(self).wf(),
             old(bud).n() >= x_rec(0),
         ensures
+            rec_weight(final(self).view()) <= rec_weight(old(self).view()),
             final(self).wf(),
             final(self).clock() == old(self).clock(),
             forall|k2: PacketKind| #[trigger] final(self).store(k2) == old(self).store(k2),
@@ -1877,6 +1901,7 @@ impl RecSpaces {
             old(self).wf(),
             old(bud).n() >= c_st_first() + x_rec(0),
         ensures
+            rec_weight(final(self).view()) <= rec_weight(old(self).view()),
             final(self).wf(),
             final(self).clock() == old(self).clock(),
             forall|k2: PacketKind| #[trigger] final(self).store(k2) == old(self).store(k2),

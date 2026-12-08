@@ -838,6 +838,7 @@ impl Connection {
             !(level is OneRtt),
         ensures
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
             Self::crypto_write_ensures(*old(self), *final(self), level, data),
     {
         self.crypto_write_body(level, data)
@@ -851,6 +852,7 @@ impl Connection {
             !(level is OneRtt),
         ensures
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
             final(self).rx_measure() <= old(self).rx_measure(),
             final(self).wf(),
             final(self).settled(),
@@ -907,6 +909,7 @@ impl Connection {
             peer_tp_wf(tp@),
         ensures
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
             // The frame (G2): every field ConnApi's frame names is unchanged.
             frame_on_peer_params(old(self).view_spec(), final(self).view_spec()),
             Self::on_peer_params_ensures(*old(self), *final(self), tp, now),
@@ -944,6 +947,7 @@ impl Connection {
             peer_tp_wf(tp@),
         ensures
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
             // The frame (G2): no other field moves.
             *final(self) == (Connection { now: final(self).now, lc: final(self).lc, streams: final(self).streams, dead: final(self).dead, peer_tp: final(self).peer_tp, ..*old(self) }),
             final(self).rx_measure() <= old(self).rx_measure(),
@@ -1145,6 +1149,7 @@ impl Connection {
             old(self).settled(),
         ensures
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
             // The frame (G2): every field ConnApi's frame names is unchanged.
             frame_on_tls_alert(old(self).view_spec(), final(self).view_spec()),
             Self::on_tls_alert_ensures(*old(self), *final(self), alert, now),
@@ -1209,6 +1214,7 @@ impl Connection {
             final(self).clocks_kept(*old(self)),
             final(self).crypto_same(*old(self)),
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
             final(self).streams == old(self).streams,
             final(self).events == old(self).events,
     {
@@ -1257,6 +1263,7 @@ impl Connection {
             Self::discard_closed_ensures_b(*old(self), *final(self)),
             old(bud).n() - final(bud).n() <= 2 * c_disc(),
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
     {
         self.discard_closed_body_b(Tracked(bud))
     }
@@ -1275,6 +1282,7 @@ impl Connection {
             Self::crypto_read_ensures_b(*old(self), *final(self), level, max, *old(out), *final(out)),
             old(bud).n() - final(bud).n() <= 18 * crypto_read_len(*old(self), level, max) + 5608,
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
     {
         self.crypto_read_body_b(level, max, out, Tracked(bud))
     }
@@ -1293,6 +1301,7 @@ impl Connection {
             // CONN-IF (QC6A2-R10): the recovery pump's progress (until the cutover pumps, `rs` holds no backlog).
             conn_rec_step(old(self).view_spec(), final(self).view_spec()),
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
     {
         let ghost o = *self;
         self.backlog_step_body_b(Tracked(bud));
@@ -1311,6 +1320,7 @@ impl Connection {
             Self::free_teardown_ensures_b(*old(self), *final(self)),
             old(bud).n() - final(bud).n() <= B_PUMP,
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
     {
         self.free_teardown_body_b(Tracked(bud))
     }
@@ -1333,6 +1343,7 @@ impl Connection {
                 0
             }),
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
             // CONN-IF (G1): the streams kept, or closed with no event (`conn_peer_step`'s `Some` to `None` arm).
             conn_peer_step(old(self).view_spec(), final(self).view_spec()),
             conn_limits_kept(old(self).view_spec(), final(self).view_spec()),
@@ -1368,6 +1379,7 @@ impl Connection {
                 ==> final(self).closed_retired(),
             old(bud).n() - final(bud).n() <= 2 * c_disc(),
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         if !matches!(self.lc.phase(), Phase::Closed) {
@@ -1412,6 +1424,7 @@ impl Connection {
             // Three retires.
             old(bud).n() - final(bud).n() <= 3 * (crate::avl::c_join2() * 127 + 1),
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
     {
         hide(crate::reassembly::rfc_received);
         hide(crate::reassembly::rfc_contiguous);
@@ -1481,6 +1494,7 @@ impl Connection {
             // The cost: linear in the bytes it may take (`CryptoStream::read`).
             old(bud).n() - final(bud).n() <= 18 * crypto_read_len(*old(self), level, max) + 5608,
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
     {
         // The bound needs only `lemma_wf`; unfolded, these make a missing fact an rlimit failure.
         hide(crate::reassembly::rfc_received);
@@ -1530,6 +1544,7 @@ impl Connection {
             old(bud).n() - final(bud).n() <= 18 * crypto_read_len(*old(self), level, max) + 5608,
             final(self).same_streams(*old(self)),
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
     {
         proof {
             Connection::lemma_read_pre(*self, level, max);
@@ -1577,6 +1592,7 @@ impl Connection {
             old(bud).n() - final(bud).n() <= B_PUMP + c_dsome(),
             Connection::streams_delivered(*old(self), *final(self)),
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
     {
         let ghost c0 = *self;
         self.deliver_streams_b(Tracked(bud));
@@ -1602,6 +1618,7 @@ impl Connection {
             old(bud).n() - final(bud).n() <= c_dsome(),
             Connection::streams_delivered(*old(self), *final(self)),
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         let ghost o = *self;
@@ -1647,6 +1664,7 @@ impl Connection {
             final(self).streams == old(self).streams,
             final(self).events == old(self).events,
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
     {
         let ghost c0 = *self;
         if self.crx_i.has_td() || self.crx_h.has_td() || self.crx_1.has_td() {
@@ -1698,6 +1716,7 @@ impl Connection {
             final(self).streams == old(self).streams,
             final(self).events == old(self).events,
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_parts); }
         proof {
@@ -1733,6 +1752,7 @@ impl Connection {
             ).rx_measure(),
             old(bud).n() - final(bud).n() <= B_PUMP,
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_parts); }
         if self.ctx_i.has_td() {
@@ -1763,6 +1783,7 @@ impl Connection {
             ).rx_measure(),
             old(bud).n() - final(bud).n() <= B_PUMP,
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         proof {
@@ -1796,6 +1817,7 @@ impl Connection {
             ).rx_measure(),
             old(bud).n() - final(bud).n() <= B_PUMP,
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         proof {
@@ -1829,6 +1851,7 @@ impl Connection {
             ).rx_measure(),
             old(bud).n() - final(bud).n() <= B_PUMP,
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
     {
         let empty = match &self.dead {
             Some(d) => d.is_empty(),
@@ -1860,6 +1883,7 @@ impl Connection {
             ).rx_measure(),
             old(bud).n() - final(bud).n() <= B_PUMP,
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         let ghost c0 = *self;
@@ -1896,6 +1920,7 @@ impl Connection {
             ).rx_measure(),
             old(bud).n() - final(bud).n() <= B_PUMP,
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         proof {
@@ -1956,6 +1981,7 @@ impl Connection {
                 0
             }),
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_parts); }
         if now > self.now {
@@ -2015,6 +2041,7 @@ impl Connection {
             crypto_drained(*final(self), PacketKind::Initial) && crypto_drained(*final(self), PacketKind::Handshake),
             old(bud).n() - final(bud).n() <= 2 * c_disc(),
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_parts); }
         let ghost s0 = *self;
@@ -2077,6 +2104,7 @@ impl Connection {
             Self::crypto_write_ensures(*old(self), *final(self), level, data),
             old(bud).n() - final(bud).n() <= (if data@.len() == 0 { 0 } else { 2 * data@.len() + 2 * old(self).crypto_cap_spec(level) + 1 }),
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
     {
         self.crypto_write_body_b(level, data, Tracked(bud))
     }
@@ -2103,6 +2131,7 @@ impl Connection {
             final(self).hs_known_same(*old(self)),
             old(bud).n() - final(bud).n() <= (if data@.len() == 0 { 0 } else { 2 * data@.len() + 2 * old(self).crypto_cap_spec(level) + 1 }),
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
     {
         // The queue holds at most `CRYPTO_SEND_CAP` bytes (`SendStream::write`'s requires, checked by `fits`); nothing
         // proves a bound on the bytes TLS writes per level yet, so a write past it is dropped, as one past `VARINT_MAX`
@@ -2145,6 +2174,7 @@ impl Connection {
             final(self).crypto_flushed(level),
             old(bud).n() - final(bud).n() <= (if data@.len() == 0 { 0 } else { 2 * data@.len() + 2 * old(self).crypto_cap_spec(level) + 1 }),
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
     {
         // An empty write queues nothing: skipped, so it takes no unit (ConnApi's `x_conn(0)`).
         if matches!(self.lc.phase(), Phase::Open) && data.len() > 0 && data.len() <= MAX_QUEUE {
@@ -2185,6 +2215,7 @@ impl Connection {
             final(self).ctx_h.flight_spec() == old(self).ctx_h.flight_spec(),
             final(self).crypto_flushed(level),
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
     {
         // Every write is a flush point: a TLS message goes at the next transmission (D10 (c)).
         match level {

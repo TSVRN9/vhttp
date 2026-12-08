@@ -21,6 +21,7 @@ impl Connection {
             old(self).streams is Some ==> (final(self).dead matches Some(d) && d.wf()),
             final(self).dead_measure() <= old(self).dead_measure() + old(self).streams_measure() + max_entries() + 1,
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
     {
         let ghost o = *self;
         if let Some(s) = self.streams.take() {
@@ -177,6 +178,7 @@ impl Connection {
             // QS-4b: the streams are gone (to `dead`).
             final(self).streams is None,
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
     {
         let now = self.now;
         let none: Vec<u8> = Vec::new();
@@ -191,6 +193,7 @@ impl Connection {
             code <= VARINT_MAX,
         ensures
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
             // The frame (G2): every field ConnApi's frame names is unchanged.
             frame_close(old(self).view_spec(), final(self).view_spec()),
             Self::close_ensures(*old(self), *final(self), code, app, reason, now),
@@ -230,6 +233,7 @@ impl Connection {
             final(self).crypto_same(*old(self)),
             final(self).streams is None,
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_parts); }
         let ghost o = *self;
@@ -292,6 +296,7 @@ impl Connection {
             },
             crate::amp::amp_ok(final(self).lc.budget_trace()),
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
     {
         if now > self.now {
             self.now = now;
@@ -378,6 +383,7 @@ impl Connection {
             // 9b4).
             old(bud).n() - final(bud).n() <= c_disc(),
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
             final(self).events == old(self).events,
     {
         proof { reveal(parts::wf_pn); reveal(parts::wf_parts); }
