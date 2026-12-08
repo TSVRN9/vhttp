@@ -423,10 +423,7 @@ impl Streams {
                         self.resets = Ghost(self.resets@.insert(*stream_id, *error_code));
                         // EVCAP-R2b: the event waits for the application on the receiving part, so `gc` keeps the
                         // entry until it is taken.
-                        if let Some(mut r) = e.recv.take() {
-                            r.peer_stop();
-                            e.recv = Some(r);
-                        }
+                        peer_stop_entry(&mut e);
                         proof {
                             assert(!s0.resets@.contains_key(id)) by {
                                 assert(e0.send->0.reset_spec() is None);
@@ -1156,10 +1153,7 @@ impl Streams {
                         self.resets = Ghost(self.resets@.insert(*stream_id, *error_code));
                         // EVCAP-R2b: the event waits for the application on the receiving part, so `gc` keeps the
                         // entry until it is taken.
-                        if let Some(mut r) = e.recv.take() {
-                            r.peer_stop();
-                            e.recv = Some(r);
-                        }
+                        peer_stop_entry(&mut e);
                         proof {
                             assert(!s0.resets@.contains_key(id)) by {
                                 assert(e0.send->0.reset_spec() is None);
@@ -1570,6 +1564,38 @@ impl Streams {
             lemma_frame_step(q0, *self, f@, e0, ev@, r);
         }
         r
+    }
+}
+
+/// EVCAP-R2b: a fresh STOP_SENDING's `PeerStop` on the entry's receiving part, if it has one (split from `apply_send`
+/// for the rlimit).
+fn peer_stop_entry(e: &mut Entry)
+    requires
+        old(e).recv matches Some(r) ==> r.wf(),
+    ensures
+        final(e).id == old(e).id,
+        final(e).send == old(e).send,
+        final(e).queued == old(e).queued,
+        final(e).released == old(e).released,
+        (final(e).recv is Some) == (old(e).recv is Some),
+        old(e).recv matches Some(r0) ==> ({
+            let r1 = final(e).recv->0;
+            &&& r1.wf()
+            &&& r1.id_spec() == r0.id_spec()
+            &&& r1.window_spec() == r0.window_spec()
+            &&& r1.trace() == r0.trace().push(SpecRecvIn::PeerStop)
+            &&& r1.emitted() == r0.emitted()
+            &&& r1.stop_code() == r0.stop_code()
+            &&& r1.pending_stop_spec() == r0.pending_stop_spec()
+            &&& r1.pending_credit_spec() == r0.pending_credit_spec()
+            &&& r1.buffered_len_spec() == r0.buffered_len_spec()
+            &&& r1.buffered_phys() == r0.buffered_phys()
+            &&& r1.rfc() == (SpecRecv { stop_ev: true, ..r0.rfc() })
+        }),
+{
+    if let Some(mut r) = e.recv.take() {
+        r.peer_stop();
+        e.recv = Some(r);
     }
 }
 
