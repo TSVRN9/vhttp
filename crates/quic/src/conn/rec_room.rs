@@ -182,6 +182,240 @@ impl Connection {
             Connection::lemma_rs_conn(c0, *self);
         }
     }
+
+    /// One free round: the oldest record evicted when the pump has no work, then a pump step, which frees one record
+    /// (QC6CUT6-R1).
+    #[verifier::spinoff_prover]
+    pub(super) fn free_one_b(&mut self, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(self).settled(),
+            old(self).budgeted(),
+            old(self).rs->0.view().records_total > 0,
+            old(bud).n() >= c_free_one(),
+        ensures
+            final(self).wf(),
+            final(self).settled(),
+            final(self).budgeted(),
+            Connection::freed_frame(*old(self), *final(self)),
+            Connection::streams_quiet(*old(self), *final(self)),
+            final(self).rx_measure() <= old(self).rx_measure(),
+            rs_freed(old(self).rs->0, final(self).rs->0),
+            final(self).rs->0.view().records_total + 1 == old(self).rs->0.view().records_total,
+            old(bud).n() - final(bud).n() <= c_free_one(),
+    {
+        proof {
+            reveal(parts::wf_pn);
+        }
+        let ghost c0 = *self;
+        let backlog = match &self.rs {
+            Some(r) => r.has_backlog_core(),
+            None => false,
+        };
+        if !backlog {
+            self.evict_rec_b(Tracked(bud));
+        }
+        let ghost c1 = *self;
+        proof {
+            assert(c1.settled());
+            Connection::lemma_rx_measure_le(c0, c1);
+        }
+        self.pump_rec_b(Tracked(bud));
+        proof {
+            lemma_freed_trans(c0.rs->0, c1.rs->0, self.rs->0);
+            Connection::lemma_quiet_trans(c0, c1, *self);
+        }
+    }
+
+    /// A free round if `room_short`, else nothing.
+    #[verifier::spinoff_prover]
+    pub(super) fn free_step_b(&mut self, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(self).settled(),
+            old(self).budgeted(),
+            old(bud).n() >= c_free_one(),
+        ensures
+            final(self).wf(),
+            final(self).settled(),
+            final(self).budgeted(),
+            Connection::freed_frame(*old(self), *final(self)),
+            Connection::streams_quiet(*old(self), *final(self)),
+            final(self).rx_measure() <= old(self).rx_measure(),
+            rs_freed(old(self).rs->0, final(self).rs->0),
+            old(self).room_short() ==> final(self).rs->0.view().records_total + 1 == old(self).rs->0.view().records_total,
+            !old(self).room_short() ==> *final(self) == *old(self),
+            old(bud).n() - final(bud).n() <= c_free_one(),
+    {
+        proof {
+            reveal(parts::wf_pn);
+        }
+        let short = match self.lc.phase() {
+            Phase::Open => match &self.rs {
+                Some(r) => {
+                    let (owed, few) = r.room_state_core();
+                    owed && few
+                },
+                None => false,
+            },
+            _ => false,
+        };
+        if short {
+            self.free_one_b(Tracked(bud));
+        } else {
+            proof {
+                lemma_freed_refl(self.rs->0);
+            }
+        }
+    }
+
+    /// QC6CUT5-R4: up to three free rounds, after which a probe owed has a record slot for each packet of the datagram.
+    #[verifier::spinoff_prover]
+    pub(super) fn free_room_b(&mut self, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(self).settled(),
+            old(self).budgeted(),
+            old(bud).n() >= c_free(),
+        ensures
+            final(self).wf(),
+            final(self).settled(),
+            final(self).budgeted(),
+            Connection::freed_frame(*old(self), *final(self)),
+            Connection::streams_quiet(*old(self), *final(self)),
+            final(self).rx_measure() <= old(self).rx_measure(),
+            rs_freed(old(self).rs->0, final(self).rs->0),
+            !final(self).room_short(),
+            old(bud).n() - final(bud).n() <= c_free(),
+    {
+        proof {
+            reveal(parts::wf_pn);
+        }
+        let ghost c0 = *self;
+        self.free_step_b(Tracked(bud));
+        let ghost c1 = *self;
+        self.free_step_b(Tracked(bud));
+        let ghost c2 = *self;
+        self.free_step_b(Tracked(bud));
+        proof {
+            lemma_freed_trans(c0.rs->0, c1.rs->0, c2.rs->0);
+            lemma_freed_trans(c0.rs->0, c2.rs->0, self.rs->0);
+            Connection::lemma_quiet_trans(c0, c1, c2);
+            Connection::lemma_quiet_trans(c0, c2, *self);
+            c0.rs->0.lemma_wf();
+            if self.room_short() {
+                assert(c2.room_short());
+                assert(c1.room_short());
+                assert(c0.room_short());
+            }
+        }
+    }
+
+    /// No timer of a free round's result is due earlier: `rs_term` runs only for a space whose store still holds a
+    /// record, and every input of its deadline is kept (`rs_freed`); nothing else a timer reads moved.
+    pub(super) proof fn lemma_freed_timers(o: Connection, c: Connection)
+        requires
+            o.wf(),
+            c.wf(),
+            Connection::freed_frame(o, c),
+            o.rs is Some,
+            c.rs is Some,
+            rs_freed(o.rs->0, c.rs->0),
+        ensures
+            forall|t: u64| #[trigger] o.timers_later(t) ==> c.timers_later(t),
+            c.pto_spec() == o.pto_spec(),
+    {
+        reveal(parts::wf_pn);
+        reveal(parts::wf_parts);
+        assert(o.wf_pn());
+        assert(c.wf_pn());
+        assert(o.wf_parts());
+        let (a, b) = (o.rs->0, c.rs->0);
+        a.lemma_wf();
+        b.lemma_wf();
+        o.paths.lemma_wf();
+        let q = o.paths.active_spec();
+        assert(o.paths.ids().contains(q));
+        assert(a.view().rtt.contains_key(q));
+        assert forall|k: PacketKind| #[trigger] c.rs_term(k) is None || c.rs_term(k) == o.rs_term(k) by {
+            if c.rec_due(k) {
+                assert(store_link(b.view(), k, recs_view(b.store(k).ents())));
+                assert(store_link(a.view(), k, recs_view(a.store(k).ents())));
+                assert(recs_view(b.store(k).ents()).len() == b.store(k).ents().len());
+                assert(recs_view(a.store(k).ents()).len() == a.store(k).ents().len());
+                assert(b.store(k).ents().len() > 0);
+                assert(o.rec_due(k));
+                assert(c.rec_deadline(k) == o.rec_deadline(k));
+            }
+        }
+        assert forall|k: PacketKind| #[trigger] c.pto_term(k) == o.pto_term(k) by {
+            assert(c.sent(k) == o.sent(k));
+        }
+        assert forall|t: u64| #[trigger] o.timers_later(t) implies c.timers_later(t) by {
+            if c.lc.phase_spec() is Open {
+                assert forall|k: PacketKind| later(#[trigger] c.rs_term(k), t) by {
+                    assert(later(o.rs_term(k), t));
+                }
+                assert forall|k: PacketKind| later(#[trigger] c.pto_term(k), t) by {
+                    assert(later(o.pto_term(k), t));
+                }
+            }
+        }
+    }
+
+    /// `poll_transmit`'s postcondition, from the state after its free rounds back to its argument: a free round moves
+    /// nothing the transmit relation reads but `rs`, the streams (quietly) and the pump's report targets.
+    pub(super) proof fn lemma_freed_tx(o: Connection, m: Connection, n: Connection, now: u64, r: Option<OutDatagram>)
+        requires
+            o.wf(),
+            m.wf(),
+            Connection::freed_frame(o, m),
+            Connection::streams_quiet(o, m),
+            o.rs is Some,
+            m.rs is Some,
+            rs_freed(o.rs->0, m.rs->0),
+            Connection::poll_transmit_ensures(m, n, now, r),
+            Connection::streams_tx(m, n),
+        ensures
+            Connection::poll_transmit_ensures(o, n, now, r),
+            Connection::streams_tx(o, n),
+    {
+        Connection::lemma_rec_pump_frame(o, m);
+        Connection::lemma_crypto_kept_trans(o, m, n);
+        Connection::lemma_freed_timers(o, m);
+        assert forall|k: PacketKind| #[trigger] m.sent(k) == o.sent(k) && m.live(k) == o.live(k) by {}
+        if let Some(d) = r {
+            assert(transmit_ok(o, n, d@));
+            assert(n.responses_echoed(o, d@));
+            assert(o.challenges_recorded(d@));
+            assert(o.phase_spec() is Closing ==> only_close(d@) && n.close_sent(o, out_datagram_len(d@)));
+            assert(o.mtu_failed_at(d@.path) ==> mtu_failed_frames(d@));
+            assert(path_expanded(d@, o.budget_at(d@.path)));
+        }
+        assert(o.phase_spec() is Draining || o.phase_spec() is Closed ==> r is None);
+        if o.phase_spec() is Open {
+            assert forall|k: PacketKind| #[trigger] o.live(k) && o.sent(k).next_pn_spec() == PN_MAX implies r is None
+                && n.phase_spec() is Closed by {
+                assert(m.live(k) == o.live(k));
+                assert(m.sent(k) == o.sent(k));
+            }
+        }
+        assert(now < u64::MAX && o.timers_later(now) ==> n.timers_later(now));
+        assert(n.crypto_kept(o));
+        assert(drained_kept(n, o));
+        reveal(parts::wf_streams);
+        assert(o.wf_streams());
+        if let Some(s0) = o.streams {
+            let s1 = m.streams->0;
+            if s1 == s0 {
+                lemma_peer_step_refl(s0, Seq::<SpecStreamEvent>::empty());
+            } else {
+                lemma_peer_quiet(s0, s1);
+            }
+        }
+        assert(Connection::streams_tx(o, m));
+        Connection::lemma_stx_trans(o, m, n);
+    }
 }
 
 /// `evict_rec_b`'s work on `rs` alone (split for the rlimit).
