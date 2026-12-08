@@ -85,6 +85,10 @@ use crate::pipeline::{declared, ghost_params};
 #[allow(unused_imports)]
 use crate::policy::*;
 #[cfg(verus_keep_ghost)]
+use crate::taint_kind::{k_closed, kflow_ok};
+#[allow(unused_imports)]
+use crate::taint_kind::KTabs;
+#[cfg(verus_keep_ghost)]
 use crate::rel::{fn_path, ghost_adt, root_of, views};
 #[cfg(verus_keep_ghost)]
 use crate::schema::decode_crate;
@@ -901,14 +905,15 @@ pub open spec fn flow_ok(m: MirCrate, t: Seq<Seq<bool>>, i: nat, b: Body) -> boo
 }
 
 /// A reached fn is allowed: a root, in a plain (not generic) instance, whose tainted nodes are parameters its table
-/// entry allows; an exclusion; or a fn with a body whose flows are clean.
-pub open spec fn allowed(m: MirCrate, pol: Policy, tp: TPol, rt: Seq<(Seq<u8>, Seq<bool>)>, t: Seq<Seq<bool>>, i: nat) -> bool {
+/// entry allows; an exclusion; or a fn with a body whose flows are clean by kind (`taint_kind::kflow_ok`: `flow_ok` asked
+/// of what a decision reads by its own bytes, over the kind tables `kt`; `lemma_flow_kflow`).
+pub open spec fn allowed(m: MirCrate, pol: Policy, tp: TPol, rt: Seq<(Seq<u8>, Seq<bool>)>, t: Seq<Seq<bool>>, kt: KTabs, i: nat) -> bool {
     let p = fn_path(m, i);
     if root_path(pol, p) {
         inst_body(m, i) is Some && m.insts@[i as int].name@ == p && exists|r: int| 0 <= r < rt.len() && (#[trigger] rt[r]).0 == p
             && forall|l: int| #[trigger] in_t(t, i as int, l) ==> 1 <= l <= rt[r].1.len() && rt[r].1[l - 1]
     } else {
-        has(tp.excludes@, p) || (inst_body(m, i) matches Some(b) && flow_ok(m, t, i, b))
+        has(tp.excludes@, p) || (inst_body(m, i) matches Some(b) && kflow_ok(m, tp, t, kt, i, b))
     }
 }
 
@@ -951,9 +956,9 @@ pub open spec fn stmt_site_ok(m: MirCrate, tp: TPol, t: Seq<Seq<bool>>, i: nat, 
 
 /// **The verdict over one dump.**
 pub open spec fn verdict(m: MirCrate, pol: Policy, tp: TPol, rt: Seq<(Seq<u8>, Seq<bool>)>, t: Seq<Seq<bool>>, o: Seq<bool>, h: Seq<bool>,
-    g: Seq<Seq<bool>>) -> bool
+    g: Seq<Seq<bool>>, kt: KTabs) -> bool
 {
-    &&& forall|i: nat| i < m.insts@.len() && #[trigger] reached(t, h, i) ==> allowed(m, pol, tp, rt, t, i)
+    &&& forall|i: nat| i < m.insts@.len() && #[trigger] reached(t, h, i) ==> allowed(m, pol, tp, rt, t, kt, i)
     &&& forall|i: nat| i < m.insts@.len() && #[trigger] analysed(m, pol, i) ==> sites_ok(m, pol, tp, t, o, g, i, inst_body(m, i)->Some_0)
 }
 
@@ -980,8 +985,8 @@ pub open spec fn taint_sound(dumps: Seq<Seq<u8>>, tfile: Seq<u8>, manifests: Seq
     exists|w: TWit| #[trigger] taint_wit(dumps, tfile, manifests, ok, w)
 }
 
-/// The witnesses of `taint_sound`: the decoded inputs, the root table, and one closed reach and one closed origin table
-/// per dump.
+/// The witnesses of `taint_sound`: the decoded inputs, the root table, and one closed reach, one closed origin table and
+/// closed kind tables per dump.
 pub ghost struct TWit {
     pub ms: Seq<MirCrate>,
     pub pol: Policy,
@@ -991,16 +996,18 @@ pub ghost struct TWit {
     pub os: Seq<Seq<bool>>,
     pub hs: Seq<Seq<bool>>,
     pub gs: Seq<Seq<Seq<bool>>>,
+    pub ks: Seq<KTabs>,
 }
 
 pub open spec fn taint_wit(dumps: Seq<Seq<u8>>, tfile: Seq<u8>, manifests: Seq<Seq<u8>>, ok: bool, w: TWit) -> bool {
-    let (ms, pol, tp, rt, ts, os, hs, gs) = (w.ms, w.pol, w.tp, w.rt, w.ts, w.os, w.hs, w.gs);
+    let (ms, pol, tp, rt, ts, os, hs, gs, ks) = (w.ms, w.pol, w.tp, w.rt, w.ts, w.os, w.hs, w.gs, w.ks);
     &&& dumps_are(dumps, ms) && policy_of(manifests, pol) && tpol_of(tfile, tp)
     &&& forall|r: int| 0 <= r < rt.len() ==> root_entry(ms, pol, #[trigger] rt[r])
-    &&& ts.len() == ms.len() && os.len() == ms.len() && hs.len() == ms.len() && gs.len() == ms.len()
+    &&& ts.len() == ms.len() && os.len() == ms.len() && hs.len() == ms.len() && gs.len() == ms.len() && ks.len() == ms.len()
     &&& forall|y: int| 0 <= y < ms.len() ==> #[trigger] t_closed(ms[y], pol, tp, ts[y], os[y], hs[y])
     &&& forall|y: int| 0 <= y < ms.len() ==> #[trigger] crate::taint_org::g_closed(ms[y], tp, gs[y])
-    &&& ok ==> sources_found(ms, tp) && forall|y: int| 0 <= y < ms.len() ==> #[trigger] verdict(ms[y], pol, tp, rt, ts[y], os[y], hs[y], gs[y])
+    &&& forall|y: int| 0 <= y < ms.len() ==> #[trigger] k_closed(ms[y], pol, tp, ts[y], os[y], ks[y])
+    &&& ok ==> sources_found(ms, tp) && forall|y: int| 0 <= y < ms.len() ==> #[trigger] verdict(ms[y], pol, tp, rt, ts[y], os[y], hs[y], gs[y], ks[y])
 }
 
 } // verus!
