@@ -96,6 +96,9 @@ pub open spec fn h3_step_on_stream_data(old: SpecH3, new: SpecH3, stream_id: u64
         )
     &&& old.v_closed() || stream_id % 4 != 0 ==> new.v_highest_accepted() == old.v_highest_accepted()
     &&& old.v_closed() || stream_id % 4 != 2 ==> new.v_uni_seen() == old.v_uni_seen()
+    // Ruling H34F-R16: a request stream is dropped only once its FIN was seen (now or before).
+    &&& !old.v_closed() && stream_id % 4 == 0 && !new.v_req_known(stream_id) && !new.v_closed()
+            ==> fin || (old.v_req_known(stream_id) && old.v_req_state(stream_id)->0.fin_seen)
 }
 
 /// `H3Conn::on_stream_reset`'s postcondition over the view (text unchanged but for the arguments' views), less `wf` and the cost,
@@ -149,6 +152,8 @@ pub open spec fn h3_step_on_stop_sending(old: SpecH3, new: SpecH3, stream_id: u6
     &&& new.v_req_hist(stream_id) == old.v_req_hist(stream_id)
     &&& new.v_highest_accepted() == old.v_highest_accepted()
     &&& new.v_uni_seen() == old.v_uni_seen()
+    // Ruling H34F-R16: a request stream is dropped only once its FIN was seen.
+    &&& !old.v_closed() && old.v_req_known(stream_id) && !new.v_req_known(stream_id) ==> old.v_req_state(stream_id)->0.fin_seen
 }
 
 /// `H3Conn::send_response`'s postcondition over the view (text unchanged but for the arguments' views), less `wf` and the cost,

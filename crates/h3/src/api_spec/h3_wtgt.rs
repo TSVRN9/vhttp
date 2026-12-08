@@ -459,7 +459,10 @@ proof fn lemma_wnew_req(old: SpecH3, new: SpecH3, id: u64, data: Seq<u8>, fin: b
         assert(no_w(a));
     } else {
         assert(v_req_fed(old, new, id, data, fin, a));
-        lemma_fed_facts(old, new, id, data, fin, a);
+        let h = new.v_req_hist(id);
+        let t0 = if old.v_req_receiving(id) { old.v_req_hist(id).2 } else { Seq::<(Seq<u8>, Seq<u8>)>::empty() };
+        let cx = Ctx { fin, peer: old.v_peer_max_field_section(), send_open: v_state_before(old, id).send_open };
+        lemma_fed_facts(old, new, id, fin, t0, req_err(h.0, fin), cx, a);
         lemma_wnew_req_fed(old, new, id, a);
     }
 }
@@ -474,23 +477,31 @@ pub open spec fn fed_ne(old: SpecH3, new: SpecH3, id: u64) -> Seq<SpecReqEvent> 
     new.v_req_hist(id).1.skip(fed_e0(old, id).len() as int)
 }
 
-/// What `v_req_fed` says of the call's writes and heads.
-proof fn lemma_fed_facts(old: SpecH3, new: SpecH3, id: u64, data: Seq<u8>, fin: bool, a: Seq<SpecOutput>)
+/// What `v_req_fed` says of the call's writes and heads (its clauses passed one by one, so `v_req_fed` itself is not
+/// unfolded here).
+proof fn lemma_fed_facts(
+    old: SpecH3,
+    new: SpecH3,
+    id: u64,
+    fin: bool,
+    t0: Seq<(Seq<u8>, Seq<u8>)>,
+    err: Option<ReqError>,
+    cx: Ctx,
+    a: Seq<SpecOutput>,
+)
     requires
-        v_req_fed(old, new, id, data, fin, a),
+        new.v_req_hist(id).1.len() >= fed_e0(old, id).len(),
+        new.v_req_hist(id).1.take(fed_e0(old, id).len() as int) == fed_e0(old, id),
+        request::concat_bodies(new.v_req_hist(id).1) == request::rfc_request_stream(new.v_req_hist(id).0, fin).0,
+        req_outs(id, fed_ne(old, new, id), t0, err, cx, a),
     ensures
         req_w(id, fed_ne(old, new, id), a),
         new.v_req_hist(id).1 == fed_e0(old, id) + fed_ne(old, new, id),
         n_heads(new.v_req_hist(id).1) <= 1,
-        !new.v_closed() && new.v_req_receiving(id) ==> no_internal(fed_ne(old, new, id)),
 {
     let h = new.v_req_hist(id);
-    let e0 = fed_e0(old, id);
-    let t0 = if old.v_req_receiving(id) { old.v_req_hist(id).2 } else { Seq::<(Seq<u8>, Seq<u8>)>::empty() };
-    let s0 = v_state_before(old, id);
-    let ne = fed_ne(old, new, id);
-    lemma_req_outs_w(id, ne, t0, req_err(h.0, fin), Ctx { fin, peer: old.v_peer_max_field_section(), send_open: s0.send_open }, a);
-    assert(h.1 =~= e0 + ne);
+    lemma_req_outs_w(id, fed_ne(old, new, id), t0, err, cx, a);
+    assert(h.1 =~= fed_e0(old, id) + fed_ne(old, new, id));
     lemma_stream_heads(h.1, h.0, fin);
 }
 
