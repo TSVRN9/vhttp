@@ -453,29 +453,75 @@ proof fn lemma_wnew_req(old: SpecH3, new: SpecH3, id: u64, data: Seq<u8>, fin: b
         !no_w(a) ==> !h3_quiet(old, id) && (!new.v_closed() ==> !new.v_req_receiving(id)),
         h3_quiet(old, id) && new.v_req_known(id) ==> h3_quiet(new, id),
 {
-    let rej = !old.v_req_known(id) && v_rejected_id(old, id);
-    let idle = old.v_req_known(id) && !old.v_req_receiving(id);
-    if rej {
+    if !old.v_req_known(id) && v_rejected_id(old, id) {
         lemma_rejected_no_w(id, fin);
-    } else if idle {
+    } else if old.v_req_known(id) && !old.v_req_receiving(id) {
         assert(no_w(a));
     } else {
-        let h = new.v_req_hist(id);
-        let e0 = if old.v_req_receiving(id) { old.v_req_hist(id).1 } else { Seq::<SpecReqEvent>::empty() };
-        let t0 = if old.v_req_receiving(id) { old.v_req_hist(id).2 } else { Seq::<(Seq<u8>, Seq<u8>)>::empty() };
-        let s0 = v_state_before(old, id);
-        let ne = h.1.skip(e0.len() as int);
-        lemma_req_outs_w(id, ne, t0, req_err(h.0, fin), Ctx { fin, peer: old.v_peer_max_field_section(), send_open: s0.send_open }, a);
-        assert(h.1 =~= e0 + ne);
-        lemma_heads_add(e0, ne);
-        lemma_stream_heads(h.1, h.0, fin);
-        lemma_has_head(e0);
-        lemma_has_head(ne);
-        if old.v_req_receiving(id) && h3_has_head(e0) && new.v_req_known(id) {
-            let k = choose|k: int| 0 <= k < e0.len() && (#[trigger] e0[k]) is Head;
-            assert(h.1[k] == e0[k]);
-            assert(h3_has_head(h.1));
-        }
+        assert(v_req_fed(old, new, id, data, fin, a));
+        lemma_fed_facts(old, new, id, data, fin, a);
+        lemma_wnew_req_fed(old, new, id, a);
+    }
+}
+
+/// The events h3 held for request stream `id` before a call (none if it was not received).
+pub open spec fn fed_e0(old: SpecH3, id: u64) -> Seq<SpecReqEvent> {
+    if old.v_req_receiving(id) { old.v_req_hist(id).1 } else { Seq::<SpecReqEvent>::empty() }
+}
+
+/// The events a call added for request stream `id`.
+pub open spec fn fed_ne(old: SpecH3, new: SpecH3, id: u64) -> Seq<SpecReqEvent> {
+    new.v_req_hist(id).1.skip(fed_e0(old, id).len() as int)
+}
+
+/// What `v_req_fed` says of the call's writes and heads.
+proof fn lemma_fed_facts(old: SpecH3, new: SpecH3, id: u64, data: Seq<u8>, fin: bool, a: Seq<SpecOutput>)
+    requires
+        v_req_fed(old, new, id, data, fin, a),
+    ensures
+        req_w(id, fed_ne(old, new, id), a),
+        new.v_req_hist(id).1 == fed_e0(old, id) + fed_ne(old, new, id),
+        n_heads(new.v_req_hist(id).1) <= 1,
+        !new.v_closed() && new.v_req_receiving(id) ==> no_internal(fed_ne(old, new, id)),
+{
+    let h = new.v_req_hist(id);
+    let e0 = fed_e0(old, id);
+    let t0 = if old.v_req_receiving(id) { old.v_req_hist(id).2 } else { Seq::<(Seq<u8>, Seq<u8>)>::empty() };
+    let s0 = v_state_before(old, id);
+    let ne = fed_ne(old, new, id);
+    lemma_req_outs_w(id, ne, t0, req_err(h.0, fin), Ctx { fin, peer: old.v_peer_max_field_section(), send_open: s0.send_open }, a);
+    assert(h.1 =~= e0 + ne);
+    lemma_stream_heads(h.1, h.0, fin);
+}
+
+/// `lemma_wnew_req` for a stream h3 feeds (neither rejected nor idle): the request grammar's one head.
+proof fn lemma_wnew_req_fed(old: SpecH3, new: SpecH3, id: u64, a: Seq<SpecOutput>)
+    requires
+        !old.v_closed(),
+        id % 4 == 0,
+        !(old.v_req_known(id) && !old.v_req_receiving(id)),
+        req_w(id, fed_ne(old, new, id), a),
+        new.v_req_hist(id).1 == fed_e0(old, id) + fed_ne(old, new, id),
+        n_heads(new.v_req_hist(id).1) <= 1,
+        !new.v_closed() && new.v_req_receiving(id) ==> no_internal(fed_ne(old, new, id)),
+    ensures
+        forall|i: int, j: int|
+            0 <= i < a.len() && 0 <= j < a.len() && (#[trigger] a[i]) is StreamWrite && (#[trigger] a[j]) is StreamWrite
+                ==> i == j,
+        forall|i: int| 0 <= i < a.len() && (#[trigger] a[i]) is StreamWrite ==> a[i]->StreamWrite_stream_id == id,
+        !no_w(a) ==> !h3_quiet(old, id) && (!new.v_closed() ==> !new.v_req_receiving(id)),
+        h3_quiet(old, id) && new.v_req_known(id) ==> h3_quiet(new, id),
+{
+    let e0 = fed_e0(old, id);
+    let ne = fed_ne(old, new, id);
+    let h1 = new.v_req_hist(id).1;
+    lemma_heads_add(e0, ne);
+    lemma_has_head(e0);
+    lemma_has_head(ne);
+    if old.v_req_receiving(id) && h3_has_head(e0) && new.v_req_known(id) {
+        let k = choose|k: int| 0 <= k < e0.len() && (#[trigger] e0[k]) is Head;
+        assert(h1[k] == e0[k]);
+        assert(h3_has_head(h1));
     }
 }
 

@@ -1,5 +1,5 @@
 //! Rulings H34F-R16 and H34F-R17: the pending queue's link to h3 and to the transport, which makes `apply_one`'s write
-//! always fit (no close on a full queue; RCA docs/rca/h3s-queue-exhaustion.md).
+//! always fit (no close on a full queue; RCA docs/rca/2026-12-08-h3s-queue-exhaustion.md).
 //!
 //! - Every entry is our control stream's, after its preamble (h3 writes stream 3 no more), or a request stream's that
 //!   the glue has not released (H34F-R17: the release waits for the queue), so the transport still holds it: the
