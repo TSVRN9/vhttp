@@ -36,6 +36,9 @@ use crate::conn::{B_PUMP, RAND_LEN};
 use crate::h3_server_api::*;
 use crate::h3s_g1::*;
 use crate::h3s_pend::*;
+use crate::recv_stream::SpecStreamEvent;
+#[cfg(verus_keep_ghost)]
+use crate::h3s_relall::*;
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::conn_ended::*;
 use crate::streams::Streams;
@@ -46,8 +49,11 @@ use crate::api_spec::conn_view::SpecConn;
 use byteq::budget::Budget;
 use byteq::capvec::{CapVec, SlotType};
 use h3::api::H3Api;
+use h3::api_spec::h3_view::SpecH3;
 #[cfg(verus_keep_ghost)]
-use h3::api::h3_fresh;
+use h3::api::{h3_fresh, h3_quiet};
+#[cfg(verus_keep_ghost)]
+use h3::api_spec::h3_glue::h3_head_ok;
 #[cfg(verus_keep_ghost)]
 use crate::h3s_queue::pq_ids_distinct;
 #[cfg(verus_keep_ghost)]
@@ -123,6 +129,8 @@ pub struct H3ServerG<C: ConnApi, H: H3Api> {
     /// h3 has emitted its CloseConnection: every later call on it is a no-op, so the glue skips them (`wf`: it is `h3`'s
     /// `closed`).
     pub h3_closed: bool,
+    /// How many `shutdown` calls reached h3 (at most two, H34-R4: RFC 9114 §5.2's two-phase GOAWAY).
+    pub goaways: u8,
     pub pend: PendQ,
     /// The connection's streams, or the state they ended in (`h3s_es_inv`, h3s_g1.rs; None: never any).
     pub es: Ghost<Option<Streams>>,
@@ -146,6 +154,13 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
     }
 
     pub open spec fn wf(&self) -> bool {
+        self.wf_at(Seq::empty(), None)
+    }
+
+    /// `wf` with the release invariant (ruling H3W-R18a) taken at batch `bt` (the events being fed) and exemption `ex`
+    /// (the stream whose release the current step still owes): what the glue's inner steps keep.
+    pub open spec fn wf_at(&self, bt: Seq<SpecStreamEvent>, ex: Option<u64>) -> bool {
+        &&& h3s_rel_all(self.conn.view(), self.h3.view(), self.es@, self.pend.view(), bt, ex)
         &&& self.conn.wf()
         &&& self.h3.wf()
         &&& self.pend.wf()
@@ -158,6 +173,13 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         &&& h3s_fin_ok(self.conn.view(), self.h3.view(), self.es@)
         &&& !self.started ==> h3_fresh(self.h3.view())
         &&& self.h3_closed == self.h3.view().v_closed()
+        // Ruling H34F5-R2: a request handed to the application has its head in h3's history, so h3 will not write it.
+        &&& h3_head_ok(self.h3.view())
+        // Once started, our control stream has its preamble (so `shutdown` writes only a GOAWAY on it).
+        &&& self.started ==> h3_quiet(self.h3.view(), 3)
+        // Ruling H34F5-R3: the queue's sizes.
+        &&& self.goaways <= 2
+        &&& h3s_qsize(self.pend.view(), self.goaways as nat)
     }
 
     /// The connection's, h3's and the queue's bytes.
@@ -706,6 +728,20 @@ proof fn lemma_accept_mid_fresh(
     lemma_accept_fresh(p, d.len() as usize, path, now, rand, tp, c0);
 }
 
+/// A fresh h3 and an empty queue meet the head link and the sizes.
+proof fn lemma_fresh_sizes(h: SpecH3, p: Seq<SpecPending>)
+    requires
+        h3_fresh(h),
+        p.len() == 0,
+    ensures
+        h3_head_ok(h),
+        h3s_qsize(p, 0),
+{
+    assert forall|x: u64| !#[trigger] h.v_req_receiving(x) by {
+        assert(!h.v_req_known(x));
+    }
+}
+
 impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
     pub fn accept(
         d: &[u8],
@@ -754,6 +790,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             h3,
             started: false,
             h3_closed: false,
+            goaways: 0,
             pend,
             es: Ghost(h3s_es_next(c0, cv, None)),
             emitted: Ghost(|j: u64| Seq::<u8>::empty()),
@@ -772,7 +809,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                 assert(!h3s_tracks(s.h3.view(), x));
             }
             lemma_es_init(c0, s.h3.view());
-            lemma_es_step(c0, cv, s.h3.view(), None);
+            lemma_ra_accept(c0, cv, s.h3.view(), s.pend.view());
+            lemma_fresh_sizes(s.h3.view(), s.pend.view());
         }
         Some(s)
     }

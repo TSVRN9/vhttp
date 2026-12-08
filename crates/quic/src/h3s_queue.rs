@@ -376,6 +376,35 @@ impl PendQ {
         }
     }
 
+    /// Entry `i`'s data replaced (ruling H34F5-R4: our control stream's GOAWAY appended to its queued bytes, so it keeps
+    /// its place and its order on the stream); the offset stays within it.
+    pub fn set_data(&mut self, i: usize, data: Vec<u8>)
+        requires
+            old(self).wf(),
+            i < old(self).view().len(),
+            old(self).view()[i as int].off <= data@.len(),
+            h3s_pending_bytes(old(self).view()) + data@.len() <= H3S_PENDING_BYTES + old(self).view()[i as int].data.len(),
+        ensures
+            final(self).wf(),
+            final(self).view() == old(self).view().update(
+                i as int,
+                SpecPending { data: data@, ..old(self).view()[i as int] },
+            ),
+    {
+        let ghost v0 = self.view();
+        let t = self.ix(i);
+        let e = self.entries.replace(t, PEntry { id: 0, data: Vec::new(), off: 0, fin: false });
+        self.entries.set(t, PEntry { id: e.id, data, off: e.off, fin: e.fin });
+        proof {
+            let w = SpecPending { data: data@, ..v0[i as int] };
+            assert forall|k: int| 0 <= k < v0.len() && k != i implies pq_ix(self.head as int, k) != t by {
+                lemma_ix(self.head as int, k, i as int);
+            }
+            assert(self.view() =~= v0.update(i as int, w));
+            lemma_bytes_update(v0, i as int, w);
+        }
+    }
+
     /// Stream `id`'s entry removed (its writes are dropped: H34-R2): the back entry takes its place. The others stay.
     pub fn remove_id(&mut self, id: u64)
         requires

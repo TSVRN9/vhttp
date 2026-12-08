@@ -464,8 +464,8 @@ taintrun "$CT_OUT/taintfx/taint-unlisted.txt" "$CT_OUT/taintfx/taint-unlisted-in
 [ "$trc" -eq 3 ] || fail "taint fixtures: an unlisted reached fn exited $trc (3 expected)"
 grep_hits '^fail unlisted ct_taint ct_taint::decode$' "$CT_OUT/taintfx/taint-unlisted.txt" > /dev/null \
     || fail "taint fixtures: an unlisted reached fn was not reported"
-# The reviewed entries (`exclude`, `public`, `length`) only fall: their counts equal tools/ct-driver/taint-ratchet.txt's pins.
-"$root/scripts/taint-ratchet.sh" "$root" || fail "taint: an exclude, public or length count is off its pin (above)"
+# The reviewed entries (`exclude`, `public`, `length`, `fresh`, `verdict`) only fall: their counts equal tools/ct-driver/taint-ratchet.txt's pins.
+"$root/scripts/taint-ratchet.sh" "$root" || fail "taint: an exclude, public, length, fresh or verdict count is off its pin (above)"
 # The shipped dumps, all of them: a source in any crate, and a secret reaching any crate, are followed.
 tdumps=$(find "$shp" -maxdepth 1 -name 'mir-*.json' ! -name 'mir-shell.json' | LC_ALL=C sort)
 # shellcheck disable=SC2086 # $tdumps is the list of dump paths (no spaces)

@@ -82,6 +82,14 @@ pub open spec fn h3_writes_only(o: Seq<SpecOutput>, id: u64) -> bool {
     forall|i: int| 0 <= i < o.len() && (#[trigger] o[i]) is StreamWrite ==> o[i]->StreamWrite_stream_id == id
 }
 
+/// Ruling H3W-R18a: every ResetStream and StopSending of `o` is on stream `id` (a peer-event call resets or stops only
+/// the stream it was fed), so a stream the glue holds no event of keeps its sending and receiving parts.
+pub open spec fn h3_resets_only(o: Seq<SpecOutput>, id: u64) -> bool {
+    forall|i: int|
+        0 <= i < o.len() ==> (#[trigger] o[i] is ResetStream ==> o[i]->ResetStream_stream_id == id) && (o[i] is StopSending
+            ==> o[i]->StopSending_stream_id == id)
+}
+
 /// Ruling H34F-R16, the StreamWrites of one peer-event call or `start` (the writes h3 emits on its own): each names a
 /// stream that was not `h3_quiet`, there is at most one, and every stream quiet before or written now is quiet after
 /// (or no longer tracked). So h3 writes a stream at most once while it tracks it, and never one whose request it
@@ -387,6 +395,7 @@ pub trait H3Api: Sized {
             h3_writes_le(outs_view(r@), h3_answer_write_max()),
             h3_writes_new(old(self).view(), final(self).view(), outs_view(r@)),
             h3_writes_only(outs_view(r@), stream_id),
+            h3_resets_only(outs_view(r@), stream_id),
             h3_kept(old(self).view(), final(self).view(), stream_id, fin),
             h3_fed_kept(old(self).view(), final(self).view(), stream_id, fin),
             old(b).n() - final(b).n() <= x_h3_stream_data(data@.len() as nat, old(self).mem_len()),
@@ -405,6 +414,7 @@ pub trait H3Api: Sized {
             h3_writes_le(outs_view(r@), 0),
             h3_writes_new(old(self).view(), final(self).view(), outs_view(r@)),
             h3_writes_only(outs_view(r@), stream_id),
+            h3_resets_only(outs_view(r@), stream_id),
             old(b).n() - final(b).n() <= x_h3_call(old(self).mem_len()),
     ;
 
@@ -421,6 +431,7 @@ pub trait H3Api: Sized {
             h3_writes_le(outs_view(r@), 0),
             h3_writes_new(old(self).view(), final(self).view(), outs_view(r@)),
             h3_writes_only(outs_view(r@), stream_id),
+            h3_resets_only(outs_view(r@), stream_id),
             h3_kept(old(self).view(), final(self).view(), stream_id, false),
             old(b).n() - final(b).n() <= x_h3_call(old(self).mem_len()),
     ;
@@ -454,6 +465,8 @@ pub trait H3Api: Sized {
             r.0 is Err ==> allowed_h3_response_err(old(self).view(), stream_id, resp@, fin),
             h3_close_codes_ok(outs_view(r.1@)),
             h3_writes_le(outs_view(r.1@), h3_resp_write_max(resp@)),
+            // Ruling H34F-R20: a request stream is forgotten only once its FIN was seen (as `on_stop_sending`).
+            h3_kept(old(self).view(), final(self).view(), stream_id, false),
             old(b).n() - final(b).n() <= x_h3_send_response(resp@, old(self).mem_len()),
     ;
 
@@ -473,6 +486,8 @@ pub trait H3Api: Sized {
             r.0 is Err ==> allowed_h3_body_err(old(self).view(), stream_id, data@),
             h3_close_codes_ok(outs_view(r.1@)),
             h3_writes_le(outs_view(r.1@), h3_body_write_max(data@.len() as nat)),
+            // Ruling H34F-R20: a request stream is forgotten only once its FIN was seen (as `on_stop_sending`).
+            h3_kept(old(self).view(), final(self).view(), stream_id, false),
             old(b).n() - final(b).n() <= x_h3_send_body(data@.len() as nat, old(self).mem_len()),
     ;
 }
@@ -518,7 +533,9 @@ pub proof fn sat_H3Api(stream_id: u64, data: Seq<u8>, fin: bool, code: u64, resp
         h3_writes_le(outs_view(Seq::empty()), 0),
         h3_writes_new(r.1, r.1, outs_view(Seq::empty())),
         h3_writes_only(outs_view(Seq::empty()), stream_id),
+        h3_resets_only(outs_view(Seq::empty()), stream_id),
         h3_kept(r.1, r.1, stream_id, fin),
+        h3_kept(r.1, r.1, stream_id, false),
         h3_fed_kept(r.1, r.1, stream_id, fin),
 {
     let c = h3_closed_view();

@@ -2,7 +2,7 @@ diff --git a/crates/h3/src/api.rs b/crates/h3/src/api.rs
 index d5babf67..5f6445ef 100644
 --- a/crates/h3/src/api.rs
 +++ b/crates/h3/src/api.rs
-@@ -227,6 +227,7 @@ pub open spec fn allowed_h3_body_err(v: SpecH3, id: u64, d: Seq<u8>) -> bool {
+@@ -235,6 +235,7 @@ pub open spec fn allowed_h3_body_err(v: SpecH3, id: u64, d: Seq<u8>) -> bool {
      ||| !v.v_req_body_open(id)  // rfc-quantity: v.v_req_body_open(id): whether stream id carries a response whose head was sent with its body to follow and whose sending part is still open, RFC 9114 §4.1's DATA after the one HEADERS of the response (H3Conn's ReqState: resp_open set by send_response without fin; send_open cleared by a finished response, STOP_SENDING or a reset)
      ||| (v.v_req_state(id)->0.is_head && d.len() > 0)  // rfc-quantity: v.v_req_state(id): the request's state, read only for is_head, whether its method was HEAD, which forbids response content (RFC 9114 §4.1 with RFC 9110 §9.3.2)
      ||| h3_body_too_long(d)

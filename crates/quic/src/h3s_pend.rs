@@ -22,6 +22,8 @@ use crate::conn::{conn_peer_inv, conn_release_step};
 use crate::api_spec::conn_ended::conn_ended;
 use crate::h3s_g1::*;
 use crate::h3s_queue::*;
+#[cfg(verus_keep_ghost)]
+use crate::h3s_relall::h3s_rel_all;
 use crate::h3_server_api::*;
 use crate::recv_stream::SpecStreamEvent;
 #[cfg(verus_keep_ghost)]
@@ -58,7 +60,7 @@ pub open spec fn h3s_req_entry(c: SpecConn, h: SpecH3, es: Option<Streams>, s: u
 
 /// One entry, on stream `s` with `len` bytes.
 pub open spec fn h3s_entry_ok(c: SpecConn, h: SpecH3, es: Option<Streams>, s: u64, len: nat) -> bool {
-    &&& len <= h3_answer_write_max()
+    &&& len <= H3S_PIECE_CAP
     &&& s == 3 || s % 4 == 0
     &&& s == 3 ==> h3_quiet(h, 3)
     &&& s % 4 == 0 ==> h3s_req_entry(c, h, es, s)
@@ -123,31 +125,143 @@ pub proof fn lemma_pend_count(c: SpecConn, h: SpecH3, es: Option<Streams>, p: Se
     vstd::set_lib::lemma_len_subset(ids.to_set(), r3);
 }
 
-/// Each entry holds at most an answer's bytes, so the queue at most that per entry.
-pub proof fn lemma_pend_bytes(c: SpecConn, h: SpecH3, es: Option<Streams>, p: Seq<SpecPending>)
+// Ruling H34F5-R3: the queue's sizes. h3's own writes (peer events, `start`) are at most `h3_answer_write_max`; our
+// control stream's entry holds its preamble and at most two GOAWAYs (`shutdown`, H34-R4); an application write
+// (`send_response`, `send_body`) is at most `H3S_PIECE_CAP` and joins only an empty queue (else `Busy`), so at most one
+// entry is over `h3s_small`.
+
+/// The bound every entry but one keeps.
+pub open spec fn h3s_small() -> nat {
+    256
+}
+
+/// Our control stream's entry, after `g` GOAWAYs reached h3: its preamble write and `g` GOAWAY writes.
+pub open spec fn h3s_ctrl_cap(g: nat) -> nat {
+    76 + 64 * g
+}
+
+/// The queue's sizes (`wf`): stream 3's entry within `h3s_ctrl_cap(g)`, and at most one entry over `h3s_small`.
+pub open spec fn h3s_qsize(p: Seq<SpecPending>, g: nat) -> bool {
+    &&& forall|i: int| 0 <= i < p.len() && (#[trigger] p[i]).id == 3 ==> p[i].data.len() <= h3s_ctrl_cap(g)
+    &&& forall|i: int, j: int|
+        0 <= i < p.len() && 0 <= j < p.len() && i != j && (#[trigger] p[i]).data.len() > h3s_small() ==> (
+        #[trigger] p[j]).data.len() <= h3s_small()
+}
+
+/// Entries all within `h3s_small`: at most that per entry.
+proof fn lemma_bytes_small(p: Seq<SpecPending>)
     requires
-        h3s_pend_ok(c, h, es, p),
+        forall|i: int| 0 <= i < p.len() ==> (#[trigger] p[i]).data.len() <= h3s_small(),
     ensures
-        h3s_pending_bytes(p) <= h3_answer_write_max() * p.len(),
+        h3s_pending_bytes(p) <= h3s_small() * p.len(),
     decreases p.len(),
 {
     if p.len() > 0 {
         let q = p.drop_last();
-        assert forall|i: int| 0 <= i < q.len() implies h3s_entry_ok(c, h, es, #[trigger] q[i].id, q[i].data.len()) by {
+        assert forall|i: int| 0 <= i < q.len() implies (#[trigger] q[i]).data.len() <= h3s_small() by {
             assert(q[i] == p[i]);
         }
-        lemma_pend_bytes(c, h, es, q);
-        assert(h3s_entry_ok(c, h, es, p[p.len() - 1].id, p[p.len() - 1].data.len()));
-        assert(h3_answer_write_max() * p.len() == h3_answer_write_max() * q.len() + h3_answer_write_max()) by (nonlinear_arith)
+        lemma_bytes_small(q);
+        assert(p[p.len() - 1].data.len() <= h3s_small());
+        assert(h3s_small() * p.len() == h3s_small() * q.len() + h3s_small()) by (nonlinear_arith)
             requires p.len() == q.len() + 1;
     }
 }
 
-/// A new entry on a stream no entry has, where both the queue's entries and the new one hold: it fits, in slots and in
-/// bytes (`apply_one`'s write).
-pub proof fn lemma_pend_fits(c: SpecConn, h: SpecH3, es: Option<Streams>, p: Seq<SpecPending>, e: SpecPending)
+/// At most one entry over `h3s_small`, each within `H3S_PIECE_CAP`: the queue's bytes.
+pub proof fn lemma_qsize_bytes(p: Seq<SpecPending>, g: nat)
+    requires
+        h3s_qsize(p, g),
+        forall|i: int| 0 <= i < p.len() ==> (#[trigger] p[i]).data.len() <= H3S_PIECE_CAP,
+    ensures
+        h3s_pending_bytes(p) <= h3s_small() * p.len() + H3S_PIECE_CAP,
+    decreases p.len(),
+{
+    if p.len() > 0 {
+        let q = p.drop_last();
+        let n = p.len() - 1;
+        assert(p[n].data.len() <= H3S_PIECE_CAP);
+        if p[n].data.len() > h3s_small() {
+            assert forall|i: int| 0 <= i < q.len() implies (#[trigger] q[i]).data.len() <= h3s_small() by {
+                assert(q[i] == p[i]);
+                assert(p[i].data.len() <= h3s_small());
+            }
+            lemma_bytes_small(q);
+        } else {
+            assert forall|i: int| 0 <= i < q.len() && (#[trigger] q[i]).id == 3 implies q[i].data.len() <= h3s_ctrl_cap(g) by {
+                assert(q[i] == p[i]);
+            }
+            assert forall|i: int, j: int|
+                0 <= i < q.len() && 0 <= j < q.len() && i != j && (#[trigger] q[i]).data.len() > h3s_small() implies (
+                #[trigger] q[j]).data.len() <= h3s_small() by {
+                assert(q[i] == p[i] && q[j] == p[j]);
+            }
+            assert forall|i: int| 0 <= i < q.len() implies (#[trigger] q[i]).data.len() <= H3S_PIECE_CAP by {
+                assert(q[i] == p[i]);
+            }
+            lemma_qsize_bytes(q, g);
+        }
+        assert(h3s_small() * p.len() == h3s_small() * q.len() + h3s_small()) by (nonlinear_arith)
+            requires p.len() == q.len() + 1;
+    }
+}
+
+/// Fewer entries keep the sizes (ids distinct, so two entries of `q` come from two of `p`).
+pub proof fn lemma_qsize_within(p: Seq<SpecPending>, q: Seq<SpecPending>, g: nat)
+    requires
+        h3s_qsize(p, g),
+        pq_within(p, q),
+        pq_ids_distinct(q),
+    ensures
+        h3s_qsize(q, g),
+{
+    assert forall|i: int| 0 <= i < q.len() && (#[trigger] q[i]).id == 3 implies q[i].data.len() <= h3s_ctrl_cap(g) by {
+        assert(pq_in(p, q[i]));
+        let k = choose|k: int| 0 <= k < p.len() && (#[trigger] p[k]).id == q[i].id && p[k].data == q[i].data;
+    }
+    assert forall|i: int, j: int|
+        0 <= i < q.len() && 0 <= j < q.len() && i != j && (#[trigger] q[i]).data.len() > h3s_small() implies (
+        #[trigger] q[j]).data.len() <= h3s_small() by {
+        assert(pq_in(p, q[i]));
+        assert(pq_in(p, q[j]));
+        let a = choose|k: int| 0 <= k < p.len() && (#[trigger] p[k]).id == q[i].id && p[k].data == q[i].data;
+        let b = choose|k: int| 0 <= k < p.len() && (#[trigger] p[k]).id == q[j].id && p[k].data == q[j].data;
+        assert(!pq_same(q, i, j));
+    }
+}
+
+/// A push of an entry within `h3s_small` (and, on stream 3, within the control cap) keeps the sizes.
+pub proof fn lemma_qsize_push(p: Seq<SpecPending>, e: SpecPending, g: nat)
+    requires
+        h3s_qsize(p, g),
+        e.data.len() <= h3s_small(),
+        e.id == 3 ==> e.data.len() <= h3s_ctrl_cap(g),
+    ensures
+        h3s_qsize(p.push(e), g),
+{
+    let q = p.push(e);
+    assert forall|i: int| 0 <= i < q.len() && (#[trigger] q[i]).id == 3 implies q[i].data.len() <= h3s_ctrl_cap(g) by {
+        if i < p.len() {
+            assert(q[i] == p[i]);
+        }
+    }
+    assert forall|i: int, j: int|
+        0 <= i < q.len() && 0 <= j < q.len() && i != j && (#[trigger] q[i]).data.len() > h3s_small() implies (
+        #[trigger] q[j]).data.len() <= h3s_small() by {
+        if i < p.len() && j < p.len() {
+            assert(q[i] == p[i] && q[j] == p[j]);
+        } else if i < p.len() {
+            assert(q[j] == e);
+        }
+    }
+}
+
+/// A new entry on a stream no entry has, where both the queue's entries and the new one hold and the sizes hold with
+/// it: it fits, in slots and in bytes (`apply_one`'s write, and the glue's application writes).
+pub proof fn lemma_pend_fits(c: SpecConn, h: SpecH3, es: Option<Streams>, p: Seq<SpecPending>, e: SpecPending, g: nat)
     requires
         h3s_pend_ok(c, h, es, p.push(e)),
+        h3s_qsize(p.push(e), g),
         pq_ids_distinct(p),
         !pq_has(p, e.id),
         es matches Some(s) ==> s.wf(),
@@ -167,10 +281,15 @@ pub proof fn lemma_pend_fits(c: SpecConn, h: SpecH3, es: Option<Streams>, p: Seq
         }
     }
     lemma_pend_count(c, h, es, q);
-    lemma_pend_bytes(c, h, es, q);
+    assert forall|i: int| 0 <= i < q.len() implies (#[trigger] q[i]).data.len() <= H3S_PIECE_CAP by {
+        assert(h3s_entry_ok(c, h, es, q[i].id, q[i].data.len()));
+    }
+    lemma_qsize_bytes(q, g);
     lemma_bytes_push(p, e);
     crate::h3_server_compose::lemma_h3_peer_streams();
     assert(MAX_LOCAL_STREAMS == 100);
+    assert(h3s_small() * q.len() <= 256 * 101) by (nonlinear_arith)
+        requires q.len() <= 101, h3s_small() == 256;
 }
 
 // =============================================================================
@@ -389,7 +508,14 @@ pub proof fn lemma_g_step(c0: SpecConn, c1: SpecConn, h: SpecH3, es: Option<Stre
         h3s_es_inv(c1, h, h3s_es_next(c0, c1, es)),
         h3s_pend_ok(c1, h, h3s_es_next(c0, c1, es), p),
         h3s_fin_ok(c1, h, h3s_es_next(c0, c1, es)),
+        // Ruling H3W-R18a: the release invariant, at any batch and exemption.
+        forall|bt: Seq<SpecStreamEvent>, ex: Option<u64>|
+            h3s_rel_all(c0, h, es, p, bt, ex) ==> #[trigger] h3s_rel_all(c1, h, h3s_es_next(c0, c1, es), p, bt, ex),
 {
+    assert forall|bt: Seq<SpecStreamEvent>, ex: Option<u64>|
+        h3s_rel_all(c0, h, es, p, bt, ex) implies #[trigger] h3s_rel_all(c1, h, h3s_es_next(c0, c1, es), p, bt, ex) by {
+        crate::h3s_relall::lemma_ra_step(c0, c1, h, es, p, bt, ex);
+    }
     lemma_es_step(c0, c1, h, es);
     lemma_pend_step(c0, c1, h, es, p);
     lemma_fin_step(c0, c1, h, es);
@@ -407,7 +533,14 @@ pub proof fn lemma_g_same(c0: SpecConn, c1: SpecConn, h: SpecH3, es: Option<Stre
         h3s_es_inv(c1, h, es),
         h3s_pend_ok(c1, h, es, p),
         h3s_fin_ok(c1, h, es),
+        // Ruling H3W-R18a: the release invariant, at any batch and exemption.
+        forall|bt: Seq<SpecStreamEvent>, ex: Option<u64>|
+            h3s_rel_all(c0, h, es, p, bt, ex) ==> #[trigger] h3s_rel_all(c1, h, es, p, bt, ex),
 {
+    assert forall|bt: Seq<SpecStreamEvent>, ex: Option<u64>|
+        h3s_rel_all(c0, h, es, p, bt, ex) implies #[trigger] h3s_rel_all(c1, h, es, p, bt, ex) by {
+        crate::h3s_relall::lemma_ra_same(c0, c1, h, es, p, bt, ex);
+    }
     lemma_es_same(c0, c1, h, es);
     assert forall|i: int| 0 <= i < p.len() implies h3s_entry_ok(c1, h, es, #[trigger] p[i].id, p[i].data.len()) by {
         assert(h3s_entry_ok(c0, h, es, p[i].id, p[i].data.len()));
@@ -635,6 +768,7 @@ pub open spec fn h3s_write_ok(
 ) -> bool {
     o is StreamWrite ==> {
         &&& !pq_has(p, o->StreamWrite_stream_id)
+        &&& o->StreamWrite_data.len() <= h3_answer_write_max()
         &&& h3s_entry_ok(c, h, es, o->StreamWrite_stream_id, o->StreamWrite_data.len())
         &&& h3s_batch_one(h, o->StreamWrite_stream_id, tail)
     }
@@ -721,9 +855,10 @@ pub proof fn lemma_outs_no_w(c: SpecConn, h: SpecH3, es: Option<Streams>, p: Seq
 }
 
 /// A write joins the queue: the link, the batch's and the ids' invariants hold with its entry, and it fits.
-pub proof fn lemma_write_push(c: SpecConn, h: SpecH3, es: Option<Streams>, p: Seq<SpecPending>, tail: Seq<SpecStreamEvent>, o: SpecOutput)
+pub proof fn lemma_write_push(c: SpecConn, h: SpecH3, es: Option<Streams>, p: Seq<SpecPending>, tail: Seq<SpecStreamEvent>, o: SpecOutput, g: nat)
     requires
         h3s_pend_ok(c, h, es, p),
+        h3s_qsize(p, g),
         h3s_batch_pend(h, p, tail),
         pq_ids_distinct(p),
         es matches Some(s) ==> s.wf(),
@@ -733,6 +868,7 @@ pub proof fn lemma_write_push(c: SpecConn, h: SpecH3, es: Option<Streams>, p: Se
         h3s_pend_ok(c, h, es, p.push(h3s_out_entry(o))),
         h3s_batch_pend(h, p.push(h3s_out_entry(o)), tail),
         pq_ids_distinct(p.push(h3s_out_entry(o))),
+        h3s_qsize(p.push(h3s_out_entry(o)), g),
         p.len() < H3S_PENDING_CAP,
         h3s_pending_bytes(p) + o->StreamWrite_data.len() <= H3S_PENDING_BYTES,
 {
@@ -746,7 +882,8 @@ pub proof fn lemma_write_push(c: SpecConn, h: SpecH3, es: Option<Streams>, p: Se
             assert(h3s_batch_one(h, p[i].id, tail));
         }
     }
-    lemma_pend_fits(c, h, es, p, e);
+    lemma_qsize_push(p, e, g);
+    lemma_pend_fits(c, h, es, p, e, g);
 }
 
 /// A connection op keeps a write's right to join (`lemma_pend_step` for the write not yet queued).
