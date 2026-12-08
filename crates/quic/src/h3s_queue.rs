@@ -1,6 +1,7 @@
-//! `PendQ`'s operations (rulings H34-R2, H34-R3, H34F2-R1): a fixed-capacity buffer with one entry per stream, found by
-//! a scan (O(1): the capacity `H3S_PENDING_CAP` is a constant), removed by stream id (swap with the last, no shift).
-//! No operation grows a buffer: an entry is created once with its data whole.
+//! `PendQ`'s operations (rulings H34-R2, H34-R3, H34F2-R1, H34F-R18): a FIFO ring over a fixed-capacity buffer with
+//! one entry per stream, found by a scan (O(1): the capacity `H3S_PENDING_CAP` is a constant), removed by stream id
+//! (the back entry takes its place, no shift), and from the front by `flush` (popped when written whole, else moved to
+//! the back). No operation grows a buffer: an entry is created once with its data whole.
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
@@ -10,6 +11,7 @@ use crate::api_spec::h3s_view::h3s_pending_bytes;
 use crate::h3_server_api::*;
 use crate::h3s_glue::*;
 use byteq::capvec::CapVec;
+use byteq::budget::{tick, Budget};
 
 verus! {
 
@@ -133,7 +135,128 @@ proof fn lemma_swap_bytes(v0: Seq<SpecPending>, v2: Seq<SpecPending>, i: int)
     }
 }
 
+/// The bytes of a queue are its front's and the rest's.
+pub proof fn lemma_bytes_skip1(v: Seq<SpecPending>)
+    requires
+        v.len() > 0,
+    ensures
+        h3s_pending_bytes(v) == v[0].data.len() + h3s_pending_bytes(v.skip(1)),
+    decreases v.len(),
+{
+    if v.len() == 1 {
+        assert(v.drop_last() =~= Seq::<SpecPending>::empty());
+        assert(v.skip(1) =~= Seq::<SpecPending>::empty());
+    } else {
+        lemma_bytes_skip1(v.drop_last());
+        assert(v.skip(1).drop_last() =~= v.drop_last().skip(1));
+        assert(v.skip(1).last() == v.last());
+    }
+}
+
+/// The ring's slots: two steps compose, and distinct positions are distinct slots.
+pub proof fn lemma_ix(h: int, j: int, k: int)
+    requires
+        0 <= h < H3S_PENDING_CAP,
+        0 <= j <= H3S_PENDING_CAP,
+        0 <= k <= H3S_PENDING_CAP,
+    ensures
+        0 <= pq_ix(h, j) < H3S_PENDING_CAP,
+        j < H3S_PENDING_CAP ==> pq_ix(pq_ix(h, 1), j) == pq_ix(h, j + 1),
+        j != k && j < H3S_PENDING_CAP && k < H3S_PENDING_CAP ==> pq_ix(h, j) != pq_ix(h, k),
+        pq_ix(h, H3S_PENDING_CAP as int) == h,
+{
+}
+
+/// The queue's front moved to its back, written up to `off`.
+pub open spec fn pq_rotated(v: Seq<SpecPending>, off: nat) -> Seq<SpecPending> {
+    v.skip(1).push(SpecPending { off, ..v[0] })
+}
+
+/// Rotating keeps the ids distinct and the entries' streams and data.
+pub proof fn lemma_rotate_distinct(v: Seq<SpecPending>, off: nat)
+    requires
+        v.len() > 0,
+        pq_ids_distinct(v),
+    ensures
+        pq_ids_distinct(pq_rotated(v, off)),
+        pq_ids_distinct(v.skip(1)),
+        h3s_pending_bytes(pq_rotated(v, off)) == h3s_pending_bytes(v),
+        h3s_pending_bytes(v.skip(1)) + v[0].data.len() == h3s_pending_bytes(v),
+{
+    let w = pq_rotated(v, off);
+    let n = v.len();
+    assert forall|a: int, b: int| 0 <= a < w.len() && 0 <= b < w.len() && #[trigger] pq_same(w, a, b) implies a == b by {
+        let ma = if a == n - 1 { 0 } else { a + 1 };
+        let mb = if b == n - 1 { 0 } else { b + 1 };
+        assert(w[a].id == v[ma].id && w[b].id == v[mb].id);
+        assert(pq_same(v, ma, mb));
+    }
+    assert forall|a: int, b: int| 0 <= a < v.skip(1).len() && 0 <= b < v.skip(1).len() && #[trigger] pq_same(v.skip(1), a, b) implies a == b by {
+        assert(pq_same(v, a + 1, b + 1));
+    }
+    lemma_bytes_skip1(v);
+    lemma_bytes_push(v.skip(1), SpecPending { off, ..v[0] });
+}
+
 impl PendQ {
+    /// An empty queue: every slot holds a blank entry.
+    pub fn new(Tracked(b): Tracked<&mut Budget>) -> (r: PendQ)
+        requires
+            old(b).n() >= 2 * H3S_PENDING_CAP,
+        ensures
+            r.wf(),
+            r.view() == Seq::<SpecPending>::empty(),
+            old(b).n() - final(b).n() <= 2 * H3S_PENDING_CAP,
+    {
+        tick(Tracked(b), 2 * H3S_PENDING_CAP);
+        let mut entries: CapVec<PEntry> = CapVec::new(H3S_PENDING_CAP as usize);
+        let mut i: usize = 0;
+        while i < H3S_PENDING_CAP as usize
+            invariant
+                entries.wf(),
+                entries.cap() == H3S_PENDING_CAP,
+                entries@.len() == i,
+                i <= H3S_PENDING_CAP,
+            decreases H3S_PENDING_CAP - i,
+        {
+            entries.push(PEntry { id: 0, data: Vec::new(), off: 0, fin: false });
+            i += 1;
+        }
+        let r = PendQ { entries, head: 0, len: 0 };
+        proof {
+            assert(r.view() =~= Seq::<SpecPending>::empty());
+        }
+        r
+    }
+
+    /// The slot of the `k`th entry.
+    pub fn ix(&self, k: usize) -> (r: usize)
+        requires
+            self.head < H3S_PENDING_CAP,
+            k <= H3S_PENDING_CAP,
+        ensures
+            r == pq_ix(self.head as int, k as int),
+            r < H3S_PENDING_CAP,
+    {
+        if self.head + k < H3S_PENDING_CAP as usize {
+            self.head + k
+        } else {
+            self.head + k - H3S_PENDING_CAP as usize
+        }
+    }
+
+    /// The `k`th entry.
+    pub fn at(&self, k: usize) -> (r: &PEntry)
+        requires
+            self.wf(),
+            k < self.view().len(),
+        ensures
+            pq_pv(*r) == self.view()[k as int],
+    {
+        let t = self.ix(k);
+        self.entries.index(t)
+    }
+
     pub fn find(&self, id: u64) -> (r: Option<usize>)
         requires
             self.wf(),
@@ -143,17 +266,17 @@ impl PendQ {
                 None => forall|i: int| 0 <= i < self.view().len() ==> (#[trigger] self.view()[i]).id != id,
             },
     {
-        let n = self.entries.len();
+        let n = self.len;
         let mut i: usize = 0;
         while i < n
             invariant
                 self.wf(),
-                n == self.entries@.len(),
+                n == self.view().len(),
                 i <= n,
-                forall|k: int| 0 <= k < i ==> (#[trigger] self.entries@[k]).id != id,
+                forall|k: int| 0 <= k < i ==> (#[trigger] self.view()[k]).id != id,
             decreases n - i,
         {
-            if self.entries.index(i).id == id {
+            if self.at(i).id == id {
                 return Some(i);
             }
             i += 1;
@@ -161,30 +284,30 @@ impl PendQ {
         None
     }
 
-    /// A new stream's entry (data whole, nothing written yet).
+    /// A new stream's entry (data whole, nothing written yet), at the back.
     pub fn push_new(&mut self, e: PEntry)
         requires
             old(self).wf(),
-            old(self).entries@.len() < H3S_PENDING_CAP,
+            old(self).view().len() < H3S_PENDING_CAP,
             h3s_pending_bytes(old(self).view()) + e.data@.len() <= H3S_PENDING_BYTES,
             e.off == 0,
         ensures
             final(self).wf(),
-            final(self).view() == old(self).view().push(
-                SpecPending { id: e.id, data: e.data@, off: 0, fin: e.fin },
-            ),
+            final(self).view() == old(self).view().push(pq_pv(e)),
     {
+        let ghost v0 = self.view();
+        let t = self.ix(self.len);
         proof {
-            self.entries.lemma_wf();
-            lemma_bytes_push(
-                self.view(),
-                SpecPending { id: e.id, data: e.data@, off: 0, fin: e.fin },
-            );
-            assert(self.entries@.push(e).map_values(
-                |x: PEntry| SpecPending { id: x.id, data: x.data@, off: x.off as nat, fin: x.fin },
-            ) =~= self.view().push(SpecPending { id: e.id, data: e.data@, off: 0, fin: e.fin }));
+            lemma_bytes_push(v0, pq_pv(e));
         }
-        self.entries.push(e);
+        let _ = self.entries.replace(t, e);
+        self.len = self.len + 1;
+        proof {
+            assert forall|k: int| 0 <= k < v0.len() implies pq_ix(self.head as int, k) != t by {
+                lemma_ix(self.head as int, k, self.len - 1);
+            }
+            assert(self.view() =~= v0.push(pq_pv(e)));
+        }
     }
 
     /// The bytes the queue holds (a scan of the constant capacity).
@@ -194,32 +317,27 @@ impl PendQ {
         ensures
             r == h3s_pending_bytes(self.view()),
     {
-        let n = self.entries.len();
+        let n = self.len;
         let mut k: usize = 0;
         let mut s: usize = 0;
         proof {
-            self.entries.lemma_wf();
             assert(self.view().take(0) =~= Seq::<SpecPending>::empty());
         }
         while k < n
             invariant
                 self.wf(),
-                n == self.entries@.len(),
+                n == self.view().len(),
                 k <= n,
                 n <= H3S_PENDING_CAP,
                 s == h3s_pending_bytes(self.view().take(k as int)),
                 s <= H3S_PENDING_BYTES,
             decreases n - k,
         {
-            let l = self.entries.index(k).data.len();
+            let l = self.at(k).data.len();
             proof {
                 let v = self.view();
                 assert(v.take(k as int + 1).drop_last() =~= v.take(k as int));
                 assert(v.take(k as int + 1).last() == v[k as int]);
-                assert(v[k as int].data.len() == l);
-                // each prefix is within the whole: the sum only grows
-                let w = v.take(k as int + 1);
-                assert(h3s_pending_bytes(w) == s + l);
                 lemma_bytes_prefix_le(v, k as int + 1);
             }
             s = s + l;
@@ -239,27 +357,26 @@ impl PendQ {
             off <= old(self).view()[i as int].data.len(),
         ensures
             final(self).wf(),
-            final(self).cur == old(self).cur,
             final(self).view() == old(self).view().update(
                 i as int,
                 SpecPending { off: off as nat, ..old(self).view()[i as int] },
             ),
     {
+        let ghost v0 = self.view();
+        let t = self.ix(i);
+        let e = self.entries.replace(t, PEntry { id: 0, data: Vec::new(), off: 0, fin: false });
+        self.entries.set(t, PEntry { id: e.id, data: e.data, off, fin: e.fin });
         proof {
-            self.entries.lemma_wf();
-        }
-        let e = self.entries.replace(i, PEntry { id: 0, data: Vec::new(), off: 0, fin: false });
-        let e2 = PEntry { id: e.id, data: e.data, off, fin: e.fin };
-        self.entries.set(i, e2);
-        proof {
-            let v0 = old(self).view();
             let w = SpecPending { off: off as nat, ..v0[i as int] };
+            assert forall|k: int| 0 <= k < v0.len() && k != i implies pq_ix(self.head as int, k) != t by {
+                lemma_ix(self.head as int, k, i as int);
+            }
             assert(self.view() =~= v0.update(i as int, w));
             lemma_bytes_update(v0, i as int, w);
         }
     }
 
-    /// Stream `id`'s entry removed (its writes are dropped: H34-R2). The others stay.
+    /// Stream `id`'s entry removed (its writes are dropped: H34-R2): the back entry takes its place. The others stay.
     pub fn remove_id(&mut self, id: u64)
         requires
             old(self).wf(),
@@ -285,30 +402,90 @@ impl PendQ {
             },
         };
         let ghost v0 = self.view();
-        let last = self.entries.pop();
-        let n = self.entries.len();
-        let l = match last {
-            Some(l) => l,
-            None => {
-                return;
-            },
-        };
+        let n = self.len - 1;
+        let tl = self.ix(n);
+        let ti = self.ix(i);
+        let last = self.entries.replace(tl, PEntry { id: 0, data: Vec::new(), off: 0, fin: false });
         if i < n {
-            let _old_i = self.entries.replace(i, l);
+            let _old_i = self.entries.replace(ti, last);
         }
+        self.len = n;
         proof {
             let v2 = self.view();
-            assert(self.entries@.len() == n);
-            let v1 = v0.drop_last();
-            if i < n {
-                assert(v2 =~= v1.update(i as int, v0.last()));
-            } else {
-                assert(v2 =~= v1);
+            assert forall|k: int| 0 <= k < n implies pq_ix(self.head as int, k) != tl by {
+                lemma_ix(self.head as int, k, n as int);
+            }
+            assert forall|k: int| 0 <= k < n && k != i implies pq_ix(self.head as int, k) != ti by {
+                lemma_ix(self.head as int, k, i as int);
+            }
+            assert forall|j: int| 0 <= j < v2.len() implies #[trigger] v2[j] == v0[pq_src(j, i as int, v0.len() - 1)] by {
+                if j == i {
+                    assert(v0[n as int] == pq_pv(last));
+                }
             }
             assert(pq_swapped(v0, v2, i as int));
             assert(v0[i as int].id == id);
             lemma_swap_remove(v0, v2, i as int, id);
             lemma_swap_bytes(v0, v2, i as int);
+        }
+    }
+
+    /// The front entry removed (it was written whole).
+    pub fn pop_front(&mut self)
+        requires
+            old(self).wf(),
+            old(self).view().len() > 0,
+            pq_ids_distinct(old(self).view()),
+        ensures
+            final(self).wf(),
+            final(self).view() == old(self).view().skip(1),
+            pq_ids_distinct(final(self).view()),
+    {
+        let ghost v0 = self.view();
+        let ghost h = self.head as int;
+        let _front = self.entries.replace(self.head, PEntry { id: 0, data: Vec::new(), off: 0, fin: false });
+        self.head = self.ix(1);
+        self.len = self.len - 1;
+        proof {
+            lemma_rotate_distinct(v0, 0);
+            assert forall|k: int| 0 <= k < self.len implies pq_ix(self.head as int, k) == pq_ix(h, k + 1) && pq_ix(h, k + 1) != h by {
+                lemma_ix(h, k, 0);
+                lemma_ix(h, k + 1, 0);
+            }
+            assert(self.view() =~= v0.skip(1));
+        }
+    }
+
+    /// The front entry, written up to `off`, moved to the back (round robin).
+    pub fn rotate(&mut self, off: usize)
+        requires
+            old(self).wf(),
+            old(self).view().len() > 0,
+            off <= old(self).view()[0].data.len(),
+            pq_ids_distinct(old(self).view()),
+        ensures
+            final(self).wf(),
+            final(self).view() == pq_rotated(old(self).view(), off as nat),
+            pq_ids_distinct(final(self).view()),
+    {
+        let ghost v0 = self.view();
+        let ghost h = self.head as int;
+        let e = self.entries.replace(self.head, PEntry { id: 0, data: Vec::new(), off: 0, fin: false });
+        let t = self.ix(self.len);
+        self.entries.set(t, PEntry { id: e.id, data: e.data, off, fin: e.fin });
+        self.head = self.ix(1);
+        proof {
+            let n = self.len as int;
+            lemma_rotate_distinct(v0, off as nat);
+            lemma_ix(h, n, 0);
+            assert forall|k: int| 0 <= k < n implies pq_ix(self.head as int, k) == pq_ix(h, k + 1) by {
+                lemma_ix(h, k, 0);
+            }
+            assert forall|k: int| 0 <= k < n - 1 implies #[trigger] pq_ix(h, k + 1) != t && pq_ix(h, k + 1) != h by {
+                lemma_ix(h, k + 1, n);
+                lemma_ix(h, k + 1, 0);
+            }
+            assert(self.view() =~= pq_rotated(v0, off as nat));
         }
     }
 }

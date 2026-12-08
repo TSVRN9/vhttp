@@ -241,6 +241,33 @@ pub proof fn lemma_within_swapped(p: Seq<SpecPending>, q: Seq<SpecPending>, i: i
     }
 }
 
+/// `pop_front` keeps the entries within.
+pub proof fn lemma_within_skip1(p: Seq<SpecPending>)
+    requires
+        p.len() > 0,
+    ensures
+        pq_within(p, p.skip(1)),
+{
+    assert forall|j: int| 0 <= j < p.skip(1).len() implies pq_in(p, #[trigger] p.skip(1)[j]) by {
+        assert(p.skip(1)[j] == p[j + 1]);
+        assert(p[j + 1].id == p.skip(1)[j].id && p[j + 1].data == p.skip(1)[j].data);
+    }
+}
+
+/// `rotate` keeps the entries within.
+pub proof fn lemma_within_rotated(p: Seq<SpecPending>, off: nat)
+    requires
+        p.len() > 0,
+    ensures
+        pq_within(p, pq_rotated(p, off)),
+{
+    let q = pq_rotated(p, off);
+    assert forall|j: int| 0 <= j < q.len() implies pq_in(p, #[trigger] q[j]) by {
+        let k = if j == q.len() - 1 { 0 } else { j + 1 };
+        assert(p[k].id == q[j].id && p[k].data == q[j].data);
+    }
+}
+
 /// A queue is within itself.
 pub proof fn lemma_within_refl(p: Seq<SpecPending>)
     ensures
@@ -357,12 +384,15 @@ pub proof fn lemma_g_step(c0: SpecConn, c1: SpecConn, h: SpecH3, es: Option<Stre
         conn_peer_inv(c1),
         h3s_rx_step(c0, c1),
         h3s_pend_ok(c0, h, es, p),
+        h3s_fin_ok(c0, h, es),
     ensures
         h3s_es_inv(c1, h, h3s_es_next(c0, c1, es)),
         h3s_pend_ok(c1, h, h3s_es_next(c0, c1, es), p),
+        h3s_fin_ok(c1, h, h3s_es_next(c0, c1, es)),
 {
     lemma_es_step(c0, c1, h, es);
     lemma_pend_step(c0, c1, h, es, p);
+    lemma_fin_step(c0, c1, h, es);
 }
 
 /// `lemma_es_same` and the link: an op that leaves the streams alone.
@@ -372,9 +402,11 @@ pub proof fn lemma_g_same(c0: SpecConn, c1: SpecConn, h: SpecH3, es: Option<Stre
         c1.streams == c0.streams,
         conn_ended(c0) ==> conn_ended(c1),
         h3s_pend_ok(c0, h, es, p),
+        h3s_fin_ok(c0, h, es),
     ensures
         h3s_es_inv(c1, h, es),
         h3s_pend_ok(c1, h, es, p),
+        h3s_fin_ok(c1, h, es),
 {
     lemma_es_same(c0, c1, h, es);
     assert forall|i: int| 0 <= i < p.len() implies h3s_entry_ok(c1, h, es, #[trigger] p[i].id, p[i].data.len()) by {
@@ -392,9 +424,13 @@ pub proof fn lemma_pend_release(c0: SpecConn, c1: SpecConn, h: SpecH3, es: Optio
         h3s_link(c0, es),
         h3s_pend_ok(c0, h, es, p),
         !pq_has(p, id),
+        h3s_fin_ok(c0, h, es),
+        !h3s_tracks(h, id),
     ensures
         h3s_pend_ok(c1, h, h3s_es_next(c0, c1, es), p),
+        h3s_fin_ok(c1, h, h3s_es_next(c0, c1, es)),
 {
+    lemma_fin_release(c0, c1, h, es, id);
     assert forall|i: int| 0 <= i < p.len() implies h3s_entry_ok(c1, h, h3s_es_next(c0, c1, es), #[trigger] p[i].id, p[i].data.len()) by {
         let s = p[i].id;
         assert(h3s_entry_ok(c0, h, es, s, p[i].data.len()));
@@ -552,10 +588,23 @@ pub proof fn lemma_pend_poll(c0: SpecConn, c1: SpecConn, h: SpecH3, es: Option<S
         c1.streams.streams == c0.streams.streams,
         c1.streams.events.len() == 0,
         h3s_pend_ok(c0, h, es, p),
+        h3s_fin_ok(c0, h, es),
     ensures
         h3s_pend_ok(c1, h, es, p),
         h3s_batch_pend(h, p, event_views(c0.streams.events)),
+        h3s_fin_ok(c1, h, es),
+        h3s_batch_fin(h, event_views(c0.streams.events)),
 {
+    assert(rx_of(event_views(c1.streams.events), 0) =~= Seq::<SpecStreamEvent>::empty()) by {
+        assert(event_views(c1.streams.events).len() == 0);
+    }
+    if !h.v_closed() {
+        assert forall|x: u64| #[trigger] h.v_req_known(x) && h.v_req_state(x)->0.fin_seen implies x % 4 == 0
+            && h3s_drained(c1, es, x) && rx_of(event_views(c0.streams.events), x).len() == 0 by {
+            assert(event_views(c1.streams.events).len() == 0);
+            assert(rx_of(event_views(c1.streams.events), x) =~= Seq::<SpecStreamEvent>::empty());
+        }
+    }
     let v1 = event_views(c1.streams.events);
     assert(v1.len() == 0);
     assert forall|i: int| 0 <= i < p.len() implies h3s_entry_ok(c1, h, es, #[trigger] p[i].id, p[i].data.len())
@@ -1070,4 +1119,293 @@ pub proof fn lemma_feed_skip(h: SpecH3, p: Seq<SpecPending>, rest: Seq<SpecStrea
     }
 }
 
+
+// =============================================================================
+// Ruling H34F-R18: a stream h3 has seen the FIN of is drained
+// =============================================================================
+
+/// Every request stream h3 tracks whose FIN it has seen is drained: its receiving part ended and no event of it is held
+/// (so a STOP_SENDING at which h3 drops it can release it).
+pub open spec fn h3s_fin_ok(c: SpecConn, h: SpecH3, es: Option<Streams>) -> bool {
+    !h.v_closed() ==> forall|x: u64|
+        #[trigger] h.v_req_known(x) && h.v_req_state(x)->0.fin_seen ==> x % 4 == 0 && h3s_drained(c, es, x)
+}
+
+/// The batch being fed holds no event of a stream h3 has seen the FIN of.
+pub open spec fn h3s_batch_fin(h: SpecH3, rest: Seq<SpecStreamEvent>) -> bool {
+    !h.v_closed() ==> forall|x: u64|
+        #[trigger] h.v_req_known(x) && h.v_req_state(x)->0.fin_seen ==> rx_of(rest, x).len() == 0
+}
+
+/// A connection op with `h3s_rx_step` keeps `h3s_fin_ok` (a drained stream is an entry-like stream h3 tracks: G1 puts
+/// it in the room, and `lemma_req_entry_step` keeps it drained).
+pub proof fn lemma_fin_step(c0: SpecConn, c1: SpecConn, h: SpecH3, es: Option<Streams>)
+    requires
+        h3s_es_inv(c0, h, es),
+        conn_peer_inv(c1),
+        h3s_rx_step(c0, c1),
+        h3s_fin_ok(c0, h, es),
+    ensures
+        h3s_fin_ok(c1, h, h3s_es_next(c0, c1, es)),
+{
+    if !h.v_closed() {
+        assert forall|x: u64| #[trigger] h.v_req_known(x) && h.v_req_state(x)->0.fin_seen implies x % 4 == 0
+            && h3s_drained(c1, h3s_es_next(c0, c1, es), x) by {
+            assert(h3s_tracks(h, x));
+            assert(h3s_g1_core(h, es));
+            if es is None {
+                assert(!h3s_tracks(h, x));
+            }
+            assert(h3s_req_entry(c0, h, es, x));
+            lemma_req_entry_step(c0, c1, h, es, x);
+        }
+    }
+}
+
+/// A release keeps a drained stream other than the one released drained.
+proof fn lemma_drained_release(c0: SpecConn, c1: SpecConn, es: Option<Streams>, id: u64, x: u64)
+    requires
+        conn_release_step(c0, c1, id),
+        conn_peer_inv(c1),
+        c1.streams.events == c0.streams.events,
+        h3s_link(c0, es),
+        h3s_drained(c0, es, x),
+    ensures
+        h3s_drained(c1, h3s_es_next(c0, c1, es), x),
+{
+    match (c0.streams.streams, c1.streams.streams) {
+        (Some(s0), Some(s1)) => {
+            assert(release_step(s0, s1, id));
+            assert(s1.rx_spec(x).events == s0.rx_spec(x).events);
+            lemma_ended_same(s0, s1, x);
+        },
+        _ => {},
+    }
+}
+
+/// A release of a stream h3 does not track keeps `h3s_fin_ok`.
+pub proof fn lemma_fin_release(c0: SpecConn, c1: SpecConn, h: SpecH3, es: Option<Streams>, id: u64)
+    requires
+        conn_release_step(c0, c1, id),
+        conn_peer_inv(c1),
+        c1.streams.events == c0.streams.events,
+        h3s_link(c0, es),
+        h3s_fin_ok(c0, h, es),
+        !h3s_tracks(h, id),
+    ensures
+        h3s_fin_ok(c1, h, h3s_es_next(c0, c1, es)),
+{
+    if !h.v_closed() {
+        assert forall|x: u64| #[trigger] h.v_req_known(x) && h.v_req_state(x)->0.fin_seen implies x % 4 == 0
+            && h3s_drained(c1, h3s_es_next(c0, c1, es), x) by {
+            lemma_drained_release(c0, c1, es, id, x);
+        }
+    }
+}
+
+/// A release of stream `id`, of which the batch `r` holds no event, keeps the batch held and a suffix.
+pub proof fn lemma_batch_release(c0: SpecConn, c1: SpecConn, es: Option<Streams>, id: u64, r: Seq<SpecStreamEvent>)
+    requires
+        conn_release_step(c0, c1, id),
+        conn_peer_inv(c1),
+        h3s_link(c0, es),
+        h3s_batch_ok(es, r),
+        rx_of(r, id).len() == 0,
+    ensures
+        h3s_batch_ok(h3s_es_next(c0, c1, es), r),
+{
+    match (c0.streams.streams, c1.streams.streams) {
+        (Some(s0), Some(s1)) => {
+            assert(release_step(s0, s1, id));
+            assert forall|k: int| 0 <= k < r.len() implies #[trigger] h3s_held_one(s1, r[k]) by {
+                assert(h3s_held_one(s0, r[k]));
+                if let Some(x) = rx_event_id(r[k]) {
+                    if x == id {
+                        lemma_rx_of_nonempty(r, k, id);
+                    }
+                }
+            }
+            assert forall|x: u64| #[trigger] h3s_suf_one(s1, r, x) by {
+                assert(s1.rx_spec(x).events == s0.rx_spec(x).events);
+                assert(h3s_suf_one(s0, r, x));
+            }
+        },
+        (None, _) => {
+            assert(es is Some ==> c0.streams.streams is None);
+        },
+        _ => {},
+    }
+}
+
+/// `on_stream_data(id, data, fin)` keeps `h3s_fin_ok` and the batch's: h3 sees the FIN of `id` only from this event
+/// (terminal, so drained), or saw it before (then the batch held no event of `id`, but its first one is).
+pub proof fn lemma_fin_feed_data(
+    c: SpecConn,
+    h0: SpecH3,
+    h1: SpecH3,
+    es: Option<Streams>,
+    rest: Seq<SpecStreamEvent>,
+    id: u64,
+    data: Seq<u8>,
+    fin: bool,
+    o1: Seq<Output>,
+)
+    requires
+        h3s_es_inv(c, h0, es),
+        c.streams.events.len() == 0,
+        h3s_batch_ok(es, rest),
+        rest.len() > 0,
+        rest[0] == (SpecStreamEvent::Data { id, data, fin }),
+        !h0.v_closed(),
+        h3_inv(h1),
+        h3_step_on_stream_data(h0, h1, id, data, fin, Seq::empty(), o1),
+        h3s_fin_ok(c, h0, es),
+        h3s_batch_fin(h0, rest),
+    ensures
+        h3s_fin_ok(c, h1, es),
+        h3s_batch_fin(h1, rest.skip(1)),
+{
+    if !h1.v_closed() {
+        assert forall|x: u64| #[trigger] h1.v_req_known(x) && h1.v_req_state(x)->0.fin_seen implies x % 4 == 0
+            && h3s_drained(c, es, x) && rx_of(rest.skip(1), x).len() == 0 by {
+            if x == id {
+                lemma_fin_seen_data(h0, h1, id, data, fin, o1);
+                lemma_batch_head(es, rest, id);
+                lemma_drained_terminal(c, h0, es, rest, id);
+            } else {
+                lemma_frame_req(h0, h1, Some(id), x);
+                lemma_rx_of_skip(rest, x);
+            }
+        }
+    }
+}
+
+/// `on_stream_reset(id, code)` keeps `h3s_fin_ok` and the batch's (the reset is terminal).
+pub proof fn lemma_fin_feed_reset(
+    c: SpecConn,
+    h0: SpecH3,
+    h1: SpecH3,
+    es: Option<Streams>,
+    rest: Seq<SpecStreamEvent>,
+    id: u64,
+    code: u64,
+    o1: Seq<Output>,
+)
+    requires
+        h3s_es_inv(c, h0, es),
+        c.streams.events.len() == 0,
+        h3s_batch_ok(es, rest),
+        rest.len() > 0,
+        rest[0] == (SpecStreamEvent::Reset { id, code }),
+        !h0.v_closed(),
+        h3_inv(h1),
+        h3_step_on_stream_reset(h0, h1, id, code, Seq::empty(), o1),
+        h3s_fin_ok(c, h0, es),
+        h3s_batch_fin(h0, rest),
+    ensures
+        h3s_fin_ok(c, h1, es),
+        h3s_batch_fin(h1, rest.skip(1)),
+{
+    if !h1.v_closed() {
+        assert forall|x: u64| #[trigger] h1.v_req_known(x) && h1.v_req_state(x)->0.fin_seen implies x % 4 == 0
+            && h3s_drained(c, es, x) && rx_of(rest.skip(1), x).len() == 0 by {
+            if x == id {
+                lemma_drained_terminal(c, h0, es, rest, id);
+            } else {
+                lemma_frame_req(h0, h1, Some(id), x);
+                lemma_rx_of_skip(rest, x);
+            }
+        }
+    }
+}
+
+/// `on_stop_sending(id, code)` keeps `h3s_fin_ok` and the batch's (it changes no FIN), writes nothing on a request
+/// stream, and a stream it drops had its FIN seen: drained, and the rest of the batch holds none of its events.
+pub proof fn lemma_fin_feed_stop(
+    c: SpecConn,
+    h0: SpecH3,
+    h1: SpecH3,
+    es: Option<Streams>,
+    rest: Seq<SpecStreamEvent>,
+    id: u64,
+    code: u64,
+    o1: Seq<Output>,
+)
+    requires
+        rest.len() > 0,
+        rest[0] == (SpecStreamEvent::StopSending { id, code }),
+        !h0.v_closed(),
+        h3_inv(h1),
+        h3_step_on_stop_sending(h0, h1, id, code, Seq::empty(), o1),
+        h3_kept(h0, h1, id, false),
+        h3s_fin_ok(c, h0, es),
+        h3s_batch_fin(h0, rest),
+    ensures
+        h3s_fin_ok(c, h1, es),
+        h3s_batch_fin(h1, rest.skip(1)),
+        id != 3 ==> o1.len() == 0,
+        h0.v_req_known(id) && !h1.v_req_known(id) && !h1.v_closed() ==> h3s_drained(c, es, id) && rx_of(
+            rest.skip(1),
+            id,
+        ).len() == 0,
+{
+    assert(o1.skip(0) =~= o1);
+    assert(h3::conn::added(Seq::<Output>::empty(), o1) =~= outs_view(o1));
+    lemma_rx_of_skip(rest, id);
+    if !h1.v_closed() {
+        assert forall|x: u64| #[trigger] h1.v_req_known(x) && h1.v_req_state(x)->0.fin_seen implies x % 4 == 0
+            && h3s_drained(c, es, x) && rx_of(rest.skip(1), x).len() == 0 by {
+            lemma_rx_of_skip(rest, x);
+            if x != id {
+                lemma_frame_req(h0, h1, Some(id), x);
+            }
+        }
+    }
+}
+
+/// A skipped call: h3 unchanged, the batch's invariant moves on.
+pub proof fn lemma_fin_skip(h: SpecH3, rest: Seq<SpecStreamEvent>)
+    requires
+        rest.len() > 0,
+        h3s_batch_fin(h, rest),
+    ensures
+        h3s_batch_fin(h, rest.skip(1)),
+{
+    if !h.v_closed() {
+        assert forall|x: u64| #[trigger] h.v_req_known(x) && h.v_req_state(x)->0.fin_seen implies rx_of(rest.skip(1), x).len()
+            == 0 by {
+            lemma_rx_of_skip(rest, x);
+        }
+    }
+}
+
+
+/// While the transport holds streams, its receiving part of stream `id` was handed back (ruling H34F-R18: the leak
+/// this rules out is a live, unreleased stream h3 no longer tracks).
+pub open spec fn h3s_freed(c: SpecConn, es: Option<Streams>, id: u64) -> bool {
+    c.streams.streams is Some ==> es is Some && es->0.is_released(id)
+}
+
+/// A release of request stream `id`, whose receiving part ended, frees it.
+pub proof fn lemma_release_frees(c0: SpecConn, c1: SpecConn, es: Option<Streams>, id: u64)
+    requires
+        conn_release_step(c0, c1, id),
+        h3s_link(c0, es),
+        id % 4 == 0,
+        c0.streams.streams is Some ==> es->0.rx_ended(id),
+    ensures
+        h3s_freed(c1, h3s_es_next(c0, c1, es), id),
+{
+    match (c0.streams.streams, c1.streams.streams) {
+        (Some(s0), Some(s1)) => {
+            s0.lemma_rx_history();
+            s0.lemma_removed_released();
+            assert(release_step(s0, s1, id));
+            assert(s1.is_released(id));
+        },
+        _ => {},
+    }
+}
+
 } // verus!
+
