@@ -94,7 +94,7 @@ pub open spec fn spec_flight(
     let d = rand.subrange(32, 64);
     let peer = ch.key_shares.unwrap()[share as int].key_exchange;
     match spec_p256_public_key(d) {
-        // ponytail: an out-of-range scalar has probability ≈ 2^-32; internal_error, not a resample
+        // An out-of-range scalar has probability about 2^-32; the answer is internal_error, not a resample (carryover sc-cf-rng-prob).
         None => Err(ALERT_INTERNAL_ERROR),
         Some(pk) => match spec_p256_ecdh(d, peer) {
             None => Err(ALERT_ILLEGAL_PARAMETER),
@@ -942,7 +942,7 @@ pub fn build_flight(
             Ok(f) => (r matches Ok((evs, vd)) ==> evs.deep_view() == f.events && vd@ == f.client_vd)
                 && (r matches Err(e) ==> e == ALERT_INTERNAL_ERROR),
         },
-        // sign_cv is exact for both kinds; this iff stays ECDSA-only. ponytail: dropping the guard exceeds --rlimit 4 on build_flight; do it when a caller needs it.
+        // sign_cv is exact for both kinds; this iff is ECDSA-only because dropping the guard exceeds --rlimit 4 on build_flight (carryover sc-cf-flight-rsa-iff).
         cfg@[chain as int].key is EcdsaP256 ==> (r is Ok <==> spec_flight(
             cfg@,
             local_tp@,

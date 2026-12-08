@@ -709,7 +709,7 @@ proof fn lemma_point_add_xy(l: int, x1: int, y1: int, x2: int, x3: int, s: int, 
 }
 
 // SEC 1 v2 §2.2.1 rules 1-5 with masks: one inversion, no branch on the points.
-// ponytail: affine, one Fermat inversion (384 Montgomery multiplies) per point op, ≈6.1 ms per scalar mult (release, Task 8 p256_speed median; min 5.2 ms); upgrade: Jacobian or RCB complete formulas once FLT for p and the formula identities are proven (Phase 5d)
+// Affine coordinates, one Fermat inversion (384 Montgomery multiplies) per point op, about 6.1 ms per scalar mult (release, Task 8 p256_speed median; min 5.2 ms). Jacobian or RCB complete formulas need FLT for p and the formula identities proved (Phase 5d).
 #[ct::secret(a, b)]
 #[verifier::spinoff_prover]
 fn point_add_ct(a: &AffPt, b: &AffPt) -> (res: (AffPt, Ghost<nat>))
@@ -930,7 +930,7 @@ proof fn lemma_ladder_bits(hi: nat, ev: nat, byte: u8, b: u8)
 // SEC 1 v2 §2.2.1 kP by double-and-add-always, MSB first: every bit computes D = R + R and
 // A = P + D, then a masked select keeps A (bit 1) or D (bit 0). The bits are those of the
 // big-endian scalar, so after byte j, bit b, R = (prefix) P (D6).
-// ponytail: 256 doublings + 256 additions, all affine with one inversion each; upgrade: a fixed window or a Montgomery ladder on projective coordinates once 5d's RCB formulas are wired to exec
+// 256 doublings + 256 additions, all affine with one inversion each. A fixed window or a Montgomery ladder on projective coordinates needs 5d's RCB formulas wired to exec.
 #[ct::secret(k, pt)]
 #[verifier::spinoff_prover]
 pub(crate) fn scalar_mult_ct(k: &[u8], pt: &AffPt) -> (res: (AffPt, Ghost<nat>))

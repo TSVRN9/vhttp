@@ -22,7 +22,7 @@ verus! {
 pub enum Atom { Const(u64), Val(usize, IntTy), Len(usize), Elems(usize), Gap(Box<Atom>, Box<Atom>) }
 
 /// `coef` times the product of `atoms`.
-// ponytail: at most 2 atoms, in canonical order (`check_cert` enforces it); higher degree needs a multiset-product lemma.
+// At most 2 atoms, in canonical order (`check_cert` enforces it); a higher degree is rejected, since it needs a multiset-product lemma.
 pub struct Mono { pub coef: u64, pub atoms: Vec<Atom> }
 
 pub struct Poly { pub monos: Vec<Mono> }

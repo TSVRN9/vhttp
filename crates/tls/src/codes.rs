@@ -94,7 +94,7 @@ pub const LABEL_FINISHED: [u8; 8] = *b"finished";
 // CertificateVerify context string (RFC 8446 §4.4.3)
 pub const CV_SERVER_CONTEXT: [u8; 33] = *b"TLS 1.3, server CertificateVerify";
 
-// ponytail: largest legal ClientHello is ~131 KiB; every observed client is < 2 KiB (curl 1532 B with an ML-KEM share); raise if a client needs more.
+// The largest legal ClientHello is about 131 KiB; this 64 KiB limit was chosen from observed clients (curl 1532 B with an ML-KEM share), so a legal larger ClientHello is refused. It feeds MEM_TOTAL; carryover sc-cf-clienthello-size replaces it with a proved bound that holds every legal size (docs/rca/2026-12-08-clienthello-size.md).
 pub const MAX_HS_BODY: usize = 1 << 16;
 
 } // verus!

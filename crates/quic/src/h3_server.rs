@@ -713,9 +713,9 @@ impl H3Server {
         proof {
             self.conn.lemma_keeps_refl();
         }
-        // ponytail: one deferred response per connection; per-stream queues if head-of-line blocking matters.
-        // ponytail: `Vec::remove(0)` and a whole-queue purge, on at most one entry per open bidi stream
-        // (`MAX_LOCAL_STREAMS`) plus one response and control writes; a `VecDeque` if that cap rises.
+        // One deferred response per connection (a later response waits behind it).
+        // `Vec::remove(0)` and a whole-queue purge, on at most one entry per open bidi stream (`MAX_LOCAL_STREAMS`) plus one
+        // response and control writes: a front shift (rule 7); H3ServerG replaces this glue (carryover sc-h3-legacy).
         while self.pending.len() > 0
             invariant
                 self.conn_spec().budgeted() == old(self).conn_spec().budgeted(),

@@ -661,7 +661,7 @@ proof fn lemma_prefix_step(hi: int, p: int)
 }
 
 // x^e in Montgomery form, 8k always-multiply steps: time depends on k and nl only.
-// ponytail: no CRT or window, 7 ms at 2048 bits, 52 ms at 4096; a 4-bit window saves about 37%, CRT about 75%, at the cost of a general FLT proof
+// No CRT or window: 7 ms at 2048 bits, 52 ms at 4096. A 4-bit window saves about 37% and CRT about 75%, at the cost of a general FLT proof.
 #[ct::secret(x, e, m, mp, one)] #[ct::public(k, nl)]
 fn mod_pow_ct(x: &[u64; 64], e: &[u8], k: usize, m: &[u64; 64], mp: u64, one: &[u64; 64], nl: usize, Ghost(ri): Ghost<int>) -> (res: ([u64; 64], Ghost<nat>))
     requires
@@ -910,7 +910,7 @@ pub fn rsasp1(n: &[u8], d: &[u8], em: &[u8], k: usize) -> (r: (Vec<u8>, Ghost<na
     let (_rinv, Ghost(w7)) = mont_mul_n(&unit, &unit, &m, mp, nl);
     let ghost ri = limbs(_rinv@, nn);
     proof { lemma_ri(ri, rr, mm); }
-    // ponytail: about 0.3 ms at 2048 bits; cache it in the key if signing ever matters
+    // About 0.3 ms at 2048 bits, recomputed per signature (the key caches no R^2).
     let (r2, Ghost(w8)) = pow2_mod(&m, nl, 128 * nl);
     proof {
         lemma_rsq(nn);
