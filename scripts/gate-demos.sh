@@ -2328,6 +2328,21 @@ expect_fail "conn view: a ConnApi relation with no Closing sat witness" "conn_st
 cvfresh; sed -i 's/!(old(self).view().v_phase_spec() is Open),/true,/' "$tmp/cv/api/conn.rs"
 expect_fail "conn view: an op whose requires allows Open needs an Open witness" "conn_step_crypto_drop has no Open-state witness" cv
 
+# The generated step relations (tools/sc_rel.py --check; docs/rca/2026-12-07-sc-rel-stale.md): the tree's four files are what the
+# generator writes, and a hand edit of one, or of a source ensures relation it reads, fails.
+srfresh() {
+    rm -rf "${tmp:?}/sr"; mkdir -p "$tmp/sr/tools" "$tmp/sr/crates"
+    cp -r "$root/tools/sc_rel" "$root/tools/sc_rel.py" "$root/tools/sc_vrename.py" "$tmp/sr/tools/"
+    for c in h3 quic quictls; do mkdir -p "$tmp/sr/crates/$c"; cp -r "$root/crates/$c/src" "$tmp/sr/crates/$c/"; done
+}
+sr() { python3 -I "$tmp/sr/tools/sc_rel.py" --check; }
+srfresh
+expect_pass "sc_rel: the tree's generated relations" sr
+echo '    &&& true' >> "$tmp/sr/crates/quictls/src/api_spec/qs_ensures.rs"
+expect_fail "sc_rel: a hand-edited generated file" "differs from" sr
+srfresh; sed -i 's/app_grew(app0, app1)/app_grew(app1, app0)/' "$tmp/sr/crates/quictls/src/server/mod.rs"
+expect_fail "sc_rel: a source ensures relation changed" "differs from" sr
+
 # The secret-reach check (ct-front taint=..., crates/ctmir/src/taint_vd.rs) over a canned dump of tools/ct-fixtures/taint: the
 # passing input, then one change each: a reached fn not excluded, a root's public parameter reached, a stale exclusion and
 # public entry, an exclusion naming a root, a source that names no node, a call through a fn pointer, a write into a static, an entry without a reason.

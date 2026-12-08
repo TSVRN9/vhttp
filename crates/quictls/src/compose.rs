@@ -59,6 +59,8 @@ pub proof fn lemma_receive_composes(
     s2b: SpecQuicServer,
     s3: SpecQuicServer,
     ok: bool,
+    w: SpecQuicServer,
+    wb: Seq<u8>,
     new: SpecQuicServer,
     ev: Seq<AppEvent>,
 )
@@ -71,7 +73,7 @@ pub proof fn lemma_receive_composes(
             &&& qs_ensures_refeed(s2, s3, d, path, now, r, feed_max(d))
             &&& h3s_step_refeed(s2.h3s, s2.keys, d, path, now, r.refeed, s2b.h3s)
             &&& s2b == (SpecQuicServer { h3s: s2b.h3s, ..s2 })
-            &&& qs_ensures_feed(s2b, s3, Level::OneRtt, now, r, true, feed_max(d), ok)
+            &&& qs_ensures_feed(s2b, s3, Level::OneRtt, now, r, true, feed_max(d), ok, w, wb)
             &&& s3.stash == s2.stash
         },
         !(!old.v_conn_spec().v_live(PacketKind::OneRtt) && s2.v_conn_spec().v_live(PacketKind::OneRtt)) ==> s2b == s2

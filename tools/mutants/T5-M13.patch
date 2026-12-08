@@ -38,10 +38,10 @@ index f908681e..dafc97d7 100644
  
      /// `Secrets`: the packet keys of level `l`; at Handshake, TLS now receives there.
 diff --git a/crates/quictls/src/server/mod.rs b/crates/quictls/src/server/mod.rs
-index c3c0b0ad..65741b72 100644
+index 883b9d55..02f7098b 100644
 --- a/crates/quictls/src/server/mod.rs
 +++ b/crates/quictls/src/server/mod.rs
-@@ -711,6 +711,8 @@ pub struct QuicServer<'a> {
+@@ -712,6 +712,8 @@ pub struct QuicServer<'a> {
      /// The connection when `level` left Initial: `init_end` is the end of what it had received.
      #[allow(dead_code)]
      init_rx: Ghost<Connection>,

@@ -110,11 +110,18 @@ pub open spec fn conn_has_backlog(v: SpecConn) -> bool {
 
 /// A connection whose drop frees nothing larger than a constant (rule 7: frees are charged where values are dropped):
 /// Closed, retired (`retire`, `crypto_drop`: no stream, store or send context holds anything), and every teardown slot
-/// empty (`backlog_step`).
+/// empty (`backlog_step`), and what the connection's other collections hold is empty too (T24C-R3: the unpolled stream
+/// events, CID updates and registered reset tokens, the 1-RTT sent records and the 1-RTT receive ranges), so the drop
+/// frees nothing that grows with the connection's history.
 pub open spec fn conn_droppable(v: SpecConn) -> bool {
     &&& v.v_phase_spec() is Closed
     &&& v.v_closed_retired()
     &&& !v.v_td_pending()
+    &&& v.v_events_spec().len() == 0
+    &&& v.v_updates_spec().len() == 0
+    &&& v.v_registered().len() == 0
+    &&& v.v_sent(PacketKind::OneRtt).inflight_spec().len() == 0
+    &&& v.v_recv(PacketKind::OneRtt).range_count() == 0
 }
 
 /// `crypto_drop` writes none of these (from its body: `crx_i`, `crx_h`, `crx_1` each `retire`d, nothing else).

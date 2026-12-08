@@ -3,7 +3,7 @@
  "out": "crates/h3/src/api_spec/h3_vocab.rs",
  "rels": [
   {
-   "src": "crates/h3/src/conn.rs",
+   "src": "crates/h3/src/conn",
    "copy": "step",
    "subst": {
     "H3Conn": "SpecH3"
@@ -13,56 +13,56 @@
    ]
   },
   {
-   "src": "crates/h3/src/conn.rs",
+   "src": "crates/h3/src/conn",
    "copy": "rejected_id",
    "subst": {
     "H3Conn": "SpecH3"
    }
   },
   {
-   "src": "crates/h3/src/conn.rs",
+   "src": "crates/h3/src/conn",
    "copy": "frame",
    "subst": {
     "H3Conn": "SpecH3"
    }
   },
   {
-   "src": "crates/h3/src/conn.rs",
+   "src": "crates/h3/src/conn",
    "copy": "state_before",
    "subst": {
     "H3Conn": "SpecH3"
    }
   },
   {
-   "src": "crates/h3/src/conn.rs",
+   "src": "crates/h3/src/conn",
    "copy": "req_fed",
    "subst": {
     "H3Conn": "SpecH3"
    }
   },
   {
-   "src": "crates/h3/src/conn.rs",
+   "src": "crates/h3/src/conn",
    "copy": "uni_fed",
    "subst": {
     "H3Conn": "SpecH3"
    }
   },
   {
-   "src": "crates/h3/src/conn.rs",
+   "src": "crates/h3/src/conn",
    "copy": "req_call",
    "subst": {
     "H3Conn": "SpecH3"
    }
   },
   {
-   "src": "crates/h3/src/conn.rs",
+   "src": "crates/h3/src/conn",
    "copy": "start_outs",
    "subst": {
     "H3Conn": "SpecH3"
    }
   },
   {
-   "src": "crates/h3/src/conn.rs",
+   "src": "crates/h3/src/conn",
    "copy": "shutdown_outs",
    "subst": {
     "H3Conn": "SpecH3"

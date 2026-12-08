@@ -23,9 +23,14 @@
 - **Escape**: `sc_rel --check` was a manual step, unlike `sc_conn_view --check` (cheapgates). When the module splits
   moved its sources, the generator failed closed for anyone who ran it, but nobody ran it, so hand edits replaced it.
 - **Class**: C4 (gate fail-open: a generated file with no check in the gate set).
-- **Catch**:
-  - Open, carryover `sc-rel-stale`: rebuild sc_rel on `*_ensures` relation bodies (as sc_conn_view reads
-    `Connection::<op>_ensures`) with module directories as sources, regenerate the four files, and wire `--check`
-    into cheapgates and quick.sh.
-  - The `qs_ensures_feed` gap is carryover `sc-qs-feed-acc`, for QuicServerApi's owner: state the feed acceptance
-    clause in the receive relation.
+- **Catch** (closed by QT-L):
+  - `tools/sc_rel.py` reads module directories and `*_ensures` relation bodies (`"rel"` entries, as sc_conn_view reads
+    `Connection::<op>_ensures`) as well as exec fns' ensures; `tools/sc_vrename.py` reads the view accessors from the view
+    files, so a new accessor needs no edit.
+  - `sc_rel.py --check` (all four configs) runs in quick.sh (`sc-rel`), verify.sh, cheapgates and gate-demos (a hand edit
+    of a generated file, and a source relation the file no longer matches, both fail).
+  - The four files were regenerated: `h3s_ensures_pump` gained `budgeted()`, and the R5 edits (`h3s_resp_over`,
+    `one_response_f`) are now `extra` and `text` rules of tools/sc_rel/h3s.json instead of hand edits.
+  - The `qs_ensures_feed` gap was carryover `sc-qs-feed-acc`: `qs_ensures_feed` now states QT-2's clauses over the witness
+    (`w`, `wb`), through view copies (`v_feed_refusal` and its callees, named without `allowed_err` so they are not rfc-quantity roots) that the generator writes, and `receive_step`
+    composes it.
