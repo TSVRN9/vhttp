@@ -2713,6 +2713,9 @@ impl Streams {
             r.conn_recv_spec().window_spec() == local.initial_max_data,
             r.tx_held() == 0,
             r.measure() == 0,
+            // SAT-OPEN: all connection credit left (ConnApi's Open witness opens a peer stream with data).
+            r.conn_room() == local.initial_max_data,
+            forall|id: u64| !#[trigger] r.is_released(id),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); reveal(wf_fins); reveal(wf_rel); }
         let r = Streams {
