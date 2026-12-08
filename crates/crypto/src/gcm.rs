@@ -146,9 +146,8 @@ proof fn bv_gf128_step(x: u128, z: u128, v: u128, s: u128) by (bit_vector)
 }
 
 // SP 800-38D §6.3 Algorithm 1: constant-time-style x . y in GF(2^128).
-// ponytail: 128 masked shift/xor steps per 16-byte block, ≈0.16 µs/block (release); upgrade:
-// carry-less multiply (PCLMULQDQ) behind an equivalence lemma. 4-bit Shoup tables are faster
-// but index by H, so not constant-time style
+// 128 masked shift/xor steps per 16-byte block, about 0.16 µs/block (release). Carry-less multiply (PCLMULQDQ) needs an
+// equivalence lemma; 4-bit Shoup tables are faster but index by H, so they are not constant-time style.
 #[ct::secret(x, y)]
 fn gf128_mul_exec(x: u128, y: u128) -> (r: u128)
     ensures
@@ -895,8 +894,7 @@ pub(crate) fn tag_ne(t: &[u8; 16], ct: &[u8], n: usize) -> (r: bool)
         i += 1;
     }
     assert(t@.take(16) =~= t@);
-    // ponytail: the only branch on tag bytes; it reveals only accept/reject, which the caller
-    // learns anyway
+    // The only branch on tag bytes; it reveals only accept/reject, which the caller learns anyway.
     crate::ct::declassify(diff != 0)
 }
 

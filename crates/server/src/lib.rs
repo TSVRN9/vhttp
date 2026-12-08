@@ -49,27 +49,27 @@ fn setopt(fd: i32, level: i32, name: i32, val: i32) -> io::Result<()> {
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-9.7
 //= type=exception
-//= reason=The shell never sets a flow label; any label is the kernel's (the OS UDP stack, trusted base).
+//= reason=The shell never sets a flow label; any label is the kernel's (the OS UDP stack; carryover sc-cf-shell-exceptions).
 //# The flow label generation MUST be designed to minimize the chances of
 //# linkability with a previously used flow label, as a stable flow label
 //# would enable correlating activity on multiple paths; see Section 9.5.
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-14.2.1
 //= type=exception
-//= reason=No ICMP is read (no IP_RECVERR), and PMTUDISC_PROBE makes the kernel ignore ICMP PMTU for our sends.
+//= reason=No ICMP is read (no IP_RECVERR), and PMTUDISC_PROBE makes the kernel ignore ICMP PMTU for our sends (carryover sc-cf-shell-exceptions).
 //# An endpoint MUST ignore an ICMP message that claims the PMTU has
 //# decreased below QUIC's smallest allowed maximum datagram size.
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-14.2.1
 //= type=exception
-//= reason=No ICMP is read (no IP_RECVERR), and PMTUDISC_PROBE makes the kernel ignore ICMP PMTU for our sends.
+//= reason=No ICMP is read (no IP_RECVERR), and PMTUDISC_PROBE makes the kernel ignore ICMP PMTU for our sends (carryover sc-cf-shell-exceptions).
 //# ICMP message validation MUST include matching IP addresses and UDP
 //# ports [RFC8085] and, when possible, connection IDs to an active QUIC
 //# session.
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-14.2.1
 //= type=exception
-//= reason=No ICMP is read (no IP_RECVERR), and PMTUDISC_PROBE makes the kernel ignore ICMP PMTU for our sends.
+//= reason=No ICMP is read (no IP_RECVERR), and PMTUDISC_PROBE makes the kernel ignore ICMP PMTU for our sends (carryover sc-cf-shell-exceptions).
 //# An endpoint MUST NOT increase the PMTU based on ICMP messages; see
 //# Item 6 in Section 3 of [DPLPMTUD].
 /// A UDP socket on `addr` with the Don't Fragment bit set (IPv4 `IP_PMTUDISC_PROBE`; IPv6
@@ -118,7 +118,7 @@ pub fn local_params() -> TransportParams {
 
 pub const RESPONSE_BODY: &[u8] = b"hello from a verified HTTP/3 server\n";
 
-// ponytail: one static response; a handler API when there is a second page.
+// One static response (no handler API).
 pub fn response() -> Response {
     Response {
         status: 200,
@@ -204,7 +204,7 @@ impl Conn<'_> {
 type Outbox = Vec<(Vec<u8>, SocketAddr)>;
 
 /// The socket-free server: datagrams and wake-ups in, datagrams out.
-// ponytail: linear scans over conns and route's CID/token lists (<= MAX_CONNS = 102 connections; route costs <= 512 CID and 816 CT token comparisons per datagram); a random-keyed SipHash index before production, never a sorted Vec (it leaks token order, §10.3.1). Connections are capped at MAX_CONNS by `conns.len()` (every connection held, a Closed one draining its teardown slots included) and by route's has_room (the routed ones, counted at the first applied Add, which service applies before the next datagram); nothing is evicted, and RFC 9000 §10.1's 3*PTO floor lets a peer hold a slot up to 55.6 min (3d2 note), which admission must plan for. every DCID is keyed, so MAX_CONNS (102) and route's linear scan are reachable, and each unauthenticated Initial costs a P-256 signature (~15 ms); Retry or a per-source handshake limit before deployment.
+// Connections are found by a linear scan over `conns` (at most MAX_CONNS = 102; carryover sc-cf-server-scan). Route's CID and token lookups are tries (quic/src/route/table.rs, tokens keyed by `crypto::siphash::token_key`: a sorted Vec would leak token order, §10.3.1). Connections are capped at MAX_CONNS by `conns.len()` (every connection held, a Closed one draining its teardown slots included) and by route's has_room (the routed ones, counted at the first applied Add, which service applies before the next datagram); nothing is evicted, and RFC 9000 §10.1's 3*PTO floor lets a peer hold a slot up to 55.6 min (3d2 note; carryover bind-maxconns). Every DCID is keyed, so MAX_CONNS (102) is reachable, and each unauthenticated Initial costs a P-256 signature (~15 ms); Retry or a per-source handshake limit is carryover bind-retry.
 pub struct Server<'a> {
     cfg: &'a ServerConfig,
     table: CidTable,
@@ -426,7 +426,7 @@ pub fn run(sock: UdpSocket, cfg: &ServerConfig) -> io::Result<()> {
     }
 }
 
-// ponytail: std has no base64; this is the strict standard-alphabet decoder (padding only at the end, no stray characters, zero trailing bits).
+// std has no base64; this is the strict standard-alphabet decoder (padding only at the end, no stray characters, zero trailing bits).
 fn base64(s: &[u8]) -> Option<Vec<u8>> {
     if s.len() % 4 != 0 {
         return None;
@@ -586,7 +586,7 @@ pub fn load_config(cert_pem: &[u8], key_pem: &[u8], chain_schemes: Vec<u16>) -> 
     if keys.len() != 1 || keys[0].0 != "PRIVATE KEY" {
         return Err("the key file needs exactly one PRIVATE KEY block".into());
     }
-    let (_, k) = keys.remove(0);
+    let (_, k) = keys.swap_remove(0);
     let (key, point) = p256_signing_key(pkcs8_p256_scalar(&k)?).ok_or("scalar out of range")?;
     if !chain[0].windows(point.len()).any(|w| w == point) {
         return Err("key does not match the certificate".into());

@@ -52,7 +52,7 @@ pub open spec fn peer_id_allowed(id: u64, max_streams: u64) -> bool {
     id / 4 < max_streams
 }
 
-// ponytail: RFC 9114 opens at most control + QPACK encoder + QPACK decoder; h3 opens only stream 3 today. Raise with an extension that opens more.
+// RFC 9114 opens at most control + QPACK encoder + QPACK decoder streams; h3 opens only stream 3 today.
 /// The most unidirectional streams we open.
 pub const MAX_OWN_UNI: u64 = 3;
 

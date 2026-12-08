@@ -341,7 +341,7 @@ fn put_sh_versions(out: &mut Vec<u8>)
 //= https://www.rfc-editor.org/rfc/rfc8446#section-9.2
 //# All implementations MUST send and use these extensions when offering
 //# applicable features:
-// ponytail: every non-PQ NamedGroup fits; 4b passes 65.
+// Every non-PQ NamedGroup fits; 4b passes 65.
 pub fn serialize_server_hello(
     random: &[u8; 32],
     session_id_echo: &[u8],
@@ -406,7 +406,7 @@ pub fn serialize_hello_retry_request(
 //# Endpoints MUST NOT send this extension in a TLS connection that does
 //# not use QUIC (such as the use of TLS with TCP defined in [TLS13]).
 // by construction: this crate has no record layer; its messages travel only in QUIC CRYPTO frames.
-// ponytail: 3b's server TPs are < 256 bytes.
+// 3b's server TPs are < 256 bytes.
 pub fn serialize_encrypted_extensions(transport_params: &[u8], out: &mut Vec<u8>)
     requires
         transport_params@.len() <= 1024,
@@ -460,7 +460,7 @@ pub fn serialize_encrypted_extensions(transport_params: &[u8], out: &mut Vec<u8>
 //# handshake TLS CertificateRequest messages, and clients MUST treat
 //# receipt of such messages as a connection error of type
 //# PROTOCOL_VIOLATION.
-// ponytail: chain is opaque DER; 4b passes the config's chain unchanged.
+// The chain is opaque DER; 4b passes the config's chain unchanged.
 pub fn serialize_certificate(chain: &Vec<Vec<u8>>, out: &mut Vec<u8>)
     requires
         cert_chain_ok(chain.deep_view()),

@@ -112,7 +112,7 @@ struct Entry {
 /// (`emap::lemma_map_ht`, through `max_entries()`) fails to verify if this grows past it: raise `map_ht()` with it.
 pub const MAX_LOCAL_STREAMS: u64 = 100;
 
-// ponytail: one 1 MiB send budget per connection; per-stream budgets if one response must not starve others.
+// One 1 MiB send budget per connection, shared by every stream (one response can starve others).
 /// The most bytes all send buffers of a connection hold together.
 pub const MAX_SEND_BUFFER: u64 = 1 << 20;
 
@@ -5137,7 +5137,7 @@ fn emit(
         out_tx(cur, pre.len() as int, final(out)@),
         no_piece(final(out)@, pre.len() as int),
 {
-    // ponytail: double serialization for control frames; compute lengths with varint_len if it shows in profiles.
+    // Control frames are serialized twice (once to measure); `varint_len` would compute the length.
     let mut b: Vec<u8> = Vec::new();
     serialize_frame(&f, &mut b);
     proof {

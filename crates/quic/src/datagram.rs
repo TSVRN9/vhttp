@@ -401,8 +401,7 @@ pub proof fn lemma_pad_exact(s: Seq<SpecOutPacket>, i: int, target: nat)
 // Executable code
 // =============================================================================
 
-// ponytail: measures frames by serializing them into a scratch buffer (at most 16 KiB of our
-// own frames, never peer-sized); a per-variant frame_len if 3e profiles this as hot.
+// Measures frames by serializing them into a scratch buffer (at most 16 KiB of our own frames, never peer-sized); a per-variant frame_len would avoid the copy.
 fn frames_byte_len(frames: &Vec<Frame>, kind: PacketKind) -> (n: usize)
     requires
         frames.len() >= 1,

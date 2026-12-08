@@ -329,6 +329,10 @@ Existing-gate abbreviations: V = `scripts/verify.sh` (verus verify of all crates
 **C28 VACUOUS SATISFIABILITY WITNESS** (a trait's satisfiability witness meets a relation only at a state where its guarded clauses are vacuous, so a contradiction among them passes until the fill).
  EXISTING NOW: ConnApi has a Closing witness (`conn_sat`) and an Open one (`conn_sat_open`, a trace through the handshake, a peer stream and the recovery pump); `tools/sc_conn_view.py --check` fails on a ConnApi relation missing from either (exempt: requires excluding Open), with gate-demos.
  REMAINING GAP: the other traits' witnesses are not checked per phase; the check is textual (Verus proves the witness).
+
+**C29 GAP RECORDED IN PROSE** (a gap, deferral or weakened claim written in a comment, exception reason or tool header with no tracker, so the text itself hides it).
+ EXISTING NOW: `tools/comment_gate.py` (carryovers.sh) fails the deferral phrases, exception reasons naming Phase/TRUSTED/until/kernel, front shifts in exec code, `not proved`/`checked by test`/`by review` and `accepted` about open work unless they cite an open row or a TRUSTED.md text; gate-demos cover each.
+ REMAINING GAP: a gap in other words passes; reviewer-asserted allowlist reasons (taint.txt, wallclock, rfc-quantity vouches) are not read; findings in crates/quic/src/conn/** wait on `sc-cf-conn-comments`.
  STATUS: caught (ConnApi)
 ---
 ---
@@ -365,6 +369,7 @@ Existing-gate abbreviations: V = `scripts/verify.sh` (verus verify of all crates
 | C26 SPEC GRAMMAR MISTRANSCRIBED | 1 | sc F-SHL SH-6 pkcs8 (found 2026-12-03, before commit) | tests on OpenSSL-made keys (`shell::load`) | none above the premise (specs as the statement) | S | partial |
 | C27 GENERATED PROOF UNMODELLED CONSTRUCT | 1 | sc QT-2 merge `v_read_same` opaque (found 2026-12-07 by QT-2M, docs/rca/2026-12-07-conn-view-opaque.md) | Verus on the generated lemmas | sc_conn_view refuses an unmodelled verifier attribute (done) | S | caught |
 | C28 VACUOUS SATISFIABILITY WITNESS | 1 | sc ConnApi `sat` Closing-only (found 2026-12-07 by QT-2M, closed by SAT-OPEN, docs/rca/2026-12-07-sat-open-vacuous.md) | Verus on `sat_ConnApi_open` | sc_conn_view `sat_cover`: every ConnApi relation witnessed from a Closing and an Open view (done) | S | caught (ConnApi) |
+| C29 GAP RECORDED IN PROSE | 69 | sc comment audit (found 2026-12-07; closed by COMMENT-FIX, docs/rca/2026-12-08-comment-deferral-template.md, docs/rca/2026-12-08-clienthello-size.md) | none: a comment's claim was read by no gate | tools/comment_gate.py (run by carryovers.sh): deferral phrases, exception reasons, front shifts, not-proved and accepted text must cite an open row (text check, no guarantee) | S | caught (prose; the open rows `sc-cf-*` carry the gaps) |
 
 Counts are findings (a grouped entry such as "T1a-i I1-I4" counts once per group, preflights once per phase); an entry tagged with two classes is counted in both.
 
