@@ -365,6 +365,8 @@ impl CryptoStream {
     /// discard leaves, for the end check of RFC 9001 §4.1.3, and what a closed connection leaves
     /// (TLS reads no more). The store moves to the teardown slot, no byte copied; onto a full slot
     /// (never met: a level retires once while open, D6) it joins in O(log n), the slot's keys being below the store's.
+    // Own SMT context: under seed 1 the join bound failed once SAT-OPEN's streams ensures joined the module's context (C11).
+    #[verifier::spinoff_prover]
     pub fn retire(&mut self) -> (r: Ghost<nat>)
         requires
             old(self).wf(),
