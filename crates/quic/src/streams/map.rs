@@ -232,7 +232,7 @@ impl Streams {
         let done = {
             !e.queued && (e.released || e.id % 4 == 3) && (match &e.recv {
                 // EVCAP-R3: and the application took every event of it, so no queued event outlives its entry.
-                Some(r) => r.is_terminal() && r.queued_events() == 0,
+                Some(r) => r.is_terminal() && r.queued_events() == 0 && !r.stop_queued(),
                 None => true,
             }) && (match &e.send {
                 Some(p) => p.is_terminal(),
@@ -351,7 +351,7 @@ impl Streams {
             let e = self.entry_b(id, Ghost(i), Tracked(bud));
             !e.queued && (e.released || e.id % 4 == 3) && (match &e.recv {
                 // EVCAP-R3: and the application took every event of it, so no queued event outlives its entry.
-                Some(r) => r.is_terminal() && r.queued_events() == 0,
+                Some(r) => r.is_terminal() && r.queued_events() == 0 && !r.stop_queued(),
                 None => true,
             }) && (match &e.send {
                 Some(p) => p.is_terminal(),

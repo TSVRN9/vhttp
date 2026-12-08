@@ -617,6 +617,7 @@ impl Connection {
             if old(self).streams is Some {
                 Connection::lemma_stream_poll(*old(self), *self, out0, fs@, np);
             }
+            Connection::lemma_ev_tx(*old(self), *self);
         }
         self.pend = Ghost(np);
         self.polled = Ghost(frames_view(fs@).skip(out0.len() as int));
@@ -1107,6 +1108,7 @@ impl Connection {
             if old(self).streams is Some {
                 Connection::lemma_stream_poll(*old(self), *self, out0, fs@, np);
             }
+            Connection::lemma_ev_tx(*old(self), *self);
         }
         self.pend = Ghost(np);
         self.polled = Ghost(frames_view(fs@).skip(out0.len() as int));

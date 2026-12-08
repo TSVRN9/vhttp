@@ -66,6 +66,7 @@ pub proof fn lemma_conn_inv(c: Connection)
     Connection::lemma_parts_facts(c);
     reveal(parts::wf_parts);
     c.lemma_conn_peer_inv();
+    c.lemma_ev_len();
 }
 
 /// The connection's view (`view_spec`, which only conn sees), for callers outside conn.

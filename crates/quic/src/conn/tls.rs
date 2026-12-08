@@ -484,6 +484,7 @@ impl Connection {
         };
         proof {
             Connection::lemma_streams_conn(o, *self);
+            Connection::lemma_ev_plain(o, *self);
             work = work + c;
         }
         Ghost(work)
@@ -1055,10 +1056,12 @@ impl Connection {
             lemma_local_tp_streams(self.local_tp@);
             lemma_peer_tp_stream_ok(tp@);
         }
+        let ghost c0 = *self;
         self.streams = Some(Streams::new(&self.local_tp, tp));
         self.peer_tp = Some(copy_tp(tp));
         proof {
             Connection::lemma_new_conn(*old(self), *self);
+            Connection::lemma_ev_fresh(c0, *self);
         }
     }
 
@@ -1751,6 +1754,7 @@ impl Connection {
         }
         proof {
             Connection::lemma_streams_conn(o, *self);
+            Connection::lemma_ev_plain(o, *self);
         }
     }
 

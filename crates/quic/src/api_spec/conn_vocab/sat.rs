@@ -276,6 +276,7 @@ pub struct SatOpenParts {
     pub s0: Streams,
     pub s1: Streams,
     pub s2: Streams,
+    pub se: Streams,
     pub s3: Streams,
     pub s4: Streams,
     pub s5: Streams,
@@ -356,7 +357,7 @@ pub open spec fn sat_open_views(w: SatOpen, p: SatOpenParts) -> bool {
         ..w.zy
     }
     &&& w.zr == SpecConn { streams: SpecStreams { streams: Some(p.s2), ..w.zs.streams }, ..w.zs }
-    &&& w.ze == SpecConn { streams: SpecStreams { events: Seq::empty(), ..w.zr.streams }, ..w.zr }
+    &&& w.ze == SpecConn { streams: SpecStreams { streams: Some(p.se), events: Seq::empty(), ..w.zr.streams }, ..w.zr }
     &&& w.zb == SpecConn {
         streams: SpecStreams { streams: Some(p.s3), events: p.evb, ..w.ze.streams },
         rs: Some(sat_v3()),
@@ -383,12 +384,14 @@ pub open spec fn sat_open_streams(w: SatOpen, p: SatOpenParts) -> bool {
     &&& ev_appended(Seq::<StreamEvent>::empty(), p.ev1)
     &&& h3s_events_load(ev_pushed(Seq::<StreamEvent>::empty(), p.ev1)) <= crate::crypto_count::frame_load(sat_frame())
     &&& p.s2.wf() && release_step(p.s1, p.s2, 0)
+    &&& p.se.wf() && poll_steps(p.s2, p.se, event_views(p.ev1))
+    &&& p.ev1.len() <= EV_CAP && p.evb.len() <= EV_CAP
     &&& p.s3.wf() && !p.s3.failed_spec()
-    &&& peer_step(p.s2, p.s3, ev_pushed(Seq::empty(), p.evb))
+    &&& peer_step(p.se, p.s3, ev_pushed(Seq::empty(), p.evb))
     &&& ev_appended(Seq::empty(), p.evb)
-    &&& peer_limits_kept(p.s2, p.s3)
-    &&& p.s3.measure() <= p.s2.measure()
-    &&& p.s2.stream_backlog_spec() ==> p.s3.measure() < p.s2.measure()
+    &&& peer_limits_kept(p.se, p.s3)
+    &&& p.s3.measure() <= p.se.measure()
+    &&& p.se.stream_backlog_spec() ==> p.s3.measure() < p.se.measure()
     &&& Streams::flush_ensures(p.s3, p.s4, 0) && peer_quiet(p.s3, p.s4)
     &&& Streams::reset_ensures(p.s4, p.s5, 0, 0) && peer_app(p.s4, p.s5, None, Some(0))
     &&& Streams::stop_sending_ensures(p.s5, p.s6, 0, 0) && peer_quiet(p.s5, p.s6)
@@ -472,12 +475,13 @@ proof fn lemma_sat_open_limits(w: SatOpen, p: SatOpenParts)
     requires
         sat_open_streams(w, p),
     ensures
-        p.s0.wf() && p.s1.wf() && p.s2.wf() && p.s3.wf() && p.s4.wf() && p.s5.wf() && p.s6.wf(),
+        p.s0.wf() && p.s1.wf() && p.s2.wf() && p.se.wf() && p.s3.wf() && p.s4.wf() && p.s5.wf() && p.s6.wf(),
         forall|b: bool| #[trigger] p.s6.peer_limit(b) == p.s0.peer_limit(b),
         forall|b: bool| #[trigger] p.s5.peer_limit(b) == p.s0.peer_limit(b),
         forall|b: bool| #[trigger] p.s4.peer_limit(b) == p.s0.peer_limit(b),
         forall|b: bool| #[trigger] p.s3.peer_limit(b) == p.s0.peer_limit(b),
         forall|b: bool| #[trigger] p.s2.peer_limit(b) == p.s0.peer_limit(b),
+        forall|b: bool| #[trigger] p.se.peer_limit(b) == p.s0.peer_limit(b),
         forall|b: bool| #[trigger] p.s1.peer_limit(b) == p.s0.peer_limit(b),
         peer_step(p.s3, p.s4, Seq::<SpecStreamEvent>::empty()),
         peer_step_by(p.s4, p.s5, Seq::<SpecStreamEvent>::empty(), None, Some(0)),
@@ -501,6 +505,7 @@ proof fn lemma_sat_open_inv1(z: SpecConn, tp: TransportParams)
         z.streams.streams matches Some(s) ==> s.wf() && s.peer_limit(true) == tp.initial_max_streams_bidi
             && s.peer_limit(false) == tp.initial_max_streams_uni,
         z.live.complete && z.lc.lc.phase_spec() is Open ==> z.streams.streams is Some,
+        z.streams.events.len() <= EV_CAP,
     ensures
         conn_inv(z),
 {

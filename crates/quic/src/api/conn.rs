@@ -95,6 +95,8 @@ pub open spec fn conn_inv(v: SpecConn) -> bool {
     // QS-4b (QS4-R3): the view's streams are well formed, so the G1 bound (`lemma_v_peer_open_le_limit`) and the
     // request-stream lemma (`lemma_request_stream_in_room`) apply to any view `ConnApi::wf` gives.
     &&& conn_peer_inv(v)
+    // H34F-R15 (rule 7): the event queue's proved bound (`EV_CAP`, reserved once at `accept`).
+    &&& v.streams.events.len() <= crate::streams::EV_CAP
 }
 
 /// D13's backlog at the connection: a stream with bytes or its FIN left to deliver while open, a non-empty teardown
@@ -1111,6 +1113,9 @@ pub fn sat_ConnApi_open() -> (r: Ghost<SatOpen>)
     }
     s.release(0);
     let ghost s2 = s;
+    // H34F-R15: the events polled, their credit returned.
+    s.on_polled_all(&ev);
+    let ghost se = s;
     let mut evb: Vec<StreamEvent> = Vec::new();
     let ghost evb0 = evb@;
     if s.stream_backlog() {
@@ -1131,7 +1136,25 @@ pub fn sat_ConnApi_open() -> (r: Ghost<SatOpen>)
     let ghost s5 = s;
     s.stop_sending(0, 0);
     let ghost s6 = s;
-    let ghost p = SatOpenParts { s0, s1, s2, s3, s4, s5, s6, ev1: ev@, evb: evb@ };
+    proof {
+        // H34F-R15: the queues match the streams' pending events, so they are within `EV_CAP`.
+        let q1 = crate::recv_stream::event_views(ev@);
+        let qb = crate::recv_stream::event_views(evb@);
+        let e = Seq::<crate::recv_stream::SpecStreamEvent>::empty();
+        crate::streams::lemma_ev_match_fresh(s0);
+        assert(crate::recv_stream::event_views(ev0) =~= e);
+        assert(e + ev_pushed(ev0, ev@) =~= q1);
+        crate::streams::lemma_ev_match_peer(s0, s1, e, ev_pushed(ev0, ev@));
+        crate::streams::lemma_ev_bound(s1, q1);
+        crate::streams::lemma_ev_match_release(s1, s2, q1, 0);
+        crate::streams::lemma_poll_steps_all(s2, se, q1);
+        assert(crate::recv_stream::event_views(evb0) =~= e);
+        assert(e + ev_pushed(evb0, evb@) =~= qb);
+        crate::streams::lemma_ev_match_peer(se, s3, e, ev_pushed(evb0, evb@));
+        crate::streams::lemma_ev_bound(s3, qb);
+        crate::streams::lemma_ev_cap();
+    }
+    let ghost p = SatOpenParts { s0, s1, s2, se, s3, s4, s5, s6, ev1: ev@, evb: evb@ };
     let ghost zp = SpecConn {
         now: 0,
         hs: SpecHs { hs_path: 0, ids, local_tp: tp, peer_tp: None, hs_done: HsDone::No },
@@ -1177,7 +1200,7 @@ pub fn sat_ConnApi_open() -> (r: Ghost<SatOpen>)
         ..zy
     };
     let ghost zr = SpecConn { streams: SpecStreams { streams: Some(s2), ..zs.streams }, ..zs };
-    let ghost ze = SpecConn { streams: SpecStreams { events: Seq::empty(), ..zr.streams }, ..zr };
+    let ghost ze = SpecConn { streams: SpecStreams { streams: Some(se), events: Seq::empty(), ..zr.streams }, ..zr };
     let ghost zb = SpecConn {
         streams: SpecStreams { streams: Some(s3), events: evb@, ..ze.streams },
         rs: Some(sat_v3()),

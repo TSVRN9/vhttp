@@ -342,6 +342,8 @@ impl Connection {
         };
         proof {
             work = work + c0;
+            // H34F-R15: the queue still matches the streams (`Streams::on_frame` is a `peer_step`, Err or not).
+            Connection::lemma_ev_plain(*old(self), *self);
         }
         if let Err(c) = r {
             proof {
@@ -729,6 +731,10 @@ impl Connection {
             Some(s) => s.on_frame_b(f, &mut self.events, Tracked(bud)),
             None => Ok(()),
         };
+        proof {
+            // H34F-R15: the queue still matches the streams (`Streams::on_frame_b` is a `peer_step`, Err or not).
+            Connection::lemma_ev_plain(*old(self), *self);
+        }
         if let Err(c) = r {
             proof {
                 lemma_frame_err(s0, f@, r);

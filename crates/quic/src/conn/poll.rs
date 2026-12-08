@@ -17,10 +17,16 @@ impl Connection {
             Connection::rs_kept(*old(self), *final(self)),
             conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
             Self::poll_stream_events_ensures(*old(self), *final(self), *old(out), *final(out)),
+            // H34F-R15: the streams take a `poll_steps` over the events handed over.
+            conn_poll_step(old(self).view_spec(), final(self).view_spec()),
     {
         let ghost o_rk = *self;
         let r_rk = {
-            self.poll_stream_events_body(out)
+            let ghost o = *self;
+            self.poll_stream_events_body(out);
+            proof {
+                Connection::lemma_conn_polled(o, *self);
+            }
         };
         proof { lemma_rs_kept_view(o_rk, *self); }
         r_rk
@@ -40,14 +46,20 @@ impl Connection {
             final(out)@ == old(out)@ + old(self).events_spec(),
             final(self).events_spec().len() == 0,
             final(self).keeps_later(*old(self)),
+            Connection::streams_polled(*old(self), *final(self)),
     {
         let ghost o_rk = *self;
         let r_rk = {
             let ghost o = *self;
-            let mut taken: Vec<StreamEvent> = Vec::new();
-            core::mem::swap(&mut self.events, &mut taken);
-            out.append(&mut taken);
+            proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
+            // H34F-R15: each event taken returns its bytes' credit and lets its stream deliver again.
+            if let Some(s) = &mut self.streams {
+                s.on_polled_all(&self.events);
+            }
+            // `append` empties the queue in place: its reservation (`EV_CAP`) stays.
+            out.append(&mut self.events);
             proof {
+                Connection::lemma_poll_wf(o, *self);
                 self.lemma_keeps_streams(o);
             }
         };

@@ -14,6 +14,7 @@ impl Connection {
     pub(super) open(super) spec fn wf_rest(&self) -> bool {
         &&& self.wf_parts()
         &&& self.wf_streams()
+        &&& self.wf_ev()
         &&& self.wf_amp()
         &&& self.wf_pn()
         &&& self.wf_log_paths()
@@ -1477,6 +1478,7 @@ impl Connection {
         }
         proof {
             Connection::lemma_report_conn(*old(self), *self, k, f@, np);
+            Connection::lemma_ev_quiet(*old(self), *self);
         }
         self.pend = Ghost(np);
         proof {
@@ -1858,6 +1860,7 @@ impl Connection {
         }
         proof {
             Connection::lemma_report_conn(*old(self), *self, k, f@, np);
+            Connection::lemma_ev_quiet(*old(self), *self);
         }
         self.pend = Ghost(np);
         proof {
@@ -2085,6 +2088,7 @@ impl Connection {
         }
         proof {
             Connection::lemma_report_conn(*old(self), *self, k, f@, np);
+            Connection::lemma_ev_quiet(*old(self), *self);
         }
         self.pend = Ghost(np);
         proof {
@@ -2447,6 +2451,7 @@ impl Connection {
         }
         proof {
             Connection::lemma_report_conn(*old(self), *self, k, f@, np);
+            Connection::lemma_ev_quiet(*old(self), *self);
         }
         self.pend = Ghost(np);
         proof {
@@ -2742,6 +2747,7 @@ impl Connection {
         }
         proof {
             Connection::lemma_report_conn(*old(self), *self, k, frame_of_desc(*d), np);
+            Connection::lemma_ev_quiet(*old(self), *self);
         }
         self.pend = Ghost(np);
         proof {
@@ -3064,6 +3070,7 @@ impl Connection {
         }
         proof {
             Connection::lemma_report_conn(*old(self), *self, k, frame_of_desc(*d), np);
+            Connection::lemma_ev_quiet(*old(self), *self);
         }
         self.pend = Ghost(np);
         proof {

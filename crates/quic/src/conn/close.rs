@@ -22,8 +22,11 @@ impl Connection {
             final(self).dead_measure() <= old(self).dead_measure() + old(self).streams_measure() + max_entries() + 1,
             final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
+            // H34F-R15: the queue's bound carries once the streams are gone.
+            old(self).wf_ev() ==> final(self).wf_ev(),
     {
         let ghost o = *self;
+        proof { reveal(parts::wf_ev); }
         if let Some(s) = self.streams.take() {
             proof {
                 assert(o.streams == Some(s));

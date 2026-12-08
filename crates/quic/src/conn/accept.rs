@@ -110,7 +110,8 @@ impl Connection {
             ctx_h: SendStream::with_cap(VARINT_MAX, CRYPTO_SEND_CAP),
             streams: None,
             dead: None,
-            events: Vec::new(),
+            // H34F-R15 (rule 7): reserved once at its proved bound; `poll_stream_events` empties it in place.
+            events: Vec::with_capacity(EV_CAP),
             local_cids: LocalCids::new(l0, token0),
             peer_cids,
             cid_updates,
@@ -155,6 +156,7 @@ impl Connection {
             assert(c.sent_h.inflight_spec() =~= Seq::<SentPacket>::empty());
             assert(c.sent_1.inflight_spec() =~= Seq::<SentPacket>::empty());
             assert(c.wf_pieces());
+            Connection::lemma_ev_empty(c);
         }
         Some(c)
     }

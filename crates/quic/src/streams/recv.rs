@@ -351,7 +351,8 @@ impl Streams {
             final(self).failed == old(self).failed,
             final(self).rx_bidi == old(self).rx_bidi,
             final(self).rx_uni == old(self).rx_uni,
-            forall|j: u64| #[trigger] final(self).rx_trace(j) == old(self).rx_trace(j),
+            // EVCAP-R2b: a fresh reset of a peer bidirectional stream queues its `StopSending` on the receiving part.
+            forall|j: u64| #[trigger] final(self).rx_trace(j) == old(self).rx_trace(j) + stop_ins(*old(self), *final(self), f@, j),
             final(self).tx_held() <= old(self).tx_held(),
             final(self).rx_conn == old(self).rx_conn,
             event_views(final(ev)@) == event_views(old(ev)@) + frame_events(
@@ -401,6 +402,7 @@ impl Streams {
             lemma_send_pre(s0, i as int);
             assert(entry_ok(e0, s0.rx_bidi, s0.rx_uni));
         }
+        let ghost mut stop_now = false;
         if let Some(mut p) = e.send.take() {
             proof {
                 p.lemma_wf();
@@ -419,6 +421,18 @@ impl Streams {
                     if fresh {
                         ev.push(StreamEvent::StopSending { id: *stream_id, code: *error_code });
                         self.resets = Ghost(self.resets@.insert(*stream_id, *error_code));
+                        // EVCAP-R2b: the event waits for the application on the receiving part, so `gc` keeps the
+                        // entry until it is taken.
+                        if let Some(mut r) = e.recv.take() {
+                            r.peer_stop();
+                            e.recv = Some(r);
+                        }
+                        proof {
+                            assert(!s0.resets@.contains_key(id)) by {
+                                assert(e0.send->0.reset_spec() is None);
+                            }
+                            stop_now = true;
+                        }
                     }
                 },
                 Frame::MaxStreamData { max, .. } => p.on_max_stream_data(*max),
@@ -436,6 +450,11 @@ impl Streams {
         }
         let ghost ne = e;
         let xid = e.id;
+        let ghost nrtr = match ne.recv {
+            Some(r) => s0.rtr@.insert(id, r.trace()),
+            None => s0.rtr@,
+        };
+        self.rtr = Ghost(nrtr);
         proof {
             if let Some(p0) = e0.send {
                 p0.lemma_td();
@@ -452,15 +471,12 @@ impl Streams {
         }
         proof {
             assert(self.entries@ == a.update(i as int, ne));
-            assert(ne.recv == e0.recv);
-            if let Some(r) = ne.recv {
-                assert(s0.rtr@.insert(id, r.trace()) =~= s0.rtr@);
-            }
             // QS-4b: STOP_SENDING and MAX_STREAM_DATA leave the FIN written as it was.
             assert(fin_of(ne) == fin_of(e0));
             assert(ne.released == a[i as int].released);
             assert(self.released == s0.released);
             lemma_swap(s0, *self, i as int, ne);
+            lemma_send_stop_trace(s0, *self, f@, id, e0, ne, stop_now);
             assert(val(ne, 9) <= val(e0, 9));
             let sp = s0.rx_spec(id);
             assert(sp.events.skip(sp.events.len() as int) =~= Seq::<SpecStreamEvent>::empty());
@@ -661,6 +677,15 @@ impl Streams {
             lemma_part_at(s0, i as int);
             assert forall|j: u64| #[trigger] s1.is_removed(j) == s0.is_removed(j) by {}
             assert forall|b: bool| #[trigger] s1.peer_closed(b) == s0.peer_closed(b) by {}
+            assert forall|j: u64| #[trigger] s1.rx_trace(j) == rx_trace_after(s0, f@, r, j) + stop_ins(s0, s1, f@, j) by {
+                if f@ is Stream || f@ is ResetStream {
+                    assert(stop_ins(s0, s1, f@, j) =~= Seq::<SpecRecvIn>::empty());
+                    assert(rx_trace_after(s0, f@, r, j) + Seq::<SpecRecvIn>::empty() =~= rx_trace_after(s0, f@, r, j));
+                } else if !(f@ is StopSending || f@ is MaxStreamData) {
+                    assert(stop_ins(s0, s1, f@, j) =~= Seq::<SpecRecvIn>::empty());
+                    assert(s0.rx_trace(j) + Seq::<SpecRecvIn>::empty() =~= s0.rx_trace(j));
+                }
+            }
             assert(post_rest(s0, s1, f@, event_views(ev0), event_views(ev@), r));
         }
         if r.is_ok() {
@@ -1063,7 +1088,8 @@ impl Streams {
             final(self).failed == old(self).failed,
             final(self).rx_bidi == old(self).rx_bidi,
             final(self).rx_uni == old(self).rx_uni,
-            forall|j: u64| #[trigger] final(self).rx_trace(j) == old(self).rx_trace(j),
+            // EVCAP-R2b: a fresh reset of a peer bidirectional stream queues its `StopSending` on the receiving part.
+            forall|j: u64| #[trigger] final(self).rx_trace(j) == old(self).rx_trace(j) + stop_ins(*old(self), *final(self), f@, j),
             final(self).tx_held() <= old(self).tx_held(),
             final(self).rx_conn == old(self).rx_conn,
             event_views(final(ev)@) == event_views(old(ev)@) + frame_events(
@@ -1112,6 +1138,7 @@ impl Streams {
             lemma_send_pre(s0, i as int);
             assert(entry_ok(e0, s0.rx_bidi, s0.rx_uni));
         }
+        let ghost mut stop_now = false;
         if let Some(mut p) = e.send.take() {
             proof {
                 p.lemma_wf();
@@ -1127,6 +1154,18 @@ impl Streams {
                     if fresh {
                         ev.push(StreamEvent::StopSending { id: *stream_id, code: *error_code });
                         self.resets = Ghost(self.resets@.insert(*stream_id, *error_code));
+                        // EVCAP-R2b: the event waits for the application on the receiving part, so `gc` keeps the
+                        // entry until it is taken.
+                        if let Some(mut r) = e.recv.take() {
+                            r.peer_stop();
+                            e.recv = Some(r);
+                        }
+                        proof {
+                            assert(!s0.resets@.contains_key(id)) by {
+                                assert(e0.send->0.reset_spec() is None);
+                            }
+                            stop_now = true;
+                        }
                     }
                 },
                 Frame::MaxStreamData { max, .. } => p.on_max_stream_data(*max),
@@ -1144,6 +1183,11 @@ impl Streams {
         }
         let ghost ne = e;
         let xid = e.id;
+        let ghost nrtr = match ne.recv {
+            Some(r) => s0.rtr@.insert(id, r.trace()),
+            None => s0.rtr@,
+        };
+        self.rtr = Ghost(nrtr);
         proof {
             if let Some(p0) = e0.send {
                 p0.lemma_td();
@@ -1160,15 +1204,12 @@ impl Streams {
         }
         proof {
             assert(self.entries@ == a.update(i as int, ne));
-            assert(ne.recv == e0.recv);
-            if let Some(r) = ne.recv {
-                assert(s0.rtr@.insert(id, r.trace()) =~= s0.rtr@);
-            }
             // QS-4b: STOP_SENDING and MAX_STREAM_DATA leave the FIN written as it was.
             assert(fin_of(ne) == fin_of(e0));
             assert(ne.released == a[i as int].released);
             assert(self.released == s0.released);
             lemma_swap(s0, *self, i as int, ne);
+            lemma_send_stop_trace(s0, *self, f@, id, e0, ne, stop_now);
             assert(val(ne, 9) <= val(e0, 9));
             let sp = s0.rx_spec(id);
             assert(sp.events.skip(sp.events.len() as int) =~= Seq::<SpecStreamEvent>::empty());
@@ -1349,6 +1390,15 @@ impl Streams {
             lemma_part_at(s0, i as int);
             assert forall|j: u64| #[trigger] s1.is_removed(j) == s0.is_removed(j) by {}
             assert forall|b: bool| #[trigger] s1.peer_closed(b) == s0.peer_closed(b) by {}
+            assert forall|j: u64| #[trigger] s1.rx_trace(j) == rx_trace_after(s0, f@, r, j) + stop_ins(s0, s1, f@, j) by {
+                if f@ is Stream || f@ is ResetStream {
+                    assert(stop_ins(s0, s1, f@, j) =~= Seq::<SpecRecvIn>::empty());
+                    assert(rx_trace_after(s0, f@, r, j) + Seq::<SpecRecvIn>::empty() =~= rx_trace_after(s0, f@, r, j));
+                } else if !(f@ is StopSending || f@ is MaxStreamData) {
+                    assert(stop_ins(s0, s1, f@, j) =~= Seq::<SpecRecvIn>::empty());
+                    assert(s0.rx_trace(j) + Seq::<SpecRecvIn>::empty() =~= s0.rx_trace(j));
+                }
+            }
             assert(post_rest(s0, s1, f@, event_views(ev0), event_views(ev@), r));
         }
         if r.is_ok() {

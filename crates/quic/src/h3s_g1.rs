@@ -12,11 +12,11 @@ use crate::api_spec::conn_view::SpecConn;
 use crate::streams::Streams;
 use crate::recv_stream::SpecStreamEvent;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::conn::{conn_release_step, conn_no_revival, conn_peer_inv, conn_peer_step, conn_peer_step_by, streams_fresh};
+use crate::conn::{conn_poll_step, conn_release_step, conn_no_revival, conn_peer_inv, conn_peer_step, conn_peer_step_by, streams_fresh};
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::conn_ended::{conn_ended, lemma_ended_by_close, lemma_ended_no_revival};
 #[cfg(verus_keep_ghost)]
-use crate::streams::{release_step, ev_appended, ev_pushed, peer_limits_kept, peer_rx, peer_step, peer_step_by, rx_event_id, rx_of, push_ok};
+use crate::streams::{poll_steps, rx_same_but_take, release_step, ev_appended, ev_pushed, peer_limits_kept, peer_rx, peer_step, peer_step_by, rx_event_id, rx_of, push_ok};
 #[cfg(verus_keep_ghost)]
 use crate::recv_stream::{event_views, recv_events_ok, ends_stream};
 #[cfg(verus_keep_ghost)]
@@ -728,19 +728,43 @@ pub proof fn lemma_es_release(c0: SpecConn, c1: SpecConn, h: SpecH3, es: Option<
     }
 }
 
-/// `poll_stream_events` hands the held events over: the streams are as they were and none is held, so the invariant
-/// holds, and the events taken are a batch.
+/// `poll_stream_events` hands the held events over (ruling H34F-R15): the streams take a `poll_steps` (what was taken
+/// and the `StopSending` pendencies move, nothing else of a receiving part; releases and limits kept), none is held,
+/// so the invariant holds of the streams after, and the events taken are a batch of the streams before and after.
 pub proof fn lemma_es_poll(c0: SpecConn, c1: SpecConn, h: SpecH3, es: Option<Streams>)
     requires
         h3s_es_inv(c0, h, es),
-        c1.streams.streams == c0.streams.streams,
+        conn_poll_step(c0, c1),
+        c1.streams.streams matches Some(s1) ==> s1.wf(),
         c1.streams.events.len() == 0,
         conn_ended(c0) ==> conn_ended(c1),
     ensures
-        h3s_es_inv(c1, h, es),
+        h3s_es_inv(c1, h, h3s_es_next(c0, c1, es)),
         h3s_batch_ok(es, event_views(c0.streams.events)),
+        h3s_batch_ok(h3s_es_next(c0, c1, es), event_views(c0.streams.events)),
 {
-    if let Some(s) = es {
+    let es1 = h3s_es_next(c0, c1, es);
+    let v0 = event_views(c0.streams.events);
+    if let (Some(s0), Some(s1)) = (c0.streams.streams, c1.streams.streams) {
+        assert(poll_steps(s0, s1, v0));
+        assert forall|x: u64| #[trigger] s1.is_released(x) implies s1.rx_ended(x) by {
+            assert(s0.is_released(x));
+            assert(rx_same_but_take(s0.rx_spec(x), s1.rx_spec(x)));
+        }
+        assert forall|k: int| 0 <= k < v0.len() implies #[trigger] h3s_held_one(s1, v0[k]) by {
+            assert(h3s_held_one(s0, v0[k]));
+        }
+        assert forall|x: u64| #[trigger] h3s_suf_one(s1, v0, x) by {
+            assert(h3s_suf_one(s0, v0, x));
+        }
+        if !h.v_closed() {
+            assert forall|x: u64| #[trigger] h3s_tracks(h, x) implies !s1.is_released(x) && x / 4 < s1.peer_limit(
+                x % 4 == 0) by {
+                assert(!s0.is_released(x) && x / 4 < s0.peer_limit(x % 4 == 0));
+            }
+        }
+    }
+    if let Some(s) = es1 {
         let v1 = event_views(c1.streams.events);
         assert(v1.len() == 0);
         assert forall|x: u64| #[trigger] h3s_suf_one(s, v1, x) by {

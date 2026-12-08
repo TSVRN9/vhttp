@@ -495,9 +495,13 @@ fn updates(c: &mut Connection) -> Vec<CidUpdate> {
 fn stream_events() {
     let mut c = established_rx();
     c.on_datagram(0, 100, vec![one(0, vec![stream(0, b"GET", true)])], None, 30, &rnd(3));
+    let cap = c.events_capacity();
+    assert!(cap >= quic::streams::EV_CAP);
     let mut ev = Vec::new();
     c.poll_stream_events(&mut ev);
     assert_eq!(ev, vec![StreamEvent::Data { id: 0, data: b"GET".to_vec(), fin: true }]);
+    // H34F-R15: the poll empties the queue in place; its reservation stays.
+    assert_eq!(c.events_capacity(), cap);
     assert_eq!(c.stream_write(0, b"ok", true), Ok(2));
 }
 

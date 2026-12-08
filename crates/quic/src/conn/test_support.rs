@@ -15,6 +15,13 @@ impl Connection {
         c.0.saturating_add(c.1).saturating_add(tx)
     }
 
+    /// Test support: the stream event queue's allocated capacity (H34F-R15: reserved once at `EV_CAP`, kept across
+    /// polls). Verus models `Vec` length, not capacity (TRUSTED.md).
+    #[doc(hidden)]
+    pub fn events_capacity(&self) -> usize {
+        self.events.capacity()
+    }
+
     /// Test support: stream `id`'s acked, lost and in-flight send-range counts (3d Task 1, 9b2 Task 8a).
     #[doc(hidden)]
     pub fn send_range_counts(&self, id: u64) -> Option<(usize, usize, usize)> {

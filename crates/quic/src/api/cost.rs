@@ -159,34 +159,39 @@ pub proof fn lemma_rec_cost_values()
 {
 }
 
+/// The bytes one `StreamEvent` takes in the event queue's buffer (rustc checks it at compile time, below).
+pub const STREAM_EVENT_BYTES: usize = 40;
+
 /// The connection's fixed buffers and capped stores within its cap (T7, bottom-up; the QC fills prove each part):
 /// - the three CRYPTO send queues at `CRYPTO_SEND_CAP`, mirrored (`2 · cap` each);
 /// - the stream send buffers, whose reservations `Streams::wf` bounds by `MAX_SEND_BUFFER`;
 /// - the receive rings: at most `MAX_LOCAL_STREAMS` peer streams of each type, each ring's slot vector of `NP_MAX`
-///   slots, and its pages: at most the smaller of every ring's `NP_MAX` pages of `PAGE` bytes (each window is at most
-///   `MAX_RECV_WINDOW`) and the connection window `LOCAL_MAX_DATA` (`local_tp_ok`) plus two pages per stream
-///   (`Streams::lemma_wf`: `rx_buffered_phys <= limit + 2 * PAGE * live_streams`);
+///   slots, and its pages together with the bytes queued in `Data` events, which hold their credit until polled
+///   (ruling H34F-R15): at most the connection window `LOCAL_MAX_DATA` (`local_tp_ok`) plus two pages per stream
+///   (`Streams::lemma_wf`: `rx_buffered_phys + rx_unpolled <= limit + 2 * PAGE * live_streams`);
+/// - the stream event queue: reserved once at `EV_CAP` events of `STREAM_EVENT_BYTES` (`wf_ev`, `lemma_ev_bound`),
+///   and an allocation header for each queued `Data` payload, at most one per entry (`recv_queued`: a stream's
+///   queued events are a `Data` and at most its `Reset`);
 /// - the CRYPTO receive streams (`MAX_CRYPTO_BUFFER` plus a datagram's worth each), recovery's records
 ///   (`rec_mem_cap`), and 1 MiB for the CID, path, ACK and stream tables.
 pub proof fn lemma_conn_mem_parts()
     ensures
         3 * 2 * (crate::send_stream::CRYPTO_SEND_CAP as nat) + (crate::streams::MAX_SEND_BUFFER as nat) + 2 * (
-        crate::streams::MAX_LOCAL_STREAMS as nat) * ((crate::ring::NP_MAX as nat) * 8) + vstd::math::min(
-            (2 * (crate::streams::MAX_LOCAL_STREAMS as nat) * ((crate::ring::NP_MAX as nat) * (
-            crate::ring::PAGE as nat))) as int,
-            ((crate::ring::LOCAL_MAX_DATA as nat) + 2 * (crate::ring::PAGE as nat) * 2 * (
-            crate::streams::MAX_LOCAL_STREAMS as nat)) as int,
-        ) + 3 * 0x1_0000 + rec_mem_cap() + 0x10_0000 <= conn_mem_cap(),
+        crate::streams::MAX_LOCAL_STREAMS as nat) * ((crate::ring::NP_MAX as nat) * 8) + ((crate::ring::LOCAL_MAX_DATA
+            as nat) + 2 * (crate::ring::PAGE as nat) * 2 * (crate::streams::MAX_LOCAL_STREAMS as nat)) + (
+        crate::streams::EV_CAP as nat) * (STREAM_EVENT_BYTES as nat) + crate::streams::max_entries() * 32 + 3
+            * 0x1_0000 + rec_mem_cap() + 0x10_0000 <= conn_mem_cap(),
 {
     assert(crate::send_stream::CRYPTO_SEND_CAP == 0x2_0000);
     assert(crate::streams::MAX_SEND_BUFFER == 0x10_0000) by (compute);
     assert(crate::streams::MAX_LOCAL_STREAMS == 100);
     assert(crate::ring::NP_MAX == 258 && crate::ring::PAGE == 256);
     assert(crate::ring::LOCAL_MAX_DATA == 0x10_0000);
+    assert(crate::streams::EV_CAP == 612);
+    assert(STREAM_EVENT_BYTES == 40);
+    assert(crate::streams::max_entries() == 203) by (compute);
     assert(3 * 2 * 0x2_0000nat + 0x10_0000nat + 2 * 100nat * (258nat * 8) + 0x10_0000nat + 2 * 256nat * 2 * 100
-        + 3 * 0x1_0000nat + 0x1D_4000nat + 0x10_0000nat <= 0x70_0000nat) by (compute);
-    assert(vstd::math::min((2 * 100nat * (258nat * 256)) as int, (0x10_0000nat + 2 * 256nat * 2 * 100) as int)
-        <= 0x10_0000nat + 2 * 256nat * 2 * 100);
+        + 612nat * 40 + 203nat * 32 + 3 * 0x1_0000nat + 0x1D_4000nat + 0x10_0000nat <= 0x70_0000nat) by (compute);
 }
 
 /// The shell can rely on the per-connection memory bound covering recovery's (T7's bottom-up sum).
@@ -197,3 +202,7 @@ pub proof fn lemma_rec_mem_within_conn()
 }
 
 } // verus!
+
+// H34F-R15 (T7): the event queue's element size, as `lemma_conn_mem_parts` counts it (a compile-time check).
+const _: () = assert!(core::mem::size_of::<crate::recv_stream::StreamEvent>() <= STREAM_EVENT_BYTES);
+

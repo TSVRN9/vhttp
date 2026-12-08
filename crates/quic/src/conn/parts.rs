@@ -86,6 +86,16 @@ pub(crate) open spec fn wf_streams(
     &&& dead matches Some(d) ==> d.wf() && !(lc.phase_spec() is Open)
 }
 
+/// H34F-R15 (rule 7): the event queue is exactly the streams' pending events (`ev_match`), so it holds at most
+/// `EV_CAP` of them (`lemma_ev_bound`); the bound carries once the streams close. No event before the peer's transport
+/// parameters (no streams yet).
+#[verifier::opaque]
+pub(crate) open spec fn wf_ev(streams: Option<Streams>, events: Seq<StreamEvent>, no_peer_tp: bool) -> bool {
+    &&& events.len() <= EV_CAP
+    &&& streams matches Some(s) ==> ev_match(s, event_views(events))
+    &&& no_peer_tp ==> events.len() == 0 && streams is None
+}
+
 /// §8.1, per path: the budget's `Sent` entries are exactly the logged datagrams.
 #[verifier::opaque]
 pub(crate) open spec fn wf_amp(paths: Paths, out_log: Seq<SpecOutDatagram>) -> bool {
