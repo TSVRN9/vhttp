@@ -688,6 +688,30 @@ pub proof fn lemma_c_sha256_le(ml: nat)
     ;
 }
 
+/// `sha256_cat`'s total: the work so far (the prefix block and the full blocks, then the tail's copy), the tail's one
+/// or two blocks and `words_be`'s 8 sum to `c_sha256_cat`.
+proof fn lemma_sha256_cat_work(plen: nat, mlen: nat, off: nat, full: nat, r: nat, n: nat, work: nat, wt0: nat, wt1: nat, ww: nat)
+    requires
+        plen == 0 || plen == 64,
+        off == 64 * full,
+        mlen == off + r,
+        r < 64,
+        n == if r < 56 { 64nat } else { 128nat },
+        work == (if plen == 64 { c_compress() } else { 0 }) + full * 129 + r,
+        wt0 == c_compress(),
+        n == 128 ==> wt1 == c_compress(),
+        ww == 8,
+    ensures
+        work + wt0 + (if n == 128 { wt1 } else { 0 }) + ww == c_sha256_cat(plen, mlen),
+{
+    assert(mlen / 64 == full && mlen % 64 == r) by (nonlinear_arith)
+        requires
+            off == 64 * full,
+            mlen == off + r,
+            r < 64,
+    ;
+}
+
 // FIPS 180-4 §5.1.1, §6.2: SHA-256 of prefix || msg, where prefix is empty or one block
 // (HMAC's padded key).
 #[verifier::spinoff_prover]
@@ -813,13 +837,7 @@ pub(crate) fn sha256_cat(prefix: &[u8], msg: &[u8]) -> (res: ([u8; 32], Ghost<na
     assert(h@ == target);
     let (d, Ghost(ww)) = words_be(&h);
     proof {
-        let (mlen, plen) = (msg@.len(), prefix@.len());
-        assert(mlen / 64 == full && mlen % 64 == r) by (nonlinear_arith)
-            requires
-                off == 64 * full,
-                mlen == off + r,
-                r < 64,
-        ;
+        lemma_sha256_cat_work(prefix@.len(), msg@.len(), off as nat, full, r as nat, n as nat, work, wt0, wt1@, ww);
         work = work + wt0 + (if n == 128 { wt1@ } else { 0 }) + ww;
     }
     (d, Ghost(work))
