@@ -101,6 +101,7 @@ impl Connection {
             // Three retires.
             r@ <= 3 * (crate::avl::c_join2() * 127 + 1),
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
     {
         hide(crate::reassembly::rfc_received);
         hide(crate::reassembly::rfc_contiguous);
@@ -1384,6 +1385,8 @@ impl Connection {
             conn_limits_kept(old(self).view_spec(), final(self).view_spec()),
             // CONN-IF (QC6A2-R10): the recovery pump's progress, strict while it has a backlog.
             conn_rec_step(old(self).view_spec(), final(self).view_spec()),
+            final(self).rec_measure_spec() <= old(self).rec_measure_spec(),
+            old(self).rec_backlog_spec() ==> final(self).rec_measure_spec() < old(self).rec_measure_spec(),
             final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
             conn_rec_kept(old(self).view_spec(), final(self).view_spec()),

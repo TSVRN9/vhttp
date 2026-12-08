@@ -1742,6 +1742,7 @@ impl Connection {
             },
             old(self).routing_kept(*final(self), k, f@),
             final(self).rx_measure() <= old(self).rx_measure(),
+            final(self).budgeted() == old(self).budgeted(),
     {
         match f {
             Frame::ResetStream { .. }
@@ -1793,6 +1794,7 @@ impl Connection {
             },
             old(self).routing_kept(*final(self), k, f@),
             final(self).rx_measure() <= old(self).rx_measure(),
+            final(self).budgeted() == old(self).budgeted(),
     {
         proof { reveal(parts::wf_pieces); reveal(parts::wf_streams); reveal(parts::wf_parts); }
         proof {
@@ -1847,6 +1849,7 @@ impl Connection {
             },
             old(self).routing_kept(*final(self), k, f@),
             final(self).rx_measure() <= old(self).rx_measure(),
+            final(self).budgeted() == old(self).budgeted(),
     {
         proof { reveal(parts::wf_pieces); reveal(parts::wf_streams); reveal(parts::wf_parts); }
         proof {
@@ -1934,6 +1937,7 @@ impl Connection {
             },
             old(self).routing_kept(*final(self), k, f@),
             final(self).rx_measure() <= old(self).rx_measure(),
+            final(self).budgeted() == old(self).budgeted(),
     {
         proof { reveal(parts::wf_pieces); reveal(parts::wf_parts); }
         proof {

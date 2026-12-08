@@ -137,6 +137,8 @@ impl Connection {
             o.rec_backlog_spec() ==> c.rec_w() < o.rec_w(),
         ensures
             conn_rec_step(o.view_spec(), c.view_spec()),
+            c.rec_measure_spec() <= o.rec_measure_spec(),
+            o.rec_backlog_spec() ==> c.rec_measure_spec() < o.rec_measure_spec(),
     {
         o.lemma_rec_view();
         c.lemma_rec_view();
@@ -149,17 +151,6 @@ impl Connection {
             Connection::rs_kept(b, c),
         ensures
             Connection::rs_kept(a, c),
-    {
-    }
-
-    /// `rs_kept` is the measure's: the budgeted chain stays and the recovery's measure does not rise (for specs
-    /// outside conn: quictls's `backlog_measure`).
-    pub proof fn lemma_rs_kept_measure(a: Connection, c: Connection)
-        requires
-            Connection::rs_kept(a, c),
-        ensures
-            c.budgeted() == a.budgeted(),
-            c.rec_measure_spec() <= a.rec_measure_spec(),
     {
     }
 
@@ -199,6 +190,17 @@ impl Connection {
     {
         self.lemma_rec_view();
     }
+}
+
+/// `rs_kept` is the measure's: the budgeted chain stays and the recovery's measure does not rise (for specs outside
+/// conn: quictls's `backlog_measure`). A broadcast, so the sequence of calls composes without a lemma call per step.
+pub broadcast proof fn lemma_rs_kept_measure(a: Connection, c: Connection)
+    requires
+        #[trigger] Connection::rs_kept(a, c),
+    ensures
+        c.budgeted() == a.budgeted(),
+        c.rec_measure_spec() <= a.rec_measure_spec(),
+{
 }
 
 } // verus!

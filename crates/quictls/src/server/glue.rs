@@ -4,6 +4,8 @@ use super::*;
 
 verus! {
 
+broadcast use quic::conn::lemma_rs_kept_measure;
+
 impl<'a> QuicServer<'a> {
     // `crypto_read` gives each `on_crypto` at most `max` of the buffered CRYPTO bytes, and
     // `theorem_reader_bound` keeps each TLS reader under `4 + MAX_HS_BODY`.
@@ -36,6 +38,7 @@ impl<'a> QuicServer<'a> {
             // The CRYPTO reads, at most two levels each linear in `max`, and the retires of the call that completes
             // (`feed`). Excluded: TLS's own step (D14, 9b5).
             cost@ <= 2 * (19 * max + 5609) + c_done(final(self).conn_spec(), old(self).conn_spec()),
+            final(self).conn_spec().budgeted() == old(self).conn_spec().budgeted(),
     {
         reveal(wf_init);
         reveal(wf_h3);
@@ -134,6 +137,7 @@ impl<'a> QuicServer<'a> {
             old(self).wf(),
         ensures
             final(self).conn_spec().budgeted() == old(self).conn_spec().budgeted(),
+            final(self).conn_spec().rec_measure_spec() <= old(self).conn_spec().rec_measure_spec(),
             final(self).wf(),
             final(self).conn_spec().out_log() == old(self).conn_spec().out_log(),
             final(self).hs == old(self).hs,
@@ -229,6 +233,7 @@ impl<'a> QuicServer<'a> {
             // The read and its buffer (`feed_read`), and the retires of the call that completes (`feed_tls`).
             // Excluded: TLS's own step (D14, 9b5), and the buffer's free (cat-C15-semantic-cost, 9b4).
             res.1@ <= 18 * max + 5608 + max + 1 + c_done(final(self).conn_spec(), old(self).conn_spec()),
+            final(self).conn_spec().budgeted() == old(self).conn_spec().budgeted(),
     {
         let (b, Ghost(w)) = self.feed_read(l, max);
         let ghost sr = *self;
@@ -279,6 +284,7 @@ impl<'a> QuicServer<'a> {
             // `n <= max` zero-filled bytes (`CapVec::new(n)` is `vec![0; n]`, ruling R8; `1 + n`, as `receive`'s
             // stash). Excluded: the buffer's free (cat-C15-semantic-cost, 9b4).
             res.1@ <= 18 * max + 5608 + max + 1,
+            final(self).conn_spec().budgeted() == old(self).conn_spec().budgeted(),
     {
         reveal(wf_phase);
         reveal(wf_fed);
@@ -368,6 +374,7 @@ impl<'a> QuicServer<'a> {
             ),
             // The retires of the call that completes (`apply`).
             res.1@ <= c_done(final(self).conn_spec(), old(self).conn_spec()),
+            final(self).conn_spec().budgeted() == old(self).conn_spec().budgeted(),
     {
         hide(spec_on_crypto);
         reveal(wf_h3);
@@ -458,6 +465,7 @@ impl<'a> QuicServer<'a> {
                 && apply_allowed_err(*old(self), evs_view(ev@), code)),
             // The retires of the call that completes (`on_complete`).
             res.1@ <= c_done(final(self).conn_spec(), old(self).conn_spec()),
+            final(self).conn_spec().budgeted() == old(self).conn_spec().budgeted(),
     {
         reveal(wf_fed);
         reveal(wf_h3);
@@ -475,6 +483,7 @@ impl<'a> QuicServer<'a> {
         let mut i: usize = 0;
         while i < ev.len()
             invariant
+                self.conn_spec().budgeted() == old(self).conn_spec().budgeted(),
                 self.wf(),
                 ev.wf(),
                 self.conn_spec().out_log() == old(self).conn_spec().out_log(),
@@ -673,6 +682,7 @@ impl<'a> QuicServer<'a> {
             ev.wf(),
         ensures
             final(self).conn_spec().budgeted() == old(self).conn_spec().budgeted(),
+            final(self).conn_spec().rec_measure_spec() <= old(self).conn_spec().rec_measure_spec(),
             final(self).level == old(self).level,
             final(self).fed_i == old(self).fed_i,
             final(self).wf(),
@@ -761,6 +771,7 @@ impl<'a> QuicServer<'a> {
             old(self).hs@.phase is WaitFinished,
         ensures
             final(self).conn_spec().budgeted() == old(self).conn_spec().budgeted(),
+            final(self).conn_spec().rec_measure_spec() <= old(self).conn_spec().rec_measure_spec(),
             final(self).fed_i == old(self).fed_i,
             final(self).wf(),
             final(self).conn_spec().out_log() == old(self).conn_spec().out_log(),
@@ -846,6 +857,7 @@ impl<'a> QuicServer<'a> {
             !(l is OneRtt),
         ensures
             final(self).conn_spec().budgeted() == old(self).conn_spec().budgeted(),
+            final(self).conn_spec().rec_measure_spec() <= old(self).conn_spec().rec_measure_spec(),
             final(self).fed_i == old(self).fed_i,
             final(self).wf(),
             final(self).conn_spec().out_log() == old(self).conn_spec().out_log(),
@@ -890,6 +902,7 @@ impl<'a> QuicServer<'a> {
             final(self).init_end <= old(self).h3.conn_spec().crypto_base_spec(PacketKind::Initial),
             forall|p: nat| #[trigger] final(self).init_rx@.crypto_received(PacketKind::Initial, p) ==> p < final(self).init_end,
             final(self).init_end > 0 ==> final(self).init_rx@.crypto_received(PacketKind::Initial, (final(self).init_end - 1) as nat),
+            final(self).conn_spec().budgeted() == old(self).conn_spec().budgeted(),
     {
         reveal(wf_stash);
         reveal(wf_phase);
@@ -913,6 +926,7 @@ impl<'a> QuicServer<'a> {
             ) <= old(self).fed_i,
         ensures
             final(self).conn_spec().budgeted() == old(self).conn_spec().budgeted(),
+            final(self).conn_spec().rec_measure_spec() <= old(self).conn_spec().rec_measure_spec(),
             final(self).fed_i == old(self).fed_i,
             final(self).wf(),
             final(self).conn_spec().out_log() == old(self).conn_spec().out_log(),
@@ -973,6 +987,7 @@ impl<'a> QuicServer<'a> {
             },
             // Initial's and Handshake's retires, in the call that completes.
             res.1@ <= c_done(final(self).conn_spec(), old(self).conn_spec()),
+            final(self).conn_spec().budgeted() == old(self).conn_spec().budgeted(),
     {
         reveal(wf_phase);
         reveal(wf_fed);
@@ -1019,6 +1034,7 @@ impl<'a> QuicServer<'a> {
             old(bud).n() >= 18 * max + 5608 + max + 1,
         ensures
             final(self).conn_spec().budgeted() == old(self).conn_spec().budgeted(),
+            final(self).conn_spec().rec_measure_spec() <= old(self).conn_spec().rec_measure_spec(),
             final(self).conn_spec().phase_spec() == old(self).conn_spec().phase_spec(),
             final(self).conn_spec().read_same(old(self).conn_spec()),
             // The bytes read are counted at their level (`feed`'s acceptance witness).
@@ -1114,6 +1130,7 @@ impl<'a> QuicServer<'a> {
             old(bud).n() >= c_done_pre_b(old(self).conn_spec()),
         ensures
             final(self).conn_spec().budgeted() == old(self).conn_spec().budgeted(),
+            final(self).conn_spec().rec_measure_spec() <= old(self).conn_spec().rec_measure_spec(),
             final(self).wf(),
             final(self).conn_spec().out_log() == old(self).conn_spec().out_log(),
             res && !(old(self).hs@.phase is Failed) ==> !(final(self).hs@.phase is Failed),
@@ -1213,6 +1230,7 @@ impl<'a> QuicServer<'a> {
             old(bud).n() >= c_done_pre_b(old(self).conn_spec()),
         ensures
             final(self).conn_spec().budgeted() == old(self).conn_spec().budgeted(),
+            final(self).conn_spec().rec_measure_spec() <= old(self).conn_spec().rec_measure_spec(),
             final(self).wf(),
             final(self).conn_spec().out_log() == old(self).conn_spec().out_log(),
             final(self).hs == old(self).hs,
@@ -1243,6 +1261,7 @@ impl<'a> QuicServer<'a> {
         while i < ev.len()
             invariant
                 self.conn_spec().budgeted() == old(self).conn_spec().budgeted(),
+                self.conn_spec().rec_measure_spec() <= old(self).conn_spec().rec_measure_spec(),
                 self.wf(),
                 ev.wf(),
                 self.conn_spec().out_log() == old(self).conn_spec().out_log(),
@@ -1385,6 +1404,7 @@ impl<'a> QuicServer<'a> {
             old(bud).n() >= c_done_pre_b(old(self).conn_spec()),
         ensures
             final(self).conn_spec().budgeted() == old(self).conn_spec().budgeted(),
+            final(self).conn_spec().rec_measure_spec() <= old(self).conn_spec().rec_measure_spec(),
             final(self).fed_i == old(self).fed_i,
             final(self).wf(),
             final(self).conn_spec().out_log() == old(self).conn_spec().out_log(),
@@ -1446,6 +1466,7 @@ impl<'a> QuicServer<'a> {
             old(bud).n() >= 18 * max + 5608 + max + 1 + c_done_pre_b(old(self).conn_spec()),
         ensures
             final(self).conn_spec().budgeted() == old(self).conn_spec().budgeted(),
+            final(self).conn_spec().rec_measure_spec() <= old(self).conn_spec().rec_measure_spec(),
             final(self).wf(),
             final(self).conn_spec().out_log() == old(self).conn_spec().out_log(),
             res.0 && !(old(self).hs@.phase is Failed) ==> !(final(self).hs@.phase is Failed),
@@ -1505,6 +1526,7 @@ impl<'a> QuicServer<'a> {
             old(bud).n() >= 2 * (19 * max + 5609) + c_done_pre_b(old(self).conn_spec()),
         ensures
             final(self).conn_spec().budgeted() == old(self).conn_spec().budgeted(),
+            final(self).conn_spec().rec_measure_spec() <= old(self).conn_spec().rec_measure_spec(),
             final(self).wf(),
             final(self).conn_spec().out_log() == old(self).conn_spec().out_log(),
             fed_kept(final(self).conn_spec(), old(self).conn_spec()),

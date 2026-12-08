@@ -221,6 +221,7 @@ impl Connection {
             r.0 is Err ==> !(final(self).phase_spec() is Open),
             // The level's store: its walk and insert (`CryptoStream::on_crypto_c`, 9b2 Task 10d item 1).
             r.1@ <= c_crypto(data@.len()),
+            final(self).budgeted() == old(self).budgeted(),
     {
         let pto = self.pto();
         let (r, Ghost(cc)) = self.store_crypto(k, offset, data);
@@ -324,6 +325,7 @@ impl Connection {
             r.0 is Err ==> !(final(self).phase_spec() is Open) && final(self).streams is None,
             // The frame's stream work (`Streams::on_frame`, 9b2 Task 10d items 4 and 5).
             r.1@ <= c_srx(f@),
+            final(self).budgeted() == old(self).budgeted(),
     {
         // Before `Streams::on_frame`: after its `Err`, `wf` no longer holds.
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
