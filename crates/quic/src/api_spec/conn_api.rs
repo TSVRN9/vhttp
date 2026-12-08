@@ -21,6 +21,8 @@ verus! {
 /// `next_timeout_spec`, the minimum of the terms, is Task 20's call: today's contract is this relation.)
 pub open spec fn next_timeout_ok(c: SpecConn, r: Option<u64>) -> bool {
     &&& c.v_timers_cover(r)
+    // QC6-CUT4 (class C7): RFC 9002 §6.2.1's PTO timer is set while a record is in flight on the budgeted chain.
+    &&& c.v_rec_armed(r)
     &&& forall|now: u64| #[trigger] c.v_timers_later(now) && c.v_acks_later(now) ==> later(r, now)
 }
 

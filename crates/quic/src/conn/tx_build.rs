@@ -291,7 +291,7 @@ impl Connection {
         proof {
             self.lemma_tx_same(s00, now);
         }
-        // ponytail: one datagram per call (the shell loops), one CRYPTO frame per space per packet.
+        // One datagram per call (the shell loops), one CRYPTO frame per space per packet.
         let q = self.paths.active();
         proof {
             self.paths.lemma_wf();
@@ -734,6 +734,7 @@ impl Connection {
                     == s0.paths.path(r).challenge && timed(s0.paths.path(r)) || now <= self.paths.path(r).challenge.unwrap().1) by {
                 assert(c2.paths.has(r) && timed(c2.paths.path(r)));
             }
+            assert forall|k: PacketKind| #[trigger] self.rs_term(k) == c2.rs_term(k) by {}
         }
     }
 
@@ -929,11 +930,12 @@ impl Connection {
     //# PATH_CHALLENGE frame was received.
     //= https://www.rfc-editor.org/rfc/rfc9000#section-9.4
     //= type=exception
-    //= reason=One shared placeholder Recovery: old-path records acked after on_path_validated still raise cwnd. Path packets are unrecorded (E2), which covers only these. TRUSTED.md; Phase 6 closes it.
+    //= reason=One shared placeholder Recovery: old-path records acked after on_path_validated still raise cwnd. Path packets are unrecorded (E2), which covers only these. carryover tr-37 closes it.
     //# Packets sent on the old path MUST NOT contribute to
     //# congestion control or RTT estimation for the new path.
-    // ponytail: one shared Recovery, so old-path records acked after on_path_validated still raise cwnd; Phase 6 keeps per-path state.
-    // ponytail: one datagram per owed response, outside congestion control (E2): on a validated path 62 bytes in draws 4800 out (77:1), attacker-paced; every owed response in one 1200-byte packet gives 19:1. Phase 6 decides, with E2.
+    // One shared Recovery, so old-path records acked after on_path_validated still raise cwnd (carryover tr-37).
+    // One datagram per owed response, outside congestion control (E2): on a validated path 62 bytes in draws 4800 out
+    // (77:1), attacker-paced; every owed response in one 1200-byte packet gives 19:1 (carryover bind-path-amp).
     /// PATH_RESPONSE and PATH_CHALLENGE datagrams, ahead of data: one 1-RTT packet, not recorded (E2).
     /// A None with the connection still Open has left what `tx_kept` reads alone.
     #[verifier::spinoff_prover]
@@ -1546,7 +1548,7 @@ impl Connection {
         proof {
             self.lemma_tx_same(s00, now);
         }
-        // ponytail: one datagram per call (the shell loops), one CRYPTO frame per space per packet.
+        // One datagram per call (the shell loops), one CRYPTO frame per space per packet.
         let q = self.paths.active();
         proof {
             self.paths.lemma_wf();

@@ -493,6 +493,44 @@ impl Recovery {
         self.slots[i].rtt.loss_delay()
     }
 
+    /// What space `k`'s loss detection timer reads (RFC 9002 A.8), on no budget, for the connection's budget-free
+    /// `next_timeout` (CONN-IF; ruling QC6A2-R2's pattern): its loss time, its last in-flight send, whether its probe is
+    /// owed, and its PTO period on `active`. O(`MAX_PATHS` + `MAX_PTO_SHIFT`).
+    pub fn timer_core(&self, k: PacketKind, active: PathId, mad: u64) -> (r: (Option<u64>, u64, bool, u64))
+        requires
+            self.wf_r(),
+            self.v().rtt.contains_key(active),
+        ensures
+            r.0 == self.v().loss_time[sp(k)],
+            r.1 == self.v().last_sent[sp(k)],
+            r.2 == (self.v().probes_owed[sp(k)] > 0),
+            r.3 == pto_period_spec(self.v(), active, k, mad),
+    {
+        proof {
+            lemma_smap_dom(self.slots@, self.n as nat, f_cc(), active);
+            lemma_smap_dom(self.slots@, self.n as nat, f_rtt(), active);
+        }
+        let i = find_slot_core(&self.slots, self.n, active);
+        proof {
+            self.lemma_slot(i as int);
+        }
+        let base = self.slots[i].rtt.base(mad, k);
+        let mut d = base;
+        let mut j: u32 = 0;
+        while j < self.pto_count
+            invariant
+                self.wf_r(),
+                j <= self.pto_count <= MAX_PTO_SHIFT,
+                d == sat_shl(base, j as nat),
+            decreases self.pto_count - j,
+        {
+            d = d.saturating_add(d);
+            j = j + 1;
+        }
+        let x = Self::idx(k);
+        (self.loss_time[x], self.last_sent[x], self.probes_owed[x] > 0, d)
+    }
+
     pub fn pto_period(&self, k: PacketKind, active: PathId, mad: u64, Tracked(b): Tracked<&mut Budget>) -> (r: u64)
         requires
             self.wf_r(),

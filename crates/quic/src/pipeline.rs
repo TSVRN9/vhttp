@@ -457,6 +457,8 @@ fn settled_later(
     cap: usize,
 ) -> (r: Option<Option<u64>>)
     requires
+        // QC6CUT4-R2: the pre-cutover chain runs only on a connection without `rs` (as QC6CUT2-R4).
+        !old(c).budgeted(),
         old(c).wf(),
         old(c).settled(),
         now < u64::MAX,

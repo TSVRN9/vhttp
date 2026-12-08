@@ -713,13 +713,13 @@ impl SentStore {
 
     /// The send time of record `pn`, if it is held (RFC 9002 §5.1: an RTT sample is taken when the largest acknowledged
     /// packet is newly acknowledged and ack-eliciting, as every held record is). One lookup, O(log n).
-    pub fn sent_time_b(&self, pn: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<u64>)
+    pub fn sent_time_b(&self, pn: u64, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<(u64, u64)>)
         requires
             self.wf(),
             old(bud).n() >= c_get() * (h_st() + 1),
         ensures
-            r matches Some(time) ==> exists|i: int|
-                0 <= i < self.ents().len() && #[trigger] self.ents()[i].0 == pn && self.ents()[i].1.time == time,
+            r matches Some((time, q)) ==> exists|i: int|
+                0 <= i < self.ents().len() && #[trigger] self.ents()[i].0 == pn && self.ents()[i].1.time == time && self.ents()[i].1.path == q,
             r is None ==> forall|i: int| 0 <= i < self.ents().len() ==> #[trigger] self.ents()[i].0 != pn,
             old(bud).n() - final(bud).n() <= c_get() * (h_st() + 1),
     {
@@ -734,9 +734,9 @@ impl SentStore {
                 let ghost i = choose|i: int| #[trigger] last_le(s, pn, i, k, *v);
                 if k == pn {
                     proof {
-                        assert(self.ents()[i].0 == pn && self.ents()[i].1.time == v.time);
+                        assert(self.ents()[i].0 == pn && self.ents()[i].1.time == v.time && self.ents()[i].1.path == v.path);
                     }
-                    Some(v.time)
+                    Some((v.time, v.path))
                 } else {
                     proof {
                         assert forall|j: int| 0 <= j < s.len() implies #[trigger] s[j].0 != pn by {

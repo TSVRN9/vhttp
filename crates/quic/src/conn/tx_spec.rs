@@ -745,7 +745,7 @@ pub(super) fn record_frames(frames: &[Frame]) -> (r: Vec<Frame>)
     r
 }
 
-// ponytail: measures a frame by serializing it into a scratch buffer, one small frame per call; a per-variant frame_len if 3e profiles this as hot.
+// Measures a frame by serializing it into a scratch buffer, one small frame per call (a constant bound per frame).
 /// The frame's encoded length.
 pub(super) fn frame_len(f: &Frame) -> (n: usize)
     requires
