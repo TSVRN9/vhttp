@@ -22,7 +22,8 @@ public shell::load::pkcs8::pkcs8 sh  # der_shape's output, the DER shape (SH-LOA
 public shell::load::pratt::key_cert sh  # der_shape's output for the key certificate (SH-LOAD, as pkcs8's)
 public shell::load::key_x n  # the RSA modulus: the public key, also in the certificate
 public shell::load::key_x e  # the RSA public exponent: the public key, also in the certificate
-public shell::load::load pk  # the public key key_x returns beside the signing key: the certificate holds it
+public shell::load::load_back pk  # the public key key_x returns beside the signing key: the certificate holds it
+public shell::load::load_end pk  # the same public key, passed on by load_back to load_end (the load split in two for the rlimit): the certificate holds it
 public shell::load::pratt::check_nodes nf  # the factor table's layout, from the key certificate's DER shape (#[ct::public(nf)], SH-CT)
 public tls::server_msgs::cert_chain_fits chain  # the certificate chain's DER, sent in clear in Certificate
 public tls::server_msgs::cert_entries_len chain  # the certificate chain's DER, sent in clear in Certificate
@@ -37,7 +38,9 @@ exclude shell::load::der::bytes_eq  # an early-exit compare, called by label_is 
 exclude shell::load::keyfile_x  # the key file's PEM split: calls pem, compares each block's label (public: the BEGIN line's text) and branches on the block count (public: the file's structure)
 exclude shell::load::label_is  # compares a PEM block's label (public: the BEGIN line's text) with a fixed label; the block's DER beside it is not read
 exclude shell::load::key_x  # branches on the parse's and the key checks' verdicts (accept bits) and on the key type (public: the certificate names the algorithm); SH-CT's roots do the work on p, q, d, kp, kq
-exclude shell::load::load  # the load orchestration: hands the key file to keyfile_x, its DER to key_x and the key to build_config, and branches only on their verdicts (accept bits)
+exclude shell::load::load  # the load orchestration's front: hands the files (the key file among them) to certs_x and load_back, and branches only on their verdicts (accept bits)
+exclude shell::load::load_back  # the load orchestration's second part (load itself no longer sees the key file): hands the key file to keyfile_x, its DER to key_x and the key on to load_end, and branches only on their verdicts (accept bits)
+exclude shell::load::load_end  # the load orchestration's last part: hands the checked key to build_config and the public key with the chain to chain_x, and branches only on their verdicts (accept bits)
 exclude shell::load::pkcs8::pkcs8  # der_shape, then the parse on its output (public, SH-LOAD), then pkcs8_fill; branches on the fill's ECPrivateKey version bit (an accept bit, RFC 5915 section 3)
 exclude shell::load::pratt::key_cert  # der_shape, then the parse on its output (public, SH-LOAD), then key_cert_fill into vectors sized by the shape's counts (public)
 
