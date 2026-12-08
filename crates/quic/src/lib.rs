@@ -39,6 +39,7 @@ pub mod h3_server_compose;
 pub mod h3s_event;
 pub mod h3s_g1;
 pub mod h3s_glue;
+pub mod h3s_pump;
 pub mod h3s_queue;
 pub mod h3s_rx;
 pub mod handshake;
