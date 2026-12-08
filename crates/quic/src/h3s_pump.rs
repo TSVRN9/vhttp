@@ -409,6 +409,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                         }
                     }
                 } else {
+                    // sc-h3s-r16-unreach: defensive; deleted once H3Api bounds StreamWrite ids.
                     self.close_with(crate::codes::INTERNAL_ERROR, Ghost(rest), Tracked(b));
                 }
             },
