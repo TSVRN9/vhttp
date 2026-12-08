@@ -35,13 +35,15 @@ pub open spec fn v_rec_measure(v: SpecConn) -> nat {
 pub open spec fn conn_rec_step(old: SpecConn, new: SpecConn) -> bool {
     &&& v_rec_measure(new) <= v_rec_measure(old)
     &&& v_rec_backlog(old) ==> v_rec_measure(new) < v_rec_measure(old)
+    &&& (new.rs is Some) == (old.rs is Some)
 }
 
 /// An op that does not send leaves the recovery's weight no higher (QC6CUT2-R3): batching, a pump step, a discard
 /// (`api::recovery::rec_weight`).
 #[verifier::opaque]
 pub open spec fn conn_rec_kept(old: SpecConn, new: SpecConn) -> bool {
-    v_rec_measure(new) <= v_rec_measure(old)
+    &&& v_rec_measure(new) <= v_rec_measure(old)
+    &&& (new.rs is Some) == (old.rs is Some)
 }
 
 /// `rs_kept` is `conn_rec_kept` over the views. Broadcast inside conn only (the modules that ensure it), so the
@@ -135,6 +137,7 @@ impl Connection {
         requires
             c.rec_w() <= o.rec_w(),
             o.rec_backlog_spec() ==> c.rec_w() < o.rec_w(),
+            c.budgeted() == o.budgeted(),
         ensures
             conn_rec_step(o.view_spec(), c.view_spec()),
             c.rec_measure_spec() <= o.rec_measure_spec(),

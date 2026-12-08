@@ -364,6 +364,55 @@ proof fn lemma_pump_room(b: nat, n_live: nat, len: nat, ne: nat, mf: nat, cg: na
 }
 
 impl Connection {
+    /// `pump_rec_b`'s second half (split from it for the rlimit): the handlers of the record the pop reported, each
+    /// descriptor's piece leaving `pend`.
+    #[verifier::spinoff_prover]
+    pub(super) fn pump_rec_report(&mut self, lost: bool, k: PacketKind, p: &SentRecord, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            p.rec_ok(),
+            old(self).pend@ == pend_with(pend_empty(), k, desc_pieces(p.frames@)),
+            old(bud).n() >= (max_entries() + 1) * c_gc() + crate::sent::MAX_REC_FRAMES as nat * c_ack_part(),
+        ensures
+            final(self).wf(),
+            Connection::rec_kept(*old(self), *final(self)),
+            Connection::streams_quiet(*old(self), *final(self)),
+            final(self).pend@ == pend_empty(),
+            final(self).budgeted() == old(self).budgeted(),
+            final(self).rx_measure() <= old(self).rx_measure(),
+            old(bud).n() - final(bud).n() <= (max_entries() + 1) * c_gc() + crate::sent::MAX_REC_FRAMES as nat * c_ack_part(),
+    {
+        proof {
+            self.lemma_n_live();
+            lemma_pump_room(bud.n(), self.n_live(), p.frames@.len() as nat, max_entries(), crate::sent::MAX_REC_FRAMES as nat,
+                c_gc(), c_ack_part());
+            assert(pend_of(self.pend@, k) == desc_pieces(p.frames@));
+        }
+        let ghost n0 = self.n_live();
+        let ghost b1 = bud.n();
+        if lost {
+            self.report_lost_b(k, p, Tracked(bud));
+        } else {
+            self.report_acked_b(k, p, Tracked(bud));
+        }
+        proof {
+            let (cg, cp, ne, mf, len) = (c_gc(), c_ack_part(), max_entries(), crate::sent::MAX_REC_FRAMES as nat, p.frames@.len() as nat);
+            let n1 = self.n_live();
+            assert(len <= mf);
+            assert(cp * len <= mf * cp) by (nonlinear_arith)
+                requires
+                    len <= mf,
+            ;
+            if !lost {
+                assert((n0 - n1) * cg <= (ne + 1) * cg) by (nonlinear_arith)
+                    requires
+                        n1 <= n0 <= ne,
+                ;
+            }
+            assert(self.pend@ == pend_empty());
+        }
+    }
+
     /// QC6CUT2 L5a: the recovery's part of a `backlog_step`: one pump step (`pump_rec_pop`) and the handlers of the
     /// record it reported. Only the recovery's weight falls (strictly, while the recovery has a backlog), the streams
     /// and the CRYPTO send contexts, the HANDSHAKE_DONE state and the connection-ID tables take the frames' updates
@@ -408,35 +457,10 @@ impl Connection {
             Connection::lemma_rx_measure_le(o, m);
         }
         if let Some((lost, k, p)) = r {
+            self.pump_rec_report(lost, k, &p, Tracked(bud));
             proof {
-                lemma_pump_room(bud.n(), self.n_live(), p.frames@.len() as nat, max_entries(), crate::sent::MAX_REC_FRAMES as nat,
-                    c_gc(), c_ack_part());
-                assert(pend_of(self.pend@, k) == desc_pieces(p.frames@));
-            }
-            let ghost n0 = self.n_live();
-            let ghost b1 = bud.n();
-            if lost {
-                self.report_lost_b(k, &p, Tracked(bud));
-            } else {
-                self.report_acked_b(k, &p, Tracked(bud));
-            }
-            proof {
-                let (cg, cp, ne, mf, len) = (c_gc(), c_ack_part(), max_entries(), crate::sent::MAX_REC_FRAMES as nat, p.frames@.len() as nat);
-                let n1 = self.n_live();
-                assert(len <= mf);
-                assert(cp * len <= mf * cp) by (nonlinear_arith)
-                    requires
-                        len <= mf,
-                ;
-                if !lost {
-                    assert((n0 - n1) * cg <= (ne + 1) * cg) by (nonlinear_arith)
-                        requires
-                            n1 <= n0 <= ne,
-                    ;
-                }
                 Connection::lemma_rec_kept_rs(m, *self);
                 Connection::lemma_quiet_trans(o, m, *self);
-                assert(self.pend@ == pend_empty());
             }
         }
     }
