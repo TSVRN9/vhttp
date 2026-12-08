@@ -2311,7 +2311,7 @@ expect_fail "verus features: a table line for a non-crate" "bad line" "$tmp/vf/s
 
 # quic's generated conn view (tools/sc_conn_view.py): an opaque accessor's unfold and bridge reveal it; any other
 # verifier attribute on a vocabulary accessor is refused (docs/rca/2026-12-07-conn-view-opaque.md).
-cvfresh() { rm -rf "${tmp:?}/cv"; mkdir -p "$tmp/cv"; cp -r "$root/crates/quic/src/conn" "$root/crates/quic/src/api_spec" "$tmp/cv/"; }
+cvfresh() { rm -rf "${tmp:?}/cv"; mkdir -p "$tmp/cv"; cp -r "$root/crates/quic/src/conn" "$root/crates/quic/src/api_spec" "$root/crates/quic/src/api" "$tmp/cv/"; }
 cv() { python3 -I "$root/tools/sc_conn_view.py" "$tmp/cv/conn" "$tmp/cv/api_spec"; }
 cvfresh
 expect_pass "conn view: the tree's vocabulary" cv
@@ -2319,6 +2319,14 @@ grep -A12 'fn lemma_unfold_v_read_same' "$tmp/cv/api_spec/conn_vocab/unfold.rs" 
     || die "conn view: the opaque v_read_same's unfold does not reveal it"
 cvfresh; sed -i 's/^    #\[verifier::opaque\]$/    #[verifier::opaque]\n    #[verifier::rlimit(8)]/' "$tmp/cv/conn/mod.rs"
 expect_fail "conn view: an unmodelled verifier attribute on an accessor" "which the generated lemmas do not model" cv
+# SAT-OPEN: every ConnApi relation has a sat witness from a Closing view and, unless its requires excludes Open, from an
+# Open one (docs/rca/2026-12-07-sat-open-vacuous.md).
+cvfresh; sed -i '/conn_step_stream_release(w.zs, w.zr, 0)/d' "$tmp/cv/api/conn.rs"
+expect_fail "conn view: a ConnApi relation with no Open-state sat witness" "conn_step_stream_release has no Open-state witness" cv
+cvfresh; sed -i '/&&& conn_step_stream_release(z, z, 0)/d' "$tmp/cv/api/conn.rs"
+expect_fail "conn view: a ConnApi relation with no Closing sat witness" "conn_step_stream_release has no witness in conn_sat" cv
+cvfresh; sed -i 's/!(old(self).view().v_phase_spec() is Open),/true,/' "$tmp/cv/api/conn.rs"
+expect_fail "conn view: an op whose requires allows Open needs an Open witness" "conn_step_crypto_drop has no Open-state witness" cv
 
 # The secret-reach check (ct-front taint=..., crates/ctmir/src/taint_vd.rs) over a canned dump of tools/ct-fixtures/taint: the
 # passing input, then one change each: a reached fn not excluded, a root's public parameter reached, a stale exclusion and
