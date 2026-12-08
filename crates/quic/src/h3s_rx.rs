@@ -141,7 +141,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
     /// `refeed_one_rtt`'s gate: a header only for a complete, open connection and a datagram that has one.
     fn refeed_gate(&self, d: &[u8], Tracked(b): Tracked<&mut Budget>) -> (r: Option<Header>)
         requires
-            self.wf(),
+            self.conn.wf(),
             old(b).n() >= 2 * x_conn(0),
         ensures
             match r {
@@ -166,7 +166,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
     #[verifier::spinoff_prover]
     fn open_one_rtt(&self, d: &[u8], keys: &[Option<KeyPair>; 3], Tracked(b): Tracked<&mut Budget>) -> (rx: Rx)
         requires
-            self.wf(),
+            self.conn.wf(),
             old(b).n() >= 4 * x_conn(0),
         ensures
             rx@ == rx_of(self.view().conn, seq![None, None, keys.deep_view()[2]], d@),
@@ -185,7 +185,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
     /// `pipeline::open_for` over `ConnApi`: the datagram opened for the connection, its 1-RTT keys gated on `gate`.
     fn open_gen(&self, d: &[u8], keys: &[Option<KeyPair>; 3], Tracked(b): Tracked<&mut Budget>) -> (rx: Rx)
         requires
-            self.wf(),
+            self.conn.wf(),
             old(b).n() >= 4 * x_conn(0),
         ensures
             rx@ == rx_of(self.view().conn, keys.deep_view(), d@),
