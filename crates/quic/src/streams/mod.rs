@@ -3898,18 +3898,38 @@ fn feed_stream(rs: &mut RecvStream, f: &Frame, room: u64, ev: &mut Vec<StreamEve
                     work = work + c2;
                 }
                 proof {
-                    let i = frame_recv_in(f@)->0;
-                    let d = SpecRecvIn::Deliver { max: data@.len() };
-                    r1.lemma_wf();
-                    lemma_recv_push(r0.id_spec(), r0.window_spec(), r1.trace(), d);
-                    lemma_deliver_fields(r0.id_spec(), r1.rfc(), data@.len());
-                    assert(r0.trace() + frame_recv_ins(f@) =~= r0.trace().push(i).push(d));
+                    lemma_feed_deliver(r0, r1, f@);
                 }
             }
             (r, Ghost(work))
         },
         _ => (Ok(0), Ghost(work)),
     }
+}
+
+/// `feed_stream`'s delivery after `on_data` (split from it for the rlimit): the frame's two inputs, and a delivery
+/// counts no byte.
+#[verifier::spinoff_prover]
+proof fn lemma_feed_deliver(r0: RecvStream, r1: RecvStream, f: SpecFrame)
+    requires
+        r1.wf(),
+        f is Stream,
+        r1.id_spec() == r0.id_spec(),
+        r1.window_spec() == r0.window_spec(),
+    ensures
+        ({
+            let d = SpecRecvIn::Deliver { max: f->Stream_data.len() };
+            &&& r0.trace() + frame_recv_ins(f) == r0.trace().push(frame_recv_in(f)->0).push(d)
+            &&& counted(rfc_recv(r0.id_spec(), r0.window_spec(), r1.trace().push(d))) == counted(r1.rfc())
+        }),
+        r1.rfc().events == r1.emitted(),
+{
+    let i = frame_recv_in(f)->0;
+    let d = SpecRecvIn::Deliver { max: f->Stream_data.len() };
+    r1.lemma_wf();
+    lemma_recv_push(r0.id_spec(), r0.window_spec(), r1.trace(), d);
+    lemma_deliver_fields(r0.id_spec(), r1.rfc(), f->Stream_data.len());
+    assert(r0.trace() + frame_recv_ins(f) =~= r0.trace().push(i).push(d));
 }
 
 /// `deliver_at_head`'s step on the entry it took out: at most `budget` bytes delivered, the entry
@@ -6575,12 +6595,7 @@ fn feed_stream_b(rs: &mut RecvStream, f: &Frame, room: u64, ev: &mut Vec<StreamE
                 let ghost r1 = *rs;
                 let _ = rs.deliver_b(data.len() as u64, ev, Tracked(bud));
                 proof {
-                    let i = frame_recv_in(f@)->0;
-                    let d = SpecRecvIn::Deliver { max: data@.len() };
-                    r1.lemma_wf();
-                    lemma_recv_push(r0.id_spec(), r0.window_spec(), r1.trace(), d);
-                    lemma_deliver_fields(r0.id_spec(), r1.rfc(), data@.len());
-                    assert(r0.trace() + frame_recv_ins(f@) =~= r0.trace().push(i).push(d));
+                    lemma_feed_deliver(r0, r1, f@);
                 }
             }
             r

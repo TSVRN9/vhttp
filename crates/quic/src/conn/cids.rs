@@ -1497,28 +1497,49 @@ impl Connection {
             Connection::streams_quiet(*old(self), *final(self)),
             final(self).events == old(self).events,
     {
-        proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
+        proof { reveal(parts::wf_streams); }
         let _ = k;  // the space, read by the proof only
         proof {
             Connection::lemma_report_held(*old(self), k, f@);
         }
         let ghost mut work: nat = 0;
+        let ghost mut rg: Ghost<nat> = Ghost(0);
         let ghost np = pend_with(old(self).pend@, k, pend_of(old(self).pend@, k).sub(ms_of(piece_of(f@))));
         if let Some(s) = &mut self.streams {
-            let Ghost(c) = s.on_frame_acked(f);
+            let c = s.on_frame_acked(f);
             proof {
-                work = work + c;
+                rg = c;
+                work = work + c@;
             }
-        }
-        proof {
-            Connection::lemma_report_conn(*old(self), *self, k, f@, np);
-            Connection::lemma_ev_quiet(*old(self), *self);
         }
         self.pend = Ghost(np);
         proof {
-            Connection::lemma_rx_measure_le(*old(self), *self);
+            Connection::lemma_acked_stream_wf(*old(self), *self, k, f, rg);
         }
         Ghost(work)
+    }
+
+    /// `on_acked_stream`'s `wf` and `rx_measure` (split from it for the rlimit): the streams stepped by
+    /// `on_frame_acked`, `pend` without the frame's piece, every other field kept.
+    #[verifier::spinoff_prover]
+    proof fn lemma_acked_stream_wf(o: Connection, c: Connection, k: PacketKind, f: &Frame, r: Ghost<nat>)
+        requires
+            o.wf(),
+            is_stream_layer_frame(f@),
+            piece_of(f@) matches Some(key) ==> pend_of(o.pend@, k).count(key) > 0,
+            c == (Connection { streams: c.streams, pend: c.pend, ..o }),
+            c.pend@ == pend_with(o.pend@, k, pend_of(o.pend@, k).sub(ms_of(piece_of(f@)))),
+            o.streams is None ==> c.streams is None,
+            o.streams matches Some(a) ==> (c.streams matches Some(b) && inits_kept(a, b)
+                && Streams::on_frame_acked_ensures(a, b, f, r) && peer_quiet(a, b) && b.measure() <= a.measure()),
+        ensures
+            c.wf(),
+            c.rx_measure() <= o.rx_measure(),
+    {
+        reveal(parts::wf_streams); reveal(parts::wf_parts);
+        Connection::lemma_report_conn(o, c, k, f@, c.pend@);
+        Connection::lemma_ev_quiet(o, c);
+        Connection::lemma_rx_measure_le(o, c);
     }
 
     /// §13.3: frame `f` of an acknowledged record of space `k`. Returns the cost of the stream removals it makes
