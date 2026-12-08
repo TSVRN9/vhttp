@@ -2173,6 +2173,9 @@ corepo co1; corows; printf '// fixed under cat-C9.\n' >> "$tmp/co1/crates/a/src/
 expect_fail "carryovers: a crates comment citing a closed carryover id" "crates/a/src/lib.rs:5 cites carryover cat-C9, a closed row" co co1
 corepo co1; corows; printf '/// see carryover `x-gone`\n' >> "$tmp/co1/crates/a/src/lib.rs"
 expect_fail "carryovers: a prose prefix cited after carryover" "crates/a/src/lib.rs:5 cites carryover x-gone, which docs/carryovers.tsv does not have" co co1
+# a CT driver list's `# reason` citing a closed row (docs/rca/2026-12-08-taint-reason-stale.md)
+corepo co1; corows; mkdir -p "$tmp/co1/tools/ct-driver"; printf 'exclude a::b  # the known gap, carryover cat-C9\n' > "$tmp/co1/tools/ct-driver/taint.txt"; git -C "$tmp/co1" add tools
+expect_fail "carryovers: a CT driver reason citing a closed carryover id" "tools/ct-driver/taint.txt:1 cites carryover cat-C9, a closed row" co co1
 # fix round 1 (review I3, M3): the plural cue, a list's later id, a known closed x- id with no cue, a block comment.
 corepo co1; corows; printf '// carryovers: x-gone and cat-C9-open\n' >> "$tmp/co1/crates/a/src/lib.rs"
 expect_fail "carryovers: the plural cue with a colon" "crates/a/src/lib.rs:5 cites carryover x-gone, which docs/carryovers.tsv does not have" co co1
@@ -2396,8 +2399,12 @@ srfresh; sed -i 's|^\( *\)h3_writes_le(outs_view(r@), h3_answer_write_max()),|\1
 expect_fail "sc_rel: a write-length bound only in a comment" "H3Api::on_stream_data returns CapVec<Output> but its ensures state no" sr
 
 # The secret-reach check (ct-front taint=..., crates/ctmir/src/taint_vd.rs) over a canned dump of tools/ct-fixtures/taint: the
-# passing input, then one change each: a reached fn not excluded, a root's public parameter reached, a stale exclusion and
-# public entry, an exclusion naming a root, a source that names no node, a call through a fn pointer, a write into a static, an entry without a reason.
+# passing input, then one change each: a reached fn not excluded that indexes by a secret, a root's public parameter
+# reached, a stale exclusion and public entry, an exclusion naming a root, a source that names no node, a call through a
+# fn pointer, a write into a static, an entry without a reason; a needless exclusion (its fn's flows are clean), a branch
+# on a root's result with no `verdict` entry, a `verdict` naming a root whose result is no bool and one naming no root, an
+# excluded callee whose result a branch then reads (an excluded call's result is tainted), a branch on the variant of an
+# excluded callee's enum result (a variant is no public shape), a division and a shift of a secret. Then the ratchet (scripts/taint-ratchet.sh): an exclude or public count above its pin, and one below it.
 ctf_dir=${CT_TARGET_DIR:-$root/target/ct}/front
 env -u RUSTFLAGS -u CARGO_TARGET_DIR cargo build --release --locked -q --manifest-path "$root/tools/ct-front/Cargo.toml" \
     --target-dir "$ctf_dir" || die "ct-front build failed"
@@ -2422,13 +2429,45 @@ fresh taint; echo 'public ct_taint::unreached y  # demo' >> "$tmp/taint/taint.tx
 expect_fail "taint: a public entry that names no node" "fail stale-public ct_taint::unreached" tf
 fresh taint; echo 'source ct_taint::load nosuch  # demo' >> "$tmp/taint/taint.txt"
 expect_fail "taint: a source that names no node" "fail source-not-found ct_taint::load" tf
-fresh taint; printf 'source ct_taint::via_ptr x  # demo\nexclude ct_taint::via_ptr  # demo\n' >> "$tmp/taint/taint.txt"
+fresh taint; echo 'source ct_taint::via_ptr x  # demo' >> "$tmp/taint/taint.txt"
 expect_fail "taint: a secret passed to a call through a fn pointer" "fail site-unresolved-call bb0 ct_taint ct_taint::via_ptr" tf
-fresh taint; printf 'source ct_taint::leak_static x  # demo\nexclude ct_taint::leak_static  # demo\n' >> "$tmp/taint/taint.txt"
+fresh taint; echo 'source ct_taint::leak_static x  # demo' >> "$tmp/taint/taint.txt"
 expect_fail "taint: a secret written into a static" "fail site-static-arg bb0 ct_taint ct_taint::leak_static" tf
 fresh taint; sed -i 's/^\(exclude ct_taint::decode\) .*/\1/' "$tmp/taint/taint.txt"
 expect_fail "taint: an entry without a reason" "an entry without a # reason" tf
 fresh taint; echo 'secret ct_taint::load f  # demo' >> "$tmp/taint/taint.txt"
 expect_fail "taint: an unknown kind" "unknown kind" tf
+fresh taint; echo 'exclude ct_taint::gate  # demo' >> "$tmp/taint/taint.txt"
+expect_fail "taint: an exclusion whose fn's flows are clean" "fail needless-exclude ct_taint::gate" tf
+fresh taint; sed -i '/^verdict /d' "$tmp/taint/taint.txt"
+expect_fail "taint: a branch on a root's result with no verdict entry" "fail unlisted ct_taint ct_taint::gate" tf
+fresh taint; echo 'verdict ct_taint::check  # demo' >> "$tmp/taint/taint.txt"
+expect_fail "taint: a verdict naming a root whose result is no bool" "fail stale-verdict ct_taint::check" tf
+fresh taint; echo 'verdict ct_taint::is_empty  # demo' >> "$tmp/taint/taint.txt"
+expect_fail "taint: a verdict naming no root" "fail stale-verdict ct_taint::is_empty" tf
+fresh taint; echo 'exclude ct_taint::is_empty  # demo' >> "$tmp/taint/taint.txt"
+expect_fail "taint: a branch on an excluded callee's result" "fail unlisted ct_taint ct_taint::gate" tf
+fresh taint; printf 'source ct_taint::on_pick f  # demo\nexclude ct_taint::pick  # demo\n' >> "$tmp/taint/taint.txt"
+expect_fail "taint: a branch on the variant an excluded callee computes" "fail unlisted ct_taint ct_taint::on_pick" tf
+fresh taint; echo 'source ct_taint::div_by x  # demo' >> "$tmp/taint/taint.txt"
+expect_fail "taint: a division of a secret" "fail unlisted ct_taint ct_taint::div_by" tf
+fresh taint; echo 'source ct_taint::shift_by x  # demo' >> "$tmp/taint/taint.txt"
+expect_fail "taint: a shift by a secret amount" "fail unlisted ct_taint ct_taint::shift_by" tf
+# ct-lib.sh's glue_covered: a manifest-parsers.txt root in a crate no glue run checks fails (the verdict rule's premise)
+gcv() { sh -c 'set -eu; fail() { echo "ct-check: $*" >&2; exit 1; }; . "$1"; shift; glue_covered "$@"' sh "$root/scripts/ct-lib.sh" "$@"; }
+expect_pass "glue_covered" gcv "$root/tools/ct-driver/manifest-parsers.txt" tls quictls quic shell
+cp "$root/tools/ct-driver/manifest-parsers.txt" "$tmp/mp.txt"; echo 'root h3::demo::f' >> "$tmp/mp.txt"
+expect_fail "glue_covered: a root no glue run checks" "roots no glue run checks: h3::demo::f" gcv "$tmp/mp.txt" tls quictls quic shell
+# taint-ratchet.sh over a copy of the tree's taint file and pins
+tr_fresh() { rm -rf "$tmp/ratchet"; mkdir -p "$tmp/ratchet/tools/ct-driver"; cp "$root/tools/ct-driver/taint.txt" "$root/tools/ct-driver/taint-ratchet.txt" "$tmp/ratchet/tools/ct-driver/"; }
+trr() { "$root/scripts/taint-ratchet.sh" "$tmp/ratchet"; }
+tr_fresh
+expect_pass "taint-ratchet" trr
+echo 'exclude demo::new_claim  # demo' >> "$tmp/ratchet/tools/ct-driver/taint.txt"
+expect_fail "taint-ratchet: an exclude line added" "above the pin" trr
+tr_fresh; echo 'public demo::f x  # demo' >> "$tmp/ratchet/tools/ct-driver/taint.txt"
+expect_fail "taint-ratchet: a public line added" "above the pin" trr
+tr_fresh; sed -i '0,/^exclude /{/^exclude /d}' "$tmp/ratchet/tools/ct-driver/taint.txt"
+expect_fail "taint-ratchet: an exclude line dropped, its pin not lowered" "lower the pin to" trr
 
 echo "gate-demos: $n demos, all fail as expected"

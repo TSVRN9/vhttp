@@ -114,6 +114,25 @@ pub fn x_rv_reads(rv: &Rvalue, out: &mut Vec<usize>)
     }
 }
 
+pub fn x_op_idx(x: &Operand, out: &mut Vec<usize>)
+    ensures nv(final(out)@) == nv(old(out)@) + op_idx(*x),
+{
+    match x {
+        Operand::Copy(p) | Operand::Move(p) => x_idx_locals(&p.projection, out),
+        _ => { proof { assert(nv(out@) =~= nv(old(out)@) + op_idx(*x)); } },
+    }
+}
+
+pub fn x_rv_flows(rv: &Rvalue, out: &mut Vec<usize>)
+    ensures nv(final(out)@) == nv(old(out)@) + rv_flows(*rv),
+{
+    match rv {
+        Rvalue::Len(p) => x_idx_locals(&p.projection, out),
+        Rvalue::UnaryOp(UnOp::PtrMetadata, x) => x_op_idx(x, out),
+        _ => x_rv_reads(rv, out),
+    }
+}
+
 // ------------------------------------------------------------------ constructs the mirror does not know
 
 fn x_proj_opq(ps: &Vec<ProjectionElem>) -> (r: bool)
@@ -341,12 +360,14 @@ pub fn x_drop_target(m: &MirCrate, b: &Body, p: &Place) -> (r: Option<Option<usi
 
 // ------------------------------------------------------------------ per-fn tables
 
-/// Fn `i`'s tables: whether it has a body and is analysed, its locals' count, which locals are
-/// `ty_free` (only implies), its terminators' targets, its public (only implies) and source
-/// (exactly) locals, and whether it holds an opaque statement.
+/// Fn `i`'s tables: whether it has a body, is analysed, is followed and is a `verdict` root, its
+/// locals' count, which locals are `ty_free` (only implies), its terminators' targets, its public
+/// (only implies) and source (exactly) locals, and whether it holds an opaque statement.
 pub struct FnTab {
     pub has_body: bool,
     pub analysed: bool,
+    pub fo: bool,
+    pub vr: bool,
     pub nloc: usize,
     pub fr: Vec<bool>,
     pub tg: Vec<Tgt>,
@@ -358,6 +379,8 @@ pub struct FnTab {
 pub open spec fn tab_ok(m: MirCrate, pol: Policy, tp: TPol, i: nat, x: FnTab) -> bool {
     &&& x.has_body == inst_body(m, i) is Some
     &&& x.analysed == analysed(m, pol, i)
+    &&& x.fo == follows(m, pol, tp, i)
+    &&& x.vr == vroot(m, pol, tp, i)
     &&& x.pb@.len() == x.nloc && x.sn@.len() == x.nloc
     &&& forall|l: int| 0 <= l < x.nloc && #[trigger] x.pb@[l] ==> pub_node(m, tp, i, l as nat)
     &&& forall|l: nat| #[trigger] src_node(m, tp, i, l) <==> (l < x.nloc && x.sn@[l as int])
@@ -502,6 +525,48 @@ pub fn entry_nodes(m: &MirCrate, i: usize, b: &Body, es: &Vec<(Vec<u8>, Vec<u8>)
     Some(v)
 }
 
+pub fn x_ghost_ty(m: &MirCrate, t: Ty) -> (r: bool)
+    ensures r == ghost_ty(*m, t),
+{
+    match x_rigid(m, t) {
+        Some(RigidTy::Adt(_, _)) => match x_adt_row(m, t) {
+            Some(a) => {
+                let n = a.name.as_slice();
+                bytes_eq(n, b"vstd::prelude::Ghost") || bytes_eq(n, b"vstd::prelude::Tracked")
+                    || bytes_eq(n, b"vest_lib::prelude::Ghost") || bytes_eq(n, b"vest_lib::prelude::Tracked")
+            },
+            None => false,
+        },
+        _ => false,
+    }
+}
+
+pub fn x_verdict_ty(m: &MirCrate, t: Ty) -> (r: bool)
+    ensures r == verdict_ty(*m, t),
+{
+    match x_rigid(m, t) {
+        Some(RigidTy::Bool) => true,
+        Some(RigidTy::Tuple(ts)) => {
+            let mut one = false;
+            let mut k: usize = 0;
+            while k < ts.len()
+                invariant k <= ts@.len(), rigid(*m, t) == Some(RigidTy::Tuple(*ts)),
+                    one ==> exists|q: int| 0 <= q < k && rigid(*m, #[trigger] ts@[q]) == Some(RigidTy::Bool),
+                    !one ==> forall|q: int| 0 <= q < k ==> rigid(*m, #[trigger] ts@[q]) != Some(RigidTy::Bool),
+                    forall|q: int| 0 <= q < k ==> rigid(*m, #[trigger] ts@[q]) == Some(RigidTy::Bool) || ghost_ty(*m, ts@[q]),
+                decreases ts.len() - k,
+            {
+                let b = matches!(x_rigid(m, ts[k]), Some(RigidTy::Bool));
+                if !b && !x_ghost_ty(m, ts[k]) { return false; }
+                if b { one = true; }
+                k += 1;
+            }
+            one
+        },
+        _ => false,
+    }
+}
+
 /// `ty_free(m, t, tfuel(m), false)`, memoized by type id (`memo[t]`: 0 not yet, 1 free, 2 not shown).
 pub fn free_memo(m: &MirCrate, fuel: usize, t: Ty, memo: &mut Vec<u8>) -> (r: bool)
     requires fuel as nat == tfuel(*m), forall|u: int| 0 <= u < old(memo)@.len() && old(memo)@[u] == 1u8 ==> ty_free(*m, u as Ty, tfuel(*m), false),
@@ -526,11 +591,13 @@ pub fn fn_tab(m: &MirCrate, pol: &Policy, tp: &TPol, i: usize, fuel: usize, memo
         Some(b) => b,
         None => {
             proof { assert forall|l: nat| !#[trigger] src_node(*m, *tp, i as nat, l) by {} }
-            return Some(FnTab { has_body: false, analysed: false, nloc: 0, fr: Vec::new(), tg: Vec::new(), pb: Vec::new(), sn: Vec::new(), opq: false });
+            return Some(FnTab { has_body: false, analysed: false, fo: false, vr: false, nloc: 0, fr: Vec::new(), tg: Vec::new(), pb: Vec::new(), sn: Vec::new(), opq: false });
         },
     };
     let path = x_fn_path(m, i);
     let analysed = !has_exec(&pol.roots, path.as_slice());
+    let fo = analysed && !has_exec(&tp.excludes, path.as_slice());
+    let vr = !analysed && has_exec(&tp.verdicts, path.as_slice()) && b.locals.len() > 0 && x_verdict_ty(m, b.locals[0].ty);
     let pb = match entry_nodes(m, i, b, &tp.publics) { Some(v) => v, None => return None };
     let sn = match entry_nodes(m, i, b, &tp.sources) { Some(v) => v, None => return None };
     proof {
@@ -589,7 +656,7 @@ pub fn fn_tab(m: &MirCrate, pol: &Policy, tp: &TPol, i: usize, fuel: usize, memo
         }
     }
     let opq = x_body_opq(b);
-    Some(FnTab { has_body: true, analysed, nloc: b.locals.len(), fr, tg, pb, sn, opq })
+    Some(FnTab { has_body: true, analysed, fo, vr, nloc: b.locals.len(), fr, tg, pb, sn, opq })
 }
 
 } // verus!

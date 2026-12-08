@@ -142,16 +142,17 @@ fn st_pass(Ghost(m): Ghost<MirCrate>, Ghost(pol): Ghost<Policy>, Ghost(tp): Ghos
     proof { assert(tab_ok(m, pol, tp, i as nat, *tab)); }
     match &s.kind {
         StatementKind::Assign(p, rv) => {
+            let mut fl: Vec<usize> = Vec::new();
+            x_rv_flows(rv, &mut fl);
+            x_idx_locals(&p.projection, &mut fl);
             let mut rd: Vec<usize> = Vec::new();
             x_rv_reads(rv, &mut rd);
             let nrv = rd.len();
-            let ghost r0 = rd@;
-            x_idx_locals(&p.projection, &mut rd);
-            proof { assert(nv(r0) == rv_reads(*rv)); assert(nv(rd@).subrange(0, nrv as int) =~= rv_reads(*rv)); }
+            proof { assert(nv(rd@) =~= rv_reads(*rv)); assert(nv(rd@).subrange(0, nrv as int) =~= rv_reads(*rv)); }
             let dl = p.local;
             let ghost tv0 = tview(t@, off@);
             let pd = bit(&tab.pb, dl);
-            let an = any_x(t, off, i, &rd);
+            let an = any_x(t, off, i, &fl);
             if !pd && an { need(t, off, i, dl, ch)?; }
             proof {
                 if !*ch {
@@ -183,12 +184,12 @@ fn st_pass(Ghost(m): Ghost<MirCrate>, Ghost(pol): Ghost<Policy>, Ghost(tp): Ghos
                     let tv = tview(t@, off@);
                     assert(tv == tv0);
                     assert(tab_ok(m, pol, tp, i as nat, *tab));
-                    let rr = rv_reads(*rv) + idx_locals(p.projection@);
-                    assert(nv(rd@) == rr);
+                    let rr = rv_flows(*rv) + idx_locals(p.projection@);
+                    assert(nv(fl@) == rr);
                     if pd { assert(tab.pb@[dl as int]); assert(pub_node(m, tp, i as nat, dl as nat)); }
                     assert forall|k: int| 0 <= k < rr.len() && in_t(tv, i as int, #[trigger] rr[k] as int)
                         && !pub_node(m, tp, i as nat, p.local as nat) implies in_t(tv, i as int, p.local as int) by {
-                        assert(any_t(tv, i as nat, nv(rd@)));
+                        assert(any_t(tv, i as nat, nv(fl@)));
                         assert(an);
                     }
                     if !lfree(m, *b, p.local as nat) && in_t(tv, i as int, p.local as int) {
@@ -366,7 +367,7 @@ fn call_pass(Ghost(m): Ghost<MirCrate>, Ghost(pol): Ghost<Policy>, Ghost(tp): Gh
         match cal { Some(j) => callee_of(m, *func) matches Some((j2, _)) && j2 == j as nat && j < tabs@.len(), None => callee_of(m, *func) is None },
         on(tgt) == call_target(m, *func, args@.len()), tgt matches Some(j) ==> j < tabs@.len(),
     ensures final(t)@.len() == old(t)@.len(), final(h)@.len() == old(h)@.len(), *old(ch) ==> *final(ch), !*final(ch) ==> final(t)@ == old(t)@ && final(h)@ == old(h)@,
-        r is Ok && !*final(ch) ==> call_closed(m, tp, tview(final(t)@, off@), o@, final(h)@, i as nat, *b, *func, args@, *dest),
+        r is Ok && !*final(ch) ==> call_closed(m, pol, tp, tview(final(t)@, off@), o@, final(h)@, i as nat, *b, *func, args@, *dest),
 {
     let tab = &tabs[i];
     proof { assert(tab_ok(m, pol, tp, i as nat, *tab)); }
@@ -396,7 +397,14 @@ fn call_pass(Ghost(m): Ghost<MirCrate>, Ghost(pol): Ghost<Policy>, Ghost(tp): Gh
     }
     let org = match cal { Some(j) => o[j], None => false };
     let d = dest.local;
-    if (tin || org) && !bit(&tab.pb, d) { need(t, off, i, d, ch)?; }
+    let ri = (tin || org) && match tgt {
+        Some(j) => {
+            proof { assert(tab_ok(m, pol, tp, j as nat, tabs@[j as int])); }
+            !tabs[j].vr && (!tabs[j].fo || get(t, off, j, 0))
+        },
+        None => true,
+    };
+    if ri && !bit(&tab.pb, d) { need(t, off, i, d, ch)?; }
     let c2 = tin || org || (get(t, off, i, d) && !bit(&tab.fr, d));
     if c2 { args_back(Ghost(m), Ghost(pol), Ghost(tp), tabs, off, i, b, Ghost(args@), &al, t, ch)?; }
     if let Some(j) = tgt { callee_in(Ghost(m), Ghost(pol), Ghost(tp), tabs, off, &cr, j, t, h, ch)?; }
@@ -406,7 +414,8 @@ fn call_pass(Ghost(m): Ghost<MirCrate>, Ghost(pol): Ghost<Policy>, Ghost(tp): Gh
             assert(tview(t@, off@) == tv0);
             assert(call_orig(m, o@, *func) == org);
             if !lfree(m, *b, d as nat) && in_t(tv0, i as int, d as int) { assert(c2); }
-            if (call_in(m, tp, tv0, i as nat, *func, args@) || org) && !pub_node(m, tp, i as nat, d as nat) {
+            if ret_in(m, pol, tp, tv0, o@, i as nat, *func, args@) && !pub_node(m, tp, i as nat, d as nat) {
+                assert(ri);
                 assert(in_t(tv0, i as int, d as int));
             }
         }
@@ -444,7 +453,7 @@ fn block_pass(Ghost(m): Ghost<MirCrate>, Ghost(pol): Ghost<Policy>, Ghost(tp): G
     ensures final(t)@.len() == old(t)@.len(), final(h)@.len() == old(h)@.len(), *old(ch) ==> *final(ch), !*final(ch) ==> final(t)@ == old(t)@ && final(h)@ == old(h)@,
         r is Ok && !*final(ch) ==> (forall|k: int| 0 <= k < b.blocks@[bb as int].statements@.len()
                 ==> stmt_closed(m, tp, tview(final(t)@, off@), i as nat, *b, #[trigger] b.blocks@[bb as int].statements@[k]))
-            && term_closed(m, tp, tview(final(t)@, off@), o@, final(h)@, i as nat, *b, b.blocks@[bb as int].terminator.kind),
+            && term_closed(m, pol, tp, tview(final(t)@, off@), o@, final(h)@, i as nat, *b, b.blocks@[bb as int].terminator.kind),
 {
     let tab = &tabs[i];
     proof { assert(tab_ok(m, pol, tp, i as nat, *tab)); }
@@ -523,7 +532,7 @@ fn fn_pass(Ghost(m): Ghost<MirCrate>, Ghost(pol): Ghost<Policy>, Ghost(tp): Ghos
     i: usize, b: &Body, t: &mut Vec<bool>, o: &Vec<bool>, h: &mut Vec<bool>, ch: &mut bool) -> (r: Result<(), ()>)
     requires pass_pre(m, pol, tp, tabs@, off@, old(t)@, old(h)@, o@), i < tabs@.len(), tabs@[i as int].analysed, inst_body(m, i as nat) == Some(*b),
     ensures final(t)@.len() == old(t)@.len(), final(h)@.len() == old(h)@.len(), *old(ch) ==> *final(ch), !*final(ch) ==> final(t)@ == old(t)@ && final(h)@ == old(h)@,
-        r is Ok && !*final(ch) ==> fn_closed(m, tp, tview(final(t)@, off@), o@, final(h)@, i as nat, *b),
+        r is Ok && !*final(ch) ==> fn_closed(m, pol, tp, tview(final(t)@, off@), o@, final(h)@, i as nat, *b),
 {
     let mut bb: usize = 0;
     while bb < b.blocks.len()
@@ -532,7 +541,7 @@ fn fn_pass(Ghost(m): Ghost<MirCrate>, Ghost(pol): Ghost<Policy>, Ghost(tp): Ghos
             *old(ch) ==> *ch, !*ch ==> t@ == old(t)@ && h@ == old(h)@,
             !*ch ==> forall|x: int, k: int| 0 <= x < bb && 0 <= k < b.blocks@[x].statements@.len()
                 ==> stmt_closed(m, tp, tview(t@, off@), i as nat, *b, #[trigger] b.blocks@[x].statements@[k]),
-            !*ch ==> forall|x: int| 0 <= x < bb ==> term_closed(m, tp, tview(t@, off@), o@, h@, i as nat, *b, #[trigger] b.blocks@[x].terminator.kind),
+            !*ch ==> forall|x: int| 0 <= x < bb ==> term_closed(m, pol, tp, tview(t@, off@), o@, h@, i as nat, *b, #[trigger] b.blocks@[x].terminator.kind),
         decreases b.blocks.len() - bb,
     {
         block_pass(Ghost(m), Ghost(pol), Ghost(tp), tabs, off, i, b, bb, t, o, h, ch)?;
@@ -571,7 +580,7 @@ fn all_pass(m: &MirCrate, Ghost(pol): Ghost<Policy>, Ghost(tp): Ghost<TPol>, tab
     ensures final(t)@.len() == old(t)@.len(), final(h)@.len() == old(h)@.len(),
         r matches Ok(ch) && !ch ==> final(t)@ == old(t)@ && final(h)@ == old(h)@
             && (forall|i: nat, l: nat| #[trigger] src_node(*m, tp, i, l) ==> in_t(tview(final(t)@, off@), i as int, l as int))
-            && (forall|i: nat| i < m.insts@.len() && #[trigger] analysed(*m, pol, i) ==> fn_closed(*m, tp, tview(final(t)@, off@), o@, final(h)@, i, inst_body(*m, i)->Some_0)),
+            && (forall|i: nat| i < m.insts@.len() && #[trigger] analysed(*m, pol, i) ==> fn_closed(*m, pol, tp, tview(final(t)@, off@), o@, final(h)@, i, inst_body(*m, i)->Some_0)),
 {
     let mut ch = false;
     let mut i: usize = 0;
@@ -579,7 +588,7 @@ fn all_pass(m: &MirCrate, Ghost(pol): Ghost<Policy>, Ghost(tp): Ghost<TPol>, tab
         invariant i <= tabs@.len(), pass_pre(*m, pol, tp, tabs@, off@, old(t)@, old(h)@, o@), t@.len() == old(t)@.len(), h@.len() == old(h)@.len(),
             !ch ==> t@ == old(t)@ && h@ == old(h)@,
             !ch ==> forall|ii: nat, l: nat| ii < i && #[trigger] src_node(*m, tp, ii, l) ==> in_t(tview(t@, off@), ii as int, l as int),
-            !ch ==> forall|ii: nat| ii < i && #[trigger] analysed(*m, pol, ii) ==> fn_closed(*m, tp, tview(t@, off@), o@, h@, ii, inst_body(*m, ii)->Some_0),
+            !ch ==> forall|ii: nat| ii < i && #[trigger] analysed(*m, pol, ii) ==> fn_closed(*m, pol, tp, tview(t@, off@), o@, h@, ii, inst_body(*m, ii)->Some_0),
         decreases tabs.len() - i,
     {
         let tab = &tabs[i];
@@ -594,7 +603,7 @@ fn all_pass(m: &MirCrate, Ghost(pol): Ghost<Policy>, Ghost(tp): Ghost<TPol>, tab
                 assert forall|ii: nat, l: nat| ii < i + 1 && #[trigger] src_node(*m, tp, ii, l) implies in_t(tview(t@, off@), ii as int, l as int) by {
                     if ii == i as nat {} else {}
                 }
-                assert forall|ii: nat| ii < i + 1 && #[trigger] analysed(*m, pol, ii) implies fn_closed(*m, tp, tview(t@, off@), o@, h@, ii, inst_body(*m, ii)->Some_0) by {
+                assert forall|ii: nat| ii < i + 1 && #[trigger] analysed(*m, pol, ii) implies fn_closed(*m, pol, tp, tview(t@, off@), o@, h@, ii, inst_body(*m, ii)->Some_0) by {
                     if ii == i as nat { assert(tab.analysed); }
                 }
             }
@@ -739,7 +748,7 @@ pub fn taint_reach(m: &MirCrate, Ghost(pol): Ghost<Policy>, Ghost(tp): Ghost<TPo
         invariant o@.len() == n, h@.len() == n, n == tabs@.len(), t@.len() == tl, tabs_ok(*m, pol, tp, tabs@, off@, tl as nat),
             orig_closed(*m, tp, o@),
             done ==> (forall|i: nat, l: nat| #[trigger] src_node(*m, tp, i, l) ==> in_t(tview(t@, off@), i as int, l as int))
-                && (forall|i: nat| i < m.insts@.len() && #[trigger] analysed(*m, pol, i) ==> fn_closed(*m, tp, tview(t@, off@), o@, h@, i, inst_body(*m, i)->Some_0)),
+                && (forall|i: nat| i < m.insts@.len() && #[trigger] analysed(*m, pol, i) ==> fn_closed(*m, pol, tp, tview(t@, off@), o@, h@, i, inst_body(*m, i)->Some_0)),
         decreases limit - rounds,
     {
         match all_pass(m, Ghost(pol), Ghost(tp), tabs, off, &mut t, &o, &mut h) {
