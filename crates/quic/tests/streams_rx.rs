@@ -41,10 +41,12 @@ fn with(l: &TransportParams, p: &TransportParams) -> Streams {
     Streams::new(l, p)
 }
 
-/// One frame into `s`, returning the result and the events it pushed.
+/// One frame into `s`, returning the result and the events it pushed, which the application takes at once
+/// (EVCAP-R3/R4: a queued event gates the stream's next delivery and holds its entry).
 fn feed(s: &mut Streams, f: Frame) -> (Result<(), u64>, Vec<StreamEvent>) {
     let mut ev = Vec::new();
     let r = s.on_frame(&f, &mut ev).0;
+    s.on_polled_all(&ev);
     (r, ev)
 }
 
@@ -62,6 +64,9 @@ fn out_of_order_frames() {
     assert_eq!(s.on_frame(&S(4, 0, b"hel", false), &mut ev).0, Ok(()));
     // A frame delivers at most its own length (D12); the rest waits in the queue (D13).
     assert_eq!(ev, vec![D(4, b"hel", false)]);
+    // EVCAP-R4: the rest waits until the application took `hel`.
+    assert!(!s.stream_backlog());
+    s.on_polled_all(&ev);
     assert!(s.stream_backlog());
     let _ = s.deliver_some(4096, &mut ev);
     assert_eq!(ev, vec![D(4, b"hel", false), D(4, b"lo", true)]);
