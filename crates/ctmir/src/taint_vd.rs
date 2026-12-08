@@ -517,23 +517,24 @@ fn term_ok_x(m: &MirCrate, Ghost(pol): Ghost<Policy>, Ghost(tp): Ghost<TPol>, ta
     }
 }
 
-/// The clause of `sites_ok` for one statement (only implied).
+/// The clause of `sites_ok` for one statement (only implied): `0` when it holds, else `2` (a tainted pointer from a
+/// static) or `6` (a pointer made from an exposed address).
 #[allow(unused_variables)]
 fn stmt_ok_x(m: &MirCrate, Ghost(pol): Ghost<Policy>, Ghost(tp): Ghost<TPol>, tabs: &Vec<FnTab>, off: &Vec<usize>, t: &Vec<bool>,
-    i: usize, b: &Body, s: &Statement, fuel: usize, memo: &mut Vec<u8>) -> (r: bool)
+    i: usize, b: &Body, s: &Statement, fuel: usize, memo: &mut Vec<u8>) -> (r: u8)
     requires tabs_ok(*m, pol, tp, tabs@, off@, t@.len()), i < tabs@.len(), tabs@[i as int].analysed, inst_body(*m, i as nat) == Some(*b),
         fuel as nat == tfuel(*m), memo_ok(*m, old(memo)@),
     ensures memo_ok(*m, final(memo)@), final(memo)@.len() == old(memo)@.len(),
-        r ==> match s.kind {
-            StatementKind::Assign(p, rv) => glob_rv(*m, rv) && !lfree(*m, *b, p.local as nat) ==> !in_t(tview(t@, off@), i as int, p.local as int),
-            _ => true,
-        },
+        r == 0 ==> stmt_site_ok(*m, tview(t@, off@), i as nat, *b, *s),
 {
     let tab = &tabs[i];
     proof { assert(tab_ok(*m, pol, tp, i as nat, *tab)); }
     match &s.kind {
-        StatementKind::Assign(p, rv) => !(x_glob_rv(m, fuel, memo, rv) && !bit(&tab.fr, p.local) && get(t, off, i, p.local)),
-        _ => true,
+        StatementKind::Assign(p, rv) => {
+            if matches!(rv, Rvalue::Cast(CastKind::PointerWithExposedProvenance, _, _)) { return 6; }
+            if x_glob_rv(m, fuel, memo, rv) && !bit(&tab.fr, p.local) && get(t, off, i, p.local) { 2 } else { 0 }
+        },
+        _ => 0,
     }
 }
 
@@ -560,10 +561,8 @@ fn sites_x(m: &MirCrate, Ghost(pol): Ghost<Policy>, Ghost(tp): Ghost<TPol>, tabs
                 TerminatorKind::Drop { place, .. } => any_t(tview(t@, off@), i as nat, place_locals(place)) ==> drop_target(*m, *b, place) is Some,
                 _ => true,
             },
-            forall|x: int, k: int| 0 <= x < bb && 0 <= k < b.blocks@[x].statements@.len() ==> match (#[trigger] b.blocks@[x].statements@[k]).kind {
-                StatementKind::Assign(p, rv) => glob_rv(*m, rv) && !lfree(*m, *b, p.local as nat) ==> !in_t(tview(t@, off@), i as int, p.local as int),
-                _ => true,
-            },
+            forall|x: int, k: int| 0 <= x < bb && 0 <= k < b.blocks@[x].statements@.len()
+                ==> stmt_site_ok(*m, tview(t@, off@), i as nat, *b, #[trigger] b.blocks@[x].statements@[k]),
         decreases b.blocks.len() - bb,
     {
         let ss = &b.blocks[bb].statements;
@@ -572,13 +571,11 @@ fn sites_x(m: &MirCrate, Ghost(pol): Ghost<Policy>, Ghost(tp): Ghost<TPol>, tabs
             invariant k <= ss@.len(), bb < b.blocks@.len(), *ss == b.blocks@[bb as int].statements,
                 tabs_ok(*m, pol, tp, tabs@, off@, t@.len()), i < tabs@.len(), tabs@[i as int].analysed,
                 inst_body(*m, i as nat) == Some(*b), fuel as nat == tfuel(*m), memo_ok(*m, memo@), memo@.len() == old(memo)@.len(),
-                forall|q: int| 0 <= q < k ==> match (#[trigger] ss@[q]).kind {
-                    StatementKind::Assign(p, rv) => glob_rv(*m, rv) && !lfree(*m, *b, p.local as nat) ==> !in_t(tview(t@, off@), i as int, p.local as int),
-                    _ => true,
-                },
+                forall|q: int| 0 <= q < k ==> stmt_site_ok(*m, tview(t@, off@), i as nat, *b, #[trigger] ss@[q]),
             decreases ss.len() - k,
         {
-            if !stmt_ok_x(m, Ghost(pol), Ghost(tp), tabs, off, t, i, b, &ss[k], fuel, memo) { return (2, bb); }
+            let c = stmt_ok_x(m, Ghost(pol), Ghost(tp), tabs, off, t, i, b, &ss[k], fuel, memo);
+            if c != 0 { return (c, bb); }
             k += 1;
         }
         let c = term_ok_x(m, Ghost(pol), Ghost(tp), tabs, off, t, o, i, b, bb, fuel, memo);
@@ -691,7 +688,7 @@ fn verdict_x(m: &MirCrate, pol: &Policy, tp: &TPol, rt: &Vec<(Vec<u8>, Vec<bool>
             if c != 0 {
                 if c == 1 { put(out, b"fail site-opaque-body"); } else if c == 2 { put(out, b"fail site-static-read"); }
                 else if c == 3 { put(out, b"fail site-unresolved-call"); } else if c == 4 { put(out, b"fail site-static-arg"); }
-                else { put(out, b"fail site-unresolved-drop"); }
+                else if c == 6 { put(out, b"fail site-exposed-pointer"); } else { put(out, b"fail site-unresolved-drop"); }
                 put(out, b" bb");
                 put(out, crate::text::dec(bb as u64).as_slice());
                 line(out, b"", &m.crate_name, x_fn_path(m, i));

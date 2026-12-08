@@ -793,10 +793,17 @@ pub open spec fn sites_ok(m: MirCrate, tp: TPol, t: Seq<Seq<bool>>, o: Seq<bool>
         _ => true,
     }
     &&& forall|bb: int, k: int| 0 <= bb < b.blocks@.len() && 0 <= k < b.blocks@[bb].statements@.len()
-        ==> match (#[trigger] b.blocks@[bb].statements@[k]).kind {
-            StatementKind::Assign(p, rv) => glob_rv(m, rv) && !lfree(m, b, p.local as nat) ==> !in_t(t, i as int, p.local as int),
-            _ => true,
-        }
+        ==> stmt_site_ok(m, t, i, b, #[trigger] b.blocks@[bb].statements@[k])
+}
+
+/// Statement `s` of analysed fn `i`: no tainted pointer comes from a static, and it makes no pointer from an exposed
+/// address (`with_exposed_provenance`: such a pointer may alias any exposed allocation, which no per-local rule follows).
+pub open spec fn stmt_site_ok(m: MirCrate, t: Seq<Seq<bool>>, i: nat, b: Body, s: Statement) -> bool {
+    match s.kind {
+        StatementKind::Assign(p, rv) => (glob_rv(m, rv) && !lfree(m, b, p.local as nat) ==> !in_t(t, i as int, p.local as int))
+            && !(rv matches Rvalue::Cast(CastKind::PointerWithExposedProvenance, _, _)),
+        _ => true,
+    }
 }
 
 /// **The verdict over one dump.**
