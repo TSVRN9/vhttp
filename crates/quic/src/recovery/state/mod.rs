@@ -551,6 +551,18 @@ impl Recovery {
         self.slots[i].cc.epoch()
     }
 
+    /// QC6CUT5-R4: whether any space owes a probe, and whether fewer than three records can be taken (a datagram's
+    /// packets at most), on no budget: four field reads.
+    pub fn room_state_core(&self) -> (r: (bool, bool))
+        requires
+            self.wf_r(),
+        ensures
+            r.0 == (self.v().probes_owed[0] > 0 || self.v().probes_owed[1] > 0 || self.v().probes_owed[2] > 0),
+            r.1 == (self.v().records_total + 3 > MAX_RECORDS),
+    {
+        (self.probes_owed[0] > 0 || self.probes_owed[1] > 0 || self.probes_owed[2] > 0, self.records_total > MAX_RECORDS - 3)
+    }
+
     /// Whether space `k` owes a probe (D7), and whether a record can be taken (`records_total < MAX_RECORDS`), on no
     /// budget: two field reads.
     pub fn probe_state_core(&self, k: PacketKind) -> (r: (bool, bool))

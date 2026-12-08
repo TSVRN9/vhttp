@@ -2383,6 +2383,32 @@ impl RecSpaces {
         self.rec.epoch_core(q)
     }
 
+    /// QC6CUT5-R4: whether any space owes a probe, and whether fewer than three records can be taken
+    /// (`Recovery::room_state_core`).
+    pub fn room_state_core(&self) -> (r: (bool, bool))
+        requires
+            self.wf(),
+        ensures
+            r.0 == (self.view().probes_owed[0] > 0 || self.view().probes_owed[1] > 0 || self.view().probes_owed[2] > 0),
+            r.1 == (self.view().records_total + 3 > MAX_RECORDS),
+    {
+        self.rec.room_state_core()
+    }
+
+    /// Whether space `k`'s store holds no record, on no budget (`SentStore::is_empty`).
+    pub fn store_empty_core(&self, k: PacketKind) -> (r: bool)
+        requires
+            self.wf(),
+        ensures
+            r == (self.store(k).ents().len() == 0),
+    {
+        match k {
+            PacketKind::Initial => self.st_i.is_empty(),
+            PacketKind::Handshake => self.st_h.is_empty(),
+            PacketKind::OneRtt => self.st_1.is_empty(),
+        }
+    }
+
     /// Whether space `k` owes a probe, and whether a record can be taken (`Recovery::probe_state_core`).
     pub fn probe_state_core(&self, k: PacketKind) -> (r: (bool, bool))
         requires

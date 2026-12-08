@@ -309,6 +309,7 @@ impl Connection {
                 None => final(self).pend@ == old(self).pend@,
                 Some((l, k, p)) => p.rec_ok() && final(self).pend@ == pend_with(pend_empty(), k, desc_pieces(p.frames@)),
             },
+            old(self).rs is Some ==> final(self).rs is Some && super::rec_room::pump_round(old(self).rs->0, final(self).rs->0),
             old(bud).n() - final(bud).n() <= crate::api::cost::x_rec(2),
     {
         proof { reveal(parts::wf_pn); }
@@ -317,7 +318,11 @@ impl Connection {
         let mut res: Option<(bool, PacketKind, SentRecord)> = None;
         if let Some(r) = &mut self.rs {
             let now = r.clock_val();
+            let ghost r0 = *r;
             res = r.pump_b(mad, now, Tracked(bud));
+            proof {
+                super::rec_room::lemma_pump_timer(r0.view(), r.view(), mad, now);
+            }
         }
         proof {
             o.lemma_rec_backlog_rs();
@@ -441,6 +446,7 @@ impl Connection {
             final(self).rec_w() <= old(self).rec_w(),
             old(self).rec_backlog_spec() ==> final(self).rec_w() < old(self).rec_w(),
             final(self).rx_measure() <= old(self).rx_measure(),
+            old(self).rs is Some ==> final(self).rs is Some && super::rec_room::pump_round(old(self).rs->0, final(self).rs->0),
             old(bud).n() - final(bud).n() <= c_pump_rec(),
     {
         let ghost o = *self;
