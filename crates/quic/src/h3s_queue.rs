@@ -171,6 +171,34 @@ impl PendQ {
         self.entries.push(e);
     }
 
+    /// Entry `i` written up to `off`: the data stays whole.
+    pub fn set_off(&mut self, i: usize, off: usize)
+        requires
+            old(self).wf(),
+            i < old(self).view().len(),
+            off <= old(self).view()[i as int].data.len(),
+        ensures
+            final(self).wf(),
+            final(self).cur == old(self).cur,
+            final(self).view() == old(self).view().update(
+                i as int,
+                SpecPending { off: off as nat, ..old(self).view()[i as int] },
+            ),
+    {
+        proof {
+            self.entries.lemma_wf();
+        }
+        let e = self.entries.replace(i, PEntry { id: 0, data: Vec::new(), off: 0, fin: false });
+        let e2 = PEntry { id: e.id, data: e.data, off, fin: e.fin };
+        self.entries.set(i, e2);
+        proof {
+            let v0 = old(self).view();
+            let w = SpecPending { off: off as nat, ..v0[i as int] };
+            assert(self.view() =~= v0.update(i as int, w));
+            lemma_bytes_update(v0, i as int, w);
+        }
+    }
+
     /// Stream `id`'s entry removed (its writes are dropped: H34-R2). The others stay.
     pub fn remove_id(&mut self, id: u64)
         requires
