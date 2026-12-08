@@ -1,4 +1,4 @@
-//! The secret-reach check's flow test (verified against `taint::flow_ok`): whether a reached fn's
+//! The secret-reach check's flow test (verified against `taint_kind::kflow_ok`): whether a reached fn's
 //! flows are clean, so that the check may follow it instead of needing an `exclude` entry.
 use crate::look::*;
 use crate::mir::*;
@@ -8,6 +8,11 @@ use crate::taint::*;
 use crate::taint_run::*;
 #[allow(unused_imports)]
 use crate::taint_x::*;
+#[allow(unused_imports)]
+use crate::taint_kind::*;
+use crate::taint_kx::{x_kop, KX, TyM};
+#[cfg(verus_keep_ghost)]
+use crate::taint_kx::{kview, rpre, tym_ok};
 use vstd::prelude::*;
 
 verus! {
@@ -47,7 +52,7 @@ fn op_iok_x(t: &Vec<bool>, off: &Vec<usize>, i: usize, o: &Operand) -> (r: bool)
 
 /// Some local of operand `o` is tainted.
 fn op_t(t: &Vec<bool>, off: &Vec<usize>, i: usize, o: &Operand) -> (r: bool)
-    requires row_ok(t@, off@, i),
+    requires i + 1 < off@.len(), offs_ok(off@, (off@.len() - 1) as nat, t@.len()),
     ensures r == any_t(tview(t@, off@), i as nat, op_locals(*o)),
 {
     let mut v: Vec<usize> = Vec::new();
@@ -80,17 +85,6 @@ fn rv_iok_x(t: &Vec<bool>, off: &Vec<usize>, i: usize, rv: &Rvalue) -> (r: bool)
     }
 }
 
-fn bin_vt_x(t: &Vec<bool>, off: &Vec<usize>, i: usize, op: &BinOp, a: &Operand, b: &Operand) -> (r: bool)
-    requires row_ok(t@, off@, i),
-    ensures r == bin_vt_ok(tview(t@, off@), i as nat, *op, *a, *b),
-{
-    let dv = matches!(op, BinOp::Div | BinOp::Rem | BinOp::Unknown(_));
-    let sh = matches!(op, BinOp::Shl | BinOp::ShlUnchecked | BinOp::Shr | BinOp::ShrUnchecked | BinOp::Offset);
-    let ta = op_t(t, off, i, a);
-    let tb = op_t(t, off, i, b);
-    !(dv && (ta || tb)) && !(sh && tb)
-}
-
 fn x_ptrish(m: &MirCrate, t: Ty, fuel: usize) -> (r: bool)
     ensures r == ptrish(*m, t, fuel as nat),
     decreases fuel,
@@ -109,7 +103,7 @@ fn x_ptrish(m: &MirCrate, t: Ty, fuel: usize) -> (r: bool)
     }
 }
 
-fn x_op_ty(m: &MirCrate, b: &Body, o: &Operand) -> (r: Option<Ty>)
+pub fn x_op_ty(m: &MirCrate, b: &Body, o: &Operand) -> (r: Option<Ty>)
     ensures r == op_ty(*m, *b, *o),
 {
     match o {
@@ -126,31 +120,6 @@ fn cast_vt_x(m: &MirCrate, b: &Body, k: &CastKind, o: &Operand, ty: Ty) -> (r: b
         | CastKind::Unknown(_)) { return true; }
     if !matches!(k, CastKind::Transmute) { return false; }
     x_ptrish(m, ty, 6) && !(match x_op_ty(m, b, o) { Some(s) => x_ptrish(m, s, 6), None => false })
-}
-
-fn rv_vt_x(m: &MirCrate, b: &Body, t: &Vec<bool>, off: &Vec<usize>, i: usize, rv: &Rvalue) -> (r: bool)
-    requires row_ok(t@, off@, i),
-    ensures r == rv_vt_ok(*m, *b, tview(t@, off@), i as nat, *rv),
-{
-    match rv {
-        Rvalue::BinaryOp(op, x, y) | Rvalue::CheckedBinaryOp(op, x, y) => bin_vt_x(t, off, i, op, x, y),
-        Rvalue::Cast(k, o, ty) => !(cast_vt_x(m, b, k, o, *ty) && op_t(t, off, i, o)),
-        _ => true,
-    }
-}
-
-fn stmt_flow_x(m: &MirCrate, b: &Body, t: &Vec<bool>, off: &Vec<usize>, i: usize, s: &Statement) -> (r: bool)
-    requires row_ok(t@, off@, i),
-    ensures r ==> stmt_flow_ok(*m, *b, tview(t@, off@), i as nat, *s),
-{
-    match &s.kind {
-        StatementKind::Assign(p, rv) => idx_ok_x(t, off, i, &p.projection) && rv_iok_x(t, off, i, rv) && rv_vt_x(m, b, t, off, i, rv),
-        StatementKind::SetDiscriminant { place, variant_index: _ } => idx_ok_x(t, off, i, &place.projection),
-        StatementKind::Intrinsic(NonDivergingIntrinsic::Assume(o)) => op_iok_x(t, off, i, o),
-        StatementKind::Intrinsic(NonDivergingIntrinsic::CopyNonOverlapping(c)) =>
-            op_iok_x(t, off, i, &c.src) && op_iok_x(t, off, i, &c.dst) && op_iok_x(t, off, i, &c.count) && !op_t(t, off, i, &c.count),
-        _ => true,
-    }
 }
 
 fn term_flow_x(t: &Vec<bool>, off: &Vec<usize>, i: usize, tk: &TerminatorKind) -> (r: bool)
@@ -177,32 +146,87 @@ fn term_flow_x(t: &Vec<bool>, off: &Vec<usize>, i: usize, tk: &TerminatorKind) -
     }
 }
 
-/// `flow_ok` of fn `i` (body `b`, `opq` its `body_opq`): `(true, _)` when it holds, else `(false, bb)` with the first
+/// Operand `o`'s own bytes may be secret (`kown`, only implied).
+fn x_kown(m: &MirCrate, tp: &TPol, b: &Body, t: &Vec<bool>, kx: &KX, off: &Vec<usize>, i: usize, o: &Operand, tm: &mut TyM) -> (r: bool)
+    requires rpre(t@, off@, *kx, i), tym_ok(*m, *old(tm)),
+    ensures tym_ok(*m, *final(tm)), kown(*m, *tp, *b, tview(t@, off@), kview(*kx, off@), i as nat, *o) ==> r,
+{
+    let x = x_kop(m, tp, b, t, kx, off, i, o, tm);
+    x.0 || x.1
+}
+
+fn krv_vt_x(m: &MirCrate, tp: &TPol, b: &Body, t: &Vec<bool>, kx: &KX, off: &Vec<usize>, i: usize, rv: &Rvalue, tm: &mut TyM) -> (r: bool)
+    requires rpre(t@, off@, *kx, i), tym_ok(*m, *old(tm)),
+    ensures tym_ok(*m, *final(tm)), r ==> krv_vt_ok(*m, *tp, *b, tview(t@, off@), kview(*kx, off@), i as nat, *rv),
+{
+    match rv {
+        Rvalue::BinaryOp(op, x, y) | Rvalue::CheckedBinaryOp(op, x, y) => {
+            let dv = matches!(op, BinOp::Div | BinOp::Rem | BinOp::Unknown(_));
+            let sh = matches!(op, BinOp::Shl | BinOp::ShlUnchecked | BinOp::Shr | BinOp::ShrUnchecked | BinOp::Offset);
+            let ox = x_kown(m, tp, b, t, kx, off, i, x, tm);
+            let oy = x_kown(m, tp, b, t, kx, off, i, y, tm);
+            !(dv && (ox || oy)) && !(sh && oy)
+        },
+        Rvalue::Cast(k, o, ty) => !(cast_vt_x(m, b, k, o, *ty) && x_kown(m, tp, b, t, kx, off, i, o, tm)),
+        _ => true,
+    }
+}
+
+fn kstmt_flow_x(m: &MirCrate, tp: &TPol, b: &Body, t: &Vec<bool>, kx: &KX, off: &Vec<usize>, i: usize, s: &Statement, tm: &mut TyM) -> (r: bool)
+    requires rpre(t@, off@, *kx, i), tym_ok(*m, *old(tm)),
+    ensures tym_ok(*m, *final(tm)), r ==> kstmt_flow_ok(*m, *tp, *b, tview(t@, off@), kview(*kx, off@), i as nat, *s),
+{
+    match &s.kind {
+        StatementKind::Assign(p, rv) => idx_ok_x(t, off, i, &p.projection) && rv_iok_x(t, off, i, rv) && krv_vt_x(m, tp, b, t, kx, off, i, rv, tm),
+        StatementKind::SetDiscriminant { place, variant_index: _ } => idx_ok_x(t, off, i, &place.projection),
+        StatementKind::Intrinsic(NonDivergingIntrinsic::Assume(o)) => op_iok_x(t, off, i, o),
+        StatementKind::Intrinsic(NonDivergingIntrinsic::CopyNonOverlapping(c)) =>
+            op_iok_x(t, off, i, &c.src) && op_iok_x(t, off, i, &c.dst) && op_iok_x(t, off, i, &c.count) && !x_kown(m, tp, b, t, kx, off, i, &c.count, tm),
+        _ => true,
+    }
+}
+
+fn kterm_flow_x(m: &MirCrate, tp: &TPol, b: &Body, t: &Vec<bool>, kx: &KX, off: &Vec<usize>, i: usize, tk: &TerminatorKind, tm: &mut TyM) -> (r: bool)
+    requires rpre(t@, off@, *kx, i), tym_ok(*m, *old(tm)),
+    ensures tym_ok(*m, *final(tm)), r ==> kterm_flow_ok(*m, *tp, *b, tview(t@, off@), kview(*kx, off@), i as nat, *tk),
+{
+    match tk {
+        TerminatorKind::SwitchInt { discr, targets: _ } => !x_kown(m, tp, b, t, kx, off, i, discr, tm),
+        TerminatorKind::Assert { cond, .. } => !x_kown(m, tp, b, t, kx, off, i, cond, tm),
+        _ => term_flow_x(t, off, i, tk),
+    }
+}
+
+/// `kflow_ok` of fn `i` (body `b`, `opq` its `body_opq`): `(true, _)` when it holds, else `(false, bb)` with the first
 /// block that breaks it.
-pub fn flow_x(m: &MirCrate, t: &Vec<bool>, off: &Vec<usize>, i: usize, b: &Body, opq: bool) -> (r: (bool, usize))
-    requires row_ok(t@, off@, i), opq == body_opq(*b),
-    ensures r.0 ==> flow_ok(*m, tview(t@, off@), i as nat, *b),
+pub fn kflow_x(m: &MirCrate, tp: &TPol, t: &Vec<bool>, kx: &KX, off: &Vec<usize>, i: usize, b: &Body, opq: bool, tm: &mut TyM)
+    -> (r: (bool, usize))
+    requires rpre(t@, off@, *kx, i), opq == body_opq(*b), tym_ok(*m, *old(tm)),
+    ensures tym_ok(*m, *final(tm)), r.0 ==> kflow_ok(*m, *tp, tview(t@, off@), kview(*kx, off@), i as nat, *b),
 {
     if opq { return (false, 0); }
+    let ghost tv = tview(t@, off@);
+    let ghost kv = kview(*kx, off@);
     let mut bb: usize = 0;
     while bb < b.blocks.len()
-        invariant bb <= b.blocks@.len(), row_ok(t@, off@, i),
+        invariant bb <= b.blocks@.len(), rpre(t@, off@, *kx, i), tym_ok(*m, *tm), tv == tview(t@, off@), kv == kview(*kx, off@),
             forall|x: int, k: int| 0 <= x < bb && 0 <= k < b.blocks@[x].statements@.len()
-                ==> stmt_flow_ok(*m, *b, tview(t@, off@), i as nat, #[trigger] b.blocks@[x].statements@[k]),
-            forall|x: int| 0 <= x < bb ==> term_flow_ok(tview(t@, off@), i as nat, #[trigger] b.blocks@[x].terminator.kind),
+                ==> kstmt_flow_ok(*m, *tp, *b, tv, kv, i as nat, #[trigger] b.blocks@[x].statements@[k]),
+            forall|x: int| 0 <= x < bb ==> kterm_flow_ok(*m, *tp, *b, tv, kv, i as nat, #[trigger] b.blocks@[x].terminator.kind),
         decreases b.blocks.len() - bb,
     {
         let ss = &b.blocks[bb].statements;
         let mut k: usize = 0;
         while k < ss.len()
-            invariant k <= ss@.len(), bb < b.blocks@.len(), *ss == b.blocks@[bb as int].statements, row_ok(t@, off@, i),
-                forall|q: int| 0 <= q < k ==> stmt_flow_ok(*m, *b, tview(t@, off@), i as nat, #[trigger] ss@[q]),
+            invariant k <= ss@.len(), bb < b.blocks@.len(), *ss == b.blocks@[bb as int].statements, rpre(t@, off@, *kx, i), tym_ok(*m, *tm),
+                tv == tview(t@, off@), kv == kview(*kx, off@),
+                forall|q: int| 0 <= q < k ==> kstmt_flow_ok(*m, *tp, *b, tv, kv, i as nat, #[trigger] ss@[q]),
             decreases ss.len() - k,
         {
-            if !stmt_flow_x(m, b, t, off, i, &ss[k]) { return (false, bb); }
+            if !kstmt_flow_x(m, tp, b, t, kx, off, i, &ss[k], tm) { return (false, bb); }
             k += 1;
         }
-        if !term_flow_x(t, off, i, &b.blocks[bb].terminator.kind) { return (false, bb); }
+        if !kterm_flow_x(m, tp, b, t, kx, off, i, &b.blocks[bb].terminator.kind, tm) { return (false, bb); }
         bb += 1;
     }
     (true, 0)

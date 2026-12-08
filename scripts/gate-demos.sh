@@ -2416,8 +2416,13 @@ expect_fail "sc_rel: a write-length bound only in a comment" "H3Api::on_stream_d
 # entry naming no struct, one naming a field that is no length's type, and one no tainted read relies on; a secret written
 # into a length field (`Vec::set_len`, with a `length` entry for `Vec`'s `len`); a secret written through a pointer into a
 # static that a fn the reach does not analyse returns, and through one a fn with no body returns (crates/ctmir/src/
-# taint_org.rs); a `fresh` entry naming no fn, and one the check passes without. Then the ratchet
-# (scripts/taint-ratchet.sh): an exclude, public, length or fresh count above its pin, and one below it.
+# taint_org.rs); a `fresh` entry naming no fn, and one the check passes without; by kind (crates/ctmir/src/taint_kind.rs):
+# a branch on an enum's public tag beside its secret payload passes and one on the payload fails, a secret punned into
+# an enum's tag by a transmute and by `copy_nonoverlapping` then branched on fails, a secret written through a borrow
+# into the fn's own local then branched on fails, a branch on the address of a buffer holding a secret passes, a secret
+# read back through a union as an enum then branched on fails, and the drop of an enum whose payload alone is secret
+# passes while one whose variant an excluded callee set from a secret fails in its drop glue. Then
+# the ratchet (scripts/taint-ratchet.sh): an exclude, public, length or fresh count above its pin, and one below it.
 ctf_dir=${CT_TARGET_DIR:-$root/target/ct}/front
 env -u RUSTFLAGS -u CARGO_TARGET_DIR cargo build --release --locked -q --manifest-path "$root/tools/ct-front/Cargo.toml" \
     --target-dir "$ctf_dir" || die "ct-front build failed"
@@ -2492,6 +2497,24 @@ fresh taint; echo 'fresh nosuch::f  # demo' >> "$tmp/taint/taint.txt"
 expect_fail "taint: a fresh entry naming no fn" "fail stale-fresh nosuch::f" tf
 fresh taint; echo 'fresh ct_taint::ext_buf  # demo' >> "$tmp/taint/taint.txt"
 expect_fail "taint: a fresh entry the check passes without" "fail needless-fresh ct_taint::ext_buf" tf
+fresh taint; echo 'source ct_taint::tag_ok x  # demo' >> "$tmp/taint/taint.txt"
+expect_pass "taint: a branch on an enum's public tag beside its secret payload" tf
+fresh taint; echo 'source ct_taint::payload_branch x  # demo' >> "$tmp/taint/taint.txt"
+expect_fail "taint: a branch on an enum's secret payload" "fail unlisted ct_taint ct_taint::payload_branch" tf
+fresh taint; echo 'source ct_taint::pun_tag x  # demo' >> "$tmp/taint/taint.txt"
+expect_fail "taint: a secret transmuted into an enum, then a branch on its tag" "fail unlisted ct_taint ct_taint::pun_tag" tf
+fresh taint; echo 'source ct_taint::cno_tag x  # demo' >> "$tmp/taint/taint.txt"
+expect_fail "taint: a secret copied by a copy of another pointee type into an enum, then a branch on its tag" "fail unlisted ct_taint ct_taint::cno_tag" tf
+fresh taint; echo 'source ct_taint::via_borrow x  # demo' >> "$tmp/taint/taint.txt"
+expect_fail "taint: a secret written through a borrow into a local, then branched on" "fail unlisted ct_taint ct_taint::via_borrow" tf
+fresh taint; echo 'source ct_taint::addr_ok x  # demo' >> "$tmp/taint/taint.txt"
+expect_pass "taint: a branch on the address of a buffer holding a secret" tf
+fresh taint; echo 'source ct_taint::union_tag x  # demo' >> "$tmp/taint/taint.txt"
+expect_fail "taint: a secret written into a union and read as an enum, then a branch on its tag" "fail unlisted ct_taint ct_taint::union_tag" tf
+fresh taint; echo 'source ct_taint::drop_ok x  # demo' >> "$tmp/taint/taint.txt"
+expect_pass "taint: a drop of an enum whose payload alone is secret" tf
+fresh taint; printf 'source ct_taint::drop_tag x  # demo\nexclude ct_taint::set_opt  # demo\n' >> "$tmp/taint/taint.txt"
+expect_fail "taint: a drop of an enum whose variant an excluded callee set from a secret" "fail unlisted ct_taint std::ptr::drop_glue::<std::option::Option<ct_taint::D>>" tf
 # ct-lib.sh's glue_covered: a manifest-parsers.txt root in a crate no glue run checks fails (the verdict rule's premise)
 gcv() { sh -c 'set -eu; fail() { echo "ct-check: $*" >&2; exit 1; }; . "$1"; shift; glue_covered "$@"' sh "$root/scripts/ct-lib.sh" "$@"; }
 expect_pass "glue_covered" gcv "$root/tools/ct-driver/manifest-parsers.txt" tls quictls quic shell
