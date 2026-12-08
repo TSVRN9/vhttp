@@ -171,6 +171,10 @@ proof fn lemma_sat_timers(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_pee
     assert forall|q: u64| #[trigger] z.paths.paths.has(q) implies q == 0 by {
         assert(z.paths.paths.ids().contains(q));
     }
+    // H34F-R3: nothing appended, the streams unchanged.
+    let e = z.streams.events;
+    assert(ev_pushed(e, e) =~= Seq::<SpecStreamEvent>::empty());
+    assert(event_views(e) + ev_pushed(e, e) =~= event_views(e));
 }
 
 /// The TLS boundary's relations.
@@ -369,6 +373,8 @@ pub open spec fn sat_open_streams(w: SatOpen, p: SatOpenParts) -> bool {
     &&& p.s0.peer_limit(false) == w.tp.initial_max_streams_uni
     &&& p.s1.wf() && !p.s1.failed_spec() && p.s1.rx_live(0) && !p.s1.is_released(0)
     &&& peer_limits_kept(p.s0, p.s1)
+    &&& peer_step(p.s0, p.s1, ev_pushed(Seq::<StreamEvent>::empty(), p.ev1))
+    &&& ev_appended(Seq::<StreamEvent>::empty(), p.ev1)
     &&& p.s2.wf() && release_step(p.s1, p.s2, 0)
     &&& p.s3.wf() && !p.s3.failed_spec()
     &&& peer_step(p.s2, p.s3, ev_pushed(Seq::empty(), p.evb))
@@ -680,6 +686,10 @@ proof fn lemma_sat_open_dgram(w: SatOpen, p: SatOpenParts)
     assert(recv_counted(zo.v_amp_trace(0), zs.v_amp_trace(0), 1200));
     assert(zs.v_crypto_kept_g(zo, plains_crypto(seq![w.pkt])));
     assert(frame_on_datagram(zo, zs));
+    // H34F-R3: the frame's step on stream 0, the peer limits kept.
+    assert(zo.streams.events =~= Seq::<StreamEvent>::empty());
+    assert(conn_peer_step(zo, zs));
+    assert(conn_limits_kept(zo, zs));
 }
 
 /// The stream ops after the datagram: release, the events polled, one backlog step, an empty write, a reset and a

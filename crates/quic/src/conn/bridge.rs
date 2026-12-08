@@ -1195,6 +1195,8 @@ pub(super) proof fn lemma_step_on_datagram(old: Connection, new: Connection, pat
     requires
         Connection::on_datagram_ensures(old, new, path, datagram_len, packets, error, now, rand, r),
         frame_on_datagram(old.view_spec(), new.view_spec()),
+        conn_peer_step(old.view_spec(), new.view_spec()),
+        conn_limits_kept(old.view_spec(), new.view_spec()),
     ensures
         conn_step_on_datagram(old.view_spec(), new.view_spec(), path, datagram_len, crate::protect::plains_view(packets@), crate::protect::error_view(error), now, rand@),
 {
@@ -1278,6 +1280,7 @@ pub(super) proof fn lemma_step_on_timeout(old: Connection, new: Connection, now:
     requires
         Connection::on_timeout_ensures(old, new, now, rand),
         frame_on_timeout(old.view_spec(), new.view_spec()),
+        conn_peer_step(old.view_spec(), new.view_spec()),
     ensures
         conn_step_on_timeout(old.view_spec(), new.view_spec(), now, rand@),
 {
@@ -1343,6 +1346,7 @@ pub(super) proof fn lemma_step_poll_transmit(old: Connection, new: Connection, n
     requires
         Connection::poll_transmit_ensures(old, new, now, r),
         frame_poll_transmit(old.view_spec(), new.view_spec()),
+        conn_peer_step(old.view_spec(), new.view_spec()),
     ensures
         conn_step_poll_transmit(old.view_spec(), new.view_spec(), now, match r { Some(d) => Some(d@), None => None }),
 {
