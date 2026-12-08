@@ -638,6 +638,29 @@ proof fn lemma_cut_pieces(r1: RecSpaces, r0: RecSpaces, k: PacketKind, kept: Seq
     }
 }
 
+/// A pump step keeps the spaces' generations and the paths' slots (the connection's `wf_pn` ties).
+proof fn lemma_pump_dom(v: SpecRecovery, w: SpecRecovery, mad: u64, now: u64)
+    requires
+        rec_inv(v),
+        rec_step_pump(v, w, mad, now),
+    ensures
+        w.space_gen == v.space_gen,
+        w.cc.dom() == v.cc.dom(),
+{
+    if v.teardown > 0 {
+    } else if v.backlog.len() == 0 {
+    } else {
+        let b = v.backlog[0];
+        let r = b.records[b.next as int];
+        assert(v.cc.contains_key(r.path));
+        let live = b.gen == v.space_gen[b.space as int];
+        if live {
+            let mid = pump_account(v, b, r, now);
+            assert(mid.cc.dom() =~= v.cc.dom());
+        }
+    }
+}
+
 proof fn lemma_desc_pieces_empty()
     ensures
         desc_pieces(Seq::<RecFrame>::empty()) == Multiset::<PieceKey>::empty(),
@@ -1712,6 +1735,8 @@ impl RecSpaces {
                     &&& forall|k: PacketKind| sp(k) != sp(k0) ==> #[trigger] final(self).pieces(k) == old(self).pieces(k)
                 },
             },
+            final(self).view().space_gen == old(self).view().space_gen,
+            final(self).view().cc.dom() == old(self).view().cc.dom(),
             old(bud).n() - final(bud).n() <= x_rec(2),
     {
         let ghost v = self.rec.v();
@@ -1726,6 +1751,7 @@ impl RecSpaces {
             assert(store_link(self.rec.v(), PacketKind::Handshake, recs_view(self.st_h.ents())));
             assert(store_link(self.rec.v(), PacketKind::OneRtt, recs_view(self.st_1.ents())));
             lemma_pump_pieces(o, *self, mad, now);
+            lemma_pump_dom(o.view(), self.view(), mad, now);
         }
         match r {
             Some((l, i, p)) => {

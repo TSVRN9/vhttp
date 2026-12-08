@@ -514,11 +514,11 @@ pub trait ConnApi: Sized {
     fn backlog_step(&mut self, Tracked(b): Tracked<&mut Budget>)
         requires
             old(self).wf(),
-            old(b).n() >= x_conn(0),
+            old(b).n() >= x_bstep(),
         ensures
             final(self).wf(),
             conn_step_backlog_step(old(self).view(), final(self).view()),
-            old(b).n() - final(b).n() <= x_conn(0),
+            old(b).n() - final(b).n() <= x_bstep(),
     ;
 
     /// A Closed connection's Initial and Handshake spaces are discarded (RFC 9000 §10.2): their send contexts and

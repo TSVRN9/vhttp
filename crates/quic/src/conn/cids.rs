@@ -2572,6 +2572,22 @@ fn part_lost_b(p: &mut SendStream, off: u64, len: u64, fin: bool, Tracked(bud): 
 
 // ---- QC6-CUT: the handlers on a record's descriptor (`RecFrame`), what the pump reports: twins of the `_b` handlers above.
 impl Connection {
+    /// What reporting one record descriptor writes: the streams, the CRYPTO send contexts, the HANDSHAKE_DONE state,
+    /// the connection-ID tables and `pend`; every other field is as it was (the frame `backlog_step` keeps).
+    #[verifier::opaque]
+    pub(super) open(super) spec fn rec_kept(o: Connection, c: Connection) -> bool {
+        c == (Connection {
+            streams: c.streams,
+            ctx_i: c.ctx_i,
+            ctx_h: c.ctx_h,
+            hs_done: c.hs_done,
+            peer_cids: c.peer_cids,
+            local_cids: c.local_cids,
+            pend: c.pend,
+            ..o
+        })
+    }
+
     #[verifier::spinoff_prover]
     pub(super) fn on_acked_stream_rec_b(&mut self, k: PacketKind, d: &RecFrame, Tracked(bud): Tracked<&mut Budget>)
         requires
@@ -2580,6 +2596,10 @@ impl Connection {
             piece_of(frame_of_desc(*d)) matches Some(key) ==> pend_of(old(self).pend@, k).count(key) > 0,
             old(bud).n() >= c_ack_part() + c_gc(),
         ensures
+            Connection::rec_kept(*old(self), *final(self)),
+            Connection::streams_quiet(*old(self), *final(self)),
+            final(self).events == old(self).events,
+            final(self).budgeted() == old(self).budgeted(),
             final(self).paths == old(self).paths,
             final(self).wf(),
             final(self).frames_kept_np(*old(self)),
@@ -2599,6 +2619,7 @@ impl Connection {
             final(self).n_live() <= old(self).n_live(),
             old(bud).n() - final(bud).n() <= c_ack_part() + (old(self).n_live() - final(self).n_live()) * c_gc(),
     {
+        proof { reveal(Connection::rec_kept); }
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         let _ = k;  // the space, read by the proof only
         proof {
@@ -2627,6 +2648,10 @@ impl Connection {
             piece_of(frame_of_desc(*d)) matches Some(key) ==> pend_of(old(self).pend@, k).count(key) > 0,
             old(bud).n() >= c_ack_part() + c_gc(),
         ensures
+            Connection::rec_kept(*old(self), *final(self)),
+            Connection::streams_quiet(*old(self), *final(self)),
+            final(self).events == old(self).events,
+            final(self).budgeted() == old(self).budgeted(),
             final(self).paths == old(self).paths,
             final(self).wf(),
             final(self).frames_kept_np(*old(self)),
@@ -2670,6 +2695,10 @@ impl Connection {
             piece_of(frame_of_desc(*d)) matches Some(key) ==> pend_of(old(self).pend@, k).count(key) > 0,
             old(bud).n() >= c_ack_part(),
         ensures
+            Connection::rec_kept(*old(self), *final(self)),
+            Connection::streams_quiet(*old(self), *final(self)),
+            final(self).events == old(self).events,
+            final(self).budgeted() == old(self).budgeted(),
             final(self).paths == old(self).paths,
             final(self).wf(),
             final(self).frames_kept_np(*old(self)),
@@ -2690,6 +2719,7 @@ impl Connection {
             // The CRYPTO context's set update (`on_data_acked_b`), one sending-part worker call (L-QS-1).
             old(bud).n() - final(bud).n() <= c_ack_part(),
     {
+        proof { reveal(Connection::rec_kept); }
         proof { crate::rec_frames::lemma_fd_tags(*d); reveal(parts::wf_dcids); reveal(parts::wf_parts); }
         if let RecFrame::Crypto { .. } = d {
             return self.acked_crypto_rec_b(k, d, Tracked(bud));
@@ -2731,6 +2761,10 @@ impl Connection {
             piece_of(frame_of_desc(*d)) matches Some(key) ==> pend_of(old(self).pend@, k).count(key) > 0,
             old(bud).n() >= c_ack_part(),
         ensures
+            Connection::rec_kept(*old(self), *final(self)),
+            Connection::streams_quiet(*old(self), *final(self)),
+            final(self).events == old(self).events,
+            final(self).budgeted() == old(self).budgeted(),
             final(self).paths == old(self).paths,
             final(self).wf(),
             final(self).frames_kept_np(*old(self)),
@@ -2751,6 +2785,7 @@ impl Connection {
             // The CRYPTO context's set update (`on_data_acked_b`), one sending-part worker call (L-QS-1).
             old(bud).n() - final(bud).n() <= c_ack_part(),
     {
+        proof { reveal(Connection::rec_kept); }
         proof { reveal(parts::wf_parts); }
         proof {
             Connection::lemma_report_held(*old(self), k, frame_of_desc(*d));
@@ -2809,6 +2844,10 @@ impl Connection {
             piece_of(frame_of_desc(*d)) matches Some(key) ==> pend_of(old(self).pend@, k).count(key) > 0,
             old(bud).n() >= c_ack_part(),
         ensures
+            Connection::rec_kept(*old(self), *final(self)),
+            Connection::streams_quiet(*old(self), *final(self)),
+            final(self).events == old(self).events,
+            final(self).budgeted() == old(self).budgeted(),
             final(self).crypto_same(*old(self)),
             final(self).wf(),
             final(self).frames_kept_np(*old(self)),
@@ -2866,6 +2905,10 @@ impl Connection {
             is_stream_layer_frame(frame_of_desc(*d)),
             old(bud).n() >= c_ack_part(),
         ensures
+            Connection::rec_kept(*old(self), *final(self)),
+            Connection::streams_quiet(*old(self), *final(self)),
+            final(self).events == old(self).events,
+            final(self).budgeted() == old(self).budgeted(),
             final(self).crypto_same(*old(self)),
             final(self).wf(),
             final(self).frames_kept_np(*old(self)),
@@ -2899,6 +2942,7 @@ impl Connection {
             old(bud).n() - final(bud).n() <= c_ack_part(),
             final(self).budgeted() == old(self).budgeted(),
     {
+        proof { reveal(Connection::rec_kept); }
         proof { reveal(parts::wf_pieces); reveal(parts::wf_streams); reveal(parts::wf_parts); }
         proof {
             Connection::lemma_report_held(*old(self), k, frame_of_desc(*d));
@@ -2928,6 +2972,10 @@ impl Connection {
             !is_stream_layer_frame(frame_of_desc(*d)) && !(frame_of_desc(*d) is Crypto),
             old(bud).n() >= c_ack_part(),
         ensures
+            Connection::rec_kept(*old(self), *final(self)),
+            Connection::streams_quiet(*old(self), *final(self)),
+            final(self).events == old(self).events,
+            final(self).budgeted() == old(self).budgeted(),
             final(self).crypto_same(*old(self)),
             final(self).wf(),
             final(self).frames_kept_np(*old(self)),
@@ -2961,6 +3009,7 @@ impl Connection {
             old(bud).n() - final(bud).n() <= c_ack_part(),
             final(self).budgeted() == old(self).budgeted(),
     {
+        proof { reveal(Connection::rec_kept); }
         proof { crate::rec_frames::lemma_fd_tags(*d); reveal(parts::wf_dcids); reveal(parts::wf_parts); }
         proof {
             Connection::lemma_report_held(*old(self), k, frame_of_desc(*d));
@@ -2994,6 +3043,10 @@ impl Connection {
             piece_of(frame_of_desc(*d)) matches Some(key) ==> pend_of(old(self).pend@, k).count(key) > 0,
             old(bud).n() >= c_ack_part(),
         ensures
+            Connection::rec_kept(*old(self), *final(self)),
+            Connection::streams_quiet(*old(self), *final(self)),
+            final(self).events == old(self).events,
+            final(self).budgeted() == old(self).budgeted(),
             final(self).crypto_same(*old(self)),
             final(self).wf(),
             final(self).frames_kept_np(*old(self)),
@@ -3027,6 +3080,7 @@ impl Connection {
             old(bud).n() - final(bud).n() <= c_ack_part(),
             final(self).budgeted() == old(self).budgeted(),
     {
+        proof { reveal(Connection::rec_kept); }
         proof { reveal(parts::wf_pieces); reveal(parts::wf_parts); }
         proof {
             Connection::lemma_report_held(*old(self), k, frame_of_desc(*d));
