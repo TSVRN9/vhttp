@@ -136,6 +136,73 @@ impl Connection {
         }
     }
 
+    /// The budgeted chain's recovery (`rs`) by its view: SpecConn's `rs` (tools/sc_conn_view.py maps it there).
+    pub open(super) spec fn rs_view(&self) -> Option<crate::api_spec::conn_api::SpecRecovery> {
+        match self.rs {
+            Some(r) => Some(r.view()),
+            None => None,
+        }
+    }
+
+    //= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.1
+    //# When an ack-eliciting packet is transmitted, the sender schedules a
+    //# timer for the PTO period as follows:
+    //
+    //= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.2.1
+    //# If
+    //# no additional data can be sent, the server's PTO timer MUST NOT be
+    //# armed until datagrams have been received from the client because
+    //# packets sent on PTO count against the anti-amplification limit.
+    /// Space `k`'s loss detection timer must run on `rs` (RFC 9002 A.8 `SetLossDetectionTimer`): Open, the space live
+    /// (§6.4: keys not discarded; §6.2.1: 1-RTT only once the handshake is confirmed, `complete` at a server) and a
+    /// record of it in flight in its store (`space_count` less the backlog's unprocessed records, which acknowledged or
+    /// lost are out of flight), unless §8.1 blocks sending (§6.2.2.1) or the PTO already fired and its probe is owed
+    /// (A.9: the probe goes out at the next `poll_transmit`; carryover sc-qc6-probe-progress).
+    pub open(super) spec fn rec_due(&self, k: PacketKind) -> bool {
+        &&& self.lc.phase_spec() is Open
+        &&& self.rs_view() matches Some(v) && {
+            &&& v.space_count[crate::api::recovery::sp(k)] > crate::api::recovery::bl_count(v, k)
+            &&& v.probes_owed[crate::api::recovery::sp(k)] == 0
+        }
+        &&& self.live(k)
+        &&& !self.amp_blocked_spec()
+    }
+
+    //= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.1
+    //# The PTO period is the amount of time that a sender ought to wait for
+    //# an acknowledgment of a sent packet.
+    /// The deadline of space `k` on `rs` (A.8): its loss time if set, else the PTO period after its last in-flight
+    /// send (`last_sent`, A.3's `time_of_last_ack_eliciting_packet`), on the active path's estimator.
+    pub open(super) spec fn rec_deadline(&self, k: PacketKind) -> u64 {
+        let v = self.rs_view()->0;
+        match v.loss_time[crate::api::recovery::sp(k)] {
+            Some(t) => t,
+            None => crate::recovery::sat_add(
+                v.last_sent[crate::api::recovery::sp(k)],
+                crate::api::recovery::pto_period_spec(v, self.paths.active_spec(), k, self.peer_mad_spec()),
+            ),
+        }
+    }
+
+    /// Space `k`'s timer on `rs`, when it must run.
+    pub open(super) spec fn rs_term(&self, k: PacketKind) -> Option<u64> {
+        if self.rec_due(k) {
+            Some(self.rec_deadline(k))
+        } else {
+            None
+        }
+    }
+
+    //= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.1
+    //# A sender SHOULD restart its PTO timer every time an ack-eliciting
+    //# packet is sent or acknowledged, or when Initial or Handshake keys are
+    //# discarded (Section 4.9 of [QUIC-TLS]).
+    /// QC6-CUT4 liveness (class C7): `r` is armed, no later than space `k`'s deadline, whenever `rs` has a record of `k`
+    /// in flight and none of `rec_due`'s RFC exceptions holds.
+    pub open spec fn rec_armed(&self, r: Option<u64>) -> bool {
+        forall|k: PacketKind| #[trigger] self.rec_due(k) ==> r is Some && r->0 <= self.rec_deadline(k)
+    }
+
     /// `r` is no later than every deadline `on_timeout` and `poll_transmit` act on, so a shell that
     /// sleeps until `r` misses none. A Closed connection has none: `lc.deadline` is stale there.
     pub open(super) spec fn timers_cover(&self, r: Option<u64>) -> bool {
@@ -144,6 +211,7 @@ impl Connection {
                 &&& covers(r, self.idle_term())
                 &&& forall|k: PacketKind| covers(r, #[trigger] self.ack_term(k))
                 &&& forall|k: PacketKind| covers(r, #[trigger] self.pto_term(k))
+                &&& forall|k: PacketKind| covers(r, #[trigger] self.rs_term(k))
                 &&& forall|q: PathId|
                     #[trigger] self.paths.has(q) && timed(self.paths.path(q)) ==> covers(
                         r,
@@ -183,7 +251,7 @@ impl Connection {
         &&& self.recovery == o.recovery
         &&& self.sent_i == o.sent_i
         &&& self.sent_h == o.sent_h
-        &&& self.sent_1 == o.sent_1
+        &&& self.sent_1 == o.sent_1        &&& self.rs == o.rs
     }
 
     /// What a send leaves alone among what the timer terms read, and the Initial CRYPTO stream.
@@ -199,6 +267,15 @@ impl Connection {
         &&& self.complete == o.complete
         &&& self.paths == o.paths
         &&& self.lc == o.lc
+        &&& self.rs_view() == o.rs_view()
+    }
+
+    /// A send from `o` at `t` left each timer on `rs` as it was, stopped it, or moved it after `t` (a PTO period after
+    /// a send at `t`, or saturated).
+    pub(super) open(super) spec fn rs_tx_later(&self, o: Connection, t: u64) -> bool {
+        forall|k: PacketKind|
+            #[trigger] self.rs_term(k) == o.rs_term(k) || self.rs_term(k) is None || t < self.rs_term(k)->0
+                || self.rs_term(k) == Some(u64::MAX)
     }
 
     /// A send from `o` at `t` moved a timer only to a start at or after `t`, and left the
@@ -221,6 +298,7 @@ impl Connection {
                 #[trigger] self.sent(k).inflight_spec() == o.sent(k).inflight_spec() || (self.sent(k).inflight_spec().len() > 0
                     && t <= self.sent(k).inflight_spec().last().time)
             &&& o.amp_blocked_spec() ==> self.amp_blocked_spec()
+            &&& self.rs_tx_later(o, t)
             &&& forall|q: PathId|
                 #[trigger] self.paths.has(q) && timed(self.paths.path(q)) ==> o.paths.has(q) && (self.paths.path(q).challenge
                     == o.paths.path(q).challenge && timed(o.paths.path(q)) || t <= self.paths.path(q).challenge.unwrap().1)
@@ -297,6 +375,7 @@ impl Connection {
             self.live_i == o.live_i,
             self.live_h == o.live_h,
             self.complete == o.complete,
+            self.rs_view() == o.rs_view(),
             self.idle.last == o.idle.last || now <= self.idle.last,
             g.time == now,
             self.sent(k).inflight_spec() == o.sent(k).inflight_spec().push(g),
@@ -364,6 +443,9 @@ impl Connection {
                 assert(self.sent(k).inflight_spec() == o.sent(k).inflight_spec() || (self.sent(k).inflight_spec().len() > 0
                     && t <= self.sent(k).inflight_spec().last().time));
             }
+            assert forall|k: PacketKind| later(#[trigger] self.rs_term(k), now) by {
+                assert(later(o.rs_term(k), now));
+            }
             assert forall|q: PathId| #[trigger] self.paths.has(q) && timed(self.paths.path(q)) implies now < expiry(self.paths.path(q), self.pto_spec()) by {
                 assert(o.paths.has(q));
                 if self.paths.path(q).challenge == o.paths.path(q).challenge && timed(o.paths.path(q)) {
@@ -380,6 +462,7 @@ impl Connection {
             Phase::Open => {
                 &&& later(self.idle_term(), now)
                 &&& forall|k: PacketKind| later(#[trigger] self.pto_term(k), now)
+                &&& forall|k: PacketKind| later(#[trigger] self.rs_term(k), now)
                 &&& forall|q: PathId|
                     #[trigger] self.paths.has(q) && timed(self.paths.path(q)) ==> now < expiry(
                         self.paths.path(q),
@@ -488,6 +571,10 @@ impl Connection {
                     assert(self.pto_term(k) == o.pto_term(k));
                     assert(later(o.pto_term(k), t));
                 }
+                assert forall|k: PacketKind| later(#[trigger] self.rs_term(k), t) by {
+                    assert(self.rs_term(k) == o.rs_term(k));
+                    assert(later(o.rs_term(k), t));
+                }
             }
         }
     }
@@ -578,6 +665,7 @@ impl Connection {
             self.paths == s3.paths,
             self.clocks_kept(s3),
             forall|k: PacketKind| later(#[trigger] s3.pto_term(k), t),
+            forall|k: PacketKind| later(#[trigger] s3.rs_term(k), t),
             s3.lc == s5.lc,
             s3.paths == s5.paths,
             s3.idle == s2.idle,
@@ -601,6 +689,16 @@ impl Connection {
                 PacketKind::OneRtt => {},
             }
         }
+        assert forall|k: PacketKind| later(#[trigger] self.rs_term(k), t) by {
+            assert(later(s3.rs_term(k), t));
+            assert(self.live(k) == s3.live(k)) by {
+                match k {
+                    PacketKind::Initial => {},
+                    PacketKind::Handshake => {},
+                    PacketKind::OneRtt => {},
+                }
+            }
+        }
         assert forall|q: PathId| #[trigger] self.paths.has(q) && timed(self.paths.path(q)) implies t < expiry(self.paths.path(q), self.pto_spec()) by {
             assert(s5.paths.has(q));
             assert(t < expiry(self.paths.path(q), pto0));
@@ -617,6 +715,9 @@ impl Connection {
         if self.lc.phase_spec() is Open {
             assert forall|k: PacketKind| later(#[trigger] self.pto_term(k), now) by {
                 assert(later(self.pto_term(k), t));
+            }
+            assert forall|k: PacketKind| later(#[trigger] self.rs_term(k), now) by {
+                assert(later(self.rs_term(k), t));
             }
             assert forall|q: PathId| #[trigger] self.paths.has(q) && timed(self.paths.path(q)) implies now < expiry(self.paths.path(q), self.pto_spec()) by {
                 assert(t < expiry(self.paths.path(q), self.pto_spec()));
@@ -714,6 +815,38 @@ impl Connection {
         self.recovery.pto_deadline(k, self.sent_ref(k).last_sent_time(), self.peer_mad(), blocked)
     }
 
+    /// Space `k`'s timer on `rs` (`rs_term`), on no budget.
+    #[verifier::spinoff_prover]
+    pub(super) fn rs_deadline_of(&self, k: PacketKind) -> (r: Option<u64>)
+        requires
+            self.wf(),
+            self.lc.phase_spec() is Open,
+        ensures
+            r == self.rs_term(k),
+    {
+        proof { reveal(parts::wf_parts); reveal(parts::wf_pn); }
+        if !self.is_live(k) {
+            return None;
+        }
+        let h = self.hs_path;
+        if !matches!(self.paths.state(h), PathState::Validated) && self.paths.budget(h) == 0 {
+            return None;
+        }
+        match &self.rs {
+            None => None,
+            Some(r) => {
+                let a = self.paths.active();
+                proof {
+                    self.paths.lemma_wf();
+                    r.lemma_wf();
+                    assert(self.paths.ids().contains(a));
+                    assert(r.view().cc.contains_key(a));
+                }
+                r.timer_core(k, a, self.peer_mad())
+            },
+        }
+    }
+
     /// The earliest deadline of an Open connection.
     #[verifier::spinoff_prover]
     pub(super) fn open_timeout(&self) -> (r: Option<u64>)
@@ -723,6 +856,7 @@ impl Connection {
         ensures
             self.timers_cover(r),
             forall|now: u64| #[trigger] self.timers_later(now) && self.acks_later(now) ==> later(r, now),
+            self.rec_armed(r),
     {
         proof { reveal(parts::wf_parts); }
         let m0 = self.idle_deadline();
@@ -735,9 +869,15 @@ impl Connection {
         //= https://www.rfc-editor.org/rfc/rfc9000#section-9.4
         //# This timer SHOULD be set as described in Section 6.2.1 of
         //# [QUIC-RECOVERY] and MUST NOT be more aggressive.
+        let r6 = earlier(m6, self.rs_deadline_of(PacketKind::Initial));
+        let r7 = earlier(r6, self.rs_deadline_of(PacketKind::Handshake));
+        let r8 = earlier(r7, self.rs_deadline_of(PacketKind::OneRtt));
         let pd = self.paths.deadline(self.pto());
-        let m7 = earlier(m6, pd);
+        let m7 = earlier(r8, pd);
         proof {
+            lemma_covers_chain(m7, r8, r7);
+            lemma_covers_chain(m7, r7, r6);
+            lemma_covers_chain(m7, r6, m6);
             lemma_covers_chain(m7, m6, m5);
             lemma_covers_chain(m7, m5, m4);
             lemma_covers_chain(m7, m4, m3);
@@ -759,6 +899,18 @@ impl Connection {
                     PacketKind::OneRtt => lemma_covers_chain(m7, m6, self.pto_term(k)),
                 }
             }
+            assert forall|k: PacketKind| covers(m7, #[trigger] self.rs_term(k)) by {
+                match k {
+                    PacketKind::Initial => lemma_covers_chain(m7, r6, self.rs_term(k)),
+                    PacketKind::Handshake => lemma_covers_chain(m7, r7, self.rs_term(k)),
+                    PacketKind::OneRtt => lemma_covers_chain(m7, r8, self.rs_term(k)),
+                }
+            }
+            assert(self.rec_armed(m7)) by {
+                assert forall|k: PacketKind| #[trigger] self.rec_due(k) implies m7 is Some && m7->0 <= self.rec_deadline(k) by {
+                    assert(covers(m7, self.rs_term(k)));
+                }
+            }
             assert forall|q: PathId| #[trigger] self.paths.has(q) && timed(self.paths.path(q)) implies covers(
                 m7,
                 Some(expiry(self.paths.path(q), self.pto_spec())),
@@ -773,6 +925,9 @@ impl Connection {
                 assert(later(self.pto_term(PacketKind::Initial), now));
                 assert(later(self.pto_term(PacketKind::Handshake), now));
                 assert(later(self.pto_term(PacketKind::OneRtt), now));
+                assert(later(self.rs_term(PacketKind::Initial), now));
+                assert(later(self.rs_term(PacketKind::Handshake), now));
+                assert(later(self.rs_term(PacketKind::OneRtt), now));
                 if let Some(d) = pd {
                     let q = choose|q: PathId| #[trigger] self.paths.has(q) && timed(self.paths.path(q)) && d == expiry(self.paths.path(q), self.pto_spec());
                     assert(self.paths.has(q) && timed(self.paths.path(q)));
@@ -790,6 +945,7 @@ impl Connection {
         ensures
             self.timers_cover(r),
             forall|now: u64| #[trigger] self.timers_later(now) && self.acks_later(now) ==> later(r, now),
+            self.rec_armed(r),
     {
         match self.lc.phase() {
             Phase::Closed => None,
@@ -853,6 +1009,7 @@ impl Connection {
             forall|j: PacketKind| j != k ==> #[trigger] final(self).sent(j) == old(self).sent(j),
             old(self).recovery.pto_count_spec() <= final(self).recovery.pto_count_spec(),
             final(self).now == old(self).now,
+            final(self).budgeted() == old(self).budgeted(),
     {
         proof { reveal(parts::wf_pn); reveal(parts::wf_parts); }
         let mut lost: Vec<SentPacket> = Vec::new();
@@ -975,6 +1132,7 @@ impl Connection {
             old(self).recovery.pto_count_spec() <= final(self).recovery.pto_count_spec(),
             forall|k: PacketKind| later(#[trigger] final(self).pto_term(k), t),
             final(self).now == old(self).now,
+            final(self).budgeted() == old(self).budgeted(),
     {
         let ghost s0 = *self;
         let i = PacketKind::Initial;
@@ -1125,7 +1283,8 @@ impl Connection {
     //# state.
     // Both in every phase but Closed (`on_timeout`); `next_timeout` wakes for them in Closing and
     // Draining too.
-    // ponytail: only two validated paths are remembered, so after 0→1→2 with both 1 and 2 failing we close although 0 might still work (liveness only); a longer validated history if migration chains matter.
+    // Only two validated paths are remembered, so after 0→1→2 with both 1 and 2 failing the connection closes although 0
+    // might still work (liveness only): carryover sc-cf-validated-history.
     /// The active path is no longer usable: back to the last validated one, which `Paths::wf` makes
     /// usable. It takes an unused CID if it has lost its own, so `wf_dcids` holds; with none left,
     /// or no such path, the connection closes silently.
@@ -1308,6 +1467,8 @@ impl Connection {
     /// The timers `next_timeout` named. The clock never goes back, so a late or early `now` is safe.
     pub fn on_timeout(&mut self, now: u64, rand: &[u8; RAND_LEN])
         requires
+            // QC6CUT4-R2: the pre-cutover chain runs only on a connection without `rs` (as QC6CUT2-R4).
+            !old(self).budgeted(),
             old(self).wf(),
             old(self).settled(),
         ensures
@@ -1319,6 +1480,8 @@ impl Connection {
     #[verifier::spinoff_prover]
     pub(super) fn on_timeout_body(&mut self, now: u64, rand: &[u8; RAND_LEN])
         requires
+            // QC6CUT4-R2: the pre-cutover chain runs only on a connection without `rs` (as QC6CUT2-R4).
+            !old(self).budgeted(),
             old(self).wf(),
             old(self).settled(),
         ensures
@@ -1355,6 +1518,7 @@ impl Connection {
             // Step 6.
             self.issue_cids(rand);
             proof {
+                assert forall|k: PacketKind| later(#[trigger] s3.rs_term(k), t) by {}
                 self.lemma_after_timeout(s3, s2, s5, t, pto0);
             }
         }
@@ -1375,6 +1539,8 @@ impl Connection {
     #[allow(dead_code)]
     pub(super) fn settled_later(&mut self, now: u64, rand: &[u8; RAND_LEN], cap: usize) -> (r: Option<Option<u64>>)
         requires
+            // QC6CUT4-R2: the pre-cutover chain runs only on a connection without `rs` (as QC6CUT2-R4).
+            !old(self).budgeted(),
             old(self).wf(),
             old(self).settled(),
             now < u64::MAX,
@@ -1407,11 +1573,17 @@ pub open spec fn c_lost(s: Seq<SentPacket>) -> nat {
     s.len() + (1 + c_ack_part()) * rec_frames(s)
 }
 
-/// `on_timeout_b`'s bound: every space's records in flight lost (interim, carryover sc-lpq-loss-interim).
-pub open spec fn c_timeout(c: Connection) -> nat {
+/// `fire_ptos_b`'s bound: every space's records in flight lost (interim, carryover sc-lpq-loss-interim).
+pub open spec fn c_ptos(c: Connection) -> nat {
     c_lost(c.sent(PacketKind::Initial).inflight_spec()) + c_lost(c.sent(PacketKind::Handshake).inflight_spec()) + c_lost(
         c.sent(PacketKind::OneRtt).inflight_spec(),
     )
+}
+
+/// `on_timeout_b`'s bound: the old records' PTO losses (interim, carryover sc-lpq-loss-interim) and the timer's work on
+/// `rs`.
+pub open spec fn c_timeout(c: Connection) -> nat {
+    c_ptos(c) + c_rs_timeout()
 }
 
 /// Room for record `i`'s frame `j` in `fire_pto_b`: its unit, then its update.
@@ -1456,6 +1628,271 @@ proof fn lemma_lost_step(b0: nat, u0: nat, u1: nat, i: nat, cp: nat, fi: nat, j:
         b0 - u1 <= i + 1 + (1 + cp) * (fi + j + 1),
 {
     assert((1 + cp) * (fi + j + 1) == (1 + cp) * (fi + j) + (1 + cp)) by (nonlinear_arith);
+}
+
+/// QC6-CUT4: the timer's work on `rs` (RFC 9002 A.9): the path's loss delay, every space's loss pass and loss time, one
+/// PTO. A constant (ruling QC6CUT4-R6, amending QC6A-R2/R5: the three spaces' passes in one call).
+pub open spec fn c_rs_timeout() -> nat {
+    crate::api::cost::x_rec(0) + 3 * c_rs_loss() + crate::api::cost::x_rec(0)
+}
+
+/// One space's loss pass (`on_lost_b`) and loss time (`loss_time_b`).
+pub open spec fn c_rs_loss() -> nat {
+    crate::sent_store::c_st_lost() + crate::sent_store::c_st_first() + 2 * crate::api::cost::x_rec(0)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9002#section-6.1.2
+//# If packets sent prior to the largest acknowledged packet cannot yet
+//# be declared lost, then a timer SHOULD be set for the remaining time.
+/// Space `k`'s loss pass at `t` (A.10 `DetectAndRemoveLostPackets`), then its loss time, once its largest acknowledged
+/// is known: O(log n).
+pub(super) fn rs_loss_pass(r: &mut RecSpaces, k: PacketKind, t: u64, delay: u64, Tracked(bud): Tracked<&mut Budget>)
+    requires
+        old(r).wf(),
+        old(bud).n() >= c_rs_loss(),
+    ensures
+        final(r).wf(),
+        crate::api::recovery::rec_weight(final(r).view()) <= crate::api::recovery::rec_weight(old(r).view()),
+        forall|k2: PacketKind| #[trigger] final(r).store(k2).next_pn_spec() == old(r).store(k2).next_pn_spec(),
+        forall|k2: PacketKind| #[trigger] final(r).pieces(k2) == old(r).pieces(k2),
+        final(r).view().space_gen == old(r).view().space_gen,
+        final(r).view().cc.dom() == old(r).view().cc.dom(),
+        final(r).clock() == old(r).clock(),
+        forall|k2: PacketKind| #[trigger] final(r).store(k2).largest_acked_spec() == old(r).store(k2).largest_acked_spec(),
+        old(bud).n() - final(bud).n() <= c_rs_loss(),
+{
+    if r.largest_acked_core(k).is_some() {
+        let ghost r0 = *r;
+        r.on_lost_b(k, t, delay, Tracked(bud));
+        proof {
+            assert forall|k2: PacketKind| #[trigger] r.store(k2).largest_acked_spec() == r0.store(k2).largest_acked_spec() by {
+                if crate::api::recovery::sp(k2) != crate::api::recovery::sp(k) {
+                    assert(r.store(k2) == r0.store(k2));
+                } else {
+                    assert(k2 == k) by {
+                        match k2 { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
+                        match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
+                    }
+                }
+            }
+            assert forall|k2: PacketKind| #[trigger] r.store(k2).next_pn_spec() == r0.store(k2).next_pn_spec() by {
+                if crate::api::recovery::sp(k2) != crate::api::recovery::sp(k) {
+                    assert(r.store(k2) == r0.store(k2));
+                } else {
+                    assert(k2 == k) by {
+                        match k2 { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
+                        match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
+                    }
+                }
+            }
+        }
+        r.loss_time_b(k, delay, Tracked(bud));
+    }
+}
+
+/// Space `k`'s timer on recovery view `v` (`Connection::rs_term` of an Open connection whose `rs` has view `v`).
+pub open spec fn rterm(v: crate::api_spec::conn_api::SpecRecovery, live: bool, blocked: bool, a: PathId, mad: u64, k: PacketKind) -> Option<u64> {
+    let x = crate::api::recovery::sp(k);
+    if live && !blocked && v.space_count[x] > crate::api::recovery::bl_count(v, k) && v.probes_owed[x] == 0 {
+        Some(match v.loss_time[x] {
+            Some(t) => t,
+            None => crate::recovery::sat_add(v.last_sent[x], crate::api::recovery::pto_period_spec(v, a, k, mad)),
+        })
+    } else {
+        None
+    }
+}
+
+/// The work of `rs_timeout_b` on the recovery itself, with the spaces' liveness `li`, `lh`, `lo`, §8.1's block, the
+/// active path `a` and the peer's `mad`.
+fn rs_timeout_r(
+    r: &mut RecSpaces,
+    t: u64,
+    li: bool,
+    lh: bool,
+    lo: bool,
+    blocked: bool,
+    a: PathId,
+    mad: u64,
+    Tracked(bud): Tracked<&mut Budget>,
+)
+    requires
+        old(r).wf(),
+        old(r).view().cc.contains_key(a),
+        old(bud).n() >= c_rs_timeout(),
+    ensures
+        final(r).wf(),
+        crate::api::recovery::rec_weight(final(r).view()) <= crate::api::recovery::rec_weight(old(r).view()),
+        forall|k2: PacketKind| #[trigger] final(r).store(k2).next_pn_spec() == old(r).store(k2).next_pn_spec(),
+        forall|k2: PacketKind| #[trigger] final(r).pieces(k2) == old(r).pieces(k2),
+        final(r).view().space_gen == old(r).view().space_gen,
+        final(r).view().cc.dom() == old(r).view().cc.dom(),
+        later(rterm(final(r).view(), li, blocked, a, mad, PacketKind::Initial), t),
+        later(rterm(final(r).view(), lh, blocked, a, mad, PacketKind::Handshake), t),
+        later(rterm(final(r).view(), lo, blocked, a, mad, PacketKind::OneRtt), t),
+        old(bud).n() - final(bud).n() <= c_rs_timeout(),
+{
+    proof {
+        crate::api::cost::lemma_rec_cost_values();
+        r.lemma_wf();
+    }
+    let (i, h, o) = (PacketKind::Initial, PacketKind::Handshake, PacketKind::OneRtt);
+    let delay = r.rec().loss_delay(a, Tracked(bud));
+    rs_loss_pass(r, i, t, delay, Tracked(bud));
+    rs_loss_pass(r, h, t, delay, Tracked(bud));
+    rs_loss_pass(r, o, t, delay, Tracked(bud));
+    let ghost v = r.view();
+    proof {
+        r.lemma_wf();
+    }
+    let ti = r.timer_core(i, a, mad);
+    let th = r.timer_core(h, a, mad);
+    let to = r.timer_core(o, a, mad);
+    let ei = li && !blocked && match ti { Some(d) => d <= t, None => false };
+    let eh = lh && !blocked && match th { Some(d) => d <= t, None => false };
+    let eo = lo && !blocked && match to { Some(d) => d <= t, None => false };
+    proof {
+        assert(ei == (rterm(v, li, blocked, a, mad, i) matches Some(d) && d <= t));
+        assert(eh == (rterm(v, lh, blocked, a, mad, h) matches Some(d) && d <= t));
+        assert(eo == (rterm(v, lo, blocked, a, mad, o) matches Some(d) && d <= t));
+    }
+    if ei || eh || eo {
+        let k0 = if ei { i } else if eh { h } else { o };
+        r.on_pto_fired_b(k0, [ei, eh, eo], Tracked(bud));
+        proof {
+            assert([ei, eh, eo]@ =~= seq![ei, eh, eo]);
+        }
+    }
+    proof {
+        lemma_rterm_fired(v, r.view(), li, blocked, a, mad, i, t, ei, eh, eo, ei);
+        lemma_rterm_fired(v, r.view(), lh, blocked, a, mad, h, t, ei, eh, eo, eh);
+        lemma_rterm_fired(v, r.view(), lo, blocked, a, mad, o, t, ei, eh, eo, eo);
+    }
+}
+
+/// After the PTO step from `v` (one `rec_step_pto_fired` with `others` the expired spaces, or none): a timer later than
+/// `t` stays so (the backoff only grew), and an expired one's probe is owed.
+proof fn lemma_rterm_fired(
+    v: crate::api_spec::conn_api::SpecRecovery,
+    w: crate::api_spec::conn_api::SpecRecovery,
+    live: bool,
+    blocked: bool,
+    a: PathId,
+    mad: u64,
+    k: PacketKind,
+    t: u64,
+    ei: bool,
+    eh: bool,
+    eo: bool,
+    e: bool,
+)
+    requires
+        crate::api::recovery::rec_inv(v),
+        if ei || eh || eo {
+            crate::api::recovery::rec_step_pto_fired(
+                v,
+                w,
+                if ei { PacketKind::Initial } else if eh { PacketKind::Handshake } else { PacketKind::OneRtt },
+                seq![ei, eh, eo],
+            )
+        } else {
+            w == v
+        },
+        e == (if k is Initial { ei } else if k is Handshake { eh } else { eo }),
+        e == (rterm(v, live, blocked, a, mad, k) matches Some(d) && d <= t),
+    ensures
+        later(rterm(w, live, blocked, a, mad, k), t),
+{
+    let x = crate::api::recovery::sp(k);
+    if ei || eh || eo {
+        if e {
+            assert(w.probes_owed[x] == 1);
+        } else {
+            assert(w.probes_owed[x] == v.probes_owed[x]);
+            assert(v.pto_count <= w.pto_count);
+            crate::recovery::lemma_shl_grows(
+                crate::api::recovery::rtt_base(v.rtt[a], mad, k),
+                v.pto_count as nat,
+                w.pto_count as nat,
+            );
+        }
+    }
+}
+
+impl Connection {
+    /// `rs_term` is `rterm` of the view, for an Open connection.
+    pub(super) proof fn lemma_rs_term_is(&self, k: PacketKind)
+        requires
+            self.lc.phase_spec() is Open,
+            self.rs is Some,
+        ensures
+            self.rs_term(k) == rterm(self.rs->0.view(), self.live(k), self.amp_blocked_spec(), self.paths.active_spec(), self.peer_mad_spec(), k),
+    {
+    }
+
+    /// RFC 9002 A.9 on `rs` at `t`: every space's loss pass, then one PTO for every space whose timer has still expired
+    /// (`on_pto_fired_b` on the first, `others` for the rest: one backoff step, §6.2.1), whose probes are then owed. After
+    /// it every timer on `rs` is later than `t`.
+    #[verifier::spinoff_prover]
+    pub(super) fn rs_timeout_b(&mut self, t: u64, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(self).lc.phase_spec() is Open,
+            old(bud).n() >= c_rs_timeout(),
+        ensures
+            final(self).wf(),
+            *final(self) == (Connection { rs: final(self).rs, ..*old(self) }),
+            final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
+            forall|k: PacketKind| later(#[trigger] final(self).rs_term(k), t),
+            old(bud).n() - final(bud).n() <= c_rs_timeout(),
+    {
+        let ghost c0 = *self;
+        proof {
+            reveal(parts::wf_pn);
+            reveal(parts::wf_parts);
+        }
+        let li = self.is_live(PacketKind::Initial);
+        let lh = self.is_live(PacketKind::Handshake);
+        let lo = self.is_live(PacketKind::OneRtt);
+        let hp = self.hs_path;
+        let blocked = !matches!(self.paths.state(hp), PathState::Validated) && self.paths.budget(hp) == 0;
+        let a = self.paths.active();
+        let mad = self.peer_mad();
+        proof {
+            self.paths.lemma_wf();
+            assert(self.paths.ids().contains(a));
+            assert(blocked == self.amp_blocked_spec());
+        }
+        let mut tmp: Option<RecSpaces> = None;
+        core::mem::swap(&mut self.rs, &mut tmp);
+        let mut r = match tmp {
+            Some(r) => r,
+            None => {
+                core::mem::swap(&mut self.rs, &mut tmp);
+                proof {
+                    assert(*self == c0);
+                }
+                return;
+            },
+        };
+        proof {
+            assert(r.view().cc.contains_key(a));
+        }
+        rs_timeout_r(&mut r, t, li, lh, lo, blocked, a, mad, Tracked(bud));
+        self.rs = Some(r);
+        proof {
+            Connection::lemma_rs_conn(c0, *self);
+            assert forall|k: PacketKind| later(#[trigger] self.rs_term(k), t) by {
+                self.lemma_rs_term_is(k);
+                match k {
+                    PacketKind::Initial => {},
+                    PacketKind::Handshake => {},
+                    PacketKind::OneRtt => {},
+                }
+            }
+        }
+    }
 }
 
 impl Connection {
@@ -1613,7 +2050,7 @@ impl Connection {
     pub(super) fn fire_ptos_b(&mut self, t: u64, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
-            old(bud).n() >= c_timeout(*old(self)),
+            old(bud).n() >= c_ptos(*old(self)),
         ensures
             final(self).wf(),
             final(self).frames_kept(*old(self)),
@@ -1627,7 +2064,7 @@ impl Connection {
             old(self).recovery.pto_count_spec() <= final(self).recovery.pto_count_spec(),
             forall|k: PacketKind| later(#[trigger] final(self).pto_term(k), t),
             final(self).now == old(self).now,
-            old(bud).n() - final(bud).n() <= c_timeout(*old(self)),
+            old(bud).n() - final(bud).n() <= c_ptos(*old(self)),
             final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
     {
@@ -1694,6 +2131,44 @@ impl Connection {
         r_rk
     }
 
+    /// Step 3 of `on_timeout_body_b`: the old records' PTOs (`fire_ptos_b`), then the timers on `rs` (`rs_timeout_b`).
+    /// Split from `on_timeout_body_b` for the rlimit.
+    #[verifier::spinoff_prover]
+    fn ptos_rs_b(&mut self, t: u64, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(self).lc.phase_spec() is Open,
+            old(bud).n() >= c_timeout(*old(self)),
+        ensures
+            final(self).wf(),
+            final(self).frames_kept(*old(self)),
+            final(self).crypto_same(*old(self)),
+            final(self).paths == old(self).paths,
+            final(self).lc == old(self).lc,
+            final(self).idle == old(self).idle,
+            final(self).local_tp == old(self).local_tp,
+            final(self).peer_tp == old(self).peer_tp,
+            final(self).hs_path == old(self).hs_path,
+            old(self).recovery.pto_count_spec() <= final(self).recovery.pto_count_spec(),
+            forall|k: PacketKind| later(#[trigger] final(self).pto_term(k), t),
+            forall|k: PacketKind| later(#[trigger] final(self).rs_term(k), t),
+            final(self).now == old(self).now,
+            old(bud).n() - final(bud).n() <= c_timeout(*old(self)),
+            final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
+    {
+        let ghost o = *self;
+        self.fire_ptos_b(t, Tracked(bud));
+        let ghost s4 = *self;
+        self.rs_timeout_b(t, Tracked(bud));
+        proof {
+            Connection::lemma_rs_kept_trans(o, s4, *self);
+            assert forall|k: PacketKind| later(#[trigger] self.pto_term(k), t) by {
+                assert(self.pto_term(k) == s4.pto_term(k));
+            }
+        }
+    }
+
     #[verifier::spinoff_prover]
     pub(super) fn on_timeout_body_b(&mut self, now: u64, rand: &[u8; RAND_LEN], Tracked(bud): Tracked<&mut Budget>)
         requires
@@ -1731,7 +2206,10 @@ impl Connection {
         }
         // Step 3: every live space whose PTO passed.
         if matches!(self.lc.phase(), Phase::Open) {
-            self.fire_ptos_b(t, Tracked(bud));
+            self.ptos_rs_b(t, Tracked(bud));
+            proof {
+                Connection::lemma_rs_kept_trans(o, s5, *self);
+            }
             let ghost s3 = *self;
             // Step 6.
             self.issue_cids(rand);

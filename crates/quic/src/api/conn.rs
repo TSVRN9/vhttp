@@ -1020,6 +1020,18 @@ pub fn sat_ConnApi_open() -> (r: Ghost<SatOpen>)
         assert(paths.ids()[0] == 0u64);
     }
     paths.on_recv(0, 1200);
+    proof {
+        let t = paths.path(0).amp_trace;
+        assert(t =~= seq![crate::amp::AmpEv::Recv(1200)]);
+        assert(t.drop_last() =~= Seq::<crate::amp::AmpEv>::empty());
+        reveal_with_fuel(crate::amp::recv_sum, 2);
+        reveal_with_fuel(crate::amp::sent_sum, 2);
+        reveal_with_fuel(crate::amp::validated_in, 2);
+        assert(crate::amp::recv_sum(t) == 1200);
+        assert(crate::amp::sent_sum(t) == 0);
+        assert(!crate::amp::validated_in(t));
+        paths.lemma_budget_open(0);
+    }
     let lc = Lifecycle::new();
     let reason: Vec<u8> = Vec::new();
     let mut lx = Lifecycle::new();

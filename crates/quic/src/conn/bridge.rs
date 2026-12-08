@@ -733,6 +733,44 @@ pub(super) proof fn lemma_bridge_pto_term()
     }
 }
 
+/// `v_rec_due` is `rec_due` on the view.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_bridge_rec_due()
+    ensures
+        forall|cn: Connection, k: PacketKind| #![trigger cn.view_spec().v_rec_due(k)] #![trigger cn.rec_due(k)] cn.view_spec().v_rec_due(k) == cn.rec_due(k),
+{
+    lemma_bridge_live();
+    lemma_bridge_amp_blocked_spec();
+    assert forall|cn: Connection, k: PacketKind| #![trigger cn.view_spec().v_rec_due(k)] #![trigger cn.rec_due(k)] cn.view_spec().v_rec_due(k) == cn.rec_due(k) by {
+        lemma_unfold_v_rec_due(cn.view_spec(), k);
+    }
+}
+
+/// `v_rec_deadline` is `rec_deadline` on the view.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_bridge_rec_deadline()
+    ensures
+        forall|cn: Connection, k: PacketKind| #![trigger cn.view_spec().v_rec_deadline(k)] #![trigger cn.rec_deadline(k)] cn.view_spec().v_rec_deadline(k) == cn.rec_deadline(k),
+{
+    lemma_bridge_peer_mad_spec();
+    assert forall|cn: Connection, k: PacketKind| #![trigger cn.view_spec().v_rec_deadline(k)] #![trigger cn.rec_deadline(k)] cn.view_spec().v_rec_deadline(k) == cn.rec_deadline(k) by {
+        lemma_unfold_v_rec_deadline(cn.view_spec(), k);
+    }
+}
+
+/// `v_rs_term` is `rs_term` on the view.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_bridge_rs_term()
+    ensures
+        forall|cn: Connection, k: PacketKind| #![trigger cn.view_spec().v_rs_term(k)] #![trigger cn.rs_term(k)] cn.view_spec().v_rs_term(k) == cn.rs_term(k),
+{
+    lemma_bridge_rec_due();
+    lemma_bridge_rec_deadline();
+    assert forall|cn: Connection, k: PacketKind| #![trigger cn.view_spec().v_rs_term(k)] #![trigger cn.rs_term(k)] cn.view_spec().v_rs_term(k) == cn.rs_term(k) by {
+        lemma_unfold_v_rs_term(cn.view_spec(), k);
+    }
+}
+
 /// `v_timers_later` is `timers_later` on the view.
 #[verifier::spinoff_prover]
 pub(super) proof fn lemma_bridge_timers_later()
@@ -741,6 +779,7 @@ pub(super) proof fn lemma_bridge_timers_later()
 {
     lemma_bridge_idle_term();
     lemma_bridge_pto_term();
+    lemma_bridge_rs_term();
     lemma_bridge_pto_spec();
     assert forall|cn: Connection, now: u64| #![trigger cn.view_spec().v_timers_later(now)] #![trigger cn.timers_later(now)] cn.view_spec().v_timers_later(now) == cn.timers_later(now) by {
         lemma_unfold_v_timers_later(cn.view_spec(), now);
@@ -900,6 +939,19 @@ pub(super) proof fn lemma_bridge_read_same()
     }
 }
 
+/// `v_rec_armed` is `rec_armed` on the view.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_bridge_rec_armed()
+    ensures
+        forall|cn: Connection, r: Option<u64>| #![trigger cn.view_spec().v_rec_armed(r)] #![trigger cn.rec_armed(r)] cn.view_spec().v_rec_armed(r) == cn.rec_armed(r),
+{
+    lemma_bridge_rec_due();
+    lemma_bridge_rec_deadline();
+    assert forall|cn: Connection, r: Option<u64>| #![trigger cn.view_spec().v_rec_armed(r)] #![trigger cn.rec_armed(r)] cn.view_spec().v_rec_armed(r) == cn.rec_armed(r) by {
+        lemma_unfold_v_rec_armed(cn.view_spec(), r);
+    }
+}
+
 /// `v_registered` is `registered` on the view.
 #[verifier::spinoff_prover]
 pub(super) proof fn lemma_bridge_registered()
@@ -1011,6 +1063,7 @@ pub(super) proof fn lemma_bridge_timers_cover()
     lemma_bridge_idle_term();
     lemma_bridge_ack_term();
     lemma_bridge_pto_term();
+    lemma_bridge_rs_term();
     lemma_bridge_pto_spec();
     assert forall|cn: Connection, r: Option<u64>| #![trigger cn.view_spec().v_timers_cover(r)] #![trigger cn.timers_cover(r)] cn.view_spec().v_timers_cover(r) == cn.timers_cover(r) by {
         lemma_unfold_v_timers_cover(cn.view_spec(), r);
