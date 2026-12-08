@@ -161,8 +161,20 @@ fn refeed_gate<C: ConnApi>(conn: &C, d: &[u8], Tracked(b): Tracked<&mut Budget>)
     parse_header(d, LOCAL_CID_LEN)
 }
 
-/// The datagram opened for a refeed: only the 1-RTT key (`refeed_one_rtt`'s `k1`).
+/// `refeed_one_rtt`'s `k1`: only the 1-RTT key.
 #[verifier::spinoff_prover]
+fn one_rtt_only(keys: &[Option<KeyPair>; 3]) -> (k1: [Option<KeyPair>; 3])
+    ensures
+        k1.deep_view() =~= seq![None, None, keys.deep_view()[2]],
+{
+    let k1 = [None, None, keys[2]];
+    proof {
+        assert(k1.deep_view() =~= seq![None, None, keys.deep_view()[2]]);
+    }
+    k1
+}
+
+/// The datagram opened for a refeed: only the 1-RTT key (`refeed_one_rtt`'s `k1`).
 fn open_one_rtt<C: ConnApi>(conn: &C, d: &[u8], keys: &[Option<KeyPair>; 3], Tracked(b): Tracked<&mut Budget>) -> (rx: Rx)
     requires
         conn.wf(),
@@ -173,12 +185,8 @@ fn open_one_rtt<C: ConnApi>(conn: &C, d: &[u8], keys: &[Option<KeyPair>; 3], Tra
         rx.error matches Some((e, h)) ==> e <= VARINT_MAX && plain_wf(h@),
         old(b).n() - final(b).n() <= 4 * x_conn(0),
 {
-    let k1 = [None, None, keys[2]];
-    let rx = open_gen(conn, d, &k1, Tracked(b));
-    proof {
-        assert(k1.deep_view() =~= seq![None, None, keys.deep_view()[2]]);
-    }
-    rx
+    let k1 = one_rtt_only(keys);
+    open_gen(conn, d, &k1, Tracked(b))
 }
 
 /// `pipeline::open_for` over `ConnApi`: the datagram opened for the connection, its 1-RTT keys gated on `gate`.
