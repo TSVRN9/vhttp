@@ -427,6 +427,118 @@ impl Connection {
         }
     }
 
+    /// QS4-R2: the receive chain's streams (`on_datagram_b`): Streams ops that appended their events, each a
+    /// `peer_step` keeping the peer limits, then at most a close (to `dead`), after which nothing is appended.
+    pub open(super) spec fn streams_rx(o: Connection, c: Connection) -> bool {
+        let n = ev_pushed(o.events@, c.events@);
+        &&& ev_appended(o.events@, c.events@)
+        &&& match o.streams {
+            Some(s0) => match c.streams {
+                Some(s1) => peer_step(s0, s1, n) && peer_limits_kept(s0, s1),
+                None => exists|s1: Streams| s1.wf() && #[trigger] peer_step(s0, s1, n),
+            },
+            None => c.streams is None && n.len() == 0,
+        }
+    }
+
+    /// QS4-R2: an op that leaves the streams alone or closes them (to `dead`), appending nothing.
+    pub open(super) spec fn streams_cut(o: Connection, c: Connection) -> bool {
+        &&& c.events == o.events
+        &&& (c.streams == o.streams || c.streams is None)
+    }
+
+    /// `streams_cut` is `streams_rx`.
+    pub(super) proof fn lemma_rx_cut(o: Connection, c: Connection)
+        requires
+            o.wf(),
+            Connection::streams_cut(o, c),
+        ensures
+            Connection::streams_rx(o, c),
+    {
+        reveal(parts::wf_streams);
+        assert(o.wf_streams());
+        let e = o.events@;
+        assert(ev_pushed(e, e) =~= Seq::<SpecStreamEvent>::empty());
+        assert(event_views(e) + ev_pushed(e, e) =~= event_views(e));
+        if let Some(s0) = o.streams {
+            lemma_peer_step_refl(s0, ev_pushed(e, e));
+            assert(s0.wf() && peer_step(s0, s0, ev_pushed(e, e)));
+        }
+    }
+
+    /// `streams_quiet` with nothing appended is `streams_rx`.
+    pub(super) proof fn lemma_rx_quiet(o: Connection, c: Connection)
+        requires
+            o.wf(),
+            Connection::streams_quiet(o, c),
+            c.events == o.events,
+        ensures
+            Connection::streams_rx(o, c),
+    {
+        reveal(parts::wf_streams);
+        assert(o.wf_streams());
+        let e = o.events@;
+        assert(ev_pushed(e, e) =~= Seq::<SpecStreamEvent>::empty());
+        assert(event_views(e) + ev_pushed(e, e) =~= event_views(e));
+        if let Some(s0) = o.streams {
+            let s1 = c.streams->0;
+            if s1 == s0 {
+                lemma_peer_step_refl(s0, ev_pushed(e, e));
+            } else {
+                lemma_peer_quiet(s0, s1);
+            }
+        }
+    }
+
+    /// `streams_rx` composes.
+    pub(super) proof fn lemma_rx_trans(a: Connection, b: Connection, c: Connection)
+        requires
+            b.wf(),
+            Connection::streams_rx(a, b),
+            Connection::streams_rx(b, c),
+        ensures
+            Connection::streams_rx(a, c),
+    {
+        reveal(parts::wf_streams);
+        assert(b.wf_streams());
+        let ea = a.events@;
+        let eb = b.events@;
+        let ec = c.events@;
+        let n1 = ev_pushed(ea, eb);
+        let n2 = ev_pushed(eb, ec);
+        assert(event_views(ea).len() == ea.len());
+        assert(event_views(eb).len() == eb.len());
+        assert(event_views(ec) =~= event_views(ea) + (n1 + n2));
+        assert(ev_pushed(ea, ec) =~= n1 + n2);
+        if let Some(s0) = a.streams {
+            if let Some(s1) = b.streams {
+                if let Some(s2) = c.streams {
+                    lemma_peer_step_trans(s0, s1, s2, n1, n2);
+                } else {
+                    let s2 = choose|s2: Streams| s2.wf() && #[trigger] peer_step(s1, s2, n2);
+                    lemma_peer_step_trans(s0, s1, s2, n1, n2);
+                    assert(s2.wf() && peer_step(s0, s2, n1 + n2));
+                }
+            } else {
+                assert(n1 + n2 =~= n1);
+                let s1 = choose|s1: Streams| s1.wf() && #[trigger] peer_step(s0, s1, n1);
+                assert(s1.wf() && peer_step(s0, s1, n1 + n2));
+            }
+        } else {
+            assert(n1 + n2 =~= n2);
+        }
+    }
+
+    /// `streams_rx` is `conn_peer_step` and `conn_limits_kept` over the view.
+    pub(super) proof fn lemma_conn_rx(o: Connection, c: Connection)
+        requires
+            Connection::streams_rx(o, c),
+        ensures
+            conn_peer_step(o.view_spec(), c.view_spec()),
+            conn_limits_kept(o.view_spec(), c.view_spec()),
+    {
+    }
+
     /// An application op followed by a quiet one (`stream_write`'s write, then its flush).
     pub(super) proof fn lemma_app_then_quiet(a: Connection, b: Connection, c: Connection, fin: Option<u64>, rst: Option<u64>)
         requires
