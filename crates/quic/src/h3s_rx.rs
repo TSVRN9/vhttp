@@ -22,6 +22,7 @@ use crate::datagram::plain_wf;
 use wire::varint::VARINT_MAX;
 use crate::h3_server_api::*;
 use crate::h3s_g1::*;
+use crate::h3s_pend::*;
 use crate::h3s_glue::*;
 use crate::header::*;
 use crate::lifecycle::Phase;
@@ -260,7 +261,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         proof {
             self.conn.lemma_wf();
             lemma_rx_step_of(c0, c1);
-            lemma_es_step(c0, c1, self.h3.view(), self.es@);
+            lemma_g_step(c0, c1, self.h3.view(), self.es@, self.pend.view());
         }
         self.es = Ghost(h3s_es_next(c0, c1, self.es@));
         if let Some(tail) = reset_tail {
@@ -268,7 +269,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             proof {
                 self.conn.lemma_wf();
             lemma_rx_step_of(c1, self.conn.view());
-            lemma_es_step(c1, self.conn.view(), self.h3.view(), self.es@);
+            lemma_g_step(c1, self.conn.view(), self.h3.view(), self.es@, self.pend.view());
             }
             self.es = Ghost(h3s_es_next(c1, self.conn.view(), self.es@));
         }
@@ -297,7 +298,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         proof {
             self.conn.lemma_wf();
             lemma_rx_step_of(c0, self.conn.view());
-            lemma_es_step(c0, self.conn.view(), self.h3.view(), self.es@);
+            lemma_g_step(c0, self.conn.view(), self.h3.view(), self.es@, self.pend.view());
             reveal(h3s_step_transmit);
         }
         self.es = Ghost(h3s_es_next(c0, self.conn.view(), self.es@));
@@ -369,7 +370,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             proof {
                 self.conn.lemma_wf();
             lemma_rx_step_of(c0, self.conn.view());
-            lemma_es_step(c0, self.conn.view(), self.h3.view(), self.es@);
+            lemma_g_step(c0, self.conn.view(), self.h3.view(), self.es@, self.pend.view());
                 lemma_refeed_run(c0, self.conn.view(), keys.deep_view(), d@, path, now, rand@, h);
                 lemma_h3s_refeed(v0, SpecH3Server { conn: self.conn.view(), ..v0 }, keys.deep_view(), d@, path, now, rand@);
             }

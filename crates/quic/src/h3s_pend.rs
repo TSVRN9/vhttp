@@ -241,6 +241,16 @@ pub proof fn lemma_within_swapped(p: Seq<SpecPending>, q: Seq<SpecPending>, i: i
     }
 }
 
+/// A queue is within itself.
+pub proof fn lemma_within_refl(p: Seq<SpecPending>)
+    ensures
+        pq_within(p, p),
+{
+    assert forall|j: int| 0 <= j < p.len() implies pq_in(p, #[trigger] p[j]) by {
+        assert(p[j].id == p[j].id && p[j].data == p[j].data);
+    }
+}
+
 /// `set_off` keeps the entries within.
 pub proof fn lemma_within_update(p: Seq<SpecPending>, i: int, off: nat)
     requires
