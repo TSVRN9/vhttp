@@ -590,6 +590,79 @@ impl Connection {
         if !self.paths.insert(path) {
             return false;
         }
+        // QC6A2-R4: the recovery's slot for the new path (`wf_pn`'s path tie).
+        let ghost s1 = *self;
+        if let Some(r) = &mut self.rs {
+            let ghost r0 = *r;
+            proof {
+                reveal(parts::wf_pn);
+                assert(!s0.paths.ids().contains(path));
+                assert(!r.view().cc.contains_key(path));
+                assert(r.view().cc.dom().len() == s0.paths.ids().len());
+            }
+            r.add_path_core(path);
+            proof {
+                reveal(parts::wf_pn);
+                reveal(rs_pend_of);
+                assert(r.view().cc.dom().len() == r0.view().cc.dom().len() + 1);
+                assert(s0.wf_pn());
+                assert(s1.paths.ids() =~= s0.paths.ids().push(path));
+                assert(r0 == s0.rs->0);
+                assert(r.view().cc.dom().len() == s1.paths.ids().len());
+                assert(r.wf());
+                assert(r.view().space_gen == r0.view().space_gen);
+                assert(r.store(PacketKind::Initial).next_pn_spec() == r0.store(PacketKind::Initial).next_pn_spec());
+                assert(r.store(PacketKind::Handshake).next_pn_spec() == r0.store(PacketKind::Handshake).next_pn_spec());
+                assert(r.store(PacketKind::OneRtt).next_pn_spec() == r0.store(PacketKind::OneRtt).next_pn_spec());
+                assert forall|q: PathId| #[trigger] s1.paths.ids().contains(q) <==> r.view().cc.contains_key(q) by {
+                    let n = s0.paths.ids().len() as int;
+                    assert(s1.paths.ids()[n] == path);
+                    if s1.paths.ids().contains(q) {
+                        let i = choose|i: int| 0 <= i < s1.paths.ids().len() && s1.paths.ids()[i] == q;
+                        if i < n {
+                            assert(s0.paths.ids()[i] == q);
+                        }
+                    }
+                    if s0.paths.ids().contains(q) {
+                        let j = choose|j: int| 0 <= j < n && s0.paths.ids()[j] == q;
+                        assert(s1.paths.ids()[j] == q);
+                    }
+                    assert(r.view().cc.contains_key(q) == (q == path || r0.view().cc.contains_key(q)));
+                }
+                assert(rs_pend_of(Some(*r)) == rs_pend_of(Some(r0)));
+                assert(r.view().backlog == r0.view().backlog && r.view().teardown == r0.view().teardown);
+                super::rec_view::lemma_rs_idle_path(r0, *r);
+            }
+        }
+        proof {
+            reveal(parts::wf_pn);
+            reveal(parts::wf_pieces);
+            reveal(rs_pend_of);
+            assert(s0.wf_pn());
+            assert(self.out_log@ == s0.out_log@ && self.sent_i == s0.sent_i && self.sent_h == s0.sent_h && self.sent_1 == s0.sent_1);
+            assert(self.live_i == s0.live_i && self.live_h == s0.live_h);
+            if self.rs is None {
+                assert(s0.rs is None);
+            } else {
+                let r = self.rs->0;
+                let r0 = s0.rs->0;
+                assert(s0.rs is Some);
+                assert(r.wf());
+                assert(r.view().cc.dom().len() == self.paths.ids().len());
+                assert forall|q: PathId| #[trigger] self.paths.ids().contains(q) <==> r.view().cc.contains_key(q) by {}
+                assert(r.view().space_gen == r0.view().space_gen);
+                assert(r.store(PacketKind::Initial) == r0.store(PacketKind::Initial));
+                assert(r.store(PacketKind::Handshake) == r0.store(PacketKind::Handshake));
+                assert(r.store(PacketKind::OneRtt) == r0.store(PacketKind::OneRtt));
+                assert(r.store(PacketKind::Initial).next_pn_spec() == self.sent_i.next_pn_spec());
+                assert(r.store(PacketKind::Handshake).next_pn_spec() == self.sent_h.next_pn_spec());
+                assert(r.store(PacketKind::OneRtt).next_pn_spec() == self.sent_1.next_pn_spec());
+                assert(self.live_i ==> r.view().space_gen[crate::api::recovery::sp(PacketKind::Initial)] == 0);
+                assert(self.live_h ==> r.view().space_gen[crate::api::recovery::sp(PacketKind::Handshake)] == 0);
+            }
+            assert(self.wf_pn());
+            assert(self.wf_pieces());
+        }
         proof {
             let log = self.out_log@;
             s0.paths.lemma_wf();

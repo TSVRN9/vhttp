@@ -151,6 +151,19 @@ pub proof fn lemma_rs_idle_take(r0: RecSpaces, r1: RecSpaces, k: PacketKind)
     }
 }
 
+/// `add_path_core` keeps the tie: the stores and the backlog are as they were.
+pub proof fn lemma_rs_idle_path(r0: RecSpaces, r1: RecSpaces)
+    requires
+        rs_idle(Some(r0)),
+        r1.view().backlog == r0.view().backlog,
+        r1.view().teardown == r0.view().teardown,
+        forall|k: PacketKind| #[trigger] r1.store(k) == r0.store(k),
+    ensures
+        rs_idle(Some(r1)),
+{
+    reveal(rs_idle);
+}
+
 /// A discard keeps the tie: the space's store had no record, so no teardown node is added, and no batch.
 pub proof fn lemma_rs_idle_discard(r0: RecSpaces, r1: RecSpaces, k: PacketKind)
     requires

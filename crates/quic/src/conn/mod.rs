@@ -1196,7 +1196,7 @@ impl Connection {
     }
 
     closed spec fn wf_pn(&self) -> bool {
-        parts::wf_pn(self.out_log@, self.sent_i, self.sent_h, self.sent_1, self.rs, self.live_i, self.live_h)
+        parts::wf_pn(self.out_log@, self.sent_i, self.sent_h, self.sent_1, self.rs, self.live_i, self.live_h, self.paths.ids())
     }
 
     /// The pieces `rs` holds, per space, counted beside `pend` (QC6A-R2, D15).

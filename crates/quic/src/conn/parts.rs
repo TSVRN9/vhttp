@@ -109,6 +109,7 @@ pub(crate) open spec fn wf_pn(
     rs: Option<RecSpaces>,
     live_i: bool,
     live_h: bool,
+    path_ids: Seq<PathId>,
 ) -> bool {
     &&& pns_ok(log_pns(out_log, PacketKind::Initial), sent_i.next_pn_spec())
     &&& pns_ok(log_pns(out_log, PacketKind::Handshake), sent_h.next_pn_spec())
@@ -120,6 +121,10 @@ pub(crate) open spec fn wf_pn(
         &&& r.store(PacketKind::OneRtt).next_pn_spec() == sent_1.next_pn_spec()
         &&& live_i ==> r.view().space_gen[crate::api::recovery::sp(PacketKind::Initial)] == 0
         &&& live_h ==> r.view().space_gen[crate::api::recovery::sp(PacketKind::Handshake)] == 0
+        // QC-6a2 (QC6A2-R4): every path has its slot in the recovery and no other has (the slots are added as the
+        // paths are, `ensure_path`; paths never evict), so `add_path` has room whenever `Paths::insert` does.
+        &&& (forall|q: PathId| #[trigger] path_ids.contains(q) <==> r.view().cc.contains_key(q))
+        &&& r.view().cc.dom().len() == path_ids.len()
     }
     // CONN-IF (QC6A2-R10): until the cutover sends on `rs` and pumps it, `rs` records nothing (`rs_idle`).
     &&& super::rec_view::rs_idle(rs)
