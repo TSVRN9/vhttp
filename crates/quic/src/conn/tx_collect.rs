@@ -42,6 +42,7 @@ impl Connection {
 
     /// What collecting frames leaves alone: all of `wf` but the frame sources.
     pub(super) open(super) spec fn tx_kept(&self, o: Connection) -> bool {
+        &&& self.events == o.events
         &&& self.idle == o.idle
         &&& self.hs_path == o.hs_path
         &&& self.ids == o.ids
@@ -1078,6 +1079,7 @@ impl Connection {
             tracks(frames_view(old(fs)@), frames_view(final(fs)@), old(self).pend@.o, final(self).pend@.o),
             old(bud).n() - final(bud).n() <= c_tx_poll(left as nat),
             final(self).budgeted() == old(self).budgeted(),
+            Connection::streams_tx(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         let ghost s0 = self.streams->0;
@@ -1137,6 +1139,7 @@ impl Connection {
             tracks(frames_view(old(fs)@), frames_view(final(fs)@), pend_of(old(self).pend@, k), pend_of(final(self).pend@, k)),
             old(bud).n() - final(bud).n() <= c_tx_pkt(k),
             final(self).budgeted() == old(self).budgeted(),
+            Connection::streams_tx(*old(self), *final(self)),
     {
         let n = fs.len();
         let ghost base = n as int;
@@ -1146,11 +1149,14 @@ impl Connection {
             PacketKind::OneRtt => {
                 self.control_frames(&mut left, fs, Ghost(base), Ghost(room));
                 let ghost mid = fs@;
+                let ghost c1 = *self;
                 proof {
                     lemma_tx_stream_le(left as nat);
+                    Connection::lemma_stx_cut(*old(self), c1);
                 }
                 self.stream_frames_b(left, fs, Ghost(base), Ghost(room), Tracked(bud));
                 proof {
+                    Connection::lemma_stx_trans(*old(self), c1, *self);
                     lemma_in_tail(frames_view(fs@), mid.len() as int, base);
                     assert(fs@.len() == n ==> fs@ == mid);
                     lemma_tracks_trans(f0, frames_view(mid), frames_view(fs@), old(self).pend@.o, old(self).pend@.o, self.pend@.o);
@@ -1159,6 +1165,7 @@ impl Connection {
             _ => {
                 self.crypto_frame_b(k, &mut left, fs, Ghost(base), Ghost(room), Tracked(bud));
                 proof {
+                    Connection::lemma_stx_cut(*old(self), *self);
                     assert(self.polled@ =~= Seq::<SpecFrame>::empty());
                 }
             },
@@ -1226,6 +1233,7 @@ impl Connection {
                 && pend_kept_but(pend_empty(), final(self).pend@, k) && (!eliciting ==> final(self).settled()),
             old(bud).n() - final(bud).n() <= c_tx_pkt(k),
             final(self).budgeted() == old(self).budgeted(),
+            Connection::streams_tx(*old(self), *final(self)),
     {
         proof {
             Connection::lemma_parts_facts(*old(self));
@@ -1242,6 +1250,7 @@ impl Connection {
                     Connection::lemma_streams_conn(cs, *self);
                     Connection::close_preserves_wf_parts(*old(self), *self);
                     Connection::close_preserves_wf_streams(*old(self), *self);
+                    Connection::lemma_stx_cut(*old(self), *self);
                 }
                 return None;
             },
@@ -1256,6 +1265,7 @@ impl Connection {
         let total = self.sent_i.inflight_len() as u64 + self.sent_h.inflight_len() as u64
             + self.sent_1.inflight_len() as u64;
         let may_elicit = !(matches!(k, PacketKind::Initial) && !can_pad) && self.recovery.can_send(total);
+        proof { Connection::lemma_stx_cut(*old(self), *self); }
         if may_elicit {
             self.collect_others_b(k, left, &mut fs, Ghost(room as nat), Tracked(bud));
             proof {

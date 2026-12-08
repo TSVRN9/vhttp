@@ -539,6 +539,67 @@ impl Connection {
     {
     }
 
+    /// QS4-R2: the transmit chain's streams (`poll_transmit_b`): nothing appended, the streams kept, stepped without a
+    /// receive event (`poll_frames` may raise the peer limits) or closed (to `dead`); none created.
+    pub open(super) spec fn streams_tx(o: Connection, c: Connection) -> bool {
+        &&& c.events == o.events
+        &&& match o.streams {
+            Some(s0) => match c.streams {
+                Some(s1) => peer_step(s0, s1, Seq::<SpecStreamEvent>::empty()),
+                None => exists|s1: Streams| s1.wf() && #[trigger] peer_step(s0, s1, Seq::<SpecStreamEvent>::empty()),
+            },
+            None => c.streams is None,
+        }
+    }
+
+    /// `streams_cut` is `streams_tx`.
+    pub(super) proof fn lemma_stx_cut(o: Connection, c: Connection)
+        requires
+            o.wf(),
+            Connection::streams_cut(o, c),
+        ensures
+            Connection::streams_tx(o, c),
+    {
+        reveal(parts::wf_streams);
+        assert(o.wf_streams());
+        if let Some(s0) = o.streams {
+            lemma_peer_step_refl(s0, Seq::<SpecStreamEvent>::empty());
+        }
+    }
+
+    /// `streams_tx` composes.
+    pub(super) proof fn lemma_stx_trans(a: Connection, b: Connection, c: Connection)
+        requires
+            Connection::streams_tx(a, b),
+            Connection::streams_tx(b, c),
+        ensures
+            Connection::streams_tx(a, c),
+    {
+        let e = Seq::<SpecStreamEvent>::empty();
+        if let Some(s0) = a.streams {
+            if let Some(s1) = b.streams {
+                if let Some(s2) = c.streams {
+                    lemma_peer_step_trans_empty(s0, s1, s2, e);
+                } else {
+                    let s2 = choose|s2: Streams| s2.wf() && #[trigger] peer_step(s1, s2, e);
+                    lemma_peer_step_trans_empty(s0, s1, s2, e);
+                }
+            }
+        }
+    }
+
+    /// `streams_tx` is `conn_peer_step` over the view.
+    pub(super) proof fn lemma_conn_tx(o: Connection, c: Connection)
+        requires
+            Connection::streams_tx(o, c),
+        ensures
+            conn_peer_step(o.view_spec(), c.view_spec()),
+    {
+        let ev = o.events@;
+        assert(ev_pushed(ev, ev) =~= Seq::<SpecStreamEvent>::empty());
+        assert(event_views(ev) + ev_pushed(ev, ev) =~= event_views(ev));
+    }
+
     /// An application op followed by a quiet one (`stream_write`'s write, then its flush).
     pub(super) proof fn lemma_app_then_quiet(a: Connection, b: Connection, c: Connection, fin: Option<u64>, rst: Option<u64>)
         requires

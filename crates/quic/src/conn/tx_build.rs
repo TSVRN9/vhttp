@@ -845,6 +845,7 @@ impl Connection {
             o.paths.path(q).owed ==> final(self).paths.path(q).challenge is Some
                 && final(self).paths.path(q).challenge.unwrap().2 == (out_datagram_len(d@) == 1200),
             final(self).budgeted() == old(self).budgeted(),
+            Connection::streams_cut(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_parts); }
         let ghost s0 = *self;
@@ -966,6 +967,7 @@ impl Connection {
             },
             final(self).tx_timers(*old(self), now),
             final(self).budgeted() == old(self).budgeted(),
+            Connection::streams_cut(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         let ghost s0 = *self;
@@ -1287,8 +1289,12 @@ impl Connection {
             Self::poll_transmit_ensures(*old(self), *final(self), now, r),
             old(bud).n() - final(bud).n() <= c_tx(),
             final(self).budgeted() == old(self).budgeted(),
+            Connection::streams_tx(*old(self), *final(self)),
+            conn_peer_step(old(self).view_spec(), final(self).view_spec()),
     {
-        self.poll_transmit_body_b(now, Tracked(bud))
+        let r = self.poll_transmit_body_b(now, Tracked(bud));
+        proof { Connection::lemma_conn_tx(*old(self), *self); }
+        r
     }
 
     #[verifier::spinoff_prover]
@@ -1345,6 +1351,7 @@ impl Connection {
             },
             old(bud).n() - final(bud).n() <= c_tx_pkt(k),
             final(self).budgeted() == old(self).budgeted(),
+            Connection::streams_tx(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_parts); }
         let ghost s = d@.packets;
@@ -1354,12 +1361,16 @@ impl Connection {
             assert(self.tx_kept(*old(self)));
         }
         if !self.is_live(k) {
+            proof { Connection::lemma_stx_cut(*old(self), *self); }
             return;
         }
         let left = budget - datagram_len(d);
         let room = match self.room_for(k, left) {
             Some(r) => r,
-            None => return,
+            None => {
+                proof { Connection::lemma_stx_cut(*old(self), *self); }
+                return;
+            },
         };
         let (p, eliciting, _) = match self.build_space_packet_b(k, room, can_pad, now, Tracked(bud)) {
             Some(x) => x,
@@ -1448,6 +1459,7 @@ impl Connection {
             },
             old(bud).n() - final(bud).n() <= c_tx(),
             final(self).budgeted() == old(self).budgeted(),
+            Connection::streams_tx(*old(self), *final(self)),
     {
         let ghost s00 = *self;
         proof {
@@ -1468,6 +1480,7 @@ impl Connection {
         let ghost s01 = *self;
         let ghost l0 = d@.packets.len();
         self.add_space_packet_b(PacketKind::Handshake, budget, can_pad, now, d, pad, Ghost(o), Tracked(bud));
+        proof { Connection::lemma_stx_trans(s00, s01, *self); }
         if !matches!(self.lc.phase(), Phase::Open) {
             proof {
                 self.lemma_tx_trans(s01, s00, now);
@@ -1480,6 +1493,7 @@ impl Connection {
         let ghost s02 = *self;
         let ghost l1 = d@.packets.len();
         self.add_space_packet_b(PacketKind::OneRtt, budget, can_pad, now, d, pad, Ghost(o), Tracked(bud));
+        proof { Connection::lemma_stx_trans(s00, s02, *self); }
         if !matches!(self.lc.phase(), Phase::Open) {
             proof {
                 self.lemma_tx_trans(s02, s00, now);
@@ -1529,6 +1543,7 @@ impl Connection {
             r is None ==> final(self).acks_later(now),
             old(bud).n() - final(bud).n() <= c_tx(),
             final(self).budgeted() == old(self).budgeted(),
+            Connection::streams_tx(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_parts); }
         let ghost s00 = *self;
@@ -1552,6 +1567,7 @@ impl Connection {
                 assert forall|k: PacketKind| later(#[trigger] self.ack_term(k), now) by {
                     assert(!self.ack_fits(k));
                 }
+                Connection::lemma_stx_cut(*old(self), *self);
             }
             return None;
         }
@@ -1608,6 +1624,8 @@ impl Connection {
         let ghost c = *self;
         self.commit_datagram(q, &d);
         proof {
+            Connection::lemma_stx_cut(c, *self);
+            Connection::lemma_stx_trans(*old(self), c, *self);
             self.lemma_only_logged(c);
             self.lemma_built_sent(c, o, d@);
             assert(self.tx_timers(c, now));
@@ -1654,6 +1672,7 @@ impl Connection {
             drained_kept(*final(self), o),
             old(bud).n() - final(bud).n() <= c_tx(),
             final(self).budgeted() == old(self).budgeted(),
+            Connection::streams_tx(*old(self), *final(self)),
     {
         proof {
             reveal(Connection::path_rules);
@@ -1665,6 +1684,7 @@ impl Connection {
         }
         if let Some(d) = self.build_path_datagram(now, Ghost(o)) {
             proof {
+                Connection::lemma_stx_cut(s0, *self);
                 self.lemma_tx_trans(s0, o, now);
                 self.lemma_tx_crypto(o, now);
                 if n0 < u64::MAX && o.timers_later(n0) {
@@ -1676,6 +1696,7 @@ impl Connection {
         }
         if !matches!(self.lc.phase(), Phase::Open) {
             proof {
+                Connection::lemma_stx_cut(s0, *self);
                 self.lemma_tx_phase(s0, now);
                 self.lemma_tx_trans(s0, o, now);
                 self.lemma_tx_crypto(o, now);
@@ -1693,6 +1714,8 @@ impl Connection {
         }
         let r = self.data_datagram_b(now, Ghost(o), Tracked(bud));
         proof {
+            Connection::lemma_stx_cut(s0, s1);
+            Connection::lemma_stx_trans(s0, s1, *self);
             self.lemma_tx_trans(s1, o, now);
             self.lemma_tx_crypto(o, now);
             if n0 < u64::MAX && o.timers_later(n0) {
@@ -1765,6 +1788,7 @@ impl Connection {
             drained_kept(*final(self), *old(self)),
             old(bud).n() - final(bud).n() <= c_tx(),
             final(self).budgeted() == old(self).budgeted(),
+            Connection::streams_tx(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         let ghost o = *old(self);
@@ -1780,10 +1804,14 @@ impl Connection {
             //= https://www.rfc-editor.org/rfc/rfc9000#section-10.2.2
             //# While otherwise identical to the closing state, an
             //# endpoint in the draining state MUST NOT send any packets.
-            Phase::Draining | Phase::Closed => return None,
+            Phase::Draining | Phase::Closed => {
+                proof { Connection::lemma_stx_cut(*old(self), *self); }
+                return None;
+            },
             Phase::Closing => {
                 let r = self.build_close(Ghost(o));
                 proof {
+                    Connection::lemma_stx_cut(*old(self), *self);
                     if r is Some {
                         lemma_only_close(r->0@);
                         lemma_transmit_pn_max(o, *self, r->0@);
@@ -1814,6 +1842,7 @@ impl Connection {
             self.bury_streams();
             proof {
                 Connection::lemma_streams_conn(cs, *self);
+                Connection::lemma_stx_cut(*old(self), *self);
             }
             return None;
         }
@@ -1829,7 +1858,11 @@ impl Connection {
         proof {
             assert(self.tx_kept(o));
         }
-        self.poll_open_b(Ghost(n0), Ghost(o), Tracked(bud))
+        let ghost c = *self;
+        proof { Connection::lemma_stx_cut(*old(self), c); }
+        let r = self.poll_open_b(Ghost(n0), Ghost(o), Tracked(bud));
+        proof { Connection::lemma_stx_trans(*old(self), c, *self); }
+        r
     }
 }
 

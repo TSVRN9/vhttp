@@ -720,6 +720,28 @@ pub proof fn lemma_peer_step_trans(
     lemma_send_trans(s0, s1, s2, n1, n2, None, None);
 }
 
+/// Composition when the second step pushes nothing (`poll_frames`: it may raise the peer limits, which only
+/// matters for pushed receive events), so the limits need not be kept across the first.
+pub proof fn lemma_peer_step_trans_empty(s0: Streams, s1: Streams, s2: Streams, n1: Seq<SpecStreamEvent>)
+    requires
+        peer_step(s0, s1, n1),
+        peer_step(s1, s2, Seq::<SpecStreamEvent>::empty()),
+    ensures
+        peer_step(s0, s2, n1),
+{
+    reveal(peer_step);
+    let e = Seq::<SpecStreamEvent>::empty();
+    assert(n1 + e =~= n1);
+    assert forall|x: u64| #[trigger] s2.rx_spec(x).events == s0.rx_spec(x).events + rx_of(n1, x) by {
+        assert(rx_of(e, x) =~= Seq::<SpecStreamEvent>::empty());
+        assert(s1.rx_spec(x).events + rx_of(e, x) =~= s1.rx_spec(x).events);
+    }
+    assert forall|b: bool| #[trigger] s2.peer_limit(b) >= s0.peer_limit(b) by {
+        assert(s1.peer_limit(b) >= s0.peer_limit(b));
+    }
+    lemma_send_trans(s0, s1, s2, n1, e, None, None);
+}
+
 /// A step that ends no sending part of its own is one that may (`peer_step_by`, any `fin` and `rst`).
 pub proof fn lemma_peer_step_by(s0: Streams, s1: Streams, n: Seq<SpecStreamEvent>, fin: Option<u64>, rst: Option<u64>)
     requires
