@@ -76,6 +76,12 @@ pub open spec fn h3_written(o: Seq<SpecOutput>, y: u64) -> bool {
     exists|i: int| 0 <= i < o.len() && (#[trigger] o[i]) is StreamWrite && o[i]->StreamWrite_stream_id == y
 }
 
+/// Every StreamWrite of `o` is on stream `id` (ruling H34F-R16: a peer-event call writes only the stream it was fed,
+/// `start` only our control stream).
+pub open spec fn h3_writes_only(o: Seq<SpecOutput>, id: u64) -> bool {
+    forall|i: int| 0 <= i < o.len() && (#[trigger] o[i]) is StreamWrite ==> o[i]->StreamWrite_stream_id == id
+}
+
 /// Ruling H34F-R16, the StreamWrites of one peer-event call or `start` (the writes h3 emits on its own): each names a
 /// stream that was not `h3_quiet`, there is at most one, and every stream quiet before or written now is quiet after
 /// (or no longer tracked). So h3 writes a stream at most once while it tracks it, and never one whose request it
@@ -336,6 +342,7 @@ pub trait H3Api: Sized {
             h3_close_codes_ok(outs_view(r@)),
             h3_writes_le(outs_view(r@), h3_ctrl_write_max()),
             h3_writes_new(old(self).view(), final(self).view(), outs_view(r@)),
+            h3_writes_only(outs_view(r@), 3),
             old(b).n() - final(b).n() <= x_h3_call(old(self).mem_len()),
     ;
 
@@ -372,6 +379,7 @@ pub trait H3Api: Sized {
             h3_close_codes_ok(outs_view(r@)),
             h3_writes_le(outs_view(r@), h3_answer_write_max()),
             h3_writes_new(old(self).view(), final(self).view(), outs_view(r@)),
+            h3_writes_only(outs_view(r@), stream_id),
             h3_kept(old(self).view(), final(self).view(), stream_id, fin),
             old(b).n() - final(b).n() <= x_h3_stream_data(data@.len() as nat, old(self).mem_len()),
     ;
@@ -388,6 +396,7 @@ pub trait H3Api: Sized {
             h3_close_codes_ok(outs_view(r@)),
             h3_writes_le(outs_view(r@), 0),
             h3_writes_new(old(self).view(), final(self).view(), outs_view(r@)),
+            h3_writes_only(outs_view(r@), stream_id),
             old(b).n() - final(b).n() <= x_h3_call(old(self).mem_len()),
     ;
 
@@ -403,6 +412,7 @@ pub trait H3Api: Sized {
             h3_close_codes_ok(outs_view(r@)),
             h3_writes_le(outs_view(r@), 0),
             h3_writes_new(old(self).view(), final(self).view(), outs_view(r@)),
+            h3_writes_only(outs_view(r@), stream_id),
             h3_kept(old(self).view(), final(self).view(), stream_id, false),
             old(b).n() - final(b).n() <= x_h3_call(old(self).mem_len()),
     ;
@@ -499,6 +509,7 @@ pub proof fn sat_H3Api(stream_id: u64, data: Seq<u8>, fin: bool, code: u64, resp
         h3_close_codes_ok(outs_view(Seq::empty())),
         h3_writes_le(outs_view(Seq::empty()), 0),
         h3_writes_new(r.1, r.1, outs_view(Seq::empty())),
+        h3_writes_only(outs_view(Seq::empty()), stream_id),
         h3_kept(r.1, r.1, stream_id, fin),
 {
     let c = h3_closed_view();

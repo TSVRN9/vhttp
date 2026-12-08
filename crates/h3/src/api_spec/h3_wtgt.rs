@@ -14,7 +14,7 @@ use super::h3_view::SpecH3;
 #[allow(unused_imports)]
 use super::h3_vocab::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::api::{h3_has_head, h3_kept, h3_quiet, h3_writes_new, h3_written};
+use crate::api::{h3_has_head, h3_kept, h3_quiet, h3_writes_new, h3_writes_only, h3_written};
 #[allow(unused_imports)]
 use crate::codes::*;
 #[allow(unused_imports)]
@@ -485,6 +485,7 @@ pub proof fn lemma_wnew_on_stream_data(old: SpecH3, new: SpecH3, id: u64, data: 
         h3_step_on_stream_data(old, new, id, data, fin, Seq::empty(), o1),
     ensures
         h3_writes_new(old, new, outs_view(o1)),
+        h3_writes_only(outs_view(o1), id),
 {
     lemma_added_empty(o1);
     let a = outs_view(o1);
@@ -512,6 +513,7 @@ pub proof fn lemma_wnew_on_stream_reset(old: SpecH3, new: SpecH3, id: u64, code:
         h3_step_on_stream_reset(old, new, id, code, Seq::empty(), o1),
     ensures
         h3_writes_new(old, new, outs_view(o1)),
+        h3_writes_only(outs_view(o1), id),
 {
     lemma_added_empty(o1);
     let a = outs_view(o1);
@@ -541,6 +543,7 @@ pub proof fn lemma_wnew_on_stop_sending(old: SpecH3, new: SpecH3, id: u64, code:
         h3_step_on_stop_sending(old, new, id, code, Seq::empty(), o1),
     ensures
         h3_writes_new(old, new, outs_view(o1)),
+        h3_writes_only(outs_view(o1), id),
 {
     lemma_added_empty(o1);
     let a = outs_view(o1);
@@ -567,6 +570,7 @@ pub proof fn lemma_wnew_start(old: SpecH3, new: SpecH3, o1: Seq<Output>)
         h3_step_start(old, new, Seq::empty(), o1),
     ensures
         h3_writes_new(old, new, outs_view(o1)),
+        h3_writes_only(outs_view(o1), 3),
 {
     lemma_added_empty(o1);
     let a = outs_view(o1);
