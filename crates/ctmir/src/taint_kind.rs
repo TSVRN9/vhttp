@@ -51,6 +51,10 @@ use crate::taint_run::*;
 use crate::taint_x::*;
 #[cfg(verus_keep_ghost)]
 use crate::taint_org::{ptr_free, pfuel};
+#[cfg(verus_keep_ghost)]
+use crate::taint_acc::aown;
+#[cfg(verus_keep_ghost)]
+use crate::rel::fn_path;
 use vstd::prelude::*;
 
 verus! {
@@ -339,12 +343,20 @@ pub open spec fn k_stmt(m: MirCrate, tp: TPol, t: Seq<Seq<bool>>, kt: KTabs, i: 
     }
 }
 
+/// Fn `j` is a manifest root with a body: ct-check runs it, and its CT theorem (`pipeline::ct_out`) gives two runs on
+/// arguments of equal shape (`ctcore::ct::shape_eq`: the same enum variants, at every depth, and the same lengths) results
+/// of equal shape, so a root's result reveals no tag its arguments do not.
+pub open spec fn root_fn(m: MirCrate, pol: Policy, j: nat) -> bool { inst_body(m, j) is Some && root_path(pol, fn_path(m, j)) }
+
 /// What a call yields into its destination: nothing unless taint reaches the result (`ret_in`); then the callee's return
-/// local's bits when the reach follows it, else every bit.
-pub open spec fn kret(m: MirCrate, pol: Policy, tp: TPol, t: Seq<Seq<bool>>, o: Seq<bool>, kt: KTabs, i: nat, func: Operand, args: Seq<Operand>) -> KV {
+/// local's bits when the reach follows it; a root's own bytes, and its tags only when an argument's may be secret (a
+/// buffer's length is public, spec D7, so equal tags are equal shapes: `root_fn`); else every bit.
+pub open spec fn kret(m: MirCrate, pol: Policy, tp: TPol, t: Seq<Seq<bool>>, o: Seq<bool>, kt: KTabs, i: nat, b: Body, func: Operand, args: Seq<Operand>) -> KV {
     let rc = ret_in(m, pol, tp, t, o, i, func, args);
     match call_target(m, func, args.len()) {
-        Some(j) => if follows(m, pol, tp, j) { (rc && kb(t, kt.o, j, 0), rc && kb(t, kt.p, j, 0), rc && kb(t, kt.k, j, 0)) } else { (rc, rc, rc) },
+        Some(j) => if follows(m, pol, tp, j) { (rc && kb(t, kt.o, j, 0), rc && kb(t, kt.p, j, 0), rc && kb(t, kt.k, j, 0)) }
+            else if root_fn(m, pol, j) { (rc, rc, rc && kops(m, tp, b, t, kt, i, args).2) }
+            else { (rc, rc, rc) },
         None => (rc, rc, rc),
     }
 }
@@ -373,7 +385,7 @@ pub open spec fn kback_in(m: MirCrate, pol: Policy, tp: TPol, t: Seq<Seq<bool>>,
 pub open spec fn k_call(m: MirCrate, pol: Policy, tp: TPol, t: Seq<Seq<bool>>, o: Seq<bool>, kt: KTabs, i: nat, b: Body,
     func: Operand, args: Seq<Operand>, dest: Place) -> bool
 {
-    &&& kwrite(t, kt, i, dest, kret(m, pol, tp, t, o, kt, i, func, args))
+    &&& kwrite(t, kt, i, dest, kret(m, pol, tp, t, o, kt, i, b, func, args))
     &&& match call_target(m, func, args.len()) {
         Some(j) => inst_body(m, j) is Some ==> forall|k: int| 0 <= k < args.len() ==> {
             let x = #[trigger] kop(m, tp, b, t, kt, i, args[k]);
@@ -449,21 +461,22 @@ pub open spec fn kstmt_flow_ok(m: MirCrate, tp: TPol, b: Body, t: Seq<Seq<bool>>
     }
 }
 
-pub open spec fn kterm_flow_ok(m: MirCrate, tp: TPol, b: Body, t: Seq<Seq<bool>>, kt: KTabs, i: nat, tk: TerminatorKind) -> bool {
+pub open spec fn kterm_flow_ok(m: MirCrate, tp: TPol, b: Body, t: Seq<Seq<bool>>, kt: KTabs, at: Seq<Seq<bool>>, i: nat, tk: TerminatorKind) -> bool {
     match tk {
-        TerminatorKind::SwitchInt { discr, targets: _ } => !kown(m, tp, b, t, kt, i, discr),
-        TerminatorKind::Assert { cond, .. } => !kown(m, tp, b, t, kt, i, cond),
+        TerminatorKind::SwitchInt { discr, targets: _ } => !aown(m, tp, b, t, kt, at, i, discr),
+        TerminatorKind::Assert { cond, .. } => !aown(m, tp, b, t, kt, at, i, cond),
         _ => term_flow_ok(t, i, tk),
     }
 }
 
 /// **Fn `i`'s flows are clean, by kind**: no opaque statement, and no value whose own bytes may be secret decides a
-/// branch or an assert, or feeds a `kbin_ok` or `cast_vt` operand or a copy's count; and no tainted local indexes a place.
-pub open spec fn kflow_ok(m: MirCrate, tp: TPol, t: Seq<Seq<bool>>, kt: KTabs, i: nat, b: Body) -> bool {
+/// branch or an assert (a bool's: its bool byte, `taint_acc::aown` over the accept table `at`), or feeds a `kbin_ok` or
+/// `cast_vt` operand or a copy's count; and no tainted local indexes a place.
+pub open spec fn kflow_ok(m: MirCrate, tp: TPol, t: Seq<Seq<bool>>, kt: KTabs, at: Seq<Seq<bool>>, i: nat, b: Body) -> bool {
     &&& !body_opq(b)
     &&& forall|bb: int, k: int| 0 <= bb < b.blocks@.len() && 0 <= k < b.blocks@[bb].statements@.len()
         ==> kstmt_flow_ok(m, tp, b, t, kt, i, #[trigger] b.blocks@[bb].statements@[k])
-    &&& forall|bb: int| 0 <= bb < b.blocks@.len() ==> kterm_flow_ok(m, tp, b, t, kt, i, #[trigger] b.blocks@[bb].terminator.kind)
+    &&& forall|bb: int| 0 <= bb < b.blocks@.len() ==> kterm_flow_ok(m, tp, b, t, kt, at, i, #[trigger] b.blocks@[bb].terminator.kind)
 }
 
 // ------------------------------------------------------------------ every bit is tainted
@@ -492,9 +505,9 @@ pub proof fn lemma_kop_t(m: MirCrate, tp: TPol, b: Body, t: Seq<Seq<bool>>, kt: 
 }
 
 /// **The refined test is a relaxation**: a fn whose flows are clean on `t` is clean by kind.
-pub proof fn lemma_flow_kflow(m: MirCrate, tp: TPol, t: Seq<Seq<bool>>, kt: KTabs, i: nat, b: Body)
+pub proof fn lemma_flow_kflow(m: MirCrate, tp: TPol, t: Seq<Seq<bool>>, kt: KTabs, at: Seq<Seq<bool>>, i: nat, b: Body)
     requires flow_ok(m, t, i, b),
-    ensures kflow_ok(m, tp, t, kt, i, b),
+    ensures kflow_ok(m, tp, t, kt, at, i, b),
 {
     assert forall|bb: int, k: int| 0 <= bb < b.blocks@.len() && 0 <= k < b.blocks@[bb].statements@.len()
         implies kstmt_flow_ok(m, tp, b, t, kt, i, #[trigger] b.blocks@[bb].statements@[k]) by {
@@ -511,12 +524,12 @@ pub proof fn lemma_flow_kflow(m: MirCrate, tp: TPol, t: Seq<Seq<bool>>, kt: KTab
             _ => {},
         }
     }
-    assert forall|bb: int| 0 <= bb < b.blocks@.len() implies kterm_flow_ok(m, tp, b, t, kt, i, #[trigger] b.blocks@[bb].terminator.kind) by {
+    assert forall|bb: int| 0 <= bb < b.blocks@.len() implies kterm_flow_ok(m, tp, b, t, kt, at, i, #[trigger] b.blocks@[bb].terminator.kind) by {
         let tk = b.blocks@[bb].terminator.kind;
         assert(term_flow_ok(t, i, tk));
         match tk {
-            TerminatorKind::SwitchInt { discr, .. } => lemma_kop_t(m, tp, b, t, kt, i, discr),
-            TerminatorKind::Assert { cond, .. } => lemma_kop_t(m, tp, b, t, kt, i, cond),
+            TerminatorKind::SwitchInt { discr, .. } => crate::taint_acc::lemma_aown_t(m, tp, b, t, kt, at, i, discr),
+            TerminatorKind::Assert { cond, .. } => crate::taint_acc::lemma_aown_t(m, tp, b, t, kt, at, i, cond),
             _ => {},
         }
     }
