@@ -2404,7 +2404,11 @@ expect_fail "sc_rel: a write-length bound only in a comment" "H3Api::on_stream_d
 # fn pointer, a write into a static, an entry without a reason; a needless exclusion (its fn's flows are clean), a branch
 # on a root's result with no `verdict` entry, a `verdict` naming a root whose result is no bool and one naming no root, an
 # excluded callee whose result a branch then reads (an excluded call's result is tainted), a branch on the variant of an
-# excluded callee's enum result (a variant is no public shape), a division and a shift of a secret. Then the ratchet (scripts/taint-ratchet.sh): an exclude or public count above its pin, and one below it.
+# excluded callee's enum result (a variant is no public shape), a division and a shift of a secret; a std fn branching on a
+# secret (followed like any fn, so unclean), a branch on a secret after an `assume` (it hides nothing), a secret copied by
+# `copy_nonoverlapping` then branched on, a copy of a secret count, a pointer made from an exposed address; a `length`
+# entry naming no struct, one naming a field that is no length's type, and one no tainted read relies on. Then the ratchet
+# (scripts/taint-ratchet.sh): an exclude, public or length count above its pin, and one below it.
 ctf_dir=${CT_TARGET_DIR:-$root/target/ct}/front
 env -u RUSTFLAGS -u CARGO_TARGET_DIR cargo build --release --locked -q --manifest-path "$root/tools/ct-front/Cargo.toml" \
     --target-dir "$ctf_dir" || die "ct-front build failed"
@@ -2453,6 +2457,22 @@ fresh taint; echo 'source ct_taint::div_by x  # demo' >> "$tmp/taint/taint.txt"
 expect_fail "taint: a division of a secret" "fail unlisted ct_taint ct_taint::div_by" tf
 fresh taint; echo 'source ct_taint::shift_by x  # demo' >> "$tmp/taint/taint.txt"
 expect_fail "taint: a shift by a secret amount" "fail unlisted ct_taint ct_taint::shift_by" tf
+fresh taint; echo 'source ct_taint::std_max x  # demo' >> "$tmp/taint/taint.txt"
+expect_fail "taint: a std fn branching on a secret" "fail unlisted ct_taint <u64 as std::cmp::Ord>::max" tf
+fresh taint; echo 'source ct_taint::assume_then_branch x  # demo' >> "$tmp/taint/taint.txt"
+expect_fail "taint: a branch on a secret after an assume" "fail unlisted ct_taint ct_taint::assume_then_branch" tf
+fresh taint; echo 'source ct_taint::copy_branch f  # demo' >> "$tmp/taint/taint.txt"
+expect_fail "taint: a secret copied by copy_nonoverlapping, then branched on" "fail unlisted ct_taint ct_taint::copy_branch" tf
+fresh taint; echo 'source ct_taint::copy_by x  # demo' >> "$tmp/taint/taint.txt"
+expect_fail "taint: a copy_nonoverlapping of a secret count" "unclean bb3 ct_taint std::ptr::copy_nonoverlapping" tf
+fresh taint; sed -i '0,/"Cast":\["IntToInt"/s//"Cast":["PointerWithExposedProvenance"/' "$tmp/taint/mir-ct_taint.json"
+expect_fail "taint: a pointer made from an exposed address" "fail site-exposed-pointer" tf
+fresh taint; echo 'length nosuch::S 1  # demo' >> "$tmp/taint/taint.txt"
+expect_fail "taint: a length entry naming no struct" "fail stale-length nosuch::S 1" tf
+fresh taint; echo 'length std::vec::Vec 0  # demo' >> "$tmp/taint/taint.txt"
+expect_fail "taint: a length entry naming a field that is no length" "fail stale-length std::vec::Vec 0" tf
+fresh taint; echo 'length std::vec::Vec 1  # demo' >> "$tmp/taint/taint.txt"
+expect_fail "taint: a length entry no tainted read relies on" "fail needless-length std::vec::Vec 1" tf
 # ct-lib.sh's glue_covered: a manifest-parsers.txt root in a crate no glue run checks fails (the verdict rule's premise)
 gcv() { sh -c 'set -eu; fail() { echo "ct-check: $*" >&2; exit 1; }; . "$1"; shift; glue_covered "$@"' sh "$root/scripts/ct-lib.sh" "$@"; }
 expect_pass "glue_covered" gcv "$root/tools/ct-driver/manifest-parsers.txt" tls quictls quic shell
@@ -2467,6 +2487,8 @@ echo 'exclude demo::new_claim  # demo' >> "$tmp/ratchet/tools/ct-driver/taint.tx
 expect_fail "taint-ratchet: an exclude line added" "above the pin" trr
 tr_fresh; echo 'public demo::f x  # demo' >> "$tmp/ratchet/tools/ct-driver/taint.txt"
 expect_fail "taint-ratchet: a public line added" "above the pin" trr
+tr_fresh; echo 'length demo::S 0  # demo' >> "$tmp/ratchet/tools/ct-driver/taint.txt"
+expect_fail "taint-ratchet: a length line added" "above the pin" trr
 tr_fresh; sed -i '0,/^exclude /{/^exclude /d}' "$tmp/ratchet/tools/ct-driver/taint.txt"
 expect_fail "taint-ratchet: an exclude line dropped, its pin not lowered" "lower the pin to" trr
 
