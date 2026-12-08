@@ -142,6 +142,34 @@ impl Connection {
         c.lemma_rec_view();
     }
 
+    /// `rs_kept` composes.
+    pub proof fn lemma_rs_kept_trans(a: Connection, b: Connection, c: Connection)
+        requires
+            Connection::rs_kept(a, b),
+            Connection::rs_kept(b, c),
+        ensures
+            Connection::rs_kept(a, c),
+    {
+    }
+
+    /// `rs_kept` is the measure's: the budgeted chain stays and the recovery's measure does not rise (for specs
+    /// outside conn: quictls's `backlog_measure`).
+    pub proof fn lemma_rs_kept_measure(a: Connection, c: Connection)
+        requires
+            Connection::rs_kept(a, c),
+        ensures
+            c.budgeted() == a.budgeted(),
+            c.rec_measure_spec() <= a.rec_measure_spec(),
+    {
+    }
+
+    /// `rs_kept` is reflexive.
+    pub proof fn lemma_rs_kept_refl(a: Connection)
+        ensures
+            Connection::rs_kept(a, a),
+    {
+    }
+
     /// The recovery's backlog and weight depend on `rs` alone.
     pub(super) proof fn lemma_rec_same(a: Connection, b: Connection)
         requires
