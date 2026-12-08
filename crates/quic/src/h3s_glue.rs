@@ -35,6 +35,7 @@ use byteq::budget::tick;
 use crate::conn::{B_PUMP, RAND_LEN};
 use crate::h3_server_api::*;
 use crate::h3s_g1::*;
+use crate::h3s_pend::*;
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::conn_ended::*;
 use crate::streams::Streams;
@@ -134,6 +135,9 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         &&& self.pend.wf()
         &&& h3s_es_inv(self.conn.view(), self.h3.view(), self.es@)
         &&& pq_ids_distinct(self.pend.view())
+        // Rulings H34F-R16, H34F-R17: every entry is h3's write on a stream it will not write again, which the glue
+        // has not released (so `apply_one`'s write always fits).
+        &&& h3s_pend_ok(self.conn.view(), self.h3.view(), self.es@, self.pend.view())
         &&& !self.started ==> h3_fresh(self.h3.view())
         &&& self.h3_closed == self.h3.view().v_closed()
     }
@@ -193,7 +197,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         self.conn.crypto_write(level, data, Tracked(b));
         proof {
             if conn_ended(c0) { lemma_ended_crypto_write(c0, self.conn.view(), level, data@); }
-            lemma_es_same(c0, self.conn.view(), self.h3.view(), self.es@);
+            lemma_g_same(c0, self.conn.view(), self.h3.view(), self.es@, self.pend.view());
         }
     }
 }
@@ -218,7 +222,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         proof {
             self.conn.lemma_wf();
             lemma_rx_step_of(c0, self.conn.view());
-            lemma_es_step(c0, self.conn.view(), self.h3.view(), self.es@);
+            lemma_g_step(c0, self.conn.view(), self.h3.view(), self.es@, self.pend.view());
         }
         self.es = Ghost(h3s_es_next(c0, self.conn.view(), self.es@));
     }
@@ -247,7 +251,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         proof {
             self.conn.lemma_wf();
             lemma_rx_step_of(c0, self.conn.view());
-            lemma_es_step(c0, self.conn.view(), self.h3.view(), self.es@);
+            lemma_g_step(c0, self.conn.view(), self.h3.view(), self.es@, self.pend.view());
         }
         self.es = Ghost(h3s_es_next(c0, self.conn.view(), self.es@));
     }
@@ -270,7 +274,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         proof {
             self.conn.lemma_wf();
             lemma_rx_step_of(c0, self.conn.view());
-            lemma_es_step(c0, self.conn.view(), self.h3.view(), self.es@);
+            lemma_g_step(c0, self.conn.view(), self.h3.view(), self.es@, self.pend.view());
         }
         self.es = Ghost(h3s_es_next(c0, self.conn.view(), self.es@));
     }
@@ -293,7 +297,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         proof {
             self.conn.lemma_wf();
             lemma_rx_step_of(c0, self.conn.view());
-            lemma_es_step(c0, self.conn.view(), self.h3.view(), self.es@);
+            lemma_g_step(c0, self.conn.view(), self.h3.view(), self.es@, self.pend.view());
         }
         self.es = Ghost(h3s_es_next(c0, self.conn.view(), self.es@));
     }
@@ -317,7 +321,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         proof {
             self.conn.lemma_wf();
             lemma_rx_step_of(c0, self.conn.view());
-            lemma_es_step(c0, self.conn.view(), self.h3.view(), self.es@);
+            lemma_g_step(c0, self.conn.view(), self.h3.view(), self.es@, self.pend.view());
         }
         self.es = Ghost(h3s_es_next(c0, self.conn.view(), self.es@));
     }
@@ -340,7 +344,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         proof {
             self.conn.lemma_wf();
             lemma_rx_step_of(c0, self.conn.view());
-            lemma_es_step(c0, self.conn.view(), self.h3.view(), self.es@);
+            lemma_g_step(c0, self.conn.view(), self.h3.view(), self.es@, self.pend.view());
         }
         self.es = Ghost(h3s_es_next(c0, self.conn.view(), self.es@));
     }
@@ -362,7 +366,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         self.conn.retire(Tracked(b));
         proof {
             if conn_ended(c0) { lemma_ended_discard_closed(c0, self.conn.view()); }
-            lemma_es_same(c0, self.conn.view(), self.h3.view(), self.es@);
+            lemma_g_same(c0, self.conn.view(), self.h3.view(), self.es@, self.pend.view());
         }
     }
 
@@ -383,7 +387,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         let ghost c0 = self.conn.view();
         self.conn.crypto_drop(Tracked(b));
         proof {
-            lemma_es_same(c0, self.conn.view(), self.h3.view(), self.es@);
+            lemma_g_same(c0, self.conn.view(), self.h3.view(), self.es@, self.pend.view());
         }
     }
 
@@ -556,7 +560,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         let r = self.conn.poll_cid_updates(Tracked(b));
         proof {
             if conn_ended(c0) { lemma_ended_poll_cid_updates(c0, self.conn.view(), Seq::empty(), r@); }
-            lemma_es_same(c0, self.conn.view(), self.h3.view(), self.es@);
+            lemma_g_same(c0, self.conn.view(), self.h3.view(), self.es@, self.pend.view());
         }
         r
     }
@@ -593,7 +597,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         self.conn.crypto_read(level, max, &mut out, Tracked(b));
         proof {
             if conn_ended(c0) { lemma_ended_crypto_read(c0, self.conn.view(), level, max, Seq::empty(), out@); }
-            lemma_es_same(c0, self.conn.view(), self.h3.view(), self.es@);
+            lemma_g_same(c0, self.conn.view(), self.h3.view(), self.es@, self.pend.view());
         }
         out
     }
