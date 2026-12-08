@@ -189,6 +189,39 @@ pub fn x_rv_bases(rv: &Rvalue) -> (r: Vec<usize>)
     out
 }
 
+pub fn x_op_proj(o: &Operand) -> (r: bool)
+    ensures r == op_proj(*o),
+{
+    match o { Operand::Copy(p) | Operand::Move(p) => p.projection.len() > 0, _ => false }
+}
+
+fn x_ops_proj(os: &Vec<Operand>) -> (r: bool)
+    ensures r == exists|k: int| 0 <= k < os@.len() && op_proj(#[trigger] os@[k]),
+{
+    let mut k: usize = 0;
+    while k < os.len()
+        invariant k <= os@.len(), forall|q: int| 0 <= q < k ==> !op_proj(#[trigger] os@[q]),
+        decreases os.len() - k,
+    {
+        if x_op_proj(&os[k]) { return true; }
+        k += 1;
+    }
+    false
+}
+
+pub fn x_rv_proj(rv: &Rvalue) -> (r: bool)
+    ensures r == rv_proj(*rv),
+{
+    match rv {
+        Rvalue::AddressOf(_, p) | Rvalue::CopyForDeref(p) | Rvalue::Discriminant(p) | Rvalue::Len(p)
+        | Rvalue::Ref(_, _, p) | Rvalue::Reborrow(_, _, p) => p.projection.len() > 0,
+        Rvalue::Aggregate(_, os) => x_ops_proj(os),
+        Rvalue::BinaryOp(_, a, b) | Rvalue::CheckedBinaryOp(_, a, b) => x_op_proj(a) || x_op_proj(b),
+        Rvalue::Cast(_, x, _) | Rvalue::Repeat(x, _) | Rvalue::UnaryOp(_, x) | Rvalue::Use(x, _) => x_op_proj(x),
+        _ => false,
+    }
+}
+
 // ------------------------------------------------------------------ hygiene beyond the claim
 
 /// The index of the `length` entry naming field `f` of struct `name`, if any.

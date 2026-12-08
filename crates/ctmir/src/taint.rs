@@ -27,8 +27,8 @@
 //!   when the place local's type is not `ty_free` (it can carry a `&mut`, a raw pointer, a `Box`
 //!   or an `UnsafeCell`, so a write through it may land in what it points to), each base local
 //!   the rvalue reads (`rv_bases`: not the index locals, which are `usize`s read by value) that
-//!   it borrows or whose type is not `ty_free` (`alias_ok`), when the place local is tainted (the
-//!   alias rule);
+//!   it borrows, whose type is not `ty_free`, or, when the rvalue reads a part of a local (a free
+//!   `Vec`'s buffer pointer), any (`alias_ok`), when the place local is tainted (the alias rule);
 //! - in an analysed fn, a `copy_nonoverlapping` as `*dst = *src`: `dst`'s base local, when
 //!   `src`'s locals, `dst`'s index locals or the count is tainted; `src`'s base local by the alias
 //!   rule (`cno_closed`); an `assume` carries nothing;
@@ -412,9 +412,37 @@ pub open spec fn rv_bases(rv: Rvalue) -> Seq<nat> {
 /// The rvalue borrows its place: its result points at the base local itself.
 pub open spec fn rv_borrow(rv: Rvalue) -> bool { rv is AddressOf || rv is Ref || rv is Reborrow }
 
-/// Base local `l` of an rvalue is one a write through its result may land in: a borrowed place's local, or a local
-/// whose type is not `ty_free` (a free value holds no pointer, so a copy of it reaches nothing).
-pub open spec fn alias_ok(m: MirCrate, b: Body, rv: Rvalue, l: nat) -> bool { rv_borrow(rv) || !lfree(m, b, l) }
+/// The operand reads a part of its local (a field, an element or through a pointer).
+pub open spec fn op_proj(o: Operand) -> bool {
+    match o { Operand::Copy(p) => p.projection@.len() > 0, Operand::Move(p) => p.projection@.len() > 0, _ => false }
+}
+
+/// The rvalue reads a part of a local: a free value (`ty_free` takes a `Vec` of free elements as a value) can still hold
+/// a pointer in a part, as a `Vec`'s buffer pointer.
+pub open spec fn rv_proj(rv: Rvalue) -> bool {
+    match rv {
+        Rvalue::AddressOf(_, p) => p.projection@.len() > 0,
+        Rvalue::CopyForDeref(p) => p.projection@.len() > 0,
+        Rvalue::Discriminant(p) => p.projection@.len() > 0,
+        Rvalue::Len(p) => p.projection@.len() > 0,
+        Rvalue::Ref(_, _, p) => p.projection@.len() > 0,
+        Rvalue::Reborrow(_, _, p) => p.projection@.len() > 0,
+        Rvalue::Aggregate(_, os) => exists|k: int| 0 <= k < os@.len() && op_proj(#[trigger] os@[k]),
+        Rvalue::BinaryOp(_, a, b) => op_proj(a) || op_proj(b),
+        Rvalue::CheckedBinaryOp(_, a, b) => op_proj(a) || op_proj(b),
+        Rvalue::Cast(_, o, _) => op_proj(o),
+        Rvalue::Repeat(o, _) => op_proj(o),
+        Rvalue::UnaryOp(_, o) => op_proj(o),
+        Rvalue::Use(o, _) => op_proj(o),
+        _ => false,
+    }
+}
+
+/// Base local `l` of an rvalue is one a write through its result may land in: a borrowed place's local, a local whose
+/// type is not `ty_free`, or any base local when the rvalue reads a part of one (a free `Vec`'s buffer pointer); only a
+/// whole free value copied as it is reaches nothing a write through a non-free result may land in (a `Vec` moves, and a
+/// shared borrow is read-only outside an `UnsafeCell`, which is not free).
+pub open spec fn alias_ok(m: MirCrate, b: Body, rv: Rvalue, l: nat) -> bool { rv_borrow(rv) || rv_proj(rv) || !lfree(m, b, l) }
 
 // ------------------------------------------------------------------ the rules
 
@@ -439,14 +467,15 @@ pub open spec fn stmt_closed(m: MirCrate, tp: TPol, t: Seq<Seq<bool>>, i: nat, b
 
 /// A `copy_nonoverlapping` as `*dst = *src` over `count` elements: what `src` reaches, `dst`'s index locals and the count
 /// flow into `dst`'s base local; and, when that is tainted and not `ty_free`, a write through what the copy placed there
-/// may land in what `src` reaches, so `src`'s base local (when not `ty_free`) is tainted with it.
+/// may land in what `src` reaches, so `src`'s base local is tainted with it (`dst` and `src` each not `ty_free`, or read
+/// through a part: a free `Vec`'s elements can hold pointers, as a `Vec` of `Vec`s does).
 pub open spec fn cno_closed(m: MirCrate, tp: TPol, t: Seq<Seq<bool>>, i: nat, b: Body, c: CopyNonOverlapping) -> bool {
     &&& forall|d: int, k: int| 0 <= d < op_base(c.dst).len() && 0 <= k < cno_in(c).len()
         && in_t(t, i as int, #[trigger] cno_in(c)[k] as int) && !pub_node(m, tp, i, #[trigger] op_base(c.dst)[d])
         ==> in_t(t, i as int, op_base(c.dst)[d] as int)
     &&& forall|d: int, k: int| 0 <= d < op_base(c.dst).len() && 0 <= k < op_base(c.src).len()
-        && in_t(t, i as int, #[trigger] op_base(c.dst)[d] as int) && !lfree(m, b, op_base(c.dst)[d])
-        && !lfree(m, b, #[trigger] op_base(c.src)[k]) && !pub_node(m, tp, i, op_base(c.src)[k])
+        && in_t(t, i as int, #[trigger] op_base(c.dst)[d] as int) && (!lfree(m, b, op_base(c.dst)[d]) || op_proj(c.dst))
+        && (!lfree(m, b, #[trigger] op_base(c.src)[k]) || op_proj(c.src)) && !pub_node(m, tp, i, op_base(c.src)[k])
         ==> in_t(t, i as int, op_base(c.src)[k] as int)
 }
 

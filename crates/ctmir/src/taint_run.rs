@@ -187,6 +187,7 @@ fn assign_pass(Ghost(m): Ghost<MirCrate>, Ghost(pol): Ghost<Policy>, Ghost(tp): 
     let rd = x_rv_bases(rv);
     let brw = matches!(rv, Rvalue::AddressOf(_, _) | Rvalue::Ref(_, _, _) | Rvalue::Reborrow(_, _, _));
     proof { assert(brw == rv_borrow(*rv)); }
+    let pj = x_rv_proj(rv);
     let dl = p.local;
     let ghost tv0 = tview(t@, off@);
     let pd = bit(&tab.pb, dl);
@@ -203,7 +204,7 @@ fn assign_pass(Ghost(m): Ghost<MirCrate>, Ghost(pol): Ghost<Policy>, Ghost(tp): 
     if back {
         let mut k: usize = 0;
         while k < rd.len()
-            invariant k <= rd@.len(), nv(rd@) == rv_bases(*rv), brw == rv_borrow(*rv),
+            invariant k <= rd@.len(), nv(rd@) == rv_bases(*rv), brw == rv_borrow(*rv), pj == rv_proj(*rv),
                 tabs_ok(m, pol, tp, tabs@, off@, old(t)@.len()), t@.len() == old(t)@.len(), i < tabs@.len(), *tab == tabs@[i as int],
                 tabs@[i as int].analysed, inst_body(m, i as nat) == Some(*b),
                 *old(ch) ==> *ch, ch1 ==> *ch, !*ch ==> t@ == old(t)@,
@@ -213,7 +214,7 @@ fn assign_pass(Ghost(m): Ghost<MirCrate>, Ghost(pol): Ghost<Policy>, Ghost(tp): 
         {
             let x = rd[k];
             proof { assert(nv(rd@)[k as int] == x as nat); assert(tab_ok(m, pol, tp, i as nat, *tab)); }
-            if (brw || !bit(&tab.fr, x)) && !bit(&tab.pb, x) { need(t, off, i, x, ch)?; }
+            if (brw || pj || !bit(&tab.fr, x)) && !bit(&tab.pb, x) { need(t, off, i, x, ch)?; }
             k += 1;
         }
     }
@@ -263,11 +264,13 @@ fn cno_pass(Ghost(m): Ghost<MirCrate>, Ghost(pol): Ghost<Policy>, Ghost(tp): Gho
     let ghost t0 = t@;
     let db = x_base(&c.dst);
     let sb = x_base(&c.src);
+    let dpj = x_op_proj(&c.dst);
+    let spj = x_op_proj(&c.src);
     if let Some(d) = db {
         if !bit(&tab.pb, d) && any_x(t, off, i, &fl) { need(t, off, i, d, ch)?; }
-        if get(t, off, i, d) && !bit(&tab.fr, d) {
+        if get(t, off, i, d) && (dpj || !bit(&tab.fr, d)) {
             if let Some(x) = sb {
-                if !bit(&tab.fr, x) && !bit(&tab.pb, x) { need(t, off, i, x, ch)?; }
+                if (spj || !bit(&tab.fr, x)) && !bit(&tab.pb, x) { need(t, off, i, x, ch)?; }
             }
         }
     }
@@ -283,8 +286,8 @@ fn cno_pass(Ghost(m): Ghost<MirCrate>, Ghost(pol): Ghost<Policy>, Ghost(tp): Gho
                 if (d as int) < tab.pb@.len() && tab.pb@[d as int] { assert(pub_node(m, tp, i as nat, d as nat)); }
             }
             assert forall|dd: int, k: int| 0 <= dd < op_base(c.dst).len() && 0 <= k < op_base(c.src).len()
-                && in_t(tv, i as int, #[trigger] op_base(c.dst)[dd] as int) && !lfree(m, *b, op_base(c.dst)[dd])
-                && !lfree(m, *b, #[trigger] op_base(c.src)[k]) && !pub_node(m, tp, i as nat, op_base(c.src)[k])
+                && in_t(tv, i as int, #[trigger] op_base(c.dst)[dd] as int) && (!lfree(m, *b, op_base(c.dst)[dd]) || op_proj(c.dst))
+                && (!lfree(m, *b, #[trigger] op_base(c.src)[k]) || op_proj(c.src)) && !pub_node(m, tp, i as nat, op_base(c.src)[k])
                 implies in_t(tv, i as int, op_base(c.src)[k] as int) by {
                 let d = db.unwrap();
                 let x = sb.unwrap();

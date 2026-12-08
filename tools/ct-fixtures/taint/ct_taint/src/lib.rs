@@ -91,6 +91,35 @@ pub fn leak_static(x: u64) {
     SINK.store(x, Ordering::Relaxed)
 }
 
+/// An `assume` (`assert_unchecked`) before a branch on a secret (a demo's source): the `assume` carries nothing and
+/// hides nothing, so the branch still makes this fn unclean.
+#[inline(never)]
+pub fn assume_then_branch(x: u64) -> u64 {
+    unsafe { std::hint::assert_unchecked(x < 1 << 40) };
+    if x > 5 { 1 } else { 0 }
+}
+
+/// A secret copied into a fresh buffer (`to_vec`'s `copy_nonoverlapping`), then a branch on a byte of the copy (a demo's
+/// source): the copy carries the secret, so this fn is unclean.
+#[inline(never)]
+pub fn copy_branch(f: &[u8; 8]) -> u64 {
+    let v = f.to_vec();
+    if v[1] > 5 { 1 } else { 0 }
+}
+
+/// A `copy_nonoverlapping` of a secret count of bytes (a demo's source): the count decides the copy's work, so the fn
+/// holding the copy is unclean.
+#[inline(never)]
+pub fn copy_by(x: u64, src: &[u8; 8], dst: &mut [u8; 8]) {
+    unsafe { std::ptr::copy_nonoverlapping(src.as_ptr(), dst.as_mut_ptr(), (x & 7) as usize) }
+}
+
+/// A std fn that branches on a secret (a demo's source): `Ord::max` is followed like any fn with a body, and is unclean.
+#[inline(never)]
+pub fn std_max(x: u64) -> u64 {
+    x.max(9)
+}
+
 /// No source reaches it (`taint-stale.txt` excludes it).
 #[inline(never)]
 pub fn unreached(x: u64) -> u64 {
