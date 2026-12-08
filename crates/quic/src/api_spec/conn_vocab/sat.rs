@@ -60,6 +60,7 @@ pub open spec fn sat_base(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_pee
     &&& z.spaces.sent_i.inflight_spec().len() == 0
     &&& z.spaces.sent_h.inflight_spec().len() == 0
     &&& z.spaces.sent_1.inflight_spec().len() == 0
+    &&& z.spaces.recv_1.range_count() == 0
     &&& !z.live.live_i && !z.live.live_h && !z.live.complete
     &&& z.streams.streams is None
     &&& z.streams.dead is None

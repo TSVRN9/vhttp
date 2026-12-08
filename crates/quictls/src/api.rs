@@ -45,6 +45,8 @@ use h3::api::cost_log2;
 #[cfg(verus_keep_ghost)]
 use h3::conn::{fields_size, resp_fields};
 #[cfg(verus_keep_ghost)]
+use quic::api::conn::conn_droppable;
+#[cfg(verus_keep_ghost)]
 use quic::api_spec::conn_api::next_timeout_ok;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::conn_step::{conn_step_on_reset_candidate, conn_step_on_timeout, conn_step_poll_cid_updates, conn_step_poll_transmit};
@@ -380,11 +382,13 @@ pub trait QuicServerApi<'a>: Sized {
             old(b).n() - final(b).n() <= x_qs_call(old(self).mem_len()),
     ;
 
-    /// What is left drops in O(1): nothing is backlogged.
+    /// What is left drops in O(1): nothing is backlogged, and the connection is `conn_droppable` (Closed, retired, its
+    /// collections empty), so the drop frees only the fixed buffers (rule 7).
     fn drop_empty(self, Tracked(b): Tracked<&mut Budget>)
         requires
             self.wf(),
             !self.view().v_has_backlog_spec(),
+            conn_droppable(self.view().v_conn_spec()),
             old(b).n() >= x_qs_call(self.mem_len()),
         ensures
             old(b).n() - final(b).n() <= x_qs_call(self.mem_len()),

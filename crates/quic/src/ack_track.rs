@@ -345,6 +345,7 @@ impl RecvPns {
             r.eliciting_rcvd() == 0,
             r.ack_only_sent() == 0,
             r.unreported() == Set::<u64>::empty(),
+            r.range_count() == 0,
     {
         RecvPns {
             kind,
