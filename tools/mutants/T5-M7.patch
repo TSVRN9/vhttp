@@ -1,8 +1,8 @@
 diff --git a/crates/quictls/src/server/glue.rs b/crates/quictls/src/server/glue.rs
-index f908681e..5f08daae 100644
+index 42cf4340..eed7bf2a 100644
 --- a/crates/quictls/src/server/glue.rs
 +++ b/crates/quictls/src/server/glue.rs
-@@ -629,11 +629,7 @@ impl<'a> QuicServer<'a> {
+@@ -638,11 +638,7 @@ impl<'a> QuicServer<'a> {
      /// reassembly buffer out of order.
      pub(super) open spec fn unread(&self, l: Level, k: PacketKind) -> nat {
          let c = self.h3.conn_spec();
@@ -15,7 +15,7 @@ index f908681e..5f08daae 100644
      }
  
      #[verifier::spinoff_prover]
-@@ -657,7 +653,7 @@ impl<'a> QuicServer<'a> {
+@@ -666,7 +662,7 @@ impl<'a> QuicServer<'a> {
                  assert(self.h3.conn_spec().crypto_received(k, (e - 1) as nat));
              }
          }

@@ -18,7 +18,7 @@ use crate::send_stream::SendStream;
 use crate::handshake::local_tp_ok;
 use crate::tp::{peer_tp_wf, server_tp_wf, TransportParams};
 use crate::amp::AmpEv;
-use crate::api::recovery::{rec_has_backlog, rec_init, rec_measure, sat_v2, sat_v3};
+use crate::api::recovery::{rec_has_backlog, rec_init, rec_measure, sat_v1, sat_v2, sat_v3};
 use crate::conn::{conn_limits_kept, conn_peer_step, conn_peer_step_by, conn_release_step, conn_rec_step, streams_fresh, v_rec_backlog, v_rec_measure, write_fin, conn_peer_inv};
 use crate::datagram::SpecPlain;
 use crate::frame::{spec_frame_type, SpecFrame};
@@ -168,6 +168,7 @@ proof fn lemma_sat_timers(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_pee
         conn_step_on_timeout(z, z, 0, sat_rand()),
         conn_step_on_reset_candidate(z, z, Seq::new(16, |_i: int| 0u8), 0),
 {
+    crate::conn::lemma_rec_kept_refl(z);
     assert(!z.paths.paths.has(1));
     assert forall|q: u64| #[trigger] z.paths.paths.has(q) implies q == 0 by {
         assert(z.paths.paths.ids().contains(q));
@@ -191,6 +192,7 @@ proof fn lemma_sat_tls(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_peer: 
         conn_step_on_handshake_complete(z, z, Seq::empty(), 0, sat_rand()),
         conn_step_on_tls_alert(z, z, 0, 0),
 {
+    crate::conn::lemma_rec_kept_refl(z);
     lemma_sat_crypto(z);
     reveal(SpecConn::v_read_same);
 }
@@ -208,6 +210,7 @@ proof fn lemma_sat_app(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_peer: 
         conn_step_poll_cid_updates(z, z, Seq::empty(), Seq::empty()),
         conn_step_close(z, z, 0, false, Seq::empty(), 0),
 {
+    crate::conn::lemma_rec_kept_refl(z);
     assert(Seq::<crate::recv_stream::StreamEvent>::empty() + z.v_events_spec() =~= Seq::empty());
     assert(Seq::<crate::route::CidUpdate>::empty().skip(0) =~= Seq::<crate::route::CidUpdate>::empty());
     assert forall|t: [u8; 16]| !crate::cid::reset_match(z.cids.peer_cids.entries(), t@) by {
@@ -227,6 +230,7 @@ proof fn lemma_sat_teardown(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_p
         conn_step_discard_closed(z, z),
         conn_droppable(zc),
 {
+    crate::conn::lemma_rec_kept_refl(z);
     lemma_sat_crypto(z);
     lemma_sat_crypto(zc);
 }
@@ -344,11 +348,12 @@ pub open spec fn sat_open_views(w: SatOpen, p: SatOpenParts) -> bool {
     }
     &&& w.zx == SpecConn { lc: SpecLifecycle { lc: w.zx.lc.lc, ..w.zq.lc }, ..w.zq }
     &&& w.zo == SpecConn { live: SpecLive { live_i: false, live_h: false, complete: true }, ..w.zq }
+    &&& w.zy == SpecConn { rs: Some(sat_v1()), ..w.zo }
     &&& w.zs == SpecConn {
-        paths: SpecPaths { paths: w.zs.paths.paths, ..w.zo.paths },
+        paths: SpecPaths { paths: w.zs.paths.paths, ..w.zy.paths },
         streams: SpecStreams { streams: Some(p.s1), dead: None, events: p.ev1 },
         rs: Some(sat_v2()),
-        ..w.zo
+        ..w.zy
     }
     &&& w.zr == SpecConn { streams: SpecStreams { streams: Some(p.s2), ..w.zs.streams }, ..w.zs }
     &&& w.ze == SpecConn { streams: SpecStreams { events: Seq::empty(), ..w.zr.streams }, ..w.zr }
@@ -515,6 +520,7 @@ proof fn lemma_sat_open_inv(w: SatOpen, p: SatOpenParts)
     lemma_sat_open_inv1(w.zp, tp);
     lemma_sat_open_inv1(w.zq, tp);
     lemma_sat_open_inv1(w.zo, tp);
+    lemma_sat_open_inv1(w.zy, tp);
     lemma_sat_open_inv1(w.zx, tp);
     lemma_sat_open_inv1(w.zs, tp);
     lemma_sat_open_inv1(w.zr, tp);
@@ -622,6 +628,7 @@ proof fn lemma_sat_open_at(z: SpecConn, tp_peer: TransportParams)
         conn_sat_open_at(z, tp_peer),
 {
     let s = z.streams.streams->0;
+    crate::conn::lemma_rec_kept_refl(z);
     lemma_sat_refl(z, s);
     lemma_sat_crypto(z);
     lemma_sat_open_timers(z, tp_peer);
@@ -647,6 +654,9 @@ proof fn lemma_sat_open_hs(w: SatOpen, p: SatOpenParts)
         conn_step_on_handshake_complete(w.zq, w.zo, sat_h3(), 0, sat_rand()),
         conn_step_on_handshake_complete(w.zq, w.zx, sat_h2(), 0, sat_rand()),
 {
+    crate::conn::lemma_rec_kept_same(w.zp, w.zq);
+    crate::conn::lemma_rec_kept_same(w.zq, w.zo);
+    crate::conn::lemma_rec_kept_same(w.zq, w.zx);
     lemma_sat_crypto(w.zp);
     lemma_sat_crypto(w.zq);
     let (zp, zq) = (w.zp, w.zq);
@@ -665,9 +675,17 @@ proof fn lemma_sat_open_dgram(w: SatOpen, p: SatOpenParts)
         sat_open_base(w, p),
     ensures
         plain_wf(w.pkt),
-        conn_step_on_datagram(w.zo, w.zs, 0, 1200, seq![w.pkt], None, 0, sat_rand()),
+        conn_step_on_datagram(w.zy, w.zs, 0, 1200, seq![w.pkt], None, 0, sat_rand()),
+        conn_step_poll_transmit(w.zo, w.zy, 0, None),
 {
-    let (zo, zs) = (w.zo, w.zs);
+    let (zo, zs) = (w.zy, w.zs);
+    crate::api::recovery::lemma_sat_rec_chain();
+    reveal(crate::conn::conn_rec_kept);
+    assert(crate::conn::conn_rec_kept(w.zy, w.zs));
+    // The send is the recovery's alone: `zy` is `zo` but for `rs`, which no accessor of the relation reads.
+    assert(sat_open_ready(w.zo, w.tp_peer));
+    lemma_sat_open_at(w.zo, w.tp_peer);
+    assert(conn_step_poll_transmit(w.zo, w.zy, 0, None));
     assert(spec_frame_type(sat_frame()) == 0x0a) by {
         assert(0x08u64 | 0u64 | 0x02u64 | 0u64 == 0x0au64) by (bit_vector);
     }
@@ -708,6 +726,13 @@ proof fn lemma_sat_open_app(w: SatOpen, p: SatOpenParts)
 {
     lemma_sat_open_limits(w, p);
     lemma_sat_crypto(w.zs);
+    crate::conn::lemma_rec_kept_same(w.zs, w.zr);
+    crate::conn::lemma_rec_kept_same(w.zr, w.ze);
+    crate::conn::lemma_rec_kept_same(w.zb, w.zw);
+    crate::conn::lemma_rec_kept_same(w.zw, w.zt);
+    crate::conn::lemma_rec_kept_same(w.zt, w.zu);
+    crate::api::recovery::lemma_sat_rec_chain();
+    reveal(crate::conn::conn_rec_kept);
     assert(Seq::<StreamEvent>::empty() + w.zr.v_events_spec() =~= w.zr.v_events_spec());
     let eb = p.evb;
     assert(ev_pushed(eb, eb) =~= Seq::<SpecStreamEvent>::empty());
@@ -726,6 +751,8 @@ proof fn lemma_sat_open_close(w: SatOpen, p: SatOpenParts)
         conn_step_on_tls_alert(w.zu, w.za, 0x28, 0),
 {
     lemma_sat_open_limits(w, p);
+    crate::conn::lemma_rec_kept_same(w.zu, w.zc);
+    crate::conn::lemma_rec_kept_same(w.zu, w.za);
     lemma_sat_refl(w.zu, p.s6);
     assert(crate::conn::reason_cap(Seq::<u8>::empty()) =~= Seq::<u8>::empty());
     assert forall|q: PathId| #[trigger] w.zu.paths.paths.has(q) implies q == 0 by {

@@ -1,8 +1,8 @@
 diff --git a/crates/quictls/src/server/glue.rs b/crates/quictls/src/server/glue.rs
-index f908681e..b4dc8cc8 100644
+index 42cf4340..0e61e1bc 100644
 --- a/crates/quictls/src/server/glue.rs
 +++ b/crates/quictls/src/server/glue.rs
-@@ -898,7 +898,7 @@ impl<'a> QuicServer<'a> {
+@@ -911,7 +911,7 @@ impl<'a> QuicServer<'a> {
          reveal(wf_log);
          reveal(wf_hs);
          reveal(wf_h3);

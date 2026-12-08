@@ -64,7 +64,7 @@ use crate::sent::SentPackets;
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::conn_vocab::sat::*;
 #[cfg(verus_keep_ghost)]
-use crate::api::recovery::{rec_init, sat_v2, sat_v3};
+use crate::api::recovery::{rec_init, sat_v1, sat_v2, sat_v3};
 #[cfg(verus_keep_ghost)]
 use crate::frame::Frame;
 #[cfg(verus_keep_ghost)]
@@ -527,11 +527,11 @@ pub trait ConnApi: Sized {
     fn backlog_step(&mut self, Tracked(b): Tracked<&mut Budget>)
         requires
             old(self).wf(),
-            old(b).n() >= x_conn(0),
+            old(b).n() >= x_bstep(),
         ensures
             final(self).wf(),
             conn_step_backlog_step(old(self).view(), final(self).view()),
-            old(b).n() - final(b).n() <= x_conn(0),
+            old(b).n() - final(b).n() <= x_bstep(),
     ;
 
     /// A Closed connection's Initial and Handshake spaces are discarded (RFC 9000 §10.2): their send contexts and
@@ -892,6 +892,8 @@ pub open spec fn sat_h2() -> Seq<u8> {
 /// - `zp`, the connection `accept` builds (Open, no parameters, no streams);
 /// - `zq`, `on_peer_params` accepted the client's parameters, which install the stream table;
 /// - `zo`, `on_handshake_complete` with ALPN `h3` (complete, 1-RTT live); `zx`, `zq` closed for a non-h3 ALPN;
+/// - `zy`, `zo` with the recovery holding one sent record (`poll_transmit` without a datagram: a send may raise the
+///   recovery's weight, no other op may);
 /// - `zs`, a datagram `pkt` on path 0 whose STREAM frame opened peer stream 0, its ACK leaving an acknowledged record
 ///   to the recovery pump;
 /// - `zr`, stream 0 released; `ze`, its events polled; `zb`, one backlog step (the pump's record, the stream's
@@ -901,6 +903,7 @@ pub struct SatOpen {
     pub zp: SpecConn,
     pub zq: SpecConn,
     pub zo: SpecConn,
+    pub zy: SpecConn,
     pub zx: SpecConn,
     pub zs: SpecConn,
     pub zr: SpecConn,
@@ -940,6 +943,7 @@ pub open spec fn conn_sat_open_inv(w: SatOpen) -> bool {
     &&& conn_inv(w.zp)
     &&& conn_inv(w.zq)
     &&& conn_inv(w.zo)
+    &&& conn_inv(w.zy)
     &&& conn_inv(w.zx)
     &&& conn_inv(w.zs)
     &&& conn_inv(w.zr)
@@ -962,7 +966,8 @@ pub open spec fn conn_sat_open_trace(w: SatOpen) -> bool {
     &&& conn_step_on_handshake_complete(w.zq, w.zo, sat_h3(), 0, sat_rand())
     &&& conn_step_on_handshake_complete(w.zq, w.zx, sat_h2(), 0, sat_rand())
     &&& plain_wf(w.pkt)
-    &&& conn_step_on_datagram(w.zo, w.zs, 0, 1200, seq![w.pkt], None, 0, sat_rand())
+    &&& conn_step_poll_transmit(w.zo, w.zy, 0, None)
+    &&& conn_step_on_datagram(w.zy, w.zs, 0, 1200, seq![w.pkt], None, 0, sat_rand())
     &&& conn_step_stream_release(w.zs, w.zr, 0)
     &&& conn_step_poll_stream_events(w.zr, w.ze, Seq::empty(), w.zr.v_events_spec())
     &&& conn_step_backlog_step(w.ze, w.zb)
@@ -1163,11 +1168,12 @@ pub fn sat_ConnApi_open() -> (r: Ghost<SatOpen>)
     };
     let ghost zx = SpecConn { lc: SpecLifecycle { lc: lx, ..zq.lc }, ..zq };
     let ghost zo = SpecConn { live: SpecLive { live_i: false, live_h: false, complete: true }, ..zq };
+    let ghost zy = SpecConn { rs: Some(sat_v1()), ..zo };
     let ghost zs = SpecConn {
-        paths: SpecPaths { paths, ..zo.paths },
+        paths: SpecPaths { paths, ..zy.paths },
         streams: SpecStreams { streams: Some(s1), dead: None, events: ev@ },
         rs: Some(sat_v2()),
-        ..zo
+        ..zy
     };
     let ghost zr = SpecConn { streams: SpecStreams { streams: Some(s2), ..zs.streams }, ..zs };
     let ghost ze = SpecConn { streams: SpecStreams { events: Seq::empty(), ..zr.streams }, ..zr };
@@ -1189,7 +1195,7 @@ pub fn sat_ConnApi_open() -> (r: Ghost<SatOpen>)
         pn: 0,
         frames: seq![f@],
     };
-    let ghost w = SatOpen { zp, zq, zo, zx, zs, zr, ze, zb, zw, zt, zu, zc, za, tp, tp_peer, pkt };
+    let ghost w = SatOpen { zp, zq, zo, zy, zx, zs, zr, ze, zb, zw, zt, zu, zc, za, tp, tp_peer, pkt };
     proof {
         crx_i.lemma_wf();
         crx_h.lemma_wf();

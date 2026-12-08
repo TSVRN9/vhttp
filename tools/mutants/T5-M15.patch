@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/conn/mod.rs b/crates/quic/src/conn/mod.rs
-index c7f4dd1c..cecd456d 100644
+index 1d4d66e0..ea93b92f 100644
 --- a/crates/quic/src/conn/mod.rs
 +++ b/crates/quic/src/conn/mod.rs
-@@ -2116,12 +2116,11 @@ impl Connection {
+@@ -2151,12 +2151,11 @@ impl Connection {
          &&& new.wf()
          &&& new.settled()
          &&& new_out.wf()
@@ -17,7 +17,7 @@ index c7f4dd1c..cecd456d 100644
          // A read of at least the unread bytes drains the level.
          &&& old.phase_spec() is Open && max >= old.crypto_contiguous_spec(level) - old.crypto_base_spec(
              level,
-@@ -2137,8 +2136,8 @@ impl Connection {
+@@ -2172,8 +2171,8 @@ impl Connection {
          &&& !(old.phase_spec() is Open) ==> new_out@.len() == 0
          &&& new.phase_spec() == old.phase_spec()
          &&& drained_kept(new, old)
@@ -29,10 +29,10 @@ index c7f4dd1c..cecd456d 100644
          &&& r@ <= 18 * crypto_read_len(old, level, max) + 5608
      }
 diff --git a/crates/quic/src/conn/tls.rs b/crates/quic/src/conn/tls.rs
-index 1c1dd79b..9515ebd5 100644
+index 1e895875..e41d84e8 100644
 --- a/crates/quic/src/conn/tls.rs
 +++ b/crates/quic/src/conn/tls.rs
-@@ -158,12 +158,11 @@ impl Connection {
+@@ -163,12 +163,11 @@ impl Connection {
              final(self).wf(),
              final(self).settled(),
              final(out).wf(),
@@ -47,7 +47,7 @@ index 1c1dd79b..9515ebd5 100644
              // A read of at least the unread bytes drains the level.
              old(self).phase_spec() is Open && max >= old(self).crypto_contiguous_spec(level) - old(self).crypto_base_spec(
                  level,
-@@ -179,8 +178,8 @@ impl Connection {
+@@ -184,8 +183,8 @@ impl Connection {
              !(old(self).phase_spec() is Open) ==> final(out)@.len() == 0,
              final(self).phase_spec() == old(self).phase_spec(),
              drained_kept(*final(self), *old(self)),
@@ -57,8 +57,8 @@ index 1c1dd79b..9515ebd5 100644
 +            final(self).crypto_backlog() + crypto_read_len(*old(self), level, max) == old(self).crypto_backlog() || !(old(self).phase_spec() is Open),
              // The cost: linear in the bytes it may take (`CryptoStream::read`).
              r@ <= 18 * crypto_read_len(*old(self), level, max) + 5608,
-     {
-@@ -196,6 +195,12 @@ impl Connection {
+             final(self).budgeted() == old(self).budgeted(),
+@@ -202,6 +201,12 @@ impl Connection {
          proof {
              reveal(Connection::same_streams);
          }

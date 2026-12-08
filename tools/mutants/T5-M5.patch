@@ -1,8 +1,8 @@
 diff --git a/crates/quictls/src/server/glue.rs b/crates/quictls/src/server/glue.rs
-index f908681e..cb023eed 100644
+index 42cf4340..b10ebf22 100644
 --- a/crates/quictls/src/server/glue.rs
 +++ b/crates/quictls/src/server/glue.rs
-@@ -463,10 +463,6 @@ impl<'a> QuicServer<'a> {
+@@ -471,10 +471,6 @@ impl<'a> QuicServer<'a> {
          reveal(wf_h3);
          reveal(wf_init);
          let ghost mut work: nat = 0;
@@ -13,7 +13,7 @@ index f908681e..cb023eed 100644
          proof {
              // The Initial offset is what TLS was handed (live), or the end (discarded).
              self.h3.lemma_conn_wf();
-@@ -601,6 +597,10 @@ impl<'a> QuicServer<'a> {
+@@ -610,6 +606,10 @@ impl<'a> QuicServer<'a> {
              }
              i += 1;
          }

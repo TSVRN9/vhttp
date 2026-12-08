@@ -147,7 +147,7 @@ pub fn p256_ecdsa_sign(d: &[u8], msg: &[u8]) -> (r: (Option<[u8; 64]>, Ghost<nat
         msg@.len() <= MAX_INPUT_LEN,
     ensures
         r.0.deep_view() == spec_ecdsa_p256_sha256_sign(d@, msg@),
-        r.1@ <= c_p256_ecdsa_sign(),
+        r.1@ <= c_p256_ecdsa_sign(msg@.len()),
 {
     hide(point_add);
     hide(scalar_mult);
@@ -162,10 +162,10 @@ pub fn p256_ecdsa_sign(d: &[u8], msg: &[u8]) -> (r: (Option<[u8; 64]>, Ghost<nat
     if !crate::ct::declassify(scalar_in_range(d)) {
         return (None, Ghost(0));
     }
-    let h1 = sha256(msg);
+    let (h1, Ghost(wh)) = sha256_work(msg);
     let ((mut kk, mut vv), Ghost(w0)) = rfc6979_init_exec(d, &h1);
     let mut i: u32 = 0;
-    let ghost mut work: nat = w0;
+    let ghost mut work: nat = wh + w0;
     proof {
         assert(d@.subrange(0, 32) =~= d@);
         assert(h1@.subrange(0, 32) =~= h1@);
@@ -180,7 +180,7 @@ pub fn p256_ecdsa_sign(d: &[u8], msg: &[u8]) -> (r: (Option<[u8; 64]>, Ghost<nat
             h1@ == spec_sha256(msg@),
             (kk@, vv@) == rfc6979_state(d@, h1@, i as nat),
             forall|j: nat| j < i ==> !#[trigger] suitable(d@, h1@, j),
-            work <= c_ecdsa_init() + i as nat * c_ecdsa_attempt(),
+            work <= c_sha256(msg@.len()) + c_ecdsa_init() + i as nat * c_ecdsa_attempt(),
         decreases ECDSA_SIGN_MAX_ATTEMPTS - i,
     {
         let ((t, k2, v2), Ghost(w1)) = rfc6979_next(&kk, &vv);
@@ -222,20 +222,25 @@ pub fn p256_ecdsa_sign(d: &[u8], msg: &[u8]) -> (r: (Option<[u8; 64]>, Ghost<nat
     (None, Ghost(work))
 }
 
-/// `p256_ecdsa_sign`'s work (SH-COST; one unit per loop iteration): `rfc6979_init_exec`'s two `cat97`s, then at most
-/// `ECDSA_SIGN_MAX_ATTEMPTS` attempts, then `cat64`. The hashes (`sha256`, `hmac_sha256`) state none (carryover
-/// sc-sign-unstated).
-pub open spec fn c_p256_ecdsa_sign() -> nat {
-    c_ecdsa_init() + ECDSA_SIGN_MAX_ATTEMPTS as nat * c_ecdsa_attempt() + 32
+/// `p256_ecdsa_sign`'s work on a message of `ml` octets (SH-COST; one unit per loop iteration): `sha256` of the message,
+/// `rfc6979_init_exec`, then at most `ECDSA_SIGN_MAX_ATTEMPTS` attempts, then `cat64`.
+pub open spec fn c_p256_ecdsa_sign(ml: nat) -> nat {
+    c_sha256(ml) + c_ecdsa_init() + ECDSA_SIGN_MAX_ATTEMPTS as nat * c_ecdsa_attempt() + 32
 }
 
+/// `rfc6979_init_exec`: two `cat97`s and four HMACs (keys of 32 octets, two messages of 97 and two of 32).
 pub open spec fn c_ecdsa_init() -> nat {
-    64
+    64 + 2 * c_hmac(32, 97) + 2 * c_hmac(32, 32)
 }
 
-/// One attempt: the loop's unit, `cat33`, `ecdsa_r_exec`'s scalar multiplication and `ecdsa_s_exec`'s inversion.
+/// `rfc6979_next`: `cat33` and three HMACs (messages of 32, 33 and 32 octets).
+pub open spec fn c_rfc6979_next() -> nat {
+    32 + 2 * c_hmac(32, 32) + c_hmac(32, 33)
+}
+
+/// One attempt: the loop's unit, `rfc6979_next`, `ecdsa_r_exec`'s scalar multiplication and `ecdsa_s_exec`'s inversion.
 pub open spec fn c_ecdsa_attempt() -> nat {
-    1 + 32 + c_scalar_mult() + 288
+    1 + c_rfc6979_next() + c_scalar_mult() + 288
 }
 
 /// X.690 §8.3.2: the minimal big-endian octets of x (one octet 0x00 for 0).
@@ -335,15 +340,18 @@ proof fn lemma_min_octets_os2ip(t: Seq<u8>)
 
 /// The first nonzero octet of sig[off..off + 32], or off + 31 if there is none: sig[z..off + 32]
 /// is then the minimal octets of os2ip(sig[off..off + 32]).
-fn der_start(sig: &[u8], off: usize) -> (z: usize)
+fn der_start(sig: &[u8], off: usize) -> (res: (usize, Ghost<nat>))
     requires
         sig@.len() == 64,
         off <= 32,
     ensures
-        off <= z < off + 32,
-        min_octets(os2ip(sig@.subrange(off as int, off + 32))) == sig@.subrange(z as int, off + 32),
+        off <= res.0 < off + 32,
+        min_octets(os2ip(sig@.subrange(off as int, off + 32))) == sig@.subrange(res.0 as int, off + 32),
+        res.1@ == res.0 - off,
+        res.1@ <= 31,
 {
     let mut z = off;
+    // work: one unit per iteration
     while z < off + 31 && sig[z] == 0
         invariant
             sig@.len() == 64,
@@ -362,7 +370,7 @@ fn der_start(sig: &[u8], off: usize) -> (z: usize)
         assert(u =~= sig@.subrange(z as int, off + 32));
         lemma_min_octets_os2ip(u);
     }
-    z
+    (z, Ghost((z - off) as nat))
 }
 
 /// Pushes 0x02, the length and the contents octets of the INTEGER whose minimal octets are
@@ -447,8 +455,8 @@ pub fn serialize_ecdsa_der(sig: &[u8], out: &mut Vec<u8>)
     hide(min_octets);
     hide(os2ip);
     hide(der_uint_content);
-    let zr = der_start(sig, 0);
-    let zs = der_start(sig, 32);
+    let (zr, _) = der_start(sig, 0);
+    let (zs, _) = der_start(sig, 32);
     proof {
         lemma_der_len(sig@, zr as int, 32);
         lemma_der_len(sig@, zs as int, 64);
@@ -495,34 +503,46 @@ proof fn lemma_der_uint_len(sig: Seq<u8>, z: int, off: int)
 }
 
 /// `spec_ecdsa_der_len`, computed before any octet is written: 6 plus both INTEGER contents, so at most 72.
-pub fn ecdsa_der_len(sig: &[u8]) -> (n: usize)
+pub fn ecdsa_der_len(sig: &[u8]) -> (res: (usize, Ghost<nat>))
     requires
         sig@.len() == 64,
     ensures
-        n == spec_ecdsa_der_len(sig@),
-        n == spec_ecdsa_der(sig@).len(),
-        n <= 72,
+        res.0 == spec_ecdsa_der_len(sig@),
+        res.0 == spec_ecdsa_der(sig@).len(),
+        res.0 <= 72,
+        res.1@ <= c_der_len(),
 {
     proof {
         lemma_ecdsa_der_len(sig@);
     }
-    let zr = der_start(sig, 0);
-    let zs = der_start(sig, 32);
+    let (zr, Ghost(wr)) = der_start(sig, 0);
+    let (zs, Ghost(ws)) = der_start(sig, 32);
     proof {
         lemma_der_uint_len(sig@, zr as int, 0);
         lemma_der_uint_len(sig@, zs as int, 32);
     }
     let lr: usize = if sig[zr] >= 0x80 { 33 - zr } else { 32 - zr };
     let ls: usize = if sig[zs] >= 0x80 { 65 - zs } else { 64 - zs };
-    6 + lr + ls
+    (6 + lr + ls, Ghost(wr + ws))
+}
+
+/// `ecdsa_der_len`'s work (one unit per loop iteration): both `der_start` scans of at most 31 steps.
+pub open spec fn c_der_len() -> nat {
+    62
+}
+
+/// `serialize_ecdsa_der_cap`'s work: both `der_start` scans and the two INTEGERs' copies of at most 32 octets.
+pub open spec fn c_der_serialize() -> nat {
+    62 + 64
 }
 
 /// `push_der_uint` into an exact-capacity buffer: the 2 + len octets fit below its capacity.
-fn push_der_uint_cap(sig: &[u8], z: usize, end: usize, len: usize, out: &mut CapVec<u8>)
+fn push_der_uint_cap(sig: &[u8], z: usize, end: usize, len: usize, out: &mut CapVec<u8>) -> (wk: Ghost<nat>)
     requires
         z < end <= sig@.len(),
         len == der_uint_content(os2ip(sig@.subrange(end - 32, end as int))).len(),
         end >= 32,
+        end - 32 <= z,
         min_octets(os2ip(sig@.subrange(end - 32, end as int))) == sig@.subrange(z as int, end as int),
         old(out).wf(),
         old(out)@.len() + 2 + len <= old(out).cap(),
@@ -530,6 +550,8 @@ fn push_der_uint_cap(sig: &[u8], z: usize, end: usize, len: usize, out: &mut Cap
         final(out).wf(),
         final(out).cap() == old(out).cap(),
         final(out)@ == old(out)@ + seq![0x02u8, len as u8] + der_uint_content(os2ip(sig@.subrange(end - 32, end as int))),
+        wk@ == end - z,
+        wk@ <= 32,
 {
     let ghost c = der_uint_content(os2ip(sig@.subrange(end - 32, end as int)));
     let ghost m = sig@.subrange(z as int, end as int);
@@ -557,10 +579,11 @@ fn push_der_uint_cap(sig: &[u8], z: usize, end: usize, len: usize, out: &mut Cap
         i += 1;
     }
     assert(out@ =~= old(out)@ + seq![0x02u8, len as u8] + c);
+    Ghost((end - z) as nat)
 }
 
 /// `serialize_ecdsa_der` into an exact-capacity buffer with room for `ecdsa_der_len(sig)` octets.
-pub fn serialize_ecdsa_der_cap(sig: &[u8], out: &mut CapVec<u8>)
+pub fn serialize_ecdsa_der_cap(sig: &[u8], out: &mut CapVec<u8>) -> (wk: Ghost<nat>)
     requires
         sig@.len() == 64,
         old(out).wf(),
@@ -569,13 +592,14 @@ pub fn serialize_ecdsa_der_cap(sig: &[u8], out: &mut CapVec<u8>)
         final(out).wf(),
         final(out).cap() == old(out).cap(),
         final(out)@ == old(out)@ + spec_ecdsa_der(sig@),
+        wk@ <= c_der_serialize(),
 {
     // As serialize_ecdsa_der: der_start states min_octets' value; the lemmas use only that.
     hide(min_octets);
     hide(os2ip);
     hide(der_uint_content);
-    let zr = der_start(sig, 0);
-    let zs = der_start(sig, 32);
+    let (zr, Ghost(wr)) = der_start(sig, 0);
+    let (zs, Ghost(ws)) = der_start(sig, 32);
     proof {
         lemma_der_len(sig@, zr as int, 32);
         lemma_der_len(sig@, zs as int, 64);
@@ -584,11 +608,12 @@ pub fn serialize_ecdsa_der_cap(sig: &[u8], out: &mut CapVec<u8>)
     let ls: usize = if sig[zs] >= 0x80 { 65 - zs } else { 64 - zs };
     out.push(0x30);
     out.push((4 + lr + ls) as u8);
-    push_der_uint_cap(sig, zr, 32, lr, out);
-    push_der_uint_cap(sig, zs, 64, ls, out);
+    let Ghost(w1) = push_der_uint_cap(sig, zr, 32, lr, out);
+    let Ghost(w2) = push_der_uint_cap(sig, zs, 64, ls, out);
     proof {
         lemma_der_cat(old(out)@, sig@, lr, ls);
     }
+    Ghost(wr + ws + w1 + w2)
 }
 
 // ---- Scalars mod n in Montgomery form over crate::mont (R = 2^256); values from Task 1 Step 4 ----
@@ -934,12 +959,12 @@ fn rfc6979_init_exec(x: &[u8], h1: &[u8; 32]) -> (res: (([u8; 32], [u8; 32]), Gh
         assert(k0@ =~= Seq::new(32, |i: int| 0x00u8));
     }
     let (m0, Ghost(w0)) = cat97(&v0, 0x00, x, &b);
-    let k1 = hmac_sha256(&k0, &m0);
-    let v1 = hmac_sha256(&k1, &v0);
+    let (k1, Ghost(h0)) = hmac_sha256_core(&k0, &m0);
+    let (v1, Ghost(h1w)) = hmac_sha256_core(&k1, &v0);
     let (m1, Ghost(w1)) = cat97(&v1, 0x01, x, &b);
-    let k2 = hmac_sha256(&k1, &m1);
-    let v2 = hmac_sha256(&k2, &v1);
-    ((k2, v2), Ghost(w0 + w1))
+    let (k2, Ghost(h2)) = hmac_sha256_core(&k1, &m1);
+    let (v2, Ghost(h3)) = hmac_sha256_core(&k2, &v1);
+    ((k2, v2), Ghost(w0 + w1 + h0 + h1w + h2 + h3))
 }
 
 // RFC 6979 §3.2 step h from (K, V): h.2 T = V' = HMAC_K(V), then h.3 K' = HMAC_K(T || 0x00) and
@@ -950,14 +975,14 @@ fn rfc6979_next(k: &[u8; 32], v: &[u8; 32]) -> (res: (([u8; 32], [u8; 32], [u8; 
         res.0.0@ == spec_hmac_sha256(k@, v@),
         res.0.1@ == spec_hmac_sha256(k@, res.0.0@ + seq![0x00u8]),
         res.0.2@ == spec_hmac_sha256(res.0.1@, res.0.0@),
-        res.1@ == 32,
+        res.1@ == c_rfc6979_next(),
 {
     hide(spec_hmac_sha256);
-    let t = hmac_sha256(k, v);
+    let (t, Ghost(h0)) = hmac_sha256_core(k, v);
     let (m, Ghost(w)) = cat33(&t);
-    let k2 = hmac_sha256(k, &m);
-    let v2 = hmac_sha256(&k2, &t);
-    ((t, k2, v2), Ghost(w))
+    let (k2, Ghost(h1)) = hmac_sha256_core(k, &m);
+    let (v2, Ghost(h2)) = hmac_sha256_core(&k2, &t);
+    ((t, k2, v2), Ghost(w + h0 + h1 + h2))
 }
 
 // rfc6979_k(i) and rfc6979_state(i + 1), unfolded once from rfc6979_state(i) in rfc6979_next's shapes.

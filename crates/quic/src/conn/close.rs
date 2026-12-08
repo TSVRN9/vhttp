@@ -21,6 +21,7 @@ impl Connection {
             old(self).streams is Some ==> (final(self).dead matches Some(d) && d.wf()),
             final(self).dead_measure() <= old(self).dead_measure() + old(self).streams_measure() + max_entries() + 1,
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
     {
         let ghost o = *self;
         if let Some(s) = self.streams.take() {
@@ -74,6 +75,7 @@ impl Connection {
             // state's drop, the CID update's push (Q27): the cost sweep's other sites (docs/rca/2026-11-12-cost-sweep.md,
             // 9b4).
             r@ <= crate::avl::c_join2() * 127 + 1 + c_sfree(),
+            final(self).budgeted() == old(self).budgeted(),
     {
         proof { reveal(parts::wf_pn); reveal(parts::wf_parts); }
         proof {
@@ -125,11 +127,7 @@ impl Connection {
         // QC6A2-R2: the pre-cutover chain charges nothing).
         let ghost r0 = self.rs;
         if let Some(r) = &mut self.rs {
-            let ghost rr = *r;
             r.discard_core(k);
-            proof {
-                lemma_rs_idle_discard(rr, *r, k);
-            }
         }
         proof {
             assert(rs_dropped(r0, self.rs, k));
@@ -177,6 +175,7 @@ impl Connection {
             // QS-4b: the streams are gone (to `dead`).
             final(self).streams is None,
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
     {
         let now = self.now;
         let none: Vec<u8> = Vec::new();
@@ -191,6 +190,8 @@ impl Connection {
             code <= VARINT_MAX,
         ensures
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
+            conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
             // The frame (G2): every field ConnApi's frame names is unchanged.
             frame_close(old(self).view_spec(), final(self).view_spec()),
             Self::close_ensures(*old(self), *final(self), code, app, reason, now),
@@ -198,11 +199,16 @@ impl Connection {
             conn_peer_step(old(self).view_spec(), final(self).view_spec()),
             conn_limits_kept(old(self).view_spec(), final(self).view_spec()),
     {
-        let ghost o = *self;
-        self.close_body(code, app, reason, now);
-        proof {
-            Connection::lemma_conn_opened(o, *self);
-        }
+        let ghost o_rk = *self;
+        let r_rk = {
+            let ghost o = *self;
+            self.close_body(code, app, reason, now);
+            proof {
+                Connection::lemma_conn_opened(o, *self);
+            }
+        };
+        proof { lemma_rs_kept_view(o_rk, *self); }
+        r_rk
     }
 
     //= https://www.rfc-editor.org/rfc/rfc9000#section-10.2.1
@@ -230,6 +236,7 @@ impl Connection {
             final(self).crypto_same(*old(self)),
             final(self).streams is None,
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_parts); }
         let ghost o = *self;
@@ -292,6 +299,7 @@ impl Connection {
             },
             crate::amp::amp_ok(final(self).lc.budget_trace()),
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
     {
         if now > self.now {
             self.now = now;
@@ -378,6 +386,7 @@ impl Connection {
             // 9b4).
             old(bud).n() - final(bud).n() <= c_disc(),
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
             final(self).events == old(self).events,
     {
         proof { reveal(parts::wf_pn); reveal(parts::wf_parts); }
@@ -419,11 +428,7 @@ impl Connection {
         //# bytes in flight.
         let ghost r0 = self.rs;
         if let Some(r) = &mut self.rs {
-            let ghost rr = *r;
             r.discard_b(k, Tracked(bud));
-            proof {
-                lemma_rs_idle_discard(rr, *r, k);
-            }
         }
         proof {
             assert(rs_dropped(r0, self.rs, k));

@@ -1,8 +1,8 @@
 diff --git a/crates/quictls/src/server/mod.rs b/crates/quictls/src/server/mod.rs
-index 883b9d55..af6995a2 100644
+index b450b55a..02e4055c 100644
 --- a/crates/quictls/src/server/mod.rs
 +++ b/crates/quictls/src/server/mod.rs
-@@ -507,9 +507,7 @@ proof fn lemma_key_changes_allowed_err_rejects(s: QuicServer, ev: Seq<SpecTlsEve
+@@ -511,9 +511,7 @@ proof fn lemma_key_changes_allowed_err_rejects(s: QuicServer, ev: Seq<SpecTlsEve
  /// transport parameters or the stream table they install. That is our own state, not the peer's input: TLS delivers
  /// `PeerParams` in the call that leaves its ClientHello phases, before any `Complete` (ruling QT2-R1).
  spec fn complete_allowed_err(c: Connection) -> bool {

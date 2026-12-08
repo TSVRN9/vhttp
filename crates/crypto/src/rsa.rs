@@ -134,7 +134,7 @@ pub(crate) fn rsa_pss_sign_inner(n: &[u8], d: &[u8], msg: &[u8], salt: &[u8], Gh
         salt@.len() == 32,
     ensures
         r.0@ == spec_rsassa_pss_sign(ks, msg@, salt@),
-        r.1@ == c_rsa_sign(n@.len(), d@.len(), bitlen(ks.n)),
+        r.1@ == c_rsa_sign(n@.len(), d@.len(), bitlen(ks.n), msg@.len()),
 {
     let (bits, Ghost(w0)) = modulus_bits(n);
     let (em, Ghost(w1)) = emsa_pss_encode_exec(msg, bits - 1, salt);
@@ -154,22 +154,29 @@ pub(crate) fn rsa_pss_sign_inner(n: &[u8], d: &[u8], msg: &[u8], salt: &[u8], Gh
 }
 
 /// `rsa_pss_sign_inner`'s work (SH-COST): `modulus_bits`, the encoding at em_len = (bits - 1 + 7) / 8 and `rsasp1` on the key's
-/// n (nb octets), d (db octets) and the encoding, at k = (bits + 7) / 8 octets.
-pub open spec fn c_rsa_sign(nb: nat, db: nat, bits: nat) -> nat {
+/// n (nb octets), d (db octets) and the encoding, at k = (bits + 7) / 8 octets; the message is `ml` octets.
+pub open spec fn c_rsa_sign(nb: nat, db: nat, bits: nat, ml: nat) -> nat {
     let em_len = ((bits - 1 + 7) / 8) as nat;
-    c_modulus_bits(nb) + c_emsa(em_len) + c_rsasp1(nb, db, em_len, ((bits + 7) / 8) as nat)
+    c_modulus_bits(nb) + c_emsa(em_len, ml) + c_rsasp1(nb, db, em_len, ((bits + 7) / 8) as nat)
 }
 
-/// The largest `c_rsa_sign` a well-formed key admits (RSA-4096, k = 512), whatever the lengths of n and d.
+/// The largest `c_rsa_sign` a well-formed key admits (RSA-4096, k = 512), whatever the lengths of n and d, for a
+/// message of at most `RSA_SIGN_MAX_MSG` octets.
 pub open spec fn c_rsa_sign_max() -> nat {
     0x680_0000
 }
 
-pub proof fn lemma_c_rsa_sign_max(nb: nat, db: nat, bits: nat)
+/// The longest message `c_rsa_sign_max` covers: CertificateVerify's 130 octets.
+pub open spec fn rsa_sign_max_msg() -> nat {
+    130
+}
+
+pub proof fn lemma_c_rsa_sign_max(nb: nat, db: nat, bits: nat, ml: nat)
     requires
         2048 <= bits <= 4096,
+        ml <= rsa_sign_max_msg(),
     ensures
-        c_rsa_sign(nb, db, bits) <= c_rsa_sign_max(),
+        c_rsa_sign(nb, db, bits, ml) <= c_rsa_sign_max(),
 {
     let em_len = ((bits - 1 + 7) / 8) as nat;
     let k = ((bits + 7) / 8) as nat;
@@ -203,7 +210,16 @@ pub proof fn lemma_c_rsa_sign_max(nb: nat, db: nat, bits: nat)
     assert(c_pad_be(db, k) <= 2 * k);
     assert(c_pad_be(em_len, 8 * nl) <= 16 * nl);
     assert(c_rsasp1(nb, db, em_len, k) <= 16 * nl + 2 * k + 16 * nl + 2 * nl + 6 + 4 * mm + p2 + mp + 9 * nl + 2 * k);
-    assert(c_emsa(em_len) <= 5000);
+    lemma_c_sha256_le(ml);
+    assert(c_sha256(36) == 172 && c_sha256(72) == 273) by (compute);
+    let blocks = (((em_len - 33) as nat + 31) / 32) as nat;
+    assert(blocks <= 15 && c_mgf1((em_len - 33) as nat) <= 6000) by (nonlinear_arith)
+        requires
+            256 <= em_len <= 512,
+            blocks == (((em_len - 33) as nat + 31) / 32) as nat,
+            c_mgf1((em_len - 33) as nat) == blocks * 32 + blocks * (101 + 172) + 2 * (em_len - 33),
+    ;
+    assert(c_emsa(em_len, ml) <= 9000);
     assert(c_modulus_bits(nb) <= 4608);
 }
 
@@ -217,7 +233,7 @@ pub fn rsa_pss_sha256_sign(key: &RsaPrivateKey, msg: &[u8], salt: &[u8]) -> (r: 
         salt@.len() == 32,
     ensures
         r.0@ == spec_rsassa_pss_sign(key@, msg@, salt@),
-        r.1@ == c_rsa_sign(key.n@.len(), key.d@.len(), bitlen(key@.n)),
+        r.1@ == c_rsa_sign(key.n@.len(), key.d@.len(), bitlen(key@.n), msg@.len()),
 {
     rsa_pss_sign_inner(key.n.as_slice(), key.d.as_slice(), msg, salt, Ghost(key@))
 }
@@ -291,7 +307,7 @@ fn mgf1_exec(seed: &[u8; 32], len: usize) -> (res: (Vec<u8>, Ghost<nat>))
             c <= blocks,
             out@.len() == blocks * 32,
             out@.take(c * 32) == mgf1_blocks(seed@, c as nat),
-            work == blocks * 32 + c * 101,
+            work == blocks * 32 + c * c_mgf1_block(),
         decreases blocks - c,
     {
         let w = c as u32;
@@ -306,12 +322,12 @@ fn mgf1_exec(seed: &[u8; 32], len: usize) -> (res: (Vec<u8>, Ghost<nat>))
         proof {
             lemma_mgf1_input(z, i1, input@, seed@, w);
         }
-        let h = sha256(input.as_slice());
+        let (h, Ghost(wh)) = sha256_work(input.as_slice());
         let ghost o = out@;
         let Ghost(wb) = copy_at(&mut out, c * 32, h.as_slice());
         proof {
-            lemma_cost_step(c as nat, 101);
-            work = work + 1 + 36 + wa + wb;
+            lemma_cost_step(c as nat, c_mgf1_block());
+            work = work + 1 + 36 + wa + wb + wh;
             lemma_mgf1_blocks_len(seed@, c as nat);
             assert(h@.subrange(0, 32) =~= h@);
             lemma_copy_at_prefix(o, out@, mgf1_blocks(seed@, c as nat), h@, c * 32, 32);
@@ -337,12 +353,16 @@ fn mgf1_exec(seed: &[u8; 32], len: usize) -> (res: (Vec<u8>, Ghost<nat>))
     (r, Ghost(work))
 }
 
-/// `mgf1_exec`'s work (SH-COST; one unit per loop iteration, `vec![0; n]` charged n): the blocks' buffer, per block
-/// the iteration, the 36-octet input and two `copy_at`s of 32, then the result's fill and copy. The hashes state none
-/// (carryover sc-sign-unstated).
+/// `mgf1_exec`'s work per block (one unit per loop iteration, `vec![0; n]` charged n): the iteration, the 36-octet
+/// input, two `copy_at`s of 32 and `sha256` of the 36 octets.
+pub open spec fn c_mgf1_block() -> nat {
+    101 + c_sha256(36)
+}
+
+/// `mgf1_exec`'s work: the blocks' buffer, each block, then the result's fill and copy.
 pub open spec fn c_mgf1(len: nat) -> nat {
     let blocks = (len + 31) / 32;
-    blocks * 32 + blocks * 101 + 2 * len
+    blocks * 32 + blocks * c_mgf1_block() + 2 * len
 }
 
 // emsa_pss_encode_exec's M' = (0x)00 00 00 00 00 00 00 00 || mHash || salt: mHash and salt copied over 72 zeros.
@@ -403,11 +423,11 @@ fn emsa_pss_encode_exec(msg: &[u8], em_bits: usize, salt: &[u8]) -> (res: (Vec<u
     ensures
         res.0@ == emsa_pss_encode(msg@, em_bits as nat, salt@),
         res.0@.len() == (em_bits + 7) / 8,
-        res.1@ == c_emsa(((em_bits + 7) / 8) as nat),
+        res.1@ == c_emsa(((em_bits + 7) / 8) as nat, msg@.len()),
 {
     hide(spec_sha256);
     let em_len: usize = (em_bits + 7) / 8;
-    let m_hash = sha256(msg);
+    let (m_hash, Ghost(wm)) = sha256_work(msg);
     // Made at their final lengths: mp is 8 + 32 + 32 octets, db em_len - 33 (PS, 0x01, salt), out em_len.
     // The zeros of mp's 8-octet prefix and of PS are vec!'s fill.
     let mut mp: Vec<u8> = vec![0u8; 72];
@@ -419,7 +439,7 @@ fn emsa_pss_encode_exec(msg: &[u8], em_bits: usize, salt: &[u8]) -> (res: (Vec<u
         assert(z =~= Seq::new(72, |_j: int| 0x00u8));
         lemma_pss_mp(z, m1, mp@, m_hash@, salt@);
     }
-    let hh = sha256(mp.as_slice());
+    let (hh, Ghost(wh)) = sha256_work(mp.as_slice());
     let ps_len: usize = em_len - 66;
     let mut db: Vec<u8> = vec![0u8; em_len - 33];
     let ghost z = db@;
@@ -473,14 +493,15 @@ fn emsa_pss_encode_exec(msg: &[u8], em_bits: usize, salt: &[u8]) -> (res: (Vec<u
     proof {
         lemma_pss_out(o0, o1, o2, out@, masked, hh@, top);
     }
-    (out, Ghost((72 + w1 + w2 + (em_len - 33) + w3 + w4 + em_len + wl + w5) as nat))
+    (out, Ghost((72 + w1 + w2 + (em_len - 33) + w3 + w4 + em_len + wl + w5 + wm + wh) as nat))
 }
 
-/// `emsa_pss_encode_exec`'s work at em_len (SH-COST; one unit per loop iteration, `vec![0; n]` charged n): the three
-/// buffers (72, em_len - 33, em_len), the `copy_at`s of 32 (mHash, salt twice, H), `mgf1_exec` and the XOR loop. The
-/// hashes state none (carryover sc-sign-unstated).
-pub open spec fn c_emsa(em_len: nat) -> nat {
-    (72 + 32 + 32 + (em_len - 33) + 32 + c_mgf1((em_len - 33) as nat) + em_len + (em_len - 33) + 32) as nat
+/// `emsa_pss_encode_exec`'s work at em_len and a message of `ml` octets (SH-COST; one unit per loop iteration,
+/// `vec![0; n]` charged n): the three buffers (72, em_len - 33, em_len), the `copy_at`s of 32 (mHash, salt twice, H),
+/// `mgf1_exec`, the XOR loop and the two hashes (the message, and M' of 72 octets).
+pub open spec fn c_emsa(em_len: nat, ml: nat) -> nat {
+    (72 + 32 + 32 + (em_len - 33) + 32 + c_mgf1((em_len - 33) as nat) + em_len + (em_len - 33) + 32
+        + c_sha256(ml) + c_sha256(72)) as nat
 }
 
 #[allow(unused_imports)]

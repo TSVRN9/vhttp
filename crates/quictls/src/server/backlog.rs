@@ -4,6 +4,8 @@ use super::*;
 
 verus! {
 
+broadcast use quic::conn::lemma_rs_kept_measure;
+
 impl<'a> QuicServer<'a> {
     /// D13: backlog left, `has_backlog_spec`.
     pub fn has_backlog(&self) -> (r: bool)
@@ -32,6 +34,7 @@ impl<'a> QuicServer<'a> {
         requires
             old(self).wf(),
             crypto_held_ok(old(self).conn_spec()),
+            !old(self).conn_spec().budgeted(),
         ensures
             Self::pump_backlog_ensures(*old(self), *final(self), old(app)@, final(app)@, res),
     {
@@ -87,6 +90,7 @@ impl<'a> QuicServer<'a> {
         self.sync_keys();
         let st = self.stash.take();
         let ghost cb = self.h3.conn_spec();
+        proof { assert(!c1.budgeted()); assert(!cb.budgeted()); }
         if matches!(self.h3.conn().phase(), Phase::Open) {
             let Ghost(c) = self.pump_crypto(now, r, was);
             proof {
@@ -96,6 +100,7 @@ impl<'a> QuicServer<'a> {
         let ghost c2 = self.h3.conn_spec();
         let ghost delivered: nat = (cb.crypto_backlog() - c2.crypto_backlog()) as nat;
         proof {
+            assert(!c2.budgeted());
             self.h3.lemma_conn_wf();
             lemma_held_ok_of(c2);
             assert(loads_ok(c2)) by {
@@ -118,6 +123,7 @@ impl<'a> QuicServer<'a> {
             keep = None;
         }
         let ghost c3 = self.h3.conn_spec();
+        proof { assert(!c3.budgeted()); }
         self.stash = keep;
         let Ghost(cs) = self.settle(app);
         proof {
@@ -133,11 +139,9 @@ impl<'a> QuicServer<'a> {
                 assert(c3.crypto_backlog() <= c2.crypto_backlog());
                 assert(c3.rx_measure() <= c0.rx_measure());
             }
-            // CONN-IF: the recovery pump's backlog and measure, nil on both (QC6A2-R10's tie, until the cutover).
-            old(self).h3.lemma_conn_wf();
-            self.h3.lemma_conn_wf();
-            old(self).h3.conn_spec().lemma_rec_idle_c();
-            cfin.lemma_rec_idle_c();
+            // QC6CUT2-R4: the pre-cutover chain has no recovery (`!budgeted()`, kept by every op here).
+            old(self).h3.conn_spec().lemma_rec_none_c();
+            cfin.lemma_rec_none_c();
         }
         (Ghost(work), Ghost((delivered, freed, popped)))
     }
@@ -186,6 +190,7 @@ impl<'a> QuicServer<'a> {
             // One level's read within `B_PUMP` bytes, and the completing call's retires (`feed`). Excluded: TLS's own
             // step (D14, 9b5).
             cost@ <= 19 * B_PUMP + 5609 + 2 * c_retire(),
+            final(self).conn_spec().budgeted() == old(self).conn_spec().budgeted(),
     {
         reveal(wf_stash);
         reveal(wf_h3);
@@ -272,6 +277,7 @@ impl<'a> QuicServer<'a> {
             final(self).conn_spec().live(PacketKind::OneRtt) == old(self).conn_spec().live(PacketKind::OneRtt),
             !(old(self).conn_spec().phase_spec() is Open) ==> (forall|k: PacketKind|
                 #[trigger] final(self).conn_spec().crypto_held(k) == 0),
+            final(self).conn_spec().budgeted() == old(self).conn_spec().budgeted(),
     {
         reveal(wf_phase);
         reveal(wf_fed);
@@ -304,6 +310,7 @@ impl<'a> QuicServer<'a> {
         requires
             old(self).wf(),
             crypto_held_ok(old(self).conn_spec()),
+            !old(self).conn_spec().budgeted(),
         ensures
             Self::retire_closed_ensures(*old(self), *final(self), cost),
     {
@@ -332,11 +339,9 @@ impl<'a> QuicServer<'a> {
         self.sync_keys();
         proof {
             assert(self.h3 == q0.h3 || q0.h3.conn_spec().phase_spec() is Closed);
-            // CONN-IF: the recovery pump's backlog and measure, nil on both (QC6A2-R10's tie, until the cutover).
-            old(self).h3.lemma_conn_wf();
-            self.h3.lemma_conn_wf();
-            old(self).h3.conn_spec().lemma_rec_idle_c();
-            self.h3.conn_spec().lemma_rec_idle_c();
+            // QC6CUT2-R4: the pre-cutover chain has no recovery (`!budgeted()`, kept by every op here).
+            old(self).h3.conn_spec().lemma_rec_none_c();
+            self.h3.conn_spec().lemma_rec_none_c();
         }
         Ghost(work)
     }
@@ -353,6 +358,7 @@ impl<'a> QuicServer<'a> {
             old(bud).n() >= 3 * c_retire(),
         ensures
             final(self).conn_spec().budgeted() == old(self).conn_spec().budgeted(),
+            final(self).conn_spec().rec_measure_spec() <= old(self).conn_spec().rec_measure_spec(),
             old(bud).n() - final(bud).n() <= 3 * c_retire(),
             final(self).core_ok(),
             crypto_held_ok(final(self).conn_spec()),
@@ -394,6 +400,7 @@ impl<'a> QuicServer<'a> {
             old(bud).n() >= 3 * c_retire() + 2 * c_disc_b(),
         ensures
             final(self).conn_spec().budgeted() == old(self).conn_spec().budgeted(),
+            final(self).conn_spec().rec_measure_spec() <= old(self).conn_spec().rec_measure_spec(),
             Self::retire_closed_ensures_b(*old(self), *final(self)),
             // The three stores' retires and the two spaces' discards. Excluded, as `Connection::discard` names them:
             // each space's in-flight drain (`drain_inflight`) and recovery reset (`on_space_discarded`), the old receive
@@ -405,6 +412,7 @@ impl<'a> QuicServer<'a> {
         reveal(wf_init);
         reveal(wf_h3);
         let ghost q0 = *self;
+        let ghost a0 = self.h3.conn_spec();
         if self.h3.conn().is_closed() {
             proof {
                 self.h3.lemma_conn_wf();
@@ -419,18 +427,66 @@ impl<'a> QuicServer<'a> {
                 lemma_held_ok_kept(self.h3.conn_spec(), c1s);
             }
         }
+        let ghost m1 = self.h3.conn_spec();
         self.forget_failed();
+        let ghost m2 = self.h3.conn_spec();
         self.sync_keys();
         proof {
             assert(self.h3 == q0.h3 || q0.h3.conn_spec().phase_spec() is Closed);
-            // CONN-IF: the recovery pump's backlog and measure, nil on both (QC6A2-R10's tie, until the cutover).
-            old(self).h3.lemma_conn_wf();
-            self.h3.lemma_conn_wf();
-            old(self).h3.conn_spec().lemma_rec_idle_c();
-            self.h3.conn_spec().lemma_rec_idle_c();
+            // The recovery's weight does not rise (QC6CUT2-R4): the retires and discards keep `rs_kept`.
         }
     }
 
+    /// One level's feed of `pump_crypto_b`: `feed_b` at `B_PUMP` bytes of `l`, and the memory bound kept. A separate
+    /// fn: three feeds and their merged facts in one query were seed-brittle.
+    #[verifier::spinoff_prover]
+    pub(super) fn pump_feed_b(&mut self, l: Level, now: u64, r: &Rand, was: bool, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(self).conn_spec().phase_spec() is Open,
+            level_rank(l) >= level_rank(old(self).level),
+            was ==> l is OneRtt,
+            crypto_held_ok(old(self).conn_spec()),
+            old(bud).n() >= 19 * B_PUMP + 5609 + 2 * c_disc_b(),
+            was == old(self).conn_spec().live(PacketKind::OneRtt),
+        ensures
+            final(self).conn_spec().budgeted() == old(self).conn_spec().budgeted(),
+            final(self).conn_spec().rec_measure_spec() <= old(self).conn_spec().rec_measure_spec(),
+            final(self).wf(),
+            final(self).conn_spec().out_log() == old(self).conn_spec().out_log(),
+            final(self).hs@.phase is Failed && !(old(self).hs@.phase is Failed) && !was ==> final(self).keys_spec()[2] is None,
+            was ==> final(self).keys@[2] == old(self).keys@[2],
+            fed_kept(final(self).conn_spec(), old(self).conn_spec()),
+            final(self).conn_spec().phase_spec() is Open ==> crypto_held_ok(final(self).conn_spec()),
+            final(self).conn_spec().phase_spec() is Open ==> final(self).conn_spec().crypto_backlog() + (
+            if (old(self).conn_spec().crypto_contiguous_spec(level_kind(l)) - old(self).conn_spec().crypto_base_spec(level_kind(l)))
+                < B_PUMP {
+                (old(self).conn_spec().crypto_contiguous_spec(level_kind(l)) - old(self).conn_spec().crypto_base_spec(level_kind(l))) as nat
+            } else {
+                B_PUMP as nat
+            }) <= old(self).conn_spec().crypto_backlog(),
+            old(bud).n() - final(bud).n() <= 19 * B_PUMP + 5609 + 2 * c_disc_b(),
+    {
+        reveal(wf_stash);
+        reveal(wf_h3);
+        let ghost c0 = self.h3.conn_spec();
+        proof {
+            self.h3.lemma_conn_wf();
+            Connection::lemma_dead_drained(c0);
+            Connection::lemma_held_facts(c0);
+        }
+        let _ = self.feed_b(l, now, r, was, B_PUMP as usize, Tracked(bud));
+        proof {
+            let c = self.h3.conn_spec();
+            self.h3.lemma_conn_wf();
+            Connection::lemma_held_facts(c);
+            if c.phase_spec() is Open {
+                lemma_held_ok_kept(c, c0);
+            }
+        }
+    }
+
+    #[verifier::spinoff_prover]
     pub(super) fn pump_crypto_b(&mut self, now: u64, r: &Rand, was: bool, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
@@ -440,6 +496,7 @@ impl<'a> QuicServer<'a> {
             old(bud).n() >= 19 * B_PUMP + 5609 + 2 * c_disc_b(),
         ensures
             final(self).conn_spec().budgeted() == old(self).conn_spec().budgeted(),
+            final(self).conn_spec().rec_measure_spec() <= old(self).conn_spec().rec_measure_spec(),
             final(self).wf(),
             final(self).conn_spec().out_log() == old(self).conn_spec().out_log(),
             final(self).hs@.phase is Failed && !(old(self).hs@.phase is Failed) && !was ==> final(self).keys_spec()[2] is None,
@@ -478,35 +535,49 @@ impl<'a> QuicServer<'a> {
         let ui = self.h3.conn().crypto_unread(PacketKind::Initial);
         let uh = self.h3.conn().crypto_unread(PacketKind::Handshake);
         let u1 = self.h3.conn().crypto_unread(PacketKind::OneRtt);
+        let ghost lvl0 = self.level;
         let ghost mut fed = false;
+        proof {
+            // The level fed and its unread bytes, `pending_unread`'s value on the branch taken.
+            Connection::lemma_dead_drained(c0);
+            Connection::lemma_held_facts(c0);
+            if was {
+                assert(crypto_drained(c0, PacketKind::Initial));
+                assert(crypto_drained(c0, PacketKind::Handshake));
+            } else {
+                assert(crypto_drained(c0, PacketKind::OneRtt));
+            }
+            if was && u1 > 0 {
+                assert(old(self).pending_unread() == u1 as nat);
+            }
+            if !was && level_rank(self.level) == 0 && ui > 0 {
+                assert(old(self).pending_unread() == ui as nat);
+            }
+            if !was && !(level_rank(self.level) == 0 && ui > 0) && level_rank(self.level) <= 1 && uh > 0 {
+                assert(old(self).pending_unread() == uh as nat);
+            }
+        }
         if was {
             if u1 > 0 {
-                let _ = self.feed_b(Level::OneRtt, now, r, was, max, Tracked(bud));
+                self.pump_feed_b(Level::OneRtt, now, r, was, Tracked(bud));
                 proof {
                     fed = true;
                 }
             }
         } else if rank(self.level) == 0 && ui > 0 {
-            let _ = self.feed_b(Level::Initial, now, r, was, max, Tracked(bud));
+            self.pump_feed_b(Level::Initial, now, r, was, Tracked(bud));
             proof {
                 fed = true;
             }
         } else if rank(self.level) <= 1 && uh > 0 {
-            let _ = self.feed_b(Level::Handshake, now, r, was, max, Tracked(bud));
+            self.pump_feed_b(Level::Handshake, now, r, was, Tracked(bud));
             proof {
                 fed = true;
             }
         }
         proof {
-            // Unread bytes at a level TLS reads: OneRtt once complete (the others are discarded, so drained),
-            // else Initial or Handshake (OneRtt is not live yet, so drained).
+            lemma_pump_pending_fed(c0, level_rank(lvl0), was, ui, uh, u1, fed);
             if old(self).crypto_pending_spec() {
-                if was {
-                    assert(crypto_drained(c0, PacketKind::Initial));
-                    assert(crypto_drained(c0, PacketKind::Handshake));
-                } else {
-                    assert(crypto_drained(c0, PacketKind::OneRtt));
-                }
                 assert(fed);
             }
             let c = self.h3.conn_spec();
@@ -525,10 +596,11 @@ impl<'a> QuicServer<'a> {
             old(self).conn_spec().budgeted(),
             old(self).wf(),
             crypto_held_ok(old(self).conn_spec()),
-            old(bud).n() >= (B_PUMP + c_dsome()) + (19 * B_PUMP + 5609 + 2 * c_disc_b()) + (c_pipe(MAX_UDP_PAYLOAD as nat)
+            old(bud).n() >= c_bstep() + (19 * B_PUMP + 5609 + 2 * c_disc_b()) + (c_pipe(MAX_UDP_PAYLOAD as nat)
                 + 19 * MAX_UDP_PAYLOAD + 5609) + 3 * c_retire(),
         ensures
             final(self).conn_spec().budgeted() == old(self).conn_spec().budgeted(),
+            final(self).conn_spec().rec_measure_spec() <= old(self).conn_spec().rec_measure_spec(),
             Self::pump_backlog_ensures_b(*old(self), *final(self), old(app)@, final(app)@, res),
             // Its budgets: `B_PUMP` of STREAM delivery, `B_PUMP` of the popped stream's send-side slot reaping and
             // `B_PUMP` of teardown (`Connection::backlog_step_b`, `B_PUMP + c_dsome()`), `B_PUMP`
@@ -536,7 +608,7 @@ impl<'a> QuicServer<'a> {
             // (`refeed_one_rtt_b`, `c_pipe`) and 1-RTT read, a close's retires. Excluded: TLS's own step (D14,
             // 9b5), `h3.pump` (9b4), and the drop of the refed stash (one `CapVec<u8>` buffer, uncharged:
             // cat-C15-semantic-cost, 9b4).
-            old(bud).n() - final(bud).n() <= (B_PUMP + c_dsome()) + (19 * B_PUMP + 5609 + 2 * c_disc_b()) + (c_pipe(MAX_UDP_PAYLOAD as nat)
+            old(bud).n() - final(bud).n() <= c_bstep() + (19 * B_PUMP + 5609 + 2 * c_disc_b()) + (c_pipe(MAX_UDP_PAYLOAD as nat)
                 + 19 * MAX_UDP_PAYLOAD + 5609) + 3 * c_retire(),
     {
         hide(Connection::backlog_step_ensures_b);
@@ -578,7 +650,7 @@ impl<'a> QuicServer<'a> {
             }
         }
         let ghost freed: nat = (c0.crypto_td_total() - c1.crypto_td_total()) as nat;
-        let ghost popped: nat = (c0.rx_measure() - c1.rx_measure()) as nat;
+        let ghost popped: nat = ((c0.rx_measure() - c1.rx_measure()) + (c0.rec_measure_spec() - c1.rec_measure_spec())) as nat;
         proof {
             self.h3.lemma_conn_wf();
             Connection::lemma_crypto_kept_elim(c1, c0);
@@ -591,6 +663,7 @@ impl<'a> QuicServer<'a> {
         let ghost cb = self.h3.conn_spec();
         if matches!(self.h3.conn().phase(), Phase::Open) {
             self.pump_crypto_b(now, r, was, Tracked(bud));
+        } else {
         }
         let ghost c2 = self.h3.conn_spec();
         let ghost delivered: nat = (cb.crypto_backlog() - c2.crypto_backlog()) as nat;
@@ -634,14 +707,36 @@ impl<'a> QuicServer<'a> {
                 assert(c3.crypto_backlog() <= c2.crypto_backlog());
                 assert(c3.rx_measure() <= c0.rx_measure());
             }
-            // CONN-IF: the recovery pump's backlog and measure, nil on both (QC6A2-R10's tie, until the cutover).
-            old(self).h3.lemma_conn_wf();
-            self.h3.lemma_conn_wf();
-            old(self).h3.conn_spec().lemma_rec_idle_c();
-            cfin.lemma_rec_idle_c();
+            // The recovery's weight: the pump step lowers it (strictly while it has a backlog), every later call keeps it.
+            assert(cb == c1);
         }
         Ghost((delivered, freed, popped))
     }
+}
+
+/// `pump_crypto_b`'s fed test: unread bytes at a level TLS reads (`crypto_pending_spec`) mean one of the three
+/// branches fed. A separate lemma: the branch merge and the discarded levels' facts in one query are seed-brittle.
+proof fn lemma_pump_pending_fed(c0: Connection, lvl: nat, was: bool, ui: u64, uh: u64, u1: u64, fed: bool)
+    requires
+        c0.wf(),
+        was == c0.live(PacketKind::OneRtt),
+        ui == c0.crypto_contiguous_spec(PacketKind::Initial) - c0.crypto_base_spec(PacketKind::Initial),
+        uh == c0.crypto_contiguous_spec(PacketKind::Handshake) - c0.crypto_base_spec(PacketKind::Handshake),
+        u1 == c0.crypto_contiguous_spec(PacketKind::OneRtt) - c0.crypto_base_spec(PacketKind::OneRtt),
+        fed == if was {
+            u1 > 0
+        } else {
+            (lvl == 0 && ui > 0) || (lvl <= 1 && uh > 0)
+        },
+    ensures
+        (lvl == 0 && c0.crypto_contiguous_spec(PacketKind::Initial) > c0.crypto_base_spec(PacketKind::Initial)
+            || lvl <= 1 && c0.crypto_contiguous_spec(PacketKind::Handshake) > c0.crypto_base_spec(PacketKind::Handshake)
+            || c0.crypto_contiguous_spec(PacketKind::OneRtt) > c0.crypto_base_spec(PacketKind::OneRtt)) ==> fed,
+{
+    Connection::lemma_dead_drained(c0);
+    Connection::lemma_held_facts(c0);
+    assert(was ==> crypto_drained(c0, PacketKind::Initial) && crypto_drained(c0, PacketKind::Handshake));
+    assert(!was ==> crypto_drained(c0, PacketKind::OneRtt));
 }
 
 } // verus!

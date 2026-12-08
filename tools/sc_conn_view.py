@@ -229,6 +229,14 @@ STREAMS_STEP['on_timeout'] = ['conn_peer_step(old, new)']
 STREAMS_STEP['poll_transmit'] = ['conn_peer_step(old, new)']
 # CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs), ensured by the op's pub fns like STREAMS_STEP.
 REC_STEP = {'backlog_step': ['conn_rec_step(old, new)']}
+# CONN-IF (QC6CUT2-R3): every other op that does not send leaves the recovery's weight no higher (a pump step, an ACK's
+# or a loss's batching and a discard each keep or lower it; `api::recovery::rec_weight`). `rs` is in no frame: the
+# budgeted chain writes it in sends, ACKs, the pump and discards, so only this relation speaks of it.
+for _op in ('close', 'crypto_read', 'crypto_write', 'discard_closed', 'free_teardown', 'on_datagram',
+            'on_handshake_complete', 'on_peer_params', 'on_reset_candidate', 'on_timeout', 'on_tls_alert',
+            'poll_cid_updates', 'poll_stream_events', 'stream_release', 'stream_reset', 'stream_stop_sending',
+            'stream_write'):
+    REC_STEP[_op] = ['conn_rec_kept(old, new)']
 
 
 def conjuncts(body):

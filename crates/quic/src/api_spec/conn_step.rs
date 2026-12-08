@@ -192,6 +192,8 @@ pub open spec fn conn_step_close(
     // QS-4b (G1): the streams' step and the peer limits (conn/stream_count.rs).
     &&& conn_peer_step(old, new)
     &&& conn_limits_kept(old, new)
+    // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
+    &&& conn_rec_kept(old, new)
 }
 
 /// `crypto_read` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).
@@ -246,6 +248,8 @@ pub open spec fn conn_step_crypto_read(
     &&& new.v_crypto_backlog() + new_out.len() == old.v_crypto_backlog()
     // The frame (design §9.10): every field the op never writes.
     &&& frame_crypto_read(old, new)
+    // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
+    &&& conn_rec_kept(old, new)
 }
 
 /// `crypto_write` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).
@@ -280,6 +284,8 @@ pub open spec fn conn_step_crypto_write(old: SpecConn, new: SpecConn, level: Pac
     &&& new.v_hs_known_same(old)
     // The frame (design §9.10): every field the op never writes.
     &&& frame_crypto_write(old, new)
+    // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
+    &&& conn_rec_kept(old, new)
 }
 
 /// `discard_closed` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).
@@ -324,6 +330,8 @@ pub open spec fn conn_step_discard_closed(old: SpecConn, new: SpecConn) -> bool 
         ==> new.v_closed_retired()
     // The frame (design §9.10): every field the op never writes.
     &&& frame_discard_closed(old, new)
+    // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
+    &&& conn_rec_kept(old, new)
 }
 
 /// `free_teardown` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).
@@ -364,6 +372,8 @@ pub open spec fn conn_step_free_teardown(old: SpecConn, new: SpecConn) -> bool {
     &&& new.v_peer_tp_known_spec() == old.v_peer_tp_known_spec()
     // The frame (design §9.10): every field the op never writes.
     &&& frame_free_teardown(old, new)
+    // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
+    &&& conn_rec_kept(old, new)
 }
 
 /// `on_datagram` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).
@@ -411,6 +421,8 @@ pub open spec fn conn_step_on_datagram(
     // QS-4b (G1): the streams' step and the peer limits (conn/stream_count.rs).
     &&& conn_peer_step(old, new)
     &&& conn_limits_kept(old, new)
+    // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
+    &&& conn_rec_kept(old, new)
 }
 
 /// `on_handshake_complete` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).
@@ -460,6 +472,8 @@ pub open spec fn conn_step_on_handshake_complete(
     // QS-4b (G1): the streams' step and the peer limits (conn/stream_count.rs).
     &&& conn_peer_step(old, new)
     &&& conn_limits_kept(old, new)
+    // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
+    &&& conn_rec_kept(old, new)
 }
 
 /// `on_peer_params` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).
@@ -506,6 +520,8 @@ pub open spec fn conn_step_on_peer_params(old: SpecConn, new: SpecConn, tp: Tran
     // QS-4b (G1): the streams' step and the peer limits (conn/stream_count.rs).
     &&& conn_peer_step(old, new)
     &&& conn_limits_kept(old, new)
+    // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
+    &&& conn_rec_kept(old, new)
 }
 
 /// `on_reset_candidate` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).
@@ -540,6 +556,8 @@ pub open spec fn conn_step_on_reset_candidate(old: SpecConn, new: SpecConn, tail
     // QS-4b (G1): the streams' step and the peer limits (conn/stream_count.rs).
     &&& conn_peer_step(old, new)
     &&& conn_limits_kept(old, new)
+    // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
+    &&& conn_rec_kept(old, new)
 }
 
 /// `on_timeout` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).
@@ -577,6 +595,8 @@ pub open spec fn conn_step_on_timeout(old: SpecConn, new: SpecConn, now: u64, ra
     &&& frame_on_timeout(old, new)
     // QS-4b (G1): the streams' step and the peer limits (conn/stream_count.rs).
     &&& conn_peer_step(old, new)
+    // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
+    &&& conn_rec_kept(old, new)
 }
 
 /// `on_tls_alert` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).
@@ -608,6 +628,8 @@ pub open spec fn conn_step_on_tls_alert(old: SpecConn, new: SpecConn, alert: u8,
     // QS-4b (G1): the streams' step and the peer limits (conn/stream_count.rs).
     &&& conn_peer_step(old, new)
     &&& conn_limits_kept(old, new)
+    // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
+    &&& conn_rec_kept(old, new)
 }
 
 /// `poll_cid_updates` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).
@@ -655,6 +677,8 @@ pub open spec fn conn_step_poll_cid_updates(
     &&& new.v_keeps_later(old)
     // The frame (design §9.10): every field the op never writes.
     &&& frame_poll_cid_updates(old, new)
+    // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
+    &&& conn_rec_kept(old, new)
 }
 
 /// `poll_stream_events` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).
@@ -688,6 +712,8 @@ pub open spec fn conn_step_poll_stream_events(
     &&& new.v_keeps_later(old)
     // The frame (design §9.10): every field the op never writes.
     &&& frame_poll_stream_events(old, new)
+    // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
+    &&& conn_rec_kept(old, new)
 }
 
 /// `poll_transmit` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).
@@ -788,6 +814,8 @@ pub open spec fn conn_step_stream_release(old: SpecConn, new: SpecConn, id: u64)
     // QS-4b (G1): the streams' step and the peer limits (conn/stream_count.rs).
     &&& conn_release_step(old, new, id)
     &&& conn_limits_kept(old, new)
+    // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
+    &&& conn_rec_kept(old, new)
 }
 
 /// `stream_reset` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).
@@ -818,6 +846,8 @@ pub open spec fn conn_step_stream_reset(old: SpecConn, new: SpecConn, id: u64, c
     // QS-4b (G1): the streams' step and the peer limits (conn/stream_count.rs).
     &&& conn_peer_step_by(old, new, None, Some(id))
     &&& conn_limits_kept(old, new)
+    // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
+    &&& conn_rec_kept(old, new)
 }
 
 /// `stream_stop_sending` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).
@@ -848,6 +878,8 @@ pub open spec fn conn_step_stream_stop_sending(old: SpecConn, new: SpecConn, id:
     // QS-4b (G1): the streams' step and the peer limits (conn/stream_count.rs).
     &&& conn_peer_step(old, new)
     &&& conn_limits_kept(old, new)
+    // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
+    &&& conn_rec_kept(old, new)
 }
 
 /// `stream_write` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).
@@ -889,6 +921,8 @@ pub open spec fn conn_step_stream_write(
     // QS-4b (G1): the streams' step and the peer limits (conn/stream_count.rs).
     &&& conn_peer_step_by(old, new, write_fin(id, data.len(), fin, r), None)
     &&& conn_limits_kept(old, new)
+    // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
+    &&& conn_rec_kept(old, new)
 }
 
 } // verus!

@@ -40,6 +40,15 @@ pub open spec fn x_conn(d: nat) -> nat {
     c_conn_byte() * d + c_conn_call()
 }
 
+/// `ConnApi::backlog_step`'s bound (ruling QC6CUT2-R1, coordinator 2026-12-07): one record's acknowledged or lost
+/// descriptors are reported in one call (`conn_rec_step` takes one record per call), at most `MAX_REC_FRAMES` of them
+/// at `c_ack_part()` each, so the call's constant is above `c_conn_call()`: the pump's `x_rec(2)`, the stream
+/// delivery and teardown (`B_PUMP + c_dsome()`), the descriptors' work and their removals (`c_ack()`). A per-call
+/// constant, as every bound here (rule 7); `conn::lemma_bstep_fits` proves the work is within it.
+pub closed spec fn x_bstep() -> nat {
+    0x14_0000
+}
+
 /// The memory a connection holds at most: its fixed buffers, created at full size at `accept`, and its trees' nodes
 /// under their caps (§6.6, T7). A share of the shell's per-slot reservation (`shell::theorem::mem_conn`), which also
 /// holds the slot's TLS and h3 state (`quictls::compose::lemma_qs_mem_parts` proves the sum). Raised by Task 23 under the coordinator's rulings (b)/(c) of 2026-12-03 (RCA C23): the
@@ -130,6 +139,7 @@ pub proof fn lemma_conn_cost_values()
     ensures
         c_conn_byte() == 0x4_0000,
         c_conn_call() == 0x4_0000,
+        x_bstep() == 0x14_0000,
         conn_mem_cap() == 0x70_0000,
         c_route_level() == 0x400,
         c_route_call() == 0x1_0000,

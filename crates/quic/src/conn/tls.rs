@@ -26,6 +26,7 @@ impl Connection {
             old(self).settled(),
         ensures
             Self::discard_closed_ensures(*old(self), *final(self), r),
+            final(self).budgeted() == old(self).budgeted(),
     {
         self.discard_closed_body()
     }
@@ -52,6 +53,7 @@ impl Connection {
             old(self).phase_spec() is Closed && (forall|k: PacketKind| #[trigger] old(self).crypto_held(k) == 0)
                 ==> final(self).closed_retired(),
             r@ <= 2 * (crate::avl::c_join2() * 127 + 1 + c_sfree()),
+            final(self).budgeted() == old(self).budgeted(),
     {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         if !matches!(self.lc.phase(), Phase::Closed) {
@@ -98,6 +100,8 @@ impl Connection {
             forall|k: PacketKind| #[trigger] final(self).crypto_held(k) == 0,
             // Three retires.
             r@ <= 3 * (crate::avl::c_join2() * 127 + 1),
+            final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
     {
         hide(crate::reassembly::rfc_received);
         hide(crate::reassembly::rfc_contiguous);
@@ -141,6 +145,7 @@ impl Connection {
             old(out).cap() >= crypto_read_len(*old(self), level, max),
         ensures
             Self::crypto_read_ensures(*old(self), *final(self), level, max, *old(out), *final(out), r),
+            final(self).budgeted() == old(self).budgeted(),
     {
         self.crypto_read_body(level, max, out)
     }
@@ -183,6 +188,7 @@ impl Connection {
             final(self).crypto_backlog() + final(out)@.len() == old(self).crypto_backlog(),
             // The cost: linear in the bytes it may take (`CryptoStream::read`).
             r@ <= 18 * crypto_read_len(*old(self), level, max) + 5608,
+            final(self).budgeted() == old(self).budgeted(),
     {
         // The bound needs only `lemma_wf`; unfolded, these make a missing fact an rlimit failure.
         hide(crate::reassembly::rfc_received);
@@ -230,6 +236,7 @@ impl Connection {
             final(self).crypto_backlog() + final(out)@.len() == old(self).crypto_backlog(),
             r@ <= 18 * crypto_read_len(*old(self), level, max) + 5608,
             final(self).same_streams(*old(self)),
+            final(self).budgeted() == old(self).budgeted(),
     {
         proof {
             Connection::lemma_read_pre(*self, level, max);
@@ -405,6 +412,7 @@ impl Connection {
             old(self).settled(),
         ensures
             Self::backlog_step_ensures(*old(self), *final(self), r),
+            final(self).budgeted() == old(self).budgeted(),
     {
         self.backlog_step_body()
     }
@@ -438,6 +446,7 @@ impl Connection {
                 self,
             ).rx_measure(),
             r@ <= B_PUMP + c_dsome(),
+            final(self).budgeted() == old(self).budgeted(),
     {
         let ghost c0 = *self;
         let Ghost(cs) = self.deliver_streams();
@@ -463,6 +472,7 @@ impl Connection {
             final(self).rx_measure() <= old(self).rx_measure(),
             old(self).stream_backlog() ==> final(self).rx_measure() < old(self).rx_measure(),
             r@ <= c_dsome(),
+            final(self).budgeted() == old(self).budgeted(),
     {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         let ghost o = *self;
@@ -502,6 +512,46 @@ impl Connection {
         Connection::lemma_crypto_kept_refl(c0);
     }
 
+    /// The recovery pump's step (`pump_rec_b`) changes the streams, the CRYPTO send contexts, `hs_done`, the
+    /// connection-ID tables and `rs`: every CRYPTO receive, phase and level fact holds.
+    pub(super) proof fn lemma_rec_pump_frame(c0: Connection, c1: Connection)
+        requires
+            c1 == (Connection {
+                streams: c1.streams,
+                ctx_i: c1.ctx_i,
+                ctx_h: c1.ctx_h,
+                hs_done: c1.hs_done,
+                peer_cids: c1.peer_cids,
+                local_cids: c1.local_cids,
+                rs: c1.rs,
+                ..c0
+            }),
+        ensures
+            c1.crypto_kept(c0),
+            drained_kept(c1, c0),
+            c1.crypto_backlog() == c0.crypto_backlog(),
+            c1.crypto_td_total() == c0.crypto_td_total(),
+            c1.out_log() == c0.out_log(),
+            c1.phase_spec() == c0.phase_spec(),
+            c1.close_spec() == c0.close_spec(),
+            forall|k: PacketKind| #[trigger] c1.crypto_end_spec(k) == c0.crypto_end_spec(k),
+            forall|k: PacketKind| #[trigger] c1.crypto_held(k) == c0.crypto_held(k),
+            forall|k: PacketKind| #[trigger] c1.crypto_contiguous_spec(k) == c0.crypto_contiguous_spec(k),
+            forall|k: PacketKind| #[trigger] c1.crypto_base_spec(k) == c0.crypto_base_spec(k),
+            forall|k: PacketKind, p: nat| #[trigger] c1.crypto_received(k, p) == c0.crypto_received(k, p),
+            forall|k: PacketKind| #[trigger] c1.live(k) == c0.live(k),
+            c1.peer_tp_known_spec() == c0.peer_tp_known_spec(),
+    {
+        Connection::lemma_crypto_kept_refl(c0);
+    }
+
+    /// `c_bstep()`: the streams' delivery and teardown, then the recovery pump's step.
+    pub(super) proof fn lemma_bstep_split()
+        ensures
+            c_bstep() == B_PUMP + c_dsome() + c_pump_rec(),
+    {
+    }
+
     /// Frees part of the first non-empty teardown slot (a CRYPTO level's, a CRYPTO send context's, a closed
     /// connection's streams): at least one node or entry while any remain, at most `B_PUMP` units of work. Nothing
     /// else changes.
@@ -511,6 +561,7 @@ impl Connection {
             old(self).settled(),
         ensures
             Self::free_teardown_ensures(*old(self), *final(self), r),
+            final(self).budgeted() == old(self).budgeted(),
     {
         self.free_teardown_body()
     }
@@ -543,6 +594,7 @@ impl Connection {
             forall|k: PacketKind, p: nat| #[trigger] final(self).crypto_received(k, p) == old(self).crypto_received(k, p),
             forall|k: PacketKind| #[trigger] final(self).live(k) == old(self).live(k),
             final(self).peer_tp_known_spec() == old(self).peer_tp_known_spec(),
+            final(self).budgeted() == old(self).budgeted(),
     {
         proof { reveal(parts::wf_parts); }
         proof {
@@ -838,9 +890,16 @@ impl Connection {
             !(level is OneRtt),
         ensures
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
+            conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
             Self::crypto_write_ensures(*old(self), *final(self), level, data),
     {
-        self.crypto_write_body(level, data)
+        let ghost o_rk = *self;
+        let r_rk = {
+            self.crypto_write_body(level, data)
+        };
+        proof { lemma_rs_kept_view(o_rk, *self); }
+        r_rk
     }
 
     #[verifier::spinoff_prover]
@@ -851,6 +910,7 @@ impl Connection {
             !(level is OneRtt),
         ensures
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
             final(self).rx_measure() <= old(self).rx_measure(),
             final(self).wf(),
             final(self).settled(),
@@ -907,6 +967,8 @@ impl Connection {
             peer_tp_wf(tp@),
         ensures
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
+            conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
             // The frame (G2): every field ConnApi's frame names is unchanged.
             frame_on_peer_params(old(self).view_spec(), final(self).view_spec()),
             Self::on_peer_params_ensures(*old(self), *final(self), tp, now),
@@ -914,11 +976,16 @@ impl Connection {
             conn_peer_step(old(self).view_spec(), final(self).view_spec()),
             conn_limits_kept(old(self).view_spec(), final(self).view_spec()),
     {
-        let ghost o = *self;
-        self.on_peer_params_body(tp, now);
-        proof {
-            Connection::lemma_conn_opened(o, *self);
-        }
+        let ghost o_rk = *self;
+        let r_rk = {
+            let ghost o = *self;
+            self.on_peer_params_body(tp, now);
+            proof {
+                Connection::lemma_conn_opened(o, *self);
+            }
+        };
+        proof { lemma_rs_kept_view(o_rk, *self); }
+        r_rk
     }
 
     //= https://www.rfc-editor.org/rfc/rfc9000#section-7.3
@@ -944,6 +1011,7 @@ impl Connection {
             peer_tp_wf(tp@),
         ensures
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
             // The frame (G2): no other field moves.
             *final(self) == (Connection { now: final(self).now, lc: final(self).lc, streams: final(self).streams, dead: final(self).dead, peer_tp: final(self).peer_tp, ..*old(self) }),
             final(self).rx_measure() <= old(self).rx_measure(),
@@ -1004,6 +1072,7 @@ impl Connection {
             // CONN-IF (G1): the streams kept, or closed with no event (`conn_peer_step`'s `Some` to `None` arm).
             conn_peer_step(old(self).view_spec(), final(self).view_spec()),
             conn_limits_kept(old(self).view_spec(), final(self).view_spec()),
+            final(self).budgeted() == old(self).budgeted(),
     {
         let ghost o = *self;
         let Ghost(c) = self.on_handshake_complete_body(alpn, now, rand);
@@ -1049,6 +1118,7 @@ impl Connection {
             } else {
                 0
             }),
+            final(self).budgeted() == old(self).budgeted(),
     {
         proof { reveal(parts::wf_parts); }
         if now > self.now {
@@ -1109,6 +1179,7 @@ impl Connection {
             final(self).live(PacketKind::OneRtt),
             crypto_drained(*final(self), PacketKind::Initial) && crypto_drained(*final(self), PacketKind::Handshake),
             r@ <= 2 * (crate::avl::c_join2() * 127 + 1 + c_sfree()),
+            final(self).budgeted() == old(self).budgeted(),
     {
         proof { reveal(parts::wf_parts); }
         let ghost s0 = *self;
@@ -1145,6 +1216,8 @@ impl Connection {
             old(self).settled(),
         ensures
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
+            conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
             // The frame (G2): every field ConnApi's frame names is unchanged.
             frame_on_tls_alert(old(self).view_spec(), final(self).view_spec()),
             Self::on_tls_alert_ensures(*old(self), *final(self), alert, now),
@@ -1152,11 +1225,16 @@ impl Connection {
             conn_peer_step(old(self).view_spec(), final(self).view_spec()),
             conn_limits_kept(old(self).view_spec(), final(self).view_spec()),
     {
-        let ghost o = *self;
-        self.on_tls_alert_body(alert, now);
-        proof {
-            Connection::lemma_conn_opened(o, *self);
-        }
+        let ghost o_rk = *self;
+        let r_rk = {
+            let ghost o = *self;
+            self.on_tls_alert_body(alert, now);
+            proof {
+                Connection::lemma_conn_opened(o, *self);
+            }
+        };
+        proof { lemma_rs_kept_view(o_rk, *self); }
+        r_rk
     }
 
     //= https://www.rfc-editor.org/rfc/rfc9001#section-4.8
@@ -1209,6 +1287,7 @@ impl Connection {
             final(self).clocks_kept(*old(self)),
             final(self).crypto_same(*old(self)),
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
             final(self).streams == old(self).streams,
             final(self).events == old(self).events,
     {
@@ -1257,8 +1336,15 @@ impl Connection {
             Self::discard_closed_ensures_b(*old(self), *final(self)),
             old(bud).n() - final(bud).n() <= 2 * c_disc(),
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
+            conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
     {
-        self.discard_closed_body_b(Tracked(bud))
+        let ghost o_rk = *self;
+        let r_rk = {
+            self.discard_closed_body_b(Tracked(bud))
+        };
+        proof { lemma_rs_kept_view(o_rk, *self); }
+        r_rk
     }
 
     pub fn crypto_read_b(&mut self, level: PacketKind, max: u64, out: &mut CapVec<u8>, Tracked(bud): Tracked<&mut Budget>)
@@ -1275,31 +1361,47 @@ impl Connection {
             Self::crypto_read_ensures_b(*old(self), *final(self), level, max, *old(out), *final(out)),
             old(bud).n() - final(bud).n() <= 18 * crypto_read_len(*old(self), level, max) + 5608,
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
+            conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
     {
-        self.crypto_read_body_b(level, max, out, Tracked(bud))
+        let ghost o_rk = *self;
+        let r_rk = {
+            self.crypto_read_body_b(level, max, out, Tracked(bud))
+        };
+        proof { lemma_rs_kept_view(o_rk, *self); }
+        r_rk
     }
 
     pub fn backlog_step_b(&mut self, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
             old(self).settled(),
-            old(bud).n() >= B_PUMP + c_dsome(),
+            old(bud).n() >= c_bstep(),
         ensures
             Self::backlog_step_ensures_b(*old(self), *final(self)),
-            old(bud).n() - final(bud).n() <= B_PUMP + c_dsome(),
+            old(bud).n() - final(bud).n() <= c_bstep(),
             // QS-4b (G1): the head stream's delivery is a step (`conn_peer_step`), the peer limits kept.
             conn_peer_step(old(self).view_spec(), final(self).view_spec()),
             conn_limits_kept(old(self).view_spec(), final(self).view_spec()),
-            // CONN-IF (QC6A2-R10): the recovery pump's progress (until the cutover pumps, `rs` holds no backlog).
+            // CONN-IF (QC6A2-R10): the recovery pump's progress, strict while it has a backlog.
             conn_rec_step(old(self).view_spec(), final(self).view_spec()),
+            final(self).rec_measure_spec() <= old(self).rec_measure_spec(),
+            old(self).rec_backlog_spec() ==> final(self).rec_measure_spec() < old(self).rec_measure_spec(),
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
+            conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
     {
-        let ghost o = *self;
-        self.backlog_step_body_b(Tracked(bud));
-        proof {
-            Connection::lemma_conn_delivered(o, *self);
-            Connection::lemma_rec_step(o, *self);
-        }
+        let ghost o_rk = *self;
+        let r_rk = {
+            let ghost o = *self;
+            self.backlog_step_body_b(Tracked(bud));
+            proof {
+                Connection::lemma_conn_delivered(o, *self);
+                Connection::lemma_rec_step_w(o, *self);
+            }
+        };
+        proof { lemma_rs_kept_view(o_rk, *self); }
+        r_rk
     }
 
     pub fn free_teardown_b(&mut self, Tracked(bud): Tracked<&mut Budget>)
@@ -1311,8 +1413,15 @@ impl Connection {
             Self::free_teardown_ensures_b(*old(self), *final(self)),
             old(bud).n() - final(bud).n() <= B_PUMP,
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
+            conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
     {
-        self.free_teardown_body_b(Tracked(bud))
+        let ghost o_rk = *self;
+        let r_rk = {
+            self.free_teardown_body_b(Tracked(bud))
+        };
+        proof { lemma_rs_kept_view(o_rk, *self); }
+        r_rk
     }
 
     /// The requires is the input-only bound (T17-template (b)): the ensures' output-reading bound is at most it.
@@ -1333,15 +1442,22 @@ impl Connection {
                 0
             }),
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
+            conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
             // CONN-IF (G1): the streams kept, or closed with no event (`conn_peer_step`'s `Some` to `None` arm).
             conn_peer_step(old(self).view_spec(), final(self).view_spec()),
             conn_limits_kept(old(self).view_spec(), final(self).view_spec()),
     {
-        let ghost o = *self;
-        self.on_handshake_complete_body_b(alpn, now, rand, Tracked(bud));
-        proof {
-            Connection::lemma_conn_opened(o, *self);
-        }
+        let ghost o_rk = *self;
+        let r_rk = {
+            let ghost o = *self;
+            self.on_handshake_complete_body_b(alpn, now, rand, Tracked(bud));
+            proof {
+                Connection::lemma_conn_opened(o, *self);
+            }
+        };
+        proof { lemma_rs_kept_view(o_rk, *self); }
+        r_rk
     }
 
     #[verifier::spinoff_prover]
@@ -1368,6 +1484,7 @@ impl Connection {
                 ==> final(self).closed_retired(),
             old(bud).n() - final(bud).n() <= 2 * c_disc(),
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         if !matches!(self.lc.phase(), Phase::Closed) {
@@ -1412,31 +1529,38 @@ impl Connection {
             // Three retires.
             old(bud).n() - final(bud).n() <= 3 * (crate::avl::c_join2() * 127 + 1),
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
+            conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
     {
         hide(crate::reassembly::rfc_received);
         hide(crate::reassembly::rfc_contiguous);
-        proof { reveal(parts::wf_parts); }
-        proof {
-            reveal(crate::crx::crx_ok);
-            self.crx_i.lemma_wf();
-            self.crx_h.lemma_wf();
-            self.crx_1.lemma_wf();
-        }
-        // Each store moves to its teardown slot, no byte copied or freed here (`free_teardown`).
-        self.crx_i.retire_b(Tracked(bud));
-        self.crx_h.retire_b(Tracked(bud));
-        self.crx_1.retire_b(Tracked(bud));
-        proof {
-            lemma_backlog3(old(self).crx_i, old(self).crx_h, old(self).crx_1);
-            lemma_backlog3(self.crx_i, self.crx_h, self.crx_1);
-            assert forall|k: PacketKind| #[trigger] crypto_drained(*self, k) by {
-                match k {
-                    PacketKind::Initial => {},
-                    PacketKind::Handshake => {},
-                    PacketKind::OneRtt => {},
+        let ghost o_rk = *self;
+        let r_rk = {
+            proof { reveal(parts::wf_parts); }
+            proof {
+                reveal(crate::crx::crx_ok);
+                self.crx_i.lemma_wf();
+                self.crx_h.lemma_wf();
+                self.crx_1.lemma_wf();
+            }
+            // Each store moves to its teardown slot, no byte copied or freed here (`free_teardown`).
+            self.crx_i.retire_b(Tracked(bud));
+            self.crx_h.retire_b(Tracked(bud));
+            self.crx_1.retire_b(Tracked(bud));
+            proof {
+                lemma_backlog3(old(self).crx_i, old(self).crx_h, old(self).crx_1);
+                lemma_backlog3(self.crx_i, self.crx_h, self.crx_1);
+                assert forall|k: PacketKind| #[trigger] crypto_drained(*self, k) by {
+                    match k {
+                        PacketKind::Initial => {},
+                        PacketKind::Handshake => {},
+                        PacketKind::OneRtt => {},
+                    }
                 }
             }
-        }
+        };
+        proof { lemma_rs_kept_view(o_rk, *self); }
+        r_rk
     }
 
     #[verifier::spinoff_prover]
@@ -1481,6 +1605,7 @@ impl Connection {
             // The cost: linear in the bytes it may take (`CryptoStream::read`).
             old(bud).n() - final(bud).n() <= 18 * crypto_read_len(*old(self), level, max) + 5608,
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
     {
         // The bound needs only `lemma_wf`; unfolded, these make a missing fact an rlimit failure.
         hide(crate::reassembly::rfc_received);
@@ -1530,6 +1655,7 @@ impl Connection {
             old(bud).n() - final(bud).n() <= 18 * crypto_read_len(*old(self), level, max) + 5608,
             final(self).same_streams(*old(self)),
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
     {
         proof {
             Connection::lemma_read_pre(*self, level, max);
@@ -1549,7 +1675,7 @@ impl Connection {
         requires
             old(self).wf(),
             old(self).settled(),
-            old(bud).n() >= B_PUMP + c_dsome(),
+            old(bud).n() >= c_bstep(),
         ensures
             final(self).wf(),
             final(self).settled(),
@@ -1574,16 +1700,28 @@ impl Connection {
             old(self).crypto_td_total() == 0 && old(self).td_pending() ==> final(self).rx_measure() < old(
                 self,
             ).rx_measure(),
-            old(bud).n() - final(bud).n() <= B_PUMP + c_dsome(),
+            old(bud).n() - final(bud).n() <= c_bstep(),
             Connection::streams_delivered(*old(self), *final(self)),
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
+            final(self).rec_w() <= old(self).rec_w(),
+            old(self).rec_backlog_spec() ==> final(self).rec_w() < old(self).rec_w(),
     {
         let ghost c0 = *self;
         self.deliver_streams_b(Tracked(bud));
         let ghost c1 = *self;
         self.free_teardown_body_b(Tracked(bud));
+        let ghost c2 = *self;
         proof {
             Connection::lemma_pump_frame(c0, c1);
+            Connection::lemma_bstep_split();
+        }
+        self.pump_rec_b(Tracked(bud));
+        proof {
+            Connection::lemma_rec_pump_frame(c2, *self);
+            Connection::lemma_crypto_kept_trans(c0, c2, *self);
+            Connection::lemma_rec_same(c0, c2);
+            Connection::lemma_delivered_quiet(c0, c1, *self);
         }
     }
 
@@ -1602,6 +1740,7 @@ impl Connection {
             old(bud).n() - final(bud).n() <= c_dsome(),
             Connection::streams_delivered(*old(self), *final(self)),
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         let ghost o = *self;
@@ -1646,7 +1785,9 @@ impl Connection {
             final(self).peer_tp_known_spec() == old(self).peer_tp_known_spec(),
             final(self).streams == old(self).streams,
             final(self).events == old(self).events,
+            final(self).rs == old(self).rs,
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
     {
         let ghost c0 = *self;
         if self.crx_i.has_td() || self.crx_h.has_td() || self.crx_1.has_td() {
@@ -1697,7 +1838,9 @@ impl Connection {
             final(self).peer_tp_known_spec() == old(self).peer_tp_known_spec(),
             final(self).streams == old(self).streams,
             final(self).events == old(self).events,
+            final(self).rs == old(self).rs,
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_parts); }
         proof {
@@ -1733,6 +1876,7 @@ impl Connection {
             ).rx_measure(),
             old(bud).n() - final(bud).n() <= B_PUMP,
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_parts); }
         if self.ctx_i.has_td() {
@@ -1763,6 +1907,7 @@ impl Connection {
             ).rx_measure(),
             old(bud).n() - final(bud).n() <= B_PUMP,
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         proof {
@@ -1796,6 +1941,7 @@ impl Connection {
             ).rx_measure(),
             old(bud).n() - final(bud).n() <= B_PUMP,
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         proof {
@@ -1829,6 +1975,7 @@ impl Connection {
             ).rx_measure(),
             old(bud).n() - final(bud).n() <= B_PUMP,
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
     {
         let empty = match &self.dead {
             Some(d) => d.is_empty(),
@@ -1860,6 +2007,7 @@ impl Connection {
             ).rx_measure(),
             old(bud).n() - final(bud).n() <= B_PUMP,
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         let ghost c0 = *self;
@@ -1896,6 +2044,7 @@ impl Connection {
             ).rx_measure(),
             old(bud).n() - final(bud).n() <= B_PUMP,
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         proof {
@@ -1956,6 +2105,7 @@ impl Connection {
                 0
             }),
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_parts); }
         if now > self.now {
@@ -2015,6 +2165,7 @@ impl Connection {
             crypto_drained(*final(self), PacketKind::Initial) && crypto_drained(*final(self), PacketKind::Handshake),
             old(bud).n() - final(bud).n() <= 2 * c_disc(),
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_parts); }
         let ghost s0 = *self;
@@ -2077,8 +2228,15 @@ impl Connection {
             Self::crypto_write_ensures(*old(self), *final(self), level, data),
             old(bud).n() - final(bud).n() <= (if data@.len() == 0 { 0 } else { 2 * data@.len() + 2 * old(self).crypto_cap_spec(level) + 1 }),
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
+            conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
     {
-        self.crypto_write_body_b(level, data, Tracked(bud))
+        let ghost o_rk = *self;
+        let r_rk = {
+            self.crypto_write_body_b(level, data, Tracked(bud))
+        };
+        proof { lemma_rs_kept_view(o_rk, *self); }
+        r_rk
     }
 
     #[verifier::spinoff_prover]
@@ -2103,6 +2261,7 @@ impl Connection {
             final(self).hs_known_same(*old(self)),
             old(bud).n() - final(bud).n() <= (if data@.len() == 0 { 0 } else { 2 * data@.len() + 2 * old(self).crypto_cap_spec(level) + 1 }),
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
     {
         // The queue holds at most `CRYPTO_SEND_CAP` bytes (`SendStream::write`'s requires, checked by `fits`); nothing
         // proves a bound on the bytes TLS writes per level yet, so a write past it is dropped, as one past `VARINT_MAX`
@@ -2145,6 +2304,7 @@ impl Connection {
             final(self).crypto_flushed(level),
             old(bud).n() - final(bud).n() <= (if data@.len() == 0 { 0 } else { 2 * data@.len() + 2 * old(self).crypto_cap_spec(level) + 1 }),
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
     {
         // An empty write queues nothing: skipped, so it takes no unit (ConnApi's `x_conn(0)`).
         if matches!(self.lc.phase(), Phase::Open) && data.len() > 0 && data.len() <= MAX_QUEUE {
@@ -2185,6 +2345,7 @@ impl Connection {
             final(self).ctx_h.flight_spec() == old(self).ctx_h.flight_spec(),
             final(self).crypto_flushed(level),
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
     {
         // Every write is a flush point: a TLS message goes at the next transmission (D10 (c)).
         match level {

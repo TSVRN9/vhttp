@@ -14,6 +14,7 @@ tls checked crypto::sha256::maj_exec secret=x,y,z ret=s
 tls checked crypto::sha256::schedule secret=src ret=s
 tls checked crypto::sha256::sha256 secret=msg ret=s
 tls checked crypto::sha256::sha256_cat secret=prefix,msg ret=s
+tls checked crypto::sha256::sha256_work secret=msg ret=s
 tls checked crypto::sha256::ssig0_exec secret=x ret=s
 tls checked crypto::sha256::ssig1_exec secret=x ret=s
 tls checked crypto::sha256::words_be secret=h ret=s
@@ -44,8 +45,8 @@ quictls checked crypto::sha256::ch_exec secret=x,y,z ret=s
 quictls checked crypto::sha256::compress secret=h,src ret=p
 quictls checked crypto::sha256::maj_exec secret=x,y,z ret=s
 quictls checked crypto::sha256::schedule secret=src ret=s
-quictls checked crypto::sha256::sha256 secret=msg ret=s
 quictls checked crypto::sha256::sha256_cat secret=prefix,msg ret=s
+quictls checked crypto::sha256::sha256_work secret=msg ret=s
 quictls checked crypto::sha256::ssig0_exec secret=x ret=s
 quictls checked crypto::sha256::ssig1_exec secret=x ret=s
 quictls checked crypto::sha256::words_be secret=h ret=s

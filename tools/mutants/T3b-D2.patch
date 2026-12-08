@@ -1,8 +1,8 @@
 diff --git a/crates/quictls/src/server/glue.rs b/crates/quictls/src/server/glue.rs
-index f908681e..7b648b5f 100644
+index 42cf4340..dd74ea5e 100644
 --- a/crates/quictls/src/server/glue.rs
 +++ b/crates/quictls/src/server/glue.rs
-@@ -144,7 +144,6 @@ impl<'a> QuicServer<'a> {
+@@ -148,7 +148,6 @@ impl<'a> QuicServer<'a> {
              !cont ==> !(final(self).conn_spec().phase_spec() is Open),
              cont ==> final(self).h3 == old(self).h3,
              fed_kept(final(self).conn_spec(), old(self).conn_spec()),

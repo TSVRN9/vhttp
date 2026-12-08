@@ -38,6 +38,61 @@ pub open spec fn desc_spec(f: SpecFrame) -> Option<RecFrame> {
     }
 }
 
+/// QC6-CUT: the frame a descriptor stands for, with a zero payload of its length: what the acknowledged and lost
+/// handlers act on is the descriptor's fields, and `piece_of(frame_of_desc(d))` is the descriptor's piece.
+pub open spec fn frame_of_desc(d: RecFrame) -> SpecFrame {
+    match d {
+        RecFrame::Stream { id, off, len, fin } => SpecFrame::Stream {
+            stream_id: id,
+            offset: off,
+            data: Seq::new(len as nat, |i: int| 0u8),
+            fin,
+        },
+        RecFrame::Crypto { off, len } => SpecFrame::Crypto { offset: off, data: Seq::new(len as nat, |i: int| 0u8) },
+        RecFrame::NewConnectionId { seq } => SpecFrame::NewConnectionId {
+            seq,
+            retire_prior_to: 0,
+            cid: Seq::empty(),
+            reset_token: Seq::empty(),
+        },
+        RecFrame::ResetStream { id, code, final_size } => SpecFrame::ResetStream {
+            stream_id: id,
+            error_code: code,
+            final_size,
+        },
+        RecFrame::StopSending { id, code } => SpecFrame::StopSending { stream_id: id, error_code: code },
+        RecFrame::MaxData(m) => SpecFrame::MaxData(m),
+        RecFrame::MaxStreamData { id, max } => SpecFrame::MaxStreamData { stream_id: id, max },
+        RecFrame::MaxStreams { bidi, max } => SpecFrame::MaxStreams { bidi, max },
+        RecFrame::DataBlocked(m) => SpecFrame::DataBlocked(m),
+        RecFrame::StreamDataBlocked { id, max } => SpecFrame::StreamDataBlocked { stream_id: id, max },
+        RecFrame::StreamsBlocked { bidi, max } => SpecFrame::StreamsBlocked { bidi, max },
+        RecFrame::RetireConnectionId(s) => SpecFrame::RetireConnectionId(s),
+        RecFrame::HandshakeDone => SpecFrame::HandshakeDone,
+    }
+}
+
+/// A descriptor's frame fits and is the one the descriptor came from.
+pub proof fn lemma_frame_of_desc(d: RecFrame)
+    ensures
+        frame_fits(frame_of_desc(d)),
+        desc_spec(frame_of_desc(d)) == Some(d),
+{
+}
+
+/// The tags the connection handlers branch on, as one fact.
+pub proof fn lemma_fd_tags(d: RecFrame)
+    ensures
+        frame_of_desc(d) is HandshakeDone == (d is HandshakeDone),
+        frame_of_desc(d) is NewConnectionId == (d is NewConnectionId),
+        frame_of_desc(d) is RetireConnectionId == (d is RetireConnectionId),
+        frame_of_desc(d) is Crypto == (d is Crypto),
+        d matches RecFrame::NewConnectionId { seq } ==> frame_of_desc(d) matches SpecFrame::NewConnectionId { seq: s2, .. }
+            && s2 == seq,
+        d matches RecFrame::RetireConnectionId(x) ==> frame_of_desc(d) == SpecFrame::RetireConnectionId(x),
+{
+}
+
 /// The descriptors of `fs`, in order.
 pub open spec fn descs(fs: Seq<SpecFrame>) -> Seq<RecFrame>
     decreases fs.len(),

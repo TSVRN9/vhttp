@@ -187,6 +187,7 @@ impl Connection {
             final(self).polled == old(self).polled,
             final(self).tx_fixed(*old(self)),
             final(self).budgeted() == old(self).budgeted(),
+            Connection::streams_cut(*old(self), *final(self)),
     {
         let ghost c0 = *self;
         let mut j: usize = 0;
@@ -197,6 +198,7 @@ impl Connection {
         while j < spaces.len()
             invariant
                 self.budgeted() == old(self).budgeted(),
+                Connection::streams_cut(c0, *self),
                 c0 == *old(self),
                 o.wf(),
                 c0.tx_kept(o),
@@ -287,6 +289,7 @@ impl Connection {
                 && final(self).lc.deadline_spec() == old(self).lc.deadline_spec()),
             final(self).expiries_kept(*old(self)),
             final(self).budgeted() == old(self).budgeted(),
+            Connection::streams_cut(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         proof {

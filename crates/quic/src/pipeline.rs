@@ -342,6 +342,7 @@ pub fn refeed_one_rtt(
         // byte of `d` with the drops, nothing past a UDP payload (no packet opens). Excluded: the datagram's opening (Q22-Q25, 9b4).
         r@ <= c_pipe(d.len() as nat),
         d.len() > MAX_UDP_PAYLOAD ==> r@ == 0,
+        final(c).budgeted() == old(c).budgeted(),
 {
     hide(rfc_open_datagram);
     let ghost mut work: nat = 0;
@@ -672,11 +673,13 @@ pub fn refeed_one_rtt_b(
         old(bud).n() - final(bud).n() <= c_pipe(d.len() as nat),
         d.len() > MAX_UDP_PAYLOAD ==> old(bud).n() - final(bud).n() <= 0,
         final(c).budgeted() == old(c).budgeted(),
+        Connection::rs_kept(*old(c), *final(c)),
 {
     hide(rfc_open_datagram);
     proof {
         Connection::lemma_crypto_kept_refl(*c);
         Connection::lemma_crypto_kept_g_refl(*c, d.len() as nat);
+        Connection::lemma_rs_kept_refl(*c);
     }
     if !c.handshake_complete() {
         return;

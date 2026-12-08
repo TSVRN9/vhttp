@@ -46,11 +46,7 @@ impl Connection {
         // §12.3), so an ACK's Largest Acknowledged is checked against every number sent.
         let ghost r0 = self.rs;
         if let Some(r) = &mut self.rs {
-            let ghost rr = *r;
             r.take_pn_at(k, n);
-            proof {
-                lemma_rs_idle_take(rr, *r, k);
-            }
         }
         proof {
             reveal(rs_pend_of);
@@ -102,6 +98,7 @@ impl Connection {
             final(self).tx_timers(*old(self), now),
             final(self).settled(),
             final(self).budgeted() == old(self).budgeted(),
+            Connection::streams_cut(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_pn); reveal(parts::wf_parts); }
         let size = packet_len(p);
@@ -213,6 +210,7 @@ impl Connection {
     }
 
     pub(super) open(super) spec fn sends_kept_but(&self, o: Connection) -> bool {
+        &&& self.events == o.events
         &&& self.out_log@ == o.out_log@
         &&& self.paths == o.paths
         &&& self.ids == o.ids
@@ -260,6 +258,7 @@ impl Connection {
             !eliciting ==> final(self).sent(k).inflight_spec() == old(self).sent(k).inflight_spec(),
             final(self).tx_timers(*old(self), now),
             final(self).budgeted() == old(self).budgeted(),
+            Connection::streams_cut(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_parts); }
         let ghost s0 = *self;
@@ -456,6 +455,7 @@ impl Connection {
             forall|t: u64| #[trigger] final(self).tx_timers(*old(self), t),
             final(self).expiries_kept(*old(self)),
             final(self).budgeted() == old(self).budgeted(),
+            Connection::streams_cut(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_pn); reveal(parts::wf_parts); }
         let ghost s0 = *self;
@@ -1106,6 +1106,7 @@ impl Connection {
             },
             old(bud).n() - final(bud).n() <= c_tx_pkt(k),
             final(self).budgeted() == old(self).budgeted(),
+            Connection::streams_tx(*old(self), *final(self)),
     {
         let ghost s0 = *self;
         let (p, eliciting, ack_only) = match self.collect_frames_b(k, room, can_pad, now, Tracked(bud)) {
@@ -1128,8 +1129,11 @@ impl Connection {
             assert(self.inflight_total() == s0.inflight_total());
         }
         let ghost s1 = *self;
+        let ghost c1 = *self;
         self.commit_space_packet(k, &p, eliciting, ack_only, now);
         proof {
+            Connection::lemma_stx_cut(c1, *self);
+            Connection::lemma_stx_trans(s0, c1, *self);
             self.lemma_tx_trans(s1, s0, now);
             self.lemma_sent_kept(s1, k);
             assert(self.seen_kept(s0));

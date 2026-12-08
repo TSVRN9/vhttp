@@ -1233,4 +1233,109 @@ pub proof fn lemma_front_live(v: SpecRecovery)
     assert(v.space_count[i] <= v.records_total);
 }
 
+
+// =====================================================================================================================
+// `rec_weight` (QC6CUT2-R2)
+// =====================================================================================================================
+
+/// A record of space `i` leaves `space_count` (a pump step): the sum falls by one when the count is positive.
+proof fn lemma_sum3_dec(sc: Seq<nat>, i: int)
+    requires
+        sc.len() == 3,
+        0 <= i < 3,
+        sc[i] > 0,
+    ensures
+        sc.update(i, (sc[i] - 1) as nat)[0] + sc.update(i, (sc[i] - 1) as nat)[1] + sc.update(i, (sc[i] - 1) as nat)[2] + 1
+            == sc[0] + sc[1] + sc[2],
+{
+}
+
+/// A pump step lowers `rec_weight` while the recovery has a backlog: a teardown node frees one, a stale record frees
+/// one, a live record leaves its space's count (two).
+pub proof fn lemma_weight_pump(v: SpecRecovery, w: SpecRecovery, mad: u64, now: u64)
+    requires
+        rec_inv(v),
+        rec_acct(v),
+        rec_step_pump(v, w, mad, now),
+        rec_has_backlog(v),
+    ensures
+        rec_weight(w) < rec_weight(v),
+{
+    if v.teardown > 0 {
+        assert(w.backlog == v.backlog);
+        assert(w.space_gen == v.space_gen);
+        assert(w.space_count == v.space_count);
+    } else {
+        let b = v.backlog[0];
+        let gens = v.space_gen;
+        let live = b.gen == gens[b.space as int];
+        let b2 = SpecRecBatch { next: b.next + 1, ..b };
+        assert(b.space < 3 && b.next < b.records.len());
+        let x = if b.next + 1 >= b.records.len() { b } else { b2 };
+        lemma_left_step(b, 0);
+        lemma_sums_front(v.backlog, b2, gens, b.space, 0);
+        assert(w.space_gen == gens);
+        assert(w.teardown == v.teardown);
+        assert(left_of(b).len() >= 1);
+        if b.next + 1 >= b.records.len() {
+            assert(w.backlog == v.backlog.skip(1));
+            // the front batch leaves
+            assert(stale_left(w) == stale_left_s(v.backlog.skip(1), gens));
+        } else {
+            assert(w.backlog == v.backlog.update(0, b2));
+        }
+        if live {
+            // bl_count of the space includes the front batch's unprocessed records, and is at most the space's count
+            lemma_sums_front(v.backlog, b, gens, b.space, 0);
+            let k = kind_of(b.space as int);
+            assert(sp(k) == b.space as int);
+            assert(bl_count(v, k) == bl_count_s(v.backlog, gens, b.space));
+            assert(bl_count(v, k) <= v.space_count[b.space as int]);
+            assert(v.space_count[b.space as int] > 0);
+            assert(w.space_count == v.space_count.update(b.space as int, (v.space_count[b.space as int] - 1) as nat));
+            lemma_sum3_dec(v.space_count, b.space as int);
+        } else {
+            assert(w.space_count == v.space_count);
+        }
+    }
+}
+
+/// Batching an ACK's or a loss's records leaves `rec_weight` as it was: they stay counted (`space_count`) and the new
+/// batch is live.
+pub proof fn lemma_weight_push(v: SpecRecovery, w: SpecRecovery, k: PacketKind, lost: bool, recs: Seq<SpecRecord>)
+    requires
+        rec_inv(v),
+        rec_step_push(v, w, k, lost, recs),
+    ensures
+        rec_weight(w) == rec_weight(v),
+{
+    let x = SpecRecBatch { lost, space: sp(k) as nat, gen: v.space_gen[sp(k)], records: recs, next: 0 };
+    lemma_sums_push(v.backlog, x, v.space_gen, sp(k) as nat, 0);
+    assert(w.backlog == v.backlog.push(x));
+}
+
+/// A discard does not raise `rec_weight`: the space's count (twice) goes, its store's records become teardown nodes
+/// and its live backlog's stale ones, one each.
+pub proof fn lemma_weight_discard(v: SpecRecovery, w: SpecRecovery, k: PacketKind, nodes: nat)
+    requires
+        rec_inv(v),
+        rec_acct(v),
+        v.space_gen[sp(k)] == 0,
+        rec_step_discard(v, w, k, nodes),
+        nodes + bl_count(v, k) <= v.space_count[sp(k)],
+    ensures
+        rec_weight(w) <= rec_weight(v),
+{
+    let i = sp(k);
+    assert forall|j: int| 0 <= j < v.backlog.len() implies (#[trigger] v.backlog[j]).space < v.space_gen.len()
+        && v.backlog[j].gen <= v.space_gen[v.backlog[j].space as int] by {
+        assert(v.backlog[j].space < 3);
+    }
+    lemma_sums_discard(v.backlog, v.space_gen, i, i as nat, 0);
+    assert(w.backlog == v.backlog);
+    assert(w.space_gen == v.space_gen.update(i, (v.space_gen[i] + 1) as u32));
+    assert(bl_count(v, k) == bl_count_s(v.backlog, v.space_gen, i as nat));
+    assert(w.space_count == v.space_count.update(i, 0nat));
+}
+
 } // verus!

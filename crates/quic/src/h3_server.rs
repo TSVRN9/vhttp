@@ -478,6 +478,7 @@ impl H3Server {
             old(self).log_ok(),
         ensures
             final(self).conn_spec().budgeted() == old(self).conn_spec().budgeted(),
+            Connection::rs_kept(old(self).conn, final(self).conn),
             offs_ok(final(self).pending@),
             final(self).log_ok(),
             final(self).pending@.len() <= old(self).pending@.len(),
@@ -496,6 +497,7 @@ impl H3Server {
         let ghost d0 = self.dropped@;
         self.dropped = Ghost(d0.insert(id));
         proof {
+            Connection::lemma_rs_kept_refl(self.conn);
             assert forall|j: u64| !self.dropped@.contains(j) implies (self.written@)(j) + #[trigger] tails(
                 self.pending@,
                 j,
@@ -519,6 +521,7 @@ impl H3Server {
             old(self).pending@.len() > 0,
         ensures
             final(self).conn_spec().budgeted() == old(self).conn_spec().budgeted(),
+            Connection::rs_kept(old(self).conn, final(self).conn),
             final(self).conn.wf(),
 
             final(self).conn.settled(),
@@ -698,6 +701,7 @@ impl H3Server {
             old(self).log_ok(),
         ensures
             final(self).conn_spec().budgeted() == old(self).conn_spec().budgeted(),
+            Connection::rs_kept(old(self).conn, final(self).conn),
             final(self).conn.wf(),
 
             final(self).conn.settled(),
@@ -712,6 +716,7 @@ impl H3Server {
     {
         proof {
             self.conn.lemma_keeps_refl();
+            Connection::lemma_rs_kept_refl(self.conn);
         }
         // One deferred response per connection (a later response waits behind it).
         // `Vec::remove(0)` and a whole-queue purge, on at most one entry per open bidi stream (`MAX_LOCAL_STREAMS`) plus one
@@ -719,6 +724,7 @@ impl H3Server {
         while self.pending.len() > 0
             invariant
                 self.conn_spec().budgeted() == old(self).conn_spec().budgeted(),
+                Connection::rs_kept(old(self).conn, self.conn),
                 self.conn.wf(),
 
                 self.conn.settled(),
@@ -736,6 +742,7 @@ impl H3Server {
             let more = self.flush_head();
             proof {
                 self.conn.lemma_keeps_trans(c0, old(self).conn);
+                Connection::lemma_rs_kept_trans(old(self).conn, c0, self.conn);
             }
             if !more {
                 return;
@@ -754,6 +761,7 @@ impl H3Server {
             old(self).log_ok(),
         ensures
             final(self).conn_spec().budgeted() == old(self).conn_spec().budgeted(),
+            Connection::rs_kept(old(self).conn, final(self).conn),
             final(self).conn.wf(),
 
             final(self).conn.settled(),
@@ -769,6 +777,7 @@ impl H3Server {
     {
         proof {
             self.conn.lemma_keeps_refl();
+            Connection::lemma_rs_kept_refl(self.conn);
         }
         let ghost e0 = self.emitted@;
         let ghost a0 = app@;
@@ -880,6 +889,7 @@ impl H3Server {
             old(self).log_ok(),
         ensures
             final(self).conn_spec().budgeted() == old(self).conn_spec().budgeted(),
+            Connection::rs_kept(old(self).conn, final(self).conn),
             final(self).conn.wf(),
 
             final(self).conn.settled(),
@@ -902,10 +912,12 @@ impl H3Server {
                 assert(e0(j) + Seq::<u8>::empty() =~= e0(j));
             }
             self.conn.lemma_keeps_refl();
+            Connection::lemma_rs_kept_refl(self.conn);
         }
         for o in it: outs
             invariant
                 self.conn_spec().budgeted() == old(self).conn_spec().budgeted(),
+                Connection::rs_kept(old(self).conn, self.conn),
                 it.seq() == s,
                 self.conn.wf(),
 
@@ -930,6 +942,7 @@ impl H3Server {
             self.apply_one(o, app);
             proof {
                 self.conn.lemma_keeps_trans(c0, old(self).conn);
+                Connection::lemma_rs_kept_trans(old(self).conn, c0, self.conn);
                 lemma_app_trans(a0, a1, app@);
                 assert forall|j: u64| #[trigger] (self.emitted@)(j) == e0(j) + writes_on(outs_view(s.take(i + 1)), j) by {
                     lemma_writes_take(s, i, j);
@@ -954,6 +967,7 @@ impl H3Server {
             old(self).log_ok(),
         ensures
             final(self).conn_spec().budgeted() == old(self).conn_spec().budgeted(),
+            Connection::rs_kept(old(self).conn, final(self).conn),
             final(self).conn.wf(),
 
             final(self).conn.settled(),
@@ -976,12 +990,14 @@ impl H3Server {
                 assert(e0(j) + Seq::<u8>::empty() =~= e0(j));
             }
             self.conn.lemma_keeps_refl();
+            Connection::lemma_rs_kept_refl(self.conn);
         }
         let mut outs = outs;
         let mut k: usize = 0;
         while k < outs.len()
             invariant
                 self.conn_spec().budgeted() == old(self).conn_spec().budgeted(),
+                Connection::rs_kept(old(self).conn, self.conn),
                 outs.wf(),
                 outs@.len() == s.len(),
                 k <= s.len(),
@@ -1012,6 +1028,7 @@ impl H3Server {
             self.apply_one(o, app);
             proof {
                 self.conn.lemma_keeps_trans(c0, old(self).conn);
+                Connection::lemma_rs_kept_trans(old(self).conn, c0, self.conn);
                 lemma_app_trans(a0, a1, app@);
                 assert forall|j: u64| #[trigger] (self.emitted@)(j) == e0(j) + writes_on(outs_view(s.take(i + 1)), j) by {
                     lemma_writes_take(s, i, j);
@@ -1035,6 +1052,7 @@ impl H3Server {
             old(self).started,
         ensures
             final(self).conn_spec().budgeted() == old(self).conn_spec().budgeted(),
+            Connection::rs_kept(old(self).conn, final(self).conn),
             final(self).wf(),
             final(self).history_ok(),
             final(self).started,
@@ -1101,6 +1119,7 @@ impl H3Server {
             old(self).started,
         ensures
             final(self).conn_spec().budgeted() == old(self).conn_spec().budgeted(),
+            Connection::rs_kept(old(self).conn, final(self).conn),
             final(self).wf(),
             final(self).history_ok(),
             final(self).started,
@@ -1116,10 +1135,12 @@ impl H3Server {
         proof {
             assert(event_views(s.take(0)) =~= Seq::<SpecStreamEvent>::empty());
             self.conn.lemma_keeps_refl();
+            Connection::lemma_rs_kept_refl(self.conn);
         }
         for e in it: evs
             invariant
                 self.conn_spec().budgeted() == old(self).conn_spec().budgeted(),
+                Connection::rs_kept(old(self).conn, self.conn),
                 it.seq() == s,
                 self.wf(),
                 self.history_ok(),
@@ -1149,7 +1170,9 @@ impl H3Server {
             self.conn.stream_release(id);
             proof {
                 self.conn.lemma_keeps_trans(c1, c0);
+                Connection::lemma_rs_kept_trans(c0, c1, self.conn);
                 self.conn.lemma_keeps_trans(c0, old(self).conn);
+                Connection::lemma_rs_kept_trans(old(self).conn, c0, self.conn);
                 lemma_app_trans(a0, a1, app@);
                 let v = event_views(s.take(i + 1));
                 assert(v.drop_last() =~= event_views(s.take(i)));
@@ -1171,6 +1194,7 @@ impl H3Server {
             old(self).history_ok(),
         ensures
             final(self).conn_spec().budgeted() == old(self).conn_spec().budgeted(),
+            Connection::rs_kept(old(self).conn_spec(), final(self).conn_spec()),
             final(self).wf(),
             final(self).history_ok(),
             final(self).conn_spec().out_log() == old(self).conn_spec().out_log(),
@@ -1205,6 +1229,7 @@ impl H3Server {
         let ghost a0 = app@;
         proof {
             self.conn.lemma_keeps_refl();
+            Connection::lemma_rs_kept_refl(self.conn);
             Connection::lemma_crypto_kept_refl(self.conn);
         }
         if !self.started {
@@ -1256,8 +1281,11 @@ impl H3Server {
         proof {
             lemma_app_trans(a0, a1, app@);
             c2.lemma_keeps_trans(c1, old(self).conn);
+            Connection::lemma_rs_kept_trans(old(self).conn, c1, c2);
             c3.lemma_keeps_trans(c2, old(self).conn);
+            Connection::lemma_rs_kept_trans(old(self).conn, c2, c3);
             self.conn.lemma_keeps_trans(c3, old(self).conn);
+            Connection::lemma_rs_kept_trans(old(self).conn, c3, self.conn);
             self.conn.lemma_keeps_crypto(old(self).conn);
         }
     }

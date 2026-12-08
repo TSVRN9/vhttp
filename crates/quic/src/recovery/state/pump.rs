@@ -545,7 +545,7 @@ impl Recovery {
     /// D18: the front batch's next record processed (accounted when its space is live), the batch advanced or retired,
     /// and a retired lost batch of a live space answered by §7.6.2.
     #[verifier::spinoff_prover]
-    pub(in crate::recovery::state) fn pump_front(&mut self, mad: u64, now: u64, Tracked(b): Tracked<&mut Budget>) -> (res: Option<(bool, SentRecord)>)
+    pub(in crate::recovery::state) fn pump_front(&mut self, mad: u64, now: u64, Tracked(b): Tracked<&mut Budget>) -> (res: Option<(bool, usize, SentRecord)>)
         requires
             old(self).wf_r(),
             old(self).td0 is None,
@@ -557,7 +557,8 @@ impl Recovery {
             rec_step_pump(old(self).v(), final(self).v(), mad, now),
             match (res, pump_report(old(self).v())) {
                 (None, None) => true,
-                (Some((l, p)), Some((l2, rec))) => l == l2 && rec_matches(p, rec) && p.rec_ok(),
+                (Some((l, i, p)), Some((l2, rec))) => l == l2 && rec_matches(p, rec) && p.rec_ok()
+                    && i as nat == old(self).v().backlog[0].space,
                 _ => false,
             },
             old(b).n() - final(b).n() <= c_pop() * 22 + 20,
@@ -639,13 +640,14 @@ impl Recovery {
             }
         }
         if live {
-            Some((lost, rec))
+            Some((lost, i, rec))
         } else {
             None
         }
     }
 
-    pub fn pump_step(&mut self, mad: u64, now: u64, Tracked(b): Tracked<&mut Budget>) -> (r: Option<(bool, SentRecord)>)
+    /// `pump_step`, and the space the record was sent in (the connection's handlers act in it).
+    pub fn pump_step_sp(&mut self, mad: u64, now: u64, Tracked(b): Tracked<&mut Budget>) -> (r: Option<(bool, usize, SentRecord)>)
         requires
             old(self).wf_r(),
             old(b).n() >= x_rec(2),
@@ -654,7 +656,8 @@ impl Recovery {
             rec_step_pump(old(self).v(), final(self).v(), mad, now),
             match (r, pump_report(old(self).v())) {
                 (None, None) => true,
-                (Some((l, p)), Some((l2, rec))) => l == l2 && rec_matches(p, rec) && p.rec_ok(),
+                (Some((l, i, p)), Some((l2, rec))) => l == l2 && rec_matches(p, rec) && p.rec_ok()
+                    && i as nat == old(self).v().backlog[0].space,
                 _ => false,
             },
             rec_has_backlog(old(self).v()) ==> rec_measure(final(self).v()) < rec_measure(old(self).v()),
@@ -682,6 +685,27 @@ impl Recovery {
             lemma_pres_pump(old(self).v(), self.v(), mad, now);
         }
         r
+    }
+
+    pub fn pump_step(&mut self, mad: u64, now: u64, Tracked(b): Tracked<&mut Budget>) -> (r: Option<(bool, SentRecord)>)
+        requires
+            old(self).wf_r(),
+            old(b).n() >= x_rec(2),
+        ensures
+            final(self).wf_r(),
+            rec_step_pump(old(self).v(), final(self).v(), mad, now),
+            match (r, pump_report(old(self).v())) {
+                (None, None) => true,
+                (Some((l, p)), Some((l2, rec))) => l == l2 && rec_matches(p, rec) && p.rec_ok(),
+                _ => false,
+            },
+            rec_has_backlog(old(self).v()) ==> rec_measure(final(self).v()) < rec_measure(old(self).v()),
+            old(b).n() - final(b).n() <= x_rec(2),
+    {
+        match self.pump_step_sp(mad, now, Tracked(b)) {
+            Some((l, _, p)) => Some((l, p)),
+            None => None,
+        }
     }
 
     /// The front batch, as `pump_front` takes it out.
