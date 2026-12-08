@@ -8,10 +8,15 @@
 use vstd::prelude::*;
 
 use crate::api_spec::conn_view::SpecConn;
+#[cfg(verus_keep_ghost)]
+use crate::streams::Streams;
+use crate::recv_stream::SpecStreamEvent;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::conn::{conn_peer_inv, conn_peer_step, conn_release_step, lemma_v_peer_open_le_limit, v_peer_room};
 #[cfg(verus_keep_ghost)]
-use crate::streams::{peer_step, release_step};
+use crate::streams::{ev_appended, ev_pushed, peer_step, release_step, rx_event_id, rx_of, push_ok};
+#[cfg(verus_keep_ghost)]
+use crate::recv_stream::{event_views, recv_events_ok, ends_stream};
 #[cfg(verus_keep_ghost)]
 use h3::api::h3_inv;
 use h3::api_spec::h3_view::SpecH3;
@@ -172,6 +177,125 @@ pub proof fn lemma_g1_same(old: SpecConn, new: SpecConn, h: SpecH3, closed: bool
         h3s_g1(new, h, closed),
         h3s_closed_after(old, new, closed) == closed,
 {
+}
+
+/// A released stream's receiving part is terminal: the glue releases a stream only after its terminal event (so
+/// `Streams::release`'s `rx_live` stream is one with nothing more to come).
+pub open spec fn h3s_rel_ok(c: SpecConn) -> bool {
+    match c.streams.streams {
+        Some(s) => forall|x: u64| #[trigger] s.is_released(x) ==> s.rx_ended(x),
+        None => true,
+    }
+}
+
+/// The events the transport holds for h3 name unreleased streams under the peer limit: the glue feeds them, and the
+/// stream is in the room then (so the pigeonhole applies).
+pub open spec fn h3s_held_ok(c: SpecConn) -> bool {
+    match c.streams.streams {
+        Some(s) => forall|k: int|
+            0 <= k < c.streams.events.len() ==> match rx_event_id(#[trigger] event_views(c.streams.events)[k]) {
+                Some(x) => !s.is_released(x) && x / 4 < s.peer_limit(x % 4 == 0) && (x % 4 == 0 || x % 4 == 2),
+                None => true,
+            },
+        None => true,
+    }
+}
+
+/// An event for `x` in `n` makes `x`'s events in `n` non-empty.
+proof fn lemma_rx_of_nonempty(n: Seq<SpecStreamEvent>, k: int, x: u64)
+    requires
+        0 <= k < n.len(),
+        rx_event_id(n[k]) == Some(x),
+    ensures
+        rx_of(n, x).len() > 0,
+    decreases n.len(),
+{
+    if k < n.len() - 1 {
+        lemma_rx_of_nonempty(n.drop_last(), k, x);
+    }
+}
+
+/// A terminal receive history takes no more events.
+proof fn lemma_terminal_final(s0: Streams, s1: Streams, n: Seq<SpecStreamEvent>, x: u64)
+    requires
+        s0.wf(),
+        s1.wf(),
+        s0.rx_ended(x),
+        s1.rx_spec(x).events == s0.rx_spec(x).events + rx_of(n, x),
+    ensures
+        rx_of(n, x).len() == 0,
+{
+    s0.lemma_rx_history();
+    s1.lemma_rx_history();
+    let h = s0.rx_spec(x).events;
+    let t = rx_of(n, x);
+    assert(recv_events_ok(s0.rx_spec(x).events, x) && recv_events_ok(s1.rx_spec(x).events, x));
+    if t.len() > 0 {
+        assert(h.len() > 0 && ends_stream(h.last()));
+        let all = s1.rx_spec(x).events;
+        assert(recv_events_ok(all, x));
+        let i = h.len() - 1;
+        assert(all[i] == h.last());
+        assert(i != all.len() - 1);
+        assert(false);
+    }
+}
+
+/// A `conn_peer_step` between connections with streams keeps `h3s_rel_ok` and `h3s_held_ok`: the released set is
+/// kept, a terminal history takes no more events, and so no new event names a released stream.
+pub proof fn lemma_held_step(old: SpecConn, new: SpecConn)
+    requires
+        conn_peer_inv(old),
+        conn_peer_inv(new),
+        old.streams.streams is Some,
+        new.streams.streams is Some,
+        conn_peer_step(old, new),
+        h3s_rel_ok(old),
+        h3s_held_ok(old),
+    ensures
+        h3s_rel_ok(new),
+        h3s_held_ok(new),
+{
+    let s0 = old.streams.streams->0;
+    let s1 = new.streams.streams->0;
+    reveal(peer_step);
+    let n = ev_pushed(old.streams.events, new.streams.events);
+    let ev0 = event_views(old.streams.events);
+    let ev1 = event_views(new.streams.events);
+    assert(ev1 == ev0 + n);
+    assert forall|x: u64| #[trigger] s1.is_released(x) implies s1.rx_ended(x) by {
+        assert(s0.is_released(x));
+        assert(s0.rx_ended(x));
+        lemma_terminal_final(s0, s1, n, x);
+        assert(s1.rx_spec(x).events == s0.rx_spec(x).events);
+        s0.lemma_rx_history();
+        s1.lemma_rx_history();
+        assert(recv_events_ok(s0.rx_spec(x).events, x) && recv_events_ok(s1.rx_spec(x).events, x));
+    }
+    assert forall|k: int| 0 <= k < new.streams.events.len() implies match rx_event_id(
+        #[trigger] event_views(new.streams.events)[k],
+    ) {
+        Some(x) => !s1.is_released(x) && x / 4 < s1.peer_limit(x % 4 == 0) && (x % 4 == 0 || x % 4 == 2),
+        None => true,
+    } by {
+        if let Some(x) = rx_event_id(ev1[k]) {
+            if k < ev0.len() {
+                assert(ev1[k] == ev0[k]);
+                assert(s1.peer_limit(x % 4 == 0) >= s0.peer_limit(x % 4 == 0));
+            } else {
+                let j = k - ev0.len();
+                assert(ev1[k] == n[j]);
+                assert(push_ok(s0, n[j]));
+                assert(s1.peer_limit(x % 4 == 0) >= s0.peer_limit(x % 4 == 0));
+                lemma_rx_of_nonempty(n, j, x);
+                if s1.is_released(x) {
+                    assert(s0.is_released(x));
+                    assert(s0.rx_ended(x));
+                    lemma_terminal_final(s0, s1, n, x);
+                }
+            }
+        }
+    }
 }
 
 } // verus!
