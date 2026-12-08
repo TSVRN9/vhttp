@@ -106,6 +106,7 @@ fn sign_ecdsa(d: &[u8; 32], content: &Vec<u8>) -> (r: (Option<Vec<u8>>, Ghost<na
 //# MUST NOT be used in any signatures of CertificateVerify messages.
 /// The two key kinds sign with `ecdsa_secp256r1_sha256` (SHA-256) and `rsa_pss_rsae_sha256`
 /// (RSASSA-PSS, SHA-256) only. `salt` is ignored for ECDSA (RFC 6979).
+#[verifier::spinoff_prover]
 pub fn sign_cv(key: &SigningKey, th: &[u8; 32], salt: &[u8; 32]) -> (res: (Result<Vec<u8>, u64>, Ghost<nat>))
     requires
         key_wf(key@),
