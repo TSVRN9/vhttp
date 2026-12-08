@@ -116,7 +116,7 @@ fn ecdsa_der_cap_exact() {
         let mut old = Vec::new();
         serialize_ecdsa_der(&sig, &mut old);
         let (der, sizes) = measure(|| {
-            let n = ecdsa_der_len(&sig);
+            let n = ecdsa_der_len(&sig).0;
             let mut d = CapVec::new(n);
             serialize_ecdsa_der_cap(&sig, &mut d);
             d.into_vec()

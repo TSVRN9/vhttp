@@ -18,7 +18,7 @@ fn cv_content_rfc8446_example() {
     // Copied from rfc8446.txt §4.4.3 by script (fx-4b-t4/rfcex.py).
     let want = hex("20202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020544c5320312e332c20736572766572204365727469666963617465566572696679000101010101010101010101010101010101010101010101010101010101010101");
     assert_eq!(want.len(), 130);
-    assert_eq!(cv_content(&[0x01; 32]), want);
+    assert_eq!(cv_content(&[0x01; 32]).0, want);
 }
 
 #[test]
@@ -27,7 +27,7 @@ fn ecdsa_verifies() {
     let sig = sign_cv(&key, &[0x5a; 32], &[0; 32]).0.unwrap();
     assert_eq!(sig[0], 0x30);
     assert!(sig.len() <= 72);
-    assert!(ec_verify(&cv_content(&[0x5a; 32]), &sig));
+    assert!(ec_verify(&cv_content(&[0x5a; 32]).0, &sig));
     assert_eq!(sign_cv(&key, &[0x5a; 32], &[0; 32]).0.unwrap(), sig);
     assert_eq!(sign_cv(&key, &[0x5a; 32], &[9; 32]).0.unwrap(), sig);
 }
@@ -35,7 +35,7 @@ fn ecdsa_verifies() {
 #[test]
 fn rsa_verifies() {
     let key = SigningKey::Rsa(tls::config::RsaKey(rsa_key()));
-    let content = cv_content(&[0x5a; 32]);
+    let content = cv_content(&[0x5a; 32]).0;
     let pk = RsaPublicKeyComponents { n: &RSA_N[..], e: &RSA_E[..] };
     let sig = sign_cv(&key, &[0x5a; 32], &[0x33; 32]).0.unwrap();
     assert_eq!(sig.len(), 256);
@@ -55,7 +55,7 @@ fn ecdsa_invalid_scalar() {
 fn wrong_context_fails() {
     let key = SigningKey::EcdsaP256(ECDSA_D);
     let sig = sign_cv(&key, &[0x5a; 32], &[0; 32]).0.unwrap();
-    let mut content = cv_content(&[0x5a; 32]);
+    let mut content = cv_content(&[0x5a; 32]).0;
     assert_eq!(content[64], b'T');
     content[64] = b't';
     assert!(!ec_verify(&content, &sig));

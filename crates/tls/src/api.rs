@@ -41,7 +41,8 @@ pub closed spec fn c_tls_ch() -> nat {
 /// Raised by F-TLS (ruling R6, coordinator-accepted 2026-12-03): one flight hashes and sends a chain of up to
 /// `MAX_CERT_CHAIN` bytes and signs once (`flight_s::x_flight`); `new` zero-fills the two parsers' buffers.
 /// Raised by KX-COST to `x_flight`'s proved bound: the key exchange's two P-256 multiplications and the signature at an
-/// RSA-4096 key (`c_rsa_sign_max`) are stated work now.
+/// RSA-4096 key (`c_rsa_sign_max`) are stated work now; SIGN-COST states `sign_cv`'s hashing, `cv_content` and DER work too
+/// (`K_SIGN` is `c_sign_pk()`, no allowance).
 pub closed spec fn c_tls_flight() -> nat {
     0x6A0_0000
 }

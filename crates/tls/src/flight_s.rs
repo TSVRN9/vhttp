@@ -43,10 +43,9 @@ verus! {
 /// A P-256 scalar multiplication: `c_p256_public_key()` (147,776), which `c_p256_ecdh()` (147,744) is under.
 pub const K_P256: u64 = 0x2_4140;
 
-/// A CertificateVerify signature: `c_sign_pk()`, the signature's stated work at the largest RSA key `rsa_key_wf`
-/// admits (RSA-4096, 0x680_0000), and 0x4_0000 for the work its callees do not state yet (`cv_content`'s fill, the DER
-/// serialization, the hashes: carryover sc-sign-unstated).
-pub const K_SIGN: u64 = 0x684_0000;
+/// A CertificateVerify signature: `c_sign_pk()`, `sign_cv`'s stated work at the largest RSA key `rsa_key_wf` admits
+/// (RSA-4096, `c_rsa_sign_max()` 0x680_0000) plus `cv_content`'s 260: the sum of the parts, no allowance.
+pub const K_SIGN: u64 = 0x680_0104;
 
 /// One key-schedule step (an HKDF-Extract or Expand-Label, an HMAC: a few SHA-256 blocks).
 pub const K_KDF: u64 = 0x400;
