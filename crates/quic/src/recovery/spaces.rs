@@ -33,6 +33,147 @@ pub open spec fn space_ok(v: SpecRecovery, s: SentStore, k: PacketKind, clock: u
     &&& s.t_last_spec() <= clock
 }
 
+/// QC6CUT6-R1: the records the recovery holds, counted: the spaces' (their stores' and live batches'), the stale
+/// batches' left and the teardown's nodes. `rec_inv` only bounds `records_total` below by it (a `Recovery::discard`
+/// may be told fewer nodes); here every discard hands over its store's exact length, so the two are equal, and a full
+/// table always has a record to free (`lemma_full_has`).
+pub open spec fn rec_cnt(v: SpecRecovery) -> nat {
+    v.teardown + stale_left(v) + v.space_count[0] + v.space_count[1] + v.space_count[2]
+}
+
+pub open spec fn rec_exact(v: SpecRecovery) -> bool {
+    v.records_total == rec_cnt(v)
+}
+
+/// A send in flight adds one record to its space and to `records_total`.
+pub proof fn lemma_cnt_sent(v: SpecRecovery, w: SpecRecovery, k: PacketKind, pn: u64, time: u64, q: PathId, size: u64, probe: bool)
+    requires
+        rec_inv(v),
+        rec_step_sent(v, w, k, pn, time, q, size, true, probe),
+    ensures
+        rec_exact(v) ==> rec_exact(w),
+{
+    assert(w.backlog == v.backlog && w.space_gen == v.space_gen && w.teardown == v.teardown);
+    assert(w.space_count == v.space_count.update(sp(k), v.space_count[sp(k)] + 1));
+    match k {
+        PacketKind::Initial => {},
+        PacketKind::Handshake => {},
+        PacketKind::OneRtt => {},
+    }
+}
+
+/// A batch pushed (an ACK's or a loss's records): they stay counted, in a live batch.
+pub proof fn lemma_cnt_push(v: SpecRecovery, w: SpecRecovery, k: PacketKind, lost: bool, recs: Seq<SpecRecord>)
+    requires
+        rec_inv(v),
+        rec_step_push(v, w, k, lost, recs),
+    ensures
+        rec_cnt(w) == rec_cnt(v),
+        w.records_total == v.records_total,
+{
+    let x = SpecRecBatch { lost, space: sp(k) as nat, gen: v.space_gen[sp(k)], records: recs, next: 0 };
+    lemma_sums_push(v.backlog, x, v.space_gen, sp(k) as nat, 0);
+    assert(w.backlog == v.backlog.push(x));
+}
+
+/// A discard handing over its store's exact length (`nodes`): the space's count goes, its store's records become
+/// teardown nodes and its live batches' records stale ones.
+pub proof fn lemma_cnt_discard(v: SpecRecovery, w: SpecRecovery, k: PacketKind, nodes: nat)
+    requires
+        rec_inv(v),
+        v.space_gen[sp(k)] == 0,
+        rec_step_discard(v, w, k, nodes),
+        nodes + bl_count(v, k) == v.space_count[sp(k)],
+    ensures
+        rec_cnt(w) == rec_cnt(v),
+        w.records_total == v.records_total,
+{
+    let i = sp(k);
+    assert forall|j: int| 0 <= j < v.backlog.len() implies (#[trigger] v.backlog[j]).space < v.space_gen.len()
+        && v.backlog[j].gen <= v.space_gen[v.backlog[j].space as int] by {
+        assert(v.backlog[j].space < 3);
+    }
+    lemma_sums_discard(v.backlog, v.space_gen, i, i as nat, 0);
+    assert(w.backlog == v.backlog);
+    assert(w.space_gen == v.space_gen.update(i, (v.space_gen[i] + 1) as u32));
+    assert(bl_count(v, k) == bl_count_s(v.backlog, v.space_gen, i as nat));
+    assert(w.space_count == v.space_count.update(i, 0nat));
+    match k {
+        PacketKind::Initial => {},
+        PacketKind::Handshake => {},
+        PacketKind::OneRtt => {},
+    }
+}
+
+/// One pump step with work frees exactly one record: a teardown node, a stale record, or a live one processed.
+pub proof fn lemma_cnt_pump(v: SpecRecovery, w: SpecRecovery, mad: u64, now: u64)
+    requires
+        rec_inv(v),
+        rec_acct(v),
+        rec_step_pump(v, w, mad, now),
+        rec_has_backlog(v),
+    ensures
+        rec_cnt(w) + 1 == rec_cnt(v),
+        w.records_total + 1 == v.records_total,
+{
+    if v.teardown > 0 {
+        assert(w.backlog == v.backlog);
+        assert(w.space_gen == v.space_gen);
+        assert(w.space_count == v.space_count);
+        assert(v.records_total >= 1);
+    } else {
+        let b = v.backlog[0];
+        let gens = v.space_gen;
+        let live = b.gen == gens[b.space as int];
+        let b2 = SpecRecBatch { next: b.next + 1, ..b };
+        assert(b.space < 3 && b.next < b.records.len());
+        lemma_left_step(b, 0);
+        lemma_sums_front(v.backlog, b2, gens, b.space, 0);
+        assert(w.space_gen == gens);
+        assert(w.teardown == v.teardown);
+        if b.next + 1 >= b.records.len() {
+            assert(w.backlog == v.backlog.skip(1));
+            assert(left_of(b).len() == 1);
+        } else {
+            assert(w.backlog == v.backlog.update(0, b2));
+        }
+        if live {
+            lemma_sums_front(v.backlog, b, gens, b.space, 0);
+            let k = kind_of(b.space as int);
+            assert(sp(k) == b.space as int);
+            assert(bl_count(v, k) == bl_count_s(v.backlog, gens, b.space));
+            assert(bl_count(v, k) <= v.space_count[b.space as int]);
+            assert(v.space_count[b.space as int] > 0);
+            assert(w.space_count == v.space_count.update(b.space as int, (v.space_count[b.space as int] - 1) as nat));
+            assert(v.records_total >= v.space_count[b.space as int]);
+        } else {
+            lemma_front_stale(v);
+            assert(w.space_count == v.space_count);
+        }
+    }
+}
+
+/// A full table with nothing for the pump holds a record in some store (the exact count, with no batch and no
+/// teardown node, is the stores' records).
+pub proof fn lemma_full_has(v: SpecRecovery, ri: Seq<SpecRecord>, rh: Seq<SpecRecord>, ro: Seq<SpecRecord>)
+    requires
+        rec_inv(v),
+        rec_exact(v),
+        v.records_total > 0,
+        !rec_has_backlog(v),
+        store_link(v, PacketKind::Initial, ri),
+        store_link(v, PacketKind::Handshake, rh),
+        store_link(v, PacketKind::OneRtt, ro),
+    ensures
+        ri.len() > 0 || rh.len() > 0 || ro.len() > 0,
+{
+    assert(v.backlog =~= Seq::<SpecRecBatch>::empty());
+    assert(stale_left(v) == 0);
+    assert(bl_count(v, PacketKind::Initial) == 0);
+    assert(bl_count(v, PacketKind::Handshake) == 0);
+    assert(bl_count(v, PacketKind::OneRtt) == 0);
+}
+
 /// The fields of the view `store_link` and `backlog_by` read are those of `v`, and the slots only gained: what an op
 /// that touches neither the counters nor the backlog keeps.
 pub open spec fn acct_kept(v: SpecRecovery, w: SpecRecovery) -> bool {
@@ -40,6 +181,8 @@ pub open spec fn acct_kept(v: SpecRecovery, w: SpecRecovery) -> bool {
     &&& w.space_bytes == v.space_bytes
     &&& w.space_gen == v.space_gen
     &&& w.backlog == v.backlog
+    &&& w.records_total == v.records_total
+    &&& w.teardown == v.teardown
     &&& forall|q: PathId| #[trigger] v.cc.contains_key(q) ==> w.cc.contains_key(q) && v.cc[q].epoch <= w.cc[q].epoch
 }
 
@@ -49,6 +192,7 @@ pub proof fn lemma_acct_kept(v: SpecRecovery, w: SpecRecovery, k: PacketKind, r:
     ensures
         store_link(v, k, r) ==> store_link(w, k, r),
         backlog_by(v, t) ==> backlog_by(w, t),
+        rec_exact(v) ==> rec_exact(w),
 {
     if store_link(v, k, r) {
         assert forall|q: PathId| #[trigger] sb(w, sp(k), q) == bytes_on(r, q) + bl_bytes(w, k, q) by {
@@ -1197,6 +1341,7 @@ impl RecSpaces {
 
     pub closed spec fn wf(&self) -> bool {
         &&& self.rec.wf_r()
+        &&& rec_exact(self.rec.v())
         &&& space_ok(self.rec.v(), self.st_i, PacketKind::Initial, self.clock)
         &&& space_ok(self.rec.v(), self.st_h, PacketKind::Handshake, self.clock)
         &&& space_ok(self.rec.v(), self.st_1, PacketKind::OneRtt, self.clock)
@@ -1209,6 +1354,7 @@ impl RecSpaces {
         ensures
             rec_inv(self.view()),
             rec_acct(self.view()),
+            rec_exact(self.view()),
             forall|k: PacketKind| #[trigger] self.store(k).wf(),
             forall|k: PacketKind| store_link(self.view(), k, recs_view(#[trigger] self.store(k).ents())),
             forall|k: PacketKind| (#[trigger] self.store(k)).t_last_spec() <= self.clock(),
@@ -1496,6 +1642,8 @@ impl RecSpaces {
         }
         self.clock = t;
         proof {
+            o.lemma_wf();
+            lemma_cnt_sent(o.view(), self.view(), k, p.pn, p.time, p.path, p.size, probe);
             self.lemma_after(o, k, c, t);
             lemma_sent_pieces(*self, o, k, e);
         }
@@ -1510,6 +1658,7 @@ impl RecSpaces {
             c <= t,
             self.clock == t,
             self.rec.wf_r(),
+            rec_exact(self.rec.v()),
             space_ok(self.rec.v(), self.store(k), k, t),
             backlog_by(self.rec.v(), t),
             others_kept(o.rec.v(), self.rec.v(), k),
@@ -1581,7 +1730,6 @@ impl RecSpaces {
             PacketKind::OneRtt => range_w(&mut self.rec, &mut self.st_1, k, lo, hi, Ghost(c), Tracked(bud)),
         }
         proof {
-            self.lemma_after(o, k, c, c);
             let (i, j) = choose|i: int, j: int|
                 {
                     &&& range_cut(o.store(k).ents(), lo, hi, i, j)
@@ -1594,8 +1742,12 @@ impl RecSpaces {
                         self.view() == o.view()
                     }
                 };
-            lemma_range_pieces(o.store(k).ents(), i, j);
             o.lemma_wf();
+            if i < j {
+                lemma_cnt_push(o.view(), self.view(), k, false, recs_view(o.store(k).ents().subrange(i, j)));
+            }
+            self.lemma_after(o, k, c, c);
+            lemma_range_pieces(o.store(k).ents(), i, j);
             if i < j {
                 lemma_weight_push(o.view(), self.view(), k, false, recs_view(o.store(k).ents().subrange(i, j)));
             }
@@ -1654,7 +1806,6 @@ impl RecSpaces {
             PacketKind::OneRtt => lost_w(&mut self.rec, &mut self.st_1, k, now, delay, Ghost(c), Tracked(bud)),
         }
         proof {
-            self.lemma_after(o, k, c, c);
             let n = choose|n: int|
                 {
                     &&& #[trigger] lost_cut(o.store(k).ents(), o.store(k).largest_acked_spec()->0, now, delay, n)
@@ -1666,8 +1817,12 @@ impl RecSpaces {
                     }
                 };
             assert(0 <= n <= o.store(k).ents().len());
-            lemma_lost_pieces(o.store(k).ents(), n);
             o.lemma_wf();
+            if n > 0 {
+                lemma_cnt_push(o.view(), self.view(), k, true, recs_view(o.store(k).ents().take(n)));
+            }
+            self.lemma_after(o, k, c, c);
+            lemma_lost_pieces(o.store(k).ents(), n);
             if n > 0 {
                 lemma_weight_push(o.view(), self.view(), k, true, recs_view(o.store(k).ents().take(n)));
             }
@@ -1740,9 +1895,11 @@ impl RecSpaces {
             },
         }
         proof {
+            o.lemma_wf();
+            assert(recs_view(o.store(k).ents()).len() == o.store(k).ents().len());
+            lemma_cnt_discard(o.view(), self.view(), k, o.store(k).ents().len());
             self.lemma_after(o, k, c, c);
             self.lemma_discard_pieces(o, k);
-            o.lemma_wf();
             lemma_weight_discard(o.view(), self.view(), k, o.store(k).ents().len());
         }
     }
@@ -1805,6 +1962,9 @@ impl RecSpaces {
             final(self).view().cc.dom() == old(self).view().cc.dom(),
             rec_weight(final(self).view()) <= rec_weight(old(self).view()),
             rec_has_backlog(old(self).view()) ==> rec_weight(final(self).view()) < rec_weight(old(self).view()),
+            // QC6CUT6-R1: a step with work frees exactly one record.
+            rec_has_backlog(old(self).view()) ==> final(self).view().records_total + 1 == old(self).view().records_total,
+            !rec_has_backlog(old(self).view()) ==> final(self).view() == old(self).view(),
             old(bud).n() - final(bud).n() <= x_rec(2),
     {
         let ghost v = self.rec.v();
@@ -1823,6 +1983,7 @@ impl RecSpaces {
             lemma_pump_lt(o.view(), self.view(), mad, now);
             if rec_has_backlog(o.view()) {
                 lemma_weight_pump(o.view(), self.view(), mad, now);
+                lemma_cnt_pump(o.view(), self.view(), mad, now);
             } else {
                 assert(self.view() == o.view());
             }
