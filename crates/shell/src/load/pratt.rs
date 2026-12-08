@@ -2220,6 +2220,21 @@ proof fn lemma_lu_view(nv: SpecNode, prev: Seq<SpecNode>, q: Seq<u8>, a: Seq<u8>
     }
 }
 
+proof fn lemma_check_node_view(ns: Seq<Node>, fs: Seq<Factor>, nf: Seq<(u64, u64)>, i: int)
+    requires
+        0 <= i < ns.len(),
+        layout_wf(ns, fs, nf),
+    ensures
+        nodes_view(ns, fs, nf)[i].q == ns[i].q@,
+        nodes_view(ns, fs, nf)[i].a == ns[i].a@,
+        nodes_view(ns, fs, nf)[i].fs == fview(fs).subrange(nf[i].0 as int, nf[i].1 as int),
+        nf[i].0 <= nf[i].1 && nf[i].1 <= fs.len(),
+        shape(ns, fs, nf).q[i] == ns[i].q@.len(),
+        shape(ns, fs, nf).a[i] == ns[i].a@.len(),
+        shape(ns, fs, nf).nf == nf,
+{
+}
+
 /// A factor longer than q's: the node fails (split out of check_node for the rlimit).
 proof fn lemma_lens_bad(nv: SpecNode, prev: Seq<SpecNode>, fs: Seq<Factor>, f0: int, f1: int, ql: nat)
     requires
@@ -2254,12 +2269,7 @@ fn check_node(ns: &[Node], fs: &[Factor], nf: &[(u64, u64)], i: usize) -> (r: (b
     let f0 = nf[i].0 as usize;
     let f1 = nf[i].1 as usize;
     proof {
-        assert(nf@[i as int].0 <= nf@[i as int].1 && nf@[i as int].1 <= fs@.len());
-        assert(nv.q == q@ && nv.a == a@);
-        assert(nv.fs == fview(fs@).subrange(f0 as int, f1 as int));
-    }
-    proof {
-        assert(sh.q[i as int] == q@.len() && sh.a[i as int] == a@.len() && sh.nf == nf@);
+        lemma_check_node_view(ns@, fs@, nf@, i as int);
     }
     if q.len() < 1 || q.len() > 512 || a.len() > q.len() {
         // not `false`: a constant tuple is not a CT-front constant
@@ -2281,9 +2291,7 @@ fn check_node(ns: &[Node], fs: &[Factor], nf: &[(u64, u64)], i: usize) -> (r: (b
         if basic {
             assert(qs@ == q@);
             lemma_lu_view(nv, prev, qs@, a@, fview(fs@), f0 as int, f1 as int, lu);
-            assert(fs_nat(nv.fs) == fs_nat(fview(fs@).subrange(f0 as int, f1 as int)));
         }
-        assert(sh == shape(ns@, fs@, nf@));
     }
     (basic & lu & pe & fermat, Ghost(w0 + w1 + w2 + w3 + w4 + w5))
 }
@@ -2312,6 +2320,15 @@ proof fn lemma_ok_upto_ends(sv: Seq<SpecNode>)
         ok_upto(sv, sv.len() as int) == nodes_ok(sv),
 {
     reveal(ok_upto);
+}
+
+proof fn lemma_check_nodes_step(sh: PrattShape, i: nat, work: nat, w: nat)
+    requires
+        work == c_check_nodes_upto(sh, i),
+        w == c_check_node(sh, i as int),
+    ensures
+        c_check_nodes_upto(sh, i + 1) == work + 1 + w,
+{
 }
 
 /// `nodes_ok`: every node checks against the ones before it. Constant time in the nodes' and factors' octets and
@@ -2350,7 +2367,7 @@ pub fn check_nodes(ns: &[Node], fs: &[Factor], nf: &[(u64, u64)]) -> (r: (bool, 
         }
         ok = ok & c;
         proof {
-            assert(c_check_nodes_upto(sh, (i + 1) as nat) == work + 1 + w);
+            lemma_check_nodes_step(sh, i as nat, work, w);
             work = work + 1 + w;
         }
         i += 1;
