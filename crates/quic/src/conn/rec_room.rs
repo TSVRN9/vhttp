@@ -89,22 +89,6 @@ pub proof fn lemma_pump_timer(v: SpecRecovery, w: SpecRecovery, mad: u64, now: u
     }
 }
 
-/// `poll_transmit`'s eviction round: one record of a store, the oldest, evicted as lost.
-pub open spec fn c_evict() -> nat {
-    crate::sent_store::c_st_pop() + crate::api::cost::x_rec(0) + crate::sent_store::c_st_first()
-        + crate::api::cost::x_rec(0)
-}
-
-/// One free round: an eviction when the pump has no work, then a pump step.
-pub open spec fn c_free_one() -> nat {
-    c_evict() + c_pump_rec()
-}
-
-/// `poll_transmit`'s free rounds: three at most.
-pub open spec fn c_free() -> nat {
-    3 * c_free_one()
-}
-
 impl Connection {
     /// QC6CUT5-R4: a probe is owed while open and fewer than three records (a datagram's packets) can be taken.
     pub open(super) spec fn room_short(&self) -> bool {

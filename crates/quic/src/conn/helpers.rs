@@ -679,9 +679,31 @@ pub open spec fn c_tx_pkt(k: PacketKind) -> nat {
     c_tx_col(k) + c_tx_com()
 }
 
-/// One datagram (`poll_transmit`): an Initial, a Handshake and a 1-RTT packet at most.
-pub open spec fn c_tx() -> nat {
+/// One datagram's packets: an Initial, a Handshake and a 1-RTT packet at most.
+pub open spec fn c_tx_pkts() -> nat {
     c_tx_pkt(PacketKind::Initial) + c_tx_pkt(PacketKind::Handshake) + c_tx_pkt(PacketKind::OneRtt)
+}
+
+/// QC6CUT5-R4: `poll_transmit`'s eviction round: a store's oldest record evicted as lost (`RecSpaces::evict_b`) and
+/// its loss time cleared (`loss_time_b`).
+pub open spec fn c_evict() -> nat {
+    crate::sent_store::c_st_pop() + crate::api::cost::x_rec(0) + crate::sent_store::c_st_first()
+        + crate::api::cost::x_rec(0)
+}
+
+/// One free round: an eviction when the pump has no work, then a pump step.
+pub open spec fn c_free_one() -> nat {
+    c_evict() + c_pump_rec()
+}
+
+/// `poll_transmit`'s free rounds: three at most.
+pub open spec fn c_free() -> nat {
+    3 * c_free_one()
+}
+
+/// One datagram (`poll_transmit`): the free rounds (QC6CUT5-R4), then its packets.
+pub open spec fn c_tx() -> nat {
+    c_free() + c_tx_pkts()
 }
 
 /// The record's part as a number.
@@ -737,8 +759,10 @@ pub proof fn lemma_tx_fits()
         c_tx() <= crate::api::cost::x_conn(MAX_DATAGRAM as nat),
 {
     crate::api::cost::lemma_conn_cost_values();
+    crate::api::cost::lemma_rec_cost_values();
     lemma_tx_com();
-    assert(c_tx_stream() + 2 * c_tx_crypto() + 3 * 0x1000 <= 0x4_0000 * 1200 + 0x4_0000) by (compute);
+    assert(c_free() <= 0x40_0000) by (compute);
+    assert(c_tx_stream() + 2 * c_tx_crypto() + 3 * 0x1000 + 0x40_0000 <= 0x4_0000 * 1200 + 0x4_0000) by (compute);
 }
 
 } // verus!

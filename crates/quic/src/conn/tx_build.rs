@@ -1248,6 +1248,7 @@ impl Connection {
     /// Test support (3d2 preflight M9): `sent(k)` jumps to packet number `next`, as if the numbers
     /// below it were used. `wf_pn` holds because `next` only grows.
     #[doc(hidden)]
+    #[verifier::spinoff_prover]
     pub fn skip_pns_for_test(&mut self, k: PacketKind, next: u64)
         requires
             old(self).wf(),
@@ -1260,7 +1261,7 @@ impl Connection {
             final(self).out_log() == old(self).out_log(),
             final(self).sent(k).next_pn_spec() == next,
     {
-        proof { reveal(parts::wf_pieces); reveal(parts::wf_pn); reveal(parts::wf_parts); }
+        proof { reveal(parts::wf_pn); reveal(parts::wf_parts); }
         // The budgeted chain's store skips the same numbers (`wf_pn`'s tie).
         let ghost r0 = self.rs;
         let n0 = match k {
@@ -1269,8 +1270,11 @@ impl Connection {
             PacketKind::OneRtt => self.sent_1.next_pn(),
         };
         if n0 < next {
-            if let Some(r) = &mut self.rs {
+            let mut tmp: Option<RecSpaces> = None;
+            core::mem::swap(&mut self.rs, &mut tmp);
+            if let Some(mut r) = tmp {
                 r.take_pn_at(k, next - 1);
+                self.rs = Some(r);
             }
         }
         proof {
@@ -1303,6 +1307,8 @@ impl Connection {
             assert(self.sent_i.inflight_spec() == old(self).sent_i.inflight_spec());
             assert(self.sent_h.inflight_spec() == old(self).sent_h.inflight_spec());
             assert(self.sent_1.inflight_spec() == old(self).sent_1.inflight_spec());
+            reveal(parts::wf_pieces);
+            assert(old(self).wf_pieces());
         }
     }
 }
@@ -1325,8 +1331,14 @@ impl Connection {
             Connection::streams_tx(*old(self), *final(self)),
             conn_peer_step(old(self).view_spec(), final(self).view_spec()),
     {
+        // QC6CUT5-R4: a probe owed has its record slots before the datagram is built.
+        self.free_room_b(Tracked(bud));
+        let ghost m = *self;
         let r = self.poll_transmit_body_b(now, Tracked(bud));
-        proof { Connection::lemma_conn_tx(*old(self), *self); }
+        proof {
+            Connection::lemma_freed_tx(*old(self), m, *self, now, r);
+            Connection::lemma_conn_tx(*old(self), *self);
+        }
         r
     }
 
@@ -1478,7 +1490,7 @@ impl Connection {
             budget <= MAX_DATAGRAM,
             budget == old(self).left_for_ack(),
             !*old(pad),
-            old(bud).n() >= c_tx(),
+            old(bud).n() >= c_tx_pkts(),
         ensures
             final(self).wf(),
             final(self).settled(),
@@ -1496,7 +1508,7 @@ impl Connection {
                 &&& polled_placed(final(self).polled@, final(d)@)
                 &&& final(d)@.packets.len() == 0 ==> final(self).acks_later(now)
             },
-            old(bud).n() - final(bud).n() <= c_tx(),
+            old(bud).n() - final(bud).n() <= c_tx_pkts(),
             final(self).budgeted() == old(self).budgeted(),
             Connection::streams_tx(*old(self), *final(self)),
     {
@@ -1563,7 +1575,7 @@ impl Connection {
             old(self).polled@.len() == 0,
             old(self).tx_kept(o),
             forall|k: PacketKind| #[trigger] old(self).live(k) ==> old(self).sent(k).next_pn_spec() < PN_MAX,
-            old(bud).n() >= c_tx(),
+            old(bud).n() >= c_tx_pkts(),
         ensures
             final(self).wf(),
             final(self).settled(),
@@ -1582,7 +1594,7 @@ impl Connection {
             },
             final(self).tx_timers(*old(self), now),
             r is None ==> final(self).acks_later(now),
-            old(bud).n() - final(bud).n() <= c_tx(),
+            old(bud).n() - final(bud).n() <= c_tx_pkts(),
             final(self).budgeted() == old(self).budgeted(),
             Connection::streams_tx(*old(self), *final(self)),
     {
@@ -1689,7 +1701,7 @@ impl Connection {
             o.now <= old(self).now,
             n0 <= old(self).now,
             forall|k: PacketKind| #[trigger] o.live(k) ==> o.sent(k).next_pn_spec() < PN_MAX,
-            old(bud).n() >= c_tx(),
+            old(bud).n() >= c_tx_pkts(),
         ensures
             final(self).wf(),
             final(self).settled(),
@@ -1713,7 +1725,7 @@ impl Connection {
                 0 <= i < d@.packets.len() ==> (#[trigger] d@.packets[i]).pn < PN_MAX,
             final(self).crypto_kept(o),
             drained_kept(*final(self), o),
-            old(bud).n() - final(bud).n() <= c_tx(),
+            old(bud).n() - final(bud).n() <= c_tx_pkts(),
             final(self).budgeted() == old(self).budgeted(),
             Connection::streams_tx(*old(self), *final(self)),
     {
@@ -1783,7 +1795,7 @@ impl Connection {
             old(self).budgeted(),
             old(self).wf(),
             old(self).settled(),
-            old(bud).n() >= c_tx(),
+            old(bud).n() >= c_tx_pkts(),
         ensures
             final(self).wf(),
             final(self).settled(),
@@ -1831,7 +1843,7 @@ impl Connection {
                 0 <= i < d@.packets.len() ==> (#[trigger] d@.packets[i]).pn < PN_MAX,
             final(self).crypto_kept(*old(self)),
             drained_kept(*final(self), *old(self)),
-            old(bud).n() - final(bud).n() <= c_tx(),
+            old(bud).n() - final(bud).n() <= c_tx_pkts(),
             final(self).budgeted() == old(self).budgeted(),
             Connection::streams_tx(*old(self), *final(self)),
     {
