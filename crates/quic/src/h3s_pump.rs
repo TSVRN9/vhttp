@@ -41,7 +41,9 @@ use h3::api_spec::h3_view::SpecH3;
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::h3s_ensures::*;
 #[cfg(verus_keep_ghost)]
-use crate::recv_stream::event_views;
+use crate::recv_stream::{ends_stream, event_views};
+#[cfg(verus_keep_ghost)]
+use crate::streams::{rx_event_id, rx_of};
 #[cfg(verus_keep_ghost)]
 use h3::conn::{added, outs_ok};
 #[cfg(verus_keep_ghost)]
@@ -623,6 +625,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             final(self).started == old(self).started,
             final(self).h3_closed == old(self).h3_closed,
             closed == exists|i: int| 0 <= i < outs@.len() && #[trigger] outs@[i] is CloseConnection,
+            outs@.len() == 0 ==> final(self).conn.view() == old(self).conn.view() && final(self).es@ == old(self).es@,
             old(b).n() - final(b).n() <= outs@.len() * x_apply(),
     {
         let ghost s = outs@;
@@ -660,6 +663,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                 self.started == old(self).started,
                 self.h3_closed == old(self).h3_closed,
                 closed == exists|i: int| 0 <= i < k && #[trigger] s[i] is CloseConnection,
+                n == 0 ==> self.conn.view() == old(self).conn.view() && self.es@ == old(self).es@,
                 n <= MAX_OUTS,
                 b.n() >= (n - k) * 0x8_0200,
                 old(b).n() - b.n() <= k * 0x8_0200,
@@ -851,12 +855,21 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             h3s_batch_ok(old(self).es@, rest),
             old(self).conn.view().streams.events.len() == 0,
             h3s_batch_pend(old(self).h3.view(), old(self).pend.view(), rest),
+            h3s_batch_fin(old(self).h3.view(), rest),
             old(b).n() >= x_feed(ev_load(e@)),
         ensures
             final(self).wf(),
             final(self).started,
             h3s_batch_ok(final(self).es@, rest),
             h3s_batch_pend(final(self).h3.view(), final(self).pend.view(), rest.skip(1)),
+            h3s_batch_fin(final(self).h3.view(), rest.skip(1)),
+            // Ruling H34F-R18: a STOP_SENDING at which h3 drops a request stream finds it drained.
+            e@ is StopSending && e@->StopSending_id % 4 == 0 && old(self).h3.view().v_req_known(e@->StopSending_id)
+                && !final(self).h3.view().v_req_known(e@->StopSending_id) && !final(self).h3.view().v_closed()
+                ==> h3s_drained(final(self).conn.view(), final(self).es@, e@->StopSending_id) && rx_of(
+                rest.skip(1),
+                e@->StopSending_id,
+            ).len() == 0,
             final(app).wf(),
             final(app).cap() == old(app).cap(),
             final(app)@.len() <= old(app)@.len() + 7,
@@ -895,6 +908,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                     proof {
                         lemma_one_call_skip(h0, ev);
                         lemma_feed_skip(h0, pf, rest);
+                        lemma_fin_skip(h0, rest);
                     }
                 } else {
                     proof {
@@ -917,6 +931,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                         lemma_one_call_data(h0, h1, id, data@, fin, outs@);
                         lemma_closed_iff(h0, h1, outs@);
                         lemma_feed_data(cf, h0, h1, es0, pf, rest, id, data@, fin, outs@);
+                        lemma_fin_feed_data(cf, h0, h1, es0, rest, id, data@, fin, outs@);
                         lemma_g1_after(h0, h1, es0, ev);
                     }
                     let cl = has_close(&outs);
@@ -939,6 +954,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                     proof {
                         lemma_one_call_skip(h0, ev);
                         lemma_feed_skip(h0, pf, rest);
+                        lemma_fin_skip(h0, rest);
                     }
                 } else {
                     proof {
@@ -958,6 +974,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                         lemma_one_call_reset(h0, h1, id, code, outs@);
                         lemma_closed_iff(h0, h1, outs@);
                         lemma_feed_reset(cf, h0, h1, es0, pf, rest, id, code, outs@);
+                        lemma_fin_feed_reset(cf, h0, h1, es0, rest, id, code, outs@);
                         lemma_g1_after(h0, h1, es0, ev);
                     }
                     let cl = has_close(&outs);
@@ -987,6 +1004,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                     proof {
                         lemma_one_call_skip(h0, ev);
                         lemma_feed_skip(h0, pf, rest);
+                        lemma_fin_skip(h0, rest);
                     }
                 } else {
                     proof {
@@ -1006,6 +1024,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                         lemma_one_call_stop(h0, h1, id, code, outs@);
                         lemma_closed_iff(h0, h1, outs@);
                         lemma_feed_stop(cf, h0, h1, es0, pf, rest, id, code, outs@);
+                        lemma_fin_feed_stop(cf, h0, h1, es0, rest, id, code, outs@);
                         assert(id != 3 ==> (h1.v_req_known(id) ==> h0.v_req_known(id)));
                         assert(h1.v_req_known(id) ==> id % 4 == 0);
                         lemma_g1_after(h0, h1, es0, ev);
@@ -1093,6 +1112,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             old(self).conn.view().streams.events.len() == 0,
             h3s_batch_ok(old(self).es@, rest),
             h3s_batch_pend(old(self).h3.view(), old(self).pend.view(), rest),
+            h3s_batch_fin(old(self).h3.view(), rest),
             old(app).wf(),
             old(app)@.len() + 7 * rest.len() <= old(app).cap(),
             old(b).n() >= x_feedall(rest),
@@ -1132,6 +1152,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                 self.conn.view().streams.events.len() == 0,
                 h3s_batch_ok(self.es@, rest.skip(k as int)),
                 h3s_batch_pend(self.h3.view(), self.pend.view(), rest.skip(k as int)),
+                h3s_batch_fin(self.h3.view(), rest.skip(k as int)),
                 app.wf(),
                 app.cap() == old(app).cap(),
                 app@.len() + 7 * (m - k) <= app.cap(),
@@ -1151,11 +1172,17 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             let ghost h_cur = self.h3.view();
             let ghost bk = b.n();
             let e = evs.replace(k, StreamEvent::Reset { id: 0, code: 0 });
-            let (id_t, term) = match &e {
-                StreamEvent::Data { id, fin, .. } => (*id, *fin),
-                StreamEvent::Reset { id, .. } => (*id, true),
-                StreamEvent::StopSending { .. } => (0u64, false),
+            let (id_t, term, stop) = match &e {
+                StreamEvent::Data { id, fin, .. } => (*id, *fin, false),
+                StreamEvent::Reset { id, .. } => (*id, true, false),
+                StreamEvent::StopSending { id, .. } => (*id, false, true),
             };
+            proof {
+                self.h3.lemma_wf();
+                h3::api::lemma_h3_cost_values();
+                lemma_log2_mem(self.h3.mem_len());
+                assert(x_h3_call(self.h3.mem_len()) <= 0x5A00);
+            }
             proof {
                 assert(rk[0] == rest[k as int]);
                 assert(e@ == rest[k as int]);
@@ -1164,6 +1191,18 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                 assert(rest.take(m as int) =~= rest);
                 assert(ev_load(e@) <= h3s_events_load(rest) - h3s_events_load(rest.take(k as int)));
                 assert(x_feed(ev_load(e@)) + x_rel() <= 0x1_0000 * ev_load(e@) + 0x45_0000);
+            }
+            // Ruling H34F-R18: whether h3 tracked the stream a STOP_SENDING names, to release it if h3 drops it.
+            let tr0 = if stop && id_t % 4 == 0 && !self.h3_closed {
+                self.h3.tracked(id_t, Tracked(b))
+            } else {
+                false
+            };
+            let ghost bt = b.n();
+            proof {
+                assert(bk - bt <= 0x5A00);
+                self.h3.lemma_wf();
+                assert(tr0 ==> h_cur.v_req_known(id_t));
             }
             self.feed_event(e, app, Ghost(rk), Tracked(b));
             proof {
@@ -1181,47 +1220,17 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             proof {
                 lemma_unfold_v_events_spec(self.conn.view());
                 lemma_unfold_v_events_spec(c0);
-                assert(bk - bq <= x_feed(ev_load(e@)));
+                assert(bt - bq <= x_feed(ev_load(e@)));
                 assert(bk >= x_feedall(rest) - (0x1_0000 * h3s_events_load(rest.take(k as int)) + 0x45_0000 * k));
-                assert(bq >= 0x5_0000);
-                self.h3.lemma_wf();
-                h3::api::lemma_h3_cost_values();
-                lemma_log2_mem(self.h3.mem_len());
-                lemma_conn_cost_values();
-                assert(x_h3_call(self.h3.mem_len()) <= 0x5A00);
+                assert(bq >= 0x4_A600);
             }
-            if term {
-                let tr = self.h3.tracked(id_t, Tracked(b));
-                // Ruling H34F-R17: a stream with a queued write is released by `flush` once the entry leaves.
-                tick(Tracked(b), A_STEP);
-                let queued = self.pend.find(id_t).is_some();
-                if !tr && !queued {
-                    let ghost c1 = self.conn.view();
-                    self.conn.stream_release(id_t, Tracked(b));
-                    proof {
-                        self.conn.lemma_wf();
-                        lemma_unfold_v_events_spec(self.conn.view());
-                        lemma_unfold_v_events_spec(c1);
-                        lemma_pump_kept_release(c1, self.conn.view(), id_t);
-                        lemma_pump_kept_trans(self.conn.view(), c1, old(self).conn.view());
-                        lemma_pump_kept_ensures(self.conn.view(), c1);
-                        assert(!h3s_tracks(self.h3.view(), id_t));
-                        lemma_es_release(c1, self.conn.view(), self.h3.view(), self.es@, id_t, rk);
-                        lemma_pend_release(c1, self.conn.view(), self.h3.view(), self.es@, self.pend.view(), id_t);
-                    }
-                    self.es = Ghost(h3s_es_next(c1, self.conn.view(), self.es@));
-                } else {
-                    proof {
-                        lemma_batch_skip(self.es@, rk);
-                    }
-                }
-            } else {
-                proof {
-                    lemma_batch_skip(self.es@, rk);
-                }
+            let ghost c_mid = self.conn.view();
+            self.release_fed(id_t, term, tr0, Ghost(rk), Ghost(h_cur), Tracked(b));
+            proof {
+                lemma_pump_kept_trans(self.conn.view(), c_mid, old(self).conn.view());
             }
             proof {
-                assert(bq - b.n() <= x_rel());
+                assert(bq - b.n() <= 0x4_5C00);
                 assert(rk.skip(1) =~= rest.skip(k as int + 1));
                 assert(A_STEP == 512);
                 assert(h3s_events_load(rest.take(k as int + 1)) == h3s_events_load(rest.take(k as int)) + ev_load(rest[k as int]));
@@ -1231,6 +1240,102 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         proof {
             assert(rest.take(m as int) =~= rest);
         }
+    }
+}
+
+impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
+    /// After the batch's event `rk[0]` on stream `id` was fed: releases the stream if h3 no longer tracks it and no
+    /// write of it is queued, after a terminal event (`term`, H34-R1) or after a STOP_SENDING at which h3 dropped the
+    /// request stream it tracked (`tr0`, ruling H34F-R18). A queued stream is released by `flush` (H34F-R17).
+    fn release_fed(
+        &mut self,
+        id: u64,
+        term: bool,
+        tr0: bool,
+        Ghost(rk): Ghost<Seq<SpecStreamEvent>>,
+        Ghost(h_pre): Ghost<SpecH3>,
+        Tracked(b): Tracked<&mut Budget>,
+    )
+        requires
+            old(self).wf(),
+            old(self).started,
+            old(self).conn.view().streams.events.len() == 0,
+            rk.len() > 0,
+            h3s_batch_ok(old(self).es@, rk),
+            term == ends_stream(rk[0]),
+            rx_event_id(rk[0]) is Some ==> rx_event_id(rk[0]) == Some(id),
+            rk[0] is StopSending ==> rk[0]->StopSending_id == id,
+            tr0 == (rk[0] is StopSending && id % 4 == 0 && !h_pre.v_closed() && h_pre.v_req_known(id)),
+            tr0 && !old(self).h3.view().v_req_known(id) && !old(self).h3.view().v_closed() ==> h3s_drained(
+                old(self).conn.view(),
+                old(self).es@,
+                id,
+            ) && rx_of(rk.skip(1), id).len() == 0,
+            old(b).n() >= 0x4_5C00,
+        ensures
+            final(self).wf(),
+            final(self).started,
+            final(self).conn.view().streams.events.len() == 0,
+            h3s_batch_ok(final(self).es@, rk.skip(1)),
+            pump_kept(final(self).conn.view(), old(self).conn.view()),
+            final(self).h3.view() == old(self).h3.view(),
+            final(self).pend.view() == old(self).pend.view(),
+            // Rulings H34-R1, H34F-R18: a request stream h3 let go of at this event (its last receive event, or a
+            // STOP_SENDING after its FIN) with no write queued is handed back to the transport.
+            id % 4 == 0 && (ends_stream(rk[0]) || (rk[0] is StopSending && !h_pre.v_closed() && h_pre.v_req_known(id)
+                && !final(self).h3.view().v_closed())) && !h3s_tracks(final(self).h3.view(), id) && !pq_has(
+                final(self).pend.view(),
+                id,
+            ) ==> h3s_freed(final(self).conn.view(), final(self).es@, id),
+            old(b).n() - final(b).n() <= 0x4_5C00,
+    {
+        proof {
+            lemma_pump_kept_refl(self.conn.view());
+            self.h3.lemma_wf();
+            h3::api::lemma_h3_cost_values();
+            lemma_log2_mem(self.h3.mem_len());
+            lemma_conn_cost_values();
+            assert(x_h3_call(self.h3.mem_len()) <= 0x5A00);
+            assert(A_STEP == 512);
+        }
+        if !term && !tr0 {
+            proof {
+                lemma_batch_skip(self.es@, rk);
+            }
+            return;
+        }
+        let tr = self.h3.tracked(id, Tracked(b));
+        tick(Tracked(b), A_STEP);
+        let queued = self.pend.find(id).is_some();
+        if tr || queued || (!term && self.h3_closed) {
+            proof {
+                lemma_batch_skip(self.es@, rk);
+            }
+            return;
+        }
+        let ghost c1 = self.conn.view();
+        self.conn.stream_release(id, Tracked(b));
+        proof {
+            self.conn.lemma_wf();
+            lemma_unfold_v_events_spec(self.conn.view());
+            lemma_unfold_v_events_spec(c1);
+            lemma_pump_kept_release(c1, self.conn.view(), id);
+            lemma_pump_kept_ensures(self.conn.view(), c1);
+            assert(!h3s_tracks(self.h3.view(), id));
+            if term {
+                lemma_batch_terminal(self.es@, rk, id);
+                lemma_es_release(c1, self.conn.view(), self.h3.view(), self.es@, id, rk);
+            } else {
+                lemma_es_release_drained(c1, self.conn.view(), self.h3.view(), self.es@, id);
+                lemma_batch_skip(self.es@, rk);
+                lemma_batch_release(c1, self.conn.view(), self.es@, id, rk.skip(1));
+            }
+            lemma_pend_release(c1, self.conn.view(), self.h3.view(), self.es@, self.pend.view(), id);
+            if id % 4 == 0 {
+                lemma_release_frees(c1, self.conn.view(), self.es@, id);
+            }
+        }
+        self.es = Ghost(h3s_es_next(c1, self.conn.view(), self.es@));
     }
 }
 
