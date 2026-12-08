@@ -153,8 +153,9 @@ pub open spec fn aown(m: MirCrate, tp: TPol, b: Body, t: Seq<Seq<bool>>, kt: KTa
 // ------------------------------------------------------------------ the rules
 
 /// A write of bit `v` into place `p` of fn `i`: into the place local when the place has no `Deref`.
-pub open spec fn a_write(t: Seq<Seq<bool>>, kt: KTabs, at: Seq<Seq<bool>>, i: nat, p: Place, v: bool) -> bool {
-    nd(p.projection@) == 0 && (v || kld(t, kt, i, p)) ==> km(t, at, i, p.local as nat)
+/// `kv` is the write's kind bits: a pun (`wpun`) writes bool bytes from any of them.
+pub open spec fn a_write(m: MirCrate, b: Body, t: Seq<Seq<bool>>, kt: KTabs, at: Seq<Seq<bool>>, i: nat, p: Place, v: bool, kv: KV) -> bool {
+    nd(p.projection@) == 0 && (v || (wpun(m, b, p) && kany(kv)) || kld(t, kt, i, p)) ==> km(t, at, i, p.local as nat)
 }
 
 /// A borrow, into not-free local `z`, of a place in its local's own storage: what is written through `z` lands there.
@@ -169,8 +170,9 @@ pub open spec fn a_ob(m: MirCrate, b: Body, t: Seq<Seq<bool>>, at: Seq<Seq<bool>
 
 pub open spec fn a_stmt(m: MirCrate, tp: TPol, t: Seq<Seq<bool>>, kt: KTabs, at: Seq<Seq<bool>>, i: nat, b: Body, s: Statement) -> bool {
     match s.kind {
-        StatementKind::Assign(p, rv) => a_write(t, kt, at, i, p, arv(m, tp, b, t, kt, at, i, rv, p)) && a_ob(m, b, t, at, i, p.local as nat, rv),
-        StatementKind::SetDiscriminant { place, variant_index: _ } => a_write(t, kt, at, i, place, false),
+        StatementKind::Assign(p, rv) => a_write(m, b, t, kt, at, i, p, arv(m, tp, b, t, kt, at, i, rv, p), krv(m, tp, b, t, kt, i, rv, p))
+            && a_ob(m, b, t, at, i, p.local as nat, rv),
+        StatementKind::SetDiscriminant { place, variant_index: _ } => a_write(m, b, t, kt, at, i, place, false, (false, false, false)),
         _ => true,
     }
 }
@@ -189,7 +191,7 @@ pub open spec fn aret(m: MirCrate, pol: Policy, tp: TPol, t: Seq<Seq<bool>>, o: 
 pub open spec fn a_call(m: MirCrate, pol: Policy, tp: TPol, t: Seq<Seq<bool>>, o: Seq<bool>, kt: KTabs, at: Seq<Seq<bool>>, i: nat, b: Body,
     func: Operand, args: Seq<Operand>, dest: Place) -> bool
 {
-    &&& a_write(t, kt, at, i, dest, aret(m, pol, tp, t, o, at, i, func, args))
+    &&& a_write(m, b, t, kt, at, i, dest, aret(m, pol, tp, t, o, at, i, func, args), kret(m, pol, tp, t, o, kt, i, b, func, args))
     &&& match call_target(m, func, args.len()) {
         Some(j) => inst_body(m, j) is Some ==> forall|k: int| 0 <= k < args.len() && #[trigger] kop_a(m, b, t, kt, at, i, args[k])
             ==> km(t, at, j, (k + 1) as nat),

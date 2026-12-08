@@ -288,8 +288,45 @@ pub open spec fn krv(m: MirCrate, tp: TPol, b: Body, t: Seq<Seq<bool>>, kt: KTab
 
 // ------------------------------------------------------------------ the rules
 
-/// A write of bits `v` into place `p` of fn `i`.
-pub open spec fn kwrite(t: Seq<Seq<bool>>, kt: KTabs, i: nat, p: Place, v: KV) -> bool {
+/// A type whose bytes other types may view: an ADT that is no struct or enum (a union), or one the mirror does not know.
+pub open spec fn pun_ty(m: MirCrate, u: Ty) -> bool {
+    match rigid(m, u) {
+        Some(RigidTy::Adt(_, _)) => !(adt_row(m, u) matches Some(a) && (a.kind is Struct || a.kind is Enum)),
+        Some(_) => false,
+        None => true,
+    }
+}
+
+/// Among the first `n` steps of `ps` from type `t`, one is a `Downcast` or starts from a `pun_ty` or from no type.
+pub open spec fn wpun_along(m: MirCrate, t: Ty, ps: Seq<ProjectionElem>, n: nat) -> bool
+    decreases n,
+{
+    if n == 0 { false } else {
+        wpun_along(m, t, ps, (n - 1) as nat) || ps[n - 1] is Downcast
+            || match ttys_along(m, t, ps, (n - 1) as nat) { Some(u) => pun_ty(m, u), None => true }
+    }
+}
+
+/// **A write into place `p` is a pun**: the place lies inside a union (or a value of a type not known), or under a
+/// `Downcast` (the model keeps the fields of whichever variant is stored, `ctcore::sem`'s `PE::Variant`, so a field
+/// written under one variant may be read under another's field type); the bytes it writes may be read back under any
+/// other type.
+pub open spec fn wpun(m: MirCrate, b: Body, p: Place) -> bool {
+    if p.local < b.locals@.len() { wpun_along(m, b.locals@[p.local as int].ty, p.projection@, p.projection@.len()) } else { true }
+}
+
+/// Some bit of `v`.
+pub open spec fn kany(v: KV) -> bool { v.0 || v.1 || v.2 }
+
+/// The bits a write of `v` into `p` leaves: all of them, when any is set and the write is a pun.
+pub open spec fn wv(m: MirCrate, b: Body, p: Place, v: KV) -> KV {
+    if wpun(m, b, p) { (kany(v), kany(v), kany(v)) } else { v }
+}
+
+/// A write of bits `v0` into place `p` of fn `i` (body `b`): every write goes through here, so a pun is never typed by
+/// its value alone (`lemma_kwrite_pun`).
+pub open spec fn kwrite(m: MirCrate, b: Body, t: Seq<Seq<bool>>, kt: KTabs, i: nat, p: Place, v0: KV) -> bool {
+    let v = wv(m, b, p, v0);
     let z = p.local as nat;
     let l = kld(t, kt, i, p);
     let o0 = nd(p.projection@) == 0;
@@ -333,11 +370,11 @@ pub open spec fn k_cno(m: MirCrate, b: Body, t: Seq<Seq<bool>>, kt: KTabs, i: na
 pub open spec fn k_stmt(m: MirCrate, tp: TPol, t: Seq<Seq<bool>>, kt: KTabs, i: nat, b: Body, s: Statement) -> bool {
     match s.kind {
         StatementKind::Assign(p, rv) => {
-            &&& kwrite(t, kt, i, p, krv(m, tp, b, t, kt, i, rv, p))
+            &&& kwrite(m, b, t, kt, i, p, krv(m, tp, b, t, kt, i, rv, p))
             &&& kback(m, b, t, kt, i, p.local as nat, rv, p)
             &&& kown_back(m, b, t, kt, i, p.local as nat, rv)
         },
-        StatementKind::SetDiscriminant { place, variant_index: _ } => kwrite(t, kt, i, place, (false, false, false)),
+        StatementKind::SetDiscriminant { place, variant_index: _ } => kwrite(m, b, t, kt, i, place, (false, false, false)),
         StatementKind::Intrinsic(NonDivergingIntrinsic::CopyNonOverlapping(c)) => k_cno(m, b, t, kt, i, c),
         _ => true,
     }
@@ -385,7 +422,7 @@ pub open spec fn kback_in(m: MirCrate, pol: Policy, tp: TPol, t: Seq<Seq<bool>>,
 pub open spec fn k_call(m: MirCrate, pol: Policy, tp: TPol, t: Seq<Seq<bool>>, o: Seq<bool>, kt: KTabs, i: nat, b: Body,
     func: Operand, args: Seq<Operand>, dest: Place) -> bool
 {
-    &&& kwrite(t, kt, i, dest, kret(m, pol, tp, t, o, kt, i, b, func, args))
+    &&& kwrite(m, b, t, kt, i, dest, kret(m, pol, tp, t, o, kt, i, b, func, args))
     &&& match call_target(m, func, args.len()) {
         Some(j) => inst_body(m, j) is Some ==> forall|k: int| 0 <= k < args.len() ==> {
             let x = #[trigger] kop(m, tp, b, t, kt, i, args[k]);

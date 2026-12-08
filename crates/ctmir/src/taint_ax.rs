@@ -230,14 +230,14 @@ pub open spec fn am_post(a: Seq<bool>, c: Seq<bool>, ch0: bool, ch1: bool) -> bo
     &&& !ch1 ==> c == a
 }
 
-/// `a_write` of `v` (over-approximating `sv`) into place `p` of fn `i`.
-fn x_awrite(t: &Vec<bool>, kx: &KX, ax: &mut Vec<bool>, off: &Vec<usize>, i: usize, p: &Place, Ghost(sv): Ghost<bool>, v: bool, ch: &mut bool)
-    -> (r: Result<(), ()>)
-    requires apre(t@, off@, *kx, old(ax)@, i), sv ==> v,
+/// `a_write` of `v` and kind bits `w` (over-approximating `sv` and `sw`) into place `p` of fn `i`.
+fn x_awrite(m: &MirCrate, b: &Body, t: &Vec<bool>, kx: &KX, ax: &mut Vec<bool>, off: &Vec<usize>, i: usize, p: &Place,
+    Ghost(sv): Ghost<bool>, v: bool, Ghost(sw): Ghost<KV>, w: (bool, bool, bool), ch: &mut bool) -> (r: Result<(), ()>)
+    requires apre(t@, off@, *kx, old(ax)@, i), sv ==> v, kv_le(sw, w),
     ensures am_post(old(ax)@, final(ax)@, *old(ch), *final(ch)),
-        r is Ok && !*final(ch) ==> a_write(tview(t@, off@), kview(*kx, off@), tview(final(ax)@, off@), i as nat, *p, sv),
+        r is Ok && !*final(ch) ==> a_write(*m, *b, tview(t@, off@), kview(*kx, off@), tview(final(ax)@, off@), i as nat, *p, sv, sw),
 {
-    if x_nd(&p.projection) == 0 && (v || x_kld(t, kx, off, i, p)) { mk(t, ax, off, i, p.local, ch)?; }
+    if x_nd(&p.projection) == 0 && (v || ((w.0 || w.1 || w.2) && x_wpun(m, b, p)) || x_kld(t, kx, off, i, p)) { mk(t, ax, off, i, p.local, ch)?; }
     Ok(())
 }
 
@@ -270,13 +270,16 @@ fn a_stmt_pass(m: &MirCrate, tp: &TPol, b: &Body, fr: &Vec<bool>, t: &Vec<bool>,
         StatementKind::Assign(p, rv) => {
             let ghost a0 = ax@;
             let ghost sv = arv(*m, *tp, *b, tview(t@, off@), kview(*kx, off@), tview(ax@, off@), i as nat, *rv, *p);
+            let ghost sw = krv(*m, *tp, *b, tview(t@, off@), kview(*kx, off@), i as nat, *rv, *p);
             let v = x_arv(m, tp, b, t, kx, ax, off, i, rv, p, tm, bm);
-            x_awrite(t, kx, ax, off, i, p, Ghost(sv), v, ch)?;
+            let w = x_krv(m, tp, b, t, kx, off, i, rv, p, tm);
+            x_awrite(m, b, t, kx, ax, off, i, p, Ghost(sv), v, Ghost(sw), w, ch)?;
             x_aob(Ghost(*m), Ghost(*b), fr, t, kx, ax, off, i, rv, p.local, ch)?;
             proof { if !*ch { assert(ax@ == a0); } }
             Ok(())
         },
-        StatementKind::SetDiscriminant { place, variant_index: _ } => x_awrite(t, kx, ax, off, i, place, Ghost(false), false, ch),
+        StatementKind::SetDiscriminant { place, variant_index: _ } =>
+            x_awrite(m, b, t, kx, ax, off, i, place, Ghost(false), false, Ghost((false, false, false)), (false, false, false), ch),
         _ => Ok(()),
     }
 }
@@ -304,7 +307,8 @@ fn a_call_pass(m: &MirCrate, Ghost(pol): Ghost<Policy>, tp: &TPol, tabs: &Vec<Fn
         None => rc,
     };
     let ghost sv = aret(*m, pol, *tp, tv, o@, av, i as nat, *func, args@);
-    x_awrite(t, kx, ax, off, i, dest, Ghost(sv), v, ch)?;
+    let ghost sw = kret(*m, pol, *tp, tv, o@, kv, i as nat, *b, *func, args@);
+    x_awrite(m, b, t, kx, ax, off, i, dest, Ghost(sv), v, Ghost(sw), (rc, rc, rc), ch)?;
     proof { if !*ch { assert(ax@ == a0); } }
     if let Some(j) = tgt {
         proof { assert(tab_ok(*m, pol, *tp, j as nat, tabs@[j as int])); }
@@ -313,7 +317,7 @@ fn a_call_pass(m: &MirCrate, Ghost(pol): Ghost<Policy>, tp: &TPol, tabs: &Vec<Fn
             while k < args.len()
                 invariant k <= args@.len(), apre(t@, off@, *kx, ax@, i), j + 1 < off@.len(), bm_ok(*m, bm@), tv == tview(t@, off@),
                     kv == kview(*kx, off@), ax@.len() == a0.len(), *old(ch) ==> *ch, !*ch ==> ax@ == a0, av == tview(a0, off@),
-                    a0 == old(ax)@, !*ch ==> a_write(tv, kv, av, i as nat, *dest, sv),
+                    a0 == old(ax)@, !*ch ==> a_write(*m, *b, tv, kv, av, i as nat, *dest, sv, sw),
                     !*ch ==> forall|q: int| 0 <= q < k && #[trigger] kop_a(*m, *b, tv, kv, av, i as nat, args@[q])
                         ==> km(tv, tview(ax@, off@), j as nat, (q + 1) as nat),
                 decreases args.len() - k,
@@ -447,6 +451,12 @@ pub fn acc_reach(m: &MirCrate, Ghost(pol): Ghost<Policy>, tp: &TPol, tabs: &Vec<
     }
     let mut tm = tym_new(m);
     let mut bm: Vec<u8> = Vec::new();
+    while bm.len() < m.tys.len()
+        invariant forall|u: int| 0 <= u < bm@.len() ==> bm@[u] == 0u8,
+        decreases m.tys.len() - bm.len(),
+    {
+        bm.push(0);
+    }
     let ghost (tv, kv) = (tview(t@, off@), kview(*kx, off@));
     // every changing round sets a bit
     let limit = if tl < usize::MAX - 2 { tl + 2 } else { usize::MAX };
