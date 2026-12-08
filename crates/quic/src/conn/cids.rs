@@ -901,6 +901,7 @@ impl Connection {
                 self.wf_rest(),
                 self.dcids_weak(),
                 self.frames_kept(*old(self)),
+                Connection::streams_cut(*old(self), *self),
                 a == self.paths.active_spec(),
                 self.not_stale(a),
                 forall|k: int| 0 <= k < i ==> self.not_stale(#[trigger] ids[k]),

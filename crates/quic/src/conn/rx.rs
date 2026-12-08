@@ -1838,7 +1838,7 @@ impl Connection {
             lemma_frame_unit(f@);
             self.lemma_n_live();
         }
-        match f {
+        let r = match f {
             Frame::Padding | Frame::Ping => Ok(()),
             // `frames_received` excludes it.
             Frame::HandshakeDone => {
@@ -1880,7 +1880,14 @@ impl Connection {
             },
             Frame::NewConnectionId { .. } | Frame::RetireConnectionId(_) => self.on_cid_frame(dcid, f, rand),
             Frame::PathChallenge(_) | Frame::PathResponse(_) => self.on_path_frame(path, f, now, rand),
+        };
+        proof {
+            // Only ACK and the stream-layer frames touch the streams or the events; every other arm cuts at most.
+            if !(f@ is Ack) && !is_stream_layer_frame(f@) {
+                Connection::lemma_rx_cut(*old(self), *self);
+            }
         }
+        r
     }
 }
 

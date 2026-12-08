@@ -60,6 +60,7 @@ impl Connection {
             PacketKind::OneRtt => self.sent_1.on_ack(a, &mut acked),
         };
         if r.is_err() {
+            proof { Connection::lemma_rx_cut(*old(self), *self); }
             return (r, Ghost(work));
         }
         // D10 (b): the acknowledged records' pieces join `pend`, to leave it frame by frame below.
@@ -74,6 +75,7 @@ impl Connection {
         self.recovery.on_ack_received(k, acked.len(), a.delay, now);
         let mut i: usize = 0;
         proof {
+            Connection::lemma_rx_cut(*old(self), *self);
             assert(acked@.subrange(0, acked@.len() as int) =~= acked@);
         }
         while i < acked.len()
@@ -95,12 +97,14 @@ impl Connection {
                 lemma_pend_rec_step(acked@, i as int, base);
             }
             let ghost n0 = self.n_live();
+            let ghost q0 = *self;
             let Ghost(c) = self.on_acked_record(
                 k,
                 acked[i].frames.as_slice(),
                 Ghost(msum(base, rec_pieces(acked@.subrange(i as int + 1, acked@.len() as int)))),
             );
             proof {
+                Connection::lemma_rx_trans(*old(self), q0, *self);
                 lemma_tele(work, c, old(self).n_live() as int, n0 as int, self.n_live() as int);
                 work = work + c;
             }
@@ -135,6 +139,7 @@ impl Connection {
         let ghost mut work: nat = 0;
         let mut j: usize = 0;
         proof {
+            Connection::lemma_rx_cut(*old(self), *self);
             assert(fv.subrange(0, fv.len() as int) =~= fv);
         }
         // D10 (b): `pend` is the pieces of the frames not yet reported, then `rest`.
@@ -158,8 +163,11 @@ impl Connection {
                 assert(fv[j as int] == frames@[j as int]@);
             }
             let ghost n0 = self.n_live();
+            let ghost q0 = *self;
             let Ghost(c) = self.on_acked_frame(k, &frames[j]);
             proof {
+                Connection::lemma_rx_quiet(q0, *self);
+                Connection::lemma_rx_trans(*old(self), q0, *self);
                 lemma_tele(work, c, old(self).n_live() as int, n0 as int, self.n_live() as int);
                 work = work + c;
             }
