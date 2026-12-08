@@ -12,9 +12,11 @@ use crate::api_spec::conn_view::SpecConn;
 use crate::streams::Streams;
 use crate::recv_stream::SpecStreamEvent;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::conn::{conn_peer_inv, conn_peer_step, conn_release_step, lemma_v_peer_open_le_limit, v_peer_room};
+use crate::conn::{conn_no_revival, conn_peer_inv, conn_peer_step, conn_peer_step_by, streams_fresh};
 #[cfg(verus_keep_ghost)]
-use crate::streams::{ev_appended, ev_pushed, peer_step, release_step, rx_event_id, rx_of, push_ok};
+use crate::api_spec::conn_ended::{conn_ended, lemma_ended_by_close, lemma_ended_no_revival};
+#[cfg(verus_keep_ghost)]
+use crate::streams::{ev_appended, ev_pushed, peer_limits_kept, peer_rx, peer_step, peer_step_by, rx_event_id, rx_of, push_ok};
 #[cfg(verus_keep_ghost)]
 use crate::recv_stream::{event_views, recv_events_ok, ends_stream};
 #[cfg(verus_keep_ghost)]
@@ -25,29 +27,30 @@ use h3::limits::H3_MAX_PEER_STREAMS;
 
 verus! {
 
-/// h3's table lies in the transport's room: every request stream h3 tracks is a peer bidirectional stream the
-/// transport still holds, and every peer uni stream h3 tracks a peer uni stream it still holds. Kept by the connection
-/// calls because the room only loses a stream by removal, and removal needs the glue's release (H34-R1).
-pub open spec fn h3s_in_room(c: SpecConn, h: SpecH3) -> bool {
-    &&& forall|x: u64| #[trigger] h.v_req_known(x) ==> v_peer_room(c, true).contains(x)
-    &&& forall|x: u64| #[trigger] h.v_uni_known(x) ==> v_peer_room(c, false).contains(x)
+/// h3's table lies in the room of the streams `s` (the connection's current streams, or the last state they had):
+/// every request stream h3 tracks is a peer bidirectional stream `s` still holds, and every peer uni stream h3 tracks a
+/// peer uni stream it still holds.
+pub open spec fn h3s_in_room(s: Streams, h: SpecH3) -> bool {
+    &&& forall|x: u64| #[trigger] h.v_req_known(x) ==> s.peer_room(true).contains(x)
+    &&& forall|x: u64| #[trigger] h.v_uni_known(x) ==> s.peer_room(false).contains(x)
 }
 
-/// G1, as `H3Api::on_stream_data` states it: a request stream the transport holds that h3 does not track yet fits
-/// under `H3_MAX_PEER_STREAMS` (and a uni stream likewise).
-pub proof fn lemma_g1_pigeonhole(c: SpecConn, h: SpecH3, x: u64)
+/// G1, as `H3Api::on_stream_data` states it: a request stream the streams hold that h3 does not track yet fits under
+/// `H3_MAX_PEER_STREAMS` (and a uni stream likewise).
+pub proof fn lemma_g1_pigeonhole(s: Streams, h: SpecH3, x: u64)
     requires
-        conn_peer_inv(c),
-        h3s_in_room(c, h),
-        x % 4 == 0 ==> v_peer_room(c, true).contains(x),
-        x % 4 == 2 ==> v_peer_room(c, false).contains(x),
+        s.wf(),
+        h3s_in_room(s, h),
+        x % 4 == 0 ==> s.peer_room(true).contains(x),
+        x % 4 == 2 ==> s.peer_room(false).contains(x),
     ensures
         x % 4 == 0 && !h.v_req_known(x) ==> h.v_req_count() < H3_MAX_PEER_STREAMS,
         x % 4 == 2 && !h.v_uni_known(x) ==> h.v_uni_count() < H3_MAX_PEER_STREAMS,
 {
-    lemma_v_peer_open_le_limit(c);
+    s.lemma_peer_room();
+    crate::h3_server_compose::lemma_h3_peer_streams();
     if x % 4 == 0 && !h.v_req_known(x) {
-        let room = v_peer_room(c, true);
+        let room = s.peer_room(true);
         assert(h.rstate.dom().subset_of(room.remove(x))) by {
             assert forall|y: u64| #[trigger] h.rstate.dom().contains(y) implies room.remove(x).contains(y) by {
                 assert(h.v_req_known(y));
@@ -58,7 +61,7 @@ pub proof fn lemma_g1_pigeonhole(c: SpecConn, h: SpecH3, x: u64)
         assert(room.remove(x).len() == room.len() - 1);
     }
     if x % 4 == 2 && !h.v_uni_known(x) {
-        let room = v_peer_room(c, false);
+        let room = s.peer_room(false);
         assert(h.uset.subset_of(room.remove(x))) by {
             assert forall|y: u64| #[trigger] h.uset.contains(y) implies room.remove(x).contains(y) by {
                 assert(h.v_uni_known(y));
@@ -80,125 +83,89 @@ pub open spec fn h3s_tracks_none(h: SpecH3) -> bool {
     forall|x: u64| !#[trigger] h3s_tracks(h, x)
 }
 
-/// The glue's G1 invariant (ruling H34-R1 and H34F-R1): the connection is closed (the glue's ghost flag: it feeds h3
-/// nothing more, RFC 9000 §10.2.1), or every stream h3 tracks is unreleased and under the peer limit, or (before the
-/// streams exist) h3 tracks nothing. Unreleased means the transport still holds the stream (`conn_peer_inv`).
-pub open spec fn h3s_g1(c: SpecConn, h: SpecH3, closed: bool) -> bool {
-    ||| closed
-    ||| match c.streams.streams {
-        Some(s) => forall|x: u64| #[trigger] h3s_tracks(h, x) ==> !s.is_released(x) && x / 4 < s.peer_limit(x % 4 == 0),
+/// The glue's G1 invariant (rulings H34-R1, H34F-R5): every stream h3 tracks is unreleased and under the peer limit of
+/// `es`, the streams' last state (`None`: the connection never had streams, so h3 tracks nothing). Unreleased means the
+/// transport still holds the stream (`conn_peer_inv`).
+pub open spec fn h3s_g1(h: SpecH3, es: Option<Streams>) -> bool {
+    match es {
+        Some(s) => forall|x: u64|
+            #[trigger] h3s_tracks(h, x) ==> !s.is_released(x) && x / 4 < s.peer_limit(x % 4 == 0),
         None => h3s_tracks_none(h),
     }
 }
 
-/// The flag after an op: set once the streams end (a close moves them to `dead`).
-pub open spec fn h3s_closed_after(old: SpecConn, new: SpecConn, closed: bool) -> bool {
-    closed || (old.streams.streams is Some && new.streams.streams is None)
-}
-
-/// A connection op that is a `conn_peer_step` (every op but `stream_release` and `poll_stream_events`) keeps the
-/// invariant: the released set and the limits only keep or rise.
-pub proof fn lemma_g1_step(old: SpecConn, new: SpecConn, h: SpecH3, closed: bool)
+/// The invariant gives `h3s_in_room` (an unreleased stream is not removed, and h3's keys have the right residues).
+pub proof fn lemma_g1_room(s: Streams, h: SpecH3)
     requires
-        h3s_g1(old, h, closed),
-        conn_peer_step(old, new),
-    ensures
-        h3s_g1(new, h, h3s_closed_after(old, new, closed)),
-{
-    if !closed {
-        match (old.streams.streams, new.streams.streams) {
-            (Some(s0), Some(s1)) => {
-                reveal(peer_step);
-                assert forall|x: u64| #[trigger] h3s_tracks(h, x) implies !s1.is_released(x) && x / 4 < s1.peer_limit(
-                    x % 4 == 0,
-                ) by {
-                    assert(h3s_tracks(h, x));
-                    assert(s1.peer_limit(x % 4 == 0) >= s0.peer_limit(x % 4 == 0));
-                }
-            },
-            _ => {},
-        }
-    }
-}
-
-/// `stream_release(id)` keeps the invariant when h3 no longer tracks `id` (the glue's own condition for releasing).
-pub proof fn lemma_g1_release(old: SpecConn, new: SpecConn, h: SpecH3, closed: bool, id: u64)
-    requires
-        h3s_g1(old, h, closed),
-        conn_release_step(old, new, id),
-        !h3s_tracks(h, id),
-    ensures
-        h3s_g1(new, h, closed),
-{
-    if !closed {
-        if let (Some(s0), Some(s1)) = (old.streams.streams, new.streams.streams) {
-            assert forall|x: u64| #[trigger] h3s_tracks(h, x) implies !s1.is_released(x) && x / 4 < s1.peer_limit(
-                x % 4 == 0,
-            ) by {
-                assert(x != id);
-            }
-        }
-    }
-}
-
-/// The invariant gives `h3s_in_room`, when the connection is not closed: an unreleased stream is not removed
-/// (`conn_peer_inv`), and h3's keys have the right residues (`h3_inv`).
-pub proof fn lemma_g1_room(c: SpecConn, h: SpecH3, closed: bool)
-    requires
-        h3s_g1(c, h, closed),
-        !closed,
-        conn_peer_inv(c),
+        h3s_g1(h, Some(s)),
+        s.wf(),
         h3_inv(h),
-        c.streams.streams is Some,
     ensures
-        h3s_in_room(c, h),
+        h3s_in_room(s, h),
 {
-    let s = c.streams.streams->0;
     s.lemma_peer_room();
-    assert forall|x: u64| #[trigger] h.v_req_known(x) implies v_peer_room(c, true).contains(x) by {
+    s.lemma_removed_released();
+    assert forall|x: u64| #[trigger] h.v_req_known(x) implies s.peer_room(true).contains(x) by {
         assert(h3s_tracks(h, x));
         assert(x % 4 == 0);
-        assert(!s.is_removed(x));
     }
-    assert forall|x: u64| #[trigger] h.v_uni_known(x) implies v_peer_room(c, false).contains(x) by {
+    assert forall|x: u64| #[trigger] h.v_uni_known(x) implies s.peer_room(false).contains(x) by {
         assert(h3s_tracks(h, x));
         assert(x % 4 == 2);
-        assert(!s.is_removed(x));
     }
 }
 
-/// An op that leaves the streams alone (`new.streams == old.streams`: `crypto_read`, `crypto_write`, `poll_cid_updates`,
-/// `discard_closed`, `crypto_drop`) keeps the invariant, with the flag as it was.
-pub proof fn lemma_g1_same(old: SpecConn, new: SpecConn, h: SpecH3, closed: bool)
-    requires
-        h3s_g1(old, h, closed),
-        new.streams == old.streams,
-    ensures
-        h3s_g1(new, h, closed),
-        h3s_closed_after(old, new, closed) == closed,
-{
+/// A released stream's receiving part is terminal: the glue releases a stream only after its terminal event.
+pub open spec fn h3s_rel(s: Streams) -> bool {
+    forall|x: u64| #[trigger] s.is_released(x) ==> s.rx_ended(x)
 }
 
-/// A released stream's receiving part is terminal: the glue releases a stream only after its terminal event (so
-/// `Streams::release`'s `rx_live` stream is one with nothing more to come).
-pub open spec fn h3s_rel_ok(c: SpecConn) -> bool {
-    match c.streams.streams {
-        Some(s) => forall|x: u64| #[trigger] s.is_released(x) ==> s.rx_ended(x),
+/// One event the transport holds for h3 names an unreleased stream under the peer limit.
+pub open spec fn h3s_held_one(s: Streams, e: SpecStreamEvent) -> bool {
+    match rx_event_id(e) {
+        Some(x) => !s.is_released(x) && x / 4 < s.peer_limit(x % 4 == 0) && (x % 4 == 0 || x % 4 == 2),
         None => true,
     }
 }
 
-/// The events the transport holds for h3 name unreleased streams under the peer limit: the glue feeds them, and the
-/// stream is in the room then (so the pigeonhole applies).
-pub open spec fn h3s_held_ok(c: SpecConn) -> bool {
-    match c.streams.streams {
-        Some(s) => forall|k: int|
-            0 <= k < c.streams.events.len() ==> match rx_event_id(#[trigger] event_views(c.streams.events)[k]) {
-                Some(x) => !s.is_released(x) && x / 4 < s.peer_limit(x % 4 == 0) && (x % 4 == 0 || x % 4 == 2),
-                None => true,
-            },
+/// The events held (in `v`) name unreleased streams under the peer limit: the glue feeds them, and the stream is in
+/// the room then (so the pigeonhole applies).
+pub open spec fn h3s_held(s: Streams, v: Seq<SpecStreamEvent>) -> bool {
+    forall|k: int| 0 <= k < v.len() ==> #[trigger] h3s_held_one(s, v[k])
+}
+
+/// Stream `x`'s held events are a suffix of its receive history.
+pub open spec fn h3s_suf_one(s: Streams, v: Seq<SpecStreamEvent>, x: u64) -> bool {
+    let r = rx_of(v, x);
+    let h = s.rx_spec(x).events;
+    r.len() <= h.len() && h.subrange(h.len() - r.len(), h.len() as int) == r
+}
+
+pub open spec fn h3s_suf(s: Streams, v: Seq<SpecStreamEvent>) -> bool {
+    forall|x: u64| #[trigger] h3s_suf_one(s, v, x)
+}
+
+/// The glue's ghost streams `es` and how it ties to the connection: the current streams when there are some, else the
+/// state they ended in (`conn_ended`), else (never any) nothing and no held event.
+pub open spec fn h3s_link(c: SpecConn, es: Option<Streams>) -> bool {
+    &&& c.streams.streams is Some ==> es == c.streams.streams
+    &&& es is None ==> c.streams.streams is None && c.streams.events.len() == 0
+    &&& es is Some && c.streams.streams is None ==> conn_ended(c)
+    &&& es matches Some(s) ==> s.wf()
+}
+
+pub open spec fn h3s_held_ok(c: SpecConn, es: Option<Streams>) -> bool {
+    match es {
+        Some(s) => h3s_held(s, event_views(c.streams.events)),
         None => true,
     }
+}
+
+pub open spec fn h3s_es_inv(c: SpecConn, h: SpecH3, es: Option<Streams>) -> bool {
+    &&& h3s_link(c, es)
+    &&& h3s_g1(h, es)
+    &&& es matches Some(s) ==> h3s_rel(s) && h3s_suf(s, event_views(c.streams.events))
+    &&& h3s_held_ok(c, es)
 }
 
 /// An event for `x` in `n` makes `x`'s events in `n` non-empty.
@@ -212,6 +179,30 @@ proof fn lemma_rx_of_nonempty(n: Seq<SpecStreamEvent>, k: int, x: u64)
 {
     if k < n.len() - 1 {
         lemma_rx_of_nonempty(n.drop_last(), k, x);
+    }
+}
+
+proof fn lemma_rx_of_add(a: Seq<SpecStreamEvent>, b: Seq<SpecStreamEvent>, x: u64)
+    ensures
+        rx_of(a + b, x) == rx_of(a, x) + rx_of(b, x),
+    decreases b.len(),
+{
+    if b.len() == 0 {
+        assert(a + b =~= a);
+        assert(rx_of(b, x) =~= Seq::<SpecStreamEvent>::empty());
+        assert(rx_of(a, x) + rx_of(b, x) =~= rx_of(a, x));
+    } else {
+        lemma_rx_of_add(a, b.drop_last(), x);
+        assert((a + b).drop_last() =~= a + b.drop_last());
+        assert((a + b).last() == b.last());
+        let t = if rx_event_id(b.last()) == Some(x) {
+            seq![b.last()]
+        } else {
+            Seq::<SpecStreamEvent>::empty()
+        };
+        assert(rx_of(a + b, x) == rx_of(a + b.drop_last(), x) + t);
+        assert(rx_of(b, x) == rx_of(b.drop_last(), x) + t);
+        assert(rx_of(a, x) + (rx_of(b.drop_last(), x) + t) =~= (rx_of(a, x) + rx_of(b.drop_last(), x)) + t);
     }
 }
 
@@ -241,50 +232,40 @@ proof fn lemma_terminal_final(s0: Streams, s1: Streams, n: Seq<SpecStreamEvent>,
     }
 }
 
-/// A `conn_peer_step` between connections with streams keeps `h3s_rel_ok` and `h3s_held_ok`: the released set is
-/// kept, a terminal history takes no more events, and so no new event names a released stream.
-pub proof fn lemma_held_step(old: SpecConn, new: SpecConn)
+/// One `peer_rx` step of streams that appended `n` to the held events `v0` keeps `h3s_rel`, `h3s_held` and `h3s_suf`:
+/// the released set is kept, a terminal history takes no more events, and so no new event names a released stream.
+proof fn lemma_held_core(s0: Streams, s1: Streams, n: Seq<SpecStreamEvent>, v0: Seq<SpecStreamEvent>, v1: Seq<SpecStreamEvent>)
     requires
-        conn_peer_inv(old),
-        conn_peer_inv(new),
-        old.streams.streams is Some,
-        new.streams.streams is Some,
-        conn_peer_step(old, new),
-        h3s_rel_ok(old),
-        h3s_held_ok(old),
+        s0.wf(),
+        s1.wf(),
+        peer_rx(s0, s1, n),
+        v1 == v0 + n,
+        h3s_rel(s0),
+        h3s_held(s0, v0),
+        h3s_suf(s0, v0),
     ensures
-        h3s_rel_ok(new),
-        h3s_held_ok(new),
+        h3s_rel(s1),
+        h3s_held(s1, v1),
+        h3s_suf(s1, v1),
 {
-    let s0 = old.streams.streams->0;
-    let s1 = new.streams.streams->0;
-    reveal(peer_step);
-    let n = ev_pushed(old.streams.events, new.streams.events);
-    let ev0 = event_views(old.streams.events);
-    let ev1 = event_views(new.streams.events);
-    assert(ev1 == ev0 + n);
+    s0.lemma_rx_history();
+    s1.lemma_rx_history();
     assert forall|x: u64| #[trigger] s1.is_released(x) implies s1.rx_ended(x) by {
         assert(s0.is_released(x));
         assert(s0.rx_ended(x));
         lemma_terminal_final(s0, s1, n, x);
         assert(s1.rx_spec(x).events == s0.rx_spec(x).events);
-        s0.lemma_rx_history();
-        s1.lemma_rx_history();
         assert(recv_events_ok(s0.rx_spec(x).events, x) && recv_events_ok(s1.rx_spec(x).events, x));
     }
-    assert forall|k: int| 0 <= k < new.streams.events.len() implies match rx_event_id(
-        #[trigger] event_views(new.streams.events)[k],
-    ) {
-        Some(x) => !s1.is_released(x) && x / 4 < s1.peer_limit(x % 4 == 0) && (x % 4 == 0 || x % 4 == 2),
-        None => true,
-    } by {
-        if let Some(x) = rx_event_id(ev1[k]) {
-            if k < ev0.len() {
-                assert(ev1[k] == ev0[k]);
+    assert forall|k: int| 0 <= k < v1.len() implies #[trigger] h3s_held_one(s1, v1[k]) by {
+        if let Some(x) = rx_event_id(v1[k]) {
+            if k < v0.len() {
+                assert(v1[k] == v0[k]);
+                assert(h3s_held_one(s0, v0[k]));
                 assert(s1.peer_limit(x % 4 == 0) >= s0.peer_limit(x % 4 == 0));
             } else {
-                let j = k - ev0.len();
-                assert(ev1[k] == n[j]);
+                let j = k - v0.len();
+                assert(v1[k] == n[j]);
                 assert(push_ok(s0, n[j]));
                 assert(s1.peer_limit(x % 4 == 0) >= s0.peer_limit(x % 4 == 0));
                 lemma_rx_of_nonempty(n, j, x);
@@ -296,6 +277,174 @@ pub proof fn lemma_held_step(old: SpecConn, new: SpecConn)
             }
         }
     }
+    assert forall|x: u64| #[trigger] h3s_suf_one(s1, v1, x) by {
+        lemma_rx_of_add(v0, n, x);
+        let r0 = rx_of(v0, x);
+        let t = rx_of(n, x);
+        let h0 = s0.rx_spec(x).events;
+        let h1 = h0 + t;
+        assert(s1.rx_spec(x).events == h1);
+        assert(h3s_suf_one(s0, v0, x));
+        let a = h0.len() - r0.len();
+        assert(h1.subrange(h1.len() - (r0 + t).len(), h1.len() as int) =~= r0 + t) by {
+            assert forall|i: int| 0 <= i < (r0 + t).len() implies h1.subrange(h1.len() - (r0 + t).len(), h1.len() as int)[i]
+                == (r0 + t)[i] by {
+                if i < r0.len() {
+                    assert(h0.subrange(a, h0.len() as int)[i] == r0[i]);
+                }
+            }
+        }
+    }
+}
+
+/// What `conn_peer_step` and `conn_peer_step_by` both give (`peer_step` and `peer_step_by` are `peer_rx` and a send
+/// side the glue does not read).
+pub open spec fn h3s_rx_step(c0: SpecConn, c1: SpecConn) -> bool {
+    let n = ev_pushed(c0.streams.events, c1.streams.events);
+    &&& ev_appended(c0.streams.events, c1.streams.events)
+    &&& conn_no_revival(c0, c1)
+    &&& match (c0.streams.streams, c1.streams.streams) {
+        (Some(s0), Some(s1)) => peer_rx(s0, s1, n),
+        (Some(s0), None) => exists|s1: Streams| s1.wf() && #[trigger] peer_rx(s0, s1, n),
+        (None, Some(s1)) => exists|s: Streams| streams_fresh(s) && #[trigger] peer_rx(s, s1, n),
+        (None, None) => n.len() == 0,
+    }
+}
+
+pub proof fn lemma_rx_step_of(c0: SpecConn, c1: SpecConn)
+    requires
+        conn_peer_step(c0, c1),
+    ensures
+        h3s_rx_step(c0, c1),
+{
+    reveal(peer_step);
+    let n = ev_pushed(c0.streams.events, c1.streams.events);
+    match (c0.streams.streams, c1.streams.streams) {
+        (Some(s0), None) => {
+            let s1 = choose|s1: Streams| s1.wf() && #[trigger] peer_step(s0, s1, n);
+            assert(s1.wf() && peer_rx(s0, s1, n));
+        },
+        (None, Some(s1)) => {
+            let s = choose|s: Streams| streams_fresh(s) && peer_limits_kept(s, s1) && #[trigger] peer_step(s, s1, n);
+            assert(streams_fresh(s) && peer_rx(s, s1, n));
+        },
+        _ => {},
+    }
+}
+
+pub proof fn lemma_rx_step_of_by(c0: SpecConn, c1: SpecConn, fin: Option<u64>, rst: Option<u64>)
+    requires
+        conn_peer_step_by(c0, c1, fin, rst),
+    ensures
+        h3s_rx_step(c0, c1),
+{
+    reveal(peer_step_by);
+    let n = ev_pushed(c0.streams.events, c1.streams.events);
+    match (c0.streams.streams, c1.streams.streams) {
+        (Some(s0), None) => {
+            let s1 = choose|s1: Streams| s1.wf() && #[trigger] peer_step_by(s0, s1, n, fin, rst);
+            assert(s1.wf() && peer_rx(s0, s1, n));
+        },
+        (None, Some(s1)) => {
+            let s = choose|s: Streams|
+                streams_fresh(s) && peer_limits_kept(s, s1) && #[trigger] peer_step_by(s, s1, n, fin, rst);
+            assert(streams_fresh(s) && peer_rx(s, s1, n));
+        },
+        _ => {},
+    }
+}
+
+/// The ghost streams after a connection op: the new streams, else (they just ended) the state they ended in, else as
+/// before.
+pub open spec fn h3s_es_next(c0: SpecConn, c1: SpecConn, es: Option<Streams>) -> Option<Streams> {
+    match (c0.streams.streams, c1.streams.streams) {
+        (_, Some(s1)) => Some(s1),
+        (Some(s0), None) => Some(
+            choose|s1: Streams| s1.wf() && peer_rx(s0, s1, ev_pushed(c0.streams.events, c1.streams.events)),
+        ),
+        (None, None) => es,
+    }
+}
+
+/// The combined step: a connection op with `h3s_rx_step` (every op but `stream_release` and `poll_stream_events`) keeps
+/// the glue's invariant, over all four of `Some`/`None` streams before and after.
+pub proof fn lemma_es_step(c0: SpecConn, c1: SpecConn, h: SpecH3, es: Option<Streams>)
+    requires
+        h3s_es_inv(c0, h, es),
+        conn_peer_inv(c1),
+        h3s_rx_step(c0, c1),
+    ensures
+        h3s_es_inv(c1, h, h3s_es_next(c0, c1, es)),
+{
+    let n = ev_pushed(c0.streams.events, c1.streams.events);
+    let v0 = event_views(c0.streams.events);
+    let v1 = event_views(c1.streams.events);
+    assert(v0.len() == c0.streams.events.len());
+    assert(v1.len() == c1.streams.events.len());
+    assert(v1 == v0 + n);
+    match (c0.streams.streams, c1.streams.streams) {
+        (Some(s0), Some(s1)) => {
+            lemma_held_core(s0, s1, n, v0, v1);
+        },
+        (Some(s0), None) => {
+            assert(exists|s1: Streams| s1.wf() && peer_rx(s0, s1, n));
+            let s1 = choose|s1: Streams| s1.wf() && peer_rx(s0, s1, n);
+            lemma_held_core(s0, s1, n, v0, v1);
+            lemma_ended_by_close(c0, c1);
+            assert forall|x: u64| #[trigger] h3s_tracks(h, x) implies !s1.is_released(x) && x / 4 < s1.peer_limit(
+                x % 4 == 0,
+            ) by {
+                assert(s0.peer_limit(x % 4 == 0) <= s1.peer_limit(x % 4 == 0));
+            }
+        },
+        (None, Some(s1)) => {
+            assert(es is None);
+            let s = choose|s: Streams| streams_fresh(s) && peer_rx(s, s1, n);
+            assert(v0 =~= Seq::<SpecStreamEvent>::empty());
+            assert(v1 =~= n);
+            assert(h3s_rel(s));
+            assert(h3s_held(s, v0));
+            assert forall|x: u64| #[trigger] h3s_suf_one(s, v0, x) by {
+                assert(v0.len() == 0);
+                assert(rx_of(v0, x) == Seq::<SpecStreamEvent>::empty());
+                let h = s.rx_spec(x).events;
+                assert(h.len() == 0);
+                assert(h.subrange(0, 0) =~= Seq::<SpecStreamEvent>::empty());
+            }
+            assert(v1 =~= v0 + n);
+            lemma_held_core(s, s1, n, v0, v1);
+        },
+        (None, None) => {
+            assert(n.len() == 0);
+            assert(v1 =~= v0);
+            if es is Some {
+                lemma_ended_no_revival(c0, c1);
+            }
+        },
+    }
+}
+
+/// An op that leaves the streams alone (`crypto_read`, `crypto_write`, `poll_cid_updates`, `discard_closed`,
+/// `crypto_drop`) keeps the invariant, the ended connection staying ended (`conn_ended.rs`).
+pub proof fn lemma_es_same(c0: SpecConn, c1: SpecConn, h: SpecH3, es: Option<Streams>)
+    requires
+        h3s_es_inv(c0, h, es),
+        c1.streams == c0.streams,
+        conn_ended(c0) ==> conn_ended(c1),
+    ensures
+        h3s_es_inv(c1, h, es),
+{
+}
+
+/// The glue's start: a connection with no streams and no event, and h3 tracking nothing.
+pub proof fn lemma_es_init(c: SpecConn, h: SpecH3)
+    requires
+        c.streams.streams is None,
+        c.streams.events.len() == 0,
+        h3s_tracks_none(h),
+    ensures
+        h3s_es_inv(c, h, None),
+{
 }
 
 } // verus!

@@ -1,6 +1,6 @@
 //! `H3ServerG`'s pipeline calls (`receive`, `refeed`) and `transmit`: each is `ConnApi` calls under the datagram's
 //! opening (`pipeline::receive_b`, `refeed_one_rtt_b` over any `ConnApi`), with G1 carried by `lemma_g1_step` and the
-//! ghost closed flag (ruling H34F-R1). The datagram's opening is not charged (Q22-Q25, as `pipeline::receive_b`).
+//! ghost streams `es` (rulings H34F-R5, H34F-R10). The datagram's opening is not charged (Q22-Q25, as `pipeline::receive_b`).
 #![allow(unused_imports)]
 use vstd::prelude::*;
 
@@ -252,15 +252,19 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         self.conn.on_datagram(path, d.len(), packets, error, now, rand, Tracked(b));
         let ghost c1 = self.conn.view();
         proof {
-            lemma_g1_step(c0, c1, self.h3.view(), self.closed@);
+            self.conn.lemma_wf();
+            lemma_rx_step_of(c0, c1);
+            lemma_es_step(c0, c1, self.h3.view(), self.es@);
         }
-        self.closed = Ghost(h3s_closed_after(c0, c1, self.closed@));
+        self.es = Ghost(h3s_es_next(c0, c1, self.es@));
         if let Some(tail) = reset_tail {
             self.conn.on_reset_candidate(&tail, now, Tracked(b));
             proof {
-                lemma_g1_step(c1, self.conn.view(), self.h3.view(), self.closed@);
+                self.conn.lemma_wf();
+            lemma_rx_step_of(c1, self.conn.view());
+            lemma_es_step(c1, self.conn.view(), self.h3.view(), self.es@);
             }
-            self.closed = Ghost(h3s_closed_after(c1, self.conn.view(), self.closed@));
+            self.es = Ghost(h3s_es_next(c1, self.conn.view(), self.es@));
         }
         proof {
             reveal(h3s_step_receive);
@@ -285,10 +289,12 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         let ghost c0 = self.conn.view();
         let r = self.conn.poll_transmit(now, Tracked(b));
         proof {
-            lemma_g1_step(c0, self.conn.view(), self.h3.view(), self.closed@);
+            self.conn.lemma_wf();
+            lemma_rx_step_of(c0, self.conn.view());
+            lemma_es_step(c0, self.conn.view(), self.h3.view(), self.es@);
             reveal(h3s_step_transmit);
         }
-        self.closed = Ghost(h3s_closed_after(c0, self.conn.view(), self.closed@));
+        self.es = Ghost(h3s_es_next(c0, self.conn.view(), self.es@));
         r
     }
 
@@ -355,11 +361,13 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             }
             self.conn.on_datagram(path, 0, packets, error, now, rand, Tracked(b));
             proof {
-                lemma_g1_step(c0, self.conn.view(), self.h3.view(), self.closed@);
+                self.conn.lemma_wf();
+            lemma_rx_step_of(c0, self.conn.view());
+            lemma_es_step(c0, self.conn.view(), self.h3.view(), self.es@);
                 lemma_refeed_run(c0, self.conn.view(), keys.deep_view(), d@, path, now, rand@, h);
                 lemma_h3s_refeed(v0, SpecH3Server { conn: self.conn.view(), ..v0 }, keys.deep_view(), d@, path, now, rand@);
             }
-            self.closed = Ghost(h3s_closed_after(c0, self.conn.view(), self.closed@));
+            self.es = Ghost(h3s_es_next(c0, self.conn.view(), self.es@));
         } else {
             proof {
                 lemma_refeed_skip(v0.conn, keys.deep_view(), d@, path, now, rand@);

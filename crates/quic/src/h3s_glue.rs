@@ -1,7 +1,7 @@
 //! `H3ServerG<C, H>` (fill H3-4, `impl H3ServerApi`): the h3-over-QUIC glue over any `ConnApi` and `H3Api`. The fields
 //! hold the connection, h3, the per-stream pending response queue (ruling H34-R3) and the ghost write history; the
 //! view is `SpecH3Server`. `wf` carries the connection's and h3's, the queue's capacity, and G1's invariant
-//! (`h3s_g1`, h3s_g1.rs, with the glue's ghost `closed` flag: ruling H34F-R1).
+//! (`h3s_es_inv`, h3s_g1.rs, over the glue's ghost `es`: rulings H34F-R5, H34F-R10).
 //!
 //! The methods are inherent while the fill is partial (the trait needs every method at once); each has the trait's
 //! signature and ensures, so the trait impl is these moved.
@@ -35,9 +35,13 @@ use byteq::budget::tick;
 use crate::conn::{B_PUMP, RAND_LEN};
 use crate::h3_server_api::*;
 use crate::h3s_g1::*;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::conn_ended::*;
+use crate::streams::Streams;
 use crate::lifecycle::Phase;
 use crate::payload::PacketKind;
 use crate::tp::TransportParams;
+use crate::api_spec::conn_view::SpecConn;
 use byteq::budget::Budget;
 use byteq::capvec::{CapVec, SlotType};
 use h3::api::H3Api;
@@ -94,8 +98,8 @@ pub struct H3ServerG<C: ConnApi, H: H3Api> {
     pub h3: H,
     pub started: bool,
     pub pend: PendQ,
-    /// The connection's streams ended (G1's flag: after it the glue feeds h3 nothing).
-    pub closed: Ghost<bool>,
+    /// The connection's streams, or the state they ended in (`h3s_es_inv`, h3s_g1.rs; None: never any).
+    pub es: Ghost<Option<Streams>>,
     pub emitted: Ghost<spec_fn(u64) -> Seq<u8>>,
     pub written: Ghost<spec_fn(u64) -> Seq<u8>>,
     pub dropped: Ghost<Set<u64>>,
@@ -119,7 +123,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         &&& self.conn.wf()
         &&& self.h3.wf()
         &&& self.pend.wf()
-        &&& h3s_g1(self.conn.view(), self.h3.view(), self.closed@)
+        &&& h3s_es_inv(self.conn.view(), self.h3.view(), self.es@)
     }
 
     /// The connection's, h3's and the queue's bytes.
@@ -171,7 +175,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         let ghost c0 = self.conn.view();
         self.conn.crypto_write(level, data, Tracked(b));
         proof {
-            lemma_g1_same(c0, self.conn.view(), self.h3.view(), self.closed@);
+            if conn_ended(c0) { lemma_ended_crypto_write(c0, self.conn.view(), level, data@); }
+            lemma_es_same(c0, self.conn.view(), self.h3.view(), self.es@);
         }
     }
 }
@@ -194,9 +199,11 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         let ghost c0 = self.conn.view();
         self.conn.on_peer_params(tp, now, Tracked(b));
         proof {
-            lemma_g1_step(c0, self.conn.view(), self.h3.view(), self.closed@);
+            self.conn.lemma_wf();
+            lemma_rx_step_of(c0, self.conn.view());
+            lemma_es_step(c0, self.conn.view(), self.h3.view(), self.es@);
         }
-        self.closed = Ghost(h3s_closed_after(c0, self.conn.view(), self.closed@));
+        self.es = Ghost(h3s_es_next(c0, self.conn.view(), self.es@));
     }
 
     pub fn on_handshake_complete(
@@ -221,9 +228,11 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         let ghost c0 = self.conn.view();
         self.conn.on_handshake_complete(alpn, now, rand, Tracked(b));
         proof {
-            lemma_g1_step(c0, self.conn.view(), self.h3.view(), self.closed@);
+            self.conn.lemma_wf();
+            lemma_rx_step_of(c0, self.conn.view());
+            lemma_es_step(c0, self.conn.view(), self.h3.view(), self.es@);
         }
-        self.closed = Ghost(h3s_closed_after(c0, self.conn.view(), self.closed@));
+        self.es = Ghost(h3s_es_next(c0, self.conn.view(), self.es@));
     }
 
     pub fn on_tls_alert(&mut self, alert: u8, now: u64, Tracked(b): Tracked<&mut Budget>)
@@ -242,9 +251,11 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         let ghost c0 = self.conn.view();
         self.conn.on_tls_alert(alert, now, Tracked(b));
         proof {
-            lemma_g1_step(c0, self.conn.view(), self.h3.view(), self.closed@);
+            self.conn.lemma_wf();
+            lemma_rx_step_of(c0, self.conn.view());
+            lemma_es_step(c0, self.conn.view(), self.h3.view(), self.es@);
         }
-        self.closed = Ghost(h3s_closed_after(c0, self.conn.view(), self.closed@));
+        self.es = Ghost(h3s_es_next(c0, self.conn.view(), self.es@));
     }
 
     pub fn on_reset_candidate(&mut self, tail: &[u8; 16], now: u64, Tracked(b): Tracked<&mut Budget>)
@@ -263,9 +274,11 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         let ghost c0 = self.conn.view();
         self.conn.on_reset_candidate(tail, now, Tracked(b));
         proof {
-            lemma_g1_step(c0, self.conn.view(), self.h3.view(), self.closed@);
+            self.conn.lemma_wf();
+            lemma_rx_step_of(c0, self.conn.view());
+            lemma_es_step(c0, self.conn.view(), self.h3.view(), self.es@);
         }
-        self.closed = Ghost(h3s_closed_after(c0, self.conn.view(), self.closed@));
+        self.es = Ghost(h3s_es_next(c0, self.conn.view(), self.es@));
     }
 
     pub fn close(&mut self, code: u64, app: bool, reason: &[u8], now: u64, Tracked(b): Tracked<&mut Budget>)
@@ -285,9 +298,11 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         let ghost c0 = self.conn.view();
         self.conn.close(code, app, reason, now, Tracked(b));
         proof {
-            lemma_g1_step(c0, self.conn.view(), self.h3.view(), self.closed@);
+            self.conn.lemma_wf();
+            lemma_rx_step_of(c0, self.conn.view());
+            lemma_es_step(c0, self.conn.view(), self.h3.view(), self.es@);
         }
-        self.closed = Ghost(h3s_closed_after(c0, self.conn.view(), self.closed@));
+        self.es = Ghost(h3s_es_next(c0, self.conn.view(), self.es@));
     }
 
     pub fn backlog_step(&mut self, Tracked(b): Tracked<&mut Budget>)
@@ -306,9 +321,11 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         let ghost c0 = self.conn.view();
         self.conn.backlog_step(Tracked(b));
         proof {
-            lemma_g1_step(c0, self.conn.view(), self.h3.view(), self.closed@);
+            self.conn.lemma_wf();
+            lemma_rx_step_of(c0, self.conn.view());
+            lemma_es_step(c0, self.conn.view(), self.h3.view(), self.es@);
         }
-        self.closed = Ghost(h3s_closed_after(c0, self.conn.view(), self.closed@));
+        self.es = Ghost(h3s_es_next(c0, self.conn.view(), self.es@));
     }
 
     pub fn discard_closed(&mut self, Tracked(b): Tracked<&mut Budget>)
@@ -327,7 +344,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         let ghost c0 = self.conn.view();
         self.conn.retire(Tracked(b));
         proof {
-            lemma_g1_same(c0, self.conn.view(), self.h3.view(), self.closed@);
+            if conn_ended(c0) { lemma_ended_discard_closed(c0, self.conn.view()); }
+            lemma_es_same(c0, self.conn.view(), self.h3.view(), self.es@);
         }
     }
 
@@ -348,7 +366,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         let ghost c0 = self.conn.view();
         self.conn.crypto_drop(Tracked(b));
         proof {
-            lemma_g1_same(c0, self.conn.view(), self.h3.view(), self.closed@);
+            lemma_es_same(c0, self.conn.view(), self.h3.view(), self.es@);
         }
     }
 
@@ -520,7 +538,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         let ghost c0 = self.conn.view();
         let r = self.conn.poll_cid_updates(Tracked(b));
         proof {
-            lemma_g1_same(c0, self.conn.view(), self.h3.view(), self.closed@);
+            if conn_ended(c0) { lemma_ended_poll_cid_updates(c0, self.conn.view(), Seq::empty(), r@); }
+            lemma_es_same(c0, self.conn.view(), self.h3.view(), self.es@);
         }
         r
     }
@@ -556,7 +575,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         let ghost c0 = self.conn.view();
         self.conn.crypto_read(level, max, &mut out, Tracked(b));
         proof {
-            lemma_g1_same(c0, self.conn.view(), self.h3.view(), self.closed@);
+            if conn_ended(c0) { lemma_ended_crypto_read(c0, self.conn.view(), level, max, Seq::empty(), out@); }
+            lemma_es_same(c0, self.conn.view(), self.h3.view(), self.es@);
         }
         out
     }
@@ -626,6 +646,27 @@ pub fn accept_conn<C: ConnApi>(
     Some(conn)
 }
 
+/// The accepted connection of `accept_mid` has no streams and no events (H34F-R8).
+proof fn lemma_accept_mid_fresh(
+    d: Seq<u8>,
+    path: PathId,
+    now: u64,
+    rand: Seq<u8>,
+    tp: TransportParams,
+    keys: Seq<Option<crate::aead::SpecKeyPair>>,
+    c0: SpecConn,
+    c: SpecConn,
+)
+    requires
+        accept_mid(d, path, now, rand, tp, keys, c0, c),
+    ensures
+        c0.streams.streams is None && c0.streams.dead is None && c0.streams.events.len() == 0,
+{
+    let rx = rfc_open_datagram(d, rx_keys(keys, false), seq![None, None, None]);
+    let p = if rx.packets.len() > 0 { rx.packets[0] } else { rx.error->Some_0.1 };
+    lemma_accept_fresh(p, d.len() as usize, path, now, rand, tp, c0);
+}
+
 impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
     pub fn accept(
         d: &[u8],
@@ -668,18 +709,28 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         tick(Tracked(b), 1);
         tick(Tracked(b), H3S_PENDING_CAP);
         let entries: CapVec<PEntry> = CapVec::new(H3S_PENDING_CAP as usize);
+        let ghost cv = conn.view();
+        let ghost c0 = choose|c0: SpecConn| #[trigger] accept_mid(d@, path, now, rand@, *tp, keys.deep_view(), c0, cv);
         let s = H3ServerG {
             conn,
             h3,
             started: false,
             pend: PendQ { entries },
-            closed: Ghost(false),
+            es: Ghost(h3s_es_next(c0, cv, None)),
             emitted: Ghost(|j: u64| Seq::<u8>::empty()),
             written: Ghost(|j: u64| Seq::<u8>::empty()),
             dropped: Ghost(Set::empty()),
         };
         proof {
             assert(s.pend.view() =~= Seq::<SpecPending>::empty());
+            reveal(accept_datagram_step);
+            assert(exists|c0: SpecConn| #[trigger] accept_mid(d@, path, now, rand@, *tp, keys.deep_view(), c0, cv));
+            lemma_accept_mid_fresh(d@, path, now, rand@, *tp, keys.deep_view(), c0, cv);
+            s.conn.lemma_wf();
+            lemma_rx_step_of(c0, cv);
+            assert(h3s_tracks_none(s.h3.view()));
+            lemma_es_init(c0, s.h3.view());
+            lemma_es_step(c0, cv, s.h3.view(), None);
         }
         Some(s)
     }
