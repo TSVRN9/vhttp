@@ -860,6 +860,7 @@ impl Connection {
             r is None ==> final(self).settled(),
             r matches Some((p, eliciting, _)) ==> pend_of(final(self).pend@, k) == frame_pieces(p@.frames)
                 && pend_kept_but(pend_empty(), final(self).pend@, k) && (!eliciting ==> final(self).settled()),
+            final(self).budgeted() == old(self).budgeted(),
     {
         proof {
             Connection::lemma_parts_facts(*old(self));

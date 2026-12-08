@@ -1397,6 +1397,7 @@ impl H3Server {
             now <= final(self).conn_spec().now_spec(),
             final(self).conn_spec().crypto_kept(old(self).conn_spec()),
             drained_kept(final(self).conn_spec(), old(self).conn_spec()),
+            final(self).conn_spec().budgeted() == old(self).conn_spec().budgeted(),
     {
         self.conn.on_timeout(now, rand);
         let ghost c0 = self.conn;

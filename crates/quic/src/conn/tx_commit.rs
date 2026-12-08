@@ -1127,6 +1127,9 @@ impl Connection {
             rs.lemma_wf();
             assert(rs.view().cc.contains_key(q));
             assert(p.frames@.map_values(|f: Frame| f@) =~= p@.frames);
+            assert forall|i: int| 0 <= i < p.frames@.len() implies crate::rec_frames::frame_fits(#[trigger] p.frames@[i]@) by {
+                assert(p@.frames[i] == p.frames@[i]@);
+            }
         }
         let c = rs.clock_val();
         let t = if now > c { now } else { c };
@@ -1151,6 +1154,7 @@ impl Connection {
         rs.on_sent_b(k, rec, owed, Tracked(bud));
         proof {
             assert(rs.store(k).ents().len() > 0);
+            assert(rs.view().cc.dom() =~= r0.view().cc.dom());
             assert forall|j: PacketKind| #[trigger] rs.store(j).next_pn_spec() == r0.store(j).next_pn_spec()
                 && rs.store(j).largest_acked_spec() == r0.store(j).largest_acked_spec() by {
                 if crate::api::recovery::sp(j) != crate::api::recovery::sp(k) {

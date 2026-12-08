@@ -130,6 +130,9 @@ impl Connection {
             r.discard_core(k);
         }
         proof {
+            if self.rs is Some {
+                super::timers::lemma_discard_tie(r0->0, self.rs->0, k);
+            }
             assert(rs_dropped(r0, self.rs, k));
             // D10 (b): the space's records dropped unreported and its context replaced, at a settled point.
             assert(self.sent(k).inflight_spec() =~= Seq::<SentPacket>::empty());
@@ -431,6 +434,9 @@ impl Connection {
             r.discard_b(k, Tracked(bud));
         }
         proof {
+            if self.rs is Some {
+                super::timers::lemma_discard_tie(r0->0, self.rs->0, k);
+            }
             assert(rs_dropped(r0, self.rs, k));
             // D10 (b): the space's records dropped unreported and its context replaced, at a settled point.
             assert(self.sent(k).inflight_spec() =~= Seq::<SentPacket>::empty());

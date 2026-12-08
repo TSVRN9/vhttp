@@ -383,7 +383,8 @@ impl Connection {
             }
             for p in it: packets
                 invariant
-                    self.budgeted() == old(self).budgeted(),
+                    !self.budgeted(),
+                    !old(self).budgeted(),
                     it.seq() == ps,
                     g == plains_crypto(crate::protect::plains_view(ps)),
                     self.wf(),
@@ -1160,7 +1161,8 @@ impl Connection {
         }
         for f in it: frames
             invariant
-                self.budgeted() == old(self).budgeted(),
+                !self.budgeted(),
+                !old(self).budgeted(),
                 self.amp_grew(*old(self)),
                 self.wf(),
                 self.settled(),

@@ -21,6 +21,7 @@ impl Connection {
             plain_wf(first@),
         ensures
             Self::accept_ensures(first, datagram_len, path, now, rand, local_tp, r),
+            r matches Some(c) ==> !c.budgeted(),
     {
         Self::accept_body(first, datagram_len, path, now, rand, local_tp)
     }

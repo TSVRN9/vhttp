@@ -1539,6 +1539,7 @@ impl Connection {
             old(self).settled(),
         ensures
             Self::on_timeout_ensures(*old(self), *final(self), now, rand),
+            final(self).budgeted() == old(self).budgeted(),
     {
         self.on_timeout_body(now, rand)
     }
@@ -1559,6 +1560,7 @@ impl Connection {
             now <= final(self).now_spec(),
             final(self).crypto_kept(*old(self)),
             drained_kept(*final(self), *old(self)),
+            final(self).budgeted() == old(self).budgeted(),
     {
         let ghost o = *self;
         if now > self.now {
@@ -1737,6 +1739,39 @@ pub open spec fn lt_ok(r: RecSpaces) -> bool {
     forall|k: PacketKind| #[trigger] r.store(k).ents().len() == 0 ==> r.view().loss_time[crate::api::recovery::sp(k)] is None
 }
 
+/// `RecSpaces::discard_core(k)` keeps wf_pn's tie: every store's largest acknowledged, and no loss time without a
+/// record (the discarded space has neither).
+pub(super) proof fn lemma_discard_tie(a: RecSpaces, b: RecSpaces, k: PacketKind)
+    requires
+        a.wf(),
+        b.others_same(a, k),
+        crate::api::recovery::rec_step_discard(a.view(), b.view(), k, a.store(k).ents().len()),
+        b.store(k).largest_acked_spec() == a.store(k).largest_acked_spec(),
+    ensures
+        lt_ok(a) ==> lt_ok(b),
+        forall|k2: PacketKind| #[trigger] b.store(k2).largest_acked_spec() == a.store(k2).largest_acked_spec(),
+{
+    a.lemma_wf();
+    assert forall|k2: PacketKind| #[trigger] b.store(k2).largest_acked_spec() == a.store(k2).largest_acked_spec() by {
+        if crate::api::recovery::sp(k2) != crate::api::recovery::sp(k) {
+            assert(b.store(k2) == a.store(k2));
+        } else {
+            assert(k2 == k) by {
+                match k2 { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
+                match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
+            }
+        }
+    }
+    if lt_ok(a) {
+        assert forall|k2: PacketKind| #[trigger] b.store(k2).ents().len() == 0 implies b.view().loss_time[
+            crate::api::recovery::sp(k2)] is None by {
+            if crate::api::recovery::sp(k2) != crate::api::recovery::sp(k) {
+                assert(b.store(k2) == a.store(k2));
+            }
+        }
+    }
+}
+
 /// Space `k`'s loss pass at `t` (A.10 `DetectAndRemoveLostPackets`) once its largest acknowledged is known, then its
 /// loss time, which is then none or later than `t` (or saturated): O(log n).
 pub(super) fn rs_loss_pass(r: &mut RecSpaces, k: PacketKind, t: u64, delay: u64, Tracked(bud): Tracked<&mut Budget>)
@@ -1791,20 +1826,35 @@ pub(super) fn rs_loss_pass(r: &mut RecSpaces, k: PacketKind, t: u64, delay: u64,
                         r.view() == r0.view()
                     }
                 };
+            r0.lemma_wf();
             r0.store(k).lemma_wf();
             if r.store(k).ents().len() > 0 {
                 assert(r.store(k).ents()[0] == r0.store(k).ents()[n]);
                 assert(crate::sent_store::ent_ok(r0.store(k).ents()[n], r0.store(k).next_pn_spec(), r0.store(k).t_last_spec()));
                 assert(!crate::sent_store::lost_rec(r0.store(k).ents()[n].1, la, t, delay));
             }
+            assert(crate::recovery::spaces::loss_time_of(r.store(k), delay) matches Some(x) ==> t < x || x == u64::MAX);
             assert(r.view().loss_time == r0.view().loss_time);
             assert(forall|k2: PacketKind| crate::api::recovery::sp(k2) != crate::api::recovery::sp(k) ==> #[trigger] r.store(k2) == r0.store(k2));
         }
     }
     let ghost r1 = *r;
+    proof {
+        assert(crate::recovery::spaces::loss_time_of(r1.store(k), delay) matches Some(x) ==> t < x || x == u64::MAX);
+        assert(r1.view().loss_time == r00.view().loss_time);
+        assert(forall|k2: PacketKind| crate::api::recovery::sp(k2) != crate::api::recovery::sp(k) ==> #[trigger] r1.store(k2) == r00.store(k2));
+    }
     r.loss_time_b(k, delay, Tracked(bud));
     proof {
         assert(r.store(k) == r1.store(k));
+        let lt = crate::recovery::spaces::loss_time_of(r1.store(k), delay);
+        r1.lemma_wf();
+        assert(r.view().loss_time == r1.view().loss_time.update(crate::api::recovery::sp(k), lt));
+        assert(r.view().loss_time[crate::api::recovery::sp(k)] == lt);
+        assert forall|k2: PacketKind| crate::api::recovery::sp(k2) != crate::api::recovery::sp(k) implies #[trigger] r.store(k2)
+            == r00.store(k2) && r.view().loss_time[crate::api::recovery::sp(k2)] == r00.view().loss_time[crate::api::recovery::sp(k2)] by {
+            assert(r.store(k2) == r1.store(k2));
+        }
         assert forall|k2: PacketKind| #[trigger] r.store(k2).ents().len() == 0 && lt_ok(r00)
             implies r.view().loss_time[crate::api::recovery::sp(k2)] is None by {
             if crate::api::recovery::sp(k2) != crate::api::recovery::sp(k) {
@@ -1876,6 +1926,7 @@ fn rs_timeout_r(
     rs_loss_pass(r, h, t, delay, Tracked(bud));
     proof {
         assert(crate::api::recovery::sp(i) != crate::api::recovery::sp(h));
+        assert(r.store(i) == r0.store(i));
         assert(r.view().loss_time[crate::api::recovery::sp(i)] == r0.view().loss_time[crate::api::recovery::sp(i)]);
     }
     let ghost r1 = *r;
@@ -1886,6 +1937,8 @@ fn rs_timeout_r(
         // Each pass leaves the others' loss times, so after the three every loss time is none or after `t`.
         assert(crate::api::recovery::sp(i) != crate::api::recovery::sp(o));
         assert(crate::api::recovery::sp(h) != crate::api::recovery::sp(o));
+        assert(r.store(i) == r1.store(i));
+        assert(r.store(h) == r1.store(h));
         assert forall|k2: PacketKind| (#[trigger] v.loss_time[crate::api::recovery::sp(k2)] matches Some(x) ==> t < x || x == u64::MAX) by {
             match k2 { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
         }
@@ -2214,9 +2267,17 @@ impl Connection {
     {
         reveal(parts::wf_pn);
         assert(self.wf_pn());
-        assert(self.sent(PacketKind::Initial).inflight_spec() =~= Seq::<SentPacket>::empty());
-        assert(self.sent(PacketKind::Handshake).inflight_spec() =~= Seq::<SentPacket>::empty());
-        assert(self.sent(PacketKind::OneRtt).inflight_spec() =~= Seq::<SentPacket>::empty());
+        let e = Seq::<SentPacket>::empty();
+        assert(rec_frames(e) == 0) by {
+            reveal_with_fuel(rec_frames, 1);
+        }
+        assert(self.sent(PacketKind::Initial) == self.sent_i);
+        assert(self.sent(PacketKind::Handshake) == self.sent_h);
+        assert(self.sent(PacketKind::OneRtt) == self.sent_1);
+        assert(self.sent_i.inflight_spec() =~= e);
+        assert(self.sent_h.inflight_spec() =~= e);
+        assert(self.sent_1.inflight_spec() =~= e);
+        assert(c_lost(e) == 0);
     }
 
     /// `fire_ptos` on the budget: a no-op on the budgeted chain, whose mirrors hold no record (`lemma_ptos_none`).
