@@ -35,7 +35,10 @@ fn S(stream_id: u64, offset: u64, d: &[u8], fin: bool) -> Frame {
 
 fn feed(s: &mut Streams, f: Frame) -> Result<(), u64> {
     let mut ev = Vec::new();
-    s.on_frame(&f, &mut ev).0
+    let r = s.on_frame(&f, &mut ev).0;
+    // EVCAP-R3: the application takes every event at once, so no queued event holds an entry.
+    s.on_polled_all(&ev);
+    r
 }
 
 fn poll(s: &mut Streams, budget: usize) -> Vec<Frame> {
@@ -315,6 +318,7 @@ fn stop_sending_reaps_by_pump() {
         steps += 1;
     }
     assert!(steps >= 1, "{steps} steps");
+    s.on_polled_all(&ev);
     assert_eq!(s.send_room(4), ROOM);
     assert_eq!(s.open_streams(), 1);
     s.release(0);
