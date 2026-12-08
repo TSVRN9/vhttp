@@ -29,9 +29,14 @@ use crate::recv_stream::{event_views, ends_stream, recv_events_ok};
 #[cfg(verus_keep_ghost)]
 use crate::streams::{ev_pushed, ev_appended, peer_rx, release_step, rx_event_id, rx_of, Streams, MAX_LOCAL_STREAMS};
 #[cfg(verus_keep_ghost)]
-use h3::api::{h3_answer_write_max, h3_quiet, h3_inv};
+use h3::api::{h3_answer_write_max, h3_fed_kept, h3_inv, h3_kept, h3_quiet, h3_writes_le, h3_writes_new, h3_writes_only, h3_written};
 #[cfg(verus_keep_ghost)]
-use h3::api_spec::h3_wtgt::h3_quiet_open;
+use h3::api_spec::h3_wtgt::*;
+#[cfg(verus_keep_ghost)]
+use h3::api_spec::h3_step::*;
+use h3::conn::{Output, SpecOutput};
+#[cfg(verus_keep_ghost)]
+use h3::conn::outs_view;
 use h3::api_spec::h3_view::SpecH3;
 
 verus! {
@@ -64,13 +69,14 @@ pub open spec fn h3s_pend_ok(c: SpecConn, h: SpecH3, es: Option<Streams>, p: Seq
     forall|i: int| 0 <= i < p.len() ==> h3s_entry_ok(c, h, es, #[trigger] p[i].id, p[i].data.len())
 }
 
-/// The batch `rest` holds no event of a request entry's stream unless h3 tracks it with no FIN seen.
+/// The batch `rest` holds no event of request stream `s` unless h3 tracks it with no FIN seen (or h3 closed).
+pub open spec fn h3s_batch_one(h: SpecH3, s: u64, rest: Seq<SpecStreamEvent>) -> bool {
+    s % 4 == 0 && !h.v_closed() && !h3_quiet_open(h, s) ==> rx_of(rest, s).len() == 0
+}
+
+/// `h3s_batch_one` for every entry: a drained entry's stream gets no more events from the batch being fed.
 pub open spec fn h3s_batch_pend(h: SpecH3, p: Seq<SpecPending>, rest: Seq<SpecStreamEvent>) -> bool {
-    forall|i: int|
-        0 <= i < p.len() && (#[trigger] p[i]).id % 4 == 0 && !h.v_closed() && !h3_quiet_open(h, p[i].id) ==> rx_of(
-            rest,
-            p[i].id,
-        ).len() == 0
+    forall|i: int| 0 <= i < p.len() ==> h3s_batch_one(h, (#[trigger] p[i]).id, rest)
 }
 
 // =============================================================================
@@ -148,6 +154,7 @@ pub proof fn lemma_pend_fits(c: SpecConn, h: SpecH3, es: Option<Streams>, p: Seq
     ensures
         p.len() < H3S_PENDING_CAP,
         h3s_pending_bytes(p) + e.data.len() <= H3S_PENDING_BYTES,
+        pq_ids_distinct(p.push(e)),
 {
     let q = p.push(e);
     assert forall|a: int, b: int| 0 <= a < q.len() && 0 <= b < q.len() && #[trigger] pq_same(q, a, b) implies a == b by {
@@ -210,14 +217,10 @@ pub proof fn lemma_pend_within(c: SpecConn, h: SpecH3, es: Option<Streams>, p: S
         }
     }
     if h3s_batch_pend(h, p, rest) {
-        assert forall|j: int|
-            0 <= j < q.len() && (#[trigger] q[j]).id % 4 == 0 && !h.v_closed() && !h3_quiet_open(h, q[j].id) implies rx_of(
-            rest,
-            q[j].id,
-        ).len() == 0 by {
+        assert forall|j: int| 0 <= j < q.len() implies h3s_batch_one(h, (#[trigger] q[j]).id, rest) by {
             assert(pq_in(p, q[j]));
             let i = choose|i: int| 0 <= i < p.len() && (#[trigger] p[i]).id == q[j].id && p[i].data == q[j].data;
-            assert(p[i].id % 4 == 0);
+            assert(h3s_batch_one(h, p[i].id, rest));
         }
     }
 }
@@ -529,6 +532,532 @@ pub proof fn lemma_batch_has(rest: Seq<SpecStreamEvent>, id: u64)
         rx_of(rest, id).len() > 0,
 {
     lemma_rx_of_nonempty(rest, 0, id);
+}
+
+
+/// After `poll_stream_events` (the streams kept, no event held): the link holds, and the batch taken holds no event of
+/// a drained entry's stream (what `feed_all` requires).
+pub proof fn lemma_pend_poll(c0: SpecConn, c1: SpecConn, h: SpecH3, es: Option<Streams>, p: Seq<SpecPending>)
+    requires
+        c1.streams.streams == c0.streams.streams,
+        c1.streams.events.len() == 0,
+        h3s_pend_ok(c0, h, es, p),
+    ensures
+        h3s_pend_ok(c1, h, es, p),
+        h3s_batch_pend(h, p, event_views(c0.streams.events)),
+{
+    let v1 = event_views(c1.streams.events);
+    assert(v1.len() == 0);
+    assert forall|i: int| 0 <= i < p.len() implies h3s_entry_ok(c1, h, es, #[trigger] p[i].id, p[i].data.len())
+        && h3s_batch_one(h, p[i].id, event_views(c0.streams.events)) by {
+        assert(h3s_entry_ok(c0, h, es, p[i].id, p[i].data.len()));
+        assert(rx_of(v1, p[i].id) =~= Seq::<SpecStreamEvent>::empty());
+    }
+}
+
+// =============================================================================
+// h3's writes joining the queue
+// =============================================================================
+
+/// The write output `o`'s entry.
+pub open spec fn h3s_out_entry(o: SpecOutput) -> SpecPending {
+    SpecPending { id: o->StreamWrite_stream_id, data: o->StreamWrite_data, off: 0, fin: o->StreamWrite_fin }
+}
+
+/// A write output may join the queue `p`: no entry has its stream, its entry holds, and the batch `tail` holds no event
+/// of its stream unless h3 tracks it with no FIN seen.
+pub open spec fn h3s_write_ok(
+    c: SpecConn,
+    h: SpecH3,
+    es: Option<Streams>,
+    p: Seq<SpecPending>,
+    tail: Seq<SpecStreamEvent>,
+    o: SpecOutput,
+) -> bool {
+    o is StreamWrite ==> {
+        &&& !pq_has(p, o->StreamWrite_stream_id)
+        &&& h3s_entry_ok(c, h, es, o->StreamWrite_stream_id, o->StreamWrite_data.len())
+        &&& h3s_batch_one(h, o->StreamWrite_stream_id, tail)
+    }
+}
+
+/// h3's outputs from `k` on: at most one write, and it may join the queue.
+pub open spec fn h3s_outs_ok(
+    c: SpecConn,
+    h: SpecH3,
+    es: Option<Streams>,
+    p: Seq<SpecPending>,
+    tail: Seq<SpecStreamEvent>,
+    o: Seq<SpecOutput>,
+    k: int,
+) -> bool {
+    &&& forall|i: int, j: int|
+        k <= i < o.len() && k <= j < o.len() && (#[trigger] o[i]) is StreamWrite && (#[trigger] o[j]) is StreamWrite
+            ==> i == j
+    &&& forall|i: int| k <= i < o.len() ==> h3s_write_ok(c, h, es, p, tail, #[trigger] o[i])
+}
+
+/// The write after output `k`, if any (else an output that is no write).
+pub open spec fn h3s_next_write(o: Seq<SpecOutput>, k: int) -> SpecOutput {
+    if exists|i: int| k < i < o.len() && (#[trigger] o[i]) is StreamWrite {
+        o[choose|i: int| k < i < o.len() && (#[trigger] o[i]) is StreamWrite]
+    } else {
+        SpecOutput::CloseConnection { code: 0 }
+    }
+}
+
+/// Output `k` may join, and so may the write after it, while `k` is no write.
+pub proof fn lemma_outs_at(c: SpecConn, h: SpecH3, es: Option<Streams>, p: Seq<SpecPending>, tail: Seq<SpecStreamEvent>, o: Seq<SpecOutput>, k: int)
+    requires
+        0 <= k < o.len(),
+        h3s_outs_ok(c, h, es, p, tail, o, k),
+    ensures
+        h3s_write_ok(c, h, es, p, tail, o[k]),
+        h3s_write_ok(c, h, es, p, tail, h3s_next_write(o, k)),
+{
+    if exists|i: int| k < i < o.len() && (#[trigger] o[i]) is StreamWrite {
+        let i = choose|i: int| k < i < o.len() && (#[trigger] o[i]) is StreamWrite;
+        assert(h3s_write_ok(c, h, es, p, tail, o[i]));
+    }
+}
+
+/// After output `k` was carried out: when it was no write, the next write was kept; the outputs from `k + 1` on may
+/// join.
+pub proof fn lemma_outs_next(
+    c: SpecConn,
+    h: SpecH3,
+    es: Option<Streams>,
+    p: Seq<SpecPending>,
+    c1: SpecConn,
+    es1: Option<Streams>,
+    p1: Seq<SpecPending>,
+    tail: Seq<SpecStreamEvent>,
+    o: Seq<SpecOutput>,
+    k: int,
+)
+    requires
+        0 <= k < o.len(),
+        h3s_outs_ok(c, h, es, p, tail, o, k),
+        !(o[k] is StreamWrite) ==> h3s_write_ok(c1, h, es1, p1, tail, h3s_next_write(o, k)),
+    ensures
+        h3s_outs_ok(c1, h, es1, p1, tail, o, k + 1),
+{
+    assert forall|i: int| k + 1 <= i < o.len() implies h3s_write_ok(c1, h, es1, p1, tail, #[trigger] o[i]) by {
+        if o[i] is StreamWrite {
+            assert(!(o[k] is StreamWrite));
+            assert(exists|j: int| k < j < o.len() && (#[trigger] o[j]) is StreamWrite);
+            let j = choose|j: int| k < j < o.len() && (#[trigger] o[j]) is StreamWrite;
+            assert(i == j);
+        }
+    }
+}
+
+/// No write in `o`: every output may join.
+pub proof fn lemma_outs_no_w(c: SpecConn, h: SpecH3, es: Option<Streams>, p: Seq<SpecPending>, tail: Seq<SpecStreamEvent>, o: Seq<SpecOutput>)
+    requires
+        no_w(o),
+    ensures
+        h3s_outs_ok(c, h, es, p, tail, o, 0),
+{
+}
+
+/// A write joins the queue: the link, the batch's and the ids' invariants hold with its entry, and it fits.
+pub proof fn lemma_write_push(c: SpecConn, h: SpecH3, es: Option<Streams>, p: Seq<SpecPending>, tail: Seq<SpecStreamEvent>, o: SpecOutput)
+    requires
+        h3s_pend_ok(c, h, es, p),
+        h3s_batch_pend(h, p, tail),
+        pq_ids_distinct(p),
+        es matches Some(s) ==> s.wf(),
+        o is StreamWrite,
+        h3s_write_ok(c, h, es, p, tail, o),
+    ensures
+        h3s_pend_ok(c, h, es, p.push(h3s_out_entry(o))),
+        h3s_batch_pend(h, p.push(h3s_out_entry(o)), tail),
+        pq_ids_distinct(p.push(h3s_out_entry(o))),
+        p.len() < H3S_PENDING_CAP,
+        h3s_pending_bytes(p) + o->StreamWrite_data.len() <= H3S_PENDING_BYTES,
+{
+    let e = h3s_out_entry(o);
+    let q = p.push(e);
+    assert forall|i: int| 0 <= i < q.len() implies h3s_entry_ok(c, h, es, #[trigger] q[i].id, q[i].data.len())
+        && h3s_batch_one(h, q[i].id, tail) by {
+        if i < p.len() {
+            assert(q[i] == p[i]);
+            assert(h3s_entry_ok(c, h, es, p[i].id, p[i].data.len()));
+            assert(h3s_batch_one(h, p[i].id, tail));
+        }
+    }
+    lemma_pend_fits(c, h, es, p, e);
+}
+
+/// A connection op keeps a write's right to join (`lemma_pend_step` for the write not yet queued).
+pub proof fn lemma_write_step(c0: SpecConn, c1: SpecConn, h: SpecH3, es: Option<Streams>, p: Seq<SpecPending>, tail: Seq<SpecStreamEvent>, o: SpecOutput)
+    requires
+        h3s_es_inv(c0, h, es),
+        conn_peer_inv(c1),
+        h3s_rx_step(c0, c1),
+        h3s_write_ok(c0, h, es, p, tail, o),
+    ensures
+        h3s_write_ok(c1, h, h3s_es_next(c0, c1, es), p, tail, o),
+{
+    if o is StreamWrite && o->StreamWrite_stream_id % 4 == 0 {
+        lemma_req_entry_step(c0, c1, h, es, o->StreamWrite_stream_id);
+    }
+}
+
+/// Fewer entries keep a write's right to join.
+pub proof fn lemma_write_within(c: SpecConn, h: SpecH3, es: Option<Streams>, p: Seq<SpecPending>, q: Seq<SpecPending>, tail: Seq<SpecStreamEvent>, o: SpecOutput)
+    requires
+        pq_within(p, q),
+        h3s_write_ok(c, h, es, p, tail, o),
+    ensures
+        h3s_write_ok(c, h, es, q, tail, o),
+{
+    if o is StreamWrite && pq_has(q, o->StreamWrite_stream_id) {
+        let j = choose|j: int| 0 <= j < q.len() && (#[trigger] q[j]).id == o->StreamWrite_stream_id;
+        assert(pq_in(p, q[j]));
+        let i = choose|i: int| 0 <= i < p.len() && (#[trigger] p[i]).id == q[j].id && p[i].data == q[j].data;
+        assert(pq_has(p, o->StreamWrite_stream_id));
+    }
+}
+
+// =============================================================================
+// Feeding h3 one event
+// =============================================================================
+
+/// The batch's first event ends stream `id`: its entry (if any) is drained, and the rest of the batch holds none of
+/// its events.
+pub proof fn lemma_drained_terminal(c: SpecConn, h: SpecH3, es: Option<Streams>, rest: Seq<SpecStreamEvent>, id: u64)
+    requires
+        h3s_es_inv(c, h, es),
+        c.streams.events.len() == 0,
+        h3s_batch_ok(es, rest),
+        rest.len() > 0,
+        rx_event_id(rest[0]) == Some(id),
+        ends_stream(rest[0]),
+    ensures
+        h3s_drained(c, es, id),
+        rx_of(rest.skip(1), id).len() == 0,
+{
+    lemma_batch_terminal(es, rest, id);
+    assert(event_views(c.streams.events) =~= Seq::<SpecStreamEvent>::empty());
+    assert(rx_of(event_views(c.streams.events), id) =~= Seq::<SpecStreamEvent>::empty());
+}
+
+/// The batch's first event is the call's: its stream is held (unreleased, under the limit, a peer stream).
+pub proof fn lemma_batch_head(es: Option<Streams>, rest: Seq<SpecStreamEvent>, id: u64)
+    requires
+        h3s_batch_ok(es, rest),
+        rest.len() > 0,
+        rx_event_id(rest[0]) == Some(id),
+    ensures
+        es is Some,
+        !es->0.is_released(id),
+        id / 4 < es->0.peer_limit(id % 4 == 0),
+        id % 4 == 0 || id % 4 == 2,
+        rx_of(rest, id).len() > 0,
+{
+    assert(h3s_held_one(es->0, rest[0]));
+    lemma_rx_of_nonempty(rest, 0, id);
+}
+
+/// One entry, on stream `s`, through `on_stream_data(id, data, fin)`.
+proof fn lemma_feed_data_one(
+    c: SpecConn,
+    h0: SpecH3,
+    h1: SpecH3,
+    es: Option<Streams>,
+    rest: Seq<SpecStreamEvent>,
+    id: u64,
+    data: Seq<u8>,
+    fin: bool,
+    o1: Seq<Output>,
+    s: u64,
+    len: nat,
+)
+    requires
+        h3s_es_inv(c, h0, es),
+        c.streams.events.len() == 0,
+        h3s_batch_ok(es, rest),
+        rest.len() > 0,
+        rest[0] == (SpecStreamEvent::Data { id, data, fin }),
+        !h0.v_closed(),
+        h3_step_on_stream_data(h0, h1, id, data, fin, Seq::empty(), o1),
+        h3_writes_new(h0, h1, outs_view(o1)),
+        h3_kept(h0, h1, id, fin),
+        h3s_entry_ok(c, h0, es, s, len),
+        h3s_batch_one(h0, s, rest),
+    ensures
+        h3s_entry_ok(c, h1, es, s, len),
+        h3s_batch_one(h1, s, rest.skip(1)),
+{
+    if s == 3 {
+        lemma_ctrl_quiet_kept(h0, h1, Seq::empty(), o1);
+    } else if h3_quiet_open(h0, s) {
+        if s == id && fin {
+            lemma_drained_terminal(c, h0, es, rest, id);
+        } else {
+            lemma_open_kept_data(h0, h1, id, data, fin, o1, s);
+        }
+    } else {
+        lemma_rx_of_skip(rest, s);
+    }
+}
+
+/// `on_stream_data(id, data, fin)` keeps the link and the batch's invariant, and its write (on `id`, h3's own answer)
+/// may join the queue.
+pub proof fn lemma_feed_data(
+    c: SpecConn,
+    h0: SpecH3,
+    h1: SpecH3,
+    es: Option<Streams>,
+    p: Seq<SpecPending>,
+    rest: Seq<SpecStreamEvent>,
+    id: u64,
+    data: Seq<u8>,
+    fin: bool,
+    o1: Seq<Output>,
+)
+    requires
+        h3s_es_inv(c, h0, es),
+        c.streams.events.len() == 0,
+        h3s_batch_ok(es, rest),
+        rest.len() > 0,
+        rest[0] == (SpecStreamEvent::Data { id, data, fin }),
+        !h0.v_closed(),
+        h3_inv(h0),
+        h3s_pend_ok(c, h0, es, p),
+        h3s_batch_pend(h0, p, rest),
+        h3_step_on_stream_data(h0, h1, id, data, fin, Seq::empty(), o1),
+        h3_writes_le(outs_view(o1), h3_answer_write_max()),
+        h3_writes_new(h0, h1, outs_view(o1)),
+        h3_writes_only(outs_view(o1), id),
+        h3_kept(h0, h1, id, fin),
+        h3_fed_kept(h0, h1, id, fin),
+    ensures
+        h3s_pend_ok(c, h1, es, p),
+        h3s_batch_pend(h1, p, rest.skip(1)),
+        h3s_outs_ok(c, h1, es, p, rest.skip(1), outs_view(o1), 0),
+{
+    assert forall|i: int| 0 <= i < p.len() implies h3s_entry_ok(c, h1, es, #[trigger] p[i].id, p[i].data.len())
+        && h3s_batch_one(h1, p[i].id, rest.skip(1)) by {
+        assert(h3s_entry_ok(c, h0, es, p[i].id, p[i].data.len()));
+        assert(h3s_batch_one(h0, p[i].id, rest));
+        lemma_feed_data_one(c, h0, h1, es, rest, id, data, fin, o1, p[i].id, p[i].data.len());
+    }
+    lemma_feed_data_write(c, h0, h1, es, p, rest, id, data, fin, o1);
+}
+
+/// `on_stream_data`'s write may join the queue.
+proof fn lemma_feed_data_write(
+    c: SpecConn,
+    h0: SpecH3,
+    h1: SpecH3,
+    es: Option<Streams>,
+    p: Seq<SpecPending>,
+    rest: Seq<SpecStreamEvent>,
+    id: u64,
+    data: Seq<u8>,
+    fin: bool,
+    o1: Seq<Output>,
+)
+    requires
+        h3s_es_inv(c, h0, es),
+        c.streams.events.len() == 0,
+        h3s_batch_ok(es, rest),
+        rest.len() > 0,
+        rest[0] == (SpecStreamEvent::Data { id, data, fin }),
+        !h0.v_closed(),
+        h3_inv(h0),
+        h3s_pend_ok(c, h0, es, p),
+        h3s_batch_pend(h0, p, rest),
+        h3_step_on_stream_data(h0, h1, id, data, fin, Seq::empty(), o1),
+        h3_writes_le(outs_view(o1), h3_answer_write_max()),
+        h3_writes_new(h0, h1, outs_view(o1)),
+        h3_writes_only(outs_view(o1), id),
+        h3_fed_kept(h0, h1, id, fin),
+    ensures
+        h3s_outs_ok(c, h1, es, p, rest.skip(1), outs_view(o1), 0),
+{
+    let a = outs_view(o1);
+    assert forall|k: int| 0 <= k < a.len() implies h3s_write_ok(c, h1, es, p, rest.skip(1), #[trigger] a[k]) by {
+        if a[k] is StreamWrite {
+            assert(a[k]->StreamWrite_stream_id == id);
+            assert(!h3_quiet(h0, id));
+            assert(h3_written(a, id));
+            lemma_batch_head(es, rest, id);
+            assert(id % 4 == 0);
+            if pq_has(p, id) {
+                let i = choose|i: int| 0 <= i < p.len() && (#[trigger] p[i]).id == id;
+                assert(h3s_entry_ok(c, h0, es, p[i].id, p[i].data.len()));
+                assert(h3s_batch_one(h0, p[i].id, rest));
+            }
+            if fin {
+                lemma_drained_terminal(c, h0, es, rest, id);
+            } else {
+                lemma_open_after_write(h0, h1, id, data, fin, o1);
+            }
+        }
+    }
+}
+
+/// One entry, on stream `s`, through `on_stream_reset(id, code)`.
+proof fn lemma_feed_reset_one(
+    c: SpecConn,
+    h0: SpecH3,
+    h1: SpecH3,
+    es: Option<Streams>,
+    rest: Seq<SpecStreamEvent>,
+    id: u64,
+    code: u64,
+    o1: Seq<Output>,
+    s: u64,
+    len: nat,
+)
+    requires
+        h3s_es_inv(c, h0, es),
+        c.streams.events.len() == 0,
+        h3s_batch_ok(es, rest),
+        rest.len() > 0,
+        rest[0] == (SpecStreamEvent::Reset { id, code }),
+        !h0.v_closed(),
+        h3_step_on_stream_reset(h0, h1, id, code, Seq::empty(), o1),
+        h3s_entry_ok(c, h0, es, s, len),
+        h3s_batch_one(h0, s, rest),
+    ensures
+        h3s_entry_ok(c, h1, es, s, len),
+        h3s_batch_one(h1, s, rest.skip(1)),
+{
+    if s == 3 {
+        lemma_ctrl_quiet_kept(h0, h1, Seq::empty(), o1);
+    } else if h3_quiet_open(h0, s) {
+        if s == id {
+            lemma_drained_terminal(c, h0, es, rest, id);
+        } else {
+            lemma_open_kept_reset(h0, h1, id, code, o1, s);
+        }
+    } else {
+        lemma_rx_of_skip(rest, s);
+    }
+}
+
+/// `on_stream_reset` keeps the link and the batch's invariant, and writes nothing.
+pub proof fn lemma_feed_reset(
+    c: SpecConn,
+    h0: SpecH3,
+    h1: SpecH3,
+    es: Option<Streams>,
+    p: Seq<SpecPending>,
+    rest: Seq<SpecStreamEvent>,
+    id: u64,
+    code: u64,
+    o1: Seq<Output>,
+)
+    requires
+        h3s_es_inv(c, h0, es),
+        c.streams.events.len() == 0,
+        h3s_batch_ok(es, rest),
+        rest.len() > 0,
+        rest[0] == (SpecStreamEvent::Reset { id, code }),
+        !h0.v_closed(),
+        h3s_pend_ok(c, h0, es, p),
+        h3s_batch_pend(h0, p, rest),
+        h3_step_on_stream_reset(h0, h1, id, code, Seq::empty(), o1),
+    ensures
+        h3s_pend_ok(c, h1, es, p),
+        h3s_batch_pend(h1, p, rest.skip(1)),
+        h3s_outs_ok(c, h1, es, p, rest.skip(1), outs_view(o1), 0),
+{
+    assert forall|i: int| 0 <= i < p.len() implies h3s_entry_ok(c, h1, es, #[trigger] p[i].id, p[i].data.len())
+        && h3s_batch_one(h1, p[i].id, rest.skip(1)) by {
+        assert(h3s_entry_ok(c, h0, es, p[i].id, p[i].data.len()));
+        assert(h3s_batch_one(h0, p[i].id, rest));
+        lemma_feed_reset_one(c, h0, h1, es, rest, id, code, o1, p[i].id, p[i].data.len());
+    }
+    lemma_stream_reset_no_w(h0, h1, id, code, o1);
+    lemma_outs_no_w(c, h1, es, p, rest.skip(1), outs_view(o1));
+}
+
+/// One entry, on stream `s`, through `on_stop_sending(id, code)`.
+proof fn lemma_feed_stop_one(
+    h0: SpecH3,
+    h1: SpecH3,
+    c: SpecConn,
+    es: Option<Streams>,
+    rest: Seq<SpecStreamEvent>,
+    id: u64,
+    code: u64,
+    o1: Seq<Output>,
+    s: u64,
+    len: nat,
+)
+    requires
+        rest.len() > 0,
+        rest[0] == (SpecStreamEvent::StopSending { id, code }),
+        h3_step_on_stop_sending(h0, h1, id, code, Seq::empty(), o1),
+        h3_writes_new(h0, h1, outs_view(o1)),
+        h3_kept(h0, h1, id, false),
+        h3s_entry_ok(c, h0, es, s, len),
+        h3s_batch_one(h0, s, rest),
+    ensures
+        h3s_entry_ok(c, h1, es, s, len),
+        h3s_batch_one(h1, s, rest.skip(1)),
+{
+    lemma_rx_of_skip(rest, s);
+    if s == 3 {
+        lemma_ctrl_quiet_kept(h0, h1, Seq::empty(), o1);
+    } else if h3_quiet_open(h0, s) {
+        lemma_open_kept_stop(h0, h1, id, code, o1, s);
+    }
+}
+
+/// `on_stop_sending` keeps the link and the batch's invariant, and writes nothing.
+pub proof fn lemma_feed_stop(
+    c: SpecConn,
+    h0: SpecH3,
+    h1: SpecH3,
+    es: Option<Streams>,
+    p: Seq<SpecPending>,
+    rest: Seq<SpecStreamEvent>,
+    id: u64,
+    code: u64,
+    o1: Seq<Output>,
+)
+    requires
+        rest.len() > 0,
+        rest[0] == (SpecStreamEvent::StopSending { id, code }),
+        h3s_pend_ok(c, h0, es, p),
+        h3s_batch_pend(h0, p, rest),
+        h3_step_on_stop_sending(h0, h1, id, code, Seq::empty(), o1),
+        h3_writes_new(h0, h1, outs_view(o1)),
+        h3_kept(h0, h1, id, false),
+    ensures
+        h3s_pend_ok(c, h1, es, p),
+        h3s_batch_pend(h1, p, rest.skip(1)),
+        h3s_outs_ok(c, h1, es, p, rest.skip(1), outs_view(o1), 0),
+{
+    assert forall|i: int| 0 <= i < p.len() implies h3s_entry_ok(c, h1, es, #[trigger] p[i].id, p[i].data.len())
+        && h3s_batch_one(h1, p[i].id, rest.skip(1)) by {
+        assert(h3s_entry_ok(c, h0, es, p[i].id, p[i].data.len()));
+        assert(h3s_batch_one(h0, p[i].id, rest));
+        lemma_feed_stop_one(h0, h1, c, es, rest, id, code, o1, p[i].id, p[i].data.len());
+    }
+    lemma_stop_sending_no_w(h0, h1, id, code, o1);
+    lemma_outs_no_w(c, h1, es, p, rest.skip(1), outs_view(o1));
+}
+
+/// A skipped call (h3 unchanged): the batch's invariant moves on to the rest of the batch.
+pub proof fn lemma_feed_skip(h: SpecH3, p: Seq<SpecPending>, rest: Seq<SpecStreamEvent>)
+    requires
+        rest.len() > 0,
+        h3s_batch_pend(h, p, rest),
+    ensures
+        h3s_batch_pend(h, p, rest.skip(1)),
+{
+    assert forall|i: int| 0 <= i < p.len() implies h3s_batch_one(h, (#[trigger] p[i]).id, rest.skip(1)) by {
+        assert(h3s_batch_one(h, p[i].id, rest));
+        lemma_rx_of_skip(rest, p[i].id);
+    }
 }
 
 } // verus!
