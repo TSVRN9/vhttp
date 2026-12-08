@@ -26,7 +26,7 @@ use crate::api_spec::h3s_view::SpecH3Server;
 use crate::api_spec::pipe_step::{pipe_receive_step, refeed_step};
 use crate::aead::SpecKeyPair;
 use crate::datagram::{PathId, SpecOutDatagram, SpecPlain};
-use crate::h3_server::AppEvent;
+use crate::h3s_event::AppEvent;
 use crate::recv_stream::SpecStreamEvent;
 use h3::api_spec::h3_view::SpecH3;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
@@ -210,8 +210,10 @@ verus! {
 // =====================================================================================================================
 
 /// The calls one glue call may make (the envelope `H3ServerG`'s fill stays within): at most `H3S_CALLS` connection
-/// and h3 calls, on at most `H3S_BYTES · (d + 1)` units in all, for a glue call on `d` units.
-pub const H3S_CALLS: u64 = 8;
+/// and h3 calls, on at most `H3S_BYTES · (d + 1)` units in all, for a glue call on `d` units. 12 (ruling H34-R1, R7):
+/// per held event one h3 call, at most `MAX_OUTS` (6) connection calls, and the `tracked` check and `stream_release`
+/// (9 calls), with headroom.
+pub const H3S_CALLS: u64 = 12;
 
 pub const H3S_BYTES: u64 = 2;
 

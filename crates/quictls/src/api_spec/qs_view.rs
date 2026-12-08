@@ -14,6 +14,8 @@ use quic::api_spec::conn_view::SpecConn;
 #[allow(unused_imports)]
 use quic::api_spec::conn_vocab::*;
 use quic::api_spec::h3s_view::SpecH3Server;
+#[cfg(verus_keep_ghost)]
+use quic::conn::{v_rec_backlog, v_rec_measure};
 use quic::datagram::PathId;
 use quic::payload::PacketKind;
 use tls::api_spec::SpecTls;
@@ -72,6 +74,7 @@ impl SpecQuicServer {
         ||| c.v_phase_spec() is Open && self.v_crypto_pending_spec()
         ||| c.v_phase_spec() is Open && c.v_stream_backlog()
         ||| c.v_td_pending()
+        ||| v_rec_backlog(c)
     }
 
     /// Unread CRYPTO bytes at a level at or above TLS's.
@@ -88,7 +91,7 @@ impl SpecQuicServer {
 
     /// `pump_backlog`'s progress measure (D13).
     pub open spec fn v_backlog_measure(&self) -> nat {
-        self.h3s.conn.v_crypto_backlog() + self.h3s.conn.v_rx_measure() + (if self.h3s.conn.v_phase_spec() is Open {
+        self.h3s.conn.v_crypto_backlog() + self.h3s.conn.v_rx_measure() + v_rec_measure(self.h3s.conn) + (if self.h3s.conn.v_phase_spec() is Open {
             1nat
         } else {
             0nat

@@ -1,7 +1,8 @@
 diff --git a/crates/quictls/src/server/backlog.rs b/crates/quictls/src/server/backlog.rs
+index 5fe93c6d..07552f0c 100644
 --- a/crates/quictls/src/server/backlog.rs
 +++ b/crates/quictls/src/server/backlog.rs
-@@ -275,8 +275,9 @@
+@@ -281,8 +281,9 @@ impl<'a> QuicServer<'a> {
              return Ghost(0);
          }
          let ghost c0 = self.h3.conn_spec();

@@ -121,6 +121,8 @@ pub(crate) open spec fn wf_pn(
         &&& live_i ==> r.view().space_gen[crate::api::recovery::sp(PacketKind::Initial)] == 0
         &&& live_h ==> r.view().space_gen[crate::api::recovery::sp(PacketKind::Handshake)] == 0
     }
+    // CONN-IF (QC6A2-R10): until the cutover sends on `rs` and pumps it, `rs` records nothing (`rs_idle`).
+    &&& super::rec_view::rs_idle(rs)
 }
 
 

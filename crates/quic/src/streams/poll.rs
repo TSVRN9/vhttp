@@ -222,7 +222,7 @@ impl Streams {
         proof {
             lemma_entries_bound(*self);
         }
-        let mut e = Entry { id: k, recv: None, send: None, queued: false };
+        let mut e = Entry { id: k, recv: None, send: None, queued: false, released: false };
         let _ = self.entries.em_swap(k, Ghost(i), &mut e);
         proof {
             assert(entry_ok(e, s1.rx_bidi, s1.rx_uni));
@@ -353,6 +353,7 @@ impl Streams {
                 j,
             ) == old(self).rx_trace(j),
             op != 1 ==> forall|j: u64| #[trigger] final(self).rx_trace(j) == old(self).rx_trace(j),
+            final(self).td_weight() == old(self).td_weight(),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s1 = *self;
@@ -360,7 +361,7 @@ impl Streams {
         proof {
             lemma_entries_bound(*self);
         }
-        let mut e = Entry { id: k, recv: None, send: None, queued: false };
+        let mut e = Entry { id: k, recv: None, send: None, queued: false, released: false };
         let _ = self.entries.em_swap(k, Ghost(i), &mut e);
         let ghost e0 = e;
         proof {
@@ -702,7 +703,7 @@ impl Streams {
         proof {
             lemma_entries_bound(*self);
         }
-        let mut e = Entry { id: k, recv: None, send: None, queued: false };
+        let mut e = Entry { id: k, recv: None, send: None, queued: false, released: false };
         let _ = self.entries.em_swap(k, Ghost(i), &mut e);
         let ghost e0 = e;
         proof {
@@ -759,6 +760,7 @@ impl Streams {
                 j,
             ) == old(self).rx_trace(j),
             op != 1 ==> forall|j: u64| #[trigger] final(self).rx_trace(j) == old(self).rx_trace(j),
+            final(self).td_weight() == old(self).td_weight(),
             old(bud).n() - final(bud).n() <= 2 * c_swap(),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
@@ -767,7 +769,7 @@ impl Streams {
         proof {
             lemma_entries_bound(*self);
         }
-        let mut e = Entry { id: k, recv: None, send: None, queued: false };
+        let mut e = Entry { id: k, recv: None, send: None, queued: false, released: false };
         self.entries.em_swap_b(k, Ghost(i), &mut e, Tracked(bud));
         let ghost e0 = e;
         proof {
@@ -1511,7 +1513,7 @@ impl Streams {
         proof {
             lemma_entries_bound(*self);
         }
-        let mut e = Entry { id: k, recv: None, send: None, queued: false };
+        let mut e = Entry { id: k, recv: None, send: None, queued: false, released: false };
         self.entries.em_swap_b(k, Ghost(i), &mut e, Tracked(bud));
         proof {
             assert(entry_ok(e, s1.rx_bidi, s1.rx_uni));
@@ -1716,7 +1718,7 @@ impl Streams {
         proof {
             lemma_entries_bound(*self);
         }
-        let mut e = Entry { id: k, recv: None, send: None, queued: false };
+        let mut e = Entry { id: k, recv: None, send: None, queued: false, released: false };
         self.entries.em_swap_b(k, Ghost(i), &mut e, Tracked(bud));
         let ghost e0 = e;
         proof {

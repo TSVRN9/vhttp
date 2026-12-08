@@ -327,13 +327,27 @@ pub proof fn lemma_p6_shutdown(old: SpecH3, new: SpecH3, o1: Seq<Output>)
 }
 
 /// P6 for `send_response`.
-pub proof fn lemma_p6_send_response(old: SpecH3, new: SpecH3, id: u64, resp: SpecResponse, o1: Seq<Output>, r: Result<(), ()>)
+pub proof fn lemma_p6_send_response(old: SpecH3, new: SpecH3, id: u64, resp: SpecResponse, fin: bool, o1: Seq<Output>, r: Result<(), ()>)
     requires
-        h3_step_send_response(old, new, id, resp, Seq::empty(), o1, r),
+        h3_step_send_response(old, new, id, resp, fin, Seq::empty(), o1, r),
     ensures
         h3_close_codes_ok(outs_view(o1)),
 {
-    reveal(one_response);
+    reveal(one_response_f);
+    lemma_added_empty(o1);
+    if r is Err {
+        assert(outs_view(o1) =~= Seq::<SpecOutput>::empty());
+    }
+}
+
+/// P6 for `send_body`.
+pub proof fn lemma_p6_send_body(old: SpecH3, new: SpecH3, id: u64, data: Seq<u8>, fin: bool, o1: Seq<Output>, r: Result<(), ()>)
+    requires
+        h3_step_send_body(old, new, id, data, fin, Seq::empty(), o1, r),
+    ensures
+        h3_close_codes_ok(outs_view(o1)),
+{
+    reveal(body_piece_outs);
     lemma_added_empty(o1);
     if r is Err {
         assert(outs_view(o1) =~= Seq::<SpecOutput>::empty());

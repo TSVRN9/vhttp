@@ -41,6 +41,27 @@ proof fn lemma_in_cost(c: H3Conn, id: u64, d: nat)
     lemma_h3_cost_values();
 }
 
+/// The stream tables' invariant over the view (`h3_inv`): `req_entry_ok`'s keys and forget rule, and the uni keys.
+pub proof fn lemma_h3_inv(c: H3Conn)
+    requires
+        c.wf(),
+    ensures
+        h3_inv(c.spec_h3()),
+{
+    lemma_view_acc(c);
+    lemma_tables_open(c.reqs, c.unis, c.rhist@, c.uhist@, c.rstate@, c.uset@);
+    assert forall|x: u64|
+        (c.spec_h3().v_req_known(x) ==> x % 4 == 0 && !(c.spec_h3().v_req_state(x)->0.fin_seen
+            && !c.spec_h3().v_req_state(x)->0.send_open)) && (c.spec_h3().v_uni_known(x) ==> x % 4 == 2) by {
+        lemma_req_get(tv(c.reqs), c.rhist@, c.rstate@, x);
+        lemma_uni_get(tv(c.unis), c.uhist@, c.uset@, x);
+        if c.spec_h3().v_req_known(x) {
+            assert(c.req_known(x));
+            assert(c.spec_h3().v_req_state(x) == c.req_state(x));
+        }
+    }
+}
+
 impl H3Api for H3Conn {
     open spec fn view(&self) -> SpecH3 {
         self.spec_h3()
@@ -56,6 +77,7 @@ impl H3Api for H3Conn {
 
     proof fn lemma_wf(&self) {
         self.lemma_mem();
+        lemma_h3_inv(*self);
     }
 
     fn new(Tracked(b): Tracked<&mut Budget>) -> (r: Self) {
@@ -148,13 +170,40 @@ impl H3Api for H3Conn {
         out
     }
 
-    fn send_response(&mut self, stream_id: u64, resp: &Response, Tracked(b): Tracked<&mut Budget>) -> (r: (
+    fn tracked(&self, stream_id: u64, Tracked(b): Tracked<&mut Budget>) -> (r: bool) {
+        proof {
+            self.lemma_mem();
+            lemma_tables_open(self.reqs, self.unis, self.rhist@, self.uhist@, self.rstate@, self.uset@);
+            lemma_ht_log(self.reqs);
+            lemma_ht_log(self.unis);
+            lemma_cost_log2_mono(seq(self.reqs).len(), self.mem_len());
+            lemma_cost_log2_mono(seq(self.unis).len(), self.mem_len());
+            lemma_h3_cost_values();
+            lemma_view_acc(*self);
+            lemma_req_get(tv(self.reqs), self.rhist@, self.rstate@, stream_id);
+            lemma_uni_get(tv(self.unis), self.uhist@, self.uset@, stream_id);
+            let l = cost_log2(self.mem_len());
+            assert(1 * (ht(self.reqs) + 1) + 1 * (ht(self.unis) + 1) + 2 <= x_h3_call(self.mem_len())) by (nonlinear_arith)
+                requires
+                    ht(self.reqs) <= 2 * cost_log2(seq(self.reqs).len()) + 3,
+                    ht(self.unis) <= 2 * cost_log2(seq(self.unis).len()) + 3,
+                    cost_log2(seq(self.reqs).len()) <= l,
+                    cost_log2(seq(self.unis).len()) <= l,
+                    x_h3_call(self.mem_len()) == 0x4000 + 0x100 * (l + 1),
+            ;
+        }
+        let a = tbl_get_b(&self.reqs, stream_id, Tracked(b)).is_some();
+        let c = tbl_get_b(&self.unis, stream_id, Tracked(b)).is_some();
+        a || c
+    }
+
+    fn send_response(&mut self, stream_id: u64, resp: &Response, fin: bool, Tracked(b): Tracked<&mut Budget>) -> (r: (
         Result<(), ()>,
         CapVec<Output>,
     ))
         ensures
             // The trait's acceptance clause, restated where the refusal is made (rule 5).
-            r.0 is Err ==> allowed_h3_response_err(old(self).view(), stream_id, resp@),
+            r.0 is Err ==> allowed_h3_response_err(old(self).view(), stream_id, resp@, fin),
     {
         proof {
             lemma_level(*self, stream_id);
@@ -167,10 +216,35 @@ impl H3Api for H3Conn {
                     fields_size(resp_fields(resp@)) >= 0,
             ;
         }
-        let r = self.send_response_b(stream_id, resp, Tracked(b));
+        let r = self.send_response_b(stream_id, resp, fin, Tracked(b));
         proof {
-            lemma_view_send_response(*old(self), *self, stream_id, resp, r.1@, r.0);
-            lemma_p6_send_response(old(self).spec_h3(), self.spec_h3(), stream_id, resp@, r.1@, r.0);
+            lemma_view_send_response(*old(self), *self, stream_id, resp, fin, r.1@, r.0);
+            lemma_p6_send_response(old(self).spec_h3(), self.spec_h3(), stream_id, resp@, fin, r.1@, r.0);
+        }
+        r
+    }
+
+    fn send_body(&mut self, stream_id: u64, data: &[u8], fin: bool, Tracked(b): Tracked<&mut Budget>) -> (r: (
+        Result<(), ()>,
+        CapVec<Output>,
+    ))
+        ensures
+            r.0 is Err ==> allowed_h3_body_err(old(self).view(), stream_id, data@),
+    {
+        proof {
+            lemma_level(*self, stream_id);
+            lemma_h3_cost_values();
+            assert(c_wb(data@.len()) <= c_h3_byte() * (data@.len() + 1)) by (nonlinear_arith)
+                requires
+                    c_h3_byte() == 0x100,
+                    c_wb(data@.len()) == 2 * data@.len() + 80,
+            ;
+        }
+        let r = self.send_body_b(stream_id, data, fin, Tracked(b));
+        proof {
+            lemma_view_send_body(*old(self), *self, stream_id, data@, fin, r.1@, r.0);
+            lemma_view_body_err(*old(self), stream_id, data@);
+            lemma_p6_send_body(old(self).spec_h3(), self.spec_h3(), stream_id, data@, fin, r.1@, r.0);
         }
         r
     }

@@ -93,6 +93,11 @@ fn room_after_ack() {
     }
     assert_eq!(s.send_room(0), ROOM);
     assert_eq!(s.send_capacity(), 0);
+    // H34-R1: both parts are terminal, but the entry (and its credit) is held until the application releases it.
+    assert_eq!(s.open_streams(), 1);
+    s.release(0);
+    assert_eq!(s.open_streams(), 0);
+    s.release(0);
     assert_eq!(s.open_streams(), 0);
 }
 
@@ -311,5 +316,7 @@ fn stop_sending_reaps_by_pump() {
     }
     assert!(steps >= 1, "{steps} steps");
     assert_eq!(s.send_room(4), ROOM);
+    assert_eq!(s.open_streams(), 1);
+    s.release(0);
     assert_eq!(s.open_streams(), 0);
 }

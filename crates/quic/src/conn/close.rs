@@ -45,6 +45,9 @@ impl Connection {
             !(k is OneRtt),
             old(self).settled(),
         ensures
+            // CONN-IF (G1): no stream state moves.
+            final(self).streams == old(self).streams,
+            final(self).events == old(self).events,
             final(self).rx_measure() <= old(self).rx_measure(),
             final(self).paths == old(self).paths,
             final(self).wf(),
@@ -122,7 +125,11 @@ impl Connection {
         // QC6A2-R2: the pre-cutover chain charges nothing).
         let ghost r0 = self.rs;
         if let Some(r) = &mut self.rs {
+            let ghost rr = *r;
             r.discard_core(k);
+            proof {
+                lemma_rs_idle_discard(rr, *r, k);
+            }
         }
         proof {
             assert(rs_dropped(r0, self.rs, k));
@@ -341,6 +348,9 @@ impl Connection {
             old(self).settled(),
             old(bud).n() >= c_disc(),
         ensures
+            // CONN-IF (G1): no stream state moves.
+            final(self).streams == old(self).streams,
+            final(self).events == old(self).events,
             final(self).rx_measure() <= old(self).rx_measure(),
             final(self).paths == old(self).paths,
             final(self).wf(),
@@ -408,7 +418,11 @@ impl Connection {
         //# bytes in flight.
         let ghost r0 = self.rs;
         if let Some(r) = &mut self.rs {
+            let ghost rr = *r;
             r.discard_b(k, Tracked(bud));
+            proof {
+                lemma_rs_idle_discard(rr, *r, k);
+            }
         }
         proof {
             assert(rs_dropped(r0, self.rs, k));

@@ -70,6 +70,8 @@ pub open spec fn sat_base(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_pee
     &&& z.cids.peer_cids.entries()[0].2 is None
     &&& z.out_log.len() == 0
     &&& z.polled.len() == 0
+    // CONN-IF: no budgeted-chain recovery (`conn_rec_step`, `conn_has_backlog`'s recovery term).
+    &&& z.rs is None
     &&& zc == SpecConn { lc: SpecLifecycle { lc: zc.lc.lc, ..z.lc }, ..z }
     &&& zc.lc.lc.phase_spec() is Closed
     &&& server_tp_wf(tp@)
@@ -184,6 +186,7 @@ proof fn lemma_sat_app(z: SpecConn, zc: SpecConn, tp: TransportParams, tp_peer: 
         conn_step_stream_write(z, z, 0, Seq::empty(), false, Err(())),
         conn_step_stream_reset(z, z, 0, 0),
         conn_step_stream_stop_sending(z, z, 0, 0),
+        conn_step_stream_release(z, z, 0),
         conn_step_poll_stream_events(z, z, Seq::empty(), Seq::empty()),
         conn_step_poll_cid_updates(z, z, Seq::empty(), Seq::empty()),
         conn_step_close(z, z, 0, false, Seq::empty(), 0),

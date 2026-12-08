@@ -41,6 +41,7 @@ impl Streams {
             Self::on_frame_acked_ensures(*old(self), *final(self), f, r),
             // QS-4: no receive history changes, nothing pushed, the peer limits kept.
             peer_quiet(*old(self), *final(self)),
+            final(self).measure() <= old(self).measure(),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;
@@ -99,6 +100,7 @@ impl Streams {
             Self::on_frame_lost_ensures(*old(self), *final(self), f),
             // QS-4: no receive history changes, nothing pushed, the peer limits kept.
             peer_quiet(*old(self), *final(self)),
+            final(self).measure() <= old(self).measure(),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;
@@ -117,6 +119,7 @@ impl Streams {
                 proof {
                     assert(forall|j: u64| #[trigger] self.rx_trace(j) == s0.rx_trace(j));
                     assert(tx_kept_but(s0, *self, None));
+                    lemma_measure_ent(s0, *self);
                 }
             },
             Frame::MaxStreams { bidi, .. } => {
@@ -124,6 +127,7 @@ impl Streams {
                 proof {
                     lemma_ids_frame(s0, *self);
                     assert(forall|j: u64| #[trigger] self.rx_trace(j) == s0.rx_trace(j));
+                    lemma_measure_ent(s0, *self);
                     assert(tx_kept_but(s0, *self, None));
                 }
             },
@@ -154,6 +158,7 @@ impl Streams {
             forall|j: u64| #[trigger] final(self).is_removed(j) == old(self).is_removed(j),
             forall|j: u64| #[trigger] final(self).tx_flight(j) == old(self).tx_flight(j),
             final(self).resets == old(self).resets,
+            final(self).measure() == old(self).measure(),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;
@@ -166,6 +171,7 @@ impl Streams {
             self.recv_op_at(id, Ghost(i), op, Ghost(s0), Ghost(0), Ghost(Seq::<Frame>::empty()));
             proof {
                 lemma_flights_same(s0, *self);
+                lemma_measure_td(s0, *self);
             }
         }
     }
@@ -182,6 +188,7 @@ impl Streams {
             final(self).wf(),
             final(self).failed == old(self).failed,
             final(self).tx_held() <= old(self).tx_held(),
+            final(self).measure() <= old(self).measure(),
             final(self).rx_conn == old(self).rx_conn,
             qs4_kept(*old(self), *final(self)),
             forall|j: u64| #[trigger] final(self).reset_code(j) == old(self).reset_code(j),
@@ -255,6 +262,7 @@ impl Streams {
             final(self).entries@[i as int].id == old(self).entries@[i as int].id,
             final(self).failed == old(self).failed,
             final(self).tx_held() <= old(self).tx_held(),
+            final(self).measure() <= old(self).measure(),
             final(self).rx_conn == old(self).rx_conn,
             qs4_kept(*old(self), *final(self)),
             final(self).ids == old(self).ids,
@@ -284,7 +292,7 @@ impl Streams {
         proof {
             lemma_entries_bound(*self);
         }
-        let mut e = Entry { id: k, recv: None, send: None, queued: false };
+        let mut e = Entry { id: k, recv: None, send: None, queued: false, released: false };
         let _ = self.entries.em_swap(k, Ghost(i), &mut e);
         proof {
             assert(entry_ok(e, s0.rx_bidi, s0.rx_uni));
@@ -297,6 +305,7 @@ impl Streams {
                 p.lemma_flight_idle();
                 p.lemma_in_flight(off, len);
             }
+            let ghost p0 = p;
             if op == 0 {
                 p.on_data_acked(off, len, fin);
             } else if op == 1 {
@@ -306,6 +315,10 @@ impl Streams {
             } else {
                 p.on_reset_lost();
             }
+            proof {
+                assert(p.ranges_held() <= p0.ranges_held() && p.td_nodes() == p0.td_nodes());
+                assert(e0.send == Some(p0));
+            }
             e.send = Some(p);
         }
         let ghost ne = e;
@@ -313,6 +326,7 @@ impl Streams {
         proof {
             assert(self.entries@ == s0.entries@.update(i as int, ne));
             lemma_swap_same_rx(s0, *self, i as int, ne);
+            lemma_send_swap_measure(s0, *self, i as int, ne);
             lemma_send_op_flight(s0, *self, i as int, e0, ne, op, off, len);
         }
     }
@@ -356,6 +370,7 @@ impl Streams {
             Self::on_frame_acked_ensures_b(*old(self), *final(self), f),
             // QS-4: no receive history changes, nothing pushed, the peer limits kept.
             peer_quiet(*old(self), *final(self)),
+            final(self).measure() <= old(self).measure(),
             old(bud).n() - final(bud).n() <= ack_send_cost(*old(self), f@) + (old(self).n_entries() - final(self).n_entries())
                 * c_gc(),
     {
@@ -392,6 +407,7 @@ impl Streams {
             Self::on_frame_lost_ensures(*old(self), *final(self), f),
             // QS-4: no receive history changes, nothing pushed, the peer limits kept.
             peer_quiet(*old(self), *final(self)),
+            final(self).measure() <= old(self).measure(),
             old(bud).n() - final(bud).n() <= ack_send_cost_lost(*old(self), f@),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
@@ -411,6 +427,7 @@ impl Streams {
                 proof {
                     assert(forall|j: u64| #[trigger] self.rx_trace(j) == s0.rx_trace(j));
                     assert(tx_kept_but(s0, *self, None));
+                    lemma_measure_ent(s0, *self);
                 }
             },
             Frame::MaxStreams { bidi, .. } => {
@@ -418,6 +435,7 @@ impl Streams {
                 proof {
                     lemma_ids_frame(s0, *self);
                     assert(forall|j: u64| #[trigger] self.rx_trace(j) == s0.rx_trace(j));
+                    lemma_measure_ent(s0, *self);
                     assert(tx_kept_but(s0, *self, None));
                 }
             },
@@ -442,6 +460,7 @@ impl Streams {
             final(self).wf(),
             final(self).failed == old(self).failed,
             final(self).tx_held() <= old(self).tx_held(),
+            final(self).measure() == old(self).measure(),
             final(self).rx_conn == old(self).rx_conn,
             qs4_kept(*old(self), *final(self)),
             forall|j: u64| #[trigger] final(self).reset_code(j) == old(self).reset_code(j),
@@ -462,6 +481,7 @@ impl Streams {
             self.recv_op_at_b(id, Ghost(i), op, Ghost(s0), Ghost(0), Ghost(Seq::<Frame>::empty()), Tracked(bud));
             proof {
                 lemma_flights_same(s0, *self);
+                lemma_measure_td(s0, *self);
             }
         }
     }
@@ -481,6 +501,7 @@ impl Streams {
             final(self).wf(),
             final(self).failed == old(self).failed,
             final(self).tx_held() <= old(self).tx_held(),
+            final(self).measure() <= old(self).measure(),
             final(self).rx_conn == old(self).rx_conn,
             qs4_kept(*old(self), *final(self)),
             forall|j: u64| #[trigger] final(self).reset_code(j) == old(self).reset_code(j),
@@ -562,6 +583,7 @@ impl Streams {
             final(self).entries@[i as int].id == old(self).entries@[i as int].id,
             final(self).failed == old(self).failed,
             final(self).tx_held() <= old(self).tx_held(),
+            final(self).measure() <= old(self).measure(),
             final(self).rx_conn == old(self).rx_conn,
             qs4_kept(*old(self), *final(self)),
             final(self).ids == old(self).ids,
@@ -591,7 +613,7 @@ impl Streams {
         proof {
             lemma_entries_bound(*self);
         }
-        let mut e = Entry { id: k, recv: None, send: None, queued: false };
+        let mut e = Entry { id: k, recv: None, send: None, queued: false, released: false };
         self.entries.em_swap_b(k, Ghost(i), &mut e, Tracked(bud));
         proof {
             assert(entry_ok(e, s0.rx_bidi, s0.rx_uni));
@@ -607,6 +629,7 @@ impl Streams {
                 p.lemma_flight_idle();
                 p.lemma_in_flight(off, len);
             }
+            let ghost p0 = p;
             if op == 0 {
                 p.on_data_acked_b(off, len, fin, Tracked(bud));
             } else if op == 1 {
@@ -616,6 +639,10 @@ impl Streams {
             } else {
                 p.on_reset_lost();
             }
+            proof {
+                assert(p.ranges_held() <= p0.ranges_held() && p.td_nodes() == p0.td_nodes());
+                assert(e0.send == Some(p0));
+            }
             e.send = Some(p);
         }
         let ghost ne = e;
@@ -623,6 +650,7 @@ impl Streams {
         proof {
             assert(self.entries@ == s0.entries@.update(i as int, ne));
             lemma_swap_same_rx(s0, *self, i as int, ne);
+            lemma_send_swap_measure(s0, *self, i as int, ne);
             lemma_send_op_flight(s0, *self, i as int, e0, ne, op, off, len);
         }
     }

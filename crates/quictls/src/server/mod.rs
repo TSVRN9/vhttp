@@ -952,12 +952,13 @@ impl<'a> QuicServer<'a> {
     }
 
     /// D13's backlog: unread CRYPTO bytes at a level TLS expects while open, a stream with bytes or its FIN left to
-    /// deliver while open, or a non-empty teardown slot.
+    /// deliver while open, a non-empty teardown slot, or (D18, CONN-IF) the recovery pump's backlog.
     pub closed spec fn has_backlog_spec(&self) -> bool {
         let c = self.h3.conn_spec();
         ||| c.phase_spec() is Open && self.crypto_pending_spec()
         ||| c.phase_spec() is Open && c.stream_backlog()
         ||| c.td_pending()
+        ||| c.rec_backlog_spec()
     }
 
     /// Unread CRYPTO bytes at a level at or above TLS's.
@@ -976,7 +977,7 @@ impl<'a> QuicServer<'a> {
     /// the send side's nodes (`Connection::rx_measure`), one while open, and a stashed datagram's room, which its
     /// refeed spends: at most `MAX_UDP_PAYLOAD` CRYPTO bytes, and an `rx_measure` of at most `rx_bound()`.
     pub closed spec fn backlog_measure(&self) -> nat {
-        self.h3.conn_spec().crypto_backlog() + self.h3.conn_spec().rx_measure() + (if self.h3.conn_spec().phase_spec()
+        self.h3.conn_spec().crypto_backlog() + self.h3.conn_spec().rx_measure() + self.h3.conn_spec().rec_measure_spec() + (if self.h3.conn_spec().phase_spec()
             is Open {
             1nat
         } else {

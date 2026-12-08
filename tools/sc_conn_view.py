@@ -45,6 +45,16 @@ DOMAIN = {
 # A view domain whose value is not one field read as is: the switch (QC-6a, ruling QC6A-R3) maps `rec` from the new
 # record stores here, with SpecConn's type, and reruns the tool.
 VIEW_EXPR = {'rec': 'self.recovery'}
+# View fields outside DOMAIN (CONN-IF, ruling QC6A2-R10): the budgeted chain's recovery `rs`, by its D18 view, so
+# `conn_has_backlog` and `backlog_step`'s clause see its backlog. Not in DOMAIN, so no vocabulary body may read it (the
+# transcription would mistype it) and no frame names it: frames come from the old chain's bodies, which do not reach
+# every `rs` write of the budgeted chain (sends, ACKs, the pump), so a frame clause on it would be a false promise.
+EXTRA_VIEW = {'rs': 'match self.rs { Some(r) => Some(r.view()), None => None }'}
+# Fields an op's budgeted body may write beyond what the old body's text shows (a frame may only be weaker than the
+# truth). CONN-IF (QC6A2-R10, accepted): `backlog_step` pumps the recovery backlog, whose acknowledged and lost
+# HANDSHAKE_DONE, NEW_CONNECTION_ID and RETIRE_CONNECTION_ID frames update `hs_done`, `local_cids` and `peer_cids`
+# (RFC 9000 §13.3).
+MAY_WRITE = {'backlog_step': {'hs_done', 'peer_cids', 'local_cids'}}
 # Connection's fields (read from its struct by main): one a vocabulary body reads must have a DOMAIN entry.
 FIELDS_ALL = set()
 OPAQUE = set()  # vocabulary accessors marked #[verifier::opaque]: their unfold and bridge reveal them
@@ -206,8 +216,14 @@ STREAMS_STEP = {
     'stream_write': ['conn_peer_step_by(old, new, write_fin(id, data.len(), fin, r), None)', 'conn_limits_kept(old, new)'],
     'stream_reset': ['conn_peer_step_by(old, new, None, Some(id))', 'conn_limits_kept(old, new)'],
 }
-for _op in ('stream_stop_sending', 'close', 'on_peer_params', 'backlog_step'):
+# CONN-IF: on_tls_alert and on_reset_candidate close (the Some to None arm) or keep the streams; on_handshake_complete
+# keeps them or closes them (its close paths).
+for _op in ('stream_stop_sending', 'close', 'on_peer_params', 'backlog_step', 'on_tls_alert', 'on_reset_candidate', 'on_handshake_complete'):
     STREAMS_STEP[_op] = ['conn_peer_step(old, new)', 'conn_limits_kept(old, new)']
+# CONN-IF (H34-R1): stream_release's step: only `id`'s release, its removal and the slot's credit (conn/stream_count.rs).
+STREAMS_STEP['stream_release'] = ['conn_release_step(old, new, id)', 'conn_limits_kept(old, new)']
+# CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs), ensured by the op's pub fns like STREAMS_STEP.
+REC_STEP = {'backlog_step': ['conn_rec_step(old, new)']}
 
 
 def conjuncts(body):
@@ -265,6 +281,9 @@ def step_of(name, text, frames):
     if op in STREAMS_STEP:
         kept.append('    // QS-4b (G1): the streams\' step and the peer limits (conn/stream_count.rs).\n' +
                     '\n'.join('    &&& ' + c for c in STREAMS_STEP[op]))
+    if op in REC_STEP:
+        kept.append('    // CONN-IF (QC6A2-R10): the recovery pump\'s progress (conn/rec_view.rs).\n' +
+                    '\n'.join('    &&& ' + c for c in REC_STEP[op]))
     doc = '/// `Connection::%s`\'s postcondition over the view (text unchanged but for the arguments\' views), less `wf`,\n' \
           '/// `settled` and the cost, which `ConnApi` states apart; plus the op\'s frame.' % op
     return doc + '\n' + sig.rstrip() + ' {\n' + '\n'.join(kept) + '\n}\n'
@@ -532,6 +551,7 @@ def bridge_file(vdefs, cdefs, paths, steps=()):
             o.append('            rec: %s,' % VIEW_EXPR['rec'])
         else:
             o.append('            %s: %s,' % (dm, val(fs[0])))
+    o += ['            %s: %s,' % (f, e) for f, e in EXTRA_VIEW.items()]
     o += ['        }', '    }', '}', '']
     for n in order:
         method, vparams, dec, body = vdefs[n]
@@ -613,7 +633,7 @@ def step_lemmas(d, step_text, frames, names):
         if op in frames:
             req.append('        frame_%s(old.view_spec(), new.view_spec()),' % op)
         sub = {vn: a for (vn, _), a in zip(vps, args)}
-        for c in STREAMS_STEP.get(op, []):
+        for c in STREAMS_STEP.get(op, []) + REC_STEP.get(op, []):
             req.append('        %s,' % re.sub(r'\b(%s)\b' % '|'.join(map(re.escape, sub)), lambda m: sub[m.group(1)], c))
         o += ['/// `%s`\'s ensures over the views is `conn_step_%s`.' % (n, op), '#[verifier::spinoff_prover]',
               'pub(super) proof fn lemma_step_%s(%s)' % (op, ', '.join('%s: %s' % p for p in cps)), '    requires'] + req + \
@@ -704,11 +724,11 @@ def main():
     # the step relations and their frames
     fns = exec_fns(lines)
     ops = sorted(n[:-len('_ensures')] for n in d if n.endswith('_ensures'))
-    for op in STREAMS_STEP:
+    for op in list(STREAMS_STEP) + list(REC_STEP) + list(MAY_WRITE):
         if op not in ops:
             sys.exit('sc_conn_view: STREAMS_STEP names %s, which has no Connection::%s_ensures' % (op, op))
     # `accept` builds a connection: no old view to frame against.
-    frames = {op: frame_of(op, writes(fns, op, set())) for op in ops if op in fns and op != 'accept'}
+    frames = {op: frame_of(op, writes(fns, op, set()) | MAY_WRITE.get(op, set())) for op in ops if op in fns and op != 'accept'}
     free_names = sorted(re.search(r'spec fn (\w+)', '\n'.join(b)).group(1) for b in frees)
     o = header(lines, "`ConnApi`'s step relations: `Connection::<op>_ensures` over `SpecConn`, with\n"
                "//! each op's frame (design §9.10).", free_names, [n for n in conn_names if n not in free_names])

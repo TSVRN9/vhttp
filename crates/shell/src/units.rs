@@ -22,7 +22,7 @@ use byteq::budget::Budget;
 #[allow(unused_imports)]
 use quic::datagram::MAX_DATAGRAM;
 #[allow(unused_imports)]
-use quic::h3_server::AppEvent;
+use quic::h3s_event::AppEvent;
 use quic::route::ConnId;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quictls::api_spec::qs_step::{pump_step, timeout_step};
