@@ -1,7 +1,8 @@
 //! H34F-R7, from the client's side (RCA 2026-12-07-h3s-contract-gaps §4): `ConnApi`'s relations alone, with no
 //! `Connection` in sight, keep a connection whose streams have ended ended. `H3ServerG` holds the streams' last state
 //! once they end (`es`) and relies on no later op bringing streams back (RFC 9000 §10). Each lemma takes one op's
-//! relation as `ConnApi` ensures it, so a relation too weak for that fails here, before any glue is written.
+//! relation as `ConnApi` ensures it, so a relation too weak for that fails here, before any glue is written. The
+//! glue's start (`accept` fresh) and the streams that appear (nothing released) are stated here the same way.
 use vstd::prelude::*;
 
 use super::conn_step::*;
@@ -10,7 +11,8 @@ use super::conn_view::*;
 use super::conn_vocab::*;
 use super::conn_vocab::unfold::{lemma_unfold_v_dead_view, lemma_unfold_v_events_spec, lemma_unfold_v_phase_spec, lemma_unfold_v_streams_view};
 #[allow(unused_imports)]
-use crate::conn::{conn_no_revival, conn_peer_step, conn_peer_step_by, write_fin};
+use crate::conn::{conn_no_revival, conn_peer_step, conn_peer_step_by, streams_fresh, write_fin};
+use crate::streams::{ev_pushed, peer_limits_kept, peer_step, peer_step_by, Streams};
 #[allow(unused_imports)]
 use crate::route::CidUpdate;
 #[allow(unused_imports)]
@@ -179,6 +181,39 @@ pub proof fn lemma_ended_stream_write(old: SpecConn, new: SpecConn, id: u64, dat
     requires conn_ended(old), conn_step_stream_write(old, new, id, data, fin, r),
     ensures conn_ended(new),
 {
+}
+
+/// H34F-R9: streams that appear (`conn_peer_step`'s `None` to `Some` arm) have released nothing, so `rel_ok`
+/// (released ==> receive side ended) holds of them.
+pub proof fn lemma_opened_unreleased(old: SpecConn, new: SpecConn)
+    requires
+        conn_peer_step(old, new),
+        old.streams.streams is None,
+        new.streams.streams is Some,
+    ensures
+        forall|x: u64| !#[trigger] new.streams.streams->0.is_released(x),
+{
+    reveal(peer_step);
+    let s1 = new.streams.streams->0;
+    let n = ev_pushed(old.streams.events, new.streams.events);
+    let s = choose|s: Streams| streams_fresh(s) && peer_limits_kept(s, s1) && #[trigger] peer_step(s, s1, n);
+    assert(peer_step(s, s1, n));
+}
+
+/// `lemma_opened_unreleased` for the ops stated with `conn_peer_step_by` (`stream_write`, `stream_reset`).
+pub proof fn lemma_opened_unreleased_by(old: SpecConn, new: SpecConn, fin: Option<u64>, rst: Option<u64>)
+    requires
+        conn_peer_step_by(old, new, fin, rst),
+        old.streams.streams is None,
+        new.streams.streams is Some,
+    ensures
+        forall|x: u64| !#[trigger] new.streams.streams->0.is_released(x),
+{
+    reveal(peer_step_by);
+    let s1 = new.streams.streams->0;
+    let n = ev_pushed(old.streams.events, new.streams.events);
+    let s = choose|s: Streams| streams_fresh(s) && peer_limits_kept(s, s1) && #[trigger] peer_step_by(s, s1, n, fin, rst);
+    assert(peer_step_by(s, s1, n, fin, rst));
 }
 
 /// H34F-R8: `accept`'s connection has no streams, no dead streams and no event, so the glue starts with `es` empty.

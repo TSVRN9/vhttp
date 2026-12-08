@@ -145,10 +145,12 @@ CONN-IF2 (rulings H34F-R7..R10).
   - per op, `lemma_ended_<op>`: `conn_ended(old)` (out of Open, no streams) and the op's relation give
     `conn_ended(new)`, for all 19 step relations;
   - `lemma_ended_by_close`: a Some->None step leaves the connection ended;
-  - `lemma_accept_fresh`: accept's connection has no streams, no dead streams and no event.
+  - `lemma_accept_fresh`: accept's connection has no streams, no dead streams and no event;
+  - `lemma_opened_unreleased` (and `_by`): streams that appear through the `None` to `Some` arm have released nothing.
 
   A relation too weak for the glue's `es` invariant fails there before any glue is written. Had the lemmas existed,
-  gaps 1 and 2 would have failed them, and so would the `dead` form, through `backlog_step`. This is the C25 row's
+  each of gaps 1-3 would have failed one of them, and so would the `dead` form, through `backlog_step`. For gap 3
+  this was checked: with `streams_fresh`'s new conjunct removed, both `lemma_opened_unreleased` lemmas fail. This is the C25 row's
   class-level catch (a per-method preservation lemma for the client's invariant), applied to `ConnApi` and the
   streams-ended invariant. A new client invariant over `ConnApi` gets its own such module before its glue is planned.
 - **Evidence**:
