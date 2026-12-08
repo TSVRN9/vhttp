@@ -24,12 +24,12 @@ fn cv_content_rfc8446_example() {
 #[test]
 fn ecdsa_verifies() {
     let key = SigningKey::EcdsaP256(ECDSA_D);
-    let sig = sign_cv(&key, &[0x5a; 32], &[0; 32]).unwrap();
+    let sig = sign_cv(&key, &[0x5a; 32], &[0; 32]).0.unwrap();
     assert_eq!(sig[0], 0x30);
     assert!(sig.len() <= 72);
     assert!(ec_verify(&cv_content(&[0x5a; 32]), &sig));
-    assert_eq!(sign_cv(&key, &[0x5a; 32], &[0; 32]).unwrap(), sig);
-    assert_eq!(sign_cv(&key, &[0x5a; 32], &[9; 32]).unwrap(), sig);
+    assert_eq!(sign_cv(&key, &[0x5a; 32], &[0; 32]).0.unwrap(), sig);
+    assert_eq!(sign_cv(&key, &[0x5a; 32], &[9; 32]).0.unwrap(), sig);
 }
 
 #[test]
@@ -37,10 +37,10 @@ fn rsa_verifies() {
     let key = SigningKey::Rsa(tls::config::RsaKey(rsa_key()));
     let content = cv_content(&[0x5a; 32]);
     let pk = RsaPublicKeyComponents { n: &RSA_N[..], e: &RSA_E[..] };
-    let sig = sign_cv(&key, &[0x5a; 32], &[0x33; 32]).unwrap();
+    let sig = sign_cv(&key, &[0x5a; 32], &[0x33; 32]).0.unwrap();
     assert_eq!(sig.len(), 256);
     pk.verify(&RSA_PSS_2048_8192_SHA256, &content, &sig).unwrap();
-    let sig2 = sign_cv(&key, &[0x5a; 32], &[0x34; 32]).unwrap();
+    let sig2 = sign_cv(&key, &[0x5a; 32], &[0x34; 32]).0.unwrap();
     assert_ne!(sig, sig2);
     pk.verify(&RSA_PSS_2048_8192_SHA256, &content, &sig2).unwrap();
 }
@@ -48,13 +48,13 @@ fn rsa_verifies() {
 #[test]
 fn ecdsa_invalid_scalar() {
     let key = SigningKey::EcdsaP256([0; 32]);
-    assert_eq!(sign_cv(&key, &[0x5a; 32], &[0; 32]), Err(0x150));
+    assert_eq!(sign_cv(&key, &[0x5a; 32], &[0; 32]).0, Err(0x150));
 }
 
 #[test]
 fn wrong_context_fails() {
     let key = SigningKey::EcdsaP256(ECDSA_D);
-    let sig = sign_cv(&key, &[0x5a; 32], &[0; 32]).unwrap();
+    let sig = sign_cv(&key, &[0x5a; 32], &[0; 32]).0.unwrap();
     let mut content = cv_content(&[0x5a; 32]);
     assert_eq!(content[64], b'T');
     content[64] = b't';

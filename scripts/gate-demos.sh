@@ -1944,6 +1944,12 @@ expect_fail "ct-binary: --digests without a file" "usage: ct-binary.sh" "$root/s
 cs() { "$root/scripts/ct-structure.sh" "$tmp/cs"; }
 csfresh() { rm -rf "$tmp/cs"; mkdir -p "$tmp/cs"; cp -r "$root/target/ct-binary/ct-binary/syms" "$root/target/ct-binary/ct-binary/fn" "$tmp/cs/"; }
 csfn() { k=$(awk -F'\t' -v s="$1" '$2 == s { print $1 }' "$tmp/cs/syms"); [ -n "$k" ] || die "ct-structure demo: no $1 in the dump"; echo "$tmp/cs/fn/$k"; }
+# csre G: ct-structure.sh's relre (a call to G by symbol, or by its .text section when G is local to the caller's
+# codegen unit), so a demo's edit follows the gate across codegen-unit splits; csdel G F deletes F's calls to G and dies
+# when there are none, so a demo cannot pass by planting nothing.
+csre() { m=${1#crypto::}; f=${m#*::}; m=${m%%::*}; printf '^R_X86_64_PLT32 (%s|\\.text\\._R[^ ]*_6crypto%s%s%s%s)-0x4$' "$1" "${#m}" "$m" "${#f}" "$f"; }
+csdel() { grep -Eq "$(csre "$1")" "$2" || die "ct-structure demo: no call to $1 in $2"; grep -Ev "$(csre "$1")" "$2" > "$2.t"; mv "$2.t" "$2"; }
+csget() { grep -E -m"$3" "$(csre "$1")" "$2" || die "ct-structure demo: no call to $1 in $2"; }
 csfresh
 expect_pass "ct-structure: the real build's dump" cs
 f=$(csfn crypto::rsa::pow_step_ct)
@@ -1959,37 +1965,37 @@ expect_fail "ct-structure: a loop in pow_step_ct" "crypto::rsa::pow_step_ct is n
 csfresh; sed -i '1a jmp *%rax' "$(csfn crypto::rsa::pow_step_ct)"
 expect_fail "ct-structure: an indirect jmp in pow_step_ct" "crypto::rsa::pow_step_ct is not straight-line (first: jmp *%rax" cs
 csfresh; f=$(csfn crypto::rsa::pow_step_ct)
-sed -i '/_6crypto6bignum8select_n-0x4$/d' "$f"
+csdel crypto::bignum::select_n "$f"
 expect_fail "ct-structure: select_n inlined into pow_step_ct" "crypto::rsa::pow_step_ct has 0 PLT32 calls to crypto::bignum::select_n" cs
 expect_fail "ct-structure: select_n inlined into pow_step_ct (callers)" "the fns calling crypto::bignum::select_n are { }" cs
-csfresh; grep '_6crypto6bignum8select_n-0x4$' "$(csfn crypto::rsa::pow_step_ct)" >> "$(csfn crypto::bignum::cond_sub)"
+csfresh; csget crypto::bignum::select_n "$(csfn crypto::rsa::pow_step_ct)" 1 >> "$(csfn crypto::bignum::cond_sub)"
 expect_fail "ct-structure: a second select_n caller" "the fns calling crypto::bignum::select_n are { crypto::bignum::cond_sub crypto::rsa::pow_step_ct }" cs
-csfresh; grep -m1 '_6crypto3rsa11pow_step_ct-0x4$' "$(csfn crypto::rsa::rsasp1)" >> "$(csfn crypto::bignum::cond_sub)"
+csfresh; csget crypto::rsa::pow_step_ct "$(csfn crypto::rsa::rsasp1)" 1 >> "$(csfn crypto::bignum::cond_sub)"
 expect_fail "ct-structure: a second pow_step_ct caller" "the fns calling crypto::rsa::pow_step_ct are { crypto::bignum::cond_sub crypto::rsa::rsasp1 }" cs
-csfresh; sed -i '/_6crypto4p25615scalar_in_range-0x4$/d' "$(csfn crypto::p256::p256_ecdh)"
+csfresh; csdel crypto::p256::scalar_in_range "$(csfn crypto::p256::p256_ecdh)"
 expect_fail "ct-structure: scalar_in_range inlined into p256_ecdh" "crypto::p256::p256_ecdh has 0 PLT32 calls to crypto::p256::scalar_in_range, the audit read 1 (ge)" cs
 csfresh; sed -i 's/^neg /not /' "$(csfn crypto::bignum::ct_mask)"
 expect_fail "ct-structure: ct_mask's body changed" "crypto::bignum::ct_mask's body is not mov neg ret" cs
 csfresh; grep -P '\tcrypto::p256::scalar_in_range$' "$tmp/cs/syms" | sed 's/^[0-9]*/999/' >> "$tmp/cs/syms"
 expect_fail "ct-structure: scalar_in_range defined twice" "crypto::p256::scalar_in_range is not one out-of-line function" cs
 csfresh; f=$(csfn crypto::rsa::rsasp1)
-grep -m1 '_6crypto3rsa11pow_step_ct-0x4$' "$f" >> "$f"
+csget crypto::rsa::pow_step_ct "$f" 1 >> "$f"
 expect_fail "ct-structure: a ninth pow_step_ct call in rsasp1" "crypto::rsa::rsasp1 has 9 PLT32 calls to crypto::rsa::pow_step_ct, the audit read 8 (eq)" cs
 csfresh; f=$(csfn crypto::rsa::rsasp1)
-l=$(grep -n -m1 '_6crypto3rsa11pow_step_ct-0x4$' "$f" | cut -d: -f1)
+l=$(grep -n -E -m1 "$(csre crypto::rsa::pow_step_ct)" "$f" | cut -d: -f1)
 sed -i "${l}a test %rcx,%rcx\nje 100 <crypto::rsa::rsasp1+0x100>" "$f"
 expect_fail "ct-structure: a jcc between rsasp1's pow_step_ct calls" "crypto::rsa::rsasp1 has a branch between its byte load and its last call to crypto::rsa::pow_step_ct (first: je" cs
 csfresh; f=$(csfn crypto::rsa::rsasp1)
-l=$(grep -n -m1 '_6crypto3rsa11pow_step_ct-0x4$' "$f" | cut -d: -f1)
+l=$(grep -n -E -m1 "$(csre crypto::rsa::pow_step_ct)" "$f" | cut -d: -f1)
 l=$(awk -v l="$l" 'NR < l && $1 == "movzbl" { k = NR } END { print k }' "$f")
 sed -i "${l}a test \$0x80,%ecx\njne 100 <crypto::rsa::rsasp1+0x100>" "$f"
 expect_fail "ct-structure: a branch on the byte before the first pow_step_ct call" "crypto::rsa::rsasp1 has a branch between its byte load and its last call to crypto::rsa::pow_step_ct (first: jne" cs
 csfresh; f=$(csfn crypto::rsa::rsasp1)
-l=$(grep -n -m1 '_6crypto3rsa11pow_step_ct-0x4$' "$f" | cut -d: -f1)
+l=$(grep -n -E -m1 "$(csre crypto::rsa::pow_step_ct)" "$f" | cut -d: -f1)
 sed -i "1,${l}{/^movzbl /d}" "$f"
 expect_fail "ct-structure: no byte load before rsasp1's first pow_step_ct call" "(first: no byte load (movzbl) before the first call)" cs
 csfresh; f=$(csfn crypto::rsa::rsasp1)
-sed -i '/_6crypto3rsa11pow_step_ct-0x4$/d' "$f"
+csdel crypto::rsa::pow_step_ct "$f"
 expect_fail "ct-structure: no pow_step_ct call in rsasp1" "(first: no call at all)" cs
 csfresh; sed 's/^nojcc-between /bogus-kind /' "$root/scripts/ct-structure.sh" > "$tmp/cs-unknown.sh"
 expect_fail "ct-structure: an unknown rule kind" "ct-structure: unknown rule bogus-kind" sh "$tmp/cs-unknown.sh" "$tmp/cs"

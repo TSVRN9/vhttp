@@ -1,8 +1,8 @@
 diff --git a/crates/tls/src/flight_s.rs b/crates/tls/src/flight_s.rs
-index 13d42e71..1d8d6967 100644
+index a0385e53..b39005d8 100644
 --- a/crates/tls/src/flight_s.rs
 +++ b/crates/tls/src/flight_s.rs
-@@ -335,6 +335,7 @@ pub open spec fn allowed_flight_err(
+@@ -337,6 +337,7 @@ pub open spec fn allowed_flight_err(
      e: u64,
  ) -> bool {
      spec_flight(cfg, tp, t0, ch, chain, scheme, share, rand) == Err::<SpecFlight, u64>(e)

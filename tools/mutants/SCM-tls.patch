@@ -1,8 +1,8 @@
 diff --git a/crates/tls/src/api.rs b/crates/tls/src/api.rs
-index f3f103bc..a1256bf4 100644
+index 7193f041..c8822539 100644
 --- a/crates/tls/src/api.rs
 +++ b/crates/tls/src/api.rs
-@@ -117,6 +117,7 @@ pub open spec fn allowed_tls_err(
+@@ -119,6 +119,7 @@ pub open spec fn allowed_tls_err(
  ) -> bool {
      ||| spec_on_crypto(cfg, tp, hs, level, data, rand).1 == Err::<Seq<SpecTlsEvent>, u64>(e)
      ||| e == ALERT_INTERNAL_ERROR && tls_signing_unavailable(cfg, level)

@@ -26,8 +26,8 @@ fn rfc5903_ecdh() {
     assert_eq!(p256_public_key(&i).0.unwrap().to_vec(), gi);
     assert_eq!(p256_public_key(&r).0.unwrap().to_vec(), gr);
     let z = h("d6840f6b42f6edafd13116e0e12565202fef8e9ece7dce03812464d04b9442de");
-    assert_eq!(p256_ecdh(&i, &gr).unwrap().to_vec(), z);
-    assert_eq!(p256_ecdh(&r, &gi).unwrap().to_vec(), z);
+    assert_eq!(p256_ecdh(&i, &gr).0.unwrap().to_vec(), z);
+    assert_eq!(p256_ecdh(&r, &gi).0.unwrap().to_vec(), z);
 }
 
 #[test]
@@ -35,29 +35,29 @@ fn ecdh_rejects_invalid() {
     let (i, gr) = (h(I), h(GR));
     let mut off = gr.clone();
     off[64] ^= 1;
-    assert!(p256_ecdh(&i, &off).is_none());
-    assert!(p256_ecdh(&i, &gr[..64]).is_none());
-    assert!(p256_ecdh(&i, &gr[1..]).is_none());
+    assert!(p256_ecdh(&i, &off).0.is_none());
+    assert!(p256_ecdh(&i, &gr[..64]).0.is_none());
+    assert!(p256_ecdh(&i, &gr[1..]).0.is_none());
     let mut comp = gr[..33].to_vec();
     comp[0] = 0x03;
-    assert!(p256_ecdh(&i, &comp).is_none());
+    assert!(p256_ecdh(&i, &comp).0.is_none());
     comp[0] = 0x02;
-    assert!(p256_ecdh(&i, &comp).is_none());
-    assert!(p256_ecdh(&i, &[&gr[..], &[0x00]].concat()).is_none());
-    assert!(p256_ecdh(&i, &[0x00]).is_none());
+    assert!(p256_ecdh(&i, &comp).0.is_none());
+    assert!(p256_ecdh(&i, &[&gr[..], &[0x00]].concat()).0.is_none());
+    assert!(p256_ecdh(&i, &[0x00]).0.is_none());
     let y0 = "66485c780e2f83d72433bd5d84a06bb6541c2af31dae871728bf856a174f93f4";
     let xp = h(&format!("04 ffffffff00000001000000000000000000000000ffffffffffffffffffffffff {y0}"));
-    assert!(p256_ecdh(&i, &xp).is_none());
+    assert!(p256_ecdh(&i, &xp).0.is_none());
     let x0 = h(&format!("04 {} {y0}", "00".repeat(32)));
-    assert!(p256_ecdh(&i, &x0).is_some());
+    assert!(p256_ecdh(&i, &x0).0.is_some());
     let x1 = "09e78d4ef60d05f750f6636209092bc43cbdd6b47e11a9de20a9feb2a50bb96c";
     let yp1 = h(&format!("04 {x1} ffffffff00000001000000000000000000000001000000000000000000000000"));
-    assert!(p256_ecdh(&i, &yp1).is_none());
+    assert!(p256_ecdh(&i, &yp1).0.is_none());
     let y1 = h(&format!("04 {x1} {}01", "00".repeat(31)));
-    assert!(p256_ecdh(&i, &y1).is_some());
-    assert!(p256_ecdh(&[0u8; 32], &gr).is_none());
-    assert!(p256_ecdh(&P256_N, &gr).is_none());
-    assert!(p256_ecdh(&[0xff; 32], &gr).is_none());
+    assert!(p256_ecdh(&i, &y1).0.is_some());
+    assert!(p256_ecdh(&[0u8; 32], &gr).0.is_none());
+    assert!(p256_ecdh(&P256_N, &gr).0.is_none());
+    assert!(p256_ecdh(&[0xff; 32], &gr).0.is_none());
 }
 
 #[test]
@@ -155,7 +155,7 @@ fn ecdh_matches_rustcrypto() {
     for (d, q) in &pairs {
         let want = rc_ecdh(d, q);
         assert!(want.is_some());
-        assert_eq!(p256_ecdh(d, q).map(|z| z.to_vec()), want, "{d:02x?} {q:02x?}");
+        assert_eq!(p256_ecdh(d, q).0.map(|z| z.to_vec()), want, "{d:02x?} {q:02x?}");
     }
 }
 
@@ -171,11 +171,11 @@ fn ecdh_peer_edge_cases() {
     for peer in [&g, &neg_g, &x0, &y1] {
         let want = rc_ecdh(&i, peer);
         assert!(want.is_some(), "{peer:02x?}");
-        assert_eq!(p256_ecdh(&i, peer).map(|z| z.to_vec()), want, "{peer:02x?}");
+        assert_eq!(p256_ecdh(&i, peer).0.map(|z| z.to_vec()), want, "{peer:02x?}");
     }
     // dG's x is the public key's x; (n - 1)G = -G has x = Gx.
-    assert_eq!(p256_ecdh(&i, &g).unwrap().to_vec(), h(GI)[1..33].to_vec());
+    assert_eq!(p256_ecdh(&i, &g).0.unwrap().to_vec(), h(GI)[1..33].to_vec());
     let nm1 = sub_be(&P256_N, &small(1));
-    assert_eq!(p256_ecdh(&nm1, &g).map(|z| z.to_vec()), rc_ecdh(&nm1, &g));
-    assert_eq!(p256_ecdh(&nm1, &g).unwrap(), P256_GX);
+    assert_eq!(p256_ecdh(&nm1, &g).0.map(|z| z.to_vec()), rc_ecdh(&nm1, &g));
+    assert_eq!(p256_ecdh(&nm1, &g).0.unwrap(), P256_GX);
 }

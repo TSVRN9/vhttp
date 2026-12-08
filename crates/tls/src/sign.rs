@@ -71,18 +71,19 @@ pub fn cv_content(th: &[u8; 32]) -> (r: Vec<u8>)
     r.into_vec()
 }
 
-fn sign_ecdsa(d: &[u8; 32], content: &Vec<u8>) -> (r: Option<Vec<u8>>)
+fn sign_ecdsa(d: &[u8; 32], content: &Vec<u8>) -> (r: (Option<Vec<u8>>, Ghost<nat>))
     requires
         content@.len() == 130,
     ensures
-        r.deep_view() == spec_cv_raw(SpecSigningKey::EcdsaP256(d@), content@, Seq::empty()),
+        r.0.deep_view() == spec_cv_raw(SpecSigningKey::EcdsaP256(d@), content@, Seq::empty()),
+        r.1@ <= c_p256_ecdsa_sign(),
 {
     hide(spec_ecdsa_p256_sha256_sign);
-    let sg = p256_ecdsa_sign(d, content);
+    let (sg, w) = p256_ecdsa_sign(d, content);
     match sg {
         None => {
             assert(spec_ecdsa_p256_sha256_sign(d@, content@) is None);
-            None
+            (None, w)
         },
         Some(rs) => {
             proof {
@@ -92,7 +93,7 @@ fn sign_ecdsa(d: &[u8; 32], content: &Vec<u8>) -> (r: Option<Vec<u8>>)
             serialize_ecdsa_der_cap(&rs, &mut der);
             assert(spec_ecdsa_p256_sha256_sign(d@, content@) == Some(rs@));
             assert(der@ == spec_ecdsa_der(rs@));
-            Some(der.into_vec())
+            (Some(der.into_vec()), w)
         },
     }
 }
@@ -105,31 +106,49 @@ fn sign_ecdsa(d: &[u8; 32], content: &Vec<u8>) -> (r: Option<Vec<u8>>)
 //# MUST NOT be used in any signatures of CertificateVerify messages.
 /// The two key kinds sign with `ecdsa_secp256r1_sha256` (SHA-256) and `rsa_pss_rsae_sha256`
 /// (RSASSA-PSS, SHA-256) only. `salt` is ignored for ECDSA (RFC 6979).
-pub fn sign_cv(key: &SigningKey, th: &[u8; 32], salt: &[u8; 32]) -> (r: Result<Vec<u8>, u64>)
+#[verifier::spinoff_prover]
+pub fn sign_cv(key: &SigningKey, th: &[u8; 32], salt: &[u8; 32]) -> (res: (Result<Vec<u8>, u64>, Ghost<nat>))
     requires
         key_wf(key@),
     ensures
-        r matches Ok(s) ==> spec_cv_signature(key@, th@, salt@) == Some(s@),
-        r matches Err(e) ==> e == ALERT_INTERNAL_ERROR,
-        r is Ok <==> spec_cv_signature(key@, th@, salt@) is Some,
+        res.0 matches Ok(s) ==> spec_cv_signature(key@, th@, salt@) == Some(s@),
+        res.0 matches Err(e) ==> e == ALERT_INTERNAL_ERROR,
+        res.0 is Ok <==> spec_cv_signature(key@, th@, salt@) is Some,
+        res.1@ <= c_sign_pk(),
 {
     let content = cv_content(th);
-    let sig: Vec<u8> = match key {
+    let (sig, w): (Vec<u8>, Ghost<nat>) = match key {
         SigningKey::EcdsaP256(d) => {
+            proof {
+                assert(c_p256_ecdsa_sign() <= c_sign_pk()) by (compute);
+            }
             match sign_ecdsa(d, &content) {
-                Some(s) => s,
-                None => return Err(ALERT_INTERNAL_ERROR),
+                (Some(s), w) => (s, w),
+                (None, w) => return (Err(ALERT_INTERNAL_ERROR), w),
             }
         },
-        SigningKey::Rsa(k) => rsa_pss_sha256_sign(&k.0, &content, salt),
+        SigningKey::Rsa(k) => {
+            let (s, Ghost(w)) = rsa_pss_sha256_sign(&k.0, &content, salt);
+            proof {
+                lemma_c_rsa_sign_max(k.0.n@.len(), k.0.d@.len(), bitlen(k.0@.n));
+            }
+            (s, Ghost(w))
+        },
     };
     //= https://www.rfc-editor.org/rfc/rfc8446#section-4.4.3
     //# Servers MUST send this message when authenticating
     //# via a certificate.
     if sig.len() > 0xffff {
-        return Err(ALERT_INTERNAL_ERROR);
+        return (Err(ALERT_INTERNAL_ERROR), w);
     }
-    Ok(sig)
+    (Ok(sig), w)
+}
+
+/// The most work a signature's public-key operation does (`sign_cv`'s Ghost result): ECDSA P-256's
+/// `c_p256_ecdsa_sign`, or at the largest key `rsa_key_wf` admits `c_rsa_sign_max`. `cv_content`'s fill, the DER
+/// serialization, `sha256` and `hmac_sha256` state none (carryover sc-sign-unstated).
+pub open spec fn c_sign_pk() -> nat {
+    c_rsa_sign_max()
 }
 
 } // verus!

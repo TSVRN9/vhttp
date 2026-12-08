@@ -27,6 +27,13 @@
   - `x_flight` and the shell's per-turn sums to absorb the larger constants.
 
   These touch tls's handshake budget and the shell's T8 sums, outside SH-COST's brief, which covers the loader's
-  callees. They are owned by carryover sc-tls-kx-cost.
+  callees. They were owned by carryover sc-tls-kx-cost.
+- **Closed (KX-COST, 2026-12-08)**: `p256_ecdh`, `p256_ecdsa_sign`, `rsa_pss_sha256_sign` (with `rsa_pss_sign_inner`,
+  `emsa_pss_encode_exec`, `mgf1_exec`, `modulus_bits`) and `tls::sign::sign_cv` return their work as `Ghost<nat>`.
+  `flight_s` binds each at its tick and asserts it covered (`assert(w1 <= K_P256)`, `assert(w <= K_SIGN)`), so a
+  constant below the work fails Verus. `K_P256` is 0x2_4140 (`c_p256_public_key()`), `K_SIGN` is 0x684_0000
+  (`c_sign_pk()` = `c_rsa_sign_max()` = 0x680_0000, the RSA-4096 signer, plus 0x4_0000 for the callees that still state
+  nothing: carryover sc-sign-unstated). `x_flight`, `c_tls_flight`, `c_qs_unit` and the shell's `lemma_turn_cost` rose
+  with them.
 - **Evidence**: crates/tls/src/flight_s.rs `K_P256`, `K_SIGN` and the `tick(Tracked(b), K_P256)` before
   `p256_public_key(d)`; crates/crypto/src/p256.rs `c_p256_public_key`; crates/crypto/src/rsa.rs `c_rsasp1`.
