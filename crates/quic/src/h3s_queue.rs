@@ -53,6 +53,22 @@ pub proof fn lemma_bytes_update(s: Seq<SpecPending>, i: int, e: SpecPending)
     }
 }
 
+/// A prefix holds at most the whole's bytes.
+pub proof fn lemma_bytes_prefix_le(v: Seq<SpecPending>, k: int)
+    requires
+        0 <= k <= v.len(),
+    ensures
+        h3s_pending_bytes(v.take(k)) <= h3s_pending_bytes(v),
+    decreases v.len(),
+{
+    if k < v.len() {
+        lemma_bytes_prefix_le(v.drop_last(), k);
+        assert(v.drop_last().take(k) =~= v.take(k));
+    } else {
+        assert(v.take(k) =~= v);
+    }
+}
+
 /// Where entry `j` of the swapped queue came from.
 pub open spec fn pq_src(j: int, i: int, n: int) -> int {
     if j == i { n } else { j }
@@ -169,6 +185,78 @@ impl PendQ {
             ) =~= self.view().push(SpecPending { id: e.id, data: e.data@, off: 0, fin: e.fin }));
         }
         self.entries.push(e);
+    }
+
+    /// The bytes the queue holds (a scan of the constant capacity).
+    pub fn bytes(&self) -> (r: usize)
+        requires
+            self.wf(),
+        ensures
+            r == h3s_pending_bytes(self.view()),
+    {
+        let n = self.entries.len();
+        let mut k: usize = 0;
+        let mut s: usize = 0;
+        proof {
+            self.entries.lemma_wf();
+            assert(self.view().take(0) =~= Seq::<SpecPending>::empty());
+        }
+        while k < n
+            invariant
+                self.wf(),
+                n == self.entries@.len(),
+                k <= n,
+                n <= H3S_PENDING_CAP,
+                s == h3s_pending_bytes(self.view().take(k as int)),
+                s <= H3S_PENDING_BYTES,
+            decreases n - k,
+        {
+            let l = self.entries.index(k).data.len();
+            proof {
+                let v = self.view();
+                assert(v.take(k as int + 1).drop_last() =~= v.take(k as int));
+                assert(v.take(k as int + 1).last() == v[k as int]);
+                assert(v[k as int].data.len() == l);
+                // each prefix is within the whole: the sum only grows
+                let w = v.take(k as int + 1);
+                assert(h3s_pending_bytes(w) == s + l);
+                lemma_bytes_prefix_le(v, k as int + 1);
+            }
+            s = s + l;
+            k += 1;
+        }
+        proof {
+            assert(self.view().take(n as int) =~= self.view());
+        }
+        s
+    }
+
+    /// Entry `i` written up to `off`: the data stays whole.
+    pub fn set_off(&mut self, i: usize, off: usize)
+        requires
+            old(self).wf(),
+            i < old(self).view().len(),
+            off <= old(self).view()[i as int].data.len(),
+        ensures
+            final(self).wf(),
+            final(self).cur == old(self).cur,
+            final(self).view() == old(self).view().update(
+                i as int,
+                SpecPending { off: off as nat, ..old(self).view()[i as int] },
+            ),
+    {
+        proof {
+            self.entries.lemma_wf();
+        }
+        let e = self.entries.replace(i, PEntry { id: 0, data: Vec::new(), off: 0, fin: false });
+        let e2 = PEntry { id: e.id, data: e.data, off, fin: e.fin };
+        self.entries.set(i, e2);
+        proof {
+            let v0 = old(self).view();
+            let w = SpecPending { off: off as nat, ..v0[i as int] };
+            assert(self.view() =~= v0.update(i as int, w));
+            lemma_bytes_update(v0, i as int, w);
+        }
     }
 
     /// Stream `id`'s entry removed (its writes are dropped: H34-R2). The others stay.
