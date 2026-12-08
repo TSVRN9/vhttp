@@ -755,6 +755,8 @@ impl Streams {
             peer_step(*old(self), *final(self), ev_pushed(old(ev)@, final(ev)@)),
             ev_appended(old(ev)@, final(ev)@),
             peer_limits_kept(*old(self), *final(self)),
+            // H34F-R14: the events appended weigh at most the frame's load.
+            h3s_events_load(ev_pushed(old(ev)@, final(ev)@)) <= crate::crypto_count::frame_load(f@),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost q0 = *self;
@@ -1481,6 +1483,8 @@ impl Streams {
             peer_step(*old(self), *final(self), ev_pushed(old(ev)@, final(ev)@)),
             ev_appended(old(ev)@, final(ev)@),
             peer_limits_kept(*old(self), *final(self)),
+            // H34F-R14: the events appended weigh at most the frame's load.
+            h3s_events_load(ev_pushed(old(ev)@, final(ev)@)) <= crate::crypto_count::frame_load(f@),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost q0 = *self;

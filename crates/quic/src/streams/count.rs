@@ -553,6 +553,35 @@ pub open spec fn ev_appended(ev0: Seq<StreamEvent>, ev1: Seq<StreamEvent>) -> bo
     event_views(ev1) == event_views(ev0) + ev_pushed(ev0, ev1)
 }
 
+/// The stream events' load: each event one unit, a data event its bytes besides (ruling H34F-R14: what h3 is fed).
+pub open spec fn h3s_events_load(e: Seq<SpecStreamEvent>) -> nat
+    decreases e.len(),
+{
+    if e.len() == 0 {
+        0
+    } else {
+        h3s_events_load(e.drop_last()) + match e.last() {
+            SpecStreamEvent::Data { data, .. } => data.len() + 1,
+            _ => 1nat,
+        }
+    }
+}
+
+/// `h3s_events_load` adds over a concatenation.
+pub proof fn lemma_events_load_cat(a: Seq<SpecStreamEvent>, b: Seq<SpecStreamEvent>)
+    ensures
+        h3s_events_load(a + b) == h3s_events_load(a) + h3s_events_load(b),
+    decreases b.len(),
+{
+    if b.len() == 0 {
+        assert(a + b =~= a);
+    } else {
+        lemma_events_load_cat(a, b.drop_last());
+        assert((a + b).drop_last() =~= a + b.drop_last());
+        assert((a + b).last() == b.last());
+    }
+}
+
 proof fn lemma_rx_of_add(a: Seq<SpecStreamEvent>, b: Seq<SpecStreamEvent>, x: u64)
     ensures
         rx_of(a + b, x) == rx_of(a, x) + rx_of(b, x),
@@ -905,7 +934,10 @@ pub(super) proof fn lemma_frame_step(
         peer_step(s0, s1, ev_pushed(ev0, ev1)),
         ev_appended(ev0, ev1),
         peer_limits_kept(s0, s1),
+        // H34F-R14.
+        h3s_events_load(ev_pushed(ev0, ev1)) <= crate::crypto_count::frame_load(f),
 {
+    lemma_frame_load(s0, s1, f, ev0, ev1, r);
     let v0 = event_views(ev0);
     let v1 = event_views(ev1);
     let n = ev_pushed(ev0, ev1);

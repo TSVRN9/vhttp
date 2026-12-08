@@ -59,6 +59,9 @@ use crate::datagram::plain_wf;
 use crate::protect::plains_view;
 #[cfg(verus_keep_ghost)]
 use crate::recv_stream::event_views;
+// H34F-R14: moved beside `ev_pushed` (conn's `on_datagram` bounds its events by it); re-exported for the glue.
+#[cfg(verus_keep_ghost)]
+pub use crate::streams::h3s_events_load;
 #[cfg(verus_keep_ghost)]
 use crate::tp::peer_tp_wf;
 #[cfg(verus_keep_ghost)]
@@ -135,20 +138,6 @@ pub open spec fn h3s_out_view(r: Option<OutDatagram>) -> Option<SpecOutDatagram>
     match r {
         Some(d) => Some(d@),
         None => None,
-    }
-}
-
-/// The stream events' load: each event one unit, a data event its bytes besides.
-pub open spec fn h3s_events_load(e: Seq<SpecStreamEvent>) -> nat
-    decreases e.len(),
-{
-    if e.len() == 0 {
-        0
-    } else {
-        h3s_events_load(e.drop_last()) + match e.last() {
-            SpecStreamEvent::Data { data, .. } => data.len() + 1,
-            _ => 1nat,
-        }
     }
 }
 

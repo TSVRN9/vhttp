@@ -17,14 +17,21 @@
 #   verdict <path>          the root's return value is public: checked to be a manifest root whose return type is a
 #                           bool, alone or beside ghost values (an accept bit ct-check computed in constant time)
 #   length  <path> <f>      field <f> (its index, in decimal) of struct <path> is a buffer's length or capacity (spec D7):
-#                           a copy of it carries no taint; the rule applies only where the field's type is `usize` or a
-#                           one-field wrapper of one (no pointer), checked at each read
+#                           a copy of it, or a pointer to it, carries no taint; the rule applies only where the field's
+#                           type is `usize` or a one-field wrapper of one (no pointer), checked at each read; every write
+#                           into it in an analysed fn is checked untainted (a field write, the struct's aggregate, a cast
+#                           into a type holding it, a pointer to it), so the entry claims only which field is a length
+#   fresh   <path>          a fn with no body whose pointer result, and every pointer it writes through its arguments,
+#                           point only into its arguments' memory or a fresh allocation (crates/ctmir/src/taint_org.rs: a
+#                           call to any other fn with no body may hand out a pointer into memory the reach cannot follow,
+#                           a static or exposed memory, and a tainted local that may hold such a pointer fails)
 #
 # Every entry carries a `# reason`. A `source` or `public` entry that names no node, an `exclude` entry that no secret
 # reaches or whose every reached instance is clean (needless), a `verdict` entry naming no such root, and a `length` entry
-# naming no struct field of a length's type in any dump (stale) or that no read of a tainted value relies on (needless)
+# naming no struct field of a length's type in any dump (stale) or that no read of a tainted value relies on (needless),
+# and a `fresh` entry naming no fn with no body in any dump (stale) or without which the check still passes (needless)
 # fail the check (no stale entries). Paths are ct_keys (drop glue: the instance name), as in the manifests. The counts of
-# `exclude`, `public` and `length` lines may only fall: tools/ct-driver/taint-ratchet.txt pins them
+# `exclude`, `public`, `length` and `fresh` lines may only fall: tools/ct-driver/taint-ratchet.txt pins them
 # (scripts/taint-ratchet.sh, in ct-check.sh).
 
 # ---- sources
@@ -43,6 +50,15 @@ public tls::server_msgs::serialize_certificate chain  # the certificate chain's 
 
 public shell::load::pem::pem sh  # pem_shape's output, the PEM shape (SH-COST-PEM: BEGIN/END lines, line breaks and the text lines' structure kept, the base64 characters as one class); the line scan reads it as public
 public shell::load::b64::b64 np  # b64_pads's result, the count of `=` pad characters (0 to 2): it fixes the decoded length, which is public (every buffer's size already is)
+
+# ---- fresh: fns with no body whose pointers point only into their arguments' memory or a fresh allocation
+fresh alloc::alloc::__rust_alloc  # the global allocator's entry: returns a fresh block, or null, and writes through no argument (it has none that points)
+fresh alloc::alloc::__rust_alloc_zeroed  # as __rust_alloc, the block zeroed: a fresh block or null, no write through an argument
+fresh alloc::alloc::__rust_realloc  # returns a fresh block (the old one's bytes copied, the old one freed) or the old block itself, or null; it writes only into the old block and the new one
+fresh alloc::alloc::__rust_dealloc  # frees the block its argument points to; returns nothing and writes no pointer
+fresh std::intrinsics::write_bytes  # writes a byte value (no pointer) count times into its destination; returns nothing
+fresh std::intrinsics::size_of_val  # reads only its argument's pointer metadata and its type's layout; returns a size (no pointer) and writes nothing
+fresh std::intrinsics::align_of_val  # reads only its argument's pointer metadata and its type's layout; returns an alignment (no pointer) and writes nothing
 
 # ---- lengths: struct fields that hold a buffer's length or capacity (spec D7: public)
 length std::vec::Vec 1  # Vec's `len`: the count of initialised elements, a buffer's length (D7)

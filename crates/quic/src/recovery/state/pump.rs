@@ -321,6 +321,7 @@ impl Recovery {
         &&& new.n == old.n
         &&& new.pto_count == old.pto_count
         &&& new.loss_time == old.loss_time
+        &&& new.last_sent == old.last_sent
         &&& new.probes_owed == old.probes_owed
         &&& new.probe_first == old.probe_first
         &&& new.burst_sent == old.burst_sent
@@ -797,6 +798,7 @@ impl Recovery {
             final(self).n == old(self).n,
             final(self).pto_count == old(self).pto_count,
             final(self).loss_time == old(self).loss_time,
+            final(self).last_sent == old(self).last_sent,
             final(self).probes_owed == old(self).probes_owed,
             final(self).probe_first == old(self).probe_first,
             final(self).burst_sent == old(self).burst_sent,

@@ -171,7 +171,7 @@ fn st_pass(Ghost(m): Ghost<MirCrate>, Ghost(pol): Ghost<Policy>, Ghost(tp): Ghos
 fn assign_pass(Ghost(m): Ghost<MirCrate>, Ghost(pol): Ghost<Policy>, Ghost(tp): Ghost<TPol>, tabs: &Vec<FnTab>, off: &Vec<usize>,
     i: usize, b: &Body, p: &Place, rv: &Rvalue, lr: bool, t: &mut Vec<bool>, ch: &mut bool) -> (r: Result<(), ()>)
     requires tabs_ok(m, pol, tp, tabs@, off@, old(t)@.len()), i < tabs@.len(), tabs@[i as int].analysed, inst_body(m, i as nat) == Some(*b),
-        lr == len_read(m, tp, *b, *rv),
+        lr == (len_read(m, tp, *b, *rv) || len_borrow(m, tp, *b, *rv)),
     ensures final(t)@.len() == old(t)@.len(), *old(ch) ==> *final(ch), !*final(ch) ==> final(t)@ == old(t)@,
         r is Ok && !*final(ch) ==> stmt_closed(m, tp, tview(final(t)@, off@), i as nat, *b, Statement { kind: StatementKind::Assign(*p, *rv), span: 0 }),
 {
@@ -180,6 +180,9 @@ fn assign_pass(Ghost(m): Ghost<MirCrate>, Ghost(pol): Ghost<Policy>, Ghost(tp): 
     let mut fl: Vec<usize> = Vec::new();
     match rv {
         Rvalue::Use(o, _) => { if lr { x_op_idx(o, &mut fl); } else { x_rv_flows(rv, &mut fl); } },
+        Rvalue::AddressOf(_, q) | Rvalue::Ref(_, _, q) | Rvalue::Reborrow(_, _, q) => {
+            if lr { x_idx_locals(&q.projection, &mut fl); } else { x_rv_flows(rv, &mut fl); }
+        },
         _ => x_rv_flows(rv, &mut fl),
     }
     proof { assert(nv(fl@) == rv_carries(m, tp, *b, *rv)); }

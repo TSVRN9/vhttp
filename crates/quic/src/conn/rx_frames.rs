@@ -46,6 +46,7 @@ impl Connection {
             final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
             Connection::streams_rx(*old(self), *final(self)),
+            final(self).events == old(self).events,
     {
         proof { reveal(parts::wf_pieces); reveal(parts::wf_pn); reveal(parts::wf_parts); }
         let ghost mut work: nat = 0;
@@ -82,6 +83,7 @@ impl Connection {
         while i < acked.len()
             invariant
                 Connection::streams_rx(*old(self), *self),
+                self.events == old(self).events,
                 self.budgeted() == old(self).budgeted(),
                 Connection::rs_kept(*old(self), *self),
                 self.paths == old(self).paths,
@@ -137,6 +139,7 @@ impl Connection {
             final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
             Connection::streams_rx(*old(self), *final(self)),
+            final(self).events == old(self).events,
     {
         let ghost fv = frames_view(frames@);
         let ghost mut work: nat = 0;
@@ -149,6 +152,7 @@ impl Connection {
         while j < frames.len()
             invariant
                 Connection::streams_rx(*old(self), *self),
+                self.events == old(self).events,
                 self.budgeted() == old(self).budgeted(),
                 Connection::rs_kept(*old(self), *self),
                 self.paths == old(self).paths,
@@ -714,6 +718,8 @@ impl Connection {
             final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
             Connection::streams_rx(*old(self), *final(self)),
+            // H34F-R14: the events appended weigh at most the frame's load.
+            Connection::ev_load(*old(self), *final(self)) <= frame_load(f@),
     {
         // Before `Streams::on_frame`: after its `Err`, `wf` no longer holds.
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }

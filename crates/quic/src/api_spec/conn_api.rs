@@ -88,6 +88,9 @@ pub struct SpecRecovery {
     pub cc: Map<PathId, SpecPathCc>,
     pub pto_count: u32,
     pub loss_time: Seq<Option<u64>>,
+    /// Per space, when its last in-flight packet was sent (RFC 9002 A.3 `time_of_last_ack_eliciting_packet`, 0 until
+    /// the first and after a discard): the PTO's base (§6.2.1).
+    pub last_sent: Seq<u64>,
     pub probes_owed: Seq<nat>,
     /// The space whose owed probe goes first (D7: the fired one).
     pub probe_first: Option<PacketKind>,

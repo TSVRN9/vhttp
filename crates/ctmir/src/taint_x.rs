@@ -371,6 +371,7 @@ pub struct FnTab {
     pub analysed: bool,
     pub fo: bool,
     pub vr: bool,
+    pub fv: bool,
     pub nloc: usize,
     pub fr: Vec<bool>,
     pub tg: Vec<Tgt>,
@@ -392,6 +393,7 @@ pub open spec fn tab_ok(m: MirCrate, pol: Policy, tp: TPol, i: nat, x: FnTab) ->
     &&& x.analysed == analysed(m, pol, i)
     &&& x.fo == follows(m, pol, tp, i)
     &&& x.vr == vroot(m, pol, tp, i)
+    &&& x.fv == crate::taint_org::vouched(m, tp, i)
     &&& x.pb@.len() == x.nloc && x.sn@.len() == x.nloc
     &&& forall|l: int| 0 <= l < x.nloc && #[trigger] x.pb@[l] ==> pub_node(m, tp, i, l as nat)
     &&& forall|l: nat| #[trigger] src_node(m, tp, i, l) <==> (l < x.nloc && x.sn@[l as int])
@@ -406,7 +408,7 @@ pub open spec fn tab_ok(m: MirCrate, pol: Policy, tp: TPol, i: nat, x: FnTab) ->
                 _ => true,
             }
             &&& x.opq == body_opq(b)
-            &&& x.analysed ==> x.fr@.len() == x.nloc && forall|l: int| 0 <= l < x.nloc && #[trigger] x.fr@[l] ==> lfree(m, b, l as nat)
+            &&& x.fr@.len() == x.nloc && forall|l: int| 0 <= l < x.nloc && #[trigger] x.fr@[l] ==> lfree(m, b, l as nat)
             &&& x.analysed ==> lr_ok(m, tp, b, x.lr@)
         },
         None => x.nloc == 0,
@@ -603,7 +605,8 @@ pub fn fn_tab(m: &MirCrate, pol: &Policy, tp: &TPol, i: usize, fuel: usize, memo
         Some(b) => b,
         None => {
             proof { assert forall|l: nat| !#[trigger] src_node(*m, *tp, i as nat, l) by {} }
-            return Some(FnTab { has_body: false, analysed: false, fo: false, vr: false, nloc: 0, fr: Vec::new(), tg: Vec::new(), pb: Vec::new(), sn: Vec::new(), opq: false, lr: Vec::new() });
+            let fv = has_exec(&tp.freshes, x_fn_path(m, i).as_slice());
+            return Some(FnTab { has_body: false, analysed: false, fo: false, vr: false, fv, nloc: 0, fr: Vec::new(), tg: Vec::new(), pb: Vec::new(), sn: Vec::new(), opq: false, lr: Vec::new() });
         },
     };
     let path = x_fn_path(m, i);
@@ -653,7 +656,7 @@ pub fn fn_tab(m: &MirCrate, pol: &Policy, tp: &TPol, i: usize, fuel: usize, memo
         bb += 1;
     }
     let mut fr: Vec<bool> = Vec::new();
-    if analysed {
+    {
         let mut l: usize = 0;
         while l < b.locals.len()
             invariant l <= b.locals@.len(), fr@.len() == l, fuel as nat == tfuel(*m),
@@ -669,7 +672,7 @@ pub fn fn_tab(m: &MirCrate, pol: &Policy, tp: &TPol, i: usize, fuel: usize, memo
     }
     let opq = x_body_opq(b);
     let lr = if analysed { crate::taint_len::lr_table(m, tp, b) } else { Vec::new() };
-    Some(FnTab { has_body: true, analysed, fo, vr, nloc: b.locals.len(), fr, tg, pb, sn, opq, lr })
+    Some(FnTab { has_body: true, analysed, fo, vr, fv: false, nloc: b.locals.len(), fr, tg, pb, sn, opq, lr })
 }
 
 } // verus!
