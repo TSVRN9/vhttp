@@ -378,6 +378,7 @@ impl Connection {
             // 9b4).
             old(bud).n() - final(bud).n() <= c_disc(),
             final(self).budgeted() == old(self).budgeted(),
+            final(self).events == old(self).events,
     {
         proof { reveal(parts::wf_pn); reveal(parts::wf_parts); }
         proof {

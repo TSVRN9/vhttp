@@ -1,10 +1,10 @@
 diff --git a/crates/quic/src/conn/rx_frames.rs b/crates/quic/src/conn/rx_frames.rs
-index 0e8c4a46..62d9cff0 100644
+index e271c58c..b1cfd0be 100644
 --- a/crates/quic/src/conn/rx_frames.rs
 +++ b/crates/quic/src/conn/rx_frames.rs
-@@ -157,7 +157,8 @@ impl Connection {
-             let Ghost(c) = self.on_acked_frame(k, &frames[j]);
-             proof {
+@@ -169,7 +169,8 @@ impl Connection {
+                 Connection::lemma_rx_quiet(q0, *self);
+                 Connection::lemma_rx_trans(*old(self), q0, *self);
                  lemma_tele(work, c, old(self).n_live() as int, n0 as int, self.n_live() as int);
 -                work = work + c;
 +                // Mutant 9b2-M44: a removal is charged per acknowledged frame, whether or not an entry goes.

@@ -1209,6 +1209,8 @@ impl Connection {
             final(self).clocks_kept(*old(self)),
             final(self).crypto_same(*old(self)),
             final(self).budgeted() == old(self).budgeted(),
+            final(self).streams == old(self).streams,
+            final(self).events == old(self).events,
     {
         proof { reveal(parts::wf_parts); }
         if !self.complete {

@@ -44,6 +44,7 @@ impl Connection {
             final(self).n_live() <= old(self).n_live(),
             r.1@ <= (old(self).n_live() - final(self).n_live()) * c_gc(),
             final(self).budgeted() == old(self).budgeted(),
+            Connection::streams_rx(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_pieces); reveal(parts::wf_pn); reveal(parts::wf_parts); }
         let ghost mut work: nat = 0;
@@ -59,6 +60,7 @@ impl Connection {
             PacketKind::OneRtt => self.sent_1.on_ack(a, &mut acked),
         };
         if r.is_err() {
+            proof { Connection::lemma_rx_cut(*old(self), *self); }
             return (r, Ghost(work));
         }
         // D10 (b): the acknowledged records' pieces join `pend`, to leave it frame by frame below.
@@ -73,10 +75,12 @@ impl Connection {
         self.recovery.on_ack_received(k, acked.len(), a.delay, now);
         let mut i: usize = 0;
         proof {
+            Connection::lemma_rx_cut(*old(self), *self);
             assert(acked@.subrange(0, acked@.len() as int) =~= acked@);
         }
         while i < acked.len()
             invariant
+                Connection::streams_rx(*old(self), *self),
                 self.budgeted() == old(self).budgeted(),
                 self.paths == old(self).paths,
                 i <= acked@.len(),
@@ -93,12 +97,14 @@ impl Connection {
                 lemma_pend_rec_step(acked@, i as int, base);
             }
             let ghost n0 = self.n_live();
+            let ghost q0 = *self;
             let Ghost(c) = self.on_acked_record(
                 k,
                 acked[i].frames.as_slice(),
                 Ghost(msum(base, rec_pieces(acked@.subrange(i as int + 1, acked@.len() as int)))),
             );
             proof {
+                Connection::lemma_rx_trans(*old(self), q0, *self);
                 lemma_tele(work, c, old(self).n_live() as int, n0 as int, self.n_live() as int);
                 work = work + c;
             }
@@ -127,16 +133,19 @@ impl Connection {
             final(self).n_live() <= old(self).n_live(),
             r@ <= (old(self).n_live() - final(self).n_live()) * c_gc(),
             final(self).budgeted() == old(self).budgeted(),
+            Connection::streams_rx(*old(self), *final(self)),
     {
         let ghost fv = frames_view(frames@);
         let ghost mut work: nat = 0;
         let mut j: usize = 0;
         proof {
+            Connection::lemma_rx_cut(*old(self), *self);
             assert(fv.subrange(0, fv.len() as int) =~= fv);
         }
         // D10 (b): `pend` is the pieces of the frames not yet reported, then `rest`.
         while j < frames.len()
             invariant
+                Connection::streams_rx(*old(self), *self),
                 self.budgeted() == old(self).budgeted(),
                 self.paths == old(self).paths,
                 j <= frames@.len(),
@@ -154,8 +163,11 @@ impl Connection {
                 assert(fv[j as int] == frames@[j as int]@);
             }
             let ghost n0 = self.n_live();
+            let ghost q0 = *self;
             let Ghost(c) = self.on_acked_frame(k, &frames[j]);
             proof {
+                Connection::lemma_rx_quiet(q0, *self);
+                Connection::lemma_rx_trans(*old(self), q0, *self);
                 lemma_tele(work, c, old(self).n_live() as int, n0 as int, self.n_live() as int);
                 work = work + c;
             }
@@ -353,6 +365,7 @@ impl Connection {
             final(self).frames_kept(*old(self)),
             r matches Err(c) ==> c <= VARINT_MAX,
             final(self).budgeted() == old(self).budgeted(),
+            Connection::streams_cut(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_parts); }
         match f {
@@ -623,6 +636,7 @@ impl Connection {
             // The level's store: its walk and insert (`CryptoStream::on_crypto_c`, 9b2 Task 10d item 1).
             old(bud).n() - final(bud).n() <= c_crypto(data@.len()),
             final(self).budgeted() == old(self).budgeted(),
+            Connection::streams_cut(*old(self), *final(self)),
     {
         let pto = self.pto();
         let r = self.store_crypto_b(k, offset, data, Tracked(bud));
@@ -688,6 +702,7 @@ impl Connection {
             // The frame's stream work (`Streams::on_frame`, 9b2 Task 10d items 4 and 5).
             old(bud).n() - final(bud).n() <= c_srx(f@),
             final(self).budgeted() == old(self).budgeted(),
+            Connection::streams_rx(*old(self), *final(self)),
     {
         // Before `Streams::on_frame`: after its `Err`, `wf` no longer holds.
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
