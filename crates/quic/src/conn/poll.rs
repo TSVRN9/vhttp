@@ -111,9 +111,8 @@ impl Connection {
         let ghost o = *self;
         let ghost n0 = out@.len() as int;
         let ghost updates = self.cid_updates@;
-        let mut taken: Vec<CidUpdate> = Vec::new();
-        core::mem::swap(&mut self.cid_updates, &mut taken);
-        out.append(&mut taken);
+        // sc-cid-updates-cap: moved out in place, so the reservation stays (`accept`).
+        out.append(&mut self.cid_updates);
         let ghost s0 = out@;
         let used = self.peer_cids.used_tokens();
         push_removes(&self.tokens_registered, &used, out);

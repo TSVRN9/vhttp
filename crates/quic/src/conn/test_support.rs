@@ -22,6 +22,13 @@ impl Connection {
         self.events.capacity()
     }
 
+    /// Test support: the CID update queue's allocated capacity (sc-cid-updates-cap: reserved once at
+    /// `CID_UPDATES_CAP`, kept across polls).
+    #[doc(hidden)]
+    pub fn cid_updates_capacity(&self) -> usize {
+        self.cid_updates.capacity()
+    }
+
     /// Test support: stream `id`'s acked, lost and in-flight send-range counts (3d Task 1, 9b2 Task 8a).
     #[doc(hidden)]
     pub fn send_range_counts(&self, id: u64) -> Option<(usize, usize, usize)> {

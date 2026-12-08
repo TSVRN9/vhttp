@@ -80,7 +80,8 @@ impl Connection {
             assert(paths.ids()[0] == path);
         }
         paths.set_dcid(path, Some(first.scid.as_slice()));
-        let mut cid_updates = Vec::new();
+        // sc-cid-updates-cap (rule 7): reserved once at its proved bound (`wf_parts`); `poll_cid_updates` empties it in place.
+        let mut cid_updates = Vec::with_capacity(CID_UPDATES_CAP);
         cid_updates.push(CidUpdate::Add(slice_to_vec(ids.odcid())));
         cid_updates.push(CidUpdate::Add(slice_to_vec(l0.as_slice())));
         let peer_cids = PeerCids::new(first.scid.as_slice());
@@ -147,6 +148,8 @@ impl Connection {
             assert(c.wf_parts()) by {
                 reveal(crate::crx::crx_ok);
                 assert(c.cid_updates@.len() == 2);
+                assert(c.cid_updates@[0]->Add_0@ == c.ids@.odcid);
+                assert(c.cid_updates@[1]->Add_0@.len() == 8);
                 lemma_ctx_both(c);
             }
             lemma_backlog3(c.crx_i, c.crx_h, c.crx_1);

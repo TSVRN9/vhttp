@@ -1338,7 +1338,10 @@ proof fn lemma_sum_bounds(s: Seq<Entry>)
         }
         lemma_sum_bounds(p);
         assert(terms_ok(s[s.len() - 1]));
-        assert(2 * PAGE * s.len() == 2 * PAGE * p.len() + 2 * PAGE);
+        assert(2 * PAGE * s.len() == 2 * PAGE * p.len() + 2 * PAGE) by (nonlinear_arith)
+            requires
+                s.len() == p.len() + 1,
+        ;
     }
 }
 

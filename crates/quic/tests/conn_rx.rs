@@ -282,7 +282,11 @@ fn established_state() {
 
     let r = rnd(2);
     let mut u = Vec::new();
+    let cap = c.cid_updates_capacity();
+    assert!(cap >= quic::conn::CID_UPDATES_CAP);
     c.poll_cid_updates(&mut u);
+    // sc-cid-updates-cap: the poll empties the queue in place; its reservation stays.
+    assert_eq!(c.cid_updates_capacity(), cap);
     assert_eq!(
         u,
         vec![

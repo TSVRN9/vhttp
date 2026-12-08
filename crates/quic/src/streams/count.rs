@@ -378,6 +378,16 @@ impl Streams {
         assert(self.init_max_streams(b) == self.ids.peer_credit_spec(b).window_spec());
     }
 
+    /// `lemma_rx_history`'s first part, from the receive model alone (split for the rlimit).
+    proof fn lemma_rx_events(&self)
+        ensures
+            forall|x: u64| #![trigger self.rx_spec(x)] recv_inv(x, self.rx_spec(x)),
+    {
+        assert forall|x: u64| #![trigger self.rx_spec(x)] recv_inv(x, self.rx_spec(x)) by {
+            lemma_recv_inv(x, self.rx_window(x), self.rx_trace(x));
+        }
+    }
+
     /// Each stream's receive history is a well-formed RFC 9000 §3.2 event sequence of that stream (terminal event only
     /// last), its receiving part is terminal exactly when the history ends with one, and a stream with any history is
     /// a peer stream we let the peer open (under the limit we sent).
@@ -397,6 +407,7 @@ impl Streams {
             forall|x: u64| #[trigger] self.rx_trace(x).len() > 0 ==> self.ids_spec().peer_created_spec(x),
             forall|x: u64| #[trigger] self.rx_spec(x).err is None,
     {
+        self.lemma_rx_events();
         reveal(wf_limits);
         reveal(wf_flow);
         reveal(wf_send_buf);
@@ -406,7 +417,7 @@ impl Streams {
         assert forall|x: u64| #[trigger]
             recv_events_ok(self.rx_spec(x).events, x) && (self.rx_ended(x) <==> (self.rx_spec(x).events.len() > 0
                 && ends_stream(self.rx_spec(x).events.last()))) by {
-            lemma_recv_inv(x, self.rx_window(x), self.rx_trace(x));
+            assert(recv_inv(x, self.rx_spec(x)));
         }
         assert forall|x: u64| #[trigger] self.rx_spec(x).events.len() > 0 implies self.ids_spec().peer_created_spec(x)
             && (x % 4 == 0 || x % 4 == 2) && x / 4 < self.peer_limit(x % 4 == 0) by {

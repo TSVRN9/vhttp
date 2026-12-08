@@ -372,12 +372,17 @@ pub open spec fn sat_open_views(w: SatOpen, p: SatOpenParts) -> bool {
 
 /// What the stream ops' ensures give of the trace's streams.
 pub open spec fn sat_open_streams(w: SatOpen, p: SatOpenParts) -> bool {
+    sat_open_streams_of(w.tp, p)
+}
+
+/// `sat_open_streams` over the local parameters alone (`sat_open_streams_run`).
+pub open spec fn sat_open_streams_of(tp: TransportParams, p: SatOpenParts) -> bool {
     &&& streams_fresh(p.s0)
     &&& !p.s0.failed_spec()
     &&& p.s0.measure() == 0
     &&& forall|x: u64| !#[trigger] p.s0.is_released(x)
-    &&& p.s0.peer_limit(true) == w.tp.initial_max_streams_bidi
-    &&& p.s0.peer_limit(false) == w.tp.initial_max_streams_uni
+    &&& p.s0.peer_limit(true) == tp.initial_max_streams_bidi
+    &&& p.s0.peer_limit(false) == tp.initial_max_streams_uni
     &&& p.s1.wf() && !p.s1.failed_spec() && p.s1.rx_live(0) && !p.s1.is_released(0)
     &&& peer_limits_kept(p.s0, p.s1)
     &&& peer_step(p.s0, p.s1, ev_pushed(Seq::<StreamEvent>::empty(), p.ev1))

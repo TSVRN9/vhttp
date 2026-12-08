@@ -29,7 +29,7 @@ Connection	dead	max_entries	carryover:sc-mem-parts-fields
 Connection	events	EV_CAP	stream event queue
 Connection	local_cids	ISSUE_CAP_LIFETIME	CID, path, ACK and stream tables
 Connection	peer_cids	PEER_CID_CAP	CID, path, ACK and stream tables
-Connection	cid_updates	carryover:sc-cid-updates-cap	carryover:sc-cid-updates-cap
+Connection	cid_updates	CID_UPDATES_CAP	CID update queue
 Connection	tokens_registered	PEER_CID_CAP	CID, path, ACK and stream tables
 Connection	hs_done	-	-
 Connection	probe_i	-	-

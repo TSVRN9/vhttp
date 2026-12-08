@@ -62,6 +62,8 @@ pub(crate) open spec fn wf_parts(
     &&& sent_i.inflight_spec().len() + sent_h.inflight_spec().len() + sent_1.inflight_spec().len() <= MAX_INFLIGHT
     &&& paths.has(hs_path)
     &&& cids_only(cid_updates)
+    &&& cid_updates.len() <= cid_upd_room(live_i, local_cids)
+    &&& cid_payloads_ok(cid_updates)
 }
 
 /// `Streams` is never called after an `Err`. Closing moves it whole to `dead` in O(1) (`bury_streams`), whose

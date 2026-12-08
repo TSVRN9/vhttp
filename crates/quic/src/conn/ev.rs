@@ -298,6 +298,18 @@ impl Connection {
         reveal(parts::wf_ev);
     }
 
+    /// `cid_updates`' bound, for its reservation (`CID_UPDATES_CAP`), and each payload's (sc-cid-updates-cap).
+    pub(super) proof fn lemma_cid_upd_len(&self)
+        requires
+            self.wf_parts(),
+        ensures
+            self.cid_updates@.len() <= CID_UPDATES_CAP,
+            cid_payloads_ok(self.cid_updates@),
+    {
+        reveal(parts::wf_parts);
+        self.local_cids.lemma_wf();
+    }
+
     /// The queue's bound, for its reservation (`EV_CAP`).
     pub(super) proof fn lemma_ev_len(&self)
         requires

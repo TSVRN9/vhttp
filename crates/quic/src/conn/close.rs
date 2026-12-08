@@ -140,6 +140,9 @@ impl Connection {
             lemma_ctx_both(*old(self));
             lemma_ctx_both(*self);
             assert(cids_only(self.cid_updates@));
+            if k is Initial {
+                assert(self.cid_updates@.last()->Remove_0@ == self.ids@.odcid);
+            }
             lemma_backlog3(old(self).crx_i, old(self).crx_h, old(self).crx_1);
             lemma_backlog3(self.crx_i, self.crx_h, self.crx_1);
         }
@@ -441,6 +444,9 @@ impl Connection {
             lemma_ctx_both(*old(self));
             lemma_ctx_both(*self);
             assert(cids_only(self.cid_updates@));
+            if k is Initial {
+                assert(self.cid_updates@.last()->Remove_0@ == self.ids@.odcid);
+            }
             lemma_backlog3(old(self).crx_i, old(self).crx_h, old(self).crx_1);
             lemma_backlog3(self.crx_i, self.crx_h, self.crx_1);
         }

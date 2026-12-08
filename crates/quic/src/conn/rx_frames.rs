@@ -410,6 +410,7 @@ impl Connection {
                     self.cid_updates.push(CidUpdate::Remove(slice_to_vec(c.as_slice())));
                     proof {
                         assert(cids_only(self.cid_updates@));
+                        assert(self.cid_updates@.last()->Remove_0@.len() == 8);
                     }
                     // §5.1.1 SHOULD replace.
                     self.issue_cids(rand);

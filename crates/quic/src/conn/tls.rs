@@ -1322,6 +1322,7 @@ impl Connection {
                 self.cid_updates.push(CidUpdate::Add(slice_to_vec(slice_subrange(s, 0, 8))));
                 proof {
                     assert(cids_only(self.cid_updates@));
+                    assert(self.cid_updates@.last()->Add_0@.len() == 8);
                 }
             }
             i += 1;

@@ -162,6 +162,9 @@ pub proof fn lemma_rec_cost_values()
 /// The bytes one `StreamEvent` takes in the event queue's buffer (rustc checks it at compile time, below).
 pub const STREAM_EVENT_BYTES: usize = 40;
 
+/// The bytes one `CidUpdate` takes in the CID update queue's buffer (checked likewise).
+pub const CID_UPDATE_BYTES: usize = 32;
+
 /// The connection's fixed buffers and capped stores within its cap (T7, bottom-up; the QC fills prove each part):
 /// - the three CRYPTO send queues at `CRYPTO_SEND_CAP`, mirrored (`2 · cap` each);
 /// - the stream send buffers, whose reservations `Streams::wf` bounds by `MAX_SEND_BUFFER`;
@@ -172,6 +175,8 @@ pub const STREAM_EVENT_BYTES: usize = 40;
 /// - the stream event queue: reserved once at `EV_CAP` events of `STREAM_EVENT_BYTES` (`wf_ev`, `lemma_ev_bound`),
 ///   and an allocation header for each queued `Data` payload, at most one per entry (`recv_queued`: a stream's
 ///   queued events are a `Data` and at most its `Reset`);
+/// - the CID update queue: reserved once at `CID_UPDATES_CAP` updates of `CID_UPDATE_BYTES`, each with a payload
+///   allocation of at most 32 bytes (a CID of at most `MAX_CID_LEN` = 20; `Connection::lemma_cid_upd_len`);
 /// - the CRYPTO receive streams (`MAX_CRYPTO_BUFFER` plus a datagram's worth each), recovery's records
 ///   (`rec_mem_cap`), and 1 MiB for the CID, path, ACK and stream tables.
 pub proof fn lemma_conn_mem_parts()
@@ -179,7 +184,8 @@ pub proof fn lemma_conn_mem_parts()
         3 * 2 * (crate::send_stream::CRYPTO_SEND_CAP as nat) + (crate::streams::MAX_SEND_BUFFER as nat) + 2 * (
         crate::streams::MAX_LOCAL_STREAMS as nat) * ((crate::ring::NP_MAX as nat) * 8) + ((crate::ring::LOCAL_MAX_DATA
             as nat) + 2 * (crate::ring::PAGE as nat) * 2 * (crate::streams::MAX_LOCAL_STREAMS as nat)) + (
-        crate::streams::EV_CAP as nat) * (STREAM_EVENT_BYTES as nat) + crate::streams::max_entries() * 32 + 3
+        crate::streams::EV_CAP as nat) * (STREAM_EVENT_BYTES as nat) + crate::streams::max_entries() * 32 + (
+        crate::conn::CID_UPDATES_CAP as nat) * ((CID_UPDATE_BYTES as nat) + 32) + 3
             * 0x1_0000 + rec_mem_cap() + 0x10_0000 <= conn_mem_cap(),
 {
     assert(crate::send_stream::CRYPTO_SEND_CAP == 0x2_0000);
@@ -189,9 +195,11 @@ pub proof fn lemma_conn_mem_parts()
     assert(crate::ring::LOCAL_MAX_DATA == 0x10_0000);
     assert(crate::streams::EV_CAP == 612);
     assert(STREAM_EVENT_BYTES == 40);
+    assert(crate::conn::CID_UPDATES_CAP == 34) by (compute);
+    assert(CID_UPDATE_BYTES == 32);
     assert(crate::streams::max_entries() == 203) by (compute);
     assert(3 * 2 * 0x2_0000nat + 0x10_0000nat + 2 * 100nat * (258nat * 8) + 0x10_0000nat + 2 * 256nat * 2 * 100
-        + 612nat * 40 + 203nat * 32 + 3 * 0x1_0000nat + 0x1D_4000nat + 0x10_0000nat <= 0x70_0000nat) by (compute);
+        + 612nat * 40 + 203nat * 32 + 34nat * 64 + 3 * 0x1_0000nat + 0x1D_4000nat + 0x10_0000nat <= 0x70_0000nat) by (compute);
 }
 
 /// The shell can rely on the per-connection memory bound covering recovery's (T7's bottom-up sum).
@@ -205,4 +213,5 @@ pub proof fn lemma_rec_mem_within_conn()
 
 // H34F-R15 (T7): the event queue's element size, as `lemma_conn_mem_parts` counts it (a compile-time check).
 const _: () = assert!(core::mem::size_of::<crate::recv_stream::StreamEvent>() <= STREAM_EVENT_BYTES);
+const _: () = assert!(core::mem::size_of::<crate::route::CidUpdate>() <= CID_UPDATE_BYTES);
 
