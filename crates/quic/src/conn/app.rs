@@ -79,7 +79,6 @@ impl Connection {
             assert(self.settled());
             assert(self.out_log() == o.out_log());
             assert(self.events_spec() == o.events_spec());
-            lemma_rs_kept_view(o, *self);
         }
         r
     }

@@ -1566,9 +1566,12 @@ impl Connection {
             Connection::rs_kept(*old(self), *final(self)),
             final(self).events == old(self).events,
     {
-        proof { reveal(parts::wf_dcids); reveal(parts::wf_parts); }
+        proof { reveal(parts::wf_parts); }
         if let Frame::Crypto { .. } = f {
             return self.acked_crypto(k, f);
+        }
+        if let Frame::RetireConnectionId(_) = f {
+            return self.acked_retire(k, f);
         }
         proof {
             Connection::lemma_report_held(*old(self), k, f@);
@@ -1585,8 +1588,57 @@ impl Connection {
             | Frame::StreamDataBlocked { .. }
             | Frame::StreamsBlocked { .. } => {},
             Frame::HandshakeDone => self.hs_done = HsDone::Acked,
-            Frame::RetireConnectionId(s) => self.peer_cids.retire_acked(*s),
             _ => {},
+        }
+        proof {
+            Connection::lemma_report_conn(*old(self), *self, k, f@, np);
+        }
+        self.pend = Ghost(np);
+        proof {
+            assert(self.rs == old(self).rs);
+        }
+        proof {
+            Connection::lemma_rx_measure_le(*old(self), *self);
+        }
+    }
+
+    /// `on_acked_other` on a RETIRE_CONNECTION_ID frame (split from it for the rlimit: the `wf_dcids` reveal lives here).
+    #[verifier::spinoff_prover]
+    pub(super) fn acked_retire(&mut self, k: PacketKind, f: &Frame)
+        requires
+            old(self).wf(),
+            !is_stream_layer_frame(f@),
+            f@ is RetireConnectionId,
+            piece_of(f@) matches Some(key) ==> pend_of(old(self).pend@, k).count(key) > 0,
+        ensures
+            final(self).paths == old(self).paths,
+            final(self).wf(),
+            final(self).frames_kept_np(*old(self)),
+            final(self).pend@ == pend_with(old(self).pend@, k, pend_of(old(self).pend@, k).sub(ms_of(piece_of(f@)))),
+            final(self).hs_done == (if f@ is HandshakeDone {
+                HsDone::Acked
+            } else {
+                old(self).hs_done
+            }),
+            !(f@ is RetireConnectionId) ==> final(self).peer_cids == old(self).peer_cids,
+            f@ is RetireConnectionId ==> final(self).peer_cids.retire_pending_spec() == old(
+                self,
+            ).peer_cids.retire_pending_spec(),
+            final(self).local_cids == old(self).local_cids,
+            old(self).routing_kept(*final(self), k, f@),
+            final(self).rx_measure() <= old(self).rx_measure(),
+            final(self).streams == old(self).streams,
+            final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
+            final(self).events == old(self).events,
+    {
+        proof { reveal(parts::wf_dcids); reveal(parts::wf_parts); }
+        proof {
+            Connection::lemma_report_held(*old(self), k, f@);
+        }
+        let ghost np = pend_with(old(self).pend@, k, pend_of(old(self).pend@, k).sub(ms_of(piece_of(f@))));
+        if let Frame::RetireConnectionId(s) = f {
+            self.peer_cids.retire_acked(*s);
         }
         proof {
             Connection::lemma_report_conn(*old(self), *self, k, f@, np);
