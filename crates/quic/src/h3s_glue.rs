@@ -82,6 +82,7 @@ impl PendQ {
     /// Within capacity and bytes (`h3s_inv`), every entry's offset inside its data.
     pub open spec fn wf(&self) -> bool {
         &&& self.entries.wf()
+        &&& self.entries.cap() == H3S_PENDING_CAP
         &&& self.entries@.len() <= H3S_PENDING_CAP
         &&& h3s_pending_bytes(self.view()) <= H3S_PENDING_BYTES
         &&& forall|i: int| 0 <= i < self.entries@.len() ==> (#[trigger] self.entries@[i]).off <= self.entries@[i].data@.len()
