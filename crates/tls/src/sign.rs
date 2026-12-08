@@ -128,7 +128,7 @@ pub fn sign_cv(key: &SigningKey, th: &[u8; 32], salt: &[u8; 32]) -> (res: (Resul
     let (sig, w): (Vec<u8>, Ghost<nat>) = match key {
         SigningKey::EcdsaP256(d) => {
             proof {
-                assert(c_cv_content() + c_sign_ecdsa() <= c_sign_pk()) by (compute);
+                lemma_sign_ecdsa_le();
             }
             match sign_ecdsa(d, &content) {
                 (Some(s), w) => (s, Ghost(wc + w@)),
@@ -156,6 +156,15 @@ pub fn sign_cv(key: &SigningKey, th: &[u8; 32], salt: &[u8; 32]) -> (res: (Resul
 /// charged n + 1 at most 73) and `serialize_ecdsa_der_cap`.
 pub open spec fn c_sign_ecdsa() -> nat {
     c_p256_ecdsa_sign(130) + c_der_len() + 73 + c_der_serialize()
+}
+
+/// ECDSA's total is under the RSA-4096 total `c_sign_pk` bounds (the two constants are numerals once unfolded).
+#[verifier::spinoff_prover]
+proof fn lemma_sign_ecdsa_le()
+    ensures
+        c_cv_content() + c_sign_ecdsa() <= c_sign_pk(),
+{
+    assert(c_cv_content() + c_sign_ecdsa() <= c_sign_pk()) by (compute);
 }
 
 /// The most work `sign_cv` does (its Ghost result): `cv_content`, then ECDSA P-256's `c_sign_ecdsa` or, at the largest key
