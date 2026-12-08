@@ -7,6 +7,8 @@ use crate::api::*;
 #[allow(unused_imports)]
 use crate::api_spec::h3_codes::*;
 #[allow(unused_imports)]
+use crate::api_spec::h3_wlen::*;
+#[allow(unused_imports)]
 use crate::api_spec::h3_height::*;
 use crate::api_spec::h3_view::SpecH3;
 use byteq::budget::{tick, Budget};
@@ -101,6 +103,7 @@ impl H3Api for H3Conn {
         proof {
             lemma_view_start(*old(self), *self, r@);
             lemma_p6_start(old(self).spec_h3(), self.spec_h3(), r@);
+            lemma_wlen_start(old(self).spec_h3(), self.spec_h3(), r@);
         }
         r
     }
@@ -113,6 +116,7 @@ impl H3Api for H3Conn {
         proof {
             lemma_view_shutdown(*old(self), *self, r@);
             lemma_p6_shutdown(old(self).spec_h3(), self.spec_h3(), r@);
+            lemma_wlen_shutdown(old(self).spec_h3(), self.spec_h3(), r@);
         }
         r
     }
@@ -132,6 +136,7 @@ impl H3Api for H3Conn {
         proof {
             lemma_view_on_stream_data(*old(self), *self, stream_id, data, fin, o0, out, 0);
             lemma_p6_on_stream_data(old(self).spec_h3(), self.spec_h3(), stream_id, data@, fin, out@);
+            lemma_wlen_on_stream_data(old(self).spec_h3(), self.spec_h3(), stream_id, data@, fin, out@);
         }
         out
     }
@@ -149,6 +154,7 @@ impl H3Api for H3Conn {
         proof {
             lemma_view_on_stream_reset(*old(self), *self, stream_id, code, o0, out, 0);
             lemma_p6_on_stream_reset(old(self).spec_h3(), self.spec_h3(), stream_id, code, out@);
+            lemma_wlen_on_stream_reset(old(self).spec_h3(), self.spec_h3(), stream_id, code, out@);
         }
         out
     }
@@ -166,6 +172,7 @@ impl H3Api for H3Conn {
         proof {
             lemma_view_on_stop_sending(*old(self), *self, stream_id, code, o0, out, 0);
             lemma_p6_on_stop_sending(old(self).spec_h3(), self.spec_h3(), stream_id, code, out@);
+            lemma_wlen_on_stop_sending(old(self).spec_h3(), self.spec_h3(), stream_id, code, out@);
         }
         out
     }
@@ -220,6 +227,7 @@ impl H3Api for H3Conn {
         proof {
             lemma_view_send_response(*old(self), *self, stream_id, resp, fin, r.1@, r.0);
             lemma_p6_send_response(old(self).spec_h3(), self.spec_h3(), stream_id, resp@, fin, r.1@, r.0);
+            lemma_wlen_send_response(old(self).spec_h3(), self.spec_h3(), stream_id, resp@, fin, r.1@, r.0);
         }
         r
     }
@@ -245,6 +253,7 @@ impl H3Api for H3Conn {
             lemma_view_send_body(*old(self), *self, stream_id, data@, fin, r.1@, r.0);
             lemma_view_body_err(*old(self), stream_id, data@);
             lemma_p6_send_body(old(self).spec_h3(), self.spec_h3(), stream_id, data@, fin, r.1@, r.0);
+            lemma_wlen_send_body(old(self).spec_h3(), self.spec_h3(), stream_id, data@, fin, r.1@, r.0);
         }
         r
     }

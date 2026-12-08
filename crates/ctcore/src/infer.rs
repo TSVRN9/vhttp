@@ -227,7 +227,7 @@ pub fn callee_order(p: &Program) -> (r: Result<Vec<usize>, usize>)
     let mut order: Vec<usize> = Vec::new();
     let mut round: usize = 0;
     // each round completes at least one fn, so `n` rounds complete all of them
-    // ponytail: O(n^2) rounds over the call graph; a DFS topological sort if closures grow large
+    // O(n^2) rounds over the call graph; a DFS topological sort would take one pass.
     while round < n
         invariant done@.len() == n, forall|i: int| 0 <= i < order@.len() ==> order@[i] < n,
         decreases n - round,

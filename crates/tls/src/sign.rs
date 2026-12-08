@@ -39,7 +39,7 @@ pub open spec fn spec_cv_signature(key: SpecSigningKey, th: Seq<u8>, salt: Seq<u
 > {
     let sig = spec_cv_raw(key, spec_cv_content(th), salt);
     match sig {
-        // ponytail: unreachable (DER <= 72 B, PSS <= 512 B); a length lemma over der_uint_content/i2osp removes the guard.
+        // Unreachable (DER <= 72 B, PSS <= 512 B); the guard stays until a length lemma over der_uint_content/i2osp is proved.
         Some(s) if s.len() > 0xffff => None,
         _ => sig,
     }

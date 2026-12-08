@@ -444,7 +444,7 @@ pub fn transmit(c: &mut Connection, now: u64, keys: &[Option<KeyPair>; 3], out: 
 /// The shell's wake sequence for one connection: `on_timeout(now)`, `poll_cid_updates`, then
 /// `transmit` until None; every timer is then later than `now`, so sleeping until
 /// `next_timeout` cannot spin. Never called: its contract is the proof. That the loop ends is
-/// not proved, so it stops at `cap` as the shell does, and says nothing then.
+/// not proved (carryover sc-cf-poll-termination), so it stops at `cap` as the shell does, and says nothing then.
 #[verifier::spinoff_prover]
 #[allow(dead_code)]
 fn settled_later(

@@ -18,7 +18,7 @@ pub mod spaces;
 
 verus! {
 
-// ponytail: placeholder recovery — fixed 999 ms initial PTO with doubling, packet-count AIMD window (10..64), PTO declares the space's in-flight data lost, against RFC 9002 §6.2 (a PTO "MUST NOT cause prior unacknowledged packets to be marked as lost"). Phase 6 (RFC 9002) replaces every body; the signatures stay.
+// Placeholder recovery: fixed 999 ms initial PTO with doubling, packet-count AIMD window (10..64), PTO declares the space's in-flight data lost, against RFC 9002 §6.2 (a PTO "MUST NOT cause prior unacknowledged packets to be marked as lost"). Carryover tr-37 (Phase 6, RFC 9002) replaces every body; the signatures stay.
 /// kInitialRtt (333 ms) + 4 · (333 / 2) ms, the initial PTO of RFC 9002 §6.2.1 (Phase 6).
 pub const PLACEHOLDER_PTO_US: u64 = 999_000;
 

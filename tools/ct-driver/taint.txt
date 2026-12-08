@@ -17,7 +17,7 @@
 # ---- sources
 source shell::load::keyfile_x f  # the key file's bytes: the server's private key (PKCS#8, or RSA with its key certificate)
 
-# ---- public nodes: where a value derived from the key file is public by review
+# ---- public nodes: where a value derived from the key file is public by review (TRUSTED.md, the taint-file row)
 public shell::load::pkcs8::pkcs8 sh  # der_shape's output, the DER shape (SH-LOAD: tags, lengths, OID/NULL contents and INTEGER class bits, spec_shape); the parse reads it as public
 public shell::load::pratt::key_cert sh  # der_shape's output for the key certificate (SH-LOAD, as pkcs8's)
 public shell::load::key_x n  # the RSA modulus: the public key, also in the certificate

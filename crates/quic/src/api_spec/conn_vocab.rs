@@ -351,6 +351,11 @@ impl SpecConn {
         }
     }
 
+    /// A closed connection's streams, until the teardown reaps them (`drop_dead`).
+    pub closed spec fn v_dead_view(&self) -> Option<DeadStreams> {
+        self.streams.dead
+    }
+
     pub closed spec fn v_events_spec(&self) -> Seq<StreamEvent> {
         self.streams.events
     }
@@ -631,6 +636,11 @@ impl SpecConn {
             Some(s) => s.measure(),
             None => 0,
         }
+    }
+
+    /// The connection's streams while Open (moved to `dead` by a close).
+    pub closed spec fn v_streams_view(&self) -> Option<Streams> {
+        self.streams.streams
     }
 
     /// A teardown slot holds something: a CRYPTO level's, a CRYPTO send context's, or a closed connection's streams.

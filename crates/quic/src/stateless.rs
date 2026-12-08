@@ -155,6 +155,6 @@ pub fn version_negotiation(datagram: &[u8]) -> (r: Option<Vec<u8>>)
 //# An endpoint MUST ensure that every Stateless Reset that it sends is
 //# smaller than the packet that triggered it, unless it maintains state
 //# sufficient to prevent looping.
-// ponytail: stateless reset sending: add the builder back with the 3x-size ensures when 3d sends resets
+// Stateless Reset sending is absent (carryover sc-cf-stateless-reset); the builder returns with the 3x-size ensures.
 
 } // verus!

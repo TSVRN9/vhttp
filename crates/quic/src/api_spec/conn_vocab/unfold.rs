@@ -431,6 +431,16 @@ pub proof fn lemma_unfold_v_dead_measure(this: SpecConn)
 {
 }
 
+/// `v_dead_view`'s body.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unfold_v_dead_view(this: SpecConn)
+    ensures
+        this.v_dead_view() == ({
+            this.streams.dead
+        }),
+{
+}
+
 /// `v_events_spec`'s body.
 #[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_events_spec(this: SpecConn)
@@ -880,6 +890,16 @@ pub proof fn lemma_unfold_v_streams_measure(this: SpecConn)
                 Some(s) => s.measure(),
                 None => 0,
             }
+        }),
+{
+}
+
+/// `v_streams_view`'s body.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unfold_v_streams_view(this: SpecConn)
+    ensures
+        this.v_streams_view() == ({
+            this.streams.streams
         }),
 {
 }

@@ -445,9 +445,8 @@ proof fn lemma_sbox_chain(x: u8)
 }
 
 // FIPS 197 §5.1.1: constant-time-style S-box, no table and no branch on x.
-// ponytail: S-box = 13 constant-time-style GF(2^8) multiplies (8 masked steps each) + affine,
-// ≈9.2 µs per AES block (release, Task 5 gcm_64kib); upgrade: Boyar–Peralta bitsliced circuit,
-// proved by the same chunk lemmas, or AES-NI behind an equivalence proof
+// S-box = 13 constant-time-style GF(2^8) multiplies (8 masked steps each) + affine, about 9.2 µs per AES block
+// (release, Task 5 gcm_64kib). A Boyar-Peralta bitsliced circuit or AES-NI would be faster and needs its own equivalence proof.
 #[ct::secret(x)]
 pub(crate) fn sbox_ct(x: u8) -> (r: u8)
     ensures
@@ -768,8 +767,7 @@ pub(crate) fn encrypt_rk(rk: &[u8; 176], Ghost(key): Ghost<Seq<u8>>, block: &[u8
 }
 
 /// FIPS 197 §5.1 (Nr = 10), §5.2 (Nk = 4); verified against spec_aes128_encrypt.
-// ponytail: key schedule recomputed per call (40 S-boxes, ≈22% of one block); add a pub
-// expanded-key type if packet-rate profiling shows it
+// The key schedule is recomputed per call (40 S-boxes, about 22% of one block); there is no public expanded-key type.
 #[ct::secret(key, block)]
 pub fn aes128_encrypt_block(key: &[u8], block: &[u8]) -> (r: [u8; 16])
     requires
