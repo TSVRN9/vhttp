@@ -185,14 +185,16 @@ pub fn payload_branch(x: u64) -> u64 {
     }
 }
 
-/// A secret punned into an enum by a transmute, then a branch on its tag (a demo's source): the tag is secret.
+/// A secret punned into an enum by a transmute, then a branch on its tag (a demo's source): the tag is secret. (The arm
+/// calls `put` so the optimizer keeps the branch rather than computing the tag into the result.)
 #[inline(never)]
 pub fn pun_tag(x: u64) -> u64 {
     let o: Option<std::num::NonZeroU64> = unsafe { std::mem::transmute(x) };
-    match o {
-        Some(_) => 1,
-        None => 0,
+    let mut y = 0u64;
+    if o.is_some() {
+        put(&mut y, 1);
     }
+    y
 }
 
 /// Writes `x` through `p`.
@@ -209,23 +211,23 @@ pub fn via_borrow(x: u64) -> u64 {
     if y > 5 { 1 } else { 0 }
 }
 
-/// A secret's bytes copied by `copy_nonoverlapping` into an enum's storage, then a branch on its tag (a demo's source):
-/// the copy puns the secret into the tag.
+/// A secret's bytes copied by a typed copy of different pointee type into an enum's storage, then a branch on its tag (a
+/// demo's source): the copy puns the secret into the tag.
 #[inline(never)]
 pub fn cno_tag(x: u64) -> u64 {
     let mut o: Option<std::num::NonZeroU64> = None;
-    unsafe { std::ptr::copy_nonoverlapping(&x as *const u64 as *const u8, &mut o as *mut _ as *mut u8, 8) };
-    match o {
-        Some(_) => 1,
-        None => 0,
+    unsafe { std::ptr::copy_nonoverlapping(&x as *const u64 as *const Option<std::num::NonZeroU64>, &mut o, 1) };
+    let mut y = 0u64;
+    if o.is_some() {
+        put(&mut y, 1);
     }
+    y
 }
 
-/// A secret copied by `copy_nonoverlapping` into a plain local (a demo's source): the copy's UB checks read the pointers'
-/// addresses, which are public, so every fn it reaches is clean.
+/// A branch on the address of a buffer holding a secret (a demo's source): the address is public, so the fn is clean.
 #[inline(never)]
-pub fn cno_plain(x: u64) -> u64 {
-    let mut y = 0u64;
-    unsafe { std::ptr::copy_nonoverlapping(&x, &mut y, 1) };
-    y ^ 1
+pub fn addr_ok(x: u64) -> u64 {
+    let b = [x, 1];
+    let p = &b as *const [u64; 2];
+    if p.addr() & 7 == 0 { b[1] } else { 0 }
 }
