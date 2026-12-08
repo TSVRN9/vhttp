@@ -150,18 +150,22 @@ pub fn uint(b: &[u8], s: usize, e: usize) -> (r: Option<usize>)
     }
 }
 
-/// `b[s..e]` is the octet string `c`.
-pub fn bytes_eq(b: &[u8], s: usize, e: usize, c: &[u8]) -> (r: bool)
+/// `b[s..e]` is the octet string `c`, and the work: one unit per octet compared (none when the lengths differ).
+pub fn bytes_eq(b: &[u8], s: usize, e: usize, c: &[u8]) -> (r: (bool, Ghost<nat>))
     requires
         s <= e <= b@.len(),
     ensures
-        r == (b@.subrange(s as int, e as int) == c@),
+        r.0 == (b@.subrange(s as int, e as int) == c@),
+        r.1@ <= c@.len(),
+        r.1@ <= e - s,
+        r.0 ==> r.1@ == c@.len(),
 {
+    let ghost mut work: nat = 0;
     if e - s != c.len() {
         proof {
             assert(b@.subrange(s as int, e as int).len() != c@.len());
         }
-        return false;
+        return (false, Ghost(work));
     }
     let mut k: usize = 0;
     while k < c.len()
@@ -170,20 +174,24 @@ pub fn bytes_eq(b: &[u8], s: usize, e: usize, c: &[u8]) -> (r: bool)
             e - s == c@.len(),
             s <= e <= b@.len(),
             forall|j: int| 0 <= j < k ==> b@[s + j] == c@[j],
+            work == k,
         decreases c@.len() - k,
     {
+        proof {
+            work = work + 1;
+        }
         if b[s + k] != c[k] {
             proof {
                 assert(b@.subrange(s as int, e as int)[k as int] != c@[k as int]);
             }
-            return false;
+            return (false, Ghost(work));
         }
         k += 1;
     }
     proof {
         assert(b@.subrange(s as int, e as int) =~= c@);
     }
-    true
+    (true, Ghost(work))
 }
 
 } // verus!

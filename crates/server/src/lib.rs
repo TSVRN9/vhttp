@@ -587,12 +587,12 @@ pub fn load_config(cert_pem: &[u8], key_pem: &[u8], chain_schemes: Vec<u16>) -> 
         return Err("the key file needs exactly one PRIVATE KEY block".into());
     }
     let (_, k) = keys.remove(0);
-    let (key, point) = p256_signing_key(pkcs8_p256_scalar(&k)?).ok_or("scalar out of range")?;
+    let (key, point) = p256_signing_key(pkcs8_p256_scalar(&k)?).0.ok_or("scalar out of range")?;
     if !chain[0].windows(point.len()).any(|w| w == point) {
         return Err("key does not match the certificate".into());
     }
     if chain.len() >= 2 && chain_schemes.is_empty() {
         return Err("a chain needs --chain-schemes".into());
     }
-    build_config(vec![CertChain { der: chain, chain_schemes, key }]).ok_or_else(|| "chain too large".into())
+    build_config(vec![CertChain { der: chain, chain_schemes, key }]).0.ok_or_else(|| "chain too large".into())
 }

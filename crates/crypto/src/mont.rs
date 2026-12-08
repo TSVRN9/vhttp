@@ -1001,6 +1001,31 @@ pub(crate) proof fn bv_bit_u8(b: u8, k: u8) by (bit_vector)
 {
 }
 
+// The squaring half of one exponent bit (split out of mont_pow for the rlimit).
+proof fn lemma_pow_bit_sq(r: int, r0: int, m: int, rr: int, ri: int, xd: int, ev: nat, hi: nat, byte: u8, k: u8)
+    requires
+        k < 8,
+        m > 1,
+        (rr * ri) % m == 1,
+        (r * rr) % m == (r0 * r0) % m,
+        mdec(r0, m, ri) == pow(xd, ev) % m,
+        ev == hi * pow2(k as nat) + ((byte as u32) >> ((8 - k) as u32)),
+    ensures
+        mdec(r, m, ri) == pow(xd, 2 * ev) % m,
+        ((byte >> ((7 - k) as u8)) & 1) <= 1,
+        ((pow(xd, 2 * ev) % m) * xd) % m == pow(xd, 2 * ev + 1) % m,
+        2 * ev + (((byte >> ((7 - k) as u8)) & 1) as nat)
+            == hi * pow2((k + 1) as nat) + ((byte as u32) >> ((7 - k) as u32)),
+{
+    lemma_mdec_mul(r, r0, r0, m, rr, ri);
+    lemma_pow_step(xd, ev, m);
+    bv_bit_u8(byte, k);
+    lemma_pow2_unfold((k + 1) as nat);
+    assert(hi * pow2((k + 1) as nat) == 2 * (hi * pow2(k as nat))) by {
+        broadcast use group_mul_properties;
+    }
+}
+
 // x^e in Montgomery form, by square-and-multiply over the public big-endian exponent e.
 #[ct::secret(x)] #[ct::public(e, m, mp, one)]
 // ponytail: plain square-and-multiply over the public exponent, 256 squarings + popcount(e) multiplies (≈12 µs per fe_inv, release, Task 8 p256_speed median: 6.1 ms per scalar mult / 512 point ops of one inversion each); upgrade: a fixed addition chain (~115 fewer multiplies) with one exponent-arithmetic proof per step
@@ -1011,16 +1036,19 @@ pub(crate) fn mont_pow(
     mp: u64,
     one: &[u64; 4],
     Ghost(ri): Ghost<int>,
-) -> (r: [u64; 4])
+) -> (res: ([u64; 4], Ghost<nat>))
     requires
         (m[0] as int * mp as int + 1) % 0x1_0000_0000_0000_0000 == 0,
         (0x1_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000 * ri) % v4(*m) == 1,
         v4(*x) < v4(*m),
         v4(*one) == 0x1_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000int % v4(*m),
     ensures
-        v4(r) < v4(*m),
-        mdec(v4(r), v4(*m), ri) == pow(mdec(v4(*x), v4(*m), ri), os2ip(e@)) % v4(*m),
+        v4(res.0) < v4(*m),
+        mdec(v4(res.0), v4(*m), ri) == pow(mdec(v4(*x), v4(*m), ri), os2ip(e@)) % v4(*m),
+        res.1@ == 288,
 {
+    // work (SH-COST): one unit per iteration of the 32 x 8 loop; the multiplies are loop free
+    let ghost mut work: nat = 0;
     let ghost mm = v4(*m);
     let ghost xd = mdec(v4(*x), mm, ri);
     proof {
@@ -1043,6 +1071,7 @@ pub(crate) fn mont_pow(
             xd == mdec(v4(*x), mm, ri),
             v4(r) < mm,
             mdec(v4(r), mm, ri) == pow(xd, os2ip(e@.take(j as int))) % mm,
+            work == 9 * j,
         decreases 32 - j,
     {
         let byte = e[j];
@@ -1065,18 +1094,13 @@ pub(crate) fn mont_pow(
                 v4(r) < mm,
                 ev == hi * pow2(k as nat) + ((byte as u32) >> ((8 - k) as u32)),
                 mdec(v4(r), mm, ri) == pow(xd, ev) % mm,
+                work == 9 * j + k,
             decreases 8 - k,
         {
             let ghost r0 = r;
             r = mont_mul(&r, &r, m, mp);
             proof {
-                lemma_mdec_mul(v4(r), v4(r0), v4(r0), mm, 0x1_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000int, ri);
-                lemma_pow_step(xd, ev, mm);
-                bv_bit_u8(byte, k);
-                lemma_pow2_unfold((k + 1) as nat);
-                assert(hi * pow2((k + 1) as nat) == 2 * (hi * pow2(k as nat))) by {
-                    broadcast use group_mul_properties;
-                }
+                lemma_pow_bit_sq(v4(r), v4(r0), mm, 0x1_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000_0000int, ri, xd, ev, hi, byte, k);
             }
             let bit = (byte >> (7 - k)) & 1;
             // ct: branch on a bit of the public exponent
@@ -1088,7 +1112,11 @@ pub(crate) fn mont_pow(
                 }
             }
             proof {
+                assert(bit as nat == (((byte >> ((7 - k) as u8)) & 1) as nat));
+                assert(bit == 0 ==> mdec(v4(r), mm, ri) == pow(xd, 2 * ev) % mm);
+                assert(bit == 1 ==> mdec(v4(r), mm, ri) == pow(xd, 2 * ev + 1) % mm);
                 ev = 2 * ev + bit as nat;
+                work = work + 1;
             }
             k = k + 1;
         }
@@ -1096,13 +1124,14 @@ pub(crate) fn mont_pow(
             let t = e@.take(j + 1);
             assert(t.drop_last() =~= e@.take(j as int));
             assert(t.last() == byte);
+            work = work + 1;
         }
         j = j + 1;
     }
     proof {
         assert(e@.take(32) =~= e@);
     }
-    r
+    (r, Ghost(work))
 }
 
 // 256^4 and 256^8 as literals.

@@ -157,60 +157,191 @@ pub proof fn lemma_rsa_wf(
     lemma_n_bits(n);
 }
 
+/// `congruent(x, y, k, m)`: the two products, the two sums, the comparison.
+pub open spec fn c_congruent(lx: nat, ly: nat, lk: nat, lm: nat) -> nat {
+    c_mul(lx, ly) + c_mul(lk, lm) + c_add(lx + ly, lk) + c_add(lk + lm, 1) + c_eqv(
+        max_n(lx + ly, lk) + 1,
+        max_n(lk + lm, 1) + 1,
+    )
+}
+
+/// `rsa_arith_ok`'s length guard: n of 256 to 512 octets, e, d, p and q no longer than n, kp and kq at most 1024.
+pub open spec fn rsa_lens_ok(ln: nat, le: nat, ld: nat, lp: nat, lq: nat, lkp: nat, lkq: nat) -> bool {
+    256 <= ln <= 512 && le <= ln && ld <= ln && lp <= ln && lq <= ln && lkp <= 1024 && lkq <= 1024
+}
+
+/// `rsa_arith_ok`: nothing past a failed length guard, else every clause (`lemma_c_rsa_arith_ok`: at most 64 L^2).
+pub open spec fn c_rsa_arith_ok(ln: nat, le: nat, ld: nat, lp: nat, lq: nat, lkp: nat, lkq: nat) -> nat {
+    if !rsa_lens_ok(ln, le, ld, lp, lq, lkp, lkq) {
+        0
+    } else {
+        c_mul(lp, lq) + c_rsa_cmp(ln, le, ld, lp, lq) + c_congruent(le, ld, lkp, lp) + c_congruent(le, ld, lkq, lq)
+    }
+}
+
+/// `rsa_arith_ok`'s comparisons and zero test: n = p q, p != q, 3 <= e < n, d != 0, d < n, p >= 3, q >= 3.
+pub open spec fn c_rsa_cmp(ln: nat, le: nat, ld: nat, lp: nat, lq: nat) -> nat {
+    c_eqv(ln, lp + lq) + c_eqv(lp, lq) + c_lt(le, 1) + c_lt(le, ln) + ld + c_lt(ld, ln) + c_lt(lp, 1) + c_lt(lq, 1)
+}
+
+/// `congruent` is quadratic: the products at most 16 s^2, the rest at most 48 s, s = lx + ly + lk + lm + 1.
+proof fn lemma_c_congruent(lx: nat, ly: nat, lk: nat, lm: nat)
+    ensures
+        c_congruent(lx, ly, lk, lm) <= 16 * (lx + ly + lk + lm + 1) * (lx + ly + lk + lm + 1) + 48 * (lx + ly + lk
+            + lm + 1),
+{
+    let s = lx + ly + lk + lm + 1;
+    lemma_c_mul(lx, ly);
+    lemma_c_mul(lk, lm);
+    lemma_c_eqv(max_n(lx + ly, lk) + 1, max_n(lk + lm, 1) + 1);
+    lemma_mul_le2(lx + ly + 1, ly + 1, s, s);
+    lemma_mul_le2(lk + lm + 1, lm + 1, s, s);
+    lemma_mul_is_associative(8, (lx + ly + 1) as int, (ly + 1) as int);
+    lemma_mul_is_associative(8, (lk + lm + 1) as int, (lm + 1) as int);
+    lemma_mul_is_associative(16, s as int, s as int);
+}
+
+/// The comparisons are linear: at most 25 L + 15.
+#[verifier::spinoff_prover]
+proof fn lemma_c_rsa_cmp(ln: nat, le: nat, ld: nat, lp: nat, lq: nat)
+    ensures
+        c_rsa_cmp(ln, le, ld, lp, lq) <= 25 * (ln + le + ld + lp + lq) + 15,
+{
+    lemma_c_eqv(ln, lp + lq);
+    lemma_c_eqv(lp, lq);
+    lemma_c_eqv(le, 1);
+    lemma_c_eqv(le, ln);
+    lemma_c_eqv(ld, ln);
+    lemma_c_eqv(lp, 1);
+    lemma_c_eqv(lq, 1);
+}
+
+proof fn lemma_rsa_arith_sum(l: nat, ll: nat, m: nat, cmp: nat, k1: nat, k2: nat)
+    requires
+        l >= 256,
+        ll == l * l,
+        m <= 8 * ll,
+        cmp <= 25 * l + 15,
+        k1 <= 16 * ll + 48 * l,
+        k2 <= 16 * ll + 48 * l,
+    ensures
+        m + cmp + k1 + k2 <= 64 * ll,
+{
+    assert(122 * l + 15 <= ll) by (nonlinear_arith)
+        requires
+            l >= 256,
+            ll == l * l,
+    ;
+}
+
+/// `rsa_arith_ok`'s shape: quadratic in the total length L of its seven inputs, at most 64 L^2.
+pub proof fn lemma_c_rsa_arith_ok(ln: nat, le: nat, ld: nat, lp: nat, lq: nat, lkp: nat, lkq: nat)
+    ensures
+        c_rsa_arith_ok(ln, le, ld, lp, lq, lkp, lkq) <= 64 * (ln + le + ld + lp + lq + lkp + lkq) * (ln + le + ld + lp
+            + lq + lkp + lkq),
+{
+    let l = ln + le + ld + lp + lq + lkp + lkq;
+    let ll = l * l;
+    lemma_mul_is_associative(64, l as int, l as int);
+    if rsa_lens_ok(ln, le, ld, lp, lq, lkp, lkq) {
+        let s1 = le + ld + lkp + lp + 1;
+        let s2 = le + ld + lkq + lq + 1;
+        lemma_c_mul(lp, lq);
+        lemma_mul_le2(lp + lq + 1, lq + 1, l, l);
+        lemma_mul_is_associative(8, (lp + lq + 1) as int, (lq + 1) as int);
+        lemma_c_rsa_cmp(ln, le, ld, lp, lq);
+        lemma_c_congruent(le, ld, lkp, lp);
+        lemma_mul_le2(s1, s1, l, l);
+        lemma_mul_is_associative(16, s1 as int, s1 as int);
+        lemma_c_congruent(le, ld, lkq, lq);
+        lemma_mul_le2(s2, s2, l, l);
+        lemma_mul_is_associative(16, s2 as int, s2 as int);
+        lemma_rsa_arith_sum(
+            l,
+            ll,
+            c_mul(lp, lq),
+            c_rsa_cmp(ln, le, ld, lp, lq),
+            c_congruent(le, ld, lkp, lp),
+            c_congruent(le, ld, lkq, lq),
+        );
+    }
+}
+
 /// `os2ip(x) * os2ip(y) == 1 + os2ip(k) * (os2ip(m) - 1)`, as x y + k = k m + 1 (no subtraction, so no value
 /// precondition: the caller runs it on unchecked secrets).
 #[ct::secret(x, y, k, m)]
-fn congruent(x: &[u8], y: &[u8], k: &[u8], m: &[u8]) -> (r: bool)
+fn congruent(x: &[u8], y: &[u8], k: &[u8], m: &[u8]) -> (r: (bool, Ghost<nat>))
     requires
         x@.len() <= 512,
         y@.len() <= 512,
         k@.len() <= 1024,
         m@.len() <= 512,
     ensures
-        r == (os2ip(x@) * os2ip(y@) == 1 + os2ip(k@) * (os2ip(m@) - 1)),
+        r.0 == (os2ip(x@) * os2ip(y@) == 1 + os2ip(k@) * (os2ip(m@) - 1)),
+        r.1@ == c_congruent(x@.len(), y@.len(), k@.len(), m@.len()),
 {
     let one: [u8; 1] = [1];
     proof {
         assert(one@ =~= seq![1u8]);
         lemma_os2ip_small(1);
     }
-    let xy = crate::load::big::mul(x, y);
-    let km = crate::load::big::mul(k, m);
-    let lhs = crate::load::big::add(xy.as_slice(), k);
-    let rhs = crate::load::big::add(km.as_slice(), &one);
+    let (xy, Ghost(w1)) = crate::load::big::mul(x, y);
+    let (km, Ghost(w2)) = crate::load::big::mul(k, m);
+    let (lhs, Ghost(w3)) = crate::load::big::add(xy.as_slice(), k);
+    let (rhs, Ghost(w4)) = crate::load::big::add(km.as_slice(), &one);
     proof {
         let kk = os2ip(k@) as int;
         let mm = os2ip(m@) as int;
         assert(kk * (mm - 1) == kk * mm - kk) by (nonlinear_arith);
     }
-    eqv(lhs.as_slice(), rhs.as_slice())
+    let (v, Ghost(w5)) = eqv(lhs.as_slice(), rhs.as_slice());
+    (v, Ghost(w1 + w2 + w3 + w4 + w5))
 }
 
 /// `rsa_arith`, exactly. Constant time in d, p, q, kp and kq (a CT root, tools/ct-driver/manifest-parsers.txt): it
-/// branches only on n, e and the lengths, and every clause on the secrets is computed and the verdicts combined with
-/// `&`.
+/// branches only on the lengths, and every clause (n's top octet's too) is computed and the verdicts combined with
+/// `&`, so its work is a function of the lengths (`c_rsa_arith_ok`).
 #[ct::secret(d, p, q, kp, kq)] #[ct::public(n, e)]
-pub fn rsa_arith_ok(n: &[u8], e: &[u8], d: &[u8], p: &[u8], q: &[u8], kp: &[u8], kq: &[u8]) -> (r: bool)
+pub fn rsa_arith_ok(n: &[u8], e: &[u8], d: &[u8], p: &[u8], q: &[u8], kp: &[u8], kq: &[u8]) -> (r: (bool, Ghost<nat>))
     ensures
-        r == rsa_arith(n@, e@, d@, p@, q@, kp@, kq@),
+        r.0 == rsa_arith(n@, e@, d@, p@, q@, kp@, kq@),
+        r.1@ == c_rsa_arith_ok(n@.len(), e@.len(), d@.len(), p@.len(), q@.len(), kp@.len(), kq@.len()),
 {
+    // the work is a sum of the callees' named costs: their definitions are not needed here
+    hide(c_mul);
+    hide(c_eqv);
+    hide(c_lt);
+    hide(c_congruent);
     let l = n.len();
-    if l < 256 || l > 512 || n[0] == 0 || (l == 256 && n[0] < 0x80) {
-        return false;
+    // not `false` below: a constant tuple is not a CT-front constant
+    if l < 256 || l > 512 {
+        return (l >= 256 && l <= 512, Ghost(0));
     }
     if e.len() > l || d.len() > l || p.len() > l || q.len() > l || kp.len() > 1024 || kq.len() > 1024 {
-        return false;
+        return (!(e.len() > l || d.len() > l || p.len() > l || q.len() > l || kp.len() > 1024 || kq.len() > 1024), Ghost(0));
     }
-    let pq = crate::load::big::mul(p, q);
+    // n's top octet: nonzero, and at least 0x80 at 256 octets (n is public; the verdict joins the others)
+    let top = (n[0] != 0) & ((l != 256) | (n[0] >= 0x80));
+    let (pq, Ghost(w1)) = crate::load::big::mul(p, q);
     let three: [u8; 1] = [3];
     proof {
         assert(three@ =~= seq![3u8]);
         lemma_os2ip_small(3);
     }
-    let shape = eqv(n, pq.as_slice()) & !eqv(p, q);
-    let range = !lt(e, &three) & lt(e, n) & !is_zero(d) & lt(d, n) & !lt(p, &three) & !lt(q, &three);
-    let cong = congruent(e, d, kp, p) & congruent(e, d, kq, q);
-    shape & range & cong
+    let (npq, Ghost(w2)) = eqv(n, pq.as_slice());
+    let (pq_eq, Ghost(w3)) = eqv(p, q);
+    let shape = npq & !pq_eq;
+    let (e3, Ghost(w4)) = lt(e, &three);
+    let (en, Ghost(w5)) = lt(e, n);
+    let (dz, Ghost(w6)) = is_zero(d);
+    let (dn, Ghost(w7)) = lt(d, n);
+    let (p3, Ghost(w8)) = lt(p, &three);
+    let (q3, Ghost(w9)) = lt(q, &three);
+    let range = !e3 & en & !dz & dn & !p3 & !q3;
+    let (cp, Ghost(w10)) = congruent(e, d, kp, p);
+    let (cq, Ghost(w11)) = congruent(e, d, kq, q);
+    let cong = cp & cq;
+    (top & shape & range & cong, Ghost(w1 + w2 + w3 + w4 + w5 + w6 + w7 + w8 + w9 + w10 + w11))
 }
 
 } // verus!

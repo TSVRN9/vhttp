@@ -42,3 +42,11 @@ root shell::load::rsakey::rsa_arith_ok
 root shell::load::dershape::der_shape
 root shell::load::pkcs8::pkcs8_fill
 root shell::load::pratt::key_cert_fill
+# shell's PEM decode (SH-COST-PEM): the PEM shape pass (`pem_shape`: b secret, its output the shape, which the line scan
+# `pem::pem_step` reads as public), the block text at the text lines' ranges (`pem_text`: b secret, the ranges public),
+# the pad count (`b64_pads`: the characters secret, its result declared public, the decoded length mod 3) and the decode
+# (`b64_dec`: the characters secret, the pad count public; the alphabet and pad-bit checks masked into the returned bit).
+root shell::load::pemshape::pem_shape
+root shell::load::pem::pem_text
+root shell::load::b64::b64_pads
+root shell::load::b64::b64_dec

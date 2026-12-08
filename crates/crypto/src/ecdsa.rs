@@ -809,7 +809,8 @@ fn ecdsa_s_exec(d: &[u64; 4], h: &[u64; 4], k: &[u64; 4], r: &[u64; 4]) -> (s: [
     let hm = sc_in(h);
     let km = sc_in(k);
     let rm = sc_in(r);
-    let kinv = mont_pow(&km, &P256_N_MINUS_2, &N_LIMBS, N_MP, &ONE_N, Ghost(rinv_n()));
+    // the signer's work is not costed yet (the handshake's sign path states none)
+    let (kinv, Ghost(_w)) = mont_pow(&km, &P256_N_MINUS_2, &N_LIMBS, N_MP, &ONE_N, Ghost(rinv_n()));
     let sm = sc_mul(kinv, sc_add(hm, sc_mul(rm, dm)));
     proof {
         let (n, hv, x) = (p256_n(), v4(*h), v4(*r) * v4(*d));
@@ -955,7 +956,7 @@ fn ecdsa_r_exec(k: &[u8; 32]) -> (r: [u64; 4])
     proof {
         lemma_g_on_curve();
     }
-    let q = scalar_mult_ct(k, &g_point());
+    let (q, Ghost(_wq)) = scalar_mult_ct(k, &g_point());
     proof {
         crate::p256_group::lemma_scalar_mult_g_nonzero(os2ip(k@));
         lemma_p256_consts();
@@ -1085,7 +1086,7 @@ mod tests {
             let mut q = vec![4u8];
             q.extend(hex(&r["Qx"]));
             q.extend(hex(&r["Qy"]));
-            assert_eq!(crate::p256::p256_public_key(&d).map(|p| p.to_vec()), Some(q), "vector {n} Q");
+            assert_eq!(crate::p256::p256_public_key(&d).0.map(|p| p.to_vec()), Some(q), "vector {n} Q");
             n += 1;
         }
         assert_eq!(n, 15);
