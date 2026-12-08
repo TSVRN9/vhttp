@@ -1025,7 +1025,7 @@ proof fn lemma_wt(r1: nat, t1: nat, r2: nat, t2: nat)
     }
 }
 
-/// Per-entry quantities: 0 counted, 1 retired, 2 buffered, 3 physically buffered; 4 + k is 1
+/// Per-entry quantities: 0 counted, 1 credited (retired less the bytes queued for the application, H34F-R15), 2 buffered, 3 physically buffered; 4 + k is 1
 /// for a stream of type k; on the sending part, 8 bytes sent (`sent_end`), 9 its reservation (the
 /// send queue's, `held_spec`, plus its teardown slot's window, `res_of(td_window())`, D10 (e)), 10 its
 /// queue's buffers' capacity (`capacity_spec`), 11 its nodes, those in its sets weighing twice, each `kw()`
@@ -1057,7 +1057,7 @@ spec fn val_rx(e: Entry, q: int) -> int {
         }
     } else if q == 1 {
         match e.recv {
-            Some(r) => retired(r.rfc()) as int,
+            Some(r) => credited(r.rfc()) as int,
             None => 0,
         }
     } else if q == 2 {
@@ -1349,6 +1349,8 @@ proof fn lemma_terms(e: Entry, rxb: u64, rxu: u64)
     if let Some(r) = e.recv {
         r.lemma_wf();
         lemma_retired_le_counted(r.id_spec(), r.window_spec(), r.trace());
+        lemma_recv_inv(r.id_spec(), r.window_spec(), r.trace());
+        lemma_polled_split(r.id_spec(), r.rfc());
     }
 }
 
@@ -2158,7 +2160,8 @@ pub struct Streams {
     ids: StreamIds,
     /// The open streams' entries, on `byteq::avl` keyed by stream id (9b4 OD4, scaffold QS-1).
     entries: EntryMap,
-    /// Our MAX_DATA: `consumed` is Σ retired over every stream, removed ones included.
+    /// Our MAX_DATA: `consumed` is Σ credited over every stream, removed ones included (H34F-R15: a byte's credit
+    /// returns once the application takes it).
     conn_recv: RecvCredit,
     /// Σ counted (final size, else high-water mark) over every stream, removed ones included.
     conn_counted: u64,
@@ -2190,7 +2193,7 @@ pub struct Streams {
     /// H34-R1: the peer streams the application released (`release`): their credit may return once both parts are
     /// terminal. Only `release` grows it; `wf_rel` ties it to the entries' flags and `removed`.
     released: Ghost<Set<u64>>,
-    /// Σ counted (which equals Σ retired) over the removed streams.
+    /// Σ counted (which equals Σ credited: a removed stream is terminal with nothing queued) over the removed streams.
     gone: Ghost<nat>,
     /// Σ bytes sent (`sent_end`) over the removed entries.
     tx_gone: Ghost<nat>,
@@ -3829,7 +3832,7 @@ fn deliver_entry(e: &mut Entry, budget: u64, ev: &mut Vec<StreamEvent>) -> (r: (
             &&& event_views(final(ev)@) == event_views(old(ev)@) + r1.rfc().events.skip(r0.rfc().events.len() as int)
             &&& r0.rfc().events.is_prefix_of(r1.rfc().events)
             &&& counted(r1.rfc()) == counted(r0.rfc())
-            &&& retired(r0.rfc()) + r.0 == retired(r1.rfc())
+            &&& credited(r0.rfc()) + r.0 == credited(r1.rfc())
             &&& r.2 ==> recv_pending(r1.rfc()) < recv_pending(r0.rfc())
             &&& recv_pending(r1.rfc()) <= recv_pending(r0.rfc())
         }),
@@ -3843,7 +3846,7 @@ fn deliver_entry(e: &mut Entry, budget: u64, ev: &mut Vec<StreamEvent>) -> (r: (
         None => RecvStream::new(0, 0),  // unreachable: required Some
     };
     let ghost rs0 = rs;
-    let t0 = rs.retired_exec();
+    let t0 = rs.credited_exec();
     let (_, c) = rs.deliver(budget, ev);
     proof {
         let x = rs0.id_spec();
@@ -3851,11 +3854,12 @@ fn deliver_entry(e: &mut Entry, budget: u64, ev: &mut Vec<StreamEvent>) -> (r: (
         let d = SpecRecvIn::Deliver { max: budget as nat };
         rs0.lemma_wf();
         lemma_counted_monotone(x, w, rs0.trace(), d);
+        lemma_credited_push(x, w, rs0.trace(), d);
         lemma_recv_push(x, w, rs0.trace(), d);
         lemma_deliver_fields(x, rs0.rfc(), budget as nat);
         lemma_deliver_progress(x, rs0.rfc(), budget as nat);
     }
-    let t1 = rs.retired_exec();
+    let t1 = rs.credited_exec();
     let ready = rs.has_ready();
     e.recv = Some(rs);
     e.queued = ready;
@@ -3885,7 +3889,7 @@ fn feed_entry(e: &mut Entry, f: &Frame, room: u64, ev: &mut Vec<StreamEvent>) ->
         final(e).send == old(e).send,
         final(e).recv is Some,
         fed(old(e).recv->0, final(e).recv->0, f@, room, old(ev)@, final(ev)@, r.0),
-        retired(old(e).recv->0.rfc()) + r.1 == retired(final(e).recv->0.rfc()),
+        credited(old(e).recv->0.rfc()) + r.1 == credited(final(e).recv->0.rfc()),
         r.0 matches Ok(n) ==> counted(old(e).recv->0.rfc()) + n == counted(final(e).recv->0.rfc()),
         r.2 == (eready(*final(e)) && !old(e).queued),
         final(e).queued == (old(e).queued || r.2),
@@ -3910,7 +3914,7 @@ fn feed_entry(e: &mut Entry, f: &Frame, room: u64, ev: &mut Vec<StreamEvent>) ->
         None => RecvStream::new(0, 0),  // unreachable: required Some
     };
     let ghost rs0 = rs;
-    let t0 = rs.retired_exec();
+    let t0 = rs.credited_exec();
     let (res, Ghost(c)) = match f {
         Frame::Stream { .. } => feed_stream(&mut rs, f, room, ev),
         _ => feed_recv(&mut rs, f, room, ev),
@@ -3922,15 +3926,17 @@ fn feed_entry(e: &mut Entry, f: &Frame, room: u64, ev: &mut Vec<StreamEvent>) ->
         let t2 = rs0.trace().push(i);
         if res is Ok {
             lemma_counted_monotone(id, w, rs0.trace(), i);
+            lemma_credited_push(id, w, rs0.trace(), i);
             if f@ is Stream {
                 lemma_counted_monotone(id, w, t2, frame_recv_ins(f@)[1]);
+                lemma_credited_push(id, w, t2, frame_recv_ins(f@)[1]);
                 assert(rs.trace() =~= t2.push(frame_recv_ins(f@)[1]));
             } else {
                 assert(rs.trace() =~= t2);
             }
         }
     }
-    let t1 = rs.retired_exec();
+    let t1 = rs.credited_exec();
     let ready = rs.has_ready();
     e.recv = Some(rs);
     let enq = ready && !e.queued;
@@ -5737,6 +5743,8 @@ proof fn lemma_ctl(r0: RecvStream, r1: RecvStream, i: SpecRecvIn)
         r1.rfc().events == r0.rfc().events,
         counted(r1.rfc()) == counted(r0.rfc()),
         retired(r1.rfc()) == retired(r0.rfc()),
+        credited(r1.rfc()) == credited(r0.rfc()),
+        r1.rfc().taken == r0.rfc().taken,
         recv_ready(r1.rfc()) == recv_ready(r0.rfc()),
         recv_pending(r1.rfc()) == recv_pending(r0.rfc()),
         (r1.trace() == r0.trace() || i is Credit) ==> r1.rfc().stopped == r0.rfc().stopped,
@@ -5748,6 +5756,7 @@ proof fn lemma_ctl(r0: RecvStream, r1: RecvStream, i: SpecRecvIn)
     reveal(wf_entries);
     r0.lemma_wf();
     lemma_recv_push(r0.id_spec(), r0.window_spec(), r0.trace(), i);
+    lemma_credited_push(r0.id_spec(), r0.window_spec(), r0.trace(), i);
     if r1.trace() == r0.trace().push(i) {
         assert(r1.trace().len() == r0.trace().len() + 1);
     }
@@ -5882,6 +5891,7 @@ proof fn lemma_recv_op_post(
             &&& r.rfc().stopped == r0.rfc().stopped
             &&& counted(r.rfc()) == counted(r0.rfc())
             &&& retired(r.rfc()) == retired(r0.rfc())
+            &&& credited(r.rfc()) == credited(r0.rfc())
             &&& recv_ready(r.rfc()) == recv_ready(r0.rfc())
             &&& ctl_only ==> r.trace() == r0.trace()
         },
@@ -6439,7 +6449,7 @@ fn deliver_entry_b(e: &mut Entry, budget: u64, ev: &mut Vec<StreamEvent>, Tracke
             &&& event_views(final(ev)@) == event_views(old(ev)@) + r1.rfc().events.skip(r0.rfc().events.len() as int)
             &&& r0.rfc().events.is_prefix_of(r1.rfc().events)
             &&& counted(r1.rfc()) == counted(r0.rfc())
-            &&& retired(r0.rfc()) + r.0 == retired(r1.rfc())
+            &&& credited(r0.rfc()) + r.0 == credited(r1.rfc())
             &&& r.1 ==> recv_pending(r1.rfc()) < recv_pending(r0.rfc())
             &&& recv_pending(r1.rfc()) <= recv_pending(r0.rfc())
         }),
@@ -6453,7 +6463,7 @@ fn deliver_entry_b(e: &mut Entry, budget: u64, ev: &mut Vec<StreamEvent>, Tracke
         None => RecvStream::new(0, 0),  // unreachable: required Some
     };
     let ghost rs0 = rs;
-    let t0 = rs.retired_exec();
+    let t0 = rs.credited_exec();
     let _ = rs.deliver_b(budget, ev, Tracked(bud));
     proof {
         let x = rs0.id_spec();
@@ -6461,11 +6471,12 @@ fn deliver_entry_b(e: &mut Entry, budget: u64, ev: &mut Vec<StreamEvent>, Tracke
         let d = SpecRecvIn::Deliver { max: budget as nat };
         rs0.lemma_wf();
         lemma_counted_monotone(x, w, rs0.trace(), d);
+        lemma_credited_push(x, w, rs0.trace(), d);
         lemma_recv_push(x, w, rs0.trace(), d);
         lemma_deliver_fields(x, rs0.rfc(), budget as nat);
         lemma_deliver_progress(x, rs0.rfc(), budget as nat);
     }
-    let t1 = rs.retired_exec();
+    let t1 = rs.credited_exec();
     let ready = rs.has_ready();
     e.recv = Some(rs);
     e.queued = ready;
@@ -6491,7 +6502,7 @@ fn feed_entry_b(e: &mut Entry, f: &Frame, room: u64, ev: &mut Vec<StreamEvent>, 
         final(e).send == old(e).send,
         final(e).recv is Some,
         fed(old(e).recv->0, final(e).recv->0, f@, room, old(ev)@, final(ev)@, r.0),
-        retired(old(e).recv->0.rfc()) + r.1 == retired(final(e).recv->0.rfc()),
+        credited(old(e).recv->0.rfc()) + r.1 == credited(final(e).recv->0.rfc()),
         r.0 matches Ok(n) ==> counted(old(e).recv->0.rfc()) + n == counted(final(e).recv->0.rfc()),
         r.2 == (eready(*final(e)) && !old(e).queued),
         final(e).queued == (old(e).queued || r.2),
@@ -6516,7 +6527,7 @@ fn feed_entry_b(e: &mut Entry, f: &Frame, room: u64, ev: &mut Vec<StreamEvent>, 
         None => RecvStream::new(0, 0),  // unreachable: required Some
     };
     let ghost rs0 = rs;
-    let t0 = rs.retired_exec();
+    let t0 = rs.credited_exec();
     let res = match f {
         Frame::Stream { .. } => feed_stream_b(&mut rs, f, room, ev, Tracked(bud)),
         _ => feed_recv_b(&mut rs, f, room, ev, Tracked(bud)),
@@ -6528,8 +6539,10 @@ fn feed_entry_b(e: &mut Entry, f: &Frame, room: u64, ev: &mut Vec<StreamEvent>, 
         let t2 = rs0.trace().push(i);
         if res is Ok {
             lemma_counted_monotone(id, w, rs0.trace(), i);
+            lemma_credited_push(id, w, rs0.trace(), i);
             if f@ is Stream {
                 lemma_counted_monotone(id, w, t2, frame_recv_ins(f@)[1]);
+                lemma_credited_push(id, w, t2, frame_recv_ins(f@)[1]);
                 assert(rs.trace() =~= t2.push(frame_recv_ins(f@)[1]));
             } else {
                 assert(rs.trace() =~= t2);
@@ -6538,7 +6551,7 @@ fn feed_entry_b(e: &mut Entry, f: &Frame, room: u64, ev: &mut Vec<StreamEvent>, 
     }
     proof {
     }
-    let t1 = rs.retired_exec();
+    let t1 = rs.credited_exec();
     let ready = rs.has_ready();
     e.recv = Some(rs);
     let enq = ready && !e.queued;
