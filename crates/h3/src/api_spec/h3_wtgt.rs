@@ -690,4 +690,45 @@ pub proof fn lemma_open_after_write(old: SpecH3, new: SpecH3, id: u64, data: Seq
     }
 }
 
+/// Our control stream stays quiet: its bytes only grow, and a closed h3 stays closed.
+pub proof fn lemma_ctrl_quiet_kept(old: SpecH3, new: SpecH3, o0: Seq<Output>, o1: Seq<Output>)
+    requires
+        v_step(old, new, o0, o1),
+        h3_quiet(old, 3),
+    ensures
+        h3_quiet(new, 3),
+{
+    if !new.v_closed() {
+        assert(new.v_ctrl_bytes().len() >= old.v_ctrl_bytes().len());
+    }
+}
+
+/// `on_stream_reset` writes no stream.
+pub proof fn lemma_stream_reset_no_w(old: SpecH3, new: SpecH3, id: u64, code: u64, o1: Seq<Output>)
+    requires
+        h3_step_on_stream_reset(old, new, id, code, Seq::empty(), o1),
+    ensures
+        no_w(outs_view(o1)),
+{
+    lemma_added_empty(o1);
+    if old.v_closed() {
+        assert(outs_view(o1) =~= Seq::<SpecOutput>::empty());
+    } else if id % 4 == 0 {
+        assert(no_w(reset_outs(id, old.v_req_state(id))));
+    }
+}
+
+/// `on_stop_sending` writes no stream.
+pub proof fn lemma_stop_sending_no_w(old: SpecH3, new: SpecH3, id: u64, code: u64, o1: Seq<Output>)
+    requires
+        h3_step_on_stop_sending(old, new, id, code, Seq::empty(), o1),
+    ensures
+        no_w(outs_view(o1)),
+{
+    lemma_added_empty(o1);
+    if old.v_closed() {
+        assert(outs_view(o1) =~= Seq::<SpecOutput>::empty());
+    }
+}
+
 } // verus!
