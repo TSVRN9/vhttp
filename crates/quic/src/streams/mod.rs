@@ -1338,6 +1338,7 @@ proof fn lemma_sum_bounds(s: Seq<Entry>)
         }
         lemma_sum_bounds(p);
         assert(terms_ok(s[s.len() - 1]));
+        assert(2 * PAGE * s.len() == 2 * PAGE * p.len() + 2 * PAGE);
     }
 }
 
@@ -5732,6 +5733,7 @@ proof fn lemma_cursor_post(s0: Streams, s1: Streams, s2: Streams, budget: usize,
         s2 == (Streams { cursor: s2.cursor, ..s1 }),
     ensures
         Streams::poll_frames_ensures(s0, s2, budget, o0, o1),
+        forall|j: u64| #[trigger] s2.rx_spec(j) == s1.rx_spec(j),
 {
     assert(s2.entries == s1.entries && s2.ids == s1.ids && s2.conn_recv == s1.conn_recv && s2.conn_send
         == s1.conn_send && s2.conn_counted == s1.conn_counted && s2.rtr == s1.rtr && s2.removed == s1.removed
@@ -6043,6 +6045,8 @@ proof fn lemma_recv_op_post(
             &&& r.rfc().state == r0.rfc().state
             &&& r.rfc().events == r0.rfc().events
             &&& r.rfc().stopped == r0.rfc().stopped
+            &&& r.rfc().taken == r0.rfc().taken
+            &&& r.rfc().stop_ev == r0.rfc().stop_ev
             &&& counted(r.rfc()) == counted(r0.rfc())
             &&& retired(r.rfc()) == retired(r0.rfc())
             &&& credited(r.rfc()) == credited(r0.rfc())
@@ -6097,7 +6101,8 @@ proof fn lemma_swap_kept(s0: Streams, s1: Streams, s2: Streams, i: int, ne: Entr
         ne.recv is Some == s1.entries@[i].recv is Some,
         ne.recv matches Some(r) ==> (r.rfc().state == s1.entries@[i].recv->0.rfc().state
             && r.rfc().stopped == s1.entries@[i].recv->0.rfc().stopped && r.rfc().events
-            == s1.entries@[i].recv->0.rfc().events),
+            == s1.entries@[i].recv->0.rfc().events && r.rfc().taken == s1.entries@[i].recv->0.rfc().taken
+            && r.rfc().stop_ev == s1.entries@[i].recv->0.rfc().stop_ev),
         forall|k: int|
             0 <= k < s2.entries@.len() && k != i ==> #[trigger] s2.entries@[k] == s1.entries@[k],
         s2.entries@.len() == s1.entries@.len(),
@@ -6127,7 +6132,8 @@ proof fn lemma_swap_kept(s0: Streams, s1: Streams, s2: Streams, i: int, ne: Entr
     assert forall|j: u64| #[trigger]
         s2.rx_spec(j).state == s0.rx_spec(j).state && s2.rx_spec(j).stopped == s0.rx_spec(
             j,
-        ).stopped && s2.rx_spec(j).events == s0.rx_spec(j).events by {
+        ).stopped && s2.rx_spec(j).events == s0.rx_spec(j).events && s2.rx_spec(j).taken == s0.rx_spec(j).taken
+            && s2.rx_spec(j).stop_ev == s0.rx_spec(j).stop_ev by {
         assert(s1.rx_spec(j).state == s0.rx_spec(j).state);
         if j != ne.id {
             assert(s2.rx_trace(j) == s1.rx_trace(j));

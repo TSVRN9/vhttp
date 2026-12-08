@@ -1950,6 +1950,11 @@ impl Connection {
         }
         self.pend = Ghost(np);
         proof {
+            assert(self.wf_ev()) by {
+                assert(self.streams == old(self).streams && self.events == old(self).events && self.peer_tp == old(
+                    self,
+                ).peer_tp);
+            }
             assert(self.ctx_i == old(self).ctx_i && self.ctx_h == old(self).ctx_h && self.dead == old(self).dead);
             Connection::lemma_rx_measure_le(*old(self), *self);
         }

@@ -424,6 +424,54 @@ pub open spec fn sat_open_base(w: SatOpen, p: SatOpenParts) -> bool {
     &&& sat_open_lcs(w)
 }
 
+/// H34F-R15: the witness's two event queues match the streams' pending events (`ev_match`), so each is within `EV_CAP`
+/// (split from `sat_ConnApi_open` for the rlimit).
+pub proof fn lemma_sat_ev_caps(
+    s0: Streams,
+    s1: Streams,
+    s2: Streams,
+    se: Streams,
+    s3: Streams,
+    ev0: Seq<StreamEvent>,
+    ev1: Seq<StreamEvent>,
+    evb0: Seq<StreamEvent>,
+    evb: Seq<StreamEvent>,
+)
+    requires
+        s0.wf(),
+        forall|x: u64| #[trigger] s0.rx_trace(x) == Seq::<SpecRecvIn>::empty(),
+        forall|x: u64| !#[trigger] s0.send_reset(x),
+        ev0.len() == 0,
+        peer_step(s0, s1, ev_pushed(ev0, ev1)),
+        s1.wf(),
+        release_step(s1, s2, 0),
+        s2.wf(),
+        poll_steps(s2, se, event_views(ev1)),
+        se.wf(),
+        evb0.len() == 0,
+        peer_step(se, s3, ev_pushed(evb0, evb)),
+        s3.wf(),
+    ensures
+        ev1.len() <= EV_CAP,
+        evb.len() <= EV_CAP,
+{
+    let q1 = event_views(ev1);
+    let qb = event_views(evb);
+    let e = Seq::<SpecStreamEvent>::empty();
+    lemma_ev_match_fresh(s0);
+    assert(event_views(ev0) =~= e);
+    assert(e + ev_pushed(ev0, ev1) =~= q1);
+    lemma_ev_match_peer(s0, s1, e, ev_pushed(ev0, ev1));
+    lemma_ev_bound(s1, q1);
+    lemma_ev_match_release(s1, s2, q1, 0);
+    lemma_poll_steps_all(s2, se, q1);
+    assert(event_views(evb0) =~= e);
+    assert(e + ev_pushed(evb0, evb) =~= qb);
+    lemma_ev_match_peer(se, s3, e, ev_pushed(evb0, evb));
+    lemma_ev_bound(s3, qb);
+    lemma_ev_cap();
+}
+
 /// The STREAM frame on a fresh table: accepted (RFC 9000 §4.6: stream 0 is under the limit of 1 we sent; §4.1: one
 /// byte within both windows), so peer stream 0 is open and, nothing released yet, not released.
 pub proof fn lemma_sat_open_frame(

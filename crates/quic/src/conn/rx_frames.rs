@@ -432,11 +432,14 @@ impl Connection {
             self.wf_streams(),
             self.wf_pn(),
             self.wf_pieces(),
+            self.streams == o.streams && self.events == o.events && self.peer_tp == o.peer_tp,
         ensures
             self.wf_rest(),
             self.dcids_weak(),
     {
         reveal(parts::wf_dcids);
+        reveal(parts::wf_ev);
+        assert(o.wf_ev());
         let e0 = o.peer_cids.entries();
         let e1 = self.peer_cids.entries();
         assert forall|q: PathId, i: int|

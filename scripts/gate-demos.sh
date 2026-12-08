@@ -2513,4 +2513,28 @@ expect_fail "taint-ratchet: a fresh line added" "above the pin" trr
 tr_fresh; sed -i '0,/^exclude /{/^exclude /d}' "$tmp/ratchet/tools/ct-driver/taint.txt"
 expect_fail "taint-ratchet: an exclude line dropped, its pin not lowered" "lower the pin to" trr
 
+# heap-field gate (tools/heap_fields.py, CONN-EVCAP2, class C10), on copies of quic's src/, the table and docs/carryovers.tsv:
+# a Vec field added to Connection with no row (the class: conn.events had no capacity and no memory term), the event
+# queue's phrase dropped from lemma_conn_mem_parts' doc comment, a row whose capacity names nothing, a row citing a
+# closed carryover, a stale row; the unchanged copy passes first.
+hf_fresh() {
+    rm -rf "${tmp:?}/heap"; mkdir -p "$tmp/heap/crates/quic" "$tmp/heap/tools" "$tmp/heap/docs"
+    cp -r "$root/crates/quic/src" "$tmp/heap/crates/quic/"; cp "$root/tools/heap-fields.tsv" "$tmp/heap/tools/"
+    cp "$root/docs/carryovers.tsv" "$tmp/heap/docs/"
+}
+hf() { python3 -I "$root/tools/heap_fields.py" "$tmp/heap"; }
+hf_fresh
+expect_pass "heap-fields: an unchanged copy" hf
+sed -i 's/^    events: Vec<StreamEvent>,$/&\n    backlog: Vec<StreamEvent>,/' "$tmp/heap/crates/quic/src/conn/mod.rs"
+grep -q '^    backlog: Vec<StreamEvent>,$' "$tmp/heap/crates/quic/src/conn/mod.rs" || die "heap-fields demo: the events field not found"
+expect_fail "heap-fields: a new Vec field with no row" "Connection.backlog (crates/quic/src/conn/mod.rs) has no row" hf
+hf_fresh; sed -i 's/stream event queue/event list/' "$tmp/heap/crates/quic/src/api/cost.rs"
+expect_fail "heap-fields: the event queue's term dropped from the memory theorem" "Connection.events: term \`stream event queue\` is not in" hf
+hf_fresh; sed -i 's/^\(Connection\tevents\t\)EV_CAP/\1EV_CAPACITY/' "$tmp/heap/tools/heap-fields.tsv"
+expect_fail "heap-fields: a capacity naming nothing" "capacity \`EV_CAPACITY\` does not occur" hf
+hf_fresh; sed -i 's/^\(Connection\tevents\t\)EV_CAP/\1carryover:aud-F3/' "$tmp/heap/tools/heap-fields.tsv"
+expect_fail "heap-fields: a closed carryover as the capacity" "cites carryover:aud-F3, not an open carryover row" hf
+hf_fresh; printf 'Streams\tpending\t-\t-\n' >> "$tmp/heap/tools/heap-fields.tsv"
+expect_fail "heap-fields: a stale row" "Streams.pending names no field" hf
+
 echo "gate-demos: $n demos, all fail as expected"

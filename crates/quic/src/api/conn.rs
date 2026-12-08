@@ -1137,22 +1137,7 @@ pub fn sat_ConnApi_open() -> (r: Ghost<SatOpen>)
     s.stop_sending(0, 0);
     let ghost s6 = s;
     proof {
-        // H34F-R15: the queues match the streams' pending events, so they are within `EV_CAP`.
-        let q1 = crate::recv_stream::event_views(ev@);
-        let qb = crate::recv_stream::event_views(evb@);
-        let e = Seq::<crate::recv_stream::SpecStreamEvent>::empty();
-        crate::streams::lemma_ev_match_fresh(s0);
-        assert(crate::recv_stream::event_views(ev0) =~= e);
-        assert(e + ev_pushed(ev0, ev@) =~= q1);
-        crate::streams::lemma_ev_match_peer(s0, s1, e, ev_pushed(ev0, ev@));
-        crate::streams::lemma_ev_bound(s1, q1);
-        crate::streams::lemma_ev_match_release(s1, s2, q1, 0);
-        crate::streams::lemma_poll_steps_all(s2, se, q1);
-        assert(crate::recv_stream::event_views(evb0) =~= e);
-        assert(e + ev_pushed(evb0, evb@) =~= qb);
-        crate::streams::lemma_ev_match_peer(se, s3, e, ev_pushed(evb0, evb@));
-        crate::streams::lemma_ev_bound(s3, qb);
-        crate::streams::lemma_ev_cap();
+        lemma_sat_ev_caps(s0, s1, s2, se, s3, ev0, ev@, evb0, evb@);
     }
     let ghost p = SatOpenParts { s0, s1, s2, se, s3, s4, s5, s6, ev1: ev@, evb: evb@ };
     let ghost zp = SpecConn {

@@ -381,6 +381,7 @@ impl Streams {
     /// Each stream's receive history is a well-formed RFC 9000 §3.2 event sequence of that stream (terminal event only
     /// last), its receiving part is terminal exactly when the history ends with one, and a stream with any history is
     /// a peer stream we let the peer open (under the limit we sent).
+    #[verifier::spinoff_prover]
     pub proof fn lemma_rx_history(&self)
         requires
             self.wf(),
