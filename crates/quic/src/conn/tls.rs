@@ -235,6 +235,7 @@ impl Connection {
             final(self).crypto_backlog() + final(out)@.len() == old(self).crypto_backlog(),
             r@ <= 18 * crypto_read_len(*old(self), level, max) + 5608,
             final(self).same_streams(*old(self)),
+            final(self).budgeted() == old(self).budgeted(),
     {
         proof {
             Connection::lemma_read_pre(*self, level, max);
@@ -1177,6 +1178,7 @@ impl Connection {
             final(self).live(PacketKind::OneRtt),
             crypto_drained(*final(self), PacketKind::Initial) && crypto_drained(*final(self), PacketKind::Handshake),
             r@ <= 2 * (crate::avl::c_join2() * 127 + 1 + c_sfree()),
+            final(self).budgeted() == old(self).budgeted(),
     {
         proof { reveal(parts::wf_parts); }
         let ghost s0 = *self;
@@ -1715,6 +1717,7 @@ impl Connection {
         proof {
             Connection::lemma_rec_pump_frame(c2, *self);
             Connection::lemma_crypto_kept_trans(c0, c2, *self);
+            Connection::lemma_rec_same(c0, c2);
             Connection::lemma_delivered_quiet(c0, c1, *self);
         }
     }

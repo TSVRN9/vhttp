@@ -142,6 +142,16 @@ impl Connection {
         c.lemma_rec_view();
     }
 
+    /// The recovery's backlog and weight depend on `rs` alone.
+    pub(super) proof fn lemma_rec_same(a: Connection, b: Connection)
+        requires
+            a.rs == b.rs,
+        ensures
+            a.rec_backlog_spec() == b.rec_backlog_spec(),
+            a.rec_w() == b.rec_w(),
+    {
+    }
+
     /// `rec_backlog_spec` is `rec_has_backlog` of the recovery's view.
     pub(super) proof fn lemma_rec_backlog_rs(&self)
         ensures
