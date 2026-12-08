@@ -2220,6 +2220,21 @@ proof fn lemma_lu_view(nv: SpecNode, prev: Seq<SpecNode>, q: Seq<u8>, a: Seq<u8>
     }
 }
 
+/// A factor longer than q's: the node fails (split out of check_node for the rlimit).
+proof fn lemma_lens_bad(nv: SpecNode, prev: Seq<SpecNode>, fs: Seq<Factor>, f0: int, f1: int, ql: nat)
+    requires
+        0 <= f0 <= f1 <= fs.len(),
+        nv.fs == fview(fs).subrange(f0, f1),
+        nv.q.len() == ql,
+        !(forall|k: int| f0 <= k < f1 ==> (#[trigger] fs[k]).r@.len() <= ql && fs[k].c@.len() <= ql),
+    ensures
+        !node_ok(prev, nv),
+{
+    let k = choose|k: int| f0 <= k < f1 && !((#[trigger] fs[k]).r@.len() <= ql && fs[k].c@.len() <= ql);
+    assert(nv.fs[k - f0] == fs[k]@);
+    assert(!factor_ok(nv.q, nv.a, prev, nv.fs[k - f0]));
+}
+
 #[verifier::spinoff_prover]
 /// `node_ok` of node `i` against the nodes before it. It returns early only on lengths (shape: public).
 #[ct::secret(ns, fs)] #[ct::public(nf, i)]
@@ -2253,9 +2268,7 @@ fn check_node(ns: &[Node], fs: &[Factor], nf: &[(u64, u64)], i: usize) -> (r: (b
     let (lo, Ghost(w0)) = lens_ok(q.len(), fs, f0, f1);
     if !lo {
         proof {
-            let k = choose|k: int| f0 <= k < f1 && !((#[trigger] fs@[k]).r@.len() <= q@.len() && fs@[k].c@.len() <= q@.len());
-            assert(nv.fs[k - f0] == fs@[k]@);
-            assert(!factor_ok(nv.q, nv.a, prev, nv.fs[k - f0]));
+            lemma_lens_bad(nv, prev, fs@, f0 as int, f1 as int, q@.len());
         }
         return (lo, Ghost(w0));
     }
