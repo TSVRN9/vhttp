@@ -23,6 +23,7 @@ use crate::sem::*;
 use crate::taint::*;
 #[allow(unused_imports)]
 use crate::taint_x::*;
+use crate::taint_len::*;
 use vstd::prelude::*;
 
 verus! {
@@ -133,73 +134,17 @@ pub fn bit(v: &Vec<bool>, x: usize) -> (r: bool)
 
 #[allow(unused_variables)]
 fn st_pass(Ghost(m): Ghost<MirCrate>, Ghost(pol): Ghost<Policy>, Ghost(tp): Ghost<TPol>, tabs: &Vec<FnTab>, off: &Vec<usize>,
-    i: usize, b: &Body, s: &Statement, t: &mut Vec<bool>, ch: &mut bool) -> (r: Result<(), ()>)
+    i: usize, b: &Body, s: &Statement, lr: bool, t: &mut Vec<bool>, ch: &mut bool) -> (r: Result<(), ()>)
     requires tabs_ok(m, pol, tp, tabs@, off@, old(t)@.len()), i < tabs@.len(), tabs@[i as int].analysed, inst_body(m, i as nat) == Some(*b),
+        lr == stmt_lr(m, tp, *b, *s),
     ensures final(t)@.len() == old(t)@.len(), *old(ch) ==> *final(ch), !*final(ch) ==> final(t)@ == old(t)@,
         r is Ok && !*final(ch) ==> stmt_closed(m, tp, tview(final(t)@, off@), i as nat, *b, *s),
 {
-    let tab = &tabs[i];
-    proof { assert(tab_ok(m, pol, tp, i as nat, *tab)); }
     match &s.kind {
-        StatementKind::Assign(p, rv) => {
-            let mut fl: Vec<usize> = Vec::new();
-            x_rv_flows(rv, &mut fl);
-            x_idx_locals(&p.projection, &mut fl);
-            let mut rd: Vec<usize> = Vec::new();
-            x_rv_reads(rv, &mut rd);
-            let nrv = rd.len();
-            proof { assert(nv(rd@) =~= rv_reads(*rv)); assert(nv(rd@).subrange(0, nrv as int) =~= rv_reads(*rv)); }
-            let dl = p.local;
-            let ghost tv0 = tview(t@, off@);
-            let pd = bit(&tab.pb, dl);
-            let an = any_x(t, off, i, &fl);
-            if !pd && an { need(t, off, i, dl, ch)?; }
-            proof {
-                if !*ch {
-                    assert(t@ == old(t)@);
-                    if !pd && an { assert(in_t(tv0, i as int, dl as int)); }
-                }
-            }
-            let ghost ch1 = *ch;
-            let back = !bit(&tab.fr, dl) && get(t, off, i, dl);
-            if back {
-                let mut k: usize = 0;
-                while k < nrv
-                    invariant k <= nrv, nrv <= rd@.len(), nv(rd@).subrange(0, nrv as int) == rv_reads(*rv),
-                        tabs_ok(m, pol, tp, tabs@, off@, old(t)@.len()), t@.len() == old(t)@.len(), i < tabs@.len(), *tab == tabs@[i as int],
-                        *old(ch) ==> *ch, ch1 ==> *ch, !*ch ==> t@ == old(t)@,
-                        !*ch ==> forall|q: int| 0 <= q < k && !pub_node(m, tp, i as nat, #[trigger] rv_reads(*rv)[q])
-                            ==> in_t(tview(t@, off@), i as int, rv_reads(*rv)[q] as int),
-                    decreases nrv - k,
-                {
-                    let x = rd[k];
-                    proof { assert(nv(rd@).subrange(0, nrv as int)[k as int] == x as nat); }
-                    if !bit(&tab.pb, x) { need(t, off, i, x, ch)?; }
-                    k += 1;
-                }
-            }
-            proof {
-                if !*ch {
-                    assert(!ch1);
-                    let tv = tview(t@, off@);
-                    assert(tv == tv0);
-                    assert(tab_ok(m, pol, tp, i as nat, *tab));
-                    let rr = rv_flows(*rv) + idx_locals(p.projection@);
-                    assert(nv(fl@) == rr);
-                    if pd { assert(tab.pb@[dl as int]); assert(pub_node(m, tp, i as nat, dl as nat)); }
-                    assert forall|k: int| 0 <= k < rr.len() && in_t(tv, i as int, #[trigger] rr[k] as int)
-                        && !pub_node(m, tp, i as nat, p.local as nat) implies in_t(tv, i as int, p.local as int) by {
-                        assert(any_t(tv, i as nat, nv(fl@)));
-                        assert(an);
-                    }
-                    if !lfree(m, *b, p.local as nat) && in_t(tv, i as int, p.local as int) {
-                        assert(back);
-                    }
-                }
-            }
-            Ok(())
-        },
+        StatementKind::Assign(p, rv) => assign_pass(Ghost(m), Ghost(pol), Ghost(tp), tabs, off, i, b, p, rv, lr, t, ch),
         StatementKind::SetDiscriminant { place, variant_index: _ } => {
+            let tab = &tabs[i];
+            proof { assert(tab_ok(m, pol, tp, i as nat, *tab)); }
             let mut rd: Vec<usize> = Vec::new();
             x_idx_locals(&place.projection, &mut rd);
             proof { assert(nv(rd@) =~= idx_locals(place.projection@)); }
@@ -215,8 +160,141 @@ fn st_pass(Ghost(m): Ghost<MirCrate>, Ghost(pol): Ghost<Policy>, Ghost(tp): Ghos
             }
             Ok(())
         },
+        StatementKind::Intrinsic(NonDivergingIntrinsic::CopyNonOverlapping(c)) => cno_pass(Ghost(m), Ghost(pol), Ghost(tp), tabs, off, i, b, c, t, ch),
         _ => Ok(()),
     }
+}
+
+/// The assignment rule: the place local takes what the rvalue carries (`rv_carries`, `lr` its `len_read`); when it is
+/// tainted and not free, the alias rule taints the rvalue's base locals that `alias_ok` allows.
+#[allow(unused_variables)]
+fn assign_pass(Ghost(m): Ghost<MirCrate>, Ghost(pol): Ghost<Policy>, Ghost(tp): Ghost<TPol>, tabs: &Vec<FnTab>, off: &Vec<usize>,
+    i: usize, b: &Body, p: &Place, rv: &Rvalue, lr: bool, t: &mut Vec<bool>, ch: &mut bool) -> (r: Result<(), ()>)
+    requires tabs_ok(m, pol, tp, tabs@, off@, old(t)@.len()), i < tabs@.len(), tabs@[i as int].analysed, inst_body(m, i as nat) == Some(*b),
+        lr == len_read(m, tp, *b, *rv),
+    ensures final(t)@.len() == old(t)@.len(), *old(ch) ==> *final(ch), !*final(ch) ==> final(t)@ == old(t)@,
+        r is Ok && !*final(ch) ==> stmt_closed(m, tp, tview(final(t)@, off@), i as nat, *b, Statement { kind: StatementKind::Assign(*p, *rv), span: 0 }),
+{
+    let tab = &tabs[i];
+    proof { assert(tab_ok(m, pol, tp, i as nat, *tab)); }
+    let mut fl: Vec<usize> = Vec::new();
+    match rv {
+        Rvalue::Use(o, _) => { if lr { x_op_idx(o, &mut fl); } else { x_rv_flows(rv, &mut fl); } },
+        _ => x_rv_flows(rv, &mut fl),
+    }
+    proof { assert(nv(fl@) == rv_carries(m, tp, *b, *rv)); }
+    x_idx_locals(&p.projection, &mut fl);
+    let rd = x_rv_bases(rv);
+    let brw = matches!(rv, Rvalue::AddressOf(_, _) | Rvalue::Ref(_, _, _) | Rvalue::Reborrow(_, _, _));
+    proof { assert(brw == rv_borrow(*rv)); }
+    let dl = p.local;
+    let ghost tv0 = tview(t@, off@);
+    let pd = bit(&tab.pb, dl);
+    let an = any_x(t, off, i, &fl);
+    if !pd && an { need(t, off, i, dl, ch)?; }
+    proof {
+        if !*ch {
+            assert(t@ == old(t)@);
+            if !pd && an { assert(in_t(tv0, i as int, dl as int)); }
+        }
+    }
+    let ghost ch1 = *ch;
+    let back = !bit(&tab.fr, dl) && get(t, off, i, dl);
+    if back {
+        let mut k: usize = 0;
+        while k < rd.len()
+            invariant k <= rd@.len(), nv(rd@) == rv_bases(*rv), brw == rv_borrow(*rv),
+                tabs_ok(m, pol, tp, tabs@, off@, old(t)@.len()), t@.len() == old(t)@.len(), i < tabs@.len(), *tab == tabs@[i as int],
+                tabs@[i as int].analysed, inst_body(m, i as nat) == Some(*b),
+                *old(ch) ==> *ch, ch1 ==> *ch, !*ch ==> t@ == old(t)@,
+                !*ch ==> forall|q: int| 0 <= q < k && alias_ok(m, *b, *rv, #[trigger] rv_bases(*rv)[q]) && !pub_node(m, tp, i as nat, rv_bases(*rv)[q])
+                    ==> in_t(tview(t@, off@), i as int, rv_bases(*rv)[q] as int),
+            decreases rd.len() - k,
+        {
+            let x = rd[k];
+            proof { assert(nv(rd@)[k as int] == x as nat); assert(tab_ok(m, pol, tp, i as nat, *tab)); }
+            if (brw || !bit(&tab.fr, x)) && !bit(&tab.pb, x) { need(t, off, i, x, ch)?; }
+            k += 1;
+        }
+    }
+    proof {
+        if !*ch {
+            assert(!ch1);
+            let tv = tview(t@, off@);
+            assert(tv == tv0);
+            let rr = rv_carries(m, tp, *b, *rv) + idx_locals(p.projection@);
+            assert(nv(fl@) == rr);
+            if pd { assert(tab.pb@[dl as int]); assert(pub_node(m, tp, i as nat, dl as nat)); }
+            assert forall|k: int| 0 <= k < rr.len() && in_t(tv, i as int, #[trigger] rr[k] as int)
+                && !pub_node(m, tp, i as nat, p.local as nat) implies in_t(tv, i as int, p.local as int) by {
+                assert(any_t(tv, i as nat, nv(fl@)));
+                assert(an);
+            }
+            if !lfree(m, *b, p.local as nat) && in_t(tv, i as int, p.local as int) {
+                assert(back);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The operand's base local, if it has one.
+fn x_base(o: &Operand) -> (r: Option<usize>)
+    ensures match r { Some(l) => op_base(*o) == seq![l as nat], None => op_base(*o) == Seq::<nat>::empty() },
+{
+    match o { Operand::Copy(p) | Operand::Move(p) => Some(p.local), _ => None }
+}
+
+/// The `copy_nonoverlapping` rule (`cno_closed`).
+#[allow(unused_variables)]
+fn cno_pass(Ghost(m): Ghost<MirCrate>, Ghost(pol): Ghost<Policy>, Ghost(tp): Ghost<TPol>, tabs: &Vec<FnTab>, off: &Vec<usize>,
+    i: usize, b: &Body, c: &CopyNonOverlapping, t: &mut Vec<bool>, ch: &mut bool) -> (r: Result<(), ()>)
+    requires tabs_ok(m, pol, tp, tabs@, off@, old(t)@.len()), i < tabs@.len(), tabs@[i as int].analysed, inst_body(m, i as nat) == Some(*b),
+    ensures final(t)@.len() == old(t)@.len(), *old(ch) ==> *final(ch), !*final(ch) ==> final(t)@ == old(t)@,
+        r is Ok && !*final(ch) ==> cno_closed(m, tp, tview(final(t)@, off@), i as nat, *b, *c),
+{
+    let tab = &tabs[i];
+    proof { assert(tab_ok(m, pol, tp, i as nat, *tab)); }
+    let mut fl: Vec<usize> = Vec::new();
+    x_op_locals(&c.src, &mut fl);
+    x_op_idx(&c.dst, &mut fl);
+    x_op_locals(&c.count, &mut fl);
+    proof { assert(nv(fl@) =~= cno_in(*c)); }
+    let ghost t0 = t@;
+    let db = x_base(&c.dst);
+    let sb = x_base(&c.src);
+    if let Some(d) = db {
+        if !bit(&tab.pb, d) && any_x(t, off, i, &fl) { need(t, off, i, d, ch)?; }
+        if get(t, off, i, d) && !bit(&tab.fr, d) {
+            if let Some(x) = sb {
+                if !bit(&tab.fr, x) && !bit(&tab.pb, x) { need(t, off, i, x, ch)?; }
+            }
+        }
+    }
+    proof {
+        if !*ch {
+            let tv = tview(t@, off@);
+            assert(t@ == t0);
+            assert forall|dd: int, k: int| 0 <= dd < op_base(c.dst).len() && 0 <= k < cno_in(*c).len()
+                && in_t(tv, i as int, #[trigger] cno_in(*c)[k] as int) && !pub_node(m, tp, i as nat, #[trigger] op_base(c.dst)[dd])
+                implies in_t(tv, i as int, op_base(c.dst)[dd] as int) by {
+                assert(any_t(tv, i as nat, nv(fl@)));
+                let d = db.unwrap();
+                if (d as int) < tab.pb@.len() && tab.pb@[d as int] { assert(pub_node(m, tp, i as nat, d as nat)); }
+            }
+            assert forall|dd: int, k: int| 0 <= dd < op_base(c.dst).len() && 0 <= k < op_base(c.src).len()
+                && in_t(tv, i as int, #[trigger] op_base(c.dst)[dd] as int) && !lfree(m, *b, op_base(c.dst)[dd])
+                && !lfree(m, *b, #[trigger] op_base(c.src)[k]) && !pub_node(m, tp, i as nat, op_base(c.src)[k])
+                implies in_t(tv, i as int, op_base(c.src)[k] as int) by {
+                let d = db.unwrap();
+                let x = sb.unwrap();
+                if (d as int) < tab.fr@.len() && tab.fr@[d as int] { assert(lfree(m, *b, d as nat)); }
+                if (x as int) < tab.fr@.len() && tab.fr@[x as int] { assert(lfree(m, *b, x as nat)); }
+                if (x as int) < tab.pb@.len() && tab.pb@[x as int] { assert(pub_node(m, tp, i as nat, x as nat)); }
+            }
+        }
+    }
+    Ok(())
 }
 
 proof fn lemma_nv_sub(v: Seq<usize>, n: int)
@@ -466,7 +544,12 @@ fn block_pass(Ghost(m): Ghost<MirCrate>, Ghost(pol): Ghost<Policy>, Ghost(tp): G
             !*ch ==> forall|q: int| 0 <= q < k ==> stmt_closed(m, tp, tview(t@, off@), i as nat, *b, #[trigger] ss@[q]),
         decreases ss.len() - k,
     {
-        st_pass(Ghost(m), Ghost(pol), Ghost(tp), tabs, off, i, b, &ss[k], t, ch)?;
+        proof {
+            assert(tab_ok(m, pol, tp, i as nat, tabs@[i as int]));
+            assert(lr_ok(m, tp, *b, tabs@[i as int].lr@));
+            assert(tabs@[i as int].lr@[bb as int]@.len() == ss@.len());
+        }
+        st_pass(Ghost(m), Ghost(pol), Ghost(tp), tabs, off, i, b, &ss[k], tabs[i].lr[bb][k], t, ch)?;
         k += 1;
     }
     proof { assert(tgt_ok(m, *b, b.blocks@[bb as int].terminator.kind, tab.tg@[bb as int])); }

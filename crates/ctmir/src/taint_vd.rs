@@ -108,7 +108,7 @@ pub fn parse_taint(t: &[u8]) -> (r: Result<TPol, Vec<u8>>)
     proof { assert(views(ms@) =~= seq![t@]); }
     let (es, at) = ents_exec(&ms);
     let ghost ev = es@.map_values(|e: Vec<Vec<u8>>| views(e@));
-    let mut tp = TPol { sources: Vec::new(), publics: Vec::new(), excludes: Vec::new(), verdicts: Vec::new() };
+    let mut tp = TPol { sources: Vec::new(), publics: Vec::new(), excludes: Vec::new(), verdicts: Vec::new(), lengths: Vec::new() };
     let mut k: usize = 0;
     while k < es.len()
         invariant k <= es@.len(), at@.len() == es@.len(), ev == es@.map_values(|e: Vec<Vec<u8>>| views(e@)), ev == all_ents(seq![t@]),
@@ -118,6 +118,7 @@ pub fn parse_taint(t: &[u8]) -> (r: Result<TPol, Vec<u8>>)
             pv(tp.publics@) == named_of(ev.subrange(0, k as int), b"public"@),
             views(tp.excludes@) == paths_of(ev.subrange(0, k as int), b"exclude"@),
             views(tp.verdicts@) == paths_of(ev.subrange(0, k as int), b"verdict"@),
+            pv(tp.lengths@) == named_of(ev.subrange(0, k as int), b"length"@),
         decreases es.len() - k,
     {
         let e = &es[k];
@@ -126,6 +127,8 @@ pub fn parse_taint(t: &[u8]) -> (r: Result<TPol, Vec<u8>>)
         if !has_hash(line) { return Err(terr(at[k].1, b"an entry without a # reason", line)); }
         let (ks, kp, kx) = (bytes_eq(e[0].as_slice(), b"source"), bytes_eq(e[0].as_slice(), b"public"), bytes_eq(e[0].as_slice(), b"exclude"));
         let kv = bytes_eq(e[0].as_slice(), b"verdict");
+        let kl = bytes_eq(e[0].as_slice(), b"length");
+        proof { assert(b"exclude"@.len() == 7 && b"verdict"@.len() == 7 && b"source"@.len() == 6 && b"public"@.len() == 6 && b"length"@.len() == 6); }
         if kx || kv {
             if e.len() < 2 || kx == kv { return Err(terr(at[k].1, b"malformed exclude or verdict line", line)); }
             let mut rest: Vec<Vec<u8>> = Vec::new();
@@ -141,7 +144,6 @@ pub fn parse_taint(t: &[u8]) -> (r: Result<TPol, Vec<u8>>)
             }
             let p = join_exec(&rest, b" ");
             proof { assert(views(e@).subrange(1, e@.len() as int) =~= views(e@).drop_first()); assert(p@ == path_of(ev[k as int])); }
-            proof { assert(b"exclude"@.len() == 7 && b"verdict"@.len() == 7 && b"source"@.len() == 6 && b"public"@.len() == 6); }
             if kx {
                 let ghost o = tp.excludes@;
                 tp.excludes.push(p);
@@ -157,22 +159,24 @@ pub fn parse_taint(t: &[u8]) -> (r: Result<TPol, Vec<u8>>)
                     assert(ev[k as int][0] == b"verdict"@);
                 }
             }
-        } else if ks != kp {
-            if e.len() < 3 { return Err(terr(at[k].1, b"malformed source or public line", line)); }
+        } else if (ks || kp || kl) && !(ks && kp) && !(ks && kl) && !(kp && kl) {
+            if e.len() < 3 { return Err(terr(at[k].1, b"malformed source, public or length line", line)); }
             let (p, n) = named_x(e);
             if ks {
                 let ghost o = tp.sources@;
                 tp.sources.push((p, n));
-                proof { assert(pv(tp.sources@) =~= pv(o).push(named_entry(ev[k as int])));
-                    assert(ev[k as int][0] == b"source"@ && ev[k as int][0] != b"public"@ && b"exclude"@.len() == 7 && b"verdict"@.len() == 7); }
-            } else {
+                proof { assert(pv(tp.sources@) =~= pv(o).push(named_entry(ev[k as int]))); assert(ev[k as int][0] == b"source"@); }
+            } else if kp {
                 let ghost o = tp.publics@;
                 tp.publics.push((p, n));
-                proof { assert(pv(tp.publics@) =~= pv(o).push(named_entry(ev[k as int])));
-                    assert(ev[k as int][0] == b"public"@ && ev[k as int][0] != b"source"@ && b"exclude"@.len() == 7 && b"verdict"@.len() == 7); }
+                proof { assert(pv(tp.publics@) =~= pv(o).push(named_entry(ev[k as int]))); assert(ev[k as int][0] == b"public"@); }
+            } else {
+                let ghost o = tp.lengths@;
+                tp.lengths.push((p, n));
+                proof { assert(pv(tp.lengths@) =~= pv(o).push(named_entry(ev[k as int]))); assert(ev[k as int][0] == b"length"@); }
             }
         } else {
-            return Err(terr(at[k].1, b"unknown kind (source, public, exclude or verdict)", line));
+            return Err(terr(at[k].1, b"unknown kind (source, public, exclude, verdict or length)", line));
         }
         k += 1;
     }
@@ -931,6 +935,39 @@ pub fn taint_pipeline(dumps: &Vec<Vec<u8>>, tfile: &[u8], manifests: &Vec<Vec<u8
     {
         if !verdict_found(&ms, &tbs, &tp.verdicts[e]) {
             put(&mut out, b"fail stale-verdict "); put_clean(&mut out, tp.verdicts[e].as_slice()); put(&mut out, b"\n"); ok = false;
+        }
+        e += 1;
+    }
+    // (lengths: each names a struct field of a length's type in some dump, and some reached read relies on it)
+    let mut found: Vec<bool> = Vec::new();
+    let mut used: Vec<bool> = Vec::new();
+    let mut e: usize = 0;
+    while e < tp.lengths.len()
+        invariant e <= tp.lengths@.len(), found@.len() == e, used@.len() == e,
+        decreases tp.lengths.len() - e,
+    {
+        found.push(false);
+        used.push(false);
+        e += 1;
+    }
+    let mut y: usize = 0;
+    while y < ms.len() && y < tbs.len() && y < offs.len() && y < ts.len()
+        invariant found@.len() == tp.lengths@.len(), used@.len() == tp.lengths@.len(),
+        decreases ms.len() - y,
+    {
+        crate::taint_len::lengths_found(&ms[y], &tp, &mut found);
+        crate::taint_len::lengths_used(&ms[y], &tp, &tbs[y], &offs[y], &ts[y], &mut used);
+        y += 1;
+    }
+    let mut e: usize = 0;
+    while e < tp.lengths.len()
+        invariant e <= tp.lengths@.len(), found@.len() == tp.lengths@.len(), used@.len() == tp.lengths@.len(), ok ==> ok_core,
+        decreases tp.lengths.len() - e,
+    {
+        let what: &[u8] = if !found[e] { b"fail stale-length " } else if !used[e] { b"fail needless-length " } else { b"" };
+        if what.len() > 0 {
+            put(&mut out, what); put_clean(&mut out, tp.lengths[e].0.as_slice()); put(&mut out, b" ");
+            put_clean(&mut out, tp.lengths[e].1.as_slice()); put(&mut out, b"\n"); ok = false;
         }
         e += 1;
     }

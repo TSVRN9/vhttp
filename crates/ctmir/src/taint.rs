@@ -12,21 +12,29 @@
 //! public  <fn path> <local>   # why   the local is declared public: no flow enters it
 //! exclude <fn path>           # why   the fn may run on secrets without being a ct-check root
 //! verdict <fn path>           # why   the root's return value (a bool, alone or beside ghost values) is public
+//! length  <struct path> <f>   # why   field <f> (decimal) of the struct is a buffer's length or capacity (spec D7)
 //! ```
 //!
 //! **The reach** (`closed`), over one dump, per (fn instance, MIR local) node, flow- and
 //! field-insensitive. A node is tainted (`in_t`) when:
 //! - it is a declared source;
 //! - in an analysed fn (one with a body whose path is not a manifest root), an `Assign`'s
-//!   place local, when a local its rvalue carries (`rv_flows`: what it reads, except that a
-//!   `Len` or `PtrMetadata` carries only its place's index locals: a buffer's length is public,
-//!   spec D7; an enum's variant is not, since a computed variant can hold a secret bit) or
-//!   its place indexes by is tainted; and,
+//!   place local, when a local its rvalue carries (`rv_carries`: what it reads, except that a
+//!   `Len` or `PtrMetadata`, and a copy of a field a `length` entry names whose type is a length's
+//!   (`len_ty`: `usize` or a wrapper of it), carry only their place's index locals: a buffer's
+//!   length and capacity are public, spec D7; an enum's variant is not, since a computed variant
+//!   can hold a secret bit) or its place indexes by is tainted; and,
 //!   when the place local's type is not `ty_free` (it can carry a `&mut`, a raw pointer, a `Box`
-//!   or an `UnsafeCell`, so a write through it may land in what it points to), each local the
-//!   rvalue reads, when the place local is tainted (the alias rule);
-//! - every local of an analysed fn holding an opaque statement (an intrinsic, or a construct the
-//!   MIR mirror does not know), once any of its locals is;
+//!   or an `UnsafeCell`, so a write through it may land in what it points to), each base local
+//!   the rvalue reads (`rv_bases`: not the index locals, which are `usize`s read by value) that
+//!   it borrows or whose type is not `ty_free` (`alias_ok`), when the place local is tainted (the
+//!   alias rule);
+//! - in an analysed fn, a `copy_nonoverlapping` as `*dst = *src`: `dst`'s base local, when
+//!   `src`'s locals, `dst`'s index locals or the count is tainted; `src`'s base local by the alias
+//!   rule (`cno_closed`); an `assume` carries nothing;
+//! - every local of an analysed fn holding an opaque statement (an intrinsic other than `assume`
+//!   and `copy_nonoverlapping`, or a construct the MIR mirror does not know), once any of its
+//!   locals is;
 //! - at a call in an analysed fn: the destination local (`ret_in`), when an argument carries taint
 //!   into the callee or the callee may originate taint (`orig`), unless the callee is a `verdict`
 //!   root, or is followed (`follows`: analysed and not excluded) and its return local is
@@ -44,7 +52,8 @@
 //! in some dump of the run (`roots_ok`), or an `exclude` entry, or a fn with a body whose flows
 //! the check followed and found clean (`flow_ok`: no opaque statement, and no tainted value
 //! decides a branch or an assert, indexes a place, is a division's operand, a shift amount or
-//! a pointer offset, or is cast to a pointer, a float or by transmute; so no secret decides its
+//! a pointer offset, or a `copy_nonoverlapping`'s count, or is cast to a pointer, a float or by
+//! transmute; an `assume` only reads its operand, which no tainted local indexes; so no secret decides its
 //! control flow or its addresses, and it has no implicit flow, which is why its callers may take
 //! its return local's taint as the call's, `ret_in`); no reached analysed fn holds a
 //! terminator the mirror does not know; no tainted call or drop has an unresolved target; no
@@ -54,6 +63,8 @@
 use crate::mir::*;
 #[cfg(verus_keep_ghost)]
 use crate::json::Json;
+#[cfg(verus_keep_ghost)]
+use crate::json::digits;
 #[cfg(verus_keep_ghost)]
 use crate::json_inj::jeq;
 #[cfg(verus_keep_ghost)]
@@ -74,12 +85,14 @@ use vstd::prelude::*;
 
 verus! {
 
-/// The taint file: `source` and `public` entries as (path, local name), `exclude` paths.
+/// The taint file: `source` and `public` entries as (path, local name), `length` entries as (struct path, field index
+/// in decimal), `exclude` and `verdict` paths.
 pub struct TPol {
     pub sources: Vec<(Vec<u8>, Vec<u8>)>,
     pub publics: Vec<(Vec<u8>, Vec<u8>)>,
     pub excludes: Vec<Vec<u8>>,
     pub verdicts: Vec<Vec<u8>>,
+    pub lengths: Vec<(Vec<u8>, Vec<u8>)>,
 }
 
 pub open spec fn pv(v: Seq<(Vec<u8>, Vec<u8>)>) -> Seq<(Seq<u8>, Seq<u8>)> { v.map_values(|p: (Vec<u8>, Vec<u8>)| (p.0@, p.1@)) }
@@ -96,7 +109,8 @@ pub open spec fn named_of(es: Seq<Seq<Seq<u8>>>, kind: Seq<u8>) -> Seq<(Seq<u8>,
 }
 
 pub open spec fn tkind_ok(e: Seq<Seq<u8>>) -> bool {
-    (e.len() >= 2 && (e[0] == b"exclude"@ || e[0] == b"verdict"@)) || (e.len() >= 3 && (e[0] == b"source"@ || e[0] == b"public"@))
+    (e.len() >= 2 && (e[0] == b"exclude"@ || e[0] == b"verdict"@))
+        || (e.len() >= 3 && (e[0] == b"source"@ || e[0] == b"public"@ || e[0] == b"length"@))
 }
 
 /// **The taint file's grammar**: `tp` is what file `t` says.
@@ -107,6 +121,7 @@ pub open spec fn tpol_of(t: Seq<u8>, tp: TPol) -> bool {
     &&& pv(tp.publics@) == named_of(es, b"public"@)
     &&& views(tp.excludes@) == paths_of(es, b"exclude"@)
     &&& views(tp.verdicts@) == paths_of(es, b"verdict"@)
+    &&& pv(tp.lengths@) == named_of(es, b"length"@)
 }
 
 // ------------------------------------------------------------------ nodes
@@ -239,7 +254,9 @@ pub open spec fn stmt_opq(s: Statement) -> bool {
     match s.kind {
         StatementKind::Assign(p, rv) => place_opq(p) || rv_opq(rv),
         StatementKind::SetDiscriminant { place, variant_index: _ } => place_opq(place),
-        StatementKind::Intrinsic(_) => true,
+        StatementKind::Intrinsic(NonDivergingIntrinsic::Assume(o)) => op_opq(o),
+        StatementKind::Intrinsic(NonDivergingIntrinsic::CopyNonOverlapping(c)) => op_opq(c.src) || op_opq(c.dst) || op_opq(c.count),
+        StatementKind::Intrinsic(NonDivergingIntrinsic::Unknown(_)) => true,
         StatementKind::Unknown(_) => true,
         _ => false,
     }
@@ -300,25 +317,141 @@ pub open spec fn glob_rv(m: MirCrate, rv: Rvalue) -> bool {
     }
 }
 
+// ------------------------------------------------------------------ lengths (spec D7) and aliases
+
+/// A length's type: `usize`, a pattern type over one, or a one-field struct over one (`UsizeNoHighBit`), within `fuel`
+/// levels. No such type holds a pointer.
+pub open spec fn len_ty(m: MirCrate, t: Ty, fuel: nat) -> bool
+    decreases fuel,
+{
+    match rigid(m, t) {
+        Some(RigidTy::Uint(UintTy::Usize)) => true,
+        Some(RigidTy::Pat(base, _)) => fuel > 0 && len_ty(m, base, (fuel - 1) as nat),
+        Some(RigidTy::Adt(_, _)) => fuel > 0 && match adt_row(m, t) {
+            Some(a) => a.kind is Struct && a.variants@.len() == 1 && a.variants@[0].fields@.len() == 1
+                && len_ty(m, a.variants@[0].fields@[0], (fuel - 1) as nat),
+            None => false,
+        },
+        _ => false,
+    }
+}
+
+/// A `length` entry names field `f` of the struct named `name`.
+pub open spec fn len_entry(tp: TPol, name: Seq<u8>, f: nat) -> bool {
+    exists|k: int| 0 <= k < tp.lengths@.len() && #[trigger] pv(tp.lengths@)[k] == (name, digits(f))
+}
+
+/// Place `p` of body `b` reads a buffer's length (spec D7): its last projection is field `f`, of a length's type, of a
+/// struct a `length` entry names (`Vec`'s `len`, `RawVecInner`'s `cap`).
+pub open spec fn len_place(m: MirCrate, tp: TPol, b: Body, p: Place) -> bool {
+    let n = p.projection@.len();
+    n > 0 && p.local < b.locals@.len() && match p.projection@[n - 1] {
+        ProjectionElem::Field(f, fty) => len_ty(m, fty, 3) && match ttys_along(m, b.locals@[p.local as int].ty, p.projection@, (n - 1) as nat) {
+            Some(u) => match adt_row(m, u) { Some(a) => a.kind is Struct && len_entry(tp, a.name@, f as nat), None => false },
+            None => false,
+        },
+        _ => false,
+    }
+}
+
+/// The rvalue copies or moves out a buffer's length.
+pub open spec fn len_read(m: MirCrate, tp: TPol, b: Body, rv: Rvalue) -> bool {
+    match rv {
+        Rvalue::Use(Operand::Copy(p), _) => len_place(m, tp, b, p),
+        Rvalue::Use(Operand::Move(p), _) => len_place(m, tp, b, p),
+        _ => false,
+    }
+}
+
+/// The statement copies or moves out a buffer's length.
+pub open spec fn stmt_lr(m: MirCrate, tp: TPol, b: Body, s: Statement) -> bool {
+    match s.kind { StatementKind::Assign(_, rv) => len_read(m, tp, b, rv), _ => false }
+}
+
+/// What an rvalue's result carries in body `b`: `rv_flows`, except that a buffer's length (`len_read`) carries only its
+/// place's index locals (spec D7, as `Len`).
+pub open spec fn rv_carries(m: MirCrate, tp: TPol, b: Body, rv: Rvalue) -> Seq<nat> {
+    match rv {
+        Rvalue::Use(o, _) => if len_read(m, tp, b, rv) { op_idx(o) } else { rv_flows(rv) },
+        _ => rv_flows(rv),
+    }
+}
+
+/// An operand's base local (the local of its place).
+pub open spec fn op_base(o: Operand) -> Seq<nat> {
+    match o { Operand::Copy(p) => seq![p.local as nat], Operand::Move(p) => seq![p.local as nat], _ => seq![] }
+}
+
+pub open spec fn ops_base(os: Seq<Operand>) -> Seq<nat>
+    decreases os.len(),
+{
+    if os.len() == 0 { seq![] } else { ops_base(os.drop_last()) + op_base(os.last()) }
+}
+
+/// The base locals an rvalue reads: what its result may point into, or copies pointers out of. An index local is a
+/// `usize` read by value, so no pointer the result holds reaches it.
+pub open spec fn rv_bases(rv: Rvalue) -> Seq<nat> {
+    match rv {
+        Rvalue::AddressOf(_, p) => seq![p.local as nat],
+        Rvalue::CopyForDeref(p) => seq![p.local as nat],
+        Rvalue::Discriminant(p) => seq![p.local as nat],
+        Rvalue::Len(p) => seq![p.local as nat],
+        Rvalue::Ref(_, _, p) => seq![p.local as nat],
+        Rvalue::Reborrow(_, _, p) => seq![p.local as nat],
+        Rvalue::Aggregate(_, os) => ops_base(os@),
+        Rvalue::BinaryOp(_, a, b) => op_base(a) + op_base(b),
+        Rvalue::CheckedBinaryOp(_, a, b) => op_base(a) + op_base(b),
+        Rvalue::Cast(_, o, _) => op_base(o),
+        Rvalue::Repeat(o, _) => op_base(o),
+        Rvalue::UnaryOp(_, o) => op_base(o),
+        Rvalue::Use(o, _) => op_base(o),
+        _ => seq![],
+    }
+}
+
+/// The rvalue borrows its place: its result points at the base local itself.
+pub open spec fn rv_borrow(rv: Rvalue) -> bool { rv is AddressOf || rv is Ref || rv is Reborrow }
+
+/// Base local `l` of an rvalue is one a write through its result may land in: a borrowed place's local, or a local
+/// whose type is not `ty_free` (a free value holds no pointer, so a copy of it reaches nothing).
+pub open spec fn alias_ok(m: MirCrate, b: Body, rv: Rvalue, l: nat) -> bool { rv_borrow(rv) || !lfree(m, b, l) }
+
 // ------------------------------------------------------------------ the rules
 
 /// Statement `s` of analysed fn `i` (body `b`) is closed in `t`.
 pub open spec fn stmt_closed(m: MirCrate, tp: TPol, t: Seq<Seq<bool>>, i: nat, b: Body, s: Statement) -> bool {
     match s.kind {
         StatementKind::Assign(p, rv) => {
-            &&& forall|k: int| 0 <= k < rv_flows(rv).len() + idx_locals(p.projection@).len()
-                && in_t(t, i as int, #[trigger] (rv_flows(rv) + idx_locals(p.projection@))[k] as int) && !pub_node(m, tp, i, p.local as nat)
+            &&& forall|k: int| 0 <= k < rv_carries(m, tp, b, rv).len() + idx_locals(p.projection@).len()
+                && in_t(t, i as int, #[trigger] (rv_carries(m, tp, b, rv) + idx_locals(p.projection@))[k] as int) && !pub_node(m, tp, i, p.local as nat)
                 ==> in_t(t, i as int, p.local as int)
             &&& !lfree(m, b, p.local as nat) && in_t(t, i as int, p.local as int)
-                ==> forall|k: int| 0 <= k < rv_reads(rv).len() && !pub_node(m, tp, i, #[trigger] rv_reads(rv)[k])
-                    ==> in_t(t, i as int, rv_reads(rv)[k] as int)
+                ==> forall|k: int| 0 <= k < rv_bases(rv).len() && alias_ok(m, b, rv, #[trigger] rv_bases(rv)[k]) && !pub_node(m, tp, i, rv_bases(rv)[k])
+                    ==> in_t(t, i as int, rv_bases(rv)[k] as int)
         },
+        StatementKind::Intrinsic(NonDivergingIntrinsic::CopyNonOverlapping(c)) => cno_closed(m, tp, t, i, b, c),
         StatementKind::SetDiscriminant { place, variant_index: _ } =>
             forall|k: int| 0 <= k < idx_locals(place.projection@).len() && in_t(t, i as int, #[trigger] idx_locals(place.projection@)[k] as int)
                 && !pub_node(m, tp, i, place.local as nat) ==> in_t(t, i as int, place.local as int),
         _ => true,
     }
 }
+
+/// A `copy_nonoverlapping` as `*dst = *src` over `count` elements: what `src` reaches, `dst`'s index locals and the count
+/// flow into `dst`'s base local; and, when that is tainted and not `ty_free`, a write through what the copy placed there
+/// may land in what `src` reaches, so `src`'s base local (when not `ty_free`) is tainted with it.
+pub open spec fn cno_closed(m: MirCrate, tp: TPol, t: Seq<Seq<bool>>, i: nat, b: Body, c: CopyNonOverlapping) -> bool {
+    &&& forall|d: int, k: int| 0 <= d < op_base(c.dst).len() && 0 <= k < cno_in(c).len()
+        && in_t(t, i as int, #[trigger] cno_in(c)[k] as int) && !pub_node(m, tp, i, #[trigger] op_base(c.dst)[d])
+        ==> in_t(t, i as int, op_base(c.dst)[d] as int)
+    &&& forall|d: int, k: int| 0 <= d < op_base(c.dst).len() && 0 <= k < op_base(c.src).len()
+        && in_t(t, i as int, #[trigger] op_base(c.dst)[d] as int) && !lfree(m, b, op_base(c.dst)[d])
+        && !lfree(m, b, #[trigger] op_base(c.src)[k]) && !pub_node(m, tp, i, op_base(c.src)[k])
+        ==> in_t(t, i as int, op_base(c.src)[k] as int)
+}
+
+/// The locals whose taint a `copy_nonoverlapping` carries into its destination.
+pub open spec fn cno_in(c: CopyNonOverlapping) -> Seq<nat> { op_locals(c.src) + op_idx(c.dst) + op_locals(c.count) }
 
 /// Some local of `ls` is tainted in fn `i`.
 pub open spec fn any_t(t: Seq<Seq<bool>>, i: nat, ls: Seq<nat>) -> bool {
@@ -607,6 +740,9 @@ pub open spec fn stmt_flow_ok(m: MirCrate, b: Body, t: Seq<Seq<bool>>, i: nat, s
     match s.kind {
         StatementKind::Assign(p, rv) => idx_ok(t, i, p.projection@) && rv_iok(t, i, rv) && rv_vt_ok(m, b, t, i, rv),
         StatementKind::SetDiscriminant { place, variant_index: _ } => idx_ok(t, i, place.projection@),
+        StatementKind::Intrinsic(NonDivergingIntrinsic::Assume(o)) => op_iok(t, i, o),
+        StatementKind::Intrinsic(NonDivergingIntrinsic::CopyNonOverlapping(c)) =>
+            op_iok(t, i, c.src) && op_iok(t, i, c.dst) && op_iok(t, i, c.count) && !any_t(t, i, op_locals(c.count)),
         _ => true,
     }
 }

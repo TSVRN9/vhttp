@@ -146,6 +146,9 @@ fn stmt_flow_x(m: &MirCrate, b: &Body, t: &Vec<bool>, off: &Vec<usize>, i: usize
     match &s.kind {
         StatementKind::Assign(p, rv) => idx_ok_x(t, off, i, &p.projection) && rv_iok_x(t, off, i, rv) && rv_vt_x(m, b, t, off, i, rv),
         StatementKind::SetDiscriminant { place, variant_index: _ } => idx_ok_x(t, off, i, &place.projection),
+        StatementKind::Intrinsic(NonDivergingIntrinsic::Assume(o)) => op_iok_x(t, off, i, o),
+        StatementKind::Intrinsic(NonDivergingIntrinsic::CopyNonOverlapping(c)) =>
+            op_iok_x(t, off, i, &c.src) && op_iok_x(t, off, i, &c.dst) && op_iok_x(t, off, i, &c.count) && !op_t(t, off, i, &c.count),
         _ => true,
     }
 }

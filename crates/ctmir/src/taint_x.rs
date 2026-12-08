@@ -193,7 +193,9 @@ pub fn x_stmt_opq(s: &Statement) -> (r: bool)
     match &s.kind {
         StatementKind::Assign(p, rv) => x_proj_opq(&p.projection) || x_rv_opq(rv),
         StatementKind::SetDiscriminant { place, variant_index: _ } => x_proj_opq(&place.projection),
-        StatementKind::Intrinsic(_) | StatementKind::Unknown(_) => true,
+        StatementKind::Intrinsic(NonDivergingIntrinsic::Assume(o)) => x_op_opq(o),
+        StatementKind::Intrinsic(NonDivergingIntrinsic::CopyNonOverlapping(c)) => x_op_opq(&c.src) || x_op_opq(&c.dst) || x_op_opq(&c.count),
+        StatementKind::Intrinsic(NonDivergingIntrinsic::Unknown(_)) | StatementKind::Unknown(_) => true,
         _ => false,
     }
 }
@@ -311,7 +313,7 @@ pub fn x_tproj_ty(m: &MirCrate, t: Ty, e: &ProjectionElem) -> (r: Option<Ty>)
     }
 }
 
-proof fn lemma_ttys_none(m: MirCrate, t: Ty, ps: Seq<ProjectionElem>, k: nat, n: nat)
+pub proof fn lemma_ttys_none(m: MirCrate, t: Ty, ps: Seq<ProjectionElem>, k: nat, n: nat)
     requires k <= n, ttys_along(m, t, ps, k) is None,
     ensures ttys_along(m, t, ps, n) is None,
     decreases n - k,
@@ -362,7 +364,8 @@ pub fn x_drop_target(m: &MirCrate, b: &Body, p: &Place) -> (r: Option<Option<usi
 
 /// Fn `i`'s tables: whether it has a body, is analysed, is followed and is a `verdict` root, its
 /// locals' count, which locals are `ty_free` (only implies), its terminators' targets, its public
-/// (only implies) and source (exactly) locals, and whether it holds an opaque statement.
+/// (only implies) and source (exactly) locals, whether it holds an opaque statement, and (analysed)
+/// which statements copy out a buffer's length (exactly).
 pub struct FnTab {
     pub has_body: bool,
     pub analysed: bool,
@@ -374,6 +377,14 @@ pub struct FnTab {
     pub pb: Vec<bool>,
     pub sn: Vec<bool>,
     pub opq: bool,
+    pub lr: Vec<Vec<bool>>,
+}
+
+/// `lr` is body `b`'s `stmt_lr` table, per block and statement.
+pub open spec fn lr_ok(m: MirCrate, tp: TPol, b: Body, lr: Seq<Vec<bool>>) -> bool {
+    &&& lr.len() == b.blocks@.len()
+    &&& forall|x: int| 0 <= x < lr.len() ==> (#[trigger] lr[x])@.len() == b.blocks@[x].statements@.len()
+        && forall|k: int| 0 <= k < lr[x]@.len() ==> lr[x]@[k] == stmt_lr(m, tp, b, #[trigger] b.blocks@[x].statements@[k])
 }
 
 pub open spec fn tab_ok(m: MirCrate, pol: Policy, tp: TPol, i: nat, x: FnTab) -> bool {
@@ -396,6 +407,7 @@ pub open spec fn tab_ok(m: MirCrate, pol: Policy, tp: TPol, i: nat, x: FnTab) ->
             }
             &&& x.opq == body_opq(b)
             &&& x.analysed ==> x.fr@.len() == x.nloc && forall|l: int| 0 <= l < x.nloc && #[trigger] x.fr@[l] ==> lfree(m, b, l as nat)
+            &&& x.analysed ==> lr_ok(m, tp, b, x.lr@)
         },
         None => x.nloc == 0,
     }
@@ -591,7 +603,7 @@ pub fn fn_tab(m: &MirCrate, pol: &Policy, tp: &TPol, i: usize, fuel: usize, memo
         Some(b) => b,
         None => {
             proof { assert forall|l: nat| !#[trigger] src_node(*m, *tp, i as nat, l) by {} }
-            return Some(FnTab { has_body: false, analysed: false, fo: false, vr: false, nloc: 0, fr: Vec::new(), tg: Vec::new(), pb: Vec::new(), sn: Vec::new(), opq: false });
+            return Some(FnTab { has_body: false, analysed: false, fo: false, vr: false, nloc: 0, fr: Vec::new(), tg: Vec::new(), pb: Vec::new(), sn: Vec::new(), opq: false, lr: Vec::new() });
         },
     };
     let path = x_fn_path(m, i);
@@ -656,7 +668,8 @@ pub fn fn_tab(m: &MirCrate, pol: &Policy, tp: &TPol, i: usize, fuel: usize, memo
         }
     }
     let opq = x_body_opq(b);
-    Some(FnTab { has_body: true, analysed, fo, vr, nloc: b.locals.len(), fr, tg, pb, sn, opq })
+    let lr = if analysed { crate::taint_len::lr_table(m, tp, b) } else { Vec::new() };
+    Some(FnTab { has_body: true, analysed, fo, vr, nloc: b.locals.len(), fr, tg, pb, sn, opq, lr })
 }
 
 } // verus!
