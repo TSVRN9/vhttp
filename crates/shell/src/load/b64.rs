@@ -366,6 +366,46 @@ pub fn b64_pads(s: &[u8]) -> (r: u64)
     (e3 as u64) + ((e3 & e2) as u64)
 }
 
+// One quad of b64_dec's loop: the verdict and the output extend by it (split out for the rlimit).
+proof fn lemma_b64_step(sv: Seq<u8>, i: usize, np: u64, npg: u64, last: bool, q: bool, old_out: Seq<u8>, out: Seq<u8>, xyz: Seq<u8>)
+    requires
+        sv.len() % 4 == 0,
+        i % 4 == 0,
+        i + 4 <= sv.len(),
+        last == (i + 4 == sv.len()),
+        np <= 2,
+        npg == if last { np } else { 0 },
+        q == spec_qok(sv[i as int], sv[i + 1], sv[i + 2], sv[i + 3], npg as nat),
+        old_out == spec_dec(sv, (i / 4) as int),
+        xyz == spec_full(spec_vz(sv[i as int]), spec_vz(sv[i + 1]), spec_vz(sv[i + 2]), spec_vz(sv[i + 3])),
+        out == old_out + xyz.take(if last { 3 - np as int } else { 3 }),
+    ensures
+        spec_ok_upto(sv, (i / 4 + 1) as int, np as nat) == (spec_ok_upto(sv, (i / 4) as int, np as nat) && q),
+        last ==> out =~= spec_dec(sv, (i / 4 + 1) as int).take(sv.len() / 4 * 3 - np),
+        !last ==> out =~= spec_dec(sv, (i / 4 + 1) as int),
+{
+    let g: int = (i / 4) as int;
+    assert(4 * g == i);
+    assert(npg as nat == spec_gnp(sv, g, np as nat));
+    assert(spec_ok_upto(sv, (g + 1) as int, np as nat) == (spec_ok_upto(sv, g, np as nat) && q)) by {
+        if spec_ok_upto(sv, g, np as nat) && q {
+            assert forall|h: int| 0 <= h < g + 1 implies #[trigger] spec_qok(
+                sv[4 * h],
+                sv[4 * h + 1],
+                sv[4 * h + 2],
+                sv[4 * h + 3],
+                spec_gnp(sv, h, np as nat),
+            ) by {
+                if h < g {
+                }
+            }
+        }
+    }
+    let f = spec_full(spec_vz(sv[i as int]), spec_vz(sv[i + 1]), spec_vz(sv[i + 2]), spec_vz(sv[i + 3]));
+    assert(spec_dec(sv, (g + 1) as int) == old_out + f);
+    lemma_dec_len(sv, g);
+}
+
 /// The decode of `s` with `np` pads (public): the octets of every group, the last group's pads dropped, and whether
 /// every group is well formed (`spec_ok_upto`). A CT root (`s` secret): fixed work per group, the checks masked and
 /// accumulated in the returned bit.
@@ -420,30 +460,9 @@ pub fn b64_dec(s: &[u8], np: u64) -> (r: (bool, Vec<u8>, Ghost<nat>))
             out.push(z);
         }
         proof {
-            assert(4 * g == i);
-            assert(npg as nat == spec_gnp(s@, g, np as nat));
-            assert(spec_ok_upto(s@, (g + 1) as int, np as nat) == (spec_ok_upto(s@, g, np as nat) && q)) by {
-                if spec_ok_upto(s@, g, np as nat) && q {
-                    assert forall|h: int| 0 <= h < g + 1 implies #[trigger] spec_qok(
-                        s@[4 * h],
-                        s@[4 * h + 1],
-                        s@[4 * h + 2],
-                        s@[4 * h + 3],
-                        spec_gnp(s@, h, np as nat),
-                    ) by {
-                        if h < g {
-                        }
-                    }
-                }
-            }
-            let f = spec_full(spec_vz(s@[i as int]), spec_vz(s@[i + 1]), spec_vz(s@[i + 2]), spec_vz(s@[i + 3]));
-            assert(spec_dec(s@, (g + 1) as int) == old_out + f);
-            lemma_dec_len(s@, g);
-            if last {
-                assert(out@ =~= spec_dec(s@, (g + 1) as int).take(len / 4 * 3 - np));
-            } else {
-                assert(out@ =~= spec_dec(s@, (g + 1) as int));
-            }
+            let ghost cnt: int = if last { 3 - np as int } else { 3 };
+            assert(out@ =~= old_out + seq![x, y, z].take(cnt));
+            lemma_b64_step(s@, i, np, npg, last, q, old_out, out@, seq![x, y, z]);
             work = work + 1;
         }
         ok = ok & q;
