@@ -441,7 +441,7 @@ fn x_kagg(m: &MirCrate, tp: &TPol, b: &Body, t: &Vec<bool>, kx: &KX, off: &Vec<u
 }
 
 /// `krv` (only implied).
-fn x_krv(m: &MirCrate, tp: &TPol, b: &Body, t: &Vec<bool>, kx: &KX, off: &Vec<usize>, i: usize, rv: &Rvalue, p: &Place, tm: &mut TyM)
+pub fn x_krv(m: &MirCrate, tp: &TPol, b: &Body, t: &Vec<bool>, kx: &KX, off: &Vec<usize>, i: usize, rv: &Rvalue, p: &Place, tm: &mut TyM)
     -> (r: (bool, bool, bool))
     requires rpre(t@, off@, *kx, i), tym_ok(*m, *old(tm)),
     ensures tym_ok(*m, *final(tm)), kv_le(krv(*m, *tp, *b, tview(t@, off@), kview(*kx, off@), i as nat, *rv, *p), r),
@@ -504,13 +504,62 @@ pub open spec fn mk_post(t: Seq<bool>, off: Seq<usize>, a: KX, c: KX, ch0: bool,
     &&& !ch1 ==> kxe(a, c)
 }
 
+/// `pun_ty` (exact).
+fn x_pun_ty(m: &MirCrate, u: Ty) -> (r: bool)
+    ensures r == pun_ty(*m, u),
+{
+    match x_rigid(m, u) {
+        Some(RigidTy::Adt(_, _)) => match x_adt_row(m, u) {
+            Some(a) => !(matches!(a.kind, AdtKind::Struct) || matches!(a.kind, AdtKind::Enum)),
+            None => true,
+        },
+        Some(_) => false,
+        None => true,
+    }
+}
+
+/// `wpun` (only implied).
+pub fn x_wpun(m: &MirCrate, b: &Body, p: &Place) -> (r: bool)
+    ensures wpun(*m, *b, *p) ==> r,
+{
+    if p.local >= b.locals.len() { return true; }
+    let ghost t0 = b.locals@[p.local as int].ty;
+    let mut u = b.locals[p.local].ty;
+    let mut k: usize = 0;
+    while k < p.projection.len()
+        invariant k <= p.projection@.len(), p.local < b.locals@.len(), t0 == b.locals@[p.local as int].ty,
+            ttys_along(*m, t0, p.projection@, k as nat) == Some(u), !wpun_along(*m, t0, p.projection@, k as nat),
+        decreases p.projection.len() - k,
+    {
+        if x_pun_ty(m, u) || matches!(p.projection[k], ProjectionElem::Downcast(_)) { return true; }
+        proof { assert(!wpun_along(*m, t0, p.projection@, (k + 1) as nat)); }
+        u = match x_tproj_ty(m, u, &p.projection[k]) {
+            Some(v) => v,
+            None => {
+                if k + 1 < p.projection.len() { return true; }
+                return false;
+            },
+        };
+        k += 1;
+    }
+    false
+}
+
+/// A write that `wpun` holds for marks every table whenever it marks any: the pun class's catch, for every write the
+/// rules make (they all go through `kwrite`).
+pub proof fn lemma_kwrite_pun(m: MirCrate, b: Body, t: Seq<Seq<bool>>, kt: KTabs, i: nat, p: Place, v: KV)
+    requires wpun(m, b, p), kwrite(m, b, t, kt, i, p, v), kany(v), nd(p.projection@) == 0,
+    ensures km(t, kt.o, i, p.local as nat), km(t, kt.p, i, p.local as nat), km(t, kt.k, i, p.local as nat),
+{}
+
 /// `kwrite` of `v` (over-approximating `sv`) into place `p` of fn `i`.
-fn x_kwrite(t: &Vec<bool>, kx: &mut KX, off: &Vec<usize>, i: usize, p: &Place, Ghost(sv): Ghost<KV>, v: (bool, bool, bool), ch: &mut bool)
-    -> (r: Result<(), ()>)
+fn x_kwrite(m: &MirCrate, b: &Body, t: &Vec<bool>, kx: &mut KX, off: &Vec<usize>, i: usize, p: &Place, Ghost(sv): Ghost<KV>, v: (bool, bool, bool),
+    ch: &mut bool) -> (r: Result<(), ()>)
     requires rpre(t@, off@, *old(kx), i), kv_le(sv, v),
     ensures mk_post(t@, off@, *old(kx), *final(kx), *old(ch), *final(ch)),
-        r is Ok && !*final(ch) ==> kwrite(tview(t@, off@), kview(*final(kx), off@), i as nat, *p, sv),
+        r is Ok && !*final(ch) ==> kwrite(*m, *b, tview(t@, off@), kview(*final(kx), off@), i as nat, *p, sv),
 {
+    let v = if x_wpun(m, b, p) { let x = v.0 || v.1 || v.2; (x, x, x) } else { v };
     let ghost k0 = *kx;
     let l = x_kld(t, kx, off, i, p);
     let o0 = x_nd(&p.projection) == 0;
@@ -593,7 +642,7 @@ fn k_assign_pass(m: &MirCrate, tp: &TPol, b: &Body, fr: &Vec<bool>, t: &Vec<bool
     ensures mk_post(t@, off@, *old(kx), *final(kx), *old(ch), *final(ch)), tym_ok(*m, *final(tm)),
         r is Ok && !*final(ch) ==> ({
             let (tv, kv) = (tview(t@, off@), kview(*final(kx), off@));
-            &&& kwrite(tv, kv, i as nat, *p, krv(*m, *tp, *b, tv, kv, i as nat, *rv, *p))
+            &&& kwrite(*m, *b, tv, kv, i as nat, *p, krv(*m, *tp, *b, tv, kv, i as nat, *rv, *p))
             &&& kback(*m, *b, tv, kv, i as nat, p.local as nat, *rv, *p)
             &&& kown_back(*m, *b, tv, kv, i as nat, p.local as nat, *rv)
         }),
@@ -602,7 +651,7 @@ fn k_assign_pass(m: &MirCrate, tp: &TPol, b: &Body, fr: &Vec<bool>, t: &Vec<bool
     let ghost sv = krv(*m, *tp, *b, tview(t@, off@), kview(*kx, off@), i as nat, *rv, *p);
     let v = x_krv(m, tp, b, t, kx, off, i, rv, p, tm);
     let pn = x_rv_pun(m, b, rv, p, tm);
-    x_kwrite(t, kx, off, i, p, Ghost(sv), v, ch)?;
+    x_kwrite(m, b, t, kx, off, i, p, Ghost(sv), v, ch)?;
     let ghost k1 = *kx;
     x_kback(Ghost(*m), Ghost(*b), fr, t, kx, off, i, rv, p, pn, ch)?;
     let ghost k2 = *kx;
@@ -924,7 +973,7 @@ fn k_call_pass(m: &MirCrate, Ghost(pol): Ghost<Policy>, tp: &TPol, tabs: &Vec<Fn
         bk.push(e);
         k += 1;
     }
-    x_kwrite(t, kx, off, i, dest, Ghost(sv), v, ch)?;
+    x_kwrite(m, b, t, kx, off, i, dest, Ghost(sv), v, ch)?;
     let ghost k1 = *kx;
     if let Some(j) = tgt {
         if tabs[j].has_body {
@@ -981,7 +1030,7 @@ fn k_stmt_pass(m: &MirCrate, tp: &TPol, b: &Body, fr: &Vec<bool>, t: &Vec<bool>,
 {
     match &s.kind {
         StatementKind::Assign(p, rv) => k_assign_pass(m, tp, b, fr, t, kx, off, i, p, rv, tm, ch),
-        StatementKind::SetDiscriminant { place, variant_index: _ } => x_kwrite(t, kx, off, i, place, Ghost((false, false, false)), (false, false, false), ch),
+        StatementKind::SetDiscriminant { place, variant_index: _ } => x_kwrite(m, b, t, kx, off, i, place, Ghost((false, false, false)), (false, false, false), ch),
         StatementKind::Intrinsic(NonDivergingIntrinsic::CopyNonOverlapping(c)) => k_cno_pass(Ghost(*m), Ghost(*b), fr, t, kx, off, i, c, ch),
         _ => Ok(()),
     }
