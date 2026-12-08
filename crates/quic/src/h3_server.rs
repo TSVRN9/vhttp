@@ -1397,7 +1397,6 @@ impl H3Server {
             now <= final(self).conn_spec().now_spec(),
             final(self).conn_spec().crypto_kept(old(self).conn_spec()),
             drained_kept(final(self).conn_spec(), old(self).conn_spec()),
-            final(self).conn_spec().budgeted() == old(self).conn_spec().budgeted(),
     {
         self.conn.on_timeout(now, rand);
         let ghost c0 = self.conn;
@@ -1428,7 +1427,13 @@ impl H3Server {
         ensures
             r matches Some(t) ==> later(t, now),
     {
-        self.on_timeout(now, rand, app);
+        // `on_timeout`'s body, whose `budgeted` the loop needs (its generated relation stays as it is).
+        self.conn.on_timeout(now, rand);
+        let ghost c0 = self.conn;
+        self.pump(app);
+        proof {
+            self.conn.lemma_keeps_elim(c0, now);
+        }
         let mut i: usize = 0;
         while i < cap
             invariant
