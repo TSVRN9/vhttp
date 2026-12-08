@@ -32,5 +32,5 @@
   - The four files were regenerated: `h3s_ensures_pump` gained `budgeted()`, and the R5 edits (`h3s_resp_over`,
     `one_response_f`) are now `extra` and `text` rules of tools/sc_rel/h3s.json instead of hand edits.
   - The `qs_ensures_feed` gap was carryover `sc-qs-feed-acc`: `qs_ensures_feed` now states QT-2's clauses over the witness
-    (`w`, `wb`), through view copies of `feed_allowed_err` and its callees that the generator writes, and `receive_step`
+    (`w`, `wb`), through view copies (`v_feed_refusal` and its callees, named without `allowed_err` so they are not rfc-quantity roots) that the generator writes, and `receive_step`
     composes it.

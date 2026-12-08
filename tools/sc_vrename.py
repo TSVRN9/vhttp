@@ -59,8 +59,7 @@ H3S_METHODS = ['conn_spec', 'h3_spec', 'started_spec', 'idle_spec', 'emitted', '
 H3S_FREES = ['one_call', 'fed']
 QS_METHODS = ['conn_spec', 'keys_spec', 'tls_log', 'level_spec', 'one_rtt_forgotten', 'has_backlog_spec',
               'crypto_pending_spec', 'backlog_measure', 'pending_unread', 'fed_spec']
-QS_FREES = ['fed_kept', 'loads_ok', 'report_code', 'spec_key_events', 'past_received', 'tls_unconsumed',
-            'key_changes_allowed_err', 'tp_allowed_err', 'complete_allowed_err', 'apply_allowed_err', 'feed_allowed_err']
+QS_FREES = ['fed_kept', 'loads_ok', 'report_code', 'spec_key_events', 'past_received', 'tls_unconsumed']
 
 
 def conn_names():

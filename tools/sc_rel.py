@@ -152,6 +152,8 @@ def copy_def(e, src):
             ln = code_sub(ln, r'\b%s\b' % re.escape(x), y)
         for x, y in e.get('text', []):
             ln = ln.replace(x, y)
+        if e.get('strip_rfcq'):  # the copy is no allowed_*err root: the gate reads its annotations as stale
+            ln = re.sub(r'\s*// rfc-quantity:.*$', '', ln)
         out.append(ln)
     return '\n'.join(out) + '\n'  # main() joins entries with a blank line
 
