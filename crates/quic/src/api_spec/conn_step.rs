@@ -101,6 +101,8 @@ pub open spec fn conn_step_accept(
     &&& r matches Some(c) ==> !c.v_peer_tp_known_spec()
     &&& r matches Some(c) ==> c.v_crypto_base_spec(PacketKind::Initial) == 0 && c.v_crypto_base_spec(PacketKind::Handshake) == 0
     &&& r matches Some(c) ==> c.v_crypto_backlog() == 0
+    // H34F-R8: a fresh connection: no streams yet (`on_peer_params` creates them), none closed, no stream event.
+    &&& r matches Some(c) ==> c.v_streams_view() is None && c.v_dead_view() is None && c.v_events_spec().len() == 0
 }
 
 /// `backlog_step` writes none of these (tools/sc_conn_view.py, from its body; ConnApi's fill proves it).

@@ -1902,6 +1902,8 @@ impl Connection {
         &&& r matches Some(c) ==> !c.peer_tp_known_spec()
         &&& r matches Some(c) ==> c.crypto_base_spec(PacketKind::Initial) == 0 && c.crypto_base_spec(PacketKind::Handshake) == 0
         &&& r matches Some(c) ==> c.crypto_backlog() == 0
+        // H34F-R8: a fresh connection: no streams yet (`on_peer_params` creates them), none closed, no stream event.
+        &&& r matches Some(c) ==> c.streams_view() is None && c.dead_view() is None && c.events_spec().len() == 0
     }
 
     /// `on_datagram`'s postcondition as a relation (design §8.1): its ensures, text unchanged.
