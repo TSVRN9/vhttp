@@ -27,6 +27,11 @@ use crate::conn::write_fin;
 use byteq::budget::{tick, Budget};
 use h3::api::H3Api;
 use vstd::slice::slice_subrange;
+use crate::h3s_event::*;
+use byteq::capvec::CapVec;
+use h3::conn::Output;
+use h3::codes::H3_INTERNAL_ERROR;
+use wire::varint::VARINT_MAX;
 
 verus! {
 
@@ -269,6 +274,148 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             }
             left = left - given;
             tries = tries + 1;
+        }
+    }
+}
+
+/// The glue's own scans per output: the queue lookups and the byte count.
+pub const A_STEP: u64 = 512;
+
+/// `apply_one`'s bound: the glue's scans and at most two connection calls.
+pub open spec fn x_apply() -> nat {
+    A_STEP as nat + 0x8_0000
+}
+
+/// h3's code as QUIC carries it: itself when it fits 62 bits, else H3_INTERNAL_ERROR.
+pub fn h3s_wire_code(c: u64) -> (r: u64)
+    ensures
+        r <= VARINT_MAX,
+        c <= VARINT_MAX ==> r == c,
+{
+    if c <= VARINT_MAX {
+        c
+    } else {
+        H3_INTERNAL_ERROR
+    }
+}
+
+impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
+    /// Closes the connection with `code` (an application close, no reason).
+    pub fn close_with(&mut self, code: u64, Tracked(b): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            code <= VARINT_MAX,
+            old(b).n() >= 0x8_0000,
+        ensures
+            final(self).wf(),
+            pump_kept(final(self).conn.view(), old(self).conn.view()),
+            final(self).conn.view().v_events_spec() == old(self).conn.view().v_events_spec(),
+            final(self).h3.view() == old(self).h3.view(),
+            final(self).started == old(self).started,
+            old(b).n() - final(b).n() <= 0x8_0000,
+    {
+        proof {
+            lemma_conn_cost_values();
+        }
+        let ghost c0 = self.conn.view();
+        let now = self.conn.now(Tracked(b));
+        let none: Vec<u8> = Vec::new();
+        self.conn.close(code, true, none.as_slice(), now, Tracked(b));
+        proof {
+            self.conn.lemma_wf();
+            lemma_rx_step_of(c0, self.conn.view());
+            lemma_es_step(c0, self.conn.view(), self.h3.view(), self.es@);
+            let c1 = self.conn.view();
+            lemma_pump_kept_close(c0, c1, code, true, none@, now);
+            assert(none@ =~= Seq::<u8>::empty());
+        }
+        self.es = Ghost(h3s_es_next(c0, self.conn.view(), self.es@));
+    }
+
+    /// Carries out one of h3's outputs: a write joins the pending queue (a second write for a stream already queued, or
+    /// one that does not fit, closes the connection with INTERNAL_ERROR), a reset drops the stream's queued writes and
+    /// resets it, the rest go to the connection or the application.
+    pub fn apply_one(&mut self, o: Output, app: &mut CapVec<AppEvent>, Tracked(b): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(app).wf(),
+            old(app)@.len() < old(app).cap(),
+            o is CloseConnection ==> o->CloseConnection_code <= VARINT_MAX,
+            old(b).n() >= x_apply(),
+        ensures
+            final(self).wf(),
+            final(app).wf(),
+            final(app).cap() == old(app).cap(),
+            final(app)@.len() <= old(app)@.len() + 1,
+            app_grew(old(app)@, final(app)@),
+            pump_kept(final(self).conn.view(), old(self).conn.view()),
+            final(self).conn.view().v_events_spec() == old(self).conn.view().v_events_spec(),
+            final(self).h3.view() == old(self).h3.view(),
+            final(self).started == old(self).started,
+            old(b).n() - final(b).n() <= x_apply(),
+    {
+        proof {
+            lemma_conn_cost_values();
+            lemma_pump_kept_refl(self.conn.view());
+        }
+        tick(Tracked(b), A_STEP);
+        let ghost c0 = self.conn.view();
+        match o {
+            Output::StreamWrite { stream_id, data, fin } => {
+                let found = self.pend.find(stream_id);
+                let n = self.pend.entries.len();
+                let used = self.pend.bytes();
+                if found.is_none() && n < H3S_PENDING_CAP as usize && data.len() <= H3S_PENDING_BYTES as usize && used + data.len() <= H3S_PENDING_BYTES as usize {
+                    self.pend.push_new(PEntry { id: stream_id, data, off: 0, fin });
+                    proof {
+                        let v = self.pend.view();
+                        assert forall|a: int, bb: int| 0 <= a < v.len() && 0 <= bb < v.len() && #[trigger] pq_same(v, a, bb) implies a == bb by {
+                            let v0 = old(self).pend.view();
+                            if a < v0.len() && bb < v0.len() {
+                                assert(pq_same(v0, a, bb));
+                            }
+                        }
+                    }
+                } else {
+                    self.close_with(crate::codes::INTERNAL_ERROR, Tracked(b));
+                }
+            },
+            Output::ResetStream { stream_id, code } => {
+                self.pend.remove_id(stream_id);
+                let c = h3s_wire_code(code);
+                let ghost c1 = self.conn.view();
+                self.conn.stream_reset(stream_id, c, Tracked(b));
+                proof {
+                    self.conn.lemma_wf();
+                    lemma_rx_step_of_by(c1, self.conn.view(), None, Some(stream_id));
+                    lemma_es_step(c1, self.conn.view(), self.h3.view(), self.es@);
+                    lemma_pump_kept_reset(c1, self.conn.view(), stream_id, c);
+                }
+                self.es = Ghost(h3s_es_next(c1, self.conn.view(), self.es@));
+            },
+            Output::StopSending { stream_id, code } => {
+                let c = h3s_wire_code(code);
+                self.conn.stream_stop_sending(stream_id, c, Tracked(b));
+                proof {
+                    self.conn.lemma_wf();
+                    lemma_rx_step_of(c0, self.conn.view());
+                    lemma_es_step(c0, self.conn.view(), self.h3.view(), self.es@);
+                    lemma_pump_kept_stop(c0, self.conn.view(), stream_id, c);
+                }
+                self.es = Ghost(h3s_es_next(c0, self.conn.view(), self.es@));
+            },
+            Output::CloseConnection { code } => {
+                self.close_with(code, Tracked(b));
+            },
+            Output::Request { stream_id, head } => {
+                app.push(AppEvent::H3(Output::Request { stream_id, head }));
+            },
+            Output::RequestBody { stream_id, data } => {
+                app.push(AppEvent::H3(Output::RequestBody { stream_id, data }));
+            },
+            Output::RequestEnd { stream_id, trailers } => {
+                app.push(AppEvent::H3(Output::RequestEnd { stream_id, trailers }));
+            },
         }
     }
 }
