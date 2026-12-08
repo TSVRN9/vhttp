@@ -16,6 +16,7 @@ impl<'a> QuicServer<'a> {
             crypto_held_ok(old(self).conn_spec()),
         ensures
             Self::transmit_ensures(*old(self), *final(self), now, final(out)@, r),
+            final(self).conn_spec().budgeted() == old(self).conn_spec().budgeted(),
     {
         reveal(wf_phase);
         reveal(wf_fed);
@@ -41,6 +42,7 @@ impl<'a> QuicServer<'a> {
             crypto_held_ok(old(self).conn_spec()),
         ensures
             Self::on_timeout_ensures(*old(self), *final(self), now, old(app)@, final(app)@),
+            final(self).conn_spec().budgeted() == old(self).conn_spec().budgeted(),
     {
         reveal(wf_phase);
         reveal(wf_fed);
@@ -63,6 +65,7 @@ impl<'a> QuicServer<'a> {
             crypto_held_ok(old(self).conn_spec()),
         ensures
             Self::poll_cid_updates_ensures(*old(self), *final(self)),
+            final(self).conn_spec().budgeted() == old(self).conn_spec().budgeted(),
     {
         reveal(wf_phase);
         reveal(wf_fed);
