@@ -13,6 +13,8 @@ use crate::api_spec::h3_view::SpecH3;
 #[allow(unused_imports)]
 use crate::conn::*;
 use crate::message::{Response, SpecResponse};
+#[allow(unused_imports)]
+use crate::request::SpecReqEvent;
 use crate::uni::SeenUni;
 use byteq::budget::Budget;
 use byteq::capvec::CapVec;
@@ -48,6 +50,64 @@ pub open spec fn h3_close_codes_ok(o: Seq<SpecOutput>) -> bool {
 pub open spec fn h3_writes_le(o: Seq<SpecOutput>, w: int) -> bool {
     forall|i: int| 0 <= i < o.len() ==> (#[trigger] o[i] matches SpecOutput::StreamWrite { data, .. } ==> data.len()
         <= w)
+}
+
+/// `s` holds a request head (RFC 9114 §4.1: a request stream carries one, so a stream whose head arrived gets no
+/// second).
+pub open spec fn h3_has_head(s: Seq<SpecReqEvent>) -> bool {
+    exists|i: int| 0 <= i < s.len() && (#[trigger] s[i]) is Head
+}
+
+/// Ruling H34F-R16: h3 emits no StreamWrite on stream `y` from any later `on_stream_data`, `on_stream_reset`,
+/// `on_stop_sending` or `start` while this holds of its view: the connection closed; `y` is our control stream with its
+/// preamble written (one preamble over the connection's life, RFC 9114 §6.2.1); `y` is neither the control stream nor
+/// a request stream; or `y` is a request stream h3 tracks that is no longer received (answered, finished or
+/// abandoned) or whose head arrived (handed to the application, or answered: h3 answers only at a head, RFC 9114
+/// §4.1's one request per stream).
+pub open spec fn h3_quiet(v: SpecH3, y: u64) -> bool {
+    ||| v.v_closed()
+    ||| (y == 3 && v.v_ctrl_bytes().len() > 0)
+    ||| (y != 3 && y % 4 != 0)
+    ||| (y % 4 == 0 && v.v_req_known(y) && (!v.v_req_receiving(y) || h3_has_head(v.v_req_hist(y).1)))
+}
+
+/// Some StreamWrite of `o` is on stream `y`.
+pub open spec fn h3_written(o: Seq<SpecOutput>, y: u64) -> bool {
+    exists|i: int| 0 <= i < o.len() && (#[trigger] o[i]) is StreamWrite && o[i]->StreamWrite_stream_id == y
+}
+
+/// Every StreamWrite of `o` is on stream `id` (ruling H34F-R16: a peer-event call writes only the stream it was fed,
+/// `start` only our control stream).
+pub open spec fn h3_writes_only(o: Seq<SpecOutput>, id: u64) -> bool {
+    forall|i: int| 0 <= i < o.len() && (#[trigger] o[i]) is StreamWrite ==> o[i]->StreamWrite_stream_id == id
+}
+
+/// Ruling H34F-R16, the StreamWrites of one peer-event call or `start` (the writes h3 emits on its own): each names a
+/// stream that was not `h3_quiet`, there is at most one, and every stream quiet before or written now is quiet after
+/// (or no longer tracked). So h3 writes a stream at most once while it tracks it, and never one whose request it
+/// handed to the application.
+pub open spec fn h3_writes_new(old: SpecH3, new: SpecH3, o: Seq<SpecOutput>) -> bool {
+    &&& forall|i: int| 0 <= i < o.len() && (#[trigger] o[i]) is StreamWrite ==> !h3_quiet(old, o[i]->StreamWrite_stream_id)
+    &&& forall|i: int, j: int|
+        0 <= i < o.len() && 0 <= j < o.len() && (#[trigger] o[i]) is StreamWrite && (#[trigger] o[j]) is StreamWrite
+            ==> i == j
+    &&& forall|y: u64| (h3_quiet(old, y) || h3_written(o, y)) ==> #[trigger] h3_quiet(new, y) || !new.v_req_known(y)
+}
+
+/// Ruling H34F-R16: h3 stops tracking a request stream only when the call ended it both ways: the stream `id` the
+/// call was for, with its FIN seen now (`fin`) or before (RFC 9114 §4.1: the request ended and our response is done
+/// or abandoned). A closing call is not bound.
+pub open spec fn h3_kept(old: SpecH3, new: SpecH3, id: u64, fin: bool) -> bool {
+    forall|y: u64|
+        old.v_req_known(y) && !(#[trigger] new.v_req_known(y)) && !new.v_closed() ==> y == id && (fin
+            || old.v_req_state(y)->0.fin_seen)
+}
+
+/// Ruling H34F-R16: after `on_stream_data` on request stream `id`, h3 tracks it unless the call or an earlier one saw
+/// its FIN (a stream fed without FIN stays tracked, even a new one h3 answered itself), or the call closed.
+pub open spec fn h3_fed_kept(old: SpecH3, new: SpecH3, id: u64, fin: bool) -> bool {
+    id % 4 == 0 && !new.v_req_known(id) && !new.v_closed() ==> fin || (old.v_req_known(id)
+        && old.v_req_state(id)->0.fin_seen)
 }
 
 /// The most bytes `send_response`'s one write of `r` carries: the encoded field section (at most `fields_size + 2`,
@@ -182,11 +242,11 @@ pub proof fn lemma_allowed_h3_body_err_rejects(v: SpecH3, id: u64)
 
 /// The stream tables' invariant, which `H3Api::lemma_wf` states: request streams are client bidirectional streams
 /// (keys 0 mod 4), peer uni streams are 2 mod 4, and a request whose FIN was seen and whose sending part is closed is
-/// forgotten (so a request the transport has finished is no longer tracked).
+/// forgotten (so a request the transport has finished is no longer tracked); a request still received has seen no FIN.
 pub open spec fn h3_inv(v: SpecH3) -> bool {
     forall|x: u64|
         (v.v_req_known(x) ==> x % 4 == 0 && !(v.v_req_state(x)->0.fin_seen && !v.v_req_state(x)->0.send_open))
-            && (v.v_uni_known(x) ==> x % 4 == 2)
+            && (v.v_req_receiving(x) ==> !v.v_req_state(x)->0.fin_seen) && (v.v_uni_known(x) ==> x % 4 == 2)
 }
 /// Cost constants (§7.5: set with headroom; a fill may lower one, never raise it without a ruling): per byte, per
 /// call, per tree level (9b5's `L(n) + avl h`).
@@ -288,6 +348,8 @@ pub trait H3Api: Sized {
             h3_step_start(old(self).view(), final(self).view(), Seq::empty(), r@),
             h3_close_codes_ok(outs_view(r@)),
             h3_writes_le(outs_view(r@), h3_ctrl_write_max()),
+            h3_writes_new(old(self).view(), final(self).view(), outs_view(r@)),
+            h3_writes_only(outs_view(r@), 3),
             old(b).n() - final(b).n() <= x_h3_call(old(self).mem_len()),
     ;
 
@@ -323,6 +385,10 @@ pub trait H3Api: Sized {
             h3_step_on_stream_data(old(self).view(), final(self).view(), stream_id, data@, fin, Seq::empty(), r@),
             h3_close_codes_ok(outs_view(r@)),
             h3_writes_le(outs_view(r@), h3_answer_write_max()),
+            h3_writes_new(old(self).view(), final(self).view(), outs_view(r@)),
+            h3_writes_only(outs_view(r@), stream_id),
+            h3_kept(old(self).view(), final(self).view(), stream_id, fin),
+            h3_fed_kept(old(self).view(), final(self).view(), stream_id, fin),
             old(b).n() - final(b).n() <= x_h3_stream_data(data@.len() as nat, old(self).mem_len()),
     ;
 
@@ -337,6 +403,8 @@ pub trait H3Api: Sized {
             h3_step_on_stream_reset(old(self).view(), final(self).view(), stream_id, code, Seq::empty(), r@),
             h3_close_codes_ok(outs_view(r@)),
             h3_writes_le(outs_view(r@), 0),
+            h3_writes_new(old(self).view(), final(self).view(), outs_view(r@)),
+            h3_writes_only(outs_view(r@), stream_id),
             old(b).n() - final(b).n() <= x_h3_call(old(self).mem_len()),
     ;
 
@@ -351,6 +419,9 @@ pub trait H3Api: Sized {
             h3_step_on_stop_sending(old(self).view(), final(self).view(), stream_id, code, Seq::empty(), r@),
             h3_close_codes_ok(outs_view(r@)),
             h3_writes_le(outs_view(r@), 0),
+            h3_writes_new(old(self).view(), final(self).view(), outs_view(r@)),
+            h3_writes_only(outs_view(r@), stream_id),
+            h3_kept(old(self).view(), final(self).view(), stream_id, false),
             old(b).n() - final(b).n() <= x_h3_call(old(self).mem_len()),
     ;
 
@@ -445,6 +516,10 @@ pub proof fn sat_H3Api(stream_id: u64, data: Seq<u8>, fin: bool, code: u64, resp
         h3_inv(r.1),
         h3_close_codes_ok(outs_view(Seq::empty())),
         h3_writes_le(outs_view(Seq::empty()), 0),
+        h3_writes_new(r.1, r.1, outs_view(Seq::empty())),
+        h3_writes_only(outs_view(Seq::empty()), stream_id),
+        h3_kept(r.1, r.1, stream_id, fin),
+        h3_fed_kept(r.1, r.1, stream_id, fin),
 {
     let c = h3_closed_view();
     let f = SpecH3 { closed: false, ..c };

@@ -1302,7 +1302,8 @@ impl Connection {
             Some(t) => t.active_connection_id_limit,
             None => return,
         };
-        // ponytail: a fresh 64-bit CID equal to another connection's makes CidTable::apply(Add) return false with no feedback (probability ~n²/2^64 at n ≤ MAX_CONNS·PER_CONN); a re-issue path if CIDs ever shrink.
+        // A fresh 64-bit CID equal to another connection's makes CidTable::apply(Add) return false with no feedback
+        // (probability ~n²/2^64 at n ≤ MAX_CONNS·PER_CONN): carryover sc-cf-rng-prob.
         let mut i: usize = 0;
         while i < 4
             invariant

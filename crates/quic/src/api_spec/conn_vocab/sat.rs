@@ -415,6 +415,7 @@ pub open spec fn sat_open_lcs(w: SatOpen) -> bool {
         ..fresh_path(0)
     })
     &&& rec_measure(sat_v3()) < rec_measure(sat_v2())
+    &&& w.zs.paths.paths.path(0).budget > 0
 }
 
 pub open spec fn sat_open_base(w: SatOpen, p: SatOpenParts) -> bool {
@@ -627,6 +628,7 @@ pub open spec fn sat_open_ready(z: SpecConn, tp_peer: TransportParams) -> bool {
     &&& z.spaces.sent_i.inflight_spec().len() == 0 && z.spaces.sent_i.next_pn_spec() == 0
     &&& z.spaces.sent_h.inflight_spec().len() == 0 && z.spaces.sent_h.next_pn_spec() == 0
     &&& z.spaces.sent_1.inflight_spec().len() == 0 && z.spaces.sent_1.next_pn_spec() == 0
+    &&& z.rs matches Some(v) ==> v.space_count[1] == 0 && v.space_count[2] == 0
     &&& z.spaces.recv_i.eliciting_since_ack() == 0
     &&& z.spaces.recv_h.eliciting_since_ack() == 0
     &&& z.spaces.recv_1.eliciting_since_ack() == 0
@@ -650,6 +652,7 @@ proof fn lemma_sat_open_timers(z: SpecConn, tp_peer: TransportParams)
         z.v_idle_term() is None,
         forall|k: PacketKind| #[trigger] z.v_ack_term(k) is None,
         forall|k: PacketKind| #[trigger] z.v_pto_term(k) is None,
+        forall|k: PacketKind| #[trigger] z.v_rs_term(k) is None,
         forall|q: PathId| #[trigger] z.paths.paths.has(q) ==> !timed(z.paths.paths.path(q)),
         forall|t: u64| #[trigger] z.v_timers_later(t),
         forall|t: u64| #[trigger] z.v_acks_later(t),
@@ -672,6 +675,38 @@ proof fn lemma_sat_open_timers(z: SpecConn, tp_peer: TransportParams)
             PacketKind::OneRtt => {},
         }
     }
+    // The recovery's timers: Initial and Handshake are not live, and 1-RTT has no record.
+    assert forall|k: PacketKind| #[trigger] z.v_rs_term(k) is None by {
+        super::unfold::lemma_unfold_v_rs_term(z, k);
+        super::unfold::lemma_unfold_v_rec_due(z, k);
+    }
+}
+
+/// A recovery with one 1-RTT record in flight and no probe owed.
+pub open spec fn sat_rec_1rtt() -> crate::api_spec::conn_api::SpecRecovery {
+    crate::api_spec::conn_api::SpecRecovery { space_count: seq![0, 0, 1], records_total: 1, ..rec_init(0) }
+}
+
+/// QC6-CUT4 (class C7): `next_timeout_ok`'s liveness clause is not vacuous. On the Open witness's last view with a
+/// 1-RTT record in flight on `rs`, the 1-RTT timer is due, and `None` (no timer) does not meet the relation.
+pub proof fn lemma_rec_armed_nonvacuous(w: SatOpen, p: SatOpenParts)
+    requires
+        sat_open_base(w, p),
+    ensures
+        (SpecConn { rs: Some(sat_rec_1rtt()), ..w.zu }).v_rec_due(PacketKind::OneRtt),
+        !next_timeout_ok(SpecConn { rs: Some(sat_rec_1rtt()), ..w.zu }, None),
+{
+    let z = SpecConn { rs: Some(sat_rec_1rtt()), ..w.zu };
+    lemma_sat_open_evidence(w, p);
+    assert(z.v_live(PacketKind::OneRtt) == w.zu.v_live(PacketKind::OneRtt));
+    assert(z.v_phase_spec() == w.zu.v_phase_spec());
+    assert(z.paths == w.zs.paths);
+    assert(z.hs.hs_path == 0);
+    assert(!z.v_amp_blocked_spec());
+    assert(crate::api::recovery::bl_count(sat_rec_1rtt(), PacketKind::OneRtt) == 0);
+    super::unfold::lemma_unfold_v_rec_due(z, PacketKind::OneRtt);
+    assert(z.v_rec_due(PacketKind::OneRtt));
+    assert(!z.v_rec_armed(None));
 }
 
 /// The witnesses that leave a ready view as it is.

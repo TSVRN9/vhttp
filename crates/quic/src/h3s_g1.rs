@@ -177,7 +177,7 @@ pub open spec fn h3s_es_inv(c: SpecConn, h: SpecH3, es: Option<Streams>) -> bool
 }
 
 /// An event for `x` in `n` makes `x`'s events in `n` non-empty.
-proof fn lemma_rx_of_nonempty(n: Seq<SpecStreamEvent>, k: int, x: u64)
+pub proof fn lemma_rx_of_nonempty(n: Seq<SpecStreamEvent>, k: int, x: u64)
     requires
         0 <= k < n.len(),
         rx_event_id(n[k]) == Some(x),
@@ -190,7 +190,7 @@ proof fn lemma_rx_of_nonempty(n: Seq<SpecStreamEvent>, k: int, x: u64)
     }
 }
 
-proof fn lemma_rx_of_add(a: Seq<SpecStreamEvent>, b: Seq<SpecStreamEvent>, x: u64)
+pub proof fn lemma_rx_of_add(a: Seq<SpecStreamEvent>, b: Seq<SpecStreamEvent>, x: u64)
     ensures
         rx_of(a + b, x) == rx_of(a, x) + rx_of(b, x),
     decreases b.len(),
@@ -215,7 +215,7 @@ proof fn lemma_rx_of_add(a: Seq<SpecStreamEvent>, b: Seq<SpecStreamEvent>, x: u6
 }
 
 /// A terminal receive history takes no more events.
-proof fn lemma_terminal_final(s0: Streams, s1: Streams, n: Seq<SpecStreamEvent>, x: u64)
+pub proof fn lemma_terminal_final(s0: Streams, s1: Streams, n: Seq<SpecStreamEvent>, x: u64)
     requires
         s0.wf(),
         s1.wf(),

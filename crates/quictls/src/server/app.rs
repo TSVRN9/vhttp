@@ -33,6 +33,8 @@ impl<'a> QuicServer<'a> {
 
     pub fn on_timeout(&mut self, now: u64, rand: &[u8; RAND_LEN], app: &mut Vec<AppEvent>)
         requires
+            // QC6CUT4-R2: the pre-cutover chain runs only on a connection without `rs` (as QC6CUT2-R4).
+            !old(self).conn_spec().budgeted(),
             old(self).wf(),
             crypto_held_ok(old(self).conn_spec()),
         ensures
@@ -141,6 +143,8 @@ impl<'a> QuicServer<'a> {
         cap: usize,
     ) -> (r: Option<Option<u64>>)
         requires
+            // QC6CUT4-R2: the pre-cutover chain runs only on a connection without `rs` (as QC6CUT2-R4).
+            !old(self).conn_spec().budgeted(),
             old(self).wf(),
             crypto_held_ok(old(self).conn_spec()),
             now < u64::MAX,

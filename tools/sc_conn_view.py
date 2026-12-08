@@ -66,7 +66,10 @@ VIEW_ARGS = {
     'count_ch': [('s: Seq<Frame>', 's: Seq<SpecFrame>')],
 }
 SKIP = {'wf', 'settled', 'wf_parts', 'wf_streams', 'wf_amp', 'wf_pn', 'wf_log_paths', 'wf_dcids', 'wf_pieces',
-        'pieces_with', 'pend_empty'}
+        'pieces_with', 'pend_empty', 'rs_view'}
+# QC6-CUT4 (ruling QC6CUT4-R1): `rs_view()`, `rs` by its view, is EXTRA_VIEW's `rs` itself: a body reads the budgeted
+# chain's recovery only through it (the liveness clause's timers), and the transcription reads the view's field.
+RS_VIEW = re.compile(r'\.rs_view\(\)')
 
 SPEC = re.compile(r'^(\s*)(#\[verifier::opaque\]\s*)?(pub(\([a-z]+\))? )?(open(\((?:self|super|crate)\))? |closed )?spec fn (\w+)')
 
@@ -117,7 +120,7 @@ def defs_of(lines):
 
 def closure(d):
     # the op relations, and the API-level relations' extra vocabulary (next_timeout's)
-    roots = [n for n in d if n.endswith('_ensures')] + ['timers_cover', 'crypto_held_ok']
+    roots = [n for n in d if n.endswith('_ensures')] + ['timers_cover', 'crypto_held_ok', 'rec_armed']
     seen, st = set(), list(roots)
     while st:
         n = st.pop()
@@ -163,6 +166,7 @@ def rewrite(name, method, text):
                     path = '%s.%s.%s' % (r, dom, f)
                 return path + ('' if f in VIEWED else (m.group(2) or ''))
             ln = re.sub(r'\b%s\.(%s)\b(@)?(?!\s*\()' % (re.escape(r), '|'.join(DOMAIN)), sub, ln)
+        ln = code_sub(ln, RS_VIEW, '.rs')
         ln = code_sub(ln, r'\bConnection\b', 'SpecConn')
         ln = code_sub(ln, r'\bSelf::', 'SpecConn::')
         ln = ln.replace('crate::', 'crate::')

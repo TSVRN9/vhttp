@@ -67,6 +67,7 @@ impl Connection {
         &&& self.cid_updates == o.cid_updates
         &&& self.chal_used == o.chal_used
         &&& self.out_log@ == o.out_log@
+        &&& self.rs_view() == o.rs_view()
     }
 
     /// A packet of space `k` that fits `room`, from `collect_frames` on state `self`.
@@ -335,6 +336,16 @@ impl Connection {
         }
     }
 
+    /// `tx_kept` composes (split from `control_frames` for the rlimit).
+    pub(super) proof fn lemma_tx_kept_trans(a: Connection, b: Connection, c: Connection)
+        requires
+            b.tx_kept(a),
+            c.tx_kept(b),
+        ensures
+            c.tx_kept(a),
+    {
+    }
+
     /// HANDSHAKE_DONE, then the CIDs we owe the peer and the retirements we owe it. Sent is set here,
     /// with the frame: an ACK-only packet can go out while the frame waits for congestion window.
     #[verifier::spinoff_prover]
@@ -397,7 +408,8 @@ impl Connection {
             assert(s1.peer_cids == s0.peer_cids && s1.local_cids == s0.local_cids);
             assert(s2.peer_cids == s1.peer_cids && s2.hs_done == s1.hs_done);
             assert(self.local_cids == s2.local_cids && self.hs_done == s2.hs_done);
-            assert(self.tx_kept(s0));
+            Connection::lemma_tx_kept_trans(s0, s1, s2);
+            Connection::lemma_tx_kept_trans(s0, s2, *self);
         }
     }
 
