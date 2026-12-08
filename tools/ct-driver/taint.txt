@@ -17,8 +17,10 @@
 #   verdict <path>          the root's return value is public: checked to be a manifest root whose return type is a
 #                           bool, alone or beside ghost values (an accept bit ct-check computed in constant time)
 #   length  <path> <f>      field <f> (its index, in decimal) of struct <path> is a buffer's length or capacity (spec D7):
-#                           a copy of it carries no taint; the rule applies only where the field's type is `usize` or a
-#                           one-field wrapper of one (no pointer), checked at each read
+#                           a copy of it, or a pointer to it, carries no taint; the rule applies only where the field's
+#                           type is `usize` or a one-field wrapper of one (no pointer), checked at each read; every write
+#                           into it in an analysed fn is checked untainted (a field write, the struct's aggregate, a cast
+#                           into a type holding it, a pointer to it), so the entry claims only which field is a length
 #
 # Every entry carries a `# reason`. A `source` or `public` entry that names no node, an `exclude` entry that no secret
 # reaches or whose every reached instance is clean (needless), a `verdict` entry naming no such root, and a `length` entry

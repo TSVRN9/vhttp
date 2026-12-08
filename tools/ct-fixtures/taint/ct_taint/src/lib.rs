@@ -120,6 +120,15 @@ pub fn std_max(x: u64) -> u64 {
     x.max(9)
 }
 
+/// A secret written into a `Vec`'s length (a demo's source, with a `length` entry for `Vec`'s `len`): `set_len` writes
+/// it into the field the entry declares public, so the write fails.
+#[inline(never)]
+pub fn secret_len(x: u64) -> usize {
+    let mut v: Vec<u8> = Vec::with_capacity(64);
+    unsafe { v.set_len((x & 63) as usize) };
+    v.len()
+}
+
 /// No source reaches it (`taint-stale.txt` excludes it).
 #[inline(never)]
 pub fn unreached(x: u64) -> u64 {

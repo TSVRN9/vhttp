@@ -21,9 +21,10 @@
 //! - in an analysed fn (one with a body whose path is not a manifest root), an `Assign`'s
 //!   place local, when a local its rvalue carries (`rv_carries`: what it reads, except that a
 //!   `Len` or `PtrMetadata`, and a copy of a field a `length` entry names whose type is a length's
-//!   (`len_ty`: `usize` or a wrapper of it), carry only their place's index locals: a buffer's
-//!   length and capacity are public, spec D7; an enum's variant is not, since a computed variant
-//!   can hold a secret bit) or its place indexes by is tainted; and,
+//!   (`len_ty`: `usize` or a wrapper of it), and a borrow of a place in such a field (`len_borrow`),
+//!   carry only their place's index locals: a buffer's length and capacity are public, spec D7, and
+//!   every write into one is checked untainted, `len_write_ok`; an enum's variant is not, since a
+//!   computed variant can hold a secret bit) or its place indexes by is tainted; and,
 //!   when the place local's type is not `ty_free` (it can carry a `&mut`, a raw pointer, a `Box`
 //!   or an `UnsafeCell`, so a write through it may land in what it points to), each base local
 //!   the rvalue reads (`rv_bases`: not the index locals, which are `usize`s read by value) that
@@ -58,6 +59,10 @@
 //! its return local's taint as the call's, `ret_in`); no reached analysed fn holds a
 //! terminator the mirror does not know; no tainted call or drop has an unresolved target; no
 //! tainted pointer comes from a constant or a thread-local (a static the reach cannot follow);
+//! no analysed fn writes a tainted value into a `length` field (`len_write_ok`: a write into the
+//! field or a part of it, the field's operand of an aggregate of the struct, a cast that makes a
+//! value holding the struct, and a pointer to the field, which must stay untainted; a typed copy of a
+//! whole struct copies a field the same invariant covers);
 //! and every `source` entry names a node in some dump (`sources_found`).
 #[allow(unused_imports)]
 use crate::mir::*;
@@ -363,18 +368,109 @@ pub open spec fn len_read(m: MirCrate, tp: TPol, b: Body, rv: Rvalue) -> bool {
     }
 }
 
-/// The statement copies or moves out a buffer's length.
+/// The statement copies or moves out a buffer's length, or borrows one.
 pub open spec fn stmt_lr(m: MirCrate, tp: TPol, b: Body, s: Statement) -> bool {
-    match s.kind { StatementKind::Assign(_, rv) => len_read(m, tp, b, rv), _ => false }
+    match s.kind { StatementKind::Assign(_, rv) => len_read(m, tp, b, rv) || len_borrow(m, tp, b, rv), _ => false }
 }
 
-/// What an rvalue's result carries in body `b`: `rv_flows`, except that a buffer's length (`len_read`) carries only its
-/// place's index locals (spec D7, as `Len`).
+/// A `length` entry names a field of the struct named `name`.
+pub open spec fn len_struct(tp: TPol, name: Seq<u8>) -> bool {
+    exists|k: int| 0 <= k < tp.lengths@.len() && #[trigger] pv(tp.lengths@)[k].0 == name
+}
+
+/// Projection `k` of place `p` is field `f` of a struct a `length` entry names at `f`, or a field of a type the path
+/// does not resolve (which may be one).
+pub open spec fn len_at(m: MirCrate, tp: TPol, b: Body, p: Place, k: int) -> bool {
+    match p.projection@[k] {
+        ProjectionElem::Field(f, _) => match ttys_along(m, b.locals@[p.local as int].ty, p.projection@, k as nat) {
+            Some(u) => match adt_row(m, u) { Some(a) => a.kind is Struct && len_entry(tp, a.name@, f as nat), None => false },
+            None => true,
+        },
+        _ => false,
+    }
+}
+
+/// Place `p` lies in a buffer's length (spec D7): some projection along it is a `length` entry's field (`.len`, or
+/// `.cap` and `.cap.0`).
+pub open spec fn len_dest(m: MirCrate, tp: TPol, b: Body, p: Place) -> bool {
+    p.local < b.locals@.len() && exists|k: int| 0 <= k < p.projection@.len() && #[trigger] len_at(m, tp, b, p, k)
+}
+
+/// The rvalue borrows a place that lies in a buffer's length.
+pub open spec fn len_borrow(m: MirCrate, tp: TPol, b: Body, rv: Rvalue) -> bool {
+    match rv {
+        Rvalue::AddressOf(_, q) => len_dest(m, tp, b, q),
+        Rvalue::Ref(_, _, q) => len_dest(m, tp, b, q),
+        Rvalue::Reborrow(_, _, q) => len_dest(m, tp, b, q),
+        _ => false,
+    }
+}
+
+/// What an rvalue's result carries in body `b`: `rv_flows`, except that a buffer's length (`len_read`) and a pointer to
+/// one (`len_borrow`) carry only their place's index locals (spec D7, as `Len`; what is written through such a pointer
+/// is checked untainted, `len_write_ok`).
 pub open spec fn rv_carries(m: MirCrate, tp: TPol, b: Body, rv: Rvalue) -> Seq<nat> {
     match rv {
         Rvalue::Use(o, _) => if len_read(m, tp, b, rv) { op_idx(o) } else { rv_flows(rv) },
+        Rvalue::AddressOf(_, q) => if len_borrow(m, tp, b, rv) { idx_locals(q.projection@) } else { rv_flows(rv) },
+        Rvalue::Ref(_, _, q) => if len_borrow(m, tp, b, rv) { idx_locals(q.projection@) } else { rv_flows(rv) },
+        Rvalue::Reborrow(_, _, q) => if len_borrow(m, tp, b, rv) { idx_locals(q.projection@) } else { rv_flows(rv) },
         _ => rv_flows(rv),
     }
+}
+
+/// The type holds no `length` entry's struct by value (in a field, an element or a variant's field), within `fuel`
+/// levels: a scalar, a pointer or a fn, or a pattern type, an array, a slice, a tuple, a struct or an enum built of such.
+pub open spec fn len_free(m: MirCrate, tp: TPol, t: Ty, fuel: nat) -> bool
+    decreases fuel,
+{
+    if fuel == 0 { false } else {
+        let f = (fuel - 1) as nat;
+        match rigid(m, t) {
+            Some(r) => match r {
+                RigidTy::Bool | RigidTy::Char | RigidTy::Int(_) | RigidTy::Uint(_) | RigidTy::Float(_) | RigidTy::Str
+                | RigidTy::RawPtr(_, _) | RigidTy::Ref(_, _, _) | RigidTy::FnDef(_, _) | RigidTy::FnPtr(_) | RigidTy::Never => true,
+                RigidTy::Pat(e, _) => len_free(m, tp, e, f),
+                RigidTy::Array(e, _) => len_free(m, tp, e, f),
+                RigidTy::Slice(e) => len_free(m, tp, e, f),
+                RigidTy::Tuple(ts) => forall|k: int| 0 <= k < ts@.len() ==> len_free(m, tp, #[trigger] ts@[k], f),
+                RigidTy::Adt(_, _) => match adt_row(m, t) {
+                    Some(a) => (a.kind is Struct || a.kind is Enum) && !(a.kind is Struct && len_struct(tp, a.name@))
+                        && forall|v: int, k: int| 0 <= v < a.variants@.len() && 0 <= k < a.variants@[v].fields@.len()
+                            ==> len_free(m, tp, #[trigger] a.variants@[v].fields@[k], f),
+                    None => false,
+                },
+                _ => false,
+            },
+            None => false,
+        }
+    }
+}
+
+/// The fuel of `len_free` in the check.
+pub open spec fn lfuel() -> nat { 8 }
+
+/// Assignment `p = rv` of analysed fn `i` writes nothing tainted into a buffer's length (spec D7: the read rule takes a
+/// `length` field as public, so every write into one must be): a write into the field (or a part of it) takes an
+/// untainted value; an aggregate of the struct takes an untainted operand at the field; a cast (a transmute) makes no
+/// value holding the struct from a tainted operand; and a pointer to the field (`len_borrow`, which carries only index
+/// locals) stays untainted, so nothing tainted is written through it, here, in a callee or after a copy (the alias and
+/// argument rules taint it back). A copy of a whole struct, typed, copies a field this invariant already covers.
+pub open spec fn len_write_ok(m: MirCrate, tp: TPol, t: Seq<Seq<bool>>, i: nat, b: Body, p: Place, rv: Rvalue) -> bool {
+    &&& len_dest(m, tp, b, p) ==> !any_t(t, i, rv_carries(m, tp, b, rv))
+    &&& match rv {
+        Rvalue::Aggregate(_, os) => match tplace_ty(m, b, p) {
+            Some(u) => match adt_row(m, u) {
+                Some(a) => a.kind is Struct ==> forall|f: int| 0 <= f < os@.len() && #[trigger] len_entry(tp, a.name@, f as nat)
+                    ==> !any_t(t, i, op_locals(os@[f])),
+                None => true,
+            },
+            None => true,
+        },
+        Rvalue::Cast(_, o, ty) => !len_free(m, tp, ty, lfuel()) ==> !any_t(t, i, op_locals(o)),
+        _ => true,
+    }
+    &&& len_borrow(m, tp, b, rv) ==> !in_t(t, i as int, p.local as int)
 }
 
 /// An operand's base local (the local of its place).
@@ -809,9 +905,17 @@ pub open spec fn allowed(m: MirCrate, pol: Policy, tp: TPol, rt: Seq<(Seq<u8>, S
 }
 
 /// Analysed fn `i`'s sites the reach could not follow, and its pointers from statics, are untainted.
-pub open spec fn sites_ok(m: MirCrate, tp: TPol, t: Seq<Seq<bool>>, o: Seq<bool>, i: nat, b: Body) -> bool {
+pub open spec fn sites_ok(m: MirCrate, pol: Policy, tp: TPol, t: Seq<Seq<bool>>, o: Seq<bool>, i: nat, b: Body) -> bool {
     &&& (exists|l: int| in_t(t, i as int, l)) ==> !body_bad(b)
-    &&& forall|bb: int| 0 <= bb < b.blocks@.len() ==> match #[trigger] b.blocks@[bb].terminator.kind {
+    &&& forall|bb: int| 0 <= bb < b.blocks@.len() ==> term_site_ok(m, pol, tp, t, o, i, b, #[trigger] b.blocks@[bb].terminator.kind)
+    &&& forall|bb: int, k: int| 0 <= bb < b.blocks@.len() && 0 <= k < b.blocks@[bb].statements@.len()
+        ==> stmt_site_ok(m, tp, t, i, b, #[trigger] b.blocks@[bb].statements@[k])
+}
+
+/// Terminator `tk` of analysed fn `i`: a call taint enters has a target; a call that may write through its arguments
+/// takes no pointer into a static; a tainted drop has its glue.
+pub open spec fn term_site_ok(m: MirCrate, pol: Policy, tp: TPol, t: Seq<Seq<bool>>, o: Seq<bool>, i: nat, b: Body, tk: TerminatorKind) -> bool {
+    match tk {
         TerminatorKind::Call { func, args, destination, .. } => {
             &&& call_in(m, tp, t, i, func, args@) ==> call_target(m, func, args@.len()) is Some
             &&& (call_in(m, tp, t, i, func, args@) || call_orig(m, o, func)
@@ -821,16 +925,15 @@ pub open spec fn sites_ok(m: MirCrate, tp: TPol, t: Seq<Seq<bool>>, o: Seq<bool>
         TerminatorKind::Drop { place, .. } => any_t(t, i, place_locals(place)) ==> drop_target(m, b, place) is Some,
         _ => true,
     }
-    &&& forall|bb: int, k: int| 0 <= bb < b.blocks@.len() && 0 <= k < b.blocks@[bb].statements@.len()
-        ==> stmt_site_ok(m, t, i, b, #[trigger] b.blocks@[bb].statements@[k])
 }
 
-/// Statement `s` of analysed fn `i`: no tainted pointer comes from a static, and it makes no pointer from an exposed
-/// address (`with_exposed_provenance`: such a pointer may alias any exposed allocation, which no per-local rule follows).
-pub open spec fn stmt_site_ok(m: MirCrate, t: Seq<Seq<bool>>, i: nat, b: Body, s: Statement) -> bool {
+/// Statement `s` of analysed fn `i`: no tainted pointer comes from a static, it makes no pointer from an exposed
+/// address (`with_exposed_provenance`: such a pointer may alias any exposed allocation, which no per-local rule follows),
+/// and it writes nothing tainted into a buffer's length (`len_write_ok`).
+pub open spec fn stmt_site_ok(m: MirCrate, tp: TPol, t: Seq<Seq<bool>>, i: nat, b: Body, s: Statement) -> bool {
     match s.kind {
         StatementKind::Assign(p, rv) => (glob_rv(m, rv) && !lfree(m, b, p.local as nat) ==> !in_t(t, i as int, p.local as int))
-            && !(rv matches Rvalue::Cast(CastKind::PointerWithExposedProvenance, _, _)),
+            && !(rv matches Rvalue::Cast(CastKind::PointerWithExposedProvenance, _, _)) && len_write_ok(m, tp, t, i, b, p, rv),
         _ => true,
     }
 }
@@ -838,7 +941,7 @@ pub open spec fn stmt_site_ok(m: MirCrate, t: Seq<Seq<bool>>, i: nat, b: Body, s
 /// **The verdict over one dump.**
 pub open spec fn verdict(m: MirCrate, pol: Policy, tp: TPol, rt: Seq<(Seq<u8>, Seq<bool>)>, t: Seq<Seq<bool>>, o: Seq<bool>, h: Seq<bool>) -> bool {
     &&& forall|i: nat| i < m.insts@.len() && #[trigger] reached(t, h, i) ==> allowed(m, pol, tp, rt, t, i)
-    &&& forall|i: nat| i < m.insts@.len() && #[trigger] analysed(m, pol, i) ==> sites_ok(m, tp, t, o, i, inst_body(m, i)->Some_0)
+    &&& forall|i: nat| i < m.insts@.len() && #[trigger] analysed(m, pol, i) ==> sites_ok(m, pol, tp, t, o, i, inst_body(m, i)->Some_0)
 }
 
 /// Every `source` entry names a node of some dump.

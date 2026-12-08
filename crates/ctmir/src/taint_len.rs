@@ -99,13 +99,133 @@ pub fn x_len_place(m: &MirCrate, tp: &TPol, b: &Body, p: &Place) -> (r: bool)
     }
 }
 
-/// `stmt_lr`: the statement copies or moves out a buffer's length.
+/// `len_struct(tp, name)`.
+pub fn x_len_struct(tp: &TPol, name: &[u8]) -> (r: bool)
+    ensures r == len_struct(*tp, name@),
+{
+    let mut k: usize = 0;
+    while k < tp.lengths.len()
+        invariant k <= tp.lengths@.len(), forall|q: int| 0 <= q < k ==> #[trigger] pv(tp.lengths@)[q].0 != name@,
+        decreases tp.lengths.len() - k,
+    {
+        proof { assert(pv(tp.lengths@)[k as int] == (tp.lengths@[k as int].0@, tp.lengths@[k as int].1@)); }
+        if bytes_eq(tp.lengths[k].0.as_slice(), name) {
+            proof { assert(pv(tp.lengths@)[k as int].0 == name@); }
+            return true;
+        }
+        k += 1;
+    }
+    false
+}
+
+/// `len_at(m, tp, b, p, k)`.
+fn x_len_at(m: &MirCrate, tp: &TPol, b: &Body, p: &Place, k: usize) -> (r: bool)
+    requires p.local < b.locals@.len(), k < p.projection@.len(),
+    ensures r == len_at(*m, *tp, *b, *p, k as int),
+{
+    match &p.projection[k] {
+        ProjectionElem::Field(f, _) => match x_ttys_along(m, b.locals[p.local].ty, &p.projection, k) {
+            Some(u) => match x_adt_row(m, u) {
+                Some(a) => matches!(a.kind, AdtKind::Struct) && x_len_entry(tp, a.name.as_slice(), *f),
+                None => false,
+            },
+            None => true,
+        },
+        _ => false,
+    }
+}
+
+/// `len_dest(m, tp, b, p)`.
+pub fn x_len_dest(m: &MirCrate, tp: &TPol, b: &Body, p: &Place) -> (r: bool)
+    ensures r == len_dest(*m, *tp, *b, *p),
+{
+    if p.local >= b.locals.len() { return false; }
+    let mut k: usize = 0;
+    while k < p.projection.len()
+        invariant k <= p.projection@.len(), p.local < b.locals@.len(),
+            forall|q: int| 0 <= q < k ==> !#[trigger] len_at(*m, *tp, *b, *p, q),
+        decreases p.projection.len() - k,
+    {
+        if x_len_at(m, tp, b, p, k) { return true; }
+        k += 1;
+    }
+    false
+}
+
+/// `len_borrow(m, tp, b, rv)`.
+pub fn x_len_borrow(m: &MirCrate, tp: &TPol, b: &Body, rv: &Rvalue) -> (r: bool)
+    ensures r == len_borrow(*m, *tp, *b, *rv),
+{
+    match rv {
+        Rvalue::AddressOf(_, q) | Rvalue::Ref(_, _, q) | Rvalue::Reborrow(_, _, q) => x_len_dest(m, tp, b, q),
+        _ => false,
+    }
+}
+
+/// `len_free(m, tp, t, fuel)` (only implied).
+pub fn x_len_free(m: &MirCrate, tp: &TPol, t: Ty, fuel: usize) -> (r: bool)
+    ensures r ==> len_free(*m, *tp, t, fuel as nat),
+    decreases fuel,
+{
+    if fuel == 0 { return false; }
+    let f = fuel - 1;
+    let r = match x_rigid(m, t) { Some(r) => r, None => return false };
+    match r {
+        RigidTy::Bool | RigidTy::Char | RigidTy::Int(_) | RigidTy::Uint(_) | RigidTy::Float(_) | RigidTy::Str
+        | RigidTy::RawPtr(_, _) | RigidTy::Ref(_, _, _) | RigidTy::FnDef(_, _) | RigidTy::FnPtr(_) | RigidTy::Never => true,
+        RigidTy::Pat(e, _) | RigidTy::Array(e, _) | RigidTy::Slice(e) => x_len_free(m, tp, *e, f),
+        RigidTy::Tuple(ts) => {
+            let mut k: usize = 0;
+            while k < ts.len()
+                invariant k <= ts@.len(), f + 1 == fuel, forall|q: int| 0 <= q < k ==> len_free(*m, *tp, #[trigger] ts@[q], f as nat),
+                decreases ts.len() - k,
+            {
+                if !x_len_free(m, tp, ts[k], f) { return false; }
+                k += 1;
+            }
+            true
+        },
+        RigidTy::Adt(_, _) => match x_adt_row(m, t) {
+            Some(a) => {
+                let st = matches!(a.kind, AdtKind::Struct);
+                if !(st || matches!(a.kind, AdtKind::Enum)) || (st && x_len_struct(tp, a.name.as_slice())) { return false; }
+                let mut v: usize = 0;
+                while v < a.variants.len()
+                    invariant v <= a.variants@.len(), f + 1 == fuel,
+                        forall|vv: int, q: int| 0 <= vv < v && 0 <= q < a.variants@[vv].fields@.len()
+                            ==> len_free(*m, *tp, #[trigger] a.variants@[vv].fields@[q], f as nat),
+                    decreases a.variants.len() - v,
+                {
+                    let fs = &a.variants[v].fields;
+                    let mut k: usize = 0;
+                    while k < fs.len()
+                        invariant k <= fs@.len(), v < a.variants@.len(), *fs == a.variants@[v as int].fields, f + 1 == fuel,
+                            forall|vv: int, q: int| 0 <= vv < v && 0 <= q < a.variants@[vv].fields@.len()
+                                ==> len_free(*m, *tp, #[trigger] a.variants@[vv].fields@[q], f as nat),
+                            forall|q: int| 0 <= q < k ==> len_free(*m, *tp, #[trigger] fs@[q], f as nat),
+                        decreases fs.len() - k,
+                    {
+                        if !x_len_free(m, tp, fs[k], f) { return false; }
+                        k += 1;
+                    }
+                    v += 1;
+                }
+                true
+            },
+            None => false,
+        },
+        _ => false,
+    }
+}
+
+/// `stmt_lr`: the statement copies or moves out a buffer's length, or borrows one.
 pub fn x_stmt_lr(m: &MirCrate, tp: &TPol, b: &Body, s: &Statement) -> (r: bool)
     ensures r == stmt_lr(*m, *tp, *b, *s),
 {
     match &s.kind {
         StatementKind::Assign(_, Rvalue::Use(Operand::Copy(p), _)) | StatementKind::Assign(_, Rvalue::Use(Operand::Move(p), _)) =>
             x_len_place(m, tp, b, p),
+        StatementKind::Assign(_, rv) => x_len_borrow(m, tp, b, rv),
         _ => false,
     }
 }

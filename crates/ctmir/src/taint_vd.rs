@@ -473,16 +473,7 @@ fn term_ok_x(m: &MirCrate, Ghost(pol): Ghost<Policy>, Ghost(tp): Ghost<TPol>, ta
     requires tabs_ok(*m, pol, tp, tabs@, off@, t@.len()), i < tabs@.len(), tabs@[i as int].analysed, inst_body(*m, i as nat) == Some(*b),
         o@.len() == tabs@.len(), bb < b.blocks@.len(), fuel as nat == tfuel(*m), memo_ok(*m, old(memo)@),
     ensures memo_ok(*m, final(memo)@), final(memo)@.len() == old(memo)@.len(),
-        r == 0 ==> match b.blocks@[bb as int].terminator.kind {
-            TerminatorKind::Call { func, args, destination, .. } => {
-                &&& call_in(*m, tp, tview(t@, off@), i as nat, func, args@) ==> call_target(*m, func, args@.len()) is Some
-                &&& (call_in(*m, tp, tview(t@, off@), i as nat, func, args@) || call_orig(*m, o@, func)
-                    || (in_t(tview(t@, off@), i as int, destination.local as int) && !lfree(*m, *b, destination.local as nat)))
-                    ==> forall|k: int| 0 <= k < args@.len() ==> !glob_op(*m, #[trigger] args@[k])
-            },
-            TerminatorKind::Drop { place, .. } => any_t(tview(t@, off@), i as nat, place_locals(place)) ==> drop_target(*m, *b, place) is Some,
-            _ => true,
-        },
+        r == 0 ==> term_site_ok(*m, pol, tp, tview(t@, off@), o@, i as nat, *b, b.blocks@[bb as int].terminator.kind),
 {
     let tab = &tabs[i];
     proof { assert(tab_ok(*m, pol, tp, i as nat, *tab)); assert(tgt_ok(*m, *b, b.blocks@[bb as int].terminator.kind, tab.tg@[bb as int])); }
@@ -491,8 +482,8 @@ fn term_ok_x(m: &MirCrate, Ghost(pol): Ghost<Policy>, Ghost(tp): Ghost<TPol>, ta
             let (cal, tgt) = match &tab.tg[bb] { Tgt::Call { cal, tgt } => (*cal, *tgt), _ => { proof { assert(false); } (None, None) } };
             let tin = call_in_x(Ghost(*m), Ghost(pol), Ghost(tp), tabs, off, t, i, func, args, tgt);
             if tin && tgt.is_none() { return 3; }
-            let org = match cal { Some(j) => o[j], None => false };
             let d = destination.local;
+            let org = match cal { Some(j) => o[j], None => false };
             if tin || org || (get(t, off, i, d) && !bit(&tab.fr, d)) {
                 let mut k: usize = 0;
                 while k < args.len()
@@ -518,20 +509,21 @@ fn term_ok_x(m: &MirCrate, Ghost(pol): Ghost<Policy>, Ghost(tp): Ghost<TPol>, ta
 }
 
 /// The clause of `sites_ok` for one statement (only implied): `0` when it holds, else `2` (a tainted pointer from a
-/// static) or `6` (a pointer made from an exposed address).
+/// static), `6` (a pointer made from an exposed address) or `7` (a tainted write into a buffer's length).
 #[allow(unused_variables)]
-fn stmt_ok_x(m: &MirCrate, Ghost(pol): Ghost<Policy>, Ghost(tp): Ghost<TPol>, tabs: &Vec<FnTab>, off: &Vec<usize>, t: &Vec<bool>,
+fn stmt_ok_x(m: &MirCrate, Ghost(pol): Ghost<Policy>, tp: &TPol, tabs: &Vec<FnTab>, off: &Vec<usize>, t: &Vec<bool>,
     i: usize, b: &Body, s: &Statement, fuel: usize, memo: &mut Vec<u8>) -> (r: u8)
-    requires tabs_ok(*m, pol, tp, tabs@, off@, t@.len()), i < tabs@.len(), tabs@[i as int].analysed, inst_body(*m, i as nat) == Some(*b),
+    requires tabs_ok(*m, pol, *tp, tabs@, off@, t@.len()), i < tabs@.len(), tabs@[i as int].analysed, inst_body(*m, i as nat) == Some(*b),
         fuel as nat == tfuel(*m), memo_ok(*m, old(memo)@),
     ensures memo_ok(*m, final(memo)@), final(memo)@.len() == old(memo)@.len(),
-        r == 0 ==> stmt_site_ok(*m, tview(t@, off@), i as nat, *b, *s),
+        r == 0 ==> stmt_site_ok(*m, *tp, tview(t@, off@), i as nat, *b, *s),
 {
     let tab = &tabs[i];
-    proof { assert(tab_ok(*m, pol, tp, i as nat, *tab)); }
+    proof { assert(tab_ok(*m, pol, *tp, i as nat, *tab)); }
     match &s.kind {
         StatementKind::Assign(p, rv) => {
             if matches!(rv, Rvalue::Cast(CastKind::PointerWithExposedProvenance, _, _)) { return 6; }
+            if !crate::taint_lw::len_write_x(m, Ghost(pol), tp, tabs, off, t, i, b, p, rv) { return 7; }
             if x_glob_rv(m, fuel, memo, rv) && !bit(&tab.fr, p.local) && get(t, off, i, p.local) { 2 } else { 0 }
         },
         _ => 0,
@@ -540,45 +532,36 @@ fn stmt_ok_x(m: &MirCrate, Ghost(pol): Ghost<Policy>, Ghost(tp): Ghost<TPol>, ta
 
 /// `sites_ok` (only implied).
 #[verifier::spinoff_prover]
-fn sites_x(m: &MirCrate, Ghost(pol): Ghost<Policy>, Ghost(tp): Ghost<TPol>, tabs: &Vec<FnTab>, off: &Vec<usize>, t: &Vec<bool>,
+fn sites_x(m: &MirCrate, Ghost(pol): Ghost<Policy>, tp: &TPol, tabs: &Vec<FnTab>, off: &Vec<usize>, t: &Vec<bool>,
     o: &Vec<bool>, i: usize, b: &Body, fuel: usize, memo: &mut Vec<u8>) -> (r: (u8, usize))
-    requires tabs_ok(*m, pol, tp, tabs@, off@, t@.len()), i < tabs@.len(), tabs@[i as int].analysed, inst_body(*m, i as nat) == Some(*b),
+    requires tabs_ok(*m, pol, *tp, tabs@, off@, t@.len()), i < tabs@.len(), tabs@[i as int].analysed, inst_body(*m, i as nat) == Some(*b),
         o@.len() == tabs@.len(), fuel as nat == tfuel(*m), memo_ok(*m, old(memo)@),
-    ensures memo_ok(*m, final(memo)@), final(memo)@.len() == old(memo)@.len(), r.0 == 0 ==> sites_ok(*m, tp, tview(t@, off@), o@, i as nat, *b),
+    ensures memo_ok(*m, final(memo)@), final(memo)@.len() == old(memo)@.len(), r.0 == 0 ==> sites_ok(*m, pol, *tp, tview(t@, off@), o@, i as nat, *b),
 {
     if any_node(t, off, i) && x_body_bad(b) { return (1, 0); }
     let mut bb: usize = 0;
     while bb < b.blocks.len()
-        invariant bb <= b.blocks@.len(), tabs_ok(*m, pol, tp, tabs@, off@, t@.len()), i < tabs@.len(), tabs@[i as int].analysed,
+        invariant bb <= b.blocks@.len(), tabs_ok(*m, pol, *tp, tabs@, off@, t@.len()), i < tabs@.len(), tabs@[i as int].analysed,
             inst_body(*m, i as nat) == Some(*b), o@.len() == tabs@.len(), fuel as nat == tfuel(*m), memo_ok(*m, memo@), memo@.len() == old(memo)@.len(),
-            forall|x: int| 0 <= x < bb ==> match #[trigger] b.blocks@[x].terminator.kind {
-                TerminatorKind::Call { func, args, destination, .. } => {
-                    &&& call_in(*m, tp, tview(t@, off@), i as nat, func, args@) ==> call_target(*m, func, args@.len()) is Some
-                    &&& (call_in(*m, tp, tview(t@, off@), i as nat, func, args@) || call_orig(*m, o@, func)
-                        || (in_t(tview(t@, off@), i as int, destination.local as int) && !lfree(*m, *b, destination.local as nat)))
-                        ==> forall|k: int| 0 <= k < args@.len() ==> !glob_op(*m, #[trigger] args@[k])
-                },
-                TerminatorKind::Drop { place, .. } => any_t(tview(t@, off@), i as nat, place_locals(place)) ==> drop_target(*m, *b, place) is Some,
-                _ => true,
-            },
+            forall|x: int| 0 <= x < bb ==> term_site_ok(*m, pol, *tp, tview(t@, off@), o@, i as nat, *b, #[trigger] b.blocks@[x].terminator.kind),
             forall|x: int, k: int| 0 <= x < bb && 0 <= k < b.blocks@[x].statements@.len()
-                ==> stmt_site_ok(*m, tview(t@, off@), i as nat, *b, #[trigger] b.blocks@[x].statements@[k]),
+                ==> stmt_site_ok(*m, *tp, tview(t@, off@), i as nat, *b, #[trigger] b.blocks@[x].statements@[k]),
         decreases b.blocks.len() - bb,
     {
         let ss = &b.blocks[bb].statements;
         let mut k: usize = 0;
         while k < ss.len()
             invariant k <= ss@.len(), bb < b.blocks@.len(), *ss == b.blocks@[bb as int].statements,
-                tabs_ok(*m, pol, tp, tabs@, off@, t@.len()), i < tabs@.len(), tabs@[i as int].analysed,
+                tabs_ok(*m, pol, *tp, tabs@, off@, t@.len()), i < tabs@.len(), tabs@[i as int].analysed,
                 inst_body(*m, i as nat) == Some(*b), fuel as nat == tfuel(*m), memo_ok(*m, memo@), memo@.len() == old(memo)@.len(),
-                forall|q: int| 0 <= q < k ==> stmt_site_ok(*m, tview(t@, off@), i as nat, *b, #[trigger] ss@[q]),
+                forall|q: int| 0 <= q < k ==> stmt_site_ok(*m, *tp, tview(t@, off@), i as nat, *b, #[trigger] ss@[q]),
             decreases ss.len() - k,
         {
-            let c = stmt_ok_x(m, Ghost(pol), Ghost(tp), tabs, off, t, i, b, &ss[k], fuel, memo);
+            let c = stmt_ok_x(m, Ghost(pol), tp, tabs, off, t, i, b, &ss[k], fuel, memo);
             if c != 0 { return (c, bb); }
             k += 1;
         }
-        let c = term_ok_x(m, Ghost(pol), Ghost(tp), tabs, off, t, o, i, b, bb, fuel, memo);
+        let c = term_ok_x(m, Ghost(pol), Ghost(*tp), tabs, off, t, o, i, b, bb, fuel, memo);
         if c != 0 { return (c, bb); }
         bb += 1;
     }
@@ -631,7 +614,7 @@ fn verdict_x(m: &MirCrate, pol: &Policy, tp: &TPol, rt: &Vec<(Vec<u8>, Vec<bool>
         invariant i <= tabs@.len(), tabs_ok(*m, *pol, *tp, tabs@, off@, t@.len()), o@.len() == tabs@.len(), h@.len() == tabs@.len(),
             seen@.len() == tp.excludes@.len(), need@.len() == tp.excludes@.len(), fuel as nat == tfuel(*m), memo_ok(*m, memo@),
             ok ==> forall|ii: nat| ii < i && #[trigger] reached(tview(t@, off@), h@, ii) ==> allowed(*m, *pol, *tp, rtv(rt@), tview(t@, off@), ii),
-            ok ==> forall|ii: nat| ii < i && #[trigger] analysed(*m, *pol, ii) ==> sites_ok(*m, *tp, tview(t@, off@), o@, ii, inst_body(*m, ii)->Some_0),
+            ok ==> forall|ii: nat| ii < i && #[trigger] analysed(*m, *pol, ii) ==> sites_ok(*m, *pol, *tp, tview(t@, off@), o@, ii, inst_body(*m, ii)->Some_0),
         decreases tabs.len() - i,
     {
         let tab = &tabs[i];
@@ -684,11 +667,12 @@ fn verdict_x(m: &MirCrate, pol: &Policy, tp: &TPol, rt: &Vec<(Vec<u8>, Vec<bool>
         }
         if tab.analysed {
             let b = match x_inst_body(m, i) { Some(b) => b, None => { proof { assert(false); } return false; } };
-            let (c, bb) = sites_x(m, Ghost(*pol), Ghost(*tp), tabs, off, t, o, i, b, fuel, &mut memo);
+            let (c, bb) = sites_x(m, Ghost(*pol), tp, tabs, off, t, o, i, b, fuel, &mut memo);
             if c != 0 {
                 if c == 1 { put(out, b"fail site-opaque-body"); } else if c == 2 { put(out, b"fail site-static-read"); }
                 else if c == 3 { put(out, b"fail site-unresolved-call"); } else if c == 4 { put(out, b"fail site-static-arg"); }
-                else if c == 6 { put(out, b"fail site-exposed-pointer"); } else { put(out, b"fail site-unresolved-drop"); }
+                else if c == 6 { put(out, b"fail site-exposed-pointer"); }
+                else if c == 7 { put(out, b"fail site-length-write"); }  else { put(out, b"fail site-unresolved-drop"); }
                 put(out, b" bb");
                 put(out, crate::text::dec(bb as u64).as_slice());
                 line(out, b"", &m.crate_name, x_fn_path(m, i));

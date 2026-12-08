@@ -2413,7 +2413,8 @@ expect_fail "sc_rel: a write-length bound only in a comment" "H3Api::on_stream_d
 # excluded callee's enum result (a variant is no public shape), a division and a shift of a secret; a std fn branching on a
 # secret (followed like any fn, so unclean), a branch on a secret after an `assume` (it hides nothing), a secret copied by
 # `copy_nonoverlapping` then branched on, a copy of a secret count, a pointer made from an exposed address; a `length`
-# entry naming no struct, one naming a field that is no length's type, and one no tainted read relies on. Then the ratchet
+# entry naming no struct, one naming a field that is no length's type, and one no tainted read relies on; a secret written
+# into a length field (`Vec::set_len`, with a `length` entry for `Vec`'s `len`). Then the ratchet
 # (scripts/taint-ratchet.sh): an exclude, public or length count above its pin, and one below it.
 ctf_dir=${CT_TARGET_DIR:-$root/target/ct}/front
 env -u RUSTFLAGS -u CARGO_TARGET_DIR cargo build --release --locked -q --manifest-path "$root/tools/ct-front/Cargo.toml" \
@@ -2479,6 +2480,8 @@ fresh taint; echo 'length std::vec::Vec 0  # demo' >> "$tmp/taint/taint.txt"
 expect_fail "taint: a length entry naming a field that is no length" "fail stale-length std::vec::Vec 0" tf
 fresh taint; echo 'length std::vec::Vec 1  # demo' >> "$tmp/taint/taint.txt"
 expect_fail "taint: a length entry no tainted read relies on" "fail needless-length std::vec::Vec 1" tf
+fresh taint; printf 'source ct_taint::secret_len x  # demo\nlength std::vec::Vec 1  # demo\n' >> "$tmp/taint/taint.txt"
+expect_fail "taint: a secret written into a length field" "fail site-length-write bb3 ct_taint std::vec::Vec::set_len" tf
 # ct-lib.sh's glue_covered: a manifest-parsers.txt root in a crate no glue run checks fails (the verdict rule's premise)
 gcv() { sh -c 'set -eu; fail() { echo "ct-check: $*" >&2; exit 1; }; . "$1"; shift; glue_covered "$@"' sh "$root/scripts/ct-lib.sh" "$@"; }
 expect_pass "glue_covered" gcv "$root/tools/ct-driver/manifest-parsers.txt" tls quictls quic shell
