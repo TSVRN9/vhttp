@@ -137,76 +137,74 @@ proof fn lemma_h3s_refeed(
     reveal(h3s_step_refeed);
 }
 
-impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
-    /// `refeed_one_rtt`'s gate: a header only for a complete, open connection and a datagram that has one.
-    fn refeed_gate(&self, d: &[u8], Tracked(b): Tracked<&mut Budget>) -> (r: Option<Header>)
-        requires
-            self.conn.wf(),
-            old(b).n() >= 2 * x_conn(0),
-        ensures
-            match r {
-                Some(h) => self.view().conn.v_live(PacketKind::OneRtt) && self.view().conn.v_phase_spec() is Open
-                    && rfc_header(d@, LOCAL_CID_LEN as nat) == Some(h@),
-                None => !self.view().conn.v_live(PacketKind::OneRtt) || !(self.view().conn.v_phase_spec() is Open)
-                    || rfc_header(d@, LOCAL_CID_LEN as nat) is None,
-            },
-            old(b).n() - final(b).n() <= 2 * x_conn(0),
-    {
-        if !self.conn.handshake_complete(Tracked(b)) {
-            return None;
-        }
-        let ph = self.conn.phase(Tracked(b));
-        if !matches!(ph, Phase::Open) {
-            return None;
-        }
-        parse_header(d, LOCAL_CID_LEN)
+/// `refeed_one_rtt`'s gate: a header only for a complete, open connection and a datagram that has one.
+fn refeed_gate<C: ConnApi>(conn: &C, d: &[u8], Tracked(b): Tracked<&mut Budget>) -> (r: Option<Header>)
+    requires
+        conn.wf(),
+        old(b).n() >= 2 * x_conn(0),
+    ensures
+        match r {
+            Some(h) => conn.view().v_live(PacketKind::OneRtt) && conn.view().v_phase_spec() is Open
+                && rfc_header(d@, LOCAL_CID_LEN as nat) == Some(h@),
+            None => !conn.view().v_live(PacketKind::OneRtt) || !(conn.view().v_phase_spec() is Open)
+                || rfc_header(d@, LOCAL_CID_LEN as nat) is None,
+        },
+        old(b).n() - final(b).n() <= 2 * x_conn(0),
+{
+    if !conn.handshake_complete(Tracked(b)) {
+        return None;
     }
+    let ph = conn.phase(Tracked(b));
+    if !matches!(ph, Phase::Open) {
+        return None;
+    }
+    parse_header(d, LOCAL_CID_LEN)
+}
 
-    /// The datagram opened for a refeed: only the 1-RTT key (`refeed_one_rtt`'s `k1`).
-    #[verifier::spinoff_prover]
-    fn open_one_rtt(&self, d: &[u8], keys: &[Option<KeyPair>; 3], Tracked(b): Tracked<&mut Budget>) -> (rx: Rx)
-        requires
-            self.conn.wf(),
-            old(b).n() >= 4 * x_conn(0),
-        ensures
-            rx@ == rx_of(self.view().conn, seq![None, None, keys.deep_view()[2]], d@),
-            forall|i: int| 0 <= i < rx.packets.len() ==> plain_wf(#[trigger] rx.packets@[i]@),
-            rx.error matches Some((e, h)) ==> e <= VARINT_MAX && plain_wf(h@),
-            old(b).n() - final(b).n() <= 4 * x_conn(0),
-    {
-        let k1 = [None, None, keys[2]];
-        let rx = self.open_gen(d, &k1, Tracked(b));
-        proof {
-            assert(k1.deep_view() =~= seq![None, None, keys.deep_view()[2]]);
-        }
-        rx
+/// The datagram opened for a refeed: only the 1-RTT key (`refeed_one_rtt`'s `k1`).
+#[verifier::spinoff_prover]
+fn open_one_rtt<C: ConnApi>(conn: &C, d: &[u8], keys: &[Option<KeyPair>; 3], Tracked(b): Tracked<&mut Budget>) -> (rx: Rx)
+    requires
+        conn.wf(),
+        old(b).n() >= 4 * x_conn(0),
+    ensures
+        rx@ == rx_of(conn.view(), seq![None, None, keys.deep_view()[2]], d@),
+        forall|i: int| 0 <= i < rx.packets.len() ==> plain_wf(#[trigger] rx.packets@[i]@),
+        rx.error matches Some((e, h)) ==> e <= VARINT_MAX && plain_wf(h@),
+        old(b).n() - final(b).n() <= 4 * x_conn(0),
+{
+    let k1 = [None, None, keys[2]];
+    let rx = open_gen(conn, d, &k1, Tracked(b));
+    proof {
+        assert(k1.deep_view() =~= seq![None, None, keys.deep_view()[2]]);
     }
+    rx
+}
 
-    /// `pipeline::open_for` over `ConnApi`: the datagram opened for the connection, its 1-RTT keys gated on `gate`.
-    fn open_gen(&self, d: &[u8], keys: &[Option<KeyPair>; 3], Tracked(b): Tracked<&mut Budget>) -> (rx: Rx)
-        requires
-            self.conn.wf(),
-            old(b).n() >= 4 * x_conn(0),
-        ensures
-            rx@ == rx_of(self.view().conn, keys.deep_view(), d@),
-            forall|i: int| 0 <= i < rx.packets.len() ==> plain_wf(#[trigger] rx.packets@[i]@),
-            rx.error matches Some((e, h)) ==> e <= VARINT_MAX && plain_wf(h@),
-            old(b).n() - final(b).n() <= 4 * x_conn(0),
-    {
-        hide(rfc_open_datagram);
-        let largest = [
-            self.conn.largest_pn(PacketKind::Initial, Tracked(b)),
-            self.conn.largest_pn(PacketKind::Handshake, Tracked(b)),
-            self.conn.largest_pn(PacketKind::OneRtt, Tracked(b)),
-        ];
-        let complete = self.conn.handshake_complete(Tracked(b));
-        let gk = gate_keys(keys, complete);
-        let rx = open_datagram(d, &gk, &largest);
-        proof {
-            assert(largest@ =~= largest3(self.view().conn));
-        }
-        rx
+/// `pipeline::open_for` over `ConnApi`: the datagram opened for the connection, its 1-RTT keys gated on `gate`.
+fn open_gen<C: ConnApi>(conn: &C, d: &[u8], keys: &[Option<KeyPair>; 3], Tracked(b): Tracked<&mut Budget>) -> (rx: Rx)
+    requires
+        conn.wf(),
+        old(b).n() >= 4 * x_conn(0),
+    ensures
+        rx@ == rx_of(conn.view(), keys.deep_view(), d@),
+        forall|i: int| 0 <= i < rx.packets.len() ==> plain_wf(#[trigger] rx.packets@[i]@),
+        rx.error matches Some((e, h)) ==> e <= VARINT_MAX && plain_wf(h@),
+        old(b).n() - final(b).n() <= 4 * x_conn(0),
+{
+    hide(rfc_open_datagram);
+    let largest = [
+        conn.largest_pn(PacketKind::Initial, Tracked(b)),
+        conn.largest_pn(PacketKind::Handshake, Tracked(b)),
+        conn.largest_pn(PacketKind::OneRtt, Tracked(b)),
+    ];
+    let complete = conn.handshake_complete(Tracked(b));
+    let gk = gate_keys(keys, complete);
+    let rx = open_datagram(d, &gk, &largest);
+    proof {
+        assert(largest@ =~= largest3(conn.view()));
     }
+    rx
 }
 
 impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
@@ -231,7 +229,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             lemma_conn_cost_values();
             lemma_h3s_cost_values();
         }
-        let rx = self.open_gen(d, keys, Tracked(b));
+        let rx = open_gen(&self.conn, d, keys, Tracked(b));
         let ghost c0 = self.conn.view();
         let ghost rxv = rx@;
         proof {
@@ -321,7 +319,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             lemma_h3s_cost_values();
         }
         let ghost v0 = self.view();
-        let hdr = match self.refeed_gate(d, Tracked(b)) {
+        let hdr = match refeed_gate(&self.conn, d, Tracked(b)) {
             Some(h) => h,
             None => {
                 proof {
@@ -340,7 +338,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         proof {
             assert(first@ == header_dcid(h));
         }
-        let rx = self.open_one_rtt(d, keys, Tracked(b));
+        let rx = open_one_rtt(&self.conn, d, keys, Tracked(b));
         let ghost c0 = self.conn.view();
         let ghost rxv = rx@;
         proof {
