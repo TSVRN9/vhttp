@@ -43,6 +43,7 @@ pub mod h3s_pend;
 pub mod h3s_rr;
 pub mod h3s_pump;
 pub mod h3s_queue;
+pub mod h3s_relall;
 pub mod h3s_rx;
 pub mod h3s_send;
 pub mod handshake;

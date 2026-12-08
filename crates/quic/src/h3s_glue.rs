@@ -36,6 +36,9 @@ use crate::conn::{B_PUMP, RAND_LEN};
 use crate::h3_server_api::*;
 use crate::h3s_g1::*;
 use crate::h3s_pend::*;
+use crate::recv_stream::SpecStreamEvent;
+#[cfg(verus_keep_ghost)]
+use crate::h3s_relall::*;
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::conn_ended::*;
 use crate::streams::Streams;
@@ -151,6 +154,13 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
     }
 
     pub open spec fn wf(&self) -> bool {
+        self.wf_at(Seq::empty(), None)
+    }
+
+    /// `wf` with the release invariant (ruling H3W-R18a) taken at batch `bt` (the events being fed) and exemption `ex`
+    /// (the stream whose release the current step still owes): what the glue's inner steps keep.
+    pub open spec fn wf_at(&self, bt: Seq<SpecStreamEvent>, ex: Option<u64>) -> bool {
+        &&& h3s_rel_all(self.conn.view(), self.h3.view(), self.es@, self.pend.view(), bt, ex)
         &&& self.conn.wf()
         &&& self.h3.wf()
         &&& self.pend.wf()
@@ -799,7 +809,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                 assert(!h3s_tracks(s.h3.view(), x));
             }
             lemma_es_init(c0, s.h3.view());
-            lemma_es_step(c0, cv, s.h3.view(), None);
+            lemma_ra_accept(c0, cv, s.h3.view(), s.pend.view());
             lemma_fresh_sizes(s.h3.view(), s.pend.view());
         }
         Some(s)

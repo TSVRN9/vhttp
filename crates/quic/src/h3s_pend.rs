@@ -22,6 +22,8 @@ use crate::conn::{conn_peer_inv, conn_release_step};
 use crate::api_spec::conn_ended::conn_ended;
 use crate::h3s_g1::*;
 use crate::h3s_queue::*;
+#[cfg(verus_keep_ghost)]
+use crate::h3s_relall::h3s_rel_all;
 use crate::h3_server_api::*;
 use crate::recv_stream::SpecStreamEvent;
 #[cfg(verus_keep_ghost)]
@@ -506,7 +508,14 @@ pub proof fn lemma_g_step(c0: SpecConn, c1: SpecConn, h: SpecH3, es: Option<Stre
         h3s_es_inv(c1, h, h3s_es_next(c0, c1, es)),
         h3s_pend_ok(c1, h, h3s_es_next(c0, c1, es), p),
         h3s_fin_ok(c1, h, h3s_es_next(c0, c1, es)),
+        // Ruling H3W-R18a: the release invariant, at any batch and exemption.
+        forall|bt: Seq<SpecStreamEvent>, ex: Option<u64>|
+            h3s_rel_all(c0, h, es, p, bt, ex) ==> #[trigger] h3s_rel_all(c1, h, h3s_es_next(c0, c1, es), p, bt, ex),
 {
+    assert forall|bt: Seq<SpecStreamEvent>, ex: Option<u64>|
+        h3s_rel_all(c0, h, es, p, bt, ex) implies #[trigger] h3s_rel_all(c1, h, h3s_es_next(c0, c1, es), p, bt, ex) by {
+        crate::h3s_relall::lemma_ra_step(c0, c1, h, es, p, bt, ex);
+    }
     lemma_es_step(c0, c1, h, es);
     lemma_pend_step(c0, c1, h, es, p);
     lemma_fin_step(c0, c1, h, es);
@@ -524,7 +533,14 @@ pub proof fn lemma_g_same(c0: SpecConn, c1: SpecConn, h: SpecH3, es: Option<Stre
         h3s_es_inv(c1, h, es),
         h3s_pend_ok(c1, h, es, p),
         h3s_fin_ok(c1, h, es),
+        // Ruling H3W-R18a: the release invariant, at any batch and exemption.
+        forall|bt: Seq<SpecStreamEvent>, ex: Option<u64>|
+            h3s_rel_all(c0, h, es, p, bt, ex) ==> #[trigger] h3s_rel_all(c1, h, es, p, bt, ex),
 {
+    assert forall|bt: Seq<SpecStreamEvent>, ex: Option<u64>|
+        h3s_rel_all(c0, h, es, p, bt, ex) implies #[trigger] h3s_rel_all(c1, h, es, p, bt, ex) by {
+        crate::h3s_relall::lemma_ra_same(c0, c1, h, es, p, bt, ex);
+    }
     lemma_es_same(c0, c1, h, es);
     assert forall|i: int| 0 <= i < p.len() implies h3s_entry_ok(c1, h, es, #[trigger] p[i].id, p[i].data.len()) by {
         assert(h3s_entry_ok(c0, h, es, p[i].id, p[i].data.len()));

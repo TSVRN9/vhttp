@@ -30,6 +30,8 @@ use crate::h3s_pend::*;
 use crate::h3s_pump::*;
 use crate::h3s_queue::*;
 use crate::h3s_rr::*;
+#[cfg(verus_keep_ghost)]
+use crate::h3s_relall::*;
 use crate::streams::Streams;
 use byteq::budget::{tick, Budget};
 use byteq::capvec::CapVec;
@@ -209,6 +211,7 @@ proof fn lemma_shut_wf(c: SpecConn, h0: SpecH3, h1: SpecH3, es: Option<Streams>,
         h3_head_ok(h1),
         h3_quiet(h1, 3),
         !h1.v_closed(),
+        forall|y: u64| #[trigger] h3s_tracks(h1, y) == h3s_tracks(h0, y),
         o1.len() <= 1,
         o1.len() == 1 ==> o1[0] is StreamWrite && o1[0]->StreamWrite_stream_id == 3 && !o1[0]->StreamWrite_fin,
 {
@@ -444,7 +447,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
     /// Queues h3's write of the application's response or body piece on request stream `id`, on an empty queue.
     fn queue_app(&mut self, o: Output, Tracked(b): Tracked<&mut Budget>)
         requires
-            old(self).wf(),
+            old(self).wf_at(Seq::empty(), Some(o->StreamWrite_stream_id)),
             old(self).pend.view().len() == 0,
             o is StreamWrite,
             o->StreamWrite_stream_id % 4 == 0,
@@ -477,6 +480,10 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                     assert(pq_ids_distinct(v1));
                     assert(h3s_pend_ok(self.conn.view(), self.h3.view(), self.es@, v1));
                     assert(h3s_qsize(v1, self.goaways as nat));
+                    lemma_ra_push(self.conn.view(), self.h3.view(), self.es@, v0, v1[0], Seq::empty(), Some(stream_id));
+                    assert(v0.push(v1[0]) =~= v1);
+                    assert(v1[0].id == stream_id);
+                    lemma_ra_queued(self.conn.view(), self.h3.view(), self.es@, v1, Seq::empty(), stream_id);
                 }
             },
             _ => {
@@ -501,7 +508,9 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             !h3s_resp_over(resp@),
             old(b).n() >= x_h3_send_response(resp@, old(self).mem_len()),
         ensures
-            final(self).wf(),
+            // Ruling H3W-R18a: until its write is queued, `id`'s release is the one owed.
+            final(self).wf_at(Seq::empty(), Some(id)),
+            !(r.0 is Ok && r.1@.len() == 1) ==> final(self).wf(),
             r.1.wf(),
             final(self).started == old(self).started,
             final(self).conn == old(self).conn,
@@ -519,12 +528,19 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         proof {
             self.h3.lemma_wf();
             lemma_h3_le(self.h3.mem_len(), self.mem_len());
+            lemma_ra_ex(c0, h0, self.es@, self.pend.view(), Seq::empty(), id);
         }
         let (res, outs) = self.h3.send_response(id, resp, fin, Tracked(b));
         let ghost h1 = self.h3.view();
         proof {
             self.h3.lemma_wf();
             lemma_send_step_response(h0, h1, id, resp@, fin, outs@, res);
+            lemma_ra_frame(c0, h0, h1, self.es@, self.pend.view(), Seq::empty(), id);
+            if !(res is Ok && outs@.len() == 1) {
+                assert(h1.v_req_state(id) == h0.v_req_state(id));
+                assert(!h0.v_uni_known(id));
+                lemma_ra_keep_id(c0, h0, h1, self.es@, self.pend.view(), Seq::empty(), id);
+            }
             lemma_send_wf(c0, h0, h1, self.es@, id);
             h3::api_spec::h3_codes::lemma_added_empty(outs@);
             if res is Ok {
@@ -582,7 +598,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
     /// One write of the application's on request stream `id`, the queue empty: queued, then a flush.
     fn queue_flush(&mut self, o: Output, Ghost(a): Ghost<Seq<SpecOutput>>, Tracked(b): Tracked<&mut Budget>)
         requires
-            old(self).wf(),
+            old(self).wf_at(Seq::empty(), Some(o->StreamWrite_stream_id)),
             old(self).pend.view().len() == 0,
             a == seq![o@],
             o is StreamWrite,
@@ -688,7 +704,9 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             data@.len() <= H3S_BODY_CHUNK,
             old(b).n() >= x_h3_send_body(data@.len() as nat, old(self).mem_len()),
         ensures
-            final(self).wf(),
+            // Ruling H3W-R18a: until its write is queued, `id`'s release is the one owed.
+            final(self).wf_at(Seq::empty(), Some(id)),
+            !(r.0 is Ok && r.1@.len() == 1) ==> final(self).wf(),
             r.1.wf(),
             final(self).started == old(self).started,
             final(self).conn == old(self).conn,
@@ -707,12 +725,19 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         proof {
             self.h3.lemma_wf();
             lemma_h3_le(self.h3.mem_len(), self.mem_len());
+            lemma_ra_ex(c0, h0, self.es@, self.pend.view(), Seq::empty(), id);
         }
         let (res, outs) = self.h3.send_body(id, data, fin, Tracked(b));
         let ghost h1 = self.h3.view();
         proof {
             self.h3.lemma_wf();
             lemma_send_step_body(h0, h1, id, data@, fin, outs@, res);
+            lemma_ra_frame(c0, h0, h1, self.es@, self.pend.view(), Seq::empty(), id);
+            if !(res is Ok && outs@.len() == 1) {
+                assert(h1.v_req_state(id) == h0.v_req_state(id));
+                assert(!h0.v_uni_known(id));
+                lemma_ra_keep_id(c0, h0, h1, self.es@, self.pend.view(), Seq::empty(), id);
+            }
             lemma_send_wf(c0, h0, h1, self.es@, id);
             h3::api_spec::h3_codes::lemma_added_empty(outs@);
             let a = outs_view(outs@);
@@ -894,6 +919,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             self.h3.lemma_wf();
             lemma_shut_wf(c0, h0, h1, self.es@, p0, outs@);
             lemma_qsize_more(p0, g0);
+            lemma_ra_h3(c0, h0, h1, self.es@, p0, Seq::empty(), None);
         }
         tick(Tracked(b), S_STEP);
         self.goaways = self.goaways + 1;
@@ -921,6 +947,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                                 lemma_qsize_set(q, i as int, e, g0 + 1);
                                 lemma_pend_set(c0, h1, self.es@, q, i as int, e);
                                 lemma_order_set(q, i as int, e);
+                                lemma_ra_set(c0, h1, self.es@, q, i as int, e, Seq::empty(), None);
                                 lemma_qsize_bytes(q.update(i as int, e), g0 + 1);
                                 lemma_bytes_update(q, i as int, e);
                                 lemma_h3s_cost_values();
@@ -951,6 +978,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                                 lemma_qsize_push(q, pe, g0 + 1);
                                 lemma_pend_fits(c0, h1, self.es@, q, pe, g0 + 1);
                                 lemma_order_push(q, pe);
+                                lemma_ra_push(c0, h1, self.es@, q, pe, Seq::empty(), None);
                             }
                             self.pend.push_new(e);
                             proof {
