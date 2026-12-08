@@ -381,6 +381,7 @@ pub open spec fn sat_open_streams(w: SatOpen, p: SatOpenParts) -> bool {
     &&& peer_limits_kept(p.s0, p.s1)
     &&& peer_step(p.s0, p.s1, ev_pushed(Seq::<StreamEvent>::empty(), p.ev1))
     &&& ev_appended(Seq::<StreamEvent>::empty(), p.ev1)
+    &&& h3s_events_load(ev_pushed(Seq::<StreamEvent>::empty(), p.ev1)) <= crate::crypto_count::frame_load(sat_frame())
     &&& p.s2.wf() && release_step(p.s1, p.s2, 0)
     &&& p.s3.wf() && !p.s3.failed_spec()
     &&& peer_step(p.s2, p.s3, ev_pushed(Seq::empty(), p.evb))
@@ -709,6 +710,17 @@ proof fn lemma_sat_open_dgram(w: SatOpen, p: SatOpenParts)
     assert(zo.streams.events =~= Seq::<StreamEvent>::empty());
     assert(conn_peer_step(zo, zs));
     assert(conn_limits_kept(zo, zs));
+    // H34F-R14: the one STREAM frame's event, within the packet's load.
+    assert(seq![w.pkt].drop_last() =~= Seq::<SpecPlain>::empty());
+    assert(seq![w.pkt].last() == w.pkt);
+    assert(crate::crypto_count::plains_load(Seq::<SpecPlain>::empty()) == 0);
+    assert(w.pkt.frames.drop_last() =~= Seq::<SpecFrame>::empty());
+    assert(w.pkt.frames.last() == sat_frame());
+    assert(crate::crypto_count::frames_load(Seq::<SpecFrame>::empty()) == 0);
+    assert(crate::crypto_count::frames_load(w.pkt.frames) == crate::crypto_count::frame_load(sat_frame()));
+    assert(crate::crypto_count::plains_load(seq![w.pkt]) == 1 + crate::crypto_count::frame_load(sat_frame()));
+    assert(h3s_events_load(ev_pushed(zo.streams.events, zs.streams.events)) <= crate::crypto_count::plains_load(seq![w.pkt]));
+    assert(crate::conn::conn_rec_kept(zo, zs));
 }
 
 /// The stream ops after the datagram: release, the events polled, one backlog step, an empty write, a reset and a

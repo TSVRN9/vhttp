@@ -1106,6 +1106,7 @@ pub fn sat_ConnApi_open() -> (r: Ghost<SatOpen>)
     let (fr, Ghost(_cf)) = s.on_frame(&f, &mut ev);
     let ghost s1 = s;
     proof {
+        assert(ev0 =~= Seq::<StreamEvent>::empty());
         lemma_sat_open_frame(s0, s1, f@, ev0, ev@, fr);
     }
     s.release(0);
