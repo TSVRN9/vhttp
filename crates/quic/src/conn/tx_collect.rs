@@ -305,7 +305,8 @@ impl Connection {
             None => return,
         };
         let head = 1 + varint_len(off) + 2;
-        if *left <= head {
+        // D19: the packet's frame cap (`tx_frames`).
+        if *left <= head || fs.len() >= crate::sent::MAX_REC_FRAMES {
             return;
         }
         let max_len = *left - head;
@@ -943,7 +944,8 @@ impl Connection {
             None => return,
         };
         let head = 1 + varint_len(off) + 2;
-        if *left <= head {
+        // D19: the packet's frame cap (`tx_frames`).
+        if *left <= head || fs.len() >= crate::sent::MAX_REC_FRAMES {
             return;
         }
         let max_len = *left - head;
@@ -1021,6 +1023,7 @@ impl Connection {
             tx_frames(frames_view(old(fs)@), k, base, *old(left) as nat, room),
             c.off + c.data@.len() <= VARINT_MAX,
             head == 1 + rfc_varint_min_len(c.off) + 2,
+            old(fs)@.len() < crate::sent::MAX_REC_FRAMES,
             head < *old(left),
             c.data@.len() <= *old(left) - head,
             old(self).sent_i == c0.sent_i,

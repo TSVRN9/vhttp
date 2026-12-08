@@ -5125,6 +5125,7 @@ proof fn lemma_poll_post(
         out_ok(s0, pre, budget, out, room),
         out_tx(s, pre.len() as int, out),
     ensures
+        out.len() <= crate::sent::MAX_REC_FRAMES,
         ({
             let new = out.skip(pre.len() as int);
             &&& out.len() >= pre.len()
@@ -5193,6 +5194,8 @@ spec fn out_ok(s0: Streams, pre: Seq<Frame>, budget: nat, out: Seq<Frame>, room:
     &&& out.subrange(0, pre.len() as int) == pre
     &&& forall|k: int| pre.len() <= k < out.len() ==> polled_ok(s0, (#[trigger] out[k])@)
     &&& spec_frames_bytes(frames_view(out.skip(pre.len() as int))).len() + room == budget
+    // D19: a packet's frames, ACK included, fit one record's descriptors (`MAX_REC_FRAMES`).
+    &&& out.len() <= crate::sent::MAX_REC_FRAMES
 }
 
 proof fn lemma_out_push(
@@ -5207,6 +5210,7 @@ proof fn lemma_out_push(
     requires
         out_ok(s0, pre, budget, out, room),
         polled_ok(s0, f@),
+        out.len() < crate::sent::MAX_REC_FRAMES,
         room2 + spec_frame_bytes(f@).len() == room,
     ensures
         out_ok(s0, pre, budget, out.push(f), room2),
@@ -5227,6 +5231,7 @@ proof fn lemma_out_init(s0: Streams, pre: Seq<Frame>, budget: nat, room: usize)
     requires
         s0.wf(),
         room == budget,
+        pre.len() <= crate::sent::MAX_REC_FRAMES,
     ensures
         out_ok(s0, pre, budget, pre, room),
         out_tx(s0, pre.len() as int, pre),
@@ -5245,6 +5250,7 @@ proof fn lemma_out_final(s0: Streams, pre: Seq<Frame>, budget: nat, out: Seq<Fra
     requires
         out_ok(s0, pre, budget, out, room),
     ensures
+        out.len() <= crate::sent::MAX_REC_FRAMES,
         ({
             let new = out.skip(pre.len() as int);
             &&& out.len() >= pre.len()
@@ -5289,6 +5295,10 @@ fn emit(
         out_tx(cur, pre.len() as int, final(out)@),
         no_piece(final(out)@, pre.len() as int),
 {
+    // D19: the packet's frame cap (`out_ok`).
+    if out.len() >= crate::sent::MAX_REC_FRAMES {
+        return false;
+    }
     // Control frames are serialized twice (once to measure); `varint_len` would compute the length.
     let mut b: Vec<u8> = Vec::new();
     serialize_frame(&f, &mut b);
@@ -5561,6 +5571,10 @@ fn poll_chunk(
     proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
     proof {
         cs.lemma_wf();
+    }
+    // D19: the packet's frame cap (`out_ok`).
+    if out.len() >= crate::sent::MAX_REC_FRAMES {
+        return false;
     }
     let ghost p0 = *p;
     match p.poll_data(best, cs.available()) {

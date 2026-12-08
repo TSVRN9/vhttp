@@ -157,12 +157,15 @@ impl Connection {
     /// (§6.4: keys not discarded; §6.2.1: 1-RTT only once the handshake is confirmed, `complete` at a server) and a
     /// record of it in flight in its store (`space_count` less the backlog's unprocessed records, which acknowledged or
     /// lost are out of flight), unless §8.1 blocks sending (§6.2.2.1) or the PTO already fired and its probe is owed
-    /// (A.9: the probe goes out at the next `poll_transmit`; carryover sc-qc6-probe-progress).
+    /// with no loss time set (`owed_ok`; A.9: the probe goes out at the next `poll_transmit`, carryover
+    /// sc-qc6-probe-progress; A.8: a loss time takes precedence, so its timer runs while the probe is owed, QC6CUT5-R3).
     pub open(super) spec fn rec_due(&self, k: PacketKind) -> bool {
         &&& self.lc.phase_spec() is Open
         &&& self.rs_view() matches Some(v) && {
             &&& v.space_count[crate::api::recovery::sp(k)] > crate::api::recovery::bl_count(v, k)
-            &&& v.probes_owed[crate::api::recovery::sp(k)] == 0
+            &&& v.probes_owed[crate::api::recovery::sp(k)] == 0 || (v.loss_time[crate::api::recovery::sp(k)] matches Some(
+                t,
+            ) && t < u64::MAX)
         }
         &&& self.live(k)
         &&& !self.amp_blocked_spec()
@@ -1644,8 +1647,14 @@ pub open spec fn c_rs_loss() -> nat {
 //= https://www.rfc-editor.org/rfc/rfc9002#section-6.1.2
 //# If packets sent prior to the largest acknowledged packet cannot yet
 //# be declared lost, then a timer SHOULD be set for the remaining time.
-/// Space `k`'s loss pass at `t` (A.10 `DetectAndRemoveLostPackets`), then its loss time, once its largest acknowledged
-/// is known: O(log n).
+/// QC6-CUT5 (wf_pn's tie): no loss time without a record of its space in the store (RFC 9002 A.8: the loss time is
+/// that of a record still in flight), so a send into an empty space never meets a stale loss time.
+pub open spec fn lt_ok(r: RecSpaces) -> bool {
+    forall|k: PacketKind| #[trigger] r.store(k).ents().len() == 0 ==> r.view().loss_time[crate::api::recovery::sp(k)] is None
+}
+
+/// Space `k`'s loss pass at `t` (A.10 `DetectAndRemoveLostPackets`) once its largest acknowledged is known, then its
+/// loss time, which is then none or later than `t` (or saturated): O(log n).
 pub(super) fn rs_loss_pass(r: &mut RecSpaces, k: PacketKind, t: u64, delay: u64, Tracked(bud): Tracked<&mut Budget>)
     requires
         old(r).wf(),
@@ -1659,13 +1668,24 @@ pub(super) fn rs_loss_pass(r: &mut RecSpaces, k: PacketKind, t: u64, delay: u64,
         final(r).view().cc.dom() == old(r).view().cc.dom(),
         final(r).clock() == old(r).clock(),
         forall|k2: PacketKind| #[trigger] final(r).store(k2).largest_acked_spec() == old(r).store(k2).largest_acked_spec(),
+        final(r).view().loss_time[crate::api::recovery::sp(k)] == crate::recovery::spaces::loss_time_of(final(r).store(k), delay),
+        final(r).view().loss_time[crate::api::recovery::sp(k)] matches Some(x) ==> t < x || x == u64::MAX,
+        forall|k2: PacketKind| crate::api::recovery::sp(k2) != crate::api::recovery::sp(k) ==> #[trigger] final(r).store(k2)
+            == old(r).store(k2) && final(r).view().loss_time[crate::api::recovery::sp(k2)] == old(r).view().loss_time[crate::api::recovery::sp(k2)],
+        lt_ok(*old(r)) ==> lt_ok(*final(r)),
         old(bud).n() - final(bud).n() <= c_rs_loss(),
 {
+    let ghost r00 = *r;
+    proof {
+        crate::api::cost::lemma_rec_cost_values();
+        crate::sent_store::lemma_st_costs();
+    }
     if r.largest_acked_core(k).is_some() {
         let ghost r0 = *r;
         r.on_lost_b(k, t, delay, Tracked(bud));
         proof {
-            assert forall|k2: PacketKind| #[trigger] r.store(k2).largest_acked_spec() == r0.store(k2).largest_acked_spec() by {
+            assert forall|k2: PacketKind| #[trigger] r.store(k2).largest_acked_spec() == r0.store(k2).largest_acked_spec()
+                && r.store(k2).next_pn_spec() == r0.store(k2).next_pn_spec() by {
                 if crate::api::recovery::sp(k2) != crate::api::recovery::sp(k) {
                     assert(r.store(k2) == r0.store(k2));
                 } else {
@@ -1675,25 +1695,52 @@ pub(super) fn rs_loss_pass(r: &mut RecSpaces, k: PacketKind, t: u64, delay: u64,
                     }
                 }
             }
-            assert forall|k2: PacketKind| #[trigger] r.store(k2).next_pn_spec() == r0.store(k2).next_pn_spec() by {
-                if crate::api::recovery::sp(k2) != crate::api::recovery::sp(k) {
-                    assert(r.store(k2) == r0.store(k2));
-                } else {
-                    assert(k2 == k) by {
-                        match k2 { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
-                        match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
+            // The first record left was not lost at `t`, so its loss time is after `t` (or saturated).
+            let la = r0.store(k).largest_acked_spec()->0;
+            let n = choose|n: int|
+                {
+                    &&& #[trigger] crate::sent_store::lost_cut(r0.store(k).ents(), la, t, delay, n)
+                    &&& r.store(k).ents() == r0.store(k).ents().skip(n)
+                    &&& if n > 0 {
+                        crate::api::recovery::rec_step_push(r0.view(), r.view(), k, true, crate::sent_store::recs_view(r0.store(k).ents().take(n)))
+                    } else {
+                        r.view() == r0.view()
                     }
-                }
+                };
+            r0.store(k).lemma_wf();
+            if r.store(k).ents().len() > 0 {
+                assert(r.store(k).ents()[0] == r0.store(k).ents()[n]);
+                assert(crate::sent_store::ent_ok(r0.store(k).ents()[n], r0.store(k).next_pn_spec(), r0.store(k).t_last_spec()));
+                assert(!crate::sent_store::lost_rec(r0.store(k).ents()[n].1, la, t, delay));
+            }
+            assert(r.view().loss_time == r0.view().loss_time);
+            assert(forall|k2: PacketKind| crate::api::recovery::sp(k2) != crate::api::recovery::sp(k) ==> #[trigger] r.store(k2) == r0.store(k2));
+        }
+    }
+    let ghost r1 = *r;
+    r.loss_time_b(k, delay, Tracked(bud));
+    proof {
+        assert(r.store(k) == r1.store(k));
+        assert forall|k2: PacketKind| #[trigger] r.store(k2).ents().len() == 0 && lt_ok(r00)
+            implies r.view().loss_time[crate::api::recovery::sp(k2)] is None by {
+            if crate::api::recovery::sp(k2) != crate::api::recovery::sp(k) {
+                assert(r.store(k2) == r00.store(k2));
             }
         }
-        r.loss_time_b(k, delay, Tracked(bud));
     }
+}
+
+/// QC6CUT5-R3: space `k`'s timer may run as far as owed probes go: none owed, or a loss time set (A.8: it takes
+/// precedence over the PTO). A saturated loss time (`u64::MAX`) is no time at all.
+pub open spec fn owed_ok(v: crate::api_spec::conn_api::SpecRecovery, k: PacketKind) -> bool {
+    let x = crate::api::recovery::sp(k);
+    v.probes_owed[x] == 0 || (v.loss_time[x] matches Some(t) && t < u64::MAX)
 }
 
 /// Space `k`'s timer on recovery view `v` (`Connection::rs_term` of an Open connection whose `rs` has view `v`).
 pub open spec fn rterm(v: crate::api_spec::conn_api::SpecRecovery, live: bool, blocked: bool, a: PathId, mad: u64, k: PacketKind) -> Option<u64> {
     let x = crate::api::recovery::sp(k);
-    if live && !blocked && v.space_count[x] > crate::api::recovery::bl_count(v, k) && v.probes_owed[x] == 0 {
+    if live && !blocked && v.space_count[x] > crate::api::recovery::bl_count(v, k) && owed_ok(v, k) {
         Some(match v.loss_time[x] {
             Some(t) => t,
             None => crate::recovery::sat_add(v.last_sent[x], crate::api::recovery::pto_period_spec(v, a, k, mad)),
@@ -1730,6 +1777,8 @@ fn rs_timeout_r(
         later(rterm(final(r).view(), li, blocked, a, mad, PacketKind::Initial), t),
         later(rterm(final(r).view(), lh, blocked, a, mad, PacketKind::Handshake), t),
         later(rterm(final(r).view(), lo, blocked, a, mad, PacketKind::OneRtt), t),
+        lt_ok(*old(r)) ==> lt_ok(*final(r)),
+        forall|k2: PacketKind| #[trigger] final(r).store(k2).largest_acked_spec() == old(r).store(k2).largest_acked_spec(),
         old(bud).n() - final(bud).n() <= c_rs_timeout(),
 {
     proof {
@@ -1739,11 +1788,23 @@ fn rs_timeout_r(
     let (i, h, o) = (PacketKind::Initial, PacketKind::Handshake, PacketKind::OneRtt);
     let delay = r.rec().loss_delay(a, Tracked(bud));
     rs_loss_pass(r, i, t, delay, Tracked(bud));
+    let ghost r0 = *r;
     rs_loss_pass(r, h, t, delay, Tracked(bud));
+    proof {
+        assert(crate::api::recovery::sp(i) != crate::api::recovery::sp(h));
+        assert(r.view().loss_time[crate::api::recovery::sp(i)] == r0.view().loss_time[crate::api::recovery::sp(i)]);
+    }
+    let ghost r1 = *r;
     rs_loss_pass(r, o, t, delay, Tracked(bud));
     let ghost v = r.view();
     proof {
         r.lemma_wf();
+        // Each pass leaves the others' loss times, so after the three every loss time is none or after `t`.
+        assert(crate::api::recovery::sp(i) != crate::api::recovery::sp(o));
+        assert(crate::api::recovery::sp(h) != crate::api::recovery::sp(o));
+        assert forall|k2: PacketKind| (#[trigger] v.loss_time[crate::api::recovery::sp(k2)] matches Some(x) ==> t < x || x == u64::MAX) by {
+            match k2 { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
+        }
     }
     let ti = r.timer_core(i, a, mad);
     let th = r.timer_core(h, a, mad);
@@ -1756,6 +1817,7 @@ fn rs_timeout_r(
         assert(eh == (rterm(v, lh, blocked, a, mad, h) matches Some(d) && d <= t));
         assert(eo == (rterm(v, lo, blocked, a, mad, o) matches Some(d) && d <= t));
     }
+    let ghost rv = *r;
     if ei || eh || eo {
         let k0 = if ei { i } else if eh { h } else { o };
         r.on_pto_fired_b(k0, [ei, eh, eo], Tracked(bud));
@@ -1767,6 +1829,14 @@ fn rs_timeout_r(
         lemma_rterm_fired(v, r.view(), li, blocked, a, mad, i, t, ei, eh, eo, ei);
         lemma_rterm_fired(v, r.view(), lh, blocked, a, mad, h, t, ei, eh, eo, eh);
         lemma_rterm_fired(v, r.view(), lo, blocked, a, mad, o, t, ei, eh, eo, eo);
+        assert(r.view().loss_time == rv.view().loss_time);
+        assert forall|k2: PacketKind| #[trigger] r.store(k2) == rv.store(k2) by {}
+        if lt_ok(*old(r)) {
+            assert forall|k2: PacketKind| #[trigger] r.store(k2).ents().len() == 0 implies r.view().loss_time[
+                crate::api::recovery::sp(k2)] is None by {
+                assert(r.store(k2) == rv.store(k2));
+            }
+        }
     }
 }
 
@@ -1800,6 +1870,7 @@ proof fn lemma_rterm_fired(
         },
         e == (if k is Initial { ei } else if k is Handshake { eh } else { eo }),
         e == (rterm(v, live, blocked, a, mad, k) matches Some(d) && d <= t),
+        v.loss_time[crate::api::recovery::sp(k)] matches Some(x) ==> t < x || x == u64::MAX,
     ensures
         later(rterm(w, live, blocked, a, mad, k), t),
 {
@@ -1882,6 +1953,10 @@ impl Connection {
         rs_timeout_r(&mut r, t, li, lh, lo, blocked, a, mad, Tracked(bud));
         self.rs = Some(r);
         proof {
+            assert forall|j: PacketKind| #[trigger] self.sent(j).largest_acked_spec() == self.rs->0.store(j).largest_acked_spec()
+                && self.sent(j).wf() by {
+                match j { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
+            }
             Connection::lemma_rs_conn(c0, *self);
             assert forall|k: PacketKind| later(#[trigger] self.rs_term(k), t) by {
                 self.lemma_rs_term_is(k);

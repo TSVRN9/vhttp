@@ -85,6 +85,7 @@ pub fn rs_on_ack(
         rs_ack_kept(*old(r), *final(r)),
         res is Ok ==> final(r).store(k).largest_acked_spec() == raised(old(r).store(k).largest_acked_spec(), a.largest),
         forall|k2: PacketKind| k2 != k ==> #[trigger] final(r).store(k2).largest_acked_spec() == old(r).store(k2).largest_acked_spec(),
+        lt_ok(*old(r)) ==> lt_ok(*final(r)),
         old(bud).n() - final(bud).n() <= c_rs_ack(),
 {
     let ghost o = *r;
@@ -125,6 +126,19 @@ pub fn rs_on_ack(
             assert(r1.store(k2) == o.store(k2));
         }
         assert(r3.store(k) == r2.store(k));
+        if lt_ok(o) {
+            assert forall|k2: PacketKind| #[trigger] r.store(k2).ents().len() == 0 implies r.view().loss_time[crate::api::recovery::sp(k2)] is None by {
+                if crate::api::recovery::sp(k2) != crate::api::recovery::sp(k) {
+                    assert(r.store(k2) == o.store(k2));
+                    assert(r.view().loss_time[crate::api::recovery::sp(k2)] == o.view().loss_time[crate::api::recovery::sp(k2)]);
+                } else {
+                    assert(r.store(k2) == r.store(k)) by {
+                        match k2 { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
+                        match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
+                    }
+                }
+            }
+        }
     }
     res
 }
@@ -155,6 +169,8 @@ fn rs_ack_ranges(r: &mut RecSpaces, k: PacketKind, a: &AckFrame, Tracked(bud): T
     ensures
         rs_ack_kept(*old(r), *final(r)),
         forall|k2: PacketKind| #[trigger] final(r).store(k2).largest_acked_spec() == old(r).store(k2).largest_acked_spec(),
+        forall|k2: PacketKind| crate::api::recovery::sp(k2) != crate::api::recovery::sp(k) ==> #[trigger] final(r).store(k2) == old(r).store(k2),
+        final(r).view().loss_time == old(r).view().loss_time,
         old(bud).n() - final(bud).n() <= c_rs_ranges(),
 {
     let ghost o = *r;
@@ -184,6 +200,8 @@ fn rs_ack_ranges(r: &mut RecSpaces, k: PacketKind, a: &AckFrame, Tracked(bud): T
             a.largest < o.store(k).next_pn_spec(),
             rs_ack_kept(o, *r),
             forall|k2: PacketKind| #[trigger] r.store(k2).largest_acked_spec() == o.store(k2).largest_acked_spec(),
+            forall|k2: PacketKind| crate::api::recovery::sp(k2) != crate::api::recovery::sp(k) ==> #[trigger] r.store(k2) == o.store(k2),
+            r.view().loss_time == o.view().loss_time,
             u == crate::sent_store::c_st_range() + crate::api::cost::x_rec(0),
             b0 == old(bud).n(),
             b0 >= c_rs_ranges(),
@@ -224,6 +242,8 @@ fn rs_range_step(r: &mut RecSpaces, k: PacketKind, lo: u64, hi: u64, Tracked(bud
     ensures
         rs_ack_kept(*old(r), *final(r)),
         forall|k2: PacketKind| #[trigger] final(r).store(k2).largest_acked_spec() == old(r).store(k2).largest_acked_spec(),
+        forall|k2: PacketKind| crate::api::recovery::sp(k2) != crate::api::recovery::sp(k) ==> #[trigger] final(r).store(k2) == old(r).store(k2),
+        final(r).view().loss_time == old(r).view().loss_time,
         old(bud).n() - final(bud).n() <= crate::sent_store::c_st_range() + crate::api::cost::x_rec(0),
 {
     let ghost o = *r;
@@ -246,6 +266,90 @@ fn rs_range_step(r: &mut RecSpaces, k: PacketKind, lo: u64, hi: u64, Tracked(bud
             };
         assert forall|k2: PacketKind| #[trigger] r.store(k2).next_pn_spec() == o.store(k2).next_pn_spec() by {}
         assert forall|k2: PacketKind| #[trigger] r.store(k2).largest_acked_spec() == o.store(k2).largest_acked_spec() by {}
+        assert(r.view().loss_time == o.view().loss_time);
+    }
+}
+
+impl Connection {
+    /// An ACK frame of space `k` on the budgeted chain (QC6-CUT5 O1; RFC 9002 A.7): `rs_on_ack` on `rs` with the clock
+    /// clamped to the latest send (ruling QC6A2-R4), the active path's estimator and the peer's `max_ack_delay`; on Ok
+    /// the mirror `sent(k).largest_acked` is raised with the store's (QC6CUT4-R5), which `pn_encode_len` reads. The
+    /// acknowledged records' frames are the backlog's (`backlog_step`, ruling L-QC-1).
+    #[verifier::spinoff_prover]
+    pub(super) fn on_ack_frame_rs(
+        &mut self,
+        k: PacketKind,
+        a: &AckFrame,
+        now: u64,
+        Tracked(bud): Tracked<&mut Budget>,
+    ) -> (r: Result<(), u64>)
+        requires
+            old(self).wf(),
+            old(self).budgeted(),
+            rfc_ack_ranges_valid(a.largest, a.first_range, a.ranges@),
+            old(bud).n() >= c_rs_ack(),
+        ensures
+            final(self).paths == old(self).paths,
+            final(self).wf(),
+            final(self).frames_kept(*old(self)),
+            r matches Err(c) ==> c <= VARINT_MAX,
+            r is Err ==> crate::sent_store::allowed_ack_largest_err(a.largest, old(self).sent(k).next_pn_spec()),
+            final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
+            Connection::streams_rx(*old(self), *final(self)),
+            final(self).events == old(self).events,
+            old(bud).n() - final(bud).n() <= c_rs_ack(),
+    {
+        let ghost c0 = *self;
+        proof {
+            reveal(parts::wf_pn);
+            reveal(parts::wf_parts);
+            self.paths.lemma_wf();
+        }
+        let a_path = self.paths.active();
+        let mad = self.peer_mad();
+        let mut tmp: Option<RecSpaces> = None;
+        core::mem::swap(&mut self.rs, &mut tmp);
+        let mut rs = match tmp {
+            Some(x) => x,
+            None => {
+                proof {
+                    assert(false);
+                }
+                return Ok(());
+            },
+        };
+        proof {
+            assert(rs.view().cc.contains_key(a_path));
+            rs.lemma_wf();
+        }
+        let c = rs.clock_val();
+        let t = if now > c { now } else { c };
+        let res = rs_on_ack(&mut rs, k, a, t, a_path, mad, Tracked(bud));
+        if res.is_ok() {
+            proof {
+                assert(a.largest < c0.sent(k).next_pn_spec());
+            }
+            match k {
+                PacketKind::Initial => self.sent_i.raise_largest_acked(a.largest),
+                PacketKind::Handshake => self.sent_h.raise_largest_acked(a.largest),
+                PacketKind::OneRtt => self.sent_1.raise_largest_acked(a.largest),
+            }
+        }
+        self.rs = Some(rs);
+        proof {
+            assert forall|j: PacketKind| #[trigger] self.sent(j).largest_acked_spec() == self.rs->0.store(j).largest_acked_spec()
+                && self.sent(j).wf() && self.sent(j).next_pn_spec() == c0.sent(j).next_pn_spec()
+                && self.sent(j).inflight_spec() == c0.sent(j).inflight_spec() by {
+                match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
+                match j { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
+            }
+            Connection::lemma_rs_conn(c0, *self);
+        }
+        proof {
+            Connection::lemma_rx_cut(c0, *self);
+        }
+        res
     }
 }
 

@@ -180,6 +180,8 @@ pub(super) open spec fn tx_frames(sf: Seq<SpecFrame>, k: PacketKind, base: int, 
     &&& no_path_frames(sf)
     &&& forall|i: int| base <= i < sf.len() ==> ack_eliciting(spec_frame_type(#[trigger] sf[i]))
     &&& spec_frames_bytes(sf).len() + left <= room
+    // D19: every frame of the packet, ACK included, fits one record's descriptors.
+    &&& sf.len() <= crate::sent::MAX_REC_FRAMES
 }
 
 /// No PATH_CHALLENGE or PATH_RESPONSE: `build_path_datagram` is their only sender.
@@ -301,6 +303,7 @@ pub(super) proof fn lemma_tx_push(sf: Seq<SpecFrame>, f: SpecFrame, k: PacketKin
         frame_permitted(spec_frame_type(f), k),
         ack_eliciting(spec_frame_type(f)),
         !(f is PathChallenge) && !(f is PathResponse),
+        sf.len() < crate::sent::MAX_REC_FRAMES,
         left2 + spec_frame_bytes(f).len() <= left,
     ensures
         tx_frames(sf.push(f), k, base, left2, room),
@@ -370,6 +373,7 @@ pub(super) proof fn lemma_polled(s0: Streams, out0: Seq<Frame>, out1: Seq<Frame>
             &&& spec_frames_bytes(frames_view(new)).len() <= left
             &&& forall|k: int| 0 <= k < new.len() ==> polled_rule(s0, (#[trigger] new[k])@)
         }),
+        out1.len() <= crate::sent::MAX_REC_FRAMES,
     ensures
         tx_frames(frames_view(out1), PacketKind::OneRtt, base, 0, room),
         extends(frames_view(out0), frames_view(out1)),
@@ -840,6 +844,7 @@ pub(super) fn push_crypto(
         tx_frames(frames_view(old(fs)@), k, base, *old(left) as nat, room),
         off + data@.len() <= VARINT_MAX,
         head == 1 + rfc_varint_min_len(off) + 2,
+        old(fs)@.len() < crate::sent::MAX_REC_FRAMES,
         head < *old(left),
         data@.len() <= *old(left) - head,
     ensures
@@ -886,6 +891,10 @@ pub(super) fn try_place(
         !placed ==> final(fs)@ == old(fs)@ && *final(left) == *old(left),
         placed ==> final(fs)@.len() == old(fs)@.len() + 1 && final(fs)@.last()@ == f@,
 {
+    // D19: the packet's frame cap (`tx_frames`).
+    if fs.len() >= crate::sent::MAX_REC_FRAMES {
+        return false;
+    }
     let n = frame_len(&f);
     if n > *left {
         return false;

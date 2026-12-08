@@ -257,6 +257,47 @@ pub proof fn lemma_desc_piece(f: crate::frame::SpecFrame)
 {
 }
 
+/// A pump step leaves every loss time (`rec_step_pump` moves counters, the backlog and the path slots only).
+proof fn lemma_pump_lt(v: SpecRecovery, w: SpecRecovery, mad: u64, now: u64)
+    requires
+        rec_step_pump(v, w, mad, now),
+    ensures
+        w.loss_time == v.loss_time,
+{
+}
+
+/// The pieces of a packet's descriptors are its frames' (`record_frames_b`'s record holds what the packet took).
+pub proof fn lemma_descs_pieces(fs: Seq<crate::frame::SpecFrame>)
+    requires
+        forall|i: int| 0 <= i < fs.len() ==> crate::rec_frames::frame_fits(#[trigger] fs[i]),
+    ensures
+        desc_pieces(crate::rec_frames::descs(fs)) == crate::streams::frame_pieces(fs),
+    decreases fs.len(),
+{
+    broadcast use vstd::multiset::group_multiset_axioms;
+    reveal(desc_pieces);
+    reveal(crate::streams::frame_pieces);
+    if fs.len() > 0 {
+        let p = fs.drop_last();
+        assert forall|i: int| 0 <= i < p.len() implies crate::rec_frames::frame_fits(#[trigger] p[i]) by {
+            assert(p[i] == fs[i]);
+        }
+        lemma_descs_pieces(p);
+        lemma_desc_piece(fs.last());
+        let d = crate::rec_frames::descs(p);
+        match crate::rec_frames::desc_spec(fs.last()) {
+            Some(x) => {
+                assert(d.push(x).drop_last() =~= d);
+                assert(desc_ms(x) =~= crate::streams::ms_of(crate::streams::piece_of(fs.last())));
+            },
+            None => {
+                assert(crate::streams::ms_of(crate::streams::piece_of(fs.last())) =~= Multiset::<PieceKey>::empty());
+                assert(crate::streams::frame_pieces(p).add(Multiset::<PieceKey>::empty()) =~= crate::streams::frame_pieces(p));
+            },
+        }
+    }
+}
+
 /// Space `i`'s generation moved past every batch's (`rec_inv`: a batch's is at most its space's): none of its batches
 /// is live, and every other space's live batches are those they were.
 proof fn lemma_bl_pieces_gen(s: Seq<SpecRecBatch>, gens: Seq<u32>, i: int)
@@ -1760,6 +1801,7 @@ impl RecSpaces {
                 },
             },
             final(self).view().space_gen == old(self).view().space_gen,
+            final(self).view().loss_time == old(self).view().loss_time,
             final(self).view().cc.dom() == old(self).view().cc.dom(),
             rec_weight(final(self).view()) <= rec_weight(old(self).view()),
             rec_has_backlog(old(self).view()) ==> rec_weight(final(self).view()) < rec_weight(old(self).view()),
@@ -1778,6 +1820,7 @@ impl RecSpaces {
             assert(store_link(self.rec.v(), PacketKind::OneRtt, recs_view(self.st_1.ents())));
             lemma_pump_pieces(o, *self, mad, now);
             lemma_pump_dom(o.view(), self.view(), mad, now);
+            lemma_pump_lt(o.view(), self.view(), mad, now);
             if rec_has_backlog(o.view()) {
                 lemma_weight_pump(o.view(), self.view(), mad, now);
             } else {
@@ -2023,14 +2066,15 @@ impl RecSpaces {
     }
 
     /// Space `k`'s loss detection timer (RFC 9002 A.8) on `active`, on no budget: None with no record of `k` in its
-    /// store (the backlog's are out of flight) or a probe of `k` owed, else its loss time if set, else the PTO period
-    /// after its last in-flight send. O(1) (`Recovery::timer_core`).
+    /// store (the backlog's are out of flight) or a probe of `k` owed and no loss time set (QC6CUT5-R3), else its
+    /// loss time if set, else the PTO period after its last in-flight send. O(1) (`Recovery::timer_core`).
     pub fn timer_core(&self, k: PacketKind, active: PathId, mad: u64) -> (r: Option<u64>)
         requires
             self.wf(),
             self.view().rtt.contains_key(active),
         ensures
-            r == (if self.view().space_count[sp(k)] > bl_count(self.view(), k) && self.view().probes_owed[sp(k)] == 0 {
+            r == (if self.view().space_count[sp(k)] > bl_count(self.view(), k) && (self.view().probes_owed[sp(k)] == 0 || (
+            self.view().loss_time[sp(k)] matches Some(t) && t < u64::MAX)) {
                 Some(match self.view().loss_time[sp(k)] {
                     Some(t) => t,
                     None => crate::recovery::sat_add(self.view().last_sent[sp(k)], pto_period_spec(self.view(), active, k, mad)),
@@ -2053,7 +2097,11 @@ impl RecSpaces {
             assert(recs_view(self.store(k).ents()).len() == self.store(k).ents().len());
         }
         let (lt, ls, owed, p) = self.rec.timer_core(k, active, mad);
-        if empty || owed {
+        let timed = match lt {
+            Some(t) => t < u64::MAX,
+            None => false,
+        };
+        if empty || (owed && !timed) {
             None
         } else {
             Some(match lt {
@@ -2061,6 +2109,28 @@ impl RecSpaces {
                 None => ls.saturating_add(p),
             })
         }
+    }
+
+    /// Path `q`'s slot epoch (`Recovery::epoch_core`), the one a record sent on `q` is stamped with.
+    pub fn epoch_core(&self, q: PathId) -> (r: u32)
+        requires
+            self.wf(),
+            self.view().cc.contains_key(q),
+        ensures
+            r == self.view().cc[q].epoch,
+    {
+        self.rec.epoch_core(q)
+    }
+
+    /// Whether space `k` owes a probe, and whether a record can be taken (`Recovery::probe_state_core`).
+    pub fn probe_state_core(&self, k: PacketKind) -> (r: (bool, bool))
+        requires
+            self.wf(),
+        ensures
+            r.0 == (self.view().probes_owed[sp(k)] > 0),
+            r.1 == (self.view().records_total < MAX_RECORDS),
+    {
+        self.rec.probe_state_core(k)
     }
 
     /// The recovery state, for its `&self` queries (`send_room`, `probe_ok`, `loss_delay`, `pto_period`,

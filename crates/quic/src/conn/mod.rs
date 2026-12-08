@@ -1249,6 +1249,7 @@ impl Connection {
             forall|k: PacketKind| #[trigger] c1.rs->0.store(k) == c0.rs->0.store(k),
             c1.rs->0.view().space_gen == c0.rs->0.view().space_gen,
             c1.rs->0.view().cc.dom() == c0.rs->0.view().cc.dom(),
+            c1.rs->0.view().loss_time == c0.rs->0.view().loss_time,
             padd(np, c1.rs_pend()) == padd(c0.pend@, c0.rs_pend()),
         ensures
             c1.wf_core(),
@@ -1267,13 +1268,14 @@ impl Connection {
         assert(c0.pieces_with(c0.pend@));
     }
 
-    /// QC6-CUT4: a step of `rs` alone that keeps its pieces, its stores' next numbers, its space generations and its
-    /// path slots (a loss pass, a loss time, a PTO): `wf` holds after.
+    /// QC6-CUT4: a step of `rs` that keeps its pieces, its stores' next numbers, its space generations and its path
+    /// slots (an ACK, a loss pass, a loss time, a PTO), with the mirrors' largest acknowledged moved along with the
+    /// stores' (QC6CUT4-R5): `wf` holds after.
     #[verifier::spinoff_prover]
     proof fn lemma_rs_conn(c0: Connection, c1: Connection)
         requires
             c0.wf(),
-            c1 == (Connection { rs: c1.rs, ..c0 }),
+            c1 == (Connection { rs: c1.rs, sent_i: c1.sent_i, sent_h: c1.sent_h, sent_1: c1.sent_1, ..c0 }),
             c0.rs is Some,
             c1.rs is Some,
             c1.rs->0.wf(),
@@ -1281,20 +1283,38 @@ impl Connection {
             forall|k: PacketKind| #[trigger] c1.rs->0.pieces(k) == c0.rs->0.pieces(k),
             c1.rs->0.view().space_gen == c0.rs->0.view().space_gen,
             c1.rs->0.view().cc.dom() == c0.rs->0.view().cc.dom(),
+            super::timers::lt_ok(c1.rs->0),
+            forall|k: PacketKind| #[trigger] c1.sent(k).wf(),
+            forall|k: PacketKind| #[trigger] c1.sent(k).next_pn_spec() == c0.sent(k).next_pn_spec(),
+            forall|k: PacketKind| #[trigger] c1.sent(k).inflight_spec() == c0.sent(k).inflight_spec(),
+            forall|k: PacketKind| #[trigger] c1.sent(k).largest_acked_spec() == c1.rs->0.store(k).largest_acked_spec(),
         ensures
             c1.wf(),
     {
         reveal(parts::wf_pn);
         reveal(parts::wf_pieces);
+        reveal(parts::wf_parts);
         reveal(rs_pend_of);
         assert(c0.wf_pn());
+        assert(c0.wf_parts());
         let (r0, r1) = (c0.rs->0, c1.rs->0);
-        assert(r1.store(PacketKind::Initial).next_pn_spec() == r0.store(PacketKind::Initial).next_pn_spec());
-        assert(r1.store(PacketKind::Handshake).next_pn_spec() == r0.store(PacketKind::Handshake).next_pn_spec());
-        assert(r1.store(PacketKind::OneRtt).next_pn_spec() == r0.store(PacketKind::OneRtt).next_pn_spec());
-        assert(r1.pieces(PacketKind::Initial) == r0.pieces(PacketKind::Initial));
-        assert(r1.pieces(PacketKind::Handshake) == r0.pieces(PacketKind::Handshake));
-        assert(r1.pieces(PacketKind::OneRtt) == r0.pieces(PacketKind::OneRtt));
+        let (i, h, o) = (PacketKind::Initial, PacketKind::Handshake, PacketKind::OneRtt);
+        assert(r1.store(i).next_pn_spec() == r0.store(i).next_pn_spec());
+        assert(r1.store(h).next_pn_spec() == r0.store(h).next_pn_spec());
+        assert(r1.store(o).next_pn_spec() == r0.store(o).next_pn_spec());
+        assert(r1.pieces(i) == r0.pieces(i));
+        assert(r1.pieces(h) == r0.pieces(h));
+        assert(r1.pieces(o) == r0.pieces(o));
+        assert(c1.sent(i).wf() && c1.sent(h).wf() && c1.sent(o).wf());
+        assert(c1.sent(i).next_pn_spec() == c0.sent(i).next_pn_spec());
+        assert(c1.sent(h).next_pn_spec() == c0.sent(h).next_pn_spec());
+        assert(c1.sent(o).next_pn_spec() == c0.sent(o).next_pn_spec());
+        assert(c1.sent(i).inflight_spec() == c0.sent(i).inflight_spec());
+        assert(c1.sent(h).inflight_spec() == c0.sent(h).inflight_spec());
+        assert(c1.sent(o).inflight_spec() == c0.sent(o).inflight_spec());
+        assert(c1.sent(i).largest_acked_spec() == r1.store(i).largest_acked_spec());
+        assert(c1.sent(h).largest_acked_spec() == r1.store(h).largest_acked_spec());
+        assert(c1.sent(o).largest_acked_spec() == r1.store(o).largest_acked_spec());
         assert(c1.wf_pn()) by {
             assert forall|q: PathId| #[trigger] c1.paths.ids().contains(q) <==> r1.view().cc.contains_key(q) by {
                 assert(r0.view().cc.contains_key(q) == r1.view().cc.contains_key(q));

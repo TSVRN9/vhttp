@@ -125,6 +125,12 @@ pub(crate) open spec fn wf_pn(
         // paths are, `ensure_path`; paths never evict), so `add_path` has room whenever `Paths::insert` does.
         &&& (forall|q: PathId| #[trigger] path_ids.contains(q) <==> r.view().cc.contains_key(q))
         &&& r.view().cc.dom().len() == path_ids.len()
+        // QC6-CUT5 (QC6CUT4-R5): the mirrors keep no record, and their largest acknowledged is the store's, which
+        // `pn_encode_len` reads (RFC 9000 §17.1); no loss time without a record in its store.
+        &&& sent_i.inflight_spec().len() == 0 && sent_i.largest_acked_spec() == r.store(PacketKind::Initial).largest_acked_spec()
+        &&& sent_h.inflight_spec().len() == 0 && sent_h.largest_acked_spec() == r.store(PacketKind::Handshake).largest_acked_spec()
+        &&& sent_1.inflight_spec().len() == 0 && sent_1.largest_acked_spec() == r.store(PacketKind::OneRtt).largest_acked_spec()
+        &&& super::timers::lt_ok(r)
     }
 }
 

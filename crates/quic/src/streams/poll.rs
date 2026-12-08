@@ -15,6 +15,7 @@ impl Streams {
             &&& new_out.subrange(0, old_out.len() as int) == old_out
             &&& frames_sendable(frames_view(fresh), PacketKind::OneRtt)
             &&& spec_frames_bytes(frames_view(fresh)).len() <= budget
+            &&& new_out.len() <= crate::sent::MAX_REC_FRAMES
             &&& forall|k: int|
                 0 <= k < fresh.len() ==> polled_rule(old, (#[trigger] fresh[k])@)
             &&& forall|k: int| 0 <= k < fresh.len() ==> tx_ok(new, (#[trigger] fresh[k])@)
@@ -37,6 +38,7 @@ impl Streams {
     #[verifier::spinoff_prover]
     pub fn poll_frames(&mut self, budget: usize, out: &mut Vec<Frame>)
         requires
+            old(out)@.len() <= crate::sent::MAX_REC_FRAMES,
             old(self).wf(),
             !old(self).failed_spec(),
         ensures
@@ -1161,6 +1163,10 @@ fn poll_chunk_b(
         cs.lemma_wf();
         lemma_part_room(*p);
     }
+    // D19: the packet's frame cap (`out_ok`).
+    if out.len() >= crate::sent::MAX_REC_FRAMES {
+        return false;
+    }
     let ghost p0 = *p;
     match p.poll_data_b(best, cs.available(), Tracked(bud)) {
         None => false,
@@ -1203,6 +1209,7 @@ impl Streams {
     #[verifier::spinoff_prover]
     pub fn poll_frames_b(&mut self, budget: usize, out: &mut Vec<Frame>, Tracked(bud): Tracked<&mut Budget>)
         requires
+            old(out)@.len() <= crate::sent::MAX_REC_FRAMES,
             old(self).wf(),
             !old(self).failed_spec(),
             old(bud).n() >= c_poll(budget as nat),
