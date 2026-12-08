@@ -17,9 +17,16 @@
   outright (`fail site-exposed-pointer`, taint_vd.rs `stmt_ok_x`, verified against the spec), so `taint_sound`'s premise
   covers the cast in all of them. Gate demo: scripts/gate-demos.sh "taint: a pointer made from an exposed address" (the
   canned dump with one cast's kind changed, since the fixture crate itself must pass).
-- **Open half**: a bodiless callee or a ct-check root (neither analysed) can make such a pointer, and any callee with a
-  body that no secret reaches can return a pointer into a static (the static rule fails only a tainted one): `call_closed`
-  lets a call's result alias only its arguments, so a secret a reached fn writes through that result is followed no
-  further. Closing it means a tainted non-free call destination makes its callee reached with
-  its return local tainted (and a bodiless one a reviewed entry), a change to the reach's premise tracked as open row
-  sc-ct-taint-alias with the address/pointee split it belongs to.
+- **Second half (CT-PROVE3)**: a bodiless callee or a ct-check root (neither analysed) can make such a pointer, and any
+  callee with a body that no secret reaches can return a pointer into a static (the static rule failed only a tainted
+  read in the same fn): `call_closed` lets a call's result alias only its arguments, so a secret a reached fn wrote through
+  that result was followed no further (fixture `ct_taint::leak_cell`, a `&'static mut` from an unreached fn, passed before).
+  Caught now by the pointer-origin table (crates/ctmir/src/taint_org.rs, `g_closed`, computed over every fn with a body,
+  roots and unreached fns included, before the verdict): a local is marked when it may hold a pointer into a static, a
+  thread-local or exposed memory, or one a fn with no body hands out, unless a reviewed `fresh` entry vouches that fn's
+  pointers point only into its arguments' memory or a fresh allocation (7 entries, ratchet pin `fresh 7`); marks follow
+  assignments both ways (the alias rule), `copy_nonoverlapping`, call results and arguments both ways (into a callee's
+  parameters and back from them) and drops. `sites_ok` fails a tainted local that is not free and is marked
+  (`fail site-global-pointer`, taint_vd.rs `glob_free_x`). Gate demos: "a secret written through a pointer into a static
+  an unanalysed fn returns" (`leak_cell`) and "... a pointer a fn with no body returns" (`leak_ext`, an `extern "C"` fn).
+  Rows: the address/pointee and tag/payload splits stay open on their own rows (docs/carryovers.tsv).

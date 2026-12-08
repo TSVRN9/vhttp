@@ -64,7 +64,11 @@
 //! no analysed fn writes a tainted value into a `length` field (`len_write_ok`: a write into the
 //! field or a part of it, the field's operand of an aggregate of the struct, a cast that makes a
 //! value holding the struct, and a pointer to the field, which must stay untainted; a typed copy of a
-//! whole struct copies a field the same invariant covers);
+//! whole struct copies a field the same invariant covers); no tainted local of an analysed fn
+//! that is not free may hold a pointer the reach cannot follow (`taint_org::g_closed`: into a
+//! static, a thread-local or exposed memory, or handed out by a fn with no body that no `fresh`
+//! entry names, followed through every fn with a body; a secret written through it lands where
+//! no rule follows it);
 //! and every `source` entry names a node in some dump (`sources_found`).
 #[allow(unused_imports)]
 use crate::mir::*;

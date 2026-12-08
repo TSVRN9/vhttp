@@ -137,8 +137,11 @@ pub open spec fn g_call(m: MirCrate, tp: TPol, g: Seq<Seq<bool>>, i: nat, b: Bod
     &&& forall|k: int, q: int| 0 <= k < args.len() && 0 <= q < op_locals(args[k]).len()
         && (call_target(m, func, args.len()) matches Some(j) && inst_body(m, j) is Some && in_t(g, j as int, k + 1))
         ==> gm(m, g, i, b, #[trigger] op_locals(args[k])[q])
-    &&& forall|k: int| 0 <= k < args.len() && #[trigger] any_t(g, i, op_locals(args[k])) ==>
-        (call_target(m, func, args.len()) matches Some(j) && inst_body(m, j) is Some ==> gm(m, g, j, inst_body(m, j)->Some_0, (k + 1) as nat))
+    &&& match call_target(m, func, args.len()) {
+        Some(j) => inst_body(m, j) is Some ==> forall|k: int| 0 <= k < args.len() && #[trigger] any_t(g, i, op_locals(args[k]))
+            ==> gm(m, g, j, inst_body(m, j)->Some_0, (k + 1) as nat),
+        None => true,
+    }
 }
 
 /// The drop rule: the glue's parameter marked, or the glue unseen (not found, or with no body and no `fresh` entry); and
@@ -317,7 +320,8 @@ fn g_stmt_pass(m: &MirCrate, Ghost(pol): Ghost<Policy>, Ghost(tp): Ghost<TPol>, 
                         tabs_ok(*m, pol, tp, tabs@, off@, old(g)@.len()), g@.len() == old(g)@.len(), i < tabs@.len(), forall|l: int| 0 <= l < pf@.len() && #[trigger] pf@[l] ==> pfree(*m, *b, l as nat),
                         *tab == tabs@[i as int],
                         inst_body(*m, i as nat) == Some(*b),
-                        *old(ch) ==> *ch, ch1 ==> *ch, !*ch ==> g@ == g0,
+                        *old(ch) ==> *ch, ch1 ==> *ch, !*ch ==> g@ == g0, g0 == old(g)@,
+                        fuel as nat == tfuel(*m), crate::taint_vd::memo_ok(*m, memo@), memo@.len() == old(memo)@.len(),
                         !*ch ==> forall|q: int| 0 <= q < k && alias_ok(*m, *b, *rv, #[trigger] rv_bases(*rv)[q])
                             ==> gm(*m, tview(g@, off@), i as nat, *b, rv_bases(*rv)[q]),
                     decreases rd.len() - k,
@@ -331,11 +335,7 @@ fn g_stmt_pass(m: &MirCrate, Ghost(pol): Ghost<Policy>, Ghost(tp): Ghost<TPol>, 
             proof {
                 if !*ch {
                     assert(g@ == g0);
-                    if !lfree(*m, *b, dl as nat) && in_t(tview(g@, off@), i as int, dl as int) {
-                        if (dl as int) < tab.fr@.len() && tab.fr@[dl as int] { assert(lfree(*m, *b, dl as nat)); }
-                    }
-                    assert forall|q: int| 0 <= q < rv_bases(*rv).len() && alias_ok(*m, *b, *rv, #[trigger] rv_bases(*rv)[q])
-                        && !(brw || pj) implies !lfree(*m, *b, rv_bases(*rv)[q]) by {}
+                    if (dl as int) < tab.fr@.len() && tab.fr@[dl as int] { assert(lfree(*m, *b, dl as nat)); }
                 }
             }
             Ok(())
@@ -396,128 +396,164 @@ fn g_args_x(g: &Vec<bool>, off: &Vec<usize>, i: usize, Ghost(args): Ghost<Seq<Op
     false
 }
 
+/// The common premises of a mark into fn `i` (body `b`): `off` cuts `g`, and `pf` holds only locals that hold no pointer.
+pub open spec fn mk_ok(m: MirCrate, b: Body, g: Seq<bool>, off: Seq<usize>, pf: Seq<bool>, i: usize) -> bool {
+    &&& i + 1 < off.len() && offs_ok(off, (off.len() - 1) as nat, g.len())
+    &&& forall|l: int| 0 <= l < pf.len() && #[trigger] pf[l] ==> pfree(m, b, l as nat)
+}
+
+/// Marks every local of the arguments that is not free (`fr`: only free locals).
+fn g_args_mark(Ghost(m): Ghost<MirCrate>, Ghost(b): Ghost<Body>, off: &Vec<usize>, i: usize, Ghost(args): Ghost<Seq<Operand>>,
+    al: &Vec<Vec<usize>>, fr: &Vec<bool>, pf: &Vec<bool>, g: &mut Vec<bool>, ch: &mut bool) -> (r: Result<(), ()>)
+    requires mk_ok(m, b, old(g)@, off@, pf@, i), al@.len() == args.len(),
+        forall|k: int| 0 <= k < args.len() ==> nv((#[trigger] al@[k])@) == op_locals(args[k]),
+        forall|l: int| 0 <= l < fr@.len() && #[trigger] fr@[l] ==> lfree(m, b, l as nat),
+    ensures final(g)@.len() == old(g)@.len(), *old(ch) ==> *final(ch), !*final(ch) ==> final(g)@ == old(g)@,
+        r is Ok && !*final(ch) ==> forall|k: int, q: int| 0 <= k < args.len() && 0 <= q < op_locals(args[k]).len()
+            && !lfree(m, b, #[trigger] op_locals(args[k])[q]) ==> gm(m, tview(final(g)@, off@), i as nat, b, op_locals(args[k])[q]),
+{
+    let mut k: usize = 0;
+    while k < al.len()
+        invariant k <= al@.len(), al@.len() == args.len(), forall|q: int| 0 <= q < args.len() ==> nv((#[trigger] al@[q])@) == op_locals(args[q]),
+            mk_ok(m, b, g@, off@, pf@, i), g@.len() == old(g)@.len(), *old(ch) ==> *ch, !*ch ==> g@ == old(g)@,
+            forall|l: int| 0 <= l < fr@.len() && #[trigger] fr@[l] ==> lfree(m, b, l as nat),
+            !*ch ==> forall|kk: int, q: int| 0 <= kk < k && 0 <= q < op_locals(args[kk]).len() && !lfree(m, b, #[trigger] op_locals(args[kk])[q])
+                ==> gm(m, tview(g@, off@), i as nat, b, op_locals(args[kk])[q]),
+        decreases al.len() - k,
+    {
+        let ls = &al[k];
+        let mut q: usize = 0;
+        while q < ls.len()
+            invariant q <= ls@.len(), k < al@.len(), *ls == al@[k as int], nv(ls@) == op_locals(args[k as int]),
+                mk_ok(m, b, g@, off@, pf@, i), g@.len() == old(g)@.len(), *old(ch) ==> *ch, !*ch ==> g@ == old(g)@,
+                forall|l: int| 0 <= l < fr@.len() && #[trigger] fr@[l] ==> lfree(m, b, l as nat),
+                !*ch ==> forall|kk: int, qq: int| 0 <= kk < k && 0 <= qq < op_locals(args[kk]).len() && !lfree(m, b, #[trigger] op_locals(args[kk])[qq])
+                    ==> gm(m, tview(g@, off@), i as nat, b, op_locals(args[kk])[qq]),
+                !*ch ==> forall|qq: int| 0 <= qq < q && !lfree(m, b, #[trigger] op_locals(args[k as int])[qq])
+                    ==> gm(m, tview(g@, off@), i as nat, b, op_locals(args[k as int])[qq]),
+            decreases ls.len() - q,
+        {
+            let x = ls[q];
+            proof { assert(nv(ls@)[q as int] == x as nat); }
+            if !bit(fr, x) { mark(Ghost(m), Ghost(b), g, off, pf, i, x, ch)?; }
+            proof { if (x as int) < fr@.len() && fr@[x as int] { assert(lfree(m, b, x as nat)); } }
+            q += 1;
+        }
+        k += 1;
+    }
+    Ok(())
+}
+
+/// Marks each local of argument `k` when the callee's (fn `j`'s) parameter `k + 1` is marked.
+fn g_back(Ghost(m): Ghost<MirCrate>, Ghost(b): Ghost<Body>, off: &Vec<usize>, i: usize, j: usize, Ghost(args): Ghost<Seq<Operand>>,
+    al: &Vec<Vec<usize>>, pf: &Vec<bool>, g: &mut Vec<bool>, ch: &mut bool) -> (r: Result<(), ()>)
+    requires mk_ok(m, b, old(g)@, off@, pf@, i), j + 1 < off@.len(), al@.len() == args.len(),
+        forall|k: int| 0 <= k < args.len() ==> nv((#[trigger] al@[k])@) == op_locals(args[k]),
+    ensures final(g)@.len() == old(g)@.len(), *old(ch) ==> *final(ch), !*final(ch) ==> final(g)@ == old(g)@,
+        r is Ok && !*final(ch) ==> forall|k: int, q: int| 0 <= k < args.len() && 0 <= q < op_locals(args[k]).len()
+            && in_t(tview(final(g)@, off@), j as int, k + 1) ==> gm(m, tview(final(g)@, off@), i as nat, b, #[trigger] op_locals(args[k])[q]),
+{
+    let mut k: usize = 0;
+    while k < al.len()
+        invariant k <= al@.len(), al@.len() == args.len(), forall|q: int| 0 <= q < args.len() ==> nv((#[trigger] al@[q])@) == op_locals(args[q]),
+            mk_ok(m, b, g@, off@, pf@, i), j + 1 < off@.len(), g@.len() == old(g)@.len(), *old(ch) ==> *ch, !*ch ==> g@ == old(g)@,
+            !*ch ==> forall|kk: int, q: int| 0 <= kk < k && 0 <= q < op_locals(args[kk]).len() && in_t(tview(g@, off@), j as int, kk + 1)
+                ==> gm(m, tview(g@, off@), i as nat, b, #[trigger] op_locals(args[kk])[q]),
+        decreases al.len() - k,
+    {
+        if k < usize::MAX && get(g, off, j, k + 1) {
+            let ls = &al[k];
+            let mut q: usize = 0;
+            while q < ls.len()
+                invariant q <= ls@.len(), k < al@.len(), *ls == al@[k as int], nv(ls@) == op_locals(args[k as int]),
+                    mk_ok(m, b, g@, off@, pf@, i), j + 1 < off@.len(), g@.len() == old(g)@.len(), *old(ch) ==> *ch, !*ch ==> g@ == old(g)@,
+                    !*ch ==> forall|kk: int, qq: int| 0 <= kk < k && 0 <= qq < op_locals(args[kk]).len() && in_t(tview(g@, off@), j as int, kk + 1)
+                        ==> gm(m, tview(g@, off@), i as nat, b, #[trigger] op_locals(args[kk])[qq]),
+                    !*ch ==> forall|qq: int| 0 <= qq < q ==> gm(m, tview(g@, off@), i as nat, b, #[trigger] op_locals(args[k as int])[qq]),
+                decreases ls.len() - q,
+            {
+                let x = ls[q];
+                proof { assert(nv(ls@)[q as int] == x as nat); }
+                mark(Ghost(m), Ghost(b), g, off, pf, i, x, ch)?;
+                q += 1;
+            }
+        }
+        k += 1;
+    }
+    Ok(())
+}
+
+/// Marks the callee's (fn `j`'s, body `bj`) parameter `k + 1` when a local of argument `k` is marked.
+fn g_fwd(Ghost(m): Ghost<MirCrate>, Ghost(bj): Ghost<Body>, off: &Vec<usize>, i: usize, j: usize, Ghost(args): Ghost<Seq<Operand>>,
+    al: &Vec<Vec<usize>>, pfj: &Vec<bool>, g: &mut Vec<bool>, ch: &mut bool) -> (r: Result<(), ()>)
+    requires mk_ok(m, bj, old(g)@, off@, pfj@, j), i + 1 < off@.len(), al@.len() == args.len(),
+        forall|k: int| 0 <= k < args.len() ==> nv((#[trigger] al@[k])@) == op_locals(args[k]),
+    ensures final(g)@.len() == old(g)@.len(), *old(ch) ==> *final(ch), !*final(ch) ==> final(g)@ == old(g)@,
+        r is Ok && !*final(ch) ==> forall|k: int| 0 <= k < args.len() && #[trigger] any_t(tview(final(g)@, off@), i as nat, op_locals(args[k]))
+            ==> gm(m, tview(final(g)@, off@), j as nat, bj, (k + 1) as nat),
+{
+    let mut k: usize = 0;
+    while k < al.len()
+        invariant k <= al@.len(), al@.len() == args.len(), forall|q: int| 0 <= q < args.len() ==> nv((#[trigger] al@[q])@) == op_locals(args[q]),
+            mk_ok(m, bj, g@, off@, pfj@, j), i + 1 < off@.len(), g@.len() == old(g)@.len(), *old(ch) ==> *ch, !*ch ==> g@ == old(g)@,
+            !*ch ==> forall|kk: int| 0 <= kk < k && #[trigger] any_t(tview(g@, off@), i as nat, op_locals(args[kk]))
+                ==> gm(m, tview(g@, off@), j as nat, bj, (kk + 1) as nat),
+        decreases al.len() - k,
+    {
+        if k < usize::MAX && any_x(g, off, i, &al[k]) { mark(Ghost(m), Ghost(bj), g, off, pfj, j, k + 1, ch)?; }
+        else { proof { if k == usize::MAX { assert(k < al@.len()); } } }
+        k += 1;
+    }
+    Ok(())
+}
+
 /// The call rule at one call site of fn `i`.
 #[allow(unused_variables)]
 #[verifier::spinoff_prover]
 fn g_call_pass(m: &MirCrate, Ghost(pol): Ghost<Policy>, Ghost(tp): Ghost<TPol>, tabs: &Vec<FnTab>, off: &Vec<usize>, i: usize, b: &Body,
     func: &Operand, args: &Vec<Operand>, dest: &Place, tgt: Option<usize>, pft: &Vec<Vec<bool>>, pf: &Vec<bool>, g: &mut Vec<bool>, ch: &mut bool)
     -> (r: Result<(), ()>)
-    requires tabs_ok(*m, pol, tp, tabs@, off@, old(g)@.len()), i < tabs@.len(), inst_body(*m, i as nat) == Some(*b), forall|l: int| 0 <= l < pf@.len() && #[trigger] pf@[l] ==> pfree(*m, *b, l as nat),
+    requires tabs_ok(*m, pol, tp, tabs@, off@, old(g)@.len()), i < tabs@.len(), inst_body(*m, i as nat) == Some(*b),
+        forall|l: int| 0 <= l < pf@.len() && #[trigger] pf@[l] ==> pfree(*m, *b, l as nat),
         on(tgt) == call_target(*m, *func, args@.len()), tgt matches Some(j) ==> j < tabs@.len(), pf_ok(*m, pft@),
     ensures final(g)@.len() == old(g)@.len(), *old(ch) ==> *final(ch), !*final(ch) ==> final(g)@ == old(g)@,
         r is Ok && !*final(ch) ==> g_call(*m, tp, tview(final(g)@, off@), i as nat, *b, *func, args@, *dest),
 {
     let tab = &tabs[i];
-    proof { assert(tab_ok(*m, pol, tp, i as nat, *tab)); lemma_off_mono(off@, tabs@.len(), g@.len(), i as int, i as int); }
+    proof { assert(tab_ok(*m, pol, tp, i as nat, *tab)); }
     let ghost g0 = g@;
     let al = args_locals(args);
     let mut fl: Vec<usize> = Vec::new();
     x_op_locals(func, &mut fl);
     proof { assert(nv(fl@) =~= op_locals(*func)); }
-    let (unseen_c, ret_g, body_j) = match tgt {
+    let (unseen_c, ret_g) = match tgt {
         Some(j) => {
             proof { assert(tab_ok(*m, pol, tp, j as nat, tabs@[j as int])); }
-            (!tabs[j].has_body && !tabs[j].fv, tabs[j].has_body && get(g, off, j, 0), tabs[j].has_body)
+            (!tabs[j].has_body && !tabs[j].fv, tabs[j].has_body && get(g, off, j, 0))
         },
-        None => (true, false, false),
+        None => (true, false),
     };
     let gin = g_args_x(g, off, i, Ghost(args@), &al) || any_x(g, off, i, &fl) || unseen_c || ret_g;
+    proof { if g_in(*m, tp, tview(g0, off@), i as nat, *func, args@) { assert(gin); } }
     let d = dest.local;
     if gin { mark(Ghost(*m), Ghost(*b), g, off, pf, i, d, ch)?; }
-    if gin || (get(g, off, i, d) && !bit(&tab.fr, d)) {
-        let mut k: usize = 0;
-        while k < al.len()
-            invariant k <= al@.len(), al@.len() == args@.len(), forall|q: int| 0 <= q < args@.len() ==> nv((#[trigger] al@[q])@) == op_locals(args@[q]),
-                tabs_ok(*m, pol, tp, tabs@, off@, old(g)@.len()), g@.len() == old(g)@.len(), i < tabs@.len(), forall|l: int| 0 <= l < pf@.len() && #[trigger] pf@[l] ==> pfree(*m, *b, l as nat),
-                        *tab == tabs@[i as int],
-                inst_body(*m, i as nat) == Some(*b), *old(ch) ==> *ch, !*ch ==> g@ == old(g)@,
-                !*ch ==> forall|kk: int, q: int| 0 <= kk < k && 0 <= q < op_locals(args@[kk]).len() && !lfree(*m, *b, #[trigger] op_locals(args@[kk])[q])
-                    ==> gm(*m, tview(g@, off@), i as nat, *b, op_locals(args@[kk])[q]),
-            decreases al.len() - k,
-        {
-            let ls = &al[k];
-            let mut q: usize = 0;
-            while q < ls.len()
-                invariant q <= ls@.len(), k < al@.len(), *ls == al@[k as int], nv(ls@) == op_locals(args@[k as int]),
-                    tabs_ok(*m, pol, tp, tabs@, off@, old(g)@.len()), g@.len() == old(g)@.len(), i < tabs@.len(), forall|l: int| 0 <= l < pf@.len() && #[trigger] pf@[l] ==> pfree(*m, *b, l as nat),
-                        *tab == tabs@[i as int],
-                    inst_body(*m, i as nat) == Some(*b), *old(ch) ==> *ch, !*ch ==> g@ == old(g)@,
-                    !*ch ==> forall|kk: int, qq: int| 0 <= kk < k && 0 <= qq < op_locals(args@[kk]).len() && !lfree(*m, *b, #[trigger] op_locals(args@[kk])[qq])
-                        ==> gm(*m, tview(g@, off@), i as nat, *b, op_locals(args@[kk])[qq]),
-                    !*ch ==> forall|qq: int| 0 <= qq < q && !lfree(*m, *b, #[trigger] op_locals(args@[k as int])[qq])
-                        ==> gm(*m, tview(g@, off@), i as nat, *b, op_locals(args@[k as int])[qq]),
-                decreases ls.len() - q,
-            {
-                let x = ls[q];
-                proof { assert(nv(ls@)[q as int] == x as nat); }
-                if !bit(&tab.fr, x) { mark(Ghost(*m), Ghost(*b), g, off, pf, i, x, ch)?; }
-                q += 1;
-            }
-            k += 1;
-        }
+    let ghost g1 = g@;
+    let dm = get(g, off, i, d);
+    if gin || (dm && !bit(&tab.fr, d)) {
+        g_args_mark(Ghost(*m), Ghost(*b), off, i, Ghost(args@), &al, &tab.fr, pf, g, ch)?;
     }
-    if let Some(j) = tgt {
-        if body_j {
-            let mut k: usize = 0;
-            while k < al.len()
-                invariant k <= al@.len(), al@.len() == args@.len(), forall|q: int| 0 <= q < args@.len() ==> nv((#[trigger] al@[q])@) == op_locals(args@[q]),
-                    tabs_ok(*m, pol, tp, tabs@, off@, old(g)@.len()), g@.len() == old(g)@.len(), i < tabs@.len(), forall|l: int| 0 <= l < pf@.len() && #[trigger] pf@[l] ==> pfree(*m, *b, l as nat),
-                        j < tabs@.len(),
-                    *old(ch) ==> *ch, !*ch ==> g@ == old(g)@,
-                    !*ch ==> forall|kk: int, q: int| 0 <= kk < k && 0 <= q < op_locals(args@[kk]).len() && in_t(tview(g@, off@), j as int, kk + 1)
-                        ==> gm(*m, tview(g@, off@), i as nat, *b, #[trigger] op_locals(args@[kk])[q]),
-                decreases al.len() - k,
-            {
-                if k < usize::MAX && get(g, off, j, k + 1) {
-                    let ls = &al[k];
-                    let mut q: usize = 0;
-                    while q < ls.len()
-                        invariant q <= ls@.len(), k < al@.len(), *ls == al@[k as int], nv(ls@) == op_locals(args@[k as int]),
-                            tabs_ok(*m, pol, tp, tabs@, off@, old(g)@.len()), g@.len() == old(g)@.len(), i < tabs@.len(), forall|l: int| 0 <= l < pf@.len() && #[trigger] pf@[l] ==> pfree(*m, *b, l as nat),
-                        j < tabs@.len(),
-                            *old(ch) ==> *ch, !*ch ==> g@ == old(g)@,
-                            !*ch ==> forall|kk: int, qq: int| 0 <= kk < k && 0 <= qq < op_locals(args@[kk]).len() && in_t(tview(g@, off@), j as int, kk + 1)
-                                ==> gm(*m, tview(g@, off@), i as nat, *b, #[trigger] op_locals(args@[kk])[qq]),
-                            !*ch ==> forall|qq: int| 0 <= qq < q ==> gm(*m, tview(g@, off@), i as nat, *b, #[trigger] op_locals(args@[k as int])[qq]),
-                        decreases ls.len() - q,
-                    {
-                        let x = ls[q];
-                        proof { assert(nv(ls@)[q as int] == x as nat); }
-                        mark(Ghost(*m), Ghost(*b), g, off, pf, i, x, ch)?;
-                        q += 1;
-                    }
-                }
-                k += 1;
-            }
-        }
-    }
+    proof { if (d as int) < tab.fr@.len() && tab.fr@[d as int] { assert(lfree(*m, *b, d as nat)); } }
     if let Some(j) = tgt {
         if let Some(bj) = x_inst_body(m, j) {
             proof { assert(pft@.len() == m.insts@.len()); }
-            let pfj = &pft[j];
-            let mut k: usize = 0;
-            while k < al.len()
-                invariant k <= al@.len(), al@.len() == args@.len(), forall|q: int| 0 <= q < args@.len() ==> nv((#[trigger] al@[q])@) == op_locals(args@[q]),
-                    tabs_ok(*m, pol, tp, tabs@, off@, old(g)@.len()), g@.len() == old(g)@.len(), i < tabs@.len(), j < tabs@.len(),
-                    inst_body(*m, j as nat) == Some(*bj), *pfj == pft@[j as int], pf_ok(*m, pft@),
-                    *old(ch) ==> *ch, !*ch ==> g@ == old(g)@,
-                    !*ch ==> forall|kk: int| 0 <= kk < k && #[trigger] any_t(tview(g@, off@), i as nat, op_locals(args@[kk]))
-                        ==> gm(*m, tview(g@, off@), j as nat, *bj, (kk + 1) as nat),
-                decreases al.len() - k,
-            {
-                if k < usize::MAX && any_x(g, off, i, &al[k]) { mark(Ghost(*m), Ghost(*bj), g, off, pfj, j, k + 1, ch)?; }
-                k += 1;
-            }
+            g_back(Ghost(*m), Ghost(*b), off, i, j, Ghost(args@), &al, pf, g, ch)?;
+            g_fwd(Ghost(*m), Ghost(*bj), off, i, j, Ghost(args@), &al, &pft[j], g, ch)?;
         }
     }
     proof {
         if !*ch {
             assert(g@ == g0);
-            let gv = tview(g@, off@);
-            if g_in(*m, tp, gv, i as nat, *func, args@) { assert(gin); }
-            if !lfree(*m, *b, d as nat) && in_t(gv, i as int, d as int) {
-                if (d as int) < tab.fr@.len() && tab.fr@[d as int] { assert(lfree(*m, *b, d as nat)); }
-            }
+            assert(g1 == g0);
         }
     }
     Ok(())
@@ -566,7 +602,8 @@ fn g_fn_pass(m: &MirCrate, Ghost(pol): Ghost<Policy>, Ghost(tp): Ghost<TPol>, ta
     while bb < b.blocks.len()
         invariant bb <= b.blocks@.len(), tabs_ok(*m, pol, tp, tabs@, off@, old(g)@.len()), i < tabs@.len(), *tab == tabs@[i as int],
             inst_body(*m, i as nat) == Some(*b), forall|l: int| 0 <= l < pf@.len() && #[trigger] pf@[l] ==> pfree(*m, *b, l as nat), g@.len() == old(g)@.len(), *old(ch) ==> *ch, !*ch ==> g@ == old(g)@,
-            fuel as nat == tfuel(*m), crate::taint_vd::memo_ok(*m, memo@), memo@.len() == old(memo)@.len(),
+            fuel as nat == tfuel(*m), crate::taint_vd::memo_ok(*m, memo@), memo@.len() == old(memo)@.len(), pf_ok(*m, pft@),
+            forall|l: int| 0 <= l < pf@.len() && #[trigger] pf@[l] ==> pfree(*m, *b, l as nat),
             !*ch ==> forall|x: int, k: int| 0 <= x < bb && 0 <= k < b.blocks@[x].statements@.len()
                 ==> g_stmt(*m, tview(g@, off@), i as nat, *b, #[trigger] b.blocks@[x].statements@[k]),
             !*ch ==> forall|x: int| 0 <= x < bb ==> g_term(*m, tp, tview(g@, off@), i as nat, *b, #[trigger] b.blocks@[x].terminator.kind),
@@ -578,7 +615,8 @@ fn g_fn_pass(m: &MirCrate, Ghost(pol): Ghost<Policy>, Ghost(tp): Ghost<TPol>, ta
             invariant k <= ss@.len(), bb < b.blocks@.len(), *ss == b.blocks@[bb as int].statements,
                 tabs_ok(*m, pol, tp, tabs@, off@, old(g)@.len()), i < tabs@.len(), *tab == tabs@[i as int],
                 inst_body(*m, i as nat) == Some(*b), forall|l: int| 0 <= l < pf@.len() && #[trigger] pf@[l] ==> pfree(*m, *b, l as nat), g@.len() == old(g)@.len(), *old(ch) ==> *ch, !*ch ==> g@ == old(g)@,
-                fuel as nat == tfuel(*m), crate::taint_vd::memo_ok(*m, memo@), memo@.len() == old(memo)@.len(),
+                fuel as nat == tfuel(*m), crate::taint_vd::memo_ok(*m, memo@), memo@.len() == old(memo)@.len(), pf_ok(*m, pft@),
+            forall|l: int| 0 <= l < pf@.len() && #[trigger] pf@[l] ==> pfree(*m, *b, l as nat),
                 !*ch ==> forall|x: int, kk: int| 0 <= x < bb && 0 <= kk < b.blocks@[x].statements@.len()
                     ==> g_stmt(*m, tview(g@, off@), i as nat, *b, #[trigger] b.blocks@[x].statements@[kk]),
                 !*ch ==> forall|x: int| 0 <= x < bb ==> g_term(*m, tp, tview(g@, off@), i as nat, *b, #[trigger] b.blocks@[x].terminator.kind),
@@ -706,11 +744,11 @@ pub fn glob_hit(m: &MirCrate, tabs: &Vec<FnTab>, off: &Vec<usize>, t: &Vec<bool>
     {
         let tab = &tabs[i];
         if tab.analysed {
+            let (x, y) = (off[i], go[i]);
             let mut l: usize = 0;
             while l < tab.nloc && l < tab.fr.len()
                 decreases tab.nloc - l,
             {
-                let (x, y) = (off[i], go[i]);
                 if x < t.len() && l < t.len() - x && y < g.len() && l < g.len() - y && t[x + l] && g[y + l] && !tab.fr[l] { return true; }
                 l += 1;
             }
