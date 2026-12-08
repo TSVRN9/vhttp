@@ -233,6 +233,8 @@ call	h3::control_header_allowed_err	h3::control_header_allowed_err	h3::rfc_contr
 call	tls::pick_allowed_err	tls::pick_allowed_err	tls::ch_pick	rfc_client_hello's steps 2-10 in its order over the ClientHello's parsed fields and extension results (RFC 8446 §4.1.2, §4.2, §9.2; each alert cited in client_hello.rs, theorem in ch_machine)
 name	quic::wire_code_allowed_err	quic::wire_code_allowed_err	c	h3's error code for the close, an HTTP/3 error code (RFC 9114 §8.1)
 name	quic::wire_code_allowed_err	quic::wire_code_allowed_err	r	the code CONNECTION_CLOSE carries, a 62-bit application error code (RFC 9000 §20, §19.19)
+name	quic::h3s_pump::allowed_h3s_wire_err	quic::h3s_pump::allowed_h3s_wire_err	c	h3's error code for the close, an HTTP/3 error code (RFC 9114 §8.1)
+name	quic::h3s_pump::allowed_h3s_wire_err	quic::h3s_pump::allowed_h3s_wire_err	r	the code CONNECTION_CLOSE carries, a 62-bit application error code (RFC 9000 §20, §19.19)
 call	quictls::apply_allowed_err	quictls::apply_allowed_err	quictls::key_changes_allowed_err	key_changes_allowed_err is itself a root predicate, its reads vouched under root quictls::key_changes_allowed_err: TLS providing keys for a higher level over unconsumed data (RFC 9001 §4.1.3)
 call	quictls::apply_allowed_err	quictls::apply_allowed_err	quictls::tp_allowed_err	tp_allowed_err is itself a root predicate, its reads vouched under root quictls::tp_allowed_err: the client's refusable transport parameters (RFC 9000 §7.3, §7.4)
 call	quictls::apply_allowed_err	quictls::apply_allowed_err	quictls::complete_allowed_err	complete_allowed_err is itself a root predicate, its reads vouched under root quictls::complete_allowed_err: TLS completing a connection without the client's transport parameters (RFC 9001 §4.1.1, §8.2)
@@ -248,6 +250,7 @@ name	quictls::feed_allowed_err	quictls::feed_allowed_err	step	TLS's step on the 
 name	quictls::feed_allowed_err	quictls::feed_allowed_err	h	TLS's handshake after the step, whose view is the step's new state (RFC 8446 §4)
 root	quic::stream_check_allowed_err	c1d89963c855b0a9b39576aaaa569b8753f2da87bf476426cbc49ead46366fc7
 root	quic::wire_code_allowed_err	062c95e04777928c28dfe1cb6f1420779b82cd8719db850061cf9265e8414a23
+root	quic::h3s_pump::allowed_h3s_wire_err	ec0fb8851fd72d559585dab5c60984d34558db36bdfe55b860d375df882986cc
 root	h3::control_header_allowed_err	3aa5468758a8bfafde222454f3d2e7ec1fd4818020cbb1e6a55953ff82c30b88
 root	tls::pick_allowed_err	b26c1d9cc60b4c393bc214c13b7538da07942dd15a1084bb4f3b5cebada50dbe
 root	quictls::complete_allowed_err	1bb289be6659c759697aeb5c3578d400266da8fca6af210c87e7b1021d3c071e
