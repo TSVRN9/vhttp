@@ -138,15 +138,15 @@ proof fn lemma_uni_bytes(e: UniEntry)
     e.stream.lemma_mem();
 }
 
-/// The most bytes of the entry constants and the machines' (`mem_h3()` = 14,680,064).
+/// The most bytes of the entry constants and the machines' (`mem_h3()` = 8,650,752).
 pub(super) proof fn lemma_mem_consts()
     ensures
-        req_bytes_max() == 768 + 123_936,
+        req_bytes_max() == 768 + 62_496,
         uni_bytes_max_e() == 256 + 20_560,
         H3_CONN_BYTES as nat + (H3_MAX_PEER_STREAMS as nat) * req_bytes_max() + (H3_MAX_PEER_STREAMS as nat) * uni_bytes_max_e()
-            <= 0xE0_0000,
+            <= 0x84_0000,
 {
-    assert(hd_bytes_max() == 123_936) by (compute_only);
+    assert(hd_bytes_max() == 62_496) by (compute_only);
     assert(uni_bytes_max() == 20_560) by (compute_only);
 }
 

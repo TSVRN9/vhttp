@@ -435,7 +435,7 @@ pub open spec fn rfc_request_stream(bytes: Seq<u8>, fin: bool) -> (
 /// Bound on a live stream's unconsumed bytes: a frame header (at most 16 bytes) plus a HEADERS
 /// payload of at most MAX_FIELD_SECTION_SIZE; DATA and unknown payloads are never buffered.
 /// Equal to `16 + MAX_FIELD_SECTION_SIZE`; the bound proof fails if that limit outgrows it.
-pub const REQ_BUF_CAP: usize = 65552;
+pub const REQ_BUF_CAP: usize = 32784;
 
 /// What the bytes after `buf` belong to: frames, or the rest of a payload that is skipped
 /// (unknown frame) or passed on as content (DATA).

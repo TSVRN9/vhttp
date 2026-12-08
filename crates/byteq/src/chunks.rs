@@ -12,10 +12,10 @@ verus! {
 
 pub const CHUNK: usize = 32;
 
-pub const MAX_CHUNKS: usize = 64;
+pub const MAX_CHUNKS: usize = 32;
 
 /// `CHUNK · MAX_CHUNKS`.
-pub const MAX_LINES: usize = 2048;
+pub const MAX_LINES: usize = 1024;
 
 pub struct Chunks<T: Elem> {
     outer: CapVec<CapVec<T>>,

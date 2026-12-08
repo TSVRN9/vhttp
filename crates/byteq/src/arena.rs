@@ -13,10 +13,10 @@ verus! {
 
 pub const ARENA_CHUNK: usize = 1024;
 
-pub const ARENA_CHUNKS: usize = 65;
+pub const ARENA_CHUNKS: usize = 33;
 
-/// `ARENA_CHUNK · ARENA_CHUNKS`: 64 KiB of decoded bytes and one chunk more.
-pub const ARENA_MAX: usize = 66560;
+/// `ARENA_CHUNK · ARENA_CHUNKS`: 32 KiB of decoded bytes and one chunk more.
+pub const ARENA_MAX: usize = 33792;
 
 /// The requested bytes of one outer slot, a `Slot<CapVec<u8>>` (a `Vec<u8>` and a length; `tests/arena.rs` checks it).
 pub const ARENA_SLOT_BYTES: usize = 32;

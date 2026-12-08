@@ -630,7 +630,7 @@ pub open spec fn recs_bytes(n: nat) -> nat {
     }
 }
 
-/// A section's most requested bytes: a full arena and `MAX_LINES` records (111,648).
+/// A section's most requested bytes: a full arena and `MAX_LINES` records (56,352).
 pub open spec fn section_bytes_max() -> nat {
     arena_bytes_max() + (MAX_CHUNKS * CHUNKS_SLOT_BYTES + MAX_CHUNKS * CHUNK * LINE_REC_BYTES) as nat
 }

@@ -19,7 +19,7 @@ pub const MIN_PEER_UNI_STREAMS: u64 = 3;
 /// H3_EXCESSIVE_LOAD, decided from its frame header. It is also the decoded budget,
 /// Σ(name + value + 32), enforced by `decode_field_section_bounded` (and the request stream's
 /// buffer bound, `h3::request::REQ_BUF_CAP`).
-pub const MAX_FIELD_SECTION_SIZE: u64 = 65536;
+pub const MAX_FIELD_SECTION_SIZE: u64 = 32768;
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-4.6
 //# An endpoint limits the cumulative number of incoming streams a peer

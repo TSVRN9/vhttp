@@ -856,7 +856,7 @@ impl SectionDec {
             huff: false,
             rem: 0,
             hd: huf_new(),
-            left: 65536,
+            left: 32768,
             fail: None,
             sec: Section::empty(),
             nstatic: false,
