@@ -41,18 +41,30 @@ proof fn lemma_hmac_k0(key: Seq<u8>)
     lemma_spec_sha256_len(key);
 }
 
+/// `hmac_sha256_core`'s work (one unit per loop iteration): the key's hash when it is over 64 octets, the 64 pad
+/// iterations, the inner hash over the ipad block and the message and the outer hash over the opad block and 32 octets.
+pub open spec fn c_hmac(klen: nat, mlen: nat) -> nat {
+    (if klen > 64 { c_sha256(klen) } else { 0 }) + 64 + c_sha256_cat(64, mlen) + c_sha256_cat(64, 32)
+}
+
 // RFC 2104 §2 steps (1)-(7), with the core's 2^61-byte hash bound on msg.
 #[ct::secret(key, msg)]
-pub(crate) fn hmac_sha256_core(key: &[u8], msg: &[u8]) -> (r: [u8; 32])
+pub(crate) fn hmac_sha256_core(key: &[u8], msg: &[u8]) -> (res: ([u8; 32], Ghost<nat>))
     requires
         key@.len() <= MAX_INPUT_LEN,
         msg@.len() + 64 < 0x2000_0000_0000_0000,
     ensures
-        r@ == spec_hmac_sha256(key@, msg@),
+        res.0@ == spec_hmac_sha256(key@, msg@),
+        res.1@ == c_hmac(key@.len(), msg@.len()),
 {
     let long = key.len() > 64;
+    let ghost mut work: nat = 0;
     let kh = if long {
-        sha256(key)
+        let (kh, Ghost(wk)) = sha256_work(key);
+        proof {
+            work = wk;
+        }
+        kh
     } else {
         [0u8; 32]
     };
@@ -68,6 +80,7 @@ pub(crate) fn hmac_sha256_core(key: &[u8], msg: &[u8]) -> (r: [u8; 32])
     while j < 64
         invariant
             j <= 64,
+            work == (if long { c_sha256(key@.len()) } else { 0 }) + j,
             long == (key@.len() > 64),
             long ==> kh@ == spec_sha256(key@),
             k0 == hmac_k0(key@),
@@ -94,14 +107,18 @@ pub(crate) fn hmac_sha256_core(key: &[u8], msg: &[u8]) -> (r: [u8; 32])
         ipad[j] = b ^ 0x36;
         opad[j] = b ^ 0x5c;
         j += 1;
+        proof {
+            work = work + 1;
+        }
     }
     assert(ipad@ =~= xi);
     assert(opad@ =~= xo);
-    let inner = sha256_cat(ipad.as_slice(), msg);
+    let (inner, Ghost(w1)) = sha256_cat(ipad.as_slice(), msg);
     proof {
         lemma_spec_sha256_len(xi + msg@);
     }
-    sha256_cat(opad.as_slice(), inner.as_slice())
+    let (out, Ghost(w2)) = sha256_cat(opad.as_slice(), inner.as_slice());
+    (out, Ghost(work + w1 + w2))
 }
 
 /// RFC 2104 §2 (B = 64, L = 32); verified against spec_hmac_sha256.
@@ -113,7 +130,7 @@ pub fn hmac_sha256(key: &[u8], msg: &[u8]) -> (r: [u8; 32])
     ensures
         r@ == spec_hmac_sha256(key@, msg@),
 {
-    hmac_sha256_core(key, msg)
+    hmac_sha256_core(key, msg).0
 }
 
 } // verus!

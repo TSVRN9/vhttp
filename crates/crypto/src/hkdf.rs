@@ -169,7 +169,7 @@ pub fn hkdf_expand(prk: &[u8], info: &[u8], len: usize) -> (r: Vec<u8>)
         assert(hkdf_t(prk@, info@, 0) + info@ + seq![1u8] =~= info@ + seq![1u8]);
         lemma_hkdf_t_len(prk@, info@, 1);
     }
-    let mut t = hmac_sha256_core(prk, vstd::slice::slice_subrange(buf.as_slice(), 32, buf.len()));
+    let mut t = hmac_sha256_core(prk, vstd::slice::slice_subrange(buf.as_slice(), 32, buf.len())).0;
     let k = if len < 32 {
         len
     } else {
@@ -218,7 +218,7 @@ pub fn hkdf_expand(prk: &[u8], info: &[u8], len: usize) -> (r: Vec<u8>)
             lemma_hkdf_t_len(prk@, info@, i as nat);
             assert(buf@ =~= hkdf_t(prk@, info@, (i - 1) as nat) + info@ + seq![i as u8]);
         }
-        t = hmac_sha256_core(prk, buf.as_slice());
+        t = hmac_sha256_core(prk, buf.as_slice()).0;
         let k = if len - pos < 32 {
             len - pos
         } else {
