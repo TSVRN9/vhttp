@@ -592,6 +592,17 @@ pub(super) proof fn lemma_bridge_dead_measure()
     }
 }
 
+/// `v_dead_view` is `dead_view` on the view.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_bridge_dead_view()
+    ensures
+        forall|cn: Connection| #![trigger cn.view_spec().v_dead_view()] #![trigger cn.dead_view()] cn.view_spec().v_dead_view() == cn.dead_view(),
+{
+    assert forall|cn: Connection| #![trigger cn.view_spec().v_dead_view()] #![trigger cn.dead_view()] cn.view_spec().v_dead_view() == cn.dead_view() by {
+        lemma_unfold_v_dead_view(cn.view_spec());
+    }
+}
+
 /// `v_drained_kept` is `drained_kept` on the view.
 #[verifier::spinoff_prover]
 pub(super) proof fn lemma_bridge_drained_kept()
@@ -955,6 +966,17 @@ pub(super) proof fn lemma_bridge_stream_backlog()
     }
 }
 
+/// `v_streams_view` is `streams_view` on the view.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_bridge_streams_view()
+    ensures
+        forall|cn: Connection| #![trigger cn.view_spec().v_streams_view()] #![trigger cn.streams_view()] cn.view_spec().v_streams_view() == cn.streams_view(),
+{
+    assert forall|cn: Connection| #![trigger cn.view_spec().v_streams_view()] #![trigger cn.streams_view()] cn.view_spec().v_streams_view() == cn.streams_view() by {
+        lemma_unfold_v_streams_view(cn.view_spec());
+    }
+}
+
 /// `v_td_pending` is `td_pending` on the view.
 #[verifier::spinoff_prover]
 pub(super) proof fn lemma_bridge_td_pending()
@@ -1045,6 +1067,9 @@ pub(super) proof fn lemma_step_accept(first: &PlainPacket, datagram_len: usize, 
     lemma_bridge_peer_tp_known_spec();
     lemma_bridge_crypto_base_spec();
     lemma_bridge_crypto_backlog();
+    lemma_bridge_streams_view();
+    lemma_bridge_dead_view();
+    lemma_bridge_events_spec();
 }
 
 /// `backlog_step_ensures`'s ensures over the views is `conn_step_backlog_step`.

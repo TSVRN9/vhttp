@@ -106,3 +106,54 @@ impl. The fixes belong to other owners or need a ruling, so each one is a carryo
   - h3_server_api.rs: `mem_h3s`, `allowed_h3s_send_err`.
   - h3_server_compose.rs: `lemma_h3s_mem_parts`'s `+ 0x10_0000`.
   - crates/h3/src/api.rs: `h3_resp_too_long` (`VARINT_MAX`).
+
+## 4. ConnApi's relations were satisfiable but too weak for the glue's streams-ended invariant (C9)
+
+Found 2026-12-08 by H34F3 while it planned `H3ServerG`'s `es` (the streams' last state, held once they end). Fixed by
+CONN-IF2 (rulings H34F-R7..R10).
+
+- **Defect**: three facts `H3ServerG`'s wf needs were true of `Connection` but missing from `ConnApi`.
+  1. No revival. `conn_peer_step` (conn/stream_count.rs) let any op that states it take `streams` from `None` to
+     fresh `Some`, including after a close. With `es` set, such a step hands the glue streams whose history and limits
+     are unrelated to h3's table and to the held events, so g1, `rel_ok` and `held_ok` fail. `lemma_conn_peer_step_trans`
+     already took "streams never come back after a close" as a requires.
+  2. `accept` did not say the connection is fresh: `conn_step_accept` stated nothing of `streams`, `dead` or `events`,
+     so the glue could not start with `es` empty.
+  3. `streams_fresh` lacked `forall x. !s.is_released(x)`, so the `None` to `Some` arm could not give `rel_ok`
+     (released implies receive side ended) for the new streams.
+
+  H34F3 proposed `dead` as the closed marker (Some->None gives `dead is Some`, None->Some requires `dead is None`,
+  every op keeps `dead` while both streams are `None`). That form is false: the teardown reaps `dead` to `None`
+  (`drop_dead`, reached from `backlog_step` through `pump_backlog` and from `free_teardown`), and `backlog_step` states
+  `conn_peer_step`. After a reap, a `dead is None` guard would allow revival again. The fix uses the phase, which nothing
+  resets: `conn_no_revival` (in `conn_peer_step` and `conn_peer_step_by`) gives no return to Open, Some->None leaves
+  Open, and None->Some only from Open (ruling H34F-R10).
+- **Escape**:
+  - SAT-OPEN's catch (`sat_ConnApi_open`, sc_conn_view's coverage) checks that every relation is satisfiable from a
+    Closing and an Open view. It does not check that the relations are strong enough for a client's invariant: a
+    relation that allows a revival is still satisfiable.
+  - H34F's review read the relations against the glue's design and found the gaps, but it judged the `dead` form by
+    reading too, and missed the reaping. Only a proof from the relations alone catches either.
+  - The interface was written from the `Connection` side, where `wf_streams` already links streams, `dead` and the
+    phase. The client sees only the relations, so a fact that `Connection`'s wf made obvious was never stated in them.
+- **Class**: C9 (composition gap). Each side held alone. `Connection` never revived its streams, and the glue's
+  design was sound given that fact, but nothing joined the two before the glue was planned. The `dead` proposal is a
+  second instance of the same kind: an invariant argued over a field (`dead`) whose lifetime is shorter than the
+  property it is meant to carry.
+- **Catch**: crates/quic/src/api_spec/conn_ended.rs, proved in Verus from `ConnApi`'s relations alone, with no
+  `Connection` in sight:
+  - per op, `lemma_ended_<op>`: `conn_ended(old)` (out of Open, no streams) and the op's relation give
+    `conn_ended(new)`, for all 19 step relations;
+  - `lemma_ended_by_close`: a Some->None step leaves the connection ended;
+  - `lemma_accept_fresh`: accept's connection has no streams, no dead streams and no event.
+
+  A relation too weak for the glue's `es` invariant fails there before any glue is written. Had the lemmas existed,
+  gaps 1 and 2 would have failed them, and so would the `dead` form, through `backlog_step`. This is the C25 row's
+  class-level catch (a per-method preservation lemma for the client's invariant), applied to `ConnApi` and the
+  streams-ended invariant. A new client invariant over `ConnApi` gets its own such module before its glue is planned.
+- **Evidence**:
+  - Revival allowed: conn/stream_count.rs `conn_peer_step` at 9e441af4, the None->Some arm with no guard.
+  - Reaping: conn/tls.rs `drop_dead` (`self.dead = None`), called through `reap_dead`, `free_send_td`,
+    `free_teardown_body` and `pump_backlog` (`backlog_step`).
+  - Accept: api_spec/conn_step.rs `conn_step_accept` at 9e441af4.
+  - `streams_fresh` at conn/stream_count.rs:33, against `Streams::new`'s ensures (streams/mod.rs).
