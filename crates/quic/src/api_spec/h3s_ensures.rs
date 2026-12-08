@@ -89,6 +89,7 @@ pub open spec fn v_fed(h0: SpecH3, evs: Seq<SpecStreamEvent>, h1: SpecH3) -> boo
 /// `H3Server::pump`'s postcondition over the view, text unchanged but for the arguments' views, less `wf`, `history_ok`
 /// (H3ServerApi::wf) and the cost. Stand-in for the H3-4 fill's `pump_ensures`; `h3s_step_pump` (h3s_compose.rs) composes it.
 pub open spec fn h3s_ensures_pump(old: SpecH3Server, new: SpecH3Server, a0: Seq<AppEvent>, a1: Seq<AppEvent>) -> bool {
+    &&& (new.v_conn_spec().rs is Some) == (old.v_conn_spec().rs is Some)
     &&& new.v_conn_spec().v_out_log() == old.v_conn_spec().v_out_log()
     &&& app_grew(a0, a1)
     // 2b obligation 2: nothing reaches h3 before `start`.
@@ -150,13 +151,13 @@ pub open spec fn h3s_ensures_send_response(old: SpecH3Server, new: SpecH3Server,
             && new.v_conn_spec() == old.v_conn_spec() && !old.v_idle_spec()
     &&& old.v_idle_spec() == !(r is Err && r->Err_0 == SendError::Busy)
     // h3's response is what was logged; a refusal logs nothing.
-    // The first piece is held whole (the glue's memory, `H3S_PIECE_CAP`), so a response over it is refused.
-    &&& r is Ok ==> !h3s_resp_over(resp)
     &&& r is Ok ==> exists|a: Seq<SpecOutput>| #[trigger] one_response_f(a, id, resp, fin)
             && forall|j: u64| #[trigger] new.v_emitted(j) == old.v_emitted(j) + writes_on(a, j)
     &&& r is Err ==> forall|j: u64| #[trigger] new.v_emitted(j) == old.v_emitted(j)
     &&& new.v_conn_spec().v_crypto_kept(old.v_conn_spec())
     &&& v_drained_kept(new.v_conn_spec(), old.v_conn_spec())
+    // The first piece is held whole (the glue's memory, `H3S_PIECE_CAP`), so a response over it is refused.
+    &&& r is Ok ==> !h3s_resp_over(resp)
 }
 
 /// `H3Server::shutdown`'s postcondition over the view, text unchanged but for the arguments' views, less `wf`, `history_ok`

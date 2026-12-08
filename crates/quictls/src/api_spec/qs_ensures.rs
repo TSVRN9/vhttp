@@ -51,9 +51,9 @@ verus! {
 /// `QuicServer::accept`'s postcondition over the view, text unchanged but for the arguments' views, less `wf` and the
 /// cost. Stand-in for T12's `accept_ensures` (the split's f_ensures replaces it with no change of meaning).
 pub open spec fn qs_ensures_accept(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, local_tp: TransportParams, a0: Seq<AppEvent>, a1: Seq<AppEvent>, res0: Option<SpecQuicServer>) -> bool {
-    &&& res0 matches Some(q) ==> q.v_one_rtt_forgotten()
+    &&& (res0 matches Some(q) ==> q.v_one_rtt_forgotten())
     &&& app_grew(a0, a1)
-    &&& res0 matches Some(q) ==> v_crypto_held_ok(q.v_conn_spec())
+    &&& (res0 matches Some(q) ==> v_crypto_held_ok(q.v_conn_spec()))
 }
 
 /// `QuicServer::receive`'s postcondition over the view, text unchanged but for the arguments' views, less `wf` and the
@@ -149,10 +149,10 @@ pub open spec fn qs_ensures_pump_backlog(old: SpecQuicServer, new: SpecQuicServe
     // backlog (the unread bytes at the one level it feeds: the lowest at or above TLS's with any), or the
     // connection leaves Open; the measure falls, so the shell's loop ends.
     &&& old.v_has_backlog_spec() ==> prog.1 >= 1 || prog.2 >= 1 || (prog.0 >= 1 && prog.0 >= (if old.v_pending_unread() < B_PUMP {
-            old.v_pending_unread()
-        } else {
-            B_PUMP as nat
-        })) || (old.v_conn_spec().v_phase_spec() is Open && !(new.v_conn_spec().v_phase_spec() is Open))
+                old.v_pending_unread()
+            } else {
+                B_PUMP as nat
+            })) || (old.v_conn_spec().v_phase_spec() is Open && !(new.v_conn_spec().v_phase_spec() is Open))
     &&& old.v_conn_spec().v_stream_backlog() ==> prog.2 >= 1
     &&& old.v_has_backlog_spec() ==> new.v_backlog_measure() < old.v_backlog_measure()
 }
@@ -162,16 +162,16 @@ pub open spec fn qs_ensures_pump_backlog(old: SpecQuicServer, new: SpecQuicServe
 pub open spec fn qs_ensures_transmit(old: SpecQuicServer, new: SpecQuicServer, now: u64, out0: Seq<u8>, out1: Seq<u8>, r: Option<PathId>) -> bool {
     &&& v_crypto_held_ok(new.v_conn_spec())
     &&& new.v_one_rtt_forgotten()
-    &&& r matches Some(q) ==> {
-            let l = new.v_conn_spec().v_out_log().last();
-            &&& new.v_conn_spec().v_out_log() == old.v_conn_spec().v_out_log().push(l)
-            &&& l.path == q
-            &&& out1 == rfc_protect_datagram(l, old.v_keys_spec())
-            &&& out1.len() <= out_datagram_len(l) <= MAX_DATAGRAM
-            &&& v_transmit_ok(old.v_conn_spec(), new.v_conn_spec(), l)
-        }
+    &&& (r matches Some(q) ==> {
+                let l = new.v_conn_spec().v_out_log().last();
+                &&& new.v_conn_spec().v_out_log() == old.v_conn_spec().v_out_log().push(l)
+                &&& l.path == q
+                &&& out1 == rfc_protect_datagram(l, old.v_keys_spec())
+                &&& out1.len() <= out_datagram_len(l) <= MAX_DATAGRAM
+                &&& v_transmit_ok(old.v_conn_spec(), new.v_conn_spec(), l)
+            })
     &&& r is None ==> out1 == Seq::<u8>::empty() && new.v_conn_spec().v_out_log()
-            == old.v_conn_spec().v_out_log() && new.v_conn_spec().v_acks_later(now)
+                == old.v_conn_spec().v_out_log() && new.v_conn_spec().v_acks_later(now)
     &&& now < u64::MAX && old.v_conn_spec().v_timers_later(now) ==> new.v_conn_spec().v_timers_later(now)
     &&& v_drained_kept(new.v_conn_spec(), old.v_conn_spec())
 }
@@ -226,8 +226,7 @@ pub open spec fn qs_ensures_send_response(old: SpecQuicServer, new: SpecQuicServ
     &&& v_drained_kept(new.v_conn_spec(), old.v_conn_spec())
 }
 
-/// `QuicServer::send_body`'s postcondition over the view, the same claims as `qs_ensures_send_response` (hand-written: the
-/// old `QuicServer` has no `send_body`; ruling H34-R5).
+/// `QuicServer::send_body`'s postcondition over the view, the same claims as `qs_ensures_send_response` (the old `QuicServer` has no `send_body`; ruling H34-R5).
 pub open spec fn qs_ensures_send_body(old: SpecQuicServer, new: SpecQuicServer, id: u64, data: Seq<u8>, fin: bool, a0: Seq<AppEvent>, a1: Seq<AppEvent>, r: Result<usize, SendError>) -> bool {
     &&& v_crypto_held_ok(new.v_conn_spec())
     &&& new.v_one_rtt_forgotten()

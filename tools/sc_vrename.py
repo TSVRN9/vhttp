@@ -59,7 +59,8 @@ H3S_METHODS = ['conn_spec', 'h3_spec', 'started_spec', 'idle_spec', 'emitted', '
 H3S_FREES = ['one_call', 'fed']
 QS_METHODS = ['conn_spec', 'keys_spec', 'tls_log', 'level_spec', 'one_rtt_forgotten', 'has_backlog_spec',
               'crypto_pending_spec', 'backlog_measure', 'pending_unread', 'fed_spec']
-QS_FREES = ['fed_kept', 'loads_ok']
+QS_FREES = ['fed_kept', 'loads_ok', 'report_code', 'spec_key_events', 'past_received', 'tls_unconsumed',
+            'key_changes_allowed_err', 'tp_allowed_err', 'complete_allowed_err', 'apply_allowed_err', 'feed_allowed_err']
 
 
 def conn_names():
@@ -76,11 +77,22 @@ def conn_names():
 
 
 ALL_RECVS = ['self', 'old', 'new', 'o', 'n', 'c', 'c0', 'c1', 'c2', 'c3', 'h0', 'h1', 'hm', 'hs', 'q', 's', 's1',
-             's2', 's3', 'm', 'a', 'b', 'conn', 'chain']
+             's2', 's3', 'm', 'a', 'b', 'conn', 'chain', 'w']
+
+
+def view_methods(rel):
+    """The accessors a view file defines (`impl Spec..` blocks' `spec fn v_<name>(&self`), so a new accessor needs no
+    edit here (req_answerable and req_body_open were missing from the lists above)."""
+    import os
+    p = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', rel)
+    return re.findall(r'spec fn v_(\w+)\(&self', open(p).read())
+
 
 def all_names():
     cm, cf = conn_names()
-    return cm + H3_METHODS + H3S_METHODS + QS_METHODS, cf + H3_FREES + H3S_FREES + QS_FREES
+    vm = (view_methods('crates/h3/src/api_spec/h3_view.rs') + view_methods('crates/quic/src/api_spec/h3s_view.rs')
+          + view_methods('crates/quictls/src/api_spec/qs_view.rs'))
+    return cm + H3_METHODS + H3S_METHODS + QS_METHODS + vm, cf + H3_FREES + H3S_FREES + QS_FREES
 
 
 if __name__ == '__main__':
