@@ -22,8 +22,8 @@ root	quictls::tp_allowed_err	fd6d1b97e3b1652741d40511b0e5aacbd106d8ec596bae21cec
 root	quictls::superseded_allowed_err	aee58a800d3974a5a07df7758c19460b4008b14f9779ad45b0255a2560738cb1
 root	quictls::key_changes_allowed_err	b6ae2e7a5f63459dc35bfd044138a143095957c19338e454ff1268da8768c3cb
 root	h3::line_allowed_err	df5a4749b8c7912ab2a4e8245bd0a3268f088901764ed3cd7c3d89840d3703b0
-root	h3::connect_allowed_err	2cf29dfd913dc61a480a9d5928a33610bbcd7a5fb3f5ed095b6a938cfe53c8e8
-root	h3::request_allowed_err	a3802f72099c463dcd0eea682f31b406ba137252f60e5254c2bddee4c01b2d96
+root	h3::connect_allowed_err	45db98e09059d6e186c9816197e5cdb729c6d19ecfd07bac935e3b71504b6767
+root	h3::request_allowed_err	e3ac4ac67069d22f1daa3c1ea86e7e58c1dfa75c2a90a2667b771cd355e2d899
 root	h3::allowed_uni_err	6c57bfafe414de761fcdc6353bf818028e19d60bd13b152c62035a725de6f57a
 root	tls::flight_kx_allowed_err	c6e3ed16fdcb007f1cb9aa5c622b6cf1bb162764cce92d7d0aa7ac2568669a6c
 root	quic::allowed_stream_write_err	d006f568d681af34270def9fb6e8716bffef346778f41d81772c65c7d2aa001b
@@ -220,12 +220,12 @@ name	h3::allowed_rest_err	h3::rfc_hdr	n	the HEADERS payload bytes still to come 
 name	h3::allowed_rest_err	h3::rfc_hdr	q	the HEADERS payload bytes already received; with the next n bytes they are the whole payload (RFC 9114 §7.2.2)
 name	h3::allowed_rest_err	h3::rfc_hdr	e	the error rfc_headers reports for the whole payload (RFC 9204 §4.5, RFC 9114 §4.1.2)
 name	h3::allowed_rest_err	h3::rfc_hdr	ev	the head or trailers event rfc_headers yields for the whole payload (RFC 9114 §4.1)
-root	h3::allowed_req_err	fc8789bac6742c4eaddcd5a9ac2738770baefb66b38a120a3e16c3b3e51514fd
-root	h3::allowed_rest_err	51b0580679ecef7f4c071b6fb75a5cbbbc130809db8577e6ed3d9ba67650cbe5
-root	h3::allowed_hdr_err	e084cf420c97505ce174b6dba80ac71fe3f731dcf060b8fcfe5223a0cdcc5a70
+root	h3::allowed_req_err	b647fe9b10ce1482bb08160f3dceab08a66f39d20bd8a6d367872e41884757c0
+root	h3::allowed_rest_err	6744de7284f25665958de2ae3b06ac11a623cd40560ea3375708518ccc4b25ce
+root	h3::allowed_hdr_err	981b8cebbd749170e55e3e64dbefbf748debaaeb0098dada0a11691d679d0d2f
 call	h3::allowed_section_err	h3::allowed_section_err	h3::rfc_decode_field_section_bounded	the HEADERS payload's field section decoded under the field section size limit: a prefix and field line representations (RFC 9204 §4.5), a reference beyond the Required Insert Count refused (RFC 9204 §2.2.3), the decoded size bounded (RFC 9114 §4.2.2)
 name	h3::allowed_section_err	h3::allowed_section_err	e	the error the section decoder reports at finish, compared with the one the RFC decode of the same payload reports (RFC 9204 §4.5, RFC 9114 §4.2.2)
-root	h3::allowed_section_err	e93d9cd07514df931e673cb09966b780a4cc3d76a8124d13aa47007ccfc929b5
+root	h3::allowed_section_err	0f8008b2e52c913dfe582f74d93fa4c2408ea8dd1a02d70b28c3b19065be7b05
 call	h3::allowed_uni_err	h3::allowed_uni_err	h3::rfc_uni_stream	the peer unidirectional stream's events and connection error for its bytes and FIN, RFC 9114 §6.2's stream types, §6.2.1's control stream and §7.2's frames and RFC 9204 §4.2's encoder and decoder streams as the uni spec transcribes them
 name	h3::allowed_uni_err	h3::allowed_uni_err	e	the error code the caller reports, compared with the one the uni spec reports for the same bytes and FIN (RFC 9114 §6.2.1, §7.2.4, RFC 9204 §4.2)
 call	quic::stream_check_allowed_err	quic::stream_check_allowed_err	quic::rfc_stream_frame_check	the direction, creation and limit table of RFC 9000 §19.4, §19.5, §19.8, §19.10, §19.13 and §4.6 over the frame's stream ID, each row cited at its site; its reads are the frame's stream ID and the IDs we opened and the limits we sent (StreamIds), which RFC 9000 §4.6 and §2.1 name

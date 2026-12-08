@@ -25,7 +25,7 @@ fn bytes_of(s: &Section, i: usize, name: bool) -> Vec<u8> {
 
 /// Feeds `p` in chunks of `k` bytes and checks the result against the whole-buffer decoder.
 fn check(p: &[u8], k: usize) {
-    let want = decode_field_section_bounded(p, 65536).0;
+    let want = decode_field_section_bounded(p, 32768).0;
     let mut d = SectionDec::new();
     for c in p.chunks(k.max(1)) {
         d.step_b(c, Tracked::assume_new());

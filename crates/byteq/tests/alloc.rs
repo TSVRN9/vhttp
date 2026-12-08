@@ -239,7 +239,7 @@ fn into_bytes_moves() {
     assert_eq!((c1[0] - c0[0], c1[2] - c0[2]), (0, 0), "no allocation, no realloc");
 }
 
-/// 9b5 O4: 2,048 pushes allocate the outer slots once and one chunk per 32, never realloc; `get` and `replace_w` read
+/// 9b5 O4: MAX_LINES pushes allocate the outer slots once and one chunk per CHUNK, never realloc; `get` and `replace_w` read
 /// and write in place.
 #[test]
 fn chunks_push_get() {
@@ -252,8 +252,8 @@ fn chunks_push_get() {
         assert_eq!(c.len(), i + 1);
     }
     let c1 = counts();
-    assert_eq!(c1[0] - c0[0], 1 + n.div_ceil(32), "the outer slots, then one chunk per 32");
-    assert_eq!(c1[1] - c0[1], 64 * std::mem::size_of::<byteq::capvec::Slot<CapVec<u64>>>() + n.div_ceil(32) * 32 * 8, "exact capacities");
+    assert_eq!(c1[0] - c0[0], 1 + n.div_ceil(byteq::chunks::CHUNK), "the outer slots, then one chunk per 32");
+    assert_eq!(c1[1] - c0[1], byteq::chunks::MAX_CHUNKS * std::mem::size_of::<byteq::capvec::Slot<CapVec<u64>>>() + n.div_ceil(byteq::chunks::CHUNK) * byteq::chunks::CHUNK * 8, "exact capacities");
     assert_eq!((c1[2] - c0[2], c1[3] - c0[3]), (0, 0), "no realloc, no free");
     for i in 0..n {
         assert_eq!(*c.get(i), 7 * i as u64);

@@ -106,7 +106,7 @@ pub open spec fn ix_bytes(n: nat) -> nat {
     }
 }
 
-/// An index's most requested bytes (12,288).
+/// An index's most requested bytes (6,144).
 pub open spec fn index_bytes_max() -> nat {
     2 * (MAX_CHUNKS * CHUNKS_SLOT_BYTES + MAX_CHUNKS * CHUNK * IX_BYTES) as nat
 }

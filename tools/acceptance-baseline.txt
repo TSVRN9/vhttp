@@ -89,6 +89,7 @@ h3::process_decoder_stream_b split-of h3::process_decoder_stream
 h3::process_encoder_stream_b split-of h3::process_encoder_stream
 h3::validate_request_b split-of h3::validate_request
 h3::RequestStream::advance_b split-of h3::RequestStream::advance
+h3::RequestStream::advance_buf_b split-of h3::RequestStream::advance
 h3::UniStream::parse_direct_b split-of h3::UniStream::parse_direct
 h3::UniStream::settle_b split-of h3::UniStream::settle
 h3::control_frame_b split-of h3::control_frame

@@ -126,7 +126,7 @@ pub proof fn lemma_turn_cost(d: nat, d_out: nat, n: nat)
     quictls::api::lemma_qs_cost_values();
     quic::api::cost::lemma_conn_cost_values();
     lemma_turn_values();
-    assert(h3::api::cost_log2(0x180_0000) == 24) by (compute);
+    assert(h3::api::cost_log2(0x124_0000) == 24) by (compute);
     assert(h3::api::cost_log2(0) == 0);
     assert(quic::api::cost::log2(0x1_0000) == 16) by (compute);
     let a = quictls::api::c_qs_byte();
@@ -145,13 +145,13 @@ pub proof fn lemma_turn_cost(d: nat, d_out: nat, n: nat)
     assert(u >= 0x400_0000_0000);
     // the datagram unit: two calls on the datagram's bytes at `a` each fit `t` per byte
     assert(x_qs_one(d + MAX_DATAGRAM as nat) == a * (d + 1201) + lq);
-    assert(quictls::api::x_qs_accept(d) == a * (d + 1) + l0 + 0x180_0000);
+    assert(quictls::api::x_qs_accept(d) == a * (d + 1) + l0 + 0x124_0000);
     assert(a * (d + 1) + a * (d + 1201) <= t * (d + 1) + a * 1200) by (nonlinear_arith)
         requires
             a == 0x200_0000,
             t == 0x800_0000,
     ;
-    assert(l0 + 0x180_0000 + a * 1200 + lq + ex <= 0x400_0000_0000) by (nonlinear_arith)
+    assert(l0 + 0x124_0000 + a * 1200 + lq + ex <= 0x400_0000_0000) by (nonlinear_arith)
         requires
             a == 0x200_0000,
             lq == 0x8000_0000 + 0x1_0000 * 25,

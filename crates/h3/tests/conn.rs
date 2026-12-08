@@ -148,7 +148,7 @@ fn start_sends_settings() {
     assert_eq!(fr.len(), 1);
     assert_eq!(
         parse_frame_payload(fr[0].0, &fr[0].1).0,
-        Ok(Frame::Settings(vec![(6, 65536), (0x21, 0)]))
+        Ok(Frame::Settings(vec![(6, 32768), (0x21, 0)]))
     );
     // A second start writes nothing (a second SETTINGS is H3_FRAME_UNEXPECTED at the peer).
     c.start(&mut out);
