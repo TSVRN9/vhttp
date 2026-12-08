@@ -1500,6 +1500,25 @@ pub fn chain_x(chain: &Vec<Vec<u8>>, pk: &PubKey) -> (r: (Result<Vec<u16>, LoadE
 }
 
 /// `load`'s parts add up to `c_load`: `args` and `listen_x`, `certs_x`, `keyfile_x`, `key_x`, `chain_x`, `build_config`.
+/// `c_load` minus the chain's checks and the configuration.
+pub open spec fn c_pre(sa: Seq<Seq<u8>>, sf: Seq<Seq<u8>>, fc: nat, fk: nat) -> nat {
+    12 * sa.len() + 4 * tot(sa) + 4 + 23 * fc + 13 * fk + 30 + c_key(2 * tot(sf))
+}
+
+proof fn lemma_c_load_end(sa: Seq<Seq<u8>>, sf: Seq<Seq<u8>>, fc: nat, fk: nat, n: nat, t: nat, wp: nat, w5: nat, w6: nat)
+    requires
+        wp <= c_pre(sa, sf, fc, fk),
+        w5 <= 710 * n + 145 * t,
+        w6 <= c_build_config(cfg_cand(sa, sf)),
+        fc <= tot(sf),
+        fk <= tot(sf),
+        n <= tot(sf),
+        t <= tot(sf),
+    ensures
+        wp + w5 + w6 <= c_load(sa, sf),
+{
+}
+
 proof fn lemma_c_load(
     sa: Seq<Seq<u8>>,
     sf: Seq<Seq<u8>>,
@@ -1669,17 +1688,71 @@ fn load_back(argv: &[Vec<u8>], files: &[Vec<u8>], a: Args, listen: Addr, chain: 
         Err(e) => return (Err(e), Ghost(work)),
         Ok(x) => x,
     };
+    proof {
+        assert(work == w0 + w2 + w3 + w4);
+        assert(work <= c_pre(sa, sf, fc, fk));
+    }
+    load_end(argv, files, a, listen, chain, key, pk, Ghost(kd@), Ghost(opt_view(kc)), Ghost(work))
+}
+
+/// `load`'s last part, from the checked key on: the chain's checks and the configuration. `wp` is the work spent.
+#[verifier::spinoff_prover]
+fn load_end(argv: &[Vec<u8>], files: &[Vec<u8>], a: Args, listen: Addr, chain: Vec<Vec<u8>>, key: SigningKey, pk: PubKey, Ghost(kdv): Ghost<Seq<u8>>, Ghost(kcv): Ghost<Option<Seq<u8>>>, Ghost(wp): Ghost<nat>) -> (r: (Result<Loaded, LoadErr>, Ghost<nat>))
+    requires
+        spec_args(argv@.map_values(|v: Vec<u8>| v@)) == Some(a@),
+        files@.len() == argv@.len(),
+        a.cert < files@.len(),
+        a.key < files@.len(),
+        spec_listen(argv@.map_values(|v: Vec<u8>| v@), a@) == Some(listen),
+        spec_certs(files@[a.cert as int]@) == Some(chain.deep_view()),
+        chain@.len() >= 1,
+        chain@.len() <= files@[a.cert as int]@.len(),
+        tot(chain.deep_view()) <= files@[a.cert as int]@.len(),
+        spec_keyfile(files@[a.key as int]@) == Some((kdv, kcv)),
+        spec_key(kdv, kcv) == Ok::<(SpecSigningKey, SpecSpki), LoadErr>((key@, pk@)),
+        wp <= c_pre(
+            argv@.map_values(|v: Vec<u8>| v@),
+            files@.map_values(|v: Vec<u8>| v@),
+            files@[a.cert as int]@.len(),
+            files@[a.key as int]@.len(),
+        ),
+    ensures
+        match r.0 {
+            Ok(l) => spec_load(argv@.map_values(|v: Vec<u8>| v@), files@.map_values(|v: Vec<u8>| v@)) == Ok::<
+                SpecLoad,
+                LoadErr,
+            >(SpecLoad { chains: l.cfg@, listen: l.listen }) && l.cfg@ == config_of(
+                argv@.map_values(|v: Vec<u8>| v@),
+                files@.map_values(|v: Vec<u8>| v@),
+            )->Some_0.chains,
+            Err(e) => allowed_load_err(argv@.map_values(|v: Vec<u8>| v@), files@.map_values(|v: Vec<u8>| v@), e),
+        },
+        r.1@ <= c_load(argv@.map_values(|v: Vec<u8>| v@), files@.map_values(|v: Vec<u8>| v@)),
+{
+    let ghost sa = argv@.map_values(|v: Vec<u8>| v@);
+    let ghost sf = files@.map_values(|v: Vec<u8>| v@);
+    let ghost mut work: nat = wp;
+    let ghost fc = files@[a.cert as int]@.len();
+    let ghost fk = files@[a.key as int]@.len();
+    let ghost cn = chain@.len();
+    let ghost ct = tot(chain.deep_view());
+    proof {
+        assert(sf[a.cert as int] == files@[a.cert as int]@);
+        assert(sf[a.key as int] == files@[a.key as int]@);
+        lemma_tot_ge(sf, a.cert as int);
+        lemma_tot_ge(sf, a.key as int);
+    }
     let (cs_r, Ghost(w5)) = chain_x(&chain, &pk);
     proof {
         work = work + w5;
-        lemma_c_load(sa, sf, fc, fk, cn, ct, w0, w1, w2, w3, w4, w5, 0);
+        lemma_c_load_end(sa, sf, fc, fk, cn, ct, wp, w5, 0);
     }
     let cs = match cs_r {
         Err(e) => return (Err(e), Ghost(work)),
         Ok(s) => s,
     };
     proof {
-        lemma_key_wf(kd@, opt_view(kc));
+        lemma_key_wf(kdv, kcv);
         lemma_chain_ok(chain.deep_view(), pk@);
     }
     let cc = CertChain { der: chain, chain_schemes: cs, key };
@@ -1696,7 +1769,7 @@ fn load_back(argv: &[Vec<u8>], files: &[Vec<u8>], a: Args, listen: Addr, chain: 
         work = work + w6;
         assert(vd =~= seq![ccv]);
         assert(cfg_cand(sa, sf) == seq![ccv]);
-        lemma_c_load(sa, sf, fc, fk, cn, ct, w0, w1, w2, w3, w4, w5, w6);
+        lemma_c_load_end(sa, sf, fc, fk, cn, ct, wp, w5, w6);
     }
     match bc {
         None => (Err(LoadErr::ChainSize), Ghost(work)),
