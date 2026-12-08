@@ -1094,7 +1094,7 @@ mod tests {
                 let hh: [u8; 32] = em[223..255].try_into().unwrap();
                 let mask = mgf1_exec(&hh, 223).0;
                 let salt: Vec<u8> = em[191..223].iter().zip(&mask[191..]).map(|(a, b)| a ^ b).collect();
-                assert_eq!(emsa_pss_encode_exec(&hex(t.get("msg").str()), 2047, &salt), em, "tcId {}", t.get("tcId").num());
+                assert_eq!(emsa_pss_encode_exec(&hex(t.get("msg").str()), 2047, &salt).0, em, "tcId {}", t.get("tcId").num());
                 count += 1;
             }
         }
