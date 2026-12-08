@@ -512,6 +512,47 @@ impl Connection {
         }
     }
 
+    /// `streams_quiet` composes.
+    pub(super) proof fn lemma_quiet_trans(a: Connection, b: Connection, c: Connection)
+        requires
+            Connection::streams_quiet(a, b),
+            Connection::streams_quiet(b, c),
+        ensures
+            Connection::streams_quiet(a, c),
+    {
+        if let Some(s0) = a.streams {
+            let s1 = b.streams->0;
+            let s2 = c.streams->0;
+            if s0 != s1 && s1 != s2 {
+                let e = Seq::<SpecStreamEvent>::empty();
+                lemma_peer_quiet(s0, s1);
+                lemma_peer_quiet(s1, s2);
+                lemma_peer_step_trans(s0, s1, s2, e, e);
+                assert(e + e =~= e);
+                reveal(peer_quiet);
+            }
+        }
+    }
+
+    /// A delivery, then a quiet step with the events as they were, is a delivery.
+    pub(super) proof fn lemma_delivered_quiet(o: Connection, c1: Connection, c2: Connection)
+        requires
+            Connection::streams_delivered(o, c1),
+            Connection::streams_quiet(c1, c2),
+            c2.events == c1.events,
+        ensures
+            Connection::streams_delivered(o, c2),
+    {
+        if let Some(s0) = o.streams {
+            let s1 = c1.streams->0;
+            let s2 = c2.streams->0;
+            if s1 != s2 {
+                lemma_peer_quiet(s1, s2);
+                lemma_peer_step_trans_empty(s0, s1, s2, ev_pushed(o.events@, c1.events@));
+            }
+        }
+    }
+
     /// `streams_quiet` with nothing appended is `streams_rx`.
     pub(super) proof fn lemma_rx_quiet(o: Connection, c: Connection)
         requires
@@ -593,6 +634,70 @@ impl Connection {
                 assert(s1.wf() && peer_step(s0, s1, n));
             }
         }
+    }
+
+    /// QS4-R2: the transmit chain's streams (`poll_transmit_b`): nothing appended, the streams kept, stepped without a
+    /// receive event (`poll_frames` may raise the peer limits) or closed (to `dead`); none created.
+    pub open(super) spec fn streams_tx(o: Connection, c: Connection) -> bool {
+        &&& c.events == o.events
+        &&& Connection::no_revival(o, c)
+        &&& match o.streams {
+            Some(s0) => match c.streams {
+                Some(s1) => peer_step(s0, s1, Seq::<SpecStreamEvent>::empty()),
+                None => exists|s1: Streams| s1.wf() && #[trigger] peer_step(s0, s1, Seq::<SpecStreamEvent>::empty()),
+            },
+            None => c.streams is None,
+        }
+    }
+
+    /// `streams_cut` is `streams_tx`.
+    pub(super) proof fn lemma_stx_cut(o: Connection, c: Connection)
+        requires
+            o.wf(),
+            Connection::streams_cut(o, c),
+        ensures
+            Connection::streams_tx(o, c),
+    {
+        reveal(parts::wf_streams);
+        assert(o.wf_streams());
+        if let Some(s0) = o.streams {
+            lemma_peer_step_refl(s0, Seq::<SpecStreamEvent>::empty());
+        }
+    }
+
+    /// `streams_tx` composes.
+    pub(super) proof fn lemma_stx_trans(a: Connection, b: Connection, c: Connection)
+        requires
+            Connection::streams_tx(a, b),
+            Connection::streams_tx(b, c),
+        ensures
+            Connection::streams_tx(a, c),
+    {
+        let e = Seq::<SpecStreamEvent>::empty();
+        if let Some(s0) = a.streams {
+            if let Some(s1) = b.streams {
+                if let Some(s2) = c.streams {
+                    lemma_peer_step_trans_empty(s0, s1, s2, e);
+                } else {
+                    let s2 = choose|s2: Streams| s2.wf() && #[trigger] peer_step(s1, s2, e);
+                    lemma_peer_step_trans_empty(s0, s1, s2, e);
+                }
+            }
+        }
+    }
+
+    /// `streams_tx` is `conn_peer_step` over the view.
+    pub(super) proof fn lemma_conn_tx(o: Connection, c: Connection)
+        requires
+            c.wf(),
+            Connection::streams_tx(o, c),
+        ensures
+            conn_peer_step(o.view_spec(), c.view_spec()),
+    {
+        Connection::lemma_no_revival(o, c);
+        let ev = o.events@;
+        assert(ev_pushed(ev, ev) =~= Seq::<SpecStreamEvent>::empty());
+        assert(event_views(ev) + ev_pushed(ev, ev) =~= event_views(ev));
     }
 
     /// An application op followed by a quiet one (`stream_write`'s write, then its flush).

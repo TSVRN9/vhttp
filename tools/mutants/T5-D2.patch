@@ -1,8 +1,8 @@
 diff --git a/crates/quictls/src/server/glue.rs b/crates/quictls/src/server/glue.rs
-index f908681e..090058b0 100644
+index 42cf4340..2a5a42cc 100644
 --- a/crates/quictls/src/server/glue.rs
 +++ b/crates/quictls/src/server/glue.rs
-@@ -707,7 +707,6 @@ impl<'a> QuicServer<'a> {
+@@ -717,7 +717,6 @@ impl<'a> QuicServer<'a> {
          // `Complete` gives 1-RTT keys, above Initial too: TLS leaves Initial there if the batch has
          // no `Secrets { Handshake }`.
          if (to_hs || done) && self.unconsumed(Level::Initial, PacketKind::Initial) {

@@ -121,6 +121,7 @@ impl Connection {
             forall|i: int| 0 <= i < packets@.len() ==> plain_wf(#[trigger] packets@[i]@),
             error matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
         ensures
+            final(self).budgeted() == old(self).budgeted(),
             Self::on_datagram_ensures(*old(self), *final(self), path, datagram_len, packets, error, now, rand, r),
     {
         self.on_datagram_body(path, datagram_len, packets, error, now, rand)
@@ -147,6 +148,7 @@ impl Connection {
             forall|i: int| 0 <= i < packets@.len() ==> plain_wf(#[trigger] packets@[i]@),
             error matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
         ensures
+            final(self).budgeted() == old(self).budgeted(),
             final(self).wf(),
             final(self).settled(),
             final(self).out_log() == old(self).out_log(),
@@ -219,6 +221,7 @@ impl Connection {
             *final(self) == (Connection { now: final(self).now, chal_used: 0, ..*old(self) }),
             final(self).now >= old(self).now,
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_parts); }
         if now > self.now {
@@ -249,6 +252,7 @@ impl Connection {
             r is Some ==> final(self).paths.path(path).responses == old(self).paths.path(path).responses,
             *final(self) == (Connection { now: final(self).now, chal_used: final(self).chal_used, paths: final(self).paths, ..*old(self) }),
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_parts); }
         self.stamp(now);
@@ -326,6 +330,7 @@ impl Connection {
             packets@.len() == 0 && old(self).phase_spec() is Open ==> (!(error matches Some((_, h))
                 && old(self).gate_spec(path, datagram_len, &h)) ==> *final(self) == *old(self)),
             r@ <= c_unit() * plains_load(crate::protect::plains_view(packets@)),
+            final(self).budgeted() == old(self).budgeted(),
     {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         let ghost g = plains_crypto(crate::protect::plains_view(packets@));
@@ -372,6 +377,7 @@ impl Connection {
             }
             for p in it: packets
                 invariant
+                    self.budgeted() == old(self).budgeted(),
                     it.seq() == ps,
                     g == plains_crypto(crate::protect::plains_view(ps)),
                     self.wf(),
@@ -464,6 +470,7 @@ impl Connection {
             r.0 matches Some(kn) ==> final(self).phase_spec() is Open && kn == final(self).paths.has(path),
             // The packet's (`on_packet`).
             r.1@ <= c_unit() * plain_load(p@),
+            final(self).budgeted() == old(self).budgeted(),
     {
         let ghost g = frames_crypto(p@.frames);
         let ghost mut work: nat = 0;
@@ -546,6 +553,7 @@ impl Connection {
             h.dcid@ == first@ && old(self).gate_spec(path, len, h) && old(self).paths.has(path)
                 ==> final(self).phase_spec() is Closing,
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
             Connection::streams_cut(*old(self), *final(self)),
     {
         if !(eq_bytes(h.dcid.as_slice(), first) && self.gate_packet(path, len, h)) {
@@ -579,6 +587,7 @@ impl Connection {
             final(self).rx_kept(*old(self)),
             ok ==> final(self).paths.has(path),
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
             final(self).streams == old(self).streams,
             final(self).events == old(self).events,
     {
@@ -589,6 +598,78 @@ impl Connection {
         let ghost s0 = *self;
         if !self.paths.insert(path) {
             return false;
+        }
+        // QC6A2-R4: the recovery's slot for the new path (`wf_pn`'s path tie).
+        let ghost s1 = *self;
+        if let Some(r) = &mut self.rs {
+            let ghost r0 = *r;
+            proof {
+                reveal(parts::wf_pn);
+                assert(!s0.paths.ids().contains(path));
+                assert(!r.view().cc.contains_key(path));
+                assert(r.view().cc.dom().len() == s0.paths.ids().len());
+            }
+            r.add_path_core(path);
+            proof {
+                reveal(parts::wf_pn);
+                reveal(rs_pend_of);
+                assert(r.view().cc.dom().len() == r0.view().cc.dom().len() + 1);
+                assert(s0.wf_pn());
+                assert(s1.paths.ids() =~= s0.paths.ids().push(path));
+                assert(r0 == s0.rs->0);
+                assert(r.view().cc.dom().len() == s1.paths.ids().len());
+                assert(r.wf());
+                assert(r.view().space_gen == r0.view().space_gen);
+                assert(r.store(PacketKind::Initial).next_pn_spec() == r0.store(PacketKind::Initial).next_pn_spec());
+                assert(r.store(PacketKind::Handshake).next_pn_spec() == r0.store(PacketKind::Handshake).next_pn_spec());
+                assert(r.store(PacketKind::OneRtt).next_pn_spec() == r0.store(PacketKind::OneRtt).next_pn_spec());
+                assert forall|q: PathId| #[trigger] s1.paths.ids().contains(q) <==> r.view().cc.contains_key(q) by {
+                    let n = s0.paths.ids().len() as int;
+                    assert(s1.paths.ids()[n] == path);
+                    if s1.paths.ids().contains(q) {
+                        let i = choose|i: int| 0 <= i < s1.paths.ids().len() && s1.paths.ids()[i] == q;
+                        if i < n {
+                            assert(s0.paths.ids()[i] == q);
+                        }
+                    }
+                    if s0.paths.ids().contains(q) {
+                        let j = choose|j: int| 0 <= j < n && s0.paths.ids()[j] == q;
+                        assert(s1.paths.ids()[j] == q);
+                    }
+                    assert(r.view().cc.contains_key(q) == (q == path || r0.view().cc.contains_key(q)));
+                }
+                assert(rs_pend_of(Some(*r)) == rs_pend_of(Some(r0)));
+                assert(r.view().backlog == r0.view().backlog && r.view().teardown == r0.view().teardown);
+            }
+        }
+        proof {
+            reveal(parts::wf_pn);
+            reveal(parts::wf_pieces);
+            reveal(rs_pend_of);
+            assert(s0.wf_pn());
+            assert(self.out_log@ == s0.out_log@ && self.sent_i == s0.sent_i && self.sent_h == s0.sent_h && self.sent_1 == s0.sent_1);
+            assert(self.live_i == s0.live_i && self.live_h == s0.live_h);
+            if self.rs is None {
+                assert(s0.rs is None);
+            } else {
+                let r = self.rs->0;
+                let r0 = s0.rs->0;
+                assert(s0.rs is Some);
+                assert(r.wf());
+                assert(r.view().cc.dom().len() == self.paths.ids().len());
+                assert forall|q: PathId| #[trigger] self.paths.ids().contains(q) <==> r.view().cc.contains_key(q) by {}
+                assert(r.view().space_gen == r0.view().space_gen);
+                assert(r.store(PacketKind::Initial) == r0.store(PacketKind::Initial));
+                assert(r.store(PacketKind::Handshake) == r0.store(PacketKind::Handshake));
+                assert(r.store(PacketKind::OneRtt) == r0.store(PacketKind::OneRtt));
+                assert(r.store(PacketKind::Initial).next_pn_spec() == self.sent_i.next_pn_spec());
+                assert(r.store(PacketKind::Handshake).next_pn_spec() == self.sent_h.next_pn_spec());
+                assert(r.store(PacketKind::OneRtt).next_pn_spec() == self.sent_1.next_pn_spec());
+                assert(self.live_i ==> r.view().space_gen[crate::api::recovery::sp(PacketKind::Initial)] == 0);
+                assert(self.live_h ==> r.view().space_gen[crate::api::recovery::sp(PacketKind::Handshake)] == 0);
+            }
+            assert(self.wf_pn());
+            assert(self.wf_pieces());
         }
         proof {
             let log = self.out_log@;
@@ -666,6 +747,7 @@ impl Connection {
             *final(self) == (Connection { paths: final(self).paths, ..*old(self) }),
             final(self).paths.path(path).responses == old(self).paths.path(path).responses,
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_parts); }
         let ghost s0 = *self;
@@ -691,6 +773,7 @@ impl Connection {
             final(self).peer_used_kept(*old(self)),
             final(self).crypto_kept(*old(self)),
             r@ <= crate::avl::c_join2() * 127 + 1 + c_sfree(),
+            final(self).budgeted() == old(self).budgeted(),
     {
         proof { reveal(parts::wf_parts); }
         let ghost s0 = *self;
@@ -883,6 +966,7 @@ impl Connection {
             final(self).out_log() == old(self).out_log(),
             final(self).crypto_kept(*old(self)),
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
             final(self).streams == old(self).streams,
             final(self).events == old(self).events,
     {
@@ -931,6 +1015,7 @@ impl Connection {
                 == Some(p.dcid@),
             final(self).crypto_kept_g(*old(self), frames_crypto(p@.frames)),
             r.1@ <= c_unit() * plain_load(p@),
+            final(self).budgeted() == old(self).budgeted(),
     {
         let ghost g = frames_crypto(p@.frames);
         let ghost mut work: nat = 0;
@@ -991,6 +1076,7 @@ impl Connection {
             final(self).paths.path(path).peer_used == Some(dcid@),
             final(self).crypto_kept(*old(self)),
             r@ <= crate::avl::c_join2() * 127 + 1 + c_sfree(),
+            final(self).budgeted() == old(self).budgeted(),
     {
         proof { reveal(parts::wf_parts); }
         let ghost mut work: nat = 0;
@@ -1053,6 +1139,7 @@ impl Connection {
             final(self).frames_kept_g(*old(self), frames_crypto(frames_view(frames@))),
             r.0 matches Err(c) ==> c <= VARINT_MAX,
             r.1@ <= c_unit() * frames_load(frames_view(frames@)),
+            final(self).budgeted() == old(self).budgeted(),
     {
         let ghost fs = frames@;
         let ghost mut work: nat = 0;
@@ -1061,6 +1148,7 @@ impl Connection {
         }
         for f in it: frames
             invariant
+                self.budgeted() == old(self).budgeted(),
                 self.amp_grew(*old(self)),
                 self.wf(),
                 self.settled(),
@@ -1133,6 +1221,7 @@ impl Connection {
             final(self).frames_kept_g(*old(self), frame_crypto(f@)),
             r.0 matches Err(c) ==> c <= VARINT_MAX,
             r.1@ <= c_unit() * frame_load(f@),
+            final(self).budgeted() == old(self).budgeted(),
     {
         // The stream family reaches only 1-RTT, so `wf`'s `complete` clause gives `streams`.
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
@@ -1237,12 +1326,19 @@ impl Connection {
             // Nothing handed over: nothing freed, nothing done.
             packets@.len() == 0 && error is None ==> old(bud).n() - final(bud).n() <= 0,
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
+            conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
             // QS4-R2: the streams take a step (`conn_peer_step`), the peer limits kept.
             conn_peer_step(old(self).view_spec(), final(self).view_spec()),
             conn_limits_kept(old(self).view_spec(), final(self).view_spec()),
     {
-        self.on_datagram_body_b(path, datagram_len, packets, error, now, rand, Tracked(bud));
-        proof { Connection::lemma_conn_rx(*old(self), *self); }
+        let ghost o_rk = *self;
+        let r_rk = {
+            self.on_datagram_body_b(path, datagram_len, packets, error, now, rand, Tracked(bud));
+            proof { Connection::lemma_conn_rx(*old(self), *self); }
+        };
+        proof { lemma_rs_kept_view(o_rk, *self); }
+        r_rk
     }
 
     #[verifier::spinoff_prover]
@@ -1297,6 +1393,7 @@ impl Connection {
             packets@.len() == 0 && old(self).phase_spec() is Open ==> (!(error matches Some((_, h))
                 && old(self).gate_spec(path, datagram_len, &h)) ==> final(self).phase_spec() is Open),
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
             Connection::streams_rx(*old(self), *final(self)),
     {
         let ghost pv = crate::protect::plains_view(packets@);
@@ -1369,6 +1466,7 @@ impl Connection {
                 && old(self).gate_spec(path, datagram_len, &h)) ==> *final(self) == *old(self)),
             old(bud).n() - final(bud).n() <= c_unit() * plains_load(crate::protect::plains_view(packets@)),
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
             Connection::streams_rx(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
@@ -1423,6 +1521,7 @@ impl Connection {
                 invariant
                     Connection::streams_rx(s1, *self),
                     self.budgeted() == old(self).budgeted(),
+                    Connection::rs_kept(*old(self), *self),
                     self.budgeted(),
                     it.seq() == ps,
                     g == plains_crypto(crate::protect::plains_view(ps)),
@@ -1524,6 +1623,7 @@ impl Connection {
             // The packet's (`on_packet`).
             old(bud).n() - final(bud).n() <= c_unit() * plain_load(p@),
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
             Connection::streams_rx(*old(self), *final(self)),
     {
         let ghost g = frames_crypto(p@.frames);
@@ -1601,6 +1701,7 @@ impl Connection {
             final(self).crypto_kept(*old(self)),
             old(bud).n() - final(bud).n() <= c_disc(),
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
             final(self).streams == old(self).streams,
             final(self).events == old(self).events,
     {
@@ -1645,6 +1746,7 @@ impl Connection {
             final(self).crypto_kept_g(*old(self), frames_crypto(p@.frames)),
             old(bud).n() - final(bud).n() <= c_unit() * plain_load(p@),
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
             Connection::streams_rx(*old(self), *final(self)),
     {
         let ghost g = frames_crypto(p@.frames);
@@ -1705,6 +1807,7 @@ impl Connection {
             final(self).crypto_kept(*old(self)),
             old(bud).n() - final(bud).n() <= c_disc(),
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
             Connection::streams_cut(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_parts); }
@@ -1767,6 +1870,7 @@ impl Connection {
             r matches Err(c) ==> c <= VARINT_MAX,
             old(bud).n() - final(bud).n() <= c_unit() * frames_load(frames_view(frames@)),
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
             Connection::streams_rx(*old(self), *final(self)),
     {
         let ghost fs = frames@;
@@ -1779,6 +1883,7 @@ impl Connection {
             invariant
                 Connection::streams_rx(*old(self), *self),
                 self.budgeted() == old(self).budgeted(),
+                Connection::rs_kept(*old(self), *self),
                 self.budgeted(),
                 self.amp_grew(*old(self)),
                 self.wf(),
@@ -1859,6 +1964,7 @@ impl Connection {
             r matches Err(c) ==> c <= VARINT_MAX,
             old(bud).n() - final(bud).n() <= c_unit() * frame_load(f@),
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
             Connection::streams_rx(*old(self), *final(self)),
     {
         // The stream family reaches only 1-RTT, so `wf`'s `complete` clause gives `streams`.

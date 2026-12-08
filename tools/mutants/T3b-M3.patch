@@ -1,8 +1,8 @@
 diff --git a/crates/quictls/src/server/glue.rs b/crates/quictls/src/server/glue.rs
-index f908681e..84e82521 100644
+index 42cf4340..650be6cf 100644
 --- a/crates/quictls/src/server/glue.rs
 +++ b/crates/quictls/src/server/glue.rs
-@@ -179,6 +179,22 @@ impl<'a> QuicServer<'a> {
+@@ -183,6 +183,22 @@ impl<'a> QuicServer<'a> {
              self.sync_keys();
              return false;
          }

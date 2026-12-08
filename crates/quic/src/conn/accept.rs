@@ -42,6 +42,7 @@ impl Connection {
                 > MAX_CID_LEN || !local_tp_ok(local_tp@)),
             r matches Some(c) ==> c.wf() && c.out_log() == Seq::<SpecOutDatagram>::empty(),
             r matches Some(c) ==> c.settled(),
+            r matches Some(c) ==> c.paths.ids() == seq![path],
             r matches Some(c) ==> c.odcid_spec() == first.dcid@,
             //= https://www.rfc-editor.org/rfc/rfc9000#section-7.3
             //# a mismatch between values received from a peer in these transport
@@ -129,7 +130,6 @@ impl Connection {
             lemma_pieces_init();
             lemma_padd(pend_empty(), pend_empty(), PacketKind::Initial, Multiset::empty());
             reveal(rs_pend_of);
-            reveal(super::rec_view::rs_idle);
             let ghost e = c.peer_cids.entries();
             assert(e[0].1@ == first.scid@);
             let ghost ids_seq = c.paths.ids();
@@ -142,6 +142,7 @@ impl Connection {
             assert(c.paths.has(path)) by {
                 assert(ids_seq[0] == path);
             }
+            assert(ids_seq =~= seq![path]);
             assert(c.wf_parts()) by {
                 reveal(crate::crx::crx_ok);
                 assert(c.cid_updates@.len() == 2);
@@ -189,7 +190,7 @@ impl Connection {
                 proof {
                     assert(rs.view().space_gen == seq![0u32, 0, 0]);
                 }
-                Some(Self::with_rs(c, rs))
+                Some(Self::with_rs(c, rs, path))
             },
             None => None,
         }
@@ -201,12 +202,15 @@ impl Connection {
     }
 
     /// `c` with a fresh recovery: every view `accept_ensures` reads is `c`'s.
-    fn with_rs(c: Connection, rs: RecSpaces) -> (r: Connection)
+    fn with_rs(c: Connection, rs: RecSpaces, first: PathId) -> (r: Connection)
         requires
             c.wf(),
             c.settled(),
             c.rs is None,
             rs.wf(),
+            rs.clock() == 0,
+            c.paths.ids() == seq![first],
+            rs.view() == crate::api::recovery::rec_init(first),
             forall|k: PacketKind| (#[trigger] rs.store(k)).ents().len() == 0,
             forall|k: PacketKind| (#[trigger] rs.store(k)).next_pn_spec() == 0,
             forall|k: PacketKind| (#[trigger] c.sent(k)).next_pn_spec() == 0,
@@ -230,7 +234,15 @@ impl Connection {
             lemma_padd(c.pend@, pend_empty(), PacketKind::Initial, Multiset::empty());
             assert(r.rs_pend() == pend_empty());
             assert(c.rs_pend() == pend_empty());
-            reveal(super::rec_view::rs_idle);
+            assert(rs.view().cc.dom() =~= set![first]);
+            assert forall|q: PathId| #[trigger] c.paths.ids().contains(q) <==> rs.view().cc.contains_key(q) by {
+                assert(c.paths.ids()[0] == first);
+                if c.paths.ids().contains(q) {
+                    let i = choose|i: int| 0 <= i < c.paths.ids().len() && c.paths.ids()[i] == q;
+                    assert(i == 0);
+                }
+            }
+            assert(rs.view().cc.dom().len() == 1);
         }
         r
     }

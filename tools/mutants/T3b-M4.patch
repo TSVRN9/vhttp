@@ -1,8 +1,8 @@
 diff --git a/crates/quictls/src/server/glue.rs b/crates/quictls/src/server/glue.rs
-index f908681e..1af7f0da 100644
+index 42cf4340..f42bf80b 100644
 --- a/crates/quictls/src/server/glue.rs
 +++ b/crates/quictls/src/server/glue.rs
-@@ -480,13 +480,6 @@ impl<'a> QuicServer<'a> {
+@@ -489,13 +489,6 @@ impl<'a> QuicServer<'a> {
                  self.conn_spec().out_log() == old(self).conn_spec().out_log(),
                  self.hs == old(self).hs,
                  forall|j: int| 0 <= j < evs_view(ev@).len() ==> !spec_send_level(#[trigger] evs_view(ev@)[j], Level::OneRtt),

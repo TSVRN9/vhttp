@@ -1030,6 +1030,7 @@ impl Connection {
                     pto0,
                 ),
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_parts); }
         let ghost s = *self;
@@ -1142,9 +1143,8 @@ impl Connection {
             final(self).clocks_kept(*old(self)),
             forall|q: PathId| #[trigger] final(self).paths.has(q) && timed(final(self).paths.path(q)) ==> timed(old(self).paths.path(q)) && final(self).paths.path(q).challenge == old(self).paths.path(q).challenge,
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
     {
-        // `fresh_dcid`'s `peer_used_kept` is never read here; unopened, its quantifier stays out.
-        hide(Connection::peer_used_kept);
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         proof {
             self.paths.lemma_wf();
@@ -1161,6 +1161,33 @@ impl Connection {
                 return;
             },
         };
+        self.fall_back_to(v);
+    }
+
+    /// `fall_back`'s second half (split from it for the rlimit): the validated path `v` becomes the active one.
+    #[verifier::spinoff_prover]
+    pub(super) fn fall_back_to(&mut self, v: PathId)
+        requires
+            old(self).wf(),
+            old(self).paths.last_validated_spec() == Some(v),
+        ensures
+            final(self).crypto_same(*old(self)),
+            final(self).wf(),
+            final(self).out_log() == old(self).out_log(),
+            final(self).frames_kept(*old(self)),
+            final(self).lc == old(self).lc || final(self).lc.phase_spec() is Closed,
+            usable(final(self).paths.path(final(self).paths.active_spec())) || final(self).lc.phase_spec() is Closed,
+            final(self).clocks_kept(*old(self)),
+            forall|q: PathId| #[trigger] final(self).paths.has(q) && timed(final(self).paths.path(q)) ==> timed(old(self).paths.path(q)) && final(self).paths.path(q).challenge == old(self).paths.path(q).challenge,
+            final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
+    {
+        // `fresh_dcid`'s `peer_used_kept` is never read here; unopened, its quantifier stays out.
+        hide(Connection::peer_used_kept);
+        proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
+        proof {
+            self.paths.lemma_wf();
+        }
         if self.paths.dcid(v).is_none() {
             proof {
                 self.lemma_weak_of_wf();
@@ -1204,6 +1231,7 @@ impl Connection {
             (old(self).lc.phase_spec() is Closing || old(self).lc.phase_spec() is Draining) && (old(self).lc.deadline_spec() matches Some(d) && t >= d) ==> final(self).lc.phase_spec() is Closed,
             old(self).lc.phase_spec() is Open && old(self).idle_term() is Some && t >= old(self).idle_term()->0 ==> !(final(self).lc.phase_spec() is Open),
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
     {
         // Step 1: the closing and draining deadlines.
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
@@ -1257,6 +1285,7 @@ impl Connection {
                     pto0,
                 ),
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_parts); }
         let active_failed = self.expire_paths(t, pto0);
@@ -1455,6 +1484,7 @@ impl Connection {
             // Interim, output-sensitive (carryover sc-lpq-loss-interim).
             old(bud).n() - final(bud).n() <= c_lost(old(self).sent(k).inflight_spec()),
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_pn); reveal(parts::wf_parts); }
         let ghost b0 = bud.n();
@@ -1486,6 +1516,7 @@ impl Connection {
         while i < lost.len()
             invariant
                 self.budgeted() == old(self).budgeted(),
+                Connection::rs_kept(*old(self), *self),
                 i <= lost@.len(),
                 self.wf(),
                 self.frames_kept_np(s0),
@@ -1523,6 +1554,7 @@ impl Connection {
             while j < frames.len()
                 invariant
                     self.budgeted() == old(self).budgeted(),
+                    Connection::rs_kept(*old(self), *self),
                     j <= frames@.len(),
                     fv == frames_view(frames@),
                     self.wf(),
@@ -1597,6 +1629,7 @@ impl Connection {
             final(self).now == old(self).now,
             old(bud).n() - final(bud).n() <= c_timeout(*old(self)),
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
     {
         let ghost s0 = *self;
         let ghost b0 = bud.n();
@@ -1650,8 +1683,15 @@ impl Connection {
             Self::on_timeout_ensures(*old(self), *final(self), now, rand),
             old(bud).n() - final(bud).n() <= c_timeout(*old(self)),
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
+            conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
     {
-        self.on_timeout_body_b(now, rand, Tracked(bud))
+        let ghost o_rk = *self;
+        let r_rk = {
+            self.on_timeout_body_b(now, rand, Tracked(bud))
+        };
+        proof { lemma_rs_kept_view(o_rk, *self); }
+        r_rk
     }
 
     #[verifier::spinoff_prover]
@@ -1671,7 +1711,7 @@ impl Connection {
             drained_kept(*final(self), *old(self)),
             // Interim, output-sensitive (carryover sc-lpq-loss-interim).
             old(bud).n() - final(bud).n() <= c_timeout(*old(self)),
-            final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
     {
         let ghost o = *self;
         if now > self.now {

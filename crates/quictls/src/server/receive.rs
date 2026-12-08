@@ -4,6 +4,8 @@ use super::*;
 
 verus! {
 
+broadcast use quic::conn::lemma_rs_kept_measure;
+
 impl<'a> QuicServer<'a> {
     /// A datagram for this connection: the pipeline, TLS, the coalesced 1-RTT packet once TLS
     /// completes on it, then HTTP/3.
@@ -113,6 +115,7 @@ impl<'a> QuicServer<'a> {
             // The refeed's pipeline half (`refeed_one_rtt`, `c_pipe`), then the 1-RTT read (`feed`; the
             // handshake completed before, so no retire). Excluded: TLS's own step (D14, 9b5).
             cost@ <= c_pipe(max as nat) + 19 * max + 5609,
+            final(self).conn_spec().budgeted() == old(self).conn_spec().budgeted(),
     {
         hide(spec_on_crypto);
         reveal(wf_h3);
@@ -215,6 +218,7 @@ impl<'a> QuicServer<'a> {
             final(self).stash == old(self).stash,
             // A close's retires (`drop_if_closed`). Excluded: `h3.pump` (9b4).
             cost@ <= 3 * c_retire(),
+            final(self).conn_spec().budgeted() == old(self).conn_spec().budgeted(),
     {
         reveal(wf_phase);
         reveal(wf_fed);
@@ -266,6 +270,7 @@ impl<'a> QuicServer<'a> {
             old(bud).n() >= 3 * c_retire(),
         ensures
             final(self).conn_spec().budgeted() == old(self).conn_spec().budgeted(),
+            final(self).conn_spec().rec_measure_spec() <= old(self).conn_spec().rec_measure_spec(),
             final(self).wf(),
             final(self).one_rtt_forgotten(),
             app_grew(old(app)@, final(app)@),
@@ -296,9 +301,14 @@ impl<'a> QuicServer<'a> {
                 }
             }
         }
+        let ghost c3 = self.h3.conn_spec();
         self.drop_if_closed_b(Tracked(bud));
+        let ghost c4 = self.h3.conn_spec();
         self.forget_failed();
+        let ghost c5 = self.h3.conn_spec();
         self.sync_keys();
+        proof {
+        }
     }
 
     pub(super) fn refeed_b(&mut self, d: &[u8], path: PathId, now: u64, r: &Rand, max: usize, Tracked(bud): Tracked<&mut Budget>)
@@ -315,6 +325,7 @@ impl<'a> QuicServer<'a> {
             old(bud).n() >= c_pipe(d.len() as nat) + 19 * max + 5609,
         ensures
             final(self).conn_spec().budgeted() == old(self).conn_spec().budgeted(),
+            final(self).conn_spec().rec_measure_spec() <= old(self).conn_spec().rec_measure_spec(),
             final(self).wf(),
             final(self).one_rtt_forgotten() == old(self).one_rtt_forgotten(),
             final(self).conn_spec().live(PacketKind::OneRtt),

@@ -363,9 +363,25 @@ impl Recovery {
     {
         proof {
             lemma_rec_cost_values();
-            lemma_smap_total(self.slots@, self.n as nat, f_cc(), q);
         }
         tick(Tracked(b), 1);
+        self.add_path_core(q);
+    }
+
+    /// `add_path`'s work, on no budget: its caller charges it (`add_path`), or is the shared admit step of the pre-cutover
+    /// chain, which charges nothing (QC-6a2, ruling QC6A2-R2).
+    pub fn add_path_core(&mut self, q: PathId)
+        requires
+            old(self).wf_r(),
+            !old(self).v().cc.contains_key(q),
+            old(self).v().cc.dom().len() < MAX_PATHS,
+        ensures
+            final(self).wf_r(),
+            rec_step_add_path(old(self).v(), final(self).v(), q),
+    {
+        proof {
+            lemma_smap_total(self.slots@, self.n as nat, f_cc(), q);
+        }
         let x = PathSlot {
             id: q,
             rtt: PathRtt::new(),

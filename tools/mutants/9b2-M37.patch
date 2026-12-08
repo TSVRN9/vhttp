@@ -1,8 +1,8 @@
 diff --git a/crates/quictls/src/server/backlog.rs b/crates/quictls/src/server/backlog.rs
-index 5fe93c6d..331c1a81 100644
+index 6b710b47..2fe4434f 100644
 --- a/crates/quictls/src/server/backlog.rs
 +++ b/crates/quictls/src/server/backlog.rs
-@@ -109,7 +109,10 @@ impl<'a> QuicServer<'a> {
+@@ -114,7 +114,10 @@ impl<'a> QuicServer<'a> {
          if !was && self.h3.conn().handshake_complete() {
              if let Some((v, p)) = keep {
                  let Ghost(cr) = self.refeed(v.as_slice(), p, now, r, v.len());

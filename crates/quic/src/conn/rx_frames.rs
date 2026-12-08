@@ -44,6 +44,7 @@ impl Connection {
             final(self).n_live() <= old(self).n_live(),
             r.1@ <= (old(self).n_live() - final(self).n_live()) * c_gc(),
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
             Connection::streams_rx(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_pieces); reveal(parts::wf_pn); reveal(parts::wf_parts); }
@@ -82,6 +83,7 @@ impl Connection {
             invariant
                 Connection::streams_rx(*old(self), *self),
                 self.budgeted() == old(self).budgeted(),
+                Connection::rs_kept(*old(self), *self),
                 self.paths == old(self).paths,
                 i <= acked@.len(),
                 self.wf(),
@@ -133,6 +135,7 @@ impl Connection {
             final(self).n_live() <= old(self).n_live(),
             r@ <= (old(self).n_live() - final(self).n_live()) * c_gc(),
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
             Connection::streams_rx(*old(self), *final(self)),
     {
         let ghost fv = frames_view(frames@);
@@ -147,6 +150,7 @@ impl Connection {
             invariant
                 Connection::streams_rx(*old(self), *self),
                 self.budgeted() == old(self).budgeted(),
+                Connection::rs_kept(*old(self), *self),
                 self.paths == old(self).paths,
                 j <= frames@.len(),
                 fv == frames_view(frames@),
@@ -217,6 +221,7 @@ impl Connection {
             r.0 is Err ==> !(final(self).phase_spec() is Open),
             // The level's store: its walk and insert (`CryptoStream::on_crypto_c`, 9b2 Task 10d item 1).
             r.1@ <= c_crypto(data@.len()),
+            final(self).budgeted() == old(self).budgeted(),
     {
         let pto = self.pto();
         let (r, Ghost(cc)) = self.store_crypto(k, offset, data);
@@ -285,6 +290,7 @@ impl Connection {
             final(self).close_spec() == Some((false, CRYPTO_BUFFER_EXCEEDED, Seq::<u8>::empty())),
             final(self).dead_measure() <= old(self).dead_measure() + old(self).streams_measure() + max_entries() + 1,
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         let none: Vec<u8> = Vec::new();
@@ -319,6 +325,7 @@ impl Connection {
             r.0 is Err ==> !(final(self).phase_spec() is Open) && final(self).streams is None,
             // The frame's stream work (`Streams::on_frame`, 9b2 Task 10d items 4 and 5).
             r.1@ <= c_srx(f@),
+            final(self).budgeted() == old(self).budgeted(),
     {
         // Before `Streams::on_frame`: after its `Err`, `wf` no longer holds.
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
@@ -365,6 +372,7 @@ impl Connection {
             final(self).frames_kept(*old(self)),
             r matches Err(c) ==> c <= VARINT_MAX,
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
             Connection::streams_cut(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_parts); }
@@ -636,6 +644,7 @@ impl Connection {
             // The level's store: its walk and insert (`CryptoStream::on_crypto_c`, 9b2 Task 10d item 1).
             old(bud).n() - final(bud).n() <= c_crypto(data@.len()),
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
             Connection::streams_cut(*old(self), *final(self)),
     {
         let pto = self.pto();
@@ -667,6 +676,7 @@ impl Connection {
             r is Err ==> r == Err::<(), u64>(CRYPTO_BUFFER_EXCEEDED) && *final(self) == *old(self),
             old(bud).n() - final(bud).n() <= c_crypto(data@.len()),
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_parts); }
         proof {
@@ -702,6 +712,7 @@ impl Connection {
             // The frame's stream work (`Streams::on_frame`, 9b2 Task 10d items 4 and 5).
             old(bud).n() - final(bud).n() <= c_srx(f@),
             final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
             Connection::streams_rx(*old(self), *final(self)),
     {
         // Before `Streams::on_frame`: after its `Err`, `wf` no longer holds.
@@ -721,6 +732,7 @@ impl Connection {
             self.bury_streams();
             proof {
                 Connection::lemma_streams_conn(*old(self), *self);
+                assert(Connection::no_revival(*old(self), *self));
             }
             return Err(c);
         }

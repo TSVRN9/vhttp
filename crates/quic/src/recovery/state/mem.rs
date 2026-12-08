@@ -115,6 +115,7 @@ impl Recovery {
             self.wf_r(),
         ensures
             rec_inv(self.v()),
+            rec_acct(self.v()),
             self.mem_r() <= rec_mem_cap(),
     {
         let rs = Seq::new(self.len as nat, |j: int| self.at(j));
