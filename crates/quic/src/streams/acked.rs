@@ -1,4 +1,7 @@
 use super::*;
+#[cfg(verus_keep_ghost)]
+use crate::rec_frames::frame_of_desc;
+use crate::sent::RecFrame;
 
 verus! {
 
@@ -654,6 +657,138 @@ impl Streams {
             lemma_send_op_flight(s0, *self, i as int, e0, ne, op, off, len);
         }
     }
+}
+
+
+// ---- QC6-CUT: the same on a record's descriptor (`RecFrame`), what the pump reports.
+impl Streams {
+    pub open spec fn on_frame_acked_ensures_s(old: Streams, new: Streams, f: SpecFrame) -> bool {
+        &&& new.wf()
+        &&& !new.failed_spec()
+        &&& new.tx_held() <= old.tx_held()
+        &&& new.conn_recv_spec().window_spec() == old.conn_recv_spec().window_spec()
+        &&& forall|j: u64| #[trigger] new.reset_code(j) == old.reset_code(j)
+        &&& forall|j: u64| #[trigger] new.rx_trace(j) == old.rx_trace(j)
+        &&& forall|j: u64| #[trigger] old.is_removed(j) ==> new.is_removed(j)
+        // E5: a peer stream is re-credited only as this ack removes it.
+        &&& forall|b: bool| #[trigger]
+            new.peer_closed(b) == old.peer_closed(b) || (new.peer_closed(
+                b,
+            ) == old.peer_closed(b) + 1 && (frame_stream_id(f) matches Some(id) && (id
+                % 4 == 0) == b && (id % 4 == 0 || id % 4 == 2) && new.is_removed(id)
+                && !old.is_removed(id)))
+        &&& piece_removed(old, new, f)
+        &&& tx_kept_but(old, new, piece_stream(f))
+        &&& forall|j: u64| #[trigger] new.send_reset(j) == old.send_reset(j)
+        &&& new.n_entries() <= old.n_entries()
+    }
+
+    pub open spec fn on_frame_lost_ensures_s(old: Streams, new: Streams, f: SpecFrame) -> bool {
+        &&& new.wf()
+        &&& !new.failed_spec()
+        &&& new.tx_held() <= old.tx_held()
+        &&& new.conn_recv_spec().window_spec() == old.conn_recv_spec().window_spec()
+        &&& forall|j: u64| #[trigger] new.reset_code(j) == old.reset_code(j)
+        &&& forall|j: u64| #[trigger] new.rx_trace(j) == old.rx_trace(j)
+        &&& forall|j: u64| #[trigger] new.is_removed(j) == old.is_removed(j)
+        &&& piece_removed(old, new, f)
+        &&& tx_kept_but(old, new, piece_stream(f))
+        &&& forall|j: u64| #[trigger] new.send_reset(j) == old.send_reset(j)
+    }
+
+    pub fn on_desc_acked_b(&mut self, d: &RecFrame, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            !old(self).failed_spec(),
+            // D10 (b): a STREAM frame's piece is in flight unless its part was reset (conn's `pieces_ok`).
+            piece_in_flight(*old(self), frame_of_desc(*d)),
+            old(bud).n() >= ack_send_cost(*old(self), frame_of_desc(*d)) + ack_gc_room(frame_of_desc(*d)),
+        ensures
+            // QS-4b (QS4-R3): the advertised stream windows unchanged.
+            inits_kept(*old(self), *final(self)),
+            Self::on_frame_acked_ensures_s(*old(self), *final(self), frame_of_desc(*d)),
+            // QS-4: no receive history changes, nothing pushed, the peer limits kept.
+            peer_quiet(*old(self), *final(self)),
+            final(self).measure() <= old(self).measure(),
+            old(bud).n() - final(bud).n() <= ack_send_cost(*old(self), frame_of_desc(*d)) + (old(self).n_entries() - final(self).n_entries())
+                * c_gc(),
+    {
+        proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
+        let ghost s0 = *self;
+        match d {
+            RecFrame::Stream { id: stream_id, off: offset, len, fin } => {
+                self.send_op_b(*stream_id, 0, *offset, *len as u64, *fin, Tracked(bud));
+            },
+            RecFrame::ResetStream { id: stream_id, .. } => {
+                self.send_op_b(*stream_id, 1, 0, 0, false, Tracked(bud));
+            },
+            _ => {
+                proof {
+                    assert(tx_kept_but(s0, *self, None));
+                }
+            },
+        }
+        proof {
+            lemma_quiet_step(s0, *self);
+        }
+    }
+
+    pub fn on_desc_lost_b(&mut self, d: &RecFrame, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            !old(self).failed_spec(),
+            // D10 (b): a STREAM frame's piece is in flight unless its part was reset (conn's `pieces_ok`).
+            piece_in_flight(*old(self), frame_of_desc(*d)),
+            old(bud).n() >= ack_send_cost_lost(*old(self), frame_of_desc(*d)),
+        ensures
+            // QS-4b (QS4-R3): the advertised stream windows unchanged.
+            inits_kept(*old(self), *final(self)),
+            Self::on_frame_lost_ensures_s(*old(self), *final(self), frame_of_desc(*d)),
+            // QS-4: no receive history changes, nothing pushed, the peer limits kept.
+            peer_quiet(*old(self), *final(self)),
+            final(self).measure() <= old(self).measure(),
+            old(bud).n() - final(bud).n() <= ack_send_cost_lost(*old(self), frame_of_desc(*d)),
+    {
+        proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
+        let ghost s0 = *self;
+        match d {
+            // A loss removes no entry (`send_op` runs `gc` only on an ack): its cost is 0.
+            RecFrame::Stream { id: stream_id, off: offset, len, fin } => {
+                self.send_op_b(*stream_id, 2, *offset, *len as u64, *fin, Tracked(bud));
+            },
+            RecFrame::ResetStream { id: stream_id, .. } => {
+                self.send_op_b(*stream_id, 3, 0, 0, false, Tracked(bud));
+            },
+            RecFrame::StopSending { id: stream_id, .. } => self.recv_lost_b(*stream_id, 2, Tracked(bud)),
+            RecFrame::MaxStreamData { id: stream_id, .. } => self.recv_lost_b(*stream_id, 3, Tracked(bud)),
+            RecFrame::MaxData(_) => {
+                self.conn_recv.on_lost();
+                proof {
+                    assert(forall|j: u64| #[trigger] self.rx_trace(j) == s0.rx_trace(j));
+                    assert(tx_kept_but(s0, *self, None));
+                    lemma_measure_ent(s0, *self);
+                }
+            },
+            RecFrame::MaxStreams { bidi, .. } => {
+                self.ids.max_streams_lost(*bidi);
+                proof {
+                    lemma_ids_frame(s0, *self);
+                    assert(forall|j: u64| #[trigger] self.rx_trace(j) == s0.rx_trace(j));
+                    lemma_measure_ent(s0, *self);
+                    assert(tx_kept_but(s0, *self, None));
+                }
+            },
+            _ => {
+                proof {
+                    assert(tx_kept_but(s0, *self, None));
+                }
+            },
+        }
+        proof {
+            lemma_quiet_step(s0, *self);
+        }
+    }
+
 }
 
 } // verus!
