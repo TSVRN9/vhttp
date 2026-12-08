@@ -438,8 +438,10 @@ done
 # (the key file's bytes) followed through every shipped dump (calls, drops, assignments, writes through non-free locals);
 # every fn it reaches must be a root of the manifests, reached only at its secret parameters, or an `exclude` entry of
 # taint.txt with its reason, and no entry may be stale. ct-front exits 0 when that holds, 3 when the report holds a failure,
-# 1 when there is no report. First the fixtures (tools/ct-fixtures/taint): the passing input exits 0, and with one exclusion
-# dropped it must exit 3 naming that fn (the live negative control; scripts/gate-demos.sh demos the other failures).
+# 1 when there is no report. A reached fn with a body whose flows are clean (`taint::flow_ok`) is followed rather than
+# listed. First the fixtures (tools/ct-fixtures/taint): the passing input exits 0, and with one exclusion dropped (a fn
+# that indexes by a secret) it must exit 3 naming that fn (the live negative control; scripts/gate-demos.sh demos the
+# other failures).
 tx=$fx/taint
 dump taintfx ct_taint --manifest-path "$tx/Cargo.toml"
 # taintrun <out> <taint file> <manifests, comma-separated> <dump>..: ct-front's taint mode under the hang guard; sets $trc.
@@ -460,6 +462,8 @@ taintrun "$CT_OUT/taintfx/taint-unlisted.txt" "$CT_OUT/taintfx/taint-unlisted-in
 [ "$trc" -eq 3 ] || fail "taint fixtures: an unlisted reached fn exited $trc (3 expected)"
 grep_hits '^fail unlisted ct_taint ct_taint::decode$' "$CT_OUT/taintfx/taint-unlisted.txt" > /dev/null \
     || fail "taint fixtures: an unlisted reached fn was not reported"
+# The reviewed entries (`exclude`, `public`) only fall: their counts equal tools/ct-driver/taint-ratchet.txt's pins.
+"$root/scripts/taint-ratchet.sh" "$root" || fail "taint: an exclude or public count is off its pin (above)"
 # The shipped dumps, all of them: a source in any crate, and a secret reaching any crate, are followed.
 tdumps=$(find "$shp" -maxdepth 1 -name 'mir-*.json' ! -name 'mir-shell.json' | LC_ALL=C sort)
 # shellcheck disable=SC2086 # $tdumps is the list of dump paths (no spaces)

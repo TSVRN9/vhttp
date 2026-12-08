@@ -2391,8 +2391,12 @@ srfresh; sed -i 's/app_grew(app0, app1)/app_grew(app1, app0)/' "$tmp/sr/crates/q
 expect_fail "sc_rel: a source ensures relation changed" "differs from" sr
 
 # The secret-reach check (ct-front taint=..., crates/ctmir/src/taint_vd.rs) over a canned dump of tools/ct-fixtures/taint: the
-# passing input, then one change each: a reached fn not excluded, a root's public parameter reached, a stale exclusion and
-# public entry, an exclusion naming a root, a source that names no node, a call through a fn pointer, a write into a static, an entry without a reason.
+# passing input, then one change each: a reached fn not excluded that indexes by a secret, a root's public parameter
+# reached, a stale exclusion and public entry, an exclusion naming a root, a source that names no node, a call through a
+# fn pointer, a write into a static, an entry without a reason; a needless exclusion (its fn's flows are clean), a branch
+# on a root's result with no `verdict` entry, a `verdict` naming a root whose result is no bool and one naming no root, an
+# excluded callee whose result a branch then reads (an excluded call's result is tainted), a division and a shift of a
+# secret. Then the ratchet (scripts/taint-ratchet.sh): an exclude or public count above its pin, and one below it.
 ctf_dir=${CT_TARGET_DIR:-$root/target/ct}/front
 env -u RUSTFLAGS -u CARGO_TARGET_DIR cargo build --release --locked -q --manifest-path "$root/tools/ct-front/Cargo.toml" \
     --target-dir "$ctf_dir" || die "ct-front build failed"
@@ -2417,13 +2421,38 @@ fresh taint; echo 'public ct_taint::unreached y  # demo' >> "$tmp/taint/taint.tx
 expect_fail "taint: a public entry that names no node" "fail stale-public ct_taint::unreached" tf
 fresh taint; echo 'source ct_taint::load nosuch  # demo' >> "$tmp/taint/taint.txt"
 expect_fail "taint: a source that names no node" "fail source-not-found ct_taint::load" tf
-fresh taint; printf 'source ct_taint::via_ptr x  # demo\nexclude ct_taint::via_ptr  # demo\n' >> "$tmp/taint/taint.txt"
+fresh taint; echo 'source ct_taint::via_ptr x  # demo' >> "$tmp/taint/taint.txt"
 expect_fail "taint: a secret passed to a call through a fn pointer" "fail site-unresolved-call bb0 ct_taint ct_taint::via_ptr" tf
-fresh taint; printf 'source ct_taint::leak_static x  # demo\nexclude ct_taint::leak_static  # demo\n' >> "$tmp/taint/taint.txt"
+fresh taint; echo 'source ct_taint::leak_static x  # demo' >> "$tmp/taint/taint.txt"
 expect_fail "taint: a secret written into a static" "fail site-static-arg bb0 ct_taint ct_taint::leak_static" tf
 fresh taint; sed -i 's/^\(exclude ct_taint::decode\) .*/\1/' "$tmp/taint/taint.txt"
 expect_fail "taint: an entry without a reason" "an entry without a # reason" tf
 fresh taint; echo 'secret ct_taint::load f  # demo' >> "$tmp/taint/taint.txt"
 expect_fail "taint: an unknown kind" "unknown kind" tf
+fresh taint; echo 'exclude ct_taint::gate  # demo' >> "$tmp/taint/taint.txt"
+expect_fail "taint: an exclusion whose fn's flows are clean" "fail needless-exclude ct_taint::gate" tf
+fresh taint; sed -i '/^verdict /d' "$tmp/taint/taint.txt"
+expect_fail "taint: a branch on a root's result with no verdict entry" "fail unlisted ct_taint ct_taint::gate" tf
+fresh taint; echo 'verdict ct_taint::check  # demo' >> "$tmp/taint/taint.txt"
+expect_fail "taint: a verdict naming a root whose result is no bool" "fail stale-verdict ct_taint::check" tf
+fresh taint; echo 'verdict ct_taint::is_empty  # demo' >> "$tmp/taint/taint.txt"
+expect_fail "taint: a verdict naming no root" "fail stale-verdict ct_taint::is_empty" tf
+fresh taint; echo 'exclude ct_taint::is_empty  # demo' >> "$tmp/taint/taint.txt"
+expect_fail "taint: a branch on an excluded callee's result" "fail unlisted ct_taint ct_taint::gate" tf
+fresh taint; echo 'source ct_taint::div_by x  # demo' >> "$tmp/taint/taint.txt"
+expect_fail "taint: a division of a secret" "fail unlisted ct_taint ct_taint::div_by" tf
+fresh taint; echo 'source ct_taint::shift_by x  # demo' >> "$tmp/taint/taint.txt"
+expect_fail "taint: a shift by a secret amount" "fail unlisted ct_taint ct_taint::shift_by" tf
+# taint-ratchet.sh over a copy of the tree's taint file and pins
+tr_fresh() { rm -rf "$tmp/ratchet"; mkdir -p "$tmp/ratchet/tools/ct-driver"; cp "$root/tools/ct-driver/taint.txt" "$root/tools/ct-driver/taint-ratchet.txt" "$tmp/ratchet/tools/ct-driver/"; }
+trr() { "$root/scripts/taint-ratchet.sh" "$tmp/ratchet"; }
+tr_fresh
+expect_pass "taint-ratchet" trr
+echo 'exclude demo::new_claim  # demo' >> "$tmp/ratchet/tools/ct-driver/taint.txt"
+expect_fail "taint-ratchet: an exclude line added" "above the pin" trr
+tr_fresh; echo 'public demo::f x  # demo' >> "$tmp/ratchet/tools/ct-driver/taint.txt"
+expect_fail "taint-ratchet: a public line added" "above the pin" trr
+tr_fresh; sed -i '0,/^exclude /{/^exclude /d}' "$tmp/ratchet/tools/ct-driver/taint.txt"
+expect_fail "taint-ratchet: an exclude line dropped, its pin not lowered" "lower the pin to" trr
 
 echo "gate-demos: $n demos, all fail as expected"

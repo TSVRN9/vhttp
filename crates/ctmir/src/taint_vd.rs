@@ -26,6 +26,7 @@ use crate::sem::*;
 use crate::taint::*;
 #[allow(unused_imports)]
 use crate::taint_run::*;
+use crate::taint_flow::flow_x;
 #[allow(unused_imports)]
 use crate::taint_x::*;
 use crate::text::{copy, join_exec, put, put_clean};
@@ -107,7 +108,7 @@ pub fn parse_taint(t: &[u8]) -> (r: Result<TPol, Vec<u8>>)
     proof { assert(views(ms@) =~= seq![t@]); }
     let (es, at) = ents_exec(&ms);
     let ghost ev = es@.map_values(|e: Vec<Vec<u8>>| views(e@));
-    let mut tp = TPol { sources: Vec::new(), publics: Vec::new(), excludes: Vec::new() };
+    let mut tp = TPol { sources: Vec::new(), publics: Vec::new(), excludes: Vec::new(), verdicts: Vec::new() };
     let mut k: usize = 0;
     while k < es.len()
         invariant k <= es@.len(), at@.len() == es@.len(), ev == es@.map_values(|e: Vec<Vec<u8>>| views(e@)), ev == all_ents(seq![t@]),
@@ -116,6 +117,7 @@ pub fn parse_taint(t: &[u8]) -> (r: Result<TPol, Vec<u8>>)
             pv(tp.sources@) == named_of(ev.subrange(0, k as int), b"source"@),
             pv(tp.publics@) == named_of(ev.subrange(0, k as int), b"public"@),
             views(tp.excludes@) == paths_of(ev.subrange(0, k as int), b"exclude"@),
+            views(tp.verdicts@) == paths_of(ev.subrange(0, k as int), b"verdict"@),
         decreases es.len() - k,
     {
         let e = &es[k];
@@ -123,8 +125,9 @@ pub fn parse_taint(t: &[u8]) -> (r: Result<TPol, Vec<u8>>)
         proof { lemma_named_step(ev, k as int); lemma_paths_step(ev, k as int); assert(ev[k as int] == views(e@)); assert(views(e@)[0] == e@[0]@); }
         if !has_hash(line) { return Err(terr(at[k].1, b"an entry without a # reason", line)); }
         let (ks, kp, kx) = (bytes_eq(e[0].as_slice(), b"source"), bytes_eq(e[0].as_slice(), b"public"), bytes_eq(e[0].as_slice(), b"exclude"));
-        if kx {
-            if e.len() < 2 { return Err(terr(at[k].1, b"malformed exclude line", line)); }
+        let kv = bytes_eq(e[0].as_slice(), b"verdict");
+        if kx || kv {
+            if e.len() < 2 { return Err(terr(at[k].1, b"malformed exclude or verdict line", line)); }
             let mut rest: Vec<Vec<u8>> = Vec::new();
             let mut q: usize = 1;
             while q < e.len()
@@ -138,12 +141,23 @@ pub fn parse_taint(t: &[u8]) -> (r: Result<TPol, Vec<u8>>)
             }
             let p = join_exec(&rest, b" ");
             proof { assert(views(e@).subrange(1, e@.len() as int) =~= views(e@).drop_first()); assert(p@ == path_of(ev[k as int])); }
-            let ghost o = tp.excludes@;
-            tp.excludes.push(p);
-            proof { lemma_views_push(o, tp.excludes@.last()); assert(tp.excludes@ == o.push(tp.excludes@.last())); }
-            proof {
-                assert(ev[k as int][0] == b"exclude"@);
-                assert(b"exclude"@.len() == 7 && b"source"@.len() == 6 && b"public"@.len() == 6);
+            proof { assert(b"exclude"@.len() == 7 && b"verdict"@.len() == 7 && b"source"@.len() == 6 && b"public"@.len() == 6); }
+            if kx {
+                let ghost o = tp.excludes@;
+                tp.excludes.push(p);
+                proof {
+                    lemma_views_push(o, tp.excludes@.last()); assert(tp.excludes@ == o.push(tp.excludes@.last()));
+                    assert(ev[k as int][0] == b"exclude"@);
+                    assert(b"exclude"@ != b"verdict"@) by { assert(b"exclude"@[0] != b"verdict"@[0]); }
+                }
+            } else {
+                let ghost o = tp.verdicts@;
+                tp.verdicts.push(p);
+                proof {
+                    lemma_views_push(o, tp.verdicts@.last()); assert(tp.verdicts@ == o.push(tp.verdicts@.last()));
+                    assert(ev[k as int][0] == b"verdict"@);
+                    assert(b"exclude"@ != b"verdict"@) by { assert(b"exclude"@[0] != b"verdict"@[0]); }
+                }
             }
         } else if ks != kp {
             if e.len() < 3 { return Err(terr(at[k].1, b"malformed source or public line", line)); }
@@ -152,15 +166,15 @@ pub fn parse_taint(t: &[u8]) -> (r: Result<TPol, Vec<u8>>)
                 let ghost o = tp.sources@;
                 tp.sources.push((p, n));
                 proof { assert(pv(tp.sources@) =~= pv(o).push(named_entry(ev[k as int])));
-                    assert(ev[k as int][0] == b"source"@ && ev[k as int][0] != b"public"@ && b"exclude"@.len() == 7); }
+                    assert(ev[k as int][0] == b"source"@ && ev[k as int][0] != b"public"@ && b"exclude"@.len() == 7 && b"verdict"@.len() == 7); }
             } else {
                 let ghost o = tp.publics@;
                 tp.publics.push((p, n));
                 proof { assert(pv(tp.publics@) =~= pv(o).push(named_entry(ev[k as int])));
-                    assert(ev[k as int][0] == b"public"@ && ev[k as int][0] != b"source"@ && b"exclude"@.len() == 7); }
+                    assert(ev[k as int][0] == b"public"@ && ev[k as int][0] != b"source"@ && b"exclude"@.len() == 7 && b"verdict"@.len() == 7); }
             }
         } else {
-            return Err(terr(at[k].1, b"unknown kind (source, public or exclude)", line));
+            return Err(terr(at[k].1, b"unknown kind (source, public, exclude or verdict)", line));
         }
         k += 1;
     }
@@ -336,8 +350,8 @@ fn x_glob_rv(m: &MirCrate, fuel: usize, memo: &mut Vec<u8>, rv: &Rvalue) -> (r: 
     }
 }
 
-/// `allowed` (only implied); `0` when allowed, else what fails: `1` unlisted, `2` a root without a table entry, `3` a
-/// root's tainted local its entry does not allow.
+/// `allowed` (only implied); `0` when allowed, else what fails: `1` unlisted (no `exclude`, and no body or one whose
+/// flows are not clean), `2` a root without a table entry, `3` a root's tainted local its entry does not allow.
 fn allowed_x(m: &MirCrate, pol: &Policy, tp: &TPol, rt: &Vec<(Vec<u8>, Vec<bool>)>, tabs: &Vec<FnTab>, off: &Vec<usize>,
     t: &Vec<bool>, i: usize) -> (r: u8)
     requires tabs_ok(*m, *pol, *tp, tabs@, off@, t@.len()), i < tabs@.len(),
@@ -347,7 +361,9 @@ fn allowed_x(m: &MirCrate, pol: &Policy, tp: &TPol, rt: &Vec<(Vec<u8>, Vec<bool>
     proof { assert(tab_ok(*m, *pol, *tp, i as nat, *tab)); }
     let p = x_fn_path(m, i);
     if !has_exec(&pol.roots, p.as_slice()) {
-        return if has_exec(&tp.excludes, p.as_slice()) { 0 } else { 1 };
+        if has_exec(&tp.excludes, p.as_slice()) { return 0; }
+        proof { assert(off@.len() == tabs@.len() + 1); }
+        return match x_inst_body(m, i) { Some(b) => if flow_x(m, t, off, i, b, tab.opq).0 { 0 } else { 1 }, None => 1 };
     }
     if !tab.has_body || !bytes_eq(m.insts[i].name.as_slice(), p.as_slice()) { return 2; }
     let mut found = false;
@@ -570,6 +586,26 @@ fn sites_x(m: &MirCrate, Ghost(pol): Ghost<Policy>, Ghost(tp): Ghost<TPol>, tabs
     (0, 0)
 }
 
+/// Whether reached fn `i` (not a root) has a body whose flows are clean; when it has a body that is not, and no `exclude`
+/// names it, an `unclean bb<n>` line names the first block that breaks `flow_ok` (hygiene beyond the claim: an `exclude`
+/// entry every reached instance of which is clean is needless, and fails in `taint_pipeline`).
+fn flow_hyg(m: &MirCrate, Ghost(pol): Ghost<Policy>, tp: &TPol, tabs: &Vec<FnTab>, off: &Vec<usize>, t: &Vec<bool>, i: usize,
+    out: &mut Vec<u8>) -> bool
+    requires tabs_ok(*m, pol, *tp, tabs@, off@, t@.len()), i < tabs@.len(),
+{
+    let tab = &tabs[i];
+    proof { assert(tab_ok(*m, pol, *tp, i as nat, *tab)); assert(off@.len() == tabs@.len() + 1); }
+    let b = match x_inst_body(m, i) { Some(b) => b, None => return false };
+    let p = x_fn_path(m, i);
+    let (clean, bb) = flow_x(m, t, off, i, b, tab.opq);
+    if !clean && !has_exec(&tp.excludes, p.as_slice()) {
+        put(out, b"unclean bb");
+        put(out, crate::text::dec(bb as u64).as_slice());
+        line(out, b"", &m.crate_name, p);
+    }
+    clean
+}
+
 /// Appends `<what> <crate> <path>` and a newline.
 fn line(out: &mut Vec<u8>, what: &[u8], krate: &Vec<u8>, path: &Vec<u8>) {
     put(out, what);
@@ -583,10 +619,10 @@ fn line(out: &mut Vec<u8>, what: &[u8], krate: &Vec<u8>, path: &Vec<u8>) {
 /// **The verdict over one dump** (only implied): failures go to `out`; `seen` marks the exclusions reached.
 #[verifier::spinoff_prover]
 fn verdict_x(m: &MirCrate, pol: &Policy, tp: &TPol, rt: &Vec<(Vec<u8>, Vec<bool>)>, tabs: &Vec<FnTab>, off: &Vec<usize>,
-    t: &Vec<bool>, o: &Vec<bool>, h: &Vec<bool>, seen: &mut Vec<bool>, nreach: &mut usize, out: &mut Vec<u8>) -> (ok: bool)
+    t: &Vec<bool>, o: &Vec<bool>, h: &Vec<bool>, seen: &mut Vec<bool>, need: &mut Vec<bool>, nreach: &mut usize, out: &mut Vec<u8>) -> (ok: bool)
     requires tabs_ok(*m, *pol, *tp, tabs@, off@, t@.len()), o@.len() == tabs@.len(), h@.len() == tabs@.len(),
-        old(seen)@.len() == tp.excludes@.len(),
-    ensures final(seen)@.len() == old(seen)@.len(), ok ==> verdict(*m, *pol, *tp, rtv(rt@), tview(t@, off@), o@, h@),
+        old(seen)@.len() == tp.excludes@.len(), old(need)@.len() == tp.excludes@.len(),
+    ensures final(seen)@.len() == old(seen)@.len(), final(need)@.len() == old(need)@.len(), ok ==> verdict(*m, *pol, *tp, rtv(rt@), tview(t@, off@), o@, h@),
 {
     let fuel = match x_tfuel(m) { Some(f) => f, None => { put(out, b"fail too many types\n"); return false; } };
     let mut memo: Vec<u8> = Vec::new();
@@ -594,7 +630,7 @@ fn verdict_x(m: &MirCrate, pol: &Policy, tp: &TPol, rt: &Vec<(Vec<u8>, Vec<bool>
     let mut i: usize = 0;
     while i < tabs.len()
         invariant i <= tabs@.len(), tabs_ok(*m, *pol, *tp, tabs@, off@, t@.len()), o@.len() == tabs@.len(), h@.len() == tabs@.len(),
-            seen@.len() == tp.excludes@.len(), fuel as nat == tfuel(*m), memo_ok(*m, memo@),
+            seen@.len() == tp.excludes@.len(), need@.len() == tp.excludes@.len(), fuel as nat == tfuel(*m), memo_ok(*m, memo@),
             ok ==> forall|ii: nat| ii < i && #[trigger] reached(tview(t@, off@), h@, ii) ==> allowed(*m, *pol, *tp, rtv(rt@), tview(t@, off@), ii),
             ok ==> forall|ii: nat| ii < i && #[trigger] analysed(*m, *pol, ii) ==> sites_ok(*m, *tp, tview(t@, off@), o@, ii, inst_body(*m, ii)->Some_0),
         decreases tabs.len() - i,
@@ -634,12 +670,16 @@ fn verdict_x(m: &MirCrate, pol: &Policy, tp: &TPol, rt: &Vec<(Vec<u8>, Vec<bool>
             }
             // an exclusion is used only by a reached fn that is no root (one naming a root stays stale, and fails)
             let nroot = !has_exec(&pol.roots, p.as_slice());
+            let clean = nroot && flow_hyg(m, Ghost(*pol), tp, tabs, off, t, i, out);
             let mut e: usize = 0;
             while e < tp.excludes.len()
-                invariant e <= tp.excludes@.len(), seen@.len() == tp.excludes@.len(),
+                invariant e <= tp.excludes@.len(), seen@.len() == tp.excludes@.len(), need@.len() == tp.excludes@.len(),
                 decreases tp.excludes.len() - e,
             {
-                if nroot && bytes_eq(tp.excludes[e].as_slice(), p.as_slice()) { seen.set(e, true); }
+                if nroot && bytes_eq(tp.excludes[e].as_slice(), p.as_slice()) {
+                    seen.set(e, true);
+                    if !clean { need.set(e, true); }
+                }
                 e += 1;
             }
         }
@@ -812,19 +852,21 @@ pub fn taint_pipeline(dumps: &Vec<Vec<u8>>, tfile: &[u8], manifests: &Vec<Vec<u8
     let mut out: Vec<u8> = Vec::new();
     let mut ok = true;
     let mut seen: Vec<bool> = Vec::new();
+    let mut need: Vec<bool> = Vec::new();
     let mut e: usize = 0;
     while e < tp.excludes.len()
-        invariant e <= tp.excludes@.len(), seen@.len() == e,
+        invariant e <= tp.excludes@.len(), seen@.len() == e, need@.len() == e,
         decreases tp.excludes.len() - e,
     {
         seen.push(false);
+        need.push(false);
         e += 1;
     }
     let mut nreach: usize = 0;
     let mut y: usize = 0;
     while y < ms.len()
         invariant y <= ms@.len(), ts@.len() == ms@.len(), os@.len() == ms@.len(), hs@.len() == ms@.len(), offs@.len() == ms@.len(),
-            tbs@.len() == ms@.len(), seen@.len() == tp.excludes@.len(),
+            tbs@.len() == ms@.len(), seen@.len() == tp.excludes@.len(), need@.len() == tp.excludes@.len(),
             forall|x: int| 0 <= x < ms@.len() ==> tabs_ok(ms@[x], pol, tp, #[trigger] tbs@[x]@, offs@[x]@, ts@[x]@.len())
                 && os@[x]@.len() == tbs@[x]@.len() && hs@[x]@.len() == tbs@[x]@.len()
                 && t_closed(ms@[x], pol, tp, tview(ts@[x]@, offs@[x]@), os@[x]@, hs@[x]@),
@@ -832,7 +874,7 @@ pub fn taint_pipeline(dumps: &Vec<Vec<u8>>, tfile: &[u8], manifests: &Vec<Vec<u8
         decreases ms.len() - y,
     {
         proof { assert(tabs_ok(ms@[y as int], pol, tp, tbs@[y as int]@, offs@[y as int]@, ts@[y as int]@.len())); }
-        if !verdict_x(&ms[y], &pol, &tp, &rt, &tbs[y], &offs[y], &ts[y], &os[y], &hs[y], &mut seen, &mut nreach, &mut out) { ok = false; }
+        if !verdict_x(&ms[y], &pol, &tp, &rt, &tbs[y], &offs[y], &ts[y], &os[y], &hs[y], &mut seen, &mut need, &mut nreach, &mut out) { ok = false; }
         y += 1;
     }
     let mut k: usize = 0;
@@ -857,10 +899,35 @@ pub fn taint_pipeline(dumps: &Vec<Vec<u8>>, tfile: &[u8], manifests: &Vec<Vec<u8
     // (exclusions)
     let mut e: usize = 0;
     while e < tp.excludes.len()
-        invariant e <= tp.excludes@.len(), seen@.len() == tp.excludes@.len(), ok ==> ok_core,
+        invariant e <= tp.excludes@.len(), seen@.len() == tp.excludes@.len(), need@.len() == tp.excludes@.len(), ok ==> ok_core,
         decreases tp.excludes.len() - e,
     {
         if !seen[e] { put(&mut out, b"fail stale-exclude "); put_clean(&mut out, tp.excludes[e].as_slice()); put(&mut out, b"\n"); ok = false; }
+        else if !need[e] { put(&mut out, b"fail needless-exclude "); put_clean(&mut out, tp.excludes[e].as_slice()); put(&mut out, b"\n"); ok = false; }
+        e += 1;
+    }
+    // (verdicts: each names a root that some dump holds with a body returning a verdict type)
+    let mut e: usize = 0;
+    while e < tp.verdicts.len()
+        invariant ok ==> ok_core, tbs@.len() == ms@.len(),
+        decreases tp.verdicts.len() - e,
+    {
+        let mut found = false;
+        let mut y: usize = 0;
+        while y < ms.len()
+            invariant tbs@.len() == ms@.len(),
+            decreases ms.len() - y,
+        {
+            let mut i: usize = 0;
+            while i < tbs[y].len() && i < ms[y].insts.len()
+                decreases tbs[y].len() - i,
+            {
+                if tbs[y][i].vr && bytes_eq(x_fn_path(&ms[y], i).as_slice(), tp.verdicts[e].as_slice()) { found = true; }
+                i += 1;
+            }
+            y += 1;
+        }
+        if !found { put(&mut out, b"fail stale-verdict "); put_clean(&mut out, tp.verdicts[e].as_slice()); put(&mut out, b"\n"); ok = false; }
         e += 1;
     }
     put(&mut out, b"taint: ");
