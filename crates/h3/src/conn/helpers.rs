@@ -197,10 +197,37 @@ pub(crate) fn fits_peer_x(fields: &[FieldLine], peer: Option<u64>) -> (r: bool)
     true
 }
 
-/// `write_response`'s bytes: a HEADERS frame of `enc` then the body frames carry `r`.
+/// A frame is its payload and a header of at most 16 bytes (two varints of at most 8).
+pub(crate) proof fn lemma_frame_len(ty: u64, p: Seq<u8>)
+    requires
+        ty <= VARINT_MAX,
+        p.len() <= VARINT_MAX,
+    ensures
+        spec_frame_bytes(ty, p).len() <= p.len() + 16,
+{
+    theorem_serialize_matches_rfc(ty);
+    theorem_serialize_matches_rfc(p.len() as u64);
+}
+
+/// The body frames of `b` are at most its bytes and one frame header.
+pub(crate) proof fn lemma_body_frames_len(b: Seq<u8>)
+    requires
+        b.len() <= VARINT_MAX,
+    ensures
+        body_frames(b).len() <= b.len() + 16,
+{
+    if b.len() > 0 {
+        lemma_frame_len(FRAME_DATA, b);
+    }
+}
+
+/// `write_response`'s bytes: a HEADERS frame of `enc` then the body frames carry `r`, within `h3_resp_write_max` when
+/// the section is within its bound.
 pub(crate) proof fn lemma_write_wire(enc: Seq<u8>, data: Seq<u8>, r: SpecResponse)
     requires
         enc.len() <= VARINT_MAX,
+        enc.len() <= fields_size(resp_fields(r)) + 2,
+        r.body.len() <= VARINT_MAX,
         rfc_decode_field_section(enc) == Ok::<Fields, u64>(resp_fields(r)),
         data == spec_frame_bytes(FRAME_HEADERS, enc) + body_frames(r.body),
     ensures
@@ -208,6 +235,8 @@ pub(crate) proof fn lemma_write_wire(enc: Seq<u8>, data: Seq<u8>, r: SpecRespons
 {
     hide(rfc_decode_field_section);
     hide(body_frames);
+    lemma_frame_len(FRAME_HEADERS, enc);
+    lemma_body_frames_len(r.body);
     let b = body_frames(r.body);
     lemma_frame_bytes_roundtrip(FRAME_HEADERS, enc, b);
     let h = spec_frame_header_bytes(FRAME_HEADERS, enc.len() as u64).len();
@@ -391,7 +420,7 @@ pub(crate) proof fn lemma_short_wire(l: Seq<u8>, n: u8, data: Seq<u8>, status: u
     requires
         l.len() > 0,
         rfc_field_line(l) == Some(((lit_status(), status_digits(status)), l.len())),
-        l.len() + 2 == n <= 63,
+        l.len() + 2 == n <= 44,
         data == seq![1u8, n] + (seq![0u8, 0u8] + l),
     ensures
         data.len() == 2 + n,
@@ -413,6 +442,7 @@ pub(crate) proof fn lemma_short_wire(l: Seq<u8>, n: u8, data: Seq<u8>, status: u
     assert(spec_frame_bytes(FRAME_HEADERS, enc).add(Seq::empty()) =~= data);
     assert(data.subrange(2, 2 + n) =~= enc);
     assert(resp_fields(empty_response(status)) =~= seq![(lit_status(), status_digits(status))]);
+    lemma_resp_fields_size(empty_response(status));
     lemma_write_wire(enc, data, empty_response(status));
 }
 
@@ -628,7 +658,7 @@ pub(crate) fn new_preamble_c(Tracked(bud): Tracked<&mut Budget>) -> (r: CapVec<u
 }
 
 /// The ten bytes of `ctrl_preamble`, by its parts.
-proof fn lemma_preamble_bytes()
+pub(crate) proof fn lemma_preamble_bytes()
     ensures
         ctrl_preamble().len() == 10,
         spec_pairs_bytes(our_settings()) == spec_varint(SETTINGS_MAX_FIELD_SECTION_SIZE) + spec_varint(

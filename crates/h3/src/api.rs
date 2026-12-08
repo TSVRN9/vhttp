@@ -1,7 +1,8 @@
 //! `H3Api` (SC-1b, design §7.1, §9.6): an HTTP/3 connection's frozen contract, stated over its view `SpecH3`
 //! (api_spec/h3_view.rs). Each method ensures its `h3_step_<name>` (api_spec/h3_step.rs, `H3Conn`'s ensures over the
 //! view: `rfc_req`/`events_fs` through `req_call`/`uni_fed`, `step` and the stream-level frame) and P6's code bound
-//! on every CloseConnection it emits; its outputs come back by move, and `send_response`'s refusal carries the
+//! on every CloseConnection it emits, and a bound on every StreamWrite's length (`h3_writes_le`, ruling H34F-R6;
+//! api_spec/h3_wlen.rs); its outputs come back by move, and `send_response`'s refusal carries the
 //! acceptance clause `allowed_h3_response_err` (rule 5). `sat_H3Api` is the satisfiability witness.
 //! Not stated here (fill H3-5, ruled in the T21 report): `retire_section(&mut self, r: ReqHeaders)`, whose argument
 //! type does not exist before 9b5 Stage B.
@@ -42,10 +43,42 @@ pub open spec fn h3_close_codes_ok(o: Seq<SpecOutput>) -> bool {
         <= VARINT_MAX)
 }
 
+/// Every `StreamWrite` in `o` carries at most `w` bytes (ruling H34F-R6: each output-emitting `H3Api` call states
+/// such a bound, so a caller that queues the writes can bound its queue).
+pub open spec fn h3_writes_le(o: Seq<SpecOutput>, w: int) -> bool {
+    forall|i: int| 0 <= i < o.len() ==> (#[trigger] o[i] matches SpecOutput::StreamWrite { data, .. } ==> data.len()
+        <= w)
+}
+
+/// The most bytes `send_response`'s one write of `r` carries: the encoded field section (at most `fields_size + 2`,
+/// `response_wire`), the body as its first piece, and the HEADERS and DATA frame headers (at most 16 bytes each). The
+/// glue's `h3s_resp_over` is this expression over its piece cap.
+pub open spec fn h3_resp_write_max(r: SpecResponse) -> int {
+    fields_size(resp_fields(r)) + 2 + r.body.len() + 32
+}
+
+/// The most bytes `send_body`'s one write of a `d`-byte piece carries: the piece and its DATA frame header.
+pub open spec fn h3_body_write_max(d: nat) -> int {
+    d as int + 16
+}
+
+/// The most bytes a write on our control stream carries (`start`, `shutdown`): the stream type and SETTINGS frame
+/// (`ctrl_preamble`, 10 bytes today), or one GOAWAY frame (at most 10). Set with headroom for more SETTINGS.
+pub open spec fn h3_ctrl_write_max() -> int {
+    64
+}
+
+/// The most bytes a response h3 answers itself carries (`on_stream_data`'s 501 and 421): `h3_resp_write_max` of an
+/// empty response, whose one `:status` line has size 42.
+pub open spec fn h3_answer_write_max() -> int {
+    76
+}
+
 /// Our own limit on a response's size: a field section or body no frame length can carry (RFC 9000 §16: a varint
-/// holds at most 62 bits). The encoded section is at most `fields_size + 2` (a line's prefixes fit its 32-byte
-/// overhead; the section prefix is 2 bytes), so this is where `write_response` cannot encode it; or a response whose
-/// two frames together cannot be held in memory (`h3_resp_wire_over`: more than `usize::MAX` bytes; ruling G2).
+/// holds at most 62 bits). The encoded section is at most `fields_size + 2` (`response_wire` states it, so
+/// `send_response`'s write is within `h3_resp_write_max`), so this is where `write_response` cannot encode it; or a
+/// response whose two frames together cannot be held in memory (`h3_resp_wire_over`: more than `usize::MAX` bytes;
+/// ruling G2).
 pub open spec fn h3_resp_too_long(r: SpecResponse) -> bool {
     ||| r.headers.len() >= usize::MAX
     ||| fields_size(resp_fields(r)) + 2 > VARINT_MAX
@@ -254,6 +287,7 @@ pub trait H3Api: Sized {
             r.wf(),
             h3_step_start(old(self).view(), final(self).view(), Seq::empty(), r@),
             h3_close_codes_ok(outs_view(r@)),
+            h3_writes_le(outs_view(r@), h3_ctrl_write_max()),
             old(b).n() - final(b).n() <= x_h3_call(old(self).mem_len()),
     ;
 
@@ -267,6 +301,7 @@ pub trait H3Api: Sized {
             r.wf(),
             h3_step_shutdown(old(self).view(), final(self).view(), Seq::empty(), r@),
             h3_close_codes_ok(outs_view(r@)),
+            h3_writes_le(outs_view(r@), h3_ctrl_write_max()),
             old(b).n() - final(b).n() <= x_h3_call(old(self).mem_len()),
     ;
 
@@ -287,6 +322,7 @@ pub trait H3Api: Sized {
             r@.len() <= MAX_OUTS,
             h3_step_on_stream_data(old(self).view(), final(self).view(), stream_id, data@, fin, Seq::empty(), r@),
             h3_close_codes_ok(outs_view(r@)),
+            h3_writes_le(outs_view(r@), h3_answer_write_max()),
             old(b).n() - final(b).n() <= x_h3_stream_data(data@.len() as nat, old(self).mem_len()),
     ;
 
@@ -300,6 +336,7 @@ pub trait H3Api: Sized {
             r@.len() <= MAX_OUTS,
             h3_step_on_stream_reset(old(self).view(), final(self).view(), stream_id, code, Seq::empty(), r@),
             h3_close_codes_ok(outs_view(r@)),
+            h3_writes_le(outs_view(r@), 0),
             old(b).n() - final(b).n() <= x_h3_call(old(self).mem_len()),
     ;
 
@@ -313,6 +350,7 @@ pub trait H3Api: Sized {
             r@.len() <= MAX_OUTS,
             h3_step_on_stop_sending(old(self).view(), final(self).view(), stream_id, code, Seq::empty(), r@),
             h3_close_codes_ok(outs_view(r@)),
+            h3_writes_le(outs_view(r@), 0),
             old(b).n() - final(b).n() <= x_h3_call(old(self).mem_len()),
     ;
 
@@ -344,6 +382,7 @@ pub trait H3Api: Sized {
             h3_step_send_response(old(self).view(), final(self).view(), stream_id, resp@, fin, Seq::empty(), r.1@, r.0),
             r.0 is Err ==> allowed_h3_response_err(old(self).view(), stream_id, resp@, fin),
             h3_close_codes_ok(outs_view(r.1@)),
+            h3_writes_le(outs_view(r.1@), h3_resp_write_max(resp@)),
             old(b).n() - final(b).n() <= x_h3_send_response(resp@, old(self).mem_len()),
     ;
 
@@ -362,6 +401,7 @@ pub trait H3Api: Sized {
             h3_step_send_body(old(self).view(), final(self).view(), stream_id, data@, fin, Seq::empty(), r.1@, r.0),
             r.0 is Err ==> allowed_h3_body_err(old(self).view(), stream_id, data@),
             h3_close_codes_ok(outs_view(r.1@)),
+            h3_writes_le(outs_view(r.1@), h3_body_write_max(data@.len() as nat)),
             old(b).n() - final(b).n() <= x_h3_send_body(data@.len() as nat, old(self).mem_len()),
     ;
 }
@@ -404,6 +444,7 @@ pub proof fn sat_H3Api(stream_id: u64, data: Seq<u8>, fin: bool, code: u64, resp
         h3_inv(r.0),
         h3_inv(r.1),
         h3_close_codes_ok(outs_view(Seq::empty())),
+        h3_writes_le(outs_view(Seq::empty()), 0),
 {
     let c = h3_closed_view();
     let f = SpecH3 { closed: false, ..c };

@@ -2389,6 +2389,11 @@ echo '    &&& true' >> "$tmp/sr/crates/quictls/src/api_spec/qs_ensures.rs"
 expect_fail "sc_rel: a hand-edited generated file" "differs from" sr
 srfresh; sed -i 's/app_grew(app0, app1)/app_grew(app1, app0)/' "$tmp/sr/crates/quictls/src/server/mod.rs"
 expect_fail "sc_rel: a source ensures relation changed" "differs from" sr
+# ... and every output-returning H3Api fn states its write-length bound in its ensures (docs/rca/2026-12-07-h3-write-len-comment.md)
+srfresh; sed -i '/h3_writes_le(outs_view(r.1@), h3_body_write_max/d' "$tmp/sr/crates/h3/src/api.rs"
+expect_fail "sc_rel: an output-returning H3Api fn without a write-length ensures" "H3Api::send_body returns CapVec<Output> but its ensures state no" sr
+srfresh; sed -i 's|^\( *\)h3_writes_le(outs_view(r@), h3_answer_write_max()),|\1// h3_writes_le(outs_view(r@), h3_answer_write_max()),|' "$tmp/sr/crates/h3/src/api.rs"
+expect_fail "sc_rel: a write-length bound only in a comment" "H3Api::on_stream_data returns CapVec<Output> but its ensures state no" sr
 
 # The secret-reach check (ct-front taint=..., crates/ctmir/src/taint_vd.rs) over a canned dump of tools/ct-fixtures/taint: the
 # passing input, then one change each: a reached fn not excluded, a root's public parameter reached, a stale exclusion and
