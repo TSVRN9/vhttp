@@ -13,7 +13,7 @@ use crate::payload::*;
 
 verus! {
 
-// ponytail: ACK ranges read per incoming frame (D4); older ranges are ignored and those packets later count as lost.
+// ACK ranges read per incoming frame (D4); older ranges are ignored and those packets later count as lost (carryover sc-cf-ack-process).
 pub const MAX_ACK_RANGES_IN: usize = 64;
 
 /// `a` acknowledges `pn` in its First ACK Range or one of the next `MAX_ACK_RANGES_IN`.
@@ -298,7 +298,7 @@ impl SentPackets {
         assert(self.inflight@[s.len() as int].pn == pn);
     }
 
-    // ponytail: O(inflight × 65) per ACK frame; a merge-walk (inflight ascending, ranges descending) if profiling shows it.
+    // O(inflight × 65) per ACK frame, not O(d + log n) (carryover sc-cf-ack-process).
     //= https://www.rfc-editor.org/rfc/rfc9000#section-13.1
     //# An endpoint SHOULD treat receipt of an acknowledgment for a packet it
     //# did not send as a connection error of type PROTOCOL_VIOLATION, if it

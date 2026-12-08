@@ -13,6 +13,7 @@ one exec fn's `ensures` clauses from the source and writes them as an `open spec
 A relation's source is an exec fn's `ensures` ("fn") or the `&&&` body of a spec fn ("rel", `Self::<op>_ensures`
 relations: its clauses are copied the same way, `drop` taking out the cost and `wf` clauses). "src" is a file or a
 module directory (every .rs under it, so a module split moves nothing).
+CONFIG's "out_bound" also requires every output-returning fn of a trait to state an output-length clause (`out_bound`).
 Each entry: {"src", "fn" or "rel" or "copy", "name", "doc", "sig" (the relation's parameter list), "outs": {"out": ["o0", "o1"]},
 "drop": [regex], "subst": {"H3Conn": "SpecH3"}, "text": [[a, b]], "extra": [clause]}. CONFIG's "header" is the file's
 preamble; "out" its path, relative to the config's repository root (the config's ../..).
@@ -199,9 +200,43 @@ def relation(e, src):
     return '%s\npub open spec fn %s(%s) -> bool {\n%s\n}\n' % (doc, e['name'], e['sig'], '\n'.join(body))
 
 
+def out_bound(root, ob):
+    """CONFIG's "out_bound" {"src", "trait", "ret", "clause"}: every fn of trait `trait` in `src` whose signature names
+    `ret` (an output container) must state `clause` in its ensures (ruling H34F-R6: a bound a caller relies on lives in
+    an ensures, not a comment; docs/rca/2026-12-07-h3-write-len-comment.md). Text check only: Verus proves the clause."""
+    lines = open(os.path.join(root, ob['src'])).read().split('\n')
+    start = next((i for i, l in enumerate(lines) if re.match(r'^pub trait %s\b' % ob['trait'], l)), None)
+    if start is None:
+        sys.exit('sc_rel: out_bound: no trait %s in %s' % (ob['trait'], ob['src']))
+    end = next(i for i in range(start, len(lines)) if lines[i] == '}')
+    fns, cur = [], None
+    for ln in lines[start + 1:end]:
+        m = re.match(r'^    (?:proof |spec )?fn (\w+)', ln)
+        if m:
+            cur = [m.group(1), [ln]]
+            fns.append(cur)
+        elif cur:
+            cur[1].append(ln)
+    n = 0
+    for name, body in fns:
+        code = [l.split('//')[0] for l in body]
+        k = next((i for i, l in enumerate(code) if l.strip() in ('requires', 'ensures')), len(code))
+        if ob['ret'] not in ' '.join(code[:k]):
+            continue
+        n += 1
+        e = next((i for i, l in enumerate(code) if l.strip() == 'ensures'), None)
+        if e is None or ob['clause'] not in ' '.join(code[e:]):
+            sys.exit('sc_rel: %s::%s returns %s but its ensures state no %s' % (ob['trait'], name, ob['ret'], ob['clause']))
+    if n == 0:
+        sys.exit('sc_rel: out_bound: no fn of %s returns %s' % (ob['trait'], ob['ret']))
+    print('sc_rel: ok %s: %d output-returning fns state %s' % (ob['trait'], n, ob['clause']))
+
+
 def one(cfgp, check):
     cfg = json.load(open(cfgp))
     root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(cfgp))))
+    if 'out_bound' in cfg:
+        out_bound(root, cfg['out_bound'])
     srcs = {}
     o = [cfg['header'].rstrip('\n'), '']
     for e in cfg['rels']:

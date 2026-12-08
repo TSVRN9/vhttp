@@ -12,10 +12,10 @@ use crate::lifecycle::*;
 
 verus! {
 
-// ponytail: paths never evicted. `Connection` adds a path only for a packet that passes its gate, so
+// Paths are never evicted. `Connection` adds a path only for a packet that passes its gate, so
 // spoofed garbage and replays take no slot, but an on-path attacker racing first copies of authentic
-// packets from other addresses still can, and then a 5th distinct path is dropped uncounted. Evict
-// a non-active unvalidated path to close it (one with logged sends conflicts with `wf_amp`).
+// packets from other addresses still can, and then a 5th distinct path is dropped uncounted
+// (carryover sc-cf-path-evict).
 pub const MAX_PATHS: usize = 4;
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-21.9
@@ -926,7 +926,7 @@ impl Paths {
         }
         let ghost t = self.paths[i as int].responses_taken@;
         let ghost r0 = self.paths[i as int].responses@;
-        // ponytail: shifts at most MAX_RESPONSES - 1 elements.
+        // A front shift of at most MAX_RESPONSES - 1 elements (carryover sc-cf-front-shifts).
         let x = self.paths[i].responses.remove(0);
         self.paths[i].responses_taken = Ghost(t.push(x));
         proof {

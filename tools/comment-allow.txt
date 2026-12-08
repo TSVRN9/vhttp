@@ -1,0 +1,18 @@
+# Findings of tools/comment_gate.py that stay for now: kind<TAB>path<TAB>snippet<TAB>open carryover id (the row owns the fix; a line whose finding is gone fails as stale).
+shift	crates/quic/src/cid.rs	self.pending.remove(0)	sc-cf-front-shifts
+shift	crates/quic/src/cid.rs	self.active.split_off(k)	sc-cf-front-shifts
+shift	crates/quic/src/cid.rs	self.active.remove(0)	sc-cf-front-shifts
+shift	crates/quic/src/cid.rs	self.active.insert(0,	sc-cf-front-shifts
+shift	crates/quic/src/cid.rs	self.retire_pending.remove(0)	sc-cf-front-shifts
+shift	crates/quic/src/path.rs	responses.remove(0)	sc-cf-front-shifts
+shift	crates/server/src/lib.rs	self.owed.remove(0)	sc-cf-front-shifts
+shift	crates/quic/src/h3_server.rs	self.pending.remove(0);	sc-h3-legacy
+unproved	crates/quic/src/conn/mod.rs	poll loop ends is not proved	sc-cf-poll-termination
+exception	crates/quic/src/conn/tx_build.rs	One shared placeholder Recovery	sc-cf-conn-comments
+ban	crates/quic/src/conn/cids.rs	one spin bit per connection	sc-cf-conn-comments
+ban	crates/quic/src/conn/cids.rs	every PATH_RESPONSE may start a probe	sc-cf-conn-comments
+ban	crates/quic/src/conn/timers.rs	only two validated paths	sc-cf-conn-comments
+ban	crates/quic/src/conn/tls.rs	a fresh 64-bit CID equal	sc-cf-conn-comments
+ban	crates/quic/src/conn/tx_build.rs	one datagram per call (the shell loops)	sc-cf-conn-comments
+ban	crates/quic/src/conn/tx_build.rs	one shared Recovery, so old-path	sc-cf-conn-comments
+ban	crates/quic/src/conn/tx_spec.rs	measures a frame by serializing	sc-cf-conn-comments

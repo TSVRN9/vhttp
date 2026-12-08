@@ -490,7 +490,7 @@ fn counted_from(b: &Body, lp: &Vec<bool>, header: usize, dom: &Vec<Vec<bool>>, t
 }
 
 /// By the spec's definition, unsigned counters only. `lp` is the union of the header's natural loops.
-// ponytail: one increment per loop, so `if c { i += 1; continue; } i += 1;` isn't counted; one per latch path is the upgrade.
+// One increment per loop, so `if c { i += 1; continue; } i += 1;` isn't counted; one increment per latch path would count it.
 pub fn recognize(b: &Body, lp: &Vec<bool>, header: usize) -> Option<Counted> {
     let n = b.blocks.len();
     let mut x: usize = 0;
@@ -1058,7 +1058,7 @@ fn exit_pots(cx: &Cx, pots: &Vec<Poly>, c: usize) -> (Poly, Poly) {
 }
 
 /// `P·Gap(bound, counter)`.
-// ponytail: degree at most 2, so `P` holds no product and no `Gap`; a third nesting level is `DegreeCap`, and higher degree needs a multiset-product lemma.
+// Degree at most 2, so `P` holds no product and no `Gap`; a third nesting level is `DegreeCap`, and higher degree needs a multiset-product lemma.
 fn times_gap(q: &Poly, lp: &Counted) -> Result<Poly, CostWhy> {
     let mut out: Vec<Mono> = Vec::new();
     let mut i: usize = 0;
@@ -1175,7 +1175,7 @@ fn pass_step(cx: &Cx, pots: &mut Vec<Poly>, marks: &mut Vec<Atom>, r: Option<usi
 
 /// Everything in region `r` (a loop, or the whole fn) but its header, successors before predecessors
 /// with back edges cut, and a child loop as one node. Stuck means a cycle no counted loop explains.
-// ponytail: each level re-solves its children, two or three times per pass: exponential in nesting depth, which `DegreeCap` keeps at 2 unless the bounds are constants. Memoising a child on its exits' pots is the upgrade.
+// Each level re-solves its children, two or three times per pass: exponential in nesting depth, which `DegreeCap` keeps at 2 unless the bounds are constants. Memoising a child on its exits' pots would remove it.
 fn pass(cx: &Cx, pots: &mut Vec<Poly>, marks: &mut Vec<Atom>, r: Option<usize>, fuel: usize) -> (out: Result<(), CostWhy>)
     decreases fuel, 1nat,
 {

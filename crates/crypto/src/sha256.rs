@@ -353,7 +353,7 @@ fn compress(h: &mut [u32; 8], src: &[u8], off: usize)
     let (mut e, mut f, mut g, mut hh) = (h[4], h[5], h[6], h[7]);
     assert(seq![a, b, c, d, e, f, g, hh] =~= sha256_rounds(block, old(h)@, 0));
     // FIPS 180-4 §6.2.2 step 3
-    // ponytail: one round per iteration, unroll if profiling shows it matters
+    // One round per iteration (not unrolled).
     let mut t: usize = 0;
     while t < 64
         invariant

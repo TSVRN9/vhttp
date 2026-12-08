@@ -4,6 +4,9 @@
 //! conn_vocab.rs and conn_step.rs are written by tools/sc_conn_view.py, h3s_ensures.rs by tools/sc_rel.py
 //! (tools/sc_rel/h3s.json); `--check` tells whether they still match their sources.
 pub mod conn_api;
+/// Proof only (RCA 2026-12-07-h3s-contract-gaps §4).
+#[cfg(verus_keep_ghost)]
+pub mod conn_ended;
 pub mod conn_step;
 pub mod conn_view;
 pub mod conn_vocab;

@@ -8,7 +8,7 @@ use wire::varint::*;
 
 verus! {
 
-// ponytail: half-window threshold, fixed window; autotune per §4.2 if throughput needs it
+// Half-window threshold, fixed window (no autotuning, §4.2).
 /// An update is due once less than half the window remains unconsumed.
 pub open spec fn credit_due(limit: u64, consumed: u64, window: u64) -> bool {
     2 * (limit - consumed) < window

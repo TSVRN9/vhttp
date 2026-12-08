@@ -12,6 +12,8 @@ tools=$(cd "$(dirname "$0")/../tools" && pwd)
 die() { echo "carryovers: $*" >&2; exit 1; }
 { [ -d "$root/.git" ] || [ -f "$root/.git" ]; } || die "$root is not a git checkout; cannot compare the carryovers with history"
 python3 -I "$tools/carryovers.py" check "$root"
+# comment-text gate (COMMENT-FIX): a gap named in a comment cites an open row
+python3 -I "$tools/comment_gate.py" "$root"
 head=$(git -C "$root" rev-parse HEAD) || die "cannot resolve HEAD"
 cmp=$(git -C "$root" merge-base HEAD main) || die "cannot resolve the merge-base of HEAD and main"
 # walk FILE MODE: the merge-base copy on a branch, the first-parent history on main.

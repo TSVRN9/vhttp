@@ -404,7 +404,7 @@ fn parse_obj(b: &[u8], i: usize, d: usize) -> (r: Option<(Json, usize)>)
     {
         let (key, q) = match parse_str(b, p) { Some(x) => x, None => { return None; } };
         if q >= b.len() || b[q] != b':' { return None; }
-        // ponytail: linear scan per key, quadratic per object; rustc_public objects are structs with few keys.
+        // Linear scan per key, quadratic per object; rustc_public objects are structs with few keys.
         if has_key(&v, &key) { return None; }
         let (x, k) = match parse_value(b, q + 1, d - 1) { Some(x) => x, None => { return None; } };
         let ghost v0 = v@;

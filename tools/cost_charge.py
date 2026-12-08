@@ -41,8 +41,8 @@ twin), unless that fn's ensures pin its cost to `== 0` or the call is UNTICKED_O
 a fn NAME (cost fn or not) that has a budgeted `NAME_b` twin in a checked file (call the twin; L-QC2, RCA
 docs/rca/2026-12-03-conn-write-map-unticked.md), unless the call is TWIN_OTHER's (file, fn, callee): another type's
 fn of that name without a twin, named per entry (an entry no call matches, or whose target is missing or has a twin,
-fails). The rules are a sanity check accepted until this script is
-retired (coordinator, 2026-12-03); ctmir's cost_rel_mir owns the class (carryover sc-budget-unticked). Verus checks their cost bounds against their own ticks, so a deleted tick or a swapped callee fails there when the
+fails). The rules are a structural check that carries no guarantee: its limits are open work (TRUSTED.md, the cost-charge
+gate row, which says "Open work, not accepted"), closed by ctmir's cost_rel_mir (carryover sc-budget-unticked). Verus checks their cost bounds against their own ticks, so a deleted tick or a swapped callee fails there when the
 fn's cost ensures are exact (push_slice_b, take_front_b, drop_front_b), but not a budget-less non-cost callee or loop a
 budgeted fn reaches in general (carryover sc-budget-unticked, owner ctmir's `cost_rel_mir`). Every other byteq fn (the
 old avl fns among them) is checked like quic's (whiles, `loop`/`for`, callee costs). The cost fns of byteq, budgeted `NAME_b` and minting wrapper `NAME` alike, are callees of the

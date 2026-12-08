@@ -209,6 +209,7 @@ pub(crate) fn write_response(id: u64, r: &Response, peer: Option<u64>, out: &mut
     proof {
         assert(enc@.skip(0) =~= enc@);
         assert(data@ =~= spec_frame_bytes(FRAME_HEADERS, enc@) + body_frames(r.body@));
+        lemma_fs_ls(resp_fields(r@));
         lemma_write_wire(enc@, data@, r@);
     }
     let ghost o0 = out@;

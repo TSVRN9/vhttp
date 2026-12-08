@@ -21,7 +21,7 @@ verus! {
 
 pub type ConnId = u64;
 
-// ponytail: linear-scan CID table, ~100 connections; a random-keyed SipHash index before production.
+// The CID table's capacity (a `byteq::avl` trie, route/table.rs; lookups are O(log n), not a scan).
 pub const MAX_TABLE: usize = 512;
 
 /// The entries one connection may hold: `ISSUE_CAP_ACTIVE` active CIDs plus the client's
@@ -35,7 +35,7 @@ pub const MAX_CONNS: usize = 102;
 /// The token list's cap. Each connection registers at most `PEER_CID_CAP` used tokens (3d2's
 /// binding), and there are at most `MAX_CONNS` connections, so `AddToken` from well-formed
 /// callers never hits it.
-// ponytail: linear CT token scan, ~100 connections; a random-keyed SipHash index before production.
+// One token-trie entry per used peer CID (route/table.rs: a `byteq::avl` trie keyed by `crypto::siphash::token_key`).
 pub const MAX_TOKENS: usize = MAX_CONNS * PEER_CID_CAP as usize;
 
 /// A change a connection asks of the table: our CIDs it issued or retired, and the peer's

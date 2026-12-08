@@ -286,7 +286,7 @@ pub open spec fn tp_bit(id: u64) -> u32 {
 /// including every reserved `31 * N + 27`. With `from_client == false` this only reads
 /// back our own parameters: 0x0d and 0x10 are refused because we never send them. That is
 /// stricter than §18.2 for a real server's parameters, so do not use it as a client.
-// ponytail: unknown-ID duplicates are not detected; add a seen-set if a peer abuses it.
+// Duplicates of an unknown ID are not detected, though §7.4 says an endpoint SHOULD treat duplicates as TRANSPORT_PARAMETER_ERROR (carryover sc-cf-tp-dup).
 pub open spec fn rfc_tp_apply(id: u64, v: Seq<u8>, from_client: bool, t: SpecTp, seen: u32) -> Option<
     (SpecTp, u32),
 > {

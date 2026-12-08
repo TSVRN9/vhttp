@@ -114,7 +114,7 @@ pub open spec fn spec_with_reader(s: SpecServerHs, l: Level, b: Seq<u8>) -> Spec
 //= https://www.rfc-editor.org/rfc/rfc8446#section-4.1.2
 //# In that case, the client MUST send the same
 //# ClientHello without modification, except as follows:
-// ponytail: typed fields only; raw extension-list diff if a client is caught changing unknown extensions
+// Typed fields only: a change in an unknown extension is not detected (carryover sc-cf-ch2-unknown-ext).
 /// Every typed field but `key_shares` (Decision 4). A mismatch is illegal_parameter.
 pub open spec fn spec_same_except_shares(a: SpecClientHello, b: SpecClientHello) -> bool {
     &&& a.random == b.random
@@ -697,7 +697,7 @@ pub proof fn theorem_complete_iff_finished(
 
 /// A step from `HrrSent` never reaches `HrrSent` again, and (unless the RNG drew the
 /// HelloRetryRequest random itself, p = 2^-256) never sends a message carrying that random.
-// ponytail: probability 2^-256; add an exec guard (internal_error) if a deterministic RNG is ever used
+// Probability 2^-256 (carryover sc-cf-rng-prob).
 pub proof fn theorem_server_no_second_hrr(
     cfg: Seq<SpecCertChain>,
     tp: Seq<u8>,

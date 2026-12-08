@@ -2198,6 +2198,53 @@ corepo co1; sed -i '/^| [12] /d' "$tmp/co1/docs/roadmap.md"
 expect_fail "carryovers: a roadmap table with no rows" "the phase table has no rows" co co1
 corepo co1; rm "$tmp/co1/TRUSTED.md"
 expect_fail "carryovers: a missing TRUSTED.md" "cannot read TRUSTED.md" co co1
+# tools/comment_gate.py (COMMENT-FIX, docs/rca/2026-12-08-comment-deferral-template.md), run by carryovers.sh: the deferral
+# template with no open row, a closed row as the reason, a stale exception reason, a front shift, "not proved" with no
+# TRUSTED.md, and "accepted" about a file TRUSTED.md calls open work. Each is appended to the fixture; the unchanged
+# fixture passes first.
+cglib=crates/a/src/lib.rs
+cgnew() {  # cgnew <dir> <path> <text>: a new tracked file
+    mkdir -p "$(dirname "$tmp/$1/$2")"; printf '%s\n' "$3" > "$tmp/$1/$2"; git -C "$tmp/$1" add "$2"
+}
+corepo co1; corows; printf '// ponytail: a limit; carryover cat-C9-open owns the fix\n' >> "$tmp/co1/$cglib"
+expect_pass "comment gate: a deferral comment citing an open row" co co1
+for ph in 'ponytail: a limit' 'shortcut: a limit' 'raise if reordering is deep' 'if profiling shows it' 'accepted until retired' 'a sanity check accepted'; do
+    corepo co1; corows; printf '// %s\n' "$ph" >> "$tmp/co1/$cglib"
+    expect_fail "comment gate: '$ph' with no row" "with no open \`carryover <id>\` in the comment" co co1
+done
+corepo co1; corows; cgnew co1 tools/x.py '# shortcut: a limit; carryover cat-C9 (closed)'
+expect_fail "comment gate: a closed row as the reason" "it cites only the closed row(s) cat-C9" co co1
+corepo co1; corows; cgnew co1 tools/x.py 'def f():
+    """A sanity check accepted until this script is retired."""'
+expect_fail "comment gate: a docstring in tools" "tools/x.py:2: \`sanity check accepted\` with no open" co co1
+corepo co1; corows; printf '//= type=exception\n//= reason=Phase 6 closes it.\n' >> "$tmp/co1/$cglib"
+expect_fail "comment gate: an exception reason naming a phase with no row" "names Phase/TRUSTED/until/kernel but cites no open" co co1
+corepo co1; corows; printf '//= type=exception\n//= reason=Phase 6 closes it (carryover cat-C9-open).\n' >> "$tmp/co1/$cglib"
+expect_pass "comment gate: an exception reason citing an open row" co co1
+corepo co1; corows; printf '//= type=exception\n//= reason=The kernel does it, TRUSTED.md "no such row".\n' >> "$tmp/co1/$cglib"
+expect_fail "comment gate: an exception reason citing TRUSTED.md text that is absent" "names Phase/TRUSTED/until/kernel but cites no open" co co1
+corepo co1; corows; printf '//= type=exception\n//= reason=The kernel does it, TRUSTED.md "Trusted items".\n' >> "$tmp/co1/$cglib"
+expect_pass "comment gate: an exception reason citing TRUSTED.md text that exists" co co1
+corepo co1; corows; cgnew co1 crates/quic/src/q.rs '    let x = self.q.remove(0);'
+expect_fail "comment gate: a front shift in quic" "crates/quic/src/q.rs:1: \`remove(0)\` on exec code" co co1
+corepo co1; corows; cgnew co1 crates/quic/src/q.rs '    let x = self.q.remove(0);'; mkdir -p "$tmp/co1/tools"; printf 'shift\tcrates/quic/src/q.rs\tself.q.remove(0)\tcat-C9-open\n' > "$tmp/co1/tools/comment-allow.txt"; git -C "$tmp/co1" add tools
+expect_pass "comment gate: a front shift allowlisted against an open row" co co1
+printf 'shift\tcrates/quic/src/q.rs\tself.q.remove(0)\tcat-C9\n' > "$tmp/co1/tools/comment-allow.txt"
+expect_fail "comment gate: an allowlist line naming a closed row" "cat-C9 is not an open carryover row" co co1
+printf 'shift\tcrates/quic/src/q.rs\tself.q.pop()\tcat-C9-open\n' > "$tmp/co1/tools/comment-allow.txt"
+expect_fail "comment gate: an allowlist line matching nothing" "stale entry" co co1
+corepo co1; corows; cgnew co1 crates/quic/src/q.rs '    let (a, b) = self.q.split_off(3);
+    self.q.drain(..k);
+    self.q.insert(0, x);'
+expect_fail "comment gate: split_off, a bounded drain and insert(0) in quic" "crates/quic/src/q.rs:3: \`insert(0,\` on exec code" co co1
+corepo co1; corows; cgnew co1 crates/quic/src/q.rs '    assert(s.remove(0) =~= t);'
+expect_pass "comment gate: remove(0) in an assert is spec code" co co1
+corepo co1; corows; printf '/// equal to the zeros (not proved; checked by a test)\n' >> "$tmp/co1/$cglib"
+expect_fail "comment gate: not proved, checked by test, with no TRUSTED.md" "\`not proved\` with neither TRUSTED.md nor an open" co co1
+corepo co1; corows; printf '/// equal to the zeros (not proved; TRUSTED.md, the zeros row)\n' >> "$tmp/co1/$cglib"
+expect_pass "comment gate: not proved paired with TRUSTED.md" co co1
+corepo co1; corows; printf '| the foo-gate | tools/foo_gate.py | Open work, not accepted | 2 (the open phase) |\n' >> "$tmp/co1/TRUSTED.md"; cgnew co1 tools/foo_gate.py '# This check is accepted as it is (carryover cat-C9-open).'
+expect_fail "comment gate: a tool header saying accepted about open work" "says \`accepted\` about foo-gate, which TRUSTED.md lists as Open work" co co1
 corepo co1; rm -rf "$tmp/co1/.git"
 expect_fail "carryovers: not a git checkout" "is not a git checkout" co co1
 corepo co1; git -C "$tmp/co1" branch -qm main trunk
@@ -2342,6 +2389,11 @@ echo '    &&& true' >> "$tmp/sr/crates/quictls/src/api_spec/qs_ensures.rs"
 expect_fail "sc_rel: a hand-edited generated file" "differs from" sr
 srfresh; sed -i 's/app_grew(app0, app1)/app_grew(app1, app0)/' "$tmp/sr/crates/quictls/src/server/mod.rs"
 expect_fail "sc_rel: a source ensures relation changed" "differs from" sr
+# ... and every output-returning H3Api fn states its write-length bound in its ensures (docs/rca/2026-12-07-h3-write-len-comment.md)
+srfresh; sed -i '/h3_writes_le(outs_view(r.1@), h3_body_write_max/d' "$tmp/sr/crates/h3/src/api.rs"
+expect_fail "sc_rel: an output-returning H3Api fn without a write-length ensures" "H3Api::send_body returns CapVec<Output> but its ensures state no" sr
+srfresh; sed -i 's|^\( *\)h3_writes_le(outs_view(r@), h3_answer_write_max()),|\1// h3_writes_le(outs_view(r@), h3_answer_write_max()),|' "$tmp/sr/crates/h3/src/api.rs"
+expect_fail "sc_rel: a write-length bound only in a comment" "H3Api::on_stream_data returns CapVec<Output> but its ensures state no" sr
 
 # The secret-reach check (ct-front taint=..., crates/ctmir/src/taint_vd.rs) over a canned dump of tools/ct-fixtures/taint: the
 # passing input, then one change each: a reached fn not excluded, a root's public parameter reached, a stale exclusion and

@@ -475,8 +475,7 @@ pub fn is_ack_eliciting(frames: &[Frame]) -> (r: bool)
 
 /// A packet payload of kind `k` as a server receives it: its frames, PADDING dropped.
 /// Every frame consumes at least one byte, so there are at most `b.len()` of them.
-// ponytail: a run of 1-byte frames (PING) gives one `Frame` per byte, bounded by the
-// datagram size; coalesce PINGs if a caller ever holds many payloads at once.
+// A run of 1-byte frames (PING) gives one `Frame` per byte, bounded by the datagram size.
 pub fn parse_payload(b: &[u8], k: PacketKind) -> (r: Result<Vec<Frame>, u64>)
     ensures
         match r {

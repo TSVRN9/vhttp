@@ -7,9 +7,8 @@ use vstd::prelude::*;
 
 verus! {
 
-/// RFC 5869 §2.2 Extract: PRK = HMAC-Hash(salt, IKM). "Salt not provided" is an empty `salt`;
-/// HMAC zero-pads keys to 64 bytes, so it equals HashLen zeros (not proved; checked by
-/// `rfc5869_hkdf` in tests/hmac_hkdf.rs through the verified exec).
+/// HMAC zero-pads keys to 64 bytes, so it equals HashLen zeros. That equality is stated here and exercised by
+/// `rfc5869_hkdf` in tests/hmac_hkdf.rs, not proved (carryover sc-cf-hkdf-salt).
 pub open spec fn spec_hkdf_extract(salt: Seq<u8>, ikm: Seq<u8>) -> Seq<u8> {
     spec_hmac_sha256(salt, ikm)
 }
@@ -157,8 +156,7 @@ pub fn hkdf_expand(prk: &[u8], info: &[u8], len: usize) -> (r: Vec<u8>)
         assert(out@ =~= spec_hkdf_expand(prk@, info@, len as nat));
         return out;
     }
-    // ponytail: info is copied once into buf; a streaming HMAC would avoid the copy if info ever
-    // gets large (TLS HkdfLabel is <= 520 bytes).
+    // info is copied once into buf (TLS HkdfLabel is <= 520 bytes); a streaming HMAC would avoid the copy.
     // buf is T(i-1) | info | i; T(0) is empty, so T(1) hashes buf[32..].
     let mut buf: Vec<u8> = vec![0u8; info.len() + 33];
     let ghost z = buf@;
