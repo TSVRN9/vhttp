@@ -2430,7 +2430,7 @@ expect_fail "sc_rel: a write-length bound only in a comment" "H3Api::on_stream_d
 # (crates/ctmir/src/sem_heap.rs, taint_heap.rs): a secret written into a fresh block with no `fresh` entry passes, an
 # allocation of a secret size and a `write_bytes` of a secret byte over a `Vec`'s length fail at the call, and a `fresh`
 # entry for a modeled fn is needless. Then
-# the ratchet (scripts/taint-ratchet.sh): an exclude, public, length or fresh count above its pin, and one below it.
+# the ratchet (scripts/taint-ratchet.sh): an exclude, public, length, fresh or verdict count above its pin, and one below it.
 ctf_dir=${CT_TARGET_DIR:-$root/target/ct}/front
 env -u RUSTFLAGS -u CARGO_TARGET_DIR cargo build --release --locked -q --manifest-path "$root/tools/ct-front/Cargo.toml" \
     --target-dir "$ctf_dir" || die "ct-front build failed"
@@ -2561,6 +2561,8 @@ tr_fresh; echo 'length demo::S 0  # demo' >> "$tmp/ratchet/tools/ct-driver/taint
 expect_fail "taint-ratchet: a length line added" "above the pin" trr
 tr_fresh; echo 'fresh demo::f  # demo' >> "$tmp/ratchet/tools/ct-driver/taint.txt"
 expect_fail "taint-ratchet: a fresh line added" "above the pin" trr
+tr_fresh; echo 'verdict demo::f  # demo' >> "$tmp/ratchet/tools/ct-driver/taint.txt"
+expect_fail "taint-ratchet: a verdict line added (6 above the pin 5)" "6 verdict lines in taint.txt, above the pin 5" trr
 tr_fresh; sed -i '0,/^exclude /{/^exclude /d}' "$tmp/ratchet/tools/ct-driver/taint.txt"
 expect_fail "taint-ratchet: an exclude line dropped, its pin not lowered" "lower the pin to" trr
 
