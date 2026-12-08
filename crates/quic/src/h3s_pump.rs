@@ -8,7 +8,7 @@ use crate::api_spec::conn_step::*;
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::conn_vocab::unfold::lemma_unfold_v_events_spec;
 #[cfg(verus_keep_ghost)]
-use h3::api::x_h3_call;
+use h3::api::{x_h3_call, x_h3_stream_data};
 use crate::api_spec::conn_view::SpecConn;
 #[allow(unused_imports)]
 use crate::api_spec::conn_vocab::*;
@@ -310,11 +310,31 @@ pub open spec fn x_apply() -> nat {
     A_STEP as nat + 0x8_0000
 }
 
-/// h3's code as QUIC carries it: itself when it fits 62 bits, else H3_INTERNAL_ERROR.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-20
+//# QUIC transport error codes and application error codes are 62-bit
+//# unsigned integers.
+//= https://www.rfc-editor.org/rfc/rfc9114#section-8.1
+//# H3_INTERNAL_ERROR (0x0102):  An internal error has occurred in the
+//# HTTP stack.
+/// `r` is the wire form of h3's code `c`: `c` itself when it fits the 62-bit space, else H3_INTERNAL_ERROR (an h3 code
+/// that does not fit would be an internal error of the HTTP stack). h3's Reset and STOP_SENDING codes carry no bound
+/// in `H3Api`, so a caller cannot prove `c` fits.
+pub open spec fn allowed_h3s_wire_err(c: u64, r: u64) -> bool {
+    ||| c <= VARINT_MAX && r == c
+    ||| c > VARINT_MAX && r == H3_INTERNAL_ERROR
+}
+
+/// `allowed_h3s_wire_err` is not vacuous: a code that fits is not replaced.
+pub proof fn lemma_allowed_h3s_wire_err_rejects()
+    ensures
+        !allowed_h3s_wire_err(0x0101, H3_INTERNAL_ERROR),
+{
+}
+
 pub fn h3s_wire_code(c: u64) -> (r: u64)
     ensures
         r <= VARINT_MAX,
-        c <= VARINT_MAX ==> r == c,
+        allowed_h3s_wire_err(c, r),
 {
     if c <= VARINT_MAX {
         c
@@ -722,6 +742,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         let ghost ev = e@;
         let ghost a0 = app@;
         let ghost b0 = b.n();
+        let ghost b_pre_entry = b0;
         proof {
             lemma_pump_kept_refl(self.conn.view());
             lemma_app_trans(a0, a0, a0);
@@ -744,6 +765,13 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                         lemma_g1_room(s, h0);
                         lemma_feed_room(s, h0, ev);
                     }
+                    let ghost b_pre = b.n();
+                    let ghost n_pre = self.h3.mem_len();
+                    proof {
+                        assert(b_pre == b0);
+                        self.h3.lemma_wf();
+                        lemma_feed_h3_bound(n_pre, data@.len());
+                    }
                     let outs = self.h3.on_stream_data(id, data.as_slice(), fin, Tracked(b));
                     let ghost h1 = self.h3.view();
                     proof {
@@ -754,7 +782,17 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                     }
                     let cl = has_close(&outs);
                     self.h3_closed = cl;
+                    let ghost b_mid = b.n();
+                    let ghost kk = outs@.len();
+                    proof {
+                        assert(b_pre - b_mid <= x_h3_stream_data(data@.len() as nat, n_pre));
+                        assert(ev_load(ev) == data@.len() + 1);
+                        lemma_feed_arith1(ev_load(ev), b_pre_entry, b_mid, (0x100 * ev_load(ev) + 0x5A00), kk);
+                    }
                     let _ = self.apply_outs(outs, app, Ghost(rest), Tracked(b));
+                    proof {
+                        lemma_feed_arith2(ev_load(ev), b_pre_entry, b_mid, b.n(), (0x100 * ev_load(ev) + 0x5A00), kk);
+                    }
                 }
             },
             StreamEvent::Reset { id, code } => {
@@ -766,6 +804,13 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                     proof {
                         assert(h3s_g1_core(h0, es0));
                     }
+                    let ghost b_pre = b.n();
+                    let ghost n_pre = self.h3.mem_len();
+                    proof {
+                        assert(b_pre == b0);
+                        self.h3.lemma_wf();
+                        lemma_feed_h3_bound(n_pre, 0);
+                    }
                     let outs = self.h3.on_stream_reset(id, code, Tracked(b));
                     let ghost h1 = self.h3.view();
                     proof {
@@ -776,7 +821,16 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                     }
                     let cl = has_close(&outs);
                     self.h3_closed = cl;
+                    let ghost b_mid = b.n();
+                    let ghost kk = outs@.len();
+                    proof {
+                        assert(b_pre - b_mid <= x_h3_call(n_pre));
+                        lemma_feed_arith1(ev_load(ev), b_pre_entry, b_mid, (0x100 * ev_load(ev) + 0x5A00), kk);
+                    }
                     let _ = self.apply_outs(outs, app, Ghost(rest), Tracked(b));
+                    proof {
+                        lemma_feed_arith2(ev_load(ev), b_pre_entry, b_mid, b.n(), (0x100 * ev_load(ev) + 0x5A00), kk);
+                    }
                     if id % 4 == 0 {
                         let ghost a1 = app@;
                         app.push(AppEvent::Aborted(id));
@@ -796,6 +850,13 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                     proof {
                         assert(h3s_g1_core(h0, es0));
                     }
+                    let ghost b_pre = b.n();
+                    let ghost n_pre = self.h3.mem_len();
+                    proof {
+                        assert(b_pre == b0);
+                        self.h3.lemma_wf();
+                        lemma_feed_h3_bound(n_pre, 0);
+                    }
                     let outs = self.h3.on_stop_sending(id, code, Tracked(b));
                     let ghost h1 = self.h3.view();
                     proof {
@@ -808,7 +869,16 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                     }
                     let cl = has_close(&outs);
                     self.h3_closed = cl;
+                    let ghost b_mid = b.n();
+                    let ghost kk = outs@.len();
+                    proof {
+                        assert(b_pre - b_mid <= x_h3_call(n_pre));
+                        lemma_feed_arith1(ev_load(ev), b_pre_entry, b_mid, (0x100 * ev_load(ev) + 0x5A00), kk);
+                    }
                     let _ = self.apply_outs(outs, app, Ghost(rest), Tracked(b));
+                    proof {
+                        lemma_feed_arith2(ev_load(ev), b_pre_entry, b_mid, b.n(), (0x100 * ev_load(ev) + 0x5A00), kk);
+                    }
                 }
             },
         }
@@ -1012,6 +1082,51 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             assert(rest.take(m as int) =~= rest);
         }
     }
+}
+
+/// h3's calls cost at most their bytes and a fixed charge on any state h3 holds.
+pub proof fn lemma_feed_h3_bound(n: nat, d: nat)
+    requires
+        n <= 0x84_0000,
+    ensures
+        x_h3_stream_data(d, n) <= 0x100 * (d + 1) + 0x5A00,
+        x_h3_call(n) <= 0x5A00,
+{
+    h3::api::lemma_h3_cost_values();
+    lemma_log2_mem(n);
+}
+
+/// What is left after h3's call pays for its (at most `MAX_OUTS`) outputs.
+pub proof fn lemma_feed_arith1(l: nat, b0: nat, b1: nat, c: nat, k: nat)
+    requires
+        b0 >= x_feed(l),
+        b0 - b1 <= c,
+        c <= 0x100 * l + 0x5A00,
+        k <= 6,
+    ensures
+        b1 >= k * x_apply(),
+{
+    assert(x_apply() == 0x8_0200);
+    assert(0x1_0000 * l >= 0x100 * l) by (nonlinear_arith);
+    assert(k * 0x8_0200 <= 6 * 0x8_0200) by (nonlinear_arith)
+        requires k <= 6;
+}
+
+/// The whole call stays within `x_feed`.
+pub proof fn lemma_feed_arith2(l: nat, b0: nat, b1: nat, b2: nat, c: nat, k: nat)
+    requires
+        b0 >= x_feed(l),
+        b0 - b1 <= c,
+        c <= 0x100 * l + 0x5A00,
+        k <= 6,
+        b1 - b2 <= k * x_apply(),
+    ensures
+        b0 - b2 <= x_feed(l),
+{
+    assert(x_apply() == 0x8_0200);
+    assert(0x1_0000 * l >= 0x100 * l) by (nonlinear_arith);
+    assert(k * 0x8_0200 <= 6 * 0x8_0200) by (nonlinear_arith)
+        requires k <= 6;
 }
 
 } // verus!
