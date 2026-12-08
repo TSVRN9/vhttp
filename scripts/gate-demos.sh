@@ -2421,7 +2421,11 @@ expect_fail "sc_rel: a write-length bound only in a comment" "H3Api::on_stream_d
 # an enum's tag by a transmute and by `copy_nonoverlapping` then branched on fails, a secret written through a borrow
 # into the fn's own local then branched on fails, a branch on the address of a buffer holding a secret passes, a secret
 # read back through a union as an enum then branched on fails, and the drop of an enum whose payload alone is secret
-# passes while one whose variant an excluded callee set from a secret fails in its drop glue. Then
+# passes while one whose variant an excluded callee set from a secret fails in its drop glue, and a secret tag written
+# through the pointer a followed callee returned fails (docs/rca/2026-12-08-taint-kind-args-back.md); by the heap model
+# (crates/ctmir/src/sem_heap.rs, taint_heap.rs): a secret written into a fresh block with no `fresh` entry passes, an
+# allocation of a secret size and a `write_bytes` of a secret byte over a `Vec`'s length fail at the call, and a `fresh`
+# entry for a modeled fn is needless. Then
 # the ratchet (scripts/taint-ratchet.sh): an exclude, public, length or fresh count above its pin, and one below it.
 ctf_dir=${CT_TARGET_DIR:-$root/target/ct}/front
 env -u RUSTFLAGS -u CARGO_TARGET_DIR cargo build --release --locked -q --manifest-path "$root/tools/ct-front/Cargo.toml" \
@@ -2515,6 +2519,16 @@ fresh taint; echo 'source ct_taint::drop_ok x  # demo' >> "$tmp/taint/taint.txt"
 expect_pass "taint: a drop of an enum whose payload alone is secret" tf
 fresh taint; printf 'source ct_taint::drop_tag x  # demo\nexclude ct_taint::set_opt  # demo\n' >> "$tmp/taint/taint.txt"
 expect_fail "taint: a drop of an enum whose variant an excluded callee set from a secret" "fail unlisted ct_taint std::ptr::drop_glue::<std::option::Option<ct_taint::D>>" tf
+fresh taint; echo 'source ct_taint::back_tag x  # demo' >> "$tmp/taint/taint.txt"
+expect_fail "taint: a secret tag written through the pointer a followed callee returned" "fail unlisted ct_taint ct_taint::back_tag" tf
+fresh taint; echo 'source ct_taint::heap_ok x  # demo' >> "$tmp/taint/taint.txt"
+expect_pass "taint: a secret written into a block the heap model's allocator hands out, with no fresh entry" tf
+fresh taint; echo 'source ct_taint::alloc_secret x  # demo' >> "$tmp/taint/taint.txt"
+expect_fail "taint: an allocation of a secret size" "fail site-heap-call bb1 ct_taint std::alloc::alloc" tf
+fresh taint; printf 'source ct_taint::wb_len x  # demo\nlength std::vec::Vec 1  # demo\n' >> "$tmp/taint/taint.txt"
+expect_fail "taint: write_bytes of a secret byte over a Vec's length" "fail site-heap-call bb6 ct_taint std::ptr::write_bytes" tf
+fresh taint; echo 'fresh alloc::alloc::__rust_alloc  # demo' >> "$tmp/taint/taint.txt"
+expect_fail "taint: a fresh entry for a fn the heap model has a row for" "fail needless-fresh alloc::alloc::__rust_alloc" tf
 # ct-lib.sh's glue_covered: a manifest-parsers.txt root in a crate no glue run checks fails (the verdict rule's premise)
 gcv() { sh -c 'set -eu; fail() { echo "ct-check: $*" >&2; exit 1; }; . "$1"; shift; glue_covered "$@"' sh "$root/scripts/ct-lib.sh" "$@"; }
 expect_pass "glue_covered" gcv "$root/tools/ct-driver/manifest-parsers.txt" tls quictls quic shell

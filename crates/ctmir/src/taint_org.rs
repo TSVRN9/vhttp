@@ -20,8 +20,11 @@
 //!
 //! A local whose type holds no pointer (`pfree`) needs no mark: the rules hold of it as marked.
 //!
-//! A `fresh` entry (`tools/ct-driver/taint.txt`, a reviewed claim the ratchet counts) names a fn with no body whose
-//! pointer result and whose writes through its arguments point only into its arguments' memory or a fresh allocation.
+//! A fn with no body is vouched (`vouched`) when the heap model (`sem_heap`: the allocator shims, `write_bytes`,
+//! `size_of_val`, `align_of_val`, `handle_error`) has a row for it, whose `lemma_heap_fresh` proves that the pointer it
+//! returns is null or into a fresh block and that it writes only into its arguments' blocks and the fresh one, bytes
+//! taken from them or from its scalar arguments; or when a `fresh` entry (`tools/ct-driver/taint.txt`, a reviewed claim
+//! the ratchet counts) names it, claiming the same.
 #[allow(unused_imports)]
 use crate::look::*;
 use crate::mir::*;
@@ -44,9 +47,10 @@ verus! {
 
 // ------------------------------------------------------------------ the rules
 
-/// Fn `j` has no body and a `fresh` entry names it.
+/// Fn `j` has no body, and the heap model (`sem_heap::heap_fn`, whose `lemma_heap_fresh` proves what a `fresh` entry
+/// claims) has a row for it or a `fresh` entry names it.
 pub open spec fn vouched(m: MirCrate, tp: TPol, j: nat) -> bool {
-    inst_body(m, j) is None && has(tp.freshes@, fn_path(m, j))
+    inst_body(m, j) is None && (crate::sem_heap::heap_fn(fn_path(m, j)) is Some || has(tp.freshes@, fn_path(m, j)))
 }
 
 /// The call's callee is one whose results the rules cannot see: no target, or a target with no body and no `fresh` entry.

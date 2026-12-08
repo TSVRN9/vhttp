@@ -40,6 +40,7 @@ pub mod h3s_event;
 pub mod h3s_g1;
 pub mod h3s_glue;
 pub mod h3s_pend;
+pub mod h3s_rr;
 pub mod h3s_pump;
 pub mod h3s_queue;
 pub mod h3s_rx;

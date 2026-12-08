@@ -788,4 +788,38 @@ pub proof fn lemma_stop_sending_no_w(old: SpecH3, new: SpecH3, id: u64, code: u6
     }
 }
 
+/// Ruling H34F-R18: after `on_stream_data` on request stream `id`, a FIN h3 has seen on it was this call's or an
+/// earlier one's.
+pub proof fn lemma_fin_seen_data(old: SpecH3, new: SpecH3, id: u64, data: Seq<u8>, fin: bool, o1: Seq<Output>)
+    requires
+        h3_step_on_stream_data(old, new, id, data, fin, Seq::empty(), o1),
+        !old.v_closed(),
+        !new.v_closed(),
+        id % 4 == 0,
+        new.v_req_known(id),
+        new.v_req_state(id)->0.fin_seen,
+    ensures
+        fin || (old.v_req_known(id) && old.v_req_state(id)->0.fin_seen),
+{
+    lemma_added_empty(o1);
+    let a = outs_view(o1);
+    if !old.v_req_known(id) && v_rejected_id(old, id) {
+    } else if old.v_req_known(id) && !old.v_req_receiving(id) {
+    } else {
+        assert(v_req_fed(old, new, id, data, fin, a));
+    }
+}
+
+/// The frame of a call for stream `x`: every other request stream's state is kept.
+pub proof fn lemma_frame_req(old: SpecH3, new: SpecH3, x: Option<u64>, y: u64)
+    requires
+        v_frame(old, new, x),
+        x != Some(y),
+    ensures
+        new.v_req_known(y) == old.v_req_known(y),
+        new.v_req_state(y) == old.v_req_state(y),
+{
+    assert(new.v_req_state(y) == old.v_req_state(y));
+}
+
 } // verus!

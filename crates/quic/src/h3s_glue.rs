@@ -76,27 +76,43 @@ impl SlotType for PEntry {
 
 }
 
-/// The pending queue: at most one entry per stream (H34-R3), in a fixed-capacity buffer.
+/// The pending queue: at most one entry per stream (H34-R3), a FIFO ring over a fixed-capacity buffer (ruling
+/// H34F-R18: `flush` writes the front and moves it to the back when it does not finish, so every entry is written in
+/// turn: `crate::h3s_rr`).
 pub struct PendQ {
+    /// Every slot holds an entry; the queue is the `len` slots from `head`, wrapping (`pq_ix`).
     pub entries: CapVec<PEntry>,
-    /// Where the next flush starts (round robin: a stream that cannot write does not starve the others).
-    pub cur: usize,
+    pub head: usize,
+    pub len: usize,
+}
+
+/// Slot of the queue's `k`th entry, for a ring starting at `h`.
+pub open spec fn pq_ix(h: int, k: int) -> int {
+    if h + k < H3S_PENDING_CAP {
+        h + k
+    } else {
+        h + k - H3S_PENDING_CAP
+    }
+}
+
+pub open spec fn pq_pv(e: PEntry) -> SpecPending {
+    SpecPending { id: e.id, data: e.data@, off: e.off as nat, fin: e.fin }
 }
 
 impl PendQ {
     pub open spec fn view(&self) -> Seq<SpecPending> {
-        self.entries@.map_values(
-            |e: PEntry| SpecPending { id: e.id, data: e.data@, off: e.off as nat, fin: e.fin },
-        )
+        Seq::new(self.len as nat, |k: int| pq_pv(self.entries@[pq_ix(self.head as int, k)]))
     }
 
     /// Within capacity and bytes (`h3s_inv`), every entry's offset inside its data.
     pub open spec fn wf(&self) -> bool {
         &&& self.entries.wf()
         &&& self.entries.cap() == H3S_PENDING_CAP
-        &&& self.entries@.len() <= H3S_PENDING_CAP
+        &&& self.entries@.len() == H3S_PENDING_CAP
+        &&& self.head < H3S_PENDING_CAP
+        &&& self.len <= H3S_PENDING_CAP
         &&& h3s_pending_bytes(self.view()) <= H3S_PENDING_BYTES
-        &&& forall|i: int| 0 <= i < self.entries@.len() ==> (#[trigger] self.entries@[i]).off <= self.entries@[i].data@.len()
+        &&& forall|k: int| 0 <= k < self.len ==> (#[trigger] self.view()[k]).off <= self.view()[k].data.len()
     }
 }
 
@@ -138,6 +154,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         // Rulings H34F-R16, H34F-R17: every entry is h3's write on a stream it will not write again, which the glue
         // has not released (so `apply_one`'s write always fits).
         &&& h3s_pend_ok(self.conn.view(), self.h3.view(), self.es@, self.pend.view())
+        // Ruling H34F-R18: a stream h3 has seen the FIN of is drained, so a STOP_SENDING that drops it can release it.
+        &&& h3s_fin_ok(self.conn.view(), self.h3.view(), self.es@)
         &&& !self.started ==> h3_fresh(self.h3.view())
         &&& self.h3_closed == self.h3.view().v_closed()
     }
@@ -502,7 +520,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         ensures
             r == self.view().v_idle_spec(),
     {
-        self.pend.entries.len() == 0
+        self.pend.len == 0
     }
 
     pub fn next_timeout(&self, Tracked(b): Tracked<&mut Budget>) -> (r: Option<u64>)
@@ -728,8 +746,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         };
         let h3 = H::new(Tracked(b));
         tick(Tracked(b), 1);
-        tick(Tracked(b), H3S_PENDING_CAP);
-        let entries: CapVec<PEntry> = CapVec::new(H3S_PENDING_CAP as usize);
+        let pend = PendQ::new(Tracked(b));
         let ghost cv = conn.view();
         let ghost c0 = choose|c0: SpecConn| #[trigger] accept_mid(d@, path, now, rand@, *tp, keys.deep_view(), c0, cv);
         let s = H3ServerG {
@@ -737,7 +754,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             h3,
             started: false,
             h3_closed: false,
-            pend: PendQ { entries, cur: 0 },
+            pend,
             es: Ghost(h3s_es_next(c0, cv, None)),
             emitted: Ghost(|j: u64| Seq::<u8>::empty()),
             written: Ghost(|j: u64| Seq::<u8>::empty()),
@@ -751,6 +768,9 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             s.conn.lemma_wf();
             lemma_rx_step_of(c0, cv);
             assert(h3s_tracks_none(s.h3.view()));
+            assert forall|x: u64| !(#[trigger] s.h3.view().v_req_known(x)) by {
+                assert(!h3s_tracks(s.h3.view(), x));
+            }
             lemma_es_init(c0, s.h3.view());
             lemma_es_step(c0, cv, s.h3.view(), None);
         }

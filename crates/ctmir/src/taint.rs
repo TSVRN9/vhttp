@@ -14,7 +14,8 @@
 //! verdict <fn path>           # why   the root's return value (a bool, alone or beside ghost values) is public
 //! length  <struct path> <f>   # why   field <f> (decimal) of the struct is a buffer's length or capacity (spec D7)
 //! fresh   <fn path>           # why   a fn with no body whose pointer result, and what it writes through its arguments,
-//!                                     point only into its arguments' memory or a fresh allocation (`taint_org`)
+//!                                     point only into its arguments' memory or a fresh allocation (`taint_org`; the
+//!                                     heap model's fns need none: `sem_heap::lemma_heap_fresh` proves it of them)
 //! ```
 //!
 //! **The reach** (`closed`), over one dump, per (fn instance, MIR local) node, flow- and
@@ -52,7 +53,10 @@
 //!
 //! **The verdict** (`verdict`): every reached fn (a tainted node or `hit`) is a manifest root
 //! whose tainted parameters its `ct::secret` labels (or `label` line) declare secret, resolved
-//! in some dump of the run (`roots_ok`), or an `exclude` entry, or a fn with a body whose flows
+//! in some dump of the run (`roots_ok`), or an `exclude` entry, or a fn with no body that the heap model has a row for
+//! (`hmod`, `sem_heap::heap_fn`), every call of which in every analysed fn keeps to the model's terms
+//! (`taint_heap::hsites_ok`: no argument its work depends on has an own byte that may be secret, and `write_bytes` writes
+//! no tainted byte into a type holding a `length` struct), or a fn with a body whose flows
 //! the check followed and found clean (`taint_kind::kflow_ok`: no opaque statement, no tainted
 //! local indexes a place, and no secret, by kind, decides a branch or an assert, is a division's
 //! operand, a shift amount or a pointer offset, or a `copy_nonoverlapping`'s count, or is cast to
@@ -908,8 +912,14 @@ pub open spec fn flow_ok(m: MirCrate, t: Seq<Seq<bool>>, i: nat, b: Body) -> boo
     &&& forall|bb: int| 0 <= bb < b.blocks@.len() ==> term_flow_ok(t, i, #[trigger] b.blocks@[bb].terminator.kind)
 }
 
+/// Fn `j` has no body and the heap model (`sem_heap::heap_fn`) has a row for it.
+pub open spec fn hmod(m: MirCrate, j: nat) -> Option<crate::sem_heap::HeapFn> {
+    if inst_body(m, j) is None { crate::sem_heap::heap_fn(fn_path(m, j)) } else { None }
+}
+
 /// A reached fn is allowed: a root, in a plain (not generic) instance, whose tainted nodes are parameters its table
-/// entry allows; an exclusion; or a fn with a body whose flows are clean by kind (`taint_kind::kflow_ok`: `flow_ok` asked
+/// entry allows; an exclusion; a fn with no body the heap model has a row for (its calls are checked by
+/// `taint_heap::hsites_ok`, a conjunct of `verdict`); or a fn with a body whose flows are clean by kind (`taint_kind::kflow_ok`: `flow_ok` asked
 /// of what a decision reads by its own bytes, over the kind tables `kt`; `lemma_flow_kflow`).
 pub open spec fn allowed(m: MirCrate, pol: Policy, tp: TPol, rt: Seq<(Seq<u8>, Seq<bool>)>, t: Seq<Seq<bool>>, kt: KTabs, i: nat) -> bool {
     let p = fn_path(m, i);
@@ -917,7 +927,7 @@ pub open spec fn allowed(m: MirCrate, pol: Policy, tp: TPol, rt: Seq<(Seq<u8>, S
         inst_body(m, i) is Some && m.insts@[i as int].name@ == p && exists|r: int| 0 <= r < rt.len() && (#[trigger] rt[r]).0 == p
             && forall|l: int| #[trigger] in_t(t, i as int, l) ==> 1 <= l <= rt[r].1.len() && rt[r].1[l - 1]
     } else {
-        has(tp.excludes@, p) || (inst_body(m, i) matches Some(b) && kflow_ok(m, tp, t, kt, i, b))
+        has(tp.excludes@, p) || (inst_body(m, i) matches Some(b) && kflow_ok(m, tp, t, kt, i, b)) || hmod(m, i) is Some
     }
 }
 
@@ -964,6 +974,7 @@ pub open spec fn verdict(m: MirCrate, pol: Policy, tp: TPol, rt: Seq<(Seq<u8>, S
 {
     &&& forall|i: nat| i < m.insts@.len() && #[trigger] reached(t, h, i) ==> allowed(m, pol, tp, rt, t, kt, i)
     &&& forall|i: nat| i < m.insts@.len() && #[trigger] analysed(m, pol, i) ==> sites_ok(m, pol, tp, t, o, g, i, inst_body(m, i)->Some_0)
+        && crate::taint_heap::hsites_ok(m, tp, t, kt, i, inst_body(m, i)->Some_0)
 }
 
 /// Every `source` entry names a node of some dump.

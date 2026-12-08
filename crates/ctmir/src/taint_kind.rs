@@ -354,14 +354,18 @@ pub open spec fn kcond(m: MirCrate, tp: TPol, t: Seq<Seq<bool>>, o: Seq<bool>, i
     call_in(m, tp, t, i, func, args) || call_orig(m, o, func) || (in_t(t, i as int, dest.local as int) && !lfree(m, b, dest.local as nat))
 }
 
-/// Argument `k`'s base local `y` takes the tag bit: from the callee's parameter when the reach follows the callee, else
-/// when the call may write through it and its type reaches an enum (a callee that writes a tag through a pointer whose
-/// type reaches none views it through a pun, which gave the pointer the caller's taint as its tag, `pun`).
+/// Argument `k`'s base local `y` takes the tag bit: from the callee's parameter when the reach follows the callee, and
+/// from the destination when that is not free and `y`'s type reaches an enum (the result may point into what `y`
+/// reaches, and the caller's writes through it land there: CT-PROVE5, docs/rca/2026-12-08-taint-kind-args-back.md);
+/// else when the call may write through it and its type reaches an enum (a callee that writes a tag through a pointer
+/// whose type reaches none views it through a pun, which gave the pointer the caller's taint as its tag, `pun`).
 pub open spec fn kback_in(m: MirCrate, pol: Policy, tp: TPol, t: Seq<Seq<bool>>, o: Seq<bool>, kt: KTabs, i: nat, b: Body,
     func: Operand, args: Seq<Operand>, dest: Place, k: int, y: nat) -> bool
 {
     match call_target(m, func, args.len()) {
-        Some(j) => if follows(m, pol, tp, j) { kb(t, kt.k, j, (k + 1) as nat) } else { kcond(m, tp, t, o, i, b, func, args, dest) && !lef(m, b, y) },
+        Some(j) => if follows(m, pol, tp, j) {
+            kb(t, kt.k, j, (k + 1) as nat) || (kb(t, kt.k, i, dest.local as nat) && !lfree(m, b, dest.local as nat) && !lef(m, b, y))
+        } else { kcond(m, tp, t, o, i, b, func, args, dest) && !lef(m, b, y) },
         None => kcond(m, tp, t, o, i, b, func, args, dest) && !lef(m, b, y),
     }
 }
