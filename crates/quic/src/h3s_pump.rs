@@ -26,11 +26,18 @@ use crate::api_spec::h3s_view::{SpecH3Server, SpecPending};
 use crate::conn::write_fin;
 use byteq::budget::{tick, Budget};
 use h3::api::H3Api;
+#[cfg(verus_keep_ghost)]
+use h3::api::cost_log2;
 use vstd::slice::slice_subrange;
 use crate::h3s_event::*;
 use byteq::capvec::CapVec;
 use h3::conn::Output;
 use h3::codes::H3_INTERNAL_ERROR;
+use h3::conn::MAX_OUTS;
+#[cfg(verus_keep_ghost)]
+use h3::conn::outs_view;
+#[cfg(verus_keep_ghost)]
+use h3::api::h3_close_codes_ok;
 use wire::varint::VARINT_MAX;
 
 verus! {
@@ -335,7 +342,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
     /// Carries out one of h3's outputs: a write joins the pending queue (a second write for a stream already queued, or
     /// one that does not fit, closes the connection with INTERNAL_ERROR), a reset drops the stream's queued writes and
     /// resets it, the rest go to the connection or the application.
-    pub fn apply_one(&mut self, o: Output, app: &mut CapVec<AppEvent>, Tracked(b): Tracked<&mut Budget>)
+    pub fn apply_one(&mut self, o: Output, app: &mut CapVec<AppEvent>, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
         requires
             old(self).wf(),
             old(app).wf(),
@@ -352,6 +359,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             final(self).conn.view().v_events_spec() == old(self).conn.view().v_events_spec(),
             final(self).h3.view() == old(self).h3.view(),
             final(self).started == old(self).started,
+            final(self).h3_closed == old(self).h3_closed,
+            r == (o is CloseConnection),
             old(b).n() - final(b).n() <= x_apply(),
     {
         proof {
@@ -406,6 +415,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             },
             Output::CloseConnection { code } => {
                 self.close_with(code, Tracked(b));
+                return true;
             },
             Output::Request { stream_id, head } => {
                 app.push(AppEvent::H3(Output::Request { stream_id, head }));
@@ -417,7 +427,116 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                 app.push(AppEvent::H3(Output::RequestEnd { stream_id, trailers }));
             },
         }
+        false
     }
+
+    /// Carries out h3's outputs, in order; whether one of them was the CloseConnection.
+    pub fn apply_outs(&mut self, outs: CapVec<Output>, app: &mut CapVec<AppEvent>, Tracked(b): Tracked<&mut Budget>) -> (closed: bool)
+        requires
+            old(self).wf(),
+            outs.wf(),
+            outs@.len() <= MAX_OUTS,
+            h3_close_codes_ok(outs_view(outs@)),
+            old(app).wf(),
+            old(app)@.len() + outs@.len() <= old(app).cap(),
+            old(b).n() >= outs@.len() * x_apply(),
+        ensures
+            final(self).wf(),
+            final(app).wf(),
+            final(app).cap() == old(app).cap(),
+            final(app)@.len() <= old(app)@.len() + outs@.len(),
+            app_grew(old(app)@, final(app)@),
+            pump_kept(final(self).conn.view(), old(self).conn.view()),
+            final(self).conn.view().v_events_spec() == old(self).conn.view().v_events_spec(),
+            final(self).h3.view() == old(self).h3.view(),
+            final(self).started == old(self).started,
+            final(self).h3_closed == old(self).h3_closed,
+            closed == exists|i: int| 0 <= i < outs@.len() && #[trigger] outs@[i] is CloseConnection,
+            old(b).n() - final(b).n() <= outs@.len() * x_apply(),
+    {
+        let ghost s = outs@;
+        let ghost a0 = app@;
+        let mut outs = outs;
+        let n = outs.len();
+        let mut k: usize = 0;
+        let mut closed = false;
+        proof {
+            lemma_pump_kept_refl(self.conn.view());
+            assert(x_apply() == 0x8_0200);
+        }
+        while k < n
+            invariant
+                n == s.len(),
+                k <= n,
+                outs.wf(),
+                outs@.len() == s.len(),
+                forall|m: int| k <= m < s.len() ==> #[trigger] outs@[m] == s[m],
+                h3_close_codes_ok(outs_view(s)),
+                self.wf(),
+                app.wf(),
+                app.cap() == old(app).cap(),
+                app@.len() + (n - k) <= app.cap(),
+                app@.len() <= old(app)@.len() + k,
+                app_grew(a0, app@),
+                pump_kept(self.conn.view(), old(self).conn.view()),
+                self.conn.view().v_events_spec() == old(self).conn.view().v_events_spec(),
+                self.h3.view() == old(self).h3.view(),
+                self.started == old(self).started,
+                self.h3_closed == old(self).h3_closed,
+                closed == exists|i: int| 0 <= i < k && #[trigger] s[i] is CloseConnection,
+                n <= MAX_OUTS,
+                b.n() >= (n - k) * 0x8_0200,
+                old(b).n() - b.n() <= k * 0x8_0200,
+                old(b).n() >= n * 0x8_0200,
+            decreases n - k,
+        {
+            let o = outs.replace(k, Output::CloseConnection { code: 0 });
+            let ghost a1 = app@;
+            let ghost c0 = self.conn.view();
+            proof {
+                assert(o == s[k as int]);
+                assert(outs_view(s)[k as int] == o@);
+                assert(o is CloseConnection ==> o->CloseConnection_code <= VARINT_MAX);
+            }
+            let r = self.apply_one(o, app, Tracked(b));
+            proof {
+                lemma_pump_kept_trans(self.conn.view(), c0, old(self).conn.view());
+                lemma_app_trans(a0, a1, app@);
+            }
+            if r {
+                closed = true;
+            }
+            k = k + 1;
+        }
+        closed
+    }
+}
+
+/// The tree-height term is small for any state the glue holds.
+pub proof fn lemma_log2_le(n: nat, k: nat)
+    requires
+        n < vstd::arithmetic::power2::pow2(k),
+    ensures
+        cost_log2(n) <= k,
+    decreases k,
+{
+    if k == 0 {
+        vstd::arithmetic::power2::lemma2_to64();
+        assert(n == 0);
+    } else if n > 1 {
+        vstd::arithmetic::power2::lemma_pow2_unfold(k);
+        lemma_log2_le(n / 2, (k - 1) as nat);
+    }
+}
+
+pub proof fn lemma_log2_mem(n: nat)
+    requires
+        n <= 0x104_0000,
+    ensures
+        cost_log2(n) <= 25,
+{
+    vstd::arithmetic::power2::lemma2_to64();
+    lemma_log2_le(n, 25);
 }
 
 } // verus!

@@ -103,6 +103,9 @@ pub struct H3ServerG<C: ConnApi, H: H3Api> {
     pub conn: C,
     pub h3: H,
     pub started: bool,
+    /// h3 has emitted its CloseConnection: every later call on it is a no-op, so the glue skips them (`wf`: it is `h3`'s
+    /// `closed`).
+    pub h3_closed: bool,
     pub pend: PendQ,
     /// The connection's streams, or the state they ended in (`h3s_es_inv`, h3s_g1.rs; None: never any).
     pub es: Ghost<Option<Streams>>,
@@ -132,6 +135,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         &&& h3s_es_inv(self.conn.view(), self.h3.view(), self.es@)
         &&& pq_ids_distinct(self.pend.view())
         &&& !self.started ==> h3_fresh(self.h3.view())
+        &&& self.h3_closed == self.h3.view().v_closed()
     }
 
     /// The connection's, h3's and the queue's bytes.
@@ -728,6 +732,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             conn,
             h3,
             started: false,
+            h3_closed: false,
             pend: PendQ { entries, cur: 0 },
             es: Ghost(h3s_es_next(c0, cv, None)),
             emitted: Ghost(|j: u64| Seq::<u8>::empty()),
