@@ -1646,7 +1646,7 @@ pub open spec fn c_rs_loss() -> nat {
 //# be declared lost, then a timer SHOULD be set for the remaining time.
 /// Space `k`'s loss pass at `t` (A.10 `DetectAndRemoveLostPackets`), then its loss time, once its largest acknowledged
 /// is known: O(log n).
-fn rs_loss_pass(r: &mut RecSpaces, k: PacketKind, t: u64, delay: u64, Tracked(bud): Tracked<&mut Budget>)
+pub(super) fn rs_loss_pass(r: &mut RecSpaces, k: PacketKind, t: u64, delay: u64, Tracked(bud): Tracked<&mut Budget>)
     requires
         old(r).wf(),
         old(bud).n() >= c_rs_loss(),
@@ -1657,12 +1657,24 @@ fn rs_loss_pass(r: &mut RecSpaces, k: PacketKind, t: u64, delay: u64, Tracked(bu
         forall|k2: PacketKind| #[trigger] final(r).pieces(k2) == old(r).pieces(k2),
         final(r).view().space_gen == old(r).view().space_gen,
         final(r).view().cc.dom() == old(r).view().cc.dom(),
+        final(r).clock() == old(r).clock(),
+        forall|k2: PacketKind| #[trigger] final(r).store(k2).largest_acked_spec() == old(r).store(k2).largest_acked_spec(),
         old(bud).n() - final(bud).n() <= c_rs_loss(),
 {
     if r.largest_acked_core(k).is_some() {
         let ghost r0 = *r;
         r.on_lost_b(k, t, delay, Tracked(bud));
         proof {
+            assert forall|k2: PacketKind| #[trigger] r.store(k2).largest_acked_spec() == r0.store(k2).largest_acked_spec() by {
+                if crate::api::recovery::sp(k2) != crate::api::recovery::sp(k) {
+                    assert(r.store(k2) == r0.store(k2));
+                } else {
+                    assert(k2 == k) by {
+                        match k2 { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
+                        match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
+                    }
+                }
+            }
             assert forall|k2: PacketKind| #[trigger] r.store(k2).next_pn_spec() == r0.store(k2).next_pn_spec() by {
                 if crate::api::recovery::sp(k2) != crate::api::recovery::sp(k) {
                     assert(r.store(k2) == r0.store(k2));

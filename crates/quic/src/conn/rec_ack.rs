@@ -1,0 +1,252 @@
+//! Receive: an ACK frame on the budgeted chain's recovery `rs` (QC6-CUT4 L3; RFC 9002 A.7).
+
+use super::*;
+use crate::sent::MAX_ACK_RANGES_IN;
+
+verus! {
+
+/// The ranges' part of `rs_on_ack`: the First ACK Range and the next `MAX_ACK_RANGES_IN`, `on_ack_range_b` each.
+pub open spec fn c_rs_ranges() -> nat {
+    ((MAX_ACK_RANGES_IN + 1) * (crate::sent_store::c_st_range() + crate::api::cost::x_rec(0))) as nat
+}
+
+/// `rs_on_ack`'s bound: the ranges, the RTT sample's lookup and step, the PTO backoff's reset, the loss delay and the
+/// loss pass. One frame's `c_unit()` covers it (`lemma_rs_ack_room`).
+pub open spec fn c_rs_ack() -> nat {
+    c_rs_ranges() + (byteq::avl::c_get() * (crate::sent_store::h_st() + 1) + crate::api::cost::x_rec(0))
+        + crate::api::cost::x_rec(0) + crate::api::cost::x_rec(0) + c_rs_loss()
+}
+
+pub proof fn lemma_rs_ack_room()
+    ensures
+        c_rs_ack() <= c_unit(),
+{
+    crate::api::cost::lemma_rec_cost_values();
+    crate::sent_store::lemma_st_costs();
+    assert(byteq::avl::c_get() * (crate::sent_store::h_st() + 1) <= 0x1000) by (compute);
+}
+
+/// What an ACK step on `rs` keeps: every store's packet numbers, every piece, the space generations and the paths.
+pub open spec fn rs_ack_kept(o: RecSpaces, r: RecSpaces) -> bool {
+    &&& r.wf()
+    &&& crate::api::recovery::rec_weight(r.view()) <= crate::api::recovery::rec_weight(o.view())
+    &&& forall|k2: PacketKind| #[trigger] r.store(k2).next_pn_spec() == o.store(k2).next_pn_spec()
+    &&& forall|k2: PacketKind| #[trigger] r.pieces(k2) == o.pieces(k2)
+    &&& r.view().space_gen == o.view().space_gen
+    &&& r.view().cc.dom() == o.view().cc.dom()
+    &&& r.clock() == o.clock()
+}
+
+/// `largest` raised to `a` (RFC 9000 §13.2.1's largest acknowledged).
+pub open spec fn raised(l: Option<u64>, a: u64) -> Option<u64> {
+    Some(
+        match l {
+            Some(x) => if x > a {
+                x
+            } else {
+                a
+            },
+            None => a,
+        },
+    )
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9002#section-6.2.1
+//# The PTO backoff factor is reset when an acknowledgment is received,
+//# except in the following case.
+//
+//= https://www.rfc-editor.org/rfc/rfc9002#section-5.1
+//# An endpoint generates an RTT sample on receiving an ACK frame that
+//# meets the following two conditions:
+/// RFC 9002 A.7 on `rs` for an ACK frame `a` of space `k` received at `now`: the Largest Acknowledged checked and raised
+/// (§13.1), the First ACK Range and the next `MAX_ACK_RANGES_IN` moved to the backlog (their frames are reported by
+/// the pump, ruling L-QC-1), an RTT sample when the Largest Acknowledged is newly acknowledged (it is held, so it is in
+/// flight and ack-eliciting; on the path it was sent on), the PTO backoff reset (§6.2.1; a server has no exception,
+/// ruling QC6CUT4-R7), and the loss pass with the active path's delay.
+pub fn rs_on_ack(
+    r: &mut RecSpaces,
+    k: PacketKind,
+    a: &AckFrame,
+    now: u64,
+    active: PathId,
+    mad: u64,
+    Tracked(bud): Tracked<&mut Budget>,
+) -> (res: Result<(), u64>)
+    requires
+        old(r).wf(),
+        rfc_ack_ranges_valid(a.largest, a.first_range, a.ranges@),
+        old(r).clock() <= now,
+        old(r).view().cc.contains_key(active),
+        old(bud).n() >= c_rs_ack(),
+    ensures
+        (res is Err) == (a.largest >= old(r).store(k).next_pn_spec()),
+        res is Err ==> res == Err::<(), u64>(crate::codes::PROTOCOL_VIOLATION) && *final(r) == *old(r),
+        res is Err ==> crate::sent_store::allowed_ack_largest_err(a.largest, old(r).store(k).next_pn_spec()),
+        rs_ack_kept(*old(r), *final(r)),
+        res is Ok ==> final(r).store(k).largest_acked_spec() == raised(old(r).store(k).largest_acked_spec(), a.largest),
+        forall|k2: PacketKind| k2 != k ==> #[trigger] final(r).store(k2).largest_acked_spec() == old(r).store(k2).largest_acked_spec(),
+        old(bud).n() - final(bud).n() <= c_rs_ack(),
+{
+    let ghost o = *r;
+    let ghost b0 = bud.n();
+    let res = r.on_ack_largest(k, a.largest);
+    if res.is_err() {
+        return res;
+    }
+    proof {
+        crate::api::cost::lemma_rec_cost_values();
+        crate::sent_store::lemma_st_costs();
+        r.lemma_wf();
+        lemma_same_sp_others(*r, o, k);
+    }
+    let ghost r1 = *r;
+    // §5.1: the lookup precedes the ranges, which move the record to the backlog.
+    let sample = r.sent_time_b(k, a.largest, Tracked(bud));
+    rs_ack_ranges(r, k, a, Tracked(bud));
+    let ghost r2 = *r;
+    if let Some((t, q)) = sample {
+        proof {
+            r1.lemma_wf();
+            r.lemma_wf();
+            assert(r1.view().cc.contains_key(q));
+        }
+        let latest = if now >= t { now - t } else { 0 };
+        r.on_sample_b(k, q, latest, a.delay, mad, now, Tracked(bud));
+    }
+    r.on_ack_newly_b(Tracked(bud));
+    let ghost r3 = *r;
+    proof {
+        r.lemma_wf();
+    }
+    let delay = r.rec().loss_delay(active, Tracked(bud));
+    rs_loss_pass(r, k, now, delay, Tracked(bud));
+    proof {
+        assert forall|k2: PacketKind| k2 != k implies #[trigger] r.store(k2).largest_acked_spec() == o.store(k2).largest_acked_spec() by {
+            assert(r1.store(k2) == o.store(k2));
+        }
+        assert(r3.store(k) == r2.store(k));
+    }
+    res
+}
+
+/// Spaces other than `k`'s keep their stores after a step that keeps `others_same`.
+proof fn lemma_same_sp_others(r: RecSpaces, o: RecSpaces, k: PacketKind)
+    requires
+        r.others_same(o, k),
+    ensures
+        forall|k2: PacketKind| k2 != k ==> #[trigger] r.store(k2) == o.store(k2),
+{
+    assert forall|k2: PacketKind| k2 != k implies #[trigger] r.store(k2) == o.store(k2) by {
+        assert(crate::api::recovery::sp(k2) != crate::api::recovery::sp(k)) by {
+            match k2 { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
+            match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
+        }
+    }
+}
+
+/// The ranges of `a` on `rs` (the store's Largest Acknowledged already checked): the First ACK Range, then each
+/// `(gap, len)` walking down (RFC 9000 §19.3.1), up to `MAX_ACK_RANGES_IN`.
+fn rs_ack_ranges(r: &mut RecSpaces, k: PacketKind, a: &AckFrame, Tracked(bud): Tracked<&mut Budget>)
+    requires
+        old(r).wf(),
+        rfc_ack_ranges_valid(a.largest, a.first_range, a.ranges@),
+        a.largest < old(r).store(k).next_pn_spec(),
+        old(bud).n() >= c_rs_ranges(),
+    ensures
+        rs_ack_kept(*old(r), *final(r)),
+        forall|k2: PacketKind| #[trigger] final(r).store(k2).largest_acked_spec() == old(r).store(k2).largest_acked_spec(),
+        old(bud).n() - final(bud).n() <= c_rs_ranges(),
+{
+    let ghost o = *r;
+    let ghost b0 = bud.n();
+    let s0 = a.largest - a.first_range;
+    let ghost u = crate::sent_store::c_st_range() + crate::api::cost::x_rec(0);
+    proof {
+        crate::api::cost::lemma_rec_cost_values();
+        crate::sent_store::lemma_st_costs();
+    }
+    rs_range_step(r, k, s0, a.largest, Tracked(bud));
+    proof {
+        assert(0 * u == 0) by (nonlinear_arith);
+    }
+    let n = if a.ranges.len() < MAX_ACK_RANGES_IN { a.ranges.len() } else { MAX_ACK_RANGES_IN };
+    let mut s = s0;
+    let mut i: usize = 0;
+    while i < n
+        invariant
+            rfc_ack_ranges_valid(a.largest, a.first_range, a.ranges@),
+            n <= a.ranges@.len(),
+            n <= MAX_ACK_RANGES_IN,
+            i <= n,
+            s0 == a.largest - a.first_range,
+            s as int == crate::ack::spec_ack_smallest(s0 as int, a.ranges@.take(i as int)),
+            s <= a.largest,
+            a.largest < o.store(k).next_pn_spec(),
+            rs_ack_kept(o, *r),
+            forall|k2: PacketKind| #[trigger] r.store(k2).largest_acked_spec() == o.store(k2).largest_acked_spec(),
+            u == crate::sent_store::c_st_range() + crate::api::cost::x_rec(0),
+            b0 == old(bud).n(),
+            b0 >= c_rs_ranges(),
+            b0 - bud.n() <= u + i * u,
+        decreases n - i,
+    {
+        let ghost ti = a.ranges@.take(i as int + 1);
+        proof {
+            assert(a.ranges@ =~= ti + a.ranges@.skip(i as int + 1));
+            crate::ack::lemma_ranges_prefix(s0 as int, ti, a.ranges@.skip(i as int + 1));
+            assert(ti.drop_last() =~= a.ranges@.take(i as int));
+            assert(ti.last() == a.ranges@[i as int]);
+            assert(u + i * u + u == u + (i + 1) * u) by (nonlinear_arith);
+            assert(u + i * u + u <= (MAX_ACK_RANGES_IN + 1) * u) by (nonlinear_arith)
+                requires i + 1 <= MAX_ACK_RANGES_IN, u >= 0;
+            assert(c_rs_ranges() == (MAX_ACK_RANGES_IN + 1) * u);
+        }
+        let (gap, len) = a.ranges[i];
+        let hi = s - gap - 2;
+        let lo = hi - len;
+        rs_range_step(r, k, lo, hi, Tracked(bud));
+        s = lo;
+        i += 1;
+    }
+    proof {
+        assert(u + i * u <= (MAX_ACK_RANGES_IN + 1) * u) by (nonlinear_arith)
+            requires i <= MAX_ACK_RANGES_IN, u >= 0;
+    }
+}
+
+/// One range `[lo, hi]` of an ACK on `rs`: `on_ack_range_b`, with what `rs_ack_ranges` keeps.
+fn rs_range_step(r: &mut RecSpaces, k: PacketKind, lo: u64, hi: u64, Tracked(bud): Tracked<&mut Budget>)
+    requires
+        old(r).wf(),
+        lo <= hi,
+        hi < old(r).store(k).next_pn_spec(),
+        old(bud).n() >= crate::sent_store::c_st_range() + crate::api::cost::x_rec(0),
+    ensures
+        rs_ack_kept(*old(r), *final(r)),
+        forall|k2: PacketKind| #[trigger] final(r).store(k2).largest_acked_spec() == old(r).store(k2).largest_acked_spec(),
+        old(bud).n() - final(bud).n() <= crate::sent_store::c_st_range() + crate::api::cost::x_rec(0),
+{
+    let ghost o = *r;
+    r.on_ack_range_b(k, lo, hi, Tracked(bud));
+    proof {
+        lemma_same_sp_others(*r, o, k);
+        o.lemma_wf();
+        r.lemma_wf();
+        let (i, j) = choose|i: int, j: int|
+            {
+                &&& crate::sent_store::range_cut(o.store(k).ents(), lo, hi, i, j)
+                &&& r.store(k).ents() == o.store(k).ents().subrange(0, i) + crate::sent_store::mark_first(
+                    o.store(k).ents().subrange(j, o.store(k).ents().len() as int),
+                )
+                &&& if i < j {
+                    crate::api::recovery::rec_step_push(o.view(), r.view(), k, false, crate::sent_store::recs_view(o.store(k).ents().subrange(i, j)))
+                } else {
+                    r.view() == o.view()
+                }
+            };
+        assert forall|k2: PacketKind| #[trigger] r.store(k2).next_pn_spec() == o.store(k2).next_pn_spec() by {}
+        assert forall|k2: PacketKind| #[trigger] r.store(k2).largest_acked_spec() == o.store(k2).largest_acked_spec() by {}
+    }
+}
+
+} // verus!
