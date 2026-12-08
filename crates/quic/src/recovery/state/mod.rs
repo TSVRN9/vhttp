@@ -109,6 +109,8 @@ pub struct Recovery {
     n: usize,
     pto_count: u32,
     loss_time: [Option<u64>; 3],
+    /// RFC 9002 A.3 `time_of_last_ack_eliciting_packet`, per space.
+    last_sent: [u64; 3],
     probes_owed: [u8; 3],
     probe_first: Option<PacketKind>,
     burst_sent: u64,
@@ -143,6 +145,7 @@ impl Recovery {
             cc: smap(self.slots@, self.n as nat, f_cc()),
             pto_count: self.pto_count,
             loss_time: self.loss_time@,
+            last_sent: self.last_sent@,
             probes_owed: self.probes_owed@.map_values(|x: u8| x as nat),
             probe_first: self.probe_first,
             burst_sent: self.burst_sent,
@@ -225,6 +228,7 @@ impl Recovery {
             self.slots@[0].touched@ == seq![false, false, false],
             self.pto_count == 0,
             self.loss_time@ == seq![None::<u64>, None, None],
+            self.last_sent@ == seq![0u64, 0, 0],
             self.probes_owed@ == seq![0u8, 0, 0],
             self.probe_first is None,
             self.burst_sent == 0,
@@ -245,6 +249,7 @@ impl Recovery {
         assert(v.rtt =~= r.rtt);
         assert(v.cc =~= r.cc);
         assert(v.loss_time =~= r.loss_time);
+        assert(v.last_sent =~= r.last_sent);
         assert(v.probes_owed =~= r.probes_owed);
         assert(v.ack_only_last =~= r.ack_only_last);
         assert(v.mark_next =~= r.mark_next);
@@ -304,6 +309,7 @@ impl Recovery {
             n: 1,
             pto_count: 0,
             loss_time: [None, None, None],
+            last_sent: [0, 0, 0],
             probes_owed: [0, 0, 0],
             probe_first: None,
             burst_sent: 0,
@@ -321,6 +327,7 @@ impl Recovery {
         };
         proof {
             assert(r.loss_time@ =~= seq![None::<u64>, None, None]);
+            assert(r.last_sent@ =~= seq![0u64, 0, 0]);
             assert(r.probes_owed@ =~= seq![0u8, 0, 0]);
             assert(r.ack_only_last@ =~= seq![None::<(u64, u64, u64)>, None, None]);
             assert(r.mark_next@ =~= seq![false, false, false]);
