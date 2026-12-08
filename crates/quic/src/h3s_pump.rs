@@ -649,5 +649,166 @@ pub proof fn lemma_one_call_skip(h: SpecH3, e: SpecStreamEvent)
     }
 }
 
+/// Whether one of the outputs is the CloseConnection.
+pub fn has_close(outs: &CapVec<Output>) -> (r: bool)
+    requires
+        outs.wf(),
+    ensures
+        r == outs_have_close(outs@),
+{
+    let n = outs.len();
+    let mut k: usize = 0;
+    while k < n
+        invariant
+            outs.wf(),
+            n == outs@.len(),
+            k <= n,
+            forall|i: int| 0 <= i < k ==> !(#[trigger] outs@[i] is CloseConnection),
+        decreases n - k,
+    {
+        if let Output::CloseConnection { .. } = outs.index(k) {
+            return true;
+        }
+        k += 1;
+    }
+    false
+}
+
+impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
+    /// One held event to its h3 method, then the outputs: the call meets `v_one_call`. h3 is not called once it has
+    /// closed, nor for a STOP_SENDING on a stream it has no state for (a skipped call meets `v_one_call` too).
+    pub fn feed_event(
+        &mut self,
+        e: StreamEvent,
+        app: &mut CapVec<AppEvent>,
+        Ghost(rest): Ghost<Seq<SpecStreamEvent>>,
+        Tracked(b): Tracked<&mut Budget>,
+    )
+        requires
+            old(self).wf(),
+            old(self).started,
+            old(app).wf(),
+            old(app)@.len() + 7 <= old(app).cap(),
+            rest.len() > 0,
+            rest[0] == e@,
+            h3s_batch_ok(old(self).es@, rest),
+            old(b).n() >= x_feed(ev_load(e@)),
+        ensures
+            final(self).wf(),
+            final(self).started,
+            h3s_batch_ok(final(self).es@, rest),
+            final(app).wf(),
+            final(app).cap() == old(app).cap(),
+            final(app)@.len() <= old(app)@.len() + 7,
+            app_grew(old(app)@, final(app)@),
+            pump_kept(final(self).conn.view(), old(self).conn.view()),
+            final(self).conn.view().v_events_spec() == old(self).conn.view().v_events_spec(),
+            exists|o0: Seq<Output>, o1: Seq<Output>| #[trigger] v_one_call(
+                old(self).h3.view(),
+                final(self).h3.view(),
+                e@,
+                o0,
+                o1,
+            ),
+            old(b).n() - final(b).n() <= x_feed(ev_load(e@)),
+    {
+        let ghost h0 = self.h3.view();
+        let ghost es0 = self.es@;
+        let ghost ev = e@;
+        let ghost a0 = app@;
+        let ghost b0 = b.n();
+        proof {
+            lemma_pump_kept_refl(self.conn.view());
+            lemma_app_trans(a0, a0, a0);
+            self.h3.lemma_wf();
+            assert(h3s_held_one(es0->0, ev));
+            h3::api::lemma_h3_cost_values();
+            lemma_log2_mem(self.h3.mem_len());
+            assert(x_apply() == 0x8_0200);
+        }
+        match e {
+            StreamEvent::Data { id, data, fin } => {
+                if self.h3_closed {
+                    proof {
+                        lemma_one_call_skip(h0, ev);
+                    }
+                } else {
+                    proof {
+                        let s = es0->0;
+                        assert(h3s_g1_core(h0, es0));
+                        lemma_g1_room(s, h0);
+                        lemma_feed_room(s, h0, ev);
+                    }
+                    let outs = self.h3.on_stream_data(id, data.as_slice(), fin, Tracked(b));
+                    let ghost h1 = self.h3.view();
+                    proof {
+                        self.h3.lemma_wf();
+                        lemma_one_call_data(h0, h1, id, data@, fin, outs@);
+                        lemma_closed_iff(h0, h1, outs@);
+                        lemma_g1_after(h0, h1, es0, ev);
+                    }
+                    let cl = has_close(&outs);
+                    self.h3_closed = cl;
+                    let _ = self.apply_outs(outs, app, Ghost(rest), Tracked(b));
+                }
+            },
+            StreamEvent::Reset { id, code } => {
+                if self.h3_closed {
+                    proof {
+                        lemma_one_call_skip(h0, ev);
+                    }
+                } else {
+                    proof {
+                        assert(h3s_g1_core(h0, es0));
+                    }
+                    let outs = self.h3.on_stream_reset(id, code, Tracked(b));
+                    let ghost h1 = self.h3.view();
+                    proof {
+                        self.h3.lemma_wf();
+                        lemma_one_call_reset(h0, h1, id, code, outs@);
+                        lemma_closed_iff(h0, h1, outs@);
+                        lemma_g1_after(h0, h1, es0, ev);
+                    }
+                    let cl = has_close(&outs);
+                    self.h3_closed = cl;
+                    let _ = self.apply_outs(outs, app, Ghost(rest), Tracked(b));
+                    if id % 4 == 0 {
+                        let ghost a1 = app@;
+                        app.push(AppEvent::Aborted(id));
+                        proof {
+                            assert(app_grew(a1, app@));
+                            lemma_app_trans(a0, a1, app@);
+                        }
+                    }
+                }
+            },
+            StreamEvent::StopSending { id, code } => {
+                if self.h3_closed || id % 4 == 1 || id % 4 == 2 {
+                    proof {
+                        lemma_one_call_skip(h0, ev);
+                    }
+                } else {
+                    proof {
+                        assert(h3s_g1_core(h0, es0));
+                    }
+                    let outs = self.h3.on_stop_sending(id, code, Tracked(b));
+                    let ghost h1 = self.h3.view();
+                    proof {
+                        self.h3.lemma_wf();
+                        lemma_one_call_stop(h0, h1, id, code, outs@);
+                        lemma_closed_iff(h0, h1, outs@);
+                        assert(id != 3 ==> (h1.v_req_known(id) ==> h0.v_req_known(id)));
+                        assert(h1.v_req_known(id) ==> id % 4 == 0);
+                        lemma_g1_after(h0, h1, es0, ev);
+                    }
+                    let cl = has_close(&outs);
+                    self.h3_closed = cl;
+                    let _ = self.apply_outs(outs, app, Ghost(rest), Tracked(b));
+                }
+            },
+        }
+    }
+}
+
 } // verus!
 
