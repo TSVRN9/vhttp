@@ -283,3 +283,48 @@ pub fn union_tag(x: u64) -> u64 {
     }
     y
 }
+
+/// A secret written into a fresh block (a demo's source): the block's pointer comes from `__rust_alloc`, which the heap
+/// model vouches for (no `fresh` entry), and the block is never freed.
+#[inline(never)]
+pub fn heap_ok(x: u64) -> u64 {
+    let r: &mut u64 = Box::leak(Box::new(0));
+    *r = x;
+    *r ^ 1
+}
+
+/// An allocation whose size is a secret (a demo's source): the allocator's work depends on it, so the call breaks the
+/// heap model's terms.
+#[inline(never)]
+pub fn alloc_secret(x: usize) -> *mut u8 {
+    unsafe { std::alloc::alloc(std::alloc::Layout::from_size_align_unchecked(x, 1)) }
+}
+
+/// A secret byte written by `write_bytes` over a `Vec` (a demo's source, with a `length` entry for `Vec`'s `len`): it
+/// lands in the length.
+#[inline(never)]
+pub fn wb_len(x: u8) {
+    let mut v: Vec<u8> = Vec::new();
+    unsafe { std::ptr::write_bytes(&mut v as *mut Vec<u8>, x, 1) };
+    std::mem::forget(v);
+}
+
+/// Hands back a pointer into its argument (the reach follows it).
+#[inline(never)]
+fn slot(o: &mut Option<std::num::NonZeroU64>) -> &mut Option<std::num::NonZeroU64> {
+    o
+}
+
+/// A secret punned into an enum and written through the pointer a followed callee returned into this fn's local, then a
+/// branch on that local's tag (a demo's source): the write lands in the local, whose tag is secret.
+#[inline(never)]
+pub fn back_tag(x: u64) -> u64 {
+    let mut o: Option<std::num::NonZeroU64> = None;
+    let p = slot(&mut o);
+    *p = unsafe { std::mem::transmute::<u64, Option<std::num::NonZeroU64>>(x) };
+    let mut y = 0u64;
+    if o.is_some() {
+        put(&mut y, 1);
+    }
+    y
+}

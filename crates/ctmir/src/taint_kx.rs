@@ -276,7 +276,7 @@ fn kbx(t: &Vec<bool>, x: &Vec<bool>, off: &Vec<usize>, i: usize, l: usize) -> (r
     get(t, off, i, l) && get(x, off, i, l)
 }
 
-fn x_op_t(t: &Vec<bool>, off: &Vec<usize>, i: usize, o: &Operand) -> (r: bool)
+pub fn x_op_t(t: &Vec<bool>, off: &Vec<usize>, i: usize, o: &Operand) -> (r: bool)
     requires i + 1 < off@.len(), offs_ok(off@, (off@.len() - 1) as nat, t@.len()),
     ensures r == any_t(tview(t@, off@), i as nat, op_locals(*o)),
 {
@@ -877,6 +877,7 @@ fn k_call_pass(m: &MirCrate, Ghost(pol): Ghost<Policy>, tp: &TPol, tabs: &Vec<Fn
             tabs_ok(*m, pol, *tp, tabs@, off@, t@.len()), tgt matches Some(j) ==> j < tabs@.len(), on(tgt) == call_target(*m, *func, args@.len()),
             kcond(*m, *tp, tv, o@, i as nat, *b, *func, args@, *dest) ==> kc,
             fo == (tgt matches Some(j) && follows(*m, pol, *tp, j as nat)),
+            *tab == tabs@[i as int], i < tabs@.len(), d == dest.local, inst_body(*m, i as nat) == Some(*b),
             forall|q: int| 0 <= q < k && op_base(args@[q]).len() > 0
                 && #[trigger] kback_in(*m, pol, *tp, tv, o@, kv, i as nat, *b, *func, args@, *dest, q, op_base(args@[q])[0]) ==> bk@[q],
         decreases args.len() - k,
@@ -885,8 +886,14 @@ fn k_call_pass(m: &MirCrate, Ghost(pol): Ghost<Policy>, tp: &TPol, tabs: &Vec<Fn
         x_op_base(&args[k], &mut ys);
         proof { assert(nv(ys@) =~= op_base(args@[k as int])); }
         let y = if ys.len() > 0 { ys[0] } else { 0 };
+        proof {
+            assert(tab_ok(*m, pol, *tp, i as nat, *tab));
+            if (d as int) < tab.fr@.len() && tab.fr@[d as int] { assert(lfree(*m, *b, d as nat)); }
+        }
         let e = match tgt {
-            Some(j) => if fo { k < usize::MAX && kbx(t, &kx.k, off, j, k + 1) } else { kc && !x_lef(m, b, y, tm) },
+            Some(j) => if fo {
+                (k < usize::MAX && kbx(t, &kx.k, off, j, k + 1)) || (kbx(t, &kx.k, off, i, d) && !bit(&tab.fr, d) && !x_lef(m, b, y, tm))
+            } else { kc && !x_lef(m, b, y, tm) },
             None => kc && !x_lef(m, b, y, tm),
         };
         bk.push(e);
