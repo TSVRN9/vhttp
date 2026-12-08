@@ -15,6 +15,7 @@ impl Connection {
         &&& self.wf_parts()
         &&& self.wf_streams()
         &&& self.wf_ev()
+        &&& self.wf_cidq()
         &&& self.wf_amp()
         &&& self.wf_pn()
         &&& self.wf_log_paths()
@@ -2005,14 +2006,30 @@ impl Connection {
         }
         self.pend = Ghost(np);
         proof {
-            assert(self.wf_ev()) by {
-                assert(self.streams == old(self).streams && self.events == old(self).events && self.peer_tp == old(
-                    self,
-                ).peer_tp);
-            }
+            Connection::lemma_parts_kept(*old(self), *self);
             assert(self.ctx_i == old(self).ctx_i && self.ctx_h == old(self).ctx_h && self.dead == old(self).dead);
             Connection::lemma_rx_measure_le(*old(self), *self);
         }
+    }
+
+    /// A frame handler that touched no stream, no event and no CID update, and `local_cids` at most in its pending
+    /// frames: `wf_ev` and `wf_cidq` kept (stated once, for the rlimit).
+    proof fn lemma_parts_kept(o: Connection, c: Connection)
+        requires
+            o.wf_ev(),
+            o.wf_cidq(),
+            c.streams == o.streams,
+            c.events == o.events,
+            c.peer_tp == o.peer_tp,
+            c.cid_updates == o.cid_updates,
+            c.live_i == o.live_i,
+            c.local_cids.next_seq_spec() == o.local_cids.next_seq_spec(),
+            c.local_cids.active_spec() == o.local_cids.active_spec(),
+        ensures
+            c.wf_ev(),
+            c.wf_cidq(),
+    {
+        reveal(parts::wf_cidq);
     }
 
     /// `on_lost_frame` on a CRYPTO frame (split from it for the rlimit: no `wf_streams`/`wf_dcids` reveal here).
@@ -2226,12 +2243,14 @@ impl Connection {
             // The CRYPTO context's set update (`on_data_acked_b`), one sending-part worker call (L-QS-1).
             old(bud).n() - final(bud).n() <= c_ack_part(),
     {
-        proof { reveal(parts::wf_dcids); reveal(parts::wf_parts); }
         if let Frame::Crypto { .. } = f {
             return self.acked_crypto_b(k, f, Tracked(bud));
         }
         proof {
             Connection::lemma_report_held(*old(self), k, f@);
+        }
+        proof {
+            assert(old(self).peer_cids.wf()) by { reveal(parts::wf_parts); }
         }
         let ghost np = pend_with(old(self).pend@, k, pend_of(old(self).pend@, k).sub(ms_of(piece_of(f@))));
         match f {
@@ -2248,13 +2267,33 @@ impl Connection {
             Frame::RetireConnectionId(s) => self.peer_cids.retire_acked(*s),
             _ => {},
         }
-        proof {
-            Connection::lemma_report_conn(*old(self), *self, k, f@, np);
-        }
         self.pend = Ghost(np);
         proof {
-            Connection::lemma_rx_measure_le(*old(self), *self);
+            Connection::lemma_acked_other_wf(*old(self), *self, k, f@);
         }
+    }
+
+    /// A non-stream, non-CRYPTO frame's ack (`on_acked_other_b`, `on_acked_other_rec_b`): `hs_done`, `peer_cids` (its
+    /// entries kept) and `pend` moved, every other field kept: `wf` (split for the rlimit, as `lemma_acked_stream_wf`).
+    #[verifier::spinoff_prover]
+    proof fn lemma_acked_other_wf(o: Connection, c: Connection, k: PacketKind, f: SpecFrame)
+        requires
+            o.wf(),
+            !is_stream_layer_frame(f),
+            !(f is Crypto),
+            piece_of(f) matches Some(key) ==> pend_of(o.pend@, k).count(key) > 0,
+            c == (Connection { hs_done: c.hs_done, peer_cids: c.peer_cids, pend: c.pend, ..o }),
+            c.pend@ == pend_with(o.pend@, k, pend_of(o.pend@, k).sub(ms_of(piece_of(f)))),
+            c.peer_cids.wf(),
+            c.peer_cids.entries() == o.peer_cids.entries(),
+        ensures
+            c.wf(),
+            c.rx_measure() <= o.rx_measure(),
+    {
+        reveal(parts::wf_parts); reveal(parts::wf_dcids);
+        Connection::lemma_report_conn(o, c, k, f, c.pend@);
+        Connection::lemma_parts_kept(o, c);
+        Connection::lemma_rx_measure_le(o, c);
     }
 
     /// `on_acked_other_b` on a CRYPTO frame (split from it for the rlimit: no `wf_dcids` reveal here).
@@ -2582,6 +2621,7 @@ impl Connection {
         }
         self.pend = Ghost(np);
         proof {
+            Connection::lemma_parts_kept(*old(self), *self);
             Connection::lemma_rx_measure_le(*old(self), *self);
         }
     }
@@ -2894,12 +2934,15 @@ impl Connection {
             old(bud).n() - final(bud).n() <= c_ack_part(),
     {
         proof { reveal(Connection::rec_kept); }
-        proof { crate::rec_frames::lemma_fd_tags(*d); reveal(parts::wf_dcids); reveal(parts::wf_parts); }
+        proof { crate::rec_frames::lemma_fd_tags(*d); }
         if let RecFrame::Crypto { .. } = d {
             return self.acked_crypto_rec_b(k, d, Tracked(bud));
         }
         proof {
             Connection::lemma_report_held(*old(self), k, frame_of_desc(*d));
+        }
+        proof {
+            assert(old(self).peer_cids.wf()) by { reveal(parts::wf_parts); }
         }
         let ghost np = pend_with(old(self).pend@, k, pend_of(old(self).pend@, k).sub(ms_of(piece_of(frame_of_desc(*d)))));
         match d {
@@ -2916,12 +2959,9 @@ impl Connection {
             RecFrame::RetireConnectionId(s) => self.peer_cids.retire_acked(*s),
             _ => {},
         }
-        proof {
-            Connection::lemma_report_conn(*old(self), *self, k, frame_of_desc(*d), np);
-        }
         self.pend = Ghost(np);
         proof {
-            Connection::lemma_rx_measure_le(*old(self), *self);
+            Connection::lemma_acked_other_wf(*old(self), *self, k, frame_of_desc(*d));
         }
     }
 
@@ -3205,6 +3245,7 @@ impl Connection {
         }
         self.pend = Ghost(np);
         proof {
+            Connection::lemma_parts_kept(*old(self), *self);
             Connection::lemma_rx_measure_le(*old(self), *self);
         }
     }

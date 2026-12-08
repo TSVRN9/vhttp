@@ -80,7 +80,7 @@ impl Connection {
             r@ <= crate::avl::c_join2() * 127 + 1 + c_sfree(),
             final(self).budgeted() == old(self).budgeted(),
     {
-        proof { reveal(parts::wf_pn); reveal(parts::wf_parts); }
+        proof { reveal(parts::wf_pn); reveal(parts::wf_parts); reveal(parts::wf_cidq); }
         proof {
             reveal(crate::crx::crx_ok);
         }
@@ -395,7 +395,7 @@ impl Connection {
             Connection::rs_kept(*old(self), *final(self)),
             final(self).events == old(self).events,
     {
-        proof { reveal(parts::wf_pn); reveal(parts::wf_parts); }
+        proof { reveal(parts::wf_pn); reveal(parts::wf_parts); reveal(parts::wf_cidq); }
         proof {
             reveal(crate::crx::crx_ok);
         }

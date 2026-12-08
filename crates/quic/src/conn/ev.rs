@@ -302,11 +302,12 @@ impl Connection {
     pub(super) proof fn lemma_cid_upd_len(&self)
         requires
             self.wf_parts(),
+            self.wf_cidq(),
         ensures
             self.cid_updates@.len() <= CID_UPDATES_CAP,
             cid_payloads_ok(self.cid_updates@),
     {
-        reveal(parts::wf_parts);
+        reveal(parts::wf_parts); reveal(parts::wf_cidq);
         self.local_cids.lemma_wf();
     }
 

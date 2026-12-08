@@ -1316,7 +1316,7 @@ impl Connection {
                 self.clocks_kept(*old(self)),
             decreases 4 - i,
         {
-            proof { reveal(parts::wf_parts); }
+            proof { reveal(parts::wf_parts); reveal(parts::wf_cidq); }
             let s = slice_subrange(rand.as_slice(), 24 * i, 24 * i + 24);
             if self.local_cids.issue(s, limit) {
                 self.cid_updates.push(CidUpdate::Add(slice_to_vec(slice_subrange(s, 0, 8))));

@@ -514,7 +514,14 @@ impl Connection {
             if !try_place(f, left, fs, Ghost(PacketKind::OneRtt), Ghost(base), Ghost(room)) {
                 break;
             }
+            let ghost c = *self;
             self.local_cids.commit_pending();
+            proof {
+                assert(self.wf_cidq()) by {
+                    reveal(parts::wf_cidq);
+                    assert(c.wf_cidq());
+                }
+            }
         }
     }
 

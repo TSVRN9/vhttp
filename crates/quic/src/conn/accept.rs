@@ -147,10 +147,13 @@ impl Connection {
             assert(ids_seq =~= seq![path]);
             assert(c.wf_parts()) by {
                 reveal(crate::crx::crx_ok);
+                lemma_ctx_both(c);
+            }
+            assert(c.wf_cidq()) by {
+                reveal(parts::wf_cidq);
                 assert(c.cid_updates@.len() == 2);
                 assert(c.cid_updates@[0]->Add_0@ == c.ids@.odcid);
                 assert(c.cid_updates@[1]->Add_0@.len() == 8);
-                lemma_ctx_both(c);
             }
             lemma_backlog3(c.crx_i, c.crx_h, c.crx_1);
             assert(c.wf_amp());

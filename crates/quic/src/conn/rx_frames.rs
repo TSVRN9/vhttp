@@ -409,6 +409,7 @@ impl Connection {
                 Ok(Some(c)) => {
                     self.cid_updates.push(CidUpdate::Remove(slice_to_vec(c.as_slice())));
                     proof {
+                        reveal(parts::wf_cidq);
                         assert(cids_only(self.cid_updates@));
                         assert(self.cid_updates@.last()->Remove_0@.len() == 8);
                     }
@@ -434,6 +435,7 @@ impl Connection {
             self.wf_pn(),
             self.wf_pieces(),
             self.streams == o.streams && self.events == o.events && self.peer_tp == o.peer_tp,
+            self.cid_updates == o.cid_updates && self.live_i == o.live_i && self.local_cids == o.local_cids,
         ensures
             self.wf_rest(),
             self.dcids_weak(),
@@ -525,7 +527,6 @@ impl Connection {
                 b0 - bud.n() <= (old(self).n_live() - self.n_live()) * c_gc() + c_ack_part() * rec_frames(acked@.take(i as int)),
             decreases acked@.len() - i,
         {
-            proof { reveal(parts::wf_pieces); reveal(parts::wf_pn); reveal(parts::wf_parts); }
             proof {
                 lemma_pend_rec_step(acked@, i as int, base);
             }

@@ -1201,6 +1201,10 @@ impl Connection {
         parts::wf_ev(self.streams, self.events@, self.peer_tp is None)
     }
 
+    closed spec fn wf_cidq(&self) -> bool {
+        parts::wf_cidq(self.cid_updates@, self.live_i, self.local_cids)
+    }
+
     closed spec fn wf_amp(&self) -> bool {
         parts::wf_amp(self.paths, self.out_log@)
     }
@@ -1236,6 +1240,7 @@ impl Connection {
         &&& self.wf_parts()
         &&& self.wf_streams()
         &&& self.wf_ev()
+        &&& self.wf_cidq()
         &&& self.wf_amp()
         &&& self.wf_pn()
         &&& self.wf_log_paths()
@@ -1812,6 +1817,7 @@ impl Connection {
         &&& self.wf_parts()
         &&& self.wf_streams()
         &&& self.wf_ev()
+        &&& self.wf_cidq()
         &&& self.wf_amp()
         &&& self.wf_pn()
         &&& self.wf_log_paths()

@@ -62,6 +62,12 @@ pub(crate) open spec fn wf_parts(
     &&& sent_i.inflight_spec().len() + sent_h.inflight_spec().len() + sent_1.inflight_spec().len() <= MAX_INFLIGHT
     &&& paths.has(hs_path)
     &&& cids_only(cid_updates)
+}
+
+/// sc-cid-updates-cap: `cid_updates` holds at most `cid_upd_room` (at most `CID_UPDATES_CAP`) updates, each payload
+/// within `MAX_CID_LEN`. Its own part (rlimit): only the ops that push to the queue or move its room reveal it.
+#[verifier::opaque]
+pub(crate) open spec fn wf_cidq(cid_updates: Seq<CidUpdate>, live_i: bool, local_cids: LocalCids) -> bool {
     &&& cid_updates.len() <= cid_upd_room(live_i, local_cids)
     &&& cid_payloads_ok(cid_updates)
 }

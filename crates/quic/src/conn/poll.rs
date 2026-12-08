@@ -195,6 +195,10 @@ impl Connection {
                     s1.len() <= w < s2.len() && #[trigger] s2[w] == CidUpdate::AddToken(used@[i]);
                 assert(s[w - n0] == s2[w]);
             }
+            assert(self.wf_cidq()) by {
+                reveal(parts::wf_cidq);
+                assert(o.wf_cidq());
+            }
             self.lemma_keeps_streams(o);
         }
     }
