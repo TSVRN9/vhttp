@@ -105,7 +105,7 @@ fn ecdsa_flight() {
     assert_eq!(&cv[4..6], &[0x04, 0x03]);
     let n = u16::from_be_bytes([cv[6], cv[7]]) as usize;
     assert_eq!(cv.len(), 8 + n);
-    let pk = p256_public_key(&ECDSA_D).unwrap();
+    let pk = p256_public_key(&ECDSA_D).0.unwrap();
     UnparsedPublicKey::new(&ECDSA_P256_SHA256_ASN1, pk)
         .verify(&content, &cv[8..])
         .expect("ECDSA verifies");

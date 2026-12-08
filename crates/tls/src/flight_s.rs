@@ -672,7 +672,8 @@ fn flight_kx_b(
 {
     let d = slice_subrange(rand.as_slice(), 32, 64);
     tick(Tracked(b), K_P256);
-    let pk = match p256_public_key(d) {
+    // K_P256 is below p256_public_key's stated work (carryover sc-tls-kx-cost)
+    let pk = match p256_public_key(d).0 {
         Some(pk) => pk,
         None => return Err(ALERT_INTERNAL_ERROR),
     };
@@ -1425,7 +1426,8 @@ fn flight_kx(
         }),
 {
     let d = slice_subrange(rand.as_slice(), 32, 64);
-    let pk = match p256_public_key(d) {
+    // K_P256 is below p256_public_key's stated work (carryover sc-tls-kx-cost)
+    let pk = match p256_public_key(d).0 {
         Some(pk) => pk,
         None => return Err(ALERT_INTERNAL_ERROR),
     };

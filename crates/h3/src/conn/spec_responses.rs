@@ -35,10 +35,12 @@ pub open spec fn body_frames(b: Seq<u8>) -> Seq<u8> {
 }
 
 /// `data` carries `r`: a HEADERS frame whose payload decodes back to `resp_fields(r)`, then the
-/// body as one DATA frame (none if empty).
+/// body as one DATA frame (none if empty); and the encoder's bound, at most `h3_resp_write_max(r)` bytes (a section of
+/// at most `fields_size + 2`, ruling H34F-R6).
 pub open spec fn response_wire(data: Seq<u8>, r: SpecResponse) -> bool {
     match rfc_frame_header(data) {
         Some((h, ty, len)) => {
+            &&& data.len() <= crate::api::h3_resp_write_max(r)
             &&& ty == FRAME_HEADERS
             &&& h + len <= data.len()
             &&& rfc_decode_field_section(data.subrange(h as int, h + len)) == Ok::<Fields, u64>(

@@ -41,7 +41,7 @@ fn rfc8448_s3() {
 #[test]
 fn rfc8448_s5_hrr() {
     let d = hex("8c510601f9765bfb8ed693449a48989859b5cfa879cb9f5443c41c5ff10634ed");
-    assert_eq!(&p256_public_key(&d).unwrap()[..], &R5_SH[52..117]);
+    assert_eq!(&p256_public_key(&d).0.unwrap()[..], &R5_SH[52..117]);
     let (_, exts) = split_ch(R5_CH2);
     let ks = &exts.iter().find(|e| e.0 == 0x33).unwrap().1;
     assert_eq!(&ks[2..4], &[0x00, 0x17]);

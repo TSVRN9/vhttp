@@ -244,15 +244,17 @@ fn put_ext(out: &mut Vec<u8>, ty: u16, data: &[u8])
 }
 
 /// A complete handshake message.
-fn put_hs(out: &mut Vec<u8>, ty: u8, body: &[u8])
+fn put_hs(out: &mut Vec<u8>, ty: u8, body: &[u8]) -> (w: Ghost<nat>)
     requires
         body@.len() <= 0xff_ffff,
     ensures
         final(out)@ == old(out)@ + spec_hs_bytes(ty, body@),
+        w@ == body@.len(),
 {
     out.push(ty);
-    put_vec(out, 0xff_ffff, body);
+    let w = put_vec(out, 0xff_ffff, body);
     assert(final(out)@ =~= old(out)@ + spec_hs_bytes(ty, body@));
+    w
 }
 
 // RFC 8446 §4.1.3 and §4.1.4: ServerHello and HelloRetryRequest share one layout.
@@ -461,13 +463,15 @@ pub fn serialize_encrypted_extensions(transport_params: &[u8], out: &mut Vec<u8>
 //# receipt of such messages as a connection error of type
 //# PROTOCOL_VIOLATION.
 // ponytail: chain is opaque DER; 4b passes the config's chain unchanged.
-pub fn serialize_certificate(chain: &Vec<Vec<u8>>, out: &mut Vec<u8>)
+pub fn serialize_certificate(chain: &Vec<Vec<u8>>, out: &mut Vec<u8>) -> (w: Ghost<nat>)
     requires
         cert_chain_ok(chain.deep_view()),
     ensures
         final(out)@ == old(out)@ + spec_certificate_bytes(chain.deep_view()),
+        w@ == c_ser_cert(chain.deep_view()),
 {
     let ghost cs = chain.deep_view();
+    let ghost mut work: nat = 0;
     let mut entries: Vec<u8> = Vec::new();
     let mut i: usize = 0;
     while i < chain.len()
@@ -476,6 +480,7 @@ pub fn serialize_certificate(chain: &Vec<Vec<u8>>, out: &mut Vec<u8>)
             cs == chain.deep_view(),
             cert_chain_ok(cs),
             entries@ == spec_cert_entries_bytes(cs.take(i as int)),
+            work + 4 * i == entries@.len(),
         decreases chain.len() - i,
     {
         proof {
@@ -486,10 +491,11 @@ pub fn serialize_certificate(chain: &Vec<Vec<u8>>, out: &mut Vec<u8>)
             lemma_entries_mono(cs, i as int + 1);
         }
         let ghost before = entries@;
-        put_vec(&mut entries, 0xff_ffff, &chain[i]);
+        let Ghost(w1) = put_vec(&mut entries, 0xff_ffff, &chain[i]);
         let empty: Vec<u8> = Vec::new();
-        put_vec(&mut entries, 0xffff, &empty);
+        let Ghost(w2) = put_vec(&mut entries, 0xffff, &empty);
         proof {
+            work = work + 1 + w1 + w2;
             let t = cs.take(i as int + 1);
             assert(t.drop_last() =~= cs.take(i as int));
             assert(t.last() == cs[i as int]);
@@ -504,8 +510,8 @@ pub fn serialize_certificate(chain: &Vec<Vec<u8>>, out: &mut Vec<u8>)
     }
     let empty: Vec<u8> = Vec::new();
     let mut body: Vec<u8> = Vec::new();
-    put_vec(&mut body, 255, &empty);
-    put_vec(&mut body, 0xff_ffff, &entries);
+    let Ghost(w1) = put_vec(&mut body, 255, &empty);
+    let Ghost(w2) = put_vec(&mut body, 0xff_ffff, &entries);
     proof {
         assert(empty@ =~= Seq::<u8>::empty());
         assert(body@ =~= spec_vec_bytes(255, seq![]) + spec_vec_bytes(
@@ -515,18 +521,28 @@ pub fn serialize_certificate(chain: &Vec<Vec<u8>>, out: &mut Vec<u8>)
         lemma_vec_len(255, seq![]);
         lemma_vec_len(0xff_ffff, spec_cert_entries_bytes(cs));
     }
-    put_hs(out, HT_CERTIFICATE, &body);
+    let Ghost(w3) = put_hs(out, HT_CERTIFICATE, &body);
+    Ghost(work + w1 + w2 + w3)
+}
+
+/// `serialize_certificate`'s work (SH-COST: one unit per loop iteration and per octet put): the entries' loop, then
+/// the entries and the message body copied once each. Linear in the entries' length E: 3 E + 4 - 4 n.
+pub open spec fn c_ser_cert(cs: Seq<Seq<u8>>) -> nat {
+    (3 * spec_cert_entries_bytes(cs).len() + 4 - 4 * cs.len()) as nat
 }
 
 /// Decides `serialize_certificate`'s precondition for a runtime chain. Each length is checked
 /// before it is added, so the running total stays below 2^25 and cannot overflow.
-pub fn cert_chain_fits(chain: &Vec<Vec<u8>>) -> (r: bool)
+pub fn cert_chain_fits(chain: &Vec<Vec<u8>>) -> (r: (bool, Ghost<nat>))
     ensures
-        r == cert_chain_ok(chain.deep_view()),
+        r.0 == cert_chain_ok(chain.deep_view()),
+        r.1@ <= chain@.len(),
+        r.0 ==> r.1@ == chain@.len(),
 {
     let ghost cs = chain.deep_view();
+    let ghost mut work: nat = 0;
     if chain.len() == 0 {
-        return false;
+        return (false, Ghost(0));
     }
     let mut total: usize = 0;
     let mut i: usize = 0;
@@ -539,13 +555,14 @@ pub fn cert_chain_fits(chain: &Vec<Vec<u8>>) -> (r: bool)
             forall|k: int| 0 <= k < i ==> 1 <= #[trigger] cs[k].len() <= 0xff_ffff,
             total == spec_cert_entries_bytes(cs.take(i as int)).len(),
             total + 4 <= 0xff_ffff,
+            work == i,
         decreases chain.len() - i,
     {
         assert(chain.deep_view()[i as int] == chain[i as int]@);
         let n = chain[i].len();
         if n == 0 || n > 0xff_ffff {
             assert(!(1 <= cs[i as int].len() <= 0xff_ffff));
-            return false;
+            return (false, Ghost(work));
         }
         proof {
             let t = cs.take(i as int + 1);
@@ -556,23 +573,26 @@ pub fn cert_chain_fits(chain: &Vec<Vec<u8>>) -> (r: bool)
             lemma_entries_mono(cs, i as int + 1);
         }
         if total + n + 5 + 4 > 0xff_ffff {
-            return false;
+            return (false, Ghost(work));
         }
         total = total + n + 5;
         i += 1;
+        proof { work = work + 1; }
     }
     assert(cs.take(i as int) =~= cs);
-    true
+    (true, Ghost(work))
 }
 
 /// The encoded certificate entries' length (`chain_capped`'s measure), for a chain that fits.
-pub fn cert_entries_len(chain: &Vec<Vec<u8>>) -> (r: usize)
+pub fn cert_entries_len(chain: &Vec<Vec<u8>>) -> (r: (usize, Ghost<nat>))
     requires
         cert_chain_ok(chain.deep_view()),
     ensures
-        r == spec_cert_entries_bytes(chain.deep_view()).len(),
+        r.0 == spec_cert_entries_bytes(chain.deep_view()).len(),
+        r.1@ == chain@.len(),
 {
     let ghost cs = chain.deep_view();
+    let ghost mut work: nat = 0;
     let mut total: usize = 0;
     let mut i: usize = 0;
     assert(cs.take(0) =~= Seq::<Seq<u8>>::empty());
@@ -582,6 +602,7 @@ pub fn cert_entries_len(chain: &Vec<Vec<u8>>) -> (r: usize)
             cs == chain.deep_view(),
             cert_chain_ok(cs),
             total == spec_cert_entries_bytes(cs.take(i as int)).len(),
+            work == i,
         decreases chain.len() - i,
     {
         assert(chain.deep_view()[i as int] == chain[i as int]@);
@@ -595,9 +616,10 @@ pub fn cert_entries_len(chain: &Vec<Vec<u8>>) -> (r: usize)
         }
         total = total + chain[i].len() + 5;
         i += 1;
+        proof { work = work + 1; }
     }
     assert(cs.take(i as int) =~= cs);
-    total
+    (total, Ghost(work))
 }
 
 pub fn serialize_certificate_verify(scheme: u16, signature: &[u8], out: &mut Vec<u8>)

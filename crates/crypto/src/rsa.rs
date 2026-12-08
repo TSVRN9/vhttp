@@ -148,7 +148,9 @@ pub(crate) fn rsa_pss_sign_inner(n: &[u8], d: &[u8], msg: &[u8], salt: &[u8], Gh
         assert(em@.len() <= k);
         if (em@.len() < k) { lemma_pow_increases(256, em@.len(), k as nat); }
     }
-    rsasp1(n, d, em.as_slice(), k)
+    // the signer's work is not costed yet: the handshake's sign path states none (rsasp1's is c_rsasp1)
+    let (s, Ghost(_w)) = rsasp1(n, d, em.as_slice(), k);
+    s
 }
 
 /// Total: under `rsa_key_wf` the spec has no error case. Only projects the key's fields; e, p and
@@ -538,7 +540,7 @@ fn modulus_bits(n: &[u8]) -> (r: usize)
 // One always-multiply step.
 #[inline(never)]
 #[ct::secret(r, x, bit, m, mp)] #[ct::public(nl)]
-fn pow_step_ct(r: &[u64; 64], x: &[u64; 64], bit: u64, m: &[u64; 64], mp: u64, nl: usize, Ghost(ri): Ghost<int>, Ghost(xd): Ghost<int>, Ghost(ev): Ghost<nat>) -> (o: [u64; 64])
+fn pow_step_ct(r: &[u64; 64], x: &[u64; 64], bit: u64, m: &[u64; 64], mp: u64, nl: usize, Ghost(ri): Ghost<int>, Ghost(xd): Ghost<int>, Ghost(ev): Ghost<nat>) -> (res: ([u64; 64], Ghost<nat>))
     requires
         1 <= nl <= 64,
         bit <= 1,
@@ -550,17 +552,18 @@ fn pow_step_ct(r: &[u64; 64], x: &[u64; 64], bit: u64, m: &[u64; 64], mp: u64, n
         xd == mdec(limbs(x@, nl as nat), limbs(m@, nl as nat), ri),
         mdec(limbs(r@, nl as nat), limbs(m@, nl as nat), ri) == pow(xd, ev) % limbs(m@, nl as nat),
     ensures
-        limbs(o@, nl as nat) < limbs(m@, nl as nat),
-        mdec(limbs(o@, nl as nat), limbs(m@, nl as nat), ri) == pow(xd, 2 * ev + bit as nat) % limbs(m@, nl as nat),
+        limbs(res.0@, nl as nat) < limbs(m@, nl as nat),
+        mdec(limbs(res.0@, nl as nat), limbs(m@, nl as nat), ri) == pow(xd, 2 * ev + bit as nat) % limbs(m@, nl as nat),
+        res.1@ == c_pow_step(nl as nat),
 {
     let ghost n = nl as nat;
     let ghost mm = limbs(m@, n);
-    let s = mont_mul_n(r, r, m, mp, nl);
+    let (s, Ghost(w1)) = mont_mul_n(r, r, m, mp, nl);
     proof {
         lemma_mdec_mul(limbs(s@, n), limbs(r@, n), limbs(r@, n), mm, wp(n), ri);
         lemma_pow_step(xd, ev, mm);
     }
-    let t = mont_mul_n(&s, x, m, mp, nl);
+    let (t, Ghost(w2)) = mont_mul_n(&s, x, m, mp, nl);
     proof {
         lemma_mdec_mul(limbs(t@, n), limbs(s@, n), limbs(x@, n), mm, wp(n), ri);
         // xd is already reduced
@@ -568,7 +571,85 @@ fn pow_step_ct(r: &[u64; 64], x: &[u64; 64], bit: u64, m: &[u64; 64], mp: u64, n
         lemma_mul_mod_noop_right(pow(xd, 2 * ev) % mm, xd, mm);
         lemma_mul_mod_noop_left(pow(xd, 2 * ev), xd, mm);
     }
-    select_n(bit, &t, &s, nl)
+    let (o, Ghost(w3)) = select_n(bit, &t, &s, nl);
+    (o, Ghost(w1 + w2 + w3))
+}
+
+/// `pow_step_ct`: two Montgomery products and a select.
+pub open spec fn c_pow_step(nl: nat) -> nat {
+    2 * c_mont_mul(nl) + nl
+}
+
+/// `mod_pow_ct`: k octets of 8 steps each. With `c_mont_mul` quadratic in nl, cubic in the modulus length.
+pub open spec fn c_mod_pow(k: nat, nl: nat) -> nat {
+    k * (1 + 8 * (1 + c_pow_step(nl)))
+}
+
+/// `rsasp1(n, d, em, k)` at nl = (k + 7) / 8: the three pads, the two limb loads, mp, the products and R^2 mod n, the
+/// exponent loop and the output (`lemma_c_rsasp1_cubic`: O(k nl^2 + |n| + |d| + |em|)).
+pub open spec fn c_rsasp1(nb: nat, db: nat, eb: nat, k: nat) -> nat {
+    let nl = (k + 7) / 8;
+    c_pad_be(nb, 8 * nl) + c_pad_be(db, k) + c_pad_be(eb, 8 * nl) + 2 * nl + 6 + 4 * c_mont_mul(nl) + c_pow2_mod(
+        nl,
+        128 * nl,
+    ) + c_mod_pow(k, nl) + c_limbs_to_be_n(nl, k)
+}
+
+/// The shape of `c_rsasp1`: cubic in the modulus (k octets, nl = (k + 7) / 8 <= k limbs), linear in the inputs.
+pub proof fn lemma_c_rsasp1_cubic(nb: nat, db: nat, eb: nat, k: nat)
+    requires
+        1 <= k,
+    ensures
+        c_rsasp1(nb, db, eb, k) <= 1400 * k * k * k + nb + db + eb,
+{
+    let nl = (k + 7) / 8;
+    assert(1 <= nl <= k);
+    let mm = c_mont_mul(nl);
+    let k3 = k * k * k;
+    let n2 = nl * nl;
+    assert(mm <= 7 * n2) by (nonlinear_arith)
+        requires
+            mm == nl * (3 * nl + 1 + 1) + 2 * nl,
+            n2 == nl * nl,
+            1 <= nl,
+    ;
+    assert(n2 <= k3 && nl <= k3 && k <= k3 && 1 <= k3) by (nonlinear_arith)
+        requires
+            1 <= nl <= k,
+            n2 == nl * nl,
+            k3 == k * k * k,
+    ;
+    assert(k * n2 <= k3) by (nonlinear_arith)
+        requires
+            1 <= nl <= k,
+            n2 == nl * nl,
+            k3 == k * k * k,
+    ;
+    let mp = c_mod_pow(k, nl);
+    assert(mp <= 129 * (k * n2)) by (nonlinear_arith)
+        requires
+            mm <= 7 * n2,
+            mp == k * (1 + 8 * (1 + 2 * mm + nl)),
+            n2 == nl * nl,
+            1 <= nl,
+    ;
+    let p2 = c_pow2_mod(nl, 128 * nl);
+    assert(p2 <= 640 * n2) by (nonlinear_arith)
+        requires
+            p2 == (128 * nl) * (4 * nl + 1),
+            n2 == nl * nl,
+            1 <= nl,
+    ;
+    assert(c_pad_be(nb, 8 * nl) <= 8 * nl + nb);
+    assert(c_pad_be(db, k) <= k + db);
+    assert(c_pad_be(eb, 8 * nl) <= 8 * nl + eb);
+    assert(c_limbs_to_be_n(nl, k) == 9 * nl + 2 * k);
+    assert(1400 * k * k * k == 1400 * k3) by (nonlinear_arith)
+        requires
+            k3 == k * k * k,
+    ;
+    assert(c_rsasp1(nb, db, eb, k) == c_pad_be(nb, 8 * nl) + c_pad_be(db, k) + c_pad_be(eb, 8 * nl) + 2 * nl + 6 + 4
+        * mm + p2 + mp + c_limbs_to_be_n(nl, k));
 }
 
 proof fn lemma_prefix_step(hi: int, p: int)
@@ -582,7 +663,7 @@ proof fn lemma_prefix_step(hi: int, p: int)
 // x^e in Montgomery form, 8k always-multiply steps: time depends on k and nl only.
 // ponytail: no CRT or window, 7 ms at 2048 bits, 52 ms at 4096; a 4-bit window saves about 37%, CRT about 75%, at the cost of a general FLT proof
 #[ct::secret(x, e, m, mp, one)] #[ct::public(k, nl)]
-fn mod_pow_ct(x: &[u64; 64], e: &[u8], k: usize, m: &[u64; 64], mp: u64, one: &[u64; 64], nl: usize, Ghost(ri): Ghost<int>) -> (r: [u64; 64])
+fn mod_pow_ct(x: &[u64; 64], e: &[u8], k: usize, m: &[u64; 64], mp: u64, one: &[u64; 64], nl: usize, Ghost(ri): Ghost<int>) -> (res: ([u64; 64], Ghost<nat>))
     requires
         e@.len() == k,
         1 <= nl <= 64,
@@ -593,9 +674,11 @@ fn mod_pow_ct(x: &[u64; 64], e: &[u8], k: usize, m: &[u64; 64], mp: u64, one: &[
         limbs(one@, nl as nat) < limbs(m@, nl as nat),
         mdec(limbs(one@, nl as nat), limbs(m@, nl as nat), ri) == 1,
     ensures
-        limbs(r@, nl as nat) < limbs(m@, nl as nat),
-        mdec(limbs(r@, nl as nat), limbs(m@, nl as nat), ri) == pow(mdec(limbs(x@, nl as nat), limbs(m@, nl as nat), ri), os2ip(e@)) % limbs(m@, nl as nat),
+        limbs(res.0@, nl as nat) < limbs(m@, nl as nat),
+        mdec(limbs(res.0@, nl as nat), limbs(m@, nl as nat), ri) == pow(mdec(limbs(x@, nl as nat), limbs(m@, nl as nat), ri), os2ip(e@)) % limbs(m@, nl as nat),
+        res.1@ == c_mod_pow(k as nat, nl as nat),
 {
+    let ghost mut work: nat = 0;
     let ghost n = nl as nat;
     let ghost mm = limbs(m@, n);
     let ghost xd = mdec(limbs(x@, n), mm, ri);
@@ -621,6 +704,7 @@ fn mod_pow_ct(x: &[u64; 64], e: &[u8], k: usize, m: &[u64; 64], mp: u64, one: &[
             xd == mdec(limbs(x@, n), mm, ri),
             limbs(r@, n) < mm,
             mdec(limbs(r@, n), mm, ri) == pow(xd, os2ip(e@.take(j as int))) % mm,
+            work == j * (1 + 8 * (1 + c_pow_step(n))),
         decreases e@.len() - j,
     {
         let byte = e[j];
@@ -643,6 +727,7 @@ fn mod_pow_ct(x: &[u64; 64], e: &[u8], k: usize, m: &[u64; 64], mp: u64, one: &[
                 limbs(r@, n) < mm,
                 ev == hi * pow2(b as nat) + ((byte as u32) >> ((8 - b) as u32)),
                 mdec(limbs(r@, n), mm, ri) == pow(xd, ev) % mm,
+                work == j * (1 + 8 * (1 + c_pow_step(n))) + b * (1 + c_pow_step(n)),
             decreases 8 - b,
         {
             let bit = (byte >> (7 - b)) & 1;
@@ -651,19 +736,26 @@ fn mod_pow_ct(x: &[u64; 64], e: &[u8], k: usize, m: &[u64; 64], mp: u64, one: &[
                 lemma_pow2_unfold((b + 1) as nat);
                 lemma_prefix_step(hi as int, pow2(b as nat) as int);
             }
-            r = pow_step_ct(&r, x, bit as u64, m, mp, nl, Ghost(ri), Ghost(xd), Ghost(ev));
-            proof { ev = 2 * ev + bit as nat; }
+            let (r2, Ghost(ws)) = pow_step_ct(&r, x, bit as u64, m, mp, nl, Ghost(ri), Ghost(xd), Ghost(ev));
+            r = r2;
+            proof {
+                ev = 2 * ev + bit as nat;
+                lemma_cost_step(b as nat, 1 + c_pow_step(n));
+                work = work + 1 + ws;
+            }
             b = b + 1;
         }
         proof {
             let t = e@.take(j + 1);
             assert(t.drop_last() =~= e@.take(j as int));
             assert(t.last() == byte);
+            lemma_cost_step(j as nat, 1 + 8 * (1 + c_pow_step(n)));
+            work = work + 1;
         }
         j = j + 1;
     }
     proof { assert(e@.take(e@.len() as int) =~= e@); }
-    r
+    (r, Ghost(work))
 }
 
 proof fn lemma_prime_odd(p: nat, ed: nat)
@@ -778,7 +870,7 @@ proof fn lemma_rsq(nl: nat)
 #[inline(never)]
 #[verifier::spinoff_prover]
 #[ct::secret(n, d, em)] #[ct::public(k)]
-pub fn rsasp1(n: &[u8], d: &[u8], em: &[u8], k: usize) -> (r: Vec<u8>)
+pub fn rsasp1(n: &[u8], d: &[u8], em: &[u8], k: usize) -> (r: (Vec<u8>, Ghost<nat>))
     requires
         1 <= k <= 512,
         os2ip(n@) > 1,
@@ -787,18 +879,19 @@ pub fn rsasp1(n: &[u8], d: &[u8], em: &[u8], k: usize) -> (r: Vec<u8>)
         os2ip(d@) < os2ip(n@),
         os2ip(em@) < pow(256, k as nat),
     ensures
-        r@ == i2osp((pow(os2ip(em@) as int, os2ip(d@)) % (os2ip(n@) as int)) as nat, k as nat),
+        r.0@ == i2osp((pow(os2ip(em@) as int, os2ip(d@)) % (os2ip(n@) as int)) as nat, k as nat),
+        r.1@ == c_rsasp1(n@.len(), d@.len(), em@.len(), k as nat),
 {
     let nl: usize = (k + 7) / 8;
     proof {
         lemma_pow_increases(256, k as nat, (8 * nl) as nat);
         lemma_wp_256(nl as nat);
     }
-    let n_be = pad_be(n, 8 * nl);
-    let d_be = pad_be(d, k);
-    let em_be = pad_be(em, 8 * nl);
-    let m = limbs_from_be_n(n_be.as_slice(), nl);
-    let a = limbs_from_be_n(em_be.as_slice(), nl);
+    let (n_be, Ghost(w1)) = pad_be(n, 8 * nl);
+    let (d_be, Ghost(w2)) = pad_be(d, k);
+    let (em_be, Ghost(w3)) = pad_be(em, 8 * nl);
+    let (m, Ghost(w4)) = limbs_from_be_n(n_be.as_slice(), nl);
+    let (a, Ghost(w5)) = limbs_from_be_n(em_be.as_slice(), nl);
     let ghost nn = nl as nat;
     let ghost mm = limbs(m@, nn);
     let ghost aa = os2ip(em@) as int;
@@ -808,36 +901,37 @@ pub fn rsasp1(n: &[u8], d: &[u8], em: &[u8], k: usize) -> (r: Vec<u8>)
         lemma_limbs_low(m@, nn);
         lemma_odd_low(mm, m[0]);
     }
-    let mp = neg_inv64(m[0]);
+    let (mp, Ghost(w6)) = neg_inv64(m[0]);
     let mut unit = [0u64; 64];
     unit[0] = 1;
     proof {
         lemma_limbs_one(unit@, nn);
     }
-    let _rinv = mont_mul_n(&unit, &unit, &m, mp, nl);
+    let (_rinv, Ghost(w7)) = mont_mul_n(&unit, &unit, &m, mp, nl);
     let ghost ri = limbs(_rinv@, nn);
     proof { lemma_ri(ri, rr, mm); }
     // ponytail: about 0.3 ms at 2048 bits; cache it in the key if signing ever matters
-    let r2 = pow2_mod(&m, nl, 128 * nl);
+    let (r2, Ghost(w8)) = pow2_mod(&m, nl, 128 * nl);
     proof {
         lemma_rsq(nn);
         assert(limbs(r2@, nn) == (rr * rr) % mm);
     }
-    let one = mont_mul_n(&unit, &r2, &m, mp, nl);
-    let x = mont_mul_n(&a, &r2, &m, mp, nl);
+    let (one, Ghost(w9)) = mont_mul_n(&unit, &r2, &m, mp, nl);
+    let (x, Ghost(w10)) = mont_mul_n(&a, &r2, &m, mp, nl);
     proof {
         lemma_to_mont(limbs(one@, nn), 1, limbs(r2@, nn), rr, ri, mm);
         lemma_small_mod(1, mm as nat);
         lemma_to_mont(limbs(x@, nn), aa, limbs(r2@, nn), rr, ri, mm);
     }
-    let rp = mod_pow_ct(&x, d_be.as_slice(), k, &m, mp, &one, nl, Ghost(ri));
-    let s = mont_mul_n(&rp, &unit, &m, mp, nl);
+    let (rp, Ghost(w11)) = mod_pow_ct(&x, d_be.as_slice(), k, &m, mp, &one, nl, Ghost(ri));
+    let (s, Ghost(w12)) = mont_mul_n(&rp, &unit, &m, mp, nl);
     proof {
         lemma_limbs_bound(s@, nn);
         lemma_from_mont(limbs(s@, nn), limbs(rp@, nn), rr, ri, mm);
         lemma_pow_mod_noop(aa, dd, mm);
     }
-    limbs_to_be_n(&s, nl, k)
+    let (out, Ghost(w13)) = limbs_to_be_n(&s, nl, k);
+    (out, Ghost(w1 + w2 + w3 + w4 + w5 + w6 + w7 + w8 + w9 + w10 + w11 + w12 + w13))
 }
 
 } // verus!
@@ -940,7 +1034,7 @@ mod tests {
         let em = emsa_pss_encode_exec(msg, 2048, &salt);
         assert_eq!(em.len(), 256);
         assert_eq!(em[255], 0xbc);
-        let sig = rsasp1(&k.n().to_be_bytes(), &k.d().to_be_bytes(), &em, 257);
+        let sig = rsasp1(&k.n().to_be_bytes(), &k.d().to_be_bytes(), &em, 257).0;
         assert_eq!(sig.len(), 257);
         pubk.verify(::rsa::Pss::<sha2::Sha256>::new_with_salt(32), &sha2::Sha256::digest(msg), &sig).unwrap();
         assert_eq!(recover_em(&pubk, &sig, 256), em);
@@ -1001,7 +1095,7 @@ mod tests {
                         continue;
                     }
                     let em = pkcs1_em(&hex(t.get("msg").str()), k);
-                    assert_eq!(rsasp1(&n, &d, &em, k), hex(t.get("sig").str()), "tcId {}", t.get("tcId").num());
+                    assert_eq!(rsasp1(&n, &d, &em, k).0, hex(t.get("sig").str()), "tcId {}", t.get("tcId").num());
                     count += 1;
                 }
             }
@@ -1017,7 +1111,7 @@ mod tests {
         let m = ::rsa::hazmat::rsa_encrypt(&pubk, &s).unwrap().to_be_bytes();
         let mut want = vec![0u8; 254];
         want.extend_from_slice(&[1, 2]);
-        assert_eq!(rsasp1(&n, &d, &m, 256), want);
+        assert_eq!(rsasp1(&n, &d, &m, 256).0, want);
     }
 
     #[test]
@@ -1027,14 +1121,14 @@ mod tests {
         assert_eq!(n[0], 0);
         assert_eq!(d[k - 1] & 1, 1);
         let zero = vec![0u8; k];
-        assert_eq!(rsasp1(&n, &d, &zero, k), zero);
+        assert_eq!(rsasp1(&n, &d, &zero, k).0, zero);
         let mut one = zero.clone();
         one[k - 1] = 1;
-        assert_eq!(rsasp1(&n, &d, &one, k), one);
+        assert_eq!(rsasp1(&n, &d, &one, k).0, one);
         // n is odd, so n - 1 only clears the low bit
         let mut nm1 = n[1..].to_vec();
         nm1[k - 1] -= 1;
-        assert_eq!(rsasp1(&n, &d, &nm1, k), nm1);
+        assert_eq!(rsasp1(&n, &d, &nm1, k).0, nm1);
     }
 
     #[test]
@@ -1049,10 +1143,10 @@ mod tests {
             prefixed.extend_from_slice(&stripped);
             let mut padded = vec![0u8; k - stripped.len()];
             padded.extend_from_slice(&stripped);
-            let want = rsasp1(&n, &stripped, &m, k);
+            let want = rsasp1(&n, &stripped, &m, k).0;
             assert_eq!(want.len(), k);
-            assert_eq!(rsasp1(&n, &prefixed, &m, k), want);
-            assert_eq!(rsasp1(&n, &padded, &m, k), want);
+            assert_eq!(rsasp1(&n, &prefixed, &m, k).0, want);
+            assert_eq!(rsasp1(&n, &padded, &m, k).0, want);
         }
     }
 

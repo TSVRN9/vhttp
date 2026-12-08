@@ -126,7 +126,7 @@ pub fn inputs() -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
 pub fn start<U: Units>() -> Result<(Server<U>, OsIo), String> {
     let (args, files) = inputs();
     // the verified loader's address (`shell::load::listen`); `boot` refuses the same arguments when this is None
-    let addr = socket_of(&shell::load::listen(&args).ok_or("usage: --cert FILE --key FILE [ADDRESS]")?);
+    let addr = socket_of(&shell::load::listen(&args).0.ok_or("usage: --cert FILE --key FILE [ADDRESS]")?);
     let (mut io, df) = OsIo::bind(addr).map_err(|e| format!("bind {addr}: {e}"))?;
     let s = Server::<U>::boot(&args, &files, df, &mut io).ok_or_else(|| "configuration refused".to_string())?;
     Ok((s, io))

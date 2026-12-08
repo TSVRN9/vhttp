@@ -305,12 +305,15 @@ pub fn put_u16(out: &mut Vec<u8>, x: u16)
 }
 
 /// `c` as a `<_..ceiling>` vector.
-pub fn put_vec(out: &mut Vec<u8>, ceiling: usize, c: &[u8])
+pub fn put_vec(out: &mut Vec<u8>, ceiling: usize, c: &[u8]) -> (w: Ghost<nat>)
     requires
         c@.len() <= ceiling < 0x100_0000,
     ensures
         final(out)@ == old(out)@ + spec_vec_bytes(ceiling as nat, c@),
+        w@ == c@.len(),
 {
+    // work (SH-COST): one unit per octet copied
+    let ghost mut work: nat = 0;
     let n = c.len();
     if ceiling >= 0x1_0000 {
         out.push((n / 65536) as u8);
@@ -327,14 +330,17 @@ pub fn put_vec(out: &mut Vec<u8>, ceiling: usize, c: &[u8])
             n == c@.len(),
             i <= n,
             out@ == mid + c@.take(i as int),
+            work == i,
         decreases n - i,
     {
         out.push(c[i]);
         assert(c@.take(i as int + 1) =~= c@.take(i as int).push(c@[i as int]));
         assert((mid + c@.take(i as int)).push(c@[i as int]) =~= mid + c@.take(i as int + 1));
         i += 1;
+        proof { work = work + 1; }
     }
     assert(c@.take(n as int) =~= c@);
+    Ghost(work)
 }
 
 } // verus!

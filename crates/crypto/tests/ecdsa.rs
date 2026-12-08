@@ -90,7 +90,7 @@ fn sign_matches_rustcrypto() {
 #[test]
 fn sign_verifies() {
     for (i, d) in keys().iter().enumerate() {
-        let vk = p256::ecdsa::VerifyingKey::from_sec1_bytes(&p256_public_key(d).unwrap()).unwrap();
+        let vk = p256::ecdsa::VerifyingKey::from_sec1_bytes(&p256_public_key(d).0.unwrap()).unwrap();
         for len in MSG_LENS {
             let m = msg(i, len);
             let sig = p256::ecdsa::Signature::from_slice(&p256_ecdsa_sign(d, &m).unwrap()).unwrap();
