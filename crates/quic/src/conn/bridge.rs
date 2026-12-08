@@ -925,6 +925,45 @@ pub(super) proof fn lemma_bridge_polled()
     }
 }
 
+/// `v_probe_fits` is `probe_fits` on the view.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_bridge_probe_fits()
+    ensures
+        forall|cn: Connection, k: PacketKind| #![trigger cn.view_spec().v_probe_fits(k)] #![trigger cn.probe_fits(k)] cn.view_spec().v_probe_fits(k) == cn.probe_fits(k),
+{
+    lemma_bridge_live();
+    lemma_bridge_sent();
+    lemma_bridge_room_spec();
+    lemma_bridge_left_for_ack();
+    assert forall|cn: Connection, k: PacketKind| #![trigger cn.view_spec().v_probe_fits(k)] #![trigger cn.probe_fits(k)] cn.view_spec().v_probe_fits(k) == cn.probe_fits(k) by {
+        lemma_unfold_v_probe_fits(cn.view_spec(), k);
+    }
+}
+
+/// `v_probe_owed_spec` is `probe_owed_spec` on the view.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_bridge_probe_owed_spec()
+    ensures
+        forall|cn: Connection, k: PacketKind| #![trigger cn.view_spec().v_probe_owed_spec(k)] #![trigger cn.probe_owed_spec(k)] cn.view_spec().v_probe_owed_spec(k) == cn.probe_owed_spec(k),
+{
+    assert forall|cn: Connection, k: PacketKind| #![trigger cn.view_spec().v_probe_owed_spec(k)] #![trigger cn.probe_owed_spec(k)] cn.view_spec().v_probe_owed_spec(k) == cn.probe_owed_spec(k) by {
+        lemma_unfold_v_probe_owed_spec(cn.view_spec(), k);
+    }
+}
+
+/// `v_probes_out` is `probes_out` on the view.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_bridge_probes_out()
+    ensures
+        forall|cn: Connection| #![trigger cn.view_spec().v_probes_out()] #![trigger cn.probes_out()] cn.view_spec().v_probes_out() == cn.probes_out(),
+{
+    lemma_bridge_probe_fits();
+    lemma_bridge_probe_owed_spec();
+    assert forall|cn: Connection| #![trigger cn.view_spec().v_probes_out()] #![trigger cn.probes_out()] cn.view_spec().v_probes_out() == cn.probes_out() by {
+        lemma_unfold_v_probes_out(cn.view_spec());
+    }
+}
+
 /// `v_read_same` is `read_same` on the view.
 #[verifier::spinoff_prover]
 pub(super) proof fn lemma_bridge_read_same()
@@ -1459,6 +1498,7 @@ pub(super) proof fn lemma_step_poll_transmit(old: Connection, new: Connection, n
     lemma_bridge_live();
     lemma_bridge_timers_later();
     lemma_bridge_acks_later();
+    lemma_bridge_probes_out();
     lemma_bridge_crypto_kept();
     lemma_bridge_drained_kept();
 }

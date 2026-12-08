@@ -95,6 +95,7 @@ mod accept;
 mod rec_view;
 mod rec_pump;
 mod rec_room;
+mod tx_probe;
 mod rec_ack;
 #[cfg(verus_keep_ghost)]
 pub use rec_pump::{c_bstep, c_pump_rec, lemma_bstep_fits};
@@ -2152,6 +2153,8 @@ impl Connection {
         &&& now < u64::MAX && old.timers_later(now) ==> new.timers_later(now)
         // §13.2.1: nothing more to send, so no ACK that could go is due.
         &&& r is None ==> new.acks_later(now)
+        // QC6CUT5-R1 (RFC 9002 §6.2.4): nothing more to send, so no owed probe fits.
+        &&& r is None ==> new.probes_out()
         // The nonce's domain (3e `protect_ok`): every packet number is below 2^62 - 1.
         &&& r matches Some(d) ==> forall|i: int|
             0 <= i < d@.packets.len() ==> (#[trigger] d@.packets[i]).pn < PN_MAX

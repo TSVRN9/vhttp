@@ -575,7 +575,7 @@ pub open spec fn sat_open_ready(z: SpecConn, tp_peer: TransportParams) -> bool {
     &&& z.spaces.sent_i.inflight_spec().len() == 0 && z.spaces.sent_i.next_pn_spec() == 0
     &&& z.spaces.sent_h.inflight_spec().len() == 0 && z.spaces.sent_h.next_pn_spec() == 0
     &&& z.spaces.sent_1.inflight_spec().len() == 0 && z.spaces.sent_1.next_pn_spec() == 0
-    &&& z.rs matches Some(v) ==> v.space_count[1] == 0 && v.space_count[2] == 0
+    &&& z.rs matches Some(v) ==> v.space_count[1] == 0 && v.space_count[2] == 0 && v.probes_owed == rec_init(0).probes_owed
     &&& z.spaces.recv_i.eliciting_since_ack() == 0
     &&& z.spaces.recv_h.eliciting_since_ack() == 0
     &&& z.spaces.recv_1.eliciting_since_ack() == 0
@@ -656,6 +656,56 @@ pub proof fn lemma_rec_armed_nonvacuous(w: SatOpen, p: SatOpenParts)
     assert(!z.v_rec_armed(None));
 }
 
+/// A recovery owing one 1-RTT probe (RFC 9002 §6.2.4), nothing recorded.
+pub open spec fn sat_rec_probe() -> crate::api_spec::conn_api::SpecRecovery {
+    crate::api_spec::conn_api::SpecRecovery { probes_owed: seq![0, 0, 1], ..rec_init(0) }
+}
+
+/// What `sat_probe_paths` gives: one path, active, that received a 1200-byte datagram (§8.1: a 3600-byte budget),
+/// with an empty peer CID and no failed MTU check.
+pub open spec fn sat_probe_paths_ok(pp: crate::path::Paths) -> bool {
+    &&& pp.ids() == seq![0u64]
+    &&& pp.active_spec() == 0
+    &&& pp.path(0).budget == 3600
+    &&& pp.path(0).dcid == Some(Seq::<u8>::empty())
+    &&& !pp.path(0).mtu_failed
+}
+
+/// QC6CUT5-R1: `conn_step_poll_transmit`'s probe clause is not vacuous. The Open witness's last view, on a path with
+/// room and owing a 1-RTT probe: the probe fits, so `poll_transmit` may not return `None` from it.
+pub proof fn lemma_probes_out_nonvacuous(w: SatOpen, p: SatOpenParts, pp: crate::path::Paths)
+    requires
+        sat_open_base(w, p),
+        sat_probe_paths_ok(pp),
+    ensures
+        ({
+            let z = SpecConn { paths: SpecPaths { paths: pp, ..w.zu.paths }, rs: Some(sat_rec_probe()), ..w.zu };
+            &&& z.lc.lc.phase_spec() is Open
+            &&& z.v_probe_fits(PacketKind::OneRtt)
+            &&& z.v_probe_owed_spec(PacketKind::OneRtt)
+            &&& forall|o: SpecConn, now: u64| !conn_step_poll_transmit(o, z, now, None)
+        }),
+{
+    let z = SpecConn { paths: SpecPaths { paths: pp, ..w.zu.paths }, rs: Some(sat_rec_probe()), ..w.zu };
+    lemma_sat_open_evidence(w, p);
+    let k = PacketKind::OneRtt;
+    super::unfold::lemma_unfold_v_live(z, k);
+    super::unfold::lemma_unfold_v_sent(z, k);
+    super::unfold::lemma_unfold_v_left_for_ack(z);
+    super::unfold::lemma_unfold_v_active_dcid_spec(z);
+    super::unfold::lemma_unfold_v_header_bytes_spec(z, k);
+    super::unfold::lemma_unfold_v_room_spec(z, k, z.v_left_for_ack() as nat);
+    super::unfold::lemma_unfold_v_probe_fits(z, k);
+    super::unfold::lemma_unfold_v_probe_owed_spec(z, k);
+    super::unfold::lemma_unfold_v_probes_out(z);
+    assert(z.spaces == w.zp.spaces);
+    assert(z.live == w.zo.live);
+    assert(z.v_left_for_ack() == 1200);
+    assert(z.v_header_bytes_spec(k) == 1);
+    assert(z.v_probe_fits(k));
+    assert(!z.v_probes_out());
+}
+
 /// The witnesses that leave a ready view as it is.
 proof fn lemma_sat_open_at(z: SpecConn, tp_peer: TransportParams)
     requires
@@ -668,6 +718,11 @@ proof fn lemma_sat_open_at(z: SpecConn, tp_peer: TransportParams)
     lemma_sat_refl(z, s);
     lemma_sat_crypto(z);
     lemma_sat_open_timers(z, tp_peer);
+    // QC6CUT5-R1: no probe is owed.
+    super::unfold::lemma_unfold_v_probes_out(z);
+    assert forall|k: PacketKind| !#[trigger] z.v_probe_owed_spec(k) by {
+        super::unfold::lemma_unfold_v_probe_owed_spec(z, k);
+    }
     reveal(SpecConn::v_read_same);
     assert(!z.paths.paths.has(1));
     assert(Seq::<crate::route::CidUpdate>::empty().skip(0) =~= Seq::<crate::route::CidUpdate>::empty());
@@ -823,6 +878,40 @@ pub proof fn lemma_sat_open(w: SatOpen, p: SatOpenParts)
     lemma_sat_open_limits(w, p);
     assert(sat_open_ready(w.zu, w.tp_peer));
     lemma_sat_open_at(w.zu, w.tp_peer);
+}
+
+/// `sat_probe_paths_ok`'s witness, built by `Paths`' own ops (as `sat_ConnApi_open`). Never called; compiled only
+/// with `verus_keep_ghost`.
+#[cfg(verus_keep_ghost)]
+pub fn sat_probe_paths() -> (r: Ghost<crate::path::Paths>)
+    ensures
+        sat_probe_paths_ok(r@),
+{
+    let mut paths = crate::path::Paths::new(0);
+    proof {
+        assert(paths.ids()[0] == 0u64);
+    }
+    paths.on_recv(0, 1200);
+    proof {
+        let t = paths.path(0).amp_trace;
+        assert(t =~= seq![AmpEv::Recv(1200)]);
+        assert(t.drop_last() =~= Seq::<AmpEv>::empty());
+        reveal_with_fuel(crate::amp::recv_sum, 2);
+        reveal_with_fuel(crate::amp::sent_sum, 2);
+        reveal_with_fuel(crate::amp::validated_in, 2);
+        assert(crate::amp::recv_sum(t) == 1200);
+        assert(crate::amp::sent_sum(t) == 0);
+        assert(!crate::amp::validated_in(t));
+        paths.lemma_budget_open(0);
+        assert(paths.ids()[0] == 0u64);
+    }
+    let e: Vec<u8> = Vec::new();
+    paths.set_dcid(0, Some(e.as_slice()));
+    proof {
+        assert(paths.ids()[0] == 0u64);
+        assert(e@ =~= Seq::<u8>::empty());
+    }
+    Ghost(paths)
 }
 
 } // verus!

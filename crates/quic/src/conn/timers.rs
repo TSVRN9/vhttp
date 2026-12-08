@@ -157,8 +157,8 @@ impl Connection {
     /// (§6.4: keys not discarded; §6.2.1: 1-RTT only once the handshake is confirmed, `complete` at a server) and a
     /// record of it in flight in its store (`space_count` less the backlog's unprocessed records, which acknowledged or
     /// lost are out of flight), unless §8.1 blocks sending (§6.2.2.1) or the PTO already fired and its probe is owed
-    /// with no loss time set (`owed_ok`; A.9: the probe goes out at the next `poll_transmit`, carryover
-    /// sc-qc6-probe-progress; A.8: a loss time takes precedence, so its timer runs while the probe is owed, QC6CUT5-R3).
+    /// with no loss time set (`owed_ok`; A.9: the probe goes out at the next `poll_transmit`, whose `probes_out`
+    /// proves it, QC6CUT5-R1; A.8: a loss time takes precedence, so its timer runs while the probe is owed, QC6CUT5-R3).
     pub open(super) spec fn rec_due(&self, k: PacketKind) -> bool {
         &&& self.lc.phase_spec() is Open
         &&& self.rs_view() matches Some(v) && {

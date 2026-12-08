@@ -1019,7 +1019,12 @@ impl Connection {
             final(self).budgeted() == old(self).budgeted(),
             Self::poll_transmit_ensures(*old(self), *final(self), now, r),
     {
-        self.poll_transmit_body(now)
+        let r = self.poll_transmit_body(now);
+        // QC6CUT5-R1: no `rs`, so no owed probe.
+        proof {
+            assert forall|k: PacketKind| #[trigger] self.probe_fits(k) implies !self.probe_owed_spec(k) by {}
+        }
+        r
     }
 
     //= https://www.rfc-editor.org/rfc/rfc9000#section-8
@@ -1383,6 +1388,9 @@ impl Connection {
             final(self).tx_timers(*old(self), now),
             final(self).phase_spec() is Open && old(d)@.packets.len() == 0 && final(d)@.packets.len() == 0
                 && budget == old(self).left_for_ack() ==> later(final(self).ack_term(k), now),
+            // QC6CUT5-R1: an empty datagram at the active path's budget leaves no ready probe of `k`.
+            final(self).phase_spec() is Open && old(d)@.packets.len() == 0 && final(d)@.packets.len() == 0
+                && budget == old(self).left_for_ack() && (k is Initial ==> can_pad) ==> !old(self).probe_ready(k),
             final(self).phase_spec() is Open && final(d)@.packets.len() == old(d)@.packets.len() ==> final(self).tx_kept(*old(self)),
             final(self).phase_spec() is Open ==> final(d)@.packets.len() >= old(d)@.packets.len(),
             final(self).phase_spec() is Open ==> {
@@ -1417,7 +1425,12 @@ impl Connection {
         let room = match self.room_for(k, left) {
             Some(r) => r,
             None => {
-                proof { Connection::lemma_stx_cut(*old(self), *self); }
+                proof {
+                    Connection::lemma_stx_cut(*old(self), *self);
+                    if s.len() == 0 {
+                        assert(out_datagram_len(d@) == 0);
+                    }
+                }
                 return;
             },
         };
@@ -1508,6 +1521,10 @@ impl Connection {
                 &&& polled_placed(final(self).polled@, final(d)@)
                 &&& final(d)@.packets.len() == 0 ==> final(self).acks_later(now)
             },
+            // QC6CUT5-R1: an empty datagram keeps the sending state and leaves no ready probe.
+            final(self).phase_spec() is Open && final(d)@.packets.len() == 0 ==> final(self).tx_kept(*old(self)),
+            final(self).phase_spec() is Open && final(d)@.packets.len() == 0 && (budget >= MIN_INITIAL_DATAGRAM
+                ==> can_pad) ==> forall|k: PacketKind| !#[trigger] old(self).probe_ready(k),
             old(bud).n() - final(bud).n() <= c_tx_pkts(),
             final(self).budgeted() == old(self).budgeted(),
             Connection::streams_tx(*old(self), *final(self)),
@@ -1558,6 +1575,20 @@ impl Connection {
             if d@.packets.len() == 0 {
                 assert(l0 == 0 && l1 == 0);
                 self.lemma_no_packet_acks(s01, s02, now);
+                s01.lemma_probe_kept(s00);
+                s02.lemma_probe_kept(s01);
+                Connection::lemma_tx_kept_trans(s00, s01, s02);
+                Connection::lemma_tx_kept_trans(s00, s02, *self);
+                if budget >= MIN_INITIAL_DATAGRAM ==> can_pad {
+                    assert(s00.probe_ready(PacketKind::Initial) ==> can_pad);
+                    assert forall|k: PacketKind| !#[trigger] s00.probe_ready(k) by {
+                        match k {
+                            PacketKind::Initial => {},
+                            PacketKind::Handshake => {},
+                            PacketKind::OneRtt => {},
+                        }
+                    }
+                }
             }
         }
     }
@@ -1594,6 +1625,8 @@ impl Connection {
             },
             final(self).tx_timers(*old(self), now),
             r is None ==> final(self).acks_later(now),
+            // QC6CUT5-R1.
+            r is None && !old(self).room_short() ==> final(self).probes_out(),
             old(bud).n() - final(bud).n() <= c_tx_pkts(),
             final(self).budgeted() == old(self).budgeted(),
             Connection::streams_tx(*old(self), *final(self)),
@@ -1620,6 +1653,7 @@ impl Connection {
                 assert forall|k: PacketKind| later(#[trigger] self.ack_term(k), now) by {
                     assert(!self.ack_fits(k));
                 }
+                assert forall|k: PacketKind| !#[trigger] self.probe_fits(k) by {}
                 Connection::lemma_stx_cut(*old(self), *self);
             }
             return None;
@@ -1651,6 +1685,9 @@ impl Connection {
             proof {
                 if self.polled@.len() > 0 {
                     assert(frame_in_datagram(d@, self.polled@[0]));
+                }
+                if !old(self).room_short() {
+                    Connection::lemma_probes_out(*self, s00);
                 }
             }
             return None;
@@ -1721,6 +1758,8 @@ impl Connection {
             r matches Some(d) ==> final(self).dcid_unshared(d@),
             n0 < u64::MAX && o.timers_later(n0) ==> final(self).timers_later(n0),
             r is None ==> final(self).acks_later(n0),
+            // QC6CUT5-R1.
+            r is None && !o.room_short() ==> final(self).probes_out(),
             r matches Some(d) ==> forall|i: int|
                 0 <= i < d@.packets.len() ==> (#[trigger] d@.packets[i]).pn < PN_MAX,
             final(self).crypto_kept(o),
@@ -1766,6 +1805,7 @@ impl Connection {
                 assert(o.live(k));
                 assert(self.sent(k) == o.sent(k));
             }
+            self.lemma_probe_kept(o);
         }
         let r = self.data_datagram_b(now, Ghost(o), Tracked(bud));
         proof {
@@ -1783,6 +1823,48 @@ impl Connection {
             }
             if r is Some {
                 lemma_transmit_pn_max(o, *self, r->0@);
+            }
+        }
+        r
+    }
+
+    /// `poll_transmit_body_b` from Closing (split for the rlimit): the CONNECTION_CLOSE datagram, when one is due
+    /// (RFC 9000 §10.2.1), and nothing else.
+    #[verifier::spinoff_prover]
+    fn poll_closing_b(&mut self, now: u64) -> (r: Option<OutDatagram>)
+        requires
+            old(self).wf(),
+            old(self).settled(),
+            old(self).phase_spec() is Closing,
+        ensures
+            Self::poll_transmit_ensures(*old(self), *final(self), now, r),
+            final(self).budgeted() == old(self).budgeted(),
+            Connection::streams_tx(*old(self), *final(self)),
+    {
+        proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
+        let ghost o = *old(self);
+        let ghost n0 = now;
+        proof {
+            reveal(Connection::path_rules);
+        }
+        if now > self.now {
+            self.now = now;
+        }
+        self.polled = Ghost(Seq::empty());
+        let r = self.build_close(Ghost(o));
+        proof {
+            Connection::lemma_stx_cut(*old(self), *self);
+            Connection::lemma_probes_out_shut(*self);
+            if r is Some {
+                lemma_only_close(r->0@);
+                lemma_transmit_pn_max(o, *self, r->0@);
+            }
+            if n0 < u64::MAX && o.timers_later(n0) && !(self.lc.phase_spec() is Closed) {
+                assert(self.pto_spec() == o.pto_spec());
+                assert forall|q: PathId| #[trigger] self.paths.has(q) && timed(self.paths.path(q)) implies n0 < expiry(self.paths.path(q), self.pto_spec()) by {
+                    assert(self.paths.path(q).challenge == o.paths.path(q).challenge);
+                    assert(o.paths.has(q) && timed(o.paths.path(q)));
+                }
             }
         }
         r
@@ -1838,6 +1920,8 @@ impl Connection {
             now < u64::MAX && old(self).timers_later(now) ==> final(self).timers_later(now),
             // §13.2.1: nothing more to send, so no ACK that could go is due.
             r is None ==> final(self).acks_later(now),
+            // QC6CUT5-R1: every owed probe that fits went out (`free_room_b` kept a record slot).
+            r is None && !old(self).room_short() ==> final(self).probes_out(),
             // The nonce's domain (3e `protect_ok`): every packet number is below 2^62 - 1.
             r matches Some(d) ==> forall|i: int|
                 0 <= i < d@.packets.len() ==> (#[trigger] d@.packets[i]).pn < PN_MAX,
@@ -1850,6 +1934,9 @@ impl Connection {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         let ghost o = *old(self);
         let ghost n0 = now;
+        if matches!(self.lc.phase(), Phase::Closing) {
+            return self.poll_closing_b(now);
+        }
         proof {
             reveal(Connection::path_rules);
         }
@@ -1862,26 +1949,17 @@ impl Connection {
             //# While otherwise identical to the closing state, an
             //# endpoint in the draining state MUST NOT send any packets.
             Phase::Draining | Phase::Closed => {
-                proof { Connection::lemma_stx_cut(*old(self), *self); }
+                proof {
+                    Connection::lemma_stx_cut(*old(self), *self);
+                    Connection::lemma_probes_out_shut(*self);
+                }
                 return None;
             },
             Phase::Closing => {
-                let r = self.build_close(Ghost(o));
                 proof {
-                    Connection::lemma_stx_cut(*old(self), *self);
-                    if r is Some {
-                        lemma_only_close(r->0@);
-                        lemma_transmit_pn_max(o, *self, r->0@);
-                    }
-                    if n0 < u64::MAX && o.timers_later(n0) && !(self.lc.phase_spec() is Closed) {
-                        assert(self.pto_spec() == o.pto_spec());
-                        assert forall|q: PathId| #[trigger] self.paths.has(q) && timed(self.paths.path(q)) implies n0 < expiry(self.paths.path(q), self.pto_spec()) by {
-                            assert(self.paths.path(q).challenge == o.paths.path(q).challenge);
-                            assert(o.paths.has(q) && timed(o.paths.path(q)));
-                        }
-                    }
+                    assert(false);
                 }
-                return r;
+                return None;
             },
             Phase::Open => {},
         }
@@ -1900,6 +1978,7 @@ impl Connection {
             proof {
                 Connection::lemma_streams_conn(cs, *self);
                 Connection::lemma_stx_cut(*old(self), *self);
+                Connection::lemma_probes_out_shut(*self);
             }
             return None;
         }

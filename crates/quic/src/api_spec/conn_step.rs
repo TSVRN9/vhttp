@@ -776,6 +776,8 @@ pub open spec fn conn_step_poll_transmit(old: SpecConn, new: SpecConn, now: u64,
     &&& now < u64::MAX && old.v_timers_later(now) ==> new.v_timers_later(now)
     // §13.2.1: nothing more to send, so no ACK that could go is due.
     &&& r is None ==> new.v_acks_later(now)
+    // QC6CUT5-R1 (RFC 9002 §6.2.4): nothing more to send, so no owed probe fits.
+    &&& r is None ==> new.v_probes_out()
     // The nonce's domain (3e `protect_ok`): every packet number is below 2^62 - 1.
     &&& r matches Some(d) ==> forall|i: int|
         0 <= i < d.packets.len() ==> (#[trigger] d.packets[i]).pn < PN_MAX

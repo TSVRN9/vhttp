@@ -1251,14 +1251,6 @@ impl Connection {
                 }
             },
         }
-        // Nothing ack-eliciting was appended, so `left` still counts.
-        if fs.len() == n && self.probe_owed(k) {
-            let ghost f1 = frames_view(fs@);
-            let _ = try_place(Frame::Ping, &mut left, fs, Ghost(k), Ghost(base), Ghost(room));
-            proof {
-                lemma_tracks_trans(f0, f1, frames_view(fs@), pend_of(old(self).pend@, k), pend_of(self.pend@, k), pend_of(self.pend@, k));
-            }
-        }
     }
 
     #[verifier::spinoff_prover]
@@ -1297,6 +1289,9 @@ impl Connection {
                 spec_ms_to_us(old(self).local_tp.max_ack_delay),
                 now,
             ) ==> r is Some,
+            // QC6CUT5-R1: an owed probe with a record slot and a byte of room goes out.
+            final(self).phase_spec() is Open && old(self).probe_owed_spec(k) && old(self).rs_view()->0.records_total
+                < crate::api::recovery::MAX_RECORDS && room >= 1 && (k is Initial ==> can_pad) ==> r is Some,
             r matches Some((p, eliciting, ack_only)) ==> {
                 &&& final(self).phase_spec() is Open
                 &&& old(self).packet_ok(p@, k, room as nat)
@@ -1340,33 +1335,11 @@ impl Connection {
                 return None;
             },
         };
-        let (mut fs, left) = self.start_frames(k, room, now);
-        let n = fs.len();
-        let ghost sf0 = frames_view(fs@);
-        proof {
-            lemma_frame_pieces_none(sf0);
-        }
-        // §14.1: an Initial with ack-eliciting frames is padded to 1200, which `can_pad` allows.
-        let total = self.sent_i.inflight_len() as u64 + self.sent_h.inflight_len() as u64
-            + self.sent_1.inflight_len() as u64;
-        let rec_ok = self.rec_room(k, Tracked(bud));
-        let may_elicit = !(matches!(k, PacketKind::Initial) && !can_pad) && self.recovery.can_send(total) && rec_ok;
-        proof { Connection::lemma_stx_cut(*old(self), *self); }
-        if may_elicit {
-            self.collect_others_b(k, left, &mut fs, Ghost(room as nat), Tracked(bud));
-            proof {
-                lemma_tracks_from_empty(sf0, frames_view(fs@), pend_of(self.pend@, k));
-            }
-        }
-        assert(!may_elicit ==> fs@.len() == n);
+        let (fs, n) = self.frames_b(k, room, can_pad, now, Tracked(bud));
         let eliciting = is_ack_eliciting(fs.as_slice());
         proof {
             lemma_eliciting(fs@, n as int);
-            lemma_ack_ok_extends(sf0, frames_view(fs@), old(self).recv(k), k, room as nat);
             lemma_polled_empty(self.polled@, frames_view(fs@), n as int);
-            if !eliciting {
-                assert(frames_view(fs@) =~= sf0);
-            }
             lemma_pend_settled(self.pend@, k);
         }
         if !eliciting && !(n == 1 && self.ack_due(k, now)) {

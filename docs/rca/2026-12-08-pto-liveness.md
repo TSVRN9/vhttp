@@ -48,3 +48,9 @@
 - **Open part**: the `probes_owed > 0` exception rests on the next `poll_transmit` sending the owed probe; that progress
   obligation (probe owed ∧ `probe_ok` ⇒ `poll_transmit` returns Some with a probe of that space) is carryover
   `sc-qc6-probe-progress`.
+- **Open part closed** (QC6-CUT6, ruling QC6CUT5-R1): `poll_transmit`'s ensures and ConnApi's `conn_step_poll_transmit`
+  now carry `r is None ==> new.probes_out()`: Open, every space whose owed probe fits the next datagram (`probe_fits`:
+  live, a packet number left, MTU not failed, a byte of frames within the active path's §8.1 budget, an Initial
+  paddable to 1200) owes none. `free_room_b` keeps a record slot for it (QC6CUT5-R4), and `frames_b` places a PING
+  for it ahead of the other frames. `lemma_probes_out_nonvacuous` (api_spec/conn_vocab/sat.rs) shows an Open view
+  owing a 1-RTT probe that fits, from which `None` fails the relation.

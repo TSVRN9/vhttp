@@ -522,6 +522,28 @@ impl SpecConn {
         self.polled
     }
 
+    /// QC6CUT5-R1: an owed probe of space `k` fits the datagram the next `poll_transmit` builds: the space is live with
+    /// a packet number left (§12.3), the active path's MTU did not fail, its amplification budget leaves a byte of
+    /// frames after the packet's overhead, and an Initial can be padded to 1200 bytes (§14.1).
+    pub closed spec fn v_probe_fits(&self, k: PacketKind) -> bool {
+        &&& self.v_live(k)
+        &&& self.v_sent(k).next_pn_spec() < PN_MAX
+        &&& !self.paths.paths.mtu_failed_spec(self.paths.paths.active_spec())
+        &&& self.v_room_spec(k, self.v_left_for_ack() as nat) matches Some(r) && r >= 1
+        &&& k is Initial ==> self.v_left_for_ack() >= MIN_INITIAL_DATAGRAM
+    }
+
+    /// Space `k` owes a probe on the budgeted chain (`rs`'s `probes_owed`, D7).
+    pub closed spec fn v_probe_owed_spec(&self, k: PacketKind) -> bool {
+        self.rs matches Some(v) && v.probes_owed[crate::api::recovery::sp(k)] > 0
+    }
+
+    /// QC6CUT5-R1: a `poll_transmit` that sends nothing leaves no owed probe that fits (RFC 9002 §6.2.4: "When a PTO
+    /// timer expires, a sender MUST send at least one ack-eliciting packet in the packet number space as a probe").
+    pub closed spec fn v_probes_out(&self) -> bool {
+        self.lc.lc.phase_spec() is Open ==> forall|k: PacketKind| #[trigger] self.v_probe_fits(k) ==> !self.v_probe_owed_spec(k)
+    }
+
     pub closed spec fn v_pto_spec(&self) -> u64 {
         self.rec.pto_us_spec(PacketKind::OneRtt, self.v_peer_mad_spec())
     }
@@ -589,8 +611,8 @@ impl SpecConn {
     /// (§6.4: keys not discarded; §6.2.1: 1-RTT only once the handshake is confirmed, `complete` at a server) and a
     /// record of it in flight in its store (`space_count` less the backlog's unprocessed records, which acknowledged or
     /// lost are out of flight), unless §8.1 blocks sending (§6.2.2.1) or the PTO already fired and its probe is owed
-    /// with no loss time set (`owed_ok`; A.9: the probe goes out at the next `poll_transmit`, carryover
-    /// sc-qc6-probe-progress; A.8: a loss time takes precedence, so its timer runs while the probe is owed, QC6CUT5-R3).
+    /// with no loss time set (`owed_ok`; A.9: the probe goes out at the next `poll_transmit`, whose `probes_out`
+    /// proves it, QC6CUT5-R1; A.8: a loss time takes precedence, so its timer runs while the probe is owed, QC6CUT5-R3).
     pub closed spec fn v_rec_due(&self, k: PacketKind) -> bool {
         &&& self.lc.lc.phase_spec() is Open
         &&& self.rs matches Some(v) && {

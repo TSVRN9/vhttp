@@ -1341,6 +1341,9 @@ impl Connection {
                 spec_ms_to_us(old(self).local_tp.max_ack_delay),
                 now,
             ),
+            // QC6CUT5-R1: an owed probe with a record slot and a byte of room goes out.
+            final(self).phase_spec() is Open && old(self).probe_owed_spec(k) && old(self).rs_view()->0.records_total
+                < crate::api::recovery::MAX_RECORDS && room >= 1 && (k is Initial ==> can_pad) ==> r is Some,
             r matches Some((p, eliciting, _)) ==> {
                 &&& old(self).packet_ok(p@, k, room as nat)
                 &&& polled_in_packet(final(self).polled@, p@)

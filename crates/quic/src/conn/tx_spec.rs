@@ -421,6 +421,20 @@ pub(super) proof fn lemma_polled(s0: Streams, out0: Seq<Frame>, out1: Seq<Frame>
     assert forall|i: int| 0 <= i < v0.len() implies #[trigger] v1[i] == v0[i] by {}
 }
 
+/// `in_tail` from a later base holds from an earlier one.
+pub(super) proof fn lemma_in_tail_lower(polled: Seq<SpecFrame>, sf: Seq<SpecFrame>, b1: int, b0: int)
+    requires
+        b0 <= b1,
+        in_tail(polled, sf, b1),
+    ensures
+        in_tail(polled, sf, b0),
+{
+    assert forall|i: int| 0 <= i < polled.len() implies frame_from(sf, #[trigger] polled[i], b0) by {
+        let j = choose|j: int| b1 <= j < sf.len() && #[trigger] sf[j] == polled[i];
+        assert(b0 <= j < sf.len() && sf[j] == polled[i]);
+    }
+}
+
 pub(super) proof fn lemma_in_tail(sf: Seq<SpecFrame>, mid: int, base: int)
     requires
         0 <= mid,
@@ -890,6 +904,8 @@ pub(super) fn try_place(
         frame_pieces(frames_view(final(fs)@)) == frame_pieces(frames_view(old(fs)@)),
         !placed ==> final(fs)@ == old(fs)@ && *final(left) == *old(left),
         placed ==> final(fs)@.len() == old(fs)@.len() + 1 && final(fs)@.last()@ == f@,
+        // QC6CUT5-R1: a frame within the cap and the room is placed.
+        old(fs)@.len() < crate::sent::MAX_REC_FRAMES && spec_frame_bytes(f@).len() <= *old(left) ==> placed,
 {
     // D19: the packet's frame cap (`tx_frames`).
     if fs.len() >= crate::sent::MAX_REC_FRAMES {
