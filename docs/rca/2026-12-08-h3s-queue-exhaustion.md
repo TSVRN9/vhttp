@@ -58,5 +58,5 @@
     no longer tracks it (`release_done`, within `x_flush`).
   - That every entry is attempted within a bounded number of pumps follows from the round-robin cursor. With at
     most 101 entries and 16 attempts per flush, each entry is reached within 7 flushes, but no lemma states this.
-  - A stream that h3 forgets at the peer's STOP_SENDING is not released (row `sc-h3s-stop-release`). That gap
+  - A stream that h3 forgets at the peer's STOP_SENDING is not released (docs/rca/2026-12-08-h3s-stop-release.md, row `sc-h3s-stop-release`). That gap
     predates this RCA and is a liveness gap, not a close.
