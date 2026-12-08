@@ -1092,7 +1092,7 @@ pub struct RecSpaces {
     st_i: SentStore,
     st_h: SentStore,
     st_1: SentStore,
-    clock: Ghost<u64>,
+    clock: u64,
 }
 
 impl RecSpaces {
@@ -1110,7 +1110,15 @@ impl RecSpaces {
     }
 
     pub closed spec fn clock(&self) -> u64 {
-        self.clock@
+        self.clock
+    }
+
+    /// The time of the latest record sent (0 before any): what the connection clamps its times to (ruling QC6A2-R4).
+    pub fn clock_val(&self) -> (r: u64)
+        ensures
+            r == self.clock(),
+    {
+        self.clock
     }
 
     /// D18: the pump has work (`rec_has_backlog`), on no budget (CONN-IF: the connection's budget-free getter).
@@ -1125,10 +1133,10 @@ impl RecSpaces {
 
     pub closed spec fn wf(&self) -> bool {
         &&& self.rec.wf_r()
-        &&& space_ok(self.rec.v(), self.st_i, PacketKind::Initial, self.clock@)
-        &&& space_ok(self.rec.v(), self.st_h, PacketKind::Handshake, self.clock@)
-        &&& space_ok(self.rec.v(), self.st_1, PacketKind::OneRtt, self.clock@)
-        &&& backlog_by(self.rec.v(), self.clock@)
+        &&& space_ok(self.rec.v(), self.st_i, PacketKind::Initial, self.clock)
+        &&& space_ok(self.rec.v(), self.st_h, PacketKind::Handshake, self.clock)
+        &&& space_ok(self.rec.v(), self.st_1, PacketKind::OneRtt, self.clock)
+        &&& backlog_by(self.rec.v(), self.clock)
     }
 
     pub proof fn lemma_wf(&self)
@@ -1184,7 +1192,7 @@ impl RecSpaces {
             st_i: SentStore::new(),
             st_h: SentStore::new(),
             st_1: SentStore::new(),
-            clock: Ghost(0),
+            clock: 0,
         };
         proof {
             let v = r.rec.v();
@@ -1402,15 +1410,15 @@ impl RecSpaces {
             old(bud).n() - final(bud).n() <= c_st_sent() + x_rec(0),
     {
         let ghost o = *self;
-        let ghost c = self.clock@;
-        let ghost t = p.time;
+        let ghost c = self.clock;
+        let t = p.time;
         let ghost e = (p.pn, SentRecord { acked_before: old(self).store(k).mark_next_spec(), ..p });
         match k {
             PacketKind::Initial => sent_w(&mut self.rec, &mut self.st_i, k, p, probe, Ghost(c), Tracked(bud)),
             PacketKind::Handshake => sent_w(&mut self.rec, &mut self.st_h, k, p, probe, Ghost(c), Tracked(bud)),
             PacketKind::OneRtt => sent_w(&mut self.rec, &mut self.st_1, k, p, probe, Ghost(c), Tracked(bud)),
         }
-        self.clock = Ghost(t);
+        self.clock = t;
         proof {
             self.lemma_after(o, k, c, t);
             lemma_sent_pieces(*self, o, k, e);
@@ -1424,7 +1432,7 @@ impl RecSpaces {
             o.wf(),
             o.clock@ == c,
             c <= t,
-            self.clock@ == t,
+            self.clock == t,
             self.rec.wf_r(),
             space_ok(self.rec.v(), self.store(k), k, t),
             backlog_by(self.rec.v(), t),
@@ -1486,7 +1494,7 @@ impl RecSpaces {
             old(bud).n() - final(bud).n() <= c_st_range() + x_rec(0),
     {
         let ghost o = *self;
-        let ghost c = self.clock@;
+        let ghost c = self.clock;
         proof {
             self.lemma_wf();
         }
@@ -1555,7 +1563,7 @@ impl RecSpaces {
             old(bud).n() - final(bud).n() <= c_st_lost() + x_rec(0),
     {
         let ghost o = *self;
-        let ghost c = self.clock@;
+        let ghost c = self.clock;
         proof {
             self.lemma_wf();
         }
@@ -1632,7 +1640,7 @@ impl RecSpaces {
             forall|k2: PacketKind| sp(k2) != sp(k) ==> #[trigger] final(self).pieces(k2) == old(self).pieces(k2),
     {
         let ghost o = *self;
-        let ghost c = self.clock@;
+        let ghost c = self.clock;
         proof {
             self.lemma_wf();
         }
@@ -1760,15 +1768,15 @@ impl RecSpaces {
         let ghost v = self.rec.v();
         proof {
             self.lemma_wf();
-            lemma_sample_req(v, q, self.clock@, now);
+            lemma_sample_req(v, q, self.clock, now);
         }
         self.rec.on_ack_sample(k, q, latest, ack_delay, mad, now, Tracked(bud));
         proof {
             let w = self.rec.v();
             assert(acct_kept(v, w));
-            lemma_acct_kept(v, w, PacketKind::Initial, recs_view(self.st_i.ents()), self.clock@);
-            lemma_acct_kept(v, w, PacketKind::Handshake, recs_view(self.st_h.ents()), self.clock@);
-            lemma_acct_kept(v, w, PacketKind::OneRtt, recs_view(self.st_1.ents()), self.clock@);
+            lemma_acct_kept(v, w, PacketKind::Initial, recs_view(self.st_i.ents()), self.clock);
+            lemma_acct_kept(v, w, PacketKind::Handshake, recs_view(self.st_h.ents()), self.clock);
+            lemma_acct_kept(v, w, PacketKind::OneRtt, recs_view(self.st_1.ents()), self.clock);
         }
     }
 
@@ -1796,9 +1804,9 @@ impl RecSpaces {
         proof {
             let w = self.rec.v();
             assert(acct_kept(v, w));
-            lemma_acct_kept(v, w, PacketKind::Initial, recs_view(self.st_i.ents()), self.clock@);
-            lemma_acct_kept(v, w, PacketKind::Handshake, recs_view(self.st_h.ents()), self.clock@);
-            lemma_acct_kept(v, w, PacketKind::OneRtt, recs_view(self.st_1.ents()), self.clock@);
+            lemma_acct_kept(v, w, PacketKind::Initial, recs_view(self.st_i.ents()), self.clock);
+            lemma_acct_kept(v, w, PacketKind::Handshake, recs_view(self.st_h.ents()), self.clock);
+            lemma_acct_kept(v, w, PacketKind::OneRtt, recs_view(self.st_1.ents()), self.clock);
             assert(w.cc.dom() =~= v.cc.dom().insert(q));
             assert(w.backlog == v.backlog && w.space_gen == v.space_gen);
         }
@@ -1828,9 +1836,9 @@ impl RecSpaces {
         proof {
             let w = self.rec.v();
             assert(acct_kept(v, w));
-            lemma_acct_kept(v, w, PacketKind::Initial, recs_view(self.st_i.ents()), self.clock@);
-            lemma_acct_kept(v, w, PacketKind::Handshake, recs_view(self.st_h.ents()), self.clock@);
-            lemma_acct_kept(v, w, PacketKind::OneRtt, recs_view(self.st_1.ents()), self.clock@);
+            lemma_acct_kept(v, w, PacketKind::Initial, recs_view(self.st_i.ents()), self.clock);
+            lemma_acct_kept(v, w, PacketKind::Handshake, recs_view(self.st_h.ents()), self.clock);
+            lemma_acct_kept(v, w, PacketKind::OneRtt, recs_view(self.st_1.ents()), self.clock);
         }
     }
 
@@ -1879,9 +1887,9 @@ impl RecSpaces {
         proof {
             let w = self.rec.v();
             assert(acct_kept(v, w));
-            lemma_acct_kept(v, w, PacketKind::Initial, recs_view(self.st_i.ents()), self.clock@);
-            lemma_acct_kept(v, w, PacketKind::Handshake, recs_view(self.st_h.ents()), self.clock@);
-            lemma_acct_kept(v, w, PacketKind::OneRtt, recs_view(self.st_1.ents()), self.clock@);
+            lemma_acct_kept(v, w, PacketKind::Initial, recs_view(self.st_i.ents()), self.clock);
+            lemma_acct_kept(v, w, PacketKind::Handshake, recs_view(self.st_h.ents()), self.clock);
+            lemma_acct_kept(v, w, PacketKind::OneRtt, recs_view(self.st_1.ents()), self.clock);
         }
     }
 
