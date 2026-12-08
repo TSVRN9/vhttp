@@ -27,6 +27,19 @@ use crate::conn::write_fin;
 use byteq::budget::{tick, Budget};
 use h3::api::H3Api;
 #[cfg(verus_keep_ghost)]
+use h3::api_spec::h3_step::*;
+#[cfg(verus_keep_ghost)]
+use h3::api_spec::h3_vocab::v_frame;
+#[cfg(verus_keep_ghost)]
+use h3::api::h3_inv;
+use h3::api_spec::h3_view::SpecH3;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::h3s_ensures::*;
+#[cfg(verus_keep_ghost)]
+use crate::recv_stream::event_views;
+#[cfg(verus_keep_ghost)]
+use h3::conn::{added, outs_ok};
+#[cfg(verus_keep_ghost)]
 use h3::api::cost_log2;
 use vstd::slice::slice_subrange;
 use crate::h3s_event::*;
@@ -550,4 +563,91 @@ pub proof fn lemma_log2_mem(n: nat)
     lemma_log2_le(n, 25);
 }
 
+/// The load one event puts on the pump: a data event its bytes and one, any other event one.
+pub open spec fn ev_load(e: SpecStreamEvent) -> nat {
+    match e {
+        SpecStreamEvent::Data { data, .. } => data.len() + 1,
+        _ => 1nat,
+    }
+}
+
+/// `feed_event`'s bound: h3's call and the application of at most `MAX_OUTS` outputs, a byte of the event at most
+/// `c_h3s_byte`.
+pub open spec fn x_feed(l: nat) -> nat {
+    0x10_0000 * l + 0x40_0000
+}
+
+pub open spec fn outs_have_close(o: Seq<Output>) -> bool {
+    exists|i: int| 0 <= i < o.len() && #[trigger] o[i] is CloseConnection
+}
+
+/// h3's call on an open connection that closed it ended with its CloseConnection, and only then.
+pub proof fn lemma_closed_iff(h0: SpecH3, h1: SpecH3, o1: Seq<Output>)
+    requires
+        !h0.v_closed(),
+        h3::api_spec::h3_vocab::v_step(h0, h1, Seq::empty(), o1),
+    ensures
+        h1.v_closed() == outs_have_close(o1),
+{
+    assert(o1.skip(0) =~= o1);
+    assert(added(Seq::<Output>::empty(), o1) =~= outs_view(o1));
+    if h1.v_closed() {
+        let a = outs_view(o1);
+        assert(a.len() > 0 && a.last() is CloseConnection);
+        let i = a.len() - 1;
+        assert(o1[i] is CloseConnection);
+    } else {
+        assert forall|i: int| 0 <= i < o1.len() implies !(#[trigger] o1[i] is CloseConnection) by {
+            assert(outs_view(o1)[i] == o1[i]@);
+        }
+    }
+}
+
+/// `v_one_call`, from h3's own ensures for each event kind (one event, the call's outputs).
+pub proof fn lemma_one_call_data(h0: SpecH3, h1: SpecH3, id: u64, data: Seq<u8>, fin: bool, o1: Seq<Output>)
+    requires
+        h3_step_on_stream_data(h0, h1, id, data, fin, Seq::empty(), o1),
+    ensures
+        v_one_call(h0, h1, SpecStreamEvent::Data { id, data, fin }, Seq::empty(), o1),
+{
+}
+
+pub proof fn lemma_one_call_reset(h0: SpecH3, h1: SpecH3, id: u64, code: u64, o1: Seq<Output>)
+    requires
+        h3_step_on_stream_reset(h0, h1, id, code, Seq::empty(), o1),
+    ensures
+        v_one_call(h0, h1, SpecStreamEvent::Reset { id, code }, Seq::empty(), o1),
+{
+}
+
+pub proof fn lemma_one_call_stop(h0: SpecH3, h1: SpecH3, id: u64, code: u64, o1: Seq<Output>)
+    requires
+        h3_step_on_stop_sending(h0, h1, id, code, Seq::empty(), o1),
+    ensures
+        v_one_call(h0, h1, SpecStreamEvent::StopSending { id, code }, Seq::empty(), o1),
+{
+}
+
+/// A skipped call (h3 closed, or a STOP_SENDING h3 has no state for) meets `v_one_call` with h3 unchanged.
+pub proof fn lemma_one_call_skip(h: SpecH3, e: SpecStreamEvent)
+    requires
+        h.v_closed() || (e is StopSending && (e->StopSending_id % 4 == 1 || e->StopSending_id % 4 == 2)
+            && h3_inv(h)),
+    ensures
+        v_one_call(h, h, e, Seq::empty(), Seq::empty()),
+{
+    assert(Seq::<Output>::empty().skip(0) =~= Seq::<Output>::empty());
+    assert(added(Seq::<Output>::empty(), Seq::<Output>::empty()) =~= Seq::<h3::conn::SpecOutput>::empty());
+    assert(Seq::<Output>::empty().take(0) =~= Seq::<Output>::empty());
+    assert(h.v_ctrl_bytes() + h3::conn::writes_on(Seq::<h3::conn::SpecOutput>::empty(), 3) =~= h.v_ctrl_bytes());
+    assert(h.v_goaways().take(h.v_goaways().len() as int) =~= h.v_goaways());
+    if e is StopSending && !h.v_closed() {
+        let id = e->StopSending_id;
+        assert(h.v_req_known(id) ==> id % 4 == 0);
+        assert(!h.v_req_known(id));
+        assert(!h.v_req_respondable(id));
+    }
+}
+
 } // verus!
+
