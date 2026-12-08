@@ -27,7 +27,14 @@
 #   fresh   <path>          a fn with no body whose pointer result, and every pointer it writes through its arguments,
 #                           point only into its arguments' memory or a fresh allocation (crates/ctmir/src/taint_org.rs: a
 #                           call to any other fn with no body may hand out a pointer into memory the reach cannot follow,
-#                           a static or exposed memory, and a tainted local that may hold such a pointer fails)
+#                           a static or exposed memory, and a tainted local that may hold such a pointer fails); none is
+#                           needed for the fns the heap model has a row for (crates/ctmir/src/sem_heap.rs: the allocator
+#                           shims, write_bytes, size_of_val, align_of_val, handle_error), whose lemma_heap_fresh proves it
+#
+# A fn with no body that the heap model has a row for and no `exclude` names is allowed when reached, and every call of
+# one must keep to the model's terms (crates/ctmir/src/taint_heap.rs): no own byte of an argument its work depends on (a
+# layout, a pointer's address, write_bytes' count) may be secret, and write_bytes writes no tainted byte into a type
+# holding a `length` struct (`fail site-heap-call`).
 #
 # Every entry carries a `# reason`. A `source` or `public` entry that names no node, an `exclude` entry that no secret
 # reaches or whose every reached instance is clean (needless), a `verdict` entry naming no such root, and a `length` entry
@@ -53,15 +60,6 @@ public tls::server_msgs::serialize_certificate chain  # the certificate chain's 
 
 public shell::load::pem::pem sh  # pem_shape's output, the PEM shape (SH-COST-PEM: BEGIN/END lines, line breaks and the text lines' structure kept, the base64 characters as one class); the line scan reads it as public
 public shell::load::b64::b64 np  # b64_pads's result, the count of `=` pad characters (0 to 2): it fixes the decoded length, which is public (every buffer's size already is)
-
-# ---- fresh: fns with no body whose pointers point only into their arguments' memory or a fresh allocation
-fresh alloc::alloc::__rust_alloc  # the global allocator's entry: returns a fresh block, or null, and writes through no argument (it has none that points)
-fresh alloc::alloc::__rust_alloc_zeroed  # as __rust_alloc, the block zeroed: a fresh block or null, no write through an argument
-fresh alloc::alloc::__rust_realloc  # returns a fresh block (the old one's bytes copied, the old one freed) or the old block itself, or null; it writes only into the old block and the new one
-fresh alloc::alloc::__rust_dealloc  # frees the block its argument points to; returns nothing and writes no pointer
-fresh std::intrinsics::write_bytes  # writes a byte value (no pointer) count times into its destination; returns nothing
-fresh std::intrinsics::size_of_val  # reads only its argument's pointer metadata and its type's layout; returns a size (no pointer) and writes nothing
-fresh std::intrinsics::align_of_val  # reads only its argument's pointer metadata and its type's layout; returns an alignment (no pointer) and writes nothing
 
 # ---- lengths: struct fields that hold a buffer's length or capacity (spec D7: public)
 length std::vec::Vec 1  # Vec's `len`: the count of initialised elements, a buffer's length (D7)
@@ -104,10 +102,10 @@ exclude alloc::raw_vec::RawVec::grow_one  # grows a buffer: branches on grow_amo
 exclude alloc::raw_vec::RawVecInner::grow_amortized  # grows a buffer: branches on finish_grow's Result variant (whether it allocated: the sizes only), which shares one value with the new buffer's pointer
 exclude alloc::raw_vec::RawVecInner::finish_grow  # grows a buffer: branches on current_memory's Option variant (capacity non-zero) and on the allocator's Result variant (sizes only), each beside the buffer's pointer
 exclude std::alloc::Global::grow_impl_runtime  # grows a buffer: branches on the old and new layouts' sizes and alignments (D7) and on the reallocation's null check; the old layout comes out of current_memory's (pointer, layout) pair
-exclude alloc::alloc::__rust_dealloc  # bodiless (the allocator): frees the block; its size and alignment (D7) come out of current_memory's (pointer, layout) pair
-exclude alloc::alloc::__rust_realloc  # bodiless (the allocator): moves the block's bytes to a block of the new size; its work depends on the sizes and alignment (D7), which come out of current_memory's (pointer, layout) pair
-exclude alloc::raw_vec::handle_error  # bodiless: reports a failed allocation and diverges; its argument is the failed request's layout (sizes, D7), read beside the buffer's pointer
-exclude std::intrinsics::write_bytes  # bodiless (an intrinsic): zero-fills the grown tail of a buffer; its count is the new layout's size less the old one's (D7), read beside the buffer's pointer
+exclude alloc::alloc::__rust_dealloc  # bodiless, the heap model's Dealloc: frees the block; its work depends on the pointer's address and the layout (sem_heap::hshape), and the pointer comes out of current_memory's (pointer, layout) pair, read behind a reference, so the reach takes its address as secret (a pointer read through a reference carries the referent's taint), though it is a fresh block's address (sem_heap, lemma_heap_shape); its size and alignment are D7
+exclude alloc::alloc::__rust_realloc  # bodiless, the heap model's Realloc: copies the block's bytes into a fresh block of the new size; its work depends on the pointer's address and the sizes and alignment (sem_heap::hshape), and the pointer comes out of current_memory's (pointer, layout) pair, read behind a reference, so the reach takes its address as secret (a pointer read through a reference carries the referent's taint), though it is a fresh block's address (sem_heap, lemma_heap_shape); the sizes and alignment are D7
+exclude alloc::raw_vec::handle_error  # bodiless, the heap model's HandleError: reports a failed allocation and diverges; its argument is the failed request's layout (sizes, D7), the Err payload of grow_amortized's result, which carries every kind because grow_amortized is excluded
+exclude std::intrinsics::write_bytes  # bodiless, the heap model's WriteBytes: zero-fills the grown tail of a buffer; its work depends on its destination's address and its count (sem_heap::hshape); the count is the new layout's size less the old one's (D7), and the destination is the excluded __rust_realloc's result, which carries every kind
 # (b) a pointer's taint is its pointee's, so a UB check on the address of a pointer to secret bytes (null, alignment,
 #     overlap) reads as a check on the secret
 exclude std::ptr::NonNull::new_unchecked::precondition_check  # a UB check (behind RuntimeChecks(UbChecks)): whether the pointer to the buffer is null, its address, never the bytes

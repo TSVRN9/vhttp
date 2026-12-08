@@ -382,7 +382,7 @@ fn allowed_x(m: &MirCrate, pol: &Policy, tp: &TPol, rt: &Vec<(Vec<u8>, Vec<bool>
     if !has_exec(&pol.roots, p.as_slice()) {
         if has_exec(&tp.excludes, p.as_slice()) { return 0; }
         proof { assert(off@.len() == tabs@.len() + 1); }
-        return match x_inst_body(m, i) { Some(b) => if kflow_x(m, tp, t, kx, off, i, b, tab.opq, tm).0 { 0 } else { 1 }, None => 1 };
+        return match x_inst_body(m, i) { Some(b) => if kflow_x(m, tp, t, kx, off, i, b, tab.opq, tm).0 { 0 } else { 1 }, None => if tab.hm.is_some() { 0 } else { 1 } };
     }
     if !tab.has_body || !bytes_eq(m.insts[i].name.as_slice(), p.as_slice()) { return 2; }
     let mut found = false;
@@ -643,13 +643,14 @@ fn sites_x(m: &MirCrate, Ghost(pol): Ghost<Policy>, tp: &TPol, tabs: &Vec<FnTab>
 /// names it, an `unclean bb<n>` line names the first block that breaks `kflow_ok` (hygiene beyond the claim: an `exclude`
 /// entry every reached instance of which is clean is needless, and fails in `taint_pipeline`).
 fn flow_hyg(m: &MirCrate, Ghost(pol): Ghost<Policy>, tp: &TPol, tabs: &Vec<FnTab>, off: &Vec<usize>, t: &Vec<bool>, kx: &KX, tm: &mut TyM,
-    i: usize, out: &mut Vec<u8>) -> bool
+    i: usize, hbad: &Vec<bool>, out: &mut Vec<u8>) -> bool
     requires tabs_ok(*m, pol, *tp, tabs@, off@, t@.len()), i < tabs@.len(), kx_ok(t@, off@, *kx), tym_ok(*m, *old(tm)),
     ensures tym_ok(*m, *final(tm)),
 {
     let tab = &tabs[i];
     proof { assert(tab_ok(*m, pol, *tp, i as nat, *tab)); assert(off@.len() == tabs@.len() + 1); }
-    let b = match x_inst_body(m, i) { Some(b) => b, None => return false };
+    // a modeled fn with no body is clean when every call of it keeps to the model's terms (`taint_heap::hterms`)
+    let b = match x_inst_body(m, i) { Some(b) => b, None => return tab.hm.is_some() && i < hbad.len() && !hbad[i] };
     let p = x_fn_path(m, i);
     let (clean, bb) = kflow_x(m, tp, t, kx, off, i, b, tab.opq, tm);
     if !clean && !has_exec(&tp.excludes, p.as_slice()) {
@@ -683,14 +684,36 @@ fn verdict_x(m: &MirCrate, pol: &Policy, tp: &TPol, rt: &Vec<(Vec<u8>, Vec<bool>
     let fuel = match x_tfuel(m) { Some(f) => f, None => { put(out, b"fail too many types\n"); return false; } };
     let mut memo: Vec<u8> = Vec::new();
     let mut tm = tym_new(m);
+    // the modeled fns some call breaks the model's terms with (hygiene: their `exclude` is not needless)
+    let mut hbad: Vec<bool> = Vec::new();
+    let mut i: usize = 0;
+    while i < tabs.len()
+        invariant i <= tabs@.len(), hbad@.len() == i,
+        decreases tabs.len() - i,
+    {
+        hbad.push(false);
+        i += 1;
+    }
+    let mut i: usize = 0;
+    while i < tabs.len()
+        invariant i <= tabs@.len(), tabs_ok(*m, *pol, *tp, tabs@, off@, t@.len()), kx_ok(t@, off@, *kx), tym_ok(*m, tm), hbad@.len() == tabs@.len(),
+        decreases tabs.len() - i,
+    {
+        proof { assert(tab_ok(*m, *pol, *tp, i as nat, tabs@[i as int])); }
+        if tabs[i].analysed {
+            if let Some(b) = x_inst_body(m, i) { let _ = crate::taint_heap::hsites_x(m, Ghost(*pol), tp, tabs, off, t, kx, i, b, &mut tm, &mut hbad); }
+        }
+        i += 1;
+    }
     let mut ok = true;
     let mut i: usize = 0;
     while i < tabs.len()
         invariant i <= tabs@.len(), tabs_ok(*m, *pol, *tp, tabs@, off@, t@.len()), o@.len() == tabs@.len(), h@.len() == tabs@.len(), g@.len() == t@.len(),
             seen@.len() == tp.excludes@.len(), need@.len() == tp.excludes@.len(), fuel as nat == tfuel(*m), memo_ok(*m, memo@),
-            kx_ok(t@, off@, *kx), tym_ok(*m, tm),
+            kx_ok(t@, off@, *kx), tym_ok(*m, tm), hbad@.len() == tabs@.len(),
             ok ==> forall|ii: nat| ii < i && #[trigger] reached(tview(t@, off@), h@, ii) ==> allowed(*m, *pol, *tp, rtv(rt@), tview(t@, off@), kview(*kx, off@), ii),
-            ok ==> forall|ii: nat| ii < i && #[trigger] analysed(*m, *pol, ii) ==> sites_ok(*m, *pol, *tp, tview(t@, off@), o@, tview(g@, off@), ii, inst_body(*m, ii)->Some_0),
+            ok ==> forall|ii: nat| ii < i && #[trigger] analysed(*m, *pol, ii) ==> sites_ok(*m, *pol, *tp, tview(t@, off@), o@, tview(g@, off@), ii, inst_body(*m, ii)->Some_0)
+                && crate::taint_heap::hsites_ok(*m, *tp, tview(t@, off@), kview(*kx, off@), ii, inst_body(*m, ii)->Some_0),
         decreases tabs.len() - i,
     {
         let tab = &tabs[i];
@@ -728,7 +751,7 @@ fn verdict_x(m: &MirCrate, pol: &Policy, tp: &TPol, rt: &Vec<(Vec<u8>, Vec<bool>
             }
             // an exclusion is used only by a reached fn that is no root (one naming a root stays stale, and fails)
             let nroot = !has_exec(&pol.roots, p.as_slice());
-            let clean = nroot && flow_hyg(m, Ghost(*pol), tp, tabs, off, t, kx, &mut tm, i, out);
+            let clean = nroot && flow_hyg(m, Ghost(*pol), tp, tabs, off, t, kx, &mut tm, i, &hbad, out);
             let mut e: usize = 0;
             while e < tp.excludes.len()
                 invariant e <= tp.excludes@.len(), seen@.len() == tp.excludes@.len(), need@.len() == tp.excludes@.len(),
@@ -751,6 +774,12 @@ fn verdict_x(m: &MirCrate, pol: &Policy, tp: &TPol, rt: &Vec<(Vec<u8>, Vec<bool>
                 else if c == 7 { put(out, b"fail site-length-write"); } else if c == 8 { put(out, b"fail site-global-pointer"); }  else { put(out, b"fail site-unresolved-drop"); }
                 put(out, if c == 8 { b" _" as &[u8] } else { b" bb" as &[u8] });
                 put(out, crate::text::dec(bb as u64).as_slice());
+                line(out, b"", &m.crate_name, x_fn_path(m, i));
+                ok = false;
+            }
+            if let Some(hb) = crate::taint_heap::hsites_x(m, Ghost(*pol), tp, tabs, off, t, kx, i, b, &mut tm, &mut hbad) {
+                put(out, b"fail site-heap-call bb");
+                put(out, crate::text::dec(hb as u64).as_slice());
                 line(out, b"", &m.crate_name, x_fn_path(m, i));
                 ok = false;
             }

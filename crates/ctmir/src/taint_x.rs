@@ -379,6 +379,8 @@ pub struct FnTab {
     pub sn: Vec<bool>,
     pub opq: bool,
     pub lr: Vec<Vec<bool>>,
+    pub hm: Option<crate::sem_heap::HeapFn>,
+    pub hx: bool,
 }
 
 /// `lr` is body `b`'s `stmt_lr` table, per block and statement.
@@ -394,6 +396,8 @@ pub open spec fn tab_ok(m: MirCrate, pol: Policy, tp: TPol, i: nat, x: FnTab) ->
     &&& x.fo == follows(m, pol, tp, i)
     &&& x.vr == vroot(m, pol, tp, i)
     &&& x.fv == crate::taint_org::vouched(m, tp, i)
+    &&& x.hm == hmod(m, i)
+    &&& x.hx == (hmod(m, i) is Some && !(has(tp.excludes@, fn_path(m, i))))
     &&& x.pb@.len() == x.nloc && x.sn@.len() == x.nloc
     &&& forall|l: int| 0 <= l < x.nloc && #[trigger] x.pb@[l] ==> pub_node(m, tp, i, l as nat)
     &&& forall|l: nat| #[trigger] src_node(m, tp, i, l) <==> (l < x.nloc && x.sn@[l as int])
@@ -605,8 +609,10 @@ pub fn fn_tab(m: &MirCrate, pol: &Policy, tp: &TPol, i: usize, fuel: usize, memo
         Some(b) => b,
         None => {
             proof { assert forall|l: nat| !#[trigger] src_node(*m, *tp, i as nat, l) by {} }
-            let fv = has_exec(&tp.freshes, x_fn_path(m, i).as_slice());
-            return Some(FnTab { has_body: false, analysed: false, fo: false, vr: false, fv, nloc: 0, fr: Vec::new(), tg: Vec::new(), pb: Vec::new(), sn: Vec::new(), opq: false, lr: Vec::new() });
+            let hm = crate::sem_heap::x_heap_fn(x_fn_path(m, i).as_slice());
+            let fv = hm.is_some() || has_exec(&tp.freshes, x_fn_path(m, i).as_slice());
+            let hx = hm.is_some() && !has_exec(&tp.excludes, x_fn_path(m, i).as_slice());
+            return Some(FnTab { has_body: false, analysed: false, fo: false, vr: false, fv, nloc: 0, fr: Vec::new(), tg: Vec::new(), pb: Vec::new(), sn: Vec::new(), opq: false, lr: Vec::new(), hm, hx });
         },
     };
     let path = x_fn_path(m, i);
@@ -672,7 +678,7 @@ pub fn fn_tab(m: &MirCrate, pol: &Policy, tp: &TPol, i: usize, fuel: usize, memo
     }
     let opq = x_body_opq(b);
     let lr = if analysed { crate::taint_len::lr_table(m, tp, b) } else { Vec::new() };
-    Some(FnTab { has_body: true, analysed, fo, vr, fv: false, nloc: b.locals.len(), fr, tg, pb, sn, opq, lr })
+    Some(FnTab { has_body: true, analysed, fo, vr, fv: false, nloc: b.locals.len(), fr, tg, pb, sn, opq, lr, hm: None, hx: false })
 }
 
 } // verus!
