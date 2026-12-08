@@ -5,6 +5,10 @@
 use vstd::prelude::*;
 
 use crate::api_spec::conn_step::*;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::conn_vocab::unfold::lemma_unfold_v_events_spec;
+#[cfg(verus_keep_ghost)]
+use h3::api::x_h3_call;
 use crate::api_spec::conn_view::SpecConn;
 #[allow(unused_imports)]
 use crate::api_spec::conn_vocab::*;
@@ -849,6 +853,164 @@ pub proof fn lemma_load_ge_len(r: Seq<SpecStreamEvent>)
 /// `feed_all`'s bound: per event its bytes and a fixed charge (h3's call, its outputs, the stream's release).
 pub open spec fn x_feedall(r: Seq<SpecStreamEvent>) -> nat {
     0x1_0000 * h3s_events_load(r) + 0x45_0000 * r.len()
+}
+
+/// The most a stream's release costs: h3's `tracked` and the connection's `stream_release`.
+pub open spec fn x_rel() -> nat {
+    0x5_0000
+}
+
+impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
+    /// Feeds `evs` (the events `poll_stream_events` took, `rest` their views), in order: each to h3 (`feed_event`), and
+    /// after a terminal event h3 no longer tracks, its stream's release (the transport credits the slot once both parts
+    /// are terminal, H34-R1).
+    pub fn feed_all(
+        &mut self,
+        evs: CapVec<StreamEvent>,
+        app: &mut CapVec<AppEvent>,
+        Ghost(rest): Ghost<Seq<SpecStreamEvent>>,
+        Tracked(b): Tracked<&mut Budget>,
+    )
+        requires
+            old(self).wf(),
+            old(self).started,
+            evs.wf(),
+            event_views(evs@) == rest,
+            old(self).conn.view().streams.events.len() == 0,
+            h3s_batch_ok(old(self).es@, rest),
+            old(app).wf(),
+            old(app)@.len() + 7 * rest.len() <= old(app).cap(),
+            old(b).n() >= x_feedall(rest),
+        ensures
+            final(self).wf(),
+            final(self).started,
+            final(self).conn.view().streams.events.len() == 0,
+            final(app).wf(),
+            final(app).cap() == old(app).cap(),
+            final(app)@.len() <= old(app)@.len() + 7 * rest.len(),
+            app_grew(old(app)@, final(app)@),
+            pump_kept(final(self).conn.view(), old(self).conn.view()),
+            v_fed(old(self).h3.view(), rest, final(self).h3.view()),
+            old(b).n() - final(b).n() <= x_feedall(rest),
+    {
+        let ghost h_start = self.h3.view();
+        let ghost a0 = app@;
+        let ghost n0 = b.n();
+        let m = evs.len();
+        let mut evs = evs;
+        let mut k: usize = 0;
+        proof {
+            lemma_pump_kept_refl(self.conn.view());
+            assert(rest.take(0) =~= Seq::<SpecStreamEvent>::empty());
+            assert(event_views(evs@) == rest);
+            assert(rest.skip(0) =~= rest);
+        }
+        while k < m
+            invariant
+                m == rest.len(),
+                k <= m,
+                evs.wf(),
+                evs@.len() == m,
+                forall|j: int| k <= j < m ==> #[trigger] evs@[j]@ == rest[j],
+                self.wf(),
+                self.started,
+                self.conn.view().streams.events.len() == 0,
+                h3s_batch_ok(self.es@, rest.skip(k as int)),
+                app.wf(),
+                app.cap() == old(app).cap(),
+                app@.len() + 7 * (m - k) <= app.cap(),
+                app@.len() <= old(app)@.len() + 7 * k,
+                app_grew(a0, app@),
+                pump_kept(self.conn.view(), old(self).conn.view()),
+                v_fed(h_start, rest.take(k as int), self.h3.view()),
+                b.n() + 0x1_0000 * h3s_events_load(rest.take(k as int)) + 0x45_0000 * k >= n0,
+                n0 >= x_feedall(rest),
+                b.n() >= x_feedall(rest) - (0x1_0000 * h3s_events_load(rest.take(k as int)) + 0x45_0000 * k),
+                0x1_0000 * h3s_events_load(rest.take(k as int)) + 0x45_0000 * k <= x_feedall(rest),
+            decreases m - k,
+        {
+            let ghost rk = rest.skip(k as int);
+            let ghost a1 = app@;
+            let ghost c0 = self.conn.view();
+            let ghost h_cur = self.h3.view();
+            let ghost bk = b.n();
+            let e = evs.replace(k, StreamEvent::Reset { id: 0, code: 0 });
+            let (id_t, term) = match &e {
+                StreamEvent::Data { id, fin, .. } => (*id, *fin),
+                StreamEvent::Reset { id, .. } => (*id, true),
+                StreamEvent::StopSending { .. } => (0u64, false),
+            };
+            proof {
+                assert(rk[0] == rest[k as int]);
+                assert(e@ == rest[k as int]);
+                lemma_load_take_step(rest, k as int);
+                lemma_load_take_mono(rest, k as int + 1, m as int);
+                assert(rest.take(m as int) =~= rest);
+                assert(ev_load(e@) <= h3s_events_load(rest) - h3s_events_load(rest.take(k as int)));
+                assert(x_feed(ev_load(e@)) + x_rel() <= 0x1_0000 * ev_load(e@) + 0x45_0000);
+            }
+            self.feed_event(e, app, Ghost(rk), Tracked(b));
+            proof {
+                lemma_pump_kept_trans(self.conn.view(), c0, old(self).conn.view());
+                lemma_app_trans(a0, a1, app@);
+                assert(rest.take(k as int + 1).drop_last() =~= rest.take(k as int));
+                assert(rest.take(k as int + 1).last() == rest[k as int]);
+                let hm = h_cur;
+                let (o0, o1) = choose|o0: Seq<Output>, o1: Seq<Output>|
+                    #[trigger] v_one_call(hm, self.h3.view(), rest[k as int], o0, o1);
+                assert(v_one_call(self.h3.view(), self.h3.view(), rest[k as int], o0, o1) || true);
+            }
+            let ghost h_new = self.h3.view();
+            let ghost bq = b.n();
+            proof {
+                lemma_unfold_v_events_spec(self.conn.view());
+                lemma_unfold_v_events_spec(c0);
+                assert(bk - bq <= x_feed(ev_load(e@)));
+                assert(bk >= x_feedall(rest) - (0x1_0000 * h3s_events_load(rest.take(k as int)) + 0x45_0000 * k));
+                assert(bq >= 0x5_0000);
+                self.h3.lemma_wf();
+                h3::api::lemma_h3_cost_values();
+                lemma_log2_mem(self.h3.mem_len());
+                lemma_conn_cost_values();
+                assert(x_h3_call(self.h3.mem_len()) <= 0x5A00);
+            }
+            if term {
+                let tr = self.h3.tracked(id_t, Tracked(b));
+                if !tr {
+                    let ghost c1 = self.conn.view();
+                    self.conn.stream_release(id_t, Tracked(b));
+                    proof {
+                        self.conn.lemma_wf();
+                        lemma_unfold_v_events_spec(self.conn.view());
+                        lemma_unfold_v_events_spec(c1);
+                        lemma_pump_kept_release(c1, self.conn.view(), id_t);
+                        lemma_pump_kept_trans(self.conn.view(), c1, old(self).conn.view());
+                        lemma_pump_kept_ensures(self.conn.view(), c1);
+                        assert(!h3s_tracks(self.h3.view(), id_t));
+                        lemma_es_release(c1, self.conn.view(), self.h3.view(), self.es@, id_t, rk);
+                    }
+                    self.es = Ghost(h3s_es_next(c1, self.conn.view(), self.es@));
+                } else {
+                    proof {
+                        lemma_batch_skip(self.es@, rk);
+                    }
+                }
+            } else {
+                proof {
+                    lemma_batch_skip(self.es@, rk);
+                }
+            }
+            proof {
+                assert(bq - b.n() <= x_rel());
+                assert(rk.skip(1) =~= rest.skip(k as int + 1));
+                assert(h3s_events_load(rest.take(k as int + 1)) == h3s_events_load(rest.take(k as int)) + ev_load(rest[k as int]));
+            }
+            k = k + 1;
+        }
+        proof {
+            assert(rest.take(m as int) =~= rest);
+        }
+    }
 }
 
 } // verus!
