@@ -1317,6 +1317,7 @@ impl Connection {
             packets@.len() == 0 && error is None ==> old(bud).n() - final(bud).n() <= 0,
             final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
+            conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
             // QS4-R2: the streams take a step (`conn_peer_step`), the peer limits kept.
             conn_peer_step(old(self).view_spec(), final(self).view_spec()),
             conn_limits_kept(old(self).view_spec(), final(self).view_spec()),

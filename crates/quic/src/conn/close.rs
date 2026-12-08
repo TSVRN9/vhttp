@@ -194,6 +194,7 @@ impl Connection {
         ensures
             final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
+            conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
             // The frame (G2): every field ConnApi's frame names is unchanged.
             frame_close(old(self).view_spec(), final(self).view_spec()),
             Self::close_ensures(*old(self), *final(self), code, app, reason, now),

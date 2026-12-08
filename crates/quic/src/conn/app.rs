@@ -35,6 +35,7 @@ impl Connection {
         ensures
             final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
+            conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
             Self::stream_write_ensures(*old(self), *final(self), id, data, fin, r),
     {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
@@ -97,6 +98,7 @@ impl Connection {
         ensures
             final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
+            conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
             Self::stream_reset_ensures(*old(self), *final(self), id, code),
     {
         self.stream_reset_body(id, code)
@@ -137,6 +139,7 @@ impl Connection {
         ensures
             final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
+            conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
             // The frame (G2): every field ConnApi's frame names is unchanged.
             frame_stream_stop_sending(old(self).view_spec(), final(self).view_spec()),
             Self::stream_stop_sending_ensures(*old(self), *final(self), id, code),
@@ -188,6 +191,7 @@ impl Connection {
         ensures
             final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
+            conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
             Self::stream_release_ensures(*old(self), *final(self), id),
             // H34-R1: the streams take a `release_step`; the peer limits and the measures do not move.
             conn_release_step(old(self).view_spec(), final(self).view_spec(), id),
@@ -247,6 +251,7 @@ impl Connection {
             Self::on_reset_candidate_ensures(*old(self), *final(self), tail, now),
             final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
+            conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
             // CONN-IF (G1): a matching token closes the streams with no event (RFC 9000 §10.3.1; `conn_peer_step`'s
             // `Some` to `None` arm); otherwise they are kept.
             conn_peer_step(old(self).view_spec(), final(self).view_spec()),
@@ -401,6 +406,7 @@ impl Connection {
             conn_limits_kept(old(self).view_spec(), final(self).view_spec()),
             final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
+            conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
     {
         let ghost o = *self;
         let r = self.stream_write_core_b(id, data, fin, Tracked(bud));
@@ -590,6 +596,7 @@ impl Connection {
             conn_limits_kept(old(self).view_spec(), final(self).view_spec()),
             final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
+            conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
     {
         let ghost o = *self;
         self.stream_reset_body_b(id, code, Tracked(bud));
@@ -643,6 +650,7 @@ impl Connection {
             final(self).rx_measure() <= old(self).rx_measure(),
             final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
+            conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
     {
         let ghost o = *self;
         self.stream_release_body_b(id, Tracked(bud));

@@ -1659,6 +1659,7 @@ impl Connection {
             old(bud).n() - final(bud).n() <= c_timeout(*old(self)),
             final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
+            conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
     {
         self.on_timeout_body_b(now, rand, Tracked(bud))
     }
