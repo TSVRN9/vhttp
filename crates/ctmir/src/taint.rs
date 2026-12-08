@@ -13,6 +13,8 @@
 //! exclude <fn path>           # why   the fn may run on secrets without being a ct-check root
 //! verdict <fn path>           # why   the root's return value (a bool, alone or beside ghost values) is public
 //! length  <struct path> <f>   # why   field <f> (decimal) of the struct is a buffer's length or capacity (spec D7)
+//! fresh   <fn path>           # why   a fn with no body whose pointer result, and what it writes through its arguments,
+//!                                     point only into its arguments' memory or a fresh allocation (`taint_org`)
 //! ```
 //!
 //! **The reach** (`closed`), over one dump, per (fn instance, MIR local) node, flow- and
@@ -91,13 +93,14 @@ use vstd::prelude::*;
 verus! {
 
 /// The taint file: `source` and `public` entries as (path, local name), `length` entries as (struct path, field index
-/// in decimal), `exclude` and `verdict` paths.
+/// in decimal), `exclude`, `verdict` and `fresh` paths.
 pub struct TPol {
     pub sources: Vec<(Vec<u8>, Vec<u8>)>,
     pub publics: Vec<(Vec<u8>, Vec<u8>)>,
     pub excludes: Vec<Vec<u8>>,
     pub verdicts: Vec<Vec<u8>>,
     pub lengths: Vec<(Vec<u8>, Vec<u8>)>,
+    pub freshes: Vec<Vec<u8>>,
 }
 
 pub open spec fn pv(v: Seq<(Vec<u8>, Vec<u8>)>) -> Seq<(Seq<u8>, Seq<u8>)> { v.map_values(|p: (Vec<u8>, Vec<u8>)| (p.0@, p.1@)) }
@@ -114,7 +117,7 @@ pub open spec fn named_of(es: Seq<Seq<Seq<u8>>>, kind: Seq<u8>) -> Seq<(Seq<u8>,
 }
 
 pub open spec fn tkind_ok(e: Seq<Seq<u8>>) -> bool {
-    (e.len() >= 2 && (e[0] == b"exclude"@ || e[0] == b"verdict"@))
+    (e.len() >= 2 && (e[0] == b"exclude"@ || e[0] == b"verdict"@ || e[0] == b"fresh"@))
         || (e.len() >= 3 && (e[0] == b"source"@ || e[0] == b"public"@ || e[0] == b"length"@))
 }
 
@@ -127,6 +130,7 @@ pub open spec fn tpol_of(t: Seq<u8>, tp: TPol) -> bool {
     &&& views(tp.excludes@) == paths_of(es, b"exclude"@)
     &&& views(tp.verdicts@) == paths_of(es, b"verdict"@)
     &&& pv(tp.lengths@) == named_of(es, b"length"@)
+    &&& views(tp.freshes@) == paths_of(es, b"fresh"@)
 }
 
 // ------------------------------------------------------------------ nodes
@@ -904,9 +908,12 @@ pub open spec fn allowed(m: MirCrate, pol: Policy, tp: TPol, rt: Seq<(Seq<u8>, S
     }
 }
 
-/// Analysed fn `i`'s sites the reach could not follow, and its pointers from statics, are untainted.
-pub open spec fn sites_ok(m: MirCrate, pol: Policy, tp: TPol, t: Seq<Seq<bool>>, o: Seq<bool>, i: nat, b: Body) -> bool {
+/// Analysed fn `i`'s sites the reach could not follow, and its pointers from statics, are untainted; and no tainted local
+/// that is not free may hold a pointer of an origin the reach cannot follow (`g`, `taint_org::g_closed`): a secret
+/// written through it would land where no rule follows it.
+pub open spec fn sites_ok(m: MirCrate, pol: Policy, tp: TPol, t: Seq<Seq<bool>>, o: Seq<bool>, g: Seq<Seq<bool>>, i: nat, b: Body) -> bool {
     &&& (exists|l: int| in_t(t, i as int, l)) ==> !body_bad(b)
+    &&& forall|l: int| #[trigger] in_t(t, i as int, l) && in_t(g, i as int, l) ==> lfree(m, b, l as nat)
     &&& forall|bb: int| 0 <= bb < b.blocks@.len() ==> term_site_ok(m, pol, tp, t, o, i, b, #[trigger] b.blocks@[bb].terminator.kind)
     &&& forall|bb: int, k: int| 0 <= bb < b.blocks@.len() && 0 <= k < b.blocks@[bb].statements@.len()
         ==> stmt_site_ok(m, tp, t, i, b, #[trigger] b.blocks@[bb].statements@[k])
@@ -939,9 +946,11 @@ pub open spec fn stmt_site_ok(m: MirCrate, tp: TPol, t: Seq<Seq<bool>>, i: nat, 
 }
 
 /// **The verdict over one dump.**
-pub open spec fn verdict(m: MirCrate, pol: Policy, tp: TPol, rt: Seq<(Seq<u8>, Seq<bool>)>, t: Seq<Seq<bool>>, o: Seq<bool>, h: Seq<bool>) -> bool {
+pub open spec fn verdict(m: MirCrate, pol: Policy, tp: TPol, rt: Seq<(Seq<u8>, Seq<bool>)>, t: Seq<Seq<bool>>, o: Seq<bool>, h: Seq<bool>,
+    g: Seq<Seq<bool>>) -> bool
+{
     &&& forall|i: nat| i < m.insts@.len() && #[trigger] reached(t, h, i) ==> allowed(m, pol, tp, rt, t, i)
-    &&& forall|i: nat| i < m.insts@.len() && #[trigger] analysed(m, pol, i) ==> sites_ok(m, pol, tp, t, o, i, inst_body(m, i)->Some_0)
+    &&& forall|i: nat| i < m.insts@.len() && #[trigger] analysed(m, pol, i) ==> sites_ok(m, pol, tp, t, o, g, i, inst_body(m, i)->Some_0)
 }
 
 /// Every `source` entry names a node of some dump.
@@ -967,7 +976,8 @@ pub open spec fn taint_sound(dumps: Seq<Seq<u8>>, tfile: Seq<u8>, manifests: Seq
     exists|w: TWit| #[trigger] taint_wit(dumps, tfile, manifests, ok, w)
 }
 
-/// The witnesses of `taint_sound`: the decoded inputs, the root table and one closed reach per dump.
+/// The witnesses of `taint_sound`: the decoded inputs, the root table, and one closed reach and one closed origin table
+/// per dump.
 pub ghost struct TWit {
     pub ms: Seq<MirCrate>,
     pub pol: Policy,
@@ -976,15 +986,17 @@ pub ghost struct TWit {
     pub ts: Seq<Seq<Seq<bool>>>,
     pub os: Seq<Seq<bool>>,
     pub hs: Seq<Seq<bool>>,
+    pub gs: Seq<Seq<Seq<bool>>>,
 }
 
 pub open spec fn taint_wit(dumps: Seq<Seq<u8>>, tfile: Seq<u8>, manifests: Seq<Seq<u8>>, ok: bool, w: TWit) -> bool {
-    let (ms, pol, tp, rt, ts, os, hs) = (w.ms, w.pol, w.tp, w.rt, w.ts, w.os, w.hs);
+    let (ms, pol, tp, rt, ts, os, hs, gs) = (w.ms, w.pol, w.tp, w.rt, w.ts, w.os, w.hs, w.gs);
     &&& dumps_are(dumps, ms) && policy_of(manifests, pol) && tpol_of(tfile, tp)
     &&& forall|r: int| 0 <= r < rt.len() ==> root_entry(ms, pol, #[trigger] rt[r])
-    &&& ts.len() == ms.len() && os.len() == ms.len() && hs.len() == ms.len()
+    &&& ts.len() == ms.len() && os.len() == ms.len() && hs.len() == ms.len() && gs.len() == ms.len()
     &&& forall|y: int| 0 <= y < ms.len() ==> #[trigger] t_closed(ms[y], pol, tp, ts[y], os[y], hs[y])
-    &&& ok ==> sources_found(ms, tp) && forall|y: int| 0 <= y < ms.len() ==> #[trigger] verdict(ms[y], pol, tp, rt, ts[y], os[y], hs[y])
+    &&& forall|y: int| 0 <= y < ms.len() ==> #[trigger] crate::taint_org::g_closed(ms[y], tp, gs[y])
+    &&& ok ==> sources_found(ms, tp) && forall|y: int| 0 <= y < ms.len() ==> #[trigger] verdict(ms[y], pol, tp, rt, ts[y], os[y], hs[y], gs[y])
 }
 
 } // verus!

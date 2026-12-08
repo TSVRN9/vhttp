@@ -108,7 +108,7 @@ pub fn parse_taint(t: &[u8]) -> (r: Result<TPol, Vec<u8>>)
     proof { assert(views(ms@) =~= seq![t@]); }
     let (es, at) = ents_exec(&ms);
     let ghost ev = es@.map_values(|e: Vec<Vec<u8>>| views(e@));
-    let mut tp = TPol { sources: Vec::new(), publics: Vec::new(), excludes: Vec::new(), verdicts: Vec::new(), lengths: Vec::new() };
+    let mut tp = TPol { sources: Vec::new(), publics: Vec::new(), excludes: Vec::new(), verdicts: Vec::new(), lengths: Vec::new(), freshes: Vec::new() };
     let mut k: usize = 0;
     while k < es.len()
         invariant k <= es@.len(), at@.len() == es@.len(), ev == es@.map_values(|e: Vec<Vec<u8>>| views(e@)), ev == all_ents(seq![t@]),
@@ -119,6 +119,7 @@ pub fn parse_taint(t: &[u8]) -> (r: Result<TPol, Vec<u8>>)
             views(tp.excludes@) == paths_of(ev.subrange(0, k as int), b"exclude"@),
             views(tp.verdicts@) == paths_of(ev.subrange(0, k as int), b"verdict"@),
             pv(tp.lengths@) == named_of(ev.subrange(0, k as int), b"length"@),
+            views(tp.freshes@) == paths_of(ev.subrange(0, k as int), b"fresh"@),
         decreases es.len() - k,
     {
         let e = &es[k];
@@ -128,9 +129,13 @@ pub fn parse_taint(t: &[u8]) -> (r: Result<TPol, Vec<u8>>)
         let (ks, kp, kx) = (bytes_eq(e[0].as_slice(), b"source"), bytes_eq(e[0].as_slice(), b"public"), bytes_eq(e[0].as_slice(), b"exclude"));
         let kv = bytes_eq(e[0].as_slice(), b"verdict");
         let kl = bytes_eq(e[0].as_slice(), b"length");
-        proof { assert(b"exclude"@.len() == 7 && b"verdict"@.len() == 7 && b"source"@.len() == 6 && b"public"@.len() == 6 && b"length"@.len() == 6); }
-        if kx || kv {
-            if e.len() < 2 || kx == kv { return Err(terr(at[k].1, b"malformed exclude or verdict line", line)); }
+        let kf = bytes_eq(e[0].as_slice(), b"fresh");
+        proof {
+            assert(b"exclude"@.len() == 7 && b"verdict"@.len() == 7 && b"source"@.len() == 6 && b"public"@.len() == 6 && b"length"@.len() == 6);
+            assert(b"fresh"@.len() == 5);
+        }
+        if kx || kv || kf {
+            if e.len() < 2 || (kx && kv) { return Err(terr(at[k].1, b"malformed exclude, verdict or fresh line", line)); }
             let mut rest: Vec<Vec<u8>> = Vec::new();
             let mut q: usize = 1;
             while q < e.len()
@@ -150,6 +155,13 @@ pub fn parse_taint(t: &[u8]) -> (r: Result<TPol, Vec<u8>>)
                 proof {
                     lemma_views_push(o, tp.excludes@.last()); assert(tp.excludes@ == o.push(tp.excludes@.last()));
                     assert(ev[k as int][0] == b"exclude"@);
+                }
+            } else if kf {
+                let ghost o = tp.freshes@;
+                tp.freshes.push(p);
+                proof {
+                    lemma_views_push(o, tp.freshes@.last()); assert(tp.freshes@ == o.push(tp.freshes@.last()));
+                    assert(ev[k as int][0] == b"fresh"@);
                 }
             } else {
                 let ghost o = tp.verdicts@;
@@ -176,7 +188,7 @@ pub fn parse_taint(t: &[u8]) -> (r: Result<TPol, Vec<u8>>)
                 proof { assert(pv(tp.lengths@) =~= pv(o).push(named_entry(ev[k as int]))); assert(ev[k as int][0] == b"length"@); }
             }
         } else {
-            return Err(terr(at[k].1, b"unknown kind (source, public, exclude, verdict or length)", line));
+            return Err(terr(at[k].1, b"unknown kind (source, public, exclude, verdict, length or fresh)", line));
         }
         k += 1;
     }
@@ -324,7 +336,7 @@ fn x_glob_op(m: &MirCrate, fuel: usize, memo: &mut Vec<u8>, o: &Operand) -> (r: 
 }
 
 /// `glob_rv` (only implied).
-fn x_glob_rv(m: &MirCrate, fuel: usize, memo: &mut Vec<u8>, rv: &Rvalue) -> (r: bool)
+pub fn x_glob_rv(m: &MirCrate, fuel: usize, memo: &mut Vec<u8>, rv: &Rvalue) -> (r: bool)
     requires fuel as nat == tfuel(*m), memo_ok(*m, old(memo)@),
     ensures memo_ok(*m, final(memo)@), final(memo)@.len() == old(memo)@.len(), glob_rv(*m, *rv) ==> r,
 {
@@ -530,13 +542,67 @@ fn stmt_ok_x(m: &MirCrate, Ghost(pol): Ghost<Policy>, tp: &TPol, tabs: &Vec<FnTa
     }
 }
 
+/// Without `fresh` entry `e`, some analysed fn of some dump holds a tainted local that is not free and that the origins
+/// mark.
+fn fresh_needed(ms: &Vec<MirCrate>, pol: &Policy, tp: &TPol, tbs: &Vec<Vec<FnTab>>, offs: &Vec<Vec<usize>>, ts: &Vec<Vec<bool>>, e: usize)
+    -> Result<bool, Vec<u8>>
+{
+    let mut fs: Vec<Vec<u8>> = Vec::new();
+    let mut k: usize = 0;
+    while k < tp.freshes.len()
+        decreases tp.freshes.len() - k,
+    {
+        if k != e { fs.push(tp.freshes[k].clone()); }
+        k += 1;
+    }
+    let tp2 = TPol { sources: Vec::new(), publics: Vec::new(), excludes: Vec::new(), verdicts: Vec::new(), lengths: Vec::new(), freshes: fs };
+    let mut y: usize = 0;
+    while y < ms.len() && y < tbs.len() && y < offs.len() && y < ts.len()
+        decreases ms.len() - y,
+    {
+        let (tabs2, off2) = build_tabs(&ms[y], pol, &tp2)?;
+        let g2 = crate::taint_org::org_reach(&ms[y], Ghost(*pol), Ghost(tp2), &tabs2, &off2)?;
+        if crate::taint_org::glob_hit(&ms[y], &tbs[y], &offs[y], &ts[y], &off2, &g2) { return Ok(true); }
+        y += 1;
+    }
+    Ok(false)
+}
+
+/// No tainted local of fn `i` that is not free is marked in `g` (only implied).
+#[allow(unused_variables)]
+fn glob_free_x(Ghost(m): Ghost<MirCrate>, Ghost(pol): Ghost<Policy>, Ghost(tp): Ghost<TPol>, tabs: &Vec<FnTab>, off: &Vec<usize>,
+    t: &Vec<bool>, g: &Vec<bool>, i: usize, b: &Body) -> (r: Option<usize>)
+    requires tabs_ok(m, pol, tp, tabs@, off@, t@.len()), g@.len() == t@.len(), i < tabs@.len(), inst_body(m, i as nat) == Some(*b),
+    ensures r is None ==> forall|l: int| #[trigger] in_t(tview(t@, off@), i as int, l) && in_t(tview(g@, off@), i as int, l) ==> lfree(m, *b, l as nat),
+{
+    let tab = &tabs[i];
+    proof { assert(tab_ok(m, pol, tp, i as nat, *tab)); }
+    let mut l: usize = 0;
+    while l < tab.nloc
+        invariant l <= tab.nloc, tabs_ok(m, pol, tp, tabs@, off@, t@.len()), g@.len() == t@.len(), i < tabs@.len(), *tab == tabs@[i as int],
+            inst_body(m, i as nat) == Some(*b),
+            forall|q: int| 0 <= q < l && #[trigger] in_t(tview(t@, off@), i as int, q) && in_t(tview(g@, off@), i as int, q) ==> lfree(m, *b, q as nat),
+        decreases tab.nloc - l,
+    {
+        if get(t, off, i, l) && get(g, off, i, l) && !bit(&tab.fr, l) { return Some(l); }
+        proof { if (l as int) < tab.fr@.len() && tab.fr@[l as int] { assert(lfree(m, *b, l as nat)); } }
+        l += 1;
+    }
+    proof {
+        assert forall|q: int| #[trigger] in_t(tview(t@, off@), i as int, q) && in_t(tview(g@, off@), i as int, q) implies lfree(m, *b, q as nat) by {
+            lemma_in_t(t@, off@, (off@.len() - 1) as nat, i as int, q);
+        }
+    }
+    None
+}
+
 /// `sites_ok` (only implied).
 #[verifier::spinoff_prover]
 fn sites_x(m: &MirCrate, Ghost(pol): Ghost<Policy>, tp: &TPol, tabs: &Vec<FnTab>, off: &Vec<usize>, t: &Vec<bool>,
-    o: &Vec<bool>, i: usize, b: &Body, fuel: usize, memo: &mut Vec<u8>) -> (r: (u8, usize))
-    requires tabs_ok(*m, pol, *tp, tabs@, off@, t@.len()), i < tabs@.len(), tabs@[i as int].analysed, inst_body(*m, i as nat) == Some(*b),
+    o: &Vec<bool>, g: &Vec<bool>, i: usize, b: &Body, fuel: usize, memo: &mut Vec<u8>) -> (r: (u8, usize))
+    requires tabs_ok(*m, pol, *tp, tabs@, off@, t@.len()), g@.len() == t@.len(), i < tabs@.len(), tabs@[i as int].analysed, inst_body(*m, i as nat) == Some(*b),
         o@.len() == tabs@.len(), fuel as nat == tfuel(*m), memo_ok(*m, old(memo)@),
-    ensures memo_ok(*m, final(memo)@), final(memo)@.len() == old(memo)@.len(), r.0 == 0 ==> sites_ok(*m, pol, *tp, tview(t@, off@), o@, i as nat, *b),
+    ensures memo_ok(*m, final(memo)@), final(memo)@.len() == old(memo)@.len(), r.0 == 0 ==> sites_ok(*m, pol, *tp, tview(t@, off@), o@, tview(g@, off@), i as nat, *b),
 {
     if any_node(t, off, i) && x_body_bad(b) { return (1, 0); }
     let mut bb: usize = 0;
@@ -565,7 +631,7 @@ fn sites_x(m: &MirCrate, Ghost(pol): Ghost<Policy>, tp: &TPol, tabs: &Vec<FnTab>
         if c != 0 { return (c, bb); }
         bb += 1;
     }
-    (0, 0)
+    match glob_free_x(Ghost(*m), Ghost(pol), Ghost(*tp), tabs, off, t, g, i, b) { Some(l) => (8, l), None => (0, 0) }
 }
 
 /// Whether reached fn `i` (not a root) has a body whose flows are clean; when it has a body that is not, and no `exclude`
@@ -601,20 +667,20 @@ fn line(out: &mut Vec<u8>, what: &[u8], krate: &Vec<u8>, path: &Vec<u8>) {
 /// **The verdict over one dump** (only implied): failures go to `out`; `seen` marks the exclusions reached.
 #[verifier::spinoff_prover]
 fn verdict_x(m: &MirCrate, pol: &Policy, tp: &TPol, rt: &Vec<(Vec<u8>, Vec<bool>)>, tabs: &Vec<FnTab>, off: &Vec<usize>,
-    t: &Vec<bool>, o: &Vec<bool>, h: &Vec<bool>, seen: &mut Vec<bool>, need: &mut Vec<bool>, nreach: &mut usize, out: &mut Vec<u8>) -> (ok: bool)
-    requires tabs_ok(*m, *pol, *tp, tabs@, off@, t@.len()), o@.len() == tabs@.len(), h@.len() == tabs@.len(),
+    t: &Vec<bool>, o: &Vec<bool>, h: &Vec<bool>, g: &Vec<bool>, seen: &mut Vec<bool>, need: &mut Vec<bool>, nreach: &mut usize, out: &mut Vec<u8>) -> (ok: bool)
+    requires tabs_ok(*m, *pol, *tp, tabs@, off@, t@.len()), o@.len() == tabs@.len(), h@.len() == tabs@.len(), g@.len() == t@.len(),
         old(seen)@.len() == tp.excludes@.len(), old(need)@.len() == tp.excludes@.len(),
-    ensures final(seen)@.len() == old(seen)@.len(), final(need)@.len() == old(need)@.len(), ok ==> verdict(*m, *pol, *tp, rtv(rt@), tview(t@, off@), o@, h@),
+    ensures final(seen)@.len() == old(seen)@.len(), final(need)@.len() == old(need)@.len(), ok ==> verdict(*m, *pol, *tp, rtv(rt@), tview(t@, off@), o@, h@, tview(g@, off@)),
 {
     let fuel = match x_tfuel(m) { Some(f) => f, None => { put(out, b"fail too many types\n"); return false; } };
     let mut memo: Vec<u8> = Vec::new();
     let mut ok = true;
     let mut i: usize = 0;
     while i < tabs.len()
-        invariant i <= tabs@.len(), tabs_ok(*m, *pol, *tp, tabs@, off@, t@.len()), o@.len() == tabs@.len(), h@.len() == tabs@.len(),
+        invariant i <= tabs@.len(), tabs_ok(*m, *pol, *tp, tabs@, off@, t@.len()), o@.len() == tabs@.len(), h@.len() == tabs@.len(), g@.len() == t@.len(),
             seen@.len() == tp.excludes@.len(), need@.len() == tp.excludes@.len(), fuel as nat == tfuel(*m), memo_ok(*m, memo@),
             ok ==> forall|ii: nat| ii < i && #[trigger] reached(tview(t@, off@), h@, ii) ==> allowed(*m, *pol, *tp, rtv(rt@), tview(t@, off@), ii),
-            ok ==> forall|ii: nat| ii < i && #[trigger] analysed(*m, *pol, ii) ==> sites_ok(*m, *pol, *tp, tview(t@, off@), o@, ii, inst_body(*m, ii)->Some_0),
+            ok ==> forall|ii: nat| ii < i && #[trigger] analysed(*m, *pol, ii) ==> sites_ok(*m, *pol, *tp, tview(t@, off@), o@, tview(g@, off@), ii, inst_body(*m, ii)->Some_0),
         decreases tabs.len() - i,
     {
         let tab = &tabs[i];
@@ -667,13 +733,13 @@ fn verdict_x(m: &MirCrate, pol: &Policy, tp: &TPol, rt: &Vec<(Vec<u8>, Vec<bool>
         }
         if tab.analysed {
             let b = match x_inst_body(m, i) { Some(b) => b, None => { proof { assert(false); } return false; } };
-            let (c, bb) = sites_x(m, Ghost(*pol), tp, tabs, off, t, o, i, b, fuel, &mut memo);
+            let (c, bb) = sites_x(m, Ghost(*pol), tp, tabs, off, t, o, g, i, b, fuel, &mut memo);
             if c != 0 {
                 if c == 1 { put(out, b"fail site-opaque-body"); } else if c == 2 { put(out, b"fail site-static-read"); }
                 else if c == 3 { put(out, b"fail site-unresolved-call"); } else if c == 4 { put(out, b"fail site-static-arg"); }
                 else if c == 6 { put(out, b"fail site-exposed-pointer"); }
-                else if c == 7 { put(out, b"fail site-length-write"); }  else { put(out, b"fail site-unresolved-drop"); }
-                put(out, b" bb");
+                else if c == 7 { put(out, b"fail site-length-write"); } else if c == 8 { put(out, b"fail site-global-pointer"); }  else { put(out, b"fail site-unresolved-drop"); }
+                put(out, if c == 8 { b" _" as &[u8] } else { b" bb" as &[u8] });
                 put(out, crate::text::dec(bb as u64).as_slice());
                 line(out, b"", &m.crate_name, x_fn_path(m, i));
                 ok = false;
@@ -838,17 +904,20 @@ pub fn taint_pipeline(dumps: &Vec<Vec<u8>>, tfile: &[u8], manifests: &Vec<Vec<u8
     let mut hs: Vec<Vec<bool>> = Vec::new();
     let mut offs: Vec<Vec<usize>> = Vec::new();
     let mut tbs: Vec<Vec<FnTab>> = Vec::new();
+    let mut gs: Vec<Vec<bool>> = Vec::new();
     let mut y: usize = 0;
     while y < ms.len()
-        invariant y <= ms@.len(), ts@.len() == y, os@.len() == y, hs@.len() == y, offs@.len() == y, tbs@.len() == y,
+        invariant y <= ms@.len(), ts@.len() == y, os@.len() == y, hs@.len() == y, offs@.len() == y, tbs@.len() == y, gs@.len() == y,
             forall|x: int| 0 <= x < y ==> tabs_ok(ms@[x], pol, tp, #[trigger] tbs@[x]@, offs@[x]@, ts@[x]@.len())
-                && os@[x]@.len() == tbs@[x]@.len() && hs@[x]@.len() == tbs@[x]@.len()
-                && t_closed(ms@[x], pol, tp, tview(ts@[x]@, offs@[x]@), os@[x]@, hs@[x]@),
+                && os@[x]@.len() == tbs@[x]@.len() && hs@[x]@.len() == tbs@[x]@.len() && gs@[x]@.len() == ts@[x]@.len()
+                && t_closed(ms@[x], pol, tp, tview(ts@[x]@, offs@[x]@), os@[x]@, hs@[x]@)
+                && crate::taint_org::g_closed(ms@[x], tp, tview(gs@[x]@, offs@[x]@)),
         decreases ms.len() - y,
     {
         let (tabs, off) = build_tabs(&ms[y], &pol, &tp)?;
         let (t, o, h) = taint_reach(&ms[y], Ghost(pol), Ghost(tp), &tabs, &off)?;
-        ts.push(t); os.push(o); hs.push(h); offs.push(off); tbs.push(tabs);
+        let g = crate::taint_org::org_reach(&ms[y], Ghost(pol), Ghost(tp), &tabs, &off)?;
+        ts.push(t); os.push(o); hs.push(h); offs.push(off); tbs.push(tabs); gs.push(g);
         y += 1;
     }
     let mut out: Vec<u8> = Vec::new();
@@ -868,21 +937,24 @@ pub fn taint_pipeline(dumps: &Vec<Vec<u8>>, tfile: &[u8], manifests: &Vec<Vec<u8
     let mut y: usize = 0;
     while y < ms.len()
         invariant y <= ms@.len(), ts@.len() == ms@.len(), os@.len() == ms@.len(), hs@.len() == ms@.len(), offs@.len() == ms@.len(),
-            tbs@.len() == ms@.len(), seen@.len() == tp.excludes@.len(), need@.len() == tp.excludes@.len(),
+            tbs@.len() == ms@.len(), seen@.len() == tp.excludes@.len(), need@.len() == tp.excludes@.len(), gs@.len() == ms@.len(),
             forall|x: int| 0 <= x < ms@.len() ==> tabs_ok(ms@[x], pol, tp, #[trigger] tbs@[x]@, offs@[x]@, ts@[x]@.len())
-                && os@[x]@.len() == tbs@[x]@.len() && hs@[x]@.len() == tbs@[x]@.len()
-                && t_closed(ms@[x], pol, tp, tview(ts@[x]@, offs@[x]@), os@[x]@, hs@[x]@),
-            ok ==> forall|x: int| 0 <= x < y ==> #[trigger] verdict(ms@[x], pol, tp, rtv(rt@), tview(ts@[x]@, offs@[x]@), os@[x]@, hs@[x]@),
+                && os@[x]@.len() == tbs@[x]@.len() && hs@[x]@.len() == tbs@[x]@.len() && gs@[x]@.len() == ts@[x]@.len()
+                && t_closed(ms@[x], pol, tp, tview(ts@[x]@, offs@[x]@), os@[x]@, hs@[x]@)
+                && crate::taint_org::g_closed(ms@[x], tp, tview(gs@[x]@, offs@[x]@)),
+            ok ==> forall|x: int| 0 <= x < y ==> #[trigger] verdict(ms@[x], pol, tp, rtv(rt@), tview(ts@[x]@, offs@[x]@), os@[x]@, hs@[x]@,
+                tview(gs@[x]@, offs@[x]@)),
         decreases ms.len() - y,
     {
         proof { assert(tabs_ok(ms@[y as int], pol, tp, tbs@[y as int]@, offs@[y as int]@, ts@[y as int]@.len())); }
-        if !verdict_x(&ms[y], &pol, &tp, &rt, &tbs[y], &offs[y], &ts[y], &os[y], &hs[y], &mut seen, &mut need, &mut nreach, &mut out) { ok = false; }
+        if !verdict_x(&ms[y], &pol, &tp, &rt, &tbs[y], &offs[y], &ts[y], &os[y], &hs[y], &gs[y], &mut seen, &mut need, &mut nreach, &mut out) { ok = false; }
         y += 1;
     }
     let mut k: usize = 0;
     while k < tp.sources.len()
         invariant k <= tp.sources@.len(), ok ==> forall|q: int| 0 <= q < k ==> #[trigger] src_found(ms@, pv(tp.sources@)[q]),
-            ok ==> forall|x: int| 0 <= x < ms@.len() ==> #[trigger] verdict(ms@[x], pol, tp, rtv(rt@), tview(ts@[x]@, offs@[x]@), os@[x]@, hs@[x]@),
+            ok ==> forall|x: int| 0 <= x < ms@.len() ==> #[trigger] verdict(ms@[x], pol, tp, rtv(rt@), tview(ts@[x]@, offs@[x]@), os@[x]@, hs@[x]@,
+                tview(gs@[x]@, offs@[x]@)),
         decreases tp.sources.len() - k,
     {
         if !src_found_x(&ms, &tp.sources[k]) { put(&mut out, b"fail source-not-found "); put_clean(&mut out, tp.sources[k].0.as_slice()); put(&mut out, b"\n"); ok = false; }
@@ -952,6 +1024,33 @@ pub fn taint_pipeline(dumps: &Vec<Vec<u8>>, tfile: &[u8], manifests: &Vec<Vec<u8
         }
         e += 1;
     }
+    // (fresh: each names a fn with no body in some dump, and without it some analysed fn fails site-global-pointer)
+    let mut found: Vec<bool> = Vec::new();
+    let mut e: usize = 0;
+    while e < tp.freshes.len()
+        invariant e <= tp.freshes@.len(), found@.len() == e,
+        decreases tp.freshes.len() - e,
+    {
+        found.push(false);
+        e += 1;
+    }
+    let mut y: usize = 0;
+    while y < ms.len() && y < tbs.len()
+        invariant found@.len() == tp.freshes@.len(),
+        decreases ms.len() - y,
+    {
+        crate::taint_org::freshes_found(&ms[y], &tp, &tbs[y], &mut found);
+        y += 1;
+    }
+    let mut e: usize = 0;
+    while e < tp.freshes.len()
+        invariant e <= tp.freshes@.len(), found@.len() == tp.freshes@.len(), ok ==> ok_core,
+        decreases tp.freshes.len() - e,
+    {
+        let what: &[u8] = if !found[e] { b"fail stale-fresh " } else if !fresh_needed(&ms, &pol, &tp, &tbs, &offs, &ts, e)? { b"fail needless-fresh " } else { b"" };
+        if what.len() > 0 { put(&mut out, what); put_clean(&mut out, tp.freshes[e].as_slice()); put(&mut out, b"\n"); ok = false; }
+        e += 1;
+    }
     put(&mut out, b"taint: ");
     put(&mut out, crate::text::dec(nreach as u64).as_slice());
     put(&mut out, b" fns reached, ");
@@ -961,18 +1060,22 @@ pub fn taint_pipeline(dumps: &Vec<Vec<u8>>, tfile: &[u8], manifests: &Vec<Vec<u8
         let tsv = Seq::new(ms@.len(), |x: int| tview(ts@[x]@, offs@[x]@));
         let osv = Seq::new(ms@.len(), |x: int| os@[x]@);
         let hsv = Seq::new(ms@.len(), |x: int| hs@[x]@);
+        let gsv = Seq::new(ms@.len(), |x: int| tview(gs@[x]@, offs@[x]@));
         assert forall|y: int| 0 <= y < ms@.len() implies #[trigger] t_closed(ms@[y], pol, tp, tsv[y], osv[y], hsv[y]) by {
             assert(tsv[y] == tview(ts@[y]@, offs@[y]@) && osv[y] == os@[y]@ && hsv[y] == hs@[y]@);
             assert(tabs_ok(ms@[y], pol, tp, tbs@[y]@, offs@[y]@, ts@[y]@.len()));
         }
+        assert forall|y: int| 0 <= y < ms@.len() implies #[trigger] crate::taint_org::g_closed(ms@[y], tp, gsv[y]) by {
+            assert(tabs_ok(ms@[y], pol, tp, tbs@[y]@, offs@[y]@, ts@[y]@.len()));
+        }
         if ok {
             assert(ok_core);
-            assert forall|y: int| 0 <= y < ms@.len() implies #[trigger] verdict(ms@[y], pol, tp, rtv(rt@), tsv[y], osv[y], hsv[y]) by {
-                assert(tsv[y] == tview(ts@[y]@, offs@[y]@) && osv[y] == os@[y]@ && hsv[y] == hs@[y]@);
+            assert forall|y: int| 0 <= y < ms@.len() implies #[trigger] verdict(ms@[y], pol, tp, rtv(rt@), tsv[y], osv[y], hsv[y], gsv[y]) by {
+                assert(tsv[y] == tview(ts@[y]@, offs@[y]@) && osv[y] == os@[y]@ && hsv[y] == hs@[y]@ && gsv[y] == tview(gs@[y]@, offs@[y]@));
             }
             assert(sources_found(ms@, tp));
         }
-        let w = TWit { ms: ms@, pol, tp, rt: rtv(rt@), ts: tsv, os: osv, hs: hsv };
+        let w = TWit { ms: ms@, pol, tp, rt: rtv(rt@), ts: tsv, os: osv, hs: hsv, gs: gsv };
         assert(taint_wit(views(dumps@), tfile@, views(manifests@), ok, w));
     }
     Ok((out, ok))

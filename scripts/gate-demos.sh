@@ -2414,8 +2414,10 @@ expect_fail "sc_rel: a write-length bound only in a comment" "H3Api::on_stream_d
 # secret (followed like any fn, so unclean), a branch on a secret after an `assume` (it hides nothing), a secret copied by
 # `copy_nonoverlapping` then branched on, a copy of a secret count, a pointer made from an exposed address; a `length`
 # entry naming no struct, one naming a field that is no length's type, and one no tainted read relies on; a secret written
-# into a length field (`Vec::set_len`, with a `length` entry for `Vec`'s `len`). Then the ratchet
-# (scripts/taint-ratchet.sh): an exclude, public or length count above its pin, and one below it.
+# into a length field (`Vec::set_len`, with a `length` entry for `Vec`'s `len`); a secret written through a pointer into a
+# static that a fn the reach does not analyse returns, and through one a fn with no body returns (crates/ctmir/src/
+# taint_org.rs); a `fresh` entry naming no fn, and one the check passes without. Then the ratchet
+# (scripts/taint-ratchet.sh): an exclude, public, length or fresh count above its pin, and one below it.
 ctf_dir=${CT_TARGET_DIR:-$root/target/ct}/front
 env -u RUSTFLAGS -u CARGO_TARGET_DIR cargo build --release --locked -q --manifest-path "$root/tools/ct-front/Cargo.toml" \
     --target-dir "$ctf_dir" || die "ct-front build failed"
@@ -2482,6 +2484,14 @@ fresh taint; echo 'length std::vec::Vec 1  # demo' >> "$tmp/taint/taint.txt"
 expect_fail "taint: a length entry no tainted read relies on" "fail needless-length std::vec::Vec 1" tf
 fresh taint; printf 'source ct_taint::secret_len x  # demo\nlength std::vec::Vec 1  # demo\n' >> "$tmp/taint/taint.txt"
 expect_fail "taint: a secret written into a length field" "fail site-length-write bb3 ct_taint std::vec::Vec::set_len" tf
+fresh taint; echo 'source ct_taint::leak_cell x  # demo' >> "$tmp/taint/taint.txt"
+expect_fail "taint: a secret written through a pointer into a static an unanalysed fn returns" "fail site-global-pointer _2 ct_taint ct_taint::leak_cell" tf
+fresh taint; echo 'source ct_taint::leak_ext x  # demo' >> "$tmp/taint/taint.txt"
+expect_fail "taint: a secret written through a pointer a fn with no body returns" "fail site-global-pointer _2 ct_taint ct_taint::leak_ext" tf
+fresh taint; echo 'fresh nosuch::f  # demo' >> "$tmp/taint/taint.txt"
+expect_fail "taint: a fresh entry naming no fn" "fail stale-fresh nosuch::f" tf
+fresh taint; echo 'fresh ct_taint::ext_buf  # demo' >> "$tmp/taint/taint.txt"
+expect_fail "taint: a fresh entry the check passes without" "fail needless-fresh ct_taint::ext_buf" tf
 # ct-lib.sh's glue_covered: a manifest-parsers.txt root in a crate no glue run checks fails (the verdict rule's premise)
 gcv() { sh -c 'set -eu; fail() { echo "ct-check: $*" >&2; exit 1; }; . "$1"; shift; glue_covered "$@"' sh "$root/scripts/ct-lib.sh" "$@"; }
 expect_pass "glue_covered" gcv "$root/tools/ct-driver/manifest-parsers.txt" tls quictls quic shell
@@ -2498,6 +2508,8 @@ tr_fresh; echo 'public demo::f x  # demo' >> "$tmp/ratchet/tools/ct-driver/taint
 expect_fail "taint-ratchet: a public line added" "above the pin" trr
 tr_fresh; echo 'length demo::S 0  # demo' >> "$tmp/ratchet/tools/ct-driver/taint.txt"
 expect_fail "taint-ratchet: a length line added" "above the pin" trr
+tr_fresh; echo 'fresh demo::f  # demo' >> "$tmp/ratchet/tools/ct-driver/taint.txt"
+expect_fail "taint-ratchet: a fresh line added" "above the pin" trr
 tr_fresh; sed -i '0,/^exclude /{/^exclude /d}' "$tmp/ratchet/tools/ct-driver/taint.txt"
 expect_fail "taint-ratchet: an exclude line dropped, its pin not lowered" "lower the pin to" trr
 

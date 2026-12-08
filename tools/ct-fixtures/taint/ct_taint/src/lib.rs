@@ -129,6 +129,32 @@ pub fn secret_len(x: u64) -> usize {
     v.len()
 }
 
+/// What `cell` hands out.
+static mut CELL: u64 = 0;
+
+/// A pointer into a static (no secret reaches it, so the reach does not analyse it).
+#[inline(never)]
+fn cell() -> &'static mut u64 {
+    unsafe { &mut *std::ptr::addr_of_mut!(CELL) }
+}
+
+/// A secret written through the pointer `cell` returns (a demo's source): it lands in a static the reach does not track.
+#[inline(never)]
+pub fn leak_cell(x: u64) {
+    *cell() = x;
+}
+
+extern "C" {
+    /// A fn with no body (never linked: the crate is built only as an rlib).
+    fn ext_buf() -> *mut u8;
+}
+
+/// A secret written through the pointer a fn with no body returns (a demo's source): it may point anywhere.
+#[inline(never)]
+pub fn leak_ext(x: u8) {
+    unsafe { *ext_buf() = x }
+}
+
 /// No source reaches it (`taint-stale.txt` excludes it).
 #[inline(never)]
 pub fn unreached(x: u64) -> u64 {
