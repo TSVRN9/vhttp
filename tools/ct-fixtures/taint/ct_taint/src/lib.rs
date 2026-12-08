@@ -231,3 +231,55 @@ pub fn addr_ok(x: u64) -> u64 {
     let p = &b as *const [u64; 2];
     if p.addr() & 7 == 0 { b[1] } else { 0 }
 }
+
+/// A value with drop glue and no heap (so no allocator shim enters the demos).
+pub struct D(u64);
+
+impl Drop for D {
+    #[inline(never)]
+    fn drop(&mut self) {
+        put(&mut self.0, 0)
+    }
+}
+
+/// A drop of an enum whose payload alone is secret (a demo's source): its drop glue branches on a public tag, so it is
+/// clean.
+#[inline(never)]
+pub fn drop_ok(x: u64, b: bool) {
+    let _o = if b { Some(D(x)) } else { None };
+}
+
+/// Sets `o`'s variant from a secret (excluded in the demo).
+#[inline(never)]
+fn set_opt(x: u64, o: &mut Option<D>) {
+    if x > 5 {
+        *o = Some(D(x))
+    }
+}
+
+/// A drop of an enum whose variant an excluded callee computed from a secret (a demo's source, with `set_opt`
+/// excluded): the tag is secret, so the drop glue's branch on it is not clean.
+#[inline(never)]
+pub fn drop_tag(x: u64) {
+    let mut o = None;
+    set_opt(x, &mut o);
+}
+
+/// Two views of 8 bytes.
+pub union U {
+    a: u64,
+    b: Option<std::num::NonZeroU64>,
+}
+
+/// A secret written into a union and read back as an enum, then a branch on its tag (a demo's source): the union puns
+/// the secret into the tag.
+#[inline(never)]
+pub fn union_tag(x: u64) -> u64 {
+    let u = U { a: x };
+    let o = unsafe { u.b };
+    let mut y = 0u64;
+    if o.is_some() {
+        put(&mut y, 1);
+    }
+    y
+}
