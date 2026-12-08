@@ -1504,18 +1504,18 @@ impl Connection {
             Connection::lemma_report_held(*old(self), k, f@);
         }
         let ghost mut work: nat = 0;
-        let ghost mut rg: Ghost<nat> = Ghost(0);
+        let ghost mut rg: nat = 0;
         let ghost np = pend_with(old(self).pend@, k, pend_of(old(self).pend@, k).sub(ms_of(piece_of(f@))));
         if let Some(s) = &mut self.streams {
-            let c = s.on_frame_acked(f);
+            let Ghost(c) = s.on_frame_acked(f);
             proof {
                 rg = c;
-                work = work + c@;
+                work = work + c;
             }
         }
         self.pend = Ghost(np);
         proof {
-            Connection::lemma_acked_stream_wf(*old(self), *self, k, f, rg);
+            Connection::lemma_acked_stream_wf(*old(self), *self, k, f, Ghost(rg));
         }
         Ghost(work)
     }

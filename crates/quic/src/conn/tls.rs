@@ -1137,6 +1137,11 @@ impl Connection {
         self.complete_checked(alpn, rand, Ghost(*old(self)))
     }
 
+    //= https://www.rfc-editor.org/rfc/rfc9001#section-8.1
+    //# When using ALPN, endpoints MUST immediately close a connection (see
+    //# Section 10.2 of [QUIC-TRANSPORT]) with a no_application_protocol TLS
+    //# alert (QUIC error code 0x0178; see Section 4.8) if an application
+    //# protocol is not negotiated.
     /// `on_handshake_complete_body` on an open connection not yet complete: the ALPN and transport-parameter checks,
     /// then `complete_open` (split from it for the rlimit). `o` is the connection the call began on; only `now` and
     /// `chal_used` have moved since.
@@ -2172,6 +2177,11 @@ impl Connection {
         self.complete_checked_b(alpn, rand, Ghost(*old(self)), Tracked(bud));
     }
 
+    //= https://www.rfc-editor.org/rfc/rfc9001#section-8.1
+    //# When using ALPN, endpoints MUST immediately close a connection (see
+    //# Section 10.2 of [QUIC-TRANSPORT]) with a no_application_protocol TLS
+    //# alert (QUIC error code 0x0178; see Section 4.8) if an application
+    //# protocol is not negotiated.
     /// `on_handshake_complete_body_b` past its phase check (split as `complete_checked`).
     #[verifier::spinoff_prover]
     fn complete_checked_b(&mut self, alpn: &[u8], rand: &[u8; RAND_LEN], Ghost(o): Ghost<Connection>, Tracked(bud): Tracked<&mut Budget>)
