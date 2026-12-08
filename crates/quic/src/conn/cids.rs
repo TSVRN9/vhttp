@@ -2999,7 +2999,6 @@ impl Connection {
             // The CRYPTO context's set update (`on_data_acked_b`), one sending-part worker call (L-QS-1).
             old(bud).n() - final(bud).n() <= c_ack_part(),
     {
-        proof { reveal(Connection::rec_kept); }
         proof { reveal(parts::wf_parts); }
         proof {
             Connection::lemma_report_held(*old(self), k, frame_of_desc(*d));
@@ -3048,6 +3047,9 @@ impl Connection {
         self.pend = Ghost(np);
         proof {
             Connection::lemma_rx_measure_le(*old(self), *self);
+        }
+        proof {
+            assert(Connection::rec_kept(*old(self), *self)) by { reveal(Connection::rec_kept); }
         }
     }
 
@@ -3296,7 +3298,6 @@ impl Connection {
             old(bud).n() - final(bud).n() <= c_ack_part(),
             final(self).budgeted() == old(self).budgeted(),
     {
-        proof { reveal(Connection::rec_kept); }
         proof { reveal(parts::wf_pieces); reveal(parts::wf_parts); }
         proof {
             Connection::lemma_report_held(*old(self), k, frame_of_desc(*d));
@@ -3344,6 +3345,9 @@ impl Connection {
         self.pend = Ghost(np);
         proof {
             Connection::lemma_rx_measure_le(*old(self), *self);
+        }
+        proof {
+            assert(Connection::rec_kept(*old(self), *self)) by { reveal(Connection::rec_kept); }
         }
     }
 }
