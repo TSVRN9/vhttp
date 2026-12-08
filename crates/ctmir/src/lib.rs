@@ -55,4 +55,6 @@ pub mod taint_x;
 pub mod taint_run;
 pub mod taint_flow;
 pub mod taint_len;
+pub mod taint_lw;
+pub mod taint_org;
 pub mod taint_vd;
