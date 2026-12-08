@@ -1134,6 +1134,51 @@ impl Connection {
             }
             return Ghost(0);
         }
+        self.complete_checked(alpn, rand, Ghost(*old(self)))
+    }
+
+    /// `on_handshake_complete_body` on an open connection not yet complete: the ALPN and transport-parameter checks,
+    /// then `complete_open` (split from it for the rlimit). `o` is the connection the call began on; only `now` and
+    /// `chal_used` have moved since.
+    #[verifier::spinoff_prover]
+    fn complete_checked(&mut self, alpn: &[u8], rand: &[u8; RAND_LEN], Ghost(o): Ghost<Connection>) -> (r: Ghost<nat>)
+        requires
+            o.wf(),
+            o.settled(),
+            *old(self) == (Connection { now: old(self).now, chal_used: old(self).chal_used, ..o }),
+            old(self).wf(),
+            old(self).settled(),
+            old(self).phase_spec() is Open,
+            !old(self).complete,
+        ensures
+            // CONN-IF (G1): the streams kept, or closed with no event (a close).
+            Connection::streams_opened(o, *final(self)),
+            final(self).rx_measure() <= o.rx_measure(),
+            // §8.1: an open, not yet complete connection whose ALPN is not `h3` closes with 0x0178.
+            o.phase_spec() is Open && !o.live(PacketKind::OneRtt) && alpn@ != seq![0x68u8, 0x33u8]
+                ==> final(self).phase_spec() is Closing
+                && final(self).close_spec() == Some((false, (CRYPTO_ERROR_BASE + 0x78) as u64, Seq::<u8>::empty())),
+            complete_close_ok(o, *final(self), alpn@),
+            final(self).wf(),
+            final(self).settled(),
+            final(self).out_log() == o.out_log(),
+            final(self).crypto_kept(o),
+            final(self).crypto_end_spec(PacketKind::Initial) == o.crypto_end_spec(PacketKind::Initial),
+            final(self).phase_spec() is Open ==> o.phase_spec() is Open,
+            drained_kept(*final(self), o),
+            final(self).phase_spec() is Open ==> final(self).live(PacketKind::OneRtt),
+            final(self).live(PacketKind::OneRtt) ==> crypto_drained(*final(self), PacketKind::Initial)
+                && crypto_drained(*final(self), PacketKind::Handshake),
+            // Initial's and Handshake's retires, only in the call that completes. Excluded: `discard`'s own (above),
+            // `issue_cids` and a close (`close_internal`): the cost sweep's other sites (9b4).
+            r@ <= (if !o.live(PacketKind::OneRtt) && final(self).live(PacketKind::OneRtt) {
+                2 * (crate::avl::c_join2() * 127 + 1 + c_sfree())
+            } else {
+                0
+            }),
+            final(self).budgeted() == o.budgeted(),
+    {
+        proof { reveal(parts::wf_parts); }
         // ALPN first: §8.1's close is owed whatever else is wrong.
         if let Err(c) = check_alpn(alpn) {
             self.close_internal(c);
@@ -1149,7 +1194,7 @@ impl Connection {
         let Ghost(c) = self.complete_open(rand);
         proof {
             reveal(crate::crx::crx_ok);
-            assert forall|k: PacketKind| #[trigger] crypto_drained(*old(self), k) implies crypto_drained(*self, k) by {
+            assert forall|k: PacketKind| #[trigger] crypto_drained(o, k) implies crypto_drained(*self, k) by {
                 assert(crypto_drained(sm, k));
             }
         }
@@ -2124,6 +2169,55 @@ impl Connection {
             }
             return;
         }
+        self.complete_checked_b(alpn, rand, Ghost(*old(self)), Tracked(bud));
+    }
+
+    /// `on_handshake_complete_body_b` past its phase check (split as `complete_checked`).
+    #[verifier::spinoff_prover]
+    fn complete_checked_b(&mut self, alpn: &[u8], rand: &[u8; RAND_LEN], Ghost(o): Ghost<Connection>, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            o.wf(),
+            o.settled(),
+            *old(self) == (Connection { now: old(self).now, chal_used: old(self).chal_used, ..o }),
+            old(self).wf(),
+            old(self).settled(),
+            old(self).phase_spec() is Open,
+            !old(self).complete,
+            old(bud).n() >= (if !o.live(PacketKind::OneRtt) {
+                2 * c_disc()
+            } else {
+                0
+            }),
+        ensures
+            // CONN-IF (G1): the streams kept, or closed with no event (a close).
+            Connection::streams_opened(o, *final(self)),
+            final(self).rx_measure() <= o.rx_measure(),
+            // §8.1: an open, not yet complete connection whose ALPN is not `h3` closes with 0x0178.
+            o.phase_spec() is Open && !o.live(PacketKind::OneRtt) && alpn@ != seq![0x68u8, 0x33u8]
+                ==> final(self).phase_spec() is Closing
+                && final(self).close_spec() == Some((false, (CRYPTO_ERROR_BASE + 0x78) as u64, Seq::<u8>::empty())),
+            complete_close_ok(o, *final(self), alpn@),
+            final(self).wf(),
+            final(self).settled(),
+            final(self).out_log() == o.out_log(),
+            final(self).crypto_kept(o),
+            final(self).crypto_end_spec(PacketKind::Initial) == o.crypto_end_spec(PacketKind::Initial),
+            final(self).phase_spec() is Open ==> o.phase_spec() is Open,
+            drained_kept(*final(self), o),
+            final(self).phase_spec() is Open ==> final(self).live(PacketKind::OneRtt),
+            final(self).live(PacketKind::OneRtt) ==> crypto_drained(*final(self), PacketKind::Initial)
+                && crypto_drained(*final(self), PacketKind::Handshake),
+            // Initial's and Handshake's retires, only in the call that completes. Excluded: `discard`'s own (above),
+            // `issue_cids` and a close (`close_internal`): the cost sweep's other sites (9b4).
+            old(bud).n() - final(bud).n() <= (if !o.live(PacketKind::OneRtt) && final(self).live(PacketKind::OneRtt) {
+                2 * c_disc()
+            } else {
+                0
+            }),
+            final(self).budgeted() == o.budgeted(),
+            Connection::rs_kept(o, *final(self)),
+    {
+        proof { reveal(parts::wf_parts); }
         // ALPN first: §8.1's close is owed whatever else is wrong.
         if let Err(c) = check_alpn(alpn) {
             self.close_internal(c);
@@ -2139,7 +2233,7 @@ impl Connection {
         self.complete_open_b(rand, Tracked(bud));
         proof {
             reveal(crate::crx::crx_ok);
-            assert forall|k: PacketKind| #[trigger] crypto_drained(*old(self), k) implies crypto_drained(*self, k) by {
+            assert forall|k: PacketKind| #[trigger] crypto_drained(o, k) implies crypto_drained(*self, k) by {
                 assert(crypto_drained(sm, k));
             }
         }
