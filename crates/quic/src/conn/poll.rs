@@ -18,7 +18,12 @@ impl Connection {
             conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
             Self::poll_stream_events_ensures(*old(self), *final(self), *old(out), *final(out)),
     {
-        self.poll_stream_events_body(out)
+        let ghost o_rk = *self;
+        let r_rk = {
+            self.poll_stream_events_body(out)
+        };
+        proof { lemma_rs_kept_view(o_rk, *self); }
+        r_rk
     }
 
     pub(super) fn poll_stream_events_body(&mut self, out: &mut Vec<StreamEvent>)
@@ -36,13 +41,18 @@ impl Connection {
             final(self).events_spec().len() == 0,
             final(self).keeps_later(*old(self)),
     {
-        let ghost o = *self;
-        let mut taken: Vec<StreamEvent> = Vec::new();
-        core::mem::swap(&mut self.events, &mut taken);
-        out.append(&mut taken);
-        proof {
-            self.lemma_keeps_streams(o);
-        }
+        let ghost o_rk = *self;
+        let r_rk = {
+            let ghost o = *self;
+            let mut taken: Vec<StreamEvent> = Vec::new();
+            core::mem::swap(&mut self.events, &mut taken);
+            out.append(&mut taken);
+            proof {
+                self.lemma_keeps_streams(o);
+            }
+        };
+        proof { lemma_rs_kept_view(o_rk, *self); }
+        r_rk
     }
 
     /// Moves `cid_updates` into `out`, then brings the registered reset tokens in line with

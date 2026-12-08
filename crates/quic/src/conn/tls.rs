@@ -842,7 +842,12 @@ impl Connection {
             conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
             Self::crypto_write_ensures(*old(self), *final(self), level, data),
     {
-        self.crypto_write_body(level, data)
+        let ghost o_rk = *self;
+        let r_rk = {
+            self.crypto_write_body(level, data)
+        };
+        proof { lemma_rs_kept_view(o_rk, *self); }
+        r_rk
     }
 
     #[verifier::spinoff_prover]
@@ -919,11 +924,16 @@ impl Connection {
             conn_peer_step(old(self).view_spec(), final(self).view_spec()),
             conn_limits_kept(old(self).view_spec(), final(self).view_spec()),
     {
-        let ghost o = *self;
-        self.on_peer_params_body(tp, now);
-        proof {
-            Connection::lemma_conn_opened(o, *self);
-        }
+        let ghost o_rk = *self;
+        let r_rk = {
+            let ghost o = *self;
+            self.on_peer_params_body(tp, now);
+            proof {
+                Connection::lemma_conn_opened(o, *self);
+            }
+        };
+        proof { lemma_rs_kept_view(o_rk, *self); }
+        r_rk
     }
 
     //= https://www.rfc-editor.org/rfc/rfc9000#section-7.3
@@ -1160,11 +1170,16 @@ impl Connection {
             conn_peer_step(old(self).view_spec(), final(self).view_spec()),
             conn_limits_kept(old(self).view_spec(), final(self).view_spec()),
     {
-        let ghost o = *self;
-        self.on_tls_alert_body(alert, now);
-        proof {
-            Connection::lemma_conn_opened(o, *self);
-        }
+        let ghost o_rk = *self;
+        let r_rk = {
+            let ghost o = *self;
+            self.on_tls_alert_body(alert, now);
+            proof {
+                Connection::lemma_conn_opened(o, *self);
+            }
+        };
+        proof { lemma_rs_kept_view(o_rk, *self); }
+        r_rk
     }
 
     //= https://www.rfc-editor.org/rfc/rfc9001#section-4.8
@@ -1269,7 +1284,12 @@ impl Connection {
             Connection::rs_kept(*old(self), *final(self)),
             conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
     {
-        self.discard_closed_body_b(Tracked(bud))
+        let ghost o_rk = *self;
+        let r_rk = {
+            self.discard_closed_body_b(Tracked(bud))
+        };
+        proof { lemma_rs_kept_view(o_rk, *self); }
+        r_rk
     }
 
     pub fn crypto_read_b(&mut self, level: PacketKind, max: u64, out: &mut CapVec<u8>, Tracked(bud): Tracked<&mut Budget>)
@@ -1289,7 +1309,12 @@ impl Connection {
             Connection::rs_kept(*old(self), *final(self)),
             conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
     {
-        self.crypto_read_body_b(level, max, out, Tracked(bud))
+        let ghost o_rk = *self;
+        let r_rk = {
+            self.crypto_read_body_b(level, max, out, Tracked(bud))
+        };
+        proof { lemma_rs_kept_view(o_rk, *self); }
+        r_rk
     }
 
     pub fn backlog_step_b(&mut self, Tracked(bud): Tracked<&mut Budget>)
@@ -1309,12 +1334,17 @@ impl Connection {
             Connection::rs_kept(*old(self), *final(self)),
             conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
     {
-        let ghost o = *self;
-        self.backlog_step_body_b(Tracked(bud));
-        proof {
-            Connection::lemma_conn_delivered(o, *self);
-            Connection::lemma_rec_step(o, *self);
-        }
+        let ghost o_rk = *self;
+        let r_rk = {
+            let ghost o = *self;
+            self.backlog_step_body_b(Tracked(bud));
+            proof {
+                Connection::lemma_conn_delivered(o, *self);
+                Connection::lemma_rec_step(o, *self);
+            }
+        };
+        proof { lemma_rs_kept_view(o_rk, *self); }
+        r_rk
     }
 
     pub fn free_teardown_b(&mut self, Tracked(bud): Tracked<&mut Budget>)
@@ -1329,7 +1359,12 @@ impl Connection {
             Connection::rs_kept(*old(self), *final(self)),
             conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
     {
-        self.free_teardown_body_b(Tracked(bud))
+        let ghost o_rk = *self;
+        let r_rk = {
+            self.free_teardown_body_b(Tracked(bud))
+        };
+        proof { lemma_rs_kept_view(o_rk, *self); }
+        r_rk
     }
 
     /// The requires is the input-only bound (T17-template (b)): the ensures' output-reading bound is at most it.
@@ -1356,11 +1391,16 @@ impl Connection {
             conn_peer_step(old(self).view_spec(), final(self).view_spec()),
             conn_limits_kept(old(self).view_spec(), final(self).view_spec()),
     {
-        let ghost o = *self;
-        self.on_handshake_complete_body_b(alpn, now, rand, Tracked(bud));
-        proof {
-            Connection::lemma_conn_opened(o, *self);
-        }
+        let ghost o_rk = *self;
+        let r_rk = {
+            let ghost o = *self;
+            self.on_handshake_complete_body_b(alpn, now, rand, Tracked(bud));
+            proof {
+                Connection::lemma_conn_opened(o, *self);
+            }
+        };
+        proof { lemma_rs_kept_view(o_rk, *self); }
+        r_rk
     }
 
     #[verifier::spinoff_prover]
@@ -1437,28 +1477,33 @@ impl Connection {
     {
         hide(crate::reassembly::rfc_received);
         hide(crate::reassembly::rfc_contiguous);
-        proof { reveal(parts::wf_parts); }
-        proof {
-            reveal(crate::crx::crx_ok);
-            self.crx_i.lemma_wf();
-            self.crx_h.lemma_wf();
-            self.crx_1.lemma_wf();
-        }
-        // Each store moves to its teardown slot, no byte copied or freed here (`free_teardown`).
-        self.crx_i.retire_b(Tracked(bud));
-        self.crx_h.retire_b(Tracked(bud));
-        self.crx_1.retire_b(Tracked(bud));
-        proof {
-            lemma_backlog3(old(self).crx_i, old(self).crx_h, old(self).crx_1);
-            lemma_backlog3(self.crx_i, self.crx_h, self.crx_1);
-            assert forall|k: PacketKind| #[trigger] crypto_drained(*self, k) by {
-                match k {
-                    PacketKind::Initial => {},
-                    PacketKind::Handshake => {},
-                    PacketKind::OneRtt => {},
+        let ghost o_rk = *self;
+        let r_rk = {
+            proof { reveal(parts::wf_parts); }
+            proof {
+                reveal(crate::crx::crx_ok);
+                self.crx_i.lemma_wf();
+                self.crx_h.lemma_wf();
+                self.crx_1.lemma_wf();
+            }
+            // Each store moves to its teardown slot, no byte copied or freed here (`free_teardown`).
+            self.crx_i.retire_b(Tracked(bud));
+            self.crx_h.retire_b(Tracked(bud));
+            self.crx_1.retire_b(Tracked(bud));
+            proof {
+                lemma_backlog3(old(self).crx_i, old(self).crx_h, old(self).crx_1);
+                lemma_backlog3(self.crx_i, self.crx_h, self.crx_1);
+                assert forall|k: PacketKind| #[trigger] crypto_drained(*self, k) by {
+                    match k {
+                        PacketKind::Initial => {},
+                        PacketKind::Handshake => {},
+                        PacketKind::OneRtt => {},
+                    }
                 }
             }
-        }
+        };
+        proof { lemma_rs_kept_view(o_rk, *self); }
+        r_rk
     }
 
     #[verifier::spinoff_prover]
@@ -2116,7 +2161,12 @@ impl Connection {
             Connection::rs_kept(*old(self), *final(self)),
             conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
     {
-        self.crypto_write_body_b(level, data, Tracked(bud))
+        let ghost o_rk = *self;
+        let r_rk = {
+            self.crypto_write_body_b(level, data, Tracked(bud))
+        };
+        proof { lemma_rs_kept_view(o_rk, *self); }
+        r_rk
     }
 
     #[verifier::spinoff_prover]

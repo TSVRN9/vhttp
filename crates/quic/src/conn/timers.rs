@@ -1661,7 +1661,12 @@ impl Connection {
             Connection::rs_kept(*old(self), *final(self)),
             conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
     {
-        self.on_timeout_body_b(now, rand, Tracked(bud))
+        let ghost o_rk = *self;
+        let r_rk = {
+            self.on_timeout_body_b(now, rand, Tracked(bud))
+        };
+        proof { lemma_rs_kept_view(o_rk, *self); }
+        r_rk
     }
 
     #[verifier::spinoff_prover]

@@ -1322,8 +1322,13 @@ impl Connection {
             conn_peer_step(old(self).view_spec(), final(self).view_spec()),
             conn_limits_kept(old(self).view_spec(), final(self).view_spec()),
     {
-        self.on_datagram_body_b(path, datagram_len, packets, error, now, rand, Tracked(bud));
-        proof { Connection::lemma_conn_rx(*old(self), *self); }
+        let ghost o_rk = *self;
+        let r_rk = {
+            self.on_datagram_body_b(path, datagram_len, packets, error, now, rand, Tracked(bud));
+            proof { Connection::lemma_conn_rx(*old(self), *self); }
+        };
+        proof { lemma_rs_kept_view(o_rk, *self); }
+        r_rk
     }
 
     #[verifier::spinoff_prover]

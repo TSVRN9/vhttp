@@ -28,14 +28,13 @@ impl Connection {
     /// `Ok(0)` with nothing changed when none of it does. `Err` unless Open with streams, or for a
     /// stream that cannot be written.
     #[verifier::spinoff_prover]
-    pub fn stream_write(&mut self, id: u64, data: &[u8], fin: bool) -> (r: Result<usize, ()>)
+    pub(super) fn stream_write_body(&mut self, id: u64, data: &[u8], fin: bool) -> (r: Result<usize, ()>)
         requires
             old(self).wf(),
             old(self).settled(),
         ensures
             final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
-            conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
             Self::stream_write_ensures(*old(self), *final(self), id, data, fin, r),
     {
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
@@ -80,6 +79,25 @@ impl Connection {
             assert(self.settled());
             assert(self.out_log() == o.out_log());
             assert(self.events_spec() == o.events_spec());
+            lemma_rs_kept_view(o, *self);
+        }
+        r
+    }
+
+    pub fn stream_write(&mut self, id: u64, data: &[u8], fin: bool) -> (r: Result<usize, ()>)
+        requires
+            old(self).wf(),
+            old(self).settled(),
+        ensures
+            final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
+            conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
+            Self::stream_write_ensures(*old(self), *final(self), id, data, fin, r),
+    {
+        let ghost o = *self;
+        let r = self.stream_write_body(id, data, fin);
+        proof {
+            lemma_rs_kept_view(o, *self);
         }
         r
     }
@@ -101,7 +119,12 @@ impl Connection {
             conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
             Self::stream_reset_ensures(*old(self), *final(self), id, code),
     {
-        self.stream_reset_body(id, code)
+        let ghost o_rk = *self;
+        let r_rk = {
+            self.stream_reset_body(id, code)
+        };
+        proof { lemma_rs_kept_view(o_rk, *self); }
+        r_rk
     }
 
     #[verifier::spinoff_prover]
@@ -147,11 +170,16 @@ impl Connection {
             conn_peer_step(old(self).view_spec(), final(self).view_spec()),
             conn_limits_kept(old(self).view_spec(), final(self).view_spec()),
     {
-        let ghost o = *self;
-        self.stream_stop_sending_body(id, code);
-        proof {
-            Connection::lemma_conn_quiet(o, *self);
-        }
+        let ghost o_rk = *self;
+        let r_rk = {
+            let ghost o = *self;
+            self.stream_stop_sending_body(id, code);
+            proof {
+                Connection::lemma_conn_quiet(o, *self);
+            }
+        };
+        proof { lemma_rs_kept_view(o_rk, *self); }
+        r_rk
     }
 
     #[verifier::spinoff_prover]
@@ -198,11 +226,16 @@ impl Connection {
             conn_limits_kept(old(self).view_spec(), final(self).view_spec()),
             final(self).rx_measure() <= old(self).rx_measure(),
     {
-        let ghost o = *self;
-        self.stream_release_body(id);
-        proof {
-            Connection::lemma_conn_released(o, *self, id);
-        }
+        let ghost o_rk = *self;
+        let r_rk = {
+            let ghost o = *self;
+            self.stream_release_body(id);
+            proof {
+                Connection::lemma_conn_released(o, *self, id);
+            }
+        };
+        proof { lemma_rs_kept_view(o_rk, *self); }
+        r_rk
     }
 
     #[verifier::spinoff_prover]
@@ -257,11 +290,16 @@ impl Connection {
             conn_peer_step(old(self).view_spec(), final(self).view_spec()),
             conn_limits_kept(old(self).view_spec(), final(self).view_spec()),
     {
-        let ghost o = *self;
-        self.on_reset_candidate_body(tail, now);
-        proof {
-            Connection::lemma_conn_opened(o, *self);
-        }
+        let ghost o_rk = *self;
+        let r_rk = {
+            let ghost o = *self;
+            self.on_reset_candidate_body(tail, now);
+            proof {
+                Connection::lemma_conn_opened(o, *self);
+            }
+        };
+        proof { lemma_rs_kept_view(o_rk, *self); }
+        r_rk
     }
 
     //= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.1
@@ -408,15 +446,20 @@ impl Connection {
             Connection::rs_kept(*old(self), *final(self)),
             conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
     {
-        let ghost o = *self;
-        let r = self.stream_write_core_b(id, data, fin, Tracked(bud));
-        proof {
-            if r is Err {
-                Connection::lemma_write_refused(o, id, data@.len());
+        let ghost o_rk = *self;
+        let r_rk = {
+            let ghost o = *self;
+            let r = self.stream_write_core_b(id, data, fin, Tracked(bud));
+            proof {
+                if r is Err {
+                    Connection::lemma_write_refused(o, id, data@.len());
+                }
+                Connection::lemma_conn_app(o, *self, write_fin(id, data@.len(), fin, r), None);
             }
-            Connection::lemma_conn_app(o, *self, write_fin(id, data@.len(), fin, r), None);
-        }
-        r
+            r
+        };
+        proof { lemma_rs_kept_view(o_rk, *self); }
+        r_rk
     }
 
     #[verifier::spinoff_prover]
@@ -598,11 +641,16 @@ impl Connection {
             Connection::rs_kept(*old(self), *final(self)),
             conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
     {
-        let ghost o = *self;
-        self.stream_reset_body_b(id, code, Tracked(bud));
-        proof {
-            Connection::lemma_conn_app(o, *self, None, Some(id));
-        }
+        let ghost o_rk = *self;
+        let r_rk = {
+            let ghost o = *self;
+            self.stream_reset_body_b(id, code, Tracked(bud));
+            proof {
+                Connection::lemma_conn_app(o, *self, None, Some(id));
+            }
+        };
+        proof { lemma_rs_kept_view(o_rk, *self); }
+        r_rk
     }
 
     #[verifier::spinoff_prover]
@@ -652,11 +700,16 @@ impl Connection {
             Connection::rs_kept(*old(self), *final(self)),
             conn_rec_kept(old(self).view_spec(), final(self).view_spec()),
     {
-        let ghost o = *self;
-        self.stream_release_body_b(id, Tracked(bud));
-        proof {
-            Connection::lemma_conn_released(o, *self, id);
-        }
+        let ghost o_rk = *self;
+        let r_rk = {
+            let ghost o = *self;
+            self.stream_release_body_b(id, Tracked(bud));
+            proof {
+                Connection::lemma_conn_released(o, *self, id);
+            }
+        };
+        proof { lemma_rs_kept_view(o_rk, *self); }
+        r_rk
     }
 
     #[verifier::spinoff_prover]

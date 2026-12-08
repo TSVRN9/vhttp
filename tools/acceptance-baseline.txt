@@ -111,5 +111,6 @@ quic::Connection::on_frame_b split-of quic::Connection::on_frame
 quic::Connection::on_frames_b split-of quic::Connection::on_frames
 quic::Connection::on_packet_b split-of quic::Connection::on_packet
 quic::Connection::on_stream_frame_b split-of quic::Connection::on_stream_frame
+quic::Connection::stream_write_body split-of quic::Connection::stream_write
 quic::Connection::stream_write_core_b split-of quic::Connection::stream_write
 quic::Connection::stream_write_part_b split-of quic::Connection::stream_write_core_b

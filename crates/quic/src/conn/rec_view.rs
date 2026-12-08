@@ -39,6 +39,7 @@ pub open spec fn conn_rec_step(old: SpecConn, new: SpecConn) -> bool {
 
 /// An op that does not send leaves the recovery's weight no higher (QC6CUT2-R3): batching, a pump step, a discard
 /// (`api::recovery::rec_weight`).
+#[verifier::opaque]
 pub open spec fn conn_rec_kept(old: SpecConn, new: SpecConn) -> bool {
     v_rec_measure(new) <= v_rec_measure(old)
 }
@@ -52,6 +53,25 @@ pub open spec fn rs_idle(rs: Option<RecSpaces>) -> bool {
         &&& r.view().teardown == 0
         &&& forall|k: PacketKind| #[trigger] r.store(k).ents().len() == 0
     }
+}
+
+/// `rs_kept` is `conn_rec_kept` over the views. Broadcast inside conn only (the modules that ensure it), so the
+/// relation stays opaque to quictls.
+pub proof fn lemma_rs_kept_view(o: Connection, c: Connection)
+    requires
+        Connection::rs_kept(o, c),
+    ensures
+        #[trigger] conn_rec_kept(o.view_spec(), c.view_spec()),
+{
+    reveal(conn_rec_kept);
+}
+
+/// A view is `conn_rec_kept` of itself (the satisfiability witnesses' no-op steps).
+pub proof fn lemma_rec_kept_refl(z: SpecConn)
+    ensures
+        conn_rec_kept(z, z),
+{
+    reveal(conn_rec_kept);
 }
 
 impl Connection {

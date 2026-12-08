@@ -431,6 +431,7 @@ impl<'a> QuicServer<'a> {
         }
     }
 
+    #[verifier::spinoff_prover]
     pub(super) fn pump_crypto_b(&mut self, now: u64, r: &Rand, was: bool, Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),

@@ -202,11 +202,16 @@ impl Connection {
             conn_peer_step(old(self).view_spec(), final(self).view_spec()),
             conn_limits_kept(old(self).view_spec(), final(self).view_spec()),
     {
-        let ghost o = *self;
-        self.close_body(code, app, reason, now);
-        proof {
-            Connection::lemma_conn_opened(o, *self);
-        }
+        let ghost o_rk = *self;
+        let r_rk = {
+            let ghost o = *self;
+            self.close_body(code, app, reason, now);
+            proof {
+                Connection::lemma_conn_opened(o, *self);
+            }
+        };
+        proof { lemma_rs_kept_view(o_rk, *self); }
+        r_rk
     }
 
     //= https://www.rfc-editor.org/rfc/rfc9000#section-10.2.1
