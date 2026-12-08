@@ -101,7 +101,7 @@ fn sign_ecdsa(d: &[u8; 32], content: &Vec<u8>) -> (r: (Option<Vec<u8>>, Ghost<na
             let Ghost(w2) = serialize_ecdsa_der_cap(&rs, &mut der);
             assert(spec_ecdsa_p256_sha256_sign(d@, content@) == Some(rs@));
             assert(der@ == spec_ecdsa_der(rs@));
-            (Some(der.into_vec()), Ghost(w@ + w1 + (dl + 1) + w2))
+            (Some(der.into_vec()), Ghost((w@ + w1 + (dl + 1) + w2) as nat))
         },
     }
 }
@@ -131,8 +131,8 @@ pub fn sign_cv(key: &SigningKey, th: &[u8; 32], salt: &[u8; 32]) -> (res: (Resul
                 assert(c_cv_content() + c_sign_ecdsa() <= c_sign_pk()) by (compute);
             }
             match sign_ecdsa(d, &content) {
-                (Some(s), Ghost(w)) => (s, Ghost(wc + w)),
-                (None, Ghost(w)) => return (Err(ALERT_INTERNAL_ERROR), Ghost(wc + w)),
+                (Some(s), w) => (s, Ghost(wc + w@)),
+                (None, w) => return (Err(ALERT_INTERNAL_ERROR), Ghost(wc + w@)),
             }
         },
         SigningKey::Rsa(k) => {
