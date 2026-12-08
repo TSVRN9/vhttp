@@ -248,6 +248,93 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         }
     }
 
+    /// One try of `flush`: `given` bytes of the front entry from its offset (FIN with them if they reach its end and it
+    /// has FIN). The entry is then popped (written whole, or refused: H34-R2) and its request stream released if h3
+    /// let go of it (`release_done`); or it moves to the back at its new offset (returned).
+    fn flush_front(&mut self, given: usize, Tracked(b): Tracked<&mut Budget>) -> (r: (bool, Ghost<nat>))
+        requires
+            old(self).wf(),
+            old(self).pend.view().len() > 0,
+            old(self).pend.view()[0].off + given <= old(self).pend.view()[0].data.len(),
+            old(b).n() >= x_fstep() + x_conn(given as nat),
+        ensures
+            final(self).wf(),
+            pump_kept(final(self).conn.view(), old(self).conn.view()),
+            final(self).conn.view().v_events_spec() == old(self).conn.view().v_events_spec(),
+            final(self).h3.view() == old(self).h3.view(),
+            final(self).started == old(self).started,
+            final(self).emitted@ == old(self).emitted@,
+            final(self).goaways == old(self).goaways,
+            r.0 ==> final(self).pend.view() == old(self).pend.view().skip(1),
+            !r.0 ==> final(self).pend.view() == pq_rotated(old(self).pend.view(), r.1@),
+            old(b).n() - final(b).n() <= x_fstep() + x_conn(given as nat),
+    {
+        let ghost v0 = self.pend.view();
+        let (id, off, dlen, fin) = {
+            let e = self.pend.at(0);
+            (e.id, e.off, e.data.len(), e.fin)
+        };
+        proof {
+            lemma_conn_cost_values();
+            assert(h3s_entry_ok(self.conn.view(), self.h3.view(), self.es@, v0[0].id, v0[0].data.len()));
+        }
+        let rest = dlen - off;
+        let fin_now = fin && given == rest;
+        tick(Tracked(b), F_STEP);
+        let ghost c0 = self.conn.view();
+        let r = {
+            let e = self.pend.at(0);
+            let sl = slice_subrange(e.data.as_slice(), off, off + given);
+            self.conn.stream_write(id, sl, fin_now, Tracked(b))
+        };
+        proof {
+            self.conn.lemma_wf();
+            lemma_rx_step_of_by(c0, self.conn.view(), write_fin(id, given as nat, fin_now, r), None);
+            lemma_g_step(c0, self.conn.view(), self.h3.view(), self.es@, self.pend.view());
+            lemma_pump_kept_write(c0, self.conn.view(), id, v0[0].data.subrange(off as int, (off + given) as int), fin_now, r);
+        }
+        self.es = Ghost(h3s_es_next(c0, self.conn.view(), self.es@));
+        let done = match r {
+            Ok(w) => given == rest && w == given,
+            Err(_) => true,
+        };
+        let ghost c1 = self.conn.view();
+        proof {
+            assert(h3s_entry_ok(c1, self.h3.view(), self.es@, v0[0].id, v0[0].data.len()));
+        }
+        if done {
+            self.pend.pop_front();
+            proof {
+                lemma_within_skip1(v0);
+                lemma_pend_within(c1, self.h3.view(), self.es@, v0, self.pend.view(), Seq::empty());
+                lemma_qsize_within(v0, self.pend.view(), self.goaways as nat);
+                assert forall|j: int| 0 <= j < v0.skip(1).len() implies (#[trigger] v0.skip(1)[j]).id != id by {
+                    assert(v0.skip(1)[j] == v0[j + 1]);
+                    assert(!pq_same(v0, 0, j + 1));
+                }
+            }
+            if id % 4 == 0 {
+                self.release_done(id, Tracked(b));
+                proof {
+                    lemma_pump_kept_trans(self.conn.view(), c1, c0);
+                }
+            }
+            (true, Ghost(0))
+        } else {
+            let w = match r {
+                Ok(w) => w,
+                Err(_) => 0,
+            };
+            self.pend.rotate(off + w);
+            proof {
+                lemma_within_rotated(v0, (off + w) as nat);
+                lemma_pend_within(c1, self.h3.view(), self.es@, v0, self.pend.view(), Seq::empty());
+                lemma_qsize_within(v0, self.pend.view(), self.goaways as nat);
+            }
+            (false, Ghost((off + w) as nat))
+        }
+    }
+
     /// Hands the pending queue's writes to the connection, round robin from the cursor: at most `B_PUMP` bytes in all
     /// and `F_CALLS` calls. FIN goes with the slice that reaches an entry's end; an entry the connection refuses is
     /// dropped (H34-R2); a fully handed-over entry is removed. A request stream whose entry left is released in the
@@ -305,9 +392,9 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             decreases F_CALLS - tries,
         {
             let ghost v0 = self.pend.view();
-            let (id, off, dlen, fin) = {
+            let (id, off, dlen) = {
                 let e = self.pend.at(0);
-                (e.id, e.off, e.data.len(), e.fin)
+                (e.id, e.off, e.data.len())
             };
             proof {
                 assert(v0[0].off <= v0[0].data.len());
@@ -320,87 +407,34 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             let rest = dlen - off;
             let allow = left - 256 * (F_CALLS - tries - 1);
             let given = if rest < allow { rest } else { allow };
-            let fin_now = fin && given == rest;
+            let ghost c1 = self.conn.view();
             let ghost b_in = b.n();
-            tick(Tracked(b), F_STEP);
-            let ghost c0 = self.conn.view();
-            let ghost bb = b.n();
             proof {
                 lemma_conn_cost_values();
                 assert(F_STEP == 112);
-                assert(bb == b_in - 112);
                 assert(given <= left);
                 assert(0x4_0000 * (given as nat + 1) <= 0x4_0000 * (left as nat + (F_CALLS - tries) as nat)) by (nonlinear_arith)
                     requires given <= left, F_CALLS - tries >= 1;
                 assert(x_conn(given as nat) == 0x4_0000 * (given as nat + 1));
+                assert((F_CALLS - tries) as nat * x_fstep() >= x_fstep()) by (nonlinear_arith)
+                    requires F_CALLS - tries >= 1;
             }
-            let r = {
-                let e = self.pend.at(0);
-                let sl = slice_subrange(e.data.as_slice(), off, off + given);
-                self.conn.stream_write(id, sl, fin_now, Tracked(b))
-            };
+            let (done, Ghost(noff)) = self.flush_front(given, Tracked(b));
             proof {
-                self.conn.lemma_wf();
-                lemma_rx_step_of_by(c0, self.conn.view(), write_fin(id, given as nat, fin_now, r), None);
-                lemma_g_step(c0, self.conn.view(), self.h3.view(), self.es@, self.pend.view());
-                lemma_pump_kept_write(c0, self.conn.view(), id, v0[0].data.subrange(off as int, (off + given) as int), fin_now, r);
-                lemma_pump_kept_trans(self.conn.view(), c0, c_init);
-            }
-            self.es = Ghost(h3s_es_next(c0, self.conn.view(), self.es@));
-            let done = match r {
-                Ok(w) => given == rest && w == given,
-                Err(_) => true,
-            };
-            let ghost c1 = self.conn.view();
-            let ghost bw = b.n();
-            proof {
-                assert(h3s_entry_ok(c1, self.h3.view(), self.es@, v0[0].id, v0[0].data.len()));
-                assert(bb - bw <= x_conn(given as nat));
-            }
-            if done {
-                self.pend.pop_front();
-                proof {
-                    lemma_within_skip1(v0);
-                    lemma_pend_within(c1, self.h3.view(), self.es@, v0, self.pend.view(), Seq::empty());
-                    lemma_qsize_within(v0, self.pend.view(), self.goaways as nat);
-                    assert forall|j: int| 0 <= j < v0.skip(1).len() implies (#[trigger] v0.skip(1)[j]).id != id by {
-                        assert(v0.skip(1)[j] == v0[j + 1]);
-                        assert(!pq_same(v0, 0, j + 1));
-                    }
+                lemma_pump_kept_trans(self.conn.view(), c1, c_init);
+                if done {
                     if tries < v_init.len() {
                         assert(v0.skip(1) =~= v_init.skip(tries as int + 1) + nd);
                     }
-                    assert((F_CALLS - tries) as nat * x_fstep() >= x_fstep()) by (nonlinear_arith)
-                        requires F_CALLS - tries >= 1;
-                }
-                if id % 4 == 0 {
-                    self.release_done(id, Tracked(b));
-                    proof {
-                        lemma_pump_kept_trans(self.conn.view(), c1, c_init);
-                    }
-                }
-            } else {
-                let w = match r {
-                    Ok(w) => w,
-                    Err(_) => 0,
-                };
-                self.pend.rotate(off + w);
-                proof {
-                    lemma_within_rotated(v0, (off + w) as nat);
-                    lemma_pend_within(c1, self.h3.view(), self.es@, v0, self.pend.view(), Seq::empty());
-                    lemma_qsize_within(v0, self.pend.view(), self.goaways as nat);
-                    let x = SpecPending { off: (off + w) as nat, ..v0[0] };
+                } else {
+                    let x = SpecPending { off: noff, ..v0[0] };
                     if tries < v_init.len() {
-                        assert(pq_rotated(v0, (off + w) as nat) =~= v_init.skip(tries as int + 1) + nd.push(x));
+                        assert(pq_rotated(v0, noff) =~= v_init.skip(tries as int + 1) + nd.push(x));
                     }
                     nd = nd.push(x);
                 }
-            }
-            proof {
                 att = att.push(id);
-            }
-            proof {
-                assert(bw - b.n() <= x_rel());
+                assert(b_in - b.n() <= x_fstep() + x_conn(given as nat));
                 assert((F_CALLS - (tries + 1)) as nat * x_fstep() == (F_CALLS - tries) as nat * x_fstep() - x_fstep()) by (nonlinear_arith)
                     requires F_CALLS - tries >= 1;
             }
