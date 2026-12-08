@@ -47,7 +47,7 @@
 # naming no struct field of a length's type in any dump (stale) or that no read of a tainted value relies on (needless),
 # and a `fresh` entry naming no fn with no body in any dump (stale) or without which the check still passes (needless)
 # fail the check (no stale entries). Paths are ct_keys (drop glue: the instance name), as in the manifests. The counts of
-# `exclude`, `public`, `length` and `fresh` lines may only fall: tools/ct-driver/taint-ratchet.txt pins them
+# `exclude`, `public`, `length`, `fresh` and `verdict` lines may only fall: tools/ct-driver/taint-ratchet.txt pins them
 # (scripts/taint-ratchet.sh, in ct-check.sh).
 
 # ---- sources
