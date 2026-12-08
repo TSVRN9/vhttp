@@ -323,9 +323,9 @@ pub open spec fn rx_cap() -> nat {
     rx_cap_q() + rx_cap_d() + max_entries() + 1 + 2 * rx_cap_c()
 }
 
-/// A full stream queue of windows, and every live sending part's weighted nodes.
+/// A full stream queue, and every entry's delivery weight (EVCAP-R4b: two windows, a FIN and two queued events).
 pub open spec fn rx_cap_q() -> nat {
-    (IDQ_CAP * (MAX_RECV_WINDOW + 1)) as nat
+    (IDQ_CAP * (2 * MAX_RECV_WINDOW + 4)) as nat
 }
 
 /// The dead streams' measure (`DeadStreams::lemma_measure`), which bounds the live parts' weight too.

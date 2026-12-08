@@ -285,6 +285,18 @@ pub open spec fn recv_pending(s: SpecRecv) -> nat {
     }
 }
 
+/// A receiving part's delivery weight (D13's measure, EVCAP-R4): twice its bytes past delivery, one while its FIN
+/// waits to be delivered, and one per event of it queued for the application. A delivery never raises it, and
+/// leaves the part gated or with nothing to deliver (`lemma_deliver_wt`); `poll_stream_events` taking an event
+/// lowers it by one, which pays for the part's return to the delivery queue.
+pub open spec fn rx_wt(s: SpecRecv) -> nat {
+    2 * recv_pending(s) + (if s.state is DataRecvd {
+        1nat
+    } else {
+        0nat
+    }) + recv_queued(s).len()
+}
+
 //= https://www.rfc-editor.org/rfc/rfc9000#section-3.2
 //# It is possible that all stream data has already been received when a
 //# RESET_STREAM is received (that is, in the "Data Recvd" state).
@@ -981,6 +993,48 @@ pub proof fn lemma_deliver_progress(id: u64, s: SpecRecv, max: nat)
     let m = rfc_received(s.ins);
     lemma_contiguous_exists(m);
     lemma_contiguous_le(m, s.high);
+}
+
+/// A delivery never raises the delivery weight, and leaves nothing ready: it emitted an event (so the part waits
+/// for `poll_stream_events`), or there was nothing to deliver.
+pub proof fn lemma_deliver_wt(id: u64, s: SpecRecv, max: nat)
+    requires
+        recv_inv(id, s),
+        max >= 1,
+    ensures
+        rx_wt(recv_deliver(id, s, max)) <= rx_wt(s),
+        !recv_ready(recv_deliver(id, s, max)),
+        recv_deliver(id, s, max).taken == s.taken,
+{
+    reveal(recv_deliver);
+    let s2 = recv_deliver(id, s, max);
+    if terminal(s.state) || s.taken < s.events.len() {
+        return;
+    }
+    let m = rfc_received(s.ins);
+    lemma_contiguous_exists(m);
+    lemma_contiguous_le(m, s.high);
+    if s2.events.len() > s.events.len() {
+        assert(s2.events =~= s.events.push(s2.events.last()));
+        assert(recv_queued(s2) =~= recv_queued(s).push(s2.events.last()));
+    } else {
+        assert(s2.events == s.events);
+    }
+}
+
+/// Taking an event lowers the delivery weight by one, and changes nothing a delivery reads but the gate.
+pub proof fn lemma_take_wt(id: u64, s: SpecRecv)
+    requires
+        recv_inv(id, s),
+        s.taken < s.events.len(),
+    ensures
+        rx_wt(recv_take(s)) + 1 == rx_wt(s),
+        recv_take(s).state == s.state,
+        recv_take(s).events == s.events,
+        recv_pending(recv_take(s)) == recv_pending(s),
+        recv_take(s).taken == s.taken + 1,
+{
+    lemma_take_bytes(id, s);
 }
 
 /// One more input, in terms of the fold.

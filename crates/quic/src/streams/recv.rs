@@ -222,7 +222,6 @@ impl Streams {
         let (Ghost(cr), Ghost(cg0)) = self.gc(k, Ghost(i));
         let ghost cg = cr + cg0;
         proof {
-            lemma_backlog_same(s2, *self);
             lemma_gc_one(cg, s2.n_entries(), self.n_entries());
             lemma_deliver_step(s0, s2, *self, x, ev0, ev@);
         }
@@ -1461,7 +1460,6 @@ impl Streams {
         let ghost b2 = bud.n();
         self.gc_b(k, Ghost(i), Tracked(bud));
         proof {
-            lemma_backlog_same(s2, *self);
             lemma_gc_one_b(b2, bud.n(), s2.n_entries(), self.n_entries());
             lemma_deliver_step(s0, s2, *self, x, ev0, ev@);
         }

@@ -142,8 +142,7 @@ pub(super) proof fn lemma_release_post(s0: Streams, s2: Streams, id: u64)
         s2.fins == s0.fins,
         s2.resets == s0.resets,
         s2.failed == s0.failed,
-        s2.q == s0.q,
-        s2.td_weight() == s0.td_weight(),
+        s2.measure() <= s0.measure(),
         forall|j: u64| #[trigger] s2.rx_trace(j) == s0.rx_trace(j),
         tx_kept_but(s0, s2, None),
         forall|j: u64| #[trigger] s2.is_removed(j) == (s0.is_removed(j) || (j == id && s2.is_removed(id))),
@@ -156,9 +155,6 @@ pub(super) proof fn lemma_release_post(s0: Streams, s2: Streams, id: u64)
     s2.lemma_rx_history();
     s2.lemma_tx_history();
     assert forall|x: u64| #[trigger] s2.rx_spec(x).events == s0.rx_spec(x).events by {}
-    assert forall|j: u64| #[trigger] recv_pending(s2.rx_spec(j)) == recv_pending(s0.rx_spec(j)) by {}
-    lemma_backlog_pending(s0, s2);
-    assert(s2.measure() == s0.measure());
     assert forall|x: u64| #[trigger] s0.fin_sent(x) implies s2.fin_sent(x) by {}
     assert forall|x: u64| #[trigger] s0.send_reset(x) implies s2.send_reset(x) by {}
 }
