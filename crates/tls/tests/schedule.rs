@@ -46,7 +46,7 @@ fn rfc8448_s5_hrr() {
     let ks = &exts.iter().find(|e| e.0 == 0x33).unwrap().1;
     assert_eq!(&ks[2..4], &[0x00, 0x17]);
     let n = u16::from_be_bytes([ks[4], ks[5]]) as usize;
-    let z = p256_ecdh(&d, &ks[6..6 + n]).unwrap();
+    let z = p256_ecdh(&d, &ks[6..6 + n]).0.unwrap();
     assert_eq!(z, s32("c142ce13ca11b5c2233652e63ad3d97844f1621fbfb9de69d547dc8fedeabeb4"));
     let mh = message_hash(R5_CH1);
     assert_eq!(mh.as_slice(), hex("fe000020de7420cc7426d2f6b221edcc9c4bdc9bb0ab048b3ddd2411da7e3a01baea6c7e"));

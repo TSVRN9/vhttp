@@ -237,33 +237,40 @@ pub open spec fn c_scalar_mult() -> nat {
 /// SEC 1 v2 §3.3.1; verified against spec_p256_ecdh.
 #[inline(never)]
 #[ct::secret(d)] #[ct::public(peer)]
-pub fn p256_ecdh(d: &[u8], peer: &[u8]) -> (r: Option<[u8; 32]>)
+pub fn p256_ecdh(d: &[u8], peer: &[u8]) -> (r: (Option<[u8; 32]>, Ghost<nat>))
     requires
         d@.len() == 32,
     ensures
-        r.deep_view() == spec_p256_ecdh(d@, peer@),
+        r.0.deep_view() == spec_p256_ecdh(d@, peer@),
+        r.1@ <= c_p256_ecdh(),
+        r.0 is Some ==> r.1@ == c_p256_ecdh(),
 {
     hide(point_add);
     hide(scalar_mult);
     hide(finv);
     // ct: declassify d in [1, n - 1] (key validity is a public error outcome)
     if !crate::ct::declassify(scalar_in_range(d)) {
-        return None;
+        return (None, Ghost(0));
     }
     // ct: branch on public input
     let pt = match sec1_decode_exec(peer) {
         Some(pt) => pt,
-        None => return None,
+        None => return (None, Ghost(0)),
     };
-    // ECDH's work is not costed yet (the handshake's key exchange states none)
-    let (q, Ghost(_w)) = scalar_mult_ct(d, &pt);
+    let (q, Ghost(w)) = scalar_mult_ct(d, &pt);
     // ct: declassify P = O (ECDH failure is a public outcome, D8)
     if crate::ct::declassify(q.inf) == 1 {
-        return None;
+        return (None, Ghost(w));
     }
     let z = fe_to_be(&q.x);
     assert(z.deep_view() =~= z@);
-    Some(z)
+    (Some(z), Ghost(w))
+}
+
+/// `p256_ecdh`'s work when the peer's point decodes and d is valid (SH-COST; one unit per loop iteration): the
+/// `scalar_mult_ct`, the only loop on its path. An invalid d or an undecodable peer costs 0.
+pub open spec fn c_p256_ecdh() -> nat {
+    c_scalar_mult()
 }
 
 // 1 <= os2ip(d) < n: the borrow of d - n, masked with d != 0.

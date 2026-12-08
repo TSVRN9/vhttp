@@ -151,7 +151,7 @@ pub closed spec fn c_qs_byte() -> nat {
 }
 
 pub closed spec fn c_qs_unit() -> nat {
-    0x800_0000
+    0x8000_0000
 }
 
 pub closed spec fn c_qs_level() -> nat {
@@ -169,7 +169,7 @@ pub closed spec fn mem_qs() -> nat {
 pub proof fn lemma_qs_cost_values()
     ensures
         c_qs_byte() == 0x200_0000,
-        c_qs_unit() == 0x800_0000,
+        c_qs_unit() == 0x8000_0000,
         c_qs_level() == 0x1_0000,
         mem_qs() == 0x180_0000,
 {

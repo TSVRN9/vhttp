@@ -222,7 +222,7 @@ fn cavp_ecdh() {
     let mut n = 0;
     for r in rsp_records(&data("nist/KAS_ECC_CDH_PrimitiveTest.txt")).iter().filter(|r| r.get("section").map(|s| s == "P-256").unwrap_or(false) && r.contains_key("COUNT")) {
         let d = hex(&r["dIUT"]);
-        let z = p256_ecdh(&d, &pt65(&r["QCAVSx"], &r["QCAVSy"]));
+        let z = p256_ecdh(&d, &pt65(&r["QCAVSx"], &r["QCAVSy"])).0;
         assert_eq!(z.map(|z| hx(&z)), Some(r["ZIUT"].clone()), "COUNT {}", r["COUNT"]);
         assert_eq!(p256_public_key(&d).0.map(|p| p.to_vec()), Some(pt65(&r["QIUTx"], &r["QIUTy"])), "COUNT {}", r["COUNT"]);
         n += 1;
@@ -249,7 +249,7 @@ fn wycheproof_ecdh() {
         let id = t.get("tcId").num();
         let d = norm32(&hex(t.get("private").str()));
         let p = hex(t.get("public").str());
-        let got = p256_ecdh(&d, &p);
+        let got = p256_ecdh(&d, &p).0;
         if p.len() == 65 && t.get("result").str() == "valid" {
             assert_eq!(got.map(|z| hx(&z)).as_deref(), Some(t.get("shared").str()), "tcId {id}");
             valid += 1;

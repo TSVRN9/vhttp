@@ -40,11 +40,13 @@ verus! {
 // Constants
 // =============================================================================
 
-/// A P-256 scalar multiplication (`p256_public_key`, `p256_ecdh`).
-pub const K_P256: u64 = 0x1_0000;
+/// A P-256 scalar multiplication: `c_p256_public_key()` (147,776), which `c_p256_ecdh()` (147,744) is under.
+pub const K_P256: u64 = 0x2_4140;
 
-/// A CertificateVerify signature (ECDSA P-256 or RSASSA-PSS-2048).
-pub const K_SIGN: u64 = 0x4_0000;
+/// A CertificateVerify signature: `c_sign_pk()`, the signature's stated work at the largest RSA key `rsa_key_wf`
+/// admits (RSA-4096, 0x680_0000), and 0x4_0000 for the work its callees do not state yet (`cv_content`'s fill, the DER
+/// serialization, the hashes: carryover sc-sign-unstated).
+pub const K_SIGN: u64 = 0x684_0000;
 
 /// One key-schedule step (an HKDF-Extract or Expand-Label, an HMAC: a few SHA-256 blocks).
 pub const K_KDF: u64 = 0x400;
@@ -363,7 +365,7 @@ pub open spec fn ch_peer(ch: SpecClientHello, share: nat) -> Seq<u8> {
 
 /// Each part's cost bound.
 pub open spec fn x_kx() -> nat {
-    0x2_0200
+    2 * K_P256 as nat + 0x200
 }
 
 pub open spec fn x_mid() -> nat {
@@ -672,8 +674,12 @@ fn flight_kx_b(
 {
     let d = slice_subrange(rand.as_slice(), 32, 64);
     tick(Tracked(b), K_P256);
-    // K_P256 is below p256_public_key's stated work (carryover sc-tls-kx-cost)
-    let pk = match p256_public_key(d).0 {
+    let (pk, Ghost(w1)) = p256_public_key(d);
+    proof {
+        assert(c_p256_public_key() <= K_P256) by (compute);
+        assert(w1 <= K_P256);
+    }
+    let pk = match pk {
         Some(pk) => pk,
         None => return Err(ALERT_INTERNAL_ERROR),
     };
@@ -682,7 +688,12 @@ fn flight_kx_b(
         lemma_peer_ecdh(d@, rpeer, peer@);
     }
     tick(Tracked(b), K_P256);
-    let z = match p256_ecdh(d, peer) {
+    let (z, Ghost(w2)) = p256_ecdh(d, peer);
+    proof {
+        assert(c_p256_ecdh() <= K_P256) by (compute);
+        assert(w2 <= K_P256);
+    }
+    let z = match z {
         Some(z) => z,
         None => return Err(ALERT_ILLEGAL_PARAMETER),
     };
@@ -866,7 +877,12 @@ fn flight_sig_b(cfg: &ServerConfig, chain: usize, th2: &[u8; 32], rand: &[u8; TL
     }
     tick(Tracked(b), K_SIGN);
     // the signing key's failure becomes internal_error at the caller (flight_rest_b, allowed_flight_err)
-    match sign_cv(cfg.key_at(chain), th2, &salt) {
+    let (sg, Ghost(w)) = sign_cv(cfg.key_at(chain), th2, &salt);
+    proof {
+        assert(c_sign_pk() <= K_SIGN) by (compute);
+        assert(w <= K_SIGN);
+    }
+    match sg {
         Ok(s) => {
             proof {
                 lemma_sig_len(cfg@[chain as int].key, th2@, salt@, s@);
@@ -1426,7 +1442,6 @@ fn flight_kx(
         }),
 {
     let d = slice_subrange(rand.as_slice(), 32, 64);
-    // K_P256 is below p256_public_key's stated work (carryover sc-tls-kx-cost)
     let pk = match p256_public_key(d).0 {
         Some(pk) => pk,
         None => return Err(ALERT_INTERNAL_ERROR),
@@ -1435,7 +1450,7 @@ fn flight_kx(
     proof {
         lemma_peer_ecdh(d@, rpeer, peer@);
     }
-    let z = match p256_ecdh(d, peer) {
+    let z = match p256_ecdh(d, peer).0 {
         Some(z) => z,
         None => return Err(ALERT_ILLEGAL_PARAMETER),
     };
@@ -1604,7 +1619,7 @@ fn flight_sig(cfg: &ServerConfig, chain: usize, th2: &[u8; 32], rand: &[u8; TLS_
         assert(chain_wf(cfg@[chain as int]));
     }
     // the signing key's failure becomes internal_error at the caller (flight_rest, allowed_flight_err)
-    match sign_cv(cfg.key_at(chain), th2, &salt) {
+    match sign_cv(cfg.key_at(chain), th2, &salt).0 {
         Ok(s) => {
             proof {
                 lemma_sig_len(cfg@[chain as int].key, th2@, salt@, s@);

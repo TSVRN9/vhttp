@@ -142,7 +142,7 @@ const SIG2048: &str = "8febad92958e60a78526f46a4054d7f864a71c7821b5a320dd941eaff
 fn rsa_pss_sign_exact() {
     let key = RsaPrivateKey { n: h(N2048), e: vec![1, 0, 1], d: h(D2048), p: vec![], q: vec![] };
     let salt: Vec<u8> = (0..32).collect();
-    let (s, sizes) = measure(|| rsa_pss_sha256_sign(&key, b"TLS 1.3, server CertificateVerify", &salt));
+    let (s, sizes) = measure(|| rsa_pss_sha256_sign(&key, b"TLS 1.3, server CertificateVerify", &salt).0);
     assert_eq!(s, h(SIG2048));
     let mut want = vec![72, 223, 224];
     want.extend([36; 7]);
