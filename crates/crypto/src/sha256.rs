@@ -690,14 +690,15 @@ pub proof fn lemma_c_sha256_le(ml: nat)
 
 /// `sha256_cat`'s total: the work so far (the prefix block and the full blocks, then the tail's copy), the tail's one
 /// or two blocks and `words_be`'s 8 sum to `c_sha256_cat`.
-proof fn lemma_sha256_cat_work(plen: nat, mlen: nat, off: nat, full: nat, r: nat, n: nat, work: nat, wt0: nat, wt1: nat, ww: nat)
+proof fn lemma_sha256_cat_work(plen: nat, mlen: nat, off: nat, full: nat, r: nat, n: nat, pc: nat, work: nat, wt0: nat, wt1: nat, ww: nat)
     requires
         plen == 0 || plen == 64,
         off == 64 * full,
         mlen == off + r,
         r < 64,
         n == if r < 56 { 64nat } else { 128nat },
-        work == (if plen == 64 { c_compress() } else { 0 }) + full * 129 + r,
+        pc == if plen == 64 { c_compress() } else { 0 },
+        work == pc + full * 129 + r,
         wt0 == c_compress(),
         n == 128 ==> wt1 == c_compress(),
         ww == 8,
@@ -757,10 +758,13 @@ pub(crate) fn sha256_cat(prefix: &[u8], msg: &[u8]) -> (res: ([u8; 32], Ghost<na
         }
     }
     let mut off: usize = 0;
+    // The prefix block's work: all the loops below add to it.
+    let ghost pc: nat = work;
+    assert(pc == if prefix@.len() == 64 { c_compress() } else { 0 });
     while msg.len() - off >= 64
         invariant
             off == 64 * full,
-            work == (if prefix@.len() == 64 { c_compress() } else { 0 }) + full * 129,
+            work == pc + full * 129,
             prefix@.len() == 0 || prefix@.len() == 64,
             prefix@.len() + msg@.len() < 0x2000_0000_0000_0000,
             m == prefix@ + msg@,
@@ -792,7 +796,7 @@ pub(crate) fn sha256_cat(prefix: &[u8], msg: &[u8]) -> (res: ([u8; 32], Ghost<na
     while i < r
         invariant
             off == 64 * full,
-            work == (if prefix@.len() == 64 { c_compress() } else { 0 }) + full * 129 + i,
+            work == pc + full * 129 + i,
             off + r == msg.len(),
             r < 64,
             i <= r,
@@ -837,7 +841,7 @@ pub(crate) fn sha256_cat(prefix: &[u8], msg: &[u8]) -> (res: ([u8; 32], Ghost<na
     assert(h@ == target);
     let (d, Ghost(ww)) = words_be(&h);
     proof {
-        lemma_sha256_cat_work(prefix@.len(), msg@.len(), off as nat, full, r as nat, n as nat, work, wt0, wt1@, ww);
+        lemma_sha256_cat_work(prefix@.len(), msg@.len(), off as nat, full, r as nat, n as nat, pc, work, wt0, wt1@, ww);
         work = work + wt0 + (if n == 128 { wt1@ } else { 0 }) + ww;
     }
     (d, Ghost(work))
