@@ -56,12 +56,30 @@ impl Connection {
         &&& forall|q: PathId| #[trigger] c.paths.state_spec(q) is Validated && o.paths.has(q) ==> o.paths.state_spec(q) is Validated
     }
 
-    /// What every op of `on_datagram`'s chain keeps (QC6-LIFT): the peer's parameters (its max_ack_delay), the clock
-    /// and the handshake path.
+    /// What every op of `on_datagram`'s chain keeps: the clock, and the fields of ConnApi's `frame_on_datagram`
+    /// (`dgram_frame`), among them the peer's parameters (QC6-LIFT's max_ack_delay) and the handshake path.
     pub(super) open(super) spec fn rx_fixed(o: Connection, c: Connection) -> bool {
         &&& c.peer_tp == o.peer_tp
         &&& c.now == o.now
         &&& c.hs_path == o.hs_path
+        &&& c.local_tp == o.local_tp
+        &&& c.probe_i == o.probe_i
+        &&& c.probe_h == o.probe_h
+        &&& c.probe_1 == o.probe_1
+        &&& c.complete == o.complete
+        &&& c.tokens_registered == o.tokens_registered
+        &&& c.out_log == o.out_log
+        &&& c.polled == o.polled
+    }
+
+    /// `rx_fixed` gives the datagram's frame.
+    pub(super) proof fn lemma_fixed_frame(o: Connection, c: Connection)
+        requires
+            Connection::rx_fixed(o, c),
+        ensures
+            Connection::dgram_frame(o, c),
+    {
+        reveal(Connection::dgram_frame);
     }
 
     /// `rx_quiet` composes (paths are never removed: `amp_grew`).
