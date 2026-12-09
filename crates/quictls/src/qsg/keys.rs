@@ -40,6 +40,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
             qsg_keys_ok(final(self).view()),
             forall|i: int| 0 <= i < 3 ==> #[trigger] final(self).view().keys[i] == old(self).view().keys[i]
                 || final(self).view().keys[i] is None,
+            old(self).view().h3s.conn.v_live(PacketKind::OneRtt) || old(self).view().h3s.conn.v_phase_spec() is Open
+                ==> final(self).view().keys[2] == old(self).view().keys[2],
             old(b).n() - final(b).n() <= x_sync(old(self).s.mem_len()),
     {
         let ghost k0 = self.keys.deep_view();
