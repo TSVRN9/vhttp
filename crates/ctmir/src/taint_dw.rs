@@ -90,3 +90,116 @@ pub fn x_dcw(m: &MirCrate, pol: &crate::policy::Policy, tp: &TPol, tabs: &Vec<Fn
 }
 
 } // verus!
+
+verus! {
+
+/// A statement that writes through a pointer (`dwrites`' first arm).
+pub open spec fn st_w(s: Statement) -> bool {
+    match s.kind {
+        StatementKind::Assign(p, _) => pl_deref(p),
+        StatementKind::SetDiscriminant { place, variant_index: _ } => pl_deref(place),
+        StatementKind::Intrinsic(NonDivergingIntrinsic::CopyNonOverlapping(_)) => true,
+        StatementKind::Unknown(_) => true,
+        _ => false,
+    }
+}
+
+pub fn x_st_w(s: &Statement) -> (r: bool)
+    ensures r == st_w(*s),
+{
+    match &s.kind {
+        StatementKind::Assign(p, _) => x_pl_deref(p),
+        StatementKind::SetDiscriminant { place, .. } => x_pl_deref(place),
+        StatementKind::Intrinsic(NonDivergingIntrinsic::CopyNonOverlapping(_)) => true,
+        StatementKind::Unknown(_) => true,
+        _ => false,
+    }
+}
+
+/// Body `b`'s write effects, covered: `dwrites` sets the first, `dwrites_u` the second.
+pub fn x_dwrites(m: &MirCrate, pol: &crate::policy::Policy, tp: &TPol, tabs: &Vec<FnTab>, b: &Body, wr: &Vec<bool>, wu: &Vec<bool>,
+    Ghost(dt): Ghost<DTabs>) -> (r: (bool, bool))
+    requires tabs_all(*m, *pol, *tp, tabs@), dt.wr == wr@, dt.wu == wu@,
+    ensures dwrites(*m, dt, *b) ==> r.0, dwrites_u(*m, dt, *b) ==> r.1,
+{
+    let mut a = false;
+    let mut u = false;
+    let mut bb: usize = 0;
+    while bb < b.blocks.len()
+        invariant bb <= b.blocks@.len(), tabs_all(*m, *pol, *tp, tabs@), dt.wr == wr@, dt.wu == wu@,
+            !a ==> forall|x: int, k: int| 0 <= x < bb && 0 <= k < b.blocks@[x].statements@.len() ==> !st_w(#[trigger] b.blocks@[x].statements@[k]),
+            !a ==> forall|x: int| 0 <= x < bb ==> !(match (#[trigger] b.blocks@[x].terminator).kind {
+                TerminatorKind::Call { func, args, target, .. } => dcw(*m, *b, dt, func, args@).0 && target is Some,
+                TerminatorKind::Drop { .. } => true,
+                TerminatorKind::InlineAsm { .. } => true,
+                TerminatorKind::Unknown(_) => true,
+                _ => false,
+            }),
+            !u ==> forall|x: int| 0 <= x < bb ==> !(match (#[trigger] b.blocks@[x].terminator).kind {
+                TerminatorKind::Call { func, args, unwind, .. } => dcw(*m, *b, dt, func, args@).1 && !unw_none(unwind),
+                _ => false,
+            }),
+        decreases b.blocks.len() - bb,
+    {
+        let blk = &b.blocks[bb];
+        let ghost a0 = a;
+        let mut k: usize = 0;
+        while k < blk.statements.len()
+            invariant k <= blk.statements@.len(), bb < b.blocks@.len(), *blk == b.blocks@[bb as int], a0 ==> a,
+                !a ==> forall|k2: int| 0 <= k2 < k ==> !st_w(#[trigger] blk.statements@[k2]),
+                !a ==> forall|x: int, k2: int| 0 <= x < bb && 0 <= k2 < b.blocks@[x].statements@.len() ==> !st_w(#[trigger] b.blocks@[x].statements@[k2]),
+            decreases blk.statements.len() - k,
+        {
+            if x_st_w(&blk.statements[k]) { a = true; }
+            k += 1;
+        }
+        match &blk.terminator.kind {
+            TerminatorKind::Call { func, args, target, unwind, .. } => {
+                let (w0, w1) = x_dcw(m, pol, tp, tabs, b, wr, wu, Ghost(dt), func, args);
+                if w0 && target.is_some() { a = true; }
+                if w1 && !x_unw_none(unwind) { u = true; }
+            },
+            TerminatorKind::Drop { .. } | TerminatorKind::InlineAsm { .. } | TerminatorKind::Unknown(_) => { a = true; },
+            _ => {},
+        }
+        proof {
+            if !a {
+                assert(!a0);
+                assert forall|x: int| 0 <= x < bb + 1 implies !(match (#[trigger] b.blocks@[x].terminator).kind {
+                    TerminatorKind::Call { func, args, target, .. } => dcw(*m, *b, dt, func, args@).0 && target is Some,
+                    TerminatorKind::Drop { .. } => true,
+                    TerminatorKind::InlineAsm { .. } => true,
+                    TerminatorKind::Unknown(_) => true,
+                    _ => false,
+                }) by { if x == bb as int { assert(b.blocks@[x].terminator == blk.terminator); } }
+                assert forall|x: int, k2: int| 0 <= x < bb + 1 && 0 <= k2 < b.blocks@[x].statements@.len() implies !st_w(#[trigger] b.blocks@[x].statements@[k2]) by {
+                    if x == bb as int { assert(!st_w(blk.statements@[k2])); }
+                }
+            }
+        }
+        bb += 1;
+    }
+    proof {
+        if dwrites(*m, dt, *b) && !a {
+            if exists|x: int, k: int| 0 <= x < b.blocks@.len() && 0 <= k < b.blocks@[x].statements@.len() && match (#[trigger] b.blocks@[x].statements@[k]).kind {
+                StatementKind::Assign(p, _) => pl_deref(p),
+                StatementKind::SetDiscriminant { place, variant_index: _ } => pl_deref(place),
+                StatementKind::Intrinsic(NonDivergingIntrinsic::CopyNonOverlapping(_)) => true,
+                StatementKind::Unknown(_) => true,
+                _ => false,
+            } {
+                let (x, k) = choose|x: int, k: int| 0 <= x < b.blocks@.len() && 0 <= k < b.blocks@[x].statements@.len() && match (#[trigger] b.blocks@[x].statements@[k]).kind {
+                    StatementKind::Assign(p, _) => pl_deref(p),
+                    StatementKind::SetDiscriminant { place, variant_index: _ } => pl_deref(place),
+                    StatementKind::Intrinsic(NonDivergingIntrinsic::CopyNonOverlapping(_)) => true,
+                    StatementKind::Unknown(_) => true,
+                    _ => false,
+                };
+                assert(st_w(b.blocks@[x].statements@[k]));
+            }
+        }
+    }
+    (a, u)
+}
+
+} // verus!
