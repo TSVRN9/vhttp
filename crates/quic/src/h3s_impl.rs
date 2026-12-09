@@ -181,6 +181,14 @@ impl<C: ConnApi, H: H3Api> H3ServerApi for H3ServerG<C, H> {
         H3ServerG::<C, H>::has_backlog(self, Tracked(b))
     }
 
+    fn drain_h3(&mut self, Tracked(b): Tracked<&mut Budget>) {
+        H3ServerG::<C, H>::drain_h3(self, Tracked(b))
+    }
+
+    fn h3_droppable(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool) {
+        H3ServerG::<C, H>::h3_droppable(self, Tracked(b))
+    }
+
     fn drop_empty(self, Tracked(b): Tracked<&mut Budget>) {
         H3ServerG::<C, H>::drop_empty(self, Tracked(b))
     }

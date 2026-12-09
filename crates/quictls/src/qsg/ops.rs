@@ -350,12 +350,38 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
         }
         let ph = self.s.phase(Tracked(b));
         if !matches!(ph, Phase::Open) {
-            return false;
+            // Ruling QSG-R3: h3's tables drain once the connection has left Open.
+            return !self.s.h3_droppable(Tracked(b));
         }
         let r = (matches!(self.level, Level::Initial) && self.s.crypto_unread(PacketKind::Initial, Tracked(b)) > 0)
             || (!matches!(self.level, Level::OneRtt) && self.s.crypto_unread(PacketKind::Handshake, Tracked(b)) > 0)
             || self.s.crypto_unread(PacketKind::OneRtt, Tracked(b)) > 0;
         r
+    }
+
+    /// Ruling QSG-R4: the glue's own `drop_empty` (its connection and h3 hold nothing to free), then TLS's state and
+    /// the stash, charged by the bytes they may hold (`mem_tls()`, one UDP payload), as the glue charges its queue.
+    pub fn drop_empty(self, Tracked(b): Tracked<&mut Budget>)
+        requires
+            self.wf(),
+            !self.view().v_has_backlog_spec(),
+            quic::api::conn::conn_droppable(self.view().v_conn_spec()),
+            old(b).n() >= x_qs_call(self.mem_len()),
+        ensures
+            old(b).n() - final(b).n() <= x_qs_call(self.mem_len()),
+    {
+        proof {
+            self.s.lemma_wf();
+            self.tls.lemma_wf();
+            lemma_ledger_getters(self.s.mem_len(), self.mem_len());
+            quic::h3_server_api::lemma_h3s_cost_values();
+            tls::api::lemma_tls_cost_values();
+            assert(quic::api::conn::conn_droppable(self.s.view().conn));
+        }
+        let QuicServerG { s, .. } = self;
+        s.drop_empty(Tracked(b));
+        // TLS's state (at most `mem_tls()` bytes) and the stash (one UDP payload) drop at the end of this fn.
+        tick(Tracked(b), 0x10_0000 + 1 + quic::aead::MAX_UDP_PAYLOAD as u64 + 1);
     }
 }
 

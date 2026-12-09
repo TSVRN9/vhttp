@@ -54,6 +54,8 @@ use crate::api_spec::conn_api::next_timeout_ok;
 #[cfg(verus_keep_ghost)]
 use crate::api::conn::{conn_droppable, conn_has_backlog, conn_inv, conn_step_crypto_drop};
 #[cfg(verus_keep_ghost)]
+use h3::api::{h3_droppable, h3_load_ok, h3_step_drain};
+#[cfg(verus_keep_ghost)]
 use crate::api_spec::pipe_step::accept_datagram_step;
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::h3s_rr::pq_call;
@@ -345,6 +347,7 @@ pub trait H3ServerApi: Sized {
         ensures
             h3s_inv(self.view()),
             conn_inv(self.view().conn),
+            h3_load_ok(self.view().h3),
             self.mem_len() <= mem_h3s(),
     ;
 
@@ -751,12 +754,38 @@ pub trait H3ServerApi: Sized {
             r == conn_has_backlog(self.view().conn),
     ;
 
-    /// Drops a glue whose connection holds nothing to free beyond its fixed buffers (`conn_droppable`), in constant
-    /// time (rule 7; ruling QSG-G6): the queue's entries are at most `H3S_PENDING_CAP` and `H3S_PENDING_BYTES`.
+    /// One bounded step of h3's teardown once the connection has left Open (ruling QSG-R3, rule 7's
+    /// move-aside-and-drain): h3 closed and one tracked stream dropped (`H3Api::drain_step`), nothing else moved.
+    fn drain_h3(&mut self, Tracked(b): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            !(old(self).view().conn.v_phase_spec() is Open),
+            old(b).n() >= x_h3s_call(old(self).mem_len()),
+        ensures
+            final(self).wf(),
+            h3_step_drain(old(self).view().h3, final(self).view().h3),
+            final(self).view() == (SpecH3Server { h3: final(self).view().h3, ..old(self).view() }),
+            old(b).n() - final(b).n() <= x_h3s_call(old(self).mem_len()),
+    ;
+
+    /// Whether h3 tracks no stream (`H3Api::is_droppable`; ruling QSG-R3).
+    fn h3_droppable(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf(),
+            old(b).n() >= x_h3s_call(self.mem_len()),
+        ensures
+            old(b).n() - final(b).n() <= x_h3s_call(self.mem_len()),
+            r == h3_droppable(self.view().h3),
+    ;
+
+    /// Drops a glue whose connection holds nothing to free beyond its fixed buffers (`conn_droppable`) and whose h3
+    /// tracks no stream (`h3_droppable`, ruling QSG-R3), in constant time (rule 7; ruling QSG-G6): the queue's entries
+    /// are at most `H3S_PENDING_CAP` and `H3S_PENDING_BYTES`.
     fn drop_empty(self, Tracked(b): Tracked<&mut Budget>)
         requires
             self.wf(),
             conn_droppable(self.view().conn),
+            h3_droppable(self.view().h3),
             old(b).n() >= x_h3s_call(self.mem_len()),
         ensures
             old(b).n() - final(b).n() <= x_h3s_call(self.mem_len()),
@@ -913,7 +942,10 @@ pub proof fn sat_h3s_fresh(c: SpecConn) -> (r: SpecH3Server)
         r == h3s_around(c),
         h3s_fresh(r),
         h3s_inv(r),
+        h3_droppable(r.h3),
+        h3_load_ok(r.h3),
 {
+    assert(h3s_around(c).h3.rstate.dom() =~= Set::<u64>::empty());
     h3s_around(c)
 }
 
