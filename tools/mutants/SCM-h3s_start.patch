@@ -1,5 +1,5 @@
 diff --git a/crates/quic/src/h3s_drive.rs b/crates/quic/src/h3s_drive.rs
-index b2445a4d..a2d187c8 100644
+index ea4e8607..66b46a3f 100644
 --- a/crates/quic/src/h3s_drive.rs
 +++ b/crates/quic/src/h3s_drive.rs
 @@ -97,7 +97,7 @@ verus! {
