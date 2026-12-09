@@ -1257,3 +1257,94 @@ pub fn x_dagg(m: &MirCrate, tp: &TPol, b: &Body, t: &Vec<Vec<XFact>>, ak: &Aggre
 }
 
 } // verus!
+
+verus! {
+
+/// Move every fact of `v` onto `out`.
+pub fn x_extend(out: &mut Vec<XFact>, v: Vec<XFact>)
+    requires xs_wf(old(out)@), xs_wf(v@),
+    ensures xs_wf(final(out)@),
+        forall|g: DF| #[trigger] xs_view(final(out)@).contains(g) <==> xs_view(old(out)@).contains(g) || xs_view(v@).contains(g),
+{
+    let ghost o = out@;
+    let ghost v0 = v@;
+    let mut k: usize = 0;
+    let n = v.len();
+    while k < n
+        invariant n == v0.len(), k <= n, xs_wf(out@), xs_wf(v0), v@ == v0,
+            forall|g: DF| #[trigger] xs_view(out@).contains(g) <==> xs_view(o).contains(g)
+                || exists|w: int| 0 <= w < k && xf_view(#[trigger] v0[w]) == g,
+        decreases n - k,
+    {
+        let x = x_fact_copy(&v[k]);
+        proof { lemma_view_push(out@, x); assert(v0[k as int].p@.len() <= dlim()); }
+        out.push(x);
+        k += 1;
+    }
+}
+
+/// Push `O`, `N` and `Z` at `[]` from the secret.
+pub fn x_push_onz(out: &mut Vec<XFact>)
+    requires xs_wf(old(out)@),
+    ensures xs_wf(final(out)@),
+        forall|g: DF| #[trigger] xs_view(final(out)@).contains(g) <==> xs_view(old(out)@).contains(g)
+            || (g.p == Seq::<DStep>::empty() && (g.k == DK::O || g.k == DK::N || g.k == DK::Z) && g.l == dsrc()),
+{
+    x_push0(out, 0); x_push0(out, 1); x_push0(out, 2);
+}
+
+/// What a borrow or address of `q` yields (`dref`), a superset.
+pub fn x_dref(m: &MirCrate, tp: &TPol, b: &Body, t: &Vec<Vec<XFact>>, q: &Place) -> (r: Vec<XFact>)
+    requires xt_wf(t@),
+    ensures xs_wf(r@), forall|i: nat, g: DF| #[trigger] dref(*m, *tp, *b, xt_view(t@), i, *q).contains(g) ==> xs_view(r@).contains(g),
+{
+    let ghost v = xt_view(t@);
+    let (r, tr) = x_dpath(m, b, q);
+    let (full, _) = x_dfull(m, b, q);
+    let mut out: Vec<XFact> = Vec::new();
+    let e: Vec<DStep> = Vec::new();
+    let a = x_link(&e, DK::A, q.local, &r);
+    proof { lemma_view_push(out@, a); }
+    out.push(a);
+    let hs = x_dread(m, tp, b, t, q);
+    let ghost o1 = out@;
+    let mut k: usize = 0;
+    while k < hs.len()
+        invariant k <= hs@.len(), xs_wf(hs@), xs_wf(out@),
+            forall|g: DF| #[trigger] xs_view(o1).contains(g) ==> xs_view(out@).contains(g),
+            forall|w: int| 0 <= w < k ==> #[trigger] xs_view(out@).contains(df(seq![DStep::Deref] + xf_view(hs@[w]).p, hs@[w].k, xf_view(hs@[w]).l)),
+        decreases hs.len() - k,
+    {
+        let mut dp: Vec<DStep> = Vec::new();
+        dp.push(DStep::Deref);
+        let np = x_path_cat(&dp, &hs[k].p);
+        proof { assert(xs_wf(hs@)); assert(dp@ == seq![DStep::Deref]); }
+        let f = x_df(&np, &hs[k]);
+        proof { lemma_view_push(out@, f); }
+        out.push(f);
+        k += 1;
+    }
+    let ghost o2 = out@;
+    if x_loc_r(m, t, q.local, &full, &q.projection, tr) { x_push0(&mut out, 3); x_push0(&mut out, 1); }
+    proof {
+        assert forall|i: nat, g: DF| #[trigger] dref(*m, *tp, *b, v, i, *q).contains(g) implies xs_view(out@).contains(g) by {
+            assert(dloc(*m, *b, v, i, *q) == dloc_r(*m, v, i, q.local as nat, full@, q.projection@, tr));
+            if g == dlink(seq![], DK::A, q.local as nat, dpath(*m, *b, *q)) {
+                assert(r@ =~= dpath(*m, *b, *q));
+                assert(e@ =~= Seq::<DStep>::empty());
+                assert(xs_view(o1).contains(xf_view(a)));
+            } else if exists|h: DF| #[trigger] dread(*m, *tp, *b, v, i, *q).contains(h) && g == df(seq![DStep::Deref] + h.p, h.k, h.l) {
+                let h = choose|h: DF| #[trigger] dread(*m, *tp, *b, v, i, *q).contains(h) && g == df(seq![DStep::Deref] + h.p, h.k, h.l);
+                assert(xs_view(hs@).contains(h));
+                let w = choose|w: int| 0 <= w < hs@.len() && xf_view(#[trigger] hs@[w]) == h;
+                assert(xs_view(o2).contains(df(seq![DStep::Deref] + xf_view(hs@[w]).p, hs@[w].k, xf_view(hs@[w]).l)));
+            } else {
+                assert(g.l == dsrc());
+                if g.k == DK::I { assert(g == sf0(3)); } else { assert(g == sf0(1)); }
+            }
+        }
+    }
+    out
+}
+
+} // verus!
