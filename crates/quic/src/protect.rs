@@ -193,7 +193,7 @@ pub proof fn lemma_rfc_protect_len(p: SpecOutPacket, k: SpecKeys)
 }
 
 /// The keyed packets are at most the datagram, and all of it when every packet is keyed.
-proof fn lemma_keyed_len(ps: Seq<SpecOutPacket>, keys: Seq<Option<SpecKeyPair>>)
+pub(crate) proof fn lemma_keyed_len(ps: Seq<SpecOutPacket>, keys: Seq<Option<SpecKeyPair>>)
     requires
         forall|i: int| 0 <= i < ps.len() ==> protect_ok(#[trigger] ps[i]),
     ensures
@@ -232,7 +232,7 @@ proof fn lemma_keyed_len(ps: Seq<SpecOutPacket>, keys: Seq<Option<SpecKeyPair>>)
 // Exec
 // =============================================================================
 
-fn sidx(k: PacketKind) -> (r: usize)
+pub(crate) fn sidx(k: PacketKind) -> (r: usize)
     ensures
         r == space_idx(k),
 {
@@ -371,13 +371,28 @@ fn header_prefix(p: &OutPacket, pt_len: usize) -> (r: Vec<u8>)
 /// Appends `rfc_protect(p, k)`: the frames serialized, the header prefix (`header_prefix`), then the CT root
 /// `pkt_ct::seal_ct` builds the packet number field and the padding, seals and applies header protection. Only the
 /// packet's total length, its header and its frames' length shape the work outside the root.
-#[verifier::spinoff_prover]
 pub fn protect(p: &OutPacket, k: &PacketKeys, out: &mut Vec<u8>)
     requires
         protect_ok(p@),
     ensures
         final(out)@ == old(out)@ + rfc_protect(p@, k@),
         rfc_protect(p@, k@).len() == out_packet_len(p@),
+{
+    let (r, _) = protect_bytes(p, k);
+    out.extend_from_slice(r.as_slice());
+}
+
+/// `rfc_protect(p, k)` as a fresh buffer, with the CT root's work. The frames' and the header prefix's serializers
+/// are cat-C15-9b4's sites (AEAD-R3).
+#[verifier::spinoff_prover]
+pub(crate) fn protect_bytes(p: &OutPacket, k: &PacketKeys) -> (r: (Vec<u8>, Ghost<nat>))
+    requires
+        protect_ok(p@),
+    ensures
+        r.0@ == rfc_protect(p@, k@),
+        rfc_protect(p@, k@).len() == out_packet_len(p@),
+        out_packet_len(p@) >= 1,
+        r.1@ <= c_seal_ct(out_packet_len(p@)),
 {
     hide(spec_aes128_encrypt);
     hide(gctr);
@@ -402,18 +417,18 @@ pub fn protect(p: &OutPacket, k: &PacketKeys, out: &mut Vec<u8>)
             lemma_pn_roundtrip(pv.pn, pv.pn_len as nat);
         }
     }
-    let (r, _) = seal_ct(k, p.pn, p.pn_len, hdr.as_slice(), f.as_slice(), t);
+    let (r, w) = seal_ct(k, p.pn, p.pn_len, hdr.as_slice(), f.as_slice(), t);
     proof {
         let n = pv.pn_len as nat;
         assert(f@ + zeros((t - 16 - hdr@.len() - n - f@.len()) as nat) =~= spec_plaintext(pv));
         assert(rfc_seal_ct(k@, pv.pn, n, hdr@, f@, t as nat) == rfc_protect(pv, k@));
     }
-    out.extend_from_slice(r.as_slice());
+    (r, w)
 }
 
 /// Pass 1 of `protect_datagram`: whether every packet is keyed, and whether an ack-eliciting
 /// Initial is among them.
-fn scan(d: &OutDatagram, keys: &[Option<KeyPair>; 3]) -> (r: (bool, bool))
+pub(crate) fn scan(d: &OutDatagram, keys: &[Option<KeyPair>; 3]) -> (r: (bool, bool))
     ensures
         r.0 == all_keyed(d@.packets, keys.deep_view()),
         r.1 == has_eliciting_initial(d@.packets),
