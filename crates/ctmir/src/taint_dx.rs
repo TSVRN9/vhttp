@@ -1840,3 +1840,93 @@ pub fn x_dwrite_thru(m: &MirCrate, tp: &TPol, b: &Body, t: &mut Vec<Vec<XFact>>,
 }
 
 } // verus!
+
+verus! {
+
+// ------------------------------------------------------------------ dback
+
+/// A `Y` link at `p` with fact `g`'s label (`g` a link).
+pub fn x_ylink(p: &Vec<DStep>, g: &XFact) -> (r: XFact)
+    requires !dsk(g.k), g.lp@.len() <= dlim(),
+    ensures xf_view(r) == df(p@, DK::Y, xf_view(*g).l), r.p@.len() <= dlim(), r.lp@.len() <= dlim(),
+{
+    XFact { p: x_path_cut(p), k: DK::Y, l: g.l, lp: x_path_copy(&g.lp), lk: x_dk_copy(&g.lk) }
+}
+
+/// The conclusions of `dback` for link `a` and fact `g` of one node, as a predicate on (target, fact).
+pub open spec fn dback_c(a: DF, g: DF, y: nat, e: DF) -> bool {
+    let xa = a.k == DK::X || a.k == DK::Y;
+    let base = if a.k == DK::A { a.p.push(DStep::Deref) } else { a.p };
+    y == a.l.l && (
+        (dsk(g.k) && !xa && dpre(base, g.p) && e == df(a.l.p + g.p.skip(base.len() as int), g.k, g.l))
+        || (dsk(g.k) && (xa || !dpre(base, g.p)) && dcmp(g.p, a.p) && e == df(a.l.p, g.k, g.l))
+        || (!dsk(g.k) && !xa && dpre(base, g.p) && (a.k == DK::A || has_deref(g.p.skip(base.len() as int)))
+            && e == df(a.l.p + g.p.skip(base.len() as int), g.k, g.l))
+        || (!dsk(g.k) && (xa && dpre(a.p, g.p) && has_deref(g.p.skip(a.p.len() as int)) || (g.k == DK::Y || a.k == DK::Y) && dcmp(g.p, a.p))
+            && e == df(a.l.p, DK::Y, g.l)))
+}
+
+/// The adds list holds pair (y, e).
+pub open spec fn ad_has(ad: Seq<(usize, XFact)>, y: nat, e: DF) -> bool {
+    exists|w: int| 0 <= w < ad.len() && (#[trigger] ad[w]).0 as nat == y && xf_view(ad[w].1) == e
+}
+
+pub open spec fn ad_wf(ad: Seq<(usize, XFact)>) -> bool {
+    forall|w: int| 0 <= w < ad.len() ==> (#[trigger] ad[w]).1.p@.len() <= dlim() && ad[w].1.lp@.len() <= dlim()
+}
+
+pub proof fn lemma_ad_push(ad: Seq<(usize, XFact)>, x: (usize, XFact))
+    ensures forall|y: nat, e: DF| #[trigger] ad_has(ad, y, e) ==> ad_has(ad.push(x), y, e), ad_has(ad.push(x), x.0 as nat, xf_view(x.1)),
+{
+    assert forall|y: nat, e: DF| #[trigger] ad_has(ad, y, e) implies ad_has(ad.push(x), y, e) by {
+        let w = choose|w: int| 0 <= w < ad.len() && (#[trigger] ad[w]).0 as nat == y && xf_view(ad[w].1) == e;
+        assert(ad.push(x)[w] == ad[w]);
+    }
+    assert(ad.push(x)[ad.len() as int] == x);
+}
+
+/// The `dback` conclusions of link `a` with fact `g`, onto `ad`.
+pub fn x_dback1(a: &XFact, g: &XFact, ad: &mut Vec<(usize, XFact)>)
+    requires !dsk(a.k), a.p@.len() <= dlim(), a.lp@.len() <= dlim(), g.p@.len() <= dlim(), g.lp@.len() <= dlim(), ad_wf(old(ad)@),
+    ensures ad_wf(final(ad)@), forall|y: nat, e: DF| #[trigger] ad_has(old(ad)@, y, e) ==> ad_has(final(ad)@, y, e),
+        forall|y: nat, e: DF| #[trigger] dback_c(xf_view(*a), xf_view(*g), y, e) ==> ad_has(final(ad)@, y, e),
+{
+    let ghost av = xf_view(*a);
+    let ghost gv = xf_view(*g);
+    let xa = matches!(a.k, DK::X | DK::Y);
+    let mut base = x_path_copy(&a.p);
+    if matches!(a.k, DK::A) { base.push(DStep::Deref); }
+    proof { assert(base@ == (if av.k == DK::A { av.p.push(DStep::Deref) } else { av.p })); }
+    let pre = x_dpre(&base, &g.p);
+    let cmp = x_dpre(&g.p, &a.p) || x_dpre(&a.p, &g.p);
+    let sec = x_dsk(&g.k);
+    let ghost o = ad@;
+    if pre && !xa && (sec || matches!(a.k, DK::A) || x_has_deref_from(&g.p, base.len())) {
+        let rest = x_path_skip(&g.p, base.len());
+        let np = x_path_cat(&a.lp, &rest);
+        let e = x_df(&np, g);
+        proof { lemma_ad_push(ad@, (a.l, e)); }
+        ad.push((a.l, e));
+    }
+    if sec && (xa || !pre) && cmp {
+        let e = x_df(&a.lp, g);
+        proof { lemma_ad_push(ad@, (a.l, e)); }
+        ad.push((a.l, e));
+    }
+    if !sec && ((xa && x_dpre(&a.p, &g.p) && x_has_deref_from(&g.p, a.p.len())) || (matches!(g.k, DK::Y) || matches!(a.k, DK::Y)) && cmp) {
+        let e = x_ylink(&a.lp, g);
+        proof { lemma_ad_push(ad@, (a.l, e)); }
+        ad.push((a.l, e));
+    }
+    proof {
+        assert forall|y: nat, e: DF| #[trigger] dback_c(av, gv, y, e) implies ad_has(ad@, y, e) by {
+            assert(av.l.l == a.l as nat);
+            assert(av.l.p == a.lp@);
+            assert(gv.k == g.k);
+            if pre { assert(g.p@.skip(base@.len() as int) == gv.p.skip(base@.len() as int)); }
+            if xa && dpre(av.p, gv.p) { assert(g.p@.skip(a.p@.len() as int) == gv.p.skip(av.p.len() as int)); }
+        }
+    }
+}
+
+} // verus!
