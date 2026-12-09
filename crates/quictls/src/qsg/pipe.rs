@@ -9,6 +9,8 @@ use crate::api_spec::qs_view::*;
 use quic::aead::{SpecKeyPair, MAX_UDP_PAYLOAD};
 #[cfg(verus_keep_ghost)]
 use quic::api::conn::conn_inv;
+#[cfg(verus_keep_ghost)]
+use quic::conn::conn_rec_kept;
 use quic::api_spec::conn_step::*;
 use quic::api_spec::conn_view::SpecConn;
 use quic::api_spec::conn_vocab::*;
@@ -133,8 +135,10 @@ pub proof fn lemma_refeed_pipe(
     ensures
         n.v_crypto_kept_g(c, dgram_g(d)),
         ev_load(n) <= ev_load(c) + d.len(),
+        conn_rec_kept(c, n),
 {
     reveal(refeed_step);
+    reveal(conn_rec_kept);
     lemma_kept_g_refl(c, dgram_g(d));
     let k1 = seq![None, None, keys[2]];
     let rx = rx_of(c, k1, d);
