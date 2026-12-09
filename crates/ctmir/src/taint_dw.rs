@@ -203,3 +203,120 @@ pub fn x_dwrites(m: &MirCrate, pol: &crate::policy::Policy, tp: &TPol, tabs: &Ve
 }
 
 } // verus!
+
+verus! {
+
+/// The write tables alone, as deep tables.
+pub open spec fn wdt(wr: Seq<bool>, wu: Seq<bool>) -> DTabs { DTabs { ins: Seq::empty(), c: Seq::empty(), wr, wu } }
+
+/// `w_closed` reads only the write tables.
+pub proof fn lemma_w_dep(m: MirCrate, dt: DTabs)
+    ensures w_closed(m, dt) == w_closed(m, wdt(dt.wr, dt.wu)),
+{
+    let d0 = wdt(dt.wr, dt.wu);
+    assert forall|b: Body, func: Operand, args: Seq<Operand>| #[trigger] dcw(m, b, dt, func, args) == dcw(m, b, d0, func, args) by {}
+    assert forall|b: Body| #[trigger] dwrites(m, dt, b) == dwrites(m, d0, b) by {
+        assert forall|bb: int| 0 <= bb < b.blocks@.len() implies (match (#[trigger] b.blocks@[bb].terminator).kind {
+            TerminatorKind::Call { func, args, target, .. } => dcw(m, b, dt, func, args@).0 && target is Some, _ => false })
+            == (match b.blocks@[bb].terminator.kind {
+            TerminatorKind::Call { func, args, target, .. } => dcw(m, b, d0, func, args@).0 && target is Some, _ => false }) by {}
+    }
+    assert forall|b: Body| #[trigger] dwrites_u(m, dt, b) == dwrites_u(m, d0, b) by {
+        assert forall|bb: int| 0 <= bb < b.blocks@.len() implies (match (#[trigger] b.blocks@[bb].terminator).kind {
+            TerminatorKind::Call { func, args, unwind, .. } => dcw(m, b, dt, func, args@).1 && !unw_none(unwind), _ => false })
+            == (match b.blocks@[bb].terminator.kind {
+            TerminatorKind::Call { func, args, unwind, .. } => dcw(m, b, d0, func, args@).1 && !unw_none(unwind), _ => false }) by {}
+    }
+}
+
+pub fn x_falses(n: usize) -> (r: Vec<bool>)
+    ensures r@.len() == n,
+{
+    let mut r: Vec<bool> = Vec::new();
+    let mut k: usize = 0;
+    while k < n
+        invariant k <= n, r@.len() == k,
+        decreases n - k,
+    {
+        r.push(false);
+        k += 1;
+    }
+    r
+}
+
+pub open spec fn wj_ok(m: MirCrate, dt: DTabs, j: int) -> bool {
+    inst_body(m, j as nat) is Some ==> (dwrites(m, dt, inst_body(m, j as nat)->Some_0) ==> dt.wr[j] && dt.wu[j])
+        && (dwrites_u(m, dt, inst_body(m, j as nat)->Some_0) ==> dt.wu[j])
+}
+
+/// One pass over every fn: set the bits its body's effects demand. No change: every fn's demand holds.
+fn x_wpass(m: &MirCrate, pol: &crate::policy::Policy, tp: &TPol, tabs: &Vec<FnTab>, wr: &mut Vec<bool>, wu: &mut Vec<bool>) -> (ch: bool)
+    requires tabs_all(*m, *pol, *tp, tabs@), old(wr)@.len() == m.insts@.len(), old(wu)@.len() == m.insts@.len(),
+    ensures final(wr)@.len() == m.insts@.len(), final(wu)@.len() == m.insts@.len(),
+        !ch ==> final(wr)@ == old(wr)@ && final(wu)@ == old(wu)@
+            && forall|j: int| 0 <= j < m.insts@.len() ==> #[trigger] wj_ok(*m, wdt(final(wr)@, final(wu)@), j),
+{
+    let ghost w0 = wr@;
+    let ghost u0 = wu@;
+    let mut ch = false;
+    let mut j: usize = 0;
+    while j < tabs.len()
+        invariant j <= tabs@.len(), tabs_all(*m, *pol, *tp, tabs@), wr@.len() == m.insts@.len(), wu@.len() == m.insts@.len(),
+            !ch ==> wr@ == w0 && wu@ == u0 && forall|j2: int| 0 <= j2 < j ==> #[trigger] wj_ok(*m, wdt(w0, u0), j2),
+        decreases tabs.len() - j,
+    {
+        proof { assert(crate::taint_x::tab_ok(*m, *pol, *tp, j as nat, tabs@[j as int])); }
+        if tabs[j].has_body {
+            match x_inst_body(m, j) {
+                Some(b) => {
+                    let (a, u) = x_dwrites(m, pol, tp, tabs, b, wr, wu, Ghost(wdt(wr@, wu@)));
+                    if a && !(wr[j] && wu[j]) { wr.set(j, true); wu.set(j, true); ch = true; }
+                    if u && !wu[j] { wu.set(j, true); ch = true; }
+                },
+                None => {},
+            }
+        }
+        proof {
+            if !ch {
+                assert forall|j2: int| 0 <= j2 < j + 1 implies #[trigger] wj_ok(*m, wdt(w0, u0), j2) by {}
+            }
+        }
+        j += 1;
+    }
+    ch
+}
+
+/// The write tables: the least bits closed under every body's effects (`w_closed`), or `None` past the fuel.
+pub fn x_wtabs(m: &MirCrate, pol: &crate::policy::Policy, tp: &TPol, tabs: &Vec<FnTab>) -> (r: Option<(Vec<bool>, Vec<bool>)>)
+    requires tabs_all(*m, *pol, *tp, tabs@),
+    ensures r matches Some((wr, wu)) ==> forall|dt: DTabs| dt.wr == wr@ && dt.wu == wu@ ==> #[trigger] w_closed(*m, dt),
+{
+    let n = tabs.len();
+    let mut wr = x_falses(n);
+    let mut wu = x_falses(n);
+    let lim: usize = if n < usize::MAX / 4 { 2 * n + 2 } else { usize::MAX };
+    let mut k: usize = 0;
+    while k < lim
+        invariant tabs_all(*m, *pol, *tp, tabs@), wr@.len() == m.insts@.len(), wu@.len() == m.insts@.len(),
+        decreases lim - k,
+    {
+        let ch = x_wpass(m, pol, tp, tabs, &mut wr, &mut wu);
+        if !ch {
+            proof {
+                let d0 = wdt(wr@, wu@);
+                assert(w_closed(*m, d0)) by {
+                    assert forall|j: nat| j < m.insts@.len() && #[trigger] inst_body(*m, j) is Some && dwrites(*m, d0, inst_body(*m, j)->Some_0)
+                        implies d0.wr[j as int] && d0.wu[j as int] by { assert(wj_ok(*m, d0, j as int)); }
+                    assert forall|j: nat| j < m.insts@.len() && #[trigger] inst_body(*m, j) is Some && dwrites_u(*m, d0, inst_body(*m, j)->Some_0)
+                        implies d0.wu[j as int] by { assert(wj_ok(*m, d0, j as int)); }
+                }
+                assert forall|dt: DTabs| dt.wr == wr@ && dt.wu == wu@ implies #[trigger] w_closed(*m, dt) by { lemma_w_dep(*m, dt); }
+            }
+            return Some((wr, wu));
+        }
+        k += 1;
+    }
+    None
+}
+
+} // verus!
