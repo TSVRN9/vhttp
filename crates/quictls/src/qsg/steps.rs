@@ -32,8 +32,12 @@ pub proof fn lemma_pump_kept(o: SpecH3Server, n: SpecH3Server, a0: Seq<AppEvent>
     ensures
         kept(o, n),
         quic::h3s_event::app_grew(a0, a1),
+        n.conn.v_rx_measure() <= o.conn.v_rx_measure(),
+        n.conn.v_phase_spec() is Open ==> o.conn.v_phase_spec() is Open,
+        n.conn.v_live(quic::payload::PacketKind::OneRtt) == o.conn.v_live(quic::payload::PacketKind::OneRtt),
 {
     reveal(h3s_step_pump);
+    quic::api_spec::conn_vocab::unfold::lemma_unfold_v_keeps_later(n.conn, o.conn);
 }
 
 pub proof fn lemma_timeout_kept(o: SpecH3Server, n: SpecH3Server, now: u64, rand: Seq<u8>, a0: Seq<AppEvent>, a1: Seq<AppEvent>)

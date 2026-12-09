@@ -1,0 +1,114 @@
+//! `settle` (legacy `QuicServer::settle`): h3's pump, a connection no longer Open has its CRYPTO bytes dropped
+//! (`crypto_drop`), and the key slots synced. The last step of `receive`, `accept` and `pump_backlog`.
+use vstd::prelude::*;
+
+use super::cost::*;
+use super::inv::*;
+use super::steps::*;
+use super::*;
+use crate::api_spec::qs_ensures::*;
+use byteq::budget::Budget;
+use quic::api_spec::conn_vocab::*;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::conn_vocab::trans::lemma_crypto_kept_trans;
+use quic::h3s_event::AppEvent;
+use quic::lifecycle::Phase;
+use quic::payload::PacketKind;
+
+verus! {
+
+/// `settle`'s charge: the pump at its load, the phase getter, `crypto_drop`, and the sync.
+pub open spec fn x_settle(load: nat) -> nat {
+    pump_cap(load) + k_h3s() + (0x10_0000 * (quic::conn::B_PUMP as nat + 1) + k_h3s()) + 4 * k_h3s()
+}
+
+impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C, T, H, S> {
+    /// `settle`'s connection half: the pump, then `crypto_drop` unless open.
+    #[verifier::spinoff_prover]
+    fn settle_conn(&mut self, Tracked(b): Tracked<&mut Budget>) -> (ev: CapVec<AppEvent>)
+        requires
+            old(self).s.wf(),
+            qsg_core_ok(old(self).view()),
+            old(self).view().h3s.conn.v_phase_spec() is Open ==> v_crypto_held_ok(old(self).view().h3s.conn),
+            v_loads_ok(old(self).view().h3s.conn),
+            old(b).n() >= x_settle(qs_events(old(self).view())),
+        ensures
+            final(self).s.wf(),
+            final(self).tls == old(self).tls,
+            final(self).stash == old(self).stash,
+            final(self).keys == old(self).keys,
+            ev.wf(),
+            final(self).view() == (SpecQuicServer { h3s: final(self).view().h3s, ..old(self).view() }),
+            qsg_conn_ok(final(self).view()),
+            quic::h3s_event::app_grew(Seq::empty(), ev@),
+            final(self).view().h3s.conn.v_crypto_backlog() <= old(self).view().h3s.conn.v_crypto_backlog(),
+            final(self).view().h3s.conn.v_rx_measure() <= old(self).view().h3s.conn.v_rx_measure(),
+            final(self).view().h3s.conn.v_phase_spec() is Open ==> old(self).view().h3s.conn.v_phase_spec() is Open,
+            old(b).n() - final(b).n() <= x_settle(qs_events(old(self).view())) - 4 * k_h3s(),
+    {
+        let ghost v0 = self.view();
+        proof {
+            self.s.lemma_wf();
+            lemma_pump_le(qs_events(v0), self.s.mem_len());
+            quic::api_spec::conn_vocab::unfold::lemma_unfold_v_events_spec(v0.h3s.conn);
+        }
+        let ev = self.s.pump(Tracked(b));
+        let ghost v1 = self.view();
+        proof {
+            lemma_pump_kept(v0.h3s, v1.h3s, Seq::empty(), ev@);
+            self.s.lemma_wf();
+            lemma_core_kept(v0, v1);
+            lemma_cost_floor(self.s.mem_len(), 0, 0);
+        }
+        let ph = self.s.phase(Tracked(b));
+        if !matches!(ph, Phase::Open) {
+            proof {
+                lemma_bpump_le(self.s.mem_len());
+            }
+            self.s.crypto_drop(Tracked(b));
+            proof {
+                let v2 = self.view();
+                self.s.lemma_wf();
+                lemma_crypto_kept_trans(v2.h3s.conn, v1.h3s.conn, v0.h3s.conn);
+                lemma_core_kept(v0, v2);
+            }
+        }
+        let ghost v2 = self.view();
+        proof {
+            self.s.lemma_wf();
+            lemma_settle_held(v2.h3s.conn, v0.h3s.conn);
+            lemma_kept_backlog(v2.h3s.conn, v0.h3s.conn);
+            lemma_cost_floor(self.s.mem_len(), 0, 0);
+        }
+        ev
+    }
+
+    #[verifier::spinoff_prover]
+    pub(super) fn settle(&mut self, Tracked(b): Tracked<&mut Budget>) -> (ev: CapVec<AppEvent>)
+        requires
+            old(self).s.wf(),
+            old(self).tls.wf(),
+            old(self).stash matches Some((v, _)) ==> v.wf(),
+            qsg_core_ok(old(self).view()),
+            old(self).view().keys.len() == 3,
+            old(self).view().h3s.conn.v_phase_spec() is Open ==> v_crypto_held_ok(old(self).view().h3s.conn),
+            v_loads_ok(old(self).view().h3s.conn),
+            old(b).n() >= x_settle(qs_events(old(self).view())),
+        ensures
+            final(self).wf(),
+            ev.wf(),
+            qs_ensures_settle(old(self).view(), final(self).view(), Seq::empty(), ev@),
+            final(self).view() == (SpecQuicServer { h3s: final(self).view().h3s, keys: final(self).view().keys, ..old(self).view() }),
+            old(b).n() - final(b).n() <= x_settle(qs_events(old(self).view())),
+    {
+        let ev = self.settle_conn(Tracked(b));
+        proof {
+            self.s.lemma_wf();
+            lemma_cost_floor(self.s.mem_len(), 0, 0);
+        }
+        self.sync_keys(Tracked(b));
+        ev
+    }
+}
+
+} // verus!

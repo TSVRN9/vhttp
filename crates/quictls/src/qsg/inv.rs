@@ -219,4 +219,42 @@ pub proof fn lemma_conn_ok_kept(v0: SpecQuicServer, v1: SpecQuicServer)
     }
 }
 
+/// `settle`'s held bound: a step that keeps the CRYPTO state from a view within its loads, and held within bound
+/// while open; once not open, every level's positions are dropped.
+#[verifier::spinoff_prover]
+pub proof fn lemma_settle_held(c: SpecConn, o: SpecConn)
+    requires
+        c.v_crypto_kept(o),
+        conn_inv(c),
+        forall|k: PacketKind| #[trigger] o.v_crypto_load(k) <= quic::crypto_stream::MAX_CRYPTO_BUFFER + MAX_UDP_PAYLOAD,
+        o.v_phase_spec() is Open ==> v_crypto_held_ok(o),
+        c.v_phase_spec() is Open ==> o.v_phase_spec() is Open,
+        !(c.v_phase_spec() is Open) ==> forall|k: PacketKind| #[trigger] c.v_crypto_held(k) == 0,
+    ensures
+        v_crypto_held_ok(c),
+{
+    lemma_kept_elim(c, o);
+    assert forall|k: PacketKind|
+        #[trigger] c.v_crypto_held(k) <= quic::crypto_stream::MAX_CRYPTO_BUFFER && c.v_crypto_base_spec(k)
+            <= c.v_crypto_contiguous_spec(k) && c.v_crypto_load(k) <= quic::crypto_stream::MAX_CRYPTO_BUFFER
+            + MAX_UDP_PAYLOAD by {
+        assert(o.v_crypto_load(k) <= quic::crypto_stream::MAX_CRYPTO_BUFFER + MAX_UDP_PAYLOAD);
+        if c.v_phase_spec() is Open {
+            assert(o.v_crypto_held(k) <= quic::crypto_stream::MAX_CRYPTO_BUFFER);
+        }
+    }
+}
+
+/// `v_crypto_kept`'s backlog clause alone.
+pub proof fn lemma_kept_backlog(c: SpecConn, o: SpecConn)
+    requires
+        c.v_crypto_kept(o),
+    ensures
+        c.v_crypto_backlog() <= o.v_crypto_backlog(),
+{
+    lemma_unfold_v_crypto_kept(c, o);
+    lemma_unfold_v_crypto_kept_g(c, o, 0);
+    lemma_unfold_v_crypto_kept_bg(c, o, None, 0);
+}
+
 } // verus!

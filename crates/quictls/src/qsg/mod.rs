@@ -30,6 +30,7 @@ pub mod cost;
 pub mod inv;
 pub mod keys;
 pub mod ops;
+pub mod settle;
 pub mod steps;
 
 use inv::*;
