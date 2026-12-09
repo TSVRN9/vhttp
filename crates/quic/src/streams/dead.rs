@@ -110,6 +110,7 @@ impl DeadStreams {
             Self::reap_ensures(*old(self), *final(self), budget, r),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
+        let ghost o = *self;
         let ghost s0 = self.entries@;
         let ghost mut work: nat = 0;
         proof {
@@ -167,33 +168,62 @@ impl DeadStreams {
             let Ghost(cw2) = self.entries.em_swap(k, Ghost(n), &mut e);
             proof {
                 work = work + cw2;
-                assert(self.entries@ =~= s0.update(n as int, ne));
-                lemma_sum_update(s0, n as int, ne, 11);
-                lemma_ents_bytes_update(s0, n as int, ne);
-                lemma_dead_ok_update(s0, n as int, ne);
+                lemma_reap_kept(o, *self, n as int, ne);
             }
         } else {
             let (_, Ghost(cj)) = self.entries.em_remove_root();
             proof {
                 // The entry goes with no node left: its ring and its queue are what drop, and the root's removal.
                 work = work + c_rfree() + c_sfree() + cj;
-                assert(self.entries@ =~= s0.remove(n as int));
-                lemma_sum_remove(s0, n as int, 11);
-                lemma_ents_bytes_remove(s0, n as int);
-                if let Some(p) = ne.send {
-                    assert(p.td_nodes() == 0);
-                }
-                lemma_dead_ok_remove(s0, n as int);
+                lemma_reap_dropped(o, *self, n as int);
             }
-        }
-        proof {
-            lemma_sum_w_nonneg(s0);
-            lemma_sum_w_nonneg(self.entries@);
         }
         Ghost(work)
     }
 }
 
+
+/// `reap`'s and `reap_b`'s entry kept: the map `wf` again and its measure fallen (split out for the rlimit).
+proof fn lemma_reap_kept(o: DeadStreams, s: DeadStreams, n: int, ne: Entry)
+    requires
+        o.wf(),
+        s.entries.wf(),
+        0 <= n < o.entries@.len(),
+        s.entries@ =~= o.entries@.update(n, ne),
+        dead_ok(ne),
+        ent_bytes(ne) <= ent_bytes(o.entries@[n]),
+        val(ne, 11) < val(o.entries@[n], 11),
+    ensures
+        s.wf(),
+        s.measure() < o.measure(),
+{
+    lemma_sum_update(o.entries@, n, ne, 11);
+    lemma_ents_bytes_update(o.entries@, n, ne);
+    lemma_dead_ok_update(o.entries@, n, ne);
+    lemma_sum_w_nonneg(o.entries@);
+    lemma_sum_w_nonneg(s.entries@);
+}
+
+/// `reap`'s and `reap_b`'s entry dropped: the map `wf` again and its measure fallen.
+proof fn lemma_reap_dropped(o: DeadStreams, s: DeadStreams, n: int)
+    requires
+        o.wf(),
+        s.entries.wf(),
+        0 <= n < o.entries@.len(),
+        s.entries@ =~= o.entries@.remove(n),
+    ensures
+        s.wf(),
+        s.measure() < o.measure(),
+{
+    lemma_sum_remove(o.entries@, n, 11);
+    lemma_ents_bytes_remove(o.entries@, n);
+    lemma_dead_ok_remove(o.entries@, n);
+    lemma_sum_w_nonneg(o.entries@);
+    lemma_sum_w_nonneg(s.entries@);
+    if let Some(q) = o.entries@[n].send {
+        lemma_wt(q.ranges_held(), q.td_nodes(), 0, 0);
+    }
+}
 
 /// `reap`'s entry kept: every entry still `dead_ok` (split out of `reap` for the rlimit).
 proof fn lemma_dead_ok_update(s0: Seq<Entry>, n: int, ne: Entry)
@@ -254,6 +284,7 @@ impl DeadStreams {
             old(bud).n() - final(bud).n() <= budget + c_dstep(),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
+        let ghost o = *self;
         let ghost s0 = self.entries@;
         let ghost b0 = bud.n();
         proof {
@@ -263,6 +294,7 @@ impl DeadStreams {
         let (k, Ghost(n)) = self.entries.em_root();
         let mut e = Entry { id: k, recv: None, send: None, queued: false, released: false };
         self.entries.em_swap_b(k, Ghost(n), &mut e, Tracked(bud));
+        let ghost b1 = bud.n();
         let ghost e0 = e;
         proof {
             assert(e0 == s0[n as int]);
@@ -290,6 +322,7 @@ impl DeadStreams {
             e.send = Some(p);
         }
         let ghost ne = e;
+        let ghost b2 = bud.n();
         proof {
             if let Some(p) = ne.send {
                 let q = e0.send->0;
@@ -301,29 +334,24 @@ impl DeadStreams {
         if keep {
             self.entries.em_swap_b(k, Ghost(n), &mut e, Tracked(bud));
             proof {
-                assert(self.entries@ =~= s0.update(n as int, ne));
-                lemma_sum_update(s0, n as int, ne, 11);
-                lemma_ents_bytes_update(s0, n as int, ne);
-                lemma_dead_ok_update(s0, n as int, ne);
+                lemma_reap_kept(o, *self, n as int, ne);
             }
         } else {
             // The entry goes with no node left: its ring and its queue are what drop (`c_rfree() + c_sfree()`), and the
             // root's removal (`c_rm_root`).
+            // The budget chain, stated (seed fragility, C11): one swap and at most a retire spent, the frees ticked here.
+            proof {
+                assert(b0 - b1 <= c_swap() && b1 - b2 <= c_sfree());
+                assert(c_swap() == 11 && c_rm_root() == 143 && c_sfree() == 2 && c_dstep() == 4 * NP_MAX + 5);
+            }
             tick(Tracked(bud), (4 * NP_MAX + 3) as u64);
+            proof {
+                assert(bud.n() >= c_rm_root());
+            }
             let _ = self.entries.em_remove_root_b(Tracked(bud));
             proof {
-                assert(self.entries@ =~= s0.remove(n as int));
-                lemma_sum_remove(s0, n as int, 11);
-                lemma_ents_bytes_remove(s0, n as int);
-                if let Some(p) = ne.send {
-                    assert(p.td_nodes() == 0);
-                }
-                lemma_dead_ok_remove(s0, n as int);
+                lemma_reap_dropped(o, *self, n as int);
             }
-        }
-        proof {
-            lemma_sum_w_nonneg(s0);
-            lemma_sum_w_nonneg(self.entries@);
         }
     }
 }
