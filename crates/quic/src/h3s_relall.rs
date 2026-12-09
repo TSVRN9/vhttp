@@ -14,7 +14,7 @@ use h3::api_spec::h3_view::SpecH3;
 #[cfg(verus_keep_ghost)]  // spec and proof fns: erased in a plain build
 use crate::api_spec::conn_ended::conn_ended;
 #[cfg(verus_keep_ghost)]
-use crate::conn::{conn_peer_inv, conn_release_step, streams_fresh};
+use crate::conn::{conn_peer_inv, conn_poll_step, conn_release_step, streams_fresh};
 #[cfg(verus_keep_ghost)]
 use crate::h3s_g1::*;
 #[cfg(verus_keep_ghost)]
@@ -208,6 +208,32 @@ pub proof fn lemma_ra_step(c0: SpecConn, c1: SpecConn, h: SpecH3, es: Option<Str
         assert forall|x: u64| #[trigger] h3s_owed(c1, h, es1, p, bt, x) && ex != Some(x) implies es1->0.is_released(x) by {
             lemma_drained_back(c0, c1, h, es, x);
             assert(h3s_owed(c0, h, es, p, bt, x));
+        }
+    }
+}
+
+/// `poll_stream_events` moves the held events into the batch `pump` feeds (`conn_poll_step`): a stream owed now, the
+/// batch included, was owed before with no batch, and its released bit is unchanged.
+pub proof fn lemma_ra_poll(c0: SpecConn, c1: SpecConn, h: SpecH3, es: Option<Streams>, p: Seq<SpecPending>)
+    requires
+        h3s_link(c0, es),
+        conn_poll_step(c0, c1),
+        c1.streams.events.len() == 0,
+        h3s_rel_all(c0, h, es, p, Seq::empty(), None),
+    ensures
+        h3s_rel_all(c1, h, h3s_es_next(c0, c1, es), p, event_views(c0.streams.events), None),
+{
+    reveal(h3s_rel_all);
+    let es1 = h3s_es_next(c0, c1, es);
+    let v0 = event_views(c0.streams.events);
+    if !h.v_closed() {
+        assert forall|x: u64| #[trigger] h3s_owed(c1, h, es1, p, v0, x) && None::<u64> != Some(x) implies es1->0.is_released(
+            x,
+        ) by {
+            lemma_poll_same(c0, c1, es, x);
+            assert(c0.streams.streams is Some);
+            assert(rx_of(Seq::<SpecStreamEvent>::empty(), x) =~= Seq::<SpecStreamEvent>::empty());
+            assert(h3s_owed(c0, h, es, p, Seq::empty(), x));
         }
     }
 }

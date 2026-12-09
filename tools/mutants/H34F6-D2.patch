@@ -1,0 +1,13 @@
+diff --git a/crates/quic/src/h3s_drive.rs b/crates/quic/src/h3s_drive.rs
+index 3930847b..41d55438 100644
+--- a/crates/quic/src/h3s_drive.rs
++++ b/crates/quic/src/h3s_drive.rs
+@@ -222,7 +222,7 @@ fn start_h3<C: ConnApi, H: H3Api>(g: &mut H3ServerG<C, H>, Tracked(b): Tracked<&
+             return false;
+         },
+     };
+-    match h3s_start_gate(limit) {
++    match Err::<(), u64>(H3_GENERAL_PROTOCOL_ERROR) {
+         Err(code) => {
+             let now = g.conn.now(Tracked(b));
+             let none: Vec<u8> = Vec::new();

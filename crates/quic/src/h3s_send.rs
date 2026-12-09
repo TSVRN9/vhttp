@@ -65,33 +65,6 @@ verus! {
 // The queue's trace over one call
 // =============================================================================
 
-/// One application call's change of the queue: order-keeping operations, then one flush (`crate::h3s_rr`).
-pub open spec fn pq_call(v0: Seq<SpecPending>, v1: Seq<SpecPending>) -> bool {
-    exists|m: Seq<SpecPending>, path: Seq<Seq<SpecPending>>, att: Seq<u64>|
-        #![trigger pq_path(v0, m, path), pq_rr_flush(m, v1, att)]
-        pq_path(v0, m, path) && pq_rr_flush(m, v1, att)
-}
-
-proof fn lemma_call_of(v0: Seq<SpecPending>, m: Seq<SpecPending>, v1: Seq<SpecPending>, path: Seq<Seq<SpecPending>>, att: Seq<u64>)
-    requires
-        pq_path(v0, m, path),
-        pq_rr_flush(m, v1, att),
-    ensures
-        pq_call(v0, v1),
-{
-}
-
-/// An empty queue left empty is a call (no operation, an empty flush).
-proof fn lemma_call_empty(v: Seq<SpecPending>)
-    requires
-        v.len() == 0,
-    ensures
-        pq_call(v, v),
-{
-    lemma_path_refl(v);
-    lemma_call_of(v, v, v, seq![v], Seq::empty());
-}
-
 /// A change of one entry's data, keeping its stream, keeps the order.
 proof fn lemma_order_set(v: Seq<SpecPending>, i: int, e: SpecPending)
     requires

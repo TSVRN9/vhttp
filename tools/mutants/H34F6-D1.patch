@@ -1,0 +1,20 @@
+diff --git a/crates/quic/src/h3s_drive.rs b/crates/quic/src/h3s_drive.rs
+index 3930847b..0f78ac83 100644
+--- a/crates/quic/src/h3s_drive.rs
++++ b/crates/quic/src/h3s_drive.rs
+@@ -226,13 +226,13 @@ fn start_h3<C: ConnApi, H: H3Api>(g: &mut H3ServerG<C, H>, Tracked(b): Tracked<&
+         Err(code) => {
+             let now = g.conn.now(Tracked(b));
+             let none: Vec<u8> = Vec::new();
+-            g.conn.close(code, true, none.as_slice(), now, Tracked(b));
++            g.conn.close(code, false, none.as_slice(), now, Tracked(b));
+             proof {
+                 g.conn.lemma_wf();
+                 let c1 = g.conn.view();
+                 lemma_rx_step_of(c0, c1);
+                 lemma_g_step(c0, c1, g.h3.view(), g.es@, g.pend.view());
+-                lemma_pump_kept_close(c0, c1, code, true, none@, now);
++                lemma_pump_kept_close(c0, c1, code, false, none@, now);
+                 assert(none@ =~= Seq::<u8>::empty());
+                 assert(reason_cap(Seq::<u8>::empty()) =~= Seq::<u8>::empty());
+                 assert(h3s_peer_uni(c0) == Some(limit));
