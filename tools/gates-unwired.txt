@@ -1,12 +1,8 @@
 # Scripts quick.sh and verify.sh do not run, each with what it is (tools/gates_wired.py). A gate belongs in quick.sh or
 # verify.sh, never here: a line is for a generator or a tool whose output another check verifies.
-scripts/gen_p256_group.py	generator of crypto constants; its output is verified by Verus (by compute)
-scripts/gen_tables.py	generator of crypto tables; its output is verified by Verus
 scripts/p256_pratt_factor.py	generator of the P-256 Pratt certificates (scripts/p256_pratt.json), checked in Verus
 scripts/rsa-keygen.py	generator of an RSA key with Pratt-certified primes (PRIVATE KEY plus RSA KEY CERTIFICATE); the verified loader (shell::load) re-checks every clause in Verus-proved code
 scripts/rfcq-shadow.sh	the rfc-quantity VIR shadow, not a gate (TRUSTED.md row, carryover sc-rfcq-resolve)
 tools/rfcq_shadow.py	the rfc-quantity VIR shadow, not a gate (TRUSTED.md row, carryover sc-rfcq-resolve)
 tools/vir.py	the VIR log reader of the rfc-quantity shadow, not a gate (carryover sc-rfcq-resolve)
 tools/mut.py	a hand tool for writing a mutant patch (one exact replacement); the patches it helps write are run by mutants.sh
-tools/tls_twin.py	generator of tls's budget-less twins of the budgeted masters (F-TLS R1); its output is verified by Verus; deleted with the twins when quictls converts
-scripts/gen_static_sum.py	generator of crates/h3/src/qpack/static_sum.rs (the QPACK static table's per-entry summaries, F-H3 H31B); its output is verified by Verus

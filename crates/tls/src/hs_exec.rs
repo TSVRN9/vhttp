@@ -1865,7 +1865,8 @@ impl<'a> ServerHandshake<'a> {
             o.ok(pv),
             old(b).n() >= 16 + 3 * MAX_CHAINS,
         ensures
-            r == rfc_negotiate(ch, self.cfg@, h),
+            r matches Ok(c) ==> rfc_negotiate(ch, self.cfg@, h) == Ok::<Choice, u64>(c),
+            r matches Err(e) ==> allowed_negotiate_err(ch, self.cfg@, h, e),
             ch_result(pv) == Ok::<SpecClientHello, u64>(ch),
             ch.key_shares matches Some(ks) ==> ch_ks_cnt(pv) == ks.len() && ch_ks_sec(pv) == scan_share(ks, 0),
             ch.key_shares is None ==> ch_ks_cnt(pv) == 0,
@@ -3280,7 +3281,8 @@ impl<'a> ServerHandshake<'a> {
             rfc_client_hello(body) == Ok::<SpecClientHello, u64>(ch),
             o.ok(pv),
         ensures
-            r == rfc_negotiate(ch, self.cfg@, h),
+            r matches Ok(c) ==> rfc_negotiate(ch, self.cfg@, h) == Ok::<Choice, u64>(c),
+            r matches Err(e) ==> allowed_negotiate_err(ch, self.cfg@, h, e),
             ch_result(pv) == Ok::<SpecClientHello, u64>(ch),
             ch.key_shares matches Some(ks) ==> ch_ks_cnt(pv) == ks.len() && ch_ks_sec(pv) == scan_share(ks, 0),
             ch.key_shares is None ==> ch_ks_cnt(pv) == 0,

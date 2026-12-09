@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """Generate crates/h3/src/qpack/{static_table,huffman_table}.rs from the RFC appendix texts in
 crates/h3/rfc/. Stdlib only, deterministic. Independently re-checked by crates/h3/tests/static_table.rs
-(own Rust parser over the same text). Run: python3 scripts/gen_tables.py"""
+(own Rust parser over the same text). Run: python3 -I scripts/gen_tables.py [--check]
+--check writes nothing and fails when a committed file differs from what the script generates (a hand edit, or an
+edit of the script not regenerated; docs/rca/2026-12-09-generated-check-unwired.md)."""
 import re
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -165,7 +168,7 @@ verus! {
 
 pub const STATIC_TABLE_LEN: u64 = 99;
 
-#[derive(Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "test-support", derive(Debug, PartialEq, Eq))]
 pub enum StaticMatch {
     Exact(u64),
     Name(u64),
@@ -296,5 +299,13 @@ pub fn huff_sorted(i: u32) -> (r: u8)
 if __name__ == "__main__":
     a = (RFC / "rfc9204-appendix-a.txt").read_text()
     b = (RFC / "rfc7541-appendix-b.txt").read_text()
-    (OUT / "static_table.rs").write_text(gen_static(parse_static(a)))
-    (OUT / "huffman_table.rs").write_text(gen_huff(parse_huff(b)))
+    outs = {"static_table.rs": gen_static(parse_static(a)), "huffman_table.rs": gen_huff(parse_huff(b))}
+    if "--check" in sys.argv[1:]:
+        bad = [n for n, t in outs.items() if (OUT / n).read_text() != t]
+        for n in bad:
+            print(f"gen_tables: crates/h3/src/qpack/{n} is not what scripts/gen_tables.py generates")
+        if not bad:
+            print("gen_tables: ok (2 files)")
+        sys.exit(1 if bad else 0)
+    for n, t in outs.items():
+        (OUT / n).write_text(t)
