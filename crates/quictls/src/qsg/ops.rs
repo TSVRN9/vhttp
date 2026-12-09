@@ -416,8 +416,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
         }
     }
 
-    /// Ruling QSG-R4: the glue's own `drop_empty` (its connection and h3 hold nothing to free), then TLS's state and
-    /// the stash, charged by the bytes they may hold (`mem_tls()`, one UDP payload), as the glue charges its queue.
+    /// The glue's own `drop_empty` (its connection and h3 hold nothing to free), TLS's (`c_tls_drop`, a constant), then
+    /// the stash, charged by the bytes it may hold (one UDP payload), as the glue charges its queue (ruling QSG-R4).
     pub fn drop_empty(self, Tracked(b): Tracked<&mut Budget>)
         requires
             self.wf(),
@@ -429,16 +429,15 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
     {
         proof {
             self.s.lemma_wf();
-            self.tls.lemma_wf();
             lemma_ledger_getters(self.s.mem_len(), self.mem_len());
             quic::h3_server_api::lemma_h3s_cost_values();
             tls::api::lemma_tls_cost_values();
-            assert(quic::api::conn::conn_droppable(self.s.view().conn));
         }
-        let QuicServerG { s, .. } = self;
+        let QuicServerG { s, tls, .. } = self;
         s.drop_empty(Tracked(b));
-        // TLS's state (at most `mem_tls()` bytes) and the stash (one UDP payload) drop at the end of this fn.
-        tick(Tracked(b), 0x10_0000 + 1 + quic::aead::MAX_UDP_PAYLOAD as u64 + 1);
+        tls.drop_empty(Tracked(b));
+        // The stash (one UDP payload) drops at the end of this fn.
+        tick(Tracked(b), quic::aead::MAX_UDP_PAYLOAD as u64 + 1);
     }
 }
 
