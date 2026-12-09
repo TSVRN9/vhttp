@@ -40,11 +40,11 @@ pub enum ViewLen { Fixed(u64), At(Loc) }
 /// A pointer argument's referent `[ptr, ptr + len)`: secret iff the parameter is declared secret, writable iff
 /// `&mut` or the sret pointer.
 #[derive(PartialEq, Eq, Clone, Copy)]
-pub struct View { pub ptr: Loc, pub len: ViewLen, pub secret: bool, pub writable: bool }
+pub struct ArgView { pub ptr: Loc, pub len: ViewLen, pub secret: bool, pub writable: bool }
 
 /// A root's seed: the public scalar arguments' locations with their public low bytes, the views, and the number
 /// of 8-byte stack argument slots above the return address.
-pub struct Seed { pub pub_bytes: Vec<(Loc, u8)>, pub views: Vec<View>, pub stack_args: u64 }
+pub struct Seed { pub pub_bytes: Vec<(Loc, u8)>, pub views: Vec<ArgView>, pub stack_args: u64 }
 
 /// The seed of root `insts[i]` (CTASM-R12): psABI integer registers in pass-mode order over `abi`, a view per
 /// reference argument, secret iff `ctmir::pipeline::declared(m, pol, i)` marks it; `None` for any pass mode or
@@ -73,7 +73,7 @@ pub open spec fn loc_val(s: MState, l: Loc) -> Option<u64> {
 }
 
 /// A view's base and length in `s`.
-pub open spec fn view_at(s: MState, v: View) -> Option<(u64, nat)> {
+pub open spec fn view_at(s: MState, v: ArgView) -> Option<(u64, nat)> {
     match (loc_val(s, v.ptr), v.len) {
         (Some(p), ViewLen::Fixed(n)) => Some((p, n as nat)),
         (Some(p), ViewLen::At(l)) => match loc_val(s, l) { Some(n) => Some((p, n as nat)), None => None },
@@ -83,22 +83,19 @@ pub open spec fn view_at(s: MState, v: View) -> Option<(u64, nat)> {
 
 pub open spec fn in_range(a: int, lo: int, len: nat) -> bool { lo <= a < lo + len }
 
-/// The addresses of view `k` in `s` (empty if it does not resolve).
-pub open spec fn view_set(s: MState, v: View) -> Set<u64> {
-    match view_at(s, v) {
-        Some((p, n)) => Set::new(|a: u64| in_range(a as int, p as int, n)),
-        None => Set::empty(),
-    }
+/// `a` is an address of view `v` in `s` (none if it does not resolve).
+pub open spec fn in_view(s: MState, v: ArgView, a: u64) -> bool {
+    match view_at(s, v) { Some((p, n)) => in_range(a as int, p as int, n), None => false }
 }
 
-/// The stack the run may use: `[rsp - d, rsp + 8 + 8 * stack_args)`.
-pub open spec fn stack_set(s: MState, seed: Seed, d: nat) -> Set<u64> {
-    Set::new(|a: u64| in_range(a as int, rsp(s) - d, d + 8 + 8 * seed.stack_args))
+/// `a` is in the stack the run may use: `[rsp - d, rsp + 8 + 8 * stack_args)`.
+pub open spec fn in_stack(s: MState, seed: Seed, d: nat, a: u64) -> bool {
+    in_range(a as int, rsp(s) - d, (d + 8 + 8 * seed.stack_args) as nat)
 }
 
-/// The image's addresses at base `b`, the ones `loaded` fixes.
+/// `a` is one of the image's addresses at base `b`, the ones `loaded` fixes.
 // SC-STUB: sc-ct-asm
-pub open spec fn image_set(img: Image, b: u64) -> Set<u64> { Set::empty() }
+pub open spec fn in_image(img: Image, b: u64, a: u64) -> bool { false }
 
 /// H1-H6 (§10) for an entry state `s` of the root at symbol value `sym`, load base `b`, return address `ret`,
 /// stack depth `d`.
@@ -111,17 +108,17 @@ pub open spec fn entry_ok(img: Image, b: u64, sym: u64, ret: u64, seed: Seed, d:
     &&& s.rip == wrap(b + sym)
     &&& (rsp(s) + 8) % 16 == 0
     &&& read64(s, rsp(s)) == Some(ret)
-    &&& image_set(img, b).contains(ret)
-    // H2: a mapped, writable stack, apart from the image and every view
-    &&& forall|a: u64| #[trigger] stack_set(s, seed, d).contains(a) ==> s.mem.dom().contains(a) && s.wr.contains(a)
-    &&& stack_set(s, seed, d).disjoint(image_set(img, b))
-    // H3: views resolve, are mapped, writable ones writable and apart from everything else
-    &&& forall|k: int| 0 <= k < vs.len() ==> {
-        &&& #[trigger] view_at(s, vs[k]) is Some
-        &&& forall|a: u64| view_set(s, vs[k]).contains(a) ==> s.mem.dom().contains(a) && (vs[k].writable ==> s.wr.contains(a))
-        &&& view_set(s, vs[k]).disjoint(stack_set(s, seed, d))
-        &&& vs[k].writable ==> view_set(s, vs[k]).disjoint(image_set(img, b))
-        &&& forall|j: int| 0 <= j < vs.len() && j != k && vs[k].writable ==> view_set(s, vs[k]).disjoint(#[trigger] view_set(s, vs[j]))
+    &&& in_image(img, b, ret)
+    // H2: a mapped, writable stack, apart from the image
+    &&& forall|a: u64| #[trigger] in_stack(s, seed, d, a) ==> s.mem.dom().contains(a) && s.wr.contains(a) && !in_image(img, b, a)
+    // H3: views resolve and are mapped, writable ones writable; views are apart from the stack, and writable ones
+    // apart from the image and every other view
+    &&& forall|k: int| 0 <= k < vs.len() ==> #[trigger] view_at(s, vs[k]) is Some
+    &&& forall|k: int, a: u64| 0 <= k < vs.len() && #[trigger] in_view(s, vs[k], a) ==> {
+        &&& s.mem.dom().contains(a) && (vs[k].writable ==> s.wr.contains(a))
+        &&& !in_stack(s, seed, d, a)
+        &&& vs[k].writable ==> !in_image(img, b, a)
+        &&& forall|j: int| 0 <= j < vs.len() && j != k && vs[k].writable ==> !#[trigger] in_view(s, vs[j], a)
     }
 }
 
@@ -137,8 +134,8 @@ pub open spec fn pub_eq(img: Image, b: u64, seed: Seed, s1: MState, s2: MState) 
             && (loc_val(s1, l)->Some_0 as int) % pow256(n as nat) == (loc_val(s2, l)->Some_0 as int) % pow256(n as nat)
     }
     &&& forall|k: int| 0 <= k < vs.len() ==> #[trigger] view_at(s1, vs[k]) == view_at(s2, vs[k])
-    &&& forall|k: int, a: u64| 0 <= k < vs.len() && !vs[k].secret && #[trigger] view_set(s1, vs[k]).contains(a) ==> s1.mem[a] == s2.mem[a]
-    &&& forall|a: u64| #[trigger] image_set(img, b).contains(a) ==> s1.mem[a] == s2.mem[a]
+    &&& forall|k: int, a: u64| 0 <= k < vs.len() && !vs[k].secret && #[trigger] in_view(s1, vs[k], a) ==> s1.mem[a] == s2.mem[a]
+    &&& forall|a: u64| #[trigger] in_image(img, b, a) ==> s1.mem[a] == s2.mem[a]
 }
 
 pub open spec fn pow256(n: nat) -> int
