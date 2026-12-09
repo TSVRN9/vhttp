@@ -3614,6 +3614,23 @@ pub fn x_call_other(m: &MirCrate, tp: &TPol, b: &Body, t: &mut Vec<Vec<XFact>>, 
             if dalls(seq![], ls).contains(g) { assert(seq![] == Seq::<DStep>::empty()); assert(xs_view(v0).contains(g)); }
         }
     }
+    x_call_opq(m, tp, b, t, pb, i, args, dest, &vals, Ghost(dalls(seq![], ls).union(dxlinks(*m, *b, args@))), en, wc, Ghost(ls), ch);
+}
+
+/// An opaque callee's effects: result values `vals` (covering `v`, a fact exactly or a secrecy fact by a prefix), and when
+/// it may write (`wc`), every kind of what enters in every argument place.
+pub fn x_call_opq(m: &MirCrate, tp: &TPol, b: &Body, t: &mut Vec<Vec<XFact>>, pb: &Vec<bool>, i: usize, args: &Vec<Operand>,
+    dest: &Place, vals: &Vec<XFact>, Ghost(v): Ghost<ISet<DF>>, en: bool, wc: bool, Ghost(ls): Ghost<ISet<DL>>, ch: &mut bool)
+    requires xt_wf(old(t)@), pb_ok(*m, *tp, i as nat, pb@), forall|l: DL| #[trigger] ls.contains(l) ==> en && l == dsrc(), xs_wf(vals@),
+        forall|g: DF| #[trigger] v.contains(g) ==> xs_view(vals@).contains(g)
+            || dsk(g.k) && exists|g2: DF| #[trigger] xs_view(vals@).contains(g2) && g2.k == g.k && g2.l == g.l && dpre(g2.p, g.p),
+    ensures xt_wf(final(t)@), xt_ext(old(t)@, final(t)@), *final(ch) == (*old(ch) || !xt_same(old(t)@, final(t)@)),
+        xt_same(old(t)@, final(t)@) ==> {
+            let f = xt_view(final(t)@);
+            &&& dwrite(*m, *tp, *b, f, i as nat, *dest, v)
+            &&& wc ==> dpollute(*m, *tp, *b, f, i as nat, args@, ls)
+        },
+{
     let mut backs: Vec<Vec<XFact>> = Vec::new();
     let mut k: usize = 0;
     while k < args.len()
@@ -3627,9 +3644,9 @@ pub fn x_call_other(m: &MirCrate, tp: &TPol, b: &Body, t: &mut Vec<Vec<XFact>>, 
     }
     let ghost t0 = t@;
     if wc {
-        x_call_writes(m, tp, b, t, pb, i, args, dest, &vals, &backs, ch);
+        x_call_writes(m, tp, b, t, pb, i, args, dest, vals, &backs, ch);
     } else {
-        x_dwrite(m, tp, b, t, pb, i, dest, &vals, ch);
+        x_dwrite(m, tp, b, t, pb, i, dest, vals, ch);
     }
     proof {
         if xt_same(t0, t@) {
@@ -3640,7 +3657,9 @@ pub fn x_call_other(m: &MirCrate, tp: &TPol, b: &Body, t: &mut Vec<Vec<XFact>>, 
             }
             if !wc { lemma_same_view(t0, t@); }
             lemma_dwr_sub(*m, *tp, f, i as nat, dest.local as nat, dpath(*m, *b, *dest), wpun(*m, *b, *dest), dloc(*m, *b, f, i as nat, *dest),
-                dloc(*m, *b, f, i as nat, *dest), dalls(seq![], ls).union(dxlinks(*m, *b, args@)), xs_view(vals@));
+                dloc(*m, *b, f, i as nat, *dest), xs_view(vals@), xs_view(vals@));
+            lemma_dwr_pre(*m, *tp, f, i as nat, dest.local as nat, dpath(*m, *b, *dest), wpun(*m, *b, *dest), dloc(*m, *b, f, i as nat, *dest),
+                v, xs_view(vals@));
             if wc {
                 assert forall|k2: int| 0 <= k2 < args@.len() implies match #[trigger] args@[k2] {
                     Operand::Copy(q) => dwrite(*m, *tp, *b, f, i as nat, q, dalls(seq![], ls)),
@@ -3994,6 +4013,43 @@ pub proof fn lemma_droot_ret(m: MirCrate, pol: crate::policy::Policy, tp: TPol, 
                 && #[trigger] dacc_field(m, inst_body(m, j)->Some_0.locals@[0].ty, q)
                 && g == df(seq![DStep::Field(inst_body(m, j)->Some_0.locals@[0].ty, q as usize)], h.k, h.l)));
     }
+}
+
+} // verus!
+
+verus! {
+
+/// A root callee (`root_fn`, not followed): its result facts (`droot_ret`) and `X` links; when it may write (`wc`), every
+/// argument place takes every kind of what enters.
+pub fn x_call_root(m: &MirCrate, pol: &crate::policy::Policy, tp: &TPol, b: &Body, t: &mut Vec<Vec<XFact>>, pb: &Vec<bool>, i: usize,
+    j: usize, func: &Operand, args: &Vec<Operand>, dest: &Place, vr: bool, va: bool, en: bool, wc: bool, Ghost(o): Ghost<Seq<bool>>, ch: &mut bool)
+    requires xt_wf(old(t)@), pb_ok(*m, *tp, i as nat, pb@), vr == vroot(*m, *pol, *tp, j as nat), va ==> crate::taint_acc::vacc(*m, *pol, *tp, j as nat),
+        forall|i2: nat, l: DL| #[trigger] denter(*m, *tp, *b, xt_view(old(t)@), o, i2, *func, args@).contains(l) <==> (en && l == dsrc()),
+    ensures xt_wf(final(t)@), xt_ext(old(t)@, final(t)@), *final(ch) == (*old(ch) || !xt_same(old(t)@, final(t)@)),
+        xt_same(old(t)@, final(t)@) ==> {
+            let f = xt_view(final(t)@);
+            &&& dwrite(*m, *tp, *b, f, i as nat, *dest, droot_ret(*m, *pol, *tp, *b, f, o, i as nat, j as nat, *func, args@).union(dxlinks(*m, *b, args@)))
+            &&& wc ==> dpollute(*m, *tp, *b, f, i as nat, args@, denter(*m, *tp, *b, f, o, i as nat, *func, args@))
+        },
+{
+    let ghost f0 = xt_view(t@);
+    let mut vals = x_droot_vals(m, pol, tp, b, t, j, func, args, vr, va, en, Ghost(o));
+    let ghost v0 = vals@;
+    x_dxlinks(m, b, args, &mut vals);
+    let ghost v = droot_ret(*m, *pol, *tp, *b, f0, o, i as nat, j as nat, *func, args@).union(dxlinks(*m, *b, args@));
+    proof {
+        assert(pcover(droot_ret(*m, *pol, *tp, *b, f0, o, i as nat, j as nat, *func, args@), xs_view(v0)));
+        assert forall|g: DF| #[trigger] v.contains(g) implies xs_view(vals@).contains(g)
+            || dsk(g.k) && exists|g2: DF| #[trigger] xs_view(vals@).contains(g2) && g2.k == g.k && g2.l == g.l && dpre(g2.p, g.p) by {
+            if !dxlinks(*m, *b, args@).contains(g) {
+                let g2 = choose|g2: DF| #[trigger] xs_view(v0).contains(g2) && g2.k == g.k && g2.l == g.l && dpre(g2.p, g.p);
+                assert(xs_view(vals@).contains(g2));
+            }
+        }
+    }
+    let ghost t0 = t@;
+    x_call_opq(m, tp, b, t, pb, i, args, dest, &vals, Ghost(v), en, wc, Ghost(denter(*m, *tp, *b, f0, o, i as nat, *func, args@)), ch);
+    proof { if xt_same(t0, t@) { lemma_same_view(t0, t@); } }
 }
 
 } // verus!
