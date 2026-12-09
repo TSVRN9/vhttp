@@ -547,6 +547,17 @@ printf 'a\n=======\r\nc\n' > "$tmp/cm/T.md"; gitc cm commit -qam crlf
 expect_fail "conflict-markers: a CRLF separator line" "unresolved merge conflict markers" cmk
 mkdir -p "$tmp/cm-norepo"
 expect_fail "conflict-markers: a root that is not a git repository" "git ls-files failed" "$root/scripts/conflict-markers.sh" "$tmp/cm-norepo"
+# proof-callers (C30, docs/rca/2026-12-08-lemma-stale-premise.md): a proof fn no one calls fails unless listed with a
+# reason (H34F6: lemma_pend_poll's premise went unsatisfiable while it had no caller).
+pck() { python3 -I "$root/tools/proof_callers.py" "$tmp/pc"; }
+rm -rf "$tmp/pc"; mkdir -p "$tmp/pc/crates/d/src" "$tmp/pc/tools"
+printf 'proof fn lemma_a() requires true {}\nproof fn lemma_b() { lemma_a(); }\nproof fn lemma_x_rejects() {}\n' > "$tmp/pc/crates/d/src/lib.rs"
+printf '# demo\nd::lemma_b\tthe demo top\n' > "$tmp/pc/tools/proof-uncalled.txt"
+expect_pass "proof-callers: every uncalled proof fn listed (a _rejects witness exempt)" pck
+printf 'proof fn lemma_a() requires true {}\nproof fn lemma_b() { /* lemma_a(); */ }\nproof fn lemma_x_rejects() {}\n' > "$tmp/pc/crates/d/src/lib.rs"
+expect_fail "proof-callers: a lemma whose only call is commented out" "d::lemma_a: a proof fn with no caller" pck
+printf 'proof fn lemma_a() requires true {}\nproof fn lemma_b() { lemma_a(); }\nproof fn lemma_c() { lemma_b(); }\n' > "$tmp/pc/crates/d/src/lib.rs"
+expect_fail "proof-callers: a listed lemma that has a caller now" "d::lemma_b has a caller now" pck
 gaccept() { "$tmp/$1/scripts/acceptance.sh"; }
 gitrepo g1
 gitc g1 checkout -qb feat
