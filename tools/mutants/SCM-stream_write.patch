@@ -1,5 +1,5 @@
 diff --git a/crates/quic/src/api/conn.rs b/crates/quic/src/api/conn.rs
-index bdd1447..8e287b6 100644
+index bdd14475..8e287b61 100644
 --- a/crates/quic/src/api/conn.rs
 +++ b/crates/quic/src/api/conn.rs
 @@ -215,7 +215,7 @@ pub open spec fn stream_writable(v: SpecConn, id: u64, n: nat) -> bool {

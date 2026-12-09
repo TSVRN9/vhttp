@@ -100,6 +100,8 @@ pub(crate) open spec fn wf_streams(
 #[verifier::opaque]
 pub(crate) open spec fn wf_ev(streams: Option<Streams>, events: Seq<StreamEvent>, no_peer_tp: bool) -> bool {
     &&& events.len() <= EV_CAP
+    // T7 (CONN-MEM): the payloads' bytes, within the window while matched (`lemma_ev_bytes_match`), carried past close.
+    &&& ev_bytes(events) <= EV_DATA_CAP as nat
     &&& streams matches Some(s) ==> ev_match(s, event_views(events))
     &&& no_peer_tp ==> events.len() == 0 && streams is None
 }

@@ -26,15 +26,14 @@ impl ConnApi for Connection {
         Connection::wf(self) && self.settled() && self.budgeted()
     }
 
-    // CONN-MEM's `Connection::mem_len` replaces this in the `Merge phase-sc-connmem` commit (0 makes the memory bound vacuous).
-    // SC-STUB: sc-mem-parts-fields
     closed spec fn mem_len(&self) -> nat {
-        0
+        Connection::mem_len(self)
     }
 
     proof fn lemma_wf(&self) {
         lemma_conn_inv(*self);
         lemma_conn_cost_values();
+        self.lemma_mem();
     }
 
     fn accept(

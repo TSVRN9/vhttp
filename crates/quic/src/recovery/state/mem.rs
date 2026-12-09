@@ -108,6 +108,31 @@ impl Recovery {
         ) + entries_mem(seq(self.td1))
     }
 
+    /// T7, finer (`RecSpaces::lemma_heap`): the FIFO and `rec_bytes_max` per record the batches and the teardown
+    /// hold (`rec_measure`).
+    pub proof fn lemma_mem_r_fine(&self)
+        requires
+            self.wf_r(),
+        ensures
+            self.mem_r() <= (FIFO_CAP as nat) * fifo_slot_bytes() + rec_bytes_max() * rec_measure(self.v()),
+    {
+        let rs = Seq::new(self.len as nat, |j: int| self.at(j));
+        assert forall|j: int| 0 <= j < rs.len() implies #[trigger] bwf(rs[j]) by {
+            assert(bwf(self.at(j)));
+        }
+        lemma_bseq_mem(rs);
+        assert(bviews(rs) =~= self.backlog_v());
+        lemma_entries_mem(seq(self.td0));
+        lemma_entries_mem(seq(self.td1));
+        self.lemma_wf_r();
+        let h = backlog_left(self.backlog_v());
+        let a0 = seq(self.td0).len();
+        let a1 = seq(self.td1).len();
+        assert(rec_measure(self.v()) == h + a0 + a1);
+        assert(rec_bytes_max() * h + rec_bytes_max() * a0 + rec_bytes_max() * a1 == rec_bytes_max() * (h + a0 + a1))
+            by (nonlinear_arith);
+    }
+
     /// `wf` gives `rec_inv` and the memory bound: at most `3 · N` held records (`lemma_held_bound`) of at most
     /// `rec_bytes_max()` each, plus the FIFO.
     pub proof fn lemma_wf_r(&self)
