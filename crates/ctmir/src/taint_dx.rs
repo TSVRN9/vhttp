@@ -3717,59 +3717,96 @@ pub open spec fn akind_n(m: MirCrate, tp: TPol, b: Body, f: Seq<ISet<DF>>, i: na
     ISet::new(|l: DL| exists|q: int| 0 <= q < n && q < args.len() && #[trigger] dkind_srcs(dop(m, tp, b, f, i, args[q]), k).contains(l))
 }
 
+/// Some fact of `v` has kind `kd`.
+pub fn x_has_kind(v: &Vec<XFact>, kd: &DK) -> (r: bool)
+    ensures r == exists|w: int| 0 <= w < v@.len() && (#[trigger] v@[w]).k == *kd,
+{
+    let mut w: usize = 0;
+    while w < v.len()
+        invariant w <= v@.len(), forall|w2: int| 0 <= w2 < w ==> (#[trigger] v@[w2]).k != *kd,
+        decreases v.len() - w,
+    {
+        if x_dk_eq(&v[w].k, kd) { return true; }
+        w += 1;
+    }
+    false
+}
+
+/// One argument's sources of secrecy kind `kc`: the secret, iff its value has a fact of that kind.
+proof fn lemma_kind_one(m: MirCrate, tp: TPol, b: Body, f: Seq<ISet<DF>>, a: Operand, v: Seq<XFact>, kc: DK, h1: bool)
+    requires dsk(kc), forall|i: nat, g: DF| #[trigger] dop(m, tp, b, f, i, a).contains(g) <==> xs_view(v).contains(g),
+        h1 == exists|w: int| 0 <= w < v.len() && (#[trigger] v[w]).k == kc,
+    ensures forall|i: nat, l: DL| #[trigger] dkind_srcs(dop(m, tp, b, f, i, a), kc).contains(l) <==> (h1 && l == dsrc()),
+{
+    hide(dop);
+    assert forall|i: nat, l: DL| #[trigger] dkind_srcs(dop(m, tp, b, f, i, a), kc).contains(l) <==> (h1 && l == dsrc()) by {
+        if dkind_srcs(dop(m, tp, b, f, i, a), kc).contains(l) {
+            let h = choose|h: DF| #[trigger] dop(m, tp, b, f, i, a).contains(h) && h.k == kc && h.l == l;
+            assert(xs_view(v).contains(h));
+            let w2 = choose|w2: int| 0 <= w2 < v.len() && xf_view(#[trigger] v[w2]) == h;
+        }
+        if h1 && l == dsrc() {
+            let w2 = choose|w2: int| 0 <= w2 < v.len() && (#[trigger] v[w2]).k == kc;
+            assert(xs_view(v).contains(xf_view(v[w2])));
+            assert(dop(m, tp, b, f, i, a).contains(xf_view(v[w2])));
+        }
+    }
+}
+
+proof fn lemma_akind_step(m: MirCrate, tp: TPol, b: Body, f: Seq<ISet<DF>>, args: Seq<Operand>, kc: DK, q: nat, hit: bool, h1: bool)
+    requires q < args.len(),
+        forall|i: nat, l: DL| #[trigger] akind_n(m, tp, b, f, i, args, kc, q).contains(l) <==> (hit && l == dsrc()),
+        forall|i: nat, l: DL| #[trigger] dkind_srcs(dop(m, tp, b, f, i, args[q as int]), kc).contains(l) <==> (h1 && l == dsrc()),
+    ensures forall|i: nat, l: DL| #[trigger] akind_n(m, tp, b, f, i, args, kc, q + 1).contains(l) <==> ((hit || h1) && l == dsrc()),
+{
+    hide(dop);
+    assert forall|i: nat, l: DL| #[trigger] akind_n(m, tp, b, f, i, args, kc, q + 1).contains(l) <==> ((hit || h1) && l == dsrc()) by {
+        if h1 && l == dsrc() { assert(dkind_srcs(dop(m, tp, b, f, i, args[q as int]), kc).contains(l)); }
+        if hit && l == dsrc() { assert(akind_n(m, tp, b, f, i, args, kc, q).contains(l)); }
+        if akind_n(m, tp, b, f, i, args, kc, q + 1).contains(l) {
+            let q2 = choose|q2: int| 0 <= q2 < q + 1 && q2 < args.len() && #[trigger] dkind_srcs(dop(m, tp, b, f, i, args[q2]), kc).contains(l);
+            if q2 < q { assert(akind_n(m, tp, b, f, i, args, kc, q).contains(l)); }
+        }
+    }
+}
+
 /// Some argument's value carries kind code `c` (from the secret, the only source a secrecy fact has).
 pub fn x_args_kind(m: &MirCrate, tp: &TPol, b: &Body, t: &Vec<Vec<XFact>>, args: &Vec<Operand>, c: usize) -> (r: bool)
     requires xt_wf(t@), c < 6,
     ensures forall|i: nat, l: DL| #[trigger] akind(*m, *tp, *b, xt_view(t@), i, args@, kind_of(c as int)).contains(l) <==> (r && l == dsrc()),
 {
+    hide(dop);
     let ghost kc = kind_of(c as int);
+    let ghost f = xt_view(t@);
     let kd = x_kind(c);
     let mut hit = false;
     let mut q: usize = 0;
+    proof { assert forall|i: nat, l: DL| !#[trigger] akind_n(*m, *tp, *b, f, i, args@, kc, 0).contains(l) by {} }
     while q < args.len()
-        invariant q <= args@.len(), xt_wf(t@), kd == kc, dsk(kc),
-            forall|i: nat, l: DL| #[trigger] akind_n(*m, *tp, *b, xt_view(t@), i, args@, kc, q as nat).contains(l) <==> (hit && l == dsrc()),
+        invariant q <= args@.len(), xt_wf(t@), f == xt_view(t@), kd == kc, dsk(kc),
+            forall|i: nat, l: DL| #[trigger] akind_n(*m, *tp, *b, f, i, args@, kc, q as nat).contains(l) <==> (hit && l == dsrc()),
         decreases args.len() - q,
     {
         let v = x_dop(m, tp, b, t, &args[q]);
-        let mut w: usize = 0;
-        let mut h1 = false;
-        while w < v.len()
-            invariant w <= v@.len(), h1 == exists|w2: int| 0 <= w2 < w && (#[trigger] v@[w2]).k == kd,
-            decreases v.len() - w,
-        {
-            if x_dk_eq(&v[w].k, &kd) { h1 = true; }
-            w += 1;
-        }
+        let h1 = x_has_kind(&v, &kd);
         proof {
-            assert forall|i: nat, l: DL| #[trigger] dkind_srcs(dop(*m, *tp, *b, xt_view(t@), i, args@[q as int]), kc).contains(l) <==> (h1 && l == dsrc()) by {
-                if dkind_srcs(dop(*m, *tp, *b, xt_view(t@), i, args@[q as int]), kc).contains(l) {
-                    let h = choose|h: DF| #[trigger] dop(*m, *tp, *b, xt_view(t@), i, args@[q as int]).contains(h) && h.k == kc && h.l == l;
-                    assert(xs_view(v@).contains(h));
-                    let w2 = choose|w2: int| 0 <= w2 < v@.len() && xf_view(#[trigger] v@[w2]) == h;
-                }
-                if h1 && l == dsrc() {
-                    let w2 = choose|w2: int| 0 <= w2 < v@.len() && (#[trigger] v@[w2]).k == kd;
-                    assert(xs_view(v@).contains(xf_view(v@[w2])));
-                    assert(dop(*m, *tp, *b, xt_view(t@), i, args@[q as int]).contains(xf_view(v@[w2])));
-                }
-            }
+            lemma_kind_one(*m, *tp, *b, f, args@[q as int], v@, kc, h1);
+            lemma_akind_step(*m, *tp, *b, f, args@, kc, q as nat, hit, h1);
         }
+        let ghost hit0 = hit;
+        let ghost qn: nat = q as nat + 1;
         if h1 { hit = true; }
         proof {
-            assert forall|i: nat, l: DL| #[trigger] akind_n(*m, *tp, *b, xt_view(t@), i, args@, kc, (q + 1) as nat).contains(l) <==> (hit && l == dsrc()) by {
-                if h1 && l == dsrc() { assert(dkind_srcs(dop(*m, *tp, *b, xt_view(t@), i, args@[q as int]), kc).contains(l)); }
-                if !h1 && hit && l == dsrc() {
-                    assert(akind_n(*m, *tp, *b, xt_view(t@), i, args@, kc, q as nat).contains(l));
-                }
-                if akind_n(*m, *tp, *b, xt_view(t@), i, args@, kc, (q + 1) as nat).contains(l) {
-                    let q2 = choose|q2: int| 0 <= q2 < q + 1 && q2 < args@.len() && #[trigger] dkind_srcs(dop(*m, *tp, *b, xt_view(t@), i, args@[q2]), kc).contains(l);
-                    if q2 < q { assert(akind_n(*m, *tp, *b, xt_view(t@), i, args@, kc, q as nat).contains(l)); }
-                }
+            assert forall|i: nat, l: DL| #[trigger] akind_n(*m, *tp, *b, f, i, args@, kc, qn).contains(l) <==> (hit && l == dsrc()) by {
+                assert(akind_n(*m, *tp, *b, f, i, args@, kc, q as nat + 1).contains(l) <==> ((hit0 || h1) && l == dsrc()));
             }
         }
         q += 1;
+        proof { assert(qn == q as nat); }
     }
+    proof { assert forall|i: nat, l: DL| #[trigger] akind(*m, *tp, *b, f, i, args@, kc).contains(l) <==> (hit && l == dsrc()) by {
+        assert(akind_n(*m, *tp, *b, f, i, args@, kc, q as nat).contains(l) <==> (hit && l == dsrc()));
+    } }
     hit
 }
 
@@ -3802,6 +3839,161 @@ pub fn x_push_rall(out: &mut Vec<XFact>, p: &Vec<DStep>, hi: bool, hk: bool, en:
         c += 1;
     }
     proof { assert forall|g: DF| dsk(g.k) implies #[trigger] kcode(g.k) < 6 by {} }
+}
+
+} // verus!
+
+verus! {
+
+/// Every fact of `v` is a secrecy fact with one of `out` of its kind and source at a prefix of its path.
+pub open spec fn pcover(v: ISet<DF>, out: ISet<DF>) -> bool {
+    forall|g: DF| #[trigger] v.contains(g) ==> dsk(g.k) && exists|g2: DF| #[trigger] out.contains(g2) && g2.k == g.k && g2.l == g.l && dpre(g2.p, g.p)
+}
+
+/// A root callee's result facts (`droot_ret`), covered: none for a verdict root; for an accept root (`va`), each of
+/// `rall` at each non-bool field of its result tuple; else `rall` at `[]`.
+pub fn x_droot_vals(m: &MirCrate, pol: &crate::policy::Policy, tp: &TPol, b: &Body, t: &Vec<Vec<XFact>>, j: usize, func: &Operand, args: &Vec<Operand>,
+    vr: bool, va: bool, en: bool, Ghost(o): Ghost<Seq<bool>>) -> (r: Vec<XFact>)
+    requires xt_wf(t@), vr == vroot(*m, *pol, *tp, j as nat), va ==> crate::taint_acc::vacc(*m, *pol, *tp, j as nat),
+        forall|i: nat, l: DL| #[trigger] denter(*m, *tp, *b, xt_view(t@), o, i, *func, args@).contains(l) <==> (en && l == dsrc()),
+    ensures xs_wf(r@), forall|i: nat| #[trigger] pcover(droot_ret(*m, *pol, *tp, *b, xt_view(t@), o, i, j as nat, *func, args@), xs_view(r@)),
+{
+    let mut r: Vec<XFact> = Vec::new();
+    proof { assert forall|g: DF| !#[trigger] xs_view(Seq::<XFact>::empty()).contains(g) by {} }
+    if vr { return r; }
+    let hi = x_args_kind(m, tp, b, t, args, 3);
+    let hk = x_args_kind(m, tp, b, t, args, 4);
+    let ghost f = xt_view(t@);
+    proof {
+        assert forall|i: nat| #[trigger] droot_all(*m, *tp, *b, f, o, i, *func, args@) == rall(hi, hk, en) by {
+            assert(akind(*m, *tp, *b, f, i, args@, kind_of(3)).contains(dsrc()) <==> hi);
+            assert(akind(*m, *tp, *b, f, i, args@, kind_of(4)).contains(dsrc()) <==> hk);
+            assert forall|g: DF| #[trigger] droot_all(*m, *tp, *b, f, o, i, *func, args@).contains(g) <==> rall(hi, hk, en).contains(g) by {
+                assert(akind(*m, *tp, *b, f, i, args@, kind_of(3)).contains(g.l) <==> (hi && g.l == dsrc()));
+                assert(akind(*m, *tp, *b, f, i, args@, kind_of(4)).contains(g.l) <==> (hk && g.l == dsrc()));
+                assert(seq![] == Seq::<DStep>::empty());
+            }
+            assert(droot_all(*m, *tp, *b, f, o, i, *func, args@) =~= rall(hi, hk, en));
+        }
+    }
+    if va {
+        match x_inst_body(m, j) {
+            Some(cb) => if cb.locals.len() > 0 {
+                let u = cb.locals[0].ty;
+                if let Some(RigidTy::Tuple(ts)) = x_rigid(m, u) {
+                    let mut q: usize = 0;
+                    while q < ts.len()
+                        invariant q <= ts@.len(), xs_wf(r@), rigid(*m, u) == Some(RigidTy::Tuple(*ts)),
+                            forall|g: DF| #[trigger] xs_view(r@).contains(g) <==> exists|q2: int| 0 <= q2 < q && rigid(*m, ts@[q2]) != Some(RigidTy::Bool)
+                                && g.p == seq![DStep::Field(u, q2 as usize)] && dsk(g.k) && g.l == dsrc() && (if g.k == DK::I { hi } else if g.k == DK::K { hk } else { en }),
+                        decreases ts@.len() - q,
+                    {
+                        let ghost r0 = r@;
+                        let isb = match x_rigid(m, ts[q]) { Some(RigidTy::Bool) => true, _ => false };
+                        if !isb {
+                            let mut p: Vec<DStep> = Vec::new();
+                            p.push(DStep::Field(u, q));
+                            x_push_rall(&mut r, &p, hi, hk, en);
+                        }
+                        proof {
+                            assert forall|g: DF| #[trigger] xs_view(r@).contains(g) <==> exists|q2: int| 0 <= q2 < q + 1 && rigid(*m, ts@[q2]) != Some(RigidTy::Bool)
+                                && g.p == seq![DStep::Field(u, q2 as usize)] && dsk(g.k) && g.l == dsrc() && (if g.k == DK::I { hi } else if g.k == DK::K { hk } else { en }) by {
+                                if !isb && g.p == seq![DStep::Field(u, q)] && dsk(g.k) && g.l == dsrc() && (if g.k == DK::I { hi } else if g.k == DK::K { hk } else { en }) {
+                                    assert(xs_view(r@).contains(g));
+                                }
+                                if xs_view(r@).contains(g) && !xs_view(r0).contains(g) {
+                                    assert(g.p == seq![DStep::Field(u, q)]);
+                                }
+                                if exists|q2: int| 0 <= q2 < q + 1 && rigid(*m, ts@[q2]) != Some(RigidTy::Bool)
+                                    && g.p == seq![DStep::Field(u, q2 as usize)] && dsk(g.k) && g.l == dsrc() && (if g.k == DK::I { hi } else if g.k == DK::K { hk } else { en }) {
+                                    let q2 = choose|q2: int| 0 <= q2 < q + 1 && rigid(*m, ts@[q2]) != Some(RigidTy::Bool)
+                                        && g.p == seq![DStep::Field(u, q2 as usize)] && dsk(g.k) && g.l == dsrc() && (if g.k == DK::I { hi } else if g.k == DK::K { hk } else { en });
+                                    if q2 == q as int { assert(!isb); }
+                                }
+                            }
+                        }
+                        q += 1;
+                    }
+                    proof {
+                        assert forall|i: nat| #[trigger] pcover(droot_ret(*m, *pol, *tp, *b, f, o, i, j as nat, *func, args@), xs_view(r@)) by {
+                            let d = droot_ret(*m, *pol, *tp, *b, f, o, i, j as nat, *func, args@);
+                            assert forall|g: DF| #[trigger] d.contains(g) implies dsk(g.k) && exists|g2: DF| #[trigger] xs_view(r@).contains(g2) && g2.k == g.k && g2.l == g.l && dpre(g2.p, g.p) by {
+                                lemma_droot_ret(*m, *pol, *tp, *b, f, o, i, j as nat, *func, args@);
+                                let (h, q2) = choose|h: DF, q2: int| #[trigger] droot_all(*m, *tp, *b, f, o, i, *func, args@).contains(h)
+                                    && #[trigger] dacc_field(*m, inst_body(*m, j as nat)->Some_0.locals@[0].ty, q2)
+                                    && g == df(seq![DStep::Field(inst_body(*m, j as nat)->Some_0.locals@[0].ty, q2 as usize)], h.k, h.l);
+                                let g2 = DF { p: seq![DStep::Field(u, q2 as usize)], k: h.k, l: h.l };
+                                assert(xs_view(r@).contains(g2));
+                                assert(g.p == g2.p);
+                                assert(dpre(g2.p, g.p)) by { assert(g.p.take(g2.p.len() as int) =~= g2.p); }
+                            }
+                        }
+                    }
+                    return r;
+                }
+            } else {},
+            None => {},
+        }
+    }
+    x_push_rall(&mut r, &Vec::new(), hi, hk, en);
+    proof {
+        assert forall|i: nat| #[trigger] pcover(droot_ret(*m, *pol, *tp, *b, f, o, i, j as nat, *func, args@), xs_view(r@)) by {
+            let d = droot_ret(*m, *pol, *tp, *b, f, o, i, j as nat, *func, args@);
+            assert forall|g: DF| #[trigger] d.contains(g) implies dsk(g.k) && exists|g2: DF| #[trigger] xs_view(r@).contains(g2) && g2.k == g.k && g2.l == g.l && dpre(g2.p, g.p) by {
+                if crate::taint_acc::vacc(*m, *pol, *tp, j as nat) {
+                    lemma_droot_ret(*m, *pol, *tp, *b, f, o, i, j as nat, *func, args@);
+                                let (h, q2) = choose|h: DF, q2: int| #[trigger] droot_all(*m, *tp, *b, f, o, i, *func, args@).contains(h)
+                        && #[trigger] dacc_field(*m, inst_body(*m, j as nat)->Some_0.locals@[0].ty, q2)
+                        && g == df(seq![DStep::Field(inst_body(*m, j as nat)->Some_0.locals@[0].ty, q2 as usize)], h.k, h.l);
+                    assert(xs_view(r@).contains(h));
+                    assert(h.p == Seq::<DStep>::empty());
+                    assert(dpre(h.p, g.p)) by { assert(g.p.take(0) =~= h.p); }
+                } else {
+                    lemma_droot_ret(*m, *pol, *tp, *b, f, o, i, j as nat, *func, args@);
+                    assert(droot_all(*m, *tp, *b, f, o, i, *func, args@).contains(g));
+                    assert(xs_view(r@).contains(g));
+                    assert(dpre(g.p, g.p)) by { assert(g.p.take(g.p.len() as int) =~= g.p); }
+                }
+            }
+        }
+    }
+    r
+}
+
+} // verus!
+
+verus! {
+
+/// `droot_ret`'s `all`.
+pub open spec fn droot_all(m: MirCrate, tp: TPol, b: Body, f: Seq<ISet<DF>>, o: Seq<bool>, i: nat, func: Operand, args: Seq<Operand>) -> ISet<DF> {
+    let en = denter(m, tp, b, f, o, i, func, args);
+    let ids = akind(m, tp, b, f, i, args, DK::I);
+    let tags = akind(m, tp, b, f, i, args, DK::K);
+    ISet::new(|g: DF| g.p == seq![] && dsk(g.k) && (if g.k == DK::I { ids.contains(g.l) } else if g.k == DK::K { tags.contains(g.l) } else { en.contains(g.l) }))
+}
+
+/// `droot_ret` over `droot_all`.
+pub proof fn lemma_droot_ret(m: MirCrate, pol: crate::policy::Policy, tp: TPol, b: Body, f: Seq<ISet<DF>>, o: Seq<bool>, i: nat, j: nat,
+    func: Operand, args: Seq<Operand>)
+    ensures droot_ret(m, pol, tp, b, f, o, i, j, func, args) == (if vroot(m, pol, tp, j) { ISet::empty() }
+        else if crate::taint_acc::vacc(m, pol, tp, j) {
+            ISet::new(|g: DF| exists|h: DF, q: int| #[trigger] droot_all(m, tp, b, f, o, i, func, args).contains(h)
+                && #[trigger] dacc_field(m, inst_body(m, j)->Some_0.locals@[0].ty, q)
+                && g == df(seq![DStep::Field(inst_body(m, j)->Some_0.locals@[0].ty, q as usize)], h.k, h.l))
+        } else { droot_all(m, tp, b, f, o, i, func, args) }),
+{
+    let ids = ISet::new(|l: DL| exists|k: int| 0 <= k < args.len() && #[trigger] dkind_srcs(dop(m, tp, b, f, i, args[k]), DK::I).contains(l));
+    let tags = ISet::new(|l: DL| exists|k: int| 0 <= k < args.len() && #[trigger] dkind_srcs(dop(m, tp, b, f, i, args[k]), DK::K).contains(l));
+    assert(ids =~= akind(m, tp, b, f, i, args, DK::I));
+    assert(tags =~= akind(m, tp, b, f, i, args, DK::K));
+    let en = denter(m, tp, b, f, o, i, func, args);
+    let all = ISet::new(|g: DF| g.p == seq![] && dsk(g.k) && (if g.k == DK::I { ids.contains(g.l) } else if g.k == DK::K { tags.contains(g.l) } else { en.contains(g.l) }));
+    assert(all =~= droot_all(m, tp, b, f, o, i, func, args));
+    if !vroot(m, pol, tp, j) && crate::taint_acc::vacc(m, pol, tp, j) {
+        assert(droot_ret(m, pol, tp, b, f, o, i, j, func, args) =~= ISet::new(|g: DF| exists|h: DF, q: int| #[trigger] droot_all(m, tp, b, f, o, i, func, args).contains(h)
+                && #[trigger] dacc_field(m, inst_body(m, j)->Some_0.locals@[0].ty, q)
+                && g == df(seq![DStep::Field(inst_body(m, j)->Some_0.locals@[0].ty, q as usize)], h.k, h.l)));
+    }
 }
 
 } // verus!
