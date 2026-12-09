@@ -1,6 +1,6 @@
 //! The secret-reach check's deep tables (CT-PROVE9; interface first: the specs and the extended claim, no exec yet).
 //! They carry CTP8-R2 (typed provenance), CTP8-R3 (per-call-site summaries) and CTP8-R4 (object identity apart from the
-//! numeric address; an allocator result's nullness fixed by P-OS 3.3), plus two parts the measurement showed the route
+//! numeric address; nullness apart from both), plus two parts the measurement showed the route
 //! needs (CT-PROVE9 report): an index is checked on its own bytes, and an excluded fn changes only the memory it writes.
 //!
 //! **Paths.** A place's path (`dpath`) is its projection as typed steps: a `Deref`, a field under its parent type, a
@@ -17,8 +17,9 @@
 //! carry kind `k` from source `l`. Paths with a `Deref` describe the memory the local's pointers reach (a pointer copy
 //! copies them; a write through an alias flows back by the link facts below). The kinds:
 //! - `O`: a byte that is no address may be secret; `N`: a numeric address byte may be secret; `Z`: whether the value is
-//!   zero may be secret (every rule that makes `O` or `N` makes `Z`, except an allocator's result, whose nullness P-OS 3.3
-//!   fixes, and the casts that keep a value's bits, which keep `Z` as it is);
+//!   zero may be secret (every rule that makes `O` or `N` makes `Z`, except the casts that keep a value's bits, which keep
+//!   `Z` as it is; an allocation's result carries `Z` from what enters, since the model's allocator may fail with null
+//!   by the heap's shape and the request);
 //! - `I`: the pointer's object identity or its offset within the object may be secret (`dloc`: where a place lies). A
 //!   fresh allocation's identity is public, and a root's result's identity follows its arguments' (ct-check's MIR model
 //!   has no pointer selection, so a root can select only by a branch or an index it is checked for). Identity is a
@@ -658,14 +659,14 @@ pub open spec fn dacc_field(m: MirCrate, u: Ty, q: int) -> bool {
 }
 
 /// A heap-model fn's result and effects (`sem_heap`, `lemma_heap_fresh`): an allocation's result, the numeric address
-/// bits of what enters (its identity is a fresh block's, its nullness fixed by P-OS 3.3, its memory not initialised); a
+/// and nullness bits of what enters (its identity is a fresh block's, its memory not initialised); a
 /// reallocation's, those and the old block's memory at the same paths; `write_bytes`, its value's every kind over the
 /// destination's memory; the others nothing.
 pub open spec fn dheap(m: MirCrate, tp: TPol, b: Body, f: Seq<Seq<ISet<DF>>>, o: Seq<bool>, i: nat, h: crate::sem_heap::HeapFn,
     func: Operand, args: Seq<Operand>, dest: Place) -> bool
 {
     let en = denter(m, tp, b, f, o, i, func, args);
-    let nb = ISet::new(|g: DF| g.p == seq![] && g.k == DK::N && en.contains(g.l));
+    let nb = ISet::new(|g: DF| g.p == seq![] && (g.k == DK::N || g.k == DK::Z) && en.contains(g.l));
     match h {
         crate::sem_heap::HeapFn::Alloc => dwrite(m, tp, b, f, i, dest, nb),
         crate::sem_heap::HeapFn::AllocZeroed => dwrite(m, tp, b, f, i, dest, nb),
