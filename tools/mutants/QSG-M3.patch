@@ -1,0 +1,13 @@
+diff --git a/crates/quictls/src/qsg/tls_step.rs b/crates/quictls/src/qsg/tls_step.rs
+index 19470027..16b5e174 100644
+--- a/crates/quictls/src/qsg/tls_step.rs
++++ b/crates/quictls/src/qsg/tls_step.rs
+@@ -244,7 +244,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
+             proof {
+                 assert(c0.v_crypto_received(PacketKind::Initial, (e - 1) as nat));
+             }
+-            self.shut(PROTOCOL_VIOLATION, now, Tracked(b));
++            self.shut(0x1, now, Tracked(b));
+             return false;
+         }
+         proof {

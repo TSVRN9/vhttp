@@ -106,6 +106,9 @@ mod mem;
 pub use mem::*;
 mod view;
 mod api_impl;
+mod drain;
+#[allow(unused_imports)]
+pub use drain::*;
 #[allow(unused_imports)]
 pub use view::*;
 

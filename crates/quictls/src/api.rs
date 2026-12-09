@@ -150,8 +150,11 @@ pub closed spec fn c_qs_byte() -> nat {
     0x200_0000
 }
 
+/// Raised by QS-G under ruling QSG-R2 (2026-12-09; RCA cost-callee-fixed): a call's fixed work is its callees' fixed
+/// terms, not unit data: `H3ServerApi::pump`'s and `crypto_drop`'s `B_PUMP` flush (`c_h3s_byte · B_PUMP` each) and the
+/// CRYPTO writes of TLS's flights (`TLS_SEND_MAX` bytes at `c_h3s_byte`), within the shell's `x_unit`.
 pub closed spec fn c_qs_unit() -> nat {
-    0x8000_0000
+    0x20_0000_0000
 }
 
 pub closed spec fn c_qs_level() -> nat {
@@ -169,7 +172,7 @@ pub closed spec fn mem_qs() -> nat {
 pub proof fn lemma_qs_cost_values()
     ensures
         c_qs_byte() == 0x200_0000,
-        c_qs_unit() == 0x8000_0000,
+        c_qs_unit() == 0x20_0000_0000,
         c_qs_level() == 0x1_0000,
         mem_qs() == 0x124_0000,
 {
@@ -403,11 +406,14 @@ pub trait QuicServerApi<'a>: Sized {
             old(b).n() - final(b).n() <= x_qs_call(self.mem_len()),
     ;
 
-    fn has_backlog(&self) -> (r: bool)
+    /// Ruling QSG-G4: the connection's part is a budgeted getter (`H3ServerApi::has_backlog`).
+    fn has_backlog(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
         requires
             self.wf(),
+            old(b).n() >= x_qs_call(self.mem_len()),
         ensures
             r == self.view().v_has_backlog_spec(),
+            old(b).n() - final(b).n() <= x_qs_call(self.mem_len()),
     ;
 }
 
@@ -556,11 +562,15 @@ pub proof fn sat_qs_receive(c0: SpecConn, c1: SpecConn, t: SpecTls, d: Seq<u8>, 
         v_crypto_held_ok(c1),
         v_loads_ok(c1),
         c0.v_live(PacketKind::OneRtt) || !c1.v_live(PacketKind::OneRtt),
+        // settle's h3 pump starts nothing (QSG-G8 names the pump step; this witness keeps h3 unstarted)
+        !(c1.v_live(PacketKind::OneRtt) && c1.v_phase_spec() is Open),
+        h3s_conn_refl(c1),
     ensures
         qs_inv(res.0) && qs_inv(res.1),
         receive_step(res.0, d, path, now, r, res.1, Seq::empty()),
 {
     let (h0, h1) = sat_h3s_receive(c0, seq![None, None, None], d, path, now, r.conn, c1);
+    sat_h3s_pump(c1);
     let old = sat_qs_inv(c0, t);
     sat_qs_inv(c1, t);
     let s1 = SpecQuicServer { h3s: h1, ..old };
@@ -637,7 +647,8 @@ pub proof fn sat_qs_retire(c: SpecConn, t: SpecTls) -> (r: SpecQuicServer)
 /// `QuicServerApi` is satisfiable relative to `ConnApi` (§7.3): `lemma_wf`'s invariant holds of a view, `accept` by
 /// refusal, `receive`, `transmit`, `on_timeout`, `pump_backlog`, `send_response`, `poll_cid_updates`,
 /// `on_reset_candidate` and `retire` by the lemmas above from their connection steps; `next_timeout` wherever
-/// `ConnApi::next_timeout` is (its ensures is the connection's), `has_backlog` always (it is a spec value),
+/// `ConnApi::next_timeout` is (its ensures is the connection's), `has_backlog` wherever `H3ServerApi::has_backlog` is
+/// (its ensures is the view's backlog, the connection's part through the glue's getter),
 /// `drop_empty` always (it ensures only its cost). Assembled here for a quiet connection (not open, nothing torn down)
 /// whose timer step `ConnApi`'s witness supplies.
 #[allow(non_snake_case)]
