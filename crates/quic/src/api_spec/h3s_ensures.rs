@@ -6,6 +6,8 @@ use super::conn_view::SpecConn;
 #[allow(unused_imports)]
 use super::conn_vocab::*;
 use super::h3s_view::SpecH3Server;
+#[allow(unused_imports)]
+use crate::conn::*;
 use crate::datagram::{PathId, SpecPlain};
 #[allow(unused_imports)]
 use crate::h3_server::SendError;
@@ -45,7 +47,9 @@ verus! {
 /// nothing more than `step` and `frame` (a Reset on a stream id ending in 1 or 3, or a StopSending on
 /// a stream that already can't be answered), a skipped call would also meet them.
 pub open spec fn v_one_call(h0: SpecH3, h1: SpecH3, e: SpecStreamEvent, o0: Seq<Output>, o1: Seq<Output>) -> bool {
-    match e {
+    // A closed h3 processes nothing (RFC 9114 gives no obligation after close).
+    &&& h0.v_closed() ==> h1 == h0
+    &&& match e {
         SpecStreamEvent::Data { id, data, fin } => {
             &&& v_step(h0, h1, o0, o1)
             &&& v_frame(h0, h1, Some(id))
@@ -118,6 +122,8 @@ pub open spec fn h3s_ensures_pump(old: SpecH3Server, new: SpecH3Server, a0: Seq<
     &&& v_drained_kept(new.v_conn_spec(), old.v_conn_spec())
     &&& new.v_conn_spec().v_phase_spec() is Open ==> old.v_conn_spec().v_phase_spec() is Open
     &&& new.v_conn_spec().v_live(PacketKind::OneRtt) == old.v_conn_spec().v_live(PacketKind::OneRtt)
+    // The recovery's weight does not rise (every connection call `pump` makes keeps it).
+    &&& conn_rec_kept(old.v_conn_spec(), new.v_conn_spec())
 }
 
 /// `H3Server::on_datagram`'s postcondition over the view, text unchanged but for the arguments' views, less `wf`, `history_ok`

@@ -27,7 +27,7 @@ verus! {
 /// extended by exactly what this call wrote on stream 3, and GOAWAYs only appended.
 pub open spec fn v_step(c0: SpecH3, c1: SpecH3, o0: Seq<Output>, o1: Seq<Output>) -> bool {
     &&& extends(o0, o1)
-    &&& c0.v_closed() ==> c1.v_closed() && o1 == o0
+    &&& c0.v_closed() ==> c1.v_closed() && o1 == o0 && c1 == c0
     &&& outs_ok(added(o0, o1), c1.v_closed() && !c0.v_closed())
     &&& c1.v_ctrl_bytes() == c0.v_ctrl_bytes() + writes_on(added(o0, o1), 3)
     &&& c1.v_goaways().len() >= c0.v_goaways().len()

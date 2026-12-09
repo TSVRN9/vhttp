@@ -31,6 +31,8 @@ use crate::api_spec::h3s_view::{SpecH3Server, SpecPending};
 use crate::api_spec::h3s_view::h3s_pending_bytes;
 use crate::codes::MAX_CID_LEN;
 use crate::conn::{B_PUMP, RAND_LEN};
+#[allow(unused_imports)]
+use crate::conn::*;
 use crate::datagram::{OutDatagram, PathId, PlainPacket, SpecOutDatagram, SpecPlain, MAX_DATAGRAM};
 use crate::h3_server::SendError;
 use crate::h3s_event::AppEvent;
@@ -1040,6 +1042,7 @@ pub proof fn sat_h3s_pump(c: SpecConn) -> (r: SpecH3Server)
         h3s_step_pump(r, r, Seq::empty(), Seq::empty()),
 {
     reveal(h3s_step_pump);
+    reveal(conn_rec_kept);
     h3s_around(c)
 }
 

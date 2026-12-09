@@ -10,11 +10,15 @@
 # changed symbol before `--update`. Target dir: $root/target/ct-binary, wiped whenever the content
 # stamp of the workspace sources, the cargo config or the driver changes; the dump and the
 # per-function text stay in its ct-binary/, the shipped build's MIR dumps in its mir/.
+# The per-function shape (tools/ct-binary-shape.txt: instruction count, conditional-jump count, and each conditional jump with its
+# flag producer, jump targets masked) is written by --update and must equal the build's; every fn whose shape changed since the
+# previous digests commit must have its new shape lines, verbatim, in the audit (docs/rca/2026-12-09-scalar-bit-branch.md).
 set -eu
 set -o pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
 tracked=docs/crypto-binary-digests.txt
+tracked_shape=tools/ct-binary-shape.txt
 audit=docs/crypto-binary-audit.md
 T=$root/target/ct-binary
 recipe="per $audit's recipe (\"Gate\", update protocol)"
@@ -22,15 +26,30 @@ die() { echo "ct-binary: $*; the gate failed closed, see $audit (\"Gate\") for w
 fail() { die "$@"; }
 . "$root/scripts/ct-lib.sh"
 update=0
-# --digests FILE: compare against FILE instead of the tracked file (scripts/gate-demos.sh feeds it a
-# canned one); the build, the dump and the structural checks are unchanged, and --update refuses it.
+# --digests/--shape FILE: compare against FILE instead of the tracked file; --prev-shape FILE: the shape before the last digests
+# change, instead of git show; --audit FILE: the record the new shape lines must appear in (scripts/gate-demos.sh feeds them
+# canned ones); the build, the dump and the structural checks are unchanged, and --update refuses them.
 cmp_to=$tracked
-case "${1-}" in
-    --update) [ $# -eq 1 ] || die "usage: ct-binary.sh [--update | --digests FILE]"; update=1 ;;
-    --digests) [ $# -eq 2 ] || die "usage: ct-binary.sh [--update | --digests FILE]"; cmp_to=$2 ;;
-    "") ;;
-    *) die "usage: ct-binary.sh [--update | --digests FILE]" ;;
-esac
+cmp_shape=$tracked_shape
+prev_shape=
+cmp_audit=$audit
+usage="usage: ct-binary.sh [--update | [--digests FILE] [--shape FILE] [--prev-shape FILE] [--audit FILE]]"
+if [ "${1-}" = --update ]; then
+    [ $# -eq 1 ] || die "$usage"
+    update=1
+else
+    while [ $# -gt 0 ]; do
+        [ $# -ge 2 ] || die "$usage"
+        case $1 in
+            --digests) cmp_to=$2 ;;
+            --shape) cmp_shape=$2 ;;
+            --prev-shape) prev_shape=$2 ;;
+            --audit) cmp_audit=$2 ;;
+            *) die "$usage" ;;
+        esac
+        shift 2
+    done
+fi
 # The fns the structural checks name (scripts/ct-structure.sh's rules); each must carry #[inline(never)] in its source.
 outline=$("$root/scripts/ct-structure.sh" --outline) || die "ct-structure.sh --outline failed"
 [ -n "$outline" ] || die "ct-structure.sh --outline printed no fn"
@@ -182,6 +201,26 @@ done < "$x/xhits"
 fns=$(grep -c '^[0-9a-f]\{64\} ' "$x/digests" || true)
 [ "$fns" -eq "$(wc -l < "$x/syms")" ] || die "$(wc -l < "$x/syms") functions but $fns digests"
 
+# Shape: per fn (symbol order) `F <symbol> insns=N jcc=J`, then one `<flag producer> | <jcc>` line per conditional jump (the
+# nearest earlier flag-setting instruction; jump targets are not printed, so layout shifts do not show). Relocation lines
+# are not instructions.
+: > "$x/shape"
+LC_ALL=C sort -t "$tab" -k2,2 -k1,1n "$x/syms" | while IFS=$tab read -r n s; do
+    awk -v s="$s" '
+        /^R_X86_64_/ { next }
+        { n++; op = $1 }
+        op ~ /^j/ && op != "jmp" { j++; l[j] = (p == "" ? "?" : p) " | " op; next }
+        op ~ /^(cmp|test|bt|sub|add|and|or|xor|neg|inc|dec|shl|shr|sar|adc|sbb|bs[fr]|ucomis|comis|mul|imul|div|idiv|rol|ror)/ { p = $0 }
+        END { printf "F %s insns=%d jcc=%d\n", s, n, j; for (i = 1; i <= j; i++) print l[i] }' "$x/fn/$n" >> "$x/shape" ||
+        die "awk failed on the shape of $s"
+done
+# needed_lines PREV AUDIT: the lines of $x/shape that PREV (a shape file, or none) lacks for the same fn and AUDIT lacks as a whole line.
+needed_lines() {
+    awk 'FILENAME == ARGV[1] { if ($1 == "F") f = $2; p[f SUBSEP $0] = 1; next }
+         FILENAME == ARGV[2] { a[$0] = 1; next }
+         { if ($1 == "F") f = $2; if (!((f SUBSEP $0) in p) && !($0 in a)) print }' "$1" "$2" "$x/shape"
+}
+
 if [ "$update" -eq 0 ] && [ -f "$cmp_to" ]; then
     grep -qx "units $nunits" "$cmp_to" ||
         err "$nunits units in $rlib, $cmp_to records another count: inlining moved, re-read every function $recipe"
@@ -195,12 +234,41 @@ if [ "$update" -eq 1 ]; then
     [ "$errs" -eq 0 ] || die "structural checks failed; $tracked not written"
     if [ -f "$tracked" ]; then diff "$tracked" "$x/digests" >&2 || true; fi
     cp "$x/digests" "$tracked"
+    cp "$x/shape" "$tracked_shape"
+    # What the audit must record for this change: the shape lines that differ from the committed shape file.
+    git show "HEAD:$tracked_shape" > "$x/head-shape" 2>/dev/null || : > "$x/head-shape"
+    : > "$x/none"
+    nl=$(needed_lines "$x/head-shape" "$x/none")
+    if [ -n "$nl" ]; then
+        echo "ct-binary: record these shape lines, verbatim, in $audit (the next check requires them):" >&2
+        printf '%s\n' "$nl" >&2
+    fi
     echo "ct-binary: wrote $tracked ($fns fns). Every changed symbol above needs a fresh read $recipe, recorded in the audit with its date and commit, in the same commit." >&2
     exit 0
 fi
 [ -f "$cmp_to" ] || die "no $cmp_to (run --update after a fresh read $recipe)"
 diff "$cmp_to" "$x/digests" >&2 ||
     err "object code differs from $cmp_to (diff above: < tracked, > built; dump in $x/dump): re-read every changed symbol, and for a removed U line the dependent's caller, $recipe, then run scripts/ct-binary.sh --update"
+# The shape file equals the build's, and every fn whose shape changed since the previous digests commit has its new
+# shape lines in the audit.
+[ -f "$cmp_shape" ] || die "no $cmp_shape (run --update after a fresh read $recipe)"
+diff "$cmp_shape" "$x/shape" >&2 ||
+    err "the shape of the object code differs from $cmp_shape (diff above: < tracked, > built): run scripts/ct-binary.sh --update, which prints the lines to record"
+if [ -z "$prev_shape" ]; then
+    lastd=$(git log -1 --format=%H -- "$tracked") || die "git log failed"
+    base=HEAD
+    if [ -n "$lastd" ] && git diff --quiet HEAD -- "$tracked"; then base=$lastd^; fi
+    if git show "$base:$tracked_shape" > "$x/prev-shape" 2>/dev/null; then prev_shape=$x/prev-shape; fi
+fi
+if [ -z "$prev_shape" ]; then
+    echo "ct-binary: no earlier $tracked_shape: the shape-record check is skipped this once" >&2
+else
+    nl=$(needed_lines "$prev_shape" "$cmp_audit")
+    [ -z "$nl" ] || {
+        printf '%s\n' "$nl" | sed 's/^/  /' >&2
+        err "the shape lines above are new since the previous digests commit and are not in $cmp_audit: record them there verbatim, with the read of each changed symbol $recipe"
+    }
+fi
 # A digests change must come with its recorded read: the last commit touching the digests file
 # also touches the audit doc, and an uncommitted change to it comes with one to the audit doc.
 last=$(git log -1 --format=%H -- "$tracked") || die "git log failed"
