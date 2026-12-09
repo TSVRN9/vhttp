@@ -1307,8 +1307,49 @@ impl SendStream {
             self.capacity_spec() <= self.held_spec(),
             self.peak_spec() == 0 ==> self.buffered_spec() == 0,
             self.held_spec() == res_of(self.peak_spec()),
+            self.capacity_spec() == 2 * self.peak_spec(),
     {
         self.buf.lemma_wf();
+    }
+
+    /// T7: the part's bytes within three eighths of its reservation (`held_spec() + res_of(td_window())`, what
+    /// `Streams` sums against `MAX_SEND_BUFFER`) and `2 * MAX_FLUSH` nodes: the buffer is `2·peak`, at most a node per
+    /// `FLOOR` bytes buffered or in the teardown window, and `res_of` is at least `6·` its argument (or 128).
+    pub proof fn lemma_heap_bytes(&self)
+        requires
+            self.wf(),
+        ensures
+            8 * self.heap_bytes() <= 3 * (self.held_spec() + res_of(self.td_window())) + 2560,
+    {
+        self.lemma_held();
+        self.lemma_wf();
+        self.lemma_td();
+        let pk = self.peak_spec();
+        let tw = self.td_window();
+        let r = self.ranges_held();
+        let t = self.td_nodes();
+        vstd::arithmetic::div_mod::lemma_div_is_ordered(self.buffered_spec() as int, pk as int, FLOOR as int);
+        vstd::arithmetic::div_mod::lemma_fundamental_div_mod(pk as int, FLOOR as int);
+        vstd::arithmetic::div_mod::lemma_fundamental_div_mod(tw as int, FLOOR as int);
+        let a = pk / 256;
+        let b = tw / 256;
+        assert(r <= a + 4);
+        assert(t <= b + 4);
+        assert(256 * a <= pk);
+        assert(256 * b <= tw);
+        assert(8 * self.heap_bytes() == 16 * pk + 320 * (r + t));
+        assert(16 * pk + 320 * (a + 4) <= 3 * res_of(pk) + 1280) by (nonlinear_arith)
+            requires
+                256 * a <= pk,
+                res_of(pk) == (if pk == 0 { 0 } else if 6 * pk < 128 { 128 } else { 6 * pk }),
+                pk == 0 ==> a == 0,
+        ;
+        assert(320 * (b + 4) <= 3 * res_of(tw) + 1280) by (nonlinear_arith)
+            requires
+                256 * b <= tw,
+                res_of(tw) == (if tw == 0 { 0 } else if 6 * tw < 128 { 128 } else { 6 * tw }),
+                tw == 0 ==> b == 0,
+        ;
     }
 
     /// `in_flight` in terms of `flight_spec`.
@@ -2424,9 +2465,15 @@ impl SendStream {
             final(self).ranges_held() == 0,
             final(self).buffered_spec() == 0,
             final(self).td_nodes() == old(self).td_nodes() + old(self).ranges_held(),
+            final(self).heap_bytes() <= old(self).heap_bytes(),
             r@ <= c_sfree(),
     {
-        let (_, Ghost(c)) = self.reset_w(0);
+        let (fresh, Ghost(c)) = self.reset_w(0);
+        proof {
+            if fresh {
+                self.lemma_held();
+            }
+        }
         proof {
             self.lemma_flight_idle();
             if !is_reset(self.state) {
@@ -2470,6 +2517,7 @@ impl SendStream {
             final(self).td_nodes() <= old(self).td_nodes(),
             old(self).td_nodes() > 0 ==> final(self).td_nodes() < old(self).td_nodes(),
             final(self).td_window() <= old(self).td_window(),
+            final(self).heap_bytes() <= old(self).heap_bytes(),
             r@ <= budget,
     {
         proof {
@@ -3797,9 +3845,15 @@ impl SendStream {
             final(self).ranges_held() == 0,
             final(self).buffered_spec() == 0,
             final(self).td_nodes() == old(self).td_nodes() + old(self).ranges_held(),
+            final(self).heap_bytes() <= old(self).heap_bytes(),
             old(bud).n() - final(bud).n() <= c_sfree(),
     {
-        self.reset_w_b(0, Tracked(bud));
+        let fresh = self.reset_w_b(0, Tracked(bud));
+        proof {
+            if fresh {
+                self.lemma_held();
+            }
+        }
         proof {
             self.lemma_flight_idle();
             if !is_reset(self.state) {
@@ -3828,6 +3882,7 @@ impl SendStream {
             final(self).td_nodes() <= old(self).td_nodes(),
             old(self).td_nodes() > 0 ==> final(self).td_nodes() < old(self).td_nodes(),
             final(self).td_window() <= old(self).td_window(),
+            final(self).heap_bytes() <= old(self).heap_bytes(),
             old(bud).n() - final(bud).n() <= budget,
     {
         proof {

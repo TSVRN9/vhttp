@@ -1808,6 +1808,162 @@ pub open spec fn c_rempty() -> nat {
     NP_MAX as nat + 1
 }
 
+// ---- T7: the ring's bytes ----
+
+/// A page's box (`size_of::<Page>()`, checked by rustc below); its byte buffer is counted at its capacity.
+pub const PAGE_BOX_BYTES: usize = 72;
+
+/// One slot of a ring's slot vector (`Option<Box<Page>>`, checked by rustc below).
+pub const SLOT_BYTES: usize = 8;
+
+/// The most bytes one allocated page takes: its box and its `PAGE`-byte buffer.
+pub open spec fn page_bytes() -> nat {
+    PAGE_BOX_BYTES as nat + PAGE as nat
+}
+
+/// The allocated pages of slots `s`.
+spec fn nsome(s: Seq<Option<Box<Page>>>) -> nat
+    decreases s.len(),
+{
+    if s.len() == 0 {
+        0
+    } else {
+        nsome(s.drop_last()) + if s.last() is Some {
+            1nat
+        } else {
+            0nat
+        }
+    }
+}
+
+/// The bytes the allocated pages of slots `s` take: each one's box and its buffer's capacity.
+spec fn slots_bytes(s: Seq<Option<Box<Page>>>) -> nat
+    decreases s.len(),
+{
+    if s.len() == 0 {
+        0
+    } else {
+        slots_bytes(s.drop_last()) + match s.last() {
+            Some(b) => PAGE_BOX_BYTES as nat + b.bytes.cap(),
+            None => 0,
+        }
+    }
+}
+
+proof fn lemma_nsome_cat(a: Seq<Option<Box<Page>>>, b: Seq<Option<Box<Page>>>)
+    ensures
+        nsome(a + b) == nsome(a) + nsome(b),
+    decreases b.len(),
+{
+    if b.len() == 0 {
+        assert(a + b =~= a);
+    } else {
+        assert((a + b).drop_last() =~= a + b.drop_last());
+        assert((a + b).last() == b.last());
+        lemma_nsome_cat(a, b.drop_last());
+    }
+}
+
+/// Every allocated page's buffer has `PAGE` bytes, so the pages take `page_bytes()` each.
+proof fn lemma_slots_bytes(s: Seq<Option<Box<Page>>>)
+    requires
+        forall|i: int| 0 <= i < s.len() && (#[trigger] s[i]) is Some ==> s[i]->0.bytes.cap() == 256,
+    ensures
+        slots_bytes(s) == nsome(s) * page_bytes(),
+    decreases s.len(),
+{
+    if s.len() > 0 {
+        let d = s.drop_last();
+        assert forall|i: int| 0 <= i < d.len() && (#[trigger] d[i]) is Some implies d[i]->0.bytes.cap() == 256 by {
+            assert(d[i] == s[i]);
+        }
+        lemma_slots_bytes(d);
+        assert(s.last() == s[s.len() - 1]);
+        assert(page_bytes() == 328);
+        assert(s.drop_last() == d);
+        if s.last() is Some {
+            assert(s.last()->0.bytes.cap() == 256);
+            assert(nsome(s) == nsome(d) + 1);
+            assert(slots_bytes(s) == slots_bytes(d) + 328);
+            assert(nsome(d) * 328 + 328 == (nsome(d) + 1) * 328) by (nonlinear_arith);
+        } else {
+            assert(nsome(s) == nsome(d));
+            assert(slots_bytes(s) == slots_bytes(d));
+        }
+    } else {
+        assert(slots_bytes(s) == 0);
+        assert(nsome(s) == 0);
+    }
+}
+
+impl Ring {
+    /// T7: the bytes the ring holds: its slot vector at its capacity, and each allocated page's box and buffer.
+    pub closed spec fn heap_bytes(&self) -> nat {
+        match self.slots {
+            Some(v) => v.cap() * (SLOT_BYTES as nat) + slots_bytes(v@),
+            None => 0,
+        }
+    }
+
+    /// The pages of relative pages `[0, k)` are the allocated slots of the vector read from `first` on.
+    proof fn lemma_npages_rot(&self, v: CapVec<Option<Box<Page>>>, k: nat)
+        requires
+            self.inv(),
+            self.slots == Some(v),
+            k <= self.np,
+        ensures
+            self.npages(k) == nsome((v@.skip(self.first as int) + v@.take(self.first as int)).take(k as int)),
+        decreases k,
+    {
+        let rot = v@.skip(self.first as int) + v@.take(self.first as int);
+        if k > 0 {
+            self.lemma_npages_rot(v, (k - 1) as nat);
+            let j = (k - 1) as nat;
+            assert(rot.take(k as int).drop_last() =~= rot.take(j as int));
+            assert(rot.take(k as int).last() == rot[j as int]);
+            assert(rot[j as int] == v@[self.sl(j) as int]);
+        }
+    }
+
+    /// The ring's bytes: at most a full slot vector and `page_bytes()` per allocated page.
+    pub proof fn lemma_heap_bytes(&self)
+        requires
+            self.wf(),
+        ensures
+            self.heap_bytes() <= (NP_MAX * SLOT_BYTES) as nat + self.pages() * page_bytes(),
+    {
+        if let Some(v) = self.slots {
+            let f = self.first as int;
+            let n = self.np as int;
+            let rot = v@.skip(f) + v@.take(f);
+            assert(rot.len() == n);
+            assert forall|i: int| 0 <= i < v@.len() && (#[trigger] v@[i]) is Some implies v@[i]->0.bytes.cap() == 256 by {
+                let j: nat = if i >= f { (i - f) as nat } else { (i + n - f) as nat };
+                assert(self.sl(j) == i);
+                assert(self.pg(j) is Some);
+            }
+            lemma_slots_bytes(v@);
+            self.lemma_npages_rot(v, self.np as nat);
+            assert(rot.take(n) =~= rot);
+            assert(v@ =~= v@.take(f) + v@.skip(f));
+            lemma_nsome_cat(v@.take(f), v@.skip(f));
+            lemma_nsome_cat(v@.skip(f), v@.take(f));
+            assert(self.np as nat <= NP_MAX) by {
+                assert(self.w <= MAX_RECV_WINDOW);
+                vstd::arithmetic::div_mod::lemma_div_is_ordered(self.w as int + 255, 0x1_0000int + 255, 256);
+                assert((0x1_0000int + 255) / 256 == 256) by (compute_only);
+            }
+            assert(nsome(v@) == nsome(rot));
+            assert(self.pages() == nsome(rot));
+            assert(slots_bytes(v@) == self.pages() * page_bytes());
+            assert(v.cap() * (SLOT_BYTES as nat) <= (NP_MAX * SLOT_BYTES) as nat) by (nonlinear_arith)
+                requires
+                    v.cap() <= NP_MAX,
+            ;
+        }
+    }
+}
+
 // ---- The budget forms (FD-7, T17-template.md): each `NAME_b` is `NAME` with its ghost cost replaced by ticks on
 // `bud`; the old fns above stay for the callers that have not converted.
 
@@ -2434,6 +2590,10 @@ impl Ring {
 }
 
 } // verus!
+
+// T7: the sizes `Ring::heap_bytes` counts.
+const _: () = assert!(core::mem::size_of::<Page>() <= PAGE_BOX_BYTES);
+const _: () = assert!(core::mem::size_of::<Option<Box<Page>>>() <= SLOT_BYTES);
 
 #[cfg(feature = "test-support")]
 impl Ring {
