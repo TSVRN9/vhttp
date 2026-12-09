@@ -1,0 +1,441 @@
+//! TLS's events applied to the connection (legacy `QuicServer::apply_b` and its handlers): `Send` to the CRYPTO
+//! stream, `Secrets` to the key slots, `PeerParams` to the connection, `Complete` to the handshake's end; and `shut`,
+//! the glue's transport close. Each over `H3ServerApi`, carrying `qsg_core_ok`.
+#![allow(unused_imports)]
+use vstd::prelude::*;
+
+use super::cost::*;
+use super::feed::kind;
+use super::inv::*;
+use super::*;
+use crate::api_spec::qs_ensures::*;
+use crate::keys::packet_keys_b;
+#[cfg(verus_keep_ghost)]
+use crate::keys::x_packet_keys;
+use crate::server::Rand;
+#[cfg(verus_keep_ghost)]
+use crate::server::{level_kind, level_rank};
+use byteq::budget::Budget;
+use quic::api_spec::conn_vocab::*;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::conn_vocab::trans::*;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::conn_vocab::unfold::*;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::conn_step::*;
+#[cfg(verus_keep_ghost)]
+use quic::api::conn::conn_inv;
+use quic::codes::{INTERNAL_ERROR, PROTOCOL_VIOLATION, TRANSPORT_PARAMETER_ERROR};
+use quic::lifecycle::Phase;
+use quic::payload::PacketKind;
+use quic::tp_parse_b::parse_transport_params_b;
+#[cfg(verus_keep_ghost)]
+use quic::tp_parse_b::x_tp_parse;
+#[cfg(verus_keep_ghost)]
+use quic::tp::{lemma_tp_err_allowed, theorem_peer_tp_wf, rfc_transport_params, allowed_tp_err};
+#[cfg(verus_keep_ghost)]
+use quic::conn::reason_cap;
+#[cfg(verus_keep_ghost)]
+use quic::conn::conn_rec_kept;
+#[cfg(verus_keep_ghost)]
+use tls::server::spec_rank;
+
+verus! {
+
+/// A glue call with `d` bytes at the glue's largest size.
+pub open spec fn k_bytes(d: nat) -> nat {
+    0x10_0000 * (d + 1) + k_h3s()
+}
+
+/// A step that keeps the CRYPTO state, does not reopen, keeps every drained level and the STREAM measure keeps the
+/// fed bound (`v_fed_kept`).
+pub proof fn lemma_fed_kept_of(c: SpecConn, o: SpecConn)
+    requires
+        c.v_crypto_kept(o),
+        c.v_rx_measure() <= o.v_rx_measure(),
+        v_drained_kept(c, o),
+        conn_rec_kept(o, c),
+        c.v_phase_spec() is Open ==> o.v_phase_spec() is Open,
+        c.streams.events == o.streams.events,
+    ensures
+        v_fed_kept(c, o),
+{
+    lemma_kept_elim(c, o);
+    reveal(conn_rec_kept);
+}
+
+/// `lemma_fed_kept_of` from `v_crypto_kept_base`.
+pub proof fn lemma_fed_kept_base(c: SpecConn, o: SpecConn)
+    requires
+        c.v_crypto_kept_base(o),
+        c.v_rx_measure() <= o.v_rx_measure(),
+        v_drained_kept(c, o),
+        conn_rec_kept(o, c),
+        c.streams.events == o.streams.events,
+    ensures
+        v_fed_kept(c, o),
+{
+    lemma_base_elim(c, o);
+    reveal(conn_rec_kept);
+}
+
+/// What `shut` reads of `conn_step_close` with an empty reason.
+pub proof fn lemma_close_step(o: SpecConn, c: SpecConn, code: u64, now: u64)
+    requires
+        conn_step_close(o, c, code, false, Seq::empty(), now),
+    ensures
+        c.v_crypto_kept(o),
+        v_fed_kept(c, o),
+        c.v_crypto_end_spec(PacketKind::Initial) >= o.v_crypto_end_spec(PacketKind::Initial),
+        o.v_phase_spec() is Open ==> c.v_phase_spec() is Closing && c.v_close_spec() == Some(
+            (false, code, Seq::<u8>::empty()),
+        ),
+        !(o.v_phase_spec() is Open) ==> c.v_phase_spec() == o.v_phase_spec(),
+        !(c.v_phase_spec() is Open),
+{
+    lemma_keeps_later_crypto_kept(c, o);
+    lemma_keeps_later_live_drained(c, o);
+    lemma_unfold_v_keeps_later(c, o);
+    assert(reason_cap(Seq::<u8>::empty()) =~= Seq::<u8>::empty());
+    lemma_unfold_v_events_spec(c);
+    lemma_unfold_v_events_spec(o);
+    lemma_fed_kept_of(c, o);
+    lemma_kept_elim(c, o);
+}
+
+impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C, T, H, S> {
+    /// The glue's transport close: `code`, no reason (RFC 9000 §10.2).
+    #[verifier::spinoff_prover]
+    pub(super) fn shut(&mut self, code: u64, now: u64, Tracked(b): Tracked<&mut Budget>)
+        requires
+            old(self).s.wf(),
+            qsg_core_ok(old(self).view()),
+            code <= 0x3fff_ffff_ffff_ffff,
+            old(b).n() >= k_bytes(0),
+        ensures
+            final(self).s.wf(),
+            final(self).tls == old(self).tls,
+            final(self).stash == old(self).stash,
+            final(self).keys == old(self).keys,
+            final(self).view() == (SpecQuicServer { h3s: final(self).view().h3s, ..old(self).view() }),
+            qsg_core_ok(final(self).view()),
+            final(self).view().h3s.conn.v_crypto_kept(old(self).view().h3s.conn),
+            v_fed_kept(final(self).view().h3s.conn, old(self).view().h3s.conn),
+            final(self).view().h3s.conn.v_out_log() == old(self).view().h3s.conn.v_out_log(),
+            old(self).view().h3s.conn.v_phase_spec() is Open ==> final(self).view().h3s.conn.v_phase_spec() is Closing
+                && final(self).view().h3s.conn.v_close_spec() == Some((false, code, Seq::<u8>::empty())),
+            !(final(self).view().h3s.conn.v_phase_spec() is Open),
+            old(b).n() - final(b).n() <= k_bytes(0),
+    {
+        let ghost v0 = self.view();
+        proof {
+            self.s.lemma_wf();
+            lemma_cost_floor(self.s.mem_len(), 0, 0);
+            lemma_h3s_cost_values();
+        }
+        let e: [u8; 0] = [];
+        self.s.close(code, false, &e, now, Tracked(b));
+        proof {
+            self.s.lemma_wf();
+            assert(e@ =~= Seq::<u8>::empty());
+            lemma_close_step(v0.h3s.conn, self.view().h3s.conn, code, now);
+            lemma_core_kept(v0, self.view());
+        }
+    }
+
+    /// `Send`: TLS's bytes for `l` to that level's CRYPTO stream.
+    #[verifier::spinoff_prover]
+    pub(super) fn on_send(&mut self, l: Level, data: &Vec<u8>, Tracked(b): Tracked<&mut Budget>)
+        requires
+            old(self).s.wf(),
+            qsg_core_ok(old(self).view()),
+            !(l is OneRtt),
+            old(b).n() >= k_bytes(data@.len() as nat),
+        ensures
+            final(self).s.wf(),
+            final(self).tls == old(self).tls,
+            final(self).stash == old(self).stash,
+            final(self).keys == old(self).keys,
+            final(self).view() == (SpecQuicServer { h3s: final(self).view().h3s, ..old(self).view() }),
+            qsg_core_ok(final(self).view()),
+            final(self).view().h3s.conn.v_crypto_kept(old(self).view().h3s.conn),
+            v_fed_kept(final(self).view().h3s.conn, old(self).view().h3s.conn),
+            final(self).view().h3s.conn.v_out_log() == old(self).view().h3s.conn.v_out_log(),
+            final(self).view().h3s.conn.v_crypto_end_spec(PacketKind::Initial) == old(self).view().h3s.conn.v_crypto_end_spec(
+                PacketKind::Initial,
+            ),
+            final(self).view().h3s.conn.v_hs_known_same(old(self).view().h3s.conn),
+            final(self).view().h3s.conn.v_phase_spec() == old(self).view().h3s.conn.v_phase_spec(),
+            old(b).n() - final(b).n() <= k_bytes(data@.len() as nat),
+    {
+        let ghost v0 = self.view();
+        proof {
+            self.s.lemma_wf();
+            lemma_cost_floor(self.s.mem_len(), 0, 0);
+            lemma_h3s_cost_values();
+        }
+        self.s.crypto_write(kind(l), data.as_slice(), Tracked(b));
+        proof {
+            self.s.lemma_wf();
+            lemma_fed_kept_of(self.view().h3s.conn, v0.h3s.conn);
+            lemma_core_kept(v0, self.view());
+        }
+    }
+
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-7.4
+    //# An endpoint MUST treat receipt of a transport parameter with an
+    //# invalid value as a connection error of type
+    //# TRANSPORT_PARAMETER_ERROR.
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-7.3
+    //# An endpoint MUST treat the absence of the
+    //# initial_source_connection_id transport parameter from either endpoint
+    //# or the absence of the original_destination_connection_id transport
+    //# parameter from the server as a connection error of type
+    //# TRANSPORT_PARAMETER_ERROR.
+    /// `PeerParams`: the client's transport parameters. No keys are installed on a connection they closed.
+    #[verifier::spinoff_prover]
+    pub(super) fn on_params(&mut self, tp: &Vec<u8>, now: u64, Tracked(b): Tracked<&mut Budget>) -> (ok: bool)
+        requires
+            old(self).s.wf(),
+            qsg_core_ok(old(self).view()),
+            !old(self).view().h3s.conn.v_peer_tp_known_spec(),
+            old(self).view().tls.hs.phase is WaitFinished,
+            tp@.len() <= 0xffff,
+            old(b).n() >= 2 * k_bytes(0) + x_tp_parse(0xffff),
+        ensures
+            final(self).s.wf(),
+            final(self).tls == old(self).tls,
+            final(self).stash == old(self).stash,
+            final(self).keys == old(self).keys,
+            final(self).view() == (SpecQuicServer { h3s: final(self).view().h3s, ..old(self).view() }),
+            qsg_core_ok(final(self).view()),
+            final(self).view().h3s.conn.v_crypto_kept_base(old(self).view().h3s.conn),
+            v_fed_kept(final(self).view().h3s.conn, old(self).view().h3s.conn),
+            final(self).view().h3s.conn.v_out_log() == old(self).view().h3s.conn.v_out_log(),
+            ok ==> final(self).view().h3s.conn.v_crypto_end_spec(PacketKind::Initial)
+                == old(self).view().h3s.conn.v_crypto_end_spec(PacketKind::Initial),
+            ok == (final(self).view().h3s.conn.v_phase_spec() is Open),
+            ok && old(self).view().h3s.conn.v_phase_spec() is Open ==> final(self).view().h3s.conn.v_peer_tp_known_spec()
+                && final(self).view().h3s.conn.v_streams_known_spec(),
+            // Acceptance (rule 5) and its converse (rule 6, RFC 9000 §7.3, §7.4: MUST close).
+            !ok && old(self).view().h3s.conn.v_phase_spec() is Open ==> {
+                &&& v_tp_refusal(old(self).view().h3s.conn, tp@)
+                &&& final(self).view().h3s.conn.v_phase_spec() is Closing
+                &&& final(self).view().h3s.conn.v_close_spec() == Some(
+                    (false, TRANSPORT_PARAMETER_ERROR, Seq::<u8>::empty()),
+                )
+            },
+            old(self).view().h3s.conn.v_phase_spec() is Open && v_tp_refusal(old(self).view().h3s.conn, tp@) ==> !ok,
+            old(b).n() - final(b).n() <= 2 * k_bytes(0) + x_tp_parse(0xffff),
+    {
+        let ghost v0 = self.view();
+        let ghost c0 = v0.h3s.conn;
+        proof {
+            self.s.lemma_wf();
+            lemma_cost_floor(self.s.mem_len(), 0, 0);
+            lemma_h3s_cost_values();
+            lemma_tp_err_allowed(tp@);
+            theorem_peer_tp_wf(tp@);
+        }
+        match parse_transport_params_b(tp.as_slice(), Tracked(b)) {
+            Err(_) => {
+                self.shut(TRANSPORT_PARAMETER_ERROR, now, Tracked(b));
+                proof {
+                    lemma_kept_base_of(self.view().h3s.conn, c0);
+                }
+                false
+            },
+            Ok(t) => {
+                self.s.on_peer_params(&t, now, Tracked(b));
+                proof {
+                    self.s.lemma_wf();
+                    lemma_cost_floor(self.s.mem_len(), 0, 0);
+                }
+                let ph = self.s.phase(Tracked(b));
+                proof {
+                    let c = self.view().h3s.conn;
+                    lemma_fed_kept_base(c, c0);
+                    lemma_core_kept_base(v0, self.view());
+                }
+                matches!(ph, Phase::Open)
+            },
+        }
+    }
+
+    /// `Secrets`: the packet keys of level `l`; at Handshake, TLS now receives there.
+    #[verifier::spinoff_prover]
+    pub(super) fn on_secrets(&mut self, l: Level, client: &[u8; 32], server: &[u8; 32], Tracked(b): Tracked<&mut Budget>)
+        requires
+            old(self).s.wf(),
+            qsg_core_ok(old(self).view()),
+            l is Handshake && old(self).view().level is Initial ==> old(self).view().h3s.conn.v_crypto_end_spec(
+                PacketKind::Initial,
+            ) <= old(self).view().h3s.conn.v_crypto_base_spec(PacketKind::Initial)
+                && old(self).view().h3s.conn.v_crypto_end_spec(PacketKind::Initial) <= old(self).view().fed_i,
+            old(b).n() >= k_h3s() + 2 * x_packet_keys(),
+        ensures
+            final(self).s == old(self).s,
+            final(self).tls == old(self).tls,
+            final(self).stash == old(self).stash,
+            final(self).view() == (SpecQuicServer {
+                keys: final(self).view().keys,
+                level: final(self).view().level,
+                init_end: final(self).view().init_end,
+                init_rx: final(self).view().init_rx,
+                ..old(self).view()
+            }),
+            qsg_core_ok(final(self).view()),
+            !(l is Handshake) ==> final(self).view().level == old(self).view().level,
+            l is Handshake ==> final(self).view().level is Handshake,
+            !(l is OneRtt) ==> final(self).view().keys[2] == old(self).view().keys[2],
+            old(b).n() - final(b).n() <= k_h3s() + 2 * x_packet_keys(),
+    {
+        let ghost v0 = self.view();
+        proof {
+            self.s.lemma_wf();
+            lemma_cost_floor(self.s.mem_len(), 0, 0);
+        }
+        let rx = packet_keys_b(client, Tracked(b));
+        let tx = packet_keys_b(server, Tracked(b));
+        let kp = KeyPair { rx, tx };
+        match l {
+            Level::Initial => self.keys[0] = Some(kp),
+            Level::Handshake => {
+                self.to_handshake(Tracked(b));
+                self.keys[1] = Some(kp);
+            },
+            Level::OneRtt => self.keys[2] = Some(kp),
+        }
+        proof {
+            assert(self.keys.deep_view()[2] == self.keys@[2].deep_view());
+            assert(v0.keys[2] == old(self).keys@[2].deep_view());
+        }
+    }
+
+    /// TLS receives at Handshake: leaving Initial, `init_end` and `init_rx` record what the connection received there.
+    #[verifier::spinoff_prover]
+    fn to_handshake(&mut self, Tracked(b): Tracked<&mut Budget>)
+        requires
+            old(self).s.wf(),
+            qsg_core_ok(old(self).view()),
+            old(self).view().level is Initial ==> old(self).view().h3s.conn.v_crypto_end_spec(PacketKind::Initial)
+                <= old(self).view().h3s.conn.v_crypto_base_spec(PacketKind::Initial)
+                && old(self).view().h3s.conn.v_crypto_end_spec(PacketKind::Initial) <= old(self).view().fed_i,
+            old(b).n() >= k_h3s(),
+        ensures
+            final(self).s == old(self).s,
+            final(self).tls == old(self).tls,
+            final(self).stash == old(self).stash,
+            final(self).keys == old(self).keys,
+            final(self).view() == (SpecQuicServer {
+                level: Level::Handshake,
+                init_end: final(self).view().init_end,
+                init_rx: final(self).view().init_rx,
+                ..old(self).view()
+            }),
+            qsg_core_ok(final(self).view()),
+            old(b).n() - final(b).n() <= k_h3s(),
+    {
+        let ghost v0 = self.view();
+        proof {
+            self.s.lemma_wf();
+            lemma_cost_floor(self.s.mem_len(), 0, 0);
+        }
+        if matches!(self.level, Level::Initial) {
+            self.init_end = self.s.crypto_end(PacketKind::Initial, Tracked(b));
+            self.init_rx = Ghost(self.s.view().conn);
+            self.level = Level::Handshake;
+            proof {
+                lemma_leave_initial(v0, self.view(), Level::Handshake);
+            }
+        } else {
+            self.level = Level::Handshake;
+            proof {
+                reveal(qsg_init_ok);
+            }
+        }
+    }
+
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-20.1
+    //# INTERNAL_ERROR (0x01):  The endpoint encountered an internal error
+    //# and cannot continue with the connection.
+    /// `Complete`: the handshake's end (`h3`, the only ALPN TLS negotiates). No more is applied to a connection it
+    /// closed.
+    #[verifier::spinoff_prover]
+    pub(super) fn on_complete(&mut self, now: u64, r: &Rand, Tracked(b): Tracked<&mut Budget>) -> (ok: bool)
+        requires
+            old(self).s.wf(),
+            qsg_core_ok(old(self).view()),
+            old(self).view().level is Initial ==> old(self).view().h3s.conn.v_crypto_end_spec(PacketKind::Initial)
+                <= old(self).view().h3s.conn.v_crypto_base_spec(PacketKind::Initial)
+                && old(self).view().h3s.conn.v_crypto_end_spec(PacketKind::Initial) <= old(self).view().fed_i,
+            old(b).n() >= k_bytes(2) + 2 * k_h3s(),
+        ensures
+            final(self).s.wf(),
+            final(self).tls == old(self).tls,
+            final(self).stash == old(self).stash,
+            final(self).keys == old(self).keys,
+            final(self).view() == (SpecQuicServer {
+                h3s: final(self).view().h3s,
+                level: final(self).view().level,
+                init_end: final(self).view().init_end,
+                init_rx: final(self).view().init_rx,
+                ..old(self).view()
+            }),
+            qsg_core_ok(final(self).view()),
+            final(self).view().h3s.conn.v_crypto_kept(old(self).view().h3s.conn),
+            v_fed_kept(final(self).view().h3s.conn, old(self).view().h3s.conn),
+            final(self).view().h3s.conn.v_out_log() == old(self).view().h3s.conn.v_out_log(),
+            final(self).view().h3s.conn.v_crypto_end_spec(PacketKind::Initial) == old(self).view().h3s.conn.v_crypto_end_spec(
+                PacketKind::Initial,
+            ),
+            ok ==> final(self).view().level is OneRtt && final(self).view().h3s.conn.v_live(PacketKind::OneRtt),
+            !ok ==> final(self).view().level == old(self).view().level,
+            ok == (final(self).view().h3s.conn.v_phase_spec() is Open),
+            // Acceptance (rule 5): a stop only for `v_complete_refusal`, with INTERNAL_ERROR.
+            !ok && old(self).view().h3s.conn.v_phase_spec() is Open ==> {
+                &&& v_complete_refusal(old(self).view().h3s.conn)
+                &&& final(self).view().h3s.conn.v_phase_spec() is Closing
+                &&& final(self).view().h3s.conn.v_close_spec() == Some((false, INTERNAL_ERROR, Seq::<u8>::empty()))
+            },
+            old(b).n() - final(b).n() <= k_bytes(2) + 2 * k_h3s(),
+    {
+        let ghost v0 = self.view();
+        proof {
+            self.s.lemma_wf();
+            lemma_cost_floor(self.s.mem_len(), 0, 0);
+            lemma_h3s_cost_values();
+        }
+        let h3: [u8; 2] = [0x68, 0x33];
+        assert(h3@ =~= seq![0x68u8, 0x33u8]);
+        self.s.on_handshake_complete(&h3, now, &r.complete, Tracked(b));
+        proof {
+            self.s.lemma_wf();
+            lemma_cost_floor(self.s.mem_len(), 0, 0);
+            lemma_fed_kept_of(self.view().h3s.conn, v0.h3s.conn);
+            lemma_kept_elim(self.view().h3s.conn, v0.h3s.conn);
+            lemma_core_kept(v0, self.view());
+        }
+        let ph = self.s.phase(Tracked(b));
+        if !matches!(ph, Phase::Open) {
+            return false;
+        }
+        let ghost v1 = self.view();
+        if matches!(self.level, Level::Initial) {
+            self.init_end = self.s.crypto_end(PacketKind::Initial, Tracked(b));
+            self.init_rx = Ghost(self.s.view().conn);
+            self.level = Level::OneRtt;
+            proof {
+                lemma_leave_initial(v1, self.view(), Level::OneRtt);
+            }
+        } else {
+            self.level = Level::OneRtt;
+            proof {
+                lemma_level_up(v1, self.view());
+            }
+        }
+        true
+    }
+}
+
+} // verus!

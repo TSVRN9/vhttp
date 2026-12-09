@@ -30,6 +30,25 @@ impl H3Conn {
     }
 }
 
+/// The view field by field (for `drain`, which moves only `closed` and the tables).
+pub(super) proof fn lemma_view_eq(c: H3Conn)
+    ensures
+        c.spec_h3() == (SpecH3 {
+            closed: c.closed,
+            ctrl: c.ctrl@,
+            goaways: c.goaways@,
+            highest: c.highest,
+            peer_fs: c.peer_max,
+            rstate: c.rstate@,
+            rhist: c.rhist@,
+            buffered: Map::empty(),
+            uset: c.uset@,
+            uhist: c.uhist@,
+            seen: c.seen,
+        }),
+{
+}
+
 /// Each view accessor is the `H3Conn` accessor of the same name.
 pub proof fn lemma_view_acc(c: H3Conn)
     ensures

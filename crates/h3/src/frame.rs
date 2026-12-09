@@ -1385,7 +1385,7 @@ spec fn c_pfree() -> nat {
     1
 }
 
-/// rca-early-return-cost's catch at a costed loop's exit: the charge `ret` the exit returns holds `w`, what was charged
+/// sc-budget-unticked's catch at a costed loop's exit: the charge `ret` the exit returns holds `w`, what was charged
 /// before, and `t`, the term this exit owes (its iteration's step, or the free of what it drops). Callers pass the
 /// value they return; an exit whose `ret` drops `t` fails this precondition whatever the margin under the fn's bound.
 pub proof fn lemma_paid(w: nat, t: nat, ret: nat)
@@ -1433,7 +1433,7 @@ fn parse_settings(payload: &[u8]) -> (r: (Result<Frame, u64>, Ghost<nat>))
     {
         let ghost w_it: nat = work;
         let tail = slice_subrange(payload, off, payload.len());
-        // Each callee's cost is charged where it returns, before the exit after it (rca-early-return-cost).
+        // Each callee's cost is charged where it returns, before the exit after it (sc-budget-unticked).
         let (p1, Ghost(c1)) = parse_varint_w(tail);
         proof {
             work = work + c1;
@@ -1448,7 +1448,7 @@ fn parse_settings(payload: &[u8]) -> (r: (Result<Frame, u64>, Ghost<nat>))
                     lemma_pset_cost(d, np as nat, ret);
                 }
                 proof {
-                    // the iteration's charges are in what the exit returns (rca-early-return-cost)
+                    // the iteration's charges are in what the exit returns (sc-budget-unticked)
                     crate::frame::lemma_paid(w_it, c1, work);
                 }
                 return (Err(H3_FRAME_ERROR), Ghost(ret));
@@ -1471,7 +1471,7 @@ fn parse_settings(payload: &[u8]) -> (r: (Result<Frame, u64>, Ghost<nat>))
                     lemma_pset_cost(d, np as nat, ret);
                 }
                 proof {
-                    // the iteration's charges are in what the exit returns (rca-early-return-cost)
+                    // the iteration's charges are in what the exit returns (sc-budget-unticked)
                     crate::frame::lemma_paid(w_it, c1 + c2, work);
                 }
                 return (Err(H3_FRAME_ERROR), Ghost(ret));

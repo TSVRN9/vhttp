@@ -1,4 +1,4 @@
-//! QC6-LIFT (ruling CIMPL-R1, carryover sc-qc6-recv-rec-steps): what `on_datagram` does to the budgeted chain's
+//! QC6-LIFT (ruling CIMPL-R1): what `on_datagram` does to the budgeted chain's
 //! recovery `rs`, stated over its view `SpecRecovery` so that `ConnApi`'s `conn_step_on_datagram` carries it.
 //!
 //! The call's recovery work is a chain of events in datagram order (`RxRecEv`), each one of RecoveryApi's step
