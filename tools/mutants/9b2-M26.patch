@@ -1,5 +1,5 @@
 diff --git a/crates/quic/src/streams/map.rs b/crates/quic/src/streams/map.rs
-index 26c03f43..21ceca8a 100644
+index be602f46..d1e9add7 100644
 --- a/crates/quic/src/streams/map.rs
 +++ b/crates/quic/src/streams/map.rs
 @@ -230,7 +230,7 @@ impl Streams {
@@ -8,6 +8,6 @@ index 26c03f43..21ceca8a 100644
          let done = {
 -            !e.queued && (e.released || e.id % 4 == 3) && (match &e.recv {
 +            (e.released || e.id % 4 == 3) && (match &e.recv {
-                 Some(r) => r.is_terminal(),
+                 // EVCAP-R3: and the application took every event of it, so no queued event outlives its entry.
+                 Some(r) => r.is_terminal() && r.queued_events() == 0 && !r.stop_queued(),
                  None => true,
-             }) && (match &e.send {

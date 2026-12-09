@@ -64,6 +64,14 @@ pub(crate) open spec fn wf_parts(
     &&& cids_only(cid_updates)
 }
 
+/// `cid_updates` holds at most `cid_upd_room` (at most `CID_UPDATES_CAP`) updates, each payload
+/// within `MAX_CID_LEN`. Its own part (rlimit): only the ops that push to the queue or move its room reveal it.
+#[verifier::opaque]
+pub(crate) open spec fn wf_cidq(cid_updates: Seq<CidUpdate>, live_i: bool, local_cids: LocalCids) -> bool {
+    &&& cid_updates.len() <= cid_upd_room(live_i, local_cids)
+    &&& cid_payloads_ok(cid_updates)
+}
+
 /// `Streams` is never called after an `Err`. Closing moves it whole to `dead` in O(1) (`bury_streams`), whose
 /// rings, queues and trees `backlog_step` frees a bounded step at a time (D13; 9b2 Task 10b); the shell drops the
 /// connection only once Closed and `!has_backlog()`, so `dead` is empty by then (crates/server `service`). The
@@ -84,6 +92,16 @@ pub(crate) open spec fn wf_streams(
         && s.init_max_streams(false) == local_tp@.initial_max_streams_uni
     &&& !(lc.phase_spec() is Open) ==> streams is None
     &&& dead matches Some(d) ==> d.wf() && !(lc.phase_spec() is Open)
+}
+
+/// H34F-R15 (rule 7): the event queue is exactly the streams' pending events (`ev_match`), so it holds at most
+/// `EV_CAP` of them (`lemma_ev_bound`); the bound carries once the streams close. No event before the peer's transport
+/// parameters (no streams yet).
+#[verifier::opaque]
+pub(crate) open spec fn wf_ev(streams: Option<Streams>, events: Seq<StreamEvent>, no_peer_tp: bool) -> bool {
+    &&& events.len() <= EV_CAP
+    &&& streams matches Some(s) ==> ev_match(s, event_views(events))
+    &&& no_peer_tp ==> events.len() == 0 && streams is None
 }
 
 /// §8.1, per path: the budget's `Sent` entries are exactly the logged datagrams.

@@ -2421,8 +2421,16 @@ expect_fail "sc_rel: a write-length bound only in a comment" "H3Api::on_stream_d
 # an enum's tag by a transmute and by `copy_nonoverlapping` then branched on fails, a secret written through a borrow
 # into the fn's own local then branched on fails, a branch on the address of a buffer holding a secret passes, a secret
 # read back through a union as an enum then branched on fails, and the drop of an enum whose payload alone is secret
-# passes while one whose variant an excluded callee set from a secret fails in its drop glue. Then
-# the ratchet (scripts/taint-ratchet.sh): an exclude, public, length or fresh count above its pin, and one below it.
+# passes while one whose variant an excluded callee set from a secret fails in its drop glue, and a secret tag written
+# through the pointer a followed callee returned fails (docs/rca/2026-12-08-taint-kind-args-back.md), a secret byte
+# written into a union's byte field and read as its bool then branched on fails (docs/rca/2026-12-08-taint-pun-write.md),
+# a branch on a `verdict` root's accept bit beside its secret payload passes and fails without the entry
+# (crates/ctmir/src/taint_acc.rs), and a branch on a root's result variant passes when the root's arguments hold no
+# secret tag and fails when one does (taint_kind's `root_fn` rule); by the heap model
+# (crates/ctmir/src/sem_heap.rs, taint_heap.rs): a secret written into a fresh block with no `fresh` entry passes, an
+# allocation of a secret size and a `write_bytes` of a secret byte over a `Vec`'s length fail at the call, and a `fresh`
+# entry for a modeled fn is needless. Then
+# the ratchet (scripts/taint-ratchet.sh): an exclude, public, length, fresh or verdict count above its pin, and one below it.
 ctf_dir=${CT_TARGET_DIR:-$root/target/ct}/front
 env -u RUSTFLAGS -u CARGO_TARGET_DIR cargo build --release --locked -q --manifest-path "$root/tools/ct-front/Cargo.toml" \
     --target-dir "$ctf_dir" || die "ct-front build failed"
@@ -2515,6 +2523,26 @@ fresh taint; echo 'source ct_taint::drop_ok x  # demo' >> "$tmp/taint/taint.txt"
 expect_pass "taint: a drop of an enum whose payload alone is secret" tf
 fresh taint; printf 'source ct_taint::drop_tag x  # demo\nexclude ct_taint::set_opt  # demo\n' >> "$tmp/taint/taint.txt"
 expect_fail "taint: a drop of an enum whose variant an excluded callee set from a secret" "fail unlisted ct_taint std::ptr::drop_glue::<std::option::Option<ct_taint::D>>" tf
+fresh taint; echo 'source ct_taint::back_tag x  # demo' >> "$tmp/taint/taint.txt"
+expect_fail "taint: a secret tag written through the pointer a followed callee returned" "fail unlisted ct_taint ct_taint::back_tag" tf
+fresh taint; echo 'source ct_taint::union_bool x  # demo' >> "$tmp/taint/taint.txt"
+expect_fail "taint: a secret byte written into a union's byte field and read as its bool, then branched on" "fail unlisted ct_taint ct_taint::union_bool" tf
+fresh taint; printf 'source ct_taint::acc_gate x  # demo\nverdict ct_taint::split  # demo\n' >> "$tmp/taint/taint.txt"
+expect_pass "taint: a branch on a verdict root's accept bit beside its secret payload" tf
+fresh taint; echo 'source ct_taint::acc_gate x  # demo' >> "$tmp/taint/taint.txt"
+expect_fail "taint: a branch on a root's accept bit beside its secret payload, with no verdict entry" "fail unlisted ct_taint ct_taint::acc_gate" tf
+fresh taint; echo 'source ct_taint::root_tag x  # demo' >> "$tmp/taint/taint.txt"
+expect_pass "taint: a branch on the variant of a root's result whose arguments hold no secret tag" tf
+fresh taint; printf 'source ct_taint::root_tag_in f  # demo\nexclude ct_taint::pick  # demo\n' >> "$tmp/taint/taint.txt"
+expect_fail "taint: a branch on the variant of a root's result whose argument's variant is secret" "fail unlisted ct_taint ct_taint::root_tag_in" tf
+fresh taint; echo 'source ct_taint::heap_ok x  # demo' >> "$tmp/taint/taint.txt"
+expect_pass "taint: a secret written into a block the heap model's allocator hands out, with no fresh entry" tf
+fresh taint; echo 'source ct_taint::alloc_secret x  # demo' >> "$tmp/taint/taint.txt"
+expect_fail "taint: an allocation of a secret size" "fail site-heap-call bb1 ct_taint std::alloc::alloc" tf
+fresh taint; printf 'source ct_taint::wb_len x  # demo\nlength std::vec::Vec 1  # demo\n' >> "$tmp/taint/taint.txt"
+expect_fail "taint: write_bytes of a secret byte over a Vec's length" "fail site-heap-call bb6 ct_taint std::ptr::write_bytes" tf
+fresh taint; echo 'fresh alloc::alloc::__rust_alloc  # demo' >> "$tmp/taint/taint.txt"
+expect_fail "taint: a fresh entry for a fn the heap model has a row for" "fail needless-fresh alloc::alloc::__rust_alloc" tf
 # ct-lib.sh's glue_covered: a manifest-parsers.txt root in a crate no glue run checks fails (the verdict rule's premise)
 gcv() { sh -c 'set -eu; fail() { echo "ct-check: $*" >&2; exit 1; }; . "$1"; shift; glue_covered "$@"' sh "$root/scripts/ct-lib.sh" "$@"; }
 expect_pass "glue_covered" gcv "$root/tools/ct-driver/manifest-parsers.txt" tls quictls quic shell
@@ -2533,7 +2561,33 @@ tr_fresh; echo 'length demo::S 0  # demo' >> "$tmp/ratchet/tools/ct-driver/taint
 expect_fail "taint-ratchet: a length line added" "above the pin" trr
 tr_fresh; echo 'fresh demo::f  # demo' >> "$tmp/ratchet/tools/ct-driver/taint.txt"
 expect_fail "taint-ratchet: a fresh line added" "above the pin" trr
+tr_fresh; echo 'verdict demo::f  # demo' >> "$tmp/ratchet/tools/ct-driver/taint.txt"
+expect_fail "taint-ratchet: a verdict line added (6 above the pin 5)" "6 verdict lines in taint.txt, above the pin 5" trr
 tr_fresh; sed -i '0,/^exclude /{/^exclude /d}' "$tmp/ratchet/tools/ct-driver/taint.txt"
 expect_fail "taint-ratchet: an exclude line dropped, its pin not lowered" "lower the pin to" trr
+
+# heap-field gate (tools/heap_fields.py, CONN-EVCAP2, class C10), on copies of quic's src/, the table and docs/carryovers.tsv:
+# a Vec field added to Connection with no row (the class: conn.events had no capacity and no memory term), the event
+# queue's phrase dropped from lemma_conn_mem_parts' doc comment, a row whose capacity names nothing, a row citing a
+# closed carryover, a stale row; the unchanged copy passes first.
+hf_fresh() {
+    rm -rf "${tmp:?}/heap"; mkdir -p "$tmp/heap/crates/quic" "$tmp/heap/tools" "$tmp/heap/docs"
+    cp -r "$root/crates/quic/src" "$tmp/heap/crates/quic/"; cp "$root/tools/heap-fields.tsv" "$tmp/heap/tools/"
+    cp "$root/docs/carryovers.tsv" "$tmp/heap/docs/"
+}
+hf() { python3 -I "$root/tools/heap_fields.py" "$tmp/heap"; }
+hf_fresh
+expect_pass "heap-fields: an unchanged copy" hf
+sed -i 's/^    events: Vec<StreamEvent>,$/&\n    backlog: Vec<StreamEvent>,/' "$tmp/heap/crates/quic/src/conn/mod.rs"
+grep -q '^    backlog: Vec<StreamEvent>,$' "$tmp/heap/crates/quic/src/conn/mod.rs" || die "heap-fields demo: the events field not found"
+expect_fail "heap-fields: a new Vec field with no row" "Connection.backlog (crates/quic/src/conn/mod.rs) has no row" hf
+hf_fresh; sed -i 's/stream event queue/event list/' "$tmp/heap/crates/quic/src/api/cost.rs"
+expect_fail "heap-fields: the event queue's term dropped from the memory theorem" "Connection.events: term \`stream event queue\` is not in" hf
+hf_fresh; sed -i 's/^\(Connection\tevents\t\)EV_CAP/\1EV_CAPACITY/' "$tmp/heap/tools/heap-fields.tsv"
+expect_fail "heap-fields: a capacity naming nothing" "capacity \`EV_CAPACITY\` does not occur" hf
+hf_fresh; sed -i 's/^\(Connection\tevents\t\)EV_CAP/\1carryover:aud-F3/' "$tmp/heap/tools/heap-fields.tsv"
+expect_fail "heap-fields: a closed carryover as the capacity" "cites carryover:aud-F3, not an open carryover row" hf
+hf_fresh; printf 'Streams\tpending\t-\t-\n' >> "$tmp/heap/tools/heap-fields.tsv"
+expect_fail "heap-fields: a stale row" "Streams.pending names no field" hf
 
 echo "gate-demos: $n demos, all fail as expected"

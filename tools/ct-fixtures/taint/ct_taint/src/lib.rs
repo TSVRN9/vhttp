@@ -283,3 +283,117 @@ pub fn union_tag(x: u64) -> u64 {
     }
     y
 }
+
+/// A secret written into a fresh block (a demo's source): the block's pointer comes from `__rust_alloc`, which the heap
+/// model vouches for (no `fresh` entry), and the block is never freed.
+#[inline(never)]
+pub fn heap_ok(x: u64) -> u64 {
+    let r: &mut u64 = Box::leak(Box::new(0));
+    *r = x;
+    *r ^ 1
+}
+
+/// An allocation whose size is a secret (a demo's source): the allocator's work depends on it, so the call breaks the
+/// heap model's terms.
+#[inline(never)]
+pub fn alloc_secret(x: usize) -> *mut u8 {
+    unsafe { std::alloc::alloc(std::alloc::Layout::from_size_align_unchecked(x, 1)) }
+}
+
+/// A secret byte written by `write_bytes` over a `Vec` (a demo's source, with a `length` entry for `Vec`'s `len`): it
+/// lands in the length.
+#[inline(never)]
+pub fn wb_len(x: u8) {
+    let mut v: Vec<u8> = Vec::new();
+    unsafe { std::ptr::write_bytes(&mut v as *mut Vec<u8>, x, 1) };
+    std::mem::forget(v);
+}
+
+/// Hands back a pointer into its argument (the reach follows it).
+#[inline(never)]
+fn slot(o: &mut Option<std::num::NonZeroU64>) -> &mut Option<std::num::NonZeroU64> {
+    o
+}
+
+/// A secret punned into an enum and written through the pointer a followed callee returned into this fn's local, then a
+/// branch on that local's tag (a demo's source): the write lands in the local, whose tag is secret.
+#[inline(never)]
+pub fn back_tag(x: u64) -> u64 {
+    let mut o: Option<std::num::NonZeroU64> = None;
+    let p = slot(&mut o);
+    *p = unsafe { std::mem::transmute::<u64, Option<std::num::NonZeroU64>>(x) };
+    let mut y = 0u64;
+    if o.is_some() {
+        put(&mut y, 1);
+    }
+    y
+}
+
+/// Two views of one byte.
+pub union UB {
+    a: u8,
+    b: bool,
+}
+
+/// A secret byte written into a union's byte field and read back as its bool, then a branch on it (a demo's source): the
+/// write is a pun, so the union's bool byte is secret (docs/rca/2026-12-08-taint-pun-write.md).
+#[inline(never)]
+pub fn union_bool(x: u8, mut u: UB) -> u64 {
+    u.a = x;
+    let o = unsafe { u.b };
+    let mut y = 0u64;
+    if o {
+        put(&mut y, 1);
+    }
+    y
+}
+
+/// A root (`manifest.txt`) returning an accept bit beside a secret payload: `k` secret.
+#[inline(never)]
+pub fn split(k: &[u64; 2]) -> (bool, [u64; 2]) {
+    ((k[0] ^ k[1]) != 0, [k[0] ^ 1, k[1]])
+}
+
+/// A branch on a root's accept bit beside its secret payload (a demo's source): clean when `split` is a `verdict`, whose
+/// result's bool field is then public while the array beside it stays secret.
+#[inline(never)]
+pub fn acc_gate(x: u64) -> u64 {
+    let (ok, v) = split(&[x, 1]);
+    if ok { v[0] } else { 0 }
+}
+
+/// A root (`manifest.txt`) whose result's variant is fixed: `k` secret.
+#[inline(never)]
+pub fn seal(k: &[u64; 2]) -> Option<u64> {
+    Some(k[0] ^ k[1])
+}
+
+/// A branch on the variant of a root's result, the root's arguments holding no secret tag (a demo's source): ct-check's
+/// theorem keeps a secret's shape, so the tag is public and this fn is clean.
+#[inline(never)]
+pub fn root_tag(x: u64) -> u64 {
+    match seal(&[x, 1]) {
+        Some(v) => v,
+        None => 0,
+    }
+}
+
+/// A root (`manifest.txt`) passing its argument's variant on: `o` secret (its shape public to ct-check).
+#[inline(never)]
+pub fn rewrap(o: &Option<u64>) -> Option<u64> {
+    match o {
+        Some(v) => Some(v ^ 1),
+        None => None,
+    }
+}
+
+/// A branch on the variant of a root's result whose argument's variant is secret (a demo's source, with `pick`
+/// excluded): the root passes the tag on, so this fn is not clean.
+#[inline(never)]
+pub fn root_tag_in(f: &[u8; 8]) -> u64 {
+    let o = pick(f);
+    match rewrap(&o) {
+        Some(v) => v,
+        None => 0,
+    }
+}

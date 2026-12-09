@@ -298,6 +298,8 @@ fn reverse_fill(m: usize, r: &mut Run) {
             let mut ev = Vec::new();
             assert!(st.on_data(off as u64, &s[off..off + 1], false, u64::MAX).0.is_ok());
             let _ = st.deliver(1, &mut ev);
+            // H34F-R15: the application polls what was delivered, so the stream delivers again.
+            ev.iter().for_each(|_| { st.take(); });
             let n = data_len(&ev);
             got += n;
             recvd += 1;
@@ -309,6 +311,7 @@ fn reverse_fill(m: usize, r: &mut Run) {
         r.call("pump", 4096, || {
             let mut ev = Vec::new();
             let _ = st.deliver(4096, &mut ev);
+            ev.iter().for_each(|_| { st.take(); });
             let n = data_len(&ev);
             got += n;
             (Some(n), recvd - got)

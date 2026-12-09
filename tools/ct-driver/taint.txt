@@ -11,14 +11,20 @@
 # entry here. What a decision reads is secret by kind (crates/ctmir/src/taint_kind.rs): a tainted value's own bytes, its
 # addresses and its enum tags are tracked apart, so a branch on a pointer to a secret, or on the tag of an enum whose
 # payload alone is secret, is clean; a tag turns secret where a secret is punned into it (a cast, a transmute, a raw
-# pointer, a union, `copy_nonoverlapping`) and in the result of a root or an excluded fn. Implicit flows (a branch on a secret deciding what is written) arise only in roots (ct-check
-# rejects them) and in excluded fns, whose call results are taken as tainted whenever a secret enters the call.
+# pointer, a union, `copy_nonoverlapping`, a write inside a union or under a `Downcast`) and in the result of an excluded
+# fn; a root's result tag is secret only when an argument's tag is (ct-check's theorem keeps a secret's shape). A branch
+# on a bool reads one bool byte, tracked apart from the other own bytes (crates/ctmir/src/taint_acc.rs): a `verdict`
+# root's accept bit stays public beside its secret payload. Implicit flows (a branch on a secret deciding what is
+# written) arise only in roots (ct-check rejects them) and in excluded fns, whose call results are taken as tainted
+# whenever a secret enters the call.
 #
 #   source  <path> <local>  the value of fn <path>'s parameter or local <local> (its debug name) is secret
 #   public  <path> <local>  that node is public: no value enters it (the claim is the entry's reason)
 #   exclude <path>          a fn the secret may reach without a CT check; the reason says why that is harmless
-#   verdict <path>          the root's return value is public: checked to be a manifest root whose return type is a
-#                           bool, alone or beside ghost values (an accept bit ct-check computed in constant time)
+#   verdict <path>          the root's accept bit is public: checked to be a manifest root whose return type is a bool,
+#                           alone or beside ghost values (the whole result is public), or a tuple of bools and values
+#                           whose own storage holds no bool (only its bool fields are public: an accept bit ct-check
+#                           computed in constant time, beside a secret payload; crates/ctmir/src/taint_acc.rs)
 #   length  <path> <f>      field <f> (its index, in decimal) of struct <path> is a buffer's length or capacity (spec D7):
 #                           a copy of it, or a pointer to it, carries no taint; the rule applies only where the field's
 #                           type is `usize` or a one-field wrapper of one (no pointer), checked at each read; every write
@@ -27,14 +33,21 @@
 #   fresh   <path>          a fn with no body whose pointer result, and every pointer it writes through its arguments,
 #                           point only into its arguments' memory or a fresh allocation (crates/ctmir/src/taint_org.rs: a
 #                           call to any other fn with no body may hand out a pointer into memory the reach cannot follow,
-#                           a static or exposed memory, and a tainted local that may hold such a pointer fails)
+#                           a static or exposed memory, and a tainted local that may hold such a pointer fails); none is
+#                           needed for the fns the heap model has a row for (crates/ctmir/src/sem_heap.rs: the allocator
+#                           shims, write_bytes, size_of_val, align_of_val, handle_error), whose lemma_heap_fresh proves it
+#
+# A fn with no body that the heap model has a row for and no `exclude` names is allowed when reached, and every call of
+# one must keep to the model's terms (crates/ctmir/src/taint_heap.rs): no own byte of an argument its work depends on (a
+# layout, a pointer's address, write_bytes' count) may be secret, and write_bytes writes no tainted byte into a type
+# holding a `length` struct (`fail site-heap-call`).
 #
 # Every entry carries a `# reason`. A `source` or `public` entry that names no node, an `exclude` entry that no secret
 # reaches or whose every reached instance is clean (needless), a `verdict` entry naming no such root, and a `length` entry
 # naming no struct field of a length's type in any dump (stale) or that no read of a tainted value relies on (needless),
 # and a `fresh` entry naming no fn with no body in any dump (stale) or without which the check still passes (needless)
 # fail the check (no stale entries). Paths are ct_keys (drop glue: the instance name), as in the manifests. The counts of
-# `exclude`, `public`, `length` and `fresh` lines may only fall: tools/ct-driver/taint-ratchet.txt pins them
+# `exclude`, `public`, `length`, `fresh` and `verdict` lines may only fall: tools/ct-driver/taint-ratchet.txt pins them
 # (scripts/taint-ratchet.sh, in ct-check.sh).
 
 # ---- sources
@@ -54,15 +67,6 @@ public tls::server_msgs::serialize_certificate chain  # the certificate chain's 
 public shell::load::pem::pem sh  # pem_shape's output, the PEM shape (SH-COST-PEM: BEGIN/END lines, line breaks and the text lines' structure kept, the base64 characters as one class); the line scan reads it as public
 public shell::load::b64::b64 np  # b64_pads's result, the count of `=` pad characters (0 to 2): it fixes the decoded length, which is public (every buffer's size already is)
 
-# ---- fresh: fns with no body whose pointers point only into their arguments' memory or a fresh allocation
-fresh alloc::alloc::__rust_alloc  # the global allocator's entry: returns a fresh block, or null, and writes through no argument (it has none that points)
-fresh alloc::alloc::__rust_alloc_zeroed  # as __rust_alloc, the block zeroed: a fresh block or null, no write through an argument
-fresh alloc::alloc::__rust_realloc  # returns a fresh block (the old one's bytes copied, the old one freed) or the old block itself, or null; it writes only into the old block and the new one
-fresh alloc::alloc::__rust_dealloc  # frees the block its argument points to; returns nothing and writes no pointer
-fresh std::intrinsics::write_bytes  # writes a byte value (no pointer) count times into its destination; returns nothing
-fresh std::intrinsics::size_of_val  # reads only its argument's pointer metadata and its type's layout; returns a size (no pointer) and writes nothing
-fresh std::intrinsics::align_of_val  # reads only its argument's pointer metadata and its type's layout; returns an alignment (no pointer) and writes nothing
-
 # ---- lengths: struct fields that hold a buffer's length or capacity (spec D7: public)
 length std::vec::Vec 1  # Vec's `len`: the count of initialised elements, a buffer's length (D7)
 length alloc::raw_vec::RawVecInner 1  # RawVecInner's `cap` (`UsizeNoHighBit`): the allocation's capacity in elements, a buffer's capacity (D7: allocation sizes are public)
@@ -71,21 +75,17 @@ length alloc::raw_vec::RawVecInner 1  # RawVecInner's `cap` (`UsizeNoHighBit`): 
 verdict shell::load::rsakey::rsa_arith_ok  # the RSA key's arithmetic checks (SH-CT root): one accept bit beside the ghost work, branched on by rsa_front
 verdict shell::load::pratt::check_nodes  # the Pratt certificates' check (SH-CT root): one accept bit beside the ghost work, ANDed by rsa_primes_x
 verdict shell::load::pratt::prime_listed  # p or q among the certified primes (SH-CT root): one accept bit beside the ghost work, ANDed by rsa_primes_x
+verdict shell::load::b64::b64_dec  # the base64 decode (SH-CT root): its accept bit (every group well formed, spec_ok_upto) beside the decoded bytes (secret) and the ghost work; b64 branches on the bit, and a PEM block that is not base64 fails the load
+verdict shell::load::pkcs8::pkcs8_fill  # the PKCS#8 key's fill (SH-CT root): its accept bit (the ECPrivateKey's version octet is 1, RFC 5915 §3) beside the key's octets (secret) and the ghost work; pkcs8 branches on the bit, and a key whose version is not 1 fails the load
 
 # ---- exclusions: shell's key load outside its roots
 exclude shell::load::der::bytes_eq  # an early-exit compare, called by label_is on a PEM block's label (public: the BEGIN line's text)
 exclude shell::load::keyfile_x  # the key file's PEM split: calls pem, compares each block's label (public: the BEGIN line's text) and branches on the block count (public: the file's structure)
-exclude shell::load::pkcs8::pkcs8  # der_shape, then the parse on its output (public, SH-LOAD), then pkcs8_fill; branches on the fill's ECPrivateKey version bit (an accept bit, RFC 5915 section 3)
 
 exclude shell::load::load_back  # the load orchestration's second part: hands the key file to keyfile_x, its DER to key_x and the key on to load_end, and branches on their results' variants (Ok/Err: accept bits) beside the secret key
 exclude shell::load::load_end  # the load orchestration's last part: hands the checked key to build_config and the public key with the chain to chain_x, and branches on their results' variants (Ok/Err: accept bits) beside the secret key
 exclude shell::load::key_x  # branches on the parse's and the key checks' results' variants (accept bits) and on the key type (public: the certificate names the algorithm); SH-CT's roots do the work on p, q, d, kp, kq
-exclude shell::load::pem::pem  # branches on b64's Option variant, which carries b64_dec's accept bit (the base64 text was valid) beside the secret bytes
-exclude tls::config::p256_signing_key  # calls the root crypto::p256::p256_public_key and branches on its Option variant (the scalar's validity, an accept bit) beside the public key
 exclude tls::config::key_scheme_of  # branches on the key enum's variant, its type (public: the certificate names the algorithm), not its value
-
-# ---- exclusions: the base64 decode's front
-exclude shell::load::b64::b64  # calls the roots b64_pads and b64_dec and branches on b64_dec's accept bit, which it returns beside the decoded bytes (secret): the field-insensitive reach cannot part them
 
 # ---- exclusions: tls's config build, which holds the key beside the public chains (field-insensitive reach)
 exclude tls::config::build_config  # reads the chains' DER and chain schemes (public) and the key's type (public), never the key's value: CertChain holds the key beside them
@@ -104,10 +104,10 @@ exclude alloc::raw_vec::RawVec::grow_one  # grows a buffer: branches on grow_amo
 exclude alloc::raw_vec::RawVecInner::grow_amortized  # grows a buffer: branches on finish_grow's Result variant (whether it allocated: the sizes only), which shares one value with the new buffer's pointer
 exclude alloc::raw_vec::RawVecInner::finish_grow  # grows a buffer: branches on current_memory's Option variant (capacity non-zero) and on the allocator's Result variant (sizes only), each beside the buffer's pointer
 exclude std::alloc::Global::grow_impl_runtime  # grows a buffer: branches on the old and new layouts' sizes and alignments (D7) and on the reallocation's null check; the old layout comes out of current_memory's (pointer, layout) pair
-exclude alloc::alloc::__rust_dealloc  # bodiless (the allocator): frees the block; its size and alignment (D7) come out of current_memory's (pointer, layout) pair
-exclude alloc::alloc::__rust_realloc  # bodiless (the allocator): moves the block's bytes to a block of the new size; its work depends on the sizes and alignment (D7), which come out of current_memory's (pointer, layout) pair
-exclude alloc::raw_vec::handle_error  # bodiless: reports a failed allocation and diverges; its argument is the failed request's layout (sizes, D7), read beside the buffer's pointer
-exclude std::intrinsics::write_bytes  # bodiless (an intrinsic): zero-fills the grown tail of a buffer; its count is the new layout's size less the old one's (D7), read beside the buffer's pointer
+exclude alloc::alloc::__rust_dealloc  # bodiless, the heap model's Dealloc: frees the block; its work depends on the pointer's address and the layout (sem_heap::hshape), and the pointer comes out of current_memory's (pointer, layout) pair, read behind a reference, so the reach takes its address as secret (a pointer read through a reference carries the referent's taint), though it is a fresh block's address (sem_heap, lemma_heap_shape); its size and alignment are D7
+exclude alloc::alloc::__rust_realloc  # bodiless, the heap model's Realloc: copies the block's bytes into a fresh block of the new size; its work depends on the pointer's address and the sizes and alignment (sem_heap::hshape), and the pointer comes out of current_memory's (pointer, layout) pair, read behind a reference, so the reach takes its address as secret (a pointer read through a reference carries the referent's taint), though it is a fresh block's address (sem_heap, lemma_heap_shape); the sizes and alignment are D7
+exclude alloc::raw_vec::handle_error  # bodiless, the heap model's HandleError: reports a failed allocation and diverges; its argument is the failed request's layout (sizes, D7), the Err payload of grow_amortized's result, which carries every kind because grow_amortized is excluded
+exclude std::intrinsics::write_bytes  # bodiless, the heap model's WriteBytes: zero-fills the grown tail of a buffer; its work depends on its destination's address and its count (sem_heap::hshape); the count is the new layout's size less the old one's (D7), and the destination is the excluded __rust_realloc's result, which carries every kind
 # (b) a pointer's taint is its pointee's, so a UB check on the address of a pointer to secret bytes (null, alignment,
 #     overlap) reads as a check on the secret
 exclude std::ptr::NonNull::new_unchecked::precondition_check  # a UB check (behind RuntimeChecks(UbChecks)): whether the pointer to the buffer is null, its address, never the bytes
@@ -117,11 +117,8 @@ exclude core::ub_checks::maybe_is_nonoverlapping::runtime  # copy_nonoverlapping
 # (c) element access whose index is public but tainted by a field-insensitive caller
 exclude <usize as std::slice::SliceIndex<[u8]>>::index  # a bounds check on an index and a length, then a view of the element: the index is a scheme from tls::config's SchemeTable::mask_add (public: the certificates' schemes), tainted beside the key
 exclude <usize as std::slice::SliceIndex<[bool]>>::index_mut  # a bounds check on an index and a length, then a view of the element: the index is a scheme code from tls::config::mark_schemes's CertChain (public: the certificates' schemes), tainted beside the key
-# (d) enum drop glue: branches on the dropped value's variant, which an excluded load step computed (an accept bit or the key's type) and the field-insensitive reach cannot part from the secret payload beside it
-exclude std::ptr::drop_glue::<shell::load::pkcs8::KeyDer>  # frees the buffers it holds after a branch on the value's variant, whose tag the reach takes as secret (a root or an excluded fn built the value, and such a result carries every kind: crates/ctmir/src/taint_kind.rs) beside the secret payload (which variant a load step returned: an accept bit, or the key's type)
-exclude std::ptr::drop_glue::<shell::load::PubKey>  # frees the buffers it holds after a branch on the value's variant, whose tag the reach takes as secret (a root or an excluded fn built the value, and such a result carries every kind: crates/ctmir/src/taint_kind.rs) beside the secret payload (which variant a load step returned: an accept bit, or the key's type)
-exclude std::ptr::drop_glue::<tls::config::SigningKey>  # frees the buffers it holds after a branch on the value's variant, whose tag the reach takes as secret (a root or an excluded fn built the value, and such a result carries every kind: crates/ctmir/src/taint_kind.rs) beside the secret payload (which variant a load step returned: an accept bit, or the key's type)
-exclude std::ptr::drop_glue::<std::option::Option<shell::load::pkcs8::KeyDer>>  # frees the buffers it holds after a branch on the value's variant, whose tag the reach takes as secret (a root or an excluded fn built the value, and such a result carries every kind: crates/ctmir/src/taint_kind.rs) beside the secret payload (which variant a load step returned: an accept bit, or the key's type)
-exclude std::ptr::drop_glue::<std::option::Option<std::vec::Vec<u8>>>  # frees the buffers it holds after a branch on the value's variant, whose tag the reach takes as secret (a root or an excluded fn built the value, and such a result carries every kind: crates/ctmir/src/taint_kind.rs) beside the secret payload (which variant a load step returned: an accept bit, or the key's type)
-exclude std::ptr::drop_glue::<std::result::Result<shell::load::Loaded, shell::load::LoadErr>>  # frees the buffers it holds after a branch on the value's variant, whose tag the reach takes as secret (a root or an excluded fn built the value, and such a result carries every kind: crates/ctmir/src/taint_kind.rs) beside the secret payload (which variant a load step returned: an accept bit, or the key's type)
-exclude std::ptr::drop_glue::<std::result::Result<(tls::config::SigningKey, shell::load::PubKey), shell::load::LoadErr>>  # frees the buffers it holds after a branch on the value's variant, whose tag the reach takes as secret (a root or an excluded fn built the value, and such a result carries every kind: crates/ctmir/src/taint_kind.rs) beside the secret payload (which variant a load step returned: an accept bit, or the key's type)
+# (d) enum drop glue: branches on the dropped value's variant, which an excluded load step computed (an accept bit or the key's type) and the reach cannot part from the secret payload beside it (glue whose value only roots and analysed fns build is followed: a root's result tag is public when its arguments' tags are)
+exclude std::ptr::drop_glue::<shell::load::PubKey>  # frees the buffers it holds after a branch on the value's variant, whose tag the reach takes as secret (an excluded load step, key_x, keyfile_x, load_back or load_end, built or passed on the value, and an excluded fn's result carries every kind: crates/ctmir/src/taint_kind.rs) beside the secret payload (which variant a load step returned: an accept bit, or the key's type)
+exclude std::ptr::drop_glue::<tls::config::SigningKey>  # frees the buffers it holds after a branch on the value's variant, whose tag the reach takes as secret (an excluded load step, key_x, keyfile_x, load_back or load_end, built or passed on the value, and an excluded fn's result carries every kind: crates/ctmir/src/taint_kind.rs) beside the secret payload (which variant a load step returned: an accept bit, or the key's type)
+exclude std::ptr::drop_glue::<std::option::Option<std::vec::Vec<u8>>>  # frees the buffers it holds after a branch on the value's variant, whose tag the reach takes as secret (an excluded load step, key_x, keyfile_x, load_back or load_end, built or passed on the value, and an excluded fn's result carries every kind: crates/ctmir/src/taint_kind.rs) beside the secret payload (which variant a load step returned: an accept bit, or the key's type)
+exclude std::ptr::drop_glue::<std::result::Result<shell::load::Loaded, shell::load::LoadErr>>  # frees the buffers it holds after a branch on the value's variant, whose tag the reach takes as secret (an excluded load step, key_x, keyfile_x, load_back or load_end, built or passed on the value, and an excluded fn's result carries every kind: crates/ctmir/src/taint_kind.rs) beside the secret payload (which variant a load step returned: an accept bit, or the key's type)

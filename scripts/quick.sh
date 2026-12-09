@@ -92,6 +92,7 @@ step duvet duvet report
 step deps "$root/scripts/deps-gate.sh" "$root"
 step escape "$root/scripts/escape-gate.sh" "$root"
 step cost-charge "$root/scripts/cost-charge.sh" "$root"
+step heap-fields python3 -I "$tools/heap_fields.py" "$root"
 step quotes "$root/scripts/check-quotes.sh"
 step conflict-markers "$root/scripts/conflict-markers.sh" "$root"
 step gates-wired "$root/scripts/gates-wired.sh" "$root"

@@ -72,6 +72,20 @@ proof fn lemma_covered_lt(t: Seq<SpecRecvIn>, s: Seq<u8>)
     }
 }
 
+/// `lemma_frame_trace_ind`'s statement for trace `t`.
+spec fn frame_trace_post(id: u64, window: u64, t: Seq<SpecRecvIn>, s: Seq<u8>) -> bool {
+    let st = rfc_recv(id, window, t);
+    &&& !(st.state is ResetRead)
+    &&& st.final_size == if has_fin(t) {
+        Some(s.len())
+    } else {
+        None::<nat>
+    }
+    &&& ins_of(st.ins, s)
+    &&& forall|o: nat| #[trigger] covered(st.ins, o) ==> covered(pairs(t), o)
+    &&& !terminal(st.state) ==> forall|o: nat| #[trigger] covered(pairs(t), o) ==> covered(st.ins, o)
+}
+
 /// What a consistent trace with no RESET_STREAM has received: ranges of `s`, within the trace's ranges, and all of them
 /// until delivery reaches the FIN ("Data Read" ignores later frames); the final size is `s`'s once a FIN arrived.
 #[verifier::spinoff_prover]
@@ -102,12 +116,29 @@ proof fn lemma_frame_trace_ind(id: u64, window: u64, t: Seq<SpecRecvIn>, s: Seq<
     let p = t.drop_last();
     let i = t.last();
     assert(p.push(i) =~= t);
-    lemma_recv_push(id, window, p, i);
-    lemma_recv_inv(id, window, p);
     assert forall|j: int| #![trigger p[j]] 0 <= j < p.len() implies !(p[j] is Reset) && consistent_with(p[j], s) by {
         assert(p[j] == t[j]);
     }
+    lemma_recv_push(id, window, p, i);
     lemma_frame_trace_ind(id, window, p, s);
+    lemma_frame_trace_step(id, window, p, i, s);
+}
+
+/// `lemma_frame_trace_ind`'s step: input `i` after trace `p` (split from it for the rlimit).
+#[verifier::spinoff_prover]
+proof fn lemma_frame_trace_step(id: u64, window: u64, p: Seq<SpecRecvIn>, i: SpecRecvIn, s: Seq<u8>)
+    requires
+        no_reset(p.push(i)),
+        all_consistent(p.push(i), s),
+        rfc_recv(id, window, p.push(i)).err is None,
+        rfc_recv(id, window, p).err is None,
+        frame_trace_post(id, window, p, s),
+    ensures
+        frame_trace_post(id, window, p.push(i), s),
+{
+    let t = p.push(i);
+    lemma_recv_push(id, window, p, i);
+    lemma_recv_inv(id, window, p);
     assert(t[t.len() - 1] == i);
     assert(!(i is Reset) && consistent_with(i, s));
     let sp = rfc_recv(id, window, p);
@@ -131,21 +162,31 @@ proof fn lemma_frame_trace_ind(id: u64, window: u64, t: Seq<SpecRecvIn>, s: Seq<
             if !terminal(sp.state) {
                 assert(st.ins == sp.ins.push((off, data)));
                 lemma_covered_push(sp.ins, (off, data));
-                assert forall|j: int| #![trigger st.ins[j]] 0 <= j < st.ins.len() implies st.ins[j].0
-                    + st.ins[j].1.len() <= s.len() && st.ins[j].1 == s.subrange(
-                    st.ins[j].0 as int,
-                    (st.ins[j].0 + st.ins[j].1.len()) as int,
-                ) by {
-                    if j < sp.ins.len() {
-                        assert(st.ins[j] == sp.ins[j]);
-                    }
-                }
+                lemma_ins_of_push(sp.ins, (off, data), s);
             }
         },
         SpecRecvIn::Deliver { max } => {
             lemma_deliver_fields(id, sp, max);
         },
         _ => {},
+    }
+}
+
+/// One more range of `s` keeps `ins_of`.
+proof fn lemma_ins_of_push(ins: Seq<(nat, Seq<u8>)>, x: (nat, Seq<u8>), s: Seq<u8>)
+    requires
+        ins_of(ins, s),
+        x.0 + x.1.len() <= s.len(),
+        x.1 == s.subrange(x.0 as int, (x.0 + x.1.len()) as int),
+    ensures
+        ins_of(ins.push(x), s),
+{
+    let n = ins.push(x);
+    assert forall|j: int| #![trigger n[j]] 0 <= j < n.len() implies n[j].0 + n[j].1.len() <= s.len() && n[j].1
+        == s.subrange(n[j].0 as int, (n[j].0 + n[j].1.len()) as int) by {
+        if j < ins.len() {
+            assert(n[j] == ins[j]);
+        }
     }
 }
 

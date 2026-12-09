@@ -152,6 +152,16 @@ pub open spec fn conn_release_step(old: SpecConn, new: SpecConn, id: u64) -> boo
     }
 }
 
+/// H34F-R15's relation for `poll_stream_events`: no streams stay none, else the streams take a `poll_steps` over the
+/// events handed over (each taken event returns its bytes' credit and lets its stream deliver again).
+pub open spec fn conn_poll_step(old: SpecConn, new: SpecConn) -> bool {
+    match (old.streams.streams, new.streams.streams) {
+        (None, None) => true,
+        (Some(s0), Some(s1)) => poll_steps(s0, s1, event_views(old.streams.events)),
+        _ => false,
+    }
+}
+
 /// (a) over the view: per type, open <= room <= our `initial_max_streams_*` <= `MAX_LOCAL_STREAMS` =
 /// `H3_MAX_PEER_STREAMS` (RFC 9000 §4.6, RFC 9114 §6.2).
 pub proof fn lemma_v_peer_open_le_limit(v: SpecConn)
@@ -265,7 +275,7 @@ pub proof fn lemma_conn_peer_step_open(old: SpecConn, new: SpecConn)
     assert(ev_pushed(e, e) =~= Seq::<SpecStreamEvent>::empty());
     assert(event_views(e) + ev_pushed(e, e) =~= event_views(e));
     assert forall|x: u64| #[trigger] s1.rx_spec(x).events == s1.rx_spec(x).events by {}
-    lemma_peer_step_quiet(s1, s1, ev_pushed(e, e));
+    lemma_peer_step_same_rx(s1, s1);
     assert(streams_fresh(s1) && peer_limits_kept(s1, s1) && peer_step(s1, s1, ev_pushed(e, e)));
 }
 

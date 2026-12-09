@@ -138,7 +138,6 @@ impl Streams {
         };
         proof {
             lemma_kept_of_flights(s0, *self);
-            lemma_backlog_same(s0, *self);
         }
         proof {
             assert forall|x: u64| #[trigger] self.resets@.contains_key(x) == s0.resets@.contains_key(x) by {
@@ -185,6 +184,7 @@ impl Streams {
                 &&& forall|j: u64| #[trigger] final(self).is_removed(j) == old(self).is_removed(j)
                 &&& forall|j: u64| #[trigger] final(self).tx_flight(j) == old(self).tx_flight(j)
                 &&& final(self).td_weight() == old(self).td_weight()
+                &&& final(self).rx_backlog() == old(self).rx_backlog()
             }),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
@@ -231,6 +231,9 @@ impl Streams {
                 assert(s0.rtr@.insert(id, r.trace()) =~= s0.rtr@);
             }
             lemma_swap(s0, *self, i as int, ne);
+            assert forall|k: int| 0 <= k < s0.entries@.len() implies #[trigger] self.entries@[k].id
+                == s0.entries@[k].id by {}
+            lemma_backlog_same(s0, *self);
             lemma_part_at(*self, i as int);
             assert forall|j: u64| #[trigger] self.rx_trace(j) == s0.rx_trace(j) by {}
             assert forall|j: u64| #[trigger] self.tx_flight(j) == s0.tx_flight(j) by {
@@ -271,6 +274,7 @@ impl Streams {
             forall|j: u64| #[trigger] final(self).rx_trace(j) == old(self).rx_trace(j),
             forall|j: u64| #[trigger] final(self).is_removed(j) == old(self).is_removed(j),
             forall|j: u64| #[trigger] final(self).tx_flight(j) == old(self).tx_flight(j),
+            final(self).rx_backlog() == old(self).rx_backlog(),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;
@@ -301,6 +305,7 @@ impl Streams {
         proof {
             lemma_wt(0, 0, 0, 0);
             lemma_push_local(s0, *self, r as int, e);
+            lemma_backlog_ins(s0, *self, r as int, e);
             lemma_ins_idx(s0.entries@, r as int, e);
             lemma_part_at(*self, r as int);
             assert(self.entries@[r as int] == e);
@@ -517,6 +522,8 @@ impl Streams {
         }
         proof {
             lemma_kept_of_flights(s0, *self);
+            assert forall|k: int| 0 <= k < s0.entries@.len() implies #[trigger] self.entries@[k].id
+                == s0.entries@[k].id by {}
             lemma_backlog_same(s0, *self);
         }
         proof {
@@ -579,6 +586,8 @@ impl Streams {
         }
         proof {
             lemma_kept_of_flights(s0, *self);
+            assert forall|k: int| 0 <= k < s0.entries@.len() implies #[trigger] self.entries@[k].id
+                == s0.entries@[k].id by {}
             lemma_backlog_same(s0, *self);
         }
         proof {
@@ -657,13 +666,13 @@ impl Streams {
                             lemma_part_other(s0, *self, i as int, j);
                         }
                     }
-                    assert forall|j: u64| #[trigger] recv_pending(self.rx_spec(j)) == recv_pending(
-                        s0.rx_spec(j),
-                    ) by {
+                    assert forall|j: u64| #[trigger] rx_wt(self.rx_spec(j)) == rx_wt(s0.rx_spec(j)) by {
                         if j != id {
                             assert(self.rx_trace(j) == s0.rx_trace(j));
                         }
                     }
+                    assert forall|k: int| 0 <= k < s0.entries@.len() implies #[trigger] self.entries@[k].id
+                        == s0.entries@[k].id by {}
                     lemma_backlog_pending(s0, *self);
                 }
             }
@@ -714,7 +723,6 @@ impl Streams {
         };
         proof {
             lemma_kept_of_flights(s0, *self);
-            lemma_backlog_same(s0, *self);
         }
         proof {
             assert forall|x: u64| #[trigger] self.resets@.contains_key(x) == s0.resets@.contains_key(x) by {
@@ -764,6 +772,7 @@ impl Streams {
                 &&& forall|j: u64| #[trigger] final(self).is_removed(j) == old(self).is_removed(j)
                 &&& forall|j: u64| #[trigger] final(self).tx_flight(j) == old(self).tx_flight(j)
                 &&& final(self).td_weight() == old(self).td_weight()
+                &&& final(self).rx_backlog() == old(self).rx_backlog()
             }),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
@@ -810,6 +819,9 @@ impl Streams {
                 assert(s0.rtr@.insert(id, r.trace()) =~= s0.rtr@);
             }
             lemma_swap(s0, *self, i as int, ne);
+            assert forall|k: int| 0 <= k < s0.entries@.len() implies #[trigger] self.entries@[k].id
+                == s0.entries@[k].id by {}
+            lemma_backlog_same(s0, *self);
             lemma_part_at(*self, i as int);
             assert forall|j: u64| #[trigger] self.rx_trace(j) == s0.rx_trace(j) by {}
             assert forall|j: u64| #[trigger] self.tx_flight(j) == s0.tx_flight(j) by {
@@ -852,6 +864,7 @@ impl Streams {
             forall|j: u64| #[trigger] final(self).rx_trace(j) == old(self).rx_trace(j),
             forall|j: u64| #[trigger] final(self).is_removed(j) == old(self).is_removed(j),
             forall|j: u64| #[trigger] final(self).tx_flight(j) == old(self).tx_flight(j),
+            final(self).rx_backlog() == old(self).rx_backlog(),
     {
         proof { reveal(wf_limits); reveal(wf_flow); reveal(wf_send_buf); reveal(wf_entries); }
         let ghost s0 = *self;
@@ -882,6 +895,7 @@ impl Streams {
         proof {
             lemma_wt(0, 0, 0, 0);
             lemma_push_local(s0, *self, r as int, e);
+            lemma_backlog_ins(s0, *self, r as int, e);
             lemma_ins_idx(s0.entries@, r as int, e);
             lemma_part_at(*self, r as int);
             assert(self.entries@[r as int] == e);

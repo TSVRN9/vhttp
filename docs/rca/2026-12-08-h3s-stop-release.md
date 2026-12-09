@@ -1,4 +1,4 @@
-# A request stream h3 forgets at the peer's STOP_SENDING is never released (found 2026-12-08 by H3-WTGT; open, row sc-h3s-stop-release)
+# A request stream h3 forgets at the peer's STOP_SENDING is never released (found 2026-12-08 by H3-WTGT; closed by ruling H34F-R18, row sc-h3s-stop-release)
 
 - **Defect**:
   - `H3ServerG::feed_all` (crates/quic/src/h3s_pump.rs, H34F4) releases a stream only after a terminal receive event
@@ -21,12 +21,22 @@
     there covers the slot either.
 - **Class**: C10 (resource accounting driven by the peer: here a slot that is never returned, rather than one
   returned too early).
-- **Catch**: open.
-  - The obligation to add is a liveness clause in `feed_all`'s ensures: after the call, every request stream that h3
-    tracked before and does not track now, and that has no queued entry, is released.
-  - Proving it needs a `wf` link from h3's `fin_seen` to the transport's `rx_ended`, so that a release on a
-    StopSending event keeps `h3s_rel`. That link changes `h3s_es_inv`, which the glue's `pump`, `on_timeout` and
-    `on_datagram` rely on.
-  - H3-WTGT left it to the coordinator's ruling and did not change it on its own.
+- **Catch** (ruling H34F-R18):
+  - The glue's `wf` gains `h3s_fin_ok` (crates/quic/src/h3s_pend.rs). Every request stream whose FIN h3 has seen is
+    drained: the transport's receiving part ended and holds no event for h3. `feed_event` keeps it through
+    `lemma_fin_feed_data`. `h3_kept` (via the h3 lemma `lemma_fin_seen_data`) says h3 sees a FIN only at a FIN event,
+    which is terminal.
+  - `feed_all` asks h3 whether it tracks the stream named by a STOP_SENDING before feeding it. It then calls
+    `release_fed`, which releases the stream after a terminal event, or after a STOP_SENDING once h3 has dropped
+    the stream and nothing is queued for it. The release is proved the way a terminal one is:
+    `lemma_es_release_drained`, `lemma_batch_release` and `lemma_pend_release`.
+  - The proof obligation that closes the class is `release_fed`'s ensures. A request stream that h3 lets go of at
+    the event just fed, with no queued entry, is freed (`h3s_freed`: while the transport holds streams, the stream
+    is released). The terminal event and the STOP_SENDING case are both stated against the event itself and h3's
+    state before it, so neither can be skipped vacuously. Dropping the release on either path fails that ensures.
+  - The third place h3 lets go of a stream, after the queued final write leaves, is `flush`'s `release_done`
+    (ruling H34F-R17).
 - **Evidence**: the order above, step by step, against `feed_all`'s release condition (`term && !tracked &&
   !queued`). `term` is false for a StopSending event.
+  - Checked against the fix: with the StopSending release removed from `release_fed`, the ensures fails on the
+    STOP_SENDING path.

@@ -1,0 +1,63 @@
+# struct	field	capacity	mem-term: tools/heap_fields.py (class C10, docs/rca/2026-12-08-conn-events-capacity.md). Every field of
+# quic's Connection and Streams is a row. A field owning heap memory names the identifier its wf bounds it by and its
+# phrase in lemma_conn_mem_parts' doc comment (or carryover:<open row>); one owning none has - in both.
+Connection	now	-	-
+Connection	hs_path	-	-
+Connection	ids	MAX_CID_LEN	CID, path, ACK and stream tables
+Connection	local_tp	-	-
+Connection	peer_tp	-	-
+Connection	paths	MAX_PATHS	CID, path, ACK and stream tables
+Connection	lc	-	-
+Connection	idle	-	-
+Connection	recovery	-	-
+Connection	recv_i	MAX_ACK_RANGES	CID, path, ACK and stream tables
+Connection	recv_h	MAX_ACK_RANGES	CID, path, ACK and stream tables
+Connection	recv_1	MAX_ACK_RANGES	CID, path, ACK and stream tables
+Connection	sent_i	MAX_INFLIGHT	recovery's records
+Connection	sent_h	MAX_INFLIGHT	recovery's records
+Connection	sent_1	MAX_INFLIGHT	recovery's records
+Connection	live_i	-	-
+Connection	live_h	-	-
+Connection	complete	-	-
+Connection	crx_i	MAX_CRYPTO_BUFFER	CRYPTO receive streams
+Connection	crx_h	MAX_CRYPTO_BUFFER	CRYPTO receive streams
+Connection	crx_1	MAX_CRYPTO_BUFFER	CRYPTO receive streams
+Connection	ctx_i	CRYPTO_SEND_CAP	CRYPTO send queues
+Connection	ctx_h	CRYPTO_SEND_CAP	CRYPTO send queues
+Connection	streams	max_entries	receive rings
+Connection	dead	max_entries	carryover:sc-mem-parts-fields
+Connection	events	EV_CAP	stream event queue
+Connection	local_cids	ISSUE_CAP_LIFETIME	CID, path, ACK and stream tables
+Connection	peer_cids	PEER_CID_CAP	CID, path, ACK and stream tables
+Connection	cid_updates	CID_UPDATES_CAP	CID update queue
+Connection	tokens_registered	PEER_CID_CAP	CID, path, ACK and stream tables
+Connection	hs_done	-	-
+Connection	probe_i	-	-
+Connection	probe_h	-	-
+Connection	probe_1	-	-
+Connection	spin	-	-
+Connection	chal_used	-	-
+Connection	out_log	-	-
+Connection	polled	-	-
+Connection	rs	rec_mem_cap	recovery's records
+Connection	pend	-	-
+Streams	ids	-	-
+Streams	entries	max_entries	stream send buffers
+Streams	conn_recv	-	-
+Streams	conn_counted	-	-
+Streams	conn_send	-	-
+Streams	rx_conn	-	-
+Streams	rx_bidi	-	-
+Streams	rx_uni	-	-
+Streams	tx_bidi	-	-
+Streams	tx_uni	-	-
+Streams	failed	-	-
+Streams	rtr	-	-
+Streams	removed	-	-
+Streams	resets	-	-
+Streams	fins	-	-
+Streams	released	-	-
+Streams	gone	-	-
+Streams	tx_gone	-	-
+Streams	q	-	-
+Streams	cursor	-	-

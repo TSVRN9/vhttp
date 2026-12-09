@@ -50,6 +50,7 @@ pub mod e9_run;
 pub mod e9_view;
 pub mod e9_feat;
 // the secret-reach check (docs/rca/2026-12-07-ct-scope-unlisted-reach.md), last for the same reason
+pub mod sem_heap;
 pub mod taint;
 pub mod taint_x;
 pub mod taint_run;
@@ -59,4 +60,7 @@ pub mod taint_lw;
 pub mod taint_org;
 pub mod taint_kind;
 pub mod taint_kx;
+pub mod taint_acc;
+pub mod taint_ax;
+pub mod taint_heap;
 pub mod taint_vd;

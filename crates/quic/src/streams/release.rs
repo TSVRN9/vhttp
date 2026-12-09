@@ -59,6 +59,7 @@ impl Streams {
         proof {
             assert(self.entries@ == s0.entries@.update(i as int, ne));
             lemma_release(s0, s1, i as int, ne);
+            lemma_send_swap_measure(s0, s1, i as int, ne);
             lemma_part_at(s0, i as int);
             lemma_part_at(s1, i as int);
             assert forall|j: u64| #[trigger] s1.tx_flight(j) == s0.tx_flight(j) by {
@@ -138,6 +139,7 @@ impl Streams {
         proof {
             assert(self.entries@ == s0.entries@.update(i as int, ne));
             lemma_release(s0, s1, i as int, ne);
+            lemma_send_swap_measure(s0, s1, i as int, ne);
             lemma_part_at(s0, i as int);
             lemma_part_at(s1, i as int);
             assert forall|j: u64| #[trigger] s1.tx_flight(j) == s0.tx_flight(j) by {

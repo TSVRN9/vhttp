@@ -22,8 +22,11 @@ impl Connection {
             final(self).dead_measure() <= old(self).dead_measure() + old(self).streams_measure() + max_entries() + 1,
             final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
+            // H34F-R15: the queue's bound carries once the streams are gone.
+            old(self).wf_ev() ==> final(self).wf_ev(),
     {
         let ghost o = *self;
+        proof { reveal(parts::wf_ev); }
         if let Some(s) = self.streams.take() {
             proof {
                 assert(o.streams == Some(s));
@@ -77,7 +80,7 @@ impl Connection {
             r@ <= crate::avl::c_join2() * 127 + 1 + c_sfree(),
             final(self).budgeted() == old(self).budgeted(),
     {
-        proof { reveal(parts::wf_pn); reveal(parts::wf_parts); }
+        proof { reveal(parts::wf_pn); reveal(parts::wf_parts); reveal(parts::wf_cidq); }
         proof {
             reveal(crate::crx::crx_ok);
         }
@@ -141,6 +144,9 @@ impl Connection {
             lemma_ctx_both(*old(self));
             lemma_ctx_both(*self);
             assert(cids_only(self.cid_updates@));
+            if k is Initial {
+                assert(self.cid_updates@.last()->Remove_0@ == self.ids@.odcid);
+            }
             lemma_backlog3(old(self).crx_i, old(self).crx_h, old(self).crx_1);
             lemma_backlog3(self.crx_i, self.crx_h, self.crx_1);
         }
@@ -549,7 +555,7 @@ impl Connection {
             Connection::rs_kept(*old(self), *final(self)),
             final(self).events == old(self).events,
     {
-        proof { reveal(parts::wf_pn); reveal(parts::wf_parts); }
+        proof { reveal(parts::wf_pn); reveal(parts::wf_parts); reveal(parts::wf_cidq); }
         proof {
             reveal(crate::crx::crx_ok);
         }
@@ -602,6 +608,9 @@ impl Connection {
             lemma_ctx_both(*old(self));
             lemma_ctx_both(*self);
             assert(cids_only(self.cid_updates@));
+            if k is Initial {
+                assert(self.cid_updates@.last()->Remove_0@ == self.ids@.odcid);
+            }
             lemma_backlog3(old(self).crx_i, old(self).crx_h, old(self).crx_1);
             lemma_backlog3(self.crx_i, self.crx_h, self.crx_1);
         }

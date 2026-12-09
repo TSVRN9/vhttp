@@ -251,7 +251,7 @@ pub open spec fn kxe(a: KX, c: KX) -> bool { a.o@ == c.o@ && a.p@ == c.p@ && a.k
 /// What a read yields, over-approximated: each spec bit implies the exec one.
 pub open spec fn kv_le(s: KV, r: (bool, bool, bool)) -> bool { (s.0 ==> r.0) && (s.1 ==> r.1) && (s.2 ==> r.2) }
 
-fn x_nd(ps: &Vec<ProjectionElem>) -> (r: usize)
+pub fn x_nd(ps: &Vec<ProjectionElem>) -> (r: usize)
     ensures r as nat == nd(ps@),
 {
     let mut n: usize = 0;
@@ -269,14 +269,14 @@ fn x_nd(ps: &Vec<ProjectionElem>) -> (r: usize)
 }
 
 /// Whether node `(i, l)` is tainted and has bit `x`.
-fn kbx(t: &Vec<bool>, x: &Vec<bool>, off: &Vec<usize>, i: usize, l: usize) -> (r: bool)
+pub fn kbx(t: &Vec<bool>, x: &Vec<bool>, off: &Vec<usize>, i: usize, l: usize) -> (r: bool)
     requires i + 1 < off@.len(), offs_ok(off@, (off@.len() - 1) as nat, t@.len()), x@.len() == t@.len(),
     ensures r == kb(tview(t@, off@), tview(x@, off@), i as nat, l as nat),
 {
     get(t, off, i, l) && get(x, off, i, l)
 }
 
-fn x_op_t(t: &Vec<bool>, off: &Vec<usize>, i: usize, o: &Operand) -> (r: bool)
+pub fn x_op_t(t: &Vec<bool>, off: &Vec<usize>, i: usize, o: &Operand) -> (r: bool)
     requires i + 1 < off@.len(), offs_ok(off@, (off@.len() - 1) as nat, t@.len()),
     ensures r == any_t(tview(t@, off@), i as nat, op_locals(*o)),
 {
@@ -286,7 +286,7 @@ fn x_op_t(t: &Vec<bool>, off: &Vec<usize>, i: usize, o: &Operand) -> (r: bool)
     any_x(t, off, i, &v)
 }
 
-fn x_idx_t(t: &Vec<bool>, off: &Vec<usize>, i: usize, ps: &Vec<ProjectionElem>) -> (r: bool)
+pub fn x_idx_t(t: &Vec<bool>, off: &Vec<usize>, i: usize, ps: &Vec<ProjectionElem>) -> (r: bool)
     requires i + 1 < off@.len(), offs_ok(off@, (off@.len() - 1) as nat, t@.len()),
     ensures r == any_t(tview(t@, off@), i as nat, idx_locals(ps@)),
 {
@@ -296,7 +296,7 @@ fn x_idx_t(t: &Vec<bool>, off: &Vec<usize>, i: usize, ps: &Vec<ProjectionElem>) 
     any_x(t, off, i, &v)
 }
 
-fn x_kld(t: &Vec<bool>, kx: &KX, off: &Vec<usize>, i: usize, p: &Place) -> (r: bool)
+pub fn x_kld(t: &Vec<bool>, kx: &KX, off: &Vec<usize>, i: usize, p: &Place) -> (r: bool)
     requires rpre(t@, off@, *kx, i),
     ensures kld(tview(t@, off@), kview(*kx, off@), i as nat, *p) ==> r,
 {
@@ -342,7 +342,7 @@ pub fn x_kop(m: &MirCrate, tp: &TPol, b: &Body, t: &Vec<bool>, kx: &KX, off: &Ve
     }
 }
 
-fn x_kops(m: &MirCrate, tp: &TPol, b: &Body, t: &Vec<bool>, kx: &KX, off: &Vec<usize>, i: usize, os: &Vec<Operand>, tm: &mut TyM)
+pub fn x_kops(m: &MirCrate, tp: &TPol, b: &Body, t: &Vec<bool>, kx: &KX, off: &Vec<usize>, i: usize, os: &Vec<Operand>, tm: &mut TyM)
     -> (r: (bool, bool, bool))
     requires rpre(t@, off@, *kx, i), tym_ok(*m, *old(tm)),
     ensures tym_ok(*m, *final(tm)), kv_le(kops(*m, *tp, *b, tview(t@, off@), kview(*kx, off@), i as nat, os@), r),
@@ -371,7 +371,7 @@ fn x_pun(m: &MirCrate, b: &Body, o: &Operand, ty: Ty, tm: &mut TyM) -> (r: bool)
     match crate::taint_flow::x_op_ty(m, b, o) { Some(s) => !m_efree(m, s, tm), None => true }
 }
 
-fn x_agg_pun(m: &MirCrate, b: &Body, ak: &AggregateKind, p: &Place) -> (r: bool)
+pub fn x_agg_pun(m: &MirCrate, b: &Body, ak: &AggregateKind, p: &Place) -> (r: bool)
     ensures agg_pun(*m, *b, *ak, *p) ==> r,
 {
     if matches!(ak, AggregateKind::RawPtr(_, _)) { return true; }
@@ -399,7 +399,7 @@ fn x_rv_pun(m: &MirCrate, b: &Body, rv: &Rvalue, p: &Place, tm: &mut TyM) -> (r:
     }
 }
 
-fn x_kdisc(t: &Vec<bool>, kx: &KX, off: &Vec<usize>, i: usize, q: &Place) -> (r: bool)
+pub fn x_kdisc(t: &Vec<bool>, kx: &KX, off: &Vec<usize>, i: usize, q: &Place) -> (r: bool)
     requires rpre(t@, off@, *kx, i),
     ensures kdisc(tview(t@, off@), kview(*kx, off@), i as nat, *q) ==> r,
 {
@@ -441,7 +441,7 @@ fn x_kagg(m: &MirCrate, tp: &TPol, b: &Body, t: &Vec<bool>, kx: &KX, off: &Vec<u
 }
 
 /// `krv` (only implied).
-fn x_krv(m: &MirCrate, tp: &TPol, b: &Body, t: &Vec<bool>, kx: &KX, off: &Vec<usize>, i: usize, rv: &Rvalue, p: &Place, tm: &mut TyM)
+pub fn x_krv(m: &MirCrate, tp: &TPol, b: &Body, t: &Vec<bool>, kx: &KX, off: &Vec<usize>, i: usize, rv: &Rvalue, p: &Place, tm: &mut TyM)
     -> (r: (bool, bool, bool))
     requires rpre(t@, off@, *kx, i), tym_ok(*m, *old(tm)),
     ensures tym_ok(*m, *final(tm)), kv_le(krv(*m, *tp, *b, tview(t@, off@), kview(*kx, off@), i as nat, *rv, *p), r),
@@ -489,7 +489,7 @@ fn x_krv(m: &MirCrate, tp: &TPol, b: &Body, t: &Vec<bool>, kx: &KX, off: &Vec<us
 // ------------------------------------------------------------------ marks
 
 /// Sets bit `x` of node `(i, l)` when the node is tainted (`km` on `Ok`).
-fn mk(t: &Vec<bool>, x: &mut Vec<bool>, off: &Vec<usize>, i: usize, l: usize, ch: &mut bool) -> (r: Result<(), ()>)
+pub fn mk(t: &Vec<bool>, x: &mut Vec<bool>, off: &Vec<usize>, i: usize, l: usize, ch: &mut bool) -> (r: Result<(), ()>)
     requires i + 1 < off@.len(), offs_ok(off@, (off@.len() - 1) as nat, t@.len()), old(x)@.len() == t@.len(),
     ensures final(x)@.len() == old(x)@.len(), *old(ch) ==> *final(ch), !*final(ch) ==> final(x)@ == old(x)@,
         r is Ok ==> km(tview(t@, off@), tview(final(x)@, off@), i as nat, l as nat),
@@ -504,13 +504,62 @@ pub open spec fn mk_post(t: Seq<bool>, off: Seq<usize>, a: KX, c: KX, ch0: bool,
     &&& !ch1 ==> kxe(a, c)
 }
 
+/// `pun_ty` (exact).
+fn x_pun_ty(m: &MirCrate, u: Ty) -> (r: bool)
+    ensures r == pun_ty(*m, u),
+{
+    match x_rigid(m, u) {
+        Some(RigidTy::Adt(_, _)) => match x_adt_row(m, u) {
+            Some(a) => !(matches!(a.kind, AdtKind::Struct) || matches!(a.kind, AdtKind::Enum)),
+            None => true,
+        },
+        Some(_) => false,
+        None => true,
+    }
+}
+
+/// `wpun` (only implied).
+pub fn x_wpun(m: &MirCrate, b: &Body, p: &Place) -> (r: bool)
+    ensures wpun(*m, *b, *p) ==> r,
+{
+    if p.local >= b.locals.len() { return true; }
+    let ghost t0 = b.locals@[p.local as int].ty;
+    let mut u = b.locals[p.local].ty;
+    let mut k: usize = 0;
+    while k < p.projection.len()
+        invariant k <= p.projection@.len(), p.local < b.locals@.len(), t0 == b.locals@[p.local as int].ty,
+            ttys_along(*m, t0, p.projection@, k as nat) == Some(u), !wpun_along(*m, t0, p.projection@, k as nat),
+        decreases p.projection.len() - k,
+    {
+        if x_pun_ty(m, u) || matches!(p.projection[k], ProjectionElem::Downcast(_)) { return true; }
+        proof { assert(!wpun_along(*m, t0, p.projection@, (k + 1) as nat)); }
+        u = match x_tproj_ty(m, u, &p.projection[k]) {
+            Some(v) => v,
+            None => {
+                if k + 1 < p.projection.len() { return true; }
+                return false;
+            },
+        };
+        k += 1;
+    }
+    false
+}
+
+/// A write that `wpun` holds for marks every table whenever it marks any: the pun class's catch, for every write the
+/// rules make (they all go through `kwrite`).
+pub proof fn lemma_kwrite_pun(m: MirCrate, b: Body, t: Seq<Seq<bool>>, kt: KTabs, i: nat, p: Place, v: KV)
+    requires wpun(m, b, p), kwrite(m, b, t, kt, i, p, v), kany(v), nd(p.projection@) == 0,
+    ensures km(t, kt.o, i, p.local as nat), km(t, kt.p, i, p.local as nat), km(t, kt.k, i, p.local as nat),
+{}
+
 /// `kwrite` of `v` (over-approximating `sv`) into place `p` of fn `i`.
-fn x_kwrite(t: &Vec<bool>, kx: &mut KX, off: &Vec<usize>, i: usize, p: &Place, Ghost(sv): Ghost<KV>, v: (bool, bool, bool), ch: &mut bool)
-    -> (r: Result<(), ()>)
+fn x_kwrite(m: &MirCrate, b: &Body, t: &Vec<bool>, kx: &mut KX, off: &Vec<usize>, i: usize, p: &Place, Ghost(sv): Ghost<KV>, v: (bool, bool, bool),
+    ch: &mut bool) -> (r: Result<(), ()>)
     requires rpre(t@, off@, *old(kx), i), kv_le(sv, v),
     ensures mk_post(t@, off@, *old(kx), *final(kx), *old(ch), *final(ch)),
-        r is Ok && !*final(ch) ==> kwrite(tview(t@, off@), kview(*final(kx), off@), i as nat, *p, sv),
+        r is Ok && !*final(ch) ==> kwrite(*m, *b, tview(t@, off@), kview(*final(kx), off@), i as nat, *p, sv),
 {
+    let v = if x_wpun(m, b, p) { let x = v.0 || v.1 || v.2; (x, x, x) } else { v };
     let ghost k0 = *kx;
     let l = x_kld(t, kx, off, i, p);
     let o0 = x_nd(&p.projection) == 0;
@@ -593,7 +642,7 @@ fn k_assign_pass(m: &MirCrate, tp: &TPol, b: &Body, fr: &Vec<bool>, t: &Vec<bool
     ensures mk_post(t@, off@, *old(kx), *final(kx), *old(ch), *final(ch)), tym_ok(*m, *final(tm)),
         r is Ok && !*final(ch) ==> ({
             let (tv, kv) = (tview(t@, off@), kview(*final(kx), off@));
-            &&& kwrite(tv, kv, i as nat, *p, krv(*m, *tp, *b, tv, kv, i as nat, *rv, *p))
+            &&& kwrite(*m, *b, tv, kv, i as nat, *p, krv(*m, *tp, *b, tv, kv, i as nat, *rv, *p))
             &&& kback(*m, *b, tv, kv, i as nat, p.local as nat, *rv, *p)
             &&& kown_back(*m, *b, tv, kv, i as nat, p.local as nat, *rv)
         }),
@@ -602,7 +651,7 @@ fn k_assign_pass(m: &MirCrate, tp: &TPol, b: &Body, fr: &Vec<bool>, t: &Vec<bool
     let ghost sv = krv(*m, *tp, *b, tview(t@, off@), kview(*kx, off@), i as nat, *rv, *p);
     let v = x_krv(m, tp, b, t, kx, off, i, rv, p, tm);
     let pn = x_rv_pun(m, b, rv, p, tm);
-    x_kwrite(t, kx, off, i, p, Ghost(sv), v, ch)?;
+    x_kwrite(m, b, t, kx, off, i, p, Ghost(sv), v, ch)?;
     let ghost k1 = *kx;
     x_kback(Ghost(*m), Ghost(*b), fr, t, kx, off, i, rv, p, pn, ch)?;
     let ghost k2 = *kx;
@@ -661,7 +710,7 @@ fn k_cno_pass(Ghost(m): Ghost<MirCrate>, Ghost(b): Ghost<Body>, fr: &Vec<bool>, 
 /// `ret_in` (only implied): taint enters the call or the callee may originate it, and the target is no `verdict` root,
 /// and, followed, its return local is tainted.
 #[allow(unused_variables)]
-fn x_rc(Ghost(m): Ghost<MirCrate>, Ghost(pol): Ghost<Policy>, Ghost(tp): Ghost<TPol>, tabs: &Vec<FnTab>, off: &Vec<usize>, t: &Vec<bool>,
+pub fn x_rc(Ghost(m): Ghost<MirCrate>, Ghost(pol): Ghost<Policy>, Ghost(tp): Ghost<TPol>, tabs: &Vec<FnTab>, off: &Vec<usize>, t: &Vec<bool>,
     o: &Vec<bool>, i: usize, func: &Operand, args: &Vec<Operand>, cal: Option<usize>, tgt: Option<usize>) -> (r: (bool, bool))
     requires tabs_ok(m, pol, tp, tabs@, off@, t@.len()), i < tabs@.len(), o@.len() == tabs@.len(),
         match cal { Some(j) => callee_of(m, *func) matches Some((j2, _)) && j2 == j as nat && j < tabs@.len(), None => callee_of(m, *func) is None },
@@ -825,6 +874,21 @@ fn k_args_back(Ghost(m): Ghost<MirCrate>, Ghost(pol): Ghost<Policy>, Ghost(tp): 
     Ok(())
 }
 
+/// Some argument's tag bit is set.
+fn x_any_tag(av: &Vec<(bool, bool, bool)>) -> (r: bool)
+    ensures r == exists|q: int| 0 <= q < av@.len() && (#[trigger] av@[q]).2,
+{
+    let mut k: usize = 0;
+    while k < av.len()
+        invariant k <= av@.len(), forall|q: int| 0 <= q < k ==> !(#[trigger] av@[q]).2,
+        decreases av.len() - k,
+    {
+        if av[k].2 { return true; }
+        k += 1;
+    }
+    false
+}
+
 /// Local `y`'s type reaches no enum (only implied).
 fn x_lef(m: &MirCrate, b: &Body, y: usize, tm: &mut TyM) -> (r: bool)
     requires tym_ok(*m, *old(tm)),
@@ -858,18 +922,28 @@ fn k_call_pass(m: &MirCrate, Ghost(pol): Ghost<Policy>, tp: &TPol, tabs: &Vec<Fn
         if (d as int) < tab.fr@.len() && tab.fr@[d as int] { assert(lfree(*m, *b, d as nat)); }
         if kcond(*m, *tp, tv, o@, i as nat, *b, *func, args@, *dest) { assert(kc); }
     }
+    let av = x_args_kv(m, tp, b, t, kx, off, i, args, tm);
     let (v, fo) = match tgt {
         Some(j) => {
             proof { assert(tab_ok(*m, pol, *tp, j as nat, tabs@[j as int])); }
             if tabs[j].fo {
                 ((rc && kbx(t, &kx.o, off, j, 0), rc && kbx(t, &kx.p, off, j, 0), rc && kbx(t, &kx.k, off, j, 0)), true)
+            } else if tabs[j].has_body && !tabs[j].analysed {
+                // a root: its result's tags only when an argument's may be secret (`root_fn`)
+                let ak = x_any_tag(&av);
+                proof {
+                    if kops(*m, *tp, *b, tv, kv, i as nat, args@).2 {
+                        let q = choose|q: int| 0 <= q < args@.len() && (#[trigger] kop(*m, *tp, *b, tv, kv, i as nat, args@[q])).2;
+                        assert(kv_le(kop(*m, *tp, *b, tv, kv, i as nat, args@[q]), av@[q]));
+                    }
+                }
+                ((rc, rc, rc && ak), false)
             } else { ((rc, rc, rc), false) }
         },
         None => ((rc, rc, rc), false),
     };
-    let ghost sv = kret(*m, pol, *tp, tv, o@, kv, i as nat, *func, args@);
+    let ghost sv = kret(*m, pol, *tp, tv, o@, kv, i as nat, *b, *func, args@);
     proof { assert(kv_le(sv, v)); }
-    let av = x_args_kv(m, tp, b, t, kx, off, i, args, tm);
     let mut bk: Vec<bool> = Vec::new();
     let mut k: usize = 0;
     while k < args.len()
@@ -877,6 +951,7 @@ fn k_call_pass(m: &MirCrate, Ghost(pol): Ghost<Policy>, tp: &TPol, tabs: &Vec<Fn
             tabs_ok(*m, pol, *tp, tabs@, off@, t@.len()), tgt matches Some(j) ==> j < tabs@.len(), on(tgt) == call_target(*m, *func, args@.len()),
             kcond(*m, *tp, tv, o@, i as nat, *b, *func, args@, *dest) ==> kc,
             fo == (tgt matches Some(j) && follows(*m, pol, *tp, j as nat)),
+            *tab == tabs@[i as int], i < tabs@.len(), d == dest.local, inst_body(*m, i as nat) == Some(*b),
             forall|q: int| 0 <= q < k && op_base(args@[q]).len() > 0
                 && #[trigger] kback_in(*m, pol, *tp, tv, o@, kv, i as nat, *b, *func, args@, *dest, q, op_base(args@[q])[0]) ==> bk@[q],
         decreases args.len() - k,
@@ -885,14 +960,20 @@ fn k_call_pass(m: &MirCrate, Ghost(pol): Ghost<Policy>, tp: &TPol, tabs: &Vec<Fn
         x_op_base(&args[k], &mut ys);
         proof { assert(nv(ys@) =~= op_base(args@[k as int])); }
         let y = if ys.len() > 0 { ys[0] } else { 0 };
+        proof {
+            assert(tab_ok(*m, pol, *tp, i as nat, *tab));
+            if (d as int) < tab.fr@.len() && tab.fr@[d as int] { assert(lfree(*m, *b, d as nat)); }
+        }
         let e = match tgt {
-            Some(j) => if fo { k < usize::MAX && kbx(t, &kx.k, off, j, k + 1) } else { kc && !x_lef(m, b, y, tm) },
+            Some(j) => if fo {
+                (k < usize::MAX && kbx(t, &kx.k, off, j, k + 1)) || (kbx(t, &kx.k, off, i, d) && !bit(&tab.fr, d) && !x_lef(m, b, y, tm))
+            } else { kc && !x_lef(m, b, y, tm) },
             None => kc && !x_lef(m, b, y, tm),
         };
         bk.push(e);
         k += 1;
     }
-    x_kwrite(t, kx, off, i, dest, Ghost(sv), v, ch)?;
+    x_kwrite(m, b, t, kx, off, i, dest, Ghost(sv), v, ch)?;
     let ghost k1 = *kx;
     if let Some(j) = tgt {
         if tabs[j].has_body {
@@ -949,7 +1030,7 @@ fn k_stmt_pass(m: &MirCrate, tp: &TPol, b: &Body, fr: &Vec<bool>, t: &Vec<bool>,
 {
     match &s.kind {
         StatementKind::Assign(p, rv) => k_assign_pass(m, tp, b, fr, t, kx, off, i, p, rv, tm, ch),
-        StatementKind::SetDiscriminant { place, variant_index: _ } => x_kwrite(t, kx, off, i, place, Ghost((false, false, false)), (false, false, false), ch),
+        StatementKind::SetDiscriminant { place, variant_index: _ } => x_kwrite(m, b, t, kx, off, i, place, Ghost((false, false, false)), (false, false, false), ch),
         StatementKind::Intrinsic(NonDivergingIntrinsic::CopyNonOverlapping(c)) => k_cno_pass(Ghost(*m), Ghost(*b), fr, t, kx, off, i, c, ch),
         _ => Ok(()),
     }

@@ -77,7 +77,7 @@ impl Streams {
             }
         }
         proof {
-            lemma_peer_step_quiet(s0, *self, Seq::<SpecStreamEvent>::empty());
+            lemma_peer_step_same_rx(s0, *self);
         }
     }
 
@@ -1268,7 +1268,7 @@ impl Streams {
             lemma_cursor_post(s0, sf, *self, budget, pre, out@);
         }
         proof {
-            lemma_peer_step_quiet(s0, *self, Seq::<SpecStreamEvent>::empty());
+            lemma_peer_step_same_rx(s0, *self);
         }
     }
 

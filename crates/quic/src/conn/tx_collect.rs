@@ -515,7 +515,14 @@ impl Connection {
             if !try_place(f, left, fs, Ghost(PacketKind::OneRtt), Ghost(base), Ghost(room)) {
                 break;
             }
+            let ghost c = *self;
             self.local_cids.commit_pending();
+            proof {
+                assert(self.wf_cidq()) by {
+                    reveal(parts::wf_cidq);
+                    assert(c.wf_cidq());
+                }
+            }
         }
     }
 
@@ -630,6 +637,7 @@ impl Connection {
             if old(self).streams is Some {
                 Connection::lemma_stream_poll(*old(self), *self, out0, fs@, np);
             }
+            Connection::lemma_ev_tx(*old(self), *self);
         }
         self.pend = Ghost(np);
         self.polled = Ghost(frames_view(fs@).skip(out0.len() as int));
@@ -1141,6 +1149,7 @@ impl Connection {
             if old(self).streams is Some {
                 Connection::lemma_stream_poll(*old(self), *self, out0, fs@, np);
             }
+            Connection::lemma_ev_tx(*old(self), *self);
         }
         self.pend = Ghost(np);
         self.polled = Ghost(frames_view(fs@).skip(out0.len() as int));

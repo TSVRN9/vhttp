@@ -695,7 +695,6 @@ pub open spec fn frame_poll_stream_events(old: SpecConn, new: SpecConn) -> bool 
     &&& new.spaces == old.spaces
     &&& new.live == old.live
     &&& new.crypto == old.crypto
-    &&& new.streams.streams == old.streams.streams
     &&& new.streams.dead == old.streams.dead
     &&& new.cids == old.cids
     &&& new.out_log == old.out_log
@@ -716,6 +715,8 @@ pub open spec fn conn_step_poll_stream_events(
     &&& new.v_keeps_later(old)
     // The frame (design §9.10): every field the op never writes.
     &&& frame_poll_stream_events(old, new)
+    // QS-4b (G1): the streams' step and the peer limits (conn/stream_count.rs).
+    &&& conn_poll_step(old, new)
     // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
     &&& conn_rec_kept(old, new)
 }
