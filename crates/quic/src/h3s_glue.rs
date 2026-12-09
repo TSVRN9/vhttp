@@ -552,22 +552,25 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         self.conn.has_backlog(Tracked(b))
     }
 
-    /// The connection's `drop_empty`; h3 and the queue's fixed slots drop with the rest (`sc-h3s-drop`: no `H3Api`
-    /// drop contract yet).
+    /// The connection's `drop_empty`, then the queue: its slots and the bytes they hold, at most `H3S_PENDING_CAP`
+    /// and `H3S_PENDING_BYTES` (charged whole).
     pub fn drop_empty(self, Tracked(b): Tracked<&mut Budget>)
         requires
             self.wf(),
             crate::api::conn::conn_droppable(self.view().conn),
-            self.view().pending.len() == 0,
             old(b).n() >= x_h3s_call(self.mem_len()),
         ensures
             old(b).n() - final(b).n() <= x_h3s_call(self.mem_len()),
     {
         proof {
             lemma_conn_le_glue(0, self.mem_len());
+            lemma_conn_cost_values();
+            lemma_h3s_cost_values();
         }
-        let H3ServerG { conn, .. } = self;
+        let H3ServerG { conn, pend: _pend, .. } = self;
         conn.drop_empty(Tracked(b));
+        // The queue drops at the end of this fn.
+        tick(Tracked(b), H3S_PENDING_CAP + H3S_PENDING_BYTES);
     }
 
     pub fn can_send(&self) -> (r: bool)

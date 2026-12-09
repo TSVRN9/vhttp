@@ -205,15 +205,4 @@ pub proof fn lemma_ledger_getters(ns: nat, n: nat)
     lemma_cost_floor(ns, 0, n);
 }
 
-/// `retire`: `crypto_drop` and `discard_closed` (a `B_PUMP` flush each), and the sync.
-pub proof fn lemma_ledger_retire(ns: nat, n: nat)
-    requires
-        ns <= mem_h3s(),
-    ensures
-        2 * x_h3s_bytes(B_PUMP as nat, ns) + 2 * x_h3s_call(ns) + 4 * k_h3s() <= x_qs_call(n),
-{
-    lemma_cost_floor(ns, 0, n);
-    lemma_h3s_cost_values();
-}
-
 } // verus!

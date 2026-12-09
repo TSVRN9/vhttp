@@ -643,7 +643,8 @@ pub proof fn sat_qs_retire(c: SpecConn, t: SpecTls) -> (r: SpecQuicServer)
 /// `QuicServerApi` is satisfiable relative to `ConnApi` (§7.3): `lemma_wf`'s invariant holds of a view, `accept` by
 /// refusal, `receive`, `transmit`, `on_timeout`, `pump_backlog`, `send_response`, `poll_cid_updates`,
 /// `on_reset_candidate` and `retire` by the lemmas above from their connection steps; `next_timeout` wherever
-/// `ConnApi::next_timeout` is (its ensures is the connection's), `has_backlog` always (it is a spec value),
+/// `ConnApi::next_timeout` is (its ensures is the connection's), `has_backlog` wherever `H3ServerApi::has_backlog` is
+/// (its ensures is the view's backlog, the connection's part through the glue's getter),
 /// `drop_empty` always (it ensures only its cost). Assembled here for a quiet connection (not open, nothing torn down)
 /// whose timer step `ConnApi`'s witness supplies.
 #[allow(non_snake_case)]
