@@ -14,10 +14,13 @@
 //! - N6 `ev_cap`: the events one call returns are bounded (the handler's work per unit, rule 7).
 //! - N7 `qs_paths`: a connection sends only on a path it has received on (RFC 9000 §9, aud-s6): `transmit_step`'s
 //!   path is one the shell holds an address for.
+//! - N8 `lemma_drained_droppable`: teardown ends: a Closed, retired, drained connection is droppable.
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::theorem::slot_droppable;
+use crate::theorem::{shell_moved, slot_droppable};
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use quictls::api::qs_inv;
 use byteq::budget::Budget;
 #[allow(unused_imports)]
 use quic::datagram::PathId;
@@ -115,8 +118,9 @@ pub trait QsNeeds<'a>: QuicServerApi<'a> {
             ev.len() <= EV_CALL_CAP,
     ;
 
-    /// N7: `accept` holds path 0 only; `receive` adds at most its path; every other relation adds none; `transmit`
-    /// sends on a held path.
+    /// N7: `accept` holds its path only; `receive` adds at most its path; `transmit` sends on a held path; every
+    /// other relation the shell drives (`timeout_step`, `pump_step`, the reset candidate's, and `shell_moved`'s) adds
+    /// none.
     proof fn lemma_paths(old: SpecQuicServer, new: SpecQuicServer, path: PathId)
         ensures
             (exists|d: Seq<u8>, now: u64, r: SpecRand, tp: quic::tp::TransportParams, ev: Seq<AppEvent>|
@@ -135,6 +139,33 @@ pub trait QsNeeds<'a>: QuicServerApi<'a> {
             (exists|now: u64, out: Seq<u8>| #[trigger] transmit_step(old, now, new, Some(path), out)) ==> Self::qs_paths(
                 old,
             ).contains(path) && Self::qs_paths(new) == Self::qs_paths(old),
+            (exists|now: u64, rand: Seq<u8>, ev: Seq<AppEvent>| #[trigger] timeout_step(old, now, rand, new, ev))
+                ==> Self::qs_paths(new).subset_of(Self::qs_paths(old)),
+            (exists|now: u64, r: SpecRand, ev: Seq<AppEvent>, p: (nat, nat, nat)| #[trigger] pump_step(
+                old,
+                now,
+                r,
+                new,
+                ev,
+                p,
+            )) ==> Self::qs_paths(new).subset_of(Self::qs_paths(old)),
+            (exists|tail: Seq<u8>, now: u64, ev: Seq<AppEvent>| #[trigger]
+                quictls::api_spec::qs_ensures::qs_ensures_on_reset_candidate(old, new, tail, now, Seq::empty(), ev))
+                ==> Self::qs_paths(new).subset_of(Self::qs_paths(old)),
+            shell_moved(old, new) ==> Self::qs_paths(new).subset_of(Self::qs_paths(old)),
+    ;
+
+    /// N8 (teardown ends, rule 7): a Closed, retired connection with nothing backlogged and its CID updates polled
+    /// is droppable, so the drain the backlog ring schedules ends in `drop_empty`.
+    proof fn lemma_drained_droppable(v: SpecQuicServer)
+        requires
+            qs_inv(v),
+            v.v_conn_spec().v_phase_spec() is Closed,
+            v.v_conn_spec().v_closed_retired(),
+            !v.v_has_backlog_spec(),
+            v.v_conn_spec().v_updates_spec().len() == 0,
+        ensures
+            slot_droppable(v),
     ;
 }
 
