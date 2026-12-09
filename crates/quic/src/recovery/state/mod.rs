@@ -531,6 +531,51 @@ impl Recovery {
         (self.loss_time[x], self.last_sent[x], self.probes_owed[x] > 0, d)
     }
 
+    /// Path `q`'s slot epoch (RFC 9000 §9.4: the controller reset count a record is stamped with), on no budget.
+    /// O(`MAX_PATHS`).
+    pub fn epoch_core(&self, q: PathId) -> (r: u32)
+        requires
+            self.wf_r(),
+            self.v().cc.contains_key(q),
+        ensures
+            r == self.v().cc[q].epoch,
+    {
+        proof {
+            lemma_smap_dom(self.slots@, self.n as nat, f_cc(), q);
+            lemma_smap_dom(self.slots@, self.n as nat, f_rtt(), q);
+        }
+        let i = find_slot_core(&self.slots, self.n, q);
+        proof {
+            self.lemma_slot(i as int);
+        }
+        self.slots[i].cc.epoch()
+    }
+
+    /// QC6CUT5-R4: whether any space owes a probe, and whether fewer than three records can be taken (a datagram's
+    /// packets at most), on no budget: four field reads.
+    pub fn room_state_core(&self) -> (r: (bool, bool))
+        requires
+            self.wf_r(),
+        ensures
+            r.0 == (self.v().probes_owed[0] > 0 || self.v().probes_owed[1] > 0 || self.v().probes_owed[2] > 0),
+            r.1 == (self.v().records_total + 3 > MAX_RECORDS),
+    {
+        (self.probes_owed[0] > 0 || self.probes_owed[1] > 0 || self.probes_owed[2] > 0, self.records_total > MAX_RECORDS - 3)
+    }
+
+    /// Whether space `k` owes a probe (D7), and whether a record can be taken (`records_total < MAX_RECORDS`), on no
+    /// budget: two field reads.
+    pub fn probe_state_core(&self, k: PacketKind) -> (r: (bool, bool))
+        requires
+            self.wf_r(),
+        ensures
+            r.0 == (self.v().probes_owed[sp(k)] > 0),
+            r.1 == (self.v().records_total < MAX_RECORDS),
+    {
+        let x = Self::idx(k);
+        (self.probes_owed[x] > 0, self.records_total < MAX_RECORDS)
+    }
+
     pub fn pto_period(&self, k: PacketKind, active: PathId, mad: u64, Tracked(b): Tracked<&mut Budget>) -> (r: u64)
         requires
             self.wf_r(),

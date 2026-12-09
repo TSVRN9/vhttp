@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/sent_store.rs b/crates/quic/src/sent_store.rs
-index b69ac919..39dc0a61 100644
+index 6b6d23f8..aa066fc5 100644
 --- a/crates/quic/src/sent_store.rs
 +++ b/crates/quic/src/sent_store.rs
-@@ -286,7 +286,7 @@ pub struct SentStore {
+@@ -292,7 +292,7 @@ pub struct SentStore {
  /// `on_ack_largest`'s refusal: the ACK frame's Largest Acknowledged was never sent.
  pub open spec fn allowed_ack_largest_err(largest: u64, next_pn: u64) -> bool {
      largest  // rfc-quantity: largest: the ACK frame's Largest Acknowledged field (RFC 9000 §19.3)

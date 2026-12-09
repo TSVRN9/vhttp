@@ -132,6 +132,32 @@ pub proof fn lemma_descs_len(fs: Seq<SpecFrame>)
     }
 }
 
+/// QC6-CUT5: the frames of a packet whose frame bytes are under 64 KiB each fit a descriptor (a frame's data is
+/// part of its bytes).
+pub proof fn lemma_frames_fit(fs: Seq<SpecFrame>)
+    requires
+        crate::payload::spec_frames_bytes(fs).len() <= u16::MAX,
+    ensures
+        forall|i: int| 0 <= i < fs.len() ==> frame_fits(#[trigger] fs[i]),
+    decreases fs.len(),
+{
+    if fs.len() > 0 {
+        lemma_frames_fit(fs.skip(1));
+        assert forall|i: int| 0 <= i < fs.len() implies frame_fits(#[trigger] fs[i]) by {
+            if i > 0 {
+                assert(fs[i] == fs.skip(1)[i - 1]);
+            } else {
+                assert(crate::payload::spec_frames_bytes(fs).len() >= spec_frame_bytes(fs[0]).len());
+                match fs[0] {
+                    SpecFrame::Stream { .. } => {},
+                    SpecFrame::Crypto { .. } => {},
+                    _ => {},
+                }
+            }
+        }
+    }
+}
+
 fn desc_of(f: &Frame) -> (r: Option<RecFrame>)
     requires
         frame_fits(f@),

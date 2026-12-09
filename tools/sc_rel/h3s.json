@@ -137,7 +137,8 @@
     ]
    ],
    "drop": [
-    "history_ok\\(\\)"
+    "history_ok\\(\\)",
+    "budgeted\\(\\) == old\\(self\\)\\.conn_spec\\(\\)\\.budgeted\\(\\)"
    ],
    "doc": "`H3Server::on_timeout`'s postcondition over the view, text unchanged but for the arguments' views, less `wf`, `history_ok`\n(H3ServerApi::wf) and the cost. Stand-in for the H3-4 fill's `on_timeout_ensures`; `h3s_step_on_timeout` (h3s_compose.rs) composes it."
   },

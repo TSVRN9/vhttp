@@ -7,7 +7,7 @@ use super::conn_view::*;
 use crate::conn::*;
 #[allow(unused_imports)]
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::conn::{c_ack, c_dgfix, c_dgram, c_dsome, c_unit, carries_path_frame, covers, frame_in_datagram, has_eliciting_initial, initial_padded, later, one_response_at_most, packets_pns, path_expanded, pns_ok, polled_placed, reason_cap, recv_counted, removes_before_adds, tokens_changed, tokens_covered};
+use crate::conn::{c_ack, c_dgfix, c_dgram, c_dsome, c_unit, carries_path_frame, covers, frame_in_datagram, has_eliciting_initial, initial_padded, later, one_response_at_most, packets_pns, path_expanded, pns_ok, polled_placed, pto_max, reason_cap, recv_counted, removes_before_adds, tokens_changed, tokens_covered};
 #[allow(unused_imports)]
 use crate::ack::*;
 #[allow(unused_imports)]
@@ -522,8 +522,38 @@ impl SpecConn {
         self.polled
     }
 
+    /// QC6CUT5-R1: an owed probe of space `k` fits the datagram the next `poll_transmit` builds: the space is live with
+    /// a packet number left (§12.3), the active path's MTU did not fail, its amplification budget leaves a byte of
+    /// frames after the packet's overhead, and an Initial can be padded to 1200 bytes (§14.1).
+    pub closed spec fn v_probe_fits(&self, k: PacketKind) -> bool {
+        &&& self.v_live(k)
+        &&& self.v_sent(k).next_pn_spec() < PN_MAX
+        &&& !self.paths.paths.mtu_failed_spec(self.paths.paths.active_spec())
+        &&& self.v_room_spec(k, self.v_left_for_ack() as nat) matches Some(r) && r >= 1
+        &&& k is Initial ==> self.v_left_for_ack() >= MIN_INITIAL_DATAGRAM
+    }
+
+    /// Space `k` owes a probe on the budgeted chain (`rs`'s `probes_owed`, D7).
+    pub closed spec fn v_probe_owed_spec(&self, k: PacketKind) -> bool {
+        self.rs matches Some(v) && v.probes_owed[crate::api::recovery::sp(k)] > 0
+    }
+
+    /// QC6CUT5-R1: a `poll_transmit` that sends nothing leaves no owed probe that fits (RFC 9002 §6.2.4: "When a PTO
+    /// timer expires, a sender MUST send at least one ack-eliciting packet in the packet number space as a probe").
+    pub closed spec fn v_probes_out(&self) -> bool {
+        self.lc.lc.phase_spec() is Open ==> forall|k: PacketKind| #[trigger] self.v_probe_fits(k) ==> !self.v_probe_owed_spec(k)
+    }
+
+    /// The current 1-RTT probe timeout (RFC 9002 §6.2.1). On the budgeted chain (QC6CUT5-R2, ruling QC6CUT6-R6) the
+    /// largest of `rs`'s over the connection's paths (`pto_max`): never below the active path's, so the idle floor
+    /// (RFC 9000 §10.1: at least 3 x the current PTO), path validation's expiry (§8.2.4: 3 x the larger of the current
+    /// PTO and the new path's) and the closing period (§10.2: at least 3 x the current PTO) hold, and stable when the
+    /// active path changes (§9.3.2's fall back). Else the pre-cutover recovery's.
     pub closed spec fn v_pto_spec(&self) -> u64 {
-        self.rec.pto_us_spec(PacketKind::OneRtt, self.v_peer_mad_spec())
+        match self.rs {
+            Some(v) => pto_max(v, self.paths.paths.ids(), self.v_peer_mad_spec()),
+            None => self.rec.pto_us_spec(PacketKind::OneRtt, self.v_peer_mad_spec()),
+        }
     }
 
     /// When space `k`'s PTO fires: never for a dead space, with nothing in flight, or while §8.1
@@ -589,12 +619,15 @@ impl SpecConn {
     /// (§6.4: keys not discarded; §6.2.1: 1-RTT only once the handshake is confirmed, `complete` at a server) and a
     /// record of it in flight in its store (`space_count` less the backlog's unprocessed records, which acknowledged or
     /// lost are out of flight), unless §8.1 blocks sending (§6.2.2.1) or the PTO already fired and its probe is owed
-    /// (A.9: the probe goes out at the next `poll_transmit`; carryover sc-qc6-probe-progress).
+    /// with no loss time set (`owed_ok`; A.9: the probe goes out at the next `poll_transmit`, whose `probes_out`
+    /// proves it, QC6CUT5-R1; A.8: a loss time takes precedence, so its timer runs while the probe is owed, QC6CUT5-R3).
     pub closed spec fn v_rec_due(&self, k: PacketKind) -> bool {
         &&& self.lc.lc.phase_spec() is Open
         &&& self.rs matches Some(v) && {
             &&& v.space_count[crate::api::recovery::sp(k)] > crate::api::recovery::bl_count(v, k)
-            &&& v.probes_owed[crate::api::recovery::sp(k)] == 0
+            &&& v.probes_owed[crate::api::recovery::sp(k)] == 0 || (v.loss_time[crate::api::recovery::sp(k)] matches Some(
+                t,
+            ) && t < u64::MAX)
         }
         &&& self.v_live(k)
         &&& !self.v_amp_blocked_spec()

@@ -21,6 +21,7 @@ impl Connection {
             plain_wf(first@),
         ensures
             Self::accept_ensures(first, datagram_len, path, now, rand, local_tp, r),
+            r matches Some(c) ==> !c.budgeted(),
     {
         Self::accept_body(first, datagram_len, path, now, rand, local_tp)
     }
@@ -58,9 +59,10 @@ impl Connection {
             // H34F-R8: no streams yet, none closed, no stream event.
             r matches Some(c) ==> c.streams_view() is None && c.dead_view() is None && c.events_spec().len() == 0,
             r matches Some(c) ==> c.rs is None,
+            r matches Some(c) ==> !c.budgeted(),
             r matches Some(c) ==> forall|k: PacketKind| (#[trigger] c.sent(k)).next_pn_spec() == 0,
     {
-        proof { reveal(parts::wf_pieces); reveal(parts::wf_streams); reveal(parts::wf_amp); reveal(parts::wf_pn); reveal(parts::wf_log_paths); reveal(parts::wf_dcids); reveal(parts::wf_parts); }
+        proof { reveal(parts::wf_pieces); reveal(parts::wf_streams); reveal(parts::wf_amp); reveal(parts::wf_pn); reveal(parts::wf_log_paths); reveal(parts::wf_dcids); reveal(parts::wf_parts); reveal(parts::wf_epoch); }
         if datagram_len < MIN_INITIAL_DATAGRAM || !is_local_tp_ok(local_tp) {
             return None;
         }
@@ -226,6 +228,7 @@ impl Connection {
             rs.view().teardown == 0,
             rs.view().space_gen[crate::api::recovery::sp(PacketKind::Initial)] == 0,
             rs.view().space_gen[crate::api::recovery::sp(PacketKind::Handshake)] == 0,
+            forall|k: PacketKind| (#[trigger] rs.store(k)).largest_acked_spec() is None,
         ensures
             r == (Connection { rs: Some(rs), ..c }),
             r.wf(),
@@ -251,6 +254,30 @@ impl Connection {
                 }
             }
             assert(rs.view().cc.dom().len() == 1);
+            // QC6CUT4-R5: fresh mirrors (no number taken, so no record and nothing acknowledged) tie to fresh stores.
+            assert(c.wf_parts()) by { reveal(parts::wf_parts); }
+            assert forall|k: PacketKind| #[trigger] c.sent(k).inflight_spec().len() == 0
+                && c.sent(k).largest_acked_spec() is None by {
+                reveal(parts::wf_parts);
+                c.sent(k).lemma_wf();
+                if c.sent(k).inflight_spec().len() > 0 {
+                    assert(c.sent(k).inflight_spec()[0].pn < c.sent(k).next_pn_spec());
+                }
+            }
+            assert(c.sent(PacketKind::Initial).inflight_spec().len() == 0);
+            assert(c.sent(PacketKind::Handshake).inflight_spec().len() == 0);
+            assert(c.sent(PacketKind::OneRtt).inflight_spec().len() == 0);
+            assert(rs.store(PacketKind::Initial).largest_acked_spec() is None);
+            assert(rs.store(PacketKind::Handshake).largest_acked_spec() is None);
+            assert(rs.store(PacketKind::OneRtt).largest_acked_spec() is None);
+            assert(super::timers::lt_ok(rs));
+            // QC6CUT6-R7: the first path's slot starts in epoch 0.
+            assert(c.wf_epoch() && r.wf_epoch()) by {
+                reveal(parts::wf_epoch);
+                assert forall|q: PathId| #[trigger] rs.view().cc.contains_key(q) implies rs.view().cc[q].epoch == 0 by {
+                    assert(q == first);
+                }
+            }
         }
         r
     }

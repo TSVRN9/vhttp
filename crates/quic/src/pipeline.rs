@@ -137,6 +137,7 @@ pub fn accept_datagram(
     keys: &[Option<KeyPair>; 3],
 ) -> (r: (Option<Connection>, Ghost<nat>))
     ensures
+        r.0 matches Some(c) ==> !c.budgeted(),
         r.0 matches Some(c) ==> c.wf(),
         r.0 matches Some(c) ==> c.settled(),
         r.0 is Some ==> rfc_long_header(d@) matches Some(SpecHeader::Long { ty: LongType::Initial, .. }),
@@ -211,9 +212,12 @@ pub fn receive(
     keys: &[Option<KeyPair>; 3],
 ) -> (r: Ghost<nat>)
     requires
+        // QC6-CUT5 (QC6CUT4-R2): the pre-cutover chain runs only on a connection without `rs`; it writes the mirrors.
+        !old(c).budgeted(),
         old(c).wf(),
         old(c).settled(),
     ensures
+        final(c).budgeted() == old(c).budgeted(),
         final(c).wf(),
         final(c).settled(),
         final(c).out_log() == old(c).out_log(),
@@ -327,6 +331,8 @@ pub fn refeed_one_rtt(
     keys: &[Option<KeyPair>; 3],
 ) -> (r: Ghost<nat>)
     requires
+        // QC6-CUT5 (QC6CUT4-R2): the pre-cutover chain runs only on a connection without `rs`; it writes the mirrors.
+        !old(c).budgeted(),
         old(c).wf(),
         old(c).settled(),
     ensures
@@ -408,9 +414,12 @@ pub fn refeed_one_rtt(
 pub fn transmit(c: &mut Connection, now: u64, keys: &[Option<KeyPair>; 3], out: &mut Vec<u8>) -> (r:
     Option<PathId>)
     requires
+        // QC6-CUT5 (QC6CUT4-R2): the pre-cutover chain runs only on a connection without `rs`; it writes the mirrors.
+        !old(c).budgeted(),
         old(c).wf(),
         old(c).settled(),
     ensures
+        final(c).budgeted() == old(c).budgeted(),
         final(c).wf(),
         final(c).settled(),
         r matches Some(q) ==> {
@@ -475,6 +484,7 @@ fn settled_later(
     let mut i: usize = 0;
     while i < cap
         invariant
+            !c.budgeted(),
             c.wf(),
             c.settled(),
             now < u64::MAX,
@@ -738,6 +748,8 @@ pub fn transmit_b(c: &mut Connection, now: u64, keys: &[Option<KeyPair>; 3], out
     &mut Budget,
 >) -> (r: Option<PathId>)
     requires
+        // QC6-CUT5: the budgeted chain records on `rs` (the pre-cutover chain is `poll_transmit`).
+        old(c).budgeted(),
         old(c).wf(),
         old(c).settled(),
         old(bud).n() >= c_tx(),

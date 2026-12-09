@@ -143,9 +143,27 @@ pub(crate) open spec fn wf_pn(
         // paths are, `ensure_path`; paths never evict), so `add_path` has room whenever `Paths::insert` does.
         &&& (forall|q: PathId| #[trigger] path_ids.contains(q) <==> r.view().cc.contains_key(q))
         &&& r.view().cc.dom().len() == path_ids.len()
+        // QC6-CUT5 (QC6CUT4-R5): the mirrors keep no record, and their largest acknowledged is the store's, which
+        // `pn_encode_len` reads (RFC 9000 §17.1); no loss time without a record in its store.
+        &&& sent_i.inflight_spec().len() == 0 && sent_i.largest_acked_spec() == r.store(PacketKind::Initial).largest_acked_spec()
+        &&& sent_h.inflight_spec().len() == 0 && sent_h.largest_acked_spec() == r.store(PacketKind::Handshake).largest_acked_spec()
+        &&& sent_1.inflight_spec().len() == 0 && sent_1.largest_acked_spec() == r.store(PacketKind::OneRtt).largest_acked_spec()
+        &&& super::timers::lt_ok(r)
     }
 }
 
+
+//= https://www.rfc-editor.org/rfc/rfc9000#section-9.4
+//# On confirming a peer's ownership of its new address, an endpoint MUST
+//# immediately reset the congestion controller and round-trip time
+//# estimator for the new path to initial values
+/// QC6CUT6-R7 (O4): a path not yet validated has its recovery slot in its first epoch, so its validation's reset
+/// (`rec_step_validated`, epoch + 1) never wraps. A path's `Validated` is absorbing and only that reset moves an epoch.
+#[verifier::opaque]
+pub(crate) open spec fn wf_epoch(rs: Option<RecSpaces>, paths: Paths) -> bool {
+    rs matches Some(r) ==> forall|q: PathId| #[trigger] r.view().cc.contains_key(q) && !(paths.state_spec(q) is Validated)
+        ==> r.view().cc[q].epoch == 0
+}
 
 /// What lets `Paths::insert` add an id whose filtered log is empty.
 #[verifier::opaque]

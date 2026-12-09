@@ -133,7 +133,11 @@ impl Connection {
             r.discard_core(k);
         }
         proof {
+            if self.rs is Some {
+                super::timers::lemma_discard_tie(r0->0, self.rs->0, k);
+            }
             assert(rs_dropped(r0, self.rs, k));
+            Connection::lemma_epoch_kept(*old(self), *self);
             // D10 (b): the space's records dropped unreported and its context replaced, at a settled point.
             assert(self.sent(k).inflight_spec() =~= Seq::<SentPacket>::empty());
             Connection::lemma_drop_conn(*old(self), *self, k);
@@ -251,7 +255,7 @@ impl Connection {
         }
         let pto = self.pto();
         proof {
-            self.recovery.lemma_pto_pos(PacketKind::OneRtt, self.peer_mad_spec());
+            self.lemma_pto_spec_pos();
         }
         self.close_enter(code, app, reason, now, pto);
         let ghost cs = *self;
@@ -335,11 +339,19 @@ impl Connection {
         )
     }
 
+    /// The current 1-RTT probe timeout (RFC 9002 §6.2.1). On the budgeted chain (QC6CUT5-R2, ruling QC6CUT6-R6) the
+    /// largest of `rs`'s over the connection's paths (`pto_max`): never below the active path's, so the idle floor
+    /// (RFC 9000 §10.1: at least 3 x the current PTO), path validation's expiry (§8.2.4: 3 x the larger of the current
+    /// PTO and the new path's) and the closing period (§10.2: at least 3 x the current PTO) hold, and stable when the
+    /// active path changes (§9.3.2's fall back). Else the pre-cutover recovery's.
     pub(super) open(super) spec fn pto_spec(&self) -> u64 {
-        self.recovery.pto_us_spec(PacketKind::OneRtt, self.peer_mad_spec())
+        match self.rs_view() {
+            Some(v) => pto_max(v, self.paths.ids(), self.peer_mad_spec()),
+            None => self.recovery.pto_us_spec(PacketKind::OneRtt, self.peer_mad_spec()),
+        }
     }
 
-    /// The current 1-RTT probe timeout.
+    /// The current 1-RTT probe timeout. On `rs`, a loop over the paths (at most `MAX_PATHS`).
     #[verifier::spinoff_prover]
     pub(super) fn pto(&self) -> (r: u64)
         requires
@@ -347,9 +359,157 @@ impl Connection {
         ensures
             r == self.pto_spec(),
     {
-        proof { reveal(parts::wf_parts); }
-        self.recovery.pto_us(PacketKind::OneRtt, self.peer_mad())
+        proof {
+            reveal(parts::wf_parts);
+            reveal(parts::wf_pn);
+            self.paths.lemma_wf();
+        }
+        let mad = self.peer_mad();
+        match &self.rs {
+            Some(rs) => {
+                let ghost v = rs.view();
+                let ghost ids = self.paths.ids();
+                proof {
+                    rs.lemma_wf();
+                    assert(ids.take(0) =~= Seq::<PathId>::empty());
+                    reveal(pto_max);
+                }
+                let n = self.paths.len();
+                let mut m: u64 = 0;
+                let mut i: usize = 0;
+                while i < n
+                    invariant
+                        self.wf(),
+                        rs.wf(),
+                        v == rs.view(),
+                        ids == self.paths.ids(),
+                        n == ids.len(),
+                        i <= n,
+                        mad == self.peer_mad_spec(),
+                        forall|q: PathId| #[trigger] ids.contains(q) ==> v.rtt.contains_key(q),
+                        m == pto_max(v, ids.take(i as int), mad),
+                    decreases n - i,
+                {
+                    let q = self.paths.id_at(i);
+                    proof {
+                        assert(ids.contains(q));
+                        assert(ids.take(i + 1).drop_last() =~= ids.take(i as int));
+                        assert(ids.take(i + 1).last() == q);
+                        reveal(pto_max);
+                    }
+                    let p = rs.rec().timer_core(PacketKind::OneRtt, q, mad).3;
+                    if p > m {
+                        m = p;
+                    }
+                    i = i + 1;
+                }
+                proof {
+                    assert(ids.take(n as int) =~= ids);
+                }
+                m
+            },
+            None => self.recovery.pto_us(PacketKind::OneRtt, self.peer_mad()),
+        }
     }
+
+    /// `pto_spec` at least the granularity (RFC 9002 §6.2.1's kGranularity floor), on either chain.
+    pub(super) proof fn lemma_pto_spec_pos(&self)
+        requires
+            self.wf(),
+        ensures
+            self.pto_spec() >= crate::api::recovery::K_GRANULARITY_US,
+    {
+        reveal(parts::wf_parts);
+        reveal(parts::wf_pn);
+        self.paths.lemma_wf();
+        self.recovery.lemma_pto_pos(PacketKind::OneRtt, self.peer_mad_spec());
+        if self.rs is Some {
+            let a = self.paths.active_spec();
+            let ids = self.paths.ids();
+            assert(ids.contains(a));
+            let i = choose|i: int| 0 <= i < ids.len() && ids[i] == a;
+            lemma_pto_max_ge(self.rs->0.view(), ids, self.peer_mad_spec(), i);
+            lemma_pto_period_pos(self.rs->0.view(), a, self.peer_mad_spec());
+        }
+    }
+}
+
+/// QC6CUT6-R6: the largest 1-RTT `pto_period_spec` over the paths `ids`, 0 for none.
+#[verifier::opaque]
+pub open spec fn pto_max(v: crate::api_spec::conn_api::SpecRecovery, ids: Seq<PathId>, mad: u64) -> u64
+    decreases ids.len(),
+{
+    if ids.len() == 0 {
+        0
+    } else {
+        let a = pto_max(v, ids.drop_last(), mad);
+        let b = crate::api::recovery::pto_period_spec(v, ids.last(), PacketKind::OneRtt, mad);
+        if a < b { b } else { a }
+    }
+}
+
+/// `pto_max` is at least each path's PTO.
+pub proof fn lemma_pto_max_ge(v: crate::api_spec::conn_api::SpecRecovery, ids: Seq<PathId>, mad: u64, i: int)
+    requires
+        0 <= i < ids.len(),
+    ensures
+        crate::api::recovery::pto_period_spec(v, ids[i], PacketKind::OneRtt, mad) <= pto_max(v, ids, mad),
+    decreases ids.len(),
+{
+    reveal(pto_max);
+    if i < ids.len() - 1 {
+        assert(ids.drop_last()[i] == ids[i]);
+        lemma_pto_max_ge(v, ids.drop_last(), mad, i);
+    }
+}
+
+/// A PTO is at least the granularity: the base is, and doubling only grows it.
+pub proof fn lemma_pto_period_pos(v: crate::api_spec::conn_api::SpecRecovery, q: PathId, mad: u64)
+    ensures
+        crate::api::recovery::pto_period_spec(v, q, PacketKind::OneRtt, mad) >= crate::api::recovery::K_GRANULARITY_US,
+{
+    crate::recovery::lemma_shl_grows(crate::api::recovery::rtt_base(v.rtt[q], mad, PacketKind::OneRtt), 0, v.pto_count as nat);
+}
+
+/// The paths' RTT estimates (smoothed, variance) as in `v`, the backoff no lower: `pto_max` no lower (RFC 9002
+/// §6.2.1: a PTO's period depends on nothing else).
+pub proof fn lemma_pto_max_grows(v: crate::api_spec::conn_api::SpecRecovery, w: crate::api_spec::conn_api::SpecRecovery, ids: Seq<PathId>, mad: u64)
+    requires
+        v.pto_count <= w.pto_count,
+        forall|q: PathId| #[trigger] ids.contains(q) ==> w.rtt[q].smoothed == v.rtt[q].smoothed && w.rtt[q].var == v.rtt[q].var,
+    ensures
+        pto_max(v, ids, mad) <= pto_max(w, ids, mad),
+    decreases ids.len(),
+{
+    reveal(pto_max);
+    if ids.len() > 0 {
+        let d = ids.drop_last();
+        assert forall|q: PathId| #[trigger] d.contains(q) implies w.rtt[q].smoothed == v.rtt[q].smoothed && w.rtt[q].var == v.rtt[q].var by {
+            let j = choose|j: int| 0 <= j < d.len() && d[j] == q;
+            assert(ids[j] == q);
+            assert(ids.contains(q));
+        }
+        lemma_pto_max_grows(v, w, d, mad);
+        let q = ids.last();
+        assert(ids.contains(q)) by {
+            assert(ids[ids.len() - 1] == q);
+        }
+        let b = crate::api::recovery::rtt_base(v.rtt[q], mad, PacketKind::OneRtt);
+        assert(crate::api::recovery::rtt_base(w.rtt[q], mad, PacketKind::OneRtt) == b);
+        crate::recovery::lemma_shl_grows(b, v.pto_count as nat, w.pto_count as nat);
+    }
+}
+
+/// The paths' RTT estimates and the backoff as in `v`: `pto_max` as in `v`.
+pub proof fn lemma_pto_max_same(v: crate::api_spec::conn_api::SpecRecovery, w: crate::api_spec::conn_api::SpecRecovery, ids: Seq<PathId>, mad: u64)
+    requires
+        v.pto_count == w.pto_count,
+        forall|q: PathId| #[trigger] ids.contains(q) ==> w.rtt[q].smoothed == v.rtt[q].smoothed && w.rtt[q].var == v.rtt[q].var,
+    ensures
+        pto_max(v, ids, mad) == pto_max(w, ids, mad),
+{
+    lemma_pto_max_grows(v, w, ids, mad);
+    lemma_pto_max_grows(w, v, ids, mad);
 }
 
 // ---- The budget forms (FD-7 lane conn, T17-template): twins of the cost carriers above.
@@ -437,7 +597,11 @@ impl Connection {
             r.discard_b(k, Tracked(bud));
         }
         proof {
+            if self.rs is Some {
+                super::timers::lemma_discard_tie(r0->0, self.rs->0, k);
+            }
             assert(rs_dropped(r0, self.rs, k));
+            Connection::lemma_epoch_kept(*old(self), *self);
             // D10 (b): the space's records dropped unreported and its context replaced, at a settled point.
             assert(self.sent(k).inflight_spec() =~= Seq::<SentPacket>::empty());
             Connection::lemma_drop_conn(*old(self), *self, k);

@@ -107,7 +107,6 @@ quic::Streams::write_at_b split-of quic::Streams::write_at
 quic::Streams::write_b split-of quic::Streams::write
 quic::Streams::write_new_b split-of quic::Streams::write_new
 quic::feed_recv_b split-of quic::feed_recv
-quic::Connection::on_ack_frame_b split-of quic::Connection::on_ack_frame
 quic::Connection::on_frame_b split-of quic::Connection::on_frame
 quic::Connection::on_frames_b split-of quic::Connection::on_frames
 quic::Connection::on_packet_b split-of quic::Connection::on_packet

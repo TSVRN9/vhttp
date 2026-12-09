@@ -133,6 +133,11 @@ pub open spec fn c_st_first() -> nat {
     c_first() * (h_st() + 1)
 }
 
+/// `pop_front_b`'s charge: one `pop_min` and the one-node tree.
+pub open spec fn c_st_pop() -> nat {
+    c_pop() * (h_st() + 1) + c_join()
+}
+
 /// A tree of at most `MAX_RECORDS` entries is at most 21 high (wt-6 D14: `2^(h/2) <= N + 1 < 2^11`).
 pub proof fn lemma_h21<V>(t: Tree<V>)
     requires
@@ -163,6 +168,7 @@ pub proof fn lemma_st_costs()
         c_st_sent() == 132,
         c_st_range() == 2178,
         c_st_first() == 22,
+        c_st_pop() == 138,
         c_st_lost() == 814 + 2 * (22 + 132 + 132) + 22,
         (c_pop() + c_join() + c_join2()) * (h_st() + 1) == 550,
 {
@@ -688,6 +694,52 @@ impl SentStore {
         }
         self.t = rest;
         lost
+    }
+
+    /// QC6CUT6-R2: the front record (the oldest in flight) split out as a batch of one in O(log n), for a full
+    /// table's eviction; nothing else moves (no record is marked: none was acknowledged).
+    #[verifier::spinoff_prover]
+    pub fn pop_front_b(&mut self, Tracked(bud): Tracked<&mut Budget>) -> (r: Tree<SentRecord>)
+        requires
+            old(self).wf(),
+            old(self).ents().len() > 0,
+            old(bud).n() >= c_st_pop(),
+        ensures
+            final(self).wf(),
+            wf(r),
+            recs_ok(seq(r)),
+            seq(r) == old(self).ents().take(1),
+            final(self).ents() == old(self).ents().skip(1),
+            final(self).next_pn_spec() == old(self).next_pn_spec(),
+            final(self).issued() == old(self).issued(),
+            final(self).largest_acked_spec() == old(self).largest_acked_spec(),
+            final(self).mark_next_spec() == old(self).mark_next_spec(),
+            final(self).t_last_spec() == old(self).t_last_spec(),
+            old(bud).n() - final(bud).n() <= c_st_pop(),
+    {
+        let ghost s = seq(self.t);
+        proof {
+            self.lemma_wf();
+            lemma_st_costs();
+            lemma_h21(self.t);
+            lemma_cost_h(c_pop(), ht(self.t));
+        }
+        let mut t: Tree<SentRecord> = None;
+        core::mem::swap(&mut self.t, &mut t);
+        let (rest, x, v) = pop_min_b(t, Tracked(bud));
+        let one = join_b(None, x, v, None, Tracked(bud));
+        proof {
+            assert(seq::<SentRecord>(None) =~= Seq::<(u64, SentRecord)>::empty());
+            assert(seq(one) =~= seq![(x, v)]);
+            assert(s.take(1) =~= seq(one));
+            assert(s.skip(1) =~= seq(rest));
+            lemma_sub_ok(s, self.next_pn, self.t_last, 0, 1);
+            lemma_sub_ok(s, self.next_pn, self.t_last, 1, s.len() as int);
+            assert(s.subrange(0, 1) =~= seq(one));
+            assert(s.subrange(1, s.len() as int) =~= seq(rest));
+        }
+        self.t = rest;
+        one
     }
 
     /// The front record, if any: packet number and send time (D6's loss time reads it).
