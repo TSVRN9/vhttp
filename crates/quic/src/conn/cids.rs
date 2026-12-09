@@ -144,6 +144,7 @@ impl Connection {
             old(self).paths.has(q),
             d matches Some(c) ==> c@.len() <= MAX_CID_LEN,
         ensures
+            Connection::moved_dcid(*old(self), *final(self)),
             final(self).crypto_same(*old(self)),
             final(self).amp_grew(*old(self)),
             final(self).wf_rest(),
@@ -161,7 +162,7 @@ impl Connection {
             final(self).streams == old(self).streams,
             final(self).events == old(self).events,
     {
-        proof { reveal(parts::wf_parts); }
+        proof { reveal(parts::wf_parts); reveal(Connection::moved_dcid); }
         let ghost s0 = *self;
         self.paths.set_dcid(q, d);
         proof {
@@ -191,6 +192,7 @@ impl Connection {
                     ) ==> old(self).paths.path(r).peer_used == old(self).paths.path(q).peer_used
             },
         ensures
+            Connection::moved_dcid(*old(self), *final(self)),
             final(self).crypto_same(*old(self)),
             final(self).amp_grew(*old(self)),
             final(self).wf_rest(),
@@ -210,6 +212,7 @@ impl Connection {
             final(self).streams == old(self).streams,
             final(self).events == old(self).events,
     {
+        proof { reveal(Connection::moved_dcid); }
         let ghost s0 = *self;
         self.put_dcid(q, d);
         proof {
@@ -298,6 +301,7 @@ impl Connection {
             old(self).dcids_weak(),
             old(self).paths.has(q),
         ensures
+            Connection::moved_dcid(*old(self), *final(self)),
             final(self).crypto_same(*old(self)),
             final(self).amp_grew(*old(self)),
             final(self).wf_rest(),
@@ -326,6 +330,7 @@ impl Connection {
             final(self).streams == old(self).streams,
             final(self).events == old(self).events,
     {
+        proof { reveal(Connection::moved_dcid); }
         proof { reveal(parts::wf_parts); }
         let ghost s0 = *self;
         match self.peer_cids.use_next() {

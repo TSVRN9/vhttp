@@ -93,6 +93,7 @@ mod ev;
 #[allow(unused_imports)]
 pub use stream_count::*;
 mod timers;
+mod moved;
 mod accept;
 // CONN-IF (QC6A2-R10): the budgeted chain's recovery over the view (`conn_has_backlog`, `backlog_step`).
 mod rec_view;

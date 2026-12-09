@@ -522,23 +522,8 @@ impl Connection {
             old(self).settled(),
             old(bud).n() >= c_disc(),
         ensures
-            // The frame (G2): only the space's own state, the CID queue and the recoveries move.
-            *final(self) == (Connection {
-                live_i: final(self).live_i,
-                live_h: final(self).live_h,
-                sent_i: final(self).sent_i,
-                sent_h: final(self).sent_h,
-                crx_i: final(self).crx_i,
-                crx_h: final(self).crx_h,
-                ctx_i: final(self).ctx_i,
-                ctx_h: final(self).ctx_h,
-                recv_i: final(self).recv_i,
-                recv_h: final(self).recv_h,
-                cid_updates: final(self).cid_updates,
-                recovery: final(self).recovery,
-                rs: final(self).rs,
-                ..*old(self)
-            }),
+            // The frame (G2).
+            Connection::moved_discard(*old(self), *final(self)),
             // CONN-IF (G1): no stream state moves.
             final(self).streams == old(self).streams,
             final(self).events == old(self).events,
@@ -572,7 +557,7 @@ impl Connection {
             Connection::rs_kept(*old(self), *final(self)),
             final(self).events == old(self).events,
     {
-        proof { reveal(parts::wf_pn); reveal(parts::wf_parts); reveal(parts::wf_cidq); }
+        proof { reveal(parts::wf_pn); reveal(parts::wf_parts); reveal(parts::wf_cidq); reveal(Connection::moved_discard); }
         proof {
             reveal(crate::crx::crx_ok);
         }

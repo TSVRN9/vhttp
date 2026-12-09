@@ -1327,8 +1327,8 @@ impl Connection {
         requires
             old(self).wf(),
         ensures
-            // The frame (G2): the local CID table and its update queue only.
-            *final(self) == (Connection { local_cids: final(self).local_cids, cid_updates: final(self).cid_updates, ..*old(self) }),
+            // The frame (G2).
+            Connection::moved_cids(*old(self), *final(self)),
             // CONN-IF (G1): no stream state moves.
             final(self).streams == old(self).streams,
             final(self).events == old(self).events,
@@ -1346,7 +1346,7 @@ impl Connection {
             final(self).streams == old(self).streams,
             final(self).events == old(self).events,
     {
-        proof { reveal(parts::wf_parts); }
+        proof { reveal(parts::wf_parts); reveal(Connection::moved_cids); }
         if !self.complete {
             return;
         }
@@ -1582,6 +1582,7 @@ impl Connection {
             }
             Connection::lemma_crypto_kept_elim(*self, s0);
             lemma_ctx_both(*self);
+            reveal(Connection::moved_discard);
         }
     }
 
@@ -2417,6 +2418,8 @@ impl Connection {
         self.spin = rand[128] & 1 == 1;
         self.issue_cids(rand);
         proof {
+            reveal(Connection::moved_discard);
+            reveal(Connection::moved_cids);
             reveal(crate::crx::crx_ok);
             assert forall|k: PacketKind| #[trigger] crypto_drained(*old(self), k) implies crypto_drained(*self, k) by {
                 assert(crypto_drained(s0, k));
