@@ -67,6 +67,38 @@ pub proof fn lemma_padd(p: PendPieces, x: PendPieces, k: PacketKind, m: Multiset
     assert(msum(p.o, Multiset::empty()) =~= p.o);
 }
 
+/// QC6-CUT5: a send recorded on `rs` moves `pend`'s pieces of space `k` (all it holds) to `rs`'s space `k`.
+pub proof fn lemma_sent_pend(r0: RecSpaces, r1: RecSpaces, p0: PendPieces, k: PacketKind)
+    requires
+        pend_kept_but(pend_empty(), p0, k),
+        r1.pieces(k) == msum(r0.pieces(k), pend_of(p0, k)),
+        forall|j: PacketKind| crate::api::recovery::sp(j) != crate::api::recovery::sp(k) ==> #[trigger] r1.pieces(j) == r0.pieces(j),
+    ensures
+        padd(pend_empty(), rs_pend_of(Some(r1))) == padd(p0, rs_pend_of(Some(r0))),
+{
+    broadcast use vstd::multiset::group_multiset_axioms;
+    reveal(padd);
+    reveal(rs_pend_of);
+    let (i, h, o) = (PacketKind::Initial, PacketKind::Handshake, PacketKind::OneRtt);
+    match k {
+        PacketKind::Initial => {
+            assert(r1.pieces(h) == r0.pieces(h));
+            assert(r1.pieces(o) == r0.pieces(o));
+        },
+        PacketKind::Handshake => {
+            assert(r1.pieces(i) == r0.pieces(i));
+            assert(r1.pieces(o) == r0.pieces(o));
+        },
+        PacketKind::OneRtt => {
+            assert(r1.pieces(i) == r0.pieces(i));
+            assert(r1.pieces(h) == r0.pieces(h));
+        },
+    }
+    assert(msum(Multiset::empty(), r1.pieces(i)) =~= msum(p0.i, r0.pieces(i)));
+    assert(msum(Multiset::empty(), r1.pieces(h)) =~= msum(p0.h, r0.pieces(h)));
+    assert(msum(Multiset::empty(), r1.pieces(o)) =~= msum(p0.o, r0.pieces(o)));
+}
+
 /// The pieces the budgeted chain's recovery holds, per space (QC-6a1, D15): its stores' and its live batches'. Not
 /// gated by the spaces' liveness (QC-6a2, ruling QC6A1-R3 (a)): a discard replaces the space's context, whose empty
 /// flight `pieces_ok` then matches only if the discard emptied the space here too (`RecSpaces::discard_b`), so a

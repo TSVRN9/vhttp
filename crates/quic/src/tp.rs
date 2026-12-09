@@ -4,6 +4,9 @@ use vstd::prelude::*;
 use vstd::slice::{slice_subrange, slice_to_vec};
 use wire::varint::*;
 
+use byteq::capvec::CapVec;
+use h3::frame::ids_have_dup;
+
 use crate::ack::*;
 use crate::codes::*;
 // Used only in ghost code, which a plain `cargo build` erases.
@@ -283,10 +286,9 @@ pub open spec fn tp_bit(id: u64) -> u32 {
 //# have no semantics and can carry arbitrary values.
 /// One parameter `id` with value `v` applied to `t`, whose known IDs seen so far are the
 /// bits of `seen`; `None` is TRANSPORT_PARAMETER_ERROR. Any ID above 0x10 is ignored,
-/// including every reserved `31 * N + 27`. With `from_client == false` this only reads
+/// including every reserved `31 * N + 27` (`rfc_tp_from` refuses a repeated one, §7.4). With `from_client == false` this only reads
 /// back our own parameters: 0x0d and 0x10 are refused because we never send them. That is
 /// stricter than §18.2 for a real server's parameters, so do not use it as a client.
-// Duplicates of an unknown ID are not detected, though §7.4 says an endpoint SHOULD treat duplicates as TRANSPORT_PARAMETER_ERROR (carryover sc-cf-tp-dup).
 pub open spec fn rfc_tp_apply(id: u64, v: Seq<u8>, from_client: bool, t: SpecTp, seen: u32) -> Option<
     (SpecTp, u32),
 > {
@@ -312,11 +314,31 @@ pub open spec fn rfc_tp_apply(id: u64, v: Seq<u8>, from_client: bool, t: SpecTp,
 //= https://www.rfc-editor.org/rfc/rfc9000#section-18
 //# The Transport Parameter Length field contains the length of the
 //# Transport Parameter Value field in bytes.
-/// The parameters from offset `p` to the end of `b`, applied to `t` with mask `seen`.
-pub open spec fn rfc_tp_from(b: Seq<u8>, p: int, from_client: bool, t: SpecTp, seen: u32) -> Result<
-    SpecTp,
-    u64,
->
+/// The unknown IDs (above 0x10) so far, with `id` added when it is one.
+pub open spec fn tp_unk_next(id: u64, unk: Seq<u64>) -> Seq<u64> {
+    if id > TP_RETRY_SOURCE_CONNECTION_ID {
+        unk.push(id)
+    } else {
+        unk
+    }
+}
+
+/// `s` holds a value twice. Opaque: callers reason through `lemma_dup_push` and the empty list.
+#[verifier::opaque]
+pub open spec fn tp_dup(s: Seq<u64>) -> bool {
+    exists|i: int, j: int| #![trigger s[i], s[j]] 0 <= i < j < s.len() && s[i] == s[j]
+}
+
+/// The parameters from offset `p` to the end of `b`, applied to `t` with mask `seen`; `unk` lists the unknown
+/// IDs before `p`, and one repeated at the end is an error (§7.4, with the known IDs' check in `rfc_tp_apply`).
+pub open spec fn rfc_tp_from(
+    b: Seq<u8>,
+    p: int,
+    from_client: bool,
+    t: SpecTp,
+    seen: u32,
+    unk: Seq<u64>,
+) -> Result<SpecTp, u64>
     decreases (if p < b.len() {
         b.len() - p
     } else {
@@ -325,7 +347,11 @@ pub open spec fn rfc_tp_from(b: Seq<u8>, p: int, from_client: bool, t: SpecTp, s
     via tp_from_decreases
 {
     if p >= b.len() {
-        Ok(t)
+        if tp_dup(unk) {
+            Err(TRANSPORT_PARAMETER_ERROR)
+        } else {
+            Ok(t)
+        }
     } else {
         match rfc_vint(b, p) {
             None => Err(TRANSPORT_PARAMETER_ERROR),
@@ -335,7 +361,7 @@ pub open spec fn rfc_tp_from(b: Seq<u8>, p: int, from_client: bool, t: SpecTp, s
                     None => Err(TRANSPORT_PARAMETER_ERROR),
                     Some((v, s)) => match rfc_tp_apply(id, v, from_client, t, seen) {
                         None => Err(TRANSPORT_PARAMETER_ERROR),
-                        Some((t2, seen2)) => rfc_tp_from(b, s, from_client, t2, seen2),
+                        Some((t2, seen2)) => rfc_tp_from(b, s, from_client, t2, seen2, tp_unk_next(id, unk)),
                     },
                 },
             },
@@ -344,7 +370,7 @@ pub open spec fn rfc_tp_from(b: Seq<u8>, p: int, from_client: bool, t: SpecTp, s
 }
 
 #[verifier::decreases_by]
-proof fn tp_from_decreases(b: Seq<u8>, p: int, from_client: bool, t: SpecTp, seen: u32) {
+proof fn tp_from_decreases(b: Seq<u8>, p: int, from_client: bool, t: SpecTp, seen: u32, unk: Seq<u64>) {
     lemma_decode_len_bounds(b.skip(p));
     if let Some((n, _)) = rfc_varint_decode(b.skip(p)) {
         lemma_decode_len_bounds(b.skip(p + n));
@@ -353,7 +379,7 @@ proof fn tp_from_decreases(b: Seq<u8>, p: int, from_client: bool, t: SpecTp, see
 
 /// A peer's transport parameters extension value, as a server (`from_client`) receives it.
 pub open spec fn rfc_transport_params(b: Seq<u8>, from_client: bool) -> Result<SpecTp, u64> {
-    rfc_tp_from(b, 0, from_client, spec_default_tp(), 0)
+    rfc_tp_from(b, 0, from_client, spec_default_tp(), 0, Seq::empty())
 }
 
 // =============================================================================
@@ -456,6 +482,7 @@ proof fn lemma_tp_step(
     from_client: bool,
     t: SpecTp,
     seen: u32,
+    unk: Seq<u64>,
 )
     requires
         0 <= p <= b.len(),
@@ -465,7 +492,7 @@ proof fn lemma_tp_step(
     ensures
         p + spec_tp_entry(id, v).len() <= b.len(),
         b.skip(p + spec_tp_entry(id, v).len()) == tail,
-        rfc_tp_from(b, p, from_client, t, seen) == match rfc_tp_apply(id, v, from_client, t, seen) {
+        rfc_tp_from(b, p, from_client, t, seen, unk) == match rfc_tp_apply(id, v, from_client, t, seen) {
             None => Err(TRANSPORT_PARAMETER_ERROR),
             Some((t2, seen2)) => rfc_tp_from(
                 b,
@@ -473,6 +500,7 @@ proof fn lemma_tp_step(
                 from_client,
                 t2,
                 seen2,
+                tp_unk_next(id, unk),
             ),
         },
 {
@@ -569,16 +597,17 @@ proof fn lemma_int_step(
     ensures
         p + spec_tp_int(id, x).len() <= b.len(),
         b.skip(p + spec_tp_int(id, x).len()) == tail,
-        rfc_tp_from(b, p, false, t, seen) == rfc_tp_from(
+        rfc_tp_from(b, p, false, t, seen, Seq::empty()) == rfc_tp_from(
             b,
             p + spec_tp_int(id, x).len(),
             false,
             spec_set_int(t, id, x),
             seen | tp_bit(id),
+            Seq::empty(),
         ),
 {
     theorem_serialize_matches_rfc(x);
-    lemma_tp_step(b, p, id, spec_varint(x), tail, false, t, seen);
+    lemma_tp_step(b, p, id, spec_varint(x), tail, false, t, seen, Seq::empty());
 }
 
 /// Parsing ends at the end of the bytes.
@@ -587,9 +616,10 @@ proof fn lemma_tp_end(b: Seq<u8>, p: int, t: SpecTp, seen: u32)
         0 <= p <= b.len(),
         b.skip(p) == Seq::<u8>::empty(),
     ensures
-        rfc_tp_from(b, p, false, t, seen) == Ok::<SpecTp, u64>(t),
+        rfc_tp_from(b, p, false, t, seen, Seq::empty()) == Ok::<SpecTp, u64>(t),
 {
     assert(b.skip(p).len() == 0);
+    lemma_dup_empty();
 }
 
 /// The integers and the end of the server's parameters read back into `s`, from a `t` that
@@ -605,7 +635,7 @@ proof fn lemma_server_tail(b: Seq<u8>, p: int, s: SpecTp, t: SpecTp)
         t.max_idle_timeout == s.max_idle_timeout,
         !t.disable_active_migration,
     ensures
-        rfc_tp_from(b, p, false, t, 0x8007u32) == Ok::<SpecTp, u64>(s),
+        rfc_tp_from(b, p, false, t, 0x8007u32, Seq::empty()) == Ok::<SpecTp, u64>(s),
 {
     hide(rfc_tp_from);
     hide(spec_tp_int);
@@ -697,7 +727,7 @@ proof fn lemma_server_tail(b: Seq<u8>, p: int, s: SpecTp, t: SpecTp)
     if s.disable_active_migration {
         let dam = spec_tp_entry(TP_DISABLE_ACTIVE_MIGRATION, Seq::empty());
         let t12 = SpecTp { disable_active_migration: true, ..t11 };
-        lemma_tp_step(b, q12, TP_DISABLE_ACTIVE_MIGRATION, Seq::empty(), acl, false, t11, 0x8fffu32);
+        lemma_tp_step(b, q12, TP_DISABLE_ACTIVE_MIGRATION, Seq::empty(), acl, false, t11, 0x8fffu32, Seq::empty());
         lemma_int_step(
             b,
             q12 + dam.len(),
@@ -753,11 +783,11 @@ pub proof fn theorem_server_tp_roundtrip(p: SpecTp)
     let t4 = spec_set_int(t3, TP_MAX_IDLE_TIMEOUT, p.max_idle_timeout);
     lemma_skip0(b);
     lemma_tp_step(b, 0, TP_ORIGINAL_DESTINATION_CONNECTION_ID, o, ei + (ek + (e1 + rest)), false,
-        t0, 0u32);
+        t0, 0u32, Seq::empty());
     lemma_tp_step(b, eo.len() as int, TP_INITIAL_SOURCE_CONNECTION_ID, i, ek + (e1 + rest),
-        false, t1, 0x0001u32);
+        false, t1, 0x0001u32, Seq::empty());
     lemma_tp_step(b, (eo.len() + ei.len()) as int, TP_STATELESS_RESET_TOKEN, k, e1 + rest,
-        false, t2, 0x8001u32);
+        false, t2, 0x8001u32, Seq::empty());
     let q = (eo.len() + ei.len() + ek.len()) as int;
     lemma_int_step(b, q, TP_MAX_IDLE_TIMEOUT, p.max_idle_timeout, rest, t3, 0x8005u32);
     lemma_server_tail(b, q + e1.len(), p, t4);
@@ -833,11 +863,11 @@ proof fn lemma_tp_apply_wf(id: u64, v: Seq<u8>, t: SpecTp, seen: u32)
 }
 
 /// The parameters from offset `p` on, from a client, keep `peer_tp_wf`.
-proof fn lemma_tp_from_wf(b: Seq<u8>, p: int, t: SpecTp, seen: u32)
+proof fn lemma_tp_from_wf(b: Seq<u8>, p: int, t: SpecTp, seen: u32, unk: Seq<u64>)
     requires
         peer_tp_wf(t),
     ensures
-        rfc_tp_from(b, p, true, t, seen) matches Ok(t2) ==> peer_tp_wf(t2),
+        rfc_tp_from(b, p, true, t, seen, unk) matches Ok(t2) ==> peer_tp_wf(t2),
     decreases (if p < b.len() {
         b.len() - p
     } else {
@@ -855,7 +885,7 @@ proof fn lemma_tp_from_wf(b: Seq<u8>, p: int, t: SpecTp, seen: u32)
                 if let Some((v, s)) = rfc_bytes(b, r, len as int) {
                     if let Some((t2, seen2)) = rfc_tp_apply(id, v, true, t, seen) {
                         lemma_tp_apply_wf(id, v, t, seen);
-                        lemma_tp_from_wf(b, s, t2, seen2);
+                        lemma_tp_from_wf(b, s, t2, seen2, tp_unk_next(id, unk));
                     }
                 }
             }
@@ -870,7 +900,7 @@ pub proof fn theorem_peer_tp_wf(b: Seq<u8>)
         rfc_transport_params(b, true) matches Ok(t) ==> peer_tp_wf(t),
 {
     assert(MAX_ACK_DELAY_LIMIT == 0x4000 && MAX_STREAMS_LIMIT == 0x1000_0000_0000_0000) by (bit_vector);
-    lemma_tp_from_wf(b, 0, spec_default_tp(), 0);
+    lemma_tp_from_wf(b, 0, spec_default_tp(), 0, Seq::empty());
 }
 
 // =============================================================================
@@ -1001,7 +1031,7 @@ pub open spec fn tp_server_only(id: u64) -> bool {
 //# TRANSPORT_PARAMETER_ERROR.
 /// From offset `p`, reached by parsing `b[..p]`, whose parameter IDs are `ids`, into `t`
 /// with mask `seen`, a client's parameters hold one the RFC lets a server refuse: a
-/// parameter that is badly formatted (§18, §20.1), a known ID already in `ids` (§7.4
+/// parameter that is badly formatted (§18, §20.1), an ID, known or not, already in `ids` (§7.4
 /// SHOULD, which we chose), server-only (§18.2), or an invalid value (§7.4). `ids` is the
 /// RFC quantity (the IDs earlier in `b`); `t` and `seen` only follow the parse.
 pub open spec fn allowed_tp_err_from(b: Seq<u8>, p: int, ids: Set<u64>, t: SpecTp, seen: u32) -> bool
@@ -1022,7 +1052,7 @@ pub open spec fn allowed_tp_err_from(b: Seq<u8>, p: int, ids: Set<u64>, t: SpecT
                 Some((len, r)) => match rfc_bytes(b, r, len as int) {
                     None => true,
                     Some((v, s)) => {
-                        ||| id <= TP_RETRY_SOURCE_CONNECTION_ID && ids.contains(id)
+                        ||| ids.contains(id)
                         ||| tp_server_only(id)
                         ||| id <= TP_RETRY_SOURCE_CONNECTION_ID && tp_value_invalid(id, v)
                         ||| match rfc_tp_apply(id, v, true, t, seen) {
@@ -1076,6 +1106,70 @@ pub open spec fn allowed_tp_err(b: Seq<u8>) -> bool {
 spec fn tp_seen_is(seen: u32, ids: Set<u64>) -> bool {
     forall|i: u64| i <= TP_RETRY_SOURCE_CONNECTION_ID ==> (#[trigger] ids.contains(i) <==> seen
         & tp_bit(i) != 0)
+}
+
+/// `unk` lists exactly the unknown IDs in `ids`.
+spec fn tp_unk_is(unk: Seq<u64>, ids: Set<u64>) -> bool {
+    forall|i: u64| i > TP_RETRY_SOURCE_CONNECTION_ID ==> (#[trigger] ids.contains(i) <==> unk.contains(i))
+}
+
+/// The empty list holds no repeat.
+proof fn lemma_dup_empty()
+    ensures
+        !tp_dup(Seq::<u64>::empty()),
+{
+    reveal(tp_dup);
+}
+
+/// A pushed value is held, and makes a repeat exactly when it was held already.
+proof fn lemma_dup_push(s: Seq<u64>, x: u64)
+    ensures
+        tp_dup(s.push(x)) == (tp_dup(s) || s.contains(x)),
+        forall|i: u64| #[trigger] s.push(x).contains(i) == (s.contains(i) || i == x),
+{
+    reveal(tp_dup);
+    assert forall|i: u64| #[trigger] s.push(x).contains(i) == (s.contains(i) || i == x) by {
+        if s.push(x).contains(i) {
+            let k = choose|k: int| 0 <= k < s.push(x).len() && s.push(x)[k] == i;
+            if k < s.len() {
+                assert(s[k] == i);
+            }
+        }
+        if s.contains(i) {
+            let k = choose|k: int| 0 <= k < s.len() && s[k] == i;
+            assert(s.push(x)[k] == i);
+        }
+        if i == x {
+            assert(s.push(x)[s.len() as int] == i);
+        }
+    }
+    if tp_dup(s.push(x)) {
+        let (i, j) = choose|i: int, j: int| 0 <= i < j < s.push(x).len() && s.push(x)[i] == s.push(x)[j];
+        if j < s.len() {
+            assert(s[i] == s[j]);
+        } else {
+            assert(s[i] == x);
+        }
+    }
+    if tp_dup(s) {
+        let (i, j) = choose|i: int, j: int| 0 <= i < j < s.len() && s[i] == s[j];
+        assert(s.push(x)[i] == s.push(x)[j]);
+    }
+    if s.contains(x) {
+        let k = choose|k: int| 0 <= k < s.len() && s[k] == x;
+        assert(s.push(x)[k] == s.push(x)[s.len() as int]);
+    }
+}
+
+/// The unknown-ID list follows `ids` through one parameter, and a repeat shows as a held ID.
+proof fn lemma_tp_unk_step(unk: Seq<u64>, ids: Set<u64>, id: u64)
+    ensures
+        tp_unk_is(Seq::empty(), Set::empty()),
+        tp_unk_is(unk, ids) ==> tp_unk_is(tp_unk_next(id, unk), ids.insert(id)),
+        tp_dup(tp_unk_next(id, unk)) == (tp_dup(unk) || (id > TP_RETRY_SOURCE_CONNECTION_ID && unk.contains(id))),
+{
+    lemma_dup_push(unk, id);
+    assert(!Seq::<u64>::empty().contains(0u64));
 }
 
 /// Bit `j` of `seen | (1 << a)`, for `a` and `j` at most 16.
@@ -1138,11 +1232,14 @@ proof fn lemma_tp_value_allowed(id: u64, v: Seq<u8>, t: SpecTp)
 /// From offset `p`, a client's parameters are refused exactly when `allowed_tp_err_from`
 /// holds.
 #[verifier::spinoff_prover]
-proof fn lemma_tp_err_allowed_from(b: Seq<u8>, p: int, ids: Set<u64>, t: SpecTp, seen: u32)
+proof fn lemma_tp_err_allowed_from(b: Seq<u8>, p: int, ids: Set<u64>, t: SpecTp, seen: u32, unk: Seq<u64>)
     requires
         tp_seen_is(seen, ids),
+        tp_unk_is(unk, ids),
     ensures
-        rfc_tp_from(b, p, true, t, seen) is Err <==> allowed_tp_err_from(b, p, ids, t, seen),
+        rfc_tp_from(b, p, true, t, seen, unk) is Err <==> (allowed_tp_err_from(b, p, ids, t, seen) || tp_dup(
+            unk,
+        )),
     decreases (if p < b.len() {
         b.len() - p
     } else {
@@ -1163,10 +1260,13 @@ proof fn lemma_tp_err_allowed_from(b: Seq<u8>, p: int, ids: Set<u64>, t: SpecTp,
                         if !tp_server_only(id) {
                             lemma_tp_value_allowed(id, v, t);
                         }
+                    } else {
+                        assert(ids.contains(id) <==> unk.contains(id));
                     }
                     if let Some((t2, seen2)) = rfc_tp_apply(id, v, true, t, seen) {
                         lemma_tp_seen_step(seen, ids, id);
-                        lemma_tp_err_allowed_from(b, s, ids.insert(id), t2, seen2);
+                        lemma_tp_unk_step(unk, ids, id);
+                        lemma_tp_err_allowed_from(b, s, ids.insert(id), t2, seen2, tp_unk_next(id, unk));
                     }
                 }
             }
@@ -1182,11 +1282,15 @@ pub proof fn lemma_tp_err_allowed(b: Seq<u8>)
         allowed_tp_err(b) ==> rfc_transport_params(b, true) is Err,
 {
     lemma_tp_seen_step(0, Set::empty(), 0);
-    lemma_tp_err_allowed_from(b, 0, Set::empty(), spec_default_tp(), 0);
+    lemma_tp_unk_step(Seq::empty(), Set::empty(), 0);
+    lemma_tp_err_allowed_from(b, 0, Set::empty(), spec_default_tp(), 0, Seq::empty());
+    lemma_dup_empty();
 }
 
 /// `allowed_tp_err` is not vacuous: a block holding only a valid one-byte
-/// initial_source_connection_id (§7.3) parses, to that ID, and is not refusable.
+/// initial_source_connection_id (§7.3) parses, to that ID, and is not refusable; a repeated
+/// unknown ID is refused, and refusable (`lemma_allowed_tp_err_unknown_dup`, called here and not exported: a longer
+/// ensures made `quictls::pump_crypto` exceed the 8M ceiling).
 pub proof fn lemma_allowed_tp_err_rejects()
     ensures
         rfc_transport_params(seq![0x0fu8, 0x01u8, 0xabu8], true) == Ok::<SpecTp, u64>(
@@ -1194,6 +1298,8 @@ pub proof fn lemma_allowed_tp_err_rejects()
         ),
         !allowed_tp_err(seq![0x0fu8, 0x01u8, 0xabu8]),
 {
+    lemma_allowed_tp_err_unknown_dup();
+    lemma_dup_empty();
     let b = seq![0x0fu8, 0x01u8, 0xabu8];
     assert(0x0fu8 >> 6u8 == 0 && 0x01u8 >> 6u8 == 0 && 1u8 << 0u8 == 1 && 0x0fu8 & 0x3f == 0x0f
         && 0x01u8 & 0x3f == 0x01) by (bit_vector);
@@ -1206,6 +1312,35 @@ pub proof fn lemma_allowed_tp_err_rejects()
     assert(b.subrange(2, 3) =~= seq![0xabu8]);
     reveal_with_fuel(rfc_tp_from, 2);
     reveal_with_fuel(allowed_tp_err_from, 2);
+}
+
+/// The other side of the witness: a block holding the unknown ID 0x1b (a reserved `31 * N + 27`, §18.1) twice, each
+/// empty, is refused, and refusable (§7.4).
+proof fn lemma_allowed_tp_err_unknown_dup()
+    ensures
+        rfc_transport_params(seq![0x1bu8, 0x00u8, 0x1bu8, 0x00u8], true) is Err,
+        allowed_tp_err(seq![0x1bu8, 0x00u8, 0x1bu8, 0x00u8]),
+{
+    let b = seq![0x1bu8, 0x00u8, 0x1bu8, 0x00u8];
+    assert(0x1bu8 >> 6u8 == 0 && 0x00u8 >> 6u8 == 0 && 1u8 << 0u8 == 1 && 0x1bu8 & 0x3f == 0x1b
+        && 0x00u8 & 0x3f == 0x00) by (bit_vector);
+    assert(b.skip(0)[0] == 0x1b && b.skip(0).subrange(1, 1).len() == 0);
+    assert(rfc_varint_decode(b.skip(0)) == Some((1nat, 0x1bu64)));
+    assert(b.skip(1)[0] == 0x00 && b.skip(1).subrange(1, 1).len() == 0);
+    assert(rfc_varint_decode(b.skip(1)) == Some((1nat, 0x00u64)));
+    assert(b.skip(2)[0] == 0x1b && b.skip(2).subrange(1, 1).len() == 0);
+    assert(rfc_varint_decode(b.skip(2)) == Some((1nat, 0x1bu64)));
+    assert(b.skip(3)[0] == 0x00 && b.skip(3).subrange(1, 1).len() == 0);
+    assert(rfc_varint_decode(b.skip(3)) == Some((1nat, 0x00u64)));
+    assert(rfc_bytes(b, 2, 0) == Some((b.subrange(2, 2), 2int)));
+    assert(rfc_bytes(b, 4, 0) == Some((b.subrange(4, 4), 4int)));
+    reveal_with_fuel(rfc_tp_from, 3);
+    let u = seq![0x1bu64, 0x1bu64];
+    assert(u[0] == u[1]);
+    reveal(tp_dup);
+    assert(tp_dup(u));
+    assert(Seq::<u64>::empty().push(0x1bu64).push(0x1bu64) =~= u);
+    lemma_tp_err_allowed(b);
 }
 
 // =============================================================================
@@ -1353,16 +1488,22 @@ pub fn parse_transport_params(b: &[u8], from_client: bool) -> (r: Result<Transpo
     hide(rfc_tp_apply);
     let mut t = default_transport_params();
     let mut seen: u32 = 0;
+    // every parameter takes two bytes at least, so this holds the unknown IDs and no push passes it
+    let mut unk: CapVec<u64> = CapVec::new(b.len() / 2);
     let mut p: usize = 0;
     while p < b.len()
         invariant
             p <= b.len(),
+            unk.wf(),
+            unk.cap() == b.len() / 2,
+            2 * unk@.len() <= p,
             rfc_transport_params(b@, from_client) == rfc_tp_from(
                 b@,
                 p as int,
                 from_client,
                 t@,
                 seen,
+                unk@,
             ),
         decreases b.len() - p,
     {
@@ -1388,7 +1529,17 @@ pub fn parse_transport_params(b: &[u8], from_client: bool) -> (r: Result<Transpo
             },
             None => return Err(TRANSPORT_PARAMETER_ERROR),
         }
+        if id > TP_RETRY_SOURCE_CONNECTION_ID {
+            unk.push(id);
+        }
         p = s;
+    }
+    // a repeated unknown ID (§7.4): one sort and a pass over its neighbours
+    proof {
+        reveal(tp_dup);
+    }
+    if ids_have_dup(unk.as_slice()) {
+        return Err(TRANSPORT_PARAMETER_ERROR);
     }
     Ok(t)
 }

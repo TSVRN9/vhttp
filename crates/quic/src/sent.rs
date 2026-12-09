@@ -298,6 +298,40 @@ impl SentPackets {
         assert(self.inflight@[s.len() as int].pn == pn);
     }
 
+    /// QC6CUT4-R5: the largest acknowledged raised to `a`, the budgeted chain's mirror of its recovery store's (the
+    /// one an ACK on `rs` raised), which `pn_encode_len` reads (RFC 9000 §17.1). O(1).
+    pub fn raise_largest_acked(&mut self, a: u64)
+        requires
+            old(self).wf(),
+            a < old(self).next_pn_spec(),
+        ensures
+            final(self).wf(),
+            final(self).largest_acked_spec() == Some(
+                match old(self).largest_acked_spec() {
+                    Some(l) => if l > a {
+                        l
+                    } else {
+                        a
+                    },
+                    None => a,
+                },
+            ),
+            final(self).inflight_spec() == old(self).inflight_spec(),
+            final(self).next_pn_spec() == old(self).next_pn_spec(),
+            final(self).issued() == old(self).issued(),
+    {
+        self.largest_acked = Some(
+            match self.largest_acked {
+                Some(l) => if l > a {
+                    l
+                } else {
+                    a
+                },
+                None => a,
+            },
+        );
+    }
+
     // O(inflight × 65) per ACK frame, not O(d + log n) (carryover sc-cf-ack-process).
     //= https://www.rfc-editor.org/rfc/rfc9000#section-13.1
     //# An endpoint SHOULD treat receipt of an acknowledgment for a packet it

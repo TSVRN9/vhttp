@@ -16,16 +16,16 @@
 # allowlist), so any change needs that constant changed in the same diff. Stale lines (vouching for nothing) fail.
 root	quic::crypto_allowed_err	7ba2fbd58be5b972b95504cd065dc63c802c07208286757b9e1f2a5da496e951
 root	quic::recv_allowed_err	4b589af141296f101a12c4848b28f1645099d296b67e91ed096751c69cf7bfb5
-root	quic::allowed_tp_err	8205f4c72717fec103d35dd5ed8659186cb43640ec8c8b008bf4b68fb047f139
-root	quic::allowed_tp_err_from	7cb09b40820ad55544e6fab96977be739745dde28c5989f80a57190ebc7a7f62
-root	quictls::tp_allowed_err	81f60a10ad62c23022f0f9c06717772cb02d5396de4a1b86795ab1294d7c04fa
+root	quic::allowed_tp_err	2232844e8f34c1389a9f6da022265a3be441aedf646dc6c66417327b9d17a631
+root	quic::allowed_tp_err_from	f687e957953061544a597adf5efba14895e953f2c717b7b5fffceeb82bb3adce
+root	quictls::tp_allowed_err	aa4f7cc1ef6a7b1dd29406ef30a625477787613b282fd5e63e5e9f6b8757c6c9
 root	quictls::superseded_allowed_err	4c7273fd847d2708c0b771582d50d8a448eb784267ac2c809b3a923666a6bff2
 root	quictls::key_changes_allowed_err	60f035dcac62bc2599a56b71e1c83fa31290560498cda710edae7d224ea7442e
 root	h3::line_allowed_err	df5a4749b8c7912ab2a4e8245bd0a3268f088901764ed3cd7c3d89840d3703b0
 root	h3::connect_allowed_err	45db98e09059d6e186c9816197e5cdb729c6d19ecfd07bac935e3b71504b6767
 root	h3::request_allowed_err	e3ac4ac67069d22f1daa3c1ea86e7e58c1dfa75c2a90a2667b771cd355e2d899
 root	h3::allowed_uni_err	6c57bfafe414de761fcdc6353bf818028e19d60bd13b152c62035a725de6f57a
-root	tls::flight_kx_allowed_err	c6e3ed16fdcb007f1cb9aa5c622b6cf1bb162764cce92d7d0aa7ac2568669a6c
+root	tls::flight_kx_allowed_err	0542bc9392dacaf7e5f1ac190e3cd8e78468586f77939556c602938c777603fb
 root	quic::allowed_stream_write_err	d006f568d681af34270def9fb6e8716bffef346778f41d81772c65c7d2aa001b
 root	quic::allowed_ack_largest_err	24e79bd2c4f3faced647a5e203730096fe7d763b022f591cc0262405e83dc881
 pin	quic::crypto_allowed_err	quic::CryptoStream::on_crypto
@@ -149,11 +149,7 @@ name	quic::allowed_h3s_send_err	quic::allowed_h3s_send_err	v.h3	the HTTP/3 conne
 call	quictls::allowed_qs_send_err	quictls::allowed_qs_send_err	quic::allowed_h3s_send_err	the glue's acceptance predicate for a refused response, its own root (RFC 9000 §4.1, RFC 9114 §4.1)
 name	quictls::allowed_qs_send_err	quictls::allowed_qs_send_err	v.h3s	the h3-over-QUIC glue's view, passed whole to its acceptance predicate (RFC 9114 §4.1)
 name	tls::allowed_tls_err	tls::allowed_tls_err	e	the alert on_crypto fails with, an alert code of RFC 8446 §6.2 (0x100 plus the AlertDescription, as tls::codes encodes alerts)
-name	tls::allowed_tls_err	tls::tls_signing_unavailable	level	the encryption level of the CRYPTO data; only the Initial ClientHello's flight carries a CertificateVerify (RFC 9001 §4.1.3, RFC 8446 §4.4.3)
-name	tls::allowed_tls_err	tls::tls_cfg_ecdsa_only	cfg	the server's certificate chains, whose keys sign RFC 8446 §4.4.3's CertificateVerify
-name	tls::allowed_tls_err	tls::tls_cfg_ecdsa_only	i	an index of the server's certificate chains (RFC 8446 §4.4.2)
-name	tls::allowed_tls_err	tls::tls_cfg_ecdsa_only	cfg[i].key	a chain's signing key, the key RFC 8446 §4.4.3's CertificateVerify is signed with
-root	tls::allowed_tls_err	a8b1333b13a4b6bd783c1045d06061faba122485f9678c0dbbb9cb09781968cd
+root	tls::allowed_tls_err	9175227dcac3c62ff0aeb3a2f3570ec2bd5dce81daa4eee3f03cb1ed644a9358
 call	tls::allowed_step_err	tls::allowed_step_err	tls::spec_step	one handshake message's outcome in its phase, the alert RFC 8446 §4 and §6.2 prescribe as the frozen whole-unit spec transcribes it (each alert cited at its site in server.rs; spec_on_crypto applies it per message, RFC 8446 §4)
 name	tls::allowed_step_err	tls::allowed_step_err	e	the alert the message's step fails with, an alert code of RFC 8446 §6.2 (0x100 plus the AlertDescription, as tls::codes encodes alerts)
 call	tls::allowed_flight_err	tls::allowed_flight_err	tls::spec_flight	the server's first flight for the negotiated ClientHello, ServerHello through Finished (RFC 8446 §4.1.3, §4.3.1, §4.4.2-§4.4.4, §7.1), failing only where its key exchange or its CertificateVerify signature fails (internal_error or illegal_parameter, RFC 8446 §4.2.8.2, §6.2)
@@ -166,8 +162,11 @@ call	tls::allowed_ch_err	tls::allowed_ch_err	tls::rfc_client_hello	the ClientHel
 name	tls::allowed_ch_err	tls::allowed_ch_err	e	the alert the ClientHello is rejected with: an alert code of RFC 8446 §6.2 (0x100 plus the AlertDescription) or PROTOCOL_VIOLATION (RFC 9001 §8.4)
 call	tls::allowed_finished_err	tls::allowed_finished_err	tls::rfc_finished	the Finished message body: verify_data is Hash.length bytes (RFC 8446 §4.4.4), a body that is not is a decode_error (RFC 8446 §6)
 name	tls::allowed_finished_err	tls::allowed_finished_err	e	the alert the Finished is rejected with, an alert code of RFC 8446 §6.2 (0x100 plus the AlertDescription)
-root	tls::allowed_step_err	95841f282fc8af0193b09bd2df2af0aff4f89eced7466b15aeddb0f926fb2516
-root	tls::allowed_flight_err	25c500800a7e7a0e22dcdc437dd4dcdc4fba38b5db3bf0b6b2c120c825602fde
+root	tls::allowed_step_err	945eb963252703e936a8e294e9354784285636ec87404b0d0a5687ffbcfa594d
+call	tls::ch2_allowed_err	tls::ch2_allowed_err	tls::spec_ch2_same	CH2 repeats CH1 as RFC 8446 §4.1.2 requires: every ClientHello field but the key shares, and every extension but key_share, early_data, cookie and pre_shared_key (§4.1.2 bullets) and padding (RFC 7685 §3 lets the padding length change), each cited at its site in server.rs
+name	tls::ch2_allowed_err	tls::ch2_allowed_err	e	the alert CH2 is refused with, illegal_parameter (RFC 8446 §4.1.2 MUST NOT modify, §6.2 alert codes; 0x100 plus the AlertDescription, as tls::codes encodes alerts)
+root	tls::ch2_allowed_err	5774690378dcbdd6e575f88d5d313198e4c77395addf7ec9cdb9ebeccc04d871
+root	tls::allowed_flight_err	1ba75c84dda56f69de62660342bdb01c7b637918a667d55b10f504a82f862496
 root	tls::allowed_negotiate_err	b5f06ae690a0165520331d6fa3da321851c7df0638307e579d5b86b7587e471b
 root	tls::allowed_frame_err	4210a9679bb4fbbc0f3ad87a23bf90f9940d689caf08458eb7c8e4d935d56eb3
 root	tls::allowed_ch_err	4f34802684c591f6ebfafef17148ed424ef910c93a9d6839ad1fd08a3bb594d9
@@ -255,5 +254,5 @@ root	quic::h3_server_api::allowed_h3s_start_err	e026f61527ca2ffc7a5804504511c0a2
 root	h3::control_header_allowed_err	3aa5468758a8bfafde222454f3d2e7ec1fd4818020cbb1e6a55953ff82c30b88
 root	tls::pick_allowed_err	b26c1d9cc60b4c393bc214c13b7538da07942dd15a1084bb4f3b5cebada50dbe
 root	quictls::complete_allowed_err	1bb289be6659c759697aeb5c3578d400266da8fca6af210c87e7b1021d3c071e
-root	quictls::apply_allowed_err	01e85772a1502a67a26d397ee61defd51bd0b7552fb633be15007b30983bac8e
-root	quictls::feed_allowed_err	0e54be7c9e2343dc3b12b7b2b0a344c3871af0f040bdbc95a74a467185e2c308
+root	quictls::apply_allowed_err	7828d5f589dade9e1d647cc80b1f4017d402f0b79588dd6a537a6a9e3167bf0a
+root	quictls::feed_allowed_err	23a7a926e0ec3fb74c12d2ff6219caccd31a4cab158f33b7a498232621890c49

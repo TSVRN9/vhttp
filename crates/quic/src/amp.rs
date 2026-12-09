@@ -152,6 +152,7 @@ impl AmpBudget {
             recv_sum(self.trace()) <= u64::MAX / 4,
         ensures
             self.budget_spec() > 0,
+            self.budget_spec() == 3 * recv_sum(self.trace()) - sent_sum(self.trace()),
     {
     }
 

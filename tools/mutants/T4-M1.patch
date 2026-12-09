@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/tp.rs b/crates/quic/src/tp.rs
-index f38c005..53cf36a 100644
+index 5ab555c2..d92dccd2 100644
 --- a/crates/quic/src/tp.rs
 +++ b/crates/quic/src/tp.rs
-@@ -953,7 +953,7 @@ pub open spec fn tp_value_invalid(id: u64, v: Seq<u8>) -> bool {
+@@ -983,7 +983,7 @@ pub open spec fn tp_value_invalid(id: u64, v: Seq<u8>) -> bool {
              Some((n, x)) => {
                  ||| n != v.len()
                  ||| id == TP_MAX_UDP_PAYLOAD_SIZE && x < 1200

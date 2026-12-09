@@ -11,6 +11,8 @@ impl<'a> QuicServer<'a> {
     /// completes on it, then HTTP/3.
     pub fn receive(&mut self, d: &[u8], path: PathId, now: u64, r: &Rand, app: &mut Vec<AppEvent>) -> (cost: Ghost<nat>)
         requires
+            // QC6-CUT5 (QC6CUT4-R2): the pre-cutover chain runs only on a connection without `rs`; it writes the mirrors.
+            !old(self).conn_spec().budgeted(),
             old(self).wf(),
             crypto_held_ok(old(self).conn_spec()),
         ensures
@@ -93,6 +95,8 @@ impl<'a> QuicServer<'a> {
     #[verifier::spinoff_prover]
     pub(super) fn refeed(&mut self, d: &[u8], path: PathId, now: u64, r: &Rand, max: usize) -> (cost: Ghost<nat>)
         requires
+            // QC6-CUT5 (QC6CUT4-R2): the pre-cutover chain runs only on a connection without `rs`; it writes the mirrors.
+            !old(self).conn_spec().budgeted(),
             old(self).wf(),
             old(self).conn_spec().live(PacketKind::OneRtt),
             max <= MAX_FEED,

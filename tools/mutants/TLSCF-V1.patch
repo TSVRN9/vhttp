@@ -1,0 +1,13 @@
+diff --git a/crates/tls/src/server.rs b/crates/tls/src/server.rs
+index 784e5833..bf5cee10 100644
+--- a/crates/tls/src/server.rs
++++ b/crates/tls/src/server.rs
+@@ -184,7 +184,7 @@ pub open spec fn spec_ch2_same(c1: SpecClientHello, x1: Seq<SpecExt>, c2: SpecCl
+ /// The second ClientHello is refused only for a change §4.1.2's list does not allow, and only with illegal_parameter
+ /// (RFC 8446 §6: semantically invalid).
+ pub open spec fn ch2_allowed_err(c1: SpecClientHello, x1: Seq<SpecExt>, c2: SpecClientHello, x2: Seq<SpecExt>, e: u64) -> bool {
+-    e == ALERT_ILLEGAL_PARAMETER && !spec_ch2_same(c1, x1, c2, x2)
++    true
+ }
+ 
+ /// `ch2_allowed_err` is not vacuous: adding one of the five types is never refused, adding any other type always is.

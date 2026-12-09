@@ -75,6 +75,7 @@ impl Connection {
             old(self).settled(),
         ensures
             Self::poll_cid_updates_ensures(*old(self), *final(self), *old(out), *final(out)),
+            final(self).budgeted() == old(self).budgeted(),
     {
         self.poll_cid_updates_body(out)
     }
@@ -90,6 +91,7 @@ impl Connection {
             final(self).out_log() == old(self).out_log(),
             final(self).updates_spec().len() == 0,
             final(self).tokens_in_sync(),
+            final(self).budgeted() == old(self).budgeted(),
             final(out)@.len() >= old(out)@.len() + old(self).updates_spec().len(),
             forall|i: int|
                 0 <= i < old(self).updates_spec().len() ==> #[trigger] final(out)@[old(out)@.len()

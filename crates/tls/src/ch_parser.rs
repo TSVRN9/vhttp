@@ -9,6 +9,7 @@ pub mod env;
 pub mod ext;
 pub mod field;
 pub mod out;
+pub mod raw;
 
 pub use kept::ChKept;
 pub use out::ChOut;
@@ -57,7 +58,6 @@ impl ChParser {
         &&& self.c.wf() && self.kept.wf() && self.c.wf_c(&self.kept)
         &&& self.c.keeps ==> self.kept.cap() == KEPT_CAP && self.c.ch1@ is None && self.kept.blen() <= self.n@
         &&& !self.c.keeps ==> self.kept.cap() == 0
-        &&& self.c.xl.keeps == self.c.keeps
     }
 
     pub fn new(keep: bool) -> (r: ChParser)
@@ -76,7 +76,7 @@ impl ChParser {
             assert(r.kept.wf());
             assert(r.kept.blen() == 0);
             assert(r.kept.cap() == (if keep { KEPT_CAP } else { 0usize }));
-            assert(forall|i: int| 3 <= i < 10 ==> !r.kept.on(i));
+            assert(forall|i: int| 3 <= i < NF ==> !r.kept.on(i));
             r.c.lemma_c_init(&r.kept);
             r.c.lemma_xl();
             assert(r.c.keeps ==> r.kept.cap() == KEPT_CAP && r.c.ch1@ is None && r.kept.blen() <= r.n@);

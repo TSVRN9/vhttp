@@ -733,6 +733,7 @@ impl Paths {
             recv_sum(self.path(id).amp_trace) <= u64::MAX / 4,
         ensures
             self.path(id).budget > 0,
+            self.path(id).budget == 3 * recv_sum(self.path(id).amp_trace) - sent_sum(self.path(id).amp_trace),
     {
         let i = self.index_spec(id)->0 as int;
         assert(self.ids()[i] == id);

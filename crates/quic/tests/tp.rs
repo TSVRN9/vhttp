@@ -85,6 +85,10 @@ fn tp_errors() {
     assert_eq!(client(&hex("0901 00 09088000000000000001")), Err(TPE));
     assert_eq!(client(&hex("0908d000000000000001")), Err(TPE));
     assert_eq!(client(&hex("0e00")), Err(TPE));
+    // A duplicate unknown ID (RFC 9000 s7.4), adjacent or apart, equal values or not.
+    assert_eq!(client(&hex("1b00 1b00")), Err(TPE));
+    assert_eq!(client(&hex("1b01aa 2c00 1b01bb")), Err(TPE));
+    assert_eq!(client(&hex("1b00 2c00 1b00")), Err(TPE));
 }
 
 #[test]
@@ -98,8 +102,8 @@ fn tp_accepts() {
     let d = default_transport_params();
     assert_eq!(client(&hex("0c00")), Ok(TransportParams { disable_active_migration: true, ..d }));
     assert_eq!(client(&[]), Ok(default_transport_params()));
-    // Unknown IDs may repeat; the value bounds' edges are accepted.
-    assert_eq!(client(&hex("1100 1100")), Ok(default_transport_params()));
+    // Distinct unknown IDs are ignored (a repeat is refused, tp_rejects); the value bounds' edges are accepted.
+    assert_eq!(client(&hex("1100 1200")), Ok(default_transport_params()));
     let d = default_transport_params();
     let want = TransportParams {
         initial_max_streams_bidi: 1 << 60,

@@ -93,66 +93,72 @@ pub open spec fn spec_flight(
 ) -> Result<SpecFlight, u64> {
     let d = rand.subrange(32, 64);
     let peer = ch.key_shares.unwrap()[share as int].key_exchange;
-    match spec_p256_public_key(d) {
-        // An out-of-range scalar has probability about 2^-32; the answer is internal_error, not a resample (carryover sc-cf-rng-prob).
-        None => Err(ALERT_INTERNAL_ERROR),
-        Some(pk) => match spec_p256_ecdh(d, peer) {
-            None => Err(ALERT_ILLEGAL_PARAMETER),
-            // RFC 8446 §7.4.2's all-zero check is for X25519 and X448 only; for secp256r1 every x-coordinate,
-            // zero included, is a valid secret
-            Some(z) => {
-                let sh = spec_server_hello_bytes(
-                    rand.subrange(0, 32),
-                    ch.legacy_session_id,
-                    SECP256R1,
-                    pk,
-                );
-                let t1 = t0 + sh;
-                let hs = spec_handshake_secret(z);
-                let c_hs = spec_derive_secret(hs, LABEL_C_HS@, t1);
-                let s_hs = spec_derive_secret(hs, LABEL_S_HS@, t1);
-                let ee = spec_encrypted_extensions_bytes(tp);
-                let cert = spec_certificate_bytes(cfg[chain as int].der);
-                let t2 = t1 + ee + cert;
-                match spec_cv_signature(
-                    cfg[chain as int].key,
-                    spec_sha256(t2),
-                    rand.subrange(64, 96),
-                ) {
-                    None => Err(ALERT_INTERNAL_ERROR),
-                    Some(sig) => {
-                        let cv = spec_certificate_verify_bytes(scheme, sig);
-                        let t3 = t2 + cv;
-                        let fin = spec_finished_bytes(spec_verify_data(s_hs, t3));
-                        let t4 = t3 + fin;
-                        let m = spec_master_secret(hs);
-                        Ok(
-                            SpecFlight {
-                                events: seq![
-                                    SpecTlsEvent::PeerParams(ch.transport_params),
-                                    SpecTlsEvent::Send { level: Level::Initial, data: sh },
-                                    SpecTlsEvent::Secrets {
-                                        level: Level::Handshake,
-                                        client: c_hs,
-                                        server: s_hs,
-                                    },
-                                    SpecTlsEvent::Send {
-                                        level: Level::Handshake,
-                                        data: ee + cert + cv + fin,
-                                    },
-                                    SpecTlsEvent::Secrets {
-                                        level: Level::OneRtt,
-                                        client: spec_derive_secret(m, LABEL_C_AP@, t4),
-                                        server: spec_derive_secret(m, LABEL_S_AP@, t4),
-                                    },
-                                ],
-                                client_vd: spec_verify_data(c_hs, t4),
-                            },
-                        )
-                    },
-                }
+    // A ServerHello whose random is the HelloRetryRequest's would read as a HelloRetryRequest (RFC 8446 §4.1.3), so
+    // that draw is refused with internal_error (RFC 8446 §6.2: an internal error unrelated to the peer).
+    if rand.subrange(0, 32) == HRR_RANDOM@ {
+        Err(ALERT_INTERNAL_ERROR)
+    } else {
+        match spec_p256_public_key(d) {
+            // Our scalar outside [1, n-1] (one draw; RFC 8446 §6.2 internal_error, as ring and BoringSSL end after theirs)
+            None => Err(ALERT_INTERNAL_ERROR),
+            Some(pk) => match spec_p256_ecdh(d, peer) {
+                None => Err(ALERT_ILLEGAL_PARAMETER),
+                // RFC 8446 §7.4.2's all-zero check is for X25519 and X448 only; for secp256r1 every x-coordinate,
+                // zero included, is a valid secret
+                Some(z) => {
+                    let sh = spec_server_hello_bytes(
+                        rand.subrange(0, 32),
+                        ch.legacy_session_id,
+                        SECP256R1,
+                        pk,
+                    );
+                    let t1 = t0 + sh;
+                    let hs = spec_handshake_secret(z);
+                    let c_hs = spec_derive_secret(hs, LABEL_C_HS@, t1);
+                    let s_hs = spec_derive_secret(hs, LABEL_S_HS@, t1);
+                    let ee = spec_encrypted_extensions_bytes(tp);
+                    let cert = spec_certificate_bytes(cfg[chain as int].der);
+                    let t2 = t1 + ee + cert;
+                    match spec_cv_signature(
+                        cfg[chain as int].key,
+                        spec_sha256(t2),
+                        rand.subrange(64, 96),
+                    ) {
+                        None => Err(ALERT_INTERNAL_ERROR),
+                        Some(sig) => {
+                            let cv = spec_certificate_verify_bytes(scheme, sig);
+                            let t3 = t2 + cv;
+                            let fin = spec_finished_bytes(spec_verify_data(s_hs, t3));
+                            let t4 = t3 + fin;
+                            let m = spec_master_secret(hs);
+                            Ok(
+                                SpecFlight {
+                                    events: seq![
+                                        SpecTlsEvent::PeerParams(ch.transport_params),
+                                        SpecTlsEvent::Send { level: Level::Initial, data: sh },
+                                        SpecTlsEvent::Secrets {
+                                            level: Level::Handshake,
+                                            client: c_hs,
+                                            server: s_hs,
+                                        },
+                                        SpecTlsEvent::Send {
+                                            level: Level::Handshake,
+                                            data: ee + cert + cv + fin,
+                                        },
+                                        SpecTlsEvent::Secrets {
+                                            level: Level::OneRtt,
+                                            client: spec_derive_secret(m, LABEL_C_AP@, t4),
+                                            server: spec_derive_secret(m, LABEL_S_AP@, t4),
+                                        },
+                                    ],
+                                    client_vd: spec_verify_data(c_hs, t4),
+                                },
+                            )
+                        },
+                    }
+                },
             },
-        },
+        }
     }
 }
 
@@ -181,6 +187,7 @@ pub proof fn theorem_flight_order(
     ensures
         ({
             let f = spec_flight(cfg, tp, t0, ch, chain, scheme, share, rand)->Ok_0;
+            &&& rand.subrange(0, 32) != HRR_RANDOM@
             &&& f.events.len() == 5
             &&& f.events[0] == SpecTlsEvent::PeerParams(ch.transport_params)
             &&& f.events[1] matches SpecTlsEvent::Send { level: Level::Initial, data }
@@ -396,8 +403,10 @@ pub(crate) proof fn lemma_flight_kx_err(
             let d = rand.subrange(32, 64);
             let peer = ch.key_shares.unwrap()[share as int].key_exchange;
             let f = spec_flight(cfg, tp, t0, ch, chain, scheme, share, rand);
-            &&& spec_p256_public_key(d) is None ==> f == Err::<SpecFlight, u64>(ALERT_INTERNAL_ERROR)
-            &&& spec_p256_public_key(d) is Some && spec_p256_ecdh(d, peer) is None ==> f == Err::<
+            let hrr = rand.subrange(0, 32) == HRR_RANDOM@;
+            &&& hrr ==> f == Err::<SpecFlight, u64>(ALERT_INTERNAL_ERROR)
+            &&& !hrr && spec_p256_public_key(d) is None ==> f == Err::<SpecFlight, u64>(ALERT_INTERNAL_ERROR)
+            &&& !hrr && spec_p256_public_key(d) is Some && spec_p256_ecdh(d, peer) is None ==> f == Err::<
                 SpecFlight,
                 u64,
             >(ALERT_ILLEGAL_PARAMETER)
@@ -435,6 +444,7 @@ pub(crate) proof fn lemma_flight_sig_err(
     t2: Seq<u8>,
 )
     requires
+        rand.subrange(0, 32) != HRR_RANDOM@,
         spec_p256_public_key(rand.subrange(32, 64)) == Some(pk),
         spec_p256_ecdh(rand.subrange(32, 64), ch.key_shares.unwrap()[share as int].key_exchange) == Some(z),
         t2 == t0 + spec_server_hello_bytes(rand.subrange(0, 32), ch.legacy_session_id, SECP256R1, pk)
@@ -482,6 +492,7 @@ pub(crate) proof fn lemma_flight_ok(
     cfin: Seq<u8>,
 )
     requires
+        rand.subrange(0, 32) != HRR_RANDOM@,
         spec_p256_public_key(rand.subrange(32, 64)) == Some(pk),
         spec_p256_ecdh(rand.subrange(32, 64), ch.key_shares.unwrap()[share as int].key_exchange) == Some(z),
         ({
@@ -541,6 +552,30 @@ pub(crate) proof fn lemma_flight_ok(
 // =============================================================================
 // Exec
 // =============================================================================
+
+/// `rand[0..32]`, the ServerHello random, is the HelloRetryRequest's special random (RFC 8446 §4.1.3). That random
+/// is public (sent in the clear), so the early exit leaks nothing.
+pub fn is_hrr_random_at(rand: &[u8; TLS_RAND_LEN]) -> (b: bool)
+    ensures
+        b == (rand@.subrange(0, 32) == HRR_RANDOM@),
+{
+    let mut i: usize = 0;
+    while i < 32
+        invariant
+            i <= 32,
+            rand@.len() == TLS_RAND_LEN,
+            forall|j: int| 0 <= j < i ==> rand@[j] == HRR_RANDOM@[j],
+        decreases 32 - i,
+    {
+        if rand[i] != HRR_RANDOM[i] {
+            assert(rand@.subrange(0, 32)[i as int] != HRR_RANDOM@[i as int]);
+            return false;
+        }
+        i += 1;
+    }
+    assert(rand@.subrange(0, 32) =~= HRR_RANDOM@);
+    true
+}
 
 fn take32(b: &[u8; TLS_RAND_LEN], off: usize) -> (r: [u8; 32])
     requires
@@ -625,40 +660,57 @@ pub open spec fn rfc_dh_zero_abort(group: u16, z: Seq<u8>) -> bool {
 //# For the curves secp256r1, secp384r1, and secp521r1, peers MUST
 //# validate each other's public value Q by ensuring that the point is a
 //# valid point on the elliptic curve.
-/// The key-exchange failures `flight_kx` may report, each with the alert RFC 8446 gives it: our own
-/// ephemeral scalar `d` out of range is internal_error (§6.2, an error unrelated to the peer); the
+//= https://www.rfc-editor.org/rfc/rfc8446#section-4.1.3
+//# For reasons of backward compatibility with middleboxes (see
+//# Appendix D.4), the HelloRetryRequest message uses the same structure
+//# as the ServerHello, but with Random set to the special value of the
+//# SHA-256 of "HelloRetryRequest":
+/// The key-exchange and ServerHello failures `flight_kx` may report, each with the alert RFC 8446 gives it: a drawn
+/// ServerHello `random` equal to the HelloRetryRequest's special value (§4.1.3: the ServerHello would read as a
+/// HelloRetryRequest) is internal_error (§6.2, an error unrelated to the peer), as is our own
+/// ephemeral scalar `d` out of range; the
 /// peer's key share not a valid P-256 point is illegal_parameter (§4.2.8.2 requires the check and
 /// names no alert; §6.2's illegal_parameter is "a field in the handshake was incorrect"). An all-zero
 /// secret is allowed only where `rfc_dh_zero_abort` says so for the key share's own `group`, never for
 /// secp256r1.
-pub open spec fn flight_kx_allowed_err(group: u16, d: Seq<u8>, peer: Seq<u8>, e: u64) -> bool {
-    // rfc-quantity on the two lines below: crypto's specs are outside this gate's scan
-    match spec_p256_public_key(d) {  // rfc-quantity: spec_p256_public_key(..): the server's key_exchange for its ephemeral scalar d, a secp256r1 KeyShareEntry value (RFC 8446 §4.2.8, §4.2.8.2), None when d is not a valid scalar
-        None => e == ALERT_INTERNAL_ERROR,
-        Some(_) => match spec_p256_ecdh(d, peer) {  // rfc-quantity: spec_p256_ecdh(..): the (EC)DHE shared secret of RFC 8446 §7.4.2, None when the peer's share is not a valid point (RFC 8446 §4.2.8.2)
-            None => e == ALERT_ILLEGAL_PARAMETER,
-            Some(z) => rfc_dh_zero_abort(group, z) && e == ALERT_ILLEGAL_PARAMETER,
-        },
+pub open spec fn flight_kx_allowed_err(group: u16, random: Seq<u8>, d: Seq<u8>, peer: Seq<u8>, e: u64) -> bool {
+    if random == HRR_RANDOM@ {  // rfc-quantity: random: the ServerHello.random the server drew (RFC 8446 §4.1.3), compared with the HelloRetryRequest's special value (RFC 8446 §4.1.3)
+        e == ALERT_INTERNAL_ERROR
+    } else {
+        // rfc-quantity on the two lines below: crypto's specs are outside this gate's scan
+        match spec_p256_public_key(d) {  // rfc-quantity: spec_p256_public_key(..): the server's key_exchange for its ephemeral scalar d, a secp256r1 KeyShareEntry value (RFC 8446 §4.2.8, §4.2.8.2), None when d is not a valid scalar
+            None => e == ALERT_INTERNAL_ERROR,
+            Some(_) => match spec_p256_ecdh(d, peer) {  // rfc-quantity: spec_p256_ecdh(..): the (EC)DHE shared secret of RFC 8446 §7.4.2, None when the peer's share is not a valid point (RFC 8446 §4.2.8.2)
+                None => e == ALERT_ILLEGAL_PARAMETER,
+                Some(z) => rfc_dh_zero_abort(group, z) && e == ALERT_ILLEGAL_PARAMETER,
+            },
+        }
     }
 }
 
-/// `flight_kx_allowed_err` is not vacuous. Concretely, an invalid scalar (the empty string) allows
-/// internal_error and refuses illegal_parameter; and a valid scalar with a valid peer share allows no
-/// code (in particular no zero-secret rejection on secp256r1), with an invalid share only
-/// illegal_parameter.
+/// `flight_kx_allowed_err` is not vacuous. Concretely, the HelloRetryRequest random allows internal_error only; with
+/// any other random (the empty string here), an invalid scalar (the empty string) allows internal_error and refuses
+/// illegal_parameter, and a valid scalar with a valid peer share allows no code (in particular no zero-secret
+/// rejection on secp256r1), with an invalid share only illegal_parameter.
 proof fn lemma_flight_kx_allowed_err_rejects(d: Seq<u8>, peer: Seq<u8>, e: u64)
     ensures
-        flight_kx_allowed_err(SECP256R1, Seq::empty(), Seq::empty(), ALERT_INTERNAL_ERROR),
-        !flight_kx_allowed_err(SECP256R1, Seq::empty(), Seq::empty(), ALERT_ILLEGAL_PARAMETER),
+        flight_kx_allowed_err(SECP256R1, HRR_RANDOM@, d, peer, ALERT_INTERNAL_ERROR),
+        !flight_kx_allowed_err(SECP256R1, HRR_RANDOM@, d, peer, ALERT_ILLEGAL_PARAMETER),
+        flight_kx_allowed_err(SECP256R1, Seq::empty(), Seq::empty(), Seq::empty(), ALERT_INTERNAL_ERROR),
+        !flight_kx_allowed_err(SECP256R1, Seq::empty(), Seq::empty(), Seq::empty(), ALERT_ILLEGAL_PARAMETER),
         spec_p256_public_key(d) is Some && spec_p256_ecdh(d, peer) is Some ==> !flight_kx_allowed_err(
             SECP256R1,
+            Seq::empty(),
             d,
             peer,
             e,
         ),
         spec_p256_public_key(d) is Some && spec_p256_ecdh(d, peer) is None && e != ALERT_ILLEGAL_PARAMETER
-            ==> !flight_kx_allowed_err(SECP256R1, d, peer, e),
+            ==> !flight_kx_allowed_err(SECP256R1, Seq::empty(), d, peer, e),
 {
+    assert(Seq::<u8>::empty() != HRR_RANDOM@) by {
+        assert(Seq::<u8>::empty().len() != HRR_RANDOM@.len());
+    }
 }
 
 /// `sign_cv`'s result without its work (this budget-less path states none), in the shape `build_flight` was proved against.
@@ -706,8 +758,9 @@ fn flight_kx(
             let d = rand@.subrange(32, 64);
             let peer = ch@.key_shares.unwrap()[share as int].key_exchange;
             match r {
-                Err(e) => flight_kx_allowed_err(ch@.key_shares.unwrap()[share as int].group, d, peer, e),
+                Err(e) => flight_kx_allowed_err(ch@.key_shares.unwrap()[share as int].group, rand@.subrange(0, 32), d, peer, e),
                 Ok((sh, ee, cert, z, salt, pk)) => {
+                    &&& rand@.subrange(0, 32) != HRR_RANDOM@
                     &&& spec_p256_public_key(d) == Some(pk@)
                     &&& spec_p256_ecdh(d, peer) == Some(z@)
                     &&& sh@ == spec_server_hello_bytes(rand@.subrange(0, 32), ch@.legacy_session_id, SECP256R1, pk@)
@@ -777,6 +830,9 @@ fn flight_kx(
     let random = take32(rand, 0);
     let d = take32(rand, 32);
     let salt = take32(rand, 64);
+    if is_hrr_random_at(rand) {
+        return Err(ALERT_INTERNAL_ERROR);
+    }
 
     let pk = match p256_public_key(d.as_slice()).0 {
         Some(pk) => pk,
@@ -952,6 +1008,7 @@ fn flight_rest(
         local_tp@.len() <= 1024,
         scheme == key_scheme(c@.key),
         ch@.key_shares matches Some(ks) && share < ks.len() && ks[share as int].group == SECP256R1,
+        rand@.subrange(0, 32) != HRR_RANDOM@,
         spec_p256_public_key(rand@.subrange(32, 64)) == Some(pk),
         spec_p256_ecdh(rand@.subrange(32, 64), ch@.key_shares.unwrap()[share as int].key_exchange) == Some(z@),
         sh@ == spec_server_hello_bytes(rand@.subrange(0, 32), ch@.legacy_session_id, SECP256R1, pk),
@@ -976,8 +1033,7 @@ fn flight_rest(
             Ok(f) => (r matches Ok((evs, vd)) ==> evs.deep_view() == f.events && vd@ == f.client_vd)
                 && (r matches Err(e) ==> e == ALERT_INTERNAL_ERROR),
         },
-        // sign_cv is exact for both kinds; this iff is ECDSA-only because dropping the guard exceeds --rlimit 4 on build_flight (carryover sc-cf-flight-rsa-iff).
-        c@.key is EcdsaP256 ==> (r is Ok <==> spec_flight(
+        r is Ok <==> spec_flight(
             cfgv,
             local_tp@,
             t0v,
@@ -986,7 +1042,7 @@ fn flight_rest(
             scheme,
             share as nat,
             rand@,
-        ) is Ok),
+        ) is Ok,
 {
     hide(spec_sha256);
     hide(spec_hkdf_expand_label);
@@ -1068,8 +1124,7 @@ pub fn build_flight(
             Ok(f) => (r matches Ok((evs, vd)) ==> evs.deep_view() == f.events && vd@ == f.client_vd)
                 && (r matches Err(e) ==> e == ALERT_INTERNAL_ERROR),
         },
-        // sign_cv is exact for both kinds; this iff is ECDSA-only because dropping the guard exceeds --rlimit 4 on build_flight (carryover sc-cf-flight-rsa-iff).
-        cfg@[chain as int].key is EcdsaP256 ==> (r is Ok <==> spec_flight(
+        r is Ok <==> spec_flight(
             cfg@,
             local_tp@,
             t0@,
@@ -1078,7 +1133,7 @@ pub fn build_flight(
             scheme,
             share as nat,
             rand@,
-        ) is Ok),
+        ) is Ok,
 {
     hide(spec_server_hello_bytes);
     hide(rfc_client_hello);

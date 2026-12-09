@@ -83,6 +83,7 @@ mod rx;
 mod rx_frames;
 mod cids;
 mod close;
+pub use close::*;
 mod tls;
 mod app;
 mod poll;
@@ -96,6 +97,8 @@ mod accept;
 // CONN-IF (QC6A2-R10): the budgeted chain's recovery over the view (`conn_has_backlog`, `backlog_step`).
 mod rec_view;
 mod rec_pump;
+mod rec_room;
+mod tx_probe;
 mod rec_ack;
 #[cfg(verus_keep_ghost)]
 pub use rec_pump::{c_bstep, c_pump_rec, lemma_bstep_fits};
@@ -1222,6 +1225,10 @@ impl Connection {
         parts::wf_log_paths(self.out_log@, self.paths)
     }
 
+    closed spec fn wf_epoch(&self) -> bool {
+        parts::wf_epoch(self.rs, self.paths)
+    }
+
     closed spec fn wf_dcids(&self) -> bool {
         parts::wf_dcids(self.paths, self.peer_cids)
     }
@@ -1245,6 +1252,43 @@ impl Connection {
         &&& self.wf_pn()
         &&& self.wf_log_paths()
         &&& self.wf_dcids()
+        &&& self.wf_epoch()
+    }
+
+    /// QC6CUT6-R7: `wf_epoch` across an op that kept every validated path validated and left `rs` alone or kept its
+    /// slots' epochs (`epochs_kept`).
+    proof fn lemma_epoch_kept(o: Connection, c: Connection)
+        requires
+            o.wf_epoch(),
+            forall|q: PathId| #[trigger] o.paths.state_spec(q) is Validated ==> c.paths.state_spec(q) is Validated,
+            c.rs == o.rs || (c.rs matches Some(w) && o.rs matches Some(v) && crate::recovery::spaces::epochs_kept(v.view(), w.view())),
+        ensures
+            c.wf_epoch(),
+    {
+        reveal(parts::wf_epoch);
+        if let Some(w) = c.rs {
+            let v = o.rs->0;
+            assert forall|q: PathId| #[trigger] w.view().cc.contains_key(q) && !(c.paths.state_spec(q) is Validated)
+                implies w.view().cc[q].epoch == 0 by {
+                assert(v.view().cc.contains_key(q));
+                assert(!(o.paths.state_spec(q) is Validated));
+            }
+        }
+    }
+
+    /// QC6CUT6-R7: `wf_epoch` across an op that kept `paths` and `rs`'s view.
+    proof fn lemma_epoch_view(o: Connection, c: Connection)
+        requires
+            o.wf_epoch(),
+            c.paths == o.paths,
+            c.rs_view() == o.rs_view(),
+        ensures
+            c.wf_epoch(),
+    {
+        reveal(parts::wf_epoch);
+        if c.rs is Some {
+            assert(c.rs->0.view() == o.rs->0.view());
+        }
     }
 
     /// QC6CUT2 L5a: the recovery pump stepped `rs` only (`RecSpaces::pump_b`: its stores, space generations and path
@@ -1261,11 +1305,14 @@ impl Connection {
             forall|k: PacketKind| #[trigger] c1.rs->0.store(k) == c0.rs->0.store(k),
             c1.rs->0.view().space_gen == c0.rs->0.view().space_gen,
             c1.rs->0.view().cc.dom() == c0.rs->0.view().cc.dom(),
+            c1.rs->0.view().loss_time == c0.rs->0.view().loss_time,
             padd(np, c1.rs_pend()) == padd(c0.pend@, c0.rs_pend()),
+            crate::recovery::spaces::epochs_kept(c0.rs->0.view(), c1.rs->0.view()),
         ensures
             c1.wf_core(),
             c1.pieces_with(np),
     {
+        Connection::lemma_epoch_kept(c0, c1);
         reveal(parts::wf_pn);
         reveal(parts::wf_pieces);
         assert(c0.wf_pn());
@@ -1279,13 +1326,14 @@ impl Connection {
         assert(c0.pieces_with(c0.pend@));
     }
 
-    /// QC6-CUT4: a step of `rs` alone that keeps its pieces, its stores' next numbers, its space generations and its
-    /// path slots (a loss pass, a loss time, a PTO): `wf` holds after.
+    /// QC6-CUT4: a step of `rs` that keeps its pieces, its stores' next numbers, its space generations and its path
+    /// slots (an ACK, a loss pass, a loss time, a PTO), with the mirrors' largest acknowledged moved along with the
+    /// stores' (QC6CUT4-R5): `wf` holds after.
     #[verifier::spinoff_prover]
     proof fn lemma_rs_conn(c0: Connection, c1: Connection)
         requires
             c0.wf(),
-            c1 == (Connection { rs: c1.rs, ..c0 }),
+            c1 == (Connection { rs: c1.rs, sent_i: c1.sent_i, sent_h: c1.sent_h, sent_1: c1.sent_1, ..c0 }),
             c0.rs is Some,
             c1.rs is Some,
             c1.rs->0.wf(),
@@ -1293,20 +1341,40 @@ impl Connection {
             forall|k: PacketKind| #[trigger] c1.rs->0.pieces(k) == c0.rs->0.pieces(k),
             c1.rs->0.view().space_gen == c0.rs->0.view().space_gen,
             c1.rs->0.view().cc.dom() == c0.rs->0.view().cc.dom(),
+            timers::lt_ok(c1.rs->0),
+            forall|k: PacketKind| #[trigger] c1.sent(k).wf(),
+            forall|k: PacketKind| #[trigger] c1.sent(k).next_pn_spec() == c0.sent(k).next_pn_spec(),
+            forall|k: PacketKind| #[trigger] c1.sent(k).inflight_spec() == c0.sent(k).inflight_spec(),
+            forall|k: PacketKind| #[trigger] c1.sent(k).largest_acked_spec() == c1.rs->0.store(k).largest_acked_spec(),
+            crate::recovery::spaces::epochs_kept(c0.rs->0.view(), c1.rs->0.view()),
         ensures
             c1.wf(),
     {
+        Connection::lemma_epoch_kept(c0, c1);
         reveal(parts::wf_pn);
         reveal(parts::wf_pieces);
+        reveal(parts::wf_parts);
         reveal(rs_pend_of);
         assert(c0.wf_pn());
+        assert(c0.wf_parts());
         let (r0, r1) = (c0.rs->0, c1.rs->0);
-        assert(r1.store(PacketKind::Initial).next_pn_spec() == r0.store(PacketKind::Initial).next_pn_spec());
-        assert(r1.store(PacketKind::Handshake).next_pn_spec() == r0.store(PacketKind::Handshake).next_pn_spec());
-        assert(r1.store(PacketKind::OneRtt).next_pn_spec() == r0.store(PacketKind::OneRtt).next_pn_spec());
-        assert(r1.pieces(PacketKind::Initial) == r0.pieces(PacketKind::Initial));
-        assert(r1.pieces(PacketKind::Handshake) == r0.pieces(PacketKind::Handshake));
-        assert(r1.pieces(PacketKind::OneRtt) == r0.pieces(PacketKind::OneRtt));
+        let (i, h, o) = (PacketKind::Initial, PacketKind::Handshake, PacketKind::OneRtt);
+        assert(r1.store(i).next_pn_spec() == r0.store(i).next_pn_spec());
+        assert(r1.store(h).next_pn_spec() == r0.store(h).next_pn_spec());
+        assert(r1.store(o).next_pn_spec() == r0.store(o).next_pn_spec());
+        assert(r1.pieces(i) == r0.pieces(i));
+        assert(r1.pieces(h) == r0.pieces(h));
+        assert(r1.pieces(o) == r0.pieces(o));
+        assert(c1.sent(i).wf() && c1.sent(h).wf() && c1.sent(o).wf());
+        assert(c1.sent(i).next_pn_spec() == c0.sent(i).next_pn_spec());
+        assert(c1.sent(h).next_pn_spec() == c0.sent(h).next_pn_spec());
+        assert(c1.sent(o).next_pn_spec() == c0.sent(o).next_pn_spec());
+        assert(c1.sent(i).inflight_spec() == c0.sent(i).inflight_spec());
+        assert(c1.sent(h).inflight_spec() == c0.sent(h).inflight_spec());
+        assert(c1.sent(o).inflight_spec() == c0.sent(o).inflight_spec());
+        assert(c1.sent(i).largest_acked_spec() == r1.store(i).largest_acked_spec());
+        assert(c1.sent(h).largest_acked_spec() == r1.store(h).largest_acked_spec());
+        assert(c1.sent(o).largest_acked_spec() == r1.store(o).largest_acked_spec());
         assert(c1.wf_pn()) by {
             assert forall|q: PathId| #[trigger] c1.paths.ids().contains(q) <==> r1.view().cc.contains_key(q) by {
                 assert(r0.view().cc.contains_key(q) == r1.view().cc.contains_key(q));
@@ -1315,6 +1383,129 @@ impl Connection {
         }
         assert(c1.rs_pend() == c0.rs_pend());
         assert(c0.pieces_with(c0.pend@));
+    }
+
+    /// QC6CUT6-R7: `rs` reset validated path `q`'s slot (RFC 9000 §9.4, `rec_step_validated`) and nothing else: `wf`
+    /// holds after (`wf_epoch`: only a validated path's slot leaves its first epoch).
+    #[verifier::spinoff_prover]
+    proof fn lemma_validated_conn(c0: Connection, c1: Connection, q: PathId)
+        requires
+            c0.wf(),
+            c1 == (Connection { rs: c1.rs, ..c0 }),
+            c0.rs is Some,
+            c1.rs is Some,
+            c1.rs->0.wf(),
+            c0.rs->0.view().cc.contains_key(q),
+            forall|k: PacketKind| #[trigger] c1.rs->0.store(k) == c0.rs->0.store(k),
+            forall|k: PacketKind| #[trigger] c1.rs->0.pieces(k) == c0.rs->0.pieces(k),
+            crate::api::recovery::rec_step_validated(c0.rs->0.view(), c1.rs->0.view(), q),
+            c0.paths.state_spec(q) is Validated,
+        ensures
+            c1.wf(),
+    {
+        reveal(parts::wf_pn);
+        reveal(parts::wf_pieces);
+        reveal(parts::wf_parts);
+        reveal(parts::wf_epoch);
+        reveal(rs_pend_of);
+        assert(c0.wf_pn());
+        assert(c0.wf_parts());
+        assert(c0.wf_epoch());
+        let (r0, r1) = (c0.rs->0, c1.rs->0);
+        let (v0, v1) = (r0.view(), r1.view());
+        let (i, h, o) = (PacketKind::Initial, PacketKind::Handshake, PacketKind::OneRtt);
+        assert(r1.store(i) == r0.store(i) && r1.store(h) == r0.store(h) && r1.store(o) == r0.store(o));
+        assert(r1.pieces(i) == r0.pieces(i) && r1.pieces(h) == r0.pieces(h) && r1.pieces(o) == r0.pieces(o));
+        assert(v1.cc.dom() =~= v0.cc.dom());
+        assert(timers::lt_ok(r1)) by {
+            assert forall|k: PacketKind| #[trigger] r1.store(k).ents().len() == 0 implies v1.loss_time[
+                crate::api::recovery::sp(k)] is None by {
+                assert(r1.store(k) == r0.store(k));
+            }
+        }
+        assert(c1.wf_pn()) by {
+            assert forall|p: PathId| #[trigger] c1.paths.ids().contains(p) <==> v1.cc.contains_key(p) by {
+                assert(v0.cc.contains_key(p) == v1.cc.contains_key(p));
+            }
+            assert(v1.cc.dom().len() == v0.cc.dom().len());
+        }
+        assert(c1.wf_epoch()) by {
+            assert forall|p: PathId| #[trigger] v1.cc.contains_key(p) && !(c1.paths.state_spec(p) is Validated)
+                implies v1.cc[p].epoch == 0 by {
+                assert(p != q);
+                assert(v0.cc.contains_key(p));
+            }
+        }
+        assert(c1.rs_pend() == c0.rs_pend());
+        assert(c0.pieces_with(c0.pend@));
+    }
+
+    /// QC6-CUT5: a send recorded on `rs` (`commit_record_b`): a record of space `k` joins its store (next numbers,
+    /// largest acknowledged, generations, path slots and loss times kept) and `pend`'s pieces move to `rs`: `wf` holds
+    /// after, with `pend` empty.
+    #[verifier::spinoff_prover]
+    proof fn lemma_sent_conn(c0: Connection, c1: Connection, k: PacketKind)
+        requires
+            c0.wf(),
+            c1 == (Connection { rs: c1.rs, pend: c1.pend, idle: c1.idle, ..c0 }),
+            c1.pend@ == pend_empty(),
+            c0.rs is Some,
+            c1.rs is Some,
+            c1.rs->0.wf(),
+            forall|j: PacketKind| #[trigger] c1.rs->0.store(j).next_pn_spec() == c0.rs->0.store(j).next_pn_spec(),
+            forall|j: PacketKind| #[trigger] c1.rs->0.store(j).largest_acked_spec() == c0.rs->0.store(j).largest_acked_spec(),
+            forall|j: PacketKind| crate::api::recovery::sp(j) != crate::api::recovery::sp(k) ==> #[trigger] c1.rs->0.store(j)
+                == c0.rs->0.store(j),
+            c1.rs->0.store(k).ents().len() > 0,
+            c1.rs->0.view().space_gen == c0.rs->0.view().space_gen,
+            c1.rs->0.view().cc.dom() == c0.rs->0.view().cc.dom(),
+            c1.rs->0.view().loss_time == c0.rs->0.view().loss_time,
+            pend_kept_but(pend_empty(), c0.pend@, k),
+            c1.rs->0.pieces(k) == msum(c0.rs->0.pieces(k), pend_of(c0.pend@, k)),
+            forall|j: PacketKind| crate::api::recovery::sp(j) != crate::api::recovery::sp(k) ==> #[trigger] c1.rs->0.pieces(j)
+                == c0.rs->0.pieces(j),
+            crate::recovery::spaces::epochs_kept(c0.rs->0.view(), c1.rs->0.view()),
+        ensures
+            c1.wf(),
+    {
+        Connection::lemma_epoch_kept(c0, c1);
+        reveal(parts::wf_pn);
+        reveal(parts::wf_pieces);
+        reveal(parts::wf_parts);
+        assert(c0.wf_pn());
+        assert(c0.wf_parts());
+        let (r0, r1) = (c0.rs->0, c1.rs->0);
+        lemma_sent_pend(r0, r1, c0.pend@, k);
+        assert(c1.rs_pend() == rs_pend_of(Some(r1)));
+        assert(c0.rs_pend() == rs_pend_of(Some(r0)));
+        let (i, h, o) = (PacketKind::Initial, PacketKind::Handshake, PacketKind::OneRtt);
+        assert(r1.store(i).next_pn_spec() == r0.store(i).next_pn_spec());
+        assert(r1.store(h).next_pn_spec() == r0.store(h).next_pn_spec());
+        assert(r1.store(o).next_pn_spec() == r0.store(o).next_pn_spec());
+        assert(r1.store(i).largest_acked_spec() == r0.store(i).largest_acked_spec());
+        assert(r1.store(h).largest_acked_spec() == r0.store(h).largest_acked_spec());
+        assert(r1.store(o).largest_acked_spec() == r0.store(o).largest_acked_spec());
+        assert(timers::lt_ok(r1)) by {
+            assert forall|j: PacketKind| #[trigger] r1.store(j).ents().len() == 0 implies r1.view().loss_time[
+                crate::api::recovery::sp(j)] is None by {
+                if crate::api::recovery::sp(j) != crate::api::recovery::sp(k) {
+                    assert(r1.store(j) == r0.store(j));
+                } else {
+                    assert(j == k) by {
+                        match j { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
+                        match k { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
+                    }
+                }
+            }
+        }
+        assert(c1.wf_pn()) by {
+            assert forall|q: PathId| #[trigger] c1.paths.ids().contains(q) <==> r1.view().cc.contains_key(q) by {
+                assert(r0.view().cc.contains_key(q) == r1.view().cc.contains_key(q));
+            }
+            assert(r1.view().cc.dom().len() == r0.view().cc.dom().len());
+        }
+        assert(c0.pieces_with(c0.pend@));
+        assert(c1.pieces_with(c1.pend@));
     }
 
     /// Sets `pend`, a step of a window: nothing else changes (split for the rlimit).
@@ -1573,6 +1764,7 @@ impl Connection {
             np == pend_with(c0.pend@, k, pend_of(c0.pend@, k).sub(ms_of(piece_of(f)))),
         ensures
             c1.pieces_with(np),
+            c1.paths == c0.paths ==> c1.wf_epoch() == c0.wf_epoch(),
     {
         reveal(parts::wf_pieces);
         let x = c0.rs_pend();
@@ -1822,6 +2014,7 @@ impl Connection {
         &&& self.wf_pn()
         &&& self.wf_log_paths()
         &&& self.wf_dcids()
+        &&& self.wf_epoch()
         &&& self.wf_pieces()
     }
 
@@ -2079,6 +2272,8 @@ impl Connection {
         &&& now < u64::MAX && old.timers_later(now) ==> new.timers_later(now)
         // §13.2.1: nothing more to send, so no ACK that could go is due.
         &&& r is None ==> new.acks_later(now)
+        // QC6CUT5-R1 (RFC 9002 §6.2.4): nothing more to send, so no owed probe fits.
+        &&& r is None ==> new.probes_out()
         // The nonce's domain (3e `protect_ok`): every packet number is below 2^62 - 1.
         &&& r matches Some(d) ==> forall|i: int|
             0 <= i < d@.packets.len() ==> (#[trigger] d@.packets[i]).pn < PN_MAX

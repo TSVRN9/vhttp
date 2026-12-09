@@ -19,6 +19,7 @@ impl Connection {
         &&& self.wf_amp()
         &&& self.wf_pn()
         &&& self.wf_log_paths()
+        &&& self.wf_epoch()
         &&& self.wf_pieces()
     }
 
@@ -970,6 +971,9 @@ impl Connection {
             old(self).paths.has(path),
             frame_wf(f@),
             f@ is PathChallenge || f@ is PathResponse,
+            // QC6CUT6-R7: on the budgeted chain a PATH_RESPONSE goes through `on_path_response_rec_b`, which resets
+            // `rs` (RFC 9000 §9.4); this arm resets only the pre-cutover recovery.
+            f@ is PathResponse ==> !old(self).budgeted(),
         ensures
             final(self).amp_grew(*old(self)),
             final(self).wf(),
@@ -990,7 +994,9 @@ impl Connection {
                     self.lemma_dcids_same(s0, path);
                 }
             },
-            Frame::PathResponse(d) => self.on_path_response(*d, now, rand),
+            Frame::PathResponse(d) => {
+                self.on_path_response(*d, now, rand);
+            },
             _ => {},
         }
         Ok(())
@@ -1013,10 +1019,62 @@ impl Connection {
     /// PATH_RESPONSE: §9.4's congestion reset only for a newly validated address (not an MTU probe's
     /// answer, nor §9.3.3's recheck of the old path), then an MTU probe if the path needs one.
     #[verifier::spinoff_prover]
-    pub(super) fn on_path_response(&mut self, data: [u8; 8], now: u64, rand: &[u8; RAND_LEN])
+    pub(super) fn on_path_response(&mut self, data: [u8; 8], now: u64, rand: &[u8; RAND_LEN]) -> (r: Option<PathId>)
         requires
             old(self).wf(),
         ensures
+            // QC6CUT6-R7: `r` is the path this response newly validated, if any (§9.4's trigger).
+            forall|q: PathId| #[trigger] Connection::newly_validated(*old(self), *final(self), q) <==> r == Some(q),
+            final(self).rs == old(self).rs,
+            final(self).amp_grew(*old(self)),
+            final(self).wf(),
+            final(self).frames_kept(*old(self)),
+            final(self).recovery != old(self).recovery ==> exists|q: PathId|
+                #[trigger] old(self).paths.has(q) && answers(old(self).paths.path(q), data) && !(old(
+                    self,
+                ).paths.state_spec(q) is Validated),
+            final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
+            final(self).streams == old(self).streams,
+            final(self).events == old(self).events,
+    {
+        let ghost s0 = *self;
+        let (v, res) = self.on_path_response_v(data);
+        if let Some(q) = v {
+            // Every PATH_RESPONSE may start a probe from the datagram's 4 challenge slices, so one packet answering three
+            // sub-1200 validations leaves `migrate`'s §9.3.3 old-path challenge none later in the same packet (only the
+            // peer can build it, and that challenge has no retry): carryover sc-cf-probe-slices.
+            let ghost s1 = *self;
+            proof {
+                assert(self.paths.wf()) by { reveal(parts::wf_parts); }
+            }
+            if self.paths.needs_mtu_probe(q) {
+                self.challenge_path(q, now, rand);
+            }
+            proof {
+                assert forall|p: PathId| #[trigger] Connection::newly_validated(s0, *self, p) <==> res == Some(p) by {
+                    assert(Connection::newly_validated(s0, s1, p) <==> res == Some(p));
+                    if p == q {
+                        assert(s1.paths.state_spec(q) is Validated);
+                    }
+                }
+            }
+        }
+        res
+    }
+
+    /// `on_path_response`'s validation (split from it for the rlimit): `r.0` is the path the response answered, `r.1`
+    /// that path if it was not validated before (QC6CUT6-R7).
+    #[verifier::spinoff_prover]
+    fn on_path_response_v(&mut self, data: [u8; 8]) -> (r: (Option<PathId>, Option<PathId>))
+        requires
+            old(self).wf(),
+        ensures
+            forall|q: PathId| #[trigger] Connection::newly_validated(*old(self), *final(self), q) <==> r.1 == Some(q),
+            r.1 is Some ==> r.0 == r.1,
+            r.0 is None ==> *final(self) == *old(self),
+            r.0 matches Some(q) ==> final(self).paths.has(q) && final(self).paths.state_spec(q) is Validated,
+            final(self).rs == old(self).rs,
             final(self).amp_grew(*old(self)),
             final(self).wf(),
             final(self).frames_kept(*old(self)),
@@ -1032,19 +1090,21 @@ impl Connection {
         proof { reveal(parts::wf_parts); }
         let was = self.validated_paths();
         let ghost s0 = *self;
+        let mut res: Option<PathId> = None;
         if let Some(q) = self.paths.on_response(data) {
             proof {
                 self.lemma_path_event(s0, q, AmpEv::Validated);
             }
             if let Some(i) = self.paths.index(q) {
                 if !was[i] {
+                    res = Some(q);
                     //= https://www.rfc-editor.org/rfc/rfc9000#section-9.4
                     //# On confirming a peer's ownership of its new address, an endpoint MUST
                     //# immediately reset the congestion controller and round-trip time
                     //# estimator for the new path to initial values (see Appendices A.3 and
                     //# B.3 of [QUIC-RECOVERY]) unless the only change in the peer's address
                     //# is its port number.
-                    // sc-qc6-path-validated: `rs` is not reset yet.
+                    // The pre-cutover recovery here; `rs`'s slot in `on_path_response_rec_b` (QC6CUT6-R7).
                     self.recovery.on_path_validated();
                     proof {
                         assert(s0.paths.ids()[i as int] == q);
@@ -1052,11 +1112,99 @@ impl Connection {
                     }
                 }
             }
-            // Every PATH_RESPONSE may start a probe from the datagram's 4 challenge slices, so one packet answering three
-            // sub-1200 validations leaves `migrate`'s §9.3.3 old-path challenge none later in the same packet (only the
-            // peer can build it, and that challenge has no retry): carryover sc-cf-probe-slices.
-            if self.paths.needs_mtu_probe(q) {
-                self.challenge_path(q, now, rand);
+            proof {
+                s0.paths.lemma_wf();
+                self.paths.lemma_wf();
+                assert(s0.paths.index_spec(q) is Some);
+                assert forall|p: PathId| #[trigger] Connection::newly_validated(s0, *self, p) <==> res == Some(p) by {
+                    if p != q {
+                        assert(self.paths.path(p) == s0.paths.path(p));
+                    } else {
+                        assert(self.paths.state_spec(q) is Validated);
+                    }
+                }
+            }
+            return (Some(q), res);
+        }
+        (None, None)
+    }
+
+    /// Path `q` validated between `o` and `c` (RFC 9000 §9.4's trigger: "on confirming a peer's ownership of its new
+    /// address").
+    pub(super) open(super) spec fn newly_validated(o: Connection, c: Connection, q: PathId) -> bool {
+        &&& o.paths.has(q)
+        &&& !(o.paths.state_spec(q) is Validated)
+        &&& c.paths.state_spec(q) is Validated
+    }
+
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-9.4
+    //# On confirming a peer's ownership of its new address, an endpoint MUST
+    //# immediately reset the congestion controller and round-trip time
+    //# estimator for the new path to initial values (see Appendices A.3 and
+    //# B.3 of [QUIC-RECOVERY]) unless the only change in the peer's address
+    //# is its port number.
+    /// QC6-CUT6 O4 (QC6CUT6-R7): PATH_RESPONSE on the budgeted chain: `on_path_response`, then the newly validated
+    /// path's slot on `rs` reset (`RecSpaces::on_path_validated_b`), beside the pre-cutover recovery's. `wf_epoch` gives
+    /// the slot's first epoch, so the reset's epoch + 1 does not wrap.
+    #[verifier::spinoff_prover]
+    pub(super) fn on_path_response_rec_b(&mut self, data: [u8; 8], now: u64, rand: &[u8; RAND_LEN], Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(self).budgeted(),
+            old(bud).n() >= crate::api::cost::x_rec(0),
+        ensures
+            final(self).amp_grew(*old(self)),
+            final(self).wf(),
+            final(self).frames_kept(*old(self)),
+            final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
+            final(self).streams == old(self).streams,
+            final(self).events == old(self).events,
+            // §9.4: the path the response validated has its controller and RTT estimator reset; else `rs` is as it was.
+            forall|q: PathId| #[trigger] Connection::newly_validated(*old(self), *final(self), q)
+                ==> crate::api::recovery::rec_step_validated(old(self).rs_view()->0, final(self).rs_view()->0, q),
+            (forall|q: PathId| !#[trigger] Connection::newly_validated(*old(self), *final(self), q)) ==> final(self).rs
+                == old(self).rs,
+            old(bud).n() - final(bud).n() <= crate::api::cost::x_rec(0),
+    {
+        let ghost s0 = *self;
+        let v = self.on_path_response(data, now, rand);
+        let ghost s1 = *self;
+        if let Some(q) = v {
+            proof {
+                assert(Connection::newly_validated(s0, s1, q));
+                reveal(parts::wf_pn);
+                reveal(parts::wf_epoch);
+                assert(s0.wf_pn() && s0.wf_epoch());
+                assert(s0.paths.ids().contains(q));
+                assert(s0.rs->0.view().cc.contains_key(q));
+                assert(s0.rs->0.view().cc[q].epoch == 0);
+            }
+            let mut tmp: Option<RecSpaces> = None;
+            core::mem::swap(&mut self.rs, &mut tmp);
+            if let Some(mut r) = tmp {
+                proof {
+                    assert(r == s1.rs->0);
+                    assert(r.wf()) by { reveal(parts::wf_pn); assert(s1.wf_pn()); }
+                }
+                r.on_path_validated_b(q, Tracked(bud));
+                self.rs = Some(r);
+            }
+            proof {
+                Connection::lemma_validated_conn(s1, *self, q);
+                assert(Connection::rs_kept(s1, *self));
+                Connection::lemma_rs_kept_trans(s0, s1, *self);
+                assert forall|p: PathId| #[trigger] Connection::newly_validated(s0, *self, p)
+                    implies crate::api::recovery::rec_step_validated(s0.rs_view()->0, self.rs_view()->0, p) by {
+                    assert(Connection::newly_validated(s0, s1, p));
+                }
+                assert(Connection::newly_validated(s0, *self, q));
+            }
+        } else {
+            proof {
+                assert forall|p: PathId| !#[trigger] Connection::newly_validated(s0, *self, p) by {
+                    assert(!Connection::newly_validated(s0, s1, p));
+                }
             }
         }
     }
@@ -1111,6 +1259,7 @@ impl Connection {
             final(self).paths == old(self).paths,
             final(self).lc == old(self).lc,
             final(self).recovery == old(self).recovery,
+            final(self).rs == old(self).rs,
             r is None <==> old(self).chal_used == 4,
             r is None ==> final(self).chal_used == old(self).chal_used,
             r matches Some(c) ==> {
@@ -1148,6 +1297,7 @@ impl Connection {
             final(self).frames_kept(*old(self)),
             final(self).paths.active_spec() == old(self).paths.active_spec(),
             final(self).recovery == old(self).recovery,
+            final(self).rs == old(self).rs,
             final(self).lc == old(self).lc,
             final(self).paths.path(q).mtu_failed == old(self).paths.path(q).mtu_failed,
             final(self).peer_used_kept(*old(self)),
@@ -1441,8 +1591,12 @@ impl Connection {
             self.wf_amp(),
             self.wf_log_paths(),
             self.wf_dcids(),
+            self.rs == o.rs ==> self.wf_epoch(),
     {
         reveal(parts::wf_amp); reveal(parts::wf_log_paths); reveal(parts::wf_dcids);
+        if self.rs == o.rs {
+            Connection::lemma_epoch_kept(o, *self);
+        }
         assert forall|q: PathId| #[trigger] self.paths.has(q) implies amp_ok(self.paths.amp_trace(q))
             && sent_entries(self.paths.amp_trace(q)) == log_sends(self.out_log@, q) by {
             assert(o.paths.has(q));
@@ -1961,7 +2115,9 @@ impl Connection {
             final(self).rx_measure() <= old(self).rx_measure(),
             final(self).budgeted() == old(self).budgeted(),
     {
-        proof { reveal(parts::wf_pieces); reveal(parts::wf_streams); reveal(parts::wf_parts); }
+        // QC6CUT6-R7: `wf_epoch` kept by argument equality, opened only at the end.
+        hide(Connection::wf_epoch);
+        proof { reveal(parts::wf_parts); }
         proof {
             Connection::lemma_report_held(*old(self), k, f@);
         }
@@ -2008,6 +2164,10 @@ impl Connection {
             Connection::lemma_parts_kept(*old(self), *self);
             assert(self.ctx_i == old(self).ctx_i && self.ctx_h == old(self).ctx_h && self.dead == old(self).dead);
             Connection::lemma_rx_measure_le(*old(self), *self);
+            assert(self.wf_epoch()) by {
+                reveal(Connection::wf_epoch);
+                assert(self.rs == old(self).rs && self.paths == old(self).paths);
+            }
         }
     }
 
@@ -2285,6 +2445,35 @@ impl Connection {
             c.pend@ == pend_with(o.pend@, k, pend_of(o.pend@, k).sub(ms_of(piece_of(f)))),
             c.peer_cids.wf(),
             c.peer_cids.entries() == o.peer_cids.entries(),
+        ensures
+            c.wf(),
+            c.rx_measure() <= o.rx_measure(),
+    {
+        reveal(parts::wf_parts); reveal(parts::wf_dcids);
+        Connection::lemma_report_conn(o, c, k, f, c.pend@);
+        Connection::lemma_parts_kept(o, c);
+        Connection::lemma_rx_measure_le(o, c);
+    }
+
+    /// A non-stream, non-CRYPTO frame's loss (`lost_other_b`, `lost_other_rec_b`): `hs_done`, `peer_cids` (its entries
+    /// kept), `local_cids` (its CIDs kept) and `pend` moved, every other field kept: `wf` (split for the rlimit, as
+    /// `lemma_acked_other_wf`).
+    #[verifier::spinoff_prover]
+    proof fn lemma_lost_other_wf(o: Connection, c: Connection, k: PacketKind, f: SpecFrame)
+        requires
+            o.wf(),
+            !is_stream_layer_frame(f),
+            !(f is Crypto),
+            piece_of(f) matches Some(key) ==> pend_of(o.pend@, k).count(key) > 0,
+            c == (Connection { hs_done: c.hs_done, peer_cids: c.peer_cids, local_cids: c.local_cids, pend: c.pend, ..o }),
+            c.pend@ == pend_with(o.pend@, k, pend_of(o.pend@, k).sub(ms_of(piece_of(f)))),
+            c.peer_cids.wf(),
+            c.peer_cids.entries() == o.peer_cids.entries(),
+            c.local_cids.wf(),
+            c.local_cids.active_spec() == o.local_cids.active_spec(),
+            c.local_cids.ever_spec() == o.local_cids.ever_spec(),
+            c.local_cids.next_seq_spec() == o.local_cids.next_seq_spec(),
+            c.local_cids.max_sent_spec() == o.local_cids.max_sent_spec(),
         ensures
             c.wf(),
             c.rx_measure() <= o.rx_measure(),
@@ -2600,7 +2789,7 @@ impl Connection {
             final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
     {
-        proof { reveal(parts::wf_dcids); reveal(parts::wf_parts); }
+        proof { reveal(parts::wf_parts); }
         proof {
             Connection::lemma_report_held(*old(self), k, f@);
         }
@@ -2615,13 +2804,9 @@ impl Connection {
             Frame::RetireConnectionId(s) => self.peer_cids.retire_lost(*s),
             _ => {},
         }
-        proof {
-            Connection::lemma_report_conn(*old(self), *self, k, f@, np);
-        }
         self.pend = Ghost(np);
         proof {
-            Connection::lemma_parts_kept(*old(self), *self);
-            Connection::lemma_rx_measure_le(*old(self), *self);
+            Connection::lemma_lost_other_wf(*old(self), *self, k, f@);
         }
     }
 
@@ -3225,8 +3410,7 @@ impl Connection {
             old(bud).n() - final(bud).n() <= c_ack_part(),
             final(self).budgeted() == old(self).budgeted(),
     {
-        proof { reveal(Connection::rec_kept); }
-        proof { crate::rec_frames::lemma_fd_tags(*d); reveal(parts::wf_dcids); reveal(parts::wf_parts); }
+        proof { crate::rec_frames::lemma_fd_tags(*d); reveal(parts::wf_parts); }
         proof {
             Connection::lemma_report_held(*old(self), k, frame_of_desc(*d));
         }
@@ -3241,13 +3425,12 @@ impl Connection {
             RecFrame::RetireConnectionId(s) => self.peer_cids.retire_lost(*s),
             _ => {},
         }
-        proof {
-            Connection::lemma_report_conn(*old(self), *self, k, frame_of_desc(*d), np);
-        }
         self.pend = Ghost(np);
         proof {
-            Connection::lemma_parts_kept(*old(self), *self);
-            Connection::lemma_rx_measure_le(*old(self), *self);
+            Connection::lemma_lost_other_wf(*old(self), *self, k, frame_of_desc(*d));
+            assert(Connection::rec_kept(*old(self), *self)) by {
+                reveal(Connection::rec_kept);
+            }
         }
     }
 
@@ -3297,7 +3480,9 @@ impl Connection {
             old(bud).n() - final(bud).n() <= c_ack_part(),
             final(self).budgeted() == old(self).budgeted(),
     {
-        proof { reveal(parts::wf_pieces); reveal(parts::wf_parts); }
+        // QC6CUT6-R7: `wf_epoch` kept by argument equality, opened only at the end.
+        hide(Connection::wf_epoch);
+        proof { reveal(parts::wf_parts); }
         proof {
             Connection::lemma_report_held(*old(self), k, frame_of_desc(*d));
         }
@@ -3344,6 +3529,13 @@ impl Connection {
         self.pend = Ghost(np);
         proof {
             Connection::lemma_rx_measure_le(*old(self), *self);
+            assert(self.wf_epoch()) by {
+                reveal(Connection::wf_epoch);
+                assert(self.rs == old(self).rs && self.paths == old(self).paths);
+            }
+            assert(Connection::rec_kept(*old(self), *self)) by {
+                reveal(Connection::rec_kept);
+            }
         }
         proof {
             assert(Connection::rec_kept(*old(self), *self)) by { reveal(Connection::rec_kept); }

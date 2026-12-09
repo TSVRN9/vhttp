@@ -23,6 +23,8 @@ use crate::negotiate::*;
 use crate::pl::*;
 #[allow(unused_imports)]
 use crate::server::*;
+#[allow(unused_imports)]
+use crate::ch_raw::*;
 
 verus! {
 
@@ -38,18 +40,14 @@ pub struct CfgTable {
     pub key_bits: Seq<u64>,
 }
 
-/// CH1's typed fields that `spec_same_except_shares` compares (every one but `key_shares`).
+/// What CH1 keeps for CH2: the fields before the extensions, the bytes of the extensions CH2 must repeat
+/// (`exts_raw(ch2_kept(..))`), and the transport parameters (the peer's, read after CH2).
 pub struct ChKeptView {
     pub random: Seq<u8>,
     pub legacy_session_id: Seq<u8>,
     pub cipher_suites: Seq<u16>,
-    pub versions: Seq<u16>,
-    pub groups: Option<Seq<u16>>,
-    pub sig_algs: Seq<u16>,
-    pub sig_algs_cert: Option<Seq<u16>>,
-    pub alpn: Option<Seq<Seq<u8>>>,
-    pub server_name: Option<Seq<u8>>,
     pub transport_params: Seq<u8>,
+    pub exts: Seq<u8>,
 }
 
 /// What a body machine is started with: the table and CH1's view.
@@ -1405,20 +1403,6 @@ proof fn lemma_names_canonical(b: Seq<u8>)
     }
 }
 
-/// A parsed alpn body is exactly its list's canonical encoding (P4: equal bytes iff equal lists).
-pub proof fn lemma_alpn_canonical(d: Seq<u8>)
-    ensures
-        rfc_alpn(d) matches Some(l) ==> alpn_bytes(l) == d,
-{
-    if let Some(l) = rfc_alpn(d) {
-        let c = rfc_vec_exact(d, 2, 0xffff)->Some_0;
-        let (x, rest) = rfc_vec(d, 2, 0xffff)->Some_0;
-        lemma_vec_canonical(d, 2, 0xffff, x, rest);
-        lemma_names_canonical(c);
-        assert(d =~= spec_vec_bytes(0xffff, c) + Seq::<u8>::empty());
-    }
-}
-
 // ---- pre_shared_key: `PskIdentity identities<7..2^16-1>` (each `opaque<1..2^16-1>` then a uint32), then
 // `PskBinderEntry binders<33..2^16-1>` (each `opaque<32..255>`) to the body's end ----
 
@@ -2298,14 +2282,9 @@ pub open spec fn opt_or<T>(o: Option<Seq<T>>) -> Seq<T> {
 }
 
 /// CH1's list a u16 body compares against.
+/// The typed bodies compare against nothing: CH2's extensions are compared as bytes (`RwS`).
 pub open spec fn l16_ref(env: ChEnv, t: u16) -> Seq<u16> {
-    match env.k {
-        None => seq![],
-        Some(v) => if t == EXT_SUPPORTED_VERSIONS { v.versions }
-            else if t == EXT_SUPPORTED_GROUPS { opt_or(v.groups) }
-            else if t == EXT_SIGNATURE_ALGORITHMS { v.sig_algs }
-            else { opt_or(v.sig_algs_cert) },
-    }
+    seq![]
 }
 
 /// supported_versions looks for TLS 1.3, supported_groups for secp256r1, the scheme lists for the table.
@@ -2318,15 +2297,15 @@ pub open spec fn l16_lp(env: ChEnv, t: u16) -> LP {
 }
 
 pub open spec fn al_ref(env: ChEnv) -> Seq<u8> {
-    match env.k { Some(v) => match v.alpn { Some(l) => alpn_bytes(l), None => seq![] }, None => seq![] }
+    seq![]
 }
 
 pub open spec fn sn_ref(env: ChEnv) -> Seq<u8> {
-    match env.k { Some(v) => host_or(v.server_name), None => seq![] }
+    seq![]
 }
 
 pub open spec fn tp_ref(env: ChEnv) -> Seq<u8> {
-    match env.k { Some(v) => v.transport_params, None => seq![] }
+    seq![]
 }
 
 pub open spec fn body_init(env: ChEnv, t: u16) -> BodyS {
@@ -2643,7 +2622,7 @@ pub proof fn lemma_extl_append(a: Seq<u8>, t: Seq<u8>)
     }
 }
 
-proof fn lemma_extl_one(e: Ec, r: Seq<u8>)
+pub proof fn lemma_extl_one(e: Ec, r: Seq<u8>)
     requires ec_inv(e, r, 2), ec_done(e, 2),
     ensures rfc_ext_list(r) == Some(seq![SpecExt { ty: e.hv.n as u16, data: ec_content(e, r, 2) }]),
 {
@@ -2672,7 +2651,7 @@ proof fn lemma_extl_step_hdr(env: ChEnv, s: ExtL, p: Seq<u8>, b: u8)
 }
 
 /// A completed entry extends the parsed list.
-proof fn lemma_extl_done_list(p: Seq<u8>, d: nat, e2: Ec, b: u8)
+pub proof fn lemma_extl_done_list(p: Seq<u8>, d: nat, e2: Ec, b: u8)
     requires d <= p.len(), rfc_ext_list(p.take(d as int)) is Some, ec_inv(e2, p.skip(d as int).push(b), 2), ec_done(e2, 2),
     ensures ({
         let q = p.push(b);
@@ -2832,12 +2811,17 @@ pub proof fn theorem_extl_run_concat(env: ChEnv, s: ExtL, a: Seq<u8>, b: Seq<u8>
 // Layer 4a: the extension block (Extension extensions<0..2^16-1>, absent when the body ends)
 // =============================================================================
 
-pub struct XbS { pub v: Vc, pub l: ExtL }
+/// The block cursor, the list machine and, beside it, the bytes CH2 must repeat (`RwS`).
+pub struct XbS { pub v: Vc, pub l: ExtL, pub w: RwS }
 
-pub open spec fn xb_init() -> XbS { XbS { v: vc_init(), l: extl_init() } }
+pub open spec fn xb_init() -> XbS { XbS { v: vc_init(), l: extl_init(), w: rw_init() } }
 
 pub open spec fn xb_step(env: ChEnv, s: XbS, b: u8) -> XbS {
-    XbS { v: vc_step(s.v, b, 2), l: if vc_body(s.v, 2) { extl_step(env, s.l, b) } else { s.l } }
+    XbS {
+        v: vc_step(s.v, b, 2),
+        l: if vc_body(s.v, 2) { extl_step(env, s.l, b) } else { s.l },
+        w: if vc_body(s.v, 2) { rw_step(s.w, b) } else { s.w },
+    }
 }
 
 pub open spec fn xb_run(env: ChEnv, s: XbS, q: Seq<u8>) -> XbS
@@ -2850,6 +2834,7 @@ pub open spec fn xb_ok(s: XbS) -> bool { s.v.k == 0 || (vc_done(s.v, 2) && extl_
 
 pub open spec fn xb_inv(env: ChEnv, s: XbS, q: Seq<u8>) -> bool {
     vc_inv(s.v, q, 2) && s.l == extl_run(env, extl_init(), vc_content(q, 2, s.v.n))
+        && s.w == rw_run(rw_init(), vc_content(q, 2, s.v.n))
 }
 
 proof fn lemma_xb_inv(env: ChEnv, q: Seq<u8>)
@@ -2882,17 +2867,26 @@ pub proof fn theorem_xb(env: ChEnv, r: Seq<u8>)
         (rfc_ch_ext_block(r) is Some) == xb_ok(xb_run(env, xb_init(), r)),
         xb_ok(xb_run(env, xb_init(), r)) ==> xb_run(env, xb_init(), r).l.flag == ext_bad(block_exts(r))
             && xb_run(env, xb_init(), r).l.bodies == ext_bodies(env, block_exts(r)),
+        xb_ok(xb_run(env, xb_init(), r)) ==> xb_run(env, xb_init(), r).w.acc == exts_raw(ch2_kept(block_exts(r)))
+            && exts_fit(block_exts(r))
+            && xb_run(env, xb_init(), r).w.tp == spec_find(block_exts(r), EXT_QUIC_TRANSPORT_PARAMETERS),
 {
     lemma_xb_inv(env, r);
     let s = xb_run(env, xb_init(), r);
     if r.len() == 0 {
         assert(ext_bodies(env, Seq::<SpecExt>::empty()) == Map::<u16, BodyS>::empty());
+        assert(exts_raw(ch2_kept(Seq::<SpecExt>::empty())) == Seq::<u8>::empty());
     } else {
         theorem_vc(s.v, r, 0, 0xffff);
         if vc_done(s.v, 2) {
             let c = vc_content(r, 2, s.v.n);
             lemma_extl_inv(env, c);
             lemma_extl_end(env, s.l, c);
+            lemma_rw_inv(c);
+            lemma_ext_list_fit(c);
+            if extl_ok(s.l) {
+                lemma_rw_end(s.w, c);
+            }
         }
     }
 }
@@ -3770,34 +3764,6 @@ proof fn lemma_al_at(env: ChEnv, x: Seq<SpecExt>)
     }
 }
 
-proof fn lemma_sn_at(env: ChEnv, x: Seq<SpecExt>)
-    ensures
-        (sn_at(ext_bodies(env, x)) is Some) == (spec_find(x, EXT_SERVER_NAME) is Some),
-        spec_find(x, EXT_SERVER_NAME) matches Some(d) ==> (rfc_server_name(d) matches Some(h) ==> ({
-            let y = sn_at(ext_bodies(env, x))->Some_0;
-            y.l.host == h && y.l.hc == cm_fold(sn_ref(env), host_or(h))
-        })),
-{
-    lemma_slot(env, x, EXT_SERVER_NAME);
-    if let Some(d) = spec_find(x, EXT_SERVER_NAME) {
-        lemma_body_run(body_init(env, EXT_SERVER_NAME), d);
-        theorem_sn(sn_ref(env), d);
-    }
-}
-
-proof fn lemma_tp_at(env: ChEnv, x: Seq<SpecExt>)
-    ensures
-        (tp_at(ext_bodies(env, x)) is Some) == (spec_find(x, EXT_QUIC_TRANSPORT_PARAMETERS) is Some),
-        spec_find(x, EXT_QUIC_TRANSPORT_PARAMETERS) matches Some(d) ==>
-            tp_at(ext_bodies(env, x))->Some_0.cm == cm_fold(tp_ref(env), d),
-{
-    lemma_slot(env, x, EXT_QUIC_TRANSPORT_PARAMETERS);
-    if let Some(d) = spec_find(x, EXT_QUIC_TRANSPORT_PARAMETERS) {
-        lemma_body_run(body_init(env, EXT_QUIC_TRANSPORT_PARAMETERS), d);
-        theorem_tp(tp_ref(env), d);
-    }
-}
-
 proof fn lemma_ks_at(env: ChEnv, x: Seq<SpecExt>)
     ensures
         spec_find(x, EXT_KEY_SHARE) matches Some(d) ==> (rfc_key_shares(d) matches Some(l) ==> ({
@@ -4211,163 +4177,42 @@ pub proof fn theorem_ch_masks(cfg: CfgTable, body: Seq<u8>)
 
 // ---- P4: CH2 against CH1, per field as CH2's bytes arrive ----
 
-/// CH1's typed fields that `spec_same_except_shares` compares.
-pub open spec fn kept_of(c: SpecClientHello) -> ChKeptView {
+/// What CH1 keeps for a HelloRetryRequest, from CH1 and its extensions.
+pub open spec fn kept_of(c: SpecClientHello, x: Seq<SpecExt>) -> ChKeptView {
     ChKeptView {
         random: c.random,
         legacy_session_id: c.legacy_session_id,
         cipher_suites: c.cipher_suites,
-        versions: c.versions,
-        groups: c.groups,
-        sig_algs: c.sig_algs,
-        sig_algs_cert: c.sig_algs_cert,
-        alpn: c.alpn,
-        server_name: c.server_name,
         transport_params: c.transport_params,
+        exts: exts_raw(ch2_kept(x)),
     }
 }
 
 /// What CH1 keeps for a HelloRetryRequest (read once CH1 is accepted).
 pub open spec fn ch_kept(s: ChS) -> ChKeptView {
-    kept_of(ch_result(s)->Ok_0)
-}
-
-pub open spec fn l16_ne(r: Option<Seq<u16>>, o: Option<L16S>) -> bool {
-    match (r, o) {
-        (Some(l), Some(u)) => cm_ne(l, u.sm.cm),
-        (None, None) => false,
-        _ => true,
+    let c = ch_result(s)->Ok_0;
+    ChKeptView {
+        random: c.random,
+        legacy_session_id: c.legacy_session_id,
+        cipher_suites: c.cipher_suites,
+        transport_params: opt_or(s.xb.w.tp),
+        exts: s.xb.w.acc,
     }
 }
 
-pub open spec fn al_ne(r: Option<Seq<Seq<u8>>>, o: Option<AlS>) -> bool {
-    match (r, o) {
-        (Some(l), Some(a)) => cm_ne(alpn_bytes(l), a.cm),
-        (None, None) => false,
-        _ => true,
-    }
-}
-
-pub open spec fn sn_ne(r: Option<Seq<u8>>, o: Option<SnS>) -> bool {
-    match o {
-        Some(y) => match (r, y.l.host) {
-            (Some(h), Some(_)) => cm_ne(h, y.l.hc),
-            (None, None) => false,
-            _ => true,
-        },
-        None => r is Some,
-    }
-}
-
-pub open spec fn tp_ne(r: Seq<u8>, o: Option<TpB>) -> bool {
-    match o { Some(t) => cm_ne(r, t.cm), None => true }
-}
-
-/// P4's flag: some compared field of this ClientHello differs from CH1's. Random and session id (at most 32
-/// bytes each, retained) are compared at the end; every other field byte by byte (or element by element) as it
-/// arrives; presence at the end. `ch_result` never reads it, so CH2's own errors win (server.rs's order).
+/// P4's flag: this ClientHello differs from CH1 where RFC 8446 §4.1.2 forbids it. Random and session id (at most
+/// 32 bytes each, retained) are compared at the end; the cipher suites element by element and the repeated
+/// extensions byte by byte as they arrive. `ch_result` never reads it, so CH2's own errors win (server.rs's order).
 pub open spec fn cmp_flag(s: ChS) -> bool {
     match s.ch1 {
         None => false,
         Some(k) => {
-            let m = s.xb.l.bodies;
             ||| s.pre.subrange(2, 34) != k.random
             ||| s.sid != k.legacy_session_id
             ||| cm_ne(k.cipher_suites, s.csm.cm)
-            ||| l16_ne(Some(k.versions), l16_at(m, EXT_SUPPORTED_VERSIONS))
-            ||| l16_ne(k.groups, l16_at(m, EXT_SUPPORTED_GROUPS))
-            ||| l16_ne(Some(k.sig_algs), l16_at(m, EXT_SIGNATURE_ALGORITHMS))
-            ||| l16_ne(k.sig_algs_cert, l16_at(m, EXT_SIGNATURE_ALGORITHMS_CERT))
-            ||| al_ne(k.alpn, al_at(m))
-            ||| sn_ne(k.server_name, sn_at(m))
-            ||| tp_ne(k.transport_params, tp_at(m))
+            ||| s.xb.w.acc != k.exts
         },
     }
-}
-
-/// A u16 body's compare decides its typed field's inequality.
-proof fn lemma_ne_l16(env: ChEnv, x: Seq<SpecExt>, t: u16, r: Option<Seq<u16>>)
-    requires
-        is_l16(t),
-        l16_lp(env, t).r == opt_or(r),
-        spec_find(x, t) matches Some(d) ==> rfc_u16_vec(d, 2, l16_ce(t)) is Some,
-    ensures
-        l16_ne(r, l16_at(ext_bodies(env, x), t))
-            == (r != (match spec_find(x, t) { Some(d) => rfc_u16_vec(d, 2, l16_ce(t)), None => None })),
-{
-    lemma_l16_at(env, x, t);
-    if let Some(d) = spec_find(x, t) {
-        let l = rfc_u16_vec(d, 2, l16_ce(t))->Some_0;
-        lemma_lsum_hc(l16_lp(env, t), l);
-        lemma_cm_ne(opt_or(r), l);
-    }
-}
-
-/// Equal alpn bytes iff equal lists (both canonical).
-proof fn lemma_alpn_eq(d1: Seq<u8>, d2: Seq<u8>)
-    requires rfc_alpn(d1) is Some, rfc_alpn(d2) is Some,
-    ensures (d2 != alpn_bytes(rfc_alpn(d1)->Some_0)) == (rfc_alpn(d2) != rfc_alpn(d1)),
-{
-    lemma_alpn_canonical(d1);
-    lemma_alpn_canonical(d2);
-}
-
-proof fn lemma_ne_al(env: ChEnv, x: Seq<SpecExt>, r: Option<Seq<Seq<u8>>>, r1: Option<Seq<u8>>)
-    requires
-        r1 matches Some(d1) ==> rfc_alpn(d1) == r,
-        r1 is None ==> r is None,
-        al_ref(env) == (match r { Some(l) => alpn_bytes(l), None => seq![] }),
-        spec_find(x, EXT_ALPN) matches Some(d) ==> rfc_alpn(d) is Some,
-    ensures
-        al_ne(r, al_at(ext_bodies(env, x)))
-            == (r != (match spec_find(x, EXT_ALPN) { Some(d) => rfc_alpn(d), None => None })),
-{
-    lemma_al_at(env, x);
-    if let Some(d) = spec_find(x, EXT_ALPN) {
-        lemma_cm_ne(al_ref(env), d);
-        if let Some(d1) = r1 {
-            if r is Some {
-                lemma_alpn_eq(d1, d);
-            }
-        }
-    }
-}
-
-proof fn lemma_ne_sn(env: ChEnv, x: Seq<SpecExt>, r: Option<Seq<u8>>)
-    requires
-        sn_ref(env) == host_or(r),
-        spec_find(x, EXT_SERVER_NAME) matches Some(d) ==> rfc_server_name(d) is Some,
-    ensures
-        sn_ne(r, sn_at(ext_bodies(env, x)))
-            == (r != (match spec_find(x, EXT_SERVER_NAME) { Some(d) => rfc_server_name(d)->Some_0, None => None })),
-{
-    lemma_sn_at(env, x);
-    if let Some(d) = spec_find(x, EXT_SERVER_NAME) {
-        if let Some(h) = rfc_server_name(d)->Some_0 {
-            lemma_cm_ne(host_or(r), h);
-        }
-    }
-}
-
-proof fn lemma_ne_tp(env: ChEnv, x: Seq<SpecExt>, r: Seq<u8>)
-    requires
-        tp_ref(env) == r,
-        spec_find(x, EXT_QUIC_TRANSPORT_PARAMETERS) is Some,
-    ensures
-        tp_ne(r, tp_at(ext_bodies(env, x))) == (r != spec_find(x, EXT_QUIC_TRANSPORT_PARAMETERS)->Some_0),
-{
-    lemma_tp_at(env, x);
-    lemma_cm_ne(r, spec_find(x, EXT_QUIC_TRANSPORT_PARAMETERS)->Some_0);
-}
-
-/// CH1's alpn body, when it has one.
-pub open spec fn alpn_body(b1: Seq<u8>) -> Option<Seq<u8>> {
-    spec_find(rfc_ch_exts(rfc_ch_fields(b1)->Some_0), EXT_ALPN)
-}
-
-pub open spec fn kept_l16(k: ChKeptView, t: u16) -> Option<Seq<u16>> {
-    if t == EXT_SUPPORTED_VERSIONS { Some(k.versions) } else if t == EXT_SUPPORTED_GROUPS { k.groups }
-    else if t == EXT_SIGNATURE_ALGORITHMS { Some(k.sig_algs) } else { k.sig_algs_cert }
 }
 
 proof fn lemma_ch2_head(cfg: CfgTable, k: ChKeptView, body: Seq<u8>)
@@ -4390,90 +4235,129 @@ proof fn lemma_ch2_head(cfg: CfgTable, k: ChKeptView, body: Seq<u8>)
     lemma_cm_ne(k.cipher_suites, s.cs.list);
 }
 
-proof fn lemma_ch2_l16(cfg: CfgTable, k: ChKeptView, body: Seq<u8>, t: u16)
-    requires rfc_client_hello(body) is Ok, is_l16(t),
+/// The repeated extensions' bytes at a field layer's end.
+proof fn lemma_ch_raw(cfg: CfgTable, s: ChS, q: Seq<u8>)
+    requires ch_inv(cfg, s, q), ch_fields_ok(s),
     ensures
-        l16_ne(kept_l16(k, t), l16_at(ch_at(cfg, Some(k), body).xb.l.bodies, t))
-            == (kept_l16(k, t) != ch_l16(rfc_client_hello(body)->Ok_0, t)),
+        s.xb.w.acc == exts_raw(ch2_kept(rfc_ch_exts(rfc_ch_fields(q)->Some_0))),
+        exts_fit(rfc_ch_exts(rfc_ch_fields(q)->Some_0)),
+        s.xb.w.tp == spec_find(rfc_ch_exts(rfc_ch_fields(q)->Some_0), EXT_QUIC_TRANSPORT_PARAMETERS),
 {
-    hide(rfc_client_hello);
-    hide(ch_run);
-    lemma_ok_l16(body, t);
-    lemma_ch_ok_bodies(cfg, Some(k), body);
-    lemma_ne_l16(ChEnv { cfg, k: Some(k) }, ok_exts(body), t, kept_l16(k, t));
+    lemma_ch_fields(cfg, s, q);
+    reveal(ch_inv);
+    theorem_xb(ch_env(cfg, s), q.skip(ch_d3(s) as int));
 }
 
-proof fn lemma_ch2_l16s(cfg: CfgTable, k: ChKeptView, body: Seq<u8>)
+/// The machine's repeated-extension bytes at an accepted ClientHello's end.
+pub proof fn lemma_ch_ok_raw(cfg: CfgTable, ch1: Option<ChKeptView>, body: Seq<u8>)
     requires rfc_client_hello(body) is Ok,
-    ensures ({
-        let m = ch_at(cfg, Some(k), body).xb.l.bodies;
-        let c = rfc_client_hello(body)->Ok_0;
-        &&& l16_ne(Some(k.versions), l16_at(m, EXT_SUPPORTED_VERSIONS)) == (k.versions != c.versions)
-        &&& l16_ne(k.groups, l16_at(m, EXT_SUPPORTED_GROUPS)) == (k.groups != c.groups)
-        &&& l16_ne(Some(k.sig_algs), l16_at(m, EXT_SIGNATURE_ALGORITHMS)) == (k.sig_algs != c.sig_algs)
-        &&& l16_ne(k.sig_algs_cert, l16_at(m, EXT_SIGNATURE_ALGORITHMS_CERT)) == (k.sig_algs_cert != c.sig_algs_cert)
-    }),
+    ensures
+        ch_at(cfg, ch1, body).xb.w.acc == exts_raw(ch2_kept(ok_exts(body))),
+        exts_fit(ok_exts(body)),
+        ch_at(cfg, ch1, body).xb.w.tp == Some(rfc_client_hello(body)->Ok_0.transport_params),
 {
     hide(rfc_client_hello);
-    hide(ch_run);
-    lemma_ch2_l16(cfg, k, body, EXT_SUPPORTED_VERSIONS);
-    lemma_ch2_l16(cfg, k, body, EXT_SUPPORTED_GROUPS);
-    lemma_ch2_l16(cfg, k, body, EXT_SIGNATURE_ALGORITHMS);
-    lemma_ch2_l16(cfg, k, body, EXT_SIGNATURE_ALGORITHMS_CERT);
+    let s = ch_at(cfg, ch1, body);
+    lemma_ok_head(body);
+    lemma_ch_inv(cfg, ch1, body);
+    lemma_ch_fields(cfg, s, body);
+    lemma_ch_raw(cfg, s, body);
+    lemma_ok_sn_tp(body);
 }
 
-proof fn lemma_ch2_al(cfg: CfgTable, b1: Seq<u8>, body: Seq<u8>)
-    requires rfc_client_hello(b1) is Ok, rfc_client_hello(body) is Ok,
+/// Equal repeated extensions give equal typed extension fields (each is read from a type CH2 must repeat).
+proof fn lemma_ch2_typed(b1: Seq<u8>, body: Seq<u8>)
+    requires
+        rfc_client_hello(b1) is Ok,
+        rfc_client_hello(body) is Ok,
+        ch2_kept(ok_exts(b1)) == ch2_kept(ok_exts(body)),
     ensures ({
-        let k = kept_of(rfc_client_hello(b1)->Ok_0);
-        al_ne(k.alpn, al_at(ch_at(cfg, Some(k), body).xb.l.bodies)) == (k.alpn != rfc_client_hello(body)->Ok_0.alpn)
+        let a = rfc_client_hello(b1)->Ok_0;
+        let c = rfc_client_hello(body)->Ok_0;
+        &&& a.versions == c.versions
+        &&& a.groups == c.groups
+        &&& a.sig_algs == c.sig_algs
+        &&& a.sig_algs_cert == c.sig_algs_cert
+        &&& a.alpn == c.alpn
+        &&& a.server_name == c.server_name
+        &&& a.transport_params == c.transport_params
     }),
 {
     hide(rfc_client_hello);
-    hide(ch_run);
-    let k = kept_of(rfc_client_hello(b1)->Ok_0);
+    let (x1, x2) = (ok_exts(b1), ok_exts(body));
+    let ts = seq![EXT_SUPPORTED_VERSIONS, EXT_SUPPORTED_GROUPS, EXT_SIGNATURE_ALGORITHMS, EXT_SIGNATURE_ALGORITHMS_CERT];
+    assert forall|i: int| 0 <= i < 4 implies spec_find(x1, #[trigger] ts[i]) == spec_find(x2, ts[i]) && ch_l16(rfc_client_hello(b1)->Ok_0, ts[i]) == ch_l16(rfc_client_hello(body)->Ok_0, ts[i]) by {
+        lemma_find_kept(x1, ts[i]);
+        lemma_find_kept(x2, ts[i]);
+        lemma_ok_l16(b1, ts[i]);
+        lemma_ok_l16(body, ts[i]);
+    }
+    assert(ts[0] == EXT_SUPPORTED_VERSIONS && ts[1] == EXT_SUPPORTED_GROUPS);
+    assert(ts[2] == EXT_SIGNATURE_ALGORITHMS && ts[3] == EXT_SIGNATURE_ALGORITHMS_CERT);
+    lemma_find_kept(x1, EXT_ALPN);
+    lemma_find_kept(x2, EXT_ALPN);
+    lemma_find_kept(x1, EXT_SERVER_NAME);
+    lemma_find_kept(x2, EXT_SERVER_NAME);
+    lemma_find_kept(x1, EXT_QUIC_TRANSPORT_PARAMETERS);
+    lemma_find_kept(x2, EXT_QUIC_TRANSPORT_PARAMETERS);
     lemma_ok_al(b1);
     lemma_ok_al(body);
-    lemma_ch_ok_bodies(cfg, Some(k), body);
-    lemma_ne_al(ChEnv { cfg, k: Some(k) }, ok_exts(body), k.alpn, spec_find(ok_exts(b1), EXT_ALPN));
-}
-
-proof fn lemma_ch2_sn_tp(cfg: CfgTable, k: ChKeptView, body: Seq<u8>)
-    requires rfc_client_hello(body) is Ok,
-    ensures ({
-        let m = ch_at(cfg, Some(k), body).xb.l.bodies;
-        let c = rfc_client_hello(body)->Ok_0;
-        &&& sn_ne(k.server_name, sn_at(m)) == (k.server_name != c.server_name)
-        &&& tp_ne(k.transport_params, tp_at(m)) == (k.transport_params != c.transport_params)
-    }),
-{
-    hide(rfc_client_hello);
-    hide(ch_run);
-    let x = ok_exts(body);
+    lemma_ok_sn_tp(b1);
     lemma_ok_sn_tp(body);
-    lemma_ch_ok_bodies(cfg, Some(k), body);
-    lemma_ne_sn(ChEnv { cfg, k: Some(k) }, x, k.server_name);
-    lemma_ne_tp(ChEnv { cfg, k: Some(k) }, x, k.transport_params);
 }
 
-/// F5: with CH1 accepted and CH2 accepted, the compare flag CH2's machine sets (it starts with CH1's kept view)
-/// is exactly `!spec_same_except_shares`.
-pub proof fn theorem_ch2(cfg: CfgTable, b1: Seq<u8>, body: Seq<u8>)
+/// CH1's kept view, from CH1's run.
+pub proof fn theorem_ch_kept(cfg: CfgTable, b1: Seq<u8>)
     requires rfc_client_hello(b1) is Ok,
-    ensures rfc_client_hello(body) is Ok ==> (cmp_flag(ch_run(cfg, ch_init(Some(ch_kept(ch_run(cfg, ch_init(None), b1)))), body))
-        == !spec_same_except_shares(rfc_client_hello(b1)->Ok_0, rfc_client_hello(body)->Ok_0)),
+    ensures ch_kept(ch_run(cfg, ch_init(None), b1)) == kept_of(rfc_client_hello(b1)->Ok_0, ok_exts(b1)),
 {
     hide(rfc_client_hello);
     hide(ch_run);
     hide(ch_result);
     theorem_ch(cfg, b1);
-    let k = kept_of(rfc_client_hello(b1)->Ok_0);
-    assert(ch_kept(ch_run(cfg, ch_init(None), b1)) == k);
+    lemma_ch_ok_raw(cfg, None, b1);
+}
+
+/// CH2's repeated bytes differ from CH1's exactly when the extensions CH2 must repeat differ.
+proof fn lemma_ch2_raw(cfg: CfgTable, b1: Seq<u8>, k: ChKeptView, body: Seq<u8>)
+    requires
+        rfc_client_hello(b1) is Ok,
+        rfc_client_hello(body) is Ok,
+        k.exts == exts_raw(ch2_kept(ok_exts(b1))),
+    ensures (ch_at(cfg, Some(k), body).xb.w.acc != k.exts) == (ch2_kept(ok_exts(b1)) != ch2_kept(ok_exts(body))),
+{
+    hide(rfc_client_hello);
+    lemma_ch_ok_raw(cfg, None, b1);
+    lemma_ch_ok_raw(cfg, Some(k), body);
+    lemma_raw_eq(ok_exts(b1), ok_exts(body));
+}
+
+/// An accepted ClientHello's kept transport parameters are its own.
+pub proof fn lemma_kept_tp(cfg: CfgTable, b1: Seq<u8>)
+    requires rfc_client_hello(b1) is Ok,
+    ensures ch_kept(ch_run(cfg, ch_init(None), b1)).transport_params == rfc_client_hello(b1)->Ok_0.transport_params,
+{
+    theorem_ch_kept(cfg, b1);
+}
+
+/// F5: with CH1 accepted and CH2 accepted, the compare flag CH2's machine sets (it starts with CH1's kept view)
+/// is exactly `!spec_ch2_same`.
+pub proof fn theorem_ch2(cfg: CfgTable, b1: Seq<u8>, body: Seq<u8>)
+    requires rfc_client_hello(b1) is Ok,
+    ensures rfc_client_hello(body) is Ok ==> (cmp_flag(ch_run(cfg, ch_init(Some(ch_kept(ch_run(cfg, ch_init(None), b1)))), body))
+        == !spec_ch2_same(rfc_client_hello(b1)->Ok_0, ok_exts(b1), rfc_client_hello(body)->Ok_0, ok_exts(body))),
+{
+    hide(rfc_client_hello);
+    hide(ch_run);
+    hide(ch_result);
+    theorem_ch_kept(cfg, b1);
+    let k = kept_of(rfc_client_hello(b1)->Ok_0, ok_exts(b1));
     if rfc_client_hello(body) is Ok {
         lemma_ch2_head(cfg, k, body);
-        lemma_ch2_l16s(cfg, k, body);
-        lemma_ch2_al(cfg, b1, body);
-        lemma_ch2_sn_tp(cfg, k, body);
+        lemma_ch2_raw(cfg, b1, k, body);
+        if ch2_kept(ok_exts(b1)) == ch2_kept(ok_exts(body)) {
+            lemma_ch2_typed(b1, body);
+        }
     }
 }
 

@@ -25,6 +25,7 @@ pub const EXT_SERVER_NAME: u16 = 0;  // server_name
 pub const EXT_SUPPORTED_GROUPS: u16 = 10;  // supported_groups
 pub const EXT_SIGNATURE_ALGORITHMS: u16 = 13;  // signature_algorithms
 pub const EXT_ALPN: u16 = 16;  // application_layer_protocol_negotiation
+pub const EXT_PADDING: u16 = 21;  // padding (RFC 7685)
 pub const EXT_PRE_SHARED_KEY: u16 = 41;  // pre_shared_key
 pub const EXT_EARLY_DATA: u16 = 42;  // early_data
 pub const EXT_SUPPORTED_VERSIONS: u16 = 43;  // supported_versions
