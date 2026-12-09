@@ -672,6 +672,7 @@ fn flight_kx_b(
         }),
         old(b).n() - final(b).n() <= x_kx(),
 {
+    tick(Tracked(b), 32);
     if is_hrr_random_at(rand) {
         return Err(ALERT_INTERNAL_ERROR);
     }
