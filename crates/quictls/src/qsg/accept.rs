@@ -10,6 +10,8 @@ use super::events::*;
 use super::feed::*;
 use super::inv::*;
 use super::pipe::*;
+#[cfg(verus_keep_ghost)]
+use super::receive::lemma_settle_mono;
 use super::settle::*;
 use super::tls_step::*;
 use super::*;
@@ -18,7 +20,9 @@ use crate::api_spec::qs_step::*;
 use crate::api_spec::qs_view::SpecRand;
 #[cfg(verus_keep_ghost)]
 use crate::api::{qs_rand, x_qs_accept, x_qs_bytes};
-use crate::keys::initial_keys;
+use crate::keys::initial_keys_b;
+#[cfg(verus_keep_ghost)]
+use crate::keys::x_initial_keys;
 use crate::server::{Rand, TlsCall, MAX_FEED};
 use byteq::budget::{tick, Budget};
 use byteq::capvec::CapVec;
@@ -50,7 +54,9 @@ use quic::pipeline::rx_keys;
 use quic::protect::rfc_open_datagram;
 #[cfg(verus_keep_ghost)]
 use quic::recv_stream::event_views;
-use quic::tp::{serialize_server_params, TransportParams, MAX_SERVER_TP_LEN};
+use quic::tp::{serialize_server_params_c, TransportParams, MAX_SERVER_TP_LEN};
+#[cfg(verus_keep_ghost)]
+use quic::tp::x_tp_ser;
 use tls::config::ServerConfig;
 use tls::flight::Level;
 use tls::hs_exec::EV_CAP;
@@ -119,8 +125,11 @@ pub proof fn lemma_fresh_zero(c0: SpecConn)
     assert(event_views(c0.v_events_spec()) =~= Seq::<quic::recv_stream::SpecStreamEvent>::empty());
     lemma_unfold_v_crypto_backlog(c0);
     quic::crypto_stream::lemma_backlog3(c0.crypto.crx_i, c0.crypto.crx_h, c0.crypto.crx_1);
-    assert forall|k: PacketKind| #[trigger] c0.v_crypto_held(k) == 0 && c0.v_crypto_load(k) == 0 by {
+    assert forall|k: PacketKind| #[trigger] c0.v_crypto_held(k) == 0 by {
         lemma_unfold_v_crypto_held(c0, k);
+        lemma_unfold_v_crx_spec(c0, k);
+    }
+    assert forall|k: PacketKind| #[trigger] c0.v_crypto_load(k) == 0 by {
         lemma_unfold_v_crypto_load(c0, k);
         lemma_unfold_v_crx_spec(c0, k);
         c0.v_crx_spec(k).lemma_load();
@@ -151,9 +160,10 @@ pub proof fn lemma_fresh_core(v: SpecQuicServer)
     reveal(qsg_phase_ok);
 }
 
-/// `accept`'s charge past the connection: its parameters' getter, TLS's start, TLS's first step and `settle`.
+/// `accept`'s charge past the connection: its parameters' getter and encoding, TLS's start, TLS's first step and
+/// `settle`.
 pub open spec fn x_accept_run(d: nat) -> nat {
-    k_h3s() + tls::api::x_tls_new(MAX_SERVER_TP_LEN as nat) + x_tls_step(d) + x_settle(d)
+    k_h3s() + (MAX_SERVER_TP_LEN + 1) as nat + x_tp_ser() + tls::api::x_tls_new(MAX_SERVER_TP_LEN as nat) + x_tls_step(d) + x_settle(d)
 }
 
 /// `accept`'s ledger (ruling QSG-R2): the connection (`x_h3s_accept`) and the rest, or a refusal's empty events.
@@ -161,7 +171,7 @@ pub proof fn lemma_ledger_accept(d: nat)
     requires
         d <= MAX_UDP_PAYLOAD,
     ensures
-        x_h3s_accept(d) + x_accept_run(d) + 1 <= x_qs_accept(d),
+        x_initial_keys(MAX_CID_LEN as nat) + x_h3s_accept(d) + x_accept_run(d) + 1 <= x_qs_accept(d),
 {
     lemma_cost_floor(0, d, 0);
     lemma_h3s_cost_values();
@@ -179,14 +189,58 @@ pub proof fn lemma_ledger_accept(d: nat)
     assert(x_settle(d) == 0x203aaf000 + 0x919000 * d);
 }
 
+/// TLS's start costs more with more transport-parameter bytes.
+pub proof fn lemma_tls_new_mono(a: nat, c: nat)
+    requires
+        a <= c,
+    ensures
+        tls::api::x_tls_new(a) <= tls::api::x_tls_new(c),
+{
+    assert(tls::api::c_tls_byte() * (a + 1) <= tls::api::c_tls_byte() * (c + 1)) by (nonlinear_arith)
+        requires
+            a <= c,
+    ;
+}
+
 /// A refused datagram: the connection's attempt and the empty events.
 pub proof fn lemma_ledger_accept_refused(d: nat)
     ensures
-        x_h3s_accept(d) + 1 <= x_qs_accept(d),
+        x_initial_keys(MAX_CID_LEN as nat) + x_h3s_accept(d) + 1 <= x_qs_accept(d),
 {
     lemma_cost_floor(0, d, 0);
     lemma_h3s_cost_values();
     lemma_qs_cost_values();
+}
+
+/// A refused datagram's outcome: no connection, no event.
+pub proof fn lemma_refused_ok(d: Seq<u8>, path: PathId, now: u64, r: SpecRand, tp: TransportParams)
+    ensures
+        accepted_ok(d, path, now, r, tp, None, Seq::<AppEvent>::empty()),
+{
+    reveal(accepted_ok);
+}
+
+/// An accepted connection's outcome, from its witness.
+pub proof fn lemma_accepted_ok(
+    d: Seq<u8>,
+    path: PathId,
+    now: u64,
+    r: SpecRand,
+    tp: TransportParams,
+    q: SpecQuicServer,
+    ev: Seq<AppEvent>,
+    k: Seq<Option<SpecKeyPair>>,
+    c: SpecConn,
+    s1: SpecQuicServer,
+    s2: SpecQuicServer,
+)
+    requires
+        qs_ensures_accept(d, path, now, r, tp, Seq::empty(), ev, Some(q)),
+        crate::api_spec::qs_step::accept_mid(d, path, now, r, tp, q, ev, k, c, s1, s2),
+    ensures
+        accepted_ok(d, path, now, r, tp, Some(q), ev),
+{
+    reveal(accepted_ok);
 }
 
 impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C, T, H, S> {
@@ -221,11 +275,11 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
             old(b).n() - final(b).n() <= x_qs_accept(d@.len() as nat),
     {
         proof {
-            reveal(accepted_ok);
+            lemma_refused_ok(d@, path, now, qs_rand(*r), *tp);
             lemma_cost_floor(0, d@.len() as nat, 0);
             lemma_qs_cost_values();
         }
-        // The header's DCID and the Initial keys: off the budget (row sc-aead-cost).
+        // The header's DCID: its parse is off the budget (rows cat-C15-9b4, sc-budget-unticked: parse_header).
         let dcid = match initial_dcid(d) {
             Some(x) => x,
             None => {
@@ -237,12 +291,11 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
             tick(Tracked(b), 1);
             return (None, CapVec::new(0));
         }
-        let keys: [Option<KeyPair>; 3] = [Some(initial_keys(dcid.as_slice())), None, None];
-        let ghost k = keys.deep_view();
         proof {
-            lemma_h3s_cost_values();
-            assert(x_h3s_accept(d@.len() as nat) <= x_qs_accept(d@.len() as nat));
+            lemma_ledger_accept_refused(d@.len() as nat);
         }
+        let keys = Self::initial_slots(dcid.as_slice(), Tracked(b));
+        let ghost k = keys.deep_view();
         let s = match S::accept(d, path, now, &r.conn, tp, &keys, Tracked(b)) {
             Some(s) => s,
             None => {
@@ -258,19 +311,31 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
             lemma_accept_pipe(d@, path, now, r.conn@, *tp, k, c);
             lemma_ledger_accept(d@.len() as nat);
         }
-        let (q, ev, gs) = Self::accept_run(cfg, s, keys, d, now, r, Ghost(path), Ghost(*tp), Ghost(c),
+        let (q, ev, gs) = Self::start_tls(cfg, s, keys, d, now, r, Ghost(path), Ghost(*tp), Ghost(c),
             Tracked(b));
         let ghost s1 = gs@.0;
         let ghost s2 = gs@.1;
         proof {
-            assert(crate::api_spec::qs_step::accept_mid(d@, path, now, qs_rand(*r), *tp, q.view(), ev@, k, c, s1, s2));
+            lemma_accepted_ok(d@, path, now, qs_rand(*r), *tp, q.view(), ev@, k, c, s1, s2);
         }
         (Some(q), ev)
     }
 
+    /// The key slots of a fresh connection: the Initial keys of `dcid` (`initial_keys_b`), none at the other levels.
+    fn initial_slots(dcid: &[u8], Tracked(b): Tracked<&mut Budget>) -> (k: [Option<KeyPair>; 3])
+        requires
+            dcid@.len() <= MAX_CID_LEN,
+            old(b).n() >= x_initial_keys(MAX_CID_LEN as nat),
+        ensures
+            k.deep_view().len() == 3 && k.deep_view()[1] is None && k.deep_view()[2] is None,
+            old(b).n() - final(b).n() <= x_initial_keys(MAX_CID_LEN as nat),
+    {
+        [Some(initial_keys_b(dcid, Tracked(b))), None, None]
+    }
+
     /// `accept` past the connection `s`: TLS starts on its parameters, TLS's first step, then `settle`.
     #[verifier::spinoff_prover]
-    fn accept_run(
+    fn start_tls(
         cfg: &'a ServerConfig,
         s: S,
         keys: [Option<KeyPair>; 3],
@@ -313,10 +378,15 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
             lemma_cost_floor(s.mem_len(), 0, 0);
         }
         let lp = s.local_params(Tracked(b));
-        // The parameters' encoding: off the budget (row sc-aead-cost).
-        let mut tpb: Vec<u8> = Vec::new();
-        serialize_server_params(lp, &mut tpb);
-        let tls = T::new(cfg, tpb, Tracked(b));
+        // The buffer's slot writes (ruling R8).
+        tick(Tracked(b), (MAX_SERVER_TP_LEN + 1) as u64);
+        let mut tpb: CapVec<u8> = CapVec::new(MAX_SERVER_TP_LEN);
+        serialize_server_params_c(lp, &mut tpb, Tracked(b));
+        proof {
+            tpb.lemma_wf();
+            lemma_tls_new_mono(tpb@.len() as nat, MAX_SERVER_TP_LEN as nat);
+        }
+        let tls = T::new(cfg, tpb.into_vec(), Tracked(b));
         let mut q = QuicServerG {
             s,
             tls,
@@ -334,11 +404,16 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
         proof {
             lemma_fresh_core(s1);
             assert(accept_fresh(s1, c));
+            assert(s1.keys.len() == 3);
+            assert(held_ok_plus(c, d@.len() as nat));
+            assert(v_loads_ok(c));
         }
         q.tls_step(now, r, d.len(), Tracked(b));
         let ghost s2 = q.view();
         proof {
             lemma_ev_fed(s2.h3s.conn, c);
+            assert(qs_events(s2) <= d@.len());
+            lemma_settle_mono(qs_events(s2), d@.len() as nat);
         }
         let ev = q.settle(Tracked(b));
         proof {
