@@ -1536,3 +1536,18 @@ pub fn x_drv(m: &MirCrate, tp: &TPol, b: &Body, t: &Vec<Vec<XFact>>, rv: &Rvalue
 }
 
 } // verus!
+
+verus! {
+
+/// Take row `z` out of the table (leaving it empty), to grow it in place and put it back with `x_put_row`.
+pub fn x_take_row(t: &mut Vec<Vec<XFact>>, z: usize) -> (r: Vec<XFact>)
+    requires z < old(t)@.len(),
+    ensures r == old(t)@[z as int], final(t)@.len() == old(t)@.len(), final(t)@[z as int]@.len() == 0,
+        forall|y: int| 0 <= y < old(t)@.len() && y != z ==> final(t)@[y] == old(t)@[y],
+{
+    let mut n: Vec<XFact> = Vec::new();
+    std::mem::swap(&mut n, &mut t[z]);
+    n
+}
+
+} // verus!
