@@ -73,6 +73,7 @@ pub open spec fn pump_kept(c1: SpecConn, c0: SpecConn) -> bool {
     &&& c1.v_keeps_later(c0)
     &&& c1.v_out_log() == c0.v_out_log()
     &&& (c1.rs is Some) == (c0.rs is Some)
+    &&& conn_rec_kept(c0, c1)
 }
 
 pub proof fn lemma_pump_kept_refl(c: SpecConn)
@@ -80,6 +81,7 @@ pub proof fn lemma_pump_kept_refl(c: SpecConn)
         pump_kept(c, c),
 {
     lemma_keeps_later_refl(c);
+    reveal(conn_rec_kept);
 }
 
 pub proof fn lemma_pump_kept_trans(c2: SpecConn, c1: SpecConn, c0: SpecConn)
@@ -90,6 +92,7 @@ pub proof fn lemma_pump_kept_trans(c2: SpecConn, c1: SpecConn, c0: SpecConn)
         pump_kept(c2, c0),
 {
     lemma_keeps_later_trans(c2, c1, c0);
+    reveal(conn_rec_kept);
 }
 
 /// What `pump_kept` gives of `h3s_ensures_pump`'s connection clauses.
@@ -104,6 +107,7 @@ pub proof fn lemma_pump_kept_ensures(c1: SpecConn, c0: SpecConn)
         c1.v_live(PacketKind::OneRtt) == c0.v_live(PacketKind::OneRtt),
         c1.v_out_log() == c0.v_out_log(),
         (c1.rs is Some) == (c0.rs is Some),
+        conn_rec_kept(c0, c1),
 {
     lemma_keeps_later_crypto_kept(c1, c0);
     lemma_keeps_later_live_drained(c1, c0);
