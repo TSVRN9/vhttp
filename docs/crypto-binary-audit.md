@@ -402,6 +402,17 @@
   **Clean**: no conditional jump, cmov selector, setcc or memory index on a secret outside `tag_ne`'s verdict, and the base's branch on the scalar bit is gone. The read is the comparison against the base, the conditional listings of every changed function and whole reads of the three new ones; tier B as in the KX-COST and SIGN-COST records. Timing: not re-run (sanity measurement only, step 4a).
   Re-confirmed after merging phase-sc 38e02b07 (at 44e24fd0, whose crypto sources are those read): the per-function counts, the 7 functions whose conditional listing changed and the `U`/`I` diff are as above, against the base build (220 fns, digests equal to the tracked file); 222 fns.
 
+
+- **2026-12-09, CT-SHAPE.** `scripts/ct-binary.sh --update` now also writes `tools/ct-binary-shape.txt` from the build: per function `F <symbol> insns=N jcc=J` and one `<flag producer> | <jcc>` line per conditional jump (jump targets not printed). Check mode fails unless that file equals the build's, and fails unless every line that differs from the shape file at the previous digests commit appears here as a whole line, so the counts of a record are the build's, not typed. `--update` prints the lines to record. The first shape file has no earlier one to compare with (skipped once). Shape of the P-256 ladder, as generated at this commit (the scalar-bit branch of `docs/rca/2026-12-09-scalar-bit-branch.md` would show as a third jcc, `bt` flag producer, in `scalar_mult_ct`):
+
+```text
+F crypto::p256::scalar_mult_ct insns=414 jcc=2
+cmp %rcx,0x140(%rsp) | je
+cmp $0x20,%rcx | jne
+F crypto::p256::sel_pt insns=46 jcc=0
+F crypto::p256::point_add_ct insns=264 jcc=0
+```
+
 ## Timing tests (Phase 7a)
 
 `crates/crypto/tests/dudect.rs`, dudect-style, std only. Every target test is `#[ignore]`d: the tests run by hand and are not in `verify.sh`. crypto has no `libc` dev-dependency, so `taskset` does the pinning, and every result line prints the allowed CPUs and the load average. Pick a P-core (CPUs 0-3 on this machine):

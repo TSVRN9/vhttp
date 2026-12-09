@@ -1951,6 +1951,23 @@ rm "$tmp/cb/digests.txt"
 expect_fail "ct-binary: missing digest file" "ct-binary: no $tmp/cb/digests.txt" cb
 expect_fail "ct-binary: --digests without a file" "usage: ct-binary.sh" "$root/scripts/ct-binary.sh" --digests
 
+# ct-binary's shape record (--shape, --prev-shape, --audit FILE: canned files; the build is the real one): a hand-edited shape
+# file; the audit record with a retyped count, with the new header line, and without a changed fn's new listing line.
+cbs() { "$root/scripts/ct-binary.sh" --digests "$root/docs/crypto-binary-digests.txt" "$@"; }
+shp=$root/tools/ct-binary-shape.txt
+mkdir -p "$tmp/cbs"
+sed '1s/insns=[0-9]*/insns=0/' "$shp" > "$tmp/cbs/edited"
+expect_fail "ct-binary: a hand-edited shape file" "the shape of the object code differs from $tmp/cbs/edited" cbs --shape "$tmp/cbs/edited" --prev-shape "$shp"
+sed 's/^\(F crypto::p256::scalar_mult_ct insns=\)[0-9]*/\11/' "$shp" > "$tmp/cbs/prev"
+hdr=$(grep '^F crypto::p256::scalar_mult_ct ' "$shp")
+[ -n "$hdr" ] || die "ct-binary: the tracked shape file has no scalar_mult_ct header"
+{ cat "$root/docs/crypto-binary-audit.md"; echo "$hdr"; } > "$tmp/cbs/audit-ok"
+expect_pass "ct-binary: the changed fn's header in the record" cbs --prev-shape "$tmp/cbs/prev" --audit "$tmp/cbs/audit-ok"
+{ cat "$root/docs/crypto-binary-audit.md"; echo "$hdr" | sed 's/jcc=[0-9]*/jcc=99/'; } > "$tmp/cbs/audit-bad"
+expect_fail "ct-binary: a retyped count in the record" "are not in $tmp/cbs/audit-bad" cbs --prev-shape "$tmp/cbs/prev" --audit "$tmp/cbs/audit-bad"
+awk '!d && $1 != "F" { d = 1; next } 1' "$shp" > "$tmp/cbs/prev2"
+expect_fail "ct-binary: a listing line missing from the record" "are not in $root/docs/crypto-binary-audit.md" cbs --prev-shape "$tmp/cbs/prev2"
+
 # ct-structure (scripts/ct-structure.sh DIR: ct-binary's structural rules), each on a fresh copy of the real build's split
 # dump that the cb pass above left in target/ct-binary/ct-binary: a planted branch, cmov, setcc, loop and indirect jmp in
 # pow_step_ct (straight); select_n inlined into pow_step_ct (calls, callers); a second select_n caller and a second

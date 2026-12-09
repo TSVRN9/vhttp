@@ -28,6 +28,4 @@
   `straight crypto::p256::sel_pt` (no jcc, cmov or setcc), `calls crypto::p256::sel_pt crypto::bignum::ct_mask 1 eq`,
   `calls crypto::p256::scalar_mult_ct crypto::p256::sel_pt 1 eq`, `callers crypto::p256::sel_pt
   crypto::p256::scalar_mult_ct`, and ct_mask's callers include sel_pt. ct-inline-lint requires `#[inline(never)]` on
-  each fn the rules name. For the C1 part, the reading tool this task used (each conditional with its flag
-  producer, base against new, see the AEAD-COST Gate record) should become part of ct-binary's update step, so that a
-  record's counts come from the text; proposed, not done here (carryover rca-scalar-bit-branch).
+  each fn the rules name. For the C1 part (carryover rca-scalar-bit-branch, closed by CT-SHAPE): `scripts/ct-binary.sh --update` writes `tools/ct-binary-shape.txt` (per fn the instruction count, the jump count, each conditional jump with its flag producer, targets masked); check mode fails unless it equals the build's and unless every shape line that changed since the previous digests commit appears verbatim in docs/crypto-binary-audit.md, so a record's counts come from the build; scripts/gate-demos.sh covers a hand-edited shape file, a retyped count and a missing listing line. This regime is to be replaced by CT-ASM's Verus-proved checker.
