@@ -97,8 +97,8 @@ verus! {
 /// of our unidirectional streams (RFC 9114 §6.2), and with H3_GENERAL_PROTOCOL_ERROR (§8.1: a peer violation with no
 /// more specific code).
 pub open spec fn allowed_h3s_start_err(limit: u64, code: u64) -> bool {
-    &&& limit < MIN_PEER_UNI_STREAMS
-    &&& code == H3_GENERAL_PROTOCOL_ERROR
+    &&& limit < MIN_PEER_UNI_STREAMS  // rfc-quantity: limit: the peer's initial_max_streams_uni, which RFC 9114 §6.2 requires to allow three
+    &&& code == H3_GENERAL_PROTOCOL_ERROR  // rfc-quantity: code: the close code, H3_GENERAL_PROTOCOL_ERROR for a peer violation (RFC 9114 §8.1)
 }
 
 /// `allowed_h3s_start_err` is not vacuous: a peer that allows three unidirectional streams is not refused.

@@ -106,14 +106,20 @@ impl<C: ConnApi, H: H3Api> H3ServerApi for H3ServerG<C, H> {
     fn send_response(&mut self, id: u64, resp: &Response, fin: bool, Tracked(b): Tracked<&mut Budget>) -> (r: (
         Result<(), SendError>,
         CapVec<AppEvent>,
-    )) {
+    ))
+        ensures
+            r.0 matches Err(e) ==> allowed_h3s_send_err(old(self).view(), id, resp@, fin, e),
+    {
         H3ServerG::<C, H>::send_response(self, id, resp, fin, Tracked(b))
     }
 
     fn send_body(&mut self, id: u64, data: &[u8], fin: bool, Tracked(b): Tracked<&mut Budget>) -> (r: (
         Result<usize, SendError>,
         CapVec<AppEvent>,
-    )) {
+    ))
+        ensures
+            r.0 matches Err(e) ==> allowed_h3s_body_err(old(self).view(), id, data@, e),
+    {
         H3ServerG::<C, H>::send_body(self, id, data, fin, Tracked(b))
     }
 
