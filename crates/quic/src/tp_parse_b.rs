@@ -112,10 +112,11 @@ fn varint_at_w(b: &[u8], off: usize) -> (r: (Option<(usize, u64)>, Ghost<nat>))
     parse_varint_w(t)
 }
 
-/// `parse_transport_params` on the budget, at most `x_tp_parse(b.len())`. The extension is a TLS extension body, at
+/// `parse_transport_params` of a client's parameters (a server parses no other) on the budget, at most
+/// `x_tp_parse(b.len())`. The extension is a TLS extension body, at
 /// most 65535 octets (RFC 8446 §4.2, `extension_data<0..2^16-1>`).
 #[verifier::spinoff_prover]
-pub fn parse_transport_params_b(b: &[u8], from_client: bool, Tracked(bud): Tracked<&mut Budget>) -> (r: Result<
+pub fn parse_transport_params_b(b: &[u8], Tracked(bud): Tracked<&mut Budget>) -> (r: Result<
     TransportParams,
     u64,
 >)
@@ -124,11 +125,12 @@ pub fn parse_transport_params_b(b: &[u8], from_client: bool, Tracked(bud): Track
         old(bud).n() >= x_tp_parse(b@.len()),
     ensures
         match r {
-            Ok(t) => rfc_transport_params(b@, from_client) == Ok::<SpecTp, u64>(t@),
-            Err(e) => rfc_transport_params(b@, from_client) == Err::<SpecTp, u64>(e),
+            Ok(t) => rfc_transport_params(b@, true) == Ok::<SpecTp, u64>(t@),
+            Err(e) => rfc_transport_params(b@, true) == Err::<SpecTp, u64>(e),
         },
         // RFC 9000 §7.4, §18, §18.2, §20.1: a client's parameters are refused only as the RFC lets a server refuse them
-        r matches Err(e) ==> e == TRANSPORT_PARAMETER_ERROR && (from_client ==> allowed_tp_err(b@)),
+        r is Err ==> r == Err::<TransportParams, u64>(TRANSPORT_PARAMETER_ERROR),
+        r is Err ==> allowed_tp_err(b@),
         old(bud).n() - final(bud).n() <= x_tp_parse(b@.len()),
 {
     hide(rfc_varint_decode);
@@ -160,13 +162,13 @@ pub fn parse_transport_params_b(b: &[u8], from_client: bool, Tracked(bud): Track
             forall|x: u64| avl::has_key(set, x) == unk.contains(x),
             !tp_dup(unk),
             2 * unk.len() <= p,
-            rfc_transport_params(b@, from_client) == rfc_tp_from(b@, p as int, from_client, t@, seen, unk),
+            rfc_transport_params(b@, true) == rfc_tp_from(b@, p as int, true, t@, seen, unk),
         decreases b.len() - p,
     {
         proof {
             lemma_ht_tp(set);
         }
-        let ghost fr = rfc_tp_from(b@, p as int, from_client, t@, seen, unk);
+        let ghost fr = rfc_tp_from(b@, p as int, true, t@, seen, unk);
         // the step's 64 and the set's lookup and insert (at most 32 + 19 * 32): within the step's 704
         tick(Tracked(bud), 64);
         let (a1, Ghost(w1)) = varint_at_w(b, p);
@@ -205,7 +207,7 @@ pub fn parse_transport_params_b(b: &[u8], from_client: bool, Tracked(bud): Track
         }
         let s = r + len as usize;
         let v = slice_subrange(b, r, s);
-        let (ap, Ghost(wa)) = tp_apply(id, v, from_client, t, seen);
+        let (ap, Ghost(wa)) = tp_apply(id, v, true, t, seen);
         assert(1 + w1 + w2 + wa <= 64);
         proof {
             reveal(rfc_tp_from);
@@ -233,7 +235,7 @@ pub fn parse_transport_params_b(b: &[u8], from_client: bool, Tracked(bud): Track
             }
             if held {
                 proof {
-                    lemma_dup_err(b@, s as int, from_client, t@, seen, unk.push(id));
+                    lemma_dup_err(b@, s as int, true, t@, seen, unk.push(id));
                 }
                 proof {
                     lemma_exit_fits(b0 - bud.n(), p as nat, unk.len(), b@.len());
