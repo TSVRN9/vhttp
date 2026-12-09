@@ -352,6 +352,17 @@ pub proof fn lemma_tabs_all(m: MirCrate, pol: crate::policy::Policy, tp: TPol, t
     assert forall|j: int| 0 <= j < tabs.len() implies crate::taint_x::tab_ok(m, pol, tp, j as nat, #[trigger] tabs[j]) by {}
 }
 
+fn any_set(v: &Vec<bool>) -> bool {
+    let mut k: usize = 0;
+    while k < v.len()
+        decreases v.len() - k,
+    {
+        if v[k] { return true; }
+        k += 1;
+    }
+    false
+}
+
 /// Every dump's deep tables are closed and stand for the exec ones (opaque: the pipeline reads one dump's at a time).
 #[verifier::opaque]
 pub open spec fn deeps_ok(ms: Seq<MirCrate>, pol: crate::policy::Policy, tp: TPol, os: Seq<Vec<bool>>, dks: Seq<XDeep>, dts: Seq<DTabs>) -> bool {
@@ -376,8 +387,8 @@ pub proof fn lemma_deeps_len(ms: Seq<MirCrate>, pol: crate::policy::Policy, tp: 
 /// Every dump's deep tables, closed (`d_closed`); a dump whose fixpoint does not settle gets none (a `deep-unsettled`
 /// line) and the full table stands for it (`lemma_d_top`), so its fns are allowed only as the shallow test allows them.
 pub fn x_deep_all(ms: &Vec<MirCrate>, pol: &crate::policy::Policy, tp: &TPol, tbs: &Vec<Vec<crate::taint_x::FnTab>>, os: &Vec<Vec<bool>>,
-    out: &mut Vec<u8>) -> (r: (Vec<XDeep>, Ghost<Seq<DTabs>>))
-    requires tbs@.len() == ms@.len(), os@.len() == ms@.len(),
+    ts: &Vec<Vec<bool>>, hs: &Vec<Vec<bool>>, out: &mut Vec<u8>) -> (r: (Vec<XDeep>, Ghost<Seq<DTabs>>))
+    requires tbs@.len() == ms@.len(), os@.len() == ms@.len(), ts@.len() == ms@.len(), hs@.len() == ms@.len(),
         forall|x: int| 0 <= x < ms@.len() ==> #[trigger] crate::taint_dw::tabs_all(ms@[x], *pol, *tp, tbs@[x]@),
     ensures deeps_ok(ms@, *pol, *tp, os@, r.0@, r.1@),
 {
@@ -386,6 +397,7 @@ pub fn x_deep_all(ms: &Vec<MirCrate>, pol: &crate::policy::Policy, tp: &TPol, tb
     let mut y: usize = 0;
     while y < ms.len()
         invariant y <= ms@.len(), dks@.len() == y, dts.len() == y, tbs@.len() == ms@.len(), os@.len() == ms@.len(),
+            ts@.len() == ms@.len(), hs@.len() == ms@.len(),
             forall|x: int| 0 <= x < ms@.len() ==> #[trigger] crate::taint_dw::tabs_all(ms@[x], *pol, *tp, tbs@[x]@),
             forall|x: int| 0 <= x < y ==> #[trigger] d_closed(ms@[x], *pol, *tp, os@[x]@, dts[x]) && dk_ok(dks@[x], dts[x]),
         decreases ms.len() - y,
@@ -393,20 +405,38 @@ pub fn x_deep_all(ms: &Vec<MirCrate>, pol: &crate::policy::Policy, tp: &TPol, tb
         let m = &ms[y];
         let mut tm = crate::taint_kx::tym_new(m);
         proof { assert(crate::taint_dw::tabs_all(ms@[y as int], *pol, *tp, tbs@[y as int]@)); }
-        let dk = x_dtabs(m, pol, tp, &tbs[y], &os[y], DKMAX, DFUEL, &mut tm);
+        // a dump the secret reaches nowhere needs no deep tables (the deep test is asked only of reached fns)
+        let live = any_set(&ts[y]) || any_set(&hs[y]);
+        let dk = if live { x_dtabs(m, pol, tp, &tbs[y], &os[y], DKMAX, DFUEL, &mut tm) } else { None };
         let ghost dt = match &dk { Some(x) => dt_from(x.0@, x.1@, x.2@, x.3@), None => dtop(*m) };
-        if dk.is_none() {
-            proof { lemma_d_top(*m, *pol, *tp, os@[y as int]@); }
+        proof {
+            match &dk {
+                Some(x) => { assert(d_closed(*m, *pol, *tp, os@[y as int]@, dt)); assert(xis_wf(x.0@)); assert(dk_ok(dk, dt)); },
+                None => { lemma_d_top(*m, *pol, *tp, os@[y as int]@); },
+            }
+        }
+        if live && dk.is_none() {
             crate::text::put(out, b"deep-unsettled ");
             crate::text::put_clean(out, m.crate_name.as_slice());
             crate::text::put(out, b"\n");
         }
+        let ghost dks0 = dks@;
+        proof { assert(d_closed(*m, *pol, *tp, os@[y as int]@, dt) && dk_ok(dk, dt)); }
+        let ghost dts0 = dts;
         dks.push(dk);
         proof {
             dts = dts.push(dt);
             assert(dks@[y as int] == dk);
             assert forall|x: int| 0 <= x < y + 1 implies #[trigger] d_closed(ms@[x], *pol, *tp, os@[x]@, dts[x]) && dk_ok(dks@[x], dts[x]) by {
-                if x < y { assert(dts[x] == dts.drop_last()[x]); }
+                if x < y {
+                    assert(dts[x] == dts0[x]); assert(dks@[x] == dks0[x]);
+                    assert(d_closed(ms@[x], *pol, *tp, os@[x]@, dts0[x]));
+                    assert(dk_ok(dks0[x], dts0[x]));
+                } else {
+                    assert(dts[x] == dt); assert(dks@[x] == dk); assert(ms@[x] == *m);
+                    assert(d_closed(ms@[x], *pol, *tp, os@[x]@, dt));
+                    assert(dk_ok(dk, dt));
+                }
             }
         }
         y += 1;

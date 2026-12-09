@@ -14,7 +14,10 @@
   - The exec is proved to imply the spec, so it reproduced the spec's gap.
   - `lemma_dflow_kflow` relates the deep test to the shallow one only where the deep tables cover the shallow ones
     (`dcov`). An empty instance covers nothing, so the lemma is silent there.
-  - The prototype followed excluded fns' bodies with their callers' facts, which is why its counts did not show the gap.
+  - The prototype (`probe_deep2.rs`, plain Rust) had the same gap: only a followed callee got a context instance. Its
+    retire counts therefore rested on it: the 4 under R9-R13 and the 8 under R14 (CT-PROVE9 report, sh3/sh6/sh8). Every
+    one of those retired fns reads a value its excluded callers hand it. The first measurement with contexts for
+    excluded callees is the exec's, and it retires none of the 28.
 - **Class**: C12 TRUSTED SEMANTICS / TRANSLATOR UNFAITHFUL. A rule left out what the semantics does: an excluded fn's
   body runs with the arguments it is handed.
 - **Fix**: `d_call` is now `d_call_eff` (the effects, unchanged) plus a second conjunct. When the target is analysed and

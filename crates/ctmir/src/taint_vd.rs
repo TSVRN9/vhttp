@@ -1012,7 +1012,7 @@ pub fn taint_pipeline(dumps: &Vec<Vec<u8>>, tfile: &[u8], manifests: &Vec<Vec<u8
             crate::taint_dflow::lemma_tabs_all(ms@[x], pol, tp, tbs@[x]@, offs@[x]@, ts@[x]@.len());
         }
     }
-    let (dks, gd) = x_deep_all(&ms, &pol, &tp, &tbs, &os, &mut out);
+    let (dks, gd) = x_deep_all(&ms, &pol, &tp, &tbs, &os, &ts, &hs, &mut out);
     let ghost dts = gd@;
     let mut dused = false;
     let mut nreach: usize = 0;
