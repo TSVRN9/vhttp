@@ -3364,3 +3364,113 @@ pub fn x_backs_of(m: &MirCrate, b: &Body, args: &Vec<Operand>, dest: &Place, fy:
 }
 
 } // verus!
+
+verus! {
+
+/// Set block `bb`'s choice of instance `x` to `y`.
+pub fn x_set_cs(ins: &mut Vec<XInst>, x: usize, bb: usize, y: usize, ch: &mut bool)
+    requires x < old(ins)@.len(), bb < old(ins)@[x as int].cs@.len(),
+    ensures final(ins)@.len() == old(ins)@.len(), final(ins)@[x as int].cs@[bb as int] == y,
+        final(ins)@[x as int].cs@.len() == old(ins)@[x as int].cs@.len(),
+        final(ins)@[x as int].f == old(ins)@[x as int].f, final(ins)@[x as int].j == old(ins)@[x as int].j,
+        final(ins)@[x as int].ctx == old(ins)@[x as int].ctx,
+        forall|z: int| 0 <= z < old(ins)@.len() && z != x ==> final(ins)@[z] == old(ins)@[z],
+        *old(ch) ==> *final(ch), !*final(ch) ==> final(ins)@ == old(ins)@,
+{
+    if ins[x].cs[bb] == y { return; }
+    let mut c: Vec<usize> = Vec::new();
+    std::mem::swap(&mut c, &mut ins[x].cs);
+    c.set(bb, y);
+    std::mem::swap(&mut c, &mut ins[x].cs);
+    *ch = true;
+}
+
+pub open spec fn calls_req(ins: Seq<XInst>, byfn: Seq<Vec<usize>>, x: usize, bb: usize, j: usize) -> bool {
+    x < ins.len() && bb < ins[x as int].cs@.len() && xis_wf(ins) && byfn_ok(ins, byfn) && j < byfn.len()
+}
+
+/// A call to followed fn `j` (block `bb` of instance `x`, fn `i`, body `b`): pick its instance, write back its result
+/// and argument write-backs. When nothing changed, `follow_ok` holds of the table.
+pub fn x_call_follow(m: &MirCrate, tp: &TPol, b: &Body, ins: &mut Vec<XInst>, byfn: &mut Vec<Vec<usize>>, pb: &Vec<bool>,
+    x: usize, bb: usize, i: usize, j: usize, args: &Vec<Operand>, dest: &Place, nloc: usize, nblk: usize, kmax: usize, ch: &mut bool)
+    requires calls_req(old(ins)@, old(byfn)@, x, bb, j), pb_ok(*m, *tp, i as nat, pb@),
+    ensures xis_wf(final(ins)@), byfn_ok(final(ins)@, final(byfn)@), final(byfn)@.len() == old(byfn)@.len(), ins_keep(old(ins)@, final(ins)@),
+        *old(ch) ==> *final(ch),
+        !*final(ch) ==> xis_same(old(ins)@, final(ins)@) && follow_ok(*m, *tp, *b, xis_view(final(ins)@), xis_view(final(ins)@)[x as int].f,
+            i as nat, j as nat, final(ins)@[x as int].cs@[bb as int] as nat, args@, *dest),
+{
+    let ghost i0 = ins@;
+    proof { assert(xi_wf(ins@[x as int])); }
+    let pairs = x_arg_pairs(m, tp, b, &ins[x].f, args);
+    let cur = ins[x].cs[bb];
+    let mut c = false;
+    let y = x_pick(ins, byfn, j, &pairs, nloc, nblk, kmax, cur, &mut c);
+    let ghost i1 = ins@;
+    proof { assert(i1[x as int].cs == i0[x as int].cs); }
+    x_set_cs(ins, x, bb, y, &mut c);
+    let ghost i2 = ins@;
+    proof { assert(xi_wf(ins@[y as int])); }
+    let r0 = x_dret_node(m, b, args, dest, &ins[y].f, 0, false);
+    let backs = x_backs_of(m, b, args, dest, &ins[y].f);
+    let mut t = x_take_f(ins, x);
+    let ghost t0 = t;
+    proof { assert(xi_wf(i2[x as int])); }
+    x_call_writes(m, tp, b, &mut t, pb, i, args, dest, &r0, &backs, &mut c);
+    x_put_f(ins, x, t);
+    if c { *ch = true; }
+    proof {
+        assert forall|z: int| 0 <= z < ins@.len() implies xi_wf(#[trigger] ins@[z]) by {
+            if z != x as int { assert(ins@[z] == i2[z]); assert(xis_wf(i2)); } else { assert(xi_wf(i2[x as int])); }
+        }
+        assert forall|j2: int, w2: int| 0 <= j2 < byfn@.len() && 0 <= w2 < byfn@[j2]@.len() implies (#[trigger] byfn@[j2]@[w2]) < ins@.len() && ins@[byfn@[j2]@[w2] as int].j == j2 by {
+            assert(byfn_ok(i1, byfn@));
+        }
+        assert forall|z: int| 0 <= z < i0.len() implies (#[trigger] ins@[z]).j == i0[z].j && ins@[z].f@.len() == i0[z].f@.len()
+            && ins@[z].cs@.len() == i0[z].cs@.len() && ins@[z].ctx@.len() == i0[z].ctx@.len() by {
+            assert(i1[z].f == i0[z].f);
+            if z == x as int { assert(xt_ext(t0@, t@)); }
+        }
+        if !c {
+            // every step stood still
+            assert(xis_same(i0, i1));
+            assert(i2 == i1);
+            assert(xt_same(t0@, t@));
+            lemma_same_view(t0@, t@);
+            assert(xis_view(ins@) =~= xis_view(i2)) by {
+                assert forall|z: int| 0 <= z < ins@.len() implies xis_view(ins@)[z] == xis_view(i2)[z] by { if z != x as int { assert(ins@[z] == i2[z]); } }
+            }
+            let v = xis_view(ins@);
+            assert(v == xis_view(i0));
+            let f = v[x as int].f;
+            assert(f == xt_view(i0[x as int].f@));
+            assert(f == xt_view(t@));
+            assert(v[y as int].f == xt_view(i2[y as int].f@));
+            // the context holds every argument pair
+            assert forall|k: int, h: DF| 0 <= k < args@.len() && #[trigger] dop(*m, *tp, *b, f, i as nat, args@[k]).contains(h) && dsk(h.k)
+                implies cheld(v[y as int].ctx[k], (h.p, h.k)) by {
+                let q = choose|q: int| 0 <= q < pairs@[k]@.len() && (#[trigger] pairs@[k]@[q]).0@ == h.p && pairs@[k]@[q].1 == h.k;
+                assert(ctx_covers(i1[y as int].ctx@, pairs@));
+                assert(cheld(xc_view(i1[y as int].ctx@[k]@), (pairs@[k]@[q].0@, pairs@[k]@[q].1)));
+                assert(v[y as int].ctx[k] == xc_view(i1[y as int].ctx@[k]@));
+            }
+            let fy = v[y as int].f;
+            lemma_dwr_sub(*m, *tp, f, i as nat, dest.local as nat, dpath(*m, *b, *dest), wpun(*m, *b, *dest), dloc(*m, *b, f, i as nat, *dest),
+                dloc(*m, *b, f, i as nat, *dest), dret(*m, *b, args@, *dest, fy, dnode(fy, 0)), xs_view(r0@));
+            assert forall|k: int| 0 <= k < args@.len() implies match #[trigger] args@[k] {
+                Operand::Copy(q) => dwrite(*m, *tp, *b, f, i as nat, q, dret(*m, *b, args@, *dest, fy, dback_set(fy, (k + 1) as nat))),
+                Operand::Move(q) => dwrite(*m, *tp, *b, f, i as nat, q, dret(*m, *b, args@, *dest, fy, dback_set(fy, (k + 1) as nat))),
+                _ => true,
+            } by {
+                match args@[k] {
+                    Operand::Copy(q) => lemma_dwr_sub(*m, *tp, f, i as nat, q.local as nat, dpath(*m, *b, q), wpun(*m, *b, q), dloc(*m, *b, f, i as nat, q),
+                        dloc(*m, *b, f, i as nat, q), dret(*m, *b, args@, *dest, fy, dback_set(fy, (k + 1) as nat)), xs_view(backs@[k]@)),
+                    Operand::Move(q) => lemma_dwr_sub(*m, *tp, f, i as nat, q.local as nat, dpath(*m, *b, q), wpun(*m, *b, q), dloc(*m, *b, f, i as nat, q),
+                        dloc(*m, *b, f, i as nat, q), dret(*m, *b, args@, *dest, fy, dback_set(fy, (k + 1) as nat)), xs_view(backs@[k]@)),
+                    _ => {},
+                }
+            }
+        }
+    }
+}
+
+} // verus!
