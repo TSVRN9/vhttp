@@ -171,6 +171,37 @@ pub open spec fn dpre(a: Seq<DStep>, b: Seq<DStep>) -> bool { a.len() <= b.len()
 
 pub open spec fn has_deref(s: Seq<DStep>) -> bool { exists|j: int| 0 <= j < s.len() && s[j] == DStep::Deref }
 
+/// Apartness is symmetric.
+pub proof fn lemma_ddisj_sym(m: MirCrate, a: Seq<DStep>, b: Seq<DStep>)
+    ensures ddisj(m, a, b) == ddisj(m, b, a),
+{
+    if ddisj(m, a, b) {
+        let j = choose|j: int| 0 <= j < a.len() && j < b.len() && a.take(j) == b.take(j) && #[trigger] fsep(m, a[j], b[j]);
+        assert(fsep(m, b[j], a[j]));
+    }
+    if ddisj(m, b, a) {
+        let j = choose|j: int| 0 <= j < b.len() && j < a.len() && b.take(j) == a.take(j) && #[trigger] fsep(m, b[j], a[j]);
+        assert(fsep(m, a[j], b[j]));
+    }
+}
+
+/// A path overlaps every extension of it (a fact at a path covers the subtree below it).
+pub proof fn lemma_dpre_dov(m: MirCrate, a: Seq<DStep>, b: Seq<DStep>)
+    requires dpre(a, b),
+    ensures dov(m, a, b),
+{
+    assert forall|j: int| 0 <= j < a.len() && j < b.len() && a.take(j) == b.take(j) implies !#[trigger] fsep(m, a[j], b[j]) by {
+        assert(b.take(a.len() as int)[j] == b[j]);
+    }
+}
+
+/// Cutting is idempotent, and a cut path is a prefix of the path.
+pub proof fn lemma_dcut(s: Seq<DStep>)
+    ensures dcut(dcut(s)) == dcut(s), dpre(dcut(s), s), dcut(s).len() <= dlim(),
+{
+    if s.len() > dlim() { assert(s.take(dcut(s).len() as int) == dcut(s)); } else { assert(s.take(s.len() as int) == s); }
+}
+
 // ------------------------------------------------------------------ facts
 
 /// A fact's source: the secret (`src`), or kind `k` at path `p` of local `l` on entry (a parameter; for a link, the
