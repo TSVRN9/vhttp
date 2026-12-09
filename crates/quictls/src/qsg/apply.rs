@@ -357,7 +357,10 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
             final(self).view().h3s.conn.v_crypto_kept(old(self).view().h3s.conn),
             v_fed_kept(final(self).view().h3s.conn, old(self).view().h3s.conn),
             final(self).view().h3s.conn.v_out_log() == old(self).view().h3s.conn.v_out_log(),
-            ok ==> final(self).view().level is OneRtt,
+            final(self).view().h3s.conn.v_crypto_end_spec(PacketKind::Initial) == old(self).view().h3s.conn.v_crypto_end_spec(
+                PacketKind::Initial,
+            ),
+            ok ==> final(self).view().level is OneRtt && final(self).view().h3s.conn.v_live(PacketKind::OneRtt),
             !ok ==> final(self).view().level == old(self).view().level,
             ok == (final(self).view().h3s.conn.v_phase_spec() is Open),
             // Acceptance (rule 5): a stop only for `v_complete_refusal`, with INTERNAL_ERROR.

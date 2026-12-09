@@ -219,6 +219,114 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
             reveal(apply_inv);
         }
     }
+
+    /// `PeerParams` at index `i`.
+    #[verifier::spinoff_prover]
+    fn ev_params(&mut self, tp: &Vec<u8>, now: u64, Ghost(s): Ghost<SpecQuicServer>,
+        Ghost(dv): Ghost<Seq<SpecTlsEvent>>, Ghost(i): Ghost<int>, Tracked(b): Tracked<&mut Budget>) -> (ok: bool)
+        requires
+            old(self).s.wf(),
+            0 <= i < dv.len(),
+            dv[i] == SpecTlsEvent::PeerParams(tp@),
+            events_ok(s, dv),
+            apply_inv(s, old(self).view(), dv, i),
+            old(b).n() >= u_ev(),
+        ensures
+            final(self).s.wf(),
+            final(self).tls == old(self).tls,
+            final(self).stash == old(self).stash,
+            ok ==> apply_inv(s, final(self).view(), dv, i + 1),
+            !ok ==> apply_stop(s, final(self).view(), dv),
+            old(b).n() - final(b).n() <= u_ev(),
+    {
+        let ghost v0 = self.view();
+        let ghost c0 = v0.h3s.conn;
+        proof {
+            reveal(apply_inv);
+            lemma_h3s_cost_values();
+            self.s.lemma_wf();
+            assert forall|j: int| 0 <= j < i implies !(#[trigger] dv[j] is PeerParams) by {
+                if dv[j] is PeerParams {
+                    assert(dv[i] is PeerParams);
+                }
+            }
+            assert(no_pp_before(dv, i));
+            assert(dv[i] is PeerParams);
+            assert(!c0.v_peer_tp_known_spec());
+            // Open and not known: not complete (`conn_inv`), so the identities are `s`'s.
+            assert(!c0.v_live(PacketKind::OneRtt));
+            assert(ids_kept(c0, s.h3s.conn));
+        }
+        let ok = self.on_params(tp, now, Tracked(b));
+        proof {
+            let c = self.view().h3s.conn;
+            self.s.lemma_wf();
+            lemma_base_elim(c, c0);
+            lemma_fed_kept_trans(c, c0, s.h3s.conn);
+            assert(!no_pp_before(dv, i + 1)) by {
+                assert(0 <= i < i + 1 && dv[i] is PeerParams);
+            }
+            if !ok {
+                lemma_unfold_v_client_scid_spec(c0);
+                lemma_unfold_v_client_scid_spec(s.h3s.conn);
+                assert(v_tp_refusal(c0, tp@) == v_tp_refusal(s.h3s.conn, tp@));
+                assert(0 <= i < dv.len() && dv[i] is PeerParams && v_tp_refusal(s.h3s.conn, dv[i]->PeerParams_0));
+                assert(v_apply_refusal(s, dv, TRANSPORT_PARAMETER_ERROR));
+            }
+            reveal(apply_inv);
+        }
+        ok
+    }
+
+    /// `Complete` at index `i`.
+    #[verifier::spinoff_prover]
+    fn ev_complete(&mut self, now: u64, r: &Rand, Ghost(s): Ghost<SpecQuicServer>,
+        Ghost(dv): Ghost<Seq<SpecTlsEvent>>, Ghost(i): Ghost<int>, Tracked(b): Tracked<&mut Budget>) -> (ok: bool)
+        requires
+            old(self).s.wf(),
+            0 <= i < dv.len(),
+            dv[i] is Complete,
+            apply_inv(s, old(self).view(), dv, i),
+            old(b).n() >= u_ev(),
+        ensures
+            final(self).s.wf(),
+            final(self).tls == old(self).tls,
+            final(self).stash == old(self).stash,
+            ok ==> apply_inv(s, final(self).view(), dv, i + 1),
+            !ok ==> apply_stop(s, final(self).view(), dv),
+            old(b).n() - final(b).n() <= u_ev(),
+    {
+        let ghost v0 = self.view();
+        let ghost c0 = v0.h3s.conn;
+        proof {
+            reveal(apply_inv);
+            self.s.lemma_wf();
+            assert(v_spec_key_events(dv).1);
+        }
+        let ok = self.on_complete(now, r, Tracked(b));
+        proof {
+            let c = self.view().h3s.conn;
+            self.s.lemma_wf();
+            lemma_kept_elim(c, c0);
+            lemma_fed_kept_trans(c, c0, s.h3s.conn);
+            assert(no_pp_before(dv, i + 1) == no_pp_before(dv, i)) by {
+                if no_pp_before(dv, i) {
+                    assert forall|j: int| 0 <= j < i + 1 implies !(#[trigger] dv[j] is PeerParams) by {}
+                }
+            }
+            if !ok {
+                // Not complete and lacking the parameters: no `PeerParams` came before, so the facts are `s`'s.
+                assert(no_pp_before(dv, i));
+                assert(ids_kept(c0, s.h3s.conn));
+                assert(v_complete_refusal(s.h3s.conn));
+                assert(0 <= i < dv.len() && dv[i] is Complete && (forall|j: int| 0 <= j < i ==> !(dv[j] is PeerParams))
+                    && v_complete_refusal(s.h3s.conn));
+                assert(v_apply_refusal(s, dv, INTERNAL_ERROR));
+            }
+            reveal(apply_inv);
+        }
+        ok
+    }
 }
 
 } // verus!
