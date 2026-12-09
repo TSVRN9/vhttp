@@ -85,6 +85,10 @@ fn tp_errors() {
     assert_eq!(client(&hex("0901 00 09088000000000000001")), Err(TPE));
     assert_eq!(client(&hex("0908d000000000000001")), Err(TPE));
     assert_eq!(client(&hex("0e00")), Err(TPE));
+    // A duplicate unknown ID (RFC 9000 s7.4), adjacent or apart, equal values or not.
+    assert_eq!(client(&hex("1b00 1b00")), Err(TPE));
+    assert_eq!(client(&hex("1b01aa 2c00 1b01bb")), Err(TPE));
+    assert_eq!(client(&hex("1b00 2c00 1b00")), Err(TPE));
 }
 
 #[test]
