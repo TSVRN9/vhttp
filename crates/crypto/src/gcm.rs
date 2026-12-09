@@ -672,7 +672,7 @@ pub(crate) fn gctr_write(
         c = c.wrapping_add(1);
         off += n;
         proof {
-            work = work + 1 + wc + we + n + wk;
+            work = work + 1 + wc + we + n as nat + wk;
             nb = nb + 1;
         }
     }

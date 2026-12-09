@@ -179,37 +179,37 @@ proof fn bv_xtime(b: u8) by (bit_vector)
 
 // Work units (AEAD-COST ruling AEAD-R2: one per loop iteration). Private, so no exported symbol is added to crypto's
 // digest-pinned object code; the public fns state their bounds as literals.
-spec fn c_gmul() -> nat {
+pub(crate) open spec fn c_gmul() -> nat {
     8
 }
 
 // 13 multiplies (sbox_ct's addition chain).
-spec fn c_sbox() -> nat {
+pub(crate) open spec fn c_sbox() -> nat {
     104
 }
 
 // 16 S-boxes and their iterations.
-spec fn c_sub_bytes() -> nat {
+pub(crate) open spec fn c_sub_bytes() -> nat {
     1680
 }
 
 // 16 iterations, two multiplies each.
-spec fn c_mix_columns() -> nat {
+pub(crate) open spec fn c_mix_columns() -> nat {
     272
 }
 
 // One round of encrypt_rk's loop: its iteration, SubBytes, ShiftRows (16), MixColumns, AddRoundKey (16).
-spec fn c_round() -> nat {
+pub(crate) open spec fn c_round() -> nat {
     1985
 }
 
 // encrypt_rk: the initial AddRoundKey (16), 9 rounds, the final round without MixColumns.
-spec fn c_encrypt() -> nat {
+pub(crate) open spec fn c_encrypt() -> nat {
     19593
 }
 
 // expand_key: the 16 key bytes, then 40 words, each with at most 4 S-boxes.
-spec fn c_expand() -> nat {
+pub(crate) open spec fn c_expand() -> nat {
     16696
 }
 

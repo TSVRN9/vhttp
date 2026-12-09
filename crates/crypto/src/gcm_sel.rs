@@ -300,7 +300,7 @@ pub fn aes128_gcm_seal_sel(key: &[u8], nonce: &[u8], w: &[u8], lo: usize, d: u8)
     let (t3, Ghost(w3)) = gcm_tag_exec(&rk, Ghost(key@), nonce, vstd::slice::slice_subrange(w, 0, lo + 4), vstd::slice::slice_subrange(ys, 0, n - 3));
     let (t, Ghost(ws)) = sel_block(&m, Ghost(d), &t0, &t1, &t2, &t3);
     // the key schedule, the shift, y's n + 1, GCTR, the four tags, the selection, out's allocation
-    let ghost mut work: nat = wr + wx + (n + 1) + wg + w0 + w1 + w2 + w3 + ws + 1;
+    let ghost mut work: nat = wr + wx + (n as nat + 1) + wg + w0 + w1 + w2 + w3 + ws + 1;
     proof {
         assert(work <= 1271 * e + 193917 - e - 16);
         assert(ys@.subrange(0, n - d) =~= y@.take(pt.len() as int));
@@ -438,7 +438,7 @@ pub fn aes128_gcm_open_sel(key: &[u8], nonce: &[u8], w: &[u8], lo: usize, d: u8)
         assert(y@.take(y@.len() - d) == gctr(key@, icb, c));
     }
     // y's allocation counts its n + 1 slots
-    (Some(p), Ghost(wt + wx + (n + 1) + wg + wk))
+    (Some(p), Ghost((wt + wx + (n as nat + 1) + wg + wk) as nat))
 }
 
 } // verus!
