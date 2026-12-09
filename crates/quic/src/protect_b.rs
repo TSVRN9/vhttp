@@ -103,6 +103,30 @@ pub fn protect_datagram_w(d: &OutDatagram, keys: &[Option<KeyPair>; 3], out: &mu
     protect_kept_c(d, keys, out)
 }
 
+/// One step of `protect_kept_c`'s loop: the prefix through packet `i` and its length.
+proof fn lemma_kept_step(ps: Seq<SpecOutPacket>, kd: Seq<Option<SpecKeyPair>>, i: int)
+    requires
+        0 <= i < ps.len(),
+        forall|j: int| 0 <= j < ps.len() ==> protect_ok(#[trigger] ps[j]),
+    ensures
+        ps.take(i + 1).drop_last() == ps.take(i),
+        ps.take(i + 1).last() == ps[i],
+        protect_keyed(ps.take(i), kd).len() <= packets_len(ps.take(i)),
+        packets_len(ps.take(i + 1)) <= packets_len(ps),
+        packets_len(ps.take(i + 1)) == packets_len(ps.take(i)) + out_packet_len(ps[i]),
+{
+    hide(rfc_protect);
+    hide(protect_ok);
+    assert(ps.take(i + 1).drop_last() =~= ps.take(i));
+    let q = ps.take(i);
+    assert forall|j: int| 0 <= j < q.len() implies protect_ok(#[trigger] q[j]) by {
+        assert(q[j] == ps[j]);
+    }
+    lemma_keyed_len(q, kd);
+    lemma_packets_len_prefix(ps, i + 1);
+    reveal(packets_len);
+}
+
 /// Pass 2 of `protect_datagram_w`.
 #[verifier::spinoff_prover]
 fn protect_kept_c(d: &OutDatagram, keys: &[Option<KeyPair>; 3], out: &mut CapVec<u8>) -> (w: Ghost<nat>)
@@ -143,22 +167,12 @@ fn protect_kept_c(d: &OutDatagram, keys: &[Option<KeyPair>; 3], out: &mut CapVec
         assert(ps[i as int] == p@);
         let si = sidx(p.kind);
         assert(kd[si as int] == keys@[si as int].deep_view());
-        assert(ps.take(i + 1).drop_last() =~= ps.take(i as int));
-        assert(ps.take(i + 1).last() == ps[i as int]);
         proof {
-            let q = ps.take(i as int);
-            assert forall|j: int| 0 <= j < q.len() implies protect_ok(#[trigger] q[j]) by {
-                assert(q[j] == ps[j]);
-            }
-            lemma_keyed_len(q, kd);
-            lemma_packets_len_prefix(ps, i + 1);
-            reveal(packets_len);
-            assert(packets_len(ps.take(i + 1)) == packets_len(q) + out_packet_len(ps[i as int]));
+            lemma_kept_step(ps, kd, i as int);
         }
         match &keys[si] {
             Some(kp) => {
                 assert(protect_ok(ps[i as int]));
-                let ghost l0 = out@.len();
                 let Ghost(wp) = protect_c(p, &kp.tx, out);
                 proof {
                     work = work + wp;

@@ -206,6 +206,63 @@ fn keep_sel(y: &[u8], m: &[u8; 4], Ghost(d): Ghost<u8>) -> (x: (Vec<u8>, Ghost<n
     (x, Ghost(work))
 }
 
+/// The sum of `aes128_gcm_seal_sel`'s callees' work before its output loops (private: no object code).
+proof fn lemma_seal_work(e: int, lo: int, n: int, wr: nat, wx: nat, wg: nat, w0: nat, w1: nat, w2: nat, w3: nat, ws: nat)
+    requires
+        n == e - lo - 1,
+        0 <= lo,
+        lo + 4 <= e,
+        wr <= c_expand(),
+        wx == e - lo,
+        wg <= c_gctr_w(n),
+        w0 <= c_tag_w((lo + 1) + n),
+        w1 <= c_tag_w((lo + 2) + (n - 1)),
+        w2 <= c_tag_w((lo + 3) + (n - 2)),
+        w3 <= c_tag_w((lo + 4) + (n - 3)),
+        ws == 16,
+    ensures
+        wr + wx + (n + 1) + wg + w0 + w1 + w2 + w3 + ws + 1 + e + 16 <= 1300 * e + 200000,
+{
+    reveal(c_gctr_w);
+    reveal(c_tag_w);
+}
+
+/// `aes128_gcm_open_sel`'s work at its early return: the key schedule, the four tags, the selection, the compare
+/// (private: no object code).
+proof fn lemma_open_work_tag(l: int, lo: int, n: int, wr: nat, w0: nat, w1: nat, w2: nat, w3: nat, ws: nat, wn: nat)
+    requires
+        n == l - 16 - lo - 1,
+        0 <= lo,
+        lo + 20 <= l,
+        wr <= c_expand(),
+        w0 <= c_tag_w((lo + 1) + n),
+        w1 <= c_tag_w((lo + 2) + (n - 1)),
+        w2 <= c_tag_w((lo + 3) + (n - 2)),
+        w3 <= c_tag_w((lo + 4) + (n - 3)),
+        ws == 16,
+        wn == 16,
+    ensures
+        wr + w0 + w1 + w2 + w3 + ws + wn <= 1300 * l + 200000 - (1232 * l + 18413),
+{
+    reveal(c_tag_w);
+}
+
+/// `aes128_gcm_open_sel`'s work at its last return: then the shift, y's n + 1, GCTR and the keep (private).
+proof fn lemma_open_work(l: int, lo: int, n: int, wt: nat, wx: nat, wg: nat, wk: nat)
+    requires
+        n == l - 16 - lo - 1,
+        0 <= lo,
+        lo + 20 <= l,
+        wt <= 1300 * l + 200000 - (1232 * l + 18413),
+        wx == l - 16 - lo,
+        wg <= c_gctr_w(n),
+        wk == n + 1,
+    ensures
+        wt + wx + (n + 1) + wg + wk <= 1300 * l + 200000,
+{
+    reveal(c_gctr_w);
+}
+
 /// SP 800-38D §6.5: GCTR is bytewise, so the GCTR of a prefix is the prefix of the GCTR.
 pub proof fn lemma_gctr_prefix(key: Seq<u8>, icb: Seq<u8>, a: Seq<u8>, b: Seq<u8>)
     ensures
@@ -302,7 +359,7 @@ pub fn aes128_gcm_seal_sel(key: &[u8], nonce: &[u8], w: &[u8], lo: usize, d: u8)
     // the key schedule, the shift, y's n + 1, GCTR, the four tags, the selection, out's allocation
     let ghost mut work: nat = wr + wx + (n as nat + 1) + wg + w0 + w1 + w2 + w3 + ws + 1;
     proof {
-        assert(work <= 1271 * e + 193917 - e - 16);
+        lemma_seal_work(e as int, lo as int, n as int, wr, wx, wg, w0, w1, w2, w3, ws);
         assert(ys@.subrange(0, n - d) =~= y@.take(pt.len() as int));
         assert(w@.subrange(0, s as int) =~= w@.take(s as int));
         assert(t@ == gcm_tag(key@, nonce@, w@.take(s as int), c));
@@ -320,7 +377,6 @@ pub fn aes128_gcm_seal_sel(key: &[u8], nonce: &[u8], w: &[u8], lo: usize, d: u8)
             ys@.len() == n,
             i <= e,
             out@.len() == i,
-            work + e - i <= 1271 * e + 193917 - 16,
             forall|k: int| 0 <= k < i ==> #[trigger] out@[k] == if k < s { w@[k] } else { ys@[k - s] },
         decreases e - i,
     {
@@ -331,14 +387,10 @@ pub fn aes128_gcm_seal_sel(key: &[u8], nonce: &[u8], w: &[u8], lo: usize, d: u8)
         let b = sel4(&m, Ghost(d), a0, a1, a2, a3);
         out.push(b);
         i += 1;
-        proof {
-            work = work + 1;
-        }
     }
     let mut j: usize = 0;
     while j < 16
         invariant
-            work + 16 - j <= 1271 * e + 193917,
             e + 16 <= usize::MAX,
             out@.len() == e + j,
             j <= 16,
@@ -348,11 +400,10 @@ pub fn aes128_gcm_seal_sel(key: &[u8], nonce: &[u8], w: &[u8], lo: usize, d: u8)
     {
         out.push(t[j]);
         j += 1;
-        proof {
-            work = work + 1;
-        }
     }
     proof {
+        // one unit per iteration of the two loops above: e, then 16
+        work = (work + e + 16) as nat;
         assert(c.len() == e - s);
         let want = w@.take(s as int) + (c + t@);
         assert forall|k: int| 0 <= k < e + 16 implies #[trigger] out@[k] == want[k] by {
@@ -415,6 +466,9 @@ pub fn aes128_gcm_open_sel(key: &[u8], nonce: &[u8], w: &[u8], lo: usize, d: u8)
     // SP 800-38D §7.2 step 8
     let (ne, Ghost(wn)) = tag_ne(&t, w, e);
     let ghost wt = wr + w0 + w1 + w2 + w3 + ws + wn;
+    proof {
+        lemma_open_work_tag(w@.len() as int, lo as int, n as int, wr, w0, w1, w2, w3, ws, wn);
+    }
     if ne {
         return (None, Ghost(wt));
     }
@@ -436,6 +490,7 @@ pub fn aes128_gcm_open_sel(key: &[u8], nonce: &[u8], w: &[u8], lo: usize, d: u8)
     let (p, Ghost(wk)) = keep_sel(y.as_slice(), &m, Ghost(d));
     proof {
         assert(y@.take(y@.len() - d) == gctr(key@, icb, c));
+        lemma_open_work(w@.len() as int, lo as int, n as int, wt, wx, wg, wk);
     }
     // y's allocation counts its n + 1 slots
     (Some(p), Ghost((wt + wx + (n as nat + 1) + wg + wk) as nat))

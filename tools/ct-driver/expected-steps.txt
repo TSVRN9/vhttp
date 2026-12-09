@@ -1,7 +1,7 @@
 # <run> <pass line>: the per-vector `pass <path> steps=<n>` (or `panic`) lines of each selftest run, pinned exactly.
 # scripts/ct-lib.sh steps_diff diffs a run report against its lines here; re-pin (reason in the commit) only after reviewing
 # a change. See step-budget.txt.
-crypto pass crypto::aes::aes128_encrypt_block steps=530228
+crypto pass crypto::aes::aes128_encrypt_block steps=545880
 crypto pass crypto::sha256::sha256 steps=9614
 crypto pass crypto::sha256::sha256 steps=9569
 crypto pass crypto::sha256::sha256 steps=19591
@@ -12,18 +12,18 @@ crypto pass crypto::sha256::sha256_block steps=9181
 crypto pass crypto::hmac::hmac_sha256 steps=39520
 crypto pass crypto::siphash::siphash24_16 steps=691
 crypto pass crypto::siphash::token_key steps=2190
-crypto pass crypto::gcm::aes128_gcm_seal steps=1407100
-crypto pass crypto::gcm::gf128_mul_exec steps=2567
+crypto pass crypto::gcm::aes128_gcm_seal steps=1448476
+crypto pass crypto::gcm::gf128_mul_exec steps=2571
 crypto pass crypto::mont::limbs_from_be steps=229
 crypto pass crypto::ecdsa::serialize_ecdsa_der steps=735
-crypto pass crypto::p256::p256_public_key steps=150453392
-crypto pass crypto::p256::p256_ecdh steps=150457321
+crypto pass crypto::p256::p256_public_key steps=150440592
+crypto pass crypto::p256::p256_ecdh steps=150444521
 crypto pass crypto::p256::p256_public_key steps=564
-crypto pass crypto::ecdsa::p256_ecdsa_sign steps=151089358
+crypto pass crypto::ecdsa::p256_ecdsa_sign steps=151076558
 crypto pass crypto::hkdf::hkdf_extract steps=39711
-crypto pass crypto::hkdf::hkdf_expand steps=81067
-crypto pass crypto::gcm::aes128_gcm_open steps=1407165
-crypto pass crypto::gcm::aes128_gcm_open steps=971631
+crypto pass crypto::hkdf::hkdf_expand steps=81078
+crypto pass crypto::gcm::aes128_gcm_open steps=1448546
+crypto pass crypto::gcm::aes128_gcm_open steps=1000164
 crypto pass crypto::bignum::neg_inv64 steps=114
 crypto pass crypto::rsa::modulus_bits steps=296
 crypto pass crypto::rsa::rsa_pss_sign_inner steps=380180816

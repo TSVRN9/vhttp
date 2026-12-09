@@ -618,11 +618,12 @@ pub(crate) fn gctr_write(
     ensures
         final(out)@ == gctr(key, nonce@ + i2osp(c0 as nat, 4), x@) + old(out)@.skip(x@.len() as int),
         // per 16-byte block: its iteration, the counter block (12), one AES block (19593), the xor and copy (2 x 16)
-        w@ <= 1228 * x@.len() + 18411,
+        w@ <= c_gctr_w(x@.len() as int),
 {
     hide(spec_aes128_encrypt);
     hide(gf128_mul);
     hide(key_word);
+    reveal(c_gctr_w);
     let ghost mut work: nat = 0;
     let ghost mut nb: nat = 0;
     let ghost target = gctr(key, nonce@ + i2osp(c0 as nat, 4), x@);
@@ -800,6 +801,18 @@ proof fn lemma_tag_gctr(key: Seq<u8>, nonce: Seq<u8>, y: u128, yb: Seq<u8>, ks: 
     assert(t =~= gctr(key, gcm_j0(nonce), x));
 }
 
+/// `gctr_write`'s work over `l` octets; opaque, so its callers' contexts hold no arithmetic they do not reveal.
+#[verifier::opaque]
+pub(crate) open spec fn c_gctr_w(l: int) -> int {
+    1228 * l + 18411
+}
+
+/// `gcm_tag_exec`'s work over `l` octets of AAD and ciphertext; opaque, as `c_gctr_w`.
+#[verifier::opaque]
+pub(crate) open spec fn c_tag_w(l: int) -> int {
+    10 * l + 39694
+}
+
 // SP 800-38D §7.1 steps 1, 2, 5, 6: the tag GCTR_K(J0, GHASH_H(A || 0^v || C || 0^u || lengths)).
 #[ct::secret(rk, nonce, aad, c)]
 pub(crate) fn gcm_tag_exec(
@@ -817,13 +830,14 @@ pub(crate) fn gcm_tag_exec(
     ensures
         t.0@ == gcm_tag(key, nonce@, aad@, c@),
         // two AES blocks (H and the J0 block), two GHASH runs, the lengths block, the counter block, the xor
-        t.1@ <= 10 * (aad@.len() + c@.len()) + 39694,
+        t.1@ <= c_tag_w(aad@.len() + c@.len() as int),
 {
     hide(spec_aes128_encrypt);
     hide(gf128_mul);
     hide(key_word);
     hide(ghash);
     hide(gctr);
+    reveal(c_tag_w);
     // SP 800-38D §7.1 step 1: H = CIPH_K(0^128).
     let zero = [0u8; 16];
     assert(zero@ =~= Seq::new(16, |i: int| 0u8));
