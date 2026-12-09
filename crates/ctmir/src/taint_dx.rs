@@ -3541,3 +3541,123 @@ pub fn x_denter(m: &MirCrate, tp: &TPol, b: &Body, t: &Vec<Vec<XFact>>, args: &V
 }
 
 } // verus!
+
+verus! {
+
+/// `dxlinks(args)` onto `out`.
+pub fn x_dxlinks(m: &MirCrate, b: &Body, args: &Vec<Operand>, out: &mut Vec<XFact>)
+    requires xs_wf(old(out)@),
+    ensures xs_wf(final(out)@), forall|g: DF| #[trigger] xs_view(old(out)@).contains(g) ==> xs_view(final(out)@).contains(g),
+        forall|g: DF| #[trigger] dxlinks(*m, *b, args@).contains(g) ==> xs_view(final(out)@).contains(g),
+{
+    let ghost o = out@;
+    let mut k: usize = 0;
+    while k < args.len()
+        invariant k <= args@.len(), xs_wf(out@), forall|g: DF| #[trigger] xs_view(o).contains(g) ==> xs_view(out@).contains(g),
+            forall|w: int| 0 <= w < k ==> match #[trigger] args@[w] {
+                Operand::Copy(q) => xs_view(out@).contains(dlink(seq![], DK::X, q.local as nat, dpath(*m, *b, q))),
+                Operand::Move(q) => xs_view(out@).contains(dlink(seq![], DK::X, q.local as nat, dpath(*m, *b, q))),
+                _ => true,
+            },
+        decreases args.len() - k,
+    {
+        x_dxlink(m, b, &args[k], out);
+        proof {
+            match args@[k as int] {
+                Operand::Copy(q) => { assert(dxlink(*m, *b, args@[k as int]).contains(dlink(seq![], DK::X, q.local as nat, dpath(*m, *b, q)))); },
+                Operand::Move(q) => { assert(dxlink(*m, *b, args@[k as int]).contains(dlink(seq![], DK::X, q.local as nat, dpath(*m, *b, q)))); },
+                _ => {},
+            }
+        }
+        k += 1;
+    }
+    proof {
+        assert forall|g: DF| #[trigger] dxlinks(*m, *b, args@).contains(g) implies xs_view(out@).contains(g) by {
+            let w = choose|w: int| 0 <= w < args@.len() && match #[trigger] args@[w] {
+                Operand::Copy(q) => g == dlink(seq![], DK::X, q.local as nat, dpath(*m, *b, q)),
+                Operand::Move(q) => g == dlink(seq![], DK::X, q.local as nat, dpath(*m, *b, q)),
+                _ => false,
+            };
+        }
+    }
+}
+
+/// Every secrecy kind at `[]` when `en`, else nothing.
+pub fn x_all_if(en: bool) -> (r: Vec<XFact>)
+    ensures xs_wf(r@), forall|g: DF| #[trigger] xs_view(r@).contains(g) <==> (en && g.p == Seq::<DStep>::empty() && dsk(g.k) && g.l == dsrc()),
+{
+    let mut r: Vec<XFact> = Vec::new();
+    if en { x_push_all(&mut r); }
+    proof { assert forall|g: DF| !#[trigger] xs_view(Seq::<XFact>::empty()).contains(g) by {} }
+    r
+}
+
+/// An opaque callee (excluded, bodiless and not modeled, or unknown), on the caller's table: its result carries every
+/// kind of what enters and `X` links to the arguments; when it may write (`wc`), every argument place takes every kind of
+/// what enters.
+pub fn x_call_other(m: &MirCrate, tp: &TPol, b: &Body, t: &mut Vec<Vec<XFact>>, pb: &Vec<bool>, i: usize, args: &Vec<Operand>,
+    dest: &Place, en: bool, wc: bool, Ghost(ls): Ghost<ISet<DL>>, ch: &mut bool)
+    requires xt_wf(old(t)@), pb_ok(*m, *tp, i as nat, pb@), forall|l: DL| #[trigger] ls.contains(l) ==> en && l == dsrc(),
+    ensures xt_wf(final(t)@), xt_ext(old(t)@, final(t)@), *final(ch) == (*old(ch) || !xt_same(old(t)@, final(t)@)),
+        xt_same(old(t)@, final(t)@) ==> {
+            let f = xt_view(final(t)@);
+            &&& dwrite(*m, *tp, *b, f, i as nat, *dest, dalls(seq![], ls).union(dxlinks(*m, *b, args@)))
+            &&& wc ==> dpollute(*m, *tp, *b, f, i as nat, args@, ls)
+        },
+{
+    let mut vals = x_all_if(en);
+    let ghost v0 = vals@;
+    x_dxlinks(m, b, args, &mut vals);
+    proof {
+        assert(dcut(Seq::<DStep>::empty()) == Seq::<DStep>::empty());
+        assert forall|g: DF| #[trigger] dalls(seq![], ls).union(dxlinks(*m, *b, args@)).contains(g) implies xs_view(vals@).contains(g) by {
+            if dalls(seq![], ls).contains(g) { assert(seq![] == Seq::<DStep>::empty()); assert(xs_view(v0).contains(g)); }
+        }
+    }
+    let mut backs: Vec<Vec<XFact>> = Vec::new();
+    let mut k: usize = 0;
+    while k < args.len()
+        invariant k <= args@.len(), backs@.len() == k,
+            forall|k2: int| 0 <= k2 < k ==> xs_wf((#[trigger] backs@[k2])@)
+                && forall|g: DF| #[trigger] xs_view(backs@[k2]@).contains(g) <==> (en && g.p == Seq::<DStep>::empty() && dsk(g.k) && g.l == dsrc()),
+        decreases args.len() - k,
+    {
+        backs.push(x_all_if(en));
+        k += 1;
+    }
+    let ghost t0 = t@;
+    if wc {
+        x_call_writes(m, tp, b, t, pb, i, args, dest, &vals, &backs, ch);
+    } else {
+        x_dwrite(m, tp, b, t, pb, i, dest, &vals, ch);
+    }
+    proof {
+        if xt_same(t0, t@) {
+            let f = xt_view(t@);
+            assert(dcut(Seq::<DStep>::empty()) == Seq::<DStep>::empty());
+            assert forall|g: DF| #[trigger] dalls(seq![], ls).contains(g) ==> (en && g.p == Seq::<DStep>::empty() && dsk(g.k) && g.l == dsrc()) by {
+                assert(seq![] == Seq::<DStep>::empty());
+            }
+            if !wc { lemma_same_view(t0, t@); }
+            lemma_dwr_sub(*m, *tp, f, i as nat, dest.local as nat, dpath(*m, *b, *dest), wpun(*m, *b, *dest), dloc(*m, *b, f, i as nat, *dest),
+                dloc(*m, *b, f, i as nat, *dest), dalls(seq![], ls).union(dxlinks(*m, *b, args@)), xs_view(vals@));
+            if wc {
+                assert forall|k2: int| 0 <= k2 < args@.len() implies match #[trigger] args@[k2] {
+                    Operand::Copy(q) => dwrite(*m, *tp, *b, f, i as nat, q, dalls(seq![], ls)),
+                    Operand::Move(q) => dwrite(*m, *tp, *b, f, i as nat, q, dalls(seq![], ls)),
+                    _ => true,
+                } by {
+                    match args@[k2] {
+                        Operand::Copy(q) => lemma_dwr_sub(*m, *tp, f, i as nat, q.local as nat, dpath(*m, *b, q), wpun(*m, *b, q), dloc(*m, *b, f, i as nat, q),
+                            dloc(*m, *b, f, i as nat, q), dalls(seq![], ls), xs_view(backs@[k2]@)),
+                        Operand::Move(q) => lemma_dwr_sub(*m, *tp, f, i as nat, q.local as nat, dpath(*m, *b, q), wpun(*m, *b, q), dloc(*m, *b, f, i as nat, q),
+                            dloc(*m, *b, f, i as nat, q), dalls(seq![], ls), xs_view(backs@[k2]@)),
+                        _ => {},
+                    }
+                }
+            }
+        }
+    }
+}
+
+} // verus!
