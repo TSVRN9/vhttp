@@ -441,6 +441,7 @@ impl Connection {
             self.wf_pieces(),
             self.streams == o.streams && self.events == o.events && self.peer_tp == o.peer_tp,
             self.cid_updates == o.cid_updates && self.live_i == o.live_i && self.local_cids == o.local_cids,
+            self.tokens_registered == o.tokens_registered,
         ensures
             self.wf_rest(),
             self.dcids_weak(),

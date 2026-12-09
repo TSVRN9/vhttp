@@ -1520,6 +1520,37 @@ impl Connection {
         self.fall_back_to(v);
     }
 
+    /// A silent close with the streams buried (split from `fall_back_to` and `timeout_phase` for the rlimit): no
+    /// connection ID is left for the validated path (RFC 9000 §9.3.2), or the idle timeout expired (§10.1).
+    #[verifier::spinoff_prover]
+    pub(super) fn close_bury(&mut self)
+        requires
+            old(self).wf(),
+        ensures
+            Connection::moved_paths(*old(self), *final(self)),
+            Connection::moved_phase(*old(self), *final(self)),
+            Connection::streams_opened(*old(self), *final(self)),
+            final(self).streams == old(self).streams || final(self).streams is None,
+            final(self).crypto_same(*old(self)),
+            final(self).wf(),
+            final(self).out_log() == old(self).out_log(),
+            final(self).frames_kept(*old(self)),
+            final(self).lc.phase_spec() is Closed,
+            final(self).paths == old(self).paths,
+            final(self).clocks_kept(*old(self)),
+            final(self).budgeted() == old(self).budgeted(),
+            Connection::rs_kept(*old(self), *final(self)),
+    {
+        proof { reveal(Connection::moved_paths); reveal(Connection::moved_phase); }
+        proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
+        self.lc.close_silently();
+        let ghost cs = *self;
+        self.bury_streams();
+        proof {
+            Connection::lemma_streams_conn(cs, *self);
+        }
+    }
+
     /// `fall_back`'s second half (split from it for the rlimit): the validated path `v` becomes the active one.
     #[verifier::spinoff_prover]
     pub(super) fn fall_back_to(&mut self, v: PathId)
@@ -1555,12 +1586,8 @@ impl Connection {
             }
             let ghost s0 = *self;
             if !self.fresh_dcid(v) {
-                self.lc.close_silently();
-                let ghost cs = *self;
-                self.bury_streams();
-                proof {
-                    Connection::lemma_streams_conn(cs, *self);
-                }
+                proof { assert(*self == s0); }
+                self.close_bury();
                 return;
             }
             proof {
@@ -1617,12 +1644,7 @@ impl Connection {
         if matches!(self.lc.phase(), Phase::Open) {
             if let Some(d) = self.idle_deadline() {
                 if t >= d {
-                    self.lc.close_silently();
-                    let ghost cs = *self;
-                    self.bury_streams();
-                    proof {
-                        Connection::lemma_streams_conn(cs, *self);
-                    }
+                    self.close_bury();
                 }
             }
         }

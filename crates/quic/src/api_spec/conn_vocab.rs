@@ -173,7 +173,7 @@ impl SpecConn {
     }
 
     /// Level `k`'s CRYPTO stream.
-    pub open spec fn v_crx_spec(&self, k: PacketKind) -> CryptoStream {
+    pub closed spec fn v_crx_spec(&self, k: PacketKind) -> CryptoStream {
         match k {
             PacketKind::Initial => self.crypto.crx_i,
             PacketKind::Handshake => self.crypto.crx_h,
@@ -873,6 +873,15 @@ pub open spec fn v_crypto_held_ok(c: SpecConn) -> bool {
             // Each level's positions held plus its teardown slot's nodes: one store retired from at most a
             // datagram past `MAX_CRYPTO_BUFFER` (D6's slot bound).
             && c.v_crypto_load(k) <= MAX_CRYPTO_BUFFER + crate::aead::MAX_UDP_PAYLOAD
+}
+
+/// The `n` bytes `crypto_read(k, ..)` hands over: level `k`'s received bytes (RFC 9000 §19.6: the CRYPTO frames' data
+/// at their offsets) from its read offset on (QS-G, QSG-G2).
+pub open spec fn v_crypto_read_bytes(c: SpecConn, k: PacketKind, n: nat) -> Seq<u8> {
+    crate::reassembly::rfc_prefix(
+        crate::reassembly::rfc_received(c.v_crx_spec(k).inserted_frames()),
+        c.v_crx_spec(k).base_spec() + n,
+    ).subrange(c.v_crx_spec(k).base_spec() as int, (c.v_crx_spec(k).base_spec() + n) as int)
 }
 
 /// How many bytes `crypto_read(k, max)` takes on an open connection: `max`, or every unread in-order byte if fewer.

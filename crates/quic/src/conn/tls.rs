@@ -159,6 +159,7 @@ impl Connection {
             old(out)@.len() == 0,
             old(out).cap() >= crypto_read_len(*old(self), level, max),
         ensures
+            final(out)@ == crypto_read_bytes(*old(self), level, final(out)@.len()),
             final(self).rx_measure() <= old(self).rx_measure(),
             final(self).wf(),
             final(self).settled(),
@@ -194,7 +195,10 @@ impl Connection {
         hide(crate::reassembly::rfc_received);
         hide(crate::reassembly::rfc_contiguous);
         if !matches!(self.lc.phase(), Phase::Open) {
-            proof { reveal(Connection::read_same); }
+            proof {
+                reveal(Connection::read_same);
+                assert(out@ =~= crypto_read_bytes(*self, level, 0));
+            }
             return Ghost(0);
         }
         let ghost c0 = *self;
@@ -215,6 +219,7 @@ impl Connection {
             old(out)@.len() == 0,
             old(out).cap() >= crypto_read_len(*old(self), level, max),
         ensures
+            final(out)@ == crypto_read_bytes(*old(self), level, final(out)@.len()),
             final(self).wf(),
             final(self).pend == old(self).pend,
             final(out).wf(),
@@ -238,6 +243,7 @@ impl Connection {
             final(self).same_streams(*old(self)),
             final(self).budgeted() == old(self).budgeted(),
     {
+        hide(crypto_read_bytes);
         proof {
             Connection::lemma_read_pre(*self, level, max);
         }
@@ -247,7 +253,7 @@ impl Connection {
             PacketKind::OneRtt => self.crx_1.read(max, out),
         };
         proof {
-            Connection::lemma_read_done_same(*old(self), *self, level, max, out@.len());
+            Connection::lemma_read_done_same(*old(self), *self, level, max, out@.len(), out@);
             reveal(Connection::same_streams);
         }
         Ghost(c)
@@ -315,8 +321,13 @@ impl Connection {
     }
 
     /// `lemma_read_done` and `read_same`, apart for the rlimit (`lemma_read_done`'s reveals stay out of the latter).
-    pub(super) proof fn lemma_read_done_same(a: Connection, b: Connection, level: PacketKind, max: u64, n: nat)
+    pub(super) proof fn lemma_read_done_same(a: Connection, b: Connection, level: PacketKind, max: u64, n: nat, out: Seq<u8>)
         requires
+            out.len() == n,
+            out == crate::reassembly::rfc_prefix(
+                crate::reassembly::rfc_received(a.crx_spec(level).inserted_frames()),
+                a.crx_spec(level).base_spec() + n,
+            ).subrange(a.crx_spec(level).base_spec() as int, (a.crx_spec(level).base_spec() + n) as int),
             a.wf(),
             a.phase_spec() is Open,
             b == (match level {
@@ -347,6 +358,7 @@ impl Connection {
             b.crypto_backlog() + n == a.crypto_backlog(),
             b.pend == a.pend,
             b.read_same(a),
+            out == crypto_read_bytes(a, level, out.len()),
     {
         Connection::lemma_read_done(a, b, level, max, n);
         Connection::lemma_read_same_one(a, b, level);
@@ -1657,6 +1669,7 @@ impl Connection {
             old(out).cap() >= crypto_read_len(*old(self), level, max),
             old(bud).n() >= 18 * crypto_read_len(*old(self), level, max) + 5608,
         ensures
+            final(out)@ == crypto_read_bytes(*old(self), level, final(out)@.len()),
             // The frame (G2): no other field moves.
             *final(self) == (Connection { crx_i: final(self).crx_i, crx_h: final(self).crx_h, crx_1: final(self).crx_1, ..*old(self) }),
             final(self).rx_measure() <= old(self).rx_measure(),
@@ -1695,13 +1708,60 @@ impl Connection {
         hide(crate::reassembly::rfc_received);
         hide(crate::reassembly::rfc_contiguous);
         if !matches!(self.lc.phase(), Phase::Open) {
-            proof { reveal(Connection::read_same); }
+            proof {
+                reveal(Connection::read_same);
+                assert(out@ =~= crypto_read_bytes(*self, level, 0));
+            }
             return;
         }
         let ghost c0 = *self;
         self.read_open_b(level, max, out, Tracked(bud));
         proof {
             reveal(Connection::same_streams);
+        }
+    }
+
+    /// `read_open_b`'s read of level `level`'s stream (split from it for the rlimit): the stream's `read_b`, in
+    /// `lemma_read_done_same`'s terms.
+    #[verifier::spinoff_prover]
+    pub(super) fn read_crx_b(&mut self, level: PacketKind, max: u64, out: &mut CapVec<u8>, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).crx_spec(level).wf(),
+            old(out).wf(),
+            old(out)@.len() == 0,
+            old(out).cap() >= crypto_take(old(self).crx_spec(level), max),
+            old(bud).n() >= 18 * crypto_take(old(self).crx_spec(level), max) + 5608,
+        ensures
+            *final(self) == (match level {
+                PacketKind::Initial => Connection { crx_i: final(self).crx_i, ..*old(self) },
+                PacketKind::Handshake => Connection { crx_h: final(self).crx_h, ..*old(self) },
+                PacketKind::OneRtt => Connection { crx_1: final(self).crx_1, ..*old(self) },
+            }),
+            final(out).wf(),
+            final(out).cap() == old(out).cap(),
+            final(out)@.len() == crypto_take(old(self).crx_spec(level), max),
+            final(out)@ == crate::reassembly::rfc_prefix(
+                crate::reassembly::rfc_received(old(self).crx_spec(level).inserted_frames()),
+                old(self).crx_spec(level).base_spec() + final(out)@.len(),
+            ).subrange(
+                old(self).crx_spec(level).base_spec() as int,
+                (old(self).crx_spec(level).base_spec() + final(out)@.len()) as int,
+            ),
+            final(self).crx_spec(level).wf(),
+            final(self).crx_spec(level).base_spec() == old(self).crx_spec(level).base_spec() + final(out)@.len(),
+            final(self).crx_spec(level).end_spec() == old(self).crx_spec(level).end_spec(),
+            final(self).crx_spec(level).inserted_frames() == old(self).crx_spec(level).inserted_frames(),
+            final(self).crx_spec(level).history() == old(self).crx_spec(level).history(),
+            forall|p: nat| #[trigger] final(self).crx_spec(level).received(p) == old(self).crx_spec(level).received(p),
+            final(self).crx_spec(level).held_spec() + final(out)@.len() == old(self).crx_spec(level).held_spec(),
+            final(self).crx_spec(level).td_nodes() == old(self).crx_spec(level).td_nodes(),
+            final(self).crx_spec(level).load() + final(out)@.len() == old(self).crx_spec(level).load(),
+            old(bud).n() - final(bud).n() <= 18 * crypto_take(old(self).crx_spec(level), max) + 5608,
+    {
+        match level {
+            PacketKind::Initial => self.crx_i.read_b(max, out, Tracked(bud)),
+            PacketKind::Handshake => self.crx_h.read_b(max, out, Tracked(bud)),
+            PacketKind::OneRtt => self.crx_1.read_b(max, out, Tracked(bud)),
         }
     }
 
@@ -1715,6 +1775,7 @@ impl Connection {
             old(out).cap() >= crypto_read_len(*old(self), level, max),
             old(bud).n() >= 18 * crypto_read_len(*old(self), level, max) + 5608,
         ensures
+            final(out)@ == crypto_read_bytes(*old(self), level, final(out)@.len()),
             // The frame (G2): no other field moves.
             *final(self) == (Connection { crx_i: final(self).crx_i, crx_h: final(self).crx_h, crx_1: final(self).crx_1, ..*old(self) }),
             final(self).wf(),
@@ -1741,16 +1802,13 @@ impl Connection {
             final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
     {
+        hide(crypto_read_bytes);
         proof {
             Connection::lemma_read_pre(*self, level, max);
         }
-        match level {
-            PacketKind::Initial => self.crx_i.read_b(max, out, Tracked(bud)),
-            PacketKind::Handshake => self.crx_h.read_b(max, out, Tracked(bud)),
-            PacketKind::OneRtt => self.crx_1.read_b(max, out, Tracked(bud)),
-        }
+        self.read_crx_b(level, max, out, Tracked(bud));
         proof {
-            Connection::lemma_read_done_same(*old(self), *self, level, max, out@.len());
+            Connection::lemma_read_done_same(*old(self), *self, level, max, out@.len(), out@);
             reveal(Connection::same_streams);
         }
     }
