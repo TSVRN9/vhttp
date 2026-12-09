@@ -16,6 +16,7 @@
 #![cfg_attr(not(verus_keep_ghost), feature(register_tool))]
 #![register_tool(ct)]
 pub mod ack;
+pub mod codec_c;
 pub mod ack_track;
 pub mod aead;
 pub mod amp;

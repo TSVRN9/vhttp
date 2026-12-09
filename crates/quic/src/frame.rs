@@ -644,7 +644,7 @@ pub proof fn lemma_stream_type_bits(o: u64, f: u64) by (bit_vector)
 {
 }
 
-proof fn lemma_streams_limit()
+pub(crate) proof fn lemma_streams_limit()
     ensures
         MAX_STREAMS_LIMIT <= VARINT_MAX,
 {
