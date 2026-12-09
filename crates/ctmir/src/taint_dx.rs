@@ -10,6 +10,7 @@ use crate::sem::*;
 use crate::taint::*;
 use crate::taint_deep::*;
 use crate::taint_x::x_tproj_ty;
+use crate::taint_len::x_len_place;
 use vstd::prelude::*;
 
 verus! {
@@ -594,6 +595,174 @@ pub fn x_loc_r(m: &MirCrate, t: &Vec<Vec<XFact>>, z: usize, r: &Vec<DStep>, ps: 
         }
     }
     b
+}
+
+} // verus!
+
+verus! {
+
+pub proof fn lemma_view_push(v: Seq<XFact>, x: XFact)
+    ensures forall|g: DF| #[trigger] xs_view(v.push(x)).contains(g) <==> xs_view(v).contains(g) || g == xf_view(x),
+{
+    assert forall|g: DF| #[trigger] xs_view(v.push(x)).contains(g) <==> xs_view(v).contains(g) || g == xf_view(x) by {
+        if xs_view(v.push(x)).contains(g) {
+            let q = choose|q: int| 0 <= q < v.push(x).len() && xf_view(#[trigger] v.push(x)[q]) == g;
+            if q < v.len() { assert(v.push(x)[q] == v[q]); }
+        }
+        if xs_view(v).contains(g) {
+            let q = choose|q: int| 0 <= q < v.len() && xf_view(#[trigger] v[q]) == g;
+            assert(v.push(x)[q] == v[q]);
+        }
+        if g == xf_view(x) { assert(v.push(x)[v.len() as int] == x); }
+    }
+}
+
+pub fn x_kind(c: usize) -> (k: DK)
+    requires c < 6,
+    ensures dsk(k), c == 0 ==> k == DK::O, c == 1 ==> k == DK::N, c == 2 ==> k == DK::Z, c == 3 ==> k == DK::I,
+        c == 4 ==> k == DK::K, c == 5 ==> k == DK::M,
+{
+    if c == 0 { DK::O } else if c == 1 { DK::N } else if c == 2 { DK::Z } else if c == 3 { DK::I } else if c == 4 { DK::K } else { DK::M }
+}
+
+/// A secrecy fact from the secret.
+pub fn x_sf(p: Vec<DStep>, k: DK) -> (r: XFact)
+    requires dsk(k),
+    ensures xf_view(r) == (DF { p: p@, k, l: dsrc() }), r.p@ == p@, r.lp@.len() == 0,
+{
+    XFact { p, k, l: 0, lp: Vec::new(), lk: DK::O }
+}
+
+/// Push every secrecy kind at path `[]`.
+pub fn x_push_all(out: &mut Vec<XFact>)
+    requires xs_wf(old(out)@),
+    ensures xs_wf(final(out)@),
+        forall|g: DF| #[trigger] xs_view(final(out)@).contains(g) <==> xs_view(old(out)@).contains(g) || (g.p == Seq::<DStep>::empty() && dsk(g.k) && g.l == dsrc()),
+{
+    let ghost o = out@;
+    let mut c: usize = 0;
+    while c < 6
+        invariant c <= 6, xs_wf(out@),
+            forall|g: DF| #[trigger] xs_view(out@).contains(g) <==> xs_view(o).contains(g)
+                || (g.p == Seq::<DStep>::empty() && dsk(g.k) && g.l == dsrc() && kcode(g.k) < c),
+        decreases 6 - c,
+    {
+        let x = x_sf(Vec::new(), x_kind(c));
+        proof { lemma_view_push(out@, x); }
+        out.push(x);
+        c += 1;
+    }
+    proof { assert forall|g: DF| dsk(g.k) implies #[trigger] kcode(g.k) < 6 by {} }
+}
+
+/// A secrecy kind's code.
+pub open spec fn kcode(k: DK) -> int {
+    match k { DK::O => 0, DK::N => 1, DK::Z => 2, DK::I => 3, DK::K => 4, DK::M => 5, DK::A => 6, DK::C => 7, DK::X => 8, DK::Y => 9 }
+}
+
+pub fn x_path_skip(a: &Vec<DStep>, n: usize) -> (r: Vec<DStep>)
+    requires n <= a@.len(),
+    ensures r@ == a@.skip(n as int),
+{
+    let mut r: Vec<DStep> = Vec::new();
+    let mut k = n;
+    while k < a.len()
+        invariant n <= k <= a@.len(), r@ == a@.subrange(n as int, k as int),
+        decreases a.len() - k,
+    {
+        r.push(x_step_copy(&a[k]));
+        proof { assert(a@.subrange(n as int, k as int + 1) == a@.subrange(n as int, k as int).push(a@[k as int])); }
+        k += 1;
+    }
+    proof { assert(a@.subrange(n as int, a@.len() as int) == a@.skip(n as int)); }
+    r
+}
+
+/// What a read of place `p` yields (`dread`), exactly.
+pub fn x_dread(m: &MirCrate, tp: &TPol, b: &Body, t: &Vec<Vec<XFact>>, p: &Place) -> (r: Vec<XFact>)
+    requires xt_wf(t@),
+    ensures xs_wf(r@), forall|i: nat, g: DF| xs_view(r@).contains(g) <==> #[trigger] dread(*m, *tp, *b, xt_view(t@), i, *p).contains(g),
+{
+    let mut out: Vec<XFact> = Vec::new();
+    let ghost v = xt_view(t@);
+    if x_len_place(m, tp, b, p) {
+        if x_idx_bits(t, &p.projection) { x_push_all(&mut out); }
+        proof {
+            assert forall|i: nat, g: DF| xs_view(out@).contains(g) <==> #[trigger] dread(*m, *tp, *b, v, i, *p).contains(g) by {
+                if xs_view(out@).contains(g) { let q = choose|q: int| 0 <= q < out@.len() && xf_view(#[trigger] out@[q]) == g; }
+                if dread(*m, *tp, *b, v, i, *p).contains(g) {
+                    let (q, h) = choose|q: int, h: DF| 0 <= q < idx_locals(p.projection@).len()
+                        && #[trigger] dnode(v, idx_locals(p.projection@)[q]).contains(h) && down(h) && dbits(h.k) && h.l == g.l;
+                    let y = idx_locals(p.projection@)[q];
+                    let w = choose|w: int| 0 <= w < t@[y as int]@.len() && xf_view(#[trigger] t@[y as int]@[w]) == h;
+                }
+            }
+        }
+        return out;
+    }
+    let (full, ok) = x_dfull(m, b, p);
+    let (r, tr) = x_dpath(m, b, p);
+    let loc = x_loc_r(m, t, p.local, &full, &p.projection, tr);
+    if p.local < t.len() {
+        let n = &t[p.local];
+        let mut k: usize = 0;
+        while k < n.len()
+            invariant
+                k <= n@.len(), p.local < t@.len(), *n == t@[p.local as int], xt_wf(t@), xs_wf(out@), r@ == dpath(*m, *b, *p),
+                forall|g: DF| #[trigger] xs_view(out@).contains(g) <==> exists|q: int| 0 <= q < k && dsk((#[trigger] n@[q]).k)
+                    && dov(*m, n@[q].p@, r@) && g == drebase(xf_view(n@[q]), r@),
+            decreases n.len() - k,
+        {
+            let x = &n[k];
+            if x_dsk(&x.k) && !x_ddisj(m, &x.p, &r) {
+                let pre = x_dpre(&r, &x.p);
+                let np = if pre { x_path_skip(&x.p, r.len()) } else { Vec::new() };
+                let f = x_sf(np, x_dk_copy(&x.k));
+                proof {
+                    assert(xs_wf(t@[p.local as int]@));
+                    assert(x.p@.len() <= dlim());
+                    assert(xf_view(f) == drebase(xf_view(n@[k as int]), r@));
+                    lemma_view_push(out@, f);
+                }
+                out.push(f);
+            }
+            k += 1;
+        }
+        proof {
+            assert(dnode(v, p.local as nat) == xs_view(t@[p.local as int]@));
+            assert forall|g: DF| #[trigger] xs_view(out@).contains(g) <==> exists|h: DF| #[trigger] dnode(v, p.local as nat).contains(h)
+                && dsk(h.k) && dov(*m, h.p, r@) && g == drebase(h, r@) by {
+                if xs_view(out@).contains(g) {
+                    let q = choose|q: int| 0 <= q < k && dsk((#[trigger] n@[q]).k) && dov(*m, n@[q].p@, r@) && g == drebase(xf_view(n@[q]), r@);
+                    assert(xs_view(n@).contains(xf_view(n@[q])));
+                }
+                if exists|h: DF| #[trigger] dnode(v, p.local as nat).contains(h) && dsk(h.k) && dov(*m, h.p, r@) && g == drebase(h, r@) {
+                    let h = choose|h: DF| #[trigger] dnode(v, p.local as nat).contains(h) && dsk(h.k) && dov(*m, h.p, r@) && g == drebase(h, r@);
+                    let q = choose|q: int| 0 <= q < n@.len() && xf_view(#[trigger] n@[q]) == h;
+                }
+            }
+        }
+    }
+    let ghost o1 = out@;
+    proof {
+        assert forall|g: DF| #[trigger] xs_view(o1).contains(g) <==> exists|h: DF| #[trigger] dnode(v, p.local as nat).contains(h)
+            && dsk(h.k) && dov(*m, h.p, r@) && g == drebase(h, r@) by {
+            if p.local >= t@.len() {
+                if xs_view(o1).contains(g) { let q = choose|q: int| 0 <= q < o1.len() && xf_view(#[trigger] o1[q]) == g; }
+            }
+        }
+    }
+    if loc { x_push_all(&mut out); }
+    proof {
+        assert forall|i: nat, g: DF| xs_view(out@).contains(g) <==> #[trigger] dread(*m, *tp, *b, v, i, *p).contains(g) by {
+            assert(dloc(*m, *b, v, i, *p) == dloc_r(*m, v, i, p.local as nat, full@, p.projection@, tr));
+            assert(dcut(Seq::<DStep>::empty()) == Seq::<DStep>::empty());
+            assert(dloc_r(*m, v, i, p.local as nat, full@, p.projection@, tr).contains(g.l) <==> (loc && g.l == dsrc()));
+            assert(xs_view(o1).contains(g) <==> exists|h: DF| #[trigger] dnode(v, p.local as nat).contains(h)
+                && dsk(h.k) && dov(*m, h.p, r@) && g == drebase(h, r@));
+        }
+    }
+    out
 }
 
 } // verus!
