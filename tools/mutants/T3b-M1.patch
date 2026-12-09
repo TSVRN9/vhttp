@@ -1,10 +1,10 @@
 diff --git a/crates/quic/src/conn/mod.rs b/crates/quic/src/conn/mod.rs
-index 54c66fa6..ebd8bf2d 100644
+index 43049e1a..fe887ac2 100644
 --- a/crates/quic/src/conn/mod.rs
 +++ b/crates/quic/src/conn/mod.rs
-@@ -2414,7 +2414,6 @@ impl Connection {
-         ) ==> crypto_drained(new, level)
-         &&& old.crypto_end_spec(level) <= old.crypto_base_spec(level) ==> new_out@.len() == 0
+@@ -2423,7 +2423,6 @@ impl Connection {
+         // QS-G (QSG-G2): the bytes are the level's received stream from the read offset on.
+         &&& new_out@ == crypto_read_bytes(old, level, new_out@.len())
          // The read hands over exactly the bytes its offset passes; no other level's moves.
 -        &&& new.crypto_kept_but(old, Some(level))
          &&& new.peer_tp_known_spec() == old.peer_tp_known_spec()

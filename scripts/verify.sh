@@ -51,10 +51,6 @@ attrs=$(printf '%s\n' "$esc" | sed -n 's/^escape-gate: \([0-9]*\) escapes accoun
 # ensures read, and no bound callee cost is left unmentioned (structural: the amount charged, per-path use and
 # built-then-discarded Ghosts are not checked; cat-C15-semantic-cost).
 "$root/scripts/cost-charge.sh" "$root" || exit 1
-# Heap-field gate (CONN-EVCAP2, class C10; tools/heap_fields.py): every field of quic's Connection and Streams is a row of
-# tools/heap-fields.tsv, each heap-owning one naming its wf capacity and its lemma_conn_mem_parts term (syntactic; carryover
-# sc-mem-parts-fields replaces it by a Verus obligation).
-python3 -I "$root/tools/heap_fields.py" "$root" || exit 1
 # Binary gate: crates/crypto's shipped object code must match docs/crypto-binary-digests.txt.
 bin=$("$root/scripts/ct-binary.sh") || exit 1
 bin=$(printf '%s\n' "$bin" | sed -n 's/^ct-binary: ok (\([0-9]*\) fns)$/\1/p')

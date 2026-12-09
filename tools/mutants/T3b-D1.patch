@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/conn/mod.rs b/crates/quic/src/conn/mod.rs
-index 54c66fa6..e73ffa42 100644
+index 43049e1a..fcdca5b0 100644
 --- a/crates/quic/src/conn/mod.rs
 +++ b/crates/quic/src/conn/mod.rs
-@@ -2409,9 +2409,6 @@ impl Connection {
+@@ -2416,9 +2416,6 @@ impl Connection {
          &&& old.phase_spec() is Open && max >= old.crypto_contiguous_spec(level) - old.crypto_base_spec(
              level,
          ) ==> new.crypto_base_spec(level) == old.crypto_contiguous_spec(level)
@@ -10,5 +10,5 @@ index 54c66fa6..e73ffa42 100644
 -            level,
 -        ) ==> crypto_drained(new, level)
          &&& old.crypto_end_spec(level) <= old.crypto_base_spec(level) ==> new_out@.len() == 0
-         // The read hands over exactly the bytes its offset passes; no other level's moves.
-         &&& new.crypto_kept_but(old, Some(level))
+         // QS-G (QSG-G2): the bytes are the level's received stream from the read offset on.
+         &&& new_out@ == crypto_read_bytes(old, level, new_out@.len())

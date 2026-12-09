@@ -24,7 +24,7 @@ pub const MAX_RECV_WINDOW: u64 = 0x1_0000;
 
 /// The connection receive window our transport parameters advertise at most (`initial_max_data`): 1 MiB, ngtcp2's
 /// server-example default (quinn leaves it unbounded and quiche leaves it to the embedder; a ring's per-stream window
-/// is capped by `MAX_RECV_WINDOW`, so 16 full streams fill it). `lemma_conn_mem_parts` bounds the receive rings by it.
+/// is capped by `MAX_RECV_WINDOW`, so 16 full streams fill it). `Connection::lemma_mem` (T7) bounds the receive rings by it.
 pub const LOCAL_MAX_DATA: u64 = 0x10_0000;
 
 
