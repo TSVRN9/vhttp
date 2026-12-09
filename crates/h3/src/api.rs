@@ -256,6 +256,77 @@ pub open spec fn h3_inv(v: SpecH3) -> bool {
         (v.v_req_known(x) ==> x % 4 == 0 && !(v.v_req_state(x)->0.fin_seen && !v.v_req_state(x)->0.send_open))
             && (v.v_req_receiving(x) ==> !v.v_req_state(x)->0.fin_seen) && (v.v_uni_known(x) ==> x % 4 == 2)
 }
+/// The streams h3 tracks (ruling QSG-R3): its two tables' entries.
+pub open spec fn h3_load(v: SpecH3) -> nat {
+    v.rstate.dom().len() + v.uset.len()
+}
+
+/// The tables are within the transport's stream credit of each type.
+pub open spec fn h3_load_ok(v: SpecH3) -> bool {
+    &&& v.rstate.dom().len() <= H3_MAX_PEER_STREAMS
+    &&& v.uset.len() <= H3_MAX_PEER_STREAMS
+}
+
+/// h3 holds nothing to free beyond its own fixed struct (QSG-R3): no request or uni stream tracked.
+pub open spec fn h3_droppable(v: SpecH3) -> bool {
+    &&& v.rstate.dom().len() == 0
+    &&& v.uset.len() == 0
+}
+
+/// `drain_step` (QSG-R3, rule 7's move-aside-and-drain): a droppable h3 is left alone; otherwise h3 is closed (every
+/// later call a no-op, as after its own CloseConnection, with no output) and at least one tracked stream is dropped,
+/// the others' states kept; the control stream, GOAWAYs, limits and histories stay.
+pub open spec fn h3_step_drain(old: SpecH3, new: SpecH3) -> bool {
+    &&& h3_droppable(old) ==> new == old
+    &&& !h3_droppable(old) ==> {
+        &&& new.closed
+        &&& new.rstate.submap_of(old.rstate)
+        &&& new.uset.subset_of(old.uset)
+        &&& h3_load(new) < h3_load(old)
+        &&& new == (SpecH3 { closed: true, rstate: new.rstate, uset: new.uset, ..old })
+    }
+}
+
+/// `vs` is a run of drain steps.
+pub open spec fn h3_drained_by(vs: Seq<SpecH3>) -> bool {
+    forall|i: int| 0 <= i < vs.len() - 1 ==> #[trigger] h3_step_drain(vs[i], vs[i + 1])
+}
+
+/// Liveness of the drain (QSG-R3): a run of more than `h3_load` steps, so of more than `2 * H3_MAX_PEER_STREAMS`
+/// (the transport's stream credit per type), ends droppable.
+pub proof fn lemma_h3_drain_live(vs: Seq<SpecH3>)
+    requires
+        vs.len() > 0,
+        h3_load_ok(vs[0]),
+        h3_drained_by(vs),
+    ensures
+        vs.len() > h3_load(vs[0]) ==> h3_droppable(vs.last()),
+        vs.len() > 2 * H3_MAX_PEER_STREAMS ==> h3_droppable(vs.last()),
+{
+    lemma_h3_drain_count(vs);
+}
+
+/// `k` drain steps from `vs[0]`: droppable, or at least `k` streams fewer.
+pub proof fn lemma_h3_drain_count(vs: Seq<SpecH3>)
+    requires
+        vs.len() > 0,
+        h3_drained_by(vs),
+    ensures
+        h3_droppable(vs.last()) || h3_load(vs.last()) + (vs.len() - 1) <= h3_load(vs[0]),
+    decreases vs.len(),
+{
+    if vs.len() > 1 {
+        let ws = vs.drop_last();
+        assert forall|i: int| 0 <= i < ws.len() - 1 implies #[trigger] h3_step_drain(ws[i], ws[i + 1]) by {
+            assert(h3_step_drain(vs[i], vs[i + 1]));
+        }
+        lemma_h3_drain_count(ws);
+        let k = vs.len() - 2;
+        assert(h3_step_drain(vs[k], vs[k + 1]));
+        assert(ws.last() == vs[k]);
+    }
+}
+
 /// Cost constants (§7.5: set with headroom; a fill may lower one, never raise it without a ruling): per byte, per
 /// call, per tree level (9b5's `L(n) + avl h`).
 pub closed spec fn c_h3_byte() -> nat {
@@ -334,6 +405,38 @@ pub trait H3Api: Sized {
         ensures
             self.mem_len() <= mem_h3(),
             h3_inv(self.view()),
+            h3_load_ok(self.view()),
+    ;
+
+    /// One bounded step of h3's teardown (ruling QSG-R3): closes h3 and drops one tracked stream.
+    fn drain_step(&mut self, Tracked(b): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(b).n() >= x_h3_call(old(self).mem_len()),
+        ensures
+            final(self).wf(),
+            h3_step_drain(old(self).view(), final(self).view()),
+            old(b).n() - final(b).n() <= x_h3_call(old(self).mem_len()),
+    ;
+
+    /// Whether h3 tracks no stream (ruling QSG-R3: what the glue's backlog getter reads).
+    fn is_droppable(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf(),
+            old(b).n() >= x_h3_call(self.mem_len()),
+        ensures
+            r == h3_droppable(self.view()),
+            old(b).n() - final(b).n() <= x_h3_call(self.mem_len()),
+    ;
+
+    /// Drops an h3 that tracks no stream, in constant time (rule 7; ruling QSG-R3).
+    fn drop_empty(self, Tracked(b): Tracked<&mut Budget>)
+        requires
+            self.wf(),
+            h3_droppable(self.view()),
+            old(b).n() >= x_h3_call(self.mem_len()),
+        ensures
+            old(b).n() - final(b).n() <= x_h3_call(self.mem_len()),
     ;
 
     fn new(Tracked(b): Tracked<&mut Budget>) -> (r: Self)

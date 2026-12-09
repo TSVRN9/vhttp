@@ -1958,14 +1958,14 @@ fn run(
         match res {
             Err(e) => {
                 proof {
-                    // the iteration's charges are in what the exit returns (rca-early-return-cost)
+                    // the iteration's charges are in what the exit returns (sc-budget-unticked)
                     crate::frame::lemma_paid(w_it, w + 1, work);
                 }
                 return (Err(e), Ghost(work));
             },
             Ok(None) => {
                 proof {
-                    // the iteration's charges are in what the exit returns (rca-early-return-cost)
+                    // the iteration's charges are in what the exit returns (sc-budget-unticked)
                     crate::frame::lemma_paid(w_it, w + 1, work);
                     lemma_fc_mono(*body, *ph, more as nat, rem);
                     lemma_run_none(w_it, w, pos as nat, fill, q1, fill_credit(*body, *ph, rem), fill_credit(*body, *ph, more as nat), q0);
@@ -2291,7 +2291,7 @@ impl RequestStream {
                 lemma_bodies_trans(ev0.len() as int, e1, events@);
                 lemma_grew_trans(*old(self), s1, *self, ev0, e1, events@);
                 lemma_tally(e1, events@, ev0.len() as int);
-                // this iteration's charge, before the exits after it (rca-early-return-cost)
+                // this iteration's charge, before the exits after it (sc-budget-unticked)
                 work = work + w + 1;
             }
             match res {
@@ -2309,7 +2309,7 @@ impl RequestStream {
                     }
                     self.done = true;
                     proof {
-                        // the iteration's charges are in what the exit returns (rca-early-return-cost)
+                        // the iteration's charges are in what the exit returns (sc-budget-unticked)
                         crate::frame::lemma_paid(w_it, w + 1, work);
                     }
                     return (Err(e), Ghost(work + wb));
@@ -3381,7 +3381,7 @@ fn run_b(
             },
             Ok(None) => {
                 proof {
-                    // the iteration's charges are in what the exit returns (rca-early-return-cost)
+                    // the iteration's charges are in what the exit returns (sc-budget-unticked)
                     let w: int = work - w_it - 1;
                     lemma_fc_mono(*body, *ph, more as nat, rem);
                     lemma_run_none_b(w_it, w, pos as nat, fill, q1, fill_credit(*body, *ph, rem), fill_credit(*body, *ph, more as nat), q0);

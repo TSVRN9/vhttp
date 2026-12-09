@@ -1396,7 +1396,7 @@ fn control_frames(buf: &[u8], st: &mut CtrlState, events: &mut CapVec<UniEvent>)
             lemma_views_split(ev1, events@, ev0.len() as int);
             let mine = views(events@.skip(ev1.len() as int));
             assert(views(events@.skip(ev0.len() as int)) == done + mine);
-            // this iteration's charge, before the exits after it (rca-early-return-cost)
+            // this iteration's charge, before the exits after it (sc-budget-unticked)
             work = work + w + 1;
         }
         match r {
@@ -1411,7 +1411,7 @@ fn control_frames(buf: &[u8], st: &mut CtrlState, events: &mut CapVec<UniEvent>)
                     }
                 }
                 proof {
-                    // the iteration's charges are in what the exit returns (rca-early-return-cost)
+                    // the iteration's charges are in what the exit returns (sc-budget-unticked)
                     crate::frame::lemma_paid(w_it, w + 1, work);
                 }
                 return (Err(e), Ghost(work));
@@ -1438,7 +1438,7 @@ fn control_frames(buf: &[u8], st: &mut CtrlState, events: &mut CapVec<UniEvent>)
                         }
                     }
                     proof {
-                        // the iteration's charges are in what the exit returns (rca-early-return-cost)
+                        // the iteration's charges are in what the exit returns (sc-budget-unticked)
                         crate::frame::lemma_paid(w_it, w + 1, work);
                     }
                     return (Ok((pos, 0)), Ghost(work));
@@ -1463,7 +1463,7 @@ fn control_frames(buf: &[u8], st: &mut CtrlState, events: &mut CapVec<UniEvent>)
                         }
                     }
                     proof {
-                        // the iteration's charges are in what the exit returns (rca-early-return-cost)
+                        // the iteration's charges are in what the exit returns (sc-budget-unticked)
                         crate::frame::lemma_paid(w_it, w + 1, work);
                     }
                     return (Ok((buf.len(), s)), Ghost(work));
@@ -1880,7 +1880,7 @@ impl UniStream {
                 lemma_pairs_split(e1, events@, old(events)@.len() as int);
                 lemma_grew_trans(*old(self), s1, *self, old(events)@, e1, events@);
                 assert(all1 + seg@.skip(j as int) =~= old(self).all@ + seg@);
-                // this iteration's charge, before the exits after it (rca-early-return-cost)
+                // this iteration's charge, before the exits after it (sc-budget-unticked)
                 work = work + w + 1;
             }
             match r {
@@ -1893,7 +1893,7 @@ impl UniStream {
                         ));
                     }
                     proof {
-                        // the iteration's charges are in what the exit returns (rca-early-return-cost)
+                        // the iteration's charges are in what the exit returns (sc-budget-unticked)
                         crate::frame::lemma_paid(w_it, w + 1, work);
                     }
                     return (Err(e), Ghost(work));
@@ -2458,7 +2458,7 @@ impl UniStream {
                 process_decoder_stream(self.buf.as_slice())
             };
             proof {
-                // this iteration's charge, before the exits after it (rca-early-return-cost)
+                // this iteration's charge, before the exits after it (sc-budget-unticked)
                 work = work + wp + cs + 1;
             }
             match scanned {
@@ -2480,7 +2480,7 @@ impl UniStream {
                         lemma_qpack_dead(all1 + piece@, self.seen0@, self.emitted@, self.kind, self.ctrl, b, e, t);
                     }
                     proof {
-                        // the iteration's charges are in what the exit returns (rca-early-return-cost)
+                        // the iteration's charges are in what the exit returns (sc-budget-unticked)
                         crate::frame::lemma_paid(w_it, wp + cs + 1, work);
                     }
                     return (Err(e), Ghost(work));

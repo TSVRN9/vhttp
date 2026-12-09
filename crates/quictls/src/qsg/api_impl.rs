@@ -1,0 +1,115 @@
+//! `impl QuicServerApi for QuicServerG` (fill QT-7): every method is the inherent one of the same name (accept.rs,
+//! receive.rs, ops.rs, pump.rs), which carries the trait's exact signature and ensures.
+#![allow(unused_imports)]
+use vstd::prelude::*;
+
+use super::*;
+use crate::api::*;
+use crate::api_spec::qs_view::SpecQuicServer;
+use crate::server::Rand;
+use byteq::budget::Budget;
+use byteq::capvec::CapVec;
+use h3::message::Response;
+use quic::conn::RAND_LEN;
+use quic::datagram::PathId;
+use quic::h3_server::SendError;
+use quic::h3s_event::AppEvent;
+use quic::route::CidUpdate;
+use quic::tp::TransportParams;
+use tls::config::ServerConfig;
+
+verus! {
+
+impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerApi<'a> for QuicServerG<'a, C, T, H, S> {
+    open spec fn view(&self) -> SpecQuicServer {
+        QuicServerG::<'a, C, T, H, S>::view(self)
+    }
+
+    open spec fn wf(&self) -> bool {
+        QuicServerG::<'a, C, T, H, S>::wf(self)
+    }
+
+    open spec fn mem_len(&self) -> nat {
+        QuicServerG::<'a, C, T, H, S>::mem_len(self)
+    }
+
+    proof fn lemma_wf(&self) {
+        QuicServerG::<'a, C, T, H, S>::lemma_wf(self)
+    }
+
+    fn accept(
+        cfg: &'a ServerConfig,
+        d: &[u8],
+        path: PathId,
+        now: u64,
+        r: &Rand,
+        tp: &TransportParams,
+        Tracked(b): Tracked<&mut Budget>,
+    ) -> (res: (Option<Self>, CapVec<AppEvent>)) {
+        QuicServerG::<'a, C, T, H, S>::accept(cfg, d, path, now, r, tp, Tracked(b))
+    }
+
+    fn receive(&mut self, d: &[u8], path: PathId, now: u64, r: &Rand, Tracked(b): Tracked<&mut Budget>) -> (ev:
+        CapVec<AppEvent>) {
+        QuicServerG::<'a, C, T, H, S>::receive(self, d, path, now, r, Tracked(b))
+    }
+
+    fn transmit(&mut self, now: u64, Tracked(b): Tracked<&mut Budget>) -> (r: (Option<PathId>, CapVec<u8>)) {
+        QuicServerG::<'a, C, T, H, S>::transmit(self, now, Tracked(b))
+    }
+
+    fn on_timeout(&mut self, now: u64, rand: &[u8; RAND_LEN], Tracked(b): Tracked<&mut Budget>) -> (ev: CapVec<
+        AppEvent,
+    >) {
+        QuicServerG::<'a, C, T, H, S>::on_timeout(self, now, rand, Tracked(b))
+    }
+
+    fn pump_backlog(&mut self, now: u64, r: &Rand, Tracked(b): Tracked<&mut Budget>) -> (res: (
+        CapVec<AppEvent>,
+        Ghost<(nat, nat, nat)>,
+    )) {
+        QuicServerG::<'a, C, T, H, S>::pump_backlog(self, now, r, Tracked(b))
+    }
+
+    fn send_response(&mut self, id: u64, resp: &Response, fin: bool, Tracked(b): Tracked<&mut Budget>) -> (res: (
+        Result<(), SendError>,
+        CapVec<AppEvent>,
+    )) {
+        QuicServerG::<'a, C, T, H, S>::send_response(self, id, resp, fin, Tracked(b))
+    }
+
+    fn send_body(&mut self, id: u64, data: &[u8], fin: bool, Tracked(b): Tracked<&mut Budget>) -> (res: (
+        Result<usize, SendError>,
+        CapVec<AppEvent>,
+    )) {
+        QuicServerG::<'a, C, T, H, S>::send_body(self, id, data, fin, Tracked(b))
+    }
+
+    fn poll_cid_updates(&mut self, Tracked(b): Tracked<&mut Budget>) -> (out: CapVec<CidUpdate>) {
+        QuicServerG::<'a, C, T, H, S>::poll_cid_updates(self, Tracked(b))
+    }
+
+    fn on_reset_candidate(&mut self, tail: &[u8; 16], now: u64, Tracked(b): Tracked<&mut Budget>) -> (ev: CapVec<
+        AppEvent,
+    >) {
+        QuicServerG::<'a, C, T, H, S>::on_reset_candidate(self, tail, now, Tracked(b))
+    }
+
+    fn retire(&mut self, Tracked(b): Tracked<&mut Budget>) {
+        QuicServerG::<'a, C, T, H, S>::retire(self, Tracked(b))
+    }
+
+    fn drop_empty(self, Tracked(b): Tracked<&mut Budget>) {
+        QuicServerG::<'a, C, T, H, S>::drop_empty(self, Tracked(b))
+    }
+
+    fn next_timeout(&self, Tracked(b): Tracked<&mut Budget>) -> (r: Option<u64>) {
+        QuicServerG::<'a, C, T, H, S>::next_timeout(self, Tracked(b))
+    }
+
+    fn has_backlog(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool) {
+        QuicServerG::<'a, C, T, H, S>::has_backlog(self, Tracked(b))
+    }
+}
+
+} // verus!

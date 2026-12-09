@@ -134,8 +134,8 @@ pub proof fn lemma_turn_cost(d: nat, d_out: nat, n: nat)
     let lq = quictls::api::x_qs_call(quictls::api::mem_qs());
     let l0 = quictls::api::x_qs_call(0);
     let r = quic::api::cost::x_route_op(ROUTE_N as nat);
-    assert(lq == 0x8000_0000 + 0x1_0000 * 25);
-    assert(l0 == 0x8000_0000 + 0x1_0000);
+    assert(lq == 0x20_0000_0000 + 0x1_0000 * 25);
+    assert(l0 == 0x20_0000_0000 + 0x1_0000);
     assert(r == 0x400 * 20 * 34 + 0x1_0000);
     let one = a * 1201 + lq;
     assert(x_qs_one(MAX_DATAGRAM as nat) == one);
@@ -154,8 +154,8 @@ pub proof fn lemma_turn_cost(d: nat, d_out: nat, n: nat)
     assert(l0 + 0x124_0000 + a * 1200 + lq + ex <= 0x400_0000_0000) by (nonlinear_arith)
         requires
             a == 0x200_0000,
-            lq == 0x8000_0000 + 0x1_0000 * 25,
-            l0 == 0x8000_0000 + 0x1_0000,
+            lq == 0x20_0000_0000 + 0x1_0000 * 25,
+            l0 == 0x20_0000_0000 + 0x1_0000,
             r == 0x400 * 20 * 34 + 0x1_0000,
             one == a * 1201 + lq,
             ex == 8 * (one + r),
@@ -165,7 +165,7 @@ pub proof fn lemma_turn_cost(d: nat, d_out: nat, n: nat)
     assert(a * 79024 + lq + ex <= 0x400_0000_0000) by (nonlinear_arith)
         requires
             a == 0x200_0000,
-            lq == 0x8000_0000 + 0x1_0000 * 25,
+            lq == 0x20_0000_0000 + 0x1_0000 * 25,
             r == 0x400 * 20 * 34 + 0x1_0000,
             one == a * 1201 + lq,
             ex == 8 * (one + r),

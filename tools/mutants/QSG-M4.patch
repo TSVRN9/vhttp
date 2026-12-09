@@ -1,0 +1,13 @@
+diff --git a/crates/quictls/src/qsg/feed.rs b/crates/quictls/src/qsg/feed.rs
+index cb4b4ed3..121b6d46 100644
+--- a/crates/quictls/src/qsg/feed.rs
++++ b/crates/quictls/src/qsg/feed.rs
+@@ -479,7 +479,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
+         if !was {
+             self.keys[2] = None;
+         }
+-        let rc = if code <= 0x3fff_ffff_ffff_ffff { code } else { INTERNAL_ERROR };
++        let rc = if code <= 0x3fff_ffff_ffff_ffff { INTERNAL_ERROR } else { INTERNAL_ERROR };
+         proof {
+             assert(self.keys.deep_view()[2] == self.keys@[2].deep_view());
+             assert(v0.keys[2] == old(self).keys@[2].deep_view());

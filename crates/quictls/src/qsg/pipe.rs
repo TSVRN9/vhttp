@@ -1,0 +1,293 @@
+//! What the glue reads of the pipeline's steps (`H3ServerApi::receive` and `refeed`): a datagram grows each level's
+//! CRYPTO positions by at most its bytes, and not at all past a UDP payload, and the stream events' load by at most its
+//! bytes. Interface-only (ruling H34F-R12): over `ConnApi`'s vocabulary, its unfold lemmas and quic's counting lemmas.
+#![allow(unused_imports)]
+use vstd::prelude::*;
+
+use super::inv::*;
+use crate::api_spec::qs_view::*;
+use quic::aead::{SpecKeyPair, MAX_UDP_PAYLOAD};
+#[cfg(verus_keep_ghost)]
+use quic::api::conn::conn_inv;
+#[cfg(verus_keep_ghost)]
+use quic::conn::conn_rec_kept;
+use quic::api_spec::conn_step::*;
+use quic::api_spec::conn_view::SpecConn;
+use quic::api_spec::conn_vocab::*;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::conn_vocab::unfold::*;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::conn_events::lemma_events_on_datagram;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::pipe_step::*;
+#[cfg(verus_keep_ghost)]
+use quic::crypto_count::{lemma_open_datagram_crypto, lemma_open_datagram_load};
+use quic::crypto_stream::MAX_CRYPTO_BUFFER;
+use quic::datagram::PathId;
+#[cfg(verus_keep_ghost)]
+use quic::h3_server_api::h3s_events_load;
+use quic::payload::PacketKind;
+#[cfg(verus_keep_ghost)]
+use quic::pipeline::rx_keys;
+#[cfg(verus_keep_ghost)]
+use quic::recv_stream::event_views;
+
+verus! {
+
+/// What a datagram may add to a level's CRYPTO positions: its bytes, none past a UDP payload (no packet opens).
+pub open spec fn dgram_g(d: Seq<u8>) -> nat {
+    if d.len() <= MAX_UDP_PAYLOAD {
+        d.len()
+    } else {
+        0
+    }
+}
+
+/// The stream events' load the connection holds.
+pub open spec fn ev_load(c: SpecConn) -> nat {
+    h3s_events_load(event_views(c.v_events_spec()))
+}
+
+/// `v_crypto_kept_g` grows with its bound.
+pub proof fn lemma_kept_g_mono(c: SpecConn, o: SpecConn, p: nat, g: nat)
+    requires
+        c.v_crypto_kept_g(o, p),
+        p <= g,
+    ensures
+        c.v_crypto_kept_g(o, g),
+{
+    lemma_unfold_v_crypto_kept_g(c, o, p);
+    lemma_unfold_v_crypto_kept_g(c, o, g);
+    lemma_unfold_v_crypto_kept_bg(c, o, None, p);
+    lemma_unfold_v_crypto_kept_bg(c, o, None, g);
+}
+
+/// `v_crypto_kept_g` then `v_crypto_kept` is `v_crypto_kept_g`.
+pub proof fn lemma_kept_g_then(c2: SpecConn, c1: SpecConn, c0: SpecConn, g: nat)
+    requires
+        c1.v_crypto_kept_g(c0, g),
+        c2.v_crypto_kept(c1),
+    ensures
+        c2.v_crypto_kept_g(c0, g),
+{
+    lemma_unfold_v_crypto_kept(c2, c1);
+    lemma_unfold_v_crypto_kept_g(c2, c1, 0);
+    lemma_unfold_v_crypto_kept_bg(c2, c1, None, 0);
+    lemma_unfold_v_crypto_kept_g(c1, c0, g);
+    lemma_unfold_v_crypto_kept_bg(c1, c0, None, g);
+    lemma_unfold_v_crypto_kept_g(c2, c0, g);
+    lemma_unfold_v_crypto_kept_bg(c2, c0, None, g);
+}
+
+/// A step that moves nothing is `v_crypto_kept_g`.
+pub proof fn lemma_kept_g_refl(c: SpecConn, g: nat)
+    ensures
+        c.v_crypto_kept_g(c, g),
+{
+    lemma_unfold_v_crypto_kept_g(c, c, g);
+    lemma_unfold_v_crypto_kept_bg(c, c, None, g);
+}
+
+/// `pipeline::receive`'s step: the positions grow by at most `dgram_g(d)`, the events' load by at most `d`'s bytes.
+#[verifier::spinoff_prover]
+pub proof fn lemma_pipe_step(
+    c0: SpecConn,
+    keys: Seq<Option<SpecKeyPair>>,
+    d: Seq<u8>,
+    path: PathId,
+    now: u64,
+    rand: Seq<u8>,
+    c2: SpecConn,
+)
+    requires
+        pipe_receive_step(c0, keys, d, path, now, rand, c2),
+    ensures
+        c2.v_crypto_kept_g(c0, dgram_g(d)),
+        ev_load(c2) <= ev_load(c0) + d.len(),
+{
+    reveal(pipe_receive_step);
+    let rx = rx_of(c0, keys, d);
+    let c1 = choose|c1: SpecConn| #[trigger] pipe_mid(c0, rx, d, path, now, rand, c1, c2);
+    lemma_open_datagram_crypto(d, rx_keys(keys, c0.v_live(PacketKind::OneRtt)), largest3(c0));
+    lemma_open_datagram_load(d, rx_keys(keys, c0.v_live(PacketKind::OneRtt)), largest3(c0));
+    lemma_events_on_datagram(c0, c1, path, d.len() as usize, rx.packets, rx.error, now, rand);
+    lemma_kept_g_mono(c1, c0, quic::crypto_count::plains_crypto(rx.packets), dgram_g(d));
+    if rx.reset_tail is Some {
+        lemma_kept_g_then(c2, c1, c0, dgram_g(d));
+        lemma_unfold_v_events_spec(c1);
+        lemma_unfold_v_events_spec(c2);
+    }
+}
+
+/// `pipeline::refeed_one_rtt`'s step: as `lemma_pipe_step`.
+#[verifier::spinoff_prover]
+pub proof fn lemma_refeed_pipe(
+    c: SpecConn,
+    keys: Seq<Option<SpecKeyPair>>,
+    d: Seq<u8>,
+    path: PathId,
+    now: u64,
+    rand: Seq<u8>,
+    n: SpecConn,
+)
+    requires
+        refeed_step(c, keys, d, path, now, rand, n),
+    ensures
+        n.v_crypto_kept_g(c, dgram_g(d)),
+        ev_load(n) <= ev_load(c) + d.len(),
+        conn_rec_kept(c, n),
+{
+    reveal(refeed_step);
+    reveal(conn_rec_kept);
+    lemma_kept_g_refl(c, dgram_g(d));
+    let k1 = seq![None, None, keys[2]];
+    let rx = rx_of(c, k1, d);
+    lemma_open_datagram_crypto(d, rx_keys(k1, c.v_live(PacketKind::OneRtt)), largest3(c));
+    lemma_open_datagram_load(d, rx_keys(k1, c.v_live(PacketKind::OneRtt)), largest3(c));
+    if n != c {
+        lemma_events_on_datagram(c, n, path, 0, rx.packets, rx.error, now, rand);
+        lemma_kept_g_mono(n, c, quic::crypto_count::plains_crypto(rx.packets), dgram_g(d));
+    }
+}
+
+/// `v_crypto_kept_g` opened over the vocabulary: `lemma_kept_elim`'s frame, the positions growing by at most `g`, and
+/// the loads only at a level frames still reach.
+#[verifier::spinoff_prover]
+pub proof fn lemma_kept_g_elim(c: SpecConn, o: SpecConn, g: nat)
+    requires
+        c.v_crypto_kept_g(o, g),
+    ensures
+        c.v_crypto_base_spec(PacketKind::Initial) >= o.v_crypto_base_spec(PacketKind::Initial),
+        c.v_crypto_end_spec(PacketKind::Initial) >= o.v_crypto_end_spec(PacketKind::Initial),
+        forall|p: nat| #[trigger]
+            o.v_crypto_received(PacketKind::Initial, p) ==> c.v_crypto_received(PacketKind::Initial, p),
+        o.v_live(PacketKind::OneRtt) ==> c.v_live(PacketKind::OneRtt),
+        c.v_phase_spec() is Open ==> o.v_phase_spec() is Open,
+        c.v_live(PacketKind::Initial) ==> o.v_live(PacketKind::Initial),
+        c.v_live(PacketKind::Handshake) ==> o.v_live(PacketKind::Handshake),
+        c.v_phase_spec() is Open && c.v_live(PacketKind::Initial) ==> c.v_crypto_base_spec(PacketKind::Initial)
+            == o.v_crypto_base_spec(PacketKind::Initial),
+        c.v_phase_spec() is Open && c.v_live(PacketKind::Handshake) ==> c.v_crypto_base_spec(PacketKind::Handshake)
+            == o.v_crypto_base_spec(PacketKind::Handshake),
+        forall|k: PacketKind| #[trigger] c.v_crypto_held(k) <= o.v_crypto_held(k) + g,
+        forall|k: PacketKind| #[trigger] c.v_crypto_load(k) <= o.v_crypto_load(k) + (if o.v_phase_spec() is Open
+            && (k is OneRtt || o.v_live(k)) {
+            g
+        } else {
+            0
+        }),
+        c.v_peer_tp_known_spec() ==> o.v_peer_tp_known_spec(),
+        c.v_crypto_backlog() <= o.v_crypto_backlog() + g,
+{
+    lemma_unfold_v_crypto_kept_g(c, o, g);
+    lemma_unfold_v_crypto_kept_bg(c, o, None, g);
+    lemma_unfold_v_peer_tp_known_spec(c);
+    lemma_unfold_v_peer_tp_known_spec(o);
+    lemma_unfold_v_phase_spec(c);
+    lemma_unfold_v_phase_spec(o);
+    lemma_unfold_v_crypto_base_spec(c, PacketKind::Handshake);
+    lemma_unfold_v_crypto_base_spec(o, PacketKind::Handshake);
+    lemma_unfold_v_crypto_base_spec(c, PacketKind::Initial);
+    lemma_unfold_v_crypto_base_spec(o, PacketKind::Initial);
+    assert forall|k: PacketKind| #[trigger] c.v_live(k) == match k {
+        PacketKind::Initial => c.live.live_i,
+        PacketKind::Handshake => c.live.live_h,
+        PacketKind::OneRtt => c.live.complete,
+    } && o.v_live(k) == match k {
+        PacketKind::Initial => o.live.live_i,
+        PacketKind::Handshake => o.live.live_h,
+        PacketKind::OneRtt => o.live.complete,
+    } by {
+        lemma_unfold_v_live(c, k);
+        lemma_unfold_v_live(o, k);
+    }
+    assert(c.v_live(PacketKind::Initial) == c.live.live_i);
+    assert(o.v_live(PacketKind::Initial) == o.live.live_i);
+    assert(c.v_live(PacketKind::Handshake) == c.live.live_h);
+    assert(o.v_live(PacketKind::Handshake) == o.live.live_h);
+    assert(c.v_live(PacketKind::OneRtt) == c.live.complete);
+    assert(o.v_live(PacketKind::OneRtt) == o.live.complete);
+    assert forall|p: nat| #[trigger] o.v_crypto_received(PacketKind::Initial, p) implies c.v_crypto_received(
+        PacketKind::Initial,
+        p,
+    ) by {
+        lemma_unfold_v_crypto_received(c, PacketKind::Initial, p);
+        lemma_unfold_v_crypto_received(o, PacketKind::Initial, p);
+    }
+    assert forall|k: PacketKind| #[trigger] c.v_crypto_held(k) <= o.v_crypto_held(k) + g by {
+        lemma_unfold_v_crypto_held(c, k);
+        lemma_unfold_v_crypto_held(o, k);
+        lemma_unfold_v_crx_spec(c, k);
+        lemma_unfold_v_crx_spec(o, k);
+    }
+    assert forall|k: PacketKind| #[trigger] c.v_crypto_load(k) <= o.v_crypto_load(k) + (if o.v_phase_spec() is Open
+        && (k is OneRtt || o.v_live(k)) {
+        g
+    } else {
+        0
+    }) by {
+        lemma_unfold_v_crypto_load(c, k);
+        lemma_unfold_v_crypto_load(o, k);
+        lemma_unfold_v_crx_spec(c, k);
+        lemma_unfold_v_crx_spec(o, k);
+    }
+}
+
+/// A datagram's step keeps `qsg_core_ok` (it changes no glue field).
+#[verifier::spinoff_prover]
+pub proof fn lemma_core_kept_g(v0: SpecQuicServer, v1: SpecQuicServer, g: nat)
+    requires
+        qsg_core_ok(v0),
+        v1 == (SpecQuicServer { h3s: v1.h3s, keys: v1.keys, ..v0 }),
+        v1.h3s.conn.v_crypto_kept_g(v0.h3s.conn, g),
+    ensures
+        qsg_core_ok(v1),
+{
+    let c = v1.h3s.conn;
+    let o = v0.h3s.conn;
+    lemma_kept_g_elim(c, o, g);
+    reveal(qsg_init_ok);
+    reveal(qsg_fed_ok);
+    reveal(qsg_phase_ok);
+    assert(qsg_init_ok(c, v0.level, v0.init_end, v0.fed_i, v0.init_rx));
+    assert(qsg_fed_ok(c, v0.fed_i, v0.fed_h));
+    assert(qsg_phase_ok(c, v0.tls));
+}
+
+/// D6 after a datagram: the loads stay within their bound (a level frames reach held its whole load), and each level
+/// holds at most `g` more than before.
+#[verifier::spinoff_prover]
+pub proof fn lemma_loads_g(c: SpecConn, o: SpecConn, g: nat)
+    requires
+        c.v_crypto_kept_g(o, g),
+        conn_inv(o),
+        v_loads_ok(o),
+        o.v_phase_spec() is Open ==> v_crypto_held_ok(o),
+        g <= MAX_UDP_PAYLOAD,
+    ensures
+        v_loads_ok(c),
+        forall|k: PacketKind| #[trigger] c.v_crypto_held(k) <= o.v_crypto_held(k) + g,
+        c.v_crypto_backlog() <= o.v_crypto_backlog() + g,
+{
+    lemma_kept_g_elim(c, o, g);
+    assert forall|k: PacketKind| #[trigger] c.v_crypto_load(k) <= MAX_CRYPTO_BUFFER + MAX_UDP_PAYLOAD by {
+        assert(o.v_crypto_load(k) <= MAX_CRYPTO_BUFFER + MAX_UDP_PAYLOAD);
+        if o.v_phase_spec() is Open && (k is OneRtt || o.v_live(k)) {
+            assert(o.v_crypto_load(k) == o.v_crypto_held(k));
+            assert(o.v_crypto_held(k) <= MAX_CRYPTO_BUFFER);
+        }
+    }
+}
+
+/// The glue's TLS steps keep the events' load (`v_fed_kept`).
+pub proof fn lemma_ev_fed(c: SpecConn, o: SpecConn)
+    requires
+        v_fed_kept(c, o),
+    ensures
+        ev_load(c) == ev_load(o),
+{
+    lemma_unfold_v_events_spec(c);
+    lemma_unfold_v_events_spec(o);
+}
+
+} // verus!

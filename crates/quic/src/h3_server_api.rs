@@ -54,6 +54,10 @@ use wire::varint::VARINT_MAX;
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::conn_api::next_timeout_ok;
 #[cfg(verus_keep_ghost)]
+use crate::api::conn::{conn_droppable, conn_has_backlog, conn_inv, conn_step_crypto_drop};
+#[cfg(verus_keep_ghost)]
+use h3::api::{h3_droppable, h3_load_ok, h3_step_drain};
+#[cfg(verus_keep_ghost)]
 use crate::api_spec::pipe_step::accept_datagram_step;
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::h3s_rr::pq_call;
@@ -337,12 +341,15 @@ pub trait H3ServerApi: Sized {
 
     spec fn mem_len(&self) -> nat;
 
-    /// What callers may use of `wf`.
+    /// What callers may use of `wf`: the glue's invariant, the connection's (`ConnApi::lemma_wf`'s `conn_inv`, ruling
+    /// QSG-G1: the TLS glue reads it), and the memory bound.
     proof fn lemma_wf(&self)
         requires
             self.wf(),
         ensures
             h3s_inv(self.view()),
+            conn_inv(self.view().conn),
+            h3_load_ok(self.view().h3),
             self.mem_len() <= mem_h3s(),
     ;
 
@@ -733,8 +740,57 @@ pub trait H3ServerApi: Sized {
         ensures
             final(self).wf(),
             h3s_crypto_drop_ok(old(self).view().conn, final(self).view().conn),
+            // Ruling QSG-G5: the connection's whole step, its frame (the recovery untouched) included.
+            conn_step_crypto_drop(old(self).view().conn, final(self).view().conn),
             h3s_conn_only(old(self).view(), final(self).view()),
             old(b).n() - final(b).n() <= x_h3s_bytes(B_PUMP as nat, old(self).mem_len()),
+    ;
+
+    /// D13: whether the connection's `backlog_step` has work (`ConnApi::has_backlog`; ruling QSG-G4).
+    fn has_backlog(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf(),
+            old(b).n() >= x_h3s_call(self.mem_len()),
+        ensures
+            old(b).n() - final(b).n() <= x_h3s_call(self.mem_len()),
+            r == conn_has_backlog(self.view().conn),
+    ;
+
+    /// One bounded step of h3's teardown once the connection has left Open (ruling QSG-R3, rule 7's
+    /// move-aside-and-drain): h3 closed and one tracked stream dropped (`H3Api::drain_step`), nothing else moved.
+    fn drain_h3(&mut self, Tracked(b): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            !(old(self).view().conn.v_phase_spec() is Open),
+            old(b).n() >= x_h3s_call(old(self).mem_len()),
+        ensures
+            final(self).wf(),
+            h3_step_drain(old(self).view().h3, final(self).view().h3),
+            final(self).view() == (SpecH3Server { h3: final(self).view().h3, ..old(self).view() }),
+            old(b).n() - final(b).n() <= x_h3s_call(old(self).mem_len()),
+    ;
+
+    /// Whether h3 tracks no stream (`H3Api::is_droppable`; ruling QSG-R3).
+    fn h3_droppable(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf(),
+            old(b).n() >= x_h3s_call(self.mem_len()),
+        ensures
+            old(b).n() - final(b).n() <= x_h3s_call(self.mem_len()),
+            r == h3_droppable(self.view().h3),
+    ;
+
+    /// Drops a glue whose connection holds nothing to free beyond its fixed buffers (`conn_droppable`) and whose h3
+    /// tracks no stream (`h3_droppable`, ruling QSG-R3), in constant time (rule 7; ruling QSG-G6): the queue's entries
+    /// are at most `H3S_PENDING_CAP` and `H3S_PENDING_BYTES`.
+    fn drop_empty(self, Tracked(b): Tracked<&mut Budget>)
+        requires
+            self.wf(),
+            conn_droppable(self.view().conn),
+            h3_droppable(self.view().h3),
+            old(b).n() >= x_h3s_call(self.mem_len()),
+        ensures
+            old(b).n() - final(b).n() <= x_h3s_call(self.mem_len()),
     ;
 
     // ---- the connection's getters (each O(log n): a `Budget`, ruling H34-R7, as `next_timeout`) ----------------------------------------------
@@ -787,6 +843,17 @@ pub trait H3ServerApi: Sized {
             old(b).n() - final(b).n() <= x_h3s_call(self.mem_len()),
             r == self.view().conn.v_client_scid_spec().len(),
             r <= MAX_CID_LEN,
+    ;
+
+    /// The connection's own transport parameters (`ConnApi::local_params`), which TLS carries (RFC 9000 §7.4,
+    /// ruling QSG-R9).
+    fn local_params(&self, Tracked(b): Tracked<&mut Budget>) -> (r: &TransportParams)
+        requires
+            self.wf(),
+            old(b).n() >= x_h3s_call(self.mem_len()),
+        ensures
+            old(b).n() - final(b).n() <= x_h3s_call(self.mem_len()),
+            *r == self.view().conn.hs.local_tp,
     ;
 
     fn has_stream_backlog(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
@@ -888,7 +955,10 @@ pub proof fn sat_h3s_fresh(c: SpecConn) -> (r: SpecH3Server)
         r == h3s_around(c),
         h3s_fresh(r),
         h3s_inv(r),
+        h3_droppable(r.h3),
+        h3_load_ok(r.h3),
 {
+    assert(h3s_around(c).h3.rstate.dom() =~= Set::<u64>::empty());
     h3s_around(c)
 }
 

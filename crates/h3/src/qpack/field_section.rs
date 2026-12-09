@@ -1127,7 +1127,7 @@ fn decode_lines(lines: &[u8]) -> (r: (Option<Vec<FieldLine>>, Ghost<nat>))
         }
         let (dl, Ghost(cl)) = decode_field_line(tail);
         proof {
-            // the line's cost, charged before the exit after it (rca-early-return-cost)
+            // the line's cost, charged before the exit after it (sc-budget-unticked)
             work = work + cl;
         }
         match dl {
@@ -1150,7 +1150,7 @@ fn decode_lines(lines: &[u8]) -> (r: (Option<Vec<FieldLine>>, Ghost<nat>))
                     crate::frame::lemma_paid(work, lines_free(out@.len() as nat), ret);
                 }
                 proof {
-                    // the iteration's charges are in what the exit returns (rca-early-return-cost)
+                    // the iteration's charges are in what the exit returns (sc-budget-unticked)
                     crate::frame::lemma_paid(w_it, cl, work);
                 }
                 return (None, Ghost(ret));
@@ -1432,7 +1432,7 @@ fn decode_lines_bounded(lines: &[u8], budget: u64) -> (r: (Result<Vec<FieldLine>
         }
         let (lr, Ghost(cl)) = decode_field_line_bounded(tail, left);
         proof {
-            // the line's cost, charged before the exit after it (rca-early-return-cost)
+            // the line's cost, charged before the exit after it (sc-budget-unticked)
             work = work + cl;
         }
         match lr {
@@ -1460,7 +1460,7 @@ fn decode_lines_bounded(lines: &[u8], budget: u64) -> (r: (Result<Vec<FieldLine>
                     crate::frame::lemma_paid(work, lines_free(out@.len() as nat), ret);
                 }
                 proof {
-                    // the iteration's charges are in what the exit returns (rca-early-return-cost)
+                    // the iteration's charges are in what the exit returns (sc-budget-unticked)
                     crate::frame::lemma_paid(w_it, cl, work);
                 }
                 return (Err(e), Ghost(ret));
