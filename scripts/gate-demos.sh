@@ -642,6 +642,12 @@ cfresh() {
   cp "$root/crates/quic/src/ack_track.rs" "$root/crates/quic/src/cid.rs" "$ccq/"
   cp "$root/crates/quic/src/ranges.rs" "$root/crates/quic/src/send_stream.rs" "$root/crates/quic/src/ring.rs" "$ccq/"
   cp "$root"/crates/byteq/src/*.rs "$ccb/"; mkdir -p "$cct/server"; cp "$root"/crates/quictls/src/server/*.rs "$cct/server/"
+  # Every TWIN_OTHER exemption's target file too (the gate reads it), whatever directory it is in (RCA
+  # docs/rca/2026-12-08-cost-demo-twin-target.md).
+  local f
+  for f in $(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import cost_charge; print("\n".join(sorted({v[0] for v in cost_charge.TWIN_OTHER.values()})))' "$root/tools"); do
+    mkdir -p "$(dirname "$tmp/cost/$f")"; cp "$root/$f" "$tmp/cost/$f"
+  done
 }
 cc() { "$root/scripts/cost-charge.sh" "$tmp/cost"; }
 cfresh
