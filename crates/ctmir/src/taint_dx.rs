@@ -2023,3 +2023,110 @@ pub fn x_apply(t: &mut Vec<Vec<XFact>>, ad: &Vec<(usize, XFact)>, ch: &mut bool)
 }
 
 } // verus!
+
+verus! {
+
+/// `dback` of node `z`'s old facts, concluded in table `f`.
+pub open spec fn dback_into(m: MirCrate, tp: TPol, n: ISet<DF>, f: Seq<ISet<DF>>, i: nat) -> bool {
+    forall|a: DF, g: DF, y: nat, e: DF| n.contains(a) && n.contains(g) && !dsk(a.k) && !a.l.src && !pub_node(m, tp, i, a.l.l)
+        && #[trigger] dback_c(a, g, y, e) ==> dhas(f, y, e)
+}
+
+pub proof fn lemma_dback_into(m: MirCrate, tp: TPol, f: Seq<ISet<DF>>, i: nat, z: nat)
+    requires dback_into(m, tp, dnode(f, z), f, i),
+    ensures dback(m, tp, f, i, z),
+{
+    assert forall|a: DF, g: DF| #[trigger] dnode(f, z).contains(a) && #[trigger] dnode(f, z).contains(g) && !dsk(a.k) && !a.l.src
+        && !pub_node(m, tp, i, a.l.l) implies {
+        let xa = a.k == DK::X || a.k == DK::Y;
+        let base = if a.k == DK::A { a.p.push(DStep::Deref) } else { a.p };
+        &&& dsk(g.k) && !xa && dpre(base, g.p) ==> dhas(f, a.l.l, df(a.l.p + g.p.skip(base.len() as int), g.k, g.l))
+        &&& dsk(g.k) && (xa || !dpre(base, g.p)) && dcmp(g.p, a.p) ==> dhas(f, a.l.l, df(a.l.p, g.k, g.l))
+        &&& !dsk(g.k) && !xa && dpre(base, g.p) && (a.k == DK::A || has_deref(g.p.skip(base.len() as int)))
+            ==> dhas(f, a.l.l, df(a.l.p + g.p.skip(base.len() as int), g.k, g.l))
+        &&& !dsk(g.k) && (xa && dpre(a.p, g.p) && has_deref(g.p.skip(a.p.len() as int)) || (g.k == DK::Y || a.k == DK::Y) && dcmp(g.p, a.p))
+            ==> dhas(f, a.l.l, df(a.l.p, DK::Y, g.l))
+    } by {
+        let base = if a.k == DK::A { a.p.push(DStep::Deref) } else { a.p };
+        assert(dback_c(a, g, a.l.l, df(a.l.p + g.p.skip(base.len() as int), g.k, g.l)) ==> dhas(f, a.l.l, df(a.l.p + g.p.skip(base.len() as int), g.k, g.l)));
+        assert(dback_c(a, g, a.l.l, df(a.l.p, g.k, g.l)) ==> dhas(f, a.l.l, df(a.l.p, g.k, g.l)));
+        assert(dback_c(a, g, a.l.l, df(a.l.p, DK::Y, g.l)) ==> dhas(f, a.l.l, df(a.l.p, DK::Y, g.l)));
+    }
+}
+
+/// `dback` of node `z` (link targets that `pb` marks public are left out, as `dback` exempts them).
+pub fn x_dback(t: &mut Vec<Vec<XFact>>, m: &MirCrate, tp: &TPol, pb: &Vec<bool>, i: usize, z: usize, ch: &mut bool)
+    requires xt_wf(old(t)@), pb_ok(*m, *tp, i as nat, pb@),
+    ensures xt_wf(final(t)@), xt_ext(old(t)@, final(t)@), *final(ch) == (*old(ch) || !xt_same(old(t)@, final(t)@)),
+        dback_into(*m, *tp, dnode(xt_view(old(t)@), z as nat), xt_view(final(t)@), i as nat),
+{
+    let ghost t0 = t@;
+    let ghost n0 = dnode(xt_view(t0), z as nat);
+    let mut ad: Vec<(usize, XFact)> = Vec::new();
+    if z < t.len() {
+        let n = &t[z];
+        proof { assert(xs_wf(t0[z as int]@)); assert(n0 == xs_view(n@)); }
+        let mut q: usize = 0;
+        while q < n.len()
+            invariant q <= n@.len(), xs_wf(n@), ad_wf(ad@), n0 == xs_view(n@), pb_ok(*m, *tp, i as nat, pb@),
+                forall|w: int, g: DF, y: nat, e: DF| #![trigger dback_c(xf_view(n@[w]), g, y, e)] 0 <= w < q && n0.contains(g) && !dsk(n@[w].k) && !pub_node(*m, *tp, i as nat, n@[w].l as nat)
+                    && dback_c(xf_view(n@[w]), g, y, e) ==> ad_has(ad@, y, e),
+            decreases n.len() - q,
+        {
+            let a = &n[q];
+            let ghost ad0 = ad@;
+            if !x_dsk(&a.k) && !(a.l < pb.len() && pb[a.l]) {
+                let mut k: usize = 0;
+                while k < n.len()
+                    invariant k <= n@.len(), q < n@.len(), *a == n@[q as int], xs_wf(n@), ad_wf(ad@), !dsk(a.k),
+                        forall|y: nat, e: DF| #[trigger] ad_has(ad0, y, e) ==> ad_has(ad@, y, e),
+                        forall|w: int, y: nat, e: DF| 0 <= w < k && #[trigger] dback_c(xf_view(*a), xf_view(n@[w]), y, e) ==> ad_has(ad@, y, e),
+                    decreases n.len() - k,
+                {
+                    let ghost ad1 = ad@;
+                    x_dback1(a, &n[k], &mut ad);
+                    proof {
+                        assert forall|w: int, y: nat, e: DF| 0 <= w < k + 1 && #[trigger] dback_c(xf_view(*a), xf_view(n@[w]), y, e) implies ad_has(ad@, y, e) by {
+                            if w < k { assert(ad_has(ad1, y, e)); }
+                        }
+                    }
+                    k += 1;
+                }
+                proof {
+                    assert forall|w: int, g: DF, y: nat, e: DF| #![trigger dback_c(xf_view(n@[w]), g, y, e)] 0 <= w < q + 1 && n0.contains(g) && !dsk(n@[w].k) && !pub_node(*m, *tp, i as nat, n@[w].l as nat)
+                        && dback_c(xf_view(n@[w]), g, y, e) implies ad_has(ad@, y, e) by {
+                        if w < q { assert(ad_has(ad0, y, e)); }
+                        else {
+                            let k2 = choose|k2: int| 0 <= k2 < n@.len() && xf_view(#[trigger] n@[k2]) == g;
+                            assert(dback_c(xf_view(*a), xf_view(n@[k2]), y, e));
+                        }
+                    }
+                }
+            } else {
+                proof {
+                    assert forall|w: int, g: DF, y: nat, e: DF| #![trigger dback_c(xf_view(n@[w]), g, y, e)] 0 <= w < q + 1 && n0.contains(g) && !dsk(n@[w].k) && !pub_node(*m, *tp, i as nat, n@[w].l as nat)
+                        && dback_c(xf_view(n@[w]), g, y, e) implies ad_has(ad@, y, e) by {
+                        if w < q { assert(ad_has(ad0, y, e)); }
+                        else if !dsk(a.k) {
+                            assert(a.l < pb@.len() && pb@[a.l as int]);
+                            assert(pub_node(*m, *tp, i as nat, (a.l as int) as nat));
+                        }
+                    }
+                }
+            }
+            q += 1;
+        }
+    }
+    x_apply(t, &ad, ch);
+    proof {
+        assert forall|a: DF, g: DF, y: nat, e: DF| n0.contains(a) && n0.contains(g) && !dsk(a.k) && !a.l.src && !pub_node(*m, *tp, i as nat, a.l.l)
+            && #[trigger] dback_c(a, g, y, e) implies dhas(xt_view(t@), y, e) by {
+            let w = choose|w: int| 0 <= w < t0[z as int]@.len() && xf_view(#[trigger] t0[z as int]@[w]) == a;
+            assert(!dsk(t0[z as int]@[w].k));
+            assert(a.l.l == t0[z as int]@[w].l as nat);
+            assert(ad_has(ad@, y, e));
+        }
+    }
+}
+
+} // verus!
