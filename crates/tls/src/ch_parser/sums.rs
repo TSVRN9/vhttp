@@ -216,18 +216,4 @@ impl XTp {
 }
 
 
-/// `l16_ne`: a body's compare against CH1's list (`r_some`: CH1 has one, `l` its elements, `rlen` their count).
-pub fn l16_cmp(x: &Option<XL16>, r_some: bool, Ghost(l): Ghost<Seq<u16>>, rlen: u32) -> (b: bool)
-    requires
-        match x { Some(y) => y.wf(), None => true },
-        rlen as nat == l.len(), rlen < u32::MAX,
-    ensures
-        b == l16_ne(if r_some { Some(l) } else { None::<Seq<u16>> }, match x { Some(y) => Some(y@), None => None::<L16S> }),
-{
-    match x {
-        Some(y) => if r_some { y.sm.cm.ne::<u16>(Ghost(l), rlen) } else { true },
-        None => r_some,
-    }
-}
-
 } // verus!

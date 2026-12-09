@@ -230,6 +230,7 @@ pub proof fn sat_TlsApi(
         handshake: Seq::empty(),
         transcript: Seq::empty(),
         ch1: None,
+        ch1_exts: Seq::empty(),
         client_vd: Seq::empty(),
         err: 0,
     };

@@ -2,7 +2,6 @@
 use super::kept::*;
 #[allow(unused_imports)]
 use crate::ch_machine::*;
-use crate::codes::*;
 use crate::config::SchemeTable;
 use vstd::prelude::*;
 
@@ -12,6 +11,9 @@ verus! {
 pub open spec fn rf_rnd(k: Option<ChKeptView>) -> Seq<u8> { match k { Some(c) => c.random, None => Seq::empty() } }
 
 pub open spec fn rf_sid(k: Option<ChKeptView>) -> Seq<u8> { match k { Some(c) => c.legacy_session_id, None => Seq::empty() } }
+
+/// CH1's repeated-extension bytes, the reference CH2's are compared against.
+pub open spec fn rf_x(k: Option<ChKeptView>) -> Seq<u8> { match k { Some(c) => c.exts, None => Seq::empty() } }
 
 pub struct Env<'a> {
     pub tab: &'a SchemeTable,
@@ -51,20 +53,9 @@ impl<'a> Env<'a> {
             al_ref(self.g@).len() < u32::MAX,
             sn_ref(self.g@).len() < u32::MAX,
             tp_ref(self.g@).len() < u32::MAX,
-    {
-        if let Some(c) = self.ch1 {
-            c.lemma_view();
-            c.lemma_lens();
-            assert forall|t: u16| is_l16(t) implies (#[trigger] l16_ref(self.g@, t)).len() < u32::MAX by {
-                c.lemma_ref(self.g@.cfg, t);
-                assert(self.g@ == ChEnv { cfg: self.g@.cfg, k: Some(c.view()) });
-                assert(0 <= l16_fld(t) as int && (l16_fld(t) as int) < 10);
-                assert(c.bytes_pub(l16_fld(t) as int).len() <= 0x1_0000);
-            }
-        }
-    }
+    {}
 
-    /// The reference list's element at the compare's index (`n` true, `n_sat` its saturated copy).
+    /// The typed bodies' references are empty (CH2's extensions are compared as bytes, `ra_x`).
     pub fn ra16(&self, t: u16, n_sat: u32, Ghost(n): Ghost<nat>) -> (r: Option<u16>)
         requires
             self.wf(), is_l16(t),
@@ -72,15 +63,7 @@ impl<'a> Env<'a> {
         ensures
             r == (if n < l16_ref(self.g@, t).len() { Some(l16_ref(self.g@, t)[n as int]) } else { None::<u16> }),
     {
-        match self.ch1 {
-            Some(c) => {
-                proof { c.lemma_view(); c.lemma_lens(); }
-                let fi = if t == EXT_SUPPORTED_VERSIONS { F_SV } else if t == EXT_SUPPORTED_GROUPS { F_SG }
-                    else if t == EXT_SIGNATURE_ALGORITHMS { F_SA } else { F_SC };
-                c.get16(fi, n_sat)
-            }
-            None => None,
-        }
+        None
     }
 
     pub fn ra_al(&self, n_sat: u32, Ghost(n): Ghost<nat>) -> (r: Option<u8>)
@@ -90,13 +73,7 @@ impl<'a> Env<'a> {
         ensures
             r == (if n < al_ref(self.g@).len() { Some(al_ref(self.g@)[n as int]) } else { None::<u8> }),
     {
-        match self.ch1 {
-            Some(c) => {
-                proof { c.lemma_view(); c.lemma_lens(); }
-                c.get8(F_AL, n_sat)
-            }
-            None => None,
-        }
+        None
     }
 
     pub fn ra_sn(&self, n_sat: u32, Ghost(n): Ghost<nat>) -> (r: Option<u8>)
@@ -106,13 +83,7 @@ impl<'a> Env<'a> {
         ensures
             r == (if n < sn_ref(self.g@).len() { Some(sn_ref(self.g@)[n as int]) } else { None::<u8> }),
     {
-        match self.ch1 {
-            Some(c) => {
-                proof { c.lemma_view(); c.lemma_lens(); }
-                c.get8(F_SN, n_sat)
-            }
-            None => None,
-        }
+        None
     }
 
     pub fn ra_tp(&self, n_sat: u32, Ghost(n): Ghost<nat>) -> (r: Option<u8>)
@@ -122,10 +93,21 @@ impl<'a> Env<'a> {
         ensures
             r == (if n < tp_ref(self.g@).len() { Some(tp_ref(self.g@)[n as int]) } else { None::<u8> }),
     {
+        None
+    }
+
+    /// CH1's repeated-extension bytes at the compare's index.
+    pub fn ra_x(&self, n_sat: u32, Ghost(n): Ghost<nat>) -> (r: Option<u8>)
+        requires
+            self.wf(),
+            n_sat as nat == (if n < u32::MAX as nat { n } else { u32::MAX as nat }),
+        ensures
+            r == (if n < rf_x(self.g@.k).len() { Some(rf_x(self.g@.k)[n as int]) } else { None::<u8> }),
+    {
         match self.ch1 {
             Some(c) => {
                 proof { c.lemma_view(); c.lemma_lens(); }
-                c.get8(F_TP, n_sat)
+                c.get8(F_X, n_sat)
             }
             None => None,
         }

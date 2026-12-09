@@ -76,6 +76,8 @@ pub struct SpecServerHs {
     pub handshake: Seq<u8>,
     pub transcript: Seq<u8>,
     pub ch1: Option<SpecClientHello>,
+    /// CH1's extensions, once a HelloRetryRequest is sent.
+    pub ch1_exts: Seq<SpecExt>,
     pub client_vd: Seq<u8>,
     pub err: u64,
 }
@@ -114,8 +116,7 @@ pub open spec fn spec_with_reader(s: SpecServerHs, l: Level, b: Seq<u8>) -> Spec
 //= https://www.rfc-editor.org/rfc/rfc8446#section-4.1.2
 //# In that case, the client MUST send the same
 //# ClientHello without modification, except as follows:
-// Typed fields only: a change in an unknown extension is not detected (carryover sc-cf-ch2-unknown-ext).
-/// Every typed field but `key_shares` (Decision 4). A mismatch is illegal_parameter.
+/// Every typed field but `key_shares` (Decision 4). `spec_ch2_same` adds the extension list itself.
 pub open spec fn spec_same_except_shares(a: SpecClientHello, b: SpecClientHello) -> bool {
     &&& a.random == b.random
     &&& a.legacy_session_id == b.legacy_session_id
@@ -127,6 +128,74 @@ pub open spec fn spec_same_except_shares(a: SpecClientHello, b: SpecClientHello)
     &&& a.alpn == b.alpn
     &&& a.server_name == b.server_name
     &&& a.transport_params == b.transport_params
+}
+
+//= https://www.rfc-editor.org/rfc/rfc8446#section-4.1.2
+//# -  If a "key_share" extension was supplied in the HelloRetryRequest,
+//# replacing the list of shares with a list containing a single
+//# KeyShareEntry from the indicated group.
+//= https://www.rfc-editor.org/rfc/rfc8446#section-4.1.2
+//# -  Removing the "early_data" extension (Section 4.2.10) if one was
+//# present.
+//= https://www.rfc-editor.org/rfc/rfc8446#section-4.1.2
+//# -  Including a "cookie" extension if one was provided in the
+//# HelloRetryRequest.
+//= https://www.rfc-editor.org/rfc/rfc8446#section-4.1.2
+//# -  Updating the "pre_shared_key" extension if present by recomputing
+//# the "obfuscated_ticket_age" and binder values and (optionally)
+//# removing any PSKs which are incompatible with the server's
+//# indicated cipher suite.
+//= https://www.rfc-editor.org/rfc/rfc8446#section-4.1.2
+//# -  Optionally adding, removing, or changing the length of the
+//# "padding" extension [RFC7685].
+/// The extension types the second ClientHello may change. Our HelloRetryRequest always names a group, so key_share
+/// may change; it carries no cookie and no future extension, but a cookie the client adds anyway is left to the
+/// field checks (`rfc_client_hello` refuses it).
+pub open spec fn ch2_may_change(t: u16) -> bool {
+    t == EXT_KEY_SHARE || t == EXT_EARLY_DATA || t == EXT_COOKIE || t == EXT_PRE_SHARED_KEY || t == EXT_PADDING
+}
+
+/// The extensions the second ClientHello must repeat unchanged and in order: all but `ch2_may_change`'s.
+pub open spec fn ch2_kept(x: Seq<SpecExt>) -> Seq<SpecExt>
+    decreases x.len(),
+{
+    if x.len() == 0 {
+        seq![]
+    } else if ch2_may_change(x.last().ty) {
+        ch2_kept(x.drop_last())
+    } else {
+        ch2_kept(x.drop_last()).push(x.last())
+    }
+}
+
+/// A ClientHello body's extensions (none when the block is absent).
+pub open spec fn spec_ch_exts(body: Seq<u8>) -> Seq<SpecExt> {
+    rfc_ch_exts(rfc_ch_fields(body)->Some_0)
+}
+
+/// CH2 (`c2`, extensions `x2`) repeats CH1 (`c1`, `x1`) as RFC 8446 §4.1.2 requires.
+pub open spec fn spec_ch2_same(c1: SpecClientHello, x1: Seq<SpecExt>, c2: SpecClientHello, x2: Seq<SpecExt>) -> bool {
+    spec_same_except_shares(c1, c2) && ch2_kept(x1) == ch2_kept(x2)
+}
+
+//= https://www.rfc-editor.org/rfc/rfc8446#section-4.1.2
+//# In that case, the client MUST send the same
+//# ClientHello without modification, except as follows:
+/// The second ClientHello is refused only for a change §4.1.2's list does not allow, and only with illegal_parameter
+/// (RFC 8446 §6: semantically invalid).
+pub open spec fn ch2_allowed_err(c1: SpecClientHello, x1: Seq<SpecExt>, c2: SpecClientHello, x2: Seq<SpecExt>, e: u64) -> bool {
+    e == ALERT_ILLEGAL_PARAMETER && !spec_ch2_same(c1, x1, c2, x2)
+}
+
+/// `ch2_allowed_err` is not vacuous: adding one of the five types is never refused, adding any other type always is.
+proof fn lemma_ch2_allowed_err_rejects(c: SpecClientHello, x: Seq<SpecExt>, ent: SpecExt)
+    ensures
+        ch2_may_change(ent.ty) ==> !ch2_allowed_err(c, x, c, x.push(ent), ALERT_ILLEGAL_PARAMETER),
+        !ch2_may_change(ent.ty) ==> ch2_allowed_err(c, x, c, x.push(ent), ALERT_ILLEGAL_PARAMETER),
+        !ch2_allowed_err(c, x, c, x.push(ent), ALERT_DECODE_ERROR),
+{
+    assert(x.push(ent).drop_last() =~= x);
+    assert(ch2_kept(x).push(ent).len() != ch2_kept(x).len());
 }
 
 /// The secrets (transcript, CH1, expected Finished) are dropped; the readers are kept.
@@ -168,6 +237,7 @@ pub open spec fn spec_step(
                                 phase: SpecPhase::HrrSent,
                                 transcript: spec_message_hash(m) + hrr,
                                 ch1: Some(ch),
+                                ch1_exts: spec_ch_exts(m.skip(4)),
                                 ..s
                             },
                             seq![SpecTlsEvent::Send { level: Level::Initial, data: hrr }],
@@ -202,7 +272,7 @@ pub open spec fn spec_step(
         },
         SpecPhase::HrrSent => match rfc_client_hello(m.skip(4)) {
             Err(e) => Err(e),
-            Ok(ch) => if !spec_same_except_shares(s.ch1->Some_0, ch) {
+            Ok(ch) => if !spec_ch2_same(s.ch1->Some_0, s.ch1_exts, ch, spec_ch_exts(m.skip(4))) {
                 Err(ALERT_ILLEGAL_PARAMETER)
             } else {
                 match rfc_negotiate(ch, cfg, true) {

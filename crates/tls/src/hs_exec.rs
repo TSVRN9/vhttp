@@ -20,6 +20,8 @@ use crate::transcript::*;
 #[allow(unused_imports)]
 use crate::client_hello::*;
 #[allow(unused_imports)]
+use crate::ext::SpecExt;
+#[allow(unused_imports)]
 use crate::handshake::*;
 #[allow(unused_imports)]
 use crate::schedule::*;
@@ -92,11 +94,11 @@ pub proof fn lemma_step_ch(
             let st = spec_step(cfg, tp, s, m, rand);
             &&& rfc_client_hello(m.skip(4)) matches Err(e) ==> st == Err::<(SpecServerHs, Seq<SpecTlsEvent>), u64>(e)
             &&& rfc_client_hello(m.skip(4)) matches Ok(ch) ==> {
-                &&& h && !spec_same_except_shares(s.ch1->Some_0, ch) ==> st == Err::<
+                &&& h && !spec_ch2_same(s.ch1->Some_0, s.ch1_exts, ch, spec_ch_exts(m.skip(4))) ==> st == Err::<
                     (SpecServerHs, Seq<SpecTlsEvent>),
                     u64,
                 >(ALERT_ILLEGAL_PARAMETER)
-                &&& (!h || spec_same_except_shares(s.ch1->Some_0, ch)) ==> match rfc_negotiate(ch, cfg, h) {
+                &&& (!h || spec_ch2_same(s.ch1->Some_0, s.ch1_exts, ch, spec_ch_exts(m.skip(4)))) ==> match rfc_negotiate(ch, cfg, h) {
                     Err(e) => st == Err::<(SpecServerHs, Seq<SpecTlsEvent>), u64>(e),
                     Ok(Choice::Retry) => if h {
                         st == Err::<(SpecServerHs, Seq<SpecTlsEvent>), u64>(ALERT_ILLEGAL_PARAMETER)
@@ -108,6 +110,7 @@ pub proof fn lemma_step_ch(
                                     phase: SpecPhase::HrrSent,
                                     transcript: spec_message_hash(m) + hrr,
                                     ch1: Some(ch),
+                                    ch1_exts: spec_ch_exts(m.skip(4)),
                                     ..s
                                 },
                                 seq![SpecTlsEvent::Send { level: Level::Initial, data: hrr }],
@@ -146,6 +149,74 @@ pub proof fn lemma_step_ch(
     hide(rfc_negotiate);
     hide(spec_message_hash);
     hide(spec_hello_retry_request_bytes);
+}
+
+/// `lemma_step_ch` in phase Start (no CH1 to compare against).
+#[verifier::spinoff_prover]
+pub proof fn lemma_step_ch1(
+    cfg: Seq<SpecCertChain>,
+    tp: Seq<u8>,
+    s: SpecServerHs,
+    m: Seq<u8>,
+    rand: Seq<u8>,
+)
+    requires
+        s.phase is Start,
+    ensures
+        ({
+            let st = spec_step(cfg, tp, s, m, rand);
+            &&& rfc_client_hello(m.skip(4)) matches Err(e) ==> st == Err::<(SpecServerHs, Seq<SpecTlsEvent>), u64>(e)
+            &&& rfc_client_hello(m.skip(4)) matches Ok(ch) ==> {
+                &&& match rfc_negotiate(ch, cfg, false) {
+                    Err(e) => st == Err::<(SpecServerHs, Seq<SpecTlsEvent>), u64>(e),
+                    Ok(Choice::Retry) => {
+                        let hrr = spec_hello_retry_request_bytes(ch.legacy_session_id, SECP256R1);
+                        st == Ok::<(SpecServerHs, Seq<SpecTlsEvent>), u64>(
+                            (
+                                SpecServerHs {
+                                    phase: SpecPhase::HrrSent,
+                                    transcript: spec_message_hash(m) + hrr,
+                                    ch1: Some(ch),
+                                    ch1_exts: spec_ch_exts(m.skip(4)),
+                                    ..s
+                                },
+                                seq![SpecTlsEvent::Send { level: Level::Initial, data: hrr }],
+                            ),
+                        )
+                    },
+                    Ok(Choice::Proceed { chain, scheme, share }) => st == match spec_flight(
+                        cfg,
+                        tp,
+                        m,
+                        ch,
+                        chain as nat,
+                        scheme,
+                        share as nat,
+                        rand,
+                    ) {
+                        Err(e) => Err::<(SpecServerHs, Seq<SpecTlsEvent>), u64>(e),
+                        Ok(f) => Ok(
+                            (
+                                SpecServerHs {
+                                    phase: SpecPhase::WaitFinished,
+                                    transcript: seq![],
+                                    ch1: None,
+                                    client_vd: f.client_vd,
+                                    ..s
+                                },
+                                f.events,
+                            ),
+                        ),
+                    },
+                }
+            }
+        }),
+{
+    hide(rfc_client_hello);
+    hide(rfc_negotiate);
+    hide(spec_message_hash);
+    hide(spec_hello_retry_request_bytes);
+    lemma_step_ch(cfg, tp, s, m, rand);
 }
 
 /// CH2's step once it parses and matches CH1 (`spec_step`'s HrrSent case): negotiation, then the flight over the
@@ -215,6 +286,22 @@ proof fn lemma_allowed_step_err_rejects(cfg: Seq<SpecCertChain>, tp: Seq<u8>, s:
 {
 }
 
+/// RFC 8446 §4.1.2: CH2 is refused, with illegal_parameter, exactly when it changes what it must repeat of CH1.
+fn ch2_check(
+    cmp: bool,
+    Ghost(c1): Ghost<SpecClientHello>,
+    Ghost(x1): Ghost<Seq<SpecExt>>,
+    Ghost(c2): Ghost<SpecClientHello>,
+    Ghost(x2): Ghost<Seq<SpecExt>>,
+) -> (r: Result<(), u64>)
+    requires cmp == !spec_ch2_same(c1, x1, c2, x2),
+    ensures
+        r is Ok <==> spec_ch2_same(c1, x1, c2, x2),
+        r matches Err(e) ==> ch2_allowed_err(c1, x1, c2, x2, e),
+{
+    if cmp { Err(ALERT_ILLEGAL_PARAMETER) } else { Ok(()) }
+}
+
 /// `spec_step` on ClientHello2 through `ch2_out`.
 pub proof fn lemma_step_ch2(cfg: Seq<SpecCertChain>, tp: Seq<u8>, s: SpecServerHs, m: Seq<u8>, rand: Seq<u8>)
     requires
@@ -223,7 +310,7 @@ pub proof fn lemma_step_ch2(cfg: Seq<SpecCertChain>, tp: Seq<u8>, s: SpecServerH
         ({
             let st = spec_step(cfg, tp, s, m, rand);
             &&& rfc_client_hello(m.skip(4)) matches Err(e) ==> st == Err::<(SpecServerHs, Seq<SpecTlsEvent>), u64>(e)
-            &&& rfc_client_hello(m.skip(4)) matches Ok(ch) ==> if !spec_same_except_shares(s.ch1->Some_0, ch) {
+            &&& rfc_client_hello(m.skip(4)) matches Ok(ch) ==> if !spec_ch2_same(s.ch1->Some_0, s.ch1_exts, ch, spec_ch_exts(m.skip(4))) {
                 st == Err::<(SpecServerHs, Seq<SpecTlsEvent>), u64>(ALERT_ILLEGAL_PARAMETER)
             } else {
                 st == ch2_out(cfg, tp, s, ch, s.transcript + m, rand)
@@ -425,6 +512,8 @@ pub struct ServerHandshake<'a> {
     ch1: Ghost<Option<SpecClientHello>>,
     /// CH1's body, once a HelloRetryRequest is sent.
     b1: Ghost<Seq<u8>>,
+    /// CH1's extensions, once a HelloRetryRequest is sent.
+    x1: Ghost<Seq<SpecExt>>,
     client_vd: [u8; 32],
     err: u64,
 }
@@ -439,6 +528,7 @@ impl<'a> View for ServerHandshake<'a> {
             handshake: self.rd_h@,
             transcript: self.tr@,
             ch1: self.ch1@,
+            ch1_exts: self.x1@,
             client_vd: self.client_vd@,
             err: self.err,
         }
@@ -563,6 +653,7 @@ impl<'a> ServerHandshake<'a> {
     pub closed spec fn hrr_ok(&self) -> bool {
         &&& rfc_client_hello(self.b1@) is Ok
         &&& self.ch1@ == Some(rfc_client_hello(self.b1@)->Ok_0)
+        &&& self.x1@ == spec_ch_exts(self.b1@)
         &&& self.tr@.len() == 36 + HRR_LEN
         &&& self.p1@ == ch_run(self.tab(), ch_init(None), self.b1@)
     }
@@ -661,6 +752,7 @@ impl<'a> ServerHandshake<'a> {
             self.tr == o.tr,
             self.ch1 == o.ch1,
             self.b1 == o.b1,
+            self.x1 == o.x1,
         ensures
             self.phase_ok(ri, rh, dec),
     {
@@ -677,6 +769,7 @@ impl<'a> ServerHandshake<'a> {
             self.hash@ == self.tr@,
             rfc_client_hello(self.b1@) is Ok,
             self.ch1@ == Some(rfc_client_hello(self.b1@)->Ok_0),
+            self.x1@ == spec_ch_exts(self.b1@),
             self.p1@ == ch_run(self.tab(), ch_init(None), self.b1@),
             self.p2@ == ch_init(Some(ch_kept(self.p1@))),
             self.p2.count() == 0,
@@ -709,7 +802,7 @@ impl<'a> ServerHandshake<'a> {
             rfc_client_hello(m.skip(4)) is Ok ==> {
                 let c1 = rfc_client_hello(self.b1@)->Ok_0;
                 let ch = rfc_client_hello(m.skip(4))->Ok_0;
-                &&& cmp_flag(self.p2@) == !spec_same_except_shares(c1, ch)
+                &&& cmp_flag(self.p2@) == !spec_ch2_same(c1, self@.ch1_exts, ch, spec_ch_exts(m.skip(4)))
                 &&& !cmp_flag(self.p2@) ==> ch_kept(self.p1@).transport_params == ch.transport_params
             },
     {
@@ -719,6 +812,7 @@ impl<'a> ServerHandshake<'a> {
         theorem_ch(tab, b1);
         theorem_ch_any(tab, Some(ch_kept(self.p1@)), m.skip(4));
         theorem_ch2(tab, b1, m.skip(4));
+        theorem_ch_kept(tab, b1);
         assert(MAX_HS_BODY == 0x1_0000) by (compute);
     }
 
@@ -759,7 +853,9 @@ impl<'a> ServerHandshake<'a> {
             ch_result(pv) == Ok::<SpecClientHello, u64>(ch),
             ch.key_shares matches Some(ks) ==> ch_ks_cnt(pv) == ks.len() && ch_ks_sec(pv) == scan_share(ks, 0),
             ch.key_shares is None ==> ch_ks_cnt(pv) == 0,
+            ch1 is None ==> ch_kept(pv).transport_params == ch.transport_params,
     {
+        if ch1 is None { lemma_kept_tp(self.tab(), body); }
         theorem_ch_any(self.tab(), ch1, body);
         self.cfg.lemma_caps();
         theorem_ch_masks_any(self.tab(), ch1, body);
@@ -1222,6 +1318,7 @@ impl<'a> ServerHandshake<'a> {
             tr: Ghost(Seq::empty()),
             ch1: Ghost(None),
             b1: Ghost(Seq::empty()),
+            x1: Ghost(Seq::empty()),
             client_vd: [0u8; 32],
             err: 0,
         };
@@ -1694,6 +1791,7 @@ impl<'a> ServerHandshake<'a> {
                     phase: SpecPhase::HrrSent,
                     transcript: spec_message_hash(m) + hrr,
                     ch1: Some(ch),
+                    ch1_exts: spec_ch_exts(m.skip(4)),
                     ..old(self)@
                 }
                 &&& evs_view(final(evs)@) == evs_view(old(evs)@) + seq![
@@ -1721,6 +1819,7 @@ impl<'a> ServerHandshake<'a> {
         self.tr = Ghost(spec_message_hash(m) + hrr@);
         self.ch1 = Ghost(Some(ch));
         self.b1 = Ghost(m.skip(4));
+        self.x1 = Ghost(spec_ch_exts(m.skip(4)));
         self.phase = SpecPhase::HrrSent;
         self.p2.arm(Ghost(ch_kept(self.p1@)));
         self.fr = Framer::new();
@@ -1785,7 +1884,7 @@ impl<'a> ServerHandshake<'a> {
         let ghost body = m.skip(4);
         proof {
             theorem_ch_any(tab, None, body);
-            lemma_step_ch(self.cfg@, self.local_tp@, self@, m, rand@);
+            lemma_step_ch1(self.cfg@, self.local_tp@, self@, m, rand@);
         }
         proof {
             lemma_ch_run_ch1(tab, ch_init(None), body);
@@ -1795,9 +1894,66 @@ impl<'a> ServerHandshake<'a> {
             return Err(e);
         }
         let ghost ch = rfc_client_hello(body)->Ok_0;
+        self.ch1_nego_b(Ghost(m), Ghost(ch), Ghost(body), &o, rand, evs, Tracked(b))
+    }
+
+    /// CH1 parsed: negotiation, then the HelloRetryRequest or the flight.
+    #[verifier::spinoff_prover]
+    fn ch1_nego_b(
+        &mut self,
+        Ghost(m): Ghost<Seq<u8>>,
+        Ghost(ch): Ghost<SpecClientHello>,
+        Ghost(body): Ghost<Seq<u8>>,
+        o: &ChOut,
+        rand: &[u8; TLS_RAND_LEN],
+        evs: &mut CapVec<TlsEvent>,
+        Tracked(b): Tracked<&mut Budget>,
+    ) -> (r: Result<(), u64>)
+        requires
+            old(self).fixed_ok(),
+            old(self).phase is Start,
+            old(self).hash@ == m,
+            4 <= m.len() <= 4 + MAX_HS_BODY,
+            old(self).p1@ == ch_run(old(self).tab(), ch_init(None), m.skip(4)),
+            body == m.skip(4),
+            rfc_client_hello(body) == Ok::<SpecClientHello, u64>(ch),
+            o.ok(old(self).p1@),
+            old(self).p2.fresh(),
+            old(self).p2@ == ch_init(None),
+            old(evs).wf(),
+            old(evs).cap() == EV_CAP,
+            old(evs)@.len() == 0,
+            old(b).n() >= x_step(),
+        ensures
+            final(self).fixed_ok(),
+            final(self).cfg == old(self).cfg,
+            final(self).local_tp == old(self).local_tp,
+            final(self).mem_len() == old(self).mem_len(),
+            final(self).n_i == old(self).n_i,
+            final(self).n_h == old(self).n_h,
+            final(self).rd_i == old(self).rd_i,
+            final(self).rd_h == old(self).rd_h,
+            final(evs).wf(),
+            final(evs).cap() == old(evs).cap(),
+            r matches Err(e) ==> allowed_step_err(old(self).cfg@, old(self).local_tp@, old(self)@, m, rand@, e),
+            match spec_step(old(self).cfg@, old(self).local_tp@, old(self)@, m, rand@) {
+                Err(e) => r == Err::<(), u64>(e) && final(self)@ == old(self)@ && final(evs)@ == old(evs)@,
+                Ok((s2, es)) => r is Ok && final(self)@ == s2 && evs_view(final(evs)@) == evs_view(old(evs)@) + es
+                    && final(self).new_msg_ok(),
+            },
+            old(b).n() - final(b).n() <= x_step(),
+    {
+        hide(rfc_negotiate);
+        hide(spec_step);
+        hide(rfc_client_hello);
+        hide(spec_hello_retry_request_bytes);
+        hide(spec_message_hash);
+        proof {
+            lemma_step_ch1(self.cfg@, self.local_tp@, self@, m, rand@);
+        }
         proof {
             assert(MAX_HS_BODY == 0x1_0000) by (compute);
-            self.lemma_ch_sums(self.p1@, None, body, ch, &o);
+            self.lemma_ch_sums(self.p1@, None, body, ch, o);
         }
         tick(Tracked(b), 16);
         let c = match negotiate_ch_b(self.cfg, false, o.aes, o.h3, o.p256, o.sa_mask, o.sc_some, o.sc_mask, o.ks_cnt,
@@ -1815,7 +1971,7 @@ impl<'a> ServerHandshake<'a> {
                 Ghost(body),
                 Ghost(self.p1@),
                 false,
-                &o,
+                o,
                 chain,
                 scheme,
                 share,
@@ -1886,8 +2042,8 @@ impl<'a> ServerHandshake<'a> {
         }
         let ghost ch = rfc_client_hello(body)->Ok_0;
         let ghost c1 = rfc_client_hello(b1)->Ok_0;
-        if o.cmp {
-            return Err(ALERT_ILLEGAL_PARAMETER);
+        if let Err(e) = ch2_check(o.cmp, Ghost(c1), Ghost(self@.ch1_exts), Ghost(ch), Ghost(spec_ch_exts(body))) {
+            return Err(e);
         }
         proof {
             assert(MAX_HS_BODY == 0x1_0000) by (compute);
@@ -1913,7 +2069,7 @@ impl<'a> ServerHandshake<'a> {
             old(self).hash@.len() <= 0x2_0000,
             body == m.skip(4),
             rfc_client_hello(body) == Ok::<SpecClientHello, u64>(ch),
-            old(self)@.ch1 matches Some(c1) && spec_same_except_shares(c1, ch),
+            old(self)@.ch1 matches Some(c1) && spec_ch2_same(c1, old(self)@.ch1_exts, ch, spec_ch_exts(body)),
             old(self).hash@ == old(self)@.transcript + m,
             old(self).p2@ == ch_run(old(self).tab(), ch_init(Some(ch_kept(old(self).p1@))), body),
             o.ok(old(self).p2@),
@@ -2564,6 +2720,7 @@ impl<'a> ServerHandshake<'a> {
             tr: Ghost(Seq::empty()),
             ch1: Ghost(None),
             b1: Ghost(Seq::empty()),
+            x1: Ghost(Seq::empty()),
             client_vd: [0u8; 32],
             err: 0,
         };
@@ -3013,6 +3170,7 @@ impl<'a> ServerHandshake<'a> {
                     phase: SpecPhase::HrrSent,
                     transcript: spec_message_hash(m) + hrr,
                     ch1: Some(ch),
+                    ch1_exts: spec_ch_exts(m.skip(4)),
                     ..old(self)@
                 }
                 &&& evs_view(final(evs)@) == evs_view(old(evs)@) + seq![
@@ -3039,6 +3197,7 @@ impl<'a> ServerHandshake<'a> {
         self.tr = Ghost(spec_message_hash(m) + hrr@);
         self.ch1 = Ghost(Some(ch));
         self.b1 = Ghost(m.skip(4));
+        self.x1 = Ghost(spec_ch_exts(m.skip(4)));
         self.phase = SpecPhase::HrrSent;
         self.p2.arm(Ghost(ch_kept(self.p1@)));
         self.fr = Framer::new();
@@ -3100,7 +3259,7 @@ impl<'a> ServerHandshake<'a> {
         let ghost body = m.skip(4);
         proof {
             theorem_ch_any(tab, None, body);
-            lemma_step_ch(self.cfg@, self.local_tp@, self@, m, rand@);
+            lemma_step_ch1(self.cfg@, self.local_tp@, self@, m, rand@);
         }
         proof {
             lemma_ch_run_ch1(tab, ch_init(None), body);
@@ -3110,9 +3269,63 @@ impl<'a> ServerHandshake<'a> {
             return Err(e);
         }
         let ghost ch = rfc_client_hello(body)->Ok_0;
+        self.ch1_nego(Ghost(m), Ghost(ch), Ghost(body), &o, rand, evs)
+    }
+
+    /// CH1 parsed: negotiation, then the HelloRetryRequest or the flight.
+    #[verifier::spinoff_prover]
+    fn ch1_nego(
+        &mut self,
+        Ghost(m): Ghost<Seq<u8>>,
+        Ghost(ch): Ghost<SpecClientHello>,
+        Ghost(body): Ghost<Seq<u8>>,
+        o: &ChOut,
+        rand: &[u8; TLS_RAND_LEN],
+        evs: &mut CapVec<TlsEvent>,
+    ) -> (r: Result<(), u64>)
+        requires
+            old(self).fixed_ok(),
+            old(self).phase is Start,
+            old(self).hash@ == m,
+            4 <= m.len() <= 4 + MAX_HS_BODY,
+            old(self).p1@ == ch_run(old(self).tab(), ch_init(None), m.skip(4)),
+            body == m.skip(4),
+            rfc_client_hello(body) == Ok::<SpecClientHello, u64>(ch),
+            o.ok(old(self).p1@),
+            old(self).p2.fresh(),
+            old(self).p2@ == ch_init(None),
+            old(evs).wf(),
+            old(evs).cap() == EV_CAP,
+            old(evs)@.len() == 0,
+        ensures
+            final(self).fixed_ok(),
+            final(self).cfg == old(self).cfg,
+            final(self).local_tp == old(self).local_tp,
+            final(self).mem_len() == old(self).mem_len(),
+            final(self).n_i == old(self).n_i,
+            final(self).n_h == old(self).n_h,
+            final(self).rd_i == old(self).rd_i,
+            final(self).rd_h == old(self).rd_h,
+            final(evs).wf(),
+            final(evs).cap() == old(evs).cap(),
+            r matches Err(e) ==> allowed_step_err(old(self).cfg@, old(self).local_tp@, old(self)@, m, rand@, e),
+            match spec_step(old(self).cfg@, old(self).local_tp@, old(self)@, m, rand@) {
+                Err(e) => r == Err::<(), u64>(e) && final(self)@ == old(self)@ && final(evs)@ == old(evs)@,
+                Ok((s2, es)) => r is Ok && final(self)@ == s2 && evs_view(final(evs)@) == evs_view(old(evs)@) + es
+                    && final(self).new_msg_ok(),
+            },
+    {
+        hide(rfc_negotiate);
+        hide(spec_step);
+        hide(rfc_client_hello);
+        hide(spec_hello_retry_request_bytes);
+        hide(spec_message_hash);
+        proof {
+            lemma_step_ch1(self.cfg@, self.local_tp@, self@, m, rand@);
+        }
         proof {
             assert(MAX_HS_BODY == 0x1_0000) by (compute);
-            self.lemma_ch_sums(self.p1@, None, body, ch, &o);
+            self.lemma_ch_sums(self.p1@, None, body, ch, o);
         }
         let c = match negotiate_ch(self.cfg, false, o.aes, o.h3, o.p256, o.sa_mask, o.sc_some, o.sc_mask, o.ks_cnt,
             o.ks_sec, Ghost(ch)) {
@@ -3129,7 +3342,7 @@ impl<'a> ServerHandshake<'a> {
                 Ghost(body),
                 Ghost(self.p1@),
                 false,
-                &o,
+                o,
                 chain,
                 scheme,
                 share,
@@ -3196,8 +3409,8 @@ impl<'a> ServerHandshake<'a> {
         }
         let ghost ch = rfc_client_hello(body)->Ok_0;
         let ghost c1 = rfc_client_hello(b1)->Ok_0;
-        if o.cmp {
-            return Err(ALERT_ILLEGAL_PARAMETER);
+        if let Err(e) = ch2_check(o.cmp, Ghost(c1), Ghost(self@.ch1_exts), Ghost(ch), Ghost(spec_ch_exts(body))) {
+            return Err(e);
         }
         proof {
             assert(MAX_HS_BODY == 0x1_0000) by (compute);
@@ -3222,7 +3435,7 @@ impl<'a> ServerHandshake<'a> {
             old(self).hash@.len() <= 0x2_0000,
             body == m.skip(4),
             rfc_client_hello(body) == Ok::<SpecClientHello, u64>(ch),
-            old(self)@.ch1 matches Some(c1) && spec_same_except_shares(c1, ch),
+            old(self)@.ch1 matches Some(c1) && spec_ch2_same(c1, old(self)@.ch1_exts, ch, spec_ch_exts(body)),
             old(self).hash@ == old(self)@.transcript + m,
             old(self).p2@ == ch_run(old(self).tab(), ch_init(Some(ch_kept(old(self).p1@))), body),
             o.ok(old(self).p2@),
