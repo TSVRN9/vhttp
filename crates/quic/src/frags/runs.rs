@@ -125,9 +125,10 @@ pub(super) open spec fn mp(s: Seq<(u64, CapVec<u8>)>) -> Seq<(nat, Seq<u8>)> {
     Seq::new(s.len(), |i: int| (s[i].0 as nat, s[i].1@))
 }
 
-/// Every chunk's buffer is well formed, which reading it needs (a `CapVec` read requires `wf`, Task 15).
+/// Every chunk's buffer is well formed, which reading it needs (a `CapVec` read requires `wf`, Task 15), and exact:
+/// its capacity is its length, so the store's bytes are the bytes it holds (T7, `Frags::lemma_heap`).
 pub(super) open spec fn cwf(s: Seq<(u64, CapVec<u8>)>) -> bool {
-    forall|j: int| 0 <= j < s.len() ==> (#[trigger] s[j]).1.wf()
+    forall|j: int| 0 <= j < s.len() ==> (#[trigger] s[j]).1.wf() && s[j].1.cap() == s[j].1@.len()
 }
 
 pub(super) proof fn lemma_cwf_cat(a: Seq<(u64, CapVec<u8>)>, b: Seq<(u64, CapVec<u8>)>)
@@ -135,15 +136,16 @@ pub(super) proof fn lemma_cwf_cat(a: Seq<(u64, CapVec<u8>)>, b: Seq<(u64, CapVec
         cwf(a + b) == (cwf(a) && cwf(b)),
 {
     if cwf(a + b) {
-        assert forall|j: int| 0 <= j < a.len() implies (#[trigger] a[j]).1.wf() by {
+        assert forall|j: int| 0 <= j < a.len() implies (#[trigger] a[j]).1.wf() && a[j].1.cap() == a[j].1@.len() by {
             assert((a + b)[j] == a[j]);
         }
-        assert forall|j: int| 0 <= j < b.len() implies (#[trigger] b[j]).1.wf() by {
+        assert forall|j: int| 0 <= j < b.len() implies (#[trigger] b[j]).1.wf() && b[j].1.cap() == b[j].1@.len() by {
             assert((a + b)[a.len() + j] == b[j]);
         }
     }
     if cwf(a) && cwf(b) {
-        assert forall|j: int| 0 <= j < (a + b).len() implies (#[trigger] (a + b)[j]).1.wf() by {
+        assert forall|j: int| 0 <= j < (a + b).len() implies (#[trigger] (a + b)[j]).1.wf() && (a + b)[j].1.cap() == (a
+            + b)[j].1@.len() by {
             if j < a.len() {
                 assert((a + b)[j] == a[j]);
             } else {
@@ -155,7 +157,7 @@ pub(super) proof fn lemma_cwf_cat(a: Seq<(u64, CapVec<u8>)>, b: Seq<(u64, CapVec
 
 /// A chunk, if any, is well formed.
 pub(super) open spec fn zwf(z: Option<(u64, CapVec<u8>)>) -> bool {
-    z matches Some(x) ==> x.1.wf()
+    z matches Some(x) ==> x.1.wf() && x.1.cap() == x.1@.len()
 }
 
 /// The end of the last chunk, 0 with none.

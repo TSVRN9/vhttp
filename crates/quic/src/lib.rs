@@ -53,6 +53,7 @@ pub mod header;
 pub mod hp;
 pub mod idq;
 pub mod lifecycle;
+pub mod mem;
 pub mod path;
 pub mod payload;
 pub mod pipeline;
