@@ -127,11 +127,16 @@ pub fn parse_transport_params_b(b: &[u8], from_client: bool, Tracked(bud): Track
             Ok(t) => rfc_transport_params(b@, from_client) == Ok::<SpecTp, u64>(t@),
             Err(e) => rfc_transport_params(b@, from_client) == Err::<SpecTp, u64>(e),
         },
+        // RFC 9000 §7.4, §18, §18.2, §20.1: a client's parameters are refused only as the RFC lets a server refuse them
+        r matches Err(e) ==> e == TRANSPORT_PARAMETER_ERROR && (from_client ==> allowed_tp_err(b@)),
         old(bud).n() - final(bud).n() <= x_tp_parse(b@.len()),
 {
     hide(rfc_varint_decode);
     hide(rfc_tp_apply);
     hide(rfc_tp_from);
+    proof {
+        lemma_tp_err_allowed(b@);
+    }
     let ghost b0 = bud.n();
     let mut t = default_transport_params();
     let mut seen: u32 = 0;
@@ -147,6 +152,7 @@ pub fn parse_transport_params_b(b: &[u8], from_client: bool, Tracked(bud): Track
         invariant
             p <= b.len() <= 0xffff,
             b0 == old(bud).n(),
+            rfc_transport_params(b@, true) is Err ==> allowed_tp_err(b@),
             b0 >= x_tp_parse(b@.len()),
             b0 - bud.n() <= 352 * p,
             avl::wf(set),

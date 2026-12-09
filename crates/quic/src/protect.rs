@@ -1480,11 +1480,11 @@ fn unprotect_at(
     }
 }
 
-/// `unprotect`, with its work. Removes protection from the packet at the front of `b` (RFC 9001 §5.3, §5.4): its header is
+/// Removes protection, with its work, from the packet at the front of `b` (RFC 9001 §5.3, §5.4): its header is
 /// parsed with our connection ID length, and it is dropped, decrypted and parsed as
 /// `rfc_unprotect` says. Packet numbers decode against `largest` in the packet's space.
 #[verifier::spinoff_prover]
-pub fn unprotect_w(b: &[u8], keys: &[Option<KeyPair>; 3], largest: &[Option<u64>; 3]) -> (rw: (Result<
+pub fn unprotect(b: &[u8], keys: &[Option<KeyPair>; 3], largest: &[Option<u64>; 3]) -> (rw: (Result<
     (Option<PlainPacket>, usize),
     (u64, PlainPacket),
 >, Ghost<nat>))
@@ -1541,26 +1541,6 @@ pub fn unprotect_w(b: &[u8], keys: &[Option<KeyPair>; 3], largest: &[Option<u64>
         ),
         _ => (Ok((None, b.len())), Ghost(0)),
     }
-}
-
-/// Removes protection from the packet at the front of `b` (RFC 9001 §5.3, §5.4): `unprotect_w` without its work.
-pub fn unprotect(b: &[u8], keys: &[Option<KeyPair>; 3], largest: &[Option<u64>; 3]) -> (r: Result<
-    (Option<PlainPacket>, usize),
-    (u64, PlainPacket),
->)
-    ensures
-        unprotect_view(r) == rfc_unprotect(b@, keys.deep_view(), largest@),
-        r matches Ok((_, n)) ==> (b.len() > 0 ==> 0 < n <= b.len()),
-        r matches Ok((Some(p), n)) ==> plain_wf(p@) && (p.kind is OneRtt ==> n == b.len()),
-        r matches Err((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
-        b.len() <= MAX_UDP_PAYLOAD ==> (rfc_header(b@, LOCAL_CID_LEN as nat) matches Some(
-            SpecHeader::Long { ty, packet_end, .. },
-        ) ==> (r matches Ok((_, n)) ==> n == packet_end) && (ty is ZeroRtt
-            ==> unprotect_view(r) == Ok::<(Option<SpecPlain>, nat), (u64, SpecPlain)>(
-            (None, packet_end),
-        ))),
-{
-    unprotect_w(b, keys, largest).0
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-10.3.1
@@ -1658,7 +1638,7 @@ pub fn open_datagram_w(d: &[u8], keys: &[Option<KeyPair>; 3], largest: &[Option<
         let ghost acc = plains_view(packets@);
         let ghost before = off;
         let ghost prev = packets@;
-        let (res, Ghost(wp)) = unprotect_w(b, keys, largest);
+        let (res, Ghost(wp)) = unprotect(b, keys, largest);
         match res {
             Err((c, h)) => {
                 let reset_tail = reset_candidate(d, first_dropped);
@@ -1759,6 +1739,7 @@ pub fn open_datagram_b(d: &[u8], keys: &[Option<KeyPair>; 3], largest: &[Option<
         old(bud).n() >= x_open_datagram(d@.len()),
     ensures
         old(bud).n() - final(bud).n() <= x_open_datagram(d@.len()),
+        d@.len() > MAX_UDP_PAYLOAD ==> final(bud).n() == old(bud).n(),
         r@ == rfc_open_datagram(d@, keys.deep_view(), largest@),
         forall|i: int| 0 <= i < r.packets.len() ==> plain_wf(#[trigger] r.packets@[i]@),
         r.error matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
