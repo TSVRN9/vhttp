@@ -20,7 +20,9 @@ use quic::api_spec::conn_vocab::*;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::conn_vocab::trans::lemma_crypto_kept_trans;
 #[cfg(verus_keep_ghost)]
-use quic::api_spec::conn_vocab::trans::{lemma_keeps_later_crypto_kept, lemma_keeps_later_live_drained};
+use quic::api_spec::conn_vocab::trans::{lemma_keeps_later_crypto_kept, lemma_keeps_later_live_drained, lemma_keeps_later_refl};
+#[cfg(verus_keep_ghost)]
+use quic::conn::v_rec_measure;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::conn_vocab::unfold::lemma_unfold_v_events_spec;
 use quic::api_spec::h3s_compose::*;
@@ -357,6 +359,61 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
             || (!matches!(self.level, Level::OneRtt) && self.s.crypto_unread(PacketKind::Handshake, Tracked(b)) > 0)
             || self.s.crypto_unread(PacketKind::OneRtt, Tracked(b)) > 0;
         r
+    }
+
+    /// A Closed connection's CRYPTO stores and its Initial and Handshake send contexts to their teardown slots
+    /// (`crypto_drop`, then `discard_closed`), then the key sync. A no-op on the connection unless Closed.
+    #[verifier::spinoff_prover]
+    pub fn retire(&mut self, Tracked(b): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(b).n() >= x_qs_call(old(self).mem_len()),
+        ensures
+            final(self).wf(),
+            qs_retire_step(old(self).view(), final(self).view()),
+            old(b).n() - final(b).n() <= x_qs_call(old(self).mem_len()),
+    {
+        let ghost v0 = self.view();
+        let ghost b0 = b.n();
+        proof {
+            self.s.lemma_wf();
+            lemma_ledger_retire(self.mem_len());
+            lemma_cost_floor(self.s.mem_len(), 0, 0);
+        }
+        let ph = self.s.phase(Tracked(b));
+        if matches!(ph, Phase::Closed) {
+            proof {
+                lemma_bpump_le(self.s.mem_len());
+            }
+            self.s.crypto_drop(Tracked(b));
+            let ghost c1 = self.s.view().conn;
+            proof {
+                self.s.lemma_wf();
+                lemma_bpump_le(self.s.mem_len());
+            }
+            self.s.discard_closed(Tracked(b));
+            proof {
+                lemma_crypto_kept_trans(self.s.view().conn, c1, v0.h3s.conn);
+            }
+        } else {
+            proof {
+                lemma_keeps_later_refl(v0.h3s.conn);
+                lemma_keeps_later_crypto_kept(v0.h3s.conn, v0.h3s.conn);
+            }
+        }
+        let ghost c2 = self.s.view().conn;
+        proof {
+            lemma_kept_elim(c2, v0.h3s.conn);
+            reveal(quic::conn::conn_rec_kept);
+            assert(v_rec_measure(c2) <= v_rec_measure(v0.h3s.conn));
+            assert(c2.v_rx_measure() <= v0.h3s.conn.v_rx_measure());
+            assert(c2.v_phase_spec() == v0.h3s.conn.v_phase_spec());
+            assert(self.s.view().h3 == v0.h3s.h3);
+        }
+        self.settle_keys(Ghost(v0), Tracked(b));
+        proof {
+            assert(qs_ensures_retire_closed(v0, self.view()));
+        }
     }
 
     /// Ruling QSG-R4: the glue's own `drop_empty` (its connection and h3 hold nothing to free), then TLS's state and

@@ -115,6 +115,7 @@ pub proof fn lemma_kept_elim(c: SpecConn, o: SpecConn)
         forall|k: PacketKind| #[trigger] c.v_crypto_held(k) <= o.v_crypto_held(k),
         forall|k: PacketKind| #[trigger] c.v_crypto_load(k) <= o.v_crypto_load(k),
         c.v_peer_tp_known_spec() ==> o.v_peer_tp_known_spec(),
+        c.v_crypto_backlog() <= o.v_crypto_backlog(),
 {
     lemma_unfold_v_crypto_kept(c, o);
     lemma_unfold_v_crypto_kept_g(c, o, 0);
@@ -155,10 +156,14 @@ pub proof fn lemma_kept_elim(c: SpecConn, o: SpecConn)
     assert forall|k: PacketKind| #[trigger] c.v_crypto_held(k) <= o.v_crypto_held(k) by {
         lemma_unfold_v_crypto_held(c, k);
         lemma_unfold_v_crypto_held(o, k);
+        lemma_unfold_v_crx_spec(c, k);
+        lemma_unfold_v_crx_spec(o, k);
     }
     assert forall|k: PacketKind| #[trigger] c.v_crypto_load(k) <= o.v_crypto_load(k) by {
         lemma_unfold_v_crypto_load(c, k);
         lemma_unfold_v_crypto_load(o, k);
+        lemma_unfold_v_crx_spec(c, k);
+        lemma_unfold_v_crx_spec(o, k);
     }
 }
 

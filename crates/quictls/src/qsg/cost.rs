@@ -205,4 +205,24 @@ pub proof fn lemma_ledger_getters(ns: nat, n: nat)
     lemma_cost_floor(ns, 0, n);
 }
 
+/// `retire`: the phase getter, `crypto_drop` and `discard_closed` (each `x_h3s_bytes(B_PUMP, ..)` at the glue's size
+/// when called, at most `mem_h3s()`), and the sync.
+pub proof fn lemma_ledger_retire(n: nat)
+    ensures
+        k_h3s() + 2 * (0x10_0000 * (B_PUMP as nat + 1) + k_h3s()) + 4 * k_h3s() <= x_qs_call(n),
+{
+    lemma_cost_floor(0, 0, n);
+}
+
+/// A `B_PUMP` glue call at any size up to the glue's cap.
+pub proof fn lemma_bpump_le(ns: nat)
+    requires
+        ns <= mem_h3s(),
+    ensures
+        x_h3s_bytes(B_PUMP as nat, ns) <= 0x10_0000 * (B_PUMP as nat + 1) + k_h3s(),
+{
+    lemma_cost_floor(ns, 0, 0);
+    lemma_h3s_cost_values();
+}
+
 } // verus!

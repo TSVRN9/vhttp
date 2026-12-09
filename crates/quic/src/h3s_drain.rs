@@ -14,8 +14,6 @@ use crate::h3s_pend::*;
 #[cfg(verus_keep_ghost)]
 use crate::h3s_relall::*;
 #[cfg(verus_keep_ghost)]
-use crate::h3s_queue::pq_ids_distinct;
-#[cfg(verus_keep_ghost)]
 use crate::api_spec::h3s_view::SpecH3Server;
 #[cfg(verus_keep_ghost)]
 use crate::h3s_pump::lemma_log2_mem;
@@ -82,13 +80,9 @@ proof fn lemma_closed_wf<C: ConnApi, H: H3Api>(g0: H3ServerG<C, H>, g1: H3Server
         }
     }
     assert(h3s_es_inv(c, h, es));
-    assert(h3s_rel_all(c, h, es, p, Seq::empty(), None));
-    assert(h3s_fin_ok(c, h, es));
-    assert(h3::api_spec::h3_glue::h3_head_ok(h));
-    assert(h3::api::h3_quiet(h, 3));
-    assert(g1.h3_closed == h.v_closed());
-    assert(g1.conn.wf() && g1.pend.wf() && pq_ids_distinct(p) && g1.goaways <= 2);
-    assert(h3s_qsize(p, g1.goaways as nat));
+    assert(h3s_rel_all(c, h, es, p, Seq::empty(), None)) by {
+        reveal(h3s_rel_all);
+    }
 }
 
 impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
