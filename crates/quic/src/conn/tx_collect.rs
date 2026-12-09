@@ -361,6 +361,7 @@ impl Connection {
             old(self).wf(),
             tx_frames(frames_view(old(fs)@), PacketKind::OneRtt, base, *old(left) as nat, room),
         ensures
+            Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
             final(self).tx_kept(*old(self)),
             final(self).now == old(self).now,
@@ -385,6 +386,7 @@ impl Connection {
             }),
             final(self).budgeted() == old(self).budgeted(),
     {
+        proof { reveal(Connection::tx_frame); }
         let ghost n0 = fs@.len();
         let ghost s0 = *self;
         let ghost v0 = frames_view(fs@);
@@ -427,6 +429,7 @@ impl Connection {
             old(self).wf(),
             tx_frames(frames_view(old(fs)@), PacketKind::OneRtt, base, *old(left) as nat, room),
         ensures
+            Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
             final(self).tx_kept(*old(self)),
             final(self).now == old(self).now,
@@ -445,6 +448,7 @@ impl Connection {
             final(self).peer_cids == old(self).peer_cids,
             final(self).budgeted() == old(self).budgeted(),
     {
+        proof { reveal(Connection::tx_frame); }
         //= https://www.rfc-editor.org/rfc/rfc9000#section-19.20
         //# Servers MUST
         //# NOT send a HANDSHAKE_DONE frame before completing the handshake.
@@ -470,6 +474,7 @@ impl Connection {
             old(self).wf(),
             tx_frames(frames_view(old(fs)@), PacketKind::OneRtt, base, *old(left) as nat, room),
         ensures
+            Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
             final(self).tx_kept(*old(self)),
             final(self).now == old(self).now,
@@ -485,12 +490,14 @@ impl Connection {
             final(self).peer_cids == old(self).peer_cids,
             final(self).budgeted() == old(self).budgeted(),
     {
+        proof { reveal(Connection::tx_frame); }
         proof { reveal(parts::wf_parts); }
         let ghost s0 = *self;
         let ghost sf0 = frames_view(fs@);
         let ghost total = self.local_cids.pending_spec().len() + fs@.len();
         loop
             invariant
+                Connection::tx_frame(*old(self), *self),
                 self.wf(),
                 self.tx_kept(s0),
                 self.streams == s0.streams,
@@ -504,7 +511,7 @@ impl Connection {
                 self.peer_cids == s0.peer_cids,
             decreases self.local_cids.pending_spec().len(),
         {
-            proof { reveal(parts::wf_parts); }
+            proof { reveal(parts::wf_parts); reveal(Connection::tx_frame); }
             let f = match self.local_cids.pending_frame() {
                 Some(f) => f,
                 None => break,
@@ -539,6 +546,7 @@ impl Connection {
             old(self).wf(),
             tx_frames(frames_view(old(fs)@), PacketKind::OneRtt, base, *old(left) as nat, room),
         ensures
+            Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
             final(self).tx_kept(*old(self)),
             final(self).now == old(self).now,
@@ -555,12 +563,14 @@ impl Connection {
             final(self).local_cids == old(self).local_cids,
             final(self).budgeted() == old(self).budgeted(),
     {
+        proof { reveal(Connection::tx_frame); }
         proof { reveal(parts::wf_dcids); reveal(parts::wf_parts); }
         let ghost s0 = *self;
         let ghost sf0 = frames_view(fs@);
         let ghost total = self.peer_cids.retire_pending_spec().len() + fs@.len();
         loop
             invariant
+                Connection::tx_frame(*old(self), *self),
                 self.wf(),
                 self.tx_kept(s0),
                 self.streams == s0.streams,
@@ -574,7 +584,7 @@ impl Connection {
                 self.local_cids == s0.local_cids,
             decreases self.peer_cids.retire_pending_spec().len(),
         {
-            proof { reveal(parts::wf_dcids); reveal(parts::wf_parts); }
+            proof { reveal(parts::wf_dcids); reveal(parts::wf_parts); reveal(Connection::tx_frame); }
             let f = match self.peer_cids.pending_retire() {
                 Some(f) => f,
                 None => break,
@@ -943,6 +953,7 @@ impl Connection {
             tx_frames(frames_view(old(fs)@), k, base, *old(left) as nat, room),
             old(bud).n() >= c_tx_crypto(),
         ensures
+            Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
             final(self).tx_kept(*old(self)),
             final(self).now == old(self).now,
@@ -955,6 +966,7 @@ impl Connection {
             old(bud).n() - final(bud).n() <= c_tx_crypto(),
             final(self).budgeted() == old(self).budgeted(),
     {
+        proof { reveal(Connection::tx_frame); }
         proof { reveal(parts::wf_parts); }
         proof {
             self.ctx_i.lemma_wf();
@@ -992,6 +1004,7 @@ impl Connection {
             !(k is OneRtt),
             old(bud).n() >= c_ack_part() + max_len,
         ensures
+            Connection::tx_frame(*old(self), *final(self)),
             final(self).wf_core(),
             *final(self) == (Connection { ctx_i: final(self).ctx_i, ctx_h: final(self).ctx_h, ..*old(self) }),
             k is Initial ==> final(self).ctx_h == old(self).ctx_h,
@@ -1011,6 +1024,7 @@ impl Connection {
             old(bud).n() - final(bud).n() <= c_ack_part() + chunk_len(r),
             final(self).budgeted() == old(self).budgeted(),
     {
+        proof { reveal(Connection::tx_frame); }
         proof { reveal(parts::wf_parts); }
         proof {
             self.ctx_i.lemma_wf();
@@ -1071,6 +1085,7 @@ impl Connection {
             old(self).pend@ == c0.pend@,
             old(self).rs == c0.rs,
         ensures
+            Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
             *final(self) == (Connection { pend: final(self).pend, ..*old(self) }),
             final(self).pend@ == pend_with(c0.pend@, k, msum(pend_of(c0.pend@, k), ms_of(piece_of(
@@ -1082,6 +1097,7 @@ impl Connection {
             tracks(frames_view(old(fs)@), frames_view(final(fs)@), pend_of(c0.pend@, k), pend_of(final(self).pend@, k)),
             final(self).budgeted() == old(self).budgeted(),
     {
+        proof { reveal(Connection::tx_frame); }
         let ghost sf0 = frames_view(fs@);
         let ghost g = SpecFrame::Crypto { offset: c.off, data: c.data@ };
         push_crypto(c.off, c.data, head, left, fs, Ghost(k), Ghost(base), Ghost(room));
@@ -1110,6 +1126,7 @@ impl Connection {
             tx_frames(frames_view(old(fs)@), PacketKind::OneRtt, base, left as nat, room),
             old(bud).n() >= c_tx_poll(left as nat),
         ensures
+            Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
             final(self).tx_kept(*old(self)),
             final(self).now == old(self).now,
@@ -1123,6 +1140,7 @@ impl Connection {
             final(self).budgeted() == old(self).budgeted(),
             Connection::streams_tx(*old(self), *final(self)),
     {
+        proof { reveal(Connection::tx_frame); }
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         let ghost s0 = self.streams->0;
         let ghost out0 = fs@;
@@ -1218,6 +1236,7 @@ impl Connection {
             tx_frames(frames_view(old(fs)@), k, old(fs)@.len() as int, left as nat, room),
             old(bud).n() >= c_tx_fr(k),
         ensures
+            Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
             final(self).tx_kept(*old(self)),
             final(self).now == old(self).now,
@@ -1231,6 +1250,7 @@ impl Connection {
             final(self).budgeted() == old(self).budgeted(),
             Connection::streams_tx(*old(self), *final(self)),
     {
+        proof { reveal(Connection::tx_frame); }
         let n = fs.len();
         let ghost base = n as int;
         let ghost f0 = frames_view(fs@);
@@ -1280,6 +1300,7 @@ impl Connection {
             old(self).settled(),
             old(bud).n() >= c_tx_col(k),
         ensures
+            Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
             final(self).out_log() == old(self).out_log(),
             final(self).phase_spec() is Open ==> final(self).tx_kept(*old(self)),
@@ -1324,6 +1345,7 @@ impl Connection {
             final(self).budgeted() == old(self).budgeted(),
             Connection::streams_tx(*old(self), *final(self)),
     {
+        proof { reveal(Connection::tx_frame); }
         proof {
             Connection::lemma_parts_facts(*old(self));
             Connection::lemma_streams_facts(*old(self));

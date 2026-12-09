@@ -14,6 +14,7 @@ impl Connection {
             old(self).wf(),
             old(self).sent(k).next_pn_spec() < PN_MAX,
         ensures
+            Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
             final(self).sent_kept(*old(self), k),
             final(self).seen_kept(*old(self)),
@@ -35,6 +36,7 @@ impl Connection {
                 < old(self).sent(k).next_pn_spec())
                 && (forall|j: PacketKind| #[trigger] r.pieces(j) == old(self).rs->0.pieces(j)),
     {
+        proof { reveal(Connection::tx_frame); }
         //= https://www.rfc-editor.org/rfc/rfc9000#section-17.2.3
         //# New packet numbers MUST be used for any new packets that are sent; as
         //# described in Section 17.2.5.3, reusing packet numbers could
@@ -71,6 +73,7 @@ impl Connection {
             old(self).wf(),
             ack_only ==> old(self).recv(k).ack_only_allowed_spec(),
         ensures
+            Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
             final(self).sends_kept(*old(self)),
             final(self).seen_kept(*old(self)),
@@ -81,6 +84,7 @@ impl Connection {
             final(self).rs == old(self).rs,
             final(self).idle == old(self).idle,
     {
+        proof { reveal(Connection::tx_frame); }
         proof { reveal(parts::wf_parts); }
         match k {
             PacketKind::Initial => self.recv_i.on_ack_sent(ack_only),
@@ -465,6 +469,7 @@ impl Connection {
                     old(self).sent(k).next_pn_spec(),
                 ),
         ensures
+            Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
             final(self).pend == old(self).pend,
             final(self).out_log() == old(self).out_log().push(d@),
@@ -476,6 +481,7 @@ impl Connection {
             final(self).budgeted() == old(self).budgeted(),
             Connection::streams_cut(*old(self), *final(self)),
     {
+        proof { reveal(Connection::tx_frame); }
         proof { reveal(parts::wf_pn); reveal(parts::wf_parts); }
         let ghost s0 = *self;
         let n = datagram_len(d);
@@ -1174,6 +1180,7 @@ impl Connection {
             pend_kept_but(pend_empty(), old(self).pend@, k),
             old(bud).n() >= c_tx_com(),
         ensures
+            Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
             final(self).settled(),
             final(self).sends_kept(*old(self)),
@@ -1190,6 +1197,7 @@ impl Connection {
             }),
             old(bud).n() - final(bud).n() <= c_tx_com(),
     {
+        proof { reveal(Connection::tx_frame); }
         proof {
             reveal(parts::wf_pn);
             reveal(parts::wf_parts);
@@ -1252,6 +1260,7 @@ impl Connection {
             !eliciting ==> old(self).settled(),
             old(bud).n() >= c_tx_com(),
         ensures
+            Connection::tx_frame(*old(self), *final(self)),
             final(self).settled(),
             final(self).wf(),
             final(self).sent_kept(*old(self), k),
@@ -1266,6 +1275,7 @@ impl Connection {
             Connection::streams_cut(*old(self), *final(self)),
             old(bud).n() - final(bud).n() <= c_tx_com(),
     {
+        proof { reveal(Connection::tx_frame); }
         proof { reveal(parts::wf_parts); }
         let ghost s0 = *self;
         self.commit_pn(k);
@@ -1331,6 +1341,7 @@ impl Connection {
             old(self).settled(),
             old(bud).n() >= c_tx_pkt(k),
         ensures
+            Connection::tx_frame(*old(self), *final(self)),
             final(self).settled(),
             final(self).wf(),
             final(self).out_log() == old(self).out_log(),
@@ -1376,6 +1387,7 @@ impl Connection {
             final(self).budgeted() == old(self).budgeted(),
             Connection::streams_tx(*old(self), *final(self)),
     {
+        proof { reveal(Connection::tx_frame); }
         let ghost s0 = *self;
         let (p, eliciting, ack_only) = match self.collect_frames_b(k, room, can_pad, now, Tracked(bud)) {
             Some(x) => x,

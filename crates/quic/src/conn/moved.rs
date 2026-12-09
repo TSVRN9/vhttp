@@ -81,4 +81,43 @@ impl Connection {
     }
 }
 
+impl Connection {
+    /// `poll_transmit_b`'s frame (G2): the fields a send never writes (ConnApi's `frame_poll_transmit`).
+    #[verifier::opaque]
+    pub(super) open(super) spec fn tx_frame(o: Connection, c: Connection) -> bool {
+        &&& c.hs_path == o.hs_path
+        &&& c.ids == o.ids
+        &&& c.local_tp == o.local_tp
+        &&& c.peer_tp == o.peer_tp
+        &&& c.chal_used == o.chal_used
+        &&& c.spin == o.spin
+        &&& c.live_i == o.live_i
+        &&& c.live_h == o.live_h
+        &&& c.complete == o.complete
+        &&& c.crx_i == o.crx_i
+        &&& c.crx_h == o.crx_h
+        &&& c.crx_1 == o.crx_1
+        &&& c.events == o.events
+        &&& c.cid_updates == o.cid_updates
+        &&& c.tokens_registered == o.tokens_registered
+    }
+
+    pub(super) proof fn lemma_tx_frame_refl(a: Connection)
+        ensures
+            Connection::tx_frame(a, a),
+    {
+        reveal(Connection::tx_frame);
+    }
+
+    pub(super) proof fn lemma_tx_frame_trans(a: Connection, b: Connection, c: Connection)
+        requires
+            Connection::tx_frame(a, b),
+            Connection::tx_frame(b, c),
+        ensures
+            Connection::tx_frame(a, c),
+    {
+        reveal(Connection::tx_frame);
+    }
+}
+
 } // verus!

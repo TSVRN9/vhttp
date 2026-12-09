@@ -181,6 +181,7 @@ impl Connection {
             forall|i: int| 0 <= i < s.len() ==> old(self).close_built(#[trigger] s[i], spaces@[i]),
             forall|i: int| 0 <= i < s.len() ==> old(self).sent(#[trigger] spaces@[i]).next_pn_spec() < PN_MAX,
         ensures
+            Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
             final(self).settled(),
             final(self).built_ok(o, s),
@@ -189,6 +190,7 @@ impl Connection {
             final(self).budgeted() == old(self).budgeted(),
             Connection::streams_cut(*old(self), *final(self)),
     {
+        proof { reveal(Connection::tx_frame); }
         let ghost c0 = *self;
         let mut j: usize = 0;
         proof {
@@ -197,6 +199,7 @@ impl Connection {
         }
         while j < spaces.len()
             invariant
+                Connection::tx_frame(*old(self), *self),
                 self.budgeted() == old(self).budgeted(),
                 Connection::streams_cut(c0, *self),
                 c0 == *old(self),
@@ -225,6 +228,7 @@ impl Connection {
             }
             self.commit_pn(k);
             proof {
+                Connection::lemma_tx_frame_trans(*old(self), c, *self);
                 self.lemma_sent_kept(c, k);
                 self.lemma_seen_kept(c);
                 assert(c0.live(k));
@@ -270,6 +274,7 @@ impl Connection {
             old(self).polled@.len() == 0,
             old(self).tx_kept(o),
         ensures
+            Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
             final(self).settled(),
             final(self).polled@.len() == 0,
@@ -291,6 +296,7 @@ impl Connection {
             final(self).budgeted() == old(self).budgeted(),
             Connection::streams_cut(*old(self), *final(self)),
     {
+        proof { reveal(Connection::tx_frame); }
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         proof {
             self.paths.lemma_wf();
