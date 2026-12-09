@@ -81,6 +81,9 @@ mod emap;
 #[allow(unused_imports)]
 pub use emap::*;
 mod map;
+mod mem;
+// T7: the entry map's byte bound, for conn's memory sum.
+pub use mem::{STREAMS_MEM_CAP, ENTRY_NODE_BYTES};
 mod poll;
 // The poll chain's cost constants (`c_poll_it`, `c_poll`, for conn's transmit budget).
 #[allow(unused_imports)]
@@ -2011,6 +2014,7 @@ spec fn wf_limits(
     &&& ids.peer_credit_spec(false).window_spec() <= MAX_LOCAL_STREAMS
     &&& tx_uni <= VARINT_MAX
     &&& conn_recv.window_spec() == rx_conn
+    &&& rx_conn <= crate::ring::LOCAL_MAX_DATA
 }
 
 /// `Streams::wf`'s flow control and stream counts: the sums over the entries against the credits.
@@ -2746,6 +2750,7 @@ impl Streams {
             local.initial_max_streams_uni <= MAX_LOCAL_STREAMS,
             local.initial_max_stream_data_bidi_remote <= MAX_RECV_WINDOW,
             local.initial_max_stream_data_uni <= MAX_RECV_WINDOW,
+            local.initial_max_data <= crate::ring::LOCAL_MAX_DATA,
             stream_tp_ok(local@),
             stream_tp_ok(peer@),
         ensures
