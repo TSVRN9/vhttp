@@ -1348,3 +1348,191 @@ pub fn x_dref(m: &MirCrate, tp: &TPol, b: &Body, t: &Vec<Vec<XFact>>, q: &Place)
 }
 
 } // verus!
+
+verus! {
+
+/// `dop(o) ∪ dcopy(o, [])`: a use or a repeat.
+pub fn x_drv_use(m: &MirCrate, tp: &TPol, b: &Body, t: &Vec<Vec<XFact>>, o: &Operand) -> (r: Vec<XFact>)
+    requires xt_wf(t@),
+    ensures xs_wf(r@), forall|i: nat, g: DF| #[trigger] dop(*m, *tp, *b, xt_view(t@), i, *o).union(dcopy(*m, *b, *o, seq![])).contains(g)
+        ==> xs_view(r@).contains(g),
+{
+    let mut r = x_dop(m, tp, b, t, o);
+    let e: Vec<DStep> = Vec::new();
+    x_dcopy(m, b, o, &e, &mut r);
+    proof { assert(e@ =~= Seq::<DStep>::empty()); }
+    r
+}
+
+/// A pointer offset (`BinaryOp(Offset, x, y)`).
+pub fn x_drv_off(m: &MirCrate, tp: &TPol, b: &Body, t: &Vec<Vec<XFact>>, rv: &Rvalue, p: &Place) -> (r: Vec<XFact>)
+    requires xt_wf(t@), rv matches Rvalue::BinaryOp(op, _, _) && op is Offset,
+    ensures xs_wf(r@), forall|i: nat, g: DF| #[trigger] drv(*m, *tp, *b, xt_view(t@), i, *rv, *p).contains(g) ==> xs_view(r@).contains(g),
+{
+    let (x, y) = match rv { Rvalue::BinaryOp(_, x, y) => (x, y), _ => { proof { assert(false); } return Vec::new(); } };
+    let mut r = x_drv_use(m, tp, b, t, x);
+    x_push0(&mut r, 5);
+    let ys = x_dop(m, tp, b, t, y);
+    if x_scal(&ys) { x_push0(&mut r, 3); x_push0(&mut r, 1); x_push0(&mut r, 2); }
+    proof {
+        assert forall|i: nat, g: DF| #[trigger] drv(*m, *tp, *b, xt_view(t@), i, *rv, *p).contains(g) implies xs_view(r@).contains(g) by {
+            assert(dcut(Seq::<DStep>::empty()) == Seq::<DStep>::empty());
+            if g == df(seq![], DK::M, dsrc()) { assert(g == sf0(5)); }
+            else if !dop(*m, *tp, *b, xt_view(t@), i, *x).union(dcopy(*m, *b, *x, seq![])).contains(g) {
+                assert(dscal(xs_view(ys@)) == dscal(dop(*m, *tp, *b, xt_view(t@), i, *y)));
+                if g.k == DK::I { assert(g == sf0(3)); } else if g.k == DK::N { assert(g == sf0(1)); } else { assert(g == sf0(2)); }
+            }
+        }
+    }
+    r
+}
+
+/// A computed scalar from two operands.
+pub fn x_drv_bin(m: &MirCrate, tp: &TPol, b: &Body, t: &Vec<Vec<XFact>>, x: &Operand, y: &Operand) -> (r: Vec<XFact>)
+    requires xt_wf(t@),
+    ensures xs_wf(r@), forall|i: nat, g: DF| #[trigger] dbin(dop(*m, *tp, *b, xt_view(t@), i, *x).union(dop(*m, *tp, *b, xt_view(t@), i, *y))).contains(g)
+        ==> xs_view(r@).contains(g),
+{
+    let mut xs = x_dop(m, tp, b, t, x);
+    let ys = x_dop(m, tp, b, t, y);
+    x_extend(&mut xs, ys);
+    let r = x_dbin(&xs);
+    proof {
+        assert forall|i: nat| dop(*m, *tp, *b, xt_view(t@), i, *x).union(dop(*m, *tp, *b, xt_view(t@), i, *y)) == xs_view(xs@) by {
+            assert(dop(*m, *tp, *b, xt_view(t@), i, *x).union(dop(*m, *tp, *b, xt_view(t@), i, *y)) =~= xs_view(xs@));
+        }
+    }
+    r
+}
+
+/// The scalar triple from a set of index locals' own bits (`PtrMetadata`, `Len`).
+pub fn x_drv_idx(t: &Vec<Vec<XFact>>, ps: &Vec<ProjectionElem>) -> (r: Vec<XFact>)
+    ensures xs_wf(r@), forall|g: DF| #[trigger] xs_view(r@).contains(g) <==> g.p == seq![] && (g.k == DK::O || g.k == DK::N || g.k == DK::Z)
+        && exists|q: int, h: DF| 0 <= q < idx_locals(ps@).len() && #[trigger] dnode(xt_view(t@), idx_locals(ps@)[q]).contains(h)
+            && down(h) && dbits(h.k) && h.l == g.l,
+{
+    let mut r: Vec<XFact> = Vec::new();
+    if x_idx_bits(t, ps) { x_push_onz(&mut r); }
+    proof {
+        assert forall|g: DF| #[trigger] xs_view(r@).contains(g) <==> g.p == seq![] && (g.k == DK::O || g.k == DK::N || g.k == DK::Z)
+            && exists|q: int, h: DF| 0 <= q < idx_locals(ps@).len() && #[trigger] dnode(xt_view(t@), idx_locals(ps@)[q]).contains(h)
+                && down(h) && dbits(h.k) && h.l == g.l by {
+            if xs_view(r@).contains(g) {
+                if !(xs_view(Seq::<XFact>::empty()).contains(g)) {}
+                let (q, h) = choose|q: int, h: DF| 0 <= q < idx_locals(ps@).len() && #[trigger] dnode(xt_view(t@), idx_locals(ps@)[q]).contains(h) && down(h) && dbits(h.k);
+                let y = idx_locals(ps@)[q];
+                let w = choose|w: int| 0 <= w < t@[y as int]@.len() && xf_view(#[trigger] t@[y as int]@[w]) == h;
+            }
+            if exists|q: int, h: DF| 0 <= q < idx_locals(ps@).len() && #[trigger] dnode(xt_view(t@), idx_locals(ps@)[q]).contains(h)
+                && down(h) && dbits(h.k) && h.l == g.l {
+                let (q, h) = choose|q: int, h: DF| 0 <= q < idx_locals(ps@).len() && #[trigger] dnode(xt_view(t@), idx_locals(ps@)[q]).contains(h)
+                    && down(h) && dbits(h.k) && h.l == g.l;
+                let y = idx_locals(ps@)[q];
+                let w = choose|w: int| 0 <= w < t@[y as int]@.len() && xf_view(#[trigger] t@[y as int]@[w]) == h;
+            }
+        }
+    }
+    r
+}
+
+/// `Discriminant(q)`: the scalar triple from the tag facts at the read's root.
+pub fn x_drv_disc(m: &MirCrate, tp: &TPol, b: &Body, t: &Vec<Vec<XFact>>, rv: &Rvalue, p: &Place) -> (r: Vec<XFact>)
+    requires xt_wf(t@), rv is Discriminant,
+    ensures xs_wf(r@), forall|i: nat, g: DF| #[trigger] drv(*m, *tp, *b, xt_view(t@), i, *rv, *p).contains(g) ==> xs_view(r@).contains(g),
+{
+    let q = match rv { Rvalue::Discriminant(q) => q, _ => { proof { assert(false); } return Vec::new(); } };
+    let hs = x_dread(m, tp, b, t, q);
+    let mut r: Vec<XFact> = Vec::new();
+    let mut k: usize = 0;
+    let mut hit = false;
+    while k < hs.len()
+        invariant k <= hs@.len(), !hit ==> forall|w: int| 0 <= w < k ==> !((#[trigger] hs@[w]).k == DK::K && hs@[w].p@.len() == 0),
+        decreases hs.len() - k,
+    {
+        if matches!(hs[k].k, DK::K) && hs[k].p.len() == 0 { hit = true; }
+        k += 1;
+    }
+    if hit { x_push_onz(&mut r); }
+    proof {
+        assert forall|i: nat, g: DF| #[trigger] drv(*m, *tp, *b, xt_view(t@), i, *rv, *p).contains(g) implies xs_view(r@).contains(g) by {
+            let h = choose|h: DF| #[trigger] dread(*m, *tp, *b, xt_view(t@), i, *q).contains(h) && h.p == seq![] && h.k == DK::K && h.l == g.l;
+            assert(xs_view(hs@).contains(h));
+            let w = choose|w: int| 0 <= w < hs@.len() && xf_view(#[trigger] hs@[w]) == h;
+        }
+    }
+    r
+}
+
+/// What rvalue `rv`, assigned to `p`, yields (`drv`), a superset.
+pub fn x_drv(m: &MirCrate, tp: &TPol, b: &Body, t: &Vec<Vec<XFact>>, rv: &Rvalue, p: &Place, tm: &mut crate::taint_kx::TyM) -> (r: Vec<XFact>)
+    requires xt_wf(t@), crate::taint_kx::tym_ok(*m, *old(tm)),
+    ensures xs_wf(r@), crate::taint_kx::tym_ok(*m, *final(tm)),
+        forall|i: nat, g: DF| #[trigger] drv(*m, *tp, *b, xt_view(t@), i, *rv, *p).contains(g) ==> xs_view(r@).contains(g),
+{
+    let ghost v = xt_view(t@);
+    match rv {
+        Rvalue::Use(o, _) => x_drv_use(m, tp, b, t, o),
+        Rvalue::Repeat(o, _) => x_drv_use(m, tp, b, t, o),
+        Rvalue::CopyForDeref(q) => {
+            let mut r = x_dread(m, tp, b, t, q);
+            let (s, _) = x_dpath(m, b, q);
+            let e: Vec<DStep> = Vec::new();
+            let x = x_link(&e, DK::C, q.local, &s);
+            proof { lemma_view_push(r@, x); assert(e@ =~= Seq::<DStep>::empty()); }
+            r.push(x);
+            r
+        },
+        Rvalue::Cast(ck, o, ty) => {
+            let x = x_dop(m, tp, b, t, o);
+            let r = x_dcast(m, b, ck, o, *ty, &x, tm);
+            proof {
+                assert forall|i: nat, g: DF| #[trigger] drv(*m, *tp, *b, v, i, *rv, *p).contains(g) implies xs_view(r@).contains(g) by {
+                    assert(dop(*m, *tp, *b, v, i, *o) =~= xs_view(x@));
+                }
+            }
+            r
+        },
+        Rvalue::UnaryOp(UnOp::PtrMetadata, o) => match o {
+            Operand::Copy(q) | Operand::Move(q) => {
+                let r = x_drv_idx(t, &q.projection);
+                proof { assert(op_idx(*o) == idx_locals(q.projection@)); }
+                r
+            },
+            _ => {
+                let r: Vec<XFact> = Vec::new();
+                proof { assert(op_idx(*o).len() == 0); }
+                r
+            },
+        },
+        Rvalue::UnaryOp(_, o) => {
+            let x = x_dop(m, tp, b, t, o);
+            let r = x_dbin(&x);
+            proof {
+                assert forall|i: nat, g: DF| #[trigger] drv(*m, *tp, *b, v, i, *rv, *p).contains(g) implies xs_view(r@).contains(g) by {
+                    assert(dop(*m, *tp, *b, v, i, *o) =~= xs_view(x@));
+                }
+            }
+            r
+        },
+        Rvalue::BinaryOp(op, x, y) => if matches!(op, BinOp::Offset) { x_drv_off(m, tp, b, t, rv, p) } else { x_drv_bin(m, tp, b, t, x, y) },
+        Rvalue::CheckedBinaryOp(_, x, y) => x_drv_bin(m, tp, b, t, x, y),
+        Rvalue::Aggregate(ak, os) => x_dagg(m, tp, b, t, ak, os, p),
+        Rvalue::Ref(_, _, q) => x_dref(m, tp, b, t, q),
+        Rvalue::AddressOf(_, q) => x_dref(m, tp, b, t, q),
+        Rvalue::Reborrow(_, _, q) => x_dref(m, tp, b, t, q),
+        Rvalue::Discriminant(_) => x_drv_disc(m, tp, b, t, rv, p),
+        Rvalue::Len(q) => x_drv_idx(t, &q.projection),
+        Rvalue::ThreadLocalRef(_) => {
+            let r: Vec<XFact> = Vec::new();
+            r
+        },
+        Rvalue::Unknown(_) => {
+            let mut r: Vec<XFact> = Vec::new();
+            x_push_all(&mut r);
+            proof { assert(dcut(Seq::<DStep>::empty()) == Seq::<DStep>::empty()); }
+            r
+        },
+    }
+}
+
+} // verus!
