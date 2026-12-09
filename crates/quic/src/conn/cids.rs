@@ -1600,6 +1600,8 @@ impl Connection {
             // QC6-LIFT (CONN-ACK).
             Connection::rx_quiet(*old(self), *final(self)),
     {
+        // `rx_quiet` passes through as an atom (rlimit): `lemma_rx_quiet_trans` composes it.
+        hide(Connection::rx_quiet);
         proof { reveal(parts::wf_dcids); reveal(parts::wf_parts); }
         let old_path = self.paths.active();
         let ghost s0 = *self;
@@ -1607,13 +1609,22 @@ impl Connection {
         proof {
             self.lemma_active_set(s0, path);
             self.lemma_grew_same(s0);
+            assert(Connection::rx_quiet(s0, *self)) by {
+                reveal(Connection::rx_quiet);
+                assert forall|q: PathId| #[trigger] self.paths.state_spec(q) == s0.paths.state_spec(q) by {
+                    assert(self.paths.path(q) == s0.paths.path(q));
+                }
+            }
         }
         let ghost s1 = *self;
         // §9, §9.3: not if validation is already underway (preflight M9).
         if matches!(self.paths.state(path), PathState::Unvalidated) {
             self.challenge_path(path, now, rand);
+        } else {
+            proof { assert(Connection::rx_quiet(s1, *self)) by { reveal(Connection::rx_quiet); } }
         }
         proof {
+            Connection::lemma_rx_quiet_trans(s0, s1, *self);
             self.lemma_grew_trans(s1, s0);
             s0.paths.lemma_wf();
             assert(self.paths.has(old_path)) by {
@@ -1623,8 +1634,11 @@ impl Connection {
         let ghost s2 = *self;
         if matches!(self.paths.state(old_path), PathState::Validated) {
             self.challenge_path(old_path, now, rand);
+        } else {
+            proof { assert(Connection::rx_quiet(s2, *self)) by { reveal(Connection::rx_quiet); } }
         }
         proof {
+            Connection::lemma_rx_quiet_trans(s0, s2, *self);
             self.lemma_grew_trans(s2, s0);
             assert(self.paths.has(path));
             assert forall|q: PathId|

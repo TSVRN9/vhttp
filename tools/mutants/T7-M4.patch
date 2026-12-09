@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/frags/insert.rs b/crates/quic/src/frags/insert.rs
-index f7512b0..5c51fec 100644
+index f975f420..80acb4cf 100644
 --- a/crates/quic/src/frags/insert.rs
 +++ b/crates/quic/src/frags/insert.rs
-@@ -2214,7 +2214,7 @@ impl Frags {
+@@ -2216,7 +2216,7 @@ impl Frags {
          let t = self.t.take();
          let (t2, hi, Ghost(c1)) = merge(t, self.hi, _lo, off, data, s, e, Ghost(f));
          self.t = t2;

@@ -118,12 +118,10 @@ quic::lemma_batch_has	parked 2026-12-08: uncalled when the gate came (carryover 
 quic::lemma_batch_of_held	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 quic::lemma_bridge_crypto_held_ok	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 quic::lemma_caps_height	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-quic::lemma_conn_mem_parts	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 quic::lemma_conn_peer_step_by	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 quic::lemma_conn_peer_step_some	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 quic::lemma_conn_peer_step_trans	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 quic::lemma_crypto_allowed_err_16385	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-quic::lemma_crypto_floor	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 quic::lemma_deliver_progress	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 quic::lemma_ended_backlog_step	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 quic::lemma_ended_close	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
@@ -236,3 +234,5 @@ tls::theorem_failed_absorbing	parked 2026-12-08: uncalled when the gate came (ca
 tls::theorem_hs_roundtrip	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 tls::theorem_no_unsolicited	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 tls::theorem_server_no_second_hrr	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
+quic::lemma_crypto_allowed_err_held	rule 5 witness (CMEM-R2b): a refusal the held_after disjunct of crypto_allowed_err allows is reachable; no caller by design
+quic::lemma_crypto_floor_held	RFC 9000 §7.5's floor for a caller that reads (CMEM-R2b); its consumer is carryover sc-crypto-floor-composed's QuicServerG lemma

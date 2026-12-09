@@ -872,7 +872,7 @@ pub proof fn lemma_shares()
 /// T7: the memory reserved per connection at accept (its fixed buffers and tree caps), and the server's own tables.
 /// The per-slot cap is derived, not chosen (coordinator's ruling (c), 2026-12-03): `QuicServerApi`'s cap, itself the
 /// sum of the glue's, TLS's and its own (`quictls::compose::lemma_qs_mem_parts`), down to the connection's and h3's
-/// (`quic::h3_server_compose::lemma_h3s_mem_parts`, `quic::api::cost::lemma_conn_mem_parts`).
+/// (`quic::h3_server_compose::lemma_h3s_mem_parts`, and the connection's `Connection::lemma_mem`, crates/quic/src/conn/mem.rs).
 pub closed spec fn mem_conn() -> nat {
     quictls::api::mem_qs()
 }

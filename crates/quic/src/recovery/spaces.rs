@@ -1400,7 +1400,54 @@ pub struct RecSpaces {
     clock: u64,
 }
 
+/// T7: the most a connection's recovery holds: the FIFO's slots and `MAX_RECORDS` records at their largest, the
+/// stores', the batches' and the teardown's together (`rec_inv`: `records_total` counts every one).
+pub open spec fn rec_spaces_mem() -> nat {
+    (super::state::FIFO_CAP as nat) * super::state::fifo_slot_bytes() + super::state::rec_bytes_max() * (
+    MAX_RECORDS as nat)
+}
+
 impl RecSpaces {
+    /// T7: the recovery's FIFO, batches and teardown (`mem_r`) and the three stores' records.
+    pub closed spec fn heap_bytes(&self) -> nat {
+        self.rec.mem_r() + super::state::entries_mem(self.st_i.ents()) + super::state::entries_mem(self.st_h.ents())
+            + super::state::entries_mem(self.st_1.ents())
+    }
+
+    pub proof fn lemma_heap(&self)
+        requires
+            self.wf(),
+        ensures
+            self.heap_bytes() <= rec_spaces_mem(),
+    {
+        self.lemma_wf();
+        let v = self.view();
+        self.rec.lemma_mem_r_fine();
+        self.st_i.lemma_wf();
+        self.st_h.lemma_wf();
+        self.st_1.lemma_wf();
+        super::state::lemma_entries_mem(self.st_i.ents());
+        super::state::lemma_entries_mem(self.st_h.ents());
+        super::state::lemma_entries_mem(self.st_1.ents());
+        assert(self.store(PacketKind::Initial) == self.st_i);
+        assert(self.store(PacketKind::Handshake) == self.st_h);
+        assert(self.store(PacketKind::OneRtt) == self.st_1);
+        assert(store_link(v, PacketKind::Initial, recs_view(self.st_i.ents())));
+        assert(store_link(v, PacketKind::Handshake, recs_view(self.st_h.ents())));
+        assert(store_link(v, PacketKind::OneRtt, recs_view(self.st_1.ents())));
+        lemma_left_split(v.backlog, v.space_gen);
+        let ni = self.st_i.ents().len();
+        let nh = self.st_h.ents().len();
+        let n1 = self.st_1.ents().len();
+        let m = rec_measure(v);
+        assert(ni + nh + n1 + m <= MAX_RECORDS as nat);
+        let b = super::state::rec_bytes_max();
+        assert(b * m + b * ni + b * nh + b * n1 <= b * (MAX_RECORDS as nat)) by (nonlinear_arith)
+            requires
+                ni + nh + n1 + m <= MAX_RECORDS as nat,
+        ;
+    }
+
     pub closed spec fn view(&self) -> SpecRecovery {
         self.rec.v()
     }

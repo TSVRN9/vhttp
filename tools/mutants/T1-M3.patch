@@ -1,5 +1,5 @@
 diff --git a/crates/quic/src/conn/tls.rs b/crates/quic/src/conn/tls.rs
-index 803bf00..c12abe6 100644
+index 803bf000..c12abe63 100644
 --- a/crates/quic/src/conn/tls.rs
 +++ b/crates/quic/src/conn/tls.rs
 @@ -1058,7 +1058,7 @@ impl Connection {

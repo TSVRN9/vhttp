@@ -44,9 +44,11 @@ impl Connection {
             lemma_ev_match_step(s0, s1, q0, n, fin, rst);
             lemma_ev_bound(s1, q1);
             lemma_ev_cap();
+            lemma_ev_bytes_match(s1, q1);
         } else {
             assert(n.len() == 0);
             assert(q1.len() == q0.len());
+            assert(q1 =~= q0);
         }
     }
 
@@ -281,6 +283,7 @@ impl Connection {
             assert(event_views(c.events@) =~= Seq::<SpecStreamEvent>::empty());
         }
         lemma_ev_cap();
+        assert(event_views(c.events@) =~= Seq::<SpecStreamEvent>::empty());
         assert(c.wf_ev());
         Connection::lemma_streams_conn(o, c);
         assert(c.wf_parts());
@@ -296,6 +299,7 @@ impl Connection {
             c.wf_ev(),
     {
         reveal(parts::wf_ev);
+        assert(event_views(c.events@) =~= Seq::<SpecStreamEvent>::empty());
     }
 
     /// `cid_updates`' bound, for its reservation (`CID_UPDATES_CAP`), and each payload's.
@@ -309,6 +313,17 @@ impl Connection {
     {
         reveal(parts::wf_parts); reveal(parts::wf_cidq);
         self.local_cids.lemma_wf();
+    }
+
+    /// T7: the queue's length, for its reservation (`EV_CAP`), and its payloads' bytes.
+    pub(super) proof fn lemma_ev_bytes(&self)
+        requires
+            self.wf_ev(),
+        ensures
+            self.events@.len() <= EV_CAP,
+            ev_bytes(self.events@) <= EV_DATA_CAP as nat,
+    {
+        reveal(parts::wf_ev);
     }
 
     /// The queue's bound, for its reservation (`EV_CAP`).

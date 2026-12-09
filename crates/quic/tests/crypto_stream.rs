@@ -119,17 +119,19 @@ fn crypto_empty_keeps_end() {
     assert_eq!(c.end(), 10);
 }
 
-/// The limit counts only out-of-order bytes (RFC 9000 §7.5), those past the contiguous end, so
-/// unread in-order data does not use it up.
+/// The out-of-order bytes are counted wherever past the contiguous end they lie (RFC 9000 §7.5); CMEM-R2b: the
+/// unread in-order bytes count against the same limit until read.
 #[test]
 fn crypto_window_from_contiguous() {
     let mut c = CryptoStream::new();
     assert_eq!(c.on_crypto(0, &[1; 13000]), Ok(()));
     assert_eq!(c.on_crypto(16000, &[2; 500]), Ok(()));
     assert_eq!(c.end(), 16500);
-    assert_eq!(c.on_crypto(20000, &[3; 15884]), Ok(()));
+    assert_eq!(c.on_crypto(20000, &[3; 2884]), Ok(()));
     assert_eq!(c.on_crypto(40000, &[3]), Err(CRYPTO_BUFFER_EXCEEDED));
     assert_eq!(read(&mut c).len(), 13000);
+    assert_eq!(c.on_crypto(40000, &[3; 13000]), Ok(()));
+    assert_eq!(c.on_crypto(60000, &[3]), Err(CRYPTO_BUFFER_EXCEEDED));
 }
 
 #[test]
@@ -170,8 +172,11 @@ fn crypto_far_single_byte_ok() {
     assert_eq!(c.on_crypto(20000, &[7]), Ok(()));
     assert_eq!(c.end(), 20001);
     assert_eq!(read(&mut c), b"");
-    assert_eq!(c.on_crypto(0, &[1; 20000]), Ok(()));
-    let mut want = vec![1; 20000];
+    // CMEM-R2b: in-order bytes count until read, so the gap fills in two reads.
+    assert_eq!(c.on_crypto(0, &[1; 16383]), Ok(()));
+    assert_eq!(read(&mut c), vec![1; 16383]);
+    assert_eq!(c.on_crypto(16383, &[1; 3617]), Ok(()));
+    let mut want = vec![1; 3617];
     want.push(7);
     assert_eq!(read(&mut c), want);
 }
@@ -185,9 +190,8 @@ fn crypto_held_bytes_limit() {
     assert_eq!(c.on_crypto(100_000, &[2; 8191]), Ok(()));
     assert_eq!(c.on_crypto(1 << 40, &[3]), Ok(()));
     assert_eq!(c.on_crypto((1 << 40) + 10, &[4]), Err(CRYPTO_BUFFER_EXCEEDED));
-    // Bytes that become in-order are not out-of-order: room again.
-    assert_eq!(c.on_crypto(0, &[0]), Ok(()));
-    assert_eq!(c.on_crypto((1 << 40) + 10, &[4]), Ok(()));
+    // CMEM-R2b: bytes that become in-order still count until read.
+    assert_eq!(c.on_crypto(0, &[0]), Err(CRYPTO_BUFFER_EXCEEDED));
 }
 
 /// 4096 disjoint runs are held; a 4097th is refused, and a frame joining two runs frees one.

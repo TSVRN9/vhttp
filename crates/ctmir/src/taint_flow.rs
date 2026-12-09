@@ -115,7 +115,7 @@ pub fn x_op_ty(m: &MirCrate, b: &Body, o: &Operand) -> (r: Option<Ty>)
     }
 }
 
-fn cast_vt_x(m: &MirCrate, b: &Body, k: &CastKind, o: &Operand, ty: Ty) -> (r: bool)
+pub fn cast_vt_x(m: &MirCrate, b: &Body, k: &CastKind, o: &Operand, ty: Ty) -> (r: bool)
     ensures r == cast_vt(*m, *b, *k, *o, ty),
 {
     if matches!(k, CastKind::PointerWithExposedProvenance | CastKind::FloatToInt | CastKind::FloatToFloat | CastKind::IntToFloat

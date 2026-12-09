@@ -95,6 +95,7 @@ pub use stream_count::*;
 mod timers;
 mod moved;
 mod accept;
+mod mem;
 // CONN-IF (QC6A2-R10): the budgeted chain's recovery over the view (`conn_has_backlog`, `backlog_step`).
 mod rec_view;
 mod rec_pump;
@@ -853,6 +854,8 @@ impl Connection {
             forall|k: PacketKind|
                 #[trigger] c.crypto_held(k) <= c.crypto_contiguous_spec(k) - c.crypto_base_spec(k) + MAX_CRYPTO_BUFFER,
             forall|k: PacketKind| crypto_drained(c, k) ==> #[trigger] c.crypto_held(k) <= MAX_CRYPTO_BUFFER,
+            // CMEM-R2b: every level holds at most `MAX_CRYPTO_BUFFER` positions, unread in-order ones included.
+            forall|k: PacketKind| #[trigger] c.crypto_held(k) <= MAX_CRYPTO_BUFFER,
             // D6's slot rule: a level still taking frames has an empty slot; a non-empty slot, an empty store.
             forall|k: PacketKind| #[trigger] crypto_open_level(c, k) ==> c.crypto_td(k) == 0,
             forall|k: PacketKind| #[trigger] c.crypto_td(k) > 0 ==> c.crypto_held(k) == 0,
@@ -889,6 +892,13 @@ impl Connection {
         c.crx_1.lemma_wf();
         assert forall|k: PacketKind| #[trigger] c.crypto_held(k) <= c.crypto_contiguous_spec(k) - c.crypto_base_spec(k)
             + MAX_CRYPTO_BUFFER by {
+            match k {
+                PacketKind::Initial => {},
+                PacketKind::Handshake => {},
+                PacketKind::OneRtt => {},
+            }
+        }
+        assert forall|k: PacketKind| #[trigger] c.crypto_held(k) <= MAX_CRYPTO_BUFFER by {
             match k {
                 PacketKind::Initial => {},
                 PacketKind::Handshake => {},

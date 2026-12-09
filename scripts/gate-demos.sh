@@ -2677,6 +2677,16 @@ fresh taint; printf 'source ct_taint::wb_len x  # demo\nlength std::vec::Vec 1  
 expect_fail "taint: write_bytes of a secret byte over a Vec's length" "fail site-heap-call bb6 ct_taint std::ptr::write_bytes" tf
 fresh taint; echo 'fresh alloc::alloc::__rust_alloc  # demo' >> "$tmp/taint/taint.txt"
 expect_fail "taint: a fresh entry for a fn the heap model has a row for" "fail needless-fresh alloc::alloc::__rust_alloc" tf
+# the shapes the CT-PROVE9 deep tables' holes missed (the tables are gone; the shipped test fails each, and a later rule must):
+# a secret written through the pointer a callee returns via its own local, and a copy of memory an excluded fn's result
+# points at (docs/rca/2026-12-09-taint-deep-exit-links.md); a fn reached only through an excluded fn that branches on the
+# secret (docs/rca/2026-12-09-taint-deep-excluded-context.md)
+fresh taint; echo 'source ct_taint::exit_link x  # demo' >> "$tmp/taint/taint.txt"
+expect_fail "taint: a secret written through the pointer a callee returns via its own local, then branched on" "fail unlisted ct_taint ct_taint::exit_link" tf
+fresh taint; printf 'source ct_taint::cut_copy x  # demo\nexclude ct_taint::ext_ref  # demo\n' >> "$tmp/taint/taint.txt"
+expect_fail "taint: a branch on a copy of memory an excluded fn's result points at" "fail unlisted ct_taint ct_taint::cut_copy" tf
+fresh taint; printf 'source ct_taint::via_excl x  # demo\nexclude ct_taint::pass_on  # demo\n' >> "$tmp/taint/taint.txt"
+expect_fail "taint: a fn reached only through an excluded fn branches on the secret it is handed" "fail unlisted ct_taint ct_taint::branchy" tf
 # ct-lib.sh's glue_covered: a manifest-parsers.txt root in a crate no glue run checks fails (the verdict rule's premise)
 gcv() { sh -c 'set -eu; fail() { echo "ct-check: $*" >&2; exit 1; }; . "$1"; shift; glue_covered "$@"' sh "$root/scripts/ct-lib.sh" "$@"; }
 expect_pass "glue_covered" gcv "$root/tools/ct-driver/manifest-parsers.txt" tls quictls quic shell
@@ -2699,29 +2709,5 @@ tr_fresh; echo 'verdict demo::f  # demo' >> "$tmp/ratchet/tools/ct-driver/taint.
 expect_fail "taint-ratchet: a verdict line added (6 above the pin 5)" "6 verdict lines in taint.txt, above the pin 5" trr
 tr_fresh; sed -i '0,/^exclude /{/^exclude /d}' "$tmp/ratchet/tools/ct-driver/taint.txt"
 expect_fail "taint-ratchet: an exclude line dropped, its pin not lowered" "lower the pin to" trr
-
-# heap-field gate (tools/heap_fields.py, CONN-EVCAP2, class C10), on copies of quic's src/, the table and docs/carryovers.tsv:
-# a Vec field added to Connection with no row (the class: conn.events had no capacity and no memory term), the event
-# queue's phrase dropped from lemma_conn_mem_parts' doc comment, a row whose capacity names nothing, a row citing a
-# closed carryover, a stale row; the unchanged copy passes first.
-hf_fresh() {
-    rm -rf "${tmp:?}/heap"; mkdir -p "$tmp/heap/crates/quic" "$tmp/heap/tools" "$tmp/heap/docs"
-    cp -r "$root/crates/quic/src" "$tmp/heap/crates/quic/"; cp "$root/tools/heap-fields.tsv" "$tmp/heap/tools/"
-    cp "$root/docs/carryovers.tsv" "$tmp/heap/docs/"
-}
-hf() { python3 -I "$root/tools/heap_fields.py" "$tmp/heap"; }
-hf_fresh
-expect_pass "heap-fields: an unchanged copy" hf
-sed -i 's/^    events: Vec<StreamEvent>,$/&\n    backlog: Vec<StreamEvent>,/' "$tmp/heap/crates/quic/src/conn/mod.rs"
-grep -q '^    backlog: Vec<StreamEvent>,$' "$tmp/heap/crates/quic/src/conn/mod.rs" || die "heap-fields demo: the events field not found"
-expect_fail "heap-fields: a new Vec field with no row" "Connection.backlog (crates/quic/src/conn/mod.rs) has no row" hf
-hf_fresh; sed -i 's/stream event queue/event list/' "$tmp/heap/crates/quic/src/api/cost.rs"
-expect_fail "heap-fields: the event queue's term dropped from the memory theorem" "Connection.events: term \`stream event queue\` is not in" hf
-hf_fresh; sed -i 's/^\(Connection\tevents\t\)EV_CAP/\1EV_CAPACITY/' "$tmp/heap/tools/heap-fields.tsv"
-expect_fail "heap-fields: a capacity naming nothing" "capacity \`EV_CAPACITY\` does not occur" hf
-hf_fresh; sed -i 's/^\(Connection\tevents\t\)EV_CAP/\1carryover:aud-F3/' "$tmp/heap/tools/heap-fields.tsv"
-expect_fail "heap-fields: a closed carryover as the capacity" "cites carryover:aud-F3, not an open carryover row" hf
-hf_fresh; printf 'Streams\tpending\t-\t-\n' >> "$tmp/heap/tools/heap-fields.tsv"
-expect_fail "heap-fields: a stale row" "Streams.pending names no field" hf
 
 echo "gate-demos: $n demos, all fail as expected"

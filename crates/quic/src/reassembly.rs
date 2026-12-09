@@ -952,6 +952,24 @@ impl Reassembly {
     }
 }
 
+impl Reassembly {
+    /// T7: the bytes the buffer holds (its ring's).
+    pub closed spec fn heap_bytes(&self) -> nat {
+        let Reassembly { r, end: _, cnt: _, ins: _ } = *self;
+        r.heap_bytes()
+    }
+
+    /// At most a full slot vector and `page_bytes()` per allocated page.
+    pub proof fn lemma_heap_bytes(&self)
+        requires
+            self.wf(),
+        ensures
+            self.heap_bytes() <= (NP_MAX * SLOT_BYTES) as nat + self.pages() * page_bytes(),
+    {
+        self.r.lemma_heap_bytes();
+    }
+}
+
 } // verus!
 
 #[cfg(feature = "test-support")]

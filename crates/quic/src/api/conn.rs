@@ -99,7 +99,7 @@ pub open spec fn conn_inv(v: SpecConn) -> bool {
     &&& v.streams.events.len() <= crate::streams::EV_CAP
     // QS-G (QSG-G1): the CRYPTO and level facts the TLS glue reads (Connection's `lemma_dead_drained`,
     // `lemma_held_facts`, `lemma_complete_known`): a discarded or unopened level holds no unread byte, 1-RTT's
-    // completion discarded Initial and Handshake (RFC 9001 §4.9), the held positions are bounded and are the level's
+    // completion discarded Initial and Handshake (RFC 9001 §4.9), the held positions are bounded (absolutely, CMEM-R2b) and are the level's
     // whole load while it is open, and a completed open connection knows the peer's parameters and has its streams.
     &&& forall|k: PacketKind| !v.v_live(k) ==> #[trigger] v_crypto_drained(v, k)
     &&& v.v_live(PacketKind::OneRtt) ==> !v.v_live(PacketKind::Initial) && !v.v_live(PacketKind::Handshake)
@@ -108,6 +108,7 @@ pub open spec fn conn_inv(v: SpecConn) -> bool {
     )
     &&& forall|k: PacketKind| #[trigger] v.v_crypto_held(k) <= v.v_crypto_contiguous_spec(k) - v.v_crypto_base_spec(k)
         + crate::crypto_stream::MAX_CRYPTO_BUFFER
+    &&& forall|k: PacketKind| #[trigger] v.v_crypto_held(k) <= crate::crypto_stream::MAX_CRYPTO_BUFFER
     &&& forall|k: PacketKind| #[trigger] v.v_crypto_held(k) <= v.v_crypto_load(k)
     &&& forall|k: PacketKind|
         v.v_phase_spec() is Open && (k is OneRtt || v.v_live(k)) ==> #[trigger] v.v_crypto_load(k) == v.v_crypto_held(k)
