@@ -142,7 +142,15 @@ pub fn hkdf_extract(salt: &[u8], ikm: &[u8]) -> (r: [u8; 32])
         ikm@.len() <= MAX_INPUT_LEN,
     ensures
         r@ == spec_hkdf_extract(salt@, ikm@),
+        // RFC 5869 §2.2: an empty salt is the absent salt, HashLen zeros
+        salt@.len() == 0 ==> r@ == spec_hkdf_extract(Seq::new(32, |i: int| 0u8), ikm@),
 {
+    proof {
+        lemma_hkdf_extract_absent_salt(ikm@);
+        if salt@.len() == 0 {
+            assert(salt@ =~= Seq::<u8>::empty());
+        }
+    }
     hmac_sha256(salt, ikm)
 }
 

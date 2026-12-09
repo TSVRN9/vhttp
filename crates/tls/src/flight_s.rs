@@ -659,8 +659,9 @@ fn flight_kx_b(
         ({
             let d = rand@.subrange(32, 64);
             match r {
-                Err(e) => flight_kx_allowed_err(SECP256R1, d, rpeer, e),
+                Err(e) => flight_kx_allowed_err(SECP256R1, rand@.subrange(0, 32), d, rpeer, e),
                 Ok((sh, z, pk)) => {
+                    &&& rand@.subrange(0, 32) != HRR_RANDOM@
                     &&& spec_p256_public_key(d) == Some(pk@)
                     &&& spec_p256_ecdh(d, rpeer) == Some(z@)
                     &&& sh.wf()
@@ -671,6 +672,9 @@ fn flight_kx_b(
         }),
         old(b).n() - final(b).n() <= x_kx(),
 {
+    if is_hrr_random_at(rand) {
+        return Err(ALERT_INTERNAL_ERROR);
+    }
     let d = slice_subrange(rand.as_slice(), 32, 64);
     tick(Tracked(b), K_P256);
     let (pk, Ghost(w1)) = p256_public_key(d);
@@ -987,6 +991,7 @@ fn flight_rest_b(
         peer_tp@.len() <= 0x1_0000,
         old(evs).wf(),
         old(evs)@.len() + 5 <= old(evs).cap(),
+        rand@.subrange(0, 32) != HRR_RANDOM@,
         spec_p256_public_key(rand@.subrange(32, 64)) == Some(pk),
         spec_p256_ecdh(rand@.subrange(32, 64), ch_peer(ch, share as nat)) == Some(z@),
         sh.wf(),
@@ -1119,6 +1124,7 @@ fn flight_end_b(
         cfg.wf(),
         local_tp@.len() <= 1024,
         flight_ch_ok(cfg@, ch, chain as nat, scheme, share as nat),
+        rand@.subrange(0, 32) != HRR_RANDOM@,
         spec_p256_public_key(rand@.subrange(32, 64)) == Some(pk),
         spec_p256_ecdh(rand@.subrange(32, 64), ch_peer(ch, share as nat)) == Some(z@),
         sh.wf(),
@@ -1429,8 +1435,9 @@ fn flight_kx(
         ({
             let d = rand@.subrange(32, 64);
             match r {
-                Err(e) => flight_kx_allowed_err(SECP256R1, d, rpeer, e),
+                Err(e) => flight_kx_allowed_err(SECP256R1, rand@.subrange(0, 32), d, rpeer, e),
                 Ok((sh, z, pk)) => {
+                    &&& rand@.subrange(0, 32) != HRR_RANDOM@
                     &&& spec_p256_public_key(d) == Some(pk@)
                     &&& spec_p256_ecdh(d, rpeer) == Some(z@)
                     &&& sh.wf()
@@ -1440,6 +1447,9 @@ fn flight_kx(
             }
         }),
 {
+    if is_hrr_random_at(rand) {
+        return Err(ALERT_INTERNAL_ERROR);
+    }
     let d = slice_subrange(rand.as_slice(), 32, 64);
     let pk = match p256_public_key(d).0 {
         Some(pk) => pk,
@@ -1718,6 +1728,7 @@ fn flight_rest(
         peer_tp@.len() <= 0x1_0000,
         old(evs).wf(),
         old(evs)@.len() + 5 <= old(evs).cap(),
+        rand@.subrange(0, 32) != HRR_RANDOM@,
         spec_p256_public_key(rand@.subrange(32, 64)) == Some(pk),
         spec_p256_ecdh(rand@.subrange(32, 64), ch_peer(ch, share as nat)) == Some(z@),
         sh.wf(),
@@ -1844,6 +1855,7 @@ fn flight_end(
         cfg.wf(),
         local_tp@.len() <= 1024,
         flight_ch_ok(cfg@, ch, chain as nat, scheme, share as nat),
+        rand@.subrange(0, 32) != HRR_RANDOM@,
         spec_p256_public_key(rand@.subrange(32, 64)) == Some(pk),
         spec_p256_ecdh(rand@.subrange(32, 64), ch_peer(ch, share as nat)) == Some(z@),
         sh.wf(),

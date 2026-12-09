@@ -1,7 +1,7 @@
 //! The scaffold's spec layer for tls (SC-3, design §9.5, §9.10): the handshake's view `SpecTls` and `TlsApi`'s step
 //! relation `tls_step`, which is `ServerHandshake::on_crypto`'s ensures (server.rs) over the view, text unchanged but
-//! for the views. Spec only: no exec fn lives here. P7's total `allowed_tls_err` (with `signing_unavailable`) is fill
-//! TLS-*, not stated here: today's `on_crypto` signals errors by the alert code `spec_on_crypto` returns.
+//! for the views. Spec only: no exec fn lives here. P7's `allowed_tls_err` lives in api.rs,
+//! not here: today's `on_crypto` signals errors by the alert code `spec_on_crypto` returns.
 use vstd::prelude::*;
 
 use crate::config::SpecCertChain;

@@ -695,9 +695,8 @@ pub proof fn theorem_complete_iff_finished(
     }
 }
 
-/// A step from `HrrSent` never reaches `HrrSent` again, and (unless the RNG drew the
-/// HelloRetryRequest random itself, p = 2^-256) never sends a message carrying that random.
-// Probability 2^-256 (carryover sc-cf-rng-prob).
+/// A step from `HrrSent` never reaches `HrrSent` again, and never sends a message carrying the HelloRetryRequest
+/// random (a drawn ServerHello random equal to it is refused, `spec_flight`).
 pub proof fn theorem_server_no_second_hrr(
     cfg: Seq<SpecCertChain>,
     tp: Seq<u8>,
@@ -712,7 +711,7 @@ pub proof fn theorem_server_no_second_hrr(
         ({
             let (s2, evs) = spec_step(cfg, tp, s, m, rand)->Ok_0;
             &&& !(s2.phase is HrrSent)
-            &&& rand.len() == TLS_RAND_LEN && rand.subrange(0, 32) != HRR_RANDOM@ ==> forall|i: int|
+            &&& rand.len() == TLS_RAND_LEN ==> forall|i: int|
                 0 <= i < evs.len() ==> !(#[trigger] evs[i] matches SpecTlsEvent::Send {
                     level: Level::Initial,
                     data,

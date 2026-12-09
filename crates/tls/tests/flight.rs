@@ -134,6 +134,13 @@ fn invalid_scalar() {
 }
 
 #[test]
+fn hrr_random_refused() {
+    let mut r = rand();
+    r[..32].copy_from_slice(&tls::codes::HRR_RANDOM);
+    assert_eq!(run(&ecdsa_cfg(), &ch2(), 0x0403, &r), Err(0x150));
+}
+
+#[test]
 fn random_from_rand() {
     let a = rand();
     let mut b = rand();
