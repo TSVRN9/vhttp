@@ -15,7 +15,7 @@ pub open spec fn spec_hkdf_extract(salt: Seq<u8>, ikm: Seq<u8>) -> Seq<u8> {
 
 /// HKDF-Extract with an absent salt (RFC 5869 §2.2: "a string of HashLen zeros", 32 here) equals HKDF-Extract with the empty salt: HMAC pads both keys
 /// with zeros to the 64-octet block (RFC 2104 §2 step 1), so both K0 are 64 zeros.
-pub proof fn lemma_hkdf_extract_absent_salt(m: Seq<u8>)
+proof fn lemma_hkdf_extract_absent_salt(m: Seq<u8>)
     ensures
         spec_hmac_sha256(Seq::empty(), m) == spec_hmac_sha256(Seq::new(32, |i: int| 0u8), m),
         spec_hkdf_extract(Seq::empty(), m) == spec_hkdf_extract(Seq::new(32, |i: int| 0u8), m),
