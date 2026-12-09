@@ -179,6 +179,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "ctasm"
+version = "0.1.0"
+dependencies = [
+ "ctmir",
+ "vstd",
+]
+
+[[package]]
 name = "ctcore"
 version = "0.1.0"
 dependencies = [

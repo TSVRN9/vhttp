@@ -1,13 +1,13 @@
 """Error-path acceptance ratchet (Phase 9r R4). Run via scripts/acceptance.sh.
 
-Scope: the protocol crates. ANALYSERS (ctcore, ctmir) are excluded by name (Task 16 ruling, 2026-12-01): rule 5's
+Scope: the protocol crates. ANALYSERS (ctcore, ctmir, ctasm) are excluded by name (Task 16 ruling, 2026-12-01): rule 5's
 acceptance clause is about RFC-required error paths; an analyser's refusal is fail-closed and its guarantee is the
 soundness theorems over the inputs it accepts, so an allowed_ clause there would be vacuous. Every other crate under
 crates/ is scanned, so a new crate is in scope by default.
 
 Usage: python3 -I tools/acceptance.py [--root DIR] [--baseline FILE] [--old-baseline FILE] [--count]
-Lists every exec fn inside a `verus!` block under DIR/crates (crates/crypto/src and the analyser crates ctcore and
-ctmir excluded) whose
+Lists every exec fn inside a `verus!` block under DIR/crates (crates/crypto/src and the analyser crates ctcore,
+ctmir and ctasm excluded) whose
 return type mentions `Result`, `Error`, `Err` or an alias of one (`type R<T> = Result<T, E>;`
 anywhere in the scanned crates, matched as a whole word), and whether its ensures call an allowed
 spec fn: a `spec fn` (any crate, crypto/src included) named `allowed_*err`, `allowed_*err_from` or `*_allowed_err`,
@@ -51,7 +51,7 @@ non-vacuity witnesses' proofs, whose presence this checks by name).
 """
 import os, re, subprocess, sys
 
-ANALYSERS = ('ctcore', 'ctmir')
+ANALYSERS = ('ctcore', 'ctmir', 'ctasm')
 MAX_BASELINE = 73  # lower this in the commit that deletes baseline lines
 ERR_SUBSTR = ['Result', 'Error', 'Err']
 ALLOWED_NAME = re.compile(r'^(?:allowed_\w*err(?:_from)?|\w+_allowed_err)$')

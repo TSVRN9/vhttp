@@ -63,6 +63,7 @@ send and recovery paths; parts of 9b/9c that do not touch them may go earlier. P
 | 9t8 | vest_lib's escapes verified in-tree | unplanned | 7 | none; controller ruling, 9r3 Task 5 fix round 1 (TRUSTED.md `:28`) |
 | 9t9 | crypto trust items proved: declassified outcomes, constants | unplanned | 7 | none; review I3 and controller ruling, 9r3 Task 5 fix round 1 (TRUSTED.md `:52-58`, `:66`, `:69`) |
 | 10a | admission and bounds | unplanned | 6 | none; audit F2, F10, F14, F15 |
+| ctasm | machine-code CT checker in Verus: the shipped executable's leakage proved per root, ct-binary's digest, rule and hand-audit regime retired (`docs/design/ct-asm.md`) | planned | 10 (before 11: the final guarantee needs it; not a blocker of phase-sc's merge into main, which keeps today's regime) | `2026-12-09-ct-asm.md` |
 | 11 | composed end-to-end theorem | unplanned | 10 | none; audit F8 |
 | 12 | production readiness | unplanned | 11 | none; audit F10 |
 | t1 | toolchain upgrade procedure (design only) | unplanned | - | none; audit F12 |
@@ -183,6 +184,18 @@ Each is its own sub-phase with a plan, after 9c (Phase 9 spec `:270-276`).
   spec).
 - Sources: design spec `:120-122`; 3e plan `:450`; audit F16.
 - Carryovers: `aud-F16`, `cat-C14`, `mem-binary-ct`, `mem-duvet-7541`, `mem-exceptions`, `req-duvet`.
+
+### ctasm: machine-code constant-time checker
+
+- Scope: a Verus-verified checker over the linked executable (`crates/ctasm`, run as `ct-front asm=`) whose
+  pipeline ensures that every manifest root's machine code leaks the same trace (instruction addresses, memory
+  addresses, operands of non-DOIT instructions) on any two runs that agree on its public inputs, with view safety
+  checked. It retires ct-binary's digests, `scripts/ct-structure.sh`, `scripts/ct-inline-lint.sh` and the audit's hand
+  reads, and the compiler half of TRUSTED's "Compiler and CPU preserve MIR-level CT". It needs source changes:
+  out-of-line roots, `_into` roots that allocate nothing, in-image `mem*`, out-of-line declassify shims.
+- Sources: the owner's ruling after the `scalar_mult_ct` secret-bit branch (docs/rca/2026-12-09-scalar-bit-branch.md,
+  2026-12-09); CT-ASM phase 1 (design and interfaces).
+- Carryovers: `sc-ct-asm`. It blocks the project's final guarantee (phase 11), not phase-sc's merge into main.
 
 ### 11: composed end-to-end theorem
 

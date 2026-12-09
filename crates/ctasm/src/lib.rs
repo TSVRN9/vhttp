@@ -1,0 +1,22 @@
+//! CT-ASM: the verified constant-time checker over the shipped machine code (docs/design/ct-asm.md). It reads the
+//! linked ELF executable, the MIR dump and the CT manifests, and its pipeline's ensures (`pipeline::asm_report_sound`)
+//! states, per manifest root, lockstep equality of the leakage traces of two runs that agree on the root's public
+//! inputs (`theorem::ct_asm`). Interface stage (CT-ASM phase 1): the types and the statement are fixed; every
+//! placeholder body is marked `SC-STUB: sc-ct-asm` and makes the pipeline's `Ok` unreachable, never the theorem
+//! vacuous (`theorem::ct_asm` demands no fault, `pipeline::root_ok` a satisfiable entry).
+#![allow(unused_braces)]
+// the SC-STUB bodies ignore their parameters until the plan's tasks fill them (sc-ct-asm)
+#![allow(unused_variables)]
+#[cfg(not(target_pointer_width = "64"))]
+compile_error!("ctasm requires a 64-bit pointer width (it reads x86-64 executables)");
+pub mod isa;
+pub mod elf;
+pub mod decode;
+pub mod sem;
+pub mod doit;
+pub mod seed;
+pub mod taint;
+pub mod theorem;
+pub mod judge;
+pub mod infer;
+pub mod pipeline;

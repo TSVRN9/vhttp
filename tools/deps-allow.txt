@@ -1,5 +1,6 @@
 byteq: vstd
 crypto: byteq vstd
+ctasm: ctmir vstd
 ctcore: vstd
 ctmir: ctcore vstd
 h3: byteq vest_lib vstd wire
