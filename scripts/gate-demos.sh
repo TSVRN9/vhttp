@@ -270,6 +270,40 @@ printf 'use vstd::prelude::*;\n\nverus! {\n\npub fn an_err(n: u64) -> (r: Result
 expect_pass "acceptance: an analyser crate (ctmir) is out of scope" acc
 mv "$tmp/acceptance/crates/ctmir" "$tmp/acceptance/crates/quicx"
 expect_fail "acceptance: the same fn in a protocol crate" "new error-returning fn without an allowed_ ensures clause" acc
+# CIMPL-R6: a trait impl's fn carries the clause through its trait declaration's ensures (Verus holds the impl to it),
+# and only then: an impl of a declaration without the clause still fails.
+afresh
+addfn 'pub trait DemoApi {
+    fn go(&mut self, n: u64) -> (r: Result<(), u64>)
+        ensures
+            r is Err ==> allowed_demo_err(n, r->Err_0),
+    ;
+}
+
+pub struct DemoS;
+
+impl DemoApi for DemoS {
+    fn go(&mut self, n: u64) -> (r: Result<(), u64>) {
+        if n > 10 { Err(7) } else { Ok(()) }
+    }
+}'
+expect_pass "acceptance: a trait impl carries its declaration's clause" acc
+afresh
+addfn 'pub trait DemoApi {
+    fn go(&mut self, n: u64) -> (r: Result<(), u64>)
+        ensures
+            r is Ok ==> n <= 10,
+    ;
+}
+
+pub struct DemoS;
+
+impl DemoApi for DemoS {
+    fn go(&mut self, n: u64) -> (r: Result<(), u64>) {
+        if n > 10 { Err(7) } else { Ok(()) }
+    }
+}'
+expect_fail "acceptance: a trait impl whose declaration lacks the clause" "the baseline only shrinks): demo::DemoS as DemoApi::go" acc
 afresh
 echo "demo::gone" >> "$tmp/acceptance/baseline.txt"
 expect_fail "acceptance: stale baseline line" "stale baseline line, no such fn: demo::gone" acc
