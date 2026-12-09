@@ -255,7 +255,7 @@ pub proof fn lemma_dispatch_moves(old: SpecServer, d: Seq<u8>, from: Addr, now: 
     }
     match route_spec(old.route, d) {
         SpecRoute::Existing(c) => {
-            if old.slots.contains_key(c) {
+            if old.slots.contains_key(c) && delivered(old, c, d, from, now, rnd, new) {
                 let (path, ev) = choose|path: PathId, ev: Seq<AppEvent>|
                     path_of(old.slots[c], from, path, new.slots[c]) && #[trigger] receive_step(
                         old.slots[c].q,
@@ -368,6 +368,61 @@ pub proof fn lemma_unit_preserves_pump(
     assert(conn_moved(v.slots[c].q, new.slots[c].q));
     assert(new.hist.take(v.hist.len() as int) =~= v.hist);
     lemma_explained_push(v, run, units, Unit::Pump { now, rnd }, new);
+}
+
+/// One of the shell's own calls on slot `c` (`Unit::Slot`): the history unchanged; the slot moved by a relation
+/// (`shell_moved` is one of `conn_moved`'s) or removed.
+pub proof fn lemma_unit_preserves_slot(v: SpecServer, run: Seq<SpecServer>, units: Seq<Unit>, c: ConnId, new: SpecServer)
+    requires
+        explained(v, run, units),
+        unit_ok(v, Unit::Slot { c }, new),
+    ensures
+        explained(new, run.push(new), units.push(Unit::Slot { c })),
+        new.hist == v.hist,
+{
+    if new.slots.contains_key(c) {
+        assert(conn_moved(v.slots[c].q, new.slots[c].q));
+    }
+    assert(new.hist.take(v.hist.len() as int) =~= v.hist);
+    lemma_explained_push(v, run, units, Unit::Slot { c }, new);
+}
+
+/// A unit's tail (`Units`' `slot_tail`): `vs[0]` the view after the unit's main step, each next view one
+/// `Unit::Slot { c }` step.
+pub open spec fn slot_tail(c: ConnId, vs: Seq<SpecServer>) -> bool {
+    &&& vs.len() > 0
+    &&& forall|i: int| 0 <= i < vs.len() - 1 ==> #[trigger] unit_ok(vs[i], Unit::Slot { c }, vs[i + 1])
+}
+
+/// A tail's run steps, one per `Unit::Slot`, ending at its last view; the history does not move.
+pub proof fn lemma_unit_preserves_tail(run: Seq<SpecServer>, units: Seq<Unit>, c: ConnId, vs: Seq<SpecServer>) -> (r: (
+    Seq<SpecServer>,
+    Seq<Unit>,
+))
+    requires
+        slot_tail(c, vs),
+        explained(vs[0], run, units),
+    ensures
+        explained(vs.last(), r.0, r.1),
+        vs.last().hist == vs[0].hist,
+    decreases vs.len(),
+{
+    if vs.len() == 1 {
+        (run, units)
+    } else {
+        let n = vs.len() - 1;
+        let ws = vs.drop_last();
+        assert forall|i: int| 0 <= i < ws.len() - 1 implies #[trigger] unit_ok(ws[i], Unit::Slot { c }, ws[i + 1]) by {
+            assert(unit_ok(vs[i], Unit::Slot { c }, vs[i + 1]));
+        }
+        let (r0, u0) = lemma_unit_preserves_tail(run, units, c, ws);
+        let i = n - 1;
+        assert(0 <= i < vs.len() - 1);
+        assert(unit_ok(vs[i], Unit::Slot { c }, vs[i + 1]));
+        assert(ws.last() == vs[i] && vs[i + 1] == vs.last());
+        lemma_unit_preserves_slot(vs[i], r0, u0, c, vs[i + 1]);
+        (r0.push(vs[n]), u0.push(Unit::Slot { c }))
+    }
 }
 
 /// The view after the first `i` sends of `transmit` on `slot`: the slot at `chain[i]`, the history through its `i`-th
@@ -653,6 +708,7 @@ pub proof fn lemma_units_frame(old: SpecServer, u: Unit, new: SpecServer) -> (sl
             assert(new.slots == old.slots);
             None
         },
+        Unit::Slot { c } => Some(c),
     }
 }
 

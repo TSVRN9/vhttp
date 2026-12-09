@@ -10,12 +10,17 @@
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use quic::api::conn::conn_droppable;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::api_spec::conn_api::route_spec;
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use quictls::api::{qs_poll_cids_step, qs_retire_step};
 use quic::datagram::{PathId, MAX_DATAGRAM};
 use quic::h3_server::SendError;
 use quic::h3s_event::AppEvent;
+use quic::path::MAX_PATHS;
 use quic::payload::PacketKind;
-use quic::route::{ConnId, SpecRoute, SpecTable, MAX_CONNS};
+use quic::route::{CidUpdate, ConnId, SpecRoute, SpecTable, MAX_CONNS};
 use quictls::api_spec::qs_step::*;
 use quictls::api_spec::qs_view::{SpecQuicServer, SpecRand};
 use tls::config::SpecCertChain;
@@ -92,6 +97,10 @@ pub enum Unit {
     /// An `Io` observation `turn` or `boot` records (`Clock`, `Rand`, `DfRequested`): only the history and the clock
     /// move (`observe_ok`).
     Observe { e: Ev },
+    /// One of the shell's own calls on slot `c` after a unit's main step (`slot_step`): CID updates polled, a
+    /// response or body piece sent, the connection retired, or the slot removed once droppable (teardown). The
+    /// history does not move.
+    Slot { c: ConnId },
 }
 
 /// One recorded `Io` observation (§5.3: every `Io` call appends exactly what it saw; §5.5 item 4 for the DF
@@ -125,10 +134,17 @@ pub open spec fn handshakes(s: SpecServer) -> Set<ConnId> {
 
 /// The path `from` takes on slot `c`: one it already has, or a free one now recorded (aud-s6: at most MAX_PATHS).
 pub open spec fn path_of(old: SpecSlot, from: Addr, path: PathId, new: SpecSlot) -> bool {
+    &&& path < MAX_PATHS
     &&& new.addrs.contains_key(path) && new.addrs[path] == from
     &&& old.addrs.contains_key(path) ==> old.addrs[path] == from
     &&& forall|q: PathId| q != path ==> (#[trigger] new.addrs.contains_key(q) <==> old.addrs.contains_key(q))
     &&& forall|q: PathId| q != path && #[trigger] old.addrs.contains_key(q) ==> new.addrs[q] == old.addrs[q]
+}
+
+/// Every path of slot `s` is taken by an address other than `from` (aud-s6): a datagram from a further address has
+/// no path to take, and is dropped.
+pub open spec fn paths_full(s: SpecSlot, from: Addr) -> bool {
+    forall|p: PathId| p < MAX_PATHS ==> #[trigger] s.addrs.contains_key(p) && s.addrs[p] != from
 }
 
 /// The datagram unit's slot step when the route names existing connection `c` (RFC 9000 §5.2): `receive` on its
@@ -160,7 +176,8 @@ pub open spec fn dispatch_ok(old: SpecServer, d: Seq<u8>, from: Addr, now: u64, 
     let recv = old.hist.push(Ev::Recv { now, from, bytes: d });
     match route_spec(old.route, d) {
         SpecRoute::Existing(c) => new.hist == recv && if old.slots.contains_key(c) {
-            delivered(old, c, d, from, now, rnd, new)
+            delivered(old, c, d, from, now, rnd, new) || (paths_full(old.slots[c], from) && units_frame(old, new, None)
+                && new.slots == old.slots)
         } else {
             units_frame(old, new, None) && new.slots == old.slots
         },
@@ -282,6 +299,43 @@ pub open spec fn unit_step(old: SpecServer, u: Unit, new: SpecServer) -> bool {
         ) && units_frame(old, new, Some(c)) && new.hist == old.hist,
         Unit::Transmit { slot, now } => sent_ok(old, slot, now, new),
         Unit::Observe { e } => observe_ok(old, e, new),
+        Unit::Slot { c } => slot_step(old, c, new),
+    }
+}
+
+/// The calls the shell makes on a connection on its own account (`Unit::Slot`): its CID updates polled (for the
+/// route table, RFC 9000 §5.1), a response or a body piece sent (the handler's), or a Closed connection retired
+/// (9b4 D9).
+pub open spec fn shell_moved(a: SpecQuicServer, b: SpecQuicServer) -> bool {
+    ||| exists|out: Seq<CidUpdate>| #[trigger] qs_poll_cids_step(a, b, out)
+    ||| qs_retire_step(a, b)
+    ||| exists|id: u64, resp: h3::message::SpecResponse, fin: bool, ev: Seq<AppEvent>, r: Result<(), SendError>|
+        #[trigger] respond_step(a, id, resp, fin, b, ev, r)
+    ||| exists|id: u64, data: Seq<u8>, fin: bool, ev: Seq<AppEvent>, r: Result<usize, SendError>| #[trigger]
+        send_body_step(a, id, data, fin, b, ev, r)
+}
+
+/// A connection the shell may drop (teardown, rule 7): what `QuicServerApi::drop_empty` requires, nothing
+/// backlogged and the connection `conn_droppable` (Closed, so its close was sent by its relations, T4; retired; its
+/// collections empty).
+pub open spec fn slot_droppable(q: SpecQuicServer) -> bool {
+    &&& !q.v_has_backlog_spec()
+    &&& conn_droppable(q.v_conn_spec())
+}
+
+/// `Unit::Slot { c }`: slot `c` moved by one of the shell's own calls, its paths and start kept; or removed, only
+/// when droppable, with its timer. Every other slot is framed; the history does not move.
+pub open spec fn slot_step(old: SpecServer, c: ConnId, new: SpecServer) -> bool {
+    &&& old.slots.contains_key(c)
+    &&& new.hist == old.hist
+    &&& units_frame(old, new, Some(c))
+    &&& if new.slots.contains_key(c) {
+        &&& new.slots[c].addrs == old.slots[c].addrs
+        &&& new.slots[c].started == old.slots[c].started
+        &&& shell_moved(old.slots[c].q, new.slots[c].q)
+    } else {
+        &&& slot_droppable(old.slots[c].q)
+        &&& !new.timers.contains_key(c)
     }
 }
 
@@ -353,6 +407,8 @@ pub open spec fn conn_moved(a: SpecQuicServer, b: SpecQuicServer) -> bool {
         send_body_step(a, id, data, fin, b, ev, r)
     ||| exists|tail: Seq<u8>, now: u64, ev: Seq<AppEvent>| #[trigger]
         quictls::api_spec::qs_ensures::qs_ensures_on_reset_candidate(a, b, tail, now, Seq::empty(), ev)
+    ||| exists|out: Seq<CidUpdate>| #[trigger] qs_poll_cids_step(a, b, out)
+    ||| qs_retire_step(a, b)
 }
 
 /// T2-T5 for connection `c` (§9.10): its projection of the run is a run of the step relations. It starts by
