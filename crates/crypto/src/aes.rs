@@ -870,10 +870,10 @@ pub(crate) fn encrypt_rk(rk: &[u8; 176], Ghost(key): Ghost<Seq<u8>>, block: &[u8
     (d, Ghost(work + w1 + w2 + w3))
 }
 
-/// FIPS 197 §5.1 (Nr = 10), §5.2 (Nk = 4); verified against spec_aes128_encrypt.
+/// FIPS 197 §5.1 (Nr = 10), §5.2 (Nk = 4); verified against spec_aes128_encrypt, with its work.
 // The key schedule is recomputed per call (40 S-boxes, about 22% of one block); there is no public expanded-key type.
 #[ct::secret(key, block)]
-pub fn aes128_encrypt_block(key: &[u8], block: &[u8]) -> (r: ([u8; 16], Ghost<nat>))
+pub fn aes128_encrypt_block_work(key: &[u8], block: &[u8]) -> (r: ([u8; 16], Ghost<nat>))
     requires
         key@.len() == 16,
         block@.len() == 16,
@@ -885,6 +885,18 @@ pub fn aes128_encrypt_block(key: &[u8], block: &[u8]) -> (r: ([u8; 16], Ghost<na
     let (rk, Ghost(w1)) = expand_key(key);
     let (r, Ghost(w2)) = encrypt_rk(&rk, Ghost(key@), block);
     (r, Ghost(w1 + w2))
+}
+
+/// FIPS 197 §5.1 (Nr = 10), §5.2 (Nk = 4); verified against spec_aes128_encrypt.
+#[ct::secret(key, block)]
+pub fn aes128_encrypt_block(key: &[u8], block: &[u8]) -> (r: [u8; 16])
+    requires
+        key@.len() == 16,
+        block@.len() == 16,
+    ensures
+        r@ == spec_aes128_encrypt(key@, block@),
+{
+    aes128_encrypt_block_work(key, block).0
 }
 
 } // verus!

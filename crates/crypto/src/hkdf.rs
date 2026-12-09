@@ -138,7 +138,27 @@ proof fn lemma_buf_init(z: Seq<u8>, b1: Seq<u8>, b2: Seq<u8>, info: Seq<u8>)
 
 /// RFC 5869 §2.2; verified against spec_hkdf_extract.
 #[ct::secret(salt, ikm)]
-pub fn hkdf_extract(salt: &[u8], ikm: &[u8]) -> (r: ([u8; 32], Ghost<nat>))
+pub fn hkdf_extract(salt: &[u8], ikm: &[u8]) -> (r: [u8; 32])
+    requires
+        salt@.len() <= MAX_INPUT_LEN,
+        ikm@.len() <= MAX_INPUT_LEN,
+    ensures
+        r@ == spec_hkdf_extract(salt@, ikm@),
+        // RFC 5869 §2.2: an empty salt is the absent salt, HashLen zeros
+        salt@.len() == 0 ==> r@ == spec_hkdf_extract(Seq::new(32, |i: int| 0u8), ikm@),
+{
+    proof {
+        lemma_hkdf_extract_absent_salt(ikm@);
+        if salt@.len() == 0 {
+            assert(salt@ =~= Seq::<u8>::empty());
+        }
+    }
+    hmac_sha256(salt, ikm)
+}
+
+/// RFC 5869 §2.2, with its work.
+#[ct::secret(salt, ikm)]
+pub fn hkdf_extract_work(salt: &[u8], ikm: &[u8]) -> (r: ([u8; 32], Ghost<nat>))
     requires
         salt@.len() <= MAX_INPUT_LEN,
         ikm@.len() <= MAX_INPUT_LEN,
@@ -155,13 +175,27 @@ pub fn hkdf_extract(salt: &[u8], ikm: &[u8]) -> (r: ([u8; 32], Ghost<nat>))
             assert(salt@ =~= Seq::<u8>::empty());
         }
     }
-    hmac_sha256(salt, ikm)
+    hmac_sha256_work(salt, ikm)
 }
 
 /// RFC 5869 §2.3; verified against spec_hkdf_expand. 8160 = 255 * HashLen is the output bound.
+#[ct::secret(prk, info)] #[ct::public(len)]
+pub fn hkdf_expand(prk: &[u8], info: &[u8], len: usize) -> (r: Vec<u8>)
+    requires
+        prk@.len() == 32,
+        info@.len() <= MAX_INPUT_LEN,
+        info@.len() + 33 <= usize::MAX,  // buf's length; implied by MAX_INPUT_LEN on 64-bit targets
+        len <= 8160,
+    ensures
+        r@ == spec_hkdf_expand(prk@, info@, len as nat),
+{
+    hkdf_expand_work(prk, info, len).0
+}
+
+/// RFC 5869 §2.3, with its work.
 #[verifier::spinoff_prover]
 #[ct::secret(prk, info)] #[ct::public(len)]
-pub fn hkdf_expand(prk: &[u8], info: &[u8], len: usize) -> (r: (Vec<u8>, Ghost<nat>))
+pub fn hkdf_expand_work(prk: &[u8], info: &[u8], len: usize) -> (r: (Vec<u8>, Ghost<nat>))
     requires
         prk@.len() == 32,
         info@.len() <= MAX_INPUT_LEN,

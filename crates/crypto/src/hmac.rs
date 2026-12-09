@@ -164,7 +164,7 @@ pub(crate) proof fn lemma_c_hmac32(m: nat)
 
 /// RFC 2104 §2 (B = 64, L = 32); verified against spec_hmac_sha256, with its work (one unit per loop iteration).
 #[ct::secret(key, msg)]
-pub fn hmac_sha256(key: &[u8], msg: &[u8]) -> (r: ([u8; 32], Ghost<nat>))
+pub fn hmac_sha256_work(key: &[u8], msg: &[u8]) -> (r: ([u8; 32], Ghost<nat>))
     requires
         key@.len() <= MAX_INPUT_LEN,
         msg@.len() <= MAX_INPUT_LEN,
@@ -177,6 +177,18 @@ pub fn hmac_sha256(key: &[u8], msg: &[u8]) -> (r: ([u8; 32], Ghost<nat>))
         lemma_c_hmac_le(key@.len(), msg@.len());
     }
     hmac_sha256_core(key, msg)
+}
+
+/// RFC 2104 §2 (B = 64, L = 32); verified against spec_hmac_sha256.
+#[ct::secret(key, msg)]
+pub fn hmac_sha256(key: &[u8], msg: &[u8]) -> (r: [u8; 32])
+    requires
+        key@.len() <= MAX_INPUT_LEN,
+        msg@.len() <= MAX_INPUT_LEN,
+    ensures
+        r@ == spec_hmac_sha256(key@, msg@),
+{
+    hmac_sha256_core(key, msg).0
 }
 
 } // verus!

@@ -1059,10 +1059,10 @@ mod tests {
     #[test]
     fn ghash_tc2() {
         let h = 0x66e94bd4ef8a2c3b884cfa59ca342b2eu128;
-        assert_eq!(crate::aes::aes128_encrypt_block(&[0; 16], &[0; 16]).0, h.to_be_bytes());
+        assert_eq!(crate::aes::aes128_encrypt_block(&[0; 16], &[0; 16]), h.to_be_bytes());
         let c = 0x0388dace60b6a392f328c2b971b2fe78u128;
-        let y = super::gf128_mul_exec(c, h);
+        let y = super::gf128_mul_exec(c, h).0;
         // the length block: len(A) = 0, len(C) = 128 bits
-        assert_eq!(super::gf128_mul_exec(y ^ 128, h), 0xf38cbb1ad69223dcc3457ae5b6b0f885u128);
+        assert_eq!(super::gf128_mul_exec(y ^ 128, h).0, 0xf38cbb1ad69223dcc3457ae5b6b0f885u128);
     }
 }
