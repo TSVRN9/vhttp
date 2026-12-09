@@ -2684,3 +2684,141 @@ pub fn x_stmts(m: &MirCrate, tp: &TPol, b: &Body, t: &mut Vec<Vec<XFact>>, pb: &
 }
 
 } // verus!
+
+verus! {
+
+/// `dback` of every local `z < n`.
+pub fn x_backs(m: &MirCrate, tp: &TPol, t: &mut Vec<Vec<XFact>>, pb: &Vec<bool>, i: usize, n: usize, ch: &mut bool)
+    requires xt_wf(old(t)@), pb_ok(*m, *tp, i as nat, pb@),
+    ensures xt_wf(final(t)@), xt_ext(old(t)@, final(t)@), *final(ch) == (*old(ch) || !xt_same(old(t)@, final(t)@)),
+        xt_same(old(t)@, final(t)@) ==> forall|z: nat| z < n ==> #[trigger] dback(*m, *tp, xt_view(final(t)@), i as nat, z),
+{
+    hide(dback);
+    let ghost t0 = t@;
+    let ghost ch0 = *ch;
+    proof { lemma_xt_ext_refl(t0); }
+    let mut z: usize = 0;
+    while z < n
+        invariant z <= n, xt_wf(t@), xt_ext(t0, t@), *ch == (ch0 || !xt_same(t0, t@)), pb_ok(*m, *tp, i as nat, pb@),
+            xt_same(t0, t@) ==> forall|y: nat| y < z ==> #[trigger] dback(*m, *tp, xt_view(t@), i as nat, y),
+        decreases n - z,
+    {
+        let ghost t1 = t@;
+        let ghost ch1 = *ch;
+        x_dback(t, m, tp, pb, i, z, ch);
+        proof {
+            lemma_step(t0, t1, t@, ch0, ch1, *ch);
+            if xt_same(t0, t@) {
+                lemma_same_view(t1, t@);
+                reveal(dback);
+                lemma_dback_into(*m, *tp, xt_view(t@), i as nat, z as nat);
+            }
+        }
+        z += 1;
+    }
+}
+
+/// Entry facts: every pair of parameter `l`'s context row, from the secret, at node `l`; every kind at a source node's
+/// root (`sn`: the source bits).
+pub fn x_entry(m: &MirCrate, tp: &TPol, t: &mut Vec<Vec<XFact>>, pb: &Vec<bool>, sn: &Vec<bool>, i: usize, ctx: &Vec<Vec<XPair>>, ch: &mut bool)
+    requires xt_wf(old(t)@), pb_ok(*m, *tp, i as nat, pb@), forall|q: int| 0 <= q < ctx@.len() ==> xc_wf((#[trigger] ctx@[q])@),
+        forall|l: nat| #[trigger] src_node(*m, *tp, i as nat, l) ==> l < sn@.len() && sn@[l as int],
+    ensures xt_wf(final(t)@), xt_ext(old(t)@, final(t)@), *final(ch) == (*old(ch) || !xt_same(old(t)@, final(t)@)),
+        forall|l: nat, x2: (Seq<DStep>, DK)| 1 <= l <= ctx@.len() && !pub_node(*m, *tp, i as nat, l) && #[trigger] xc_view(ctx@[l - 1]@).contains(x2)
+            ==> dhas(xt_view(final(t)@), l, df(x2.0, x2.1, dsrc())),
+        forall|l: nat, k: DK| src_node(*m, *tp, i as nat, l) && dsk(k) ==> #[trigger] dhas(xt_view(final(t)@), l, df(seq![], k, dsrc())),
+{
+    let ghost t0 = t@;
+    let ghost ch0 = *ch;
+    proof { lemma_xt_ext_refl(t0); }
+    let nc = ctx.len();
+    let mut q: usize = 0;
+    while q < nc
+        invariant nc == ctx@.len(), q <= ctx@.len(), xt_wf(t@), xt_ext(t0, t@), *ch == (ch0 || !xt_same(t0, t@)),
+            forall|w: int| 0 <= w < ctx@.len() ==> xc_wf((#[trigger] ctx@[w])@),
+            forall|l: nat, x2: (Seq<DStep>, DK)| 1 <= l <= q && !pub_node(*m, *tp, i as nat, l) && #[trigger] xc_view(ctx@[l - 1]@).contains(x2)
+                ==> dhas(xt_view(t@), l, df(x2.0, x2.1, dsrc())),
+        decreases nc - q,
+    {
+        let row = &ctx[q];
+        let mut w: usize = 0;
+        while w < row.len()
+            invariant nc == ctx@.len(), q < ctx@.len(), *row == ctx@[q as int], w <= row@.len(), xc_wf(row@), xt_wf(t@), xt_ext(t0, t@), *ch == (ch0 || !xt_same(t0, t@)),
+                forall|l: nat, x2: (Seq<DStep>, DK)| 1 <= l <= q && !pub_node(*m, *tp, i as nat, l) && #[trigger] xc_view(ctx@[l - 1]@).contains(x2)
+                    ==> dhas(xt_view(t@), l, df(x2.0, x2.1, dsrc())),
+                forall|v: int| 0 <= v < w ==> #[trigger] dhas(xt_view(t@), (q + 1) as nat, df(row@[v].0@, row@[v].1, dsrc())),
+            decreases row.len() - w,
+        {
+            let ghost t1 = t@;
+            let ghost ch1 = *ch;
+            let x = x_sf(x_path_copy(&row[w].0), x_dk_copy(&row[w].1));
+            proof { assert(xc_wf(row@)); assert(dcut(row@[w as int].0@) == row@[w as int].0@); }
+            x_add_at(t, q + 1, x, ch);
+            proof {
+                lemma_step(t0, t1, t@, ch0, ch1, *ch);
+                lemma_xt_ext_has(t1, t@);
+                assert forall|v: int| 0 <= v < w + 1 implies #[trigger] dhas(xt_view(t@), (q + 1) as nat, df(row@[v].0@, row@[v].1, dsrc())) by {
+                    if v < w { assert(dhas(xt_view(t1), (q + 1) as nat, df(row@[v].0@, row@[v].1, dsrc()))); }
+                }
+                assert forall|l: nat, x2: (Seq<DStep>, DK)| 1 <= l <= q && !pub_node(*m, *tp, i as nat, l) && #[trigger] xc_view(ctx@[l - 1]@).contains(x2)
+                    implies dhas(xt_view(t@), l, df(x2.0, x2.1, dsrc())) by { assert(dhas(xt_view(t1), l, df(x2.0, x2.1, dsrc()))); }
+            }
+            w += 1;
+        }
+        proof {
+            assert forall|l: nat, x2: (Seq<DStep>, DK)| 1 <= l <= q + 1 && !pub_node(*m, *tp, i as nat, l) && #[trigger] xc_view(ctx@[l - 1]@).contains(x2)
+                implies dhas(xt_view(t@), l, df(x2.0, x2.1, dsrc())) by {
+                if l == q + 1 {
+                    let v = choose|v: int| 0 <= v < row@.len() && (#[trigger] row@[v]).0@ == x2.0 && row@[v].1 == x2.1;
+                    assert(dhas(xt_view(t@), (q + 1) as nat, df(row@[v].0@, row@[v].1, dsrc())));
+                }
+            }
+        }
+        q += 1;
+    }
+    let ghost t2 = t@;
+    proof { lemma_xt_ext_refl(t2); }
+    let mut l: usize = 0;
+    while l < sn.len()
+        invariant l <= sn@.len(), xt_wf(t@), xt_ext(t0, t@), xt_ext(t2, t@), *ch == (ch0 || !xt_same(t0, t@)),
+            forall|y: nat, x2: (Seq<DStep>, DK)| 1 <= y <= ctx@.len() && !pub_node(*m, *tp, i as nat, y) && #[trigger] xc_view(ctx@[y - 1]@).contains(x2)
+                ==> dhas(xt_view(t2), y, df(x2.0, x2.1, dsrc())),
+            forall|y: nat, k: DK| y < l && sn@[y as int] && dsk(k) ==> #[trigger] dhas(xt_view(t@), y, df(seq![], k, dsrc())),
+        decreases sn.len() - l,
+    {
+        if sn[l] && l < t.len() {
+            let ghost t1 = t@;
+            let ghost ch1 = *ch;
+            let mut n = x_take_row(t, l);
+            let ghost n0 = n@;
+            proof { assert(xs_wf(t1[l as int]@)); }
+            let e: Vec<DStep> = Vec::new();
+            x_add_all(&mut n, &e, ch);
+            t.set(l, n);
+            proof {
+                assert forall|y: int| 0 <= y < t1.len() implies xs_ext((#[trigger] t1[y])@, t@[y]@) by {
+                    if y != l as int { assert(t@[y] == t1[y]); assert(t1[y]@.subrange(0, t1[y]@.len() as int) =~= t1[y]@); }
+                }
+                assert forall|y: int| 0 <= y < t@.len() implies xs_wf((#[trigger] t@[y])@) by { if y != l as int { assert(t@[y] == t1[y]); } }
+                if n@ == n0 { assert forall|y: int| 0 <= y < t1.len() implies (#[trigger] t1[y])@ == t@[y]@ by { if y != l as int { assert(t@[y] == t1[y]); } } }
+                if n@ != n0 { assert(t@[l as int]@ != t1[l as int]@); }
+                lemma_step(t0, t1, t@, ch0, ch1, *ch);
+                lemma_xt_ext_trans(t2, t1, t@);
+                lemma_xt_ext_has(t1, t@);
+                assert(e@ =~= Seq::<DStep>::empty());
+                assert(xt_view(t@)[l as int] == xs_view(t@[l as int]@));
+                assert forall|y: nat, k: DK| y < l + 1 && sn@[y as int] && dsk(k) implies #[trigger] dhas(xt_view(t@), y, df(seq![], k, dsrc())) by {
+                    if y < l { assert(dhas(xt_view(t1), y, df(seq![], k, dsrc()))); }
+                }
+            }
+        } else {
+            proof {
+                assert forall|y: nat, k: DK| y < l + 1 && sn@[y as int] && dsk(k) implies #[trigger] dhas(xt_view(t@), y, df(seq![], k, dsrc())) by {}
+            }
+        }
+        l += 1;
+    }
+    proof { lemma_xt_ext_has(t2, t@); }
+}
+
+} // verus!
