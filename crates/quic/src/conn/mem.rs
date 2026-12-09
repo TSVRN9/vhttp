@@ -1,0 +1,329 @@
+//! T7 (CMEM-R1): the connection's memory, one term per field. `mem_len` destructures `Connection` with every field
+//! named and no `..`, so a field added later fails to compile here until it gets a term (`_` for a field that owns no
+//! heap memory). Each term is its component's own byte measure (counted at capacity where the buffer is reserved up
+//! front), and `lemma_mem` bounds the sum by `conn_mem_cap` from the component lemmas. The pattern is meant to be
+//! copied: a struct's `mem_len` is its own size plus one term per heap-owning field, and its lemma one call per term.
+use super::*;
+#[cfg(verus_keep_ghost)]
+use crate::mem::{sum_of, lemma_sum_of_le};
+
+verus! {
+
+/// The `Connection` itself (rustc checks it, at the end of this file; headroom for fields to come).
+pub const CONN_BYTES: usize = 8192;
+
+/// A `SentPacket`'s slot in its vector, its frame list not included.
+pub const SENT_PACKET_BYTES: usize = 64;
+
+/// A `Frame`'s slot in its vector, its buffers not included.
+pub const FRAME_BYTES: usize = 96;
+
+/// A local CID entry (`LocalEntry`), an issued-CID record (CID and reset token) and a `u64`.
+pub const LOCAL_ENTRY_BYTES: usize = 32;
+
+pub const EVER_ENTRY_BYTES: usize = 24;
+
+/// A peer CID entry (`PeerEntry`), its CID's buffer not included.
+pub const PEER_ENTRY_BYTES: usize = 56;
+
+/// An ACK range `(u64, u64)`: `RecvPns`'s list and an ACK frame's.
+pub const RANGE_BYTES: usize = 16;
+
+/// A CID's or a reason phrase's buffer, if any.
+pub open spec fn opt_len(o: Option<Seq<u8>>) -> nat {
+    match o {
+        Some(c) => c.len(),
+        None => 0,
+    }
+}
+
+/// Transport parameters: their two CID buffers (the reset token is inline).
+pub open spec fn tp_bytes(t: SpecTp) -> nat {
+    opt_len(t.original_destination_connection_id) + opt_len(t.initial_source_connection_id)
+}
+
+/// A frame's own buffers.
+pub open spec fn frame_heap(f: SpecFrame) -> nat {
+    match f {
+        SpecFrame::Ack(a) => (RANGE_BYTES as nat) * a.ranges.len(),
+        SpecFrame::Crypto { data, .. } => data.len(),
+        SpecFrame::Stream { data, .. } => data.len(),
+        SpecFrame::NewConnectionId { cid, .. } => cid.len(),
+        SpecFrame::ConnectionClose { reason, .. } => reason.len(),
+        _ => 0,
+    }
+}
+
+/// A sent packet's slot, its frame list's slots and the frames' buffers.
+pub open spec fn packet_bytes(p: SentPacket) -> nat {
+    SENT_PACKET_BYTES as nat + (FRAME_BYTES as nat) * p.frames@.len() + sum_of(p.frames@, |f: Frame| frame_heap(f@))
+}
+
+/// The legacy packet mirror's records (none under `budgeted`: `wf_pn`).
+pub open spec fn sent_bytes(s: SentPackets) -> nat {
+    sum_of(s.inflight_spec(), |p: SentPacket| packet_bytes(p))
+}
+
+pub open spec fn local_cids_bytes(l: LocalCids) -> nat {
+    (LOCAL_ENTRY_BYTES as nat) * l.active_spec().len() + (EVER_ENTRY_BYTES as nat) * l.ever_spec().len() + 8
+        * l.pending_spec().len()
+}
+
+pub open spec fn peer_cids_bytes(p: PeerCids) -> nat {
+    sum_of(p.entries(), |e: PeerEntry| PEER_ENTRY_BYTES as nat + e.1@.len()) + 8 * p.backlog()
+}
+
+/// A CID update's payload buffer.
+pub open spec fn cid_upd_heap(u: CidUpdate) -> nat {
+    match u {
+        CidUpdate::Add(v) => v@.len(),
+        CidUpdate::Remove(v) => v@.len(),
+        _ => 0,
+    }
+}
+
+impl Connection {
+    /// The bytes the connection holds: itself and every field's heap memory.
+    pub closed spec fn mem_len(&self) -> nat {
+        let Connection {
+            now: _,
+            hs_path: _,
+            ids,
+            local_tp,
+            peer_tp,
+            paths,
+            lc,
+            idle: _,
+            recovery: _,
+            recv_i,
+            recv_h,
+            recv_1,
+            sent_i,
+            sent_h,
+            sent_1,
+            live_i: _,
+            live_h: _,
+            complete: _,
+            crx_i,
+            crx_h,
+            crx_1,
+            ctx_i,
+            ctx_h,
+            streams: _,
+            dead: _,
+            events: _,
+            local_cids,
+            peer_cids,
+            cid_updates,
+            tokens_registered,
+            hs_done: _,
+            probe_i: _,
+            probe_h: _,
+            probe_1: _,
+            spin: _,
+            chal_used: _,
+            out_log: _,
+            polled: _,
+            rs,
+            pend: _,
+        } = *self;
+        CONN_BYTES as nat
+            + ids@.odcid.len() + ids@.client_scid.len()
+            + tp_bytes(local_tp@) + match peer_tp {
+                Some(t) => tp_bytes(t@),
+                None => 0,
+            }
+            + paths.heap_bytes()
+            + lc.heap_bytes()
+            + (RANGE_BYTES as nat) * (recv_i.range_count() + recv_h.range_count() + recv_1.range_count())
+            + sent_bytes(sent_i) + sent_bytes(sent_h) + sent_bytes(sent_1)
+            + crx_i.heap_bytes() + crx_h.heap_bytes() + crx_1.heap_bytes()
+            + ctx_i.heap_bytes() + ctx_h.heap_bytes()
+            + (EV_CAP as nat) * (crate::api::cost::STREAM_EVENT_BYTES as nat)
+            + local_cids_bytes(local_cids)
+            + peer_cids_bytes(peer_cids)
+            + (CID_UPDATES_CAP as nat) * (crate::api::cost::CID_UPDATE_BYTES as nat)
+                + sum_of(cid_updates@, |u: CidUpdate| cid_upd_heap(u))
+            + 16 * tokens_registered@.len()
+            + match rs {
+                Some(r) => r.heap_bytes(),
+                None => 0,
+            }
+    }
+}
+
+/// The small tables' most: handshake CIDs, transport parameters, paths, close reason, ACK ranges, CIDs both ways,
+/// the CID update payloads and the registered tokens.
+pub open spec fn small_mem() -> nat {
+    2 * (MAX_CID_LEN as nat) + 2 * 2 * (MAX_CID_LEN as nat) + crate::path::paths_mem() + 64 + 3 * (RANGE_BYTES as nat)
+        * (MAX_ACK_RANGES as nat) + (LOCAL_ENTRY_BYTES as nat) * (ISSUE_CAP_ACTIVE as nat) + (EVER_ENTRY_BYTES as nat)
+        * (ISSUE_CAP_LIFETIME as nat) + 8 * (ISSUE_CAP_LIFETIME as nat) + (PEER_CID_CAP as nat) * (PEER_ENTRY_BYTES
+        as nat + MAX_CID_LEN as nat) + 8 * 2 * (PEER_CID_CAP as nat) + (CID_UPDATES_CAP as nat) * (MAX_CID_LEN as nat)
+        + 16 * (PEER_CID_CAP as nat)
+}
+
+/// A CRYPTO send context's most: its mirrored buffer at `CRYPTO_SEND_CAP` and a node per `FLOOR` bytes (plus
+/// `MAX_FLUSH`) in its sets and in its teardown slot.
+pub open spec fn ctx_mem() -> nat {
+    2 * (crate::send_stream::CRYPTO_SEND_CAP as nat) + (crate::mem::U64_NODE_BYTES as nat) * 2 * ((
+    crate::send_stream::CRYPTO_SEND_CAP as nat) / (crate::ranges::FLOOR as nat) + crate::ranges::MAX_FLUSH as nat)
+}
+
+/// The connection's bytes at most: itself, the small tables, three CRYPTO stores, two CRYPTO send contexts, the
+/// event and CID update queues' reservations and the recovery.
+pub open spec fn conn_mem_sum() -> nat {
+    CONN_BYTES as nat + small_mem() + 3 * (crate::crypto_stream::CRX_STORE_BYTES as nat) + 2 * ctx_mem() + (
+    EV_CAP as nat) * (crate::api::cost::STREAM_EVENT_BYTES as nat) + (CID_UPDATES_CAP as nat) * (
+    crate::api::cost::CID_UPDATE_BYTES as nat) + crate::recovery::spaces::rec_spaces_mem()
+}
+
+impl Connection {
+    /// The small tables' terms within `small_mem`.
+    proof fn lemma_mem_small(&self)
+        requires
+            self.wf(),
+            self.budgeted(),
+        ensures
+            self.ids@.odcid.len() + self.ids@.client_scid.len() <= 2 * (MAX_CID_LEN as nat),
+            tp_bytes(self.local_tp@) <= 2 * (MAX_CID_LEN as nat),
+            (match self.peer_tp {
+                Some(t) => tp_bytes(t@),
+                None => 0,
+            }) <= 2 * (MAX_CID_LEN as nat),
+            self.paths.heap_bytes() <= crate::path::paths_mem(),
+            self.lc.heap_bytes() <= 64,
+            self.recv_i.range_count() <= MAX_ACK_RANGES,
+            self.recv_h.range_count() <= MAX_ACK_RANGES,
+            self.recv_1.range_count() <= MAX_ACK_RANGES,
+            sent_bytes(self.sent_i) == 0,
+            sent_bytes(self.sent_h) == 0,
+            sent_bytes(self.sent_1) == 0,
+            local_cids_bytes(self.local_cids) <= (LOCAL_ENTRY_BYTES as nat) * (ISSUE_CAP_ACTIVE as nat) + (
+            EVER_ENTRY_BYTES as nat) * (ISSUE_CAP_LIFETIME as nat) + 8 * (ISSUE_CAP_LIFETIME as nat),
+            peer_cids_bytes(self.peer_cids) <= (PEER_CID_CAP as nat) * (PEER_ENTRY_BYTES as nat + MAX_CID_LEN as nat)
+                + 8 * 2 * (PEER_CID_CAP as nat),
+            sum_of(self.cid_updates@, |u: CidUpdate| cid_upd_heap(u)) <= (CID_UPDATES_CAP as nat) * (
+            MAX_CID_LEN as nat),
+            self.tokens_registered@.len() <= PEER_CID_CAP,
+    {
+        reveal(parts::wf_parts);
+        reveal(parts::wf_cidq);
+        reveal(parts::wf_pn);
+        self.paths.lemma_heap();
+        self.lc.lemma_heap();
+        self.recv_i.lemma_wf();
+        self.recv_h.lemma_wf();
+        self.recv_1.lemma_wf();
+        self.local_cids.lemma_wf();
+        assert(self.local_cids.ever_spec().len() == self.local_cids.issued().len());
+        self.peer_cids.lemma_wf();
+        let pe = self.peer_cids.entries();
+        assert forall|i: int| 0 <= i < pe.len() implies (|e: PeerEntry| PEER_ENTRY_BYTES as nat + e.1@.len())(
+            #[trigger] pe[i],
+        ) <= PEER_ENTRY_BYTES as nat + MAX_CID_LEN as nat by {}
+        lemma_sum_of_le(pe, |e: PeerEntry| PEER_ENTRY_BYTES as nat + e.1@.len(), PEER_ENTRY_BYTES as nat
+            + MAX_CID_LEN as nat);
+        self.lemma_cid_upd_len();
+        let q = self.cid_updates@;
+        assert forall|i: int| 0 <= i < q.len() implies (|u: CidUpdate| cid_upd_heap(u))(#[trigger] q[i])
+            <= MAX_CID_LEN as nat by {}
+        lemma_sum_of_le(q, |u: CidUpdate| cid_upd_heap(u), MAX_CID_LEN as nat);
+        assert(pe.len() * (PEER_ENTRY_BYTES as nat + MAX_CID_LEN as nat) <= (PEER_CID_CAP as nat) * (
+        PEER_ENTRY_BYTES as nat + MAX_CID_LEN as nat)) by (nonlinear_arith)
+            requires
+                pe.len() <= PEER_CID_CAP,
+        ;
+        assert(q.len() * (MAX_CID_LEN as nat) <= (CID_UPDATES_CAP as nat) * (MAX_CID_LEN as nat)) by (nonlinear_arith)
+            requires
+                q.len() <= CID_UPDATES_CAP,
+        ;
+    }
+
+    /// The CRYPTO streams and send contexts within a store each and `ctx_mem` each.
+    proof fn lemma_mem_crypto(&self)
+        requires
+            self.wf(),
+        ensures
+            self.crx_i.heap_bytes() <= crate::crypto_stream::CRX_STORE_BYTES,
+            self.crx_h.heap_bytes() <= crate::crypto_stream::CRX_STORE_BYTES,
+            self.crx_1.heap_bytes() <= crate::crypto_stream::CRX_STORE_BYTES,
+            self.ctx_i.heap_bytes() <= ctx_mem(),
+            self.ctx_h.heap_bytes() <= ctx_mem(),
+    {
+        reveal(parts::wf_parts);
+        reveal(crate::crx::crx_ok);
+        reveal(ctxs_done);
+        self.crx_i.lemma_heap_bytes();
+        self.crx_h.lemma_heap_bytes();
+        self.crx_1.lemma_heap_bytes();
+        lemma_ctx_mem(self.ctx_i);
+        lemma_ctx_mem(self.ctx_h);
+    }
+
+    /// T7: the memory bound (`ConnApi::lemma_wf`): every term within its component's cap.
+    pub proof fn lemma_mem(&self)
+        requires
+            self.wf(),
+            self.budgeted(),
+        ensures
+            self.mem_len() <= crate::api::cost::conn_mem_cap(),
+    {
+        self.lemma_mem_small();
+        self.lemma_mem_crypto();
+        reveal(parts::wf_pn);
+        self.rs->0.lemma_heap();
+        lemma_conn_mem_sum();
+    }
+}
+
+/// A CRYPTO send context at `CRYPTO_SEND_CAP` holds at most `ctx_mem`.
+proof fn lemma_ctx_mem(p: SendStream)
+    requires
+        p.wf(),
+        p.cap_spec() == crate::send_stream::CRYPTO_SEND_CAP,
+    ensures
+        p.heap_bytes() <= ctx_mem(),
+{
+    p.lemma_heap();
+    let f = crate::ranges::FLOOR as int;
+    vstd::arithmetic::div_mod::lemma_div_is_ordered(p.peak_spec() as int, p.cap_spec() as int, f);
+    vstd::arithmetic::div_mod::lemma_div_is_ordered(p.td_window() as int, p.cap_spec() as int, f);
+    assert((crate::send_stream::CRYPTO_SEND_CAP as nat) / (crate::ranges::FLOOR as nat) == 512) by (compute_only);
+    assert(p.capacity_spec() <= 2 * (crate::send_stream::CRYPTO_SEND_CAP as nat));
+    assert(p.ranges_held() <= 516);
+    assert(p.td_nodes() <= 516);
+    assert(p.heap_bytes() == p.capacity_spec() + 40 * (p.ranges_held() + p.td_nodes()));
+    assert(2 * (crate::send_stream::CRYPTO_SEND_CAP as nat) == 262144);
+    assert(p.heap_bytes() <= 303424);
+    lemma_ctx_mem_value();
+}
+
+proof fn lemma_ctx_mem_value()
+    ensures
+        ctx_mem() == 303424,
+{
+    assert(ctx_mem() == 303424) by (compute_only);
+}
+
+/// The sum's value, within the cap.
+pub proof fn lemma_conn_mem_sum()
+    ensures
+        conn_mem_sum() <= crate::api::cost::conn_mem_cap(),
+{
+    assert(small_mem() == 4736) by (compute_only);
+    assert(ctx_mem() == 303424) by (compute_only);
+    assert(crate::recovery::spaces::rec_spaces_mem() == 655360) by (compute_only);
+    assert(CID_UPDATES_CAP == 34) by (compute_only);
+    assert(conn_mem_sum() == 2161056) by (compute_only);
+    crate::api::cost::lemma_conn_cost_values();
+}
+
+} // verus!
+
+const _: () = assert!(core::mem::size_of::<Connection>() <= CONN_BYTES);
+const _: () = assert!(core::mem::size_of::<SentPacket>() <= SENT_PACKET_BYTES);
+const _: () = assert!(core::mem::size_of::<Frame>() <= FRAME_BYTES);
+const _: () = assert!(core::mem::size_of::<LocalEntry>() <= LOCAL_ENTRY_BYTES);
+const _: () = assert!(core::mem::size_of::<([u8; 8], [u8; 16])>() <= EVER_ENTRY_BYTES);
+const _: () = assert!(core::mem::size_of::<PeerEntry>() <= PEER_ENTRY_BYTES);
+const _: () = assert!(core::mem::size_of::<(u64, u64)>() <= RANGE_BYTES);
