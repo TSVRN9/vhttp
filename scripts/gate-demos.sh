@@ -2560,7 +2560,7 @@ fresh taint; printf 'source ct_taint::wb_len x  # demo\nlength std::vec::Vec 1  
 expect_fail "taint: write_bytes of a secret byte over a Vec's length" "fail site-heap-call bb6 ct_taint std::ptr::write_bytes" tf
 fresh taint; echo 'fresh alloc::alloc::__rust_alloc  # demo' >> "$tmp/taint/taint.txt"
 expect_fail "taint: a fresh entry for a fn the heap model has a row for" "fail needless-fresh alloc::alloc::__rust_alloc" tf
-# the shapes the deep tables' holes missed (crates/ctmir/src/taint_deep.rs, CT-PROVE9; the shipped test fails them too):
+# the shapes the CT-PROVE9 deep tables' holes missed (the tables are gone; the shipped test fails each, and a later rule must):
 # a secret written through the pointer a callee returns via its own local, and a copy of memory an excluded fn's result
 # points at (docs/rca/2026-12-09-taint-deep-exit-links.md); a fn reached only through an excluded fn that branches on the
 # secret (docs/rca/2026-12-09-taint-deep-excluded-context.md)

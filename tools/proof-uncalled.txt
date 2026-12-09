@@ -85,7 +85,6 @@ ctmir::fact_unit_arr_index	parked 2026-12-08: uncalled when the gate came (carry
 ctmir::fact_wt_forms	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 ctmir::fact_zst_closure_arr	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 ctmir::fact_zst_const_unit	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::lemma_dflow_kflow	a theorem about the deep claim (CTP9-R7 condition 1; the pipeline does not use the deep tables yet): where the deep tables cover the shallow ones (dcov), dflow_ok implies kflow_ok; it relates two specs, no exec caller by design
 ctmir::lemma_flow_kflow	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 ctmir::lemma_heap_fresh	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 ctmir::lemma_heap_ok	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
@@ -96,7 +95,6 @@ ctmir::lemma_may_be_exact	parked 2026-12-08: uncalled when the gate came (carryo
 ctmir::lemma_not_stub	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 ctmir::lemma_nv_add	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 ctmir::lemma_nv_sub	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-ctmir::lemma_sound_d	a theorem about the deep claim (CTP9-R6; the pipeline does not use the deep tables yet): taint_sound implies taint_sound_d, so the extended claim is conservative; it relates two specs, no exec caller by design
 ctmir::theorem_in_subset_no_unsup	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 h3::lemma_bounded_refines	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 h3::lemma_buffered_of	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)

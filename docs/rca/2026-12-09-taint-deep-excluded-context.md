@@ -26,6 +26,11 @@
     effects.
   - `lemma_dcall_top` covers the full table.
 - **Catch**:
+  - The deep tables were removed from the tree after the measurement (CT-PROVE9: they retired none of the 28 excludes;
+    last at 6b5a52d3, wired at 2afdf8f8). The shipped claim has the obligation the deep rule missed: `taint_kind::k_call`
+    gives the parameters of every callee with a body (`inst_body is Some`), followed or excluded, its arguments' bits,
+    so the kind tables judge what an excluded fn calls with the secret it was handed. Any future refinement of the call
+    rule must keep that conjunct.
   - The fixture input of scripts/ct-check.sh fails on any `needless-exclude`, so a context hole that clears an excluded
     fn shows up there.
   - Gate demo "taint: a fn reached only through an excluded fn branches on the secret it is handed" (fixture
