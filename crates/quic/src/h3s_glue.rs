@@ -192,6 +192,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             self.wf(),
         ensures
             h3s_inv(self.view()),
+            crate::api::conn::conn_inv(self.view().conn),
             self.mem_len() <= mem_h3s(),
     {
         self.conn.lemma_wf();
@@ -418,6 +419,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
         ensures
             final(self).wf(),
             h3s_crypto_drop_ok(old(self).view().conn, final(self).view().conn),
+            crate::api::conn::conn_step_crypto_drop(old(self).view().conn, final(self).view().conn),
             h3s_conn_only(old(self).view(), final(self).view()),
             old(b).n() - final(b).n() <= x_h3s_bytes(B_PUMP as nat, old(self).mem_len()),
     {
@@ -534,6 +536,38 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             lemma_conn_le_glue(0, self.mem_len());
         }
         self.conn.teardown_pending(Tracked(b))
+    }
+
+    pub fn has_backlog(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf(),
+            old(b).n() >= x_h3s_call(self.mem_len()),
+        ensures
+            old(b).n() - final(b).n() <= x_h3s_call(self.mem_len()),
+            r == crate::api::conn::conn_has_backlog(self.view().conn),
+    {
+        proof {
+            lemma_conn_le_glue(0, self.mem_len());
+        }
+        self.conn.has_backlog(Tracked(b))
+    }
+
+    /// The connection's `drop_empty`; h3 and the queue's fixed slots drop with the rest (`sc-h3s-drop`: no `H3Api`
+    /// drop contract yet).
+    pub fn drop_empty(self, Tracked(b): Tracked<&mut Budget>)
+        requires
+            self.wf(),
+            crate::api::conn::conn_droppable(self.view().conn),
+            self.view().pending.len() == 0,
+            old(b).n() >= x_h3s_call(self.mem_len()),
+        ensures
+            old(b).n() - final(b).n() <= x_h3s_call(self.mem_len()),
+    {
+        proof {
+            lemma_conn_le_glue(0, self.mem_len());
+        }
+        let H3ServerG { conn, .. } = self;
+        conn.drop_empty(Tracked(b));
     }
 
     pub fn can_send(&self) -> (r: bool)

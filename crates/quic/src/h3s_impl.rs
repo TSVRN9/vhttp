@@ -177,6 +177,14 @@ impl<C: ConnApi, H: H3Api> H3ServerApi for H3ServerG<C, H> {
         H3ServerG::<C, H>::crypto_drop(self, Tracked(b))
     }
 
+    fn has_backlog(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool) {
+        H3ServerG::<C, H>::has_backlog(self, Tracked(b))
+    }
+
+    fn drop_empty(self, Tracked(b): Tracked<&mut Budget>) {
+        H3ServerG::<C, H>::drop_empty(self, Tracked(b))
+    }
+
     fn phase(&self, Tracked(b): Tracked<&mut Budget>) -> (r: Phase) {
         H3ServerG::<C, H>::phase(self, Tracked(b))
     }

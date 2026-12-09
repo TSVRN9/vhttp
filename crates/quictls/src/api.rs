@@ -150,8 +150,11 @@ pub closed spec fn c_qs_byte() -> nat {
     0x200_0000
 }
 
+/// Raised by QS-G under ruling QSG-R2 (2026-12-09; RCA cost-callee-fixed): a call's fixed work is its callees' fixed
+/// terms, not unit data: `H3ServerApi::pump`'s and `crypto_drop`'s `B_PUMP` flush (`c_h3s_byte · B_PUMP` each) and the
+/// CRYPTO writes of TLS's flights (`TLS_SEND_MAX` bytes at `c_h3s_byte`), within the shell's `x_unit`.
 pub closed spec fn c_qs_unit() -> nat {
-    0x8000_0000
+    0x20_0000_0000
 }
 
 pub closed spec fn c_qs_level() -> nat {
@@ -169,7 +172,7 @@ pub closed spec fn mem_qs() -> nat {
 pub proof fn lemma_qs_cost_values()
     ensures
         c_qs_byte() == 0x200_0000,
-        c_qs_unit() == 0x8000_0000,
+        c_qs_unit() == 0x20_0000_0000,
         c_qs_level() == 0x1_0000,
         mem_qs() == 0x124_0000,
 {
@@ -403,11 +406,14 @@ pub trait QuicServerApi<'a>: Sized {
             old(b).n() - final(b).n() <= x_qs_call(self.mem_len()),
     ;
 
-    fn has_backlog(&self) -> (r: bool)
+    /// Ruling QSG-G4: the connection's part is a budgeted getter (`H3ServerApi::has_backlog`).
+    fn has_backlog(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
         requires
             self.wf(),
+            old(b).n() >= x_qs_call(self.mem_len()),
         ensures
             r == self.view().v_has_backlog_spec(),
+            old(b).n() - final(b).n() <= x_qs_call(self.mem_len()),
     ;
 }
 

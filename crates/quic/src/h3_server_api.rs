@@ -52,6 +52,8 @@ use wire::varint::VARINT_MAX;
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::conn_api::next_timeout_ok;
 #[cfg(verus_keep_ghost)]
+use crate::api::conn::{conn_droppable, conn_has_backlog, conn_inv, conn_step_crypto_drop};
+#[cfg(verus_keep_ghost)]
 use crate::api_spec::pipe_step::accept_datagram_step;
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::h3s_rr::pq_call;
@@ -335,12 +337,14 @@ pub trait H3ServerApi: Sized {
 
     spec fn mem_len(&self) -> nat;
 
-    /// What callers may use of `wf`.
+    /// What callers may use of `wf`: the glue's invariant, the connection's (`ConnApi::lemma_wf`'s `conn_inv`, ruling
+    /// QSG-G1: the TLS glue reads it), and the memory bound.
     proof fn lemma_wf(&self)
         requires
             self.wf(),
         ensures
             h3s_inv(self.view()),
+            conn_inv(self.view().conn),
             self.mem_len() <= mem_h3s(),
     ;
 
@@ -731,8 +735,32 @@ pub trait H3ServerApi: Sized {
         ensures
             final(self).wf(),
             h3s_crypto_drop_ok(old(self).view().conn, final(self).view().conn),
+            // Ruling QSG-G5: the connection's whole step, its frame (the recovery untouched) included.
+            conn_step_crypto_drop(old(self).view().conn, final(self).view().conn),
             h3s_conn_only(old(self).view(), final(self).view()),
             old(b).n() - final(b).n() <= x_h3s_bytes(B_PUMP as nat, old(self).mem_len()),
+    ;
+
+    /// D13: whether the connection's `backlog_step` has work (`ConnApi::has_backlog`; ruling QSG-G4).
+    fn has_backlog(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool)
+        requires
+            self.wf(),
+            old(b).n() >= x_h3s_call(self.mem_len()),
+        ensures
+            old(b).n() - final(b).n() <= x_h3s_call(self.mem_len()),
+            r == conn_has_backlog(self.view().conn),
+    ;
+
+    /// Drops a glue whose connection holds nothing to free beyond its fixed buffers (`conn_droppable`) and whose queue
+    /// is empty, in constant time (rule 7; ruling QSG-G6).
+    fn drop_empty(self, Tracked(b): Tracked<&mut Budget>)
+        requires
+            self.wf(),
+            conn_droppable(self.view().conn),
+            self.view().pending.len() == 0,
+            old(b).n() >= x_h3s_call(self.mem_len()),
+        ensures
+            old(b).n() - final(b).n() <= x_h3s_call(self.mem_len()),
     ;
 
     // ---- the connection's getters (each O(log n): a `Budget`, ruling H34-R7, as `next_timeout`) ----------------------------------------------
