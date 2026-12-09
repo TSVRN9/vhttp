@@ -9,6 +9,8 @@ use crate::sem::*;
 #[allow(unused_imports)]
 use crate::taint::*;
 use crate::taint_deep::*;
+#[allow(unused_imports)]
+use crate::taint_kind::*;
 use crate::taint_x::x_tproj_ty;
 use crate::taint_len::x_len_place;
 use vstd::prelude::*;
@@ -914,6 +916,136 @@ pub fn x_dcopy(m: &MirCrate, b: &Body, o: &Operand, p: &Vec<DStep>, out: &mut Ve
         },
         _ => {},
     }
+}
+
+} // verus!
+
+verus! {
+
+pub open spec fn kind10(c: int) -> DK {
+    if c == 0 { DK::O } else if c == 1 { DK::N } else if c == 2 { DK::Z } else if c == 3 { DK::I } else if c == 4 { DK::K }
+    else if c == 5 { DK::M } else if c == 6 { DK::A } else if c == 7 { DK::C } else if c == 8 { DK::X } else { DK::Y }
+}
+
+pub fn x_kind10(c: usize) -> (k: DK)
+    requires c < 10,
+    ensures k == kind10(c as int),
+{
+    if c == 0 { DK::O } else if c == 1 { DK::N } else if c == 2 { DK::Z } else if c == 3 { DK::I } else if c == 4 { DK::K }
+    else if c == 5 { DK::M } else if c == 6 { DK::A } else if c == 7 { DK::C } else if c == 8 { DK::X } else { DK::Y }
+}
+
+pub proof fn lemma_kind10(k: DK)
+    ensures 0 <= kcode(k) < 10, kind10(kcode(k)) == k,
+{
+}
+
+/// The kind condition of `dcast` for an own-byte fact of kind `hk` yielding kind `gk`.
+pub open spec fn dcast_k(ck: CastKind, pn: bool, gk: DK, hk: DK) -> bool {
+    ((gk == DK::O || gk == DK::N) && (hk == DK::O || hk == DK::N || (hk == DK::I && !cptr(ck))))
+    || (gk == DK::Z && (if ckeep(ck) { hk == DK::Z || (hk == DK::I && !cptr(ck)) } else { dbits(hk) }))
+    || (gk == DK::I && (hk == DK::I || (ck is PointerWithExposedProvenance && (hk == DK::O || hk == DK::N))))
+    || (gk == hk && (hk == DK::M || hk == DK::A || hk == DK::C || hk == DK::X || hk == DK::Y || hk == DK::K))
+    || (gk == DK::K && pn && dsk(hk))
+}
+
+pub fn x_dcast_k(ck: &CastKind, pn: bool, gk: &DK, hk: &DK) -> (r: bool)
+    ensures r == dcast_k(*ck, pn, *gk, *hk),
+{
+    let cp = matches!(ck, CastKind::PtrToPtr | CastKind::PointerCoercion(_));
+    let kp = matches!(ck, CastKind::Transmute | CastKind::PtrToPtr | CastKind::PointerExposeAddress | CastKind::PointerCoercion(_));
+    let ex = matches!(ck, CastKind::PointerWithExposedProvenance);
+    let on = matches!(hk, DK::O | DK::N);
+    let hi = matches!(hk, DK::I);
+    (matches!(gk, DK::O | DK::N) && (on || (hi && !cp)))
+    || (matches!(gk, DK::Z) && (if kp { matches!(hk, DK::Z) || (hi && !cp) } else { matches!(hk, DK::O | DK::N | DK::Z | DK::I) }))
+    || (matches!(gk, DK::I) && (hi || (ex && on)))
+    || (x_dk_eq(gk, hk) && matches!(hk, DK::M | DK::A | DK::C | DK::X | DK::Y | DK::K))
+    || (matches!(gk, DK::K) && pn && x_dsk(hk))
+}
+
+/// What a cast yields (`dcast`), a superset (the pun test is an over-approximation).
+pub fn x_dcast(m: &MirCrate, b: &Body, ck: &CastKind, o: &Operand, ty: Ty, x: &Vec<XFact>, tm: &mut crate::taint_kx::TyM) -> (r: Vec<XFact>)
+    requires xs_wf(x@), crate::taint_kx::tym_ok(*m, *old(tm)),
+    ensures xs_wf(r@), crate::taint_kx::tym_ok(*m, *final(tm)),
+        forall|g: DF| #[trigger] dcast(*m, *b, *ck, *o, ty, xs_view(x@)).contains(g) ==> xs_view(r@).contains(g),
+{
+    let pn = crate::taint_kx::x_pun(m, b, o, ty, tm);
+    let mut out: Vec<XFact> = Vec::new();
+    let mut q: usize = 0;
+    while q < x.len()
+        invariant q <= x@.len(), xs_wf(x@), xs_wf(out@), pun(*m, *b, *o, ty) ==> pn,
+            forall|w: int, g: DF| #![trigger x@[w], xs_view(out@).contains(g)] 0 <= w < q && xf_view(x@[w]).l == g.l && (
+                (!down(xf_view(x@[w])) && g == xf_view(x@[w]))
+                || (down(xf_view(x@[w])) && g.p == Seq::<DStep>::empty() && dcast_k(*ck, pun(*m, *b, *o, ty), g.k, x@[w].k)))
+                ==> xs_view(out@).contains(g),
+        decreases x.len() - q,
+    {
+        let h = &x[q];
+        if x_has_deref_from(&h.p, 0) {
+            let c = x_fact_copy(h);
+            proof { lemma_view_push(out@, c); }
+            out.push(c);
+        } else {
+            let mut c: usize = 0;
+            while c < 10
+                invariant c <= 10, q < x@.len(), *h == x@[q as int], xs_wf(x@), xs_wf(out@), pun(*m, *b, *o, ty) ==> pn,
+                    !has_deref(h.p@.skip(0)),
+                    forall|w: int, g: DF| #![trigger x@[w], xs_view(out@).contains(g)] 0 <= w < q && xf_view(x@[w]).l == g.l && (
+                        (!down(xf_view(x@[w])) && g == xf_view(x@[w]))
+                        || (down(xf_view(x@[w])) && g.p == Seq::<DStep>::empty() && dcast_k(*ck, pun(*m, *b, *o, ty), g.k, x@[w].k)))
+                        ==> xs_view(out@).contains(g),
+                    forall|g: DF| xf_view(x@[q as int]).l == g.l && g.p == Seq::<DStep>::empty() && 0 <= #[trigger] kcode(g.k) < c
+                        && dcast_k(*ck, pun(*m, *b, *o, ty), g.k, x@[q as int].k) ==> xs_view(out@).contains(g),
+                decreases 10 - c,
+            {
+                let gk = x_kind10(c);
+                if x_dcast_k(ck, pn, &gk, &h.k) {
+                    let f = XFact { p: Vec::new(), k: gk, l: h.l, lp: x_path_copy(&h.lp), lk: x_dk_copy(&h.lk) };
+                    proof { lemma_view_push(out@, f); }
+                    out.push(f);
+                    proof {
+                        assert forall|g: DF| xf_view(x@[q as int]).l == g.l && g.p == Seq::<DStep>::empty() && kcode(g.k) == c
+                            && dcast_k(*ck, pun(*m, *b, *o, ty), g.k, x@[q as int].k) implies xs_view(out@).contains(g) by {
+                            lemma_kind10(g.k);
+                            assert(dsk(g.k) <==> dsk(h.k) || dsk(g.k)) ;
+                            if dsk(g.k) { assert(dsk(h.k)); } else { assert(g.k == h.k); }
+                            assert(xf_view(f) == g);
+                        }
+                    }
+                } else {
+                    proof {
+                        assert forall|g: DF| xf_view(x@[q as int]).l == g.l && g.p == Seq::<DStep>::empty() && kcode(g.k) == c
+                            && dcast_k(*ck, pun(*m, *b, *o, ty), g.k, x@[q as int].k) implies false by {
+                            lemma_kind10(g.k);
+                        }
+                    }
+                }
+                c += 1;
+            }
+            proof {
+                assert forall|g: DF| xf_view(x@[q as int]).l == g.l && g.p == Seq::<DStep>::empty()
+                    && dcast_k(*ck, pun(*m, *b, *o, ty), g.k, x@[q as int].k) implies xs_view(out@).contains(g) by {
+                    lemma_kind10(g.k);
+                }
+            }
+        }
+        proof { assert(h.p@.skip(0) == h.p@); }
+        q += 1;
+    }
+    let ghost o1 = out@;
+    x_dcopy(m, b, o, &Vec::new(), &mut out);
+    proof {
+        assert forall|g: DF| #[trigger] dcast(*m, *b, *ck, *o, ty, xs_view(x@)).contains(g) implies xs_view(out@).contains(g) by {
+            if !dcopy(*m, *b, *o, Seq::<DStep>::empty()).contains(g) {
+                let h = choose|h: DF| #[trigger] xs_view(x@).contains(h) && h.l == g.l && (
+                    (!down(h) && g == h) || (down(h) && g.p == Seq::<DStep>::empty() && dcast_k(*ck, pun(*m, *b, *o, ty), g.k, h.k)));
+                let w = choose|w: int| 0 <= w < x@.len() && xf_view(#[trigger] x@[w]) == h;
+                assert(xs_view(o1).contains(g));
+            }
+        }
+    }
+    out
 }
 
 } // verus!
