@@ -3269,3 +3269,67 @@ pub open spec fn follow_ok(m: MirCrate, tp: TPol, b: Body, ins: Seq<DInst>, f: S
 }
 
 } // verus!
+
+verus! {
+
+/// The shape an instance-table step keeps: no instance disappears, and each keeps its fn and its row counts.
+pub open spec fn ins_keep(a: Seq<XInst>, b: Seq<XInst>) -> bool {
+    a.len() <= b.len() && forall|z: int| 0 <= z < a.len() ==> (#[trigger] b[z]).j == a[z].j && b[z].f@.len() == a[z].f@.len()
+        && b[z].cs@.len() == a[z].cs@.len() && b[z].ctx@.len() == a[z].ctx@.len()
+}
+
+/// Writes `vals` (the result) to `dest` and `backs[k]` to each argument place, on table `t`.
+pub fn x_call_writes(m: &MirCrate, tp: &TPol, b: &Body, t: &mut Vec<Vec<XFact>>, pb: &Vec<bool>, i: usize, args: &Vec<Operand>,
+    dest: &Place, vals: &Vec<XFact>, backs: &Vec<Vec<XFact>>, ch: &mut bool)
+    requires xt_wf(old(t)@), pb_ok(*m, *tp, i as nat, pb@), xs_wf(vals@), backs@.len() == args@.len(),
+        forall|k: int| 0 <= k < backs@.len() ==> xs_wf((#[trigger] backs@[k])@),
+    ensures xt_wf(final(t)@), xt_ext(old(t)@, final(t)@), *final(ch) == (*old(ch) || !xt_same(old(t)@, final(t)@)),
+        xt_same(old(t)@, final(t)@) ==> {
+            let f = xt_view(final(t)@);
+            &&& dwr(*m, *tp, f, i as nat, dest.local as nat, dpath(*m, *b, *dest), wpun(*m, *b, *dest), dloc(*m, *b, f, i as nat, *dest), xs_view(vals@))
+            &&& forall|k: int| 0 <= k < args@.len() ==> match #[trigger] args@[k] {
+                Operand::Copy(q) => dwr(*m, *tp, f, i as nat, q.local as nat, dpath(*m, *b, q), wpun(*m, *b, q), dloc(*m, *b, f, i as nat, q), xs_view(backs@[k]@)),
+                Operand::Move(q) => dwr(*m, *tp, f, i as nat, q.local as nat, dpath(*m, *b, q), wpun(*m, *b, q), dloc(*m, *b, f, i as nat, q), xs_view(backs@[k]@)),
+                _ => true,
+            }
+        },
+{
+    hide(dwr);
+    let ghost t0 = t@;
+    let ghost ch0 = *ch;
+    x_dwrite(m, tp, b, t, pb, i, dest, vals, ch);
+    let ghost t1 = t@;
+    let ghost ch1 = *ch;
+    proof { lemma_xt_ext_refl(t1); }
+    let mut k: usize = 0;
+    while k < args.len()
+        invariant k <= args@.len(), backs@.len() == args@.len(), forall|k2: int| 0 <= k2 < backs@.len() ==> xs_wf((#[trigger] backs@[k2])@),
+            xt_wf(t@), xt_ext(t1, t@), *ch == (ch1 || !xt_same(t1, t@)), pb_ok(*m, *tp, i as nat, pb@),
+            xt_same(t1, t@) ==> forall|k2: int| 0 <= k2 < k ==> match #[trigger] args@[k2] {
+                Operand::Copy(q) => dwr(*m, *tp, xt_view(t@), i as nat, q.local as nat, dpath(*m, *b, q), wpun(*m, *b, q), dloc(*m, *b, xt_view(t@), i as nat, q), xs_view(backs@[k2]@)),
+                Operand::Move(q) => dwr(*m, *tp, xt_view(t@), i as nat, q.local as nat, dpath(*m, *b, q), wpun(*m, *b, q), dloc(*m, *b, xt_view(t@), i as nat, q), xs_view(backs@[k2]@)),
+                _ => true,
+            },
+        decreases args.len() - k,
+    {
+        let ghost t2 = t@;
+        let ghost ch2 = *ch;
+        match &args[k] {
+            Operand::Copy(q) | Operand::Move(q) => {
+                x_dwrite(m, tp, b, t, pb, i, q, &backs[k], ch);
+                proof {
+                    lemma_step(t1, t2, t@, ch1, ch2, *ch);
+                    if xt_same(t1, t@) { lemma_same_view(t2, t@); }
+                }
+            },
+            _ => { proof { lemma_xt_ext_refl(t@); assert(xt_same(t2, t@)) by { assert forall|l: int| 0 <= l < t2.len() implies (#[trigger] t2[l])@ == t@[l]@ by {} } } },
+        }
+        k += 1;
+    }
+    proof {
+        lemma_step(t0, t1, t@, ch0, ch1, *ch);
+        if xt_same(t0, t@) { lemma_same_view(t0, t1); lemma_same_view(t1, t@); }
+    }
+}
+
+} // verus!
