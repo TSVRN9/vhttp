@@ -396,6 +396,22 @@ impl Lifecycle {
         self.deadline
     }
 
+    /// T7: the close's reason phrase, the one buffer the lifecycle owns.
+    pub open spec fn heap_bytes(&self) -> nat {
+        match self.close_spec() {
+            Some((_, _, r)) => r.len(),
+            None => 0,
+        }
+    }
+
+    pub proof fn lemma_heap(&self)
+        requires
+            self.wf(),
+        ensures
+            self.heap_bytes() <= 64,
+    {
+    }
+
     pub fn close_info(&self) -> (r: &Option<(bool, u64, Vec<u8>)>)
         requires
             self.wf(),

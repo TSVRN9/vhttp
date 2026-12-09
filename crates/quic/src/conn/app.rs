@@ -4,7 +4,7 @@ use super::*;
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use crate::api::conn::{allowed_stream_write_err, stream_writable, stream_write_len};
 #[cfg(verus_keep_ghost)]
-use crate::api_spec::conn_step::{frame_on_reset_candidate, frame_stream_reset, frame_stream_stop_sending, frame_stream_write};
+use crate::api_spec::conn_step::{frame_on_reset_candidate, frame_stream_release, frame_stream_reset, frame_stream_stop_sending, frame_stream_write};
 
 verus! {
 
@@ -699,6 +699,8 @@ impl Connection {
             old(self).settled(),
             old(bud).n() >= c_release(),
         ensures
+            // The frame (G2): every field ConnApi's frame names is unchanged.
+            frame_stream_release(old(self).view_spec(), final(self).view_spec()),
             Self::stream_release_ensures(*old(self), *final(self), id),
             old(bud).n() - final(bud).n() <= c_release(),
             conn_release_step(old(self).view_spec(), final(self).view_spec(), id),

@@ -927,6 +927,23 @@ pub proof fn lemma_unfold_v_rx_measure(this: SpecConn)
 {
 }
 
+/// `v_rx_rec_req`'s body.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unfold_v_rx_rec_req(this: SpecConn, old: SpecConn, path: PathId)
+    ensures
+        this.v_rx_rec_req(old, path) == ({
+            RxRecReq {
+                recorded: |x: (PacketKind, u64)| this.v_recv(x.0).received_pns().contains(x.1) && !old.v_recv(x.0).received_pns().contains(x.1),
+                new_path: !old.v_has_path(path) && this.v_has_path(path),
+                discarded: old.v_live(PacketKind::Initial) && !this.v_live(PacketKind::Initial),
+                validated: |q: PathId|
+                    q != old.hs.hs_path && old.v_has_path(q) && !(old.paths.paths.state_spec(q) is Validated)
+                        && this.paths.paths.state_spec(q) is Validated,
+            }
+        }),
+{
+}
+
 /// `v_send_room_spec`'s body.
 #[verifier::spinoff_prover]
 pub proof fn lemma_unfold_v_send_room_spec(this: SpecConn, id: u64)
@@ -1166,6 +1183,19 @@ pub proof fn lemma_unfold_v_crypto_held_ok(c: SpecConn)
             forall|k: PacketKind|
                 #[trigger] c.v_crypto_held(k) <= MAX_CRYPTO_BUFFER && c.v_crypto_base_spec(k) <= c.v_crypto_contiguous_spec(k)
                     && c.v_crypto_load(k) <= MAX_CRYPTO_BUFFER + crate::aead::MAX_UDP_PAYLOAD
+        }),
+{
+}
+
+/// `v_crypto_read_bytes`'s body.
+#[verifier::spinoff_prover]
+pub proof fn lemma_unfold_v_crypto_read_bytes(c: SpecConn, k: PacketKind, n: nat)
+    ensures
+        v_crypto_read_bytes(c, k, n) == ({
+            crate::reassembly::rfc_prefix(
+                crate::reassembly::rfc_received(c.v_crx_spec(k).inserted_frames()),
+                c.v_crx_spec(k).base_spec() + n,
+            ).subrange(c.v_crx_spec(k).base_spec() as int, (c.v_crx_spec(k).base_spec() + n) as int)
         }),
 {
 }

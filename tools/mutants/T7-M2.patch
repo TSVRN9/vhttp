@@ -1,13 +1,13 @@
 diff --git a/crates/quic/src/crypto_stream.rs b/crates/quic/src/crypto_stream.rs
-index a1b7eb5d..efa9c2c9 100644
+index ec00c374..b65476d8 100644
 --- a/crates/quic/src/crypto_stream.rs
 +++ b/crates/quic/src/crypto_stream.rs
-@@ -27,7 +27,7 @@ broadcast use vstd::set_lib::range_set_properties;
- pub const MAX_CRYPTO_BUFFER: u64 = 16384;
+@@ -29,7 +29,7 @@ pub const MAX_CRYPTO_BUFFER: u64 = 16384;
  
- /// Our own limit: the out-of-order bytes held form at most this many runs, one fragment each.
+ /// Our own limit: the out-of-order bytes held form at most this many runs, one fragment each. The least value §7.5
+ /// allows (CMEM-R4): 4096 out-of-order bytes may lie in 4096 runs of one byte (`lemma_crypto_floor`).
 -pub const MAX_CRYPTO_RANGES: usize = 4096;
 +pub const MAX_CRYPTO_RANGES: usize = 4095;
  
- /// A CRYPTO frame's cost bound (`on_crypto_c`): `13·d + 16,570`. Closed, so `Connection::on_crypto_frame` carries it
- /// as a term (its literal moved that fn's rlimit to 10.6M under seed 1, Task 15 fix round); `lemma_c_crypto` gives
+ /// T7: the most a store, or its teardown slot, takes: a node per run of the window (the in-order one and
+ /// `MAX_CRYPTO_RANGES` more) and per `K` bytes of a follower chunk, and the bytes (`Frags::lemma_heap`).

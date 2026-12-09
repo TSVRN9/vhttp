@@ -7,7 +7,7 @@ use super::conn_view::*;
 use crate::conn::*;
 #[allow(unused_imports)]
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::conn::{c_ack, c_dgfix, c_dgram, c_dsome, c_unit, carries_path_frame, covers, frame_in_datagram, has_eliciting_initial, initial_padded, later, one_response_at_most, packets_pns, path_expanded, pns_ok, polled_placed, pto_max, reason_cap, recv_counted, removes_before_adds, tokens_changed, tokens_covered};
+use crate::conn::{c_ack, c_dgfix, c_dgram, c_dsome, c_unit, carries_path_frame, covers, frame_in_datagram, has_eliciting_initial, initial_padded, later, one_response_at_most, packets_pns, path_expanded, pns_ok, polled_placed, pos_lt, pto_max, reason_cap, rec_ack_after, rec_ack_chain, rec_ack_step, rec_acked_batches, recv_counted, removes_before_adds, rx_ev_pos, rx_evs_in_order, rx_frame, rx_rec_chain, rx_rec_complete, rx_rec_ev_ok, rx_rec_steps, tokens_changed, tokens_covered};
 #[allow(unused_imports)]
 use crate::ack::*;
 #[allow(unused_imports)]
@@ -173,7 +173,7 @@ impl SpecConn {
     }
 
     /// Level `k`'s CRYPTO stream.
-    pub open spec fn v_crx_spec(&self, k: PacketKind) -> CryptoStream {
+    pub closed spec fn v_crx_spec(&self, k: PacketKind) -> CryptoStream {
         match k {
             PacketKind::Initial => self.crypto.crx_i,
             PacketKind::Handshake => self.crypto.crx_h,
@@ -694,6 +694,19 @@ impl SpecConn {
         self.v_streams_measure() + self.v_dead_measure() + self.v_open_weight() + self.v_ctx_weight()
     }
 
+    /// The events `on_datagram` owes on `rs` (`RxRecReq`), read from the connection before (`old`) and after (`self`)
+    /// the call on `path`.
+    pub closed spec fn v_rx_rec_req(&self, old: SpecConn, path: PathId) -> RxRecReq {
+        RxRecReq {
+            recorded: |x: (PacketKind, u64)| self.v_recv(x.0).received_pns().contains(x.1) && !old.v_recv(x.0).received_pns().contains(x.1),
+            new_path: !old.v_has_path(path) && self.v_has_path(path),
+            discarded: old.v_live(PacketKind::Initial) && !self.v_live(PacketKind::Initial),
+            validated: |q: PathId|
+                q != old.hs.hs_path && old.v_has_path(q) && !(old.paths.paths.state_spec(q) is Validated)
+                    && self.paths.paths.state_spec(q) is Validated,
+        }
+    }
+
     /// How many more bytes `stream_write` accepts on stream `id` (`Streams::send_room_spec`).
     pub closed spec fn v_send_room_spec(&self, id: u64) -> int {
         match self.streams.streams {
@@ -873,6 +886,15 @@ pub open spec fn v_crypto_held_ok(c: SpecConn) -> bool {
             // Each level's positions held plus its teardown slot's nodes: one store retired from at most a
             // datagram past `MAX_CRYPTO_BUFFER` (D6's slot bound).
             && c.v_crypto_load(k) <= MAX_CRYPTO_BUFFER + crate::aead::MAX_UDP_PAYLOAD
+}
+
+/// The `n` bytes `crypto_read(k, ..)` hands over: level `k`'s received bytes (RFC 9000 §19.6: the CRYPTO frames' data
+/// at their offsets) from its read offset on (QS-G, QSG-G2).
+pub open spec fn v_crypto_read_bytes(c: SpecConn, k: PacketKind, n: nat) -> Seq<u8> {
+    crate::reassembly::rfc_prefix(
+        crate::reassembly::rfc_received(c.v_crx_spec(k).inserted_frames()),
+        c.v_crx_spec(k).base_spec() + n,
+    ).subrange(c.v_crx_spec(k).base_spec() as int, (c.v_crx_spec(k).base_spec() + n) as int)
 }
 
 /// How many bytes `crypto_read(k, max)` takes on an open connection: `max`, or every unread in-order byte if fewer.

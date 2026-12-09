@@ -67,6 +67,29 @@ pub proof fn lemma_conn_inv(c: Connection)
     reveal(parts::wf_parts);
     c.lemma_conn_peer_inv();
     c.lemma_ev_len();
+    // QS-G (QSG-G1).
+    lemma_bridge_crypto_drained();
+    lemma_bridge_crypto_held();
+    lemma_bridge_crypto_load();
+    lemma_bridge_peer_tp_known_spec();
+    lemma_bridge_streams_known_spec();
+    Connection::lemma_dead_drained(c);
+    Connection::lemma_held_facts(c);
+    Connection::lemma_complete_known(c);
+    // QS-G (G10).
+    lemma_bridge_rx_measure();
+    c.lemma_rx_measure();
+    assert forall|k: PacketKind| !v.v_live(k) implies #[trigger] v_crypto_drained(v, k) by {
+        assert(!c.live(k));
+    }
+    assert forall|k: PacketKind| #[trigger] v.v_crypto_held(k) <= v.v_crypto_load(k) by {
+        assert(c.crypto_load(k) == c.crypto_held(k) + c.crypto_td(k));
+    }
+    assert forall|k: PacketKind|
+        v.v_phase_spec() is Open && (k is OneRtt || v.v_live(k)) implies #[trigger] v.v_crypto_load(k) == v.v_crypto_held(k) by {
+        assert(crypto_open_level(c, k));
+        assert(c.crypto_load(k) == c.crypto_held(k) + c.crypto_td(k));
+    }
 }
 
 /// The connection's view (`view_spec`, which only conn sees), for callers outside conn.
@@ -90,6 +113,37 @@ pub proof fn lemma_view_refusal_reads(c: Connection)
     lemma_bridge_streams_known_spec();
     lemma_bridge_live();
     lemma_bridge_crypto_received();
+}
+
+/// The budgeted twins' cost constants fit `ConnApi`'s bounds (api/cost.rs `x_conn`): what each method's twin requires
+/// is within what the trait gives it, so the forwarding impl (conn/api_impl.rs) meets the twin's requires and the
+/// trait's cost ensures.
+pub proof fn lemma_api_costs()
+    ensures
+        2 + crate::api::cost::x_rec_new() <= crate::api::cost::x_conn(0),
+        c_timeout() <= crate::api::cost::x_conn(0),
+        2 * c_disc() <= crate::api::cost::x_conn(0),
+        crate::streams::c_release() <= crate::api::cost::x_conn(0),
+        forall|d: nat| #[trigger] crate::api::cost::x_conn(d) >= 2 * d + 2 * (crate::send_stream::STREAM_SEND_CAP as nat) + 1
+            + super::app::c_wmap(),
+        forall|d: nat| d <= #[trigger] crate::api::cost::x_conn(d),
+        // The polls' moves (`vec_into_cap`: three units an element, one a call).
+        forall|d: nat| 3 * d + 1 <= #[trigger] crate::api::cost::x_conn(d),
+{
+    crate::api::cost::lemma_conn_cost_values();
+    crate::api::cost::lemma_rec_cost_values();
+    crate::sent_store::lemma_st_costs();
+    assert(c_timeout() <= 0x4_0000) by (compute);
+    assert(2 * c_disc() <= 0x4_0000) by (compute);
+    assert(crate::streams::c_release() <= 0x4_0000) by (compute);
+    assert(2 * (crate::send_stream::STREAM_SEND_CAP as nat) + 1 + super::app::c_wmap() <= 0x4_0000) by (compute);
+    assert forall|d: nat| #[trigger] crate::api::cost::x_conn(d) >= 2 * d + 2 * (crate::send_stream::STREAM_SEND_CAP as nat)
+        + 1 + super::app::c_wmap() && d <= crate::api::cost::x_conn(d) by {
+        assert(0x4_0000 * d >= 2 * d) by (nonlinear_arith);
+    }
+    assert forall|d: nat| 3 * d + 1 <= #[trigger] crate::api::cost::x_conn(d) by {
+        assert(0x4_0000 * d >= 3 * d) by (nonlinear_arith);
+    }
 }
 
 } // verus!

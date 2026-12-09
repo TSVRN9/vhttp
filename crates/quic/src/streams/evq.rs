@@ -491,4 +491,295 @@ proof fn lemma_pending_entry(s: Streams, x: u64)
     assert(entry_ids(a)[k] == x);
 }
 
+// ---- T7 (CONN-MEM): the queued payloads' bytes ----
+
+/// A `Data` event's payload length; 0 for the others.
+pub open spec fn ev_dlen(e: SpecStreamEvent) -> nat {
+    match e {
+        SpecStreamEvent::Data { data, .. } => data.len(),
+        _ => 0,
+    }
+}
+
+/// The payload bytes the events of `q` hold.
+pub open spec fn sev_bytes(q: Seq<SpecStreamEvent>) -> nat
+    decreases q.len(),
+{
+    if q.len() == 0 {
+        0
+    } else {
+        sev_bytes(q.drop_last()) + ev_dlen(q.last())
+    }
+}
+
+/// T7: the bytes the queue's `Data` payloads hold (each a `Vec<u8>` of its view's length).
+pub open spec fn ev_bytes(q: Seq<StreamEvent>) -> nat {
+    sev_bytes(event_views(q))
+}
+
+/// The most payload bytes the event queue holds: the connection window `local_tp_ok` allows (`LOCAL_MAX_DATA`), as the
+/// queued bytes still hold their credit (H34F-R15).
+pub const EV_DATA_CAP: usize = 0x10_0000;
+
+/// `data_of`'s length is the payloads' bytes.
+pub proof fn lemma_data_of_len(q: Seq<SpecStreamEvent>)
+    ensures
+        data_of(q).len() == sev_bytes(q),
+    decreases q.len(),
+{
+    if q.len() > 0 {
+        lemma_data_of_len(q.drop_last());
+    }
+}
+
+proof fn lemma_sev_push(q: Seq<SpecStreamEvent>, e: SpecStreamEvent)
+    ensures
+        sev_bytes(q.push(e)) == sev_bytes(q) + ev_dlen(e),
+{
+    assert(q.push(e).drop_last() =~= q);
+}
+
+/// `x`'s receive events' payload bytes.
+spec fn dl(q: Seq<SpecStreamEvent>, x: u64) -> nat {
+    sev_bytes(rx_of(q, x))
+}
+
+/// `dl` summed over the ids `ids` (with repeats).
+spec fn wtot(q: Seq<SpecStreamEvent>, ids: Seq<u64>) -> nat
+    decreases ids.len(),
+{
+    if ids.len() == 0 {
+        0
+    } else {
+        wtot(q, ids.drop_last()) + dl(q, ids.last())
+    }
+}
+
+proof fn lemma_dl_push(q: Seq<SpecStreamEvent>, e: SpecStreamEvent, x: u64)
+    ensures
+        dl(q.push(e), x) == dl(q, x) + if rx_event_id(e) == Some(x) {
+            ev_dlen(e)
+        } else {
+            0nat
+        },
+{
+    let p = q.push(e);
+    assert(p.drop_last() =~= q);
+    assert(p.last() == e);
+    if rx_event_id(e) == Some(x) {
+        assert(rx_of(p, x) == rx_of(q, x).push(e));
+        lemma_sev_push(rx_of(q, x), e);
+    } else {
+        assert(rx_of(p, x) =~= rx_of(q, x));
+    }
+}
+
+proof fn lemma_wtot_push(q: Seq<SpecStreamEvent>, e: SpecStreamEvent, ids: Seq<u64>)
+    ensures
+        wtot(q.push(e), ids) == wtot(q, ids) + match rx_event_id(e) {
+            Some(x) => occ(ids, x) * ev_dlen(e),
+            None => 0,
+        },
+    decreases ids.len(),
+{
+    let p = q.push(e);
+    if ids.len() > 0 {
+        let d = ids.drop_last();
+        lemma_wtot_push(q, e, d);
+        lemma_dl_push(q, e, ids.last());
+        assert(wtot(p, ids) == wtot(p, d) + dl(p, ids.last()));
+        assert(wtot(q, ids) == wtot(q, d) + dl(q, ids.last()));
+        if let Some(x) = rx_event_id(e) {
+            assert(occ(ids, x) * ev_dlen(e) == occ(d, x) * ev_dlen(e) + if ids.last() == x {
+                ev_dlen(e)
+            } else {
+                0nat
+            }) by (nonlinear_arith)
+                requires
+                    occ(ids, x) == occ(d, x) + if ids.last() == x {
+                        1nat
+                    } else {
+                        0nat
+                    },
+            ;
+        }
+    } else if let Some(x) = rx_event_id(e) {
+        assert(occ(ids, x) == 0);
+        assert(occ(ids, x) * ev_dlen(e) == 0) by (nonlinear_arith)
+            requires
+                occ(ids, x) == 0,
+        ;
+    }
+}
+
+/// Each `Data` event names an id of `ids`: the payloads are at most those counted per id.
+proof fn lemma_wtot_ge(q: Seq<SpecStreamEvent>, ids: Seq<u64>)
+    requires
+        forall|k: int| 0 <= k < q.len() ==> ids.contains(ev_id(#[trigger] q[k])),
+    ensures
+        sev_bytes(q) <= wtot(q, ids),
+    decreases q.len(),
+{
+    if q.len() > 0 {
+        let p = q.drop_last();
+        let e = q.last();
+        assert forall|k: int| 0 <= k < p.len() implies ids.contains(ev_id(#[trigger] p[k])) by {
+            assert(p[k] == q[k]);
+        }
+        lemma_wtot_ge(p, ids);
+        assert(q =~= p.push(e));
+        lemma_wtot_push(p, e, ids);
+        if ev_dlen(e) > 0 {
+            assert(rx_event_id(e) == Some(ev_id(e)));
+            assert(ids.contains(ev_id(q[q.len() - 1])));
+            let k = choose|k: int| 0 <= k < ids.len() && ids[k] == ev_id(e);
+            lemma_occ_pos(ids, k);
+            assert(occ(ids, ev_id(e)) * ev_dlen(e) >= ev_dlen(e)) by (nonlinear_arith)
+                requires
+                    occ(ids, ev_id(e)) >= 1,
+            ;
+        }
+    }
+}
+
+proof fn lemma_wtot_add(q: Seq<SpecStreamEvent>, a: Seq<u64>, b: Seq<u64>)
+    ensures
+        wtot(q, a + b) == wtot(q, a) + wtot(q, b),
+    decreases b.len(),
+{
+    if b.len() == 0 {
+        assert(a + b =~= a);
+    } else {
+        lemma_wtot_add(q, a, b.drop_last());
+        assert((a + b).drop_last() =~= a + b.drop_last());
+        assert((a + b).last() == b.last());
+    }
+}
+
+/// `unpolled` summed over the ids `ids`.
+spec fn uns(s: Streams, ids: Seq<u64>) -> nat
+    decreases ids.len(),
+{
+    if ids.len() == 0 {
+        0
+    } else {
+        uns(s, ids.drop_last()) + unpolled(s.rx_spec(ids.last()))
+    }
+}
+
+/// Matched, each id's receive events are its queued ones: their payloads are its `unpolled`.
+proof fn lemma_wtot_uns(s: Streams, q: Seq<SpecStreamEvent>, ids: Seq<u64>)
+    requires
+        ev_match(s, q),
+    ensures
+        wtot(q, ids) == uns(s, ids),
+    decreases ids.len(),
+{
+    if ids.len() > 0 {
+        lemma_wtot_uns(s, q, ids.drop_last());
+        reveal(ev_match);
+        let x = ids.last();
+        assert(rx_of(q, x) == recv_queued(s.rx_spec(x)));
+        lemma_data_of_len(recv_queued(s.rx_spec(x)));
+    }
+}
+
+/// The entries' `unpolled`: `sum(a, 12)`.
+proof fn lemma_uns_entries(s: Streams, a: Seq<Entry>)
+    requires
+        forall|k: int| 0 <= k < a.len() ==> val(#[trigger] a[k], 12) == unpolled(s.rx_spec(a[k].id)) as int,
+    ensures
+        uns(s, entry_ids(a)) == sum(a, 12),
+    decreases a.len(),
+{
+    if a.len() > 0 {
+        let p = a.drop_last();
+        assert forall|k: int| 0 <= k < p.len() implies val(#[trigger] p[k], 12) == unpolled(s.rx_spec(p[k].id)) as int by {
+            assert(p[k] == a[k]);
+        }
+        lemma_uns_entries(s, p);
+        assert(entry_ids(a).drop_last() =~= entry_ids(p));
+        assert(entry_ids(a).last() == a.last().id);
+        assert(a.last() == a[a.len() - 1]);
+    }
+}
+
+/// An entry's `unpolled` is its stream's: its receiving part's, or 0 for one of ours (no receive history, E4).
+proof fn lemma_val12(s: Streams, k: int)
+    requires
+        s.wf(),
+        0 <= k < s.entries@.len(),
+    ensures
+        val(s.entries@[k], 12) == unpolled(s.rx_spec(s.entries@[k].id)) as int,
+{
+    lemma_send_pre(s, k);
+    s.lemma_wf();
+    let e = s.entries@[k];
+    if let Some(r) = e.recv {
+        reveal(wf_limits);
+        assert(s.rx_trace(e.id) == r.trace());
+        assert(s.rx_spec(e.id) == r.rfc());
+    } else {
+        assert(e.id % 4 == 3);
+        assert(s.rx_trace(e.id) == Seq::<SpecRecvIn>::empty());
+        lemma_recv_inv(e.id, s.rx_window(e.id), s.rx_trace(e.id));
+        assert(s.rx_spec(e.id).events.len() == 0);
+        assert(recv_queued(s.rx_spec(e.id)) =~= Seq::<SpecStreamEvent>::empty());
+    }
+}
+
+/// An own unidirectional stream has no receive history: nothing unpolled.
+proof fn lemma_uns_own(s: Streams, ids: Seq<u64>)
+    requires
+        s.wf(),
+        forall|k: int| 0 <= k < ids.len() ==> (#[trigger] ids[k]) % 4 == 3,
+    ensures
+        uns(s, ids) == 0,
+    decreases ids.len(),
+{
+    if ids.len() > 0 {
+        let p = ids.drop_last();
+        assert forall|k: int| 0 <= k < p.len() implies (#[trigger] p[k]) % 4 == 3 by {
+            assert(p[k] == ids[k]);
+        }
+        lemma_uns_own(s, p);
+        let x = ids.last();
+        assert(x == ids[ids.len() - 1]);
+        s.lemma_wf();
+        assert(s.rx_trace(x) == Seq::<SpecRecvIn>::empty());
+        lemma_recv_inv(x, s.rx_window(x), s.rx_trace(x));
+        assert(s.rx_spec(x).events.len() == 0);
+        assert(recv_queued(s.rx_spec(x)) =~= Seq::<SpecStreamEvent>::empty());
+    }
+}
+
+/// T7: matched, the queue's payloads are the streams' unpolled bytes, so within the connection window.
+pub proof fn lemma_ev_bytes_match(s: Streams, q: Seq<SpecStreamEvent>)
+    requires
+        s.wf(),
+        ev_match(s, q),
+    ensures
+        sev_bytes(q) <= EV_DATA_CAP as nat,
+{
+    let a = s.entries@;
+    let ea = entry_ids(a);
+    let ou = own_uni_ids();
+    assert forall|k: int| 0 <= k < q.len() implies (ea + ou).contains(ev_id(#[trigger] q[k])) by {
+        lemma_ev_named(s, q, k);
+    }
+    lemma_wtot_ge(q, ea + ou);
+    lemma_wtot_add(q, ea, ou);
+    lemma_wtot_uns(s, q, ea);
+    lemma_wtot_uns(s, q, ou);
+    assert forall|k: int| 0 <= k < a.len() implies val(#[trigger] a[k], 12) == unpolled(s.rx_spec(a[k].id)) as int by {
+        lemma_val12(s, k);
+    }
+    lemma_uns_entries(s, a);
+    assert forall|k: int| 0 <= k < ou.len() implies (#[trigger] ou[k]) % 4 == 3 by {}
+    lemma_uns_own(s, ou);
+    s.lemma_wf();
+    s.conn_recv_spec().lemma_wf();
+    reveal(wf_limits);
+}
+
 } // verus!

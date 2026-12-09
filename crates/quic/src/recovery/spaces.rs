@@ -987,7 +987,7 @@ fn range_w(
     hi: u64,
     Ghost(clock): Ghost<u64>,
     Tracked(bud): Tracked<&mut Budget>,
-)
+) -> (moved: bool)
     requires
         old(rec).wf_r(),
         space_ok(old(rec).v(), *old(st), k, clock),
@@ -1006,6 +1006,7 @@ fn range_w(
         exists|i: int, j: int|
             {
                 &&& range_cut(old(st).ents(), lo, hi, i, j)
+                &&& moved == (i < j)
                 &&& final(st).ents() == old(st).ents().subrange(0, i) + mark_first(
                     old(st).ents().subrange(j, old(st).ents().len() as int),
                 )
@@ -1035,7 +1036,8 @@ fn range_w(
         st.lemma_wf();
         lemma_range_req(v, k, e0, i, j, clock);
     }
-    if m.is_some() {
+    let moved = m.is_some();
+    if moved {
         proof {
             lemma_seq_node(m);
             lemma_recs_match(e0.subrange(i, j));
@@ -1049,6 +1051,7 @@ fn range_w(
     proof {
         lemma_range_link(v, rec.v(), k, e0, i, j, clock);
     }
+    moved
 }
 
 /// `range_w`'s cut `[i, j)` of `e0` meets `push_batch`'s requires (when not empty), and its records were sent by
@@ -1397,7 +1400,54 @@ pub struct RecSpaces {
     clock: u64,
 }
 
+/// T7: the most a connection's recovery holds: the FIFO's slots and `MAX_RECORDS` records at their largest, the
+/// stores', the batches' and the teardown's together (`rec_inv`: `records_total` counts every one).
+pub open spec fn rec_spaces_mem() -> nat {
+    (super::state::FIFO_CAP as nat) * super::state::fifo_slot_bytes() + super::state::rec_bytes_max() * (
+    MAX_RECORDS as nat)
+}
+
 impl RecSpaces {
+    /// T7: the recovery's FIFO, batches and teardown (`mem_r`) and the three stores' records.
+    pub closed spec fn heap_bytes(&self) -> nat {
+        self.rec.mem_r() + super::state::entries_mem(self.st_i.ents()) + super::state::entries_mem(self.st_h.ents())
+            + super::state::entries_mem(self.st_1.ents())
+    }
+
+    pub proof fn lemma_heap(&self)
+        requires
+            self.wf(),
+        ensures
+            self.heap_bytes() <= rec_spaces_mem(),
+    {
+        self.lemma_wf();
+        let v = self.view();
+        self.rec.lemma_mem_r_fine();
+        self.st_i.lemma_wf();
+        self.st_h.lemma_wf();
+        self.st_1.lemma_wf();
+        super::state::lemma_entries_mem(self.st_i.ents());
+        super::state::lemma_entries_mem(self.st_h.ents());
+        super::state::lemma_entries_mem(self.st_1.ents());
+        assert(self.store(PacketKind::Initial) == self.st_i);
+        assert(self.store(PacketKind::Handshake) == self.st_h);
+        assert(self.store(PacketKind::OneRtt) == self.st_1);
+        assert(store_link(v, PacketKind::Initial, recs_view(self.st_i.ents())));
+        assert(store_link(v, PacketKind::Handshake, recs_view(self.st_h.ents())));
+        assert(store_link(v, PacketKind::OneRtt, recs_view(self.st_1.ents())));
+        lemma_left_split(v.backlog, v.space_gen);
+        let ni = self.st_i.ents().len();
+        let nh = self.st_h.ents().len();
+        let n1 = self.st_1.ents().len();
+        let m = rec_measure(v);
+        assert(ni + nh + n1 + m <= MAX_RECORDS as nat);
+        let b = super::state::rec_bytes_max();
+        assert(b * m + b * ni + b * nh + b * n1 <= b * (MAX_RECORDS as nat)) by (nonlinear_arith)
+            requires
+                ni + nh + n1 + m <= MAX_RECORDS as nat,
+        ;
+    }
+
     pub closed spec fn view(&self) -> SpecRecovery {
         self.rec.v()
     }
@@ -1785,7 +1835,7 @@ impl RecSpaces {
 
     /// D6, D10: an ACK range `[lo, hi]` of space `k` (below its next packet number): the records it acknowledges move
     /// to the backlog as one batch in O(log n), processed by `pump_b`.
-    pub fn on_ack_range_b(&mut self, k: PacketKind, lo: u64, hi: u64, Tracked(bud): Tracked<&mut Budget>)
+    pub fn on_ack_range_b(&mut self, k: PacketKind, lo: u64, hi: u64, Tracked(bud): Tracked<&mut Budget>) -> (moved: bool)
         requires
             old(self).wf(),
             lo <= hi,
@@ -1803,6 +1853,7 @@ impl RecSpaces {
             exists|i: int, j: int|
                 {
                     &&& range_cut(old(self).store(k).ents(), lo, hi, i, j)
+                    &&& moved == (i < j)
                     &&& final(self).store(k).ents() == old(self).store(k).ents().subrange(0, i) + mark_first(
                         old(self).store(k).ents().subrange(j, old(self).store(k).ents().len() as int),
                     )
@@ -1820,15 +1871,16 @@ impl RecSpaces {
         proof {
             self.lemma_wf();
         }
-        match k {
+        let moved = match k {
             PacketKind::Initial => range_w(&mut self.rec, &mut self.st_i, k, lo, hi, Ghost(c), Tracked(bud)),
             PacketKind::Handshake => range_w(&mut self.rec, &mut self.st_h, k, lo, hi, Ghost(c), Tracked(bud)),
             PacketKind::OneRtt => range_w(&mut self.rec, &mut self.st_1, k, lo, hi, Ghost(c), Tracked(bud)),
-        }
+        };
         proof {
             let (i, j) = choose|i: int, j: int|
                 {
                     &&& range_cut(o.store(k).ents(), lo, hi, i, j)
+                    &&& moved == (i < j)
                     &&& self.store(k).ents() == o.store(k).ents().subrange(0, i) + mark_first(
                         o.store(k).ents().subrange(j, o.store(k).ents().len() as int),
                     )
@@ -1857,6 +1909,7 @@ impl RecSpaces {
                 false,
             );
         }
+        moved
     }
 
     //= https://www.rfc-editor.org/rfc/rfc9002#section-6.1

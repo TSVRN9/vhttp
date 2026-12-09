@@ -14,6 +14,8 @@ head=$(git -C "$root" rev-parse HEAD) || { echo "verify.sh: git rev-parse HEAD f
 # Conflict-marker gate (C21): no tracked file holds an unresolved merge conflict.
 "$root/scripts/conflict-markers.sh" "$root" || exit 1
 "$root/scripts/gates-wired.sh" "$root" || exit 1
+# Stub gate (rule 8, docs/rca/2026-12-09-placeholder-vacuous-guarantee.md): no SC-STUB placeholder body.
+"$root/scripts/stub-gate.sh" --strict "$root" || exit 1
 verus_ver=$(sed -n 's/^version //p' "$root/tools/verus-pin.txt")
 [ -n "$verus_ver" ] || { echo "verify.sh: no version line in tools/verus-pin.txt" >&2; exit 1; }
 VERUS_HOME="${VERUS_HOME:-$HOME/.local/opt/verus/$verus_ver/verus-x86-linux}"
@@ -51,10 +53,6 @@ attrs=$(printf '%s\n' "$esc" | sed -n 's/^escape-gate: \([0-9]*\) escapes accoun
 # ensures read, and no bound callee cost is left unmentioned (structural: the amount charged, per-path use and
 # built-then-discarded Ghosts are not checked; cat-C15-semantic-cost).
 "$root/scripts/cost-charge.sh" "$root" || exit 1
-# Heap-field gate (CONN-EVCAP2, class C10; tools/heap_fields.py): every field of quic's Connection and Streams is a row of
-# tools/heap-fields.tsv, each heap-owning one naming its wf capacity and its lemma_conn_mem_parts term (syntactic; carryover
-# sc-mem-parts-fields replaces it by a Verus obligation).
-python3 -I "$root/tools/heap_fields.py" "$root" || exit 1
 # Binary gate: crates/crypto's shipped object code must match docs/crypto-binary-digests.txt.
 bin=$("$root/scripts/ct-binary.sh") || exit 1
 bin=$(printf '%s\n' "$bin" | sed -n 's/^ct-binary: ok (\([0-9]*\) fns)$/\1/p')

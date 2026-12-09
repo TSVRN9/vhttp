@@ -93,7 +93,9 @@ mod ev;
 #[allow(unused_imports)]
 pub use stream_count::*;
 mod timers;
+mod moved;
 mod accept;
+mod mem;
 // CONN-IF (QC6A2-R10): the budgeted chain's recovery over the view (`conn_has_backlog`, `backlog_step`).
 mod rec_view;
 mod rec_pump;
@@ -108,6 +110,11 @@ pub use rec_view::*;
 pub mod bridge;
 /// `ConnApi`'s view facts over `view_spec` (QC-9): `conn_inv`.
 pub mod api_lemmas;
+mod api_impl;
+mod rx_rec;
+pub use rx_rec::*;
+/// The threading of `on_datagram`'s recovery events through rx.rs (QC6-LIFT, CONN-ACK).
+mod rx_ev;
 #[allow(unused_imports)]
 pub use helpers::*;
 #[allow(unused_imports)]
@@ -485,7 +492,7 @@ impl Connection {
     }
 
     /// Level `k`'s CRYPTO stream.
-    spec fn crx_spec(&self, k: PacketKind) -> CryptoStream {
+    pub closed spec fn crx_spec(&self, k: PacketKind) -> CryptoStream {
         match k {
             PacketKind::Initial => self.crx_i,
             PacketKind::Handshake => self.crx_h,
@@ -847,6 +854,8 @@ impl Connection {
             forall|k: PacketKind|
                 #[trigger] c.crypto_held(k) <= c.crypto_contiguous_spec(k) - c.crypto_base_spec(k) + MAX_CRYPTO_BUFFER,
             forall|k: PacketKind| crypto_drained(c, k) ==> #[trigger] c.crypto_held(k) <= MAX_CRYPTO_BUFFER,
+            // CMEM-R2b: every level holds at most `MAX_CRYPTO_BUFFER` positions, unread in-order ones included.
+            forall|k: PacketKind| #[trigger] c.crypto_held(k) <= MAX_CRYPTO_BUFFER,
             // D6's slot rule: a level still taking frames has an empty slot; a non-empty slot, an empty store.
             forall|k: PacketKind| #[trigger] crypto_open_level(c, k) ==> c.crypto_td(k) == 0,
             forall|k: PacketKind| #[trigger] c.crypto_td(k) > 0 ==> c.crypto_held(k) == 0,
@@ -883,6 +892,13 @@ impl Connection {
         c.crx_1.lemma_wf();
         assert forall|k: PacketKind| #[trigger] c.crypto_held(k) <= c.crypto_contiguous_spec(k) - c.crypto_base_spec(k)
             + MAX_CRYPTO_BUFFER by {
+            match k {
+                PacketKind::Initial => {},
+                PacketKind::Handshake => {},
+                PacketKind::OneRtt => {},
+            }
+        }
+        assert forall|k: PacketKind| #[trigger] c.crypto_held(k) <= MAX_CRYPTO_BUFFER by {
             match k {
                 PacketKind::Initial => {},
                 PacketKind::Handshake => {},
@@ -1205,7 +1221,10 @@ impl Connection {
     }
 
     closed spec fn wf_cidq(&self) -> bool {
-        parts::wf_cidq(self.cid_updates@, self.live_i, self.local_cids)
+        &&& parts::wf_cidq(self.cid_updates@, self.live_i, self.local_cids)
+        // `poll_cid_updates`' RemoveTokens are within `cid_poll_bound` (CONN-IMPL): the registered tokens are the
+        // last poll's `used_tokens`, at most `PEER_CID_CAP`.
+        &&& self.tokens_registered@.len() <= PEER_CID_CAP
     }
 
     closed spec fn wf_amp(&self) -> bool {
@@ -2227,6 +2246,9 @@ impl Connection {
         &&& (packets@.len() == 0 && old.phase_spec() is Open ==> (error matches Some((_, h)) && old.gate_spec(path, datagram_len, &h) && old.has_path(path) ==> new.phase_spec() is Closing))
         &&& packets@.len() == 0 && old.phase_spec() is Open ==> (!(error matches Some((_, h))
             && old.gate_spec(path, datagram_len, &h)) ==> new.phase_spec() is Open)
+        // QC6-LIFT (CIMPL-R1, CONN-ACK): the recovery's events, sound, in datagram order and complete (conn/rx_rec.rs).
+        &&& rx_rec_steps(old.rs_view(), new.rs_view(), path, crate::protect::plains_view(packets@), new.now_spec(),
+            old.peer_mad_spec(), new.rx_rec_req(old, path))
     }
 
     /// `poll_transmit`'s postcondition as a relation (design §8.1): its ensures, text unchanged.
@@ -2413,6 +2435,8 @@ impl Connection {
             level,
         ) ==> crypto_drained(new, level)
         &&& old.crypto_end_spec(level) <= old.crypto_base_spec(level) ==> new_out@.len() == 0
+        // QS-G (QSG-G2): the bytes are the level's received stream from the read offset on.
+        &&& new_out@ == crypto_read_bytes(old, level, new_out@.len())
         // The read hands over exactly the bytes its offset passes; no other level's moves.
         &&& new.crypto_kept_but(old, Some(level))
         &&& new.peer_tp_known_spec() == old.peer_tp_known_spec()
@@ -2743,6 +2767,8 @@ impl Connection {
             level,
         ) ==> crypto_drained(new, level)
         &&& old.crypto_end_spec(level) <= old.crypto_base_spec(level) ==> new_out@.len() == 0
+        // QS-G (QSG-G2): the bytes are the level's received stream from the read offset on.
+        &&& new_out@ == crypto_read_bytes(old, level, new_out@.len())
         // The read hands over exactly the bytes its offset passes; no other level's moves.
         &&& new.crypto_kept_but(old, Some(level))
         &&& new.peer_tp_known_spec() == old.peer_tp_known_spec()
@@ -2819,6 +2845,9 @@ impl Connection {
         &&& (packets@.len() == 0 && old.phase_spec() is Open ==> (error matches Some((_, h)) && old.gate_spec(path, datagram_len, &h) && old.has_path(path) ==> new.phase_spec() is Closing))
         &&& packets@.len() == 0 && old.phase_spec() is Open ==> (!(error matches Some((_, h))
             && old.gate_spec(path, datagram_len, &h)) ==> new.phase_spec() is Open)
+        // QC6-LIFT (CIMPL-R1, CONN-ACK): the recovery's events, sound, in datagram order and complete (conn/rx_rec.rs).
+        &&& rx_rec_steps(old.rs_view(), new.rs_view(), path, crate::protect::plains_view(packets@), new.now_spec(),
+            old.peer_mad_spec(), new.rx_rec_req(old, path))
     }
 }
 
