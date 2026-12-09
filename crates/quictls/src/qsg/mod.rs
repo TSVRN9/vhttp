@@ -26,6 +26,7 @@ use tls::api::mem_tls;
 #[cfg(verus_keep_ghost)]
 use crate::compose::lemma_qs_mem_parts;
 
+pub mod apply;
 pub mod cost;
 pub mod feed;
 pub mod inv;

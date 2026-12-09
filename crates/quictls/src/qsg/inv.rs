@@ -366,4 +366,111 @@ pub proof fn lemma_core_read(v0: SpecQuicServer, v1: SpecQuicServer, l: Level, n
     assert(qsg_phase_ok(c, v1.tls));
 }
 
+/// `v_crypto_kept` implies `v_crypto_kept_base`.
+pub proof fn lemma_kept_base_of(c: SpecConn, o: SpecConn)
+    requires
+        c.v_crypto_kept(o),
+    ensures
+        c.v_crypto_kept_base(o),
+{
+    lemma_unfold_v_crypto_kept(c, o);
+    lemma_unfold_v_crypto_kept_g(c, o, 0);
+    lemma_unfold_v_crypto_kept_base(c, o);
+    lemma_unfold_v_crypto_kept_but(c, o, None);
+}
+
+/// `lemma_kept_elim` from `v_crypto_kept_base`, less the transport-parameters frame.
+#[verifier::spinoff_prover]
+pub proof fn lemma_base_elim(c: SpecConn, o: SpecConn)
+    requires
+        c.v_crypto_kept_base(o),
+    ensures
+        c.v_crypto_base_spec(PacketKind::Initial) >= o.v_crypto_base_spec(PacketKind::Initial),
+        c.v_crypto_end_spec(PacketKind::Initial) >= o.v_crypto_end_spec(PacketKind::Initial),
+        forall|p: nat| #[trigger]
+            o.v_crypto_received(PacketKind::Initial, p) ==> c.v_crypto_received(PacketKind::Initial, p),
+        o.v_live(PacketKind::OneRtt) ==> c.v_live(PacketKind::OneRtt),
+        c.v_phase_spec() is Open ==> o.v_phase_spec() is Open,
+        c.v_live(PacketKind::Initial) ==> o.v_live(PacketKind::Initial),
+        c.v_live(PacketKind::Handshake) ==> o.v_live(PacketKind::Handshake),
+        c.v_phase_spec() is Open && c.v_live(PacketKind::Initial) ==> c.v_crypto_base_spec(PacketKind::Initial)
+            == o.v_crypto_base_spec(PacketKind::Initial),
+        c.v_phase_spec() is Open && c.v_live(PacketKind::Handshake) ==> c.v_crypto_base_spec(PacketKind::Handshake)
+            == o.v_crypto_base_spec(PacketKind::Handshake),
+        forall|k: PacketKind| #[trigger] c.v_crypto_held(k) <= o.v_crypto_held(k),
+        forall|k: PacketKind| #[trigger] c.v_crypto_load(k) <= o.v_crypto_load(k),
+        c.v_crypto_backlog() <= o.v_crypto_backlog(),
+{
+    lemma_unfold_v_crypto_kept_base(c, o);
+    lemma_unfold_v_crypto_kept_but(c, o, None);
+    lemma_unfold_v_crypto_kept_bg(c, o, None, 0);
+    lemma_unfold_v_phase_spec(c);
+    lemma_unfold_v_phase_spec(o);
+    lemma_unfold_v_crypto_base_spec(c, PacketKind::Handshake);
+    lemma_unfold_v_crypto_base_spec(o, PacketKind::Handshake);
+    lemma_unfold_v_crypto_base_spec(c, PacketKind::Initial);
+    lemma_unfold_v_crypto_base_spec(o, PacketKind::Initial);
+    assert forall|k: PacketKind| #[trigger] c.v_live(k) == match k {
+        PacketKind::Initial => c.live.live_i,
+        PacketKind::Handshake => c.live.live_h,
+        PacketKind::OneRtt => c.live.complete,
+    } && o.v_live(k) == match k {
+        PacketKind::Initial => o.live.live_i,
+        PacketKind::Handshake => o.live.live_h,
+        PacketKind::OneRtt => o.live.complete,
+    } by {
+        lemma_unfold_v_live(c, k);
+        lemma_unfold_v_live(o, k);
+    }
+    assert(c.v_live(PacketKind::Initial) == c.live.live_i);
+    assert(o.v_live(PacketKind::Initial) == o.live.live_i);
+    assert(c.v_live(PacketKind::Handshake) == c.live.live_h);
+    assert(o.v_live(PacketKind::Handshake) == o.live.live_h);
+    assert(c.v_live(PacketKind::OneRtt) == c.live.complete);
+    assert(o.v_live(PacketKind::OneRtt) == o.live.complete);
+    assert forall|p: nat| #[trigger] o.v_crypto_received(PacketKind::Initial, p) implies c.v_crypto_received(
+        PacketKind::Initial,
+        p,
+    ) by {
+        lemma_unfold_v_crypto_received(c, PacketKind::Initial, p);
+        lemma_unfold_v_crypto_received(o, PacketKind::Initial, p);
+    }
+    assert forall|k: PacketKind| #[trigger] c.v_crypto_held(k) <= o.v_crypto_held(k) by {
+        lemma_unfold_v_crypto_held(c, k);
+        lemma_unfold_v_crypto_held(o, k);
+        lemma_unfold_v_crx_spec(c, k);
+        lemma_unfold_v_crx_spec(o, k);
+    }
+    assert forall|k: PacketKind| #[trigger] c.v_crypto_load(k) <= o.v_crypto_load(k) by {
+        lemma_unfold_v_crypto_load(c, k);
+        lemma_unfold_v_crypto_load(o, k);
+        lemma_unfold_v_crx_spec(c, k);
+        lemma_unfold_v_crx_spec(o, k);
+    }
+}
+
+/// `lemma_core_kept` from `v_crypto_kept_base`: the peer's parameters may appear, while TLS is past its ClientHello
+/// phases.
+#[verifier::spinoff_prover]
+pub proof fn lemma_core_kept_base(v0: SpecQuicServer, v1: SpecQuicServer)
+    requires
+        qsg_core_ok(v0),
+        v1 == (SpecQuicServer { h3s: v1.h3s, keys: v1.keys, ..v0 }),
+        v1.h3s.conn.v_crypto_kept_base(v0.h3s.conn),
+        conn_inv(v1.h3s.conn),
+        spec_rank(v0.tls.hs.phase) <= 1,
+    ensures
+        qsg_core_ok(v1),
+{
+    let c = v1.h3s.conn;
+    let o = v0.h3s.conn;
+    lemma_base_elim(c, o);
+    reveal(qsg_init_ok);
+    reveal(qsg_fed_ok);
+    reveal(qsg_phase_ok);
+    assert(qsg_init_ok(c, v0.level, v0.init_end, v0.fed_i, v0.init_rx));
+    assert(qsg_fed_ok(c, v0.fed_i, v0.fed_h));
+    assert(qsg_phase_ok(c, v0.tls));
+}
+
 } // verus!
