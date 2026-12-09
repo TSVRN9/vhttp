@@ -12,7 +12,7 @@ use super::conn_vocab::{v_complete_close_ok, v_count_ch, v_crypto_drained, v_cry
 use crate::conn::*;
 #[allow(unused_imports)]
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
-use crate::conn::{c_ack, c_dgfix, c_dgram, c_dsome, c_unit, carries_path_frame, covers, frame_in_datagram, has_eliciting_initial, initial_padded, later, one_response_at_most, packets_pns, path_expanded, pns_ok, polled_placed, pto_max, reason_cap, recv_counted, removes_before_adds, tokens_changed, tokens_covered};
+use crate::conn::{c_ack, c_dgfix, c_dgram, c_dsome, c_unit, carries_path_frame, covers, frame_in_datagram, has_eliciting_initial, initial_padded, later, one_response_at_most, packets_pns, path_expanded, pns_ok, polled_placed, pos_lt, pto_max, reason_cap, rec_ack_after, rec_ack_chain, rec_ack_step, rec_acked_batches, recv_counted, removes_before_adds, rx_ev_pos, rx_evs_in_order, rx_frame, rx_rec_chain, rx_rec_complete, rx_rec_ev_ok, rx_rec_steps, tokens_changed, tokens_covered};
 #[allow(unused_imports)]
 use crate::ack::*;
 #[allow(unused_imports)]
@@ -150,6 +150,7 @@ pub open spec fn conn_step_backlog_step(old: SpecConn, new: SpecConn) -> bool {
     // QS-4b (G1): the streams' step and the peer limits (conn/stream_count.rs).
     &&& conn_peer_step(old, new)
     &&& conn_limits_kept(old, new)
+    &&& h3s_events_load(ev_pushed(old.streams.events, new.streams.events)) <= crate::conn::B_PUMP as nat + 1
     // CONN-IF (QC6A2-R10): the recovery pump's progress (conn/rec_view.rs).
     &&& conn_rec_step(old, new)
 }
@@ -419,6 +420,9 @@ pub open spec fn conn_step_on_datagram(
     &&& (packets.len() == 0 && old.v_phase_spec() is Open ==> (error matches Some((_, h)) && old.v_gate_spec(path, datagram_len, h) && old.v_has_path(path) ==> new.v_phase_spec() is Closing))
     &&& packets.len() == 0 && old.v_phase_spec() is Open ==> (!(error matches Some((_, h))
         && old.v_gate_spec(path, datagram_len, h)) ==> new.v_phase_spec() is Open)
+    // QC6-LIFT (CIMPL-R1, CONN-ACK): the recovery's events, sound, in datagram order and complete (conn/rx_rec.rs).
+    &&& rx_rec_steps(old.rs, new.rs, path, packets, new.v_now_spec(),
+        old.v_peer_mad_spec(), new.v_rx_rec_req(old, path))
     // The frame (design §9.10): every field the op never writes.
     &&& frame_on_datagram(old, new)
     // QS-4b (G1): the streams' step and the peer limits (conn/stream_count.rs).

@@ -398,6 +398,8 @@ pub fn decode_pn(largest: Option<u64>, truncated: u64, pn_len: u8) -> (r: u64)
             low == expected % win,
             win >= 256,
     ;
+    // The sum's bounds, stated for the solver (seed fragility, CONN-ACK): `expected <= PN_MAX` and `truncated < 2^32`.
+    assert(expected <= PN_MAX && truncated < 0x1_0000_0000u64);
     let candidate = expected - low + truncated;
     let a = lt_bit(expected, candidate + hwin);
     let b = lt_bit(candidate, 0x4000_0000_0000_0000u64 - win);

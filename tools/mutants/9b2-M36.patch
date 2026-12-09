@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/conn/rx.rs b/crates/quic/src/conn/rx.rs
-index 1a421ac2..b585afff 100644
+index 75ffd53..7e8930d 100644
 --- a/crates/quic/src/conn/rx.rs
 +++ b/crates/quic/src/conn/rx.rs
-@@ -807,7 +807,9 @@ impl Connection {
+@@ -985,7 +985,9 @@ impl Connection {
              self.lemma_path_event(s0, s0.hs_path, AmpEv::Validated);
          }
          let Ghost(c) = self.discard(PacketKind::Initial);

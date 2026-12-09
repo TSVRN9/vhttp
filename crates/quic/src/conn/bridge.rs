@@ -1036,6 +1036,22 @@ pub(super) proof fn lemma_bridge_responses_echoed()
     }
 }
 
+/// `v_rx_rec_req` is `rx_rec_req` on the view.
+#[verifier::spinoff_prover]
+pub(super) proof fn lemma_bridge_rx_rec_req()
+    ensures
+        forall|cn: Connection, old: Connection, path: PathId| #![trigger cn.view_spec().v_rx_rec_req(old.view_spec(), path)] #![trigger cn.rx_rec_req(old, path)] cn.view_spec().v_rx_rec_req(old.view_spec(), path) == cn.rx_rec_req(old, path),
+{
+    lemma_bridge_recv();
+    lemma_bridge_has_path();
+    lemma_bridge_live();
+    assert forall|cn: Connection, old: Connection, path: PathId| #![trigger cn.view_spec().v_rx_rec_req(old.view_spec(), path)] #![trigger cn.rx_rec_req(old, path)] cn.view_spec().v_rx_rec_req(old.view_spec(), path) == cn.rx_rec_req(old, path) by {
+        lemma_unfold_v_rx_rec_req(cn.view_spec(), old.view_spec(), path);
+        assert(cn.view_spec().v_rx_rec_req(old.view_spec(), path).recorded =~= cn.rx_rec_req(old, path).recorded);
+        assert(cn.view_spec().v_rx_rec_req(old.view_spec(), path).validated =~= cn.rx_rec_req(old, path).validated);
+    }
+}
+
 /// `v_same_dcid` is `same_dcid` on the view.
 #[verifier::spinoff_prover]
 pub(super) proof fn lemma_bridge_same_dcid()
@@ -1184,6 +1200,7 @@ pub(super) proof fn lemma_step_backlog_step(old: Connection, new: Connection, r:
         frame_backlog_step(old.view_spec(), new.view_spec()),
         conn_peer_step(old.view_spec(), new.view_spec()),
         conn_limits_kept(old.view_spec(), new.view_spec()),
+        h3s_events_load(ev_pushed(old.view_spec().streams.events, new.view_spec().streams.events)) <= crate::conn::B_PUMP as nat + 1,
         conn_rec_step(old.view_spec(), new.view_spec()),
     ensures
         conn_step_backlog_step(old.view_spec(), new.view_spec()),
@@ -1344,6 +1361,9 @@ pub(super) proof fn lemma_step_on_datagram(old: Connection, new: Connection, pat
     lemma_bridge_has_path();
     lemma_bridge_amp_trace();
     lemma_bridge_gate_spec();
+    lemma_bridge_now_spec();
+    lemma_bridge_peer_mad_spec();
+    lemma_bridge_rx_rec_req();
 }
 
 /// `on_handshake_complete_ensures`'s ensures over the views is `conn_step_on_handshake_complete`.

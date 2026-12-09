@@ -205,7 +205,7 @@ TEXT = [
     ('crate::protect::plains_view(packets@)', 'packets'), ('packets@', 'packets'), (', &h)', ', h)'),
     ('first.dcid@', 'first.dcid'), ('first.scid@', 'first.scid'), ('data@', 'data'), ('alpn@', 'alpn'),
     ('reason@', 'reason'), ('tail@', 'tail'), ('old_out@', 'old_out'), ('new_out@', 'new_out'), ('(d@', '(d'),
-    (' d@', ' d'), ('c.wf() && ', ''),
+    (' d@', ' d'), ('c.wf() && ', ''), ('.rs_view()', '.rs'),
 ]
 # Conjuncts the trait states apart: `wf`/`settled` (ConnApi::wf), an output container's own invariants, the cost
 # (x_conn_<op>, Task 20: every conjunct reading the old `Ghost<nat>` work count `r@`).
@@ -233,6 +233,10 @@ STREAMS_STEP['stream_release'] = ['conn_release_step(old, new, id)', 'conn_limit
 STREAMS_STEP['on_datagram'] = ['conn_peer_step(old, new)', 'conn_limits_kept(old, new)',
                                'h3s_events_load(ev_pushed(old.streams.events, new.streams.events)) <= plains_load(packets)']
 STREAMS_STEP['on_timeout'] = ['conn_peer_step(old, new)']
+# QS-G (G9): backlog_step's delivery queues at most one `Data` event of at most `B_PUMP` bytes (`deliver_some_b`), so
+# its events weigh at most `B_PUMP + 1` (QuicServerG::pump_backlog's cost).
+STREAMS_STEP['backlog_step'] = STREAMS_STEP['backlog_step'] + [
+    'h3s_events_load(ev_pushed(old.streams.events, new.streams.events)) <= crate::conn::B_PUMP as nat + 1']
 STREAMS_STEP['poll_transmit'] = ['conn_peer_step(old, new)']
 # Ruling H34F-R15: poll_stream_events hands the events over and its streams take a `poll_steps` over them (each
 # taken event returns its bytes' credit and lets its stream deliver again), so its frame no longer keeps the streams.
@@ -614,7 +618,11 @@ def bridge_file(vdefs, cdefs, paths, steps=()):
         if n in OPAQUE:
             # an opaque accessor (a caller's rlimit, QT2-R7): its conn body is revealed only here
             o.append('        reveal(%s);' % (('Connection::%s' if method else paths[n] + '%s') % n))
-        o += ['        %s;' % unf, '    }', '}', '']
+        o.append('        %s;' % unf)
+        # a value holding closures (`rx_rec_req`): each closure field equal by extensionality
+        for f in re.findall(r'(\w+): \|\w+: [^|]+\|', '\n'.join(body) if isinstance(body, list) else body):
+            o.append('        assert(%s.%s =~= %s.%s);' % (lhs, f, rhs, f))
+        o += ['    }', '}', '']
     o += list(steps)
     o.append('} // verus!')
     return '\n'.join(o) + '\n'

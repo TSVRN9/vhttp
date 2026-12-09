@@ -1357,6 +1357,8 @@ impl Connection {
             Connection::rs_kept(*old(self), *final(self)),
             final(self).streams == old(self).streams,
             final(self).events == old(self).events,
+            // QC6-LIFT (CONN-ACK).
+            Connection::rx_quiet(*old(self), *final(self)),
     {
         proof { reveal(parts::wf_parts); reveal(Connection::moved_cids); }
         if !self.complete {
@@ -1457,6 +1459,10 @@ impl Connection {
             // QS-4b (G1): the head stream's delivery is a step (`conn_peer_step`), the peer limits kept.
             conn_peer_step(old(self).view_spec(), final(self).view_spec()),
             conn_limits_kept(old(self).view_spec(), final(self).view_spec()),
+            // QS-G (G9): the events queued weigh at most the pump's budget plus one (one `Data` event of at most
+            // `B_PUMP` bytes, `Streams::deliver_some_b`).
+            h3s_events_load(ev_pushed(old(self).view_spec().streams.events, final(self).view_spec().streams.events))
+                <= B_PUMP as nat + 1,
             // CONN-IF (QC6A2-R10): the recovery pump's progress, strict while it has a backlog.
             conn_rec_step(old(self).view_spec(), final(self).view_spec()),
             final(self).rec_measure_spec() <= old(self).rec_measure_spec(),
@@ -1858,6 +1864,7 @@ impl Connection {
             ).rx_measure(),
             old(bud).n() - final(bud).n() <= c_bstep(),
             Connection::streams_delivered(*old(self), *final(self)),
+            Connection::ev_load(*old(self), *final(self)) <= B_PUMP as nat + 1,
             final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
             final(self).rec_w() <= old(self).rec_w(),
@@ -1895,6 +1902,8 @@ impl Connection {
             old(self).stream_backlog() ==> final(self).rx_measure() < old(self).rx_measure(),
             old(bud).n() - final(bud).n() <= c_dsome(),
             Connection::streams_delivered(*old(self), *final(self)),
+            // QS-G (G9): the events queued weigh at most the pump's budget plus one.
+            Connection::ev_load(*old(self), *final(self)) <= B_PUMP as nat + 1,
             final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
     {
@@ -1908,6 +1917,9 @@ impl Connection {
         proof {
             Connection::lemma_streams_conn(o, *self);
             Connection::lemma_ev_plain(o, *self);
+            if o.streams is None {
+                crate::streams::lemma_ev_load_none(o.events@);
+            }
         }
     }
 

@@ -76,7 +76,7 @@ DIRS = ['crates/byteq/src']
 BUDGET_PARAM = 'Tracked<&mut Budget>'
 # Per-fn files: only their cost-carrying fns (an exec fn returning a Ghost<nat>) and the callers of one are checked, by
 # the callee-cost rules; their whiles and other fns are not this gate's (9b2 fix round 1, I6).
-PERFN = (['crates/quic/src/conn/%s.rs' % m for m in ('mod', 'accept', 'app', 'cids', 'close', 'getters', 'helpers', 'log', 'pieces', 'poll', 'rx',
+PERFN = (['crates/quic/src/conn/%s.rs' % m for m in ('mod', 'accept', 'api_impl', 'app', 'cids', 'close', 'getters', 'helpers', 'log', 'pieces', 'poll', 'rx',
                                                        'rx_frames', 'timers', 'tls', 'tx_build', 'tx_close', 'tx_collect', 'tx_commit', 'tx_spec')]
          + ['crates/quic/src/pipeline.rs']
          + ['crates/quictls/src/server/%s.rs' % m for m in ('mod', 'accept', 'receive', 'backlog', 'app', 'glue', 'parts', 'test_support')])

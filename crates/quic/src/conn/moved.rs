@@ -120,4 +120,49 @@ impl Connection {
     }
 }
 
+impl Connection {
+    /// `on_datagram_b`'s frame (G2): the fields a datagram never writes (ConnApi's `frame_on_datagram`).
+    #[verifier::opaque]
+    pub(super) open(super) spec fn dgram_frame(o: Connection, c: Connection) -> bool {
+        &&& c.hs_path == o.hs_path
+        &&& c.local_tp == o.local_tp
+        &&& c.peer_tp == o.peer_tp
+        &&& c.probe_i == o.probe_i
+        &&& c.probe_h == o.probe_h
+        &&& c.probe_1 == o.probe_1
+        &&& c.complete == o.complete
+        &&& c.tokens_registered == o.tokens_registered
+        &&& c.out_log == o.out_log
+        &&& c.polled == o.polled
+    }
+
+    pub(super) proof fn lemma_dgram_frame_refl(a: Connection)
+        ensures
+            Connection::dgram_frame(a, a),
+    {
+        reveal(Connection::dgram_frame);
+    }
+
+    /// The fields of the frame the recovery events read: the peer's max_ack_delay and the handshake path.
+    pub(super) proof fn lemma_dgram_frame_keys(a: Connection, b: Connection)
+        requires
+            Connection::dgram_frame(a, b),
+        ensures
+            b.peer_tp == a.peer_tp,
+            b.hs_path == a.hs_path,
+    {
+        reveal(Connection::dgram_frame);
+    }
+
+    pub(super) proof fn lemma_dgram_frame_trans(a: Connection, b: Connection, c: Connection)
+        requires
+            Connection::dgram_frame(a, b),
+            Connection::dgram_frame(b, c),
+        ensures
+            Connection::dgram_frame(a, c),
+    {
+        reveal(Connection::dgram_frame);
+    }
+}
+
 } // verus!

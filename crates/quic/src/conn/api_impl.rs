@@ -1,0 +1,307 @@
+//! `impl ConnApi for Connection`: each method forwards to its budgeted twin and lifts its postcondition to the view
+//! through the generated bridge (`lemma_step_<op>`).
+use vstd::prelude::*;
+
+use super::*;
+use super::bridge::*;
+use super::api_lemmas::*;
+use crate::api::conn::*;
+use crate::api::cost::*;
+use crate::api_spec::conn_view::*;
+use crate::api_spec::conn_vocab::*;
+use crate::api_spec::conn_step::*;
+#[cfg(verus_keep_ghost)]
+use crate::api_spec::conn_api::next_timeout_ok;
+#[cfg(verus_keep_ghost)]
+use crate::protect::{error_view, plains_view};
+
+verus! {
+
+impl ConnApi for Connection {
+    closed spec fn view(&self) -> SpecConn {
+        self.view_spec()
+    }
+
+    closed spec fn wf(&self) -> bool {
+        Connection::wf(self) && self.settled() && self.budgeted()
+    }
+
+    // CONN-MEM's `Connection::mem_len` replaces this in the `Merge phase-sc-connmem` commit (0 makes the memory bound vacuous).
+    // SC-STUB: sc-mem-parts-fields
+    closed spec fn mem_len(&self) -> nat {
+        0
+    }
+
+    proof fn lemma_wf(&self) {
+        lemma_conn_inv(*self);
+        lemma_conn_cost_values();
+    }
+
+    fn accept(
+        first: &PlainPacket,
+        datagram_len: usize,
+        path: PathId,
+        now: u64,
+        rand: &[u8; RAND_LEN],
+        local_tp: &TransportParams,
+        Tracked(b): Tracked<&mut Budget>,
+    ) -> (r: Option<Self>) {
+        proof { lemma_conn_cost_values(); lemma_api_costs(); }
+        let r = Connection::accept_b(first, datagram_len, path, now, rand, local_tp, Tracked(b));
+        proof { lemma_step_accept(first, datagram_len, path, now, rand, local_tp, r); }
+        r
+    }
+
+    fn on_datagram(
+        &mut self,
+        path: PathId,
+        datagram_len: usize,
+        packets: Vec<PlainPacket>,
+        error: Option<(u64, PlainPacket)>,
+        now: u64,
+        rand: &[u8; RAND_LEN],
+        Tracked(b): Tracked<&mut Budget>,
+    ) {
+        proof { lemma_conn_cost_values(); lemma_api_costs(); }
+        let ghost o = *self;
+        let ghost pk = packets;
+        let ghost er = error;
+        self.on_datagram_b(path, datagram_len, packets, error, now, rand, Tracked(b));
+        proof { lemma_step_on_datagram(o, *self, path, datagram_len, pk, er, now, rand, Ghost(0)); }
+    }
+
+    fn poll_transmit(&mut self, now: u64, Tracked(b): Tracked<&mut Budget>) -> (r: Option<OutDatagram>) {
+        proof { lemma_conn_cost_values(); lemma_tx_fits(); }
+        let ghost o = *self;
+        let r = self.poll_transmit_b(now, Tracked(b));
+        proof { lemma_step_poll_transmit(o, *self, now, r); }
+        r
+    }
+
+    fn next_timeout(&self, Tracked(b): Tracked<&mut Budget>) -> (r: Option<u64>) {
+        let r = Connection::next_timeout(self);
+        proof {
+            lemma_bridge_timers_cover();
+            lemma_bridge_rec_armed();
+            lemma_bridge_timers_later();
+            lemma_bridge_acks_later();
+        }
+        r
+    }
+
+    fn on_timeout(&mut self, now: u64, rand: &[u8; RAND_LEN], Tracked(b): Tracked<&mut Budget>) {
+        proof { lemma_conn_cost_values(); lemma_api_costs(); }
+        let ghost o = *self;
+        self.on_timeout_b(now, rand, Tracked(b));
+        proof { lemma_step_on_timeout(o, *self, now, rand); }
+    }
+
+    fn crypto_read(&mut self, level: PacketKind, max: u64, out: &mut CapVec<u8>, Tracked(b): Tracked<&mut Budget>) {
+        proof { lemma_conn_cost_values(); lemma_bridge_crypto_read_len(); }
+        let ghost o = *self;
+        let ghost oo = *out;
+        self.crypto_read_b(level, max, out, Tracked(b));
+        proof { lemma_step_crypto_read(o, *self, level, max, oo, *out, Ghost(0)); }
+    }
+
+    fn crypto_write(&mut self, level: PacketKind, data: &[u8], Tracked(b): Tracked<&mut Budget>) {
+        proof { lemma_conn_cost_values(); self.lemma_crypto_cap_le(level); }
+        let ghost o = *self;
+        self.crypto_write_b(level, data, Tracked(b));
+        proof { lemma_step_crypto_write(o, *self, level, data); }
+    }
+
+    fn crypto_drop(&mut self, Tracked(b): Tracked<&mut Budget>) {
+        proof { lemma_conn_cost_values(); lemma_bridge_phase_spec(); }
+        let ghost o = *self;
+        self.crypto_drop_b(Tracked(b));
+        proof {
+            lemma_bridge_rx_measure();
+            lemma_bridge_out_log();
+            lemma_bridge_phase_spec();
+            lemma_bridge_close_spec();
+            lemma_bridge_live();
+            lemma_bridge_crypto_end_spec();
+            lemma_bridge_crypto_received();
+            lemma_bridge_crypto_kept();
+            lemma_bridge_crypto_drained();
+            lemma_bridge_crypto_held();
+        }
+    }
+
+    fn on_peer_params(&mut self, tp: &TransportParams, now: u64, Tracked(b): Tracked<&mut Budget>) {
+        let ghost o = *self;
+        Connection::on_peer_params(self, tp, now);
+        proof { lemma_step_on_peer_params(o, *self, tp, now); }
+    }
+
+    fn on_handshake_complete(
+        &mut self,
+        alpn: &[u8],
+        now: u64,
+        rand: &[u8; RAND_LEN],
+        Tracked(b): Tracked<&mut Budget>,
+    ) {
+        proof { lemma_conn_cost_values(); lemma_api_costs(); }
+        let ghost o = *self;
+        self.on_handshake_complete_b(alpn, now, rand, Tracked(b));
+        proof { lemma_step_on_handshake_complete(o, *self, alpn, now, rand, Ghost(0)); }
+    }
+
+    fn on_tls_alert(&mut self, alert: u8, now: u64, Tracked(b): Tracked<&mut Budget>) {
+        let ghost o = *self;
+        Connection::on_tls_alert(self, alert, now);
+        proof { lemma_step_on_tls_alert(o, *self, alert, now); }
+    }
+
+    fn stream_write(&mut self, id: u64, data: &[u8], fin: bool, Tracked(b): Tracked<&mut Budget>) -> (r: Result<
+        usize,
+        (),
+    >) {
+        proof { lemma_conn_cost_values(); lemma_api_costs(); self.lemma_write_cap_le(id); }
+        let ghost o = *self;
+        let r = self.stream_write_b(id, data, fin, Tracked(b));
+        proof { lemma_step_stream_write(o, *self, id, data, fin, r); }
+        r
+    }
+
+    fn stream_reset(&mut self, id: u64, code: u64, Tracked(b): Tracked<&mut Budget>) {
+        proof { lemma_conn_cost_values(); lemma_api_costs(); }
+        let ghost o = *self;
+        self.stream_reset_b(id, code, Tracked(b));
+        proof { lemma_step_stream_reset(o, *self, id, code); }
+    }
+
+    fn stream_release(&mut self, id: u64, Tracked(b): Tracked<&mut Budget>) {
+        proof { lemma_conn_cost_values(); lemma_api_costs(); }
+        let ghost o = *self;
+        self.stream_release_b(id, Tracked(b));
+        proof { lemma_step_stream_release(o, *self, id); }
+    }
+
+    fn stream_stop_sending(&mut self, id: u64, code: u64, Tracked(b): Tracked<&mut Budget>) {
+        let ghost o = *self;
+        Connection::stream_stop_sending(self, id, code);
+        proof { lemma_step_stream_stop_sending(o, *self, id, code); }
+    }
+
+    fn poll_stream_events(&mut self, Tracked(b): Tracked<&mut Budget>) -> (r: CapVec<StreamEvent>) {
+        proof { lemma_api_costs(); lemma_bridge_events_spec(); }
+        self.poll_stream_events_b(Tracked(b))
+    }
+
+    fn poll_cid_updates(&mut self, Tracked(b): Tracked<&mut Budget>) -> (r: CapVec<CidUpdate>) {
+        proof { lemma_api_costs(); lemma_bridge_updates_spec(); }
+        self.poll_cid_updates_b(Tracked(b))
+    }
+
+    fn on_reset_candidate(&mut self, tail: &[u8; 16], now: u64, Tracked(b): Tracked<&mut Budget>) {
+        let ghost o = *self;
+        Connection::on_reset_candidate(self, tail, now);
+        proof { lemma_step_on_reset_candidate(o, *self, tail, now); }
+    }
+
+    fn close(&mut self, code: u64, app: bool, reason: &[u8], now: u64, Tracked(b): Tracked<&mut Budget>) {
+        let ghost o = *self;
+        Connection::close(self, code, app, reason, now);
+        proof { lemma_step_close(o, *self, code, app, reason, now); }
+    }
+
+    fn has_backlog(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool) {
+        proof { lemma_bridge_phase_spec(); lemma_bridge_stream_backlog(); lemma_bridge_td_pending(); self.lemma_rec_view(); }
+        (matches!(self.phase(), Phase::Open) && self.has_stream_backlog()) || self.teardown_pending()
+            || self.has_rec_backlog()
+    }
+
+    fn backlog_step(&mut self, Tracked(b): Tracked<&mut Budget>) {
+        proof { lemma_conn_cost_values(); lemma_bstep_fits(); }
+        let ghost o = *self;
+        self.backlog_step_b(Tracked(b));
+        proof { lemma_step_backlog_step(o, *self, Ghost(0)); }
+    }
+
+    fn retire(&mut self, Tracked(b): Tracked<&mut Budget>) {
+        proof { lemma_conn_cost_values(); lemma_api_costs(); }
+        let ghost o = *self;
+        self.discard_closed_b(Tracked(b));
+        proof { lemma_step_discard_closed(o, *self, Ghost(0)); }
+    }
+
+    fn drop_empty(self, Tracked(b): Tracked<&mut Budget>) {
+    }
+
+    fn largest_pn(&self, k: PacketKind, Tracked(b): Tracked<&mut Budget>) -> (r: Option<u64>) {
+        proof { lemma_bridge_recv(); }
+        Connection::largest_pn(self, k)
+    }
+
+    fn phase(&self, Tracked(b): Tracked<&mut Budget>) -> (r: Phase) {
+        proof { lemma_bridge_phase_spec(); }
+        Connection::phase(self)
+    }
+
+    fn is_closed(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool) {
+        proof { lemma_bridge_phase_spec(); }
+        Connection::is_closed(self)
+    }
+
+    fn is_live(&self, k: PacketKind, Tracked(b): Tracked<&mut Budget>) -> (r: bool) {
+        proof { lemma_bridge_live(); }
+        Connection::is_live(self, k)
+    }
+
+    fn handshake_complete(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool) {
+        proof { lemma_bridge_live(); }
+        Connection::handshake_complete(self)
+    }
+
+    fn now(&self, Tracked(b): Tracked<&mut Budget>) -> (r: u64) {
+        proof { lemma_bridge_now_spec(); }
+        Connection::now(self)
+    }
+
+    fn crypto_end(&self, k: PacketKind, Tracked(b): Tracked<&mut Budget>) -> (r: u64) {
+        proof { lemma_bridge_crypto_end_spec(); }
+        Connection::crypto_end(self, k)
+    }
+
+    fn crypto_base(&self, k: PacketKind, Tracked(b): Tracked<&mut Budget>) -> (r: u64) {
+        proof { lemma_bridge_crypto_base_spec(); }
+        Connection::crypto_base(self, k)
+    }
+
+    fn crypto_unread(&self, level: PacketKind, Tracked(b): Tracked<&mut Budget>) -> (r: u64) {
+        proof { lemma_bridge_crypto_base_spec(); lemma_bridge_crypto_contiguous_spec(); }
+        Connection::crypto_unread(self, level)
+    }
+
+    fn client_scid_len(&self, Tracked(b): Tracked<&mut Budget>) -> (r: usize) {
+        proof { lemma_bridge_client_scid_spec(); }
+        Connection::client_scid_len(self)
+    }
+
+    fn local_params(&self, Tracked(b): Tracked<&mut Budget>) -> (r: &TransportParams) {
+        Connection::local_params(self)
+    }
+
+    fn peer_uni_limit(&self, Tracked(b): Tracked<&mut Budget>) -> (r: Option<u64>) {
+        Connection::peer_uni_limit(self)
+    }
+
+    fn path_state(&self, q: PathId, Tracked(b): Tracked<&mut Budget>) -> (r: Option<PathState>) {
+        proof { lemma_bridge_has_path(); }
+        Connection::path_state(self, q)
+    }
+
+    fn teardown_pending(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool) {
+        proof { lemma_bridge_td_pending(); }
+        Connection::teardown_pending(self)
+    }
+
+    fn has_stream_backlog(&self, Tracked(b): Tracked<&mut Budget>) -> (r: bool) {
+        proof { lemma_bridge_stream_backlog(); }
+        Connection::has_stream_backlog(self)
+    }
+}
+
+} // verus!
