@@ -33,7 +33,17 @@ use quic::api_spec::conn_vocab::unfold::lemma_unfold_v_events_spec;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::conn_step::conn_step_backlog_step;
 #[cfg(verus_keep_ghost)]
-use quic::api_spec::h3s_compose::{h3s_step_pump, h3s_step_refeed};
+use quic::api_spec::h3s_compose::{h3s_conn_only, h3s_step_pump, h3s_step_refeed};
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::h3s_ensures::{v_fed, v_one_call};
+use quic::api_spec::h3s_view::SpecH3Server;
+#[cfg(verus_keep_ghost)]
+use quic::h3_server_api::h3s_start_ok;
+#[cfg(verus_keep_ghost)]
+use quic::api::conn::conn_step_crypto_drop;
+use quic::recv_stream::SpecStreamEvent;
+use h3::api_spec::h3_view::SpecH3;
+use h3::conn::Output;
 #[cfg(verus_keep_ghost)]
 use quic::conn::{conn_rec_kept, v_rec_backlog, v_rec_measure};
 #[cfg(verus_keep_ghost)]
@@ -318,8 +328,24 @@ pub proof fn lemma_ledger_pump(e: nat, n: nat)
     assert(x_settle(l) == 0x203aaf000 + 0x919000 * l);
 }
 
+/// A closed h3 fed any events is left as it is (G13: `v_one_call` of a closed h3 changes nothing).
+pub proof fn lemma_fed_closed(h0: SpecH3, evs: Seq<SpecStreamEvent>, h1: SpecH3)
+    requires
+        v_fed(h0, evs, h1),
+        h0.closed,
+    ensures
+        h1 == h0,
+    decreases evs.len(),
+{
+    if evs.len() > 0 {
+        let (hm, o0, o1) = choose|hm: SpecH3, o0: Seq<Output>, o1: Seq<Output>|
+            #[trigger] v_one_call(hm, h1, evs.last(), o0, o1) && v_fed(h0, evs.drop_last(), hm);
+        lemma_fed_closed(h0, evs.drop_last(), hm);
+    }
+}
+
 /// What `settle` leaves of the measure (G12, G13): the recovery's weight does not rise, and a closed h3 on a
-/// connection no longer Open is left as it is.
+/// connection no longer Open is left as it is (h3 does not start there, and a started one is fed as `v_fed`).
 pub proof fn lemma_settle_meas(v3: SpecQuicServer, v4: SpecQuicServer, ev: Seq<AppEvent>)
     requires
         qs_ensures_settle(v3, v4, Seq::empty(), ev),
@@ -327,12 +353,14 @@ pub proof fn lemma_settle_meas(v3: SpecQuicServer, v4: SpecQuicServer, ev: Seq<A
         v_rec_measure(v4.h3s.conn) <= v_rec_measure(v3.h3s.conn),
         !(v3.h3s.conn.v_phase_spec() is Open) && v3.h3s.h3.closed ==> v4.h3s.h3 == v3.h3s.h3,
 {
-    let m = choose|m: quic::api_spec::h3s_view::SpecH3Server| #[trigger] h3s_step_pump(v3.h3s, m, Seq::empty(), ev)
-        && quic::h3_server_api::h3s_start_ok(v3.h3s, m) && (v4.h3s == m || !(m.conn.v_phase_spec() is Open)
-        && quic::api::conn::conn_step_crypto_drop(m.conn, v4.h3s.conn) && quic::api_spec::h3s_compose::h3s_conn_only(
-        m, v4.h3s));
+    let m = choose|m: SpecH3Server| #[trigger] h3s_step_pump(v3.h3s, m, Seq::empty(), ev) && h3s_start_ok(v3.h3s, m)
+        && (v4.h3s == m || !(m.conn.v_phase_spec() is Open) && conn_step_crypto_drop(m.conn, v4.h3s.conn)
+        && h3s_conn_only(m, v4.h3s));
     reveal(h3s_step_pump);
     reveal(conn_rec_kept);
+    if !(v3.h3s.conn.v_phase_spec() is Open) && v3.h3s.h3.closed && v3.h3s.started {
+        lemma_fed_closed(v3.h3s.h3, event_views(v3.h3s.conn.v_events_spec()), m.h3);
+    }
 }
 
 /// `pump_drain`'s outcome from `v0`.
