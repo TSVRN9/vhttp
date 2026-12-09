@@ -42,6 +42,7 @@ use crate::datagram::{PathId, PlainPacket};
 use crate::datagram::plain_wf;
 use crate::h3_server_api::*;
 use crate::h3s_event::*;
+use wire::varint::VARINT_MAX;
 use crate::h3s_g1::*;
 use crate::h3s_glue::*;
 use crate::h3s_pend::*;
@@ -496,6 +497,154 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             lemma_pump_core_le(h3s_pending_events(self.view()), self.mem_len());
         }
         self.pump_core(Tracked(b))
+    }
+}
+
+/// `on_datagram`'s and `on_timeout`'s pump runs within their share: a load no larger than the share's.
+proof fn lemma_core_mono(l0: nat, l1: nat, n: nat)
+    requires
+        l1 <= l0,
+    ensures
+        x_pump_core(l1) <= x_h3s_pump(l0, n),
+{
+    lemma_pump_core_le(l0, n);
+    assert(0x50_0000 * l1 <= 0x50_0000 * l0) by (nonlinear_arith)
+        requires l1 <= l0;
+}
+
+impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
+    /// `Connection::on_datagram` on the opened packets, then `pump`.
+    #[verifier::spinoff_prover]
+    pub fn on_datagram(
+        &mut self,
+        path: PathId,
+        datagram_len: usize,
+        packets: Vec<PlainPacket>,
+        error: Option<(u64, PlainPacket)>,
+        now: u64,
+        rand: &[u8; RAND_LEN],
+        Tracked(b): Tracked<&mut Budget>,
+    ) -> (r: CapVec<AppEvent>)
+        requires
+            old(self).wf(),
+            forall|i: int| 0 <= i < packets@.len() ==> plain_wf(#[trigger] packets@[i]@),
+            error matches Some((c, h)) ==> c <= VARINT_MAX && plain_wf(h@),
+            old(b).n() >= x_h3s_bytes(plains_load(plains_view(packets@)), old(self).mem_len()) + x_h3s_pump(
+                h3s_pending_events(old(self).view()) + plains_load(plains_view(packets@)),
+                old(self).mem_len(),
+            ),
+        ensures
+            final(self).wf(),
+            r.wf(),
+            h3s_step_on_datagram(
+                old(self).view(),
+                final(self).view(),
+                path,
+                datagram_len,
+                plains_view(packets@),
+                h3s_err_view(error),
+                now,
+                rand@,
+                Seq::empty(),
+                r@,
+            ),
+            pq_call(old(self).view().pending, final(self).view().pending),
+            old(b).n() - final(b).n() <= x_h3s_bytes(plains_load(plains_view(packets@)), old(self).mem_len())
+                + x_h3s_pump(
+                h3s_pending_events(old(self).view()) + plains_load(plains_view(packets@)),
+                old(self).mem_len(),
+            ),
+    {
+        let ghost v0 = self.view();
+        let ghost c0 = v0.conn;
+        let ghost pv = plains_view(packets@);
+        let ghost ev = h3s_err_view(error);
+        let ghost n0 = self.mem_len();
+        proof {
+            lemma_conn_le_glue(plains_load(pv), self.mem_len());
+            assert(error_view(error) == ev);
+        }
+        self.conn.on_datagram(path, datagram_len, packets, error, now, rand, Tracked(b));
+        let ghost c1 = self.conn.view();
+        proof {
+            self.conn.lemma_wf();
+            lemma_rx_step_of(c0, c1);
+            lemma_g_step(c0, c1, self.h3.view(), self.es@, self.pend.view());
+            lemma_events_on_datagram(c0, c1, path, datagram_len, pv, ev, now, rand@);
+        }
+        self.es = Ghost(h3s_es_next(c0, c1, self.es@));
+        let ghost vm = self.view();
+        proof {
+            lemma_core_mono(h3s_pending_events(v0) + plains_load(pv), h3s_pending_events(vm), n0);
+        }
+        let r = self.pump_core(Tracked(b));
+        proof {
+            let v1 = self.view();
+            reveal(h3s_step_pump);
+            reveal(h3s_step_on_datagram);
+            assert(h3s_conn_only(v0, vm));
+            assert(h3s_on_datagram_mid(v0, vm, v1, path, datagram_len, pv, ev, now, rand@, Seq::empty(), r@));
+        }
+        r
+    }
+
+    /// `Connection::on_timeout`, then `pump`.
+    #[verifier::spinoff_prover]
+    pub fn on_timeout(&mut self, now: u64, rand: &[u8; RAND_LEN], Tracked(b): Tracked<&mut Budget>) -> (r: CapVec<
+        AppEvent,
+    >)
+        requires
+            old(self).wf(),
+            old(b).n() >= x_h3s_call(old(self).mem_len()) + x_h3s_pump(
+                h3s_pending_events(old(self).view()),
+                old(self).mem_len(),
+            ),
+        ensures
+            final(self).wf(),
+            r.wf(),
+            h3s_step_on_timeout(old(self).view(), final(self).view(), now, rand@, Seq::empty(), r@),
+            pq_call(old(self).view().pending, final(self).view().pending),
+            old(b).n() - final(b).n() <= x_h3s_call(old(self).mem_len()) + x_h3s_pump(
+                h3s_pending_events(old(self).view()),
+                old(self).mem_len(),
+            ),
+    {
+        let ghost v0 = self.view();
+        let ghost c0 = v0.conn;
+        let ghost n0 = self.mem_len();
+        proof {
+            lemma_conn_le_glue(0, self.mem_len());
+        }
+        self.conn.on_timeout(now, rand, Tracked(b));
+        let ghost c1 = self.conn.view();
+        proof {
+            self.conn.lemma_wf();
+            lemma_rx_step_of(c0, c1);
+            lemma_g_step(c0, c1, self.h3.view(), self.es@, self.pend.view());
+            lemma_unfold_v_events_spec(c0);
+            lemma_unfold_v_events_spec(c1);
+        }
+        self.es = Ghost(h3s_es_next(c0, c1, self.es@));
+        let ghost vm = self.view();
+        proof {
+            lemma_core_mono(h3s_pending_events(v0), h3s_pending_events(vm), n0);
+        }
+        let r = self.pump_core(Tracked(b));
+        proof {
+            let v1 = self.view();
+            let c2 = v1.conn;
+            reveal(h3s_step_pump);
+            reveal(h3s_step_on_timeout);
+            assert(h3s_conn_only(v0, vm));
+            lemma_keeps_later_timers(c2, c1, now);
+            lemma_crypto_kept_trans(c2, c1, c0);
+            assert(v_drained_kept(c2, c0)) by {
+                assert forall|k: PacketKind| #[trigger] v_crypto_drained(c0, k) implies v_crypto_drained(c2, k) by {
+                    assert(v_crypto_drained(c1, k));
+                }
+            }
+        }
+        r
     }
 }
 
