@@ -483,6 +483,7 @@ impl Connection {
             old(self).wf(),
             old(self).paths.has(q),
         ensures
+            Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
             final(self).pend == old(self).pend,
             *final(self) == (Connection { paths: final(self).paths, ..*old(self) }),
@@ -507,6 +508,7 @@ impl Connection {
         // facts below, in `lemma_kept_steps` and in `lemma_path_timers`. The DCID and frame facts are the lemmas'.
         hide(kept);
         hide(path_frames_ok);
+        proof { reveal(Connection::tx_frame); }
         let ghost s0 = *self;
         let mut fs: Vec<Frame> = Vec::new();
         proof {
@@ -839,6 +841,7 @@ impl Connection {
             !expand ==> old(self).path_packet_len(q, pn_len as nat) <= old(self).paths.budget_spec(q),
             old(self).paths.mtu_failed_spec(q) ==> expand,
         ensures
+            Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
             final(self).pend == old(self).pend,
             final(self).polled@.len() == 0,
@@ -857,6 +860,7 @@ impl Connection {
             final(self).budgeted() == old(self).budgeted(),
             Connection::streams_cut(*old(self), *final(self)),
     {
+        proof { reveal(Connection::tx_frame); }
         proof { reveal(parts::wf_parts); }
         let ghost s0 = *self;
         let fs = self.take_path_frames(q, expand, now);
@@ -957,6 +961,7 @@ impl Connection {
             old(self).polled@.len() == 0,
             old(self).tx_kept(o),
         ensures
+            Connection::tx_frame(*old(self), *final(self)),
             r is None ==> final(self).now == old(self).now,
             final(self).wf(),
             final(self).settled(),
@@ -980,6 +985,7 @@ impl Connection {
             final(self).budgeted() == old(self).budgeted(),
             Connection::streams_cut(*old(self), *final(self)),
     {
+        proof { reveal(Connection::tx_frame); }
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         let ghost s0 = *self;
         proof {
@@ -1324,6 +1330,7 @@ impl Connection {
             old(self).rs matches Some(r) ==> r.wf() && r.store(k).next_pn_spec() == old(self).sent(k).next_pn_spec(),
             old(self).sent(k).next_pn_spec() <= next <= PN_MAX,
         ensures
+            Connection::tx_frame(*old(self), *final(self)),
             *final(self) == (Connection { rs: final(self).rs, ..*old(self) }),
             (final(self).rs is Some) == (old(self).rs is Some),
             final(self).rs matches Some(r) ==> {
@@ -1339,6 +1346,7 @@ impl Connection {
                     < old(self).sent(k).next_pn_spec()
             },
     {
+        proof { reveal(Connection::tx_frame); }
         proof {
             if let Some(r) = old(self).rs {
                 r.lemma_wf();
@@ -1427,12 +1435,15 @@ impl Connection {
             final(self).budgeted() == old(self).budgeted(),
             Connection::streams_tx(*old(self), *final(self)),
             conn_peer_step(old(self).view_spec(), final(self).view_spec()),
+            // The frame (G2).
+            crate::api_spec::conn_step::frame_poll_transmit(old(self).view_spec(), final(self).view_spec()),
     {
         // QC6CUT5-R4: a probe owed has its record slots before the datagram is built.
         self.free_room_b(Tracked(bud));
         let ghost m = *self;
         let r = self.poll_transmit_body_b(now, Tracked(bud));
         proof {
+            reveal(Connection::tx_frame);
             Connection::lemma_freed_tx(*old(self), m, *self, now, r);
             Connection::lemma_conn_tx(*old(self), *self);
         }
@@ -1470,6 +1481,7 @@ impl Connection {
             *old(pad) ==> can_pad,
             old(bud).n() >= c_tx_pkt(k),
         ensures
+            Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
             final(self).settled(),
             final(self).out_log() == old(self).out_log(),
@@ -1502,6 +1514,7 @@ impl Connection {
     {
         // The streams' relation passes through unopened (rlimit).
         hide(Connection::streams_tx);
+        proof { reveal(Connection::tx_frame); }
         proof { reveal(parts::wf_parts); }
         let ghost s = d@.packets;
         proof {
@@ -1597,6 +1610,7 @@ impl Connection {
             !*old(pad),
             old(bud).n() >= c_tx_pkts(),
         ensures
+            Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
             final(self).settled(),
             final(self).out_log() == old(self).out_log(),
@@ -1621,6 +1635,7 @@ impl Connection {
             final(self).budgeted() == old(self).budgeted(),
             Connection::streams_tx(*old(self), *final(self)),
     {
+        proof { reveal(Connection::tx_frame); }
         let ghost s00 = *self;
         proof {
             self.lemma_tx_same(s00, now);
@@ -1700,6 +1715,7 @@ impl Connection {
             forall|k: PacketKind| #[trigger] old(self).live(k) ==> old(self).sent(k).next_pn_spec() < PN_MAX,
             old(bud).n() >= c_tx_pkts(),
         ensures
+            Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
             final(self).settled(),
             final(self).out_log() == match r {
@@ -1725,6 +1741,7 @@ impl Connection {
     {
         proof { reveal(parts::wf_parts); }
         let ghost s00 = *self;
+        proof { Connection::lemma_tx_frame_refl(s00); }
         proof {
             self.lemma_tx_same(s00, now);
         }
@@ -1806,6 +1823,7 @@ impl Connection {
         let ghost c = *self;
         self.commit_datagram(q, &d);
         proof {
+            Connection::lemma_tx_frame_trans(s00, c, *self);
             Connection::lemma_stx_cut(c, *self);
             Connection::lemma_stx_trans(*old(self), c, *self);
             self.lemma_only_logged(c);
@@ -1832,6 +1850,7 @@ impl Connection {
             forall|k: PacketKind| #[trigger] o.live(k) ==> o.sent(k).next_pn_spec() < PN_MAX,
             old(bud).n() >= c_tx_pkts(),
         ensures
+            Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
             final(self).settled(),
             final(self).out_log() == match r {
@@ -1901,6 +1920,7 @@ impl Connection {
         }
         let r = self.data_datagram_b(now, Ghost(o), Tracked(bud));
         proof {
+            Connection::lemma_tx_frame_trans(s0, s1, *self);
             Connection::lemma_stx_cut(s0, s1);
             Connection::lemma_stx_trans(s0, s1, *self);
             self.lemma_tx_trans(s1, o, now);
@@ -1929,10 +1949,12 @@ impl Connection {
             old(self).settled(),
             old(self).phase_spec() is Closing,
         ensures
+            Connection::tx_frame(*old(self), *final(self)),
             Self::poll_transmit_ensures(*old(self), *final(self), now, r),
             final(self).budgeted() == old(self).budgeted(),
             Connection::streams_tx(*old(self), *final(self)),
     {
+        proof { reveal(Connection::tx_frame); }
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         let ghost o = *old(self);
         let ghost n0 = now;
@@ -1971,6 +1993,7 @@ impl Connection {
             old(self).settled(),
             old(bud).n() >= c_tx_pkts(),
         ensures
+            Connection::tx_frame(*old(self), *final(self)),
             final(self).wf(),
             final(self).settled(),
             final(self).out_log() == match r {
@@ -2023,7 +2046,7 @@ impl Connection {
             final(self).budgeted() == old(self).budgeted(),
             Connection::streams_tx(*old(self), *final(self)),
     {
-        proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
+        proof { reveal(parts::wf_streams); reveal(parts::wf_parts); reveal(Connection::tx_frame); }
         let ghost o = *old(self);
         let ghost n0 = now;
         if matches!(self.lc.phase(), Phase::Closing) {
