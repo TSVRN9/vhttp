@@ -169,6 +169,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
             }),
             qsg_core_ok(final(self).view()),
             ok ==> final(self).s == old(self).s,
+            !ok ==> final(self).view().log == old(self).view().log,
             ok && (v_spec_key_events(tls_events(ev@)).0 || v_spec_key_events(tls_events(ev@)).1) ==> !v_tls_unconsumed(
                 old(self).view(),
                 Level::Initial,

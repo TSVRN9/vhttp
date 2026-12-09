@@ -5,6 +5,7 @@
 use vstd::prelude::*;
 
 use super::apply::*;
+use super::keychg::*;
 use super::cost::*;
 use super::inv::*;
 use super::*;
@@ -22,6 +23,9 @@ use quic::payload::PacketKind;
 #[cfg(verus_keep_ghost)]
 use tls::api::tls_events;
 use tls::flight::{SpecTlsEvent, TlsEvent};
+#[cfg(verus_keep_ghost)]
+use tls::api::{lemma_tls_send_bytes_add, tls_send_bytes};
+use quic::codes::PROTOCOL_VIOLATION;
 #[cfg(verus_keep_ghost)]
 use tls::server::{spec_send_level, spec_secrets_level};
 
@@ -105,6 +109,33 @@ pub open spec fn apply_stop(s: SpecQuicServer, v: SpecQuicServer, dv: Seq<SpecTl
     &&& c.v_out_log() == s.h3s.conn.v_out_log()
     &&& c.v_phase_spec() is Closing
     &&& c.v_close_spec() matches Some((false, code, why)) && why == Seq::<u8>::empty() && v_apply_refusal(s, dv, code)
+}
+
+/// `apply`'s charge for `n` events carrying `sb` bytes to send: the pre-checks and each event.
+pub open spec fn x_apply(n: nat, sb: nat) -> nat {
+    2 * k_h3s() + k_bytes(0) + n * u_ev() + 0x10_0000 * sb
+}
+
+/// The send bytes of a prefix grow by the next event's.
+pub proof fn lemma_send_prefix(dv: Seq<SpecTlsEvent>, i: int)
+    requires
+        0 <= i < dv.len(),
+    ensures
+        tls_send_bytes(dv.take(i + 1)) == tls_send_bytes(dv.take(i)) + send_len(dv[i]),
+{
+    assert(dv.take(i + 1).drop_last() =~= dv.take(i));
+    assert(dv.take(i + 1).last() == dv[i]);
+}
+
+/// A prefix sends at most what the batch does.
+pub proof fn lemma_send_le(dv: Seq<SpecTlsEvent>, i: int)
+    requires
+        0 <= i <= dv.len(),
+    ensures
+        tls_send_bytes(dv.take(i)) <= tls_send_bytes(dv),
+{
+    lemma_tls_send_bytes_add(dv.take(i), dv.skip(i));
+    assert(dv.take(i) + dv.skip(i) =~= dv);
 }
 
 /// `v_fed_kept` composes.
@@ -326,6 +357,152 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
             reveal(apply_inv);
         }
         ok
+    }
+
+    /// The event at index `i`, by kind.
+    #[verifier::spinoff_prover]
+    fn apply_one(&mut self, ev: &CapVec<TlsEvent>, i: usize, now: u64, r: &Rand, Ghost(s): Ghost<SpecQuicServer>,
+        Ghost(dv): Ghost<Seq<SpecTlsEvent>>, Tracked(b): Tracked<&mut Budget>) -> (ok: bool)
+        requires
+            old(self).s.wf(),
+            ev.wf(),
+            i < ev@.len(),
+            dv == tls_events(ev@),
+            events_ok(s, dv),
+            apply_inv(s, old(self).view(), dv, i as int),
+            old(b).n() >= u_ev() + 0x10_0000 * send_len(dv[i as int]),
+        ensures
+            final(self).s.wf(),
+            final(self).tls == old(self).tls,
+            final(self).stash == old(self).stash,
+            ok ==> apply_inv(s, final(self).view(), dv, i + 1),
+            !ok ==> apply_stop(s, final(self).view(), dv),
+            old(b).n() - final(b).n() <= u_ev() + 0x10_0000 * send_len(dv[i as int]),
+    {
+        proof {
+            assert(dv[i as int] == ev@[i as int].deep_view());
+        }
+        match ev.index(i) {
+            TlsEvent::Send { level, data } => {
+                proof {
+                    assert(!spec_send_level(dv[i as int], Level::OneRtt));
+                }
+                self.ev_send(*level, data, Ghost(s), Ghost(dv), Ghost(i as int), Tracked(b));
+                true
+            },
+            TlsEvent::Secrets { level, client, server } => {
+                self.ev_secrets(*level, client, server, Ghost(s), Ghost(dv), Ghost(i as int), Tracked(b));
+                true
+            },
+            TlsEvent::PeerParams(tp) => self.ev_params(tp, now, Ghost(s), Ghost(dv), Ghost(i as int), Tracked(b)),
+            TlsEvent::Complete => self.ev_complete(now, r, Ghost(s), Ghost(dv), Ghost(i as int), Tracked(b)),
+        }
+    }
+
+    /// TLS's batch `ev` applied: the §4.1.3 pre-checks, then each event in order, stopping at the first refusal.
+    #[verifier::spinoff_prover]
+    pub(super) fn apply(&mut self, ev: &CapVec<TlsEvent>, now: u64, r: &Rand, Tracked(b): Tracked<&mut Budget>) -> (ok:
+        bool)
+        requires
+            old(self).s.wf(),
+            old(self).tls.wf(),
+            ev.wf(),
+            qsg_core_ok(old(self).view()),
+            events_ok(old(self).view(), tls_events(ev@)),
+            old(self).view().h3s.conn.v_phase_spec() is Open,
+            old(b).n() >= x_apply(ev@.len(), tls_send_bytes(tls_events(ev@))),
+        ensures
+            final(self).s.wf(),
+            final(self).tls == old(self).tls,
+            final(self).stash == old(self).stash,
+            qsg_core_ok(final(self).view()),
+            final(self).view() == (SpecQuicServer {
+                h3s: final(self).view().h3s,
+                keys: final(self).view().keys,
+                level: final(self).view().level,
+                init_end: final(self).view().init_end,
+                init_rx: final(self).view().init_rx,
+                log: final(self).view().log,
+                ..old(self).view()
+            }),
+            v_fed_kept(final(self).view().h3s.conn, old(self).view().h3s.conn),
+            final(self).view().h3s.conn.v_out_log() == old(self).view().h3s.conn.v_out_log(),
+            ok == (final(self).view().h3s.conn.v_phase_spec() is Open),
+            // Acceptance (the 9c lift): a stop only for a refusal `v_apply_refusal` names, with its code.
+            !ok ==> final(self).view().h3s.conn.v_phase_spec() is Closing && (final(self).view().h3s.conn.v_close_spec()
+                matches Some((false, code, why)) && why == Seq::<u8>::empty() && v_apply_refusal(
+                old(self).view(),
+                tls_events(ev@),
+                code,
+            )),
+            old(b).n() - final(b).n() <= x_apply(ev@.len(), tls_send_bytes(tls_events(ev@))),
+    {
+        let ghost s0 = self.view();
+        let ghost dv = tls_events(ev@);
+        let ghost b0 = b.n();
+        proof {
+            self.s.lemma_wf();
+        }
+        if !self.key_changes(ev, now, Tracked(b)) {
+            proof {
+                let c = self.view().h3s.conn;
+                assert(v_apply_refusal(s0, dv, PROTOCOL_VIOLATION));
+            }
+            return false;
+        }
+        let ghost s1 = self.view();
+        proof {
+            lemma_kept_refl(s1.h3s.conn);
+            if v_spec_key_events(dv).0 || v_spec_key_events(dv).1 {
+                lemma_consumed_initial(s0);
+            }
+            lemma_unfold_v_client_scid_spec(s1.h3s.conn);
+            reveal(apply_inv);
+            assert(apply_inv(s1, s1, dv, 0));
+            lemma_send_le(dv, 0);
+        }
+        let mut i: usize = 0;
+        while i < ev.len()
+            invariant
+                self.s.wf(),
+                self.tls == old(self).tls,
+                self.stash == old(self).stash,
+                ev.wf(),
+                dv == tls_events(ev@),
+                i <= ev@.len(),
+                events_ok(s1, dv),
+                apply_inv(s1, self.view(), dv, i as int),
+                s1 == (SpecQuicServer { log: s1.log, ..s0 }),
+                s0 == old(self).view(),
+                b0 == old(b).n(),
+                b0 >= x_apply(ev@.len(), tls_send_bytes(dv)),
+                b0 - b.n() <= 2 * k_h3s() + k_bytes(0) + i * u_ev() + 0x10_0000 * tls_send_bytes(dv.take(i as int)),
+            decreases ev@.len() - i,
+        {
+            proof {
+                lemma_send_prefix(dv, i as int);
+                lemma_send_le(dv, i + 1);
+                assert(i * u_ev() + u_ev() == (i + 1) * u_ev()) by (nonlinear_arith);
+                assert((i + 1) * u_ev() <= ev@.len() * u_ev()) by (nonlinear_arith)
+                    requires i + 1 <= ev@.len();
+            }
+            if !self.apply_one(ev, i, now, r, Ghost(s1), Ghost(dv), Tracked(b)) {
+                proof {
+                    reveal(apply_inv);
+                    let code = self.view().h3s.conn.v_close_spec().unwrap().1;
+                    assert(v_apply_refusal(s1, dv, code) == v_apply_refusal(s0, dv, code));
+                    assert(s1.h3s == s0.h3s);
+                }
+                return false;
+            }
+            i += 1;
+        }
+        proof {
+            reveal(apply_inv);
+            assert(s1.h3s == s0.h3s);
+            assert(dv.take(i as int) =~= dv);
+        }
+        true
     }
 }
 
