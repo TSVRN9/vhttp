@@ -150,6 +150,8 @@ pub open spec fn v_fed_kept(c: SpecConn, o: SpecConn) -> bool {
     &&& forall|k: PacketKind| #[trigger] c.v_crypto_held(k) <= o.v_crypto_held(k)
     &&& forall|k: PacketKind| #[trigger] c.v_crypto_load(k) <= o.v_crypto_load(k)
     &&& c.v_crypto_backlog() <= o.v_crypto_backlog()
+    // The TLS glue's steps queue no stream event: `receive`'s pump is bounded by what the pipeline queued (QSG-R8).
+    &&& c.streams.events == o.streams.events
 }
 
 /// quictls's `loads_ok`, over the view.

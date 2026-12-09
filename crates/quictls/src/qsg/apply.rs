@@ -49,6 +49,7 @@ pub proof fn lemma_fed_kept_of(c: SpecConn, o: SpecConn)
         c.v_rx_measure() <= o.v_rx_measure(),
         v_drained_kept(c, o),
         c.v_phase_spec() is Open ==> o.v_phase_spec() is Open,
+        c.streams.events == o.streams.events,
     ensures
         v_fed_kept(c, o),
 {
@@ -61,6 +62,7 @@ pub proof fn lemma_fed_kept_base(c: SpecConn, o: SpecConn)
         c.v_crypto_kept_base(o),
         c.v_rx_measure() <= o.v_rx_measure(),
         v_drained_kept(c, o),
+        c.streams.events == o.streams.events,
     ensures
         v_fed_kept(c, o),
 {
@@ -85,6 +87,8 @@ pub proof fn lemma_close_step(o: SpecConn, c: SpecConn, code: u64, now: u64)
     lemma_keeps_later_live_drained(c, o);
     lemma_unfold_v_keeps_later(c, o);
     assert(reason_cap(Seq::<u8>::empty()) =~= Seq::<u8>::empty());
+    lemma_unfold_v_events_spec(c);
+    lemma_unfold_v_events_spec(o);
     lemma_fed_kept_of(c, o);
     lemma_kept_elim(c, o);
 }
