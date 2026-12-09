@@ -100,4 +100,27 @@ pub proof fn theorem_hs_roundtrip(body: Seq<u8>, rest: Seq<u8>, e: u8)
     assert(b.subrange(1, 4) =~= h + seq![]);
 }
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-7.5
+//# Implementations MUST support buffering at least 4096 bytes of data
+//# received in out-of-order CRYPTO frames.
+//= https://www.rfc-editor.org/rfc/rfc9000#section-7.5
+//# If an endpoint does not expand its buffer, it MUST close
+//# the connection with a CRYPTO_BUFFER_EXCEEDED error code.
+/// The framing's size refusal is stated in the RFC's measure (ruling CCF-R5, rule 5): a message whose whole encoding
+/// fits the 4096 bytes §7.5 requires every endpoint to buffer is never refused with CRYPTO_BUFFER_EXCEEDED, so
+/// `MAX_HS_BODY` can be no stricter than the RFC (`MAX_HS_BODY + 4 >= 4096`, asserted below). A larger limit is
+/// §7.5's "does not expand its buffer".
+pub proof fn theorem_hs_floor(buf: Seq<u8>, e: u8)
+    requires
+        buf.len() >= 4,
+        buf[0] == e,
+        4 + be(buf.subrange(1, 4), 3) <= 4096,
+    ensures
+        rfc_next_message(buf, e) != Err::<Option<nat>, u64>(CRYPTO_BUFFER_EXCEEDED),
+{
+    assert(MAX_HS_BODY == 0x1_0000) by (compute);
+}
+
+const _: () = assert!(MAX_HS_BODY + 4 >= 4096);
+
 } // verus!

@@ -22,7 +22,7 @@ broadcast use vstd::set_lib::range_set_properties;
 //= https://www.rfc-editor.org/rfc/rfc9000#section-7.5
 //# Implementations MUST support buffering at least 4096 bytes of data
 //# received in out-of-order CRYPTO frames.
-// A fixed 16 KiB of out-of-order bytes held (§7.5's floor is 4096), chosen from observed ClientHellos; carryover sc-cf-clienthello-size replaces it with a bound that holds every legal ClientHello.
+// A fixed 16 KiB of out-of-order bytes held, above the 4096 §7.5 requires: `lemma_crypto_floor` proves no frame leaving at most 4096 is refused, and the refusal beyond it is §7.5's "does not expand its buffer" (ruling CCF-R5, docs/rca/2026-12-08-clienthello-size.md).
 /// Out-of-order bytes held (positions received past `crypto_contiguous`) are at most this, and so are all the
 /// positions held, unread in-order ones included (CMEM-R2b), which bounds the store whether or not TLS reads (T7).
 pub const MAX_CRYPTO_BUFFER: u64 = 16384;
