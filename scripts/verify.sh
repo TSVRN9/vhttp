@@ -14,6 +14,8 @@ head=$(git -C "$root" rev-parse HEAD) || { echo "verify.sh: git rev-parse HEAD f
 # Conflict-marker gate (C21): no tracked file holds an unresolved merge conflict.
 "$root/scripts/conflict-markers.sh" "$root" || exit 1
 "$root/scripts/gates-wired.sh" "$root" || exit 1
+# Stub gate (rule 8, docs/rca/2026-12-09-placeholder-vacuous-guarantee.md): no SC-STUB placeholder body.
+"$root/scripts/stub-gate.sh" --strict "$root" || exit 1
 verus_ver=$(sed -n 's/^version //p' "$root/tools/verus-pin.txt")
 [ -n "$verus_ver" ] || { echo "verify.sh: no version line in tools/verus-pin.txt" >&2; exit 1; }
 VERUS_HOME="${VERUS_HOME:-$HOME/.local/opt/verus/$verus_ver/verus-x86-linux}"

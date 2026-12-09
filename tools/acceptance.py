@@ -41,7 +41,8 @@ was read as clause text) the first `{` outside brackets whose line (from the cla
 match/if/forall/`=>` and no struct-literal name before it, searched only up to the next fn item;
 anything else raises. A fn is named by its crate, file module path, enclosing impl/trait/mod names
 (`Type as Trait` for a trait impl) and its own name; two fns with one path count as one (annotated
-only if all carry the clause). Besides Result-like returns, three non-Result shapes are error paths (audit F6, QT-2;
+only if all carry the clause). A trait impl's fn carries the clause when its trait declaration (`Trait::fn`, outside
+any impl) does: Verus holds the impl to the declaration's ensures. Besides Result-like returns, three non-Result shapes are error paths (audit F6, QT-2;
 see "Error shapes" below): a stop `bool` that closes the connection, an `Option<u64>` error code and a `u64` code
 mapping; each must carry the clause in the error's form (an allowed call conditioned on the error, its code an
 argument), not merely name a predicate. Out of scope: fns outside `verus!`, macro-generated fns, `Option`/`None`
@@ -635,6 +636,15 @@ def main(argv):
         e = re.search(r'\bensures\b', cl)
         return bool(e) and clause_ok(cl[e.end():], sh[0], sh[1], r, call)
     carries = {p for p, v in err.items() if all(carries_one(sh, r, cl) for sh, r, cl in v if sh)}
+    # A trait impl's fn (`T as Tr::f`) is held by Verus to its trait declaration's ensures, so it carries the clause
+    # when every declaration `..::Tr::f` (outside an impl) does (CONN-IMPL: Connection's inherent `stream_write` makes
+    # a restated impl ensures resolve to the inherent fn).
+    def decls(p):
+        m = re.search(r' as ([A-Za-z0-9_]+)::([A-Za-z0-9_]+)$', p)
+        if not m: return []
+        suf = '::%s::%s' % m.groups()
+        return [q for q in found if q.endswith(suf) and ' as ' not in q]
+    carries |= {p for p in err if p not in carries and decls(p) and all(q in carries for q in decls(p))}
     # compared on path-independent keys (pinned_keys)
     pk = pinned_keys(found)
     found = {pk[p]: v for p, v in found.items()}

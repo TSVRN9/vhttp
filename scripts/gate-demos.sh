@@ -270,6 +270,40 @@ printf 'use vstd::prelude::*;\n\nverus! {\n\npub fn an_err(n: u64) -> (r: Result
 expect_pass "acceptance: an analyser crate (ctmir) is out of scope" acc
 mv "$tmp/acceptance/crates/ctmir" "$tmp/acceptance/crates/quicx"
 expect_fail "acceptance: the same fn in a protocol crate" "new error-returning fn without an allowed_ ensures clause" acc
+# CIMPL-R6: a trait impl's fn carries the clause through its trait declaration's ensures (Verus holds the impl to it),
+# and only then: an impl of a declaration without the clause still fails.
+afresh
+addfn 'pub trait DemoApi {
+    fn go(&mut self, n: u64) -> (r: Result<(), u64>)
+        ensures
+            r is Err ==> allowed_demo_err(n, r->Err_0),
+    ;
+}
+
+pub struct DemoS;
+
+impl DemoApi for DemoS {
+    fn go(&mut self, n: u64) -> (r: Result<(), u64>) {
+        if n > 10 { Err(7) } else { Ok(()) }
+    }
+}'
+expect_pass "acceptance: a trait impl carries its declaration's clause" acc
+afresh
+addfn 'pub trait DemoApi {
+    fn go(&mut self, n: u64) -> (r: Result<(), u64>)
+        ensures
+            r is Ok ==> n <= 10,
+    ;
+}
+
+pub struct DemoS;
+
+impl DemoApi for DemoS {
+    fn go(&mut self, n: u64) -> (r: Result<(), u64>) {
+        if n > 10 { Err(7) } else { Ok(()) }
+    }
+}'
+expect_fail "acceptance: a trait impl whose declaration lacks the clause" "the baseline only shrinks): demo::DemoS as DemoApi::go" acc
 afresh
 echo "demo::gone" >> "$tmp/acceptance/baseline.txt"
 expect_fail "acceptance: stale baseline line" "stale baseline line, no such fn: demo::gone" acc
@@ -547,6 +581,28 @@ printf 'a\n=======\r\nc\n' > "$tmp/cm/T.md"; gitc cm commit -qam crlf
 expect_fail "conflict-markers: a CRLF separator line" "unresolved merge conflict markers" cmk
 mkdir -p "$tmp/cm-norepo"
 expect_fail "conflict-markers: a root that is not a git repository" "git ls-files failed" "$root/scripts/conflict-markers.sh" "$tmp/cm-norepo"
+# stub-gate (rule 8, docs/rca/2026-12-09-placeholder-vacuous-guarantee.md): a marked placeholder body is listed off main
+# and fails on main or under --strict (verify.sh); a malformed marker fails in every mode. The marked files are made
+# here at run time, so no tracked file under crates/ carries a marker.
+stg() { "$root/scripts/stub-gate.sh" "$@" "$tmp/stg"; }
+rm -rf "$tmp/stg"; mkdir -p "$tmp/stg/crates/d/src" "$tmp/stg/docs"; git -C "$tmp/stg" init -q -b main
+printf '#id\towner\tstatus\tevidence\tsource\ttext\nsc-demo\tsc\topen\t-\t-\ta demo row\nsc-shut\tsc\tclosed\t-\t-\ta closed row\n' > "$tmp/stg/docs/carryovers.tsv"
+printf 'pub fn f() -> u64 {\n    1\n}\n' > "$tmp/stg/crates/d/src/lib.rs"
+git -C "$tmp/stg" add -A; gitc stg commit -qm base
+expect_pass "stub-gate: no marker, on main" stg
+gitc stg checkout -qb phase
+printf '// SC-STUB: sc-demo\npub fn f() -> u64 {\n    0\n}\n' > "$tmp/stg/crates/d/src/lib.rs"; gitc stg commit -qam stub
+expect_pass "stub-gate: a marked placeholder on a phase branch (listed as a warning)" stg
+expect_fail "stub-gate: the same under --strict (verify.sh)" "main and verify.sh carry none" stg --strict
+gitc stg checkout -q main; gitc stg merge -q --ff-only phase
+expect_fail "stub-gate: the same on main" "main and verify.sh carry none" stg
+gitc stg checkout -qb phase2
+printf '// SC-STUB: sc-shut\npub fn f() -> u64 {\n    0\n}\n' > "$tmp/stg/crates/d/src/lib.rs"; gitc stg commit -qam closed
+expect_fail "stub-gate: a marker citing a closed row" "sc-shut is no open row" stg
+printf '// SC-STUB: sc-demo\n\npub fn f() -> u64 {\n    0\n}\n' > "$tmp/stg/crates/d/src/lib.rs"; gitc stg commit -qam gap
+expect_fail "stub-gate: a marker not on the line before its fn" "the next line is no fn" stg
+printf '// SC-STUB sc-demo\npub fn f() -> u64 {\n    0\n}\n' > "$tmp/stg/crates/d/src/lib.rs"; gitc stg commit -qam typo
+expect_fail "stub-gate: a malformed marker (no colon)" "not \`// SC-STUB: <carryover id>\`" stg
 # proof-callers (C30, docs/rca/2026-12-08-lemma-stale-premise.md): a proof fn no one calls fails unless listed with a
 # reason (H34F6: lemma_pend_poll's premise went unsatisfiable while it had no caller).
 pck() { python3 -I "$root/tools/proof_callers.py" "$tmp/pc"; }

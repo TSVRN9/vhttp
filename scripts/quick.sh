@@ -97,6 +97,7 @@ step quotes "$root/scripts/check-quotes.sh"
 step conflict-markers "$root/scripts/conflict-markers.sh" "$root"
 step proof-callers "$root/scripts/proof-callers.sh" "$root"
 step gates-wired "$root/scripts/gates-wired.sh" "$root"
+step stub-gate "$root/scripts/stub-gate.sh" "$root"  # lists SC-STUB markers off main; verify.sh fails on any
 step acceptance "$root/scripts/acceptance.sh"
 step conn-view python3 -I "$tools/sc_conn_view.py" --check "$root/crates/quic/src/conn" "$root/crates/quic/src/api_spec"
 step sc-rel python3 -I "$tools/sc_rel.py" --check
