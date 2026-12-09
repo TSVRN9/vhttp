@@ -140,7 +140,7 @@ fn a2_registered_before_next() {
     assert_eq!(send.len(), 1);
     assert_eq!(send[0].1, addr(1));
     let kc = [Some(KeyPair { rx: SERVER, tx: CLIENT }), None, None];
-    let (p, used) = unprotect(&send[0].0, &kc, &[None; 3]).ok().unwrap();
+    let (p, used) = unprotect(&send[0].0, &kc, &[None; 3]).0.ok().unwrap();
     assert_eq!(used, send[0].0.len());
     assert_eq!(p.unwrap().frames, [Frame::ConnectionClose { app: false, error_code: 0x178, frame_type: 0, reason: vec![] }]);
     s.on_datagram(&A2, addr(1), 1, &mut send).unwrap();

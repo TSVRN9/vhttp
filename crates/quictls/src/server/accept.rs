@@ -231,15 +231,16 @@ impl<'a> QuicServer<'a> {
     ) -> (res: Option<QuicServer<'a>>)
         requires
             cfg.wf(),
-            old(bud).n() >= c_pipe(d.len() as nat) + 2 + quic::api::cost::x_rec_new() + 2 * (19 * d.len() + 5609) + 3 * c_retire() + 2 * c_disc_b(),
+            old(bud).n() >= x_initial_keys(MAX_CID_LEN as nat) + x_open_datagram(d@.len()) + c_pipe(d.len() as nat) + 2 + quic::api::cost::x_rec_new() + 2 * (19 * d.len() + 5609) + 3 * c_retire() + 2 * c_disc_b(),
         ensures
             res matches Some(s) ==> s.conn_spec().budgeted(),
             Self::accept_ensures_b(old(app)@, final(app)@, d@, res),
-            // The pipeline half (`accept_datagram_b`, `c_pipe(d)`, the connection's two send queues and its recovery), then TLS's
+            // The Initial keys (`initial_keys_b`) and the datagram's opening (AEAD-COST), the pipeline half
+            // (`accept_datagram_b`, `c_pipe(d)`, the connection's two send queues and its recovery), then TLS's
             // first step on the datagram's CRYPTO bytes (`accept_run_b`). Excluded: the rest of the connection's
             // construction (`Connection::accept`'s tables, the cost sweep's sites, 9b4), TLS's own step (D14, 9b5),
             // `h3.pump` (9b4).
-            old(bud).n() - final(bud).n() <= c_pipe(d.len() as nat) + 2 + quic::api::cost::x_rec_new() + 2 * (19 * d.len() + 5609) + 3 * c_retire() + 2 * c_disc_b(),
+            old(bud).n() - final(bud).n() <= x_initial_keys(MAX_CID_LEN as nat) + x_open_datagram(d@.len()) + c_pipe(d.len() as nat) + 2 + quic::api::cost::x_rec_new() + 2 * (19 * d.len() + 5609) + 3 * c_retire() + 2 * c_disc_b(),
     {
         let dcid = match initial_dcid(d) {
             Some(x) => x,
@@ -248,7 +249,7 @@ impl<'a> QuicServer<'a> {
         if dcid.len() > MAX_CID_LEN {
             return None;
         }
-        let keys = [Some(initial_keys(dcid.as_slice())), None, None];
+        let keys = [Some(initial_keys_b(dcid.as_slice(), Tracked(bud))), None, None];
         // `accept_datagram` checks that the accepting packet's DCID is `dcid`: the connection's
         // odcid is the DCID these keys come from (Task 2).
         let c = accept_datagram_b(d, path, now, &r.conn, local_tp, &keys, Tracked(bud));

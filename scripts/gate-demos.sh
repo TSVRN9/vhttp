@@ -1957,7 +1957,8 @@ expect_fail "ct-binary: --digests without a file" "usage: ct-binary.sh" "$root/s
 # pow_step_ct caller (callers); a dead clone's ninth pow_step_ct call in rsasp1, the exponent loop's fn (calls eq); scalar_in_range inlined
 # into p256_ecdh (calls ge); a jcc between rsasp1's pow_step_ct calls, one between the byte load and the first call,
 # no byte load, and no such call at all (nojcc-between); ct_mask's body changed (body); scalar_in_range defined twice
-# (out); an unknown rule kind; no dump dir.
+# (out); the scalar bit's branch in scalar_mult_ct (nojcc-between), a branch in sel_pt (straight) and ct_mask inlined into
+# sel_pt (calls); an unknown rule kind; no dump dir.
 cs() { "$root/scripts/ct-structure.sh" "$tmp/cs"; }
 csfresh() { rm -rf "$tmp/cs"; mkdir -p "$tmp/cs"; cp -r "$root/target/ct-binary/ct-binary/syms" "$root/target/ct-binary/ct-binary/fn" "$tmp/cs/"; }
 csfn() { k=$(awk -F'\t' -v s="$1" '$2 == s { print $1 }' "$tmp/cs/syms"); [ -n "$k" ] || die "ct-structure demo: no $1 in the dump"; echo "$tmp/cs/fn/$k"; }
@@ -1995,6 +1996,15 @@ csfresh; sed -i 's/^neg /not /' "$(csfn crypto::bignum::ct_mask)"
 expect_fail "ct-structure: ct_mask's body changed" "crypto::bignum::ct_mask's body is not mov neg ret" cs
 csfresh; grep -P '\tcrypto::p256::scalar_in_range$' "$tmp/cs/syms" | sed 's/^[0-9]*/999/' >> "$tmp/cs/syms"
 expect_fail "ct-structure: scalar_in_range defined twice" "crypto::p256::scalar_in_range is not one out-of-line function" cs
+# the base's own defect (docs/rca/2026-12-09-scalar-bit-branch.md): the select on the scalar bit lowered to a branch
+csfresh; f=$(csfn crypto::p256::scalar_mult_ct)
+l=$(grep -n -E -m1 "$(csre crypto::p256::sel_pt)" "$f" | cut -d: -f1)
+sed -i "${l}a bt %rax,%r12\nsetb %al\njae a0 <crypto::p256::scalar_mult_ct+0xa0>" "$f"
+expect_fail "ct-structure: a branch on the scalar bit in scalar_mult_ct" "crypto::p256::scalar_mult_ct has a branch between its byte load and its last call to crypto::p256::sel_pt (first: jae" cs
+csfresh; sed -i '1a test %rdi,%rdi\njne 20 <crypto::p256::sel_pt+0x20>' "$(csfn crypto::p256::sel_pt)"
+expect_fail "ct-structure: a branch on the bit in sel_pt" "crypto::p256::sel_pt is not straight-line (first: jne" cs
+csfresh; csdel crypto::bignum::ct_mask "$(csfn crypto::p256::sel_pt)"
+expect_fail "ct-structure: ct_mask inlined into sel_pt" "crypto::p256::sel_pt has 0 PLT32 calls to crypto::bignum::ct_mask" cs
 csfresh; f=$(csfn crypto::rsa::rsasp1)
 csget crypto::rsa::pow_step_ct "$f" 1 >> "$f"
 expect_fail "ct-structure: a ninth pow_step_ct call in rsasp1" "crypto::rsa::rsasp1 has 9 PLT32 calls to crypto::rsa::pow_step_ct, the audit read 8 (eq)" cs
