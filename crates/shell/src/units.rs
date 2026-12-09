@@ -100,7 +100,7 @@ pub open spec fn sent_since(old: SpecServer, new: SpecServer) -> nat {
     sent_bytes(new.hist.subrange(old.hist.len() as int, new.hist.len() as int))
 }
 
-mod private {
+pub(crate) mod private {
     pub trait Sealed {
 
     }
