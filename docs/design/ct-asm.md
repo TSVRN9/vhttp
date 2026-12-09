@@ -423,6 +423,7 @@ The premise list does not grow. What leaves TRUSTED when CT-ASM lands:
 |---|---|
 | `docs/crypto-binary-digests.txt` and the digest diff, U/X/I lines, the commit tripwire | retired when the `asm=` gate is green in verify.sh: change detection has no use once every build is checked |
 | `scripts/ct-structure.sh` rules (`body`, `calls`, `straight`, `callers`, `nojcc-between`, `out`) | retired: the theorem covers every root's closure, and the rules covered a few fns |
+| `tools/ct-binary-shape.txt`, the per-function shape (instruction count, each `jcc` with its flag producer) phase-sc-ctshape added after this design's base | retired with the digests: a shape detects change, the theorem decides leaks |
 | `scripts/ct-inline-lint.sh` | retired: `#[inline(never)]` on every root is read from the dump by the verified pipeline (CTASM-R11) |
 | `docs/crypto-binary-audit.md`'s hand-read tiers and Gate records | frozen as history; no new records |
 | the env refusal and source stamp of `ct-binary.sh` | kept, moved into the ct-check step that runs `asm=` (same shipped build) |
