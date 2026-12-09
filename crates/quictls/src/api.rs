@@ -562,11 +562,15 @@ pub proof fn sat_qs_receive(c0: SpecConn, c1: SpecConn, t: SpecTls, d: Seq<u8>, 
         v_crypto_held_ok(c1),
         v_loads_ok(c1),
         c0.v_live(PacketKind::OneRtt) || !c1.v_live(PacketKind::OneRtt),
+        // settle's h3 pump starts nothing (QSG-G8 names the pump step; this witness keeps h3 unstarted)
+        !(c1.v_live(PacketKind::OneRtt) && c1.v_phase_spec() is Open),
+        h3s_conn_refl(c1),
     ensures
         qs_inv(res.0) && qs_inv(res.1),
         receive_step(res.0, d, path, now, r, res.1, Seq::empty()),
 {
     let (h0, h1) = sat_h3s_receive(c0, seq![None, None, None], d, path, now, r.conn, c1);
+    sat_h3s_pump(c1);
     let old = sat_qs_inv(c0, t);
     sat_qs_inv(c1, t);
     let s1 = SpecQuicServer { h3s: h1, ..old };
