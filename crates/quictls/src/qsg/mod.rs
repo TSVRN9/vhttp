@@ -28,6 +28,7 @@ use crate::compose::lemma_qs_mem_parts;
 
 pub mod apply;
 pub mod cost;
+pub mod events;
 pub mod feed;
 pub mod inv;
 pub mod keychg;
