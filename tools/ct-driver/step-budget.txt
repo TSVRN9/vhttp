@@ -7,8 +7,8 @@
 crypto	836859167
 wire	65
 h3	8825
-quic	13291754
-tls	604884
+quic	13603694
+tls	605139
 quictls	492237
 semconf	100316
 shell	16430512
