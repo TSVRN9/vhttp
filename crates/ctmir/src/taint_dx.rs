@@ -363,3 +363,142 @@ pub fn x_add(n: &mut Vec<XFact>, g: XFact, ch: &mut bool)
 }
 
 } // verus!
+
+verus! {
+
+// ------------------------------------------------------------------ path prefixes of bounded length
+
+/// The first difference of `a.take(na)` and `b.take(nb)`.
+pub fn x_first_diff_n(a: &Vec<DStep>, na: usize, b: &Vec<DStep>, nb: usize) -> (r: usize)
+    requires na <= a@.len(), nb <= b@.len(),
+    ensures
+        r <= na && r <= nb, a@.take(na as int).take(r as int) == b@.take(nb as int).take(r as int),
+        r < na && r < nb ==> a@[r as int] != b@[r as int],
+{
+    let mut k: usize = 0;
+    while k < na && k < nb && x_step_eq(&a[k], &b[k])
+        invariant k <= na && k <= nb, na <= a@.len(), nb <= b@.len(), a@.take(na as int).take(k as int) == b@.take(nb as int).take(k as int),
+        decreases na - k,
+    {
+        proof {
+            assert(a@.take(na as int).take(k as int + 1) == a@.take(na as int).take(k as int).push(a@[k as int]));
+            assert(b@.take(nb as int).take(k as int + 1) == b@.take(nb as int).take(k as int).push(b@[k as int]));
+        }
+        k += 1;
+    }
+    k
+}
+
+/// `ddisj(a.take(na), b.take(nb))`.
+pub fn x_ddisj_n(m: &MirCrate, a: &Vec<DStep>, na: usize, b: &Vec<DStep>, nb: usize) -> (r: bool)
+    requires na <= a@.len(), nb <= b@.len(),
+    ensures r == ddisj(*m, a@.take(na as int), b@.take(nb as int)),
+{
+    let ghost x = a@.take(na as int);
+    let ghost y = b@.take(nb as int);
+    let d = x_first_diff_n(a, na, b, nb);
+    let r = if d < na && d < nb {
+        match (&a[d], &b[d]) {
+            (DStep::Field(u, f), DStep::Field(w, g)) => *u == *w && *f != *g && x_fdisj(m, *u),
+            _ => false,
+        }
+    } else { false };
+    proof {
+        if r { assert(x[d as int] == a@[d as int]); assert(y[d as int] == b@[d as int]); assert(fsep(*m, x[d as int], y[d as int])); }
+        else {
+            assert forall|j: int| 0 <= j < x.len() && j < y.len() && x.take(j) == y.take(j) implies !#[trigger] fsep(*m, x[j], y[j]) by {
+                if j < d {
+                    assert(x.take(d as int)[j] == x[j]); assert(y.take(d as int)[j] == y[j]);
+                } else if j > d {
+                    assert(x.take(j)[d as int] == x[d as int]); assert(y.take(j)[d as int] == y[d as int]);
+                } else {
+                    assert(x[j] == a@[j]); assert(y[j] == b@[j]);
+                }
+            }
+        }
+    }
+    r
+}
+
+/// `dpre(a.take(na), b.take(nb))`.
+pub fn x_dpre_n(a: &Vec<DStep>, na: usize, b: &Vec<DStep>, nb: usize) -> (r: bool)
+    requires na <= a@.len(), nb <= b@.len(),
+    ensures r == dpre(a@.take(na as int), b@.take(nb as int)),
+{
+    let ghost x = a@.take(na as int);
+    let ghost y = b@.take(nb as int);
+    let d = x_first_diff_n(a, na, b, nb);
+    let r = d == na;
+    proof {
+        if r { assert(x.take(na as int) == x); }
+        if !r && x.len() <= y.len() {
+            assert(d < x.len());
+            assert(y.take(x.len() as int)[d as int] == y[d as int]);
+            assert(x[d as int] == a@[d as int]); assert(y[d as int] == b@[d as int]);
+            assert(x.take(d as int + 1)[d as int] == x[d as int]);
+            assert(x[d as int] != y.take(x.len() as int)[d as int]);
+        }
+    }
+    r
+}
+
+// ------------------------------------------------------------------ an instance's nodes
+
+pub open spec fn xt_view(t: Seq<Vec<XFact>>) -> Seq<ISet<DF>> { Seq::new(t.len(), |l: int| xs_view(t[l]@)) }
+
+pub open spec fn xt_wf(t: Seq<Vec<XFact>>) -> bool { forall|l: int| 0 <= l < t.len() ==> xs_wf((#[trigger] t[l])@) }
+
+/// Node `z` has a fact of kind `O`, `N`, `Z` or `I` on its own bytes.
+pub fn x_own_bits(t: &Vec<Vec<XFact>>, z: usize) -> (r: bool)
+    ensures r == exists|h: DF| #[trigger] dnode(xt_view(t@), z as nat).contains(h) && down(h) && dbits(h.k),
+{
+    if z >= t.len() { return false; }
+    let n = &t[z];
+    let mut i: usize = 0;
+    while i < n.len()
+        invariant i <= n@.len(), *n == t@[z as int], z < t@.len(),
+            forall|q: int| 0 <= q < i ==> !(down(xf_view(#[trigger] n@[q])) && dbits(n@[q].k)),
+        decreases n.len() - i,
+    {
+        let x = &n[i];
+        if matches!(x.k, DK::O | DK::N | DK::Z | DK::I) && !x_has_deref_from(&x.p, 0) {
+            proof {
+                assert(x.p@.skip(0) == x.p@);
+                assert(dnode(xt_view(t@), z as nat) == xs_view(n@));
+                assert(xs_view(n@).contains(xf_view(n@[i as int])));
+            }
+            return true;
+        }
+        proof { assert(x.p@.skip(0) == x.p@); }
+        i += 1;
+    }
+    proof {
+        assert(dnode(xt_view(t@), z as nat) == xs_view(n@));
+        assert forall|h: DF| #[trigger] dnode(xt_view(t@), z as nat).contains(h) implies !(down(h) && dbits(h.k)) by {
+            let q = choose|q: int| 0 <= q < n@.len() && xf_view(#[trigger] n@[q]) == h;
+        }
+    }
+    false
+}
+
+/// Some index local of projection `ps` has a fact of kind `O`, `N`, `Z` or `I` on its own bytes.
+pub fn x_idx_bits(t: &Vec<Vec<XFact>>, ps: &Vec<ProjectionElem>) -> (r: bool)
+    ensures r == exists|q: int, h: DF| 0 <= q < idx_locals(ps@).len() && #[trigger] dnode(xt_view(t@), idx_locals(ps@)[q]).contains(h) && down(h) && dbits(h.k),
+{
+    let mut v: Vec<usize> = Vec::new();
+    crate::taint_x::x_idx_locals(ps, &mut v);
+    proof { assert(crate::taint_x::nv(v@) == idx_locals(ps@)); }
+    let mut k: usize = 0;
+    while k < v.len()
+        invariant k <= v@.len(), crate::taint_x::nv(v@) == idx_locals(ps@),
+            forall|q: int, h: DF| 0 <= q < k && #[trigger] dnode(xt_view(t@), idx_locals(ps@)[q]).contains(h) ==> !(down(h) && dbits(h.k)),
+        decreases v.len() - k,
+    {
+        proof { assert(idx_locals(ps@)[k as int] == v@[k as int] as nat); }
+        if x_own_bits(t, v[k]) { return true; }
+        k += 1;
+    }
+    false
+}
+
+} // verus!
