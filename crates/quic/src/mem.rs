@@ -9,6 +9,9 @@ verus! {
 /// A CRYPTO store's tree node (`avl::Node<CapVec<u8>>`), its chunk's buffer not included.
 pub const CHUNK_NODE_BYTES: usize = 64;
 
+/// A range set's tree node (`avl::Node<u64>`: a range's start key and end value).
+pub const U64_NODE_BYTES: usize = 40;
+
 /// The bytes of a sequence of chunks: each one's tree node and its buffer's capacity.
 pub open spec fn chunk_bytes(s: Seq<(u64, CapVec<u8>)>) -> nat
     decreases s.len(),
@@ -48,3 +51,4 @@ pub proof fn lemma_chunk_bytes_skip(s: Seq<(u64, CapVec<u8>)>, n: int)
 } // verus!
 
 const _: () = assert!(core::mem::size_of::<byteq::avl::Node<CapVec<u8>>>() <= CHUNK_NODE_BYTES);
+const _: () = assert!(core::mem::size_of::<byteq::avl::Node<u64>>() <= U64_NODE_BYTES);

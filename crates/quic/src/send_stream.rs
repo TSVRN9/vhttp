@@ -964,6 +964,12 @@ impl SendStream {
         self.buf.requested()
     }
 
+    /// T7: the bytes the part holds: its queue's buffer and one tree node per range or piece, the teardown slot's
+    /// included.
+    pub open spec fn heap_bytes(&self) -> nat {
+        self.capacity_spec() + (crate::mem::U64_NODE_BYTES as nat) * (self.ranges_held() + self.td_nodes())
+    }
+
     /// The most bytes a `write` may take with the reservation within `b`.
     pub closed spec fn room_spec(&self, b: nat) -> nat {
         if res_of(self.cap as nat) <= b && self.buf@.len() <= self.cap {
