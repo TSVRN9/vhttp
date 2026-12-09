@@ -970,6 +970,29 @@ impl SendStream {
         self.capacity_spec() + (crate::mem::U64_NODE_BYTES as nat) * (self.ranges_held() + self.td_nodes())
     }
 
+    /// T7: what bounds `heap_bytes`: a buffer of twice the peak, the peak within the capacity, and the nodes within
+    /// the windows (D10 (d)), the teardown slot's within the capacity too.
+    pub proof fn lemma_heap(&self)
+        requires
+            self.wf(),
+        ensures
+            self.capacity_spec() == 2 * self.peak_spec(),
+            self.peak_spec() <= self.cap_spec(),
+            self.ranges_held() <= self.peak_spec() / (FLOOR as nat) + MAX_FLUSH,
+            self.td_nodes() <= self.td_window() / (FLOOR as nat) + MAX_FLUSH,
+            self.td_window() <= self.cap_spec(),
+    {
+        self.lemma_wf();
+        self.lemma_held();
+        self.lemma_td();
+        self.buf.lemma_wf();
+        vstd::arithmetic::div_mod::lemma_div_is_ordered(
+            self.buffered_spec() as int,
+            self.peak_spec() as int,
+            FLOOR as int,
+        );
+    }
+
     /// The most bytes a `write` may take with the reservation within `b`.
     pub closed spec fn room_spec(&self, b: nat) -> nat {
         if res_of(self.cap as nat) <= b && self.buf@.len() <= self.cap {
@@ -1171,6 +1194,8 @@ impl SendStream {
         // Memory: the buffer holds exactly the bytes past the acknowledged prefix (none once reset).
         &&& !is_reset(self.state) ==> self.buf@.len() == self.written - self.acked_base
         &&& td_ok(self.td, self.td_w, is_reset(self.state))
+        // T7: the teardown slot's window was the queue's at the reset, so within its capacity.
+        &&& self.td_w <= self.cap
     }
 
     /// A part not reset whose window `[acked_base, sent_end)` is empty holds no set item and no open slot.

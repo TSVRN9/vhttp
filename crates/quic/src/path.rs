@@ -279,7 +279,51 @@ pub open spec fn kept(a: Paths, b: Paths, id: PathId) -> bool {
     &&& forall|q: PathId| q != id ==> #[trigger] b.path(q) == a.path(q)
 }
 
+/// T7: a `Path`'s slot in the vector (rustc checks it, at the end of this file).
+pub const PATH_BYTES: usize = 136;
+
+/// T7: a path's bytes past its slot: its queued PATH_RESPONSE data and its two CIDs.
+pub open spec fn path_heap(p: SpecPath) -> nat {
+    8 * p.responses.len() + match p.dcid {
+        Some(c) => c.len(),
+        None => 0,
+    } + match p.peer_used {
+        Some(c) => c.len(),
+        None => 0,
+    }
+}
+
+/// T7: the most bytes the paths hold.
+pub open spec fn paths_mem() -> nat {
+    (MAX_PATHS as nat) * (PATH_BYTES as nat + 8 * (MAX_RESPONSES as nat) + 2 * (MAX_CID_LEN as nat))
+}
+
 impl Paths {
+    /// T7: the vector's slots and each path's own buffers.
+    pub closed spec fn heap_bytes(&self) -> nat {
+        (PATH_BYTES as nat) * self.paths@.len() + crate::mem::sum_of(self.paths@, |p: Path| path_heap(p@))
+    }
+
+    pub proof fn lemma_heap(&self)
+        requires
+            self.wf(),
+        ensures
+            self.heap_bytes() <= paths_mem(),
+    {
+        let m = 8 * (MAX_RESPONSES as nat) + 2 * (MAX_CID_LEN as nat);
+        assert forall|i: int| 0 <= i < self.paths@.len() implies (|p: Path| path_heap(p@))(
+            #[trigger] self.paths@[i],
+        ) <= m by {
+            assert(path_wf(self.paths@[i]));
+        }
+        crate::mem::lemma_sum_of_le(self.paths@, |p: Path| path_heap(p@), m);
+        let n = self.paths@.len();
+        assert((PATH_BYTES as nat) * n + n * m <= (MAX_PATHS as nat) * (PATH_BYTES as nat + m)) by (nonlinear_arith)
+            requires
+                n <= MAX_PATHS,
+        ;
+    }
+
     pub closed spec fn ids(&self) -> Seq<PathId> {
         self.paths@.map_values(|p: Path| p.id)
     }
@@ -1645,3 +1689,5 @@ impl Paths {
         (self.paths.capacity(), r)
     }
 }
+
+const _: () = assert!(core::mem::size_of::<Path>() <= PATH_BYTES);

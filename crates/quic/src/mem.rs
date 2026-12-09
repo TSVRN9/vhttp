@@ -9,6 +9,39 @@ verus! {
 /// A CRYPTO store's tree node (`avl::Node<CapVec<u8>>`), its chunk's buffer not included.
 pub const CHUNK_NODE_BYTES: usize = 64;
 
+/// `f` summed over `s`: a component's bytes over its elements (a vector's or a tree's).
+pub open spec fn sum_of<T>(s: Seq<T>, f: spec_fn(T) -> nat) -> nat
+    decreases s.len(),
+{
+    if s.len() == 0 {
+        0
+    } else {
+        sum_of(s.drop_last(), f) + f(s.last())
+    }
+}
+
+/// Each element's at most `m`, so the sum's at most `len · m`.
+pub proof fn lemma_sum_of_le<T>(s: Seq<T>, f: spec_fn(T) -> nat, m: nat)
+    requires
+        forall|i: int| 0 <= i < s.len() ==> f(#[trigger] s[i]) <= m,
+    ensures
+        sum_of(s, f) <= s.len() * m,
+    decreases s.len(),
+{
+    if s.len() > 0 {
+        let d = s.drop_last();
+        assert forall|i: int| 0 <= i < d.len() implies f(#[trigger] d[i]) <= m by {
+            assert(d[i] == s[i]);
+        }
+        lemma_sum_of_le(d, f, m);
+        assert(f(s[s.len() - 1]) <= m);
+        assert(d.len() * m + m == s.len() * m) by (nonlinear_arith)
+            requires
+                d.len() + 1 == s.len(),
+        ;
+    }
+}
+
 /// A range set's tree node (`avl::Node<u64>`: a range's start key and end value).
 pub const U64_NODE_BYTES: usize = 40;
 
