@@ -24,7 +24,7 @@ use quic::payload::PacketKind;
 use tls::api::tls_events;
 use tls::flight::{SpecTlsEvent, TlsEvent};
 #[cfg(verus_keep_ghost)]
-use tls::api::{lemma_tls_send_bytes_add, tls_send_bytes};
+use tls::api::{lemma_tls_send_bytes_add, tls_params_fit, tls_send_bytes};
 use quic::codes::PROTOCOL_VIOLATION;
 #[cfg(verus_keep_ghost)]
 use tls::server::{spec_send_level, spec_secrets_level};
@@ -54,8 +54,10 @@ pub open spec fn no_pp_before(dv: Seq<SpecTlsEvent>, i: int) -> bool {
 }
 
 /// What the batch needs of TLS (`theorem_event_discipline`): no 1-RTT `Send`, and one `PeerParams` at most, from a
-/// call that left the ClientHello phases while the peer's parameters were unknown.
+/// call that left the ClientHello phases while the peer's parameters were unknown, within a TLS extension's 0xffff
+/// bytes (`tls_params_fit`, G11).
 pub open spec fn events_ok(s: SpecQuicServer, dv: Seq<SpecTlsEvent>) -> bool {
+    &&& tls_params_fit(dv)
     &&& forall|k: int| 0 <= k < dv.len() ==> !spec_send_level(#[trigger] dv[k], Level::OneRtt)
     &&& forall|k: int|
         0 <= k < dv.len() && #[trigger] dv[k] is PeerParams ==> !s.h3s.conn.v_peer_tp_known_spec()
@@ -300,6 +302,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
             }
             assert(no_pp_before(dv, i));
             assert(dv[i] is PeerParams);
+            assert(tp@.len() <= 0xffff);
             assert(!c0.v_peer_tp_known_spec());
             // Open and not known: not complete (`conn_inv`), so the identities are `s`'s.
             assert(!c0.v_live(PacketKind::OneRtt));

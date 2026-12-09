@@ -28,7 +28,9 @@ use quic::api::conn::conn_inv;
 use quic::codes::{INTERNAL_ERROR, PROTOCOL_VIOLATION, TRANSPORT_PARAMETER_ERROR};
 use quic::lifecycle::Phase;
 use quic::payload::PacketKind;
-use quic::tp::parse_transport_params;
+use quic::tp_parse_b::parse_transport_params_b;
+#[cfg(verus_keep_ghost)]
+use quic::tp_parse_b::x_tp_parse;
 #[cfg(verus_keep_ghost)]
 use quic::tp::{lemma_tp_err_allowed, theorem_peer_tp_wf, rfc_transport_params, allowed_tp_err};
 #[cfg(verus_keep_ghost)]
@@ -182,7 +184,8 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
             qsg_core_ok(old(self).view()),
             !old(self).view().h3s.conn.v_peer_tp_known_spec(),
             old(self).view().tls.hs.phase is WaitFinished,
-            old(b).n() >= 2 * k_bytes(0),
+            tp@.len() <= 0xffff,
+            old(b).n() >= 2 * k_bytes(0) + x_tp_parse(0xffff),
         ensures
             final(self).s.wf(),
             final(self).tls == old(self).tls,
@@ -207,7 +210,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
                 )
             },
             old(self).view().h3s.conn.v_phase_spec() is Open && v_tp_refusal(old(self).view().h3s.conn, tp@) ==> !ok,
-            old(b).n() - final(b).n() <= 2 * k_bytes(0),
+            old(b).n() - final(b).n() <= 2 * k_bytes(0) + x_tp_parse(0xffff),
     {
         let ghost v0 = self.view();
         let ghost c0 = v0.h3s.conn;
@@ -218,7 +221,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
             lemma_tp_err_allowed(tp@);
             theorem_peer_tp_wf(tp@);
         }
-        match parse_transport_params(tp.as_slice(), true) {
+        match parse_transport_params_b(tp.as_slice(), Tracked(b)) {
             Err(_) => {
                 self.shut(TRANSPORT_PARAMETER_ERROR, now, Tracked(b));
                 proof {
