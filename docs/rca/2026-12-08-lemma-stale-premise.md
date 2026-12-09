@@ -25,6 +25,8 @@
     every premise in front of either Verus (at a call) or a reviewer (the reason).
   - Limits: a name match is not a call (a same-named spec fn or local counts), and a caller that is itself uncalled
     counts. The gate carries no guarantee.
-- **Evidence**: gate-demos.sh "proof-callers: a lemma whose only call is commented out" fails as the defect's state did:
-  a lemma defined and never called. At 416f317e..06e4f4e3, `lemma_pend_poll` had no caller, so this gate would have
-  listed it, and the review of its line would have met the premise.
+- **Evidence**: on phase-sc 20ed3a43, where CONN-EVCAP (06e4f4e3) is an ancestor and h3s_pend.rs:721 still requires
+  `c1.streams.streams == c0.streams.streams`, `python3 -I tools/proof_callers.py <20ed3a43 tree> --print` lists
+  `quic::lemma_pend_poll` among the uncalled proof fns, so the gate fails on that tree until the lemma gets a caller or a
+  reasoned line. On this branch it is called (lemma_g_poll, from pump_core) and the gate passes. Gate demo:
+  scripts/gate-demos.sh "proof-callers: a lemma whose only call is commented out".
