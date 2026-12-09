@@ -88,7 +88,7 @@ pub open spec fn ooo_runs(s: CryptoStream, off: u64, d: Seq<u8>) -> nat {
 /// The positions held once `d` at `off` is in (CMEM-R2b): those received at or past the read offset, the unread
 /// in-order ones and the out-of-order ones.
 pub open spec fn held_after(s: CryptoStream, off: u64, d: Seq<u8>) -> nat {
-    rfc_received(s.inserted_frames().push((off as nat, d))).dom().filter(|p: nat| p >= s.base_spec()).len()
+    rfc_received(s.inserted_frames().push((off as nat, d))).dom().filter(|p: nat| p >= CryptoStream::base_spec(&s)).len()
 }
 
 /// The errors `on_crypto` may return: CRYPTO_BUFFER_EXCEEDED when a non-empty frame would take

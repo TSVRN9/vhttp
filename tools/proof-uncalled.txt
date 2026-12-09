@@ -126,8 +126,9 @@ quic::lemma_conn_peer_step_by	parked 2026-12-08: uncalled when the gate came (ca
 quic::lemma_conn_peer_step_some	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 quic::lemma_conn_peer_step_trans	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 quic::lemma_crypto_allowed_err_16385	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
+quic::lemma_crypto_allowed_err_held	rule 5 witness (CMEM-R2b): a refusal the held_after disjunct of crypto_allowed_err allows is reachable; no caller by design
 quic::lemma_crypto_cap_le	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-quic::lemma_crypto_floor	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
+quic::lemma_crypto_floor_held	RFC 9000 §7.5's floor for a caller that reads (CMEM-R2b); its consumer is carryover sc-crypto-floor-composed's QuicServerG lemma
 quic::lemma_deliver_progress	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 quic::lemma_ended_backlog_step	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 quic::lemma_ended_close	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
@@ -167,7 +168,6 @@ quic::lemma_parts_inflight	parked 2026-12-08: uncalled when the gate came (carry
 quic::lemma_peer_open_le_limit	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 quic::lemma_poll_costs	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 quic::lemma_pop_tight	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-quic::lemma_rx_rec_steps_none	non-vacuity witness for rx_rec_steps (QC6-LIFT, CIMPL-R1): the empty chain at an unchanged recovery meets it; its value is that it verifies; nothing calls a witness
 quic::lemma_probes_out_nonvacuous	non-vacuity witness for conn_step_poll_transmit's probes_out clause (QC6CUT5-R1): its value is that it verifies; nothing calls a witness
 quic::lemma_qinv_push	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 quic::lemma_read_same	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
@@ -175,6 +175,7 @@ quic::lemma_rec_armed_nonvacuous	parked 2026-12-08: uncalled when the gate came 
 quic::lemma_rec_mem_within_conn	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 quic::lemma_rel_same	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 quic::lemma_request_stream_in_room	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
+quic::lemma_rx_rec_steps_none	non-vacuity witness for rx_rec_steps (QC6-LIFT, CIMPL-R1): the empty chain at an unchanged recovery meets it; its value is that it verifies; nothing calls a witness
 quic::lemma_step_accept	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 quic::lemma_step_backlog_step	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 quic::lemma_step_close	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
@@ -188,8 +189,6 @@ quic::lemma_step_on_peer_params	parked 2026-12-08: uncalled when the gate came (
 quic::lemma_step_on_reset_candidate	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 quic::lemma_step_on_timeout	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 quic::lemma_step_on_tls_alert	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-quic::lemma_step_poll_cid_updates	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-quic::lemma_step_poll_stream_events	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 quic::lemma_step_poll_transmit	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 quic::lemma_step_stream_release	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 quic::lemma_step_stream_reset	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
