@@ -268,6 +268,16 @@ pub open spec fn qs_ensures_tls_step(old: SpecQuicServer, new: SpecQuicServer, n
     // D6's induction: what the datagram added is read, or the level is drained (levels not live are
     // drained by `Connection::wf`), so every level is back within `MAX_CRYPTO_BUFFER`.
     &&& new.v_conn_spec().v_phase_spec() is Open ==> v_crypto_held_ok(new.v_conn_spec())
+    // QSG-G7: §4.1.3's close carries PROTOCOL_VIOLATION (rule 6).
+    &&& !(old.v_level_spec() is Initial) && old.v_conn_spec().v_crypto_end_spec(PacketKind::Initial) > old.init_end && old.v_conn_spec().v_phase_spec() is Open
+        ==> new.v_conn_spec().v_phase_spec() is Closing && new.v_conn_spec().v_close_spec() == Some((false, PROTOCOL_VIOLATION, Seq::<u8>::empty()))
+    // QSG-G7: any other stop is one feed's refusal (`qs_ensures_feed` with `ok` false carries its code and acceptance):
+    // the feed from `old`, or the Handshake feed after an Initial feed from `old` that went on.
+    &&& old.v_conn_spec().v_phase_spec() is Open && !(new.v_conn_spec().v_phase_spec() is Open) && !(!(old.v_level_spec() is Initial) && old.v_conn_spec().v_crypto_end_spec(PacketKind::Initial) > old.init_end)
+        ==> exists|m: SpecQuicServer, n: SpecQuicServer, l: Level, w: SpecQuicServer, wb: Seq<u8>| #[trigger] qs_ensures_feed(m, n, l, now, r,
+        old.v_conn_spec().v_live(PacketKind::OneRtt), max, false, w, wb) && m.v_conn_spec().v_phase_spec() is Open && n.h3s == new.h3s
+        && n.tls == new.tls && (m == old || l is Handshake && exists|wi: SpecQuicServer, bi: Seq<u8>| #[trigger] qs_ensures_feed(old, m,
+        Level::Initial, now, r, false, max, true, wi, bi))
 }
 
 /// `QuicServer::refeed`'s postcondition over the view, text unchanged but for the arguments' views, less `wf` and the

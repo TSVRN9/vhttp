@@ -390,6 +390,10 @@
    "doc": "`QuicServer::tls_step`'s postcondition over the view, text unchanged but for the arguments' views, less `wf` and the\ncost. Stand-in for T12's `tls_step_ensures` (the split's f_ensures replaces it with no change of meaning).",
    "drop": [
     "conn_spec\\(\\)\\.budgeted\\(\\)"
+   ],
+   "extra": [
+    "// QSG-G7: \u00a74.1.3's close carries PROTOCOL_VIOLATION (rule 6).\n!(old.v_level_spec() is Initial) && old.v_conn_spec().v_crypto_end_spec(PacketKind::Initial) > old.init_end && old.v_conn_spec().v_phase_spec() is Open\n    ==> new.v_conn_spec().v_phase_spec() is Closing && new.v_conn_spec().v_close_spec() == Some((false, PROTOCOL_VIOLATION, Seq::<u8>::empty()))",
+    "// QSG-G7: any other stop is one feed's refusal (`qs_ensures_feed` with `ok` false carries its code and acceptance):\n// the feed from `old`, or the Handshake feed after an Initial feed from `old` that went on.\nold.v_conn_spec().v_phase_spec() is Open && !(new.v_conn_spec().v_phase_spec() is Open) && !(!(old.v_level_spec() is Initial) && old.v_conn_spec().v_crypto_end_spec(PacketKind::Initial) > old.init_end)\n    ==> exists|m: SpecQuicServer, n: SpecQuicServer, l: Level, w: SpecQuicServer, wb: Seq<u8>| #[trigger] qs_ensures_feed(m, n, l, now, r,\n    old.v_conn_spec().v_live(PacketKind::OneRtt), max, false, w, wb) && m.v_conn_spec().v_phase_spec() is Open && n.h3s == new.h3s\n    && n.tls == new.tls && (m == old || l is Handshake && exists|wi: SpecQuicServer, bi: Seq<u8>| #[trigger] qs_ensures_feed(old, m,\n    Level::Initial, now, r, false, max, true, wi, bi))"
    ]
   },
   {
