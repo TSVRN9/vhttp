@@ -59,6 +59,7 @@ impl Connection {
         proof {
             reveal(rs_pend_of);
             assert(rs_pend_of(self.rs) == rs_pend_of(r0));
+            Connection::lemma_epoch_view(*old(self), *self);
         }
     }
 
@@ -481,6 +482,10 @@ impl Connection {
         self.out_log = Ghost(self.out_log@.push(d@));
         proof {
             self.lemma_committed(s0, q, d@);
+            // QC6CUT6-R7: a send pushes `Sent` on `q`'s trace; `rs` is not touched.
+            assert(self.paths.amp_trace(q).drop_last() =~= s0.paths.amp_trace(q));
+            Connection::lemma_validated_grew(s0.paths, self.paths, q);
+            Connection::lemma_epoch_kept(s0, *self);
             lemma_pn_step(s0.out_log@, d@, PacketKind::Initial, s0.sent(PacketKind::Initial).next_pn_spec());
             lemma_pn_step(s0.out_log@, d@, PacketKind::Handshake, s0.sent(PacketKind::Handshake).next_pn_spec());
             lemma_pn_step(s0.out_log@, d@, PacketKind::OneRtt, s0.sent(PacketKind::OneRtt).next_pn_spec());
@@ -1079,6 +1084,7 @@ fn rs_record_b(rs: &mut RecSpaces, k: PacketKind, p: &OutPacket, now: u64, q: Pa
         old(bud).n() >= c_tx_com(),
     ensures
         final(rs).wf(),
+        crate::recovery::spaces::epochs_kept(old(rs).view(), final(rs).view()),
         t == if now > old(rs).clock() { now } else { old(rs).clock() },
         crate::api::recovery::rec_step_sent(old(rs).view(), final(rs).view(), k, p@.pn, t, q, out_packet_len(p@) as u64, true,
             old(rs).view().probes_owed[crate::api::recovery::sp(k)] > 0),

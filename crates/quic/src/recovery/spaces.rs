@@ -174,6 +174,45 @@ pub proof fn lemma_full_has(v: SpecRecovery, ri: Seq<SpecRecord>, rh: Seq<SpecRe
     assert(bl_count(v, PacketKind::OneRtt) == 0);
 }
 
+/// QC6CUT6-R7: every path slot of `w` is one of `v`'s, in the same epoch: what every step but `add_path` and
+/// `validated` keeps (RFC 9000 §9.4's reset is the only one that starts a new epoch).
+pub open spec fn epochs_kept(v: SpecRecovery, w: SpecRecovery) -> bool {
+    forall|q: PathId| #[trigger] w.cc.contains_key(q) ==> v.cc.contains_key(q) && w.cc[q].epoch == v.cc[q].epoch
+}
+
+/// `rec_step_pump` keeps every slot's epoch: `pump_account` and `pc_apply` edit a slot with `..c`.
+pub proof fn lemma_pump_epochs(v: SpecRecovery, w: SpecRecovery, mad: u64, now: u64)
+    requires
+        rec_step_pump(v, w, mad, now),
+        w.cc.dom() == v.cc.dom(),
+    ensures
+        epochs_kept(v, w),
+{
+    if v.teardown == 0 && v.backlog.len() > 0 {
+        let b = v.backlog[0];
+        let r = b.records[b.next as int];
+        let live = b.gen == v.space_gen[b.space as int];
+        let mid = if live {
+            pump_account(v, b, r, now)
+        } else {
+            pump_skip(v)
+        };
+        assert(w.cc.dom() == mid.cc.dom());
+        if live {
+            assert(mid.cc.dom() == v.cc.dom().insert(r.path));
+            assert(v.cc.dom().contains(r.path));
+        }
+        assert(epochs_kept(v, mid));
+        if b.next + 1 >= b.records.len() {
+            let done = SpecRecovery { backlog: v.backlog.skip(1), ..mid };
+            assert(epochs_kept(v, done));
+            if live && b.lost {
+                assert(epochs_kept(done, pc_apply(done, b.records, mad)));
+            }
+        }
+    }
+}
+
 /// The fields of the view `store_link` and `backlog_by` read are those of `v`, and the slots only gained: what an op
 /// that touches neither the counters nor the backlog keeps.
 pub open spec fn acct_kept(v: SpecRecovery, w: SpecRecovery) -> bool {
@@ -1674,6 +1713,7 @@ impl RecSpaces {
             old(bud).n() >= c_st_sent() + x_rec(0),
         ensures
             final(self).wf(),
+            epochs_kept(old(self).view(), final(self).view()),
             final(self).clock() == p.time,
             final(self).others_same(*old(self), k),
             rec_step_sent(old(self).view(), final(self).view(), k, p.pn, p.time, p.path, p.size, true, probe),
@@ -1754,6 +1794,7 @@ impl RecSpaces {
         ensures
             rec_weight(final(self).view()) <= rec_weight(old(self).view()),
             final(self).wf(),
+            epochs_kept(old(self).view(), final(self).view()),
             final(self).clock() == old(self).clock(),
             final(self).others_same(*old(self), k),
             final(self).store(k).next_pn_spec() == old(self).store(k).next_pn_spec(),
@@ -1831,6 +1872,7 @@ impl RecSpaces {
         ensures
             rec_weight(final(self).view()) <= rec_weight(old(self).view()),
             final(self).wf(),
+            epochs_kept(old(self).view(), final(self).view()),
             final(self).clock() == old(self).clock(),
             final(self).others_same(*old(self), k),
             final(self).store(k).next_pn_spec() == old(self).store(k).next_pn_spec(),
@@ -1895,6 +1937,7 @@ impl RecSpaces {
         ensures
             rec_weight(final(self).view()) <= rec_weight(old(self).view()),
             final(self).wf(),
+            epochs_kept(old(self).view(), final(self).view()),
             final(self).clock() == old(self).clock(),
             final(self).others_same(*old(self), k),
             final(self).store(k).next_pn_spec() == old(self).store(k).next_pn_spec(),
@@ -1941,6 +1984,7 @@ impl RecSpaces {
         ensures
             rec_weight(final(self).view()) <= rec_weight(old(self).view()),
             final(self).wf(),
+            epochs_kept(old(self).view(), final(self).view()),
             final(self).clock() == old(self).clock(),
             final(self).others_same(*old(self), k),
             rec_step_discard(old(self).view(), final(self).view(), k, old(self).store(k).ents().len()),
@@ -1970,6 +2014,7 @@ impl RecSpaces {
         ensures
             rec_weight(final(self).view()) <= rec_weight(old(self).view()),
             final(self).wf(),
+            epochs_kept(old(self).view(), final(self).view()),
             final(self).clock() == old(self).clock(),
             final(self).others_same(*old(self), k),
             rec_step_discard(old(self).view(), final(self).view(), k, old(self).store(k).ents().len()),
@@ -2040,6 +2085,7 @@ impl RecSpaces {
             old(bud).n() >= x_rec(2),
         ensures
             final(self).wf(),
+            epochs_kept(old(self).view(), final(self).view()),
             final(self).clock() == old(self).clock(),
             forall|k: PacketKind| #[trigger] final(self).store(k) == old(self).store(k),
             rec_step_pump(old(self).view(), final(self).view(), mad, now),
@@ -2080,6 +2126,7 @@ impl RecSpaces {
             assert(store_link(self.rec.v(), PacketKind::OneRtt, recs_view(self.st_1.ents())));
             lemma_pump_pieces(o, *self, mad, now);
             lemma_pump_dom(o.view(), self.view(), mad, now);
+            lemma_pump_epochs(o.view(), self.view(), mad, now);
             lemma_pump_lt(o.view(), self.view(), mad, now);
             if rec_has_backlog(o.view()) {
                 lemma_weight_pump(o.view(), self.view(), mad, now);
@@ -2122,6 +2169,7 @@ impl RecSpaces {
         ensures
             rec_weight(final(self).view()) <= rec_weight(old(self).view()),
             final(self).wf(),
+            epochs_kept(old(self).view(), final(self).view()),
             final(self).clock() == old(self).clock(),
             forall|k2: PacketKind| #[trigger] final(self).store(k2) == old(self).store(k2),
             rec_step_sample(old(self).view(), final(self).view(), k, q, latest, ack_delay, mad, now),
@@ -2155,6 +2203,7 @@ impl RecSpaces {
         ensures
             rec_weight(final(self).view()) <= rec_weight(old(self).view()),
             final(self).wf(),
+            epochs_kept(old(self).view(), final(self).view()),
             final(self).clock() == old(self).clock(),
             forall|k2: PacketKind| #[trigger] final(self).store(k2) == old(self).store(k2),
             rec_step_newly(old(self).view(), final(self).view()),
@@ -2208,6 +2257,41 @@ impl RecSpaces {
         }
     }
 
+    //= https://www.rfc-editor.org/rfc/rfc9000#section-9.4
+    //# On confirming a peer's ownership of its new address, an endpoint MUST
+    //# immediately reset the congestion controller and round-trip time
+    //# estimator for the new path to initial values
+    /// D13: path `q` validated: `Recovery::on_path_validated` (its RTT estimator and controller back to their initial
+    /// values in a new epoch, bytes in flight kept); no record changes.
+    pub fn on_path_validated_b(&mut self, q: PathId, Tracked(bud): Tracked<&mut Budget>)
+        requires
+            old(self).wf(),
+            old(self).view().cc.contains_key(q),
+            old(self).view().cc[q].epoch < u32::MAX,
+            old(bud).n() >= x_rec(0),
+        ensures
+            rec_weight(final(self).view()) <= rec_weight(old(self).view()),
+            final(self).wf(),
+            final(self).clock() == old(self).clock(),
+            forall|k2: PacketKind| #[trigger] final(self).store(k2) == old(self).store(k2),
+            rec_step_validated(old(self).view(), final(self).view(), q),
+            forall|k2: PacketKind| #[trigger] final(self).pieces(k2) == old(self).pieces(k2),
+            old(bud).n() - final(bud).n() <= x_rec(0),
+    {
+        let ghost v = self.rec.v();
+        proof {
+            self.lemma_wf();
+        }
+        self.rec.on_path_validated(q, Tracked(bud));
+        proof {
+            let w = self.rec.v();
+            assert(acct_kept(v, w));
+            lemma_acct_kept(v, w, PacketKind::Initial, recs_view(self.st_i.ents()), self.clock);
+            lemma_acct_kept(v, w, PacketKind::Handshake, recs_view(self.st_h.ents()), self.clock);
+            lemma_acct_kept(v, w, PacketKind::OneRtt, recs_view(self.st_1.ents()), self.clock);
+        }
+    }
+
     //= https://www.rfc-editor.org/rfc/rfc9002#section-6.2
     //# A PTO timer expiration event does not indicate packet loss and MUST
     //# NOT cause prior unacknowledged packets to be marked as lost.
@@ -2220,6 +2304,7 @@ impl RecSpaces {
         ensures
             rec_weight(final(self).view()) <= rec_weight(old(self).view()),
             final(self).wf(),
+            epochs_kept(old(self).view(), final(self).view()),
             final(self).clock() == old(self).clock(),
             forall|k2: PacketKind| #[trigger] final(self).store(k2) == old(self).store(k2),
             rec_step_pto_fired(old(self).view(), final(self).view(), k, others@),
@@ -2251,6 +2336,7 @@ impl RecSpaces {
         ensures
             rec_weight(final(self).view()) <= rec_weight(old(self).view()),
             final(self).wf(),
+            epochs_kept(old(self).view(), final(self).view()),
             final(self).clock() == old(self).clock(),
             forall|k2: PacketKind| #[trigger] final(self).store(k2) == old(self).store(k2),
             rec_step_loss_time(old(self).view(), final(self).view(), k, loss_time_of(old(self).store(k), delay)),

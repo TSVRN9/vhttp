@@ -135,6 +135,18 @@ pub(crate) open spec fn wf_pn(
 }
 
 
+//= https://www.rfc-editor.org/rfc/rfc9000#section-9.4
+//# On confirming a peer's ownership of its new address, an endpoint MUST
+//# immediately reset the congestion controller and round-trip time
+//# estimator for the new path to initial values
+/// QC6CUT6-R7 (O4): a path not yet validated has its recovery slot in its first epoch, so its validation's reset
+/// (`rec_step_validated`, epoch + 1) never wraps. A path's `Validated` is absorbing and only that reset moves an epoch.
+#[verifier::opaque]
+pub(crate) open spec fn wf_epoch(rs: Option<RecSpaces>, paths: Paths) -> bool {
+    rs matches Some(r) ==> forall|q: PathId| #[trigger] r.view().cc.contains_key(q) && !(paths.state_spec(q) is Validated)
+        ==> r.view().cc[q].epoch == 0
+}
+
 /// What lets `Paths::insert` add an id whose filtered log is empty.
 #[verifier::opaque]
 pub(crate) open spec fn wf_log_paths(out_log: Seq<SpecOutDatagram>, paths: Paths) -> bool {

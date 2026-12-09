@@ -34,6 +34,7 @@ pub open spec fn rs_ack_kept(o: RecSpaces, r: RecSpaces) -> bool {
     &&& forall|k2: PacketKind| #[trigger] r.pieces(k2) == o.pieces(k2)
     &&& r.view().space_gen == o.view().space_gen
     &&& r.view().cc.dom() == o.view().cc.dom()
+    &&& crate::recovery::spaces::epochs_kept(o.view(), r.view())
     &&& r.clock() == o.clock()
 }
 

@@ -326,6 +326,7 @@ impl Connection {
         }
         proof {
             o.lemma_rec_backlog_rs();
+            Connection::lemma_epoch_kept(o, *self);
             if o.rs is Some {
                 let (r0, r1) = (o.rs->0, self.rs->0);
                 match &res {

@@ -427,6 +427,7 @@ impl Connection {
             self.peer_cids.wf(),
             entries_survive(o.peer_cids.entries(), self.peer_cids.entries()),
             self.paths == o.paths,
+            self.rs == o.rs,
             self.out_log@ == o.out_log@,
             self.wf_parts(),
             self.wf_streams(),
@@ -437,6 +438,7 @@ impl Connection {
             self.dcids_weak(),
     {
         reveal(parts::wf_dcids);
+        Connection::lemma_epoch_kept(o, *self);
         let e0 = o.peer_cids.entries();
         let e1 = self.peer_cids.entries();
         assert forall|q: PathId, i: int|

@@ -1806,6 +1806,7 @@ pub(super) fn rs_loss_pass(r: &mut RecSpaces, k: PacketKind, t: u64, delay: u64,
         old(bud).n() >= c_rs_loss(),
     ensures
         final(r).wf(),
+        crate::recovery::spaces::epochs_kept(old(r).view(), final(r).view()),
         crate::api::recovery::rec_weight(final(r).view()) <= crate::api::recovery::rec_weight(old(r).view()),
         forall|k2: PacketKind| #[trigger] final(r).store(k2).next_pn_spec() == old(r).store(k2).next_pn_spec(),
         forall|k2: PacketKind| #[trigger] final(r).pieces(k2) == old(r).pieces(k2),
@@ -1932,6 +1933,7 @@ fn rs_timeout_r(
         old(bud).n() >= c_rs_timeout(),
     ensures
         final(r).wf(),
+        crate::recovery::spaces::epochs_kept(old(r).view(), final(r).view()),
         crate::api::recovery::rec_weight(final(r).view()) <= crate::api::recovery::rec_weight(old(r).view()),
         forall|k2: PacketKind| #[trigger] final(r).store(k2).next_pn_spec() == old(r).store(k2).next_pn_spec(),
         forall|k2: PacketKind| #[trigger] final(r).pieces(k2) == old(r).pieces(k2),

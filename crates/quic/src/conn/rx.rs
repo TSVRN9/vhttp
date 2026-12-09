@@ -679,6 +679,22 @@ impl Connection {
             }
             assert(self.wf_pn());
             assert(self.wf_pieces());
+            // QC6CUT6-R7: the new slot starts in epoch 0; every other path and slot as it was.
+            assert(self.wf_epoch()) by {
+                reveal(parts::wf_epoch);
+                assert(s0.wf_epoch());
+                if self.rs is Some {
+                    let r = self.rs->0;
+                    let r0 = s0.rs->0;
+                    assert forall|q: PathId| #[trigger] r.view().cc.contains_key(q) && !(self.paths.state_spec(q)
+                        is Validated) implies r.view().cc[q].epoch == 0 by {
+                        if q != path {
+                            assert(r0.view().cc.contains_key(q));
+                            assert(self.paths.path(q) == s0.paths.path(q));
+                        }
+                    }
+                }
+            }
         }
         proof {
             let log = self.out_log@;
@@ -812,6 +828,7 @@ impl Connection {
             self.wf_amp(),
             self.wf_log_paths(),
             self.wf_dcids(),
+            self.rs == o.rs ==> self.wf_epoch(),
     {
         reveal(parts::wf_parts);
         let t = o.paths.amp_trace(id);
@@ -819,6 +836,28 @@ impl Connection {
         assert(o.paths.has(id));
         self.lemma_path_edit(o, id);
         self.lemma_dcids_same(o, id);
+        if self.rs == o.rs {
+            Connection::lemma_validated_grew(o.paths, self.paths, id);
+            Connection::lemma_epoch_kept(o, *self);
+        }
+    }
+
+    /// QC6CUT6-R7: `b` is `a` with only path `id` edited, and `id`'s trace grew: a validated path stays validated
+    /// (`path_ok`: `Validated` is `validated_in` of the trace).
+    pub(super) proof fn lemma_validated_grew(a: Paths, b: Paths, id: PathId)
+        requires
+            a.wf(),
+            b.wf(),
+            a.has(id),
+            kept(a, b, id),
+            b.amp_trace(id).len() > 0 && b.amp_trace(id).drop_last() == a.amp_trace(id),
+        ensures
+            forall|q: PathId| #[trigger] a.state_spec(q) is Validated ==> b.state_spec(q) is Validated,
+    {
+        a.lemma_wf();
+        b.lemma_wf();
+        assert(b.has(id));
+        assert(path_ok(a.path(id)) && path_ok(b.path(id)));
     }
 
     /// `self` is `o` with path `id` edited, its sends unchanged.
@@ -834,8 +873,19 @@ impl Connection {
         ensures
             self.wf_amp(),
             self.wf_log_paths(),
+            // QC6CUT6-R7: `id` kept validated if it was, `rs` alone.
+            self.rs == o.rs && o.wf_epoch() && (o.paths.state_spec(id) is Validated ==> self.paths.state_spec(id)
+                is Validated) ==> self.wf_epoch(),
     {
         reveal(parts::wf_amp); reveal(parts::wf_log_paths);
+        if self.rs == o.rs && o.wf_epoch() && (o.paths.state_spec(id) is Validated ==> self.paths.state_spec(id) is Validated) {
+            assert forall|q: PathId| #[trigger] o.paths.state_spec(q) is Validated implies self.paths.state_spec(q) is Validated by {
+                if q != id {
+                    assert(self.paths.path(q) == o.paths.path(q));
+                }
+            }
+            Connection::lemma_epoch_kept(o, *self);
+        }
         self.paths.lemma_wf();
         assert(self.wf_amp()) by {
             assert forall|q: PathId| #[trigger] self.paths.has(q) implies amp_ok(
@@ -1999,6 +2049,9 @@ impl Connection {
             Connection::streams_rx(*old(self), *final(self)),
             // H34F-R14: the events appended weigh at most the frame's load.
             Connection::ev_load(*old(self), *final(self)) <= frame_load(f@),
+            // QC6CUT6-R7, RFC 9000 §9.4: a PATH_RESPONSE that validates a path resets that path's slot on `rs`.
+            f@ is PathResponse ==> forall|q: PathId| #[trigger] Connection::newly_validated(*old(self), *final(self), q)
+                ==> crate::api::recovery::rec_step_validated(old(self).rs_view()->0, final(self).rs_view()->0, q),
     {
         // The stream family reaches only 1-RTT, so `wf`'s `complete` clause gives `streams`.
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
@@ -2053,7 +2106,15 @@ impl Connection {
                 self.on_stream_frame_b(f, now, Tracked(bud))
             },
             Frame::NewConnectionId { .. } | Frame::RetireConnectionId(_) => self.on_cid_frame(dcid, f, rand),
-            Frame::PathChallenge(_) | Frame::PathResponse(_) => self.on_path_frame(path, f, now, rand),
+            Frame::PathChallenge(_) => self.on_path_frame(path, f, now, rand),
+            // QC6CUT6-R7: §9.4's reset of the validated path's slot on `rs`.
+            Frame::PathResponse(d) => {
+                proof {
+                    crate::api::cost::lemma_rec_cost_values();
+                }
+                self.on_path_response_b(*d, now, rand, Tracked(bud));
+                Ok(())
+            },
         };
         proof {
             // Only ACK and the stream-layer frames touch the streams or the events; every other arm cuts at most.

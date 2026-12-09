@@ -421,6 +421,7 @@ fn rs_evict(rs: &mut RecSpaces, Tracked(bud): Tracked<&mut Budget>)
         old(bud).n() >= c_evict(),
     ensures
         final(rs).wf(),
+        crate::recovery::spaces::epochs_kept(old(rs).view(), final(rs).view()),
         timers::lt_ok(*final(rs)),
         rs_freed(*old(rs), *final(rs)),
         final(rs).view().records_total == old(rs).view().records_total,

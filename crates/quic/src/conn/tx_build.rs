@@ -1266,9 +1266,77 @@ impl Connection {
             final(self).out_log() == old(self).out_log(),
             final(self).sent(k).next_pn_spec() == next,
     {
-        proof { reveal(parts::wf_pn); reveal(parts::wf_parts); }
         // The budgeted chain's store skips the same numbers (`wf_pn`'s tie).
-        let ghost r0 = self.rs;
+        proof {
+            assert(old(self).rs matches Some(r) ==> r.wf() && r.store(k).next_pn_spec() == old(self).sent(k).next_pn_spec())
+                by { reveal(parts::wf_pn); }
+        }
+        self.skip_rs(k, next);
+        let ghost m = *self;
+        proof {
+            assert(old(self).sent(k).wf()) by { reveal(parts::wf_parts); }
+            old(self).sent(k).lemma_wf();
+        }
+        self.skip_mirror(k, next);
+        proof {
+            Connection::lemma_skip_conn(*old(self), m, *self, k, next);
+        }
+    }
+
+    /// `skip_pns_for_test`'s parts: `sent(k)` and `rs`'s store `k` moved to `next` together, nothing else changed.
+    #[verifier::spinoff_prover]
+    proof fn lemma_skip_conn(o: Connection, m: Connection, c: Connection, k: PacketKind, next: u64)
+        requires
+            o.wf(),
+            o.settled(),
+            o.sent(k).next_pn_spec() <= next <= PN_MAX,
+            m == (Connection { rs: m.rs, ..o }),
+            c == (Connection { sent_i: c.sent_i, sent_h: c.sent_h, sent_1: c.sent_1, ..m }),
+            Connection::sent_moved(m, c, k),
+            c.sent(k).wf(),
+            c.sent(k).next_pn_spec() == next,
+            (m.rs is Some) == (o.rs is Some),
+            m.rs matches Some(r) ==> {
+                &&& r.wf()
+                &&& r.view() == o.rs->0.view()
+                &&& r.others_same(o.rs->0, k)
+                &&& r.store(k).next_pn_spec() == next
+                &&& r.store(k).ents() == o.rs->0.store(k).ents()
+                &&& r.store(k).largest_acked_spec() == o.rs->0.store(k).largest_acked_spec()
+                &&& forall|j: PacketKind| #[trigger] r.pieces(j) == o.rs->0.pieces(j)
+            },
+        ensures
+            c.wf(),
+            c.settled(),
+    {
+        reveal(parts::wf_pn);
+        reveal(parts::wf_parts);
+        reveal(parts::wf_pieces);
+        reveal(rs_pend_of);
+        assert(o.wf_pn() && o.wf_pieces());
+        assert(rs_pend_of(c.rs) == rs_pend_of(o.rs));
+        // QC6CUT6-R7: `take_pn_at` keeps the view, so `wf_epoch`.
+        Connection::lemma_epoch_view(o, c);
+    }
+
+    /// `skip_pns_for_test`'s store: `rs`'s store `k` moves to `next` (`take_pn_at`); nothing else changes.
+    fn skip_rs(&mut self, k: PacketKind, next: u64)
+        requires
+            old(self).rs matches Some(r) ==> r.wf() && r.store(k).next_pn_spec() == old(self).sent(k).next_pn_spec(),
+            old(self).sent(k).next_pn_spec() <= next <= PN_MAX,
+        ensures
+            *final(self) == (Connection { rs: final(self).rs, ..*old(self) }),
+            (final(self).rs is Some) == (old(self).rs is Some),
+            final(self).rs matches Some(r) ==> {
+                &&& r.wf()
+                &&& r.view() == old(self).rs->0.view()
+                &&& r.others_same(old(self).rs->0, k)
+                &&& r.store(k).next_pn_spec() == next
+                &&& r.store(k).ents() == old(self).rs->0.store(k).ents()
+                &&& r.store(k).largest_acked_spec() == old(self).rs->0.store(k).largest_acked_spec()
+                &&& forall|j: PacketKind| #[trigger] r.pieces(j) == old(self).rs->0.pieces(j)
+            },
+    {
         let n0 = match k {
             PacketKind::Initial => self.sent_i.next_pn(),
             PacketKind::Handshake => self.sent_h.next_pn(),
@@ -1282,10 +1350,21 @@ impl Connection {
                 self.rs = Some(r);
             }
         }
-        proof {
-            reveal(rs_pend_of);
-            assert(rs_pend_of(self.rs) == rs_pend_of(r0));
-        }
+    }
+
+    /// `skip_pns_for_test`'s mirror: `sent(k)` restarts at `next`, empty, with its largest acknowledged
+    /// (QC6CUT4-R5); nothing else changes.
+    fn skip_mirror(&mut self, k: PacketKind, next: u64)
+        requires
+            old(self).sent(k).wf(),
+            old(self).sent(k).next_pn_spec() <= next <= PN_MAX,
+            old(self).sent(k).inflight_spec().len() == 0,
+        ensures
+            *final(self) == (Connection { sent_i: final(self).sent_i, sent_h: final(self).sent_h, sent_1: final(self).sent_1, ..*old(self) }),
+            Connection::sent_moved(*old(self), *final(self), k),
+            final(self).sent(k).wf(),
+            final(self).sent(k).next_pn_spec() == next,
+    {
         let la = self.sent_ref(k).largest_acked();
         match k {
             PacketKind::Initial => self.sent_i = SentPackets::new_at(next),
@@ -1304,17 +1383,22 @@ impl Connection {
             }
         }
         proof {
-            assert forall|j: PacketKind| #[trigger] self.sent(j).largest_acked_spec() == old(self).sent(j).largest_acked_spec() by {
-                match j { PacketKind::Initial => {}, PacketKind::Handshake => {}, PacketKind::OneRtt => {} }
-            }
-            // D10 (b): no record before or after, so `pieces_ok`'s views are unchanged.
             assert(self.sent(k).inflight_spec() =~= old(self).sent(k).inflight_spec());
-            assert(self.sent_i.inflight_spec() == old(self).sent_i.inflight_spec());
-            assert(self.sent_h.inflight_spec() == old(self).sent_h.inflight_spec());
-            assert(self.sent_1.inflight_spec() == old(self).sent_1.inflight_spec());
-            reveal(parts::wf_pieces);
-            assert(old(self).wf_pieces());
         }
+    }
+
+    /// `skip_mirror`'s mirrors: only `sent(k)` is new, and every mirror keeps its records (none) and largest
+    /// acknowledged. Field by field, so no trigger over the states.
+    spec fn sent_moved(o: Connection, c: Connection, k: PacketKind) -> bool {
+        &&& k != PacketKind::Initial ==> c.sent_i == o.sent_i
+        &&& k != PacketKind::Handshake ==> c.sent_h == o.sent_h
+        &&& k != PacketKind::OneRtt ==> c.sent_1 == o.sent_1
+        &&& c.sent_i.largest_acked_spec() == o.sent_i.largest_acked_spec()
+        &&& c.sent_h.largest_acked_spec() == o.sent_h.largest_acked_spec()
+        &&& c.sent_1.largest_acked_spec() == o.sent_1.largest_acked_spec()
+        &&& c.sent_i.inflight_spec() == o.sent_i.inflight_spec()
+        &&& c.sent_h.inflight_spec() == o.sent_h.inflight_spec()
+        &&& c.sent_1.inflight_spec() == o.sent_1.inflight_spec()
     }
 }
 

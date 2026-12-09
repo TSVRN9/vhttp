@@ -62,7 +62,7 @@ impl Connection {
             r matches Some(c) ==> !c.budgeted(),
             r matches Some(c) ==> forall|k: PacketKind| (#[trigger] c.sent(k)).next_pn_spec() == 0,
     {
-        proof { reveal(parts::wf_pieces); reveal(parts::wf_streams); reveal(parts::wf_amp); reveal(parts::wf_pn); reveal(parts::wf_log_paths); reveal(parts::wf_dcids); reveal(parts::wf_parts); }
+        proof { reveal(parts::wf_pieces); reveal(parts::wf_streams); reveal(parts::wf_amp); reveal(parts::wf_pn); reveal(parts::wf_log_paths); reveal(parts::wf_dcids); reveal(parts::wf_parts); reveal(parts::wf_epoch); }
         if datagram_len < MIN_INITIAL_DATAGRAM || !is_local_tp_ok(local_tp) {
             return None;
         }
@@ -263,6 +263,13 @@ impl Connection {
             assert(rs.store(PacketKind::Handshake).largest_acked_spec() is None);
             assert(rs.store(PacketKind::OneRtt).largest_acked_spec() is None);
             assert(super::timers::lt_ok(rs));
+            // QC6CUT6-R7: the first path's slot starts in epoch 0.
+            assert(c.wf_epoch() && r.wf_epoch()) by {
+                reveal(parts::wf_epoch);
+                assert forall|q: PathId| #[trigger] rs.view().cc.contains_key(q) implies rs.view().cc[q].epoch == 0 by {
+                    assert(q == first);
+                }
+            }
         }
         r
     }
