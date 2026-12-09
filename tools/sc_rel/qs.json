@@ -525,6 +525,9 @@
    "drop": [
     "res\\.1@",
     "conn_spec\\(\\)\\.budgeted\\(\\)"
+   ],
+   "extra": [
+    "// QSG-G2: the bytes read are the level's received stream from its read offset on (`conn_step_crypto_read`).\nwb == v_crypto_read_bytes(old.v_conn_spec(), level_kind(l), wb.len())"
    ]
   },
   {

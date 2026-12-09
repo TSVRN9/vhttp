@@ -311,6 +311,8 @@ pub open spec fn qs_ensures_feed(old: SpecQuicServer, new: SpecQuicServer, l: Le
     &&& w.v_conn_spec().v_phase_spec() == old.v_conn_spec().v_phase_spec()
     &&& w.v_conn_spec().v_read_same(old.v_conn_spec())
     &&& w.v_fed_spec(l) == old.v_fed_spec(l) + (if l is OneRtt { 0 } else { wb.len() })
+    // QSG-G2: the bytes read are the level's received stream from its read offset on (`conn_step_crypto_read`).
+    &&& wb == v_crypto_read_bytes(old.v_conn_spec(), level_kind(l), wb.len())
 }
 
 /// `QuicServer::settle`'s postcondition over the view, text unchanged but for the arguments' views, less `wf` and the

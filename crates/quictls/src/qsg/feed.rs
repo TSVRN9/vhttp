@@ -253,6 +253,7 @@ pub open spec fn feed_read_post(v0: SpecQuicServer, w: SpecQuicServer, l: Level,
     &&& w == (SpecQuicServer { h3s: w.h3s, fed_i: w.fed_i, fed_h: w.fed_h, ..v0 })
     &&& w.v_fed_spec(l) == v0.v_fed_spec(l) + (if l is OneRtt { 0 } else { data.len() })
     &&& data.len() <= max
+    &&& data == v_crypto_read_bytes(v0.h3s.conn, level_kind(l), data.len())
     &&& w.h3s.conn.v_phase_spec() == v0.h3s.conn.v_phase_spec()
     &&& w.h3s.conn.v_read_same(v0.h3s.conn)
     &&& w.h3s.conn.v_out_log() == v0.h3s.conn.v_out_log()
