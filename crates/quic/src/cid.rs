@@ -1693,6 +1693,7 @@ impl PeerCids {
 
     /// An exact repeat whose Retire Prior To increases the largest one: retire every active
     /// seq below `rpt` and fix `current`; the repeated entry (seq >= rpt) stays (§5.1.2).
+    #[verifier::spinoff_prover]
     fn repeat_raise(
         &mut self,
         k: usize,

@@ -39,27 +39,28 @@ impl Connection {
         //# New packet numbers MUST be used for any new packets that are sent; as
         //# described in Section 17.2.5.3, reusing packet numbers could
         //# compromise packet protection.
-        proof { reveal(parts::wf_pieces); reveal(parts::wf_pn); reveal(parts::wf_parts); }
+        proof {
+            assert(old(self).sent(k).wf()) by { reveal(parts::wf_parts); }
+            assert(old(self).rs matches Some(r) ==> r.wf() && r.store(k).next_pn_spec() == old(self).sent(k).next_pn_spec())
+                by { reveal(parts::wf_pn); }
+        }
         let n = match k {
             PacketKind::Initial => self.sent_i.next_pn(),
             PacketKind::Handshake => self.sent_h.next_pn(),
             PacketKind::OneRtt => self.sent_1.next_pn(),
         };
+        // QC6A-R2, QC6A1-R1: the one allocator's number, also the budgeted chain's store's last taken (RFC 9000
+        // §12.3), so an ACK's Largest Acknowledged is checked against every number sent (`skip_rs` to `n + 1`).
+        self.skip_rs(k, n + 1);
+        let ghost m = *self;
         let _ = match k {
             PacketKind::Initial => self.sent_i.take_pn(),
             PacketKind::Handshake => self.sent_h.take_pn(),
             PacketKind::OneRtt => self.sent_1.take_pn(),
         };
-        // QC6A-R2, QC6A1-R1: the one allocator's number, also the budgeted chain's store's last taken (RFC 9000
-        // §12.3), so an ACK's Largest Acknowledged is checked against every number sent.
-        let ghost r0 = self.rs;
-        if let Some(r) = &mut self.rs {
-            r.take_pn_at(k, n);
-        }
         proof {
             reveal(rs_pend_of);
-            assert(rs_pend_of(self.rs) == rs_pend_of(r0));
-            Connection::lemma_epoch_view(*old(self), *self);
+            Connection::lemma_skip_conn(*old(self), m, *self, k, (n + 1) as u64);
         }
     }
 

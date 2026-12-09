@@ -1285,10 +1285,9 @@ impl Connection {
 
     /// `skip_pns_for_test`'s parts: `sent(k)` and `rs`'s store `k` moved to `next` together, nothing else changed.
     #[verifier::spinoff_prover]
-    proof fn lemma_skip_conn(o: Connection, m: Connection, c: Connection, k: PacketKind, next: u64)
+    pub(super) proof fn lemma_skip_conn(o: Connection, m: Connection, c: Connection, k: PacketKind, next: u64)
         requires
             o.wf(),
-            o.settled(),
             o.sent(k).next_pn_spec() <= next <= PN_MAX,
             m == (Connection { rs: m.rs, ..o }),
             c == (Connection { sent_i: c.sent_i, sent_h: c.sent_h, sent_1: c.sent_1, ..m }),
@@ -1307,7 +1306,7 @@ impl Connection {
             },
         ensures
             c.wf(),
-            c.settled(),
+            o.settled() ==> c.settled(),
     {
         reveal(parts::wf_pn);
         reveal(parts::wf_parts);
@@ -1320,7 +1319,7 @@ impl Connection {
     }
 
     /// `skip_pns_for_test`'s store: `rs`'s store `k` moves to `next` (`take_pn_at`); nothing else changes.
-    fn skip_rs(&mut self, k: PacketKind, next: u64)
+    pub(super) fn skip_rs(&mut self, k: PacketKind, next: u64)
         requires
             old(self).rs matches Some(r) ==> r.wf() && r.store(k).next_pn_spec() == old(self).sent(k).next_pn_spec(),
             old(self).sent(k).next_pn_spec() <= next <= PN_MAX,
@@ -1335,8 +1334,17 @@ impl Connection {
                 &&& r.store(k).ents() == old(self).rs->0.store(k).ents()
                 &&& r.store(k).largest_acked_spec() == old(self).rs->0.store(k).largest_acked_spec()
                 &&& forall|j: PacketKind| #[trigger] r.pieces(j) == old(self).rs->0.pieces(j)
+                &&& r.clock() == old(self).rs->0.clock()
+                &&& forall|i: int| 0 <= i < r.store(k).ents().len() ==> (#[trigger] r.store(k).ents()[i]).0
+                    < old(self).sent(k).next_pn_spec()
             },
     {
+        proof {
+            if let Some(r) = old(self).rs {
+                r.lemma_wf();
+                r.store(k).lemma_wf();
+            }
+        }
         let n0 = match k {
             PacketKind::Initial => self.sent_i.next_pn(),
             PacketKind::Handshake => self.sent_h.next_pn(),
@@ -1389,7 +1397,7 @@ impl Connection {
 
     /// `skip_mirror`'s mirrors: only `sent(k)` is new, and every mirror keeps its records (none) and largest
     /// acknowledged. Field by field, so no trigger over the states.
-    spec fn sent_moved(o: Connection, c: Connection, k: PacketKind) -> bool {
+    pub(super) open spec fn sent_moved(o: Connection, c: Connection, k: PacketKind) -> bool {
         &&& k != PacketKind::Initial ==> c.sent_i == o.sent_i
         &&& k != PacketKind::Handshake ==> c.sent_h == o.sent_h
         &&& k != PacketKind::OneRtt ==> c.sent_1 == o.sent_1

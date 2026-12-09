@@ -2112,7 +2112,7 @@ impl Connection {
                 proof {
                     crate::api::cost::lemma_rec_cost_values();
                 }
-                self.on_path_response_b(*d, now, rand, Tracked(bud));
+                self.on_path_response_rec_b(*d, now, rand, Tracked(bud));
                 Ok(())
             },
         };

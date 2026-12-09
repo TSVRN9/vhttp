@@ -1101,7 +1101,7 @@ impl Connection {
                     //# estimator for the new path to initial values (see Appendices A.3 and
                     //# B.3 of [QUIC-RECOVERY]) unless the only change in the peer's address
                     //# is its port number.
-                    // The pre-cutover recovery here; `rs`'s slot in `on_path_response_b` (QC6CUT6-R7).
+                    // The pre-cutover recovery here; `rs`'s slot in `on_path_response_rec_b` (QC6CUT6-R7).
                     self.recovery.on_path_validated();
                     proof {
                         assert(s0.paths.ids()[i as int] == q);
@@ -1144,7 +1144,7 @@ impl Connection {
     /// path's slot on `rs` reset (`RecSpaces::on_path_validated_b`), beside the pre-cutover recovery's. `wf_epoch` gives
     /// the slot's first epoch, so the reset's epoch + 1 does not wrap.
     #[verifier::spinoff_prover]
-    pub(super) fn on_path_response_b(&mut self, data: [u8; 8], now: u64, rand: &[u8; RAND_LEN], Tracked(bud): Tracked<&mut Budget>)
+    pub(super) fn on_path_response_rec_b(&mut self, data: [u8; 8], now: u64, rand: &[u8; RAND_LEN], Tracked(bud): Tracked<&mut Budget>)
         requires
             old(self).wf(),
             old(self).budgeted(),
