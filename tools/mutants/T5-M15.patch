@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/conn/mod.rs b/crates/quic/src/conn/mod.rs
-index 54c66fa6..b55956f0 100644
+index c4405e5..b164783 100644
 --- a/crates/quic/src/conn/mod.rs
 +++ b/crates/quic/src/conn/mod.rs
-@@ -2399,12 +2399,11 @@ impl Connection {
+@@ -2406,12 +2406,11 @@ impl Connection {
          &&& new.wf()
          &&& new.settled()
          &&& new_out.wf()
@@ -17,7 +17,7 @@ index 54c66fa6..b55956f0 100644
          // A read of at least the unread bytes drains the level.
          &&& old.phase_spec() is Open && max >= old.crypto_contiguous_spec(level) - old.crypto_base_spec(
              level,
-@@ -2420,8 +2419,8 @@ impl Connection {
+@@ -2429,8 +2428,8 @@ impl Connection {
          &&& !(old.phase_spec() is Open) ==> new_out@.len() == 0
          &&& new.phase_spec() == old.phase_spec()
          &&& drained_kept(new, old)
@@ -29,10 +29,10 @@ index 54c66fa6..b55956f0 100644
          &&& r@ <= 18 * crypto_read_len(old, level, max) + 5608
      }
 diff --git a/crates/quic/src/conn/tls.rs b/crates/quic/src/conn/tls.rs
-index 0477813a..a496a5a1 100644
+index 803bf00..5801b58 100644
 --- a/crates/quic/src/conn/tls.rs
 +++ b/crates/quic/src/conn/tls.rs
-@@ -163,12 +163,11 @@ impl Connection {
+@@ -164,12 +164,11 @@ impl Connection {
              final(self).wf(),
              final(self).settled(),
              final(out).wf(),
@@ -47,7 +47,7 @@ index 0477813a..a496a5a1 100644
              // A read of at least the unread bytes drains the level.
              old(self).phase_spec() is Open && max >= old(self).crypto_contiguous_spec(level) - old(self).crypto_base_spec(
                  level,
-@@ -184,8 +183,8 @@ impl Connection {
+@@ -185,8 +184,8 @@ impl Connection {
              !(old(self).phase_spec() is Open) ==> final(out)@.len() == 0,
              final(self).phase_spec() == old(self).phase_spec(),
              drained_kept(*final(self), *old(self)),
@@ -58,9 +58,9 @@ index 0477813a..a496a5a1 100644
              // The cost: linear in the bytes it may take (`CryptoStream::read`).
              r@ <= 18 * crypto_read_len(*old(self), level, max) + 5608,
              final(self).budgeted() == old(self).budgeted(),
-@@ -202,6 +201,12 @@ impl Connection {
-         proof {
-             reveal(Connection::same_streams);
+@@ -201,6 +200,12 @@ impl Connection {
+             }
+             return Ghost(0);
          }
 +        if out.len() > 0 {
 +            let n = out.len() - 1;
@@ -68,6 +68,6 @@ index 0477813a..a496a5a1 100644
 +            let _ = t.push_slice(vstd::slice::slice_subrange(out.as_slice(), 0, n));
 +            *out = t;
 +        }
-         Ghost(c)
-     }
- 
+         let ghost c0 = *self;
+         let Ghost(c) = self.read_open(level, max, out);
+         proof {

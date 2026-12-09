@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/crypto_stream.rs b/crates/quic/src/crypto_stream.rs
-index fc2e0500..060ecacb 100644
+index b0ae443..fa5b3c0 100644
 --- a/crates/quic/src/crypto_stream.rs
 +++ b/crates/quic/src/crypto_stream.rs
-@@ -602,7 +602,7 @@ impl CryptoStream {
+@@ -603,7 +603,7 @@ impl CryptoStream {
          } else {
              0
          };

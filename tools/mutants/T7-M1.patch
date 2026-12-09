@@ -1,5 +1,5 @@
 diff --git a/crates/quic/src/crypto_stream.rs b/crates/quic/src/crypto_stream.rs
-index fc2e0500..949b6c93 100644
+index b0ae443..2dcbb65 100644
 --- a/crates/quic/src/crypto_stream.rs
 +++ b/crates/quic/src/crypto_stream.rs
 @@ -87,7 +87,7 @@ pub open spec fn crypto_allowed_err(s: CryptoStream, offset: u64, len: nat, c: u
@@ -11,7 +11,7 @@ index fc2e0500..949b6c93 100644
  }
  
  /// The out-of-order positions depend on the frame's length, not its bytes.
-@@ -602,7 +602,7 @@ impl CryptoStream {
+@@ -603,7 +603,7 @@ impl CryptoStream {
          } else {
              0
          };
