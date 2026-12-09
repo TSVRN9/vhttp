@@ -971,6 +971,9 @@ impl Connection {
             old(self).paths.has(path),
             frame_wf(f@),
             f@ is PathChallenge || f@ is PathResponse,
+            // QC6CUT6-R7: on the budgeted chain a PATH_RESPONSE goes through `on_path_response_rec_b`, which resets
+            // `rs` (RFC 9000 §9.4); this arm resets only the pre-cutover recovery.
+            f@ is PathResponse ==> !old(self).budgeted(),
         ensures
             final(self).amp_grew(*old(self)),
             final(self).wf(),
