@@ -264,5 +264,4 @@ tls::theorem_complete_iff_finished	parked 2026-12-08: uncalled when the gate cam
 tls::theorem_failed_absorbing	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 tls::theorem_hs_roundtrip	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 tls::theorem_no_unsolicited	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-tls::theorem_peer_params	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 tls::theorem_server_no_second_hrr	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
