@@ -31,6 +31,17 @@ use quic::crypto_stream::MAX_CRYPTO_BUFFER;
 use quic::h3_server::SendError;
 use quic::h3s_event::AppEvent;
 #[allow(unused_imports)]
+use quic::api_spec::h3s_view::SpecH3Server;
+#[allow(unused_imports)]
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use quic::api_spec::h3s_compose::{h3s_conn_only, h3s_step_pump};
+#[allow(unused_imports)]
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use quic::h3_server_api::h3s_start_ok;
+#[allow(unused_imports)]
+#[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
+use quic::api::conn::conn_step_crypto_drop;
+#[allow(unused_imports)]
 #[cfg(verus_keep_ghost)]  // spec fns: erased in a plain build
 use quic::h3s_event::app_grew;
 #[allow(unused_imports)]
@@ -325,6 +336,9 @@ pub open spec fn qs_ensures_settle(old: SpecQuicServer, new: SpecQuicServer, a0:
     &&& new.v_conn_spec().v_rx_measure() <= old.v_conn_spec().v_rx_measure()
     &&& new.v_conn_spec().v_phase_spec() is Open ==> old.v_conn_spec().v_phase_spec() is Open
     &&& new.stash == old.stash
+    // QSG-G8: h3's pump ran (`m`, its h3 start gate kept), then `crypto_drop` once the connection had left Open.
+    &&& exists|m: SpecH3Server| #[trigger] h3s_step_pump(old.h3s, m, a0, a1) && h3s_start_ok(old.h3s, m) && (new.h3s == m
+        || !(m.conn.v_phase_spec() is Open) && conn_step_crypto_drop(m.conn, new.h3s.conn) && h3s_conn_only(m, new.h3s))
 }
 
 /// `QuicServer::pump_backlog`'s postcondition over the view, text unchanged but for the arguments' views, less `wf` and the

@@ -12,6 +12,13 @@ use quic::api_spec::conn_vocab::*;
 #[cfg(verus_keep_ghost)]
 use quic::api_spec::conn_vocab::trans::lemma_crypto_kept_trans;
 use quic::h3s_event::AppEvent;
+use quic::api_spec::h3s_view::SpecH3Server;
+#[cfg(verus_keep_ghost)]
+use quic::api_spec::h3s_compose::{h3s_conn_only, h3s_step_pump};
+#[cfg(verus_keep_ghost)]
+use quic::h3_server_api::h3s_start_ok;
+#[cfg(verus_keep_ghost)]
+use quic::api::conn::conn_step_crypto_drop;
 use quic::lifecycle::Phase;
 use quic::payload::PacketKind;
 
@@ -44,6 +51,9 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
             final(self).view().h3s.conn.v_crypto_backlog() <= old(self).view().h3s.conn.v_crypto_backlog(),
             final(self).view().h3s.conn.v_rx_measure() <= old(self).view().h3s.conn.v_rx_measure(),
             final(self).view().h3s.conn.v_phase_spec() is Open ==> old(self).view().h3s.conn.v_phase_spec() is Open,
+            exists|m: SpecH3Server| #[trigger] h3s_step_pump(old(self).view().h3s, m, Seq::empty(), ev@)
+                && h3s_start_ok(old(self).view().h3s, m) && (final(self).view().h3s == m || !(m.conn.v_phase_spec() is Open)
+                && conn_step_crypto_drop(m.conn, final(self).view().h3s.conn) && h3s_conn_only(m, final(self).view().h3s)),
             old(b).n() - final(b).n() <= x_settle(qs_events(old(self).view())) - 4 * k_h3s(),
     {
         let ghost v0 = self.view();
@@ -75,6 +85,7 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
         }
         let ghost v2 = self.view();
         proof {
+            assert(h3s_step_pump(v0.h3s, v1.h3s, Seq::empty(), ev@));
             self.s.lemma_wf();
             lemma_settle_held(v2.h3s.conn, v0.h3s.conn);
             lemma_kept_backlog(v2.h3s.conn, v0.h3s.conn);
