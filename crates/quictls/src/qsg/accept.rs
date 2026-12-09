@@ -51,7 +51,7 @@ use quic::protect::rfc_open_datagram;
 #[cfg(verus_keep_ghost)]
 use quic::recv_stream::event_views;
 use quic::tp::{serialize_server_params, TransportParams, MAX_SERVER_TP_LEN};
-use tls::api::ServerConfig;
+use tls::config::ServerConfig;
 use tls::flight::Level;
 use tls::hs_exec::EV_CAP;
 use tls::api::TLS_SEND_MAX;
@@ -84,8 +84,11 @@ pub proof fn lemma_accept_pipe(
         c.v_phase_spec() is Open && c.v_live(PacketKind::Handshake) ==> c.v_crypto_base_spec(PacketKind::Handshake)
             == 0,
 {
+    // The header and packet parses stay atoms: the lemmas below state what this proof uses of them.
+    hide(rfc_open_datagram);
+    hide(quic::header::rfc_long_header);
     reveal(accept_datagram_step);
-    let c0 = choose|c0: SpecConn| #[trigger] accept_mid(d, path, now, rand, tp, keys, c0, c);
+    let c0 = choose|c0: SpecConn| #[trigger] quic::api_spec::pipe_step::accept_mid(d, path, now, rand, tp, keys, c0, c);
     let ks = rx_keys(keys, false);
     let none3 = seq![None::<u64>, None, None];
     let rx = rfc_open_datagram(d, ks, none3);
@@ -94,11 +97,26 @@ pub proof fn lemma_accept_pipe(
     let p = if rx.packets.len() > 0 { rx.packets[0] } else { rx.error->Some_0.1 };
     reveal(conn_step_accept);
     assert(conn_step_accept(p, d.len() as usize, path, now, rand, tp, Some(c0)));
+    lemma_fresh_zero(c0);
     lemma_events_on_datagram(c0, c, path, d.len() as usize, rx.packets, rx.error, now, rand);
+    let g = quic::crypto_count::plains_crypto(rx.packets);
+    lemma_kept_g_mono(c, c0, g, d.len());
+    lemma_kept_g_elim(c, c0, d.len());
+}
+
+/// A fresh connection (no backlog, no event) holds and loads no CRYPTO byte and no event byte.
+#[verifier::spinoff_prover]
+pub proof fn lemma_fresh_zero(c0: SpecConn)
+    requires
+        c0.v_crypto_backlog() == 0,
+        c0.v_events_spec().len() == 0,
+    ensures
+        forall|k: PacketKind| #[trigger] c0.v_crypto_held(k) == 0,
+        forall|k: PacketKind| #[trigger] c0.v_crypto_load(k) == 0,
+        ev_load(c0) == 0,
+{
     lemma_unfold_v_events_spec(c0);
     assert(event_views(c0.v_events_spec()) =~= Seq::<quic::recv_stream::SpecStreamEvent>::empty());
-    let g = quic::crypto_count::plains_crypto(rx.packets);
-    lemma_kept_g_elim(c, c0, g);
     lemma_unfold_v_crypto_backlog(c0);
     quic::crypto_stream::lemma_backlog3(c0.crypto.crx_i, c0.crypto.crx_h, c0.crypto.crx_1);
     assert forall|k: PacketKind| #[trigger] c0.v_crypto_held(k) == 0 && c0.v_crypto_load(k) == 0 by {
@@ -237,9 +255,61 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
         };
         let ghost c = s.view().conn;
         proof {
-            s.lemma_wf();
             lemma_accept_pipe(d@, path, now, r.conn@, *tp, k, c);
             lemma_ledger_accept(d@.len() as nat);
+        }
+        let (q, ev, gs) = Self::accept_run(cfg, s, keys, d, now, r, Ghost(path), Ghost(*tp), Ghost(c),
+            Tracked(b));
+        let ghost s1 = gs@.0;
+        let ghost s2 = gs@.1;
+        proof {
+            assert(crate::api_spec::qs_step::accept_mid(d@, path, now, qs_rand(*r), *tp, q.view(), ev@, k, c, s1, s2));
+        }
+        (Some(q), ev)
+    }
+
+    /// `accept` past the connection `s`: TLS starts on its parameters, TLS's first step, then `settle`.
+    #[verifier::spinoff_prover]
+    fn accept_run(
+        cfg: &'a ServerConfig,
+        s: S,
+        keys: [Option<KeyPair>; 3],
+        d: &[u8],
+        now: u64,
+        r: &Rand,
+        Ghost(path): Ghost<PathId>,
+        Ghost(tp): Ghost<TransportParams>,
+        Ghost(c): Ghost<SpecConn>,
+        Tracked(b): Tracked<&mut Budget>,
+    ) -> (res: (Self, CapVec<AppEvent>, Ghost<(SpecQuicServer, SpecQuicServer)>))
+        requires
+            cfg.wf(),
+            s.wf(),
+            s.view().conn == c,
+            keys.deep_view().len() == 3 && keys.deep_view()[1] is None && keys.deep_view()[2] is None,
+            accept_datagram_step(d@, path, now, r.conn@, tp, keys.deep_view(), Some(c)),
+            d@.len() <= MAX_UDP_PAYLOAD,
+            forall|k: PacketKind| #[trigger] c.v_crypto_held(k) <= d@.len(),
+            forall|k: PacketKind| #[trigger] c.v_crypto_load(k) <= d@.len(),
+            ev_load(c) <= d@.len(),
+            !c.v_peer_tp_known_spec(),
+            c.v_phase_spec() is Open && c.v_live(PacketKind::Initial) ==> c.v_crypto_base_spec(PacketKind::Initial) == 0,
+            c.v_phase_spec() is Open && c.v_live(PacketKind::Handshake) ==> c.v_crypto_base_spec(PacketKind::Handshake)
+                == 0,
+            old(b).n() >= x_accept_run(d@.len() as nat),
+        ensures
+            res.0.wf(),
+            res.0.view().tls.cfg == cfg@,
+            res.1.wf(),
+            qs_ensures_accept(d@, path, now, qs_rand(*r), tp, Seq::empty(), res.1@, Some(res.0.view())),
+            crate::api_spec::qs_step::accept_mid(d@, path, now, qs_rand(*r), tp, res.0.view(), res.1@,
+                keys.deep_view(), c, res.2@.0, res.2@.1),
+            old(b).n() - final(b).n() <= x_accept_run(d@.len() as nat),
+    {
+        hide(quic::tp::spec_server_tp_bytes);
+        let ghost k = keys.deep_view();
+        proof {
+            s.lemma_wf();
             lemma_cost_floor(s.mem_len(), 0, 0);
         }
         let lp = s.local_params(Tracked(b));
@@ -272,9 +342,9 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
         }
         let ev = q.settle(Tracked(b));
         proof {
-            assert(accept_mid(d@, path, now, qs_rand(*r), *tp, q.view(), ev@, k, c, s1, s2));
+            assert(crate::api_spec::qs_step::accept_mid(d@, path, now, qs_rand(*r), tp, q.view(), ev@, k, c, s1, s2));
         }
-        (Some(q), ev)
+        (q, ev, Ghost((s1, s2)))
     }
 }
 
