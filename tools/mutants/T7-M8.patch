@@ -1,5 +1,5 @@
 diff --git a/crates/quic/src/crypto_stream.rs b/crates/quic/src/crypto_stream.rs
-index ec00c374..893c921e 100644
+index cdfc859..9735708 100644
 --- a/crates/quic/src/crypto_stream.rs
 +++ b/crates/quic/src/crypto_stream.rs
 @@ -82,7 +82,13 @@ pub open spec fn ooo_held(s: CryptoStream, off: u64, d: Seq<u8>) -> nat {
@@ -25,7 +25,7 @@ index ec00c374..893c921e 100644
  }
  
  impl CryptoStream {
-@@ -481,6 +488,7 @@ impl CryptoStream {
+@@ -483,6 +490,7 @@ impl CryptoStream {
              td: None,
              ins: Ghost(Seq::empty()),
              hist: Ghost(Seq::empty()),
@@ -33,7 +33,7 @@ index ec00c374..893c921e 100644
          };
          proof {
              let m = rfc_received(r.ins@);
-@@ -755,7 +763,7 @@ impl CryptoStream {
+@@ -757,12 +765,15 @@ impl CryptoStream {
          proof {
              lemma_held_after(a, offset, data@);
          }
@@ -42,13 +42,11 @@ index ec00c374..893c921e 100644
              //= https://www.rfc-editor.org/rfc/rfc9000#section-7.5
              //# If an endpoint does not expand its buffer, it MUST close
              //# the connection with a CRYPTO_BUFFER_EXCEEDED error code.
-@@ -765,6 +773,9 @@ impl CryptoStream {
-         proof {
-             work = work + ci;
+             return (Err(CRYPTO_BUFFER_EXCEEDED), Ghost(work));
          }
 +        if self.frames < u64::MAX {
 +            self.frames = self.frames + 1;
 +        }
-         let end = offset + data.len() as u64;
-         if end > self.hi {
-             self.hi = end;
+         let Ghost(ci) = self.st.insert_c(self.contig, offset, data);
+         proof {
+             work = work + ci;
