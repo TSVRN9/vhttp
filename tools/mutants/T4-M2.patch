@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/tp.rs b/crates/quic/src/tp.rs
-index c7f1512a..96ca2eee 100644
+index 5ab555c2..49f90411 100644
 --- a/crates/quic/src/tp.rs
 +++ b/crates/quic/src/tp.rs
-@@ -1051,7 +1051,6 @@ pub open spec fn allowed_tp_err_from(b: Seq<u8>, p: int, ids: Set<u64>, t: SpecT
+@@ -1052,7 +1052,6 @@ pub open spec fn allowed_tp_err_from(b: Seq<u8>, p: int, ids: Set<u64>, t: SpecT
                  Some((len, r)) => match rfc_bytes(b, r, len as int) {
                      None => true,
                      Some((v, s)) => {

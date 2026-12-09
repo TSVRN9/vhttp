@@ -323,7 +323,8 @@ pub open spec fn tp_unk_next(id: u64, unk: Seq<u64>) -> Seq<u64> {
     }
 }
 
-/// `s` holds a value twice.
+/// `s` holds a value twice. Opaque: callers reason through `lemma_dup_push` and the empty list.
+#[verifier::opaque]
 pub open spec fn tp_dup(s: Seq<u64>) -> bool {
     exists|i: int, j: int| #![trigger s[i], s[j]] 0 <= i < j < s.len() && s[i] == s[j]
 }
@@ -618,7 +619,7 @@ proof fn lemma_tp_end(b: Seq<u8>, p: int, t: SpecTp, seen: u32)
         rfc_tp_from(b, p, false, t, seen, Seq::empty()) == Ok::<SpecTp, u64>(t),
 {
     assert(b.skip(p).len() == 0);
-    assert(!tp_dup(Seq::<u64>::empty()));
+    lemma_dup_empty();
 }
 
 /// The integers and the end of the server's parameters read back into `s`, from a `t` that
@@ -1112,12 +1113,21 @@ spec fn tp_unk_is(unk: Seq<u64>, ids: Set<u64>) -> bool {
     forall|i: u64| i > TP_RETRY_SOURCE_CONNECTION_ID ==> (#[trigger] ids.contains(i) <==> unk.contains(i))
 }
 
+/// The empty list holds no repeat.
+proof fn lemma_dup_empty()
+    ensures
+        !tp_dup(Seq::<u64>::empty()),
+{
+    reveal(tp_dup);
+}
+
 /// A pushed value is held, and makes a repeat exactly when it was held already.
 proof fn lemma_dup_push(s: Seq<u64>, x: u64)
     ensures
         tp_dup(s.push(x)) == (tp_dup(s) || s.contains(x)),
         forall|i: u64| #[trigger] s.push(x).contains(i) == (s.contains(i) || i == x),
 {
+    reveal(tp_dup);
     assert forall|i: u64| #[trigger] s.push(x).contains(i) == (s.contains(i) || i == x) by {
         if s.push(x).contains(i) {
             let k = choose|k: int| 0 <= k < s.push(x).len() && s.push(x)[k] == i;
@@ -1274,22 +1284,22 @@ pub proof fn lemma_tp_err_allowed(b: Seq<u8>)
     lemma_tp_seen_step(0, Set::empty(), 0);
     lemma_tp_unk_step(Seq::empty(), Set::empty(), 0);
     lemma_tp_err_allowed_from(b, 0, Set::empty(), spec_default_tp(), 0, Seq::empty());
-    assert(!tp_dup(Seq::<u64>::empty()));
+    lemma_dup_empty();
 }
 
 /// `allowed_tp_err` is not vacuous: a block holding only a valid one-byte
 /// initial_source_connection_id (§7.3) parses, to that ID, and is not refusable; a repeated
-/// unknown ID is refused, and refusable (`lemma_allowed_tp_err_unknown_dup`).
+/// unknown ID is refused, and refusable (`lemma_allowed_tp_err_unknown_dup`, called here and not exported: a longer
+/// ensures made `quictls::pump_crypto` exceed the 8M ceiling).
 pub proof fn lemma_allowed_tp_err_rejects()
     ensures
         rfc_transport_params(seq![0x0fu8, 0x01u8, 0xabu8], true) == Ok::<SpecTp, u64>(
             SpecTp { initial_source_connection_id: Some(seq![0xabu8]), ..spec_default_tp() },
         ),
         !allowed_tp_err(seq![0x0fu8, 0x01u8, 0xabu8]),
-        rfc_transport_params(seq![0x1bu8, 0x00u8, 0x1bu8, 0x00u8], true) is Err,
-        allowed_tp_err(seq![0x1bu8, 0x00u8, 0x1bu8, 0x00u8]),
 {
     lemma_allowed_tp_err_unknown_dup();
+    lemma_dup_empty();
     let b = seq![0x0fu8, 0x01u8, 0xabu8];
     assert(0x0fu8 >> 6u8 == 0 && 0x01u8 >> 6u8 == 0 && 1u8 << 0u8 == 1 && 0x0fu8 & 0x3f == 0x0f
         && 0x01u8 & 0x3f == 0x01) by (bit_vector);
@@ -1327,6 +1337,7 @@ proof fn lemma_allowed_tp_err_unknown_dup()
     reveal_with_fuel(rfc_tp_from, 3);
     let u = seq![0x1bu64, 0x1bu64];
     assert(u[0] == u[1]);
+    reveal(tp_dup);
     assert(tp_dup(u));
     assert(Seq::<u64>::empty().push(0x1bu64).push(0x1bu64) =~= u);
     lemma_tp_err_allowed(b);
@@ -1524,6 +1535,9 @@ pub fn parse_transport_params(b: &[u8], from_client: bool) -> (r: Result<Transpo
         p = s;
     }
     // a repeated unknown ID (§7.4): one sort and a pass over its neighbours
+    proof {
+        reveal(tp_dup);
+    }
     if ids_have_dup(unk.as_slice()) {
         return Err(TRANSPORT_PARAMETER_ERROR);
     }

@@ -102,8 +102,8 @@ fn tp_accepts() {
     let d = default_transport_params();
     assert_eq!(client(&hex("0c00")), Ok(TransportParams { disable_active_migration: true, ..d }));
     assert_eq!(client(&[]), Ok(default_transport_params()));
-    // Unknown IDs may repeat; the value bounds' edges are accepted.
-    assert_eq!(client(&hex("1100 1100")), Ok(default_transport_params()));
+    // Distinct unknown IDs are ignored (a repeat is refused, tp_rejects); the value bounds' edges are accepted.
+    assert_eq!(client(&hex("1100 1200")), Ok(default_transport_params()));
     let d = default_transport_params();
     let want = TransportParams {
         initial_max_streams_bidi: 1 << 60,
