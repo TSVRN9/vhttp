@@ -36,6 +36,7 @@ pub mod keychg;
 pub mod keys;
 pub mod ops;
 pub mod pipe;
+pub mod pump;
 pub mod receive;
 pub mod settle;
 pub mod steps;

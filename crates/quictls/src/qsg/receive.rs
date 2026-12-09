@@ -164,6 +164,7 @@ pub proof fn lemma_ledger_receive(d: nat, m: nat, e: nat, n: nat)
     ensures
         x_rx(d, m) + x_stash(d) + x_settle(e + 2 * d) <= x_qs_bytes(d + e, n),
 {
+    lemma_ledger_flight();
     lemma_cost_floor(0, d + e, n);
     tls::api::lemma_tls_cost_values();
     assert(tls::hs_exec::EV_CAP == 6);
