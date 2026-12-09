@@ -119,7 +119,6 @@ quic::lemma_bridge_crypto_held_ok	parked 2026-12-08: uncalled when the gate came
 quic::lemma_bridge_rec_armed	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 quic::lemma_bridge_timers_cover	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 quic::lemma_caps_height	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-quic::lemma_cid_upd_len	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 quic::lemma_conn_inv	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 quic::lemma_conn_peer_step_by	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 quic::lemma_conn_peer_step_some	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
