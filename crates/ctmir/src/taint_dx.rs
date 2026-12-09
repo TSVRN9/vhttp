@@ -2536,3 +2536,151 @@ pub fn x_dret_node(m: &MirCrate, b: &Body, args: &Vec<Operand>, dest: &Place, fy
 }
 
 } // verus!
+
+verus! {
+
+// ------------------------------------------------------------------ contexts and instances
+
+pub type XPair = (Vec<DStep>, DK);
+
+pub open spec fn xc_view(v: Seq<XPair>) -> ISet<(Seq<DStep>, DK)> {
+    ISet::new(|x: (Seq<DStep>, DK)| exists|q: int| 0 <= q < v.len() && (#[trigger] v[q]).0@ == x.0 && v[q].1 == x.1)
+}
+
+pub open spec fn xc_wf(v: Seq<XPair>) -> bool { forall|q: int| 0 <= q < v.len() ==> (#[trigger] v[q]).0@.len() <= dlim() && dsk(v[q].1) }
+
+/// `cheld(c, (p, k))`, exactly: some pair of kind `k` lies at a prefix of `p`.
+pub fn x_cheld(c: &Vec<XPair>, p: &Vec<DStep>, k: &DK) -> (r: bool)
+    ensures r == cheld(xc_view(c@), (p@, *k)),
+{
+    let mut q: usize = 0;
+    while q < c.len()
+        invariant q <= c@.len(), forall|w: int| 0 <= w < q ==> !((#[trigger] c@[w]).1 == *k && dpre(c@[w].0@, p@)),
+        decreases c.len() - q,
+    {
+        if x_dk_eq(&c[q].1, k) && x_dpre(&c[q].0, p) {
+            proof {
+                let j = c@[q as int].0@.len() as int;
+                assert(p@.take(j) == c@[q as int].0@);
+                assert(c@[q as int].1 == *k);
+                assert(xc_view(c@).contains((p@.take(j), *k)));
+                assert(0 <= j <= p@.len());
+                let x = (p@, *k);
+                assert(x.0.take(j) == p@.take(j));
+                assert(xc_view(c@).contains((x.0.take(j), x.1)));
+                assert(cheld(xc_view(c@), x));
+            }
+            return true;
+        }
+        q += 1;
+    }
+    proof {
+        assert forall|j: int| 0 <= j <= p@.len() implies !#[trigger] xc_view(c@).contains((p@.take(j), *k)) by {
+            if xc_view(c@).contains((p@.take(j), *k)) {
+                let w = choose|w: int| 0 <= w < c@.len() && (#[trigger] c@[w]).0@ == p@.take(j) && c@[w].1 == *k;
+                assert(dpre(c@[w].0@, p@));
+            }
+        }
+    }
+    false
+}
+
+/// Add pair `(p, k)` to a context row unless it is held.
+pub fn x_cadd(c: &mut Vec<XPair>, p: &Vec<DStep>, k: &DK, ch: &mut bool)
+    requires xc_wf(old(c)@), p@.len() <= dlim(), dsk(*k),
+    ensures xc_wf(final(c)@), cheld(xc_view(final(c)@), (p@, *k)), *final(ch) == (*old(ch) || final(c)@.len() != old(c)@.len()),
+        forall|x: (Seq<DStep>, DK)| #[trigger] xc_view(old(c)@).contains(x) ==> xc_view(final(c)@).contains(x),
+        final(c)@.len() >= old(c)@.len(),
+{
+    if x_cheld(c, p, k) { return; }
+    let ghost o = c@;
+    c.push((x_path_copy(p), x_dk_copy(k)));
+    proof {
+        assert(c@[o.len() as int].0@ == p@);
+        assert(p@.take(p@.len() as int) == p@);
+        assert(xc_view(c@).contains((p@.take(p@.len() as int), *k)));
+        assert forall|x: (Seq<DStep>, DK)| #[trigger] xc_view(o).contains(x) implies xc_view(c@).contains(x) by {
+            let w = choose|w: int| 0 <= w < o.len() && (#[trigger] o[w]).0@ == x.0 && o[w].1 == x.1;
+            assert(c@[w] == o[w]);
+        }
+    }
+    *ch = true;
+}
+
+} // verus!
+
+verus! {
+
+// ------------------------------------------------------------------ one instance's own rules
+
+/// An extension chain that ends where it began stood still at every step.
+pub proof fn lemma_sandwich(a: Seq<Vec<XFact>>, b: Seq<Vec<XFact>>, c: Seq<Vec<XFact>>)
+    requires xt_ext(a, b), xt_ext(b, c), xt_same(a, c),
+    ensures xt_same(a, b), xt_same(b, c),
+{
+    assert forall|l: int| 0 <= l < a.len() implies (#[trigger] a[l])@ == b[l]@ by {
+        assert(xs_ext(a[l]@, b[l]@)); assert(xs_ext(b[l]@, c[l]@)); assert(a[l]@ == c[l]@);
+        assert(b[l]@ =~= c[l]@.subrange(0, b[l]@.len() as int));
+    }
+    assert forall|l: int| 0 <= l < b.len() implies (#[trigger] b[l])@ == c[l]@ by {
+        assert(xs_ext(a[l]@, b[l]@)); assert(xs_ext(b[l]@, c[l]@)); assert(a[l]@ == c[l]@);
+        assert(b[l]@ =~= c[l]@.subrange(0, b[l]@.len() as int));
+    }
+}
+
+/// One step of a pass: the change flag and the extension carry over.
+pub proof fn lemma_step(t0: Seq<Vec<XFact>>, t1: Seq<Vec<XFact>>, t2: Seq<Vec<XFact>>, ch0: bool, ch1: bool, ch2: bool)
+    requires xt_ext(t0, t1), xt_ext(t1, t2), ch1 == (ch0 || !xt_same(t0, t1)), ch2 == (ch1 || !xt_same(t1, t2)),
+    ensures xt_ext(t0, t2), ch2 == (ch0 || !xt_same(t0, t2)), xt_same(t0, t2) ==> xt_same(t0, t1) && xt_same(t1, t2),
+{
+    lemma_xt_ext_trans(t0, t1, t2);
+    if xt_same(t0, t2) { lemma_sandwich(t0, t1, t2); }
+    if !xt_same(t0, t1) || !xt_same(t1, t2) {
+        if xt_same(t0, t2) { lemma_sandwich(t0, t1, t2); }
+    }
+}
+
+/// Every statement of body `b`: when the table stood still, `d_stmt` holds of each.
+pub fn x_stmts(m: &MirCrate, tp: &TPol, b: &Body, t: &mut Vec<Vec<XFact>>, pb: &Vec<bool>, i: usize,
+    tm: &mut crate::taint_kx::TyM, ch: &mut bool)
+    requires xt_wf(old(t)@), pb_ok(*m, *tp, i as nat, pb@), crate::taint_kx::tym_ok(*m, *old(tm)),
+    ensures xt_wf(final(t)@), xt_ext(old(t)@, final(t)@), *final(ch) == (*old(ch) || !xt_same(old(t)@, final(t)@)),
+        crate::taint_kx::tym_ok(*m, *final(tm)),
+        xt_same(old(t)@, final(t)@) ==> forall|bb: int, k: int| 0 <= bb < b.blocks@.len() && 0 <= k < b.blocks@[bb].statements@.len()
+            ==> d_stmt(*m, *tp, *b, xt_view(final(t)@), i as nat, #[trigger] b.blocks@[bb].statements@[k]),
+{
+    hide(d_stmt);
+    let ghost t0 = t@;
+    let ghost ch0 = *ch;
+    proof { lemma_xt_ext_refl(t0); }
+    let mut bb: usize = 0;
+    while bb < b.blocks.len()
+        invariant bb <= b.blocks@.len(), xt_wf(t@), xt_ext(t0, t@), *ch == (ch0 || !xt_same(t0, t@)), pb_ok(*m, *tp, i as nat, pb@),
+            crate::taint_kx::tym_ok(*m, *tm),
+            xt_same(t0, t@) ==> forall|x: int, k: int| 0 <= x < bb && 0 <= k < b.blocks@[x].statements@.len()
+                ==> d_stmt(*m, *tp, *b, xt_view(t@), i as nat, #[trigger] b.blocks@[x].statements@[k]),
+        decreases b.blocks.len() - bb,
+    {
+        let mut k: usize = 0;
+        while k < b.blocks[bb].statements.len()
+            invariant bb < b.blocks@.len(), k <= b.blocks@[bb as int].statements@.len(), xt_wf(t@), xt_ext(t0, t@),
+                *ch == (ch0 || !xt_same(t0, t@)), pb_ok(*m, *tp, i as nat, pb@), crate::taint_kx::tym_ok(*m, *tm),
+                xt_same(t0, t@) ==> forall|x: int, w: int| 0 <= x < bb && 0 <= w < b.blocks@[x].statements@.len()
+                    ==> d_stmt(*m, *tp, *b, xt_view(t@), i as nat, #[trigger] b.blocks@[x].statements@[w]),
+                xt_same(t0, t@) ==> forall|w: int| 0 <= w < k ==> d_stmt(*m, *tp, *b, xt_view(t@), i as nat, #[trigger] b.blocks@[bb as int].statements@[w]),
+            decreases b.blocks@[bb as int].statements@.len() - k,
+        {
+            let ghost t1 = t@;
+            let ghost ch1 = *ch;
+            x_dstmt(m, tp, b, t, pb, i, &b.blocks[bb].statements[k], tm, ch);
+            proof {
+                lemma_step(t0, t1, t@, ch0, ch1, *ch);
+                if xt_same(t0, t@) { lemma_same_view(t1, t@); }
+            }
+            k += 1;
+        }
+        bb += 1;
+    }
+}
+
+} // verus!
