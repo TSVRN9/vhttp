@@ -9,6 +9,6 @@ wire	65
 h3	8825
 quic	13603694
 tls	605139
-quictls	492237
+quictls	492525
 semconf	100316
 shell	16430512
