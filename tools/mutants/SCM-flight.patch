@@ -1,5 +1,5 @@
 diff --git a/crates/tls/src/flight_s.rs b/crates/tls/src/flight_s.rs
-index 6a8dcad5..b8e96e7a 100644
+index 67d40e6..930973e 100644
 --- a/crates/tls/src/flight_s.rs
 +++ b/crates/tls/src/flight_s.rs
 @@ -336,6 +336,7 @@ pub open spec fn allowed_flight_err(

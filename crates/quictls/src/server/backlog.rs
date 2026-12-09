@@ -596,20 +596,20 @@ impl<'a> QuicServer<'a> {
             old(self).conn_spec().budgeted(),
             old(self).wf(),
             crypto_held_ok(old(self).conn_spec()),
-            old(bud).n() >= c_bstep() + (19 * B_PUMP + 5609 + 2 * c_disc_b()) + (c_pipe(MAX_UDP_PAYLOAD as nat)
-                + 19 * MAX_UDP_PAYLOAD + 5609) + 3 * c_retire(),
+            old(bud).n() >= c_bstep() + (19 * B_PUMP + 5609 + 2 * c_disc_b()) + (x_open_datagram(MAX_UDP_PAYLOAD as nat)
+                + c_pipe(MAX_UDP_PAYLOAD as nat) + 19 * MAX_UDP_PAYLOAD + 5609) + 3 * c_retire(),
         ensures
             final(self).conn_spec().budgeted() == old(self).conn_spec().budgeted(),
             final(self).conn_spec().rec_measure_spec() <= old(self).conn_spec().rec_measure_spec(),
             Self::pump_backlog_ensures_b(*old(self), *final(self), old(app)@, final(app)@, res),
             // Its budgets: `B_PUMP` of STREAM delivery, `B_PUMP` of the popped stream's send-side slot reaping and
             // `B_PUMP` of teardown (`Connection::backlog_step_b`, `B_PUMP + c_dsome()`), `B_PUMP`
-            // CRYPTO bytes read and the completing call's retires, the refed datagram's pipeline half
-            // (`refeed_one_rtt_b`, `c_pipe`) and 1-RTT read, a close's retires. Excluded: TLS's own step (D14,
+            // CRYPTO bytes read and the completing call's retires, the refed datagram's opening
+            // (`x_open_datagram`), pipeline half (`refeed_one_rtt_b`, `c_pipe`) and 1-RTT read, a close's retires. Excluded: TLS's own step (D14,
             // 9b5), `h3.pump` (9b4), and the drop of the refed stash (one `CapVec<u8>` buffer, uncharged:
             // cat-C15-semantic-cost, 9b4).
-            old(bud).n() - final(bud).n() <= c_bstep() + (19 * B_PUMP + 5609 + 2 * c_disc_b()) + (c_pipe(MAX_UDP_PAYLOAD as nat)
-                + 19 * MAX_UDP_PAYLOAD + 5609) + 3 * c_retire(),
+            old(bud).n() - final(bud).n() <= c_bstep() + (19 * B_PUMP + 5609 + 2 * c_disc_b()) + (x_open_datagram(MAX_UDP_PAYLOAD as nat)
+                + c_pipe(MAX_UDP_PAYLOAD as nat) + 19 * MAX_UDP_PAYLOAD + 5609) + 3 * c_retire(),
     {
         hide(Connection::backlog_step_ensures_b);
         reveal(wf_h3);
@@ -683,11 +683,12 @@ impl<'a> QuicServer<'a> {
                 let ghost u0 = bud.n();
                 proof {
                     lemma_pipe_mono(v@.len(), MAX_UDP_PAYLOAD as nat);
+                    assert(x_open_datagram(v@.len()) <= x_open_datagram(MAX_UDP_PAYLOAD as nat));
                 }
                 self.refeed_b(v.as_slice(), p, now, r, v.len(), Tracked(bud));
                 proof {
                     refed = true;
-                    assert(u0 - bud.n() <= c_pipe(MAX_UDP_PAYLOAD as nat) + 19 * MAX_UDP_PAYLOAD + 5609);
+                    assert(u0 - bud.n() <= x_open_datagram(MAX_UDP_PAYLOAD as nat) + c_pipe(MAX_UDP_PAYLOAD as nat) + 19 * MAX_UDP_PAYLOAD + 5609);
                 }
             }
             keep = None;

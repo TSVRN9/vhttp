@@ -1,5 +1,5 @@
 diff --git a/crates/tls/src/hs_exec.rs b/crates/tls/src/hs_exec.rs
-index 647f7bc2..9c938c58 100644
+index 8452c94..49bf795 100644
 --- a/crates/tls/src/hs_exec.rs
 +++ b/crates/tls/src/hs_exec.rs
 @@ -274,6 +274,7 @@ pub open spec fn allowed_step_err(

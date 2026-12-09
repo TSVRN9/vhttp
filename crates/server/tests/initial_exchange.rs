@@ -99,7 +99,7 @@ fn assert_a2_reply(s: &UdpSocket) {
     let kc = [Some(KeyPair { rx: SERVER, tx: CLIENT }), None, None];
     let mut buf = [0u8; 3600];
     let n = s.recv(&mut buf).unwrap();
-    let (p, used) = unprotect(&buf[..n], &kc, &[None; 3]).ok().unwrap();
+    let (p, used) = unprotect(&buf[..n], &kc, &[None; 3]).0.ok().unwrap();
     assert_eq!(used, n);
     let p = p.unwrap();
     assert!(matches!(p.kind, PacketKind::Initial));

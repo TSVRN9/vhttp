@@ -66,7 +66,7 @@ fn cat(parts: &[&[u8]]) -> Vec<u8> {
 
 #[test]
 fn a2_unprotect() {
-    assert_eq!(unprotect(&A2, &KR, &NL), Ok((Some(a2_plain()), 1200)));
+    assert_eq!(unprotect(&A2, &KR, &NL).0, Ok((Some(a2_plain()), 1200)));
 }
 
 #[test]
@@ -80,40 +80,40 @@ fn a3_unprotect_coalesced() {
         vec![Frame::Ack(ack), Frame::Crypto { offset: 0, data: A3_PAYLOAD[9..].to_vec() }],
     );
     let b = cat(&[&A3, &[0xaa; 30]]);
-    assert_eq!(unprotect(&b, &KC, &NL), Ok((Some(want), 135)));
+    assert_eq!(unprotect(&b, &KC, &NL).0, Ok((Some(want), 135)));
 }
 
 #[test]
 fn drops() {
     let mut bad_tag = A2;
     bad_tag[1199] ^= 1;
-    assert_eq!(unprotect(&bad_tag, &KR, &NL), Ok((None, 1200)));
-    assert_eq!(unprotect(&A2, &[None; 3], &NL), Ok((None, 1200)));
-    assert_eq!(unprotect(&A2, &KR, &[Some(PN_MAX), None, None]), Ok((None, 1200)));
+    assert_eq!(unprotect(&bad_tag, &KR, &NL).0, Ok((None, 1200)));
+    assert_eq!(unprotect(&A2, &[None; 3], &NL).0, Ok((None, 1200)));
+    assert_eq!(unprotect(&A2, &KR, &[Some(PN_MAX), None, None]).0, Ok((None, 1200)));
     // 28 bytes: the short header parses (28 >= 21), but 28 < pn_offset 9 + 20.
     let short = cat(&[&[0x40], &[0x11; 8], &[0; 19]]);
-    assert_eq!(unprotect(&short, &K1, &NL), Ok((None, 28)));
-    assert_eq!(unprotect(&[0x00; 30], &KR, &NL), Ok((None, 30)));
+    assert_eq!(unprotect(&short, &K1, &NL).0, Ok((None, 28)));
+    assert_eq!(unprotect(&[0x00; 30], &KR, &NL).0, Ok((None, 30)));
 }
 
 #[test]
 fn reserved_bits_violation() {
     let want = plain(PacketKind::Initial, &S1, &[], 2, vec![]);
-    assert_eq!(unprotect(&reserved_set(), &KR, &NL), Err((0x0a, want)));
+    assert_eq!(unprotect(&reserved_set(), &KR, &NL).0, Err((0x0a, want)));
 }
 
 #[test]
 fn reserved_flip_on_wire_drops() {
     let mut b = A2;
     b[0] ^= 0x08;
-    assert_eq!(unprotect(&b, &KR, &NL), Ok((None, 1200)));
+    assert_eq!(unprotect(&b, &KR, &NL).0, Ok((None, 1200)));
 }
 
 #[test]
 fn payload_error() {
     let mut pt = vec![0x10, 0x00];
     pt.extend([0u8; 1160]);
-    let r = unprotect(&build(&hex(A2_HEADER), 18, 2, &pt, &CLIENT), &KR, &NL);
+    let r = unprotect(&build(&hex(A2_HEADER), 18, 2, &pt, &CLIENT), &KR, &NL).0;
     assert!(matches!(r, Err((0x0a, _))), "{r:?}");
 }
 
@@ -122,7 +122,7 @@ fn decode_with_largest() {
     let p = out(PacketKind::OneRtt, &[0x11; 8], 0x1_0000_0002, 1, vec![Frame::Ping], 2);
     let b = protected(&p, &CLIENT);
     let want = plain(PacketKind::OneRtt, &[0x11; 8], &[], 0x1_0000_0002, vec![Frame::Ping]);
-    assert_eq!(unprotect(&b, &K1, &[None, None, Some(0x1_0000_0001)]), Ok((Some(want), b.len())));
+    assert_eq!(unprotect(&b, &K1, &[None, None, Some(0x1_0000_0001)]).0, Ok((Some(want), b.len())));
 }
 
 #[test]
@@ -190,7 +190,7 @@ fn zero_rtt_not_opened_with_handshake_keys() {
     pt.extend([0u8; 20]);
     let b = cat(&[&build(&hex("d000000001088394c8f03e515708002600"), 16, 0, &pt, &CLIENT), &[0xaa; 10]]);
     let hs = [None, Some(KeyPair { rx: CLIENT, tx: SERVER }), None];
-    assert_eq!(unprotect(&b, &hs, &NL), Ok((None, 54)));
+    assert_eq!(unprotect(&b, &hs, &NL).0, Ok((None, 54)));
 }
 
 // §5.4.2 on a long header: Length 16 puts `packet_end` (33) below pn_offset 17 + 20, so the
@@ -198,7 +198,7 @@ fn zero_rtt_not_opened_with_handshake_keys() {
 #[test]
 fn short_long_packet_skipped() {
     let first = cat(&[&hex("c000000001088394c8f03e515708000010"), &[0x55; 16]]);
-    assert_eq!(unprotect(&first, &KR, &NL), Ok((None, 33)));
+    assert_eq!(unprotect(&first, &KR, &NL).0, Ok((None, 33)));
     let d = cat(&[&first, &initial(4)]);
     let rx = open_datagram(&d, &KR, &NL);
     assert_eq!(rx.packets, vec![initial_plain(4)]);
@@ -209,8 +209,8 @@ fn short_long_packet_skipped() {
 #[test]
 fn tiny_datagrams() {
     let none = Rx { packets: vec![], error: None, reset_tail: None };
-    assert_eq!(unprotect(&[], &KR, &NL), Ok((None, 0)));
+    assert_eq!(unprotect(&[], &KR, &NL).0, Ok((None, 0)));
     assert_eq!(open_datagram(&[], &KR, &NL), none);
-    assert_eq!(unprotect(&[0xc0], &KR, &NL), Ok((None, 1)));
+    assert_eq!(unprotect(&[0xc0], &KR, &NL).0, Ok((None, 1)));
     assert_eq!(open_datagram(&[0xc0], &KR, &NL), none);
 }

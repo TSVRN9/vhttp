@@ -32,7 +32,7 @@ crypto::siphash::token_key 000102030405060708090a0b0c0d0e0f 00010203040506070809
 crypto::gcm::aes128_gcm_seal 00000000000000000000000000000000 000000000000000000000000 - 00000000000000000000000000000000 => 0388dace60b6a392f328c2b971b2fe78ab6e47d42cec13bdf53a67b21257bddf
 # GCM test case 2: C . H in GF(2^128), from an SP 800-38D Algorithm 1 script that reproduces the
 # case's GHASH f38cbb1a..f885 (the ghash_tc2 test in crates/crypto/src/gcm.rs runs this product)
-crypto::gcm::gf128_mul_exec 0x0388dace60b6a392f328c2b971b2fe78u128 0x66e94bd4ef8a2c3b884cfa59ca342b2eu128 => 0x5e2ec746917062882c85b0685353deb7u128
+crypto::gcm::gf128_mul_exec 0x0388dace60b6a392f328c2b971b2fe78u128 0x66e94bd4ef8a2c3b884cfa59ca342b2eu128 => (0x5e2ec746917062882c85b0685353deb7u128,())
 # P-256: the group order n as little-endian u64 limbs (N_LIMBS in crates/crypto/src/ecdsa.rs;
 # the p256 and ecdsa tests reach this fn through every scalar load)
 crypto::mont::limbs_from_be ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551 0x0usize => [0xf3b9cac2fc632551u64,0xbce6faada7179e84u64,0xffffffffffffffffu64,0xffffffff00000000u64]
@@ -131,9 +131,9 @@ quic::frame::parse_frame_type 01 => #0((0x1u64,0x1usize))
 # quic packet protection: a short header (40 aa), pn 2 in 2 bytes, one PING frame, 22 bytes total under RFC 9001 A.1's
 # client Initial keys; open_ct undoes it (pn 2, first byte 0x41, the PING, one padding byte, one zero for pn_len - 1), and
 # a flipped tag byte fails AEAD (seal_open_ct_vectors in crates/quic/tests/pkt_ct.rs)
-quic::pkt_ct::seal_ct #0(1f369613dd76d5467730efcbe3b1a22d,fa044b2f42a3fd3b46fb255c,9f50449e04a0e810283a1e9933adedd2) 0x2u64 0x2u8 40aa 01 0x16usize => 47aa29a9d6b15579df8a2bf1561cac87ed0d5585ea2d
-quic::pkt_ct::open_ct 47aa29a9d6b15579df8a2bf1561cac87ed0d5585ea2d 0x2usize #0(1f369613dd76d5467730efcbe3b1a22d,fa044b2f42a3fd3b46fb255c,9f50449e04a0e810283a1e9933adedd2) Some(0x1u64) => Some((0x2u64,0x41u8,010000))
-quic::pkt_ct::open_ct 47aa29a9d6b15579df8a2bf1561cac87ed0d5585ea2c 0x2usize #0(1f369613dd76d5467730efcbe3b1a22d,fa044b2f42a3fd3b46fb255c,9f50449e04a0e810283a1e9933adedd2) Some(0x1u64) => None
+quic::pkt_ct::seal_ct #0(1f369613dd76d5467730efcbe3b1a22d,fa044b2f42a3fd3b46fb255c,9f50449e04a0e810283a1e9933adedd2) 0x2u64 0x2u8 40aa 01 0x16usize => (47aa29a9d6b15579df8a2bf1561cac87ed0d5585ea2d,())
+quic::pkt_ct::open_ct 47aa29a9d6b15579df8a2bf1561cac87ed0d5585ea2d 0x2usize #0(1f369613dd76d5467730efcbe3b1a22d,fa044b2f42a3fd3b46fb255c,9f50449e04a0e810283a1e9933adedd2) Some(0x1u64) => (Some((0x2u64,0x41u8,010000)),())
+quic::pkt_ct::open_ct 47aa29a9d6b15579df8a2bf1561cac87ed0d5585ea2c 0x2usize #0(1f369613dd76d5467730efcbe3b1a22d,fa044b2f42a3fd3b46fb255c,9f50449e04a0e810283a1e9933adedd2) Some(0x1u64) => (None,())
 # the packet number length on send: RFC 9000 A.2's two examples, no length for 2^31 unacknowledged, and 256 with nothing
 # acknowledged (a2_encode in crates/quic/tests/pn.rs)
 quic::pn::pn_len_sel 0xac5c02u64 Some(0xabe8b3u64) => 0x2u8

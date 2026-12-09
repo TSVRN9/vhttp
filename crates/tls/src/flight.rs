@@ -348,15 +348,18 @@ proof fn lemma_fin_len(vd: Seq<u8>)
 
 pub(crate) proof fn lemma_sig_len(key: SpecSigningKey, th: Seq<u8>, salt: Seq<u8>, sig: Seq<u8>)
     requires
+        key_wf(key),
         spec_cv_signature(key, th, salt) == Some(sig),
     ensures
-        sig.len() <= 0xffff,
+        sig.len() <= CV_SIG_MAX,
 {
+    lemma_cv_sig_len(key, th, salt);
 }
 
 // The signature's length bound and the two schemes build_flight signs with are not reserved (split out for the rlimit).
 proof fn lemma_sig_facts(key: SpecSigningKey, th: Seq<u8>, salt: Seq<u8>, sig: Seq<u8>)
     requires
+        key_wf(key),
         spec_cv_signature(key, th, salt) == Some(sig),
     ensures
         sig.len() <= 0xffff,

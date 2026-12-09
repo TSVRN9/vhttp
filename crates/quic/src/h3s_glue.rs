@@ -19,7 +19,7 @@ use crate::codes::MAX_CID_LEN;
 use crate::aead::KeyPair;
 use crate::cid::eq_bytes;
 use crate::datagram::PathId;
-use crate::pipeline::{initial_dcid, open_first};
+use crate::pipeline::{initial_dcid, open_first_b};
 #[cfg(verus_keep_ghost)]
 use crate::pipeline::rx_keys;
 use crate::protect::*;
@@ -656,17 +656,18 @@ pub fn accept_conn<C: ConnApi>(
     Tracked(b): Tracked<&mut Budget>,
 ) -> (r: Option<C>)
     requires
-        old(b).n() >= 2 * x_conn(d@.len() as nat),
+        // the datagram's opening (AEAD-COST), the connection's construction and its first datagram
+        old(b).n() >= x_open_datagram(d@.len()) + 2 * x_conn(d@.len() as nat),
     ensures
         r matches Some(c) ==> c.wf() && accept_datagram_step(d@, path, now, rand@, *tp, keys.deep_view(), Some(c.view())),
-        old(b).n() - final(b).n() <= 2 * x_conn(d@.len() as nat),
+        old(b).n() - final(b).n() <= x_open_datagram(d@.len()) + 2 * x_conn(d@.len() as nat),
 {
     hide(rfc_open_datagram);
     let dcid = match initial_dcid(d) {
         Some(x) => x,
         None => return None,
     };
-    let rx = open_first(d, keys);
+    let rx = open_first_b(d, keys, Tracked(b));
     let p = if rx.packets.len() > 0 {
         &rx.packets[0]
     } else {
@@ -770,8 +771,9 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             lemma_conn_cost_values();
             lemma_h3s_cost_values();
             lemma_h3_cost_values();
-            assert(2 * x_conn(d@.len() as nat) <= x_h3s_bytes(d@.len() as nat, 0)) by (nonlinear_arith)
+            assert(x_open_datagram(d@.len()) + 2 * x_conn(d@.len() as nat) <= x_h3s_bytes(d@.len() as nat, 0)) by (nonlinear_arith)
                 requires
+                    x_open_datagram(d@.len()) == 0x4_0000 * d@.len() + 1,
                     x_conn(d@.len() as nat) == 0x4_0000 * d@.len() + 0x4_0000,
                     x_h3s_bytes(d@.len() as nat, 0) == 0x10_0000 * (d@.len() + 1) + x_h3s_call(0),
                     x_h3s_call(0) >= 0;

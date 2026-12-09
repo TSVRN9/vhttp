@@ -67,6 +67,12 @@ python3 -I "$root/tools/sc_conn_view.py" --check "$root/crates/quic/src/conn" "$
 # Generated step relations (docs/rca/2026-12-07-sc-rel-stale.md): the four api_spec files tools/sc_rel.py writes from the ensures
 # relations today (regenerate and compare), so a hand edit or a drifted source fails here instead of replacing the generator.
 python3 -I "$root/tools/sc_rel.py" --check || exit 1
+# Every other generator's output is what it writes today (docs/rca/2026-12-09-generated-check-unwired.md): tls's
+# budget-less twins, the QPACK static and Huffman tables, their summaries, and the P-256 group constants.
+python3 -I "$root/tools/tls_twin.py" --check || exit 1
+python3 -I "$root/scripts/gen_tables.py" --check || exit 1
+python3 -I "$root/scripts/gen_static_sum.py" --check || exit 1
+python3 -I "$root/scripts/gen_p256_group.py" --check || exit 1
 # Acceptance ratchet: every error-returning exec fn in verus! carries an allowed_ clause or is in the shrinking baseline.
 "$root/scripts/acceptance.sh" || exit 1
 # Citation gate (C1): every allowed_*err predicate, close-code fn and code-mapping spec fn carries an RFC citation with a quote

@@ -253,7 +253,6 @@ shell::sat_Units	parked 2026-12-08: uncalled when the gate came (carryover sc-pr
 shell::sat_Units_pump	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 shell::sat_Units_timer	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 tls::lemma_ch_err_rule	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
-tls::lemma_fin_bytes_len	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 tls::lemma_finished_err_rule	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 tls::lemma_mem_tls_parts	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
 tls::lemma_u16_list_roundtrip	parked 2026-12-08: uncalled when the gate came (carryover sc-proof-uncalled)
