@@ -43,6 +43,8 @@ use crate::tp::TransportParams;
 use byteq::budget::Budget;
 use byteq::capvec::{CapVec, SlotType};
 use h3::api_spec::h3_view::SpecH3;
+use h3::codes::H3_GENERAL_PROTOCOL_ERROR;
+use h3::limits::MIN_PEER_UNI_STREAMS;
 use h3::message::{Response, SpecResponse};
 use h3::uni::SeenUni;
 use wire::varint::VARINT_MAX;
@@ -146,6 +148,50 @@ pub open spec fn h3s_out_view(r: Option<OutDatagram>) -> Option<SpecOutDatagram>
 /// The events the connection holds for h3 (fed at the next `pump`), as a load.
 pub open spec fn h3s_pending_events(v: SpecH3Server) -> nat {
     h3s_events_load(event_views(v.conn.v_events_spec()))
+}
+
+//= https://www.rfc-editor.org/rfc/rfc9114#section-6.2
+//# Therefore, the transport parameters sent by both clients
+//# and servers MUST allow the peer to create at least three
+//# unidirectional streams.
+//= https://www.rfc-editor.org/rfc/rfc9114#section-8.1
+//# H3_GENERAL_PROTOCOL_ERROR (0x0101):  Peer violated protocol
+//# requirements in a way that does not match a more specific error
+//# code or endpoint declines to use the more specific error code.
+/// When `pump` may refuse to start h3 and close the connection instead: only while the peer allows fewer than three
+/// of our unidirectional streams (RFC 9114 §6.2), and with H3_GENERAL_PROTOCOL_ERROR (§8.1: a peer violation with no
+/// more specific code).
+pub open spec fn allowed_h3s_start_err(limit: u64, code: u64) -> bool {
+    &&& limit < MIN_PEER_UNI_STREAMS  // rfc-quantity: limit: the peer's initial_max_streams_uni, which RFC 9114 §6.2 requires to allow three
+    &&& code == H3_GENERAL_PROTOCOL_ERROR  // rfc-quantity: code: the close code, H3_GENERAL_PROTOCOL_ERROR for a peer violation (RFC 9114 §8.1)
+}
+
+/// `allowed_h3s_start_err` is not vacuous: a peer that allows three unidirectional streams is not refused.
+pub proof fn lemma_allowed_h3s_start_err_rejects()
+    ensures
+        !allowed_h3s_start_err(MIN_PEER_UNI_STREAMS, H3_GENERAL_PROTOCOL_ERROR),
+{
+}
+
+/// The peer's limit on our unidirectional streams, as `ConnApi::peer_uni_limit` reads it (None before the streams).
+pub open spec fn h3s_peer_uni(c: SpecConn) -> Option<u64> {
+    match c.streams.streams {
+        Some(s) => Some(s.ids_spec().local_uni_limit_spec()),
+        None => None,
+    }
+}
+
+/// `pump`'s start (ruling H34F6-R2), both ways: h3 starts once the connection can carry it (1-RTT keys live, phase
+/// Open) and the peer allows our three unidirectional streams; and a pump that leaves h3 unstarted moves the
+/// connection's lifecycle only by the start gate's close (`allowed_h3s_start_err`, an application close).
+pub open spec fn h3s_start_ok(old: SpecH3Server, new: SpecH3Server) -> bool {
+    &&& (!old.started && old.conn.v_live(PacketKind::OneRtt) && old.conn.v_phase_spec() is Open && (h3s_peer_uni(
+        old.conn,
+    ) matches Some(l) && l >= MIN_PEER_UNI_STREAMS)) ==> new.started
+    &&& !new.started ==> ((new.conn.v_phase_spec() == old.conn.v_phase_spec() && new.conn.v_close_spec()
+        == old.conn.v_close_spec()) || (old.conn.v_phase_spec() is Open && (h3s_peer_uni(old.conn) matches Some(l)
+        && allowed_h3s_start_err(l, H3_GENERAL_PROTOCOL_ERROR)) && new.conn.v_phase_spec() is Closing
+        && new.conn.v_close_spec() == Some((true, H3_GENERAL_PROTOCOL_ERROR, Seq::<u8>::empty()))))
 }
 
 //= https://www.rfc-editor.org/rfc/rfc9000#section-4.1
@@ -402,6 +448,18 @@ pub trait H3ServerApi: Sized {
             ),
             // Ruling H34F6-R1: the queue changes by order-keeping operations, then one round-robin flush (`api_spec::h3s_rr`).
             pq_call(old(self).view().pending, final(self).view().pending),
+            // Ruling H34F6-R2, at the state after the connection's step (the pump's start).
+            exists|m: SpecH3Server|
+                #[trigger] conn_step_on_datagram(
+                    old(self).view().conn,
+                    m.conn,
+                    path,
+                    datagram_len,
+                    plains_view(packets@),
+                    h3s_err_view(error),
+                    now,
+                    rand@,
+                ) && h3s_conn_only(old(self).view(), m) && h3s_start_ok(m, final(self).view()),
             old(b).n() - final(b).n() <= x_h3s_bytes(plains_load(plains_view(packets@)), old(self).mem_len())
                 + x_h3s_pump(
                 h3s_pending_events(old(self).view()) + plains_load(plains_view(packets@)),
@@ -420,6 +478,8 @@ pub trait H3ServerApi: Sized {
             h3s_step_pump(old(self).view(), final(self).view(), Seq::empty(), r@),
             // Ruling H34F6-R1: the queue changes by order-keeping operations, then one round-robin flush (`api_spec::h3s_rr`).
             pq_call(old(self).view().pending, final(self).view().pending),
+            // Ruling H34F6-R2: h3 starts when it can, and only the start gate closes before it starts.
+            h3s_start_ok(old(self).view(), final(self).view()),
             old(b).n() - final(b).n() <= x_h3s_pump(h3s_pending_events(old(self).view()), old(self).mem_len()),
     ;
 
@@ -450,6 +510,12 @@ pub trait H3ServerApi: Sized {
             h3s_step_on_timeout(old(self).view(), final(self).view(), now, rand@, Seq::empty(), r@),
             // Ruling H34F6-R1: the queue changes by order-keeping operations, then one round-robin flush (`api_spec::h3s_rr`).
             pq_call(old(self).view().pending, final(self).view().pending),
+            // Ruling H34F6-R2, at the state after the connection's timers (the pump's start).
+            exists|m: SpecH3Server|
+                #[trigger] conn_step_on_timeout(old(self).view().conn, m.conn, now, rand@) && h3s_conn_only(
+                    old(self).view(),
+                    m,
+                ) && h3s_start_ok(m, final(self).view()),
             old(b).n() - final(b).n() <= x_h3s_call(old(self).mem_len()) + x_h3s_pump(
                 h3s_pending_events(old(self).view()),
                 old(self).mem_len(),

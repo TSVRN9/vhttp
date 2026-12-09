@@ -19,7 +19,7 @@ use crate::api_spec::conn_vocab::*;
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::conn_vocab::trans::*;
 #[cfg(verus_keep_ghost)]
-use crate::api_spec::conn_vocab::unfold::lemma_unfold_v_events_spec;
+use crate::api_spec::conn_vocab::unfold::{lemma_unfold_v_close_spec, lemma_unfold_v_events_spec, lemma_unfold_v_phase_spec};
 use crate::api_spec::h3s_compose::*;
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::h3s_ensures::*;
@@ -84,29 +84,6 @@ verus! {
 // =============================================================================
 // The start gate (ruling H34F6-R2)
 // =============================================================================
-
-//= https://www.rfc-editor.org/rfc/rfc9114#section-6.2
-//# Therefore, the transport parameters sent by both clients
-//# and servers MUST allow the peer to create at least three
-//# unidirectional streams.
-//= https://www.rfc-editor.org/rfc/rfc9114#section-8.1
-//# H3_GENERAL_PROTOCOL_ERROR (0x0101):  Peer violated protocol
-//# requirements in a way that does not match a more specific error
-//# code or endpoint declines to use the more specific error code.
-/// When `pump` may refuse to start h3 and close the connection instead: only while the peer allows fewer than three
-/// of our unidirectional streams (RFC 9114 §6.2), and with H3_GENERAL_PROTOCOL_ERROR (§8.1: a peer violation with no
-/// more specific code).
-pub open spec fn allowed_h3s_start_err(limit: u64, code: u64) -> bool {
-    &&& limit < MIN_PEER_UNI_STREAMS  // rfc-quantity: limit: the peer's initial_max_streams_uni, which RFC 9114 §6.2 requires to allow three
-    &&& code == H3_GENERAL_PROTOCOL_ERROR  // rfc-quantity: code: the close code, H3_GENERAL_PROTOCOL_ERROR for a peer violation (RFC 9114 §8.1)
-}
-
-/// `allowed_h3s_start_err` is not vacuous: a peer that allows three unidirectional streams is not refused.
-pub proof fn lemma_allowed_h3s_start_err_rejects()
-    ensures
-        !allowed_h3s_start_err(MIN_PEER_UNI_STREAMS, H3_GENERAL_PROTOCOL_ERROR),
-{
-}
 
 /// The peer's limit on our unidirectional streams against RFC 9114 §6.2's three: `Err` with the close code when short.
 pub fn h3s_start_gate(limit: u64) -> (r: Result<(), u64>)
@@ -207,8 +184,15 @@ fn start_h3<C: ConnApi, H: H3Api>(g: &mut H3ServerG<C, H>, Tracked(b): Tracked<&
             && old(g).conn.view().v_phase_spec() is Open && final(g).h3.view().v_ctrl_bytes()
             == ctrl_preamble(),
         !final(g).started ==> final(g).h3.view() == old(g).h3.view(),
-        closed ==> !final(g).started && final(g).conn.view().v_phase_spec() is Closing
+        // Ruling H34F6-R2, both ways: the close only when the peer's limit is short, the start whenever it is not.
+        closed ==> !final(g).started && old(g).conn.view().v_phase_spec() is Open && (h3s_peer_uni(old(g).conn.view())
+            matches Some(l) && allowed_h3s_start_err(l, H3_GENERAL_PROTOCOL_ERROR))
+            && final(g).conn.view().v_phase_spec() is Closing
             && final(g).conn.view().v_close_spec() == Some((true, H3_GENERAL_PROTOCOL_ERROR, Seq::<u8>::empty())),
+        !closed ==> final(g).conn.view() == old(g).conn.view(),
+        (old(g).conn.view().v_live(PacketKind::OneRtt) && old(g).conn.view().v_phase_spec() is Open && (h3s_peer_uni(
+            old(g).conn.view(),
+        ) matches Some(l) && l >= MIN_PEER_UNI_STREAMS)) ==> final(g).started,
         exists|path: Seq<Seq<SpecPending>>| #[trigger] pq_path(old(g).pend.view(), final(g).pend.view(), path),
         old(b).n() - final(b).n() <= x_start(),
 {
@@ -251,6 +235,7 @@ fn start_h3<C: ConnApi, H: H3Api>(g: &mut H3ServerG<C, H>, Tracked(b): Tracked<&
                 lemma_pump_kept_close(c0, c1, code, true, none@, now);
                 assert(none@ =~= Seq::<u8>::empty());
                 assert(reason_cap(Seq::<u8>::empty()) =~= Seq::<u8>::empty());
+                assert(h3s_peer_uni(c0) == Some(limit));
             }
             g.es = Ghost(h3s_es_next(c0, g.conn.view(), g.es@));
             return true;
@@ -368,6 +353,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             r.wf(),
             h3s_step_pump(old(self).view(), final(self).view(), Seq::empty(), r@),
             pq_call(old(self).pend.view(), final(self).pend.view()),
+            h3s_start_ok(old(self).view(), final(self).view()),
             old(b).n() - final(b).n() <= x_pump_core(h3s_pending_events(old(self).view())),
     {
         let ghost v0 = self.view();
@@ -384,8 +370,9 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             lemma_pump_kept_refl(c0);
             lemma_path_refl(v0.pending);
         }
+        let mut cl = false;
         if !self.started {
-            start_h3(self, Tracked(b));
+            cl = start_h3(self, Tracked(b));
         }
         let ghost c1 = self.conn.view();
         let ghost h1 = self.h3.view();
@@ -475,6 +462,18 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                 assert(v_fed(h1, event_views(c0.v_events_spec()), v4.h3));
             }
             assert(h3s_ensures_pump(v0, v4, Seq::empty(), app@));
+            if !v4.started {
+                // Not started: no poll, and flush keeps the lifecycle, so the phase and close are start_h3's.
+                assert(c3 == c1);
+                lemma_unfold_v_phase_spec(c4);
+                lemma_unfold_v_phase_spec(c1);
+                lemma_unfold_v_close_spec(c4);
+                lemma_unfold_v_close_spec(c1);
+                if !cl {
+                    assert(c1 == c0);
+                }
+            }
+            assert(h3s_start_ok(v0, v4));
         }
         app
     }
@@ -489,6 +488,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             r.wf(),
             h3s_step_pump(old(self).view(), final(self).view(), Seq::empty(), r@),
             pq_call(old(self).view().pending, final(self).view().pending),
+            h3s_start_ok(old(self).view(), final(self).view()),
             old(b).n() - final(b).n() <= x_h3s_pump(h3s_pending_events(old(self).view()), old(self).mem_len()),
     {
         proof {
@@ -547,6 +547,17 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
                 r@,
             ),
             pq_call(old(self).view().pending, final(self).view().pending),
+            exists|m: SpecH3Server|
+                #[trigger] conn_step_on_datagram(
+                    old(self).view().conn,
+                    m.conn,
+                    path,
+                    datagram_len,
+                    plains_view(packets@),
+                    h3s_err_view(error),
+                    now,
+                    rand@,
+                ) && h3s_conn_only(old(self).view(), m) && h3s_start_ok(m, final(self).view()),
             old(b).n() - final(b).n() <= x_h3s_bytes(plains_load(plains_view(packets@)), old(self).mem_len())
                 + x_h3s_pump(
                 h3s_pending_events(old(self).view()) + plains_load(plains_view(packets@)),
@@ -582,6 +593,8 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             reveal(h3s_step_on_datagram);
             assert(h3s_conn_only(v0, vm));
             assert(h3s_on_datagram_mid(v0, vm, v1, path, datagram_len, pv, ev, now, rand@, Seq::empty(), r@));
+            assert(conn_step_on_datagram(v0.conn, vm.conn, path, datagram_len, pv, ev, now, rand@)
+                && h3s_conn_only(v0, vm) && h3s_start_ok(vm, v1));
         }
         r
     }
@@ -602,6 +615,11 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             r.wf(),
             h3s_step_on_timeout(old(self).view(), final(self).view(), now, rand@, Seq::empty(), r@),
             pq_call(old(self).view().pending, final(self).view().pending),
+            exists|m: SpecH3Server|
+                #[trigger] conn_step_on_timeout(old(self).view().conn, m.conn, now, rand@) && h3s_conn_only(
+                    old(self).view(),
+                    m,
+                ) && h3s_start_ok(m, final(self).view()),
             old(b).n() - final(b).n() <= x_h3s_call(old(self).mem_len()) + x_h3s_pump(
                 h3s_pending_events(old(self).view()),
                 old(self).mem_len(),
@@ -634,6 +652,7 @@ impl<C: ConnApi, H: H3Api> H3ServerG<C, H> {
             reveal(h3s_step_pump);
             reveal(h3s_step_on_timeout);
             assert(h3s_conn_only(v0, vm));
+            assert(conn_step_on_timeout(v0.conn, vm.conn, now, rand@) && h3s_conn_only(v0, vm) && h3s_start_ok(vm, v1));
             lemma_keeps_later_timers(c2, c1, now);
             lemma_crypto_kept_trans(c2, c1, c0);
             assert(v_drained_kept(c2, c0)) by {
