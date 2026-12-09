@@ -21,7 +21,8 @@
 //!   fixes, and the casts that keep a value's bits, which keep `Z` as it is);
 //! - `I`: the pointer's object identity or its offset within the object may be secret (`dloc`: where a place lies). A
 //!   fresh allocation's identity is public, and a root's result's identity follows its arguments' (ct-check's MIR model
-//!   has no pointer selection, so a root can select only by a branch or an index it is checked for);
+//!   has no pointer selection, so a root can select only by a branch or an index it is checked for). Identity is a
+//!   value's own bits wherever one is decided on: a comparison, a cast to an integer, a branch, an index all read it;
 //! - `K`: an enum tag may be secret;
 //! - `M`: the pointer may sit at an offset that is no element boundary of its object's type, so a byte copy through it
 //!   does not keep paths (an `Offset`); a block's base, a borrow, an allocator result and a pointer made from an integer
@@ -46,17 +47,20 @@
 //! reallocation's, the old block's memory at the same paths (the block's base by its contract) and the numeric address
 //! bits; `write_bytes`, its value's bits over the destination's memory. Any other callee (excluded, bodiless and not
 //! modeled, or unknown): its result carries every kind of what enters and may point anywhere its arguments reach (`X`);
-//! it writes through its arguments only when it may write at all (`w`, transitively: an excluded fn's implicit flows
-//! change only what it writes). What enters a call is every source of its arguments' facts, and `Src` when the callee
+//! it writes through its arguments only when a write it may make is observed after the call (`dwr_call`: the fn writes
+//! through a pointer, transitively, and then returns into the call's target, or unwinds where the call's unwind action
+//! may lead; an excluded fn's implicit flows change only what it writes). What enters a call is every source of its arguments' facts, and `Src` when the callee
 //! may originate a secret (`call_orig`).
 //!
 //! **The claim.** `taint_sound_d` is `taint::taint_sound` with closed deep tables beside the others (`d_closed`) and a
 //! reached fn also allowed when its flows are clean on the concrete table (`dflow_ok`). `lemma_d_top` shows a closed
 //! table always exists (the full one), and `lemma_sound_d` that the shipped claim implies the extended one: the
-//! extension only adds a way to be allowed. `taint_vd::taint_pipeline` switches its ensures to `taint_sound_d` when the
+//! extension only adds a way to be allowed. Neither is a soundness proof: like `taint_sound`'s, the claim's force lies in
+//! the rules matching the MIR semantics, which the statement fixes and the coordinator accepts. `taint_vd::taint_pipeline` switches its ensures to `taint_sound_d` when the
 //! exec fixpoint lands (CT-PROVE9 build).
 #[allow(unused_imports)]
 use crate::mir::*;
+use crate::json::Json;
 #[allow(unused_imports)]
 use crate::policy::*;
 #[cfg(verus_keep_ghost)]
@@ -194,11 +198,12 @@ pub open spec fn drebase(f: DF, r: Seq<DStep>) -> DF {
 }
 
 /// The deep tables of one dump: the symbolic facts `f` and the concrete pairs `c` per (fn, local), and the write effect
-/// `w` per fn (it may write through a pointer it was handed, transitively).
+/// `(wr, wu)` per fn (it may write through a pointer it was handed, transitively, and then return or unwind).
 pub ghost struct DTabs {
     pub f: Seq<Seq<ISet<DF>>>,
     pub c: Seq<Seq<ISet<(Seq<DStep>, DK)>>>,
-    pub w: Seq<bool>,
+    pub wr: Seq<bool>,
+    pub wu: Seq<bool>,
 }
 
 pub open spec fn dtab(f: Seq<Seq<ISet<DF>>>, i: nat, l: nat) -> ISet<DF> {
@@ -222,13 +227,13 @@ pub open spec fn ctab(c: Seq<Seq<ISet<(Seq<DStep>, DK)>>>, i: nat, l: nat) -> IS
 
 /// The sources a location may depend on (local `z`, full steps `r`, projection `ps`, `tr`: steps lost): an identity
 /// fact on a pointer's own bytes at a `Deref` of the path (any identity fact of the local when steps were lost), or a
-/// content or address fact on an index local (spec D7 keeps lengths public; an index is a `usize` read by value).
+/// fact on an index local's own bytes (spec D7 keeps lengths public; an index is a `usize` read by value).
 pub open spec fn dloc_r(m: MirCrate, f: Seq<Seq<ISet<DF>>>, i: nat, z: nat, r: Seq<DStep>, ps: Seq<ProjectionElem>, tr: bool) -> ISet<DL> {
     ISet::new(|l: DL|
         (exists|h: DF| #[trigger] dtab(f, i, z).contains(h) && h.k == DK::I && h.l == l && (tr || exists|j: int| 0 <= j < r.len()
             && r[j] == DStep::Deref && dov(m, h.p, r.take(j)) && !(dpre(r.take(j), h.p) && #[trigger] has_deref(h.p.skip(j)))))
         || (exists|q: int, h: DF| 0 <= q < idx_locals(ps).len() && #[trigger] dtab(f, i, idx_locals(ps)[q]).contains(h)
-            && (h.k == DK::O || h.k == DK::N) && h.l == l))
+            && down(h) && dbits(h.k) && h.l == l))
 }
 
 pub open spec fn dloc(m: MirCrate, b: Body, f: Seq<Seq<ISet<DF>>>, i: nat, p: Place) -> ISet<DL> {
@@ -247,7 +252,7 @@ pub open spec fn dread(m: MirCrate, tp: TPol, b: Body, f: Seq<Seq<ISet<DF>>>, i:
     let r = dpath(m, b, p);
     let loc = dalls(seq![], dloc(m, b, f, i, p));
     if len_place(m, tp, b, p) { ISet::new(|g: DF| g.p == seq![] && dsk(g.k) && exists|q: int, h: DF| 0 <= q < idx_locals(p.projection@).len()
-        && #[trigger] dtab(f, i, idx_locals(p.projection@)[q]).contains(h) && (h.k == DK::O || h.k == DK::N) && h.l == g.l) }
+        && #[trigger] dtab(f, i, idx_locals(p.projection@)[q]).contains(h) && down(h) && dbits(h.k) && h.l == g.l) }
     else { ISet::new(|g: DF| exists|h: DF| #[trigger] dtab(f, i, p.local as nat).contains(h) && dov(m, h.p, r) && g == drebase(h, r)).union(loc) }
 }
 
@@ -258,9 +263,13 @@ pub open spec fn dop(m: MirCrate, tp: TPol, b: Body, f: Seq<Seq<ISet<DF>>>, i: n
 /// The value's own bytes (no `Deref` on the path).
 pub open spec fn down(g: DF) -> bool { !has_deref(g.p) }
 
-/// The sources of a value's own facts of kinds `O`, `N` or `Z`: what a computed scalar carries.
+/// A kind of a value's own bytes: content, address, nullness, or a pointer's identity (a pointer compared or cast to an
+/// integer shows which object it points at).
+pub open spec fn dbits(k: DK) -> bool { k is O || k is N || k is Z || k is I }
+
+/// The sources of a value's own facts of kinds `O`, `N`, `Z` or `I`: what a computed scalar carries.
 pub open spec fn dscal(s: ISet<DF>) -> ISet<DL> {
-    ISet::new(|l: DL| exists|h: DF| #[trigger] s.contains(h) && down(h) && (h.k == DK::O || h.k == DK::N || h.k == DK::Z) && h.l == l)
+    ISet::new(|l: DL| exists|h: DF| #[trigger] s.contains(h) && down(h) && dbits(h.k) && h.l == l)
 }
 
 pub open spec fn dkind_srcs(s: ISet<DF>, k: DK) -> ISet<DL> { ISet::new(|l: DL| exists|h: DF| #[trigger] s.contains(h) && h.k == k && h.l == l) }
@@ -286,11 +295,15 @@ pub open spec fn dcopy(m: MirCrate, b: Body, o: Operand, p: Seq<DStep>) -> ISet<
     }
 }
 
+/// A cast from a pointer to a pointer: it keeps identity as identity.
+pub open spec fn cptr(k: CastKind) -> bool { k is PtrToPtr || k is PointerCoercion }
+
 /// A cast keeps the value's bits (and so its nullness).
 pub open spec fn ckeep(k: CastKind) -> bool { k is Transmute || k is PtrToPtr || k is PointerExposeAddress || k is PointerCoercion }
 
 /// What a cast yields: the memory its pointers reach as it was (a pointer cast moves no path); its own facts at the
-/// whole value: `O`, `N` mixed, `Z` kept by a cast that keeps the bits and else from `O`, `N`, `Z`; identity kept, and from
+/// whole value: `O`, `N` mixed, and from identity unless the cast is from a pointer to a pointer; `Z` kept by a cast
+/// that keeps the bits (and from identity likewise), else from `O`, `N`, `Z`, `I`; identity kept, and from
 /// the integer an exposed-provenance cast makes a pointer of; `M` and links kept; tags kept, and every secrecy source
 /// when the cast is a pun (`taint_kind::pun`); and a copy link.
 pub open spec fn dcast(m: MirCrate, b: Body, ck: CastKind, o: Operand, ty: Ty, x: ISet<DF>) -> ISet<DF> {
@@ -298,8 +311,8 @@ pub open spec fn dcast(m: MirCrate, b: Body, ck: CastKind, o: Operand, ty: Ty, x
     ISet::new(|g: DF| exists|h: DF| #[trigger] x.contains(h) && h.l == g.l && (
         (!down(h) && g == h)
         || (down(h) && g.p == seq![] && (
-            ((g.k == DK::O || g.k == DK::N) && (h.k == DK::O || h.k == DK::N))
-            || (g.k == DK::Z && (if ckeep(ck) { h.k == DK::Z } else { h.k == DK::O || h.k == DK::N || h.k == DK::Z }))
+            ((g.k == DK::O || g.k == DK::N) && (h.k == DK::O || h.k == DK::N || (h.k == DK::I && !cptr(ck))))
+            || (g.k == DK::Z && (if ckeep(ck) { h.k == DK::Z || (h.k == DK::I && !cptr(ck)) } else { dbits(h.k) }))
             || (g.k == DK::I && (h.k == DK::I || (ck is PointerWithExposedProvenance && (h.k == DK::O || h.k == DK::N))))
             || (g.k == h.k && (h.k == DK::M || h.k == DK::A || h.k == DK::C || h.k == DK::X || h.k == DK::K))
             || (g.k == DK::K && pn && dsk(h.k))))))
@@ -363,11 +376,11 @@ pub open spec fn drv(m: MirCrate, tp: TPol, b: Body, f: Seq<Seq<ISet<DF>>>, i: n
         Rvalue::Cast(ck, o, ty) => dcast(m, b, ck, o, ty, dop(m, tp, b, f, i, o)),
         Rvalue::UnaryOp(UnOp::PtrMetadata, o) => ISet::new(|g: DF| g.p == seq![] && (g.k == DK::O || g.k == DK::N || g.k == DK::Z)
             && exists|q: int, h: DF| 0 <= q < op_idx(o).len() && #[trigger] dtab(f, i, op_idx(o)[q]).contains(h)
-                && (h.k == DK::O || h.k == DK::N) && h.l == g.l),
+                && down(h) && dbits(h.k) && h.l == g.l),
         Rvalue::UnaryOp(_, o) => dbin(dop(m, tp, b, f, i, o)),
         Rvalue::BinaryOp(op, x, y) => if op is Offset {
             dop(m, tp, b, f, i, x).union(dcopy(m, b, x, seq![])).union(iset![df(seq![], DK::M, dsrc())])
-                .union(ISet::new(|g: DF| g.p == seq![] && g.k == DK::I && dscal(dop(m, tp, b, f, i, y)).contains(g.l)))
+                .union(ISet::new(|g: DF| g.p == seq![] && (g.k == DK::I || g.k == DK::N || g.k == DK::Z) && dscal(dop(m, tp, b, f, i, y)).contains(g.l)))
         } else { dbin(dop(m, tp, b, f, i, x).union(dop(m, tp, b, f, i, y))) },
         Rvalue::CheckedBinaryOp(_, x, y) => dbin(dop(m, tp, b, f, i, x).union(dop(m, tp, b, f, i, y))),
         Rvalue::Aggregate(ak, os) => dagg(m, tp, b, f, i, ak, os@, p),
@@ -378,7 +391,7 @@ pub open spec fn drv(m: MirCrate, tp: TPol, b: Body, f: Seq<Seq<ISet<DF>>>, i: n
             && exists|h: DF| #[trigger] dread(m, tp, b, f, i, q).contains(h) && h.p == seq![] && h.k == DK::K && h.l == g.l),
         Rvalue::Len(q) => ISet::new(|g: DF| g.p == seq![] && (g.k == DK::O || g.k == DK::N || g.k == DK::Z)
             && exists|r: int, h: DF| 0 <= r < idx_locals(q.projection@).len() && #[trigger] dtab(f, i, idx_locals(q.projection@)[r]).contains(h)
-                && (h.k == DK::O || h.k == DK::N) && h.l == g.l),
+                && down(h) && dbits(h.k) && h.l == g.l),
         Rvalue::ThreadLocalRef(_) => ISet::empty(),
         Rvalue::Unknown(_) => dall(seq![], dsrc()),
     }
@@ -502,30 +515,42 @@ pub open spec fn dsub(m: MirCrate, tp: TPol, b: Body, f: Seq<Seq<ISet<DF>>>, i: 
     ISet::new(|x: DF| exists|g: DF| #[trigger] s.contains(g) && dsub1(m, tp, b, f, i, args, g).contains(x))
 }
 
-/// The callee writes through what it was handed (`w`, transitively).
-pub open spec fn dwr_call(m: MirCrate, b: Body, w: Seq<bool>, func: Operand, args: Seq<Operand>, target: Option<BasicBlockIdx>) -> bool {
-    target is Some && match call_target(m, func, args.len()) {
+/// The unwind action leaves no path out of the call (`Unreachable`, `Terminate`): a write the callee makes before it
+/// unwinds is never observed.
+pub open spec fn unw_none(u: Json) -> bool {
+    match u { Json::Str(x) => x@ == b"Unreachable"@ || x@ == b"Terminate"@, _ => false }
+}
+
+/// The callee's write effect `(r, u)`: it may write through what it was handed and then return (`r`), or then unwind
+/// (`u`). A fn with a body: its table bits; a heap-model fn: the model (a reallocation and `write_bytes` write); any
+/// other fn with no body: it writes when an argument may hold a pointer; an unknown callee writes.
+pub open spec fn dcw(m: MirCrate, b: Body, dt: DTabs, func: Operand, args: Seq<Operand>) -> (bool, bool) {
+    match call_target(m, func, args.len()) {
         Some(j) => match inst_body(m, j) {
-            Some(_) => j < w.len() && w[j as int],
+            Some(_) => (j < dt.wr.len() && dt.wr[j as int], j < dt.wu.len() && dt.wu[j as int]),
             None => match hmod(m, j) {
-                Some(h) => h is Realloc || h is WriteBytes,
-                None => exists|k: int| 0 <= k < args.len() && !(match #[trigger] crate::taint::op_ty(m, b, args[k]) { Some(u) => ptr_free(m, u, pfuel()), None => false }),
+                Some(h) => (h is Realloc || h is WriteBytes, h is Realloc || h is WriteBytes),
+                None => {
+                    let w = exists|k: int| 0 <= k < args.len() && !(match #[trigger] crate::taint::op_ty(m, b, args[k]) { Some(u) => ptr_free(m, u, pfuel()), None => false });
+                    (w, w)
+                },
             },
         },
-        None => true,
+        None => (true, true),
     }
 }
 
-/// The write effect is closed: a fn with a body that writes through a pointer (an assignment or `SetDiscriminant` below a
-/// `Deref`, a `copy_nonoverlapping`) or calls a writing callee writes.
-pub open spec fn w_closed(m: MirCrate, w: Seq<bool>) -> bool {
-    &&& w.len() == m.insts@.len()
-    &&& forall|j: nat| j < m.insts@.len() && #[trigger] inst_body(m, j) is Some && dwrites(m, w, inst_body(m, j)->Some_0) ==> w[j as int]
+/// A write the callee makes is observed after the call: it returns into `target`, or unwinds where the unwind may lead.
+pub open spec fn dwr_call(m: MirCrate, b: Body, dt: DTabs, func: Operand, args: Seq<Operand>, target: Option<BasicBlockIdx>, unwind: Json) -> bool {
+    (dcw(m, b, dt, func, args).0 && target is Some) || (dcw(m, b, dt, func, args).1 && !unw_none(unwind))
 }
 
 pub open spec fn pl_deref(p: Place) -> bool { exists|j: int| 0 <= j < p.projection@.len() && p.projection@[j] is Deref }
 
-pub open spec fn dwrites(m: MirCrate, w: Seq<bool>, b: Body) -> bool {
+/// Fn body `b` writes through a pointer itself, or after a call that returns: an assignment or `SetDiscriminant` below a
+/// `Deref`, a `copy_nonoverlapping`, a drop (its glue), inline assembly, a statement or a terminator the mirror does not
+/// know, or a call whose callee writes and returns.
+pub open spec fn dwrites(m: MirCrate, dt: DTabs, b: Body) -> bool {
     ||| exists|bb: int, k: int| 0 <= bb < b.blocks@.len() && 0 <= k < b.blocks@[bb].statements@.len() && match (#[trigger] b.blocks@[bb].statements@[k]).kind {
         StatementKind::Assign(p, _) => pl_deref(p),
         StatementKind::SetDiscriminant { place, variant_index: _ } => pl_deref(place),
@@ -534,11 +559,28 @@ pub open spec fn dwrites(m: MirCrate, w: Seq<bool>, b: Body) -> bool {
         _ => false,
     }
     ||| exists|bb: int| 0 <= bb < b.blocks@.len() && match (#[trigger] b.blocks@[bb].terminator).kind {
-        TerminatorKind::Call { func, args, target, .. } => dwr_call(m, b, w, func, args@, target),
+        TerminatorKind::Call { func, args, target, .. } => dcw(m, b, dt, func, args@).0 && target is Some,
+        TerminatorKind::Drop { .. } => true,
         TerminatorKind::InlineAsm { .. } => true,
         TerminatorKind::Unknown(_) => true,
         _ => false,
     }
+}
+
+/// Fn body `b` may unwind out after a callee's write: a call whose callee writes and unwinds, where the unwind may lead.
+pub open spec fn dwrites_u(m: MirCrate, dt: DTabs, b: Body) -> bool {
+    exists|bb: int| 0 <= bb < b.blocks@.len() && match (#[trigger] b.blocks@[bb].terminator).kind {
+        TerminatorKind::Call { func, args, unwind, .. } => dcw(m, b, dt, func, args@).1 && !unw_none(unwind),
+        _ => false,
+    }
+}
+
+/// The write effect is closed: a fn that writes (`dwrites`) may then return or unwind; one whose callee's write may
+/// unwind through it may unwind.
+pub open spec fn w_closed(m: MirCrate, dt: DTabs) -> bool {
+    &&& dt.wr.len() == m.insts@.len() && dt.wu.len() == m.insts@.len()
+    &&& forall|j: nat| j < m.insts@.len() && #[trigger] inst_body(m, j) is Some && dwrites(m, dt, inst_body(m, j)->Some_0) ==> dt.wr[j as int] && dt.wu[j as int]
+    &&& forall|j: nat| j < m.insts@.len() && #[trigger] inst_body(m, j) is Some && dwrites_u(m, dt, inst_body(m, j)->Some_0) ==> dt.wu[j as int]
 }
 
 /// Each operand's place, as a location to write through: every kind of `ls` over its whole subtree.
@@ -608,7 +650,7 @@ pub open spec fn dheap(m: MirCrate, tp: TPol, b: Body, f: Seq<Seq<ISet<DF>>>, o:
 }
 
 pub open spec fn d_call(m: MirCrate, pol: Policy, tp: TPol, b: Body, dt: DTabs, o: Seq<bool>, i: nat, func: Operand, args: Seq<Operand>,
-    dest: Place, target: Option<BasicBlockIdx>) -> bool
+    dest: Place, target: Option<BasicBlockIdx>, unwind: Json) -> bool
 {
     let f = dt.f;
     let en = denter(m, tp, b, f, o, i, func, args);
@@ -626,12 +668,12 @@ pub open spec fn d_call(m: MirCrate, pol: Policy, tp: TPol, b: Body, dt: DTabs, 
                 ==> chas(dt.c, j, (k + 1) as nat, x)
         } else if root_fn(m, pol, j) {
             &&& dwrite(m, tp, b, f, i, dest, droot_ret(m, pol, tp, b, f, o, i, j, func, args).union(dxlinks(m, b, args)))
-            &&& dwr_call(m, b, dt.w, func, args, target) ==> dpollute(m, tp, b, f, i, args, en)
+            &&& dwr_call(m, b, dt, func, args, target, unwind) ==> dpollute(m, tp, b, f, i, args, en)
         } else if hmod(m, j) is Some {
             dheap(m, tp, b, f, o, i, hmod(m, j)->Some_0, func, args, dest)
         } else {
             &&& dwrite(m, tp, b, f, i, dest, dalls(seq![], en).union(dxlinks(m, b, args)))
-            &&& dwr_call(m, b, dt.w, func, args, target) ==> dpollute(m, tp, b, f, i, args, en)
+            &&& dwr_call(m, b, dt, func, args, target, unwind) ==> dpollute(m, tp, b, f, i, args, en)
         },
         None => {
             &&& dwrite(m, tp, b, f, i, dest, dalls(seq![], en).union(dxlinks(m, b, args)))
@@ -655,7 +697,7 @@ pub open spec fn d_drop(m: MirCrate, tp: TPol, b: Body, dt: DTabs, i: nat, p: Pl
 
 pub open spec fn d_term(m: MirCrate, pol: Policy, tp: TPol, b: Body, dt: DTabs, o: Seq<bool>, i: nat, tk: TerminatorKind) -> bool {
     match tk {
-        TerminatorKind::Call { func, args, destination, target, .. } => d_call(m, pol, tp, b, dt, o, i, func, args@, destination, target),
+        TerminatorKind::Call { func, args, destination, target, unwind } => d_call(m, pol, tp, b, dt, o, i, func, args@, destination, target, unwind),
         TerminatorKind::Drop { place, .. } => d_drop(m, tp, b, dt, i, place),
         _ => true,
     }
@@ -681,23 +723,23 @@ pub open spec fn dshape(m: MirCrate, dt: DTabs) -> bool {
 /// **The deep tables are closed**: every source carries every kind, the write effect is closed, and every analysed fn is
 /// closed under the rules.
 pub open spec fn d_closed(m: MirCrate, pol: Policy, tp: TPol, o: Seq<bool>, dt: DTabs) -> bool {
-    &&& dshape(m, dt) && w_closed(m, dt.w)
+    &&& dshape(m, dt) && w_closed(m, dt)
     &&& forall|i: nat, l: nat, k: DK| src_node(m, tp, i, l) && dsk(k) ==> #[trigger] dhas(dt.f, i, l, df(seq![], k, dsrc()))
     &&& forall|i: nat| i < m.insts@.len() && #[trigger] analysed(m, pol, i) ==> d_fn(m, pol, tp, dt, o, i, inst_body(m, i)->Some_0)
 }
 
 // ------------------------------------------------------------------ the flow test on the concrete table
 
-/// The concrete pairs of an operand's own bytes of one of the kinds `ks` (a decision reads its own bytes).
+/// An operand's own bytes may be secret concretely (a decision reads its own bytes; `zero`: only whether it is zero).
 pub open spec fn dcown(m: MirCrate, tp: TPol, b: Body, dt: DTabs, i: nat, o: Operand, zero: bool) -> bool {
     exists|x: (Seq<DStep>, DK)| #[trigger] dconcs(m, dt.c, i, dop(m, tp, b, dt.f, i, o)).contains(x) && !has_deref(x.0)
-        && (if zero { x.1 == DK::Z } else { x.1 == DK::O || x.1 == DK::N })
+        && (if zero { x.1 == DK::Z || x.1 == DK::I } else { dbits(x.1) })
 }
 
-/// An index local's value may be secret: a concrete `O` or `N` pair (E2: an index is a `usize` read by value, so its own
-/// bytes are its whole value; a pointer-to-int cast mixes the address bits into `O`).
+/// An index local's value may be secret: a concrete pair on its own bytes (E2: an index is a `usize` read by value, so
+/// its own bytes are its whole value).
 pub open spec fn dix(dt: DTabs, i: nat, l: nat) -> bool {
-    exists|x: (Seq<DStep>, DK)| #[trigger] ctab(dt.c, i, l).contains(x) && (x.1 == DK::O || x.1 == DK::N)
+    exists|x: (Seq<DStep>, DK)| #[trigger] ctab(dt.c, i, l).contains(x) && !has_deref(x.0) && dbits(x.1)
 }
 
 pub open spec fn didx_ok(dt: DTabs, i: nat, ps: Seq<ProjectionElem>) -> bool {
@@ -823,7 +865,8 @@ pub open spec fn dtop(m: MirCrate) -> DTabs {
     DTabs {
         f: Seq::new(m.insts@.len(), |i: int| Seq::new(match inst_body(m, i as nat) { Some(b) => b.locals@.len(), None => 0nat }, |l: int| ISet::full())),
         c: Seq::new(m.insts@.len(), |i: int| Seq::new(match inst_body(m, i as nat) { Some(b) => b.locals@.len(), None => 0nat }, |l: int| ISet::full())),
-        w: Seq::new(m.insts@.len(), |i: int| true),
+        wr: Seq::new(m.insts@.len(), |i: int| true),
+        wu: Seq::new(m.insts@.len(), |i: int| true),
     }
 }
 
@@ -850,7 +893,7 @@ pub proof fn lemma_d_top(m: MirCrate, pol: Policy, tp: TPol, o: Seq<bool>)
     lemma_dtop_has(m);
     lemma_dwr_top(m, tp);
     assert(dshape(m, dt));
-    assert(w_closed(m, dt.w));
+    assert(w_closed(m, dt));
     assert forall|i: nat| i < m.insts@.len() && #[trigger] analysed(m, pol, i) implies d_fn(m, pol, tp, dt, o, i, inst_body(m, i)->Some_0) by {
         let b = inst_body(m, i)->Some_0;
         assert forall|z: nat| z < b.locals@.len() implies #[trigger] dback(m, tp, dt.f, i, z) by {}
@@ -865,7 +908,7 @@ pub proof fn lemma_d_top(m: MirCrate, pol: Policy, tp: TPol, o: Seq<bool>)
         }
         assert forall|bb: int| 0 <= bb < b.blocks@.len() implies d_term(m, pol, tp, b, dt, o, i, #[trigger] b.blocks@[bb].terminator.kind) by {
             match b.blocks@[bb].terminator.kind {
-                TerminatorKind::Call { func, args, destination, target, .. } => lemma_dcall_top(m, pol, tp, b, o, i, func, args@, destination, target),
+                TerminatorKind::Call { func, args, destination, target, unwind } => lemma_dcall_top(m, pol, tp, b, o, i, func, args@, destination, target, unwind),
                 _ => {},
             }
         }
@@ -873,8 +916,8 @@ pub proof fn lemma_d_top(m: MirCrate, pol: Policy, tp: TPol, o: Seq<bool>)
 }
 
 proof fn lemma_dcall_top(m: MirCrate, pol: Policy, tp: TPol, b: Body, o: Seq<bool>, i: nat, func: Operand, args: Seq<Operand>, dest: Place,
-    target: Option<BasicBlockIdx>)
-    ensures d_call(m, pol, tp, b, dtop(m), o, i, func, args, dest, target),
+    target: Option<BasicBlockIdx>, unwind: Json)
+    ensures d_call(m, pol, tp, b, dtop(m), o, i, func, args, dest, target, unwind),
 {
     let dt = dtop(m);
     let f = dt.f;
