@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/tp.rs b/crates/quic/src/tp.rs
-index 5ab555c2..261e004a 100644
+index 76147382..b4298bd2 100644
 --- a/crates/quic/src/tp.rs
 +++ b/crates/quic/src/tp.rs
-@@ -301,7 +301,7 @@ pub open spec fn rfc_tp_apply(id: u64, v: Seq<u8>, from_client: bool, t: SpecTp,
+@@ -303,7 +303,7 @@ pub open spec fn rfc_tp_apply(id: u64, v: Seq<u8>, from_client: bool, t: SpecTp,
          None
      } else {
          match rfc_tp_value(id, v, t) {
@@ -11,12 +11,12 @@ index 5ab555c2..261e004a 100644
              None => None,
          }
      }
-@@ -1471,7 +1471,7 @@ fn tp_apply(id: u64, v: &[u8], from_client: bool, t: TransportParams, seen: u32)
-         return None;
+@@ -1481,7 +1481,7 @@ pub(crate) fn tp_apply(id: u64, v: &[u8], from_client: bool, t: TransportParams,
      }
-     match tp_value(id, v, t) {
--        Some(t2) => Some((t2, seen | bit)),
-+        Some(t2) => if from_client && id == TP_DISABLE_ACTIVE_MIGRATION { Some((t2, seen | bit | (1u32 << 14u32))) } else { Some((t2, seen | bit)) },
-         None => None,
+     let (r, w) = tp_value(id, v, t);
+     match r {
+-        Some(t2) => (Some((t2, seen | bit)), w),
++        Some(t2) => if from_client && id == TP_DISABLE_ACTIVE_MIGRATION { (Some((t2, seen | bit | (1u32 << 14u32))), w) } else { (Some((t2, seen | bit)), w) },
+         None => (None, w),
      }
  }
