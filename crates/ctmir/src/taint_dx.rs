@@ -4217,3 +4217,144 @@ pub proof fn lemma_same_refl(t: Seq<Vec<XFact>>)
 }
 
 } // verus!
+
+verus! {
+
+// ------------------------------------------------------------------ drops
+
+/// Place `p`'s location carries the secret (`dloc`), exactly.
+pub fn x_dloc(m: &MirCrate, b: &Body, t: &Vec<Vec<XFact>>, p: &Place) -> (r: bool)
+    ensures forall|i: nat, l: DL| #[trigger] dloc(*m, *b, xt_view(t@), i, *p).contains(l) <==> (r && l == dsrc()),
+{
+    let (full, _) = x_dfull(m, b, p);
+    let (_, tr) = x_dpath(m, b, p);
+    let r = x_loc_r(m, t, p.local, &full, &p.projection, tr);
+    proof {
+        assert forall|i: nat, l: DL| #[trigger] dloc(*m, *b, xt_view(t@), i, *p).contains(l) <==> (r && l == dsrc()) by {
+            assert(dloc(*m, *b, xt_view(t@), i, *p) == dloc_r(*m, xt_view(t@), i, p.local as nat, full@, p.projection@, tr));
+        }
+    }
+    r
+}
+
+/// What a drop of `p` hands its glue's parameter: `p`'s secrecy facts below a `Deref`, and its location's `I` and `N`.
+pub open spec fn drop_ok(m: MirCrate, tp: TPol, b: Body, ins: Seq<DInst>, f: Seq<ISet<DF>>, i: nat, g: nat, y: nat, p: Place) -> bool {
+    &&& y < ins.len() && ins[y as int].j == g
+    &&& ins[y as int].ctx.len() >= 1 ==> forall|h: DF| #[trigger] dread(m, tp, b, f, i, p).contains(h) && dsk(h.k)
+        ==> cheld(ins[y as int].ctx[0], (dcut(seq![DStep::Deref] + h.p), h.k))
+    &&& ins[y as int].ctx.len() >= 1 ==> forall|h: DF| #[trigger] dlocf(dloc(m, b, f, i, p)).contains(h)
+        ==> cheld(ins[y as int].ctx[0], (h.p, h.k))
+}
+
+/// The one-row pairs table of a drop of `p`.
+pub fn x_drop_pairs(m: &MirCrate, tp: &TPol, b: &Body, t: &Vec<Vec<XFact>>, p: &Place) -> (r: Vec<Vec<XPair>>)
+    requires xt_wf(t@),
+    ensures r@.len() == 1, pairs_wf(r@),
+        forall|i: nat, h: DF| #[trigger] dread(*m, *tp, *b, xt_view(t@), i, *p).contains(h) && dsk(h.k)
+            ==> xc_view(r@[0]@).contains((dcut(seq![DStep::Deref] + h.p), h.k)),
+        forall|i: nat, h: DF| #[trigger] dlocf(dloc(*m, *b, xt_view(t@), i, *p)).contains(h) ==> xc_view(r@[0]@).contains((h.p, h.k)),
+{
+    let v = x_dread(m, tp, b, t, p);
+    let mut row: Vec<XPair> = Vec::new();
+    let mut d: Vec<DStep> = Vec::new();
+    d.push(DStep::Deref);
+    let mut q: usize = 0;
+    while q < v.len()
+        invariant q <= v@.len(), xs_wf(v@), xc_wf(row@), d@ == seq![DStep::Deref],
+            forall|w: int| 0 <= w < q && dsk((#[trigger] v@[w]).k) ==> xc_view(row@).contains((dcut(seq![DStep::Deref] + v@[w].p@), v@[w].k)),
+        decreases v.len() - q,
+    {
+        if x_dsk(&v[q].k) {
+            let ghost r0 = row@;
+            let pc = x_path_cat(&d, &v[q].p);
+            let pp = x_path_cut(&pc);
+            proof { lemma_dcut(pc@); }
+            row.push((pp, x_dk_copy(&v[q].k)));
+            proof {
+                assert forall|w: int| 0 <= w < q + 1 && dsk((#[trigger] v@[w]).k) implies xc_view(row@).contains((dcut(seq![DStep::Deref] + v@[w].p@), v@[w].k)) by {
+                    if w < q { let z = choose|z: int| 0 <= z < r0.len() && (#[trigger] r0[z]).0@ == dcut(seq![DStep::Deref] + v@[w].p@) && r0[z].1 == v@[w].k; assert(row@[z] == r0[z]); }
+                    else { assert(row@[r0.len() as int].0@ == dcut(seq![DStep::Deref] + v@[w].p@)); }
+                }
+            }
+        }
+        q += 1;
+    }
+    let loc = x_dloc(m, b, t, p);
+    let ghost r1 = row@;
+    if loc {
+        row.push((Vec::new(), DK::I));
+        row.push((Vec::new(), DK::N));
+    }
+    proof {
+        assert forall|i: nat, h: DF| #[trigger] dread(*m, *tp, *b, xt_view(t@), i, *p).contains(h) && dsk(h.k)
+            implies xc_view(row@).contains((dcut(seq![DStep::Deref] + h.p), h.k)) by {
+            assert(xs_view(v@).contains(h));
+            let w = choose|w: int| 0 <= w < v@.len() && xf_view(#[trigger] v@[w]) == h;
+            let z = choose|z: int| 0 <= z < r1.len() && (#[trigger] r1[z]).0@ == dcut(seq![DStep::Deref] + v@[w].p@) && r1[z].1 == v@[w].k;
+            assert(row@[z] == r1[z]);
+        }
+        assert forall|i: nat, h: DF| #[trigger] dlocf(dloc(*m, *b, xt_view(t@), i, *p)).contains(h) implies xc_view(row@).contains((h.p, h.k)) by {
+            assert(h.p == Seq::<DStep>::empty()) by { assert(seq![] == Seq::<DStep>::empty()); }
+            if h.k == DK::I { assert(row@[r1.len() as int].0@ == h.p); } else { assert(row@[r1.len() as int + 1].0@ == h.p); }
+        }
+    }
+    let mut r: Vec<Vec<XPair>> = Vec::new();
+    r.push(row);
+    proof { assert forall|k: int| 0 <= k < r@.len() implies xc_wf((#[trigger] r@[k])@) by {} }
+    r
+}
+
+/// A drop of `p` whose glue `g` has a body (block `bb` of instance `x`, fn `i`): pick its instance and hand it the pairs.
+pub fn x_call_drop(m: &MirCrate, tp: &TPol, b: &Body, ins: &mut Vec<XInst>, byfn: &mut Vec<Vec<usize>>, x: usize, bb: usize, i: usize,
+    g: usize, p: &Place, nloc: usize, nblk: usize, kmax: usize, ch: &mut bool)
+    requires calls_req(old(ins)@, old(byfn)@, x, bb, g),
+    ensures xis_wf(final(ins)@), byfn_ok(final(ins)@, final(byfn)@), final(byfn)@.len() == old(byfn)@.len(), ins_keep(old(ins)@, final(ins)@),
+        *old(ch) ==> *final(ch),
+        !*final(ch) ==> xis_same(old(ins)@, final(ins)@) && drop_ok(*m, *tp, *b, xis_view(final(ins)@), xis_view(final(ins)@)[x as int].f,
+            i as nat, g as nat, final(ins)@[x as int].cs@[bb as int] as nat, *p),
+{
+    let ghost i0 = ins@;
+    proof { assert(xi_wf(ins@[x as int])); }
+    let pairs = x_drop_pairs(m, tp, b, &ins[x].f, p);
+    let cur = ins[x].cs[bb];
+    let mut c = false;
+    let y = x_pick(ins, byfn, g, &pairs, nloc, nblk, kmax, cur, &mut c);
+    let ghost i1 = ins@;
+    proof { assert(i1[x as int].cs == i0[x as int].cs); }
+    x_set_cs(ins, x, bb, y, &mut c);
+    if c { *ch = true; }
+    proof {
+        let i2 = ins@;
+        assert forall|z: int| 0 <= z < ins@.len() implies xi_wf(#[trigger] ins@[z]) by {
+            if z != x as int { assert(ins@[z] == i1[z]); }
+        }
+        assert forall|j2: int, w2: int| 0 <= j2 < byfn@.len() && 0 <= w2 < byfn@[j2]@.len() implies (#[trigger] byfn@[j2]@[w2]) < ins@.len() && ins@[byfn@[j2]@[w2] as int].j == j2 by {
+            assert(byfn_ok(i1, byfn@));
+        }
+        assert forall|z: int| 0 <= z < i0.len() implies (#[trigger] ins@[z]).j == i0[z].j && ins@[z].f@.len() == i0[z].f@.len()
+            && ins@[z].cs@.len() == i0[z].cs@.len() && ins@[z].ctx@.len() == i0[z].ctx@.len() by {
+            assert(i1[z].f == i0[z].f);
+        }
+        if !c {
+            assert(xis_same(i0, i1));
+            assert(i2 == i1);
+            let v = xis_view(ins@);
+            let f = v[x as int].f;
+            assert(f == xt_view(i0[x as int].f@));
+            assert(ctx_covers(i1[y as int].ctx@, pairs@));
+            assert forall|h: DF| #[trigger] dread(*m, *tp, *b, f, i as nat, *p).contains(h) && dsk(h.k)
+                implies cheld(v[y as int].ctx[0], (dcut(seq![DStep::Deref] + h.p), h.k)) by {
+                let pr = (dcut(seq![DStep::Deref] + h.p), h.k);
+                let q = choose|q: int| 0 <= q < pairs@[0]@.len() && (#[trigger] pairs@[0]@[q]).0@ == pr.0 && pairs@[0]@[q].1 == pr.1;
+                assert(cheld(xc_view(i1[y as int].ctx@[0]@), (pairs@[0]@[q].0@, pairs@[0]@[q].1)));
+            }
+            assert forall|h: DF| #[trigger] dlocf(dloc(*m, *b, f, i as nat, *p)).contains(h)
+                implies cheld(v[y as int].ctx[0], (h.p, h.k)) by {
+                let q = choose|q: int| 0 <= q < pairs@[0]@.len() && (#[trigger] pairs@[0]@[q]).0@ == h.p && pairs@[0]@[q].1 == h.k;
+                assert(cheld(xc_view(i1[y as int].ctx@[0]@), (pairs@[0]@[q].0@, pairs@[0]@[q].1)));
+            }
+        }
+    }
+}
+
+} // verus!
