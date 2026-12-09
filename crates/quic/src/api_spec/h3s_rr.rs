@@ -307,4 +307,135 @@ pub proof fn lemma_call_empty(v: Seq<SpecPending>)
     lemma_call_of(v, v, v, seq![v], Seq::empty());
 }
 
+/// The trace of seven glue calls (`pq_call` each, its witnesses `ms`, `paths`, `atts`): each call's order-keeping path,
+/// then its flush.
+pub open spec fn rr_calls_qs(vs: Seq<Seq<SpecPending>>, ms: Seq<Seq<SpecPending>>) -> Seq<Seq<SpecPending>> {
+    Seq::new(15, |t: int| if t % 2 == 0 { vs[t / 2] } else { ms[t / 2] })
+}
+
+pub open spec fn rr_calls_st(paths: Seq<Seq<Seq<SpecPending>>>, atts: Seq<Seq<u64>>) -> Seq<RrStep> {
+    Seq::new(14, |t: int| if t % 2 == 0 { RrStep::Other(paths[t / 2]) } else { RrStep::Flush(atts[t / 2]) })
+}
+
+/// One call served stream `id`: its flush wrote it, or it left the queue on the call's path.
+pub open spec fn rr_served(path: Seq<Seq<SpecPending>>, att: Seq<u64>, id: u64) -> bool {
+    (exists|j: int| 0 <= j < att.len() && #[trigger] att[j] == id) || (exists|j: int|
+        0 <= j < path.len() && !pq_has(#[trigger] path[j], id))
+}
+
+/// A flush that does not write stream `id` keeps it queued.
+proof fn lemma_flush_keeps(v0: Seq<SpecPending>, v1: Seq<SpecPending>, att: Seq<u64>, id: u64)
+    requires
+        pq_rr_flush(v0, v1, att),
+        pq_has(v0, id),
+        !(exists|j: int| 0 <= j < att.len() && #[trigger] att[j] == id),
+    ensures
+        pq_has(v1, id),
+{
+    let p = choose|p: int| 0 <= p < v0.len() && (#[trigger] v0[p]).id == id;
+    if p < F_CALLS {
+        assert(att[p] == v0[p].id);
+    }
+    assert(v1[p - F_CALLS] == v0[p]);
+}
+
+/// Steps alternating other operations and flushes hold one flush per two steps.
+proof fn lemma_flushes_alt(st: Seq<RrStep>)
+    requires
+        forall|t: int| 0 <= t < st.len() ==> (#[trigger] st[t] is Flush) == (t % 2 == 1),
+    ensures
+        rr_flushes(st) == st.len() / 2,
+    decreases st.len(),
+{
+    if st.len() > 0 {
+        let s0 = st.drop_last();
+        assert forall|t: int| 0 <= t < s0.len() implies (#[trigger] s0[t] is Flush) == (t % 2 == 1) by {
+            assert(s0[t] == st[t]);
+        }
+        lemma_flushes_alt(s0);
+        assert(st.last() == st[st.len() - 1]);
+    }
+}
+
+/// Fairness as a caller of `H3ServerApi` sees it (ruling H34F6-R1; interface-only, H34F-R12): over seven consecutive
+/// calls that each change the queue by `pq_call` (pump, on_datagram, on_timeout, shutdown, and send_response and
+/// send_body when they queue), whatever witnesses the calls admit, an entry queued at the start (the view's `pending`
+/// holds at most `H3S_PENDING_CAP`, `h3s_inv`) is written by some call's flush or leaves the queue on the way.
+pub proof fn lemma_h3s_rr_calls(
+    vs: Seq<Seq<SpecPending>>,
+    ms: Seq<Seq<SpecPending>>,
+    paths: Seq<Seq<Seq<SpecPending>>>,
+    atts: Seq<Seq<u64>>,
+    id: u64,
+    r: int,
+)
+    requires
+        vs.len() == 8,
+        ms.len() == 7,
+        paths.len() == 7,
+        atts.len() == 7,
+        forall|i: int| 0 <= i < 7 ==> pq_path(#[trigger] vs[i], ms[i], paths[i]) && pq_rr_flush(ms[i], vs[i + 1], atts[i]),
+        pq_at(vs[0], r, id),
+        vs[0].len() <= H3S_PENDING_CAP,
+    ensures
+        exists|i: int| 0 <= i < 7 && #[trigger] rr_served(paths[i], atts[i], id),
+{
+    let qs = rr_calls_qs(vs, ms);
+    let st = rr_calls_st(paths, atts);
+    if !(exists|i: int| 0 <= i < 7 && #[trigger] rr_served(paths[i], atts[i], id)) {
+        assert forall|t: int| 0 <= t < st.len() implies (#[trigger] st[t] is Flush) == (t % 2 == 1) by {}
+        lemma_flushes_alt(st);
+        assert forall|t: int| 0 <= t < st.len() implies rr_ok(#[trigger] qs[t], qs[t + 1], st[t]) by {
+            let i = t / 2;
+            assert(pq_path(vs[i], ms[i], paths[i]) && pq_rr_flush(ms[i], vs[i + 1], atts[i]));
+            if t % 2 == 1 {
+                assert((t + 1) / 2 == i + 1);
+            }
+        }
+        assert forall|i: int, m: int|
+            0 <= i < st.len() && #[trigger] st[i] is Other && 0 <= m < st[i]->Other_0.len() implies pq_has(
+            #[trigger] st[i]->Other_0[m],
+            id,
+        ) by {
+            assert(i % 2 == 0);
+            assert(st[i]->Other_0 == paths[i / 2]);
+            assert(!rr_served(paths[i / 2], atts[i / 2], id));
+        }
+        assert forall|i: int, j: int|
+            0 <= i < st.len() && #[trigger] st[i] is Flush && 0 <= j < st[i]->Flush_0.len() implies #[trigger] st[i]->Flush_0[j]
+            != id by {
+            assert(st[i]->Flush_0 == atts[i / 2]);
+            assert(!rr_served(paths[i / 2], atts[i / 2], id));
+        }
+        // Every state holds the entry: a path's ends are its states, and a flush that does not write it keeps it.
+        assert forall|t: int| 0 <= t < qs.len() implies pq_has(#[trigger] qs[t], id) by {
+            let i = t / 2;
+            if t == 0 {
+                assert(pq_at(vs[0], r, id));
+                assert(vs[0][r].id == id);
+            } else if t % 2 == 1 {
+                assert(paths[i].last() == ms[i]);
+                assert(!rr_served(paths[i], atts[i], id));
+                assert(pq_has(paths[i][paths[i].len() - 1], id));
+            } else {
+                let k = i - 1;
+                assert(paths[k].last() == ms[k]);
+                assert(!rr_served(paths[k], atts[k], id));
+                assert(pq_has(paths[k][paths[k].len() - 1], id));
+                let mk = ms[k];
+                assert(pq_has(mk, id));
+                let ak = atts[k];
+                let vk = vs[k + 1];
+                assert(pq_rr_flush(mk, vk, ak));
+                assert(!(exists|j: int| 0 <= j < ak.len() && #[trigger] ak[j] == id));
+                lemma_flush_keeps(mk, vk, ak, id);
+                assert(qs[t] == vk);
+            }
+        }
+        assert(rr_trace(qs, st, id));
+        assert(qs[0] == vs[0]);
+        lemma_rr_bound(qs, st, id, r);
+    }
+}
+
 } // verus!

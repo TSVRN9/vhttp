@@ -52,6 +52,8 @@ use crate::api_spec::conn_api::next_timeout_ok;
 #[cfg(verus_keep_ghost)]
 use crate::api_spec::pipe_step::accept_datagram_step;
 #[cfg(verus_keep_ghost)]
+use crate::api_spec::h3s_rr::pq_call;
+#[cfg(verus_keep_ghost)]
 use crate::crypto_count::plains_load;
 #[cfg(verus_keep_ghost)]
 use crate::datagram::plain_wf;
@@ -398,6 +400,8 @@ pub trait H3ServerApi: Sized {
                 Seq::empty(),
                 r@,
             ),
+            // Ruling H34F6-R1: the queue changes by order-keeping operations, then one round-robin flush (`api_spec::h3s_rr`).
+            pq_call(old(self).view().pending, final(self).view().pending),
             old(b).n() - final(b).n() <= x_h3s_bytes(plains_load(plains_view(packets@)), old(self).mem_len())
                 + x_h3s_pump(
                 h3s_pending_events(old(self).view()) + plains_load(plains_view(packets@)),
@@ -414,6 +418,8 @@ pub trait H3ServerApi: Sized {
             final(self).wf(),
             r.wf(),
             h3s_step_pump(old(self).view(), final(self).view(), Seq::empty(), r@),
+            // Ruling H34F6-R1: the queue changes by order-keeping operations, then one round-robin flush (`api_spec::h3s_rr`).
+            pq_call(old(self).view().pending, final(self).view().pending),
             old(b).n() - final(b).n() <= x_h3s_pump(h3s_pending_events(old(self).view()), old(self).mem_len()),
     ;
 
@@ -442,6 +448,8 @@ pub trait H3ServerApi: Sized {
             final(self).wf(),
             r.wf(),
             h3s_step_on_timeout(old(self).view(), final(self).view(), now, rand@, Seq::empty(), r@),
+            // Ruling H34F6-R1: the queue changes by order-keeping operations, then one round-robin flush (`api_spec::h3s_rr`).
+            pq_call(old(self).view().pending, final(self).view().pending),
             old(b).n() - final(b).n() <= x_h3s_call(old(self).mem_len()) + x_h3s_pump(
                 h3s_pending_events(old(self).view()),
                 old(self).mem_len(),
@@ -466,6 +474,9 @@ pub trait H3ServerApi: Sized {
             r.1.wf(),
             h3s_step_send_response(old(self).view(), final(self).view(), id, resp@, fin, Seq::empty(), r.1@, r.0),
             r.0 matches Err(e) ==> allowed_h3s_send_err(old(self).view(), id, resp@, fin, e),
+            // Ruling H34F6-R1: the queue changes by order-keeping operations, then one round-robin flush (`api_spec::h3s_rr`),
+            // or not at all (`Busy`).
+            final(self).view().pending == old(self).view().pending || pq_call(old(self).view().pending, final(self).view().pending),
             old(b).n() - final(b).n() <= h3::api::x_h3_send_response(resp@, old(self).mem_len()) + x_h3s_pump(
                 0,
                 old(self).mem_len(),
@@ -488,6 +499,9 @@ pub trait H3ServerApi: Sized {
             r.1.wf(),
             h3s_step_send_body(old(self).view(), final(self).view(), id, data@, fin, Seq::empty(), r.1@, r.0),
             r.0 matches Err(e) ==> allowed_h3s_body_err(old(self).view(), id, data@, e),
+            // Ruling H34F6-R1: the queue changes by order-keeping operations, then one round-robin flush (`api_spec::h3s_rr`),
+            // or not at all (`Busy`).
+            final(self).view().pending == old(self).view().pending || pq_call(old(self).view().pending, final(self).view().pending),
             old(b).n() - final(b).n() <= h3::api::x_h3_send_body(h3s_body_taken(data@.len() as nat), old(self).mem_len())
                 + x_h3s_pump(0, old(self).mem_len()),
     ;
@@ -501,6 +515,8 @@ pub trait H3ServerApi: Sized {
             final(self).wf(),
             r.wf(),
             h3s_step_shutdown(old(self).view(), final(self).view(), Seq::empty(), r@),
+            // Ruling H34F6-R1: the queue changes by order-keeping operations, then one round-robin flush (`api_spec::h3s_rr`).
+            pq_call(old(self).view().pending, final(self).view().pending),
             old(b).n() - final(b).n() <= x_h3s_pump(0, old(self).mem_len()),
     ;
 
