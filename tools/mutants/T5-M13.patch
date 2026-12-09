@@ -51,10 +51,10 @@ index b450b55a..54ca7a96 100644
      /// `pump_backlog` refeeds its 1-RTT packets once the handshake completes there.
      stash: Option<(CapVec<u8>, PathId)>,
 diff --git a/crates/quictls/src/server/receive.rs b/crates/quictls/src/server/receive.rs
-index 704fa0c6..40d7ab1b 100644
+index 242c0d6c..2963f405 100644
 --- a/crates/quictls/src/server/receive.rs
 +++ b/crates/quictls/src/server/receive.rs
-@@ -24,6 +24,8 @@ impl<'a> QuicServer<'a> {
+@@ -26,6 +26,8 @@ impl<'a> QuicServer<'a> {
          reveal(wf_h3);
          let ghost mut work: nat = 0;
          let was = self.h3.conn().handshake_complete();

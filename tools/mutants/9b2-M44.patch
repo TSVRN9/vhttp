@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/conn/rx_frames.rs b/crates/quic/src/conn/rx_frames.rs
-index 02a6289b..884505a8 100644
+index e0823848..2434652a 100644
 --- a/crates/quic/src/conn/rx_frames.rs
 +++ b/crates/quic/src/conn/rx_frames.rs
-@@ -177,7 +177,8 @@ impl Connection {
+@@ -179,7 +179,8 @@ impl Connection {
                  Connection::lemma_rx_quiet(q0, *self);
                  Connection::lemma_rx_trans(*old(self), q0, *self);
                  lemma_tele(work, c, old(self).n_live() as int, n0 as int, self.n_live() as int);

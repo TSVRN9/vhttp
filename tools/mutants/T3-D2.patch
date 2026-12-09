@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/conn/rx_frames.rs b/crates/quic/src/conn/rx_frames.rs
-index 02a6289b..c2a7761e 100644
+index e0823848..85c61ad0 100644
 --- a/crates/quic/src/conn/rx_frames.rs
 +++ b/crates/quic/src/conn/rx_frames.rs
-@@ -231,7 +231,7 @@ impl Connection {
+@@ -233,7 +233,7 @@ impl Connection {
          let (r, Ghost(cc)) = self.store_crypto(k, offset, data);
          if let Err(c) = r {
              self.close_crypto_err(c, now, pto);
