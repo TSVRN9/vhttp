@@ -2130,3 +2130,221 @@ pub fn x_dback(t: &mut Vec<Vec<XFact>>, m: &MirCrate, tp: &TPol, pb: &Vec<bool>,
 }
 
 } // verus!
+
+verus! {
+
+// ------------------------------------------------------------------ statements
+
+/// `dwr` holds for any smaller value set and location sources.
+pub proof fn lemma_dwr_sub(m: MirCrate, tp: TPol, f: Seq<ISet<DF>>, i: nat, z: nat, r: Seq<DStep>, pn: bool, ls: ISet<DL>, ls2: ISet<DL>, v: ISet<DF>, v2: ISet<DF>)
+    requires dwr(m, tp, f, i, z, r, pn, ls2, v2), forall|g: DF| #[trigger] v.contains(g) ==> v2.contains(g),
+        forall|l: DL| #[trigger] ls.contains(l) ==> ls2.contains(l),
+    ensures dwr(m, tp, f, i, z, r, pn, ls, v),
+{
+    if !pub_node(m, tp, i, z) {
+        assert forall|g: DF| #[trigger] v.contains(g) implies dhas(f, z, df(r + g.p, g.k, g.l)) by { assert(v2.contains(g)); }
+        if pn {
+            assert forall|g: DF, k: DK| v.contains(g) && dsk(g.k) && dsk(k) implies #[trigger] dhas(f, z, df(r, k, g.l)) by { assert(v2.contains(g)); }
+        }
+        assert forall|l: DL, k: DK| #[trigger] ls.contains(l) && dsk(k) implies #[trigger] dhas(f, z, df(r, k, l)) by { assert(ls2.contains(l)); }
+    }
+}
+
+/// Same rows, same view.
+pub proof fn lemma_same_view(a: Seq<Vec<XFact>>, b: Seq<Vec<XFact>>)
+    requires xt_same(a, b),
+    ensures xt_view(a) == xt_view(b),
+{
+    assert(xt_view(a) =~= xt_view(b)) by {
+        assert forall|l: int| 0 <= l < a.len() implies xt_view(a)[l] == xt_view(b)[l] by { assert(a[l]@ == b[l]@); }
+    }
+}
+
+/// `dmis(o)`, exactly.
+pub fn x_dmis(v: &Vec<XFact>) -> (r: bool)
+    ensures r == exists|h: DF| #[trigger] xs_view(v@).contains(h) && down(h) && h.k == DK::M,
+{
+    let mut k: usize = 0;
+    while k < v.len()
+        invariant k <= v@.len(), forall|q: int| 0 <= q < k ==> !(down(xf_view(#[trigger] v@[q])) && v@[q].k == DK::M),
+        decreases v.len() - k,
+    {
+        if matches!(v[k].k, DK::M) && !x_has_deref_from(&v[k].p, 0) {
+            proof { assert(v@[k as int].p@.skip(0) == v@[k as int].p@); assert(xs_view(v@).contains(xf_view(v@[k as int]))); }
+            return true;
+        }
+        proof { assert(v@[k as int].p@.skip(0) == v@[k as int].p@); }
+        k += 1;
+    }
+    proof {
+        assert forall|h: DF| #[trigger] xs_view(v@).contains(h) implies !(down(h) && h.k == DK::M) by {
+            let q = choose|q: int| 0 <= q < v@.len() && xf_view(#[trigger] v@[q]) == h;
+        }
+    }
+    false
+}
+
+/// What a `copy_nonoverlapping` writes through its destination (the union of `dcno_into`'s four sets).
+pub open spec fn dcno_v(m: MirCrate, b: Body, s: ISet<DF>, mis: bool, cnt: ISet<DL>, src: Operand) -> ISet<DF> {
+    ISet::new(|g: DF| exists|h: DF| #[trigger] s.contains(h) && h.p.len() > 0 && h.p[0] == DStep::Deref
+        && (if mis { g == DF { p: seq![], k: h.k, l: h.l } } else { g == DF { p: h.p.skip(1), k: h.k, l: h.l } }))
+    .union(ISet::new(|g: DF| exists|h: DF| #[trigger] s.contains(h) && h.p == Seq::<DStep>::empty() && dsk(h.k) && g == h))
+    .union(dmem_link(m, b, seq![], src, mis))
+    .union(dalls(seq![], cnt))
+}
+
+pub proof fn lemma_dcno_v(m: MirCrate, tp: TPol, b: Body, f: Seq<ISet<DF>>, i: nat, q: Place, s: ISet<DF>, mis: bool, cnt: ISet<DL>, src: Operand)
+    requires dwrite_thru(m, tp, b, f, i, q, dcno_v(m, b, s, mis, cnt, src)),
+    ensures dcno_into(m, tp, b, f, i, q, s, mis, cnt, dmem_link(m, b, seq![], src, mis)),
+{
+    let r = dfull(m, b, q).push(DStep::Deref);
+    let ls = dloc_r(m, f, i, q.local as nat, r, q.projection@, dtrunc(m, b, q));
+    let all = dcno_v(m, b, s, mis, cnt, src);
+    let v1 = ISet::new(|g: DF| exists|h: DF| #[trigger] s.contains(h) && h.p.len() > 0 && h.p[0] == DStep::Deref
+        && (if mis { g == DF { p: seq![], k: h.k, l: h.l } } else { g == DF { p: h.p.skip(1), k: h.k, l: h.l } }));
+    let v2 = ISet::new(|g: DF| exists|h: DF| #[trigger] s.contains(h) && h.p == Seq::<DStep>::empty() && dsk(h.k) && g == h);
+    lemma_dwr_sub(m, tp, f, i, q.local as nat, dcut(r), false, ls, ls, v1, all);
+    lemma_dwr_sub(m, tp, f, i, q.local as nat, dcut(r), false, ls, ls, v2, all);
+    lemma_dwr_sub(m, tp, f, i, q.local as nat, dcut(r), false, ls, ls, dmem_link(m, b, seq![], src, mis), all);
+    lemma_dwr_sub(m, tp, f, i, q.local as nat, dcut(r), false, ls, ls, dalls(seq![], cnt), all);
+}
+
+/// `dcno_v`, a superset.
+pub fn x_dcno_v(m: &MirCrate, b: &Body, s: &Vec<XFact>, mis: bool, cnt: bool, src: &Operand) -> (r: Vec<XFact>)
+    requires xs_wf(s@),
+    ensures xs_wf(r@), forall|cn: ISet<DL>, g: DF| (forall|l: DL| #[trigger] cn.contains(l) ==> cnt && l == dsrc())
+        && #[trigger] dcno_v(*m, *b, xs_view(s@), mis, cn, *src).contains(g) ==> xs_view(r@).contains(g),
+{
+    let mut out: Vec<XFact> = Vec::new();
+    let mut k: usize = 0;
+    while k < s.len()
+        invariant k <= s@.len(), xs_wf(s@), xs_wf(out@),
+            forall|w: int, g: DF| #![trigger s@[w], xs_view(out@).contains(g)] 0 <= w < k && ((
+                s@[w].p@.len() > 0 && s@[w].p@[0] == DStep::Deref && (if mis { g == DF { p: seq![], k: s@[w].k, l: xf_view(s@[w]).l } }
+                    else { g == DF { p: s@[w].p@.skip(1), k: s@[w].k, l: xf_view(s@[w]).l } }))
+                || (s@[w].p@.len() == 0 && dsk(s@[w].k) && g == xf_view(s@[w]))) ==> xs_view(out@).contains(g),
+        decreases s.len() - k,
+    {
+        let h = &s[k];
+        if h.p.len() > 0 && matches!(h.p[0], DStep::Deref) {
+            let np = if mis { Vec::new() } else { x_path_skip(&h.p, 1) };
+            let x = XFact { p: np, k: x_dk_copy(&h.k), l: h.l, lp: x_path_copy(&h.lp), lk: x_dk_copy(&h.lk) };
+            proof { lemma_view_push(out@, x); }
+            out.push(x);
+        } else if h.p.len() == 0 && x_dsk(&h.k) {
+            let x = x_fact_copy(h);
+            proof { lemma_view_push(out@, x); }
+            out.push(x);
+        }
+        k += 1;
+    }
+    let ghost o1 = out@;
+    match src {
+        Operand::Copy(q) | Operand::Move(q) => {
+            let (pr, tr) = x_dpath(m, b, q);
+            let e: Vec<DStep> = Vec::new();
+            let x = if mis || tr { x_link(&e, DK::X, q.local, &pr) } else {
+                let (mut fl, _) = x_dfull(m, b, q);
+                fl.push(DStep::Deref);
+                x_link(&e, DK::C, q.local, &fl)
+            };
+            proof { lemma_view_push(out@, x); assert(e@ =~= Seq::<DStep>::empty()); }
+            out.push(x);
+        },
+        _ => {},
+    }
+    let ghost o2 = out@;
+    if cnt { x_push_all(&mut out); }
+    proof {
+        assert forall|cn: ISet<DL>, g: DF| (forall|l: DL| #[trigger] cn.contains(l) ==> cnt && l == dsrc())
+            && #[trigger] dcno_v(*m, *b, xs_view(s@), mis, cn, *src).contains(g) implies xs_view(out@).contains(g) by {
+            assert(dcut(Seq::<DStep>::empty()) == Seq::<DStep>::empty());
+            if exists|h: DF| #[trigger] xs_view(s@).contains(h) && h.p.len() > 0 && h.p[0] == DStep::Deref
+                && (if mis { g == DF { p: seq![], k: h.k, l: h.l } } else { g == DF { p: h.p.skip(1), k: h.k, l: h.l } }) {
+                let h = choose|h: DF| #[trigger] xs_view(s@).contains(h) && h.p.len() > 0 && h.p[0] == DStep::Deref
+                    && (if mis { g == DF { p: seq![], k: h.k, l: h.l } } else { g == DF { p: h.p.skip(1), k: h.k, l: h.l } });
+                let w = choose|w: int| 0 <= w < s@.len() && xf_view(#[trigger] s@[w]) == h;
+                assert(xs_view(o1).contains(g));
+            } else if exists|h: DF| #[trigger] xs_view(s@).contains(h) && h.p == Seq::<DStep>::empty() && dsk(h.k) && g == h {
+                let h = choose|h: DF| #[trigger] xs_view(s@).contains(h) && h.p == Seq::<DStep>::empty() && dsk(h.k) && g == h;
+                let w = choose|w: int| 0 <= w < s@.len() && xf_view(#[trigger] s@[w]) == h;
+                assert(xs_view(o1).contains(g));
+            } else if dmem_link(*m, *b, seq![], *src, mis).contains(g) {
+                assert(xs_view(o2).contains(g));
+            }
+        }
+    }
+    out
+}
+
+/// Statement `s` of fn `i`: its rule's conclusions are added; when the table did not change, `d_stmt` holds.
+pub fn x_dstmt(m: &MirCrate, tp: &TPol, b: &Body, t: &mut Vec<Vec<XFact>>, pb: &Vec<bool>, i: usize, s: &Statement,
+    tm: &mut crate::taint_kx::TyM, ch: &mut bool)
+    requires xt_wf(old(t)@), pb_ok(*m, *tp, i as nat, pb@), crate::taint_kx::tym_ok(*m, *old(tm)),
+    ensures xt_wf(final(t)@), xt_ext(old(t)@, final(t)@), *final(ch) == (*old(ch) || !xt_same(old(t)@, final(t)@)),
+        crate::taint_kx::tym_ok(*m, *final(tm)),
+        xt_same(old(t)@, final(t)@) ==> d_stmt(*m, *tp, *b, xt_view(final(t)@), i as nat, *s),
+{
+    let ghost t0 = t@;
+    match &s.kind {
+        StatementKind::Assign(p, rv) => {
+            let v = x_drv(m, tp, b, t, rv, p, tm);
+            x_dwrite(m, tp, b, t, pb, i, p, &v, ch);
+            proof {
+                if xt_same(t0, t@) {
+                    lemma_same_view(t0, t@);
+                    let f = xt_view(t@);
+                    lemma_dwr_sub(*m, *tp, f, i as nat, p.local as nat, dpath(*m, *b, *p), wpun(*m, *b, *p),
+                        dloc(*m, *b, f, i as nat, *p), dloc(*m, *b, f, i as nat, *p), drv(*m, *tp, *b, f, i as nat, *rv, *p), xs_view(v@));
+                }
+            }
+        },
+        StatementKind::SetDiscriminant { place, variant_index: _ } => {
+            let v: Vec<XFact> = Vec::new();
+            x_dwrite(m, tp, b, t, pb, i, place, &v, ch);
+            proof {
+                if xt_same(t0, t@) {
+                    lemma_same_view(t0, t@);
+                    let f = xt_view(t@);
+                    lemma_dwr_sub(*m, *tp, f, i as nat, place.local as nat, dpath(*m, *b, *place), wpun(*m, *b, *place),
+                        dloc(*m, *b, f, i as nat, *place), dloc(*m, *b, f, i as nat, *place), ISet::empty(), xs_view(v@));
+                }
+            }
+        },
+        StatementKind::Intrinsic(NonDivergingIntrinsic::CopyNonOverlapping(x)) => {
+            let sv = x_dop(m, tp, b, t, &x.src);
+            let dv = x_dop(m, tp, b, t, &x.dst);
+            let cv = x_dop(m, tp, b, t, &x.count);
+            let mis = x_dmis(&sv) || x_dmis(&dv);
+            let cnt = x_scal(&cv);
+            let v = x_dcno_v(m, b, &sv, mis, cnt, &x.src);
+            match &x.dst {
+                Operand::Copy(q) | Operand::Move(q) => {
+                    x_dwrite_thru(m, tp, b, t, pb, i, q, &v, ch);
+                    proof {
+                        if xt_same(t0, t@) {
+                            lemma_same_view(t0, t@);
+                            let f = xt_view(t@);
+                            let s0 = dop(*m, *tp, *b, f, i as nat, x.src);
+                            let cn = dscal(dop(*m, *tp, *b, f, i as nat, x.count));
+                            let mis0 = dmis(*m, *tp, *b, f, i as nat, x.src) || dmis(*m, *tp, *b, f, i as nat, x.dst);
+                            assert(s0 =~= xs_view(sv@));
+                            assert(dop(*m, *tp, *b, f, i as nat, x.dst) =~= xs_view(dv@));
+                            assert(mis0 == mis);
+                            assert(dop(*m, *tp, *b, f, i as nat, x.count) =~= xs_view(cv@));
+                            assert(cn =~= dscal(xs_view(cv@)));
+                            let r = dfull(*m, *b, *q).push(DStep::Deref);
+                            let ls = dloc_r(*m, f, i as nat, q.local as nat, r, q.projection@, dtrunc(*m, *b, *q));
+                            lemma_dwr_sub(*m, *tp, f, i as nat, q.local as nat, dcut(r), false, ls, ls, dcno_v(*m, *b, s0, mis, cn, x.src), xs_view(v@));
+                            lemma_dcno_v(*m, *tp, *b, f, i as nat, *q, s0, mis, cn, x.src);
+                        }
+                    }
+                },
+                _ => { proof { lemma_xt_ext_refl(t@); } },
+            }
+        },
+        _ => { proof { lemma_xt_ext_refl(t@); assert(xt_same(t0, t@)) by { assert forall|l: int| 0 <= l < t0.len() implies (#[trigger] t0[l])@ == t@[l]@ by {} } } },
+    }
+}
+
+} // verus!
