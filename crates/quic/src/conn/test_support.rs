@@ -22,7 +22,7 @@ impl Connection {
         self.events.capacity()
     }
 
-    /// Test support: the CID update queue's allocated capacity (sc-cid-updates-cap: reserved once at
+    /// Test support: the CID update queue's allocated capacity (reserved once at
     /// `CID_UPDATES_CAP`, kept across polls).
     #[doc(hidden)]
     pub fn cid_updates_capacity(&self) -> usize {

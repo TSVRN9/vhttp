@@ -80,7 +80,7 @@ impl Connection {
             assert(paths.ids()[0] == path);
         }
         paths.set_dcid(path, Some(first.scid.as_slice()));
-        // sc-cid-updates-cap (rule 7): reserved once at its proved bound (`wf_parts`); `poll_cid_updates` empties it in place.
+        // Rule 7: reserved once at its proved bound (`wf_cidq`); `poll_cid_updates` empties it in place.
         let mut cid_updates = Vec::with_capacity(CID_UPDATES_CAP);
         cid_updates.push(CidUpdate::Add(slice_to_vec(ids.odcid())));
         cid_updates.push(CidUpdate::Add(slice_to_vec(l0.as_slice())));

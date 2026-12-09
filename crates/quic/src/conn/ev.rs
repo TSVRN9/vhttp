@@ -298,7 +298,7 @@ impl Connection {
         reveal(parts::wf_ev);
     }
 
-    /// `cid_updates`' bound, for its reservation (`CID_UPDATES_CAP`), and each payload's (sc-cid-updates-cap).
+    /// `cid_updates`' bound, for its reservation (`CID_UPDATES_CAP`), and each payload's.
     pub(super) proof fn lemma_cid_upd_len(&self)
         requires
             self.wf_parts(),

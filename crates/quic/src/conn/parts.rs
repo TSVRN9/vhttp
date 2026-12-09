@@ -64,7 +64,7 @@ pub(crate) open spec fn wf_parts(
     &&& cids_only(cid_updates)
 }
 
-/// sc-cid-updates-cap: `cid_updates` holds at most `cid_upd_room` (at most `CID_UPDATES_CAP`) updates, each payload
+/// `cid_updates` holds at most `cid_upd_room` (at most `CID_UPDATES_CAP`) updates, each payload
 /// within `MAX_CID_LEN`. Its own part (rlimit): only the ops that push to the queue or move its room reveal it.
 #[verifier::opaque]
 pub(crate) open spec fn wf_cidq(cid_updates: Seq<CidUpdate>, live_i: bool, local_cids: LocalCids) -> bool {

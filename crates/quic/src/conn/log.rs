@@ -75,7 +75,7 @@ pub open spec fn cids_only(s: Seq<CidUpdate>) -> bool {
     forall|i: int| 0 <= i < s.len() ==> #[trigger] s[i] is Add || s[i] is Remove
 }
 
-/// The most updates `cid_updates` holds between polls (closes sc-cid-updates-cap). An `Add` goes out per CID we issue
+/// The most updates `cid_updates` holds between polls. An `Add` goes out per CID we issue
 /// and a `Remove` per CID the peer retires (RFC 9000 §5.1.1, §19.16), at most `ISSUE_CAP_LIFETIME` each over the
 /// connection's life. Add the original DCID's `Add` at accept and its `Remove` when the Initial keys go
 /// (`cid_upd_room`). The queue is reserved at this capacity (`accept`), and `poll_cid_updates` empties it without
