@@ -991,6 +991,70 @@ fn settings_ok(v: &Vec<(u64, u64)>, sorted: &[u64]) -> (r: (bool, Ghost<nat>))
     (i == n, Ghost(work + 2))
 }
 
+/// Whether `ids` repeats a value: one merge sort (`sort_ids_w`, O(p log p) with exact buffers) and a pass over equal
+/// neighbours, the SETTINGS duplicate check on bare identifiers (quic's transport parameters use it, RFC 9000 s7.4).
+pub fn ids_have_dup(ids: &[u64]) -> (r: bool)
+    ensures
+        r == exists|i: int, j: int| #![trigger ids@[i], ids@[j]] 0 <= i < j < ids@.len() && ids@[i] == ids@[j],
+{
+    let n = ids.len();
+    let mut v: Vec<(u64, u64)> = vec![(0u64, 0u64); n];
+    let mut i: usize = 0;
+    while i < n
+        invariant
+            i <= n,
+            n == ids@.len(),
+            v@.len() == n,
+            forall|k: int| 0 <= k < i ==> (#[trigger] v@[k]).0 == ids@[k],
+        decreases n - i,
+    {
+        v.set(i, (ids[i], 0u64));
+        i += 1;
+    }
+    let (sorted, _) = sort_ids_w(v.as_slice());
+    proof {
+        broadcast use vstd::seq_lib::group_to_multiset_ensures;
+
+        assert(sorted@.to_multiset().len() == v@.map_values(|x: (u64, u64)| x.0).to_multiset().len());
+        assert(sorted@.to_multiset().len() == sorted@.len());
+        assert(v@.map_values(|x: (u64, u64)| x.0).to_multiset().len() == v@.map_values(|x: (u64, u64)| x.0).len());
+        lemma_settings_dup(v@, sorted@);
+    }
+    let mut j: usize = 0;
+    while j < n && j + 1 < n && *sorted.index(j) != *sorted.index(j + 1)
+        invariant
+            sorted.wf(),
+            sorted@.len() == n,
+            j <= n,
+            forall|a: int| 0 <= a < j && a + 1 < n ==> #[trigger] sorted@[a] != sorted@[a + 1],
+        decreases n - j,
+    {
+        j += 1;
+    }
+    if j < n && j + 1 < n {
+        proof {
+            assert(has_adj_dup(sorted@));
+            assert(!ids_distinct(v@));
+            let (a, b) = choose|a: int, b: int| 0 <= a < b < v@.len() && (#[trigger] v@[a]).0 == (#[trigger] v@[b]).0;
+            assert(ids@[a] == ids@[b]);
+        }
+        true
+    } else {
+        proof {
+            if has_adj_dup(sorted@) {
+                let a = choose|a: int| 0 <= a && a + 1 < sorted@.len() && #[trigger] sorted@[a] == sorted@[a + 1];
+                assert(sorted@[a] != sorted@[a + 1]);
+            }
+            assert(ids_distinct(v@));
+            if exists|i: int, j: int| #![trigger ids@[i], ids@[j]] 0 <= i < j < ids@.len() && ids@[i] == ids@[j] {
+                let (a, b) = choose|a: int, b: int| 0 <= a < b < ids@.len() && ids@[a] == ids@[b];
+                assert(v@[a].0 == v@[b].0);
+            }
+        }
+        false
+    }
+}
+
 // =============================================================================
 // Header codec
 // =============================================================================

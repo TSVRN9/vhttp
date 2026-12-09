@@ -30,6 +30,8 @@ pub struct TpS {
     pub val: Seq<u8>,
     pub t: SpecTp,
     pub seen: u32,
+    /// The IDs above 0x10 so far; a repeat is an error at the blob's end (§7.4).
+    pub unk: Seq<u64>,
     pub err: bool,
 }
 
@@ -44,6 +46,7 @@ pub open spec fn tp_init(n: nat) -> TpS {
         val: Seq::empty(),
         t: spec_default_tp(),
         seen: 0,
+        unk: Seq::empty(),
         err: false,
     }
 }
@@ -52,7 +55,16 @@ pub open spec fn tp_init(n: nat) -> TpS {
 pub open spec fn tp_end(s: TpS, from_client: bool) -> TpS {
     match rfc_tp_apply(s.id, s.val, from_client, s.t, s.seen) {
         None => TpS { err: true, ..s },
-        Some((t, seen)) => TpS { tok: Seq::empty(), ph: 0, len: 0, val: Seq::empty(), t, seen, ..s },
+        Some((t, seen)) => TpS {
+            tok: Seq::empty(),
+            ph: 0,
+            len: 0,
+            val: Seq::empty(),
+            t,
+            seen,
+            unk: tp_unk_next(s.id, s.unk),
+            ..s
+        },
     }
 }
 
@@ -131,7 +143,7 @@ pub open spec fn tp_run(s: TpS, q: Seq<u8>, from_client: bool) -> TpS
 /// The parameters once the whole blob is fed (`rem == 0`): a failure, or a parameter cut short, is
 /// TRANSPORT_PARAMETER_ERROR, exactly `rfc_transport_params`'s `Err` (`theorem_tp`).
 pub open spec fn tp_result(s: TpS) -> Result<SpecTp, u64> {
-    if s.err || s.ph != 0 || s.tok.len() != 0 {
+    if s.err || s.ph != 0 || s.tok.len() != 0 || tp_dup(s.unk) {
         Err(TRANSPORT_PARAMETER_ERROR)
     } else {
         Ok(s.t)
@@ -341,7 +353,7 @@ proof fn lemma_tp_inv(b: Seq<u8>, p: int, s: TpS, from_client: bool)
         s.tok.len() == 0,
         s.rem == b.len() - p,
     ensures
-        tp_result(tp_run(s, b.skip(p), from_client)) == rfc_tp_from(b, p, from_client, s.t, s.seen),
+        tp_result(tp_run(s, b.skip(p), from_client)) == rfc_tp_from(b, p, from_client, s.t, s.seen, s.unk),
     decreases b.len() - p,
 {
     let c = b.skip(p);
@@ -374,7 +386,7 @@ proof fn lemma_tp_inv_len(b: Seq<u8>, q: int, s: TpS, from_client: bool)
                 None => Err(TRANSPORT_PARAMETER_ERROR),
                 Some((v, e)) => match rfc_tp_apply(s.id, v, from_client, s.t, s.seen) {
                     None => Err(TRANSPORT_PARAMETER_ERROR),
-                    Some((t2, seen2)) => rfc_tp_from(b, e, from_client, t2, seen2),
+                    Some((t2, seen2)) => rfc_tp_from(b, e, from_client, t2, seen2, tp_unk_next(s.id, s.unk)),
                 },
             },
         },
@@ -433,7 +445,7 @@ proof fn lemma_tp_inv_value(b: Seq<u8>, r: int, s: TpS, from_client: bool)
             s.seen,
         ) {
             None => Err(TRANSPORT_PARAMETER_ERROR),
-            Some((t2, seen2)) => rfc_tp_from(b, r + s.len, from_client, t2, seen2),
+            Some((t2, seen2)) => rfc_tp_from(b, r + s.len, from_client, t2, seen2, tp_unk_next(s.id, s.unk)),
         },
     decreases b.len() - r,
 {
