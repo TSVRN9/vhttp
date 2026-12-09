@@ -1,8 +1,8 @@
 diff --git a/crates/quic/src/conn/mod.rs b/crates/quic/src/conn/mod.rs
-index 43049e1a..2726c8e4 100644
+index 59823773..6b080b75 100644
 --- a/crates/quic/src/conn/mod.rs
 +++ b/crates/quic/src/conn/mod.rs
-@@ -2406,12 +2406,11 @@ impl Connection {
+@@ -2407,12 +2407,11 @@ impl Connection {
          &&& new.wf()
          &&& new.settled()
          &&& new_out.wf()
@@ -17,7 +17,7 @@ index 43049e1a..2726c8e4 100644
          // A read of at least the unread bytes drains the level.
          &&& old.phase_spec() is Open && max >= old.crypto_contiguous_spec(level) - old.crypto_base_spec(
              level,
-@@ -2429,8 +2428,8 @@ impl Connection {
+@@ -2430,8 +2429,8 @@ impl Connection {
          &&& !(old.phase_spec() is Open) ==> new_out@.len() == 0
          &&& new.phase_spec() == old.phase_spec()
          &&& drained_kept(new, old)
@@ -29,7 +29,7 @@ index 43049e1a..2726c8e4 100644
          &&& r@ <= 18 * crypto_read_len(old, level, max) + 5608
      }
 diff --git a/crates/quic/src/conn/tls.rs b/crates/quic/src/conn/tls.rs
-index cecdf4a0..5f9fb4bd 100644
+index 803bf000..48e60445 100644
 --- a/crates/quic/src/conn/tls.rs
 +++ b/crates/quic/src/conn/tls.rs
 @@ -164,12 +164,11 @@ impl Connection {

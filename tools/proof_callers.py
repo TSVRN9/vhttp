@@ -21,7 +21,8 @@ import re
 import sys
 from collections import Counter
 
-MAX_UNCALLED = 266  # lower this in the commit that deletes lines
+MAX_UNCALLED = 244  # lower this in the commit that deletes lines
+MAX_UNCALLED = 244  # lower this in the commit that deletes lines
 
 DEF = re.compile(r'\bproof\s+fn\s+(\w+)')
 TOK = re.compile(r'[A-Za-z_]\w*')
