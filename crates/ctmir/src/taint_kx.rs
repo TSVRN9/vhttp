@@ -372,7 +372,7 @@ pub fn x_pun(m: &MirCrate, b: &Body, o: &Operand, ty: Ty, tm: &mut TyM) -> (r: b
 }
 
 pub fn x_agg_pun(m: &MirCrate, b: &Body, ak: &AggregateKind, p: &Place) -> (r: bool)
-    ensures agg_pun(*m, *b, *ak, *p) ==> r,
+    ensures r == agg_pun(*m, *b, *ak, *p),
 {
     if matches!(ak, AggregateKind::RawPtr(_, _)) { return true; }
     match x_tplace_ty(m, b, p) {

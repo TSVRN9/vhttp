@@ -11,7 +11,7 @@ use crate::taint::*;
 use crate::taint_deep::*;
 #[allow(unused_imports)]
 use crate::taint_kind::*;
-use crate::taint_x::x_tproj_ty;
+use crate::taint_x::{x_tproj_ty, x_tplace_ty};
 use crate::taint_len::x_len_place;
 use vstd::prelude::*;
 
@@ -1042,6 +1042,214 @@ pub fn x_dcast(m: &MirCrate, b: &Body, ck: &CastKind, o: &Operand, ty: Ty, x: &V
                     (!down(h) && g == h) || (down(h) && g.p == Seq::<DStep>::empty() && dcast_k(*ck, pun(*m, *b, *o, ty), g.k, h.k)));
                 let w = choose|w: int| 0 <= w < x@.len() && xf_view(#[trigger] x@[w]) == h;
                 assert(xs_view(o1).contains(g));
+            }
+        }
+    }
+    out
+}
+
+} // verus!
+
+verus! {
+
+/// `df(p, h.k, h.l)` for fact `h`.
+pub fn x_df(p: &Vec<DStep>, h: &XFact) -> (r: XFact)
+    requires h.lp@.len() <= dlim(),
+    ensures xf_view(r) == df(p@, xf_view(*h).k, xf_view(*h).l), r.p@.len() <= dlim(), r.lp@.len() <= dlim(),
+{
+    let long = p.len() > 24;
+    let k = if long && !x_dsk(&h.k) { DK::Y } else { x_dk_copy(&h.k) };
+    XFact { p: x_path_cut(p), k, l: h.l, lp: x_path_copy(&h.lp), lk: x_dk_copy(&h.lk) }
+}
+
+pub fn x_path_cat(a: &Vec<DStep>, b: &Vec<DStep>) -> (r: Vec<DStep>)
+    ensures r@ == a@ + b@,
+{
+    let mut r = x_path_copy(a);
+    let mut k: usize = 0;
+    while k < b.len()
+        invariant k <= b@.len(), r@ == a@ + b@.take(k as int),
+        decreases b.len() - k,
+    {
+        r.push(x_step_copy(&b[k]));
+        proof { assert(b@.take(k as int + 1) == b@.take(k as int).push(b@[k as int])); assert(a@ + b@.take(k as int + 1) == (a@ + b@.take(k as int)).push(b@[k as int])); }
+        k += 1;
+    }
+    proof { assert(b@.take(b@.len() as int) == b@); }
+    r
+}
+
+/// `dagg_step`.
+pub fn x_dagg_step(m: &MirCrate, b: &Body, ak: &AggregateKind, p: &Place, k: usize) -> (r: Option<Vec<DStep>>)
+    ensures match r { Some(s) => dagg_step(*m, *b, *ak, *p, k as nat) == Some(s@), None => dagg_step(*m, *b, *ak, *p, k as nat) is None },
+{
+    if crate::taint_kx::x_agg_pun(m, b, ak, p) { return None; }
+    match x_tplace_ty(m, b, p) {
+        Some(u) => {
+            let mut s: Vec<DStep> = Vec::new();
+            match ak {
+                AggregateKind::Adt(_, v, _, _, _) => {
+                    let en = match x_adt_row(m, u) { Some(a) => matches!(a.kind, AdtKind::Enum), None => false };
+                    if en { s.push(DStep::Var(*v)); }
+                },
+                _ => {},
+            }
+            s.push(DStep::Field(u, k));
+            proof {
+                match *ak {
+                    AggregateKind::Adt(_, v, _, _, _) => {
+                        if adt_row(*m, u) matches Some(a) && a.kind is Enum { assert(s@ == seq![DStep::Var(v), DStep::Field(u, k)]); }
+                        else { assert(s@ == seq![DStep::Field(u, k)]); }
+                    },
+                    _ => { assert(s@ == seq![DStep::Field(u, k)]); },
+                }
+            }
+            Some(s)
+        },
+        None => None,
+    }
+}
+
+/// `dxlink(o)`.
+pub fn x_dxlink(m: &MirCrate, b: &Body, o: &Operand, out: &mut Vec<XFact>)
+    requires xs_wf(old(out)@),
+    ensures xs_wf(final(out)@),
+        forall|g: DF| #[trigger] xs_view(final(out)@).contains(g) <==> xs_view(old(out)@).contains(g) || dxlink(*m, *b, *o).contains(g),
+{
+    match o {
+        Operand::Copy(q) | Operand::Move(q) => {
+            let (r, _) = x_dpath(m, b, q);
+            let x = x_link(&Vec::new(), DK::X, q.local, &r);
+            proof { lemma_view_push(out@, x); }
+            out.push(x);
+        },
+        _ => {},
+    }
+}
+
+/// What operand `k` of an aggregate adds (its facts under its step and its copy link).
+pub open spec fn dagg_k(m: MirCrate, tp: TPol, b: Body, f: Seq<ISet<DF>>, i: nat, ak: AggregateKind, os: Seq<Operand>, p: Place, k: int, g: DF) -> bool {
+    (exists|h: DF| #[trigger] dop(m, tp, b, f, i, os[k]).contains(h) && h.l == g.l && match dagg_step(m, b, ak, p, k as nat) {
+        Some(s) => g == df(s + h.p, h.k, h.l),
+        None => (ak is RawPtr && k == 0 && !down(h) && g == h) || (g.p == seq![] && (g.k == h.k || g.k == DK::K && dsk(h.k))),
+    }) || dagg_copy(m, b, ak, os, p, k).contains(g)
+}
+
+/// What an aggregate yields (`dagg`), a superset.
+pub fn x_dagg(m: &MirCrate, tp: &TPol, b: &Body, t: &Vec<Vec<XFact>>, ak: &AggregateKind, os: &Vec<Operand>, p: &Place) -> (r: Vec<XFact>)
+    requires xt_wf(t@),
+    ensures xs_wf(r@), forall|i: nat, g: DF| #[trigger] dagg(*m, *tp, *b, xt_view(t@), i, *ak, os@, *p).contains(g) ==> xs_view(r@).contains(g),
+{
+    let ghost v = xt_view(t@);
+    let mut out: Vec<XFact> = Vec::new();
+    let raw = matches!(ak, AggregateKind::RawPtr(_, _));
+    let mut k: usize = 0;
+    while k < os.len()
+        invariant k <= os@.len(), xt_wf(t@), xs_wf(out@), v == xt_view(t@), raw == (ak is RawPtr),
+            forall|i: nat, w: int, g: DF| 0 <= w < k && #[trigger] dagg_k(*m, *tp, *b, v, i, *ak, os@, *p, w, g) ==> xs_view(out@).contains(g),
+        decreases os.len() - k,
+    {
+        let hs = x_dop(m, tp, b, t, &os[k]);
+        let st = x_dagg_step(m, b, ak, p, k);
+        let ghost o0 = out@;
+        let mut q: usize = 0;
+        while q < hs.len()
+            invariant q <= hs@.len(), xs_wf(hs@), xs_wf(out@), raw == (ak is RawPtr), k < os@.len(),
+                match st { Some(s) => dagg_step(*m, *b, *ak, *p, k as nat) == Some(s@), None => dagg_step(*m, *b, *ak, *p, k as nat) is None },
+                forall|g: DF| #[trigger] xs_view(o0).contains(g) ==> xs_view(out@).contains(g),
+                forall|w: int, g: DF| #![trigger hs@[w], xs_view(out@).contains(g)] 0 <= w < q && xf_view(hs@[w]).l == g.l && match dagg_step(*m, *b, *ak, *p, k as nat) {
+                    Some(s) => g == df(s + xf_view(hs@[w]).p, hs@[w].k, xf_view(hs@[w]).l),
+                    None => (ak is RawPtr && k == 0 && !down(xf_view(hs@[w])) && g == xf_view(hs@[w]))
+                        || (g.p == Seq::<DStep>::empty() && (g.k == hs@[w].k || g.k == DK::K && dsk(hs@[w].k))),
+                } ==> xs_view(out@).contains(g),
+            decreases hs.len() - q,
+        {
+            let h = &hs[q];
+            let ghost oq = out@;
+            proof { assert(xs_wf(hs@)); assert(h.lp@.len() <= dlim()); }
+            match &st {
+                Some(s) => {
+                    let np = x_path_cat(s, &h.p);
+                    let f = x_df(&np, h);
+                    proof { lemma_view_push(out@, f); }
+                    out.push(f);
+                    proof {
+                        assert(dagg_step(*m, *b, *ak, *p, k as nat) == Some(s@));
+                        assert forall|g: DF| g == df(s@ + xf_view(hs@[q as int]).p, hs@[q as int].k, xf_view(hs@[q as int]).l)
+                            implies #[trigger] xs_view(out@).contains(g) by { assert(g == xf_view(f)); }
+                    }
+                },
+                None => {
+                    if raw && k == 0 && x_has_deref_from(&h.p, 0) {
+                        let f = x_fact_copy(h);
+                        proof { lemma_view_push(out@, f); }
+                        out.push(f);
+                    }
+                    let f = XFact { p: Vec::new(), k: x_dk_copy(&h.k), l: h.l, lp: x_path_copy(&h.lp), lk: x_dk_copy(&h.lk) };
+                    proof { lemma_view_push(out@, f); }
+                    out.push(f);
+                    if x_dsk(&h.k) && !matches!(h.k, DK::K) {
+                        let f2 = x_sf(Vec::new(), DK::K);
+                        proof { lemma_view_push(out@, f2); }
+                        out.push(f2);
+                    }
+                    proof {
+                        assert(h.p@.skip(0) == h.p@);
+                        assert forall|g: DF| xf_view(hs@[q as int]).l == g.l && g.p == Seq::<DStep>::empty()
+                            && (g.k == hs@[q as int].k || g.k == DK::K && dsk(hs@[q as int].k)) implies #[trigger] xs_view(out@).contains(g) by {
+                            if g.k == h.k { assert(g == xf_view(f)); }
+                        }
+                    }
+                },
+            }
+            proof {
+                assert forall|g: DF| #[trigger] xs_view(oq).contains(g) implies xs_view(out@).contains(g) by {}
+                assert forall|w: int, g: DF| #![trigger hs@[w], xs_view(out@).contains(g)] 0 <= w < q + 1 && xf_view(hs@[w]).l == g.l && match dagg_step(*m, *b, *ak, *p, k as nat) {
+                    Some(s) => g == df(s + xf_view(hs@[w]).p, hs@[w].k, xf_view(hs@[w]).l),
+                    None => (ak is RawPtr && k == 0 && !down(xf_view(hs@[w])) && g == xf_view(hs@[w]))
+                        || (g.p == Seq::<DStep>::empty() && (g.k == hs@[w].k || g.k == DK::K && dsk(hs@[w].k))),
+                } implies xs_view(out@).contains(g) by {
+                    if w < q { assert(xs_view(oq).contains(g)); }
+                }
+            }
+            q += 1;
+        }
+        let ghost o1 = out@;
+        match &st {
+            Some(s) => x_dcopy(m, b, &os[k], s, &mut out),
+            None => if raw && k == 0 { x_dcopy(m, b, &os[k], &Vec::new(), &mut out) } else { x_dxlink(m, b, &os[k], &mut out) },
+        }
+        proof {
+            assert forall|i: nat, w: int, g: DF| 0 <= w < k + 1 && #[trigger] dagg_k(*m, *tp, *b, v, i, *ak, os@, *p, w, g) implies xs_view(out@).contains(g) by {
+                if w == k {
+                    if !dagg_copy(*m, *b, *ak, os@, *p, w).contains(g) {
+                        let h = choose|h: DF| #[trigger] dop(*m, *tp, *b, v, i, os@[w]).contains(h) && h.l == g.l && match dagg_step(*m, *b, *ak, *p, k as nat) {
+                            Some(s) => g == df(s + h.p, h.k, h.l),
+                            None => (ak is RawPtr && k == 0 && !down(h) && g == h) || (g.p == Seq::<DStep>::empty() && (g.k == h.k || g.k == DK::K && dsk(h.k))),
+                        };
+                        assert(xs_view(hs@).contains(h));
+                        let q2 = choose|q2: int| 0 <= q2 < hs@.len() && xf_view(#[trigger] hs@[q2]) == h;
+                        assert(xs_view(o1).contains(g));
+                    }
+                } else {
+                    assert(xs_view(o0).contains(g));
+                }
+            }
+        }
+        k += 1;
+    }
+    proof {
+        assert forall|i: nat, g: DF| #[trigger] dagg(*m, *tp, *b, v, i, *ak, os@, *p).contains(g) implies xs_view(out@).contains(g) by {
+            if exists|w: int| 0 <= w < os@.len() && #[trigger] dagg_copy(*m, *b, *ak, os@, *p, w).contains(g) {
+                let w = choose|w: int| 0 <= w < os@.len() && #[trigger] dagg_copy(*m, *b, *ak, os@, *p, w).contains(g);
+                assert(dagg_k(*m, *tp, *b, v, i, *ak, os@, *p, w, g));
+            } else {
+                let (w, h) = choose|w: int, h: DF| 0 <= w < os@.len() && #[trigger] dop(*m, *tp, *b, v, i, os@[w]).contains(h) && h.l == g.l
+                    && match dagg_step(*m, *b, *ak, *p, w as nat) {
+                        Some(s) => g == df(s + h.p, h.k, h.l),
+                        None => (ak is RawPtr && w == 0 && !down(h) && g == h) || (g.p == Seq::<DStep>::empty() && (g.k == h.k || g.k == DK::K && dsk(h.k))),
+                    };
+                assert(dagg_k(*m, *tp, *b, v, i, *ak, os@, *p, w, g));
             }
         }
     }
