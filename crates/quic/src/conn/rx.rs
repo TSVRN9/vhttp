@@ -612,7 +612,11 @@ impl Connection {
             final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
             Connection::streams_cut(*old(self), *final(self)),
+            // G2: the datagram's frame, and the clock.
+            Connection::dgram_frame(*old(self), *final(self)),
+            final(self).now == old(self).now,
     {
+        proof { reveal(Connection::dgram_frame); }
         if !(eq_bytes(h.dcid.as_slice(), first) && self.gate_packet(path, len, h)) {
             return;
         }
@@ -647,8 +651,17 @@ impl Connection {
             Connection::rs_kept(*old(self), *final(self)),
             final(self).streams == old(self).streams,
             final(self).events == old(self).events,
+            // QC6-LIFT (CONN-ACK): only the path table and `rs` move: a new path's slot on `rs` (`rec_step_add_path`),
+            // every known path's state kept.
+            *final(self) == (Connection { paths: final(self).paths, rs: final(self).rs, ..*old(self) }),
+            old(self).paths.has(path) || !ok ==> *final(self) == *old(self),
+            ok && !old(self).paths.has(path) && old(self).rs is Some ==> crate::api::recovery::rec_step_add_path(
+                old(self).rs_view()->0, final(self).rs_view()->0, path),
+            old(self).rs is None ==> final(self).rs is None,
+            forall|q: PathId| #[trigger] old(self).paths.has(q) ==> final(self).paths.state_spec(q) == old(self).paths.state_spec(q),
+            Connection::dgram_frame(*old(self), *final(self)),
     {
-        proof { reveal(parts::wf_amp); reveal(parts::wf_log_paths); reveal(parts::wf_dcids); reveal(parts::wf_parts); }
+        proof { reveal(parts::wf_amp); reveal(parts::wf_log_paths); reveal(parts::wf_dcids); reveal(parts::wf_parts); reveal(Connection::dgram_frame); }
         if self.paths.index(path).is_some() {
             return true;
         }
@@ -821,8 +834,12 @@ impl Connection {
             final(self).paths.path(path).responses == old(self).paths.path(path).responses,
             final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
+            // QC6-LIFT (CONN-ACK): every path kept, and its state.
+            final(self).paths.ids() == old(self).paths.ids(),
+            forall|q: PathId| #[trigger] final(self).paths.state_spec(q) == old(self).paths.state_spec(q),
+            Connection::dgram_frame(*old(self), *final(self)),
     {
-        proof { reveal(parts::wf_parts); }
+        proof { reveal(parts::wf_parts); reveal(Connection::dgram_frame); }
         let ghost s0 = *self;
         self.paths.on_recv(path, n);
         proof {
@@ -1076,8 +1093,17 @@ impl Connection {
             Connection::rs_kept(*old(self), *final(self)),
             final(self).streams == old(self).streams,
             final(self).events == old(self).events,
+            // QC6-LIFT (CONN-ACK): only the space's receive state and the idle timer move; `pn` joins the space's
+            // received history (CACK-R1).
+            *final(self) == (Connection { recv_i: final(self).recv_i, recv_h: final(self).recv_h, recv_1: final(self).recv_1, idle: final(self).idle, ..*old(self) }),
+            forall|j: PacketKind| #[trigger] final(self).recv(j).received() == if j == k {
+                old(self).recv(k).received().insert(pn)
+            } else {
+                old(self).recv(j).received()
+            },
+            Connection::dgram_frame(*old(self), *final(self)),
     {
-        proof { reveal(parts::wf_parts); }
+        proof { reveal(parts::wf_parts); reveal(Connection::dgram_frame); }
         match k {
             PacketKind::Initial => self.recv_i.on_packet(pn, eliciting, now),
             PacketKind::Handshake => self.recv_h.on_packet(pn, eliciting, now),
@@ -1448,13 +1474,18 @@ impl Connection {
             // H34F-R14: the events appended weigh at most the packets' load.
             h3s_events_load(ev_pushed(old(self).view_spec().streams.events, final(self).view_spec().streams.events))
                 <= plains_load(crate::protect::plains_view(packets@)),
+            // The frame (G2).
+            crate::api_spec::conn_step::frame_on_datagram(old(self).view_spec(), final(self).view_spec()),
     {
         let ghost o_rk = *self;
         let r_rk = {
             self.on_datagram_body_b(path, datagram_len, packets, error, now, rand, Tracked(bud));
             proof { Connection::lemma_conn_rx(*old(self), *self); }
         };
-        proof { lemma_rs_kept_view(o_rk, *self); }
+        proof {
+            lemma_rs_kept_view(o_rk, *self);
+            reveal(Connection::dgram_frame);
+        }
         r_rk
     }
 
@@ -1514,6 +1545,8 @@ impl Connection {
             Connection::streams_rx(*old(self), *final(self)),
             // H34F-R14.
             Connection::ev_load(*old(self), *final(self)) <= plains_load(crate::protect::plains_view(packets@)),
+            // G2: the datagram's frame.
+            Connection::dgram_frame(*old(self), *final(self)),
     {
         let ghost pv = crate::protect::plains_view(packets@);
         proof {
@@ -1530,7 +1563,7 @@ impl Connection {
         let known = match self.arrive(path, datagram_len, now) {
             Some(k) => k,
             None => {
-                proof { Connection::lemma_rx_cut(*old(self), *self); }
+                proof { Connection::lemma_rx_cut(*old(self), *self); reveal(Connection::dgram_frame); }
                 return;
             },
         };
@@ -1544,6 +1577,8 @@ impl Connection {
         proof {
             Connection::lemma_rx_trans(*old(self), sc, *self);
             Connection::lemma_dgram_post(*old(self), sc, *self, path, datagram_len as nat, known, g);
+            assert(Connection::dgram_frame(*old(self), sc)) by { reveal(Connection::dgram_frame); }
+            Connection::lemma_dgram_frame_trans(*old(self), sc, *self);
             if pv.len() == 0 {
                 assert(plains_load(pv) == 0);
                 assert(c_unit() * 0 == 0);
@@ -1589,8 +1624,11 @@ impl Connection {
             Connection::streams_rx(*old(self), *final(self)),
             // H34F-R14.
             Connection::ev_load(*old(self), *final(self)) <= plains_load(crate::protect::plains_view(packets@)),
+            // G2: the datagram's frame, and the clock.
+            Connection::dgram_frame(*old(self), *final(self)),
+            final(self).now == old(self).now,
     {
-        proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
+        proof { reveal(parts::wf_streams); reveal(parts::wf_parts); Connection::lemma_dgram_frame_refl(*self); }
         let ghost g = plains_crypto(crate::protect::plains_view(packets@));
         let ghost b0 = bud.n();
         let mut known = known;
@@ -1603,6 +1641,7 @@ impl Connection {
                 self.lc.on_recv_closing(datagram_len as u64);
             }
             proof {
+                reveal(Connection::dgram_frame);
                 self.lemma_grew_same(*old(self));
                 Connection::lemma_rx_cut(*old(self), *self);
             }
@@ -1640,6 +1679,9 @@ impl Connection {
             }
             for p in it: packets
                 invariant
+                    Connection::dgram_frame(s1, *self),
+                    self.now == s1.now,
+                    now == s1.now,
                     Connection::streams_rx(s1, *self),
                     Connection::ev_load(s1, *self) <= plains_load(crate::protect::plains_view(ps).take(it.index() as int)),
                     self.budgeted() == old(self).budgeted(),
@@ -1678,6 +1720,7 @@ impl Connection {
                 }
                 let r = self.on_counted_one_b(path, datagram_len, known, first.as_slice(), p, now, rand, Tracked(bud));
                 proof {
+                    Connection::lemma_dgram_frame_trans(s1, b, *self);
                     Connection::lemma_rx_trans(s1, b, *self);
                     self.lemma_grew_trans(b, s1);
                     Connection::lemma_crypto_kept_g_trans(s1, b, *self, plains_crypto(crate::protect::plains_view(ps).take(i)), frames_crypto(pv.frames));
@@ -1707,6 +1750,7 @@ impl Connection {
             let ghost b4 = *self;
             self.close_on_error(path, datagram_len, first.as_slice(), known, code, &h);
             proof {
+                Connection::lemma_dgram_frame_trans(s1, b4, *self);
                 Connection::lemma_rx_cut(b4, *self);
                 Connection::lemma_rx_trans(s1, b4, *self);
                 self.lemma_grew_trans(b4, s1);
@@ -1749,11 +1793,15 @@ impl Connection {
             Connection::streams_rx(*old(self), *final(self)),
             // H34F-R14.
             Connection::ev_load(*old(self), *final(self)) <= plain_load(p@),
+            // G2: the datagram's frame, and the clock.
+            Connection::dgram_frame(*old(self), *final(self)),
+            final(self).now == old(self).now,
     {
         let ghost g = frames_crypto(p@.frames);
         proof {
             self.lemma_grew_same(*self);
             Connection::lemma_rx_cut(*old(self), *self);
+            Connection::lemma_dgram_frame_refl(*self);
         }
         // §12.2: a packet with another DCID is ignored.
         if eq_bytes(p.dcid.as_slice(), first) && self.gate_packet(path, datagram_len, &p) {
@@ -1770,6 +1818,7 @@ impl Connection {
                 // §8.1: the whole datagram, including packets the gate already dropped.
                 self.count_recv(path, datagram_len as u64);
                 proof {
+                    Connection::lemma_dgram_frame_trans(b0, b1, *self);
                     self.lemma_grew_trans(b1, b0);
                     Connection::lemma_crypto_kept_trans(b0, b1, *self);
                 }
@@ -1783,6 +1832,7 @@ impl Connection {
             //# changes made during that processing.
             let r = self.on_packet_b(path, p, now, rand, Tracked(bud));
             proof {
+                Connection::lemma_dgram_frame_trans(*old(self), b2, *self);
                 self.lemma_grew_trans(b2, *old(self));
                 Connection::lemma_crypto_kept_g_trans(*old(self), b2, *self, 0, g);
                 Connection::lemma_rx_cut(*old(self), b2);
@@ -1792,6 +1842,8 @@ impl Connection {
                 let ghost b3 = *self;
                 self.close_internal(c);
                 proof {
+                    assert(Connection::dgram_frame(b3, *self)) by { reveal(Connection::dgram_frame); }
+                    Connection::lemma_dgram_frame_trans(*old(self), b3, *self);
                     Connection::lemma_rx_cut(b3, *self);
                     Connection::lemma_rx_trans(*old(self), b3, *self);
                     self.lemma_grew_same(b3);
@@ -1828,6 +1880,17 @@ impl Connection {
             Connection::rs_kept(*old(self), *final(self)),
             final(self).streams == old(self).streams,
             final(self).events == old(self).events,
+            // G2: the datagram's frame, and the clock.
+            Connection::dgram_frame(*old(self), *final(self)),
+            final(self).now == old(self).now,
+            // QC6-LIFT (CONN-ACK): the received histories kept (CACK-R1); only the handshake path's state moves; the
+            // Initial space's discard on `rs`.
+            forall|j: PacketKind| #[trigger] final(self).recv(j).received() == old(self).recv(j).received(),
+            forall|q: PathId| q != old(self).hs_path ==> #[trigger] final(self).paths.state_spec(q) == old(self).paths.state_spec(q),
+            !final(self).live(PacketKind::Initial),
+            old(self).live(PacketKind::Initial) && old(self).rs is Some ==> crate::api::recovery::rec_step_discard(
+                old(self).rs_view()->0, final(self).rs_view()->0, PacketKind::Initial, old(self).rs->0.store(PacketKind::Initial).ents().len()),
+            !old(self).live(PacketKind::Initial) ==> final(self).rs == old(self).rs,
     {
         proof { reveal(parts::wf_parts); }
         let ghost s0 = *self;
@@ -1835,7 +1898,13 @@ impl Connection {
         proof {
             self.lemma_path_event(s0, s0.hs_path, AmpEv::Validated);
         }
+        let ghost s1 = *self;
         self.discard_b(PacketKind::Initial, Tracked(bud));
+        proof {
+            reveal(Connection::moved_discard);
+            reveal(Connection::dgram_frame);
+            assert(s1.rs == s0.rs && s1.live_i == s0.live_i && s1.recv_i == s0.recv_i && s1.now == s0.now);
+        }
     }
 
     pub(super) fn on_packet_b(
@@ -1874,6 +1943,9 @@ impl Connection {
             Connection::streams_rx(*old(self), *final(self)),
             // H34F-R14.
             Connection::ev_load(*old(self), *final(self)) <= plain_load(p@),
+            // G2: the datagram's frame, and the clock.
+            Connection::dgram_frame(*old(self), *final(self)),
+            final(self).now == old(self).now,
     {
         let ghost g = frames_crypto(p@.frames);
         let ghost b0 = bud.n();
@@ -1899,6 +1971,7 @@ impl Connection {
             Connection::lemma_rx_cut(s1, *self);
             Connection::lemma_rx_trans(*old(self), s1, *self);
             Connection::lemma_crypto_kept_g_trans(*old(self), s1, *self, g, 0);
+            Connection::lemma_dgram_frame_trans(*old(self), s1, *self);
         }
         Ok(())
     }
@@ -1935,6 +2008,9 @@ impl Connection {
             final(self).budgeted() == old(self).budgeted(),
             Connection::rs_kept(*old(self), *final(self)),
             Connection::streams_cut(*old(self), *final(self)),
+            // G2: the datagram's frame, and the clock.
+            Connection::dgram_frame(*old(self), *final(self)),
+            final(self).now == old(self).now,
     {
         proof { reveal(parts::wf_parts); }
         self.record_packet(k, pn, eliciting, now);
@@ -1944,12 +2020,15 @@ impl Connection {
         proof {
             s2.lemma_grew_trans(s1, *old(self));
             Connection::lemma_crypto_kept_g_trans(*old(self), s1, s2, 0, 0);
+            Connection::lemma_fixed_frame(s1, s2);
+            Connection::lemma_dgram_frame_trans(*old(self), s1, s2);
         }
         match k {
             PacketKind::Handshake => {
                 if !matches!(self.paths.state(self.hs_path), PathState::Validated) {
                     self.validate_hs_path_b(Tracked(bud));
                     proof {
+                        Connection::lemma_dgram_frame_trans(*old(self), s2, *self);
                         self.lemma_grew_trans(s2, *old(self));
                         Connection::lemma_crypto_kept_g_trans(*old(self), s2, *self, 0, 0);
                     }
@@ -1958,6 +2037,8 @@ impl Connection {
             PacketKind::OneRtt => {
                 self.after_one_rtt(path, non_probing, pn, now, rand);
                 proof {
+                    Connection::lemma_fixed_frame(s2, *self);
+                    Connection::lemma_dgram_frame_trans(*old(self), s2, *self);
                     self.lemma_grew_trans(s2, *old(self));
                     Connection::lemma_crypto_kept_g_trans(*old(self), s2, *self, 0, 0);
                 }
@@ -2000,15 +2081,21 @@ impl Connection {
             Connection::streams_rx(*old(self), *final(self)),
             // H34F-R14.
             Connection::ev_load(*old(self), *final(self)) <= frames_load(frames_view(frames@)),
+            // G2: the datagram's frame, and the clock.
+            Connection::dgram_frame(*old(self), *final(self)),
+            final(self).now == old(self).now,
     {
         let ghost fs = frames@;
         let ghost b0 = bud.n();
         proof {
             assert(frames_view(fs).take(0) =~= Seq::<SpecFrame>::empty());
             Connection::lemma_rx_cut(*old(self), *self);
+            Connection::lemma_dgram_frame_refl(*self);
         }
         for f in it: frames
             invariant
+                Connection::dgram_frame(*old(self), *self),
+                self.now == old(self).now,
                 Connection::streams_rx(*old(self), *self),
                 Connection::ev_load(*old(self), *self) <= frames_load(frames_view(fs).take(it.index() as int)),
                 self.budgeted() == old(self).budgeted(),
@@ -2045,6 +2132,7 @@ impl Connection {
             }
             let r = self.on_frame_b(k, path, dcid, &f, now, rand, Tracked(bud));
             proof {
+                Connection::lemma_dgram_frame_trans(*old(self), s0, *self);
                 Connection::lemma_rx_trans(*old(self), s0, *self);
                 Connection::lemma_frames_kept_g_trans(*old(self), s0, *self, frames_crypto(frames_view(fs).take(i)), frame_crypto(f@));
                 Connection::lemma_frames_kept_g_mono(*self, *old(self), frames_crypto(frames_view(fs).take(i + 1)), frames_crypto(frames_view(fs)));
@@ -2100,6 +2188,9 @@ impl Connection {
             // QC6CUT6-R7, RFC 9000 §9.4: a PATH_RESPONSE that validates a path resets that path's slot on `rs`.
             f@ is PathResponse ==> forall|q: PathId| #[trigger] Connection::newly_validated(*old(self), *final(self), q)
                 ==> crate::api::recovery::rec_step_validated(old(self).rs_view()->0, final(self).rs_view()->0, q),
+            // G2: the datagram's frame, and the clock.
+            Connection::dgram_frame(*old(self), *final(self)),
+            final(self).now == old(self).now,
     {
         // The stream family reaches only 1-RTT, so `wf`'s `complete` clause gives `streams`.
         proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
@@ -2112,6 +2203,7 @@ impl Connection {
             }
             lemma_frame_unit(f@);
             self.lemma_n_live();
+            Connection::lemma_dgram_frame_refl(*self);
         }
         let r = match f {
             Frame::Padding | Frame::Ping => Ok(()),
@@ -2127,10 +2219,14 @@ impl Connection {
                 proof {
                     super::rec_ack::lemma_rs_ack_room();
                 }
-                self.on_ack_frame_rs(k, a, now, Tracked(bud))
+                let r = self.on_ack_frame_rs(k, a, now, Tracked(bud));
+                proof { reveal(Connection::dgram_frame); }
+                r
             },
             Frame::Crypto { offset, data } => {
-                self.on_crypto_frame_b(k, *offset, data.as_slice(), now, Tracked(bud))
+                let r = self.on_crypto_frame_b(k, *offset, data.as_slice(), now, Tracked(bud));
+                proof { Connection::lemma_fixed_frame(*old(self), *self); }
+                r
             },
             Frame::ConnectionClose { .. } => {
                 let pto = self.pto();
@@ -2139,6 +2235,7 @@ impl Connection {
                 self.bury_streams();
                 proof {
                     Connection::lemma_streams_conn(cs, *self);
+                    reveal(Connection::dgram_frame);
                 }
                 Ok(())
             },
@@ -2151,16 +2248,27 @@ impl Connection {
             | Frame::DataBlocked(_)
             | Frame::StreamDataBlocked { .. }
             | Frame::StreamsBlocked { .. } => {
-                self.on_stream_frame_b(f, now, Tracked(bud))
+                let r = self.on_stream_frame_b(f, now, Tracked(bud));
+                proof { Connection::lemma_fixed_frame(*old(self), *self); }
+                r
             },
-            Frame::NewConnectionId { .. } | Frame::RetireConnectionId(_) => self.on_cid_frame(dcid, f, rand),
-            Frame::PathChallenge(_) => self.on_path_frame(path, f, now, rand),
+            Frame::NewConnectionId { .. } | Frame::RetireConnectionId(_) => {
+                let r = self.on_cid_frame(dcid, f, rand);
+                proof { Connection::lemma_fixed_frame(*old(self), *self); }
+                r
+            },
+            Frame::PathChallenge(_) => {
+                let r = self.on_path_frame(path, f, now, rand);
+                proof { Connection::lemma_fixed_frame(*old(self), *self); }
+                r
+            },
             // QC6CUT6-R7: §9.4's reset of the validated path's slot on `rs`.
             Frame::PathResponse(d) => {
                 proof {
                     crate::api::cost::lemma_rec_cost_values();
                 }
                 self.on_path_response_rec_b(*d, now, rand, Tracked(bud));
+                proof { Connection::lemma_fixed_frame(*old(self), *self); }
                 Ok(())
             },
         };
