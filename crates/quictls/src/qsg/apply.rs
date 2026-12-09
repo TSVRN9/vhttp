@@ -233,6 +233,144 @@ impl<'a, C: ConnApi, T: TlsApi<'a>, H: H3Api, S: H3ServerApi> QuicServerG<'a, C,
             },
         }
     }
+
+    /// `Secrets`: the packet keys of level `l`; at Handshake, TLS now receives there.
+    #[verifier::spinoff_prover]
+    pub(super) fn on_secrets(&mut self, l: Level, client: &[u8; 32], server: &[u8; 32], Tracked(b): Tracked<&mut Budget>)
+        requires
+            old(self).s.wf(),
+            qsg_core_ok(old(self).view()),
+            l is Handshake && old(self).view().level is Initial ==> old(self).view().h3s.conn.v_crypto_end_spec(
+                PacketKind::Initial,
+            ) <= old(self).view().h3s.conn.v_crypto_base_spec(PacketKind::Initial)
+                && old(self).view().h3s.conn.v_crypto_end_spec(PacketKind::Initial) <= old(self).view().fed_i,
+            old(b).n() >= k_h3s(),
+        ensures
+            final(self).s == old(self).s,
+            final(self).tls == old(self).tls,
+            final(self).stash == old(self).stash,
+            final(self).view() == (SpecQuicServer {
+                keys: final(self).view().keys,
+                level: final(self).view().level,
+                init_end: final(self).view().init_end,
+                init_rx: final(self).view().init_rx,
+                ..old(self).view()
+            }),
+            qsg_core_ok(final(self).view()),
+            !(l is Handshake) ==> final(self).view().level == old(self).view().level,
+            l is Handshake ==> final(self).view().level is Handshake,
+            !(l is OneRtt) ==> final(self).view().keys[2] == old(self).view().keys[2],
+            old(b).n() - final(b).n() <= k_h3s(),
+    {
+        let ghost v0 = self.view();
+        proof {
+            self.s.lemma_wf();
+            lemma_cost_floor(self.s.mem_len(), 0, 0);
+        }
+        // Key derivation runs off the budget (row sc-aead-cost).
+        let kp = KeyPair { rx: packet_keys(client), tx: packet_keys(server) };
+        match l {
+            Level::Initial => self.keys[0] = Some(kp),
+            Level::Handshake => {
+                if matches!(self.level, Level::Initial) {
+                    self.init_end = self.s.crypto_end(PacketKind::Initial, Tracked(b));
+                    self.init_rx = Ghost(self.s.view().conn);
+                }
+                self.keys[1] = Some(kp);
+                self.level = Level::Handshake;
+            },
+            Level::OneRtt => self.keys[2] = Some(kp),
+        }
+        proof {
+            let k1 = self.keys.deep_view();
+            assert(k1[2] == self.keys@[2].deep_view());
+            assert(v0.keys[2] == old(self).keys@[2].deep_view());
+            if l is Handshake {
+                let vm = SpecQuicServer { keys: self.view().keys, ..v0 };
+                if v0.level is Initial {
+                    lemma_leave_initial(v0, SpecQuicServer { level: Level::Handshake, init_end: self.init_end,
+                        init_rx: self.init_rx@, ..v0 }, Level::Handshake);
+                } else {
+                    reveal(qsg_init_ok);
+                }
+            }
+        }
+    }
+
+    /// `Complete`: the handshake's end (`h3`, the only ALPN TLS negotiates). No more is applied to a connection it
+    /// closed.
+    #[verifier::spinoff_prover]
+    pub(super) fn on_complete(&mut self, now: u64, r: &Rand, Tracked(b): Tracked<&mut Budget>) -> (ok: bool)
+        requires
+            old(self).s.wf(),
+            qsg_core_ok(old(self).view()),
+            old(self).view().level is Initial ==> old(self).view().h3s.conn.v_crypto_end_spec(PacketKind::Initial)
+                <= old(self).view().h3s.conn.v_crypto_base_spec(PacketKind::Initial)
+                && old(self).view().h3s.conn.v_crypto_end_spec(PacketKind::Initial) <= old(self).view().fed_i,
+            old(b).n() >= k_bytes(2) + 2 * k_h3s(),
+        ensures
+            final(self).s.wf(),
+            final(self).tls == old(self).tls,
+            final(self).stash == old(self).stash,
+            final(self).keys == old(self).keys,
+            final(self).view() == (SpecQuicServer {
+                h3s: final(self).view().h3s,
+                level: final(self).view().level,
+                init_end: final(self).view().init_end,
+                init_rx: final(self).view().init_rx,
+                ..old(self).view()
+            }),
+            qsg_core_ok(final(self).view()),
+            final(self).view().h3s.conn.v_crypto_kept(old(self).view().h3s.conn),
+            v_fed_kept(final(self).view().h3s.conn, old(self).view().h3s.conn),
+            final(self).view().h3s.conn.v_out_log() == old(self).view().h3s.conn.v_out_log(),
+            ok ==> final(self).view().level is OneRtt,
+            !ok ==> final(self).view().level == old(self).view().level,
+            ok == (final(self).view().h3s.conn.v_phase_spec() is Open),
+            // Acceptance (rule 5): a stop only for `v_complete_refusal`, with INTERNAL_ERROR.
+            !ok && old(self).view().h3s.conn.v_phase_spec() is Open ==> {
+                &&& v_complete_refusal(old(self).view().h3s.conn)
+                &&& final(self).view().h3s.conn.v_phase_spec() is Closing
+                &&& final(self).view().h3s.conn.v_close_spec() == Some((false, INTERNAL_ERROR, Seq::<u8>::empty()))
+            },
+            old(b).n() - final(b).n() <= k_bytes(2) + 2 * k_h3s(),
+    {
+        let ghost v0 = self.view();
+        proof {
+            self.s.lemma_wf();
+            lemma_cost_floor(self.s.mem_len(), 0, 0);
+            lemma_h3s_cost_values();
+        }
+        let h3: [u8; 2] = [0x68, 0x33];
+        assert(h3@ =~= seq![0x68u8, 0x33u8]);
+        self.s.on_handshake_complete(&h3, now, &r.complete, Tracked(b));
+        proof {
+            self.s.lemma_wf();
+            lemma_cost_floor(self.s.mem_len(), 0, 0);
+            lemma_fed_kept_of(self.view().h3s.conn, v0.h3s.conn);
+            lemma_kept_elim(self.view().h3s.conn, v0.h3s.conn);
+            lemma_core_kept(v0, self.view());
+        }
+        let ph = self.s.phase(Tracked(b));
+        if !matches!(ph, Phase::Open) {
+            return false;
+        }
+        let ghost v1 = self.view();
+        if matches!(self.level, Level::Initial) {
+            self.init_end = self.s.crypto_end(PacketKind::Initial, Tracked(b));
+            self.init_rx = Ghost(self.s.view().conn);
+            self.level = Level::OneRtt;
+            proof {
+                lemma_leave_initial(v1, self.view(), Level::OneRtt);
+            }
+        } else {
+            self.level = Level::OneRtt;
+            proof {
+                lemma_level_up(v1, self.view());
+            }
+        }
+        true
+    }
 }
 
 } // verus!

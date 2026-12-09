@@ -473,4 +473,44 @@ pub proof fn lemma_core_kept_base(v0: SpecQuicServer, v1: SpecQuicServer)
     assert(qsg_phase_ok(c, v0.tls));
 }
 
+/// TLS leaves Initial (to `l`): `init_end` and `init_rx` record what the connection has received there, which TLS was
+/// handed whole and read.
+#[verifier::spinoff_prover]
+pub proof fn lemma_leave_initial(v0: SpecQuicServer, v1: SpecQuicServer, l: Level)
+    requires
+        qsg_core_ok(v0),
+        v0.level is Initial,
+        !(l is Initial),
+        conn_inv(v0.h3s.conn),
+        v0.h3s.conn.v_crypto_end_spec(PacketKind::Initial) <= v0.h3s.conn.v_crypto_base_spec(PacketKind::Initial),
+        v0.h3s.conn.v_crypto_end_spec(PacketKind::Initial) <= v0.fed_i,
+        l is OneRtt ==> v0.h3s.conn.v_live(PacketKind::OneRtt),
+        v1 == (SpecQuicServer {
+            level: l,
+            init_end: v0.h3s.conn.v_crypto_end_spec(PacketKind::Initial) as u64,
+            init_rx: v0.h3s.conn,
+            ..v0
+        }),
+    ensures
+        qsg_core_ok(v1),
+{
+    reveal(qsg_init_ok);
+    reveal(qsg_fed_ok);
+    let c = v0.h3s.conn;
+    assert(qsg_init_ok(c, v1.level, v1.init_end, v1.fed_i, v1.init_rx));
+}
+
+/// TLS's level moves up from Handshake to 1-RTT on a completed connection.
+pub proof fn lemma_level_up(v0: SpecQuicServer, v1: SpecQuicServer)
+    requires
+        qsg_core_ok(v0),
+        !(v0.level is Initial),
+        v0.h3s.conn.v_live(PacketKind::OneRtt),
+        v1 == (SpecQuicServer { level: Level::OneRtt, ..v0 }),
+    ensures
+        qsg_core_ok(v1),
+{
+    reveal(qsg_init_ok);
+}
+
 } // verus!
