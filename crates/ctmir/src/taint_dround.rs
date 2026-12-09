@@ -348,7 +348,7 @@ pub fn x_dtabs(m: &MirCrate, pol: &crate::policy::Policy, tp: &TPol, tabs: &Vec<
     tm: &mut crate::taint_kx::TyM) -> (r: Option<(Vec<XInst>, Vec<Vec<Vec<XPair>>>, Vec<bool>, Vec<bool>)>)
     requires tabs_all(*m, *pol, *tp, tabs@), crate::taint_kx::tym_ok(*m, *old(tm)),
     ensures crate::taint_kx::tym_ok(*m, *final(tm)),
-        r matches Some((ins, c, wr, wu)) ==> d_closed(*m, *pol, *tp, ob@, dt_from(ins@, c@, wr@, wu@)),
+        r matches Some((ins, c, wr, wu)) ==> xis_wf(ins@) && d_closed(*m, *pol, *tp, ob@, dt_from(ins@, c@, wr@, wu@)),
 {
     let (wr, wu) = match x_wtabs(m, pol, tp, tabs) { Some(w) => w, None => return None };
     let ins = match x_dfix(m, pol, tp, tabs, &wr, &wu, ob, kmax, fuel, tm) { Some(v) => v, None => return None };

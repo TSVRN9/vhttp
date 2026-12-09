@@ -297,3 +297,122 @@ pub fn x_dflow(m: &MirCrate, tp: &TPol, b: &Body, ins: &Vec<XInst>, c: &Vec<Vec<
 
 } // verus!
 
+
+verus! {
+
+/// A dump's deep tables, when they settled: instances, concrete pairs, write tables.
+pub type XDeep = Option<(Vec<XInst>, Vec<Vec<Vec<XPair>>>, Vec<bool>, Vec<bool>)>;
+
+/// `dt` stands for the exec deep tables `dk` (nothing when they did not settle).
+pub open spec fn dk_ok(dk: XDeep, dt: DTabs) -> bool {
+    dk matches Some((ins, c, wr, wu)) ==> fl_req(dt, ins@, c@)
+}
+
+/// Instances per fn before widening (the prototype's `K`), and the rounds the fixpoint may take.
+pub const DKMAX: usize = 16;
+pub const DFUEL: usize = 4096;
+
+/// `dflow_ok` of fn `i` on the deep tables `dk`, when they settled; `(false, bb)` names the first block that breaks it.
+pub fn x_deep_ok(m: &MirCrate, tp: &TPol, b: &Body, dk: &XDeep, i: usize, opq: bool, Ghost(dt): Ghost<DTabs>) -> (r: (bool, usize))
+    requires dk_ok(*dk, dt), opq == body_opq(*b),
+    ensures r.0 ==> dflow_ok(*m, *tp, dt, i as nat, *b),
+{
+    proof { lemma_m_inert(ISet::empty()); }
+    match dk {
+        Some((ins, c, _, _)) => x_dflow(m, tp, b, ins, c, i, opq, Ghost(dt)),
+        None => (false, 0),
+    }
+}
+
+/// **No rule reads `M` as a value** (CTP9-R14 coverage). The flow test's value sinks (`dbits`: a decision's own bytes,
+/// an index; `Z`/`I`: a switch on zero alone) and the channels that turn one kind into another (`dik`: a pun's tag, a
+/// punned write, the sources entering a call) exclude it, so the sources a set of facts carries ignore its `M` facts.
+pub proof fn lemma_m_inert(s: ISet<DF>)
+    ensures !dbits(DK::M), !dik(DK::M), DK::M != DK::Z, DK::M != DK::I,
+        dsrcs(s) == dsrcs(ISet::new(|h: DF| s.contains(h) && h.k != DK::M)),
+{
+    let s2 = ISet::new(|h: DF| s.contains(h) && h.k != DK::M);
+    assert(dsrcs(s) =~= dsrcs(s2)) by {
+        assert forall|l: DL| dsrcs(s).contains(l) implies dsrcs(s2).contains(l) by {
+            let h = choose|h: DF| #[trigger] s.contains(h) && dik(h.k) && h.l == l;
+            assert(s2.contains(h));
+        }
+        assert forall|l: DL| dsrcs(s2).contains(l) implies dsrcs(s).contains(l) by {
+            let h = choose|h: DF| #[trigger] s2.contains(h) && dik(h.k) && h.l == l;
+            assert(s.contains(h));
+        }
+    }
+}
+
+/// The fn tables of a dump, as `x_dtabs` takes them.
+pub proof fn lemma_tabs_all(m: MirCrate, pol: crate::policy::Policy, tp: TPol, tabs: Seq<crate::taint_x::FnTab>, off: Seq<usize>, tl: nat)
+    requires crate::taint_run::tabs_ok(m, pol, tp, tabs, off, tl),
+    ensures crate::taint_dw::tabs_all(m, pol, tp, tabs),
+{
+    assert forall|j: int| 0 <= j < tabs.len() implies crate::taint_x::tab_ok(m, pol, tp, j as nat, #[trigger] tabs[j]) by {}
+}
+
+/// Every dump's deep tables are closed and stand for the exec ones (opaque: the pipeline reads one dump's at a time).
+#[verifier::opaque]
+pub open spec fn deeps_ok(ms: Seq<MirCrate>, pol: crate::policy::Policy, tp: TPol, os: Seq<Vec<bool>>, dks: Seq<XDeep>, dts: Seq<DTabs>) -> bool {
+    &&& dks.len() == ms.len() && dts.len() == ms.len() && os.len() == ms.len()
+    &&& forall|x: int| 0 <= x < ms.len() ==> #[trigger] d_closed(ms[x], pol, tp, os[x]@, dts[x]) && dk_ok(dks[x], dts[x])
+}
+
+pub proof fn lemma_deeps(ms: Seq<MirCrate>, pol: crate::policy::Policy, tp: TPol, os: Seq<Vec<bool>>, dks: Seq<XDeep>, dts: Seq<DTabs>, x: int)
+    requires deeps_ok(ms, pol, tp, os, dks, dts), 0 <= x < ms.len(),
+    ensures dks.len() == ms.len(), dts.len() == ms.len(), d_closed(ms[x], pol, tp, os[x]@, dts[x]), dk_ok(dks[x], dts[x]),
+{
+    reveal(deeps_ok);
+}
+
+pub proof fn lemma_deeps_len(ms: Seq<MirCrate>, pol: crate::policy::Policy, tp: TPol, os: Seq<Vec<bool>>, dks: Seq<XDeep>, dts: Seq<DTabs>)
+    requires deeps_ok(ms, pol, tp, os, dks, dts),
+    ensures dks.len() == ms.len(), dts.len() == ms.len(),
+{
+    reveal(deeps_ok);
+}
+
+/// Every dump's deep tables, closed (`d_closed`); a dump whose fixpoint does not settle gets none (a `deep-unsettled`
+/// line) and the full table stands for it (`lemma_d_top`), so its fns are allowed only as the shallow test allows them.
+pub fn x_deep_all(ms: &Vec<MirCrate>, pol: &crate::policy::Policy, tp: &TPol, tbs: &Vec<Vec<crate::taint_x::FnTab>>, os: &Vec<Vec<bool>>,
+    out: &mut Vec<u8>) -> (r: (Vec<XDeep>, Ghost<Seq<DTabs>>))
+    requires tbs@.len() == ms@.len(), os@.len() == ms@.len(),
+        forall|x: int| 0 <= x < ms@.len() ==> #[trigger] crate::taint_dw::tabs_all(ms@[x], *pol, *tp, tbs@[x]@),
+    ensures deeps_ok(ms@, *pol, *tp, os@, r.0@, r.1@),
+{
+    let mut dks: Vec<XDeep> = Vec::new();
+    let ghost mut dts: Seq<DTabs> = seq![];
+    let mut y: usize = 0;
+    while y < ms.len()
+        invariant y <= ms@.len(), dks@.len() == y, dts.len() == y, tbs@.len() == ms@.len(), os@.len() == ms@.len(),
+            forall|x: int| 0 <= x < ms@.len() ==> #[trigger] crate::taint_dw::tabs_all(ms@[x], *pol, *tp, tbs@[x]@),
+            forall|x: int| 0 <= x < y ==> #[trigger] d_closed(ms@[x], *pol, *tp, os@[x]@, dts[x]) && dk_ok(dks@[x], dts[x]),
+        decreases ms.len() - y,
+    {
+        let m = &ms[y];
+        let mut tm = crate::taint_kx::tym_new(m);
+        proof { assert(crate::taint_dw::tabs_all(ms@[y as int], *pol, *tp, tbs@[y as int]@)); }
+        let dk = x_dtabs(m, pol, tp, &tbs[y], &os[y], DKMAX, DFUEL, &mut tm);
+        let ghost dt = match &dk { Some(x) => dt_from(x.0@, x.1@, x.2@, x.3@), None => dtop(*m) };
+        if dk.is_none() {
+            proof { lemma_d_top(*m, *pol, *tp, os@[y as int]@); }
+            crate::text::put(out, b"deep-unsettled ");
+            crate::text::put_clean(out, m.crate_name.as_slice());
+            crate::text::put(out, b"\n");
+        }
+        dks.push(dk);
+        proof {
+            dts = dts.push(dt);
+            assert(dks@[y as int] == dk);
+            assert forall|x: int| 0 <= x < y + 1 implies #[trigger] d_closed(ms@[x], *pol, *tp, os@[x]@, dts[x]) && dk_ok(dks@[x], dts[x]) by {
+                if x < y { assert(dts[x] == dts.drop_last()[x]); }
+            }
+        }
+        y += 1;
+    }
+    proof { reveal(deeps_ok); }
+    (dks, Ghost(dts))
+}
+
+} // verus!

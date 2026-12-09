@@ -42,7 +42,7 @@ fn main() {
         let manifests: Vec<Vec<u8>> = files.map(|p| read(p)).collect();
         let dumps = std::iter::once(&args[1]).chain(&args[3..]).map(|p| read(p)).collect::<Vec<_>>();
         match ctmir::taint_vd::taint_pipeline(&dumps, &tfile, &manifests) {
-            Ok((report, ok)) => {
+            Ok((report, ok, _deep)) => {
                 std::fs::write(&args[2], report).unwrap_or_else(|e| die(&format!("{}: {e}", args[2])));
                 if !ok { exit(3) }
             }
