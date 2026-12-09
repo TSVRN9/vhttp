@@ -68,6 +68,30 @@ pub open spec fn stop_in(n: Seq<SpecStreamEvent>, x: u64) -> bool {
     exists|k: int| 0 <= k < n.len() && stop_id(#[trigger] n[k]) == Some(x)
 }
 
+/// EVCAP-R2b: the `StopSending` events for stream `x` in `n`.
+pub open spec fn stop_count(n: Seq<SpecStreamEvent>, x: u64) -> nat
+    decreases n.len(),
+{
+    if n.len() == 0 {
+        0
+    } else {
+        stop_count(n.drop_last(), x) + if stop_id(n.last()) == Some(x) {
+            1nat
+        } else {
+            0nat
+        }
+    }
+}
+
+/// EVCAP-R2b: a `StopSending` event in `n` is the one fresh reset of a sending part (RFC 9000 §3.5: the peer's
+/// STOP_SENDING resets it once), on a stream with a sending part (a peer bidirectional or one of our unidirectional
+/// streams).
+pub open spec fn stop_fresh(s0: Streams, s1: Streams, n: Seq<SpecStreamEvent>) -> bool {
+    forall|x: u64| #[trigger]
+        stop_count(n, x) <= 1 && (stop_count(n, x) == 1 ==> !s0.send_reset(x) && s1.send_reset(x) && (x % 4 == 0
+            || x % 4 == 3))
+}
+
 /// QS-4's receive-side step: one Streams op from `s0` to `s1` that pushed `n` (the views of the events it appended).
 /// - Each stream's receive history grows by exactly its events in `n` (so each pushed receive event is its stream's
 ///   next RFC 9000 §3.2 event, and a stream whose receiving part became terminal had its terminal event in `n`).
@@ -78,6 +102,11 @@ pub open spec fn stop_in(n: Seq<SpecStreamEvent>, x: u64) -> bool {
 ///   under it.
 pub open spec fn peer_rx(s0: Streams, s1: Streams, n: Seq<SpecStreamEvent>) -> bool {
     &&& forall|x: u64| #[trigger] s1.rx_spec(x).events == s0.rx_spec(x).events + rx_of(n, x)
+    // H34F-R15: only `poll_stream_events` takes events (`poll_step`).
+    &&& forall|x: u64| #[trigger] s1.rx_spec(x).taken == s0.rx_spec(x).taken
+    // EVCAP-R2b: a peer bidirectional stream's `StopSending` event in `n` is queued on its receiving part.
+    &&& forall|x: u64| #[trigger] s1.rx_spec(x).stop_ev == (s0.rx_spec(x).stop_ev || (x % 4 == 0 && stop_count(n, x)
+        == 1))
     &&& forall|x: u64| #[trigger] s1.is_released(x) == s0.is_released(x)
     &&& forall|x: u64| #[trigger] s0.is_removed(x) ==> s1.is_removed(x)
     &&& forall|x: u64| #[trigger] s1.is_removed(x) ==> s1.rx_ended(x)
@@ -99,6 +128,7 @@ pub open spec fn send_step(s0: Streams, s1: Streams, n: Seq<SpecStreamEvent>, fi
     &&& forall|x: u64| #[trigger] s0.send_reset(x) ==> s1.send_reset(x)
     &&& forall|x: u64| #[trigger] s1.send_reset(x) ==> s0.send_reset(x) || rst == Some(x) || stop_in(n, x)
     &&& forall|x: u64| #[trigger] s1.is_removed(x) ==> (x % 4 == 0 ==> s1.send_ended(x))
+    &&& stop_fresh(s0, s1, n)
 }
 
 /// QS-4's step relation, with QS-4b's send side: one Streams op from `s0` to `s1` that pushed `n`, ending no sending
@@ -120,6 +150,8 @@ pub open spec fn peer_step_by(s0: Streams, s1: Streams, n: Seq<SpecStreamEvent>,
 /// the receiving part's terminal event; no sending part ends, and the delivery and sending measures do not rise.
 pub open spec fn release_step(s0: Streams, s1: Streams, id: u64) -> bool {
     &&& forall|x: u64| #[trigger] s1.rx_spec(x).events == s0.rx_spec(x).events
+    &&& forall|x: u64| #[trigger] s1.rx_spec(x).taken == s0.rx_spec(x).taken
+    &&& forall|x: u64| #[trigger] s1.rx_spec(x).stop_ev == s0.rx_spec(x).stop_ev
     &&& forall|x: u64| #[trigger] s0.is_removed(x) ==> s1.is_removed(x)
     &&& forall|x: u64| #[trigger] s1.is_removed(x) ==> s1.rx_ended(x)
     &&& forall|x: u64| #[trigger] s1.is_removed(x) ==> s0.is_removed(x) || x == id
@@ -142,8 +174,7 @@ pub(super) proof fn lemma_release_post(s0: Streams, s2: Streams, id: u64)
         s2.fins == s0.fins,
         s2.resets == s0.resets,
         s2.failed == s0.failed,
-        s2.q == s0.q,
-        s2.td_weight() == s0.td_weight(),
+        s2.measure() <= s0.measure(),
         forall|j: u64| #[trigger] s2.rx_trace(j) == s0.rx_trace(j),
         tx_kept_but(s0, s2, None),
         forall|j: u64| #[trigger] s2.is_removed(j) == (s0.is_removed(j) || (j == id && s2.is_removed(id))),
@@ -156,9 +187,6 @@ pub(super) proof fn lemma_release_post(s0: Streams, s2: Streams, id: u64)
     s2.lemma_rx_history();
     s2.lemma_tx_history();
     assert forall|x: u64| #[trigger] s2.rx_spec(x).events == s0.rx_spec(x).events by {}
-    assert forall|j: u64| #[trigger] recv_pending(s2.rx_spec(j)) == recv_pending(s0.rx_spec(j)) by {}
-    lemma_backlog_pending(s0, s2);
-    assert(s2.measure() == s0.measure());
     assert forall|x: u64| #[trigger] s0.fin_sent(x) implies s2.fin_sent(x) by {}
     assert forall|x: u64| #[trigger] s0.send_reset(x) implies s2.send_reset(x) by {}
 }
@@ -350,9 +378,20 @@ impl Streams {
         assert(self.init_max_streams(b) == self.ids.peer_credit_spec(b).window_spec());
     }
 
+    /// `lemma_rx_history`'s first part, from the receive model alone (split for the rlimit).
+    proof fn lemma_rx_events(&self)
+        ensures
+            forall|x: u64| #![trigger self.rx_spec(x)] recv_inv(x, self.rx_spec(x)),
+    {
+        assert forall|x: u64| #![trigger self.rx_spec(x)] recv_inv(x, self.rx_spec(x)) by {
+            lemma_recv_inv(x, self.rx_window(x), self.rx_trace(x));
+        }
+    }
+
     /// Each stream's receive history is a well-formed RFC 9000 §3.2 event sequence of that stream (terminal event only
     /// last), its receiving part is terminal exactly when the history ends with one, and a stream with any history is
     /// a peer stream we let the peer open (under the limit we sent).
+    #[verifier::spinoff_prover]
     pub proof fn lemma_rx_history(&self)
         requires
             self.wf(),
@@ -366,7 +405,9 @@ impl Streams {
             forall|x: u64| #[trigger] self.is_removed(x) ==> self.rx_ended(x),
             // SAT-OPEN: a stream that took any receive input is one the peer opened.
             forall|x: u64| #[trigger] self.rx_trace(x).len() > 0 ==> self.ids_spec().peer_created_spec(x),
+            forall|x: u64| #[trigger] self.rx_spec(x).err is None,
     {
+        self.lemma_rx_events();
         reveal(wf_limits);
         reveal(wf_flow);
         reveal(wf_send_buf);
@@ -376,7 +417,7 @@ impl Streams {
         assert forall|x: u64| #[trigger]
             recv_events_ok(self.rx_spec(x).events, x) && (self.rx_ended(x) <==> (self.rx_spec(x).events.len() > 0
                 && ends_stream(self.rx_spec(x).events.last()))) by {
-            lemma_recv_inv(x, self.rx_window(x), self.rx_trace(x));
+            assert(recv_inv(x, self.rx_spec(x)));
         }
         assert forall|x: u64| #[trigger] self.rx_spec(x).events.len() > 0 implies self.ids_spec().peer_created_spec(x)
             && (x % 4 == 0 || x % 4 == 2) && x / 4 < self.peer_limit(x % 4 == 0) by {
@@ -388,6 +429,15 @@ impl Streams {
         }
         assert forall|x: u64| #[trigger] self.rx_trace(x).len() > 0 implies self.ids_spec().peer_created_spec(x) by {
             assert(self.rtr@.contains_key(x));
+        }
+        assert forall|x: u64| #[trigger] self.rx_spec(x).err is None by {
+            if self.rtr@.contains_key(x) && !self.removed@.contains(x) {
+                let k = choose|k: int| 0 <= k < self.entries@.len() && (#[trigger] self.entries@[k]).id == x;
+                assert(entry_ok(self.entries@[k], self.rx_bidi, self.rx_uni));
+                self.entries@[k].recv->0.lemma_wf();
+            } else if !self.rtr@.contains_key(x) {
+                assert(self.rx_trace(x) == Seq::<SpecRecvIn>::empty());
+            }
         }
     }
 }
@@ -582,7 +632,7 @@ pub proof fn lemma_events_load_cat(a: Seq<SpecStreamEvent>, b: Seq<SpecStreamEve
     }
 }
 
-proof fn lemma_rx_of_add(a: Seq<SpecStreamEvent>, b: Seq<SpecStreamEvent>, x: u64)
+pub(super) proof fn lemma_rx_of_add(a: Seq<SpecStreamEvent>, b: Seq<SpecStreamEvent>, x: u64)
     ensures
         rx_of(a + b, x) == rx_of(a, x) + rx_of(b, x),
     decreases b.len(),
@@ -680,15 +730,121 @@ proof fn lemma_stop_in_add(a: Seq<SpecStreamEvent>, b: Seq<SpecStreamEvent>, x: 
     }
 }
 
-/// `peer_rx` composes, the peer limits kept across the first step.
+/// `stop_count` adds over a concatenation.
+pub proof fn lemma_stop_count_add(a: Seq<SpecStreamEvent>, b: Seq<SpecStreamEvent>, x: u64)
+    ensures
+        stop_count(a + b, x) == stop_count(a, x) + stop_count(b, x),
+    decreases b.len(),
+{
+    if b.len() == 0 {
+        assert(a + b =~= a);
+    } else {
+        lemma_stop_count_add(a, b.drop_last(), x);
+        assert((a + b).drop_last() =~= a + b.drop_last());
+        assert((a + b).last() == b.last());
+    }
+}
+
+/// `n` holds no `StopSending` event: it counts none for any stream.
+pub proof fn lemma_stop_count_none(n: Seq<SpecStreamEvent>)
+    requires
+        forall|k: int| 0 <= k < n.len() ==> stop_id(#[trigger] n[k]) is None,
+    ensures
+        forall|x: u64| #[trigger] stop_count(n, x) == 0,
+    decreases n.len(),
+{
+    if n.len() > 0 {
+        let p = n.drop_last();
+        assert forall|k: int| 0 <= k < p.len() implies stop_id(#[trigger] p[k]) is None by {
+            assert(p[k] == n[k]);
+        }
+        lemma_stop_count_none(p);
+        assert(stop_id(n[n.len() - 1]) is None);
+        assert forall|x: u64| #[trigger] stop_count(n, x) == 0 by {
+            assert(n.drop_last() == p);
+            assert(n.last() == n[n.len() - 1]);
+            assert(stop_count(p, x) == 0);
+        }
+    }
+}
+
+/// One event counts once for its stream's `StopSending`, if it is one.
+pub proof fn lemma_stop_count_one(e: SpecStreamEvent, x: u64)
+    ensures
+        stop_count(seq![e], x) == (if stop_id(e) == Some(x) {
+            1nat
+        } else {
+            0nat
+        }),
+{
+    let n = seq![e];
+    assert(n.drop_last() =~= Seq::<SpecStreamEvent>::empty());
+    assert(stop_count(Seq::<SpecStreamEvent>::empty(), x) == 0);
+    assert(n.last() == e);
+}
+
+/// With no `StopSending` event pushed, `stop_fresh` holds.
+pub proof fn lemma_stop_fresh_none(s0: Streams, s1: Streams, n: Seq<SpecStreamEvent>)
+    requires
+        forall|k: int| 0 <= k < n.len() ==> stop_id(#[trigger] n[k]) is None,
+    ensures
+        stop_fresh(s0, s1, n),
+        forall|x: u64| #[trigger] stop_count(n, x) == 0,
+{
+    lemma_stop_count_none(n);
+}
+
+/// Receive inputs other than `Take`, `PeerStop` and `TakeStop` keep what was taken and the queued `StopSending`.
+pub proof fn lemma_ins_keep(id: u64, w: u64, t: Seq<SpecRecvIn>, u: Seq<SpecRecvIn>)
+    requires
+        forall|k: int| 0 <= k < u.len() ==> !(#[trigger] u[k] is Take || u[k] is PeerStop || u[k] is TakeStop),
+    ensures
+        rfc_recv(id, w, t + u).taken == rfc_recv(id, w, t).taken,
+        rfc_recv(id, w, t + u).stop_ev == rfc_recv(id, w, t).stop_ev,
+    decreases u.len(),
+{
+    if u.len() == 0 {
+        assert(t + u =~= t);
+    } else {
+        let p = u.drop_last();
+        assert forall|k: int| 0 <= k < p.len() implies !(#[trigger] p[k] is Take || p[k] is PeerStop
+            || p[k] is TakeStop) by {
+            assert(p[k] == u[k]);
+        }
+        lemma_ins_keep(id, w, t, p);
+        assert(t + u =~= (t + p).push(u.last()));
+        assert(u.last() == u[u.len() - 1]);
+        lemma_credited_push(id, w, t + p, u.last());
+        lemma_stop_ev_push(id, w, t + p, u.last());
+    }
+}
+
+/// `peer_rx` composes, the peer limits kept across the first step and each step's `StopSending` events fresh.
 proof fn lemma_rx_trans(s0: Streams, s1: Streams, s2: Streams, n1: Seq<SpecStreamEvent>, n2: Seq<SpecStreamEvent>)
     requires
         peer_rx(s0, s1, n1),
         peer_rx(s1, s2, n2),
         peer_limits_kept(s0, s1),
+        stop_fresh(s0, s1, n1),
+        stop_fresh(s1, s2, n2),
+        forall|x: u64| #[trigger] s0.send_reset(x) ==> s1.send_reset(x),
     ensures
         peer_rx(s0, s2, n1 + n2),
 {
+    assert forall|x: u64| #[trigger] s2.rx_spec(x).stop_ev == (s0.rx_spec(x).stop_ev || (x % 4 == 0 && stop_count(
+        n1 + n2,
+        x,
+    ) == 1)) by {
+        lemma_stop_count_add(n1, n2, x);
+        assert(stop_count(n1, x) <= 1);
+        assert(stop_count(n2, x) <= 1);
+        if stop_count(n1, x) == 1 {
+            assert(s1.send_reset(x));
+        }
+    }
+    assert forall|x: u64| #[trigger] s2.rx_spec(x).taken == s0.rx_spec(x).taken by {
+        assert(s1.rx_spec(x).taken == s0.rx_spec(x).taken);
+    }
     assert forall|x: u64| #[trigger] s2.rx_spec(x).events == s0.rx_spec(x).events + rx_of(n1 + n2, x) by {
         lemma_rx_of_add(n1, n2, x);
         assert(s0.rx_spec(x).events + rx_of(n1, x) + rx_of(n2, x) =~= s0.rx_spec(x).events + (rx_of(n1, x) + rx_of(
@@ -711,7 +867,7 @@ proof fn lemma_rx_trans(s0: Streams, s1: Streams, s2: Streams, n1: Seq<SpecStrea
 }
 
 /// `send_step` composes: the second step ends no sending part of its own.
-proof fn lemma_send_trans(
+pub(super) proof fn lemma_send_trans(
     s0: Streams,
     s1: Streams,
     s2: Streams,
@@ -728,6 +884,19 @@ proof fn lemma_send_trans(
 {
     assert forall|x: u64| #[trigger] s2.send_reset(x) implies s0.send_reset(x) || rst == Some(x) || stop_in(n1 + n2, x) by {
         lemma_stop_in_add(n1, n2, x);
+    }
+    assert forall|x: u64| #[trigger]
+        stop_count(n1 + n2, x) <= 1 && (stop_count(n1 + n2, x) == 1 ==> !s0.send_reset(x) && s2.send_reset(x) && (x
+            % 4 == 0 || x % 4 == 3)) by {
+        lemma_stop_count_add(n1, n2, x);
+        assert(stop_count(n1, x) <= 1);
+        assert(stop_count(n2, x) <= 1);
+        if stop_count(n1, x) == 1 {
+            assert(s1.send_reset(x));
+        }
+        if s0.send_reset(x) {
+            assert(s1.send_reset(x));
+        }
     }
     assert forall|x: u64| #[trigger] s2.fin_sent(x) implies s0.fin_sent(x) || fin == Some(x) by {
         assert(s1.fin_sent(x));
@@ -773,6 +942,14 @@ pub proof fn lemma_peer_step_trans_empty(s0: Streams, s1: Streams, s2: Streams, 
     assert forall|b: bool| #[trigger] s2.peer_limit(b) >= s0.peer_limit(b) by {
         assert(s1.peer_limit(b) >= s0.peer_limit(b));
     }
+    assert forall|x: u64| #[trigger] s2.rx_spec(x).stop_ev == (s0.rx_spec(x).stop_ev || (x % 4 == 0 && stop_count(n1, x)
+        == 1)) by {
+        assert(stop_count(e, x) == 0);
+        assert(s1.rx_spec(x).stop_ev == (s0.rx_spec(x).stop_ev || (x % 4 == 0 && stop_count(n1, x) == 1)));
+    }
+    assert forall|x: u64| #[trigger] s2.rx_spec(x).taken == s0.rx_spec(x).taken by {
+        assert(s1.rx_spec(x).taken == s0.rx_spec(x).taken);
+    }
     lemma_send_trans(s0, s1, s2, n1, e, None, None);
 }
 
@@ -815,6 +992,7 @@ proof fn lemma_send_kept(s0: Streams, s1: Streams, n: Seq<SpecStreamEvent>)
     requires
         s1.wf(),
         send_kept(s0, s1, n),
+        stop_fresh(s0, s1, n),
     ensures
         send_step(s0, s1, n, None, None),
 {
@@ -829,6 +1007,10 @@ pub proof fn lemma_peer_step_quiet(s0: Streams, s1: Streams, n: Seq<SpecStreamEv
         forall|x: u64| #[trigger] s0.is_removed(x) ==> s1.is_removed(x),
         forall|k: int| 0 <= k < n.len() ==> rx_event_id(#[trigger] n[k]) is None,
         send_kept(s0, s1, n),
+        stop_fresh(s0, s1, n),
+        forall|x: u64| #[trigger] s1.rx_spec(x).taken == s0.rx_spec(x).taken,
+        forall|x: u64| #[trigger] s1.rx_spec(x).stop_ev == (s0.rx_spec(x).stop_ev || (x % 4 == 0 && stop_count(n, x)
+            == 1)),
         forall|x: u64| #[trigger] s1.is_released(x) == s0.is_released(x),
     ensures
         peer_step(s0, s1, n),
@@ -843,6 +1025,24 @@ pub proof fn lemma_peer_step_quiet(s0: Streams, s1: Streams, n: Seq<SpecStreamEv
     assert forall|k: int| 0 <= k < n.len() implies #[trigger] push_ok(s0, n[k]) by {}
 }
 
+/// Receiving parts untouched, nothing pushed: a step.
+pub proof fn lemma_peer_step_same_rx(s0: Streams, s1: Streams)
+    requires
+        s1.wf(),
+        forall|x: u64| #[trigger] s1.rx_spec(x).events == s0.rx_spec(x).events,
+        forall|x: u64| #[trigger] s1.rx_spec(x).taken == s0.rx_spec(x).taken,
+        forall|x: u64| #[trigger] s1.rx_spec(x).stop_ev == s0.rx_spec(x).stop_ev,
+        forall|x: u64| #[trigger] s0.is_removed(x) ==> s1.is_removed(x),
+        send_kept(s0, s1, Seq::<SpecStreamEvent>::empty()),
+        forall|x: u64| #[trigger] s1.is_released(x) == s0.is_released(x),
+    ensures
+        peer_step(s0, s1, Seq::<SpecStreamEvent>::empty()),
+{
+    let n = Seq::<SpecStreamEvent>::empty();
+    lemma_stop_fresh_none(s0, s1, n);
+    lemma_peer_step_quiet(s0, s1, n);
+}
+
 /// Nothing changed, nothing pushed: a step.
 pub proof fn lemma_peer_step_refl(s: Streams, n: Seq<SpecStreamEvent>)
     requires
@@ -852,6 +1052,7 @@ pub proof fn lemma_peer_step_refl(s: Streams, n: Seq<SpecStreamEvent>)
         peer_step(s, s, n),
         peer_limits_kept(s, s),
 {
+    lemma_stop_fresh_none(s, s, n);
     lemma_peer_step_quiet(s, s, n);
 }
 
@@ -865,12 +1066,13 @@ pub proof fn lemma_peer_step_one(s0: Streams, s1: Streams, x: u64, n: Seq<SpecSt
         forall|j: u64| #[trigger] s0.is_removed(j) ==> s1.is_removed(j),
         send_kept(s0, s1, n),
         forall|x: u64| #[trigger] s1.is_released(x) == s0.is_released(x),
+        forall|j: u64| #[trigger] s1.rx_spec(j).taken == s0.rx_spec(j).taken,
+        forall|j: u64| #[trigger] s1.rx_spec(j).stop_ev == s0.rx_spec(j).stop_ev,
     ensures
         peer_step(s0, s1, n),
 {
     reveal(peer_step);
     s1.lemma_rx_history();
-    lemma_send_kept(s0, s1, n);
     let h = s1.rx_spec(x).events;
     let h0 = s0.rx_spec(x).events;
     assert(recv_events_ok(h, x));
@@ -878,6 +1080,11 @@ pub proof fn lemma_peer_step_one(s0: Streams, s1: Streams, x: u64, n: Seq<SpecSt
         assert(n[k] == h[h0.len() + k]);
         assert(recv_event_ok(h[h0.len() + k], x, h0.len() + k == h.len() - 1));
     }
+    assert forall|k: int| 0 <= k < n.len() implies stop_id(#[trigger] n[k]) is None by {
+        assert(rx_event_id(n[k]) == Some(x));
+    }
+    lemma_stop_fresh_none(s0, s1, n);
+    lemma_send_kept(s0, s1, n);
     lemma_rx_of_own(n, x);
     assert forall|j: u64| #[trigger] s1.rx_spec(j).events == s0.rx_spec(j).events + rx_of(n, j) by {
         if j != x {
@@ -961,12 +1168,7 @@ pub(super) proof fn lemma_frame_step(
         }
     }
     if f is StopSending || frame_stream_id(f) is None || r is Err {
-        assert forall|j: u64| #[trigger] s1.rx_trace(j) == s0.rx_trace(j) by {
-            assert(s1.rx_trace(j) == rx_trace_after(s0, f, r, j));
-        }
-        lemma_rx_same(s0, s1);
-        assert forall|k: int| 0 <= k < n.len() implies rx_event_id(#[trigger] n[k]) is None by {}
-        lemma_peer_step_quiet(s0, s1, n);
+        lemma_frame_quiet(s0, s1, f, r, n);
     } else {
         let x = frame_stream_id(f)->0;
         let u = if frame_recv_in(f) is Some && !s0.is_removed(x) {
@@ -974,25 +1176,97 @@ pub(super) proof fn lemma_frame_step(
         } else {
             Seq::<SpecRecvIn>::empty()
         };
-        assert(s1.rx_trace(x) == rx_trace_after(s0, f, r, x));
+        assert(s1.rx_trace(x) == rx_trace_after(s0, f, r, x) + stop_ins(s0, s1, f, x));
         assert(s1.rx_trace(x) =~= s0.rx_trace(x) + u);
         lemma_recv_ext(x, s0.rx_window(x), s0.rx_trace(x), u);
+        assert forall|k: int| 0 <= k < u.len() implies !(#[trigger] u[k] is Take || u[k] is PeerStop
+            || u[k] is TakeStop) by {}
+        lemma_ins_keep(x, s0.rx_window(x), s0.rx_trace(x), u);
         let h0 = s0.rx_spec(x).events;
         let h1 = s1.rx_spec(x).events;
         assert(n == h1.skip(h0.len() as int));
         assert(h1 =~= h0 + n);
-        assert forall|j: u64| j != x implies #[trigger] s1.rx_spec(j).events == s0.rx_spec(j).events by {
-            assert(s1.rx_trace(j) == rx_trace_after(s0, f, r, j));
+        assert forall|j: u64| j != x implies #[trigger] s1.rx_spec(j) == s0.rx_spec(j) by {
+            assert(s1.rx_trace(j) == rx_trace_after(s0, f, r, j) + stop_ins(s0, s1, f, j));
+            assert(s1.rx_trace(j) =~= s0.rx_trace(j));
+        }
+        assert forall|j: u64| #[trigger] s1.rx_spec(j).taken == s0.rx_spec(j).taken && s1.rx_spec(j).stop_ev
+            == s0.rx_spec(j).stop_ev by {
+            if j != x {
+                assert(s1.rx_spec(j) == s0.rx_spec(j));
+            }
         }
         lemma_peer_step_one(s0, s1, x, n);
     }
 }
 
+/// `lemma_frame_step` for a frame that appends no receive input: a STOP_SENDING (whose fresh reset of a peer
+/// bidirectional stream queues its `StopSending` event on the receiving part, EVCAP-R2b), a frame on no stream, or one
+/// refused.
+proof fn lemma_frame_quiet(s0: Streams, s1: Streams, f: SpecFrame, r: Result<(), u64>, n: Seq<SpecStreamEvent>)
+    requires
+        s1.wf(),
+        f is StopSending || frame_stream_id(f) is None || r is Err,
+        r == match rfc_stream_frame_check(s0.ids_spec(), f) {
+            Some(c) => Err(c),
+            None => rx_outcome(s0, f),
+        },
+        forall|j: u64| #[trigger] s1.rx_trace(j) == rx_trace_after(s0, f, r, j) + stop_ins(s0, s1, f, j),
+        forall|j: u64| #[trigger] s1.rx_window(j) == s0.rx_window(j),
+        forall|j: u64| #[trigger] s0.is_removed(j) ==> s1.is_removed(j),
+        forall|j: u64| #[trigger] s1.send_reset(j) && !s0.send_reset(j) ==> r is Ok && f is StopSending
+            && frame_stream_id(f) == Some(j),
+        r is Err ==> n == Seq::<SpecStreamEvent>::empty(),
+        r is Ok ==> n == frame_events(s0, s1, f),
+        send_kept(s0, s1, n),
+        forall|x: u64| #[trigger] s1.is_released(x) == s0.is_released(x),
+    ensures
+        peer_step(s0, s1, n),
+{
+    s1.lemma_rx_history();
+    assert forall|j: u64| #![trigger s1.rx_spec(j)] s1.rx_spec(j).events == s0.rx_spec(j).events && s1.rx_spec(j).taken
+        == s0.rx_spec(j).taken && s1.rx_spec(j).stop_ev == (s0.rx_spec(j).stop_ev || (j % 4 == 0 && stop_count(n, j)
+        == 1)) by {
+        assert(s1.rx_trace(j) == rx_trace_after(s0, f, r, j) + stop_ins(s0, s1, f, j));
+        assert(rx_trace_after(s0, f, r, j) == s0.rx_trace(j));
+        if stop_ins(s0, s1, f, j).len() > 0 {
+            assert(s1.rx_trace(j) =~= s0.rx_trace(j).push(SpecRecvIn::PeerStop));
+            lemma_recv_push(j, s0.rx_window(j), s0.rx_trace(j), SpecRecvIn::PeerStop);
+            lemma_stop_ev_push(j, s0.rx_window(j), s0.rx_trace(j), SpecRecvIn::PeerStop);
+            assert(s1.rx_spec(j).err is None);
+            assert(n =~= seq![SpecStreamEvent::StopSending { id: j, code: f->StopSending_error_code }]);
+            lemma_stop_count_one(n[0], j);
+            assert(stop_count(n, j) == 1);
+        } else {
+            assert(s1.rx_trace(j) =~= s0.rx_trace(j));
+            if r is Ok && f is StopSending && s1.send_reset(j) && !s0.send_reset(j) {
+                assert(j % 4 != 0);
+            } else if n.len() > 0 {
+                assert(n =~= seq![n[0]]);
+                lemma_stop_count_one(n[0], j);
+                assert(stop_count(n, j) == 0);
+            }
+        }
+    }
+    assert forall|x: u64| #[trigger]
+        stop_count(n, x) <= 1 && (stop_count(n, x) == 1 ==> !s0.send_reset(x) && s1.send_reset(x) && (x % 4 == 0
+            || x % 4 == 3)) by {
+        if n.len() > 0 {
+            assert(n =~= seq![n[0]]);
+            lemma_stop_count_one(n[0], x);
+        }
+    }
+    assert forall|k: int| 0 <= k < n.len() implies rx_event_id(#[trigger] n[k]) is None by {}
+    lemma_peer_step_quiet(s0, s1, n);
+}
+
 /// `deliver_at_head`'s QS-4 facts: only stream `x`'s receive history grows, by exactly the events appended.
 pub(super) open spec fn head_step(s0: Streams, s1: Streams, x: u64, ev0: Seq<StreamEvent>, ev1: Seq<StreamEvent>) -> bool {
-    &&& forall|j: u64| j != x ==> #[trigger] s1.rx_spec(j).events == s0.rx_spec(j).events
+    &&& forall|j: u64| j != x ==> #[trigger] s1.rx_spec(j) == s0.rx_spec(j)
     &&& s1.rx_spec(x).events == s0.rx_spec(x).events + ev_pushed(ev0, ev1)
     &&& ev_appended(ev0, ev1)
+    &&& s1.rx_spec(x).taken == s0.rx_spec(x).taken
+    &&& s1.rx_spec(x).stop_ev == s0.rx_spec(x).stop_ev
 }
 
 /// `head_step` from the entry's receiving part before (`r0`) and after (`r1`) `deliver_entry`, if it has one.
@@ -1018,6 +1292,8 @@ pub(super) proof fn lemma_head_step(
             &&& r1.window_spec() == r0.window_spec()
             &&& event_views(ev1) == event_views(ev0) + r1.rfc().events.skip(r0.rfc().events.len() as int)
             &&& r0.rfc().events.is_prefix_of(r1.rfc().events)
+            &&& r1.rfc().taken == r0.rfc().taken
+            &&& r1.rfc().stop_ev == r0.rfc().stop_ev
         },
         has || (ev1 == ev0 && s1.rx_trace(x) == s0.rx_trace(x)),
     ensures
@@ -1054,6 +1330,10 @@ pub(super) proof fn lemma_deliver_step(s0: Streams, s2: Streams, s1: Streams, x:
 {
     lemma_rx_same(s2, s1);
     lemma_records_same(s0, s1, ev_pushed(ev0, ev1));
+    assert forall|j: u64| #[trigger] s1.rx_spec(j).taken == s0.rx_spec(j).taken && s1.rx_spec(j).stop_ev
+        == s0.rx_spec(j).stop_ev by {
+        assert(s1.rx_spec(j) == s2.rx_spec(j));
+    }
     lemma_peer_step_one(s0, s1, x, ev_pushed(ev0, ev1));
 }
 
@@ -1069,6 +1349,7 @@ pub(super) proof fn lemma_deliver_none(s0: Streams, ev0: Seq<StreamEvent>)
     assert(ev_pushed(ev0, ev0) =~= Seq::<SpecStreamEvent>::empty());
     assert(event_views(ev0) + ev_pushed(ev0, ev0) =~= event_views(ev0));
     lemma_records_same(s0, s0, ev_pushed(ev0, ev0));
+    lemma_stop_fresh_none(s0, s0, ev_pushed(ev0, ev0));
     lemma_peer_step_quiet(s0, s0, ev_pushed(ev0, ev0));
 }
 
@@ -1087,6 +1368,7 @@ pub(super) proof fn lemma_quiet_step(s0: Streams, s1: Streams)
     reveal(peer_quiet);
     lemma_rx_same(s0, s1);
     lemma_records_same(s0, s1, Seq::<SpecStreamEvent>::empty());
+    lemma_stop_fresh_none(s0, s1, Seq::<SpecStreamEvent>::empty());
     lemma_peer_step_quiet(s0, s1, Seq::<SpecStreamEvent>::empty());
 }
 
@@ -1105,10 +1387,14 @@ pub(super) proof fn lemma_stop_step(s0: Streams, s1: Streams, id: u64)
 {
     reveal(peer_quiet);
     lemma_recv_push(id, s0.rx_window(id), s0.rx_trace(id), SpecRecvIn::Stop);
-    assert forall|j: u64| #[trigger] s1.rx_spec(j).events == s0.rx_spec(j).events by {
+    lemma_credited_push(id, s0.rx_window(id), s0.rx_trace(id), SpecRecvIn::Stop);
+    lemma_stop_ev_push(id, s0.rx_window(id), s0.rx_trace(id), SpecRecvIn::Stop);
+    assert forall|j: u64| #[trigger] s1.rx_spec(j).events == s0.rx_spec(j).events && s1.rx_spec(j).taken
+        == s0.rx_spec(j).taken && s1.rx_spec(j).stop_ev == s0.rx_spec(j).stop_ev by {
         assert(s1.rx_window(j) == s0.rx_window(j));
     }
     lemma_records_same(s0, s1, Seq::<SpecStreamEvent>::empty());
+    lemma_stop_fresh_none(s0, s1, Seq::<SpecStreamEvent>::empty());
     lemma_peer_step_quiet(s0, s1, Seq::<SpecStreamEvent>::empty());
 }
 
@@ -1196,6 +1482,7 @@ pub(super) proof fn lemma_app_step(s0: Streams, s1: Streams, fin: Option<u64>, r
     s1.lemma_rx_history();
     s1.lemma_tx_history();
     lemma_rx_of_none(n);
+    lemma_stop_fresh_none(s0, s1, n);
     assert forall|x: u64| #[trigger] s1.rx_spec(x).events == s0.rx_spec(x).events + rx_of(n, x) by {
         assert(s0.rx_spec(x).events + rx_of(n, x) =~= s0.rx_spec(x).events);
     }

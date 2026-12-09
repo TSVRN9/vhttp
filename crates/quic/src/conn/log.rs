@@ -75,6 +75,25 @@ pub open spec fn cids_only(s: Seq<CidUpdate>) -> bool {
     forall|i: int| 0 <= i < s.len() ==> #[trigger] s[i] is Add || s[i] is Remove
 }
 
+/// The most updates `cid_updates` holds between polls. An `Add` goes out per CID we issue
+/// and a `Remove` per CID the peer retires (RFC 9000 §5.1.1, §19.16), at most `ISSUE_CAP_LIFETIME` each over the
+/// connection's life. Add the original DCID's `Add` at accept and its `Remove` when the Initial keys go
+/// (`cid_upd_room`). The queue is reserved at this capacity (`accept`), and `poll_cid_updates` empties it without
+/// releasing the buffer.
+pub const CID_UPDATES_CAP: usize = 2 + 2 * ISSUE_CAP_LIFETIME;
+
+/// What bounds `cid_updates`' length: the original DCID's `Add` and, while Initial keys live, its pending `Remove`
+/// (1, then 2 once it is pushed); an `Add` per sequence number issued; a `Remove` per one retired (issued, not active).
+pub open spec fn cid_upd_room(live_i: bool, l: LocalCids) -> int {
+    (if live_i { 1int } else { 2int }) + 2 * l.next_seq_spec() - l.active_spec().len()
+}
+
+/// Each queued CID is at most `MAX_CID_LEN` bytes (the original DCID; ours are 8), so a payload fits its allocation.
+pub open spec fn cid_payloads_ok(s: Seq<CidUpdate>) -> bool {
+    &&& forall|i: int| 0 <= i < s.len() && #[trigger] s[i] is Add ==> s[i]->Add_0@.len() <= MAX_CID_LEN
+    &&& forall|i: int| 0 <= i < s.len() && #[trigger] s[i] is Remove ==> s[i]->Remove_0@.len() <= MAX_CID_LEN
+}
+
 /// No `AddToken` precedes a `RemoveToken`: otherwise a connection briefly holds more than
 /// `PEER_CID_CAP` tokens, and with every connection at the cap `AddToken` fails at `MAX_TOKENS`.
 pub open spec fn removes_before_adds(s: Seq<CidUpdate>) -> bool {

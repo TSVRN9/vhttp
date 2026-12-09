@@ -61,6 +61,7 @@ impl Connection {
         let ghost cw = *self;
         proof {
             Connection::lemma_streams_conn(o, cw);
+            Connection::lemma_ev_app(o, cw, write_fin(id, data@.len(), fin, r), None);
         }
         // A write taken whole is a flush point (D10 (c)): each complete H3 output goes at the next transmission.
         if let Ok(n) = r {
@@ -72,6 +73,7 @@ impl Connection {
         }
         proof {
             Connection::lemma_streams_conn(cw, *self);
+            Connection::lemma_ev_quiet(cw, *self);
             self.lemma_keeps_streams(o);
             // The relation's clauses one at a time (the folded goal alone costs half again; acceptance's ratchet
             // keeps this op unsplit).
@@ -148,6 +150,7 @@ impl Connection {
         }
         proof {
             Connection::lemma_streams_conn(o, *self);
+            Connection::lemma_ev_app(o, *self, None, Some(id));
             self.lemma_keeps_streams(o);
         }
     }
@@ -206,6 +209,7 @@ impl Connection {
         }
         proof {
             Connection::lemma_streams_conn(o, *self);
+            Connection::lemma_ev_quiet(o, *self);
             self.lemma_keeps_streams(o);
         }
     }
@@ -262,6 +266,7 @@ impl Connection {
         }
         proof {
             Connection::lemma_streams_conn(o, *self);
+            Connection::lemma_ev_released(o, *self, id);
             self.lemma_keeps_streams(o);
         }
     }
@@ -492,6 +497,7 @@ impl Connection {
                 }
                 proof {
                     Connection::lemma_streams_conn(cw, *self);
+                    Connection::lemma_ev_quiet(cw, *self);
                 }
             }
         }
@@ -565,6 +571,7 @@ impl Connection {
         };
         proof {
             Connection::lemma_streams_conn(o, *self);
+            Connection::lemma_ev_app(o, *self, write_fin(id, data@.len(), fin, r), None);
         }
         r
     }
@@ -680,6 +687,7 @@ impl Connection {
         }
         proof {
             Connection::lemma_streams_conn(o, *self);
+            Connection::lemma_ev_app(o, *self, None, Some(id));
             self.lemma_keeps_streams(o);
         }
     }
@@ -738,6 +746,7 @@ impl Connection {
         }
         proof {
             Connection::lemma_streams_conn(o, *self);
+            Connection::lemma_ev_released(o, *self, id);
             self.lemma_keeps_streams(o);
         }
     }

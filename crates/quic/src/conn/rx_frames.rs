@@ -342,6 +342,8 @@ impl Connection {
         };
         proof {
             work = work + c0;
+            // H34F-R15: the queue still matches the streams (`Streams::on_frame` is a `peer_step`, Err or not).
+            Connection::lemma_ev_plain(*old(self), *self);
         }
         if let Err(c) = r {
             proof {
@@ -407,7 +409,9 @@ impl Connection {
                 Ok(Some(c)) => {
                     self.cid_updates.push(CidUpdate::Remove(slice_to_vec(c.as_slice())));
                     proof {
+                        reveal(parts::wf_cidq);
                         assert(cids_only(self.cid_updates@));
+                        assert(self.cid_updates@.last()->Remove_0@.len() == 8);
                     }
                     // §5.1.1 SHOULD replace.
                     self.issue_cids(rand);
@@ -430,11 +434,15 @@ impl Connection {
             self.wf_streams(),
             self.wf_pn(),
             self.wf_pieces(),
+            self.streams == o.streams && self.events == o.events && self.peer_tp == o.peer_tp,
+            self.cid_updates == o.cid_updates && self.live_i == o.live_i && self.local_cids == o.local_cids,
         ensures
             self.wf_rest(),
             self.dcids_weak(),
     {
         reveal(parts::wf_dcids);
+        reveal(parts::wf_ev);
+        assert(o.wf_ev());
         let e0 = o.peer_cids.entries();
         let e1 = self.peer_cids.entries();
         assert forall|q: PathId, i: int|
@@ -519,7 +527,6 @@ impl Connection {
                 b0 - bud.n() <= (old(self).n_live() - self.n_live()) * c_gc() + c_ack_part() * rec_frames(acked@.take(i as int)),
             decreases acked@.len() - i,
         {
-            proof { reveal(parts::wf_pieces); reveal(parts::wf_pn); reveal(parts::wf_parts); }
             proof {
                 lemma_pend_rec_step(acked@, i as int, base);
             }
@@ -729,6 +736,10 @@ impl Connection {
             Some(s) => s.on_frame_b(f, &mut self.events, Tracked(bud)),
             None => Ok(()),
         };
+        proof {
+            // H34F-R15: the queue still matches the streams (`Streams::on_frame_b` is a `peer_step`, Err or not).
+            Connection::lemma_ev_plain(*old(self), *self);
+        }
         if let Err(c) = r {
             proof {
                 lemma_frame_err(s0, f@, r);

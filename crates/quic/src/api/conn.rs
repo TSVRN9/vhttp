@@ -95,6 +95,8 @@ pub open spec fn conn_inv(v: SpecConn) -> bool {
     // QS-4b (QS4-R3): the view's streams are well formed, so the G1 bound (`lemma_v_peer_open_le_limit`) and the
     // request-stream lemma (`lemma_request_stream_in_room`) apply to any view `ConnApi::wf` gives.
     &&& conn_peer_inv(v)
+    // H34F-R15 (rule 7): the event queue's proved bound (`EV_CAP`, reserved once at `accept`).
+    &&& v.streams.events.len() <= crate::streams::EV_CAP
 }
 
 /// D13's backlog at the connection: a stream with bytes or its FIN left to deliver while open, a non-empty teardown
@@ -1005,6 +1007,80 @@ pub open spec fn conn_sat_open(w: SatOpen) -> bool {
     &&& conn_sat_open_at(w.zu, w.tp_peer)
 }
 
+/// `sat_ConnApi_open`'s stream ops (split from it for the rlimit): the streams `on_peer_params` installs from `tp` and
+/// `tp_peer`, then the trace's STREAM frame, release, poll, delivery, flush, reset and STOP_SENDING.
+#[cfg(verus_keep_ghost)]
+fn sat_open_streams_run(tp: &TransportParams, tp_peer: &TransportParams) -> (r: Ghost<SatOpenParts>)
+    requires
+        local_tp_ok(tp@),
+        peer_tp_wf(tp_peer@),
+        tp.initial_max_data == 1024,
+        tp.initial_max_stream_data_bidi_local == 0,
+        tp.initial_max_stream_data_bidi_remote == 1024,
+        tp.initial_max_stream_data_uni == 0,
+        tp.initial_max_streams_bidi == 1,
+        tp.initial_max_streams_uni == 3,
+        tp_peer.initial_max_data == 0,
+        tp_peer.initial_max_stream_data_bidi_local == 0,
+        tp_peer.initial_max_stream_data_bidi_remote == 0,
+        tp_peer.initial_max_stream_data_uni == 0,
+        tp_peer.initial_max_streams_bidi == 0,
+        tp_peer.initial_max_streams_uni == 3,
+    ensures
+        sat_open_streams_of(*tp, r@),
+{
+    proof {
+        crate::handshake::lemma_local_tp_streams(tp@);
+    }
+    // The streams `on_peer_params` installs, then the trace's stream ops.
+    let mut s = Streams::new(tp, tp_peer);
+    let ghost s0 = s;
+    let mut data: Vec<u8> = Vec::new();
+    data.push(7u8);
+    proof {
+        assert(data@ =~= seq![7u8]);
+    }
+    let f = Frame::Stream { stream_id: 0, offset: 0, data, fin: false };
+    let mut ev: Vec<StreamEvent> = Vec::new();
+    let ghost ev0 = ev@;
+    let (fr, Ghost(_cf)) = s.on_frame(&f, &mut ev);
+    let ghost s1 = s;
+    proof {
+        assert(ev0 =~= Seq::<StreamEvent>::empty());
+        lemma_sat_open_frame(s0, s1, f@, ev0, ev@, fr);
+    }
+    s.release(0);
+    let ghost s2 = s;
+    // H34F-R15: the events polled, their credit returned.
+    s.on_polled_all(&ev);
+    let ghost se = s;
+    let mut evb: Vec<StreamEvent> = Vec::new();
+    let ghost evb0 = evb@;
+    if s.stream_backlog() {
+        let Ghost(_cd) = s.deliver_some(crate::conn::B_PUMP, &mut evb);
+    } else {
+        proof {
+            assert(ev_pushed(evb0, evb@) =~= Seq::<crate::recv_stream::SpecStreamEvent>::empty());
+            assert(crate::recv_stream::event_views(evb0) + ev_pushed(evb0, evb@) =~= crate::recv_stream::event_views(
+                evb@,
+            ));
+            crate::streams::lemma_peer_step_refl(s, ev_pushed(evb0, evb@));
+        }
+    }
+    let ghost s3 = s;
+    s.flush(0);
+    let ghost s4 = s;
+    s.reset(0, 0);
+    let ghost s5 = s;
+    s.stop_sending(0, 0);
+    let ghost s6 = s;
+    proof {
+        lemma_sat_ev_caps(s0, s1, s2, se, s3, ev0, ev@, evb0, evb@);
+    }
+    let ghost p = SatOpenParts { s0, s1, s2, se, s3, s4, s5, s6, ev1: ev@, evb: evb@ };
+    Ghost(p)
+}
+
 /// `ConnApi`'s Open witness (SAT-OPEN; §7.3, as `sat_ConnApi`): the trace `SatOpen` names, built by the components'
 /// own constructors and ops, whose ensures are the only way to know their values. Never called; compiled only with
 /// `verus_keep_ghost`. Every call in it is total and terminating, so its ensures is reached. It holds no `[T; 0]`
@@ -1104,46 +1180,8 @@ pub fn sat_ConnApi_open() -> (r: Ghost<SatOpen>)
         crate::handshake::lemma_local_tp_streams(tp@);
         assert(peer_tp_wf(tp_peer@));
     }
-    // The streams `on_peer_params` installs, then the trace's stream ops.
-    let mut s = Streams::new(&tp, &tp_peer);
-    let ghost s0 = s;
-    let mut data: Vec<u8> = Vec::new();
-    data.push(7u8);
-    proof {
-        assert(data@ =~= seq![7u8]);
-    }
-    let f = Frame::Stream { stream_id: 0, offset: 0, data, fin: false };
-    let mut ev: Vec<StreamEvent> = Vec::new();
-    let ghost ev0 = ev@;
-    let (fr, Ghost(_cf)) = s.on_frame(&f, &mut ev);
-    let ghost s1 = s;
-    proof {
-        assert(ev0 =~= Seq::<StreamEvent>::empty());
-        lemma_sat_open_frame(s0, s1, f@, ev0, ev@, fr);
-    }
-    s.release(0);
-    let ghost s2 = s;
-    let mut evb: Vec<StreamEvent> = Vec::new();
-    let ghost evb0 = evb@;
-    if s.stream_backlog() {
-        let Ghost(_cd) = s.deliver_some(crate::conn::B_PUMP, &mut evb);
-    } else {
-        proof {
-            assert(ev_pushed(evb0, evb@) =~= Seq::<crate::recv_stream::SpecStreamEvent>::empty());
-            assert(crate::recv_stream::event_views(evb0) + ev_pushed(evb0, evb@) =~= crate::recv_stream::event_views(
-                evb@,
-            ));
-            crate::streams::lemma_peer_step_refl(s, ev_pushed(evb0, evb@));
-        }
-    }
-    let ghost s3 = s;
-    s.flush(0);
-    let ghost s4 = s;
-    s.reset(0, 0);
-    let ghost s5 = s;
-    s.stop_sending(0, 0);
-    let ghost s6 = s;
-    let ghost p = SatOpenParts { s0, s1, s2, s3, s4, s5, s6, ev1: ev@, evb: evb@ };
+    let Ghost(p) = sat_open_streams_run(&tp, &tp_peer);
+    let ghost (s0, s1, s2, se, s3, s4, s5, s6, ev1, evb) = (p.s0, p.s1, p.s2, p.se, p.s3, p.s4, p.s5, p.s6, p.ev1, p.evb);
     let ghost zp = SpecConn {
         now: 0,
         hs: SpecHs { hs_path: 0, ids, local_tp: tp, peer_tp: None, hs_done: HsDone::No },
@@ -1184,14 +1222,14 @@ pub fn sat_ConnApi_open() -> (r: Ghost<SatOpen>)
     let ghost zy = SpecConn { rs: Some(sat_v1()), ..zo };
     let ghost zs = SpecConn {
         paths: SpecPaths { paths, ..zy.paths },
-        streams: SpecStreams { streams: Some(s1), dead: None, events: ev@ },
+        streams: SpecStreams { streams: Some(s1), dead: None, events: ev1 },
         rs: Some(sat_v2()),
         ..zy
     };
     let ghost zr = SpecConn { streams: SpecStreams { streams: Some(s2), ..zs.streams }, ..zs };
-    let ghost ze = SpecConn { streams: SpecStreams { events: Seq::empty(), ..zr.streams }, ..zr };
+    let ghost ze = SpecConn { streams: SpecStreams { streams: Some(se), events: Seq::empty(), ..zr.streams }, ..zr };
     let ghost zb = SpecConn {
-        streams: SpecStreams { streams: Some(s3), events: evb@, ..ze.streams },
+        streams: SpecStreams { streams: Some(s3), events: evb, ..ze.streams },
         rs: Some(sat_v3()),
         ..ze
     };
@@ -1206,7 +1244,7 @@ pub fn sat_ConnApi_open() -> (r: Ghost<SatOpen>)
         scid: Seq::empty(),
         token: Seq::empty(),
         pn: 0,
-        frames: seq![f@],
+        frames: seq![sat_frame()],
     };
     let ghost w = SatOpen { zp, zq, zo, zy, zx, zs, zr, ze, zb, zw, zt, zu, zc, za, tp, tp_peer, pkt };
     proof {

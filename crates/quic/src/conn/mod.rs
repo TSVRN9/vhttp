@@ -3,9 +3,10 @@
 //! decrypted packets, datagram sizes, times and randomness, and the TLS calls below.
 //!
 //! Caller obligations, which `Connection` cannot state as `requires`:
-//! - Drain `poll_stream_events` after every `on_datagram` and every `backlog_step` (its `Streams::deliver_some`
-//!   hands over at most `B_PUMP` bytes per call, D13): `events` is bounded only by that.
-//!   `H3Server::pump` discharges this; 3e drives `Connection` before any stream exists.
+//! - Drain `poll_stream_events` to let the streams go on: a stream delivers nothing more while one of its events is
+//!   queued, and its bytes return their flow-control credit only when polled (ruling H34F-R15). The queue itself is
+//!   bounded by proof (`wf_ev`: at most `EV_CAP` events, reserved once at `accept`), so a caller that polls late
+//!   stalls its streams but never grows memory. `H3Server::pump` polls after every input.
 //! - After `on_timeout(now)`, poll `poll_transmit` to None before sleeping until `next_timeout`:
 //!   `settled_later` proves that timer is then later than `now`, so the sleep cannot spin. That the
 //!   poll loop ends is not proved (carryover sc-cf-poll-termination), so cap the polls per wake, as the tests' `drain` does at 1024.
@@ -87,6 +88,7 @@ mod app;
 mod poll;
 // QS-4: the connection's half of h3's stream-count fact (ruling L-H3S-R3).
 mod stream_count;
+mod ev;
 #[allow(unused_imports)]
 pub use stream_count::*;
 mod timers;
@@ -324,9 +326,9 @@ pub open spec fn rx_cap() -> nat {
     rx_cap_q() + rx_cap_d() + max_entries() + 1 + 2 * rx_cap_c()
 }
 
-/// A full stream queue of windows, and every live sending part's weighted nodes.
+/// A full stream queue, and every entry's delivery weight (EVCAP-R4b: two windows, a FIN and two queued events).
 pub open spec fn rx_cap_q() -> nat {
-    (IDQ_CAP * (MAX_RECV_WINDOW + 1)) as nat
+    (IDQ_CAP * (2 * MAX_RECV_WINDOW + 4)) as nat
 }
 
 /// The dead streams' measure (`DeadStreams::lemma_measure`), which bounds the live parts' weight too.
@@ -1195,6 +1197,14 @@ impl Connection {
         parts::wf_streams(self.streams, self.dead, self.lc, self.local_tp)
     }
 
+    closed spec fn wf_ev(&self) -> bool {
+        parts::wf_ev(self.streams, self.events@, self.peer_tp is None)
+    }
+
+    closed spec fn wf_cidq(&self) -> bool {
+        parts::wf_cidq(self.cid_updates@, self.live_i, self.local_cids)
+    }
+
     closed spec fn wf_amp(&self) -> bool {
         parts::wf_amp(self.paths, self.out_log@)
     }
@@ -1229,6 +1239,8 @@ impl Connection {
     closed spec fn wf_core(&self) -> bool {
         &&& self.wf_parts()
         &&& self.wf_streams()
+        &&& self.wf_ev()
+        &&& self.wf_cidq()
         &&& self.wf_amp()
         &&& self.wf_pn()
         &&& self.wf_log_paths()
@@ -1804,6 +1816,8 @@ impl Connection {
     pub open(self) spec fn wf(&self) -> bool {
         &&& self.wf_parts()
         &&& self.wf_streams()
+        &&& self.wf_ev()
+        &&& self.wf_cidq()
         &&& self.wf_amp()
         &&& self.wf_pn()
         &&& self.wf_log_paths()

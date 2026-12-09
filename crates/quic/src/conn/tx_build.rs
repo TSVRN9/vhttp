@@ -1807,25 +1807,80 @@ impl Connection {
                 return None;
             },
             Phase::Closing => {
-                let r = self.build_close(Ghost(o));
-                proof {
-                    Connection::lemma_stx_cut(*old(self), *self);
-                    if r is Some {
-                        lemma_only_close(r->0@);
-                        lemma_transmit_pn_max(o, *self, r->0@);
-                    }
-                    if n0 < u64::MAX && o.timers_later(n0) && !(self.lc.phase_spec() is Closed) {
-                        assert(self.pto_spec() == o.pto_spec());
-                        assert forall|q: PathId| #[trigger] self.paths.has(q) && timed(self.paths.path(q)) implies n0 < expiry(self.paths.path(q), self.pto_spec()) by {
-                            assert(self.paths.path(q).challenge == o.paths.path(q).challenge);
-                            assert(o.paths.has(q) && timed(o.paths.path(q)));
-                        }
-                    }
-                }
-                return r;
+                return self.poll_closing_b(Ghost(n0), Ghost(o));
             },
             Phase::Open => {},
         }
+        self.poll_live_b(Ghost(n0), Ghost(o), Tracked(bud))
+    }
+
+    /// `poll_transmit_body_b` while Open: §12.3's packet-number check, then `poll_open_b` (split from it for the
+    /// rlimit). `o` is the connection `poll_transmit` was called on; only `now` and `polled` have moved since.
+    #[verifier::spinoff_prover]
+    fn poll_live_b(&mut self, Ghost(n0): Ghost<u64>, Ghost(o): Ghost<Connection>, Tracked(bud): Tracked<&mut Budget>) -> (r: Option<OutDatagram>)
+        requires
+            o.wf(),
+            o.settled(),
+            o.phase_spec() is Open,
+            *old(self) == (Connection { now: old(self).now, polled: old(self).polled, ..o }),
+            old(self).wf(),
+            old(self).settled(),
+            old(self).polled@.len() == 0,
+            o.now <= old(self).now,
+            n0 <= old(self).now,
+            old(bud).n() >= c_tx(),
+        ensures
+            final(self).wf(),
+            final(self).settled(),
+            final(self).out_log() == match r {
+                Some(d) => o.out_log().push(d@),
+                None => o.out_log(),
+            },
+            r matches Some(d) ==> transmit_ok(o, *final(self), d@),
+            final(self).polled().len() > 0 ==> r is Some,
+            r matches Some(d) ==> polled_placed(final(self).polled(), d@),
+            final(self).sent(PacketKind::Initial).inflight_spec().len() + final(self).sent(
+                PacketKind::Handshake,
+            ).inflight_spec().len() + final(self).sent(PacketKind::OneRtt).inflight_spec().len()
+                <= MAX_INFLIGHT,
+            // P2.
+            r matches Some(d) ==> initial_padded(d@),
+            // P3.
+            o.phase_spec() is Draining || o.phase_spec() is Closed ==> r is None,
+            r matches Some(d) ==> (o.phase_spec() is Closing ==> only_close(d@) && final(self).close_sent(
+                o,
+                out_datagram_len(d@),
+            )),
+            // P6.
+            r matches Some(d) ==> same_dcid(d@),
+            // P17.
+            r matches Some(d) ==> (o.mtu_failed_at(d@.path) ==> mtu_failed_frames(d@)),
+            // P12.
+            r matches Some(d) ==> final(self).responses_echoed(o, d@),
+            // §8.2.1: challenge data is what was drawn for the path.
+            r matches Some(d) ==> o.challenges_recorded(d@),
+            // P13.
+            r matches Some(d) ==> path_expanded(d@, o.budget_at(d@.path)),
+            // P14.
+            r matches Some(d) ==> final(self).dcid_unshared(d@),
+            // §12.3.
+            o.phase_spec() is Open ==> forall|k: PacketKind|
+                #[trigger] o.live(k) && o.sent(k).next_pn_spec() == PN_MAX ==> r is None
+                    && final(self).phase_spec() is Closed,
+            // A send moves no timer to `now` or before.
+            n0 < u64::MAX && o.timers_later(n0) ==> final(self).timers_later(n0),
+            // §13.2.1: nothing more to send, so no ACK that could go is due.
+            r is None ==> final(self).acks_later(n0),
+            // The nonce's domain (3e `protect_ok`): every packet number is below 2^62 - 1.
+            r matches Some(d) ==> forall|i: int|
+                0 <= i < d@.packets.len() ==> (#[trigger] d@.packets[i]).pn < PN_MAX,
+            final(self).crypto_kept(o),
+            drained_kept(*final(self), o),
+            old(bud).n() - final(bud).n() <= c_tx(),
+            final(self).budgeted() == o.budgeted(),
+            Connection::streams_tx(o, *final(self)),
+    {
+        proof { reveal(parts::wf_streams); reveal(parts::wf_parts); }
         //= https://www.rfc-editor.org/rfc/rfc9000#section-12.3
         //# If the packet number for sending
         //# reaches 2^62-1, the sender MUST close the connection without sending
@@ -1840,7 +1895,7 @@ impl Connection {
             self.bury_streams();
             proof {
                 Connection::lemma_streams_conn(cs, *self);
-                Connection::lemma_stx_cut(*old(self), *self);
+                Connection::lemma_stx_cut(o, *self);
             }
             return None;
         }
@@ -1857,9 +1912,95 @@ impl Connection {
             assert(self.tx_kept(o));
         }
         let ghost c = *self;
-        proof { Connection::lemma_stx_cut(*old(self), c); }
+        proof { Connection::lemma_stx_cut(o, c); }
         let r = self.poll_open_b(Ghost(n0), Ghost(o), Tracked(bud));
-        proof { Connection::lemma_stx_trans(*old(self), c, *self); }
+        proof {
+            Connection::lemma_stx_trans(o, c, *self);
+        }
+        r
+    }
+
+    /// `poll_transmit_body_b` while Closing: the CONNECTION_CLOSE datagram (split from it for the rlimit). `o` is the
+    /// connection `poll_transmit` was called on; only `now` and `polled` have moved since.
+    #[verifier::spinoff_prover]
+    fn poll_closing_b(&mut self, Ghost(n0): Ghost<u64>, Ghost(o): Ghost<Connection>) -> (r: Option<OutDatagram>)
+        requires
+            o.wf(),
+            o.settled(),
+            o.phase_spec() is Closing,
+            *old(self) == (Connection { now: old(self).now, polled: old(self).polled, ..o }),
+            old(self).wf(),
+            old(self).settled(),
+            old(self).polled@.len() == 0,
+            old(self).tx_kept(o),
+            o.now <= old(self).now,
+            n0 <= old(self).now,
+        ensures
+            final(self).wf(),
+            final(self).settled(),
+            final(self).out_log() == match r {
+                Some(d) => o.out_log().push(d@),
+                None => o.out_log(),
+            },
+            r matches Some(d) ==> transmit_ok(o, *final(self), d@),
+            final(self).polled().len() > 0 ==> r is Some,
+            r matches Some(d) ==> polled_placed(final(self).polled(), d@),
+            final(self).sent(PacketKind::Initial).inflight_spec().len() + final(self).sent(
+                PacketKind::Handshake,
+            ).inflight_spec().len() + final(self).sent(PacketKind::OneRtt).inflight_spec().len()
+                <= MAX_INFLIGHT,
+            // P2.
+            r matches Some(d) ==> initial_padded(d@),
+            // P3.
+            o.phase_spec() is Draining || o.phase_spec() is Closed ==> r is None,
+            r matches Some(d) ==> (o.phase_spec() is Closing ==> only_close(d@) && final(self).close_sent(
+                o,
+                out_datagram_len(d@),
+            )),
+            // P6.
+            r matches Some(d) ==> same_dcid(d@),
+            // P17.
+            r matches Some(d) ==> (o.mtu_failed_at(d@.path) ==> mtu_failed_frames(d@)),
+            // P12.
+            r matches Some(d) ==> final(self).responses_echoed(o, d@),
+            // §8.2.1: challenge data is what was drawn for the path.
+            r matches Some(d) ==> o.challenges_recorded(d@),
+            // P13.
+            // P14.
+            r matches Some(d) ==> final(self).dcid_unshared(d@),
+            // §12.3.
+            o.phase_spec() is Open ==> forall|k: PacketKind|
+                #[trigger] o.live(k) && o.sent(k).next_pn_spec() == PN_MAX ==> r is None
+                    && final(self).phase_spec() is Closed,
+            // A send moves no timer to `now` or before.
+            n0 < u64::MAX && o.timers_later(n0) ==> final(self).timers_later(n0),
+            // §13.2.1: nothing more to send, so no ACK that could go is due.
+            r is None ==> final(self).acks_later(n0),
+            // The nonce's domain (3e `protect_ok`): every packet number is below 2^62 - 1.
+            r matches Some(d) ==> forall|i: int|
+                0 <= i < d@.packets.len() ==> (#[trigger] d@.packets[i]).pn < PN_MAX,
+            final(self).crypto_kept(o),
+            drained_kept(*final(self), o),
+            final(self).budgeted() == o.budgeted(),
+            Connection::streams_tx(o, *final(self)),
+    {
+        proof { reveal(parts::wf_parts); reveal(Connection::path_rules); }
+        let r = self.build_close(Ghost(o));
+        proof {
+            assert(self.polled().len() == 0);
+            Connection::lemma_stx_cut(o, *self);
+            if r is Some {
+                lemma_only_close(r->0@);
+                lemma_transmit_pn_max(o, *self, r->0@);
+            }
+            if n0 < u64::MAX && o.timers_later(n0) && !(self.lc.phase_spec() is Closed) {
+                assert(self.pto_spec() == o.pto_spec());
+                assert forall|q: PathId| #[trigger] self.paths.has(q) && timed(self.paths.path(q)) implies n0 < expiry(self.paths.path(q), self.pto_spec()) by {
+                    assert(self.paths.path(q).challenge == o.paths.path(q).challenge);
+                    assert(o.paths.has(q) && timed(o.paths.path(q)));
+                }
+            }
+        }
         r
     }
 }

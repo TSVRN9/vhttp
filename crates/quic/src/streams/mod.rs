@@ -87,9 +87,13 @@ mod poll;
 pub use poll::*;
 mod recv;
 mod release;
+mod take;
+mod evq;
 // `c_release`, for conn's budgets.
 #[allow(unused_imports)]
 pub use release::*;
+pub use take::*;
+pub use evq::*;
 mod send;
 mod test_support;
 
@@ -353,6 +357,16 @@ pub open spec fn rx_trace_after(s0: Streams, f: SpecFrame, r: Result<(), u64>, j
     }
 }
 
+/// EVCAP-R2b: what a STOP_SENDING adds to its stream's receive trace: `PeerStop` when it freshly reset a peer
+/// bidirectional stream's sending part, whose `StopSending` event then waits for the application on the receiving part.
+pub open spec fn stop_ins(s0: Streams, s1: Streams, f: SpecFrame, j: u64) -> Seq<SpecRecvIn> {
+    if f is StopSending && frame_stream_id(f) == Some(j) && j % 4 == 0 && s1.send_reset(j) && !s0.send_reset(j) {
+        seq![SpecRecvIn::PeerStop]
+    } else {
+        Seq::empty()
+    }
+}
+
 /// The events one successful frame pushes: the new receive events of its stream, or one
 /// `StopSending` when the peer's STOP_SENDING freshly reset our sending part.
 pub open spec fn frame_events(s0: Streams, s1: Streams, f: SpecFrame) -> Seq<SpecStreamEvent> {
@@ -420,7 +434,7 @@ pub open spec fn post_rest(
     // trace, and no other stream's trace changes.
     &&& r is Err ==> ev1 == ev0
     &&& r is Ok ==> ev1 == ev0 + frame_events(s0, s1, f)
-    &&& forall|j: u64| #[trigger] s1.rx_trace(j) == rx_trace_after(s0, f, r, j)
+    &&& forall|j: u64| #[trigger] s1.rx_trace(j) == rx_trace_after(s0, f, r, j) + stop_ins(s0, s1, f, j)
     // Removal and reset records only grow, and only for the frame's stream.
     &&& forall|j: u64| #[trigger] s0.is_removed(j) ==> s1.is_removed(j)
     &&& forall|j: u64| #[trigger]
@@ -973,7 +987,7 @@ proof fn lemma_tx_gained_same(s0: Streams, s1: Streams, new: Seq<SpecFrame>)
 
 // ---- Sums over the entries ----
 
-/// A node's weight in D13's measure: more than a queued id's term (`1 + recv_pending`, at most a window plus one), so
+/// A node's weight in D13's measure: more than a queued id's term (one, EVCAP-R4; at most a window plus one before), so
 /// a reset that queues its part's slot lowers the measure.
 pub open spec fn kw() -> int {
     MAX_RECV_WINDOW as int + 2
@@ -1025,13 +1039,13 @@ proof fn lemma_wt(r1: nat, t1: nat, r2: nat, t2: nat)
     }
 }
 
-/// Per-entry quantities: 0 counted, 1 retired, 2 buffered, 3 physically buffered; 4 + k is 1
+/// Per-entry quantities: 0 counted, 1 credited (retired less the bytes queued for the application, H34F-R15), 2 buffered, 3 physically buffered; 4 + k is 1
 /// for a stream of type k; on the sending part, 8 bytes sent (`sent_end`), 9 its reservation (the
 /// send queue's, `held_spec`, plus its teardown slot's window, `res_of(td_window())`, D10 (e)), 10 its
 /// queue's buffers' capacity (`capacity_spec`), 11 its nodes, those in its sets weighing twice, each `kw()`
 /// (D13's measure: a move to the slot halves them).
 spec fn val(e: Entry, q: int) -> int {
-    if q >= 8 {
+    if 8 <= q <= 11 {
         match e.send {
             Some(p) => if q == 8 {
                 p.sent_end_spec() as int
@@ -1057,7 +1071,7 @@ spec fn val_rx(e: Entry, q: int) -> int {
         }
     } else if q == 1 {
         match e.recv {
-            Some(r) => retired(r.rfc()) as int,
+            Some(r) => credited(r.rfc()) as int,
             None => 0,
         }
     } else if q == 2 {
@@ -1068,6 +1082,11 @@ spec fn val_rx(e: Entry, q: int) -> int {
     } else if q == 3 {
         match e.recv {
             Some(r) => r.buffered_phys() as int,
+            None => 0,
+        }
+    } else if q == 12 {
+        match e.recv {
+            Some(r) => unpolled(r.rfc()) as int,
             None => 0,
         }
     } else if (e.id % 4) as int == q - 4 {
@@ -1295,7 +1314,9 @@ proof fn lemma_sum_kind_nonneg(s: Seq<Entry>, q: int)
 spec fn terms_ok(e: Entry) -> bool {
     &&& 0 <= val(e, 2)
     &&& 0 <= val(e, 3) <= val(e, 2) + 2 * PAGE
-    &&& val(e, 2) <= val(e, 0) - val(e, 1)
+    // H34F-R15: the bytes delivered and not yet polled still hold their credit, beside the buffered ones.
+    &&& 0 <= val(e, 12)
+    &&& val(e, 2) + val(e, 12) <= val(e, 0) - val(e, 1)
     &&& 0 <= val(e, 1) <= val(e, 0)
 }
 
@@ -1305,7 +1326,8 @@ proof fn lemma_sum_bounds(s: Seq<Entry>)
     ensures
         0 <= sum(s, 2),
         0 <= sum(s, 3) <= sum(s, 2) + 2 * PAGE * s.len(),
-        sum(s, 2) <= sum(s, 0) - sum(s, 1),
+        0 <= sum(s, 12),
+        sum(s, 2) + sum(s, 12) <= sum(s, 0) - sum(s, 1),
         0 <= sum(s, 1) <= sum(s, 0),
     decreases s.len(),
 {
@@ -1316,6 +1338,10 @@ proof fn lemma_sum_bounds(s: Seq<Entry>)
         }
         lemma_sum_bounds(p);
         assert(terms_ok(s[s.len() - 1]));
+        assert(2 * PAGE * s.len() == 2 * PAGE * p.len() + 2 * PAGE) by (nonlinear_arith)
+            requires
+                s.len() == p.len() + 1,
+        ;
     }
 }
 
@@ -1349,6 +1375,8 @@ proof fn lemma_terms(e: Entry, rxb: u64, rxu: u64)
     if let Some(r) = e.recv {
         r.lemma_wf();
         lemma_retired_le_counted(r.id_spec(), r.window_spec(), r.trace());
+        lemma_recv_inv(r.id_spec(), r.window_spec(), r.trace());
+        lemma_polled_split(r.id_spec(), r.rfc());
     }
 }
 
@@ -1385,9 +1413,10 @@ spec fn entries_ok(
             && (resets.contains_key(s[k].id) ==> p.reset_spec() is Some))
 }
 
-/// A removed stream's receiving part: terminal, without error.
+/// A removed stream's receiving part: terminal, without error, every event taken by the application (EVCAP-R3), its
+/// `StopSending` event too (EVCAP-R2b).
 spec fn removed_ok(s: SpecRecv) -> bool {
-    terminal(s.state) && s.err is None
+    terminal(s.state) && s.err is None && s.taken == s.events.len() && !s.stop_ev
 }
 
 /// The recorded traces: one per peer stream opened, each removed stream's terminal, and every
@@ -1731,95 +1760,114 @@ proof fn lemma_qinv_facts(s: Seq<Entry>, qv: Seq<u64>)
     reveal(qinv);
 }
 
-/// `1 + recv_pending` of each queued id's receiving part, summed: what deliveries work off (D13's measure).
-spec fn qm(f: spec_fn(u64) -> nat, qv: Seq<u64>) -> nat
-    decreases qv.len(),
+/// `f` at each entry's id, summed: the receiving parts' delivery weights (`rx_wt`, D13's measure, EVCAP-R4).
+spec fn ew(f: spec_fn(u64) -> nat, a: Seq<Entry>) -> nat
+    decreases a.len(),
 {
-    if qv.len() == 0 {
+    if a.len() == 0 {
         0
     } else {
-        qm(f, qv.drop_last()) + f(qv.last())
+        ew(f, a.drop_last()) + f(a.last().id)
     }
 }
 
-proof fn lemma_qm_push(f: spec_fn(u64) -> nat, qv: Seq<u64>, x: u64)
-    ensures
-        qm(f, qv.push(x)) == qm(f, qv) + f(x),
-{
-    assert(qv.push(x).drop_last() =~= qv);
+/// The same ids in the same places.
+spec fn same_ids(a: Seq<Entry>, b: Seq<Entry>) -> bool {
+    &&& b.len() == a.len()
+    &&& forall|k: int| 0 <= k < a.len() ==> #[trigger] b[k].id == a[k].id
 }
 
-proof fn lemma_qm_first(f: spec_fn(u64) -> nat, qv: Seq<u64>)
+/// `ew` reads `f` only at the entries' ids, in place.
+proof fn lemma_ew_ext(f: spec_fn(u64) -> nat, g: spec_fn(u64) -> nat, a: Seq<Entry>, b: Seq<Entry>)
     requires
-        qv.len() > 0,
+        same_ids(a, b),
+        forall|k: int| 0 <= k < a.len() ==> f(#[trigger] a[k].id) == g(a[k].id),
     ensures
-        qm(f, qv) == f(qv[0]) + qm(f, qv.drop_first()),
-    decreases qv.len(),
+        ew(f, a) == ew(g, b),
+    decreases a.len(),
 {
-    if qv.len() > 1 {
-        lemma_qm_first(f, qv.drop_last());
-        assert(qv.drop_last().drop_first() =~= qv.drop_first().drop_last());
-        assert(qv.drop_first().last() == qv.last());
+    if a.len() > 0 {
+        let pa = a.drop_last();
+        let pb = b.drop_last();
+        assert forall|k: int| 0 <= k < pa.len() implies f(#[trigger] pa[k].id) == g(pa[k].id) by {
+            assert(pa[k] == a[k]);
+        }
+        assert forall|k: int| 0 <= k < pa.len() implies #[trigger] pb[k].id == pa[k].id by {
+            assert(pa[k] == a[k] && pb[k] == b[k]);
+        }
+        lemma_ew_ext(f, g, pa, pb);
+        assert(a.last() == a[a.len() - 1] && b.last() == b[b.len() - 1]);
+    }
+}
+
+/// `ew` with entry `i` at `f`'s value `v` instead of `f(a[i].id)`, the rest in place: the sum moves by the difference.
+proof fn lemma_ew_one(f: spec_fn(u64) -> nat, g: spec_fn(u64) -> nat, a: Seq<Entry>, b: Seq<Entry>, i: int)
+    requires
+        same_ids(a, b),
+        0 <= i < a.len(),
+        forall|k: int| 0 <= k < a.len() && k != i ==> f(#[trigger] a[k].id) == g(a[k].id),
+    ensures
+        ew(g, b) + f(a[i].id) == ew(f, a) + g(a[i].id),
+    decreases a.len(),
+{
+    let pa = a.drop_last();
+    let pb = b.drop_last();
+    assert forall|k: int| 0 <= k < pa.len() implies #[trigger] pb[k].id == pa[k].id by {
+        assert(pa[k] == a[k] && pb[k] == b[k]);
+    }
+    assert(a.last() == a[a.len() - 1] && b.last() == b[b.len() - 1]);
+    if i == a.len() - 1 {
+        assert forall|k: int| 0 <= k < pa.len() implies f(#[trigger] pa[k].id) == g(pa[k].id) by {
+            assert(pa[k] == a[k]);
+        }
+        lemma_ew_ext(f, g, pa, pb);
     } else {
-        assert(qv.drop_first() =~= Seq::<u64>::empty());
-        assert(qv.drop_last() =~= Seq::<u64>::empty());
+        assert forall|k: int| 0 <= k < pa.len() && k != i implies f(#[trigger] pa[k].id) == g(pa[k].id) by {
+            assert(pa[k] == a[k]);
+        }
+        assert(pa[i] == a[i]);
+        lemma_ew_one(f, g, pa, pb, i);
     }
 }
 
-/// `qm` reads `f` only at the ids queued.
-proof fn lemma_qm_ext(f: spec_fn(u64) -> nat, g: spec_fn(u64) -> nat, qv: Seq<u64>)
+/// Entry `i` removed: `ew` loses its term.
+proof fn lemma_ew_remove(f: spec_fn(u64) -> nat, a: Seq<Entry>, i: int)
     requires
-        forall|k: int| 0 <= k < qv.len() ==> f(#[trigger] qv[k]) == g(qv[k]),
+        0 <= i < a.len(),
     ensures
-        qm(f, qv) == qm(g, qv),
-    decreases qv.len(),
+        ew(f, a.remove(i)) + f(a[i].id) == ew(f, a),
+    decreases a.len(),
 {
-    if qv.len() > 0 {
-        let p = qv.drop_last();
-        assert forall|k: int| 0 <= k < p.len() implies f(#[trigger] p[k]) == g(p[k]) by {
-            assert(p[k] == qv[k]);
-        }
-        lemma_qm_ext(f, g, p);
-        assert(f(qv.last()) == g(qv[qv.len() - 1]));
+    let p = a.drop_last();
+    assert(a.last() == a[a.len() - 1]);
+    if i == a.len() - 1 {
+        assert(a.remove(i) =~= p);
+    } else {
+        lemma_ew_remove(f, p, i);
+        assert(a.remove(i).drop_last() =~= p.remove(i));
+        assert(a.remove(i).last() == a.last());
+        assert(p[i] == a[i]);
     }
 }
 
-proof fn lemma_qm_bound(f: spec_fn(u64) -> nat, qv: Seq<u64>, b: nat)
+/// Every term at most `b`: the sum at most `len * b`.
+proof fn lemma_ew_bound(f: spec_fn(u64) -> nat, a: Seq<Entry>, b: nat)
     requires
-        forall|k: int| 0 <= k < qv.len() ==> f(#[trigger] qv[k]) <= b,
+        forall|k: int| 0 <= k < a.len() ==> f(#[trigger] a[k].id) <= b,
     ensures
-        qm(f, qv) <= qv.len() * b,
-    decreases qv.len(),
+        ew(f, a) <= a.len() * b,
+    decreases a.len(),
 {
-    if qv.len() > 0 {
-        let p = qv.drop_last();
-        assert forall|k: int| 0 <= k < p.len() implies f(#[trigger] p[k]) <= b by {
-            assert(p[k] == qv[k]);
+    if a.len() > 0 {
+        let p = a.drop_last();
+        assert forall|k: int| 0 <= k < p.len() implies f(#[trigger] p[k].id) <= b by {
+            assert(p[k] == a[k]);
         }
-        lemma_qm_bound(f, p, b);
-        assert(f(qv.last()) <= b) by {
-            assert(qv.last() == qv[qv.len() - 1]);
+        lemma_ew_bound(f, p, b);
+        assert(f(a.last().id) <= b) by {
+            assert(a.last() == a[a.len() - 1]);
         }
         assert((p.len() + 1) * b == p.len() * b + b) by (nonlinear_arith);
-    }
-}
-
-proof fn lemma_qm_pos(f: spec_fn(u64) -> nat, qv: Seq<u64>)
-    requires
-        forall|k: int| 0 <= k < qv.len() ==> f(#[trigger] qv[k]) >= 1,
-    ensures
-        qm(f, qv) >= qv.len(),
-    decreases qv.len(),
-{
-    if qv.len() > 0 {
-        let p = qv.drop_last();
-        assert forall|k: int| 0 <= k < p.len() implies f(#[trigger] p[k]) >= 1 by {
-            assert(p[k] == qv[k]);
-        }
-        lemma_qm_pos(f, p);
-        assert(f(qv.last()) >= 1) by {
-            assert(qv.last() == qv[qv.len() - 1]);
-        }
     }
 }
 
@@ -2158,7 +2206,8 @@ pub struct Streams {
     ids: StreamIds,
     /// The open streams' entries, on `byteq::avl` keyed by stream id (9b4 OD4, scaffold QS-1).
     entries: EntryMap,
-    /// Our MAX_DATA: `consumed` is Σ retired over every stream, removed ones included.
+    /// Our MAX_DATA: `consumed` is Σ credited over every stream, removed ones included (H34F-R15: a byte's credit
+    /// returns once the application takes it).
     conn_recv: RecvCredit,
     /// Σ counted (final size, else high-water mark) over every stream, removed ones included.
     conn_counted: u64,
@@ -2190,7 +2239,7 @@ pub struct Streams {
     /// H34-R1: the peer streams the application released (`release`): their credit may return once both parts are
     /// terminal. Only `release` grows it; `wf_rel` ties it to the entries' flags and `removed`.
     released: Ghost<Set<u64>>,
-    /// Σ counted (which equals Σ retired) over the removed streams.
+    /// Σ counted (which equals Σ credited: a removed stream is terminal with nothing queued) over the removed streams.
     gone: Ghost<nat>,
     /// Σ bytes sent (`sent_end`) over the removed entries.
     tx_gone: Ghost<nat>,
@@ -2405,6 +2454,11 @@ impl Streams {
         sum(self.entries@, 3)
     }
 
+    /// Σ `unpolled` over the receiving parts: the bytes in the connection's queued `Data` events (H34F-R15).
+    pub closed spec fn rx_unpolled(&self) -> int {
+        sum(self.entries@, 12)
+    }
+
     /// The conjunction of the opaque parts (design §8.1, form C): a fn that needs a part's body reveals it.
     pub open(self) spec fn wf(&self) -> bool {
         &&& wf_limits(
@@ -2434,15 +2488,17 @@ impl Streams {
         &&& self.entries.wf()
     }
 
-    /// The per-id term of `rx_backlog`.
-    spec fn qterm(&self) -> spec_fn(u64) -> nat {
-        |id: u64| 1 + recv_pending(self.rx_spec(id))
+    /// The per-id term of `rx_backlog`: the receiving part's delivery weight.
+    spec fn rxw(&self) -> spec_fn(u64) -> nat {
+        |id: u64| rx_wt(self.rx_spec(id))
     }
 
-    /// D13's STREAM backlog measure: per queued stream, one plus its bytes past delivery up to the
-    /// largest received offset. Each `deliver_some` lowers it while the queue is non-empty.
+    /// D13's STREAM backlog measure (EVCAP-R4): one per queued stream, and every entry's delivery weight (`rx_wt`: its
+    /// bytes past delivery twice, a FIN left, its events queued for the application). Each `deliver_some` lowers it
+    /// while the queue is non-empty (it pops the head, whose delivery leaves it gated and not queued); taking an event
+    /// (`on_polled`) pays for the stream's return to the queue.
     pub closed spec fn rx_backlog(&self) -> nat {
-        qm(self.qterm(), self.q@)
+        self.q@.len() + ew(self.rxw(), self.entries@)
     }
 
     /// The sending parts' nodes, those in their sets weighing twice: `deliver_some`'s reaping and the closing
@@ -2495,35 +2551,31 @@ impl Streams {
         self.q.len() > 0
     }
 
-    /// The queue's bound: `IDQ_CAP` streams of at most a window each.
+    /// The backlog's bound: `IDQ_CAP` queued streams, and per entry at most two windows and three.
     pub proof fn lemma_rx_backlog(&self)
         requires
             self.wf(),
         ensures
-            self.rx_backlog() <= IDQ_CAP * (MAX_RECV_WINDOW + 1),
+            self.rx_backlog() <= IDQ_CAP * (2 * MAX_RECV_WINDOW + 4),
             self.stream_backlog_spec() ==> self.rx_backlog() > 0,
     {
         reveal(wf_limits);
         reveal(wf_flow);
         reveal(wf_send_buf);
-    reveal(wf_entries);
-        let qv = self.q@;
-        lemma_queue_ok(self.entries@, self.q);
-        lemma_qinv_facts(self.entries@, qv);
-        assert forall|k: int| 0 <= k < qv.len() implies (self.qterm())(#[trigger] qv[k]) <= MAX_RECV_WINDOW + 1 by {
-            let id = qv[k];
-            assert(qd(self.entries@, id));
-            let i = choose|i: int| 0 <= i < self.entries@.len() && (#[trigger] self.entries@[i]).id == id
-                && self.entries@[i].queued;
-            lemma_qterm_le(*self, i);
+        reveal(wf_entries);
+        let a = self.entries@;
+        let b = (2 * MAX_RECV_WINDOW + 3) as nat;
+        lemma_queue_ok(a, self.q);
+        assert forall|k: int| 0 <= k < a.len() implies (self.rxw())(#[trigger] a[k].id) <= b by {
+            lemma_rxw_le(*self, k);
         }
-        lemma_qm_bound(self.qterm(), qv, (MAX_RECV_WINDOW + 1) as nat);
-        assert forall|k: int| 0 <= k < qv.len() implies (self.qterm())(#[trigger] qv[k]) >= 1 by {}
-        lemma_qm_pos(self.qterm(), qv);
+        lemma_ew_bound(self.rxw(), a, b);
         self.q.lemma_len();
-        assert(qv.len() * (MAX_RECV_WINDOW + 1) <= IDQ_CAP * (MAX_RECV_WINDOW + 1)) by (nonlinear_arith)
+        lemma_entries_bound(*self);
+        assert(IDQ_CAP == max_entries()) by (compute_only);
+        assert(a.len() * b <= IDQ_CAP * b) by (nonlinear_arith)
             requires
-                qv.len() <= IDQ_CAP,
+                a.len() <= IDQ_CAP,
         ;
     }
 
@@ -2533,7 +2585,7 @@ impl Streams {
         requires
             self.wf(),
         ensures
-            self.measure() <= IDQ_CAP * (MAX_RECV_WINDOW + 1) + max_entries() * (2058 * kw()),
+            self.measure() <= IDQ_CAP * (2 * MAX_RECV_WINDOW + 4) + max_entries() * (2058 * kw()),
             self.stream_backlog_spec() ==> self.measure() > 0,
             self.td_weight() <= self.measure(),
     {
@@ -2579,6 +2631,12 @@ impl Streams {
             0 <= self.rx_buffered_phys() <= self.rx_buffered() + 2 * PAGE * self.live_streams(),
             self.rx_buffered() <= self.conn_counted_spec() - self.conn_recv_spec().consumed_spec(),
             self.rx_buffered_phys() <= self.conn_recv_spec().limit_spec() + 2 * PAGE * self.live_streams(),
+            // H34F-R15: the bytes queued in `Data` events still hold their credit, so the ring pages and those
+            // events' payloads together stay within the window plus two pages per stream (T7).
+            0 <= self.rx_unpolled(),
+            self.rx_buffered() + self.rx_unpolled() <= self.conn_counted_spec() - self.conn_recv_spec().consumed_spec(),
+            self.rx_buffered_phys() + self.rx_unpolled() <= self.conn_recv_spec().limit_spec() + 2 * PAGE
+                * self.live_streams(),
             // Live peer streams: at most our initial limit (binding obligation 1).
             forall|b: bool|
                 0 <= #[trigger] self.live_peer_streams(b) <= self.init_max_streams(b)
@@ -3178,8 +3236,8 @@ proof fn lemma_head_ok(s0: Streams, i: int, e1: Entry, ne: Entry)
     }
 }
 
-/// `deliver_some`'s step on the queue's head, entry `i` (now `ne`): its term leaves the queue, or comes back with
-/// fewer bytes pending or a lighter sending part; the other ids' terms are unchanged. `measure` falls.
+/// `deliver_some`'s step on the queue's head, entry `i` (now `ne`): its id leaves the queue, or comes back with a
+/// lighter receiving part or sending part; no entry's delivery weight rises. `measure` falls.
 proof fn lemma_head_measure(s0: Streams, s1: Streams, i: int, ne: Entry)
     requires
         s0.wf(),
@@ -3194,9 +3252,9 @@ proof fn lemma_head_measure(s0: Streams, s1: Streams, i: int, ne: Entry)
         } else {
             s0.q@.drop_first()
         }),
-        recv_pending(s1.rx_spec(ne.id)) <= recv_pending(s0.rx_spec(ne.id)),
+        rx_wt(s1.rx_spec(ne.id)) <= rx_wt(s0.rx_spec(ne.id)),
         val(ne, 11) <= val(s0.entries@[i], 11),
-        ne.queued ==> recv_pending(s1.rx_spec(ne.id)) < recv_pending(s0.rx_spec(ne.id)) || val(ne, 11) < val(
+        ne.queued ==> rx_wt(s1.rx_spec(ne.id)) < rx_wt(s0.rx_spec(ne.id)) || val(ne, 11) < val(
             s0.entries@[i],
             11,
         ),
@@ -3207,81 +3265,45 @@ proof fn lemma_head_measure(s0: Streams, s1: Streams, i: int, ne: Entry)
     reveal(wf_flow);
     reveal(wf_send_buf);
     reveal(wf_entries);
-    let qv = s0.q@;
-    let x = ne.id;
-    let rest = qv.drop_first();
-    lemma_queue_ok(s0.entries@, s0.q);
-    lemma_qinv_facts(s0.entries@, qv);
-    lemma_qm_first(s0.qterm(), qv);
-    assert forall|k: int| 0 <= k < rest.len() implies (s1.qterm())(#[trigger] rest[k]) == (s0.qterm())(rest[k]) by {
-        assert(rest[k] == qv[k + 1]);
-        assert(qv[k + 1] != qv[0]);
+    let a = s0.entries@;
+    let t = s1.entries@;
+    assert(ids_distinct(a));
+    assert forall|k: int| 0 <= k < a.len() implies #[trigger] t[k].id == a[k].id by {}
+    assert forall|k: int| 0 <= k < a.len() && k != i implies (s0.rxw())(#[trigger] a[k].id) == (s1.rxw())(a[k].id) by {
+        assert(a[k].id != a[i].id);
     }
-    lemma_qm_ext(s1.qterm(), s0.qterm(), rest);
-    if ne.queued {
-        lemma_qm_push(s1.qterm(), rest, x);
-    }
-    lemma_sum_update(s0.entries@, i, ne, 11);
-    lemma_sum_w_nonneg(s0.entries@);
-    lemma_sum_w_nonneg(s1.entries@);
+    lemma_ew_one(s0.rxw(), s1.rxw(), a, t, i);
+    lemma_sum_update(a, i, ne, 11);
+    lemma_sum_w_nonneg(a);
+    lemma_sum_w_nonneg(t);
 }
 
-/// The queue's head `x` popped, its receiving part the only one changed: `rx_backlog` falls (by the head's term when
-/// it leaves, by the bytes delivered when it is re-queued).
-proof fn lemma_pop_measure(s0: Streams, s1: Streams, x: u64)
-    requires
-        s0.wf(),
-        s0.q@.len() > 0,
-        s0.q@[0] == x,
-        forall|j: u64| j != x ==> #[trigger] s1.rx_spec(j) == s0.rx_spec(j),
-        s1.q@ == s0.q@.drop_first() || (s1.q@ == s0.q@.drop_first().push(x) && recv_pending(s1.rx_spec(x))
-            < recv_pending(s0.rx_spec(x))),
-    ensures
-        s1.rx_backlog() < s0.rx_backlog(),
-{
-    reveal(wf_limits);
-    reveal(wf_flow);
-    reveal(wf_send_buf);
-    reveal(wf_entries);
-    let qv = s0.q@;
-    let rest = qv.drop_first();
-    lemma_queue_ok(s0.entries@, s0.q);
-    lemma_qinv_facts(s0.entries@, qv);
-    lemma_qm_first(s0.qterm(), qv);
-    assert forall|k: int| 0 <= k < rest.len() implies (s1.qterm())(#[trigger] rest[k]) == (s0.qterm())(rest[k]) by {
-        assert(rest[k] == qv[k + 1]);
-        assert(qv[k + 1] != qv[0]);
-    }
-    lemma_qm_ext(s1.qterm(), s0.qterm(), rest);
-    if s1.q@ != rest {
-        lemma_qm_push(s1.qterm(), rest, x);
-    }
-}
-
-/// Same queue, same receiving parts: same `rx_backlog`.
+/// Same queue, same ids in place, same receiving parts: same `rx_backlog`.
 proof fn lemma_backlog_same(s0: Streams, s1: Streams)
     requires
         s1.q@ == s0.q@,
         s1.rx_bidi == s0.rx_bidi,
         s1.rx_uni == s0.rx_uni,
         forall|j: u64| #[trigger] s1.rx_trace(j) == s0.rx_trace(j),
+        same_ids(s0.entries@, s1.entries@),
     ensures
         s1.rx_backlog() == s0.rx_backlog(),
 {
-    let qv = s0.q@;
-    assert forall|k: int| 0 <= k < qv.len() implies (s1.qterm())(#[trigger] qv[k]) == (s0.qterm())(qv[k]) by {
-        assert(s1.rx_trace(qv[k]) == s0.rx_trace(qv[k]));
+    let a = s0.entries@;
+    assert forall|k: int| 0 <= k < a.len() implies (s0.rxw())(#[trigger] a[k].id) == (s1.rxw())(a[k].id) by {
+        assert(s1.rx_trace(a[k].id) == s0.rx_trace(a[k].id));
     }
-    lemma_qm_ext(s1.qterm(), s0.qterm(), qv);
+    lemma_ew_ext(s0.rxw(), s1.rxw(), a, s1.entries@);
 }
 
-/// Same queue, receiving parts and teardown weight: same `measure` (CIFM-R1: the frame handlers' no-rise facts).
+/// Same queue, ids, receiving parts and teardown weight: same `measure` (CIFM-R1: the frame handlers' no-rise facts).
 proof fn lemma_measure_td(s0: Streams, s1: Streams)
     requires
         s1.q@ == s0.q@,
         s1.rx_bidi == s0.rx_bidi,
         s1.rx_uni == s0.rx_uni,
         forall|j: u64| #[trigger] s1.rx_trace(j) == s0.rx_trace(j),
+        same_ids(s0.entries@, s1.entries@),
         s1.td_weight() == s0.td_weight(),
     ensures
         s1.measure() == s0.measure(),
@@ -3309,6 +3331,7 @@ proof fn lemma_measure_ent(s0: Streams, s1: Streams)
 proof fn lemma_send_swap_measure(s0: Streams, s1: Streams, i: int, ne: Entry)
     requires
         0 <= i < s0.entries@.len(),
+        ne.id == s0.entries@[i].id,
         s1.entries@ == s0.entries@.update(i, ne),
         s1.q@ == s0.q@,
         s1.rx_bidi == s0.rx_bidi,
@@ -3320,6 +3343,7 @@ proof fn lemma_send_swap_measure(s0: Streams, s1: Streams, i: int, ne: Entry)
     ensures
         s1.measure() <= s0.measure(),
 {
+    assert forall|k: int| 0 <= k < s0.entries@.len() implies #[trigger] s1.entries@[k].id == s0.entries@[k].id by {}
     lemma_backlog_same(s0, s1);
     lemma_sum_update(s0.entries@, i, ne, 11);
     lemma_sum_w_nonneg(s1.entries@);
@@ -3329,19 +3353,20 @@ proof fn lemma_send_swap_measure(s0: Streams, s1: Streams, i: int, ne: Entry)
     }
 }
 
-/// Same queue, the same bytes past delivery on every receiving part: same `rx_backlog`.
+/// Same queue, ids in place, and the same delivery weight on every receiving part: same `rx_backlog`.
 proof fn lemma_backlog_pending(s0: Streams, s1: Streams)
     requires
         s1.q@ == s0.q@,
-        forall|j: u64| #[trigger] recv_pending(s1.rx_spec(j)) == recv_pending(s0.rx_spec(j)),
+        same_ids(s0.entries@, s1.entries@),
+        forall|j: u64| #[trigger] rx_wt(s1.rx_spec(j)) == rx_wt(s0.rx_spec(j)),
     ensures
         s1.rx_backlog() == s0.rx_backlog(),
 {
-    let qv = s0.q@;
-    assert forall|k: int| 0 <= k < qv.len() implies (s1.qterm())(#[trigger] qv[k]) == (s0.qterm())(qv[k]) by {
-        assert(recv_pending(s1.rx_spec(qv[k])) == recv_pending(s0.rx_spec(qv[k])));
+    let a = s0.entries@;
+    assert forall|k: int| 0 <= k < a.len() implies (s0.rxw())(#[trigger] a[k].id) == (s1.rxw())(a[k].id) by {
+        assert(rx_wt(s1.rx_spec(a[k].id)) == rx_wt(s0.rx_spec(a[k].id)));
     }
-    lemma_qm_ext(s1.qterm(), s0.qterm(), qv);
+    lemma_ew_ext(s0.rxw(), s1.rxw(), a, s1.entries@);
 }
 
 /// A step on entry `i`'s sending part that may fill its slot (a reset; `ne` after it, queued now if `enq`): the queue
@@ -3351,7 +3376,9 @@ proof fn lemma_reset_enqueue(s0: Streams, i: int, ne: Entry, enq: bool)
         s0.wf(),
         0 <= i < s0.entries@.len(),
         ne.id == s0.entries@[i].id,
-        ne.recv == s0.entries@[i].recv,
+        // EVCAP-R2b: the receiving part as it was, or only its `StopSending` flag set (no delivery readiness change).
+        (ne.recv is Some) == (s0.entries@[i].recv is Some),
+        eready(ne) ==> eready(s0.entries@[i]),
         etd(s0.entries@[i]) ==> etd(ne),
         enq == (!s0.entries@[i].queued && etd(ne)),
         ne.queued == (s0.entries@[i].queued || enq),
@@ -3413,13 +3440,96 @@ proof fn lemma_queue_step(s0: Streams, i: int, ne: Entry, q1: IdQueue)
     lemma_queue_ok(a.update(i, ne), q1);
 }
 
-/// A queued id's term is at most a window plus one: its receiving part's bytes past delivery, none without one.
-proof fn lemma_qterm_le(s: Streams, i: int)
+/// `gc`'s measure: the queue, the receiving parts and the sending weight as they were, and the entry it removed, if
+/// any, weighed nothing (terminal, every event taken; or our unidirectional stream, with no receiving part).
+proof fn lemma_gc_measure(s0: Streams, s1: Streams, i: int)
+    requires
+        s0.wf(),
+        0 <= i < s0.entries@.len(),
+        s1.q@ == s0.q@,
+        s1.rx_bidi == s0.rx_bidi,
+        s1.rx_uni == s0.rx_uni,
+        forall|j: u64| #[trigger] s1.rx_trace(j) == s0.rx_trace(j),
+        s1.td_weight() == s0.td_weight(),
+        s1.entries@ == s0.entries@ || (s1.entries@ == s0.entries@.remove(i) && (s0.entries@[i].recv matches Some(
+            r) ==> terminal(r.rfc().state) && recv_queued(r.rfc()).len() == 0)),
+    ensures
+        s1.measure() == s0.measure(),
+{
+    reveal(wf_limits);
+    reveal(wf_flow);
+    reveal(wf_send_buf);
+    reveal(wf_entries);
+    let a = s0.entries@;
+    if s1.entries@ == a {
+        lemma_measure_ent(s0, s1);
+    } else {
+        let e = a[i];
+        let id = e.id;
+        assert(entry_ok(e, s0.rx_bidi, s0.rx_uni));
+        if let Some(r) = e.recv {
+            assert(s0.rx_spec(id) == r.rfc());
+        } else {
+            assert(!s0.rtr@.contains_key(id)) by {
+                s0.ids.lemma_wf();
+                assert(created(s0.ids, id));
+            }
+            assert(s0.rx_trace(id) == Seq::<SpecRecvIn>::empty());
+            assert(s0.rx_spec(id) == recv_init(s0.rx_window(id)));
+            assert(recv_queued(s0.rx_spec(id)) =~= Seq::<SpecStreamEvent>::empty());
+        }
+        assert((s0.rxw())(id) == 0);
+        lemma_ew_remove(s0.rxw(), a, i);
+        let t = a.remove(i);
+        assert forall|k: int| 0 <= k < t.len() implies (s0.rxw())(#[trigger] t[k].id) == (s1.rxw())(t[k].id) by {
+            assert(s1.rx_trace(t[k].id) == s0.rx_trace(t[k].id));
+        }
+        assert forall|k: int| 0 <= k < t.len() implies #[trigger] t[k].id == t[k].id by {}
+        lemma_ew_ext(s0.rxw(), s1.rxw(), t, s1.entries@);
+    }
+}
+
+/// A new stream's entry inserted (`write_new`: our next unidirectional stream, never opened, so no receive trace): the
+/// receiving parts and the queue as they were, the same `rx_backlog`.
+proof fn lemma_backlog_ins(s0: Streams, s1: Streams, r: int, e: Entry)
+    requires
+        s0.wf(),
+        0 <= r <= s0.entries@.len(),
+        !created(s0.ids, e.id),
+        s1.entries@ == s0.entries@.insert(r, e),
+        s1.q@ == s0.q@,
+        s1.rx_bidi == s0.rx_bidi,
+        s1.rx_uni == s0.rx_uni,
+        forall|j: u64| #[trigger] s1.rx_trace(j) == s0.rx_trace(j),
+    ensures
+        s1.rx_backlog() == s0.rx_backlog(),
+{
+    reveal(wf_limits);
+    reveal(wf_flow);
+    reveal(wf_send_buf);
+    reveal(wf_entries);
+    let a = s0.entries@;
+    let t = s1.entries@;
+    lemma_ins_idx(a, r, e);
+    lemma_ew_remove(s1.rxw(), t, r);
+    assert(!s0.rtr@.contains_key(e.id));
+    assert(s1.rx_trace(e.id) == Seq::<SpecRecvIn>::empty());
+    assert(recv_queued(s1.rx_spec(e.id)) =~= Seq::<SpecStreamEvent>::empty());
+    assert((s1.rxw())(e.id) == 0);
+    assert forall|k: int| 0 <= k < a.len() implies (s0.rxw())(#[trigger] a[k].id) == (s1.rxw())(a[k].id) by {
+        assert(s1.rx_trace(a[k].id) == s0.rx_trace(a[k].id));
+    }
+    assert forall|k: int| 0 <= k < a.len() implies #[trigger] a[k].id == a[k].id by {}
+    lemma_ew_ext(s0.rxw(), s1.rxw(), a, a);
+}
+
+/// An entry's delivery weight is at most two windows and three: its bytes past delivery twice, a FIN, two events.
+proof fn lemma_rxw_le(s: Streams, i: int)
     requires
         s.wf(),
         0 <= i < s.entries@.len(),
     ensures
-        (s.qterm())(s.entries@[i].id) <= MAX_RECV_WINDOW + 1,
+        (s.rxw())(s.entries@[i].id) <= 2 * MAX_RECV_WINDOW + 3,
 {
     reveal(wf_limits);
     reveal(wf_flow);
@@ -3438,6 +3548,7 @@ proof fn lemma_qterm_le(s: Streams, i: int)
         }
         assert(s.rx_trace(id) == Seq::<SpecRecvIn>::empty());
         assert(s.rx_spec(id) == recv_init(s.rx_window(id)));
+        assert(recv_queued(s.rx_spec(id)) =~= Seq::<SpecStreamEvent>::empty());
     }
 }
 
@@ -3466,16 +3577,12 @@ proof fn lemma_reset_measure(s0: Streams, s1: Streams, i: int, ne: Entry, enq: b
     lemma_sum_update(a, i, ne, 11);
     lemma_sum_w_nonneg(a);
     lemma_sum_w_nonneg(s1.entries@);
-    let qv = s0.q@;
-    assert forall|k: int| 0 <= k < qv.len() implies (s1.qterm())(#[trigger] qv[k]) == (s0.qterm())(qv[k]) by {
-        assert(s1.rx_trace(qv[k]) == s0.rx_trace(qv[k]));
+    assert forall|k: int| 0 <= k < a.len() implies #[trigger] s1.entries@[k].id == a[k].id by {}
+    assert forall|k: int| 0 <= k < a.len() implies (s0.rxw())(#[trigger] a[k].id) == (s1.rxw())(a[k].id) by {
+        assert(s1.rx_trace(a[k].id) == s0.rx_trace(a[k].id));
     }
-    lemma_qm_ext(s1.qterm(), s0.qterm(), qv);
-    if enq {
-        lemma_qm_push(s1.qterm(), qv, ne.id);
-        lemma_qterm_le(s0, i);
-        assert(s1.rx_spec(ne.id) == s0.rx_spec(ne.id));
-    }
+    lemma_ew_ext(s0.rxw(), s1.rxw(), a, s1.entries@);
+    assert(kw() >= 1);
 }
 
 /// A queue step for entry `i`, now `ne`: queued now (`enq`, its id to be appended) if it has bytes or the FIN left,
@@ -3694,7 +3801,8 @@ proof fn lemma_frame_load(s0: Streams, s1: Streams, f: SpecFrame, ev0: Seq<Strea
     }
     if let Some(id) = frame_stream_id(f) {
         assert(s1.rx_window(id) == s0.rx_window(id));
-        assert(s1.rx_trace(id) == rx_trace_after(s0, f, r, id));
+        assert(s1.rx_trace(id) == rx_trace_after(s0, f, r, id) + stop_ins(s0, s1, f, id));
+        assert(rx_trace_after(s0, f, r, id) + stop_ins(s0, s1, f, id) =~= rx_trace_after(s0, f, r, id));
         if frame_recv_in(f) is Some && !s0.is_removed(id) {
             lemma_ins_load(id, s0.rx_window(id), s0.rx_trace(id), f);
         } else {
@@ -3790,18 +3898,38 @@ fn feed_stream(rs: &mut RecvStream, f: &Frame, room: u64, ev: &mut Vec<StreamEve
                     work = work + c2;
                 }
                 proof {
-                    let i = frame_recv_in(f@)->0;
-                    let d = SpecRecvIn::Deliver { max: data@.len() };
-                    r1.lemma_wf();
-                    lemma_recv_push(r0.id_spec(), r0.window_spec(), r1.trace(), d);
-                    lemma_deliver_fields(r0.id_spec(), r1.rfc(), data@.len());
-                    assert(r0.trace() + frame_recv_ins(f@) =~= r0.trace().push(i).push(d));
+                    lemma_feed_deliver(r0, r1, f@);
                 }
             }
             (r, Ghost(work))
         },
         _ => (Ok(0), Ghost(work)),
     }
+}
+
+/// `feed_stream`'s delivery after `on_data` (split from it for the rlimit): the frame's two inputs, and a delivery
+/// counts no byte.
+#[verifier::spinoff_prover]
+proof fn lemma_feed_deliver(r0: RecvStream, r1: RecvStream, f: SpecFrame)
+    requires
+        r1.wf(),
+        f is Stream,
+        r1.id_spec() == r0.id_spec(),
+        r1.window_spec() == r0.window_spec(),
+    ensures
+        ({
+            let d = SpecRecvIn::Deliver { max: f->Stream_data.len() };
+            &&& r0.trace() + frame_recv_ins(f) == r0.trace().push(frame_recv_in(f)->0).push(d)
+            &&& counted(rfc_recv(r0.id_spec(), r0.window_spec(), r1.trace().push(d))) == counted(r1.rfc())
+        }),
+        r1.rfc().events == r1.emitted(),
+{
+    let i = frame_recv_in(f)->0;
+    let d = SpecRecvIn::Deliver { max: f->Stream_data.len() };
+    r1.lemma_wf();
+    lemma_recv_push(r0.id_spec(), r0.window_spec(), r1.trace(), d);
+    lemma_deliver_fields(r0.id_spec(), r1.rfc(), f->Stream_data.len());
+    assert(r0.trace() + frame_recv_ins(f) =~= r0.trace().push(i).push(d));
 }
 
 /// `deliver_at_head`'s step on the entry it took out: at most `budget` bytes delivered, the entry
@@ -3829,10 +3957,13 @@ fn deliver_entry(e: &mut Entry, budget: u64, ev: &mut Vec<StreamEvent>) -> (r: (
             &&& event_views(final(ev)@) == event_views(old(ev)@) + r1.rfc().events.skip(r0.rfc().events.len() as int)
             &&& r0.rfc().events.is_prefix_of(r1.rfc().events)
             &&& counted(r1.rfc()) == counted(r0.rfc())
-            &&& retired(r0.rfc()) + r.0 == retired(r1.rfc())
-            &&& r.2 ==> recv_pending(r1.rfc()) < recv_pending(r0.rfc())
-            &&& recv_pending(r1.rfc()) <= recv_pending(r0.rfc())
+            &&& credited(r0.rfc()) + r.0 == credited(r1.rfc())
+            // EVCAP-R4: the delivery leaves the part gated or with nothing to deliver, its weight not raised.
+            &&& rx_wt(r1.rfc()) <= rx_wt(r0.rfc())
+            &&& r1.rfc().taken == r0.rfc().taken
+            &&& r1.rfc().stop_ev == r0.rfc().stop_ev
         }),
+        !r.2,
         r.2 == eready(*final(e)),
         final(e).queued == r.2,
         r.1@ <= c_rd() * (budget + budget as nat / (PAGE as nat) + 2) + 1,
@@ -3843,7 +3974,7 @@ fn deliver_entry(e: &mut Entry, budget: u64, ev: &mut Vec<StreamEvent>) -> (r: (
         None => RecvStream::new(0, 0),  // unreachable: required Some
     };
     let ghost rs0 = rs;
-    let t0 = rs.retired_exec();
+    let t0 = rs.credited_exec();
     let (_, c) = rs.deliver(budget, ev);
     proof {
         let x = rs0.id_spec();
@@ -3851,11 +3982,15 @@ fn deliver_entry(e: &mut Entry, budget: u64, ev: &mut Vec<StreamEvent>) -> (r: (
         let d = SpecRecvIn::Deliver { max: budget as nat };
         rs0.lemma_wf();
         lemma_counted_monotone(x, w, rs0.trace(), d);
+        lemma_credited_push(x, w, rs0.trace(), d);
         lemma_recv_push(x, w, rs0.trace(), d);
         lemma_deliver_fields(x, rs0.rfc(), budget as nat);
-        lemma_deliver_progress(x, rs0.rfc(), budget as nat);
+        lemma_recv_inv(x, w, rs0.trace());
+        lemma_deliver_wt(x, rs0.rfc(), budget as nat);
+        assert(rs0.trace().push(d) =~= rs0.trace() + seq![d]);
+        lemma_ins_keep(x, w, rs0.trace(), seq![d]);
     }
-    let t1 = rs.retired_exec();
+    let t1 = rs.credited_exec();
     let ready = rs.has_ready();
     e.recv = Some(rs);
     e.queued = ready;
@@ -3885,7 +4020,7 @@ fn feed_entry(e: &mut Entry, f: &Frame, room: u64, ev: &mut Vec<StreamEvent>) ->
         final(e).send == old(e).send,
         final(e).recv is Some,
         fed(old(e).recv->0, final(e).recv->0, f@, room, old(ev)@, final(ev)@, r.0),
-        retired(old(e).recv->0.rfc()) + r.1 == retired(final(e).recv->0.rfc()),
+        credited(old(e).recv->0.rfc()) + r.1 == credited(final(e).recv->0.rfc()),
         r.0 matches Ok(n) ==> counted(old(e).recv->0.rfc()) + n == counted(final(e).recv->0.rfc()),
         r.2 == (eready(*final(e)) && !old(e).queued),
         final(e).queued == (old(e).queued || r.2),
@@ -3910,7 +4045,7 @@ fn feed_entry(e: &mut Entry, f: &Frame, room: u64, ev: &mut Vec<StreamEvent>) ->
         None => RecvStream::new(0, 0),  // unreachable: required Some
     };
     let ghost rs0 = rs;
-    let t0 = rs.retired_exec();
+    let t0 = rs.credited_exec();
     let (res, Ghost(c)) = match f {
         Frame::Stream { .. } => feed_stream(&mut rs, f, room, ev),
         _ => feed_recv(&mut rs, f, room, ev),
@@ -3922,15 +4057,17 @@ fn feed_entry(e: &mut Entry, f: &Frame, room: u64, ev: &mut Vec<StreamEvent>) ->
         let t2 = rs0.trace().push(i);
         if res is Ok {
             lemma_counted_monotone(id, w, rs0.trace(), i);
+            lemma_credited_push(id, w, rs0.trace(), i);
             if f@ is Stream {
                 lemma_counted_monotone(id, w, t2, frame_recv_ins(f@)[1]);
+                lemma_credited_push(id, w, t2, frame_recv_ins(f@)[1]);
                 assert(rs.trace() =~= t2.push(frame_recv_ins(f@)[1]));
             } else {
                 assert(rs.trace() =~= t2);
             }
         }
     }
-    let t1 = rs.retired_exec();
+    let t1 = rs.credited_exec();
     let ready = rs.has_ready();
     e.recv = Some(rs);
     let enq = ready && !e.queued;
@@ -4014,6 +4151,9 @@ proof fn lemma_post_refl(s: Streams, f: SpecFrame, ev: Seq<SpecStreamEvent>, r: 
     ensures
         post_rest(s, s, f, ev, ev, r),
 {
+    assert forall|j: u64| #[trigger] s.rx_trace(j) == rx_trace_after(s, f, r, j) + stop_ins(s, s, f, j) by {
+        assert(s.rx_trace(j) + Seq::<SpecRecvIn>::empty() =~= s.rx_trace(j));
+    }
 }
 
 /// `post_rest` from a state equivalent to the starting one.
@@ -4050,8 +4190,9 @@ proof fn lemma_post_before(
         assert(s1.reset_code(j) == s0.reset_code(j));
     }
     assert(frame_events(s1, s2, f) == frame_events(s0, s2, f));
-    assert forall|j: u64| #[trigger] s2.rx_trace(j) == rx_trace_after(s0, f, r, j) by {
-        assert(s2.rx_trace(j) == rx_trace_after(s1, f, r, j));
+    assert forall|j: u64| #[trigger] s2.rx_trace(j) == rx_trace_after(s0, f, r, j) + stop_ins(s0, s2, f, j) by {
+        assert(s2.rx_trace(j) == rx_trace_after(s1, f, r, j) + stop_ins(s1, s2, f, j));
+        assert(s1.send_reset(j) == s0.send_reset(j));
     }
     assert forall|j: u64| #[trigger] s0.is_removed(j) implies s2.is_removed(j) by {
         assert(s1.is_removed(j));
@@ -4102,8 +4243,9 @@ proof fn lemma_post_after(
         assert(s2.tx_flight(j) == s1.tx_flight(j));
     }
     assert(frame_events(s0, s1, f) == frame_events(s0, s2, f));
-    assert forall|j: u64| #[trigger] s2.rx_trace(j) == rx_trace_after(s0, f, r, j) by {
-        assert(s1.rx_trace(j) == rx_trace_after(s0, f, r, j));
+    assert forall|j: u64| #[trigger] s2.rx_trace(j) == rx_trace_after(s0, f, r, j) + stop_ins(s0, s2, f, j) by {
+        assert(s1.rx_trace(j) == rx_trace_after(s0, f, r, j) + stop_ins(s0, s1, f, j));
+        assert(s1.send_reset(j) == s2.send_reset(j));
     }
     assert forall|j: u64| #[trigger] s0.is_removed(j) implies s2.is_removed(j) by {
         assert(s1.is_removed(j));
@@ -4164,8 +4306,9 @@ proof fn lemma_post_gc(
         assert(s1.send_reset(j) == s2.send_reset(j));
     }
     assert(frame_events(s0, s1, f) == frame_events(s0, s2, f));
-    assert forall|j: u64| #[trigger] s2.rx_trace(j) == rx_trace_after(s0, f, r, j) by {
-        assert(s1.rx_trace(j) == rx_trace_after(s0, f, r, j));
+    assert forall|j: u64| #[trigger] s2.rx_trace(j) == rx_trace_after(s0, f, r, j) + stop_ins(s0, s2, f, j) by {
+        assert(s1.rx_trace(j) == rx_trace_after(s0, f, r, j) + stop_ins(s0, s1, f, j));
+        assert(s1.send_reset(j) == s2.send_reset(j));
     }
     assert forall|j: u64| #[trigger] s0.is_removed(j) implies s2.is_removed(j) by {
         assert(s1.is_removed(j));
@@ -4584,7 +4727,7 @@ proof fn lemma_gc(s0: Streams, s1: Streams, i: int, e: Entry)
         0 <= i < s0.entries@.len(),
         e == s0.entries@[i],
         !e.queued,
-        e.recv matches Some(r) ==> terminal(r.rfc().state),
+        e.recv matches Some(r) ==> terminal(r.rfc().state) && recv_queued(r.rfc()).len() == 0 && !r.rfc().stop_ev,
         s1.entries@ == s0.entries@.remove(i),
         s1.q == s0.q,
         s1.conn_recv == s0.conn_recv,
@@ -5140,6 +5283,8 @@ proof fn lemma_poll_post(
         forall|j: u64| #[trigger] s.reset_code(j) == s0.reset_code(j),
         forall|j: u64| #[trigger] s.is_removed(j) == s0.is_removed(j),
         forall|j: u64| #[trigger] s.rx_spec(j).events == s0.rx_spec(j).events,
+        forall|j: u64| #[trigger] s.rx_spec(j).taken == s0.rx_spec(j).taken,
+        forall|j: u64| #[trigger] s.rx_spec(j).stop_ev == s0.rx_spec(j).stop_ev,
 {
     reveal(wf_limits);
     reveal(wf_flow);
@@ -5149,6 +5294,12 @@ proof fn lemma_poll_post(
     lemma_out_tx_final(s, pre, out);
     s.lemma_wf();
     assert forall|j: u64| #[trigger] s.rx_spec(j).events == s0.rx_spec(j).events by {
+        assert(s.rx_spec(j).state == s0.rx_spec(j).state);
+    }
+    assert forall|j: u64| #[trigger] s.rx_spec(j).taken == s0.rx_spec(j).taken by {
+        assert(s.rx_spec(j).state == s0.rx_spec(j).state);
+    }
+    assert forall|j: u64| #[trigger] s.rx_spec(j).stop_ev == s0.rx_spec(j).stop_ev by {
         assert(s.rx_spec(j).state == s0.rx_spec(j).state);
     }
 }
@@ -5605,6 +5756,7 @@ proof fn lemma_cursor_post(s0: Streams, s1: Streams, s2: Streams, budget: usize,
         s2 == (Streams { cursor: s2.cursor, ..s1 }),
     ensures
         Streams::poll_frames_ensures(s0, s2, budget, o0, o1),
+        forall|j: u64| #[trigger] s2.rx_spec(j) == s1.rx_spec(j),
 {
     assert(s2.entries == s1.entries && s2.ids == s1.ids && s2.conn_recv == s1.conn_recv && s2.conn_send
         == s1.conn_send && s2.conn_counted == s1.conn_counted && s2.rtr == s1.rtr && s2.removed == s1.removed
@@ -5662,7 +5814,8 @@ spec fn kept(s0: Streams, s: Streams) -> bool {
     &&& forall|j: u64| #[trigger]
         s.rx_spec(j).state == s0.rx_spec(j).state && s.rx_spec(j).stopped == s0.rx_spec(
             j,
-        ).stopped && s.rx_spec(j).events == s0.rx_spec(j).events
+        ).stopped && s.rx_spec(j).events == s0.rx_spec(j).events && s.rx_spec(j).taken == s0.rx_spec(j).taken
+            && s.rx_spec(j).stop_ev == s0.rx_spec(j).stop_ev
 }
 
 /// The pieces in flight of an entry's sending part.
@@ -5737,6 +5890,9 @@ proof fn lemma_ctl(r0: RecvStream, r1: RecvStream, i: SpecRecvIn)
         r1.rfc().events == r0.rfc().events,
         counted(r1.rfc()) == counted(r0.rfc()),
         retired(r1.rfc()) == retired(r0.rfc()),
+        credited(r1.rfc()) == credited(r0.rfc()),
+        r1.rfc().taken == r0.rfc().taken,
+        r1.rfc().stop_ev == r0.rfc().stop_ev,
         recv_ready(r1.rfc()) == recv_ready(r0.rfc()),
         recv_pending(r1.rfc()) == recv_pending(r0.rfc()),
         (r1.trace() == r0.trace() || i is Credit) ==> r1.rfc().stopped == r0.rfc().stopped,
@@ -5748,6 +5904,8 @@ proof fn lemma_ctl(r0: RecvStream, r1: RecvStream, i: SpecRecvIn)
     reveal(wf_entries);
     r0.lemma_wf();
     lemma_recv_push(r0.id_spec(), r0.window_spec(), r0.trace(), i);
+    lemma_credited_push(r0.id_spec(), r0.window_spec(), r0.trace(), i);
+    lemma_stop_ev_push(r0.id_spec(), r0.window_spec(), r0.trace(), i);
     if r1.trace() == r0.trace().push(i) {
         assert(r1.trace().len() == r0.trace().len() + 1);
     }
@@ -5755,6 +5913,36 @@ proof fn lemma_ctl(r0: RecvStream, r1: RecvStream, i: SpecRecvIn)
 
 /// Entry `i` replaced by `ne` (same ID), with the trace record following its receiving part and
 /// `resets` its sending part, and the bytes sent charged to `conn_send`: `wf` again.
+/// EVCAP-R2b: `apply_send` left entry `id`'s receiving part as it was, or (`stop`: the peer's STOP_SENDING freshly
+/// reset the sending part) with `PeerStop` appended; so the traces are `stop_ins`'s.
+proof fn lemma_send_stop_trace(s0: Streams, s1: Streams, f: SpecFrame, id: u64, e0: Entry, ne: Entry, stop: bool)
+    requires
+        f is StopSending || f is MaxStreamData,
+        frame_stream_id(f) == Some(id),
+        id % 4 == 0 || id % 4 == 3,
+        (e0.recv is Some) == (id % 4 == 0),
+        e0.recv matches Some(r) ==> s0.rx_trace(id) == r.trace(),
+        s1.rtr@ == match ne.recv {
+            Some(r) => s0.rtr@.insert(id, r.trace()),
+            None => s0.rtr@,
+        },
+        !stop ==> ne.recv == e0.recv && s1.resets@ == s0.resets@,
+        stop ==> f is StopSending && s1.resets@.contains_key(id) && !s0.resets@.contains_key(id),
+        stop ==> (ne.recv is Some) == (e0.recv is Some),
+        stop && e0.recv is Some ==> ne.recv->0.trace() == e0.recv->0.trace().push(SpecRecvIn::PeerStop),
+    ensures
+        forall|j: u64| #[trigger] s1.rx_trace(j) == s0.rx_trace(j) + stop_ins(s0, s1, f, j),
+{
+    assert forall|j: u64| #[trigger] s1.rx_trace(j) == s0.rx_trace(j) + stop_ins(s0, s1, f, j) by {
+        if j != id || !(stop && e0.recv is Some) {
+            assert(stop_ins(s0, s1, f, j) =~= Seq::<SpecRecvIn>::empty());
+            assert(s0.rx_trace(j) + Seq::<SpecRecvIn>::empty() =~= s0.rx_trace(j));
+        } else {
+            assert(s0.rx_trace(j).push(SpecRecvIn::PeerStop) =~= s0.rx_trace(j) + seq![SpecRecvIn::PeerStop]);
+        }
+    }
+}
+
 proof fn lemma_swap(s0: Streams, s1: Streams, i: int, ne: Entry)
     requires
         s1.entries.wf(),
@@ -5880,8 +6068,11 @@ proof fn lemma_recv_op_post(
             &&& r.rfc().state == r0.rfc().state
             &&& r.rfc().events == r0.rfc().events
             &&& r.rfc().stopped == r0.rfc().stopped
+            &&& r.rfc().taken == r0.rfc().taken
+            &&& r.rfc().stop_ev == r0.rfc().stop_ev
             &&& counted(r.rfc()) == counted(r0.rfc())
             &&& retired(r.rfc()) == retired(r0.rfc())
+            &&& credited(r.rfc()) == credited(r0.rfc())
             &&& recv_ready(r.rfc()) == recv_ready(r0.rfc())
             &&& ctl_only ==> r.trace() == r0.trace()
         },
@@ -5933,7 +6124,8 @@ proof fn lemma_swap_kept(s0: Streams, s1: Streams, s2: Streams, i: int, ne: Entr
         ne.recv is Some == s1.entries@[i].recv is Some,
         ne.recv matches Some(r) ==> (r.rfc().state == s1.entries@[i].recv->0.rfc().state
             && r.rfc().stopped == s1.entries@[i].recv->0.rfc().stopped && r.rfc().events
-            == s1.entries@[i].recv->0.rfc().events),
+            == s1.entries@[i].recv->0.rfc().events && r.rfc().taken == s1.entries@[i].recv->0.rfc().taken
+            && r.rfc().stop_ev == s1.entries@[i].recv->0.rfc().stop_ev),
         forall|k: int|
             0 <= k < s2.entries@.len() && k != i ==> #[trigger] s2.entries@[k] == s1.entries@[k],
         s2.entries@.len() == s1.entries@.len(),
@@ -5963,7 +6155,8 @@ proof fn lemma_swap_kept(s0: Streams, s1: Streams, s2: Streams, i: int, ne: Entr
     assert forall|j: u64| #[trigger]
         s2.rx_spec(j).state == s0.rx_spec(j).state && s2.rx_spec(j).stopped == s0.rx_spec(
             j,
-        ).stopped && s2.rx_spec(j).events == s0.rx_spec(j).events by {
+        ).stopped && s2.rx_spec(j).events == s0.rx_spec(j).events && s2.rx_spec(j).taken == s0.rx_spec(j).taken
+            && s2.rx_spec(j).stop_ev == s0.rx_spec(j).stop_ev by {
         assert(s1.rx_spec(j).state == s0.rx_spec(j).state);
         if j != ne.id {
             assert(s2.rx_trace(j) == s1.rx_trace(j));
@@ -6402,12 +6595,7 @@ fn feed_stream_b(rs: &mut RecvStream, f: &Frame, room: u64, ev: &mut Vec<StreamE
                 let ghost r1 = *rs;
                 let _ = rs.deliver_b(data.len() as u64, ev, Tracked(bud));
                 proof {
-                    let i = frame_recv_in(f@)->0;
-                    let d = SpecRecvIn::Deliver { max: data@.len() };
-                    r1.lemma_wf();
-                    lemma_recv_push(r0.id_spec(), r0.window_spec(), r1.trace(), d);
-                    lemma_deliver_fields(r0.id_spec(), r1.rfc(), data@.len());
-                    assert(r0.trace() + frame_recv_ins(f@) =~= r0.trace().push(i).push(d));
+                    lemma_feed_deliver(r0, r1, f@);
                 }
             }
             r
@@ -6439,10 +6627,13 @@ fn deliver_entry_b(e: &mut Entry, budget: u64, ev: &mut Vec<StreamEvent>, Tracke
             &&& event_views(final(ev)@) == event_views(old(ev)@) + r1.rfc().events.skip(r0.rfc().events.len() as int)
             &&& r0.rfc().events.is_prefix_of(r1.rfc().events)
             &&& counted(r1.rfc()) == counted(r0.rfc())
-            &&& retired(r0.rfc()) + r.0 == retired(r1.rfc())
-            &&& r.1 ==> recv_pending(r1.rfc()) < recv_pending(r0.rfc())
-            &&& recv_pending(r1.rfc()) <= recv_pending(r0.rfc())
+            &&& credited(r0.rfc()) + r.0 == credited(r1.rfc())
+            // EVCAP-R4: the delivery leaves the part gated or with nothing to deliver, its weight not raised.
+            &&& rx_wt(r1.rfc()) <= rx_wt(r0.rfc())
+            &&& r1.rfc().taken == r0.rfc().taken
+            &&& r1.rfc().stop_ev == r0.rfc().stop_ev
         }),
+        !r.1,
         r.1 == eready(*final(e)),
         final(e).queued == r.1,
         old(bud).n() - final(bud).n() <= c_rd() * (budget + budget as nat / (PAGE as nat) + 2) + 1,
@@ -6453,7 +6644,7 @@ fn deliver_entry_b(e: &mut Entry, budget: u64, ev: &mut Vec<StreamEvent>, Tracke
         None => RecvStream::new(0, 0),  // unreachable: required Some
     };
     let ghost rs0 = rs;
-    let t0 = rs.retired_exec();
+    let t0 = rs.credited_exec();
     let _ = rs.deliver_b(budget, ev, Tracked(bud));
     proof {
         let x = rs0.id_spec();
@@ -6461,11 +6652,15 @@ fn deliver_entry_b(e: &mut Entry, budget: u64, ev: &mut Vec<StreamEvent>, Tracke
         let d = SpecRecvIn::Deliver { max: budget as nat };
         rs0.lemma_wf();
         lemma_counted_monotone(x, w, rs0.trace(), d);
+        lemma_credited_push(x, w, rs0.trace(), d);
         lemma_recv_push(x, w, rs0.trace(), d);
         lemma_deliver_fields(x, rs0.rfc(), budget as nat);
-        lemma_deliver_progress(x, rs0.rfc(), budget as nat);
+        lemma_recv_inv(x, w, rs0.trace());
+        lemma_deliver_wt(x, rs0.rfc(), budget as nat);
+        assert(rs0.trace().push(d) =~= rs0.trace() + seq![d]);
+        lemma_ins_keep(x, w, rs0.trace(), seq![d]);
     }
-    let t1 = rs.retired_exec();
+    let t1 = rs.credited_exec();
     let ready = rs.has_ready();
     e.recv = Some(rs);
     e.queued = ready;
@@ -6491,7 +6686,7 @@ fn feed_entry_b(e: &mut Entry, f: &Frame, room: u64, ev: &mut Vec<StreamEvent>, 
         final(e).send == old(e).send,
         final(e).recv is Some,
         fed(old(e).recv->0, final(e).recv->0, f@, room, old(ev)@, final(ev)@, r.0),
-        retired(old(e).recv->0.rfc()) + r.1 == retired(final(e).recv->0.rfc()),
+        credited(old(e).recv->0.rfc()) + r.1 == credited(final(e).recv->0.rfc()),
         r.0 matches Ok(n) ==> counted(old(e).recv->0.rfc()) + n == counted(final(e).recv->0.rfc()),
         r.2 == (eready(*final(e)) && !old(e).queued),
         final(e).queued == (old(e).queued || r.2),
@@ -6516,7 +6711,7 @@ fn feed_entry_b(e: &mut Entry, f: &Frame, room: u64, ev: &mut Vec<StreamEvent>, 
         None => RecvStream::new(0, 0),  // unreachable: required Some
     };
     let ghost rs0 = rs;
-    let t0 = rs.retired_exec();
+    let t0 = rs.credited_exec();
     let res = match f {
         Frame::Stream { .. } => feed_stream_b(&mut rs, f, room, ev, Tracked(bud)),
         _ => feed_recv_b(&mut rs, f, room, ev, Tracked(bud)),
@@ -6528,8 +6723,10 @@ fn feed_entry_b(e: &mut Entry, f: &Frame, room: u64, ev: &mut Vec<StreamEvent>, 
         let t2 = rs0.trace().push(i);
         if res is Ok {
             lemma_counted_monotone(id, w, rs0.trace(), i);
+            lemma_credited_push(id, w, rs0.trace(), i);
             if f@ is Stream {
                 lemma_counted_monotone(id, w, t2, frame_recv_ins(f@)[1]);
+                lemma_credited_push(id, w, t2, frame_recv_ins(f@)[1]);
                 assert(rs.trace() =~= t2.push(frame_recv_ins(f@)[1]));
             } else {
                 assert(rs.trace() =~= t2);
@@ -6538,7 +6735,7 @@ fn feed_entry_b(e: &mut Entry, f: &Frame, room: u64, ev: &mut Vec<StreamEvent>, 
     }
     proof {
     }
-    let t1 = rs.retired_exec();
+    let t1 = rs.credited_exec();
     let ready = rs.has_ready();
     e.recv = Some(rs);
     let enq = ready && !e.queued;

@@ -1423,6 +1423,7 @@ pub(super) proof fn lemma_step_poll_stream_events(old: Connection, new: Connecti
     requires
         Connection::poll_stream_events_ensures(old, new, old_out, new_out),
         frame_poll_stream_events(old.view_spec(), new.view_spec()),
+        conn_poll_step(old.view_spec(), new.view_spec()),
         conn_rec_kept(old.view_spec(), new.view_spec()),
     ensures
         conn_step_poll_stream_events(old.view_spec(), new.view_spec(), old_out@, new_out@),
