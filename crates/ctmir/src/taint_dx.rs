@@ -3035,3 +3035,164 @@ pub fn x_ctx_add(ctx: &mut Vec<Vec<XPair>>, pairs: &Vec<Vec<XPair>>, ch: &mut bo
 }
 
 } // verus!
+
+verus! {
+
+/// A copy of a pairs table.
+pub fn x_pairs_copy(p: &Vec<Vec<XPair>>) -> (r: Vec<Vec<XPair>>)
+    ensures r@.len() == p@.len(), forall|k: int| 0 <= k < p@.len() ==> xc_view((#[trigger] r@[k])@) == xc_view(p@[k]@) && r@[k]@.len() == p@[k]@.len(),
+        pairs_wf(p@) ==> pairs_wf(r@),
+{
+    let mut r: Vec<Vec<XPair>> = Vec::new();
+    let mut k: usize = 0;
+    while k < p.len()
+        invariant k <= p@.len(), r@.len() == k,
+            forall|k2: int| 0 <= k2 < k ==> xc_view((#[trigger] r@[k2])@) == xc_view(p@[k2]@) && r@[k2]@.len() == p@[k2]@.len()
+                && (xc_wf(p@[k2]@) ==> xc_wf(r@[k2]@)),
+        decreases p.len() - k,
+    {
+        let mut row: Vec<XPair> = Vec::new();
+        let mut q: usize = 0;
+        while q < p[k].len()
+            invariant k < p@.len(), q <= p@[k as int]@.len(), row@.len() == q,
+                forall|w: int| 0 <= w < q ==> (#[trigger] row@[w]).0@ == p@[k as int]@[w].0@ && row@[w].1 == p@[k as int]@[w].1,
+            decreases p@[k as int]@.len() - q,
+        {
+            row.push((x_path_copy(&p[k][q].0), x_dk_copy(&p[k][q].1)));
+            q += 1;
+        }
+        proof {
+            assert(xc_view(row@) =~= xc_view(p@[k as int]@)) by {
+                assert forall|x: (Seq<DStep>, DK)| xc_view(row@).contains(x) <==> xc_view(p@[k as int]@).contains(x) by {
+                    if xc_view(row@).contains(x) { let w = choose|w: int| 0 <= w < row@.len() && (#[trigger] row@[w]).0@ == x.0 && row@[w].1 == x.1; assert(p@[k as int]@[w].0@ == x.0); }
+                    if xc_view(p@[k as int]@).contains(x) { let w = choose|w: int| 0 <= w < p@[k as int]@.len() && (#[trigger] p@[k as int]@[w]).0@ == x.0 && p@[k as int]@[w].1 == x.1; assert(row@[w].0@ == x.0); }
+                }
+            }
+            if xc_wf(p@[k as int]@) { assert forall|w: int| 0 <= w < row@.len() implies (#[trigger] row@[w]).0@.len() <= dlim() && dsk(row@[w].1) by { assert(xc_wf(p@[k as int]@)); } }
+        }
+        r.push(row);
+        k += 1;
+    }
+    r
+}
+
+/// A table of `n` empty rows.
+pub fn x_rows(n: usize) -> (r: Vec<Vec<XFact>>)
+    ensures r@.len() == n, xt_wf(r@), forall|l: int| 0 <= l < n ==> (#[trigger] r@[l])@.len() == 0,
+{
+    let mut r: Vec<Vec<XFact>> = Vec::new();
+    let mut k: usize = 0;
+    while k < n
+        invariant k <= n, r@.len() == k, xt_wf(r@), forall|l: int| 0 <= l < k ==> (#[trigger] r@[l])@.len() == 0,
+        decreases n - k,
+    {
+        r.push(Vec::new());
+        k += 1;
+    }
+    r
+}
+
+/// The frame of an instance pick: no instance's nodes, fn or block choices change, contexts only grow, and new instances
+/// have the callee's shape.
+pub open spec fn pick_frame(a: Seq<XInst>, b: Seq<XInst>, j: usize, nloc: usize, nblk: usize, na: nat) -> bool {
+    &&& a.len() <= b.len()
+    &&& forall|z: int| 0 <= z < a.len() ==> (#[trigger] b[z]).f == a[z].f && b[z].j == a[z].j && b[z].cs == a[z].cs
+        && b[z].ctx@.len() == a[z].ctx@.len()
+        && forall|k: int, x: (Seq<DStep>, DK)| 0 <= k < a[z].ctx@.len() && #[trigger] xc_view(a[z].ctx@[k]@).contains(x) ==> xc_view(b[z].ctx@[k]@).contains(x)
+    &&& forall|z: int| a.len() <= z < b.len() ==> (#[trigger] b[z]).j == j && b[z].f@.len() == nloc && b[z].cs@.len() == nblk
+        && b[z].ctx@.len() == na && forall|l: int| 0 <= l < nloc ==> (#[trigger] b[z].f@[l])@.len() == 0
+}
+
+/// Pick the instance of fn `j` a call with argument pairs `pairs` runs: `cur` when it is one of `j` and holds them,
+/// else one of `j`'s that holds them, else a new one (at most `kmax` per fn), else `j`'s last, widened to hold them.
+pub fn x_pick(ins: &mut Vec<XInst>, byfn: &mut Vec<Vec<usize>>, j: usize, pairs: &Vec<Vec<XPair>>, nloc: usize, nblk: usize,
+    kmax: usize, cur: usize, ch: &mut bool) -> (y: usize)
+    requires byfn_ok(old(ins)@, old(byfn)@), j < old(byfn)@.len(), xis_wf(old(ins)@), pairs_wf(pairs@),
+    ensures y < final(ins)@.len(), final(ins)@[y as int].j == j, ctx_covers(final(ins)@[y as int].ctx@, pairs@),
+        byfn_ok(final(ins)@, final(byfn)@), final(byfn)@.len() == old(byfn)@.len(), xis_wf(final(ins)@),
+        pick_frame(old(ins)@, final(ins)@, j, nloc, nblk, pairs@.len()),
+        *final(ch) == (*old(ch) || !xis_same(old(ins)@, final(ins)@)),
+{
+    let ghost i0 = ins@;
+    proof { lemma_pick_refl(i0, j, nloc, nblk, pairs@.len()); }
+    if cur < ins.len() && ins[cur].j == j && x_covers(&ins[cur].ctx, pairs) { return cur; }
+    let mut w: usize = 0;
+    while w < byfn[j].len()
+        invariant w <= byfn@[j as int]@.len(), ins@ == i0, byfn_ok(ins@, byfn@), j < byfn@.len(), xis_wf(ins@), pairs_wf(pairs@),
+        decreases byfn@[j as int]@.len() - w,
+    {
+        let y = byfn[j][w];
+        if x_covers(&ins[y].ctx, pairs) { return y; }
+        w += 1;
+    }
+    let n = byfn[j].len();
+    if n < kmax || n == 0 || ins[byfn[j][n - 1]].ctx.len() != pairs.len() {
+        let x = XInst { j, ctx: x_pairs_copy(pairs), f: x_rows(nloc), cs: vec_zeros(nblk) };
+        let y = ins.len();
+        ins.push(x);
+        let mut bl: Vec<usize> = Vec::new();
+        std::mem::swap(&mut bl, &mut byfn[j]);
+        bl.push(y);
+        byfn.set(j, bl);
+        *ch = true;
+        proof {
+            assert(ins@[y as int] == x);
+            assert(xis_view(ins@).len() != xis_view(i0).len());
+            assert forall|j2: int, w2: int| 0 <= j2 < byfn@.len() && 0 <= w2 < byfn@[j2]@.len() implies (#[trigger] byfn@[j2]@[w2]) < ins@.len() && ins@[byfn@[j2]@[w2] as int].j == j2 by {}
+            assert forall|k: int, q: int| 0 <= k < pairs@.len() && 0 <= q < pairs@[k]@.len()
+                implies cheld(xc_view(ins@[y as int].ctx@[k]@), ((#[trigger] pairs@[k]@[q]).0@, pairs@[k]@[q].1)) by {
+                let p = pairs@[k]@[q].0@;
+                assert(p.take(p.len() as int) == p);
+                assert(xc_view(pairs@[k]@).contains((p, pairs@[k]@[q].1)));
+                assert(xc_view(ins@[y as int].ctx@[k]@).contains((p.take(p.len() as int), pairs@[k]@[q].1)));
+            }
+            assert forall|x2: int| 0 <= x2 < ins@.len() implies xi_wf(#[trigger] ins@[x2]) by { if x2 < y { assert(ins@[x2] == i0[x2]); } }
+        }
+        return y;
+    }
+    let y = byfn[j][n - 1];
+    let mut c: Vec<Vec<XPair>> = Vec::new();
+    std::mem::swap(&mut c, &mut ins[y].ctx);
+    let ghost c0 = c;
+    proof { assert(xi_wf(i0[y as int])); assert(pairs_wf(c@)); }
+    let ghost chb = *ch;
+    x_ctx_add(&mut c, pairs, ch);
+    std::mem::swap(&mut c, &mut ins[y].ctx);
+    proof {
+        assert(ins@[y as int].ctx == c0 ==> true);
+        if xcs_view(ins@[y as int].ctx@) != xcs_view(c0@) { assert(xis_view(ins@)[y as int] != xis_view(i0)[y as int]); }
+        if xcs_view(ins@[y as int].ctx@) == xcs_view(c0@) {
+            assert(xis_view(ins@) =~= xis_view(i0)) by { assert forall|z: int| 0 <= z < ins@.len() implies xis_view(ins@)[z] == xis_view(i0)[z] by { if z != y as int { assert(ins@[z] == i0[z]); } } }
+        }
+        assert forall|x2: int| 0 <= x2 < ins@.len() implies xi_wf(#[trigger] ins@[x2]) by { if x2 != y as int { assert(ins@[x2] == i0[x2]); } }
+        assert forall|z: int| 0 <= z < i0.len() implies (#[trigger] ins@[z]).f == i0[z].f && ins@[z].j == i0[z].j && ins@[z].cs == i0[z].cs
+            && ins@[z].ctx@.len() == i0[z].ctx@.len()
+            && forall|k: int, x: (Seq<DStep>, DK)| 0 <= k < i0[z].ctx@.len() && #[trigger] xc_view(i0[z].ctx@[k]@).contains(x) ==> xc_view(ins@[z].ctx@[k]@).contains(x) by {
+            if z != y as int { assert(ins@[z] == i0[z]); }
+        }
+    }
+    y
+}
+
+pub proof fn lemma_pick_refl(a: Seq<XInst>, j: usize, nloc: usize, nblk: usize, na: nat)
+    ensures pick_frame(a, a, j, nloc, nblk, na), xis_same(a, a),
+{
+}
+
+/// `n` zeros.
+pub fn vec_zeros(n: usize) -> (r: Vec<usize>)
+    ensures r@.len() == n,
+{
+    let mut r: Vec<usize> = Vec::new();
+    let mut k: usize = 0;
+    while k < n
+        invariant k <= n, r@.len() == k,
+        decreases n - k,
+    {
+        r.push(0);
+        k += 1;
+    }
+    r
+}
+
+} // verus!
