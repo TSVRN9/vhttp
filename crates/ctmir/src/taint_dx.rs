@@ -3661,3 +3661,147 @@ pub fn x_call_other(m: &MirCrate, tp: &TPol, b: &Body, t: &mut Vec<Vec<XFact>>, 
 }
 
 } // verus!
+
+verus! {
+
+/// A prefix of a path, cut, is a prefix of the path cut.
+pub proof fn lemma_dcut_pre(a: Seq<DStep>, b: Seq<DStep>, j: int)
+    requires dpre(a, b), 0 <= j <= dcut(a).len(),
+    ensures j <= dcut(b).len(), dcut(a).take(j) == dcut(b).take(j),
+{
+    assert(dcut(a).take(j) =~= b.take(j));
+    assert(dcut(b).take(j) =~= b.take(j));
+}
+
+/// A write of `v2` covers a write of `v` when every fact of `v` is a secrecy fact with a fact of `v2` of the same kind
+/// and source at a prefix of its path.
+pub proof fn lemma_dwr_pre(m: MirCrate, tp: TPol, f: Seq<ISet<DF>>, i: nat, z: nat, r: Seq<DStep>, pn: bool, ls: ISet<DL>,
+    v: ISet<DF>, v2: ISet<DF>)
+    requires dwr(m, tp, f, i, z, r, pn, ls, v2),
+        forall|g: DF| #[trigger] v.contains(g) ==> v2.contains(g) || dsk(g.k) && exists|g2: DF| #[trigger] v2.contains(g2) && g2.k == g.k && g2.l == g.l && dpre(g2.p, g.p),
+    ensures dwr(m, tp, f, i, z, r, pn, ls, v),
+{
+    if !pub_node(m, tp, i, z) {
+        assert forall|g: DF| #[trigger] v.contains(g) implies dhas(f, z, df(r + g.p, g.k, g.l)) by {
+            let g2 = choose|g2: DF| #[trigger] v2.contains(g2) && g2.k == g.k && g2.l == g.l && dpre(g2.p, g.p);
+            if !v2.contains(g) && z < f.len() {
+                assert(dhas(f, z, df(r + g2.p, g2.k, g2.l)));
+                let a = r + g2.p;
+                let b = r + g.p;
+                assert(dpre(a, b)) by { assert(b.take(a.len() as int) =~= a); }
+                let j = choose|j: int| 0 <= j <= dcut(a).len() && #[trigger] f[z as int].contains(DF { p: dcut(a).take(j), k: g.k, l: g.l });
+                lemma_dcut_pre(a, b, j);
+                assert(f[z as int].contains(DF { p: df(b, g.k, g.l).p.take(j), k: df(b, g.k, g.l).k, l: g.l }));
+            }
+        }
+        if pn {
+            assert forall|g: DF, k: DK| v.contains(g) && dik(g.k) && dsk(k) implies #[trigger] dhas(f, z, df(r, k, g.l)) by {
+                let g2 = choose|g2: DF| #[trigger] v2.contains(g2) && g2.k == g.k && g2.l == g.l && dpre(g2.p, g.p);
+            }
+        }
+    }
+}
+
+} // verus!
+
+verus! {
+
+// ------------------------------------------------------------------ a root callee
+
+/// The sources of kind `k` among the arguments' values (`droot_ret`'s `ids` and `tags`).
+pub open spec fn akind(m: MirCrate, tp: TPol, b: Body, f: Seq<ISet<DF>>, i: nat, args: Seq<Operand>, k: DK) -> ISet<DL> {
+    akind_n(m, tp, b, f, i, args, k, args.len())
+}
+
+pub open spec fn akind_n(m: MirCrate, tp: TPol, b: Body, f: Seq<ISet<DF>>, i: nat, args: Seq<Operand>, k: DK, n: nat) -> ISet<DL> {
+    ISet::new(|l: DL| exists|q: int| 0 <= q < n && q < args.len() && #[trigger] dkind_srcs(dop(m, tp, b, f, i, args[q]), k).contains(l))
+}
+
+/// Some argument's value carries kind code `c` (from the secret, the only source a secrecy fact has).
+pub fn x_args_kind(m: &MirCrate, tp: &TPol, b: &Body, t: &Vec<Vec<XFact>>, args: &Vec<Operand>, c: usize) -> (r: bool)
+    requires xt_wf(t@), c < 6,
+    ensures forall|i: nat, l: DL| #[trigger] akind(*m, *tp, *b, xt_view(t@), i, args@, kind_of(c as int)).contains(l) <==> (r && l == dsrc()),
+{
+    let ghost kc = kind_of(c as int);
+    let kd = x_kind(c);
+    let mut hit = false;
+    let mut q: usize = 0;
+    while q < args.len()
+        invariant q <= args@.len(), xt_wf(t@), kd == kc, dsk(kc),
+            forall|i: nat, l: DL| #[trigger] akind_n(*m, *tp, *b, xt_view(t@), i, args@, kc, q as nat).contains(l) <==> (hit && l == dsrc()),
+        decreases args.len() - q,
+    {
+        let v = x_dop(m, tp, b, t, &args[q]);
+        let mut w: usize = 0;
+        let mut h1 = false;
+        while w < v.len()
+            invariant w <= v@.len(), h1 == exists|w2: int| 0 <= w2 < w && (#[trigger] v@[w2]).k == kd,
+            decreases v.len() - w,
+        {
+            if x_dk_eq(&v[w].k, &kd) { h1 = true; }
+            w += 1;
+        }
+        proof {
+            assert forall|i: nat, l: DL| #[trigger] dkind_srcs(dop(*m, *tp, *b, xt_view(t@), i, args@[q as int]), kc).contains(l) <==> (h1 && l == dsrc()) by {
+                if dkind_srcs(dop(*m, *tp, *b, xt_view(t@), i, args@[q as int]), kc).contains(l) {
+                    let h = choose|h: DF| #[trigger] dop(*m, *tp, *b, xt_view(t@), i, args@[q as int]).contains(h) && h.k == kc && h.l == l;
+                    assert(xs_view(v@).contains(h));
+                    let w2 = choose|w2: int| 0 <= w2 < v@.len() && xf_view(#[trigger] v@[w2]) == h;
+                }
+                if h1 && l == dsrc() {
+                    let w2 = choose|w2: int| 0 <= w2 < v@.len() && (#[trigger] v@[w2]).k == kd;
+                    assert(xs_view(v@).contains(xf_view(v@[w2])));
+                    assert(dop(*m, *tp, *b, xt_view(t@), i, args@[q as int]).contains(xf_view(v@[w2])));
+                }
+            }
+        }
+        if h1 { hit = true; }
+        proof {
+            assert forall|i: nat, l: DL| #[trigger] akind_n(*m, *tp, *b, xt_view(t@), i, args@, kc, (q + 1) as nat).contains(l) <==> (hit && l == dsrc()) by {
+                if h1 && l == dsrc() { assert(dkind_srcs(dop(*m, *tp, *b, xt_view(t@), i, args@[q as int]), kc).contains(l)); }
+                if !h1 && hit && l == dsrc() {
+                    assert(akind_n(*m, *tp, *b, xt_view(t@), i, args@, kc, q as nat).contains(l));
+                }
+                if akind_n(*m, *tp, *b, xt_view(t@), i, args@, kc, (q + 1) as nat).contains(l) {
+                    let q2 = choose|q2: int| 0 <= q2 < q + 1 && q2 < args@.len() && #[trigger] dkind_srcs(dop(*m, *tp, *b, xt_view(t@), i, args@[q2]), kc).contains(l);
+                    if q2 < q { assert(akind_n(*m, *tp, *b, xt_view(t@), i, args@, kc, q as nat).contains(l)); }
+                }
+            }
+        }
+        q += 1;
+    }
+    hit
+}
+
+/// `droot_ret`'s `all`: kind `I` from the arguments' `I`, `K` from their `K`, every other kind from what enters.
+pub open spec fn rall(hi: bool, hk: bool, en: bool) -> ISet<DF> {
+    ISet::new(|g: DF| g.p == Seq::<DStep>::empty() && dsk(g.k) && g.l == dsrc() && (if g.k == DK::I { hi } else if g.k == DK::K { hk } else { en }))
+}
+
+/// `rall` at path `p` (each kind as `x_sf`) onto `out`.
+pub fn x_push_rall(out: &mut Vec<XFact>, p: &Vec<DStep>, hi: bool, hk: bool, en: bool)
+    requires xs_wf(old(out)@), p@.len() <= dlim(),
+    ensures xs_wf(final(out)@),
+        forall|g: DF| #[trigger] xs_view(final(out)@).contains(g) <==> xs_view(old(out)@).contains(g)
+            || (g.p == p@ && dsk(g.k) && g.l == dsrc() && (if g.k == DK::I { hi } else if g.k == DK::K { hk } else { en })),
+{
+    let ghost o = out@;
+    let mut c: usize = 0;
+    while c < 6
+        invariant c <= 6, xs_wf(out@), p@.len() <= dlim(),
+            forall|g: DF| #[trigger] xs_view(out@).contains(g) <==> xs_view(o).contains(g)
+                || (g.p == p@ && dsk(g.k) && g.l == dsrc() && kcode(g.k) < c && (if g.k == DK::I { hi } else if g.k == DK::K { hk } else { en })),
+        decreases 6 - c,
+    {
+        let on = if c == 3 { hi } else if c == 4 { hk } else { en };
+        if on {
+            let x = x_sf(x_path_copy(p), x_kind(c));
+            proof { lemma_view_push(out@, x); }
+            out.push(x);
+        }
+        c += 1;
+    }
+    proof { assert forall|g: DF| dsk(g.k) implies #[trigger] kcode(g.k) < 6 by {} }
+}
+
+} // verus!
