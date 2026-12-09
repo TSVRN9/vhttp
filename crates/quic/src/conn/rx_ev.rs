@@ -245,6 +245,22 @@ impl Connection {
         &&& ok && cx.packets[i].frames[j] is Ack ==> evs.contains(RxRecEv::Ack(i as nat, j as nat))
     }
 
+    /// A frame helper that is no recovery event (`rx_quiet`) and keeps the receive state (`frames_kept_g`): the
+    /// datagram's frame, and no event.
+    pub(super) proof fn lemma_frame_quiet(a: Connection, b: Connection, cx: RxCx, i: int, j: int, ok: bool, g: nat)
+        requires
+            Connection::rx_quiet(a, b),
+            b.frames_kept_g(a, g),
+            !(cx.packets[i].frames[j] is Ack),
+        ensures
+            Connection::dgram_frame(a, b),
+            Connection::rx_frame_work(a, b, Seq::<RxRecEv>::empty(), cx, i, j, ok),
+    {
+        Connection::lemma_fixed_frame(a, b);
+        Connection::lemma_still_quiet(a, b, cx.path, g);
+        Connection::lemma_frame_still(a, b, cx, i, j, ok);
+    }
+
     pub(super) proof fn lemma_frame_still(a: Connection, b: Connection, cx: RxCx, i: int, j: int, ok: bool)
         requires
             Connection::rx_still(a, b, cx.path),

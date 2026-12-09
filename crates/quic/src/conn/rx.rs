@@ -2495,11 +2495,7 @@ impl Connection {
             },
             Frame::Crypto { offset, data } => {
                 let r = self.on_crypto_frame_b(k, *offset, data.as_slice(), now, Tracked(bud));
-                proof {
-                    Connection::lemma_fixed_frame(*old(self), *self);
-                    Connection::lemma_still_quiet(*old(self), *self, path, frame_crypto(f@));
-                    Connection::lemma_frame_still(*old(self), *self, cx, i, j, r is Ok);
-                }
+                proof { Connection::lemma_frame_quiet(*old(self), *self, cx, i, j, r is Ok, frame_crypto(f@)); }
                 r
             },
             Frame::ConnectionClose { .. } => {
@@ -2525,29 +2521,17 @@ impl Connection {
             | Frame::StreamDataBlocked { .. }
             | Frame::StreamsBlocked { .. } => {
                 let r = self.on_stream_frame_b(f, now, Tracked(bud));
-                proof {
-                    Connection::lemma_fixed_frame(*old(self), *self);
-                    Connection::lemma_still_quiet(*old(self), *self, path, frame_crypto(f@));
-                    Connection::lemma_frame_still(*old(self), *self, cx, i, j, r is Ok);
-                }
+                proof { Connection::lemma_frame_quiet(*old(self), *self, cx, i, j, r is Ok, frame_crypto(f@)); }
                 r
             },
             Frame::NewConnectionId { .. } | Frame::RetireConnectionId(_) => {
                 let r = self.on_cid_frame(dcid, f, rand);
-                proof {
-                    Connection::lemma_fixed_frame(*old(self), *self);
-                    Connection::lemma_still_quiet(*old(self), *self, path, frame_crypto(f@));
-                    Connection::lemma_frame_still(*old(self), *self, cx, i, j, r is Ok);
-                }
+                proof { Connection::lemma_frame_quiet(*old(self), *self, cx, i, j, r is Ok, frame_crypto(f@)); }
                 r
             },
             Frame::PathChallenge(_) => {
                 let r = self.on_path_frame(path, f, now, rand);
-                proof {
-                    Connection::lemma_fixed_frame(*old(self), *self);
-                    Connection::lemma_still_quiet(*old(self), *self, path, frame_crypto(f@));
-                    Connection::lemma_frame_still(*old(self), *self, cx, i, j, r is Ok);
-                }
+                proof { Connection::lemma_frame_quiet(*old(self), *self, cx, i, j, r is Ok, frame_crypto(f@)); }
                 r
             },
         };
