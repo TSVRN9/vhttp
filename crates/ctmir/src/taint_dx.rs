@@ -2480,3 +2480,59 @@ pub fn x_dret1(m: &MirCrate, b: &Body, args: &Vec<Operand>, dest: &Place, fy: &V
 }
 
 } // verus!
+
+verus! {
+
+/// `dret` of node `l` of the callee (`back`: only `dback_set`'s part), a superset.
+pub fn x_dret_node(m: &MirCrate, b: &Body, args: &Vec<Operand>, dest: &Place, fy: &Vec<Vec<XFact>>, l: usize, back: bool) -> (r: Vec<XFact>)
+    requires xt_wf(fy@),
+    ensures xs_wf(r@),
+        !back ==> forall|e: DF| #[trigger] dret(*m, *b, args@, *dest, xt_view(fy@), dnode(xt_view(fy@), l as nat)).contains(e) ==> xs_view(r@).contains(e),
+        back ==> forall|e: DF| #[trigger] dret(*m, *b, args@, *dest, xt_view(fy@), dback_set(xt_view(fy@), l as nat)).contains(e) ==> xs_view(r@).contains(e),
+{
+    let mut out: Vec<XFact> = Vec::new();
+    if l >= fy.len() {
+        proof {
+            assert forall|e: DF| #[trigger] dret(*m, *b, args@, *dest, xt_view(fy@), dnode(xt_view(fy@), l as nat)).contains(e) implies false by {}
+            assert forall|e: DF| #[trigger] dret(*m, *b, args@, *dest, xt_view(fy@), dback_set(xt_view(fy@), l as nat)).contains(e) implies false by {}
+        }
+        return out;
+    }
+    let n = &fy[l];
+    proof { assert(xs_wf(fy@[l as int]@)); assert(dnode(xt_view(fy@), l as nat) == xs_view(n@)); }
+    let mut k: usize = 0;
+    while k < n.len()
+        invariant k <= n@.len(), xs_wf(n@), xs_wf(out@), xt_wf(fy@), l < fy@.len(), *n == fy@[l as int],
+            forall|w: int, e: DF| #![trigger n@[w], xs_view(out@).contains(e)] 0 <= w < k && (!back || dsk(n@[w].k) || has_deref(n@[w].p@))
+                && dret1(*m, *b, args@, *dest, xt_view(fy@), xf_view(n@[w])).contains(e) ==> xs_view(out@).contains(e),
+        decreases n.len() - k,
+    {
+        let ghost o = out@;
+        if !back || x_dsk(&n[k].k) || x_has_deref_from(&n[k].p, 0) {
+            proof { assert(n@[k as int].p@.skip(0) == n@[k as int].p@); }
+            x_dret1(m, b, args, dest, fy, &n[k], &mut out);
+        } else {
+            proof { assert(n@[k as int].p@.skip(0) == n@[k as int].p@); }
+        }
+        proof {
+            assert forall|w: int, e: DF| #![trigger n@[w], xs_view(out@).contains(e)] 0 <= w < k + 1 && (!back || dsk(n@[w].k) || has_deref(n@[w].p@))
+                && dret1(*m, *b, args@, *dest, xt_view(fy@), xf_view(n@[w])).contains(e) implies xs_view(out@).contains(e) by {
+                if w < k { assert(xs_view(o).contains(e)); }
+            }
+        }
+        k += 1;
+    }
+    proof {
+        assert forall|e: DF| #[trigger] dret(*m, *b, args@, *dest, xt_view(fy@), dnode(xt_view(fy@), l as nat)).contains(e) && !back implies xs_view(out@).contains(e) by {
+            let g = choose|g: DF| #[trigger] dnode(xt_view(fy@), l as nat).contains(g) && dret1(*m, *b, args@, *dest, xt_view(fy@), g).contains(e);
+            let w = choose|w: int| 0 <= w < n@.len() && xf_view(#[trigger] n@[w]) == g;
+        }
+        assert forall|e: DF| #[trigger] dret(*m, *b, args@, *dest, xt_view(fy@), dback_set(xt_view(fy@), l as nat)).contains(e) && back implies xs_view(out@).contains(e) by {
+            let g = choose|g: DF| #[trigger] dback_set(xt_view(fy@), l as nat).contains(g) && dret1(*m, *b, args@, *dest, xt_view(fy@), g).contains(e);
+            let w = choose|w: int| 0 <= w < n@.len() && xf_view(#[trigger] n@[w]) == g;
+        }
+    }
+    out
+}
+
+} // verus!
