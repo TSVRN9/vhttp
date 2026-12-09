@@ -32,16 +32,44 @@ pub open spec fn spec_cv_raw(key: SpecSigningKey, m: Seq<u8>, salt: Seq<u8>) -> 
     }
 }
 
-/// `None` for an invalid ECDSA scalar, no suitable RFC 6979 nonce within `ECDSA_SIGN_MAX_ATTEMPTS`
-/// attempts, or a signature over 0xffff octets.
+/// `None` for an invalid ECDSA scalar or no suitable RFC 6979 nonce within `ECDSA_SIGN_MAX_ATTEMPTS` attempts. A
+/// well-formed key's signature is at most `CV_SIG_MAX` octets (`lemma_cv_sig_len`), so it always fits the u16 vector.
 pub open spec fn spec_cv_signature(key: SpecSigningKey, th: Seq<u8>, salt: Seq<u8>) -> Option<
     Seq<u8>,
 > {
-    let sig = spec_cv_raw(key, spec_cv_content(th), salt);
-    match sig {
-        // Unreachable (DER <= 72 B, PSS <= 512 B); the guard stays until a length lemma over der_uint_content/i2osp is proved.
-        Some(s) if s.len() > 0xffff => None,
-        _ => sig,
+    spec_cv_raw(key, spec_cv_content(th), salt)
+}
+
+/// The longest CertificateVerify signature: RSA-PSS at the 4096-bit modulus `rsa_key_wf` allows (512 octets); ECDSA's
+/// DER is at most 72.
+pub const CV_SIG_MAX: usize = 512;
+
+pub proof fn lemma_cv_sig_len(key: SpecSigningKey, th: Seq<u8>, salt: Seq<u8>)
+    requires
+        key_wf(key),
+    ensures
+        spec_cv_signature(key, th, salt) matches Some(s) ==> s.len() <= CV_SIG_MAX,
+{
+    let m = spec_cv_content(th);
+    match key {
+        SpecSigningKey::EcdsaP256(d) => {
+            if let Some(rs) = spec_ecdsa_p256_sha256_sign(d, m) {
+                let h1 = crypto::sha256::spec_sha256(m);
+                let i = choose|i: nat| i < ECDSA_SIGN_MAX_ATTEMPTS && #[trigger] least_suitable(d, h1, i);
+                let k = rfc6979_k(d, h1, i);
+                crypto::bytes::lemma_i2osp_len(ecdsa_r(k), 32);
+                crypto::bytes::lemma_i2osp_len(ecdsa_s(crypto::bytes::os2ip(d), ecdsa_h(h1), k), 32);
+                lemma_ecdsa_der_max(rs);
+            }
+        },
+        SpecSigningKey::Rsa(k) => {
+            crypto::bytes::lemma_i2osp_len(
+                (vstd::arithmetic::power::pow(crypto::bytes::os2ip(
+                    crypto::rsa::emsa_pss_encode(m, (crypto::rsa::bitlen(k.0.n) - 1) as nat, salt),
+                ) as int, k.0.d) % (k.0.n as int)) as nat,
+                (crypto::rsa::bitlen(k.0.n) + 7) / 8,
+            );
+        },
     }
 }
 
@@ -159,9 +187,6 @@ pub fn sign_cv(key: &SigningKey, th: &[u8; 32], salt: &[u8; 32]) -> (res: (Resul
     //= https://www.rfc-editor.org/rfc/rfc8446#section-4.4.3
     //# Servers MUST send this message when authenticating
     //# via a certificate.
-    if sig.len() > 0xffff {
-        return (Err(ALERT_INTERNAL_ERROR), w);
-    }
     (Ok(sig), w)
 }
 

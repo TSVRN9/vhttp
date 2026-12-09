@@ -408,6 +408,17 @@ pub proof fn theorem_proceed_facts(ch: SpecClientHello, cfg: Seq<SpecCertChain>,
     }
 }
 
+/// The chain `rfc_negotiate` proceeds with is one of the configuration's (`theorem_proceed_facts`' first bound, which
+/// needs no premise).
+pub proof fn theorem_proceed_chain(ch: SpecClientHello, cfg: Seq<SpecCertChain>, h: bool)
+    ensures
+        rfc_negotiate(ch, cfg, h) matches Ok(Choice::Proceed { chain, .. }) ==> chain < cfg.len(),
+{
+    lemma_scan_chain(cfg, ch, 0, 0);
+    lemma_scan_chain(cfg, ch, 1, 0);
+    lemma_scan_chain(cfg, ch, 2, 0);
+}
+
 /// Negotiation succeeds only on a ClientHello with a key_share extension (4a's §9.2
 /// supported_groups ⇔ key_share check). With ALPN `h3` (step 2) and quic_transport_parameters
 /// and supported_versions always present, every extension in our ServerHello,

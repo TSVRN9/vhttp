@@ -419,6 +419,193 @@ pub proof fn lemma_evs_push(v: Seq<TlsEvent>, e: TlsEvent)
     assert(evs_view(v.push(e)) =~= evs_view(v) + seq![e.deep_view()]);
 }
 
+// =============================================================================
+// The flight's send bytes (TlsApi::on_crypto's per-call bound, crate::send_bound)
+// =============================================================================
+
+/// The most bytes one flight sends (`Send` data at both levels): the ServerHello (`SH_LEN`, QUIC's empty session id),
+/// then EncryptedExtensions (19 + our transport parameters, at most 1024), Certificate (`MAX_CERT_CHAIN` + 8),
+/// CertificateVerify (8 + a signature, at most `CV_SIG_MAX` bytes: `lemma_cv_sig_len`) and Finished (36).
+pub const FLIGHT_SEND_MAX: usize = SH_LEN + (19 + 1024) + (MAX_CERT_CHAIN + 8) + (8 + CV_SIG_MAX) + 36;
+
+/// Our public key's encoding: 65 bytes, or 1 for the point at infinity.
+proof fn lemma_pk_len(d: Seq<u8>)
+    requires
+        spec_p256_public_key(d) is Some,
+    ensures
+        spec_p256_public_key(d)->Some_0.len() <= 65,
+{
+    match scalar_mult(crypto::bytes::os2ip(d), p256_g()) {
+        SpecPoint::Infinity => {},
+        SpecPoint::Affine(x, y) => {
+            crypto::bytes::lemma_i2osp_len(x as nat, 32);
+            crypto::bytes::lemma_i2osp_len(y as nat, 32);
+        },
+    }
+}
+
+/// A ServerHello with an empty session id and a key share of at most 65 bytes.
+proof fn lemma_sh_len_pk(random: Seq<u8>, pk: Seq<u8>)
+    requires
+        random.len() == 32,
+        pk.len() <= 65,
+    ensures
+        spec_server_hello_bytes(random, seq![], SECP256R1, pk).len() == 58 + pk.len(),
+{
+    assert(spec_be_bytes(SECP256R1 as nat, 2).len() == 2);
+    lemma_vl(0xffff, pk);
+    let ks = spec_be_bytes(SECP256R1 as nat, 2) + spec_vec_bytes(0xffff, pk);
+    lemma_vl(0xffff, ks);
+    assert(spec_be_bytes(EXT_KEY_SHARE as nat, 2).len() == 2);
+    assert(spec_be_bytes(EXT_SUPPORTED_VERSIONS as nat, 2).len() == 2);
+    assert(spec_be_bytes(TLS13 as nat, 2).len() == 2);
+    lemma_vl(0xffff, spec_be_bytes(TLS13 as nat, 2));
+    let exts = spec_sh_key_share_bytes(SECP256R1, pk) + spec_sh_versions_bytes();
+    assert(exts.len() == 14 + pk.len());
+    assert(spec_be_bytes(LEGACY_VERSION as nat, 2).len() == 2);
+    assert(spec_be_bytes(TLS_AES_128_GCM_SHA256 as nat, 2).len() == 2);
+    lemma_vl(32, seq![]);
+    lemma_vl(0xffff, exts);
+    lemma_vl(0xff_ffff, spec_hello_body_bytes(random, seq![], exts));
+}
+
+/// Finished's verify_data is an HMAC-SHA256 output: 32 bytes.
+proof fn lemma_vd_len(base: Seq<u8>, msgs: Seq<u8>)
+    ensures
+        spec_verify_data(base, msgs).len() == 32,
+{
+    let k0 = hmac_k0(spec_finished_key(base));
+    let ipad = Seq::new(64, |i: int| 0x36u8);
+    let opad = Seq::new(64, |i: int| 0x5cu8);
+    lemma_spec_sha256_len(
+        crypto::bytes::xor_bytes(k0, opad) + spec_sha256(crypto::bytes::xor_bytes(k0, ipad) + spec_sha256(msgs)),
+    );
+}
+
+/// Five events, two of them `Send`s: the send bytes are the two data lengths.
+proof fn lemma_send5(e: Seq<SpecTlsEvent>, a: Seq<u8>, b: Seq<u8>)
+    requires
+        e.len() == 5,
+        e[0] is PeerParams,
+        e[1] matches SpecTlsEvent::Send { data, .. } && data == a,
+        e[2] is Secrets,
+        e[3] matches SpecTlsEvent::Send { data, .. } && data == b,
+        e[4] is Secrets,
+    ensures
+        crate::api::tls_send_bytes(e) == a.len() + b.len(),
+{
+    reveal_with_fuel(crate::api::tls_send_bytes, 6);
+    let e4 = e.drop_last();
+    let e3 = e4.drop_last();
+    let e2 = e3.drop_last();
+    let e1 = e2.drop_last();
+    let e0 = e1.drop_last();
+    assert(e4.last() == e[3]);
+    assert(e3.last() == e[2]);
+    assert(e2.last() == e[1]);
+    assert(e1.last() == e[0]);
+    assert(e0.len() == 0);
+}
+
+/// A flight sends at most `FLIGHT_SEND_MAX` bytes, for a chain within the configuration's caps and our parameters'
+/// 1024 bytes.
+#[verifier::spinoff_prover]
+pub(crate) proof fn lemma_flight_send(
+    cfg: Seq<SpecCertChain>,
+    tp: Seq<u8>,
+    t0: Seq<u8>,
+    ch: SpecClientHello,
+    chain: nat,
+    scheme: u16,
+    share: nat,
+    rand: Seq<u8>,
+)
+    requires
+        spec_flight(cfg, tp, t0, ch, chain, scheme, share, rand) is Ok,
+        chain < cfg.len(),
+        chain_wf(cfg[chain as int]),
+        chain_capped(cfg[chain as int].der),
+        tp.len() <= 1024,
+        ch.legacy_session_id.len() == 0,
+        rand.len() == TLS_RAND_LEN,
+    ensures
+        crate::api::tls_send_bytes(spec_flight(cfg, tp, t0, ch, chain, scheme, share, rand)->Ok_0.events)
+            <= FLIGHT_SEND_MAX,
+{
+    hide(spec_sha256);
+    hide(spec_hkdf_expand_label);
+    hide(spec_hmac_sha256);
+    hide(spec_finished_key);
+    hide(spec_handshake_secret);
+    hide(spec_master_secret);
+    hide(spec_p256_public_key);
+    hide(spec_p256_ecdh);
+    hide(spec_encrypted_extensions_bytes);
+    hide(spec_certificate_bytes);
+    hide(spec_certificate_verify_bytes);
+    hide(spec_finished_bytes);
+    hide(spec_cv_signature);
+    hide(spec_server_hello_bytes);
+    hide(spec_verify_data);
+    reveal(spec_flight);
+    let d = rand.subrange(32, 64);
+    let random = rand.subrange(0, 32);
+    let pk = spec_p256_public_key(d)->Some_0;
+    let peer = ch.key_shares.unwrap()[share as int].key_exchange;
+    let z = spec_p256_ecdh(d, peer)->Some_0;
+    let sh = spec_server_hello_bytes(random, ch.legacy_session_id, SECP256R1, pk);
+    let t1 = t0 + sh;
+    let hs = spec_handshake_secret(z);
+    let s_hs = spec_derive_secret(hs, LABEL_S_HS@, t1);
+    let ee = spec_encrypted_extensions_bytes(tp);
+    let cert = spec_certificate_bytes(cfg[chain as int].der);
+    let t2 = t1 + ee + cert;
+    let sig = spec_cv_signature(cfg[chain as int].key, spec_sha256(t2), rand.subrange(64, 96))->Some_0;
+    let cv = spec_certificate_verify_bytes(scheme, sig);
+    let t3 = t2 + cv;
+    let vd = spec_verify_data(s_hs, t3);
+    let fin = spec_finished_bytes(vd);
+    lemma_pk_len(d);
+    assert(ch.legacy_session_id =~= Seq::<u8>::empty());
+    lemma_sh_len_pk(random, pk);
+    lemma_ee_bytes_len(tp);
+    lemma_cert_capped(cfg[chain as int].der);
+    crate::flight::lemma_sig_len(cfg[chain as int].key, spec_sha256(t2), rand.subrange(64, 96), sig);
+    lemma_cv_bytes_len(scheme, sig);
+    lemma_vd_len(s_hs, t3);
+    lemma_fin_bytes_len(vd);
+    let f = spec_flight(cfg, tp, t0, ch, chain, scheme, share, rand)->Ok_0;
+    lemma_send5(f.events, sh, ee + cert + cv + fin);
+}
+
+/// EncryptedExtensions from its pieces as `ser_ee_b` writes them (apart for the rlimit).
+proof fn lemma_ee_out(tp: Seq<u8>, m1: Seq<u8>, out: Seq<u8>)
+    requires
+        tp.len() <= 1024,
+        m1 == seq![HT_ENCRYPTED_EXTENSIONS] + spec_be_bytes((15 + tp.len()) as nat, len_width(0xff_ffff))
+            + spec_be_bytes((13 + tp.len()) as nat, len_width(0xffff)),
+        out == m1 + spec_ext_bytes(EXT_ALPN, spec_vec_bytes(0xffff, spec_vec_bytes(255, H3_ALPN@))) + spec_be_bytes(
+            EXT_QUIC_TRANSPORT_PARAMETERS as nat,
+            2,
+        ) + spec_vec_bytes(0xffff, tp),
+    ensures
+        out == spec_encrypted_extensions_bytes(tp),
+{
+    let names = spec_vec_bytes(255, H3_ALPN@);
+    let exts = spec_ext_bytes(EXT_ALPN, spec_vec_bytes(0xffff, names)) + spec_ext_bytes(
+        EXT_QUIC_TRANSPORT_PARAMETERS,
+        tp,
+    );
+    lemma_ee_bytes_len(tp);
+    lemma_vl(255, H3_ALPN@);
+    lemma_vl(0xffff, names);
+    lemma_vl(0xffff, tp);
+    assert(out =~= m1 + exts);
+    lemma_vl(0xffff, exts);
+    lemma_vl(0xff_ffff, spec_vec_bytes(0xffff, exts));
+    assert(out =~= spec_encrypted_extensions_bytes(tp));
+}
+
 // ---- twin-master begin
 
 /// A vector: its header and `c`, one unit per byte.
@@ -567,27 +754,15 @@ pub fn ser_ee_b(tp: &[u8], Tracked(b): Tracked<&mut Budget>) -> (r: CapVec<u8>)
     tick(Tracked(b), (n + 1) as u64);
     let mut out: CapVec<u8> = CapVec::new(n);
     tick(Tracked(b), 24);
-    let ghost names = spec_vec_bytes(255, H3_ALPN@);
-    let ghost exts = spec_ext_bytes(EXT_ALPN, spec_vec_bytes(0xffff, names)) + spec_ext_bytes(
-        EXT_QUIC_TRANSPORT_PARAMETERS,
-        tp@,
-    );
     c_u8(&mut out, HT_ENCRYPTED_EXTENSIONS);
     c_len(&mut out, 0xff_ffff, 15 + tp.len());
     c_len(&mut out, 0xffff, 13 + tp.len());
     let ghost m1 = out@;
     c_alpn(&mut out);
-    let ghost m2 = out@;
     c_u16(&mut out, EXT_QUIC_TRANSPORT_PARAMETERS);
     c_vec_b(&mut out, 0xffff, tp, Tracked(b));
     proof {
-        lemma_vl(255, H3_ALPN@);
-        lemma_vl(0xffff, names);
-        lemma_vl(0xffff, tp@);
-        assert(out@ =~= m1 + exts);
-        lemma_vl(0xffff, exts);
-        lemma_vl(0xff_ffff, spec_vec_bytes(0xffff, exts));
-        assert(out@ =~= spec_encrypted_extensions_bytes(tp@));
+        lemma_ee_out(tp@, m1, out@);
     }
     out
 }
@@ -1353,27 +1528,15 @@ pub fn ser_ee(tp: &[u8]) -> (r: CapVec<u8>)
     }
     let n = 19 + tp.len();
     let mut out: CapVec<u8> = CapVec::new(n);
-    let ghost names = spec_vec_bytes(255, H3_ALPN@);
-    let ghost exts = spec_ext_bytes(EXT_ALPN, spec_vec_bytes(0xffff, names)) + spec_ext_bytes(
-        EXT_QUIC_TRANSPORT_PARAMETERS,
-        tp@,
-    );
     c_u8(&mut out, HT_ENCRYPTED_EXTENSIONS);
     c_len(&mut out, 0xff_ffff, 15 + tp.len());
     c_len(&mut out, 0xffff, 13 + tp.len());
     let ghost m1 = out@;
     c_alpn(&mut out);
-    let ghost m2 = out@;
     c_u16(&mut out, EXT_QUIC_TRANSPORT_PARAMETERS);
     c_vec(&mut out, 0xffff, tp);
     proof {
-        lemma_vl(255, H3_ALPN@);
-        lemma_vl(0xffff, names);
-        lemma_vl(0xffff, tp@);
-        assert(out@ =~= m1 + exts);
-        lemma_vl(0xffff, exts);
-        lemma_vl(0xff_ffff, spec_vec_bytes(0xffff, exts));
-        assert(out@ =~= spec_encrypted_extensions_bytes(tp@));
+        lemma_ee_out(tp@, m1, out@);
     }
     out
 }
@@ -1452,7 +1615,12 @@ fn flight_kx(
         return Err(ALERT_INTERNAL_ERROR);
     }
     let d = slice_subrange(rand.as_slice(), 32, 64);
-    let pk = match p256_public_key(d).0 {
+    let (pk, Ghost(w1)) = p256_public_key(d);
+    proof {
+        assert(c_p256_public_key() <= K_P256) by (compute);
+        assert(w1 <= K_P256);
+    }
+    let pk = match pk {
         Some(pk) => pk,
         None => return Err(ALERT_INTERNAL_ERROR),
     };
@@ -1460,7 +1628,12 @@ fn flight_kx(
     proof {
         lemma_peer_ecdh(d@, rpeer, peer@);
     }
-    let z = match p256_ecdh(d, peer).0 {
+    let (z, Ghost(w2)) = p256_ecdh(d, peer);
+    proof {
+        assert(c_p256_ecdh() <= K_P256) by (compute);
+        assert(w2 <= K_P256);
+    }
+    let z = match z {
         Some(z) => z,
         None => return Err(ALERT_ILLEGAL_PARAMETER),
     };
@@ -1629,7 +1802,12 @@ fn flight_sig(cfg: &ServerConfig, chain: usize, th2: &[u8; 32], rand: &[u8; TLS_
         assert(chain_wf(cfg@[chain as int]));
     }
     // the signing key's failure becomes internal_error at the caller (flight_rest, allowed_flight_err)
-    match sign_cv(cfg.key_at(chain), th2, &salt).0 {
+    let (sg, Ghost(w)) = sign_cv(cfg.key_at(chain), th2, &salt);
+    proof {
+        assert(c_sign_pk() <= K_SIGN) by (compute);
+        assert(w <= K_SIGN);
+    }
+    match sg {
         Ok(s) => {
             proof {
                 lemma_sig_len(cfg@[chain as int].key, th2@, salt@, s@);
